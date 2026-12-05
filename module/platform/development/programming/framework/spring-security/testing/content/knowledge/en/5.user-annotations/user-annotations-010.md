@@ -1,25 +1,25 @@
-# Principal tùy chỉnh và giới hạn của `@WithMockUser`
+# Custom Principals and the Limitations of `@WithMockUser`
 
-## 1. Vì sao principal tùy chỉnh quan trọng?
+## 1. Why Do Custom Principals Matter?
 
-Trong Spring Security, **principal** là đối tượng đại diện cho danh tính đang được xác thực. Với ứng dụng đơn giản, username và danh sách quyền có thể đã đủ. Nhưng hệ thống thực tế thường cần thêm dữ liệu như `accountId`, `tenantId`, `displayName`, loại tài khoản hoặc thông tin miền nghiệp vụ. Controller và service có thể nhận các thuộc tính này qua `@AuthenticationPrincipal`.
+In Spring Security, the **principal** is the object representing the currently authenticated identity. For simple applications, a username and a list of permissions may suffice. However, real-world systems often need extra data such as `accountId`, `tenantId`, `displayName`, account type, or domain-specific attributes. Controllers and services can receive these properties through `@AuthenticationPrincipal`.
 
-`@WithMockUser` là cách nhanh để kiểm tra phân quyền, nhưng nó tạo principal mặc định kiểu `org.springframework.security.core.userdetails.User`. Annotation không cho phép chỉ định lớp principal tùy chỉnh. Nếu mã ứng dụng yêu cầu `AppUserPrincipal`, test dùng `@WithMockUser` có thể không cung cấp đúng đối tượng mà controller mong đợi.
+`@WithMockUser` is a fast way to test authorization, yet it creates a default principal of type `org.springframework.security.core.userdetails.User`. The annotation does not allow specifying a custom principal class. If application code requires `AppUserPrincipal`, a test using `@WithMockUser` cannot supply the exact object the controller expects.
 
-Bài học thuộc chương **Annotation người dùng** của module **SPRING_SECURITY_TESTING**. Module hướng dẫn kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên ứng dụng Servlet và Reactive; người học sử dụng `MockMvc`, `WebTestClient`, `SecurityContext` và các công cụ giả lập JWT/OAuth2/OIDC.
+This lesson belongs to the **User Annotations** chapter of the **SPRING_SECURITY_TESTING** module. The module teaches how to verify authentication, authorization, and real HTTP protection with `spring-security-test` on Servlet and Reactive applications; learners use `MockMvc`, `WebTestClient`, `SecurityContext`, and JWT/OAuth2/OIDC mock utilities.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận biết kiểu principal mà `@WithMockUser` tạo ra và những dữ liệu nó không thể cung cấp.
-- Dùng `@WithUserDetails` để tải principal tùy chỉnh triển khai `UserDetails`.
-- Gán principal riêng cho từng request bằng `user(UserDetails)` trong `MockMvc`.
-- Tạo annotation test riêng bằng `@WithSecurityContext` và factory.
-- Hiểu cách `@AuthenticationPrincipal` xử lý principal sai kiểu.
-- Chọn đúng helper cho JWT, OAuth2, OIDC và WebFlux.
+- Recognize the principal type that `@WithMockUser` creates and what data it cannot supply.
+- Use `@WithUserDetails` to load a custom principal implementing `UserDetails`.
+- Attach a custom principal per request using `user(UserDetails)` in `MockMvc`.
+- Create custom test annotations using `@WithSecurityContext` and a factory.
+- Understand how `@AuthenticationPrincipal` handles a mismatched principal type.
+- Choose the appropriate helper for JWT, OAuth2, OIDC, and WebFlux.
 
-## 2. Principal mặc định của @WithMockUser
+## 2. Default Principal of `@WithMockUser`
 
-Ví dụ:
+Example:
 
 ```java
 @Test
@@ -37,20 +37,20 @@ void userCanAccessAdminFeature() {
 }
 ```
 
-Thông thường, context được tạo có:
+Typically, the created context contains:
 
-| Thành phần | Giá trị điển hình |
+| Component | Typical Value |
 | --- | --- |
-| Kiểu Authentication | `UsernamePasswordAuthenticationToken` |
+| `Authentication` type | `UsernamePasswordAuthenticationToken` |
 | Principal | `org.springframework.security.core.userdetails.User` |
-| Kiểu principal | Triển khai `UserDetails` mặc định của Spring Security |
-| Username | Giá trị từ `username` hoặc `value` |
-| Password | Chuỗi giả lập từ thuộc tính `password` |
-| Authorities | Được tạo từ `roles` hoặc lấy nguyên văn từ `authorities` |
+| Principal role/kind | Spring Security's default `UserDetails` implementation |
+| Username | Value from `username` or `value` |
+| Password | Mock string from the `password` attribute |
+| Authorities | Generated from `roles` or taken verbatim from `authorities` |
 
-`@WithMockUser` **không** tạo entity người dùng của ứng dụng, không gọi `UserDetailsService`, và không tự thêm các thuộc tính riêng như `accountId` hoặc `tenantId`. Nó phù hợp khi mục tiêu test chỉ là kiểm tra quy tắc authorization dựa trên username và authorities.
+`@WithMockUser` **does not** construct the application's user entity, does not call `UserDetailsService`, and does not add custom attributes like `accountId` or `tenantId`. It is suited when the test goal is simply checking authorization rules based on username and authorities.
 
-Ví dụ, nếu controller có:
+For example, if a controller has:
 
 ```java
 @GetMapping("/me")
@@ -59,11 +59,11 @@ String me(@AuthenticationPrincipal AppUserPrincipal principal) {
 }
 ```
 
-thì principal mặc định từ `@WithMockUser` không phải `AppUserPrincipal`. Việc khai báo `@WithMockUser(username = "mai")` không làm Spring tự chuyển đối tượng `User` sang lớp principal của dự án.
+then the default principal from `@WithMockUser` is not an `AppUserPrincipal`. Declaring `@WithMockUser(username = "mai")` does not make Spring automatically convert `User` into the project's principal class.
 
-## 3. Điều gì xảy ra khi @AuthenticationPrincipal nhận sai kiểu?
+## 3. What Happens When `@AuthenticationPrincipal` Receives the Wrong Type?
 
-`@AuthenticationPrincipal` lấy đối tượng `Authentication.getPrincipal()` rồi gán vào tham số controller. Nếu principal không tương thích với kiểu tham số, hành vi mặc định là trả về `null`. Nếu đặt `errorOnInvalidType = true`, Spring ném `ClassCastException` để chỉ rõ lỗi kiểu:
+`@AuthenticationPrincipal` extracts `Authentication.getPrincipal()` and binds it to the controller parameter. If the principal is incompatible with the parameter type, the default behavior is to resolve to `null`. If `errorOnInvalidType = true` is set, Spring throws a `ClassCastException` to surface the type mismatch explicitly:
 
 ```java
 @GetMapping("/me")
@@ -74,9 +74,9 @@ String me(
 }
 ```
 
-Với `@WithMockUser`, principal là `User`, vì vậy không tương thích với `AppUserPrincipal`. Nếu không bật `errorOnInvalidType`, controller có thể nhận `null` và lỗi khi truy cập thuộc tính. Nếu bật, lỗi chuyển kiểu được báo rõ hơn.
+With `@WithMockUser`, the principal is `User`, which is incompatible with `AppUserPrincipal`. Without `errorOnInvalidType`, the controller may receive `null` and fail when accessing properties. When enabled, the type conversion error is reported more clearly.
 
-Không nên sửa test bằng cách ép kiểu:
+Do not try to work around the test by casting:
 
 ```java
 AppUserPrincipal principal =
@@ -85,13 +85,13 @@ AppUserPrincipal principal =
                 .getPrincipal();
 ```
 
-đối với một context được tạo bởi `@WithMockUser`. Ép kiểu không thay đổi đối tượng thực tế; nó chỉ làm lỗi xuất hiện ngay tại dòng cast. Hãy tạo đúng principal mà ứng dụng cần.
+against a context created by `@WithMockUser`. Casting does not change the runtime object; it only makes the failure surface right on the cast line. Create the exact principal type the application expects.
 
-## 4. Cách 1: dùng @WithUserDetails nếu principal triển khai UserDetails
+## 4. Approach 1: Use `@WithUserDetails` If the Principal Implements `UserDetails`
 
-Nếu ứng dụng có `UserDetailsService` và service trả về principal tùy chỉnh, `@WithUserDetails` thường là lựa chọn tự nhiên nhất.
+If the application has a `UserDetailsService` and that service returns a custom principal, `@WithUserDetails` is usually the most natural choice.
 
-### 4.1. Tạo principal tùy chỉnh
+### 4.1. Creating a Custom Principal
 
 ```java
 public final class AppUserPrincipal implements UserDetails {
@@ -134,9 +134,9 @@ public final class AppUserPrincipal implements UserDetails {
 }
 ```
 
-Principal này có hai thuộc tính riêng là `accountId` và `tenantId`, đồng thời vẫn tuân thủ hợp đồng `UserDetails`. Trong dự án thực tế, constructor có thể nhận entity hoặc DTO đã được service ánh xạ.
+This principal carries two custom properties, `accountId` and `tenantId`, while still fulfilling the `UserDetails` contract. In a real project, the constructor might accept an entity or DTO mapped by the service.
 
-### 4.2. UserDetailsService trả về kiểu principal đó
+### 4.2. `UserDetailsService` Returning That Principal Type
 
 ```java
 @Service("appUserDetailsService")
@@ -169,9 +169,9 @@ class AppUserDetailsService implements UserDetailsService {
 }
 ```
 
-### 4.3. Dùng @WithUserDetails trong test
+### 4.3. Using `@WithUserDetails` in Tests
 
-Controller có thể nhận đúng kiểu principal và trả các thuộc tính riêng:
+The controller can inject the custom principal type and return its custom fields:
 
 ```java
 record ProfileResponse(Long accountId, String tenantId) {}
@@ -220,11 +220,11 @@ class AppProfileSecurityTest {
 }
 ```
 
-Điều kiện: user `mai` phải tồn tại trong nguồn dữ liệu của service trước khi annotation được xử lý. Nếu fixture được tạo trong `@BeforeEach`, cân nhắc `setupBefore = TestExecutionEvent.TEST_EXECUTION`. `@WithUserDetails` tải principal do service trả về, nhưng không kiểm tra mật khẩu qua `AuthenticationManager`.
+Requirement: user `mai` must exist in the service's data source before the annotation is processed. If fixtures are created in `@BeforeEach`, consider `setupBefore = TestExecutionEvent.TEST_EXECUTION`. `@WithUserDetails` loads the principal returned by the service, but does not verify passwords through `AuthenticationManager`.
 
-## 5. Cách 2: truyền principal tùy chỉnh cho một request MockMvc
+## 5. Approach 2: Passing a Custom Principal for a Single `MockMvc` Request
 
-Nếu muốn tạo principal cho từng request mà không cần gọi `UserDetailsService`, có thể dùng request post-processor `user(UserDetails)`:
+If you want to supply a principal per request without calling `UserDetailsService`, you can use the `user(UserDetails)` request post-processor:
 
 ```java
 @Test
@@ -243,26 +243,26 @@ void requestUsesCustomPrincipal() throws Exception {
 }
 ```
 
-Import quan trọng:
+Important import:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
         .SecurityMockMvcRequestPostProcessors.user;
 ```
 
-Overload `user(UserDetails)` sử dụng chính đối tượng `UserDetails` được truyền vào làm principal cho request test. Đây là cách hữu ích khi:
+The `user(UserDetails)` overload uses the exact `UserDetails` instance passed in as the principal for that test request. This is helpful when you:
 
-- Muốn kiểm tra nhiều tenant hoặc account ID khác nhau trong cùng lớp test.
-- Không cần kiểm tra `UserDetailsService` hoặc repository.
-- Muốn tạo nhanh các trường hợp principal tùy chỉnh mà không seed database.
+- Want to test multiple tenants or account IDs within the same test class.
+- Do not need to test `UserDetailsService` or the repository.
+- Want to construct custom principal scenarios quickly without seeding a database.
 
-Lưu ý: `user(principal)` là request post-processor của `MockMvc`, không phải thuộc tính của `@WithMockUser`. Khi dùng cách này, mỗi request có danh tính được gắn trực tiếp vào request; không nhầm với annotation thiết lập context theo vòng đời phương thức test.
+Note: `user(principal)` is a `MockMvc` request post-processor, not an attribute of `@WithMockUser`. With this approach, each request carries the identity attached directly to the request; do not confuse it with annotations that set up context for the test method lifecycle.
 
-## 6. Cách 3: tạo annotation riêng bằng @WithSecurityContext
+## 6. Approach 3: Creating a Custom Annotation with `@WithSecurityContext`
 
-Khi principal cần dữ liệu riêng nhưng không muốn phụ thuộc database hoặc muốn tái sử dụng fixture trên nhiều test, có thể tạo annotation tùy chỉnh. Spring Security Test hỗ trợ meta-annotation `@WithSecurityContext`, liên kết annotation với một factory tạo `SecurityContext`.
+When a principal needs custom data without depending on a database, or when you want to reuse fixtures across many tests, you can create a custom annotation. Spring Security Test supports the `@WithSecurityContext` meta-annotation, linking your annotation to a factory that builds the `SecurityContext`.
 
-### 6.1. Định nghĩa annotation
+### 6.1. Defining the Annotation
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -276,7 +276,7 @@ public @interface WithAppUser {
 }
 ```
 
-### 6.2. Factory tạo SecurityContext
+### 6.2. Factory Creating the `SecurityContext`
 
 ```java
 public class WithAppUserSecurityContextFactory
@@ -311,9 +311,9 @@ public class WithAppUserSecurityContextFactory
 }
 ```
 
-Factory tạo một authentication đã xác thực bằng constructor ba tham số của `UsernamePasswordAuthenticationToken`, rồi đặt vào context mới. Không dùng constructor hai tham số trong trường hợp này vì constructor đó tạo token chưa xác thực.
+The factory creates an authenticated token using the three-argument constructor of `UsernamePasswordAuthenticationToken`, then places it into a fresh context. Do not use the two-argument constructor here, because that constructor creates an unauthenticated token.
 
-### 6.3. Sử dụng annotation
+### 6.3. Using the Annotation
 
 ```java
 @Test
@@ -337,7 +337,7 @@ void customAnnotationBuildsPrincipal() {
 }
 ```
 
-Các import cho factory:
+Imports for the factory:
 
 ```java
 import java.util.Arrays;
@@ -352,23 +352,23 @@ import org.springframework.security.test.context.support.WithSecurityContext;
 import org.springframework.security.test.context.support.WithSecurityContextFactory;
 ```
 
-Với annotation tự tạo, cần khai báo `@Retention(RUNTIME)` để Spring Test đọc được, và `@Target` phù hợp nếu muốn đặt ở phương thức hoặc lớp. Có thể thêm thuộc tính `setupBefore` trong `@WithSecurityContext` nếu cần thay đổi thời điểm thiết lập context.
+For a custom annotation, declare `@Retention(RUNTIME)` so Spring Test can read it at runtime, and an appropriate `@Target` if you want to place it on methods or classes. You can also expose a `setupBefore` attribute on `@WithSecurityContext` if you need to adjust when the context is created.
 
-## 7. So sánh ba cách tạo principal tùy chỉnh
+## 7. Comparing the Three Ways to Create Custom Principals
 
-| Cách | Nguồn principal | Cần UserDetailsService? | Phù hợp khi |
+| Approach | Principal Source | Requires `UserDetailsService`? | Best Suited When |
 | --- | --- | --- | --- |
-| `@WithUserDetails` | Service tải theo username | Có | Muốn dùng principal và authorities do ứng dụng cung cấp |
-| `.with(user(customUserDetails))` | Đối tượng test tạo cho request | Không | Mỗi request cần fixture riêng, không cần kiểm thử service |
-| `@WithSecurityContext` | Factory tùy chỉnh | Không bắt buộc | Muốn tái sử dụng annotation và tạo authentication/principal đặc biệt |
+| `@WithUserDetails` | Service loads by username | Yes | You want the real principal and authorities supplied by the application |
+| `.with(user(customUserDetails))` | Test-created object per request | No | Each request needs its own fixture without testing the service |
+| `@WithSecurityContext` | Custom factory | Not required | You want a reusable annotation creating custom authentication/principals |
 
-`@WithMockUser` vẫn là lựa chọn tốt khi chỉ cần username và quyền đơn giản. Không cần thay tất cả test sang principal tùy chỉnh nếu controller không sử dụng các trường riêng.
+`@WithMockUser` remains a good choice when you only need a simple username and permissions. There is no need to switch every test to a custom principal if the controller does not use custom fields.
 
-## 8. Kiểm thử phân quyền cùng principal tùy chỉnh
+## 8. Testing Authorization with Custom Principals
 
-Principal tùy chỉnh thường chứa thêm tenant hoặc account ID. Kiểm thử không nên chỉ xác nhận controller đọc được các trường đó; hãy kiểm tra chính sách có sử dụng đúng dữ liệu.
+Custom principals frequently carry tenant or account IDs. Tests should not merely assert that the controller reads those fields; verify that the security policy actually enforces them.
 
-Ví dụ service:
+Service example:
 
 ```java
 @PreAuthorize("@tenantAccess.canRead(#tenantId, authentication.principal)")
@@ -377,30 +377,30 @@ public Report loadReport(String tenantId) {
 }
 ```
 
-Trong test, tạo principal với tenant cụ thể rồi xác minh:
+In tests, create principals with specific tenants and verify:
 
-| Principal | Tenant của tài nguyên | Kết quả mong đợi |
+| Principal | Resource Tenant | Expected Outcome |
 | --- | --- | --- |
-| `accountId=42, tenantId=tenant-a` | `tenant-a` | Được phép |
-| `accountId=42, tenantId=tenant-a` | `tenant-b` | Bị từ chối |
-| Principal thiếu tenant | `tenant-a` | Bị từ chối hoặc lỗi xác thực theo hợp đồng |
-| Anonymous principal | `tenant-a` | Không được truy cập tài nguyên riêng tư |
+| `accountId=42, tenantId=tenant-a` | `tenant-a` | Allowed |
+| `accountId=42, tenantId=tenant-a` | `tenant-b` | Denied |
+| Principal missing tenant | `tenant-a` | Denied or validation error per contract |
+| Anonymous principal | `tenant-a` | Cannot access private resources |
 
-Nếu dùng `@PreAuthorize`, bật method security và gọi bean qua Spring proxy. Nếu kiểm tra qua HTTP, dùng `MockMvc` với security filter thật để xác minh cả authentication lẫn authorization.
+If using `@PreAuthorize`, enable method security and invoke the bean through the Spring proxy. If testing over HTTP, use `MockMvc` with real security filters to verify both authentication and authorization.
 
-## 9. Giới hạn với JWT, OAuth2 và OIDC
+## 9. Limitations with JWT, OAuth2, and OIDC
 
-Không phải mọi principal đều triển khai `UserDetails`. Với Resource Server JWT, principal thường là `Jwt`; với OAuth2 Login có thể là `OAuth2User`; với OIDC Login là `OidcUser`. `@WithUserDetails` không tự tạo những kiểu này chỉ vì chúng có username hoặc authorities.
+Not every principal implements `UserDetails`. In a JWT Resource Server, the principal is typically `Jwt`; with OAuth2 Login it may be `OAuth2User`; with OIDC Login it is `OidcUser`. `@WithUserDetails` does not create those types merely because they have a username or authorities.
 
-| Kiểu principal ứng dụng cần | Công cụ Spring Security Test phù hợp |
+| Principal Type Expected by Application | Appropriate Spring Security Test Tool |
 | --- | --- |
-| `UserDetails` tùy chỉnh | `@WithUserDetails`, `user(customUserDetails)` |
-| `Jwt` | `jwt()` trong MockMvc, `mockJwt()` trong WebTestClient |
-| `OAuth2User` | `oauth2Login()` hoặc configurer OAuth2 tương ứng |
+| Custom `UserDetails` | `@WithUserDetails`, `user(customUserDetails)` |
+| `Jwt` | `jwt()` in `MockMvc`, `mockJwt()` in `WebTestClient` |
+| `OAuth2User` | `oauth2Login()` or corresponding OAuth2 configurer |
 | `OidcUser` | `oidcLogin()` |
-| `Authentication` hoặc principal hoàn toàn tùy biến | `@WithSecurityContext` hoặc request post-processor tùy chỉnh |
+| Fully custom `Authentication` or principal | `@WithSecurityContext` or custom request post-processor |
 
-Ví dụ JWT:
+JWT example:
 
 ```java
 mockMvc.perform(get("/api/reports")
@@ -411,11 +411,11 @@ mockMvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-Helper `jwt()` tạo authentication JWT giả lập để kiểm tra authorization. Nó không xác minh chữ ký, issuer, audience hoặc thời hạn của token thật. Nếu ứng dụng chuyển claim `tenant_id` thành thuộc tính trong principal tùy biến, cần kiểm tra riêng bộ chuyển đổi JWT/converter đó.
+The `jwt()` helper creates a mock JWT authentication to test authorization. It does not verify signatures, issuer, audience, or expiration of a real token. If the application converts a `tenant_id` claim into a field on a custom principal, test that JWT converter/mapper separately.
 
-## 10. Reactive: kiểm thử principal và context với WebTestClient
+## 10. Reactive: Testing Principals and Context with `WebTestClient`
 
-Spring WebFlux truyền security context qua Reactor Context. Các helper của `WebTestClient` cho phép thiết lập user hoặc JWT giả lập theo request. Ví dụ user đơn giản:
+Spring WebFlux propagates the security context via the Reactor Context. `WebTestClient` helpers allow setting a mock user or JWT per request. Simple user example:
 
 ```java
 webTestClient
@@ -426,7 +426,7 @@ webTestClient
     .expectStatus().isOk();
 ```
 
-Hoặc với JWT:
+Or with JWT:
 
 ```java
 webTestClient
@@ -440,46 +440,46 @@ webTestClient
     .expectStatus().isOk();
 ```
 
-Các đoạn trên là khung minh họa; cần cấu hình `WebTestClient` với Spring Security và các controller/security chain Reactive của ứng dụng. Khi ứng dụng chỉ dùng `ReactiveUserDetailsService`, `@WithUserDetails` đồng bộ không thể tự gọi service trả về `Mono<UserDetails>`; hãy dùng configurer Reactive hoặc viết fixture chuyên biệt.
+These snippets are illustrative skeletons; configure `WebTestClient` with Spring Security and the application's Reactive controllers and security chain. When an application uses only `ReactiveUserDetailsService`, synchronous `@WithUserDetails` cannot call a service returning `Mono<UserDetails>`; use Reactive configurers or write dedicated fixtures.
 
-`mockUser()` tạo danh tính mock theo mô hình user thông thường; không giả định nó tự tạo được mọi lớp principal riêng của ứng dụng. Nếu controller Reactive yêu cầu `AppUserPrincipal`, hãy kiểm thử luồng xác thực Reactive hoặc bộ chuyển đổi tạo principal đó với fixture phù hợp, rồi xác nhận kiểu principal và thuộc tính qua endpoint. Với JWT, dùng `mockJwt()` khi controller mong đợi `Jwt`; nếu cần một principal tùy chỉnh được ánh xạ từ claim, kiểm tra riêng bước ánh xạ.
+`mockUser()` creates a mock identity following the standard user model; do not assume it constructs arbitrary application-specific principal classes. If a Reactive controller requires `AppUserPrincipal`, test the Reactive authentication flow or the converter building that principal with appropriate fixtures, then verify the principal type and properties through the endpoint. For JWT, use `mockJwt()` when the controller expects `Jwt`; if a custom principal is mapped from claims, test that mapping step separately.
 
-Tránh đọc `SecurityContextHolder` theo giả định context luôn nằm trên thread hiện tại trong WebFlux. Hãy kiểm tra kết quả qua `WebTestClient` hoặc truy cập Reactor Context theo cơ chế Spring Security Reactive.
+Avoid reading `SecurityContextHolder` under the assumption that the context always resides on the current thread in WebFlux. Verify results via `WebTestClient` or access the Reactor Context through Spring Security Reactive mechanisms.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Mistakes and How to Handle Them
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to Fix |
 | --- | --- | --- |
-| `@WithMockUser` làm `@AuthenticationPrincipal AppUserPrincipal` nhận null | Principal mặc định là Spring `User` | Dùng `@WithUserDetails`, `user(customUserDetails)` hoặc custom factory |
-| Ép kiểu principal bị `ClassCastException` | Kiểu runtime không tương thích | Kiểm tra `Authentication.getPrincipal()` trước khi cast |
-| `@WithUserDetails` không tìm thấy bean | Test context thiếu service | Nạp bean bằng test config hoặc dùng `@SpringBootTest` |
-| Principal tùy chỉnh thiếu field | Service/factory chưa ánh xạ field | Kiểm tra constructor và mapper |
-| Authorities đúng nhưng tenant bị sai | Test chỉ cấp role mà không dựng tenant context | Tạo principal với tenant đúng và kiểm tra policy |
-| `@WithSecurityContext` không được nhận diện | Annotation thiếu retention/runtime hoặc factory sai generic | Kiểm tra meta-annotation, `@Retention`, factory |
-| Test JWT nhưng controller yêu cầu `AppUserPrincipal` | JWT helper tạo principal JWT | Dùng JWT converter phù hợp hoặc test đúng kiểu principal |
-| WebFlux không thấy principal | Chưa tích hợp security configurer/Reactor Context | Cấu hình `WebTestClient` với Spring Security |
+| `@WithMockUser` causes `@AuthenticationPrincipal AppUserPrincipal` to be null | Default principal is Spring's `User` | Use `@WithUserDetails`, `user(customUserDetails)`, or a custom factory |
+| Casting principal throws `ClassCastException` | Incompatible runtime type | Inspect `Authentication.getPrincipal()` before casting |
+| `@WithUserDetails` cannot find the bean | Test context lacks the service | Load the bean via test config or use `@SpringBootTest` |
+| Custom principal is missing a field | Service/factory failed to map the field | Check constructors and mappers |
+| Authorities are right yet tenant check fails | Test granted roles without setting tenant context | Build the principal with the right tenant and verify the policy |
+| `@WithSecurityContext` is not recognized | Annotation lacks runtime retention or factory has wrong generic type | Check meta-annotation, `@Retention`, and factory |
+| JWT test fails because controller expects `AppUserPrincipal` | JWT helper creates a `Jwt` principal | Use the matching JWT converter or test the right principal type |
+| WebFlux does not see the principal | Missing security configurer / Reactor Context integration | Configure `WebTestClient` with Spring Security |
 
-Khi test thất bại, hãy xác minh theo thứ tự: **kiểu runtime của principal → nguồn tạo principal → authorities → thuộc tính nghiệp vụ → security chain hoặc method security**. Cách này tách lỗi sai kiểu principal khỏi lỗi phân quyền.
+When a test fails, verify in order: **runtime type of the principal → where the principal was created → authorities → domain attributes → security chain or method security**. This separates principal-type errors from authorization failures.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercise
 
-Ứng dụng đa tenant có `AppUserPrincipal` gồm `accountId`, `tenantId`, `username` và authorities. Endpoint:
+A multi-tenant application has `AppUserPrincipal` containing `accountId`, `tenantId`, `username`, and authorities. Endpoints:
 
-- `GET /tenant/{tenantId}/reports` yêu cầu `report:read` và người dùng thuộc đúng tenant.
-- `POST /tenant/{tenantId}/reports/publish` yêu cầu `report:publish` và CSRF hợp lệ.
+- `GET /tenant/{tenantId}/reports` requires `report:read` and the user belonging to that tenant.
+- `POST /tenant/{tenantId}/reports/publish` requires `report:publish` and valid CSRF.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Tạo `AppUserPrincipal implements UserDetails` với `accountId` và `tenantId`.
-2. Dùng `UserDetailsService` trả về principal đó; viết test bằng `@WithUserDetails`.
-3. Dùng `user(customUserDetails)` để tạo hai request có tenant khác nhau và so sánh kết quả.
-4. Tạo annotation `@WithAppUser` bằng `@WithSecurityContext` để tái sử dụng fixture.
-5. Viết ca đúng tenant được phép và sai tenant bị từ chối.
-6. Thử `@WithMockUser` trên controller yêu cầu `AppUserPrincipal`; xác định hành vi khi principal sai kiểu.
-7. Nếu API dùng JWT, tạo test `jwt()` và kiểm tra claim `tenant_id`; viết test riêng cho converter ánh xạ claim thành principal/authority.
+1. Create `AppUserPrincipal implements UserDetails` with `accountId` and `tenantId`.
+2. Have `UserDetailsService` return that principal; write a test using `@WithUserDetails`.
+3. Use `user(customUserDetails)` to build two requests with different tenants and compare outcomes.
+4. Create a `@WithAppUser` annotation using `@WithSecurityContext` to reuse fixtures.
+5. Write tests where a matching tenant is allowed and a mismatched tenant is denied.
+6. Try `@WithMockUser` against a controller expecting `AppUserPrincipal`; observe the behavior when the principal type mismatches.
+7. If the API uses JWT, write a `jwt()` test inspecting the `tenant_id` claim; write a separate test for the converter mapping claims into the principal/authorities.
 
-**Câu hỏi tự kiểm tra:** Có thể dùng `@WithMockUser(username = "mai")` rồi ép principal thành `AppUserPrincipal` không? **Không.** Annotation này tạo principal mặc định kiểu `User`; muốn principal tùy chỉnh, hãy tạo đúng kiểu bằng `@WithUserDetails`, request post-processor hoặc `@WithSecurityContext`.
+**Self-check question:** Can you use `@WithMockUser(username = "mai")` and cast the principal to `AppUserPrincipal`? **No.** This annotation creates a default `User` principal; to get a custom principal, create the exact type using `@WithUserDetails`, a request post-processor, or `@WithSecurityContext`.
 
-## 13. Ghi nhớ
+## 13. Takeaway
 
-`@WithMockUser` chỉ tạo principal mặc định kiểu `org.springframework.security.core.userdetails.User`, vì vậy nó không thể cung cấp các trường riêng của principal ứng dụng. Khi principal tùy chỉnh triển khai `UserDetails`, dùng `@WithUserDetails` để tải từ service hoặc `user(customUserDetails)` để gắn vào từng request `MockMvc`. Khi cần factory riêng, tạo annotation bằng `@WithSecurityContext`. Với JWT/OAuth2/OIDC, chọn helper tương ứng với kiểu principal; và luôn kiểm tra cả kiểu principal lẫn authorities trước khi kết luận endpoint được bảo vệ đúng.
+`@WithMockUser` only creates a default principal of type `org.springframework.security.core.userdetails.User`, so it cannot provide custom application-specific principal fields. When a custom principal implements `UserDetails`, use `@WithUserDetails` to load it from a service or `user(customUserDetails)` to attach it per `MockMvc` request. When a custom factory is needed, create an annotation with `@WithSecurityContext`. For JWT/OAuth2/OIDC, pick the helper matching the principal type, and always verify both principal type and authorities before concluding an endpoint is properly protected.

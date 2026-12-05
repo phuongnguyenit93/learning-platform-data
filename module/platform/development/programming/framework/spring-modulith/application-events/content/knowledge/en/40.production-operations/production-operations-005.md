@@ -1,425 +1,425 @@
-# Xử lý backlog
+# Handling Backlogs
 
-Backlog xuất hiện khi tốc độ event được tạo ra lớn hơn tốc độ các listener hoặc consumer xử lý trong một khoảng thời gian. Một lượng message chờ nhỏ có thể là bình thường trong giờ cao điểm; backlog trở thành sự cố khi tuổi message vượt SLA, số lượng tiếp tục tăng, hoặc các bước nghiệp vụ downstream bị chậm và không hoàn tất.
+A backlog appears when the rate at which events are produced exceeds the rate at which listeners or consumers process them over a sustained period. A small queue of pending messages can be normal during peak hours; a backlog becomes an incident when message age breaches the SLA, the count keeps climbing, or downstream business steps slow down and fail to complete.
 
-Trong ứng dụng Spring Modulith, backlog có thể nằm ở nhiều nơi: publication nội bộ chưa hoàn tất trong Event Publication Registry, bản ghi chưa gửi trong outbox, queue hoặc topic của broker, retry store, dead-letter queue (DLQ), hay công việc cập nhật projection. Mỗi nơi có cơ chế phục hồi và nguồn sự thật khác nhau. Không thể xử lý tất cả bằng cách tăng consumer hoặc xóa message.
+In a Spring Modulith application, backlogs can accumulate in multiple places: incomplete internal publications in the Event Publication Registry, unsent records in an outbox, broker queues or topics, retry stores, dead-letter queues (DLQs), or projection update tasks. Each location has a different recovery mechanism and source of truth. You cannot resolve all of them simply by adding consumers or deleting messages.
 
-Bài này trình bày cách phát hiện, phân loại, khoanh vùng và drain backlog trong production; cách khôi phục throughput mà vẫn giữ idempotency, thứ tự và transaction semantics; cùng cách xác nhận hệ thống đã trở lại trạng thái ổn định.
+This article explains how to detect, classify, isolate, and drain backlogs in production; how to restore throughput while preserving idempotency, ordering, and transaction semantics; and how to verify that the system has returned to a healthy state.
 
-## 1. Backlog là gì và khi nào trở thành sự cố?
+## 1. What is a backlog and when does it become an incident?
 
-Backlog là tập event hoặc publication đang chờ được xử lý. Một hệ thống bất đồng bộ thường có độ trễ tự nhiên: producer commit trước, listener xử lý sau. Vì vậy, chỉ nhìn thấy message đang chờ không đủ để kết luận có sự cố.
+A backlog is a set of events or publications waiting to be processed. An asynchronous system naturally exhibits some lag: producers commit first and listeners process afterward. Therefore, merely seeing pending messages is not enough to declare an incident.
 
-Cần đánh giá backlog theo ít nhất bốn khía cạnh:
+Evaluate a backlog across at least four dimensions:
 
-- **Số lượng:** còn bao nhiêu publication hoặc message chưa hoàn tất?
-- **Tuổi:** message cũ nhất đã chờ bao lâu?
-- **Xu hướng:** backlog đang tăng, ổn định hay giảm?
-- **SLA nghiệp vụ:** độ trễ hiện tại có vượt thời gian xử lý mà nghiệp vụ chấp nhận không?
+- **Count:** how many publications or messages remain incomplete?
+- **Age:** how long has the oldest message been waiting?
+- **Trend:** is the backlog growing, flat, or shrinking?
+- **Business SLA:** does current latency exceed the processing window acceptable to the business?
 
-Ví dụ, queue có 50.000 message nhưng consumer đang xử lý nhanh và tuổi message cũ nhất chỉ vài giây có thể chỉ là đỉnh tải ngắn. Ngược lại, queue chỉ có 200 message nhưng message cũ nhất đã chờ hai giờ có thể là sự cố nghiêm trọng nếu đó là event thanh toán hoặc xác nhận đơn hàng.
+For example, a queue holding 50,000 messages while consumers are processing rapidly and the oldest message is only a few seconds old may just reflect a short traffic spike. Conversely, a queue with only 200 messages where the oldest has waited two hours can be a severe incident if those are payment or order confirmation events.
 
-Một backlog có thể gây ra các hệ quả:
+A backlog can cause several consequences:
 
-- Projection và read model bị stale.
-- Quy trình saga bị kẹt ở trạng thái chờ.
-- Notification hoặc integration tới hệ thống khác bị trễ.
-- Retry làm tăng tải lên database và broker.
-- Message hết retention trước khi được xử lý.
-- Các event đến sai thứ tự hoặc side effect bị thực hiện lặp khi phục hồi.
+- Projections and read models become stale.
+- Saga workflows get stuck in waiting states.
+- Notifications or integrations with external systems are delayed.
+- Retries amplify load on databases and brokers.
+- Messages hit retention limits before being processed.
+- Events arrive out of order or side effects execute repeatedly during recovery.
 
-Định nghĩa ngưỡng cảnh báo theo tuổi và tốc độ tăng, không chỉ theo queue depth.
+Define alert thresholds by age and growth rate, not by queue depth alone.
 
-## 2. Phân biệt nơi backlog đang tồn tại
+## 2. Identifying where the backlog resides
 
-Trước khi hành động, xác định backlog nằm ở tầng nào. Cùng một event có thể đi qua nhiều tầng và mỗi tầng có metric riêng.
+Before taking action, determine which layer holds the backlog. The same event can pass through multiple layers, each with its own metrics.
 
-| Vị trí | Dấu hiệu | Nguồn kiểm tra |
+| Location | Symptoms | Inspection source |
 |---|---|---|
-| Spring Modulith Event Publication Registry | Publication của listener chưa hoàn tất | Registry và trạng thái theo listener |
-| Transactional outbox | Bản ghi PENDING/FAILED chưa được relay gửi | Outbox table và relay metrics |
-| RabbitMQ | Ready/unacked message tăng | Queue metrics, consumer và broker |
-| Kafka | Consumer lag tăng | Consumer group offsets và partition lag |
-| Retry/delayed queue | Message chờ tới thời điểm retry | Retry metadata và queue |
-| DLQ/quarantine | Message bị tách khỏi luồng xử lý bình thường | DLQ depth, error category |
-| Projection/read model | Event đã nhận nhưng projection chưa bắt kịp | Projection checkpoint/version và lag |
+| Spring Modulith Event Publication Registry | Listener publications remain incomplete | Registry and per-listener state |
+| Transactional outbox | `PENDING`/`FAILED` records not yet sent by relay | Outbox table and relay metrics |
+| RabbitMQ | Ready/unacked messages climbing | Queue metrics, consumers, and broker |
+| Kafka | Consumer lag climbing | Consumer group offsets and partition lag |
+| Retry/delayed queue | Messages waiting until retry time | Retry metadata and queues |
+| DLQ/quarantine | Messages separated from normal flow | DLQ depth, error categories |
+| Projection/read model | Events received, but projection lags behind | Projection checkpoint/version and lag |
 
-Event Publication Registry theo dõi việc giao application event tới từng listener nội bộ. Nó không mặc nhiên là event store lưu toàn bộ lịch sử event đã hoàn tất. Outbox lưu công việc cần gửi ra transport theo thiết kế của ứng dụng. Broker lưu message theo retention và acknowledgement semantics của broker.
+The Event Publication Registry tracks delivery of application events to individual internal listeners. It is not by default an event store retaining a full history of completed events. An outbox stores outbound transport work per application design. The broker stores messages according to broker retention and acknowledgement semantics.
 
-Không cộng các con số ở mọi tầng thành một backlog tổng nếu chúng mô tả cùng một event ở các giai đoạn khác nhau. Hãy gắn eventId, correlationId, listener/consumer và aggregateId để nối các tầng mà không đếm trùng.
+Do not sum numbers across all layers into a single total backlog if they describe the same event at different stages. Carry `eventId`, `correlationId`, listener/consumer, and `aggregateId` to correlate layers without double-counting.
 
-## 3. Đo baseline và xác định mức độ ưu tiên
+## 3. Capturing a baseline and prioritizing
 
-Trước khi drain, lưu lại trạng thái hiện tại để có thể đánh giá tiến triển và xác định thời điểm backlog bắt đầu tăng.
+Before draining, capture the current state so you can measure progress and pinpoint when the backlog began building.
 
-Các chỉ số nên thu thập:
+Metrics to gather:
 
-- Tổng số message/publication đang chờ theo từng listener hoặc consumer.
-- Tuổi message cũ nhất và phân phối tuổi P50/P95/P99.
-- Arrival rate: số event được tạo mỗi giây/phút.
-- Completion rate: số event xử lý thành công mỗi giây/phút.
-- Retry rate, redelivery rate và số message vào DLQ.
-- Số consumer/worker đang hoạt động và trạng thái health.
-- Processing latency và error rate theo event type.
-- Outbox age, publication incomplete age và consumer lag.
-- Database CPU, I/O, lock wait, connection pool và broker resource usage.
+- Total pending messages/publications per listener or consumer.
+- Oldest message age and age distribution (P50/P95/P99).
+- Arrival rate: events created per second/minute.
+- Completion rate: events processed successfully per second/minute.
+- Retry rate, redelivery rate, and DLQ inflow rate.
+- Active consumer/worker counts and health status.
+- Processing latency and error rate by event type.
+- Outbox age, incomplete publication age, and consumer lag.
+- Database CPU, I/O, lock waits, connection pool, and broker resource utilization.
 
-Có thể xếp mức ưu tiên theo tác động nghiệp vụ:
+Prioritize by business impact:
 
-| Mức | Tình huống | Hướng xử lý |
+| Severity | Situation | Action |
 |---|---|---|
-| Khẩn cấp | Event thanh toán/đơn hàng vượt SLA, side effect có nguy cơ sai | Bảo vệ dữ liệu, khoanh vùng, xử lý có kiểm soát |
-| Cao | Backlog tăng liên tục, oldest age tiến gần SLA | Khôi phục throughput và xử lý nguyên nhân |
-| Trung bình | Backlog tăng theo đỉnh tải nhưng vẫn drain được | Theo dõi, điều chỉnh capacity |
-| Thấp | Backlog nhỏ, tuổi thấp, completion rate cao hơn arrival rate | Theo dõi bình thường |
+| Critical | Payment/order events breaching SLA, risk of incorrect side effects | Protect data, isolate, process under strict control |
+| High | Backlog growing steadily, oldest age approaching SLA | Restore throughput and fix root cause |
+| Medium | Backlog rises during traffic peaks but still drains | Monitor, tune capacity |
+| Low | Small backlog, low age, completion rate exceeds arrival rate | Routine monitoring |
 
-Ghi lại thời điểm, môi trường, event type, listener, queue/topic và thay đổi triển khai gần nhất. Dữ liệu này giúp liên hệ backlog với một producer mới, một consumer lỗi hoặc một dependency vừa suy giảm.
+Record the timestamp, environment, event types, listeners, queues/topics, and recent deployments. This data helps correlate the backlog with a new producer, a buggy consumer, or a degraded dependency.
 
-## 4. Tính tốc độ drain và thời gian phục hồi
+## 4. Calculating drain rate and recovery time
 
-Để backlog giảm, completion rate phải lớn hơn arrival rate trong khoảng thời gian đủ dài.
+For a backlog to shrink, the completion rate must exceed the arrival rate for long enough.
 
-Nếu B là số message đang chờ, lambda là arrival rate và mu là completion rate, tốc độ giảm ròng là mu trừ lambda, với điều kiện mu lớn hơn lambda.
+If $B$ is the number of waiting messages, $\lambda$ is the arrival rate, and $\mu$ is the completion rate, the net drain rate is $\mu - \lambda$, provided $\mu > \lambda$.
 
-Thời gian drain gần đúng:
+Approximate drain time:
 
 \[
 T \approx \frac{B}{\mu - \lambda}
 \]
 
-Ví dụ backlog có 120.000 message, producer tiếp tục tạo 40 message/giây và consumer xử lý 100 message/giây. Tốc độ giảm ròng là 60 message/giây; thời gian drain lý tưởng khoảng 2.000 giây, chưa tính retry, message nặng và biến động tải.
+For example, suppose a backlog has 120,000 messages, the producer keeps emitting 40 messages/second, and consumers process 100 messages/second. The net drain rate is 60 messages/second; ideal drain time is roughly 2,000 seconds, excluding retries, heavy messages, and traffic fluctuations.
 
-Nếu completion rate chỉ bằng arrival rate, backlog không giảm. Nếu completion rate thấp hơn arrival rate, tăng số worker một chút có thể chỉ làm backlog tiếp tục tăng chậm hơn.
+If the completion rate merely equals the arrival rate, the backlog will not shrink. If the completion rate is lower than the arrival rate, adding a few workers may only slow down how fast the backlog grows.
 
-Đây là ước lượng để lập kế hoạch. Trong thực tế, đo tốc độ theo từng event type/partition và tính đến giới hạn downstream, retry, lock contention và thời gian xử lý không đồng đều.
+This is a planning estimate. In practice, measure rates per event type/partition and account for downstream limits, retries, lock contention, and uneven processing times.
 
-## 5. Chẩn đoán nguyên nhân trước khi tăng consumer
+## 5. Diagnosing the root cause before adding consumers
 
-Backlog thường là triệu chứng của một bottleneck hoặc lỗi lặp lại. Các nguyên nhân phổ biến:
+A backlog is usually a symptom of a bottleneck or recurring error. Common causes:
 
-- Consumer bị dừng, crash hoặc không được đăng ký.
-- Listener liên tục ném exception do bug hoặc dữ liệu không hợp lệ.
-- Database chậm, connection pool cạn hoặc lock contention.
-- Broker không cấp message do thiếu quyền, sai binding hoặc consumer không hoạt động.
-- Một partition/queue có tải lệch hoặc hot key.
-- Executor hết thread hoặc queue nội bộ bị đầy.
-- External API bị throttling hoặc timeout.
-- Message quá lớn làm deserialize/GC tốn thời gian.
-- Retry policy requeue quá nhanh gây vòng lặp nóng.
-- Deployment mới tạo ra event type hoặc schema version consumer chưa hỗ trợ.
+- Consumers stopped, crashed, or failed to register.
+- Listeners repeatedly throw exceptions due to bugs or invalid data.
+- Database slowdown, connection pool exhaustion, or lock contention.
+- Broker stops delivering messages due to missing permissions, misconfigured bindings, or inactive consumers.
+- Skewed partition/queue load or a hot key.
+- Executor out of threads or internal queue full.
+- External API throttling or timeouts.
+- Oversized messages inflating deserialization/GC overhead.
+- Retry policy requeuing immediately, causing a hot loop.
+- New deployment emitting an event type or schema version consumers do not yet support.
 
-Đi theo chuỗi xử lý:
+Walk through the processing chain:
 
-1. Producer có tạo event đúng tốc độ không?
-2. Publication/outbox có được ghi thành công không?
-3. Relay có gửi được message và nhận confirm không?
-4. Broker có route message tới đúng queue/topic không?
-5. Consumer có nhận message không?
-6. Listener có bắt đầu xử lý và commit side effect không?
-7. Ack/completion có được ghi nhận không?
+1. Are producers generating events at the expected rate?
+2. Are publications/outbox records committed successfully?
+3. Can the relay send messages and receive confirms?
+4. Is the broker routing messages to the right queue/topic?
+5. Are consumers receiving messages?
+6. Do listeners start processing and commit side effects?
+7. Are acks/completions recorded?
 
-Tìm exception đầu tiên trong chuỗi, không chỉ exception cuối cùng sau nhiều lần retry. Nếu tất cả message của một event type cùng lỗi deserialize, tăng consumer sẽ làm lỗi lặp nhanh hơn.
+Look for the first exception in the chain, not just the final exception after many retries. If every message of an event type fails deserialization, adding consumers only repeats the failure faster.
 
-## 6. Khoanh vùng và bảo vệ hệ thống
+## 6. Isolating and protecting the system
 
-Trong lúc điều tra, tránh để backlog làm sập database hoặc dependency downstream.
+While investigating, keep the backlog from crashing the database or downstream dependencies.
 
-Các biện pháp có thể áp dụng tùy kiến trúc:
+Measures to apply depending on architecture:
 
-- Giới hạn concurrency hoặc prefetch để giảm áp lực lên database.
-- Tạm dừng consumer của event type gây lỗi nếu xử lý tiếp có thể tạo side effect sai.
-- Giới hạn tốc độ producer hoặc áp dụng admission control khi downstream không đáp ứng.
-- Tách queue/worker theo nhóm event có SLA khác nhau.
-- Dùng circuit breaker cho dependency ngoài đang lỗi.
-- Giữ outbox bền vững khi broker tạm thời không sẵn sàng.
-- Cô lập message poison vào DLQ/quarantine thay vì retry vô hạn.
-- Bảo vệ connection pool và tài nguyên dùng chung cho request đồng bộ.
+- Cap concurrency or prefetch to relieve database pressure.
+- Pause consumers of a failing event type if continuing would produce corrupted side effects.
+- Throttle producers or apply admission control when downstream cannot keep up.
+- Separate queues/workers for event groups with different SLAs.
+- Apply circuit breakers to failing external dependencies.
+- Keep the outbox durable while the broker is temporarily unavailable.
+- Quarantine poison messages to a DLQ instead of retrying indefinitely.
+- Protect shared connection pools and resources needed by synchronous requests.
 
-Không pause toàn bộ consumer nếu chỉ một nhóm event gây lỗi và các nhóm khác vẫn an toàn. Ngược lại, nếu database là bottleneck chung, tăng concurrency ở từng queue có thể làm ảnh hưởng toàn bộ ứng dụng.
+Do not pause all consumers if only one event group is failing while others remain healthy. Conversely, if the database is a shared bottleneck, raising concurrency across individual queues can degrade the entire application.
 
-Trước khi dừng hoặc restart consumer, kiểm tra acknowledgement mode, unacked message và shutdown behavior để hiểu message sẽ được commit, requeue hay redeliver.
+Before stopping or restarting consumers, verify acknowledgement modes, unacked messages, and shutdown behavior so you know whether messages will be committed, requeued, or redelivered.
 
-## 7. Khôi phục backlog của Spring Modulith Event Publication Registry
+## 7. Recovering a Spring Modulith Event Publication Registry backlog
 
-Trong Spring Modulith, Event Publication Registry theo dõi publication tới các transactional listener. Nếu listener thất bại, publication có thể còn ở trạng thái chưa hoàn tất để ứng dụng điều tra và resubmit theo API của phiên bản đang dùng.
+In Spring Modulith, the Event Publication Registry tracks publications to transactional listeners. If a listener fails, publications remain incomplete so the application can inspect and resubmit them using the API of the version in use.
 
-Quy trình phục hồi:
+Recovery workflow:
 
-1. Xác định listener có nhiều publication chưa hoàn tất.
-2. Lấy mẫu event và exception để tìm nguyên nhân gốc.
-3. Kiểm tra listener bean, transaction, database và event contract.
-4. Sửa lỗi code/cấu hình hoặc khôi phục dependency.
-5. Xác minh listener xử lý thành công một event đại diện.
-6. Resubmit publication theo API công khai được hỗ trợ.
-7. Theo dõi số publication chưa hoàn tất và tuổi bản ghi giảm.
-8. Kiểm tra side effect nghiệp vụ và duplicate.
+1. Identify listeners with high counts of incomplete publications.
+2. Sample events and exceptions to determine the root cause.
+3. Inspect listener beans, transactions, database, and event contracts.
+4. Fix the code/configuration bug or restore the dependency.
+5. Verify the listener successfully processes a representative event.
+6. Resubmit publications via the supported public API.
+7. Watch incomplete publication counts and record ages drop.
+8. Verify business side effects and check for duplicates.
 
-Spring Modulith cung cấp API IncompleteEventPublications để truy vấn/resubmit publication chưa hoàn tất; tên method và overload cần đối chiếu đúng phiên bản dependency. Không tự cập nhật hoặc xóa hàng trong bảng registry bằng SQL để ép trạng thái hoàn tất.
+Spring Modulith provides the `IncompleteEventPublications` API to query/resubmit incomplete publications; verify exact method names and overloads against your dependency version. Never manually update or delete rows in registry tables via SQL to force completion state.
 
-Publication thường được theo dõi theo listener. Một event có thể đã hoàn tất ở listener A nhưng vẫn chưa hoàn tất ở listener B. Chỉ phục hồi listener lỗi và giữ nguyên kết quả đã hoàn tất của listener khác theo semantics framework.
+Publications are typically tracked per listener. An event may have completed for listener A while still remaining incomplete for listener B. Recover only the failing listener and preserve completed results for other listeners per framework semantics.
 
-Registry không tự bảo đảm listener idempotent. Trường hợp listener đã commit side effect nhưng lỗi xảy ra trước khi publication được đánh dấu hoàn tất có thể dẫn tới xử lý lại. Listener cần deduplicate bằng event ID hoặc khóa nghiệp vụ và cập nhật dedupe record cùng transaction với side effect khi có thể.
+The registry does not automatically make listeners idempotent. When a listener commits side effects but fails before the publication is marked completed, redelivery can occur. Listeners must deduplicate using event IDs or business keys and update the deduplication record in the same transaction as side effects whenever possible.
 
-## 8. Khôi phục backlog của transactional outbox
+## 8. Recovering a transactional outbox backlog
 
-Outbox relay đọc các bản ghi cần gửi và publish tới broker. Backlog outbox có thể tăng dù broker vẫn khỏe nếu relay dừng, credential sai, publisher confirm không đến hoặc message không được route.
+The outbox relay reads outbound records and publishes them to the broker. An outbox backlog can grow even when the broker is healthy if the relay stopped, credentials are wrong, publisher confirms fail to arrive, or messages are unroutable.
 
-Kiểm tra:
+Check:
 
-- Số record PENDING/FAILED và tuổi record cũ nhất.
-- Relay process, lease/claim và số worker.
-- Kết nối broker, quyền publish và virtual host.
-- Exchange/topic, routing key, mandatory return.
-- Publisher confirm ACK/NACK/timeout.
-- Retry count và lỗi gần nhất.
-- Transaction cập nhật trạng thái SENT.
+- Counts of `PENDING`/`FAILED` records and age of the oldest record.
+- Relay process health, leases/claims, and worker count.
+- Broker connectivity, publish permissions, and virtual host.
+- Exchange/topic, routing key, and mandatory returns.
+- Publisher confirm ACK/NACK/timeouts.
+- Retry counts and latest errors.
+- Transactions updating state to `SENT`.
 
-Chỉ đánh dấu outbox record SENT theo semantics gửi đã được xác nhận. Nếu broker confirm thành công nhưng relay dừng trước khi cập nhật trạng thái, record có thể được gửi lại. Đây là cửa sổ duplicate cần consumer idempotent xử lý.
+Mark an outbox record as `SENT` only according to confirmed delivery semantics. If the broker confirms receipt but the relay crashes before updating state, the record may be sent again. This duplicate window requires idempotent consumers.
 
-Khi relay phục hồi, tăng throughput từ từ và theo dõi broker/consumer capacity. Không chạy nhiều relay trên cùng tập record nếu cơ chế claim không bảo đảm phân phối công việc an toàn.
+As the relay recovers, ramp up throughput gradually and monitor broker/consumer capacity. Do not run multiple relays over the same records unless the claiming mechanism guarantees safe work distribution.
 
-Outbox là nguồn công việc cần gửi, không phải bằng chứng consumer đã xử lý. Sau khi outbox hết PENDING, vẫn cần theo dõi queue/topic lag và kết quả consumer.
+The outbox represents work to be sent, not proof that consumers have processed it. After outbox `PENDING` counts drop to zero, continue monitoring queue/topic lag and consumer outcomes.
 
-## 9. Khôi phục backlog RabbitMQ
+## 9. Recovering a RabbitMQ backlog
 
-Với RabbitMQ, phân biệt ready message và unacknowledged message:
+With RabbitMQ, distinguish ready messages from unacknowledged messages:
 
-- **Ready:** broker đang giữ message chờ consumer nhận.
-- **Unacked:** consumer đã nhận nhưng chưa ack/nack.
-- **DLQ:** message đã được dead-letter theo policy.
+- **Ready:** the broker is holding messages waiting for a consumer to fetch them.
+- **Unacked:** consumers fetched the messages, but have not yet acked/nacked them.
+- **DLQ:** messages dead-lettered per policy.
 
-Nếu ready tăng, kiểm tra consumer count, routing, queue binding, prefetch và tốc độ xử lý. Nếu unacked tăng, consumer có thể đang xử lý chậm, bị treo hoặc giữ message quá lâu trước khi ack.
+If ready messages climb, check consumer count, routing, queue bindings, prefetch, and processing speed. If unacked messages climb, consumers may be processing slowly, hung, or holding messages too long before acking.
 
-Các bước thường dùng:
+Common steps:
 
-1. Xác minh consumer đang kết nối đúng virtual host và queue.
-2. Kiểm tra ready, unacked, redelivery và consumer utilization.
-3. Kiểm tra prefetch để tránh một consumer giữ quá nhiều message.
-4. Xác minh listener commit transaction trước acknowledgement theo thiết kế.
-5. Kiểm tra retry/DLX và lỗi đầu tiên.
-6. Tăng consumer có kiểm soát nếu downstream còn capacity.
-7. Theo dõi queue depth và oldest message age trong quá trình drain.
+1. Verify consumers are connected to the right virtual host and queue.
+2. Check ready, unacked, redelivery rates, and consumer utilization.
+3. Inspect prefetch so a single consumer does not hoard too many messages.
+4. Verify listeners commit transactions before acknowledgement per design.
+5. Check retry/DLX behavior and the initial failure.
+6. Scale consumers in a controlled manner if downstream still has capacity.
+7. Monitor queue depth and oldest message age while draining.
 
-Không purge queue để làm số liệu về 0 nếu chưa xác định message có thể bỏ. Purge là thao tác loại bỏ message và có thể làm mất event nghiệp vụ. Chỉ dùng khi có quyết định nghiệp vụ rõ, có audit và đã xác định side effect.
+Never purge a queue just to zero out metrics without confirming the messages can be discarded. Purging removes messages and can permanently lose business events. Only use it with an explicit business decision, audit trail, and verified side-effect impact.
 
-Nếu queue depth giảm nhưng unacked tăng, backlog chưa thực sự được giải quyết; message chỉ chuyển từ broker-ready sang consumer-in-flight.
+If queue depth falls while unacked rises, the backlog is not actually solved; messages merely shifted from broker-ready to consumer-in-flight.
 
-## 10. Khôi phục backlog Kafka
+## 10. Recovering a Kafka backlog
 
-Với Kafka, backlog thường được quan sát qua consumer lag: chênh lệch giữa offset mới nhất của partition và offset đã commit bởi consumer group.
+With Kafka, backlogs are commonly observed via consumer lag: the difference between a partition's latest offset and the offset committed by the consumer group.
 
-Kiểm tra:
+Check:
 
-- Lag theo từng partition, không chỉ tổng group.
-- Consumer group có đủ member và partition assignment không.
-- Một partition có hot key hoặc event nặng không.
-- Consumer poll, processing latency và commit interval.
-- Rebalance liên tục hoặc lỗi heartbeat.
-- Retention của topic và nguy cơ dữ liệu hết hạn trước khi đọc.
-- Dead-letter topic và retry topic nếu có.
+- Per-partition lag, not just the group total.
+- Whether the consumer group has enough members and partition assignments.
+- Whether one partition has a hot key or heavy events.
+- Consumer polling, processing latency, and commit intervals.
+- Frequent rebalances or heartbeat errors.
+- Topic retention and the risk of records expiring before being read.
+- Dead-letter topics and retry topics, if present.
 
-Tăng số consumer không luôn tăng throughput. Trong một consumer group, số consumer hữu ích bị giới hạn bởi số partition được gán; consumer vượt quá số partition có thể idle. Nếu một partition nóng, cần xem key distribution và thời gian xử lý của record trên partition đó.
+Adding consumers does not always raise throughput. Within a consumer group, useful consumers are capped by assigned partitions; extra consumers sit idle. If a single partition is hot, inspect key distribution and processing duration for records on that partition.
 
-Không reset offset tùy tiện để “bỏ qua backlog”. Reset offset về phía trước có thể bỏ mất event chưa xử lý; reset về phía sau có thể replay side effect. Mọi thay đổi offset cần có phạm vi, event range, idempotency và kế hoạch đối chiếu rõ ràng.
+Never reset offsets arbitrarily to "skip the backlog." Advancing offsets skips unprocessed events; rewinding offsets replays side effects. Any offset adjustment requires an explicit scope, event range, idempotency verification, and reconciliation plan.
 
-Theo dõi lag theo partition và oldest record age. Tổng lag giảm có thể che giấu một partition vẫn bị kẹt.
+Monitor lag per partition and oldest record age. Falling total lag can conceal a single stuck partition.
 
-## 11. Phân loại retry và message poison
+## 11. Classifying retries and poison messages
 
-Một message poison là message liên tục thất bại do payload, schema, dữ liệu hoặc logic cố định. Retry không giới hạn sẽ chiếm capacity và làm các message hợp lệ phía sau bị chậm.
+A poison message is one that repeatedly fails due to a fixed payload, schema, data, or logic error. Unbounded retries consume capacity and stall valid messages behind it.
 
-Phân loại lỗi:
+Error classification:
 
-| Loại lỗi | Ví dụ | Hướng xử lý |
+| Error type | Example | Handling strategy |
 |---|---|---|
-| Tạm thời | Timeout database, broker reconnect | Retry có backoff và giới hạn |
-| Dependency unavailable | External API outage | Circuit breaker, retry theo SLA |
-| Contract/schema | Version không hỗ trợ, deserialize lỗi | Quarantine/DLQ, cập nhật consumer hoặc contract |
-| Dữ liệu nghiệp vụ | Thiếu tham chiếu bắt buộc, trạng thái không hợp lệ | Điều tra, sửa dữ liệu hoặc compensation |
-| Bug code | Null pointer, mapping lỗi | Dừng retry nóng, sửa và deploy bản mới |
+| Transient | Database timeout, broker reconnect | Retry with backoff and limit |
+| Dependency unavailable | External API outage | Circuit breaker, SLA-aligned retry |
+| Contract/schema | Unsupported version, deserialization failure | Quarantine/DLQ, update consumer or contract |
+| Business data | Missing required reference, invalid state | Investigate, fix data or compensate |
+| Code bug | Null pointer, mapping error | Stop hot retries, fix and deploy patch |
 
-Một policy thường gồm số lần thử tối đa, exponential backoff, jitter, phân loại exception và DLQ. Không dùng requeue ngay lập tức không giới hạn.
+A policy typically includes max attempts, exponential backoff, jitter, exception classification, and a DLQ. Never configure unbounded immediate requeues.
 
-Khi đưa message vào DLQ, lưu eventId, eventType, schemaVersion, correlationId, consumer, attempt count, timestamp và error category. Hạn chế lưu payload nhạy cảm trong log; payload gốc có thể được giữ trong vùng quarantine có quyền truy cập và retention phù hợp.
+When routing a message to the DLQ, record `eventId`, `eventType`, `schemaVersion`, `correlationId`, `consumer`, `attemptCount`, `timestamp`, and error category. Avoid dumping sensitive payloads into logs; keep original payloads in a quarantine store with proper access controls and retention.
 
-## 12. Drain DLQ và replay an toàn
+## 12. Draining DLQs and replaying safely
 
-DLQ là nơi cô lập message thất bại, không phải thùng rác. Trước khi replay:
+A DLQ is a quarantine for failed messages, not a trash bin. Before replaying:
 
-1. Phân nhóm lỗi theo nguyên nhân và event version.
-2. Xác định message có side effect nào đã xảy ra trước khi lỗi không.
-3. Sửa nguyên nhân ở consumer, dữ liệu hoặc dependency.
-4. Xác minh decoder hỗ trợ schema version của message.
-5. Chọn một nhóm nhỏ để replay thử.
-6. Kiểm tra idempotency và trạng thái nghiệp vụ.
-7. Replay theo batch có giới hạn.
-8. Theo dõi success/failure và giữ lại message vẫn lỗi.
+1. Group failures by root cause and event version.
+2. Check whether any side effects already occurred before failure.
+3. Fix the root cause in the consumer, data, or dependency.
+4. Verify decoders support the message's schema version.
+5. Select a small sample batch for a trial replay.
+6. Verify idempotency and resulting business state.
+7. Replay in bounded batches.
+8. Monitor success/failure rates and keep messages that still fail isolated.
 
-Không replay toàn bộ DLQ ngay sau khi deploy nếu chưa kiểm tra mẫu. Một lỗi contract cố định có thể làm DLQ tăng trở lại rất nhanh.
+Never replay the entire DLQ immediately after a deployment without testing a sample first. A persistent contract bug can refill the DLQ very quickly.
 
-Khi replay cùng một event, giữ eventId gốc để deduplication nhận diện duplicate. Nếu cần phân biệt lần chạy phục hồi, thêm replayRunId hoặc recoveryRunId ở metadata vận hành; không tạo eventId mới để biến một message cũ thành event nghiệp vụ mới.
+When replaying the same event, preserve the original `eventId` so deduplication catches duplicates. If you need to distinguish recovery runs, attach a `replayRunId` or `recoveryRunId` in operational metadata; never generate a new `eventId` that turns an old message into a new business event.
 
-Nếu consumer đã thực hiện side effect trước khi lỗi, cần kiểm tra inbox/processed-event record hoặc trạng thái nghiệp vụ trước khi phát lại. Không giả định broker redelivery luôn đồng nghĩa side effect chưa xảy ra.
+If a consumer may have executed side effects before failing, check inbox/processed-event records or business state before replaying. Never assume broker redelivery automatically means side effects have not happened.
 
-## 13. Tăng throughput có kiểm soát
+## 13. Increasing throughput in a controlled way
 
-Sau khi xử lý nguyên nhân lỗi, có thể tăng năng lực drain. Tăng concurrency theo từng bước và đo phản ứng của toàn chuỗi.
+Once error root causes are resolved, you can increase drain capacity. Scale concurrency incrementally and measure how the full pipeline responds.
 
-Các nút điều chỉnh:
+Tuning levers:
 
-- Số consumer instance.
-- Số worker/thread trong listener executor.
-- Prefetch hoặc số message in-flight.
-- Batch size khi đọc/ghi.
-- Số partition và mức song song theo partition.
-- Connection pool database.
-- Rate limit khi gọi external API.
+- Consumer instance count.
+- Worker/thread count in listener executors.
+- Prefetch or in-flight message limits.
+- Read/write batch sizes.
+- Partition count and per-partition parallelism.
+- Database connection pools.
+- Rate limits for external API calls.
 
-Tăng worker chỉ hữu ích khi bottleneck nằm ở khả năng xử lý song song. Nếu database đã ở mức CPU cao hoặc lock wait lớn, thêm worker có thể làm completion rate giảm. Nếu external API có rate limit, cần giới hạn tốc độ gọi thay vì gửi dồn backlog.
+Adding workers only helps when the bottleneck is parallel execution capacity. If the database already has high CPU or heavy lock waits, adding workers can reduce completion rate. If an external API enforces rate limits, throttle calls instead of flooding it with the backlog.
 
-Tăng capacity theo nhịp:
+Increase capacity rhythmically:
 
-1. Ghi baseline.
-2. Tăng một tham số nhỏ.
-3. Quan sát throughput, error rate, database và broker.
-4. Giữ nếu completion rate tăng mà lỗi không tăng.
-5. Giảm lại nếu lock, timeout hoặc redelivery tăng.
-6. Lặp lại tới khi đạt drain rate an toàn.
+1. Record a baseline.
+2. Increase one parameter slightly.
+3. Observe throughput, error rates, database, and broker health.
+4. Keep the change if completion rate rises without rising errors.
+5. Dial back if locks, timeouts, or redeliveries climb.
+6. Repeat until reaching a safe drain rate.
 
-Không thay đổi đồng thời prefetch, worker count, batch size và connection pool nếu chưa có cách xác định tham số nào gây tác động.
+Never change prefetch, worker counts, batch size, and connection pool simultaneously unless you can isolate which parameter drove the impact.
 
-## 14. Bảo vệ thứ tự và tính nhất quán nghiệp vụ
+## 14. Protecting ordering and business consistency
 
-Backlog có thể làm event đến muộn hoặc sai thứ tự do retry và nhiều consumer. Một event version mới có thể được xử lý trước event version cũ của cùng aggregate nếu kiến trúc không giữ ordering.
+Backlogs can cause events to arrive late or out of order due to retries and multiple consumers. A newer event version could be processed ahead of an older event version for the same aggregate if the architecture does not enforce ordering.
 
-Các biện pháp:
+Safeguards:
 
-- Dùng aggregateVersion hoặc sequence để phát hiện event cũ/gap.
-- Partition theo aggregate key khi broker hỗ trợ ordering theo partition.
-- Dùng optimistic/pessimistic locking khi cập nhật projection.
-- Giữ event chưa thể áp dụng trong inbox chờ nếu cần đủ sequence.
-- Không bỏ qua event gap mà không có reconciliation.
-- Đảm bảo saga/process manager có trạng thái bền vững và xử lý event đến muộn.
+- Use `aggregateVersion` or sequence numbers to detect stale events or gaps.
+- Partition by aggregate key when the broker supports per-partition ordering.
+- Use optimistic/pessimistic locking when updating projections.
+- Buffer out-of-sequence events in an inbox if strict sequence completion is required.
+- Never skip event gaps without reconciliation.
+- Ensure sagas/process managers persist state durably and handle late-arriving events.
 
-Nếu cần drain nhanh, không hy sinh invariant bằng cách chạy song song các event của cùng aggregate khi chúng phải tuần tự. Có thể song song giữa các aggregate độc lập và giữ ordering trong từng aggregate.
+When draining fast, do not sacrifice invariants by running events for the same aggregate concurrently when they must stay sequential. Run independent aggregates in parallel while serializing events per aggregate.
 
-Sau khi backlog giảm, kiểm tra projection checkpoint/version và trạng thái saga. Queue hết message không chứng minh dữ liệu downstream đã đúng.
+After the backlog drains, inspect projection checkpoints/versions and saga states. Empty queues alone do not prove downstream data is consistent.
 
-## 15. Backpressure và ngăn backlog tái diễn
+## 15. Backpressure and preventing recurring backlogs
 
-Drain chỉ xử lý phần tồn đọng. Để tránh backlog quay lại, hệ thống cần điều chỉnh tốc độ producer và consumer theo capacity downstream.
+Draining only clears existing debt. To keep backlogs from returning, match producer and consumer rates to downstream capacity.
 
-Các kỹ thuật:
+Techniques:
 
-- Giới hạn tốc độ publish hoặc áp dụng admission control.
-- Tách luồng event có SLA/cost khác nhau.
-- Dùng bounded executor queue để tránh tăng memory vô hạn.
-- Dùng circuit breaker và rate limiter cho dependency ngoài.
-- Điều chỉnh batch và concurrency theo metric.
-- Autoscale consumer dựa trên lag và oldest age, có giới hạn.
-- Giữ outbox bền vững khi broker tạm thời không sẵn sàng.
-- Cảnh báo sớm khi arrival rate vượt completion rate trong một khoảng liên tục.
+- Rate-limit publishing or enforce admission control.
+- Separate event streams with different SLAs/costs.
+- Use bounded executor queues to avoid unbounded memory growth.
+- Apply circuit breakers and rate limiters for external dependencies.
+- Tune batching and concurrency based on metrics.
+- Autoscale consumers on lag and oldest age within defined bounds.
+- Keep the outbox durable during temporary broker outages.
+- Alert early when arrival rate exceeds completion rate over a sustained interval.
 
-Autoscaling chỉ hiệu quả khi có thể tăng consumer và bottleneck có thể mở rộng. Với Kafka, partition count giới hạn số consumer hữu ích trong một group. Với database, connection và lock capacity có thể là giới hạn trước số instance.
+Autoscaling only helps when consumers can scale and the bottleneck itself is scalable. With Kafka, partition count caps useful consumers in a group. With databases, connection and lock capacity may saturate before instance limits.
 
-Không autoscale chỉ theo queue depth tức thời; dùng thêm oldest age, processing latency và downstream saturation để tránh scale lên khi consumer đang bị lỗi cố định.
+Never autoscale on instantaneous queue depth alone; combine oldest age, processing latency, and downstream saturation to avoid scaling up while consumers are hitting a permanent error.
 
-## 16. Quan sát tiến độ drain
+## 16. Observing drain progress
 
-Trong khi xử lý backlog, dashboard cần hiển thị cùng lúc lượng tồn, tốc độ vào/ra và chất lượng xử lý.
+During backlog recovery, dashboards must display depth, inflow/outflow rates, and processing quality together.
 
-Metric cần có:
+Essential metrics:
 
-- Backlog depth theo registry/listener/queue/topic/consumer.
+- Backlog depth by registry/listener/queue/topic/consumer.
 - Oldest message/publication age.
-- Arrival rate và successful completion rate.
-- Retry, redelivery, duplicate và DLQ rate.
-- Consumer count, active worker và in-flight message.
-- Outbox PENDING/FAILED và relay throughput.
-- Database CPU, I/O, lock wait, connection pool.
-- Consumer lag theo partition.
-- Projection lag và saga age.
+- Arrival rate and successful completion rate.
+- Retry, redelivery, duplicate, and DLQ rates.
+- Consumer counts, active workers, and in-flight messages.
+- Outbox `PENDING`/`FAILED` counts and relay throughput.
+- Database CPU, I/O, lock waits, and connection pool usage.
+- Consumer lag per partition.
+- Projection lag and saga age.
 
-Dùng eventId, correlationId, aggregateId và listener/consumer name trong log để điều tra một event cụ thể. Không dùng các ID có cardinality cao làm metric label.
+Include `eventId`, `correlationId`, `aggregateId`, and listener/consumer name in logs to trace specific events. Never use high-cardinality IDs as metric labels.
 
-Một dashboard chỉ có queue depth là chưa đủ. Depth giảm trong khi error rate tăng có thể do message bị dead-letter hoặc bị drop. Cần phân biệt processed successfully, retried, dead-lettered và discarded theo quyết định có audit.
+A dashboard showing only queue depth is insufficient. Depth dropping while error rates rise may mean messages are dead-lettering or dropping. Distinguish processed successfully, retried, dead-lettered, and explicitly discarded under audit.
 
-## 17. Xác nhận backlog đã được xử lý
+## 17. Verifying the backlog is resolved
 
-Không kết thúc incident chỉ vì queue depth bằng 0. Xác nhận ở từng tầng:
+Do not close an incident solely because queue depth reaches zero. Verify across every layer:
 
-- Publication nội bộ chưa hoàn tất đã về mức bình thường và các listener cần thiết đã hoàn tất.
-- Outbox PENDING/FAILED đã được gửi hoặc có quyết định xử lý.
-- Broker ready và unacked message ở mức bình thường.
-- Kafka lag đã về ngưỡng mục tiêu ở từng partition.
-- Retry queue và DLQ đã được phân loại; không còn message lỗi bị bỏ quên.
-- Projection/read model bắt kịp source version/checkpoint.
-- Saga/process manager không còn trạng thái chờ quá SLA.
-- Không có duplicate side effect hoặc reconciliation mismatch.
-- Oldest age và completion latency trở lại trong SLA.
-- Arrival rate và completion rate ổn định sau khi tải trở về bình thường.
+- Incomplete internal publications have returned to normal and required listeners have finished.
+- Outbox `PENDING`/`FAILED` records are sent or explicitly dispositioned.
+- Broker ready and unacked counts are back to normal.
+- Kafka lag is below target thresholds across all partitions.
+- Retry queues and DLQs have been triaged; no failed messages are left orphaned.
+- Projections/read models have caught up to source versions/checkpoints.
+- Sagas/process managers have no states waiting past SLA.
+- No duplicate side effects or reconciliation mismatches exist.
+- Oldest age and completion latency are back within SLA.
+- Arrival rate and completion rate remain stable once traffic normalizes.
 
-Giữ theo dõi sau khi backlog đã drain để phát hiện message cũ phát sinh từ retry schedule, consumer restart hoặc batch job chạy theo lịch.
+Continue monitoring after the backlog drains to catch older messages resurfacing from scheduled retries, consumer restarts, or scheduled batch jobs.
 
-Ghi lại số lượng đã xử lý, số lượng replay, số lượng quarantine, thời gian drain, nguyên nhân gốc và thay đổi cấu hình. Đây là bằng chứng để đánh giá incident và cải thiện capacity.
+Record processed counts, replay counts, quarantine counts, drain duration, root cause, and configuration changes. This evidence supports post-incident review and capacity planning.
 
-## 18. Runbook xử lý backlog
+## 18. Backlog handling runbook
 
-Một trình tự vận hành thực tế:
+A practical operational sequence:
 
-1. Xác định event type, listener/consumer và tầng đang có backlog.
-2. Ghi baseline: depth, oldest age, arrival/completion rate và error rate.
-3. Đánh giá tác động nghiệp vụ và SLA.
-4. Tìm exception đầu tiên, dependency hoặc thay đổi triển khai liên quan.
-5. Khoanh vùng consumer/producer gây lỗi; bảo vệ database và downstream.
-6. Phân loại message lỗi tạm thời, poison, schema hoặc nghiệp vụ.
-7. Sửa nguyên nhân và xác minh bằng một nhóm nhỏ.
-8. Phục hồi registry/outbox/consumer bằng API hoặc cơ chế được hỗ trợ.
-9. Drain retry/DLQ theo batch có giới hạn và giữ idempotency.
-10. Tăng throughput từng bước nếu downstream còn capacity.
-11. Theo dõi ordering, projection, saga và reconciliation.
-12. Xác nhận mọi tầng đã về ngưỡng bình thường.
-13. Ghi incident evidence, nguyên nhân gốc và hành động phòng ngừa.
+1. Identify the event type, listener/consumer, and layer holding the backlog.
+2. Capture baseline: depth, oldest age, arrival/completion rates, and error rate.
+3. Assess business impact and SLA exposure.
+4. Locate the first exception, degraded dependency, or recent deployment.
+5. Isolate failing consumers/producers; protect databases and downstream services.
+6. Classify failures into transient, poison, schema, or business errors.
+7. Fix the root cause and verify with a small batch.
+8. Recover the registry/outbox/consumers using supported APIs or mechanisms.
+9. Drain retries/DLQs in bounded batches while preserving idempotency.
+10. Increase throughput incrementally if downstream has capacity.
+11. Monitor ordering, projections, sagas, and reconciliation.
+12. Confirm all layers have returned to normal thresholds.
+13. Document incident evidence, root cause, and preventive actions.
 
-Với thao tác có thể bỏ message, reset offset, purge queue hoặc xóa publication, cần xác định rõ phạm vi và side effect trước khi thực hiện. Không dùng các thao tác phá hủy để làm dashboard hiển thị backlog bằng 0.
+For any action that can discard messages, reset offsets, purge queues, or delete publications, explicitly scope its impact and side effects beforehand. Never use destructive actions just to make dashboards show zero backlog.
 
-## 19. Lỗi thường gặp khi xử lý backlog
+## 19. Common mistakes when handling backlogs
 
-**Chỉ nhìn queue depth.** Có thể còn unacked, retry, DLQ hoặc publication chưa hoàn tất. Đo từng tầng và oldest age.
+**Looking only at queue depth.** Unacked messages, retries, DLQs, or incomplete publications may still exist. Measure every layer and oldest age.
 
-**Tăng consumer trước khi tìm nguyên nhân.** Nếu lỗi là schema hoặc database lock, tải sẽ tăng mà backlog không giảm. Phân loại lỗi trước.
+**Scaling consumers before finding the root cause.** If the error is a schema mismatch or database lock, load rises while the backlog stays stuck. Classify errors first.
 
-**Retry poison message liên tục.** Message lỗi cố định chiếm capacity. Quarantine/DLQ và xử lý nguyên nhân.
+**Retrying poison messages indefinitely.** Permanently failing messages consume capacity. Quarantine/DLQ them and fix the root cause.
 
-**Purge queue để giải quyết incident.** Có thể mất event nghiệp vụ. Chỉ loại bỏ khi có quyết định rõ và audit.
+**Purging queues to resolve an incident.** Business events can be permanently lost. Discard only with explicit approval and auditing.
 
-**Reset Kafka offset để lag về 0.** Có thể bỏ qua event chưa xử lý hoặc replay side effect. Lập kế hoạch theo partition, offset và idempotency.
+**Resetting Kafka offsets to zero out lag.** This can skip unprocessed events or replay side effects. Plan by partition, offset, and idempotency.
 
-**Replay toàn bộ DLQ cùng lúc.** Có thể tái tạo sự cố và gây tải đột biến. Thử một batch nhỏ rồi tăng dần.
+**Replaying the entire DLQ at once.** This can recreate the outage and trigger traffic spikes. Test a small batch first, then ramp up.
 
-**Đánh dấu outbox SENT khi mới gửi mà chưa có confirm.** Có thể mất message. Chỉ cập nhật theo semantics transport.
+**Marking outbox records `SENT` before confirmation.** Messages can be lost. Update state only according to transport confirmation semantics.
 
-**Giả định registry là event store.** Publication registry theo dõi giao listener, không thay thế lịch sử event dài hạn.
+**Assuming the registry is an event store.** The publication registry tracks listener delivery, not long-term event history.
 
-**Không kiểm tra side effect trước replay.** Event có thể đã thực hiện một phần nghiệp vụ. Kiểm tra idempotency và trạng thái trước khi gửi lại.
+**Skipping side-effect checks before replay.** An event may have already executed part of its business logic. Check idempotency and state before resending.
 
-**Drain nhanh bằng cách phá ordering.** Projection hoặc aggregate có thể sai. Giữ sequence và invariant theo aggregate.
+**Draining quickly by breaking ordering.** Projections or aggregates can become corrupted. Preserve sequence and per-aggregate invariants.
 
-## 20. Checklist phòng ngừa và phục hồi
+## 20. Prevention and recovery checklist
 
-- [ ] Có metric depth và oldest age cho từng tầng event.
-- [ ] Có arrival rate, completion rate và retry/DLQ rate.
-- [ ] Có cảnh báo khi backlog tăng liên tục hoặc vượt SLA.
-- [ ] Có owner và runbook cho registry, outbox, broker và consumer.
-- [ ] Listener/consumer idempotent khi nhận duplicate.
-- [ ] Retry có backoff, giới hạn và phân loại exception.
-- [ ] Poison message được quarantine/DLQ.
-- [ ] Có giới hạn concurrency, prefetch và batch size.
-- [ ] Producer có backpressure hoặc admission control phù hợp.
-- [ ] Có cơ chế phục hồi publication/outbox theo API được hỗ trợ.
-- [ ] Có kiểm tra ordering/version và reconciliation.
-- [ ] Có quy trình replay an toàn và giữ event identity.
-- [ ] Có xác nhận sau drain ở mọi tầng.
-- [ ] Có lưu incident evidence và cải thiện capacity sau sự cố.
+- [ ] Depth and oldest-age metrics exist for every event layer.
+- [ ] Arrival rate, completion rate, and retry/DLQ rate are tracked.
+- [ ] Alerts fire when backlogs climb continuously or breach SLAs.
+- [ ] Owners and runbooks exist for the registry, outbox, broker, and consumers.
+- [ ] Listeners/consumers are idempotent against duplicate deliveries.
+- [ ] Retries use backoff, bounds, and exception classification.
+- [ ] Poison messages route to quarantine/DLQ.
+- [ ] Concurrency, prefetch, and batch sizes are bounded.
+- [ ] Producers implement appropriate backpressure or admission control.
+- [ ] Publication/outbox recovery uses supported APIs.
+- [ ] Ordering/version checks and reconciliation are in place.
+- [ ] Safe replay procedures preserve event identity.
+- [ ] Post-drain verification covers every layer.
+- [ ] Incident evidence and post-incident capacity improvements are recorded.
 
-Xử lý backlog là quá trình phục hồi có kiểm soát: xác định đúng tầng tồn đọng, tìm nguyên nhân gốc, bảo vệ tài nguyên downstream, rồi tăng throughput và replay theo batch. Với Spring Modulith, cần tách publication nội bộ khỏi outbox và broker; giữ listener idempotent, tôn trọng transaction và ordering, đồng thời xác nhận trạng thái nghiệp vụ sau khi message đã được giao. Khi đo cả tuổi backlog, tốc độ vào/ra và kết quả side effect, đội vận hành có thể drain an toàn và ngăn backlog tái diễn.
+Handling a backlog is a controlled recovery process: pinpoint the exact layer with queued work, uncover the root cause, protect downstream resources, and then scale throughput and replay in batches. With Spring Modulith, keep internal publications distinct from the outbox and broker; keep listeners idempotent, respect transactions and ordering, and verify business state after messages are delivered. By tracking backlog age, inflow/outflow rates, and side-effect outcomes, operations teams can drain safely and prevent backlogs from recurring.

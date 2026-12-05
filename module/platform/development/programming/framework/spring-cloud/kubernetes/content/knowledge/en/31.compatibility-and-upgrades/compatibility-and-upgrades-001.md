@@ -1,19 +1,19 @@
-# Đọc ma trận Spring Boot, Spring Cloud và Spring Cloud Kubernetes
+# Reading the Spring Boot, Spring Cloud, and Spring Cloud Kubernetes Matrix
 
-Trong chương **Tương thích và nâng cấp** của module Spring Cloud Kubernetes (`SPRING_CLOUD_KUBERNETES`), bài học này hướng dẫn xác định một bộ phiên bản có căn cứ trước khi thêm dependency hoặc nâng cấp ứng dụng. Bộ phiên bản ấy ảnh hưởng trực tiếp tới DiscoveryClient, việc đọc ConfigMap/Secret, Spring Cloud LoadBalancer, Configuration Watcher và các client gọi Kubernetes API.
+In the **Compatibility and Upgrades** chapter of the Spring Cloud Kubernetes (`SPRING_CLOUD_KUBERNETES`) module, this lesson guides you in determining a well-founded set of versions before adding dependencies or upgrading an application. That version set directly affects `DiscoveryClient`, reading ConfigMaps/Secrets, Spring Cloud LoadBalancer, Configuration Watcher, and clients calling the Kubernetes API.
 
-Mục tiêu không phải ghi nhớ một bảng số cố định. Bạn cần biết tìm đúng nguồn, đọc điều kiện của từng hàng, đưa lựa chọn vào công cụ build và kiểm tra phiên bản thực sự được sử dụng.
+The goal is not to memorize a fixed table of numbers. You need to know how to find the right sources, read the conditions for each row, apply your choices in the build tool, and verify the versions actually used.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt phiên bản Spring Boot, Spring Cloud release train và Spring Cloud Kubernetes.
-- Tra từ dòng Spring Boot tới release train phù hợp, rồi tới phiên bản thành phần do BOM quản lý.
-- Phát hiện dependency bị ghi đè, hai họ Kubernetes client bị trộn hoặc tài liệu không đúng phiên bản.
-- Phân biệt tương thích thư viện, vòng đời hỗ trợ và khả năng chạy trên cluster thực tế.
+- Distinguish between Spring Boot, Spring Cloud release train, and Spring Cloud Kubernetes versions.
+- Trace from a Spring Boot line to the matching release train, and then to the component versions managed by the BOM.
+- Detect overridden dependencies, mixed Kubernetes client families, or documentation for the wrong version.
+- Distinguish between library compatibility, support lifecycle, and the ability to run on an actual cluster.
 
-## 1. Ba sản phẩm sử dụng ba hệ phiên bản
+## 1. Three Products Use Three Versioning Schemes
 
-Giả sử một tài liệu ghi:
+Suppose a document states:
 
 ```text
 Spring Boot:             4.0.0
@@ -21,136 +21,136 @@ Spring Cloud BOM:        2025.1.0
 Spring Cloud Kubernetes: 5.0.0
 ```
 
-Ba con số không cần giống nhau:
+The three numbers do not need to match:
 
-| Thành phần | Vai trò | Nơi thường khai báo hoặc tra cứu |
+| Component | Role | Where it is typically declared or looked up |
 | --- | --- | --- |
-| Spring Boot | Nền tảng ứng dụng, auto-configuration và quản lý nhiều thư viện phổ biến | Boot parent, Boot BOM hoặc cấu hình plugin và dependency management |
-| Spring Cloud release train | Tập hợp phiên bản các dự án Spring Cloud được phối hợp phát hành | BOM `spring-cloud-dependencies` |
-| Spring Cloud Kubernetes | Tích hợp Spring với Kubernetes qua các tính năng được chọn | Phiên bản được train BOM quản lý và dependency tree của ứng dụng |
-| Kubernetes Java client | Thư viện HTTP/API được một implementation sử dụng | Dependency bắc cầu, BOM thành phần và tài liệu client |
-| Kubernetes cluster | Nền tảng chạy workload và phục vụ Kubernetes API | Thông tin cluster; không phải phiên bản dependency Spring |
+| Spring Boot | Application foundation, auto-configuration, and management of many common libraries | Boot parent, Boot BOM, or plugin and dependency management configuration |
+| Spring Cloud release train | Coordinated set of Spring Cloud project versions released together | `spring-cloud-dependencies` BOM |
+| Spring Cloud Kubernetes | Spring integration with Kubernetes through selected features | Version managed by the train BOM and the application's dependency tree |
+| Kubernetes Java client | HTTP/API library used by an implementation | Transitive dependencies, component BOM, and client documentation |
+| Kubernetes cluster | Platform running workloads and serving the Kubernetes API | Cluster information; not a Spring dependency version |
 
-Spring Cloud release train dùng dạng năm như `2025.1`; `2025.1.0` là một bản phát hành cụ thể của train đó. Đừng đọc `2025` như số major tương ứng với Spring Boot. Trong cùng một train, các dự án thành phần cũng có thể mang số phiên bản khác nhau. [Supported Versions — Spring Cloud](https://github.com/spring-cloud/spring-cloud-release/wiki/Supported-Versions)
+The Spring Cloud release train uses a year-based format such as `2025.1`; `2025.1.0` is a specific release on that train. Do not read `2025` as a major number corresponding to Spring Boot. Within the same train, component projects can also carry different version numbers. [Supported Versions — Spring Cloud](https://github.com/spring-cloud/spring-cloud-release/wiki/Supported-Versions)
 
-Một ví dụ dễ gây nhầm là Spring Cloud Kubernetes chuyển từ dòng 3.3.x sang 5.0.x khi tham gia train 2025.1, bỏ qua dòng 4.0.x để đồng bộ cách đánh số với các thành phần liên quan. Không được tự suy ra rằng Boot 4 phải đi với Spring Cloud Kubernetes 4. [Thông báo Spring Cloud 2025.1.0](https://spring.io/blog/2025/11/25/spring-cloud-2025-1-0-aka-oakwood-has-been-released/)
+An example that easily causes confusion is Spring Cloud Kubernetes moving from the 3.3.x line to 5.0.x when joining the 2025.1 train, skipping the 4.0.x line to align its numbering with related components. Do not assume on your own that Boot 4 must go with Spring Cloud Kubernetes 4. [Spring Cloud 2025.1.0 Release Announcement](https://spring.io/blog/2025/11/25/spring-cloud-2025-1-0-aka-oakwood-has-been-released/)
 
-## 2. Dùng đúng nguồn cho từng câu hỏi
+## 2. Use the Right Source for Each Question
 
-Không có một trang duy nhất trả lời đầy đủ mọi quan hệ tương thích.
+No single page answers every compatibility relationship in full.
 
-| Câu hỏi | Nguồn nên mở |
+| Question | Source to open |
 | --- | --- |
-| Dòng Spring Boot này đi với thế hệ dự án Spring nào? | [Spring Generations](https://spring.io/projects/generations/) |
-| Spring Cloud train nào hỗ trợ dòng Boot này, có điều kiện service release không? | [Trang Spring Cloud](https://spring.io/projects/spring-cloud/) và release notes của train |
-| Một Cloud BOM cụ thể quản lý Spring Cloud Kubernetes phiên bản nào? | POM của BOM đúng phiên bản, release notes và dependency management có hiệu lực |
-| Starter và property của Spring Cloud Kubernetes được dùng như thế nào? | Reference documentation chọn đúng dòng phiên bản |
-| Cần Java, Maven, Gradle và nền tảng web nào? | System Requirements và migration guide của đúng Spring Boot |
-| Dòng phiên bản còn được bảo trì hay không? | Phần Support của dự án và chính sách hỗ trợ áp dụng |
-| Client gọi được API của cluster nào? | Tài liệu Kubernetes client, API mà tính năng sử dụng và thử nghiệm trên cluster đích |
+| Which generation of Spring projects goes with this Spring Boot line? | [Spring Generations](https://spring.io/projects/generations/) |
+| Which Spring Cloud train supports this Boot line, and are there service release conditions? | [Spring Cloud Project Page](https://spring.io/projects/spring-cloud/) and the train's release notes |
+| Which Spring Cloud Kubernetes version does a specific Cloud BOM manage? | The BOM's POM for that exact version, release notes, and effective dependency management |
+| How are Spring Cloud Kubernetes starters and properties used? | Reference documentation for the exact version line selected |
+| Which Java, Maven, Gradle, and web platforms are required? | System Requirements and migration guide for that exact Spring Boot version |
+| Is the version line still maintained? | The project's Support section and applicable support policy |
+| Which cluster APIs can the client call? | Kubernetes client documentation, APIs used by the feature, and testing on the target cluster |
 
-Trang wiki Supported Versions có bảng hữu ích để tra các thành phần và lịch sử, nhưng chính trang này hướng người đọc tới Spring Generations cho thông tin tương thích chính thức. Hãy dùng nó cùng nguồn hiện hành, không coi một bản chụp wiki là cam kết hỗ trợ vĩnh viễn.
+The Supported Versions wiki page has a useful table for looking up components and history, but that page itself directs readers to Spring Generations for official compatibility information. Use it alongside current sources rather than treating a wiki snapshot as a permanent support commitment.
 
-Trong reference documentation, kiểm tra nhãn phiên bản ở đầu trang. URL không gắn phiên bản có thể chuyển sang dòng mới; ví dụ về property của 5.x không tự động áp dụng được cho ứng dụng 3.x.
+In the reference documentation, check the version badge at the top of the page. Unversioned URLs may redirect to a newer line; property examples for 5.x do not automatically apply to a 3.x application.
 
-## 3. Đọc một hàng của ma trận theo đúng chiều
+## 3. Reading a Matrix Row Properly
 
-### 3.1. Bảng trích để luyện cách đọc
+### 3.1. Sample Excerpt Table for Practice
 
-Các hàng dưới đây được đối chiếu ngày **25-11-2026**. Đây là phần trích cho mục đích học, không phải danh sách đầy đủ mọi train hay khuyến nghị chọn phiên bản mới nhất:
+The rows below were cross-checked on **25-11-2026**. This is an excerpt for learning purposes, not an exhaustive list of all trains or a recommendation to choose the latest version:
 
-| Spring Cloud train | Dòng Spring Boot liên quan | Dòng Spring Cloud Kubernetes |
+| Spring Cloud train | Related Spring Boot line | Spring Cloud Kubernetes line |
 | --- | --- | --- |
-| 2025.1.x — Oakwood | 4.0.x; hỗ trợ thêm 4.1.x từ Cloud 2025.1.2 | 5.0.x |
+| 2025.1.x — Oakwood | 4.0.x; adds support for 4.1.x starting with Cloud 2025.1.2 | 5.0.x |
 | 2025.0.x — Northfields | 3.5.x | 3.3.x |
 | 2024.0.x — Moorgate | 3.4.x | 3.2.x |
 
-Cột Boot và điều kiện service release cần đối chiếu tại [Spring Cloud](https://spring.io/projects/spring-cloud/); cột Kubernetes được tra theo [bảng thành phần của Spring Cloud](https://github.com/spring-cloud/spring-cloud-release/wiki/Supported-Versions). Các hàng cũ giúp nhận diện hệ thống đang vận hành; việc xuất hiện trong bảng không khẳng định chúng còn hỗ trợ OSS tại thời điểm bạn đọc.
+The Boot column and service release conditions should be cross-checked at [Spring Cloud](https://spring.io/projects/spring-cloud/); the Kubernetes column is looked up via the [Spring Cloud component table](https://github.com/spring-cloud/spring-cloud-release/wiki/Supported-Versions). Older rows help identify systems currently in operation; appearing in the table does not guarantee they still have OSS support at the time you read this.
 
-### 3.2. Dòng phiên bản chưa phải phiên bản build
+### 3.2. A Version Line Is Not Yet a Build Version
 
-`2025.1.x` mô tả một dòng, không phải giá trị để chép nguyên vào `<version>`. Build cần một phiên bản cụ thể như `2025.1.0` hoặc một service release đã được xác nhận phù hợp.
+`2025.1.x` describes a line, not a value to copy verbatim into `<version>`. A build needs a concrete version such as `2025.1.0` or a service release confirmed to be suitable.
 
-Tương tự, hàng `Spring Cloud Kubernetes 5.0.x` không có nghĩa bạn được tùy ý ghép mọi patch Kubernetes 5.0 với mọi patch của train. Với một BOM cụ thể, trước hết sử dụng bộ phiên bản mà BOM đó quản lý; nếu ghi đè, bạn đang tạo một tổ hợp cần đánh giá riêng.
+Similarly, the `Spring Cloud Kubernetes 5.0.x` row does not mean you can arbitrarily mix any Kubernetes 5.0 patch with any patch of the train. For a given BOM, start by using the set of versions that BOM manages; if you override it, you are creating a combination that requires separate evaluation.
 
-### 3.3. Đọc cả điều kiện phía sau tên dòng
+### 3.3. Read the Conditions After the Line Name
 
-Từ hàng đầu tiên, không được suy ra:
+From the first row, you must not conclude:
 
 ```text
-Boot 4.1.x + Cloud 2025.1.0 chắc chắn là cặp được hỗ trợ.
+Boot 4.1.x + Cloud 2025.1.0 is definitely a supported pair.
 ```
 
-Điều kiện “từ 2025.1.2” có ý nghĩa: phạm vi hỗ trợ được bổ sung ở một service release cụ thể. Khi chọn patch cũ hơn mốc đó, phải đọc lại release notes và cơ chế kiểm tra tương thích của chính patch đã chọn.
+The condition "starting with 2025.1.2" matters: support coverage was added in a specific service release. When choosing a patch older than that milestone, you must re-read the release notes and the compatibility check mechanism of that exact selected patch.
 
-Đây là lý do việc tìm thấy cả hai số trong cùng một hàng vẫn chưa đủ. Một quyết định tốt cần ghi lại **dòng**, **phiên bản cụ thể** và **điều kiện áp dụng**.
+That is why finding both numbers in the same row is still not enough. A sound decision needs to record the **line**, the **concrete version**, and the **applicable conditions**.
 
-## 4. Quy trình tra từ yêu cầu tới bộ dependency
+## 4. Workflow to Trace From Requirements to a Dependency Set
 
-Giả sử dịch vụ `orders` cần DiscoveryClient và đọc ConfigMap qua Kubernetes API.
+Suppose the `orders` service needs `DiscoveryClient` and reads a ConfigMap via the Kubernetes API.
 
-### Bước 1: xác định ràng buộc nền tảng
+### Step 1: Identify Platform Constraints
 
-Ghi lại:
+Record:
 
-- Spring Boot đang dùng hoặc dòng đích mà tổ chức cho phép.
-- JDK của máy build, CI và image chạy ứng dụng.
-- Công cụ build và wrapper đang dùng.
-- Cluster đích, các API được sử dụng và tính năng Spring Cloud Kubernetes thực sự cần.
+- The Spring Boot version currently in use or the target line permitted by your organization.
+- The JDK on build machines, CI, and the application runtime image.
+- The build tool and wrapper in use.
+- The target cluster, the APIs used, and the Spring Cloud Kubernetes features actually needed.
 
-Nếu yêu cầu cố định Boot 3.5.x, hãy bắt đầu tra từ Boot 3.5.x. Đừng chọn Spring Cloud Kubernetes mới nhất trước rồi ép các phần còn lại đi theo.
+If the requirement fixes Boot 3.5.x, start looking up from Boot 3.5.x. Do not pick the latest Spring Cloud Kubernetes first and force everything else to follow.
 
-### Bước 2: tìm train khớp dòng Boot
+### Step 2: Find the Train Matching the Boot Line
 
-Tra nguồn chính thức, đọc các chú thích và mốc service release. Sau đó kiểm tra vòng đời hỗ trợ. Một cặp từng tương thích có thể không còn là lựa chọn phù hợp cho triển khai mới.
+Check official sources, read notes and service release milestones. Then check the support lifecycle. A pair that was once compatible may no longer be a suitable choice for new deployments.
 
-### Bước 3: chọn Cloud BOM cụ thể
+### Step 3: Select a Concrete Cloud BOM
 
-Chốt một bản GA thuộc train phù hợp. Đọc release notes của bản đó và các thay đổi liên quan kể từ phiên bản đang chạy. Không thay `2025.1.x` bằng giá trị suy đoán hoặc dùng `SNAPSHOT` chỉ vì thấy nó trên trang tài liệu.
+Lock in a GA release belonging to the matching train. Read the release notes for that release and the relevant changes since the currently running version. Do not replace `2025.1.x` with a guessed value or use `SNAPSHOT` just because you saw it on a documentation page.
 
-### Bước 4: tra phiên bản thành phần do BOM quản lý
+### Step 4: Look Up the Component Version Managed by the BOM
 
-Tại tag `v2025.1.0`, POM `spring-cloud-dependencies` đặt `spring-cloud-kubernetes.version=5.0.0` và import BOM `spring-cloud-kubernetes-dependencies` tương ứng. Đây là bằng chứng cụ thể cho mối liên hệ train → thành phần. [POM Spring Cloud BOM 2025.1.0](https://raw.githubusercontent.com/spring-cloud/spring-cloud-release/v2025.1.0/spring-cloud-dependencies/pom.xml)
+At tag `v2025.1.0`, the `spring-cloud-dependencies` POM sets `spring-cloud-kubernetes.version=5.0.0` and imports the corresponding `spring-cloud-kubernetes-dependencies` BOM. This is concrete evidence for the train → component relationship. [Spring Cloud BOM 2025.1.0 POM](https://raw.githubusercontent.com/spring-cloud/spring-cloud-release/v2025.1.0/spring-cloud-dependencies/pom.xml)
 
-### Bước 5: kiểm tra dependency được resolve
+### Step 5: Inspect the Resolved Dependencies
 
-Đọc effective POM và dependency tree sau khi khai báo. Phải phát hiện được parent của tổ chức, profile, BOM khác hoặc `<version>` viết tay đã làm kết quả khác với dự kiến.
+Inspect the effective POM and dependency tree after declaring them. You must catch any organization parent, profile, other BOM, or hand-written `<version>` that caused the result to differ from what was expected.
 
-### Bước 6: kiểm tra hành vi trên môi trường đích
+### Step 6: Verify Behavior in the Target Environment
 
-Khởi động thành công mới xác nhận một phần. Với `orders`, cần kiểm tra discovery, cấu hình, quyền API và khả năng phục vụ request; chỉ kiểm tra tính năng mà dịch vụ thực sự sử dụng.
+Successful startup only confirms part of the picture. For `orders`, you need to verify discovery, configuration, API permissions, and request serving; only verify the features that the service actually uses.
 
-## 5. Đọc BOM: quản lý phiên bản khác với thêm tính năng
+## 5. Reading a BOM: Managing Versions Differs From Adding Features
 
-BOM, viết đầy đủ là Bill of Materials, là nơi tập trung quản lý phiên bản dependency. Import BOM không tự đưa mọi thư viện trong danh sách vào classpath. Ứng dụng vẫn phải khai báo dependency cần dùng. [Dependency Mechanism — Maven](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
+A BOM, short for Bill of Materials, is a central place to manage dependency versions. Importing a BOM does not automatically put every library in the list onto the classpath. The application still has to declare the dependencies it needs. [Dependency Mechanism — Maven](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
 
-Quan hệ thường gặp:
+Common relationship:
 
 ```mermaid
 flowchart TD
-    A["Boot parent hoặc Boot BOM"] --> B["Thư viện nền của ứng dụng"]
-    C["Spring Cloud BOM: phiên bản cụ thể"] --> D["Spring Cloud Kubernetes BOM"]
-    D --> E["Phiên bản starter và client được quản lý"]
-    F["Dependencies được ứng dụng khai báo"] --> G["Dependency graph có hiệu lực"]
+    A["Boot parent or Boot BOM"] --> B["Application base libraries"]
+    C["Spring Cloud BOM: specific version"] --> D["Spring Cloud Kubernetes BOM"]
+    D --> E["Managed starter and client versions"]
+    F["Dependencies declared by the application"] --> G["Effective dependency graph"]
     B --> G
     E --> G
-    H["Override, profile, BOM khác"] --> G
+    H["Overrides, profiles, other BOMs"] --> G
 ```
 
-Hai điểm cần phân biệt:
+Two points to distinguish:
 
-1. **Spring Cloud BOM không chọn thay Spring Boot cho ứng dụng.** Bạn vẫn khai báo Boot parent hoặc cơ chế quản lý Boot phù hợp.
-2. **Dependency management không thay thế việc quản lý build plugin.** Nếu không kế thừa Boot parent, cần cấu hình plugin và các mặc định build mà dự án yêu cầu.
+1. **The Spring Cloud BOM does not choose Spring Boot on behalf of the application.** You still declare the Boot parent or appropriate Boot management mechanism.
+2. **Dependency management does not replace build plugin management.** If not inheriting the Boot parent, you must configure the plugins and build defaults required by the project.
 
-Boot parent cung cấp dependency management cùng nhiều mặc định build; import Boot BOM đơn thuần không mang lại toàn bộ các mặc định đó. [Using the Maven Plugin — Spring Boot](https://docs.spring.io/spring-boot/maven-plugin/using.html)
+The Boot parent provides dependency management along with many build defaults; simply importing the Boot BOM does not bring all of those defaults. [Using the Maven Plugin — Spring Boot](https://docs.spring.io/spring-boot/maven-plugin/using.html)
 
-Ngay cả khi thấy một property tên `spring-boot.version` trong mã nguồn Cloud BOM, đừng suy rằng consumer đã được chọn Boot. Cần đọc vai trò thực tế của property và cấu hình có hiệu lực của ứng dụng.
+Even if you see a property named `spring-boot.version` in the Cloud BOM source, do not assume the consumer has already selected Boot. You need to inspect the actual role of the property and the effective configuration of the application.
 
-## 6. Ví dụ Maven: khai báo bộ phiên bản theo train
+## 6. Maven Example: Declaring a Version Set by Train
 
-Ví dụ sau dùng **mốc GA lịch sử** Boot 4.0.0 + Cloud 2025.1.0 để minh họa cách đọc và kiểm chứng BOM. Đây không phải đề xuất sử dụng patch cũ cho production; khi triển khai, chọn patch còn được hỗ trợ và đối chiếu nguồn tại thời điểm quyết định.
+The following example uses the **historical GA milestone** Boot 4.0.0 + Cloud 2025.1.0 to illustrate how to read and verify a BOM. This is not a recommendation to use old patches for production; when deploying, choose a patch that is still supported and verify sources at the time of decision.
 
-Khung POM này minh họa dependency management cho một ứng dụng chọn Kubernetes Java Client:
+This POM skeleton illustrates dependency management for an application choosing the Kubernetes Java Client:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -200,22 +200,22 @@ Khung POM này minh họa dependency management cho một ứng dụng chọn Ku
 </project>
 ```
 
-Những điều cần đọc từ ví dụ:
+Things to read from the example:
 
-- Boot được chọn bởi parent, còn Cloud được chọn bởi BOM.
-- Starter Kubernetes không có `<version>` riêng vì phiên bản đã được quản lý.
-- Starter discovery được thêm vào `dependencies`; chỉ import BOM chưa bật discovery.
-- Chưa có starter Config trong ví dụ. Khi cần đọc ConfigMap/Secret qua PropertySource, thêm `spring-cloud-starter-kubernetes-client-config` theo đúng họ client.
+- Boot is selected by the parent, while Cloud is selected by the BOM.
+- The Kubernetes starter has no `<version>` of its own because its version is already managed.
+- The discovery starter is added under `dependencies`; simply importing the BOM does not enable discovery.
+- There is no Config starter in the example yet. When you need to read ConfigMaps/Secrets via PropertySource, add `spring-cloud-starter-kubernetes-client-config` from the same client family.
 
-Tên và phạm vi starter cần tra ở [Starters — Spring Cloud Kubernetes 5.0](https://docs.spring.io/spring-cloud-kubernetes/reference/5.0/getting-started.html). POM trên chưa chứa mã ứng dụng, cấu hình kết nối API hay manifest RBAC; nó minh họa riêng cách khai báo bộ phiên bản.
+Starter names and scopes should be checked in [Starters — Spring Cloud Kubernetes 5.0](https://docs.spring.io/spring-cloud-kubernetes/reference/5.0/getting-started.html). The POM above does not yet contain application code, API connection settings, or RBAC manifests; it specifically illustrates how to declare the version set.
 
-Không cần import thêm một Kubernetes BOM với phiên bản tự chọn nếu train BOM đã quản lý đúng bộ mà ứng dụng sử dụng. Một BOM khác hoặc `<version>` trực tiếp có thể ghi đè kết quả; thứ tự và phạm vi quản lý cần xem trong effective POM.
+There is no need to import an additional Kubernetes BOM with a self-chosen version if the train BOM already manages the exact set the application uses. Another BOM or a direct `<version>` can override the result; ordering and management scope should be inspected in the effective POM.
 
-## 7. Đối chiếu khai báo với phiên bản thực sự có hiệu lực
+## 7. Cross-Checking Declarations Against Effective Versions
 
-Các lệnh PowerShell dưới đây dành cho dự án Maven của người học có Maven Wrapper. Nếu dùng lệnh `mvn` đã cài sẵn, thay tiền tố tương ứng. Không cần có cluster để đọc dependency graph.
+The PowerShell commands below are for a learner's Maven project that includes the Maven Wrapper. If using a pre-installed `mvn` command, substitute the prefix accordingly. You do not need a cluster to inspect the dependency graph.
 
-### 7.1. Kiểm tra Java và giá trị khai báo
+### 7.1. Checking Java and Declared Values
 
 ```powershell
 java -version
@@ -224,171 +224,171 @@ java -version
 .\mvnw.cmd help:evaluate "-Dexpression=spring-cloud.version" -q -DforceStdout
 ```
 
-Với POM ở phần 6, hai biểu thức cuối dự kiến lần lượt cho `4.0.0` và `2025.1.0`. Nếu dự án dùng parent nội bộ, `project.parent.version` là phiên bản parent đó, không tự đồng nghĩa với phiên bản Boot.
+With the POM in section 6, the last two expressions are expected to output `4.0.0` and `2025.1.0`, respectively. If the project uses an internal parent, `project.parent.version` is the version of that parent, which does not automatically equate to the Boot version.
 
-Đọc `mvn -version` để biết JDK thực sự chạy Maven. Giá trị `java.version=17` không chứng minh image runtime cũng dùng Java phù hợp.
+Read `mvn -version` to know which JDK is actually running Maven. A value of `java.version=17` does not prove the runtime image also uses a suitable Java version.
 
-### 7.2. Đọc effective POM
+### 7.2. Reading the Effective POM
 
 ```powershell
 .\mvnw.cmd help:effective-pom -Dverbose
 ```
 
-Tìm nguồn quản lý của starter Kubernetes, Spring Cloud Commons và các thư viện client liên quan. Nếu có nhiều profile, dùng cùng profile và tham số như CI tạo artifact, vì kết quả có thể khác khi profile khác nhau.
+Look for the management source of the Kubernetes starter, Spring Cloud Commons, and related client libraries. If there are multiple profiles, use the same profiles and parameters that CI uses to build artifacts, as results can differ when profiles differ.
 
-Không yêu cầu imported BOM phải xuất hiện như một JAR trong dependency tree. BOM là dữ liệu phục vụ dependency management; hãy kiểm tra nó trong cấu hình có hiệu lực và các phiên bản mà nó quản lý.
+Do not expect an imported BOM to appear as a JAR in the dependency tree. A BOM is metadata for dependency management; check it in the effective configuration and the versions it manages.
 
-### 7.3. Đọc dependency tree
+### 7.3. Reading the Dependency Tree
 
 ```powershell
 .\mvnw.cmd dependency:tree "-Dincludes=org.springframework.cloud:*" -Dverbose
 .\mvnw.cmd dependency:tree "-Dincludes=io.kubernetes:*,io.fabric8:*" -Dverbose
 ```
 
-Đầu ra cần tìm gồm:
+Output to look for includes:
 
-- Phiên bản starter thực sự được chọn.
-- Các module Kubernetes và Cloud Commons đi cùng.
-- Họ client xuất hiện trong runtime graph.
-- Dependency bị thay thế hoặc bị loại do xung đột.
+- The starter version actually selected.
+- The Kubernetes and Cloud Commons modules accompanying it.
+- The client family appearing in the runtime graph.
+- Dependencies replaced or omitted due to conflicts.
 
-Tại mốc GA đang minh họa, Kubernetes BOM 5.0.0 quản lý Kubernetes Java Client 24.0.0 và Fabric8 7.4.0. Đây là các số độc lập, không phải tên phiên bản cluster. [POM Spring Cloud Kubernetes BOM 5.0.0](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v5.0.0/spring-cloud-kubernetes-dependencies/pom.xml)
+At the GA milestone being illustrated, Kubernetes BOM 5.0.0 manages Kubernetes Java Client 24.0.0 and Fabric8 7.4.0. These are independent numbers, not cluster version names. [Spring Cloud Kubernetes BOM 5.0.0 POM](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v5.0.0/spring-cloud-kubernetes-dependencies/pom.xml)
 
-Một dependency graph có một phiên bản duy nhất cho mỗi artifact vẫn có thể sai tổ hợp. Ví dụ, starter Kubernetes bị ghim sang dòng khác trong khi Commons giữ theo train cũ. Vì vậy, “không còn conflict” chưa đồng nghĩa “đúng ma trận”.
+A dependency graph with a single version per artifact can still be a wrong combination. For example, the Kubernetes starter might be pinned to another line while Commons stays on the old train. Therefore, "no conflicts remaining" does not yet mean "matches the matrix."
 
-## 8. Chọn một họ Kubernetes client và đúng tập tính năng
+## 8. Choosing One Kubernetes Client Family and the Right Feature Set
 
-Spring Cloud Kubernetes có starter dùng Fabric8 và starter dùng Kubernetes Java Client. Tài liệu yêu cầu chọn một họ, không trộn hai họ starter trong cùng ứng dụng. [Starters — Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/getting-started.html)
+Spring Cloud Kubernetes has starters using Fabric8 and starters using the Kubernetes Java Client. The documentation requires choosing one family and not mixing both starter families in the same application. [Starters — Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/getting-started.html)
 
-Với dịch vụ `orders`, có thể lập danh sách nhu cầu trước:
+For the `orders` service, you can list requirements beforehand:
 
-| Nhu cầu | Câu hỏi cần trả lời khi chọn dependency hoặc thành phần |
+| Need | Questions to answer when choosing dependencies or components |
 | --- | --- |
-| DiscoveryClient | Có cần lấy danh sách instance qua Spring abstraction không? Chọn implementation nào? |
-| ConfigMap/Secret PropertySource | Ứng dụng đọc API hay chỉ đọc file mount/biến môi trường? |
-| Spring Cloud LoadBalancer | Có cần client chọn instance hay Kubernetes Service DNS đã đáp ứng? |
-| Configuration Watcher | Có cần thông báo refresh không? Controller chạy riêng với image và cấu hình nào? |
-| Health của Pod | Cần Boot Actuator và probe nào? Có đang vô tình kéo phụ thuộc ngoài vào liveness không? |
+| DiscoveryClient | Do we need to fetch instance lists through the Spring abstraction? Which implementation should we choose? |
+| ConfigMap/Secret PropertySource | Does the application read via the API or only via mounted files/environment variables? |
+| Spring Cloud LoadBalancer | Do we need client-side instance selection or does Kubernetes Service DNS already suffice? |
+| Configuration Watcher | Do we need refresh notifications? Which image and configuration does the separate controller run with? |
+| Pod Health | Which Boot Actuator features and probes are needed? Are external dependencies accidentally pulled into liveness? |
 
-Không thêm starter `-all` chỉ để “đủ thư viện cho chắc”. Dependency ít hơn giúp nhìn rõ tính năng, phạm vi quyền RBAC và các hành vi auto-configuration cần kiểm tra.
+Do not add an `-all` starter just to "have enough libraries to be safe." Fewer dependencies make it easier to see features clearly, scope RBAC permissions, and identify auto-configuration behaviors that need testing.
 
-Controller Configuration Watcher được triển khai bằng image riêng không tự đổi phiên bản vì bạn sửa Cloud BOM trong ứng dụng. Ghi lại cả phiên bản thư viện ứng dụng lẫn image controller và cách chúng giao tiếp. Đối chiếu hướng dẫn của dòng đang dùng thay vì mặc định chúng được nâng cấp cùng nhau.
+The Configuration Watcher controller deployed as a separate image does not automatically change versions just because you change the Cloud BOM in your application. Record both the application library version and the controller image along with how they communicate. Check the documentation for the line you are using instead of assuming they are upgraded together.
 
-## 9. Ma trận Spring không thay thế ma trận client và cluster
+## 9. The Spring Matrix Does Not Replace the Client and Cluster Matrices
 
-Ba phép kiểm tra sau độc lập về phạm vi:
+The following three checks are independent in scope:
 
-| Quan hệ | Điều cần xác nhận |
+| Relationship | What must be confirmed |
 | --- | --- |
-| Boot ↔ Cloud ↔ Spring Cloud Kubernetes | Bộ thư viện và thế hệ nền tảng được phối hợp |
-| Kubernetes client ↔ Kubernetes API | Client hỗ trợ API và hành vi cần dùng trên cluster đích |
-| Workload ↔ cluster thực tế | Token, CA, DNS, mạng, namespace, RBAC và tài nguyên được phép truy cập |
+| Boot ↔ Cloud ↔ Spring Cloud Kubernetes | The library set and platform generation are coordinated |
+| Kubernetes client ↔ Kubernetes API | The client supports the APIs and behaviors needed on the target cluster |
+| Workload ↔ actual cluster | Tokens, CA, DNS, network, namespace, RBAC, and accessible resources |
 
-Tên `Spring Cloud Kubernetes 5.0.0` không mang nghĩa yêu cầu “Kubernetes 5.0”. Tương tự, Kubernetes Java Client 24.0.0 không mang nghĩa cluster phải là 1.24.
+The name `Spring Cloud Kubernetes 5.0.0` does not mean it requires "Kubernetes 5.0". Similarly, Kubernetes Java Client 24.0.0 does not mean the cluster must be 1.24.
 
-Nếu dùng Kubernetes Java Client, tra [tài liệu client chính thức](https://github.com/kubernetes-client/java#compatibility). Nếu dùng Fabric8, tra [tài liệu Fabric8](https://github.com/fabric8io/kubernetes-client#compatibility-with-kubernetes). Đọc chú giải ma trận và phạm vi của API mà ứng dụng cần; không thay các bảng này bằng quy tắc version skew dành riêng cho `kubectl`.
+If using the Kubernetes Java Client, check the [official client documentation](https://github.com/kubernetes-client/java#compatibility). If using Fabric8, check the [Fabric8 documentation](https://github.com/fabric8io/kubernetes-client#compatibility-with-kubernetes). Read the matrix notes and the scope of the APIs the application needs; do not substitute these tables with the version skew rules specific to `kubectl`.
 
-Ví dụ, discovery có thể truy vấn Endpoints hoặc EndpointSlice tùy implementation và cấu hình. Bộ dependency đúng không cấp thêm quyền `list` hoặc `watch` cho ServiceAccount. Một lỗi 403 cần điều tra quyền truy cập; nó không tự chứng minh Boot và Cloud không tương thích.
+For example, discovery may query Endpoints or EndpointSlice depending on the implementation and configuration. The right dependency set does not grant extra `list` or `watch` permissions to a ServiceAccount. A 403 error warrants investigating access permissions; it does not prove that Boot and Cloud are incompatible.
 
-Thử nghiệm tích hợp nên bao phủ hành vi sử dụng thực tế: đọc đúng ConfigMap trong namespace đích, xử lý Secret theo thiết kế, khám phá instance sẵn sàng và nhận cập nhật cấu hình nếu tính năng đó được bật.
+Integration tests should cover real usage behavior: reading the right ConfigMap in the target namespace, handling Secrets as designed, discovering ready instances, and receiving configuration updates if that feature is enabled.
 
-## 10. Compatibility verifier là một tín hiệu có phạm vi
+## 10. Compatibility Verifier Is a Scoped Signal
 
-Spring Cloud có cơ chế kiểm tra phiên bản Boot trên classpath so với yêu cầu của Cloud. Nếu không phù hợp, ứng dụng có thể dừng khởi động với thông báo rằng Boot không tương thích với release train. [Spring Cloud Compatibility Verification](https://docs.spring.io/spring-cloud-commons/reference/5.0/spring-cloud-commons/common-abstractions.html#spring-cloud-compatibility-verification)
+Spring Cloud has a mechanism that checks the Boot version on the classpath against Cloud's requirements. If they do not match, the application may fail to start with a message stating that Boot is incompatible with the release train. [Spring Cloud Compatibility Verification](https://docs.spring.io/spring-cloud-commons/reference/5.0/spring-cloud-commons/common-abstractions.html#spring-cloud-compatibility-verification)
 
-Khi gặp lỗi đó:
+When encountering that error:
 
-1. Ghi lại Boot thực sự được resolve, Cloud BOM và Cloud Commons đang có trên classpath.
-2. Tra ma trận và điều kiện của đúng service release.
-3. Tìm override, parent hoặc profile khiến kết quả lệch khỏi bộ dự kiến.
-4. Điều chỉnh bộ phiên bản về tổ hợp có căn cứ rồi kiểm tra lại.
+1. Record the actually resolved Boot version, Cloud BOM, and Cloud Commons present on the classpath.
+2. Look up the matrix and conditions for the exact service release.
+3. Look for overrides, parents, or profiles causing the result to deviate from the expected set.
+4. Adjust the version set to a well-founded combination and re-verify.
 
-Không xem việc đặt `spring.cloud.compatibility-verifier.enabled=false` hoặc sửa danh sách phiên bản được chấp nhận là cách làm hai thư viện tương thích. Các tùy chọn đó thay đổi hàng rào kiểm tra, không sửa API hoặc dependency graph.
+Do not treat setting `spring.cloud.compatibility-verifier.enabled=false` or editing the list of accepted versions as a way to make two libraries compatible. Those options change the guardrail check; they do not fix the APIs or the dependency graph.
 
-Ngược lại, verifier không báo lỗi cũng chưa chứng minh:
+Conversely, the verifier passing without error also does not prove that:
 
-- Mọi thư viện bên thứ ba đều phù hợp.
-- ConfigMap import, Secret binding hoặc refresh hoạt động đúng.
-- Kubernetes client gọi được các API cần dùng.
-- RBAC và đường mạng của Pod đúng.
-- Watcher, load balancing và health probe có hành vi mong muốn.
+- All third-party libraries are suitable.
+- ConfigMap import, Secret binding, or refresh works properly.
+- The Kubernetes client can call the required APIs.
+- RBAC and Pod networking are correct.
+- The watcher, load balancing, and health probes behave as desired.
 
-Phân loại lỗi giúp chọn phép kiểm tra tiếp theo:
+Categorizing errors helps choose the next check:
 
-| Dấu hiệu | Điều tra đầu tiên |
+| Symptom | First thing to investigate |
 | --- | --- |
-| Verifier báo Boot không phù hợp | Cặp Boot/Cloud và dependency có hiệu lực |
-| `NoSuchMethodError`, `NoClassDefFoundError` | Version bị ghi đè, thay đổi API hoặc dependency thiếu |
-| Thiếu PropertySource hoặc discovery bean | Starter, auto-configuration, property và thay đổi giữa các dòng |
-| Kubernetes API trả 403 | Identity, verb, resource và namespace |
-| API không tồn tại hoặc model không phù hợp | API đích và khả năng client |
-| Probe thất bại sau nâng cấp | Cổng, path, security, startup và cấu hình health |
+| Verifier reports incompatible Boot | Boot/Cloud pairing and effective dependencies |
+| `NoSuchMethodError`, `NoClassDefFoundError` | Overridden versions, API changes, or missing dependencies |
+| Missing PropertySource or discovery bean | Starters, auto-configuration, properties, and changes between lines |
+| Kubernetes API returns 403 | Identity, verbs, resources, and namespace |
+| API does not exist or model mismatch | Target API and client capabilities |
+| Probes fail after upgrade | Ports, paths, security, startup, and health configuration |
 
-## 11. Tương thích kỹ thuật khác với thời hạn hỗ trợ
+## 11. Technical Compatibility Differs From Support Duration
 
-Cần trả lời riêng ba câu hỏi:
+Three questions must be answered separately:
 
-1. **Bộ phiên bản có nằm trong phạm vi tương thích được công bố không?**
-2. **Dòng đó còn được bảo trì theo loại hỗ trợ bạn sử dụng không?**
-3. **Artifact cụ thể có đáp ứng yêu cầu bảo mật và vận hành của hệ thống không?**
+1. **Is the version set within the published compatibility range?**
+2. **Is that line still maintained under the support type you use?**
+3. **Do the specific artifacts meet your system's security and operational requirements?**
 
-`GA` hoặc `stable` mô tả trạng thái phát hành, không đảm bảo một dòng vẫn được bảo trì nhiều năm sau. Một bản vá mới hơn trong dòng đã chọn cũng không chứng minh mọi thư viện bị override đã được cập nhật cùng nó.
+`GA` or `stable` describes release status; it does not guarantee a line will still be maintained years later. A newer patch in the chosen line also does not prove that every overridden library was updated alongside it.
 
-Khi lập kế hoạch triển khai, kiểm tra trang Support của Spring Cloud, Spring Boot và các thành phần liên quan; phân biệt OSS với hỗ trợ thương mại theo điều kiện áp dụng. Các ký hiệu như dấu sao hoặc gạch ngang trong bảng lịch sử cần đọc cùng chú giải. Không suy thời hạn hỗ trợ chỉ từ năm trong tên train.
+When planning deployments, check the Support pages for Spring Cloud, Spring Boot, and related components; distinguish OSS support from commercial support according to applicable terms. Symbols such as asterisks or dashes in historical tables must be read with their legends. Do not infer support duration solely from the year in the train name.
 
-Nâng từ Boot 3 sang Boot 4 còn có yêu cầu nền tảng và thay đổi API. Chẳng hạn, migration guide Boot 4.0 nêu nền tảng Spring Framework 7 và Jakarta EE 11 cùng các thay đổi loại bỏ API đã deprecated. Có một hàng tương thích không loại bỏ phần việc migration ứng dụng. [Spring Boot 4.0 Migration Guide](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.0-Migration-Guide)
+Upgrading from Boot 3 to Boot 4 also involves platform requirements and API changes. For example, the Boot 4.0 migration guide states a baseline of Spring Framework 7 and Jakarta EE 11 along with the removal of deprecated APIs. Having a compatibility row does not eliminate application migration work. [Spring Boot 4.0 Migration Guide](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.0-Migration-Guide)
 
-Với JDK và công cụ build, tra [System Requirements của Boot 4.0](https://docs.spring.io/spring-boot/4.0/system-requirements.html) khi làm việc với dòng đó; không bê nguyên giới hạn JDK, Maven hay Gradle của một dòng cũ sang dòng mới.
+For JDK and build tools, check [Boot 4.0 System Requirements](https://docs.spring.io/spring-boot/4.0/system-requirements.html) when working with that line; do not carry over JDK, Maven, or Gradle limits from an older line to a new line.
 
-## 12. Ba bài tập đọc ma trận
+## 12. Three Matrix-Reading Exercises
 
-### Bài tập A: đổi riêng starter Kubernetes
+### Exercise A: Changing Only the Kubernetes Starter
 
-Một ứng dụng dùng:
+An application uses:
 
 ```text
 Boot:                  3.5.x
 Cloud train:           2025.0.x
-Kubernetes starter:    bị ghi đè thành 5.0.x
+Kubernetes starter:    overridden to 5.0.x
 ```
 
-**Nhận định:** không có căn cứ coi đây là tổ hợp của train 2025.0. Bảng trích cho biết train này quản lý dòng Kubernetes 3.3.x.
+**Assessment:** there is no basis to treat this as a combination of the 2025.0 train. The excerpt table shows this train manages the Kubernetes 3.3.x line.
 
-**Cách xử lý:** tra BOM cụ thể, bỏ override nếu không có lý do và xác minh graph. Nếu mục tiêu là chuyển sang Kubernetes 5.0.x, lập kế hoạch với dòng Boot/Cloud phù hợp và đánh giá migration, không đổi riêng số starter.
+**How to handle:** inspect the specific BOM, remove the override if there is no reason for it, and verify the graph. If the goal is to move to Kubernetes 5.0.x, plan with the matching Boot/Cloud lines and assess migration rather than changing only the starter version number.
 
-### Bài tập B: đọc thiếu điều kiện service release
+### Exercise B: Missing a Service Release Condition
 
-Nhóm dự định dùng Boot 4.1.x với Cloud 2025.1.0 vì thấy “4.1.x” ở hàng “2025.1.x”.
+A team plans to use Boot 4.1.x with Cloud 2025.1.0 because they see "4.1.x" in the "2025.1.x" row.
 
-**Nhận định:** đã bỏ qua điều kiện “từ 2025.1.2”.
+**Assessment:** the condition "starting with 2025.1.2" was overlooked.
 
-**Cách xử lý:** chọn bản Cloud đáp ứng mốc hỗ trợ, tra BOM và release notes của bản cụ thể, rồi kiểm tra dependency thực tế. Không chỉ đổi nhãn trong tài liệu thiết kế.
+**How to handle:** select a Cloud release meeting the support milestone, check the BOM and release notes of that specific release, and then inspect actual dependencies. Do not merely change the label in the design document.
 
-### Bài tập C: ma trận đúng nhưng đọc cấu hình bị 403
+### Exercise C: Matrix Is Right, but Reading Config Gives 403
 
-Dependency graph khớp BOM; ứng dụng khởi động rồi nhận 403 khi đọc ConfigMap.
+The dependency graph matches the BOM; the application starts up and then receives a 403 when reading a ConfigMap.
 
-**Nhận định:** chưa có bằng chứng cần đổi phiên bản.
+**Assessment:** there is no evidence suggesting the versions need to be changed.
 
-**Cách xử lý:** xác định ServiceAccount của Pod, namespace và verb/resource mà client gọi; đối chiếu Role/RoleBinding. Ma trận thư viện không thay thế việc phân quyền.
+**How to handle:** identify the Pod's ServiceAccount, namespace, and the verb/resource the client calls; cross-check the Role/RoleBinding. A library matrix does not replace authorization.
 
-## 13. Ghi lại quyết định sao cho người khác kiểm chứng được
+## 13. Recording Decisions So Others Can Verify Them
 
-Một ghi chú quyết định nên chứa phiên bản cụ thể và nguồn chứng minh. Ví dụ học tập:
+A decision note should include concrete versions and supporting sources. Learning example:
 
 ```text
-Mục tiêu: hiểu bộ dependency của mốc GA 2025.1.0
+Goal: understand the dependency set of the 2025.1.0 GA milestone
 Spring Boot: 4.0.0
 Spring Cloud BOM: 2025.1.0
-Spring Cloud Kubernetes: 5.0.0, do BOM quản lý
-Họ client: Kubernetes Java Client
-Starter sử dụng: discovery; bổ sung Config chỉ khi cần
-Override phiên bản: không có trong ví dụ
-Nguồn: bảng Boot/Cloud + POM BOM tại tag v2025.1.0
-Kiểm tra tiếp: support, JDK/runtime, graph và tích hợp trên cluster đích
-Kết luận phạm vi: minh họa cấu trúc dependency, chưa phải chấp thuận production
+Spring Cloud Kubernetes: 5.0.0, managed by the BOM
+Client family: Kubernetes Java Client
+Starters used: discovery; add Config only when needed
+Version overrides: none in this example
+Source: Boot/Cloud table + BOM POM at tag v2025.1.0
+Next checks: support, JDK/runtime, graph, and integration on the target cluster
+Scope conclusion: illustrates dependency structure, not production approval
 ```
 
-Với hệ thống thật, bổ sung patch đã chọn, ngày tra nguồn, image watcher nếu có, phiên bản cluster và kết quả kiểm tra chức năng. Ghi rõ override có chủ ý cùng lý do, thay vì để nó ẩn trong một module con hoặc profile.
+For real systems, add the selected patch, the date sources were checked, the watcher image if applicable, the cluster version, and functional test results. Document intentional overrides along with their rationale rather than leaving them hidden in a submodule or profile.
 
-Bạn đọc đúng ma trận khi có thể giải thích được chuỗi **Boot → Cloud train → BOM cụ thể → Spring Cloud Kubernetes và client được resolve**, đồng thời chỉ ra những điều chuỗi đó chưa chứng minh về hỗ trợ, quyền truy cập và hành vi chạy trên Kubernetes.
+You are reading the matrix properly when you can explain the chain **Boot → Cloud train → specific BOM → resolved Spring Cloud Kubernetes and client**, while pointing out what that chain does not prove about support, access permissions, and runtime behavior on Kubernetes.

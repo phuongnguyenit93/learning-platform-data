@@ -1,12 +1,12 @@
-# Tính lũy đẳng trước khi thử lại thao tác ghi
+# Idempotency Before Retrying Write Operations
 
-## 1. Một lần gửi request không đồng nghĩa một lần thực thi
+## 1. Sending a Request Once Does Not Mean Executing Once
 
-Trong module **SPRING_DATA_COUCHBASE**, ứng dụng xây dựng tầng truy cập Couchbase bằng Spring Data document mapping, repository, `CouchbaseTemplate`, truy vấn SQL++, thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và lựa chọn API reactive để bảo đảm hiệu năng, nhất quán và khả năng vận hành. Ở chương **Xử lý lỗi**, câu hỏi quan trọng nhất trước khi thử lại một lệnh ghi không phải “exception này có retryable không?” mà là:
+In the **SPRING_DATA_COUCHBASE** module, applications build their Couchbase access layer using Spring Data document mapping, repositories, `CouchbaseTemplate`, SQL++ queries, bucket/scope/collection design, indexes, TTL, CAS, transactions, and reactive API choices to ensure performance, consistency, and operability. In the **Error Handling** chapter, the most important question before retrying a write is not "is this exception retryable?", but rather:
 
-> **Nếu server đã áp dụng lệnh ghi lần đầu nhưng client chưa nhận được phản hồi, gửi lại cùng ý định có gây thêm tác dụng hoặc ghi đè dữ liệu mới không?**
+> **If the server already applied the first write while the client never received the response, will resending the same intent produce duplicate effects or overwrite newer data?**
 
-Ví dụ ứng dụng gọi:
+For example, suppose an application calls:
 
 ```java
 orders.mutateIn(orderId, List.of(
@@ -16,28 +16,28 @@ orders.mutateIn(orderId, List.of(
 ));
 ```
 
-Couchbase có thể đã lưu counter và event, rồi đường truyền mất trước khi kết quả đến client. Một retry vô điều kiện có thể tăng counter lần hai và append event trùng. Ngược lại, dừng ngay cũng không đủ: ứng dụng chưa biết lệnh đã thực hiện hay chưa.
+Couchbase may have persisted the counter and event before the network dropped ahead of the client receiving the response. An unconditional retry increments the counter a second time and appends a duplicate event. Conversely, simply giving up is insufficient: the application still does not know whether the command ran.
 
-Bài học này thiết kế **tính lũy đẳng (idempotency)** từ góc nhìn **business command**, kết nối với cơ chế SDK retry, CAS/`@Version`, Sub-document atomicity, SQL++, transaction, auditing và API reactive.
+This lesson designs **idempotency** from the perspective of a **business command**, tying together SDK retries, CAS/`@Version`, Sub-document atomicity, SQL++, transactions, auditing, and reactive APIs.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **request gửi lại**, **mutation server-side**, **idempotent effect**, **at-most-once**, **at-least-once** và **exactly-once effect**.
-2. Xác định thao tác nào an toàn khi lặp và thao tác nào không; nhận diện giả định đồng thời, TTL và external side effects.
-3. Đặt **operation ID/idempotency key** ổn định cho một business command, phát hiện reuse key với payload khác.
-4. Dùng `lookupIn`/`get` cùng CAS để quyết định lại trước khi ghi và đối chiếu sau timeout mơ hồ.
-5. Gộp state, audit, operation marker và history trong một `mutateIn` atomic trên một document.
-6. Hiểu giới hạn của `last_operation_id`, duplicate key và read-before-write.
-7. Thiết kế **dedup ledger** với transaction khi phải ghi nhiều documents và outbox khi có hệ thống ngoài Couchbase.
-8. Viết bounded retry cho read/conditional workflow nhưng không retry mù `increment`/`arrayAppend`.
-9. Kiểm thử crash, response loss, concurrent requests, key conflict, transaction ambiguity và reactive re-subscription.
-10. Chọn TTL, retention, security, metrics và reconciliation policy phù hợp.
+1. Distinguish **request retransmission**, **server-side mutation**, **idempotent effect**, **at-most-once**, **at-least-once**, and **exactly-once effect**.
+2. Identify which operations are safe to repeat and which are not; spot concurrency assumptions, TTL effects, and external side effects.
+3. Assign a stable **operation ID / idempotency key** per business command and detect key reuse with altered payloads.
+4. Use `lookupIn`/`get` with CAS to re-evaluate before writing and reconcile after ambiguous timeouts.
+5. Bundle state, audit fields, operation markers, and history in one atomic `mutateIn` on a document.
+6. Understand the limits of `last_operation_id`, duplicate keys, and read-before-write checks.
+7. Design a **dedup ledger** with transactions when writing multiple documents and an outbox for systems outside Couchbase.
+8. Write bounded retries for reads and conditional workflows without blindly retrying `increment`/`arrayAppend`.
+9. Test crashes, response loss, concurrent requests, key conflicts, transaction ambiguity, and reactive re-subscriptions.
+10. Choose appropriate TTL, retention, security, metrics, and reconciliation policies.
 
-## 2. Ví dụ nghiệp vụ xuyên suốt: chuyển đơn hàng sang SHIPPED
+## 2. Running Business Example: Transitioning an Order to `SHIPPED`
 
-Giả sử bucket `shop`, scope `sales`, collection `orders` có key `order::1001`:
+Suppose bucket `shop`, scope `sales`, collection `orders` holds key `order::1001`:
 
 ```json
 {
@@ -60,7 +60,7 @@ Giả sử bucket `shop`, scope `sales`, collection `orders` có key `order::100
 }
 ```
 
-Client gửi command:
+Client sends command:
 
 ```json
 {
@@ -71,34 +71,34 @@ Client gửi command:
 }
 ```
 
-*Bản production phải lấy actor từ danh tính đã xác thực; trường `requestedBy` trong payload minh họa không được tin trực tiếp.*
+*Production must derive the actor from an authenticated identity; `requestedBy` inside the illustrative payload must never be trusted directly.*
 
-Hệ thống muốn bảo đảm:
+The system wants to guarantee:
 
-- Nếu command này được nhận nhiều lần vì retry hoặc duplicate message, order chỉ chuyển trạng thái **một lần theo cùng ý định**.
-- Counter `stats.status_changes` chỉ tăng một lần.
-- History có một event cho command.
-- Audit timestamp/actor được ghi cùng trạng thái.
-- Một command khác với operation ID khác phải được xử lý theo **state machine**, không phải được coi là duplicate.
-- Nếu response không tới client, có cách truy vấn trạng thái và **không tuyên bố thành công/thất bại khi chưa có bằng chứng**.
+- If this command arrives multiple times due to retries or duplicate messages, the order transitions **only once for that intent**.
+- Counter `stats.status_changes` increments only once.
+- History contains a single event for this command.
+- Audit timestamp/actor are persisted alongside the state change.
+- Another command with a different operation ID is evaluated against the **state machine** rather than treated as a duplicate.
+- If the response never reaches the client, status can be queried and the system **never declares success or failure without evidence**.
 
-### 2.1. Hai cuộc đua cần xử lý
+### 2.1. Two races to handle
 
-**Đua cùng ý định:** hai retries cùng `operationId` đến hai pods khác nhau.
+**Same-intent race:** two retries carrying the same `operationId` hit two different pods.
 
-**Đua khác ý định:** pod A muốn ship, pod B muốn cancel, hoặc pod C cập nhật một field liên quan.
+**Different-intent race:** pod A tries to ship, pod B tries to cancel, or pod C updates a related field.
 
-Chỉ một marker hoặc `if (state == READY)` ở memory là chưa đủ; cần kiểm soát atomicity và concurrency tại Couchbase.
+A marker alone or an in-memory `if (state == READY)` check is insufficient; atomicity and concurrency must be enforced at Couchbase.
 
-## 3. Định nghĩa chính xác: lũy đẳng ở tầng nào?
+## 3. Exact Definition: Idempotency at Which Layer?
 
-Trong toán học, một phép biến đổi `f` là lũy đẳng nếu:
+In mathematics, a transformation `f` is idempotent if:
 
 \[
 f(f(x)) = f(x).
 \]
 
-Ví dụ “đặt trạng thái thành `SHIPPED`” có vẻ lũy đẳng nếu chỉ xét **một giá trị state**. Nhưng một business operation thường là phép biến đổi trên **nhiều thành phần**:
+For instance, "set state to `SHIPPED`" looks idempotent when considering only **a single state value**. Yet a business operation usually transforms **multiple components**:
 
 ```text
 T = (order.state,
@@ -110,119 +110,119 @@ T = (order.state,
      emittedEvents)
 ```
 
-Nếu cùng command thay `state` thành SHIPPED nhưng còn increment counter, append event, gửi email hay trừ tiền, **hiệu ứng tổng thể** không còn lũy đẳng.
+If the same command sets `state` to `SHIPPED` while also incrementing a counter, appending an event, sending an email, or charging a card, the **overall effect** is no longer idempotent.
 
-### 3.1. Một bản ghi cuối giống nhau không đủ
+### 3.1. Identical final record content is not enough
 
 ```java
 orders.upsert(id, sameBody);
 ```
 
-Hai lần có thể cho cùng JSON body, nhưng:
+Two calls may send identical JSON bodies, yet:
 
-- CAS của document thay đổi.
-- TTL có thể thay đổi theo options/bucket policy.
-- Một writer khác có thể sửa document giữa hai attempts và bị overwrite.
-- Spring auditing/callbacks có thể tạo timestamp mới.
-- Event/message hoặc external payment có thể được gửi lại.
-- Một trigger/event consumer có thể coi đây là hai mutations.
+- The document's CAS changes.
+- TTL may reset per options/bucket policy.
+- Another writer may update the document between attempts and get overwritten.
+- Spring auditing/callbacks may generate fresh timestamps.
+- Events/messages or external payments may fire twice.
+- Triggers/event consumers may observe two distinct mutations.
 
-**Lũy đẳng phải được định nghĩa trên toàn bộ tác dụng có ý nghĩa đối với nghiệp vụ**, trong phạm vi các hệ thống liên quan, không chỉ phép gán cuối cùng.
+**Idempotency must be defined across all business-meaningful effects**, spanning all participating systems—not merely the final assignment.
 
-### 3.2. Năm thuật ngữ cần phân biệt
+### 3.2. Five terms to distinguish
 
-| Thuật ngữ | Ý nghĩa | Không đồng nghĩa |
+| Term | Meaning | Does NOT imply |
 | --- | --- | --- |
-| At-most-once delivery | Hệ thống cố không gửi command quá một lần | Không bảo đảm command đã được thực hiện. |
-| At-least-once delivery | Có thể gửi lặp để tăng xác suất được thực hiện | Không bảo đảm không tạo tác dụng kép. |
-| Idempotent effect | Lặp cùng command không làm tăng tác dụng ngoài kết quả mong muốn | Không tự ngăn mọi concurrent business conflicts. |
-| Atomic mutation | Một request commit tất cả specs cùng document hoặc không spec nào | Không tự bảo đảm exactly-once qua hai requests. |
-| Exactly-once business effect | Cùng ý định có tối đa một hiệu ứng được công nhận và có cơ chế xác nhận/kết thúc | Không đồng nghĩa transport chỉ gửi một lần. |
+| At-most-once delivery | System attempts not to send a command more than once | Does not guarantee the command ran. |
+| At-least-once delivery | May resend to increase delivery probability | Does not prevent duplicate effects. |
+| Idempotent effect | Repeating the same command adds no extra effect beyond intended outcome | Does not automatically stop concurrent business conflicts. |
+| Atomic mutation | One request commits all specs on a document or none | Does not give exactly-once across two requests. |
+| Exactly-once business effect | One intent produces at most one recognized effect with confirmation/completion tracking | Does not mean the transport only transmitted once. |
 
-Trong hệ phân tán, người phát triển thường phối hợp **at-least-once delivery + idempotent consumer + deduplication + reconciliation** để đạt hiệu ứng gần yêu cầu exactly-once trong **một phạm vi đã định nghĩa**.
+In distributed systems, teams combine **at-least-once delivery + idempotent consumers + deduplication + reconciliation** to achieve effectively exactly-once outcomes within a **defined boundary**.
 
-## 4. Vì sao timeout làm nảy sinh vấn đề lũy đẳng?
+## 4. Why Do Timeouts Create Idempotency Hazards?
 
-Vòng đời request Couchbase Java SDK có các giai đoạn:
+The Couchbase Java SDK request lifecycle has these stages:
 
-1. **Pre-dispatch:** chưa gửi tới endpoint.
-2. **Dispatch:** request đã đưa lên mạng, server có thể nhận.
-3. **Response:** client nhận kết luận thành công hoặc lỗi rõ.
+1. **Pre-dispatch:** not yet sent to an endpoint.
+2. **Dispatch:** request placed on the network; the server may receive it.
+3. **Response:** client receives definite success or explicit error.
 
 ```mermaid
 flowchart TD
-    A["Service gửi mutation"] --> B["SDK dispatch"]
-    B --> C{"Server áp dụng?"}
-    C -->|"Không"| D["Không commit"]
-    C -->|"Có"| E["Document đã commit, CAS đổi"]
-    D --> F{"Response về client?"}
+    A["Service sends mutation"] --> B["SDK dispatch"]
+    B --> C{"Server applied?"}
+    C -->|"No"| D["Not committed"]
+    C -->|"Yes"| E["Document committed, CAS changed"]
+    D --> F{"Response reaches client?"}
     E --> F
-    F -->|"Có"| G["Client biết outcome"]
-    F -->|"Không"| H["Unknown outcome / ambiguous timeout"]
+    F -->|"Yes"| G["Client knows outcome"]
+    F -->|"No"| H["Unknown outcome / ambiguous timeout"]
     H --> I["Readback / ledger / reconciliation"]
-    I --> J{"Bằng chứng đủ?"}
-    J -->|"Đã áp dụng"| K["Trả kết quả đã hoàn tất"]
-    J -->|"Chưa áp dụng + an toàn"| L["Cân nhắc retry có điều kiện"]
-    J -->|"Chưa đủ"| M["Để pending, reconcile tiếp"]
+    I --> J{"Sufficient evidence?"}
+    J -->|"Already applied"| K["Return completed result"]
+    J -->|"Not applied + safe"| L["Consider conditional retry"]
+    J -->|"Insufficient"| M["Keep pending, continue reconciling"]
 ```
 
 ### 4.1. `AmbiguousTimeoutException`
 
-Theo Java SDK, lỗi này báo client **không chắc** request đã có side effect. Cơ chế có thể là server đã commit và phản hồi thất lạc. Với mutation chứa increment/append, **không retry giống hệt** chỉ dựa vào exception.
+Per the Java SDK, this signals the client **cannot be sure** whether the request caused side effects—for example when the server committed and the response was lost. For mutations containing increments/appends, **never retry identically** based on this exception alone.
 
 ### 4.2. `UnambiguousTimeoutException`
 
-SDK xác định request không thể đã có side effect theo ngữ cảnh. Nó làm retry an toàn hơn ở tầng KV, nhưng còn phải xét:
+The SDK determined the request could not have caused side effects in context. This makes KV-level retries safer, yet you must still check:
 
-- Toàn business workflow có external side effects trước đó không?
-- Retry có còn trong deadline, quota và concurrency budget không?
-- Input hoặc cấu hình có được sửa không?
-- Có biến đổi domain state nằm ngoài KV request không?
+- Did earlier steps in the business workflow cause external side effects?
+- Do deadlines, quotas, and concurrency budgets still allow retrying?
+- Were inputs or configs changed?
+- Was domain state mutated outside the KV request?
 
 ### 4.3. `RequestCanceledException`
 
-Không đồng nhất cancellation với “không hề có thao tác ghi”. SDK có thể cancel vì RetryStrategy, backpressure, shutdown hoặc lifecycle; khi dữ liệu có thể đã được gửi, policy vẫn phải xét request/outcome cụ thể.
+Never equate cancellation with "no write occurred". The SDK may cancel due to `RetryStrategy`, backpressure, shutdown, or lifecycle rules; whenever data may have been dispatched, policies must still assess request/outcome certainty.
 
-### 4.4. SDK đã có retry mặc định
+### 4.4. The SDK already has default retries
 
-Java SDK 3 có `BestEffortRetryStrategy` mặc định và phân loại `RetryReason`/idempotence bảo thủ. Sau khi SDK đã retry/timeout, việc thêm `retryWhen(Retry.indefinitely())` ở ứng dụng có thể khuếch đại tải. Domain idempotency **bổ sung**, không thay thế bảo vệ ở SDK.
+Java SDK 3 defaults to `BestEffortRetryStrategy` with conservative `RetryReason`/idempotence rules. After the SDK retries and times out, slapping `retryWhen(Retry.indefinitely())` in application code amplifies load. Domain idempotency **complements**, rather than replacing, SDK safeguards.
 
-## 5. Ma trận thao tác: hiệu ứng khi lặp lại
+## 5. Operation Matrix: Effects Under Repetition
 
-| API / intent | Lặp lại có thể xảy ra điều gì? | Quyết định mặc định |
+| API / intent | What can happen on repeat? | Default decision |
 | --- | --- | --- |
-| `get` / `lookupIn` / `exists` | Không gây side effect, nhưng snapshot lần sau có thể khác | Retry có budget. |
-| `insert(key, value)` | Lần đầu tạo key; lần sau `DocumentExists` | Dùng key để claim khi phù hợp, xác minh payload/owner. |
-| `upsert(key, value)` | Ghi đè value, CAS/TTL có thể đổi; mất thay đổi writer khác | Không xem là domain-idempotent nếu chưa chứng minh. |
-| `replace(key, value)` không CAS | Lặp có thể ghi đè state mới | Dùng CAS/điều kiện. |
-| `replace` có CAS cũ | Lần sau thường conflict; phải đọc lại | Không đổi CAS mù để ép success. |
-| `remove(key)` | Lần sau có thể `DocumentNotFound` | Không đồng nhất NotFound với command trước đã thành công. |
-| `MutateInSpec.upsert("state", "SHIPPED")` | Field value giống nhau, nhưng metadata/events có thể thay đổi | Xét toàn business effect. |
-| `MutateInSpec.insert(path, value)` | Chỉ thêm khi path thiếu; lần sau `PathExists` | Có thể dùng guard server-side theo invariant rõ. |
-| `MutateInSpec.increment(path, 1)` | Tăng thêm một lần mỗi lần server áp dụng | Non-idempotent. |
-| `MutateInSpec.arrayAppend` | Thêm phần tử mới mỗi lần | Non-idempotent. |
-| `MutateInSpec.arrayAddUnique` | Chặn primitive duplicate theo semantics SDK | Không phải dedup cho JSON objects hoặc toàn multi-spec request. |
-| SQL++ `SELECT` với `readonly(true)` | Read-only, retry có thể trả snapshot khác | Retry budget/consistency. |
-| SQL++ `UPDATE`/`INSERT`/`MERGE` | Có thể tác động nhiều documents | Cần guard/transaction/ledger; không copy policy SELECT. |
-| Transaction callback | Có thể được SDK chạy lại | Không đặt external side effects trong callback. |
+| `get` / `lookupIn` / `exists` | No side effects, though later reads may see newer snapshots | Budgeted retry. |
+| `insert(key, value)` | First creates key; repeat throws `DocumentExists` | Use key to claim when appropriate; verify payload/owner. |
+| `upsert(key, value)` | Overwrites value, alters CAS/TTL; clobbers other writers | Never treat as domain-idempotent without proof. |
+| `replace(key, value)` without CAS | Repeat can overwrite newer state | Require CAS/preconditions. |
+| `replace` with stale CAS | Repeat normally conflicts; must reload | Never swap CAS blindly to force success. |
+| `remove(key)` | Repeat may throw `DocumentNotFound` | Never equate NotFound with "my prior command succeeded". |
+| `MutateInSpec.upsert("state", "SHIPPED")` | Same field value, yet metadata/events may still change | Evaluate total business effect. |
+| `MutateInSpec.insert(path, value)` | Inserts only if path missing; repeat throws `PathExists` | Usable as server-side guard under explicit invariants. |
+| `MutateInSpec.increment(path, 1)` | Increments again every time server applies | Non-idempotent. |
+| `MutateInSpec.arrayAppend` | Appends a new element every time | Non-idempotent. |
+| `MutateInSpec.arrayAddUnique` | Deduplicates primitives per SDK semantics | Does not deduplicate JSON objects or whole multi-spec calls. |
+| SQL++ `SELECT` with `readonly(true)` | Read-only; retries may observe newer snapshots | Budgeted retries / consistency. |
+| SQL++ `UPDATE`/`INSERT`/`MERGE` | Can affect multiple documents | Require guards/transactions/ledgers; never copy SELECT policy. |
+| Transaction callback | May be re-executed by the SDK | Keep external side effects out of callbacks. |
 
-### 5.1. “Ghi đè cùng giá trị” khác “lặp đúng ý định”
+### 5.1. "Overwriting the same value" differs from "repeating the same intent"
 
-Giả sử command A đặt email mới, command B đặt email khác, rồi retry A chạy sau B:
+Suppose command A sets a new email, command B sets another email, and A's retry runs after B:
 
 ```text
-A: set email = a@example.test  (server commit; response mất)
-B: set email = b@example.test  (server commit)
+A: set email = a@example.test  (server commits; response lost)
+B: set email = b@example.test  (server commits)
 A: retry set email = a@example.test
 ```
 
-Kết quả cuối là A, phá thay đổi B. **Upsert cùng value không đảm bảo an toàn trước concurrency**, dù hàm gán riêng lẻ lũy đẳng theo toán học.
+Final value becomes A, destroying B's update. **Upserting the same value is not concurrency-safe**, even though an isolated assignment looks mathematically idempotent.
 
-## 6. Thế nào là một idempotency key đúng?
+## 6. What Makes a Proper Idempotency Key?
 
-**Idempotency key** là mã nhận diện **một ý định nghiệp vụ cụ thể**, được giữ nguyên khi cùng ý định được gửi lại. Nó không phải SDK request ID, trace ID hay CAS.
+An **idempotency key** identifies **one specific business intent**, staying unchanged when that intent is resent. It is not an SDK request ID, trace ID, or CAS.
 
-Ví dụ:
+Example:
 
 ```text
 tenant=shop-a
@@ -231,59 +231,59 @@ aggregate_id=order::1001
 operation_id=ship-01JABCXYZ
 ```
 
-### 6.1. Phạm vi khóa
+### 6.1. Key scoping
 
-Không dùng `operationId` đơn lẻ nếu nhiều tenants/command types có thể trùng. Một khóa dedup thường có phạm vi:
+Never use a bare `operationId` if multiple tenants or command types can collide. Scope deduplication keys by:
 
 ```text
 (namespace, tenantId, operationType, operationId)
 ```
 
-Đôi khi ràng buộc thêm account/order tùy business. Khi dùng key trong Couchbase, chuẩn hóa thành chuỗi có format tường minh, tránh collision do nối chuỗi không có delimiter/length. Kiểm tra giới hạn key và không lộ PII trong key/log.
+Sometimes account/order constraints are also included per business rules. When encoding into Couchbase keys, use explicit delimiters/formatting to avoid concatenation collisions, respect key length limits, and never embed PII in keys or logs.
 
-### 6.2. Sinh một lần và giữ qua mọi retry
+### 6.2. Generate once and preserve across every retry
 
 ```java
 import java.util.UUID;
 
-// Tạo khi business command mới được khởi tạo.
+// Generated once when the business command is first initiated.
 String operationId = UUID.randomUUID().toString();
 
-// Cùng command: giữ operationId ổn định qua retries,
-// message redelivery, timeout và process restart.
+// Same command: keep operationId constant across retries,
+// message redeliveries, timeouts, and process restarts.
 ```
 
-Không tạo UUID **bên trong `retryWhen`/`flatMap` được subscribe lại**, vì mỗi lần sẽ có key mới, vô hiệu hóa deduplication.
+Never generate a UUID **inside a re-subscribed `retryWhen`/`flatMap`**, as each attempt would get a new key and defeat deduplication.
 
-### 6.3. Mã không phải quyền truy cập
+### 6.3. Keys are not authorization
 
-Một caller không được phép gửi `operationId` của người khác để đọc/chiếm kết quả. Tầng API phải xác minh actor, tenant và quyền trên order **trước** khi quyết định “duplicate thành công”. Idempotency key không thay authorization.
+A caller must never submit someone else's `operationId` to read or hijack their result. The API layer must verify actor, tenant, and order permissions **before** returning "duplicate success". Idempotency keys never replace authorization.
 
-### 6.4. Không trộn với correlation/trace ID
+### 6.4. Never mix with correlation/trace IDs
 
-| Mã | Vòng đời | Mục đích |
+| Identifier | Lifecycle | Purpose |
 | --- | --- | --- |
-| Idempotency/operation ID | Giữ qua retries của cùng business command | Dedup effect. |
-| HTTP request ID | Có thể mới mỗi HTTP retry | Correlation của một request attempt. |
-| SDK request ID | SDK nội bộ, có thể thay mỗi dispatch | Chẩn đoán transport. |
-| Trace/span ID | Mỗi tracing context | Observability, không phải unique business event. |
-| CAS | Version của document | Optimistic concurrency, không phải dedup key. |
+| Idempotency/operation ID | Preserved across retries of one business command | Effect deduplication. |
+| HTTP request ID | May change on every HTTP retry | Correlating a single HTTP attempt. |
+| SDK request ID | Internal to SDK; may change per dispatch | Transport diagnostics. |
+| Trace/span ID | Per tracing context | Observability, not unique business events. |
+| CAS | Document version | Optimistic concurrency, not deduplication key. |
 
-## 7. Khóa giống nhau nhưng payload khác: phải báo conflict
+## 7. Same Key, Different Payload: Must Report Conflict
 
-Một client có thể vô tình dùng lại `operationId` cho một tracking code khác:
+A client may accidentally reuse `operationId` for a different tracking code:
 
 ```json
 {"operationId":"ship-01JABCXYZ","trackingCode":"VN123"}
 ```
 
-và sau đó:
+and later:
 
 ```json
 {"operationId":"ship-01JABCXYZ","trackingCode":"VN999"}
 ```
 
-Không được trả kết quả thành công cũ cho lệnh thứ hai như thể đây là cùng ý định. Thiết kế phải so sánh **request identity/fingerprint** đã lưu:
+Never return the first command's success to the second command as if they shared the same intent. Compare a persisted **request identity/fingerprint**:
 
 ```text
 same scope + same operationId + same normalized payload
@@ -293,26 +293,26 @@ same scope + same operationId + different normalized payload
     => IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_REQUEST
 ```
 
-### 7.1. Canonicalization trước khi fingerprint
+### 7.1. Canonicalization before fingerprinting
 
-Cần quyết định các trường thuộc “cùng ý định”:
+Decide explicitly which fields constitute "the same intent":
 
-- Trường nghiệp vụ: `orderId`, `trackingCode`, shipping carrier/desired transition.
-- Không đưa dynamic timestamp do server tạo, trace ID hoặc retry attempt vào fingerprint nếu chúng **không** phải ý định.
-- Chuẩn hóa whitespace, Unicode, case và JSON object key order theo contract.
-- Phân biệt omitted field với explicit JSON null nếu chúng mang nghĩa khác.
-- Bảo vệ key-space theo tenant, actor và command type.
-- Version schema fingerprint để xử lý contract evolution.
+- Business fields: `orderId`, `trackingCode`, carrier/requested transition.
+- Exclude server-generated dynamic timestamps, trace IDs, or retry counts if they are **not** part of intent.
+- Normalize whitespace, Unicode, casing, and JSON key ordering per contract.
+- Distinguish omitted fields from explicit JSON `null` if they differ semantically.
+- Partition keyspaces by tenant, actor, and command type.
+- Version fingerprint schemas to handle contract evolution.
 
-### 7.2. Hash nào đủ an toàn?
+### 7.2. Which hash is safe enough?
 
-Nếu fingerprint chứa email/PII dễ đoán, plain SHA-256 có thể bị dictionary attack từ log. Trong kho nội bộ cần chọn HMAC hoặc một dạng canonical payload **không lộ PII**, giới hạn quyền/retention. Không đưa raw payload hoặc HMAC secret vào log.
+If a fingerprint includes guessable emails/PII, plain SHA-256 can be vulnerable to dictionary attacks if leaked to logs. Internally, prefer HMAC or a **PII-free** canonical payload with strict access/retention controls. Never log raw payloads or HMAC secrets.
 
-Fingerprint giúp phát hiện payload reuse **trong ledger**, nhưng không thay input validation, authorization hay concurrency control.
+Fingerprints catch payload reuse **in the ledger**, yet never replace input validation, authorization, or concurrency control.
 
-## 8. Idempotency record: mô hình tối thiểu
+## 8. Idempotency Record: Minimal Model
 
-Một ledger entry ví dụ (nếu cần lưu riêng):
+Example ledger entry (when stored separately):
 
 ```json
 {
@@ -330,36 +330,36 @@ Một ledger entry ví dụ (nếu cần lưu riêng):
 }
 ```
 
-Đây là **record do application quản lý**, không phải hệ thống transaction log nội bộ của Couchbase.
+This is an **application-managed record**, not Couchbase's internal transaction log.
 
-### 8.1. State machine của operation
+### 8.1. Operation state machine
 
 ```mermaid
 flowchart TD
     A["NEW"] --> B["PROCESSING / reserved"]
-    B -->|"Commit + ledger atomic"| C["COMPLETED"]
-    B -->|"Domain violation known"| D["REJECTED"]
+    B -->|"Atomic commit + ledger"| C["COMPLETED"]
+    B -->|"Known domain violation"| D["REJECTED"]
     B -->|"Outcome uncertain"| E["UNKNOWN / RECONCILING"]
     E -->|"Proven committed"| C
     E -->|"Proven no effect + safe retry"| B
     E -->|"Cannot prove"| F["Manual/async reconciliation"]
 ```
 
-`PROCESSING` **không đồng nghĩa đã xử lý**. Một process có thể chết sau khi ghi claim nhưng trước khi ghi business effect. Cần lease/expiry/fencing/recovery để không giữ lệnh vĩnh viễn ở trạng thái đó.
+`PROCESSING` **does not mean completed**. A process can crash after claiming the key and before persisting business effects. Require leases, expirations, fencing, and recovery so commands never remain stuck there forever.
 
-### 8.2. Lưu gì để trả lại duplicate response?
+### 8.2. What to store for returning duplicate responses?
 
-Thông thường lưu:
+Typically store:
 
-- Status cuối: completed/rejected.
-- Stable public result hoặc resource pointer có authorization.
-- Fingerprint của request.
-- Timestamp/TTL theo retention.
-- Technical version/state của ledger.
+- Final status: completed/rejected.
+- Stable public result or authorized resource pointer.
+- Request fingerprint.
+- Timestamp/TTL per retention policy.
+- Ledger technical version/state.
 
-Không lưu raw JWT, secrets, cả HTTP request, document body hay thông tin vượt yêu cầu. Khi response có dữ liệu biến động, chính sách có thể trả “đã xử lý” + truy vấn resource hiện tại thay vì snapshot cũ.
+Never store raw JWTs, secrets, entire HTTP requests, full document bodies, or excessive data. Where response details vary over time, return "already processed" and fetch authorized live resource state rather than stale snapshots.
 
-## 9. Vì sao check-then-write đơn giản có race?
+## 9. Why Simple Check-Then-Write Races
 
 Anti-pattern:
 
@@ -370,7 +370,7 @@ if (!alreadyProcessed(operationId)) {
 }
 ```
 
-Hai pods A và B có thể cùng thấy `false` rồi cùng update. Hoặc A update thành công và crash trước `markProcessed`, B retry tạo effect lần hai.
+Pods A and B can both observe `false` and both apply the update. Or A updates successfully and crashes before `markProcessed`, causing B's retry to duplicate the effect.
 
 ```text
 Pod A: lookup marker -> absent
@@ -381,45 +381,45 @@ Pod A: write marker
 Pod B: write marker
 ```
 
-**Read-before-write không khóa gì cả.** Muốn đúng, cần một primitive atomic ở server:
+**Read-before-write locks nothing.** Correctness requires server-side atomic primitives:
 
-- Một `mutateIn` gồm business fields + marker, có CAS/kiểm state trước.
-- `insert` vào key duy nhất để claim, **kèm cơ chế commit atomic với business effect** nếu nằm khác document.
-- Couchbase transaction ghi ledger và business state cùng commit.
-- Hoặc workflow reconciliation/outbox có semantics được định nghĩa rõ.
+- A single `mutateIn` combining business fields + marker with CAS and state checks.
+- An `insert` on a unique claim key **paired atomically with business effects** if stored in separate documents.
+- A Couchbase transaction committing both the ledger and business state together.
+- Or an explicit reconciliation/outbox workflow with well-defined semantics.
 
-## 10. CAS và operation ID giải quyết hai bài toán khác nhau
+## 10. CAS and Operation IDs Solve Different Problems
 
-CAS ngăn hai writers áp cùng quyết định lên **một phiên bản document**. Operation ID xác định hai requests có cùng **business intent** hay không.
+CAS prevents two writers from applying decisions to **the same document version**. Operation IDs determine whether two requests share the **same business intent**.
 
-| Công cụ | Bảo vệ | Không tự bảo vệ |
+| Tool | Protects against | Does NOT protect against alone |
 | --- | --- | --- |
-| CAS | Stale snapshot trên một document | Duplicates sau process crash nếu không có marker. |
-| `insert` field/key | Chỉ tạo khi field/key chưa có tại thời điểm server xử lý | Domain equality, tác động ở document khác. |
-| Operation marker | Dấu hiệu command đã được áp dụng trên state đang lưu | Marker bị overwrite, expiry hoặc crash giữa hai writes. |
-| Atomic multi-spec `mutateIn` | Các fields cùng document commit/từ chối cùng nhau | Two requests không atomic chung, external effects. |
-| Transaction + ledger | Atomicity giữa ledger và business documents (khi tất cả dùng transactional operations) | Email/payment API ngoài DB; response vẫn có thể ambiguous. |
+| CAS | Stale snapshots on a single document | Duplicates after process crashes without markers. |
+| Field/key `insert` | Creating only if field/key was absent at server execution | Domain payload equality or effects on other documents. |
+| Operation marker | Evidence a command applied to stored state | Marker overwrites, expiry, or crashes between two writes. |
+| Atomic multi-spec `mutateIn` | Fields on one document commit/abort together | Atomicity across two separate requests or external effects. |
+| Transaction + ledger | Atomicity between ledger and business documents (when all use transactional ops) | External email/payment APIs; responses can still be ambiguous. |
 
-### 10.1. CAS mismatch là cơ hội đọc lại, không là tín hiệu đã xử lý
+### 10.1. A CAS mismatch is a signal to reload, not proof of completion
 
-Hai commands khác nhau có thể cùng CAS. Nếu mất CAS, cần đọc trạng thái mới rồi xác định lệnh có còn hợp lệ. Không suy rằng mọi `CasMismatchException` có nghĩa **một retry của chính bạn** đã thành công.
+Two distinct commands can read the same CAS. On mismatch, reload the latest state and evaluate whether the command remains valid. Never assume every `CasMismatchException` means **your own retry** already succeeded.
 
-### 10.2. CAS là opaque token
+### 10.2. CAS is an opaque token
 
-Spring Data Couchbase ánh xạ CAS vào `@Version`. Không tăng CAS bằng `+1`, không so sánh như timestamp hoặc sequence kinh doanh; đọc lại qua SDK/repository.
+Spring Data Couchbase maps CAS to `@Version`. Never increment CAS with `+1` or compare it like a timestamp or business sequence; re-read it via SDK/repository.
 
-## 11. Một mutation nguyên tử: state + marker + history + audit
+## 11. One Atomic Mutation: State + Marker + History + Audit
 
-Giả sử đã đọc document, xác minh:
+Assume we read the document and verified:
 
-- `state` đang `READY`.
-- Marker chưa bằng `operationId`.
-- `trackingCode` và actor được validate.
-- Các JSON paths cần thiết tồn tại đúng kiểu.
-- `expectedCas` từ cùng snapshot.
-- `history` là JSON array.
+- `state` is `READY`.
+- Marker does not already equal `operationId`.
+- `trackingCode` and actor are validated.
+- Required JSON paths exist with expected types.
+- `expectedCas` comes from the same snapshot.
+- `history` is a JSON array.
 
-Tạo **một** mutation:
+Execute **one** mutation:
 
 ```java
 import java.util.List;
@@ -462,86 +462,86 @@ MutateInResult updated = orders.mutateIn(
 long newCas = updated.cas();
 ```
 
-### 11.1. Những gì request này bảo đảm
+### 11.1. What this request guarantees
 
-- Multi-spec `mutateIn` atomic **trên một document**: nếu một spec lỗi, toàn mutation không commit một phần.
-- CAS yêu cầu server chỉ áp dụng trên snapshot chưa đổi.
-- Marker và event/counter nằm trong **cùng commit với state**.
-- Durability level định nghĩa replication/persistence policy theo cấu hình.
-- `preserveExpiry(true)` bảo toàn expiry khi SDK/server hỗ trợ.
+- Multi-spec `mutateIn` is atomic **on one document**: if any spec fails, no partial commit happens.
+- CAS enforces that the server applies only to the unchanged snapshot.
+- Marker, event, and counter commit **atomically with state**.
+- Durability enforces configured replication/persistence guarantees.
+- `preserveExpiry(true)` preserves document expiration where supported by SDK/server.
 
-### 11.2. Những gì request này **không** tự bảo đảm
+### 11.2. What this request does NOT guarantee alone
 
-- Không ngăn một command mới hợp lệ ghi đè `last_operation_id` sau đó.
-- Không dedup các event khác trước/sau bằng ledger toàn cục.
-- Không atomic với stock document, payment service hoặc message broker.
-- Không bảo đảm client nhận response.
-- Không tự gọi Spring Data auditing/callbacks khi dùng raw SDK.
-- Không tự phát hiện một request khác dùng cùng operation ID nhưng payload khác, trừ khi adapter kiểm fingerprint.
+- Does not stop a subsequent valid command from overwriting `last_operation_id`.
+- Does not deduplicate earlier/later events via a global ledger.
+- Is not atomic with stock documents, payment services, or message brokers.
+- Does not guarantee the client receives the response.
+- Does not invoke Spring Data auditing/callbacks when using the raw SDK.
+- Does not catch another request reusing the same operation ID with a different payload unless the adapter checks fingerprints.
 
-**Hạn chế quan trọng:** Sau `AmbiguousTimeoutException`, không được resend nguyên specs chỉ vì application chưa thấy response; cần đọc lại marker/domain state.
+**Critical limitation:** after `AmbiguousTimeoutException`, never resend the raw specs just because the application missed the response; read back marker and domain state first.
 
-## 12. Đọc lại sau timeout: ba kết luận, không phải hai
+## 12. Reading Back After a Timeout: Three Conclusions, Not Two
 
-Giả sử client vừa nhận `AmbiguousTimeoutException` khi gửi shipment. Một KV readback có thể phân loại:
+Suppose the client received `AmbiguousTimeoutException` on shipment. A KV readback distinguishes:
 
-| Readback | Bằng chứng | Quyết định |
+| Readback | Evidence | Decision |
 | --- | --- | --- |
-| Marker trùng operation ID, state/tracking đúng | Nếu marker và business effect được ghi trong một mutation atomic, command có dấu hiệu đã commit | Trả hoàn tất; kiểm quyền/fingerprint. |
-| Marker khác, state vẫn READY | Chưa đủ chứng minh original command **chắc chắn không commit**, nhất là có writer mới, TTL hoặc failover | Xem causal history/ledger và CAS. |
-| Marker khác, state SHIPPED | Có thể do command khác, marker bị thay hoặc command trước | Conflict hoặc kiểm ledger; không tự nhận success. |
-| Document missing | TTL/xóa/routing hoặc dữ liệu chưa tồn tại | Không tự tạo order để retry shipment. |
-| KV read cũng timeout | Chưa có bằng chứng về outcome | Giữ trạng thái UNKNOWN, reconcile sau. |
+| Marker matches operation ID, state/tracking match | Since marker and business effects were written in one atomic mutation, the command shows proof of commit | Return completed; verify permissions/fingerprint. |
+| Marker differs, state still `READY` | Insufficient alone to prove the original command **definitely did not commit**, especially with concurrent writers, TTL, or failover | Check causal history/ledger and CAS. |
+| Marker differs, state `SHIPPED` | Could be another command, overwritten marker, or prior command | Conflict or check ledger; never assume success blindly. |
+| Document missing | TTL/deletion/routing or never existed | Never recreate the order just to retry shipping. |
+| KV read also times out | No evidence of outcome | Keep `UNKNOWN`, reconcile later. |
 
-### 12.1. Vì sao chỉ một `lookupIn` chưa luôn đủ?
+### 12.1. Why isn't a single `lookupIn` always enough?
 
-Marker `last_operation_id` là **một ô duy nhất**. Writer khác có thể ghi đè sau đó; một document có TTL có thể biến mất; event history có thể bị cắt theo retention. Một read phản ánh **trạng thái hiện tại**, không luôn chứng minh toàn bộ lịch sử.
+`last_operation_id` is **a single slot**. Another writer may overwrite it later; a TTL-bound document may expire; event history may be trimmed by retention. One read reflects **current state**, not always full history.
 
-Nếu yêu cầu tài chính/kiểm toán hoặc exactly-once trong thời gian dài, dùng **ledger append-only theo operation ID, retention đủ dài và transaction khi cần**.
+For financial/audit guarantees or long-term exactly-once behavior, maintain an **append-only ledger keyed by operation ID with adequate retention and transactions when needed**.
 
-### 12.2. Không dùng SQL++ query chưa thấy row để kết luận chưa commit
+### 12.2. Never rely on SQL++ returning zero rows as proof of non-commit
 
-GSI indexes có thể cập nhật bất đồng bộ. Nếu cần đối chiếu ngay sau KV mutation, đọc theo key bằng KV `get`/`lookupIn`. Khi dùng SQL++, chọn scan consistency hoặc mutation-state phù hợp, nhưng query không thấy row **không phải bằng chứng chắc chắn** lệnh chưa commit.
+GSIs update asynchronously. To reconcile immediately after a KV mutation, read by key using KV `get`/`lookupIn`. When using SQL++, select appropriate scan consistency or mutation state—and still never treat missing query rows as absolute proof a mutation did not commit.
 
-## 13. Marker trong document: phạm vi đúng và những trường hợp thất bại
+## 13. In-Document Markers: Right Scope and Failure Modes
 
-Mẫu `last_operation_id` trong cùng order đơn giản và hiệu quả khi:
+The in-document `last_operation_id` pattern is simple and effective when:
 
-- Một aggregate được xử lý chủ yếu bằng **một document key**.
-- Tập operations hợp lệ là **state transitions có thứ tự**, ví dụ READY → SHIPPED, không có tác vụ “quay lại READY” tùy tiện.
-- Marker được ghi cùng state/history/counter trong **một mutateIn có CAS**.
-- Cùng một command được lưu với fingerprint/identity đủ để nhận diện.
-- Chính sách retention không xóa bằng chứng trước retry horizon.
+- An aggregate is updated primarily via **one document key**.
+- Allowed operations follow **monotonic state transitions** (e.g., `READY → SHIPPED`), without arbitrary "revert to READY" loops.
+- The marker is written alongside state/history/counter in **one CAS-guarded `mutateIn`**.
+- Commands store sufficient fingerprint/identity to recognize replays.
+- Retention policies do not erase evidence before the retry horizon ends.
 
-Tuy nhiên, marker đơn không phải giải pháp “exactly-once vĩnh viễn”.
+However, a single marker is not a universal "forever exactly-once" solution.
 
-### 13.1. Một command mới có thể ghi đè marker
+### 13.1. A newer command can overwrite the marker
 
 ```text
 Operation A: SHIP_ORDER => last_operation_id = A
 Operation B: ADD_TRACKING_NOTE => last_operation_id = B
-Retry A: thấy marker B, tưởng A chưa xảy ra
+Retry A: sees marker B, assumes A never happened
 ```
 
-Retry A lúc này **không được suy** rằng A chưa commit. Nó phải kiểm tra state/history/ledger và domain rule. Nếu hệ thống có nhiều commands cùng aggregate, xem xét lưu **bounded applied_operation_ids** hoặc ledger riêng theo operation ID.
+A's retry **must not infer** A never committed. It must check state, history, ledger, and domain rules. Where many commands target one aggregate, store a **bounded `applied_operation_ids` window** or a dedicated ledger keyed by operation ID.
 
-### 13.2. Array history cũng không tự là ledger
+### 13.2. An in-document history array is not a ledger either
 
-- Array có thể bị cắt theo retention.
-- Event object có thể bị append hai lần nếu command retry không guard.
-- `arrayAddUnique` chỉ có semantics nhất định cho primitive values, không enforce unique theo `event_id` của JSON objects.
-- Mảng lớn gây document growth, network/serialization cost và giới hạn kích thước.
-- Một `history` trong document có thể bị overwrite/xóa bởi writer khác.
+- Arrays may be capped or trimmed for retention.
+- Event objects can be appended twice if retries lack guards.
+- `arrayAddUnique` enforces uniqueness only for primitives per SDK rules, not by `event_id` inside JSON objects.
+- Unbounded arrays inflate document size, serialization cost, and hit size limits.
+- Another writer may overwrite or clear `history`.
 
-Nếu nghiệp vụ cần truy vết lâu dài và tra cứu theo operation ID, ledger/document-per-event thường là mô hình phù hợp hơn.
+For long-lived auditability and O(1) lookup by operation ID, a dedicated ledger or document-per-event model is usually far cleaner.
 
-### 13.3. TTL làm mất bằng chứng
+### 13.3. TTL erasing evidence
 
-Một document hoặc ledger hết hạn có thể khiến retry cũ được coi như command mới. Chọn **idempotency retention window** ít nhất bằng giới hạn resend của client, broker redelivery, job recovery và yêu cầu pháp lý/nghiệp vụ.
+An expired document or ledger turns late retries into apparent brand-new commands. Size the **idempotency retention window** to at least cover client retry caps, broker redelivery windows, job recovery, and business/regulatory needs.
 
-## 14. Một gateway Java mẫu cho **một document** có CAS và marker
+## 14. Sample Java Gateway for a **Single Document** with CAS and Marker
 
-Ví dụ sau thể hiện các nhánh **APPLIED**, **ALREADY_APPLIED**, **STATE_CONFLICT**, **RETRY_EXHAUSTED** và **UNKNOWN_COMMIT**. Đây là mẫu để tích hợp thêm validation, auth, logging và tests; không phải thư viện exactly-once hoàn chỉnh.
+This example demonstrates **APPLIED**, **ALREADY_APPLIED**, **STATE_CONFLICT**, **RETRY_EXHAUSTED**, and **UNKNOWN_COMMIT** branches. Extend it with validation, auth, logging, and tests; it is not a standalone exactly-once library.
 
 ```java
 import java.time.Clock;
@@ -583,8 +583,8 @@ public final class OrderShippingGateway {
             String trackingCode,
             String trustedActor) {
 
-        // Production: tenant authorization, input validation,
-        // request fingerprint and rate limits before this method.
+        // Production: enforce tenant authorization, input validation,
+        // request fingerprinting, and rate limits before calling this.
         if (orderId == null || operationId == null ||
             requestFingerprint == null ||
             trackingCode == null || trustedActor == null) {
@@ -592,8 +592,8 @@ public final class OrderShippingGateway {
                 "Required argument is null");
         }
 
-        // Time của command attempt ổn định qua CAS retries;
-        // policy có thể chọn thời điểm nhận command ban đầu.
+        // Command timestamp kept stable across CAS retries;
+        // policy may capture initial command receipt time instead.
         long nowMs = clock.millis();
 
         for (int attempt = 1; attempt <= 3; attempt++) {
@@ -620,8 +620,8 @@ public final class OrderShippingGateway {
                     return ShipOutcome.ALREADY_APPLIED;
                 }
 
-                // Cùng marker nhưng final state bất nhất:
-                // không tự coi là success.
+                // Same marker yet inconsistent final state:
+                // do not blindly treat as success.
                 return ShipOutcome.UNKNOWN_COMMIT;
             }
 
@@ -667,13 +667,13 @@ public final class OrderShippingGateway {
                 return ShipOutcome.APPLIED;
 
             } catch (CasMismatchException conflict) {
-                // Không dùng CAS cũ. Vòng sau đọc lại,
-                // kiểm marker, fingerprint và state.
+                // Never reuse stale CAS. Next loop reloads and
+                // re-checks marker, fingerprint, and state.
                 continue;
 
             } catch (AmbiguousTimeoutException uncertain) {
-                // KHÔNG gửi lại mutation ngay:
-                // workflow riêng sẽ reconcile.
+                // NEVER resend mutation immediately:
+                // separate workflow will reconcile.
                 return ShipOutcome.UNKNOWN_COMMIT;
             }
         }
@@ -683,33 +683,33 @@ public final class OrderShippingGateway {
 }
 ```
 
-### 14.1. Điều kiện tiên quyết của code
+### 14.1. Code preconditions
 
-Fixture phải có:
+The fixture must have:
 
-- JSON body kiểu object đúng schema.
-- `state`, `shipping` object, `stats.status_changes` number, `history` array.
-- `modified_at_ms` và `modified_by` tồn tại.
-- `last_operation_id` / `last_request_fingerprint` có thể MISSING hoặc string theo schema; nếu MISSING, `getString` cần được test theo SDK version.
-- `trackingCode`/`trustedActor` đã được xác thực và chuẩn hóa.
-- Server/SDK hỗ trợ `preserveExpiry`; replica topology phù hợp `MAJORITY`.
+- JSON object body conforming to schema.
+- `state`, `shipping` object, numeric `stats.status_changes`, and `history` array.
+- Existing `modified_at_ms` and `modified_by`.
+- `last_operation_id` / `last_request_fingerprint` present or handled cleanly if MISSING per SDK version tests.
+- Validated, normalized `trackingCode` and `trustedActor`.
+- Server/SDK support for `preserveExpiry`, and replica topology supporting `MAJORITY`.
 
-Nếu converter của Spring Data đổi representation, adapter phải dùng **đúng JSON paths** và storage type. Raw SDK không tự chạy auditing hay mapping.
+If Spring Data converters customize representations, the adapter must use **the exact storage JSON paths and types**. The raw SDK does not trigger Spring Data auditing or mapping.
 
-### 14.2. Giới hạn quan trọng
+### 14.2. Important limitations
 
-- Khi marker bị command khác ghi đè, gateway trả `STATE_CONFLICT`/`UNKNOWN_COMMIT` chứ không có bằng chứng exactly-once lịch sử.
-- `requestFingerprint` phải được xây từ một canonical command và được kiểm chứng bên ngoài; không lấy input raw untrusted rồi coi đã an toàn.
-- `UNKNOWN_COMMIT` là **trạng thái phải được xử lý tiếp**, không được biến thành response “chưa ship” hoặc success chắc chắn.
-- Vòng CAS retry tối đa ba lần. Trong hệ thống thật cần thêm overall deadline/backoff/jitter và circuit breaker.
-- Hàm `orders.get` cũng có thể timeout/mất collection/quyền; không phân loại chúng như CAS conflict.
-- Dùng `get` full JSON cho dễ hiểu. Khi tối ưu, dùng `lookupIn` các fields và CAS trên cùng snapshot, nhưng tests phải xác nhận required fields.
-- Một writer bỏ qua CAS và ghi đè state vẫn có thể phá domain contract. **Mọi entry point** phải tuân thủ quy tắc tương thích.
-- Không gọi external payment/email/message broker trong vòng lặp có thể chạy lại.
+- If another command overwrites the marker, this gateway returns `STATE_CONFLICT`/`UNKNOWN_COMMIT` instead of historical exactly-once proof.
+- `requestFingerprint` must derive from a canonical command validated externally; never trust raw unverified inputs.
+- `UNKNOWN_COMMIT` is a **pending state requiring follow-up**, never "not shipped" or confirmed success.
+- CAS retries cap at 3; production should add overall deadlines, backoff/jitter, and circuit breakers.
+- `orders.get` can also time out or hit missing collection/auth errors; never classify those as CAS conflicts.
+- Full-JSON `get` keeps the example readable. For optimization, use `lookupIn` on selected fields and CAS from one snapshot, verifying required fields with tests.
+- A rogue writer bypassing CAS can still break domain invariants. **Every entry point** must obey compatible concurrency rules.
+- Never call external payment, email, or message brokers inside a retryable loop.
 
-## 15. Một phiên bản `lookupIn` gọn hơn
+## 15. A Leaner `lookupIn` Version
 
-Nếu chỉ cần state/marker/fingerprint/tracking, Sub-document lookup giảm dữ liệu truyền:
+When only state, marker, fingerprint, and tracking are needed, Sub-document lookups trim payload transfer:
 
 ```java
 import com.couchbase.client.java.kv.LookupInSpec;
@@ -732,55 +732,55 @@ String tracking = snapshot.contentAs(3, String.class);
 long cas = snapshot.cas();
 ```
 
-**Chú ý:**
+**Notes:**
 
-- Những fields này được giả định đã tồn tại trong fixture; JSON null khác MISSING.
-- Với optional path, dùng `LookupInSpec.exists`/per-spec handling phù hợp.
-- Lookup nhiều specs lấy cùng snapshot, CAS tương ứng snapshot đó.
-- Sau read, writers khác có thể đổi document; gửi CAS khi mutation phụ thuộc snapshot.
-- Không chạy `exists` request rồi `get` request khác và giả định cả hai là cùng version nếu không có CAS/revalidation.
-- `lookupIn` là read-only, nhưng không tự tạo business idempotency.
+- These paths are assumed to exist in the fixture; JSON `null` differs from `MISSING`.
+- For optional paths, use `LookupInSpec.exists` and per-spec existence handling.
+- Multi-spec lookups read one consistent snapshot whose CAS matches that snapshot.
+- After reading, other writers may update the document; guard subsequent mutations with CAS.
+- Never issue `exists` in one request and `get` in another assuming they share the same version without CAS revalidation.
+- `lookupIn` is read-only and does not create business idempotency on its own.
 
-## 16. Retry sau `CasMismatchException` có thể thành công nhưng phải xét lại state
+## 16. Retrying After `CasMismatchException` Can Succeed—But Must Re-Check State
 
-Hai retry scenarios:
+Two retry scenarios:
 
-### Scenario A — Retry của chính operation
-
-```text
-A gửi SHIP_ORDER operationId=O1, server commit
-A mất response (ambiguous)
-A đọc lại order, thấy marker O1 + SHIPPED + tracking đúng
-=> ALREADY_APPLIED, không tăng counter/append nữa
-```
-
-### Scenario B — Writer khác thắng
+### Scenario A — Retry of the same operation
 
 ```text
-A đọc READY CAS=C1
-B gửi CANCEL_ORDER, server commit CAS=C2
-A gửi SHIP_ORDER CAS=C1 -> CasMismatch
-A đọc lại CANCELLED
-=> STATE_CONFLICT, không tạo Shipment mới
+A sends SHIP_ORDER operationId=O1; server commits
+A loses response (ambiguous)
+A reloads order, sees marker O1 + SHIPPED + matching tracking
+=> ALREADY_APPLIED; no duplicate increment or append
 ```
 
-Lấy CAS=C2 rồi gửi nguyên lệnh SHIPPED **không phải** retry an toàn: nó phá state machine.
+### Scenario B — Another writer won
 
-### 16.1. Đừng nhầm `CasMismatch` với `PathNotFound`
+```text
+A reads READY CAS=C1
+B sends CANCEL_ORDER; server commits CAS=C2
+A sends SHIP_ORDER CAS=C1 -> CasMismatch
+A reloads CANCELLED
+=> STATE_CONFLICT; no new Shipment created
+```
 
-- CAS mismatch = phiên bản document khác snapshot.
-- PathNotFound/PathMismatch = JSON structure/operation contract.
-- Có thể một request lỗi do nhiều nguyên nhân đồng thời; ứng dụng dựa vào exception/server result và state sau readback để quyết định, không đoán thứ tự kiểm tra của server.
+Fetching `CAS=C2` and blindly re-sending `SHIPPED` is **not** a safe retry—it breaks the state machine.
 
-## 17. Dùng `insert` làm claim idempotency key: hữu ích nhưng chưa đủ
+### 16.1. Never confuse `CasMismatch` with `PathNotFound`
 
-Một collection `idempotency` có key:
+- CAS mismatch = document version changed since snapshot.
+- PathNotFound/PathMismatch = JSON structure / operation contract mismatch.
+- Multiple issues can overlap; let server responses and post-readback state guide decisions rather than guessing server evaluation order.
+
+## 17. Using `insert` to Claim an Idempotency Key: Useful, Not Sufficient Alone
+
+An `idempotency` collection holds keys like:
 
 ```text
 idem::shop-a::SHIP_ORDER::ship-01JABCXYZ
 ```
 
-Thao tác:
+Operation:
 
 ```java
 idempotency.insert(
@@ -791,20 +791,20 @@ idempotency.insert(
 );
 ```
 
-`insert` là điều kiện **document chưa tồn tại**. Hai pods cùng insert một key, chỉ một pod có thể thành công tại một thời điểm.
+`insert` succeeds only if the **document does not yet exist**. Two pods concurrently inserting the same key yield at most one winner.
 
-Tuy nhiên:
+However:
 
 ```text
-A: insert ledger PROCESSING (thành công)
-A: crash trước khi ship order
-B: retry thấy DocumentExists
-B: trả "đã ship" vì tưởng duplicate  <-- SAI
+A: insert ledger PROCESSING (succeeds)
+A: crashes before shipping order
+B: retries and hits DocumentExists
+B: returns "shipped" assuming duplicate  <-- WRONG
 ```
 
-Lệnh claim **không** chứng minh business effect đã commit.
+A claim record **does not prove** business effects committed.
 
-### 17.1. Lỗ hổng crash giữa hai requests
+### 17.1. Crash gap across separate requests
 
 ```text
 Request 1: ledger.insert(PROCESSING)
@@ -812,41 +812,41 @@ Request 2: orders.mutateIn(SHIPPED, history++)
 Request 3: ledger.replace(COMPLETED)
 ```
 
-Ba requests **không** atomic chung. Crash ở ba khoảng có trạng thái khác nhau:
+Three separate requests are **not** mutually atomic. Crashes at different points leave distinct states:
 
-| Crash ở đâu? | Ledger | Order | Hướng xử lý |
+| Crash point | Ledger | Order | Handling |
 | --- | --- | --- | --- |
-| Sau request 1 | PROCESSING | READY | Lease/recovery, không trả success. |
-| Sau request 2 | PROCESSING | SHIPPED | Reconcile theo marker/operation ID. |
-| Sau request 3 | COMPLETED | SHIPPED | Có thể trả result nếu ledger/payload khớp. |
+| After request 1 | `PROCESSING` | `READY` | Lease/recovery; never report success. |
+| After request 2 | `PROCESSING` | `SHIPPED` | Reconcile via marker/operation ID. |
+| After request 3 | `COMPLETED` | `SHIPPED` | Safe to return cached result if ledger/payload match. |
 
-Nếu hai documents thuộc cùng Couchbase transaction thì có thể thiết kế atomic commit; nếu không, phải chấp nhận và xử lý **saga/reconciliation** với trạng thái trung gian.
+Placing both documents in one Couchbase transaction provides atomic commit; otherwise, implement a **saga/reconciliation** workflow handling intermediate states.
 
-### 17.2. Claim lease và fencing token
+### 17.2. Claim leases and fencing tokens
 
-Khi dùng `PROCESSING`, cần xác định:
+When using `PROCESSING`, define explicitly:
 
-- Owner/lease deadline là ai?
-- Worker cũ thức dậy sau khi lease hết có được ghi nữa không?
-- Dùng CAS/fencing token để ngăn stale worker hoàn tất command sau khi worker mới nhận lease.
-- Có cho claim takeover sau deadline không, và có cần kiểm order state trước?
-- TTL ledger có thể làm key biến mất rồi cho phép **reclaim command cũ** không?
-- Nếu claim được ghi nhưng write outcome mơ hồ, phải đối chiếu trước takeover.
+- Who owns the lease and when does it expire?
+- Can an old worker waking up after lease expiry still commit writes?
+- Use CAS/fencing tokens to prevent stale workers from finishing after a new worker takes over.
+- Can expired claims be taken over, and must order state be checked first?
+- Could ledger TTL expire the key and permit **re-claiming an old command**?
+- If the claim wrote with an ambiguous outcome, reconcile before takeover.
 
-Không dùng một trường `processing=true` không có expiry/recovery protocol.
+Never ship a bare `"processing": true` flag lacking expiry and recovery protocols.
 
-## 18. Transaction khi ledger và business document phải commit cùng nhau
+## 18. Transactions When Ledger and Business Document Must Commit Together
 
-Couchbase Java SDK có distributed ACID transactions qua `cluster.transactions().run(...)`. Khi ledger và order nằm ở **hai document keys**, transaction có thể đưa hai thay đổi vào cùng một logical atomic commit.
+The Couchbase Java SDK supports distributed ACID transactions via `cluster.transactions().run(...)`. When ledger and order live under **two document keys**, a transaction binds both updates into one logical atomic commit.
 
-### 18.1. Mẫu commit ledger và order trong transaction
+### 18.1. Pattern for committing ledger and order in a transaction
 
-Đây là Java skeleton dùng API đồng bộ của Couchbase SDK 3.x; các biến `orders`, `ledger`, `orderId`, `ledgerKey`, `operationId`, `fingerprint` và `trackingCode` đã được service chuẩn bị:
+Java skeleton using the synchronous Couchbase SDK 3.x API, assuming `orders`, `ledger`, `orderId`, `ledgerKey`, `operationId`, `fingerprint`, and `trackingCode` are prepared by the service:
 
 ```java
 import com.couchbase.client.java.json.JsonObject;
 
-// Transaction SDK có thể chạy lại lambda nội bộ.
+// Transactions SDK may re-execute this lambda internally.
 cluster.transactions().run(ctx -> {
     var orderResult = ctx.get(orders, orderId);
     JsonObject body =
@@ -857,9 +857,9 @@ cluster.transactions().run(ctx -> {
             "Shipping transition not allowed");
     }
 
-    // Key ledger duy nhất trong scope operation.
-    // Duplicate insert khiến attempt fail; ngoài transaction
-    // cần đọc ledger, đối chiếu fingerprint/result.
+    // Unique ledger key within the operation scope.
+    // Duplicate insert aborts attempt; outside the transaction,
+    // read ledger and verify fingerprint/result.
     JsonObject receipt = JsonObject.create()
         .put("operation_id", operationId)
         .put("request_fingerprint", fingerprint)
@@ -868,7 +868,7 @@ cluster.transactions().run(ctx -> {
 
     ctx.insert(ledger, ledgerKey, receipt);
 
-    // Mọi thay đổi body cùng nằm trong transaction.
+    // All body updates commit together inside the transaction.
     body.put("state", "SHIPPED");
     body.getObject("shipping").put(
         "tracking_code", trackingCode);
@@ -878,62 +878,62 @@ cluster.transactions().run(ctx -> {
 });
 ```
 
-**Đây không phải một endpoint hoàn chỉnh.** Bản production phải thêm:
+**This is not a complete endpoint.** Production must add:
 
-- Actor/tenant authorization trước và trong transaction theo contract.
-- Cập nhật audit fields, history/counter **trong body transaction**, tránh không nhất quán.
-- Xử lý ledger key đã tồn tại: chỉ trả duplicate success sau khi đọc đúng receipt, xác minh fingerprint/actor và trạng thái commit.
-- Cơ chế xử lý `TransactionCommitAmbiguousException` thay vì tự kết luận failure.
-- Transaction timeout/durability/topology/permissions phù hợp.
-- Không thêm raw `orders.mutateIn` ngoài `ctx` bên trong transaction.
-- Tests về duplicate/concurrent same-key, CAS contention và transactional visibility.
+- Actor/tenant authorization before and inside the transaction per contract.
+- Updating audit fields, history, and counters **inside the transaction body** to avoid drift.
+- Handling existing ledger keys: return duplicate success only after reading the receipt and verifying fingerprint, actor, and committed state.
+- Handling `TransactionCommitAmbiguousException` instead of assuming failure.
+- Proper transaction timeouts, durability, topology, and permissions.
+- Never mixing non-transactional `orders.mutateIn` outside `ctx` inside the transaction.
+- Tests for duplicate/concurrent same-key calls, CAS contention, and transactional visibility.
 
-### 18.2. Duplicate key không chứng minh cùng payload
+### 18.2. Duplicate key does not prove matching payload
 
-Nếu `ctx.insert(ledger, ledgerKey, receipt)` thất bại vì key tồn tại, ứng dụng phải **đọc receipt** và so sánh command scope, fingerprint và final status. Có thể một client khác dùng cùng key nhưng tracking code khác. Trả success ngay sẽ che conflict.
+If `ctx.insert(ledger, ledgerKey, receipt)` fails because the key exists, the app must **read the receipt** and compare command scope, fingerprint, and final status. Another request might have used the same key with a different tracking code—returning success blindly masks a conflict.
 
-### 18.3. Lambda transaction có thể được chạy lại
+### 18.3. Transaction lambdas can re-run
 
-Tài liệu SDK nêu transaction sẽ tự retry một số errors và **chạy lại lambda**. Do đó:
+SDK docs note transactions automatically retry certain errors by **re-running the lambda**. Therefore:
 
-- Sinh operation ID, lấy actor, quyết định business intent **ngoài** lambda.
-- Không gọi charge card, gửi email, HTTP API, xuất file hoặc Kafka publish bên trong lambda.
-- Xây `JsonObject` mới **trong** lambda để tránh chia sẻ object mutable giữa attempts.
-- Chỉ dùng transactional `ctx.get/insert/replace/remove` với documents tham gia transaction.
-- Không tự bọc transaction bằng một vòng retry rộng khi chưa hiểu ambiguity và deadline.
+- Generate operation IDs, resolve actors, and decide business intent **outside** the lambda.
+- Never charge cards, send emails, call external HTTP APIs, write host files, or publish to Kafka inside the lambda.
+- Construct fresh `JsonObject` instances **inside** the lambda rather than mutating shared objects across attempts.
+- Operate on participating documents exclusively via transactional `ctx.get/insert/replace/remove`.
+- Never wrap transactions in broad retry loops without understanding commit ambiguity and deadlines.
 
-### 18.4. Transaction commit ambiguous
+### 18.4. Transaction commit ambiguity
 
-`TransactionCommitAmbiguousException` báo không xác định chắc commit point đã đạt chưa. Client cần query ledger theo key và/hoặc chạy reconciliation, không giả định transaction thất bại hoàn toàn.
+`TransactionCommitAmbiguousException` warns that it is uncertain whether the transaction reached its commit point. Query the ledger by key and/or run reconciliation instead of assuming total rollback.
 
-Có thể có giai đoạn commit đã đạt nhưng documents chưa hoàn tất **unstaging**; tài liệu SDK mô tả `TransactionResult.unstagingComplete()`. Việc non-transactional KV reads nhìn thấy dữ liệu khi nào phải được kiểm tra theo transaction protocol; không chỉ dựa vào một `get` ngay lúc hệ thống đang khôi phục.
+A transaction may pass its commit point while documents are still finishing **unstaging**; SDK docs expose `TransactionResult.unstagingComplete()`. When non-transactional KV reads observe updated documents depends on the transaction protocol—never rely solely on one immediate `get` during recovery.
 
-### 18.5. Vì sao ledger vẫn có giá trị khi dùng transaction?
+### 18.5. Why keep a ledger even when using transactions?
 
-Transaction giúp atomic commit business state + receipt. **Ledger** giúp:
+Transactions atomically commit business state + receipt. The **ledger** additionally lets you:
 
-- Nhận diện operation ID sau client timeout.
-- Trả cùng logical result cho retries.
-- Phát hiện key dùng lại với payload khác.
-- Lưu lịch sử dedup và phục vụ reconciliation.
-- Tham chiếu sang outbox hoặc external processing.
+- Identify operation IDs after client timeouts.
+- Return identical logical results to retries.
+- Detect key reuse with altered payloads.
+- Persist deduplication history for reconciliation.
+- Link to outboxes or downstream workflows.
 
-Không nên kết luận “đã có transaction thì không cần idempotency key”. Client có thể gửi **hai transactions riêng** cho cùng business command; ledger/unique key ngăn hai effects.
+Never assume "we use transactions, so we don't need idempotency keys". A client can still submit **two separate transactions** for one business command; a unique ledger key prevents duplicate effects.
 
-## 19. Sau transaction: email, payment, Kafka vẫn không atomic theo Couchbase
+## 19. Beyond Transactions: Email, Payments, and Kafka Are Still External to Couchbase
 
-Couchbase transaction chỉ bao phủ các operations **được thực hiện trong transaction** theo semantics SDK. Không có atomic commit chung với:
+Couchbase transactions cover only operations **executed inside the transaction** under SDK semantics. There is no shared atomic commit with:
 
 - Email/SMTP.
-- Payment gateway.
-- REST API bên ngoài.
-- Kafka/RabbitMQ publish ngoài transaction.
-- Object storage, webhook.
-- Ghi file/side effect trên host.
+- Payment gateways.
+- External REST APIs.
+- Kafka/RabbitMQ publishes outside the transaction.
+- Object storage or webhooks.
+- Local file writes or host side effects.
 
 ### 19.1. Transactional outbox
 
-Một mẫu phổ biến:
+Common pattern:
 
 ```text
 Couchbase transaction:
@@ -944,43 +944,43 @@ COMMIT
 
 Independent dispatcher:
     read pending OutboxEvent
-    publish to downstream
+    publish downstream
     mark delivered (with retry/CAS)
 ```
 
-Transaction bảo đảm **order, receipt và outbox event cùng được commit**. Dispatcher có thể publish lặp nếu response từ broker mất; vì vậy **consumer downstream cũng cần idempotency key**, thường chính `event_id`.
+The transaction ensures **order, receipt, and outbox event commit together**. The dispatcher may publish twice if a broker ACK is lost, so **downstream consumers still need an idempotency key**—typically `event_id`.
 
-### 19.2. Outbox không mặc định bảo đảm exactly-once đến mọi consumer
+### 19.2. Outboxes do not automatically deliver exactly once to consumers
 
-Trường hợp dispatcher publish thành công rồi crash trước khi mark delivered → lần sau publish lại. Consumer phải dedup.
+If the dispatcher publishes successfully and crashes before marking delivered, it will publish again on restart. Consumers must deduplicate.
 
-**Bảo đảm mong muốn** là “một business effect có một event ID ổn định”, không phải tin rằng mạng chỉ chuyển event một lần.
+**The target guarantee** is "one business effect produces one stable event ID", not assuming networks deliver every message once.
 
-### 19.3. Payment gateway phải nhận idempotency key riêng
+### 19.3. Payment gateways need their own idempotency keys
 
-Nếu PSP/payment service hỗ trợ idempotency key, gửi operation ID ổn định theo API của họ. Không gọi payment trong Couchbase transaction lambda rồi để lambda retry. Khi PSP timeout, cần tra cứu transaction reference hoặc reconcile provider outcome; một Couchbase ledger **không tự chứng minh** charge ở PSP đã được thực hiện.
+When a PSP/payment service supports idempotency keys, pass the stable operation ID per their API. Never charge payments inside a Couchbase transaction lambda that can re-run. When a PSP times out, query the provider's transaction reference or reconcile directly; a Couchbase ledger **cannot by itself prove** whether the PSP charged the card.
 
-## 20. Ledger retention: TTL là hợp đồng về thời gian được dedup
+## 20. Ledger Retention: TTL Is Your Deduplication Contract Window
 
-Giả sử client có thể retry trong 24 giờ, broker có thể redeliver trong 7 ngày và reconciliation job chạy trong 14 ngày. Nếu ledger TTL chỉ 5 phút, command cũ sau 6 phút có thể được coi như mới.
+Suppose clients retry for 24 hours, brokers redeliver for 7 days, and reconciliation jobs run for 14 days. If the ledger TTL is 5 minutes, a replay after 6 minutes looks brand new.
 
-### 20.1. Chọn retention window
+### 20.1. Choosing a retention window
 
-Xem xét:
+Account for:
 
-- HTTP/client retry horizon.
-- Message queue retention/redelivery và DLQ replay.
-- Job recovery/reprocessing.
-- Business settlement period.
-- Compliance/audit needs.
-- Khả năng operator replay event sau vài tuần.
-- Chi phí storage/index và xóa dữ liệu cá nhân.
+- HTTP/client retry horizons.
+- Message queue retention, redelivery, and DLQ replays.
+- Job recovery/reprocessing windows.
+- Business settlement periods.
+- Compliance and audit requirements.
+- Operators replaying events weeks later.
+- Storage/index costs and personal-data erasure rules.
 
-Không có con số TTL mặc định đúng cho mọi hệ thống.
+No single TTL number fits every system.
 
-### 20.2. Expiry của ledger và expiry của order khác nhau
+### 20.2. Ledger expiry differs from order expiry
 
-Ledger có thể cần 30 ngày, order có thể cần lâu hơn hoặc không expiry; đó là **hai document policies khác nhau**.
+Ledgers might expire after 30 days while orders persist longer or indefinitely—**two distinct document lifecycle policies**.
 
 ```java
 import java.time.Duration;
@@ -994,47 +994,47 @@ ledger.insert(
 );
 ```
 
-Đây là ví dụ API cho một ledger không dùng transaction. Khi **transactional insert**, phải xem transaction SDK/version hỗ trợ expiry thế nào; đừng copy `InsertOptions` trực tiếp vào `ctx.insert` nếu chữ ký không nhận.
+This API example is for a non-transactional ledger insert. For **transactional inserts**, check how your SDK/transaction version handles expiry rather than copying `InsertOptions` blindly into `ctx.insert` if unsupported.
 
-### 20.3. Tuyệt đối không dựa vào TTL như lock tuyệt đối
+### 20.3. Never treat TTL as a strict lock
 
-Expiry là chính sách vòng đời, **không phải fencing token**. Một worker cũ có thể tiếp tục chạy sau thời điểm lease/TTL của ledger hết; phải kiểm CAS/lease owner/fencing trên write hoặc dùng transaction đúng thiết kế.
+Expiration is a lifecycle policy, **not a fencing token**. A stalled worker can wake up after a lease/TTL expires; enforce CAS/lease-owner fencing on writes or use transactions properly.
 
-### 20.4. Xóa ledger có thể tạo replay window
+### 20.4. Deleting ledgers reopens a replay window
 
-Khi ledger hết hạn, cùng operation ID có thể trở lại thành “chưa từng thấy”. Nếu business bắt buộc chống replay vĩnh viễn, cần giữ receipt/tombstone/historical constraint đủ dài hoặc xác định rằng nghiệp vụ không cho xử lý lại khi order ở terminal state.
+Once a ledger expires, the same operation ID becomes "unseen" again. If business rules forbid replays permanently, retain receipts/tombstones/constraints long enough, or ensure terminal aggregate states themselves reject repeated transitions.
 
-## 21. Bảo vệ chống collision và tái sử dụng idempotency key
+## 21. Defending Against Collisions and Key Reuse
 
-Một khóa tốt cần:
+A solid key design:
 
-- Scope tenant + command type rõ ràng.
-- Unique ID đủ entropy hoặc sinh từ nguồn đã cấp phát duy nhất.
-- So sánh fingerprint của **normalized payload**.
-- Thực hiện authorization trên resource trước khi đọc/trả stored response.
-- Không lộ key raw chứa PII qua log/metrics.
-- Được truyền theo giới hạn độ dài và charset; chống newline/log injection.
-- Không để client chọn bất kỳ Couchbase keyspace/key path nào.
-- Có version và policy rotation/migration.
+- Scopes cleanly by tenant + command type.
+- Uses high-entropy or uniquely allocated IDs.
+- Compares **normalized payload** fingerprints.
+- Enforces resource authorization before reading or returning cached responses.
+- Keeps raw PII out of keys, logs, and metrics.
+- Enforces length and character-set limits to block newline/log injection.
+- Never lets clients supply arbitrary Couchbase keyspaces or paths.
+- Supports versioning, rotation, and migration policies.
 
-### 21.1. Cùng key, khác tenant
+### 21.1. Same key, different tenants
 
 ```text
 tenant A: operationId=abc
 tenant B: operationId=abc
 ```
 
-Hai commands phải được phân biệt nhờ namespace/tenant. Nếu chỉ dùng `idem::abc`, tenant B có thể collide với A và bị trả nhầm receipt. Tenant isolation phải có cả **key derivation, RBAC và API authorization**.
+Tenant namespacing must separate both commands. Using bare `idem::abc` lets tenant B collide with A and receive A's receipt. Tenant isolation requires **key derivation, RBAC, and API authorization**.
 
-### 21.2. Không log raw request fingerprint chứa bí mật
+### 21.2. Never log raw fingerprints containing secrets
 
-Nếu fingerprint dựa trên email, account ID hoặc payment token, xem nó như dữ liệu có khả năng liên kết. Chỉ log category, operation type và trace/correlation ID theo allowlist; cần per-document correlation thì có thể dùng HMAC do security policy quản lý.
+If a fingerprint incorporates emails, account IDs, or payment tokens, treat it as correlatable sensitive data. Log only categories, operation types, and trace/correlation IDs per allowlists; if per-document correlation is required, use HMACs governed by security policy.
 
-## 22. SQL++ mutations và idempotency
+## 22. SQL++ Mutations and Idempotency
 
-SQL++ cho phép `UPDATE`, `INSERT`, `DELETE`, `MERGE`, đôi khi ảnh hưởng nhiều documents. Retry cùng statement có thể tạo tác dụng lặp hoặc thay đổi kết quả nếu tập rows thỏa điều kiện đã đổi.
+SQL++ executes `UPDATE`, `INSERT`, `DELETE`, and `MERGE`, sometimes across multiple documents. Retrying the same statement can repeat side effects or affect a changed set of matching rows.
 
-### 22.1. Một UPDATE có thể idempotent trên field nhưng không trên toàn request
+### 22.1. An `UPDATE` can be field-idempotent yet not request-idempotent
 
 ```sql
 UPDATE `shop`.`sales`.`orders` AS o
@@ -1042,14 +1042,14 @@ SET o.state = "SHIPPED"
 WHERE META(o).id = $orderId;
 ```
 
-Nếu chỉ xét state final, hai lần cùng value giống nhau. Nhưng:
+Final state looks identical across two runs, yet:
 
-- CAS thay đổi.
-- Trigger/auditing có thể ghi nhận nhiều lần.
-- Một command khác có thể sửa state giữa hai attempts.
-- Query consistency/response ambiguity vẫn tồn tại.
+- CAS changes.
+- Triggers/audits may record multiple writes.
+- Another command may update state between attempts.
+- Query consistency and response ambiguity still apply.
 
-### 22.2. Increment là ví dụ chắc chắn non-idempotent
+### 22.2. Increments are definitively non-idempotent
 
 ```sql
 UPDATE `shop`.`sales`.`orders` AS o
@@ -1058,22 +1058,22 @@ SET o.stats.status_changes =
 WHERE META(o).id = $orderId;
 ```
 
-Gửi hai lần có thể tăng hai lần. Nếu logic ở nhiều documents hoặc cần dedup, ưu tiên transaction/ledger hoặc conditional state machine; không gắn `retryWhen` vào query mutation một cách tổng quát.
+Sending twice increments twice. For multi-document updates or deduplication, use transactions/ledgers or conditional state machines; never attach generic `retryWhen` loops to mutating queries.
 
-### 22.3. Condition trong WHERE chưa phải idempotency ledger
+### 22.3. A `WHERE` predicate is not an idempotency ledger
 
-Thêm `WHERE o.state = "READY"` có thể giúp **ngăn cập nhật lặp khi state đã đổi**, nhưng:
+Adding `WHERE o.state = "READY"` stops **repeats once state leaves READY**, yet:
 
-- Nếu command thực hiện các side effects ở nơi khác, WHERE không điều phối chúng.
-- Khi một writer khác chuyển READY lần nữa, command cũ có thể thực hiện lại.
-- Query response bị mất vẫn cần xác minh outcome.
-- Condition trên nhiều docs có semantics khác một CAS mutation trên một key.
+- If the command triggers external side effects, `WHERE` does not coordinate them.
+- If another writer transitions back to `READY`, the stale command can run again.
+- A lost query response still leaves outcome uncertain.
+- Multi-row predicates lack single-key CAS guarantees.
 
-**Xác định invariants** trước khi chọn SQL++ mutation, không chỉ thêm WHERE để che rủi ro.
+**Define invariants** before choosing SQL++ mutations rather than sprinkling `WHERE` clauses to hide risks.
 
-## 23. Spring Data Couchbase: repository save không tự cho exactly-once
+## 23. Spring Data Couchbase: Repository `save` Does Not Provide Exactly-Once
 
-Một entity:
+Sample entity:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -1099,56 +1099,56 @@ class OrderDocument {
 }
 ```
 
-Spring Data `@Version` giúp optimistic locking. Khi `repository.save(entity)` gặp `OptimisticLockingFailureException`, service cần **load lại, kiểm marker và state rồi mới quyết định ghi**.
+Spring Data `@Version` provides optimistic locking. When `repository.save(entity)` throws `OptimisticLockingFailureException`, the service must **reload, inspect marker and state, and then decide whether to write**.
 
-### 23.1. Không retry riêng `repository.save(staleEntity)`
+### 23.1. Never retry `repository.save(staleEntity)` directly
 
 ```java
-// Sai nếu entity/version vẫn stale:
+// Wrong if entity/version remains stale:
 repository.save(staleEntity);
-repository.save(staleEntity); // Retry không reload/revalidate.
+repository.save(staleEntity); // Retry without reload/revalidation.
 ```
 
-Nếu tự set CAS mới rồi save body cũ, bạn có thể ghi đè thay đổi của actor khác. Retry đúng là **load → validate → modify → save**, bounded, với operation ID.
+Manually injecting a fresh CAS onto a stale body overwrites concurrent actors. Proper retries follow **load → validate → modify → save**, bounded, with an operation ID.
 
-### 23.2. Auditing có thể gây side effect không lũy đẳng
+### 23.2. Auditing can introduce non-idempotent side effects
 
-`@LastModifiedDate`, `@LastModifiedBy`, callbacks và custom converters có thể tạo value khác giữa attempts. Nếu cùng business command được replay, quyết định audit nên phản ánh **lần xử lý đã được chấp nhận**, không mặc định thay timestamp mỗi khi có HTTP retry.
+`@LastModifiedDate`, `@LastModifiedBy`, callbacks, and custom converters can produce different values across attempts. When replaying one logical business command, audit metadata should reflect the **accepted execution**, rather than mutating timestamps on every HTTP retry.
 
-Raw Java SDK `mutateIn` không tự đi qua Spring Data auditing/converters: phải cập nhật các audit fields trong cùng atomic mutation hoặc chọn Spring Data entity path có behavior đã được integration-test.
+Raw Java SDK `mutateIn` bypasses Spring Data auditing/converters: update audit fields atomically in the same mutation, or stick to a Spring Data entity path whose behavior is integration-tested.
 
-### 23.3. `CouchbaseTemplate` Sub-document khác repository save
+### 23.3. `CouchbaseTemplate` Sub-document differs from Repository `save`
 
-`CouchbaseTemplate.mutateInById` có các fluent path mutations được tài liệu hóa theo version, nhưng không nên giả định nó tự chạy mọi lifecycle callbacks của `save` hoặc hỗ trợ counter/array/XATTR APIs của SDK. Khi cần marker+counter+history trong một mutation, raw SDK adapter có thể phù hợp, với trách nhiệm mapping/audit rõ ràng.
+`CouchbaseTemplate.mutateInById` offers fluent path mutations depending on version, yet do not assume it triggers all `save` lifecycle callbacks or exposes every SDK counter/array/XATTR capability. When marker + counter + history must commit atomically, a raw SDK adapter with explicit mapping/auditing is often clearer.
 
-## 24. Không dùng API response status để đoán write outcome
+## 24. Never Infer Write Outcomes from API Status Alone
 
-Một HTTP client nhận:
+An HTTP client observes:
 
-- `200/201`: thường là ứng dụng đã kết luận thành công.
-- `409`: có thể là duplicate key với khác payload, CAS/business conflict.
-- `503`: service tạm không sẵn sàng.
-- Timeout/no response: **không có bằng chứng chắc chắn** business effect đã hoặc chưa xảy ra.
+- `200/201`: application confirmed success.
+- `409`: duplicate key with different payload, CAS conflict, or business conflict.
+- `503`: service temporarily unavailable.
+- Timeout/dropped connection: **no conclusive proof** whether business effects executed or not.
 
-Thiết kế endpoint có `Idempotency-Key` nên cung cấp cách:
+An endpoint supporting `Idempotency-Key` should work like this:
 
-1. Gửi command với một key ổn định.
-2. Gửi lại cùng key/payload nếu client chưa nhận response.
-3. Server tra ledger/snapshot, xác minh fingerprint và quyền.
-4. Nếu COMPLETED, trả stable logical result.
-5. Nếu PROCESSING/UNKNOWN, trả trạng thái đang xử lý + cách tra cứu; không tự làm lại effect.
-6. Nếu cùng key/payload khác, trả conflict.
+1. Submit command with a stable key.
+2. Resend the same key/payload if the response was lost.
+3. Server checks ledger/snapshot, fingerprint, and authorization.
+4. If `COMPLETED`, return the stable logical result.
+5. If `PROCESSING`/`UNKNOWN`, return in-progress/reconciling status + lookup link without re-running effects.
+6. If same key has a different payload, return conflict.
 
-### 24.1. HTTP retries và SDK retries không cùng phạm vi
+### 24.1. HTTP retries and SDK retries operate at different scopes
 
-SDK có thể retry **một request KV** trong một HTTP attempt; client gateway có thể retry **toàn HTTP request** tạo ra nhiều operations KV/SQL++ khác nhau. Vì vậy idempotency key phải bao phủ **business command end-to-end**, không chỉ một Java SDK call.
+The SDK may retry **one KV call** inside one HTTP request; an API gateway may retry **an entire HTTP request** spanning multiple KV/SQL++ calls. Hence idempotency keys must cover the **end-to-end business command**, not just a single Java SDK call.
 
-## 25. Reactive publisher có thể bị subscribe nhiều lần
+## 25. Reactive Publishers Can Be Subscribed Multiple Times
 
-`Mono`/`Flux` là mô hình thực thi theo subscription; `retryWhen` sẽ subscribe lại upstream. Nếu upstream chứa write:
+`Mono`/`Flux` execute on subscription; `retryWhen` re-subscribes upstream. If upstream mutates data:
 
 ```java
-// Không an toàn khi không có dedup/reconciliation:
+// Unsafe without deduplication/reconciliation:
 Mono<?> wrong = orders.reactive()
     .mutateIn(orderId, specs)
     .retryWhen(
@@ -1157,9 +1157,9 @@ Mono<?> wrong = orders.reactive()
     );
 ```
 
-Một timeout mơ hồ có thể khiến source viết lần hai. Không để operation ID được tạo lại trong `Mono.defer` của retrying pipeline.
+An ambiguous timeout causes a second write. Never generate operation IDs inside a retrying pipeline's `Mono.defer`.
 
-### 25.1. Retry CAS chỉ trên **toàn bộ read-validate-write cycle**
+### 25.1. Retry CAS only across the **entire read-validate-write cycle**
 
 ```java
 import java.time.Duration;
@@ -1184,19 +1184,19 @@ Mono<ShipOutcome> withBoundedCasRetry =
     .timeout(Duration.ofSeconds(2));
 ```
 
-`loadValidateAndConditionalMutate` là service method giả định:
+`loadValidateAndConditionalMutate` is a service method that:
 
-- Lookup/get snapshot và CAS **bên trong** mỗi subscription.
-- Phân biệt duplicate same key/payload với key reuse conflict.
-- Validate state trước mutation.
-- Dùng CAS cho write.
-- Trả `Mono.error(CasMismatchException)` chỉ khi CAS conflict rõ ràng.
-- Không biến ambiguous timeout thành CAS exception để “cho phép retry”.
-- Không gửi email/charge card/publish event bên trong pipeline được lặp.
+- Performs lookup/get of snapshot and CAS **inside** every subscription.
+- Distinguishes matching replays from key-reuse conflicts.
+- Validates state before mutating.
+- Uses CAS for the write.
+- Emits `Mono.error(CasMismatchException)` only on confirmed CAS conflicts.
+- Never converts ambiguous timeouts into CAS exceptions to "enable retries".
+- Never sends emails, charges cards, or publishes events inside the retried pipeline.
 
-**Không gọi `Mono.block()` trong WebFlux event loop.** `timeout` chỉ giới hạn thời gian client chờ; cancellation của write không chứng minh server đã rollback.
+**Never call `Mono.block()` on a WebFlux event loop.** `timeout` only bounds client waiting; cancelling a write never proves server rollback.
 
-### 25.2. `onErrorResume` cho ambiguous timeout
+### 25.2. `onErrorResume` for ambiguous timeouts
 
 ```java
 Mono<ShipOutcome> safeResult =
@@ -1207,11 +1207,11 @@ Mono<ShipOutcome> safeResult =
     );
 ```
 
-`reconcileOperation` là service method trả `Mono<ShipOutcome>` theo ledger/readback, có giới hạn thời gian, retry/circuit policy riêng. Nó **không** đồng nghĩa “thử lại mutate ngay”. Nếu không thể xác định outcome, trả một trạng thái `UNKNOWN_COMMIT`/đưa vào async reconciliation; không tự tuyên bố success.
+`reconcileOperation` returns a `Mono<ShipOutcome>` backed by ledger/readback with its own timeout, retry, and circuit policies. It does **not** mean "immediately retry the mutation". If outcome cannot be proven, return `UNKNOWN_COMMIT` or enqueue async reconciliation—never fabricate success.
 
-## 26. Async `CompletableFuture` và retry orchestration
+## 26. Async `CompletableFuture` and Retry Orchestration
 
-Với `orders.async().mutateIn(...)`, error có thể được bọc trong `CompletionException`/`ExecutionException`. Classifier phải duyệt cause chain theo type; không parse exception message hoặc log nguyên `ErrorContext` vì có thể chứa document ID/statement.
+With `orders.async().mutateIn(...)`, failures wrap in `CompletionException`/`ExecutionException`. Classifiers must walk the typed cause chain rather than parsing messages or dumping raw `ErrorContext` containing document IDs/statements.
 
 ```java
 CompletableFuture<?> future =
@@ -1219,118 +1219,118 @@ CompletableFuture<?> future =
 
 future.whenComplete((result, failure) -> {
     if (failure == null) {
-        // Đã nhận success: ghi nhận APPLIED.
+        // Success confirmed: record APPLIED.
         return;
     }
 
-    // Phân loại theo typed cause chain.
-    // Với ambiguous, schedule reconciliation, không
-    // gọi lại orders.async().mutateIn ngay.
+    // Classify via typed cause chain.
+    // For ambiguous outcomes, schedule reconciliation instead of
+    // immediately calling orders.async().mutateIn again.
     enqueueReconciliation(operationId);
 });
 ```
 
-`enqueueReconciliation` là method giả định; production phải phân biệt lỗi schema/config chắc chắn với outcome mơ hồ. Callback không được block event loop bằng network call; dùng work queue/bounded executor phù hợp.
+`enqueueReconciliation` is an illustrative helper; production must separate deterministic schema/config failures from ambiguous outcomes. Never block event-loop threads inside callbacks with synchronous network calls; offload to bounded queues/executors.
 
-## 27. Retrying transactions là một câu chuyện khác
+## 27. Retrying Transactions Is a Different Story
 
-Couchbase transaction SDK tự retry nhiều trường hợp transient/concurrency bằng cách chạy lại lambda. Bên trong transaction không được:
+The Couchbase transactions SDK retries many transient/concurrency conflicts by re-executing the lambda. Inside a transaction lambda, never:
 
-- Sinh một idempotency key mới mỗi attempt.
-- Gọi payment gateway, SMTP, webhook, Kafka publish.
-- Ghi file, mở transaction KV riêng ngoài `ctx` hoặc lưu side effect ở static state.
-- Dựa vào một counter trong memory tăng mỗi time lambda chạy làm nghiệp vụ.
+- Mint a new idempotency key per attempt.
+- Call payment gateways, SMTP, webhooks, or Kafka publishers.
+- Write local files, open non-transactional KV operations outside `ctx`, or stash side effects in static state.
+- Rely on an in-memory counter incremented on each lambda run for business logic.
 
-Hãy sinh operation ID trước transaction, dùng `ctx` operations, ledger/outbox trong cùng transaction và xử lý `TransactionCommitAmbiguousException` bằng reconciliation.
+Generate operation IDs before the transaction, use `ctx` operations, persist ledger/outbox records inside the transaction, and handle `TransactionCommitAmbiguousException` via reconciliation.
 
-## 28. Concurrency, tần suất ghi và hot keys
+## 28. Concurrency, Write Rates, and Hot Keys
 
-Một aggregate có nhiều writers có thể liên tục gặp CAS mismatch. Một key nóng sẽ làm retries tranh nhau:
+An aggregate with many concurrent writers hits frequent CAS mismatches. Contention on a hot key causes retries to collide:
 
-- Mỗi lần retry đọc lại JSON và tạo thêm I/O.
-- Writers không thay state nhưng sửa counter vẫn làm CAS đổi.
-- Infinite retry làm quá tải, tăng latency và có thể hạ throughput.
-- Một operation ID giúp dedup nhưng không làm biến mất tranh chấp giữa **hai commands khác nhau**.
+- Every retry re-reads JSON and adds I/O.
+- Writers updating counters still advance CAS and block state transitions.
+- Unbounded retries overload nodes, spike latency, and degrade throughput.
+- Operation IDs deduplicate one command, yet do not eliminate contention between **different commands**.
 
-Giải pháp:
+Mitigations:
 
-- Giới hạn retries và tổng deadline.
-- Backoff + jitter nếu CAS conflicts có khả năng tự giải quyết.
-- Đặt domain state transition có order/priority rõ ràng.
-- Tách hot counters sang document khác khi invariants cho phép.
-- Khi nhiều keys cần bảo đảm chung, cân nhắc transaction.
-- Dùng queue/partitioning theo aggregate key để giảm concurrency, nhưng vẫn phải có idempotency nếu broker redeliver.
+- Cap retries and overall deadlines.
+- Apply backoff + jitter when CAS conflicts can resolve cleanly.
+- Enforce clear ordering/priority on domain state transitions.
+- Split hot counters into separate documents when invariants permit.
+- Use transactions when multiple keys must coordinate.
+- Partition/queue by aggregate key to serialize contention, still keeping idempotency for broker redeliveries.
 
-## 29. Chính sách xử lý lỗi phải xét **outcome**, không chỉ exception name
+## 29. Error Handling Policies Must Evaluate **Outcomes**, Not Just Exception Names
 
-| Lỗi hoặc tình huống | Điều biết được | Có thể gửi lại write ngay không? |
+| Error or scenario | What is known | Can write be resent immediately? |
 | --- | --- | --- |
-| `AmbiguousTimeoutException` | Có thể server đã commit | **Không** với non-idempotent write; reconcile. |
-| `DurabilityAmbiguousException` | Outcome của durable write chưa xác định | **Không**; reconcile theo operation ID. |
-| `UnambiguousTimeoutException` | SDK xác định request không tạo side effect | Có điều kiện: business workflow an toàn, còn budget. |
-| `CasMismatchException` | Snapshot/version cũ | Không retry cùng CAS; reload + revalidate + marker. |
-| `DocumentExistsException` sau insert ledger | Key đã tồn tại | Đọc receipt, so fingerprint/status; không mặc định success. |
-| `DocumentNotFoundException` | Outer document không có | Domain 404/TTL/routing; không tự upsert. |
-| `PathNotFoundException` | Path/parent thiếu | Sửa schema, optional policy; không retry mù. |
-| `PathExistsException` | Leaf đã tồn tại hoặc unique duplicate | Phân biệt guard thành công với conflict theo business. |
-| `PathMismatchException` | JSON type không tương thích | Sửa converter/migration. |
-| `RequestCanceledException` | SDK dừng request, có thể do backpressure/lifecycle | Đánh giá request stage/idempotency; không ép retry. |
-| `TemporaryFailureException` | Hạ tầng tạm unavailable/bận | Retry nếu write an toàn hoặc trước side effect; không storm. |
-| `TransactionCommitAmbiguousException` | Commit point của transaction chưa chắc | Đối chiếu ledger/transaction state. |
-| `AuthenticationFailureException` | Credential/RBAC lỗi | Sửa cấu hình; retry same credentials không giúp. |
-| `CollectionNotFoundException` | Keyspace không tồn tại/sai route | Sửa deployment/routing; không tạo collection tùy tiện. |
-| `DurabilityImpossibleException` | Topology không đáp ứng durability level | Sửa replica/bucket, không hạ mức bền âm thầm. |
+| `AmbiguousTimeoutException` | Server may have committed | **No** for non-idempotent writes; reconcile. |
+| `DurabilityAmbiguousException` | Durable write outcome uncertain | **No**; reconcile by operation ID. |
+| `UnambiguousTimeoutException` | SDK proved request caused no side effects | Conditionally: workflow safe and budget left. |
+| `CasMismatchException` | Stale snapshot/version | Never retry same CAS; reload + revalidate + check marker. |
+| `DocumentExistsException` on ledger insert | Key exists | Read receipt, compare fingerprint/status; never assume success. |
+| `DocumentNotFoundException` | Outer document absent | Domain 404/TTL/routing; never blindly upsert. |
+| `PathNotFoundException` | Path/parent missing | Fix schema or optional policy; no blind retries. |
+| `PathExistsException` | Leaf exists or unique duplicate | Separate guard success from conflict per business rules. |
+| `PathMismatchException` | Incompatible JSON type | Fix converter/migration. |
+| `RequestCanceledException` | SDK aborted request (backpressure/lifecycle) | Assess stage/idempotency; never force retries. |
+| `TemporaryFailureException` | Infra temporarily busy/unavailable | Retry only if write is safe or pre-side-effect; avoid storms. |
+| `TransactionCommitAmbiguousException` | Transaction commit point uncertain | Check ledger/transaction state. |
+| `AuthenticationFailureException` | Credential/RBAC error | Fix config; retrying same credentials will not help. |
+| `CollectionNotFoundException` | Missing/misrouted keyspace | Fix deployment/routing; never auto-create collections. |
+| `DurabilityImpossibleException` | Topology cannot meet durability | Fix replicas/bucket; never silently downgrade. |
 
-### 29.1. Vì sao `DocumentExists` chưa đủ để khẳng định idempotent success?
+### 29.1. Why isn't `DocumentExists` enough to prove idempotent success?
 
-Nếu ledger key đã tồn tại:
+When a ledger key already exists:
 
-- Có thể **chính command trước** đã hoàn thành.
-- Có thể process khác đang `PROCESSING`, chưa ghi order.
-- Có thể cùng key nhưng **payload khác**.
-- Có thể ledger bị hỏng/migration chưa xong.
-- Có thể tồn tại receipt đã `REJECTED`, không phải success.
+- The **prior command** may have completed.
+- Another process may still be `PROCESSING` before writing the order.
+- The same key may carry a **different payload**.
+- The ledger may be corrupt or mid-migration.
+- The existing receipt may be `REJECTED`, not success.
 
-Vì vậy phải **đọc nội dung ledger có phân quyền** và xác nhận contract, không convert mọi duplicate key thành HTTP 200.
+Always **read the ledger with authorization checks** and verify contract state rather than turning every duplicate key into HTTP 200.
 
-### 29.2. Retry sau `UnambiguousTimeout` vẫn cần kiểm external effects
+### 29.2. Retries after `UnambiguousTimeout` still need external side-effect checks
 
-Ngay cả khi KV request được chứng minh chưa tạo side effect, toàn workflow có thể đã gửi email hoặc gọi PSP **trước** KV request đó. Retry toàn service method không an toàn nếu các external effects ấy chưa được dedup.
+Even when a KV call is proven not to have caused side effects, the surrounding workflow may already have sent email or called a PSP **before** that KV call. Retrying the whole service method is unsafe unless those external calls are deduplicated too.
 
-## 30. Lỗi cấu hình và dữ liệu không phải lý do tăng retry count
+## 30. Configuration and Data Errors Are Never Reasons to Bump Retry Counts
 
-Đôi khi ứng dụng thấy lỗi rồi thử lại vì tưởng “đáng tin hơn”. Nhưng các lỗi sau cần hành động khác:
+Teams sometimes crank up retries hoping for "reliability", yet these require entirely different fixes:
 
-- `@Field` đổi tên JSON mà raw SDK đang ghi sai path.
-- `@TypeAlias` hoặc custom converter không đọc được subtype/value.
-- SQL++ index/hint sai; query planning failure.
-- Collection bị trỏ nhầm scope, tenant hoặc environment.
-- JWT/service credentials hết hạn, RBAC thiếu.
-- Bucket replica không đủ cho `MAJORITY`/`PERSIST_TO_MAJORITY`.
-- JSON body lớn/vượt giới hạn; nested depth quá sâu.
-- TTL làm document mất trước khi retry.
-- Audit fields bị raw SDK bỏ qua, history không đúng.
+- `@Field` renamed JSON fields while raw SDK code writes the wrong path.
+- `@TypeAlias` or custom converters fail to decode subtypes/values.
+- Wrong SQL++ index/hint or query planning error.
+- Collection routed to wrong scope, tenant, or environment.
+- Expired JWT/service credentials or missing RBAC.
+- Insufficient bucket replicas for `MAJORITY`/`PERSIST_TO_MAJORITY`.
+- Oversized JSON bodies or excessive nesting depth.
+- TTL expiring documents before retries run.
+- Raw SDK skipping audit fields, corrupting history.
 
-**Không** tự sửa schema, hạ durability hay tạo ledger mới từ catch block chỉ để một lần retry thành công. Cần migration/rollout/config review, rồi mới chạy command theo idempotency policy.
+**Never** alter schemas, downgrade durability, or mint new ledger records inside catch blocks just to make a retry succeed. Fix via migrations, rollouts, and config reviews first.
 
-## 31. Đồng hồ, TTL và việc báo trạng thái `PROCESSING`
+## 31. Clocks, TTLs, and Reporting `PROCESSING` Status
 
-Một hệ thống dedup cần biết command đang ở trạng thái nào, nhưng mọi thời điểm đều có race.
+Deduplication systems track command states under constant concurrency races.
 
-### 31.1. Phân biệt lease, TTL và deadline
+### 31.1. Distinguishing leases, TTLs, and deadlines
 
-| Khái niệm | Công dụng | Không bảo đảm |
+| Concept | Purpose | Does NOT guarantee |
 | --- | --- | --- |
-| Request timeout | Giới hạn thời gian client chờ một call | Không rollback write đã commit. |
-| Retry deadline | Tổng thời gian cho toàn business request | Không giải quyết unknown commit. |
-| Processing lease | Quyền worker xử lý trong một khoảng, có owner/fencing | Không tự ngăn worker cũ sau lease nếu không enforce fencing. |
-| Ledger TTL | Thời gian tồn tại receipt | Không thay idempotency constraint vĩnh viễn. |
-| Order expiry | Vòng đời aggregate | Không gắn trực tiếp với retry hoặc ledger. |
-| Event retention | Thời gian giữ bằng chứng outcome | Không nhất thiết cùng thời gian ledger tồn tại. |
+| Request timeout | Caps client wait on one call | Does not roll back committed writes. |
+| Retry deadline | Total budget for a business request | Does not resolve ambiguous commits. |
+| Processing lease | Worker ownership window with owner/fencing | Does not stop stalled workers unless fencing is enforced. |
+| Ledger TTL | Receipt lifetime | Does not replace permanent idempotency constraints. |
+| Order expiry | Aggregate lifecycle | Independent of retries or ledger lifetime. |
+| Event retention | Audit/outcome evidence lifetime | Need not equal ledger lifetime. |
 
-### 31.2. Khi nào trả `PROCESSING`/`UNKNOWN`?
+### 31.2. When to return `PROCESSING`/`UNKNOWN`?
 
-Nếu hai requests cùng key đến đồng thời và một request chưa hoàn tất, server có thể trả:
+If two concurrent calls share a key while the first is still running, return:
 
 ```json
 {
@@ -1340,7 +1340,7 @@ Nếu hai requests cùng key đến đồng thời và một request chưa hoàn
 }
 ```
 
-hoặc khi chưa biết commit outcome:
+or when commit outcome is uncertain:
 
 ```json
 {
@@ -1350,15 +1350,15 @@ hoặc khi chưa biết commit outcome:
 }
 ```
 
-Thông điệp không được tuyên bố “thất bại chắc chắn” hay “thành công chắc chắn”. Public API phải xác minh quyền trước khi trả state hoặc receipt, và không expose raw database error context.
+Messages must never declare "confirmed failure" or "confirmed success". Public APIs must authorize callers before returning state or receipts and never expose raw database error contexts.
 
-### 31.3. Đồng hồ đáng tin cho record
+### 31.3. Reliable timestamps for records
 
-Dùng UTC epoch millis hoặc ISO-8601 có offset được chuẩn hóa; không nhầm seconds với millis. Khi so sánh lease giữa nhiều nodes, phải tính skew và thiết kế fencing/version. `System.nanoTime()` thích hợp đo **duration trong một process**, không phải timestamp chia sẻ giữa services.
+Use UTC epoch millis or normalized offset ISO-8601 strings; never mix up seconds and millis. When comparing leases across nodes, account for clock skew and use fencing tokens/CAS versions. `System.nanoTime()` measures **intra-process durations**, not cross-service wall clocks.
 
-## 32. Lưu dấu vết nhưng không rò rỉ dữ liệu
+## 32. Audit Trails Without Data Leaks
 
-Idempotency ledger có thể chứa identifiers nhạy cảm. Một ứng dụng nên log metrics an toàn:
+Idempotency ledgers can hold sensitive identifiers. Log safe structured metrics instead:
 
 ```json
 {
@@ -1372,18 +1372,18 @@ Idempotency ledger có thể chứa identifiers nhạy cảm. Một ứng dụng
 }
 ```
 
-Không log:
+Never log:
 
-- Raw document key `customer::email`, full order body, tracking code.
-- JWT/password/Couchbase connection string.
-- SQL++ statement có literal email/PII hoặc bind parameter values.
-- Raw `CouchbaseException`/`ErrorContext` khi có key/endpoint nhạy cảm.
-- HMAC secret dùng tạo request fingerprint.
-- Idempotency key có PII nếu key derivation sử dụng domain identifier.
+- Raw document keys like `customer::email`, full order bodies, or tracking codes.
+- JWTs, passwords, or Couchbase connection strings.
+- SQL++ statements containing literal emails/PII or bind values.
+- Raw `CouchbaseException`/`ErrorContext` carrying sensitive keys/endpoints.
+- HMAC secrets used for request fingerprinting.
+- Idempotency keys embedding PII when derived from domain identifiers.
 
-### 32.1. Metrics có nhãn thấp cardinality
+### 32.1. Low-cardinality metrics
 
-Theo dõi:
+Track:
 
 - `idempotency_attempt_total{operation,outcome}`.
 - `idempotency_duplicate_total{operation}`.
@@ -1392,38 +1392,38 @@ Theo dõi:
 - `idempotency_processing_age_seconds{operation}`.
 - `db_write_ambiguous_total{operation}`.
 - `db_cas_conflict_total{operation}`.
-- p95/p99 latency và retry amplification.
+- p95/p99 latency and retry amplification.
 
-Không dùng `operationId`, `orderId`, `tenantId` hoặc raw fingerprint làm metric labels; cardinality cao và lộ business identity.
+Never put `operationId`, `orderId`, `tenantId`, or raw fingerprints into metric labels (high cardinality and identity leakage).
 
-### 32.2. Dấu hiệu hệ thống đang lặp writes không kiểm soát
+### 32.2. Signs of uncontrolled duplicate writes
 
-- Một operation ID có nhiều business events trùng.
-- Counter tăng lớn hơn số unique commands.
-- `UNKNOWN_COMMIT` tăng nhưng không có reconciliation worker.
-- Ledger `PROCESSING` bị treo quá lease.
-- Duplicate key conflicts tăng sau deployment nhưng fingerprint mismatch cũng tăng.
-- Transaction retries nhiều hơn số business commands.
-- Replay DLQ sau khi ledger TTL đã hết.
+- One operation ID produces multiple duplicate business events.
+- Counters grow faster than unique commands.
+- `UNKNOWN_COMMIT` climbs with no reconciliation worker draining it.
+- Ledger `PROCESSING` entries hang past lease deadlines.
+- Duplicate key conflicts rise alongside fingerprint mismatches after a deploy.
+- Transaction retries exceed business command counts.
+- DLQ replays occur after ledger TTLs already expired.
 
-Đặt alert theo nhóm này thay vì chỉ đo “HTTP success rate sau retry”.
+Alert on these signals instead of tracking only "HTTP success rate after retries".
 
-## 33. Giảm tải trong outage: retry budget và jitter
+## 33. Shedding Load During Outages: Budgets and Jitter
 
-Một idempotent operation vẫn có thể tạo retry storm nếu toàn bộ clients gửi lại cùng lúc.
+Even idempotent operations trigger retry storms if all clients retry simultaneously.
 
-Thiết kế:
+Design:
 
-1. Max attempts và tổng end-to-end deadline.
+1. Max attempts and end-to-end deadlines.
 2. Exponential backoff + jitter.
-3. Circuit breaker/bulkhead/rate limit.
+3. Circuit breakers, bulkheads, and rate limits.
 4. Cancellation propagation.
-5. Operation ID giữ nguyên qua retries.
-6. Không retry lỗi path/schema, auth, config và state conflict.
-7. Reconciliation queue tách khỏi critical HTTP path nếu outcome chưa thể xác định.
-8. Thời gian backoff không vượt phần deadline còn lại.
+5. Operation IDs held constant across retries.
+6. No retries for path/schema, auth, config, or state conflicts.
+7. Separate reconciliation queues off the critical HTTP path when outcomes remain unresolved.
+8. Backoff sleeps capped to remaining deadline budget.
 
-### 33.1. Bảo đảm deadline cho toàn business command
+### 33.1. Enforcing deadlines across whole business commands
 
 ```text
 Deadline: 2,000 ms
@@ -1431,18 +1431,18 @@ Attempt 1: 400 ms
 Backoff: 100 ms
 Attempt 2: 400 ms
 Backoff: 200 ms
-Attempt 3: phần budget còn lại
+Attempt 3: remaining budget
 ```
 
-Không đặt 2s timeout cho **mỗi** attempt rồi để request kéo dài 6–8s. SDK đã có retries nội bộ; application retries cần quan sát được tổng số dispatches.
+Never give **each** attempt a 2s timeout and let the call take 6–8s. Since the SDK also retries internally, application retries must track total dispatches.
 
-### 33.2. Retry một read vs retry một write
+### 33.2. Retrying a read vs. retrying a write
 
-Một `get` read-only có thể dùng `Retry.backoff` với filter transient error. Một write đã dispatch nhưng response unknown phải chuyển sang **reconcile**, không để generic Retry operator resubscribe.
+Read-only `get` calls can use `Retry.backoff` filtered to transient faults. Writes dispatched with unknown outcomes must transition to **reconciliation** instead of letting generic Retry operators re-subscribe.
 
-## 34. Test fixture cho một-document marker pattern
+## 34. Test Fixtures for the Single-Document Marker Pattern
 
-Dùng test collection riêng, key mới cho mỗi test. Ví dụ fixture:
+Use a dedicated test collection and a fresh key per test. Example fixture:
 
 ```java
 import com.couchbase.client.java.json.JsonArray;
@@ -1467,108 +1467,108 @@ JsonObject fixture = JsonObject.create()
 orders.insert(testId, fixture);
 ```
 
-Không dùng cùng một key cho các tests song song nếu không reset/cô lập. Không chạy fault injection cố ý trên production. Nếu `_class`/`@TypeAlias` có ý nghĩa với Spring Data, tạo một fixture riêng qua repository để kiểm tương thích mapping.
+Never share one key across parallel tests without isolation/reset. Never inject deliberate faults in production. If `_class`/`@TypeAlias` matters for Spring Data, add a repository-created fixture to test mapping compatibility.
 
-## 35. Test 1: cùng operation ID hai lần không tạo tác dụng kép
+## 35. Test 1: Calling the Same Operation ID Twice Causes No Double Effect
 
-Quy trình:
+Steps:
 
-1. Insert fixture READY, counter=4, history có 0 event.
-2. Gọi `ship(testId, O1, F1, tracking, actor)`.
-3. Kỳ vọng `APPLIED`, state SHIPPED, counter=5, history có 1 event.
-4. Gọi **lại cùng `O1/F1`**.
-5. Kỳ vọng `ALREADY_APPLIED`.
-6. Đọc raw JSON, counter vẫn 5, history vẫn 1 event, audit fields không bị thay đổi vì lần duplicate.
-7. Kiểm server CAS có thể vẫn giữ nguyên qua lần duplicate (nếu chỉ read); không assert CAS tăng.
+1. Insert `READY` fixture with counter=4 and 0 history events.
+2. Call `ship(testId, O1, F1, tracking, actor)`.
+3. Assert `APPLIED`, state `SHIPPED`, counter=5, 1 history event.
+4. Call **again with the same `O1/F1`**.
+5. Assert `ALREADY_APPLIED`.
+6. Read raw JSON: counter remains 5, history still has 1 event, and audit fields were untouched by the duplicate call.
+7. Server CAS should remain unchanged on a read-only replay; never assert CAS incremented.
 
-### 35.1. Test trùng key nhưng khác payload
+### 35.1. Testing key reuse with a different payload
 
-Gọi `ship(testId, O1, F2, anotherTracking, actor)` sau khi O1/F1 đã hoàn thành. Kỳ vọng `REUSED_KEY_WITH_DIFFERENT_PAYLOAD`, không thay counter/tracking/history.
+Call `ship(testId, O1, F2, anotherTracking, actor)` after `O1/F1` completed. Assert `REUSED_KEY_WITH_DIFFERENT_PAYLOAD` with counter, tracking, and history untouched.
 
-**Không** coi cùng `operationId` là giấy phép để ghi tracking code khác và trả success.
+**Never** treat matching `operationId` as permission to overwrite a different tracking code and return success.
 
-## 36. Test 2: hai pods đồng thời cùng idempotency key
+## 36. Test 2: Two Pods Concurrently Using the Same Idempotency Key
 
-Dùng barrier cho hai threads/requests cùng lấy READY/CAS trước khi mutate:
+Use a barrier so two threads/requests read `READY`/CAS before mutating:
 
 ```text
-A đọc READY/CAS C1
-B đọc READY/CAS C1
-A gửi mutate CAS C1 -> success
-B gửi mutate CAS C1 -> CasMismatch
-B đọc lại, thấy marker O1/F1, trả ALREADY_APPLIED
+A reads READY/CAS C1
+B reads READY/CAS C1
+A mutates with CAS C1 -> succeeds
+B mutates with CAS C1 -> CasMismatch
+B reloads, sees marker O1/F1, returns ALREADY_APPLIED
 ```
 
 Assert:
 
-- Chỉ **một** commit increment+append.
-- Cả hai callers nhận kết quả semantically consistent.
-- Không có duplicate event.
-- Không mất audit fields hoặc sửa tracking ngoài ý định.
+- Only **one** increment+append committed.
+- Both callers receive semantically consistent results.
+- Zero duplicate events.
+- No lost audit fields or unintended tracking edits.
 
-Với hai pods cùng key nhưng **khác fingerprint**, một thắng, một phải trả conflict. Không được báo duplicate success cho request khác ý định.
+When two pods share a key with **different fingerprints**, one wins and the other returns conflict—never duplicate success for mismatched intents.
 
-## 37. Test 3: server commit rồi response bị mất
+## 37. Test 3: Server Committed, Then Response Lost
 
-Một mock chỉ ném exception *trước khi gửi write* không đủ để chứng minh idempotency. Phải mô phỏng:
+A mock throwing *before writing* does not prove idempotency. Simulate:
 
-1. Mutation thực sự được áp vào fixture/test double state.
-2. Response bị chặn hoặc biến thành `AmbiguousTimeoutException` đối với client.
-3. Handler **không gửi mutation ngay lần hai**.
-4. Reconciliation đọc marker/fingerprint/state.
-5. Nếu đã commit đúng, trả `ALREADY_APPLIED`/logical success.
-6. Counter và history vẫn đúng một lần.
+1. Mutation actually persists into fixture/test-double state.
+2. Response is dropped or converted into `AmbiguousTimeoutException` for the client.
+3. Handler **does not resend the mutation immediately**.
+4. Reconciliation reads marker, fingerprint, and state.
+5. Because commit succeeded properly, it returns `ALREADY_APPLIED`/logical success.
+6. Counter and history still reflect exactly one execution.
 
-Không cần phá mạng production. Dùng fault-injection proxy/test harness hoặc service test double mô phỏng “commit then fail response” theo contract. Những lỗi timeout ngẫu nhiên không đảm bảo test thực sự đi vào trường hợp này.
+Do not break production networks. Use fault-injection proxies, test harnesses, or contract-compliant doubles implementing "commit then fail response". Random timeouts alone do not guarantee hitting this branch.
 
-### 37.1. Đối chứng: chưa commit và response cũng mất
+### 37.1. Control test: not committed and response lost
 
-Mô phỏng request chưa tới server. Readback không thấy marker; tùy domain/ledger/fencing, service có thể quyết định retry có điều kiện. Không khẳng định mọi absence nghĩa chắc chắn operation chưa từng commit.
+Simulate the request never reaching the server. Readback finds no marker; depending on domain/ledger/fencing, the service may perform a conditional retry. Never assume every absence guarantees the operation never committed.
 
-## 38. Test 4: process crash giữa claim và business update
+## 38. Test 4: Process Crash Between Claim and Business Update
 
-Nếu dùng ledger riêng mà không transaction:
+With a separate non-transactional ledger:
 
 ```text
-write ledger PROCESSING -> crash -> order vẫn READY
+write ledger PROCESSING -> crash -> order remains READY
 ```
 
 Assert:
 
-- Duplicate request không trả success.
-- Có lease/recovery/fencing policy.
-- Worker mới kiểm state và takeover theo protocol, không tạo duplicate effect.
-- Worker cũ thức dậy sau lease **không** được commit do fencing/CAS.
+- Duplicate requests never return success.
+- Lease/recovery/fencing policies engage.
+- A new worker checks state and takes over per protocol without creating duplicate effects.
+- An old worker waking past lease expiry **cannot** commit thanks to fencing/CAS.
 
-Thử thêm crash **sau** business write nhưng **trước** ledger COMPLETED; handler phải reconcile, không gửi lại non-idempotent mutation.
+Also test crashing **after** the business write and **before** marking the ledger `COMPLETED`: handlers must reconcile without re-running non-idempotent mutations.
 
-### 38.1. Đối chứng với transaction
+### 38.1. Contrast with transactions
 
-Khi ledger và order được ghi trong transaction, kiểm tra:
+When ledger and order share a transaction, verify:
 
-- Crash trước commit → không có visible logical partial commit.
-- Commit completed → ledger và order cùng có trạng thái hợp lệ.
-- `TransactionCommitAmbiguousException` → handler giữ unknown và đối chiếu theo protocol.
-- Lambda bị retry → không có email/payment external side effect.
-- Non-transactional visibility/unstaging được đánh giá theo SDK, không giả định mọi read ngay lập tức thấy hai documents cùng lúc trong giai đoạn recovery.
+- Crash before commit → zero visible partial commits.
+- Commit completed → both ledger and order show valid states.
+- `TransactionCommitAmbiguousException` → handler retains unknown and reconciles per protocol.
+- Lambda re-runs → zero email/payment external side effects.
+- Non-transactional visibility/unstaging follows SDK rules without assuming every read sees both docs immediately during recovery.
 
-## 39. Test 5: marker bị overwrite và TTL hết hạn
+## 39. Test 5: Overwritten Marker and Expired TTL
 
-### 39.1. Marker overwritten
+### 39.1. Overwritten marker
 
-Sau O1 ship, cho một command O2 cập nhật metadata và thay `last_operation_id`. Gửi lại O1. Handler không được coi “marker khác” là bằng chứng O1 chưa xử lý; kiểm ledger/history/state và bảo vệ state machine.
+After `O1` ships, run command `O2` updating metadata and overwriting `last_operation_id`. Replay `O1`. Handler must not treat "different marker" as proof `O1` never ran; inspect ledger/history/state and protect the state machine.
 
-### 39.2. TTL expired
+### 39.2. Expired TTL
 
-Tạo ledger có TTL rất ngắn trong test. Sau expiry, gửi lại cùng operation ID. Quan sát nguy cơ command cũ được xem là mới; cải thiện bằng retention phù hợp hoặc stable terminal-state invariant.
+Give test ledgers a very short TTL. After expiry, replay the same operation ID. Observe the risk of treating an old command as new, and mitigate via proper retention or terminal-state invariants.
 
 ### 39.3. Fingerprint normalization
 
-Hai JSON bodies cùng ý định nhưng khác thứ tự properties phải có cùng fingerprint **nếu schema canonicalization quy định như vậy**. Hai yêu cầu với tracking code khác phải tạo conflict. Test cả Unicode, whitespace, omitted vs explicit null và command schema version.
+Two JSON bodies sharing intent with reordered properties must yield identical fingerprints **if specified by schema canonicalization**. Two requests with different tracking codes must conflict. Test Unicode, whitespace, omitted vs. explicit `null`, and command schema versions.
 
-## 40. Test 6: API reactive và backoff
+## 40. Test 6: Reactive APIs and Backoff
 
-Bài test Reactor cần chứng minh không resubscribe write ambiguous:
+Reactor tests must prove ambiguous writes are never re-subscribed:
 
 ```java
 import java.time.Duration;
@@ -1603,242 +1603,242 @@ StepVerifier.withVirtualTime(() ->
 assert attempts.get() == 3;
 ```
 
-Đây là test **cơ chế retry** với exception synthetic; không mô phỏng SDK timeout. Test riêng source mutation với một `AmbiguousTimeoutException`/test double để xác nhận policy **không retry** và chuyển sang reconciliation.
+This tests **retry mechanics** with a synthetic error; it does not simulate SDK timeouts. Write a separate test with an `AmbiguousTimeoutException`/test double on a mutating source proving the policy **does not retry** and transitions to reconciliation.
 
-### 40.1. Không instantiate SDK exception bằng constructor đoán
+### 40.1. Never instantiate SDK exceptions via guessed constructors
 
-Một số Couchbase exceptions yêu cầu `ErrorContext`/cause trong constructor. Dùng test double hoặc fault injection tương thích version, thay vì viết `new AmbiguousTimeoutException()` khi API không có constructor rỗng.
+Some Couchbase exceptions require `ErrorContext`/cause arguments. Use mocks, test doubles, or version-compatible fault injection instead of calling `new AmbiguousTimeoutException()` when no zero-arg constructor exists.
 
-### 40.2. Test reactive cancellation
+### 40.2. Testing reactive cancellation
 
-Một client cancel `Mono` không chứng minh server rollback write đã dispatch. Test cancellation sau khi write gửi đi, kiểm state/ledger bằng KV. Không trả `NOT_APPLIED` chỉ từ một cancellation signal.
+A client cancelling a `Mono` does not prove the server rolled back a dispatched write. Test cancellation post-dispatch and inspect state/ledger via KV—never return `NOT_APPLIED` solely from a cancellation signal.
 
-## 41. Ma trận kiểm thử production-readiness
+## 41. Production-Readiness Testing Matrix
 
-| Case | Kỳ vọng |
+| Case | Expected outcome |
 | --- | --- |
-| Cùng key + cùng fingerprint sau success | Trả cùng logical outcome, không mutation lần hai. |
-| Cùng key + khác fingerprint | Conflict, không overwrite. |
-| Khác key + cùng aggregate | Áp state machine/CAS, không tự coi là duplicate. |
-| Hai pods cùng key/snapshot | Một effect; pod còn lại re-read và dedup. |
-| CAS stale do cancel command | Reload thấy CANCELLED, không ship. |
-| GET hoặc lookup timeout | Retry bounded read, không mutate. |
-| Ambiguous timeout **sau commit** | Reconcile; không double increment/append. |
-| Ambiguous timeout **trước commit** | Không tự khẳng định đã áp dụng. |
-| Durability ambiguous | Không downgrade/retry mù. |
-| Multi-spec path error | Atomic failure, không có partial state/audit. |
-| Ledger claim crash | PROCESSING được recovery, không trả success giả. |
-| Ledger business write crash | Reconcile theo marker; không repeat effect. |
-| Ledger + order transactional | Không logical partial commit; duplicate conflicts được kiểm. |
-| Transaction lambda rerun | Không external side effects trong lambda. |
-| Transaction commit ambiguous | Kiểm outcome qua ledger/transaction protocol. |
-| Outbox dispatcher publish then crash | Consumer dedup theo event ID. |
-| Last marker overwritten | Không kết luận operation cũ chưa thực hiện. |
-| Ledger TTL hết | Replay risk được xử lý theo retention. |
-| SQL++ SELECT chưa thấy mutation | Không dùng GSI lag làm proof of noncommit. |
-| SQL++ UPDATE retried | Không double effect. |
-| Spring entity `@Version` stale | Reload + revalidate; không save body cũ. |
-| SDK raw audit fields | Cập nhật business+audit trong một atomic mutation. |
-| Security/tenant | Key scope/authorization, không cross-tenant receipt. |
-| Privacy/metrics | Không log payload/key/PII; labels bounded. |
-| Retry storm | Max attempts, jitter, circuit breaker. |
-| Reactor `retryWhen` | Filter lỗi, không lặp ambiguous write. |
-| Fault injection | Mô phỏng commit-then-response-loss, không chỉ throw trước commit. |
+| Same key + same fingerprint after success | Returns identical logical outcome; no second mutation. |
+| Same key + different fingerprint | Conflict; no overwrite. |
+| Different key + same aggregate | State machine/CAS enforced; not treated as duplicate. |
+| Two pods with same key/snapshot | One effect; second pod reloads and deduplicates. |
+| Stale CAS due to cancel command | Reloads `CANCELLED`; refuses to ship. |
+| GET or lookup timeout | Bounded read retry; no mutation. |
+| Ambiguous timeout **after commit** | Reconciles; no double increment/append. |
+| Ambiguous timeout **before commit** | Never falsely claims applied. |
+| Durability ambiguous | Never downgrades or blindly retries. |
+| Multi-spec path error | Atomic failure; zero partial state/audit. |
+| Ledger claim crash | `PROCESSING` recovered; never fakes success. |
+| Ledger post-write crash | Reconciles via marker; no repeat effect. |
+| Transactional ledger + order | No logical partial commit; duplicate conflicts checked. |
+| Transaction lambda rerun | Zero external side effects inside lambda. |
+| Transaction commit ambiguous | Verifies outcome via ledger/transaction protocol. |
+| Outbox dispatcher publishes then crashes | Consumer deduplicates by event ID. |
+| Overwritten last marker | Never concludes old op didn't run. |
+| Ledger TTL expired | Replay risk mitigated per retention policy. |
+| SQL++ SELECT misses recent mutation | Never uses GSI lag as proof of non-commit. |
+| SQL++ UPDATE retried | Zero double effects. |
+| Stale Spring `@Version` entity | Reload + revalidate; never re-saves stale body. |
+| Raw SDK audit fields | Business + audit updated in one atomic mutation. |
+| Security/tenant | Scoped keys/auth; no cross-tenant receipts. |
+| Privacy/metrics | No logged payloads/keys/PII; bounded labels. |
+| Retry storm | Max attempts, jitter, circuit breakers. |
+| Reactor `retryWhen` | Filtered errors; never repeats ambiguous writes. |
+| Fault injection | Simulates commit-then-response-loss, not only pre-write throws. |
 
-## 42. Runbook xử lý timeout mơ hồ sau một lệnh ghi
+## 42. Runbook for Ambiguous Write Timeouts
 
-1. **Xác định business command**: operation type, idempotency key, tenant/resource scope (truy cập qua kênh phân quyền).
-2. **Tìm category**: `AmbiguousTimeout`, `DurabilityAmbiguous`, `TransactionCommitAmbiguous` hay CAS conflict?
-3. **Dừng blind retry** đối với non-idempotent write.
-4. **Kiểm SDK đã retry gì**, tổng deadline và tình trạng node/service.
-5. **Tra ledger/marker bằng KV theo key**, không chỉ SQL++ query có thể lag.
-6. **Đối chiếu fingerprint và quyền**, không dùng receipt của command khác.
-7. **Đọc state/counter/history** theo storage contract, kiểm xem marker có bị overwrite.
-8. **Phân loại** `ALREADY_APPLIED`, `NOT_PROVEN_APPLIED`, `INCONCLUSIVE`/`CONFLICT`.
-9. **Nếu chưa đủ bằng chứng**, chuyển reconciliation queue hoặc manual workflow, không tuyên bố failed chắc chắn.
-10. **Nếu có external effects**, tra PSP/broker/downstream receipts với operation/event ID ổn định.
-11. **Giới hạn attempts, backoff, jitter, concurrency** để không tạo retry storm.
-12. **Không log raw secrets/JSON**; xuất metric/category và correlation ID.
-13. **Đối chiếu ledger retention**, xem sự cố có vượt thời gian dedup không.
-14. **Thêm regression test** cho đúng failure timeline và document schema.
+1. **Identify the business command**: operation type, idempotency key, tenant/resource scope (via authorized tooling).
+2. **Identify category**: `AmbiguousTimeout`, `DurabilityAmbiguous`, `TransactionCommitAmbiguous`, or CAS conflict?
+3. **Stop blind retries** on non-idempotent writes.
+4. **Check SDK retry history**, overall deadlines, and node/service health.
+5. **Look up ledger/marker via KV by key**, not solely SQL++ queries that may lag.
+6. **Verify fingerprint and authorization**; never serve another command's receipt.
+7. **Inspect state/counter/history** per storage contract and check whether the marker was overwritten.
+8. **Classify** as `ALREADY_APPLIED`, `NOT_PROVEN_APPLIED`, or `INCONCLUSIVE`/`CONFLICT`.
+9. **When evidence is insufficient**, route to reconciliation queue or manual review; never declare definite failure.
+10. **If external effects exist**, query PSP/broker/downstream receipts by stable operation/event ID.
+11. **Bound attempts, backoff, jitter, and concurrency** to avoid retry storms.
+12. **Never log raw secrets/JSON**; emit categories, metrics, and correlation IDs.
+13. **Check ledger retention** to confirm the incident did not exceed deduplication windows.
+14. **Add a regression test** covering the exact failure timeline and document schema.
 
-### 42.1. Anti-pattern tổng hợp
+### 42.1. Comprehensive anti-pattern
 
 ```java
-// Không dùng:
+// Do NOT use:
 try {
     chargeCustomer();
     orders.mutateIn(orderId, specs);
     publishShippingEvent();
 } catch (Exception ex) {
-    chargeCustomer();             // Double charge?
+    chargeCustomer();                // Double charge?
     orders.mutateIn(orderId, specs); // Double counter/append?
-    publishShippingEvent();       // Duplicate event?
+    publishShippingEvent();          // Duplicate event?
 }
 ```
 
-Có thể không chắc bước nào đã thành công trước exception. Không được thử lại **toàn workflow** nếu từng effect không có idempotency/transaction protocol độc lập.
+You cannot know which step succeeded before the exception. Never retry an **entire workflow** unless every step has its own idempotency or transaction protocol.
 
-## 43. Bài thực hành
+## 43. Hands-On Exercises
 
-### Bài 1 — Phân loại lũy đẳng
+### Exercise 1 — Classify idempotency
 
-Với `get`, `insert`, `upsert`, `replace(CAS)`, `increment`, `arrayAppend`, `arrayAddUnique`, `remove` và SQL++ `UPDATE`, giải thích mỗi operation an toàn dưới giả định nào, và vì sao không thể chỉ gắn nhãn true/false cố định ở tầng domain.
+For `get`, `insert`, `upsert`, `replace(CAS)`, `increment`, `arrayAppend`, `arrayAddUnique`, `remove`, and SQL++ `UPDATE`, explain under what assumptions each is safe and why a fixed true/false flag at the domain layer is inadequate.
 
-### Bài 2 — Command ID ổn định
+### Exercise 2 — Stable command ID
 
-Thiết kế `Idempotency-Key` cho API ship order. Cùng một business command có hai HTTP retries và một message redelivery; chứng minh cả ba sử dụng **một** operation ID, khác request/trace IDs.
+Design `Idempotency-Key` for a ship-order API. One business command experiences two HTTP retries and one message redelivery; show all three carry **one** operation ID while having distinct request/trace IDs.
 
-### Bài 3 — Fingerprint payload
+### Exercise 3 — Payload fingerprinting
 
-Chuẩn hóa JSON payload có thứ tự keys khác nhau; tạo fingerprint ổn định và test conflict khi tracking code khác, tenant khác hoặc command type khác. Không ghi raw PII vào logs.
+Canonicalize JSON payloads with differing key orders; compute a stable fingerprint and test conflicts on differing tracking codes, tenants, or command types. Keep raw PII out of logs.
 
-### Bài 4 — CAS + marker
+### Exercise 4 — CAS + marker
 
-Viết `lookupIn` đọc state, marker, fingerprint và CAS; một `mutateIn` ghi state + marker + counter + event. Kiểm atomicity khi một spec sai path.
+Write a `lookupIn` reading state, marker, fingerprint, and CAS, followed by a `mutateIn` updating state + marker + counter + event. Test atomicity when one spec has an invalid path.
 
-### Bài 5 — Duplicate thành công
+### Exercise 5 — Duplicate success
 
-Gửi cùng operation ID hai lần; kiểm second call không đổi counter, history, audit timestamp hoặc CAS nếu không mutation.
+Send the same operation ID twice; verify the second call leaves counter, history, audit timestamp, and CAS unchanged when no mutation occurs.
 
-### Bài 6 — Reused key với payload khác
+### Exercise 6 — Key reuse with different payload
 
-Đưa `O1` tới server với tracking A, rồi cùng `O1` tracking B. API phải trả conflict, không trả cached success hoặc silently overwrite.
+Send `O1` with tracking A, then `O1` with tracking B. The API must return conflict rather than cached success or silent overwrite.
 
-### Bài 7 — Race hai pods
+### Exercise 7 — Two-pod race
 
-Dùng barrier cho hai requests cùng đọc READY/CAS, cùng operation ID. Assert một mutation commit và request còn lại đọc marker rồi trả duplicate success.
+Use a barrier so two requests concurrently read READY/CAS with the same operation ID. Assert one mutation commits and the other reads the marker and returns duplicate success.
 
-### Bài 8 — CAS do business conflict
+### Exercise 8 — CAS from business conflict
 
-A đọc READY, B cancel order, A ship với CAS cũ. Khi reload, A phải trả conflict; không dùng CAS mới để ép ship.
+A reads READY, B cancels the order, A ships with stale CAS. On reload, A must return conflict instead of using the fresh CAS to force shipping.
 
-### Bài 9 — Ambiguous commit
+### Exercise 9 — Ambiguous commit
 
-Mô phỏng mutation đã commit nhưng response không đến. Reconciliation phải nhận ra marker, không double append/counter. Test đối chứng với request chưa được dispatch.
+Simulate a committed mutation whose response is dropped. Reconciliation must detect the marker without double appending or incrementing. Contrast with a pre-dispatch failure.
 
-### Bài 10 — Ledger claim không transaction
+### Exercise 10 — Non-transactional ledger claim
 
-Thử crash sau `ledger.insert(PROCESSING)` trước `orders.mutateIn`. Chứng minh vì sao duplicate `DocumentExists` không nghĩa order đã ship.
+Simulate crashing after `ledger.insert(PROCESSING)` and before `orders.mutateIn`. Prove why `DocumentExists` alone does not mean the order shipped.
 
-### Bài 11 — Transactional ledger
+### Exercise 11 — Transactional ledger
 
-Dùng Couchbase transaction ghi order và receipt trong cùng transaction. Test duplicate key, payload fingerprint mismatch và `TransactionCommitAmbiguousException` qua fault injection/test harness.
+Use a Couchbase transaction to write order and receipt atomically. Test duplicate keys, payload fingerprint mismatches, and `TransactionCommitAmbiguousException` via fault injection/harnesses.
 
-### Bài 12 — Transaction lambda retry
+### Exercise 12 — Transaction lambda retries
 
-Cố ý tạo conflict khiến lambda rerun. Chứng minh không có email/PSP side effect trong lambda, và mọi mutable state được tạo mới theo attempt.
+Trigger a conflict forcing lambda re-execution. Prove zero email/PSP side effects inside the lambda and fresh mutable state per attempt.
 
-### Bài 13 — Outbox dispatcher
+### Exercise 13 — Outbox dispatcher
 
-Ghi order + outbox event trong transaction, mô phỏng dispatcher publish thành công rồi crash trước mark sent. Consumer phải dedup theo event ID.
+Persist order + outbox event in a transaction; simulate the dispatcher publishing and crashing before marking sent. Consumer must deduplicate by event ID.
 
-### Bài 14 — TTL và replay horizon
+### Exercise 14 — TTL and replay horizon
 
-Cho ledger TTL ngắn hơn broker replay horizon. Quan sát duplicate command có thể được coi là mới; thiết kế retention/terminal state để phòng replay.
+Set ledger TTL shorter than broker replay horizon. Observe how replays look like new commands, and design retention/terminal-state guards to prevent replays.
 
-### Bài 15 — Reactive retry
+### Exercise 15 — Reactive retries
 
-Viết `Mono.defer` bao lookup + CAS mutation; filter chỉ `CasMismatchException`. Test không retry `AmbiguousTimeoutException` và sử dụng `StepVerifier.withVirtualTime` cho backoff.
+Wrap lookup + CAS mutation in `Mono.defer`, filtering only `CasMismatchException`. Verify `AmbiguousTimeoutException` never retries and test backoff with `StepVerifier.withVirtualTime`.
 
-### Bài 16 — SQL++ và index consistency
+### Exercise 16 — SQL++ and index consistency
 
-Tạo `UPDATE` tăng counter, mô phỏng timeout; giải thích vì sao retry query nguy hiểm. So sánh với `SELECT` có `readonly(true)` và KV readback sau write.
+Run a counter-incrementing `UPDATE`, simulate a timeout, and explain why retrying the query is dangerous. Contrast with `SELECT` using `readonly(true)` and KV readbacks after writes.
 
-### Bài 17 — Spring Data interoperability
+### Exercise 17 — Spring Data interoperability
 
-Entity có `@Version`, `@Field` và audit. Repository save rồi raw SDK patch; test CAS stale, đúng JSON path, audit fields trong cùng atomic mutation và duplicate command.
+Use an entity with `@Version`, `@Field`, and auditing. Save via Repository, patch via raw SDK, and test stale CAS, exact JSON paths, atomic audit updates, and duplicate commands.
 
-### Bài 18 — Security/tenant
+### Exercise 18 — Security/tenancy
 
-Hai tenants dùng chung operation ID. Thiết kế key derivation và authorization để không đọc receipt chéo, không cho client dùng key làm proof of identity.
+Two tenants submit the same operation ID. Design key derivation and authorization preventing cross-tenant receipt reads and preventing keys from acting as proof of identity.
 
-### Bài 19 — Retry storm
+### Exercise 19 — Retry storm
 
-Giả lập nhiều pods và message redeliver đồng loạt. Áp max attempts/deadline/backoff/jitter/circuit breaker, đo request amplification và reconciliation queue.
+Simulate multiple pods and synchronized redeliveries. Apply max attempts, deadlines, backoff, jitter, and circuit breakers, measuring request amplification and reconciliation queue depth.
 
-### Bài 20 — Sổ tay sự cố
+### Exercise 20 — Incident runbooks
 
-Viết runbook cho: response loss sau commit, marker overwritten, ledger TTL expired, transaction commit ambiguous, PSP charge timeout và duplicate event từ outbox.
+Write runbooks for post-commit response loss, overwritten markers, expired ledger TTLs, ambiguous transaction commits, PSP charge timeouts, and duplicate outbox events.
 
-## 44. Câu hỏi tự kiểm tra
+## 44. Self-Check Questions
 
-1. Vì sao “gán cùng giá trị hai lần” chưa đủ chứng minh business idempotency?
-2. `f(f(x))=f(x)` diễn tả điều gì và giới hạn nào trong hệ phân tán?
-3. At-least-once delivery khác exactly-once effect ra sao?
-4. Vì sao timeout là triệu chứng thay vì nguyên nhân gốc?
-5. Pre-dispatch khác dispatched request ở điểm nào?
-6. `AmbiguousTimeoutException` xác nhận điều gì và không xác nhận điều gì?
-7. `UnambiguousTimeoutException` có cho phép retry cả business workflow không điều kiện không?
-8. `RequestCanceledException` có chứng minh mutation rollback không?
-9. `BestEffortRetryStrategy` của SDK có tự hiểu payment/order state machine không?
-10. Vì sao thêm `retryWhen` trên mọi `CouchbaseException` có thể gây hại?
-11. Các KV APIs nào read-only mặc định?
-12. `upsert` cùng JSON có thể ghi đè writer khác như thế nào?
-13. Vì sao `insert` lần hai trả exists chưa đủ chứng minh command đầu thành công?
-14. Vì sao `increment` và `arrayAppend` không lũy đẳng?
-15. `arrayAddUnique` có đảm bảo unique `event_id` trong JSON objects không?
-16. Operation ID nên sinh ở thời điểm nào?
-17. Vì sao không sinh operation ID lại trong retry lambda?
-18. Operation ID khác HTTP request ID, SDK request ID và trace ID thế nào?
-19. Idempotency key có cần namespace theo tenant/command type không?
-20. Vì sao cùng key nhưng payload khác phải báo conflict?
-21. Canonical payload fingerprint cần quyết định những điều gì?
-22. Plain SHA-256 có nguy cơ nào khi hash input PII dễ đoán?
-23. Ledger `PROCESSING` có đủ chứng minh business effect đã áp dụng không?
-24. Race xảy ra thế nào với check-then-write?
-25. CAS giúp bảo vệ điều gì và không bảo vệ điều gì?
-26. Vì sao không được tăng CAS thủ công?
-27. Một `mutateIn` nhiều specs atomic có bảo đảm exactly-once qua retry không?
-28. Vì sao marker cần ở cùng mutation với state/counter/history?
-29. Sau ambiguous timeout, marker trùng + fingerprint khớp có thể hỗ trợ kết luận gì?
-30. Marker khác có chứng minh command chưa từng chạy không?
-31. Vì sao `last_operation_id` không thay ledger dài hạn?
-32. Ledger key `insert` và order `mutateIn` riêng có crash gap nào?
-33. Khi nào cần transaction cho ledger và business document?
-34. Transaction lambda có thể được SDK chạy lại không?
-35. Vì sao không đặt call PSP/email bên trong transaction lambda?
-36. `TransactionCommitAmbiguousException` nên được xử lý thế nào?
-37. `TransactionResult.unstagingComplete()` nói lên điều gì?
-38. Outbox giải quyết atomic commit của những thành phần nào?
-39. Vì sao consumer vẫn cần idempotency sau outbox?
-40. TTL ledger ngắn hơn replay horizon gây lỗi gì?
-41. Processing lease khác TTL và retry deadline ra sao?
-42. Vì sao worker cũ cần fencing token sau khi lease hết?
-43. Raw SDK mutation có tự chạy Spring auditing và custom converter không?
-44. Spring `@Version` giúp gì khi retry repository save?
-45. Vì sao SQL++ `UPDATE` không dùng retry policy của `SELECT`?
-46. Vì sao query chưa thấy row không chứng minh KV write chưa commit?
-47. `Mono.defer` giúp gì trong CAS retry pipeline?
-48. Vì sao cancellation reactive publisher không bảo đảm write rollback?
-49. Diagnostic logs nên có gì và không có gì?
-50. Những failure timelines nào bắt buộc phải kiểm bằng fault injection?
-51. Vì sao phải test **commit rồi mất response** thay vì chỉ mock exception trước write?
-52. Khi nào nên trả `UNKNOWN_COMMIT` thay vì thành công hoặc thất bại?
-53. Làm sao giảm retry storm mà không mất khả năng khôi phục?
-54. Vì sao authentication/schema/config errors cần remediation thay vì retry?
-55. Tính lũy đẳng của command có tự cho phép bỏ qua authorization không?
-56. Điều gì cần thay đổi khi số commands/aggregate tăng khiến marker đơn bị overwrite?
-57. Điều kiện nào khiến nghiệp vụ phải lưu receipt vĩnh viễn hoặc trong thời gian dài?
-58. Nếu một duplicate key trỏ tới receipt `REJECTED`, có được trả success không?
-59. Khi nào reconciliation phải chuyển sang manual review?
-60. Một API business muốn “exactly-once” cần định nghĩa rõ phạm vi hiệu ứng nào?
+1. Why isn't "assigning the same value twice" sufficient proof of business idempotency?
+2. What does `f(f(x))=f(x)` express, and what are its limits in distributed systems?
+3. How does at-least-once delivery differ from an exactly-once effect?
+4. Why is a timeout a symptom rather than a root cause?
+5. How does pre-dispatch differ from a dispatched request?
+6. What does `AmbiguousTimeoutException` confirm, and what does it leave unconfirmed?
+7. Does `UnambiguousTimeoutException` allow unconditionally retrying an entire business workflow?
+8. Does `RequestCanceledException` prove a mutation rolled back?
+9. Does the SDK's `BestEffortRetryStrategy` understand payment or order state machines?
+10. Why can attaching `retryWhen` to all `CouchbaseException`s cause harm?
+11. Which KV APIs are read-only by default?
+12. How can `upsert` with identical JSON overwrite another writer?
+13. Why isn't a second `insert` throwing exists enough proof the first command succeeded?
+14. Why are `increment` and `arrayAppend` non-idempotent?
+15. Does `arrayAddUnique` guarantee unique `event_id` fields across JSON objects?
+16. When should an operation ID be generated?
+17. Why never regenerate an operation ID inside a retry lambda?
+18. How does an operation ID differ from HTTP request IDs, SDK request IDs, and trace IDs?
+19. Should idempotency keys be namespaced by tenant and command type?
+20. Why must same key + different payload report conflict?
+21. What must a canonical payload fingerprint decide?
+22. What risk does plain SHA-256 pose when hashing guessable PII?
+23. Does a `PROCESSING` ledger entry prove business effects applied?
+24. How do check-then-write races happen?
+25. What does CAS protect, and what does it not protect?
+26. Why never increment CAS manually?
+27. Does an atomic multi-spec `mutateIn` ensure exactly-once across retries?
+28. Why must the marker live in the same mutation as state, counter, and history?
+29. After an ambiguous timeout, what does a matching marker + matching fingerprint support concluding?
+30. Does a differing marker prove a command never ran?
+31. Why doesn't `last_operation_id` replace a long-term ledger?
+32. What crash gap exists between separate ledger `insert` and order `mutateIn`?
+33. When is a transaction needed for ledger and business document?
+34. Can the Transactions SDK re-run a lambda?
+35. Why keep PSP/email calls outside transaction lambdas?
+36. How should `TransactionCommitAmbiguousException` be handled?
+37. What does `TransactionResult.unstagingComplete()` indicate?
+38. Which components does an outbox commit atomically?
+39. Why do consumers still need idempotency even with an outbox?
+40. What bug occurs if ledger TTL is shorter than replay horizons?
+41. How does a processing lease differ from a TTL and a retry deadline?
+42. Why does a stale worker need a fencing token after lease expiry?
+43. Do raw SDK mutations run Spring auditing and custom converters?
+44. How does Spring `@Version` help when retrying repository saves?
+45. Why can't SQL++ `UPDATE` share `SELECT`'s retry policy?
+46. Why doesn't a query missing a row prove a KV write didn't commit?
+47. How does `Mono.defer` help in CAS retry pipelines?
+48. Why doesn't reactive cancellation guarantee write rollback?
+49. What should diagnostic logs include and exclude?
+50. Which failure timelines must be tested with fault injection?
+51. Why test **commit then response loss** instead of only mocking pre-write exceptions?
+52. When should `UNKNOWN_COMMIT` be returned instead of success or failure?
+53. How can retry storms be mitigated without losing recoverability?
+54. Why do auth, schema, and config errors need remediation rather than retries?
+55. Does command idempotency permit skipping authorization?
+56. What must change when high command volume overwrites single markers?
+57. When must receipts be stored permanently or long-term?
+58. If a duplicate key points to a `REJECTED` receipt, should success be returned?
+59. When should reconciliation escalate to manual review?
+60. Which effect boundaries must an "exactly-once" business API define clearly?
 
-## 45. Tài liệu tham khảo
+## 45. References
 
-1. [Couchbase Java SDK — Handling Errors](https://docs.couchbase.com/java-sdk/current/howtos/error-handling.html): request pre-dispatch/dispatch/response, idempotency, `AmbiguousTimeout`, `UnambiguousTimeout` và `BestEffortRetryStrategy`.
-2. [Couchbase Java SDK — Error Messages](https://docs.couchbase.com/java-sdk/current/ref/error-codes.html): phân loại timeout, CAS, document/keyspace, durability và SDK exceptions.
-3. [Couchbase Java SDK — KV Data Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `insert`, `upsert`, `replace`, `get`, CAS và expiry.
-4. [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): atomic multi-spec mutation, `increment`, `arrayAppend`, CAS và lookup.
-5. [Couchbase Java SDK — MutateInOptions Javadoc](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/MutateInOptions.html): CAS, durability, expiry và preserve expiry.
-6. [Couchbase Java SDK — Distributed ACID Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): `cluster.transactions().run`, transactional `ctx` operations và callback retries.
-7. [Couchbase Java SDK — Transaction Error Handling](https://docs.couchbase.com/java-sdk/current/concept-docs/transactions-error-handling.html): `TransactionCommitAmbiguousException`, commit status và `unstagingComplete`.
-8. [Couchbase Java SDK — Durability Failure Considerations](https://docs.couchbase.com/java-sdk/current/concept-docs/durability-replication-failure-considerations.html): durable write ambiguity, replica/persistence.
-9. [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): read-only flag, named parameters, index/query consistency.
-10. [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Version`/CAS, `@Field` và custom mapping.
-11. [Spring Data Couchbase — Template](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): entity operations, sub-document paths và SDK direct access.
-12. [Spring Data Commons — Auditing](https://docs.spring.io/spring-data/commons/reference/auditing.html): creation/last-modified metadata và context.
-13. [Project Reactor — Error Handling](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html): `retryWhen`, resubscription và error signals.
-14. [Project Reactor — RetryBackoffSpec](https://projectreactor.io/docs/core/release/api/reactor/util/retry/RetryBackoffSpec.html): filter, jitter, backoff và retry limits.
+1. [Couchbase Java SDK — Handling Errors](https://docs.couchbase.com/java-sdk/current/howtos/error-handling.html): pre-dispatch/dispatch/response stages, idempotency, `AmbiguousTimeout`, `UnambiguousTimeout`, and `BestEffortRetryStrategy`.
+2. [Couchbase Java SDK — Error Messages](https://docs.couchbase.com/java-sdk/current/ref/error-codes.html): timeout, CAS, document/keyspace, durability, and SDK exception classification.
+3. [Couchbase Java SDK — KV Data Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `insert`, `upsert`, `replace`, `get`, CAS, and expiry.
+4. [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): atomic multi-spec mutations, `increment`, `arrayAppend`, CAS, and lookups.
+5. [Couchbase Java SDK — MutateInOptions Javadoc](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/MutateInOptions.html): CAS, durability, expiry, and `preserveExpiry`.
+6. [Couchbase Java SDK — Distributed ACID Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): `cluster.transactions().run`, transactional `ctx` operations, and callback retries.
+7. [Couchbase Java SDK — Transaction Error Handling](https://docs.couchbase.com/java-sdk/current/concept-docs/transactions-error-handling.html): `TransactionCommitAmbiguousException`, commit status, and `unstagingComplete`.
+8. [Couchbase Java SDK — Durability Failure Considerations](https://docs.couchbase.com/java-sdk/current/concept-docs/durability-replication-failure-considerations.html): durable write ambiguity, replicas, and persistence.
+9. [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): read-only flag, named parameters, and index/query consistency.
+10. [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Version`/CAS, `@Field`, and custom mapping.
+11. [Spring Data Couchbase — Template](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): entity operations, sub-document paths, and direct SDK access.
+12. [Spring Data Commons — Auditing](https://docs.spring.io/spring-data/commons/reference/auditing.html): creation/last-modified metadata and context.
+13. [Project Reactor — Error Handling](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html): `retryWhen`, resubscription, and error signals.
+14. [Project Reactor — RetryBackoffSpec](https://projectreactor.io/docs/core/release/api/reactor/util/retry/RetryBackoffSpec.html): filters, jitter, backoff, and retry limits.
 
-> **Kết luận:** Trước khi retry một thao tác ghi Couchbase, hãy hỏi **“lặp lại có giữ nguyên tác dụng nghiệp vụ không?”** chứ không chỉ hỏi lỗi có transient không. `mutateIn` nhiều specs và CAS cho atomicity/concurrency trên **một document**, nhưng không tự mang đến exactly-once qua timeout/retry. Dùng operation ID và fingerprint ổn định, ghi marker cùng effect, đọc lại sau ambiguous outcome; khi ledger và dữ liệu nằm ở nhiều keys, dùng transaction hoặc reconciliation được thiết kế rõ, và dùng outbox + downstream dedup cho external effects. Không retry mù `increment`, `arrayAppend`, SQL++ mutations hay transaction callback chứa side effects. **Lũy đẳng là hợp đồng end-to-end của business command, không phải một switch của SDK.**
+> **Conclusion:** Before retrying a Couchbase write operation, ask **"does repeating preserve the business effect?"** rather than only asking whether the error is transient. Multi-spec `mutateIn` and CAS provide atomicity and concurrency protection on **one document**, not exactly-once across timeouts and retries. Use stable operation IDs and fingerprints, record markers alongside effects, and read back after ambiguous outcomes; when ledgers and data span multiple keys, use transactions or explicit reconciliation, and pair outboxes with downstream deduplication for external effects. Never blindly retry `increment`, `arrayAppend`, SQL++ mutations, or transaction callbacks holding side effects. **Idempotency is an end-to-end business command contract, not an SDK toggle.**

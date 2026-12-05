@@ -1,33 +1,33 @@
-# Thoát hoặc hủy một thành phần mà không làm sai trạng thái ứng dụng
+# Exiting or Cancelling a Component Without Corrupting Application State
 
-Thành phần tương tác trong Spring Shell giúp command hỏi dữ liệu, chọn mục hoặc hiển thị một giao diện terminal. Người dùng có thể rời thành phần trước khi hoàn tất. Khi điều đó xảy ra, ứng dụng cần dừng đúng phạm vi, giải phóng tài nguyên tạm và giữ nguyên dữ liệu nghiệp vụ chưa được xác nhận.
+Interactive components in Spring Shell help commands ask for data, select items, or display a terminal UI. Users can leave a component before finishing. When that happens, the application must stop within the proper scope, release temporary resources, and preserve unconfirmed business data.
 
-Một thao tác hủy giao diện không tự hoàn tác những gì ứng dụng đã ghi vào database, gửi qua mạng hoặc thay đổi trong service. Vì vậy, hãy tách dữ liệu đang nhập khỏi trạng thái đã được chấp nhận, chỉ commit sau khi người dùng hoàn tất và xác nhận, đồng thời thiết kế cleanup cho mọi đường thoát.
+Cancelling a UI action does not automatically roll back what the application already wrote to a database, sent over the network, or changed in a service. Therefore, separate in-progress input data from accepted state, commit only after the user finishes and confirms, and design cleanup for every exit path.
 
-Bài này dùng API Spring Shell 3.3.x. Các package minh họa thuộc `org.springframework.shell.component`, `org.springframework.shell.component.flow` và `org.springframework.shell.component.view`; chúng khác package TUI được tổ chức lại trong Spring Shell 4.
+This article uses the Spring Shell 3.3.x API. Illustrated packages belong to `org.springframework.shell.component`, `org.springframework.shell.component.flow`, and `org.springframework.shell.component.view`; these differ from the reorganized TUI packages in Spring Shell 4.
 
-## 1. Phân biệt thoát component, dừng flow và thoát shell
+## 1. Distinguishing component exit, flow stop, and shell quit
 
-Spring Shell 3.x có nhiều lớp tương tác. Mỗi lớp có cách kết thúc riêng:
+Spring Shell 3.x has multiple interaction layers. Each layer has its own termination mechanism:
 
-| Phạm vi | Cơ chế | Kết quả |
+| Scope | Mechanism | Outcome |
 |---|---|---|
-| Một component nhập liệu hoặc selector | `AbstractComponent.OPERATION_EXIT` | Kết thúc vòng đọc của component hiện tại |
-| Một bước trong wizard | Hàm `next(...)` trả `null` hoặc ID không tồn tại | Dừng luồng component tại bước đó |
-| Một view đang chạy | `ViewComponent.exit()` | Yêu cầu vòng thực thi view kết thúc |
-| Một view chạy bất đồng bộ | `ViewComponentRun.cancel()` | Hủy lần chạy view; có thể chờ và kiểm tra trạng thái bằng `await()` và `isDone()` |
-| Một modal view | `TerminalUI.setModal(null)` | Gỡ modal hiện tại khỏi giao diện |
-| Toàn bộ phiên Spring Shell | Built-in command `quit` hoặc `exit` | Thoát shell và đi vào quy trình kết thúc ứng dụng |
+| An input or selector component | `AbstractComponent.OPERATION_EXIT` | Ends the current component's input-reading loop |
+| A step in a wizard | `next(...)` function returning `null` or a nonexistent ID | Stops the component flow at that step |
+| A running view | `ViewComponent.exit()` | Requests the view execution loop to finish |
+| An asynchronously running view | `ViewComponentRun.cancel()` | Cancels the view run; status can be awaited and checked via `await()` and `isDone()` |
+| A modal view | `TerminalUI.setModal(null)` | Removes the current modal from the UI |
+| Entire Spring Shell session | Built-in `quit` or `exit` command | Exits the shell and enters application shutdown |
 
-Không dùng thao tác thoát shell để thay cho việc đóng một dialog hoặc hủy một bước wizard. Tương tự, dừng component không có nghĩa application context hoặc tiến trình JVM phải kết thúc.
+Do not use shell exit operations in place of closing a dialog or cancelling a wizard step. Similarly, stopping a component does not mean the application context or JVM process must terminate.
 
-## 2. Component cơ bản có thao tác exit
+## 2. Basic components with exit operations
 
-Các component dựng sẵn như `StringInput`, `PathInput`, `ConfirmationInput`, `SingleItemSelector` và `MultiItemSelector` kế thừa cơ chế chung từ `AbstractComponent` hoặc các lớp hỗ trợ của nó.
+Built-in components such as `StringInput`, `PathInput`, `ConfirmationInput`, `SingleItemSelector`, and `MultiItemSelector` inherit shared mechanics from `AbstractComponent` or its support classes.
 
-`AbstractComponent` công bố hằng `OPERATION_EXIT` cùng những operation như `OPERATION_SELECT`, `OPERATION_UP`, `OPERATION_DOWN` và `OPERATION_BACKSPACE`. Component dùng key map để chuyển phím terminal thành operation. Phím cụ thể phụ thuộc key map của component và cấu hình terminal; khi tùy chỉnh phím thoát, hãy kiểm tra binding của đúng component và phiên bản đang dùng.
+`AbstractComponent` exposes the `OPERATION_EXIT` constant alongside operations such as `OPERATION_SELECT`, `OPERATION_UP`, `OPERATION_DOWN`, and `OPERATION_BACKSPACE`. Components use a key map to translate terminal keys into operations. The exact key depends on the component's key map and terminal configuration; when customizing the exit key, check bindings for the exact component and version in use.
 
-Có thể chạy một component trực tiếp và nhận context đã cập nhật:
+You can run a component directly and obtain the updated context:
 
 ```java
 import org.springframework.shell.component.StringInput;
@@ -43,7 +43,7 @@ class ProjectNamePrompt {
     }
 
     String ask() {
-        StringInput input = new StringInput(terminal, "Tên dự án", null);
+        StringInput input = new StringInput(terminal, "Project name", null);
         StringInputContext result = input.run(StringInputContext.empty());
 
         String projectName = result.getResultValue();
@@ -55,37 +55,37 @@ class ProjectNamePrompt {
 }
 ```
 
-`run(ComponentContext<?>)` trả về context cụ thể của component. Với `StringInput`, có thể đọc `getResultValue()` để biết giá trị cuối cùng mà component trả về. Không nên mặc định rằng một giá trị rỗng luôn có nghĩa người dùng nhấn hủy: tùy nghiệp vụ, chuỗi rỗng có thể là input hợp lệ hoặc input không hợp lệ. Nếu cần phân biệt rõ, hãy cung cấp lựa chọn hủy riêng hoặc lưu trạng thái quyết định riêng.
+`run(ComponentContext<?>)` returns the component's specific context. With `StringInput`, you can read `getResultValue()` to find the final value returned by the component. Do not assume an empty value always means the user pressed cancel: depending on business rules, an empty string could be valid input or invalid input. If an explicit distinction is needed, provide a dedicated cancel choice or store a separate decision state.
 
-Nếu component được tạo với `defaultValue`, hãy kiểm tra cách default value tham gia vào kết quả trước khi dùng `null` làm dấu hiệu hủy. Khi cần phân biệt “chấp nhận giá trị mặc định” và “hủy”, lưu một quyết định riêng thay vì suy luận từ chuỗi kết quả.
+If the component was created with a `defaultValue`, check how the default value participates in the result before using `null` as a cancellation signal. When you need to distinguish "accepted default value" from "cancelled", store a dedicated decision instead of inferring it from the result string.
 
-`OPERATION_EXIT` là operation của component. Nó không phải command `quit`, không tự đóng `ApplicationContext` và cũng không tự rollback dữ liệu mà ứng dụng đã ghi trước đó.
+`OPERATION_EXIT` is a component operation. It is not the `quit` command, does not close `ApplicationContext`, and does not automatically roll back data the application already wrote earlier.
 
-## 3. Dùng pre-run và post-run handler đúng trách nhiệm
+## 3. Using pre-run and post-run handlers according to their responsibilities
 
-`AbstractComponent` cung cấp `addPreRunHandler(...)` và `addPostRunHandler(...)`. Chúng phù hợp để chuẩn bị hoặc hoàn tất phần trạng thái riêng của component.
+`AbstractComponent` provides `addPreRunHandler(...)` and `addPostRunHandler(...)`. They are suited for preparing or finalizing the component's own state.
 
 ```java
 import org.springframework.shell.component.StringInput;
 
-StringInput input = new StringInput(terminal, "Tên dự án", null);
+StringInput input = new StringInput(terminal, "Project name", null);
 
 input.addPreRunHandler(context -> {
-    context.setMessage("Nhập tên rồi nhấn Enter để tiếp tục");
+    context.setMessage("Enter name then press Enter to continue");
 });
 
 input.addPostRunHandler(context -> {
-    // Chỉ xử lý trạng thái giao diện hoặc dữ liệu tạm của component.
-    // Không lưu dự án vào database tại đây.
+    // Only handle UI state or temporary component data.
+    // Do not save the project to the database here.
 });
 
 StringInput.StringInputContext result =
         input.run(StringInput.StringInputContext.empty());
 ```
 
-Pre-run handler được gọi trước logic chạy component; post-run handler được dùng cho bước xử lý sau khi component chạy. Hãy giữ các handler này ngắn và tránh side effect nghiệp vụ khó hoàn tác.
+Pre-run handlers are called before component execution logic; post-run handlers are used for post-execution steps after the component runs. Keep these handlers short and avoid hard-to-reverse business side effects.
 
-Nếu cần bảo đảm cleanup khi component ném exception hoặc command bị dừng ở một nhánh lỗi, đặt cleanup ở `finally` tại nơi gọi component:
+If you need to guarantee cleanup when a component throws an exception or a command aborts in an error branch, place cleanup in a `finally` block at the component call site:
 
 ```java
 StringInput.StringInputContext result;
@@ -96,13 +96,13 @@ try {
 }
 ```
 
-Ở đây `clearTemporaryPromptState()` chỉ dọn dữ liệu tạm do command sở hữu. Nếu giá trị cần dùng sau khi component kết thúc, giữ nó trong context hoặc biến cục bộ rồi kiểm tra trước khi commit.
+Here `clearTemporaryPromptState()` only cleans up temporary data owned by the command. If a value is needed after the component finishes, keep it in the context or a local variable and validate it before committing.
 
-## 4. Dừng một flow bằng `next(...)`
+## 4. Stopping a flow with `next(...)`
 
-Khi có nhiều component liên tiếp, `ComponentFlow` giúp khai báo các bước và thứ tự chạy. Mỗi bước có thể cung cấp hàm `next(...)` để chọn ID của component kế tiếp. Theo API Spring Shell 3.x, nếu hàm trả về `null` hoặc ID không tồn tại, flow dừng tại bước hiện tại.
+When multiple components run sequentially, `ComponentFlow` lets you declare steps and execution order. Each step can supply a `next(...)` function to select the ID of the next component. According to the Spring Shell 3.x API, if the function returns `null` or a nonexistent ID, the flow stops at the current step.
 
-Ví dụ luồng có điều kiện:
+Example conditional flow:
 
 ```java
 import java.util.Map;
@@ -112,32 +112,32 @@ import org.springframework.shell.component.flow.ComponentFlow;
 ComponentFlow flow = componentFlowBuilder.clone()
         .reset()
         .withSingleItemSelector("action")
-            .name("Chọn thao tác")
+            .name("Choose action")
             .selectItems(Map.of(
-                    "Tạo dự án", "create",
-                    "Hủy", "cancel"))
+                    "Create project", "create",
+                    "Cancel", "cancel"))
             .next(context -> "create".equals(
                     context.getResultItem().map(item -> item.getItem()).orElse(null))
                     ? "projectName"
                     : null)
             .and()
         .withStringInput("projectName")
-            .name("Tên dự án")
+            .name("Project name")
             .and()
         .build();
 ```
 
-Nếu người dùng chọn `cancel`, hàm `next` trả `null` và flow dừng, không chạy bước nhập tên. Nếu chọn `create`, flow chuyển đến component có ID `projectName`.
+If the user chooses `cancel`, `next` returns `null` and the flow stops without running the name input step. If `create` is chosen, the flow proceeds to the component with ID `projectName`.
 
-Dừng flow không đồng nghĩa toàn bộ command bị hủy. Command vẫn nhận được kết quả của flow và cần quyết định xử lý context như thế nào.
+Stopping a flow does not automatically mean the entire command was cancelled. The command still receives the flow result and must decide how to process the context.
 
-## 5. Đọc kết quả flow và nhận biết nhánh hủy
+## 5. Reading flow results and detecting the cancel branch
 
-`ComponentFlow.run()` trả về `ComponentFlowResult`. API này cung cấp `getContext()` để đọc kết quả đã được lưu. `ComponentFlowResult` không có phương thức `isCancelled()` riêng, vì vậy ứng dụng nên lưu lựa chọn hoặc trạng thái hoàn tất theo một quy ước rõ ràng.
+`ComponentFlow.run()` returns a `ComponentFlowResult`. This API provides `getContext()` to read stored results. `ComponentFlowResult` does not have a dedicated `isCancelled()` method, so the application should record the choice or completion state using a clear convention.
 
-Các input spec của flow có `storeResult(boolean)`; mặc định là `true`. Khi bật, kết quả component được lưu vào `ComponentContext` bằng ID của component. Có thể đọc giá trị bằng `get(key, type)`.
+Flow input specs have `storeResult(boolean)`, which defaults to `true`. When enabled, the component result is stored in `ComponentContext` under the component's ID. Values can be read via `get(key, type)`.
 
-Ví dụ hoàn chỉnh hơn: người dùng chọn tạo hoặc hủy, nhập tên, rồi xác nhận trước khi ứng dụng gọi service:
+A more complete example: the user chooses create or cancel, enters a name, and then confirms before the application calls the service:
 
 ```java
 import java.util.List;
@@ -147,14 +147,14 @@ import org.springframework.shell.component.flow.ComponentFlow;
 import org.springframework.shell.component.flow.ComponentFlow.ComponentFlowResult;
 import org.springframework.shell.component.flow.SelectItem;
 
-// componentFlowBuilder được inject từ Spring context.
+// componentFlowBuilder is injected from the Spring context.
 ComponentFlow flow = componentFlowBuilder.clone()
         .reset()
         .withSingleItemSelector("action")
-            .name("Bạn muốn làm gì?")
+            .name("What would you like to do?")
             .selectItems(List.of(
-                    SelectItem.of("Tạo dự án", "create"),
-                    SelectItem.of("Hủy", "cancel")))
+                    SelectItem.of("Create project", "create"),
+                    SelectItem.of("Cancel", "cancel")))
             .storeResult(true)
             .next(context -> "create".equals(
                     context.getResultItem().map(item -> item.getItem()).orElse(null))
@@ -162,7 +162,7 @@ ComponentFlow flow = componentFlowBuilder.clone()
                     : null)
             .and()
         .withStringInput("projectName")
-            .name("Tên dự án")
+            .name("Project name")
             .storeResult(true)
             .next(context -> context.getResultValue() != null
                     && !context.getResultValue().isBlank()
@@ -170,7 +170,7 @@ ComponentFlow flow = componentFlowBuilder.clone()
                     : null)
             .and()
         .withConfirmationInput("confirm")
-            .name("Xác nhận tạo dự án?")
+            .name("Confirm project creation?")
             .storeResult(true)
             .and()
         .build();
@@ -186,39 +186,39 @@ if (!"create".equals(action)
         || projectName == null
         || projectName.isBlank()
         || !Boolean.TRUE.equals(confirmed)) {
-    return "Đã hủy. Không có dự án nào được tạo.";
+    return "Cancelled. No project was created.";
 }
 
 projectService.create(projectName);
-return "Đã tạo dự án " + projectName;
+return "Created project " + projectName;
 ```
 
-Các điểm cần chú ý:
+Points to note:
 
-- ID của component (`action`, `projectName`, `confirm`) là key để đọc dữ liệu trong context.
-- `next(...)` dừng flow khi người dùng chọn `cancel` hoặc tên dự án rỗng.
-- `Boolean.TRUE.equals(confirmed)` chỉ cho phép commit khi người dùng xác nhận rõ ràng.
-- `projectService.create(...)` chỉ chạy sau khi đã kiểm tra toàn bộ kết quả.
+- Component IDs (`action`, `projectName`, `confirm`) serve as keys for reading data from the context.
+- `next(...)` stops the flow when the user selects `cancel` or enters a blank project name.
+- `Boolean.TRUE.equals(confirmed)` only allows committing when the user explicitly confirms.
+- `projectService.create(...)` only runs after all results have been verified.
 
-Nếu nghiệp vụ cho phép tên rỗng, không dùng chuỗi rỗng làm dấu hiệu hủy. Hãy giữ một cờ hoặc lựa chọn hủy riêng để phân biệt “người dùng không nhập” với “người dùng chủ động hủy”.
+If business rules allow empty names, do not use an empty string as a cancellation signal. Keep a dedicated flag or cancel choice to distinguish "the user left it blank" from "the user actively cancelled".
 
-## 6. Không ghi trạng thái nghiệp vụ trong lúc người dùng đang nhập
+## 6. Do not write business state while the user is still typing
 
-Một lỗi thiết kế phổ biến là cập nhật database hoặc state service ngay trong từng bước nhập liệu. Nếu người dùng hủy ở bước cuối, các bước trước đã thay đổi dữ liệu thật và không thể tự hoàn tác chỉ bằng cách dừng flow.
+A common design mistake is updating the database or service state directly inside each input step. If the user cancels at the final step, earlier steps have already mutated real data and cannot be rolled back merely by stopping the flow.
 
-Hãy chia dữ liệu thành hai giai đoạn:
+Split data into two stages:
 
-1. **Draft:** dữ liệu tạm trong biến cục bộ, DTO hoặc `ComponentContext`.
-2. **Committed:** dữ liệu đã qua validation và được người dùng xác nhận; lúc này mới gọi service ghi dữ liệu.
+1. **Draft:** temporary data held in local variables, a DTO, or `ComponentContext`.
+2. **Committed:** data that has passed validation and user confirmation; only now invoke the write service.
 
-Ví dụ DTO cho một dự án mới:
+Example DTO for a new project:
 
 ```java
 record ProjectDraft(String name) {
 }
 ```
 
-Tạo draft từ kết quả flow:
+Building the draft from flow results:
 
 ```java
 ProjectDraft draft = new ProjectDraft(
@@ -228,13 +228,13 @@ validate(draft);
 projectService.create(draft);
 ```
 
-Nếu flow kết thúc sớm hoặc xác nhận là `false`, bỏ draft và trả thông báo hủy. Không cần xóa dữ liệu trong database vì chưa có thao tác ghi nào xảy ra.
+If the flow terminates early or confirmation is `false`, discard the draft and return a cancellation message. There is no need to delete records from the database because no write occurred.
 
-Với workflow có nhiều bước ghi dữ liệu, đặt thao tác commit trong service có transaction phù hợp. Giao diện chỉ thu thập input và yêu cầu xác nhận; service chịu trách nhiệm bảo vệ invariant nghiệp vụ.
+For workflows with multiple write steps, place the commit logic in a transactional service. The UI only collects input and asks for confirmation; the service is responsible for enforcing business invariants.
 
-## 7. Dùng `ViewComponent.exit()` để kết thúc vòng lặp view
+## 7. Using `ViewComponent.exit()` to end a view loop
 
-Spring Shell 3.x có `ViewComponent` để chạy một `View` trong khu vực terminal không toàn màn hình. `runBlocking()` chạy vòng lặp đồng bộ; `exit()` yêu cầu vòng lặp đó kết thúc.
+Spring Shell 3.x has `ViewComponent` to run a `View` within a non-fullscreen terminal region. `runBlocking()` runs a synchronous loop; `exit()` requests that loop to finish.
 
 ```java
 import org.jline.terminal.Terminal;
@@ -252,19 +252,19 @@ ViewComponent viewComponent = new ViewComponent(
 viewComponent.runBlocking();
 ```
 
-Từ callback của view hoặc thành phần sở hữu vòng lặp, có thể gọi `viewComponent.exit()` khi người dùng chọn Hủy hoặc khi ứng dụng muốn kết thúc view. `exit()` chỉ yêu cầu dừng execution loop của view đó; nó không phải lệnh thoát Spring Shell.
+From a view callback or the component owning the loop, you can call `viewComponent.exit()` when the user selects Cancel or when the application wants to close the view. `exit()` only requests stopping that view's execution loop; it is not a command to exit Spring Shell.
 
-`TerminalUI.run()` là vòng lặp của terminal UI cấp ứng dụng và cũng là thao tác blocking. Nếu chỉ muốn đóng một cửa sổ hoặc modal, hãy đóng đúng view đó thay vì dừng vòng lặp UI gốc.
+`TerminalUI.run()` is the application-level terminal UI loop and is also a blocking operation. If you only want to close a window or modal, close that specific view rather than stopping the root UI loop.
 
-## 8. Hủy view chạy bất đồng bộ
+## 8. Cancelling an asynchronously running view
 
-`ViewComponent.runAsync()` trả về `ViewComponent.ViewComponentRun`. Đối tượng trạng thái này cung cấp:
+`ViewComponent.runAsync()` returns `ViewComponent.ViewComponentRun`. This status object provides:
 
-- `cancel()` để hủy lần chạy component.
-- `await()` để chờ component kết thúc.
-- `isDone()` để kiểm tra component đã hoàn tất hay chưa.
+- `cancel()` to cancel the component run.
+- `await()` to wait for the component to finish.
+- `isDone()` to check whether the component has completed.
 
-Ví dụ quản lý vòng đời của một view chạy nền:
+Example managing the lifecycle of a background view:
 
 ```java
 import org.jline.terminal.Terminal;
@@ -283,7 +283,7 @@ ViewComponent viewComponent = new ViewComponent(
 
 ViewComponentRun run = viewComponent.runAsync();
 try {
-    // Thành phần điều phối chờ sự kiện xác nhận hoặc yêu cầu hủy.
+    // Coordinator waits for confirmation event or cancellation request.
     if (cancelRequested()) {
         run.cancel();
     }
@@ -299,30 +299,30 @@ try {
 }
 ```
 
-`cancelRequested()` trong ví dụ là hàm của ứng dụng, đại diện cho sự kiện hủy đến từ nút, phím hoặc thành phần điều phối. Không để một vòng lặp chờ vô hạn trong command chính; hãy nối sự kiện hủy với callback hoặc event loop thực tế.
+`cancelRequested()` in the example is an application method representing a cancellation event coming from a button, keystroke, or coordinator. Do not leave an infinite polling loop in the main command; wire cancellation events to real callbacks or the event loop.
 
-Nếu ứng dụng tự tạo `ViewComponentExecutor`, hãy đóng executor khi không còn view nào dùng nó. `ViewComponentExecutor` triển khai `AutoCloseable`; không đóng executor dùng chung khi một component đơn lẻ kết thúc.
+If the application created its own `ViewComponentExecutor`, close the executor when no views remain using it. `ViewComponentExecutor` implements `AutoCloseable`; do not close a shared executor when a single component ends.
 
-## 9. Gỡ modal mà vẫn giữ màn hình chính
+## 9. Dismissing a modal while keeping the main screen
 
-`TerminalUI` hỗ trợ một modal view đang hoạt động. Modal nằm trên các view khác và nhận input. Khi người dùng hủy dialog, gọi `setModal(null)` để xóa modal hiện tại:
+`TerminalUI` supports an active modal view. The modal sits above other views and receives input. When the user cancels the dialog, call `setModal(null)` to clear the current modal:
 
 ```java
 terminalUI.setModal(dialogView);
 
-// Khi người dùng chọn Hủy hoặc đóng dialog:
+// When the user chooses Cancel or closes the dialog:
 terminalUI.setModal(null);
 ```
 
-Lệnh này chỉ gỡ modal khỏi giao diện. Nó không tự quyết định dữ liệu draft có được lưu hay không; command/service vẫn phải kiểm tra kết quả trước khi commit.
+This call only removes the modal from the UI. It does not decide on its own whether draft data should be saved; the command/service must still check the result before committing.
 
-Nếu dialog là một `AbstractView` có đăng ký subscription hoặc state nội bộ, hãy gọi `destroy()` khi vòng đời view kết thúc để dọn running state. Không xóa root view hoặc dừng `TerminalUI` nếu mục tiêu chỉ là đóng dialog.
+If the dialog is an `AbstractView` that registered subscriptions or internal state, call `destroy()` when the view lifecycle ends to clean up running state. Do not clear the root view or stop `TerminalUI` when the goal is merely to close a dialog.
 
-## 10. Dọn subscription và tài nguyên theo vòng đời view
+## 10. Cleaning up subscriptions and resources with the view lifecycle
 
-View có thể đăng ký nhận sự kiện bàn phím, chuột hoặc message qua `EventLoop`. Các subscription cần được giải phóng khi event loop kết thúc.
+Views can subscribe to keyboard, mouse, or message events via `EventLoop`. Subscriptions must be released when the event loop ends.
 
-Spring Shell 3.x cung cấp `EventLoop.onDestroy(Disposable)` để đăng ký một disposable được dispose khi event loop chấm dứt.
+Spring Shell 3.x provides `EventLoop.onDestroy(Disposable)` to register a disposable that gets disposed when the event loop terminates.
 
 ```java
 import reactor.core.Disposable;
@@ -333,7 +333,7 @@ Disposable keySubscription = eventLoop.keyEvents()
 eventLoop.onDestroy(keySubscription);
 ```
 
-Với view kế thừa `AbstractView`, có thể dùng `onDestroy(Disposable)` của view để gắn cleanup vào vòng đời view:
+For views extending `AbstractView`, you can use the view's `onDestroy(Disposable)` to bind cleanup to the view's lifecycle:
 
 ```java
 import org.springframework.shell.component.view.control.AbstractView;
@@ -347,42 +347,42 @@ protected void initInternal() {
 }
 ```
 
-Khi view bị destroy, subscription được dispose theo lifecycle đã đăng ký. Cách này tránh listener cũ tiếp tục nhận sự kiện sau khi người dùng đã đóng dialog hoặc chuyển sang view khác.
+When the view is destroyed, the subscription is disposed according to the registered lifecycle. This prevents old listeners from continuing to receive events after the user has closed a dialog or switched to another view.
 
-Không đăng ký subscription mới mỗi lần redraw. Hãy đăng ký trong giai đoạn khởi tạo view và gắn cleanup ngay khi tạo subscription.
+Do not register a new subscription on every redraw. Register during view initialization and attach cleanup immediately when creating the subscription.
 
-## 11. Hủy giao diện không đồng nghĩa hủy side effect bên ngoài
+## 11. Cancelling the UI does not cancel external side effects
 
-Nếu command đã gửi HTTP request, ghi file hoặc cập nhật database trước khi người dùng hủy view, việc dừng component không tự thu hồi side effect đó.
+If a command already sent an HTTP request, wrote a file, or updated a database before the user cancelled the view, stopping the component does not automatically undo that side effect.
 
-Hãy phân loại hành động:
+Classify actions accordingly:
 
-| Hành động | Hủy trước khi commit | Hủy sau khi đã thực hiện |
+| Action | Cancel Before Commit | Cancel After Execution |
 |---|---|---|
-| Nhập tên trong `StringInput` | Bỏ giá trị draft | Không ảnh hưởng dữ liệu nghiệp vụ nếu chưa lưu |
-| Chọn mục trong selector | Bỏ lựa chọn tạm | Không tự hoàn tác thao tác đã gọi service |
-| Tạo file tạm | Xóa file tạm trong cleanup | Xóa hoặc giữ file theo chính sách phục hồi |
-| Gửi request tới hệ thống từ xa | Có thể hủy nếu request chưa được gửi | Cần kiểm tra trạng thái hoặc gọi API bù trừ |
-| Ghi database | Không ghi trước xác nhận | Dùng transaction hoặc thao tác bù phù hợp |
+| Typing name in `StringInput` | Discard draft value | No impact on business data if not saved yet |
+| Picking item in selector | Discard temporary choice | Does not undo operations already sent to a service |
+| Creating temporary file | Delete temp file in cleanup | Delete or retain file per recovery policy |
+| Sending request to remote system | Can cancel if request has not been sent | Need to check status or invoke compensating API |
+| Database write | Do not write before confirmation | Use transactions or appropriate compensating actions |
 
-Đối với tác vụ bất đồng bộ, truyền cancellation signal xuống service hoặc API client nếu thư viện hỗ trợ. Việc hủy một `ViewComponentRun` không tự động hủy mọi task mà view đã khởi chạy bên ngoài.
+For asynchronous tasks, propagate a cancellation signal down to the service or API client if the library supports it. Cancelling a `ViewComponentRun` does not automatically cancel every external task the view launched.
 
-Nếu request từ xa đã được gửi, client có thể chỉ ngừng chờ kết quả trong khi server vẫn hoàn tất thao tác. Hãy dùng request ID, idempotency key hoặc cơ chế kiểm tra trạng thái để tránh hiểu nhầm rằng “đã hủy giao diện” đồng nghĩa “thao tác đã bị hủy trên server”.
+If a remote request has already been sent, the client might simply stop waiting for the response while the server still completes the operation. Use request IDs, idempotency keys, or status-checking mechanisms to avoid assuming "UI cancelled" means "operation was cancelled on the server".
 
-## 12. Phân biệt hủy, từ chối và lỗi
+## 12. Distinguishing cancelled, declined, and failed
 
-Ba trạng thái này nên có ý nghĩa riêng:
+These three states should have distinct meanings:
 
-| Trạng thái | Ý nghĩa | Xử lý |
+| Status | Meaning | Handling |
 |---|---|---|
-| `CANCELLED` | Người dùng chủ động rời thao tác | Bỏ draft, dọn tài nguyên tạm và trả về command trước |
-| `DECLINED` | Người dùng đã trả lời câu hỏi xác nhận bằng Không | Không commit; hiển thị kết quả từ chối rõ ràng |
-| `FAILED` | Component hoặc nghiệp vụ gặp lỗi | Hiển thị thông báo lỗi, log diagnostics và cleanup |
-| `COMPLETED` | Người dùng hoàn tất và dữ liệu hợp lệ | Commit một lần rồi hiển thị kết quả |
+| `CANCELLED` | User actively exited the operation | Discard draft, clean up temp resources, and return early |
+| `DECLINED` | User answered No to the confirmation question | Do not commit; display a clear declined result |
+| `FAILED` | Component or business logic encountered an error | Display error message, log diagnostics, and clean up |
+| `COMPLETED` | User finished and data is valid | Commit once and display the result |
 
-Không bắt mọi exception rồi coi như người dùng hủy. Lỗi đọc file, lỗi kết nối hoặc lỗi lập trình cần được ghi nhận như lỗi thực thi để có thể chẩn đoán.
+Do not catch every exception and treat it as a user cancellation. File read errors, connection errors, or programming errors must be recorded as execution failures so they can be diagnosed.
 
-Một enum có thể giúp mô hình hóa kết quả:
+An enum can help model the outcome:
 
 ```java
 enum InteractionStatus {
@@ -393,109 +393,109 @@ enum InteractionStatus {
 }
 ```
 
-Kết quả của command có thể chứa status cùng dữ liệu draft. Chỉ status `COMPLETED` mới được phép đi tới bước commit.
+The command result can hold the status alongside the draft data. Only `COMPLETED` status is allowed to proceed to the commit step.
 
-## 13. Xử lý hủy nhiều bước và điều hướng quay lại
+## 13. Handling multi-step cancellation and back navigation
 
-Với flow dài, người dùng có thể muốn quay lại bước trước thay vì hủy toàn bộ. Hãy phân biệt ba hành động:
+In long flows, users may want to go back to the previous step instead of cancelling everything. Distinguish three actions:
 
-- **Back:** quay về bước trước và giữ draft hiện tại nếu còn hợp lệ.
-- **Cancel:** dừng flow và bỏ toàn bộ draft.
-- **Confirm:** chấp nhận draft và chuyển sang bước commit.
+- **Back:** return to the previous step while preserving the current draft if still valid.
+- **Cancel:** stop the flow and discard the entire draft.
+- **Confirm:** accept the draft and move to the commit step.
 
-`next(...)` điều khiển ID của component tiếp theo. Có thể dùng ID component trước để tạo nhánh quay lại, hoặc trả `null` để dừng flow. Nếu cần giữ draft khi quay lại, lưu kết quả ở `ComponentContext` và chỉ ghi đè khi người dùng nhập lại.
+`next(...)` controls the ID of the next component. You can return the ID of an earlier component to create a back branch, or return `null` to stop the flow. If you need to keep the draft when going back, store results in `ComponentContext` and overwrite only when the user enters a new value.
 
-Đừng dùng một giá trị `null` cho cả Back và Cancel nếu nghiệp vụ cần phân biệt hai hành động. Hãy có lựa chọn rõ ràng trong selector hoặc trạng thái điều hướng riêng.
+Do not use `null` for both Back and Cancel if business logic needs to distinguish the two actions. Provide an explicit choice in the selector or a dedicated navigation state.
 
-Ví dụ sơ đồ:
+Example diagram:
 
 ```text
-       [Nhập tên]
+       [Enter name]
             |
             v
-       [Chọn thao tác]
+       [Choose action]
         /    |     \
        /     |      \
     Back   Cancel   Continue
      |       |         |
      v       v         v
- [Nhập tên] [Dừng]  [Xác nhận]
+ [Enter name] [Stop]  [Confirm]
                         |
                   +-----+-----+
                   |           |
                  No          Yes
                   |           |
-               [Dừng]      [Commit]
+                [Stop]     [Commit]
 ```
 
-## 14. Kiểm thử các đường thoát
+## 14. Testing exit paths
 
-Đừng chỉ kiểm thử trường hợp người dùng hoàn tất form. Cần xác nhận cả việc dừng giữa chừng và cleanup.
+Do not only test the case where the user completes the form. Verify mid-flow stopping and cleanup as well.
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to Verify |
 |---|---|
-| Thoát ở component đầu tiên | Flow dừng, không gọi service commit |
-| Chọn mục Hủy trong selector | `next` dừng flow; context được kiểm tra trước khi dùng |
-| Để trống trường bắt buộc | Không đi tới bước tiếp theo hoặc commit |
-| Từ chối confirmation | Không gọi service tạo/cập nhật |
-| Hủy modal | Modal được gỡ, root view vẫn hoạt động |
-| Gọi `ViewComponent.exit()` | Vòng lặp view kết thúc, command/shell vẫn tiếp tục |
-| Gọi `ViewComponentRun.cancel()` | Run được hủy và trạng thái hoàn tất được kiểm tra |
-| Exception trong component | Cleanup chạy và lỗi được báo đúng trạng thái |
-| Event loop kết thúc | Subscription đã đăng ký được dispose |
-| Hủy sau khi gửi request | Có kiểm tra trạng thái hoặc phương án bù nếu server đã thực hiện |
+| Exit at the first component | Flow stops, commit service is not called |
+| Choose Cancel in selector | `next` stops the flow; context is inspected before use |
+| Leave required field blank | Does not proceed to next step or commit |
+| Decline confirmation | Create/update service is not called |
+| Cancel modal | Modal is removed, root view keeps functioning |
+| Call `ViewComponent.exit()` | View loop ends, command/shell keeps running |
+| Call `ViewComponentRun.cancel()` | Run is cancelled and completion status is checked |
+| Exception inside component | Cleanup runs and error is reported with proper status |
+| Event loop ends | Registered subscriptions are disposed |
+| Cancel after sending request | Status check or compensation exists if server already executed |
 
-Với phần nghiệp vụ, kiểm thử riêng service điều phối bằng mock để xác nhận service commit không được gọi khi trạng thái là `CANCELLED` hoặc `DECLINED`:
+For business logic, test the orchestrating service separately with mocks to assert the commit service is not called when status is `CANCELLED` or `DECLINED`:
 
 ```java
 if (interactionStatus != InteractionStatus.COMPLETED) {
-    return "Thao tác đã dừng; dữ liệu chưa được lưu.";
+    return "Operation stopped; data was not saved.";
 }
 
 projectService.create(draft);
 ```
 
-Với phần giao diện, dùng terminal test harness hoặc integration test phù hợp với phiên bản Spring Shell để gửi chuỗi phím và xác nhận component dừng. Kiểm thử thêm trường hợp view bị hủy khi đang có subscription hoặc tác vụ nền.
+For the UI layer, use a terminal test harness or integration test matching your Spring Shell version to send key sequences and confirm the component stops. Also test cases where a view is cancelled while holding active subscriptions or background tasks.
 
-## 15. Bài tập thực hành
+## 15. Practice exercise
 
-Xây dựng wizard tạo môi trường triển khai với các bước:
+Build a wizard to create a deployment environment with these steps:
 
-1. Nhập tên môi trường.
-2. Chọn vùng triển khai.
-3. Chọn cấu hình tài nguyên.
-4. Xác nhận trước khi tạo môi trường.
+1. Enter environment name.
+2. Select deployment region.
+3. Select resource configuration.
+4. Confirm before creating the environment.
 
-Yêu cầu:
+Requirements:
 
-- Cho phép hủy ở từng bước.
-- Có thể quay lại bước trước mà không mất các giá trị draft còn hợp lệ.
-- Khi chọn Hủy hoặc trả lời Không, không gọi service tạo môi trường.
-- Chỉ gọi service sau khi toàn bộ dữ liệu hợp lệ và người dùng xác nhận Có.
-- Nếu dùng `ViewComponent`, đóng view và dispose subscription khi kết thúc.
-- Nếu tác vụ tạo môi trường đã gửi request từ xa, lưu request ID để tra cứu kết quả khi người dùng rời giao diện.
-- Kiểm thử hoàn tất, hủy ở từng bước, từ chối xác nhận, exception và cleanup.
+- Allow cancelling at every step.
+- Allow going back to the previous step without losing valid draft values.
+- When Cancel is chosen or confirmation is No, do not call the environment creation service.
+- Call the service only after all data is valid and the user confirms Yes.
+- If using `ViewComponent`, close the view and dispose subscriptions when finished.
+- If the environment creation task already sent a remote request, store the request ID to look up status when the user leaves the UI.
+- Test completion, cancellation at each step, declining confirmation, exceptions, and cleanup.
 
-**Kết quả cần nộp:** flow builder, DTO draft, service commit, sơ đồ trạng thái, các ca kiểm thử và log chứng minh không có side effect khi hủy trước commit.
+**Deliverables:** flow builder, draft DTO, commit service, state diagram, test cases, and logs proving no side effects occurred when cancelling before commit.
 
-## 16. Checklist trước khi phát hành component tương tác
+## 16. Pre-release checklist for interactive components
 
-- [ ] Đã phân biệt component exit, flow stop, view exit/cancel và shell quit.
-- [ ] Đã biết operation `OPERATION_EXIT` và key map của component đang dùng.
-- [ ] Không giả định `ComponentFlowResult` có cờ `isCancelled()`.
-- [ ] Flow có nhánh hủy rõ ràng và kiểm tra context sau khi chạy.
-- [ ] Giá trị `null`, rỗng và giá trị mặc định được phân biệt theo nghiệp vụ.
-- [ ] Dữ liệu người dùng nhập được giữ trong draft cho đến khi xác nhận.
-- [ ] Chỉ commit sau validation và confirmation thành công.
-- [ ] `ViewComponent.exit()` hoặc `ViewComponentRun.cancel()` được dùng đúng phạm vi.
-- [ ] Modal được gỡ mà không dừng root UI khi chỉ cần đóng dialog.
-- [ ] Event subscription và view state được dọn khi component kết thúc.
-- [ ] Executor chỉ được đóng bởi thành phần sở hữu nó.
-- [ ] Cancellation signal được truyền xuống task nền nếu cần.
-- [ ] Không giả định hủy UI sẽ rollback request, file hoặc database đã ghi.
-- [ ] Đã kiểm thử mọi điểm có thể hủy, exception và cleanup.
+- [ ] Distinguished component exit, flow stop, view exit/cancel, and shell quit.
+- [ ] Aware of `OPERATION_EXIT` and the key map of the component in use.
+- [ ] Do not assume `ComponentFlowResult` has an `isCancelled()` flag.
+- [ ] Flow has an explicit cancel branch and checks context after execution.
+- [ ] `null`, blank, and default values are distinguished according to business rules.
+- [ ] User-entered data is held in a draft until confirmed.
+- [ ] Commit only after validation and confirmation succeed.
+- [ ] `ViewComponent.exit()` or `ViewComponentRun.cancel()` is used at the proper scope.
+- [ ] Modals are dismissed without stopping the root UI when only closing a dialog.
+- [ ] Event subscriptions and view state are cleaned up when the component ends.
+- [ ] Executors are closed only by the component that owns them.
+- [ ] Cancellation signals are propagated to background tasks if needed.
+- [ ] Do not assume cancelling the UI rolls back already-written requests, files, or database rows.
+- [ ] Tested all cancellation points, exceptions, and cleanup paths.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.3 — Flow Components](https://docs.spring.io/spring-shell/reference/3.3/components/ui/index.html)
 - [Spring Shell 3.3 — Flow](https://docs.spring.io/spring-shell/reference/3.3/components/flow/index.html)

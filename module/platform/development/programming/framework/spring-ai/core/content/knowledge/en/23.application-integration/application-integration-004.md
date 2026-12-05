@@ -1,48 +1,48 @@
-# Tích hợp HTTP theo luồng và hợp đồng sự kiện
+# HTTP Streaming Integration and Event Contracts
 
-Khi ứng dụng Spring Boot cần trả kết quả AI dần dần, HTTP streaming giúp server gửi từng phần nội dung về client mà không phải đợi mô hình sinh xong toàn bộ câu trả lời. Tuy nhiên, truyền dữ liệu theo luồng chỉ giải quyết cách vận chuyển. Ứng dụng vẫn cần một **hợp đồng sự kiện** để client biết phần nào là nội dung, phần nào báo bắt đầu, hoàn tất hoặc lỗi, và làm thế nào để xử lý thứ tự, hủy kết nối hay kết nối lại.
+When a Spring Boot application needs to return AI results incrementally, HTTP streaming lets the server send content chunks to the client without waiting for the model to finish generating the entire answer. However, streaming data only solves transport. The application still needs an **event contract** so clients know which parts are content, which indicate start, completion, or failure, and how to handle ordering, cancellation, or reconnection.
 
-Trong Spring AI, API streaming của ChatClient thường trả về Reactor Flux. Ứng dụng có thể chuyển các phần nội dung thành Server-Sent Events (SSE), NDJSON hoặc luồng văn bản thuần. Bài này tập trung vào SSE cho luồng một chiều từ server đến client, đồng thời so sánh các định dạng khác và trình bày những quyết định cần có để API hoạt động ổn định trong môi trường thực tế.
+In Spring AI, `ChatClient`'s streaming API typically returns a Reactor `Flux`. The application can convert content chunks into Server-Sent Events (SSE), NDJSON, or a plain-text stream. This article focuses on SSE for unidirectional server-to-client streaming while comparing the other formats and walking through the decisions required for a reliable production API.
 
-## 1. HTTP streaming khác gì response thông thường?
+## 1. How Does HTTP Streaming Differ from a Normal Response?
 
-Với response thông thường, server đợi xử lý xong rồi trả một body hoàn chỉnh. Với streaming, server bắt đầu gửi body khi vẫn còn dữ liệu đang được tạo hoặc xử lý.
+With a normal response, the server waits until processing finishes and returns one complete body. With streaming, the server begins sending the body while data is still being generated or processed.
 
-| Response thông thường | HTTP streaming |
+| Normal Response | HTTP Streaming |
 |---|---|
-| Trả một JSON object hoàn chỉnh | Trả nhiều phần dữ liệu theo thời gian |
-| Client thường parse sau khi body hoàn tất | Client xử lý từng event/chunk khi nhận được |
-| Đơn giản cho request/response ngắn | Phù hợp AI generation dài, log hoặc tiến trình |
-| Không thể hiển thị phần đầu trước khi hoàn tất | Có thể hiển thị nội dung ngay khi chunk đầu đến |
+| Returns one complete JSON object | Returns multiple data parts over time |
+| Client typically parses after the full body arrives | Client processes each event/chunk as it arrives |
+| Simple for short request/response interactions | Suited for long AI generation, logs, or progress updates |
+| Cannot display the beginning before completion | Can display content as soon as the first chunk arrives |
 
-Streaming không có nghĩa mỗi chunk tương ứng một token. Adapter, HTTP server, proxy hoặc mạng có thể gom nhiều token thành một chunk hoặc chia một phần nội dung thành nhiều chunk. Vì vậy, hợp đồng nên mô tả chunk là một **đoạn nội dung**, không hứa hẹn đó là một token.
+Streaming does not mean each chunk corresponds to one token. Adapters, HTTP servers, proxies, or the network can coalesce multiple tokens into one chunk or split a piece of content across multiple chunks. Therefore, the contract should describe a chunk as a **content segment**, never promising a one-to-one mapping to a token.
 
-## 2. Chọn định dạng truyền theo luồng
+## 2. Choosing a Streaming Transport Format
 
-Ba lựa chọn thường gặp:
+Three common options:
 
-| Định dạng | Content-Type | Đặc điểm | Khi phù hợp |
+| Format | Content-Type | Characteristics | When Appropriate |
 |---|---|---|---|
-| Server-Sent Events | text/event-stream | Có event name, ID, data và cơ chế reconnect phía client | Server đẩy nội dung một chiều tới trình duyệt |
-| NDJSON | application/x-ndjson | Mỗi dòng là một JSON object độc lập | Client cần parse event JSON trên nhiều loại ứng dụng |
-| Raw text stream | text/plain hoặc text/plain;charset=UTF-8 | Chỉ truyền các đoạn văn bản nối tiếp | Giao diện chỉ cần hiển thị text và không cần event lifecycle |
+| Server-Sent Events | text/event-stream | Includes event name, ID, data, and client-side reconnect support | Server pushes unidirectional content to browsers |
+| NDJSON | application/x-ndjson | Each line is an independent JSON object | Clients need to parse JSON events across diverse platforms |
+| Raw text stream | text/plain or text/plain;charset=UTF-8 | Transmits consecutive text segments only | UI only renders plain text and needs no event lifecycle |
 
-SSE phù hợp với nhiều ứng dụng chat vì trình duyệt có sẵn EventSource và định dạng có các trường điều khiển. NDJSON linh hoạt với client native hoặc service-to-service. Raw text đơn giản nhất nhưng khó biểu diễn rõ trạng thái bắt đầu, lỗi, kết thúc hoặc metadata.
+SSE fits many chat applications because browsers include native `EventSource` support and the format provides control fields. NDJSON is flexible for native clients or service-to-service calls. Raw text is the simplest, but it cannot cleanly represent start, error, completion, or metadata states.
 
-Không nên chọn định dạng chỉ vì nó dễ serialize. Hãy chọn theo khả năng client, nhu cầu reconnect, event lifecycle và cách xử lý lỗi.
+Do not choose a format merely because it is easy to serialize. Choose based on client capabilities, reconnect needs, event lifecycle, and error handling.
 
-## 3. Thiết kế hợp đồng sự kiện trước khi viết controller
+## 3. Designing the Event Contract Before Writing the Controller
 
-Một stream AI thường cần ít nhất bốn loại sự kiện:
+An AI stream typically needs at least four event types:
 
-- **start:** server chấp nhận request và bắt đầu stream; có thể chứa request ID và metadata không nhạy cảm.
-- **delta:** một đoạn nội dung mới; client nối đoạn này vào phần hiển thị.
-- **done:** model stream hoàn tất bình thường; đây là trạng thái kết thúc thành công.
-- **failure:** stream thất bại sau khi HTTP response đã bắt đầu; payload có type là failure, chứa mã lỗi ổn định và thông điệp an toàn. Tên event failure tránh nhầm với event error dành cho lỗi kết nối của EventSource.
+- **start:** the server accepted the request and started streaming; may carry a request ID and non-sensitive metadata.
+- **delta:** a new content segment; the client appends this segment to the displayed output.
+- **done:** the model stream completed normally; this is the successful terminal state.
+- **failure:** the stream failed after the HTTP response had already started; the payload has type `failure` with a stable error code and safe message. Naming the event `failure` avoids confusion with `EventSource`'s built-in `error` connection event.
 
-Có thể bổ sung event như usage, citation, tool_status hoặc heartbeat khi use case cần. Không nên tạo nhiều loại event trùng ý nghĩa.
+You can add events such as `usage`, `citation`, `tool_status`, or `heartbeat` when the use case calls for them. Avoid creating multiple event types with overlapping meanings.
 
-Ví dụ cấu trúc dữ liệu chung:
+Example shared data structure:
 
 ~~~java
 public record AiStreamEvent(
@@ -56,48 +56,48 @@ public record AiStreamEvent(
 }
 ~~~
 
-Các trường có ý nghĩa:
+Field semantics:
 
-| Trường | Quy tắc |
+| Field | Rule |
 |---|---|
-| requestId | ID do server tạo cho một lần stream |
-| sequence | Số thứ tự tăng dần trong cùng stream, bắt đầu từ 1 |
-| type | start, delta, done hoặc failure |
-| delta | Có giá trị với event delta; là phần text mới, không phải toàn bộ câu trả lời |
-| code | Mã lỗi ổn định với event failure |
-| message | Thông báo an toàn, không chứa stack trace hoặc dữ liệu nội bộ |
+| requestId | Server-generated ID for a single stream |
+| sequence | Monotonically increasing sequence number within the stream, starting at 1 |
+| type | `start`, `delta`, `done`, or `failure` |
+| delta | Populated for `delta` events; contains only the new text segment, not the full answer |
+| code | Stable error code for `failure` events |
+| message | Safe message containing no stack traces or internal data |
 
-Không phải event nào cũng cần tất cả trường. Có thể dùng DTO riêng cho từng loại nếu hợp đồng lớn hơn. Điều quan trọng là client biết rõ trường nào bắt buộc, trường nào chỉ xuất hiện trong một loại event và cách xử lý khi một trường vắng mặt.
+Not every event needs every field. You can define separate DTOs per event type for larger contracts. What matters is that clients know clearly which fields are required, which appear only on specific event types, and how to handle absent fields.
 
-## 4. Quy tắc thứ tự và trạng thái kết thúc
+## 4. Ordering Rules and Terminal States
 
-Một luồng thành công có thứ tự điển hình:
+A typical successful stream sequence:
 
 ~~~text
 start → delta → delta → delta → done
 ~~~
 
-Một luồng thất bại sau khi đã bắt đầu:
+A stream that fails after starting:
 
 ~~~text
 start → delta → failure
 ~~~
 
-Quy tắc đề xuất:
+Recommended rules:
 
-1. Mỗi stream chỉ có một event start.
-2. sequence tăng đơn điệu và không lặp trong một stream.
-3. delta chỉ chứa phần nội dung mới; client nối theo thứ tự nhận.
-4. done chỉ phát khi nguồn dữ liệu hoàn tất bình thường.
-5. failure là event kết thúc thay thế done; không phát done sau failure.
-6. Sau event kết thúc, server đóng stream.
-7. Client phải chấp nhận stream kết thúc bất ngờ do mất mạng hoặc người dùng đóng trang.
+1. Each stream has exactly one `start` event.
+2. `sequence` increases monotonically with no duplicates within a stream.
+3. `delta` carries only new content; the client appends segments in order of receipt.
+4. `done` is emitted only when the data source finishes normally.
+5. `failure` is a terminal event replacing `done`; never emit `done` after `failure`.
+6. After emitting a terminal event, the server closes the stream.
+7. Clients must tolerate unexpected stream termination caused by network drops or tab closures.
 
-HTTP status code chỉ có thể thay đổi trước khi response được commit. Nếu lỗi xác thực hoặc request không hợp lệ xảy ra trước event đầu tiên, hãy trả HTTP 4xx/5xx phù hợp. Nếu server đã gửi event start hoặc delta, không thể đổi response thành HTTP 500 một cách đáng tin cậy; khi đó hãy gửi event failure rồi đóng stream.
+The HTTP status code can only be changed before the response is committed. If authentication or request-validation errors occur before the first event, return the appropriate HTTP 4xx/5xx status. Once the server has sent a `start` or `delta` event, it cannot reliably switch the response to HTTP 500; in that case, send a `failure` event and close the stream.
 
-## 5. SSE được đóng khung như thế nào?
+## 5. How Is SSE Framed?
 
-SSE là định dạng văn bản UTF-8. Một event có thể gồm các dòng id, event và data, sau đó là một dòng trống để kết thúc event:
+SSE is a UTF-8 text format. An event can include `id`, `event`, and `data` lines, followed by a blank line to terminate the event:
 
 ~~~text
 id: req-81:1
@@ -106,7 +106,7 @@ data: {"requestId":"req-81","sequence":1,"type":"start"}
 
 id: req-81:2
 event: delta
-data: {"requestId":"req-81","sequence":2,"type":"delta","delta":"Xin chào"}
+data: {"requestId":"req-81","sequence":2,"type":"delta","delta":"Hello"}
 
 id: req-81:3
 event: done
@@ -114,21 +114,21 @@ data: {"requestId":"req-81","sequence":3,"type":"done"}
 
 ~~~
 
-Mỗi event được đóng bằng dòng trống. Nội dung JSON trong data được serialize thành một dòng; nếu payload có newline, serializer sẽ escape theo JSON. Không tự ghép SSE bằng chuỗi tùy ý nếu framework đã có kiểu ServerSentEvent, vì việc escape và đóng khung rất dễ sai.
+Each event ends with a blank line. JSON inside `data` is serialized onto a single line; if the payload contains newlines, the serializer escapes them per JSON rules. Do not hand-assemble SSE with raw string concatenation when the framework provides `ServerSentEvent`, because escaping and framing are easy to get wrong.
 
-SSE hỗ trợ các trường:
+SSE supports these fields:
 
-- id: định danh event, được browser gửi lại qua Last-Event-ID khi tự reconnect.
-- event: tên loại event.
-- data: payload.
-- retry: thời gian chờ reconnect tính bằng milliseconds.
-- comment: dòng chú thích, thường dùng làm heartbeat.
+- `id`: event identifier, sent back by browsers via `Last-Event-ID` on automatic reconnect.
+- `event`: event type name.
+- `data`: payload.
+- `retry`: reconnect delay in milliseconds.
+- `comment`: comment line, commonly used for heartbeats.
 
-Event ID không tự động giúp khôi phục nội dung đã mất. Muốn replay, server phải lưu event hoặc có thể tái tạo stream từ một cursor đáng tin cậy.
+Event IDs do not automatically recover lost content. To support replay, the server must persist events or be able to reconstruct the stream from a reliable cursor.
 
-## 6. Tạo stream từ ChatClient
+## 6. Creating a Stream from ChatClient
 
-Spring AI cung cấp API fluent để nhận nội dung sinh theo luồng. Ví dụ sau lấy các đoạn text từ ChatClient:
+Spring AI provides a fluent API for streaming generated content. The following example retrieves text segments from `ChatClient`:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -146,7 +146,7 @@ public class AiTextStreamService {
 
     public Flux<String> streamText(String question) {
         return chatClient.prompt()
-            .system("Trả lời bằng tiếng Việt, rõ ràng và ngắn gọn.")
+            .system("Answer in English, clearly and concisely.")
             .user(question)
             .stream()
             .content();
@@ -154,11 +154,11 @@ public class AiTextStreamService {
 }
 ~~~
 
-Đoạn code trả về Flux<String>. Mỗi phần tử là một đoạn nội dung do adapter phát ra. Client không nên giả định mỗi phần tử là một từ hoặc token hoàn chỉnh. Nếu cần đọc metadata, finish reason hoặc tool call, hãy dùng API streaming ở mức response phù hợp với phiên bản Spring AI/provider thay vì chỉ lấy content.
+This snippet returns `Flux<String>`. Each element is a text chunk emitted by the adapter. Clients should not assume each element is a complete word or token. If you need metadata, finish reasons, or tool calls, use the response-level streaming API appropriate for your Spring AI/provider version rather than `.content()` alone.
 
-## 7. Chuyển Flux thành SSE với event contract
+## 7. Converting Flux to SSE with an Event Contract
 
-Một lớp điều phối có thể thêm request ID, sequence và các event lifecycle xung quanh nội dung model:
+An orchestration layer can add request IDs, sequence numbers, and lifecycle events around the model output:
 
 ~~~java
 import java.util.UUID;
@@ -188,7 +188,7 @@ public class AiEventStreamService {
                 Flux.just(event(requestId, sequence, "start", null, null, null));
 
             Flux<ServerSentEvent<AiStreamEvent>> body = chatClient.prompt()
-                .system("Trả lời bằng tiếng Việt.")
+                .system("Answer in English.")
                 .user(question)
                 .stream()
                 .content()
@@ -203,7 +203,7 @@ public class AiEventStreamService {
                     "failure",
                     null,
                     "AI_STREAM_FAILED",
-                    "Không thể hoàn tất câu trả lời."
+                    "Unable to complete the answer."
                 )));
 
             return start.concatWith(body);
@@ -219,7 +219,7 @@ public class AiEventStreamService {
                 requestId, sequence.incrementAndGet(), "start", null, null, null));
 
             Flux<AiStreamEvent> body = chatClient.prompt()
-                .system("Trả lời bằng tiếng Việt.")
+                .system("Answer in English.")
                 .user(question)
                 .stream()
                 .content()
@@ -234,7 +234,7 @@ public class AiEventStreamService {
                     "failure",
                     null,
                     "AI_STREAM_FAILED",
-                    "Không thể hoàn tất câu trả lời."
+                    "Unable to complete the answer."
                 )));
 
             return start.concatWith(body);
@@ -262,19 +262,19 @@ public class AiEventStreamService {
 }
 ~~~
 
-Các điểm cần chú ý:
+Key points to note:
 
-- Flux.defer tạo request ID và sequence riêng cho từng subscription. Không đặt AtomicLong ở field của service singleton vì nhiều người dùng sẽ làm lẫn sequence.
-- start được gửi trước khi đăng ký nhận nội dung model.
-- concatWith chỉ tạo done sau khi nguồn content hoàn tất bình thường.
-- onErrorResume chuyển lỗi sau khi stream bắt đầu thành event failure. Thông điệp trả về không để lộ exception gốc.
-- Nếu client hủy subscription, Reactor truyền tín hiệu cancel ngược về upstream; ứng dụng cần bảo đảm provider call và tài nguyên liên quan được hủy hoặc dọn theo khả năng adapter.
+- `Flux.defer` creates a dedicated request ID and sequence counter for each subscription. Do not place `AtomicLong` as a field on a singleton service because concurrent users would scramble sequence numbers.
+- `start` is emitted before subscribing to the model content stream.
+- `concatWith` emits `done` only after the content source completes normally.
+- `onErrorResume` turns post-start errors into a `failure` event without exposing the underlying exception.
+- If the client cancels the subscription, Reactor propagates the cancel signal upstream; the application should ensure provider calls and related resources are cancelled or cleaned up as supported by the adapter.
 
-Ví dụ minh họa event contract. Trong ứng dụng thực tế, cần xác thực và giới hạn question trước khi gọi service, bổ sung timeout, metrics và chính sách retry phù hợp. Không retry tự động sau khi đã phát delta nếu việc gọi lại có thể tạo một câu trả lời khác hoặc lặp nội dung.
+This example illustrates the event contract. In production, validate and bound `question` before calling the service, and add timeouts, metrics, and an appropriate retry policy. Do not automatically retry after `delta` events have already been emitted if re-invoking the model could produce a different answer or duplicate text.
 
-## 8. Expose SSE endpoint trong WebFlux
+## 8. Exposing an SSE Endpoint in WebFlux
 
-Controller WebFlux có thể trả trực tiếp Flux<ServerSentEvent<T>>:
+A WebFlux controller can return `Flux<ServerSentEvent<T>>` directly:
 
 ~~~java
 import org.springframework.http.CacheControl;
@@ -323,27 +323,27 @@ public record StreamRequest(String question) {
 }
 ~~~
 
-Đây là ví dụ WebFlux. Nếu ứng dụng dùng Spring MVC, có thể dùng SseEmitter hoặc cơ chế streaming mà stack servlet hỗ trợ. Không trộn các kiểu reactive và blocking tùy tiện; đặc biệt tránh chạy tác vụ blocking dài trên event-loop của WebFlux.
+This is a WebFlux example. If your application uses Spring MVC, you can use `SseEmitter` or streaming mechanisms supported by the servlet stack. Do not mix reactive and blocking styles carelessly; in particular, avoid running long blocking tasks on the WebFlux event loop.
 
-Header X-Accel-Buffering là gợi ý dành cho một số cấu hình Nginx, không phải header bắt buộc của SSE. Hãy cấu hình reverse proxy, ingress và gateway để không buffer response ngoài ý muốn. Không tự đặt Content-Length cho response streaming. HTTP server sẽ chọn cách truyền phù hợp với HTTP version; không cần tự đặt Transfer-Encoding: chunked.
+The `X-Accel-Buffering` header is a hint for certain Nginx setups, not a mandatory SSE header. Configure reverse proxies, ingresses, and gateways so responses are not unintentionally buffered. Do not manually set `Content-Length` on streaming responses. The HTTP server selects the appropriate transfer framing for the HTTP version; you do not need to set `Transfer-Encoding: chunked` manually.
 
-## 9. POST hay GET cho SSE?
+## 9. POST or GET for SSE?
 
-Native EventSource của trình duyệt chỉ hỗ trợ GET và không cho tùy ý gửi request body hoặc header Authorization. Nhưng câu hỏi AI thường cần POST vì có body JSON và có thể chứa nội dung nhạy cảm.
+The browser's native `EventSource` only supports `GET` and does not allow arbitrary request bodies or `Authorization` headers. Yet AI queries usually require `POST` because they carry JSON bodies and may contain sensitive content.
 
-Có ba cách thiết kế:
+Three design options:
 
-| Cách | Luồng | Đánh đổi |
+| Approach | Flow | Trade-offs |
 |---|---|---|
-| GET + EventSource | Tạo stream bằng ID đã được cấp trước | Reconnect thuận tiện; không đặt prompt nhạy cảm trong query string |
-| POST + fetch streaming | Gửi body/header tùy ý, đọc ReadableStream | Client phải tự parse SSE hoặc NDJSON và quản lý reconnect |
-| POST tạo job + GET stream | POST tạo conversation/job, GET stream bằng opaque ID | Tách xác thực request khỏi kết nối stream; cần quản lý vòng đời job |
+| GET + EventSource | Opens stream using a pre-issued ID | Convenient reconnects; avoids putting sensitive prompts in query strings |
+| POST + fetch streaming | Sends arbitrary body/headers and reads `ReadableStream` | Client must parse SSE or NDJSON and manage reconnects itself |
+| POST creates job + GET streams | `POST` creates conversation/job, `GET` streams by opaque ID | Decouples request authentication from stream connection; requires job lifecycle management |
 
-Không đưa prompt, token hoặc dữ liệu cá nhân vào query parameter chỉ để dùng EventSource. URL có thể xuất hiện trong browser history, proxy log, analytics hoặc referrer. Với POST streaming, dùng fetch và parser phù hợp; nếu cần reconnect, thiết kế endpoint resume dựa trên stream ID và event cursor.
+Never put prompts, tokens, or personal data in query parameters just to use `EventSource`. URLs can show up in browser history, proxy logs, analytics, or referrers. For `POST` streaming, use `fetch` with a proper parser; if reconnects are required, build a resume endpoint keyed by stream ID and event cursor.
 
-## 10. Client tiêu thụ SSE
+## 10. Consuming SSE on the Client
 
-Nếu dùng GET và EventSource, browser tự parse khung SSE và dispatch event theo tên:
+With `GET` and `EventSource`, the browser parses SSE frames and dispatches events by name:
 
 ~~~javascript
 const source = new EventSource("/api/ai/streams/stream-81", {
@@ -366,18 +366,18 @@ source.addEventListener("failure", (event) => {
 });
 
 source.addEventListener("error", () => {
-  // Đây là lỗi kết nối/reconnect của EventSource, không phải event failure của API.
+  // This is an EventSource connection/reconnect error, not an API failure event.
   showConnectionProblem();
 });
 ~~~
 
-Đoạn ví dụ giả định endpoint GET đã tạo sẵn stream theo ID. Với POST + fetch, client phải đọc ReadableStream theo byte, giải mã UTF-8 dạng streaming, tách event tại dòng trống, ghép các dòng data và xử lý event name/id. Không nên giả định mỗi lần reader.read() tương ứng với một event hoàn chỉnh: một event có thể bị chia qua nhiều lần đọc hoặc nhiều event có thể nằm trong cùng một chunk mạng.
+This snippet assumes a `GET` endpoint for an already-created stream ID. With `POST` + `fetch`, the client reads bytes from `ReadableStream`, decodes UTF-8 in streaming mode, splits events on blank lines, joins `data` lines, and handles event names/IDs. Never assume each `reader.read()` yields one complete event: a single event may span multiple reads, or multiple events may arrive in the same network chunk.
 
-Khi xử lý delta, client nối nội dung theo sequence và có thể phát hiện event bị thiếu hoặc lặp. Khi nhận done, đánh dấu thành công. Khi nhận failure, hiển thị thông báo phù hợp và giữ phần nội dung đã nhận nếu sản phẩm cho phép. Nếu kết nối đóng mà chưa có event kết thúc, hãy hiển thị trạng thái gián đoạn thay vì coi đó là hoàn tất.
+When handling `delta` events, the client appends content in `sequence` order and can detect missing or duplicate events. On `done`, mark the stream successful. On `failure`, show an appropriate error and keep already-received content if product UX permits. If the connection closes without a terminal event, display an interrupted state rather than treating it as complete.
 
-## 11. NDJSON và raw text stream
+## 11. NDJSON and Raw Text Streams
 
-Nếu client không cần tính năng reconnect của SSE, NDJSON là một hợp đồng đơn giản:
+If clients do not need SSE's reconnect features, NDJSON offers a simpler contract:
 
 ~~~java
 @PostMapping(
@@ -389,103 +389,103 @@ public Flux<AiStreamEvent> streamNdjson(@RequestBody StreamRequest request) {
 }
 ~~~
 
-Mỗi event được serialize thành một JSON object trên một dòng. Client cần đọc theo newline, không theo ranh giới chunk TCP. Nếu chuỗi JSON chứa newline, JSON serializer sẽ escape newline bên trong string; newline vật lý ở cấp truyền tải dùng để kết thúc record.
+Each event is serialized as a single JSON object per line. Clients must read by newline boundaries rather than TCP chunk boundaries. If a JSON string contains newlines, the JSON serializer escapes them inside the string; the physical transport newline terminates the record.
 
-Raw text stream có thể trả Flux<String> với Content-Type text/plain. Cách này phù hợp nếu client chỉ nối các đoạn text. Khi cần phân biệt start, delta, done, failure, citation hoặc tool status, raw text thiếu thông tin và phải tự định nghĩa một framing khác.
+A raw text stream can return `Flux<String>` with `Content-Type: text/plain`. This works if clients only concatenate text chunks. When you need to distinguish `start`, `delta`, `done`, `failure`, citations, or tool status, raw text lacks structure and forces you to invent custom framing.
 
-Không nên thay đổi định dạng giữa chừng trong cùng một endpoint. Hãy công bố Content-Type và event schema rõ ràng để client chọn parser đúng.
+Do not change formats mid-stream on the same endpoint. Publish a clear `Content-Type` and event schema so clients select the right parser.
 
-## 12. Reconnect, event ID và replay
+## 12. Reconnect, Event IDs, and Replay
 
-EventSource tự reconnect khi kết nối bị gián đoạn và có thể gửi header Last-Event-ID chứa ID của event cuối đã nhận. Nhưng browser không thể tự khôi phục các event server chưa lưu.
+`EventSource` automatically reconnects when a connection drops and can send a `Last-Event-ID` header containing the last received event ID. However, the browser cannot automatically recover events the server never stored.
 
-Nếu cần replay:
+If replay is needed:
 
-1. Mỗi event có ID duy nhất và tăng theo thứ tự trong một stream.
-2. Server lưu event hoặc lưu đủ dữ liệu để tái tạo event từ cursor.
-3. Client reconnect bằng stream ID và Last-Event-ID.
-4. Server chỉ gửi event sau cursor đã xác nhận.
-5. Nếu cursor quá cũ hoặc dữ liệu đã hết retention, trả trạng thái stream expired và yêu cầu tạo stream mới.
+1. Every event has a unique, ordered ID within the stream.
+2. The server persists events or retains enough state to reconstruct events from a cursor.
+3. The client reconnects with the stream ID and `Last-Event-ID`.
+4. The server sends only events after the acknowledged cursor.
+5. If the cursor is too old or retention has expired, return a stream-expired status and ask the client to start a new stream.
 
-Với AI generation, replay cần cân nhắc chi phí và tính không tất định. Gọi model lại có thể tạo nội dung khác, vì vậy không thể giả vờ đó là phần tiếp nối chính xác của stream cũ. Nếu sản phẩm cần resume, hãy lưu các delta đã phát và tiếp tục phát lại từ storage; không gọi model lại để dựng lịch sử.
+For AI generation, replay must account for cost and non-determinism. Re-running the model can generate different text, so it cannot pretend to be an exact continuation of the old stream. If the product needs resume support, persist emitted deltas and replay from storage; do not call the model again to rebuild history.
 
-Nếu không triển khai replay, hãy ghi rõ kết nối lại sẽ tạo request mới hoặc stream mới. Đừng phát event ID rồi để client kỳ vọng server có thể phục hồi khi chưa có event store.
+If you do not implement replay, document explicitly that reconnecting starts a new request or stream. Do not emit event IDs that imply server recovery when no event store exists.
 
-## 13. Heartbeat, timeout và buffering
+## 13. Heartbeats, Timeouts, and Buffering
 
-Một kết nối SSE có thể im lặng trong lúc provider đang xử lý prompt hoặc chờ token đầu tiên. Một số proxy đóng kết nối idle; heartbeat giúp giữ kết nối nếu hạ tầng hỗ trợ.
+An SSE connection can sit silent while the provider processes the prompt or waits for the first token. Some proxies close idle connections; heartbeats keep the connection alive when supported by the infrastructure.
 
-Các điểm cần cấu hình:
+Settings to configure:
 
-- Gửi comment heartbeat định kỳ nếu thời gian chờ có thể dài và proxy yêu cầu.
-- Đặt timeout riêng cho upload, thời gian chờ token đầu tiên và toàn bộ stream.
-- Tắt buffering ở reverse proxy theo cấu hình phù hợp.
-- Kiểm tra gzip/compression vì một số lớp nén có thể buffer dữ liệu trước khi flush.
-- Giới hạn số stream đồng thời và thời gian sống của kết nối.
-- Dọn tài nguyên khi client disconnect hoặc request timeout.
+- Send periodic comment heartbeats if wait times can be long and proxies require activity.
+- Configure separate timeouts for upload, time-to-first-token, and total stream duration.
+- Disable buffering in reverse proxies as needed.
+- Check gzip/compression layers, as some compressors buffer output before flushing.
+- Limit concurrent open streams and maximum connection lifetimes.
+- Clean up resources on client disconnect or request timeout.
 
-Heartbeat không phải nội dung AI và không được tính là TTFT. Nó cũng không thay thế event delta. Với HTTP/2, không nên tự đặt các hop-by-hop header như Connection; để server và proxy quản lý giao thức.
+A heartbeat is not AI content and must not count toward TTFT. Nor does it replace `delta` events. Over HTTP/2, do not manually set hop-by-hop headers like `Connection`; let the server and proxy manage transport semantics.
 
-## 14. Backpressure và giới hạn bộ đệm
+## 14. Backpressure and Buffer Limits
 
-Reactor Flux hỗ trợ backpressure giữa các publisher/subscriber, nhưng không có nghĩa mọi provider hoặc HTTP gateway đều xử lý nhu cầu chậm giống nhau. Nếu client đọc chậm, buffer có thể tăng hoặc upstream có thể bị chậm tùy adapter.
+Reactor `Flux` supports backpressure between publishers and subscribers, though not every provider or HTTP gateway handles slow consumers the same way. If a client reads slowly, buffers may grow or upstream delivery may slow down depending on the adapter.
 
-Hãy:
+Best practices:
 
-- Tránh collectList hoặc buffer toàn bộ câu trả lời trước khi trả về.
-- Không dùng publishOn với queue không giới hạn.
-- Đặt giới hạn buffer khi cần và xác định hành vi khi vượt giới hạn.
-- Theo dõi số stream đang mở, tốc độ phát và số byte chưa được tiêu thụ.
-- Hủy upstream khi client disconnect nếu provider adapter hỗ trợ cancel.
-- Giới hạn độ dài đầu ra và thời gian stream.
+- Avoid `collectList` or buffering the entire response before returning.
+- Do not use `publishOn` with an unbounded queue.
+- Set explicit buffer bounds where needed and define overflow behavior.
+- Monitor open stream counts, emission rates, and unconsumed bytes.
+- Cancel upstream when the client disconnects if the provider adapter supports cancellation.
+- Bound maximum output length and stream duration.
 
-Một client chậm không nên khiến server giữ tài nguyên vô hạn. Nếu không thể duy trì backpressure xuyên suốt provider, hãy đặt ngân sách bộ nhớ và chính sách hủy rõ ràng.
+A slow client must not cause the server to hold unbounded resources. If end-to-end backpressure cannot be maintained through the provider, enforce explicit memory budgets and cancellation policies.
 
-## 15. Xử lý lỗi trước và sau khi response bắt đầu
+## 15. Handling Errors Before and After Response Commit
 
-Lỗi cần được xử lý ở hai giai đoạn khác nhau:
+Errors must be handled across two distinct phases:
 
-| Thời điểm | Ví dụ | Cách phản hồi |
+| Timing | Examples | Response Strategy |
 |---|---|---|
-| Trước khi commit response | JSON sai, thiếu quyền, vượt quota | HTTP 400, 401, 403 hoặc 429 theo trường hợp |
-| Sau khi đã gửi event | Provider timeout, model lỗi, tool thất bại | Gửi event failure với code ổn định rồi đóng stream |
-| Client disconnect | Người dùng chuyển trang hoặc đóng tab | Hủy subscription và dọn tài nguyên |
-| Stream kết thúc bất thường | Mạng mất trước done/failure | Client đánh dấu interrupted và cho phép thử lại theo chính sách |
+| Before response commit | Invalid JSON, unauthorized, quota exceeded | Return HTTP 400, 401, 403, or 429 as appropriate |
+| After events have been sent | Provider timeout, model error, tool failure | Emit a `failure` event with a stable code, then close the stream |
+| Client disconnect | User navigates away or closes tab | Cancel subscription and clean up resources |
+| Abnormal stream termination | Network drops before `done`/`failure` | Client marks stream interrupted and allows retry per policy |
 
-Không gửi exception message nguyên văn cho client. Có thể log exception ở server với correlation ID và trả một mã như AI_PROVIDER_TIMEOUT hoặc AI_STREAM_FAILED. Nếu stream đã phát một phần nội dung, sản phẩm cần quyết định có giữ phần đã nhận hay xóa khỏi giao diện.
+Never send raw exception messages to clients. Log exceptions server-side under a correlation ID and return a code such as `AI_PROVIDER_TIMEOUT` or `AI_STREAM_FAILED`. If partial content was already streamed, the product must decide whether to retain the received text or clear it from the UI.
 
-Retry cần cẩn trọng: nếu đã phát delta, gọi model lại có thể tạo câu trả lời khác và làm nội dung bị lặp. Chỉ retry tự động trước khi có nội dung hoặc khi có một cơ chế resume thực sự dựa trên output đã lưu.
+Be careful with retries: once `delta` events have been sent, calling the model again can produce a different answer and duplicate output. Auto-retry only before any content has been emitted, or when a genuine resume mechanism backed by stored output exists.
 
-## 16. Bảo mật API streaming
+## 16. Securing Streaming APIs
 
-HTTP streaming không thay đổi các yêu cầu bảo mật của API:
+HTTP streaming does not relax API security requirements:
 
-- Xác thực và phân quyền trước khi bắt đầu stream.
-- Kiểm tra quyền truy cập conversation/stream ID ở mỗi lần resume.
-- Giới hạn kích thước prompt, số stream đồng thời, thời gian và quota.
-- Không đặt prompt nhạy cảm hoặc token trong URL.
-- Cấu hình CORS cụ thể; không dùng wildcard cùng credential.
-- Với cookie authentication, áp dụng CSRF protection phù hợp cho POST.
-- Không để event payload chứa secret, stack trace hoặc dữ liệu của tenant khác.
-- Không ghi toàn bộ prompt và response vào log mặc định.
-- Hủy stream khi session hết hạn hoặc người dùng mất quyền nếu use case yêu cầu.
+- Authenticate and authorize before starting the stream.
+- Re-check access permissions on the conversation/stream ID on every resume.
+- Enforce limits on prompt size, concurrent streams, duration, and quotas.
+- Never place sensitive prompts or tokens in URLs.
+- Configure explicit CORS rules; never combine wildcards with credentials.
+- With cookie authentication, enforce appropriate CSRF protection on `POST`.
+- Ensure event payloads never leak secrets, stack traces, or another tenant's data.
+- Do not log full prompts and responses by default.
+- Terminate active streams if sessions expire or user permissions are revoked when required by the use case.
 
-SSE là kênh truyền dữ liệu, không phải cơ chế xác thực. Event ID cũng không phải credential; stream ID khó đoán vẫn cần kiểm tra quyền ở backend.
+SSE is a transport channel, not an authentication mechanism. Event IDs are not credentials either; even hard-to-guess stream IDs require backend authorization checks.
 
-## 17. Kiểm thử hợp đồng sự kiện
+## 17. Testing the Event Contract
 
-Kiểm thử nên xác nhận cả nội dung lẫn thứ tự event:
+Tests should verify both payload content and event ordering:
 
-1. Stream thành công phát start, một hoặc nhiều delta rồi done.
-2. Không có delta rỗng.
-3. Sequence tăng đơn điệu và không dùng chung giữa hai stream.
-4. Lỗi provider sau start phát failure và không phát done.
-5. Client cancel làm subscription kết thúc và giải phóng tài nguyên.
-6. Response có Content-Type đúng và không bị buffer bởi cấu hình thử nghiệm.
-7. Payload tuân theo schema và không lộ dữ liệu nội bộ.
-8. Reconnect chỉ được kiểm thử như resume nếu server thực sự lưu và replay event.
+1. A successful stream emits `start`, one or more `delta` events, and then `done`.
+2. No empty `delta` events are emitted.
+3. `sequence` increases monotonically and is isolated across streams.
+4. A provider error after `start` emits `failure` and never emits `done`.
+5. Client cancellation terminates the subscription and releases resources.
+6. Responses have the proper `Content-Type` and are not buffered by test config.
+7. Payloads conform to the schema and leak no internal data.
+8. Reconnects are tested as resume only if the server actually stores and replays events.
 
-Ví dụ kiểm tra thứ tự event bằng StepVerifier:
+Example verifying event ordering with `StepVerifier`:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -506,7 +506,7 @@ class AiStreamContractTest {
                 .build(),
             ServerSentEvent.<AiStreamEvent>builder()
                 .event("delta")
-                .data(new AiStreamEvent("req-1", 2, "delta", "Xin", null, null))
+                .data(new AiStreamEvent("req-1", 2, "delta", "Hello", null, null))
                 .build(),
             ServerSentEvent.<AiStreamEvent>builder()
                 .event("done")
@@ -518,7 +518,7 @@ class AiStreamContractTest {
             .assertNext(event -> assertThat(event.event()).isEqualTo("start"))
             .assertNext(event -> {
                 assertThat(event.event()).isEqualTo("delta");
-                assertThat(event.data().delta()).isEqualTo("Xin");
+                assertThat(event.data().delta()).isEqualTo("Hello");
             })
             .assertNext(event -> assertThat(event.event()).isEqualTo("done"))
             .verifyComplete();
@@ -526,32 +526,32 @@ class AiStreamContractTest {
 }
 ~~~
 
-Test này kiểm tra hợp đồng event mẫu, không gọi provider thật. Nên có thêm test service với Flux giả lập thành công, lỗi và cancel; integration test riêng kiểm tra adapter Spring AI và proxy thực tế.
+This test verifies a sample event contract without calling a real provider. Add service tests with simulated `Flux` streams covering success, failure, and cancellation; run separate integration tests against the Spring AI adapter and real proxies.
 
-## 18. Những lỗi tích hợp thường gặp
+## 18. Common Integration Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Remedy |
 |---|---|---|
-| Client chỉ nhận nội dung khi model hoàn tất | Controller đã gom Flux hoặc proxy buffer | Trả Flux trực tiếp, kiểm tra flush và proxy buffering |
-| JSON parse lỗi ở client | Đọc theo ranh giới network chunk thay vì event/line | Dùng SSE parser hoặc NDJSON line parser đúng chuẩn |
-| Có TTFB nhưng không có text | Server gửi header/heartbeat trước content | Đo event delta đầu tiên có nội dung |
-| Event bị lặp sau reconnect | Server replay sai cursor hoặc client append lại event | Dùng event ID/sequence và xử lý duplicate |
-| UI báo thành công dù stream lỗi | Client coi socket close là complete | Chỉ đánh dấu thành công khi nhận event done |
-| Event failure không đổi HTTP status | Response đã commit trước khi lỗi xảy ra | Dùng event failure và mã lỗi trong payload |
-| Nhiều stream dùng chung sequence | Trạng thái sequence đặt ở singleton | Tạo state bên trong Flux.defer cho từng subscription |
-| Client đóng trang nhưng model vẫn chạy | Cancel không truyền đến upstream hoặc adapter | Kiểm tra cancellation và cleanup của provider |
+| Client receives content only after model finishes | Controller collected the `Flux` or proxy buffered output | Return `Flux` directly; check flushing and proxy buffering |
+| Client JSON parse errors | Reading by network chunk boundaries instead of event/line boundaries | Use a compliant SSE parser or NDJSON line parser |
+| TTFB arrives without text | Server sent headers/heartbeats before content | Measure the first `delta` event carrying content |
+| Duplicate events after reconnect | Server replayed wrong cursor or client re-appended events | Use event IDs/sequence numbers and deduplicate |
+| UI reports success despite stream failure | Client treats socket close as completion | Mark success only upon receiving `done` |
+| `failure` event cannot change HTTP status | Response already committed before the error occurred | Use a `failure` event with an error code in the payload |
+| Multiple streams share sequence numbers | Sequence state stored on a singleton | Create state inside `Flux.defer` per subscription |
+| Client closes page while model keeps running | Cancellation not propagated upstream or to adapter | Verify cancellation propagation and provider cleanup |
 
-## 19. Quy trình thiết kế endpoint streaming
+## 19. Streaming Endpoint Design Workflow
 
-1. Xác định client cần SSE, NDJSON hay raw text.
-2. Định nghĩa event types, schema, sequence và terminal state.
-3. Chọn ranh giới HTTP: request validation trước khi mở stream.
-4. Dùng ChatClient streaming để tạo Flux nội dung.
-5. Chuyển Flux thành event, phát start/delta/done hoặc failure đúng thứ tự.
-6. Trả đúng Content-Type và cấu hình cache/proxy phù hợp.
-7. Xử lý authentication, authorization, quota, timeout và cancellation.
-8. Xác định chính sách reconnect/replay; không hứa resume nếu không lưu event.
-9. Kiểm thử parser client, event ordering, error, cancel và buffering.
-10. Theo dõi TTFT, total duration, stream failure, số kết nối và usage.
+1. Decide whether clients need SSE, NDJSON, or raw text.
+2. Define event types, schemas, sequence rules, and terminal states.
+3. Choose the HTTP boundary: validate requests before opening the stream.
+4. Use `ChatClient` streaming to produce a content `Flux`.
+5. Transform the `Flux` into events, emitting `start`/`delta`/`done` or `failure` in order.
+6. Return the right `Content-Type` and configure cache/proxy settings properly.
+7. Handle authentication, authorization, quotas, timeouts, and cancellation.
+8. Define the reconnect/replay policy; do not promise resume without persisting events.
+9. Test client parsing, event ordering, errors, cancellation, and buffering.
+10. Monitor TTFT, total duration, stream failures, active connections, and usage.
 
-HTTP streaming đưa nội dung AI đến client sớm hơn, nhưng chất lượng tích hợp phụ thuộc vào hợp đồng sự kiện và cách vận hành kết nối. Khi event có schema, sequence và trạng thái kết thúc rõ ràng, client có thể xử lý từng phần một cách nhất quán; backend vẫn giữ quyền kiểm soát xác thực, lỗi, timeout, cancellation và dữ liệu. Đây là nền tảng để triển khai streaming với Spring AI ổn định qua nhiều loại client và môi trường triển khai.
+HTTP streaming delivers AI content to clients sooner, but integration quality depends on the event contract and connection lifecycle management. With clear event schemas, sequence numbers, and terminal states, clients can process incremental output reliably while the backend retains control over authentication, errors, timeouts, cancellation, and data boundaries. This forms the foundation for deploying Spring AI streaming reliably across diverse clients and runtime environments.

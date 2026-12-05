@@ -1,58 +1,58 @@
-# Đánh giá độ liên quan và mức bao phủ của tài liệu truy xuất trong RAG
+# Evaluating Relevance and Coverage of Retrieved Documents in RAG
 
-> **Chương:** Đánh giá RAG  
-> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, tiêu chí relevance, fact checking, kiểm thử RAG và tool calling; đồng thời theo dõi metrics, traces, chi phí và độ trễ để tìm nguyên nhân suy giảm chất lượng giữa các phiên bản prompt, model và pipeline.
+> **Chapter:** RAG Evaluation  
+> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — evaluating Spring AI application quality using datasets, relevance criteria, fact checking, and RAG and tool-calling tests; while tracking metrics, traces, cost, and latency to pinpoint root causes of quality regressions across prompt, model, and pipeline versions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định một tài liệu hoặc chunk **có liên quan** đến câu hỏi theo tiêu chí nào, phân biệt liên quan theo chủ đề với **có bằng chứng giải quyết câu hỏi**.
-2. Phân biệt **mức bao phủ tài liệu truy xuất** với **mức bao phủ các ý bắt buộc**, và với lượng bằng chứng **thực sự được đưa vào prompt cuối**.
-3. Tính và diễn giải `Precision@K`, `Recall@K`, `Hit@K`, `MRR@K` và `nDCG@K`; chọn thước đo theo loại câu hỏi thay vì sử dụng một chỉ số cho mọi mục tiêu.
-4. Xây bộ dữ liệu đánh giá có nhãn, thiết kế kiểm thử hồi quy và phân tích tác động của chunking, reranking, filter và ngân sách ngữ cảnh.
-5. Tổ chức phép đo trong ứng dụng Spring AI và liên hệ kết quả với traces, metrics, token, độ trễ, chi phí và chất lượng câu trả lời.
+1. Determine the criteria for whether a document or chunk **is relevant** to a question, distinguishing topical relatedness from **containing evidence that resolves the question**.
+2. Distinguish **retrieved document coverage** from **required-fact coverage**, and from the amount of evidence **actually placed into the final prompt**.
+3. Compute and interpret `Precision@K`, `Recall@K`, `Hit@K`, `MRR@K`, and `nDCG@K`; select metrics by question type rather than applying one metric to every goal.
+4. Build labeled evaluation datasets, design regression tests, and analyze the impact of chunking, reranking, filtering, and context budgets.
+5. Structure measurements in a Spring AI application and correlate results with traces, metrics, tokens, latency, cost, and answer quality.
 
-## 1. Độ liên quan và mức bao phủ giải quyết hai vấn đề khác nhau
+## 1. Relevance and Coverage Solve Two Different Problems
 
-Trong Retrieval-Augmented Generation (RAG), bộ truy xuất (retriever) nhận một câu hỏi và tìm những đoạn dữ liệu để mô hình ngôn ngữ sử dụng làm bằng chứng. Một hệ thống có thể tìm toàn các đoạn **đúng chủ đề** nhưng **thiếu điều kiện quan trọng**, hoặc tìm đủ bằng chứng nhưng lẫn quá nhiều đoạn không cần thiết.
+In Retrieval-Augmented Generation (RAG), the retriever takes a question and finds data segments for the language model to use as evidence. A system can retrieve chunks that are all **on-topic** yet **miss an essential condition**, or retrieve enough evidence mixed with too many unnecessary passages.
 
-- **Relevance (độ liên quan):** Kết quả truy xuất có thực sự giúp trả lời câu hỏi không? Có bằng chứng trực tiếp, có liên quan một phần, chỉ cùng chủ đề hay hoàn toàn không liên quan?
-- **Coverage (mức bao phủ):** Trong **toàn bộ những nguồn hoặc sự kiện cần thiết**, retriever đã đưa ra được bao nhiêu? Có bỏ sót một vế của câu hỏi, một ngoại lệ hoặc một bước suy luận không?
-- **Ranking quality (chất lượng thứ hạng):** Bằng chứng quan trọng có nằm đủ sớm trong `topK` để vượt qua giới hạn context và không bị nhiễu che khuất không?
+- **Relevance:** Do the retrieved results actually help answer the question? Are they direct evidence, partially helpful, merely topical, or completely irrelevant?
+- **Coverage:** Out of **all required sources or facts**, how many did the retriever surface? Did it miss one part of the question, an exception, or a reasoning step?
+- **Ranking quality:** Does key evidence appear early enough in `topK` to survive context limits and avoid being drowned out by noise?
 
 ```mermaid
 flowchart LR
-    Q["Câu hỏi"] --> R["Retriever"]
-    R --> C["Candidates + thứ hạng"]
-    C --> E1["Relevance theo truy vấn"]
-    C --> E2["Coverage nguồn/ý cần thiết"]
+    Q["Question"] --> R["Retriever"]
+    R --> C["Candidates + rank"]
+    C --> E1["Query-level relevance"]
+    C --> E2["Required source/fact coverage"]
     C --> F["Filter / rerank / token budget"]
-    F --> P["Context thực gửi model"]
-    P --> E3["Coverage ngữ cảnh cuối"]
-    P --> L["LLM sinh câu trả lời"]
+    F --> P["Actual context sent to model"]
+    P --> E3["Final-context coverage"]
+    P --> L["LLM generates answer"]
     L --> E4["Groundedness / correctness"]
 ```
 
-**Không đánh đồng:** `Recall@K` cao ở tầng retrieval **không bảo đảm** đủ bằng chứng đến prompt cuối; prompt có đủ bằng chứng **không bảo đảm** model diễn giải đúng. Vì vậy, bài này tập trung trước tiên vào *đo lường tài liệu truy xuất*, rồi chỉ ra cách kiểm tra mức bao phủ sau khi dựng context.
+**Do not conflate:** High `Recall@K` at the retrieval layer **does not guarantee** sufficient evidence reaches the final prompt; a prompt with sufficient evidence **does not guarantee** the model interprets it accurately. Therefore, this lesson focuses first on *measuring retrieved documents*, then shows how to check coverage after context assembly.
 
-### Ví dụ xuyên suốt
+### Running Example
 
-Giả sử một doanh nghiệp có chính sách công tác **giả định**:
+Suppose an enterprise has a **hypothetical** business travel policy:
 
-| ID tài liệu | Nội dung chính | Vai trò với câu hỏi |
+| Document ID | Core Content | Role for the Question |
 | --- | --- | --- |
-| `D01` | Phải gửi đơn trước **ít nhất 3 ngày làm việc** | Bằng chứng về thời hạn |
-| `D02` | **Trưởng bộ phận** phê duyệt đơn | Bằng chứng về người duyệt |
-| `D03` | Nếu chi phí vượt hạn mức, cần thêm **phê duyệt của tài chính** | Bằng chứng về điều kiện ngoại lệ |
-| `D07` | Phụ cấp ăn tối đa 150.000 đồng | Cùng chủ đề, không trả lời câu hỏi |
-| `D08` | Cách đặt phòng khách sạn | Cùng chủ đề, không trả lời câu hỏi |
+| `D01` | Must submit request **at least 3 business days** in advance | Evidence for the deadline |
+| `D02` | **Department head** approves the request | Evidence for the approver |
+| `D03` | If expenses exceed the cap, **finance approval** is also required | Evidence for the exception condition |
+| `D07` | Maximum meal allowance is 150,000 VND | Same topic, does not answer the question |
+| `D08` | How to book a hotel room | Same topic, does not answer the question |
 
-Câu hỏi cần trả lời:
+Question to answer:
 
-> “Cần nộp đơn công tác trước bao lâu, ai phê duyệt, và khi nào cần duyệt bổ sung?”
+> “How far in advance must a travel request be submitted, who approves it, and when is additional approval required?”
 
-Tập nguồn **đủ bằng chứng** là `R = {D01, D02, D03}`. Với `K = 5`, retriever trả về theo thứ tự:
+The **complete evidence** set is `R = {D01, D02, D03}`. With `K = 5`, the retriever returns in order:
 
 ```text
 rank:          1      2      3      4      5
@@ -60,60 +60,60 @@ document:     D01    D07    D02    D08    D03
 relevant?:     ✓      ✗      ✓      ✗      ✓
 ```
 
-Hệ thống đã tìm thấy cả ba nguồn cần thiết trong năm kết quả, nhưng hai kết quả gây nhiễu làm chiếm vị trí và có thể tiêu tốn token. Nếu prompt chỉ lấy ba kết quả đầu, model sẽ thiếu `D03` để giải thích trường hợp cần duyệt bổ sung.
+The system found all three required sources in the top five results, but two noisy hits took up rank positions and could consume tokens. If the prompt takes only the top three results, the model will lack `D03` to explain when additional approval is needed.
 
-## 2. “Tài liệu liên quan” phải được định nghĩa trước khi chấm
+## 2. “Relevant Document” Must Be Defined Before Scoring
 
-Từ “relevant” có ít nhất ba cách hiểu. Để so sánh model, embedding hoặc pipeline, cần chọn một định nghĩa thống nhất:
+The word “relevant” has at least three interpretations. To compare models, embeddings, or pipelines, choose a consistent definition:
 
-| Mức | Tên gợi ý | Nhãn minh họa | Ví dụ |
+| Level | Suggested Name | Illustrative Label | Example |
 | --- | --- | ---: | --- |
-| Không liên quan | Irrelevant | 0 | Tài liệu kỹ thuật triển khai mạng khi hỏi về đơn công tác |
-| Chỉ cùng chủ đề | Topical | 1 | `D07` nói về tiền ăn nhưng không chứng minh được thời hạn/người duyệt |
-| Có bằng chứng hữu ích một phần | Partially answer-bearing | 2 | `D02` xác nhận người duyệt nhưng không nói về thời hạn |
-| Trực tiếp và quan trọng | Highly answer-bearing | 3 | Đoạn cung cấp rõ chính xác thông tin đang được hỏi, kể cả điều kiện áp dụng |
+| Not relevant | Irrelevant | 0 | Network deployment technical doc when asked about travel requests |
+| Topical only | Topical | 1 | `D07` talks about meal allowances without proving deadline/approver |
+| Partially helpful evidence | Partially answer-bearing | 2 | `D02` confirms the approver without stating the deadline |
+| Direct and essential | Highly answer-bearing | 3 | Passage clearly provides the exact requested info, including applicability conditions |
 
-Đây là **rubric minh họa**; mức 0–3 không phải thang chuẩn bắt buộc của Spring AI. Trong câu hỏi nhiều phần, `D01`, `D02` và `D03` đều có thể được đánh dấu **relevant ở mức nhị phân** vì mỗi tài liệu đóng góp một sự kiện bắt buộc; mức graded 1–3 còn tùy rubric nghiệp vụ.
+This is an **illustrative rubric**; levels 0–3 are not a mandatory standard scale from Spring AI. In multi-part questions, `D01`, `D02`, and `D03` can all be marked **relevant at the binary level** because each contributes a required fact; graded levels 1–3 depend on the business rubric.
 
-Hai chiến lược gán nhãn:
+Two labeling strategies:
 
-- **Binary relevance:** `relevant=true/false`. Phù hợp với `Precision@K`, `Recall@K`, `Hit@K`, `MRR@K` và các bài kiểm thử pass/fail rõ ràng.
-- **Graded relevance:** mức 0–3 hoặc một thang khác. Phù hợp với `nDCG@K`, khi muốn ưu tiên tài liệu trực tiếp trả lời hơn tài liệu chỉ hỗ trợ một phần.
+- **Binary relevance:** `relevant=true/false`. Fits `Precision@K`, `Recall@K`, `Hit@K`, `MRR@K`, and clear pass/fail test suites.
+- **Graded relevance:** levels 0–3 or another scale. Fits `nDCG@K` when you want to prioritize documents that directly answer over partially supportive ones.
 
-Trong hệ thống RAG, nên dùng tiêu chí **answer-bearing** hơn là chỉ đánh giá độ giống ngữ nghĩa. Embedding có thể xếp `D07` rất cao vì cùng chủ đề “công tác”, trong khi `D03` chứa điều kiện chi phí thật sự cần để trả lời câu hỏi.
+In RAG systems, prefer **answer-bearing** criteria over mere semantic similarity. Embeddings may rank `D07` very high because it shares the “business travel” topic, whereas `D03` holds the expense condition actually needed to answer the question.
 
-### Chú ý phủ định, điều kiện và phiên bản
+### Watch Out for Negations, Conditions, and Versions
 
-Một chunk có câu “Trưởng bộ phận duyệt” chưa đủ nếu ngay phía sau là ngoại lệ “riêng trường hợp X do giám đốc phê duyệt”. Chia chunk khiến ngoại lệ rơi sang đoạn khác có thể biến câu trả lời thành sai lệch. Khi gán nhãn, cần xem **phạm vi áp dụng**, **thời điểm hiệu lực** và **quyền truy cập**.
+A chunk stating “The department head approves” is incomplete if the very next sentence states an exception: “except in case X, which requires director approval.” Chunking that splits the exception into another chunk can make the answer misleading. When labeling, inspect **scope of applicability**, **effective period**, and **access permissions**.
 
-Tài liệu đúng nội dung nhưng đã hết hiệu lực không nên được xem là bằng chứng đúng cho câu hỏi về quy định hiện hành. Nếu câu hỏi yêu cầu bản năm trước, ngược lại, bản cũ lại có thể là tài liệu liên quan. Nhãn phải phụ thuộc vào câu hỏi và bối cảnh.
+A document with accurate content that has expired should not be treated as valid evidence for a question about current policy. Conversely, if the question asks about last year's version, the older document may be relevant. Labels must depend on the question and context.
 
-## 3. Thiết kế bộ dữ liệu chuẩn (golden dataset)
+## 3. Designing a Golden Dataset
 
-Muốn tính `Recall@K`, cần biết có những tài liệu nào *được mong đợi tìm thấy*. Chỉ nhìn danh sách hệ thống trả về không thể tự suy ra recall đáng tin cậy.
+To compute `Recall@K`, you must know which documents are *expected to be found*. Inspecting only what the system returns cannot yield reliable recall.
 
-Một test case có thể chứa:
+A test case may contain:
 
 ```json
 {
   "case_id": "travel-policy-001",
-  "question": "Cần nộp đơn công tác trước bao lâu, ai duyệt và khi nào cần duyệt bổ sung?",
+  "question": "How far in advance must a travel request be submitted, who approves it, and when is additional approval required?",
   "corpus_version": "travel-policy-v3",
   "relevant_document_ids": ["D01", "D02", "D03"],
   "required_facts": [
     {
       "fact_id": "F1",
-      "description": "Nộp trước ít nhất 3 ngày làm việc",
+      "description": "Submit at least 3 business days in advance",
       "supporting_document_ids": ["D01"]
     },
     {
       "fact_id": "F2",
-      "description": "Trưởng bộ phận phê duyệt",
+      "description": "Department head approves",
       "supporting_document_ids": ["D02"]
     },
     {
       "fact_id": "F3",
-      "description": "Vượt hạn mức cần phê duyệt của tài chính",
+      "description": "Exceeding the cap requires finance approval",
       "supporting_document_ids": ["D03"]
     }
   ],
@@ -122,119 +122,119 @@ Một test case có thể chứa:
 }
 ```
 
-### Các quyết định phải chốt khi tạo nhãn
+### Decisions to Lock Down When Labeling
 
-1. **Đơn vị so sánh:** Gán nhãn ở cấp `source_document_id`, `chunk_id` hay `passage`? Nếu nhãn chuẩn là tài liệu gốc, cần ánh xạ tất cả chunk về nguồn gốc trước khi tính.
-2. **Tài liệu thay thế tương đương:** Nếu cả `D03` và `D09` đều ghi cùng một quy định hợp lệ, có cần tìm đủ cả hai? Đối với coverage theo sự kiện, **một trong hai** có thể đã đủ; đối với kiểm toán nguồn, yêu cầu có thể khác.
-3. **Nhiều nguồn hỗ trợ một sự kiện:** Khi một câu cần đối chiếu hai nguồn để kết luận, phải lưu `support_sets` hoặc quan hệ điều kiện, không chỉ một danh sách flat.
-4. **Các câu không có đáp án:** `answerable=false` cần rubric đánh giá khả năng không suy đoán, thay vì cố tính recall với mẫu số bằng 0.
-5. **Phiên bản corpus/index:** Tập tài liệu chuẩn phải tương ứng với dữ liệu và quyền truy cập khi test chạy. Nếu nhãn chỉ có cho một phần tài liệu, điểm “precision” có thể bị thấp giả tạo khi hit chưa gán nhãn bị xem là sai.
-6. **Người duyệt:** Người hiểu nghiệp vụ nên duyệt ít nhất các case quan trọng và các trường hợp người gán nhãn bất đồng.
+1. **Unit of comparison:** Label at `source_document_id`, `chunk_id`, or `passage` level? If golden labels are at the source-document level, map all chunks back to their source before scoring.
+2. **Equivalent alternative documents:** If both `D03` and `D09` state the same valid rule, must both be found? For fact coverage, **either one** may suffice; for source auditing, requirements may differ.
+3. **Multiple sources supporting one fact:** When a statement requires synthesizing two sources to conclude, store `support_sets` or conditional relations, not just a flat list.
+4. **Unanswerable questions:** `answerable=false` requires a rubric evaluating refusal to speculate, rather than trying to compute recall with a denominator of 0.
+5. **Corpus/index version:** The golden document set must match the data and access permissions active when tests run. If only part of the corpus is labeled, “precision” can look artificially low when unjudged hits are counted as wrong.
+6. **Reviewers:** Domain experts should review at least high-stakes cases and annotator disagreements.
 
-Tách bộ **train/tuning**, **validation** và **holdout test** nếu dùng dữ liệu này để tinh chỉnh prompt/retriever. Tránh chọn `topK` trên chính tập dùng để tuyên bố kết quả cuối cùng.
+Split datasets into **train/tuning**, **validation**, and **holdout test** if using this data to tune prompts or retrievers. Avoid choosing `topK` on the exact same set used to report final results.
 
-### Vấn đề nhãn chưa đầy đủ
+### The Incomplete Labels Problem
 
-Với kho dữ liệu lớn, người gán nhãn hiếm khi kiểm tra được mọi tài liệu. Một đoạn chưa được gán nhãn **không đồng nghĩa** với không liên quan. Có thể áp dụng phương pháp *pooling*: gom các kết quả đầu từ nhiều retriever, loại trùng, đưa cho người duyệt và bổ sung nhãn dần.
+With large repositories, annotators rarely inspect every document. An unjudged passage **does not mean** irrelevant. You can apply *pooling*: gather top results from multiple retrievers, deduplicate them, have reviewers judge them, and expand labels incrementally.
 
-Khi báo cáo, nên ghi `judgment_coverage` (tỷ lệ kết quả được đánh giá), chính sách xử lý tài liệu *unjudged* và số case ảnh hưởng. Không so sánh precision giữa hai mô hình nếu một bên nhận nhiều kết quả chưa gán nhãn nhưng cả hai bị mặc định tính là sai.
+When reporting, include `judgment_coverage` (fraction of results judged), the handling policy for *unjudged* documents, and the number of affected cases. Do not compare precision between two models if one surfaces many unjudged results that are both treated as wrong by default.
 
-## 4. Các metric đo độ liên quan của kết quả truy xuất
+## 4. Metrics for Retrieval Relevance
 
-Cho một câu hỏi, ký hiệu:
+For a given question, let:
 
-- `R`: tập ID tài liệu *relevant* theo nhãn chuẩn; giả sử có ít nhất một phần tử.
-- `L = [d₁, d₂, ..., dₘ]`: danh sách ID retriever trả về, đã xác định cách xử lý trùng lặp và giữ thứ tự.
-- `TopK(L)`: tối đa `K` kết quả đầu, `K > 0`.
-- `hits(K)`: số kết quả trong `TopK(L)` được coi là relevant, theo cùng đơn vị ID với `R`.
+- `R`: set of *relevant* document IDs per golden labels; assume at least one element.
+- `L = [d₁, d₂, ..., dₘ]`: ordered list of IDs returned by the retriever, with duplicate handling defined.
+- `TopK(L)`: up to the first `K` results, `K > 0`.
+- `hits(K)`: number of results in `TopK(L)` considered relevant, using the same ID unit as `R`.
 
-| Chỉ số | Công thức hoặc quy tắc | Cho biết | Giới hạn |
+| Metric | Formula or Rule | What It Tells You | Limitation |
 | --- | --- | --- | --- |
-| **Precision@K** | `hits(K) / K` | Tỷ lệ vị trí đầu dành cho nguồn liên quan | Không cho biết còn thiếu bao nhiêu bằng chứng |
-| **Recall@K** | `hits(K) / size(R)` | Tỷ lệ nguồn liên quan trong corpus đã tìm được | Cần nhãn `R` đủ tin cậy |
-| **Hit@K** / Success@K | `1` nếu `hits(K) > 0`, ngược lại `0` | Có tìm thấy ít nhất một nguồn hữu ích không | Quá dễ với câu hỏi cần nhiều nguồn |
-| **Reciprocal Rank@K** | `1/r` với `r` là vị trí nguồn relevant đầu tiên trong top K; không có thì `0` | Tài liệu đúng đầu tiên xuất hiện sớm đến mức nào | Bỏ qua nguồn đúng thứ hai, thứ ba... |
-| **MRR@K** | Trung bình Reciprocal Rank@K trên tập câu hỏi | Tốc độ xuất hiện chứng cứ đầu tiên của cả bộ test | Không phản ánh độ đầy đủ nguồn |
-| **nDCG@K** | `DCG@K / IDCG@K` với graded labels | Ưu tiên nguồn hữu ích hơn nằm ở vị trí cao | Phụ thuộc rubric graded và cách xử lý trường hợp lý tưởng bằng 0 |
+| **Precision@K** | `hits(K) / K` | Share of top slots occupied by relevant sources | Does not indicate how much evidence is still missing |
+| **Recall@K** | `hits(K) / size(R)` | Share of relevant corpus sources found | Requires reliable ground-truth `R` |
+| **Hit@K** / Success@K | `1` if `hits(K) > 0`, else `0` | Whether at least one useful source was found | Too easy for multi-source questions |
+| **Reciprocal Rank@K** | `1/r` where `r` is the position of the first relevant source in top K; `0` if none | How early the first right document appears | Ignores second, third, ... relevant sources |
+| **MRR@K** | Mean Reciprocal Rank@K across the question set | How early first evidence appears across the whole test suite | Does not reflect source completeness |
+| **nDCG@K** | `DCG@K / IDCG@K` with graded labels | Rewards placing more useful sources at higher ranks | Depends on graded rubric and handling of zero ideal gain |
 
-> Trong bảng, ký hiệu `|R|` là **số phần tử của tập R**. Các công thức dùng quy ước mẫu số của `Precision@K` là K kể cả khi retriever trả ít hơn K kết quả; một số hệ thống dùng số kết quả thực tế làm mẫu số, cần công bố rõ trước khi so sánh.
+> In the table, `|R|` denotes the **number of elements in set R**. These formulas use the convention where the denominator of `Precision@K` is K even if the retriever returns fewer than K results; some systems use the actual returned count as the denominator, so declare the convention before comparing.
 
-Với graded relevance `relᵢ ≥ 0`, công thức phổ biến:
+For graded relevance `relᵢ ≥ 0`, the standard formula is:
 
 \[
 DCG@K = \sum_{i=1}^{K}\frac{2^{rel_i}-1}{\log_2(i+1)}, \qquad
 nDCG@K = \frac{DCG@K}{IDCG@K}.
 \]
 
-`IDCG@K` là `DCG@K` nếu các kết quả được sắp theo độ liên quan giảm dần. Nếu `IDCG@K = 0` thì nDCG không xác định theo công thức trên; hệ thống đánh giá phải nêu rõ có loại case ra hay quy ước giá trị riêng.
+`IDCG@K` is the `DCG@K` when results are sorted by descending relevance. If `IDCG@K = 0`, nDCG is undefined by the formula above; the evaluation system must specify whether such cases are excluded or assigned a defined value.
 
-### Tính tay trên ví dụ công tác
+### Manual Calculation on the Travel Example
 
-Tập gold: `R = {D01, D02, D03}`; kết quả `[D01, D07, D02, D08, D03]`.
+Golden set: `R = {D01, D02, D03}`; results `[D01, D07, D02, D08, D03]`.
 
-| Chỉ số | Top 3 | Top 5 |
+| Metric | Top 3 | Top 5 |
 | --- | ---: | ---: |
-| Số nguồn relevant tìm được | 2 | 3 |
-| `Precision@K` | `2/3 ≈ 0,667` | `3/5 = 0,60` |
-| `Recall@K` | `2/3 ≈ 0,667` | `3/3 = 1,00` |
+| Relevant sources found | 2 | 3 |
+| `Precision@K` | `2/3 ≈ 0.667` | `3/5 = 0.60` |
+| `Recall@K` | `2/3 ≈ 0.667` | `3/3 = 1.00` |
 | `Hit@K` | `1` | `1` |
 | `Reciprocal Rank@K` | `1/1 = 1` | `1/1 = 1` |
 
-Nếu dùng **một thang graded riêng** với điểm `1` cho mỗi tài liệu answer-bearing và `0` cho `D07, D08`, các vị trí relevant ở `1, 3, 5` làm `nDCG@5 ≈ 0,885`; thứ tự lý tưởng là ba kết quả relevant đứng đầu. Đây là thang minh họa khác với rubric 0–3 ở phần 2, cần khai báo rõ nếu đưa vào bộ test thật.
+Using **a separate graded scale** scoring `1` for each answer-bearing document and `0` for `D07, D08`, relevant positions at `1, 3, 5` yield `nDCG@5 ≈ 0.885`; the ideal order places all three relevant results first. This is an illustrative scale distinct from the 0–3 rubric in Section 2 and should be documented explicitly if used in a real test suite.
 
-**Cách đọc:** Tăng `K` từ 3 lên 5 giúp **Recall đạt 100%** nhưng làm **Precision giảm từ ~66,7% xuống 60%**, đồng thời có thể tăng token và độ trễ. Không có cấu hình `K` tốt nhất cho mọi hệ thống; cần đối chiếu chi phí và chất lượng câu trả lời.
+**How to read it:** Increasing `K` from 3 to 5 raises **Recall to 100%** while **Precision drops from ~66.7% to 60%**, and can increase tokens and latency. There is no single optimal `K` for every system; weigh cost against answer quality.
 
-### Precision không hoàn toàn là relevance của từng chunk
+### Precision Is Not Always Per-Chunk Answer Relevance
 
-Một retriever có thể lấy cả năm đoạn về chủ đề công tác, nhưng chỉ ba đoạn đóng góp vào đáp án cụ thể. Nếu gán nhãn theo “cùng chủ đề”, hệ thống có thể nhận `Precision@5 = 1` và che khuất nhiễu. Hãy công bố rõ loại nhãn:
+A retriever might fetch five passages all about business travel, yet only three contribute to the specific answer. If labeled by “same topic,” the system could score `Precision@5 = 1` and hide noise. Explicitly declare the label type:
 
-- **Topical precision:** kết quả nói về lĩnh vực người dùng hỏi.
-- **Answer-bearing precision:** kết quả thực sự chứa dữ liệu/điều kiện cần để trả lời.
+- **Topical precision:** results discuss the domain the user asked about.
+- **Answer-bearing precision:** results actually contain the facts/conditions required to answer.
 
-Khi mục tiêu là nâng chất lượng RAG, **answer-bearing precision** thường có giá trị chẩn đoán hơn.
+When the goal is improving RAG quality, **answer-bearing precision** usually provides stronger diagnostic signal.
 
-## 5. Mức bao phủ tài liệu khác mức bao phủ sự kiện
+## 5. Document Coverage Differs from Fact Coverage
 
-`Recall@K` thường đo mức bao phủ **tập tài liệu có nhãn**. Tuy nhiên, RAG phải tạo câu trả lời dựa trên **sự kiện hoặc điều kiện**. Hai loại coverage có thể khác nhau.
+`Recall@K` typically measures coverage of **labeled documents**. However, RAG must generate answers grounded in **facts or conditions**. These two types of coverage can diverge.
 
-### 5.1. Document coverage
+### 5.1. Document Coverage
 
-`DocumentCoverage@K = |TopK(L) ∩ R| / |R|` với `R` là tập gold document IDs. Chỉ số này dễ hiểu, nhưng nhạy với cách chia chunk, trùng lặp và nhãn tài liệu.
+`DocumentCoverage@K = |TopK(L) ∩ R| / |R|` where `R` is the set of golden document IDs. This metric is easy to understand, but sensitive to chunking, duplication, and document labeling.
 
-Ví dụ, nếu một tài liệu `D01` chứa cả thời hạn và người duyệt, còn `D02` chỉ nhắc lại thời hạn, việc thiếu `D02` có thể làm document recall thấp dù các sự kiện cần thiết đều có trong `D01`.
+For example, if `D01` states both the deadline and the approver while `D02` merely repeats the deadline, missing `D02` can yield low document recall even though all needed facts are present in `D01`.
 
-### 5.2. Fact coverage / answer evidence coverage
+### 5.2. Fact Coverage / Answer Evidence Coverage
 
-Cho `F = {F1, F2, ..., Fn}` là tập sự kiện cần có trong câu trả lời. Một `Fi` được coi là **covered** nếu có bằng chứng đáng tin, còn hiệu lực và được phép sử dụng trong những đoạn đang xem xét. Khi đó:
+Let `F = {F1, F2, ..., Fn}` be the set of facts required in the answer. A fact `Fi` is considered **covered** if reliable, valid, and authorized evidence for it exists among the passages under inspection. Then:
 
 \[
-FactCoverage = \frac{\text{số sự kiện bắt buộc có đủ bằng chứng}}{\text{tổng số sự kiện bắt buộc}}.
+FactCoverage = \frac{\text{number of required facts with sufficient evidence}}{\text{total number of required facts}}.
 \]
 
-Với câu hỏi công tác:
+For the travel question:
 
-| Sự kiện | Bằng chứng cần thiết | Có trong top 3? | Có trong top 5? |
+| Fact | Required Evidence | In Top 3? | In Top 5? |
 | --- | --- | --- | --- |
-| `F1`: thời hạn 3 ngày | `D01` | Có | Có |
-| `F2`: trưởng bộ phận duyệt | `D02` | Có | Có |
-| `F3`: vượt hạn mức cần duyệt tài chính | `D03` | Không | Có |
+| `F1`: 3-day deadline | `D01` | Yes | Yes |
+| `F2`: department head approves | `D02` | Yes | Yes |
+| `F3`: over-cap needs finance approval | `D03` | No | Yes |
 | **Fact coverage** | | **2/3** | **3/3** |
 
-Ở ví dụ đơn giản này, document recall và fact coverage tình cờ bằng nhau vì mỗi nguồn tương ứng với một sự kiện. Trong thực tế, một nguồn có thể hỗ trợ nhiều sự kiện hoặc một sự kiện cần kết hợp nhiều nguồn, khiến hai chỉ số khác biệt.
+In this simple example, document recall and fact coverage happen to be equal because each source maps to one fact. In practice, one source may support multiple facts or one fact may require combining multiple sources, causing the two metrics to diverge.
 
-### 5.3. Các sự kiện cần nhiều nguồn
+### 5.3. Facts Requiring Multiple Sources
 
-Giả sử cần trả lời “Khoản chi X có được hoàn tiền không?” theo hai nguồn:
+Suppose we must answer “Is expense X reimbursable?” using two sources:
 
-- `D10` nêu “Khoản X thuộc nhóm được hoàn”.
-- `D11` nêu “Chỉ được hoàn nếu có hóa đơn”.
+- `D10` states “Expense X is in the reimbursable category.”
+- `D11` states “Reimbursable only with a receipt.”
 
-Sự kiện `F4` (“Được hoàn khi có hóa đơn”) cần **đồng thời `D10` và `D11`**. Nếu chỉ tìm được `D10`, hệ thống **không nên chấm F4 là covered**, dù đã tìm thấy một phần chứng cứ. Schema có thể biểu diễn:
+Fact `F4` (“Reimbursable when a receipt is provided”) requires **both `D10` and `D11` simultaneously**. If only `D10` is found, the system **must not mark F4 as covered**, even though partial evidence was found. A schema can express this as:
 
 ```json
 {
   "fact_id": "F4",
-  "description": "Khoản X được hoàn khi có hóa đơn hợp lệ",
+  "description": "Expense X is reimbursable with a valid receipt",
   "acceptable_support_sets": [
     ["D10", "D11"],
     ["D12"]
@@ -242,57 +242,57 @@ Sự kiện `F4` (“Được hoàn khi có hóa đơn”) cần **đồng thờ
 }
 ```
 
-Ở đây `[D10,D11]` nghĩa là **phải có cả hai**, còn `[D12]` là một tài liệu khác được xác nhận chứa trọn quy tắc; một trong các support sets đầy đủ là đủ cho `F4`. Nếu nguồn có mâu thuẫn, cần bổ sung quy tắc độ ưu tiên theo version và quyền hạn, không đánh dấu covered đơn giản dựa vào sự xuất hiện của ID.
+Here `[D10, D11]` means **both must be present**, whereas `[D12]` is another document verified to contain the complete rule; any one complete support set satisfies `F4`. If sources conflict, add precedence rules by version and authority rather than marking covered solely by ID presence.
 
-### 5.4. Context coverage tại prompt cuối
+### 5.4. Context Coverage at the Final Prompt
 
-Một pipeline có thể truy xuất `D03` ở vị trí 5 nhưng chỉ đưa `D01, D07, D02` vào prompt vì `topK=3` hoặc ngân sách token. Ta nên theo dõi:
+A pipeline may retrieve `D03` at rank 5 yet pass only `D01, D07, D02` into the prompt because of `topK=3` or a token budget. We should track:
 
-- **Retrieval fact coverage:** bao nhiêu sự kiện có bằng chứng trong kết quả retriever.
-- **Selected-context fact coverage:** bao nhiêu sự kiện có bằng chứng trong những chunk sau lọc/rerank/selection.
-- **Final-prompt fact coverage:** bao nhiêu sự kiện còn được hỗ trợ bởi **văn bản thật sự gửi đến `ChatModel`** sau mọi bước cắt, nén và dựng template.
+- **Retrieval fact coverage:** how many facts have evidence in retriever results.
+- **Selected-context fact coverage:** how many facts have evidence in chunks after filtering/reranking/selection.
+- **Final-prompt fact coverage:** how many facts remain supported by the **text actually sent to `ChatModel`** after all truncation, compression, and templating.
 
-Nếu `D03` xuất hiện trong danh sách chọn nhưng đoạn chứa ngoại lệ bị cắt khỏi prompt, **final-prompt coverage không được tính là đủ**. Metadata chỉ chứa `chunk_id` chưa chứng minh điều kiện cần đã đi vào model.
+If `D03` appears in the selected list yet the passage containing the exception is truncated out of the prompt, **final-prompt coverage must not be marked sufficient**. Metadata listing only `chunk_id` does not prove the necessary condition reached the model.
 
-## 6. Những bẫy khi đánh giá relevance và coverage
+## 6. Pitfalls When Evaluating Relevance and Coverage
 
-### 6.1. Trùng lặp chunk hoặc nguồn
+### 6.1. Duplicate Chunks or Sources
 
-Nếu `D01` được chia thành nhiều chunk gần giống nhau, top 5 có thể gồm `[D01#1, D01#2, D01#3, D07, D02#1]`. Khi gold ở **cấp tài liệu gốc**, phải ánh xạ chunks sang `source_document_id` và xác định cách tính trùng lặp; không được đếm ba chunk của `D01` là ba nguồn độc lập.
+If `D01` is split into several near-identical chunks, the top 5 might be `[D01#1, D01#2, D01#3, D07, D02#1]`. When golden labels are at the **source document level**, map chunks to `source_document_id` and define deduplication rules; never count three chunks of `D01` as three independent sources.
 
-Hai cách có ý nghĩa khác nhau:
+Two distinct evaluation modes make sense:
 
-1. **Chunk-level evaluation:** mỗi chunk là một item; nhãn gold cũng ở cấp chunk. Đo năng lực tìm đúng passage.
-2. **Document-level evaluation:** ánh xạ tất cả chunk về source, loại trùng theo quy tắc thống nhất và đánh giá khả năng tìm đúng tài liệu gốc.
+1. **Chunk-level evaluation:** each chunk is an item; golden labels are also at chunk level. Measures ability to find the exact passage.
+2. **Document-level evaluation:** map all chunks to their source, deduplicate consistently, and measure ability to find the right original documents.
 
-Hãy giữ cả bản ranking gốc để đo **lãng phí slot và token do kết quả trùng**, vì bước loại trùng để tính metric có thể che mất hiệu ứng vận hành thực tế.
+Also preserve the raw ranking to measure **wasted slots and tokens caused by duplicates**, since deduplicating for metric computation can mask real operational effects.
 
-### 6.2. Đoán độ bao phủ từ similarity score
+### 6.2. Guessing Coverage from Similarity Scores
 
-Điểm cosine similarity hoặc điểm reranker **không phải xác suất chứng cứ đúng**. Một chunk đạt điểm tìm kiếm cao nhưng bỏ sót chữ “không” hoặc ngoại lệ có thể gây hậu quả lớn. Relevance nên được đánh giá bằng nội dung theo câu hỏi, có thể chấm thủ công hoặc dùng judge có rubric rõ ràng.
+Cosine similarity or reranker scores **are not probabilities of valid evidence**. A chunk with a high search score that misses the word “not” or an exception can cause serious errors. Relevance should be evaluated by content against the question, either manually or via a judge with a clear rubric.
 
-### 6.3. Nguồn không được phép hoặc đã lỗi thời
+### 6.3. Unauthorized or Outdated Sources
 
-Khi người dùng thuộc tenant A, tài liệu chỉ dành cho tenant B phải bị loại dù cùng chủ đề và có đáp án. Tập `R` để chấm recall phải giới hạn ở **nguồn hợp lệ theo quyền của truy vấn**, không lấy toàn bộ corpus làm mẫu số.
+When a user belongs to tenant A, a document restricted to tenant B must be excluded even if on-topic and containing the answer. The set `R` for recall scoring must be restricted to **sources authorized for that query**, not the entire corpus as denominator.
 
-Khi nhiều phiên bản chính sách mâu thuẫn, lưu `document_revision`, `effective_date` và version của index; trường hợp mục tiêu là chính sách hiện hành cần ưu tiên bằng chứng đang hiệu lực.
+When multiple policy versions conflict, record `document_revision`, `effective_date`, and index version; when the target is current policy, prioritize currently effective evidence.
 
-### 6.4. Câu hỏi không thể trả lời
+### 6.4. Unanswerable Questions
 
-Với `R = ∅`, công thức `Recall@K` có mẫu số bằng 0, nên **không định nghĩa** theo công thức thông thường. Không tự chấm 100% hoặc 0% rồi trộn vào trung bình recall. Nên tách thành bộ test **unanswerable/no-evidence**, đo khả năng phát hiện không có căn cứ và từ chối suy đoán.
+When `R = ∅`, the `Recall@K` formula has a denominator of 0 and is **undefined** under standard definitions. Do not assign 100% or 0% and mix it into average recall. Separate these into an **unanswerable/no-evidence** test suite that measures detection of missing basis and refusal to speculate.
 
-### 6.5. LLM-as-a-judge có thể sai
+### 6.5. LLM-as-a-Judge Can Be Wrong
 
-LLM có thể chấm relevance, gán nhãn fact coverage hoặc giải thích sự kiện mà không cần thao tác tay toàn bộ. Nhưng judge có thể bỏ sót phủ định, điều khoản ngoại lệ, mâu thuẫn bản cũ hoặc chỉ đánh giá “cùng chủ đề”. Khi dùng judge:
+An LLM can score relevance, label fact coverage, or explain facts without manual effort on every item. However, a judge may miss negations, exception clauses, outdated-version conflicts, or score purely on “same topic.” When using a judge:
 
-- Cố định rubric, prompt và phiên bản judge; yêu cầu trích đoạn bằng chứng hỗ trợ từng nhãn.
-- Hiệu chuẩn với bộ mẫu có người hiểu nghiệp vụ chấm, xem xét các ca bất đồng.
-- Giữ trạng thái `unjudged` khi không đủ dữ kiện; không biến thiếu nhãn thành `irrelevant`.
-- Ghi cách xử lý khi judge từ chối, lỗi hoặc không đạt độ tin cậy.
+- Pin the rubric, prompt, and judge version; require quoting supporting evidence spans for each label.
+- Calibrate against a sample scored by domain experts and inspect disagreements.
+- Keep an `unjudged` state when evidence is insufficient; do not turn missing labels into `irrelevant`.
+- Document how to handle judge refusals, errors, or low confidence.
 
-## 7. Cài đặt phép đo độc lập với Spring AI bằng Java
+## 7. Implementing Library-Independent Metrics in Java
 
-Việc tính metric nên dùng **ID đã chuẩn hóa** và danh sách có thứ tự, tách khỏi thư viện retriever để có thể áp dụng cho vector search, hybrid search hoặc reranker. Ví dụ Java 17+ sau tính `Precision@K`, `Recall@K`, `Hit@K` và Reciprocal Rank, xử lý riêng truy vấn không có gold relevant IDs:
+Metric computation should operate on **normalized IDs** and ordered lists, decoupled from the retriever library so it applies equally to vector search, hybrid search, or rerankers. The Java 17+ example below computes `Precision@K`, `Recall@K`, `Hit@K`, and Reciprocal Rank, handling queries without golden relevant IDs separately:
 
 ```java
 import java.util.List;
@@ -314,11 +314,11 @@ public final class RetrievalMetrics {
         Objects.requireNonNull(rankedIds, "rankedIds");
         Objects.requireNonNull(relevantIds, "relevantIds");
         if (k < 1) {
-            throw new IllegalArgumentException("k phải >= 1");
+            throw new IllegalArgumentException("k must be >= 1");
         }
 
-        // Quy ước: loại trùng ID trước khi lấy top K.
-        // Khi cần đo vị trí lãng phí do chunk trùng, ghi riêng ranking gốc.
+        // Convention: deduplicate IDs before taking top K.
+        // When measuring slots wasted by duplicate chunks, record raw ranking separately.
         List<String> topK = rankedIds.stream()
                 .distinct()
                 .limit(k)
@@ -356,7 +356,7 @@ public final class RetrievalMetrics {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 P@3 = 0.6666666666666666
@@ -365,11 +365,11 @@ P@5 = 0.6
 R@5 = 1.0
 ```
 
-**Quy ước bắt buộc ghi rõ:** hàm `score` loại trùng ID trước khi lấy `K`; `Precision@K` dùng mẫu số K; `Recall@K` trả `OptionalDouble.empty()` nếu không có tài liệu gold. Nếu ứng dụng có nhiều chunk khác nhau của cùng một source, cần ánh xạ `chunk_id → source_document_id` trước khi gọi khi muốn đo document-level metrics.
+**Conventions that must be documented:** `score` deduplicates IDs before taking `K`; `Precision@K` uses K as denominator; `Recall@K` returns `OptionalDouble.empty()` when there are no golden documents. If the application has multiple distinct chunks per source, map `chunk_id → source_document_id` before calling when measuring document-level metrics.
 
-### Kết nối retrieval Spring AI vào phép đo
+### Connecting Spring AI Retrieval to Measurement
 
-Với phiên bản Spring AI cung cấp `VectorStore`, `SearchRequest.builder()` và `Document.getId()`:
+In Spring AI versions providing `VectorStore`, `SearchRequest.builder()`, and `Document.getId()`:
 
 ```java
 import java.util.List;
@@ -378,8 +378,8 @@ import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
 
-// Đoạn code minh họa bên trong một method khi đã có VectorStore.
-String question = "Cần nộp đơn công tác khi nào và ai phê duyệt?";
+// Illustrative snippet inside a method when a VectorStore is available.
+String question = "When must a travel request be submitted, and who approves it?";
 
 List<Document> documents = vectorStore.similaritySearch(
         SearchRequest.builder()
@@ -387,8 +387,8 @@ List<Document> documents = vectorStore.similaritySearch(
                 .topK(5)
                 .build());
 
-// Chỉ đúng khi Document ID tương ứng với ID trong golden dataset.
-// Nếu có chunking, chuyển về source ID hoặc chunk ID thống nhất.
+// Valid only if Document IDs match the IDs in the golden dataset.
+// With chunking, normalize to consistent source IDs or chunk IDs.
 List<String> ids = documents.stream()
         .map(Document::getId)
         .toList();
@@ -397,27 +397,27 @@ RetrievalMetrics.Scores scores = RetrievalMetrics.score(
         ids, Set.of("D01", "D02", "D03"), 5);
 ```
 
-Đây là **đoạn tích hợp minh họa**, không phải file Java đầy đủ tự chạy: cần đặt trong method với một `VectorStore` đã cấu hình và có test fixtures tương ứng. Tên hàm/constructor và cách trả `Document` có thể khác giữa các phiên bản Spring AI; cần đối chiếu dependencies trước khi dùng.
+This is an **illustrative integration snippet**, not a standalone runnable Java file: place it inside a method with a configured `VectorStore` and corresponding test fixtures. Method/constructor names and `Document` return behavior can vary across Spring AI versions; check your dependencies before use.
 
-Nếu RAG được thực hiện **bên trong advisor**, một lời gọi `VectorStore` độc lập có thể **không tái hiện** quá trình mà advisor đã chạy (query rewriting, filter, rerank, metadata, token budget). Để đánh giá pipeline thực tế, ghi danh sách ID tại đúng stage của advisor đang dùng và cung cấp chúng cho `RetrievalMetrics`; nhớ phân biệt retrieved IDs với final-prompt evidence.
+If RAG runs **inside an advisor**, a standalone `VectorStore` call may **not reproduce** the exact steps executed by the advisor (query rewriting, filtering, reranking, metadata, token budget). To evaluate the real pipeline, record the ID list at the exact stage of the advisor in use and pass it to `RetrievalMetrics`; remember to distinguish retrieved IDs from final-prompt evidence.
 
-### Kiểm thử kết quả tính toán
+### Testing Metric Calculations
 
-Nên xác nhận tối thiểu các trường hợp:
+At a minimum, verify these cases:
 
-| Input | Kỳ vọng |
+| Input | Expected |
 | --- | --- |
 | `R={D01,D02,D03}`, `L=[D01,D07,D02,D08,D03]`, `K=3` | `P@3=2/3, R@3=2/3, Hit=1, RR=1` |
-| Cùng R, L, `K=5` | `P@5=3/5, R@5=1, Hit=1, RR=1` |
+| Same R, L, `K=5` | `P@5=3/5, R@5=1, Hit=1, RR=1` |
 | `R={D01}`, `L=[D09,D08]`, `K=2` | `P=0, R=0, Hit=0, RR=0` |
-| `R=∅` | Recall **không xác định**, kiểm tra riêng unanswerable case |
-| Có duplicate `[D01,D01,D02]` | Áp dụng quy tắc loại trùng hoặc chấm slot-level, **không thay quy tắc giữa các phiên bản** |
+| `R=∅` | Recall **undefined**, test separately as unanswerable case |
+| Duplicates `[D01,D01,D02]` | Apply deduplication or slot-level rule consistently, **never switch rules between versions** |
 
-Không cần viết test chỉ lặp lại chính dòng tính toán; nên ưu tiên các ca ranh giới khiến kết luận thay đổi, đặc biệt ID mismatch, nhãn chưa đầy đủ, tài liệu trùng và context bị cắt.
+Avoid writing tests that merely mirror arithmetic lines; prioritize boundary cases that alter conclusions, especially ID mismatches, incomplete labels, duplicate documents, and truncated context.
 
-## 8. Đo fact coverage có điều kiện bằng Java
+## 8. Measuring Conditional Fact Coverage in Java
 
-Document recall không thể biểu diễn mọi quan hệ chứng cứ. Khi test case khai báo các bộ nguồn thay thế hợp lệ, có thể chấm fact coverage bằng cách kiểm tra mỗi sự kiện có **ít nhất một bộ nguồn hoàn chỉnh** hay không.
+Document recall cannot capture every evidential relationship. When a test case declares valid alternative support sets, you can score fact coverage by checking whether each fact has **at least one complete support set**.
 
 ```java
 import java.util.List;
@@ -435,7 +435,7 @@ public final class FactCoverageMetrics {
             Set<String> availableDocumentIds) {
         if (requiredFacts.isEmpty()) {
             throw new IllegalArgumentException(
-                    "Không tính coverage khi không có required facts");
+                    "Cannot compute coverage when requiredFacts is empty");
         }
         long covered = requiredFacts.stream()
                 .filter(fact -> fact.acceptableSupportSets().stream()
@@ -447,51 +447,51 @@ public final class FactCoverageMetrics {
 }
 ```
 
-**Ý nghĩa:** một sự kiện có thể được hỗ trợ bởi `{D10,D11}` *hoặc* `{D12}`. Logic này đo **coverage ở cấp ID**, chưa phân tích nội dung bị cắt hoặc văn bản mâu thuẫn. Với final-prompt coverage, `availableDocumentIds` chỉ nên bao gồm các nguồn mà **đúng đoạn chứng minh sự kiện** vẫn có mặt trong outgoing prompt; trường hợp bị cắt cần kiểm tra text/claim thay vì chỉ dùng ID.
+**Meaning:** a fact can be supported by `{D10,D11}` *or* `{D12}`. This logic measures **ID-level coverage** and does not yet inspect truncated content or conflicting text. For final-prompt coverage, `availableDocumentIds` should include only sources whose **actual passage proving the fact** remains in the outgoing prompt; truncated cases require text/claim verification rather than IDs alone.
 
-Đối với sự kiện có trọng số quan trọng khác nhau (ví dụ ngoại lệ pháp lý quan trọng hơn mô tả nền), có thể tính **weighted fact coverage** theo trọng số đã xác nhận với chuyên gia nghiệp vụ. Công thức, trọng số và ngưỡng phải được lưu cùng version của rubric.
+When facts carry different importance weights (for instance, legal exceptions outweigh background descriptions), you can compute **weighted fact coverage** using weights confirmed by domain experts. Store the formula, weights, and thresholds alongside the rubric version.
 
-## 9. Dùng số liệu để điều chỉnh retrieval pipeline
+## 9. Using Metrics to Tune the Retrieval Pipeline
 
-Một phép thử tốt chỉ thay một hoặc vài biến có kiểm soát để biết vì sao kết quả thay đổi:
+A sound experiment varies only one or a few controlled variables so you know why results shifted:
 
-| Biến thử nghiệm | Rủi ro/chuyển biến cần đo | Metric nên kiểm tra |
+| Experimental Variable | Risk / Trade-off to Measure | Metrics to Check |
 | --- | --- | --- |
-| `topK` tăng | Recall có thể tăng, đồng thời thêm nhiễu và token | `Recall@K`, `Precision@K`, final-context coverage, latency |
-| Kích thước/overlap chunk | Chunk quá nhỏ mất điều kiện; quá lớn giảm độ chính xác và tăng context | Passage relevance, fact coverage, token/context |
-| Embedding hoặc index version | Thay đổi thứ hạng và các hit | `Recall@K`, `nDCG@K`, độ ổn định theo nhóm query |
-| Hybrid search BM25 + vector | Có thể giúp truy vấn chứa mã, thuật ngữ chính xác | Recall theo nhóm lexical/entity; Precision |
-| Reranker | Đẩy nguồn đúng lên trước nhưng có thể bỏ sót nguồn thứ yếu | `MRR`, `nDCG`, `Recall@K` sau rerank |
-| Metadata/ACL filter | Bảo vệ quyền và lọc phiên bản; filter sai có thể loại nguồn cần | Recall trên corpus **được phép**, access correctness |
-| Query rewrite | Giúp câu mơ hồ nhưng có nguy cơ đổi ý định | Fact coverage, query drift cases |
-| Token budget / context compression | Tiết kiệm token nhưng có thể bỏ mất phủ định/ngoại lệ | Final-prompt fact coverage, groundedness, chi phí |
+| Increasing `topK` | Recall may rise, while noise and tokens increase | `Recall@K`, `Precision@K`, final-context coverage, latency |
+| Chunk size / overlap | Too small loses conditions; too large lowers precision and inflates context | Passage relevance, fact coverage, context tokens |
+| Embedding or index version | Changes ranking and hits | `Recall@K`, `nDCG@K`, stability across query groups |
+| Hybrid search BM25 + vector | Helps queries with exact codes or terminology | Recall on lexical/entity cohorts; Precision |
+| Reranker | Pushes right sources higher but may drop secondary evidence | `MRR`, `nDCG`, post-rerank `Recall@K` |
+| Metadata / ACL filter | Enforces permissions and version filtering; bad filters drop needed sources | Recall on **authorized** corpus, access correctness |
+| Query rewrite | Helps ambiguous queries but risks intent drift | Fact coverage, query drift cases |
+| Token budget / context compression | Saves tokens but may drop negations/exceptions | Final-prompt fact coverage, groundedness, cost |
 
-### Thí nghiệm A: chấm retriever độc lập
+### Experiment A: Score the Retriever Independently
 
-Cố định bộ test, corpus, quyền truy cập và nhãn; chạy retriever với vài cấu hình `topK`, chunking/rerank. Lưu danh sách có thứ tự và ID đã chuẩn hóa. So sánh theo từng nhóm: câu đơn nguồn, đa nguồn, điều kiện/ngoại lệ, từ khóa hiếm, không có đáp án.
+Freeze the test suite, corpus, access permissions, and labels; run the retriever with several `topK`, chunking, or rerank configurations. Save ordered lists and normalized IDs. Compare by group: single-source, multi-source, conditions/exceptions, rare keywords, and unanswerable questions.
 
-### Thí nghiệm B: chấm sau context assembly
+### Experiment B: Score After Context Assembly
 
-Giữ nguyên retrieved candidates; thay cách chọn và cắt tài liệu. Ghi **những đoạn thực tế đi vào model** và đo fact coverage trên đoạn cuối. Cách này tìm ra tình huống search đúng nhưng mất chứng cứ khi ghép prompt.
+Keep retrieved candidates fixed; vary document selection and truncation rules. Record the **actual segments entering the model** and measure fact coverage on those final segments. This catches cases where search succeeds but evidence is lost during prompt assembly.
 
-### Thí nghiệm C: oracle context
+### Experiment C: Oracle Context
 
-Chạy generation hai lần bằng cùng prompt/model:
+Run generation twice with the same prompt/model:
 
-1. Context do pipeline hiện tại cung cấp.
-2. **Oracle context:** các đoạn được người duyệt xác nhận chứa đầy đủ bằng chứng cần cho câu hỏi.
+1. Context supplied by the current pipeline.
+2. **Oracle context:** passages verified by reviewers to contain all evidence needed for the question.
 
-Nếu câu trả lời sai với context hiện tại nhưng đúng với oracle context, nhiều khả năng vấn đề nằm ở retrieval hoặc context assembly. Nếu vẫn sai với oracle context, cần kiểm tra khả năng đọc/ngụ ý của model, prompt, định dạng và citation. Giữ kiểm soát thứ tự, độ dài và biến thiên của model khi diễn giải kết quả.
+If the answer fails with current context yet succeeds with oracle context, the issue likely lies in retrieval or context assembly. If it still fails with oracle context, inspect model reading/inference capability, prompt design, formatting, and citations. Control for ordering, context length, and model variance when interpreting results.
 
-### Đừng tối ưu metric đơn lẻ
+### Do Not Optimize a Single Metric
 
-Chạy `topK=20` có thể đạt recall cao nhưng làm context nhiễu, tăng input tokens và vượt ngân sách độ trễ. Mục tiêu vận hành là tìm điểm cân bằng giữa **đủ chứng cứ**, **ít nhiễu**, **câu trả lời đáng tin** và **chi phí chấp nhận được**.
+Running `topK=20` can achieve high recall while making the context noisy, inflating input tokens, and exceeding latency budgets. The operational goal is balancing **sufficient evidence**, **low noise**, **trustworthy answers**, and **acceptable cost**.
 
-## 10. Báo cáo evaluation cùng observability
+## 10. Reporting Evaluation Alongside Observability
 
-Trong Spring AI, có thể đo retrieval ở nơi gọi `VectorStore` hoặc ở advisor tương ứng, kết hợp Micrometer/Tracing theo cấu hình đang dùng. Nên gắn mỗi case với `run_id`, `case_id` và `trace_id` khi có.
+In Spring AI, you can instrument retrieval at the `VectorStore` call or inside the corresponding advisor, combined with Micrometer/Tracing according to your active configuration. Tag each case with `run_id`, `case_id`, and `trace_id` when available.
 
-Một bản ghi evaluation gợi ý:
+Suggested evaluation record:
 
 ```json
 {
@@ -519,81 +519,81 @@ Một bản ghi evaluation gợi ý:
 }
 ```
 
-Các con số latency, token và điểm đầu ra ở JSON **chỉ minh họa**. `final_prompt_fact_coverage` trong ví dụ giả định prompt chỉ chứa đủ hai trong ba sự kiện, dù retrieval có đủ ba tài liệu.
+The latency, token, and score values in this JSON are **illustrative only**. `final_prompt_fact_coverage` in the example assumes the prompt kept only two of the three required facts even though retrieval found all three documents.
 
-| Tầng | Số liệu đáng theo dõi | Giá trị chẩn đoán |
+| Layer | Telemetry Worth Tracking | Diagnostic Value |
 | --- | --- | --- |
-| Retrieval | `K`, số hit, IDs, rank, `Precision@K`, `Recall@K`, `nDCG@K`, latency | Tìm nguồn đúng và đủ hay không |
-| Context assembly | Số chunk bị loại, trùng, cắt; token estimate; final fact coverage | Có mất bằng chứng sau retrieval không |
-| Generation | Answer relevance, groundedness, factual correctness, citation accuracy | Model có dùng đúng bằng chứng không |
-| Vận hành | p50/p95 latency, timeout, retries, token usage, cost/request | Bản cải tiến có đáp ứng SLA/ngân sách không |
-| Regression | Sai lệch theo nhóm câu hỏi, corpus/prompt/model/retriever version | Xác định phiên bản làm chất lượng giảm |
+| Retrieval | `K`, hit count, IDs, rank, `Precision@K`, `Recall@K`, `nDCG@K`, latency | Whether the right and complete sources were found |
+| Context assembly | Dropped, duplicate, truncated chunks; token estimate; final fact coverage | Whether evidence was lost after retrieval |
+| Generation | Answer relevance, groundedness, factual correctness, citation accuracy | Whether the model used the evidence properly |
+| Operations | p50/p95 latency, timeouts, retries, token usage, cost/request | Whether a candidate meets SLA/budget |
+| Regression | Shifts by question group, corpus/prompt/model/retriever version | Pinpoints which version introduced a quality drop |
 
-Metrics tổng hợp không nên gắn nguyên văn câu hỏi, source IDs hoặc `trace_id` làm label có cardinality cao. Dùng log/trace có kiểm soát hoặc kho audit riêng để lưu provenance; tránh đưa bí mật, nội dung nhạy cảm và dữ liệu cá nhân vào span attributes.
+Aggregate metrics should not attach verbatim questions, source IDs, or `trace_id` as high-cardinality labels. Use access-controlled logs/traces or a dedicated audit store for provenance; avoid putting secrets, sensitive content, or personal data in span attributes.
 
-### Ví dụ đọc báo cáo giữa hai phiên bản
+### Example: Reading a Report Between Two Versions
 
-| Chỉ số trên cùng bộ kiểm thử | Bản A | Bản B | Cách diễn giải |
+| Metric on the Same Test Suite | Version A | Version B | Interpretation |
 | --- | ---: | ---: | --- |
-| `Recall@5` | 0,80 | 0,93 | B tìm được thêm nguồn liên quan |
-| `Precision@5` | 0,74 | 0,61 | B đưa thêm nhiều kết quả không trực tiếp hữu ích |
-| Final-prompt fact coverage | 0,77 | 0,72 | B có thể làm rơi dữ kiện khi dựng context |
-| Grounded answer rate | 0,85 | 0,79 | Câu trả lời của B ít được bằng chứng cuối hỗ trợ hơn |
-| p95 end-to-end latency (giây) | 2,1 | 3,4 | B chậm hơn |
+| `Recall@5` | 0.80 | 0.93 | B finds more relevant sources |
+| `Precision@5` | 0.74 | 0.61 | B includes more results that are not directly useful |
+| Final-prompt fact coverage | 0.77 | 0.72 | B may be dropping facts during context assembly |
+| Grounded answer rate | 0.85 | 0.79 | B's answers are less supported by final evidence |
+| p95 end-to-end latency (seconds) | 2.1 | 3.4 | B is slower |
 
-Đây là dữ liệu **giả định**. Chưa thể suy ra nguyên nhân chỉ từ trung bình: cần đối chiếu các case giảm điểm, thứ tự tài liệu, nội dung bị cắt, phiên bản index và trace có liên quan. Một cải thiện recall có thể đi kèm suy giảm chất lượng đầu-cuối.
+This is **hypothetical** data. You cannot infer root cause from averages alone: inspect the cases that regressed, document ordering, truncated content, index versions, and related traces. An improvement in recall can coincide with a drop in end-to-end quality.
 
-## 11. Quy trình regression evaluation có thể tái lập
+## 11. Designing a Reproducible Regression Evaluation Workflow
 
-1. **Đóng băng đầu vào:** bộ query, nhãn relevance, required facts/support sets, corpus snapshot, quyền truy cập, cách ánh xạ chunk/source.
-2. **Đặt baseline:** chạy cấu hình đang dùng, ghi ranking, evidence metadata, thời gian, số token, prompt/model version.
-3. **Thử phiên bản mới:** giữ các yếu tố không chủ đích thay đổi; đo cùng metric/threshold và cùng cách xử lý duplicates/unjudged.
-4. **Phân tích theo nhóm:** xem kết quả đơn nguồn, đa nguồn, ngoại lệ, tài liệu mới, câu không có đáp án; tránh chỉ dựa vào trung bình toàn bộ.
-5. **Kiểm tra context cuối:** với case có retrieval đạt nhưng output sai, xem evidence nào sống sót đến prompt và đối chiếu câu trả lời.
-6. **Duyệt các trường hợp bất đồng:** người hiểu nghiệp vụ xác nhận nhãn khó, nguồn tương đương, phủ định, mâu thuẫn phiên bản hoặc case rủi ro cao.
-7. **Báo cáo quyết định:** ghi mức thay đổi chất lượng theo metric, số case, mức biến thiên, chi phí, độ trễ và danh sách lỗi còn tồn tại; đặt ngưỡng theo nghiệp vụ.
+1. **Freeze inputs:** query set, relevance labels, required facts/support sets, corpus snapshot, access permissions, chunk/source mapping rules.
+2. **Establish baseline:** run the current configuration, recording rankings, evidence metadata, latency, token counts, and prompt/model versions.
+3. **Test the new version:** keep unrelated variables fixed; apply identical metrics, thresholds, and duplicate/unjudged policies.
+4. **Analyze by cohort:** inspect single-source, multi-source, exceptions, new documents, and unanswerable questions; avoid relying solely on overall averages.
+5. **Inspect final context:** for cases with strong retrieval yet wrong outputs, check which evidence survived into the prompt and compare with the answer.
+6. **Review disagreements:** have domain experts adjudicate tricky labels, equivalent sources, negations, version conflicts, or high-risk cases.
+7. **Report the decision:** state metric deltas, sample sizes, variance, cost, latency, and remaining known failures; set thresholds based on business needs.
 
-Nên báo cả **micro/macro aggregation** khi các case có số lượng relevant documents khác nhau. **Macro** là trung bình điểm theo từng câu hỏi, cho mỗi câu hỏi trọng số ngang nhau; **micro** cộng số hit và số gold relevant documents trên toàn bộ tập rồi chia, khiến câu hỏi có nhiều relevant IDs đóng góp nhiều hơn. Nêu rõ phép tổng hợp để tránh các báo cáo “recall trung bình” nhưng tính theo hai cách khác nhau.
+Report both **micro and macro aggregation** when test cases have varying numbers of relevant documents. **Macro** averages scores per question, weighting every question equally; **micro** sums hits and golden relevant documents across the whole set before dividing, giving questions with more relevant IDs greater weight. State the aggregation method clearly to avoid comparing two “average recall” reports computed differently.
 
-Không nên coi khác biệt vài điểm phần trăm trên bộ test nhỏ là chắc chắn. Nếu kết quả có tính ngẫu nhiên (do judge hoặc generation), chạy nhiều lần và báo phân phối, khoảng tin cậy hoặc kết quả kiểm định phù hợp khi đưa ra quyết định lớn.
+Do not treat a few percentage points of difference on a small test set as conclusive. When results involve stochasticity (from a judge or generation), run multiple trials and report distributions, confidence intervals, or appropriate statistical checks before major decisions.
 
-## 12. Bài thực hành
+## 12. Practice Exercise
 
-Một hệ thống tra cứu chính sách nghỉ phép có ba tài liệu cần thiết:
+A leave-policy lookup system has three essential documents:
 
-| ID | Bằng chứng |
+| ID | Evidence |
 | --- | --- |
-| `P01` | Nhân viên chính thức có **12 ngày nghỉ phép** mỗi năm |
-| `P02` | Đơn nghỉ từ **3 ngày liên tiếp** cần nộp trước **5 ngày làm việc** |
-| `P03` | Đơn nghỉ **do quản lý trực tiếp duyệt** |
-| `P09` | Lịch nghỉ lễ trong năm |
-| `P10` | Chính sách làm việc từ xa |
+| `P01` | Full-time employees receive **12 annual leave days** per year |
+| `P02` | Leave requests of **3 consecutive days or more** must be submitted **5 business days** in advance |
+| `P03` | Leave requests are **approved by the direct manager** |
+| `P09` | Annual public holiday calendar |
+| `P10` | Remote work policy |
 
-Câu hỏi: “Có bao nhiêu ngày phép, quy tắc nộp đơn nghỉ dài và ai phê duyệt?”
+Question: “How many leave days are provided, what is the rule for submitting long leave requests, and who approves them?”
 
-Retriever trả `[P01, P09, P03, P10, P02]`. Ứng dụng gửi cho model **chỉ ba đoạn đầu**.
+The retriever returns `[P01, P09, P03, P10, P02]`. The application sends **only the first three passages** to the model.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Tính `Precision@3`, `Recall@3`, `Precision@5`, `Recall@5` và `Hit@5` nếu `R = {P01,P02,P03}`.
-2. Giả sử mỗi tài liệu cần thiết hỗ trợ đúng một ý: tính fact coverage của retrieval top 5 và của prompt chỉ chứa ba đoạn đầu.
-3. Nêu một lý do khiến `P02` có thể không được tìm thấy ở top 3 dù có chứa bằng chứng quan trọng.
-4. Đề xuất một thay đổi retrieval và một thay đổi context assembly; nêu điều cần đo để biết chúng hiệu quả.
-5. Nếu model trả lời sai quy tắc nộp đơn mặc dù `P02` nằm trong top 5, nên điều tra tầng nào trước?
+1. Compute `Precision@3`, `Recall@3`, `Precision@5`, `Recall@5`, and `Hit@5` assuming `R = {P01, P02, P03}`.
+2. Assuming each essential document supports exactly one required point: compute fact coverage for top-5 retrieval and for the prompt containing only the first three passages.
+3. Give one reason why `P02` might miss the top 3 despite containing critical evidence.
+4. Propose one retrieval change and one context-assembly change; state what to measure to verify they work.
+5. If the model answers the submission rule wrongly even though `P02` is in the top 5, which layer should you investigate first?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. Trong top 3 có `P01, P03`: `Precision@3 = 2/3`; `Recall@3 = 2/3`. Trong top 5 có cả ba nguồn: `Precision@5 = 3/5`; `Recall@5 = 1`; `Hit@5 = 1`.
-2. Retrieval top 5 có fact coverage `3/3 = 1`. Prompt chỉ chứa `P01, P09, P03` nên có fact coverage `2/3`, **giả sử không có bước biến đổi khác**.
-3. `P09` cùng chủ đề “nghỉ” có thể được xếp cao vì giống về ngữ nghĩa; `P02` chứa điều kiện “từ 3 ngày liên tiếp” có thể khó truy xuất nếu query mơ hồ hoặc chunking chia mất điều kiện.
-4. Có thể thử reranking ưu tiên các đoạn chứa bằng chứng trực tiếp, hoặc tăng candidates trước rerank; đồng thời chọn đoạn theo **coverage các ý cần thiết** thay vì chỉ lấy top 3 thô. Đo `Recall@3`, `Precision@3`, final fact coverage, groundedness, token và latency.
-5. Đầu tiên xem `P02` có **thực sự vào prompt cuối** hay không. Nếu không, kiểm tra chọn/cắt context; nếu có đủ nguyên văn, điều tra prompt, model và cách diễn giải bằng chứng.
+1. In top 3 (`P01, P09, P03`), `P01` and `P03` are relevant: `Precision@3 = 2/3`; `Recall@3 = 2/3`. In top 5, all three sources appear: `Precision@5 = 3/5`; `Recall@5 = 1`; `Hit@5 = 1`.
+2. Top-5 retrieval has fact coverage `3/3 = 1`. The prompt holds only `P01, P09, P03`, giving fact coverage `2/3`, **assuming no other transformations occurred**.
+3. `P09` shares the “leave/holiday” topic and may rank high via semantic similarity; `P02` contains the condition “3 consecutive days or more,” which can be harder to match if the query is vague or chunking split the condition.
+4. Try reranking that prioritizes passages with direct evidence, or widening candidates before reranking; also select passages for **required-fact coverage** rather than raw top 3. Measure `Recall@3`, `Precision@3`, final fact coverage, groundedness, tokens, and latency.
+5. First check whether `P02` **actually entered the final prompt**. If not, inspect context selection/truncation; if it entered intact, investigate the prompt, model, and evidence interpretation.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Relevance**: tài liệu có chứa bằng chứng cần cho *câu hỏi cụ thể* không? Đừng đánh đồng với việc chỉ cùng chủ đề.
-- **Document recall**: đã lấy được bao nhiêu tài liệu liên quan trong tập gold? **Fact coverage**: đã có đủ bằng chứng cho bao nhiêu ý bắt buộc?
-- **`Precision@K` và `Recall@K` cần đọc cùng nhau**: tăng K có thể tăng độ đầy đủ nhưng cũng thêm nhiễu, token, chi phí và độ trễ.
-- **Đừng suy luận chất lượng prompt từ retrieval alone**: đánh giá final-context coverage sau bước lọc, rerank, nén và cắt ngữ cảnh.
-- **Chấm trên bộ test có nhãn và version rõ ràng**: kiểm soát duplicates, nhãn chưa đầy đủ, quyền truy cập, dữ liệu hết hiệu lực và các câu không có bằng chứng.
-- **Liên kết evaluation với observability**: dùng ranking, provenance, traces, metrics, prompt/model/pipeline versions để tìm chính xác tầng gây suy giảm chất lượng.
+- **Relevance:** does the document contain evidence needed for *the specific question*? Never equate it with merely sharing a topic.
+- **Document recall:** how many golden relevant documents were retrieved? **Fact coverage:** how many required facts have sufficient evidence?
+- **Read `Precision@K` and `Recall@K` together:** increasing K can raise completeness while adding noise, tokens, cost, and latency.
+- **Do not infer prompt quality from retrieval alone:** evaluate final-context coverage after filtering, reranking, compression, and truncation.
+- **Score on labeled, versioned test suites:** control for duplicates, incomplete labels, access permissions, expired records, and unanswerable questions.
+- **Link evaluation with observability:** use rankings, provenance, traces, metrics, and prompt/model/pipeline versions to pinpoint the exact layer causing regressions.

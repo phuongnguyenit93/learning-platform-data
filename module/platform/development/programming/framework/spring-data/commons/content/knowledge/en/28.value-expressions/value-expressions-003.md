@@ -1,53 +1,53 @@
-# Environment, bean và ngữ cảnh đánh giá
+# Environment, beans, and evaluation context
 
-## 1. Một biểu thức lấy dữ liệu từ đâu?
+## 1. Where does an expression get its data?
 
-Một biểu thức như `orders-${app.stage:local}-#{#region}` có hai nhu cầu khác nhau: lấy cấu hình `app.stage` và lấy biến `region` của lần xử lý hiện tại. Nếu biểu thức còn gọi `@routingNames.suffixFor(...)`, nó cần thêm khả năng tra cứu bean. Chuỗi biểu thức không tự mang theo những nguồn dữ liệu đó.
+An expression like `orders-${app.stage:local}-#{#region}` has two different needs: retrieving the `app.stage` configuration and retrieving the `region` variable for the current execution. If the expression also calls `@routingNames.suffixFor(...)`, it needs bean lookup capabilities as well. The expression string does not carry those data sources on its own.
 
-Trong chương **Biểu thức giá trị** của module **SPRING_DATA_COMMONS**, bài này tập trung vào cách cung cấp `Environment`, bean và ngữ cảnh đánh giá cho Value Expressions. Đây là kiến thức hạ tầng dùng chung; điểm tích hợp vào mapping, repository và truy vấn vẫn phụ thuộc module dữ liệu.
+In the **Value Expressions** chapter of the **SPRING_DATA_COMMONS** module, this lesson focuses on how to provide `Environment`, beans, and evaluation contexts for Value Expressions. This is shared infrastructure knowledge; integration points in mapping, repositories, and queries still depend on the data module.
 
-Một thiết kế đúng cần làm rõ bốn điều: biểu thức được định nghĩa ở đâu, dữ liệu của lần đánh giá đến từ đâu, context cho phép truy cập những gì và kết quả được bên gọi dùng vào việc gì. Phân biệt được bốn điều này giúp tránh lấy nhầm cấu hình, tra sai bean hoặc dùng dữ liệu của request trước cho request sau.
+A sound design clarifies four things: where the expression is defined, where the data for a given evaluation comes from, what the context allows accessing, and how the caller uses the result. Distinguishing these four aspects helps avoid reading the wrong configuration, looking up the wrong bean, or reusing a previous request's data for the next request.
 
-| Thành phần | Trách nhiệm chính | Ví dụ |
+| Component | Primary responsibility | Example |
 | --- | --- | --- |
-| `Environment` | Cung cấp property và thông tin profile | Giá trị của `app.stage` |
-| SpEL `EvaluationContext` | Cung cấp root, biến, resolver và các khả năng đánh giá | `#root.tenantId`, `#region` |
-| `BeanResolver` | Tra bean theo tên khi biểu thức yêu cầu | `@routingNames` |
-| `ValueEvaluationContext` | Kết hợp Environment với SpEL context | Một ngữ cảnh hoàn chỉnh cho Value Expression |
-| Context provider | Tạo hoặc cung cấp ngữ cảnh theo đầu vào | Root và biến của lần gọi repository |
+| `Environment` | Provides properties and profile information | Value of `app.stage` |
+| SpEL `EvaluationContext` | Provides root, variables, resolvers, and evaluation capabilities | `#root.tenantId`, `#region` |
+| `BeanResolver` | Looks up beans by name when requested by the expression | `@routingNames` |
+| `ValueEvaluationContext` | Combines Environment with the SpEL context | A complete context for a Value Expression |
+| Context provider | Creates or supplies a context based on input | Root and variables of a repository invocation |
 
-## 2. Phân biệt placeholder, SpEL và biểu thức ghép
+## 2. Distinguishing placeholders, SpEL, and composite expressions
 
-### 2.1. Placeholder dùng Environment
+### 2.1. Placeholders use Environment
 
-`${app.stage}` yêu cầu tìm property `app.stage`. `${app.stage:local}` có giá trị mặc định `local` khi property không được giải quyết theo hợp đồng placeholder đang dùng.
+`${app.stage}` requests looking up the `app.stage` property. `${app.stage:local}` has a default value of `local` when the property is not resolved under the active placeholder contract.
 
-Tên property không phải tên biến SpEL. Khai báo biến `stage` bằng `setVariable` không làm `${stage}` lấy giá trị của biến đó. Ngược lại, thêm property `app.stage` vào Environment không tự tạo biến `#stage`.
+Property names are not SpEL variable names. Declaring a `stage` variable via `setVariable` does not make `${stage}` read that variable's value. Conversely, adding an `app.stage` property to Environment does not automatically create a `#stage` variable.
 
-### 2.2. SpEL dùng ngữ cảnh đánh giá
+### 2.2. SpEL uses the evaluation context
 
-`#{#region}` lấy biến `region`; `#{#root.tenantId}` đọc property của root; `#{@routingNames.suffixFor('tenant-a')}` yêu cầu tra bean rồi gọi phương thức.
+`#{#region}` retrieves the `region` variable; `#{#root.tenantId}` reads a property of the root; `#{@routingNames.suffixFor('tenant-a')}` requires looking up a bean and invoking a method on it.
 
-Value Expressions cho phép dùng từng dạng riêng hoặc ghép với phần chữ cố định. Khi triển khai, chỉ nên đánh giá biểu thức do nguồn tin cậy định nghĩa, chẳng hạn annotation hoặc mã ứng dụng. [Spring Data Commons: Value Expressions Fundamentals](https://docs.spring.io/spring-data/commons/reference/value-expressions.html).
+Value Expressions allow using each form individually or combining them with literal text. In practice, only evaluate expressions defined by trusted sources, such as annotations or application code. [Spring Data Commons: Value Expressions Fundamentals](https://docs.spring.io/spring-data/commons/reference/value-expressions.html).
 
-| Chuỗi đầu vào | Nguồn dữ liệu cần có |
+| Input string | Required data sources |
 | --- | --- |
-| `orders` | Không cần dữ liệu động |
+| `orders` | No dynamic data required |
 | `${app.stage:local}` | Environment |
-| `#{#region}` | Biến đã được đặt trong SpEL context |
-| `#{#root.tenantId}` | Root có property tương ứng |
-| `#{@routingNames.suffixFor(#root.tenantId)}` | Root, bean resolver và bean có tên đúng |
-| `orders-${app.stage:local}-#{#region}` | Cả Environment lẫn SpEL context |
+| `#{#region}` | Variable already set in the SpEL context |
+| `#{#root.tenantId}` | Root with the corresponding property |
+| `#{@routingNames.suffixFor(#root.tenantId)}` | Root, bean resolver, and a bean with the right name |
+| `orders-${app.stage:local}-#{#region}` | Both Environment and SpEL context |
 
-Cú pháp `#{...}` ở đây là phần bao của Value Expression. Nếu sử dụng trực tiếp `SpelExpressionParser.parseExpression(...)` theo chế độ biểu thức thông thường, cách truyền chuỗi khác với API Value Expression. Không thay parser mà mặc nhiên giữ nguyên mọi quy ước template.
+The `#{...}` syntax here is the Value Expression wrapper. If you use `SpelExpressionParser.parseExpression(...)` directly in standard expression mode, passing the string differs from the Value Expression API. Do not swap parsers while assuming all template conventions stay the same.
 
-## 3. Environment và thứ tự PropertySource
+## 3. Environment and PropertySource ordering
 
-### 3.1. Một Environment có nhiều nguồn property
+### 3.1. An Environment has multiple property sources
 
-`Environment` không đồng nghĩa với một tệp cấu hình cụ thể. Giá trị có thể đến từ property source được ứng dụng thêm vào, JVM system properties hoặc environment variables của tiến trình.
+`Environment` is not synonymous with a single configuration file. Values can come from property sources added by the application, JVM system properties, or process environment variables.
 
-`StandardEnvironment` mặc định tra system properties trước system environment. Các nguồn có thể được thêm, bỏ hoặc sắp xếp lại thông qua property sources. [API StandardEnvironment](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/env/StandardEnvironment.html).
+`StandardEnvironment` searches system properties before system environment variables by default. Sources can be added, removed, or reordered through property sources. [StandardEnvironment API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/env/StandardEnvironment.html).
 
 ```java
 import java.util.Map;
@@ -65,69 +65,69 @@ environment.getPropertySources().addFirst(
 System.out.println(environment.getProperty("app.stage")); // demo
 ```
 
-`addFirst` đặt nguồn của ví dụ ở đầu danh sách. Đây là quyết định chủ động của ví dụ; trong ứng dụng thực, hãy kiểm tra thứ tự nguồn cấu hình hiện có trước khi thêm một nguồn có khả năng ghi đè.
+`addFirst` places the example's source at the top of the list. That is an explicit choice in the example; in a real application, check the existing property source order before adding a source that can override others.
 
-Tự tạo `new StandardEnvironment()` không tự đọc `application.yml` của Spring Boot. Boot có quy trình nạp cấu hình riêng. Khi tích hợp vào ứng dụng đã có container, thường cần dùng chính Environment của application context thay vì tạo một Environment mới rồi mong có cùng cấu hình.
+Instantiating `new StandardEnvironment()` directly does not automatically load Spring Boot's `application.yml`. Boot has its own configuration loading pipeline. When integrating into an application with a container, you generally need to use the application context's own Environment rather than creating a new Environment and expecting the same configuration.
 
-### 3.2. Giá trị thiếu và giá trị rỗng
+### 3.2. Missing values and empty values
 
-`PropertyResolver` phân biệt `getProperty`, `getRequiredProperty`, `resolvePlaceholders` và `resolveRequiredPlaceholders`. Biến thể bắt buộc yêu cầu giải quyết được giá trị tương ứng, trong khi phương thức đọc thông thường có thể trả `null` khi không tìm thấy. [API PropertyResolver](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/env/PropertyResolver.html).
+`PropertyResolver` distinguishes `getProperty`, `getRequiredProperty`, `resolvePlaceholders`, and `resolveRequiredPlaceholders`. The required variants demand that the corresponding value be resolved, whereas regular lookup methods can return `null` when not found. [PropertyResolver API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/env/PropertyResolver.html).
 
-Trong implementation placeholder của Spring Data được dẫn dưới đây, quá trình đánh giá sử dụng `Environment.resolveRequiredPlaceholders` và chuyển lỗi giải quyết placeholder thành lỗi đánh giá. Vì vậy, không nên kỳ vọng một placeholder bắt buộc bị thiếu sẽ luôn được giữ nguyên như văn bản. [Mã nguồn PlaceholderExpression](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/expression/PlaceholderExpression.java).
+In the Spring Data placeholder implementation linked below, evaluation uses `Environment.resolveRequiredPlaceholders` and translates placeholder resolution errors into evaluation errors. Therefore, you should not expect a missing required placeholder to always remain intact as literal text. [PlaceholderExpression source](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/expression/PlaceholderExpression.java).
 
-Có giá trị mặc định không thay thế việc kiểm tra dữ liệu. Một property tồn tại với chuỗi rỗng hoặc nội dung không hợp lệ cần được xử lý theo hợp đồng của ứng dụng. Ví dụ, tên collection rỗng vẫn không dùng được chỉ vì `${data.collection:orders}` có một fallback.
+Having a default value does not replace data validation. A property that exists with an empty string or invalid content must be handled according to the application's contract. For example, an empty collection name is still unusable even if `${data.collection:orders}` has a fallback.
 
-### 3.3. Environment không phải nơi giữ trạng thái request
+### 3.3. Environment is not a place to store request state
 
-Property `app.stage` phù hợp với cấu hình triển khai. Tenant đang đăng nhập, người dùng hiện tại hoặc mã giao dịch phù hợp hơn với dữ liệu của lần gọi.
+A property like `app.stage` fits deployment configuration. The logged-in tenant, current user, or transaction ID fits per-invocation data better.
 
-Không đổi property chung trong Environment trước mỗi request để làm `${tenant.id}` trả về tenant hiện hành. Hai request đồng thời có thể quan sát cùng nguồn cấu hình đang bị thay đổi. Hãy truyền dữ liệu theo root, biến hoặc provider có vòng đời thích hợp.
+Do not mutate shared properties in Environment before each request to make `${tenant.id}` return the active tenant. Two concurrent requests can observe the same configuration source being modified. Pass data through the root, variables, or a provider with an appropriate lifecycle.
 
-## 4. Root object, biến và bean là ba đường truy cập khác nhau
+## 4. Root object, variables, and beans are three distinct access paths
 
 ### 4.1. Root object
 
-`StandardEvaluationContext` có thể nhận một đối tượng gốc. Các property hoặc lời gọi phương thức không chỉ rõ đối tượng có thể được giải quyết dựa trên root. `#root` giúp biểu thức thể hiện rõ nguồn dữ liệu. [API StandardEvaluationContext](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/expression/spel/support/StandardEvaluationContext.html).
+`StandardEvaluationContext` can take a root object. Properties or method invocations without an explicit target can be resolved against the root. `#root` lets the expression explicitly indicate the data source. [StandardEvaluationContext API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/expression/spel/support/StandardEvaluationContext.html).
 
-Ví dụ root có getter `getTenantId()`:
+For example, if the root has a `getTenantId()` getter:
 
 ```text
 #{#root.tenantId}
 ```
 
-Nếu root là mảng đối số repository, ý nghĩa của root khác với root là đối tượng request. Không coi `#root` luôn là entity hoặc luôn là người dùng đăng nhập.
+If the root is the array of repository method arguments, the meaning of root differs from when the root is a request object. Do not assume `#root` is always an entity or always the logged-in user.
 
-### 4.2. Biến đặt tên
+### 4.2. Named variables
 
 ```java
 spelContext.setVariable("region", "apac");
 ```
 
-Biến được tham chiếu bằng `#region`. Khi biến cùng tên với property trên root, `#region` vẫn thể hiện yêu cầu đọc biến, còn `#root.region` thể hiện yêu cầu đọc property của root.
+Variables are referenced with `#region`. When a variable shares a name with a property on the root, `#region` still expresses a request to read the variable, while `#root.region` expresses a request to read the property on the root.
 
-Đặt tên rõ mục đích giúp tránh nhầm lẫn. Trong một luồng có nhiều context extension, cũng cần tránh công bố các property hoặc function có tên quá chung làm hợp đồng biểu thức khó theo dõi.
+Using clear, purposeful names helps avoid confusion. In a flow with multiple context extensions, also avoid exposing overly generic property or function names that make the expression contract hard to follow.
 
-### 4.3. Bean reference
+### 4.3. Bean references
 
-Cú pháp SpEL `@beanName` yêu cầu context có bean resolver. Một bean tồn tại trong Spring container không tự làm mọi `StandardEvaluationContext` được tạo thủ công tìm thấy bean ấy. [Spring Framework: Bean References](https://docs.spring.io/spring-framework/reference/core/expressions/language-ref/bean-references.html).
+The `@beanName` SpEL syntax requires the context to have a bean resolver. Having a bean in the Spring container does not automatically allow every manually created `StandardEvaluationContext` to find that bean. [Spring Framework: Bean References](https://docs.spring.io/spring-framework/reference/core/expressions/language-ref/bean-references.html).
 
 ```java
 spelContext.setBeanResolver(new BeanFactoryResolver(applicationContext));
 ```
 
-`BeanFactoryResolver` thực hiện tra cứu dựa trên `BeanFactory` được truyền vào. [API BeanFactoryResolver](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/expression/BeanFactoryResolver.html).
+`BeanFactoryResolver` performs lookups against the supplied `BeanFactory`. [BeanFactoryResolver API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/expression/BeanFactoryResolver.html).
 
-Với bean tên `routingNames`, biểu thức của ví dụ là:
+With a bean named `routingNames`, the example expression is:
 
 ```text
 #{@routingNames.suffixFor(#root.tenantId)}
 ```
 
-`@routingNames` không phải `#routingNames`. Dạng thứ hai là biến và chỉ hoạt động theo nghĩa đó khi biến đã được cung cấp. Một context tích hợp có thể thêm property accessor hoặc extension để giải quyết tên theo cách khác, nhưng không nên suy rộng hành vi ấy sang context tự tạo.
+`@routingNames` is not `#routingNames`. The latter is a variable and only works in that sense when the variable has been supplied. An integrated context may add property accessors or extensions to resolve names differently, but do not generalize that behavior to a manually constructed context.
 
-## 5. Ví dụ hoàn chỉnh: ghép Environment, root, biến và bean
+## 5. Complete example: combining Environment, root, variables, and beans
 
-Ví dụ dùng Java 17, Spring Context, Spring Expression và Spring Data Commons có API `ValueExpressionParser.create()`; overload không tham số này có từ Commons 3.4. Đây là chương trình đánh giá trong bộ nhớ, không cần kết nối database.
+This example uses Java 17, Spring Context, Spring Expression, and a version of Spring Data Commons with `ValueExpressionParser.create()`; this zero-argument overload has been available since Commons 3.4. It is an in-memory evaluation program requiring no database connection.
 
 ```java
 import java.util.Map;
@@ -160,7 +160,7 @@ public class ValueExpressionContextDemo {
                 case "tenant-a" -> "east";
                 case "tenant-b" -> "west";
                 default -> throw new IllegalArgumentException(
-                        "Tenant chưa được cấu hình");
+                        "Tenant is not configured");
             };
         }
     }
@@ -213,19 +213,19 @@ public class ValueExpressionContextDemo {
 }
 ```
 
-Chuỗi kết quả được hình thành từ ba nguồn có thể chỉ ra riêng: Environment cung cấp `orders`, bean trả về `east` sau khi nhận tenant từ root, còn biến `region` cung cấp `apac`.
+The resulting string is formed from three identifiable sources: Environment supplies `orders`, the bean returns `east` after receiving the tenant from the root, and the `region` variable supplies `apac`.
 
-`ValueEvaluationContext.of(environment, evaluationContext)` ghép hai thành phần context; API không nói rằng nó tự quét application context hay tự thêm bean resolver. [API ValueEvaluationContext](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/expression/ValueEvaluationContext.html).
+`ValueEvaluationContext.of(environment, evaluationContext)` combines the two context components; the API does not say it scans the application context automatically or adds a bean resolver by itself. [ValueEvaluationContext API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/expression/ValueEvaluationContext.html).
 
-`ValueExpressionParser` tạo đối tượng biểu thức đã phân tích để đánh giá lại về sau. [API ValueExpressionParser](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/expression/ValueExpressionParser.html).
+`ValueExpressionParser` creates the parsed expression object for later re-evaluation. [ValueExpressionParser API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/expression/ValueExpressionParser.html).
 
-Nếu bỏ cấu hình bean resolver khỏi ví dụ, phần placeholder vẫn có nguồn dữ liệu nhưng bean reference mất cơ chế tra cứu. Nếu bỏ biến `region`, root vẫn tồn tại nhưng điều đó không tạo ra giá trị cho `#region`. Mỗi nguồn có hợp đồng độc lập.
+If you remove the bean resolver configuration from the example, placeholders still have a data source, but the bean reference loses its lookup mechanism. If you remove the `region` variable, the root still exists, but that does not produce a value for `#region`. Each source has an independent contract.
 
-## 6. Truy cập Environment bên trong SpEL phải được cung cấp rõ
+## 6. Accessing Environment inside SpEL must be provided explicitly
 
-Việc Environment có trong `ValueEvaluationContext` phục vụ giải quyết placeholder. Nó không đồng nghĩa một context SpEL tự tạo đã có biến `#environment`.
+Having Environment in `ValueEvaluationContext` serves placeholder resolution. It does not mean a manually created SpEL context already has an `#environment` variable.
 
-Nếu cần biểu thức SpEL gọi Environment, có thể đưa nó thành biến một cách rõ ràng:
+If a SpEL expression needs to call Environment, you can expose it explicitly as a variable:
 
 ```java
 spelContext.setVariable("environment", environment);
@@ -235,21 +235,21 @@ Object stage = parser.parse(
         .evaluate(context);
 ```
 
-Đoạn trên giả định các biến `spelContext`, `environment`, `parser` và `context` đang có trong cùng phạm vi như ví dụ trước. `#environment` hoạt động vì có lệnh `setVariable`.
+The snippet above assumes the variables `spelContext`, `environment`, `parser`, and `context` are in the same scope as the previous example. `#environment` works because of the `setVariable` call.
 
-Dạng `#{@environment.getProperty('app.stage')}` lại yêu cầu bean resolver và bean tên `environment`. Dạng `#{environment.getProperty('app.stage')}` không có `#` hoặc `@` cần được giải quyết theo root, property accessor hay extension do context cung cấp.
+The `#{@environment.getProperty('app.stage')}` form instead requires a bean resolver and a bean named `environment`. The `#{environment.getProperty('app.stage')}` form without `#` or `@` must be resolved via root, property accessors, or extensions provided by the context.
 
-Không đổi qua lại giữa ba dạng chỉ vì tên nhìn giống nhau. Khi một đoạn biểu thức chạy trong annotation nhưng thất bại khi gọi API thủ công, hãy so sánh context và resolver trước khi sửa nội dung biểu thức.
+Do not switch back and forth between the three forms just because the names look similar. When an expression snippet works in an annotation but fails when calling the API manually, compare the context and resolvers before changing the expression content.
 
-Cũng không nên tự xây dựng chuỗi SpEL bằng cách chèn trực tiếp giá trị property hoặc dữ liệu request vào mã biểu thức. Nếu giá trị chỉ là dữ liệu, truyền qua biến hoặc root để giữ rõ ranh giới giữa dữ liệu và cú pháp.
+Also avoid building SpEL strings by directly interpolating property values or request data into expression code. If a value is just data, pass it via variables or root to keep a clear boundary between data and syntax.
 
-## 7. Context provider: cung cấp ngữ cảnh cho từng lần gọi
+## 7. Context provider: supplying context per invocation
 
-### 7.1. Context là dữ liệu và khả năng; provider là cách lấy context
+### 7.1. Context is data and capabilities; provider is how to obtain it
 
-`ValueEvaluationContextProvider` cung cấp `ValueEvaluationContext` theo root object. API còn có overload nhận expression dependencies để provider có thể tạo context phù hợp với nhu cầu biểu thức. [API ValueEvaluationContextProvider](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/expression/ValueEvaluationContextProvider.html).
+`ValueEvaluationContextProvider` supplies a `ValueEvaluationContext` given a root object. The API also has an overload accepting expression dependencies so the provider can construct a context tailored to the expression's needs. [ValueEvaluationContextProvider API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/expression/ValueEvaluationContextProvider.html).
 
-Một provider thủ công có thể tạo SpEL context mới cho mỗi root:
+A manual provider can create a fresh SpEL context for each root:
 
 ```java
 import org.springframework.context.expression.BeanFactoryResolver;
@@ -276,25 +276,25 @@ System.out.println(first);  // orders-east-apac
 System.out.println(second); // orders-west-apac
 ```
 
-Đoạn này đặt trong phạm vi application context và expression của ví dụ trước, trước khi context bị đóng. Hai lần đánh giá dùng cùng biểu thức đã parse nhưng có root và SpEL context riêng. Bean `RoutingNames` không giữ tenant trong field thay đổi nên có thể xử lý các đầu vào khác nhau mà không cần sửa trạng thái dùng chung.
+This snippet is placed within the scope of the application context and expression from the previous example, before the context is closed. The two evaluations reuse the same parsed expression but have separate roots and SpEL contexts. The `RoutingNames` bean does not store the tenant in a mutable field, so it can handle different inputs without mutating shared state.
 
-Một provider không mặc nhiên tạo mới mọi thứ; đó là lựa chọn của implementation. Khi thiết kế provider riêng, cần xác định phần nào là cấu hình dùng chung và phần nào thuộc lần gọi.
+A provider does not inherently recreate everything; that is an implementation choice. When designing a custom provider, decide which parts are shared configuration and which belong to the individual invocation.
 
-### 7.2. Context của query method có thêm metadata của phương thức
+### 7.2. Query method context includes method metadata
 
-`QueryMethodValueEvaluationContextAccessor` là factory tạo value evaluation context provider cho các tham số của query method; nó có các cách khởi tạo từ application context hoặc từ Environment cùng hạ tầng context tương ứng. [API QueryMethodValueEvaluationContextAccessor](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/query/QueryMethodValueEvaluationContextAccessor.html).
+`QueryMethodValueEvaluationContextAccessor` is a factory that creates a value evaluation context provider for query method parameters; it has constructors taking an application context or an Environment along with the corresponding context infrastructure. [QueryMethodValueEvaluationContextAccessor API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/query/QueryMethodValueEvaluationContextAccessor.html).
 
-Vì repository có metadata tham số và cơ chế binding riêng, không thay context query method bằng một `StandardEvaluationContext` trống rồi mong có cùng biến hoặc helper.
+Because repositories have parameter metadata and their own binding mechanisms, do not replace a query method context with an empty `StandardEvaluationContext` and expect the same variables or helpers.
 
-Tương tự, tên biến tham số, cú pháp truy cập đối số theo chỉ số và các function hỗ trợ không phải bộ tên toàn cục có trong mọi context. Khi dùng trong repository, hãy dựa vào tài liệu của module và cấu hình query method thực tế.
+Similarly, parameter variable names, indexed argument access syntax, and helper functions are not a global set of names available in every context. When using them in repositories, rely on the module's documentation and the actual query method configuration.
 
-## 8. Context extension: công bố thêm dữ liệu theo hợp đồng
+## 8. Context extension: exposing extra data by contract
 
-### 8.1. Thêm property qua EvaluationContextExtension
+### 8.1. Adding properties via EvaluationContextExtension
 
-`EvaluationContextExtension` cho phép bổ sung property, function và root object cho context được hạ tầng extension-aware cung cấp. [API EvaluationContextExtension](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/spel/spi/EvaluationContextExtension.html).
+`EvaluationContextExtension` lets you add properties, functions, and a root object to contexts provided by extension-aware infrastructure. [EvaluationContextExtension API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/spel/spi/EvaluationContextExtension.html).
 
-Ví dụ dưới đây chỉ công bố một property có tên riêng để dễ quan sát:
+The example below exposes a single distinctively named property for easy observation:
 
 ```java
 import java.util.Map;
@@ -320,7 +320,7 @@ public final class TenantExtension implements EvaluationContextExtension {
 }
 ```
 
-Dùng extension với provider phù hợp:
+Use the extension with an appropriate provider:
 
 ```java
 import java.util.List;
@@ -338,95 +338,95 @@ var expression = ValueExpressionParser.create().parse("#{currentTenantId}");
 System.out.println(expression.evaluate(context)); // tenant-a
 ```
 
-`ExtensionAwareEvaluationContextProvider` lắp context từ các extension được truyền vào, hoặc tra các extension từ bean factory khi sử dụng constructor tương ứng. [API ExtensionAwareEvaluationContextProvider](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/spel/ExtensionAwareEvaluationContextProvider.html).
+`ExtensionAwareEvaluationContextProvider` assembles the context from the supplied extensions, or looks up extensions from a bean factory when using the corresponding constructor. [ExtensionAwareEvaluationContextProvider API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/spel/ExtensionAwareEvaluationContextProvider.html).
 
-Đây là ví dụ tạo extension với dữ liệu cố định cho một lần minh họa. Trong ứng dụng nhiều tenant, không khởi tạo một singleton từ tenant của request đầu tiên rồi dùng mãi. Nguồn tenant cần gắn đúng lần xử lý, và quyền truy cập tenant vẫn phải được xác thực bởi ứng dụng.
+This is an example that creates an extension with fixed data for a single demonstration. In a multi-tenant application, do not instantiate a singleton from the first request's tenant and reuse it forever. The tenant source must correspond to the active execution, and tenant access permissions must still be validated by the application.
 
-Nếu mở rộng bằng `getRootObject()`, nên khai báo kiểu trả về cụ thể để hạ tầng có thông tin rõ về những thành phần được công bố. Không đưa toàn bộ application service vào root chỉ vì thuận tiện gọi nhiều phương thức.
+If extending via `getRootObject()`, declare a concrete return type so the infrastructure has clear information about the exposed members. Do not put an entire application service into the root merely for convenience in calling multiple methods.
 
-### 8.2. Ngữ cảnh reactive cần đường cung cấp dữ liệu phù hợp
+### 8.2. Reactive contexts need an appropriate data-supply path
 
-Commons có `ReactiveEvaluationContextExtension` để giải quyết extension qua `Mono` trong luồng thực thi tương ứng. [API ReactiveEvaluationContextExtension](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/spel/spi/ReactiveEvaluationContextExtension.html).
+Commons provides `ReactiveEvaluationContextExtension` to resolve extensions via `Mono` in the corresponding execution flow. [ReactiveEvaluationContextExtension API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/spel/spi/ReactiveEvaluationContextExtension.html).
 
-Một request reactive có thể chuyển thread; không suy ra tenant từ một ThreadLocal theo cùng giả định của luồng đồng bộ. Cần chọn provider và cách truyền ngữ cảnh phù hợp với module reactive, thay vì gọi chặn trong biểu thức để lấy dữ liệu còn thiếu.
+A reactive request can switch threads; do not infer the tenant from a ThreadLocal using synchronous assumptions. Choose a provider and context-propagation approach suited to the reactive module, rather than making blocking calls inside an expression to fetch missing data.
 
-## 9. Phân biệt parse, evaluate, kiểu kết quả và cache
+## 9. Distinguishing parse, evaluate, result types, and caching
 
-### 9.1. Parse thành công chưa chứng minh đánh giá thành công
+### 9.1. Successful parsing does not prove successful evaluation
 
-Parse kiểm tra và tạo biểu diễn của chuỗi biểu thức. Đến lúc evaluate mới cần các dữ liệu như property, root, biến và bean thực tế. Một biểu thức đúng cú pháp vẫn có thể thất bại vì không tìm thấy bean, gọi sai phương thức hoặc nhận root không có property cần thiết.
+Parsing validates and builds the representation of the expression string. Only at evaluation time are actual properties, root, variables, and beans required. A syntactically valid expression can still fail because a bean is missing, an invalid method is called, or the root lacks a required property.
 
-SpEL phân biệt lỗi parse và lỗi đánh giá; các khả năng truy cập phụ thuộc evaluation context. [Spring Framework: Evaluation](https://docs.spring.io/spring-framework/reference/core/expressions/evaluation.html).
+SpEL distinguishes parse errors from evaluation errors; access capabilities depend on the evaluation context. [Spring Framework: Evaluation](https://docs.spring.io/spring-framework/reference/core/expressions/evaluation.html).
 
-### 9.2. Không giả định mọi kết quả đều là String
+### 9.2. Do not assume every result is a String
 
-`ValueExpression.evaluate(...)` trả `Object` và kết quả có thể là `null`. [API ValueExpression](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/expression/ValueExpression.html).
+`ValueExpression.evaluate(...)` returns `Object`, and the result may be `null`. [ValueExpression API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/expression/ValueExpression.html).
 
 ```text
-#{2 + 3}               -> giá trị số 5
-${lesson.limit:20}     -> chuỗi "20" từ placeholder
-limit-#{2 + 3}         -> chuỗi "limit-5"
+#{2 + 3}               -> numeric value 5
+${lesson.limit:20}     -> string "20" from placeholder
+limit-#{2 + 3}         -> string "limit-5"
 ```
 
-Nếu bên nhận yêu cầu số nguyên, hãy quy định và thực hiện chuyển đổi kiểu ở ranh giới phù hợp. Đừng ép `(Integer)` kết quả một placeholder chỉ vì nội dung của nó trông giống số.
+If the consumer requires an integer, specify and perform type conversion at the appropriate boundary. Do not cast a placeholder result to `(Integer)` simply because its content looks numeric.
 
-Với dữ liệu bắt buộc như tenant, không tự coi một kết quả null là quyền đọc toàn bộ tenant. Bên gọi phải kiểm tra giá trị và từ chối luồng xử lý không có ngữ cảnh hợp lệ theo chính sách ứng dụng.
+For required data such as tenant, do not automatically treat a null result as permission to read all tenants. The caller must check the value and reject executions without a valid context per application policy.
 
-### 9.3. Tái sử dụng biểu thức khác với giữ kết quả đánh giá
+### 9.3. Reusing expressions is different from keeping evaluation results
 
-Có thể tránh parse lặp bằng cách lưu biểu thức đã phân tích. Tuy nhiên, kết quả `orders-east-apac` phụ thuộc root và biến hiện tại. Lưu kết quả lần đầu dưới một khóa chỉ gồm chuỗi biểu thức có thể làm request sau nhận kết quả của tenant trước.
+You can avoid repeated parsing by storing the parsed expression. However, the result `orders-east-apac` depends on the current root and variables. Storing the first result under a key consisting solely of the expression string can cause subsequent requests to receive the previous tenant's result.
 
-Nguyên tắc thực hành là tái sử dụng biểu thức trong cùng mô hình cấu hình đánh giá, cung cấp dữ liệu đúng cho mỗi lần evaluate, và chỉ cache kết quả nếu đã chứng minh đầy đủ các đầu vào ảnh hưởng đến nó.
+The practical principle is to reuse expressions under the same evaluation configuration model, supply the right data for each evaluation, and only cache results when you have accounted for all inputs affecting them.
 
-Cũng không dùng chung một SpEL context mutable rồi liên tục sửa root hoặc biến giữa các request đồng thời. Một wrapper context không biến trạng thái của root hoặc bean thành bất biến.
+Also do not share a mutable SpEL context and continuously modify its root or variables across concurrent requests. A context wrapper does not make the state of the root or beans immutable.
 
-Bean được gọi từ biểu thức nên có hành vi dễ dự đoán. Nếu phương thức bean thực hiện I/O hoặc thay đổi dữ liệu, mỗi lần đánh giá có thể tạo thêm chi phí hoặc tác dụng phụ. Không giả định một biểu thức trong annotation chỉ được gọi đúng một lần trong suốt vòng đời ứng dụng.
+Beans called from expressions should behave predictably. If a bean method performs I/O or mutates data, each evaluation can incur extra cost or side effects. Do not assume an expression in an annotation is invoked only once during the application lifecycle.
 
-## 10. Áp dụng vào module dữ liệu và giữ đúng ranh giới
+## 10. Applying to data modules and maintaining proper boundaries
 
-Value Expressions xuất hiện trong mapping annotations của các module có hỗ trợ và trong repository query methods. Khả năng hỗ trợ mapping expression khác với khả năng hỗ trợ biểu thức trong query; đặc biệt không suy từ ví dụ MongoDB sang mapping do JPA provider quản lý.
+Value Expressions appear in mapping annotations of supporting modules and in repository query methods. Support for mapping expressions differs from support for expressions in queries; in particular, do not extrapolate from MongoDB examples to mappings managed by a JPA provider.
 
-Với query methods, phần đánh dấu tham số có thể mang dạng `:#{...}`, `?#{...}`, `:${...}` hoặc `?${...}` tùy module. Khi gọi trực tiếp `ValueExpressionParser`, chỉ dùng cú pháp Value Expression; các dấu đánh dấu binding của query thuộc lớp tích hợp truy vấn.
+For query methods, parameter markers can take forms like `:#{...}`, `?#{...}`, `:${...}`, or `?${...}` depending on the module. When calling `ValueExpressionParser` directly, use only Value Expression syntax; query binding markers belong to the query integration layer.
 
-Một property Environment là cấu hình ứng dụng, không tự trở thành property entity. Tương tự, tính được tên collection không chứng minh index, quyền truy cập hoặc cấu trúc dữ liệu của collection đó đã sẵn sàng.
+An Environment property is application configuration and does not automatically become an entity property. Similarly, being able to compute a collection name does not prove that the collection's indexes, permissions, or data structure are ready.
 
-Trong phạm vi module Commons, cần giữ rõ các ranh giới sau:
+Within the scope of the Commons module, keep these boundaries clear:
 
-- Derived query dựa trên tên phương thức không trở thành nơi thực thi chuỗi biểu thức tùy ý chỉ vì ứng dụng có parser.
-- QBE dùng probe và matcher theo khả năng module; không tự đánh giá mọi chuỗi trong probe như SpEL.
-- Projection và auditing có hạ tầng ngữ cảnh riêng; context tự tạo trong bài không tự thay thế chúng.
-- Phân trang, sort và binding tham số vẫn phải tuân theo khả năng store, kể cả khi một giá trị được tính bằng biểu thức.
+- Derived queries based on method names do not become a place to execute arbitrary expression strings just because the application has a parser.
+- QBE uses probes and matchers according to module capabilities; it does not automatically evaluate every string in a probe as SpEL.
+- Projections and auditing have their own context infrastructure; the manually built context in this lesson does not automatically replace them.
+- Paging, sorting, and parameter binding must still obey store capabilities, even when a value is computed by an expression.
 
-Nếu biểu thức góp phần xác định tenant hoặc đích dữ liệu, ứng dụng phải kiểm tra tenant và đích đó nằm trong phạm vi được phép. Một chuỗi hợp lệ về cú pháp không tự bảo đảm quyền truy cập.
+If an expression contributes to determining a tenant or data target, the application must verify that the tenant and target fall within allowed scope. A syntactically valid string does not guarantee authorization.
 
-## 11. Chẩn đoán theo nguồn dữ liệu bị thiếu
+## 11. Troubleshooting by missing data source
 
-| Hiện tượng | Điểm cần kiểm tra trước |
+| Symptom | What to check first |
 | --- | --- |
-| Placeholder không giải quyết được | Đúng Environment chưa, property source có khóa không, có fallback hợp lệ không |
-| Property có giá trị khác mong đợi | Thứ tự property sources và Environment thực tế của application context |
-| Không tìm thấy `@routingNames` | Bean resolver, tên bean, bean factory đang được sử dụng |
-| `#region` không có giá trị | Biến có được đặt trong đúng context của lần evaluate không |
-| Không đọc được `#root.tenantId` | Kiểu root, getter và root của đường thực thi hiện tại |
-| Chạy trong annotation nhưng không chạy thủ công | So sánh resolver, property accessor, extension và biến được cung cấp |
-| Tenant sau nhận đích dữ liệu của tenant trước | Cache kết quả, root hoặc biến dùng chung, bean giữ trạng thái request |
-| Kết quả nhìn giống số nhưng ép kiểu lỗi | Kiểu thực tế của kết quả và cách chuyển đổi ở bên nhận |
-| Parse thành công nhưng evaluate lỗi | Dữ liệu, bean và phương thức chỉ được giải quyết khi đánh giá |
+| Placeholder cannot be resolved | Whether the right Environment is used, whether the property source has the key, whether a valid fallback exists |
+| Property has an unexpected value | Property source ordering and the actual Environment of the application context |
+| `@routingNames` not found | Bean resolver, bean name, and bean factory in use |
+| `#region` has no value | Whether the variable was set in the exact context used for this evaluation |
+| Cannot read `#root.tenantId` | Root type, getter, and the root of the current execution path |
+| Works in an annotation but fails manually | Compare resolvers, property accessors, extensions, and supplied variables |
+| Next tenant receives previous tenant's target | Result caching, shared root or variables, or a bean holding request state |
+| Result looks like a number but fails cast | Actual type of the result and conversion at the receiving end |
+| Parse succeeds but evaluation fails | Data, beans, and methods are only resolved during evaluation |
 
-Khi ghi log để chẩn đoán, ưu tiên tên property, tên bean, loại root, vị trí biểu thức và loại lỗi. Không ghi toàn bộ Environment hoặc kết quả chứa bí mật chỉ để tìm một khóa cấu hình thiếu.
+When logging for diagnostics, prefer logging property names, bean names, root types, expression locations, and error types. Do not log the entire Environment or results containing secrets just to locate a missing configuration key.
 
-## 12. Thực hành quan sát ngữ cảnh
+## 12. Practice observing the context
 
-Trong chương trình demo, thực hiện lần lượt các tình huống sau:
+In the demo program, run through the following scenarios in order:
 
-1. Đánh giá biểu thức ghép và chỉ ra phần nào do Environment, root, bean và biến cung cấp.
-2. Thay property source của ví dụ, sau đó so sánh giá trị `environment.getProperty(...)` với kết quả placeholder.
-3. Dùng một khóa thiếu có fallback rồi một khóa thiếu bắt buộc. Phân biệt dữ liệu thiếu với property có chuỗi rỗng.
-4. Bỏ bean resolver để quan sát lỗi của bean reference; giữ nguyên Environment để thấy placeholder có hợp đồng riêng.
-5. Đổi root từ `tenant-a` sang `tenant-b` thông qua hai context riêng. Giải thích vì sao một biểu thức đã parse có thể cho hai kết quả.
-6. Đặt biến tên `environment` rồi so sánh `#environment`, `@environment` và tên không có tiền tố trong đúng context của ví dụ.
-7. Thêm `TenantExtension`, sau đó tạo context không có extension ấy. Xác định tên `currentTenantId` được công bố từ đâu.
-8. So sánh kiểu kết quả của biểu thức số, placeholder số dạng chuỗi và biểu thức ghép có literal.
-9. Trong ứng dụng repository đã chọn module, đối chiếu context thực tế với context thủ công trước khi dùng cùng một biểu thức trong query hoặc mapping annotation.
+1. Evaluate the composite expression and identify which part is supplied by Environment, root, bean, and variable.
+2. Replace the example's property source, then compare `environment.getProperty(...)` values with placeholder results.
+3. Use a missing key with a fallback and then a missing required key. Distinguish missing data from a property with an empty string.
+4. Remove the bean resolver to observe the bean reference failure; keep Environment intact to see that placeholders have a separate contract.
+5. Switch the root from `tenant-a` to `tenant-b` via two separate contexts. Explain why one parsed expression can produce two results.
+6. Set a variable named `environment`, then compare `#environment`, `@environment`, and the unprefixed name in the exact context of the example.
+7. Add `TenantExtension`, then create a context without that extension. Identify where the `currentTenantId` name is exposed from.
+8. Compare the result types of a numeric expression, a string-formatted numeric placeholder, and a composite expression with literals.
+9. In a repository application for your chosen module, compare the actual runtime context against the manual context before using the same expression in a query or mapping annotation.
 
-Khi giải thích kết quả, luôn nêu được Environment nào đang được dùng, root thuộc kiểu gì, biến nào đã được đặt, bean resolver tra ở container nào và provider tạo ngữ cảnh ở thời điểm nào. Những thông tin này quyết định ý nghĩa thực tế của Value Expression.
+When explaining results, always state which Environment is in use, what type the root has, which variables have been set, which container the bean resolver queries, and when the provider creates the context. This information determines the actual meaning of a Value Expression.

@@ -1,33 +1,33 @@
-# Mở package mà không biến toàn bộ module thành public
+# Opening a package without making the entire module public
 
-Một ứng dụng Spring Modulith cần cho các module nghiệp vụ cộng tác mà vẫn giữ được ranh giới kiến trúc. Khi module `order` cần gọi chức năng đặt giữ hàng của `inventory`, giải pháp phù hợp là **công bố một package hợp đồng có chủ đích bằng `@NamedInterface`**, thay vì cho `order` sử dụng mọi lớp trong `inventory`.
+A Spring Modulith application needs business modules to collaborate while preserving architectural boundaries. When the `order` module needs to invoke `inventory`'s stock reservation capability, the right solution is to **expose a dedicated contract package with `@NamedInterface`**, rather than letting `order` use every class inside `inventory`.
 
-Bài học thuộc chương **Named interfaces** của **SPRING_MODULITH_VERIFICATION_TESTING**. Mục tiêu là thực hành công bố API tối thiểu và kiểm chứng bằng `ApplicationModules`, quy tắc phụ thuộc, `@ApplicationModuleTest`, các test sự kiện, database/tích hợp và quality gate CI để phát hiện phụ thuộc sai hoặc hồi quy.
+This lesson belongs to the **Named interfaces** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**. The goal is to practice exposing a minimal API and verifying it with `ApplicationModules`, dependency rules, `@ApplicationModuleTest`, event tests, database/integration tests, and CI quality gates to detect invalid dependencies or regressions.
 
-> Trong bài này, “mở package” nghĩa là **đưa một nhóm kiểu vào API công khai ở mức kiến trúc của application module**. Việc đó khác với `public` của Java, `opens`/`exports` của Java Platform Module System, public REST endpoint hoặc cấu hình bảo mật runtime.
+> In this lesson, "opening a package" means **bringing a group of types into the public API at the architectural level of an application module**. It differs from Java's `public`, `opens`/`exports` in the Java Platform Module System, public REST endpoints, or runtime security configuration.
 
-## 1. Tình huống: cần chia sẻ một năng lực, không chia sẻ implementation
+## 1. Scenario: sharing one capability without sharing the implementation
 
-Giả sử ứng dụng bán hàng có hai module:
+Suppose an e-commerce application has two modules:
 
-- **`inventory`** sở hữu số lượng tồn kho, repository và chính sách đặt giữ hàng.
-- **`order`** cần yêu cầu giữ một lượng hàng trước khi xác nhận đơn.
+- **`inventory`** owns stock quantities, repositories, and reservation policies.
+- **`order`** needs to request reserving a quantity of items before confirming an order.
 
-Nếu `order` import `inventory.internal.StockRepository` để tự trừ tồn kho, `order` sẽ biết cấu trúc lưu trữ và có thể bỏ qua các quy tắc nghiệp vụ của `inventory`. Mỗi lần đổi entity, transaction hoặc thuật toán phân bổ, cả hai module có nguy cơ bị ảnh hưởng.
+If `order` imports `inventory.internal.StockRepository` to deduct stock directly, `order` becomes aware of the storage schema and can bypass `inventory`'s business rules. Every change to entities, transactions, or allocation algorithms risks breaking both modules.
 
-Mục tiêu thiết kế là cho `order` chỉ thấy:
+The design goal is for `order` to see only:
 
-1. `InventoryReservations`: hợp đồng yêu cầu đặt giữ hàng.
-2. `ReservationDecision`: dữ liệu kết quả, được định nghĩa phù hợp để module ngoài đọc.
+1. `InventoryReservations`: the contract to request stock reservation.
+2. `ReservationDecision`: the result data, shaped appropriately for external modules to read.
 
-Phần `StockRepository`, `StockEntity`, `DefaultInventoryReservations` vẫn được quản lý **bên trong `inventory`**.
+`StockRepository`, `StockEntity`, and `DefaultInventoryReservations` remain managed **inside `inventory`**.
 
 ```mermaid
 flowchart LR
-    subgraph O["Module order"]
+    subgraph O["order module"]
         Order["OrderPlacementService"]
     end
-    subgraph I["Module inventory (closed)"]
+    subgraph I["inventory module (closed)"]
         API["reservations: InventoryReservations, ReservationDecision"]
         Impl["internal: DefaultInventoryReservations"]
         Repo["internal: StockRepository / StockEntity"]
@@ -35,23 +35,23 @@ flowchart LR
         Impl --> Repo
     end
     Order -->|"inventory::reservations"| API
-    Order -.->|không được phép| Impl
-    Order -.->|không được phép| Repo
+    Order -.->|not allowed| Impl
+    Order -.->|not allowed| Repo
 ```
 
-Phần API được chọn có ranh giới riêng, dù toàn bộ ứng dụng vẫn biên dịch và chạy trong cùng JVM.
+The chosen API section has its own boundary, even though the whole application compiles and runs in the same JVM.
 
-## 2. Hiểu đúng khái niệm “mở” trong Spring Modulith
+## 2. Understanding "open" accurately in Spring Modulith
 
-Với cấu trúc module mặc định, các package con trực tiếp của package chứa lớp `@SpringBootApplication` thường được nhận diện là các **application module**. Spring Modulith xem một module là **closed** theo mặc định: mã thuộc các **subpackage** của module không tự trở thành API cho module khác.
+With default module layout, direct subpackages of the package containing `@SpringBootApplication` are recognized as **application modules**. Spring Modulith treats a module as **closed** by default: code inside a module's **subpackages** does not automatically become API for other modules.
 
-Ví dụ với lớp khởi động `com.acme.store.StoreApplication`:
+Example with startup class `com.acme.store.StoreApplication`:
 
 ```text
 com.acme.store
 ├── StoreApplication.java
 ├── inventory/                         ← application module: inventory
-│   ├── InventoryInformation.java      ← API mặc định nếu là kiểu public
+│   ├── InventoryInformation.java      ← default API if public type
 │   ├── reservations/
 │   │   ├── package-info.java         ← @NamedInterface("reservations")
 │   │   ├── InventoryReservations.java
@@ -65,51 +65,51 @@ com.acme.store
     └── OrderPlacementService.java
 ```
 
-Cần phân biệt ba loại “công khai”:
+Distinguish three kinds of "public":
 
-| Phạm vi | Quy tắc | Ví dụ |
+| Scope | Rule | Example |
 | --- | --- | --- |
-| **Java visibility** | `public` cho phép các package Java khác nhìn thấy kiểu theo luật ngôn ngữ và classpath | `public class StockRepository` vẫn có thể được Java import |
-| **API mặc định của module** | Kiểu public ở package gốc của closed module được xem là API mặc định (*unnamed interface*) | `inventory.InventoryInformation` |
-| **Named interface** | Đánh dấu một package bằng `@NamedInterface` để công bố các kiểu thích hợp trong package đó | `inventory.reservations.InventoryReservations` |
+| **Java visibility** | `public` lets other Java packages see the type under language and classpath rules | `public class StockRepository` can still be imported in Java |
+| **Module's default API** | Public types in the root package of a closed module are considered the default API (*unnamed interface*) | `inventory.InventoryInformation` |
+| **Named interface** | Annotating a package with `@NamedInterface` exposes eligible types within that package | `inventory.reservations.InventoryReservations` |
 
-Một kiểu `public` ở `inventory.internal` có thể qua được bước biên dịch Java nhưng vẫn **vi phạm ranh giới kiến trúc** khi `order` phụ thuộc vào nó. Ngược lại, `@NamedInterface` không làm class package-private thành `public` về mặt Java.
+A `public` type in `inventory.internal` may pass Java compilation yet still **violate architectural boundaries** when `order` depends on it. Conversely, `@NamedInterface` does not make package-private classes `public` in Java.
 
-Cách giải quyết là **giữ `inventory` là closed module**, chỉ thêm một điểm tiếp xúc chính thức trong `inventory.reservations`.
+The solution is to **keep `inventory` as a closed module**, adding only one official touchpoint in `inventory.reservations`.
 
-### Vì sao không chuyển toàn bộ module thành open?
+### Why not switch the entire module to open?
 
-Spring Modulith còn có chế độ **open module**, phù hợp với một số giai đoạn chuyển đổi hệ thống cũ khi chưa thể siết chặt mọi phụ thuộc. Chế độ đó nới lỏng việc truy cập các phần bên trong module, nên không đáp ứng tốt mục tiêu *chỉ cho module khác dùng API đặt giữ hàng*.
+Spring Modulith also provides an **open module** mode, suited for certain stages of legacy system migration when all dependencies cannot yet be tightened. That mode relaxes access to internal parts of the module, so it does not fit the goal of *allowing other modules to use only the reservation API*.
 
-| Lựa chọn | Phần module khác có thể phụ thuộc | Phù hợp khi |
+| Option | What other modules can depend on | Best suited when |
 | --- | --- | --- |
-| Closed module + API mặc định | Các kiểu thuộc package gốc công khai, tùy giới hạn phía tiêu thụ | API có quy mô nhỏ và nằm ở package gốc |
-| **Closed module + named interface** | Một hoặc nhiều package hợp đồng được công bố có chủ đích | Cần phân chia bề mặt API, giữ các phần còn lại nội bộ |
-| Open module | Phạm vi nội bộ được nới rộng so với closed module | Cần từng bước chuyển đổi ứng dụng cũ có nhiều phụ thuộc chéo |
+| Closed module + default API | Public types in the root package, subject to consumer restrictions | The API is small and sits in the root package |
+| **Closed module + named interface** | One or more intentionally exposed contract packages | You need to partition the API surface while keeping everything else internal |
+| Open module | Broader internal access compared to closed modules | Incrementally migrating a legacy app with many cross-dependencies |
 
-**Đừng cấu hình module thành open chỉ để sửa một import vi phạm.** Điều nên làm là tìm năng lực nghiệp vụ cần chia sẻ và thiết kế named interface thích hợp.
+**Do not configure a module as open just to fix a single violating import.** What you should do is identify the business capability to share and design an appropriate named interface.
 
-## 3. Bước 1: tạo package hợp đồng nhỏ và rõ nghĩa
+## 3. Step 1: create a small, well-named contract package
 
-Hãy đặt hợp đồng ở package riêng:
+Place the contract in a dedicated package:
 
 ```text
 src/main/java/com/acme/store/inventory/reservations/
 ```
 
-Package này **không** chứa entity JPA, repository, service implementation hoặc helper kỹ thuật. Nó chỉ chứa các kiểu mà `order` thực sự cần biết.
+This package does **not** contain JPA entities, repositories, service implementations, or technical helpers. It contains only the types `order` actually needs to know.
 
-Định nghĩa dữ liệu kết quả:
+Define the result data:
 
 ```java
 // ReservationDecision.java
 package com.acme.store.inventory.reservations;
 
 /**
- * Kết quả yêu cầu giữ hàng.
+ * Outcome of a stock reservation request.
  *
- * @param accepted true nếu việc đặt giữ được chấp nhận
- * @param reasonCode mã kết quả thuộc hợp đồng công khai
+ * @param accepted true if the reservation was accepted
+ * @param reasonCode result code belonging to the public contract
  */
 public record ReservationDecision(
         boolean accepted,
@@ -117,64 +117,64 @@ public record ReservationDecision(
 ) {}
 ```
 
-Định nghĩa hợp đồng nghiệp vụ:
+Define the business contract:
 
 ```java
 // InventoryReservations.java
 package com.acme.store.inventory.reservations;
 
-/** API yêu cầu giữ hàng mà các module khác được phép sử dụng. */
+/** Stock reservation request API permitted for other modules. */
 public interface InventoryReservations {
 
     /**
-     * Yêu cầu giữ một lượng hàng theo SKU.
+     * Request reserving a quantity of stock by SKU.
      *
-     * @param sku mã hàng hợp lệ
-     * @param quantity số lượng dương
-     * @return quyết định được chuẩn hóa cho người tiêu thụ
+     * @param sku valid item SKU
+     * @param quantity positive quantity
+     * @return standardized decision for consumers
      */
     ReservationDecision reserve(String sku, int quantity);
 }
 ```
 
-Ví dụ này cố ý giới hạn kiểu xuất hiện trong chữ ký ở `String`, `int` và `ReservationDecision`. Người tiêu thụ không phải biết `StockEntity`, kiểu khóa chính của repository hay ngoại lệ kỹ thuật nội bộ.
+This example intentionally limits types appearing in the signature to `String`, `int`, and `ReservationDecision`. Consumers do not have to know `StockEntity`, repository primary-key types, or internal technical exceptions.
 
-**Chú ý nghiệp vụ:** việc giữ hàng thực tế còn có transaction, đồng thời, idempotency, khả năng hết hàng và chính sách hoàn tác. Bài này chỉ định nghĩa **hình dạng hợp đồng**; những bảo đảm đó phải được mô tả rõ và kiểm thử riêng trong một hệ thống thực tế.
+**Business note:** real-world reservations also involve transactions, concurrency, idempotency, out-of-stock scenarios, and compensation policies. This lesson only defines the **contract shape**; those guarantees must be explicitly documented and tested separately in a real system.
 
-## 4. Bước 2: đánh dấu đúng package bằng `@NamedInterface`
+## 4. Step 2: mark the exact package with `@NamedInterface`
 
-Tạo file **`src/main/java/com/acme/store/inventory/reservations/package-info.java`**:
+Create **`src/main/java/com/acme/store/inventory/reservations/package-info.java`**:
 
 ```java
 /**
- * Hợp đồng đặt giữ hàng dành cho các application module khác.
+ * Stock reservation contract for other application modules.
  *
- * <p>Chỉ công bố InventoryReservations và ReservationDecision.
- * Dữ liệu tồn kho, repository và chiến lược phân bổ thuộc
- * phần triển khai nội bộ của inventory.
+ * <p>Exposes only InventoryReservations and ReservationDecision.
+ * Stock data, repositories, and allocation strategies belong to
+ * inventory's internal implementation.
  */
 @org.springframework.modulith.NamedInterface("reservations")
 package com.acme.store.inventory.reservations;
 ```
 
-Ý nghĩa của từng phần:
+Role of each element:
 
-| Thành phần | Vai trò |
+| Element | Role |
 | --- | --- |
-| `package com.acme.store.inventory.reservations;` | Xác định chính xác package Java muốn công bố |
-| `@NamedInterface("reservations")` | Đặt tên logic cho một phần API của module `inventory` |
-| `inventory::reservations` | Cú pháp đầy đủ mà module khác dùng khi khai báo `allowedDependencies` |
-| JavaDoc | Giải thích cho con người biết trách nhiệm và giới hạn của hợp đồng |
+| `package com.acme.store.inventory.reservations;` | Identifies the exact Java package to expose |
+| `@NamedInterface("reservations")` | Assigns a logical name to a portion of the `inventory` module's API |
+| `inventory::reservations` | Full syntax other modules use when declaring `allowedDependencies` |
+| JavaDoc | Explains the contract's responsibilities and boundaries to humans |
 
-Sau khai báo này, **các kiểu đủ điều kiện trong chính package được đánh dấu** thuộc named interface `reservations`. Việc gắn annotation ở `inventory.reservations` không đồng nghĩa với công bố toàn bộ `inventory.internal` hay mọi package con khác.
+After this declaration, **eligible types within the marked package itself** belong to the `reservations` named interface. Placing the annotation on `inventory.reservations` does not mean exposing all of `inventory.internal` or any other subpackage.
 
-Nếu còn nhiều kiểu public trong `inventory.reservations`, chúng cũng có thể trở thành phần API được công bố. Vì vậy, đừng thêm `ReservationDebugHelper`, mapper hoặc adapter vào package chỉ vì tiện tổ chức file. Giữ package API nhỏ để tập hợp kiểu được phép sử dụng luôn rõ ràng.
+If additional public types live in `inventory.reservations`, they can also become part of the exposed API. Therefore, do not put `ReservationDebugHelper`, mappers, or adapters into the package merely for file organization convenience. Keep the API package small so the set of usable types remains crystal clear.
 
-**Giá trị của annotation là tên giao diện, không phải đường dẫn Java đầy đủ**. Ví dụ `"reservations"` được tham chiếu dưới dạng `inventory::reservations`; không cần điền `"com.acme.store.inventory.reservations"` vào annotation.
+**The annotation value is the interface name, not the full Java path.** For example, `"reservations"` is referenced as `inventory::reservations`; do not write `"com.acme.store.inventory.reservations"` in the annotation.
 
-## 5. Bước 3: giữ implementation và repository ở bên trong module
+## 5. Step 3: keep implementations and repositories inside the module
 
-Phần triển khai có thể nằm ở `inventory.internal`:
+The implementation can reside in `inventory.internal`:
 
 ```java
 // DefaultInventoryReservations.java
@@ -193,22 +193,22 @@ class DefaultInventoryReservations implements InventoryReservations {
             return new ReservationDecision(false, "INVALID_REQUEST");
         }
 
-        // Minh họa hợp đồng; hệ thống thật cần kiểm tra tồn kho,
-        // transaction và tránh tranh chấp cập nhật đồng thời.
+        // Illustrates the contract; a real system must check stock,
+        // transactions, and prevent concurrent update conflicts.
         return new ReservationDecision(true, "ACCEPTED");
     }
 }
 ```
 
-Class được đặt **package-private**, vì bản thân nó không phải API cần công bố. Nếu framework hoặc cấu hình thực tế yêu cầu implementation `public`, việc đặt nó trong subpackage nội bộ vẫn giúp test kiến trúc bảo vệ ranh giới module.
+The class is **package-private** because it is not itself an API to expose. If a framework or real configuration requires a `public` implementation, placing it inside an internal subpackage still lets architecture tests protect the module boundary.
 
-`@Service` cho Spring biết đây là một bean. `@NamedInterface` cho Spring Modulith biết nhóm kiểu nào là API của module. **Hai mục đích khác nhau**: không cần đặt implementation vào package công khai chỉ để Spring quản lý hoặc inject bean.
+`@Service` tells Spring this is a bean. `@NamedInterface` tells Spring Modulith which group of types is the module API. **Two separate purposes**: there is no need to place the implementation in a public package just so Spring can manage or inject the bean.
 
-Một số implementation thực tế sử dụng `StockRepository` và `StockEntity`. Các kiểu này tiếp tục nằm ở `inventory.internal`; mọi thao tác lưu trữ diễn ra trong module chủ sở hữu.
+Real implementations will use `StockRepository` and `StockEntity`. Those types remain in `inventory.internal`; all persistence operations happen inside the owning module.
 
-## 6. Bước 4: giới hạn module tiêu thụ chỉ được dùng `inventory::reservations`
+## 6. Step 4: restrict the consuming module to use only `inventory::reservations`
 
-Module `order` chỉ có quyền phụ thuộc vào API đặt giữ hàng đã được `inventory` công bố. Tạo `src/main/java/com/acme/store/order/package-info.java`:
+The `order` module should only have permission to depend on the reservation API exposed by `inventory`. Create `src/main/java/com/acme/store/order/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -217,7 +217,7 @@ Module `order` chỉ có quyền phụ thuộc vào API đặt giữ hàng đã 
 package com.acme.store.order;
 ```
 
-Với cấu hình trên, service ở `order` có thể sử dụng hợp đồng:
+With this configuration, the service in `order` can use the contract:
 
 ```java
 // OrderPlacementService.java
@@ -243,57 +243,57 @@ public class OrderPlacementService {
 }
 ```
 
-Tên `tryReserveForOrder` phản ánh việc gọi `reserve` có thể thay đổi trạng thái. Trong nghiệp vụ thực tế, phải có cơ chế bù trừ hoặc giải phóng giữ hàng nếu đơn không được tạo; đây là phần **hành vi** cần kiểm thử tích hợp sau khi ranh giới kiến trúc đã rõ.
+The name `tryReserveForOrder` reflects that calling `reserve` can mutate state. In real business flows, there must be compensation or reservation-release logic if the order fails to create; this is **behavioral** logic requiring integration tests once architectural boundaries are clear.
 
-Đối chiếu các phụ thuộc:
+Comparing dependencies:
 
-| Tham chiếu từ `order` | Thuộc phần nào của `inventory`? | Hợp lệ khi chỉ cho phép `inventory::reservations`? |
+| Reference from `order` | Which part of `inventory`? | Valid when only `inventory::reservations` is permitted? |
 | --- | --- | --- |
-| `inventory.reservations.InventoryReservations` | Named interface `reservations` | **Có** |
-| `inventory.reservations.ReservationDecision` | Named interface `reservations` | **Có** |
-| `inventory.internal.StockRepository` | Nội bộ closed module | **Không** |
-| `inventory.internal.DefaultInventoryReservations` | Implementation nội bộ | **Không** |
-| `inventory.InventoryInformation` | API mặc định ở package gốc | **Không** với danh sách cho phép hiện tại |
-| `inventory.events.StockChanged` nếu thuộc named interface `events` | Một named interface khác | **Không** với danh sách cho phép hiện tại |
+| `inventory.reservations.InventoryReservations` | Named interface `reservations` | **Yes** |
+| `inventory.reservations.ReservationDecision` | Named interface `reservations` | **Yes** |
+| `inventory.internal.StockRepository` | Closed module internal | **No** |
+| `inventory.internal.DefaultInventoryReservations` | Internal implementation | **No** |
+| `inventory.InventoryInformation` | Default API in root package | **No** with the current allowlist |
+| `inventory.events.StockChanged` if in named interface `events` | Another named interface | **No** with the current allowlist |
 
-Điểm quan trọng: **một kiểu thuộc API được công bố chưa có nghĩa mọi module đều được dùng nó**. `@NamedInterface` xác định *module cung cấp công bố gì*; `allowedDependencies` xác định *module tiêu thụ chấp nhận phụ thuộc vào phần nào*.
+Key point: **a type belonging to an exposed API does not mean every module can use it**. `@NamedInterface` specifies *what the providing module exposes*; `allowedDependencies` specifies *what the consuming module accepts depending on*.
 
-Nếu bỏ `allowedDependencies` ở `order`, các API khác được `inventory` công bố có thể cũng trở thành đích phụ thuộc hợp lệ, nhưng những kiểu nội bộ của closed module vẫn không tự được phép sử dụng. Với mục tiêu giới hạn chính xác, hãy khai báo `inventory::reservations` tường minh.
+If `allowedDependencies` is omitted on `order`, other APIs exposed by `inventory` may also become valid dependency targets, though internal types of a closed module are still not automatically permitted. For strict scoping, declare `inventory::reservations` explicitly.
 
-## 7. Không vô tình mở API mặc định
+## 7. Do not accidentally open the default API
 
-Ngay cả khi đã tạo named interface, **các kiểu public ở package gốc `inventory` vẫn là API mặc định** của một closed module. Đây là một cách mở rộng bề mặt API khác mà người phát triển dễ bỏ qua.
+Even after creating a named interface, **public types in the root package `inventory` remain the default API** of a closed module. This is another way developers easily widen the API surface unintentionally.
 
-Ví dụ sau không nên làm chỉ để các module khác import được repository:
+Do not do the following just so other modules can import a repository:
 
 ```text
 inventory/
-├── StockRepository.java  ← public, ở package gốc: vô tình nằm trong API mặc định
+├── StockRepository.java  ← public, in root package: accidentally part of the default API
 └── reservations/
     └── ...
 ```
 
-Hãy giữ `StockRepository` trong `inventory.internal`. Bất kỳ kiểu nào bắt buộc public ở package gốc cũng nên được review như một phần **hợp đồng công bố**, ngay cả khi không có `@NamedInterface`.
+Keep `StockRepository` in `inventory.internal`. Any type that must be `public` in the root package should be reviewed as part of the **exposed contract**, even without `@NamedInterface`.
 
-Nếu `order` chỉ được phụ thuộc `inventory::reservations`, nó vẫn không được dùng một kiểu API gốc `inventory.InventoryInformation` vì kiểu đó thuộc giao diện mặc định, **khác với named interface `reservations`**.
+If `order` is only permitted to depend on `inventory::reservations`, it still cannot use a root-API type like `inventory.InventoryInformation` because that type belongs to the default interface, **distinct from the `reservations` named interface**.
 
-Các tùy chọn phụ thuộc cần hiểu đúng:
+Dependency options to understand accurately:
 
-| Giá trị trên module tiêu thụ | Phạm vi cần lưu ý |
+| Value on consuming module | Scope to note |
 | --- | --- |
-| `"inventory::reservations"` | Chỉ named interface `reservations` |
-| `"inventory"` | API mặc định của `inventory`, không có nghĩa mọi named interface |
-| `"inventory::*"` | Các named interface được khai báo tường minh, không bao gồm API mặc định |
-| `"inventory::**"` | Toàn bộ API đã công bố của `inventory`: API mặc định cùng các named interface |
-| Không có `allowedDependencies` | Không đặt hạn chế theo danh sách trên module tiêu thụ; ranh giới API closed module vẫn áp dụng |
+| `"inventory::reservations"` | Only the `reservations` named interface |
+| `"inventory"` | `inventory`'s default API, not all named interfaces |
+| `"inventory::*"` | Explicitly declared named interfaces, excluding the default API |
+| `"inventory::**"` | All exposed APIs of `inventory`: default API plus named interfaces |
+| No `allowedDependencies` | No allowlist restriction on the consuming module; closed-module API boundaries still apply |
 
-Không dùng wildcard chỉ để hết lỗi kiểm chứng kiến trúc. Nếu có thêm một nhu cầu hợp lệ, hãy xem cần bổ sung named interface nào và giữ danh sách đủ hẹp.
+Do not use wildcards merely to clear an architecture test failure. If a new valid need arises, determine which named interface to add and keep the allowlist sufficiently narrow.
 
-## 8. Kiểm chứng ranh giới bằng `ApplicationModules.verify()`
+## 8. Verifying boundaries with `ApplicationModules.verify()`
 
-Đây là bước biến tuyên bố thiết kế thành **kiểm tra tự động**.
+This step turns design declarations into **automated checks**.
 
-Giả sử `StoreApplication` là lớp `@SpringBootApplication` trong package `com.acme.store`. Viết một bài test JUnit:
+Suppose `StoreApplication` is the `@SpringBootApplication` class in `com.acme.store`. Write a JUnit test:
 
 ```java
 // src/test/java/com/acme/store/ModulithArchitectureTest.java
@@ -311,34 +311,34 @@ class ModulithArchitectureTest {
 }
 ```
 
-Bài test phân tích mô hình các module được Spring Modulith nhận diện từ ứng dụng. Trong những quy tắc trọng yếu, `verify()` phát hiện các phụ thuộc chéo module không hợp lệ, các tham chiếu vượt giới hạn `allowedDependencies` và chu trình phụ thuộc module. Test này **không cần truy vấn database hay khởi động toàn bộ Spring ApplicationContext** chỉ để kiểm tra ranh giới cấu trúc.
+The test analyzes the module model recognized by Spring Modulith from the application. Among its core rules, `verify()` detects invalid cross-module dependencies, references exceeding `allowedDependencies`, and module dependency cycles. This test **does not need to query a database or boot the entire Spring ApplicationContext** just to check structural boundaries.
 
-### Bộ tình huống kiểm chứng
+### Verification scenario set
 
-Để học cách phân biệt nguyên nhân, mỗi lần tạo **một thay đổi** rồi chạy lại `ModulithArchitectureTest`:
+To learn how to distinguish causes, make **one change** at a time and re-run `ModulithArchitectureTest`:
 
-| Tình huống | Thay đổi | Kết quả mong đợi |
+| Scenario | Change | Expected result |
 | --- | --- | --- |
-| **A — Hợp lệ** | `order` chỉ sử dụng `InventoryReservations` và `ReservationDecision` | PASS nếu không có vi phạm ở module khác |
-| **B — Chạm nội bộ** | `order` tham chiếu một kiểu public ở `inventory.internal` | FAIL: kiểu chưa được `inventory` công bố |
-| **C — Dùng API mặc định** | `order` tham chiếu `inventory.InventoryInformation` | FAIL: `order` chỉ được dùng `inventory::reservations` |
-| **D — Dùng interface khác** | `order` tham chiếu `inventory::events`, nếu API ấy có tồn tại | FAIL: ngoài danh sách `allowedDependencies` |
-| **E — Bỏ đánh dấu package** | Tạm bỏ `@NamedInterface("reservations")` nhưng vẫn dùng API trong `order` | FAIL: subpackage không còn là API được công bố |
-| **F — Quay lại đúng** | Khôi phục annotation, quyền phụ thuộc, bỏ mọi import nội bộ | PASS nếu toàn bộ kiến trúc hợp lệ |
+| **A — Valid** | `order` uses only `InventoryReservations` and `ReservationDecision` | PASS if no violations exist in other modules |
+| **B — Touching internal** | `order` references a public type in `inventory.internal` | FAIL: type is not exposed by `inventory` |
+| **C — Using default API** | `order` references `inventory.InventoryInformation` | FAIL: `order` may only use `inventory::reservations` |
+| **D — Using another interface** | `order` references `inventory::events`, if such an API exists | FAIL: outside the `allowedDependencies` list |
+| **E — Removing package marker** | Temporarily remove `@NamedInterface("reservations")` while keeping usage in `order` | FAIL: subpackage is no longer an exposed API |
+| **F — Back to valid** | Restore annotation and dependency permission, remove all internal imports | PASS if the entire architecture is valid |
 
-Để phân biệt lỗi Java với lỗi kiến trúc trong trường hợp B, dùng một kiểu nội bộ `public` để mã biên dịch được rồi **thực sự tham chiếu** nó (trong field/constructor/phương thức). Chỉ thêm dòng `import` không được dùng có thể không tạo phụ thuộc đủ rõ để phép phân tích kiến trúc phát hiện.
+To separate Java errors from architectural errors in scenario B, use a `public` internal type so the code compiles and **actually reference** it (in a field/constructor/method). Adding an unused `import` line alone may not create a dependency clear enough for architectural analysis to detect.
 
-Ví dụ một tham chiếu **sai**:
+Example of a **wrong** reference:
 
 ```java
-// Ví dụ phản chứng; không đưa vào mã sản xuất.
+// Counterexample; do not include in production code.
 package com.acme.store.order;
 
 import com.acme.store.inventory.internal.StockRepository;
 
 class BadOrderImplementation {
 
-    // Chỉ minh họa khi StockRepository là kiểu public.
+    // Illustrated only when StockRepository is a public type.
     private final StockRepository repository;
 
     BadOrderImplementation(StockRepository repository) {
@@ -347,27 +347,27 @@ class BadOrderImplementation {
 }
 ```
 
-Nếu `StockRepository` là package-private, lỗi biên dịch Java sẽ xảy ra trước khi JUnit chạy. Bài thực hành có thể dùng một kiểu `public` giả lập trong package `internal` để quan sát rõ lỗi do `ApplicationModules.verify()`.
+If `StockRepository` is package-private, a Java compilation error occurs before JUnit runs. In practice exercises, you can use a simulated `public` type inside the `internal` package to clearly observe the failure from `ApplicationModules.verify()`.
 
-Các kết quả trong bảng là **kỳ vọng kiểm chứng**, không phải báo cáo đã chạy test trong một ứng dụng cụ thể.
+The results in the table are **verification expectations**, not a test run report from a specific application.
 
-### Vì sao không “sửa” bằng cách chuyển module sang open?
+### Why not "fix" it by switching the module to open?
 
-Khi kiểm chứng báo `order -> inventory.internal.StockRepository` là sai, chuyển `inventory` thành open hoặc đưa repository lên package gốc có thể nới được giới hạn, nhưng cũng làm module khác phụ thuộc vào cấu trúc dữ liệu mà `inventory` cần sở hữu. Sửa đúng là cho `order` gọi một hợp đồng `InventoryReservations` có ngữ nghĩa nghiệp vụ và để `inventory` tự thao tác repository.
+When verification reports `order -> inventory.internal.StockRepository` as invalid, making `inventory` open or moving the repository to the root package may relax the constraint, yet it also couples other modules to data structures that `inventory` must own. The proper fix is having `order` call a semantically meaningful `InventoryReservations` contract while `inventory` accesses the repository itself.
 
-## 9. Kiểm thử hành vi bổ sung cho ranh giới đã công bố
+## 9. Additional behavioral testing for exposed boundaries
 
-Tách biệt **hợp lệ về cấu trúc** và **đúng về chức năng**:
+Separate **structural validity** from **functional correctness**:
 
-| Kiểu kiểm thử | Kiểm tra điều gì? | Ví dụ |
+| Test kind | What does it check? | Example |
 | --- | --- | --- |
-| `ApplicationModules.verify()` | Phụ thuộc giữa các module có đi qua đúng API và không tạo chu trình? | `order` không tham chiếu `inventory.internal` |
-| `@ApplicationModuleTest` | Module có bootstrap và vận hành đúng trong phạm vi được chọn? | Bean `InventoryReservations` sẵn sàng khi test `inventory` |
-| Database/integration test | Đặt giữ hàng có nhất quán khi cập nhật repository/transaction? | Hai yêu cầu đồng thời không giữ quá số lượng tồn |
-| Event test | Sự kiện công bố được phát và xử lý đúng nghĩa? | Event `StockReserved` chỉ mang dữ liệu hợp đồng cần thiết |
-| Test tích hợp liên module | Luồng tạo đơn gọi module tồn kho qua hợp đồng đúng cách? | `order` xử lý `ReservationDecision` của `inventory` |
+| `ApplicationModules.verify()` | Do inter-module dependencies go through valid APIs without cycles? | `order` does not reference `inventory.internal` |
+| `@ApplicationModuleTest` | Does the module bootstrap and run properly within the chosen scope? | `InventoryReservations` bean is ready when testing `inventory` |
+| Database/integration tests | Is stock reservation consistent across repository/transaction updates? | Two concurrent requests do not over-reserve stock |
+| Event tests | Are exposed events published and handled properly? | `StockReserved` event carries only required contract data |
+| Cross-module integration tests | Does order creation call inventory properly through the contract? | `order` handles `inventory`'s `ReservationDecision` |
 
-Có thể kiểm thử module `inventory` bằng `@ApplicationModuleTest` và inject hợp đồng công khai:
+You can test the `inventory` module with `@ApplicationModuleTest` and inject the public contract:
 
 ```java
 // src/test/java/com/acme/store/inventory/InventoryModuleTest.java
@@ -393,83 +393,83 @@ class InventoryModuleTest {
 }
 ```
 
-Test này minh họa khả năng nạp bean của module, **không phải phép thay thế cho `verify()`**. Trong ứng dụng thực tế, nếu adapter dùng JPA/database, cần thiết lập datasource test phù hợp; tiếp tục bổ sung các tình huống hết hàng, số lượng không hợp lệ, tranh chấp đồng thời và rollback.
+This test illustrates module bean loading; it is **not a replacement for `verify()`**. In a real application, if the adapter uses JPA/a database, configure an appropriate test datasource; continue adding cases for out-of-stock, invalid quantities, concurrency conflicts, and rollbacks.
 
-Nếu module phát sự kiện cho module khác, hãy công bố **kiểu sự kiện** qua API mặc định hoặc một named interface riêng như `inventory::events`, rồi kiểm tra việc phát/nhận bằng test sự kiện. Bất kỳ module tiêu thụ nào có `allowedDependencies` phải khai báo đúng interface sự kiện mà nó cần, thay vì lấy toàn bộ `inventory` làm dependency.
+If a module publishes events to other modules, expose the **event type** through the default API or a dedicated named interface such as `inventory::events`, then verify publishing/receiving with event tests. Any consuming module with `allowedDependencies` must declare the exact event interface it needs rather than taking all of `inventory` as a dependency.
 
-## 10. Đưa kiểm chứng vào CI để khóa ranh giới
+## 10. Integrating verification into CI to lock boundaries
 
-Đặt `ModulithArchitectureTest` trong test suite của dự án và chạy cùng các bài test liên quan ở mỗi pull request. Ví dụ:
+Put `ModulithArchitectureTest` in the project's test suite and run it with related tests on every pull request. For example:
 
 ```bash
 ./gradlew test
 ```
 
-Với Maven:
+With Maven:
 
 ```bash
 mvn test
 ```
 
-Khi được cấu hình trong pipeline, một vi phạm ranh giới khiến bài test JUnit thất bại và **quality gate cần dừng việc hợp nhất thay đổi**. Dự án nên thực thi cả test kiến trúc lẫn các test module, sự kiện, database và tích hợp phù hợp với phạm vi thay đổi.
+When configured in a pipeline, a boundary violation causes the JUnit test to fail and the **quality gate must block merging the change**. The project should run both architecture tests and module, event, database, and integration tests matching the change scope.
 
-Trong code review, đặc biệt chú ý:
+During code review, pay close attention to:
 
-1. Có thêm kiểu public nào vào package `inventory.reservations` mà module ngoài không thực sự cần không?
-2. Có kiểu public mới trong package gốc `inventory` vô tình trở thành API mặc định không?
-3. Có API nào trả về `StockEntity`, exception nội bộ, hoặc các kiểu generic chứa cấu trúc persistence không?
-4. Có module tiêu thụ nào mở rộng `allowedDependencies` hoặc dùng wildcard chỉ để cho qua bài test không?
-5. Có thêm tham chiếu ngược `inventory -> order` khiến các module rơi vào vòng phụ thuộc không?
-6. Test hành vi có bảo vệ hợp đồng thật sự được công bố, đặc biệt transaction và thao tác thất bại không?
+1. Were any public types added to `inventory.reservations` that external modules do not truly need?
+2. Were any new public types placed in `inventory`'s root package, accidentally becoming default API?
+3. Does any API return `StockEntity`, internal exceptions, or generics containing persistence types?
+4. Did any consuming module widen `allowedDependencies` or use wildcards just to make a test pass?
+5. Was a reverse reference `inventory -> order` added that creates a dependency cycle?
+6. Do behavioral tests protect the truly exposed contract, especially transactions and failure paths?
 
-Bản thân `@NamedInterface` không ngăn reflection hoặc phụ thuộc động được hình thành từ tên class trong chuỗi; `verify()` chủ yếu kiểm tra cấu trúc tĩnh. Các tương tác không thể hiện rõ qua mã nguồn/bytecode cần được bao phủ bằng review và test tích hợp thích hợp.
+`@NamedInterface` itself does not prevent reflection or dynamic dependencies built from class names in strings; `verify()` primarily inspects static structure. Interactions not visible in source/bytecode should be covered through review and appropriate integration tests.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common design mistakes
 
-**1. “Có `public` rồi thì coi như package đã mở.”** Không chính xác. Modifier Java cho phép truy cập ở mức ngôn ngữ; closed module của Spring Modulith còn yêu cầu kiểu thuộc API được công bố và tuân thủ giới hạn của module tiêu thụ.
+**1. "Once it's `public`, the package is open."** Incorrect. Java modifiers permit language-level access; Spring Modulith closed modules also require types to belong to an exposed API and satisfy consuming module restrictions.
 
-**2. “Cứ đặt `@NamedInterface` trên package `internal` cho nhanh.”** Làm vậy đảo ngược mục tiêu: tên package `internal` phản ánh chi tiết triển khai, trong khi annotation biến phần ấy thành hợp đồng có thể được module khác sử dụng. Tốt hơn là thiết kế một package `reservations` riêng.
+**2. "Just put `@NamedInterface` on the `internal` package—it's faster."** That reverses the goal: the `internal` package name signals implementation details, whereas the annotation turns that package into a contract usable by other modules. It is better to design a dedicated `reservations` package.
 
-**3. “`@NamedInterface` tự công bố toàn bộ cây package của module.”** Không nên giả định như vậy. Xác định đúng package chứa kiểu cần chia sẻ, đánh dấu từng API cần công bố và kiểm chứng mô hình module; các subpackage kỹ thuật khác vẫn thuộc phần nội bộ trừ khi có khai báo phù hợp.
+**3. "`@NamedInterface` automatically exposes the module's entire package tree."** Do not assume that. Identify the exact package containing types to share, mark each API intended for exposure, and verify the module model; other technical subpackages remain internal unless configured accordingly.
 
-**4. “Đưa implementation vào package named interface để Spring thấy bean.”** Spring component scanning và việc công bố API module là hai vấn đề khác nhau. Giữ implementation ở `internal` rồi inject qua interface công khai.
+**4. "Put the implementation in the named interface package so Spring finds the bean."** Spring component scanning and exposing module APIs are two separate concerns. Keep implementations in `internal` and inject via the exposed interface.
 
-**5. “`inventory::reservations` cho phép dùng luôn API gốc của `inventory`.”** Không. Đây là quyền đến named interface được nêu tên. API gốc là phần công bố khác, cần được cho phép riêng nếu module tiêu thụ giới hạn bằng `allowedDependencies`.
+**5. "`inventory::reservations` also lets you use `inventory`'s root API."** No. That grants permission only to the named interface specified. The root API is a separate exposed surface and must be allowed explicitly if the consuming module restricts dependencies with `allowedDependencies`.
 
-**6. “Dùng `inventory::**` sẽ an toàn hơn vì test hết lỗi.”** Wildcard mở rộng quyền phụ thuộc vào nhiều API đã công bố; nó làm giảm giá trị của hợp đồng hẹp. Hãy bổ sung đúng named interface mới khi có nhu cầu hợp lệ.
+**6. "Using `inventory::**` is safer because tests stop failing."** Wildcards broaden dependency permissions across multiple exposed APIs, diminishing the value of narrow contracts. Add only the specific new named interface when a valid need arises.
 
-**7. “Test `verify()` PASS nghĩa là giữ hàng không bao giờ vượt tồn kho.”** Không. Test kiến trúc kiểm tra mô hình phụ thuộc; logic đồng thời, dữ liệu và transaction phải được kiểm chứng ở các bài test hành vi và tích hợp.
+**7. "A passing `verify()` test means reservations will never exceed stock."** No. Architecture tests verify the dependency model; concurrency, data integrity, and transaction logic must be verified in behavioral and integration tests.
 
-## 12. Bài thực hành tự kiểm chứng
+## 12. Self-verification exercise
 
-### Đề bài
+### Prompt
 
-Module `order` cần đặt giữ hàng thông qua module `inventory`. Bạn phải cho phép đúng năng lực `InventoryReservations.reserve(...)`, đồng thời bảo vệ `StockRepository`, `StockEntity` và adapter.
+The `order` module needs to reserve stock through the `inventory` module. You must allow strictly the `InventoryReservations.reserve(...)` capability while protecting `StockRepository`, `StockEntity`, and adapters.
 
-### Các bước
+### Steps
 
-1. **Thiết kế hợp đồng:** tạo `inventory.reservations.InventoryReservations` và `ReservationDecision` theo ví dụ. Mô tả rõ kết quả chấp nhận/từ chối và phạm vi dữ liệu được trả.
-2. **Công bố một package:** thêm `inventory/reservations/package-info.java` với `@NamedInterface("reservations")` và JavaDoc giải thích mục đích API.
-3. **Đóng phần còn lại:** đặt repository, entity, implementation ở `inventory.internal`; giữ module `inventory` ở chế độ closed.
-4. **Giới hạn người tiêu thụ:** trong `order/package-info.java` đặt `allowedDependencies = "inventory::reservations"`; tạo service gọi `InventoryReservations` qua constructor injection.
-5. **Xây dựng quality gate kiến trúc:** tạo JUnit test với `ApplicationModules.of(StoreApplication.class).verify()` và chạy baseline.
-6. **Tạo vi phạm có kiểm soát:** dùng một kiểu public giả lập trong `inventory.internal` từ `order`; quan sát lỗi kiến trúc rồi xóa phần mã sai.
-7. **Kiểm tra mở rộng API:** thử cho `order` sử dụng một kiểu public ở package gốc `inventory` hoặc một named interface khác; giải thích vì sao cấu hình hiện tại từ chối.
-8. **Khôi phục và kiểm thử hành vi:** chạy lại `verify()`, `@ApplicationModuleTest` cùng test database/tích hợp thích hợp cho nghiệp vụ giữ hàng. Đảm bảo CI dừng khi một test bắt buộc thất bại.
+1. **Design the contract:** create `inventory.reservations.InventoryReservations` and `ReservationDecision` following the example. Clearly document accepted/rejected outcomes and returned data scope.
+2. **Expose one package:** add `inventory/reservations/package-info.java` with `@NamedInterface("reservations")` and JavaDoc explaining the API's purpose.
+3. **Keep the rest closed:** place repositories, entities, and implementations in `inventory.internal`; keep `inventory` in closed mode.
+4. **Restrict the consumer:** in `order/package-info.java`, set `allowedDependencies = "inventory::reservations"`; create a service calling `InventoryReservations` via constructor injection.
+5. **Build the architectural quality gate:** create a JUnit test with `ApplicationModules.of(StoreApplication.class).verify()` and run the baseline.
+6. **Create controlled violations:** reference a simulated public type in `inventory.internal` from `order`; observe the architecture failure, then remove the invalid code.
+7. **Test API expansion:** try having `order` use a public type in `inventory`'s root package or another named interface; explain why the current configuration rejects it.
+8. **Restore and test behavior:** re-run `verify()`, `@ApplicationModuleTest`, and appropriate database/integration tests for stock reservation. Ensure CI fails when a mandatory test fails.
 
-### Đáp án định hướng
+### Guiding answers
 
-- **Vì sao `InventoryReservations` hợp lệ?** Vì nó nằm trong package được `inventory` công bố và `order` đã cho phép đúng `inventory::reservations`.
-- **Vì sao `StockRepository` bị từ chối?** Vì nó nằm trong phần nội bộ của closed module; `public` của Java không thay thế khai báo API kiến trúc.
-- **Vì sao kiểu API mặc định của `inventory` vẫn có thể bị từ chối?** Vì `order` chỉ cho phép named interface `reservations`, chưa cho phép API gốc.
-- **Nên xử lý ra sao nếu `order` cần thêm dữ liệu?** Bổ sung thao tác hoặc DTO có ngữ nghĩa vào hợp đồng được công bố (hoặc tạo named interface chuyên biệt nếu khác trách nhiệm), rồi cập nhật test và `allowedDependencies` phù hợp.
-- **Test `verify()` và `@ApplicationModuleTest` khác nhau ra sao?** `verify()` kiểm chứng cấu trúc phụ thuộc; `@ApplicationModuleTest` kiểm tra bootstrap và hành vi module trong phạm vi test.
+- **Why is `InventoryReservations` valid?** Because it sits in a package exposed by `inventory`, and `order` explicitly permits `inventory::reservations`.
+- **Why is `StockRepository` rejected?** Because it resides in the internal part of a closed module; Java's `public` does not substitute for architectural API declarations.
+- **Why can a default API type of `inventory` still be rejected?** Because `order` only allows the `reservations` named interface, not the root API.
+- **How should you handle `order` needing more data?** Add a semantically clear operation or DTO to the exposed contract (or create a dedicated named interface if responsibilities differ), then update tests and `allowedDependencies` accordingly.
+- **How do `verify()` and `@ApplicationModuleTest` differ?** `verify()` checks dependency structure; `@ApplicationModuleTest` verifies module bootstrapping and behavior within test scope.
 
-## 13. Ghi nhớ
+## 13. Takeaways
 
-Để **mở một package mà không biến toàn bộ module thành công khai**, hãy giữ application module ở chế độ **closed**, tạo một package hợp đồng nhỏ, công bố đúng package đó bằng **`@NamedInterface`**, và giới hạn module tiêu thụ bằng **`allowedDependencies = "module::interface"`**. Các kiểu triển khai và lưu trữ vẫn ở subpackage nội bộ. Kết hợp **`ApplicationModules.verify()`** trong CI với test module, sự kiện, database và tích hợp để vừa bảo vệ ranh giới vừa kiểm chứng hành vi.
+To **open a package without making the entire module public**, keep the application module in **closed** mode, create a small contract package, expose strictly that package with **`@NamedInterface`**, and restrict consuming modules with **`allowedDependencies = "module::interface"`**. Implementation and persistence types remain in internal subpackages. Combine **`ApplicationModules.verify()`** in CI with module, event, database, and integration tests both to protect boundaries and verify behavior.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith Reference — Application Modules và Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
+- [Spring Modulith Reference — Application Modules and Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

@@ -1,38 +1,38 @@
-# findById, existsById và truy cập bằng đủ thành phần khóa
+# findById, existsById, and Access Using All Key Components
 
-> **Chương:** Repository  
-> **Công nghệ:** Spring Data Cassandra, Apache Cassandra, Spring Boot, Java và CQL.  
-> **Trọng tâm:** hiểu chính xác ý nghĩa của ID trong `CassandraRepository` khi bảng dùng khóa chính tổng hợp; dùng `findById` và `existsById` đúng cách; tránh nhầm giữa tìm một row theo toàn bộ primary key với đọc nhiều row trong một partition.
+> **Chapter:** Repository  
+> **Technologies:** Spring Data Cassandra, Apache Cassandra, Spring Boot, Java, and CQL.  
+> **Focus:** accurately understand what ID means in `CassandraRepository` when a table uses a composite primary key; use `findById` and `existsById` properly; avoid confusing single-row lookup by full primary key with multi-row reads within a partition.
 
-## 1. Vì sao phải hiểu ID theo mô hình Cassandra?
+## 1. Why Must IDs Be Understood Through Cassandra's Model?
 
-Trong Spring Data Cassandra, repository giúp gọi những thao tác quen thuộc như `save`, `findById`, `existsById` và `deleteById`. Tên phương thức gần giống repository của các hệ quản trị khác, nhưng việc truy cập dữ liệu vẫn phải tuân theo **partition key** và **clustering columns** mà Cassandra sử dụng để phân phối và sắp xếp row.
+In Spring Data Cassandra, repositories expose familiar operations like `save`, `findById`, `existsById`, and `deleteById`. Method names resemble repositories in other databases, yet data access still must obey the **partition key** and **clustering columns** Cassandra uses to distribute and order rows.
 
-Giả sử hệ thống IoT ghi nhiều sự kiện của mỗi thiết bị. Product có hai yêu cầu khác nhau:
+Suppose an IoT system ingests many events per device. Product has two distinct requirements:
 
-1. **Chi tiết sự kiện:** mở đúng một sự kiện khi biết mã thiết bị, ngày UTC, thời điểm sự kiện và ID sự kiện.
-2. **Dòng thời gian:** xem 50 sự kiện mới nhất của thiết bị trong một ngày, rồi đọc tiếp các trang cũ hơn.
+1. **Event details:** open an exact event given device ID, UTC day, event timestamp, and event ID.
+2. **Timeline:** view the 50 latest events for a device on a given day, then load older pages.
 
-Hai yêu cầu này liên quan cùng bảng nhưng **không có cùng điều kiện truy vấn**. `findById` có ý nghĩa rõ ràng với yêu cầu thứ nhất: tìm một row theo **đủ thành phần primary key**. Yêu cầu thứ hai sử dụng **partition key** để lấy một nhóm row trong partition, nên cần query method riêng.
+Both requirements involve the same table, yet they **do not share the same query criteria**. `findById` has a clear meaning for the first requirement: finding one row by **all primary key components**. The second requirement uses the **partition key** to fetch a group of rows within a partition, so it needs a dedicated query method.
 
-Với Cassandra, khóa chính có thể là một cột hoặc gồm nhiều cột. Khi khóa chính gồm nhiều cột, đừng mặc định ID của entity chỉ là một UUID. Cũng không nên dùng `existsById` để “khóa” dữ liệu trước khi ghi: kết quả kiểm tra có thể thay đổi ngay sau khi phương thức trả về.
+In Cassandra, a primary key can be one column or multiple columns. When a primary key has multiple columns, never assume the entity ID is just a single UUID. Likewise, do not use `existsById` to "lock" data before writing: the check result can change immediately after the method returns.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc đúng cú pháp `PRIMARY KEY ((device_id, event_day), event_time, event_id)`.
-- Ánh xạ khóa tổng hợp thành một lớp `@PrimaryKeyClass`.
-- Khai báo `CassandraRepository<DeviceEvent, DeviceEventKey>` đúng kiểu ID.
-- Tạo `DeviceEventKey` đầy đủ trước khi gọi `findById` hoặc `existsById`.
-- Phân biệt đọc theo khóa đầy đủ và truy vấn timeline theo partition key.
-- Đánh giá tác động của consistency, retry, ghi upsert, timestamp precision và race condition.
-- Dùng `@Query`, `CassandraTemplate` hoặc `CqlSession` khi access pattern không còn là tìm đúng một row.
-- Viết kiểm thử và xử lý lỗi với mô hình dữ liệu phân tán.
+- Read the syntax `PRIMARY KEY ((device_id, event_day), event_time, event_id)` accurately.
+- Map a composite key to a `@PrimaryKeyClass` class.
+- Declare `CassandraRepository<DeviceEvent, DeviceEventKey>` with the right ID type.
+- Construct a complete `DeviceEventKey` before calling `findById` or `existsById`.
+- Distinguish full-key lookups from partition-key timeline queries.
+- Evaluate the impact of consistency, retries, upsert writes, timestamp precision, and race conditions.
+- Use `@Query`, `CassandraTemplate`, or `CqlSession` when the access pattern goes beyond finding a single exact row.
+- Write tests and handle errors under a distributed data model.
 
-## 2. Bảng CQL được thiết kế theo truy vấn
+## 2. Query-Driven CQL Table Design
 
-Ta lấy bảng `events_by_device_day` làm ví dụ xuyên suốt. DDL dưới đây dành cho Cassandra cục bộ một node:
+We use `events_by_device_day` as the running example. The DDL below targets a single-node local Cassandra instance:
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS telemetry
@@ -53,46 +53,46 @@ CREATE TABLE IF NOT EXISTS telemetry.events_by_device_day (
 ) WITH CLUSTERING ORDER BY (event_time DESC, event_id ASC);
 ~~~
 
-`SimpleStrategy` với replication factor 1 chỉ phù hợp ví dụ học tập. Cluster nhiều node/đa datacenter thường dùng `NetworkTopologyStrategy` với số replica phù hợp từng datacenter; phải đánh giá trên hạ tầng thật.
+`SimpleStrategy` with replication factor 1 is suitable only for learning examples. Multi-node/multi-datacenter clusters typically use `NetworkTopologyStrategy` with appropriate replica counts per datacenter; always evaluate against real infrastructure.
 
-Đọc khóa:
+Reading the key:
 
-| Thành phần | Vai trò trong Cassandra | Ý nghĩa |
+| Component | Role in Cassandra | Meaning |
 | --- | --- | --- |
-| `device_id` | Partition key, thành phần thứ nhất | Mã thiết bị |
-| `event_day` | Partition key, thành phần thứ hai | Bucket ngày UTC |
-| `event_time` | Clustering column thứ nhất, `DESC` | Sắp xếp mới nhất trước trong partition |
-| `event_id` | Clustering column thứ hai, `ASC` | Phân biệt sự kiện có cùng timestamp |
-| `event_type`, `payload`, `received_at` | Regular columns | Dữ liệu ứng dụng |
+| `device_id` | Partition key, first component | Device identifier |
+| `event_day` | Partition key, second component | UTC day bucket |
+| `event_time` | First clustering column, `DESC` | Orders newest first inside the partition |
+| `event_id` | Second clustering column, `ASC` | Distinguishes events sharing the same timestamp |
+| `event_type`, `payload`, `received_at` | Regular columns | Application data |
 
-Cặp `(device_id, event_day)` nằm **trong ngoặc đôi** của phần `PRIMARY KEY` vì đây là **partition key tổng hợp**. Hai cột `event_time` và `event_id` hoàn thiện **primary key của từng row**.
+The pair `(device_id, event_day)` sits **inside double parentheses** in the `PRIMARY KEY` clause because it is a **composite partition key**. The two columns `event_time` and `event_id` complete the **primary key of each row**.
 
-Mô hình trực quan:
+Visual model:
 
 ~~~text
-Partition (device A, ngày 2026-11-25)
+Partition (device A, day 2026-11-25)
     10:05:00 / event 3333...  -> BATTERY_LOW
     09:30:00 / event 2222...  -> TEMPERATURE
     08:00:00 / event 1111...  -> TEMPERATURE
 
-Partition (device A, ngày 2026-11-24)
+Partition (device A, day 2026-11-24)
     23:59:00 / event 4444...  -> TEMPERATURE
 
-Partition (device B, ngày 2026-11-25)
+Partition (device B, day 2026-11-25)
     10:20:00 / event 5555...  -> DISCONNECTED
 ~~~
 
-Trong ví dụ, muốn định vị **một row chính xác** của device A ngày 25, ta cần cả `event_time` và `event_id`. Muốn đọc **nhiều row** của device A ngày 25, chỉ cần xác định partition qua `device_id` và `event_day`, rồi áp dụng giới hạn theo thời gian hoặc `LIMIT`.
+In this example, to pinpoint **one exact row** for device A on the 25th, we need both `event_time` and `event_id`. To read **multiple rows** for device A on the 25th, we only need to identify the partition via `device_id` and `event_day`, then apply time bounds or `LIMIT`.
 
-## 3. Khóa đầy đủ, partition key và clustering key khác nhau
+## 3. Full Key, Partition Key, and Clustering Key Are Distinct
 
-Ba thuật ngữ cần được dùng nhất quán:
+Three terms should be used consistently:
 
-- **Partition key:** các cột quyết định nơi dữ liệu được phân phối. Trong bảng này là `device_id + event_day`.
-- **Clustering key/columns:** các cột sắp xếp row **bên trong partition** và phân biệt các row của cùng partition. Trong bảng này là `event_time + event_id`.
-- **Full primary key:** bao gồm **toàn bộ** partition key và clustering columns. Trong bảng này có bốn thành phần.
+- **Partition key:** the columns that determine where data is distributed. In this table, `device_id + event_day`.
+- **Clustering key/columns:** the columns that sort rows **within a partition** and distinguish rows inside the same partition. In this table, `event_time + event_id`.
+- **Full primary key:** includes **all** partition key and clustering columns. In this table, it has four components.
 
-CQL tìm đúng một row:
+CQL to find one exact row:
 
 ~~~sql
 SELECT *
@@ -103,7 +103,7 @@ WHERE device_id = 11111111-1111-4111-8111-111111111111
   AND event_id = 22222222-2222-4222-8222-222222222222;
 ~~~
 
-CQL đọc timeline một partition:
+CQL to read a partition timeline:
 
 ~~~sql
 SELECT *
@@ -113,7 +113,7 @@ WHERE device_id = 11111111-1111-4111-8111-111111111111
 LIMIT 50;
 ~~~
 
-CQL đọc một dải clustering time trong một partition:
+CQL to read a clustering time range within one partition:
 
 ~~~sql
 SELECT *
@@ -125,11 +125,11 @@ WHERE device_id = 11111111-1111-4111-8111-111111111111
 LIMIT 50;
 ~~~
 
-**Điểm dễ sai:** nếu bạn chỉ có `event_id`, bảng này **không** được thiết kế để tìm hiệu quả trên toàn cluster bằng ID ấy. `event_id` là clustering column thứ hai, nằm sau cả partition key và `event_time`. Tìm bằng `event_id` đơn lẻ cần một mô hình đọc khác nếu nghiệp vụ thường xuyên yêu cầu.
+**Common mistake:** if you only have `event_id`, this table is **not** designed to search efficiently cluster-wide by that ID alone. `event_id` is the second clustering column, sitting behind both the partition key and `event_time`. Looking up by `event_id` alone requires a separate read model if the business frequently needs it.
 
-## 4. Ánh xạ composite primary key bằng Spring Data Cassandra
+## 4. Mapping Composite Primary Keys with Spring Data Cassandra
 
-Sử dụng `@PrimaryKeyClass` và `@PrimaryKeyColumn` để ánh xạ bốn thành phần khóa thành một kiểu ID Java.
+Use `@PrimaryKeyClass` and `@PrimaryKeyColumn` to map the four key components into a single Java ID type.
 
 **`DeviceEventKey.java`**
 
@@ -211,20 +211,20 @@ public class DeviceEventKey implements Serializable {
 }
 ~~~
 
-**Giải thích annotation:**
+**Annotation breakdown:**
 
-- `@PrimaryKeyClass` đánh dấu một kiểu dùng để biểu diễn **khóa chính tổng hợp**.
-- `PrimaryKeyType.PARTITIONED` chỉ các cột của partition key.
-- `PrimaryKeyType.CLUSTERED` chỉ các cột clustering.
-- `ordinal` xác định thứ tự thành phần khóa trong từng nhóm và mapping.
-- `Ordering.DESCENDING/ASCENDING` khớp `CLUSTERING ORDER BY` trên bảng.
-- `equals` và `hashCode` giúp so sánh object ID theo **giá trị**, tránh phụ thuộc identity của Java object.
+- `@PrimaryKeyClass` marks a type used to represent a **composite primary key**.
+- `PrimaryKeyType.PARTITIONED` designates partition key columns.
+- `PrimaryKeyType.CLUSTERED` designates clustering columns.
+- `ordinal` defines the key component order within each group and mapping.
+- `Ordering.DESCENDING/ASCENDING` matches `CLUSTERING ORDER BY` on the table.
+- `equals` and `hashCode` compare ID objects by **value**, avoiding reliance on Java object identity.
 
-`UUID`, `LocalDate` và `Instant` lần lượt được ánh xạ sang `uuid`, `date` và `timestamp` qua cơ chế converter/driver tương ứng. Phải xác minh schema thực tế khớp những kiểu này, nhất là khi dự án có custom converter.
+`UUID`, `LocalDate`, and `Instant` are mapped to `uuid`, `date`, and `timestamp` respectively via the corresponding converter/driver mechanisms. Always verify that the actual schema matches these types, especially if the project defines custom converters.
 
-Trong Cassandra, trường khóa chính không được để null. Đừng truyền `DeviceEventKey` chứa `eventTime = null` với hy vọng repository hiểu đó là “truy vấn mọi sự kiện của ngày”. Đây là sai hợp đồng của `findById`.
+In Cassandra, primary key fields must not be null. Never pass a `DeviceEventKey` with `eventTime = null` hoping the repository will interpret it as "query all events for the day". That violates the contract of `findById`.
 
-## 5. Ánh xạ entity với khóa tổng hợp
+## 5. Mapping the Entity with a Composite Key
 
 **`DeviceEvent.java`**
 
@@ -274,9 +274,9 @@ public class DeviceEvent {
 }
 ~~~
 
-Trong trường hợp này, `@PrimaryKey` đặt trên trường `key` có **kiểu `DeviceEventKey`**, thay vì để `eventId` là `@Id` độc lập.
+In this case, `@PrimaryKey` is placed on the `key` field of **type `DeviceEventKey`**, rather than annotating `eventId` as a standalone `@Id`.
 
-Entity mô tả bảng `events_by_device_day`. Keyspace `telemetry` có thể đặt trong cấu hình Spring Boot:
+The entity describes `events_by_device_day`. The `telemetry` keyspace can be set in Spring Boot configuration:
 
 ~~~yaml
 spring:
@@ -288,9 +288,9 @@ spring:
     schema-action: none
 ~~~
 
-Tên datacenter phải đúng với Cassandra cluster đang chạy; `datacenter1` chỉ là ví dụ. `schema-action: none` giữ schema trong quy trình migration riêng; tạo keyspace/bảng trước khi sử dụng repository.
+The datacenter name must match the running Cassandra cluster; `datacenter1` is only an example. `schema-action: none` keeps schema management in a dedicated migration workflow; create the keyspace/table before using the repository.
 
-## 6. Khai báo CassandraRepository đúng kiểu ID
+## 6. Declaring CassandraRepository with the Correct ID Type
 
 **`DeviceEventRepository.java`**
 
@@ -302,25 +302,25 @@ public interface DeviceEventRepository
 }
 ~~~
 
-Tham số generic thứ nhất là **entity**; tham số thứ hai là **kiểu ID thực tế**. Vì `DeviceEvent` dùng composite key, ID của repository phải là `DeviceEventKey`.
+The first generic parameter is the **entity**; the second is the **actual ID type**. Because `DeviceEvent` uses a composite key, the repository's ID must be `DeviceEventKey`.
 
-Các thao tác kế thừa phổ biến:
+Common inherited operations:
 
-| API | Tham số | Kết quả | Ý nghĩa |
+| API | Parameter | Result | Meaning |
 | --- | --- | --- | --- |
-| `save(event)` | `DeviceEvent` chứa khóa đầy đủ | Entity sau thao tác save | Ghi dữ liệu theo primary key |
-| `findById(key)` | `DeviceEventKey` đầy đủ | `Optional<DeviceEvent>` | Tìm đúng một row theo khóa |
-| `existsById(key)` | `DeviceEventKey` đầy đủ | `boolean` | Kiểm tra hiện có row nhìn thấy theo truy vấn |
-| `deleteById(key)` | `DeviceEventKey` đầy đủ | `void` | Ghi xóa cho row theo khóa, chịu ngữ nghĩa tombstone |
-| `findAll()` | Không có điều kiện khóa | Tập entity | Cần tránh với bảng lớn; không phù hợp API lịch sử |
+| `save(event)` | `DeviceEvent` with full key | Entity after save | Writes data by primary key |
+| `findById(key)` | Full `DeviceEventKey` | `Optional<DeviceEvent>` | Finds one exact row by key |
+| `existsById(key)` | Full `DeviceEventKey` | `boolean` | Checks whether a row is currently visible to the query |
+| `deleteById(key)` | Full `DeviceEventKey` | `void` | Writes a delete for the row by key, subject to tombstone semantics |
+| `findAll()` | No key criteria | Collection of entities | Avoid on large tables; unsuitable for history APIs |
 
-`findById` và `existsById` không tự suy ra một khóa khác từ dữ liệu bên trong entity. Chúng hoạt động theo kiểu ID đã được xác định trong mapping. Việc truyền `eventId` đơn lẻ sẽ không đúng kiểu method, cũng không đủ khóa cho bảng này.
+`findById` and `existsById` do not infer a different key from fields inside the entity. They operate on the ID type defined in the mapping. Passing a lone `eventId` will neither compile against the method signature nor provide enough key components for this table.
 
-**Không nên sử dụng `findAll()` để triển khai “100 sự kiện gần nhất của thiết bị”.** Nó thiếu partition key, dễ dẫn tới truy vấn tốn kém hoặc không phù hợp. Việc phân trang trong Cassandra phải bắt đầu từ access pattern có partition key rõ ràng.
+**Do not use `findAll()` to implement "the 100 latest device events".** It lacks a partition key and easily leads to costly or invalid queries. Pagination in Cassandra must start from an access pattern with an explicit partition key.
 
-## 7. Gọi findById với đủ bốn thành phần khóa
+## 7. Calling findById with All Four Key Components
 
-Giả sử ứng dụng cần mở chi tiết sự kiện:
+Suppose the application needs to open event details:
 
 ~~~java
 import java.time.Instant;
@@ -341,24 +341,24 @@ DeviceEventKey key =
 Optional<DeviceEvent> found = repository.findById(key);
 ~~~
 
-Để đọc thuộc tính:
+To read properties:
 
 ~~~java
 DeviceEvent event = repository.findById(key)
     .orElseThrow(() -> new IllegalArgumentException(
-        "Không tìm thấy sự kiện với khóa đã cho"));
+        "Event not found for the given key"));
 
 String type = event.getEventType();
 String payload = event.getPayload();
 ~~~
 
-Thao tác tương ứng về ý nghĩa với `SELECT ... WHERE device_id = ? AND event_day = ? AND event_time = ? AND event_id = ?`. Cassandra có đầy đủ partition key để định tuyến, rồi xác định row bằng clustering columns.
+Semantically, this operation corresponds to `SELECT ... WHERE device_id = ? AND event_day = ? AND event_time = ? AND event_id = ?`. Cassandra has the full partition key for routing and then pinpoints the row via the clustering columns.
 
-### Vì sao event_day có mặt trong ID dù có event_time?
+### Why Is event_day Required in the ID Despite Having event_time?
 
-`event_day` là **một phần khóa phân vùng đã lưu**, không phải thông tin có thể bỏ đi khi gọi repository. Dù ứng dụng có thể tính nó từ `event_time`, vẫn phải **điền giá trị** vào đối tượng khóa.
+`event_day` is **a stored partition key component**, not optional context you can omit when calling the repository. Even though the application can derive it from `event_time`, it must still **populate** that value on the key object.
 
-Việc dùng ngày UTC theo `event_time` cần được thống nhất ở cả hai đường ghi/đọc. Ví dụ:
+Deriving the UTC day from `event_time` must be consistent across both write and read paths. For example:
 
 ~~~java
 LocalDate dayUtc = LocalDate.ofInstant(
@@ -366,17 +366,17 @@ LocalDate dayUtc = LocalDate.ofInstant(
     java.time.ZoneOffset.UTC);
 ~~~
 
-Nếu một request tính bucket theo múi giờ địa phương còn ingestion ghi theo UTC, `findById` có thể trả `Optional.empty()` dù event vẫn tồn tại ở bucket khác.
+If a read request computes the bucket in a local timezone while ingestion writes in UTC, `findById` may return `Optional.empty()` even though the event exists in another bucket.
 
-### Vì sao event_id không đủ?
+### Why Is event_id Not Enough?
 
-Trong mô hình đang xét, `event_id` đảm nhiệm phân biệt các row có timestamp trùng nhau. Nó **không** phải partition key. Nếu product muốn “tra sự kiện trên toàn hệ thống bằng eventId”, cần một bảng định vị như `event_location_by_id` với `event_id` là partition key, hoặc access pattern khác được kiểm chứng. Không thể bắt `findById` tự chạy một truy vấn toàn cluster để tìm row bằng duy nhất `event_id`.
+In the model under consideration, `event_id` distinguishes rows sharing the same timestamp. It is **not** the partition key. If Product wants to "look up an event system-wide by eventId", you need a lookup table such as `event_location_by_id` keyed by `event_id` as the partition key, or another verified access pattern. You cannot force `findById` to execute a cluster-wide scan to locate a row using only `event_id`.
 
-## 8. Chuẩn hóa timestamp khi tạo khóa
+## 8. Normalizing Timestamps When Building Keys
 
-Cassandra `timestamp` lưu thời gian với độ phân giải **millisecond**. `Instant` của Java hỗ trợ nanosecond. Nếu ingestion ghi một `Instant` có nanosecond rồi API dựng lại khóa từ giá trị chưa chuẩn hóa, ứng dụng có thể nhầm rằng hai thời điểm khác nhau dù dữ liệu lưu đã bị quy về millisecond.
+Cassandra `timestamp` stores time at **millisecond** resolution. Java's `Instant` supports nanoseconds. If ingestion writes an `Instant` with nanoseconds and an API later reconstructs the key from an unnormalized value, the application may think two timestamps differ even though the stored value was truncated to milliseconds.
 
-Đề xuất chuẩn hóa ngay ở biên ingest:
+Normalize right at the ingest boundary:
 
 ~~~java
 import java.time.Instant;
@@ -407,25 +407,25 @@ public final class EventKeys {
 }
 ~~~
 
-Cả writer và reader sử dụng chung quy tắc chuẩn hóa. Nếu API chấp nhận timestamp từ client, cần xác định chính sách rõ ràng: **yêu cầu đã chuẩn hóa**, hoặc chuẩn hóa ở một nơi và trả canonical timestamp cho client khi tạo event.
+Both writers and readers share the same normalization rule. If an API accepts timestamps from clients, define a clear policy: **require already-normalized timestamps**, or normalize in one place and return the canonical timestamp to the client upon event creation.
 
-Tránh tình huống:
+Avoid this mismatch:
 
 ~~~text
 Ingest:
   occurredAt = 2026-11-25T09:30:00.123456789Z
-  CQL lưu theo precision millisecond
+  CQL stores at millisecond precision
 
 Read:
   eventTime = 2026-11-25T09:30:00.123456789Z
-  không theo canonical timestamp của row
+  does not match the row's canonical timestamp
 ~~~
 
-Ngoài ra, hai event khác nhau có cùng millisecond vẫn được phân biệt bằng `event_id`. ID này cần **ổn định qua retry**; không tạo UUID mới mỗi lần client thử lại cùng một sự kiện.
+Furthermore, two distinct events within the same millisecond are still distinguished by `event_id`. This ID must be **stable across retries**; never generate a fresh UUID each time a client retries the same event.
 
-## 9. existsById trả lời câu hỏi nào?
+## 9. What Question Does existsById Answer?
 
-`existsById(key)` chỉ trả lời: với **khóa đầy đủ đang hỏi**, truy vấn kiểm tra ở thời điểm và consistency được sử dụng có thấy row hay không?
+`existsById(key)` only answers: for the **full key being queried**, did the check query at that moment and under that consistency level observe the row?
 
 ~~~java
 DeviceEventKey key = EventKeys.fromOccurredAt(
@@ -436,24 +436,24 @@ DeviceEventKey key = EventKeys.fromOccurredAt(
 boolean found = repository.existsById(key);
 
 if (found) {
-    // Ví dụ: UI có thể cho phép mở liên kết tới chi tiết sự kiện.
+    // Example: the UI can enable a link to event details.
 }
 ~~~
 
-Điều nó **không** đảm bảo:
+What it does **not** guarantee:
 
-- Không kiểm tra “đã có eventId này ở bất kỳ partition nào chưa?” nếu chỉ có `eventId`.
-- Không khóa row để lần ghi tiếp theo độc quyền.
-- Không đảm bảo kết quả vẫn đúng sau khi phương thức trả về.
-- Không đảm bảo đọc thấy bản ghi mới nhất nếu consistency/read topology không đáp ứng yêu cầu.
-- Không kiểm tra dữ liệu đã được đồng bộ sang những bảng projection khác.
-- Không biến “event tồn tại” thành “người dùng được phép đọc event”.
+- It does not check "does this eventId already exist in any partition?" if you only have `eventId`.
+- It does not lock the row for an exclusive subsequent write.
+- It does not guarantee the result remains true after the method returns.
+- It does not guarantee reading the latest record if consistency/read topology does not meet freshness requirements.
+- It does not check whether data has been synchronized to other projection tables.
+- It does not turn "event exists" into "user is authorized to read the event".
 
-**Không cần gọi `existsById` rồi `findById` cho cùng một request chỉ để tránh xử lý Optional.** Cách đó thực hiện thêm lượt truy cập database và có race giữa hai lần đọc. Nếu cần entity, gọi thẳng `findById` và xử lý `Optional`.
+**Never call `existsById` followed by `findById` in the same request just to avoid handling Optional.** That makes an extra database round trip and introduces a race between the two reads. If you need the entity, call `findById` directly and handle the `Optional`.
 
-## 10. Đừng dùng existsById làm cơ chế chống trùng
+## 10. Do Not Use existsById as a Deduplication Mechanism
 
-Đây là anti-pattern phổ biến:
+This is a common anti-pattern:
 
 ~~~java
 if (!repository.existsById(key)) {
@@ -462,7 +462,7 @@ if (!repository.existsById(key)) {
 }
 ~~~
 
-Giả sử hai worker cùng xử lý một sự kiện:
+Suppose two workers process the same event concurrently:
 
 ~~~text
 Worker A: existsById(key) -> false
@@ -471,11 +471,11 @@ Worker A: save(key)
 Worker B: save(key)
 ~~~
 
-Kết quả: cả hai worker có thể ghi, dù đều “kiểm tra trước”. Đây là **race condition kiểm tra rồi mới hành động**. `existsById` không cung cấp isolation hay compare-and-swap.
+Result: both workers can write, even though both "checked first". This is a **check-then-act race condition**. `existsById` provides neither isolation nor compare-and-swap.
 
-Ở Cassandra, ghi thông thường theo cùng primary key là **upsert**: nếu row đã tồn tại, những cột được ghi có thể được cập nhật theo ngữ nghĩa Cassandra. Với luồng event, cách đơn giản hơn thường là **thiết kế khóa ổn định và retry idempotent**, không thực hiện một lượt `existsById` trên mọi event.
+In Cassandra, ordinary writes with the same primary key are **upserts**: if the row already exists, written columns can be updated per Cassandra semantics. For event streams, a simpler pattern is usually **designing stable keys and idempotent retries**, rather than issuing an `existsById` read for every event.
 
-Nếu nghiệp vụ yêu cầu điều kiện chặt chẽ “**chỉ tạo nếu chưa tồn tại**”, đánh giá **lightweight transaction (LWT)** bằng CQL:
+If business logic strictly requires "**create only if not exists**", evaluate a **lightweight transaction (LWT)** in CQL:
 
 ~~~sql
 INSERT INTO telemetry.events_by_device_day (
@@ -492,9 +492,9 @@ INSERT INTO telemetry.events_by_device_day (
 ) IF NOT EXISTS;
 ~~~
 
-LWT dùng cơ chế đồng thuận cho điều kiện, có latency/tải lớn hơn ghi thường. Cần xác nhận phạm vi điều kiện và kiểm tra kết quả áp dụng của statement. Không dùng LWT mặc định cho toàn bộ IoT ingestion chỉ vì quen với mô hình “INSERT nếu chưa có”; chỉ dùng khi hợp đồng nghiệp vụ thực sự cần.
+LWT uses a consensus mechanism for the condition, incurring higher latency and load than regular writes. Verify the condition scope and check the statement's applied result. Do not enable LWT by default across all IoT ingestion out of habit with "INSERT if not exists"; use it only when the business contract truly requires it.
 
-Khi dùng Java driver:
+When using the Java Driver:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -515,13 +515,13 @@ boolean applied =
     result.one().getBoolean("[applied]");
 ~~~
 
-Đoạn trên minh họa cách đọc `[applied]` cho một statement cố định. Trong code thực tế, dùng prepared/bound statement cho các giá trị động, xử lý kết quả không thành công và quy tắc retry của LWT. `[applied] = false` cho biết điều kiện không được áp dụng; không có nghĩa request bị lỗi kỹ thuật.
+This snippet illustrates reading `[applied]` for a fixed statement. In real code, use prepared/bound statements for dynamic values, handle unapplied outcomes, and define LWT retry rules. `[applied] = false` indicates the condition was not satisfied; it does not mean the request failed technically.
 
-## 11. Tìm theo partition key: dùng phương thức riêng
+## 11. Querying by Partition Key: Use a Dedicated Method
 
-Truy vấn “50 event mới nhất trong một ngày” **không** nên dùng `findById` vì bạn chưa biết `event_time` và `event_id` của 50 row. Hãy khai báo query phù hợp.
+The query "50 latest events in a day" **must not** use `findById` because you do not yet know the `event_time` and `event_id` of those 50 rows. Declare an appropriate query instead.
 
-**`DeviceEventRepository.java` mở rộng:**
+**Extended `DeviceEventRepository.java`:**
 
 ~~~java
 import java.time.LocalDate;
@@ -542,9 +542,9 @@ public interface DeviceEventRepository
 }
 ~~~
 
-Dùng `@Query` giúp nêu rõ CQL; tham số `Pageable` là tham số đặc biệt của Spring Data, không phải cột CQL. Truy vấn này cung cấp **đủ partition key**; thứ tự mới nhất trước đến từ `CLUSTERING ORDER BY` trên bảng.
+Using `@Query` makes the CQL explicit; `Pageable` is a special Spring Data parameter, not a CQL column. This query provides the **full partition key**; newest-first ordering comes from `CLUSTERING ORDER BY` on the table.
 
-Lấy trang đầu:
+Fetching the first page:
 
 ~~~java
 import org.springframework.data.cassandra.core.query.CassandraPageRequest;
@@ -555,7 +555,7 @@ Slice<DeviceEvent> first =
                              CassandraPageRequest.first(50));
 
 for (DeviceEvent event : first.getContent()) {
-    // Hiển thị event, hoặc chuyển thành DTO cho API.
+    // Display the event, or map to an API DTO.
 }
 
 if (first.hasNext()) {
@@ -565,27 +565,27 @@ if (first.hasNext()) {
 }
 ~~~
 
-Cassandra sử dụng **paging state**, không phải offset SQL. `Slice` tiện cho giao diện vì không bắt buộc thực hiện truy vấn đếm tất cả row để biết còn trang tiếp hay không.
+Cassandra uses **paging state**, not SQL offsets. `Slice` is convenient for UIs because it does not force a count query across all rows just to know if another page exists.
 
-**Không** xây URL kiểu `?page=1000` rồi cố dịch sang nhảy thẳng offset 50.000 trên Cassandra. Nếu client cần phân trang qua nhiều request HTTP, ứng dụng phải quản lý continuation token gắn với đúng `deviceId`, `day`, điều kiện truy vấn và page size.
+**Never** build URLs like `?page=1000` and try to translate them into jumping straight to offset 50,000 in Cassandra. If clients must paginate across multiple HTTP requests, the application must manage a continuation token bound to the exact `deviceId`, `day`, query filters, and page size.
 
-## 12. CQL có thể truy cập chính xác theo clustering prefix nào?
+## 12. Which Clustering Prefixes Can CQL Query Accurately?
 
-Cassandra cho phép nhiều loại truy vấn dựa trên khóa, nhưng không phải bỏ thành phần nào của primary key cũng hợp lệ.
+Cassandra supports several key-based query patterns, but omitting arbitrary primary key components is not always valid.
 
-| Điều kiện `WHERE` | Với bảng ví dụ | Ý nghĩa |
+| `WHERE` Condition | For Example Table | Meaning |
 | --- | --- | --- |
-| `device_id=? AND event_day=? AND event_time=? AND event_id=?` | Phù hợp | Một row chính xác |
-| `device_id=? AND event_day=?` | Phù hợp | Tập row trong một partition |
-| `device_id=? AND event_day=? AND event_time>=?` | Phù hợp | Dải clustering time của một partition |
-| Chỉ `device_id=?` | Không cung cấp đủ composite partition key | Không phải truy vấn timeline được thiết kế |
-| Chỉ `event_id=?` | Thiếu partition key và clustering prefix | Không định vị hiệu quả row |
-| `device_id=? AND event_day=? AND event_id=?` | Bỏ qua clustering column đứng trước `event_time` | Không phải truy vấn chuẩn theo clustering key |
-| Chỉ `event_type=?` | Regular column, không phải key tra cứu | Cần mô hình truy vấn khác |
+| `device_id=? AND event_day=? AND event_time=? AND event_id=?` | Valid | One exact row |
+| `device_id=? AND event_day=?` | Valid | Set of rows within one partition |
+| `device_id=? AND event_day=? AND event_time>=?` | Valid | Clustering time range within one partition |
+| `device_id=?` only | Incomplete composite partition key | Does not match the designed timeline query |
+| `event_id=?` only | Missing partition key and clustering prefix | Cannot locate row efficiently |
+| `device_id=? AND event_day=? AND event_id=?` | Skips preceding clustering column `event_time` | Not a standard clustering-key query |
+| `event_type=?` only | Regular column, not a lookup key | Needs a different query model |
 
-`ALLOW FILTERING` không phải giải pháp mặc định để bỏ qua điều kiện của khóa. Một câu lệnh có thể chạy trong demo với dữ liệu ít nhưng tốn tài nguyên trên hàng triệu row.
+`ALLOW FILTERING` is not a default workaround for bypassing key constraints. A statement may run in a demo with tiny data yet consume excessive resources across millions of rows.
 
-Nếu cần tìm theo `eventId` độc lập, có thể tạo bảng ánh xạ từ event ID đến vị trí:
+If you need to look up by `eventId` independently, you can create a mapping table from event ID to location:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS telemetry.event_location_by_id (
@@ -596,20 +596,20 @@ CREATE TABLE IF NOT EXISTS telemetry.event_location_by_id (
 );
 ~~~
 
-Luồng đọc:
+Read flow:
 
 ~~~text
 event_id
-  -> tìm row trong event_location_by_id
-  -> dựng DeviceEventKey đầy đủ
-  -> repository.findById(key) trên events_by_device_day
+  -> look up row in event_location_by_id
+  -> build full DeviceEventKey
+  -> repository.findById(key) on events_by_device_day
 ~~~
 
-Bảng thứ hai phải được ghi và đồng bộ có kiểm soát; hai lệnh ghi ở các partition khác nhau **không tự thành một transaction ACID đa bảng**. Cần chiến lược retry/replay, backfill, xóa và đối soát dữ liệu.
+The second table must be written and synchronized under control; two writes to different partitions **do not automatically form a multi-table ACID transaction**. You need retry/replay, backfill, deletion, and data reconciliation strategies.
 
-## 13. Truy vấn theo full primary key bằng CassandraTemplate
+## 13. Querying by Full Primary Key with CassandraTemplate
 
-Nếu cần tạo câu truy vấn có điều kiện trong service thay vì gọi repository, `CassandraTemplate` vẫn phải tuân theo schema Cassandra.
+If you need to construct conditional queries in a service rather than calling a repository, `CassandraTemplate` still must obey the Cassandra schema.
 
 ~~~java
 import java.util.Objects;
@@ -643,9 +643,9 @@ public class EventLookup {
 }
 ~~~
 
-Đây là minh họa cùng một access pattern với `findById(key)`. Nếu chỉ cần tìm entity theo ID, **repository đơn giản hơn**. `CassandraTemplate` hữu ích khi cần xây truy vấn động nhưng vẫn có đủ các cột khóa hợp lệ, hoặc cần khả năng mapping/cấu hình operation cụ thể.
+This illustrates the same access pattern as `findById(key)`. When you only need to look up an entity by ID, **a repository is simpler**. `CassandraTemplate` is useful when building dynamic queries that still include all valid key columns, or when specific mapping/operation options are needed.
 
-Nếu dùng `CqlSession` trực tiếp, chuẩn bị CQL với placeholder và bind values để tránh ghép chuỗi input:
+When using `CqlSession` directly, prepare CQL with placeholders and bind values to avoid string concatenation of input:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -667,19 +667,19 @@ Row row = session.execute(
     )).one();
 ~~~
 
-Đường driver bỏ qua một số tiện ích entity mapping của Spring Data, nên chỉ dùng khi cần kiểm soát CQL/timeout/consistency sâu hơn. Đừng để cùng nghiệp vụ có hai đường đọc với consistency khác nhau mà không có lý do.
+The driver path bypasses some Spring Data entity mapping conveniences, so use it only when finer control over CQL/timeouts/consistency is required. Avoid having two read paths for the same business operation with inconsistent consistency settings without good reason.
 
-## 14. Bao bọc việc dựng khóa và kiểm tra dữ liệu trong service
+## 14. Encapsulating Key Construction and Validation in Services
 
-API không nên cho các controller tự dựng `DeviceEventKey` theo cách khác nhau. Một service thống nhất giúp:
+APIs should not let controllers construct `DeviceEventKey` in ad-hoc ways. A unified service helps:
 
-- Xác minh bốn thành phần khóa đều có.
-- Chuẩn hóa `eventTime` đến millisecond và tính bucket UTC.
-- Kiểm tra người dùng có quyền xem `deviceId`.
-- Xử lý `Optional.empty()` theo quy ước HTTP/domain.
-- Ghi nhận mã truy vết mà không log dữ liệu nhạy cảm trong `payload`.
+- Verify all four key components are present.
+- Normalize `eventTime` to milliseconds and compute the UTC bucket.
+- Check whether the user is authorized to view `deviceId`.
+- Handle `Optional.empty()` according to HTTP/domain conventions.
+- Record trace IDs without logging sensitive data inside `payload`.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.time.Instant;
@@ -716,23 +716,23 @@ public class EventDetailService {
 }
 ~~~
 
-Lớp `EventKeys` được định nghĩa ở mục 8. Trong hệ thống đa tenant, phải gắn quyền truy cập với tenant/device và mô hình dữ liệu được thiết kế cho tính cách ly dữ liệu. `existsById` không phải cách “thăm dò” sự tồn tại của thiết bị không thuộc quyền của người gọi.
+`EventKeys` is defined in Section 8. In multi-tenant systems, bind access control to the tenant/device and a data model designed for tenant isolation. `existsById` must never be used to "probe" the existence of devices a caller is not authorized to access.
 
-Nếu caller truyền `eventDay` riêng, phải kiểm tra nó khớp với ngày UTC của `eventTime`. Nếu không, yêu cầu đọc có thể nhắm sai partition và trả “không tìm thấy” dù row tồn tại.
+If callers pass `eventDay` separately, verify it matches the UTC date of `eventTime`. Otherwise, the read request can target the wrong partition and return "not found" even though the row exists.
 
-## 15. Consistency: false không luôn là dữ liệu chưa từng tồn tại
+## 15. Consistency: false Does Not Always Mean Data Never Existed
 
-Cassandra hỗ trợ nhiều mức consistency cho thao tác đọc/ghi. Với replication factor 3 trong một datacenter:
+Cassandra supports multiple consistency levels for reads and writes. With replication factor 3 in one datacenter:
 
-| Mức đọc | Cách phản hồi | Hệ quả cho `findById` / `existsById` |
+| Read Level | How Replicas Respond | Impact on `findById` / `existsById` |
 | --- | --- | --- |
-| `LOCAL_ONE` | Cần một replica tại local datacenter | Có thể chấp nhận độ mới thấp hơn trong một số tình huống |
-| `LOCAL_QUORUM` | Cần đa số replica local, ví dụ 2/3 | Thường cải thiện bảo đảm đọc dữ liệu vừa ghi ở quorum |
-| `ALL` | Cần tất cả replica liên quan | Dễ ảnh hưởng availability khi replica lỗi/chậm |
+| `LOCAL_ONE` | Requires one replica in the local datacenter | May trade lower freshness in certain scenarios |
+| `LOCAL_QUORUM` | Requires a majority of local replicas, e.g., 2/3 | Typically strengthens guarantees of reading recently quorum-written data |
+| `ALL` | Requires all involved replicas | Availability is easily impacted if one replica fails/slows down |
 
-Một request trả `existsById(key) = false` có thể có nhiều nguyên nhân: khóa sai, row chưa từng được ghi, đã bị xóa/hết TTL, write chưa hoàn tất, hoặc mức consistency/replica đọc chưa đáp ứng yêu cầu độ mới. Không nên quy tất cả về “event chắc chắn không tồn tại”.
+A request returning `existsById(key) = false` can have several causes: wrong key, row never written, deleted/TTL expired, write incomplete, or read consistency/replica not satisfying freshness requirements. Do not attribute every `false` to "the event definitely does not exist".
 
-Với Spring Data Cassandra, có thể đặt consistency trên một query method thích hợp bằng annotation, ví dụ:
+With Spring Data Cassandra, you can configure consistency on a specific query method using an annotation, for example:
 
 ~~~java
 import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
@@ -746,38 +746,38 @@ Slice<DeviceEvent> findDayEventsAtQuorum(
     UUID deviceId, LocalDate day, Pageable pageable);
 ~~~
 
-Đây là ví dụ **phương thức repository được annotation cụ thể**. Không suy ra annotation ấy tự áp lên toàn bộ `findById`, `existsById` hay `save` kế thừa. Muốn điều chỉnh consistency của chúng, cần kiểm tra cách cấu hình driver/template/repository trong phiên bản ứng dụng, hoặc định nghĩa đường truy vấn riêng có chính sách rõ ràng.
+This is an example of **a specifically annotated repository method**. Do not assume that annotation automatically applies to all inherited `findById`, `existsById`, or `save` methods. To adjust their consistency, inspect how the driver/template/repository is configured in your application version, or define dedicated query paths with explicit policies.
 
-**LOCAL_QUORUM không tạo transaction ACID toàn hệ thống.** Ghi đồng thời, timestamp của mutation, nhiều partition và pipeline projection cần mô hình nhất quán phù hợp. Mức consistency cũng không thay thế yêu cầu idempotent khi retry ghi.
+**`LOCAL_QUORUM` does not create a system-wide ACID transaction.** Concurrent writes, mutation timestamps, multiple partitions, and projection pipelines require appropriate consistency models. Consistency levels also do not eliminate the need for idempotency when retrying writes.
 
-## 16. existsById và chi phí của một lần đọc bổ sung
+## 16. existsById and the Cost of an Extra Read
 
-Đối với API trả chi tiết event, hãy cân nhắc:
+For an API returning event details, compare:
 
 ~~~text
-Cách A:
+Approach A:
   existsById(key) -> true
   findById(key)   -> Optional<Event>
 
-Cách B:
+Approach B:
   findById(key)   -> Optional<Event>
 ~~~
 
-Cách A tốn thêm một lượt truy cập Cassandra và có thể tạo race: row bị xóa/hết TTL sau khi `existsById` trả true. Cách B đơn giản hơn và đáp ứng trực tiếp mục tiêu trả entity hoặc thông báo không tìm thấy.
+Approach A incurs an extra Cassandra round trip and introduces a race: the row can be deleted or expire via TTL right after `existsById` returns true. Approach B is simpler and directly fulfills the goal of returning the entity or a not-found response.
 
-`existsById` vẫn có giá trị khi nghiệp vụ **chỉ cần boolean**, ví dụ xác minh liên kết nội bộ hoặc hiển thị trạng thái có/không với cùng khóa. Tuy nhiên cần:
+`existsById` remains valuable when business logic **only needs a boolean**, such as verifying an internal link or displaying a presence flag for the same key. However, keep in mind:
 
-- Chỉ gọi khi biết **đủ khóa**; không triển khai nó bằng cách duyệt toàn bảng.
-- Đo p95/p99 và tần suất gọi ở tải thực.
-- Kiểm tra CQL được sinh ra nếu phụ thuộc vào chi phí tối ưu cụ thể; **không giả định** mọi phiên bản repository sẽ chỉ đọc đúng một cột hay dùng một phép đếm rẻ.
-- Dùng cache có kiểm soát nếu số lần kiểm tra lặp lại lớn và nghiệp vụ chấp nhận stale data.
-- Không dùng nó làm công cụ bảo đảm uniqueness hoặc concurrency.
+- Only call it when you know the **full key**; never implement it by scanning the entire table.
+- Measure p95/p99 latency and call frequency under realistic load.
+- Inspect the generated CQL if relying on a specific optimization cost; **do not assume** every repository version reads only a single column or uses a cheap count.
+- Use controlled caching if repeated checks are high-volume and stale reads are acceptable.
+- Never use it as a mechanism to guarantee uniqueness or concurrency control.
 
-Ví dụ một luồng ghi 10.000 events/giây: nếu mỗi event đều gọi `existsById` trước khi `save`, hệ thống tự tạo **ít nhất một lượt đọc thêm cho mỗi event**, tăng tải và có thể khiến pipeline ingest chậm hơn đáng kể mà vẫn không giải quyết race.
+For example, in a pipeline ingesting 10,000 events/second: if every event calls `existsById` before `save`, the system introduces **at least one extra read per event**, raising load and significantly slowing ingestion while still failing to prevent races.
 
-## 17. Khi save cùng khóa: upsert và idempotency
+## 17. When Saving with the Same Key: Upsert and Idempotency
 
-Cassandra ghi bình thường có tính chất upsert theo **full primary key**. Với trường hợp bảng event:
+Ordinary Cassandra writes have upsert semantics by **full primary key**. For the event table case:
 
 ~~~java
 DeviceEventKey key = EventKeys.fromOccurredAt(
@@ -789,47 +789,47 @@ DeviceEvent event = new DeviceEvent(
 repository.save(event);
 ~~~
 
-Nếu retry cùng `deviceId`, `eventDay`, `eventTime` và `eventId`, Cassandra định vị cùng row. Nhưng cần phân biệt hai ý:
+When retrying with the same `deviceId`, `eventDay`, `eventTime`, and `eventId`, Cassandra targets the same row. Distinguish two points:
 
-- **Không tạo row mới:** khóa chính giữ nguyên nên vẫn nhắm đến cùng row.
-- **Giữ nguyên mọi giá trị:** không tự bảo đảm nếu retry thay `payload`, `receivedAt`, TTL hoặc write timestamp; các cột có thể được cập nhật theo quy tắc của Cassandra.
+- **Does not create a new row:** the primary key stays the same, so it addresses the same row.
+- **Preserves every value:** not automatically guaranteed if retries change `payload`, `receivedAt`, TTL, or write timestamps; columns can be updated according to Cassandra's rules.
 
-Muốn ghi lặp lại có kết quả logic ổn định, hãy dùng event ID được nguồn phát cấp một lần, timestamp canonical và nội dung bất biến hoặc một chính sách giải quyết phiên bản rõ ràng. Ghi vào bảng phụ/đẩy thông báo ra hệ ngoài cũng phải có chiến lược idempotency riêng.
+To make repeated writes yield stable logical outcomes, use an event ID assigned once by the producer, a canonical timestamp, and immutable content or an explicit version-resolution policy. Writes to secondary tables or notifications to external systems must also have their own idempotency strategy.
 
-**Delete** cũng đáng chú ý: `deleteById(key)` áp dụng xóa theo khóa, Cassandra lưu thông tin xóa để hòa giải replica. Với workload xóa thường xuyên, cần theo dõi tombstone và compaction; không biến event table thành nơi xóa/viết lại liên tục mà không đo.
+**Deletes** also merit attention: `deleteById(key)` applies a deletion by key, and Cassandra stores deletion markers to reconcile replicas. On delete-heavy workloads, monitor tombstones and compaction; never turn an event table into a delete/rewrite churn target without benchmarking.
 
-## 18. Các lỗi phổ biến khi dùng khóa tổng hợp
+## 18. Common Errors When Using Composite Keys
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `findById(eventId)` không biên dịch | Repository khai báo ID là `DeviceEventKey` | Tạo key đầy đủ, dùng đúng kiểu generic |
-| `findById(key)` trả empty dù row có | Sai `eventDay` UTC hoặc timestamp precision | Dùng hàm canonical key ở cả ghi và đọc |
-| Query báo thiếu partition key | Chỉ truyền `deviceId` mà thiếu `eventDay` | Truy vấn đủ hai thành phần partition key |
-| Muốn tìm bằng `eventId` đơn lẻ | `eventId` không phải partition key | Thiết kế bảng định vị theo ID nếu cần |
-| `existsById=false` rồi save vẫn trùng dữ liệu nghiệp vụ | Race giữa nhiều worker hoặc event ID không ổn định | Idempotent key hoặc LWT khi cần điều kiện cứng |
-| Gọi `existsById` trước `findById` làm latency tăng | Hai query cho cùng một mục tiêu | Dùng một `findById` |
-| `findAll()` làm hệ thống chậm | Không giới hạn truy vấn theo partition | Tạo query theo access pattern và paging state |
-| Event đọc không theo thứ tự mong muốn | Query ghép nhiều partition hoặc clustering order sai | Đọc từng bucket đúng schema, ghép tại ứng dụng |
-| Kết quả mới ghi chưa hiển thị | Consistency chưa phù hợp hoặc luồng projection trễ | Kiểm tra read/write consistency và pipeline |
-| API trang 2 bị thiếu/trùng | Dùng offset hoặc cursor với filter khác | Dùng `CassandraPageRequest`/paging state với cùng truy vấn |
-| Lỗi mapping cột/khóa | Annotation khác schema trên cluster | Đối chiếu `@PrimaryKeyColumn` với `system_schema`/DDL |
+| `findById(eventId)` fails to compile | Repository declares ID as `DeviceEventKey` | Build the full key and use the matching generic type |
+| `findById(key)` returns empty even though row exists | Wrong UTC `eventDay` or timestamp precision | Use a canonical key helper for both writes and reads |
+| Query fails with missing partition key | Passed only `deviceId` without `eventDay` | Query with both partition key components |
+| Need to look up by `eventId` alone | `eventId` is not the partition key | Design a lookup table keyed by ID if needed |
+| `existsById=false` then save still produces business duplicates | Race across workers or unstable event IDs | Use idempotent keys or LWT when strict preconditions apply |
+| Calling `existsById` before `findById` increases latency | Two queries for one goal | Use a single `findById` |
+| `findAll()` slows down the system | Unbounded query across partitions | Create queries aligned with access patterns and paging state |
+| Events returned out of expected order | Merging multiple partitions or wrong clustering order | Read schema-aligned buckets and merge in the application |
+| Newly written results do not appear yet | Unsuitable consistency or lagging projection pipeline | Check read/write consistency and pipeline lag |
+| Page 2 of API misses or duplicates items | Using offsets or changing filters across cursors | Use `CassandraPageRequest`/paging state with the exact same query |
+| Column/key mapping error | Annotations differ from cluster schema | Compare `@PrimaryKeyColumn` against `system_schema`/DDL |
 
-## 19. Kiểm thử có giá trị cho findById và existsById
+## 19. Meaningful Testing for findById and existsById
 
-Không cần nhiều unit test chỉ để chứng minh một getter trả đúng giá trị; nên tập trung vào kiểm thử tích hợp với Cassandra thật/Testcontainers hoặc cluster test cô lập, vì mapping và CQL thực tế mới là phần dễ sai.
+You do not need many unit tests just to verify a getter returns a value; focus on integration tests against real Cassandra/Testcontainers or an isolated test cluster, because actual mapping and CQL are where mistakes happen.
 
-Một nhóm thử nghiệm đề xuất:
+Recommended test suite:
 
-1. **Đúng khóa đầy đủ:** ghi sự kiện E, gọi `findById(DeviceEventKey)` được entity đúng; `existsById(key)` trả true.
-2. **Sai một thành phần:** đổi `eventId`, `eventDay` hoặc `eventTime`; không tìm được đúng row.
-3. **Cùng timestamp:** hai sự kiện cùng millisecond, khác `eventId`, tồn tại thành hai row và tìm riêng từng row.
-4. **Sai bucket:** ghi lúc `23:59:59Z` rồi đọc bằng ngày local khác UTC; chứng minh vì sao cần chuẩn UTC.
-5. **Precision:** giá trị `Instant` chứa micro/nanosecond được chuẩn hóa theo policy và đọc lại đúng key.
-6. **Timeline:** truy vấn bằng đầy đủ partition key trả mới nhất trước; phân trang bằng `nextPageable()`.
-7. **Retry:** ghi cùng event key hai lần không tạo row thứ hai, nhưng cập nhật cột khác phải được kiểm tra theo policy.
-8. **Consistency:** nếu cluster test hỗ trợ mô phỏng replica chậm, kiểm tra sự khác biệt giữa mức đọc/ghi đã chọn thay vì giả định `LOCAL_ONE`/`LOCAL_QUORUM` giống nhau.
+1. **Exact full key:** write event E, call `findById(DeviceEventKey)` and assert the entity matches; `existsById(key)` returns true.
+2. **One component wrong:** alter `eventId`, `eventDay`, or `eventTime`; verify the row is not found.
+3. **Same timestamp:** two events in the same millisecond with different `eventId` exist as two rows and can be retrieved individually.
+4. **Wrong bucket:** write at `23:59:59Z` and query using a local date differing from UTC; proves why UTC normalization is required.
+5. **Precision:** `Instant` values containing micro/nanoseconds are normalized per policy and read back cleanly by key.
+6. **Timeline:** querying with the full partition key returns newest first; paginate with `nextPageable()`.
+7. **Retries:** writing the same event key twice does not create a second row, while updates to other columns must be verified against policy.
+8. **Consistency:** if the test cluster supports simulating slow replicas, verify differences between chosen read/write levels instead of assuming `LOCAL_ONE` and `LOCAL_QUORUM` behave identically.
 
-Ví dụ phác thảo integration test (giả định repository, schema và môi trường Cassandra kiểm thử đã được cấu hình):
+Example integration test sketch (assuming repository, schema, and test Cassandra environment are configured):
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -871,13 +871,13 @@ class DeviceEventRepositoryIT {
 }
 ~~~
 
-Mã chỉ là ví dụ kiểm thử. Không chạy với production keyspace hoặc user có dữ liệu thật; dùng keyspace/test cluster cô lập và cleanup phù hợp. Kiểm thử `@SpringBootTest` kết nối server thật phải có Cassandra hoạt động và schema đã tạo; mock repository không chứng minh CQL hoạt động.
+This code is an illustrative test example. Never run against production keyspaces or real user data; use an isolated test keyspace/cluster with proper cleanup. `@SpringBootTest` integration tests against a live server require a running Cassandra instance and initialized schema; mock repositories do not prove CQL works.
 
-## 20. Bài tập thực hành
+## 20. Practical Exercises
 
-### Bài A — Dựng khóa
+### Exercise A — Constructing the Key
 
-Cho:
+Given:
 
 ~~~text
 deviceId  = 11111111-1111-4111-8111-111111111111
@@ -885,54 +885,54 @@ eventTime = 2026-11-25T23:59:59.555Z
 eventId   = 22222222-2222-4222-8222-222222222222
 ~~~
 
-Hãy viết Java tạo `DeviceEventKey`, gọi `findById` và giải thích vì sao bucket ngày phải là `2026-11-25` theo UTC. Khi timestamp đến từ ngày kế tiếp 00:00:00Z thì partition key nào thay đổi?
+Write Java code to construct `DeviceEventKey`, call `findById`, and explain why the day bucket must be `2026-11-25` in UTC. When the timestamp crosses into `00:00:00Z` on the next day, which partition key component changes?
 
-### Bài B — Phân biệt hai kiểu đọc
+### Exercise B — Distinguishing Two Read Patterns
 
-Product yêu cầu (a) mở đúng một event, (b) xem 50 event mới nhất của thiết bị trong ngày, (c) tìm event chỉ bằng `eventId`. Hãy chọn `findById`, query theo partition hoặc bảng mới cho từng yêu cầu và giải thích theo khóa đã thiết kế.
+Product requires (a) opening one exact event, (b) viewing the 50 latest events of a device on a given day, and (c) finding an event by `eventId` alone. Choose `findById`, a partition query, or a new table for each requirement and justify based on the designed keys.
 
-### Bài C — Race condition
+### Exercise C — Race Conditions
 
-Hai worker cùng nhận event và cùng gọi `existsById(key)`, đều thấy false. Vì sao không được coi đây là cơ chế “insert nếu chưa có”? Khi nào ghi idempotent theo khóa đủ dùng, khi nào cần LWT `IF NOT EXISTS`?
+Two workers receive the same event and both call `existsById(key)`, both observing `false`. Why can this not be treated as an "insert if not exists" mechanism? When are key-based idempotent writes sufficient, and when is LWT `IF NOT EXISTS` required?
 
-### Bài D — Consistency
+### Exercise D — Consistency
 
-Keyspace RF=3 trong một datacenter, ghi ở `LOCAL_QUORUM`, đọc ở `LOCAL_ONE`. Hãy phân tích trường hợp `existsById` chưa thấy dữ liệu mới dù ghi đã được xác nhận, và hệ quả khi API quyết định có tiếp tục xử lý hay không.
+Keyspace RF=3 in one datacenter, writes at `LOCAL_QUORUM`, reads at `LOCAL_ONE`. Analyze the case where `existsById` does not yet see newly acknowledged data, and the consequences when an API uses that result to decide whether to proceed.
 
-### Bài E — Timestamp precision
+### Exercise E — Timestamp Precision
 
-Nguồn phát `2026-11-25T09:30:00.123456789Z` nhưng Cassandra lưu millisecond. Hãy thiết kế hàm canonicalize thời gian và chứng minh cả save và findById dùng cùng chuẩn.
+A producer emits `2026-11-25T09:30:00.123456789Z` while Cassandra stores milliseconds. Design a timestamp canonicalization function and demonstrate that both `save` and `findById` use the same standard.
 
-### Bài F — Paging
+### Exercise F — Paging
 
-Viết code lấy `Slice<DeviceEvent>` đầu tiên 50 row bằng `CassandraPageRequest.first(50)`, sau đó dùng `first.nextPageable()`. Vì sao `findById` không phải API dùng để lấy trang timeline? Vì sao offset kiểu SQL không phù hợp Cassandra?
+Write code to fetch the first `Slice<DeviceEvent>` of 50 rows using `CassandraPageRequest.first(50)`, then use `first.nextPageable()`. Why is `findById` not the API for fetching timeline pages? Why are SQL-style offsets unsuitable for Cassandra?
 
-### Bài G — Thiết kế bảng theo ID
+### Exercise G — Designing an ID Lookup Table
 
-Nếu hệ thống cần tra event theo `eventId` từ link chia sẻ, hãy thiết kế một bảng lookup để tìm full key rồi truy vấn bảng timeline. Nêu rủi ro ghi hai bảng, retry, backfill, xóa dữ liệu và consistency của projection.
+If the system needs to look up an event by `eventId` from a shared link, design a lookup table to resolve the full key and then query the timeline table. Identify risks around writing to two tables, retries, backfills, data deletion, and projection consistency.
 
-**Tiêu chí hoàn thành:** người học giải thích đúng full primary key, dựng được ID Java không thiếu thành phần, dùng `findById`/`existsById` đúng mục tiêu, phân biệt full-key lookup với partition scan, nhận diện race/idempotency và biết chọn API theo access pattern.
+**Completion criteria:** learners accurately explain the full primary key, build complete Java IDs without missing components, use `findById`/`existsById` appropriately, distinguish full-key lookups from partition scans, recognize race/idempotency issues, and select APIs aligned with access patterns.
 
-## 21. Checklist khi review repository
+## 21. Repository Review Checklist
 
-- [ ] Kiểu ID generic của repository khớp khóa chính entity?
-- [ ] `@PrimaryKeyClass` chứa đủ partition và clustering columns, đúng thứ tự/kiểu?
-- [ ] `equals/hashCode` của khóa dựa trên toàn bộ thành phần?
-- [ ] Dữ liệu khóa không null, ngày UTC và timestamp millisecond nhất quán?
-- [ ] `findById` được gọi bằng **full primary key**?
-- [ ] `existsById` chỉ dùng khi thật sự cần boolean, không làm khóa chống trùng?
-- [ ] Query timeline có **đủ partition key**, giới hạn số row và paging state?
-- [ ] Yêu cầu tra event chỉ bằng một phần khóa đã có bảng đọc phù hợp?
-- [ ] Read/write consistency khớp hợp đồng độ mới dữ liệu?
-- [ ] Ghi retry có event ID ổn định và chính sách idempotency?
-- [ ] Không dùng `findAll`, `ALLOW FILTERING` hoặc offset để che mô hình sai?
-- [ ] Có integration test với schema Cassandra thật và dữ liệu nhiều row?
+- [ ] Does the repository's generic ID type match the entity's primary key?
+- [ ] Does `@PrimaryKeyClass` include all partition and clustering columns in the right order and types?
+- [ ] Are the key's `equals/hashCode` based on all components?
+- [ ] Are key fields non-null, with consistent UTC dates and millisecond timestamps?
+- [ ] Is `findById` called with the **full primary key**?
+- [ ] Is `existsById` used only when a boolean is genuinely needed, never as a deduplication lock?
+- [ ] Do timeline queries supply the **full partition key**, row limits, and paging state?
+- [ ] Do lookups using only a partial key have a dedicated read table?
+- [ ] Do read/write consistency levels align with data freshness contracts?
+- [ ] Do write retries use stable event IDs and idempotency policies?
+- [ ] Are `findAll`, `ALLOW FILTERING`, and offsets avoided rather than masking a broken model?
+- [ ] Are there integration tests against a real Cassandra schema with multi-row data?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Cassandra — Cassandra Repositories](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/repositories.html): repository và CRUD.
-- [Spring Data Cassandra — Query Methods](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html): `@Query`, `Slice` và paging.
-- [Spring Data Cassandra — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html): composite key và mapping annotation.
-- [Spring Data Cassandra — CassandraTemplate](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html): truy vấn bằng template.
-- [Apache Cassandra — CQL Reference](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/cql_singlefile.html): `PRIMARY KEY`, `SELECT`, điều kiện và `IF NOT EXISTS`.
-- [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/): thiết kế theo partition key và access pattern.
+- [Spring Data Cassandra — Cassandra Repositories](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/repositories.html): repositories and CRUD.
+- [Spring Data Cassandra — Query Methods](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html): `@Query`, `Slice`, and paging.
+- [Spring Data Cassandra — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html): composite keys and mapping annotations.
+- [Spring Data Cassandra — CassandraTemplate](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html): querying via template.
+- [Apache Cassandra — CQL Reference](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/cql_singlefile.html): `PRIMARY KEY`, `SELECT`, conditions, and `IF NOT EXISTS`.
+- [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/): designing around partition keys and access patterns.

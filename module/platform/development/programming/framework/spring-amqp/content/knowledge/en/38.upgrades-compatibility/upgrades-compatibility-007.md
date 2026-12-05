@@ -1,52 +1,52 @@
-# Giữ tên exchange, queue, routing key và schema sự kiện tương thích
+# Keeping Exchange, Queue, Routing Key, and Event Schemas Compatible
 
-> **Chương:** Nâng cấp và tương thích  
-> **Module:** SPRING_AMQP — học tích hợp RabbitMQ bằng `RabbitTemplate`, `@RabbitListener`, exchange, queue và binding; thực hành định tuyến message, xác nhận giao nhận, retry, dead-letter, giao dịch và quan sát hệ thống để xây dựng xử lý bất đồng bộ đáng tin cậy.
+> **Chapter:** Upgrades and Compatibility  
+> **Module:** SPRING_AMQP — learn RabbitMQ integration with `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings; practice message routing, delivery confirmations, retries, dead-lettering, transactions, and system observability to build reliable asynchronous processing.
 >
-> **Phạm vi:** Tương thích **hợp đồng RabbitMQ AMQP 0-9-1 và event schema** giữa các phiên bản dịch vụ đang chạy đồng thời. Ví dụ mã minh họa **Spring Boot 3.5.x / Spring AMQP 3.2.x / Java 21**, broker RabbitMQ 4.x. Với Spring AMQP 4.x, đặc biệt là các thành phần Jackson, phải đối chiếu API đúng phiên bản. Không mặc nhiên giả định tất cả service có thể triển khai cùng lúc.
+> **Scope:** Compatibility of **RabbitMQ AMQP 0-9-1 contracts and event schemas** across concurrently running service versions. Code examples illustrate **Spring Boot 3.5.x / Spring AMQP 3.2.x / Java 21**, with RabbitMQ 4.x broker. For Spring AMQP 4.x—especially Jackson components—cross-check the exact target version's APIs. Never assume all services can deploy at the same instant.
 
-## 1. Vì sao nâng cấp ứng dụng message-driven khó hơn nâng cấp HTTP?
+## 1. Why Upgrading Message-Driven Apps Is Harder Than Upgrading HTTP
 
-Một hệ thống có thể đang chạy **producer v1**, **producer v2**, **consumer v1**, **consumer v2**, các message cũ còn nằm trong queue, message lỗi ở DLQ và một lịch sử event được replay sau nhiều ngày. Khi triển khai bằng rolling update, các trạng thái này thường tồn tại **đồng thời**.
+A system can simultaneously have **producer v1**, **producer v2**, **consumer v1**, **consumer v2**, older messages sitting in queues, failed messages in the DLQ, and historical events replayed days later. During rolling updates, these states routinely coexist **at the same time**.
 
-Một thay đổi nhìn như đổi tên biến trong Java có thể là thay đổi hợp đồng ngoài chương trình:
+A change that looks like renaming a Java variable can be an external contract change:
 
-- Đổi `orders.events.x` thành `orders.v2.x` làm producer mới gửi tới exchange chưa có binding tương thích.
-- Đổi queue `orders.created.q` thành `orders.created.v2.q` có thể bỏ lại **ready/unacked messages** ở queue cũ.
-- Đổi routing key `order.created` thành `order.created.v2` trước khi thêm binding làm message **unroutable**.
-- Đổi JSON field `orderId` thành `id` khiến consumer cũ không giải mã được.
-- Đổi `x-queue-type=classic` sang `quorum` trên **cùng một queue name** có thể gây lỗi khai báo `406 PRECONDITION_FAILED`.
-- Đổi Java package/class dùng trong header `__TypeId__` có thể làm converter của consumer phiên bản cũ không nhận diện được kiểu.
+- Renaming `orders.events.x` to `orders.v2.x` makes the new producer publish to an exchange lacking compatible bindings.
+- Renaming queue `orders.created.q` to `orders.created.v2.q` can strand **ready/unacked messages** on the old queue.
+- Changing routing key `order.created` to `order.created.v2` before adding the binding makes messages **unroutable**.
+- Renaming JSON field `orderId` to `id` prevents legacy consumers from decoding it.
+- Changing `x-queue-type=classic` to `quorum` under **the same queue name** causes `406 PRECONDITION_FAILED` declaration errors.
+- Changing the Java package/class in the `__TypeId__` header breaks legacy consumer converters that cannot recognize the new type.
 
-**Nguyên tắc trung tâm:** Tên exchange, queue, routing key, message headers, JSON field và business semantics là **contract giữa các deployable**, không đơn thuần là chi tiết trong mã nguồn.
+**Core principle:** Exchange names, queue names, routing keys, message headers, JSON fields, and business semantics are **contracts between deployables**, not mere implementation details inside source code.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện những thành phần topology/schema cần giữ ổn định khi nâng cấp Spring AMQP.
-2. Phân biệt thay đổi **tương thích ngược**, **tương thích xuôi** và **breaking change**.
-3. Lập ma trận producer v1/v2 × consumer v1/v2, kể cả message tồn đọng và DLQ replay.
-4. Áp dụng quy trình **expand → migrate → contract** cho exchange, queue, binding và event schema.
-5. Hiểu vì sao khai báo queue/exchange mới với cùng tên nhưng khác thuộc tính có thể thất bại; chọn policy hoặc queue mới đúng mục đích.
-6. Dùng `RabbitTemplate` với correlated publisher confirms/mandatory returns để phát hiện rủi ro routing nhưng không đánh đồng ACK với tiêu thụ thành công.
-7. Thiết kế JSON envelope với `eventId`, `eventType`, `schemaVersion`, `aggregateId` và mã hóa ổn định, tránh phụ thuộc Java FQCN.
-8. Viết test contract/integration, smoke test migration, kế hoạch rollback và runbook khi có `404`/`406`/unroutable hoặc poison messages.
+1. Identify which topology/schema elements must remain stable when upgrading Spring AMQP.
+2. Distinguish **backward-compatible**, **forward-compatible**, and **breaking** changes.
+3. Build a producer v1/v2 × consumer v1/v2 matrix, including backlog messages and DLQ replays.
+4. Apply **expand → migrate → contract** to exchanges, queues, bindings, and event schemas.
+5. Understand why redeclaring a queue/exchange with the same name but different attributes fails, and choose policies or new queues appropriately.
+6. Use `RabbitTemplate` with correlated publisher confirms/mandatory returns to detect routing risks without equating ACK with successful consumption.
+7. Design JSON envelopes with `eventId`, `eventType`, `schemaVersion`, `aggregateId`, and stable encoding without relying on Java FQCNs.
+8. Write contract/integration tests, migration smoke tests, rollback plans, and runbooks for `404`/`406`/unroutable or poison messages.
 
-### 1.2. Tình huống xuyên suốt
+### 1.2. Running Scenario
 
-Hệ thống **Order Service** publish `OrderCreated` tới direct exchange `orders.events.x` với routing key `order.created`. **Billing Projection** consume từ `billing.orders.created.q`; **Analytics Projection** dùng một queue riêng.
+**Order Service** publishes `OrderCreated` to direct exchange `orders.events.x` with routing key `order.created`. **Billing Projection** consumes from `billing.orders.created.q`; **Analytics Projection** uses a separate queue.
 
-Release mới muốn:
+The new release wants to:
 
-1. Bổ sung trường tùy chọn `promotionCode` vào event.
-2. Chuyển routing key từ `order.created` thành `order.created.v2`.
-3. Di chuyển Billing từ classic queue sang quorum queue vì yêu cầu độ bền.
-4. Đổi tên một class Java và nâng Spring AMQP.
+1. Add an optional `promotionCode` field to the event.
+2. Change the routing key from `order.created` to `order.created.v2`.
+3. Migrate Billing from a classic queue to a quorum queue for durability.
+4. Rename a Java class and upgrade Spring AMQP.
 
-Không thể đưa cả bốn thay đổi vào một commit rồi mặc định deploy tuần tự sẽ an toàn. Bài này tách các ranh giới và đưa ra migration có thể rollback.
+You cannot bundle all four changes into a single commit and assume sequential deployment is safe. This lesson separates those boundaries and lays out a rollbackable migration.
 
-## 2. Bốn lớp hợp đồng phải tương thích
+## 2. Four Contract Layers That Must Stay Compatible
 
 ```mermaid
 flowchart LR
@@ -60,54 +60,54 @@ flowchart LR
     P1 --> X --> B --> Q --> M --> C1 --> D
 ```
 
-| Lớp | Điều phải kiểm chứng | Dấu hiệu không tương thích |
+| Layer | What Must Be Verified | Incompatibility Symptoms |
 |---|---|---|
-| **Exchange** | Tên, loại (direct/topic/fanout/headers), durable/auto-delete, arguments, vhost | `406 inequivalent arg` khi redeclare; producer gửi nhầm exchange |
-| **Queue** | Tên, type, durable, exclusive/auto-delete, x-arguments, lifecycle | `406 PRECONDITION_FAILED`, consumer đợi queue không tồn tại, backlog kẹt ở queue cũ |
-| **Routing** | Routing key, binding destination và exchange-to-exchange route, alternate exchange | Publisher returned/unroutable hoặc message đi vào **queue không mong muốn** |
-| **Event contract** | Content type, JSON fields/types, enum, timestamp, event ID, schema/version và headers | Deserialize fail, silent default sai, DLQ tăng, DB áp dụng sai business |
+| **Exchange** | Name, type (direct/topic/fanout/headers), durable/auto-delete, arguments, vhost | `406 inequivalent arg` on redeclare; producer publishes to wrong exchange |
+| **Queue** | Name, type, durable, exclusive/auto-delete, x-arguments, lifecycle | `406 PRECONDITION_FAILED`, consumer waiting on nonexistent queue, backlog stuck on old queue |
+| **Routing** | Routing key, binding destination, exchange-to-exchange routes, alternate exchange | Publisher returned/unroutable or messages routed to an **unintended queue** |
+| **Event contract** | Content type, JSON fields/types, enums, timestamps, event ID, schema/version, headers | Deserialization failure, wrong silent defaults, rising DLQ, corrupted business DB writes |
 
-**Vhost là một phần của hợp đồng vận hành**: cùng tên `orders.events.x` ở hai vhost là hai exchange khác nhau. Producer đổi `virtual-host` dù giữ tất cả tên cũng có thể publish sang một topology khác.
+**Vhost is part of the operational contract**: the same name `orders.events.x` in two vhosts represents two different exchanges. Changing `virtual-host` on a producer—even while keeping all names identical—publishes into a completely different topology.
 
-### 2.1. Tương thích ngược và tương thích xuôi
+### 2.1. Backward Compatibility vs. Forward Compatibility
 
-Định nghĩa theo phía **consumer**:
+Defined from the **consumer** perspective:
 
-- **Backward compatibility:** consumer **mới** đọc và xử lý được message **cũ** đã tồn tại trong queue/DLQ.
-- **Forward compatibility:** consumer **cũ** vẫn đọc và xử lý đúng message **mới** do producer mới phát trong thời gian overlap.
-- **Full compatibility trong cửa sổ rollout:** cả hai chiều đều an toàn với các phiên bản thực sự cùng tồn tại.
+- **Backward compatibility:** **new** consumers can read and process **old** messages already sitting in queues/DLQs.
+- **Forward compatibility:** **old** consumers can still read and accurately process **new** messages emitted by new producers during the overlap window.
+- **Full compatibility during rollout:** both directions are safe across all versions actually coexisting.
 
-Không chỉ kiểm tra “JSON parse được” mà cần kiểm tra **business outcome**. Một consumer v1 bỏ qua field mới có thể vẫn parse thành công nhưng xử lý sai nếu field mới thay đổi nghĩa của trường cũ.
+Verify **business outcomes**, not merely "JSON parses cleanly". A v1 consumer ignoring a new field may still parse without error yet misbehave if the new field alters the meaning of an existing field.
 
-### 2.2. Ma trận bắt buộc
+### 2.2. Mandatory Compatibility Matrix
 
-| Producer tạo message | Consumer v1 | Consumer v2 | Mục đích |
+| Producer Emits | Consumer v1 | Consumer v2 | Purpose |
 |---|---|---|---|
-| **Producer v1 / event v1** | Phải tiếp tục hoạt động | **Phải** hoạt động khi queue còn dữ liệu cũ | Duy trì workload hiện tại và backlog |
-| **Producer v2 / event v2** | Phải hoạt động **nếu v1 còn có thể nhận v2** | Phải hoạt động | Kiểm tra forward compatibility trong rolling |
-| **DLQ replay từ tháng trước** | Tùy retention/phiên bản hỗ trợ | Phải có migration/upcaster hoặc quarantine phù hợp | Tránh event cũ trở thành poison |
-| **Rollback producer về v1 sau deploy** | Hoạt động | Phải tiếp tục nhận v1 | Rollback không phá consumer mới |
+| **Producer v1 / event v1** | Must keep working | **Must** work when queues hold legacy data | Maintain active workload and backlog |
+| **Producer v2 / event v2** | Must work **if v1 can still receive v2** | Must work | Verify forward compatibility during rolling rollout |
+| **DLQ replay from last month** | Depends on retention/supported versions | Must have a migration/upcaster or quarantine | Prevent aged events from becoming poison |
+| **Producer rolled back to v1 post-deploy** | Works | Must still accept v1 | Rollback does not break new consumers |
 
-Nếu hàng `producer v2 → consumer v1` **không thể** pass, phải **tách route/queue hoặc trì hoãn producer switch** đến khi mọi consumer liên quan đã nâng cấp. Không dùng một nút “deploy all at once” làm bằng chứng rằng không còn instance cũ.
+If the `producer v2 → consumer v1` row **cannot** pass, **separate the routes/queues or delay the producer switch** until every relevant consumer has upgraded. Never use a "deploy all at once" button as proof that no old instances remain.
 
-## 3. Giữ tên exchange và loại exchange ổn định
+## 3. Keeping Exchange Names and Types Stable
 
-RabbitMQ exchange là bảng định tuyến có tên trong một vhost. Producer gửi tới **exchange** và **routing key**; bản thân exchange không lưu message như queue.
+A RabbitMQ exchange is a named routing table within a vhost. Producers publish to an **exchange** and **routing key**; exchanges themselves do not store messages like queues do.
 
-### 3.1. Những thành phần không nên đổi tùy tiện
+### 3.1. Elements Never to Change Arbitrarily
 
-| Thuộc tính | Ví dụ ban đầu | Thay đổi rủi ro | Cách tiếp cận |
+| Attribute | Initial Example | Risky Change | Recommended Approach |
 |---|---|---|---|
-| Name | `orders.events.x` | `orders.v2.x` | Tạo exchange mới trước, triển khai binding/bridge, chuyển có kế hoạch |
-| Type | `direct` | `topic` trên **cùng tên** | Không redeclare khác type; dùng exchange mới với migration |
-| Durable | `true` | `false` cùng tên | Không redeclare với property khác; đánh giá restart và persistence |
-| Auto-delete | `false` | `true` | Có thể mất exchange khi không còn binding/consumer tùy semantics |
-| Alternate exchange | Policy/argument | Đổi route fallback | Cần test mandatory return, destination và hiệu ứng nhân bản |
-| Vhost | `/orders-prod` | `/default` | Thực chất chuyển sang topology khác; phải provision/authorize riêng |
+| Name | `orders.events.x` | `orders.v2.x` | Create the new exchange first, set up bindings/bridges, migrate deliberately |
+| Type | `direct` | `topic` with **same name** | Never redeclare with a different type; use a new exchange and migrate |
+| Durable | `true` | `false` with same name | Never redeclare with mismatched properties; evaluate restarts and persistence |
+| Auto-delete | `false` | `true` | Exchange may vanish once bindings/consumers drop depending on semantics |
+| Alternate exchange | Policy/argument | Change fallback route | Test mandatory returns, destinations, and amplification effects |
+| Vhost | `/orders-prod` | `/default` | Effectively switches to a different topology; provision and authorize separately |
 
-Việc một publisher vẫn gọi `RabbitTemplate.convertAndSend()` thành công không chứng minh exchange/binding đích còn phù hợp; nhiều lỗi publish được báo qua **channel exception**, publisher confirm hoặc return bất đồng bộ.
+A publisher calling `RabbitTemplate.convertAndSend()` without error does not prove the target exchange/bindings are valid; many publish failures surface via **channel exceptions**, publisher confirms, or async returns.
 
-### 3.2. Mẫu cấu hình exchange/binding ổn định
+### 3.2. Stable Exchange/Binding Configuration Sample
 
 ```java
 import org.springframework.amqp.core.BindingBuilder;
@@ -140,65 +140,65 @@ public class StableOrderTopology {
 }
 ```
 
-Đây là ví dụ **topology ban đầu**, không phải code dùng đồng thời với manifest khai báo lại cùng tên queue nhưng khác type. Trong môi trường production, quyết định **ai sở hữu khai báo**: Spring `RabbitAdmin`, definitions/IaC hoặc một controller/operator; tránh nhiều nguồn chân lý cạnh tranh.
+This illustrates the **initial topology**, not code to run alongside a manifest redeclaring the same queue name with a different type. In production, decide **who owns declarations**: Spring `RabbitAdmin`, definitions/IaC, or a controller/operator; avoid competing sources of truth.
 
-### 3.3. Thay exchange name theo expand–contract
+### 3.3. Changing Exchange Names via Expand–Contract
 
-Nếu thực sự cần `orders.v2.x`:
+If you genuinely need `orders.v2.x`:
 
-1. **Expand:** Khai báo exchange mới và toàn bộ bindings/destination trước khi producer sử dụng.
-2. **Prepare consumers:** Đảm bảo queue đích mới có consumer tương thích và downstream idempotency.
-3. **Migrate:** Chuyển các producers có kiểm soát; có thể dual publish hoặc dùng bridge trong thời gian ngắn, nhưng phải tính **duplicate physical messages**.
-4. **Observe:** Đo message routing/returns, backlog ở queue cũ/mới và business outcomes.
-5. **Contract:** Chỉ xóa binding/exchange cũ khi không còn producer cũ, không còn message cần replay theo route cũ và đã hết cửa sổ rollback.
+1. **Expand:** Declare the new exchange and all destination bindings before any producer uses it.
+2. **Prepare consumers:** Ensure new target queues have compatible consumers and downstream idempotency.
+3. **Migrate:** Shift producers in a controlled manner; brief dual-publishing or bridging is possible, provided **duplicate physical messages** are accounted for.
+4. **Observe:** Measure routing/returns, backlogs on old/new queues, and business outcomes.
+5. **Contract:** Remove old bindings/exchanges only when no old producers remain, no events need replay on the old route, and the rollback window has closed.
 
-**Không xóa exchange cũ ngay khi code producer v2 chạy:** một process v1 chưa restart, một scheduled job, hoặc outbox relay đã lưu `exchange_name` cũ vẫn có thể publish tới tên cũ.
+**Never delete the old exchange the moment producer v2 runs:** an un-restarted v1 process, scheduled job, or outbox relay holding the old `exchange_name` may still publish to it.
 
-## 4. Giữ tên queue, loại queue và optional arguments
+## 4. Preserving Queue Names, Types, and Optional Arguments
 
-Queue vừa là **địa chỉ tiêu thụ**, vừa là **kho message**. Đổi queue name khác với đổi tên method listener: queue cũ có thể giữ hàng nghìn messages trong `ready` hoặc `unacked`.
+A queue is both a **consumption endpoint** and a **message store**. Renaming a queue differs from renaming a listener method: the old queue may hold thousands of messages in `ready` or `unacked`.
 
-### 4.1. Khai báo lại cùng tên không phải migration
+### 4.1. Redeclaring Under the Same Name Is Not Migration
 
-Theo RabbitMQ, khi khai báo một queue đã tồn tại:
+In RabbitMQ, when declaring an existing queue:
 
-- Thuộc tính tương đương → declaration không thay đổi queue.
-- Thuộc tính không tương đương → broker thường đóng **channel** với `406 PRECONDITION_FAILED`.
-- Một số kiểm tra, đặc biệt `x-queue-type`, có thể được **cấu hình nới lỏng theo broker/default queue type**; không coi trường hợp ngoại lệ đó là cơ chế migration loại queue.
+- Equivalent attributes → declaration leaves the queue untouched.
+- Inequivalent attributes → the broker typically closes the **channel** with `406 PRECONDITION_FAILED`.
+- Some checks, notably `x-queue-type`, can be **relaxed via broker/default queue type settings**; never treat such exceptions as an in-place queue type migration tool.
 
-Ví dụ queue đã tồn tại:
+Suppose a queue already exists:
 
 ```java
 Queue work = QueueBuilder.durable("billing.orders.created.q").build();
 ```
 
-Nếu release khác khai báo:
+If another release declares:
 
 ```java
-// PHẢN VÍ DỤ nếu queue cùng tên đã là classic.
+// ANTI-PATTERN if a classic queue with the same name already exists.
 Queue work = QueueBuilder.durable("billing.orders.created.q")
     .quorum()
     .build();
 ```
 
-**Không nên mong RabbitMQ tự chuyển dữ liệu từ classic sang quorum.** `x-queue-type` được ấn định khi tạo queue; giải pháp là tạo tên queue **mới** với type mới và lên kế hoạch đưa consumer/publisher traffic sang đó.
+**Do not expect RabbitMQ to convert data from classic to quorum automatically.** `x-queue-type` is fixed at queue creation; create a **new** queue name with the new type and plan how consumer/publisher traffic migrates to it.
 
-### 4.2. Bảng các thay đổi thường gặp
+### 4.2. Common Change Matrix
 
-| Thay đổi | Mức độ rủi ro | Cách nâng cấp |
+| Change | Risk Level | Upgrade Path |
 |---|---|---|
-| Thêm consumer replica vào **cùng queue** | Thường không đổi topology | Kiểm tra concurrency, ordering, prefetch và idempotency |
-| Thay queue name | **Breaking** nếu publisher/binding/consumer không đồng bộ | Queue mới + binding trước, drain/cutover + rollback |
-| Thay classic ↔ quorum/stream | **Breaking**, không chỉnh queue type in-place | Queue v2 đúng type, migration dữ liệu/traffic riêng |
-| Thay durable/exclusive/autoDelete cùng tên | Có thể `406` hoặc thay đổi lifecycle không mong muốn | Tạo queue mới nếu thực sự cần, chuyển có kiểm soát |
-| Thay `x-max-priority` | Thường là declaration-time immutable | Queue mới và phân tích thứ tự/priorities |
-| Thay TTL, DLX, queue length | Tùy optional argument và policy | Ưu tiên RabbitMQ **policy** khi được hỗ trợ; kiểm tra precedence |
-| Thay `x-dead-letter-exchange` hardcoded trong app | Có thể xung đột declaration | Dùng policy/queue version migration; thử cả DLQ route |
-| Xóa queue cũ sau chuyển consumer | **Mất dữ liệu** nếu còn ready/unacked | Drain hoặc replay/đối soát trước khi xóa |
+| Add consumer replicas to the **same queue** | Typically topology-neutral | Verify concurrency, ordering, prefetch, and idempotency |
+| Change queue name | **Breaking** if publishers/bindings/consumers are out of sync | New queue + bindings first, drain/cutover + rollback |
+| Switch classic ↔ quorum/stream | **Breaking**; cannot alter queue type in place | New v2 queue of target type; separate data/traffic migration |
+| Change durable/exclusive/autoDelete on same name | May trigger `406` or alter lifecycle unexpectedly | Create a new queue if truly needed; migrate carefully |
+| Change `x-max-priority` | Usually immutable after declaration | New queue and re-evaluate ordering/priorities |
+| Change TTL, DLX, queue length | Depends on optional arguments vs. policies | Prefer RabbitMQ **policies** where supported; verify precedence |
+| Change hardcoded `x-dead-letter-exchange` in app | May cause declaration conflicts | Use policy/versioned queue migration; test full DLQ route |
+| Delete old queue after shifting consumers | **Data loss** if ready/unacked messages remain | Drain or replay/reconcile before deleting |
 
-RabbitMQ khuyến nghị **policies** cho các optional arguments có thể thay đổi lúc chạy. Nhưng **client-provided x-arguments thường có ưu tiên cao hơn user policy**; operator policies có precedence riêng và có thể đặt upper bounds. Do vậy thêm policy chưa chắc override được một TTL hardcoded trong `QueueBuilder` cũ. Không dùng policy để cố đổi `x-queue-type` hoặc `x-max-priority`.
+RabbitMQ recommends **policies** for runtime-adjustable optional arguments. However, **client-provided x-arguments typically override user policies**; operator policies have their own precedence and can enforce upper bounds. Thus adding a policy might not override a TTL hardcoded in an old `QueueBuilder`. Never use policies to try changing `x-queue-type` or `x-max-priority`.
 
-### 4.3. Hai queue khác nhau có thể cùng nhận một event
+### 4.3. Two Different Queues Can Receive the Same Event
 
 ```mermaid
 flowchart LR
@@ -213,33 +213,33 @@ flowchart LR
     X -->|binding order.created| Q2 --> C2
 ```
 
-Nếu **cả hai queue** đều bound với cùng routing key, **một publish có thể tạo delivery vào mỗi queue**. Đây là fan-out **qua nhiều bindings của direct exchange**, không phải “consumer v1 và v2 cạnh tranh trên một queue”. Nếu cả hai consumers có cùng side effect, có nguy cơ **double business processing**.
+If **both queues** bind with the same routing key, **one publish can deliver a copy to each queue**. This is fan-out **across multiple bindings on a direct exchange**, not "v1 and v2 consumers competing on one queue". If both consumers execute the same side effect, you risk **double business processing**.
 
-Chọn một trong các chiến lược:
+Choose one of these strategies:
 
-- **Shadow:** Consumer v2 đọc queue mới nhưng không commit side effect, chỉ đối chiếu/khiến metric so sánh, dùng dữ liệu giả hoặc thiết kế quyền đọc phù hợp.
-- **Shared inbox/idempotency:** Hai consumer versions có thể xử lý trùng eventId nhưng cùng business transaction/idempotency key bảo vệ, cần kiểm chứng race.
-- **Coordinated cutover:** Chỉ một đường có quyền apply business effect tại một thời điểm; chuyển traffic và drain backlog có quy trình.
-- **Independent projections:** Nếu hai queues phục vụ hai use cases độc lập, mỗi logical consumer có inbox marker riêng và side effect riêng.
+- **Shadow:** Consumer v2 reads the new queue without committing business side effects, comparing metrics/outputs only, using isolated data or read-only checks.
+- **Shared inbox/idempotency:** Both consumer versions may process the same `eventId`, protected by a shared DB transaction/idempotency key (test race conditions carefully).
+- **Coordinated cutover:** Only one path is authorized to apply business effects at a time; traffic shift and backlog draining follow an explicit sequence.
+- **Independent projections:** If the two queues serve distinct use cases, each logical consumer has its own inbox marker and separate side effects.
 
-**Đừng triển khai dual bindings một cách vô thức.** Đó có thể là migration hợp lệ hoặc một lỗi nhân đôi nghiệp vụ tùy architecture.
+**Never deploy dual bindings unintentionally.** Depending on architecture, it is either a valid migration pattern or a business-duplication bug.
 
-## 5. Routing key là hợp đồng định tuyến, không chỉ một chuỗi
+## 5. Routing Keys Are Routing Contracts, Not Arbitrary Strings
 
-### 5.1. Direct, topic và default exchange khác nhau
+### 5.1. Direct, Topic, and Default Exchanges Differ
 
-| Exchange type | Cách matching | Tác động khi đổi key |
+| Exchange Type | Matching Rule | Impact of Changing Key |
 |---|---|---|
-| **Direct** | Routing key bằng binding key | Đổi `order.created` → `order.created.v2` sẽ mất route nếu chưa thêm binding |
-| **Topic** | Pattern với `*` (một từ) và `#` (0 hoặc nhiều từ) phân tách bằng dấu `.` | Một key mới có thể khớp nhiều pattern, không chỉ pattern dự định |
-| **Fanout** | Bỏ qua routing key để gửi tới bindings | Đổi routing key thường không đổi route, nhưng vẫn có thể ảnh hưởng consumer metadata/contract |
-| **Default exchange** | Exchange name rỗng; queue được binding ngầm theo tên | Đổi queue name ảnh hưởng routing key trực tiếp tới queue |
+| **Direct** | Routing key equals binding key | Changing `order.created` → `order.created.v2` loses routes unless a new binding is added first |
+| **Topic** | Patterns with `*` (one word) and `#` (0 or more words) delimited by `.` | A new key may match multiple patterns, not just the intended one |
+| **Fanout** | Ignores routing key and broadcasts to all bindings | Changing routing key usually leaves routing intact, though consumer metadata/contracts may still care |
+| **Default exchange** | Empty exchange name; queues implicitly bound by queue name | Changing queue name directly breaks routing keys targeting that queue |
 
-Với topic exchange, pattern `order.*` khớp `order.created` nhưng **không** khớp `order.created.v2` (ba segment); `order.#` có thể khớp cả hai. Vì vậy **đừng nghĩ chỉ đổi suffix và mọi binding wildcard vẫn nhận được**.
+On a topic exchange, pattern `order.*` matches `order.created` but **does not** match `order.created.v2` (three segments); `order.#` matches both. Never assume adding a suffix keeps all wildcard bindings matching.
 
-### 5.2. Thêm binding mới trước khi đổi producer key
+### 5.2. Add New Bindings Before Switching Producer Keys
 
-Một cách di chuyển trên **cùng queue và cùng định dạng event**:
+A migration path on **the same queue and compatible event format**:
 
 ```java
 import org.springframework.amqp.core.BindingBuilder;
@@ -256,7 +256,7 @@ class RoutingCompatibilityConfig {
         DirectExchange ordersExchange,
         Queue billingQueue
     ) {
-        // Các bean này đại diện cùng exchange/queue đã có.
+        // These beans represent the existing exchange and queue.
         return new Declarables(
             BindingBuilder.bind(billingQueue).to(ordersExchange)
                 .with("order.created"),
@@ -267,33 +267,33 @@ class RoutingCompatibilityConfig {
 }
 ```
 
-**Điều kiện cần:** Hai keys phải mang **payload mà cùng consumer có thể xử lý đúng**. Nếu key mới đồng nghĩa event v2 với schema không được consumer cũ hỗ trợ, thêm binding vào queue cũ sẽ biến message thành poison. Khi đó tách queue/consumer theo schema hoặc nâng consumers trước.
+**Prerequisite:** Both keys must carry **payloads the same consumer can process accurately**. If the new key implies a v2 schema unsupported by old consumers, binding it to the old queue turns messages into poison. In that case, separate queues/consumers by schema or upgrade consumers first.
 
-Đoạn code chỉ là phần **binding compatibility**, giả định đã có bean `ordersExchange` và `billingQueue` khai báo đúng metadata. Không tạo lại exchange/queue với cấu hình mâu thuẫn trong project.
+This snippet covers **binding compatibility** only, assuming `ordersExchange` and `billingQueue` beans already declare matching metadata. Do not recreate the exchange/queue with conflicting properties elsewhere in the project.
 
-### 5.3. Ba thời điểm khi đổi routing key
+### 5.3. Three Phases When Changing Routing Keys
 
 ```text
 Phase 0:
-  Producer v1 --order.created--> [binding old] --> Queue Q
+  Producer v1 --order.created--> [old binding] --> Queue Q
 
 Phase 1: EXPAND routing
-  Producer v1 --order.created-->    [binding old] --> Queue Q
-  Producer v2 --order.created.v2--> [binding new] --> Queue Q
+  Producer v1 --order.created-->    [old binding] --> Queue Q
+  Producer v2 --order.created.v2--> [new binding] --> Queue Q
 
 Phase 2: MIGRATE
-  Producer v1 giảm dần về 0; Q vẫn nhận cả hai keys.
+  Producer v1 drains to 0; Q still accepts both keys.
 
 Phase 3: CONTRACT
-  Chỉ bỏ binding old sau khi không còn v1 publishers,
-  outbox pending/retry cũ hoặc nhu cầu replay theo key old.
+  Remove old binding only when no v1 publishers,
+  pending/retrying old outbox rows, or old-key replays remain.
 ```
 
-Giữ **cả hai bindings trong giai đoạn rollback**. Nếu release v2 không ổn và producer quay về v1, message với `order.created` vẫn phải tới queue. Thời gian overlap nên được xác định bằng **outbox retention, retry schedule, DLQ replay horizon và số replicas cũ**, không chỉ bằng thời gian deploy.
+Keep **both bindings throughout the rollback window**. If v2 misbehaves and producers roll back to v1, messages with `order.created` must still reach the queue. Overlap duration should reflect **outbox retention, retry schedules, DLQ replay horizons, and legacy replica lifecycles**, not merely deployment duration.
 
-## 6. Publisher confirms và returns: bảo vệ migration routing
+## 6. Publisher Confirms and Returns: Protecting Migration Routing
 
-Cấu hình Spring Boot 3.x:
+Spring Boot 3.x configuration:
 
 ```yaml
 spring:
@@ -304,7 +304,7 @@ spring:
       mandatory: true
 ```
 
-Với `mandatory=true`, RabbitMQ có thể trả message **không route được** qua `basic.return`. Với correlated confirms, Spring `CorrelationData` có future thể hiện ACK/NACK và returned message nếu có.
+With `mandatory=true`, RabbitMQ returns **unroutable** messages via `basic.return`. With correlated confirms, Spring's `CorrelationData` exposes a future carrying ACK/NACK and any returned message.
 
 ```java
 import java.util.UUID;
@@ -344,23 +344,23 @@ public final class ConfirmedPublisher {
 }
 ```
 
-Đoạn code chờ đồng bộ chỉ để dễ hiểu; production nên quản lý bounded in-flight confirms và trạng thái outcome **UNKNOWN** khi timeout/connection mất. Nếu message có nguồn từ DB transaction, dùng transactional outbox để giữ ý định phát event và retry có kiểm soát, **không tạo eventId mới khi retry**.
+The synchronous `get` is for clarity; production should manage bounded in-flight confirms and an **UNKNOWN** state on timeout/connection loss. If messages originate from DB transactions, use a transactional outbox to preserve publish intent and retry safely, **never generating a new `eventId` on retry**.
 
-**Ba giới hạn cần nhớ:**
+**Three limits to remember:**
 
-1. Broker có thể gửi **basic.return rồi publisher confirm ACK** cho message unroutable; ACK không đủ nếu `getReturned()!=null`.
-2. **ACK + không có return** không chứng minh message đã tới **mọi queue mong muốn** khi exchange có nhiều bindings. Nó chỉ xác nhận kết quả publish theo broker/routing đã cấu hình; nếu queue phụ bị mất binding nhưng queue chính vẫn nhận, message có thể **không bị return**. Cần kiểm tra topology và consumer-specific canary/audit.
-3. Publisher confirm không chứng minh consumer đã deserialize hoặc commit DB; cần listener/DB observability và idempotency.
+1. The broker can send **`basic.return` followed by a publisher confirm ACK** for an unroutable message; ACK alone is insufficient if `getReturned() != null`.
+2. **ACK + no return** does not prove a message reached **every intended queue** when an exchange has multiple bindings. It only confirms routing per current broker bindings; if a secondary queue lost its binding while the primary queue still matches, the message may **not be returned**. Verify topology and queue-specific canaries/audits.
+3. Publisher confirms do not prove consumers deserialized or committed to DB; you still need listener/DB observability and idempotency.
 
-Với exchange **không tồn tại**, broker có thể trả channel-level error thay vì `basic.return`; đừng coi mọi lỗi routing đều là returns.
+For a **nonexistent** exchange, the broker may throw a channel-level error instead of `basic.return`; do not assume all routing failures arrive as returns.
 
-## 7. Schema sự kiện: tương thích ở mức wire và nghiệp vụ
+## 7. Event Schemas: Compatibility at Wire and Business Levels
 
-JSON giúp các service khác Java cùng đọc được event, nhưng **JSON tự nó không bảo đảm compatibility**. Hợp đồng phải xác định rõ required fields, optional fields, value types, units, enum policy, timestamp encoding và schema version.
+JSON enables non-Java services to read events, yet **JSON alone does not guarantee compatibility**. The contract must explicitly define required fields, optional fields, value types, units, enum policies, timestamp formats, and schema versions.
 
-### 7.1. Ví dụ event v1 và v2
+### 7.1. Event v1 and v2 Examples
 
-**V1 — đã được lưu trong queue:**
+**V1 — already stored in the queue:**
 
 ```json
 {
@@ -377,7 +377,7 @@ JSON giúp các service khác Java cùng đọc được event, nhưng **JSON t�
 }
 ```
 
-**V2 — bổ sung trường tùy chọn, giữ nguyên nghĩa các field cũ:**
+**V2 — adds an optional field while preserving existing field semantics:**
 
 ```json
 {
@@ -395,51 +395,51 @@ JSON giúp các service khác Java cùng đọc được event, nhưng **JSON t�
 }
 ```
 
-Trong ví dụ, `promotionCode` **phải là optional** về business semantics đối với những consumers cũ. Nếu discount làm thay đổi số tiền thanh toán, `amountMinor` trong v2 vẫn phải là giá trị nghiệp vụ đúng theo hợp đồng cũ; không được âm thầm đổi nghĩa “trước khuyến mại” thành “sau khuyến mại” mà không versioning.
+In this example, `promotionCode` **must be optional** semantically for older consumers. If a discount alters the payable amount, `amountMinor` in v2 must still reflect the exact business meaning of the old contract; never silently change "pre-discount" to "post-discount" without versioning.
 
-### 7.2. Ma trận thay đổi JSON thường gặp
+### 7.2. Common JSON Change Matrix
 
-| Thay đổi | Consumer cũ đọc message mới? | Consumer mới đọc message cũ? | Lời khuyên |
+| Change | Old Consumer Reads New Message? | New Consumer Reads Old Message? | Advice |
 |---|---|---|---|
-| **Thêm field optional** | Có **nếu** parser bỏ qua unknown và business semantics không đổi | Có nếu field thiếu có default/nullable hợp lệ | Bước expand tốt |
-| Thêm field required mới | Thường không, tùy parser | **Không** nếu backlog cũ thiếu field | Đầu tiên hỗ trợ thiếu/default, sau mới require |
-| Đổi tên `orderId` → `id` | **Không** nếu consumer cũ cần `orderId` | Không nếu consumer mới chỉ đọc `id` | Cho consumer mới đọc alias, giữ output cũ trong overlap |
-| Xóa field mà consumer cũ cần | **Không** | Có thể | Chỉ sau khi hết consumers cũ và replay horizon |
-| `amountMinor` integer → string | Rủi ro convert sai hoặc fail | Rủi ro | Thêm field mới/version contract, không đổi type lén |
-| Unit tiền minor → major | Có thể parse nhưng **sai tiền** | Có thể parse nhưng **sai tiền** | Breaking về semantic, dùng field/version mới |
-| Enum thêm `PARTIALLY_PAID` | Consumer cũ có thể throw khi deserialize | Consumer mới vẫn đọc values cũ | Unknown enum strategy và test |
-| Timestamp local → ISO-8601 UTC | Có thể fail hoặc lệch timezone | Có thể | Định nghĩa instant/offset rõ, hỗ trợ hai format có hạn |
-| Event type đổi `OrderCreated` → `OrderPlaced` | Consumer cũ có thể bỏ qua/route sai | Cần mapping rõ | Versioned event type/route hoặc migration |
-| Java package/class đổi tên | JSON body có thể giữ nguyên | Header `__TypeId__` có thể hỏng | Dùng stable logical event type, converter mapping |
+| **Add optional field** | Yes **if** parser ignores unknown fields and business semantics stay unchanged | Yes if missing field has a valid default/nullable handling | Good expand step |
+| Add new required field | Usually no, depending on parser | **No** if old backlog lacks the field | Support missing/default first; require later |
+| Rename `orderId` → `id` | **No** if old consumer expects `orderId` | No if new consumer only reads `id` | Have new consumer read aliases; keep emitting old name during overlap |
+| Remove field needed by old consumer | **No** | Possible | Only after old consumers and replay horizon are gone |
+| `amountMinor` integer → string | Risk of misconversion or failure | Risky | Add a new field/versioned contract; never flip types silently |
+| Currency minor → major units | Parses yet **wrong money** | Parses yet **wrong money** | Semantically breaking; use a new field/version |
+| Enum adds `PARTIALLY_PAID` | Old consumer may throw on deserialization | New consumer still reads old values | Define unknown-enum strategy and test |
+| Local timestamp → ISO-8601 UTC | May fail or shift timezones | Possible | Define instant/offset explicitly; support both temporarily |
+| Event type `OrderCreated` → `OrderPlaced` | Old consumer may ignore or misroute | Needs explicit mapping | Versioned event type/route or migration |
+| Java package/class renamed | JSON body stays intact | `__TypeId__` header may break | Use stable logical event types and converter mappings |
 
-**Bỏ qua unknown fields không đồng nghĩa luôn an toàn.** Đôi khi consumer v1 không hiểu field v2 làm thay đổi ý nghĩa bắt buộc của giao dịch; khi đó phải tách event type/version và bảo đảm v1 không nhận v2.
+**Ignoring unknown fields does not always mean safe.** Sometimes a v2 field alters the mandatory business meaning of a transaction that v1 consumers cannot understand; in those cases, split the event type/version and ensure v1 never receives v2.
 
-### 7.3. Quy tắc cấp phiên bản schema
+### 7.3. Schema Versioning Rules
 
-- `schemaVersion` thuộc **wire contract**, không phải Spring Boot version hoặc Java package version.
-- Một version mới có thể hoàn toàn tương thích (thêm optional field) hoặc có breaking change; không suy ra độ an toàn chỉ từ số version.
-- Định nghĩa event type và schema contract có chủ sở hữu; lưu ví dụ JSON canonical, rules, fingerprint/schema ID nếu dùng registry.
-- Với Avro/Protobuf/schema registry, phải cấu hình compatibility policy phù hợp (backward/forward/full) và kiểm chứng semantic; không coi kiểm tra schema là thay thế integration test.
-- Consumer nên biết **version range được hỗ trợ** và xử lý version không hỗ trợ theo quarantine/reject policy, không âm thầm deserialize thành đối tượng sai.
-- Khi cần thay nghĩa hoàn toàn, cân nhắc `OrderCreatedV2` hoặc routing key `order.created.v2` kết hợp consumer riêng thay vì “field mới nhưng cùng meaning” gây hiểu sai.
+- `schemaVersion` belongs to the **wire contract**, not the Spring Boot version or Java package version.
+- A new version can be completely compatible (adding an optional field) or breaking; never infer safety from the version number alone.
+- Assign ownership for event types and schema contracts; store canonical JSON examples, rules, and fingerprints/schema IDs if using a registry.
+- With Avro/Protobuf/schema registries, configure an appropriate compatibility policy (backward/forward/full) and verify semantics; never treat schema checks as a replacement for integration tests.
+- Consumers should know their **supported version range** and handle unsupported versions via a quarantine/reject policy rather than silently deserializing wrong objects.
+- When semantics change fundamentally, prefer `OrderCreatedV2` or routing key `order.created.v2` with dedicated consumers over misleading "new field, same meaning" payloads.
 
-## 8. Spring AMQP và Jackson: đừng để tên class trở thành wire contract
+## 8. Spring AMQP and Jackson: Do Not Let Class Names Become the Wire Contract
 
-### 8.1. Những gì converter đưa lên wire
+### 8.1. What Converters Put on the Wire
 
-Trong Spring AMQP 3.x, `Jackson2JsonMessageConverter` thường được dùng để chuyển Java object sang JSON; nó có thể thêm type metadata như `__TypeId__` qua `MessageProperties`. Khi nhận, conversion có thể dựa trên **inferred listener parameter type** hoặc incoming type headers tùy kiểu tham số và `TypePrecedence`.
+In Spring AMQP 3.x, `Jackson2JsonMessageConverter` is commonly used to serialize Java objects to JSON; it can attach type metadata such as `__TypeId__` in `MessageProperties`. On receipt, conversion relies on either the **inferred listener parameter type** or incoming type headers depending on parameter type and `TypePrecedence`.
 
-Nếu producer v1 phát type header:
+If producer v1 sends:
 
 ```text
 __TypeId__: com.example.orders.v1.OrderCreatedEvent
 ```
 
-nhưng consumer/producer v2 đổi thành `com.example.messaging.events.OrderCreatedEvent`, các consumers phụ thuộc Java FQCN cũ hoặc không cho phép package mới trong trusted packages có thể lỗi, dù JSON body không thay đổi.
+and v2 renames it to `com.example.messaging.events.OrderCreatedEvent`, consumers coupled to the old Java FQCN or restricting trusted packages can fail even when the JSON body is unchanged.
 
-**Không dùng default Java class name làm mã loại event ổn định xuyên service/language.** Tốt hơn là hợp đồng `eventType=OrderCreated` và `schemaVersion` trong envelope, kết hợp converter/type mapper có mapping từ logical type ID sang class cục bộ hoặc parse body theo schema rõ ràng.
+**Never use default Java class names as stable cross-service/cross-language event type IDs.** Instead, place `eventType=OrderCreated` and `schemaVersion` in the envelope, paired with a converter/type mapper that maps logical type IDs to local classes or parses bodies explicitly by schema.
 
-### 8.2. Ví dụ consumer parse envelope độc lập Java TypeId
+### 8.2. Example Consumer Parsing an Envelope Independent of Java TypeId
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -488,8 +488,8 @@ public class CompatibleOrderListener {
             if (orderId.isBlank() || amountMinor < 0) {
                 throw new IllegalArgumentException("Invalid payload");
             }
-            // projection.applyOnce() tự validate, dùng DB transaction
-            // và inbox(eventId) để tránh duplicate khi replay/dual route.
+            // projection.applyOnce() validates, runs inside a DB transaction,
+            // and checks inbox(eventId) to avoid duplicates on replay/dual route.
             projection.applyOnce(eventId, orderId, amountMinor);
         } catch (IOException | IllegalArgumentException malformed) {
             throw new AmqpRejectAndDontRequeueException(
@@ -500,13 +500,13 @@ public class CompatibleOrderListener {
 }
 ```
 
-`OrderProjectionService` là bean nghiệp vụ cần triển khai riêng: transaction DB + inbox uniqueness, validate domain và xử lý duplicate. Mã trên là ví dụ **consumer v2 đọc được cả envelope v1 và v2**, không chứng minh producer v2 tương thích với consumer v1 trừ khi có thêm contract tests dành cho v1.
+`OrderProjectionService` is a separate business bean: DB transaction + inbox uniqueness, domain validation, and duplicate handling. The code above demonstrates **a v2 consumer reading both v1 and v2 envelopes**; it does not prove producer v2 is compatible with consumer v1 without separate v1 contract tests.
 
-Ở ứng dụng thật, đừng chỉ dùng `asLong(-1)` nếu yêu cầu phân biệt type numeric với chuỗi không hợp lệ; dùng JSON schema validation/DTO strict cho các trường quan trọng. Không bắt mọi `RuntimeException` rồi biến lỗi DB transient thành poison schema error — lỗi DB nên đi qua retry policy.
+In production code, do not rely solely on `asLong(-1)` if you must distinguish numeric types from invalid strings; use strict JSON schema validation or DTO checks for critical fields. Never catch broad `RuntimeException` and convert transient DB failures into poison schema errors — DB errors belong on the retry path.
 
-### 8.3. Dùng DTO cũ và DTO mới với Jackson
+### 8.3. Using Old and New DTOs with Jackson
 
-Nếu các message đã có JSON payload ổn định, Spring AMQP 3.x có thể dùng `Jackson2JsonMessageConverter` với listener argument type được suy ra. Ví dụ DTO nhận thêm field nhưng cho phép thiếu:
+When messages have stable JSON payloads, Spring AMQP 3.x can use `Jackson2JsonMessageConverter` with inferred listener argument types. Example DTO accepting an added field while tolerating its absence:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
@@ -521,21 +521,21 @@ public record OrderPayloadV2(
 ) {}
 ```
 
-`@JsonIgnoreProperties(ignoreUnknown=true)` chỉ giúp nhận thêm **unknown fields**; `@JsonAlias` cho phép input dùng tên cũ `promoCode`, nhưng **không tự ghi đồng thời hai tên** khi serialize. Nếu old consumer chỉ hiểu `promoCode`, producer mới phải tiếp tục phát field đó trong overlap hoặc đổi route/schema contract có kiểm soát.
+`@JsonIgnoreProperties(ignoreUnknown=true)` only tolerates incoming **unknown fields**; `@JsonAlias` allows deserializing the legacy name `promoCode`, **but does not automatically serialize both names** on output. If old consumers only understand `promoCode`, new producers must keep emitting that field during overlap or use a controlled route/schema transition.
 
-Với Spring AMQP 4.x, API Jackson 2 converter được đánh dấu deprecated hướng tới Jackson 3 `JacksonJsonMessageConverter`. **Đây là thay đổi thư viện trong Java**, không phải lý do để đổi JSON wire contract; phải kiểm thử type headers, trusted package rules, ObjectMapper behavior và content type khi nâng version.
+In Spring AMQP 4.x, Jackson 2 converter APIs are deprecated in favor of Jackson 3 `JacksonJsonMessageConverter`. **This is a Java library change**, not a reason to alter the JSON wire contract; test type headers, trusted package rules, `ObjectMapper`/`JsonMapper` behavior, and content types when upgrading.
 
-### 8.4. Content type, encoding và allowlist
+### 8.4. Content Type, Encoding, and Allowlists
 
-- Gửi `contentType=application/json` (và charset/encoding thống nhất) để consumers chuyển đổi đúng.
-- Tránh Java native serialization `application/x-java-serialized-object` khi cần interop/versioning; thay class/package gây rủi ro và mở bề mặt deserialization.
-- Cấu hình trusted packages **hẹp** hoặc type mapping tường minh; **không bật `trustedPackages("*")` trong production** chỉ để vượt lỗi type header.
-- Lưu test fixtures của raw message `body + headers`; unit test DTO đơn lẻ không bắt được lỗi content type/header.
-- Nếu có bên ngoài Java (Node, Go, Python), kiểm thử end-to-end theo wire JSON, không phụ thuộc internal Jackson object shapes.
+- Send `contentType=application/json` (and consistent charset/encoding) so consumers decode reliably.
+- Avoid Java native serialization (`application/x-java-serialized-object`) whenever interop or versioning is needed; class/package renames break it and widen the deserialization attack surface.
+- Configure **narrow** trusted packages or explicit type mappings; **never enable `trustedPackages("*")` in production** just to bypass type-header errors.
+- Save raw `body + headers` test fixtures; isolated DTO unit tests miss content-type and header bugs.
+- If non-Java services (Node, Go, Python) participate, test end-to-end against wire JSON rather than relying on internal Jackson object shapes.
 
-## 9. Thứ tự triển khai schema: consumer trước producer
+## 9. Schema Rollout Order: Consumers Before Producers
 
-Với thay đổi **thêm field optional tương thích**:
+For a **compatible optional-field addition**:
 
 ```mermaid
 sequenceDiagram
@@ -544,48 +544,48 @@ sequenceDiagram
     participant P1 as Producer v1
     participant P2 as Producer v2
     participant Q as Queue
-    Note over P1,Q: Phase 0: chỉ event v1
+    Note over P1,Q: Phase 0: v1 events only
     P1->>Q: OrderCreated schema v1
     Q->>V1: Consume v1
-    Note over V1,V2: Phase 1: deploy consumer v2 đọc v1 + v2
+    Note over V1,V2: Phase 1: deploy consumer v2 reading v1 + v2
     P1->>Q: OrderCreated schema v1
     Q->>V2: Consume v1
-    Note over P1,P2: Phase 2: chỉ switch producer khi còn v1 consumer an toàn
+    Note over P1,P2: Phase 2: switch producer only when v1 consumers are safe
     P2->>Q: OrderCreated schema v2
     Q->>V2: Consume v2
-    Note over V1,V2: Phase 3: retire v1 sau rollback/replay horizon
+    Note over V1,V2: Phase 3: retire v1 after rollback/replay horizon
 ```
 
-**Hai điều kiện:** Consumer v2 đọc được backlog v1, và producer v2 chỉ phát v2 khi *mọi consumer có thể nhận v2* đã được nâng cấp hoặc khi v2 đã đi vào queue tách riêng.
+**Two conditions:** Consumer v2 can read the v1 backlog, and producer v2 only emits v2 once *every consumer able to receive v2* has been upgraded or v2 goes to an isolated queue.
 
-Thứ tự deploy “consumer trước producer” là chiến lược phổ biến, **không phải phép màu**: một instance v1 có thể còn running trong rolling update; xác minh thực tế bằng deployment revisions/consumer tags/queue metrics, không chỉ dựa vào pipeline đánh dấu successful rollout.
+Deploying "consumers before producers" is a standard pattern, **not magic**: a v1 instance may still be alive during a rolling update; verify via actual deployment revisions, consumer tags, and queue metrics rather than trusting a green pipeline status alone.
 
-### 9.1. Quy trình expand → migrate → contract
+### 9.1. Expand → Migrate → Contract Process
 
-| Giai đoạn | Exchange/queue/routing | Message schema | Điều kiện hoàn tất |
+| Phase | Exchange/Queue/Routing | Message Schema | Exit Criteria |
 |---|---|---|---|
-| **EXPAND** | Tạo trước destination/binding mới **mà không xóa old route** | Consumer mới chấp nhận cả v1/v2; producer giữ v1 | Consumer v2 đã khỏe; tests v1→v2 pass |
-| **MIGRATE** | Chuyển producers/consumers từng phần; có thể dual-bind/bridge theo thiết kế | Producer phát v2 khi an toàn; eventId ổn định | Return=0 cho route yêu cầu, backlog/side effects đúng |
-| **CONTRACT** | Bỏ route/queue cũ sau drain và hết rollback window | Có thể ngừng hỗ trợ v1 sau khi không còn backlog/replay cũ | Có bằng chứng không còn producer v1, DLQ/outbox cũ |
+| **EXPAND** | Create new destinations/bindings **without deleting old routes** | New consumers accept both v1 and v2; producers stay on v1 | Consumer v2 healthy; v1→v2 tests pass |
+| **MIGRATE** | Shift producers/consumers incrementally; optional dual-bind/bridge by design | Producers emit v2 once safe; `eventId` stays stable | Zero unexpected returns; backlogs and side effects verified |
+| **CONTRACT** | Drop old routes/queues after draining and closing rollback window | Retire v1 support only once legacy backlog/replay is gone | Evidence of zero v1 producers, legacy DLQs, or old outbox rows |
 
-**Contract chỉ là bước cuối.** Nếu remove compatibility code ngay khi producer v2 deploy xong, một message v1 còn trong DLQ sẽ bị đẩy vào DLQ lần nữa khi replay, hoặc consumer mới sẽ reject message cũ.
+**Contract is strictly the final step.** If you strip compatibility code right after producer v2 deploys, a v1 message sitting in the DLQ will bounce back to the DLQ on replay, or new consumers will reject aged messages.
 
-### 9.2. Nếu muốn đổi tên field bắt buộc
+### 9.2. If You Need to Rename a Required Field
 
-Giả sử `customerId` sẽ thay `buyerId`:
+Suppose `customerId` will replace `buyerId`:
 
-1. Consumer v2 được nâng cấp để **đọc được `buyerId` lẫn `customerId`** và validate nếu cả hai có mặt thì giống nhau.
-2. Producer vẫn phát `buyerId` trong thời gian consumer v1 tồn tại; có thể **dual-write hai fields** nhất quán trong một event nếu contract cho phép.
-3. Khi consumer v1 không còn và rollback window đã đóng, producer có thể ngừng phát `buyerId`.
-4. Chỉ sau khi backlog/DLQ replay horizon phù hợp, consumer v2 mới bỏ code đọc `buyerId`.
+1. Upgrade consumer v2 to **read both `buyerId` and `customerId`**, validating they match if both appear.
+2. Keep producers emitting `buyerId` while any consumer v1 exists; **dual-write both fields** consistently if permitted by contract.
+3. Once consumer v1 is gone and the rollback window closes, producers may stop emitting `buyerId`.
+4. Only after the backlog/DLQ replay horizon passes may consumer v2 remove code reading `buyerId`.
 
-**Không diễn giải `@JsonAlias` như một cách phát hai field ra wire.** Alias chủ yếu là cơ chế deserialize. Muốn dual-write field phải chủ động serialize và contract-test.
+**Do not misinterpret `@JsonAlias` as a way to emit two fields on the wire.** Aliases apply primarily during deserialization. Dual-writing fields requires explicit serialization and contract testing.
 
-## 10. Đổi queue type: chiến lược migration cụ thể
+## 10. Changing Queue Types: Concrete Migration Strategy
 
-**Bài toán:** `billing.orders.created.q` là classic queue. Muốn quorum queue cho Billing nhưng cần tránh mất backlog và nhân đôi business effects.
+**Problem:** `billing.orders.created.q` is a classic queue. We want a quorum queue for Billing without losing backlog or duplicating business effects.
 
-### 10.1. Thiết kế tên mới
+### 10.1. Designing New Names
 
 ```text
 Old:
@@ -595,26 +595,26 @@ New:
   orders.events.x --order.created--> billing.orders.created.v2.q (quorum)
 ```
 
-Không `queueDelete(old)` để tạo queue mới cùng tên khi old đang chứa dữ liệu. Một quy trình có kiểm soát:
+Never call `queueDelete(old)` to recreate a queue of the same name while old data remains. A controlled process:
 
-1. **Provision** `billing.orders.created.v2.q` là quorum queue, durable, có DLX/retry/DLQ phù hợp và bindings đã test.
-2. **Deploy** consumer v2 xử lý được v1/v2 payload, gắn inbox/eventId stable; trước cutover có thể chạy shadow không side effect.
-3. **Chọn cutover strategy**: giữ old consumer drain cùng lúc new queue nhận traffic (có idempotency nếu overlap), hoặc tạm pause producers/bridge và chuyển route có checkpoint.
-4. **Theo dõi** cả hai queues: ready, unacked, consumer count, DLQ, business events committed.
-5. **Đối soát** số event IDs nguồn/outbox với processed inbox; kiểm tra publisher ACK+return và audit.
-6. **Retire** old consumer/binding chỉ khi không còn messages cần xử lý trên old path và rollback đã có kế hoạch.
+1. **Provision** `billing.orders.created.v2.q` as a durable quorum queue with verified DLX/retry/DLQ and bindings.
+2. **Deploy** consumer v2 handling v1/v2 payloads with stable inbox/`eventId`; optionally run shadow mode without side effects prior to cutover.
+3. **Select a cutover strategy**: drain old consumers while the new queue takes traffic (relying on idempotency during overlap), or briefly pause producers/bridges and switch routes at a checkpoint.
+4. **Monitor** both queues: ready, unacked, consumer counts, DLQs, and committed business events.
+5. **Reconcile** source/outbox event IDs against the processed inbox; check publisher ACKs + returns and audits.
+6. **Retire** old consumers/bindings only when zero messages remain on the old path and rollback is accounted for.
 
-### 10.2. Ba phương án cutover và đánh đổi
+### 10.2. Three Cutover Options and Trade-Offs
 
-| Phương án | Ưu điểm | Rủi ro cần xử lý |
+| Option | Pros | Risks to Manage |
 |---|---|---|
-| **Quiesce producer → drain old → switch binding → resume** | Dễ kiểm soát thứ tự và duplicate, nhất là job có thể tạm dừng | Cần cửa sổ tạm dừng, xử lý các producer/outbox relay chưa dừng |
-| **Overlap dual binding old + new** | Không cần dừng producer | Một publish có thể vào cả hai queues; inbox phải chống duplicate, kiểm soát side effect |
-| **Bridge/shovel old → new** | Di chuyển backlog có chủ đích, giữ consumer mới tập trung | Bridge phải ACK old **chỉ sau** khi new publish được xác nhận; retry có thể phát trùng |
+| **Quiesce producers → drain old → switch binding → resume** | Easy to control ordering and duplicates, especially for pauseable jobs | Requires a brief pause window and stopping all unpaused producers/outbox relays |
+| **Overlapping dual bindings old + new** | Zero producer pause required | One publish enters both queues; inbox must deduplicate and guard side effects |
+| **Bridge/shovel old → new** | Explicit backlog transfer; keeps new consumers focused on one queue | Bridge must ACK old **only after** new publish confirms; retries can duplicate |
 
-Nếu không có cách dừng producer, dual binding/bridge phải được thiết kế với **idempotency, progress tracking và failover**. Không có giải pháp magic “rename queue with messages in place”.
+If producers cannot be paused, dual binding or bridging must be built with **idempotency, progress tracking, and failover**. There is no magical "rename queue with messages in place" feature.
 
-### 10.3. Code tạo queue mới — không đụng queue cũ
+### 10.3. Code Creating the New Queue — Without Touching the Old Queue
 
 ```java
 import org.springframework.amqp.core.BindingBuilder;
@@ -644,102 +644,102 @@ class QuorumMigrationTopology {
 }
 ```
 
-Code này chỉ tạo **queue mới và binding mới** (giả định exchange bean hiện hữu tương thích). Đừng áp dụng cấu hình này rồi cho consumer v2 commit side effect đồng thời với v1 nếu chưa có chiến lược duplicate. Với queue quorum, còn cần đánh giá disk/capacity/replica policy và giới hạn delivery/poison message theo broker version.
+This code only creates the **new queue and new binding** (assuming the existing exchange bean matches). Never apply this and let v2 consumers commit side effects alongside v1 without a deduplication strategy. For quorum queues, also size disk/capacity/replica policies and delivery/poison limits per broker version.
 
-## 11. RabbitAdmin, definitions và “nguồn chân lý” topology
+## 11. RabbitAdmin, Definitions, and Topology "Source of Truth"
 
-### 11.1. Vì sao RabbitAdmin hữu ích nhưng phải kiểm soát
+### 11.1. Why RabbitAdmin Is Useful Yet Must Be Controlled
 
-Spring AMQP `RabbitAdmin` có thể tự khai báo `Exchange`, `Queue` và `Binding` beans khi connection được thiết lập và khi listener khôi phục resource theo điều kiện. Điều này tiện cho local/integration test; nhưng trong production có thể dẫn tới:
+Spring AMQP's `RabbitAdmin` can automatically declare `Exchange`, `Queue`, and `Binding` beans on connection establishment and conditional listener recovery. While convenient in local/integration tests, in production this can cause:
 
-- Mỗi replica tự declare cùng queue với metadata **khác nhau** trong giai đoạn rolling update.
-- Version v2 có optional arguments không tương thích v1, gây `406` liên tục khi channel tạo lại.
-- App runtime cần `configure` permission rộng hơn mức tối thiểu nếu tự quản lý topology.
-- Rollback code v1 vô tình redeclare queue theo assumptions cũ.
+- Replicas declaring the same queue with **different** metadata during rolling updates.
+- v2 declaring optional arguments incompatible with v1, causing repeated `406` channel failures.
+- Runtime apps requiring broader `configure` permissions than least privilege allows.
+- Rolling back v1 code accidentally redeclaring queues with legacy assumptions.
 
-Đối với topology sản xuất nhiều dịch vụ, hãy quyết định **một nguồn quản lý**: IaC/definitions/operator hoặc RabbitAdmin có quản lý/chỉ định declaring admins rõ ràng. Đừng để cả hai hệ thống thay đổi properties độc lập.
+For multi-service production topologies, pick **one management authority**: IaC/definitions/operator, or `RabbitAdmin` with explicitly scoped declaring admins. Never let two systems mutate the same properties independently.
 
-### 11.2. Phân biệt declaration và migration
+### 11.2. Distinguishing Declaration from Migration
 
-`RabbitAdmin.declareQueue()` không phải lệnh **alter queue**: nó khai báo queue, có thể kiểm tra equivalence, và sẽ không tự chuyển queue type/dữ liệu. `ignoreDeclarationExceptions=true` chỉ ảnh hưởng cách Spring xử lý exception khai báo; **không sửa topology sai**. Không bật tùy chọn ignore để “qua deploy” rồi bỏ qua việc consumer không có queue phù hợp.
+`RabbitAdmin.declareQueue()` is not an **alter queue** command: it declares a queue, checks property equivalence, and never converts queue types or migrates data. `ignoreDeclarationExceptions=true` only alters how Spring handles declaration exceptions; **it does not fix broken topology**. Never enable ignore flags just to "get through a deploy" while consumers lack valid queues.
 
-Nếu có nhiều RabbitAdmin cho nhiều broker/vhost, dùng conditional declarations và `explicitDeclarationsOnly` (khi phù hợp) để đảm bảo một bean topology được tạo đúng broker. Vhost trong RabbitMQ và namespace trong Kubernetes là hai khái niệm khác nhau.
+With multiple `RabbitAdmin` beans across brokers/vhosts, use conditional declarations and `explicitDeclarationsOnly` (where applicable) so each topology bean declares only on the intended broker. RabbitMQ vhosts and Kubernetes namespaces are completely different concepts.
 
-### 11.3. Quản lý definitions/policies theo version
+### 11.3. Versioning Definitions and Policies
 
-Lưu **versioned declarative topology** trong quy trình hạ tầng được review, gồm:
+Maintain **versioned declarative topology** inside a peer-reviewed infrastructure workflow, capturing:
 
-- Exchange names/types/arguments, queue names/types/properties, bindings và dead-letter routes.
-- Users, vhosts, permissions và resource policies theo môi trường.
-- Mọi route cũ cần giữ qua rollback window, cùng kế hoạch loại bỏ.
-- Công cụ snapshot/diff **trước và sau** deploy; không dùng export definitions như backup message data.
+- Exchange names/types/arguments, queue names/types/properties, bindings, and dead-letter routes.
+- Users, vhosts, permissions, and resource policies per environment.
+- Any legacy routes retained through the rollback window, alongside their retirement plan.
+- Snapshot/diff tooling **before and after** deploys; never treat definitions exports as message data backups.
 
-RabbitMQ definitions export/import phản ánh cấu hình/topology; **không chứa toàn bộ queue message backlog** như một backup dữ liệu. Nếu muốn di chuyển dữ liệu, cần replay/bridge/backup khác có cơ chế xác nhận riêng.
+RabbitMQ definitions export/import covers configuration/topology; **it does not back up queued message backlogs**. Moving data requires separate replay, bridging, or verified backups.
 
-## 12. Kế hoạch rollback: nghĩ trước khi deploy
+## 12. Rollback Planning: Think Before Deploying
 
-Rollback ứng dụng **không đảo ngược** schema đã ghi lên queue, binding đã xóa, queue type đã thay đổi hay messages đã được broker route theo đường mới.
+Rolling back an application **does not revert** schemas already written to queues, deleted bindings, altered queue types, or messages already routed down new paths.
 
-### 12.1. Ba câu hỏi trước mỗi release
+### 12.1. Three Questions Before Every Release
 
-1. Nếu producer v2 phát event mới và phải rollback sang producer v1, **consumer v1 có còn đọc được event v2** đang nằm trong queue không?
-2. Nếu đã chuyển binding qua queue v2, producer cũ hoặc outbox relay cũ có còn gửi event tới exchange/key cũ không? Old path còn được provision không?
-3. Nếu queue/schema migration tạo side effects, rollback có làm **chạy lại events đã xử lý** không? Inbox retention/idempotency có đủ không?
+1. If producer v2 emits new events and we must roll back to producer v1, **can consumer v1 still read v2 events** sitting in the queue?
+2. If bindings moved to queue v2, do old producers or outbox relays still send events to the old exchange/key? Is the old path still provisioned?
+3. If a queue/schema migration triggers side effects, could rolling back **re-run already-processed events**? Is inbox retention/idempotency sufficient?
 
-### 12.2. Rollback theo từng thay đổi
+### 12.2. Rollback Guidance by Changed Component
 
-| Thành phần đã thay | Rollback an toàn hơn | Tránh |
+| Changed Component | Safer Rollback | Avoid |
 |---|---|---|
-| Producer code | Roll back image nếu consumers vẫn chấp nhận payload v1 | Gỡ binding cũ quá sớm |
-| Consumer code | Giữ consumer v2 chấp nhận v1/v2 hoặc rollback khi không còn v2 messages | Deploy v1 vào queue chứa schema v2 breaking |
-| Routing key | Giữ binding old + new qua rollback window | Chỉ giữ key mới vì “deploy đã thành công” |
-| Queue name/type | Duy trì old queue cho tới khi drain và cutover có chứng cứ | Xóa/recreate queue đang có ready/unacked |
-| JSON field/schema | Tạm giữ dual-read/dual-write compatibility | Xóa old field ngay khi v2 được phát |
-| DLX/retry topology | Giữ route cần thiết cho cả old/new attempts | Quên pending retry/DLQ chứa old headers/key |
-| Outbox rows | Relay hiểu old exchange/routing key/schema đang lưu | Chỉ sửa code producer mới và quên các rows cũ |
+| Producer code | Roll back image if consumers still accept v1 payloads | Removing old bindings too early |
+| Consumer code | Keep consumer v2 accepting v1/v2, or roll back only when zero v2 messages remain | Deploying v1 onto a queue holding breaking v2 schemas |
+| Routing key | Keep both old + new bindings through rollback window | Keeping only the new key because "deploy succeeded" |
+| Queue name/type | Preserve old queue until drained and cutover is verified | Deleting/recreating a queue holding ready/unacked messages |
+| JSON fields/schema | Temporarily maintain dual-read/dual-write compatibility | Deleting old fields as soon as v2 ships |
+| DLX/retry topology | Keep routes needed by both old and new attempts | Forgetting pending retries/DLQs holding old headers/keys |
+| Outbox rows | Relay understands legacy exchange/routing key/schema stored in rows | Updating only new producer code while forgetting old rows |
 
-### 12.3. “Contract” chỉ sau khi đủ bằng chứng
+### 12.3. "Contract" Only After Sufficient Evidence
 
-Việc tháo binding cũ/đóng queue cũ cần:
+Removing old bindings or closing old queues requires:
 
-- Không còn producer cũ (theo deployment/metrics, kể cả background jobs).
-- Không còn outbox rows pending/in-flight/parked dùng exchange hoặc routing key cũ, hoặc đã migrate có ghi nhận.
-- Queue cũ không còn ready/unacked messages cần xử lý; DLQ/retry queues cũ đã có chính sách xử lý.
-- Consumer v2 đã xử lý business đúng và có thể replay các versions trong phạm vi retention.
-- Đã hết rollback window được phê duyệt hoặc có biện pháp rollback khác được chứng minh.
+- Zero remaining old producers (verified via deployments/metrics, including background jobs).
+- Zero pending/in-flight/parked outbox rows referencing old exchanges or routing keys, or an audited migration of those rows.
+- Zero remaining ready/unacked messages on the old queue; explicit handling policy for legacy DLQ/retry queues.
+- Consumer v2 proven accurate in business processing and capable of replaying versions within retention.
+- Approved rollback window expired or alternative rollback mechanism proven.
 
-Không dùng mỗi một dấu hiệu **queue depth=0**: message có thể đang unacked, nằm ở DLQ, đã vào queue khác hoặc chưa được producer publish.
+Never rely solely on **`queue depth=0`**: messages can sit unacked, in a DLQ, routed elsewhere, or still un-published in an outbox.
 
-## 13. Ma trận kiểm thử compatibility
+## 13. Compatibility Test Matrix
 
-Các bài thử nên chạy **trước khi triển khai**, bằng JUnit 5/Testcontainers RabbitMQ và một database test khi có business effects. Test schema riêng chưa đủ nếu exchange/binding thực tế sai.
+Tests should run **before deployment** using JUnit 5 / Testcontainers RabbitMQ plus a test database for business effects. Schema-only tests are insufficient if actual exchanges/bindings are wrong.
 
-| Test | Thiết lập | Điều phải kiểm chứng |
+| Test | Setup | What to Verify |
 |---|---|---|
-| **T1 — v1 producer → v1 consumer** | Event v1, queue cũ | Giữ nguyên hành vi đã chạy |
-| **T2 — v1 producer → v2 consumer** | Backlog v1/đầu vào từ DLQ | Consumer v2 parse và apply đúng |
-| **T3 — v2 producer → v1 consumer** | Event có field optional mới | Consumer v1 chấp nhận hoặc migration buộc tách route |
-| **T4 — v2 producer → v2 consumer** | Event mới | Schema, headers, business outcome đúng |
-| **T5 — Unknown field** | Thêm `promotionCode` | Old parser không fail nếu contract cho phép ignore; không đổi nghĩa tiền |
-| **T6 — Missing field** | v1 không có `promotionCode` | New consumer dùng default hợp lệ |
-| **T7 — Rename/type change** | `orderId→id`, amount number→string | Test phải **fail** nếu unsupported; không silent wrong result |
-| **T8 — Unknown enum** | `PARTIALLY_PAID` tới consumer v1 | Error policy/quarantine rõ, không hot loop |
-| **T9 — Legacy headers** | `__TypeId__` từ Java package v1 | Converter/upcaster/map đúng hoặc xử lý raw JSON |
-| **T10 — Old routing key** | Publish `order.created` sau consumer v2 deploy | Binding cũ còn route đúng |
-| **T11 — New routing key** | Publish `order.created.v2` | Binding mới hoạt động trước producer switch |
-| **T12 — Missing binding** | Publish mandatory vào key không route | Có return; không coi confirm ACK là routed |
-| **T13 — Một queue destination bị mất binding** | Queue còn lại vẫn nhận | **Không nhất thiết có return**; topology/canary phát hiện |
-| **T14 — Queue redeclare mismatch** | v2 đổi `x-queue-type` cùng tên | `406` trong test; migration phải dùng queue mới |
-| **T15 — Dual queue overlap** | Cùng event vào Q1/Q2 | Không có **hai business effects** ngoài ý định |
-| **T16 — DB commit rồi ACK mất** | Cắt connection trong fault hook | Redelivery không làm side effect trùng |
-| **T17 — DLQ replay** | Event v1 cũ và message lỗi v2 | Consumer tương thích hoặc quarantine có audit |
-| **T18 — Rollback rehearsal** | Producer v2 → v1; consumer v2 giữ nguyên | Route và schema v1 vẫn được chấp nhận |
-| **T19 — Outbox old route** | Outbox row lưu exchange/key v1 trước deploy | Relay còn publish đúng hoặc migration an toàn |
-| **T20 — Queue drain** | Ready/unacked/retry/DLQ tồn tại lúc cutover | Không xóa old path trước khi đối soát |
+| **T1 — v1 producer → v1 consumer** | Event v1, legacy queue | Baseline behavior preserved |
+| **T2 — v1 producer → v2 consumer** | v1 backlog / DLQ inputs | Consumer v2 parses and applies cleanly |
+| **T3 — v2 producer → v1 consumer** | Event with new optional field | Consumer v1 accepts it, or migration enforces route split |
+| **T4 — v2 producer → v2 consumer** | New event | Schema, headers, and business outcomes match |
+| **T5 — Unknown field** | Added `promotionCode` | Old parser succeeds if contract allows ignoring; money semantics unchanged |
+| **T6 — Missing field** | v1 lacks `promotionCode` | New consumer applies valid default |
+| **T7 — Rename/type change** | `orderId→id`, amount number→string | Test must **fail** if unsupported; no silent wrong results |
+| **T8 — Unknown enum** | `PARTIALLY_PAID` sent to consumer v1 | Clear error/quarantine policy; no hot loop |
+| **T9 — Legacy headers** | `__TypeId__` from Java package v1 | Converter/upcaster/mapping succeeds or raw JSON handles it |
+| **T10 — Old routing key** | Publish `order.created` after consumer v2 deploys | Old binding still routes accurately |
+| **T11 — New routing key** | Publish `order.created.v2` | New binding works before producer switch |
+| **T12 — Missing binding** | Mandatory publish to unrouted key | Return triggers; never equate confirm ACK with routed |
+| **T13 — One destination loses binding** | Remaining queue still matches | **No return necessarily occurs**; topology/canary detects it |
+| **T14 — Queue redeclare mismatch** | v2 changes `x-queue-type` on same name | `406` caught in test; migration uses new queue |
+| **T15 — Dual queue overlap** | Same event routed to Q1 and Q2 | No unintended **double business effects** |
+| **T16 — DB commit then lost ACK** | Drop connection via fault hook | Redelivery causes zero duplicate side effects |
+| **T17 — DLQ replay** | Aged v1 events and v2 error payloads | Compatible consumer or audited quarantine |
+| **T18 — Rollback rehearsal** | Producer v2 → v1 while consumer v2 stays | v1 route and schema remain accepted |
+| **T19 — Outbox old route** | Outbox row saved v1 exchange/key pre-deploy | Relay still publishes cleanly or safely migrates |
+| **T20 — Queue drain** | Ready/unacked/retry/DLQ present at cutover | Old path never deleted before reconciliation |
 
-### 13.1. Contract test từ JSON fixtures
+### 13.1. Contract Tests from JSON Fixtures
 
-Lưu những JSON event mẫu **đã tồn tại ngoài hệ thống** (v1, v2, min/max field set, malformed, unknown enum) trong test suite của dự án, và kiểm tra producer/consumer với cùng fixtures.
+Save sample JSON events representing **real external traffic** (v1, v2, minimal/maximal fields, malformed, unknown enums) in the project test suite and test producers/consumers against those exact fixtures.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -777,14 +777,14 @@ class OrderSchemaCompatibilityTest {
 }
 ```
 
-**Chú ý phạm vi:** Test trên chứng minh một JSON fixture có cấu trúc được mong đợi, **không tự chứng minh production listener** xử lý được nó. Cần kiểm tra tiếp converter, listener contract, validation và DB side effect; đặc biệt phải chạy consumer v1 với message v2 trước khi khẳng định forward compatibility.
+**Scope note:** The test above verifies a JSON fixture has the expected structure, **not that the production listener** processes it cleanly. You still need tests covering converters, listener contracts, validation, and DB side effects—especially running consumer v1 against v2 messages before claiming forward compatibility.
 
-### 13.2. Integration test kiểm route cũ và mới
+### 13.2. Integration Tests Verifying Old and New Routes
 
-Trong `@SpringBootTest` có RabbitMQ Testcontainers đã provision exchange, queue và hai bindings, dùng eventId riêng để test:
+In a `@SpringBootTest` with RabbitMQ Testcontainers provisioning the exchange, queue, and both bindings, test using distinct `eventId`s:
 
 ```java
-// Fragment trong integration test:
+// Integration test fragment:
 String oldKey = "order.created";
 String newKey = "order.created.v2";
 String exchange = "orders.events.x";
@@ -792,184 +792,184 @@ String exchange = "orders.events.x";
 rabbitTemplate.convertAndSend(exchange, oldKey, oldEnvelopeJson);
 rabbitTemplate.convertAndSend(exchange, newKey, newEnvelopeJson);
 
-// Đợi consumer test xử lý được cả hai eventIds bằng Awaitility.
-// Assert DB projection đúng và duplicate counters không bất thường.
-// Bổ sung publisher confirms/returns (không chỉ convertAndSend).
+// Wait for the test consumer to process both eventIds via Awaitility.
+// Assert accurate DB projections and normal duplicate counters.
+// Include publisher confirms/returns (not convertAndSend alone).
 ```
 
-Nếu có nhiều consumers trên **cùng queue**, một event không đảm bảo được phiên bản consumer cụ thể nào nhận. Vì vậy phải dùng **test fixture cho từng phiên bản consumer** hoặc kiểm soát registration/queue để thử từng tổ hợp v1/v2; không chỉ chạy cả hai cùng lúc rồi hy vọng message tới đúng service cần đo.
+If multiple consumers share **the same queue**, a single event is not guaranteed to hit a specific consumer version. Use **per-consumer-version test fixtures** or isolate registrations/queues to exercise every v1/v2 pair rather than running both at once and hoping deliveries hit the target under test.
 
-### 13.3. Kiểm tra broker topology thực tế
+### 13.3. Inspecting Live Broker Topology
 
-Các lệnh tham khảo, chỉ dùng với quyền trên broker/vhost được phép:
+Reference commands (run only with authorized access on the target broker/vhost):
 
 ```bash
-# Kiểm tra exchange names/types/args và queues trong vhost.
+# Inspect exchange names/types/args and queues in the vhost.
 rabbitmqctl list_exchanges -p /orders-prod \
   name type durable auto_delete
 
 rabbitmqctl list_queues -p /orders-prod \
   name durable messages_ready messages_unacknowledged consumers
 
-# Liệt kê bindings để đối chiếu old và new routing keys.
+# List bindings to cross-check old and new routing keys.
 rabbitmqctl list_bindings -p /orders-prod
 
-# Kiểm tra policies đang áp dụng.
+# Inspect active policies.
 rabbitmqctl list_policies -p /orders-prod
 ```
 
-Tên các cột và command options có thể khác theo RabbitMQ version; đối chiếu `rabbitmqctl help`. Danh sách queue chỉ là **snapshot**, không thay thế audit ready/unacked, ingress/delivery và publisher returns theo thời gian.
+Column names and flags can vary by RabbitMQ version; check `rabbitmqctl help`. Queue lists are only **point-in-time snapshots**, not a substitute for tracking ready/unacked, ingress/delivery rates, and publisher returns over time.
 
-## 14. Dashboard và alert cho rolling upgrade
+## 14. Rolling Upgrade Dashboard and Alerts
 
-| Metric/quan sát | Ý nghĩa khi nâng cấp | Khi nào cảnh báo |
+| Metric / Signal | Meaning During Upgrade | When to Alert |
 |---|---|---|
-| `publisher.return` theo exchange/routing key | Có binding bị bỏ hoặc key bị thay trước | Return > baseline ở route phải có destination |
-| Publisher confirm NACK/UNKNOWN | Broker/channel/network không xác nhận rõ outcome | Bất kỳ NACK mới hoặc UNKNOWN backlog tăng |
-| Queue ready/unacked theo **old và new names** | Có backlog kẹt trong một path | Old queue không drain, new queue tăng bất thường |
-| Consumer count, listener startup errors | v1/v2 consumers có nhận subscription không | Bằng 0 hoặc restart loop ngoài dự kiến |
-| `406 inequivalent arg` / `404 NOT_FOUND` | Topology declaration mismatch hoặc resource thiếu | Xuất hiện sau deploy |
-| JSON deserialization/unsupported version | Schema không tương thích | Tăng nhanh sau producer switch |
-| DLQ ingress/depth/age theo schemaVersion | Poison event và replay gap | Event cũ bị reject bởi consumer mới |
-| Duplicate suppression/inbox conflicts | Dual binding/dual publish hoặc redelivery | Tăng vượt dự báo, có dấu hiệu double side effect |
-| Business event processing lag | Consumer mới không bắt kịp | Vượt SLO, kể cả broker queue depth thấp |
-| Outbox pending/parked theo route | Relay còn giữ exchange/key cũ | Old route bị gỡ khi còn rows pending |
-| Deployment revision/instance version | Bao nhiêu producer/consumer v1 còn sống | Trước bước contract vẫn còn instance cũ |
+| `publisher.return` by exchange/routing key | Binding dropped or key changed too early | Returns > baseline on routes expected to match |
+| Publisher confirm NACK/UNKNOWN | Broker/channel/network failed to confirm cleanly | Any new NACKs or growing UNKNOWN backlog |
+| Queue ready/unacked by **old and new names** | Backlog stuck on one path | Old queue not draining or new queue spiking abnormally |
+| Consumer counts, listener startup errors | Whether v1/v2 consumers hold active subscriptions | Drops to 0 or unexpected restart loops |
+| `406 inequivalent arg` / `404 NOT_FOUND` | Topology declaration mismatch or missing resource | Any occurrence after deploy |
+| JSON deserialization / unsupported version | Schema incompatibility | Rapid increase after producer switch |
+| DLQ ingress/depth/age by `schemaVersion` | Poison events and replay gaps | Old events rejected by new consumers |
+| Duplicate suppression / inbox conflicts | Dual binding/dual publish or redeliveries | Exceeds forecast or hints at double side effects |
+| Business event processing lag | New consumers falling behind | Breaches SLO, even if broker queue depth looks low |
+| Outbox pending/parked by route | Relay still holds old exchange/key | Old route removed while pending rows remain |
+| Deployment revision / instance versions | How many v1 producers/consumers remain | Old instances still active before Contract phase |
 
-Log/traces nên lưu `eventId`, `eventType`, `schemaVersion`, `exchange`, `routingKey`, `consumerVersion` và `messageId`. Tránh đặt `eventId`/`orderId` làm Prometheus label vì cardinality cao. Nếu message có dữ liệu cá nhân, không log full body.
+Logs/traces should record `eventId`, `eventType`, `schemaVersion`, `exchange`, `routingKey`, `consumerVersion`, and `messageId`. Avoid using `eventId`/`orderId` as Prometheus labels due to high cardinality. Never log full bodies if messages contain personal data.
 
-## 15. Runbook khi nâng cấp gặp sự cố
+## 15. Incident Runbook During Upgrades
 
 ```mermaid
 flowchart TD
-    A["Producer/consumer lỗi sau rollout"]
-    B{"Lỗi broker channel 404/406?"}
-    C["Đối chiếu queue/exchange type, properties, vhost và declarations"]
-    D{"Có publisher return/unroutable?"}
-    E["Đối chiếu routing key + bindings + alternate exchange"]
-    F{"Có lỗi deserialize/schema?"}
-    G["Kiểm tra content type, type headers, event schema version, DTO"]
-    H["Đối soát backlog, inbox, DLQ và outbox old routes"]
-    I["Giữ old route; rollback producer hoặc tách consumer khi an toàn"]
-    J["Rehearse contract tests, cutover lại có giám sát"]
+    A["Producer/consumer errors after rollout"]
+    B{"Broker channel 404/406 error?"}
+    C["Cross-check queue/exchange types, properties, vhost, and declarations"]
+    D{"Publisher return/unroutable?"}
+    E["Cross-check routing keys + bindings + alternate exchange"]
+    F{"Deserialization/schema error?"}
+    G["Inspect content type, type headers, event schema version, and DTO"]
+    H["Reconcile backlog, inbox, DLQ, and legacy outbox routes"]
+    I["Keep old route; roll back producer or isolate consumer safely"]
+    J["Rehearse contract tests, re-cutover under monitoring"]
     A --> B
-    B -->|Có| C --> H
-    B -->|Không| D
-    D -->|Có| E --> H
-    D -->|Không| F
-    F -->|Có| G --> H
-    F -->|Không| H
+    B -->|Yes| C --> H
+    B -->|No| D
+    D -->|Yes| E --> H
+    D -->|No| F
+    F -->|Yes| G --> H
+    F -->|No| H
     H --> I --> J
 ```
 
-### 15.1. `406 PRECONDITION_FAILED` sau deploy
+### 15.1. `406 PRECONDITION_FAILED` After Deploy
 
-**Triệu chứng:** Listener container restart liên tục; broker báo `inequivalent arg 'x-queue-type'` hoặc `durable`.  
-**Xử lý:** Ngừng việc tự redeclare với arguments mới trên queue cũ, xác định source of truth, dùng queue v2 + migration. **Không xóa queue đang có message** và không bật `ignoreDeclarationExceptions` như một cách sửa duy nhất.
+**Symptom:** Listener container restarts repeatedly; broker reports `inequivalent arg 'x-queue-type'` or `durable`.  
+**Action:** Stop redeclaring the existing queue with new arguments, determine the source of truth, and use a v2 queue + migration. **Never delete a queue holding messages**, and do not flip on `ignoreDeclarationExceptions` as a Band-Aid fix.
 
-### 15.2. Producer ACK nhưng Billing không có event
+### 15.2. Producer Gets ACK Yet Billing Lacks Events
 
-**Triệu chứng:** Confirm ACK cao, Billing projection lag hoặc thiếu event.  
-**Xử lý:** Kiểm tra `basic.return`, binding tới Billing queue, vhost, DLQ, consumer readiness và DB audit. Nếu Analytics queue vẫn nhận được event, **không nhất thiết có return**; kiểm tra từng destination.
+**Symptom:** High confirm ACK rate, while Billing projection lags or misses events.  
+**Action:** Check `basic.return`, bindings to Billing's queue, vhost, DLQ, consumer readiness, and DB audits. If Analytics still receives events, **no return may fire**; verify each destination individually.
 
-### 15.3. JSON converter lỗi sau đổi package
+### 15.3. JSON Converter Errors After Package Rename
 
-**Triệu chứng:** `MessageConversionException`, unknown type ID, class not found, package not trusted.  
-**Xử lý:** Kiểm tra raw body+headers, phiên bản `Jackson2JsonMessageConverter`/Jackson, inferred type vs `__TypeId__`, trusted package policy. Dùng logical event type mapping hoặc raw envelope/versioned DTO; **không** mở `trustedPackages("*")` vô điều kiện.
+**Symptom:** `MessageConversionException`, unknown type ID, class not found, package not trusted.  
+**Action:** Inspect raw body + headers, `Jackson2JsonMessageConverter`/Jackson version, inferred type vs. `__TypeId__`, and trusted package rules. Use logical event-type mappings or raw envelopes/versioned DTOs; **never** open `trustedPackages("*")` unconditionally.
 
-### 15.4. DLQ replay phá phiên bản mới
+### 15.4. DLQ Replay Breaks New Version
 
-**Triệu chứng:** Queue chạy bình thường với events mới nhưng replay old DLQ lại tăng `unsupported schemaVersion`.  
-**Xử lý:** Chọn consumer/upcaster hỗ trợ v1, hoặc quarantine với audit và migration có kiểm soát. Không xóa/overwrite original event chỉ để parse được; giữ `eventId` để idempotency.
+**Symptom:** Live queue works on new events, yet replaying old DLQs spikes `unsupported schemaVersion`.  
+**Action:** Route to a consumer/upcaster supporting v1, or quarantine with audit and controlled migration. Never delete or overwrite original events just to make them parse; preserve `eventId` for idempotency.
 
-### 15.5. Rollback nhưng route cũ đã bị gỡ
+### 15.5. Rollback Fails Because the Old Route Was Removed
 
-**Triệu chứng:** Producer v1 chạy lại, vẫn publish cùng exchange/key cũ nhưng không còn binding; message bị returned hoặc mất route.  
-**Xử lý:** Phục hồi binding cũ **trước** khi rollback producer, kiểm tra mandatory return/consumer processing và outbox pending events; đừng chỉ quay lại image cũ.
+**Symptom:** Producer v1 restarts and publishes to the old exchange/key, but the binding is gone; messages return or drop.  
+**Action:** Restore the old binding **before** rolling back the producer, verify mandatory returns/consumer processing and pending outbox events; never merely revert the container image.
 
-## 16. Ví dụ kế hoạch phát hành hoàn chỉnh
+## 16. Complete Sample Release Plan
 
-Giả định mục tiêu cuối: consumer Billing v2 đọc quorum queue `billing.orders.created.v2.q` và producer dùng schema v2 + key `order.created.v2`. Đề xuất kế hoạch:
+Suppose the final target is: Billing consumer v2 reading quorum queue `billing.orders.created.v2.q`, and producers emitting schema v2 + key `order.created.v2`. Proposed plan:
 
-| Mốc | Hành động | Đường xử lý phải còn chạy | Điều kiện chuyển tiếp |
+| Milestone | Action | Paths That Must Stay Operational | Transition Gate |
 |---|---|---|---|
-| **R0 — Baseline** | Snapshot topology, schemas, backlog, DLQ, outbox route | P1 key cũ → Q1 → C1 | Test v1 green, biết rollback horizon |
-| **R1 — Expand schema** | Deploy C2 hỗ trợ v1+v2; chưa đổi producer | P1/Q1 vẫn xử lý | C2 đọc fixtures/backlog v1 đúng |
-| **R2 — Provision** | Tạo Q2 quorum, binding mới và DLQ riêng; smoke test | Q1 vẫn nguyên, Q2 chỉ shadow/test | Không có `406`, topology đúng |
-| **R3 — Migrate data path** | Quiesce/bridge hoặc dual binding với inbox/canary | Q1 và Q2 cùng được giám sát | Side effects đúng, no data loss/duplicate |
-| **R4 — Switch producer** | Chuyển sang key v2 + event v2 chỉ khi consumers an toàn | New route active; old route giữ để rollback | ACK/no return, canary tới Billing, schema tests |
-| **R5 — Stabilize** | Giám sát 24h hoặc theo SLO + replay horizon được phê duyệt | C2 stable, Q1 drain | Không còn pending/old producers, DLQ/age ổn |
-| **R6 — Contract** | Gỡ old binding/queue/schema support theo kế hoạch | New path độc lập | Rollback window kết thúc, dữ liệu đã đối soát |
+| **R0 — Baseline** | Snapshot topology, schemas, backlog, DLQ, outbox routes | P1 old key → Q1 → C1 | v1 tests green; rollback horizon known |
+| **R1 — Expand schema** | Deploy C2 supporting v1+v2; leave producers unchanged | P1/Q1 still processing | C2 reads v1 fixtures/backlog cleanly |
+| **R2 — Provision** | Create quorum Q2, new bindings, and dedicated DLQ; smoke test | Q1 untouched; Q2 shadow/test only | Zero `406`; topology verified |
+| **R3 — Migrate data path** | Quiesce/bridge or dual-bind with inbox/canary | Both Q1 and Q2 monitored | Side effects match; zero loss/duplicates |
+| **R4 — Switch producer** | Switch to key v2 + event v2 only when consumers are safe | New route active; old route kept for rollback | ACK/no return, Billing canary healthy, schema tests pass |
+| **R5 — Stabilize** | Monitor 24h or per approved SLO + replay horizon | C2 stable, Q1 drained | Zero pending/old producers; DLQ/age healthy |
+| **R6 — Contract** | Retire old bindings/queues/schema support per plan | New path standalone | Rollback window closed; data reconciled |
 
-**Thời gian “24h” chỉ là ví dụ**, không phải quy tắc bắt buộc; nếu retry delay tối đa 7 ngày hoặc DLQ replay 30 ngày, compatibility horizon phải dài tương ứng hoặc có bridge/upcaster riêng.
+**"24h" is only an example**, not a universal rule; if max retry delay is 7 days or DLQ replay spans 30 days, the compatibility horizon must cover it or use a dedicated bridge/upcaster.
 
-### 16.1. Khi nào cần split release?
+### 16.1. When Should Releases Be Split?
 
-Nếu cùng một release thay:
+If a single release changes:
 
 - exchange name,
 - queue type,
 - routing key,
-- và JSON fields,
+- and JSON fields,
 
-thì khi có lỗi production khó xác định thay đổi nào gây ra. Thay vì vậy hãy chia thành nhiều release có **điểm đo riêng**, với contract tests rõ cho từng thay đổi. Đừng tạo nhiều breaking changes trên cùng một event path rồi chỉ có một rollback button.
+any production failure becomes hard to attribute. Split into separate releases with **independent checkpoints** and explicit contract tests per change. Never stack multiple breaking changes onto one event path behind a single rollback button.
 
-### 16.2. Khi nào cần giao thức versioned route riêng?
+### 16.2. When Is a Separate Versioned Route Required?
 
-Nếu message v2 có semantics khác hẳn — chẳng hạn `amountMinor` từ số tiền cần thanh toán biến thành số tiền trước phí — **không** nên đặt nó vào cùng key/queue mà consumer v1 có thể nhận chỉ vì JSON parse được. Dùng `eventType` hoặc route version mới với consumer biết contract, và có migration/reconciliation dữ liệu. Trong một số hệ thống, giữ nguyên event v1 và phát **event type mới** là an toàn hơn cố duy trì một message vừa backward vừa forward compatible.
+If v2 carries fundamentally different semantics—for example `amountMinor` shifting from amount due to pre-fee amount—**do not** push it onto the same key/queue reachable by v1 consumers just because the JSON parses. Use a new `eventType` or versioned route with contract-aware consumers plus data migration/reconciliation. Keeping event v1 intact and introducing a **new event type** is often safer than forcing one message to be both backward- and forward-compatible.
 
-## 17. Bài tập tình huống
+## 17. Case Study Exercises
 
-### Tình huống A — Chỉ thay routing key
+### Scenario A — Changing Only the Routing Key
 
-Producer v2 chuyển từ `payment.completed` sang `payment.settled` trên direct exchange. Old consumer vẫn bind `payment.completed` và một queue analytics khác chỉ bind `payment.#` trên topic exchange của nó.
+Producer v2 switches from `payment.completed` to `payment.settled` on a direct exchange. Legacy consumers bind `payment.completed`, while an analytics queue binds `payment.#` on its own topic exchange.
 
-Hãy xác định route nào nhận message, route nào có nguy cơ unroutable. Viết kế hoạch thêm binding mới trước producer switch và điều kiện gỡ binding cũ. Giải thích vì sao **publisher confirm ACK có thể xuất hiện dù một destination mong muốn không nhận được**.
+Identify which routes receive messages and which risk becoming unroutable. Write a plan to add new bindings before switching the producer and define criteria for removing old bindings. Explain why **publisher confirm ACK can still occur even when an intended destination misses the message**.
 
-### Tình huống B — Classic sang quorum queue
+### Scenario B — Classic to Quorum Queue
 
-`billing.orders.created.q` có 50.000 ready messages và 300 unacked khi deploy. Version v2 khai báo lại cùng tên với `.quorum()`.
+`billing.orders.created.q` holds 50,000 ready messages and 300 unacked messages at deploy time. Version v2 redeclares the same name with `.quorum()`.
 
-Hãy giải thích lỗi có thể xảy ra, lựa chọn queue name mới, cách drain/bridge, nơi dùng inbox eventId và điều kiện để xóa queue cũ. Nếu rollback giữa cutover, làm sao bảo đảm message không đi vào “dead route”?
+Explain the failure that occurs, how to pick a new queue name, drain/bridge options, where inbox `eventId` fits, and prerequisites before deleting the old queue. If rolling back mid-cutover, how do you prevent messages from entering a "dead route"?
 
-### Tình huống C — Enum mới và field bị đổi tên
+### Scenario C — New Enum and Renamed Field
 
-V1 consumer chỉ hiểu `status=PAID|FAILED`, field `buyerId`. Producer v2 thêm `PARTIALLY_PAID` và đổi thành `customerId`.
+Consumer v1 only understands `status=PAID|FAILED` and field `buyerId`. Producer v2 adds `PARTIALLY_PAID` and renames to `customerId`.
 
-Hãy phân biệt vấn đề parse với vấn đề business semantics. Lập ma trận v1/v2; xác định nơi cần alias, fallback, versioned route và xử lý unknown values. Khi nào **không được** phát v2 vào queue cũ?
+Distinguish parsing issues from business-semantics issues. Build a v1/v2 matrix identifying where aliases, fallbacks, versioned routes, and unknown-value handling are required. When must v2 **never** be published into the old queue?
 
-### Tình huống D — Java package đổi nhưng JSON giữ nguyên
+### Scenario D — Java Package Renamed While JSON Stays Identical
 
-Producer v2 chuyển DTO `com.old.OrderEvent` sang `com.new.OrderEvent`; consumer dùng Spring AMQP `Jackson2JsonMessageConverter` và kiểm tra `__TypeId__`.
+Producer v2 moves DTO `com.old.OrderEvent` to `com.new.OrderEvent`; consumers use Spring AMQP `Jackson2JsonMessageConverter` and inspect `__TypeId__`.
 
-Hãy trình bày ba lựa chọn: giữ compatibility type mapping, dùng stable logical type ID, hoặc parse raw versioned envelope. Đề xuất test raw message headers từ v1 và v2, cùng chính sách trusted packages tối thiểu.
+Present three options: preserving compatibility type mappings, using a stable logical type ID, or parsing raw versioned envelopes. Propose tests using raw message headers from v1 and v2 alongside a minimal trusted-packages policy.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao queue name là data contract thay vì chỉ một chuỗi trong `@RabbitListener`?
-2. RabbitMQ có tự convert classic queue sang quorum queue khi redeclare cùng tên không?
-3. `406 PRECONDITION_FAILED` có thể do những thuộc tính nào không tương đương?
-4. `order.*` có khớp `order.created.v2` trong topic exchange không?
-5. Tại sao phải thêm binding mới trước khi đổi producer routing key?
-6. Một direct exchange route tới hai queues có thể làm phát sinh nguy cơ gì về side effect?
-7. Vì sao `basic.return` không thể chứng minh mọi queue mong muốn đã nhận message?
-8. Consumer v2 đọc được v1 là backward hay forward compatibility?
-9. Khi thêm JSON optional field, những điều kiện nào khiến consumer v1 vẫn không an toàn?
-10. `@JsonAlias` có tự serialize cả tên field cũ và mới không?
-11. Vì sao không nên dùng Java FQCN làm event type ID ổn định?
-12. Có nên giữ `__TypeId__` từ message cũ trong test fixtures không?
-13. Tại sao rollback producer v1 cần giữ binding old trong khi consumer v2 đã chạy tốt?
-14. Khi nào mới được bỏ support schema v1 ở consumer v2?
-15. Vì sao outbox pending và DLQ retention ảnh hưởng ngày gỡ route cũ?
-16. Khi nào nên tạo event type/version và queue riêng thay vì cố “tương thích bằng cách ignore unknown fields”?
+1. Why is a queue name a data contract rather than just a string inside `@RabbitListener`?
+2. Does RabbitMQ automatically convert a classic queue to a quorum queue when redeclared with the same name?
+3. Which mismatched properties can cause `406 PRECONDITION_FAILED`?
+4. Does `order.*` match `order.created.v2` on a topic exchange?
+5. Why must new bindings be added before changing a producer's routing key?
+6. What side-effect risk arises when a direct exchange routes to two queues?
+7. Why can `basic.return` not prove that every intended queue received the message?
+8. Is consumer v2 reading v1 backward compatibility or forward compatibility?
+9. When adding an optional JSON field, what conditions can still make consumer v1 unsafe?
+10. Does `@JsonAlias` automatically serialize both the old and new field names?
+11. Why should Java FQCNs not be used as stable event type IDs?
+12. Should `__TypeId__` headers from legacy messages be kept in test fixtures?
+13. Why does rolling back producer v1 require keeping the old binding even when consumer v2 is running fine?
+14. When may consumer v2 safely drop support for schema v1?
+15. Why do pending outboxes and DLQ retention affect when old routes can be retired?
+16. When should you create a new event type/version and separate queue rather than relying on "compatibility by ignoring unknown fields"?
 
-## 18. Ghi nhớ và nguồn tham khảo
+## 18. Takeaways and References
 
-Trong Spring AMQP, **exchange, queue, binding/routing key và event schema là một hợp đồng vận hành có vòng đời riêng với code Java**. Một rolling upgrade phải chịu được v1/v2 producers/consumers, message backlog, DLQ replay và khả năng rollback. Phương pháp an toàn thường là **expand trước, migrate có đo lường, contract sau**: giữ tên/route cũ hoạt động, chỉ chuyển producer khi consumers tương thích, và không xóa queue có dữ liệu.
+In Spring AMQP, **exchanges, queues, bindings/routing keys, and event schemas form an operational contract with a lifecycle independent of Java code**. A rolling upgrade must tolerate coexisting v1/v2 producers and consumers, message backlogs, DLQ replays, and rollbacks. The safest pattern is **expand first, migrate with measurement, contract last**: keep legacy names/routes active, switch producers only once consumers are compatible, and never delete queues still holding data.
 
-**Đừng đánh đồng declaration với migration**, đừng đổi queue type trên cùng tên, đừng dựa vào publisher ACK để xác minh mọi queue đã nhận, và đừng đổi nghĩa JSON field chỉ vì parser vẫn chạy. Dùng hợp đồng event có `eventId`, `schemaVersion`, content type ổn định, business idempotency/inbox, và bộ test ma trận v1/v2 cho **topology + wire + business effect**.
+**Never equate declaration with migration**, never change queue types on the same name, never rely on publisher ACKs to prove every queue received a message, and never alter JSON field semantics merely because the parser still succeeds. Use event contracts with `eventId`, `schemaVersion`, stable content types, business idempotency/inbox tables, and a v1/v2 test matrix covering **topology + wire + business effects**.
 
-**Nguồn chính thức (cần đối chiếu đúng version được triển khai):**
+**Official references (always cross-check against your exact deployed version):**
 
 - RabbitMQ — Queues, Declaration and Property Equivalence: https://www.rabbitmq.com/docs/queues
 - RabbitMQ — Exchanges and Bindings: https://www.rabbitmq.com/docs/exchanges

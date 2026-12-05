@@ -1,28 +1,28 @@
-# Mất cập nhật khi nhiều yêu cầu cùng ghi một conversationId
+# Lost Updates When Multiple Requests Write to the Same conversationId
 
-## 1. Bài toán: mỗi request đều thành công nhưng lịch sử vẫn thiếu
+## 1. Problem: Every Request Succeeds Yet History Is Still Missing
 
-Một ứng dụng Spring AI phục vụ người dùng qua nhiều tab hoặc nhiều HTTP request có thể nhận hai câu hỏi **cùng lúc** cho cùng một cuộc hội thoại. Cả hai lời gọi mô hình đều trả câu trả lời hợp lý, không có exception, nhưng khi đọc `ChatMemory` sau đó, hệ thống chỉ còn lưu một trong hai lượt.
+A Spring AI application serving users across multiple tabs or multiple HTTP requests can receive two questions **at the same time** for the same conversation. Both model calls return reasonable answers with no exceptions, yet when reading `ChatMemory` afterward, the system retains only one of the two turns.
 
-Đây là hiện tượng **lost update (mất cập nhật)**: hai tác vụ cùng dựa trên một trạng thái cũ, rồi tác vụ ghi sau **thay thế** phần cập nhật của tác vụ ghi trước. Với API `ChatMemoryRepository` cũ, rủi ro đặc biệt rõ vì thao tác `saveAll(conversationId, messages)` **thay toàn bộ danh sách message** của conversation, không phải một câu lệnh append có kiểm tra phiên bản.
+This is the **lost update** phenomenon: two operations both base their work on an old state, and then the later write **replaces** the update made by the earlier write. With the legacy `ChatMemoryRepository` API, the risk is especially clear because `saveAll(conversationId, messages)` **replaces the entire message list** for the conversation rather than performing a version-checked append.
 
-Trong module **SPRING_AI_MEMORY_ADVISORS**, chương **Nhất quán dữ liệu**, bài học này hướng dẫn nhận diện, tái hiện và xử lý lost update khi dùng `ChatClient`, `ChatMemory`, `MessageWindowChatMemory`, `ChatMemoryRepository` và các Memory Advisor.
+In the **Data Consistency** chapter of the **SPRING_AI_MEMORY_ADVISORS** module, this lesson shows how to identify, reproduce, and resolve lost updates when using `ChatClient`, `ChatMemory`, `MessageWindowChatMemory`, `ChatMemoryRepository`, and Memory Advisors.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích chính xác lịch trình hai request gây mất cập nhật, phân biệt nó với **đọc dữ liệu cũ**, **đảo thứ tự lượt**, **ghi trùng** và **trộn lịch sử người dùng**.
-2. Chỉ ra giới hạn của `ConcurrentHashMap`, transaction cho từng lần `saveAll` và một repository dùng chung giữa nhiều pod.
-3. Tạo test JUnit xác định bằng `CyclicBarrier`, không dựa vào việc “gửi hai request thật nhanh” rồi hy vọng xảy ra lỗi.
-4. Dùng một cơ chế tuần tự hóa theo conversation trong **một JVM** và biết rõ vì sao nó chưa giải quyết bài toán **nhiều instance**.
-5. So sánh hàng đợi theo conversation, lease/lock phân tán và **optimistic concurrency** có version/CAS.
-6. Thiết kế retry, idempotency và commit semantics phù hợp với streaming, tool calling và lỗi provider.
-7. Hiểu khả năng của **Session Memory 2.1.0+** và điều gì vẫn cần điều phối dù đã chuyển sang event log.
+1. Explain the exact two-request schedule that causes a lost update, distinguishing it from **stale reads**, **out-of-order turns**, **duplicate writes**, and **cross-user history mixing**.
+2. Identify the limits of `ConcurrentHashMap`, per-`saveAll` transactions, and a shared repository across multiple pods.
+3. Build a deterministic JUnit test using `CyclicBarrier`, instead of "firing two fast requests" and hoping the bug appears.
+4. Apply a per-conversation serialization mechanism within a **single JVM** and understand why it does not solve the **multi-instance** problem.
+5. Compare per-conversation queues, distributed leases/locks, and **optimistic concurrency** with versioning/CAS.
+6. Design retries, idempotency, and commit semantics compatible with streaming, tool calling, and provider failures.
+7. Understand the capabilities of **Session Memory 2.1.0+** and what still requires coordination even after switching to an event log.
 
-**Lưu ý phiên bản:** Phần code chính dùng `ChatMemory`/`MessageWindowChatMemory` trên Spring AI **1.1.x/2.0.x**. Từ **2.1.0**, `ChatMemory`, `ChatMemoryRepository` và `MessageChatMemoryAdvisor` bị đánh dấu *deprecated*, dự kiến loại bỏ ở **3.0.0**; dự án mới nên cân nhắc **Session Memory**. Những ví dụ điều phối request là giải pháp ở tầng ứng dụng, **không phải** API khóa conversation có sẵn trong Spring AI.
+**Version note:** The main code examples use `ChatMemory`/`MessageWindowChatMemory` on Spring AI **1.1.x/2.0.x**. Starting in **2.1.0**, `ChatMemory`, `ChatMemoryRepository`, and `MessageChatMemoryAdvisor` are marked *deprecated* and slated for removal in **3.0.0**; new projects should consider **Session Memory**. The request coordination examples are application-layer solutions, **not** built-in conversation locking APIs in Spring AI.
 
-## 2. Tại sao `ChatMemoryRepository` dễ gặp lost update?
+## 2. Why Is `ChatMemoryRepository` Prone to Lost Updates?
 
-`ChatMemoryRepository` có các thao tác đọc, lưu snapshot và xóa:
+`ChatMemoryRepository` provides read, snapshot-save, and delete operations:
 
 ```java
 List<Message> before =
@@ -33,10 +33,10 @@ repository.saveAll(conversationId, newSnapshot);
 repository.deleteByConversationId(conversationId);
 ```
 
-Theo hợp đồng của API cũ, `saveAll` **replaces all existing messages** của ID bằng danh sách mới. Phần chính sách `MessageWindowChatMemory` sử dụng luồng logic:
+By the legacy API contract, `saveAll` **replaces all existing messages** for that ID with the new list. The `MessageWindowChatMemory` policy follows this logic flow:
 
 ```java
-// MÃ GIẢ để diễn giải luồng, không phải source copy nguyên văn.
+// PSEUDOCODE to illustrate the flow, not a verbatim source copy.
 void add(String conversationId, List<Message> newMessages) {
     List<Message> before =
             repository.findByConversationId(conversationId);
@@ -48,50 +48,50 @@ void add(String conversationId, List<Message> newMessages) {
 }
 ```
 
-`processAndTrimWindow(...)` là hàm **minh họa** cho việc thêm message và cắt theo chính sách cửa sổ; nó không phải phương thức public để gọi trực tiếp. Trong Spring AI 2.1.0, mã nguồn `MessageWindowChatMemory.add` thực hiện rõ ba bước **`findByConversationId → process → saveAll`**. Đây là một chuỗi **read–modify–write**, không phải một thao tác cập nhật nguyên tử đã kiểm soát phiên bản.
+`processAndTrimWindow(...)` is an **illustrative** function representing message appending and window trimming; it is not a public method to call directly. In Spring AI 2.1.0, the `MessageWindowChatMemory.add` source explicitly performs the three steps **`findByConversationId → process → saveAll`**. This is a **read–modify–write** sequence, not an atomic version-checked update.
 
-Một repository có thể bảo đảm từng lần `findByConversationId` hoặc `saveAll` hoạt động tốt nhưng **không bảo đảm toàn bộ ba bước được cách ly khỏi một request khác**.
+A repository may guarantee each individual `findByConversationId` or `saveAll` call works cleanly, yet **fail to isolate the whole three-step sequence from another concurrent request**.
 
-### Có bao nhiêu “đơn vị” trong một cuộc hội thoại?
+### How Many "Units" Exist in a Conversation?
 
-| Thuật ngữ | Phạm vi | Tác dụng |
+| Term | Scope | Purpose |
 | --- | --- | --- |
-| `conversationId` | Khóa logic của một conversation | Xác định danh sách message được đọc/ghi |
-| `Message` | Một user, assistant, system hoặc tool message | Phần tử mà memory window đếm và xử lý |
-| **Turn** | Một lượt hỏi–đáp của người dùng, có thể có nhiều vòng tool | Đơn vị nghiệp vụ nên giữ thứ tự và ranh giới |
-| **Model round** | Một lần gọi model trong một turn | Có thể xảy ra nhiều lần nếu dùng tool |
-| **Snapshot** | Danh sách message hiện được repository lưu cho ID | Bản bị `saveAll` thay thế |
-| **Version** | Số phiên bản do ứng dụng/backend quản lý nếu có | Dùng phát hiện snapshot đã đổi sau khi đọc |
+| `conversationId` | Logical key of a conversation | Identifies the message list to read/write |
+| `Message` | A user, assistant, system, or tool message | The unit counted and managed by the memory window |
+| **Turn** | One user question–answer cycle, potentially spanning tool rounds | The business unit whose order and boundaries should be preserved |
+| **Model round** | A single model call within a turn | Can happen multiple times when tools are used |
+| **Snapshot** | The message list currently stored in the repository for an ID | The state replaced by `saveAll` |
+| **Version** | An application/backend-managed version number, if present | Used to detect whether the snapshot changed after reading |
 
-`maxMessages(12)` là giới hạn **số message**, không phải mười hai lượt hoặc mười hai token. Khi cửa sổ đầy, chính sách có thể cắt các lượt cũ; việc mất message do **window eviction có chủ ý** khác hoàn toàn với mất lượt **vì race**.
+`maxMessages(12)` caps the **number of messages**, not twelve turns or twelve tokens. When the window fills up, the policy may evict older turns; losing messages due to **intentional window eviction** is completely different from losing a turn **due to a race condition**.
 
-## 3. Lịch trình lỗi: hai request đọc cùng một snapshot
+## 3. Faulty Schedule: Two Requests Reading the Same Snapshot
 
-Giả sử cùng ID `conversation-42` có lịch sử:
+Suppose `conversation-42` has the following history:
 
 ```text
-S0 = [U0: "Tôi học Spring AI",
-      A0: "Mình sẽ giải thích từng bước"]
+S0 = [U0: "I am learning Spring AI",
+      A0: "I will explain it step by step"]
 ```
 
-Hai tab cùng gửi:
+Two tabs simultaneously send:
 
-- **R1:** `U1` = “Ví dụ về MessageWindowChatMemory?”
-- **R2:** `U2` = “Giải thích về VectorStoreChatMemoryAdvisor?”
+- **R1:** `U1` = "Example of MessageWindowChatMemory?"
+- **R2:** `U2` = "Explain VectorStoreChatMemoryAdvisor?"
 
-Mỗi request gọi mô hình, nhận tương ứng `A1` và `A2` rồi muốn giữ lại cả lịch sử mới. Nếu cả hai cùng nhìn thấy `S0`, chuỗi thực thi có thể như sau:
+Each request calls the model, receives `A1` and `A2` respectively, and wants to keep the updated history. If both see `S0`, the execution sequence can unfold as follows:
 
-| Thời điểm | Request R1 | Request R2 | Repository thực tế |
+| Time | Request R1 | Request R2 | Actual Repository State |
 | --- | --- | --- | --- |
 | T0 | — | — | `S0 = [U0, A0]` |
-| T1 | Đọc `S0` | — | `S0` |
-| T2 | — | Đọc `S0` | `S0` |
-| T3 | Dựng `S1 = S0 + [U1,A1]` | — | `S0` |
-| T4 | — | Dựng `S2 = S0 + [U2,A2]` | `S0` |
-| T5 | `saveAll(S1)` thành công | — | `[U0,A0,U1,A1]` |
-| T6 | — | `saveAll(S2)` thành công | **`[U0,A0,U2,A2]`** |
+| T1 | Reads `S0` | — | `S0` |
+| T2 | — | Reads `S0` | `S0` |
+| T3 | Builds `S1 = S0 + [U1,A1]` | — | `S0` |
+| T4 | — | Builds `S2 = S0 + [U2,A2]` | `S0` |
+| T5 | `saveAll(S1)` succeeds | — | `[U0,A0,U1,A1]` |
+| T6 | — | `saveAll(S2)` succeeds | **`[U0,A0,U2,A2]`** |
 
-**Kết quả:** R1 đã trả thành công nhưng `U1/A1` **không còn trong repository**. Nếu thứ tự hai lệnh ghi đảo lại, `U2/A2` có thể bị mất. Lỗi này gọi là **last writer wins** ở mức snapshot.
+**Result:** R1 returned successfully, yet `U1/A1` **is no longer in the repository**. If the order of the two writes flips, `U2/A2` is lost instead. This bug is called **last writer wins** at the snapshot level.
 
 ```mermaid
 sequenceDiagram
@@ -102,82 +102,82 @@ sequenceDiagram
     R1->>M: add(ID, [U1, A1])
     M->>DB: findByConversationId(ID)
     DB-->>M: S0
-    Note over R1,DB: R1 giữ bản S0
+    Note over R1,DB: R1 holds copy S0
     R2->>M: add(ID, [U2, A2])
     M->>DB: findByConversationId(ID)
     DB-->>M: S0
     R1->>DB: saveAll(ID, S0+[U1,A1])
-    Note right of DB: Kho tạm có R1
+    Note right of DB: Store briefly has R1
     R2->>DB: saveAll(ID, S0+[U2,A2])
-    Note right of DB: R1 bị ghi đè
+    Note right of DB: R1 is overwritten
 ```
 
-Sơ đồ diễn giải **hai thao tác `add` đơn lẻ**. Với `MessageChatMemoryAdvisor`, thời điểm thêm user/assistant cụ thể còn phụ thuộc adapter/đường `.call()` hoặc `.stream()`, phiên bản và tool loop. Nhưng mất cập nhật vẫn có thể xảy ra khi **bất kỳ hai thao tác sửa snapshot cùng ID** đọc chung một phiên bản rồi ghi bản mới.
+The diagram illustrates **two standalone `add` operations**. With `MessageChatMemoryAdvisor`, the exact timing of adding user/assistant messages also depends on the adapter, `.call()` vs. `.stream()`, version, and tool loops. Nevertheless, lost updates can still happen whenever **any two snapshot-modifying operations for the same ID** read the same version and write back a new one.
 
-### Vì sao lỗi này nghiêm trọng hơn “model quên”?
+### Why Is This Bug Worse Than "The Model Forgot"?
 
-- Ứng dụng có thể vẫn trả HTTP 200 và text hoàn chỉnh cho cả R1 lẫn R2.
-- Một lượt chỉ tồn tại trong log hoặc UI client, không còn trong memory của lượt kế tiếp.
-- Mô hình ở R2 có thể **đã không nhìn thấy R1**, nên dù ghi đủ cả hai theo cách nào đó, thứ tự nhân quả trong hội thoại vẫn chưa chắc đúng.
-- Nếu tool đã thực thi side effect, “mất memory” không có nghĩa thao tác ngoài hệ thống được hoàn tác.
-- Khi cần kiểm toán, một `MessageWindowChatMemory` có giới hạn cửa sổ không phải transcript nguồn đầy đủ; bản bị ghi đè có thể không thể tái dựng.
+- The application may still return HTTP 200 and complete text to both R1 and R2.
+- One turn exists only in logs or client UI, missing from the memory seen by the next turn.
+- The model in R2 may **never have seen R1**, so even if both are somehow saved, causal ordering in the conversation is still not guaranteed.
+- If a tool already executed a side effect, "losing memory" does not undo the external action.
+- For auditing, a windowed `MessageWindowChatMemory` is not a complete source transcript; an overwritten snapshot may be unrecoverable.
 
-## 4. Phân biệt lost update với những lỗi liên quan
+## 4. Distinguishing Lost Updates from Related Bugs
 
-| Hiện tượng | Dấu hiệu | Nguyên nhân / cách kiểm tra |
+| Phenomenon | Symptom | Cause / How to Verify |
 | --- | --- | --- |
-| **Lost update** | R1/R2 thành công nhưng repository cuối chỉ có một lượt | Hai nhánh cùng đọc snapshot cũ và `saveAll` thay thế nhau |
-| **Stale read** | R2 trả lời mà không biết R1 dù R1 sắp hoàn tất | R2 đã dựng prompt trước khi R1 commit; không cần có mất message |
-| **Out-of-order turns** | Câu trả lời cho U2 xuất hiện trước U1 dù UI gửi ngược | Scheduler/LLM latency khác nhau; cần thứ tự nghiệp vụ |
-| **Duplicate turn** | Cùng một request xuất hiện hai lần | HTTP retry, queue at-least-once, thiếu idempotency |
-| **Truncated window** | Lượt rất cũ không còn do `maxMessages` | Eviction **theo chính sách**; không nhất thiết là bug |
-| **Conversation mixing** | Message của user A xuất hiện trong B | ID dùng chung, thiếu kiểm tra quyền/tenant, mutable singleton state |
-| **Write failure / partial turn** | Thiếu assistant hoặc có status lỗi | Provider/DB/stream cancel, ghi chưa hoàn tất hoặc lỗi rollback |
+| **Lost update** | Both R1/R2 succeed yet final repository holds only one turn | Both branches read the same old snapshot and `saveAll` overwrites the other |
+| **Stale read** | R2 replies unaware of R1 even though R1 is about to finish | R2 built its prompt before R1 committed; no message has to be lost |
+| **Out-of-order turns** | Answer for U2 appears before U1 despite UI order | Different scheduler/LLM latencies; requires business-level ordering |
+| **Duplicate turn** | Same request appears twice | HTTP retries, at-least-once queues, missing idempotency |
+| **Truncated window** | Very old turns disappear due to `maxMessages` | **Policy-driven** eviction; not necessarily a bug |
+| **Conversation mixing** | User A's messages appear in user B's chat | Shared ID, missing authorization/tenant checks, mutable singleton state |
+| **Write failure / partial turn** | Missing assistant reply or error status | Provider/DB/stream cancel, incomplete write, or rollback failure |
 
-Không kết luận “lost update” nếu chỉ thấy một message cũ biến mất do `maxMessages`. Hãy tái hiện trong cửa sổ **đủ lớn**, lưu request IDs và kiểm tra snapshot bị ghi thay **mặc dù chưa chạm giới hạn cửa sổ**.
+Do not jump to "lost update" simply because an old message disappeared under `maxMessages`. Reproduce within a **sufficiently large** window, record request IDs, and verify that a snapshot was overwritten **even before hitting the window limit**.
 
-## 5. Tại sao repository thread-safe vẫn chưa đủ?
+## 5. Why Is a Thread-Safe Repository Still Not Enough?
 
-### 5.1. `ConcurrentHashMap` không làm `add` trở thành transaction
+### 5.1. `ConcurrentHashMap` Does Not Make `add` a Transaction
 
-`InMemoryChatMemoryRepository` của Spring AI dùng `ConcurrentHashMap`. Bản đồ đó hỗ trợ những thao tác truy cập đồng thời trên cấu trúc của nó, nhưng `MessageWindowChatMemory.add` **không** tự động gộp cả chuỗi đọc–xử lý–ghi vào một thao tác nguyên tử như `compute` có kiểm soát theo khóa.
+Spring AI's `InMemoryChatMemoryRepository` uses a `ConcurrentHashMap`. That map supports concurrent access on its own structure, but `MessageWindowChatMemory.add` does **not** automatically wrap the entire read–process–write sequence in an atomic key-level operation like `compute`.
 
 ```text
 Thread-safe map:
-  get(key)       => an toàn ở mức thao tác
-  put(key, list) => an toàn ở mức thao tác
+  get(key)       => safe at individual operation level
+  put(key, list) => safe at individual operation level
 
-KHÔNG đồng nghĩa:
+DOES NOT MEAN:
   get(key) + process(list) + put(key, result)
-  là một transaction chống lost update.
+  is a transaction preventing lost updates.
 ```
 
-Tương tự, chỉ đổi biến lưu `conversationId` thành `volatile` hoặc `AtomicReference` **không giải quyết** lost update. Thứ cần đồng bộ là **toàn bộ lượt xử lý liên quan đến cùng conversation**, không phải khả năng đọc/ghi một biến.
+Likewise, making a variable holding `conversationId` `volatile` or `AtomicReference` **does not solve** lost updates. What needs synchronization is the **entire turn lifecycle touching the same conversation**, not reading/writing a single variable.
 
-### 5.2. JDBC có transaction cho `saveAll` vẫn có thể mất lượt
+### 5.2. JDBC Transactions Around `saveAll` Can Still Lose Turns
 
-Giả sử `JdbcChatMemoryRepository.saveAll` thực hiện xóa/ghi danh sách trong một transaction. Điều đó bảo vệ tính nguyên vẹn của **một lần ghi snapshot**, nhưng hai lời gọi vẫn có thể cùng đọc `S0` trước đó rồi tuần tự ghi `S1` và `S2`.
+Suppose `JdbcChatMemoryRepository.saveAll` deletes and inserts the list inside a transaction. That protects the integrity of **one snapshot write**, yet two calls can still both read `S0` beforehand and sequentially write `S1` and `S2`.
 
-Một transaction **chỉ bọc `saveAll`** không giữ được bất biến `S2` phải bao gồm lượt đã được commit ở `S1`. Muốn bảo đảm điều này cần **transaction/lock ở mức conversation bao phủ quyết định đọc–sửa–ghi**, hoặc **CAS có version** để từ chối ghi trên snapshot đã lỗi thời.
+A transaction **wrapping only `saveAll`** does not preserve the invariant that `S2` must include the turn committed in `S1`. Guaranteeing that requires a **conversation-level transaction/lock covering the read–modify–write decision**, or **versioned CAS** to reject writes against a stale snapshot.
 
-Với một lượt gọi LLM kéo dài vài giây, **không khuyến nghị giữ transaction DB hoặc row lock suốt thời gian chờ mạng** chỉ để đảm bảo thứ tự. Nó có thể chiếm connection, tăng lock time và tạo bottleneck; xem phương án queue/lease/version ở các mục sau.
+For an LLM call lasting several seconds, **holding a DB transaction or row lock across network wait time is discouraged** purely for ordering. It ties up connections, increases lock duration, and creates bottlenecks; see the queue/lease/version approaches below.
 
-### 5.3. Cùng database giữa nhiều pod không giải quyết ordering
+### 5.3. Sharing a Database Across Multiple Pods Does Not Solve Ordering
 
 ```mermaid
 flowchart LR
-    U["User mở hai tab"] --> LB["Load balancer"]
+    U["User opens two tabs"] --> LB["Load balancer"]
     LB --> P1["Pod A: ChatClient + MemoryAdvisor"]
     LB --> P2["Pod B: ChatClient + MemoryAdvisor"]
     P1 --> DB[("Shared JDBC/Redis Repository")]
     P2 --> DB
 ```
 
-Hai pod cùng trỏ tới một repository dùng chung giúp **đọc được dữ liệu qua restart/chuyển pod**, nhưng không tự tạo cơ chế “một turn mỗi conversation tại một thời điểm”. Một `synchronized` hoặc `ReentrantLock` trong pod A cũng **không khóa pod B**.
+Two pods pointing to a shared repository ensure **data survives restarts and pod hops**, but do not automatically enforce "one turn per conversation at a time." A `synchronized` block or `ReentrantLock` in Pod A also **does not lock Pod B**.
 
-## 6. Cấu hình Spring AI để quan sát tình huống thật
+## 6. Configuring Spring AI to Observe the Real Scenario
 
-Giữ đúng một `ChatMemory` và một `ChatClient` dùng chung cấu hình, truyền ID **theo từng request**:
+Keep a single shared `ChatMemory` and `ChatClient` configuration, passing the ID **per request**:
 
 ```java
 package com.example.consistency;
@@ -205,7 +205,7 @@ public class MemoryConfiguration {
     ChatClient chatClient(ChatClient.Builder builder, ChatMemory memory) {
         return builder
                 .defaultSystem(
-                        "Bạn là trợ lý học Spring AI. Trả lời rõ ràng.")
+                        "You are a Spring AI learning assistant. Answer clearly.")
                 .defaultAdvisors(
                         MessageChatMemoryAdvisor.builder(memory).build())
                 .build();
@@ -213,9 +213,9 @@ public class MemoryConfiguration {
 }
 ```
 
-Với starter memory phù hợp, Spring AI có thể tự cấu hình repository in-memory hoặc repository riêng được khai báo. **Không tạo hai bean cùng chức năng** rồi không biết `ChatClient` đang dùng bean nào. `ChatClient.Builder` được Spring AI cấu hình bởi starter ChatModel tương ứng; việc dùng một client chung không phải nguồn gốc của lost update, **trùng `conversationId` có các lượt chạy song song mới là điểm cần kiểm soát**.
+With the right memory starter, Spring AI auto-configures an in-memory repository or uses a custom declared repository. **Never declare two beans with the same role** and lose track of which one `ChatClient` uses. `ChatClient.Builder` is auto-configured by Spring AI from the active ChatModel starter; sharing a single client is not the source of lost updates—**concurrent turns on the same `conversationId` are what must be controlled**.
 
-Service minh họa:
+Illustrative service:
 
 ```java
 package com.example.consistency;
@@ -244,13 +244,13 @@ public class UnsafeConcurrentChatService {
 }
 ```
 
-Ở đây `memoryKey` **phải** do server tra cứu sau khi kiểm tra user/tenant sở hữu conversation. Ví dụ chỉ nêu luồng memory, **chưa triển khai xác thực HTTP**. Nếu R1 và R2 cùng gọi `ask(key, ...)`, service này **không có cơ chế serialization** để tránh tranh chấp snapshot.
+Here `memoryKey` **must** be resolved by the server after verifying that the user/tenant owns the conversation. This example only shows the memory flow and **does not implement HTTP authentication**. If R1 and R2 call `ask(key, ...)` concurrently, this service **has no serialization** to prevent snapshot contention.
 
-## 7. Tái hiện lost update bằng một bài kiểm thử xác định
+## 7. Reproducing Lost Updates with a Deterministic Test
 
-Kiểm thử “chạy hai thread cùng lúc” thường không ổn định: nhiều lần scheduler thực hiện tuần tự nên không thấy lỗi. Để **chứng minh** đúng bản chất lost update mà không gọi LLM, dùng một repository bọc ngoài repository in-memory. Nó buộc **hai thao tác đọc đầu tiên** lấy được cùng snapshot rồi cùng tiếp tục.
+Tests that simply "launch two threads at once" are often flaky: many runs schedule sequentially and hide the bug. To **prove** the exact nature of a lost update without calling an LLM, wrap an in-memory repository with a test wrapper that forces **the first two reads** to fetch the same snapshot before proceeding together.
 
-### 7.1. Repository test chặn sau khi đọc snapshot
+### 7.1. Test Repository Blocking After Reading Snapshot
 
 ```java
 package com.example.consistency;
@@ -275,7 +275,7 @@ final class TwoReadersBarrierRepository implements ChatMemoryRepository {
     private final AtomicInteger reads = new AtomicInteger();
 
     void seed(String id, List<Message> messages) {
-        // Bypass barrier khi chuẩn bị fixture.
+        // Bypass the barrier when preparing test fixtures.
         delegate.saveAll(id, messages);
     }
 
@@ -283,18 +283,18 @@ final class TwoReadersBarrierRepository implements ChatMemoryRepository {
     public List<Message> findByConversationId(String id) {
         List<Message> snapshot = delegate.findByConversationId(id);
 
-        // Buộc hai caller đầu tiên đều đã đọc snapshot
-        // trước khi một trong hai được phép ghi.
+        // Force the first two callers to both read the snapshot
+        // before either is allowed to write.
         if (reads.incrementAndGet() <= 2) {
             try {
                 bothHaveRead.await(5, TimeUnit.SECONDS);
             }
             catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                throw new AssertionError("Test bị gián đoạn", e);
+                throw new AssertionError("Test interrupted", e);
             }
             catch (BrokenBarrierException | TimeoutException e) {
-                throw new AssertionError("Không đủ hai reader", e);
+                throw new AssertionError("Did not reach two readers", e);
             }
         }
         return snapshot;
@@ -317,9 +317,9 @@ final class TwoReadersBarrierRepository implements ChatMemoryRepository {
 }
 ```
 
-`TwoReadersBarrierRepository` là một **test double**, **không dùng trong production**. Nó chủ động chặn sau khi cả hai thread đã đọc snapshot, khiến lịch trình “hai người cùng đọc `S0`” có thể lặp lại.
+`TwoReadersBarrierRepository` is a **test double**, **never to be used in production**. It intentionally blocks until both threads have read the snapshot, making the "two callers reading `S0`" schedule repeatable.
 
-### 7.2. JUnit chứng minh một trong hai lượt bị ghi đè
+### 7.2. JUnit Proving One of the Two Turns Is Overwritten
 
 ```java
 package com.example.consistency;
@@ -371,8 +371,8 @@ class LostUpdateReproductionTest {
 
             var stored = repository.findByConversationId(id);
 
-            // Nếu cả hai lượt đều còn: 2 + 2 + 2 = 6 message.
-            // Với hai snapshot ghi đè nhau: chỉ 2 + 2 = 4.
+            // If both turns survived: 2 + 2 + 2 = 6 messages.
+            // With snapshots overwriting each other: only 2 + 2 = 4.
             assertEquals(4, stored.size());
 
             String lastUser = stored.get(2).getText();
@@ -386,25 +386,25 @@ class LostUpdateReproductionTest {
 }
 ```
 
-Đây là một **negative test được thiết kế để bộc lộ race**, không phải một contract mong muốn của sản phẩm. `maxMessages(20)` đủ lớn để không cắt bất kỳ lượt nào trong ví dụ. Hai `Future` đều hoàn thành; snapshot cuối chỉ có **bốn** message, thay vì sáu. Bản nào thắng phụ thuộc thứ tự ghi, vì vậy test **không** gán cứng R1 hay R2 là lượt mất.
+This is a **negative test designed to expose the race**, not a desired product contract. `maxMessages(20)` is large enough not to trim any turn in this example. Both `Future`s complete cleanly; the final snapshot has only **four** messages instead of six. Which one wins depends on write timing, so the test **does not** hard-code R1 or R2 as the lost turn.
 
-Lợi ích của `CyclicBarrier` là mô phỏng **đúng điểm cạnh tranh ở repository** mà không cần phụ thuộc độ trễ mô hình hoặc mạng. Để xác nhận biện pháp khắc phục, hãy thêm một **positive test**: hai lượt được điều phối tuần tự, snapshot cuối có **sáu** message và thứ tự phù hợp với thứ tự được nhận xử lý.
+The value of `CyclicBarrier` is simulating the **exact repository contention point** without depending on model or network latency. To verify your fix, add a **positive test**: two turns coordinated sequentially produce a final snapshot of **six** messages in an order matching processing order.
 
-### Điều bài test chưa chứng minh
+### What This Test Does Not Prove
 
-- Không đại diện cho mọi cách `MessageChatMemoryAdvisor` xử lý user/assistant ở từng phiên bản.
-- Không kiểm tra được deadlock, lease hết hạn hoặc lock xuyên hai pod.
-- Không tự kiểm chứng độ bền khi restart hoặc lỗi DB commit.
-- Không cho thấy model của R2 có thấy câu trả lời R1 hay chưa.
-- Không bảo đảm tính an toàn của các tool có side effect.
+- It does not cover every way `MessageChatMemoryAdvisor` handles user/assistant messages across versions.
+- It does not test deadlocks, lease expiration, or locking across two pods.
+- It does not verify durability across restarts or DB commit failures.
+- It does not show whether R2's model call saw R1's answer.
+- It does not guarantee safety for tools with side effects.
 
-Vì vậy hãy giữ **unit test tái hiện race** riêng với **integration test đầy đủ** của API trong production.
+Keep **race-reproduction unit tests** separate from **full integration tests** of the production API.
 
-## 8. Giải pháp mức một JVM: tuần tự hóa theo conversation
+## 8. Single-JVM Solution: Serialize by Conversation
 
-Nếu ứng dụng chỉ chạy **một instance**, cách trực quan nhất là yêu cầu mọi lời gọi liên quan đến cùng conversation phải **chờ nhau**. Nhưng không nên dùng **một lock toàn cục** khiến user A chờ user B.
+If the application runs only **a single instance**, the most direct fix is requiring all calls for the same conversation to **wait for one another**. However, do not use **one global lock** that makes user A wait on user B.
 
-Một lớp quản lý nhiều lock theo **stripe** có số lượng cố định:
+A class managing a fixed number of **striped** locks:
 
 ```java
 package com.example.consistency;
@@ -418,7 +418,7 @@ public final class LocalConversationGate {
 
     public LocalConversationGate(int stripeCount) {
         if (stripeCount < 1) {
-            throw new IllegalArgumentException("stripeCount phải dương");
+            throw new IllegalArgumentException("stripeCount must be positive");
         }
         stripes = new ReentrantLock[stripeCount];
         for (int i = 0; i < stripes.length; i++) {
@@ -428,7 +428,7 @@ public final class LocalConversationGate {
 
     public <T> T execute(String memoryKey, Supplier<T> action) {
         if (memoryKey == null || memoryKey.isBlank()) {
-            throw new IllegalArgumentException("Thiếu memoryKey");
+            throw new IllegalArgumentException("Missing memoryKey");
         }
         int index = Math.floorMod(memoryKey.hashCode(), stripes.length);
         ReentrantLock lock = stripes[index];
@@ -443,7 +443,7 @@ public final class LocalConversationGate {
 }
 ```
 
-Sử dụng **một instance duy nhất** của gate dưới dạng bean:
+Register a **single instance** of the gate as a bean:
 
 ```java
 @Bean
@@ -452,7 +452,7 @@ LocalConversationGate conversationGate() {
 }
 ```
 
-Và trong service xử lý lời gọi đồng bộ:
+And in the synchronous service:
 
 ```java
 public String ask(String authorizedMemoryKey, String question) {
@@ -467,72 +467,72 @@ public String ask(String authorizedMemoryKey, String question) {
 }
 ```
 
-Các biến `conversationGate` và `chatClient` là dependency inject vào service. `authorizedMemoryKey` phải được tra từ mapping conversation **sau khi xác thực user/tenant**.
+`conversationGate` and `chatClient` are dependencies injected into the service. `authorizedMemoryKey` must be resolved from the conversation mapping **after authenticating the user/tenant**.
 
-Ở cách này, lock được giữ trong lúc:
+With this approach, the lock is held while:
 
-1. Memory Advisor đọc history hiện tại.
-2. Model sinh phản hồi, có thể gọi tool hoặc chờ provider.
-3. Memory Advisor xử lý việc ghi lại lượt sau phản hồi.
+1. The Memory Advisor reads current history.
+2. The model generates a response, potentially calling tools or waiting on the provider.
+3. The Memory Advisor saves the turn after the response.
 
-Khi R2 cùng khóa đến sau R1, R2 chỉ được bắt đầu **sau khi R1 ra khỏi gate**. Nhờ đó R2 thấy history mà R1 vừa ghi khi lời gọi hoàn tất bình thường.
+When R2 arrives for the same key after R1, R2 only starts **after R1 exits the gate**. As a result, R2 sees the history R1 just persisted on normal completion.
 
-### Vì sao chọn stripes thay vì `ConcurrentHashMap<String, ReentrantLock>`?
+### Why Choose Stripes Instead of `ConcurrentHashMap<String, ReentrantLock>`?
 
-Tạo một lock mới cho mỗi conversation có thể làm map lớn vô hạn nếu không có chính sách vòng đời. Nguy hiểm hơn, xóa lock khỏi map ngay sau `unlock()` có thể khiến hai thread đang chờ và một thread mới **dùng hai lock khác nhau cho cùng ID**.
+Creating a new lock per conversation lets the map grow unboundedly without an eviction lifecycle policy. Worse, deleting a lock from the map right after `unlock()` can cause two waiting threads and a new thread to **hold two different lock objects for the same ID**.
 
-`LocalConversationGate` dùng **256 lock cố định** nên không có vấn đề rò rỉ một lock mỗi ID. Nhược điểm là **hai ID khác nhau nhưng có cùng hash stripe sẽ bị tuần tự hóa không cần thiết**; đó là trade-off an toàn/dung lượng bộ nhớ, không phải bằng chứng chúng là cùng conversation.
+`LocalConversationGate` uses **256 fixed locks**, eliminating per-ID lock leakage. The downside is that **two distinct IDs hashing to the same stripe are serialized unnecessarily**; this is a safety/memory trade-off, not evidence that they belong to the same conversation.
 
-**Giới hạn:** giải pháp chỉ chạy trong **một JVM** và dành cho luồng đồng bộ `.call()`. Không dùng `synchronized` hoặc `ReentrantLock` theo cách chặn event loop của WebFlux; streaming trả `Flux` ngay nên một khóa bao quanh thao tác **tạo Flux** không bảo vệ được vòng đời subscription đến lúc ghi memory. Với reactive hoặc nhiều instance, dùng một hàng đợi/lease được quản lý riêng.
+**Limitations:** this solution only works in a **single JVM** and for synchronous `.call()` flows. Never use `synchronized` or `ReentrantLock` in a way that blocks the WebFlux event loop; streaming returns a `Flux` immediately, so locking around **Flux creation** does not guard the subscription lifecycle through memory write. For reactive or multi-instance setups, use a dedicated managed queue or lease.
 
-## 9. Nhiều pod: cần điều phối có phạm vi toàn hệ thống
+## 9. Multiple Pods: System-Wide Coordination Is Required
 
-Khi một người dùng có thể gửi hai request cùng `conversationId` tới hai pod khác nhau, tất cả pod phải thống nhất **ai được xử lý lượt kế tiếp**.
+When a user can send two requests with the same `conversationId` to two different pods, all pods must agree on **who gets to process the next turn**.
 
 ```mermaid
 flowchart TD
-    A["Request R1 / memoryKey=X"] --> Q["Queue / coordinator phân vùng theo X"]
+    A["Request R1 / memoryKey=X"] --> Q["Queue / coordinator partitioned by X"]
     B["Request R2 / memoryKey=X"] --> Q
     C["Request R3 / memoryKey=Y"] --> Q
-    Q --> W1["Worker: xử lý lần lượt X"]
-    Q --> W2["Worker: xử lý Y độc lập"]
+    Q --> W1["Worker: processes X sequentially"]
+    Q --> W2["Worker: processes Y independently"]
     W1 --> DB[("Shared memory / session repository")]
     W2 --> DB
 ```
 
-Các phương án thường gặp:
+Common approaches:
 
-| Phương án | Phạm vi và lợi ích | Rủi ro phải xử lý |
+| Approach | Scope and Benefits | Risks That Must Be Handled |
 | --- | --- | --- |
-| **Queue partition theo memoryKey** | Mọi lượt cùng key đi vào một chuỗi có thứ tự; người dùng khác có thể song song | Retry/at-least-once, dead-letter, thứ tự trong partition, backpressure, idempotency |
-| **Distributed lease/lock** | Một pod giữ quyền xử lý key trong thời hạn lease | Lease hết hạn khi LLM còn chạy, clock skew, crash, stale owner, cần **fencing token** |
-| **Single-flight theo phiên ở gateway/router** | Dễ triển khai với sticky session hoặc một owner | Sticky session chỉ là routing; failover và scale vẫn cần quy tắc ownership |
-| **Optimistic version/CAS** | Không cần giữ lock lâu khi gọi model, phát hiện conflict ở commit | Phải biết làm gì khi có conflict; câu trả lời đã sinh từ prompt cũ có thể phải sinh lại |
-| **Session event log** | Không ghi đè snapshot, giữ lịch sử sự kiện | **Không tự bảo đảm** một user turn được xử lý tuần tự hoặc model không dùng stale context |
+| **Queue partitioned by memoryKey** | All turns for the same key flow in order; other users run in parallel | At-least-once retries, dead-letter handling, per-partition ordering, backpressure, idempotency |
+| **Distributed lease/lock** | One pod holds processing rights for a key during the lease | Lease expiry while LLM is still running, clock skew, crashes, stale owners, requires **fencing tokens** |
+| **Per-session single-flight at gateway/router** | Simple with sticky sessions or single owner | Sticky sessions are only routing; failover and scaling still need ownership rules |
+| **Optimistic version/CAS** | Avoids holding locks during model calls; detects conflicts at commit | Must decide conflict resolution; answers built from stale prompts may need regeneration |
+| **Session event log** | Never overwrites snapshots; preserves event history | **Does not automatically guarantee** sequential user turns or prevent models from reading stale context |
 
-### Vì sao không giữ database transaction quanh cả LLM call?
+### Why Not Hold a Database Transaction Around the Entire LLM Call?
 
 ```text
 BEGIN TRANSACTION
 SELECT ... FOR UPDATE
-CALL EXTERNAL LLM (có thể vài giây hoặc lâu hơn)
+CALL EXTERNAL LLM (can take seconds or longer)
 DELETE + INSERT snapshot
 COMMIT
 ```
 
-Cách này có thể giữ row lock và connection trong thời gian chờ mạng, khiến những request khác tranh chấp, khó timeout và kéo dài transaction. Nếu dùng, phải có lý do, giới hạn thời gian chặt và cân nhắc mức tải. Thông thường nên **tách thời gian sinh câu trả lời khỏi transaction ngắn của lưu trữ**, điều phối trước bằng queue/lease hoặc kiểm tra version khi commit.
+This holds row locks and DB connections across network wait time, causing contention for other requests, timeout issues, and long-lived transactions. If used, it needs strong justification, strict timeouts, and load analysis. Normally, you should **decouple answer generation time from short storage transactions**, coordinating beforehand via a queue/lease or checking versions at commit.
 
-### Fencing token cho distributed lease
+### Fencing Tokens for Distributed Leases
 
-Một lock có TTL chỉ bảo đảm chủ sở hữu tạm thời. Nếu worker A giữ lease nhưng bị pause lâu hơn TTL, worker B có thể lấy lease mới và xử lý lượt khác. Khi A tỉnh lại, nó vẫn có thể ghi **một snapshot đã lỗi thời**, trừ khi backend từ chối.
+A TTL lock only guarantees temporary ownership. If worker A holds a lease but pauses longer than the TTL, worker B can acquire a new lease and process the next turn. When A wakes up, it can still write a **stale snapshot** unless the backend rejects it.
 
-Vì vậy cần **fencing token tăng đơn điệu** hoặc một phiên bản/generation kiểm tra **tại thời điểm ghi**; token cũ không được phép ghi sau token mới. Không coi Redis `SET NX EX` hay một khóa hết hạn là giải pháp toàn diện khi có yêu cầu nhất quán nghiêm ngặt.
+Therefore, pair leases with a **monotonically increasing fencing token** or version/generation checked **at write time**; older tokens must not be allowed to write after newer tokens. Do not treat Redis `SET NX EX` or an expiring lock as a complete solution when strict consistency is required.
 
-## 10. Optimistic concurrency: phiên bản hóa snapshot
+## 10. Optimistic Concurrency: Versioning Snapshots
 
-`ChatMemoryRepository` chuẩn của API cũ có `findByConversationId` và `saveAll`, **không có tham số `expectedVersion` hay CAS**. Để dùng optimistic locking, cần một **repository/điều phối tùy chỉnh** hoặc một tầng dữ liệu nghiệp vụ bổ sung, chứ không thể chỉ thêm `@Transactional` vào chỗ gọi `ChatClient` rồi mặc nhiên có CAS.
+The standard legacy `ChatMemoryRepository` has `findByConversationId` and `saveAll`, **with no `expectedVersion` or CAS parameter**. To use optimistic locking, you need a **custom repository/coordinator** or an additional business data layer—simply adding `@Transactional` around `ChatClient` calls does not magically give you CAS.
 
-Ví dụ schema PostgreSQL **do ứng dụng tự thiết kế**:
+Example PostgreSQL schema **designed by the application**:
 
 ```sql
 CREATE TABLE conversation_snapshot (
@@ -543,7 +543,7 @@ CREATE TABLE conversation_snapshot (
 );
 ```
 
-Khi hai request đọc cùng `version=8`, chỉ một request được quyền nâng lên `9`:
+When two requests both read `version=8`, only one is permitted to advance it to `9`:
 
 ```sql
 UPDATE conversation_snapshot
@@ -554,47 +554,47 @@ UPDATE conversation_snapshot
    AND version = :expected_version;
 ```
 
-Kiểm tra **affected rows**:
+Check **affected rows**:
 
-- `1`: commit snapshot mới thành công, version đã tăng.
-- `0`: conversation không tồn tại **hoặc** version đã đổi; cần kiểm tra nguyên nhân và xử lý conflict. Không báo thành công nếu dữ liệu chưa được ghi.
+- `1`: new snapshot committed successfully, version incremented.
+- `0`: conversation does not exist **or** version changed; diagnose and handle the conflict. Never report success if the data was not written.
 
-Đối với conversation mới, cần tạo hàng bằng một thao tác `INSERT ... ON CONFLICT ...` phù hợp trước khi dùng CAS; không giả định UPDATE tự thêm row. Bảo đảm câu UPDATE, phiên bản và dữ liệu message nằm trong cùng transaction phù hợp.
+For new conversations, create the row using an appropriate `INSERT ... ON CONFLICT ...` statement before using CAS; do not assume `UPDATE` inserts missing rows. Keep the `UPDATE`, version check, and message payload in an appropriate transaction.
 
-### Không “retry save” mù quáng
+### Do Not Blindly "Retry Save"
 
-Kịch bản:
+Scenario:
 
-1. R1 và R2 cùng đọc version 8.
-2. R1 gọi model, commit version 9.
-3. R2 đã gọi model **trên history version 8**, sau đó CAS thất bại.
+1. R1 and R2 both read version 8.
+2. R1 calls the model and commits version 9.
+3. R2 called the model **on version 8 history**, then fails CAS.
 
-Nếu R2 chỉ đọc version 9 rồi **chèn đáp án cũ vào snapshot mới**, lịch sử có thể chứa cả hai lượt nhưng **A2 không được tạo với thông tin về R1**. Lúc đó bạn đã tránh mất message nhưng **chưa giải quyết tính nhất quán ngữ nghĩa**.
+If R2 simply reads version 9 and **splices its old answer into the new snapshot**, history contains both turns yet **A2 was generated without knowing about R1**. You prevented losing a message, but **failed semantic consistency**.
 
-Các chính sách hợp lệ cần chọn trước:
+Choose one of these valid policies upfront:
 
-- **Từ chối conflict:** Trả HTTP 409 hoặc trạng thái “conversation đã thay đổi”; client gửi lại sau khi lấy lượt mới.
-- **Sinh lại trên history mới:** Đọc version mới, dựng lại prompt, gọi lại model rồi CAS lần nữa, với số lần thử được giới hạn.
-- **Tuần tự hóa ngay từ đầu:** Đẩy R2 vào queue; R2 chỉ bắt đầu sau khi R1 commit, phù hợp nhất khi cần hội thoại có thứ tự.
+- **Reject conflict:** Return HTTP 409 or a "conversation changed" status; client resends after fetching the latest turn.
+- **Regenerate on fresh history:** Read the new version, rebuild the prompt, re-call the model, and CAS again with a bounded retry count.
+- **Serialize from the start:** Enqueue R2 so it only starts after R1 commits—best when strictly ordered dialogue is needed.
 
-Nếu R2 đã gọi tool có side effect, **không tự động gọi lại tool** chỉ để rerun LLM. Tool phải có idempotency key, thông tin trạng thái và chính sách bù trừ/không lặp lại phù hợp.
+If R2 already invoked a tool with side effects, **do not automatically re-invoke the tool** just to rerun the LLM. Tools need idempotency keys, state tracking, and proper compensation/no-repeat policies.
 
-## 11. Session Memory 2.1.0+: append-only log giúp gì và không giúp gì?
+## 11. Session Memory 2.1.0+: What Does an Append-Only Log Help With and Not Help With?
 
-Spring AI 2.1.0 giới thiệu **Session Memory** để thay dần `ChatMemory`. Một session lưu những `SessionEvent` trong **log append-only**, rồi dựng **active view** dùng cho prompt. Việc compaction/giới hạn context không cần thay thế hoặc xóa log sự kiện gốc.
+Spring AI 2.1.0 introduces **Session Memory** to gradually replace `ChatMemory`. A session stores `SessionEvent`s in an **append-only log**, then constructs an **active view** for prompts. Compaction or context limiting does not need to overwrite or delete the underlying event log.
 
-So sánh:
+Comparison:
 
-| Khía cạnh | Chat Memory cũ | Session Memory 2.1.0+ |
+| Aspect | Legacy Chat Memory | Session Memory 2.1.0+ |
 | --- | --- | --- |
-| Hình thức ghi | `saveAll` thay **snapshot** message cho một ID | **Append event** vào log của session |
-| Cửa sổ | `MessageWindowChatMemory` cắt message trực tiếp trong snapshot | Active view / compaction là phép chiếu trên event log |
-| Tool transcript | Tùy advisor order và repository, một số backend cũ lọc tool messages | Session events được thiết kế giữ thông tin các vòng/tool |
-| Version/CAS | SPI `ChatMemoryRepository` không có `expectedVersion` | `SessionRepository.appendEvents(id, events, expectedVersion)` có CAS cho batch |
-| Mất cập nhật kiểu snapshot | Có thể xảy ra khi hai writer cùng thay snapshot | **Không còn cùng cơ chế ghi đè snapshot** nếu append events đúng cách |
-| Đảm bảo thứ tự user turn/đúng prompt | Không tự có | **Vẫn không tự có**: hai turn có thể chạy đồng thời và đọc view cũ |
+| Write model | `saveAll` replaces message **snapshot** for an ID | **Append events** to session log |
+| Windowing | `MessageWindowChatMemory` truncates messages directly in snapshot | Active view / compaction is a projection over the event log |
+| Tool transcript | Depending on advisor order and repository, some legacy backends drop tool messages | Session events are designed to preserve tool rounds |
+| Version/CAS | `ChatMemoryRepository` SPI has no `expectedVersion` | `SessionRepository.appendEvents(id, events, expectedVersion)` provides batch CAS |
+| Snapshot-style lost update | Possible when two writers replace the snapshot | **Eliminates snapshot-overwrite mechanism** when events are appended properly |
+| Guarantees user-turn order / fresh prompt | Not built in | **Still not automatic**: two turns can run concurrently and read an old view |
 
-Ví dụ tích hợp Session Memory:
+Session Memory integration example:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -613,13 +613,13 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-`chatModel`, `sessionService` và `authorizedSessionId` phải đến từ cấu hình/handler của ứng dụng. `spring-ai-starter-model-session-jdbc` có thể auto-configure `SessionService` trên DataSource phù hợp. Việc chuyển `JdbcChatMemoryRepository` sang `JdbcSessionRepository` **không tự di chuyển dữ liệu**, do hai schema và mô hình lưu trữ khác nhau.
+`chatModel`, `sessionService`, and `authorizedSessionId` must come from application configuration/handlers. `spring-ai-starter-model-session-jdbc` can auto-configure `SessionService` on an appropriate DataSource. Switching from `JdbcChatMemoryRepository` to `JdbcSessionRepository` **does not automatically migrate data**, as their schemas and storage models differ.
 
-### CAS trên session repository: công cụ kiểm soát trạng thái
+### CAS on Session Repository: A Tool for State Control
 
-Trong API `SessionRepository` 2.1.0, `appendEvents(sessionId, events, expectedVersion)` chỉ ghi **cả batch** khi version khớp; nếu không khớp, trả `false`. `getEventVersion(sessionId)` đọc version để làm cơ sở cho phép thử.
+In the 2.1.0 `SessionRepository` API, `appendEvents(sessionId, events, expectedVersion)` writes **the entire batch** only when the version matches; otherwise it returns `false`. `getEventVersion(sessionId)` reads the version as the basis for the attempt.
 
-Mã minh họa cho **một sự kiện nghiệp vụ do ứng dụng tự định nghĩa**:
+Illustrative code for an **application-defined business event**:
 
 ```java
 import java.util.List;
@@ -646,29 +646,29 @@ public boolean recordClaim(
 }
 ```
 
-Đây là **một phép CAS đơn lẻ**, không phải triển khai đầy đủ mutex. Để dùng event claim như khóa logic, phải **đọc claim hiện hành**, quyết định nó có cho phép nhận việc mới không, rồi CAS trên version vừa đọc; cần retry có giới hạn, lease/ownership, xử lý worker chết, trạng thái hoàn tất và tính idempotent. Session phải tồn tại từ trước theo contract của repository.
+This is **a single CAS operation**, not a full mutex implementation. To use a claim event as a logical lock, you must **read current claims**, decide whether new work is allowed, and CAS on the version you just read—adding bounded retries, leases/ownership, dead-worker recovery, completion states, and idempotency. The session must already exist per the repository contract.
 
-Spring AI dùng version-checked append để bảo vệ những cập nhật như **compaction boundary** khi log thay đổi đồng thời; khả năng đó **không mặc định biến mọi ChatClient turn thành single-flight**. Nếu sản phẩm yêu cầu “lượt kế tiếp phải thấy toàn bộ lượt trước”, vẫn cần queue/lock/coordination ở tầng ứng dụng.
+Spring AI uses version-checked appends to guard updates such as **compaction boundaries** when the log changes concurrently; that capability **does not automatically make every ChatClient turn single-flight**. If your product requires "the next turn must see the full previous turn," you still need application-layer queuing, locking, or coordination.
 
-## 12. Retry, idempotency và lỗi sau khi đã trả lời
+## 12. Retries, Idempotency, and Failures After Answering
 
-Một vấn đề khó hơn lost update là **hệ thống không biết chắc một request đã commit hay chưa** khi kết nối mạng bị đứt đúng thời điểm ghi.
+A harder problem than lost updates is **the system not knowing for sure whether a request committed** when the network drops right at write time.
 
-### Ma trận lỗi theo vòng đời turn
+### Failure Matrix Across Turn Lifecycle
 
-| Thời điểm | Dấu hiệu | Hành động đúng |
+| Stage | Symptom | Correct Action |
 | --- | --- | --- |
-| Trước khi đọc memory | Chưa có lượt nào được bắt đầu | Có thể retry an toàn nếu đã kiểm tra quyền |
-| Sau khi đọc, trước khi gọi LLM | Prompt snapshot có thể đã lỗi thời | Chờ queue hoặc kiểm tra lại version |
-| Trong lúc gọi LLM | Timeout / stream error | Kiểm tra trạng thái turn, tránh giả định đã có assistant final |
-| Sau khi model trả answer, trước khi ghi memory | Answer đã sinh nhưng memory chưa commit | Tránh trả “đã lưu” khi chưa xác nhận; xử lý bù/đặt trạng thái |
-| Trong lúc `saveAll` / append event | Không rõ commit có xảy ra không | Đọc lại theo request/event ID trước khi retry để tránh ghi trùng |
-| Sau commit, trước HTTP response | Client tưởng lỗi và gửi lại | Idempotency key phải trả kết quả cũ hoặc trạng thái đã commit |
-| Tool đã thực thi, sau đó memory thất bại | Side effect tồn tại ngoài chat memory | Không gọi tool lại mù quáng; reconciliation/compensation riêng |
+| Before reading memory | No turn has started | Safe to retry once authorization is verified |
+| After reading, before calling LLM | Prompt snapshot may now be stale | Wait in queue or re-check version |
+| During LLM call | Timeout / stream error | Check turn state; avoid assuming an assistant final exists |
+| After model returns answer, before writing memory | Answer generated but memory uncommitted | Avoid claiming "saved" before confirmation; compensate or set state |
+| During `saveAll` / append event | Unclear whether commit happened | Read back by request/event ID before retrying to avoid duplicate writes |
+| After commit, before HTTP response | Client assumes failure and resends | Idempotency key must return the prior result or committed status |
+| Tool executed, then memory fails | Side effect exists outside chat memory | Do not blindly rerun tool; separate reconciliation/compensation |
 
-### Mẫu trạng thái turn ở tầng ứng dụng
+### Application-Layer Turn State Model
 
-Có thể thiết kế bảng/trạng thái riêng để theo dõi:
+You can design a dedicated table/state machine to track turns:
 
 ```text
 requestId: "req-202"
@@ -682,13 +682,13 @@ versionRead: 8
 versionCommitted: 9
 ```
 
-`requestId` nên do server xác thực hoặc được kiểm tra chống giả mạo/replay; không coi client tự chọn một ID là đủ quyền truy cập conversation. Với queue at-least-once, bảng idempotency/unique key trên phạm vi `tenant + conversation + requestId` giúp tránh thực thi lặp. Phải giữ quyết định **xử lý lại, từ chối hay trả kết quả cũ** nhất quán với side effects.
+`requestId` should be server-validated or checked against spoofing/replay; never treat a client-chosen ID as sufficient authorization for a conversation. With at-least-once queues, an idempotency table/unique key scoped to `tenant + conversation + requestId` avoids duplicate execution. Keep the decision to **reprocess, reject, or return the cached result** consistent with side effects.
 
-**Không bảo đảm “exactly once” chỉ bằng một lần đọc memory.** Một turn có thể phải phối hợp model provider, tool API, memory store và HTTP response — các hệ thống này không chia sẻ transaction tự động. Thiết kế thực tế thường dùng **at-least-once delivery + idempotent processing + trạng thái commit có thể tra cứu**.
+**Never promise "exactly once" from a single memory read.** A turn may coordinate a model provider, tool APIs, a memory store, and an HTTP response—systems that do not share automatic transactions. Practical designs rely on **at-least-once delivery + idempotent processing + queryable commit state**.
 
-## 13. Streaming và tool calling làm phạm vi cạnh tranh phức tạp hơn
+## 13. Streaming and Tool Calling Expand the Contention Scope
 
-### 13.1. Reactive streaming không commit khi vừa tạo `Flux`
+### 13.1. Reactive Streaming Does Not Commit When Creating the `Flux`
 
 ```java
 Flux<String> chunks = chatClient.prompt()
@@ -699,156 +699,156 @@ Flux<String> chunks = chatClient.prompt()
         .content();
 ```
 
-`.stream()` tạo một publisher; xử lý và các side effects của advisor thường bắt đầu khi có subscriber. Nếu service chỉ lock trong lúc **trả về đối tượng `Flux`**, lock có thể được mở **trước khi** request thực sự đọc memory hoặc lưu phản hồi.
+`.stream()` returns a publisher; advisor processing and side effects typically begin upon subscription. If a service only locks while **returning the `Flux` object**, the lock may release **before** the request actually reads memory or saves the response.
 
-Đối với WebFlux, cơ chế điều phối cần nắm quyền **từ lúc subscription bắt đầu đến khi turn đã commit/abort**, bao gồm `onComplete`, `onError` và `cancel`. Đừng dùng `ReentrantLock.lock()` để giữ một blocking lock xuyên event loop; cân nhắc reactive queue/actor theo conversation hoặc một coordinator bất đồng bộ.
+For WebFlux, coordination must retain ownership **from subscription start until the turn commits or aborts**, covering `onComplete`, `onError`, and `cancel`. Never use `ReentrantLock.lock()` to hold a blocking lock on the event loop; consider a per-conversation reactive queue/actor or an asynchronous coordinator.
 
-Khi client đóng kết nối, một phần token có thể đã gửi đến UI nhưng `AssistantMessage` cuối **chưa được lưu**. Cần xác định rõ chính sách:
+When a client closes the connection, some tokens may already have reached the UI while the final `AssistantMessage` **has not been saved**. Define a clear policy:
 
-- Lưu bản trả lời hoàn chỉnh chỉ khi provider kết thúc thành công.
-- Lưu trạng thái `PARTIAL/CANCELLED` vào event log riêng nếu cần audit.
-- Trả lại kết quả commit cũ khi client retry với cùng request ID.
-- Không để request sau coi những token đã stream nhưng chưa commit là lịch sử chắc chắn.
+- Persist the complete answer only when the provider completes successfully.
+- Record `PARTIAL/CANCELLED` status in a separate event log if auditing is needed.
+- Return the previously committed result if the client retries with the same request ID.
+- Never let subsequent requests treat streamed-but-uncommitted tokens as confirmed history.
 
-### 13.2. Tool side effects không bị rollback cùng memory
+### 13.2. Tool Side Effects Do Not Roll Back with Memory
 
-Trong Spring AI 2.0+, `ToolCallingAdvisor` có thể gọi lại model nhiều vòng. Khi memory advisor mặc định ở **ngoài tool loop**, thường chỉ có user/final assistant được ghi; tool request/response trung gian nằm trong history của vòng tool.
+In Spring AI 2.0+, `ToolCallingAdvisor` can invoke the model over multiple rounds. When the default memory advisor sits **outside the tool loop**, typically only the user and final assistant messages are persisted; intermediate tool requests/responses live inside the tool loop's history.
 
-Nếu một tool tạo order hoặc gửi email rồi model/memory gặp lỗi, **không** thử lại toàn bộ turn như một phép ghi thuần túy. Cần idempotency key tại API của tool, kiểm tra trạng thái thực thi, giới hạn retry và bảo vệ quyền. Nếu memory cần giữ transcript công cụ đầy đủ, dùng repository phù hợp hoặc Session Memory 2.1.0+.
+If a tool places an order or sends an email and the model or memory later fails, **do not** retry the whole turn like a pure write. Use an idempotency key on the tool's API, execution state tracking, bounded retries, and authorization guards. If memory needs to retain the full tool transcript, use a suitable repository or Session Memory 2.1.0+.
 
 ```mermaid
 flowchart TD
-    R["Nhận requestId đã xác thực"] --> Q{"Conversation có turn đang chạy?"}
-    Q -->|Có| W["Xếp hàng hoặc trả conflict"]
-    Q -->|Không| S["Đọc memory/version"]
-    S --> L["Gọi LLM và tools có idempotency"]
-    L --> C{"Commit hợp lệ?"}
-    C -->|Có| OK["Đánh dấu COMMITTED / trả đáp án"]
-    C -->|Không| X["Đọc lại trạng thái, xử lý conflict"]
+    R["Receive authenticated requestId"] --> Q{"Does conversation have an active turn?"}
+    Q -->|Yes| W["Enqueue or return conflict"]
+    Q -->|No| S["Read memory/version"]
+    S --> L["Call LLM and idempotent tools"]
+    L --> C{"Commit valid?"}
+    C -->|Yes| OK["Mark COMMITTED / return answer"]
+    C -->|No| X["Re-read state, handle conflict"]
     X --> W
 ```
 
-## 14. Quyền riêng tư: trùng ID không chỉ gây race
+## 14. Privacy: ID Collisions Cause More Than Races
 
-`conversationId` là **khóa truy xuất dữ liệu**, không phải token phân quyền. Có hai tình huống khác nhau:
+`conversationId` is a **data lookup key**, not an authorization token. Two distinct failure modes exist:
 
-1. **Cùng user, cùng conversation, hai request chạy song song:** Có nguy cơ lost update, stale prompt và đảo thứ tự.
-2. **Hai user khác nhau cùng dùng một ID hằng `"default"`:** Có nguy cơ **rò rỉ dữ liệu chéo người dùng** ngay cả khi request được xử lý tuần tự hoàn toàn.
+1. **Same user, same conversation, two parallel requests:** Risk of lost updates, stale prompts, and out-of-order turns.
+2. **Two different users sharing a constant ID like `"default"`:** Risk of **cross-user data leakage** even when requests execute completely sequentially.
 
-Một hệ thống cần:
+A production system needs to:
 
-- Tạo **public conversation ID** khó đoán và một **memory key nội bộ** do server quản lý.
-- Lưu mapping `tenantId + ownerSubject + publicConversationId → memoryKey` trong database có kiểm tra quyền.
-- Dùng `memoryKey` đã được xác thực làm **cùng một khóa** cho gate/queue/repository. Nếu gate dựa vào public ID nhưng repository dùng một ID khác, hai request có thể lọt vào hai luồng điều phối khác nhau.
-- Giữ quyền kiểm tra trong các endpoint đọc, ghi, reset, liệt kê và xóa memory; bộ nhớ không tự thực hiện ACL.
-- Không log raw prompt, transcript, nội dung tool result hoặc tenant-specific document trong các metrics. Theo dõi bằng request ID và correlation ID đã được làm an toàn.
+- Generate an unguessable **public conversation ID** and a server-managed **internal memory key**.
+- Store `tenantId + ownerSubject + publicConversationId → memoryKey` in an authorization-checked database.
+- Use the verified `memoryKey` as the **single shared key** for gates, queues, and repositories. If the gate keys by public ID while the repository uses another key, two requests can enter separate coordination paths.
+- Enforce authorization in endpoints that read, write, reset, list, and delete memory; memory stores do not enforce ACLs themselves.
+- Never log raw prompts, transcripts, tool results, or tenant-specific documents in metrics. Trace using request IDs and sanitized correlation IDs.
 
-Nếu người dùng có thể tạo nhiều conversation, **khóa theo từng conversation**, không khóa toàn bộ user trừ khi yêu cầu nghiệp vụ cần như vậy.
+If users can create multiple conversations, **lock per conversation**, not across the entire user, unless business rules require it.
 
-## 15. Quan sát và kiểm thử nhất quán trong production
+## 15. Observing and Testing Consistency in Production
 
-### 15.1. Những gì nên đo
+### 15.1. What to Measure
 
-| Metric / trace field | Giải thích | Cảnh báo vận hành |
+| Metric / Trace Field | Explanation | Operational Alert |
 | --- | --- | --- |
-| `activeTurnsPerConversation` | Số lượt đồng thời cùng memory key | `> 1` khi policy quy định single-flight |
-| `conversationQueueWaitMs` | Thời gian R2 chờ lượt trước | P95/P99 tăng kéo dài gây UX xấu |
-| `memoryReadVersion` / `writeVersion` | Cơ sở phát hiện snapshot cũ (nếu app có version) | Version mismatch hoặc retry cao |
-| `casConflictCount` | CAS thất bại do version đã thay đổi | Nhiều hơn baseline hoặc tăng sau scale |
-| `memoryWriteFailures` | Thất bại commit | Có câu trả lời đã gửi nhưng chưa lưu |
-| `duplicateRequestCount` | Idempotency trùng request ID | HTTP retry/queue redelivery |
-| `abortedOrPartialTurns` | Lượt bị cancel/error | Lịch sử chỉ có phần đã commit |
-| `lostTurnDetectionCount` | Đối chiếu request COMMITTED với event/message nguồn | Có chênh lệch đáng điều tra |
-| `promptTokens` / `completionTokens` | Chi phí cho từng round model | Retry tạo thêm lượt model và tăng chi phí |
+| `activeTurnsPerConversation` | Concurrent turns on the same memory key | `> 1` when policy specifies single-flight |
+| `conversationQueueWaitMs` | Time R2 waits for the previous turn | Sustained P95/P99 spikes degrade UX |
+| `memoryReadVersion` / `writeVersion` | Basis for detecting stale snapshots (if app tracks versions) | High version mismatch or retry rates |
+| `casConflictCount` | CAS failures due to changed version | Above baseline or surging after scaling |
+| `memoryWriteFailures` | Commit failures | Answers sent to users but not persisted |
+| `duplicateRequestCount` | Idempotency hits on same request ID | HTTP retries / queue redeliveries |
+| `abortedOrPartialTurns` | Cancelled/errored turns | History only reflects committed parts |
+| `lostTurnDetectionCount` | Reconciling COMMITTED requests against source events/messages | Any discrepancy warrants investigation |
+| `promptTokens` / `completionTokens` | Cost per model round | Retries spawn extra model rounds and increase spend |
 
-Không dùng `conversationId` thô làm **metrics label** vì cardinality cao và có thể làm lộ định danh. Khi debug cần truy vết conversation, đặt ID trong log bảo mật có retention và quyền truy cập thích hợp, không xuất nội dung người dùng.
+Never use raw `conversationId` as a **metrics label** due to high cardinality and potential identifier exposure. When debugging requires tracing a conversation, place the ID in secured logs with appropriate retention and access control, without outputting user content.
 
-### 15.2. Ma trận test bắt buộc
+### 15.2. Mandatory Test Matrix
 
-| Kịch bản | Cách tạo | Tiêu chí đạt |
+| Scenario | How to Construct | Pass Criteria |
 | --- | --- | --- |
-| Hai `add` cùng snapshot | `CyclicBarrier` như mục 7 | **Tái hiện lỗi** với implementation không điều phối; dùng làm regression target |
-| Sửa bằng local gate | Hai request cùng ID và một JVM | Hai turn được lưu; request sau đọc được turn trước |
-| Hai ID khác nhau | Gửi song song vào ID A/B | Cả hai độc lập; không lẫn message và không phải chờ nhau trừ collision stripe |
-| Hai pod cùng ID | Load balancer rải A/B | Queue/lease/version hoạt động xuyên pod |
-| Crash sau model, trước commit | Injection fault | Trạng thái pending/error không bị coi là COMMITTED |
-| HTTP retry sau commit | Cùng request ID lần hai | Không nhân đôi turn hoặc tool side effect |
-| CAS conflict | Cả hai đọc version 8 | Một commit thành công, nhánh còn lại được retry/reject có kiểm soát |
-| Lease hết hạn giữa LLM | Worker A chậm, B nhận lease mới | Fencing từ chối A ghi snapshot cũ |
-| Window cắt lịch sử | Vượt `maxMessages` theo lượt | Phân biệt eviction đúng chính sách với mất cập nhật |
-| Streaming cancel | Hủy giữa `Flux` | Không báo assistant hoàn chỉnh khi chưa commit |
-| Tool gọi API có side effect | Fault injection sau tool result | Retry không chạy lại tool sai ý muốn |
-| Hai tenant trùng public ID | Tạo hai owner/tenant khác nhau | Mapping/ACL tách biệt; không đọc history của nhau |
-| Restart / failover | Chuyển pod hoặc khởi động lại | Dữ liệu đã commit bền vững khi dùng backend bền |
+| Two `add`s on same snapshot | `CyclicBarrier` as in Section 7 | **Reproduces the bug** on uncoordinated implementations; serves as regression target |
+| Fixed with local gate | Two requests, same ID, single JVM | Both turns persisted; later request reads earlier turn |
+| Two different IDs | Parallel requests on ID A/B | Independent execution; no message mixing and no blocking except stripe collisions |
+| Two pods, same ID | Load balancer spreads A/B | Queue/lease/version works across pods |
+| Crash after model, before commit | Fault injection | Pending/error state is not treated as COMMITTED |
+| HTTP retry after commit | Same request ID sent twice | No duplicate turns or repeated tool side effects |
+| CAS conflict | Both read version 8 | One commits cleanly; the other retries or rejects in a controlled way |
+| Lease expiry mid-LLM | Worker A stalls, B takes new lease | Fencing rejects A's stale snapshot write |
+| Window trims history | Exceed `maxMessages` across turns | Distinguishes policy eviction from lost updates |
+| Streaming cancel | Cancel mid-`Flux` | Assistant turn is not reported complete without commit |
+| Tool with side-effect API | Fault injection after tool result | Retry does not re-execute tool unintentionally |
+| Two tenants with same public ID | Create two distinct owners/tenants | Mapping/ACL isolates them; neither reads the other's history |
+| Restart / failover | Pod bounce or restart | Committed data survives when using a durable backend |
 
-### Positive test cho chính sách tuần tự hóa
+### Positive Test for Serialization Policy
 
-Với gate đúng phạm vi, không dùng repository barrier test **ở bên trong lock** vì barrier đang yêu cầu hai reader **cùng đi qua `findByConversationId`** — trong khi một gate thành công **cố ý không cho điều đó xảy ra**.
+With a properly scoped gate, do not place the barrier-test repository **inside the lock**, because the barrier forces two readers to **pass through `findByConversationId` simultaneously**—whereas a working gate **intentionally prevents that**.
 
-Thay vào đó, dùng repository in-memory thông thường và hai request cùng key:
+Instead, use a standard in-memory repository and two requests on the same key:
 
 ```java
-// Mã kiểm thử minh họa:
-// 1. Tạo LocalConversationGate và MessageWindowChatMemory với
-//    repository thông thường.
-// 2. Hai Future cùng gọi gate.execute(id, () ->
+// Illustrative test logic:
+// 1. Create LocalConversationGate and MessageWindowChatMemory with
+//    a standard repository.
+// 2. Two Futures concurrently call gate.execute(id, () ->
 //        memory.add(id, List.of(user, assistant))).
-// 3. Chờ cả hai Future hoàn tất.
-// 4. Assert repository có đủ cả hai cặp user/assistant,
-//    không phải chỉ cặp ghi sau.
-// 5. Chạy thêm nhiều ID khác và đo khả năng song song.
+// 3. Wait for both Futures to complete.
+// 4. Assert the repository holds both user/assistant pairs,
+//    not only the later write.
+// 5. Run across multiple other IDs as well to measure parallelism.
 ```
 
-Để kiểm chứng lớp `ChatClient` thật, dùng mock/scripted `ChatModel` nhằm điều khiển thời điểm model bắt đầu/kết thúc; đặt observer **sau memory advisor** để kiểm tra prompt của R2 đã chứa lịch sử R1. Không lấy việc model trả lời đúng một marker là bằng chứng duy nhất.
+To verify the real `ChatClient` layer, use a mock/scripted `ChatModel` to control when the model starts/finishes; place an observer **after the memory advisor** to assert that R2's prompt already contains R1's history. Do not rely solely on the model echoing a marker as your only proof.
 
-## 16. Quy trình xử lý sự cố lost update
+## 16. Lost Update Incident Response Runbook
 
-Khi người dùng báo “Tôi vừa hỏi mà chatbot không nhớ”:
+When a user reports "I just asked a question and the chatbot forgot it":
 
-1. **Khoanh phạm vi:** Lấy server-side memory key/correlation ID (không yêu cầu người dùng gửi secret), xác định có hai request gần đồng thời không.
-2. **Kiểm tra cửa sổ:** `maxMessages` đã cắt lượt cũ theo thiết kế hay snapshot vẫn đáng lẽ đủ chứa lượt?
-3. **So trạng thái commit:** Hai HTTP 200 có tương ứng với hai memory commits hay không? Nếu không đo commit, đây là khoảng trống observability.
-4. **Tìm dấu hai read cùng version:** Xem trace read/modify/save, timestamp hoặc custom version fields trong môi trường có kiểm soát.
-5. **Kiểm tra nhiều pod:** Có thể một ID được xử lý đồng thời trên hai instance không?
-6. **Kiểm tra tool và streaming:** Có cancel/timeout/returnDirect, hoặc tool side effect mà memory không lưu không?
-7. **Không ghi lại lịch sử bằng phỏng đoán của LLM:** Nếu cần khôi phục, lấy từ event log/audit có nguồn; không tự “bù” message không có bằng chứng.
-8. **Chặn tái diễn:** Bật queue/CAS và idempotency, thêm regression test gây interleaving xác định.
-9. **Đo lại:** So `lostTurnDetectionCount`, queue latency, token cost và tốc độ xử lý để tránh sửa race nhưng tạo bottleneck quá lớn.
+1. **Scope the incident:** Obtain the server-side memory key/correlation ID (without asking the user for secrets) and check whether two requests arrived nearly simultaneously.
+2. **Check the window:** Did `maxMessages` evict the older turn by design, or should the snapshot still have had room for it?
+3. **Compare commit states:** Do two HTTP 200s correspond to two memory commits? If commits aren't measured, that is an observability gap.
+4. **Look for dual reads at the same version:** Inspect read/modify/save traces, timestamps, or custom version fields in a controlled environment.
+5. **Check multi-pod activity:** Could the same ID have been handled concurrently on two instances?
+6. **Check tools and streaming:** Were there cancellations, timeouts, `returnDirect`, or tool side effects missing from memory?
+7. **Never backfill history by guessing with an LLM:** If recovery is needed, restore from verified event/audit logs; never fabricate missing messages.
+8. **Prevent recurrence:** Enable queuing/CAS and idempotency, and add a regression test forcing the deterministic interleaving.
+9. **Re-measure:** Track `lostTurnDetectionCount`, queue latency, token cost, and throughput so fixing the race does not introduce an excessive bottleneck.
 
-Đặc biệt, nếu repository là **InMemory** và ứng dụng restart, lịch sử biến mất là vấn đề **độ bền**, không cần có bất kỳ lost update nào. Nếu hai user bị lẫn câu nói, hãy kiểm tra **conversation ID và quyền** trước khi quy trách nhiệm cho concurrency.
+In particular, if the repository is **InMemory** and the application restarts, disappearing history is a **durability** issue requiring no lost update at all. If two users see each other's messages, check **conversation IDs and authorization** before blaming concurrency.
 
-## 17. Bài tập thực hành
+## 17. Hands-On Exercises
 
-### Bài 1 — Chứng minh race
+### Exercise 1 — Prove the Race
 
-Chạy `LostUpdateReproductionTest` trên `MessageWindowChatMemory.maxMessages(20)`. Giải thích tại sao cả hai `Future` đều hoàn tất mà chỉ còn một cặp mới; thay đổi thứ tự submit nhưng không khẳng định request nào luôn thắng.
+Run `LostUpdateReproductionTest` on `MessageWindowChatMemory.maxMessages(20)`. Explain why both `Future`s finish yet only one new pair remains; vary submission order without asserting which request always wins.
 
-### Bài 2 — Sửa trong một JVM
+### Exercise 2 — Fix in a Single JVM
 
-Tạo bean `LocalConversationGate(256)` và đưa **toàn bộ** lượt xử lý đồng bộ vào `execute(memoryKey, ...)`. Viết positive test cho cùng ID và test cho hai ID khác nhau. Giải thích vì sao một lock được tạo/xóa ngây thơ theo map có thể gây race phụ.
+Create a `LocalConversationGate(256)` bean and wrap the **entire** synchronous turn inside `execute(memoryKey, ...)`. Write a positive test for the same ID and a test for two distinct IDs. Explain why naively adding/removing locks in a map can introduce a secondary race.
 
-### Bài 3 — Thiết kế cho nhiều pod
+### Exercise 3 — Design for Multiple Pods
 
-Giả sử một ứng dụng có ba pod, dùng JDBC repository chung, một conversation nhận hai lượt trong 100 ms nhưng gọi LLM cần vài giây. Chọn **queue theo key** hoặc **lease kèm fencing token**; vẽ timeline xử lý khi một pod chết giữa lượt, và ghi chính xác khi nào request được coi là COMMITTED.
+Suppose an application has three pods, shares a JDBC repository, and one conversation receives two turns within 100 ms while LLM calls take several seconds. Pick either **per-key queue** or **lease with fencing tokens**; draw the recovery timeline if a pod dies mid-turn, and state exactly when a request is considered COMMITTED.
 
-### Bài 4 — Version/CAS và stale prompt
+### Exercise 4 — Version/CAS and Stale Prompts
 
-Mô phỏng R1 và R2 cùng đọc version 8, R1 ghi version 9, R2 thất bại CAS. So sánh ba chính sách: 409, gọi lại model trên history mới và tuần tự hóa trước khi gọi model. Với một tool tạo side effect, xác định chính sách nào tránh gọi lại tool sai.
+Simulate R1 and R2 both reading version 8, R1 writing version 9, and R2 failing CAS. Compare three policies: HTTP 409, re-calling the model on the updated history, and serializing before calling the model. For a tool with side effects, determine which policy prevents erroneous tool re-execution.
 
-### Bài 5 — Session Memory và log sự kiện
+### Exercise 5 — Session Memory and Event Logs
 
-Thử `SessionService` và `SessionRepository` của Spring AI 2.1.0. So sánh log append-only, active view và `appendEvents(expectedVersion)` với `ChatMemoryRepository.saveAll`. Chứng minh append-only tránh **ghi đè cả snapshot**, nhưng vẫn cần kiểm tra thứ tự xử lý những turn đồng thời.
+Try Spring AI 2.1.0's `SessionService` and `SessionRepository`. Compare append-only logs, active views, and `appendEvents(expectedVersion)` with `ChatMemoryRepository.saveAll`. Show how append-only avoids **overwriting the whole snapshot**, yet still requires checking concurrent turn ordering.
 
-## 18. Tổng kết và tài liệu tham khảo
+## 18. Summary and References
 
-**Lost update khi cùng `conversationId` là lỗi của chuỗi read–modify–write, không phải lỗi “LLM quên thông tin”.** Trong API Chat Memory cũ, `MessageWindowChatMemory` đọc một danh sách, xử lý rồi `saveAll` thay snapshot, vì thế hai request có thể ghi đè nhau dù từng thao tác repository riêng lẻ thread-safe. Cách giải quyết phải xác định rõ phạm vi: **lock/queue theo conversation** cho lượt có thứ tự, **version/CAS** để từ chối ghi trên snapshot cũ, **idempotency** để tránh chạy lại turn/tool, và **phân quyền** để không trộn conversation giữa người dùng. Session Memory với event log append-only giảm một lớp rủi ro ghi đè, nhưng **không tự đảm bảo** mọi turn được xử lý tuần tự hay prompt không bị stale.
+**Lost updates on the same `conversationId` are a failure of the read–modify–write sequence, not "the LLM forgetting information."** In the legacy Chat Memory API, `MessageWindowChatMemory` reads a list, processes it, and calls `saveAll` to replace the snapshot, allowing two requests to overwrite each other even when individual repository operations are thread-safe. The fix must be scoped properly: **per-conversation locking/queuing** for ordered turns, **version/CAS** to reject stale snapshot writes, **idempotency** to prevent duplicate turns/tools, and **authorization** to avoid mixing users' conversations. Session Memory with an append-only event log eliminates one class of snapshot-overwrite risk, yet **does not automatically ensure** sequential turn processing or prevent stale prompts.
 
-Tài liệu tham khảo chính thức:
+Official references:
 
-- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, `MessageWindowChatMemory`, `ChatMemoryRepository` và `conversationId`; deprecation từ 2.1.0.
-- [Spring AI — MessageWindowChatMemory source](https://github.com/spring-projects/spring-ai/blob/main/spring-ai-model/src/main/java/org/springframework/ai/chat/memory/MessageWindowChatMemory.java): luồng `findByConversationId → process → saveAll`.
-- [Spring AI — ChatMemoryRepository API](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/memory/ChatMemoryRepository.html): `saveAll` thay thế toàn bộ danh sách, không có expected-version.
-- [Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): event log, active view, compaction và session repository.
-- [Spring AI — Session Concepts](https://docs.spring.io/spring-ai/reference/api/session/concepts.html): `SessionEvent`, thứ tự và khả năng dựng active view.
-- [Spring AI — Session Extension Points](https://docs.spring.io/spring-ai/reference/api/session/extending.html): `appendEvents(expectedVersion)`, optimistic concurrency và chiến lược retry có giới hạn.
-- [Spring AI — Session JDBC Repository](https://docs.spring.io/spring-ai/reference/api/session/jdbc.html): `event_version` và cơ chế kiểm soát cập nhật đồng thời.
+- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, `MessageWindowChatMemory`, `ChatMemoryRepository`, and `conversationId`; deprecated since 2.1.0.
+- [Spring AI — MessageWindowChatMemory source](https://github.com/spring-projects/spring-ai/blob/main/spring-ai-model/src/main/java/org/springframework/ai/chat/memory/MessageWindowChatMemory.java): the `findByConversationId → process → saveAll` flow.
+- [Spring AI — ChatMemoryRepository API](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/memory/ChatMemoryRepository.html): `saveAll` replaces the full list with no expected-version check.
+- [Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): event logs, active views, compaction, and session repositories.
+- [Spring AI — Session Concepts](https://docs.spring.io/spring-ai/reference/api/session/concepts.html): `SessionEvent`, ordering, and active-view construction.
+- [Spring AI — Session Extension Points](https://docs.spring.io/spring-ai/reference/api/session/extending.html): `appendEvents(expectedVersion)`, optimistic concurrency, and bounded retry strategies.
+- [Spring AI — Session JDBC Repository](https://docs.spring.io/spring-ai/reference/api/session/jdbc.html): `event_version` and concurrent update controls.

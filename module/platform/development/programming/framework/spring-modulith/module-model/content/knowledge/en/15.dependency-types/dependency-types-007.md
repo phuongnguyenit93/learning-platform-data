@@ -1,12 +1,12 @@
-# Đọc dependency source thay vì chỉ nhìn mũi tên
+# Reading the Dependency Source Instead of Just Looking at Arrows
 
-Một dependency graph cho biết module nào phụ thuộc module nào, nhưng mũi tên không giải thích đầy đủ vì sao quan hệ đó tồn tại. Hai module có thể nối với nhau vì một Spring component sử dụng component khác, vì một module tham chiếu entity của module khác hoặc vì nó đăng ký listener cho event được công khai. Những quan hệ này có ý nghĩa kiến trúc khác nhau dù sơ đồ có thể biểu diễn chúng bằng cùng một mũi tên.
+A dependency graph tells you which module depends on which module, but arrows do not fully explain why that relationship exists. Two modules may be connected because one Spring component uses another component, because one module references an entity belonging to another module, or because it registers a listener for a published event. These relationships have different architectural meanings even though a diagram might represent them with the same arrow.
 
-Spring Modulith cung cấp `ApplicationModuleDependency` để đọc chi tiết từng quan hệ. Khi phân tích một cạnh, hãy xem module nguồn, kiểu Java tạo ra quan hệ, kiểu Java được tham chiếu, module đích và `DependencyType`. Các thông tin đó giúp truy ngược từ sơ đồ về code và đánh giá đúng tác động của phụ thuộc.
+Spring Modulith provides `ApplicationModuleDependency` to read the details of each relationship. When analyzing an edge, look at the source module, the Java type that creates the relationship, the referenced Java type, the target module, and the `DependencyType`. These details let you trace back from the diagram to the code and accurately assess the impact of the dependency.
 
-## 1. Mũi tên chỉ là phần tóm tắt
+## 1. Arrows Are Only a Summary
 
-Giả sử ứng dụng bán hàng có các module `orders`, `inventory` và `customers`. Một sơ đồ có thể hiển thị:
+Suppose a sales application has the modules `orders`, `inventory`, and `customers`. A diagram might display:
 
 ```text
 orders ─────> inventory
@@ -14,55 +14,55 @@ orders ─────> customers
 inventory ─> orders
 ```
 
-Sơ đồ cho biết có các quan hệ phụ thuộc giữa những module đó. Nhưng chỉ nhìn mũi tên chưa trả lời được:
+The diagram shows that dependency relationships exist between those modules. However, looking only at the arrows cannot answer:
 
-- `orders` gọi một Spring bean của `inventory`, hay chỉ tham chiếu một kiểu dữ liệu?
-- `orders` phụ thuộc vào entity nào của `customers`?
-- Vì sao `inventory` lại phụ thuộc ngược vào `orders`? Có thể đây là một event listener.
-- Lớp Java nào tạo ra mỗi quan hệ và kiểu đích cụ thể là gì?
-- Một module phụ thuộc module khác trực tiếp hay chỉ thông qua một module trung gian?
+- Does `orders` call a Spring bean of `inventory`, or does it only reference a data type?
+- Which entity of `customers` does `orders` depend on?
+- Why does `inventory` depend back on `orders`? Perhaps this is an event listener.
+- Which Java class creates each relationship, and what is the specific target type?
+- Does a module depend on another module directly or only through an intermediate module?
 
-Hướng của dependency graph là hướng phụ thuộc: module nguồn sử dụng hoặc tham chiếu module đích. Ví dụ, nếu `orders` gọi một component của `inventory`, `orders` là module nguồn và `inventory` là module đích. Với event, hướng phụ thuộc có thể ngược với hướng phát và nhận event ở runtime.
+The direction of the dependency graph is the dependency direction: the source module uses or references the target module. For example, if `orders` calls a component of `inventory`, `orders` is the source module and `inventory` is the target module. With events, the dependency direction can be opposite to the runtime direction of publishing and receiving events.
 
-## 2. Đọc cấu trúc ApplicationModuleDependency
+## 2. Reading the Structure of ApplicationModuleDependency
 
-`ApplicationModuleDependency` đại diện cho một quan hệ giữa hai `ApplicationModule`. API công khai cung cấp các thông tin sau:
+`ApplicationModuleDependency` represents a relationship between two `ApplicationModule`s. The public API provides the following information:
 
-| API | Ý nghĩa khi phân tích |
+| API | Meaning During Analysis |
 |---|---|
-| `getSourceType()` | Kiểu Java ở phía nguồn tạo ra quan hệ phụ thuộc |
-| `getTargetType()` | Kiểu Java ở phía đích được tham chiếu |
-| `getTargetModule()` | Module chứa kiểu đích |
-| `getDependencyType()` | Phân loại quan hệ phụ thuộc |
+| `getSourceType()` | The Java type on the source side that creates the dependency relationship |
+| `getTargetType()` | The Java type on the target side that is referenced |
+| `getTargetModule()` | The module containing the target type |
+| `getDependencyType()` | The classification of the dependency relationship |
 
-Đối tượng không có phương thức `getSourceModule()`. Module nguồn được xác định từ `ApplicationModule` mà ta đang truy vấn, ví dụ `orders.getDirectDependencies(modules)`. `getSourceType()` là lớp Java cụ thể trong module nguồn, không phải tên module.
+The object does not have a `getSourceModule()` method. The source module is determined from the `ApplicationModule` you are querying, such as `orders.getDirectDependencies(modules)`. `getSourceType()` is the specific Java class in the source module, not the module name.
 
-Ví dụ, nếu `OrderManagement` trong `orders` sử dụng `InventoryReservation` trong `inventory`, một dependency record có thể được hiểu như sau:
+For example, if `OrderManagement` in `orders` uses `InventoryReservation` in `inventory`, a dependency record can be read as follows:
 
 ```text
-Module nguồn : orders
+Source module: orders
 Source type  : com.acme.shop.orders.OrderManagement
 Target type  : com.acme.shop.inventory.InventoryReservation
 Target module: inventory
 Dependency   : USES_COMPONENT
 ```
 
-`getSourceType()` và `getTargetType()` trả về `JavaClass` của ArchUnit. Có thể dùng `getName()` để lấy tên đầy đủ của kiểu. Các trường này chỉ ra cặp kiểu Java thiết lập quan hệ; chúng không phải vị trí dòng code hoặc tên chính xác của phương thức gọi. Muốn tìm call site, tiếp tục mở lớp nguồn và kiểm tra constructor, field, method hoặc chữ ký đang tham chiếu kiểu đích.
+`getSourceType()` and `getTargetType()` return ArchUnit's `JavaClass`. You can call `getName()` to get the fully qualified name of the type. These fields identify the pair of Java types establishing the relationship; they are not a source line location or the exact name of a calling method. To find the call site, open the source class and inspect constructors, fields, methods, or signatures referencing the target type.
 
-## 3. Phân biệt các DependencyType
+## 3. Distinguishing the DependencyTypes
 
-API `DependencyType` hiện hành định nghĩa bốn loại chính. Mỗi loại mô tả một cách module nguồn phụ thuộc module đích.
+The current `DependencyType` API defines four primary values. Each describes a way the source module depends on the target module.
 
-| Loại | Ý nghĩa | Câu hỏi cần đặt ra |
+| Type | Meaning | Questions to Ask |
 |---|---|---|
-| `USES_COMPONENT` | Phụ thuộc component; module đích cần được bootstrap để module nguồn chạy được | Component nào của module đích được module nguồn sử dụng? |
-| `EVENT_LISTENER` | Module nguồn khai báo listener cho event được module đích công khai; module đích không cần bootstrap để module nguồn chạy | Listener nào đang nhận event và event thuộc hợp đồng của module nào? |
-| `ENTITY` | Module nguồn tham chiếu entity thuộc module đích | Vì sao module nguồn cần biết entity đó? Có đang chia sẻ mô hình dữ liệu quá sâu không? |
-| `DEFAULT` | Loại mặc định khi quan hệ không được phân loại thành một loại chuyên biệt hơn | Cặp kiểu nguồn và đích cho biết quan hệ tổng quát nào? |
+| `USES_COMPONENT` | Component dependency; the target module needs to be bootstrapped for the source module to run | Which component of the target module is used by the source module? |
+| `EVENT_LISTENER` | The source module declares a listener for an event exposed by the target module; the target module does not need to be bootstrapped for the source module to run | Which listener is receiving the event, and which module's contract owns the event? |
+| `ENTITY` | The source module references an entity belonging to the target module | Why does the source module need to know about that entity? Is the data model being shared too deeply? |
+| `DEFAULT` | Default type when the relationship is not classified into a more specialized category | What general relationship does the source and target type pair indicate? |
 
-### USES_COMPONENT: phụ thuộc component
+### USES_COMPONENT: Component Dependency
 
-Đây là loại cần chú ý khi một component trong module nguồn sử dụng component của module đích. Ví dụ:
+This is the type to examine when a component in the source module uses a component from the target module. For example:
 
 ```java
 package com.acme.shop.orders;
@@ -85,13 +85,13 @@ class OrderManagement {
 }
 ```
 
-Quan hệ này có ý nghĩa vận hành: module `orders` sử dụng component do `inventory` cung cấp. Theo định nghĩa của `USES_COMPONENT`, module đích cần được bootstrap để module nguồn có thể chạy. Khi đọc source type, hãy bắt đầu từ `OrderManagement`, sau đó tìm constructor hoặc thành phần đang nhận `InventoryReservation`.
+This relationship has operational significance: the `orders` module uses a component provided by `inventory`. By definition of `USES_COMPONENT`, the target module needs to be bootstrapped so that the source module can run. When reading the source type, start from `OrderManagement`, then locate the constructor or member receiving `InventoryReservation`.
 
-Nếu nhiều lớp nguồn trong `orders` cùng tham chiếu component của `inventory`, đừng kết luận rằng chúng đều là một call site. Hãy đọc từng dependency record và kiểm tra lớp nguồn tương ứng.
+If multiple source classes in `orders` reference a component from `inventory`, do not assume they are all a single call site. Read each dependency record and inspect the corresponding source class.
 
-### EVENT_LISTENER: phụ thuộc vào hợp đồng event
+### EVENT_LISTENER: Dependency on an Event Contract
 
-Giả sử `orders` công khai event `OrderCompleted`:
+Suppose `orders` exposes the `OrderCompleted` event:
 
 ```java
 package com.acme.shop.orders;
@@ -102,7 +102,7 @@ public record OrderCompleted(UUID orderId) {
 }
 ```
 
-Module `inventory` đăng ký listener:
+The `inventory` module registers a listener:
 
 ```java
 package com.acme.shop.inventory;
@@ -116,29 +116,29 @@ class InventoryOnOrderCompleted {
 
     @ApplicationModuleListener
     void on(OrderCompleted event) {
-        // Cập nhật tồn kho sau khi đơn hàng hoàn tất.
+        // Update inventory after the order is completed.
     }
 }
 ```
 
-Ở góc nhìn dependency:
+From a dependency perspective:
 
 ```text
 inventory.InventoryOnOrderCompleted
-        │ khai báo listener cho
+        │ declares listener for
         ▼
 orders.OrderCompleted
 
 inventory ── EVENT_LISTENER ──> orders
 ```
 
-Module nguồn là `inventory`, vì lớp listener nằm trong module này. Kiểu đích là `OrderCompleted`, thuộc module `orders`. Do đó, `inventory` phụ thuộc vào hợp đồng event của `orders`.
+The source module is `inventory`, because the listener class resides in this module. The target type is `OrderCompleted`, belonging to the `orders` module. Therefore, `inventory` depends on `orders`'s event contract.
 
-Ở runtime, hướng truyền event là `orders` phát `OrderCompleted` rồi listener trong `inventory` nhận event. Hai hướng này khác nhau: dependency graph chỉ hướng module phụ thuộc vào hợp đồng nào, còn luồng event mô tả nơi phát và nơi nhận. Đọc `EVENT_LISTENER` giúp nhận ra quan hệ này không giống một lời gọi component trực tiếp.
+At runtime, the event propagation direction is that `orders` emits `OrderCompleted` and then the listener in `inventory` receives the event. These two directions differ: the dependency graph shows which module depends on which contract, whereas the event flow describes where events are published and where they are handled. Reading `EVENT_LISTENER` helps you recognize that this relationship is unlike a direct component call.
 
-### ENTITY: tham chiếu entity của module khác
+### ENTITY: Referencing Another Module's Entity
 
-Ví dụ, module `reporting` tham chiếu entity `Customer` thuộc `customers` để tạo báo cáo:
+For example, the `reporting` module references the `Customer` entity belonging to `customers` to generate reports:
 
 ```java
 package com.acme.shop.reporting;
@@ -153,19 +153,19 @@ class CustomerReport {
 }
 ```
 
-Nếu `Customer` được nhận diện là entity của module `customers`, quan hệ có thể được phân loại `ENTITY`. Source type giúp tìm lớp đang phụ thuộc vào entity đó; target type chỉ ra entity được tham chiếu.
+If `Customer` is recognized as an entity of the `customers` module, the relationship can be classified as `ENTITY`. The source type helps locate the class depending on that entity; the target type indicates the referenced entity.
 
-`ENTITY` mô tả loại tham chiếu trong mô hình module. Chỉ từ nhãn này, không thể kết luận có truy vấn database, có giao dịch hay có thao tác ghi dữ liệu tại runtime. Hãy xem tiếp source code để xác định cách entity được nạp, truyền vào hoặc sử dụng.
+`ENTITY` describes the reference kind in the module model. From this label alone, you cannot conclude that there is a database query, a transaction, or a data write at runtime. Inspect the source code further to determine how the entity is loaded, passed in, or used.
 
-### DEFAULT: quan hệ chưa được phân loại chuyên biệt
+### DEFAULT: Unspecialized Dependency Relationship
 
-`DEFAULT` là giá trị mặc định trong `DependencyType`. Tài liệu API không gán cho hằng số này một ngữ nghĩa nghiệp vụ cụ thể tương tự `ENTITY`, `EVENT_LISTENER` hoặc `USES_COMPONENT`. Vì vậy, không nên diễn giải `DEFAULT` thành “không quan trọng”, “không có rủi ro” hoặc “không cần kiểm tra”.
+`DEFAULT` is the default value in `DependencyType`. The API documentation does not assign this constant a specific business semantics comparable to `ENTITY`, `EVENT_LISTENER`, or `USES_COMPONENT`. Therefore, you should not interpret `DEFAULT` as “unimportant,” “risk-free,” or “no need to check.”
 
-Khi gặp `DEFAULT`, hãy đọc `sourceType` và `targetType`, xác định kiểu đích thuộc module nào, rồi kiểm tra cách source type tham chiếu kiểu đó. Phân loại mặc định vẫn là một quan hệ phụ thuộc cần được xem xét theo ranh giới module.
+When encountering `DEFAULT`, read `sourceType` and `targetType`, determine which module owns the target type, and inspect how the source type references that type. The default classification is still a dependency relationship that must be reviewed against module boundaries.
 
-## 4. Liệt kê dependency record bằng API
+## 4. Listing Dependency Records via the API
 
-Để đọc dependency source, trước tiên tạo mô hình module và lấy module nguồn. Ví dụ dưới đây liệt kê các phụ thuộc trực tiếp của `orders`:
+To read dependency sources, first build the module model and retrieve the source module. The example below lists the direct dependencies of `orders`:
 
 ```java
 import org.springframework.modulith.core.ApplicationModule;
@@ -189,18 +189,18 @@ orders.getDirectDependencies(modules).stream()
         });
 ```
 
-Đầu ra có dạng minh họa:
+The output has an illustrative format:
 
 ```text
 orders -> inventory | USES_COMPONENT | com.acme.shop.orders.OrderManagement -> com.acme.shop.inventory.InventoryReservation
 orders -> customers | ENTITY | com.acme.shop.orders.OrderQuery -> com.acme.shop.customers.Customer
 ```
 
-Tên module nguồn được lấy từ biến `orders`, còn module đích được lấy từ `dependency.getTargetModule()`. Hai kiểu Java ở cuối dòng cho biết lớp nguồn nào tạo quan hệ và kiểu đích nào được tham chiếu. Kết quả thực tế phụ thuộc vào cấu trúc code và metadata của ứng dụng.
+The source module name comes from the `orders` variable, while the target module comes from `dependency.getTargetModule()`. The two Java types at the end of the line indicate which source class creates the relationship and which target type is referenced. Actual results depend on the application's code structure and metadata.
 
-### Lọc theo loại phụ thuộc
+### Filtering by Dependency Type
 
-`getDirectDependencies()` nhận các `DependencyType` để chỉ lấy một số nhóm quan hệ:
+`getDirectDependencies()` accepts `DependencyType` arguments to retrieve only specific groups of relationships:
 
 ```java
 var componentDependencies = orders.getDirectDependencies(
@@ -212,7 +212,7 @@ var entityDependencies = orders.getDirectDependencies(
         DependencyType.ENTITY);
 ```
 
-Hoặc lấy toàn bộ quan hệ trực tiếp rồi lọc bằng `withType()`:
+Or retrieve all direct relationships and then filter using `withType()`:
 
 ```java
 import org.springframework.modulith.core.DependencyType;
@@ -230,78 +230,78 @@ eventDependencies.stream().forEach(dependency ->
                         + dependency.getTargetType().getName()));
 ```
 
-Các phương thức trên trả về `ApplicationModuleDependencies`, một tập hợp các dependency record. `stream()` duyệt từng record; `uniqueModules()` trả về các module đích duy nhất. Hai thao tác phục vụ mục đích khác nhau:
+The methods above return `ApplicationModuleDependencies`, a collection of dependency records. `stream()` iterates over each record; `uniqueModules()` returns the unique target modules. The two operations serve different purposes:
 
-- Dùng `stream()` khi cần biết từng cặp `sourceType` và `targetType`, cũng như loại phụ thuộc.
-- Dùng `uniqueModules()` khi chỉ cần biết module nguồn đang phụ thuộc vào những module đích nào.
+- Use `stream()` when you need to know each pair of `sourceType` and `targetType`, as well as the dependency type.
+- Use `uniqueModules()` when you only need to know which target modules the source module depends on.
 
-Nếu nhiều lớp của `orders` phụ thuộc vào `inventory`, danh sách module duy nhất chỉ hiển thị `inventory` một lần. Điều này phù hợp khi thống kê module, nhưng không đủ khi truy tìm source code tạo ra từng quan hệ.
+If multiple classes in `orders` depend on `inventory`, the unique modules list displays `inventory` only once. That is suitable for module-level statistics, but insufficient when tracing the source code creating each relationship.
 
-### Phân biệt phụ thuộc trực tiếp và bắc cầu
+### Distinguishing Direct and Transitive Dependencies
 
-`getDirectDependencies(modules)` chỉ trả về các phụ thuộc trực tiếp của module đang xét. `getAllDependencies(modules)` bao gồm cả phụ thuộc bắc cầu.
+`getDirectDependencies(modules)` returns only the direct dependencies of the module under inspection. `getAllDependencies(modules)` includes transitive dependencies as well.
 
-Ví dụ:
+Example:
 
 ```text
 orders ─────> inventory ─────> products
 ```
 
-Với `orders`, `inventory` là phụ thuộc trực tiếp; `products` là phụ thuộc bắc cầu nếu `orders` không tham chiếu trực tiếp module đó. Khi tìm lớp nguồn tạo ra một cạnh, bắt đầu bằng `getDirectDependencies()` để tránh gán nhầm quan hệ của module trung gian cho module đang xét.
+For `orders`, `inventory` is a direct dependency; `products` is a transitive dependency if `orders` does not reference that module directly. When searching for the source class that creates an edge, start with `getDirectDependencies()` to avoid mistakenly attributing an intermediate module's relationship to the module under inspection.
 
-## 5. Đọc dependency record theo một quy trình nhất quán
+## 5. A Consistent Workflow for Reading Dependency Records
 
-Khi phát hiện một cạnh đáng chú ý trong sơ đồ hoặc kết quả kiểm tra, hãy thực hiện lần lượt:
+When you spot a notable edge in a diagram or verification output, follow these steps in order:
 
-1. **Xác định module nguồn:** module nào đang được truy vấn hoặc đứng ở phía đầu mũi tên?
-2. **Đọc `getDependencyType()`:** quan hệ được phân loại là component, entity, event listener hay mặc định?
-3. **Đọc `getSourceType()`:** lớp nào trong module nguồn thiết lập quan hệ?
-4. **Đọc `getTargetType()`:** lớp hoặc kiểu nào ở module đích được tham chiếu?
-5. **Đọc `getTargetModule()`:** kiểu đích thuộc module nào và module đó có công khai API cần thiết không?
-6. **Mở source type:** kiểm tra constructor, field, tham số phương thức, annotation listener hoặc chữ ký liên quan để hiểu vì sao phụ thuộc tồn tại.
-7. **Đánh giá tác động:** xác định quan hệ có phù hợp với hợp đồng module, có tạo phụ thuộc không mong muốn hay cần chuyển sang event/API khác không.
+1. **Identify the source module:** which module is being queried or sits at the tail of the arrow?
+2. **Read `getDependencyType()`:** is the relationship classified as component, entity, event listener, or default?
+3. **Read `getSourceType()`:** which class in the source module establishes the relationship?
+4. **Read `getTargetType()`:** which class or type in the target module is referenced?
+5. **Read `getTargetModule()`:** which module owns the target type, and does that module expose the required API?
+6. **Open the source type:** inspect constructors, fields, method parameters, listener annotations, or relevant signatures to understand why the dependency exists.
+7. **Assess impact:** determine whether the relationship fits module contracts, creates unintended coupling, or should be shifted to another event/API.
 
-Ví dụ, nếu sơ đồ cho thấy `inventory -> orders`, đừng vội kết luận `inventory` gọi service của `orders`. Nếu record có `EVENT_LISTENER`, hãy kiểm tra `sourceType` là listener trong `inventory` và `targetType` là event công khai của `orders`. Nếu record có `USES_COMPONENT`, hãy tìm component nguồn và component đích để xác định module nào cần được bootstrap cùng nhau.
+For instance, if a diagram shows `inventory -> orders`, do not jump to the conclusion that `inventory` calls a service in `orders`. If the record has `EVENT_LISTENER`, verify that `sourceType` is a listener in `inventory` and `targetType` is a public event of `orders`. If the record has `USES_COMPONENT`, locate the source component and target component to determine which modules need to be bootstrapped together.
 
-## 6. Dependency type không đồng nghĩa với quyền truy cập
+## 6. Dependency Type Does Not Imply Access Permission
 
-`DependencyType` giải thích bản chất của quan hệ được phát hiện. Nó không tự nói rằng quan hệ đó được phép theo quy tắc kiến trúc.
+`DependencyType` explains the nature of a detected relationship. It does not by itself state that the relationship is permitted by architectural rules.
 
-Ví dụ, `orders` có thể phụ thuộc `customers` bằng `USES_COMPONENT`, nhưng kiểu đích lại nằm trong package nội bộ mà `customers` không công khai. Hoặc `orders` có thể sử dụng module `customers` dù `allowedDependencies` của `orders` không cho phép quan hệ đó.
+For example, `orders` might depend on `customers` with `USES_COMPONENT`, yet the target type resides in an internal package that `customers` has not exposed. Or `orders` might use the `customers` module even though `orders`'s `allowedDependencies` does not permit that relationship.
 
-Vì thế, cần tách hai câu hỏi:
+Therefore, separate two questions:
 
-- **Quan hệ là gì?** Đọc `ApplicationModuleDependency` và `DependencyType`.
-- **Quan hệ có hợp lệ không?** Dùng named interface, `allowedDependencies` và `ApplicationModules.verify()` để kiểm tra quy tắc kiến trúc.
+- **What is the relationship?** Read `ApplicationModuleDependency` and `DependencyType`.
+- **Is the relationship valid?** Use named interfaces, `allowedDependencies`, and `ApplicationModules.verify()` to check architectural rules.
 
-Một dependency record có thể giúp giải thích vi phạm bằng cách chỉ ra lớp nguồn và kiểu đích liên quan. Khi `verify()` báo một module truy cập API không được công khai hoặc phụ thuộc ngoài danh sách cho phép, hãy quay lại record để xác định source type cụ thể trước khi sửa.
+A dependency record helps explain a violation by pointing to the source class and target type involved. When `verify()` reports that a module accesses an unexposed API or depends outside its allowlist, go back to the record to pinpoint the specific source type before fixing it.
 
-## 7. Những lỗi thường gặp khi đọc dependency source
+## 7. Common Mistakes When Reading Dependency Sources
 
-| Cách đọc sai | Cách đọc chính xác |
+| Misreading | Accurate Reading |
 |---|---|
-| Xem mũi tên là thứ tự gọi hàm | Mũi tên thể hiện hướng phụ thuộc module; luồng thực thi cần được xác định từ code hoặc runtime trace |
-| Xem `sourceType` là tên module nguồn | Đây là kiểu Java thiết lập quan hệ; module nguồn là module đang được truy vấn |
-| Xem `targetType` là toàn bộ module đích | Đây là kiểu Java cụ thể được tham chiếu; `getTargetModule()` cho biết module chứa kiểu đó |
-| Gộp mọi dependency record giữa hai module thành một quan hệ | Một cặp module có thể có nhiều lớp nguồn, kiểu đích hoặc loại phụ thuộc |
-| Chỉ xem `uniqueModules()` khi điều tra lỗi | Cần `stream()` để giữ lại chi tiết từng dependency record |
-| Xem `DEFAULT` là phụ thuộc không quan trọng | Đây vẫn là phụ thuộc; cần đọc source type và target type để hiểu ý nghĩa |
-| Cho rằng `EVENT_LISTENER` là lời gọi component trực tiếp | Đây là phụ thuộc vào hợp đồng event; hướng phát event runtime có thể ngược hướng phụ thuộc |
-| Cho rằng loại phụ thuộc quyết định quan hệ có được phép | Phải kiểm tra riêng named interface, `allowedDependencies` và kết quả `verify()` |
+| Treating the arrow as a function call order | The arrow shows module dependency direction; execution flow must be determined from code or runtime traces |
+| Treating `sourceType` as the source module name | This is the Java type establishing the relationship; the source module is the module being queried |
+| Treating `targetType` as the entire target module | This is the specific Java type being referenced; `getTargetModule()` indicates the module containing that type |
+| Collapsing every dependency record between two modules into one relationship | A pair of modules can have multiple source classes, target types, or dependency types |
+| Looking only at `uniqueModules()` when investigating errors | `stream()` is needed to preserve the details of each dependency record |
+| Treating `DEFAULT` as an unimportant dependency | It is still a dependency; read the source type and target type to understand its meaning |
+| Assuming `EVENT_LISTENER` is a direct component call | It is a dependency on an event contract; the runtime event emission direction can be opposite to the dependency direction |
+| Assuming the dependency type determines whether a relationship is allowed | You must separately check named interfaces, `allowedDependencies`, and the result of `verify()` |
 
-## 8. Checklist khi điều tra một cạnh
+## 8. Checklist When Investigating an Edge
 
-- [ ] Đã xác định đúng module nguồn và module đích.
-- [ ] Đã ghi lại `DependencyType` của từng dependency record.
-- [ ] Đã xác định `sourceType` và `targetType`.
-- [ ] Đã phân biệt phụ thuộc trực tiếp với phụ thuộc bắc cầu.
-- [ ] Đã mở lớp nguồn để tìm constructor, field, method hoặc listener tạo ra quan hệ.
-- [ ] Đã kiểm tra kiểu đích có thuộc API được công khai của module đích hay không.
-- [ ] Đã kiểm tra `allowedDependencies` và kết quả `ApplicationModules.verify()` khi cần đánh giá tính hợp lệ.
+- [ ] Correctly identified the source module and target module.
+- [ ] Recorded the `DependencyType` of each dependency record.
+- [ ] Identified `sourceType` and `targetType`.
+- [ ] Distinguished direct dependencies from transitive dependencies.
+- [ ] Opened the source class to locate the constructor, field, method, or listener creating the relationship.
+- [ ] Checked whether the target type belongs to an exposed API of the target module.
+- [ ] Checked `allowedDependencies` and the result of `ApplicationModules.verify()` when validity needs to be evaluated.
 
-Khi có đầy đủ source type, target type và dependency type, một mũi tên tổng quát trở thành một quan hệ có thể giải thích và truy vết. Đó là cơ sở để quyết định nên giữ phụ thuộc, công khai hợp đồng, chuyển sang event hay điều chỉnh ranh giới module.
+When you have the complete source type, target type, and dependency type, a generic arrow becomes an explainable and traceable relationship. That forms the basis for deciding whether to keep the dependency, expose a contract, switch to events, or adjust module boundaries.
 
-## Tài liệu tham khảo
+## References
 
 - [ApplicationModuleDependency API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleDependency.html)
 - [DependencyType API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/DependencyType.html)

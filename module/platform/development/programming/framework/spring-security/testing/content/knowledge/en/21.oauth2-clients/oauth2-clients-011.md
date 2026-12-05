@@ -1,69 +1,69 @@
-# Tách biệt dữ liệu authorized client giữa người dùng hoặc phiên
+# Isolating Authorized Client Data Across Users or Sessions
 
-Khi một ứng dụng sử dụng OAuth 2.0 Client để gọi API của nhà cung cấp thay mặt người dùng, Spring Security thường giữ lại thông tin **authorized client** để các request sau có thể tiếp tục sử dụng access token mà không bắt người dùng cấp quyền lại. Nếu phép lưu/tra cứu không đặt đúng ranh giới, access token của **Alice** có thể bị dùng trong request của **Bob**, hoặc token của một phiên cũ tiếp tục được dùng sau khi người dùng đã đổi tài khoản.
+When an application uses an OAuth 2.0 Client to call a provider's API on a user's behalf, Spring Security typically retains **authorized client** information so subsequent requests can continue using the access token without making the user grant consent again. If storage and lookup do not enforce proper boundaries, **Alice's** access token could be used in **Bob's** request, or a token from an old session could keep being used after the user switches accounts.
 
-Bài này thuộc chương **Ứng dụng khách OAuth2** trong module **SPRING_SECURITY_TESTING**: kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test`, MockMvc, WebTestClient, SecurityContext cùng các principal và token giả lập. Chúng ta tập trung vào việc **tách biệt authorized client giữa người dùng và phiên**, bằng các kiểm thử đơn vị với `OAuth2AuthorizedClientService`, `OAuth2AuthorizedClientRepository` và kiểm thử HTTP bằng MockMvc. Trọng tâm là xác minh **không đọc được token của chủ thể hoặc phiên khác**, thay vì chỉ chứng minh rằng một token đã được lưu.
+This lesson belongs to the **OAuth2 Clients** chapter in the **SPRING_SECURITY_TESTING** module: verifying authentication, authorization, and HTTP protection with `spring-security-test`, MockMvc, WebTestClient, SecurityContext, and mock principals and tokens. We focus on **isolating authorized clients across users and sessions**, using unit tests with `OAuth2AuthorizedClientService`, `OAuth2AuthorizedClientRepository`, and HTTP tests with MockMvc. The emphasis is on verifying **that another subject's or session's token cannot be read**, rather than merely proving a token was stored.
 
-## 1. `OAuth2AuthorizedClient` là gì và vì sao phải cô lập?
+## 1. What Is `OAuth2AuthorizedClient` and Why Must It Be Isolated?
 
-Một `OAuth2AuthorizedClient` liên kết ba yếu tố:
+An `OAuth2AuthorizedClient` binds three elements:
 
-- **`ClientRegistration`**: thông tin ứng dụng khách OAuth2, nhận diện bởi `registrationId` (ví dụ `reports` hoặc `calendar`).
-- **Principal/resource owner**: chủ thể sở hữu lần cấp quyền, biểu diễn qua `principalName` như `alice` hoặc `bob`. Với client credentials, đây có thể là tên principal kỹ thuật do ứng dụng lựa chọn.
-- **Token đã được cấp**: `OAuth2AccessToken`, có thể kèm `OAuth2RefreshToken`. Đây là credential nhạy cảm để ứng dụng gọi tài nguyên được bảo vệ.
+- **`ClientRegistration`**: OAuth2 client application details, identified by `registrationId` (such as `reports` or `calendar`).
+- **Principal/resource owner**: the subject owning that authorization grant, represented by `principalName` such as `alice` or `bob`. With client credentials, this may be a technical principal name chosen by the application.
+- **Issued tokens**: `OAuth2AccessToken`, optionally accompanied by `OAuth2RefreshToken`. These are sensitive credentials for the application to call protected resources.
 
-Ví dụ cùng một client registration `reports` nhưng hai người dùng khác nhau:
+Example with the same `reports` client registration for two different users:
 
-| `registrationId` | `principalName` | Access token minh họa | Chủ thể được phép sử dụng |
+| `registrationId` | `principalName` | Illustrative Access Token | Subject Permitted to Use It |
 | --- | --- | --- | --- |
 | `reports` | `alice` | `alice-access-demo` | Alice |
 | `reports` | `bob` | `bob-access-demo` | Bob |
-| `calendar` | `alice` | `alice-calendar-demo` | Alice qua registration khác |
+| `calendar` | `alice` | `alice-calendar-demo` | Alice via another registration |
 
-Các chuỗi token trong bảng chỉ là **fixture không có giá trị sử dụng thật**. Trong hệ thống thật, tuyệt đối không trả token cho trình duyệt chỉ để kiểm tra dữ liệu đang được lưu, không đưa refresh token vào log hay thông báo lỗi.
+The token strings in this table are **synthetic fixtures with no real usage value**. In live systems, never return tokens to the browser just to inspect stored data, and never write refresh tokens to logs or error messages.
 
-Tránh nhầm giữa các khái niệm:
+Avoid confusing these concepts:
 
-| Khái niệm | Ý nghĩa | Có tự phân tách token người dùng không? |
+| Concept | Meaning | Automatically Isolates User Tokens? |
 | --- | --- | --- |
-| `ClientRegistrationRepository` | Lưu cấu hình client (client ID, grant type, endpoint, scopes) | **Không**; cùng cấu hình có thể dùng cho nhiều người |
-| `OAuth2AuthorizedClient` | Chứa registration, principalName và token đã cấp | Mang thông tin sở hữu nhưng không phải kho lưu |
-| `OAuth2AuthorizedClientService` | Lưu/đọc authorized client bằng `registrationId` và `principalName` | **Có**, khi gọi đúng principal |
-| `HttpSessionOAuth2AuthorizedClientRepository` | Lưu authorized client trong `HttpSession` | Tách theo **session**, không tự bảo đảm mỗi người dùng có session riêng |
-| `AuthenticatedPrincipalOAuth2AuthorizedClientRepository` | Khi principal đã xác thực, ủy quyền cho `OAuth2AuthorizedClientService`; khi anonymous dùng repository khác (mặc định session) | Phụ thuộc nhánh được dùng |
+| `ClientRegistrationRepository` | Stores client configuration (client ID, grant type, endpoints, scopes) | **No**; the same configuration can serve many users |
+| `OAuth2AuthorizedClient` | Holds registration, principalName, and issued tokens | Carries ownership metadata, not a storage layer |
+| `OAuth2AuthorizedClientService` | Saves/loads authorized clients by `registrationId` and `principalName` | **Yes**, when invoked with the right principal |
+| `HttpSessionOAuth2AuthorizedClientRepository` | Stores authorized clients in `HttpSession` | Isolates by **session**, does not guarantee each user has a separate session |
+| `AuthenticatedPrincipalOAuth2AuthorizedClientRepository` | When principal is authenticated, delegates to `OAuth2AuthorizedClientService`; when anonymous, uses another repository (defaulting to session) | Depends on the active branch |
 
-Điểm rất quan trọng: **“theo người dùng” và “theo phiên” là hai chính sách khác nhau**. Một service lưu theo `principalName` có thể cho cùng Alice lấy lại authorized client trên nhiều phiên. Một repository lưu theo session có thể làm hai request trong cùng session nhìn thấy cùng dữ liệu, ngay cả khi tên principal truyền vào khác nhau. Cần chọn mô hình phù hợp với cách ứng dụng quản lý đăng nhập, đăng xuất và đổi tài khoản.
+A crucial point: **"per user" and "per session" are two different policies**. A service keyed by `principalName` lets the same Alice retrieve her authorized client across multiple sessions. A session-backed repository can let two requests in the same session see the same data, even if different principal names are passed. Choose a model aligned with how your application handles login, logout, and account switching.
 
-## 2. Tình huống cần kiểm thử
+## 2. Scenarios to Test
 
-Giả sử ứng dụng có chức năng lấy báo cáo từ một OAuth2 provider:
+Suppose the application fetches reports from an OAuth2 provider:
 
-1. Alice đăng nhập, cấp quyền cho client `reports`, ứng dụng lưu access token của Alice.
-2. Bob đăng nhập, cũng cấp quyền cho `reports`, ứng dụng lưu token **khác**.
-3. Alice gọi `GET /api/reports`: hệ thống phải dùng token của Alice.
-4. Bob gọi cùng endpoint: hệ thống phải dùng token của Bob.
-5. Nếu Bob chưa từng cấp quyền, hệ thống phải trả về trạng thái “chưa có authorized client” hoặc bắt đầu một luồng cấp quyền phù hợp; **không được dùng token của Alice**.
-6. Nếu tài khoản thay đổi trong cùng một browser session, ứng dụng phải ngăn dữ liệu cấp quyền từ danh tính cũ rơi sang danh tính mới.
+1. Alice logs in, authorizes the `reports` client, and the application stores Alice's access token.
+2. Bob logs in, also authorizes `reports`, and the application stores a **different** token.
+3. Alice calls `GET /api/reports`: the system must use Alice's token.
+4. Bob calls the same endpoint: the system must use Bob's token.
+5. If Bob has never granted authorization, the system must return a "no authorized client" state or initiate an appropriate authorization flow; **it must never use Alice's token**.
+6. If the account changes within the same browser session, the application must prevent authorization data from the old identity from leaking into the new identity.
 
-Mô hình lưu trữ có thể minh họa như sau:
+The storage model can be illustrated as follows:
 
 ```mermaid
 flowchart TD
-    A[HTTP request] --> B{Principal đã xác thực?}
-    B -->|Có| C[AuthenticatedPrincipalOAuth2AuthorizedClientRepository]
+    A[HTTP request] --> B{Principal authenticated?}
+    B -->|Yes| C[AuthenticatedPrincipalOAuth2AuthorizedClientRepository]
     C --> D[OAuth2AuthorizedClientService]
     D --> E[(registrationId + principalName)]
-    B -->|Anonymous| F[Repository dự phòng]
+    B -->|Anonymous| F[Fallback repository]
     F --> G[(HttpSession + registrationId)]
-    E --> H[Chỉ trả authorized client khớp khóa]
+    E --> H[Returns only authorized client matching key]
     G --> H
 ```
 
-Ví dụ dùng `AuthenticatedPrincipalOAuth2AuthorizedClientRepository` cho principal đã xác thực; phần lưu trong session được minh họa để so sánh, chứ không có nghĩa cứ dùng OAuth2 Client là luôn lưu cả hai nơi.
+The example uses `AuthenticatedPrincipalOAuth2AuthorizedClientRepository` for authenticated principals; the session storage path is shown for comparison, not to suggest using OAuth2 Client always stores in both places.
 
-## 3. Dựng fixture kiểm thử với nhiều chủ thể và registration
+## 3. Building Test Fixtures with Multiple Subjects and Registrations
 
-Để không cần liên hệ với authorization server thật, hãy tạo `ClientRegistration`, `Authentication` và `OAuth2AuthorizedClient` trực tiếp. Phần này dùng API Servlet/Spring Security 6.x, Java 17+ và JUnit 5. Các đoạn mã phía sau dùng chung các factory trong lớp `ClientFixtures`.
+To avoid contacting a real authorization server, construct `ClientRegistration`, `Authentication`, and `OAuth2AuthorizedClient` directly. This section uses Servlet/Spring Security 6.x APIs, Java 17+, and JUnit 5. Subsequent snippets share the factories in `ClientFixtures`.
 
 ```java
 import java.time.Instant;
@@ -113,11 +113,11 @@ final class ClientFixtures {
 }
 ```
 
-`username` trong `UsernamePasswordAuthenticationToken` ở đây đóng vai trò **tên principal giả lập** để kiểm thử kho lưu. Không có đăng nhập bằng username/password thật, không có token endpoint thật. Giá trị `clientSecret` và access token chỉ dành cho fixture.
+`username` in `UsernamePasswordAuthenticationToken` acts here as a **mock principal name** for testing storage. There is no real username/password login and no real token endpoint. `clientSecret` and access token values are strictly for fixtures.
 
-## 4. Kiểm thử tách biệt theo `principalName` bằng AuthorizedClientService
+## 4. Testing Isolation by `principalName` with AuthorizedClientService
 
-`InMemoryOAuth2AuthorizedClientService` phù hợp cho unit test vì không cần database. Trong production, ứng dụng có thể dùng `JdbcOAuth2AuthorizedClientService` hoặc một implementation khác, nhưng hợp đồng tra cứu quan trọng vẫn là `loadAuthorizedClient(registrationId, principalName)`.
+`InMemoryOAuth2AuthorizedClientService` is well suited for unit tests because no database is needed. In production, the application may use `JdbcOAuth2AuthorizedClientService` or another implementation, yet the key lookup contract remains `loadAuthorizedClient(registrationId, principalName)`.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -206,17 +206,17 @@ class AuthorizedClientServiceIsolationTest {
 }
 ```
 
-Ba ca thử này chứng minh:
+These three test cases prove:
 
-1. **Cùng registration, khác principal:** lưu của Alice không ghi đè hoặc lộ sang Bob.
-2. **Cùng principal, khác registration:** token dùng cho `calendar` không bị trả về khi tra `reports`.
-3. **Xóa theo cặp khóa:** xóa `(reports, alice)` không ảnh hưởng `(reports, bob)`.
+1. **Same registration, different principals:** saving Alice's client does not overwrite or leak to Bob.
+2. **Same principal, different registrations:** a token used for `calendar` is not returned when looking up `reports`.
+3. **Removal by key pair:** removing `(reports, alice)` does not affect `(reports, bob)`.
 
-Các lệnh `getTokenValue()` chỉ dùng **trong assertion của test**. Không viết endpoint production trả token để xác nhận hiện trạng. Một biến thể đáng thử là đăng nhập Alice ở hai session khác nhau: với service này, nếu vẫn dùng cùng `principalName` và `registrationId`, **cả hai phiên có thể đọc cùng một authorized client**. Đây là tính chất của cơ chế lưu *theo người dùng*, không phải lỗi của test.
+`getTokenValue()` calls are used **only in test assertions**. Never write a production endpoint returning tokens to verify state. A worthwhile variation is logging Alice in across two separate sessions: with this service, if the same `principalName` and `registrationId` are used, **both sessions can read the same authorized client**. That is a property of *per-user* storage, not a test bug.
 
-## 5. Kiểm thử phân tách theo HttpSession
+## 5. Testing Isolation by HttpSession
 
-`HttpSessionOAuth2AuthorizedClientRepository` lưu client trong session của request. Nó hữu ích khi cần giữ authorized client trong phạm vi một phiên, nhưng cần kiểm tra cả **hai session khác nhau** và **đổi principal trong cùng session**.
+`HttpSessionOAuth2AuthorizedClientRepository` stores the client inside the request's session. It is useful when an authorized client should be scoped to a single session, yet you must test both **two separate sessions** and **switching principals within the same session**.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -291,16 +291,16 @@ class SessionRepositoryIsolationTest {
 }
 ```
 
-Để mô phỏng **hai HTTP request độc lập trong cùng một phiên**, tạo request mới và gán cùng `MockHttpSession`. Nếu luôn dùng một đối tượng request thì test có thể không phát hiện sai sót khi khôi phục dữ liệu session ở request tiếp theo.
+To simulate **two independent HTTP requests in the same session**, create a new request and assign the same `MockHttpSession`. Reusing the exact same request object might miss failures in restoring session data on subsequent requests.
 
-### Bẫy quan trọng: cùng session nhưng đổi tài khoản
+### Important pitfall: same session, switched account
 
-`HttpSessionOAuth2AuthorizedClientRepository` tập trung lưu theo session và `registrationId`. Nó **không tự thực thi quy tắc “principalName trong client phải trùng principal hiện tại”** tại thời điểm đọc. Vì vậy, với một session đã chứa authorized client của Alice, nếu request tiếp theo dùng chính session đó nhưng principal Bob, việc đọc theo cùng `registrationId` có nguy cơ nhận lại client cũ.
+`HttpSessionOAuth2AuthorizedClientRepository` keys storage primarily by session and `registrationId`. It **does not automatically enforce a rule that "the client's `principalName` must match the current principal"** when reading. Thus, with a session already holding Alice's authorized client, if a subsequent request uses the same session with principal Bob, loading by the same `registrationId` risks returning the stale client.
 
-Trong môi trường test có thể chứng minh thuộc tính này:
+In a test environment, you can demonstrate this behavior:
 
 ```java
-// Sau khi lưu authorized client Alice vào request 'first':
+// After saving Alice's authorized client on request 'first':
 MockHttpSession shared = (MockHttpSession) first.getSession(false);
 MockHttpServletRequest switchedUserRequest = new MockHttpServletRequest();
 switchedUserRequest.setSession(shared);
@@ -308,15 +308,15 @@ switchedUserRequest.setSession(shared);
 OAuth2AuthorizedClient found = repository.loadAuthorizedClient(
     "reports", ClientFixtures.principal("bob"), switchedUserRequest);
 
-// Đây là điều cần phát hiện, KHÔNG phải một chính sách an toàn:
+// This is what to catch, NOT a safe policy:
 assertEquals("alice", found.getPrincipalName());
 ```
 
-Đoạn minh họa thuộc tính của repository theo session; nó **không phải kỳ vọng an toàn của ứng dụng**. Giữ session được gắn với một danh tính, xoay vòng/invalidate session khi phù hợp, xóa dữ liệu OAuth2 cũ khi chuyển tài khoản và/hoặc dùng repository tự kiểm tra owner. Không lấy `HttpSession` làm bằng chứng duy nhất rằng người dùng hiện tại là người sở hữu access token.
+This snippet illustrates a property of the session-backed repository; it is **not a safe application expectation**. Keep sessions bound to a single identity, rotate/invalidate sessions when appropriate, clear old OAuth2 data upon account switching, and/or use a repository that enforces ownership checks. Do not rely on `HttpSession` alone as proof that the current user owns the access token.
 
-## 6. Phân nhánh theo chủ thể đã xác thực: AuthenticatedPrincipal repository
+## 6. Branching by Authenticated Subject: AuthenticatedPrincipal Repository
 
-Khi ứng dụng cần **cô lập authorized client theo principal**, một lựa chọn có sẵn là `AuthenticatedPrincipalOAuth2AuthorizedClientRepository`. Với request đã xác thực, nó ủy quyền cho `OAuth2AuthorizedClientService` để tra theo `(registrationId, principalName)`. Với request anonymous, nó có repository dự phòng, mặc định là `HttpSessionOAuth2AuthorizedClientRepository`.
+When an application needs to **isolate authorized clients by principal**, one built-in option is `AuthenticatedPrincipalOAuth2AuthorizedClientRepository`. For authenticated requests, it delegates to `OAuth2AuthorizedClientService` to look up by `(registrationId, principalName)`. For anonymous requests, it uses a fallback repository, defaulting to `HttpSessionOAuth2AuthorizedClientRepository`.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -367,15 +367,15 @@ class AuthenticatedPrincipalRepositoryTest {
 }
 ```
 
-Điểm cần xác nhận là **Bob ban đầu nhận `null`**, dù request truyền vào cùng session. Đây mới là phép kiểm tra trực tiếp chính sách phân tách theo principal. Sau khi Bob được cấp quyền riêng, mới có authorized client cho Bob.
+The point to confirm is that **Bob initially receives `null`**, even though the request passes the same session. This directly tests the per-principal isolation policy. Only after Bob receives his own grant does an authorized client exist for Bob.
 
-Không suy diễn rằng anonymous và authenticated luôn dùng chung một kho: nhánh anonymous của repository này đi qua cơ chế session. Khi chuyển từ anonymous sang authenticated, hoặc khi logout/login lại thành người khác, cần kiểm tra logic dọn dẹp và hành vi quản lý session của ứng dụng.
+Do not assume anonymous and authenticated users always share the same store: the anonymous branch of this repository goes through the session mechanism. When transitioning from anonymous to authenticated, or upon logging out and back in as someone else, check the application's cleanup logic and session management behavior.
 
-## 7. Kiểm chứng qua MockMvc: hai principal cùng đi qua HTTP
+## 7. Verifying Through MockMvc: Two Principals Going Through HTTP
 
-Unit test của repository chưa xác nhận rằng controller thực sự lấy authorized client theo `Authentication` hiện tại. Để kiểm tra đường đi HTTP, xây một endpoint chỉ trả thông tin không nhạy cảm về authorized client và dùng `MockMvc` gửi request với principal khác nhau.
+Repository unit tests do not yet confirm that the controller actually retrieves the authorized client according to the current `Authentication`. To test the HTTP path, build an endpoint returning only non-sensitive information about the authorized client and use `MockMvc` to send requests with different principals.
 
-Controller demo:
+Demo controller:
 
 ```java
 import java.util.Map;
@@ -412,9 +412,9 @@ class ClientStatusController {
 }
 ```
 
-Endpoint này chỉ dùng cho bài thực hành và **không trả access/refresh token**. Mỗi lần gọi lấy `Authentication` hiện tại rồi đưa vào repository. Nếu ứng dụng thay bằng một `principalName` cố định hoặc vô tình tái sử dụng authorized client của lần gọi trước, bài kiểm thử Alice/Bob phải phát hiện được.
+This endpoint is strictly for the exercise and **does not return access/refresh tokens**. Each call takes the current `Authentication` and passes it to the repository. If the application hardcoded a fixed `principalName` or accidentally reused the previous call's authorized client, the Alice/Bob test must catch it.
 
-Cấu hình một `@TestConfiguration` cho slice test:
+Configure a `@TestConfiguration` for the slice test:
 
 ```java
 import org.springframework.boot.test.context.TestConfiguration;
@@ -461,7 +461,7 @@ class ClientStatusTestConfig {
 }
 ```
 
-Test HTTP dùng `user(...)` của `spring-security-test` để giả lập principal đã xác thực và bảo đảm filter chain hoạt động. `user(...)` chỉ tạo danh tính kiểm thử; chính repository thật mới quyết định có authorized client hay không:
+The HTTP test uses `spring-security-test`'s `user(...)` to mock an authenticated principal and ensure the filter chain runs. `user(...)` only creates the test identity; the real repository determines whether an authorized client exists:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -519,18 +519,18 @@ class ClientStatusMockMvcTest {
 }
 ```
 
-Với cấu hình mẫu `httpBasic()`, anonymous request nhận `401`. Còn Bob đã xác thực nhưng chưa có authorized client nên nhận `404` **theo contract tự chọn của controller demo**; một ứng dụng thật có thể thay bằng redirect khởi động OAuth2 authorization flow, `403` hoặc phản hồi nghiệp vụ khác. Phải phân biệt **“không có token cho Bob”** với **“Bob chưa được xác thực”**.
+With the sample `httpBasic()` config, anonymous requests receive `401`. Bob, who is authenticated yet has no authorized client, receives `404` **per the demo controller's chosen contract**; a real application might instead redirect to start an OAuth2 authorization flow, return `403`, or produce another business response. Distinguish **"no token for Bob"** from **"Bob is not authenticated"**.
 
-Để kiểm tra các session tách biệt qua MockMvc, tạo hai `MockHttpSession` khác nhau và không tái sử dụng giữa Alice/Bob. Để phát hiện lỗi dùng cùng danh tính của request trước, hãy cố tình gửi Alice rồi Bob trong cùng một session như test trên. Chỉ assert `200` của Alice sẽ bỏ sót lỗi lộ dữ liệu.
+To test separate sessions through MockMvc, create two distinct `MockHttpSession` objects and never reuse one between Alice and Bob. To catch bugs that reuse the previous request's identity, intentionally send Alice and then Bob in the same session as in the test above. Asserting only Alice's `200` would miss data-leakage bugs.
 
-## 8. `oauth2Client()`, `oauth2Login()` và giới hạn của postprocessor
+## 8. `oauth2Client()`, `oauth2Login()`, and Post-Processor Limits
 
-`spring-security-test` cung cấp hai công cụ tiện lợi nhưng phục vụ hai bài toán:
+`spring-security-test` offers two convenient tools serving two distinct problems:
 
-- `oauth2Login()` tạo `OAuth2AuthenticationToken` cùng `OAuth2User` giả lập; phù hợp để kiểm tra controller sau đăng nhập OAuth2.
-- `oauth2Client("reports")` tạo `OAuth2AuthorizedClient` giả lập gắn vào mock repository của request; phù hợp cho endpoint dùng `@RegisteredOAuth2AuthorizedClient`.
+- `oauth2Login()` creates a mock `OAuth2AuthenticationToken` and `OAuth2User`; suited for testing controllers after OAuth2 login.
+- `oauth2Client("reports")` creates a mock `OAuth2AuthorizedClient` attached to the request's mock repository; suited for endpoints using `@RegisteredOAuth2AuthorizedClient`.
 
-Ví dụ đơn giản theo tài liệu Spring Security:
+Simple example per the Spring Security docs:
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.oauth2Client;
@@ -539,60 +539,60 @@ mvc.perform(get("/api/report-preview").with(oauth2Client("reports")))
     .andExpect(status().isOk());
 ```
 
-Đoạn này **chưa chứng minh tách biệt authorized client qua hai request, hai người dùng hay hai phiên**. Postprocessor có thể cung cấp token test đúng cho một request ngay cả khi repository production có lỗi khóa lưu hoặc dùng sai principal. Để chứng minh dữ liệu bền vững và được cô lập, phải kết hợp test `saveAuthorizedClient` / `loadAuthorizedClient` của repository thật như các mục trước, hoặc integration test dùng session và kho lưu thật.
+This snippet **does not prove isolation of authorized clients across two requests, two users, or two sessions**. The post-processor can provide the right test token for a single request even if the production repository has a storage-key bug or uses the wrong principal. To prove persistent, isolated storage, combine tests with `saveAuthorizedClient` / `loadAuthorizedClient` on the real repository as shown earlier, or integration tests using real sessions and storage.
 
-`@WithMockUser` cũng không tự tạo `OAuth2AuthorizedClient`; nó chỉ tạo `Authentication`. Đối với bài kiểm tra nơi controller phụ thuộc `@RegisteredOAuth2AuthorizedClient`, phải cung cấp authorized client hoặc làm đầy đủ flow có quản lý token. Đừng dùng một access token giả lập để kết luận authorization code/token refresh đã được xử lý thực.
+`@WithMockUser` does not create an `OAuth2AuthorizedClient` either; it only creates an `Authentication`. For tests where a controller depends on `@RegisteredOAuth2AuthorizedClient`, supply an authorized client or run the full token-managed flow. Do not use a mock access token to conclude that authorization code exchange or token refresh was genuinely handled.
 
-## 9. Ma trận kiểm thử các ranh giới
+## 9. Boundary Test Matrix
 
-| Kịch bản | Khóa lưu/ranh giới | Kỳ vọng |
+| Scenario | Storage Key / Boundary | Expectation |
 | --- | --- | --- |
-| Alice và Bob, cùng `reports`, service theo principal | Khác `principalName` | Mỗi người lấy đúng token của mình |
-| Alice có `reports` và `calendar` | Khác `registrationId` | Không dùng lẫn token hai provider |
-| Bob chưa cấp quyền `reports` | Không tồn tại `(reports, bob)` | Trả `null` hoặc đường đi cấp quyền, không dùng token Alice |
-| Hai HTTP session khác nhau, repository theo session | Khác session | Không nhìn thấy dữ liệu của phiên kia |
-| Cùng session, đổi Alice → Bob, repository theo session | Session không đổi | Có nguy cơ thấy client Alice; phải có cơ chế phòng ngừa |
-| Cùng session, đổi Alice → Bob, repository theo principal | Khác principal | Bob không đọc được token của Alice |
-| Alice qua hai session, service theo principal | `principalName` giống nhau | Có thể dùng chung authorized client theo thiết kế |
-| Xóa authorized client của Alice | `(reports, alice)` | Bob vẫn giữ client của mình |
-| Request ẩn danh vào API bắt đăng nhập | Không có authentication hợp lệ | Trả `401`/redirect theo entry point |
+| Alice and Bob, both `reports`, per-principal service | Different `principalName` | Each gets only their own token |
+| Alice has `reports` and `calendar` | Different `registrationId` | Tokens of the two providers are never mixed |
+| Bob has not authorized `reports` | `(reports, bob)` does not exist | Returns `null` or authorization path, never Alice's token |
+| Two different HTTP sessions, session repository | Different sessions | Neither sees the other session's data |
+| Same session, switch Alice → Bob, session repository | Same session | Risk of seeing Alice's client; must have preventive mechanisms |
+| Same session, switch Alice → Bob, per-principal repository | Different principals | Bob cannot read Alice's token |
+| Alice across two sessions, per-principal service | Same `principalName` | Can share the authorized client by design |
+| Delete Alice's authorized client | `(reports, alice)` | Bob keeps his client intact |
+| Anonymous request to login-required API | No valid authentication | Returns `401`/redirect per entry point |
 
-Ngoài `load`, hãy kiểm thử cả **`save`**, **`remove`**, token bị thay mới/refresh và thao tác sau logout. Một test chỉ kiểm tra một lần `load` có thể bỏ sót sự cố lưu nhầm user, ghi đè hoặc không thu hồi token.
+Beyond `load`, also test **`save`**, **`remove`**, token replacement/refresh, and post-logout operations. A test checking only a single `load` can miss bugs that save under the wrong user, overwrite entries, or fail to evict tokens.
 
-## 10. Những lỗi dễ dẫn tới lộ authorized client
+## 10. Mistakes That Easily Leak Authorized Clients
 
-### Dùng khóa cache chỉ có registrationId
+### Using a cache key containing only registrationId
 
-Ví dụ sai về mặt phạm vi dữ liệu:
+Example with broken data scoping:
 
 ```java
 Map<String, OAuth2AuthorizedClient> cache = new HashMap<>();
 cache.put(client.getClientRegistration().getRegistrationId(), client);
 ```
 
-Nếu cache được dùng chung cho tất cả tài khoản, token Alice sẽ bị Bob ghi đè hoặc đọc nhầm. Khi cần lưu theo principal, khóa phải chứa **cả registration ID và chủ thể sở hữu**; khi cần lưu theo session, khóa phải nằm trong phiên đúng và có chính sách xử lý đổi tài khoản.
+If this cache is shared across all accounts, Alice's token will be overwritten or misread by Bob. When storing per principal, the key must include **both the registration ID and the owning subject**; when storing per session, the key must live inside the right session with an account-switching policy.
 
-### Dùng principal kỹ thuật chung cho grant của người dùng
+### Using a shared technical principal for user-scoped grants
 
-Trong luồng authorization code được cấp *cho từng người dùng*, nếu luôn lưu với `principalName="system"`, mọi người có thể cùng nhìn thấy một mục lưu. Ngược lại, với **client credentials** không gắn với người dùng cuối, principal kỹ thuật chung có thể là chủ đích, vì token đại diện cho ứng dụng. Cần phân biệt **token của ứng dụng** và **token được cấp thay mặt người dùng** trước khi chọn khóa lưu.
+In an authorization code flow granted *per user*, always saving under `principalName="system"` lets everyone see the same stored entry. Conversely, for **client credentials** not tied to an end user, a shared technical principal can be intentional because the token represents the application. Distinguish **application tokens** from **tokens issued on a user's behalf** before choosing a storage key.
 
-### Hiểu sai logout
+### Misunderstanding logout
 
-Logout có thể xóa `SecurityContext` và vô hiệu hóa session, nhưng không mặc nhiên có nghĩa mọi access/refresh token từng lưu trong `OAuth2AuthorizedClientService` đều đã bị xóa hoặc bị nhà phát hành thu hồi. Nếu yêu cầu sản phẩm là “đăng xuất thì không tái sử dụng token của người dùng”, cần thiết kế cleanup bằng `removeAuthorizedClient` phù hợp và cân nhắc cơ chế token revocation của provider. Sau đó viết test xác nhận `loadAuthorizedClient` không còn trả dữ liệu đã xóa.
+Logout can clear `SecurityContext` and invalidate the session, yet that does not automatically delete every access/refresh token stored in `OAuth2AuthorizedClientService` or revoke them at the issuer. If the product requirement is "on logout, never reuse the user's tokens", design cleanup with `removeAuthorizedClient` appropriately and consider provider token revocation. Then write tests verifying `loadAuthorizedClient` no longer returns the removed data.
 
-### Quên ranh giới giữa các tenant
+### Forgetting boundaries between tenants
 
-Nếu ứng dụng đa tenant và có thể có cùng `principalName` ở hai tenant, `(registrationId, principalName)` chưa chắc đủ để tách biệt dữ liệu nghiệp vụ. Cần một định danh đã được chuẩn hóa, duy nhất trong phạm vi hệ thống, chẳng hạn tổ hợp tenant + issuer + subject theo thiết kế xác thực của ứng dụng. Không suy luận danh tính duy nhất toàn hệ thống chỉ từ email hoặc tên hiển thị.
+In multi-tenant applications where the same `principalName` can exist in two tenants, `(registrationId, principalName)` may not suffice to isolate business data. Use a normalized, system-wide unique identifier, such as a combination of tenant + issuer + subject per your application's authentication design. Never assume system-wide uniqueness from an email or display name alone.
 
-### Truyền nhầm token trong WebClient
+### Passing the wrong token in WebClient
 
-Khi dùng OAuth2-enabled WebClient, hãy kiểm tra request đang lấy authorized client của **principal hiện tại**. Đặc biệt tránh cấu hình mặc định gắn một authorized client của người dùng cho mọi outgoing request nếu code có thể chạy dưới nhiều tài khoản. Khi test outbound HTTP, dùng fake downstream server hoặc mock exchange để xác nhận token chọn cho Alice/Bob khác nhau, và **không ghi token thật** vào log.
+When using an OAuth2-enabled `WebClient`, verify requests pull the authorized client of the **current principal**. Especially avoid default configurations attaching one user's authorized client to every outgoing request if code can run under multiple accounts. When testing outbound HTTP, use a mock downstream server or mock exchange to confirm tokens chosen for Alice and Bob differ, and **never log real tokens**.
 
-## 11. Ứng dụng tương tự với Reactive WebFlux
+## 11. Equivalent Implementation on Reactive WebFlux
 
-Trong WebFlux, các loại tương ứng gồm `ReactiveOAuth2AuthorizedClientService`, `ServerOAuth2AuthorizedClientRepository`, `AuthenticatedPrincipalServerOAuth2AuthorizedClientRepository` và `WebSessionServerOAuth2AuthorizedClientRepository`. Nguyên tắc giống Servlet: service tra theo principal, còn session repository giữ authorized client theo web session.
+In WebFlux, the matching types are `ReactiveOAuth2AuthorizedClientService`, `ServerOAuth2AuthorizedClientRepository`, `AuthenticatedPrincipalServerOAuth2AuthorizedClientRepository`, and `WebSessionServerOAuth2AuthorizedClientRepository`. The principles mirror Servlet: the service looks up by principal, while the session repository stores authorized clients per web session.
 
-Ví dụ kiểm thử Reactive service:
+Reactive service test example:
 
 ```java
 import org.springframework.security.oauth2.client.InMemoryReactiveOAuth2AuthorizedClientService;
@@ -616,7 +616,7 @@ store.saveAuthorizedClient(
 
 StepVerifier.create(
         store.loadAuthorizedClient("reports", "bob"))
-    .verifyComplete(); // Không phát ra authorized client của Alice.
+    .verifyComplete(); // Does not emit Alice's authorized client.
 
 StepVerifier.create(
         store.<OAuth2AuthorizedClient>loadAuthorizedClient(
@@ -627,26 +627,26 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-Đoạn code dùng `StepVerifier` nên cần `reactor-test` trong test dependencies. Với `WebTestClient`, hãy dựng hai `WebSession` tách biệt và thử tải client qua HTTP theo principal tương ứng. Công cụ `mockOAuth2Login()` giúp giả lập danh tính, nhưng cũng không tự xác nhận repository đã lưu/tách biệt các token qua nhiều request.
+This snippet uses `StepVerifier`, so `reactor-test` is required in test dependencies. With `WebTestClient`, construct two separate `WebSession` instances and test loading clients over HTTP for each principal. The `mockOAuth2Login()` helper mocks identity, yet likewise does not prove the repository isolates tokens across multiple requests.
 
-## 12. Bài thực hành tự kiểm chứng
+## 12. Self-Verification Practice Exercise
 
-Hãy xây API `GET /api/drive/files` dùng client `drive`, sau đó:
+Build an API `GET /api/drive/files` using client `drive`, then:
 
-1. Lưu authorized client `drive` cho Alice và Bob với hai access token fixture khác nhau; kiểm tra mỗi người chỉ đọc được token của mình.
-2. Tạo thêm client `calendar` cho Alice; kiểm tra truy vấn `drive` không trả nhầm `calendar`.
-3. Dùng hai `MockHttpSession` riêng và `HttpSessionOAuth2AuthorizedClientRepository`; xác nhận dữ liệu trong phiên A không xuất hiện trong phiên B.
-4. Cố tình dùng chung session nhưng đổi principal từ Alice sang Bob; quan sát kết quả, giải thích tại sao cần xác thực owner hoặc đổi/loại bỏ session khi đổi tài khoản.
-5. Lặp lại tình huống bằng `AuthenticatedPrincipalOAuth2AuthorizedClientRepository`, xác nhận Bob không thấy client của Alice.
-6. Sau logout hoặc thu hồi quyền, gọi `removeAuthorizedClient` đúng chủ thể; đọc lại phải trả `null` cho Alice nhưng không ảnh hưởng Bob.
-7. Thêm một ca MockMvc qua endpoint HTTP: Alice lấy được trạng thái authorized client của chính mình; Bob nhận trạng thái chưa có client; request ẩn danh bị chặn.
+1. Save `drive` authorized clients for Alice and Bob with two different fixture access tokens; verify each user can only read their own token.
+2. Add a `calendar` client for Alice; verify querying `drive` never returns `calendar` by mistake.
+3. Use two separate `MockHttpSession` instances and `HttpSessionOAuth2AuthorizedClientRepository`; confirm data in session A does not appear in session B.
+4. Intentionally reuse a session while switching principal from Alice to Bob; observe the result and explain why owner checks or session rotation/invalidation are needed upon account switching.
+5. Repeat the scenario with `AuthenticatedPrincipalOAuth2AuthorizedClientRepository`, confirming Bob does not see Alice's client.
+6. After logout or permission revocation, call `removeAuthorizedClient` for the right subject; reloading must return `null` for Alice without affecting Bob.
+7. Add a MockMvc case through the HTTP endpoint: Alice retrieves her own authorized client status; Bob receives a no-client status; anonymous requests are blocked.
 
-**Tiêu chí đạt:** phân biệt rõ `ClientRegistration`, `OAuth2AuthorizedClient`, `OAuth2AuthorizedClientService` và `OAuth2AuthorizedClientRepository`; biết khi nào dữ liệu được khóa theo `principalName` hay `HttpSession`; chứng minh bằng kiểm thử rằng token không bị dùng chéo giữa người dùng, registration hoặc phiên; và xác định được hành vi đúng khi token không tồn tại, khi đổi tài khoản và khi thu hồi quyền.
+**Success criteria:** clearly distinguish `ClientRegistration`, `OAuth2AuthorizedClient`, `OAuth2AuthorizedClientService`, and `OAuth2AuthorizedClientRepository`; know when data is keyed by `principalName` versus `HttpSession`; prove via tests that tokens are never cross-used across users, registrations, or sessions; and determine the right behavior when a token does not exist, when switching accounts, and when revoking permissions.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Security — OAuth2 Client Core](https://docs.spring.io/spring-security/reference/servlet/oauth2/client/core.html): `ClientRegistration`, `OAuth2AuthorizedClient` và các kho lưu.
-- [Spring Security — Testing OAuth2 Clients với MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html): `oauth2Client()`, `oauth2Login()` và authorized client mô phỏng.
-- [OAuth2AuthorizedClientService Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/oauth2/client/OAuth2AuthorizedClientService.html): các phép lưu, tải, xóa theo `registrationId` và `principalName`.
-- [AuthenticatedPrincipalOAuth2AuthorizedClientRepository Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/oauth2/client/web/AuthenticatedPrincipalOAuth2AuthorizedClientRepository.html): cách chọn kho lưu cho principal xác thực và anonymous.
-- [HttpSessionOAuth2AuthorizedClientRepository Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/oauth2/client/web/HttpSessionOAuth2AuthorizedClientRepository.html): cơ chế lưu authorized client trong session.
+- [Spring Security — OAuth2 Client Core](https://docs.spring.io/spring-security/reference/servlet/oauth2/client/core.html): `ClientRegistration`, `OAuth2AuthorizedClient`, and stores.
+- [Spring Security — Testing OAuth2 Clients with MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html): `oauth2Client()`, `oauth2Login()`, and mock authorized clients.
+- [OAuth2AuthorizedClientService Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/oauth2/client/OAuth2AuthorizedClientService.html): save, load, and remove operations by `registrationId` and `principalName`.
+- [AuthenticatedPrincipalOAuth2AuthorizedClientRepository Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/oauth2/client/web/AuthenticatedPrincipalOAuth2AuthorizedClientRepository.html): how repositories are chosen for authenticated and anonymous principals.
+- [HttpSessionOAuth2AuthorizedClientRepository Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/oauth2/client/web/HttpSessionOAuth2AuthorizedClientRepository.html): mechanism for storing authorized clients in the session.

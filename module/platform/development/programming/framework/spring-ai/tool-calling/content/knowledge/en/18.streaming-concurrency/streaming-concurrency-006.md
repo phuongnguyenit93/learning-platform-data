@@ -1,14 +1,14 @@
-# Xác định phụ thuộc dữ liệu trước khi chạy các công cụ đồng thời
+# Identifying Data Dependencies Before Running Tools Concurrently
 
-Một phản hồi của mô hình có thể yêu cầu nhiều công cụ trong cùng một lượt. Chạy các công cụ độc lập đồng thời có thể giảm thời gian chờ, đặc biệt khi chúng gọi những dịch vụ từ xa khác nhau. Tuy nhiên, chạy song song chỉ an toàn khi ứng dụng hiểu dữ liệu mà mỗi công cụ đọc, ghi và cần từ kết quả của công cụ khác.
+A model response may request multiple tools in a single turn. Running independent tools concurrently can reduce waiting time, especially when they call different remote services. However, parallel execution is only safe when the application understands the data each tool reads, writes, and requires from another tool's output.
 
-Trước khi đưa các lời gọi vào executor, hãy xác định quan hệ phụ thuộc, xung đột truy cập tài nguyên và yêu cầu nhất quán nghiệp vụ. Các lời gọi không phụ thuộc nhau có thể nằm trong cùng một nhóm thực thi. Lời gọi cần kết quả của bước trước phải chờ bước đó hoàn tất. Nếu hai thao tác cùng thay đổi một tài nguyên mà ứng dụng chưa xác định được thứ tự đúng, hãy dừng việc lập lịch song song và yêu cầu quy tắc nghiệp vụ rõ ràng.
+Before submitting calls to an executor, identify dependency relationships, resource access conflicts, and business consistency requirements. Calls that do not depend on each other can belong to the same execution group. A call needing the output of a previous step must wait until that step finishes. If two operations modify the same resource and the application has not established the exact ordering, halt parallel scheduling and require an explicit business rule.
 
-## Nhiều tool call trong một phản hồi không có nghĩa là có thể chạy song song
+## Multiple Tool Calls in One Response Do Not Imply Parallelizability
 
-Mô hình có thể trả về nhiều `AssistantMessage.ToolCall` trong cùng một `ChatResponse`. Mỗi lời gọi có ID, tên công cụ và JSON arguments. Danh sách này cho biết mô hình muốn ứng dụng thực thi những công cụ nào; nó không mô tả đầy đủ quan hệ phụ thuộc dữ liệu, quyền ghi hoặc ràng buộc transaction giữa chúng.
+The model can return multiple `AssistantMessage.ToolCall` entries in a single `ChatResponse`. Each call has an ID, tool name, and JSON arguments. This list indicates which tools the model wants the application to execute; it does not fully describe data dependencies, write permissions, or transactional constraints among them.
 
-Ví dụ, hai lời gọi sau có thể độc lập nếu đều là thao tác đọc:
+For example, the following two calls can be independent if both are read operations:
 
 ```json
 [
@@ -25,32 +25,32 @@ Ví dụ, hai lời gọi sau có thể độc lập nếu đều là thao tác 
 ]
 ```
 
-Hai lời gọi dùng hai loại dữ liệu khác nhau và không cần kết quả của nhau. Nếu hợp đồng nghiệp vụ xác nhận chúng là read-only, không chia sẻ trạng thái mutable và không cần một snapshot nhất quán chung, ứng dụng có thể chạy đồng thời.
+These two calls use different kinds of data and do not need each other's results. If the business contract confirms they are read-only, share no mutable state, and do not require a single shared consistent snapshot, the application can run them concurrently.
 
-Ngược lại, hai lời gọi cùng tác động lên một đơn hàng không mặc nhiên độc lập:
+Conversely, two calls affecting the same order are not inherently independent:
 
 ```text
 updateOrderAddress(orderId = ORD-2048)
 createShipment(orderId = ORD-2048)
 ```
 
-Nếu `createShipment` phải dùng địa chỉ mới, nó cần chạy sau `updateOrderAddress`. Nếu hai thao tác có thể ghi đè dữ liệu của nhau hoặc phụ thuộc vào trạng thái đơn hàng, chạy cùng lúc có thể tạo shipment với địa chỉ cũ hoặc trạng thái không hợp lệ.
+If `createShipment` must use the new address, it must run after `updateOrderAddress`. If two operations can overwrite each other's data or depend on order state, running them simultaneously could create a shipment with the old address or an invalid state.
 
-## Spring AI thực thi tool call như thế nào?
+## How Does Spring AI Execute Tool Calls?
 
-Trong Spring AI 2.1.0, `ChatModel.call(prompt)` trả về phản hồi thô của mô hình, có thể chứa một hoặc nhiều tool call. `ChatModel` không tự thực thi các lời gọi đó. Ứng dụng chuyển phản hồi cho `ToolCallingManager.executeToolCalls(prompt, response)` để phân giải callback, gọi công cụ và tạo `ToolExecutionResult`.
+In Spring AI 2.1.0, `ChatModel.call(prompt)` returns the raw model response, which may contain one or more tool calls. `ChatModel` does not execute those calls itself. The application passes the response to `ToolCallingManager.executeToolCalls(prompt, response)` to resolve callbacks, invoke tools, and produce a `ToolExecutionResult`.
 
-Với `ChatClient`, `ToolCallingAdvisor` quản lý vòng gọi mô hình và công cụ. `ToolCallingManager` thực hiện các callback rồi đưa kết quả trở lại lịch sử hội thoại. Hợp đồng API công khai không hứa rằng một batch tool call sẽ được chạy song song. Trong implementation `DefaultToolCallingManager` hiện tại, các phần tử trong danh sách tool call được duyệt bằng vòng `for` và callback được gọi trực tiếp trong vòng đó. Vì vậy, không nên giả định rằng chỉ cần mô hình phát nhiều tool call là Spring AI tự động tạo các tác vụ đồng thời.
+With `ChatClient`, `ToolCallingAdvisor` manages the model and tool loop. `ToolCallingManager` invokes callbacks and feeds results back into conversation history. The public API contract does not promise that a batch of tool calls will run in parallel. In the current `DefaultToolCallingManager` implementation, elements in the tool call list are iterated with a `for` loop and callbacks are invoked directly inside that loop. Therefore, do not assume that merely having the model emit multiple tool calls causes Spring AI to spawn concurrent tasks automatically.
 
-Nếu muốn kiểm soát song song ở mức nhiều tool call, ứng dụng cần một lớp điều phối riêng, chẳng hạn custom `ToolCallingManager` hoặc custom `ToolAdvisor`, để lập kế hoạch phụ thuộc trước khi thực thi. Với nhiều hệ thống, cách đơn giản hơn là giữ tool loop mặc định và cho một tool nghiệp vụ điều phối song song các lời gọi service độc lập bên trong chính phương thức của nó.
+If you want parallel control across multiple tool calls, the application needs its own orchestration layer—such as a custom `ToolCallingManager` or custom `ToolAdvisor`—to plan dependencies before execution. For many systems, a simpler approach is to keep the default tool loop and let a single business tool coordinate parallel independent service calls inside its own method.
 
-## Phân biệt phụ thuộc dữ liệu và xung đột truy cập
+## Distinguishing Data Dependencies from Access Conflicts
 
-Một dependency graph cần thể hiện ít nhất hai điều: một công cụ cần kết quả nào từ công cụ khác, và những công cụ nào truy cập cùng tài nguyên với quyền đọc/ghi xung đột.
+A dependency graph must capture at least two things: which output a tool needs from another tool, and which tools access the same resources with conflicting read/write permissions.
 
-### Phụ thuộc đầu ra: bước sau cần kết quả bước trước
+### Output Dependencies: A Later Step Needs an Earlier Step's Output
 
-Ví dụ, `getOrder(orderId)` trả về SKU và địa chỉ giao hàng. `getInventory(sku)` cần SKU, còn `getTaxRate(destination)` cần địa chỉ. Sau khi có hai kết quả này, ứng dụng mới có đủ dữ liệu để tính báo giá.
+For example, `getOrder(orderId)` returns the SKU and shipping address. `getInventory(sku)` needs the SKU, while `getTaxRate(destination)` needs the address. Only after obtaining both results does the application have enough data to calculate a quote.
 
 ```mermaid
 flowchart TD
@@ -60,28 +60,28 @@ flowchart TD
     C --> D
 ```
 
-Các nhóm thực thi theo thứ tự topo là:
+The topological execution groups are:
 
-| Nhóm | Công việc | Lý do |
+| Group | Work | Reason |
 |---|---|---|
-| 1 | `getOrder` | Cần lấy SKU và địa chỉ từ đơn hàng |
-| 2 | `getInventory` và `getTaxRate` | Hai lời gọi cùng cần kết quả nhóm 1 nhưng không cần kết quả của nhau |
-| 3 | `calculateQuote` | Cần cả kết quả tồn kho và thuế |
+| 1 | `getOrder` | Needs to retrieve SKU and address from the order |
+| 2 | `getInventory` and `getTaxRate` | Both calls need Group 1's output but do not need each other's output |
+| 3 | `calculateQuote` | Needs both inventory and tax results |
 
-Đây là một ví dụ điển hình của song song có phụ thuộc: chạy song song theo từng lớp, không chạy tất cả các nút cùng lúc.
+This is a classic example of dependency-aware parallelism: run in parallel layer by layer, not all nodes at once.
 
-### Xung đột đọc/ghi trên cùng tài nguyên
+### Read/Write Conflicts on the Same Resource
 
-Đặt tên tài nguyên theo phạm vi đã xác thực, ví dụ `tenant/acme/order/ORD-2048`. Mỗi tool có thể khai báo tập tài nguyên nó đọc và tập tài nguyên nó ghi.
+Name resources within an authenticated scope, such as `tenant/acme/order/ORD-2048`. Each tool can declare the set of resources it reads and the set of resources it writes.
 
-| Quan hệ | Ví dụ | Cách xử lý |
+| Relationship | Example | Handling |
 |---|---|---|
-| Read–Read | `getOrder` và `getOrderHistory` cùng đọc một đơn | Thường có thể chạy song song nếu không cần snapshot chung |
-| Read–Write | `getOrder` đọc đơn trong khi `updateOrder` ghi cùng đơn | Cần xác định thứ tự hoặc dùng snapshot/locking phù hợp |
-| Write–Read | `updateOrder` ghi đơn trước khi `createShipment` đọc địa chỉ | Tạo dependency `updateOrder → createShipment` |
-| Write–Write | `updateOrderAddress` và `cancelOrder` cùng sửa trạng thái/đơn hàng | Phải có thứ tự nghiệp vụ rõ ràng hoặc từ chối batch mơ hồ |
+| Read–Read | `getOrder` and `getOrderHistory` both read the same order | Usually can run in parallel unless a shared snapshot is required |
+| Read–Write | `getOrder` reads an order while `updateOrder` writes the same order | Must establish ordering or use an appropriate snapshot/locking |
+| Write–Read | `updateOrder` writes the order before `createShipment` reads the address | Create dependency `updateOrder → createShipment` |
+| Write–Write | `updateOrderAddress` and `cancelOrder` both modify order state/order | Must have explicit business ordering or reject ambiguous batch |
 
-Quy tắc xung đột cơ bản cho hai lời gọi A và B là:
+The basic conflict rule for two calls A and B is:
 
 ```text
 conflict(A, B) =
@@ -90,34 +90,34 @@ conflict(A, B) =
     OR intersects(B.writes, A.reads)
 ```
 
-Hai lời gọi chỉ có thể nằm cùng một nhóm song song khi không có phụ thuộc đầu ra, không có xung đột đọc/ghi chưa được sắp thứ tự và không có ràng buộc nghiệp vụ khác ngăn chúng chạy đồng thời.
+Two calls can be placed in the same parallel group only when there is no output dependency, no unordered read/write conflict, and no other business constraint preventing concurrent execution.
 
-### Ràng buộc ngoài dữ liệu
+### Non-Data Constraints
 
-Hai lời gọi có thể đọc/ghi các tài nguyên khác nhau nhưng vẫn không nên chạy cùng lúc nếu:
+Two calls may read/write completely different resources and still should not run at the same time if:
 
-- Cùng dùng một API có quota hoặc giới hạn concurrency thấp.
-- Cùng sử dụng một connection pool hoặc thiết bị/tài nguyên độc quyền.
-- Một thao tác cần khóa phân tán hoặc giữ transaction lâu.
-- Một hệ thống phía sau yêu cầu thứ tự gọi, ví dụ tạo phiên trước rồi mới gửi lệnh vào phiên.
-- Một thao tác cần người dùng phê duyệt trước khi bất kỳ side effect nào trong batch được chạy.
+- They share an API with a low quota or concurrency limit.
+- They share a connection pool or an exclusive device/resource.
+- An operation requires a distributed lock or holds a long transaction.
+- A downstream system requires call ordering, such as creating a session before sending commands into it.
+- An operation requires user approval before any side effect in the batch can execute.
 
-Vì vậy, dependency planner cần xem cả dữ liệu, side effect và chính sách vận hành của dịch vụ.
+Therefore, the dependency planner must consider data, side effects, and operational service policies together.
 
-## Xác định dependency từ hợp đồng công cụ
+## Deriving Dependencies from Tool Contracts
 
-JSON Schema mô tả tên, kiểu và ràng buộc của arguments. `ToolDefinition` không tự mô tả đầy đủ các tài nguyên mà tool đọc/ghi hoặc thứ tự nghiệp vụ giữa các tool. Ứng dụng nên duy trì một registry/policy riêng cho mục đích lập lịch.
+JSON Schema describes argument names, types, and constraints. `ToolDefinition` does not by itself fully describe which resources a tool reads/writes or the business ordering between tools. The application should maintain a dedicated registry/policy for scheduling purposes.
 
-Một policy cho mỗi tool có thể khai báo:
+A policy per tool can declare:
 
-- Các resource key được đọc.
-- Các resource key được ghi.
-- Các tool call hoặc workflow step phải hoàn thành trước.
-- Tool có read-only hay có side effect.
-- Có yêu cầu snapshot nhất quán, transaction, lock hoặc confirmation không.
-- Mức concurrency tối đa của tool hoặc dịch vụ downstream.
+- Resource keys read.
+- Resource keys written.
+- Tool calls or workflow steps that must finish beforehand.
+- Whether the tool is read-only or has side effects.
+- Whether a consistent snapshot, transaction, lock, or confirmation is required.
+- Maximum concurrency level for the tool or downstream service.
 
-Ví dụ kiểu dữ liệu cho access plan:
+Example types for an access plan:
 
 ```java
 public record ResourceKey(
@@ -141,9 +141,9 @@ public record PlannedToolCall(
 }
 ```
 
-`originalIndex` giữ vị trí của lời gọi trong assistant message. Nó hữu ích để trả tool response đúng thứ tự ban đầu, ngay cả khi các tác vụ hoàn tất theo thứ tự khác nhau. `dependsOnCallIndexes` do policy của ứng dụng tạo ra, không lấy trực tiếp từ một trường tùy ý do mô hình gửi.
+`originalIndex` retains the call's position in the assistant message. It helps return tool responses in the original order even if tasks finish in a different order. `dependsOnCallIndexes` is produced by the application's policy, not taken directly from an arbitrary field supplied by the model.
 
-Một registry có thể ánh xạ tên tool sang policy:
+A registry can map tool names to policies:
 
 ```java
 public interface ToolAccessPolicy {
@@ -157,51 +157,51 @@ public interface ToolAccessPolicy {
 }
 ```
 
-Ví dụ, policy của `getInventory` parse SKU từ arguments, lấy tenant từ `ToolContext` rồi khai báo resource đọc là `tenant/{tenantId}/inventory/{sku}`. Policy của `reserveInventory` khai báo cùng resource ở tập `writes`. Nhờ đó, planner phát hiện hai thao tác có xung đột dù tên tool khác nhau.
+For instance, the policy for `getInventory` parses SKU from arguments, reads the tenant from `ToolContext`, and declares a read resource `tenant/{tenantId}/inventory/{sku}`. The policy for `reserveInventory` declares the same resource in its `writes` set. Consequently, the planner detects a conflict between the two operations despite their different tool names.
 
-Không tin `tenantId`, `userId` hoặc quyền truy cập do mô hình tự gửi trong JSON arguments. Resource key phải được xây dựng từ dữ liệu đã xác thực trong `ToolContext` hoặc principal do ứng dụng quản lý. Mỗi callback vẫn phải validate arguments và authorization trong service trước khi thực hiện.
+Do not trust `tenantId`, `userId`, or permissions supplied by the model in JSON arguments. Resource keys must be constructed from authenticated data in `ToolContext` or an application-managed principal. Every callback must still validate arguments and authorization inside the service before executing.
 
-## Không suy ra thứ tự nghiệp vụ từ thứ tự tool call của mô hình
+## Do Not Infer Business Ordering from Model Tool Call Order
 
-Thứ tự trong danh sách `AssistantMessage.getToolCalls()` là thứ tự các lời gọi xuất hiện trong phản hồi. Nó không phải một hợp đồng giao dịch nói rằng tool call thứ hai phải quan sát kết quả của tool call thứ nhất. Nếu hai thao tác xung đột, ứng dụng cần một policy nghiệp vụ để xác định hướng dependency.
+The order in `AssistantMessage.getToolCalls()` is the order in which calls appeared in the response. It is not a transactional contract stating that the second tool call must observe the first tool call's result. When two operations conflict, the application needs a business policy to determine the dependency direction.
 
-Ví dụ, với `readBalance(accountId)` và `deposit(accountId, amount)`, chỉ biết hai lời gọi cùng tài khoản là chưa đủ để quyết định đọc trước hay nạp trước. Nếu yêu cầu của người dùng là “nạp tiền rồi cho biết số dư mới”, policy phải đặt `deposit → readBalance`. Nếu yêu cầu là “ghi nhận số dư hiện tại rồi nạp tiền”, thứ tự là `readBalance → deposit`. Khi không có hợp đồng xác định, hãy từ chối lập lịch batch và yêu cầu workflow/model tạo các lượt có thứ tự rõ ràng.
+For example, given `readBalance(accountId)` and `deposit(accountId, amount)`, knowing both target the same account is not enough to decide whether to read first or deposit first. If the user's request is "deposit money and then tell me the new balance", the policy must set `deposit → readBalance`. If the request is "record the current balance and then deposit money", the order is `readBalance → deposit`. When no deterministic contract exists, reject batch scheduling and ask the workflow/model to issue explicitly ordered turns.
 
-Một tool call trong cùng phản hồi cũng không thể mặc nhiên dùng kết quả runtime của tool call bên cạnh vì các arguments đã được mô hình tạo trước khi callback nào chạy. Nếu B cần một ID chỉ có thể lấy từ kết quả A, hãy thực thi A trước, gửi kết quả về mô hình hoặc để workflow của ứng dụng chuyển ID sang B ở bước kế tiếp.
+A tool call in the same response also cannot implicitly use the runtime result of a sibling tool call because all arguments were generated by the model before any callback ran. If B needs an ID that can only come from A's result, execute A first, return the result to the model, or let the application workflow pass the ID to B in the next step.
 
-## Tạo dependency graph và các nhóm thực thi
+## Building the Dependency Graph and Execution Waves
 
-Mỗi tool call là một nút. Tạo cạnh `A → B` khi B phải chờ A, ví dụ B cần output của A hoặc phải quan sát trạng thái sau khi A ghi dữ liệu. Sau khi thêm tất cả cạnh, kiểm tra graph không có chu trình rồi chia thành các lớp topo.
+Each tool call is a node. Add edge `A → B` when B must wait for A—for example, B needs A's output or must observe state after A writes data. After adding all edges, verify the graph is acyclic and partition it into topological layers.
 
 ```mermaid
 flowchart TD
-    A[Phân tích arguments và quyền] --> B[Xây access plan]
-    B --> C[Thêm dependency edges]
-    C --> D[Kiểm tra xung đột chưa có thứ tự]
-    D --> E{Graph hợp lệ?}
-    E -->|Không| X[Từ chối batch / yêu cầu làm rõ]
-    E -->|Có| F[Kiểm tra chu trình]
-    F --> G{Có chu trình?}
-    G -->|Có| X
-    G -->|Không| H[Tạo topological waves]
-    H --> I[Chạy các nút trong wave đồng thời]
-    I --> J[Thu thập kết quả theo call index]
-    J --> K{Còn wave?}
-    K -->|Có| I
-    K -->|Không| L[Tạo tool response message]
+    A[Parse arguments and permissions] --> B[Build access plan]
+    B --> C[Add dependency edges]
+    C --> D[Check unordered conflicts]
+    D --> E{Valid graph?}
+    E -->|No| X[Reject batch / request clarification]
+    E -->|Yes| F[Check for cycles]
+    F --> G{Has cycles?}
+    G -->|Yes| X
+    G -->|No| H[Create topological waves]
+    H --> I[Run nodes in wave concurrently]
+    I --> J[Collect results by call index]
+    J --> K{More waves?}
+    K -->|Yes| I
+    K -->|No| L[Create tool response message]
 ```
 
-Thuật toán lập lịch theo lớp:
+Layered scheduling algorithm:
 
-1. Tạo danh sách các tool call và access plan tương ứng.
-2. Xác minh mọi dependency trỏ tới một call tồn tại trong workflow.
-3. Với từng cặp có xung đột tài nguyên, yêu cầu graph đã có đường đi theo một hướng. Nếu chưa có thứ tự nghiệp vụ, dừng và báo batch mơ hồ.
-4. Lấy các nút chưa chạy mà mọi dependency đã hoàn tất. Đây là wave tiếp theo.
-5. Xác minh không có hai nút xung đột cùng nằm trong wave.
-6. Chạy wave, chờ kết quả và đánh dấu hoàn tất.
-7. Lặp đến khi hết nút. Nếu không còn nút sẵn sàng nhưng vẫn còn nút chưa chạy, graph có chu trình hoặc dependency không thể thỏa mãn.
+1. Build the list of tool calls and their corresponding access plans.
+2. Verify every dependency points to an existing call in the workflow.
+3. For every pair with a resource conflict, require a directed path in the graph. If no business ordering exists, halt and report an ambiguous batch.
+4. Collect unrun nodes whose dependencies are all complete. This forms the next wave.
+5. Verify no two conflicting nodes appear in the same wave.
+6. Run the wave, await results, and mark nodes complete.
+7. Repeat until no nodes remain. If no nodes are ready while unrun nodes still exist, the graph has a cycle or an unsatisfiable dependency.
 
-Ví dụ graph:
+Example graph:
 
 ```text
 loadOrder
@@ -211,11 +211,11 @@ loadOrder
    +----> getTaxRate ------+
 ```
 
-Các wave là `[loadOrder]`, `[getInventory, getTaxRate]`, `[calculateQuote]`. Không có bước nào chạy trước khi dữ liệu đầu vào cần thiết đã sẵn sàng.
+The waves are `[loadOrder]`, `[getInventory, getTaxRate]`, `[calculateQuote]`. No step runs before its required input data is ready.
 
-## Kiểm tra xung đột trước khi lập lịch
+## Checking Conflicts Before Scheduling
 
-Một helper có thể kiểm tra giao nhau giữa tập resource:
+A helper can test intersection between resource sets:
 
 ```java
 private boolean intersects(Set<ResourceKey> left, Set<ResourceKey> right) {
@@ -229,13 +229,13 @@ private boolean conflicts(ToolAccessPlan a, ToolAccessPlan b) {
 }
 ```
 
-`conflicts(...)` chỉ báo rằng hai lời gọi không được chạy đồng thời theo access plan hiện tại. Nó không tự quyết định lời gọi nào phải chạy trước. Hướng cạnh phải đến từ business policy hoặc workflow đã xác định. Nếu policy không thể xác định thứ tự, từ chối batch hoặc chuyển sang một bước hội thoại mới để lấy quyết định rõ ràng.
+`conflicts(...)` only indicates that two calls must not run concurrently under the current access plan. It does not by itself decide which call must run first. Edge direction must come from a business policy or defined workflow. If policy cannot determine order, reject the batch or transition to a new conversation turn to obtain an explicit decision.
 
-Không nên tự động thêm cạnh theo vị trí model output chỉ để graph trở thành DAG. Điều đó có thể tạo ra một thứ tự hợp lệ về mặt kỹ thuật nhưng sai về nghiệp vụ. Cũng cần phát hiện chu trình, ví dụ A chờ B trong khi B lại chờ A; trường hợp này không có wave nào có thể bắt đầu.
+Do not automatically add edges based on model output position merely to turn the graph into a DAG. That can produce a technically valid order that is wrong for the business domain. Also detect cycles, such as A waiting for B while B waits for A; in that case no wave can start.
 
-## Ví dụ điều phối song song bên trong một tool nghiệp vụ
+## Example of Parallel Coordination Inside a Business Tool
 
-Nếu các bước độc lập đã biết trước trong nghiệp vụ, cách đơn giản nhất là giữ một tool method và chạy song song các lời gọi service bên trong. Ví dụ, sau khi đọc đơn hàng để biết SKU và địa chỉ, ứng dụng có thể lấy tồn kho và thuế cùng lúc.
+If independent steps are known in advance by the business domain, the simplest approach is to keep a single tool method and run service calls in parallel inside it. For example, after reading an order to obtain its SKU and address, the application can fetch inventory and tax rates concurrently.
 
 ```java
 @Component
@@ -260,17 +260,17 @@ public class QuoteTools {
         this.quoteExecutor = quoteExecutor;
     }
 
-    @Tool(description = "Tính báo giá cho đơn hàng sau khi kiểm tra tồn kho và thuế")
+    @Tool(description = "Calculate order quote after checking inventory and tax")
     public QuoteSummary calculateQuote(
             String orderId,
             ToolContext toolContext) {
 
         String tenantId = requireTenantId(toolContext);
 
-        // Bước phụ thuộc: cần đọc đơn trước để biết SKU và địa chỉ giao hàng.
+        // Dependent step: must read order first to get SKU and shipping address.
         Order order = orderService.getVisibleOrder(tenantId, orderId);
 
-        // Hai bước sau chỉ đọc các resource riêng và không cần kết quả của nhau.
+        // The next two steps only read separate resources and do not need each other's output.
         CompletableFuture<InventoryAvailability> inventoryFuture =
                 CompletableFuture.supplyAsync(
                         () -> inventoryService.getAvailability(
@@ -294,16 +294,16 @@ public class QuoteTools {
     private String requireTenantId(ToolContext context) {
         Object value = context.getContext().get("tenantId");
         if (!(value instanceof String tenantId) || tenantId.isBlank()) {
-            throw new IllegalArgumentException("Thiếu tenant context.");
+            throw new IllegalArgumentException("Missing tenant context.");
         }
         return tenantId;
     }
 }
 ```
 
-`Order`, `InventoryAvailability`, `TaxRate`, `QuoteSummary` và các service là kiểu nghiệp vụ minh họa. `ToolContext` được dùng để lấy tenant đã xác thực; tenant được truyền tường minh vào các service chạy trên executor. Không phụ thuộc vào `SecurityContextHolder` hoặc transaction ThreadLocal tự truyền sang worker thread.
+`Order`, `InventoryAvailability`, `TaxRate`, `QuoteSummary`, and the services are illustrative business types. `ToolContext` is used to retrieve the authenticated tenant; the tenant is passed explicitly to services running on the executor. Do not rely on `SecurityContextHolder` or transaction ThreadLocals propagating automatically to worker threads.
 
-Executor nên có giới hạn concurrency và queue:
+The executor should enforce bounded concurrency and queue capacity:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -321,15 +321,15 @@ public class ToolExecutorConfiguration {
 }
 ```
 
-Không dùng một executor không giới hạn hoặc `parallelStream()` trên common pool cho mọi tool call. Giới hạn số thread, queue, timeout và concurrency theo downstream service để một request AI không làm cạn tài nguyên của toàn ứng dụng.
+Do not use an unbounded executor or `parallelStream()` on the common pool for every tool call. Bound threads, queues, timeouts, and per-downstream-service concurrency so one AI request cannot exhaust the entire application's resources.
 
-Ví dụ này giữ tool loop mặc định của Spring AI. Một tool callback duy nhất điều phối hai truy vấn độc lập bên trong service. Cách tiếp cận này thường ít phức tạp hơn việc thay `ToolCallingManager` chỉ để chạy nhiều callback song song.
+This example preserves Spring AI's default tool loop. A single tool callback coordinates two independent queries inside the service. This approach is typically much less complex than replacing `ToolCallingManager` solely to run multiple callbacks in parallel.
 
-## Khi cần chạy nhiều ToolCallback trong cùng batch
+## When You Need to Run Multiple ToolCallbacks in the Same Batch
 
-Nếu ứng dụng muốn lập lịch nhiều `AssistantMessage.ToolCall` song song, cần một lớp điều phối nhận danh sách call, resolve callback từ danh sách được phép của request, xây access plan và chạy từng wave. `ToolCallback` cung cấp `call(String)` và overload `call(String, ToolContext)`; kết quả là chuỗi gửi lại mô hình. Mỗi tool response cần giữ đúng `id` và `name` của lời gọi gốc.
+If the application wants to schedule multiple `AssistantMessage.ToolCall` instances in parallel, it needs an orchestration layer that receives the call list, resolves callbacks from the request's permitted set, builds the access plan, and runs each wave. `ToolCallback` provides `call(String)` and the `call(String, ToolContext)` overload; the result is a string sent back to the model. Each tool response must keep the exact `id` and `name` of the original call.
 
-Khung thực thi cho một wave có thể dùng `CompletableFuture`:
+An execution skeleton for a single wave can use `CompletableFuture`:
 
 ```java
 List<CompletableFuture<IndexedToolResult>> futures = readyWave.stream()
@@ -347,7 +347,7 @@ for (CompletableFuture<IndexedToolResult> future : futures) {
 }
 ```
 
-`invokeTool(...)` gọi callback đã được resolve và validate trước đó:
+`invokeTool(...)` invokes the previously resolved and validated callback:
 
 ```java
 private IndexedToolResult invokeTool(
@@ -374,9 +374,9 @@ private IndexedToolResult invokeTool(
 }
 ```
 
-`PlannedToolCall`, `IndexedToolResult`, `resultsByOriginalIndex`, `toolContext`, `toolExecutor` và `exceptionProcessor` là thành phần của custom orchestrator. Đây là khung minh họa cho việc chạy một wave, không phải một cấu hình bật concurrency có sẵn trên `DefaultToolCallingManager`.
+`PlannedToolCall`, `IndexedToolResult`, `resultsByOriginalIndex`, `toolContext`, `toolExecutor`, and `exceptionProcessor` belong to the custom orchestrator. This is an illustrative skeleton for running one wave, not a built-in concurrency toggle on `DefaultToolCallingManager`.
 
-Sau khi tất cả wave hoàn tất, tạo `ToolResponseMessage` theo thứ tự gốc của assistant tool calls, không theo thứ tự future hoàn thành:
+After all waves complete, build `ToolResponseMessage` in the original order of assistant tool calls, not the order futures completed:
 
 ```java
 ToolResponseMessage responseMessage = ToolResponseMessage.builder()
@@ -384,100 +384,100 @@ ToolResponseMessage responseMessage = ToolResponseMessage.builder()
         .build();
 ```
 
-Sau đó, custom manager tạo `ToolExecutionResult` chứa lịch sử trước đó, assistant message có tool calls và tool response message. Nếu tiếp tục gọi model, giữ nguyên mối liên kết giữa từng tool call ID và tool response. Với nhiều tool trong một batch, `returnDirect` chỉ đúng khi tất cả tool được thực thi đều có metadata `returnDirect = true` và không có call bị từ chối.
+Then the custom manager builds a `ToolExecutionResult` containing the prior history, the assistant message with tool calls, and the tool response message. When continuing to call the model, preserve the link between each tool call ID and its tool response. With multiple tools in a batch, `returnDirect` is true only if all executed tools have `returnDirect = true` metadata and no call was denied.
 
-Một custom `ToolCallingManager` hoàn chỉnh còn phải giữ các hành vi khác của Spring AI: kiểm tra confirmation trước khi chạy bất kỳ call nào trong batch, tool callback allowlist, `ToolContext`, giới hạn per-tool/tổng số call, exception processing, observation/tracing và xây dựng conversation history. Không thay implementation mặc định bằng một vòng `CompletableFuture` đơn giản rồi bỏ qua các chính sách này.
+A complete custom `ToolCallingManager` must also preserve Spring AI's other responsibilities: checking confirmation before running any call in the batch, enforcing the tool callback allowlist, passing `ToolContext`, enforcing per-tool/total call limits, exception processing, observation/tracing, and building conversation history. Do not replace the default implementation with a simple `CompletableFuture` loop that drops these policies.
 
-## Xử lý lỗi và side effect khi một wave chạy đồng thời
+## Handling Errors and Side Effects When a Wave Runs Concurrently
 
-Khi một wave có nhiều future, một tác vụ có thể thành công trong khi tác vụ khác thất bại. Không có transaction tự động bao trùm các thread chỉ vì chúng cùng thuộc một tool batch. Nếu một callback đã ghi dữ liệu thành công rồi callback khác timeout, việc hủy future không tự động rollback side effect đã xảy ra.
+When a wave has multiple futures, one task can succeed while another fails. There is no automatic transaction spanning threads just because they belong to the same tool batch. If one callback has already written data successfully and another callback times out, canceling the future does not automatically roll back the side effect that already happened.
 
-Hãy quyết định chính sách trước khi triển khai:
+Decide your policy before implementing:
 
-- **Read-only wave:** thu thập kết quả thành công/lỗi; có thể retry từng lời gọi đọc nếu freshness và quota cho phép.
-- **Wave có write:** chỉ chạy song song nếu các resource độc lập và service hỗ trợ idempotency; ghi lại trạng thái từng thao tác.
-- **Batch cần all-or-nothing:** dùng transaction hoặc workflow/compensation phù hợp ở tầng nghiệp vụ. Không giả định `CompletableFuture.allOf()` tạo transaction phân tán.
-- **Một future lỗi:** dừng các wave phụ thuộc phía sau; không khởi chạy bước tiếp theo dựa trên kết quả chưa đầy đủ.
-- **Timeout:** xác định thao tác đã commit hay chưa trước khi retry; timeout không chứng minh downstream chưa thực hiện.
-- **Cancellation:** truyền cancellation token/deadline tới client nếu downstream hỗ trợ. `CompletableFuture.cancel(true)` không bảo đảm side effect bên ngoài đã dừng.
+- **Read-only wave:** collect success/error results; individual read calls may be retried if freshness and quotas permit.
+- **Wave with writes:** only run in parallel if resources are independent and services support idempotency; record each operation's status.
+- **Batch requiring all-or-nothing:** use a transaction or proper business-level workflow/compensation. Do not assume `CompletableFuture.allOf()` creates a distributed transaction.
+- **One future fails:** stop subsequent dependent waves; do not launch next steps based on incomplete results.
+- **Timeout:** determine whether the operation committed before retrying; a timeout does not prove the downstream service did not execute it.
+- **Cancellation:** pass cancellation tokens/deadlines to the client if downstream supports them. `CompletableFuture.cancel(true)` does not guarantee external side effects stop.
 
-Nếu các tác vụ trong wave độc lập nhưng một tác vụ thất bại, các kết quả còn lại vẫn có thể đã hoàn tất. Hãy giữ kết quả theo call ID để tạo response chính xác hoặc để ứng dụng xử lý trạng thái partial failure. Không chạy lại cả batch một cách mù quáng.
+If tasks in a wave are independent and one fails, the remaining results may still have completed. Keep results keyed by call ID to produce an accurate response or let the application handle partial failure state. Do not blindly re-run the entire batch.
 
-## Giữ context, authorization và transaction đúng khi đổi thread
+## Keeping Context, Authorization, and Transactions Correct Across Thread Switches
 
-Khi callback chạy trên executor, thread thực thi có thể khác thread của request HTTP. Điều này ảnh hưởng tới các context gắn với thread:
+When callbacks run on an executor, the execution thread may differ from the HTTP request thread. This affects thread-bound contexts:
 
-- `ToolContext` cần được truyền tường minh tới callback hoặc các service con. Map context của Spring AI không tự biến thành context của executor.
-- `SecurityContextHolder` thường gắn với thread; nếu service phụ thuộc vào Spring Security context, cần cấu hình context propagation hoặc truyền principal/authority đã xác thực theo cách được kiểm soát.
-- Transaction của JDBC/JPA thường gắn với thread; không giả định hai future chia sẻ một transaction của caller.
-- Micrometer observation/tracing cần context propagation phù hợp để trace không bị đứt khi chuyển executor.
-- Các object mutable dùng chung giữa các callback cần thread-safe; ưu tiên DTO/record bất biến và không chia sẻ `EntityManager` hoặc mutable persistence entity giữa các task.
+- `ToolContext` must be passed explicitly to callbacks or downstream services. Spring AI's context map does not automatically become executor thread context.
+- `SecurityContextHolder` is typically thread-bound; if services depend on Spring Security context, configure context propagation or pass authenticated principals/authorities explicitly in a controlled manner.
+- JDBC/JPA transactions are typically thread-bound; do not assume two futures share the caller's transaction.
+- Micrometer observation/tracing needs proper context propagation so traces do not break across executor handoffs.
+- Mutable objects shared among callbacks must be thread-safe; prefer immutable DTOs/records and never share `EntityManager` or mutable persistence entities across tasks.
 
-Authorization phải được kiểm tra trước khi lập lịch và vẫn được service kiểm tra lại trên từng tài nguyên. Không cho mô hình quyết định tenant hoặc user ID. Mọi resource key trong access plan phải có tenant/user scope đã xác thực.
+Authorization must be checked before scheduling and re-checked by services on every resource. Never let the model dictate tenant or user IDs. Every resource key in an access plan must carry an authenticated tenant/user scope.
 
-## Giới hạn concurrency và áp lực lên hệ thống phía sau
+## Concurrency Limits and Pressure on Downstream Systems
 
-Chạy đồng thời giảm latency của một request nhưng tăng số request downstream đồng thời. Nếu mỗi request AI chạy 8 tool call, 100 request đồng thời có thể tạo ra hàng trăm kết nối tới một service.
+Concurrency lowers latency for one request while increasing concurrent load on downstream systems. If each AI request runs 8 tool calls, 100 concurrent requests can open hundreds of connections to a single service.
 
-Nên áp dụng:
+Apply these safeguards:
 
-1. Giới hạn số tool call trong một batch và số wave trong một lượt.
-2. Dùng executor có core/max pool và queue capacity hữu hạn.
-3. Dùng semaphore hoặc bulkhead riêng cho từng downstream service.
-4. Đặt timeout theo service và deadline tổng của request.
-5. Giới hạn kích thước kết quả để tránh giữ nhiều dữ liệu trong bộ nhớ.
-6. Dùng rate limiter theo tenant/user nếu quota có phạm vi người dùng.
-7. Thu thập metrics về queue depth, active thread, latency, timeout và số tác vụ bị từ chối.
+1. Limit the number of tool calls in a batch and the number of waves in a turn.
+2. Use executors with bounded core/max pool sizes and bounded queue capacity.
+3. Use a dedicated semaphore or bulkhead per downstream service.
+4. Set per-service timeouts and an overall request deadline.
+5. Limit result sizes to avoid holding excessive data in memory.
+6. Apply per-tenant/user rate limiters if quotas are user-scoped.
+7. Collect metrics on queue depth, active threads, latency, timeouts, and rejected tasks.
 
-Giới hạn số lần tool call của `DefaultToolCallingManager` giúp chống vòng lặp runaway, nhưng không phải concurrency limit. Hai chính sách này cần được cấu hình riêng.
+`DefaultToolCallingManager`'s tool-call count limits guard against runaway loops, but they are not concurrency limits. These two policies must be configured separately.
 
-## Kiểm thử dependency planner và thực thi song song
+## Testing the Dependency Planner and Parallel Execution
 
-Test không chỉ xác minh các future được chạy cùng lúc; cần chứng minh scheduler không chạy song song những thao tác có dependency hoặc xung đột tài nguyên.
+Tests should not merely verify that futures run at the same time; they must prove the scheduler does not run operations with dependencies or resource conflicts in parallel.
 
-| Ca kiểm thử | Điều cần xác minh |
+| Test case | What to verify |
 |---|---|
-| Hai tool read-only trên resource độc lập | Cùng nằm trong một wave và có thể chạy đồng thời |
-| Một tool cần output của tool khác | Tool phụ thuộc chỉ bắt đầu sau khi producer hoàn tất |
-| Read–Write trên cùng resource | Không nằm cùng wave; thứ tự lấy từ business policy |
-| Write–Write trên cùng resource | Không chạy đồng thời; thiếu thứ tự thì planner từ chối batch |
-| Hai read trên cùng resource cần snapshot | Scheduler dùng snapshot/transaction phù hợp hoặc serialize theo policy |
-| Tenant khác nhau | Resource key có tenant scope; không tạo dependency giả hoặc truy cập chéo tenant |
-| Dependency ID không tồn tại | Planner từ chối trước khi thực thi |
-| Dependency graph có chu trình | Planner phát hiện và không khởi chạy tool nào |
-| Hai call xung đột nhưng không có hướng cạnh | Batch bị từ chối vì thứ tự nghiệp vụ chưa rõ |
-| Một future thất bại | Các wave phụ thuộc không chạy; trạng thái partial failure được giữ |
-| Kết quả hoàn thành sai thứ tự | Tool responses vẫn được sắp theo thứ tự gốc và đúng call ID |
-| Executor đạt giới hạn | Queue/concurrency có giới hạn; request bị từ chối hoặc backpressure theo policy |
-| Timeout sau side effect | Không retry mù; kiểm tra idempotency/trạng thái trước |
-| Context trên worker thread | Tenant/user đã xác thực được truyền đúng; không dựa vào ThreadLocal ngầm định |
+| Two read-only tools on independent resources | Placed in the same wave and allowed to run concurrently |
+| One tool needs another tool's output | Dependent tool starts only after producer completes |
+| Read–Write on the same resource | Not in the same wave; ordering comes from business policy |
+| Write–Write on the same resource | Never run concurrently; planner rejects batch if ordering is missing |
+| Two reads on the same resource needing a snapshot | Scheduler uses an appropriate snapshot/transaction or serializes per policy |
+| Different tenants | Resource keys are tenant-scoped; no false dependencies or cross-tenant access |
+| Non-existent dependency ID | Planner rejects before execution |
+| Dependency graph has a cycle | Planner detects it and launches no tools |
+| Two conflicting calls with no edge direction | Batch rejected due to ambiguous business order |
+| One future fails | Dependent waves do not run; partial failure state is preserved |
+| Results complete out of order | Tool responses remain sorted in original order with matching call IDs |
+| Executor reaches capacity | Bounded queue/concurrency engages; requests are rejected or backpressured per policy |
+| Timeout after side effect | No blind retry; idempotency/state checked first |
+| Context on worker thread | Authenticated tenant/user propagated properly; not relying on implicit ThreadLocals |
 
-Một test có thể dùng `CountDownLatch` hoặc `CyclicBarrier` để xác nhận hai task độc lập thực sự overlap. Với các task có dependency, dùng event log hoặc mock service để xác minh task sau chỉ bắt đầu sau khi task trước hoàn tất. Cần test riêng trường hợp planner từ chối batch mơ hồ trước khi bất kỳ callback nào được gọi.
+A test can use `CountDownLatch` or `CyclicBarrier` to verify two independent tasks genuinely overlap. For dependent tasks, use an event log or mock service to verify the later task starts only after the earlier task finishes. Write a dedicated test verifying the planner rejects an ambiguous batch before any callback is invoked.
 
-## Checklist trước khi bật concurrency
+## Pre-Concurrency Checklist
 
-1. Đã biết từng tool đọc và ghi resource nào chưa?
-2. Resource key đã bao gồm tenant/user scope đáng tin cậy chưa?
-3. Có tool nào cần output của tool khác không?
-4. Có cặp read/write hoặc write/write trên cùng resource không?
-5. Hướng dependency có được business policy xác định rõ không?
-6. Dependency graph có chu trình hoặc cạnh trỏ tới call không tồn tại không?
-7. Mọi cặp có xung đột đã được sắp thứ tự hoặc bị từ chối chưa?
-8. Executor, queue, timeout và downstream concurrency đã có giới hạn chưa?
-9. Context bảo mật, transaction và observation có được truyền đúng qua thread không?
-10. Partial failure, cancellation, retry và idempotency đã có chính sách chưa?
-11. Tool responses có được trả theo đúng ID và thứ tự gốc không?
-12. Các test chứng minh tool độc lập chạy đồng thời và tool phụ thuộc chạy theo thứ tự chưa?
+1. Have you identified which resources each tool reads and writes?
+2. Do resource keys include a trusted tenant/user scope?
+3. Does any tool depend on another tool's output?
+4. Are there read/write or write/write pairs on the same resource?
+5. Is dependency direction explicitly defined by business policy?
+6. Is the dependency graph free of cycles and dangling call references?
+7. Is every conflicting pair ordered or rejected?
+8. Are executor, queue, timeouts, and downstream concurrency bounded?
+9. Are security context, transactions, and observations propagated properly across threads?
+10. Are policies defined for partial failure, cancellation, retry, and idempotency?
+11. Are tool responses returned with exact IDs and original ordering?
+12. Do tests prove independent tools run concurrently and dependent tools run sequentially?
 
-## Kết luận
+## Conclusion
 
-Muốn chạy nhiều công cụ đồng thời, ứng dụng phải xác định phụ thuộc dữ liệu và quyền truy cập tài nguyên trước khi thực thi. Hãy mô tả tập resource đọc/ghi của mỗi tool, xây dependency graph từ các quy tắc nghiệp vụ đáng tin cậy, phát hiện xung đột và chu trình, rồi chạy từng lớp topo bằng executor có giới hạn. Giữ nguyên thứ tự và ID của tool response, truyền context đã xác thực qua thread và xử lý partial failure/idempotency ở tầng service. Spring AI 2.1.0 cung cấp vòng tool calling và `ToolCallback`; việc lập lịch song song theo dependency là trách nhiệm của lớp điều phối ứng dụng.
+To run multiple tools concurrently, the application must determine data dependencies and resource access before execution. Declare read/write resource sets per tool, build a dependency graph from trusted business rules, detect conflicts and cycles, and execute each topological layer with a bounded executor. Preserve tool response order and IDs, propagate authenticated context across threads, and handle partial failures and idempotency at the service layer. Spring AI 2.1.0 provides the tool calling loop and `ToolCallback`; dependency-aware parallel scheduling is the responsibility of the application's orchestration layer.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html) — kiến trúc tool calling, `ToolCallingAdvisor`, `ToolDefinition` và trách nhiệm thực thi của ứng dụng.
-- [Spring AI 2.1.0 — ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html) — phản hồi tool call thô, `ToolCallingManager` và vòng điều phối thủ công.
-- [Spring AI 2.1.x — ToolCallback API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/ToolCallback.html) — hợp đồng gọi callback đồng bộ với JSON input và `ToolContext`.
-- [Spring AI 2.1.x — AssistantMessage.ToolCall API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/messages/AssistantMessage.ToolCall.html) — ID, tên và arguments của từng tool call.
-- [Spring AI — DefaultToolCallingManager source](https://github.com/spring-projects/spring-ai/blob/main/spring-ai-model/src/main/java/org/springframework/ai/model/tool/DefaultToolCallingManager.java) — implementation hiện tại duyệt tool call theo danh sách và gọi callback trong vòng lặp tuần tự; đây là chi tiết implementation, không phải cam kết concurrency của API công khai.
-- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html) — cấu hình executor, thread pool và giới hạn tác vụ.
+- [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html) — tool calling architecture, `ToolCallingAdvisor`, `ToolDefinition`, and application execution responsibilities.
+- [Spring AI 2.1.0 — ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html) — raw tool call responses, `ToolCallingManager`, and manual orchestration loop.
+- [Spring AI 2.1.x — ToolCallback API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/ToolCallback.html) — synchronous callback contract with JSON input and `ToolContext`.
+- [Spring AI 2.1.x — AssistantMessage.ToolCall API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/messages/AssistantMessage.ToolCall.html) — ID, name, and arguments of each tool call.
+- [Spring AI — DefaultToolCallingManager source](https://github.com/spring-projects/spring-ai/blob/main/spring-ai-model/src/main/java/org/springframework/ai/model/tool/DefaultToolCallingManager.java) — current implementation iterates tool calls in list order and invokes callbacks sequentially; this is an implementation detail, not a public API concurrency guarantee.
+- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html) — configuring executors, thread pools, and task bounds.

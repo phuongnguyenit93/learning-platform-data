@@ -1,37 +1,37 @@
-# Phụ thuộc bổ sung cho Reactor Test và kiểm thử WebFlux
+# Additional Dependencies for Reactor Test and WebFlux Testing
 
-Ứng dụng Spring WebFlux thường trả về `Mono<T>` hoặc `Flux<T>`. Khi kiểm thử, ta cần phân biệt hai việc: **xác minh chuỗi dữ liệu Reactive** và **gửi HTTP request qua ứng dụng WebFlux**. `reactor-test` cung cấp `StepVerifier`, `TestPublisher` và `PublisherProbe` để kiểm tra publisher; `WebTestClient` thuộc Spring Test để gọi endpoint; `spring-security-test` bổ sung các công cụ giả lập user/JWT/CSRF và tích hợp với Security WebFilter chain.
+Spring WebFlux applications typically return `Mono<T>` or `Flux<T>`. When testing, we need to distinguish two tasks: **verifying Reactive data streams** and **sending HTTP requests through a WebFlux application**. `reactor-test` provides `StepVerifier`, `TestPublisher`, and `PublisherProbe` to test publishers; `WebTestClient` belongs to Spring Test for calling endpoints; `spring-security-test` adds user/JWT/CSRF mocking utilities and integration with the Security WebFilter chain.
 
-Ba nhóm công cụ phối hợp nhưng không thay thế nhau. Có `reactor-test` không có nghĩa test đã chạy qua WebFlux router hoặc Spring Security. Có `WebTestClient` cũng không tự động cung cấp các API của `StepVerifier`. Bài này hướng dẫn chọn và khai báo đúng phụ thuộc, sau đó kết hợp chúng để kiểm thử Reactive service, HTTP endpoint và chính sách bảo mật.
+These three tool groups cooperate but do not replace each other. Having `reactor-test` does not mean a test runs through WebFlux routers or Spring Security. Having `WebTestClient` does not automatically provide `StepVerifier` APIs either. This lesson guides you through choosing and declaring the right dependencies, then combining them to test Reactive services, HTTP endpoints, and security policies.
 
-Nội dung thuộc chương **Phụ thuộc và phiên bản** của mô-đun **SPRING_SECURITY_TESTING**. Mô-đun tập trung kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên Servlet và Reactive, với `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, JWT/OAuth2/OIDC giả lập và các ca được phép hoặc bị từ chối.
+This content belongs to the **Dependencies and Versions** chapter of the **SPRING_SECURITY_TESTING** module. The module focuses on verifying authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive, with `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, mocked JWT/OAuth2/OIDC, and allowed or denied cases.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `reactor-test`, `spring-test` và `spring-security-test`.
-2. Khai báo `reactor-test` đúng scope trong Maven/Gradle và để BOM quản lý phiên bản cùng `reactor-core`.
-3. Dùng `StepVerifier` để xác minh tín hiệu `onNext`, `onError`, `onComplete`, cancellation và backpressure.
-4. Dùng `withVirtualTime` để kiểm tra operator có thời gian mà không phải chờ thời gian thực.
-5. Dùng `TestPublisher` để chủ động phát dữ liệu/lỗi và `PublisherProbe` để xác minh nhánh publisher đã được subscribe.
-6. Dùng `WebTestClient` với `@WebFluxTest` hoặc `@SpringBootTest` để kiểm thử HTTP.
-7. Kết hợp `mockUser()`, `mockJwt()` và `springSecurity()` để kiểm thử authorization trong Reactive pipeline.
-8. Nhận diện lỗi thường gặp do thiếu dependency, chọn sai web stack, thiếu security chain hoặc hiểu nhầm Reactor Context.
+1. Distinguish `reactor-test`, `spring-test`, and `spring-security-test`.
+2. Declare `reactor-test` in the proper scope in Maven/Gradle and let the BOM manage its version alongside `reactor-core`.
+3. Use `StepVerifier` to verify `onNext`, `onError`, `onComplete`, cancellation, and backpressure signals.
+4. Use `withVirtualTime` to test time-based operators without waiting in real time.
+5. Use `TestPublisher` to actively emit data/errors and `PublisherProbe` to verify publisher branches were subscribed to.
+6. Use `WebTestClient` with `@WebFluxTest` or `@SpringBootTest` for HTTP testing.
+7. Combine `mockUser()`, `mockJwt()`, and `springSecurity()` to test authorization in a Reactive pipeline.
+8. Recognize common errors caused by missing dependencies, choosing the wrong web stack, missing security chains, or misunderstanding the Reactor Context.
 
-## 2. Ba lớp công cụ: publisher, HTTP và security
+## 2. Three Layers of Tools: Publisher, HTTP, and Security
 
-| Công cụ | Artifact / package chính | Vai trò | Dùng khi |
+| Tool | Primary Artifact / Package | Role | When to Use |
 |---|---|---|---|
-| **Reactor Test** | `io.projectreactor:reactor-test`; `reactor.test.*` | Xác minh chuỗi `Mono`/`Flux`, điều khiển nguồn phát, thời gian ảo và kiểm tra nhánh publisher | Test service/operator Reactive trực tiếp |
-| **Spring Test** | `org.springframework:spring-test`; `org.springframework.test.web.reactive.server.WebTestClient` | Dựng test context và gửi request HTTP qua WebFlux test infrastructure hoặc server thật | Test endpoint, status, header và response body |
-| **Spring Security Test** | `org.springframework.security:spring-security-test`; `org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers` | Tạo principal/JWT/OAuth2/CSRF giả lập và tích hợp Security vào `WebTestClient` | Test authentication, authorization và bảo vệ request |
-| **JUnit Jupiter** | `org.junit.jupiter:junit-jupiter` | Phát hiện/chạy test method và assertion lifecycle | Tất cả test Java viết bằng JUnit 5 |
-| **Mockito** | `org.mockito:mockito-core` | Mock collaborator như repository/client | Cô lập logic service hoặc controller |
+| **Reactor Test** | `io.projectreactor:reactor-test`; `reactor.test.*` | Verifying `Mono`/`Flux` sequences, controlling emission sources, virtual time, and checking publisher branches | Testing Reactive services/operators directly |
+| **Spring Test** | `org.springframework:spring-test`; `org.springframework.test.web.reactive.server.WebTestClient` | Building the test context and sending HTTP requests through WebFlux test infrastructure or a real server | Testing endpoints, statuses, headers, and response bodies |
+| **Spring Security Test** | `org.springframework.security:spring-security-test`; `org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers` | Creating mocked principals/JWTs/OAuth2/CSRF and integrating Security into `WebTestClient` | Testing authentication, authorization, and request protection |
+| **JUnit Jupiter** | `org.junit.jupiter:junit-jupiter` | Discovering/running test methods and assertion lifecycle | All Java tests written with JUnit 5 |
+| **Mockito** | `org.mockito:mockito-core` | Mocking collaborators such as repositories/clients | Isolating service or controller logic |
 
-`reactor-test` kiểm tra **publisher-level behavior**. `WebTestClient` kiểm tra **HTTP-level behavior**. `spring-security-test` chuẩn bị danh tính và cấu hình hỗ trợ kiểm thử bảo mật.
+`reactor-test` tests **publisher-level behavior**. `WebTestClient` tests **HTTP-level behavior**. `spring-security-test` prepares identities and configuration supporting security tests.
 
-Sơ đồ quan hệ:
+Relationship diagram:
 
 ```mermaid
 flowchart TD
@@ -46,41 +46,41 @@ flowchart TD
     I --> J[Mono / Flux response]
 ```
 
-**Chọn đúng công cụ theo câu hỏi:**
+**Choose the right tool by question:**
 
-- “Publisher có phát đúng giá trị, lỗi và tín hiệu kết thúc không?” → `StepVerifier`.
-- “Nhánh `switchIfEmpty` có thực sự được gọi không?” → `PublisherProbe`.
-- “Tôi muốn tự phát dữ liệu theo từng bước để kiểm tra backpressure hoặc lỗi?” → `TestPublisher`.
-- “Endpoint có trả `403` cho user thiếu quyền không?” → `WebTestClient` + Spring Security Test.
-- “JWT giả lập có đủ scope để đi qua rule không?” → `mockJwt()` + `WebTestClient`.
+- "Does the publisher emit the expected values, errors, and completion signals?" → `StepVerifier`.
+- "Was the `switchIfEmpty` branch actually subscribed to?" → `PublisherProbe`.
+- "Do I want to manually emit data step by step to test backpressure or errors?" → `TestPublisher`.
+- "Does the endpoint return `403` for a user lacking permissions?" → `WebTestClient` + Spring Security Test.
+- "Does a mocked JWT have sufficient scope to pass the rule?" → `mockJwt()` + `WebTestClient`.
 
-`StepVerifier` không chạy HTTP filter chain. `WebTestClient` không thay thế việc kiểm tra publisher ở mức service. Nếu mục tiêu là xác minh cả hai lớp, hãy viết các test riêng ở đúng ranh giới.
+`StepVerifier` does not execute the HTTP filter chain. `WebTestClient` does not replace publisher testing at the service level. If the goal is to verify both layers, write separate tests at the proper boundaries.
 
-## 3. Khi nào cần thêm `reactor-test`?
+## 3. When Do You Need to Add `reactor-test`?
 
-Các kiểu `Mono`, `Flux` và operator cơ bản thuộc Reactor Core. Các tiện ích chuyên dụng để kiểm thử nằm trong artifact riêng `reactor-test`.
+`Mono`, `Flux`, and core operators belong to Reactor Core. Specialized testing utilities live in a separate artifact, `reactor-test`.
 
-| API | Package | Chức năng |
+| API | Package | Function |
 |---|---|---|
-| `StepVerifier` | `reactor.test.StepVerifier` | Viết kịch bản expectation cho các tín hiệu của publisher |
-| `StepVerifierOptions` | `reactor.test.StepVerifierOptions` | Đặt tên scenario, cấu hình verifier |
-| `TestPublisher` | `reactor.test.publisher.TestPublisher` | Chủ động phát `onNext`, `onError`, `onComplete` |
-| `PublisherProbe` | `reactor.test.publisher.PublisherProbe` | Theo dõi subscription, request, cancellation của nhánh publisher |
-| `VirtualTimeScheduler` | `reactor.test.scheduler.VirtualTimeScheduler` | Điều khiển đồng hồ ảo cho operator dựa trên scheduler |
+| `StepVerifier` | `reactor.test.StepVerifier` | Writes expectation scripts for publisher signals |
+| `StepVerifierOptions` | `reactor.test.StepVerifierOptions` | Names scenarios and configures the verifier |
+| `TestPublisher` | `reactor.test.publisher.TestPublisher` | Programmatically emits `onNext`, `onError`, `onComplete` |
+| `PublisherProbe` | `reactor.test.publisher.PublisherProbe` | Tracks subscription, requests, and cancellation of a publisher branch |
+| `VirtualTimeScheduler` | `reactor.test.scheduler.VirtualTimeScheduler` | Controls a virtual clock for scheduler-based operators |
 
-Nếu test source import `reactor.test.StepVerifier` nhưng compiler báo không tìm thấy package, cần bổ sung `reactor-test` vào **test classpath**. Dependency runtime `spring-boot-starter-webflux` cung cấp Reactor Core cho ứng dụng nhưng không nên được coi là bằng chứng rằng toàn bộ API kiểm thử Reactor đã có mặt.
+If test sources import `reactor.test.StepVerifier` and the compiler reports the package does not exist, add `reactor-test` to the **test classpath**. The runtime dependency `spring-boot-starter-webflux` provides Reactor Core to the application, but should not be assumed to include the Reactor testing APIs.
 
-`WebTestClient` lại đến từ `spring-test` và có thể được Spring Boot auto-configure trong WebFlux test. Chỉ test HTTP đơn thuần không nhất thiết cần `StepVerifier`; thêm `reactor-test` khi test cần các API của Reactor Test.
+`WebTestClient`, on the other hand, comes from `spring-test` and can be auto-configured by Spring Boot in WebFlux tests. Pure HTTP tests do not necessarily need `StepVerifier`; add `reactor-test` when tests use Reactor Test APIs.
 
-## 4. Khai báo dependency trên Spring Boot 3.x
+## 4. Declaring Dependencies on Spring Boot 3.x
 
 ### 4.1. Maven
 
-Ví dụ ứng dụng Spring Boot 3.x sử dụng WebFlux và Spring Security:
+Example Spring Boot 3.x application using WebFlux and Spring Security:
 
 ```xml
 <dependencies>
-    <!-- Runtime: WebFlux và Reactor Core -->
+    <!-- Runtime: WebFlux and Reactor Core -->
     <dependency>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-webflux</artifactId>
@@ -99,7 +99,7 @@ Ví dụ ứng dụng Spring Boot 3.x sử dụng WebFlux và Spring Security:
         <scope>test</scope>
     </dependency>
 
-    <!-- Security mockUser(), mockJwt(), csrf() cho WebTestClient -->
+    <!-- Security mockUser(), mockJwt(), csrf() for WebTestClient -->
     <dependency>
         <groupId>org.springframework.security</groupId>
         <artifactId>spring-security-test</artifactId>
@@ -115,7 +115,7 @@ Ví dụ ứng dụng Spring Boot 3.x sử dụng WebFlux và Spring Security:
 </dependencies>
 ```
 
-Nếu project có Spring Boot parent hoặc import `spring-boot-dependencies` BOM, không cần tự gắn version riêng cho `reactor-test`. Boot quản lý phiên bản Reactor tương thích với bộ dependency của ứng dụng.
+If the project uses the Spring Boot parent or imports the `spring-boot-dependencies` BOM, you do not need to set an explicit version for `reactor-test`. Boot manages a Reactor version compatible with the application's dependency set.
 
 ### 4.2. Gradle Kotlin DSL
 
@@ -135,7 +135,7 @@ tasks.test {
 }
 ```
 
-Với Groovy DSL (`build.gradle`):
+With Groovy DSL (`build.gradle`):
 
 ```groovy
 dependencies {
@@ -153,17 +153,17 @@ tasks.named('test', Test) {
 }
 ```
 
-Các ví dụ giả định plugin Spring Boot/dependency management đã được áp dụng. Đặt `reactor-test` trong `testImplementation`, không phải `implementation`, vì đây là thư viện phục vụ test.
+These examples assume the Spring Boot plugin/dependency management is already applied. Place `reactor-test` in `testImplementation`, not `implementation`, since it is a testing library.
 
-## 5. Spring Boot 4.x: starter WebFlux test theo module
+## 5. Spring Boot 4.x: Modular WebFlux Test Starters
 
-Boot 4 tách các test starter theo công nghệ. Với ứng dụng WebFlux, bộ khai báo thường gồm:
+Boot 4 splits test starters by technology. For a WebFlux application, the declaration set typically includes:
 
-- `spring-boot-starter-webflux` cho runtime.
-- `spring-boot-starter-webflux-test` cho hạ tầng test WebFlux.
-- `spring-boot-starter-security-test` cho Spring Security Test.
-- `spring-boot-starter-test` cho các thư viện kiểm thử chung.
-- `io.projectreactor:reactor-test` khi test sử dụng `StepVerifier`, `TestPublisher` hoặc `PublisherProbe`.
+- `spring-boot-starter-webflux` for runtime.
+- `spring-boot-starter-webflux-test` for WebFlux test infrastructure.
+- `spring-boot-starter-security-test` for Spring Security Test.
+- `spring-boot-starter-test` for common testing libraries.
+- `io.projectreactor:reactor-test` when tests use `StepVerifier`, `TestPublisher`, or `PublisherProbe`.
 
 Maven:
 
@@ -220,23 +220,23 @@ tasks.test {
 }
 ```
 
-Boot BOM quản lý phiên bản của starter và Reactor. Dù starter WebFlux test có thể đưa một số test infrastructure vào classpath, khai báo trực tiếp `reactor-test` giúp thể hiện rõ test source sử dụng API Reactor nào và bảo đảm dependency được quản lý có chủ đích.
+The Boot BOM manages the versions of the starters and Reactor. Even though the WebFlux test starter may bring some test infrastructure onto the classpath, declaring `reactor-test` explicitly makes clear which Reactor APIs test sources use and ensures the dependency is intentionally managed.
 
-### 5.1. Boot 3.x và Boot 4.x khác nhau ở đâu?
+### 5.1. How Do Boot 3.x and Boot 4.x Differ?
 
-| Thành phần | Boot 3.x | Boot 4.x |
+| Component | Boot 3.x | Boot 4.x |
 |---|---|---|
 | WebFlux runtime | `spring-boot-starter-webflux` | `spring-boot-starter-webflux` |
-| Test WebFlux | `spring-boot-starter-test` cùng WebFlux test infrastructure | `spring-boot-starter-webflux-test` |
-| Test Security | `org.springframework.security:spring-security-test` | `spring-boot-starter-security-test` |
+| WebFlux testing | `spring-boot-starter-test` with WebFlux test infrastructure | `spring-boot-starter-webflux-test` |
+| Security testing | `org.springframework.security:spring-security-test` | `spring-boot-starter-security-test` |
 | Reactor Test | `io.projectreactor:reactor-test` | `io.projectreactor:reactor-test` |
-| Test client | `WebTestClient` từ Spring Test | `WebTestClient` từ Spring Test, được Boot test starter cấu hình |
+| Test client | `WebTestClient` from Spring Test | `WebTestClient` from Spring Test, configured by the Boot test starter |
 
-Khi nâng Boot, kiểm tra package của `@WebFluxTest`, `@AutoConfigureWebTestClient` và các annotation Boot test khác theo đúng dòng. Các API của Reactor như `StepVerifier` vẫn thuộc `reactor-test`; chúng không chuyển thành API của Boot.
+When upgrading Boot, check the packages of `@WebFluxTest`, `@AutoConfigureWebTestClient`, and other Boot test annotations for the matching line. Reactor APIs such as `StepVerifier` still belong to `reactor-test`; they do not become Boot APIs.
 
-## 6. Dự án không dùng Spring Boot
+## 6. Projects Not Using Spring Boot
 
-Với Spring Framework thuần, khai báo các dependency trực tiếp và quản lý version bằng BOM/constraints tương thích:
+With plain Spring Framework, declare dependencies directly and manage versions using compatible BOMs/constraints:
 
 ```kotlin
 dependencies {
@@ -256,13 +256,13 @@ tasks.test {
 }
 ```
 
-Ví dụ trên chỉ tập trung vào các thư viện liên quan. Ứng dụng thực tế còn cần Reactor Core, Spring Context và các module runtime khác phù hợp. Nên dùng BOM của Spring Framework, Spring Security và Reactor để tránh `reactor-test` lệch version với `reactor-core`.
+The example above focuses only on the relevant libraries. A real application also needs Reactor Core, Spring Context, and other appropriate runtime modules. Use Spring Framework, Spring Security, and Reactor BOMs to keep `reactor-test` from drifting out of sync with `reactor-core`.
 
-## 7. `StepVerifier`: kiểm tra tín hiệu Mono/Flux
+## 7. `StepVerifier`: Checking `Mono`/`Flux` Signals
 
-Reactive stream là chuỗi tín hiệu, không phải một giá trị trả về đồng bộ. `StepVerifier` subscribe vào publisher, so sánh các tín hiệu nhận được với expectation đã khai báo, rồi kích hoạt xác minh bằng `verify()` hoặc shortcut như `verifyComplete()`.
+A Reactive stream is a sequence of signals, not a synchronous return value. `StepVerifier` subscribes to the publisher, compares received signals against declared expectations, and triggers verification via `verify()` or shortcuts such as `verifyComplete()`.
 
-Ví dụ service trả danh sách mã báo cáo dưới dạng `Flux<String>`:
+Example service returning a list of report codes as `Flux<String>`:
 
 ```java
 Flux<String> reportCodes() {
@@ -292,7 +292,7 @@ class ReportServiceTest {
 }
 ```
 
-### 7.1. Kiểm tra lỗi
+### 7.1. Checking Errors
 
 ```java
 @Test
@@ -306,7 +306,7 @@ void emitsAccessError() {
 }
 ```
 
-Có thể kiểm tra kiểu ngoại lệ bằng `expectError(IllegalStateException.class)`, hoặc kiểm tra điều kiện chi tiết với `expectErrorSatisfies`:
+You can check the exception type using `expectError(IllegalStateException.class)`, or assert detailed conditions with `expectErrorSatisfies`:
 
 ```java
 StepVerifier.create(result)
@@ -318,9 +318,9 @@ StepVerifier.create(result)
         .verify();
 ```
 
-### 7.2. Kiểm tra cancellation và backpressure
+### 7.2. Checking Cancellation and Backpressure
 
-`StepVerifier` có thể điều khiển demand để xác minh publisher không phát quá số phần tử mà subscriber yêu cầu:
+`StepVerifier` can control demand to verify a publisher does not emit more elements than the subscriber requests:
 
 ```java
 @Test
@@ -336,11 +336,11 @@ void emitsOnlyWhenRequested() {
 }
 ```
 
-Test này bắt đầu với demand bằng 0, yêu cầu từng phần tử và cuối cùng cancel. Nó hữu ích khi kiểm tra publisher tự viết hoặc operator có liên quan đến backpressure. Không cần viết test backpressure cho mọi service đơn giản; chỉ tập trung vào nơi hành vi demand là một phần hợp đồng của API.
+This test starts with zero demand, requests elements one by one, and finally cancels. It is useful when testing custom publishers or operators involving backpressure. There is no need to write backpressure tests for every simple service; focus on places where demand behavior is part of the API contract.
 
-### 7.3. Đặt timeout cho verify
+### 7.3. Setting a Timeout on `verify`
 
-Các phương thức `verify()` mặc định có thể chờ không giới hạn. Nếu publisher không phát tín hiệu kết thúc, test có thể treo. Có thể đặt timeout cho từng test:
+Default `verify()` methods may wait indefinitely. If a publisher never emits a terminal signal, the test can hang. You can set a per-test timeout:
 
 ```java
 StepVerifier.create(result)
@@ -349,11 +349,11 @@ StepVerifier.create(result)
         .verify(Duration.ofSeconds(2));
 ```
 
-Hoặc dùng `verify(Duration)` sau terminal expectation. Việc đặt timeout mặc định toàn cục bằng `StepVerifier.setDefaultTimeout(...)` cũng có thể áp dụng cho suite, nhưng đó là state dùng chung; hãy reset nếu test thay đổi cấu hình này.
+Or use `verify(Duration)` after terminal expectations. Setting a global default timeout via `StepVerifier.setDefaultTimeout(...)` also works for a suite, but that is shared state; reset it if a test modifies this setting.
 
-## 8. Virtual time: kiểm tra delay mà không chờ thời gian thật
+## 8. Virtual Time: Testing Delays Without Waiting in Real Time
 
-Các operator như `Mono.delay`, `Flux.interval`, `delayElements`, `timeout` phụ thuộc scheduler và thời gian. Nếu test chờ một khoảng dài theo thời gian thực, suite sẽ chậm. `StepVerifier.withVirtualTime` tạo môi trường scheduler ảo để test chủ động tiến đồng hồ.
+Operators such as `Mono.delay`, `Flux.interval`, `delayElements`, and `timeout` depend on schedulers and time. If tests wait for long durations in real time, the suite becomes slow. `StepVerifier.withVirtualTime` creates a virtual scheduler environment so the test can advance the clock programmatically.
 
 ```java
 @Test
@@ -367,9 +367,9 @@ void emitsAfterOneDayWithoutWaitingOneDay() {
 }
 ```
 
-**Publisher phải được tạo bên trong Supplier** của `withVirtualTime`. Không tạo `Mono.delay(...)` trước rồi trả biến đã tạo từ lambda, vì scheduler ảo có thể chưa được kích hoạt lúc operator được khởi tạo.
+**The publisher must be created inside the `Supplier`** passed to `withVirtualTime`. Do not construct `Mono.delay(...)` beforehand and return the pre-created variable from the lambda, because the virtual scheduler may not yet be active when the operator initializes.
 
-Ví dụ sai:
+Wrong example:
 
 ```java
 Mono<Long> delayed = Mono.delay(Duration.ofHours(1));
@@ -380,7 +380,7 @@ StepVerifier.withVirtualTime(() -> delayed)
         .verifyComplete();
 ```
 
-Ví dụ đúng:
+Right example:
 
 ```java
 StepVerifier.withVirtualTime(() -> Mono.delay(Duration.ofHours(1)))
@@ -389,13 +389,13 @@ StepVerifier.withVirtualTime(() -> Mono.delay(Duration.ofHours(1)))
         .verifyComplete();
 ```
 
-Dùng `expectNoEvent` khi muốn khẳng định không có tín hiệu nào trong khoảng thời gian; nó tính cả subscription là event, vì vậy thường đặt `expectSubscription()` trước. Dùng `thenAwait` khi chỉ cần tiến đồng hồ và chờ publisher phát tín hiệu.
+Use `expectNoEvent` when asserting no signals arrive within a time window; it counts subscription itself as an event, so `expectSubscription()` is usually placed beforehand. Use `thenAwait` when you simply want to advance the clock and wait for the publisher to emit signals.
 
-Virtual time không điều khiển được mọi scheduler tùy biến hoặc timer đã khởi tạo bên ngoài supplier. Nếu code tạo scheduler riêng, kiểm tra cách truyền scheduler vào operator và cung cấp scheduler ảo tương ứng.
+Virtual time cannot control custom schedulers or timers instantiated outside the supplier. If code creates its own scheduler, check how the scheduler is passed into operators and supply an appropriate virtual scheduler.
 
-## 9. `TestPublisher`: chủ động điều khiển dữ liệu đầu vào
+## 9. `TestPublisher`: Programmatically Controlling Input Data
 
-`TestPublisher` là publisher dành cho test, cho phép test phát `onNext`, `onComplete` hoặc `onError` vào đúng thời điểm cần thiết. Nó phù hợp khi test một operator hoặc service cần phản ứng với dữ liệu đến chậm, lỗi giữa chừng hay cancellation.
+`TestPublisher` is a publisher built for testing, allowing a test to emit `onNext`, `onComplete`, or `onError` at the exact moment needed. It fits when testing an operator or service that must react to delayed emissions, mid-stream errors, or cancellation.
 
 ```java
 @Test
@@ -412,7 +412,7 @@ void handlesValuesAndCompletion() {
 }
 ```
 
-Có thể điều khiển tín hiệu riêng biệt:
+Signals can also be controlled individually:
 
 ```java
 @Test
@@ -428,7 +428,7 @@ void handlesLateError() {
 }
 ```
 
-### 9.1. Kiểm tra demand và subscriber
+### 9.1. Verifying Demand and Subscribers
 
 ```java
 @Test
@@ -447,13 +447,13 @@ void sourceReceivesDemand() {
 }
 ```
 
-`TestPublisher.create()` tạo publisher tuân thủ Reactive Streams. API `createNoncompliant(...)` cho phép mô phỏng publisher vi phạm một số quy tắc, chẳng hạn phát vượt demand hoặc phát null. Chỉ dùng nguồn không tuân thủ khi đang kiểm tra khả năng chống lỗi của operator hoặc adapter; không dùng nó như nguồn mặc định cho test thông thường.
+`TestPublisher.create()` creates a Reactive Streams-compliant publisher. The `createNoncompliant(...)` API lets you simulate a publisher violating certain rules, such as over-emitting beyond demand or emitting nulls. Only use a noncompliant source when testing fault tolerance of operators or adapters; do not use it as the default source for ordinary tests.
 
-## 10. `PublisherProbe`: xác minh nhánh xử lý đã được sử dụng
+## 10. `PublisherProbe`: Verifying Which Execution Branch Was Used
 
-Một số publisher có thể cùng phát ra `Mono.empty()`, vì vậy chỉ kiểm tra output không đủ biết nhánh nào đã chạy. `PublisherProbe` theo dõi publisher có được subscribe, request hoặc cancel hay không.
+Several publishers may all emit `Mono.empty()`, so checking output alone is not enough to tell which branch ran. `PublisherProbe` tracks whether a publisher was subscribed to, requested from, or cancelled.
 
-Ví dụ service có fallback khi repository không tìm thấy dữ liệu:
+Example of a service falling back when a repository finds no data:
 
 ```java
 @Test
@@ -473,7 +473,7 @@ void fallbackIsUsedWhenPrimaryIsEmpty() {
 }
 ```
 
-Nếu nhánh fallback không nên chạy:
+When the fallback branch should not run:
 
 ```java
 @Test
@@ -492,13 +492,13 @@ void fallbackIsNotUsedWhenPrimaryHasValue() {
 }
 ```
 
-`PublisherProbe` hữu ích để kiểm tra đường đi điều khiển. Nó không thay thế assertion về dữ liệu đầu ra; nên kiểm tra cả kết quả publisher lẫn trạng thái probe.
+`PublisherProbe` is useful for verifying control flow paths. It does not replace output assertions; verify both the publisher's output and the probe's state.
 
-## 11. Kiểm tra Reactor Context và Reactive SecurityContext
+## 11. Testing Reactor Context and Reactive SecurityContext
 
-Trong ứng dụng Reactive, thông tin theo request được truyền qua **Reactor Context**. Spring Security WebFlux dùng cơ chế này để cung cấp `SecurityContext` cho pipeline. Không nên dựa vào giả định rằng `SecurityContextHolder` kiểu ThreadLocal luôn chứa user hiện tại như trong Servlet.
+In Reactive applications, per-request data is propagated through the **Reactor Context**. Spring Security WebFlux uses this mechanism to supply `SecurityContext` to the pipeline. You should not rely on the assumption that a `ThreadLocal`-based `SecurityContextHolder` always holds the current user as in Servlet.
 
-Có thể đọc authentication từ `ReactiveSecurityContextHolder` bên trong publisher:
+Authentication can be read from `ReactiveSecurityContextHolder` inside a publisher:
 
 ```java
 Mono<String> currentUsername =
@@ -506,7 +506,7 @@ Mono<String> currentUsername =
                 .map(context -> context.getAuthentication().getName());
 ```
 
-Trong unit test, có thể đặt authentication vào Reactor Context:
+In a unit test, authentication can be placed into the Reactor Context:
 
 ```java
 @Test
@@ -526,19 +526,19 @@ void readsAuthenticationFromReactorContext() {
 }
 ```
 
-Đây là test publisher-level cho cách đọc Reactor Context. Nó không chạy WebFlux Security WebFilter chain. Để xác minh request HTTP được xác thực và phân quyền, dùng `WebTestClient` cùng `spring-security-test` như phần tiếp theo.
+This is a publisher-level test for reading the Reactor Context. It does not run the WebFlux Security WebFilter chain. To verify HTTP requests are authenticated and authorized, use `WebTestClient` with `spring-security-test` as shown next.
 
-## 12. Kiểm thử HTTP WebFlux bằng WebTestClient
+## 12. WebFlux HTTP Testing with `WebTestClient`
 
-`WebTestClient` thuộc Spring Test. Với ứng dụng WebFlux, nó có thể gắn vào `ApplicationContext` hoặc gửi request đến server thật. Khi dùng mock environment, không cần mở cổng HTTP.
+`WebTestClient` belongs to Spring Test. In WebFlux applications, it can bind to an `ApplicationContext` or send requests to a real server. When using a mock environment, no HTTP port needs to be opened.
 
-### 12.1. WebFlux test slice
+### 12.1. WebFlux Test Slice
 
-`@WebFluxTest` nạp hạ tầng WebFlux và giới hạn phạm vi bean được scan. Nó thường phù hợp khi muốn kiểm tra một controller/handler. Nếu controller cần service collaborator, cung cấp mock bean bằng API phù hợp với phiên bản Spring đang dùng.
+`@WebFluxTest` loads WebFlux infrastructure and limits the scope of scanned beans. It usually fits when testing a single controller/handler. If the controller requires service collaborators, supply mock beans using the API matching your Spring version.
 
-**Security configuration tùy chỉnh cần được import rõ ràng.** WebFlux test slice không tự động phát hiện mọi bean `SecurityWebFilterChain` trong ứng dụng. Có thể dùng `@Import(SecurityConfig.class)` hoặc test context rộng hơn khi cần kiểm tra chính sách thật.
+**Custom security configuration must be imported explicitly.** The WebFlux test slice does not automatically detect every `SecurityWebFilterChain` bean in the application. You can use `@Import(SecurityConfig.class)` or a broader test context when testing real policies.
 
-Ví dụ khung test Boot 3.x:
+Boot 3.x test skeleton example:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -566,17 +566,17 @@ class ReportControllerTest {
 }
 ```
 
-Với Boot 4.x, kiểm tra package của `@WebFluxTest` và starter test theo module WebFlux. Ví dụ import theo Boot 4:
+For Boot 4.x, check the `@WebFluxTest` package and the WebFlux module's test starter. Example import for Boot 4:
 
 ```java
 import org.springframework.boot.webflux.test.autoconfigure.WebFluxTest;
 ```
 
-Chỉ dùng import tương ứng với version trong dự án; không trộn package Boot 3.x và Boot 4.x trong cùng một lớp.
+Use only the import matching your project's version; do not mix Boot 3.x and Boot 4.x packages in the same class.
 
-### 12.2. Gắn Security support vào WebTestClient thủ công
+### 12.2. Manually Wiring Security Support into `WebTestClient`
 
-Khi tự tạo client từ `ApplicationContext`, tích hợp security bằng `springSecurity()`:
+When building the client manually from `ApplicationContext`, integrate security with `springSecurity()`:
 
 ```java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.springSecurity;
@@ -587,29 +587,29 @@ WebTestClient client = WebTestClient.bindToApplicationContext(context)
         .build();
 ```
 
-Đảm bảo context chứa `SecurityWebFilterChain` đang được kiểm thử. Nếu dùng Boot auto-configuration và inject `WebTestClient`, hãy kiểm tra cấu hình security có được nạp; không cần áp dụng configurer thủ công thêm một lần nếu client đã được cấu hình phù hợp.
+Ensure the context contains the `SecurityWebFilterChain` under test. If using Boot auto-configuration and injecting `WebTestClient`, check that the security config is loaded; you do not need to manually re-apply the configurer if the client is already properly configured.
 
-## 13. Kết hợp WebTestClient với Spring Security Test
+## 13. Combining `WebTestClient` with Spring Security Test
 
-Spring Security Test cung cấp các mutator Reactive trong:
+Spring Security Test provides Reactive mutators in:
 
 ```java
 org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers
 ```
 
-Các helper phổ biến:
+Common helpers:
 
-| Helper | Ý nghĩa |
+| Helper | Meaning |
 |---|---|
-| `mockUser("lan")` | Gắn user giả lập vào Reactive exchange |
-| `mockJwt()` | Gắn JWT authentication giả lập |
-| `mockOpaqueToken()` | Gắn opaque-token authentication giả lập |
-| `mockOAuth2Login()` | Mô phỏng OAuth2 Login |
-| `mockOidcLogin()` | Mô phỏng OIDC Login |
-| `csrf()` | Thêm CSRF token cho request |
-| `springSecurity()` | Tích hợp Spring Security vào WebTestClient builder |
+| `mockUser("lan")` | Attaches a mocked user to the Reactive exchange |
+| `mockJwt()` | Attaches a mocked JWT authentication |
+| `mockOpaqueToken()` | Attaches a mocked opaque-token authentication |
+| `mockOAuth2Login()` | Simulates OAuth2 Login |
+| `mockOidcLogin()` | Simulates OIDC Login |
+| `csrf()` | Adds a CSRF token to the request |
+| `springSecurity()` | Integrates Spring Security into the `WebTestClient` builder |
 
-### 13.1. Kiểm tra role với mockUser
+### 13.1. Checking Roles with `mockUser`
 
 ```java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockUser;
@@ -631,9 +631,9 @@ void adminCanAccessAdminEndpoint() {
 }
 ```
 
-Giả định endpoint yêu cầu `ROLE_ADMIN` và response thành công là `200`. `mockUser()` không thực hiện login thật; nó tạo authentication phục vụ test authorization.
+Assumes the endpoint requires `ROLE_ADMIN` and returns `200` on success. `mockUser()` does not perform a real login; it creates an authentication for authorization testing.
 
-### 13.2. Kiểm tra scope với mockJwt
+### 13.2. Checking Scopes with `mockJwt`
 
 ```java
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -659,11 +659,11 @@ void jwtWithoutRequiredScopeIsDenied() {
 }
 ```
 
-Các test này kiểm tra authorization với một JWT authentication giả lập. Chúng **không** xác minh chữ ký token, JWK, issuer, audience, expiration hoặc kết nối identity provider. Muốn kiểm tra token thật, cần test riêng đi qua `ReactiveJwtDecoder` và validator, hoặc integration test với issuer/JWK test phù hợp.
+These tests verify authorization with a mocked JWT authentication. They **do not** verify token signatures, JWK, issuer, audience, expiration, or identity provider connectivity. To verify real tokens, write separate tests going through `ReactiveJwtDecoder` and validators, or integration tests with an appropriate test issuer/JWK.
 
-### 13.3. CSRF cho request thay đổi dữ liệu
+### 13.3. CSRF for State-Changing Requests
 
-Khi ứng dụng WebFlux bật CSRF cho endpoint POST, có thể thêm token bằng mutator:
+When a WebFlux application enables CSRF for POST endpoints, you can attach a token with the mutator:
 
 ```java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.csrf;
@@ -675,39 +675,39 @@ client.mutateWith(mockUser("admin").roles("ADMIN"))
         .expectStatus().isCreated();
 ```
 
-Để chứng minh CSRF đang bảo vệ endpoint, viết thêm ca thiếu token hoặc token sai và xác nhận bị từ chối. Không mặc định rằng mọi API stateless Bearer token đều bật CSRF; expectation phải khớp cấu hình thực tế.
+To prove CSRF protects the endpoint, write an additional case with a missing or invalid token and confirm it is rejected. Do not assume every stateless Bearer-token API enables CSRF; expectations must match actual configuration.
 
-## 14. Chọn cấp độ kiểm thử cho WebFlux
+## 14. Choosing the Testing Level for WebFlux
 
-| Mục tiêu | Công cụ phù hợp | Những gì được kiểm tra |
+| Goal | Suitable Tool | What Is Verified |
 |---|---|---|
-| Logic map/filter/flatMap của service | JUnit + `StepVerifier` | Giá trị, lỗi, completion, cancellation và demand |
-| Delay/retry/timeout | `StepVerifier.withVirtualTime` | Thời gian logic mà không chờ thật |
-| Nhánh fallback hoặc publisher thay thế | `PublisherProbe` | Publisher nào được subscribe/request |
-| Nguồn dữ liệu phát theo kịch bản | `TestPublisher` | Tín hiệu đến muộn, lỗi, backpressure |
-| HTTP endpoint, status, body | `WebTestClient` | WebFlux handler/router và HTTP behavior |
-| HTTP authentication/authorization | `WebTestClient` + `spring-security-test` | SecurityWebFilterChain, principal, authority và response |
-| Token validation thật | Integration test với decoder/issuer | Chữ ký, claim, issuer, audience, expiration và cấu hình xác thực |
+| Service `map`/`filter`/`flatMap` logic | JUnit + `StepVerifier` | Values, errors, completion, cancellation, and demand |
+| Delay/retry/timeout | `StepVerifier.withVirtualTime` | Time logic without waiting in real time |
+| Fallback branch or alternate publisher | `PublisherProbe` | Which publisher was subscribed to/requested |
+| Scripted data source | `TestPublisher` | Delayed signals, errors, backpressure |
+| HTTP endpoint, status, body | `WebTestClient` | WebFlux handler/router and HTTP behavior |
+| HTTP authentication/authorization | `WebTestClient` + `spring-security-test` | `SecurityWebFilterChain`, principal, authorities, and response |
+| Real token validation | Integration test with decoder/issuer | Signatures, claims, issuer, audience, expiration, and auth config |
 
-Không cần dùng `StepVerifier` để kiểm tra status của endpoint HTTP; `WebTestClient` đã có `expectStatus()`, `expectHeader()`, `expectBody()`. Ngược lại, không dùng `WebTestClient` chỉ để kiểm tra một `Flux` thuần không đi qua web stack.
+You do not need `StepVerifier` to check the status of an HTTP endpoint; `WebTestClient` already provides `expectStatus()`, `expectHeader()`, and `expectBody()`. Conversely, do not use `WebTestClient` merely to test a plain `Flux` that does not pass through the web stack.
 
-## 15. Lỗi thường gặp và cách khắc phục
+## 15. Common Errors and Remedies
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Không tìm thấy `reactor.test.StepVerifier` | Thiếu `reactor-test` trong test classpath | Thêm `testImplementation`/`<scope>test</scope>` |
-| `WebTestClient` không resolve | Thiếu Spring Test/WebFlux test infrastructure | Kiểm tra `spring-test` hoặc WebFlux test starter |
-| `mockUser()`/ `mockJwt()` không resolve | Thiếu Spring Security Test hoặc import sai package | Kiểm tra `spring-security-test` và `SecurityMockServerConfigurers` |
-| WebFlux slice trả `200` khi thiếu quyền | Security config không được nạp hoặc chain không tham gia | `@Import(ReactiveSecurityConfig.class)`, kiểm tra `springSecurity()` |
-| Test dùng WebFlux nhưng Boot dựng MVC context | Cả MVC và WebFlux cùng có trên classpath; MVC được ưu tiên | Chỉ giữ web stack cần thiết hoặc đặt `spring.main.web-application-type=reactive` cho test phù hợp |
-| `@WebFluxTest` không tìm thấy functional route | Slice không tự phát hiện mọi `RouterFunction` | Import router hoặc dùng `@SpringBootTest` |
-| Test treo ở `verify()` | Publisher không kết thúc hoặc thiếu demand/tín hiệu | Dùng `verify(Duration)`, kiểm tra subscription/request và terminal event |
-| Virtual time không chạy | Publisher/operator được tạo trước khi virtual scheduler được cài | Tạo toàn bộ timed publisher trong Supplier |
-| Test kỳ vọng user qua `SecurityContextHolder` nhưng không thấy | Reactive Security dùng Reactor Context | Dùng `ReactiveSecurityContextHolder` hoặc WebTestClient mutator |
-| JWT mock xanh nhưng token thật bị từ chối | Mock bỏ qua bước decoder/validator | Viết integration test với decoder/token thật |
-| Test context không khởi động sau nâng Boot | Starter/package test thay đổi | Kiểm tra WebFlux test starter, annotation package và dependency tree |
+| `reactor.test.StepVerifier` not found | Missing `reactor-test` on test classpath | Add `testImplementation`/`<scope>test</scope>` |
+| `WebTestClient` does not resolve | Missing Spring Test/WebFlux test infrastructure | Check `spring-test` or WebFlux test starter |
+| `mockUser()` / `mockJwt()` do not resolve | Missing Spring Security Test or wrong package import | Check `spring-security-test` and `SecurityMockServerConfigurers` |
+| WebFlux slice returns `200` when lacking permissions | Security config not loaded or chain not participating | `@Import(ReactiveSecurityConfig.class)`, check `springSecurity()` |
+| Test intends WebFlux but Boot starts MVC context | Both MVC and WebFlux are on the classpath; MVC takes precedence | Keep only the needed web stack or set `spring.main.web-application-type=reactive` for appropriate tests |
+| `@WebFluxTest` does not find functional routes | Slice does not auto-detect all `RouterFunction`s | Import the router or use `@SpringBootTest` |
+| Test hangs at `verify()` | Publisher never completes or lacks demand/signals | Use `verify(Duration)`, check subscription/request and terminal events |
+| Virtual time does not advance | Publisher/operator created before virtual scheduler was installed | Create the entire timed publisher inside the `Supplier` |
+| Test expects user via `SecurityContextHolder` but finds none | Reactive Security uses Reactor Context | Use `ReactiveSecurityContextHolder` or `WebTestClient` mutators |
+| Mock JWT passes while real token is rejected | Mock skips decoder/validator steps | Write integration tests with a real decoder/token |
+| Test context fails to start after Boot upgrade | Test starter/packages changed | Check WebFlux test starter, annotation packages, and dependency tree |
 
-### 15.1. Kiểm tra dependency đã resolve
+### 15.1. Checking Resolved Dependencies
 
 Maven:
 
@@ -724,40 +724,40 @@ Gradle:
 ./gradlew dependencyInsight --dependency spring-security-test --configuration testRuntimeClasspath
 ```
 
-Kiểm tra `reactor-test` và `reactor-core` được quản lý bởi cùng BOM hoặc dependency constraints. Không pin `reactor-test` một version tùy ý cao hơn Reactor Core mà ứng dụng đang dùng.
+Verify that `reactor-test` and `reactor-core` are managed by the same BOM or dependency constraints. Do not arbitrarily pin `reactor-test` to a higher version than the `reactor-core` your application uses.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercise
 
-Giả sử ứng dụng WebFlux có:
+Suppose a WebFlux application has:
 
-- `GET /api/reports` yêu cầu `ROLE_ANALYST`.
-- `GET /api/export` yêu cầu `SCOPE_reports.export`.
-- `ReportService.streamReports()` trả về `Flux<Report>`.
-- `ReportService.findReport(id)` trả về `Mono<Report>` và có thể phát `Mono.empty()`.
+- `GET /api/reports` requiring `ROLE_ANALYST`.
+- `GET /api/export` requiring `SCOPE_reports.export`.
+- `ReportService.streamReports()` returning `Flux<Report>`.
+- `ReportService.findReport(id)` returning `Mono<Report>` and possibly emitting `Mono.empty()`.
 
-Thực hiện theo thứ tự:
+Proceed in order:
 
-1. Khai báo `reactor-test` trong test scope và xác minh `StepVerifier` có thể import.
-2. Viết test `streamReports()` xác nhận thứ tự phần tử và completion.
-3. Viết test cho trường hợp `findReport(id)` phát `Mono.empty()`, dùng `PublisherProbe` để kiểm tra fallback.
-4. Viết test retry/delay bằng `withVirtualTime`, bảo đảm publisher được tạo trong Supplier.
-5. Dùng `@WebFluxTest` và `WebTestClient` để kiểm tra user có/không có role.
-6. Dùng `mockJwt()` để kiểm tra scope export; ghi rõ test này không xác minh chữ ký JWT.
-7. Nếu endpoint POST có CSRF, kiểm tra request thiếu token và có token.
-8. Xác minh test slice đã import `SecurityWebFilterChain` và kết quả đi qua security filter thực tế.
+1. Declare `reactor-test` in test scope and verify `StepVerifier` can be imported.
+2. Write a `streamReports()` test asserting element order and completion.
+3. Write a test for when `findReport(id)` emits `Mono.empty()`, using `PublisherProbe` to verify fallback execution.
+4. Write a retry/delay test with `withVirtualTime`, ensuring the publisher is created inside the `Supplier`.
+5. Use `@WebFluxTest` and `WebTestClient` to test users with and without the required role.
+6. Use `mockJwt()` to check the export scope; explicitly note that this test does not verify JWT signatures.
+7. If a POST endpoint uses CSRF, test requests missing a token and carrying a valid token.
+8. Verify the test slice imports `SecurityWebFilterChain` and results actually pass through the security filter.
 
-**Tiêu chí hoàn thành:** người học phân biệt được test publisher với test HTTP, khai báo đúng dependency, sử dụng đúng API cho Reactor/WebFlux/Security và có cả ca được phép lẫn bị từ chối.
+**Completion criteria:** the learner distinguishes publisher testing from HTTP testing, declares the right dependencies, uses appropriate Reactor/WebFlux/Security APIs, and includes both permitted and denied cases.
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official References
 
 - [Reactor Reference — Testing](https://projectreactor.io/docs/core/release/reference/testing.html): `StepVerifier`, virtual time, `TestPublisher`, `PublisherProbe`.
-- [Reactor Test API — StepVerifier](https://projectreactor.io/docs/test/release/api/reactor/test/StepVerifier.html): API expectation, timeout và `withVirtualTime`.
-- [Reactor Test API — TestPublisher](https://projectreactor.io/docs/test/release/api/reactor/test/publisher/TestPublisher.html): điều khiển tín hiệu và kiểm tra demand.
-- [Reactor Test API — PublisherProbe](https://projectreactor.io/docs/test/release/api/reactor/test/publisher/PublisherProbe.html): kiểm tra subscription, request và cancellation.
-- [Spring Boot 3.5 — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html): `@WebFluxTest`, `WebTestClient`, test slice và cấu hình Security.
-- [Spring Boot 4.0 — Build Systems](https://docs.spring.io/spring-boot/4.0/reference/using/build-systems.html): `spring-boot-starter-webflux-test` và các starter test theo module.
-- [Spring Security — Reactive Test Support](https://docs.spring.io/spring-security/reference/reactive/test/index.html): WebTestClient và các mutator Reactive.
-- [Spring Security — WebTestClient Security Setup](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html): áp dụng `springSecurity()`.
-- [Spring Security — Testing Authentication](https://docs.spring.io/spring-security/reference/reactive/test/web/authentication.html): `mockUser()`, `@WithMockUser` và kiểm tra authentication.
+- [Reactor Test API — StepVerifier](https://projectreactor.io/docs/test/release/api/reactor/test/StepVerifier.html): expectation APIs, timeouts, and `withVirtualTime`.
+- [Reactor Test API — TestPublisher](https://projectreactor.io/docs/test/release/api/reactor/test/publisher/TestPublisher.html): controlling signals and verifying demand.
+- [Reactor Test API — PublisherProbe](https://projectreactor.io/docs/test/release/api/reactor/test/publisher/PublisherProbe.html): verifying subscription, requests, and cancellation.
+- [Spring Boot 3.5 — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html): `@WebFluxTest`, `WebTestClient`, test slices, and Security configuration.
+- [Spring Boot 4.0 — Build Systems](https://docs.spring.io/spring-boot/4.0/reference/using/build-systems.html): `spring-boot-starter-webflux-test` and modular test starters.
+- [Spring Security — Reactive Test Support](https://docs.spring.io/spring-security/reference/reactive/test/index.html): `WebTestClient` and Reactive mutators.
+- [Spring Security — WebTestClient Security Setup](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html): applying `springSecurity()`.
+- [Spring Security — Testing Authentication](https://docs.spring.io/spring-security/reference/reactive/test/web/authentication.html): `mockUser()`, `@WithMockUser`, and authentication assertions.
 
-> **Ghi nhớ:** `reactor-test` xác minh publisher; `WebTestClient` kiểm thử HTTP WebFlux; `spring-security-test` giả lập authentication và tích hợp security chain. Chọn đúng lớp test giúp kết quả phản ánh đúng hành vi mà bạn muốn kiểm chứng.
+> **Remember:** `reactor-test` verifies publishers; `WebTestClient` tests WebFlux HTTP; `spring-security-test` simulates authentication and integrates the security chain. Choosing the right test layer ensures results reflect the exact behavior you want to prove.

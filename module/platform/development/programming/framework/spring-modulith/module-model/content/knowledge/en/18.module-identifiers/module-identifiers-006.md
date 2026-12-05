@@ -1,62 +1,62 @@
-# Giữ identifier ổn định khi đổi display name
+# Keeping the Identifier Stable When Changing the Display Name
 
-Tên hiển thị của một module có thể thay đổi theo ngôn ngữ, thuật ngữ nghiệp vụ hoặc cách nhóm muốn trình bày tài liệu. Logical identifier lại đóng vai trò nhận diện module trong module model và trong các cấu hình tham chiếu đến module đó. Hai giá trị này có mục đích khác nhau, vì vậy không nên dùng tên hiển thị làm định danh kỹ thuật.
+A module's display name can change according to language, business terminology, or how the team wants to present documentation. The logical identifier, on the other hand, serves to identify the module in the module model and in configurations referencing that module. These two values have different purposes, so the display name should not be used as a technical identifier.
 
-Spring Modulith cho phép khai báo riêng hai giá trị bằng `@ApplicationModule`: `id` là logical identifier của module, còn `displayName` là tên dễ đọc dùng cho hiển thị và tài liệu. Khi thay đổi `displayName`, hãy giữ nguyên `id`. Nếu package module được đổi tên trong một lần tái cấu trúc, một `id` tường minh cũng giúp giữ logical identity ổn định.
+Spring Modulith lets you declare these two values separately with `@ApplicationModule`: `id` is the module's logical identifier, while `displayName` is the human-readable name used for display and documentation. When changing `displayName`, keep `id` unchanged. If the module package is renamed during a refactoring, an explicit `id` also helps keep the logical identity stable.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt package name, logical module identifier và display name.
-- Khai báo `id` và `displayName` bằng `@ApplicationModule`.
-- Đổi tên hiển thị mà không làm thay đổi định danh module.
-- Giữ identifier khi di chuyển hoặc đổi tên package module.
-- Cập nhật dependency reference và test theo logical identifier.
-- Kiểm tra identifier và display name bằng `ApplicationModules`.
-- Lập kế hoạch thay đổi tên an toàn cho một ứng dụng đã có nhiều module consumer.
+- Distinguish package names, logical module identifiers, and display names.
+- Declare `id` and `displayName` using `@ApplicationModule`.
+- Change the display name without altering the module identifier.
+- Preserve the identifier when moving or renaming a module package.
+- Update dependency references and tests using the logical identifier.
+- Inspect identifiers and display names with `ApplicationModules`.
+- Plan safe renames for an application that already has multiple consumer modules.
 
-## 1. Ba khái niệm tên cần phân biệt
+## 1. Three Naming Concepts to Distinguish
 
-Một module có ít nhất ba giá trị dễ bị nhầm lẫn:
+A module has at least three values that are easily confused:
 
-| Giá trị | Ví dụ | Mục đích |
+| Value | Example | Purpose |
 |---|---|---|
-| Package name | `com.acme.shop.orders` | Tổ chức mã nguồn Java/Kotlin và xác định base package |
-| Logical identifier | `order-management` | Nhận diện module trong Spring Modulith và các tham chiếu module |
-| Display name | `Quản lý đơn hàng` | Hiển thị trong tài liệu, sơ đồ hoặc giao diện quan sát |
+| Package name | `com.acme.shop.orders` | Organizes Java/Kotlin source code and defines the base package |
+| Logical identifier | `order-management` | Identifies the module in Spring Modulith and module references |
+| Display name | `Order Management` | Displayed in documentation, diagrams, or observability interfaces |
 
-Package name là địa chỉ kỹ thuật của code. Logical identifier là tên ổn định mà module model sử dụng. Display name là nhãn thân thiện với người đọc.
+The package name is the technical address of the code. The logical identifier is the stable name used by the module model. The display name is a reader-friendly label.
 
-Ví dụ, module có thể được khai báo như sau:
+For example, a module can be declared as follows:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
         id = "order-management",
-        displayName = "Quản lý đơn hàng"
+        displayName = "Order Management"
 )
 package com.acme.shop.orders;
 ~~~
 
-Trong khai báo trên:
+In the declaration above:
 
-- Package của module là `com.acme.shop.orders`.
-- Logical identifier là `order-management`.
-- Display name là `Quản lý đơn hàng`.
+- The module's package is `com.acme.shop.orders`.
+- The logical identifier is `order-management`.
+- The display name is `Order Management`.
 
-Ba giá trị có thể giống nhau về nội dung, nhưng chúng không có cùng vai trò. Khi dự án cần đổi cách gọi nghiệp vụ, chỉ display name cần thay đổi. Khi nhóm tái cấu trúc package, package name có thể thay đổi. Nếu khai báo `id` tường minh, logical identifier chỉ thay đổi khi nhóm chủ động quyết định đổi danh tính module; nếu để mặc định, identifier có thể thay đổi theo package.
+The three values may be similar in content, but they do not share the same role. When the project needs to change business terminology, only the display name needs to change. When the team restructures packages, the package name can change. If an explicit `id` is declared, the logical identifier only changes when the team intentionally decides to change the module's identity; if left as the default, the identifier may change along with the package.
 
-## 2. Vì sao identifier cần ổn định?
+## 2. Why Does the Identifier Need to Be Stable?
 
-Logical identifier thường được dùng ở những nơi khác ngoài package khai báo module:
+The logical identifier is typically used in places outside the package where the module is declared:
 
-- `allowedDependencies` tham chiếu module mà consumer được phép sử dụng.
-- `getModuleByName(...)` tra cứu module trong `ApplicationModules`.
-- Cấu hình `sharedModules` có thể liệt kê module cần được bootstrap cùng module đang kiểm thử.
-- Architecture test có thể khẳng định module với identifier cụ thể tồn tại.
-- Tài liệu kiến trúc hoặc quy trình nội bộ có thể dùng identifier để liên kết đến một capability.
+- `allowedDependencies` references modules that a consumer is permitted to use.
+- `getModuleByName(...)` looks up a module in `ApplicationModules`.
+- The `sharedModules` configuration can list modules that must be bootstrapped alongside the module under test.
+- Architecture tests may assert that a module with a specific identifier exists.
+- Architectural documentation or internal workflows may use the identifier to link to a capability.
 
-Nếu identifier thay đổi chỉ vì nhóm muốn đổi cách hiển thị, các tham chiếu đó có thể không còn khớp. Một thay đổi mang tính trình bày khi đó trở thành thay đổi cấu hình và kiến trúc.
+If the identifier changes merely because the team wants to adjust presentation, those references may no longer match. A presentation change then turns into a configuration and architectural change.
 
-Ví dụ, các consumer đang tham chiếu `orders`:
+For example, consumers are referencing `orders`:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -65,13 +65,13 @@ Ví dụ, các consumer đang tham chiếu `orders`:
 package com.acme.shop.billing;
 ~~~
 
-Nếu nhóm chỉ muốn hiển thị tên mới là “Quản lý đơn hàng”, không cần đổi dependency reference. Hãy giữ identifier `orders` và thay `displayName`.
+If the team simply wants to display the new name “Order Management”, there is no need to change the dependency reference. Keep the `orders` identifier and change `displayName`.
 
-## 3. Identifier mặc định được hình thành như thế nào?
+## 3. How Are Default Identifiers Formed?
 
-Nếu không khai báo `id`, Spring Modulith tạo logical identifier từ package module được phát hiện. Với cách đặt package thông thường, tên module là phần package nằm dưới root package của ứng dụng.
+If `id` is not declared, Spring Modulith creates a logical identifier from the discovered module package. With standard package conventions, the module name is the package segment beneath the application's root package.
 
-Ví dụ:
+Example:
 
 ~~~text
 com.acme.shop
@@ -81,11 +81,11 @@ com.acme.shop
 └── inventory
 ~~~
 
-Khi root package là `com.acme.shop`, module `orders` thường có identifier mặc định là `orders`.
+When the root package is `com.acme.shop`, the `orders` module typically has the default identifier `orders`.
 
-Nếu ứng dụng bật `useFullyQualifiedModuleNames = true`, tên mặc định sử dụng package đầy đủ thay vì tên cục bộ dưới root. Cấu hình này hữu ích khi ứng dụng có nhiều root package chứa các module trùng tên cục bộ.
+If the application enables `useFullyQualifiedModuleNames = true`, default names use the full package instead of the local name under the root. This configuration is useful when an application has multiple root packages containing modules with colliding local names.
 
-Ví dụ:
+Example:
 
 ~~~java
 @org.springframework.modulith.Modulithic(
@@ -96,41 +96,41 @@ public class ShopApplication {
 }
 ~~~
 
-Khi đó identifier mặc định của module có thể là `com.acme.shop.orders`.
+In that case, the module's default identifier may be `com.acme.shop.orders`.
 
-Identifier mặc định thuận tiện khi package structure đã ổn định. Tuy nhiên, nếu package được đổi tên, identifier suy ra từ package cũng có thể đổi theo. Đặt `id` tường minh khi module cần một logical identity ổn định qua các lần đổi tên package hoặc thay đổi root package.
+Default identifiers are convenient when the package structure is already stable. However, if a package is renamed, the package-derived identifier may change as well. Set an explicit `id` when a module needs a stable logical identity across package renames or root package changes.
 
-## 4. Khai báo `id` và `displayName` bằng `@ApplicationModule`
+## 4. Declaring `id` and `displayName` with `@ApplicationModule`
 
-`@ApplicationModule` có thể được đặt trên `package-info.java` của module. Đây là cách phổ biến để khai báo metadata cho package gốc.
+`@ApplicationModule` can be placed on the module's `package-info.java`. This is the common way to declare metadata for the root package.
 
-Tạo file `src/main/java/com/acme/shop/orders/package-info.java`:
+Create the file `src/main/java/com/acme/shop/orders/package-info.java`:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
         id = "order-management",
-        displayName = "Quản lý đơn hàng"
+        displayName = "Order Management"
 )
 package com.acme.shop.orders;
 ~~~
 
-`id` là logical identifier. Theo API của Spring Modulith, giá trị này không được chứa dấu phân cách `::`, vì dấu đó được dùng khi tham chiếu named interface theo dạng `module::interface`.
+`id` is the logical identifier. According to the Spring Modulith API, this value must not contain the `::` delimiter, because that delimiter is used when referencing named interfaces in the form `module::interface`.
 
-`displayName` là tên thân thiện với người đọc. API mô tả đây là tên dùng cho mục đích hiển thị và tài liệu. Bạn có thể dùng tiếng Việt, tiếng Anh hoặc thuật ngữ nghiệp vụ mà nhóm thống nhất.
+`displayName` is the reader-friendly name. The API describes it as a name used for display and documentation purposes. You can use Vietnamese, English, or any business terminology agreed upon by the team.
 
-Một quy ước thực tế:
+A practical convention:
 
-- Dùng identifier ngắn, ổn định và dễ gõ, ví dụ `orders`, `order-management`, `catalog`.
-- Dùng display name mô tả trách nhiệm, ví dụ `Quản lý đơn hàng`.
-- Giữ identifier duy nhất trong phạm vi application module model.
-- Không nhúng phiên bản, tên nhóm hoặc tên người phụ trách vào identifier.
-- Tránh dùng display name trong dependency rule hoặc code tra cứu module.
+- Use short, stable, easy-to-type identifiers such as `orders`, `order-management`, `catalog`.
+- Use display names that describe responsibility, such as `Order Management`.
+- Keep identifiers unique within the application module model.
+- Do not embed versions, team names, or owner names in identifiers.
+- Avoid using display names in dependency rules or module lookup code.
 
-Quy ước chữ thường và dấu gạch ngang là lựa chọn thiết kế của nhóm, không phải yêu cầu bắt buộc duy nhất của annotation. Điều bắt buộc được API nêu rõ là `id` không chứa `::`.
+Lowercase and hyphen conventions are a team design choice, not the only mandatory requirement of the annotation. What the API explicitly requires is that `id` must not contain `::`.
 
-## 5. Đổi display name mà giữ nguyên identifier
+## 5. Changing the Display Name While Keeping the Identifier Unchanged
 
-Giả sử module ban đầu được khai báo:
+Suppose the module was initially declared as:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -140,17 +140,17 @@ Giả sử module ban đầu được khai báo:
 package com.acme.shop.orders;
 ~~~
 
-Sau khi thống nhất thuật ngữ tiếng Việt, nhóm muốn hiển thị “Quản lý đơn hàng”. Chỉ thay `displayName`:
+After standardizing on new business terminology, the team wants to display “Order Management”. Change only `displayName`:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
         id = "order-management",
-        displayName = "Quản lý đơn hàng"
+        displayName = "Order Management"
 )
 package com.acme.shop.orders;
 ~~~
 
-Logical identifier vẫn là `order-management`. Vì vậy, các dependency reference sau vẫn dùng cùng giá trị:
+The logical identifier remains `order-management`. Therefore, the following dependency reference still uses the same value:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -159,47 +159,47 @@ Logical identifier vẫn là `order-management`. Vì vậy, các dependency refe
 package com.acme.shop.billing;
 ~~~
 
-Thay đổi này không yêu cầu sửa package, named interface hoặc `allowedDependencies`. Những phần đó chỉ cần thay đổi nếu hợp đồng hoặc cấu trúc code thực sự thay đổi.
+This change does not require editing the package, named interface, or `allowedDependencies`. Those parts only need to change if the contract or code structure actually changes.
 
-## 6. Phân biệt đổi display name với đổi package
+## 6. Distinguishing Display Name Changes from Package Changes
 
-Đổi display name và đổi package là hai loại thay đổi khác nhau:
+Changing a display name and changing a package are two different types of changes:
 
-| Thay đổi | Package name | Logical identifier | Display name |
+| Change | Package name | Logical identifier | Display name |
 |---|---|---|---|
-| Chỉ đổi cách trình bày | Giữ nguyên | Giữ nguyên | Thay đổi |
-| Đổi package, không khai báo `id` | Thay đổi | Có thể thay đổi theo package | Có thể vẫn giữ |
-| Đổi package, có `id` tường minh | Thay đổi | Giữ nguyên nếu giữ `id` | Có thể giữ hoặc đổi |
-| Chủ động đổi logical identity | Có thể giữ hoặc đổi | Thay đổi | Độc lập |
+| Presentation change only | Unchanged | Unchanged | Changed |
+| Package change, no `id` declared | Changed | May change with the package | May remain unchanged |
+| Package change, with explicit `id` | Changed | Unchanged if `id` is kept | May remain or change |
+| Deliberately changing logical identity | May remain or change | Changed | Independent |
 
-Ví dụ nhóm muốn đổi package `com.acme.shop.orders` thành `com.acme.shop.ordering`. Nếu module chưa có `id` tường minh, identifier mặc định có thể đổi từ `orders` sang `ordering`. Khi đó các consumer đang dùng `orders::api` phải được cập nhật.
+For example, suppose the team wants to rename package `com.acme.shop.orders` to `com.acme.shop.ordering`. If the module does not yet have an explicit `id`, the default identifier may change from `orders` to `ordering`. In that case, consumers using `orders::api` must be updated.
 
-Nếu module đã có `id = "order-management"`, nhóm có thể di chuyển package mà vẫn giữ logical identifier đó:
+If the module already has `id = "order-management"`, the team can move the package while keeping that logical identifier:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
         id = "order-management",
-        displayName = "Quản lý đơn hàng"
+        displayName = "Order Management"
 )
 package com.acme.shop.ordering;
 ~~~
 
-Identifier vẫn là `order-management`, trong khi package mới là `com.acme.shop.ordering`.
+The identifier remains `order-management`, while the new package is `com.acme.shop.ordering`.
 
-Lưu ý: `id` chỉ ổn định logical identity của module. Nó không đổi tên Java package, không sửa import, không di chuyển file và không thay thế các bước refactor cần thiết của Spring component scanning, persistence scanning hoặc test.
+Note: `id` only stabilizes the module's logical identity. It does not rename Java packages, fix imports, move files, or replace the refactoring steps required for Spring component scanning, persistence scanning, or tests.
 
-## 7. Dùng identifier trong `allowedDependencies`
+## 7. Using Identifiers in `allowedDependencies`
 
-Khi module provider có named interface, dependency reference kết hợp logical identifier và tên named interface bằng `::`.
+When a provider module has a named interface, the dependency reference combines the logical identifier and the named interface name using `::`.
 
-Ví dụ module orders công khai API:
+Example of the orders module exposing an API:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("api")
 package com.acme.shop.ordering.api;
 ~~~
 
-Module billing chỉ được phép sử dụng API đó:
+The billing module is only allowed to use that API:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -208,24 +208,24 @@ Module billing chỉ được phép sử dụng API đó:
 package com.acme.shop.billing;
 ~~~
 
-Ở đây:
+Here:
 
-- `order-management` là logical identifier của provider.
-- `api` là tên named interface được provider công khai.
-- `::` phân tách module identifier và named interface.
+- `order-management` is the provider's logical identifier.
+- `api` is the named interface name exposed by the provider.
+- `::` separates the module identifier and the named interface.
 
-Nếu đổi `displayName` từ “Orders” thành “Quản lý đơn hàng”, dependency reference vẫn là `order-management::api`.
+If `displayName` is changed from “Orders” to “Order Management”, the dependency reference remains `order-management::api`.
 
-Nếu đổi identifier thành `sales-orders`, dependency reference cần chuyển sang `sales-orders::api`. Đây là thay đổi hợp đồng định danh và cần cập nhật các consumer liên quan.
+If the identifier is changed to `sales-orders`, the dependency reference must change to `sales-orders::api`. This is an identity contract change and requires updating the affected consumers.
 
-## 8. Tra cứu identifier và display name trong module model
+## 8. Looking Up Identifiers and Display Names in the Module Model
 
-`ApplicationModules` cung cấp `getModuleByName(String)` để tra cứu module theo logical name. Đối tượng `ApplicationModule` cung cấp hai accessor riêng:
+`ApplicationModules` provides `getModuleByName(String)` to look up a module by logical name. The `ApplicationModule` object provides two separate accessors:
 
-- `getIdentifier()` trả về logical identifier.
-- `getDisplayName()` trả về tên dùng cho hiển thị.
+- `getIdentifier()` returns the logical identifier.
+- `getDisplayName()` returns the name used for display.
 
-Ví dụ:
+Example:
 
 ~~~java
 package com.acme.shop;
@@ -248,19 +248,19 @@ class ModuleIdentityInspection {
 }
 ~~~
 
-Kết quả có thể thể hiện:
+The output may show:
 
 ~~~text
 Identifier: order-management
-Display name: Quản lý đơn hàng
+Display name: Order Management
 Base package: com.acme.shop.ordering
 ~~~
 
-Ba dòng cho thấy logical identity, tên hiển thị và vị trí package được quản lý riêng. Đây là cách kiểm tra hữu ích sau khi đổi display name hoặc di chuyển package.
+The three lines show that logical identity, display name, and package location are managed separately. This is a useful check after changing a display name or moving a package.
 
-## 9. Viết architecture test bảo vệ identifier
+## 9. Writing Architecture Tests to Protect Identifiers
 
-Nếu identifier được các module khác tham chiếu, hãy kiểm tra sự tồn tại của identifier đó trong architecture test.
+If an identifier is referenced by other modules, verify the existence of that identifier in an architecture test.
 
 ~~~java
 package com.acme.shop;
@@ -283,28 +283,28 @@ class ModuleIdentityTests {
 
         assertThat(orders.getIdentifier().toString())
                 .isEqualTo("order-management");
-        assertThat(orders.getDisplayName()).isEqualTo("Quản lý đơn hàng");
+        assertThat(orders.getDisplayName()).isEqualTo("Order Management");
         assertThat(orders.getBasePackage().getName())
                 .isEqualTo("com.acme.shop.ordering");
     }
 }
 ~~~
 
-Test này bảo vệ ba quyết định:
+This test protects three decisions:
 
-- Consumer tiếp tục nhận diện module qua `order-management`.
-- Display name của module là `Quản lý đơn hàng`.
-- Package hiện tại của module là `com.acme.shop.ordering`.
+- Consumers continue identifying the module via `order-management`.
+- The module's display name is `Order Management`.
+- The module's current package is `com.acme.shop.ordering`.
 
-Nếu display name thay đổi vì lý do biên tập, nhóm chỉ cần cập nhật assertion display name nếu muốn khóa nội dung đó. Nếu yêu cầu kiến trúc là identifier phải ổn định, giữ assertion cho identifier ngay cả khi display name thay đổi.
+If the display name changes for editorial reasons, the team only needs to update the display name assertion if they want to lock down that text. If the architectural requirement is that the identifier stay stable, keep the identifier assertion even when the display name changes.
 
-Khi muốn kiểm tra toàn bộ dependency rule, có thể bổ sung `modules.verify()` trong architecture test. Test identifier và test dependency graph bảo vệ hai khía cạnh khác nhau của module model.
+When you want to verify all dependency rules, you can add `modules.verify()` in architecture tests. Identifier tests and dependency graph tests protect two different aspects of the module model.
 
-## 10. Identifier và `useFullyQualifiedModuleNames`
+## 10. Identifiers and `useFullyQualifiedModuleNames`
 
-`@Modulithic(useFullyQualifiedModuleNames = true)` yêu cầu Spring Modulith dùng package đầy đủ làm tên mặc định của module thay vì tên cục bộ dưới root package. Điều này hữu ích khi nhiều root package có các module trùng tên.
+`@Modulithic(useFullyQualifiedModuleNames = true)` instructs Spring Modulith to use the full package as the module's default name instead of the local name beneath the root package. This is useful when multiple root packages have modules with colliding names.
 
-Ví dụ:
+Example:
 
 ~~~java
 @org.springframework.modulith.Modulithic(
@@ -316,52 +316,52 @@ public class ShopApplication {
 }
 ~~~
 
-Nếu không có `id` tường minh, module trong `com.acme.shop.orders` có thể được nhận diện bằng tên đầy đủ `com.acme.shop.orders`. Một module cùng tên cục bộ trong root `com.acme.shared` có thể được phân biệt bằng package đầy đủ của nó.
+Without an explicit `id`, a module in `com.acme.shop.orders` may be identified by the full name `com.acme.shop.orders`. A module with the same local name in the `com.acme.shared` root can be distinguished by its full package.
 
-Nếu một module có `id` tường minh, hãy dùng identifier đã khai báo để tham chiếu module. Đừng tự suy luận identifier từ display name hoặc từ một phần package. Kiểm tra kết quả thực tế bằng `ApplicationModules` sau khi thay đổi metadata hoặc root package.
+If a module has an explicit `id`, use the declared identifier to reference the module. Do not infer an identifier from the display name or from part of a package. Verify the actual result with `ApplicationModules` after changing metadata or root packages.
 
-Khi bật fully qualified names, hãy rà soát:
+When enabling fully qualified names, review:
 
-- Các giá trị trong `allowedDependencies`.
-- Các giá trị module trong `sharedModules`.
-- Các lời gọi `getModuleByName(...)`.
-- Architecture test và script nội bộ đang tra cứu module theo tên.
+- Values in `allowedDependencies`.
+- Module values in `sharedModules`.
+- Calls to `getModuleByName(...)`.
+- Architecture tests and internal scripts that look up modules by name.
 
-Giữ một quy ước identifier thống nhất trong toàn ứng dụng sẽ giúp dependency metadata dễ đọc hơn.
+Maintaining a consistent identifier convention across the entire application makes dependency metadata easier to read.
 
-## 11. Các lỗi thường gặp
+## 11. Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Đổi display name nhưng test lookup thất bại | Test dùng display name làm tham số `getModuleByName` | Tra cứu bằng logical identifier |
-| `allowedDependencies` không tìm thấy module | Dependency string dùng display name thay cho identifier | Dùng `id` hoặc identifier mặc định thực tế |
-| Package rename làm dependency rule thất bại | Identifier mặc định được suy ra từ package đã đổi | Khai báo `id` tường minh hoặc cập nhật toàn bộ reference |
-| Named interface reference không hợp lệ | Dùng sai module identifier hoặc sai tên interface | Kiểm tra `id`, `@NamedInterface` và cú pháp `module::interface` |
-| Annotation id bị từ chối | Giá trị chứa `::` | Chọn identifier không chứa dấu phân cách này |
-| Hai module khó phân biệt | Identifier cục bộ bị trùng giữa các root | Bật fully qualified module names hoặc chọn `id` tường minh khác nhau |
-| Tài liệu vẫn hiển thị tên cũ | Display name được khai báo ở metadata khác hoặc tài liệu chưa được tạo lại | Kiểm tra annotation module và tạo lại tài liệu theo quy trình dự án |
-| Module không còn được phát hiện sau package move | Package mới không còn khớp root hoặc detection strategy | Kiểm tra package root, detection strategy và module model |
+| Changed display name and lookup test fails | Test passes display name as the argument to `getModuleByName` | Look up by logical identifier |
+| `allowedDependencies` cannot find module | Dependency string uses display name instead of identifier | Use `id` or the actual default identifier |
+| Package rename breaks dependency rule | Default identifier derived from package changed | Declare an explicit `id` or update all references |
+| Named interface reference is invalid | Wrong module identifier or wrong interface name | Check `id`, `@NamedInterface`, and `module::interface` syntax |
+| Annotation id is rejected | Value contains `::` | Choose an identifier without this delimiter |
+| Two modules are hard to distinguish | Local identifiers collide across roots | Enable fully qualified module names or choose distinct explicit `id`s |
+| Documentation still shows old name | Display name declared in other metadata or docs not regenerated | Check module annotations and regenerate documentation per project workflow |
+| Module is no longer detected after package move | New package no longer matches root or detection strategy | Check root package, detection strategy, and module model |
 
-## 12. Quy trình đổi tên an toàn
+## 12. Safe Renaming Workflow
 
-Khi nhóm muốn đổi tên hiển thị hoặc package, hãy làm theo thứ tự:
+When the team wants to change a display name or package, follow this order:
 
-1. Xác định identifier hiện tại bằng `ApplicationModules` hoặc module metadata.
-2. Ghi nhận các consumer đang tham chiếu identifier đó trong `allowedDependencies`, `sharedModules` và architecture test.
-3. Nếu module chưa có `id` tường minh và cần giữ identity qua package rename, thêm `id` trước khi di chuyển package.
-4. Thay đổi `displayName` theo thuật ngữ nghiệp vụ mới, giữ nguyên `id`.
-5. Nếu cần đổi package, thực hiện refactor package và cập nhật Java/Kotlin imports cùng các cấu hình liên quan.
-6. Tạo lại module model và xác nhận `getModuleByName(id)` vẫn tìm thấy module.
-7. Kiểm tra `getDisplayName()` và base package phản ánh giá trị mong muốn.
-8. Chạy architecture test và xác minh `allowedDependencies` vẫn trỏ đúng provider.
-9. Cập nhật tài liệu hiển thị và sơ đồ được sinh từ module model.
-10. Chỉ đổi `id` khi có quyết định chủ động về logical identity; khi đó cập nhật tất cả consumer reference trong cùng thay đổi.
+1. Identify the current identifier using `ApplicationModules` or module metadata.
+2. Note consumers referencing that identifier in `allowedDependencies`, `sharedModules`, and architecture tests.
+3. If the module does not have an explicit `id` yet and needs to keep its identity across a package rename, add `id` before moving the package.
+4. Change `displayName` to the new business terminology while keeping `id` unchanged.
+5. If a package rename is needed, perform the package refactoring and update Java/Kotlin imports along with related configurations.
+6. Rebuild the module model and confirm `getModuleByName(id)` still finds the module.
+7. Verify `getDisplayName()` and the base package reflect the expected values.
+8. Run architecture tests and verify `allowedDependencies` still points to the right provider.
+9. Update display documentation and diagrams generated from the module model.
+10. Only change `id` when there is a deliberate decision about logical identity; in that case, update all consumer references in the same change.
 
-Không cần đổi identifier chỉ để đồng bộ cách viết hoa, ngôn ngữ hoặc thuật ngữ trong tài liệu. Logical identifier nên có vòng đời dài hơn display name.
+You do not need to change an identifier merely to align capitalization, language, or terminology in documentation. A logical identifier should have a longer lifespan than a display name.
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercise
 
-Bạn có module ban đầu:
+You start with the module:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -371,51 +371,51 @@ Bạn có module ban đầu:
 package com.acme.shop.customer;
 ~~~
 
-Một module CRM sử dụng named interface `customer::api`. Nhóm muốn đổi display name sang “Hồ sơ khách hàng” và sau đó chuyển package từ `com.acme.shop.customer` sang `com.acme.shop.customers`.
+A CRM module uses the named interface `customer::api`. The team wants to change the display name to “Customer Profile” and then move the package from `com.acme.shop.customer` to `com.acme.shop.customers`.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Viết lại `package-info.java` với display name mới nhưng giữ `id = "customer"`.
-2. Chuyển package module sang `com.acme.shop.customers`.
-3. Giữ nguyên tên named interface `api`.
-4. Kiểm tra `allowedDependencies = "customer::api"` ở module CRM.
-5. Dùng `ApplicationModules.getModuleByName("customer")` để tra cứu.
-6. Xác nhận `getDisplayName()` trả về “Hồ sơ khách hàng”.
-7. Xác nhận base package mới là `com.acme.shop.customers`.
-8. Chạy `ApplicationModules.verify()` để kiểm tra dependency graph.
+1. Rewrite `package-info.java` with the new display name while keeping `id = "customer"`.
+2. Move the module package to `com.acme.shop.customers`.
+3. Keep the named interface name `api` unchanged.
+4. Check `allowedDependencies = "customer::api"` on the CRM module.
+5. Use `ApplicationModules.getModuleByName("customer")` to look it up.
+6. Confirm `getDisplayName()` returns “Customer Profile”.
+7. Confirm the new base package is `com.acme.shop.customers`.
+8. Run `ApplicationModules.verify()` to check the dependency graph.
 
-Kết quả mong đợi:
+Expected result:
 
-| Thuộc tính | Giá trị sau thay đổi |
+| Property | Value after change |
 |---|---|
 | Package | `com.acme.shop.customers` |
 | Identifier | `customer` |
-| Display name | `Hồ sơ khách hàng` |
+| Display name | `Customer Profile` |
 | Named interface | `api` |
 | Dependency reference | `customer::api` |
 
-Giải thích vì sao CRM không cần thay dependency reference khi package và display name đã đổi nhưng logical identifier được giữ nguyên.
+Explain why CRM does not need to change its dependency reference when the package and display name changed while the logical identifier was preserved.
 
-## 14. Checklist review identifier
+## 14. Identifier Review Checklist
 
-- [ ] Package name được xem là vị trí code, không phải display name.
-- [ ] Module có logical identifier rõ ràng khi cần ổn định qua package refactor.
-- [ ] Display name mô tả đúng trách nhiệm và ngôn ngữ nghiệp vụ.
-- [ ] `id` không chứa `::`.
-- [ ] Identifier được dùng nhất quán trong `allowedDependencies`.
-- [ ] `sharedModules` và các lookup sử dụng logical identifier.
-- [ ] Named interface reference có dạng `module-id::interface-name`.
-- [ ] Test kiểm tra module tồn tại bằng `getModuleByName(id)`.
-- [ ] Package rename đã cập nhật import và cấu hình Java/Spring liên quan.
-- [ ] Module model sau thay đổi vẫn được phát hiện đúng.
-- [ ] `ApplicationModules.verify()` không báo vi phạm mới.
-- [ ] Tài liệu hiển thị dùng display name mới.
+- [ ] Package name is treated as code location, not display name.
+- [ ] Module has a clear logical identifier when stability across package refactorings is needed.
+- [ ] Display name accurately describes responsibility and business language.
+- [ ] `id` does not contain `::`.
+- [ ] Identifier is used consistently in `allowedDependencies`.
+- [ ] `sharedModules` and lookups use the logical identifier.
+- [ ] Named interface references have the form `module-id::interface-name`.
+- [ ] Tests verify module existence using `getModuleByName(id)`.
+- [ ] Package renames update related imports and Java/Spring configurations.
+- [ ] Module model is still properly discovered after changes.
+- [ ] `ApplicationModules.verify()` reports no new violations.
+- [ ] Display documentation uses the new display name.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-Package name, logical identifier và display name là ba giá trị khác nhau. Package name tổ chức mã nguồn; identifier nhận diện module trong module model và các dependency reference; display name giúp người đọc hiểu module trong tài liệu và giao diện hiển thị. Dùng `@ApplicationModule(id = "...", displayName = "...")` để tách hai tên ở cấp module. Khi đổi display name, giữ nguyên id. Khi đổi package, một id tường minh giúp giữ logical identity, nhưng vẫn phải cập nhật imports và cấu hình liên quan đến package. Dùng `ApplicationModules.getModuleByName(id)`, `getIdentifier()` và `getDisplayName()` để xác minh kết quả.
+Package name, logical identifier, and display name are three different values. The package name organizes source code; the identifier identifies the module in the module model and dependency references; the display name helps readers understand the module in documentation and display interfaces. Use `@ApplicationModule(id = "...", displayName = "...")` to separate the two names at the module level. When changing the display name, keep `id` unchanged. When changing a package, an explicit `id` helps preserve logical identity, though package-related imports and configurations must still be updated. Use `ApplicationModules.getModuleByName(id)`, `getIdentifier()`, and `getDisplayName()` to verify the result.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith API – `@ApplicationModule`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/ApplicationModule.html)
 - [Spring Modulith API – `ApplicationModule`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModule.html)

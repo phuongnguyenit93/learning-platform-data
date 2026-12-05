@@ -1,25 +1,25 @@
-# `setupBefore` khi dữ liệu người dùng được tạo trong bước chuẩn bị
+# `setupBefore` When User Data Is Created During Preparation
 
-## 1. Vấn đề về thứ tự chuẩn bị dữ liệu
+## 1. The Data-Preparation Ordering Problem
 
-Khi kiểm thử Spring Security, một số annotation tạo `SecurityContext` trước khi thân phương thức `@Test` chạy. Với `@WithUserDetails`, factory cần gọi `UserDetailsService.loadUserByUsername(username)` để tải principal. Nếu tài khoản chỉ được tạo trong `@BeforeEach`, service có thể tìm người dùng **trước khi fixture được lưu** và ném `UsernameNotFoundException`.
+When testing Spring Security, certain annotations construct the `SecurityContext` before the `@Test` method body runs. With `@WithUserDetails`, the factory must call `UserDetailsService.loadUserByUsername(username)` to load the principal. If the account is only created inside `@BeforeEach`, the service may look up the user **before the fixture is saved** and throw `UsernameNotFoundException`.
 
-Thuộc tính **`setupBefore`** cho phép chọn thời điểm Spring Test thiết lập security context. Mặc định là `TestExecutionEvent.TEST_METHOD`, xảy ra trước `@BeforeEach`. Khi dữ liệu được tạo trong `@BeforeEach`, thường cần chọn `TestExecutionEvent.TEST_EXECUTION`, xảy ra sau `@BeforeEach` và ngay trước thân phương thức test.
+The **`setupBefore`** attribute lets you choose when Spring Test establishes the security context. The default is `TestExecutionEvent.TEST_METHOD`, which occurs before `@BeforeEach`. When data is created inside `@BeforeEach`, you usually need `TestExecutionEvent.TEST_EXECUTION`, which occurs after `@BeforeEach` and right before the test method body.
 
-Bài học thuộc chương **Annotation người dùng** của module **SPRING_SECURITY_TESTING**. Module hướng dẫn kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên ứng dụng Servlet và Reactive, sử dụng `MockMvc`, `WebTestClient`, `SecurityContext` và các danh tính JWT/OAuth2/OIDC giả lập.
+This lesson belongs to the **User Annotations** chapter of the **SPRING_SECURITY_TESTING** module. The module teaches how to verify authentication, authorization, and real HTTP protection with `spring-security-test` on Servlet and Reactive applications using `MockMvc`, `WebTestClient`, `SecurityContext`, and mocked JWT/OAuth2/OIDC identities.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả đúng thứ tự giữa listener Spring Test, `@BeforeEach` và thân `@Test`.
-- Chọn `TEST_METHOD` hay `TEST_EXECUTION` cho `@WithUserDetails`, `@WithMockUser` và annotation bảo mật tùy chỉnh.
-- Seed tài khoản trong `@BeforeEach`, `@BeforeAll` hoặc `@Sql` đúng thời điểm.
-- Hiểu ảnh hưởng của transaction, flush, commit và rollback tới khả năng service tìm thấy fixture.
-- Nhận biết trường hợp `@BeforeEach` cần authentication và vì sao đổi thời điểm có thể ảnh hưởng chính fixture.
-- Phân biệt lỗi tạo `SecurityContext` với HTTP `401`/`403` từ request.
+- Describe the exact order between Spring Test listeners, `@BeforeEach`, and the `@Test` body.
+- Choose between `TEST_METHOD` and `TEST_EXECUTION` for `@WithUserDetails`, `@WithMockUser`, and custom security annotations.
+- Seed accounts in `@BeforeEach`, `@BeforeAll`, or `@Sql` at the right time.
+- Understand how transactions, flushing, commits, and rollbacks affect whether the service sees the fixture.
+- Recognize when `@BeforeEach` itself needs authentication and why shifting timing can affect the fixture itself.
+- Distinguish `SecurityContext` creation failures from HTTP `401`/`403` responses on requests.
 
-## 2. setupBefore là gì?
+## 2. What Is `setupBefore`?
 
-Các annotation dựa trên `@WithSecurityContext` có thuộc tính `setupBefore`. Với `@WithUserDetails`:
+Annotations based on `@WithSecurityContext` support the `setupBefore` attribute. With `@WithUserDetails`:
 
 ```java
 @Test
@@ -28,29 +28,29 @@ Các annotation dựa trên `@WithSecurityContext` có thuộc tính `setupBefor
     setupBefore = TestExecutionEvent.TEST_EXECUTION
 )
 void loadsUserAfterPreparation() {
-    // SecurityContext được thiết lập sau @BeforeEach.
+    // SecurityContext is set up after @BeforeEach.
 }
 ```
 
-Các import:
+Imports:
 
 ```java
 import org.springframework.security.test.context.support.TestExecutionEvent;
 import org.springframework.security.test.context.support.WithUserDetails;
 ```
 
-Hai giá trị thường dùng:
+Two commonly used values:
 
-| Giá trị | Thời điểm thiết lập `SecurityContext` | Phù hợp khi |
+| Value | When `SecurityContext` Is Set Up | Suitable When |
 | --- | --- | --- |
-| `TEST_METHOD` | Trong callback `beforeTestMethod`, trước `@BeforeEach` | Người dùng đã tồn tại trước khi test method bắt đầu |
-| `TEST_EXECUTION` | Trong callback `beforeTestExecution`, sau `@BeforeEach`, trước thân `@Test` | Fixture người dùng được tạo trong `@BeforeEach` |
+| `TEST_METHOD` | In the `beforeTestMethod` callback, before `@BeforeEach` | The user already exists before the test method starts |
+| `TEST_EXECUTION` | In the `beforeTestExecution` callback, after `@BeforeEach`, before `@Test` body | User fixtures are created inside `@BeforeEach` |
 
-`TEST_METHOD` là giá trị mặc định của `@WithUserDetails`, `@WithMockUser` và `@WithAnonymousUser`. Bạn có thể chỉ định `setupBefore` khi cần thay đổi thời điểm.
+`TEST_METHOD` is the default for `@WithUserDetails`, `@WithMockUser`, and `@WithAnonymousUser`. Specify `setupBefore` whenever you need to adjust the timing.
 
-## 3. Thứ tự vòng đời của Spring Test và JUnit 5
+## 3. Lifecycle Order of Spring Test and JUnit 5
 
-Trong một test JUnit 5 tích hợp với Spring Test, thứ tự liên quan có thể hình dung như sau:
+In a JUnit 5 test integrated with Spring Test, the relevant order can be visualized as follows:
 
 ```mermaid
 sequenceDiagram
@@ -58,32 +58,32 @@ sequenceDiagram
     participant J as JUnit 5
     participant DB as Test database
     ST->>ST: beforeTestMethod
-    Note over ST: TEST_METHOD thiết lập SecurityContext ở đây
-    ST->>J: Hoàn tất callback trước test method
-    J->>DB: @BeforeEach tạo và lưu fixture
+    Note over ST: TEST_METHOD sets up SecurityContext here
+    ST->>J: Finish before-test-method callbacks
+    J->>DB: @BeforeEach creates and saves fixture
     J->>ST: beforeTestExecution
-    Note over ST: TEST_EXECUTION thiết lập SecurityContext ở đây
-    ST->>J: Cho phép chạy thân @Test
-    J->>J: Thân phương thức @Test
+    Note over ST: TEST_EXECUTION sets up SecurityContext here
+    ST->>J: Allow @Test body to run
+    J->>J: @Test method body
     J->>J: @AfterEach
-    ST->>ST: afterTestMethod và dọn context
+    ST->>ST: afterTestMethod and clear context
 ```
 
-Thứ tự cần nhớ:
+Order to remember:
 
-1. Spring Test gọi `beforeTestMethod`.
-2. Nếu annotation dùng `TEST_METHOD`, factory tạo security context ở giai đoạn này.
-3. JUnit gọi các phương thức `@BeforeEach`.
-4. Spring Test gọi `beforeTestExecution`.
-5. Nếu annotation dùng `TEST_EXECUTION`, factory tạo security context ở giai đoạn này.
-6. Thân phương thức `@Test` được thực thi.
-7. JUnit chạy `@AfterEach`; Spring Test thực hiện các callback kết thúc và dọn context theo vòng đời.
+1. Spring Test invokes `beforeTestMethod`.
+2. If the annotation uses `TEST_METHOD`, the factory builds the security context at this stage.
+3. JUnit invokes `@BeforeEach` methods.
+4. Spring Test invokes `beforeTestExecution`.
+5. If the annotation uses `TEST_EXECUTION`, the factory builds the security context at this stage.
+6. The `@Test` method body executes.
+7. JUnit runs `@AfterEach`; Spring Test runs teardown callbacks and clears the context per the lifecycle.
 
-Điểm khác biệt không nằm ở cách tạo principal mà ở **thời điểm factory được gọi**. `setupBefore` không seed dữ liệu, không chờ repository tự hoàn tất và không thay đổi cách `UserDetailsService` tìm tài khoản.
+The difference lies not in how the principal is built, but in **when the factory is invoked**. `setupBefore` does not seed data, does not wait for repositories on its own, and does not change how `UserDetailsService` looks up accounts.
 
-## 4. Vì sao TEST_METHOD thất bại với fixture trong @BeforeEach?
+## 4. Why Does `TEST_METHOD` Fail with Fixtures in `@BeforeEach`?
 
-Giả sử tài khoản chỉ được tạo trong `@BeforeEach`:
+Suppose accounts are created only inside `@BeforeEach`:
 
 ```java
 @SpringBootTest
@@ -109,14 +109,14 @@ class AccountSecurityTest {
         userDetailsServiceBeanName = "accountDetailsService"
     )
     void loadsMai() {
-        // Factory có thể tìm mai trước khi setUp() chạy.
+        // Factory may look up mai before setUp() runs.
     }
 }
 ```
 
-Mặc định, `@WithUserDetails` được xử lý ở `TEST_METHOD). Lúc đó `@BeforeEach` chưa chạy, nên bản ghi `mai` chưa được tạo. `AccountDetailsService.loadUserByUsername("mai")` ném `UsernameNotFoundException`; thân test chưa được thực thi.
+By default, `@WithUserDetails` is processed at `TEST_METHOD`. At that moment `@BeforeEach` has not run yet, so the `mai` record has not been created. `AccountDetailsService.loadUserByUsername("mai")` throws `UsernameNotFoundException`; the test body never executes.
 
-Sửa bằng `TEST_EXECUTION`:
+Fix it with `TEST_EXECUTION`:
 
 ```java
 @Test
@@ -136,13 +136,13 @@ void loadsMaiAfterSetUp() {
 }
 ```
 
-Khi factory chạy ở `TEST_EXECUTION`, `@BeforeEach` đã tạo tài khoản. Service có thể tải principal từ repository rồi Spring Test mới bắt đầu thân test.
+When the factory runs at `TEST_EXECUTION`, `@BeforeEach` has already created the account. The service can load the principal from the repository before Spring Test starts the test body.
 
-## 5. Ví dụ hoàn chỉnh với MockMvc
+## 5. Complete Example with `MockMvc`
 
-Ví dụ sau dùng service thật để tải người dùng từ repository, sau đó kiểm tra endpoint cần authority `account:read`.
+The example below uses a real service to load the user from a repository, then tests an endpoint requiring the `account:read` authority.
 
-### 5.1. UserDetailsService
+### 5.1. `UserDetailsService`
 
 ```java
 @Service("accountDetailsService")
@@ -169,7 +169,7 @@ class AccountDetailsService implements UserDetailsService {
 }
 ```
 
-### 5.2. Controller và chính sách
+### 5.2. Controller and Policy
 
 ```java
 @RestController
@@ -201,7 +201,7 @@ class AccountSecurityConfig {
 }
 ```
 
-### 5.3. Test với fixture trong @BeforeEach
+### 5.3. Test with Fixtures in `@BeforeEach`
 
 ```java
 @SpringBootTest
@@ -239,20 +239,20 @@ class AccountControllerSecurityTest {
 }
 ```
 
-Fixture được lưu trước khi factory tải user. Request `GET /accounts/me` chạy qua security filter chain và được phép vì principal mang authority `account:read`.
+The fixture is saved before the factory loads the user. The `GET /accounts/me` request passes through the security filter chain and is permitted because the principal carries the `account:read` authority.
 
-Nếu test được đánh dấu `@Transactional`, fixture thường nằm trong transaction của test và được rollback khi kết thúc. `saveAndFlush` đẩy SQL xuống database, nhưng không tự commit transaction. Khi service đọc trong cùng transaction, dữ liệu vừa lưu thường có thể được nhìn thấy; nếu service đọc qua transaction/connection khác, cần xem xét commit và isolation.
+If the test is annotated with `@Transactional`, the fixture normally lives within the test's transaction and rolls back when finished. `saveAndFlush` pushes SQL to the database, yet does not commit the transaction. When the service reads in the same transaction, the saved data is usually visible; if the service reads through another transaction/connection, examine commit and isolation behavior.
 
-## 6. Khi nào vẫn nên dùng TEST_METHOD?
+## 6. When Should You Still Use `TEST_METHOD`?
 
-Không phải mọi fixture đều được tạo trong `@BeforeEach`. Nếu user đã tồn tại trước mỗi test method, giá trị mặc định `TEST_METHOD` thường phù hợp:
+Not all fixtures are created in `@BeforeEach`. If the user already exists before each test method runs, the default `TEST_METHOD` is usually appropriate:
 
-- Tài khoản được seed bằng migration hoặc dữ liệu khởi tạo của test database.
-- Fixture được tạo trong quá trình khởi tạo ApplicationContext.
-- Dữ liệu được chuẩn bị bởi script ở pha trước khi security context được thiết lập.
-- Test cần principal sẵn sàng ngay trong `@BeforeEach`.
+- The account is seeded via migrations or test database initialization data.
+- Fixtures are created during `ApplicationContext` startup.
+- Data is prepared by a script in a phase prior to security context setup.
+- The test needs the principal ready right inside `@BeforeEach`.
 
-Ví dụ:
+Example:
 
 ```java
 @SpringBootTest
@@ -268,27 +268,27 @@ class ExistingAccountSecurityTest {
 
     @Test
     void beforeEachCanSeePreparedAuthentication() {
-        // User mai đã được seed từ trước.
+        // User mai has already been seeded beforehand.
     }
 }
 ```
 
-Nếu `@BeforeEach` cần đọc `SecurityContextHolder.getContext().getAuthentication()`, `TEST_METHOD` có thể là lựa chọn đúng vì context đã được thiết lập trước callback đó. Nếu chuyển sang `TEST_EXECUTION`, context do annotation tạo chưa có trong `@BeforeEach`; code chuẩn bị cần authentication có thể thấy context trống hoặc context khác do ứng dụng thiết lập.
+If `@BeforeEach` needs to read `SecurityContextHolder.getContext().getAuthentication()`, `TEST_METHOD` may be the right choice because the context is already populated before that callback. If switched to `TEST_EXECUTION`, the annotation-created context is not yet present during `@BeforeEach`; setup code needing authentication may see an empty context or another context created by the application.
 
-Vì vậy, hãy quyết định theo **phụ thuộc của bước chuẩn bị**:
+Therefore, decide based on **what the preparation step depends on**:
 
-| Nhu cầu của `@BeforeEach` | Lựa chọn phù hợp |
+| Need of `@BeforeEach` | Appropriate Choice |
 | --- | --- |
-| Tạo user mà không cần authentication; annotation phải tải user sau đó | `TEST_EXECUTION` |
-| Cần sử dụng authentication do annotation tạo trong `@BeforeEach` | `TEST_METHOD` |
-| User đã tồn tại từ trước; không cần seed theo từng test | Thường dùng `TEST_METHOD` |
-| Fixture được tạo trong một giai đoạn sớm hơn `beforeTestMethod` | `TEST_METHOD` có thể dùng được |
+| Creates the user without needing authentication; annotation must load that user afterward | `TEST_EXECUTION` |
+| Needs to use the authentication created by the annotation inside `@BeforeEach` | `TEST_METHOD` |
+| User already exists beforehand; no per-test seeding needed | Typically `TEST_METHOD` |
+| Fixture is created at a stage earlier than `beforeTestMethod` | `TEST_METHOD` works |
 
-## 7. Chuẩn bị dữ liệu bằng @BeforeAll hoặc @Sql
+## 7. Preparing Data with `@BeforeAll` or `@Sql`
 
-### 7.1. @BeforeAll
+### 7.1. `@BeforeAll`
 
-Nếu dữ liệu dùng chung cho nhiều test và có thể được tạo trước từng test method, `@BeforeAll` là một lựa chọn. Với JUnit 5, phương thức `@BeforeAll` mặc định phải static; có thể dùng lifecycle `PER_CLASS` để viết phương thức instance:
+If data is shared across multiple tests and can be created before any test method runs, `@BeforeAll` is an option. In JUnit 5, `@BeforeAll` methods must be static by default; you can use `PER_CLASS` lifecycle to write an instance method:
 
 ```java
 @SpringBootTest
@@ -313,16 +313,16 @@ class SharedAccountTest {
     @Test
     @WithUserDetails("mai")
     void loadsSeededUser() {
-        // mai đã tồn tại trước TEST_METHOD.
+        // mai already exists before TEST_METHOD.
     }
 }
 ```
 
-Fixture dùng chung cần cleanup và kiểm soát khi chạy song song. Nếu nhiều lớp test cùng dùng database, tránh dựa vào thứ tự chạy hoặc giả định dữ liệu từ test khác còn tồn tại.
+Shared fixtures require cleanup and care when running in parallel. If multiple test classes share a database, avoid relying on execution order or assuming data from another test still exists.
 
-### 7.2. @Sql
+### 7.2. `@Sql`
 
-Với fixture cố định, có thể seed bằng script:
+For fixed fixtures, you can seed using a script:
 
 ```java
 @SpringBootTest
@@ -335,14 +335,14 @@ class SqlSeededAccountTest {
     @Test
     @WithUserDetails("mai")
     void loadsSqlSeededUser() {
-        // Dữ liệu đã được chuẩn bị bởi script trước test method.
+        // Data has been prepared by the script before the test method.
     }
 }
 ```
 
-`@Sql` cho phép chỉ định pha thực thi. Trong cấu hình Spring Test chuẩn, script `BEFORE_TEST_METHOD` là cách thường dùng để chuẩn bị dữ liệu trước ca test; nếu dự án tùy chỉnh `TestExecutionListener`, hãy xác minh thứ tự listener thực tế so với listener tạo `SecurityContext`.
+`@Sql` lets you specify the execution phase. In standard Spring Test setups, a `BEFORE_TEST_METHOD` script is a common way to prepare data before a test; if the project customizes `TestExecutionListener`, verify the actual listener order relative to the listener creating the `SecurityContext`.
 
-Có thể xóa fixture sau test:
+You can clean up the fixture after the test:
 
 ```java
 @Sql(
@@ -351,13 +351,13 @@ Có thể xóa fixture sau test:
 )
 ```
 
-Không dùng cùng username cố định nếu các test có thể chạy đồng thời trên cùng database mà không có cleanup hoặc cách cô lập dữ liệu.
+Do not reuse the same fixed username if tests may run concurrently against the same database without cleanup or data isolation.
 
-## 8. Khi @BeforeEach cần authentication
+## 8. When `@BeforeEach` Needs Authentication
 
-Một trường hợp đặc biệt: `@BeforeEach` không chỉ seed database mà còn gọi một service được bảo vệ hoặc đọc principal để tạo fixture theo người dùng hiện tại.
+A special case: `@BeforeEach` does not just seed the database, but calls a protected service or reads the principal to create fixtures tailored to the current user.
 
-Ví dụ:
+Example:
 
 ```java
 @BeforeEach
@@ -370,43 +370,43 @@ void prepareUserSpecificFixture() {
 }
 ```
 
-Nếu annotation dùng `TEST_METHOD`, context được thiết lập trước `@BeforeEach`, nên phương thức chuẩn bị có thể đọc authentication từ annotation. Nếu đổi sang `TEST_EXECUTION`, context do annotation chưa được thiết lập khi `@BeforeEach` chạy; đoạn code trên không còn đảm bảo đọc được người dùng dự kiến.
+If the annotation uses `TEST_METHOD`, the context is set up before `@BeforeEach`, so the preparation method can read the authentication from the annotation. If switched to `TEST_EXECUTION`, the annotation's context is not set up when `@BeforeEach` runs; the snippet above is no longer guaranteed to read the intended user.
 
-Có ba hướng giải quyết:
+There are three ways to solve this:
 
-1. Giữ `TEST_METHOD` và chuẩn bị dữ liệu mà service tải user cần từ một giai đoạn sớm hơn.
-2. Tách việc seed dữ liệu không cần authentication sang `@BeforeEach`, còn thao tác cần user chuyển vào thân test sau khi context được thiết lập.
-3. Dùng một fixture builder không phụ thuộc security context để tạo dữ liệu, rồi để request được bảo vệ kiểm tra quyền sau đó.
+1. Keep `TEST_METHOD` and prepare the data needed by the user-loading service at an earlier stage.
+2. Keep authentication-free seeding in `@BeforeEach`, and move operations needing the user into the test body after the context is established.
+3. Use a fixture builder that does not depend on the security context to create data, then let the protected request enforce permissions afterward.
 
-Không nên đổi sang `TEST_EXECUTION` một cách máy móc. Hãy kiểm tra xem chính bước chuẩn bị có phụ thuộc vào authentication được annotation tạo hay không.
+Do not switch to `TEST_EXECUTION` mechanically. Check whether the preparation step itself depends on the authentication provided by the annotation.
 
-## 9. Transaction, flush, commit và rollback
+## 9. Transactions, Flushing, Commit, and Rollback
 
-Thời điểm listener chỉ là một phần của bài toán. Service có thể được gọi sau `@BeforeEach` nhưng vẫn không thấy dữ liệu nếu fixture và truy vấn không chia sẻ transaction hoặc nguồn dữ liệu.
+Listener timing is only part of the puzzle. A service can be invoked after `@BeforeEach` and still fail to see data if the fixture and query do not share a transaction or data source.
 
-| Tình huống | Cần hiểu |
+| Scenario | What to Understand |
 | --- | --- |
-| `save` trong cùng transaction test | Entity được quản lý; truy vấn trong transaction thường nhìn thấy dữ liệu |
-| `saveAndFlush` | Đẩy SQL xuống database, không tự commit |
-| Service truy vấn trong transaction khác | Có thể không thấy dữ liệu chưa commit tùy isolation và connection |
-| Test transaction rollback | Fixture được hoàn tác khi test kết thúc |
-| Seed bằng script ngoài transaction test | Cần cleanup hoặc reset database |
+| `save` in the same test transaction | Entity is managed; queries in the transaction usually see the data |
+| `saveAndFlush` | Pushes SQL to the database without committing |
+| Service queries in a different transaction | May not see uncommitted data depending on isolation and connection |
+| Test transaction rolls back | Fixture is undone when the test completes |
+| Seeded by a script outside the test transaction | Requires cleanup or database reset |
 
-`flush()` không đồng nghĩa `commit()`. Nếu dùng JPA, `saveAndFlush` có thể giúp đảm bảo SQL đã được gửi trước khi service truy vấn, nhưng không làm bản ghi hiển thị cho một transaction khác nếu transaction chứa nó chưa commit.
+`flush()` is not `commit()`. With JPA, `saveAndFlush` ensures SQL has been sent before the service queries, yet does not make records visible to another transaction if the enclosing transaction has not committed.
 
-Khi username vẫn không được tìm thấy, kiểm tra:
+When a username is still not found, check:
 
-- Service dùng đúng datasource và schema không?
-- Username có được chuẩn hóa giống nhau khi lưu và tìm kiếm không?
-- Có tenant filter hoặc soft-delete condition làm bản ghi bị ẩn không?
-- Repository và service có tham gia cùng transaction không?
-- Fixture có bị rollback hoặc cleanup trước khi service truy vấn không?
+- Does the service use the right datasource and schema?
+- Is the username normalized the same way when saving and querying?
+- Is a tenant filter or soft-delete condition hiding the record?
+- Do the repository and service participate in the same transaction?
+- Was the fixture rolled back or cleaned up before the service queried?
 
-## 10. setupBefore với @WithMockUser và annotation tùy chỉnh
+## 10. `setupBefore` with `@WithMockUser` and Custom Annotations
 
-`setupBefore` không chỉ dành cho `@WithUserDetails`. `@WithMockUser`, `@WithAnonymousUser` và annotation tùy chỉnh dùng `@WithSecurityContext` cũng có thể chọn thời điểm thiết lập context.
+`setupBefore` is not exclusive to `@WithUserDetails`. `@WithMockUser`, `@WithAnonymousUser`, and custom annotations using `@WithSecurityContext` can also choose when the context is established.
 
-Ví dụ `@WithMockUser`:
+`@WithMockUser` example:
 
 ```java
 @Test
@@ -416,11 +416,11 @@ Ví dụ `@WithMockUser`:
     setupBefore = TestExecutionEvent.TEST_EXECUTION
 )
 void mockUserIsInstalledAfterBeforeEach() {
-    // @BeforeEach chạy trước khi context này được thiết lập.
+    // @BeforeEach runs before this context is set up.
 }
 ```
 
-Với annotation tùy chỉnh:
+With a custom annotation:
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -435,11 +435,11 @@ public @interface WithAppUser {
 }
 ```
 
-Factory vẫn tạo principal và authentication theo logic riêng; `setupBefore` chỉ điều khiển thời điểm Spring Test gọi factory.
+The factory still builds the principal and authentication according to its logic; `setupBefore` only controls when Spring Test invokes the factory.
 
-## 11. Ghi đè annotation cấp lớp
+## 11. Overriding Class-Level Annotations
 
-Nếu lớp có annotation mặc định, annotation ở phương thức có thể thay thế danh tính cho riêng test đó:
+If a class has a default annotation, a method-level annotation can replace the identity for that specific test:
 
 ```java
 @SpringBootTest
@@ -458,79 +458,79 @@ class AccountSecurityTest {
         setupBefore = TestExecutionEvent.TEST_EXECUTION
     )
     void loadsPreparedAccount() {
-        // Dùng principal mai do service tải.
+        // Uses the mai principal loaded by the service.
     }
 
     @Test
     @WithAnonymousUser
     void usesAnonymousContext() {
-        // AnonymousAuthenticationToken thay thế người dùng mặc định.
+        // AnonymousAuthenticationToken replaces the default user.
     }
 }
 ```
 
-Annotation ở phương thức thay thế annotation ở lớp, không cộng dồn authorities hoặc principal. Nếu phương thức dùng `@WithUserDetails`, tài khoản vẫn phải tồn tại đúng thời điểm factory chạy.
+Method-level annotations replace class-level annotations rather than accumulating authorities or principals. If a method uses `@WithUserDetails`, the account must still exist at the exact time the factory runs.
 
-## 12. Phân biệt lỗi setup với HTTP 401 và 403
+## 12. Distinguishing Setup Errors from HTTP `401` and `403`
 
-Nếu `@WithUserDetails` không tìm thấy username, lỗi xảy ra trong lúc Spring Test tạo context, trước khi thân test và request HTTP chạy:
+If `@WithUserDetails` cannot find the username, the failure occurs while Spring Test creates the context, before the test body and HTTP request execute:
 
 ```java
 @Test
 @WithUserDetails("missing-user")
 void userDoesNotExist() {
-    // Thân test không chạy nếu factory ném UsernameNotFoundException.
+    // Test body does not run if the factory throws UsernameNotFoundException.
 }
 ```
 
-Không diễn giải lỗi này thành HTTP `401`. Hai nhóm kết quả khác nhau:
+Do not interpret this failure as HTTP `401`. These are two distinct groups of outcomes:
 
-| Kết quả | Giai đoạn | Ý nghĩa |
+| Outcome | Stage | Meaning |
 | --- | --- | --- |
-| `UsernameNotFoundException` | Chuẩn bị SecurityContext | Service không tải được username |
-| `NoSuchBeanDefinitionException` | Phân giải bean | Test context không có service được yêu cầu |
-| `401 Unauthorized` | Request đi qua authentication entry point | Request chưa được xác thực theo cấu hình ứng dụng |
-| `403 Forbidden` | Authorization hoặc filter từ chối | Đã có danh tính nhưng thiếu quyền, hoặc request bị chặn như CSRF |
-| `200 OK` | Request được xử lý thành công | Security chain cho phép và controller trả thành công |
+| `UsernameNotFoundException` | `SecurityContext` preparation | Service could not load the username |
+| `NoSuchBeanDefinitionException` | Bean resolution | Test context lacks the requested service |
+| `401 Unauthorized` | Request hits authentication entry point | Request is unauthenticated per application config |
+| `403 Forbidden` | Authorization or filter rejection | Identity exists yet lacks permission, or request blocked e.g. by CSRF |
+| `200 OK` | Request processed successfully | Security chain permits and controller succeeds |
 
-Muốn kiểm tra khách chưa đăng nhập, dùng `@WithAnonymousUser` hoặc gửi request không có credential qua filter chain. Muốn kiểm tra đăng nhập sai mật khẩu, gửi credential qua endpoint hoặc gọi AuthenticationManager thực tế.
+To test an unauthenticated guest, use `@WithAnonymousUser` or send a request without credentials through the filter chain. To test logging in with a wrong password, submit credentials to the endpoint or invoke the real `AuthenticationManager`.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to Fix |
 | --- | --- | --- |
-| `UsernameNotFoundException` trước `@BeforeEach` | Factory chạy ở `TEST_METHOD`, fixture chưa được tạo | Dùng `TEST_EXECUTION` hoặc seed sớm hơn |
-| Đổi sang `TEST_EXECUTION` nhưng `@BeforeEach` lỗi | Setup method cần authentication do annotation cung cấp | Giữ `TEST_METHOD` hoặc tách fixture |
-| Service vẫn không tìm thấy sau `@BeforeEach` | Sai datasource, tenant, username hoặc transaction | Kiểm tra nguồn dữ liệu và khả năng nhìn thấy fixture |
-| `saveAndFlush` nhưng transaction khác vẫn không thấy | Flush không phải commit | Kiểm tra transaction boundary/isolation |
-| `@Sql` seed nhưng annotation vẫn lỗi | Script chưa chạy trước listener thiết lập context hoặc script sai schema | Xác minh listener order, pha SQL và dữ liệu |
-| `@WebMvcTest` không tìm thấy UserDetailsService | Slice không nạp bean | Import service và dependency hoặc dùng `@SpringBootTest` |
-| Test chạy riêng được nhưng chạy suite thất bại | Dữ liệu dùng chung, duplicate username hoặc test song song | Cô lập fixture và cleanup |
-| Test mong HTTP 401 nhưng nhận exception lúc setup | Lỗi tạo SecurityContext bị nhầm với request | Dùng danh tính anonymous hoặc gửi credential qua HTTP |
-| WebFlux không thấy context | Thiếu tích hợp reactive test hoặc dùng sai cơ chế context | Cấu hình WebTestClient và Reactor Context |
+| `UsernameNotFoundException` before `@BeforeEach` | Factory runs at `TEST_METHOD`, fixture not yet created | Use `TEST_EXECUTION` or seed earlier |
+| Switching to `TEST_EXECUTION` breaks `@BeforeEach` | Setup method needs authentication provided by the annotation | Keep `TEST_METHOD` or split fixture preparation |
+| Service still cannot find user after `@BeforeEach` | Wrong datasource, tenant, username, or transaction | Check data source and fixture visibility |
+| `saveAndFlush` used yet another transaction cannot see data | Flush is not commit | Check transaction boundaries/isolation |
+| `@Sql` seeds data yet annotation still fails | Script did not run before context setup listener or schema mismatch | Verify listener order, SQL phase, and data |
+| `@WebMvcTest` cannot find `UserDetailsService` | Slice does not load the bean | Import the service and dependencies or use `@SpringBootTest` |
+| Test passes in isolation yet fails in suite | Shared data, duplicate usernames, or parallel tests | Isolate fixtures and cleanup |
+| Test expects HTTP 401 yet gets setup exception | `SecurityContext` creation failure confused with request | Use anonymous identity or send credentials over HTTP |
+| WebFlux does not see context | Missing reactive test integration or wrong context mechanism | Configure `WebTestClient` and Reactor Context |
 
-## 14. Bài tập thực hành
+## 14. Practice Exercise
 
-Một ứng dụng quản lý tài khoản có:
+An account management application has:
 
-- `AccountDetailsService` tải `UserDetails` từ `AccountRepository`.
-- `GET /accounts/me` yêu cầu `account:read`.
-- Test tạo tài khoản `mai` trong `@BeforeEach`.
-- Một phương thức `@BeforeEach` khác đọc username hiện tại từ `SecurityContextHolder` để tạo dữ liệu riêng.
+- `AccountDetailsService` loading `UserDetails` from `AccountRepository`.
+- `GET /accounts/me` requiring `account:read`.
+- A test creating account `mai` in `@BeforeEach`.
+- Another `@BeforeEach` method reading the current username from `SecurityContextHolder` to build user-specific data.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Dùng `@WithUserDetails("mai")` với mặc định và giải thích vì sao service có thể chạy trước fixture.
-2. Chuyển sang `setupBefore = TEST_EXECUTION`; xác nhận service tải được user sau bước seed.
-3. Xem xét phương thức `@BeforeEach` thứ hai: vì sao nó không thể dựa vào authentication do annotation thiết lập ở `TEST_EXECUTION`?
-4. Đề xuất cách tách bước seed không cần authentication khỏi bước chuẩn bị phụ thuộc người dùng.
-5. Chuyển fixture sang `@Sql(BEFORE_TEST_METHOD)` hoặc dữ liệu khởi tạo sẵn và so sánh với `@BeforeEach`.
-6. Thử `save` và `saveAndFlush` trong test transaction; giải thích tại sao flush không đồng nghĩa commit.
-7. Tạo username không tồn tại; xác định lỗi xảy ra trong setup chứ không phải HTTP 401.
-8. Viết thêm test HTTP với `@WithAnonymousUser` để kiểm tra endpoint được bảo vệ.
+1. Use `@WithUserDetails("mai")` with defaults and explain why the service may run before the fixture exists.
+2. Switch to `setupBefore = TestExecutionEvent.TEST_EXECUTION`; verify the service loads the user after the seeding step.
+3. Examine the second `@BeforeEach` method: why can it no longer rely on the authentication established by the annotation at `TEST_EXECUTION`?
+4. Propose how to separate authentication-free seeding from user-dependent preparation.
+5. Move the fixture to `@Sql(BEFORE_TEST_METHOD)` or pre-initialized data and compare with `@BeforeEach`.
+6. Try `save` vs. `saveAndFlush` inside a test transaction; explain why flushing is not equivalent to committing.
+7. Use a nonexistent username; confirm the error occurs during setup rather than as HTTP 401.
+8. Add HTTP tests with `@WithAnonymousUser` to verify the protected endpoint.
 
-**Câu hỏi tự kiểm tra:** Nếu `@BeforeEach` vừa tạo user vừa cần đọc `Authentication` do annotation cung cấp, có nên chuyển toàn bộ test sang `TEST_EXECUTION` không? **Không.** Khi đó context do annotation chưa được thiết lập trong `@BeforeEach`. Hãy giữ thời điểm sớm cho test cần authentication ở bước chuẩn bị, hoặc tách fixture thành các giai đoạn phù hợp.
+**Self-check question:** If `@BeforeEach` both creates the user and needs to read the `Authentication` supplied by the annotation, should you switch the entire test to `TEST_EXECUTION`? **No.** In that case, the annotation's context is not set up yet during `@BeforeEach`. Keep the early timing for tests needing authentication during setup, or separate fixtures into appropriate stages.
 
-## 15. Ghi nhớ
+## 15. Takeaway
 
-`setupBefore` quyết định khi nào Spring Test tạo `SecurityContext`. `TEST_METHOD` mặc định chạy trước `@BeforeEach`; `TEST_EXECUTION` chạy sau `@BeforeEach` và trước thân `@Test`. Khi `@WithUserDetails` cần tải tài khoản được tạo trong `@BeforeEach`, thường chọn `TEST_EXECUTION`. Nhưng nếu chính `@BeforeEach` cần authentication từ annotation, giữ `TEST_METHOD` hoặc tách bước chuẩn bị. Luôn xem xét transaction, SQL fixture và test context; lỗi tải user trong setup không phải HTTP `401` hay `403`.
+`setupBefore` controls when Spring Test creates the `SecurityContext`. The default `TEST_METHOD` runs before `@BeforeEach`; `TEST_EXECUTION` runs after `@BeforeEach` and before the `@Test` body. When `@WithUserDetails` must load an account created inside `@BeforeEach`, `TEST_EXECUTION` is usually the right choice. However, if `@BeforeEach` itself requires authentication from the annotation, keep `TEST_METHOD` or split the preparation steps. Always consider transactions, SQL fixtures, and test contexts; a user-loading error during setup is not HTTP `401` or `403`.

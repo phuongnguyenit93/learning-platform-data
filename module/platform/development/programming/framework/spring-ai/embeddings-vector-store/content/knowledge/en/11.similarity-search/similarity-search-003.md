@@ -1,52 +1,52 @@
-# Chọn topK và hiểu giới hạn số kết quả trả về
+# Choosing topK and Understanding Result Count Limits
 
-Trong tìm kiếm tương đồng, topK là số lượng kết quả tối đa mà ứng dụng yêu cầu VectorStore trả về cho một truy vấn. Chọn topK ảnh hưởng trực tiếp đến khả năng tìm đủ tài liệu liên quan, lượng context đưa vào RAG, độ trễ và chi phí xử lý. Một giá trị quá nhỏ có thể bỏ sót bằng chứng; một giá trị quá lớn có thể đưa nhiều đoạn nhiễu hoặc trùng lặp vào bước sinh câu trả lời.
+In similarity search, `topK` is the maximum number of results that the application requests `VectorStore` to return for a query. Choosing `topK` directly impacts the ability to find enough relevant documents, the amount of context fed into RAG, latency, and processing cost. A value that is too small can miss evidence; a value that is too large can introduce noise or duplicate passages into the answer-generation step.
 
-topK là giới hạn yêu cầu ở tầng tìm kiếm, không phải cam kết rằng hệ thống luôn trả đủ số Document đó. Số kết quả thực tế còn phụ thuộc dữ liệu đã lập chỉ mục, metadata filter, similarity threshold, giới hạn của backend, cách thực thi ANN và các giới hạn của dịch vụ. Vì vậy, cần hiểu sự khác nhau giữa số lượng yêu cầu, số ứng viên nội bộ và số Document cuối cùng.
+`topK` is a requested limit at the search layer, not a guarantee that the system will always return that exact number of `Document` objects. The actual number of results also depends on indexed data, metadata filters, similarity thresholds, backend limits, ANN execution behavior, and service limits. Therefore, it is important to understand the difference between the requested count, internal candidate count, and final `Document` count.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích topK và phân biệt nó với tổng số bản ghi trong VectorStore.
-- Hiểu vì sao số Document trả về có thể nhỏ hơn topK.
-- Chọn K theo mục tiêu truy xuất, độ dài chunk và context budget.
-- Cấu hình topK trong SearchRequest của Spring AI.
-- Phân biệt số kết quả cuối cùng với số ứng viên dùng cho ANN hoặc reranking.
-- Đánh giá lựa chọn K bằng retrieval metrics, latency và chi phí.
+- Explain `topK` and distinguish it from the total number of records in `VectorStore`.
+- Understand why the number of returned `Document` objects can be smaller than `topK`.
+- Choose K according to retrieval goals, chunk length, and context budget.
+- Configure `topK` in Spring AI's `SearchRequest`.
+- Distinguish the final result count from the candidate count used for ANN or reranking.
+- Evaluate the choice of K using retrieval metrics, latency, and cost.
 
-## 1. topK có nghĩa là gì?
+## 1. What Does topK Mean?
 
-K là số lượng kết quả tối đa mà ứng dụng muốn nhận sau bước similarity search. Nếu topK bằng 5, hệ thống yêu cầu tối đa năm Document phù hợp nhất theo metric, filter và threshold đang cấu hình.
+K is the maximum number of results the application wants to receive after the similarity search step. If `topK` equals 5, the system requests at most the five most relevant `Document` objects according to the configured metric, filter, and threshold.
 
-Ví dụ, kho có 100.000 chunk và truy vấn yêu cầu topK = 5. VectorStore tìm các vector gần query vector rồi trả về tối đa năm Document. Điều đó không có nghĩa kho chỉ tìm trong năm bản ghi, cũng không có nghĩa năm kết quả chắc chắn đều liên quan.
+For example, suppose a store has 100,000 chunks and a query requests `topK = 5`. `VectorStore` finds vectors close to the query vector and returns at most five `Document` objects. That does not mean the store only searched across five records, nor does it mean all five results are guaranteed to be relevant.
 
-Phân biệt các đại lượng:
+Distinguishing the quantities:
 
-| Đại lượng | Ý nghĩa |
+| Quantity | Meaning |
 |---|---|
-| Corpus size | Tổng số vector/Document đã lưu trong kho |
-| Requested topK | Số kết quả tối đa ứng dụng yêu cầu |
-| Candidate count | Số ứng viên mà thuật toán tìm kiếm hoặc bước reranking xem xét |
-| Returned count | Số Document thực tế được trả về |
-| Context count | Số Document cuối cùng ứng dụng chọn để đưa vào prompt hoặc bước tiếp theo |
+| Corpus size | Total number of vectors/Documents stored in the store |
+| Requested topK | Maximum number of results requested by the application |
+| Candidate count | Number of candidates examined by the search algorithm or reranking step |
+| Returned count | Actual number of `Document` objects returned |
+| Context count | Number of `Document` objects finally selected by the application for the prompt or next step |
 
-Thông thường, returned count không vượt quá requested topK, nhưng có thể nhỏ hơn. Context count cũng có thể nhỏ hơn returned count vì ứng dụng loại bản sao, gộp chunk, kiểm tra quyền hoặc áp dụng ngân sách token.
+Normally, `returned count` does not exceed `requested topK`, though it may be smaller. `Context count` may also be smaller than `returned count` because the application deduplicates, merges chunks, checks permissions, or enforces a token budget.
 
-## 2. topK trong Spring AI SearchRequest
+## 2. topK in Spring AI SearchRequest
 
-Với API VectorStore cấp cao, ứng dụng truyền query text và cấu hình số kết quả qua SearchRequest. VectorStore dùng EmbeddingModel đã được cấu hình để tạo query embedding rồi thực hiện similarity search.
+With the high-level `VectorStore` API, the application passes query text and configures the result count through `SearchRequest`. `VectorStore` uses the configured `EmbeddingModel` to generate the query embedding and then executes similarity search.
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
-    .query("Làm thế nào để cấu hình quyền truy cập theo tenant?")
+    .query("How to configure access permissions per tenant?")
     .topK(5)
     .build();
 
 List<Document> documents = vectorStore.similaritySearch(request);
 ~~~
 
-Trong ví dụ, topK là 5 nên danh sách trả về có tối đa năm Document. Ứng dụng có thể kiểm tra số kết quả thực tế bằng documents.size().
+In the example, `topK` is 5 so the returned list contains at most five `Document` objects. The application can inspect the actual result count via `documents.size()`.
 
-Có thể kết hợp topK với similarity threshold và metadata filter:
+You can combine `topK` with similarity threshold and metadata filter:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
@@ -59,160 +59,160 @@ SearchRequest request = SearchRequest.builder()
 List<Document> documents = vectorStore.similaritySearch(request);
 ~~~
 
-Các giá trị 8 và 0.72 chỉ là ví dụ. Filter expression cần dùng cú pháp được VectorStore implementation hỗ trợ. Với ứng dụng nhiều tenant, filter quyền truy cập phải được xây dựng từ security context phía server, không lấy trực tiếp từ nội dung người dùng gửi lên.
+The values 8 and 0.72 are only examples. The filter expression must use syntax supported by the `VectorStore` implementation. For multi-tenant applications, access-control filters must be constructed from the server-side security context, not taken directly from user-submitted content.
 
-### topK không thay thế threshold
+### topK Does Not Replace Threshold
 
-topK giới hạn số lượng kết quả. Threshold loại kết quả có điểm tương đồng không đạt ngưỡng theo semantics của implementation. Hai tham số giải quyết hai vấn đề khác nhau:
+`topK` limits the number of results. Threshold excludes results whose similarity score fails to meet the cutoff according to the implementation's semantics. The two parameters solve different problems:
 
-- topK trả lời: lấy tối đa bao nhiêu kết quả?
-- threshold trả lời: kết quả phải đạt mức liên quan tối thiểu nào mới được giữ?
+- `topK` answers: at most how many results should be retrieved?
+- `threshold` answers: what minimum relevance level must a result achieve to be kept?
 
-Nếu yêu cầu topK = 10 nhưng chỉ có ba kết quả đạt threshold, hệ thống có thể chỉ trả ba Document. Không nên tự động hạ threshold chỉ để ép danh sách đủ mười phần tử.
+If `topK = 10` is requested but only three results meet the threshold, the system may return only three `Document` objects. Do not automatically lower the threshold just to force the list to contain all ten items.
 
-### topK không phải phân trang
+### topK Is Not Pagination
 
-topK thường yêu cầu tập kết quả đầu tiên có thứ hạng cao nhất. Nó không mặc nhiên cung cấp cơ chế duyệt trang 1, trang 2, trang 3 ổn định như truy vấn quan hệ. Nhiều VectorStore không có pagination tổng quát cho similarity search trong abstraction cấp cao.
+`topK` typically requests the first set of highest-ranked results. It does not inherently provide stable page 1, page 2, page 3 browsing like relational queries. Many `VectorStore` implementations do not have general-purpose pagination for similarity search in the high-level abstraction.
 
-Nếu cần duyệt nhiều kết quả, phải kiểm tra API riêng của backend, chiến lược cursor hoặc cơ chế tìm kiếm mở rộng được hỗ trợ. Không nên tăng topK lên một con số rất lớn rồi coi đó là pagination.
+If you need to browse many results, check backend-specific APIs, cursor strategies, or supported extended search mechanisms. Do not increase `topK` to a huge number and treat it as pagination.
 
-## 3. Vì sao số kết quả thực tế có thể nhỏ hơn topK?
+## 3. Why Can the Actual Result Count Be Smaller Than topK?
 
-Giả sử ứng dụng yêu cầu topK = 10 nhưng chỉ nhận được bốn Document. Có nhiều nguyên nhân hợp lệ:
+Suppose the application requests `topK = 10` but receives only four `Document` objects. There are several valid reasons:
 
-1. **Kho có ít dữ liệu phù hợp:** collection có ít hơn mười vector hoặc chỉ một số vector đáp ứng điều kiện.
-2. **Metadata filter:** sau khi giới hạn tenant, loại tài liệu hoặc trạng thái, số bản ghi còn lại ít hơn K.
-3. **Similarity threshold:** chỉ bốn vector đạt ngưỡng điểm đã cấu hình.
-4. **Giới hạn backend/dịch vụ:** API, index hoặc deployment có giới hạn số kết quả trong một request.
-5. **Tìm kiếm ANN:** thuật toán gần đúng hoặc tham số tìm kiếm có thể không tìm đủ ứng viên sau filter.
-6. **Lỗi hoặc dữ liệu không hợp lệ:** một số bản ghi bị bỏ qua, không được đọc đầy đủ hoặc không thuộc collection đang truy vấn.
-7. **Hậu xử lý của ứng dụng:** deduplication, giới hạn số chunk mỗi tài liệu hoặc kiểm tra quyền làm giảm số kết quả cuối cùng.
+1. **Few matching records in the store:** the collection has fewer than ten vectors or only a few vectors satisfy the conditions.
+2. **Metadata filter:** after restricting by tenant, document type, or status, fewer than K records remain.
+3. **Similarity threshold:** only four vectors reach the configured score threshold.
+4. **Backend/service limits:** the API, index, or deployment caps the number of results per request.
+5. **ANN search:** the approximate algorithm or search parameters may not find enough candidates after filtering.
+6. **Errors or invalid data:** some records were skipped, not fully read, or do not belong to the queried collection.
+7. **Application post-processing:** deduplication, per-document chunk limits, or permission checks reduce the final result count.
 
-Không nên coi returned count nhỏ hơn topK là lỗi ngay lập tức. Hãy xác định tầng nào đã giảm số lượng.
+Do not immediately treat a returned count smaller than `topK` as an error. Identify which layer reduced the count.
 
-### Phân biệt các tầng làm giảm kết quả
+### Distinguishing the Layers That Reduce Results
 
 ~~~mermaid
 flowchart TD
-    A[Corpus đã lập chỉ mục] --> B[Metadata filter]
+    A[Indexed corpus] --> B[Metadata filter]
     B --> C[ANN / nearest-neighbor candidates]
     C --> D[Similarity threshold]
-    D --> E[Giới hạn requested topK]
-    E --> F[Danh sách Document từ VectorStore]
-    F --> G[Dedup, quyền và context budget]
-    G --> H[Context cuối cùng]
+    D --> E[Requested topK limit]
+    E --> F[Document list from VectorStore]
+    F --> G[Dedup, permissions, and context budget]
+    G --> H[Final context]
 ~~~
 
-Sơ đồ thể hiện các bước logic. Thứ tự thực thi thực tế có thể khác giữa backend. Một số backend lọc metadata trước khi tìm vector, một số dùng post-filter hoặc chiến lược kết hợp. ANN cũng có thể dùng số ứng viên và tham số tìm kiếm riêng.
+The diagram shows the logical steps. Actual execution order may differ across backends. Some backends filter metadata before vector search, while some use post-filtering or hybrid strategies. ANN may also use its own candidate count and search parameters.
 
-## 4. Những giới hạn ảnh hưởng đến topK
+## 4. Limits Affecting topK
 
-Không có một giới hạn topK chung áp dụng cho mọi VectorStore. Giới hạn thực tế có thể đến từ:
+There is no single universal `topK` limit across all `VectorStore` implementations. Practical limits can come from:
 
-| Nguồn giới hạn | Điều cần xác minh |
+| Limit Source | What to Verify |
 |---|---|
-| Spring AI integration | API hỗ trợ topK ra sao, giá trị mặc định và validation trong phiên bản đang dùng |
-| VectorStore backend | Số kết quả tối đa cho một truy vấn, kiểu truy vấn và collection |
-| Provider API | Giới hạn response, payload hoặc số record trả về |
-| ANN index | Số ứng viên, search effort và tham số tìm kiếm |
-| Metadata filter | Số bản ghi còn lại sau điều kiện lọc |
-| Similarity threshold | Số ứng viên vượt ngưỡng |
-| Ứng dụng | Giới hạn nội bộ, context token budget và chính sách hậu xử lý |
+| Spring AI integration | How the API supports `topK`, default values, and validation in the version used |
+| VectorStore backend | Maximum results for a query, query type, and collection |
+| Provider API | Response, payload, or returned record count limits |
+| ANN index | Candidate count, search effort, and search parameters |
+| Metadata filter | Number of records remaining after filter conditions |
+| Similarity threshold | Number of candidates exceeding the threshold |
+| Application | Internal caps, context token budget, and post-processing policies |
 
-Không nên hard-code một con số được cho là giới hạn tối đa của mọi backend. Hãy xác minh theo phiên bản Spring AI, server, SDK, loại index và cấu hình deployment đang chạy.
+Do not hard-code a number assumed to be the maximum limit for every backend. Verify against your running Spring AI version, server, SDK, index type, and deployment configuration.
 
-### 4.1. Giới hạn của ANN search
+### 4.1. ANN Search Limits
 
-ANN (Approximate Nearest Neighbor) giảm thời gian tìm kiếm bằng cách xem xét một tập ứng viên thay vì tính chính xác khoảng cách với toàn bộ vector. Các index như HNSW hoặc IVFFlat có tham số điều khiển lượng công việc tìm kiếm.
+ANN (Approximate Nearest Neighbor) reduces search time by examining a candidate set instead of computing exact distances against all vectors. Indexes such as HNSW or IVFFlat have parameters controlling the amount of search work.
 
-Ví dụ:
+For example:
 
-- HNSW có tham số điều khiển số láng giềng khi xây index và mức độ tìm kiếm khi query.
-- IVFFlat dùng số cụm được dò trong lúc truy vấn.
-- Một số backend có tham số candidate count hoặc fetch count riêng.
+- HNSW has parameters controlling the number of neighbors during index construction and search effort at query time.
+- IVFFlat uses the number of clusters probed during a query.
+- Some backends have separate candidate count or fetch count parameters.
 
-Các tham số này ảnh hưởng đến recall của tìm kiếm gần đúng và latency. Chúng không đồng nghĩa với topK cuối cùng. Có thể yêu cầu topK = 10 nhưng hệ thống cần xem xét nhiều ứng viên hơn để tìm được mười kết quả tốt sau filter hoặc reranking.
+These parameters affect approximate search recall and latency. They are not synonymous with the final `topK`. You might request `topK = 10` while the system needs to examine many more candidates to find ten good results after filtering or reranking.
 
-### 4.2. Filter có thể làm giảm số kết quả
+### 4.2. Filters Can Reduce Result Count
 
-Nếu collection có nhiều dữ liệu nhưng filter chỉ cho phép một tenant hoặc một loại tài liệu, số bản ghi hợp lệ có thể thấp hơn K. Với pre-filter, ANN tìm trong tập đã lọc; với post-filter, backend có thể lấy ứng viên trước rồi mới loại các bản ghi không đạt điều kiện. Post-filter có thể trả ít hơn K dù còn các bản ghi phù hợp trong corpus.
+If a collection contains abundant data but a filter allows only one tenant or one document type, the number of eligible records may be lower than K. With pre-filtering, ANN searches within the filtered set; with post-filtering, the backend may fetch candidates first and then drop records that fail the condition. Post-filtering can return fewer than K results even when matching records remain in the corpus.
 
-Khi filter chọn lọc mạnh, hãy kiểm tra khả năng pre-filter, index metadata và cơ chế iterative scan hoặc mở rộng candidate set của backend. Không bỏ filter phân quyền để tăng số kết quả.
+When a filter is highly selective, check pre-filtering capabilities, metadata indexes, and the backend's iterative scan or candidate-expansion mechanisms. Never remove authorization filters just to increase result count.
 
-### 4.3. Threshold có thể loại phần lớn ứng viên
+### 4.3. Threshold Can Exclude Most Candidates
 
-Threshold cao có thể khiến chỉ một vài kết quả được giữ. Điểm số có thể mang ý nghĩa similarity hoặc được chuyển đổi từ distance tùy implementation. Cần hiểu semantics trước khi so sánh điểm và chọn ngưỡng.
+A high threshold can cause only a few results to be retained. Scores may represent similarity or be converted from distance depending on the implementation. Understand the semantics before comparing scores and choosing a cutoff.
 
-Không dùng threshold như một cách thay thế topK. Nếu muốn lấy nhiều kết quả hơn, điều chỉnh K; nếu muốn loại kết quả không liên quan, hiệu chỉnh threshold bằng tập đánh giá.
+Do not use threshold as a substitute for `topK`. If you want more results, adjust K; if you want to exclude irrelevant results, calibrate the threshold using an evaluation set.
 
-## 5. Chọn K theo mục tiêu truy xuất
+## 5. Choosing K Based on Retrieval Goal
 
-Không có giá trị K tối ưu cho mọi ứng dụng. Hãy bắt đầu từ mục tiêu nghiệp vụ:
+There is no optimal K value for every application. Start from the business goal:
 
-| Use case | Hướng chọn K ban đầu | Lý do |
+| Use case | Initial K Direction | Reason |
 |---|---|---|
-| Câu hỏi đơn giản, cần một bằng chứng chính | K nhỏ | Giảm context nhiễu và độ trễ |
-| Hỏi đáp cần tổng hợp nhiều tài liệu | K vừa phải | Tăng khả năng tìm đủ bằng chứng |
-| Tìm kiếm khám phá cho người dùng | K lớn hơn, có phân trang nếu backend hỗ trợ | Người dùng muốn xem nhiều lựa chọn |
-| Retrieval trước reranker | Candidate K lớn hơn final K | Reranker cần đủ ứng viên để sắp xếp |
-| RAG có context window hạn chế | K phụ thuộc ngân sách token | Tránh vượt giới hạn prompt |
-| Tài liệu có nhiều chunk gần nhau | K cần kết hợp giới hạn theo source | Tránh một tài liệu chiếm hết kết quả |
+| Simple question needing one primary piece of evidence | Small K | Reduces noisy context and latency |
+| Q&A requiring synthesis across multiple documents | Moderate K | Increases likelihood of gathering sufficient evidence |
+| Exploratory search for users | Larger K, with pagination if supported by backend | Users want to browse multiple options |
+| Retrieval before a reranker | Candidate K larger than final K | Reranker needs enough candidates to reorder |
+| RAG with a tight context window | K depends on token budget | Avoids exceeding prompt limits |
+| Documents with many closely similar chunks | K combined with per-source limits | Prevents one document from dominating all results |
 
-Các mức K trong bảng chỉ là hướng định tính, không phải cấu hình mặc định. Hãy đo trên dữ liệu của ứng dụng.
+The K levels in the table are qualitative guidance, not default configurations. Measure on your application's data.
 
-### 5.1. K nhỏ
+### 5.1. Small K
 
-Ưu điểm:
+Advantages:
 
-- Ít nội dung phải đọc và xử lý.
-- Giảm chi phí token ở bước reranking hoặc sinh câu trả lời.
-- Dễ kiểm soát context và latency.
+- Less content to read and process.
+- Lower token cost during reranking or answer generation.
+- Easier to control context and latency.
 
-Rủi ro:
+Risks:
 
-- Có thể bỏ sót tài liệu hỗ trợ hoặc ngoại lệ quan trọng.
-- Một tài liệu có nhiều chunk tương tự có thể chiếm toàn bộ kết quả.
-- Recall giảm nếu câu hỏi cần tổng hợp nhiều nguồn.
+- May miss supporting documents or important exceptions.
+- One document with multiple similar chunks can occupy the entire result list.
+- Recall drops if the question requires synthesizing multiple sources.
 
-### 5.2. K lớn
+### 5.2. Large K
 
-Ưu điểm:
+Advantages:
 
-- Tăng cơ hội tìm thấy tài liệu liên quan ở nhiều nguồn.
-- Hữu ích khi retrieval là bước tạo candidate cho reranker.
-- Phù hợp với giao diện tìm kiếm cho phép người dùng khám phá nhiều kết quả.
+- Increases the chance of finding relevant documents across multiple sources.
+- Useful when retrieval serves as a candidate-generation step for a reranker.
+- Suitable for search interfaces allowing users to explore many results.
 
-Rủi ro:
+Risks:
 
-- Tăng dữ liệu phải đọc, truyền và xử lý.
-- Context có thể chứa nhiều nội dung trùng hoặc ít liên quan.
-- Tăng chi phí reranking và token đầu vào cho ChatModel.
-- Kết quả kém liên quan có thể làm loãng bằng chứng tốt.
+- Increases data to read, transmit, and process.
+- Context may contain redundant or weakly relevant content.
+- Increases reranking cost and input tokens for `ChatModel`.
+- Weakly relevant results can dilute strong evidence.
 
-K lớn không tự động cải thiện chất lượng câu trả lời. Nếu retrieval xếp hạng chưa tốt, tăng K có thể đưa thêm nhiễu thay vì thêm bằng chứng.
+Large K does not automatically improve answer quality. If retrieval ranking is weak, increasing K may add more noise rather than more evidence.
 
-## 6. Chọn K theo ngân sách context
+## 6. Choosing K Based on Context Budget
 
-Trong RAG, số Document không phải yếu tố duy nhất. Mỗi chunk có độ dài khác nhau, nên năm chunk ngắn có thể vừa context nhưng năm chunk dài có thể vượt ngân sách.
+In RAG, the number of `Document` objects is not the only factor. Each chunk has a different length, so five short chunks may fit in context while five long chunks exceed the budget.
 
-Có thể mô hình hóa ngân sách:
+The budget can be modeled as:
 
     tokens(system) + tokens(question) + tokens(context) + tokens(output reserve)
         <= model context window
 
-Ngân sách context dành cho tài liệu cần trừ phần system prompt, câu hỏi, lịch sử hội thoại, hướng dẫn và vùng dự phòng cho câu trả lời. Vì vậy, topK cần được kết hợp với giới hạn token tổng.
+The context budget reserved for documents must subtract the system prompt, question, conversation history, instructions, and output reserve. Therefore, `topK` must be paired with a total token limit.
 
-Một chiến lược thực tế:
+A practical strategy:
 
-1. Lấy một tập ứng viên đủ rộng từ VectorStore.
-2. Loại bản sao và áp dụng giới hạn theo source nếu cần.
-3. Ước lượng token của từng Document.
-4. Chọn các Document theo thứ hạng cho đến khi gần chạm context budget.
-5. Giữ một phần ngân sách dự phòng cho câu hỏi và câu trả lời.
+1. Retrieve a sufficiently broad candidate set from `VectorStore`.
+2. Remove duplicates and apply per-source limits if needed.
+3. Estimate tokens for each `Document`.
+4. Select `Document` objects in rank order until approaching the context budget.
+5. Keep a reserve budget for the question and answer.
 
-Ví dụ, nếu mỗi chunk có độ dài khác nhau, không nên giả định topK = 8 luôn tiêu thụ cùng số token. Có thể chọn 3 chunk dài và 5 chunk ngắn trong cùng ngân sách.
+For example, if chunks vary in length, do not assume `topK = 8` always consumes the same number of tokens. You might select 3 long chunks and 5 short chunks within the same budget.
 
-### Ví dụ giới hạn context theo token
+### Example of Limiting Context by Tokens
 
 ~~~java
 import java.util.ArrayList;
@@ -257,16 +257,16 @@ interface TokenCounter {
 }
 ~~~
 
-TokenCounter là interface minh họa của ứng dụng. Trong thực tế, nên dùng tokenizer hoặc bộ đếm phù hợp với model sẽ nhận context. Nếu chỉ dùng ước lượng theo ký tự, cần đặt khoảng dự phòng đủ lớn. Ví dụ chọn tuần tự theo thứ hạng; có thể cần chiến lược khác nếu muốn tối ưu độ đa dạng hoặc mức độ liên quan trên mỗi token.
+`TokenCounter` is an illustrative application interface. In practice, use a tokenizer or counter matching the model that will receive the context. If using character-based estimation only, leave a sufficiently large buffer. The example selects sequentially by rank; you may need a different strategy to optimize diversity or relevance per token.
 
-## 7. Phân biệt final topK và candidateK
+## 7. Distinguishing final topK and candidateK
 
-Nhiều pipeline không đưa trực tiếp tất cả kết quả similarity search vào LLM. Chúng có thêm reranker hoặc bước hậu xử lý.
+Many pipelines do not pass all similarity search results directly to the LLM. They include a reranker or post-processing step.
 
-- **CandidateK:** số ứng viên ban đầu lấy từ VectorStore.
-- **FinalK:** số Document giữ lại sau reranking, deduplication, giới hạn theo nguồn và context budget.
+- **CandidateK:** initial number of candidates retrieved from `VectorStore`.
+- **FinalK:** number of `Document` objects retained after reranking, deduplication, per-source limits, and context budget.
 
-Ví dụ, VectorStore lấy 30 ứng viên; reranker xếp hạng lại và ứng dụng chỉ giữ 6 Document. Khi đó candidateK = 30 và finalK = 6. Hai tham số cần được đo riêng.
+For example, `VectorStore` fetches 30 candidates; a reranker reorders them and the application keeps only 6 `Document` objects. Here `candidateK = 30` and `finalK = 6`. Both parameters need to be measured separately.
 
 ~~~mermaid
 flowchart LR
@@ -278,13 +278,13 @@ flowchart LR
     F --> G[RAG]
 ~~~
 
-CandidateK quá nhỏ có thể không đưa tài liệu đúng vào danh sách reranker. CandidateK quá lớn làm tăng latency và chi phí reranking. FinalK cần phù hợp với context budget và độ phức tạp của câu hỏi.
+If `candidateK` is too small, the right document may never reach the reranker list. If `candidateK` is too large, reranking latency and cost increase. `FinalK` should match the context budget and question complexity.
 
-Không phải mọi VectorStore hoặc Spring AI integration đều có một tham số candidateK chung trong SearchRequest. Có thể cần cấu hình riêng cho backend ANN hoặc xây một tầng retrieval orchestration. Đừng nhầm candidate count nội bộ của index với topK mà ứng dụng nhận.
+Not every `VectorStore` or Spring AI integration exposes a common `candidateK` parameter in `SearchRequest`. You may need backend-specific ANN configuration or a retrieval orchestration layer. Do not confuse the index's internal candidate count with the `topK` received by the application.
 
-## 8. Triển khai cấu hình topK trong Spring
+## 8. Implementing topK Configuration in Spring
 
-Không nên rải các giá trị topK cố định trong nhiều service. Có thể đưa cấu hình vào properties và giới hạn giá trị theo use case:
+Do not scatter hard-coded `topK` values across multiple services. Externalize configuration into properties and cap values by use case:
 
 ~~~yaml
 app:
@@ -294,9 +294,9 @@ app:
     similarity-threshold: 0.70
 ~~~
 
-Các giá trị chỉ là ví dụ. max-top-k là giới hạn nội bộ của ứng dụng; nó cần được chọn dựa trên backend, latency, context budget và đánh giá, không phải một giới hạn chung của Spring AI.
+These values are examples only. `max-top-k` is an internal application limit; it should be chosen based on backend, latency, context budget, and evaluation, not as a universal Spring AI limit.
 
-Ví dụ service:
+Service example:
 
 ~~~java
 import java.util.List;
@@ -344,99 +344,99 @@ public class RetrievalService {
 }
 ~~~
 
-RetrievalProperties là cấu hình ứng dụng minh họa. Trong triển khai thực tế, cần khai báo và validate properties bằng cơ chế cấu hình của Spring Boot. Nếu requestedTopK lớn hơn maxTopK, service giới hạn về mức nội bộ cho phép và nên ghi nhận requested/effective K để quan sát.
+`RetrievalProperties` is an illustrative application configuration. In real implementations, declare and validate properties using Spring Boot configuration mechanisms. If `requestedTopK` exceeds `maxTopK`, the service caps it to the allowed internal limit and should log both requested and effective K for observability.
 
-Nếu ứng dụng có nhiều loại truy vấn, có thể định nghĩa profile riêng như FAQ, tra cứu chính sách, tìm kiếm khám phá hoặc RAG tổng hợp. Không nên tăng K cho mọi request chỉ vì một use case cần nhiều bằng chứng.
+If the application has multiple query types, you can define separate profiles such as FAQ, policy lookup, exploratory search, or synthesis RAG. Do not increase K for all requests just because one use case needs more evidence.
 
-## 9. Đánh giá topK bằng dữ liệu thực tế
+## 9. Evaluating topK with Real Data
 
-Chọn K bằng cảm tính thường dẫn đến cấu hình không phù hợp. Hãy chuẩn bị tập query đại diện và tài liệu liên quan đã gán nhãn, sau đó chạy cùng tập với nhiều giá trị K.
+Choosing K by intuition often leads to suboptimal configuration. Prepare a representative query set with labeled relevant documents, then run the same set across multiple K values.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-| Chỉ số | Câu hỏi cần trả lời |
+| Metric | Question to Answer |
 |---|---|
-| Recall@K | Trong K kết quả đầu, tìm được bao nhiêu tài liệu liên quan? |
-| Precision@K | Bao nhiêu kết quả trong K thực sự liên quan? |
-| MRR | Kết quả liên quan đầu tiên xuất hiện ở vị trí nào? |
-| nDCG@K | Các kết quả liên quan có được xếp ở vị trí tốt không? |
-| Latency p50/p95 | Tăng K ảnh hưởng thời gian phản hồi thế nào? |
-| Context tokens | Tổng token tài liệu được đưa vào bước tiếp theo là bao nhiêu? |
-| Cost per query | Chi phí embedding, reranking và sinh câu trả lời thay đổi ra sao? |
+| Recall@K | Within the top K results, how many relevant documents were found? |
+| Precision@K | How many results in top K are actually relevant? |
+| MRR | At what rank does the first relevant result appear? |
+| nDCG@K | Are relevant results placed at good rank positions? |
+| Latency p50/p95 | How does increasing K affect response time? |
+| Context tokens | How many total document tokens are passed to the next step? |
+| Cost per query | How do embedding, reranking, and answer-generation costs change? |
 
-Ví dụ thiết kế thí nghiệm:
+Example experiment design:
 
-1. Chọn một tập câu hỏi gồm truy vấn đơn giản, truy vấn nhiều phần và câu hỏi không có đáp án.
-2. Giữ nguyên model, chunking, metric, filter và threshold.
-3. Chạy K = 3, 5, 8, 12, 20 hoặc các mức phù hợp với hệ thống.
-4. Đo Recall@K, Precision@K, MRR, nDCG, latency và token context.
-5. Kiểm tra thủ công các trường hợp K lớn trả thêm tài liệu nhiễu hoặc trùng.
-6. Chọn điểm cân bằng theo yêu cầu nghiệp vụ và ngân sách vận hành.
+1. Select a query set covering simple queries, multi-part queries, and unanswerable questions.
+2. Keep the model, chunking, metric, filter, and threshold constant.
+3. Run `K = 3, 5, 8, 12, 20` or levels suitable for the system.
+4. Measure Recall@K, Precision@K, MRR, nDCG, latency, and context tokens.
+5. Manually inspect cases where large K returns extra noisy or duplicate documents.
+6. Choose the balance point according to business requirements and operational budget.
 
-Không so sánh các thí nghiệm nếu đồng thời thay model, threshold hoặc chunking mà không ghi nhận. Cần thay một yếu tố mỗi lần để hiểu tác động của K.
+Do not compare experiments if the model, threshold, or chunking also changed without tracking. Change one factor at a time to understand the impact of K.
 
-### Đánh giá theo loại câu hỏi
+### Evaluating by Question Type
 
-Một K cố định có thể không phù hợp với mọi query:
+A fixed K may not fit every query:
 
-- Câu hỏi tìm một định nghĩa thường chỉ cần ít kết quả.
-- Câu hỏi cần so sánh nhiều chính sách có thể cần nhiều nguồn.
-- Truy vấn chứa mã lỗi thường cần một số kết quả nhỏ và chính xác.
-- Câu hỏi tổng hợp quy trình có thể cần các đoạn từ nhiều tài liệu.
-- Câu hỏi không có đáp án cần được trả về danh sách rỗng hoặc thông báo thiếu dữ liệu, không phải tăng K vô hạn.
+- Questions seeking a single definition usually need few results.
+- Questions comparing multiple policies may need multiple sources.
+- Queries containing error codes usually need a small, precise set of results.
+- Questions synthesizing a procedure may need passages from multiple documents.
+- Unanswerable questions should return an empty list or an insufficient-data message, rather than increasing K indefinitely.
 
-Có thể dùng routing theo loại câu hỏi để chọn K khác nhau, nhưng cần đánh giá bộ phân loại và giới hạn tối đa để tránh chi phí tăng ngoài dự kiến.
+You can route by question type to select different K values, but evaluate the classifier and cap the maximum to avoid unexpected cost increases.
 
-## 10. Quan sát số kết quả trong production
+## 10. Observing Result Counts in Production
 
-Để hiểu vì sao kết quả ít hơn K, nên ghi nhận các số liệu theo từng request:
+To understand why results are fewer than K, record metrics per request:
 
-- requested_top_k và effective_top_k.
-- returned_count từ VectorStore.
-- context_count sau hậu xử lý.
-- threshold và loại filter đã áp dụng.
-- embedding profile, metric và backend/index.
-- candidate count nếu backend cung cấp.
-- latency của embedding, vector search và reranking.
-- số token context và chi phí ước tính.
+- `requested_top_k` and `effective_top_k`.
+- `returned_count` from `VectorStore`.
+- `context_count` after post-processing.
+- `threshold` and applied filter type.
+- embedding profile, metric, and backend/index.
+- candidate count if provided by the backend.
+- latency of embedding, vector search, and reranking.
+- context token count and estimated cost.
 
-Không log nội dung câu hỏi, Document hoặc metadata nhạy cảm nếu không cần. Có thể dùng request ID, profile ID và số liệu tổng hợp để điều tra.
+Do not log sensitive query text, `Document` content, or sensitive metadata unnecessarily. Use request IDs, profile IDs, and aggregate metrics for investigation.
 
-Một số tình huống chẩn đoán:
+Diagnostic scenarios:
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| returned_count luôn bằng K | Tập dữ liệu đủ lớn, threshold thấp hoặc không có filter chọn lọc | Kiểm tra Precision@K và nhiễu trong topK |
-| returned_count thấp bất thường | Filter, threshold, corpus hoặc ANN | So sánh truy vấn không filter trong môi trường kiểm thử được phép; kiểm tra log backend |
-| tăng K nhưng Recall không tăng | Tài liệu đúng không nằm trong candidate set hoặc embedding/chunking kém | Kiểm tra embedding profile, ANN recall và dữ liệu ingestion |
-| tăng K làm chất lượng câu trả lời giảm | Context có nhiều nhiễu hoặc trùng lặp | Kiểm tra reranking, dedup và token budget |
-| latency tăng mạnh theo K | Backend đọc nhiều payload hoặc reranker xử lý quá nhiều ứng viên | Đo riêng search, fetch và reranking |
+| `returned_count` always equals K | Large enough dataset, low threshold, or unselective filter | Check Precision@K and noise in topK |
+| `returned_count` abnormally low | Filter, threshold, corpus, or ANN | Compare unfiltered query in an authorized test environment; check backend logs |
+| Increasing K does not increase Recall | Correct document is not in candidate set or embedding/chunking is poor | Check embedding profile, ANN recall, and ingestion data |
+| Increasing K lowers answer quality | Context has too much noise or duplication | Check reranking, dedup, and token budget |
+| Latency rises sharply with K | Backend fetches large payloads or reranker processes too many candidates | Measure search, fetch, and reranking separately |
 
-Không loại bỏ filter bảo mật để phục vụ chẩn đoán trên dữ liệu production. Nếu cần so sánh, dùng dữ liệu thử nghiệm và quyền truy cập được kiểm soát.
+Never remove security filters for diagnostics on production data. If comparison is needed, use test data and controlled access.
 
-## 11. Các lỗi thường gặp
+## 11. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Pitfall | Consequence | Mitigation |
 |---|---|---|
-| Cho rằng topK là số kết quả chắc chắn trả về | Hiểu sai khi filter hoặc threshold làm giảm kết quả | Theo dõi requested và returned count |
-| Đặt K quá thấp | Bỏ sót bằng chứng | Đo Recall@K và tăng có kiểm soát |
-| Đặt K quá cao | Context nhiễu, latency và chi phí tăng | Giới hạn theo use case và token budget |
-| Dùng K như pagination | Không duyệt được tập kết quả ổn định | Dùng API pagination/cursor riêng nếu backend hỗ trợ |
-| Nhầm candidateK với finalK | Cấu hình reranker và VectorStore không rõ ràng | Định nghĩa và đo riêng hai tham số |
-| Tăng K để sửa lỗi embedding | Tăng nhiễu nhưng không tìm được tài liệu đúng | Kiểm tra model, chunking, metric và ANN |
-| Giảm threshold để đủ K | Trả thêm kết quả không liên quan | Hiệu chỉnh threshold độc lập |
-| Bỏ filter để tăng số kết quả | Có thể truy xuất dữ liệu ngoài quyền | Giữ filter bảo mật ở server |
-| Không kiểm soát context tokens | Prompt vượt ngân sách hoặc bị cắt | Chọn Document theo token budget |
-| Không đo latency và chi phí | K tối ưu trên dev nhưng quá đắt ở production | Benchmark theo workload thực tế |
+| Assuming topK is a guaranteed result count | Misinterpretation when filters or thresholds reduce results | Track requested and returned counts |
+| Setting K too low | Misses evidence | Measure Recall@K and increase in a controlled way |
+| Setting K too high | Noisy context, higher latency and cost | Cap by use case and token budget |
+| Using K as pagination | Cannot browse a stable result set | Use dedicated pagination/cursor APIs if backend supports them |
+| Confusing candidateK with finalK | Unclear reranker and VectorStore configuration | Define and measure both parameters separately |
+| Increasing K to fix embedding errors | Increases noise without finding the right document | Inspect model, chunking, metric, and ANN |
+| Lowering threshold to reach K | Returns extra irrelevant results | Calibrate threshold independently |
+| Dropping filters to increase result count | May retrieve unauthorized data | Enforce security filters on the server |
+| Ignoring context tokens | Prompt exceeds budget or gets truncated | Select Documents according to token budget |
+| Not measuring latency and cost | Optimal K in dev becomes too expensive in production | Benchmark against realistic workloads |
 
-## Ghi nhớ
+## Key Takeaways
 
-- topK là số Document tối đa được yêu cầu, không phải cam kết số kết quả thực tế.
-- returned count có thể nhỏ hơn K do corpus, metadata filter, threshold, backend hoặc ANN.
-- topK khác với corpus size, candidate count và số Document cuối cùng đưa vào context.
-- Chọn K theo use case, độ dài chunk, context window, latency và chi phí.
-- Với reranker, cần phân biệt candidateK và finalK.
-- Không dùng topK thay cho pagination và không tăng K để bù cho embedding kém.
-- SearchRequest của Spring AI cho phép cấu hình topK cùng threshold và metadata filter.
-- Đánh giá bằng Recall@K, Precision@K, MRR, nDCG, latency, token context và cost per query.
-- Theo dõi requested_top_k, effective_top_k, returned_count và context_count để chẩn đoán production.
+- `topK` is the maximum number of `Document` objects requested, not a guarantee of the actual result count.
+- `returned count` can be smaller than K due to the corpus, metadata filter, threshold, backend, or ANN.
+- `topK` differs from corpus size, candidate count, and the final number of `Document` objects put into context.
+- Choose K based on use case, chunk length, context window, latency, and cost.
+- With a reranker, distinguish between `candidateK` and `finalK`.
+- Do not use `topK` as a substitute for pagination, and do not increase K to compensate for poor embeddings.
+- Spring AI's `SearchRequest` lets you configure `topK` alongside threshold and metadata filters.
+- Evaluate using Recall@K, Precision@K, MRR, nDCG, latency, context tokens, and cost per query.
+- Monitor `requested_top_k`, `effective_top_k`, `returned_count`, and `context_count` for production diagnostics.

@@ -1,26 +1,26 @@
-# Enum, kiểu giá trị nghiệp vụ và dữ liệu nhiều biến thể
+# Enums, Domain Value Types, and Polymorphic Data
 
-## 1. Bài toán: Java có kiểu mạnh, JSON chỉ có cấu trúc dữ liệu
+## 1. The Problem: Java Is Strongly Typed, JSON Only Has Data Structures
 
-Trong module **SPRING_DATA_COUCHBASE**, tầng truy cập dữ liệu sử dụng Spring Data để ánh xạ entity Java sang Couchbase JSON document, đọc bằng repository hoặc `CouchbaseTemplate`, và truy vấn qua SQL++. Các kiểu đơn giản như số, chuỗi và boolean dễ hình dung. Nhưng dữ liệu nghiệp vụ thường mang ngữ nghĩa chặt hơn:
+In the **SPRING_DATA_COUCHBASE** module, the data access layer uses Spring Data to map Java entities to Couchbase JSON documents, read them via repositories or `CouchbaseTemplate`, and query them via SQL++. Simple types like numbers, strings, and booleans are straightforward. However, business data often carries stricter semantics:
 
-- Trạng thái đơn hàng là `OrderStatus`, chỉ cho phép một tập giá trị.
-- Mã SKU là `SkuCode`, phải đúng định dạng và không thể nhầm với `String` bất kỳ.
-- Số tiền là `Money`, cần đồng thời giá trị và đơn vị tiền tệ.
-- Phương thức thanh toán có thể là thẻ, ví điện tử hoặc chuyển khoản, mỗi biến thể có thuộc tính riêng.
+- Order status is `OrderStatus`, allowing only a fixed set of values.
+- A SKU code is `SkuCode`, which must match a format and must not be confused with an arbitrary `String`.
+- Monetary amounts are `Money`, requiring both an amount and a currency unit.
+- Payment methods can be card, e-wallet, or bank transfer, each variant having its own properties.
 
-JSON không có khái niệm **Java enum**, **value object**, **interface**, **sealed hierarchy** hay **subclass**. Vì vậy, `MappingCouchbaseConverter` cần một biểu diễn lưu trữ nhất quán để ghi được dữ liệu hôm nay và đọc lại khi code đã thay đổi.
+JSON has no concept of a **Java enum**, **value object**, **interface**, **sealed hierarchy**, or **subclass**. Therefore, `MappingCouchbaseConverter` needs a consistent storage representation to write data today and read it back after the code has evolved.
 
-Bài học trả lời bốn câu hỏi:
+This lesson answers four questions:
 
-1. Enum được ghi thành gì, và đổi tên một enum constant có rủi ro nào?
-2. Khi nào nên để value object là JSON object, khi nào nên dùng custom converter sang string/number?
-3. Cơ chế thông tin kiểu `_class` và `@TypeAlias` giúp đọc dữ liệu đa hình ra sao?
-4. Khi schema có nhiều biến thể và nhiều client cùng truy cập Couchbase, nên dùng discriminator nghiệp vụ hay type metadata của framework?
+1. What are enums written as, and what risks come from renaming an enum constant?
+2. When should a value object remain a JSON object, and when should a custom converter map it to a string/number?
+3. How do `_class` type metadata and `@TypeAlias` help reconstruct polymorphic data?
+4. When a schema has multiple variants and multiple clients accessing Couchbase, should you use a business discriminator or framework type metadata?
 
-## 2. Enum: mặc định lưu dưới dạng chuỗi tên hằng
+## 2. Enums: Stored as Constant Name Strings by Default
 
-Ví dụ trạng thái xử lý đơn hàng:
+Example order processing status:
 
 ```java
 public enum OrderStatus {
@@ -30,7 +30,7 @@ public enum OrderStatus {
 }
 ```
 
-Khai báo entity:
+Entity declaration:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -45,7 +45,7 @@ public record OrderDocument(
 ) {}
 ```
 
-Giả sử ứng dụng lưu:
+Suppose the application persists:
 
 ```java
 OrderDocument order = new OrderDocument(
@@ -55,7 +55,7 @@ OrderDocument order = new OrderDocument(
 );
 ```
 
-JSON body minh họa trong cách mapping thông dụng:
+Illustrative JSON body under common mapping behavior:
 
 ```json
 {
@@ -65,41 +65,41 @@ JSON body minh họa trong cách mapping thông dụng:
 }
 ```
 
-Các điểm cần nhận diện:
+Points to observe:
 
-- `PAID` là một **string** JSON. Nó không phải kiểu enum riêng ở Couchbase.
-- `OrderStatus` được khôi phục từ giá trị string theo quy tắc chuyển đổi enum của Spring Data.
-- `"PAID"` khác `"paid"` và `"Paid"`. Không mặc định rằng converter bỏ qua chữ hoa/chữ thường.
-- ID `order::1001` là document key; không bắt buộc phải được lặp thành JSON field `id`.
-- `_class` là metadata kiểu phục vụ mapping trong body JSON; nó không phải giá trị enum của property `status`.
+- `PAID` is a JSON **string**. There is no dedicated enum type in Couchbase.
+- `OrderStatus` is restored from the string value according to Spring Data's enum conversion rules.
+- `"PAID"` differs from `"paid"` and `"Paid"`. Do not assume the converter is case-insensitive.
+- ID `order::1001` is the document key; it does not need to be repeated as an `id` JSON field.
+- `_class` is type metadata used for mapping in the JSON body; it is not an enum value of the `status` property.
 
-**Điểm thiết kế quan trọng:** Chuỗi tên enum trở thành một phần của **hợp đồng dữ liệu lâu dài**. Nếu đổi `PAID` thành `PAYMENT_COMPLETED` trong Java mà không có đường đọc tương thích, document cũ vẫn lưu `"PAID"` và có thể không còn dựng được entity theo code mới.
+**Key design point:** The enum constant name string becomes part of the **long-term data contract**. If you rename `PAID` to `PAYMENT_COMPLETED` in Java without a compatible read path, legacy documents still store `"PAID"` and may fail to materialize under the new code.
 
-### 2.1. Vì sao không nên lưu `ordinal()` của enum?
+### 2.1. Why Should You Not Store `enum.ordinal()`?
 
-Java enum có số thứ tự theo vị trí khai báo, ví dụ `CREATED.ordinal() == 0` và `PAID.ordinal() == 1`. Nhưng nếu thêm một constant trước `PAID`, ordinal sẽ đổi.
+Java enums have an ordinal index based on declaration order, such as `CREATED.ordinal() == 0` and `PAID.ordinal() == 1`. However, inserting a new constant before `PAID` changes the ordinal.
 
 ```java
-// Trước khi thay đổi
+// Before change
 enum StatusV1 { CREATED, PAID, CANCELLED } // PAID = 1
 
-// Sau khi thêm trạng thái
+// After adding state
 enum StatusV2 { CREATED, REVIEWING, PAID, CANCELLED } // PAID = 2
 ```
 
-Nếu database lưu `1` để diễn đạt `PAID`, sau lần triển khai mới `1` lại có thể được hiểu thành `REVIEWING`. Đây là sai lệch dữ liệu nghiệp vụ nghiêm trọng nhưng không nhất thiết phát sinh lỗi kỹ thuật.
+If the database stored `1` to mean `PAID`, after the new deployment `1` would be interpreted as `REVIEWING`. This causes silent, severe business data corruption without necessarily throwing a technical error.
 
-**Ưu tiên:** dùng tên/giá trị string có hợp đồng ổn định; không tự cài converter dựa trên `ordinal()` cho dữ liệu bền vững.
+**Preference:** use string names/codes with a stable contract; never build converters relying on `ordinal()` for durable data.
 
-### 2.2. Enum không thay thế quy tắc chuyển trạng thái
+### 2.2. Enums Do Not Replace State-Transition Rules
 
-Việc JSON lưu `"PAID"` không ngăn được một client khác ghi `"UNKNOWN"`. Converter chỉ có thể chuyển được các giá trị mà nó hiểu; validation và kiểm tra chuyển trạng thái vẫn phải nằm trong nghiệp vụ.
+Storing `"PAID"` in JSON does not prevent another client from writing `"UNKNOWN"`. The converter can only translate values it recognizes; validation and state-transition checks still belong in business logic.
 
-Ví dụ, `CANCELLED → PAID` có thể là chuyển trạng thái không hợp lệ, ngay cả khi cả hai string đều thuộc enum. Enum giúp giới hạn **tập trạng thái**, nhưng không thay thế state machine, CAS hoặc transaction.
+For example, `CANCELLED → PAID` may be an invalid transition even though both strings belong to the enum. An enum constrains the **set of states**, but it does not replace a state machine, CAS, or transactions.
 
-## 3. Xây dựng hợp đồng enum ổn định khi ứng dụng phát triển
+## 3. Building a Stable Enum Contract as the Application Evolves
 
-Không phải tên Java nào cũng là tên lý tưởng cho JSON. Đặc biệt khi có client bên ngoài, dữ liệu cũ hoặc nhiều ngôn ngữ lập trình, có thể chọn **mã lưu trữ ổn định** tách khỏi tên constant Java.
+Not every Java identifier makes an ideal JSON value. Especially with external clients, legacy data, or multiple programming languages, you can choose a **stable storage code** decoupled from the Java constant name.
 
 ```java
 public enum OrderStatus {
@@ -128,14 +128,14 @@ public enum OrderStatus {
 }
 ```
 
-**Lưu ý:** chỉ định nghĩa `code()` **không làm Spring Data Couchbase tự dùng mã đó**. Nếu vẫn đặt một property `OrderStatus status` mà không cấu hình thêm, quy tắc enum mặc định thường tiếp tục lưu tên hằng như `"PAID"`.
+**Note:** simply defining `code()` **does not make Spring Data Couchbase use that code automatically**. If you keep an `OrderStatus status` property without extra configuration, default enum rules will usually continue storing the constant name such as `"PAID"`.
 
-Có hai hướng thực hiện hợp đồng riêng:
+There are two ways to enforce a custom contract:
 
-1. Giữ property persistence dạng `String statusCode` và chuyển đổi ở ranh giới domain. Đường lưu/đọc dễ dự đoán, đặc biệt với nhiều client.
-2. Đăng ký custom `@WritingConverter` / `@ReadingConverter` giữa enum và string, rồi xác minh round-trip ở đúng phiên bản Spring Data Couchbase đang dùng.
+1. Keep the persistence property as `String statusCode` and convert at the domain boundary. The read/write path is predictable, especially across heterogeneous clients.
+2. Register custom `@WritingConverter` / `@ReadingConverter` implementations between the enum and string, and verify round-trips on the exact Spring Data Couchbase version in use.
 
-Một ví dụ converter hai chiều:
+A bidirectional converter example:
 
 ```java
 import org.springframework.core.convert.converter.Converter;
@@ -163,23 +163,23 @@ public class OrderStatusReadingConverter
 }
 ```
 
-Sau khi **đăng ký thực sự** các converter qua cơ chế custom conversions của ứng dụng, JSON mục tiêu sẽ chứa `"status": "paid"`. Nên kiểm tra việc converter tùy biến được ưu tiên so với converter enum mặc định; hành vi cụ thể còn phụ thuộc cấu hình và phiên bản framework.
+Once the converters are **actually registered** via the application's custom conversions mechanism, target JSON will contain `"status": "paid"`. Verify that custom converters take precedence over the default enum converter; exact behavior depends on framework configuration and version.
 
-### 3.1. Giá trị enum chưa biết: thất bại, gán OTHER hay giữ raw?
+### 3.1. Unknown Enum Values: Fail Fast, Map to OTHER, or Retain Raw?
 
-Giả sử service mới ghi `"refunded"` trong khi service cũ chỉ biết `created`, `paid` và `cancelled`. Có ba chính sách:
+Suppose a new service writes `"refunded"` while an older service only knows `created`, `paid`, and `cancelled`. There are three policies:
 
-| Chính sách | Lợi ích | Rủi ro |
+| Policy | Benefit | Risk |
 | --- | --- | --- |
-| **Fail fast** khi gặp mã lạ | Không âm thầm hiểu sai trạng thái; dễ phát hiện lỗi contract | Service cũ có thể không xử lý được document mới. |
-| Ánh xạ về `UNKNOWN` hoặc `OTHER` | Service có thể tiếp tục đọc | Có nguy cơ che mất ngữ nghĩa, không thể quyết định chuyển trạng thái chính xác. |
-| Giữ cả **raw code** và trạng thái đã diễn giải | Bảo toàn dữ liệu chưa biết; phù hợp luồng tương thích nhiều phiên bản | Model và logic nghiệp vụ phức tạp hơn. |
+| **Fail fast** on unknown code | Never silently misinterprets a state; catches contract violations quickly | Older services cannot process new documents. |
+| Map to `UNKNOWN` or `OTHER` | Service can continue reading | Risks masking semantics and preventing accurate state-transition decisions. |
+| Keep both **raw code** and interpreted status | Preserves unknown values; fits multi-version compatibility flows | Increases model and business-logic complexity. |
 
-Đối với trạng thái dùng để tính tiền, giao hàng hoặc điều khiển bảo mật, không nên tự động chuyển mọi giá trị lạ thành một trạng thái hợp lệ như `CREATED`. Cần chọn chính sách dựa trên mức độ an toàn nghiệp vụ.
+For statuses used in billing, fulfillment, or security checks, never automatically coerce every unknown value into a valid state like `CREATED`. Choose the policy based on business safety requirements.
 
-## 4. Value object: dùng kiểu Java để khóa chặt bất biến
+## 4. Value Objects: Using Java Types to Enforce Invariants
 
-Một `String` bất kỳ không nên được dùng thay cho mọi mã nghiệp vụ. Ví dụ:
+An arbitrary `String` should not stand in for every business code. For example:
 
 ```java
 public record SkuCode(String value) {
@@ -191,20 +191,20 @@ public record SkuCode(String value) {
 }
 ```
 
-`SkuCode` là **value object**: giá trị có danh tính theo dữ liệu của nó, được kiểm tra hợp lệ ngay khi tạo, và khó nhầm với email, tên người hay mã quốc gia dù tất cả cùng dùng string để lưu.
+`SkuCode` is a **value object**: its identity is defined by its value, it validates invariants upon construction, and it cannot be confused with an email, person name, or country code even though all are stored as strings.
 
-Value object có thể bao gồm:
+Value objects can include:
 
-- Mã sản phẩm `SkuCode`, mã đơn hàng `OrderCode`.
-- Tiền `Money` gồm amount và currency.
-- Phạm vi ngày giờ `DateRange`, tọa độ `GeoPoint`, tỷ lệ `Percentage`.
-- Các loại mã có format/độ dài/quy tắc riêng.
+- Product codes `SkuCode`, order codes `OrderCode`.
+- `Money` combining amount and currency.
+- `DateRange`, coordinates `GeoPoint`, `Percentage`.
+- Codes with dedicated format/length/validation rules.
 
-Trong Spring Data Couchbase, có hai lựa chọn lưu trữ phổ biến: **object có cấu trúc** hoặc **một giá trị đơn giản**.
+In Spring Data Couchbase, there are two common storage choices: a **structured object** or a **single scalar value**.
 
-## 5. Lựa chọn A: giữ value object thành JSON object
+## 5. Option A: Keeping the Value Object as a JSON Object
 
-Ví dụ tiền gồm số đơn vị nhỏ nhất và mã tiền tệ:
+Example monetary amount combining minor units and currency code:
 
 ```java
 public record Money(long amountMinor, String currency) {
@@ -222,7 +222,7 @@ public record InvoiceDocument(
 ) {}
 ```
 
-Nếu `Money` được ánh xạ như một object lồng nhau, biểu diễn JSON dự kiến:
+If `Money` is mapped as a nested object, expected JSON representation:
 
 ```json
 {
@@ -234,38 +234,38 @@ Nếu `Money` được ánh xạ như một object lồng nhau, biểu diễn JS
 }
 ```
 
-Ở ví dụ này, `amountMinor` là tên theo **hợp đồng ứng dụng**: đơn vị nhỏ nhất của currency tương ứng. Cần xác định quy tắc scale của từng currency và quy ước làm tròn ở tầng nghiệp vụ; tuyệt đối không coi mọi đồng tiền đều có hai chữ số thập phân.
+In this example, `amountMinor` is named per the **application contract**: the smallest unit of the respective currency. Define per-currency scale rules and rounding conventions at the business layer; never assume every currency has two decimal places.
 
-### Ưu điểm
+### Advantages
 
-- Dữ liệu giữ cấu trúc có ý nghĩa: amount và currency luôn đi cùng nhau.
-- Truy vấn SQL++ có thể lấy `total.currency`, `total.amountMinor` để filter hoặc tổng hợp theo điều kiện rõ ràng.
-- Dễ thêm thuộc tính như `pricingSource` hoặc `precisionVersion` khi cần, nếu có kế hoạch versioning.
+- Data keeps meaningful structure: amount and currency always travel together.
+- SQL++ queries can inspect `total.currency` and `total.amountMinor` for clear filtering or aggregation.
+- Easy to add attributes such as `pricingSource` or `precisionVersion` later if planned with versioning.
 
-### Cần cân nhắc
+### Considerations
 
-- Class phải có constructor/metadata phù hợp để Spring Data tạo lại object.
-- Đổi tên Java property có thể làm đổi tên field JSON nếu không cố định bằng `@Field`.
-- Kiểu lồng nhau có thể mang type hint tùy cấu hình và ngữ cảnh; không nên lấy ví dụ JSON minh họa làm cam kết byte-for-byte.
-- Nếu có **nhiều currency**, không tổng hợp các `amountMinor` với nhau khi chưa quy đổi cùng đơn vị.
+- The class must have an appropriate constructor/metadata so Spring Data can re-instantiate it.
+- Renaming a Java property changes the JSON field name unless anchored with `@Field`.
+- Nested types may carry type hints depending on configuration and context; do not treat illustrative JSON as a byte-for-byte guarantee.
+- When **multiple currencies** exist, never sum `amountMinor` values across records without converting to a common currency unit.
 
-Tổ chức JSON theo cấu trúc thuận tiện khi cần truy vấn field con hoặc đối tượng có nhiều thành phần nghiệp vụ.
+Structuring JSON as an object works well when subfields must be queried or when the concept has multiple inseparable components.
 
-## 6. Lựa chọn B: chuyển value object thành giá trị JSON đơn giản
+## 6. Option B: Converting a Value Object to a Simple JSON Value
 
-Nếu `SkuCode` chỉ bao một string, một document như:
+If `SkuCode` merely wraps a string, a document like:
 
 ```json
 { "sku": "BOOK-2026-01" }
 ```
 
-thường dễ tích hợp hơn biểu diễn lồng nhau:
+is usually easier to integrate than a nested representation:
 
 ```json
 { "sku": { "value": "BOOK-2026-01" } }
 ```
 
-Có thể đăng ký converter:
+You can register converters:
 
 ```java
 import org.springframework.core.convert.converter.Converter;
@@ -289,7 +289,7 @@ public class StringToSkuCode implements Converter<String, SkuCode> {
 }
 ```
 
-Trong cấu hình kế thừa `AbstractCouchbaseConfiguration`, những phiên bản hỗ trợ phương thức `additionalConverters` cho phép bổ sung:
+In a configuration extending `AbstractCouchbaseConfiguration`, versions supporting `additionalConverters` allow adding:
 
 ```java
 @Override
@@ -299,9 +299,9 @@ protected void additionalConverters(List<Object> converters) {
 }
 ```
 
-Import `java.util.List` trong lớp cấu hình. Nếu phiên bản dùng cách cấu hình khác, hãy đăng ký thông qua `CouchbaseCustomConversions` tương ứng; **annotation trên class converter không tự đăng ký bean**.
+Import `java.util.List` in the configuration class. If your version uses a different configuration style, register them through `CouchbaseCustomConversions` accordingly; **annotations on converter classes do not auto-register beans**.
 
-Ví dụ entity:
+Entity example:
 
 ```java
 @Document
@@ -311,7 +311,7 @@ public record ProductDocument(
 ) {}
 ```
 
-Dữ liệu đầu vào:
+Input data:
 
 ```java
 ProductDocument product = new ProductDocument(
@@ -320,7 +320,7 @@ ProductDocument product = new ProductDocument(
 );
 ```
 
-Hợp đồng JSON mục tiêu:
+Target JSON contract:
 
 ```json
 {
@@ -329,9 +329,9 @@ Hợp đồng JSON mục tiêu:
 }
 ```
 
-**Một converter toàn kiểu có thể ảnh hưởng đến mọi property `SkuCode` trong entity**, bao gồm các trường lồng nhau. Cần kiểm tra ảnh hưởng trong từng tài liệu và xem có mapping nào từ trước đang mong đợi JSON object hay không. Tránh ghi đè việc chuyển toàn entity nếu chỉ cần thay đổi một property; có thể cân nhắc property converter ở những phiên bản hỗ trợ.
+**A type-wide converter can affect every `SkuCode` property in entities**, including nested fields. Review its impact across documents and check whether existing mappings expect a JSON object. Avoid overriding whole-entity conversion when only one property needs adjustment; consider a property converter in versions that support it.
 
-### 6.1. Test cả hai chiều và cả dữ liệu không hợp lệ
+### 6.1. Test Both Directions and Invalid Data
 
 ```java
 SkuCode source = new SkuCode("BOOK-2026-01");
@@ -342,32 +342,32 @@ SkuCode restored = new StringToSkuCode().convert(stored);
 assert source.equals(restored);
 ```
 
-Phép thử trên xác minh logic converter thuần, chưa chứng minh converter được Spring Data **đăng ký và chọn**. Sau đó cần test `MappingCouchbaseConverter.write/read` hoặc repository round-trip ở cấu hình thật.
+This test verifies pure converter logic; it does not prove that Spring Data **registered and selected** the converter. Follow up with `MappingCouchbaseConverter.write/read` or repository round-trip tests under the real configuration.
 
-Hãy kiểm tra thêm: string rỗng, `null`, SKU dài, ký tự Unicode, SKU đổi format, và JSON từ các client khác. Đừng mặc định dữ liệu trong Couchbase đều đã qua constructor validation của Java.
+Also test empty strings, `null`, long SKUs, Unicode characters, SKU format changes, and JSON produced by other clients. Never assume data in Couchbase has already passed Java constructor validation.
 
-## 7. Khi nào dùng string, object hay number cho value object?
+## 7. When to Use String, Object, or Number for a Value Object?
 
-| Dạng miền | Dạng JSON đề xuất | Điều cần bảo đảm |
+| Domain Concept | Suggested JSON Shape | What to Guarantee |
 | --- | --- | --- |
-| Mã SKU, mã quốc gia, mã khách hàng | String với hợp đồng format | Giữ số 0 đầu và ký tự đặc biệt, không dùng số học. |
-| Money | Object `{amountMinor, currency}` | Định nghĩa scale/rounding, bảo đảm amount/currency luôn cùng đơn vị. |
-| Percentage | Number với precision quy định, hoặc fixed-point integer | Xác định 0.15 là 15% hay 0.15%; tránh sai số không kiểm soát. |
-| Email | String sau validation | Có chính sách chuẩn hóa riêng; không được mặc định mọi string là email hợp lệ. |
-| DateRange | Object `{start, end}` | Đơn vị, timezone, ranh giới bao hàm và bất biến `start < end`. |
-| Tọa độ | Object có hai field số và quy ước trục | Quy định tọa độ, độ chính xác, thứ tự kinh/vĩ độ. |
+| SKU, country code, customer code | String with format contract | Preserve leading zeros and special characters; no arithmetic. |
+| Money | Object `{amountMinor, currency}` | Define scale/rounding; ensure amount and currency match units. |
+| Percentage | Number with defined precision, or fixed-point integer | Clarify whether 0.15 means 15% or 0.15%; avoid uncontrolled rounding. |
+| Email | Validated string | Separate normalization policy; never assume every string is a valid email. |
+| DateRange | Object `{start, end}` | Unit, time zone, boundary inclusivity, and `start < end` invariant. |
+| Coordinates | Object with two numeric fields and axis convention | Specify coordinate system, precision, and lat/lon order. |
 
-Một lựa chọn giản đơn có thể là tốt nhất khi giá trị có **một thành phần** và contract rõ. Ngược lại, object thường dễ bảo trì hơn khi có nhiều thành phần không được tách rời.
+A simple scalar choice is often best when the value has a **single component** and a clear contract. Conversely, an object is usually easier to maintain when multiple inseparable components exist.
 
-## 8. Dữ liệu nhiều biến thể: cùng field nhưng cấu trúc khác nhau
+## 8. Polymorphic Data: Same Field, Different Structures
 
-Một đơn hàng có thông tin thanh toán thuộc nhiều dạng:
+An order's payment details can take several shapes:
 
-- Thẻ: cần `last4` và `network`.
-- Ví điện tử: cần `provider` và mã giao dịch.
-- Chuyển khoản: cần `bankCode` và mã tham chiếu.
+- Card: requires `last4` and `network`.
+- E-wallet: requires `provider` and a transaction reference.
+- Bank transfer: requires `bankCode` and a reference code.
 
-Trong Java, có thể mô hình hóa bằng interface hoặc sealed interface:
+In Java, this can be modeled with an interface or sealed interface:
 
 ```java
 public sealed interface PaymentDetails
@@ -386,7 +386,7 @@ public record BankTransferPayment(
 ) implements PaymentDetails {}
 ```
 
-Nhưng một JSON object như:
+Yet a JSON object like:
 
 ```json
 {
@@ -397,11 +397,11 @@ Nhưng một JSON object như:
 }
 ```
 
-không chứa kiểu Java cụ thể, nên nếu entity chỉ khai báo `PaymentDetails payment`, converter cần **đủ thông tin để chọn subtype**. Có hai chiến lược chính.
+contains no concrete Java type, so if the entity simply declares `PaymentDetails payment`, the converter needs **enough information to pick the subtype**. There are two main strategies.
 
-## 9. Chiến lược 1: dùng type metadata `_class` / `@TypeAlias`
+## 9. Strategy 1: Using Type Metadata `_class` / `@TypeAlias`
 
-Trong đường mapping thông dụng, Spring Data ghi thông tin kiểu ở key `_class` để hỗ trợ dựng lại class cụ thể. Ví dụ minh họa khi dữ liệu lưu một subtype `WalletPayment`:
+In standard mapping flows, Spring Data writes type information under the `_class` key to assist reconstructing the concrete class. Illustrative example when storing a `WalletPayment` subtype:
 
 ```json
 {
@@ -414,9 +414,9 @@ Trong đường mapping thông dụng, Spring Data ghi thông tin kiểu ở key
 }
 ```
 
-Hình dạng thực tế phụ thuộc metadata, phiên bản Spring Data Couchbase, cơ chế type mapper và chiến lược ghi subtype. Ví dụ chỉ diễn giải **vai trò của discriminator**, không phải cam kết mọi object lồng nhau chắc chắn có key `_class`.
+The exact output depends on metadata, Spring Data Couchbase version, type mapper mechanism, and subtype writing strategy. This example illustrates the **role of a discriminator**, not a guarantee that every nested object always contains `_class`.
 
-Khi entity trong hierarchy có `@TypeAlias`, giá trị type hint có thể là alias thay vì tên class dài:
+When an entity in the hierarchy carries `@TypeAlias`, the type hint can use the alias instead of the long class name:
 
 ```java
 import org.springframework.data.annotation.TypeAlias;
@@ -428,7 +428,7 @@ public record WalletPayment(
 ) implements PaymentDetails {}
 ```
 
-Nếu mapping context biết subtype và type mapper được cấu hình để ghi alias, JSON có thể có:
+If the mapping context knows the subtype and the type mapper is configured to write aliases, JSON can contain:
 
 ```json
 {
@@ -440,23 +440,23 @@ Nếu mapping context biết subtype và type mapper được cấu hình để 
 }
 ```
 
-**Điều kiện quan trọng:**
+**Critical conditions:**
 
-1. `@TypeAlias` chỉ khai báo alias; để đọc ngược, kiểu đích phải được **nhận biết trong mapping context** (ví dụ qua initial entity set, mapping metadata hoặc các thao tác đã thiết lập nó). Không được giả định service mới tự giải mọi alias trong document cũ.
-2. Thay tên package/class khi đang dùng class name làm type hint có thể phá khả năng đọc document đã lưu.
-3. Thay `@TypeAlias("wallet-payment")` thành alias mới cần xử lý dữ liệu và các service đang dùng alias cũ.
-4. Nếu truy vấn SQL++ chỉ trả projection thiếu discriminator, converter có thể không còn đủ thông tin để dựng subtype.
-5. `_class` là **metadata do Spring Data sử dụng**. Jackson `@JsonTypeInfo` và subtype annotations không được tự động coi là thay thế cho Couchbase mapping converter.
+1. `@TypeAlias` only declares the alias; to read it back, the target type must already be **known in the mapping context** (for example, via initial entity set, mapping metadata, or prior registration). Do not assume a new service automatically resolves every alias in legacy documents.
+2. Renaming a package or class when full class names are stored as type hints can break reading of previously stored documents.
+3. Changing `@TypeAlias("wallet-payment")` to a new alias requires migrating data and handling services still using the old alias.
+4. If a SQL++ query returns a projection omitting the discriminator, the converter may lack sufficient information to instantiate the subtype.
+5. `_class` is **metadata managed by Spring Data**. Jackson `@JsonTypeInfo` and subtype annotations must not be assumed to replace the Couchbase mapping converter.
 
-Khi dữ liệu chủ yếu được thao tác bởi một hệ Java/Spring Data có chính sách migration rõ, type metadata của framework giúp giảm mã chuyển đổi subtype thủ công.
+When data is primarily handled within a Java/Spring Data ecosystem with clear migration policies, framework type metadata reduces manual subtype conversion code.
 
-### 9.1. Tránh phụ thuộc quá mức vào tên class Java
+### 9.1. Avoid Over-Coupling to Java Class Names
 
-Couchbase document có tuổi thọ dài hơn một lần deploy. Nếu body đang chứa `"com.example.orders.WalletPayment"`, việc di chuyển class sang package khác có thể làm nhiều document lịch sử không đọc được. Alias ổn định giúp giảm phụ thuộc vào cấu trúc source code, nhưng alias vẫn phải được xem là **public storage contract**, không được đổi tùy tiện.
+Couchbase documents outlive individual deployments. If document bodies store `"com.example.orders.WalletPayment"`, moving that class to another package can render historical documents unreadable. Stable aliases reduce coupling to source code layout, yet aliases must still be treated as a **public storage contract** and never changed arbitrarily.
 
-## 10. Chiến lược 2: dùng discriminator nghiệp vụ tường minh
+## 10. Strategy 2: Using an Explicit Business Discriminator
 
-Khi có nhiều client, ngôn ngữ hoặc vòng đời schema dài, hãy cân nhắc một field `kind` ổn định:
+When multiple clients, languages, or long schema lifecycles are involved, consider a stable `kind` field:
 
 ```json
 {
@@ -468,14 +468,14 @@ Khi có nhiều client, ngôn ngữ hoặc vòng đời schema dài, hãy cân n
 }
 ```
 
-Trong trường hợp này, `kind` thuộc **hợp đồng nghiệp vụ do ứng dụng quản lý**, không phụ thuộc tên class Java. Một luồng đọc thường là:
+In this case, `kind` belongs to an **application-managed business contract**, independent of Java class names. A typical read flow is:
 
-1. Lấy object JSON hoặc persistence DTO có field `kind`.
-2. Kiểm tra `kind` thuộc tập mã hợp lệ và schema các field tương ứng.
-3. Ánh xạ sang subtype/domain object phù hợp, ví dụ `WalletPayment`.
-4. Xử lý trường hợp biến thể chưa biết bằng chính sách tương thích rõ ràng.
+1. Read a JSON object or persistence DTO containing the `kind` field.
+2. Validate that `kind` belongs to the allowed codes and check its corresponding field schema.
+3. Map it to the appropriate subtype/domain object, such as `WalletPayment`.
+4. Handle unknown variants via an explicit compatibility policy.
 
-Ví dụ DTO lưu trữ tường minh với dạng payload lồng nhau:
+Example explicit persistence DTO with a flat/nested payload shape:
 
 ```java
 public record PaymentPayload(
@@ -489,9 +489,9 @@ public record PaymentPayload(
 ) {}
 ```
 
-Với mô hình này, các field không dùng cho từng biến thể được bỏ trống theo quy ước. Khi số biến thể nhiều, nên chuyển sang cấu trúc `{kind, data}` riêng từng loại hoặc một mapper DTO → domain, để tránh class có quá nhiều field nullable.
+In this model, fields unused by a given variant are left empty by convention. When there are many variants, switch to a `{kind, data}` structure per variant or a dedicated DTO → domain mapper to avoid classes bloated with nullable fields.
 
-Mã giả rõ về ý tưởng:
+Pseudocode illustrating the idea:
 
 ```java
 PaymentDetails decode(PaymentPayload p) {
@@ -507,27 +507,27 @@ PaymentDetails decode(PaymentPayload p) {
 }
 ```
 
-Đoạn này xử lý mapping **ở ranh giới ứng dụng**. Nếu dựa trực tiếp vào subtype như field của entity Spring Data, phải xác minh cơ chế phân biệt kiểu của converter tương ứng. Một field `kind` trong JSON không tự khiến `MappingCouchbaseConverter` dùng nó để dựng interface bất kỳ.
+This handles mapping **at the application boundary**. If you rely directly on the subtype as a Spring Data entity field, verify the converter's type-resolution mechanism. Having a `kind` field in JSON does not automatically cause `MappingCouchbaseConverter` to instantiate an arbitrary interface using it.
 
-### 10.1. So sánh hai chiến lược
+### 10.1. Comparing the Two Strategies
 
-| Tiêu chí | Spring Data `_class` | Discriminator nghiệp vụ `kind` |
+| Criterion | Spring Data `_class` | Business Discriminator `kind` |
 | --- | --- | --- |
-| Ai định nghĩa giá trị? | Framework/type mapper và class/alias Java | Nhóm thiết kế schema nghiệp vụ |
-| Độ phụ thuộc vào Java | Cao nếu lưu full class name, thấp hơn với `@TypeAlias` | Thấp nếu mã `kind` không thay đổi theo class |
-| Tương thích nhiều ngôn ngữ | Client khác phải hiểu metadata Spring Data | Dễ hơn nếu dùng JSON schema/documented codes |
-| Khôi phục subtype | Converter có thể xử lý khi metadata/context đầy đủ | Cần mapping tường minh hoặc custom conversions |
-| Thay package/refactor | Có thể cần migration type hint | Không ảnh hưởng nếu contract `kind` giữ nguyên |
-| Query/index | Có thể lọc `_class` nhưng gắn với framework | Dễ diễn giải `payment.kind` như field nghiệp vụ |
-| Dữ liệu lịch sử/unknown subtype | Cần alias/class mapping hợp lệ | Có thể chủ động hỗ trợ `UNKNOWN` hoặc version policy |
+| Who defines the value? | Framework/type mapper and Java class/alias | Domain schema designers |
+| Coupling to Java | High with full class names, lower with `@TypeAlias` | Low if `kind` codes stay decoupled from class names |
+| Multi-language compatibility | External clients must understand Spring Data metadata | Easier with JSON schemas/documented codes |
+| Subtype reconstruction | Converter can handle when metadata/context is complete | Requires explicit mapping or custom conversions |
+| Package refactor | May require migrating type hints | Unaffected if the `kind` contract stays intact |
+| Query/indexing | Can filter `_class`, though tied to framework | Natural to query `payment.kind` as a domain field |
+| Legacy data / unknown subtypes | Requires valid alias/class mapping | Can explicitly support `UNKNOWN` or version policies |
 
-Không có lựa chọn áp dụng cho mọi hệ thống. Có thể dùng `_class` cho mục đích nội bộ Spring Data và **đồng thời có `kind`** như một field nghiệp vụ cho báo cáo, liên hệ hệ thống ngoài và kiểm tra schema. Khi dùng cả hai, cần bảo đảm chúng không mâu thuẫn.
+No single choice fits every system. You can use `_class` for internal Spring Data mapping while **also keeping `kind`** as a business field for reporting, external integration, and schema validation. When using both, ensure they never contradict each other.
 
-## 11. SQL++ truy vấn enum và biến thể
+## 11. Querying Enums and Variants with SQL++
 
-Giả sử dữ liệu được lưu trong bucket `shop`, scope `sales`, collection `orders`.
+Suppose data lives in bucket `shop`, scope `sales`, collection `orders`.
 
-### 11.1. Lọc theo enum được lưu dưới dạng string
+### 11.1. Filtering by an Enum Stored as a String
 
 ```sql
 SELECT META(o).id AS orderId, o.status
@@ -535,9 +535,9 @@ FROM `shop`.`sales`.`orders` AS o
 WHERE o.status = "PAID";
 ```
 
-Nếu ứng dụng đã thiết lập enum converter lưu `"paid"`, truy vấn trên phải thay `"PAID"` bằng `"paid"`. SQL++ thao tác trên **giá trị JSON thực**; nó không biết enum Java của ứng dụng được đặt tên ra sao.
+If the application configured an enum converter storing `"paid"`, the query above must replace `"PAID"` with `"paid"`. SQL++ operates on **actual JSON values**; it has no awareness of how Java enums are named.
 
-### 11.2. Lọc theo discriminator nghiệp vụ
+### 11.2. Filtering by a Business Discriminator
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -546,18 +546,18 @@ FROM `shop`.`sales`.`orders` AS o
 WHERE o.payment.kind = "WALLET";
 ```
 
-Một index ví dụ cho workload hay lọc ví:
+Example index for a wallet-filtering workload:
 
 ```sql
 CREATE INDEX ix_orders_payment_kind
 ON `shop`.`sales`.`orders`(payment.kind);
 ```
 
-Index cần được đánh giá theo predicate thực tế, thêm filter khác, sort và selectivity. `MappingCouchbaseConverter` không tự tạo index.
+Indexes must be evaluated against actual predicates, extra filters, sorting, and selectivity. `MappingCouchbaseConverter` does not create indexes automatically.
 
-### 11.3. Kiểu của field khi dữ liệu lệch schema
+### 11.3. Field Types When Data Drifts from Schema
 
-Có thể kiểm tra dữ liệu chưa chuẩn hóa:
+You can audit unnormalized data:
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -568,39 +568,39 @@ WHERE TYPE(o.status) != "string"
    OR o.payment.kind IS MISSING;
 ```
 
-SQL++ phân biệt `NULL` với `MISSING`. Trong dữ liệu nhiều biến thể, field riêng cho card có thể **không tồn tại** trong wallet payload và điều đó hoàn toàn hợp lệ. Ngược lại, thiếu `kind` khi hợp đồng bắt buộc field này là một lỗi schema.
+SQL++ distinguishes `NULL` from `MISSING`. In polymorphic data, card-specific fields may be **absent** in a wallet payload and that is completely valid. Conversely, missing `kind` when the contract requires it is a schema error.
 
-**Không nên query toàn bộ order bằng một điều kiện trên field chỉ có ở một số subtype** rồi mặc định những subtype khác là dữ liệu lỗi. Hãy xét `kind` hoặc type hint trước.
+**Do not query all orders using a predicate on a field present in only some subtypes** and assume other subtypes are malformed data. Check `kind` or the type hint first.
 
-## 12. Schema evolution: thêm, đổi tên và loại bỏ biến thể
+## 12. Schema Evolution: Adding, Renaming, and Removing Variants
 
-Hệ thống có thể trải qua các thay đổi:
+Systems may undergo changes such as:
 
-- Thêm `REFUNDED` vào `OrderStatus`.
-- Đổi tên Java constant `PAID` thành `SETTLED`.
-- Đổi cấu trúc `Money` từ `{amountMinor, currency}` sang thêm `scaleVersion`.
-- Thêm loại `PAY_LATER` cho `PaymentDetails`.
-- Di chuyển class `WalletPayment` sang package khác.
+- Adding `REFUNDED` to `OrderStatus`.
+- Renaming Java constant `PAID` to `SETTLED`.
+- Changing `Money` from `{amountMinor, currency}` to add `scaleVersion`.
+- Adding `PAY_LATER` to `PaymentDetails`.
+- Moving `WalletPayment` to another package.
 
-Đây là các thay đổi **storage contract**, không chỉ refactor code.
+These are **storage contract** changes, not mere code refactors.
 
-### 12.1. Thiết kế migration từng bước
+### 12.1. Designing Step-by-Step Migrations
 
-Một quy trình hữu ích:
+A practical workflow:
 
-1. **Khảo sát JSON đang tồn tại**: giá trị enum, kiểu field, hình dạng object, alias/class discriminator, field thiếu và tần suất từng biến thể.
-2. **Định nghĩa đích**: mã enum ổn định, định dạng value object, danh sách `kind`, quy tắc unknown và field bắt buộc.
-3. **Triển khai đường đọc tương thích trước**: chấp nhận cả định dạng cũ và mới ở giai đoạn chuyển tiếp, nhưng reject dữ liệu không thể hiểu an toàn.
-4. **Chuyển đường ghi sang định dạng mới**: bảo đảm mọi service ghi nhất quán, dùng CAS/optimistic locking hoặc transaction phù hợp khi cập nhật document đồng thời.
-5. **Backfill document lịch sử** bằng job có khả năng retry/idempotent. Quan sát lỗi parse và tỷ lệ các biến thể cũ.
-6. **Cập nhật query/index** theo field/giá trị mới, kiểm tra kế hoạch SQL++.
-7. **Thu hẹp tương thích** sau khi mọi reader và client đã sẵn sàng, có đo lường thay vì đoán.
+1. **Audit existing JSON**: enum values, field types, object shapes, alias/class discriminators, missing fields, and frequency of each variant.
+2. **Define the target**: stable enum codes, value object format, `kind` list, unknown-value policy, and required fields.
+3. **Deploy a compatible read path first**: accept both old and new formats during the transition window, while safely rejecting unintelligible data.
+4. **Switch the write path to the new format**: ensure all writers are consistent, using CAS/optimistic locking or appropriate transactions when updating documents concurrently.
+5. **Backfill historical documents** via retryable/idempotent jobs. Monitor parse errors and remaining legacy variant counts.
+6. **Update queries/indexes** for the new fields/values and inspect SQL++ query plans.
+7. **Tighten compatibility** only after all readers and clients are ready, verified by metrics rather than guesswork.
 
-Thứ tự triển khai reader/writer phải được quyết định cùng với khả năng rollback. Một writer chỉ dùng mã mới có thể khiến reader cũ gặp trạng thái chưa biết ngay cả khi code mới chạy đúng.
+Reader/writer rollout order must be planned alongside rollback safety. A writer emitting new codes can break an older reader with unknown states even when the new code itself works properly.
 
-### 12.2. Versioning dữ liệu nhiều biến thể
+### 12.2. Versioning Polymorphic Data
 
-Đối với cấu trúc phức tạp, có thể thêm:
+For complex structures, you can include:
 
 ```json
 {
@@ -615,117 +615,116 @@ Thứ tự triển khai reader/writer phải được quyết định cùng vớ
 }
 ```
 
-`schemaVersion` là **version schema của payload**, khác hoàn toàn với `@Version` dùng CAS optimistic locking. Một là quy ước ứng dụng; một là metadata đồng bộ ghi. Không dùng số CAS làm schema version.
+`schemaVersion` is the **payload schema version**, completely different from `@Version` used for CAS optimistic locking. One is an application convention; the other is write-concurrency metadata. Never use a CAS value as a schema version.
 
-Khi thay đổi làm mất tương thích, dựa trên cặp `kind + schemaVersion` để chọn parser/migration rõ ràng; hạn chế logic đoán biến thể từ sự hiện diện ngẫu nhiên của một field.
+When making breaking changes, use the pair `kind + schemaVersion` to pick an explicit parser/migrator; avoid guessing variants from the incidental presence of a field.
 
-## 13. Kiểm tra bất biến và dữ liệu không đáng tin cậy
+## 13. Validating Invariants and Untrusted Data
 
-Couchbase có thể được ghi bởi SDK trực tiếp, import, script vận hành hay service khác. Không nên dựa vào constructor Java để bảo đảm mọi document đang lưu đều hợp lệ.
+Couchbase may be written to via direct SDK calls, imports, operational scripts, or other services. Never rely solely on Java constructors to guarantee that every stored document is valid.
 
-Các bất biến quan trọng:
+Key invariants:
 
-| Dữ liệu | Quy tắc cần kiểm tra |
+| Data | Rules to Enforce |
 | --- | --- |
-| `OrderStatus` | Mã hợp lệ; chuyển trạng thái theo workflow. |
-| `SkuCode` | Độ dài, ký tự, chuẩn hóa và tính duy nhất nếu nghiệp vụ yêu cầu. |
-| `Money` | `currency` hợp lệ, amount không overflow và quy tắc scale. |
-| `CARD` payload | Có các field card cần thiết; không vô tình chứa dữ liệu nhạy cảm không cần lưu. |
-| `WALLET` payload | Có `provider` và transaction reference hợp lệ. |
-| `kind`/`schemaVersion` | Kết hợp mã và version được hỗ trợ; parser không bỏ qua field bắt buộc. |
-| `_class` | Chỉ sử dụng type mapping đã được ứng dụng biết và kiểm thử; không tự tin nhận mọi type hint lạ từ tài liệu không tin cậy. |
+| `OrderStatus` | Valid code; state transitions obey workflow rules. |
+| `SkuCode` | Length, character set, normalization, and uniqueness if required by business rules. |
+| `Money` | Valid `currency`, non-overflowing amount, and scale rules. |
+| `CARD` payload | Contains required card fields; never accidentally stores sensitive data that must not be persisted. |
+| `WALLET` payload | Contains valid `provider` and transaction reference. |
+| `kind`/`schemaVersion` | Supported combination of code and version; parser does not skip required fields. |
+| `_class` | Only accept type mappings known and tested by the application; never blindly trust arbitrary type hints from untrusted documents. |
 
-Không ghi toàn bộ số thẻ, CVV hoặc thông tin xác thực thanh toán vào document ví dụ; chỉ lưu token/tham chiếu hoặc dữ liệu tối thiểu phục vụ nghiệp vụ theo chính sách hệ thống.
+Never store full card numbers, CVVs, or payment authentication secrets in example documents; store only tokens/references or minimal business data allowed by system policy.
 
-Một field được Java khai báo `non-null` chưa bảo đảm document cũ luôn có field đó. Với record/immutable entity, lỗi có thể xảy ra khi constructor cần giá trị nhưng dữ liệu thực thiếu. Nên kiểm thử dữ liệu vắng mặt, `null` và unknown variant.
+A Java field declared `non-null` does not guarantee legacy documents always contain that field. For records/immutable entities, errors can occur when a constructor requires a value that is missing in stored data. Test absent fields, `null`, and unknown variants.
 
-## 14. Lưu ý về repository, template, reactive và giao dịch
+## 14. Notes on Repositories, Templates, Reactive, and Transactions
 
-Khi làm việc qua `CouchbaseRepository`, `CouchbaseTemplate` hoặc các API reactive để truy cập entity, tầng mapping của Spring Data hỗ trợ chuyển object Java sang biểu diễn document và đọc ngược theo cấu hình. Tuy nhiên:
+When using `CouchbaseRepository`, `CouchbaseTemplate`, or reactive APIs to access entities, Spring Data's mapping layer translates Java objects to document representations and back per configuration. However:
 
-- **SDK trực tiếp** dùng `JsonObject` hoặc serializer riêng có thể bỏ qua metadata annotation và converter đã đăng ký trong Spring Data.
-- **Truy vấn SQL++ projection** chỉ trả một số field có thể thiếu `_class` hoặc `kind`; không nên cố dựng full entity/subtype nếu dữ liệu không đủ.
-- **Reactive** thay đổi cách điều phối I/O và kết quả bất đồng bộ, không tự thay đổi hợp đồng enum hay subtype của JSON.
-- **CAS/optimistic locking** bảo vệ cập nhật đồng thời nhưng không tự kiểm chứng phép chuyển trạng thái nghiệp vụ.
-- **Transaction** bảo vệ tính nguyên tử của chuỗi thao tác đủ điều kiện; nó không tự chuyển định dạng JSON cũ thành mới.
-- **Bucket/scope/collection** quy định nơi chứa document; thiết kế khóa và index phải dựa trên query/access pattern thực tế.
+- **Direct SDK usage** with `JsonObject` or custom serializers can bypass Spring Data mapping annotations and registered converters.
+- **SQL++ projection queries** returning only selected fields may omit `_class` or `kind`; do not try to materialize a full entity/subtype when data is incomplete.
+- **Reactive** changes I/O orchestration and asynchronous results; it does not alter JSON enum or subtype contracts.
+- **CAS/optimistic locking** guards concurrent updates but does not validate business state transitions.
+- **Transactions** provide atomicity across eligible operations; they do not automatically transform legacy JSON formats into new ones.
+- **Bucket/scope/collection** define document placement; key and index design must follow real query/access patterns.
 
-Hai service có thể đọc cùng JSON nhưng xử lý khác nếu phiên bản enum/converter khác nhau. Vì vậy, hợp đồng dữ liệu và chính sách rollout có vai trò ngang với việc viết class Java.
+Two services may read the exact same JSON yet behave differently if their enum/converter versions differ. Thus, data contracts and rollout policies matter just as much as writing Java classes.
 
-## 15. Quy trình debug lỗi enum, value object và đa hình
+## 15. Debugging Workflow for Enums, Value Objects, and Polymorphism
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Causes to Check | Resolution |
 | --- | --- | --- |
-| Lỗi đọc enum | JSON có mã chưa biết hoặc khác chữ hoa/chữ thường | Kiểm tra raw JSON và chính sách unknown; triển khai parser/migration tương thích. |
-| Thêm enum mới làm service cũ lỗi | Reader cũ không hiểu giá trị mới | Triển khai reader tương thích trước khi writer xuất mã mới, hoặc chấp nhận xử lý unknown. |
-| Enum lưu thành tên hằng thay vì `code()` | Chưa đăng ký hoặc converter không được chọn | Kiểm tra cấu hình `CouchbaseCustomConversions` và JSON ghi thực tế. |
-| `SkuCode` trong JSON là object thay vì string | Mapping đang sử dụng nested object thay vì custom converter mong muốn | Kiểm tra converter đã đăng ký, hướng và thứ tự ưu tiên. |
-| Lỗi dựng value object | Dữ liệu lịch sử vi phạm validation hoặc constructor không phù hợp | Làm sạch dữ liệu, chọn constructor persistence và quy tắc migration. |
-| Không dựng được subtype `PaymentDetails` | Thiếu `_class`/alias, type chưa được biết hoặc projection thiếu type hint | Kiểm tra payload, mapping context và kiểu đích; dùng DTO/domain mapper tường minh nếu cần. |
-| Đổi package làm document cũ lỗi | `_class` đang lưu full class name cũ | Có chiến lược alias/migration, tránh refactor storage contract tùy tiện. |
-| Filter SQL++ không khớp enum | Truy vấn `"PAID"` trong khi JSON lưu `"paid"` | Query theo giá trị lưu trữ thực; cập nhật index và code nhất quán. |
-| Kết quả SDK khác repository | Hai đường dùng serializer/converter khác nhau | Chuẩn hóa hợp đồng JSON và kiểm thử cả hai đường. |
-| Thêm subtype mới gây báo cáo sai | Báo cáo suy loại từ field riêng thay vì discriminator ổn định | Dùng `kind` và schema version, cập nhật query. |
+| Enum read failure | JSON has unknown code or mismatched casing | Inspect raw JSON and unknown policy; deploy compatible parser/migration. |
+| Adding new enum value breaks old service | Old reader does not recognize new value | Deploy compatible reader before writer emits new code, or handle unknown gracefully. |
+| Enum saved as constant name instead of `code()` | Converter not registered or not selected | Check `CouchbaseCustomConversions` configuration and actual written JSON. |
+| `SkuCode` appears as object instead of string in JSON | Mapping falls back to nested object instead of desired custom converter | Check converter registration, direction, and precedence. |
+| Value object instantiation failure | Legacy data violates validation or constructor mismatch | Clean data, pick persistence constructor and migration rules. |
+| Cannot reconstruct `PaymentDetails` subtype | Missing `_class`/alias, unknown type, or projection stripped type hint | Inspect payload, mapping context, and target type; use explicit DTO/domain mapper if needed. |
+| Package rename breaks old documents | `_class` stored old full class name | Establish alias/migration strategy; avoid careless storage-contract refactors. |
+| SQL++ filter does not match enum | Query filters `"PAID"` while JSON stores `"paid"` | Query by actual stored value; align indexes and code. |
+| SDK results differ from repository | Two paths use different serializers/converters | Standardize JSON contract and test both paths. |
+| Adding new subtype skews reports | Reports infer variant from variant-specific fields instead of a stable discriminator | Use `kind` and schema version; update queries. |
 
-Quy trình xác minh nên theo thứ tự **object đầu vào → `MappingCouchbaseConverter.write` → `CouchbaseDocument`/JSON body → kết quả truy vấn SQL++ → `read` sang entity/domain**. Với lỗi nhiều biến thể, kiểm tra riêng `_class`, `kind` và tên/alias type đã được đăng ký.
+Verification should follow the order: **input object → `MappingCouchbaseConverter.write` → `CouchbaseDocument`/JSON body → SQL++ query output → `read` into entity/domain**. For polymorphic bugs, specifically inspect `_class`, `kind`, and registered type names/aliases.
 
-## 16. Thực hành có hướng dẫn
+## 16. Guided Practice
 
-### Bài 1 — Enum và rename
+### Exercise 1 — Enums and Renaming
 
-1. Tạo `OrderDocument` với `OrderStatus.PAID` và kiểm tra JSON body.
-2. Thay tên Java constant thành `PAYMENT_COMPLETED` trên một nhánh thử nghiệm.
-3. Đọc lại document cũ, ghi nhận lỗi hoặc hành vi thực tế.
-4. Thiết kế một `code` độc lập như `"paid"`; kiểm thử custom converter theo cả hai chiều.
-5. Đề xuất trình tự rollout để service cũ và mới cùng hoạt động trong giai đoạn chuyển tiếp.
+1. Create `OrderDocument` with `OrderStatus.PAID` and inspect the JSON body.
+2. Rename the Java constant to `PAYMENT_COMPLETED` on a test branch.
+3. Read back the old document and record the error or actual behavior.
+4. Design an independent `code` such as `"paid"`; test custom converters in both directions.
+5. Propose a rollout sequence so old and new services operate safely together during transition.
 
-### Bài 2 — Value object và custom conversion
+### Exercise 2 — Value Objects and Custom Conversion
 
-1. Tạo `SkuCode` với constructor validation.
-2. Đăng ký converter `SkuCode ↔ String`, ghi entity với repository hoặc `CouchbaseTemplate`.
-3. Đọc JSON raw và kiểm tra `sku` là string.
-4. Tạo document chứa SKU không hợp lệ bằng đường thử nghiệm; quan sát lỗi chuyển đổi lúc đọc.
-5. So sánh việc lưu `SkuCode` thành string với một object `{"value": "..."}` về query, validation và migration.
+1. Create `SkuCode` with constructor validation.
+2. Register `SkuCode ↔ String` converters and write the entity using a repository or `CouchbaseTemplate`.
+3. Read the raw JSON and confirm `sku` is a string.
+4. Insert a document with an invalid SKU via a test path; observe the conversion error on read.
+5. Compare storing `SkuCode` as a string versus an object `{"value": "..."}` in terms of querying, validation, and migration.
 
-### Bài 3 — Tiền dưới dạng object
+### Exercise 3 — Money as an Object
 
-1. Tạo `Money` với `amountMinor` và `currency`.
-2. Lưu hai document ở hai currency khác nhau.
-3. Truy vấn SQL++ lấy `total.currency` và `total.amountMinor`.
-4. Giải thích vì sao không thể cộng trực tiếp amount của hai currency.
-5. Thêm field `schemaVersion` cho những thay đổi lớn và xác định đường đọc dữ liệu cũ.
+1. Create `Money` with `amountMinor` and `currency`.
+2. Persist two documents in two different currencies.
+3. Query `total.currency` and `total.amountMinor` with SQL++.
+4. Explain why amounts of two currencies cannot be summed directly.
+5. Add a `schemaVersion` field for major structural changes and define the legacy read path.
 
-### Bài 4 — Polymorphic payment
+### Exercise 4 — Polymorphic Payment
 
-1. Thiết kế `CardPayment` và `WalletPayment` với một field kiểu interface ở entity chủ.
-2. Kiểm tra type hint/alias thực tế bằng `CouchbaseDocument.export()` và round-trip.
-3. Tạo phiên bản persistence DTO có `payment.kind` tường minh, chuyển đổi sang domain object bằng switch.
-4. So sánh hành vi khi thêm subtype mới mà reader cũ chưa biết.
-5. Viết SQL++ thống kê số document theo `payment.kind`; xem xét index theo workload.
+1. Design `CardPayment` and `WalletPayment` behind an interface field on the parent entity.
+2. Inspect the actual type hint/alias via `CouchbaseDocument.export()` and round-trip tests.
+3. Create a persistence DTO version with an explicit `payment.kind`, converting to domain objects via `switch`.
+4. Compare behavior when adding a new subtype unknown to an older reader.
+5. Write a SQL++ query counting documents by `payment.kind`; consider indexing for that workload.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao tên enum Java cũng có thể trở thành hợp đồng JSON?
-2. Điều gì có thể xảy ra khi lưu `enum.ordinal()`?
-3. Vì sao `OrderStatus.code()` không tự thay đổi cách mapping Spring Data?
-4. Khi nào value object nên được lưu thành scalar, khi nào nên giữ object lồng nhau?
-5. Sự khác nhau giữa `@ReadingConverter` và `@WritingConverter` là gì?
-6. Vì sao phải test converter trong cấu hình thật thay vì chỉ gọi phương thức `convert`?
-7. `_class` có vai trò gì trong việc khôi phục subtype?
-8. Khi nào `@TypeAlias` có ích, và vì sao alias cũng cần versioning/migration?
-9. Vì sao field `kind` không tự động làm Spring Data dựng đúng interface subtype?
-10. Khác biệt giữa `schemaVersion` và `@Version` sử dụng CAS là gì?
-11. Một custom SQL++ projection thiếu discriminator có thể gây lỗi gì?
-12. Nếu SDK khác ngôn ngữ và Spring Data cùng ghi một collection, cần thống nhất những gì?
+1. Why can a Java enum name effectively become part of the JSON contract?
+2. What can go wrong when persisting `enum.ordinal()`?
+3. Why does `OrderStatus.code()` not automatically alter Spring Data mapping?
+4. When should a value object be stored as a scalar, and when should it remain a nested object?
+5. What is the difference between `@ReadingConverter` and `@WritingConverter`?
+6. Why must converters be tested inside the real configuration rather than only calling `convert` directly?
+7. What role does `_class` play in subtype reconstruction?
+8. When is `@TypeAlias` helpful, and why do aliases also require versioning/migration?
+9. Why does a `kind` field not automatically cause Spring Data to instantiate the right interface subtype?
+10. What is the difference between `schemaVersion` and `@Version` backed by CAS?
+11. What errors can a custom SQL++ projection omitting the discriminator cause?
+12. If an SDK in another language and Spring Data both write to the same collection, what must be agreed upon?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): mapping entity, enum, `@Field`, cấu trúc object và type information.
-- [Spring Data Couchbase — Custom Conversions](https://docs.spring.io/spring-data/couchbase/reference/data-commons/custom-conversions.html): converter theo chiều đọc/ghi và cách cấu hình.
-- [Spring Data Commons — Type Mapping](https://docs.spring.io/spring-data/commons/reference/object-mapping.html): cơ chế persistent entity, `@TypeAlias`, constructors và mapping metadata.
-- [Spring Data Couchbase — `MappingCouchbaseConverter` API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/convert/MappingCouchbaseConverter.html): đọc/ghi và customization.
-- [Couchbase Server — SQL++ Data Types](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/datatypes.html): number, string, object, array, `NULL` và `MISSING`.
-- [Couchbase Server — CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): chỉ mục phục vụ truy vấn các field enum và discriminator.
+- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): entity mapping, enums, `@Field`, object structures, and type information.
+- [Spring Data Couchbase — Custom Conversions](https://docs.spring.io/spring-data/couchbase/reference/data-commons/custom-conversions.html): read/write converters and configuration.
+- [Spring Data Commons — Type Mapping](https://docs.spring.io/spring-data/commons/reference/object-mapping.html): persistent entities, `@TypeAlias`, constructors, and mapping metadata.
+- [Spring Data Couchbase — `MappingCouchbaseConverter` API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/convert/MappingCouchbaseConverter.html): read/write and customization.
+- [Couchbase Server — SQL++ Data Types](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/datatypes.html): numbers, strings, objects, arrays, `NULL`, and `MISSING`.
+- [Couchbase Server — CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): indexes for querying enum and discriminator fields.
 
-> Với enum, value object và dữ liệu nhiều biến thể, hãy xác định **hợp đồng JSON ổn định trước khi phát hành**. Mapping Java chỉ là một trong các đường đọc/ghi; mọi client, truy vấn SQL++ và job migration đều phải hiểu cùng giá trị và cùng cấu trúc.
-
+> For enums, value objects, and polymorphic data, define a **stable JSON contract before release**. Java mapping is only one of the read/write paths; every client, SQL++ query, and migration job must agree on the same values and structures.

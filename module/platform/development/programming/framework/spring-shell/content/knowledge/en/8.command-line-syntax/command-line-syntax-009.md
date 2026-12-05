@@ -1,208 +1,208 @@
-# Phân biệt toán tử pipe, chuyển hướng của hệ điều hành với cú pháp Spring Shell
+# Distinguishing OS Pipe and Redirection Operators from Spring Shell Syntax
 
-Khi làm việc với ứng dụng dòng lệnh, ta thường gặp các ký hiệu `|`, `>`, `>>`, `2>` hoặc `<`. Đây là những toán tử quen thuộc của shell hệ điều hành như Bash, Zsh, PowerShell hoặc Command Prompt. Chúng cho phép nối đầu ra giữa các tiến trình, ghi dữ liệu vào file hoặc đọc dữ liệu từ file.
+When working with command-line applications, you often encounter symbols such as `|`, `>`, `>>`, `2>`, or `<`. These are familiar operators of operating system shells such as Bash, Zsh, PowerShell, or Command Prompt. They let you connect output between processes, write data to files, or read data from files.
 
-Spring Shell cũng nhận một dòng văn bản, phân tích command, option và argument rồi gọi phương thức xử lý. Tuy nhiên, trong Spring Shell 3.1.x, dòng lệnh bên trong REPL được xử lý bởi parser của Spring Shell/JLine. Tài liệu Spring Shell 3.1.3 mô tả việc phân tích command, dấu nháy, escape và command `script`; tài liệu không định nghĩa `|`, `>` hay `2>` là toán tử pipeline/chuyển hướng tích hợp trong REPL. Vì vậy, cần xác định dòng lệnh đang được nhập vào shell nào trước khi dùng các ký hiệu này.
+Spring Shell also accepts a line of text, parses the command, options, and arguments, and invokes the handler method. However, in Spring Shell 3.1.x, command lines inside the REPL are processed by the Spring Shell/JLine parser. The Spring Shell 3.1.3 documentation describes parsing commands, quotes, escapes, and the `script` command; it does not define `|`, `>`, or `2>` as built-in pipeline/redirection operators in the REPL. Therefore, determine which shell is receiving the command line before using these symbols.
 
-## 1. Hai lớp xử lý dòng lệnh
+## 1. Two command-line processing layers
 
-Một ứng dụng Spring Shell có thể được chạy từ terminal của hệ điều hành hoặc chạy ở chế độ tương tác. Hai cách chạy có luồng xử lý khác nhau.
+A Spring Shell application can be run from the operating system terminal or run in interactive mode. Both execution modes have different processing flows.
 
 ```mermaid
 flowchart TD
-    OS[Terminal của hệ điều hành] -->|Khởi chạy tiến trình| APP[Ứng dụng Spring Shell]
-    OS -->|Pipe và redirection| PROC[Tiến trình bên ngoài / file]
+    OS[Operating system terminal] -->|Launches process| APP[Spring Shell application]
+    OS -->|Pipe and redirection| PROC[External process / file]
     APP --> REPL[Spring Shell REPL]
     REPL --> PARSER[Spring Shell / JLine parser]
-    PARSER --> CMD[Command registration và option binding]
-    CMD --> TARGET[Phương thức hoặc target xử lý]
-    TARGET --> OUT[Output của ứng dụng]
-    OUT --> OSOUT[stdout / stderr của tiến trình]
+    PARSER --> CMD[Command registration and option binding]
+    CMD --> TARGET[Handler method or target]
+    TARGET --> OUT[Application output]
+    OUT --> OSOUT[Process stdout / stderr]
 ```
 
-**Shell hệ điều hành** là chương trình mà người dùng mở trước khi chạy ứng dụng. Nó chịu trách nhiệm đọc toàn bộ câu lệnh, xử lý toán tử, biến môi trường, wildcard, khởi chạy tiến trình và kết nối luồng vào/ra.
+**The operating system shell** is the program a user opens before running the application. It is responsible for reading the entire command statement, handling operators, environment variables, and wildcards, launching processes, and connecting I/O streams.
 
-**Spring Shell REPL** là vòng lặp tương tác bên trong tiến trình Java. Khi ứng dụng đã khởi động và hiển thị prompt như `shell:>`, dòng tiếp theo được gửi vào parser của Spring Shell. Parser tách từ, xử lý dấu nháy/escape và phân giải command theo registry.
+**The Spring Shell REPL** is the interactive loop inside the Java process. Once the application has started and displays a prompt such as `shell:>`, subsequent lines are sent to Spring Shell's parser. The parser splits words, handles quotes/escapes, and resolves the command against the registry.
 
-Ví dụ, khi nhập `java -jar inventory-shell.jar` trong Bash hoặc PowerShell, shell hệ điều hành khởi chạy tiến trình Java. Sau khi ứng dụng hiển thị `shell:>`, người dùng đang tương tác với Spring Shell. Cùng một ký hiệu có thể có ý nghĩa khác nhau tùy dòng lệnh đang được xử lý ở lớp nào.
+For example, when typing `java -jar inventory-shell.jar` in Bash or PowerShell, the operating system shell launches the Java process. Once the application displays `shell:>`, the user is interacting with Spring Shell. The same symbol can have different meanings depending on which layer is processing the command line.
 
-## 2. Pipe `|` của shell hệ điều hành
+## 2. The OS shell pipe `|`
 
-Pipe nối đầu ra chuẩn (stdout) của tiến trình bên trái với đầu vào chuẩn (stdin) của tiến trình bên phải. Shell hệ điều hành tạo kết nối này khi khởi chạy các tiến trình.
+A pipe connects the standard output (stdout) of the process on the left to the standard input (stdin) of the process on the right. The operating system shell creates this connection when launching the processes.
 
-Ví dụ trên Bash hoặc Zsh:
+Example in Bash or Zsh:
 
 ```bash
 java -jar inventory-shell.jar stock show --sku SKU-123 | grep SKU-123
 ```
 
-Trong ví dụ này:
+In this example:
 
-1. Bash khởi chạy ứng dụng Spring Shell ở chế độ non-interactive với command `stock show`.
-2. Kết quả stdout của tiến trình Java được chuyển sang stdin của `grep`.
-3. `grep` lọc và chỉ in những dòng có `SKU-123`.
+1. Bash launches the Spring Shell application in non-interactive mode with the `stock show` command.
+2. The stdout output of the Java process is forwarded to the stdin of `grep`.
+3. `grep` filters and prints only the lines containing `SKU-123`.
 
-Ví dụ tương đương trong PowerShell:
+Equivalent example in PowerShell:
 
 ```powershell
 java -jar .\inventory-shell.jar stock show --sku SKU-123 | Select-String 'SKU-123'
 ```
 
-PowerShell cũng dùng `|`, nhưng pipeline của PowerShell được thiết kế theo luồng object; với đầu ra của chương trình native, PowerShell thường chuyển các dòng văn bản thành giá trị chuỗi để chuyển tiếp. Vì vậy, chi tiết pipeline có thể khác Bash dù ký hiệu giống nhau.
+PowerShell also uses `|`, though PowerShell pipelines are designed around object streams; for native program output, PowerShell typically converts text lines into string values to pass downstream. Thus, pipeline details can differ from Bash even though the symbol looks the same.
 
-### Pipe bên trong Spring Shell REPL
+### Pipe inside the Spring Shell REPL
 
-Khi đã ở prompt Spring Shell, dòng sau không tự động tạo pipeline giữa hai command:
+Once at the Spring Shell prompt, the following line does not automatically create a pipeline between two commands:
 
 ```text
 shell:>stock show --sku SKU-123 | grep SKU-123
 ```
 
-Trong Spring Shell 3.1.x, `|` không được tài liệu mô tả như toán tử pipe của REPL. Dòng nhập được xử lý như đầu vào command của Spring Shell; ký hiệu `|` có thể trở thành một phần token/argument hoặc khiến command báo lỗi do có đầu vào dư. Nó không yêu cầu shell hệ điều hành khởi chạy `grep`.
+In Spring Shell 3.1.x, `|` is not documented as a REPL pipe operator. The input line is processed as Spring Shell command input; the `|` symbol may become part of a token/argument or cause the command to report an error due to extra input. It does not ask the OS shell to launch `grep`.
 
-Nếu cần pipeline, hãy chạy command Spring Shell ở chế độ non-interactive từ terminal hệ điều hành như ví dụ ở trên. Nếu cần truyền ký tự pipe như dữ liệu cho command, hãy đặt giá trị trong dấu nháy phù hợp với parser đang xử lý dòng lệnh.
+If you need a pipeline, run the Spring Shell command in non-interactive mode from the OS terminal as shown above. If you need to pass the pipe character as data to a command, wrap the value in quotes according to the parser processing the line.
 
 ```text
 shell:>stock search --filter "status=ACTIVE | region=HN"
 ```
 
-Trong ví dụ này, `|` là một phần của giá trị `--filter`, không phải toán tử nối hai tiến trình.
+In this example, `|` is part of the `--filter` value, not an operator connecting two processes.
 
-## 3. Chuyển hướng output bằng `>` và `>>`
+## 3. Output redirection with `>` and `>>`
 
-Trong shell hệ điều hành, `>` chuyển stdout vào file. Nếu file đã tồn tại, nội dung cũ thường bị ghi đè. `>>` nối stdout vào cuối file.
+In OS shells, `>` redirects stdout into a file. If the file already exists, its previous contents are typically overwritten. `>>` appends stdout to the end of the file.
 
-Ví dụ Bash:
+Bash example:
 
 ```bash
 java -jar inventory-shell.jar stock show --sku SKU-123 > stock.txt
 java -jar inventory-shell.jar stock show --sku SKU-456 >> stock.txt
 ```
 
-Ví dụ PowerShell:
+PowerShell example:
 
 ```powershell
 java -jar .\inventory-shell.jar stock show --sku SKU-123 > .\stock.txt
 java -jar .\inventory-shell.jar stock show --sku SKU-456 >> .\stock.txt
 ```
 
-Ở cả hai trường hợp, `>` và `>>` được shell hệ điều hành xử lý trước khi tiến trình Java chạy. Ứng dụng chỉ ghi output vào stdout như bình thường; shell bên ngoài quyết định ghi luồng đó vào file.
+In both cases, `>` and `>>` are handled by the operating system shell before the Java process runs. The application simply writes output to stdout as normal; the outer shell decides to write that stream to a file.
 
-### Chuyển hướng bên trong REPL
+### Redirection inside the REPL
 
-Khi nhập dòng sau tại prompt Spring Shell:
+When entering the following line at the Spring Shell prompt:
 
 ```text
 shell:>stock show --sku SKU-123 > stock.txt
 ```
 
-Spring Shell 3.1.x không tự hiểu `>` là yêu cầu ghi output vào `stock.txt`. Ký hiệu có thể bị parser coi là token/argument thuộc dòng command, dẫn đến lỗi hoặc được truyền như dữ liệu tùy chữ ký command. Muốn command tự ghi file, hãy thiết kế option tường minh, ví dụ `--output`, rồi dùng Java I/O trong phần xử lý.
+Spring Shell 3.1.x does not interpret `>` as a request to write output to `stock.txt`. The symbol may be treated by the parser as a token/argument on the command line, leading to an error or being passed as data depending on the command signature. If you want a command to write a file itself, design an explicit option such as `--output` and use Java I/O in the handler.
 
 ```text
 shell:>stock report --format csv --output "C:/reports/stock.csv"
 ```
 
-Trong thiết kế này, `--output` là option do ứng dụng định nghĩa. Command chịu trách nhiệm kiểm tra đường dẫn, quyền ghi và xử lý lỗi file. Dùng dấu `/` trong đường dẫn Windows là cách thuận tiện để tránh nhầm lẫn với ký tự escape của một số parser.
+In this design, `--output` is an application-defined option. The command is responsible for validating the path, write permissions, and file errors. Using `/` in Windows paths is a convenient way to avoid confusion with escape characters in some parsers.
 
-## 4. Chuyển hướng lỗi bằng `2>` và gộp luồng bằng `2>&1`
+## 4. Error redirection with `2>` and stream merging with `2>&1`
 
-Tiến trình thông thường có ba luồng chuẩn:
+A standard process has three standard streams:
 
-| Luồng | File descriptor | Mục đích |
+| Stream | File descriptor | Purpose |
 |---|---:|---|
-| stdin | `0` | Dữ liệu đầu vào của tiến trình |
-| stdout | `1` | Kết quả bình thường |
-| stderr | `2` | Thông báo lỗi và chẩn đoán |
+| stdin | `0` | Process input data |
+| stdout | `1` | Normal output |
+| stderr | `2` | Error and diagnostic messages |
 
-Trong Bash, `2>` chuyển stderr vào file:
+In Bash, `2>` redirects stderr to a file:
 
 ```bash
 java -jar inventory-shell.jar stock import --file stock.csv 2> import-errors.log
 ```
 
-Có thể gộp stderr vào stdout rồi chuyển cả hai luồng qua pipe:
+You can merge stderr into stdout and pipe both streams:
 
 ```bash
 java -jar inventory-shell.jar stock import --file stock.csv 2>&1 | tee import-output.log
 ```
 
-Trong PowerShell, có thể chuyển riêng lỗi native process bằng `2>` và gộp bằng `2>&1`:
+In PowerShell, you can redirect native process errors separately with `2>` and merge with `2>&1`:
 
 ```powershell
 java -jar .\inventory-shell.jar stock import --file .\stock.csv 2> .\import-errors.log
 java -jar .\inventory-shell.jar stock import --file .\stock.csv 2>&1 | Tee-Object .\import-output.log
 ```
 
-Các toán tử chuyển hướng này chỉ có tác dụng ở shell hệ điều hành. Khi nhập `2>` vào Spring Shell REPL, Spring Shell không tự chuyển stderr của command sang file.
+These redirection operators only take effect in the OS shell. When entering `2>` into the Spring Shell REPL, Spring Shell does not automatically redirect command stderr to a file.
 
-## 5. Đọc dữ liệu từ file bằng `<`
+## 5. Reading data from a file with `<`
 
-Trong Bash, `<` chuyển nội dung file vào stdin của tiến trình:
+In Bash, `<` redirects file contents into the process's stdin:
 
 ```bash
 java -jar inventory-shell.jar stock import < stock.csv
 ```
 
-Ví dụ này chỉ hữu ích nếu command hoặc ứng dụng được thiết kế để đọc dữ liệu từ stdin. Nếu command yêu cầu option `--file`, hãy truyền đường dẫn theo hợp đồng của command:
+This example is only useful if the command or application is designed to read data from stdin. If the command requires a `--file` option, pass the path according to the command's contract:
 
 ```bash
 java -jar inventory-shell.jar stock import --file stock.csv
 ```
 
-PowerShell không dùng `<` làm toán tử chuyển hướng stdin theo cùng cách Bash. Cần dùng cách nhập dữ liệu phù hợp với PowerShell và chương trình native, hoặc truyền đường dẫn qua option. Nếu Spring Shell cần đọc file, cách rõ ràng nhất thường là định nghĩa option `--file` và để command đọc bằng Java I/O.
+PowerShell does not use `<` as an stdin redirection operator in the same way as Bash. Use an input mechanism suitable for PowerShell and native programs, or pass the path via an option. If Spring Shell needs to read a file, the clearest approach is usually to define a `--file` option and let the command read it using Java I/O.
 
-## 6. Dấu nháy và escape: mỗi lớp có quy tắc riêng
+## 6. Quotes and escapes: each layer has its own rules
 
-Khi gọi ứng dụng từ terminal hệ điều hành, dấu nháy trước hết được xử lý bởi shell bên ngoài. Nếu ứng dụng tiếp tục phân tích một dòng lệnh trong REPL, parser Spring Shell/JLine lại có quy tắc riêng.
+When invoking the application from an OS terminal, quotes are handled first by the outer shell. If the application subsequently parses a command line inside the REPL, the Spring Shell/JLine parser applies its own rules.
 
-Spring Shell 3.1.3 sử dụng `ExtendedDefaultParser` của package `org.springframework.shell.jline`. Parser này triển khai giao diện `org.jline.reader.Parser`; tài liệu API cho biết dấu phân cách mặc định là khoảng trắng, đồng thời parser có cơ chế nhận diện quote và escape. Dấu nháy giúp gom phần văn bản có khoảng trắng thành một token.
+Spring Shell 3.1.3 uses `ExtendedDefaultParser` from package `org.springframework.shell.jline`. This parser implements `org.jline.reader.Parser`; the API documentation notes that the default delimiter is whitespace, and the parser includes quote and escape recognition. Quotes group text containing spaces into a single token.
 
-Ví dụ trong Spring Shell REPL:
+Examples in the Spring Shell REPL:
 
 ```text
-shell:>report create --title "Báo cáo tồn kho tháng 11"
+shell:>report create --title "November Inventory Report"
 shell:>report search --expression "status=ACTIVE | region=HN"
-shell:>user note --text 'Người dùng nói "đã nhận hàng"'
+shell:>user note --text 'User said "goods received"'
 ```
 
-Trong ví dụ thứ hai, pipe nằm trong giá trị của option. Trong ví dụ thứ ba, dấu nháy đơn bao ngoài giúp giữ dấu nháy kép bên trong chuỗi.
+In the second example, the pipe lies inside the option value. In the third example, outer single quotes preserve the double quotes inside the string.
 
-Khi chạy từ Bash, có thể dùng dấu nháy đơn để giữ nguyên một biểu thức chứa pipe:
+When running from Bash, you can use single quotes to keep an expression containing a pipe intact:
 
 ```bash
 java -jar inventory-shell.jar report search --expression 'status=ACTIVE | region=HN'
 ```
 
-Trong PowerShell, dấu nháy đơn cũng phù hợp để truyền chuỗi literal:
+In PowerShell, single quotes are also appropriate for passing literal strings:
 
 ```powershell
 java -jar .\inventory-shell.jar report search --expression 'status=ACTIVE | region=HN'
 ```
 
-Nếu cần truyền một chuỗi có dấu nháy cùng loại với dấu nháy bao ngoài, hãy dùng quy tắc escape của lớp đang xử lý chuỗi. Không nên giả định cú pháp escape của Bash, PowerShell và JLine hoàn toàn giống nhau.
+If you need to pass a string containing quotes of the same type as the outer quotes, use the escape rules of the layer processing the string. Do not assume Bash, PowerShell, and JLine escape syntax are completely identical.
 
-## 7. Command script của Spring Shell và shell script của hệ điều hành
+## 7. Spring Shell `script` command vs. OS shell scripts
 
-Spring Shell 3.1.3 có command tích hợp `script` để đọc file cục bộ và thực thi từng command theo thứ tự. Nội dung file được xử lý như khi nhập trong REPL: dòng bắt đầu bằng `//` là comment, dòng kết thúc bằng dấu `\` tiếp tục sang dòng kế tiếp.
+Spring Shell 3.1.3 provides a built-in `script` command to read a local file and execute each command sequentially. The file contents are processed as if typed in the REPL: lines starting with `//` are comments, and lines ending with `\` continue onto the next line.
 
-Ví dụ nội dung file `inventory-setup.shell`:
+Example contents of `inventory-setup.shell`:
 
 ```text
-// Kiểm tra phiên bản ứng dụng
+// Check application version
 version
 
-// Kiểm tra trạng thái kho
+// Check inventory status
 stock show --sku SKU-123
 
-// Tạo báo cáo
+// Generate report
 stock report --format csv
 ```
 
-Trong Spring Shell, chạy `help script` để xem chính xác cách truyền đường dẫn file của phiên bản đang dùng, sau đó chạy command `script` theo phần trợ giúp đó.
+In Spring Shell, run `help script` to see the exact way to pass a file path in your version, then run the `script` command accordingly.
 
-File trên là danh sách command Spring Shell. Nó không phải Bash script hoặc PowerShell script. Các toán tử hệ điều hành như `|`, `>`, `&&`, biến môi trường và wildcard không tự động có cùng ý nghĩa trong file này. Nếu cần điều phối tiến trình, pipeline và chuyển hướng, hãy viết shell script của hệ điều hành rồi gọi ứng dụng Spring Shell ở chế độ non-interactive.
+The file above is a list of Spring Shell commands. It is not a Bash script or PowerShell script. OS operators such as `|`, `>`, `&&`, environment variables, and wildcards do not automatically carry the same meaning in this file. When you need process orchestration, pipelines, and redirection, write an OS shell script and invoke the Spring Shell application in non-interactive mode.
 
-Ví dụ Bash script `run-stock-report.sh`:
+Example Bash script `run-stock-report.sh`:
 
 ```bash
 #!/usr/bin/env bash
@@ -212,7 +212,7 @@ java -jar inventory-shell.jar stock report --format csv > stock-report.csv
 grep -i "SKU-123" stock-report.csv > selected-stock.txt
 ```
 
-Ví dụ PowerShell script `run-stock-report.ps1`:
+Example PowerShell script `run-stock-report.ps1`:
 
 ```powershell
 $ErrorActionPreference = 'Stop'
@@ -221,27 +221,27 @@ java -jar .\inventory-shell.jar stock report --format csv > .\stock-report.csv
 Get-Content .\stock-report.csv | Select-String 'SKU-123' | Set-Content .\selected-stock.txt
 ```
 
-Các script này được Bash hoặc PowerShell diễn giải. Spring Shell chỉ nhận command và option được truyền cho tiến trình Java.
+These scripts are interpreted by Bash or PowerShell. Spring Shell only receives the command and options passed to the Java process.
 
-## 8. Chọn đúng cách xuất file hoặc truyền dữ liệu
+## 8. Choosing the right way to output files or pass data
 
-Có ba cách phổ biến, mỗi cách phù hợp với một nơi chịu trách nhiệm khác nhau:
+There are three common approaches, each suited to a different layer of responsibility:
 
-| Cách làm | Ai xử lý? | Khi nên dùng |
+| Approach | Handled by? | When to use |
 |---|---|---|
-| `command ... > file.txt` | Shell hệ điều hành | Muốn lưu toàn bộ stdout của một lần chạy non-interactive |
-| `command ... 2> errors.log` | Shell hệ điều hành | Muốn tách thông báo lỗi của tiến trình khỏi kết quả bình thường |
-| `command --output file.csv` | Command Spring Shell và Java I/O | Muốn ứng dụng tự định dạng, kiểm tra và ghi file theo nghiệp vụ |
-| `script` tích hợp của Spring Shell | Spring Shell | Muốn phát lại tuần tự các command trong REPL |
-| `.sh` hoặc `.ps1` | Shell hệ điều hành | Muốn kết hợp nhiều tiến trình, pipe, điều kiện, biến và chuyển hướng |
+| `command ... > file.txt` | OS shell | You want to save all stdout of a single non-interactive run |
+| `command ... 2> errors.log` | OS shell | You want to separate process error messages from normal output |
+| `command --output file.csv` | Spring Shell command and Java I/O | You want the application to format, validate, and write the file per business rules |
+| Spring Shell built-in `script` | Spring Shell | You want to replay commands sequentially inside the REPL |
+| `.sh` or `.ps1` | OS shell | You want to combine multiple processes, pipes, conditionals, variables, and redirection |
 
-Ví dụ, nếu command xuất báo cáo cần bảo đảm định dạng CSV, kiểm tra quyền ghi và ghi metadata vào file, option `--output` là giao diện rõ ràng hơn. Nếu chỉ cần lưu phần output mà command đã in ra, chuyển hướng stdout ở shell hệ điều hành là đủ.
+For example, if a report export command must guarantee CSV formatting, check write permissions, and write metadata into the file, an `--output` option is a clearer interface. If you only need to save whatever output the command prints, OS shell stdout redirection is sufficient.
 
-## 9. Giữ stdout sạch khi dùng pipeline
+## 9. Keeping stdout clean when using pipelines
 
-Khi output của command được đưa vào `grep`, `jq`, `Select-String` hoặc một tiến trình khác, mọi dòng ghi ra stdout có thể trở thành đầu vào của tiến trình kế tiếp. Nếu log khởi động Spring Boot, banner, thông báo debug hoặc nội dung chẩn đoán trộn vào dữ liệu, pipeline có thể cho kết quả sai.
+When a command's output is piped into `grep`, `jq`, `Select-String`, or another process, every line written to stdout can become input for the downstream process. If Spring Boot startup logs, banners, debug messages, or diagnostics mix with the data, the pipeline can produce wrong results.
 
-Spring Shell 3.1.3 lưu ý log console mặc định có thể gây nhiễu output command. Có thể cấu hình log ra file:
+Spring Shell 3.1.3 notes that default console logging can interfere with command output. You can configure logging to a file:
 
 ```yaml
 logging:
@@ -249,7 +249,7 @@ logging:
     name: inventory-shell.log
 ```
 
-Hoặc tắt pattern log console nếu ứng dụng cần stdout dành riêng cho dữ liệu command:
+Or disable the console log pattern if the application needs stdout dedicated exclusively to command data:
 
 ```yaml
 logging:
@@ -257,54 +257,54 @@ logging:
     console:
 ```
 
-Hãy chọn cách phù hợp với môi trường triển khai và bảo đảm lỗi vẫn được ghi nhận ở nơi có thể kiểm tra. Với command dùng trong pipeline, nên trả về định dạng ổn định như CSV hoặc JSON và tránh in thêm lời chào, tiến độ hay thông báo không thuộc dữ liệu.
+Choose the approach suited to your deployment environment and make sure errors are still logged somewhere inspectable. For commands used in pipelines, return a stable format such as CSV or JSON and avoid printing extra greetings, progress text, or non-data messages.
 
-## 10. Những lỗi thường gặp
+## 10. Common errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| `grep` hoặc `Select-String` không chạy khi nhập sau `shell:>` | Đang ở Spring Shell REPL, không phải shell hệ điều hành | Chạy command non-interactive từ terminal bên ngoài |
-| `stock.txt` không được tạo khi gõ `> stock.txt` trong REPL | Spring Shell 3.1.x không dùng `>` làm toán tử chuyển hướng tích hợp | Dùng `>` ở terminal hệ điều hành hoặc option `--output` do command hỗ trợ |
-| Command báo thừa argument sau ký hiệu `|` | Parser Spring Shell nhận dòng đó như đầu vào command | Bỏ toán tử khỏi REPL hoặc đặt pipe vào trong chuỗi được quote nếu đó là dữ liệu |
-| Giá trị option bị tách thành nhiều phần | Chuỗi chứa khoảng trắng chưa được quote | Dùng dấu nháy phù hợp với shell/parser đang xử lý |
-| Pipeline nhận cả log và dữ liệu | Log console trộn với stdout của command | Ghi log ra file hoặc cấu hình log console phù hợp |
-| Script dừng ở dòng có `>` hoặc `|` | Đang dùng file command Spring Shell như shell script của hệ điều hành | Dùng built-in `script` cho command Spring Shell; dùng `.sh`/`.ps1` cho pipeline và redirection |
-| Đường dẫn Windows bị mất dấu `\` | Ký tự escape bị parser xử lý | Thử dấu `/` trong đường dẫn hoặc escape theo parser thực tế |
+| `grep` or `Select-String` does not run when entered after `shell:>` | You are in the Spring Shell REPL, not the OS shell | Run the command non-interactively from an external terminal |
+| `stock.txt` is not created when typing `> stock.txt` in the REPL | Spring Shell 3.1.x does not use `>` as a built-in redirection operator | Use `>` in the OS terminal or an `--output` option supported by the command |
+| Command reports extra arguments after `|` | Spring Shell parser interprets the line as command input | Remove the operator from the REPL or place the pipe inside a quoted string if it is data |
+| Option value is split into multiple parts | String containing spaces was not quoted | Use quotes matching the shell/parser handling the line |
+| Pipeline receives both logs and data | Console logs mix with command stdout | Write logs to a file or configure console logging appropriately |
+| Script fails on lines containing `>` or `|` | Treating a Spring Shell command file as an OS shell script | Use built-in `script` for Spring Shell commands; use `.sh`/`.ps1` for pipelines and redirection |
+| Windows path loses `\` characters | Escape characters were processed by the parser | Try `/` in paths or escape according to the active parser |
 
-## 11. Quy trình xác định lỗi theo từng lớp
+## 11. Layer-by-layer troubleshooting workflow
 
-Khi một lệnh có pipe hoặc redirection không hoạt động, hãy kiểm tra lần lượt:
+When a command with pipes or redirection fails to work, check in order:
 
-1. **Xác định prompt hiện tại.** Nếu thấy `PS>` hoặc dấu nhắc Bash, bạn đang ở shell hệ điều hành. Nếu thấy `shell:>`, bạn đang ở Spring Shell REPL.
-2. **Xác định tiến trình nào nhận dòng lệnh.** Lệnh được gõ trước khi ứng dụng Java khởi động do shell hệ điều hành phân tích; dòng gõ sau prompt Spring Shell do parser của ứng dụng xử lý.
-3. **Kiểm tra command có chạy non-interactive không.** Ví dụ `java -jar inventory-shell.jar stock show --sku SKU-123` gọi một command rồi kết thúc tiến trình theo chế độ chạy.
-4. **Kiểm tra quote và escape.** Nếu giá trị chứa khoảng trắng, pipe hoặc dấu nháy, xem shell ngoài và parser bên trong xử lý chuỗi ở giai đoạn nào.
-5. **Kiểm tra stdout/stderr.** Chạy thử command không có pipe, chuyển hướng riêng từng luồng và kiểm tra nội dung file.
-6. **Kiểm tra script đúng loại.** File command của Spring Shell chỉ chứa command Spring Shell; file `.sh` hoặc `.ps1` mới dùng cú pháp của hệ điều hành tương ứng.
+1. **Identify the current prompt.** If you see `PS>` or a Bash prompt, you are in the OS shell. If you see `shell:>`, you are in the Spring Shell REPL.
+2. **Identify which process receives the command line.** Commands typed before starting the Java application are parsed by the OS shell; lines typed after the Spring Shell prompt are processed by the application's parser.
+3. **Check whether the command runs non-interactively.** For example, `java -jar inventory-shell.jar stock show --sku SKU-123` executes one command and exits according to the execution mode.
+4. **Check quotes and escapes.** If values contain spaces, pipes, or quotes, determine at which stage the outer shell and inner parser process the string.
+5. **Inspect stdout/stderr.** Test the command without pipes, redirect each stream separately, and inspect file contents.
+6. **Verify the right script type.** Spring Shell command files contain only Spring Shell commands; `.sh` or `.ps1` files use the respective OS shell syntax.
 
-## 12. Bài tập thực hành
+## 12. Hands-on exercise
 
-Giả sử ứng dụng có command `stock report --format csv` xuất danh sách tồn kho.
+Suppose an application has a `stock report --format csv` command that outputs an inventory list.
 
-1. Chạy command từ Bash và chuyển stdout vào `stock.csv` bằng `>`.
-2. Dùng `grep` lọc các dòng chứa `SKU-123` và ghi kết quả vào `selected-stock.csv`.
-3. Chạy command import từ PowerShell và chuyển stderr vào `import-errors.log` bằng `2>`.
-4. Mở Spring Shell REPL và thử `stock report --format csv > stock.csv`. Quan sát kết quả, sau đó giải thích vì sao ký hiệu `>` không có hành vi chuyển hướng như ở terminal hệ điều hành.
-5. Viết một file command Spring Shell gồm `version`, `stock show` và `stock report`, sau đó chạy bằng built-in `script` theo trợ giúp của phiên bản đang dùng.
-6. Viết một shell script Bash hoặc PowerShell để gọi command non-interactive, lưu output và lọc kết quả bằng pipe.
+1. Run the command from Bash and redirect stdout into `stock.csv` using `>`.
+2. Use `grep` to filter lines containing `SKU-123` and write the result to `selected-stock.csv`.
+3. Run an import command from PowerShell and redirect stderr into `import-errors.log` using `2>`.
+4. Open the Spring Shell REPL and try `stock report --format csv > stock.csv`. Observe the result, then explain why `>` does not perform redirection like in an OS terminal.
+5. Write a Spring Shell command file containing `version`, `stock show`, and `stock report`, then run it with built-in `script` per your version's help.
+6. Write a Bash or PowerShell script to invoke the command non-interactively, save output, and filter results with a pipe.
 
-## 13. Tổng kết
+## 13. Summary
 
-`|`, `>`, `>>`, `2>` và `<` là toán tử của shell hệ điều hành. Chúng kết nối tiến trình và luồng dữ liệu khi shell bên ngoài khởi chạy ứng dụng. Spring Shell 3.1.x có REPL riêng, parser riêng và command `script` để phát lại command; không nên mặc định rằng toán tử pipeline/chuyển hướng của Bash hoặc PowerShell cũng hoạt động trong prompt `shell:>`.
+`|`, `>`, `>>`, `2>`, and `<` are operating system shell operators. They connect processes and data streams when an outer shell launches an application. Spring Shell 3.1.x has its own REPL, its own parser, and the `script` command for replaying commands; do not assume Bash or PowerShell pipeline/redirection operators work at the `shell:>` prompt.
 
-Hãy dùng pipe và redirection khi chạy command Spring Shell ở chế độ non-interactive từ terminal hệ điều hành. Dùng dấu nháy khi cần giữ một giá trị chứa khoảng trắng hoặc ký tự đặc biệt. Nếu muốn command tự ghi file, thiết kế option như `--output` và xử lý bằng Java I/O. Nếu cần tự động hóa nhiều command trong REPL, dùng `script` của Spring Shell; nếu cần pipeline, điều kiện và chuyển hướng giữa tiến trình, dùng Bash hoặc PowerShell script.
+Use pipes and redirection when running Spring Shell commands non-interactively from the OS terminal. Use quotes when you need to preserve values containing spaces or special characters. If you want a command to write a file itself, design an option like `--output` and handle it with Java I/O. When you need to automate multiple commands inside the REPL, use Spring Shell's `script`; when you need pipelines, conditionals, and redirection across processes, use a Bash or PowerShell script.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.1.3 Reference Documentation](https://docs.spring.io/spring-shell/docs/3.1.3/docs/index.html) — mục 1, 2.1, 4.8.5 Script, 4.9 Writing, chương 5 Options, 10 Execution và Appendix A.2 Command Parser.
-- [ExtendedDefaultParser API 3.1.x](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/jline/ExtendedDefaultParser.html) — parser của Spring Shell dựa trên JLine, xử lý delimiter, quote và escape.
-- [JLine 3 API Overview](https://jline.org/versions/3.x/docs/api/overview/) — vai trò của `LineReader`, `Parser` và `ParsedLine`.
-- [Bash Reference Manual: Pipelines](https://www.gnu.org/software/bash/manual/html_node/Pipelines.html) — cách shell Bash nối stdout và stdin giữa các command.
-- [Bash Reference Manual: Redirections](https://www.gnu.org/software/bash/manual/html_node/Redirections.html) — chuyển hướng stdin, stdout và stderr.
-- [Microsoft PowerShell: about_Redirection](https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_redirection) — toán tử chuyển hướng và các luồng trong PowerShell.
-- [Microsoft PowerShell: about_Pipelines](https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_pipelines) — cách pipeline của PowerShell truyền dữ liệu giữa command.
+- [Spring Shell 3.1.3 Reference Documentation](https://docs.spring.io/spring-shell/docs/3.1.3/docs/index.html) — sections 1, 2.1, 4.8.5 Script, 4.9 Writing, chapter 5 Options, 10 Execution, and Appendix A.2 Command Parser.
+- [ExtendedDefaultParser API 3.1.x](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/jline/ExtendedDefaultParser.html) — Spring Shell's JLine-based parser handling delimiters, quotes, and escapes.
+- [JLine 3 API Overview](https://jline.org/versions/3.x/docs/api/overview/) — roles of `LineReader`, `Parser`, and `ParsedLine`.
+- [Bash Reference Manual: Pipelines](https://www.gnu.org/software/bash/manual/html_node/Pipelines.html) — how Bash connects stdout and stdin between commands.
+- [Bash Reference Manual: Redirections](https://www.gnu.org/software/bash/manual/html_node/Redirections.html) — redirecting stdin, stdout, and stderr.
+- [Microsoft PowerShell: about_Redirection](https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_redirection) — redirection operators and streams in PowerShell.
+- [Microsoft PowerShell: about_Pipelines](https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_pipelines) — how PowerShell pipelines pass data between commands.

@@ -1,122 +1,122 @@
-# Khi nào dùng local chunking trong Spring Batch?
+# When to Use Local Chunking in Spring Batch?
 
-> **Chương:** Ma trận lựa chọn  
-> **Phạm vi:** `SPRING_BATCH_SCALING_OPERATIONS` — lựa chọn cách mở rộng Spring Batch cho workload dữ liệu lớn; cân nhắc multi-threaded step, parallel steps, partitioning, xử lý phân tán, an toàn luồng, retry/restart và khả năng vận hành theo tài nguyên thực tế.
+> **Chapter:** Scaling Decision Matrix  
+> **Scope:** `SPRING_BATCH_SCALING_OPERATIONS` — choosing how to scale Spring Batch for high-volume workloads; evaluating multi-threaded steps, parallel steps, partitioning, distributed processing, thread safety, retry/restart, and operational feasibility under real resource budgets.
 >
-> **Phiên bản được đề cập:** Local chunking là tính năng riêng được giới thiệu từ **Spring Batch 6.0**. Các ví dụ `ChunkTaskExecutorItemWriter` ở đây theo Spring Batch 6.x; cần kiểm tra API của phiên bản đang dùng trước khi áp dụng.
+> **Version covered:** Local chunking is a dedicated feature introduced in **Spring Batch 6.0**. The `ChunkTaskExecutorItemWriter` examples here follow Spring Batch 6.x; verify your target version's API before applying.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích local chunking là gì, phân biệt nó với chunk-oriented step chạy tuần tự và `multi-threaded step`.
-2. Dùng ma trận quyết định để nhận ra loại workload được lợi từ local chunking và khi nào nên chọn local partitioning, parallel steps hoặc remote chunking.
-3. Hiểu chính xác trách nhiệm của `ChunkTaskExecutorItemWriter`, `ChunkProcessor`, `TaskExecutor` và `TransactionTemplate`.
-4. Ước lượng giới hạn tốc độ, thread pool, queue, heap và kết nối CSDL từ số liệu đo.
-5. Đặt tiêu chí nghiệm thu về tính đúng đắn khi retry, restart, worker lỗi, crash và điều phối nhiều chunk.
+1. Explain what local chunking is and distinguish it from a sequential chunk-oriented step and a `multi-threaded step`.
+2. Use the decision matrix to identify workloads that benefit from local chunking and when to prefer local partitioning, parallel steps, or remote chunking.
+3. Understand the exact responsibilities of `ChunkTaskExecutorItemWriter`, `ChunkProcessor`, `TaskExecutor`, and `TransactionTemplate`.
+4. Estimate rate limits, thread pools, queues, heap usage, and database connections from measured metrics.
+5. Define acceptance criteria for correctness across retries, restarts, worker failures, crashes, and multi-chunk coordination.
 
-## 1. Thuật ngữ: local chunking không chỉ là xử lý theo chunk trên một máy
+## 1. Terminology: Local Chunking Is Not Merely Chunk Processing on One Machine
 
-Trong Spring Batch, **chunk-oriented processing** cơ bản đọc từng item, tùy chọn chuyển đổi bằng `ItemProcessor`, gom một nhóm item và ghi bằng `ItemWriter` theo một commit interval. Mặc định, một chunk-oriented step có thể chạy tuần tự trong một thread. Việc `chunk(200)` chỉ đặt quy mô xử lý/commit, **không tự tạo song song**.
+In Spring Batch, basic **chunk-oriented processing** reads items one by one, optionally transforms them with an `ItemProcessor`, groups them into a chunk, and writes them with an `ItemWriter` at a commit interval. By default, a chunk-oriented step runs sequentially on a single thread. Specifying `chunk(200)` only sets the processing/commit size; **it does not create parallelism**.
 
-Từ **Spring Batch 6.0**, **local chunking** (local chunking of step) có nghĩa hẹp và cụ thể hơn: các chunk được chuyển cho nhiều **worker thread trong cùng một JVM** thông qua `ChunkTaskExecutorItemWriter` và `TaskExecutor`. Mỗi worker sử dụng `ChunkProcessor` để xử lý chunk được nhận; step điều phối và tổng hợp kết quả. Không cần message broker hoặc một ứng dụng worker chạy ở máy khác.
+Starting in **Spring Batch 6.0**, **local chunking** (local chunking of a step) has a narrower, specific meaning: chunks are handed off to multiple **worker threads inside the same JVM** via `ChunkTaskExecutorItemWriter` and a `TaskExecutor`. Each worker uses a `ChunkProcessor` to process its received chunk; the driving step coordinates dispatch and aggregates results. No message broker or separate worker process on another host is required.
 
 ```mermaid
 flowchart LR
-    subgraph JVM["Một JVM chạy Spring Batch"]
-        R["Step / ItemReader<br/>đọc và tạo chunk"] --> D["ChunkTaskExecutorItemWriter<br/>giao chunk cho TaskExecutor"]
-        D --> Q["Executor + hàng đợi"]
+    subgraph JVM["Single JVM running Spring Batch"]
+        R["Step / ItemReader<br/>reads and forms chunks"] --> D["ChunkTaskExecutorItemWriter<br/>dispatches chunks to TaskExecutor"]
+        D --> Q["Executor + queue"]
         Q --> W1["Worker 1<br/>ChunkProcessor + transaction"]
         Q --> W2["Worker 2<br/>ChunkProcessor + transaction"]
         Q --> W3["Worker 3<br/>ChunkProcessor + transaction"]
-        W1 --> O[("Đích dữ liệu")]
+        W1 --> O[("Data target")]
         W2 --> O
         W3 --> O
-        W1 --> A["Tổng hợp kết quả tại step"]
+        W1 --> A["Aggregate results in step"]
         W2 --> A
         W3 --> A
     end
 ```
 
-**Ba khái niệm dễ nhầm:**
+**Three easily confused concepts:**
 
-| Khái niệm | Điều gì diễn ra? | Có song song? |
+| Concept | What happens? | Parallel? |
 |---|---|---|
-| Chunk step tuần tự | `ItemReader` → `ItemProcessor` → `ItemWriter`, xử lý từng chunk và commit tuần tự. | Không, trừ khi tự cấu hình cơ chế khác. |
-| Multi-threaded step trong tài liệu Spring Batch 6.x | Dùng `TaskExecutor` trên step để chạy `ItemProcessor` đồng thời; đọc và ghi item vẫn được điều phối tuần tự bởi thread chính. | Có, chủ yếu ở xử lý item. |
-| **Local chunking của Spring Batch 6.x** | `ChunkTaskExecutorItemWriter` gửi **cả chunk** cho `ChunkProcessor` chạy trên worker thread; delegate có thể quản lý transaction riêng. | Có, ở cấp chunk. |
+| Sequential chunk step | `ItemReader` → `ItemProcessor` → `ItemWriter`, processing and committing each chunk sequentially. | No, unless configured with another mechanism. |
+| Multi-threaded step in Spring Batch 6.x docs | Uses `TaskExecutor` on the step to run `ItemProcessor` concurrently; reading and writing items remain coordinated sequentially on the main thread. | Yes, primarily at item processing. |
+| **Local chunking in Spring Batch 6.x** | `ChunkTaskExecutorItemWriter` dispatches the **entire chunk** to a `ChunkProcessor` running on a worker thread; the delegate can manage its own transaction. | Yes, at the chunk level. |
 
-Đây là lý do local chunking có ý nghĩa khi việc xử lý/ghi của **mỗi chunk** tốn thời gian và có thể độc lập với chunk khác, nhưng bạn vẫn muốn giữ một tiến trình triển khai.
+This is why local chunking makes sense when processing and writing **each chunk** is expensive and independent of other chunks, yet you still want to keep a single deployment process.
 
-## 2. Khi nào chọn local chunking?
+## 2. When to Choose Local Chunking?
 
-Local chunking phù hợp nhất khi **năm điều kiện** sau cùng đúng.
+Local chunking is the best fit when all **five conditions** below hold.
 
-1. **Các chunk độc lập về nghiệp vụ.** Một chunk có thể xử lý, ghi, retry mà không cần chờ kết quả tuần tự từ chunk trước. Ví dụ chuẩn hóa đơn hàng theo ID rồi upsert từng bản ghi; thứ tự hoàn tất không quan trọng.
-2. **Đủ việc ở phía worker.** Thời gian xử lý/ghi mỗi chunk lớn hơn đáng kể thời gian giao chunk, gom kết quả và quản lý thread. Có thể là CPU-bound (tính toán, mapping phức tạp) hoặc I/O-bound có nhiều thao tác độc lập.
-3. **Đọc dữ liệu không phải nút thắt không thể vượt.** Local chunking vẫn cần nguồn cung cấp chunk; nếu reader đang chiếm gần hết wall time, tăng worker khó giúp ích.
-4. **Một JVM có đủ tài nguyên và một miền triển khai là đủ.** Bạn có core CPU, RAM, DB connections hoặc quota API chưa dùng hết; không nhất thiết cần scale across nodes.
-5. **Có thể kiểm soát transaction và xử lý lại ở mức worker chunk.** `ChunkProcessor` được thiết kế có transaction riêng và idempotency; nhóm vận hành kiểm thử được tình huống worker lỗi giữa chừng.
+1. **Chunks are business-independent.** One chunk can be processed, written, and retried without waiting sequentially for the previous chunk's outcome. For example, normalizing orders by ID and upserting each record; completion order does not matter.
+2. **Enough work sits on the worker side.** Processing and writing each chunk takes significantly longer than dispatching the chunk, collecting results, and managing threads. Work can be CPU-bound (complex computation, mapping) or I/O-bound with independent operations.
+3. **Reading data is not an insurmountable bottleneck.** Local chunking still relies on a single source supplying chunks; if the reader already consumes almost all wall time, adding workers rarely helps.
+4. **One JVM has sufficient resources and a single deployment domain suffices.** You have spare CPU cores, RAM, DB connections, or API quota; scaling across nodes is not strictly required.
+5. **Transactions and retries can be controlled at the worker-chunk level.** `ChunkProcessor` is designed with its own transaction boundaries and idempotency; operations can test mid-run worker failures.
 
-### Các dấu hiệu nên cân nhắc
+### Signals to Consider It
 
-- Đo thấy reader tạo chunk nhanh hơn writer xử lý; hàng đợi công việc có thể khai thác song song.
-- Các chunk ghi vào những khóa/bản ghi độc lập, không tranh chấp một global lock hay một tài nguyên đơn lẻ.
-- Bài toán cần tránh middleware và vận hành nhiều process, nhưng một step tuần tự không đạt cửa sổ SLA.
-- Logic cần transaction quanh thao tác ghi/biến đổi *trên worker thread*; local chunking cho phép delegate chủ động thiết lập transaction.
-- Tăng kích thước chunk không còn cải thiện đáng kể, trong khi profiling cho thấy nhiều core còn rảnh.
+- Measurements show the reader produces chunks faster than the writer consumes them; a work queue can exploit parallelism.
+- Chunks write to independent keys/records without contending on a global lock or a single serialized resource.
+- The problem calls for avoiding messaging middleware and multi-process operations, yet a single sequential step misses its SLA window.
+- Logic requires a transaction around write/transform operations *on the worker thread*; local chunking lets the delegate explicitly manage that transaction.
+- Increasing chunk size no longer yields meaningful gains while profiling shows idle CPU cores.
 
-### Các dấu hiệu không nên chọn
+### Signals Against Choosing It
 
-- **Spring Batch trước 6.0:** Không có `ChunkTaskExecutorItemWriter` chính thức theo cơ chế local chunking này. Cân nhắc chunk step tuần tự, multi-threaded step hoặc local partitioning theo API của phiên bản nguồn, hoặc lập kế hoạch nâng cấp.
-- **Thứ tự bắt buộc:** Ví dụ ghi sổ cái đòi hỏi mọi cập nhật theo timestamp và số dư phụ thuộc item trước; các chunk hoàn tất không theo thứ tự dễ phá vỡ bất biến.
-- **Reader hoặc nguồn duy nhất đã bão hòa:** DB scan/network đã dùng hết năng lực; đẩy thêm nhiều writer có thể làm tổng throughput giảm.
-- **Một đích ghi bị khóa tuần tự:** Dù có 8 worker, tất cả vẫn phải đợi cùng table lock, một file hoặc một API quota thấp.
-- **Cần mở rộng qua nhiều máy:** Local chunking không tự chuyển việc sang host khác; remote chunking/remote partitioning phù hợp hơn nếu có yêu cầu chịu tải đa node.
-- **Cần checkpoint/restart độc lập cho từng vùng dữ liệu:** Local partitioning tạo `StepExecution` riêng theo partition và thường thuận tiện hơn với input có thể chia thành các khoảng ID, file hay tenant rõ ràng.
-- **Chưa xử lý được at-least-once side effects:** Nếu crash sau khi worker ghi thành công nhưng trước khi metadata được checkpoint, chạy lại có thể gây ghi trùng. Trước hết phải có idempotency/deduplication thích hợp.
+- **Spring Batch prior to 6.0:** There is no official `ChunkTaskExecutorItemWriter` for this local chunking mechanism. Evaluate sequential chunk steps, multi-threaded steps, or local partitioning per your version's API, or plan an upgrade.
+- **Strict ordering required:** For example, ledger posting requiring every update in timestamp order where balances depend on prior items; out-of-order chunk completion breaks invariants.
+- **Reader or single source is saturated:** DB scans or network links are already maxed out; adding concurrent writers may degrade overall throughput.
+- **Single write target is lock-serialized:** Even with 8 workers, all of them still queue behind the same table lock, single file, or low-quota API.
+- **Must scale across multiple hosts:** Local chunking does not offload work to other hosts; remote chunking or remote partitioning is better suited for multi-node capacity.
+- **Independent checkpoints/restarts needed per data slice:** Local partitioning creates a separate `StepExecution` per partition and is usually cleaner when inputs split naturally by ID ranges, files, or tenants.
+- **At-least-once side effects are unhandled:** If a crash occurs after a worker commits but before metadata checkpoints, rerunning may duplicate writes. Proper idempotency/deduplication must come first.
 
-## 3. Ma trận quyết định giữa các mô hình
+## 3. Decision Matrix Across Models
 
-| Tiêu chí | Chunk tuần tự | Multi-threaded step (6.x) | **Local chunking (6.x)** | Local partitioning | Remote chunking |
+| Criterion | Sequential chunk | Multi-threaded step (6.x) | **Local chunking (6.x)** | Local partitioning | Remote chunking |
 |---|---|---|---|---|---|
-| Tổ chức công việc | Một step theo chunk tuần tự | `ItemProcessor` chạy song song, read/write vẫn điều phối ở thread chính | **Worker thực hiện `ChunkProcessor` của mỗi chunk** | Chia input thành các partition và chạy các step riêng | Manager đọc, gửi chunk qua middleware tới các process khác |
-| Phân tán nhiều JVM | Không | Không | **Không** | Có thể local hoặc remote tùy `PartitionHandler` | Có |
-| Công sức triển khai | Thấp | Thấp–vừa | **Vừa: phải quản lý delegate, worker transaction và executor** | Vừa–cao: partitioner, scope, phân chia dữ liệu | Cao: messaging, workers, monitoring |
-| Data reader | Một reader | Một reader thread chính trong mô hình 6.x | **Một nguồn cấp chunk được điều phối trong step** | Reader riêng theo partition nếu thiết kế phù hợp | Manager đọc và phân phối item |
-| Đơn vị chia việc | Item/chunk lần lượt | Xử lý item | **Chunk** | Step execution cho từng partition | Chunk ở process từ xa |
-| Transaction/fault tolerance | Framework quản lý chunk khi cấu hình đúng | Cần lưu ý transaction của processor trong worker | **Delegate `ChunkProcessor` phải tự quản lý transaction/retry/skip** | Mỗi worker step được cấu hình transaction/retry riêng | Cần phối hợp xử lý lỗi và giao nhận message |
-| Lợi thế đặc trưng | Đơn giản, dễ debug/restart | Tận dụng CPU ở xử lý item | **Xử lý/ghi nhiều chunk đồng thời, không cần broker** | Đọc song song, checkpoint theo partition | Scale ngang, tách tài nguyên manager và worker |
-| Khi ưu tiên | Đã đạt SLA hoặc cần thứ tự | Tốn thời gian ở processor, writer nhanh | **Tốn thời gian ở phần work của chunk, nguồn đọc còn dư năng lực** | Input chia vùng rõ, muốn đọc nhiều nguồn cùng lúc | Cần nhiều JVM, worker đắt đỏ, mạng/messaging chấp nhận được |
+| Work organization | One step processing chunks sequentially | `ItemProcessor` runs concurrently; read/write still coordinated on main thread | **Workers execute `ChunkProcessor` for each chunk** | Splits input into partitions and runs separate steps | Manager reads and sends chunks over middleware to remote processes |
+| Distributed across JVMs | No | No | **No** | Can be local or remote depending on `PartitionHandler` | Yes |
+| Implementation effort | Low | Low–medium | **Medium: must manage delegate, worker transactions, and executor** | Medium–high: partitioner, scopes, data splitting | High: messaging, workers, monitoring |
+| Data reader | Single reader | Single main-thread reader in the 6.x model | **Single chunk source coordinated inside the step** | Separate reader per partition when appropriately designed | Manager reads and distributes items |
+| Unit of distribution | Item/chunk one by one | Item processing | **Chunk** | Step execution per partition | Chunk on remote processes |
+| Transaction / fault tolerance | Framework manages chunks when properly configured | Must mind processor transactions on workers | **Delegate `ChunkProcessor` must manage its own transaction/retry/skip** | Each worker step configures its own transaction/retry | Requires coordinating error handling and message delivery |
+| Key strength | Simple, easy to debug/restart | Leverages CPU in item processing | **Concurrent chunk processing/writing without a broker** | Parallel reading, per-partition checkpoints | Horizontal scale, isolates manager and worker resources |
+| When preferred | Already meets SLA or needs ordering | Time spent in processor, fast writer | **Time spent in chunk work, reader has headroom** | Clearly partitionable input, want parallel reads | Need multiple JVMs, expensive workers, messaging overhead acceptable |
 
-*Lưu ý phiên bản:* Bảng mô tả hành vi multi-threaded step theo tài liệu Spring Batch **6.x**. Không suy rằng chi tiết threading này giống mọi phiên bản 4.x/5.x.
+*Version note:* The table describes multi-threaded step behavior per the Spring Batch **6.x** documentation. Do not assume these threading details match all 4.x/5.x versions.
 
-### Cây quyết định
+### Decision Tree
 
 ```mermaid
 flowchart TD
-    A["Đã đo baseline tuần tự chưa?"] -->|Chưa| B["Đo read/process/write, DB, heap, SLA"]
+    A["Measured sequential baseline?"] -->|No| B["Measure read/process/write, DB, heap, SLA"]
     B --> A
-    A -->|Rồi| C{"Baseline đã đạt SLA?"}
-    C -->|Có| D["Giữ chunk step tuần tự"]
-    C -->|Không| E{"Đang dùng Spring Batch >= 6.0?"}
-    E -->|Không| F["Cân nhắc multi-threaded step / partitioning<br/>hoặc nâng version có kiểm soát"]
-    E -->|Có| G{"Cần chạy trên nhiều JVM?"}
-    G -->|Có| H["Đánh giá remote chunking / remote partitioning"]
-    G -->|Không| I{"Input chia vùng độc lập và<br/>cần đọc song song/checkpoint partition?"}
-    I -->|Có| J["Ưu tiên thử local partitioning"]
-    I -->|Không| K{"Chunk độc lập, worker-bound,<br/>transaction + idempotency đã thiết kế?"}
-    K -->|Có| L["Thử local chunking trên staging"]
-    K -->|Không| M["Tối ưu reader, I/O, logic và tính đúng đắn"]
+    A -->|Yes| C{"Baseline meets SLA?"}
+    C -->|Yes| D["Keep sequential chunk step"]
+    C -->|No| E{"Using Spring Batch >= 6.0?"}
+    E -->|No| F["Consider multi-threaded step / partitioning<br/>or controlled version upgrade"]
+    E -->|Yes| G{"Need to run across multiple JVMs?"}
+    G -->|Yes| H["Evaluate remote chunking / remote partitioning"]
+    G -->|No| I{"Input splittable into independent slices and<br/>need parallel reads / partition checkpoints?"}
+    I -->|Yes| J["Prefer testing local partitioning"]
+    I -->|No| K{"Independent chunks, worker-bound,<br/>transactions + idempotency designed?"}
+    K -->|Yes| L["Test local chunking in staging"]
+    K -->|No| M["Optimize reader, I/O, logic, and correctness"]
 ```
 
-Cây này là bộ lọc ban đầu, không thay thế benchmark. Một hệ thống có thể thỏa nhiều nhánh; chỉ nghiệm thu bằng dữ liệu thật mới quyết định cấu hình cuối cùng.
+This tree is an initial filter, not a substitute for benchmarks. A system can satisfy multiple branches; only acceptance testing with real data determines the final configuration.
 
-## 4. Ví dụ cấu hình local chunking bằng Spring Batch 6.x
+## 4. Local Chunking Configuration Example in Spring Batch 6.x
 
-Ví dụ: đọc các đơn hàng chưa tổng hợp, mỗi chunk khoảng 200 đơn; worker ghi nhiều đơn độc lập vào CSDL. Các bean `ItemStreamReader<Order>`, `JdbcBatchItemWriter<Order>`, `JobRepository` và transaction manager đã được cấu hình riêng. `Order` là kiểu dữ liệu nghiệp vụ minh họa.
+Example: read unaggregated orders in chunks of roughly 200 orders; workers write independent orders to the database. `ItemStreamReader<Order>`, `JdbcBatchItemWriter<Order>`, `JobRepository`, and transaction manager beans are assumed to be configured separately. `Order` is an illustrative domain type.
 
-### 4.1. Pool worker có giới hạn
+### 4.1. Bounded Worker Pool
 
 ```java
 @Configuration
@@ -131,7 +131,7 @@ class LocalChunkingConfig {
         executor.setThreadNamePrefix("local-chunk-");
         executor.setWaitForTasksToCompleteOnShutdown(true);
         executor.setAwaitTerminationSeconds(120);
-        // Spring quản lý initialize/shutdown cho bean.
+        // Spring manages initialize/shutdown for the bean.
         return executor;
     }
 
@@ -161,11 +161,11 @@ class LocalChunkingConfig {
 }
 ```
 
-Điểm khác biệt với multi-threaded step: không gọi `.taskExecutor(executor)` trên `StepBuilder` để mong có local chunking; `TaskExecutor` được cấp cho **`ChunkTaskExecutorItemWriter`** để chạy các `ChunkProcessor`.
+Key difference from a multi-threaded step: do not call `.taskExecutor(executor)` on `StepBuilder` expecting local chunking; the `TaskExecutor` is passed to **`ChunkTaskExecutorItemWriter`** to execute `ChunkProcessor`s.
 
-Pool có bốn worker và queue tám task chỉ là tham số thử nghiệm, **không** phải giá trị chuẩn. Nếu có nhiều job cùng chạy, tổng mức đồng thời là tổng các pool thực tế; phải tính chung heap, DB pool và quota dịch vụ.
+A pool of four workers and a queue of eight tasks are experimental starting values, **not** universal defaults. If multiple jobs run concurrently, effective concurrency is the sum across all active pools; account for shared heap, DB pool, and service quotas.
 
-### 4.2. Delegate quản lý transaction và lỗi trong worker
+### 4.2. Delegate Managing Transactions and Errors in Workers
 
 ```java
 @Bean
@@ -181,45 +181,45 @@ ChunkProcessor<Order> workerChunkProcessor(
         try {
             workerTransaction.executeWithoutResult(status -> {
                 try {
-                    // Thực thi trong transaction gắn với worker thread.
+                    // Executes inside a transaction bound to the worker thread.
                     jdbcWriter.write(chunk);
                 } catch (Exception ex) {
                     throw new IllegalStateException(
-                            "Khong the ghi chunk don hang", ex);
+                            "Unable to write order chunk", ex);
                 }
             });
 
-            // Chỉ ghi nhận thành công sau khi callback transaction kết thúc.
+            // Record success only after the transaction callback completes.
             contribution.incrementWriteCount(chunk.size());
             contribution.setExitStatus(ExitStatus.COMPLETED);
         } catch (RuntimeException ex) {
             contribution.setExitStatus(
                     ExitStatus.FAILED.addExitDescription(ex));
-            throw ex; // Không giấu lỗi để step báo thành công giả.
+            throw ex; // Do not swallow errors so the step cannot report false success.
         }
     };
 }
 ```
 
-**Giới hạn của ví dụ:** Đây là cấu hình tối giản: delegate chỉ ghi chunk và **fail cả chunk** khi lỗi. Muốn retry/backoff/skip/chunk scanning phải thiết kế và kiểm thử chúng **trong `ChunkProcessor` delegate**. Tài liệu Spring Batch 6.x nêu rõ `ChunkTaskExecutorItemWriter` và driving step **không** tự thực hiện các chính sách fault tolerance đó thay cho delegate. Worker executor cũng có lifecycle riêng do ứng dụng quản lý.
+**Example limitations:** This is a minimal configuration: the delegate simply writes the chunk and **fails the entire chunk** on error. If you need retry, backoff, skip, or chunk scanning, you must design and test them **inside the `ChunkProcessor` delegate**. The Spring Batch 6.x documentation explicitly notes that `ChunkTaskExecutorItemWriter` and the driving step **do not** automatically apply those fault-tolerance policies on behalf of the delegate. The worker executor also has its own lifecycle managed by the application.
 
-`TransactionTemplate` tạo transaction trong thread thực thi callback. Không thể giả định transaction của step ở thread điều phối tự lan sang worker: transaction context trong Spring gắn với thread. Nếu writer gọi API ngoài CSDL, transaction JDBC không thể tự rollback side effect ở API đó.
+`TransactionTemplate` starts a transaction on the thread executing the callback. You cannot assume the driving step's transaction automatically propagates to worker threads: Spring transaction contexts are thread-bound. If the writer calls an external non-DB API, a JDBC transaction cannot automatically roll back that external API side effect.
 
-Dùng transaction manager đúng với `DataSource` mà `JdbcBatchItemWriter` thao tác. Nếu job repository và CSDL nghiệp vụ nằm ở các giao dịch khác nhau, **không mặc định atomic** giữa cập nhật metadata và ghi kết quả. Chuẩn bị idempotency hoặc cấu hình transaction phân tán khi nghiệp vụ thực sự cần.
+Use the transaction manager matching the `DataSource` used by `JdbcBatchItemWriter`. If the job repository and business database participate in separate transactions, metadata updates and business writes are **not atomic by default**. Prepare idempotency or configure distributed transactions when the business strictly requires it.
 
-### 4.3. Thiết kế đầu ra idempotent
+### 4.3. Idempotent Output Design
 
-Với bảng kết quả có định danh nghiệp vụ `order_id`, một mẫu PostgreSQL là:
+For a projection table keyed by business identifier `order_id`, a PostgreSQL pattern looks like:
 
 ```sql
--- Ví dụ DDL nghiệp vụ; không phải schema metadata của Spring Batch.
+-- Example business DDL; not Spring Batch metadata schema.
 CREATE TABLE order_projection (
     order_id BIGINT PRIMARY KEY,
     calculated_amount NUMERIC(18, 2) NOT NULL,
     business_date DATE NOT NULL
 );
 
--- Việc chạy lại cùng order_id cập nhật cùng một kết quả.
+-- Re-running the same order_id updates to the same result.
 INSERT INTO order_projection(order_id, calculated_amount, business_date)
 VALUES (:orderId, :calculatedAmount, :businessDate)
 ON CONFLICT (order_id)
@@ -228,164 +228,164 @@ DO UPDATE SET
     business_date = EXCLUDED.business_date;
 ```
 
-`ON CONFLICT` là cú pháp riêng của PostgreSQL; thiết kế khóa và câu lệnh tương đương tùy DBMS. Upsert chỉ an toàn khi phép tính có tính xác định với input phiên bản đã chốt. Với nghiệp vụ cộng dồn số dư, tạo thanh toán hoặc phát sự kiện, chỉ upsert theo ID có thể chưa đủ: cần khóa dedup/event ID, outbox hoặc ledger có thể phát hiện replay.
+`ON CONFLICT` is PostgreSQL-specific syntax; design the key and equivalent statement for your DBMS. An upsert is only safe when the computation is deterministic for a fixed input version. For balance increments, payment creation, or event emission, upserting by ID alone may be insufficient: you need a deduplication/event ID key, an outbox, or a ledger capable of detecting replays.
 
-## 5. Hiệu năng: khi nào song song có lợi thật?
+## 5. Performance: When Does Parallelism Truly Pay Off?
 
-### 5.1. Đo nút thắt trước
+### 5.1. Measure the Bottleneck First
 
-Tách thời gian thành:
+Break execution time into:
 
-- `T_read`: thời gian đọc và chuẩn bị chunk, bao gồm query, deserialize và overhead điều phối.
-- `T_work`: thời gian xử lý/ghi một chunk tại worker, bao gồm I/O, transaction và retry.
-- `T_commit/metadata`: ghi checkpoint, cập nhật `StepExecution` và `ExecutionContext`.
-- `T_queue`: chờ executor vì bận, từ chối task hoặc thread starvation.
+- `T_read`: time to read and prepare a chunk, including queries, deserialization, and coordination overhead.
+- `T_work`: time to process/write one chunk on a worker, including I/O, transactions, and retries.
+- `T_commit/metadata`: writing checkpoints and updating `StepExecution` and `ExecutionContext`.
+- `T_queue`: waiting on the executor due to busy workers, task rejections, or thread starvation.
 
-Điểm cần đo là **throughput toàn job** (items/s, wall time) cùng latency p50/p95/p99 của chunk; chỉ xem CPU utilization không đủ. Đồng thời đo SQL pool active/idle/wait, DB lock time, GC pause, heap usage, thread state và lỗi optimistic locking/retry.
+Measure **job-wide throughput** (items/s, wall time) alongside p50/p95/p99 chunk latency; CPU utilization alone is not enough. Also monitor SQL pool active/idle/wait counts, DB lock time, GC pauses, heap usage, thread states, and optimistic-locking/retry errors.
 
-Từ năng lực lý tưởng, nếu nguồn đọc cung cấp tối đa `R` item/s, mỗi worker xử lý `W` item/s và có `P` worker, năng lực tối đa chịu ràng buộc:
-
-```text
-throughput_thực_tế <= min(R, P × W, năng_lực_DB/API)
-```
-
-Đây là *trần ước lượng*, chưa trừ dispatch, transaction, contention, GC và rollback. Nếu reader chỉ tạo 1.200 item/s mà bốn worker tổng khả năng 2.000 item/s, tăng lên tám worker vẫn khó vượt trần 1.200 item/s.
-
-Một ví dụ thứ hai theo Amdahl: đo baseline thấy 20% thời gian là phần tuần tự, 80% có thể chia đều cho worker. Với bốn worker:
+From ideal capacity, if the reader supplies at most `R` items/s, each worker processes `W` items/s, and there are `P` workers, maximum throughput is bounded by:
 
 ```text
-speedup_lý_tưởng = 1 / (0,20 + 0,80 / 4) = 2,5 lần
+actual_throughput <= min(R, P × W, DB/API_capacity)
 ```
 
-Thực tế thường thấp hơn do tranh chấp DB/locks, queuing, tạo object và transactional overhead.
+This is an *estimated ceiling* before subtracting dispatch, transaction, contention, GC, and rollback costs. If the reader only produces 1,200 items/s while four workers already provide 2,000 items/s combined capacity, scaling to eight workers still cannot break the 1,200 items/s ceiling.
 
-### 5.2. Chunk size và queue ảnh hưởng heap
-
-Gọi `C` là số item/chunk, `P` là số worker, `Q` là queue capacity và `S` là kích thước dữ liệu một item ở bộ nhớ. Một xấp xỉ sơ bộ cho phần item đang chờ và đang xử lý là:
+A second Amdahl example: baseline measurements show 20% of time is sequential and 80% splits evenly across workers. With four workers:
 
 ```text
-M_chờ_và_xử_lý ≈ (P + Q) × C × S
+ideal_speedup = 1 / (0.20 + 0.80 / 4) = 2.5x
 ```
 
-Ví dụ `P=4`, `Q=8`, `C=200` và một item chiếm trung bình `2 KiB`: phần dữ liệu item thô có thể đạt khoảng `4,7 MiB`; object graph, danh sách, serializer, buffering của reader/writer và GC làm mức dùng heap thực lớn hơn. Cần đo heap trong stress test thay vì tin giá trị này như giới hạn cứng.
+Real-world speedup is usually lower due to DB/lock contention, queuing, object allocation, and transactional overhead.
 
-Chunk quá nhỏ gây nhiều transaction/dispatch; chunk quá lớn gây chậm checkpoint, heap tăng, retry cả cụm tốn kém và kéo dài lock. Không có “chunk size tối ưu” cố định. Nên chạy ma trận kích thước như `50, 200, 500` cùng các mức pool `1, 2, 4, 8` và giữ dữ liệu, phần cứng, connection pool nhất quán khi so sánh.
+### 5.2. How Chunk Size and Queue Affect Heap
 
-### 5.3. Đừng cấp worker nhiều hơn tài nguyên phụ thuộc
+Let `C` be items per chunk, `P` be worker count, `Q` be queue capacity, and `S` be the in-memory size of one item. A rough first-order approximation for queued and in-flight item data is:
 
-- CPU-bound: bắt đầu quanh số core còn trống và theo dõi giới hạn container CPU quota, GC và context switches.
-- I/O-bound: có thể thử nhiều worker hơn core **nếu** DB/API chưa bị bão hòa và có cơ chế backpressure.
-- JDBC: nếu bốn worker đồng thời mở bốn transaction và một thread điều phối cũng cần kết nối, pool `maxPoolSize=4` có thể gây chờ hoặc deadlock tùy đường đi. Cần đo **tổng** demand và chừa headroom cho metadata/health/ứng dụng khác.
-- Executor: queue không nên vô hạn; theo dõi active threads, queue depth, rejected tasks, thời gian chờ và shutdown drain. Không mặc định rằng executor từ chối task sẽ tự được retry an toàn.
-- Đích ghi: nếu mỗi chunk cập nhật cùng một aggregate row hoặc index nóng, thêm worker thường làm tăng lock contention.
+```text
+M_queued_and_active ≈ (P + Q) × C × S
+```
 
-## 6. Thread safety, thứ tự và transaction
+For example, with `P=4`, `Q=8`, `C=200`, and an average item size of `2 KiB`, raw item payloads reach roughly `4.7 MiB`; object graphs, collections, serializers, reader/writer buffers, and GC make actual heap consumption larger. Measure heap under stress tests rather than treating this formula as a hard cap.
 
-### Đọc tuần tự không có nghĩa phần còn lại an toàn theo mặc định
+Chunks that are too small generate excessive transactions/dispatches; chunks that are too large delay checkpoints, bloat heap, make full-chunk retries costly, and prolong locks. There is no universal "optimal chunk size." Benchmark a matrix such as `50, 200, 500` across pool sizes `1, 2, 4, 8` while keeping dataset, hardware, and connection pools constant.
 
-Local chunking tách phần cấp chunk và phần xử lý trên worker. Những object truy cập trong `ChunkProcessor` thường được **chia sẻ giữa các thread**, vì vậy:
+### 5.3. Do Not Provision More Workers Than Downstream Dependencies Support
 
-- Tránh singleton chứa mutable fields như `currentOrder`, `buffer`, `lastProcessedId` hoặc `SimpleDateFormat` dùng chung không đồng bộ.
-- Giữ mỗi chunk và kết quả biến đổi trong biến cục bộ; dùng component thread-safe hoặc factory tạo instance theo worker nếu cần.
-- Không lưu trạng thái xử lý tiến độ bằng static counter thay cho metadata của Spring Batch.
-- Đảm bảo logic nghiệp vụ và writer không phụ thuộc vào **thứ tự hoàn tất chunk**. Chunk 5 có thể ghi trước chunk 4.
-- Với JDBC writers, kiểm tra cấu hình, transaction manager, tham số binding và thread safety của bất kỳ delegate tùy chỉnh nào, không suy ra an toàn chỉ từ tên class.
+- CPU-bound: start near available cores and monitor container CPU quotas, GC, and context switches.
+- I/O-bound: you may test more workers than cores **if** the DB/API is not saturated and backpressure is in place.
+- JDBC: if four workers open four concurrent transactions and a coordinator thread also needs a connection, `maxPoolSize=4` can cause waits or deadlocks depending on execution paths. Measure **total** demand and leave headroom for metadata, health checks, and other applications.
+- Executor: queues must be bounded; track active threads, queue depth, rejected tasks, wait times, and shutdown drains. Do not assume tasks rejected by an executor are automatically retried safely.
+- Write target: if every chunk updates the same aggregate row or hot index, adding workers usually increases lock contention.
 
-### Transaction và restart là nơi phải thận trọng nhất
+## 6. Thread Safety, Ordering, and Transactions
 
-Trong local chunking, transaction ở thread điều phối **không tự bao phủ** thao tác chạy trong worker thread. Delegate phải quyết định ranh giới commit và rollback. Có thể xảy ra:
+### Sequential Reads Do Not Make Everything Else Safe by Default
+
+Local chunking separates chunk production from worker processing. Objects accessed inside `ChunkProcessor` are typically **shared across threads**, so:
+
+- Avoid singletons holding mutable fields like `currentOrder`, `buffer`, `lastProcessedId`, or an unsynchronized shared `SimpleDateFormat`.
+- Keep each chunk and transformed output in local variables; use thread-safe components or create per-worker instances via a factory when needed.
+- Do not track progress in static counters instead of Spring Batch metadata.
+- Ensure business logic and writers do not depend on **chunk completion order**. Chunk 5 can commit before chunk 4.
+- For JDBC writers, verify configuration, transaction managers, parameter binding, and thread safety of any custom delegates—never infer safety from class names alone.
+
+### Transactions and Restarts Demand the Highest Caution
+
+In local chunking, the coordinator thread's transaction **does not automatically cover** work executed on worker threads. The delegate owns commit and rollback boundaries. Consider this scenario:
 
 ```mermaid
 sequenceDiagram
     participant M as Step/metadata
     participant W as Worker chunk
     participant DB as Business DB
-    M->>W: Giao chunk C
-    W->>DB: Ghi kết quả chunk C
-    DB-->>W: Commit thành công
-    W-->>M: Báo kết quả
-    Note over M: JVM crash trước khi<br/>checkpoint metadata hoàn tất
+    M->>W: Dispatch chunk C
+    W->>DB: Write chunk C results
+    DB-->>W: Commit succeeds
+    W-->>M: Report outcome
+    Note over M: JVM crashes before<br/>metadata checkpoint completes
     M->>W: Restart/replay chunk C
-    W->>DB: Ghi lại C (phải idempotent)
+    W->>DB: Rewrite C (must be idempotent)
 ```
 
-Không được tuyên bố **exactly once** chỉ nhờ có transaction hoặc `JobRepository`. Hãy làm rõ business key, replay behavior, idempotency của writer, và thứ tự cập nhật metadata. Khi crash ở bất kỳ điểm nào giữa commit nghiệp vụ và checkpoint, job phải có đường phục hồi đáng tin.
+Never claim **exactly-once** semantics merely because transactions or `JobRepository` exist. Explicitly define business keys, replay behavior, writer idempotency, and metadata update ordering. If a crash happens anywhere between a business commit and a metadata checkpoint, the job must have a reliable recovery path.
 
-**Retry và skip** cũng phải được thiết kế theo lỗi:
+**Retry and skip** must also be tailored per failure mode:
 
-| Lỗi | Hướng xử lý gợi ý |
+| Failure | Recommended handling |
 |---|---|
-| Deadlock/timeout DB tạm thời | Retry có giới hạn và backoff trong delegate; kiểm soát rollback trước retry. |
-| Validation của một item bị lỗi xác định | Có chính sách skip/dead-letter được audit, không skip cả chunk âm thầm. |
-| Lỗi nguồn dữ liệu hoặc hỏng serialization | Fail rõ ràng, lưu thông tin chẩn đoán; không lập lại vô hạn. |
-| JVM mất giữa hai commit | Restart và đối soát item đã ghi; idempotency bảo vệ trước replay. |
-| Worker báo lỗi nhưng manager vẫn `COMPLETED` | Test để phát hiện lỗi bị nuốt hoặc `StepContribution`/`ExitStatus` tổng hợp không đúng. |
+| Transient DB deadlock/timeout | Bounded retry with backoff inside the delegate; verify rollback before retrying. |
+| Deterministic item validation error | Audited skip/dead-letter policy rather than silently skipping an entire chunk. |
+| Data source failure or corrupted serialization | Fail clearly and capture diagnostic context; do not retry indefinitely. |
+| JVM dies between commits | Restart and reconcile written items; idempotency protects against replay. |
+| Worker fails yet manager marks `COMPLETED` | Test specifically to catch swallowed exceptions or mis-aggregated `StepContribution`/`ExitStatus`. |
 
-## 7. Checklist thử nghiệm trước khi chọn kiến trúc
+## 7. Pre-Selection Testing Checklist
 
-Chạy các phép đo dưới đây **trên môi trường clone/staging với dữ liệu đại diện**. Giữ một bản baseline chunk tuần tự để có số đối chiếu.
+Run the checks below **in a clone/staging environment with representative data**. Keep a sequential chunk baseline for comparison.
 
-| Phép thử | Thiết lập và kỳ vọng |
+| Test | Setup and expectation |
 |---|---|
-| Baseline tuần tự | Ghi lại tổng thời gian, items/s, DB CPU/locks, heap, số connection và lỗi. |
-| Scaling curve | Chạy 1, 2, 4, 8 worker với chunk size cố định; đo speedup thật và kiểm tra bão hòa. |
-| Tuning chunk size | Thử 50, 200, 500 item/chunk ở pool tốt nhất; đo transaction/s, p95, heap và rollback cost. |
-| Queue pressure | Đẩy input nhanh hơn worker; đo queue depth, rejection, memory và hành vi backpressure. |
-| Correctness | So sánh bộ ID, tổng tiền, checksum/count giữa baseline và local chunking; không duplicate/missing. |
-| Thứ tự | Cố tình làm một chunk chậm hơn chunk sau; xác minh kết quả nghiệp vụ không lệ thuộc thứ tự hoàn tất. |
-| Transaction rollback | Ép một chunk bị SQLException sau một số thao tác; đảm bảo transaction của worker rollback đúng. |
-| Restart sau crash | Ngắt JVM sau khi một số worker commit, khởi chạy lại **cùng JobInstance** theo chính sách restart; so sánh DB đầu ra với baseline. |
-| Retry/skip | Gây lỗi tạm thời, lỗi dữ liệu không cứu được; kiểm tra số lần thử, backoff, trạng thái cuối và dữ liệu quarantine. |
-| Shutdown | Dừng job có kiểm soát và shutdown worker pool; xác minh không còn thread/connection treo và các task còn dang dở được ghi nhận đúng. |
-| Tải hỗn hợp | Chạy cùng lúc job khác dùng DB/pool chung; xác minh local chunking không làm hệ thống còn lại vượt SLA. |
+| Sequential baseline | Record total runtime, items/s, DB CPU/locks, heap, connection count, and errors. |
+| Scaling curve | Run 1, 2, 4, 8 workers with fixed chunk size; measure real speedup and spot saturation. |
+| Chunk size tuning | Test 50, 200, 500 items/chunk at the best pool size; measure transactions/s, p95, heap, and rollback cost. |
+| Queue pressure | Feed input faster than workers drain it; observe queue depth, rejections, memory, and backpressure behavior. |
+| Correctness | Compare ID sets, monetary totals, and checksums/counts between baseline and local chunking; zero duplicates or missing records. |
+| Ordering | Deliberately delay one chunk behind a later chunk; verify business outputs do not depend on completion order. |
+| Transaction rollback | Force a chunk to throw `SQLException` mid-write; verify the worker transaction rolls back cleanly. |
+| Crash restart | Kill the JVM after some workers commit, restart the **same JobInstance** per restart policy; reconcile DB output against baseline. |
+| Retry/skip | Inject transient failures and unrecoverable bad records; verify attempt counts, backoff, final status, and quarantine records. |
+| Shutdown | Perform controlled job stop and worker pool shutdown; verify no dangling threads/connections and in-flight work is recorded accurately. |
+| Mixed load | Run alongside other jobs sharing the DB/pool; confirm local chunking does not push other workloads past SLA. |
 
-Định nghĩa điều kiện **GO** trước benchmark, ví dụ: cải thiện wall time ít nhất 25% trên workload đại diện; checksum/count hoàn toàn trùng; không duplicate khi fault injection; p95 chunk latency, DB lock waits, heap và số connections dưới ngưỡng của hệ thống. Con số 25% ở đây chỉ là **ngưỡng minh họa** cho một nhóm kỹ thuật, không phải mức Spring Batch bảo đảm.
+Define **GO** criteria before benchmarking, for example: at least a 25% wall-time reduction on representative workloads; exact checksum/count match; zero duplicates under fault injection; and p95 chunk latency, DB lock waits, heap, and connections within system thresholds. That 25% figure is an **illustrative engineering threshold**, not a Spring Batch guarantee.
 
-Dừng thử hoặc **NO-GO** nếu hiệu năng cải thiện không đủ bù rủi ro, dữ liệu phụ thuộc thứ tự, mất khả năng restart an toàn hoặc contention tăng mạnh. Giữ chunk step tuần tự là lựa chọn hợp lệ khi nó đáp ứng SLA.
+Stop or declare **NO-GO** if performance gains do not justify operational risk, data depends on ordering, safe restartability breaks, or contention spikes. Keeping a sequential chunk step is completely valid whenever it meets the SLA.
 
-## 8. Tình huống áp dụng
+## 8. Applied Scenario
 
-**Bài toán:** Mỗi đêm đọc 2 triệu đơn hàng và tính giá cuối cùng. Mỗi order độc lập; nguồn đọc PostgreSQL đã có index theo `business_date, id`; kết quả là upsert theo `order_id`. Hệ thống chỉ có một pod 8 vCPU/16 GiB RAM, DB cho phép tối đa 12 connection dành cho batch.
+**Problem:** Every night, read 2 million orders and compute final pricing. Each order is independent; the PostgreSQL source is indexed by `(business_date, id)`; output is upserted by `order_id`. The system runs on a single 8 vCPU / 16 GiB RAM pod, and the DB allows up to 12 connections for batch workloads.
 
-**Đo baseline giả định:**
+**Hypothetical baseline:**
 
-- Chunk step tuần tự xử lý 400 order/s; SLA cần hoàn thành trong 90 phút (ít nhất khoảng 371 order/s nếu không có overhead).
-- Reader có thể cấp 2.000 order/s, còn worker writer/transform là phần tốn thời gian.
-- Có 6 vCPU chưa bị các workload khác chiếm; không yêu cầu xử lý trên nhiều pod.
+- Sequential chunk step processes 400 orders/s; SLA requires completion within 90 minutes (at least ~371 orders/s excluding overhead).
+- The reader can supply 2,000 orders/s, while worker transformation/writing accounts for most of the time.
+- 6 vCPUs are free from other workloads; multi-pod execution is not required.
 
-**Quyết định:** Chưa cần local chunking chỉ vì có workload 2 triệu đơn — baseline 400 order/s cho thời gian lý tưởng 2.000.000 / 400 ≈ 83,3 phút, *đã đạt* SLA 90 phút nếu số đo thực tế ổn định và tính đủ thời gian khởi động/cleanup. Giữ mô hình tuần tự là phương án nhẹ hơn.
+**Decision:** Do not adopt local chunking solely because the workload has 2 million orders—the 400 orders/s baseline gives an ideal runtime of `2,000,000 / 400 ≈ 83.3` minutes, which *already meets* the 90-minute SLA if real measurements are stable and account for startup/cleanup time. Keeping the sequential model is the lighter choice.
 
-Nếu benchmark production-like cho thấy thời gian thực tế 110 phút do peak load, hoặc SLA được hạ xuống 45 phút, local chunking là ứng viên tốt: item độc lập, reader còn dư năng lực, một JVM có tài nguyên. Thử pool 2 và 4 worker, chunk 200, queue 8; đo DB lock waits, connection pool và correctness trước khi tăng tiếp. Nếu throughput chạm trần 2.000 order/s tại reader, thêm worker không giải quyết được.
+If production-like benchmarks show actual runtime hits 110 minutes under peak load, or if the SLA tightens to 45 minutes, local chunking becomes a strong candidate: items are independent, the reader has headroom, and a single JVM has spare resources. Test pools of 2 and 4 workers, chunk size 200, and queue 8; measure DB lock waits, connection pools, and correctness before scaling further. If throughput hits the 2,000 orders/s reader ceiling, adding workers will not help.
 
-**Biến thể phải chọn khác:** Nếu các order cần đọc theo 16 tenant độc lập, reader là nút thắt, và cần retry từng tenant không đọc lại tenant đã complete, **local partitioning** thường phù hợp hơn. Nếu tính toán cần hàng chục node vì CPU của một pod không đủ, cân nhắc **remote chunking** hoặc **remote partitioning** với kế hoạch điều phối và idempotency.
+**Variant requiring a different choice:** If orders must be read across 16 independent tenants, the reader itself is the bottleneck, and you need to retry individual tenants without re-reading completed ones, **local partitioning** is usually a better fit. If computation requires dozens of nodes because one pod's CPU is insufficient, evaluate **remote chunking** or **remote partitioning** with explicit orchestration and idempotency plans.
 
-## 9. Lỗi quyết định thường gặp
+## 9. Common Decision Mistakes
 
-- **Nhầm `.chunk(500)` với parallelism:** Commit interval 500 không tạo thêm worker.
-- **Nhầm `.taskExecutor(...)` của step với local chunking:** Trong Spring Batch 6.x, cách cấu hình và phần nào chạy trên worker khác nhau; cần kiểm tra đúng kiểu execution.
-- **Quên version:** Dán cấu hình `ChunkTaskExecutorItemWriter` vào project 5.x rồi coi lỗi biên dịch là vấn đề dependency nhỏ.
-- **Nghĩ fault tolerance do driving step lo hết:** Delegate local chunking phải quản lý transaction/retry/skip; kiểm thử thật thay vì chỉ thấy `COMPLETED` một lần.
-- **Tăng pool và queue vô hạn:** Heap tăng, DB pool cạn, phần lớn thời gian nằm ở queue/locks thay vì làm việc.
-- **Dùng singleton writer có state thay đổi theo chunk:** Race conditions chỉ xuất hiện khi tải cao, rất khó tái hiện.
-- **Không tính retry sau commit:** Worker ghi thành công nhưng metadata chưa checkpoint có thể dẫn đến replay.
-- **Dùng tốc độ trung bình che mất tail latency:** p99, thời gian chờ connection và chunk chậm nhất có thể quyết định wall time.
-- **Chọn local chunking khi bottleneck ở reader:** Worker nhàn rỗi, hệ thống phức tạp thêm nhưng SLA không cải thiện.
+- **Confusing `.chunk(500)` with parallelism:** A commit interval of 500 does not create extra workers.
+- **Confusing step `.taskExecutor(...)` with local chunking:** In Spring Batch 6.x, the configuration and what runs on worker threads differ; verify the exact execution model.
+- **Forgetting version differences:** Pasting `ChunkTaskExecutorItemWriter` configuration into a 5.x project and treating compilation errors as a minor dependency issue.
+- **Assuming the driving step handles all fault tolerance:** A local chunking delegate must manage its own transactions, retries, and skips; test real failures rather than trusting a single `COMPLETED` run.
+- **Sizing pools and queues unboundedly:** Heap grows, DB pools exhaust, and most time is spent waiting in queues or locks instead of doing work.
+- **Using a singleton writer with per-chunk mutable state:** Race conditions appear only under heavy load and are notoriously hard to reproduce.
+- **Ignoring retries after commit:** A worker committing before metadata checkpoints can lead to chunk replay.
+- **Hiding tail latency behind averages:** p99 latency, connection wait times, and the slowest chunk often determine wall time.
+- **Choosing local chunking when the reader is the bottleneck:** Workers sit idle, system complexity rises, and SLA does not improve.
 
-## 10. Câu hỏi tự kiểm
+## 10. Self-Check Questions
 
-1. **Spring Batch 5.2 có thể dùng ngay `ChunkTaskExecutorItemWriter` không?** Không. Local chunking theo API này được giới thiệu từ 6.0; cần đối chiếu version và cân nhắc kỹ nâng cấp.
-2. **Vì sao local chunking hợp với writer cần transaction ở worker thread?** Vì `ChunkProcessor` trực tiếp sở hữu transaction trong worker, thay vì dựa vào transaction thread điều phối.
-3. **Nếu writer tốn 90% thời gian nhưng DB đã bão hòa, có nên tăng từ 4 lên 16 worker?** Chưa. Tăng worker có thể làm lock/connection waits xấu hơn; cần đo tổng capacity và sửa bottleneck của đích ghi.
-4. **Nếu hai chunk ghi cùng một aggregate row theo thứ tự bắt buộc?** Local chunking không phù hợp nếu không tái thiết kế consistency, phân nhóm dữ liệu hoặc tuần tự hóa cập nhật tương ứng.
-5. **Nếu worker commit nhưng JVM chết trước checkpoint thì sao?** Chunk có thể chạy lại khi restart; kết quả ghi phải có cơ chế idempotency/deduplication và được đối soát.
-6. **Khi nào local partitioning tốt hơn?** Khi input có thể tách theo khoảng ID/file/tenant, cần nhiều reader chạy song song và checkpoint/restart riêng cho từng partition.
+1. **Can Spring Batch 5.2 use `ChunkTaskExecutorItemWriter` out of the box?** No. Local chunking via this API was introduced in 6.0; verify your version and carefully evaluate an upgrade.
+2. **Why does local chunking fit a writer that needs a transaction on the worker thread?** Because `ChunkProcessor` directly owns the transaction inside the worker thread rather than relying on the coordinator thread's transaction.
+3. **If the writer takes 90% of runtime but the DB is already saturated, should you scale from 4 to 16 workers?** No. Adding workers can worsen lock and connection waits; measure total capacity and resolve the write-target bottleneck first.
+4. **What if two chunks update the same aggregate row in a mandatory order?** Local chunking is unsuitable unless you redesign consistency, group the data, or serialize those updates.
+5. **What happens if a worker commits and the JVM crashes before the checkpoint?** The chunk may run again on restart; writes must be protected by idempotency/deduplication and reconciled afterward.
+6. **When is local partitioning better?** When inputs can be split by ID range, file, or tenant, requiring parallel readers and independent per-partition checkpoints/restarts.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch 6.1 — Scaling and Parallel Processing, mục Local Chunking](https://docs.spring.io/spring-batch/reference/scalability.html): định nghĩa local chunking, `ChunkTaskExecutorItemWriter`, `ChunkProcessor` và trách nhiệm transaction/fault tolerance.
-- [Spring Batch 6.0 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/6.0/scalability.html): điểm xuất hiện tính năng từ 6.0; đối chiếu multi-threaded step, parallel steps, partitioning và remote chunking.
-- [Spring Batch — Chunk-oriented Processing](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing.html): read/process/write, chunk boundary và commit interval.
-- [Spring Batch — Configuring a Step](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/configuring.html): transaction manager, metadata checkpoint và nguy cơ khi repository/business DB không dùng chung transaction.
-- [Spring Batch — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): restart policy và quản lý step state.
+- [Spring Batch 6.1 — Scaling and Parallel Processing, Local Chunking section](https://docs.spring.io/spring-batch/reference/scalability.html): definition of local chunking, `ChunkTaskExecutorItemWriter`, `ChunkProcessor`, and transaction/fault-tolerance responsibilities.
+- [Spring Batch 6.0 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/6.0/scalability.html): introduction of the feature in 6.0; comparison with multi-threaded steps, parallel steps, partitioning, and remote chunking.
+- [Spring Batch — Chunk-oriented Processing](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing.html): read/process/write, chunk boundaries, and commit intervals.
+- [Spring Batch — Configuring a Step](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/configuring.html): transaction manager, metadata checkpoints, and risks when repository and business DBs do not share a transaction.
+- [Spring Batch — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): restart policies and step state management.
 
-> **Quy tắc chọn:** Chỉ dùng local chunking khi benchmark cho thấy **xử lý/ghi từng chunk là phần có thể song song hóa**, một JVM còn tài nguyên, mỗi chunk xử lý độc lập và đường transaction/retry/restart đã được chứng minh bằng fault injection. Nếu baseline đã đủ SLA hoặc nguồn đọc/đích ghi mới là giới hạn, ưu tiên tối ưu tại đúng nút thắt.
+> **Selection rule:** Use local chunking only when benchmarks show **chunk processing/writing is the parallelizable bottleneck**, a single JVM has spare resources, chunks execute independently, and the transaction/retry/restart path has been proven via fault injection. If the baseline already meets the SLA or the reader/write target is the true limit, optimize directly at that bottleneck.

@@ -1,49 +1,49 @@
-# Idempotency theo consumer
+# Consumer-scoped idempotency
 
-Idempotency theo consumer là khả năng một consumer nhận và xử lý cùng một event nhiều lần nhưng chỉ tạo ra một kết quả nghiệp vụ có hiệu lực. Đây là yêu cầu quan trọng trong hệ thống event-driven vì giao nhận thường theo kiểu *at-least-once*: broker, listener hoặc cơ chế phục hồi có thể gửi lại message khi timeout, mất acknowledgement hay tiến trình dừng giữa chừng.
+Consumer-scoped idempotency is the ability of a consumer to receive and process the same event multiple times while producing only one effective business outcome. This is an essential requirement in event-driven systems because delivery is typically *at-least-once*: brokers, listeners, or recovery mechanisms may redeliver messages on timeouts, lost acknowledgements, or mid-flight process stops.
 
-Trong Spring Modulith, application event giúp các module giao tiếp qua hợp đồng ổn định. `@ApplicationModuleListener` xử lý event bất đồng bộ sau commit; Event Publication Registry theo dõi trạng thái giao publication đến listener. Registry hỗ trợ phát hiện và phục hồi publication chưa hoàn tất, nhưng consumer vẫn phải chịu được việc được gọi lại. Idempotency bảo vệ tác động nghiệp vụ khi một publication được thực thi lặp.
+In Spring Modulith, application events enable modules to communicate through stable contracts. `@ApplicationModuleListener` processes events asynchronously after commit; the Event Publication Registry tracks publication delivery status to listeners. While the registry helps detect and recover incomplete publications, consumers must still tolerate being invoked multiple times. Idempotency protects business effects when a publication is executed repeatedly.
 
-## 1. Vì sao consumer phải idempotent?
+## 1. Why must consumers be idempotent?
 
-Giả sử module Order phát `OrderConfirmed` và listener Inventory giữ tồn kho. Listener cập nhật database thành công, nhưng tiến trình dừng trước khi hệ thống ghi nhận publication hoàn tất. Khi publication được gửi lại, listener có thể chạy lần nữa. Nếu mỗi lần chạy đều trừ tồn kho, cùng một đơn hàng sẽ giữ hàng hai lần.
+Suppose the Order module emits `OrderConfirmed` and the Inventory listener reserves stock. The listener updates the database successfully, yet the process stops before the system records the publication as completed. When the publication is redelivered, the listener can execute again. If each execution deducts stock, the same order will reserve inventory twice.
 
-Các tình huống tạo ra lần giao lặp thường gặp:
+Common situations producing duplicate deliveries:
 
-- Listener đã commit database nhưng process dừng trước khi xác nhận hoàn tất.
-- Consumer đã xử lý message nhưng acknowledgement hoặc offset commit bị timeout.
-- Broker không nhận được acknowledgement và redeliver message.
-- Event Publication Registry phục hồi publication chưa hoàn tất sau khi ứng dụng khởi động lại.
-- Người vận hành replay message để khắc phục sự cố hoặc dựng lại dữ liệu.
-- Retry ở nhiều tầng khiến cùng một event đến handler nhiều lần.
+- The listener commits to the database, then the process stops before confirming completion.
+- The consumer finishes processing, but acknowledgement or offset commit times out.
+- The broker does not receive the acknowledgement and redelivers the message.
+- The Event Publication Registry recovers an incomplete publication after application restart.
+- Operators replay messages to resolve incidents or rebuild data.
+- Multi-layer retries deliver the same event to the handler multiple times.
 
-Với xử lý at-least-once, duplicate là khả năng bình thường. Không nên dựa vào giả định “mỗi event chỉ đến một lần”. Consumer cần bảo đảm lần xử lý thứ hai không lặp tác động đã commit ở lần đầu.
+With at-least-once processing, duplicates are a normal occurrence. Never rely on an assumption that "every event arrives only once." Consumers must ensure the second execution does not repeat the side effects committed during the first.
 
-## 2. Idempotency nghĩa là gì?
+## 2. What does idempotency mean?
 
-Một thao tác `f` là idempotent nếu áp dụng cùng một đầu vào nhiều lần cho cùng trạng thái vẫn cho kết quả như áp dụng một lần:
+An operation `f` is idempotent if applying the same input multiple times to the same state yields the same result as applying it once:
 
 \[
 f(f(s, e), e) = f(s, e)
 \]
 
-Trong đó `s` là trạng thái hiện tại và `e` là event. Ví dụ, đặt trạng thái projection thành `CONFIRMED` theo snapshot có thể idempotent. Ngược lại, câu lệnh “tăng tổng tiền thêm 100” không idempotent nếu chạy hai lần.
+Where `s` is the current state and `e` is the event. For instance, setting a projection's status to `CONFIRMED` from a snapshot can be idempotent. Conversely, "add 100 to total amount" is not idempotent if executed twice.
 
-| Cách xử lý | Khi nhận lại cùng event | Idempotent? |
+| Handling approach | On receiving the same event again | Idempotent? |
 | --- | --- | --- |
-| `status = 'CONFIRMED'` theo snapshot | Gán lại cùng trạng thái | Thường có, nếu không tạo side effect khác |
-| `available = available - quantity` | Trừ tồn kho lần nữa | Không |
-| `INSERT` reservation không có khóa chống trùng | Tạo thêm reservation | Không |
-| Upsert theo `event_id` hoặc khóa nghiệp vụ duy nhất | Bản ghi đã tồn tại được nhận diện | Có, nếu các thay đổi liên quan cùng transaction |
-| Ghi inbox rồi cập nhật nghiệp vụ trong cùng transaction | Event lặp không chạy lại tác động | Có trong phạm vi transaction đó |
+| `status = 'CONFIRMED'` from snapshot | Reassigns the same status | Usually yes, if no other side effects occur |
+| `available = available - quantity` | Deducts inventory again | No |
+| `INSERT` reservation without deduplication key | Creates an extra reservation | No |
+| Upsert by `event_id` or unique business key | Existing record is recognized | Yes, if related changes share the transaction |
+| Write inbox then update business state in same transaction | Repeated event does not re-run effect | Yes within that transaction scope |
 
-Idempotency khác với deduplication đơn thuần. Deduplication phát hiện message trùng; idempotency bảo đảm kết quả nghiệp vụ không thay đổi ngoài ý muốn khi message được xử lý lại. Một handler có thể dùng cả hai: inbox để nhận diện event đã xử lý và thao tác nghiệp vụ idempotent như lớp bảo vệ bổ sung.
+Idempotency differs from pure deduplication. Deduplication detects duplicate messages; idempotency guarantees the business outcome does not change unintendedly when a message is reprocessed. A handler can combine both: an inbox to recognize already-processed events and idempotent business operations as an extra safeguard.
 
-## 3. Định danh event và phạm vi consumer
+## 3. Event identifier and consumer scope
 
-Consumer cần một định danh ổn định để nhận ra cùng một event qua các lần giao lại. Publisher tạo `event_id` một lần khi sự kiện nghiệp vụ được hình thành. Retry, redelivery và replay cùng một sự kiện phải giữ nguyên ID đó.
+Consumers need a stable identifier to recognize the same event across redeliveries. The publisher generates `event_id` once when the business event is formed. Retries, redeliveries, and replays of the same event must preserve that ID.
 
-Ví dụ:
+Example:
 
 ```java
 public record OrderConfirmed(
@@ -55,17 +55,17 @@ public record OrderConfirmed(
 ) {}
 ```
 
-Không dùng offset Kafka làm event ID toàn cục. Offset chỉ có ý nghĩa trong một partition của topic; khi republish hoặc chuyển message sang topic khác, offset thay đổi. Có thể giữ `event_id` trong payload hoặc message header và dùng nó xuyên suốt các chặng.
+Do not use Kafka offsets as global event IDs. An offset only has meaning within one partition of a topic; republishing or routing to another topic changes the offset. Keep `event_id` inside the payload or message header and propagate it across every hop.
 
-Khóa idempotency thường là cặp `(consumer_name, event_id)`, bởi vì hai consumer khác nhau có thể cần xử lý cùng một event cho hai mục đích độc lập. Ví dụ Inventory giữ hàng và Billing tạo hóa đơn; việc Inventory đã xử lý không có nghĩa Billing được bỏ qua.
+The idempotency key is typically the pair `(consumer_name, event_id)`, because two different consumers may need to process the same event for two independent purposes. For example, Inventory reserves stock and Billing generates an invoice; Inventory having processed the event must not cause Billing to skip it.
 
-Nếu hệ thống có nhiều tenant hoặc một consumer có nhiều projection độc lập, đưa tenant/projection vào phạm vi khóa khi cần. Định danh phải phản ánh chính xác đơn vị công việc cần chống trùng.
+If the system is multi-tenant or a single consumer hosts multiple independent projections, include tenant/projection in the key scope when required. The identifier must accurately reflect the unit of work being deduplicated.
 
-## 4. Inbox pattern: ghi nhận event đã xử lý
+## 4. Inbox pattern: recording processed events
 
-Inbox là bảng lưu các event mà một consumer đã áp dụng thành công. Khóa duy nhất ngăn cùng consumer áp dụng cùng event nhiều lần.
+An inbox is a table recording events a consumer has successfully applied. A unique key prevents the same consumer from applying the same event multiple times.
 
-Ví dụ schema SQL:
+Example SQL schema:
 
 ```sql
 CREATE TABLE consumer_inbox (
@@ -79,21 +79,21 @@ CREATE TABLE consumer_inbox (
 );
 ```
 
-`consumer_name` xác định handler hoặc projection sở hữu lần xử lý. `event_id` là ID ổn định do publisher tạo. `payload_hash` là tùy chọn nhưng hữu ích để phát hiện trường hợp cùng một ID lại đi kèm payload khác nhau. Không lưu toàn bộ payload nếu consumer không cần hoặc payload có dữ liệu nhạy cảm.
+`consumer_name` identifies the handler or projection owning the execution. `event_id` is the stable ID created by the publisher. `payload_hash` is optional yet useful for detecting cases where the same ID arrives with a different payload. Do not store full payloads if the consumer does not need them or if payloads contain sensitive data.
 
-Khi xử lý event, consumer thực hiện ba việc trong cùng một transaction database:
+When processing an event, the consumer performs three steps within the same database transaction:
 
-1. Thử insert khóa `(consumer_name, event_id)` vào inbox.
-2. Nếu insert thành công, áp dụng thay đổi nghiệp vụ.
-3. Commit inbox record và thay đổi nghiệp vụ cùng nhau.
+1. Attempt to insert the `(consumer_name, event_id)` key into the inbox.
+2. If the insert succeeds, apply the business changes.
+3. Commit the inbox record and business changes together.
 
-Nếu khóa đã tồn tại, event đã được xử lý thành công trước đó; handler có thể kết thúc mà không lặp tác động. Nếu bước nghiệp vụ thất bại, transaction rollback cả inbox record, để lần giao lại có thể thử lại.
+If the key already exists, the event was processed successfully earlier; the handler can exit without repeating effects. If the business step fails, the transaction rolls back the inbox record as well, allowing a redelivery to retry.
 
-## 5. Triển khai inbox nguyên tử
+## 5. Atomic inbox implementation
 
-Không nên chỉ gọi `existsByEventId()` rồi mới insert. Hai consumer xử lý đồng thời có thể cùng thấy event chưa tồn tại, sau đó cả hai cùng thực hiện tác động nghiệp vụ. Ràng buộc unique ở database phải là cơ chế quyết định cuối cùng.
+Do not simply call `existsByEventId()` before inserting. Two consumers running concurrently could both see the event absent and both apply the business effect. A database unique constraint must serve as the final decision mechanism.
 
-Với PostgreSQL, có thể dùng `INSERT ... ON CONFLICT DO NOTHING`:
+With PostgreSQL, you can use `INSERT ... ON CONFLICT DO NOTHING`:
 
 ```sql
 INSERT INTO consumer_inbox (
@@ -113,9 +113,9 @@ VALUES (
 ON CONFLICT (consumer_name, event_id) DO NOTHING;
 ```
 
-Repository cần trả về số hàng được insert. Nếu là `1`, consumer mới nhận event; nếu là `0`, event đã được ghi nhận. Cú pháp cụ thể phụ thuộc database; dùng thao tác insert có điều kiện hoặc unique constraint tương đương ở hệ quản trị khác.
+The repository should return the number of inserted rows. If `1`, the consumer just claimed the event; if `0`, the event has already been recorded. Exact syntax depends on the database; use conditional inserts or equivalent unique constraints on other engines.
 
-Ví dụ service xử lý:
+Example handler service:
 
 ```java
 @Service
@@ -151,9 +151,9 @@ public class InventoryEventHandler {
 }
 ```
 
-`insertIfAbsent` phải thực hiện insert nguyên tử và nằm trong cùng transaction với `reserveFor`. Nếu `reserveFor` ném exception, inbox record cũng rollback. Nếu transaction commit, cả dấu vết đã xử lý và reservation cùng tồn tại.
+`insertIfAbsent` must execute an atomic insert inside the same transaction as `reserveFor`. If `reserveFor` throws an exception, the inbox record rolls back too. When the transaction commits, both the processed marker and the reservation persist together.
 
-Listener Spring Modulith có thể gọi service này:
+A Spring Modulith listener can call this service:
 
 ```java
 @Component
@@ -172,44 +172,44 @@ public class InventoryProjectionListener {
 }
 ```
 
-`@ApplicationModuleListener` giao event bất đồng bộ sau commit theo cơ chế Spring Modulith. Transaction của `InventoryEventHandler` bảo vệ inbox và thay đổi Inventory. Nếu publication được giao lại, khóa inbox khiến handler bỏ qua tác động đã commit.
+`@ApplicationModuleListener` delivers the event asynchronously after commit via Spring Modulith's mechanism. `InventoryEventHandler`'s transaction protects both the inbox and Inventory updates. If the publication is redelivered, the inbox key causes the handler to skip already-committed effects.
 
-## 6. Vì sao inbox và nghiệp vụ phải cùng transaction?
+## 6. Why inbox and business logic must share a transaction
 
-Hai thứ tự ghi sai thường tạo ra lỗi mất dữ liệu.
+Two incorrect write orderings commonly cause data loss or duplication.
 
-**Ghi inbox trước, nghiệp vụ sau, nhưng dùng hai transaction độc lập:**
+**Writing inbox first, business logic second, using two independent transactions:**
 
-1. Inbox commit `event_id`.
-2. Cập nhật tồn kho thất bại.
-3. Event được giao lại.
-4. Inbox báo event đã tồn tại, handler bỏ qua.
-5. Tồn kho chưa từng được cập nhật nhưng event không còn được xử lý.
+1. Inbox commits `event_id`.
+2. Inventory update fails.
+3. Event is redelivered.
+4. Inbox reports the event already exists; handler skips it.
+5. Inventory was never updated, yet the event will never be processed.
 
-**Ghi nghiệp vụ trước, inbox sau, nhưng dùng hai transaction độc lập:**
+**Writing business logic first, inbox second, using two independent transactions:**
 
-1. Tồn kho được cập nhật và commit.
-2. Tiến trình dừng trước khi ghi inbox.
-3. Event được giao lại.
-4. Tồn kho bị cập nhật lần thứ hai.
+1. Inventory is updated and committed.
+2. Process stops before writing to the inbox.
+3. Event is redelivered.
+4. Inventory is updated a second time.
 
-Giải pháp là ghi inbox và nghiệp vụ trong cùng một transaction database. Khi commit, cả hai cùng tồn tại; khi rollback, cả hai cùng không tồn tại.
+The solution is writing the inbox and business changes inside the same database transaction. When it commits, both exist; when it rolls back, neither exists.
 
-Điều này yêu cầu hai thao tác cùng tham gia một transaction manager và transactional resource. Nếu inbox nằm ở database khác hoặc handler dùng `REQUIRES_NEW` cho inbox, atomicity chung không còn được bảo đảm.
+This requires both operations to participate in the same transaction manager and transactional resource. If the inbox resides in another database or the handler uses `REQUIRES_NEW` for the inbox, shared atomicity is lost.
 
-## 7. Xử lý duplicate đồng thời
+## 7. Handling concurrent duplicates
 
-Một event có thể được giao đồng thời cho hai thread do retry, redelivery hoặc nhiều worker. Unique constraint trên `(consumer_name, event_id)` khiến chỉ một transaction insert thành công. Transaction còn lại phải chờ kết quả xung đột theo cơ chế database, rồi nhận biết rằng event đã được ghi nhận.
+An event can be delivered concurrently to two threads due to retries, redeliveries, or multiple workers. The unique constraint on `(consumer_name, event_id)` ensures only one transaction inserts successfully. The competing transaction waits for conflict resolution per database semantics and then sees the event is already recorded.
 
-Không nên xử lý lỗi unique constraint bằng cách tiếp tục chạy nghiệp vụ. Nếu insert thất bại vì khóa đã tồn tại, handler cần kết thúc như duplicate. Nếu lỗi database thuộc loại khác, cần để transaction thất bại để retry hoặc báo lỗi.
+Do not handle unique constraint errors by continuing business execution. If the insert fails because the key already exists, the handler should exit as a duplicate. If the database error is of another kind, let the transaction fail so it can retry or surface the error.
 
-Với database không có cú pháp `ON CONFLICT`, có thể dùng insert và bắt lỗi unique constraint ở ranh giới phù hợp, hoặc dùng câu lệnh merge/upsert có semantics nguyên tử. Cần kiểm thử concurrency với database thực tế vì hành vi lock và isolation có thể khác giữa hệ quản trị.
+For databases lacking `ON CONFLICT` syntax, insert and catch unique constraint violations at an appropriate boundary, or use an atomic merge/upsert statement. Test concurrency against a real database because locking and isolation behavior can vary across database engines.
 
-Nếu hai event khác nhau cùng cập nhật một aggregate, inbox không tự bảo đảm thứ tự. Cần thêm aggregate version hoặc sequence để ngăn event cũ ghi đè trạng thái mới.
+If two different events update the same aggregate, the inbox does not guarantee ordering by itself. Add an aggregate version or sequence to prevent older events from overwriting newer state.
 
-## 8. Idempotency bằng trạng thái và version
+## 8. Idempotency via state and version
 
-Không phải handler nào cũng cần inbox riêng. Với event mang snapshot đầy đủ, projection có thể dùng aggregate version để chỉ áp dụng snapshot mới hơn:
+Not every handler needs a dedicated inbox. For events carrying complete snapshots, projections can use aggregate version to apply only newer snapshots:
 
 ```sql
 UPDATE order_summary
@@ -221,137 +221,137 @@ WHERE order_id = :order_id
   AND source_version < :event_version;
 ```
 
-Nếu update không ảnh hưởng hàng nào, có thể là event cũ hoặc duplicate. Cần phân biệt hai trường hợp nếu việc chẩn đoán quan trọng. Khi event chứa delta như “tăng số lượng thêm 1”, version đơn lẻ không đủ để bỏ qua mọi event cũ mà không mất thay đổi; cần phát hiện sequence gap hoặc dùng inbox theo event ID.
+If the update affects zero rows, it may be a stale event or a duplicate. Distinguish the two cases if diagnostics matter. When events carry deltas such as "increment quantity by 1," a version check alone cannot skip stale events without risking missed updates; detect sequence gaps or use an event-ID inbox.
 
-| Dạng event | Cách idempotency phù hợp |
+| Event pattern | Suitable idempotency approach |
 | --- | --- |
-| Snapshot trạng thái mới nhất | Upsert có điều kiện theo aggregate version. |
-| Delta/tác động cộng dồn | Inbox theo event ID, áp dụng delta cùng transaction. |
-| Lệnh tạo tài nguyên với khóa nghiệp vụ | Unique constraint theo business key và xử lý kết quả đã tồn tại. |
-| Event có nhiều side effect | Inbox cùng transaction cho side effect nội bộ; outbox hoặc idempotency key cho side effect ngoài. |
+| Latest state snapshot | Conditional upsert by aggregate version. |
+| Delta/cumulative effect | Inbox by event ID, applying the delta in the same transaction. |
+| Resource creation command with business key | Unique constraint on business key and handling already-exists outcomes. |
+| Event with multiple side effects | Same-transaction inbox for internal effects; outbox or idempotency key for external effects. |
 
-## 9. Idempotency cho side effect ngoài database
+## 9. Idempotency for side effects outside the database
 
-Inbox chỉ bảo vệ các thay đổi nằm trong transaction database của consumer. Nó không thể rollback một lời gọi HTTP đã thành công, một email đã gửi hoặc một message đã được publish ra broker khác.
+An inbox only protects changes inside the consumer's database transaction. It cannot roll back a completed HTTP call, a sent email, or a message published to another broker.
 
-Ví dụ handler cập nhật tồn kho rồi gọi payment gateway. Nếu gateway xử lý thanh toán nhưng response bị timeout, consumer không biết giao dịch đã thành công hay chưa. Retry có thể tạo khoản thanh toán thứ hai.
+For example, a handler updates inventory and then calls a payment gateway. If the gateway processes payment but the response times out, the consumer does not know whether the transaction succeeded. Retrying could create a second charge.
 
-Các cách xử lý:
+Ways to handle this:
 
-- Gửi idempotency key ổn định tới API downstream nếu dịch vụ đó hỗ trợ.
-- Ghi yêu cầu gửi tiếp vào outbox trong cùng transaction với thay đổi nội bộ.
-- Dùng một worker riêng đọc outbox, gửi side effect và retry với cùng operation ID.
-- Lưu trạng thái kết quả và đối soát với hệ thống ngoài khi response không xác định.
+- Pass a stable idempotency key to downstream APIs if supported.
+- Write the outgoing request to an outbox in the same transaction as internal changes.
+- Use a separate worker reading the outbox, executing side effects, and retrying with the same operation ID.
+- Persist outcome status and reconcile with the external system when responses are ambiguous.
 
-Ví dụ key cho thao tác thanh toán có thể là `billing.capture:<eventId>`. Cùng một event được retry phải gửi cùng key. Nếu một event tạo nhiều thao tác khác nhau, thêm tên operation để các key không va chạm.
+For example, the key for a payment capture operation might be `billing.capture:<eventId>`. Retries of the same event must send the same key. If a single event triggers multiple distinct operations, include the operation name so keys do not collide.
 
-Nếu hệ thống đích không hỗ trợ idempotency và không cung cấp API tra cứu kết quả, không thể khẳng định side effect đó chỉ xảy ra một lần trong mọi tình huống timeout. Cần thiết kế đối soát hoặc quy trình xử lý trạng thái không xác định.
+If the target system supports neither idempotency nor a status-query API, it is impossible to guarantee a side effect occurred only once across all timeout scenarios. Design reconciliation or unknown-state handling workflows.
 
-## 10. Idempotency với Kafka consumer
+## 10. Idempotency with Kafka consumers
 
-Kafka consumer thường dùng at-least-once bằng cách xử lý record, commit database rồi mới commit offset. Nếu process dừng sau database commit nhưng trước offset commit, Kafka đọc lại record từ offset cũ.
+Kafka consumers typically achieve at-least-once delivery by processing records, committing to the database, and then committing offsets. If the process stops after database commit but before offset commit, Kafka re-reads records from the previous offset.
 
-Inbox giúp xử lý trường hợp này:
+An inbox handles this cleanly:
 
-1. Consumer nhận record chứa `event_id`.
-2. Transaction database insert inbox và cập nhật nghiệp vụ.
-3. Transaction commit.
-4. Consumer commit offset.
-5. Nếu process dừng giữa bước 3 và 4, record được giao lại nhưng inbox nhận diện duplicate.
+1. Consumer receives a record containing `event_id`.
+2. Database transaction inserts the inbox row and updates business data.
+3. Transaction commits.
+4. Consumer commits the offset.
+5. If the process stops between steps 3 and 4, the record is redelivered, yet the inbox recognizes the duplicate.
 
-Không nên commit offset trước database transaction nếu yêu cầu không được mất tác động nghiệp vụ. Cũng không nên xem offset là event ID: cùng event có thể được publish lại ở offset khác, và event ID mới là khóa idempotency xuyên suốt.
+Do not commit offsets before the database transaction if business effects must not be lost. Also never treat offsets as event IDs: the same event can be republished at a different offset, whereas `event_id` remains the end-to-end idempotency key.
 
-Với Spring Kafka, acknowledgement mode và error handler quyết định thời điểm commit offset. Cần cấu hình rõ `enable.auto.commit`, `AckMode` và retry/DLT theo phiên bản Spring Kafka. Inbox vẫn cần thiết ngay cả khi dùng producer idempotence hoặc Kafka transaction nếu side effect nằm trong database ngoài Kafka transaction.
+With Spring Kafka, acknowledgement modes and error handlers determine when offsets commit. Explicitly configure `enable.auto.commit`, `AckMode`, and retry/DLT behavior for your Spring Kafka version. An inbox remains necessary even when using producer idempotence or Kafka transactions if side effects occur in a database outside the Kafka transaction.
 
-## 11. Vai trò của Event Publication Registry trong Spring Modulith
+## 11. Role of the Event Publication Registry in Spring Modulith
 
-Event Publication Registry theo dõi publication đến transactional listener. Khi listener hoàn tất, registry ghi nhận publication đã hoàn thành; nếu listener lỗi hoặc tiến trình dừng trước khi hoàn tất, publication có thể được phát hiện và phục hồi theo cấu hình persistence và cơ chế của phiên bản Spring Modulith.
+The Event Publication Registry tracks publications to transactional listeners. When a listener completes, the registry marks the publication completed; if the listener fails or the process stops before completion, the publication can be detected and recovered according to persistence configuration and your Spring Modulith version's mechanisms.
 
-Registry và inbox giải quyết hai câu hỏi khác nhau:
+The registry and inbox answer two different questions:
 
-| Cơ chế | Câu hỏi |
+| Mechanism | Question |
 | --- | --- |
-| Event Publication Registry | Publication đã được giao và listener đã hoàn tất chưa? Publication nào còn dang dở? |
-| Consumer inbox | Consumer này đã áp dụng tác động nghiệp vụ của event ID này chưa? |
+| Event Publication Registry | Has the publication been delivered and has the listener finished? Which publications remain incomplete? |
+| Consumer inbox | Has this consumer already applied the business effect of this event ID? |
 
-Registry không thay thế inbox. Registry quản lý trạng thái giao publication; inbox bảo vệ tác động nghiệp vụ của consumer. Listener có thể đã cập nhật database nhưng chưa được registry ghi nhận hoàn tất do sự cố ở ranh giới xử lý. Khi publication được gửi lại, inbox ngăn cập nhật lặp.
+The registry does not replace an inbox. The registry manages publication delivery state; the inbox protects the consumer's business effects. A listener may have updated the database yet not been marked completed by the registry due to a failure at the processing boundary. When the publication is redelivered, the inbox prevents duplicate updates.
 
-Không cập nhật trực tiếp bảng nội bộ của registry để ép publication hoàn tất hoặc xóa trạng thái lỗi. Dùng API và cơ chế vận hành công khai của phiên bản Spring Modulith đang dùng. Nếu listener bắt exception rồi trả về bình thường, framework có thể xem listener đã hoàn tất; chỉ nuốt lỗi khi nghiệp vụ đã xử lý lỗi thành một kết quả hợp lệ.
+Never update the registry's internal tables directly to force completion or clear error states. Use the public APIs and operational mechanisms of your Spring Modulith version. If a listener catches an exception and returns normally, the framework may consider the listener completed; swallow errors only when business logic has legitimately handled the error into a valid outcome.
 
-## 12. Retention, replay và rebuild
+## 12. Retention, replay, and rebuild
 
-Inbox record phải được giữ đủ lâu để bao phủ thời gian message có thể được giao lại hoặc replay. Nếu xóa inbox quá sớm, một event cũ được redrive có thể tạo tác động lần nữa.
+Inbox records must be retained long enough to cover the window during which messages can be redelivered or replayed. If inbox records are deleted too early, an old re-driven event can apply effects a second time.
 
-Khi xác định retention, cân nhắc:
+When choosing retention, consider:
 
-- retention của Kafka topic hoặc broker;
-- thời hạn retry và DLQ;
-- khoảng thời gian người vận hành có thể replay;
-- chính sách phục hồi sau backup/restore;
-- yêu cầu audit và lưu trữ nghiệp vụ.
+- Kafka topic or broker retention.
+- Retry and DLQ retention windows.
+- Operational replay windows.
+- Backup/restore recovery policies.
+- Business audit and archival requirements.
 
-Nếu cần replay toàn bộ event để dựng lại một projection, có thể tạo một consumer/projection identity mới để có inbox namespace riêng. Không xóa inbox đang dùng chỉ để buộc consumer xử lý lại, vì thao tác đó có thể làm lặp side effect nghiệp vụ. Rebuild nên dùng read model riêng, watermark/version và quy trình đối soát.
+If you need to replay all events to rebuild a projection, create a new consumer/projection identity so it has its own inbox namespace. Never delete an active inbox just to force a consumer to reprocess, as that can duplicate business side effects. Rebuilds should use a dedicated read model, watermarks/versions, and reconciliation checks.
 
-Với dữ liệu cần retention vô thời hạn nhưng inbox table quá lớn, có thể lưu tombstone hoặc khóa đã xử lý trong kho phù hợp, phân vùng theo thời gian, hoặc lưu checkpoint/version tổng hợp. Việc dọn dữ liệu phải giữ được bảo đảm chống trùng trong toàn bộ replay window.
+For data requiring indefinite retention where the inbox table grows too large, store tombstones or processed keys in a suitable store, partition by time, or maintain aggregate checkpoints/versions. Data pruning must preserve deduplication guarantees across the entire replay window.
 
-## 13. Payload conflict và idempotency key sai
+## 13. Payload conflicts and incorrect idempotency keys
 
-Một lỗi nguy hiểm là publisher phát hai payload khác nhau nhưng dùng cùng `event_id`. Nếu consumer chỉ thấy khóa đã tồn tại rồi bỏ qua, lỗi hợp đồng có thể bị che giấu.
+A dangerous bug occurs when a publisher emits two different payloads using the same `event_id`. If the consumer merely sees the key exists and skips it, a contract violation may be masked.
 
-Có thể lưu `event_type`, `aggregate_id` và hash payload trong inbox. Khi gặp lại cùng ID:
+You can store `event_type`, `aggregate_id`, and payload hash in the inbox. On seeing the same ID again:
 
-- Nếu event type và hash giống nhau, đó là duplicate bình thường.
-- Nếu ID giống nhưng hash khác, ghi nhận conflict và đưa vào luồng điều tra.
-- Không tự ghi đè inbox hoặc chạy payload mới dưới cùng ID.
+- If event type and hash match, it is a normal duplicate.
+- If ID matches yet hash differs, record a conflict and route it for investigation.
+- Never overwrite the inbox or execute the new payload under the same ID.
 
-Hash chỉ nên tính trên biểu diễn payload canonical, ổn định giữa các lần serialize. Nếu JSON field order hoặc format timestamp thay đổi, hash byte thô có thể khác dù dữ liệu logic tương đương. Có thể so sánh các trường định danh/hợp đồng quan trọng thay vì phụ thuộc serialization tùy ý.
+Compute hashes only over canonical payload representations that remain stable across serializations. If JSON field order or timestamp formatting changes, raw byte hashes can differ for logically equivalent data. Compare key contract/identifying fields rather than relying on arbitrary serialization output.
 
-## 14. Kiểm thử idempotency theo consumer
+## 14. Testing consumer-scoped idempotency
 
-Kiểm thử nên bao gồm cả duplicate tuần tự, duplicate đồng thời và sự cố giữa các commit:
+Tests should cover sequential duplicates, concurrent duplicates, and failures between commits:
 
-1. Gửi cùng event hai lần; thay đổi nghiệp vụ chỉ xảy ra một lần.
-2. Gửi cùng event đồng thời từ hai worker; unique constraint chỉ cho một transaction áp dụng.
-3. Làm handler thất bại sau khi insert inbox nhưng trước commit; cả inbox và nghiệp vụ rollback.
-4. Commit database rồi mô phỏng process dừng trước acknowledgement/offset commit; lần giao lại không lặp side effect.
-5. Hai consumer khác nhau nhận cùng event; mỗi consumer có thể xử lý một lần độc lập.
-6. Event cũ đến sau event mới; version hoặc sequence ngăn projection bị lùi trạng thái.
-7. Cùng event ID nhưng payload khác; hệ thống phát hiện conflict.
-8. Retry và replay sau thời gian dài; inbox retention vẫn bảo vệ tác động.
-9. Side effect ngoài database được gửi lại với cùng idempotency key hoặc được đối soát.
-10. Event Publication Registry resubmit publication incomplete; handler không lặp tác động đã commit.
+1. Send the same event twice; business changes happen only once.
+2. Send the same event concurrently from two workers; the unique constraint allows only one transaction to apply.
+3. Fail the handler after inserting the inbox row but before commit; both inbox and business state roll back.
+4. Commit the database and simulate a process stop before acknowledgement/offset commit; redelivery does not repeat side effects.
+5. Two different consumers receive the same event; each processes it once independently.
+6. An older event arrives after a newer event; version or sequence prevents projection regression.
+7. Same event ID with a different payload; the system detects a conflict.
+8. Retries and replays after a long delay; inbox retention still protects against duplicate impact.
+9. External side effects are retried with the same idempotency key or reconciled.
+10. Event Publication Registry resubmits an incomplete publication; the handler does not duplicate committed effects.
 
-Kiểm thử concurrency và transaction nên dùng database thật hoặc Testcontainers. Mock repository không thể chứng minh unique constraint, isolation và rollback hoạt động đúng. Với Kafka, kiểm tra offset group sau khi xử lý, sau lỗi và sau rebalance.
+Concurrency and transaction tests should use a real database or Testcontainers. Mocking repositories cannot prove unique constraints, isolation, and rollbacks work correctly. For Kafka, verify group offsets after processing, after errors, and after rebalances.
 
-## 15. Quan sát và vận hành
+## 15. Observability and operations
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-- số event duplicate được inbox nhận diện theo consumer;
-- số conflict khi cùng event ID có payload khác;
-- tỷ lệ xử lý thành công lần đầu và sau retry;
-- số publication incomplete và tuổi publication lâu nhất;
-- số message trong retry/DLT và thời gian chờ replay;
-- độ trễ từ event phát sinh đến khi consumer commit;
-- số lỗi unique constraint bất thường và lỗi transaction.
+- duplicate events detected by the inbox per consumer;
+- conflict count when the same event ID carries a different payload;
+- first-attempt and post-retry processing success rates;
+- incomplete publication count and age of the oldest publication;
+- message counts in retry/DLT and replay wait times;
+- end-to-end latency from event emission to consumer commit;
+- unexpected unique constraint errors and transaction failures.
 
-Log nên chứa `consumer_name`, `event_id`, event type, aggregate ID, attempt, correlation/trace ID và kết quả `FIRST_DELIVERY`, `DUPLICATE` hoặc `CONFLICT`. Không dùng event ID làm metric label có cardinality cao; dùng nó trong log và trace để truy vết. Không ghi toàn bộ payload nhạy cảm.
+Logs should include `consumer_name`, `event_id`, event type, aggregate ID, attempt, correlation/trace ID, and outcome (`FIRST_DELIVERY`, `DUPLICATE`, or `CONFLICT`). Do not use event ID as a high-cardinality metric label; keep it in logs and traces for correlation. Do not log full sensitive payloads.
 
-Khi điều tra một event bị lặp, đối chiếu inbox, trạng thái nghiệp vụ, publication registry và acknowledgement/offset của broker. Việc này giúp xác định consumer đã commit tác động hay chưa và lần giao lại xuất phát từ chặng nào.
+When investigating a repeated event, cross-check the inbox, business state, publication registry, and broker acknowledgements/offsets. This clarifies whether the consumer already committed the effect and which hop triggered the redelivery.
 
-## 16. Checklist triển khai
+## 16. Implementation checklist
 
-- [ ] Event có ID ổn định được giữ nguyên qua retry, redelivery và replay.
-- [ ] Idempotency key có phạm vi consumer rõ ràng.
-- [ ] Inbox có unique constraint theo consumer và event ID.
-- [ ] Ghi inbox và thay đổi nghiệp vụ trong cùng transaction database.
-- [ ] Không dùng `exists` rồi `insert` như cơ chế chống trùng duy nhất.
-- [ ] Duplicate đồng thời được xử lý an toàn.
-- [ ] Có version/sequence để xử lý event cũ hoặc sai thứ tự khi cần.
-- [ ] Side effect ngoài database có idempotency key hoặc outbox riêng.
-- [ ] Event Publication Registry được phân biệt với consumer inbox.
-- [ ] Retention inbox bao phủ retry, DLQ và replay window.
-- [ ] Có kiểm thử rollback, crash window, duplicate đồng thời và payload conflict.
-- [ ] Có metric, log và quy trình điều tra duplicate.
+- [ ] Events have a stable ID preserved across retries, redeliveries, and replays.
+- [ ] Idempotency keys have an explicit consumer scope.
+- [ ] Inbox enforces a unique constraint on consumer and event ID.
+- [ ] Inbox writes and business changes run in the same database transaction.
+- [ ] `exists` followed by `insert` is not used as the sole deduplication guard.
+- [ ] Concurrent duplicates are handled safely.
+- [ ] Version/sequence checks handle stale or out-of-order events where needed.
+- [ ] External side effects use idempotency keys or a dedicated outbox.
+- [ ] Event Publication Registry is kept distinct from the consumer inbox.
+- [ ] Inbox retention covers retry, DLQ, and replay windows.
+- [ ] Tests cover rollbacks, crash windows, concurrent duplicates, and payload conflicts.
+- [ ] Metrics, logs, and duplicate investigation procedures are in place.
 
-Idempotency theo consumer là lớp bảo vệ cần thiết khi event có thể được giao nhiều lần. Trong Spring Modulith, Event Publication Registry hỗ trợ theo dõi và phục hồi publication; consumer inbox cùng unique constraint bảo vệ tác động nghiệp vụ trong transaction. Khi event ID ổn định, inbox được ghi nguyên tử cùng nghiệp vụ và side effect ngoài database có cơ chế riêng, hệ thống có thể retry và replay mà không tạo tác động trùng ngoài ý muốn.
+Consumer-scoped idempotency is a necessary safeguard whenever events can be delivered multiple times. In Spring Modulith, the Event Publication Registry assists with tracking and recovering publications, while a consumer inbox with a unique constraint protects business effects inside the transaction. When event IDs are stable, inbox writes commit atomically with business state, and external side effects have dedicated mechanisms, systems can retry and replay without unintended duplicate effects.

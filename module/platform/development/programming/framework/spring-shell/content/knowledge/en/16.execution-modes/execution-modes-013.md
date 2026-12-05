@@ -1,90 +1,90 @@
-# Phân biệt lệnh kết thúc nhưng ứng dụng vẫn chạy với tiến trình đã dừng
+# Distinguishing a Finished Command with a Running App from a Stopped Process
 
-Một command Spring Shell có thể chạy xong và trả kết quả trong khi ứng dụng vẫn tiếp tục hoạt động. Điều này là bình thường khi shell đang ở chế độ tương tác: command method kết thúc, nhưng REPL vẫn chờ người dùng nhập lệnh tiếp theo. Trong chế độ không tương tác, command hoàn tất và runner có thể trả quyền điều khiển cho Spring Boot, nhưng tiến trình JVM vẫn có thể tồn tại nếu còn luồng non-daemon hoặc tài nguyên nền giữ ứng dụng hoạt động.
+A Spring Shell command can finish and return a result while the application continues running. This is normal when the shell is in interactive mode: the command method finishes, yet the REPL waits for the user to enter the next command. In non-interactive mode, the command finishes and the runner may return control to Spring Boot, yet the JVM process can stay alive if non-daemon threads or background resources keep the application running.
 
-Bài học thuộc chương **Chế độ thực thi**. Nội dung phân biệt vòng đời command, shell runner, Spring `ApplicationContext` và JVM process; giải thích `quit`/`exit`, cấu hình `spring.shell.context.close`, quản lý luồng nền và cách chẩn đoán ứng dụng không tự kết thúc.
+This lesson belongs to the **Execution Modes** chapter. It distinguishes the lifecycles of a command, the shell runner, the Spring `ApplicationContext`, and the JVM process; explains `quit`/`exit`, configuring `spring.shell.context.close`, managing background threads, and diagnosing an application that does not exit on its own.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt command completion, shell completion, context shutdown và JVM termination.
-- Giải thích vì sao command trả kết quả nhưng prompt vẫn xuất hiện hoặc tiến trình vẫn chạy.
-- Dùng `quit`/`exit` đúng với interactive shell.
-- Cấu hình đóng `ApplicationContext` sau khi shell hoàn tất.
-- Nhận diện scheduler, executor và non-daemon thread có thể giữ JVM sống.
-- Quản lý vòng đời tài nguyên Spring và kiểm tra process exit.
-- Phân biệt `ExitStatus` của command với mã thoát của tiến trình hệ điều hành.
+- Distinguish command completion, shell completion, context shutdown, and JVM termination.
+- Explain why a command returns a result yet the prompt remains or the process keeps running.
+- Use `quit`/`exit` properly with an interactive shell.
+- Configure closing the `ApplicationContext` after the shell finishes.
+- Identify schedulers, executors, and non-daemon threads that can keep the JVM alive.
+- Manage Spring resource lifecycles and verify process exit.
+- Distinguish a command's `ExitStatus` from the operating system process exit code.
 
-## Bốn mốc trong vòng đời thực thi
+## Four milestones in the execution lifecycle
 
-Khi điều tra một ứng dụng CLI chưa dừng, cần xác định chính xác nó đã đi đến mốc nào. Có bốn mốc khác nhau:
+When investigating a CLI application that has not stopped, determine precisely which milestone it has reached. There are four distinct milestones:
 
-| Mốc | Ý nghĩa | Dấu hiệu quan sát |
+| Milestone | Meaning | Observable sign |
 | --- | --- | --- |
-| Command hoàn tất | Method xử lý command đã trả về hoặc ném exception được xử lý. | Kết quả command xuất hiện trên terminal. |
-| Shell hoàn tất | REPL kết thúc hoặc non-interactive runner đã xử lý xong input. | Prompt không còn nhận command; runner đã trả về. |
-| ApplicationContext đóng | Spring đóng các bean và giải phóng tài nguyên theo lifecycle. | `@PreDestroy`, `DisposableBean.destroy()` hoặc destroy method được gọi. |
-| JVM kết thúc | Tiến trình Java dừng và trả mã thoát cho hệ điều hành. | PID biến mất; terminal nhận lại quyền điều khiển. |
+| Command completed | The command-handling method returned or threw a handled exception. | Command output appears on the terminal. |
+| Shell completed | The REPL terminated or the non-interactive runner finished processing input. | The prompt stops accepting commands; the runner has returned. |
+| ApplicationContext closed | Spring closes beans and releases resources per lifecycle. | `@PreDestroy`, `DisposableBean.destroy()`, or destroy methods are invoked. |
+| JVM terminated | The Java process exits and returns an exit code to the OS. | PID disappears; the terminal regains control. |
 
-Các mốc này có quan hệ nhưng không đồng nhất. Ví dụ, command hoàn tất trong REPL không làm shell hoàn tất. Tương tự, đóng `ApplicationContext` không thể tự dừng một thread non-daemon được tạo thủ công và không được quản lý bởi Spring.
+These milestones are related but not identical. For example, a command finishing in the REPL does not complete the shell. Likewise, closing `ApplicationContext` cannot automatically stop a non-daemon thread created manually outside Spring's management.
 
 ```mermaid
 flowchart TD
-    A[Command bắt đầu] --> B[Command method trả kết quả]
-    B --> C{Shell đang tương tác?}
-    C -->|Có| D[REPL chờ command tiếp theo]
+    A[Command starts] --> B[Command method returns result]
+    B --> C{Is shell interactive?}
+    C -->|Yes| D[REPL waits for next command]
     D --> A
-    C -->|Không| E[NonInteractive runner hoàn tất]
+    C -->|No| E[NonInteractive runner completes]
     E --> F{spring.shell.context.close=true?}
-    F -->|Có| G[Đóng ApplicationContext]
-    F -->|Không| H{Còn non-daemon thread?}
-    H -->|Không| I[JVM shutdown; shutdown hook đóng context]
-    H -->|Có| J[Process tiếp tục chạy]
-    G --> K{Còn thread ngoài lifecycle Spring?}
-    K -->|Không| I
-    K -->|Có| J
-    J --> L[Dừng thread hoặc tài nguyên còn lại]
+    F -->|Yes| G[Close ApplicationContext]
+    F -->|No| H{Any non-daemon threads left?}
+    H -->|No| I[JVM shutdown; shutdown hook closes context]
+    H -->|Yes| J[Process keeps running]
+    G --> K{Any threads outside Spring lifecycle?}
+    K -->|No| I
+    K -->|Yes| J
+    J --> L[Stop remaining threads or resources]
     L --> H
 ```
 
-## Command kết thúc nhưng REPL vẫn chạy
+## Command finishes while the REPL keeps running
 
-Trong interactive mode, shell được thiết kế để thực thi nhiều command trong cùng một tiến trình. Khi method command trả về, Spring Shell hiển thị kết quả và quay lại prompt. Đây không phải lỗi và cũng không phải dấu hiệu ứng dụng bị treo.
+In interactive mode, the shell is designed to execute multiple commands within the same process. When a command method returns, Spring Shell displays the output and returns to the prompt. This is neither an error nor a sign that the application has hung.
 
-Ví dụ:
+Example:
 
 ```text
 shell:>report list
-Đã tìm thấy 12 báo cáo
+Found 12 reports
 
 shell:>report status
-Hệ thống đang hoạt động
+System is active
 
 shell:>
 ```
 
-Hai command đã kết thúc, nhưng REPL vẫn hoạt động để nhận lệnh tiếp theo. Nếu muốn rời interactive shell, dùng command tích hợp `quit` hoặc alias `exit`:
+Both commands have finished, yet the REPL remains active to accept the next command. To leave the interactive shell, use the built-in `quit` command or its alias `exit`:
 
 ```text
 shell:>quit
 ```
 
-Trong Spring Shell 4.0.4, `quit`/`exit` kết thúc interactive shell loop. Tài liệu phiên bản này hướng dẫn dùng `spring.shell.context.close=true` nếu muốn đóng rõ ràng Spring application context sau khi shell execution hoàn tất. Trong tài liệu Spring Shell 3.3.4, `quit` được mô tả là yêu cầu shell thoát và đóng application context một cách graceful. Hãy kiểm tra tài liệu đúng phiên bản khi dựa vào hành vi shutdown cụ thể.
+In Spring Shell 4.0.4, `quit`/`exit` terminates the interactive shell loop. The documentation for this version instructs using `spring.shell.context.close=true` if you want to explicitly close the Spring application context after shell execution finishes. In the Spring Shell 3.3.4 documentation, `quit` is described as requesting the shell to exit and gracefully close the application context. Check the documentation for your exact version when relying on specific shutdown behavior.
 
-## Command hoàn tất nhưng tiến trình vẫn chạy ở non-interactive mode
+## Command finishes while the process stays running in non-interactive mode
 
-Trong non-interactive mode, `NonInteractiveShellRunner` chạy command hoặc script rồi trả về. Khi runner kết thúc, Spring Boot tiếp tục hoàn tất các `ApplicationRunner` khác. Nếu không còn luồng non-daemon nào giữ JVM sống, tiến trình có thể kết thúc và shutdown hook của Spring Boot sẽ đóng application context.
+In non-interactive mode, `NonInteractiveShellRunner` runs the command or script and returns. When the runner finishes, Spring Boot continues completing any other `ApplicationRunner` beans. If no non-daemon threads keep the JVM alive, the process can exit and Spring Boot's shutdown hook closes the application context.
 
-Tuy nhiên, JVM vẫn chạy nếu còn luồng non-daemon, chẳng hạn:
+However, the JVM keeps running if non-daemon threads remain, such as:
 
-- Scheduler được bật bằng `@EnableScheduling`.
-- `ExecutorService` có worker thread vẫn đang chờ hoặc xử lý công việc.
-- Thread được tạo trực tiếp bằng `new Thread(...)` và chưa dừng.
-- Server, listener hoặc client nền có vòng lặp nhận sự kiện.
-- Một thư viện tạo thread riêng mà ứng dụng chưa đóng.
+- A scheduler enabled via `@EnableScheduling`.
+- An `ExecutorService` with worker threads still waiting or processing tasks.
+- A thread created directly with `new Thread(...)` that has not stopped.
+- A background server, listener, or client running an event loop.
+- A library spawning its own threads that the application has not closed.
 
-Tài liệu Spring Shell nêu rõ `@EnableScheduling` và các thread không tự kết thúc có thể giữ ứng dụng hoạt động sau khi runner hoàn tất. Vì vậy, khi command đã in kết quả nhưng process không trả prompt, cần kiểm tra thread và vòng đời bean thay vì chỉ kiểm tra method command.
+Spring Shell documentation explicitly notes that `@EnableScheduling` and non-terminating threads can keep an application alive after the runner finishes. Therefore, when a command prints its result yet the process does not return the shell prompt, inspect threads and bean lifecycles rather than checking only the command method.
 
-### Ví dụ scheduler giữ tiến trình sống
+### Example of a scheduler keeping the process alive
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -102,20 +102,20 @@ class BackgroundJobs {
 
     @Scheduled(fixedDelay = 60_000)
     public void refreshCache() {
-        // Làm mới cache định kỳ.
+        // Refresh cache periodically.
     }
 }
 ```
 
-Giả sử ứng dụng chạy một command `report export` ở chế độ không tương tác. Command có thể kết thúc sau khi xuất file, nhưng scheduler vẫn được cấu hình để chạy định kỳ. Nếu application context tiếp tục mở, scheduler tiếp tục hoạt động và JVM chưa kết thúc.
+Suppose the application runs a `report export` command in non-interactive mode. The command finishes after writing the file, yet the scheduler is still configured to run periodically. If the application context remains open, the scheduler keeps running and the JVM does not exit.
 
-Nếu ứng dụng chỉ được thiết kế để chạy một command rồi dừng, hãy cân nhắc có cần scheduler trong profile đó hay không. Có thể tách cấu hình bằng Spring profile hoặc tắt tác vụ nền trong profile one-shot.
+If the application is only designed to run a single command and stop, evaluate whether the scheduler is needed in that profile. You can separate configurations using Spring profiles or disable background tasks in the one-shot profile.
 
-## Đóng ApplicationContext sau khi shell hoàn tất
+## Closing ApplicationContext after the shell finishes
 
-Spring Shell cung cấp thuộc tính `spring.shell.context.close`. Khi bật, Spring Shell đăng ký listener cho `ApplicationReadyEvent` và yêu cầu đóng application context sau khi shell hoàn tất execution logic.
+Spring Shell provides the `spring.shell.context.close` property. When enabled, Spring Shell registers a listener for `ApplicationReadyEvent` and requests closing the application context after the shell completes its execution logic.
 
-Thêm vào `application.yml`:
+Add to `application.yml`:
 
 ```yaml
 spring:
@@ -124,9 +124,9 @@ spring:
       close: true
 ```
 
-Thuộc tính này mặc định không bật. Nó hữu ích khi ứng dụng chạy non-interactive command hoặc script và cần đóng các bean sau khi shell hoàn tất. Khi context đóng, Spring thực hiện lifecycle shutdown cho các bean được quản lý, ví dụ gọi `@PreDestroy`, `DisposableBean.destroy()` hoặc destroy method đã cấu hình.
+This property is disabled by default. It is useful when an application runs non-interactive commands or scripts and needs managed beans closed after the shell completes. When the context closes, Spring runs lifecycle shutdown for managed beans, such as calling `@PreDestroy`, `DisposableBean.destroy()`, or configured destroy methods.
 
-Với Spring Shell 4.x, để thực sự chạy command từ process arguments rồi hoàn tất shell, cần bảo đảm interactive mode đã tắt:
+With Spring Shell 4.x, to actually run a command from process arguments and finish the shell, ensure interactive mode is disabled:
 
 ```yaml
 spring:
@@ -137,7 +137,7 @@ spring:
       close: true
 ```
 
-Hoặc truyền system property khi khởi chạy:
+Or pass system properties at launch:
 
 ```bash
 java \
@@ -146,15 +146,15 @@ java \
   -jar target/report-cli.jar report export --format csv
 ```
 
-Trong Spring Shell 4.x, interactive mode được bật mặc định kể cả khi có command arguments. Nếu quên tắt interactive mode, runner có thể mở REPL và chờ lệnh tiếp theo; khi đó shell chưa hoàn tất để listener context-close thực hiện công việc của nó.
+In Spring Shell 4.x, interactive mode is enabled by default even when command arguments are present. If you forget to disable interactive mode, the runner may open a REPL and wait for the next command; in that case the shell has not finished for the context-close listener to take effect.
 
-`spring.shell.context.close=true` yêu cầu Spring đóng context sau khi shell hoàn tất. Nó không phải lệnh buộc JVM dừng bất kể trạng thái thread. Nếu có thread non-daemon không được quản lý hoặc không dừng khi context đóng, tiến trình vẫn có thể tồn tại.
+`spring.shell.context.close=true` asks Spring to close the context after the shell completes. It is not a command that forces the JVM to stop regardless of thread state. If unmanaged non-daemon threads exist or do not stop when the context closes, the process can still remain alive.
 
-## Quản lý tài nguyên bằng Spring bean lifecycle
+## Managing resources with the Spring bean lifecycle
 
-Khi một bean tạo executor, client hoặc tài nguyên nền, hãy gắn thao tác giải phóng vào lifecycle của bean. Như vậy, khi application context đóng, Spring có thể gọi thao tác dọn dẹp.
+When a bean creates an executor, client, or background resource, bind cleanup to the bean lifecycle. That way, when the application context closes, Spring can invoke the cleanup operation.
 
-Ví dụ quản lý `ExecutorService`:
+Example managing an `ExecutorService`:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -173,9 +173,9 @@ class WorkerConfiguration {
 }
 ```
 
-Khi context đóng, Spring gọi `shutdown()` trên executor. Lệnh này ngừng nhận task mới và cho phép task đang chạy hoàn tất. Nếu task bị chặn vô thời hạn, executor vẫn có thể chưa dừng; ứng dụng cần thiết kế timeout, hủy task hoặc quy trình shutdown phù hợp.
+When the context closes, Spring calls `shutdown()` on the executor. This stops accepting new tasks and allows running tasks to finish. If a task blocks indefinitely, the executor still might not terminate; the application must design timeouts, task cancellation, or an appropriate shutdown procedure.
 
-Với tài nguyên cần logic đóng phức tạp hơn, dùng `@PreDestroy`:
+For resources requiring more complex closing logic, use `@PreDestroy`:
 
 ```java
 import jakarta.annotation.PreDestroy;
@@ -188,7 +188,7 @@ class PollingWorker {
 
     void runLoop() {
         while (running) {
-            // Thực hiện công việc nền và kiểm tra cờ dừng.
+            // Perform background work and check stop flag.
         }
     }
 
@@ -199,87 +199,87 @@ class PollingWorker {
 }
 ```
 
-Đoạn code minh họa ý tưởng dừng worker bằng cờ trạng thái. Trong ứng dụng thực tế, vòng lặp cần có cơ chế chờ có giới hạn hoặc interrupt để không bị mắc kẹt khi shutdown. Nếu thread được tạo thủ công, bean phải giữ tham chiếu đến thread và `join()` hoặc interrupt nó theo một quy trình có timeout.
+This snippet illustrates stopping a worker via a state flag. In real applications, the loop needs a bounded wait or interruption mechanism so it does not get stuck during shutdown. If threads are created manually, the bean must retain references to the threads and `join()` or interrupt them under a timeout-bounded procedure.
 
-## Context đóng nhưng JVM vẫn chưa dừng
+## Context closes yet the JVM has not stopped
 
-Đóng Spring context giải phóng các bean mà Spring quản lý. Tuy nhiên, JVM chỉ tự kết thúc khi không còn thread non-daemon đang chạy. Một thread do ứng dụng tự tạo và không đăng ký với bean lifecycle có thể tiếp tục giữ tiến trình sống sau khi context đã đóng.
+Closing the Spring context releases Spring-managed beans. However, the JVM only exits naturally when no non-daemon threads remain running. A thread created directly by the application and unregistered with the bean lifecycle can keep the process alive after the context closes.
 
-Ví dụ không nên dùng:
+Example to avoid:
 
 ```java
 new Thread(() -> {
     while (true) {
-        // Vòng lặp vô hạn không có tín hiệu dừng.
+        // Infinite loop with no stop signal.
     }
 }).start();
 ```
 
-Thread trên mặc định là non-daemon và không có điều kiện kết thúc. Ngay cả khi Spring context đóng, thread vẫn tiếp tục chạy. Hãy quản lý thread bằng `ExecutorService`, lưu tham chiếu, cung cấp tín hiệu dừng và gắn việc shutdown vào lifecycle của bean.
+The thread above is non-daemon by default and has no termination condition. Even when the Spring context closes, the thread continues running. Manage threads with `ExecutorService`, keep references, provide a stop signal, and tie shutdown to bean lifecycle.
 
-Không nên chuyển thread nền thành daemon chỉ để che giấu lỗi shutdown. Daemon thread không giữ JVM sống, nhưng có thể bị dừng ngay khi JVM kết thúc mà không hoàn thành công việc hoặc giải phóng tài nguyên đúng cách.
+Do not convert background threads into daemon threads merely to hide shutdown bugs. Daemon threads do not keep the JVM alive, but they can be terminated abruptly when the JVM exits without completing work or releasing resources properly.
 
-## `quit`, `exit`, context close và JVM exit
+## `quit`, `exit`, context close, and JVM exit
 
-Các hành động sau có ý nghĩa khác nhau:
+These actions have different meanings:
 
-| Hành động | Tác dụng | Có bảo đảm JVM kết thúc không? |
+| Action | Effect | Guarantees JVM termination? |
 | --- | --- | --- |
-| Command method trả về | Kết thúc lần gọi command hiện tại. | Không. |
-| `quit` hoặc `exit` trong REPL | Kết thúc interactive shell loop. | Không phải cam kết độc lập về JVM termination. |
-| `spring.shell.context.close=true` | Yêu cầu Spring đóng context sau khi shell hoàn tất. | Không nếu còn non-daemon thread bên ngoài lifecycle. |
-| `ApplicationContext.close()` | Đóng bean và tài nguyên do context quản lý. | Không nếu còn thread hoặc tài nguyên khác giữ JVM. |
-| JVM kết thúc tự nhiên | Xảy ra khi không còn non-daemon thread hoạt động. | Có; process dừng và hệ điều hành thu hồi tiến trình. |
-| `System.exit(code)` | Yêu cầu JVM bắt đầu shutdown với mã thoát chỉ định. | Có, sau khi shutdown hooks hoàn tất; đây là biện pháp mạnh và cần cân nhắc. |
+| Command method returns | Finishes the current command invocation. | No. |
+| `quit` or `exit` in REPL | Ends the interactive shell loop. | Not an independent guarantee of JVM termination. |
+| `spring.shell.context.close=true` | Requests Spring to close the context after shell completion. | No if non-daemon threads remain outside the lifecycle. |
+| `ApplicationContext.close()` | Closes beans and resources managed by the context. | No if other threads or resources hold the JVM. |
+| Natural JVM exit | Occurs when no active non-daemon threads remain. | Yes; the process stops and the OS reclaims it. |
+| `System.exit(code)` | Requests the JVM to initiate shutdown with the specified exit code. | Yes, after shutdown hooks complete; this is drastic and requires caution. |
 
-Trong Spring Shell 4.0.4, tài liệu `quit` nói command này kết thúc interactive loop và hướng dẫn dùng `spring.shell.context.close=true` để đóng application context sau khi shell execution hoàn tất. Trong Spring Shell 3.3.4, tài liệu mô tả `quit`/`exit` là yêu cầu shell thoát và đóng context một cách graceful. Đây là một khác biệt tài liệu theo phiên bản cần lưu ý khi nâng cấp.
+In Spring Shell 4.0.4, the `quit` documentation states that this command terminates the interactive loop and recommends `spring.shell.context.close=true` to close the application context after shell execution completes. In Spring Shell 3.3.4, the docs describe `quit`/`exit` as requesting the shell to exit and gracefully close the context. This is a version-specific documentation difference to keep in mind when upgrading.
 
-Tránh gọi `System.exit()` bên trong command thông thường. Cách này kết thúc toàn bộ JVM, ảnh hưởng mọi tác vụ và thành phần đang chạy, đồng thời có thể làm mất cơ hội xử lý shutdown theo thiết kế ứng dụng. Nếu cần đặt process exit code cho one-shot CLI, hãy cấu hình luồng bootstrap/runner để chuyển kết quả thực thi thành mã thoát ở entry point.
+Avoid calling `System.exit()` inside normal commands. Doing so terminates the entire JVM, affects all running tasks and components, and can bypass designed shutdown handling. When setting a process exit code for a one-shot CLI, configure the bootstrap/runner flow to translate execution results into an exit code at the entry point.
 
-## ExitStatus của command và process exit code
+## Command ExitStatus and process exit code
 
-Spring Shell có `ExitStatus` để mô tả kết quả command hoặc lỗi được ánh xạ. Tuy nhiên, command status không đồng nhất với mã thoát của tiến trình JVM. Ví dụ, `ExitStatusExceptionMapper` có thể chuyển exception thành một `ExitStatus` có code riêng, nhưng chỉ cấu hình mapper không tự cấu hình process exit code.
+Spring Shell has `ExitStatus` to describe a command result or mapped error. However, command status is not identical to the JVM process exit code. For instance, `ExitStatusExceptionMapper` can convert an exception into an `ExitStatus` with its own code, yet configuring the mapper alone does not configure the process exit code.
 
-Điều này quan trọng với CI/CD:
+This matters for CI/CD:
 
-- Một command có thể báo lỗi trong output nhưng process vẫn còn chạy nếu shell đang ở REPL.
-- Một non-interactive command có thể trả `ExitStatus` không thành công, nhưng entry point cần có cơ chế chuyển kết quả đó thành process exit code mà pipeline đọc được.
-- Một process có thể kết thúc với mã `0` nhưng công việc nghiệp vụ vẫn sai nếu ứng dụng không ánh xạ lỗi đúng cách.
+- A command can report an error in its output while the process keeps running if the shell is in REPL mode.
+- A non-interactive command can return a failing `ExitStatus`, yet the entry point needs a mechanism to translate that outcome into a process exit code readable by pipelines.
+- A process can exit with code `0` even when business execution failed if the application does not map errors properly.
 
-Hãy kiểm thử riêng output, command status và process exit code. Không dùng việc terminal đã trả prompt làm bằng chứng duy nhất cho thành công hay thất bại của command.
+Test output, command status, and process exit code separately. Never treat the terminal returning a prompt as sole proof of command success or failure.
 
-## Quy trình chẩn đoán khi ứng dụng không tự dừng
+## Diagnostic workflow when the application does not stop on its own
 
-Khi command đã in kết quả nhưng tiến trình vẫn tồn tại, kiểm tra theo thứ tự:
+When a command has printed its output yet the process persists, check in order:
 
-1. **Xác nhận mode:** trong Spring Shell 4.x, kiểm tra `spring.shell.interactive.enabled=false` nếu muốn chạy one-shot. Nếu prompt vẫn xuất hiện, shell chưa hoàn tất.
-2. **Xác nhận runner đã trả về:** kiểm tra log sau khi command kết thúc và xem còn `ShellRunner` hoặc runner khác đang chờ input hay không.
-3. **Kiểm tra context:** xác nhận `spring.shell.context.close=true` nếu ứng dụng cần đóng context ngay sau shell execution.
-4. **Kiểm tra bean nền:** tìm `@EnableScheduling`, `@Scheduled`, executor, listener, client hoặc server được khởi động cùng context.
-5. **Kiểm tra lifecycle:** xác nhận các bean có `@PreDestroy`, `destroyMethod` hoặc `close()` phù hợp.
-6. **Lấy thread dump:** dùng `jcmd <pid> Thread.print` hoặc `jstack <pid>` để xem thread nào còn sống và thread đang chờ ở đâu.
-7. **Kiểm tra thread tự tạo:** tìm `new Thread`, executor không được quản lý hoặc thư viện nền chưa có thao tác shutdown.
-8. **Kiểm tra process exit code:** sau khi process thực sự kết thúc, đọc mã thoát từ shell hoặc pipeline.
+1. **Verify mode:** in Spring Shell 4.x, verify `spring.shell.interactive.enabled=false` if one-shot execution is intended. If a prompt still appears, the shell has not finished.
+2. **Verify runner returned:** inspect logs after the command completes and check whether any `ShellRunner` or other runner is still waiting for input.
+3. **Check context:** confirm `spring.shell.context.close=true` if the application must close the context immediately after shell execution.
+4. **Check background beans:** look for `@EnableScheduling`, `@Scheduled`, executors, listeners, clients, or servers started with the context.
+5. **Check lifecycle:** verify beans have appropriate `@PreDestroy`, `destroyMethod`, or `close()` methods.
+6. **Capture a thread dump:** use `jcmd <pid> Thread.print` or `jstack <pid>` to see which threads are alive and where they are waiting.
+7. **Check manually spawned threads:** look for `new Thread`, unmanaged executors, or background libraries lacking shutdown calls.
+8. **Check process exit code:** once the process actually exits, read the exit code from the shell or pipeline.
 
-Trên Linux/macOS, có thể quan sát tiến trình bằng:
+On Linux/macOS, you can inspect the process with:
 
 ```bash
 ps -ef | grep report-cli
 jcmd <pid> Thread.print
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 Get-Process java
 jcmd <pid> Thread.print
 ```
 
-Thay `<pid>` bằng process ID thực tế. Thread dump giúp phân biệt shell đang chờ input, scheduler đang chạy, executor đang chờ task hay một thread do ứng dụng tạo vẫn chưa dừng.
+Replace `<pid>` with the actual process ID. Thread dumps help distinguish whether the shell is waiting for input, a scheduler is running, an executor is waiting for tasks, or an application-created thread has not stopped.
 
-## Ví dụ kiểm thử vòng đời one-shot
+## Example one-shot lifecycle test
 
-Một integration test nên xác nhận cả hành vi command lẫn việc dọn dẹp tài nguyên. Có thể inject một bean theo dõi lifecycle và xác nhận callback shutdown được gọi khi context đóng.
+An integration test should verify both command behavior and resource cleanup. You can inject a lifecycle-tracking bean and verify its shutdown callback ran when the context closed.
 
 ```java
 import jakarta.annotation.PreDestroy;
@@ -303,43 +303,43 @@ class ShutdownProbe {
 }
 ```
 
-Test có thể đóng application context rồi xác nhận `isClosed()` trả về `true`. Đối với process integration test, khởi chạy ứng dụng con với timeout, chờ process kết thúc và kiểm tra exit code. Nếu timeout xảy ra, thu thread dump của process con trước khi dừng test để tìm nguyên nhân.
+The test can close the application context and assert `isClosed()` returns `true`. For a process integration test, launch the child application with a timeout, wait for the process to exit, and check the exit code. If a timeout occurs, capture a thread dump of the child process before failing the test to pinpoint the cause.
 
-## Lỗi thường gặp
+## Common issues
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Command trả kết quả nhưng prompt vẫn xuất hiện | Ứng dụng đang chạy REPL. | Dùng `quit`/`exit` để rời interactive shell. |
-| Command one-shot hoàn tất nhưng JVM vẫn sống | Còn non-daemon thread hoặc tác vụ nền. | Lấy thread dump và quản lý vòng đời thread. |
-| Context không đóng sau shell execution | `spring.shell.context.close` chưa bật hoặc runner chưa hoàn tất. | Kiểm tra mode và đặt `spring.shell.context.close=true` khi phù hợp. |
-| Context đã đóng nhưng process vẫn sống | Thread không thuộc lifecycle Spring vẫn chạy. | Quản lý và dừng thread/executor thủ công. |
-| Scheduler giữ ứng dụng chạy | `@EnableScheduling` hoặc scheduler bean vẫn hoạt động. | Tắt scheduling trong profile one-shot hoặc đóng context đúng cách. |
-| `quit` không có tác dụng trong one-shot | `quit` dùng để thoát interactive shell loop. | Để non-interactive runner hoàn tất và cấu hình context lifecycle phù hợp. |
-| CI nhận mã thoát thành công dù command thất bại | Command `ExitStatus` chưa được ánh xạ thành process exit code. | Cấu hình exit code ở runner/entry point và kiểm thử process thật. |
-| Shutdown bị treo | Task đang chặn hoặc destroy method không dừng worker. | Dùng timeout, interrupt và quy trình shutdown có giới hạn. |
+| Command returns output yet prompt still appears | Application is running in REPL mode. | Use `quit`/`exit` to leave the interactive shell. |
+| One-shot command finishes yet JVM stays alive | Non-daemon threads or background tasks remain. | Capture a thread dump and manage thread lifecycles. |
+| Context does not close after shell execution | `spring.shell.context.close` is not enabled or runner has not finished. | Check mode and set `spring.shell.context.close=true` when appropriate. |
+| Context closed yet process stays alive | Threads outside Spring lifecycle are still running. | Manage and stop manual threads/executors. |
+| Scheduler keeps application running | `@EnableScheduling` or scheduler beans remain active. | Disable scheduling in the one-shot profile or close the context properly. |
+| `quit` has no effect in one-shot mode | `quit` is meant to exit the interactive shell loop. | Let the non-interactive runner complete and configure context lifecycle appropriately. |
+| CI receives success exit code even though command failed | Command `ExitStatus` was not mapped to the process exit code. | Configure exit code mapping at the runner/entry point and test with a real process. |
+| Shutdown hangs | Tasks are blocking or destroy methods fail to stop workers. | Use timeouts, interrupts, and bounded shutdown procedures. |
 
-## Checklist trước khi phát hành CLI
+## Pre-release CLI checklist
 
-- [ ] Đã xác định command chạy trong REPL hay one-shot mode.
-- [ ] Đã phân biệt command completion với shell completion.
-- [ ] Đã xác định cách thoát shell bằng `quit`/`exit` theo phiên bản.
-- [ ] Đã quyết định có bật `spring.shell.context.close=true` hay không.
-- [ ] Các scheduler, executor và listener có vòng đời shutdown rõ ràng.
-- [ ] Không có thread non-daemon tự tạo bị bỏ quên.
-- [ ] Các bean nền có `@PreDestroy` hoặc destroy method phù hợp.
-- [ ] Đã kiểm tra context close và JVM process termination riêng biệt.
-- [ ] Process exit code phản ánh kết quả one-shot command theo yêu cầu CI/CD.
-- [ ] Có timeout và thread dump khi kiểm thử process bị treo.
+- [ ] Determined whether commands run in REPL or one-shot mode.
+- [ ] Distinguished command completion from shell completion.
+- [ ] Verified how the shell exits via `quit`/`exit` for the target version.
+- [ ] Decided whether to enable `spring.shell.context.close=true`.
+- [ ] Schedulers, executors, and listeners have explicit shutdown lifecycles.
+- [ ] No manually created non-daemon threads are left unmanaged.
+- [ ] Background beans have appropriate `@PreDestroy` or destroy methods.
+- [ ] Verified context close and JVM process termination separately.
+- [ ] Process exit code reflects one-shot command outcomes as required by CI/CD.
+- [ ] Configured timeouts and thread dumps when testing hung processes.
 
-## Ghi nhớ
+## Key takeaways
 
-Command kết thúc chỉ có nghĩa lần gọi command đã hoàn tất. Trong REPL, shell tiếp tục chờ lệnh; trong one-shot mode, runner có thể trả về nhưng JVM vẫn chạy nếu còn non-daemon thread. Spring Shell cung cấp `spring.shell.context.close=true` để yêu cầu đóng application context sau khi shell hoàn tất, nhưng context shutdown và JVM termination vẫn là hai việc khác nhau. Hãy quản lý scheduler, executor và thread theo lifecycle của Spring, rồi kiểm tra process exit code riêng với `ExitStatus` của command.
+A finished command only means that a single command invocation has completed. In a REPL, the shell continues waiting for commands; in one-shot mode, the runner may return while the JVM keeps running if non-daemon threads remain. Spring Shell provides `spring.shell.context.close=true` to request closing the application context after the shell finishes, but context shutdown and JVM termination remain two distinct steps. Manage schedulers, executors, and threads within Spring's lifecycle, and verify the process exit code separately from the command's `ExitStatus`.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 4.0.4 — Context Close](https://docs.spring.io/spring-shell/reference/customization/contextclose.html): vì sao runner kết thúc nhưng JVM có thể còn sống và cấu hình `spring.shell.context.close`.
-- [Spring Shell 4.0.4 — Exit](https://docs.spring.io/spring-shell/reference/commands/builtin/exit.html): hành vi `quit`/`exit` trong interactive shell và context close.
-- [Spring Shell 4.0.4 — Execution](https://docs.spring.io/spring-shell/reference/execution.html): interactive và non-interactive runner.
-- [Spring Shell 4.0.4 — Exception Handling](https://docs.spring.io/spring-shell/reference/commands/exception-handling.html): phân biệt command `ExitStatus` với JVM process exit code.
-- [Spring Shell 3.3.4 — Context Close](https://docs.spring.io/spring-shell/reference/3.3/customization/contextclose.html): cơ chế đóng context sau shell execution và trạng thái mặc định.
-- [Spring Shell 3.3.4 — Exit](https://docs.spring.io/spring-shell/reference/3.3/commands/builtin/exit.html): mô tả `quit`/`exit` trong dòng 3.3.x.
+- [Spring Shell 4.0.4 — Context Close](https://docs.spring.io/spring-shell/reference/customization/contextclose.html): why the runner finishes while the JVM can stay alive and configuring `spring.shell.context.close`.
+- [Spring Shell 4.0.4 — Exit](https://docs.spring.io/spring-shell/reference/commands/builtin/exit.html): `quit`/`exit` behavior in interactive shells and context closing.
+- [Spring Shell 4.0.4 — Execution](https://docs.spring.io/spring-shell/reference/execution.html): interactive and non-interactive runners.
+- [Spring Shell 4.0.4 — Exception Handling](https://docs.spring.io/spring-shell/reference/commands/exception-handling.html): distinguishing command `ExitStatus` from JVM process exit codes.
+- [Spring Shell 3.3.4 — Context Close](https://docs.spring.io/spring-shell/reference/3.3/customization/contextclose.html): mechanism for closing context after shell execution and default state.
+- [Spring Shell 3.3.4 — Exit](https://docs.spring.io/spring-shell/reference/3.3/commands/builtin/exit.html): description of `quit`/`exit` in the 3.3.x line.

@@ -1,129 +1,129 @@
-# `CsrfFilter` và vị trí kiểm tra trong filter chain
+# `CsrfFilter` and Its Check Position in the Filter Chain
 
-Trong ứng dụng **Spring Security Servlet**, bảo vệ Cross-Site Request Forgery (CSRF) không diễn ra tại controller hay tại bước phân quyền cuối cùng. Nó chủ yếu được thực hiện bởi **`CsrfFilter`**, một security filter chạy ở vị trí tương đối sớm trong chuỗi xử lý HTTP. Hiểu đúng vị trí đó giúp lý giải vì sao một lệnh `POST /login` có thể nhận `403 Forbidden` dù endpoint đã được `permitAll()`, vì sao `GET` có thể thành công nhưng `POST` thất bại, và vì sao đổi cấu hình CORS không tự giải quyết lỗi CSRF.
+In a **Spring Security Servlet** application, Cross-Site Request Forgery (CSRF) protection does not take place in the controller or at the final authorization step. It is primarily performed by **`CsrfFilter`**, a security filter that runs relatively early in the HTTP processing chain. Understanding that exact position explains why a `POST /login` request can receive `403 Forbidden` even when the endpoint has `permitAll()`, why `GET` can succeed while `POST` fails, and why changing CORS configuration does not by itself resolve CSRF errors.
 
-Bài thuộc chương **CSRF trên Servlet** trong module **SPRING_SECURITY_HTTP_PROTECTION**. Để đặt `CsrfFilter` vào bối cảnh: Spring Security còn cung cấp các lớp phòng vệ HTTP và trình duyệt như CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session. Mỗi lớp có nhiệm vụ khác nhau; bài này tập trung vào đường đi của request qua **Servlet security filter chain** và điểm quyết định cho phép hoặc từ chối request do CSRF.
+This lesson belongs to the **CSRF on Servlet** chapter in the **SPRING_SECURITY_HTTP_PROTECTION** module. To put `CsrfFilter` in context: Spring Security also provides HTTP and browser defense layers such as CORS, security headers, CSP, HSTS, the HTTP firewall, and session protection. Each layer has a distinct responsibility; this lesson focuses on the request path through the **Servlet security filter chain** and the decision point that allows or rejects a request due to CSRF.
 
-## 1. Vì sao phải kiểm tra CSRF trước khi xử lý nghiệp vụ?
+## 1. Why Must CSRF Be Checked Before Business Logic?
 
-Giả sử người dùng đã đăng nhập `https://bank.example` và trình duyệt giữ cookie phiên đăng nhập. Khi họ mở một trang độc hại, trang đó có thể khiến trình duyệt gửi form `POST` tới `https://bank.example/transfer`. Tùy chính sách cookie, trình duyệt có thể tự đính kèm thông tin xác thực. Máy chủ lúc này thấy một request mang phiên hợp lệ, nhưng **không thể suy ra người dùng đã chủ ý tạo ra request đó**.
+Suppose a user has logged into `https://bank.example` and the browser holds a login session cookie. When they open a malicious page, that page can cause the browser to submit a `POST` form to `https://bank.example/transfer`. Depending on the cookie policy, the browser may automatically attach credentials. The server then sees a request carrying a valid session, yet **cannot infer that the user intentionally initiated that request**.
 
-CSRF là việc lợi dụng khả năng trình duyệt tự gửi thông tin xác thực, điển hình là cookie phiên, để tạo request thay mặt người dùng. Hàng rào token CSRF bổ sung một điều kiện: với request có khả năng thay đổi trạng thái, phía gửi phải cung cấp giá trị token hợp lệ gắn với ngữ cảnh của ứng dụng. Trang thuộc origin khác thường không đọc được token này theo cơ chế bảo vệ của trình duyệt.
+CSRF exploits the browser's ability to automatically send credentials—typically a session cookie—to issue requests on the user's behalf. The CSRF token barrier adds a condition: for state-changing requests, the sender must supply a valid token value bound to the application's context. A page from another origin normally cannot read this token under browser security mechanisms.
 
-Điều cần phân biệt:
+Key distinctions:
 
-| Cơ chế | Câu hỏi chính |
+| Mechanism | Primary Question |
 | --- | --- |
-| Xác thực (authentication) | Request đại diện cho ai? |
-| Phân quyền (authorization) | Chủ thể đó được phép thực hiện thao tác nào? |
-| CSRF | Request thay đổi trạng thái có kèm bằng chứng chống giả mạo hợp lệ không? |
-| CORS | JavaScript từ origin nào được phép đọc hoặc thực hiện một số kiểu yêu cầu cross-origin theo chính sách trình duyệt? |
+| Authentication | Who does the request represent? |
+| Authorization | What actions is that principal allowed to perform? |
+| CSRF | Does a state-changing request include valid anti-forgery proof? |
+| CORS | Which origins' JavaScript is allowed by browser policy to read or perform certain cross-origin requests? |
 
-CSRF không thay thế xác thực hoặc phân quyền; một token hợp lệ cũng **không** có nghĩa là người dùng được phép thực hiện thao tác. Ngược lại, request đã xác thực và đủ quyền vẫn có thể bị `CsrfFilter` chặn.
+CSRF does not replace authentication or authorization; a valid token also **does not** mean the user is authorized to perform the action. Conversely, an authenticated and authorized request can still be blocked by `CsrfFilter`.
 
-## 2. `CsrfFilter` nằm ở đâu trong Servlet filter chain?
+## 2. Where Does `CsrfFilter` Sit in the Servlet Filter Chain?
 
-Với Servlet, bộ lọc của container thường chuyển request qua `DelegatingFilterProxy` tới `FilterChainProxy` của Spring Security. `FilterChainProxy` chọn **`SecurityFilterChain` đầu tiên khớp request** rồi gọi các security filter của chain đó theo thứ tự cấu hình.
+In Servlet applications, the container's filter infrastructure typically forwards the request through `DelegatingFilterProxy` to Spring Security's `FilterChainProxy`. `FilterChainProxy` selects **the first `SecurityFilterChain` that matches the request** and then invokes that chain's security filters in their configured order.
 
-Sơ đồ sau minh họa **thứ tự tương đối thường gặp** khi ứng dụng có các tính năng tương ứng. Những filter tùy chọn có thể không xuất hiện; danh sách và thứ tự chi tiết phụ thuộc phiên bản Spring Security và cấu hình thực tế.
+The diagram below illustrates the **typical relative order** when the application enables the corresponding features. Optional filters may be absent; the exact list and order depend on the Spring Security version and actual configuration.
 
 ```mermaid
 flowchart TD
-    A["HTTP request tới Servlet container"] --> B["DelegatingFilterProxy"]
-    B --> C["FilterChainProxy: chọn SecurityFilterChain khớp"]
+    A["HTTP request to Servlet container"] --> B["DelegatingFilterProxy"]
+    B --> C["FilterChainProxy: select matching SecurityFilterChain"]
     C --> D["SecurityContextHolderFilter"]
-    D --> E["HeaderWriterFilter / CorsFilter nếu có"]
+    D --> E["HeaderWriterFilter / CorsFilter if present"]
     E --> F["CsrfFilter"]
     F --> G["LogoutFilter"]
-    G --> H["Các filter xác thực, ví dụ UsernamePasswordAuthenticationFilter"]
+    G --> H["Authentication filters, e.g. UsernamePasswordAuthenticationFilter"]
     H --> I["ExceptionTranslationFilter"]
     I --> J["AuthorizationFilter"]
     J --> K["Servlet / Controller"]
 ```
 
-Trong cấu hình phổ biến, `CsrfFilter` chạy **sau** các thành phần thiết lập security context và xử lý CORS (nếu có), nhưng **trước** `LogoutFilter`, nhiều filter xác thực và `AuthorizationFilter`. Hệ quả trực tiếp:
+In standard configurations, `CsrfFilter` runs **after** the components that set up the security context and handle CORS (if present), but **before** `LogoutFilter`, many authentication filters, and `AuthorizationFilter`. Direct consequences:
 
-1. `CsrfFilter` có thể từ chối một request **trước khi** filter xác thực hoặc controller nhận được request.
-2. Quy tắc `permitAll()` thuộc tầng authorization, vốn được đánh giá về sau; nó **không miễn** kiểm tra CSRF cho `POST`.
-3. Khi bật bảo vệ CSRF, thao tác đăng xuất mặc định thường yêu cầu `POST` kèm token hợp lệ. Spring Security đặt `CsrfFilter` trước `LogoutFilter` để kiểm tra request đăng xuất trước khi thực hiện logout.
-4. Nếu request không khớp security chain chứa `CsrfFilter`, hoặc ứng dụng loại đường dẫn ra khỏi Spring Security bằng cách bỏ qua toàn bộ filter chain, việc kiểm tra CSRF ở chain đó sẽ không xảy ra.
+1. `CsrfFilter` can reject a request **before** an authentication filter or controller ever receives it.
+2. A `permitAll()` rule belongs to the authorization layer, which is evaluated later; it **does not exempt** a `POST` request from CSRF verification.
+3. When CSRF protection is enabled, logging out typically defaults to requiring a `POST` with a valid token. Spring Security places `CsrfFilter` before `LogoutFilter` to validate the logout request before executing logout.
+4. If a request does not match a security chain containing `CsrfFilter`, or if the application excludes the path from Spring Security by bypassing the entire filter chain, CSRF checking in that chain will not happen.
 
-**Đừng nhầm thứ tự filter với thứ tự controller interceptor.** `CsrfFilter` là Servlet filter thuộc hạ tầng Spring Security, chạy trước khi xử lý MVC controller thông thường.
+**Do not confuse filter order with controller interceptor order.** `CsrfFilter` is a Servlet filter in Spring Security's infrastructure, running before normal MVC controller processing.
 
-### Nhiều `SecurityFilterChain` thì sao?
+### What About Multiple `SecurityFilterChain` Beans?
 
-Một hệ thống có thể có chain riêng cho `/api/**` và chain cho trang web. `FilterChainProxy` chọn chain khớp đầu tiên, nên mỗi chain có thể có chính sách CSRF khác nhau. Ví dụ, nếu chain `/api/**` được cấu hình không có CSRF còn chain trang web có CSRF, request `POST /api/orders` sẽ tuân theo chain API. Khi chẩn đoán, cần xác định **chain nào thật sự được chọn**, không chỉ kiểm tra rằng ứng dụng có một bean `SecurityFilterChain` bật CSRF.
+A system may have a dedicated chain for `/api/**` and a chain for web pages. `FilterChainProxy` picks the first matching chain, so each chain can enforce a different CSRF policy. For example, if the `/api/**` chain is configured without CSRF while the web page chain has CSRF enabled, a `POST /api/orders` request follows the API chain. When diagnosing issues, determine **which chain was actually selected**, rather than just checking whether the application has a `SecurityFilterChain` bean with CSRF enabled.
 
-## 3. Bên trong `CsrfFilter`: kiểm tra ở thời điểm nào?
+## 3. Inside `CsrfFilter`: When Does the Check Occur?
 
-`CsrfFilter` được triển khai trên nền `OncePerRequestFilter` và phối hợp ba thành phần chính:
+`CsrfFilter` is built on `OncePerRequestFilter` and coordinates three main components:
 
-- **`CsrfTokenRepository`**: lưu, tải hoặc tạo token CSRF; mặc định thường dùng `HttpSessionCsrfTokenRepository`.
-- **`CsrfTokenRequestHandler`**: công bố token để phía giao diện sử dụng và lấy giá trị token mà client gửi lên để so sánh.
-- **`RequestMatcher` yêu cầu CSRF**: quyết định request có cần vượt qua kiểm tra token hay không.
+- **`CsrfTokenRepository`**: stores, loads, or generates the CSRF token; by default this is typically `HttpSessionCsrfTokenRepository`.
+- **`CsrfTokenRequestHandler`**: exposes the token for the UI to use and resolves the token value sent by the client for comparison.
+- **CSRF-requiring `RequestMatcher`**: determines whether a request must pass token verification.
 
-Luồng xử lý khái quát:
+High-level processing flow:
 
 ```mermaid
 flowchart TD
-    A["Request đi tới CsrfFilter"] --> B["Repository tạo DeferredCsrfToken (nạp lười)"]
-    B --> C["RequestHandler đưa khả năng truy cập token vào request"]
-    C --> D{"RequestMatcher yêu cầu kiểm tra CSRF?"}
-    D -- "Không" --> E["Chuyển tiếp filter chain"]
-    D -- "Có" --> F["Lấy token kỳ vọng và token do client gửi"]
-    F --> G{"Hai token hợp lệ và khớp?"}
-    G -- "Có" --> E
-    G -- "Không" --> H["AccessDeniedHandler xử lý; mặc định HTTP 403"]
-    E --> I["Các filter tiếp theo, rồi controller nếu được phép"]
+    A["Request arrives at CsrfFilter"] --> B["Repository creates DeferredCsrfToken (lazy load)"]
+    B --> C["RequestHandler exposes token access on the request"]
+    C --> D{"Does RequestMatcher require CSRF check?"}
+    D -- "No" --> E["Continue filter chain"]
+    D -- "Yes" --> F["Resolve expected token and client-submitted token"]
+    F --> G{"Are both tokens valid and matching?"}
+    G -- "Yes" --> E
+    G -- "No" --> H["AccessDeniedHandler handles it; default HTTP 403"]
+    E --> I["Subsequent filters, then controller if permitted"]
 ```
 
-Diễn giải chi tiết:
+Step-by-step breakdown:
 
-1. **Chuẩn bị token:** filter yêu cầu repository cung cấp một `DeferredCsrfToken`. Đây là cách trì hoãn việc thực sự truy xuất hoặc tạo token cho đến khi cần; không phải mọi `GET` đều bắt buộc tạo session chỉ vì đi qua `CsrfFilter`.
-2. **Công bố token:** `CsrfTokenRequestHandler` nhận một `Supplier<CsrfToken>` và thiết lập cách view hoặc thành phần khác truy cập token. Ở ứng dụng render form phía server, token thường được dùng qua request attribute `_csrf`.
-3. **Xét request matcher:** nếu request không thuộc nhóm cần CSRF, filter chuyển tiếp. Nếu cần, filter lấy token kỳ vọng từ repository và giải quyết giá trị do client gửi (tham số form hoặc HTTP header, tùy cấu hình).
-4. **So sánh token:** filter so sánh an toàn giữa token kỳ vọng và giá trị gửi lên. Nếu hợp lệ, request tiếp tục sang filter kế tiếp.
-5. **Xử lý thất bại:** `CsrfFilter` gọi `AccessDeniedHandler` của mình; mặc định kết quả thường là `403 Forbidden`. `MissingCsrfTokenException` hoặc `InvalidCsrfTokenException` mô tả tình huống; tên exception cụ thể phụ thuộc trạng thái token kỳ vọng trong repository, không chỉ việc header có tồn tại hay không.
+1. **Prepare the token:** the filter asks the repository for a `DeferredCsrfToken`. This defers actually fetching or generating the token until needed; not every `GET` has to create a session merely by passing through `CsrfFilter`.
+2. **Expose the token:** `CsrfTokenRequestHandler` receives a `Supplier<CsrfToken>` and configures how views or other components access the token. In server-rendered form applications, the token is commonly accessed via the `_csrf` request attribute.
+3. **Evaluate the request matcher:** if the request does not fall into the group requiring CSRF protection, the filter continues the chain. If it does, the filter retrieves the expected token from the repository and resolves the value submitted by the client (form parameter or HTTP header, depending on configuration).
+4. **Compare tokens:** the filter securely compares the expected token with the submitted value. If valid, the request proceeds to the next filter.
+5. **Handle failure:** `CsrfFilter` invokes its `AccessDeniedHandler`; by default the result is typically `403 Forbidden`. `MissingCsrfTokenException` or `InvalidCsrfTokenException` describes the situation; the specific exception type depends on the state of the expected token in the repository, not merely whether a header is present.
 
-**Điểm chốt:** thao tác kiểm tra CSRF nằm **ngay trong `CsrfFilter` trước `filterChain.doFilter(...)` dành cho request cần bảo vệ**. Request bị chặn tại đây sẽ không đi tiếp tới `AuthorizationFilter` hoặc controller.
+**Key takeaway:** the CSRF check happens **right inside `CsrfFilter` before `filterChain.doFilter(...)` for protected requests**. A request blocked here will never reach `AuthorizationFilter` or the controller.
 
-### Tại sao có `DeferredCsrfToken`?
+### Why Does `DeferredCsrfToken` Exist?
 
-Các phiên bản Spring Security hiện đại cho phép **nạp token theo nhu cầu**. Một `GET /health` hoặc `GET /assets/app.css` có thể đi qua chain mà không có lý do sử dụng CSRF token; việc trì hoãn giúp tránh đọc/ghi session không cần thiết. Trái lại, khi render form hoặc khi xử lý `POST` cần xác minh, token sẽ được truy xuất. Nếu ứng dụng SPA đợi một cookie token xuất hiện ngay sau mọi request `GET`, cơ chế nạp lười này là một trong những lý do cần thiết kế rõ cách cung cấp token cho client.
+Modern versions of Spring Security support **on-demand token loading**. A `GET /health` or `GET /assets/app.css` can pass through the chain with no reason to use a CSRF token; deferring avoids unnecessary session reads or writes. Conversely, when rendering a form or handling a `POST` that requires verification, the token is retrieved. If an SPA expects a token cookie to appear immediately after every `GET` request, this lazy-loading mechanism is one reason why you must explicitly design how the token is delivered to the client.
 
-## 4. HTTP method nào được `CsrfFilter` kiểm tra?
+## 4. Which HTTP Methods Does `CsrfFilter` Check?
 
-Theo matcher mặc định của Spring Security, các phương thức HTTP thường được xem là **an toàn** sẽ không yêu cầu token; các phương thức còn lại yêu cầu token.
+Under Spring Security's default matcher, HTTP methods generally considered **safe** do not require a token; the remaining methods do require a token.
 
-| HTTP method | Mặc định yêu cầu CSRF token? | Ý nghĩa |
+| HTTP Method | Requires CSRF Token by Default? | Meaning |
 | --- | --- | --- |
-| `GET` | Không | Đọc tài nguyên, hiển thị trang hoặc form |
-| `HEAD` | Không | Lấy metadata/headers |
-| `OPTIONS` | Không | Bao gồm CORS preflight |
-| `TRACE` | Không | Được matcher mặc định loại trừ; thực tế nên vô hiệu hóa TRACE nếu không cần |
-| `POST` | Có | Gửi form, tạo hoặc thay đổi dữ liệu |
-| `PUT` | Có | Cập nhật/thay thế tài nguyên |
-| `PATCH` | Có | Cập nhật một phần |
-| `DELETE` | Có | Xóa tài nguyên |
+| `GET` | No | Read resources, display pages or forms |
+| `HEAD` | No | Retrieve metadata/headers |
+| `OPTIONS` | No | Includes CORS preflight |
+| `TRACE` | No | Excluded by the default matcher; in practice TRACE should be disabled if not needed |
+| `POST` | Yes | Submit forms, create or modify data |
+| `PUT` | Yes | Update/replace resources |
+| `PATCH` | Yes | Partial update |
+| `DELETE` | Yes | Delete resources |
 
-Đây là **quy tắc theo method**, không phải phân tích xem controller có thực sự ghi database hay không. Do đó:
+This is a **method-based rule**, not an analysis of whether a controller actually writes to a database. Therefore:
 
-- Không thiết kế `GET /delete-account` để thực hiện xóa, vì matcher mặc định sẽ bỏ qua CSRF với `GET`.
-- `POST /login` hoặc `POST /register` vẫn cần token trong chain được bật CSRF, dù có `permitAll()`.
-- Với route webhook không thể gửi token CSRF của ứng dụng, có thể chọn ngoại lệ **rất cụ thể** và thay bằng cơ chế xác minh phù hợp như chữ ký webhook. Không mở ngoại lệ rộng cho các endpoint dùng cookie đăng nhập.
+- Do not design `GET /delete-account` to perform deletion, because the default matcher skips CSRF for `GET`.
+- `POST /login` or `POST /register` still needs a token in a CSRF-enabled chain, even with `permitAll()`.
+- For webhook routes that cannot send the application's CSRF token, you can configure a **very specific** exemption and replace it with an appropriate verification mechanism such as a webhook signature. Do not open broad exemptions for endpoints that use login cookies.
 
-Có thể thay matcher bằng cấu hình nâng cao, nhưng điều đó thay đổi chính sách bảo vệ; nên bắt đầu từ hành vi mặc định và chỉ điều chỉnh theo threat model rõ ràng.
+You can replace the matcher through advanced configuration, but doing so changes the protection policy; start from the default behavior and adjust only according to a clear threat model.
 
-## 5. Vòng đời token: request, form, header và session
+## 5. Token Lifecycle: Request, Form, Header, and Session
 
-Token CSRF cần xuất hiện ở **hai phía**:
+A CSRF token must exist on **both sides**:
 
-1. **Phía server** có giá trị kỳ vọng, được quản lý bởi `CsrfTokenRepository`.
-2. **Phía client** nhận một biểu diễn token hợp lệ từ ứng dụng và gửi lại khi thực hiện thao tác cần bảo vệ.
+1. **The server side** holds the expected value, managed by `CsrfTokenRepository`.
+2. **The client side** receives a valid token representation from the application and sends it back when performing a protected action.
 
-Với `HttpSessionCsrfTokenRepository`, token được lưu theo `HttpSession`. Client phải duy trì **cùng session cookie** giữa lần lấy token và lần gửi form. Gửi đúng token nhưng bỏ cookie session tương ứng vẫn có thể khiến server không tìm thấy token kỳ vọng.
+With `HttpSessionCsrfTokenRepository`, the token is stored per `HttpSession`. The client must preserve **the same session cookie** between fetching the token and submitting the form. Sending the right token while omitting the matching session cookie can still prevent the server from finding the expected token.
 
-Mặc định, ứng dụng web render form phía server thường dùng request attribute `_csrf`, form parameter `_csrf`, hoặc header `X-CSRF-TOKEN` (theo repository/handler tương ứng). Ví dụ với một template Thymeleaf **tự đưa hidden field vào form**:
+By default, server-rendered form web applications commonly use the `_csrf` request attribute, the `_csrf` form parameter, or the `X-CSRF-TOKEN` header (depending on the corresponding repository/handler). Example of a Thymeleaf template **manually inserting the hidden field into a form**:
 
 ```html
 <form action="/profile/email" method="post">
@@ -132,31 +132,31 @@ Mặc định, ứng dụng web render form phía server thường dùng request
   <input type="hidden"
          th:name="${_csrf.parameterName}"
          th:value="${_csrf.token}">
-  <button type="submit">Cập nhật</button>
+  <button type="submit">Update</button>
 </form>
 ```
 
-Ở một số tích hợp Thymeleaf/Spring MVC, cơ chế xử lý form (như `RequestDataValueProcessor`) đã tự chèn hidden CSRF field khi dùng `th:action`. Khi đó không cần thêm một hidden field thủ công lần nữa. Quy tắc chính là đảm bảo form gửi **một giá trị token do ứng dụng cung cấp**, phù hợp với request handler đang dùng.
+In some Thymeleaf/Spring MVC integrations, the form processing mechanism (such as `RequestDataValueProcessor`) automatically injects the hidden CSRF field when using `th:action`. In that case, there is no need to add another hidden field manually. The core rule is to ensure the form submits **a token value provided by the application** that matches the active request handler.
 
-### `XorCsrfTokenRequestAttributeHandler` và token được che (masked token)
+### `XorCsrfTokenRequestAttributeHandler` and Masked Tokens
 
-Spring Security hiện đại sử dụng cơ chế request handler hỗ trợ **che token ngẫu nhiên theo từng lần hiển thị** nhằm giảm rủi ro BREACH khi token xuất hiện trong nội dung phản hồi có nén. Token nhìn thấy trong HTML có thể thay đổi qua các response dù giá trị token gốc của session chưa đổi. Đó không đồng nghĩa token bị tạo lại sau mỗi request.
+Modern Spring Security uses a request handler mechanism that supports **randomly masking the token per render** to mitigate BREACH risk when the token appears in compressed response bodies. The token visible in HTML can change across responses even when the underlying raw session token has not changed. That does not mean the token is regenerated on every request.
 
-Với ứng dụng JavaScript SPA, cần phân biệt hai kiểu trình bày token:
+For JavaScript SPA applications, distinguish between two token presentation styles:
 
-| Cách gửi | Điểm cần chú ý |
+| Submission Style | Point to Watch |
 | --- | --- |
-| Form do server render | Dùng giá trị token được request handler trình bày cho view; handler tương ứng có thể giải mã biểu diễn masked khi nhận form |
-| SPA lấy token từ API hoặc cookie có thể đọc bởi JS | Nếu client gửi **token gốc** qua header, cần handler hỗ trợ cách giải quyết token gốc thay vì mặc định trông đợi biểu diễn masked |
-| `CookieCsrfTokenRepository` | Mặc định dùng cookie `XSRF-TOKEN`, header `X-XSRF-TOKEN`; `withHttpOnlyFalse()` cho phép JavaScript đọc cookie nhưng cần cân nhắc rủi ro XSS |
+| Server-rendered form | Use the token value presented to the view by the request handler; the corresponding handler can decode the masked representation upon form submission |
+| SPA reading token from an API or JS-readable cookie | If the client sends the **raw token** in a header, you need a handler that resolves the raw token instead of expecting a masked representation by default |
+| `CookieCsrfTokenRepository` | Defaults to cookie `XSRF-TOKEN` and header `X-XSRF-TOKEN`; `withHttpOnlyFalse()` lets JavaScript read the cookie, though XSS risk must be considered |
 
-Đừng giả định đổi sang `CookieCsrfTokenRepository` là đủ cho mọi SPA. Cần phối hợp `CsrfTokenRepository`, `CsrfTokenRequestHandler`, cách client nhận/gửi token và việc **làm mới token sau đăng nhập/đăng xuất**. Cách cấu hình handler dành cho SPA có thể khác nhau theo phiên bản Spring Security.
+Do not assume switching to `CookieCsrfTokenRepository` alone suffices for every SPA. You must coordinate `CsrfTokenRepository`, `CsrfTokenRequestHandler`, how the client obtains/sends the token, and **refreshing the token after login/logout**. How the SPA handler is configured can vary across Spring Security versions.
 
-`HttpOnly`, `Secure` và `SameSite` trên cookie là các thuộc tính bảo vệ quan trọng, nhưng có mục tiêu khác nhau. Đặc biệt, `HttpOnly` ngăn JavaScript đọc cookie, **không** ngăn trình duyệt tự gửi cookie và vì thế không tự loại bỏ CSRF. `SameSite` giúp giảm một số trường hợp gửi cookie cross-site; vẫn nên áp dụng chiến lược CSRF phù hợp với luồng xác thực.
+`HttpOnly`, `Secure`, and `SameSite` on cookies are important protective attributes, but they serve different goals. In particular, `HttpOnly` prevents JavaScript from reading a cookie; it **does not** stop the browser from automatically sending the cookie and therefore does not eliminate CSRF on its own. `SameSite` helps reduce some cross-site cookie transmissions; you should still apply a CSRF strategy suited to your authentication flow.
 
-## 6. Cấu hình `CsrfFilter` bằng `HttpSecurity`
+## 6. Configuring `CsrfFilter` with `HttpSecurity`
 
-Đối với ứng dụng Spring MVC dùng form login và session, cấu hình bên dưới giữ bảo vệ CSRF. Ví dụ dùng API cấu hình kiểu lambda thường gặp ở Spring Security 6.x:
+For a Spring MVC application using form login and sessions, the configuration below keeps CSRF protection active. The example uses the lambda-style configuration API common in Spring Security 6.x:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -182,97 +182,97 @@ class SecurityConfiguration {
 }
 ```
 
-Trong cấu hình này, `GET /login` được truy cập công khai; `POST /login` vẫn phải qua `CsrfFilter`. Sau khi vượt qua CSRF, `UsernamePasswordAuthenticationFilter` mới xử lý thông tin đăng nhập.
+In this configuration, `GET /login` is publicly accessible; `POST /login` must still pass through `CsrfFilter`. Only after passing CSRF does `UsernamePasswordAuthenticationFilter` process the login credentials.
 
-Nếu cần loại một webhook ra khỏi CSRF vì bên gửi không có session/token CSRF của hệ thống:
+If you need to exclude a webhook from CSRF because the sender does not hold a system CSRF session/token:
 
 ```java
 http.csrf(csrf -> csrf
     .ignoringRequestMatchers("/webhooks/provider-a"));
 ```
 
-Đây là **đoạn cấu hình minh họa** đặt trong quá trình xây dựng `SecurityFilterChain`, không phải lý do bỏ qua xác minh webhook. Endpoint đó vẫn cần kiểm tra chữ ký request, timestamp/chống replay (nếu nhà cung cấp hỗ trợ), xác thực hoặc các kiểm soát phù hợp. Với một web app dùng session cookie, tránh vô hiệu hóa CSRF toàn cục chỉ để một công cụ `curl` hoặc một form đang cấu hình sai hoạt động được.
+This is an **illustrative configuration snippet** placed while building `SecurityFilterChain`, not an excuse to skip webhook verification. That endpoint still needs request signature verification, timestamp/replay protection (if the provider supports it), authentication, or appropriate controls. For a web app using session cookies, avoid disabling CSRF globally just to make a `curl` command or a misconfigured form work.
 
-### Khi nào có thể cân nhắc tắt CSRF cho một chain?
+### When Can You Consider Disabling CSRF for a Chain?
 
-Một REST API dùng **duy nhất** bearer token mà JavaScript/chương trình khách chủ động đặt trong header `Authorization`, không dựa vào thông tin xác thực mà trình duyệt tự gửi, thường có threat model CSRF khác ứng dụng web dùng cookie session. Nhưng `SessionCreationPolicy.STATELESS` **không tự bảo đảm** API miễn nhiễm CSRF: nếu xác thực dựa trên cookie tự gửi, kể cả cookie chứa JWT, nguy cơ vẫn tồn tại. Đánh giá theo **cách credentials đi vào request**, không chỉ theo tên kiến trúc “stateless”.
+A REST API that uses **exclusively** a bearer token actively placed by JavaScript or a client program in the `Authorization` header, without relying on browser-auto-sent credentials, typically has a different CSRF threat model from a web app using session cookies. However, `SessionCreationPolicy.STATELESS` **does not automatically guarantee** an API is immune to CSRF: if authentication relies on an auto-sent cookie—including a cookie containing a JWT—the risk still exists. Evaluate based on **how credentials enter the request**, not merely the "stateless" architecture label.
 
-## 7. Vì sao `403` xuất hiện trước cả `401` hoặc redirect tới login?
+## 7. Why Does `403` Appear Before `401` or a Login Redirect?
 
-Xét một người chưa đăng nhập gửi `POST /profile/email` mà không kèm token:
+Consider an unauthenticated user sending `POST /profile/email` without a token:
 
 ```text
 POST /profile/email
-Cookie: (có thể chưa có session đăng nhập)
+Cookie: (may not have a login session yet)
 Content-Type: application/x-www-form-urlencoded
 
 email=user@example.com
 ```
 
-Nếu request khớp chain có CSRF và matcher mặc định yêu cầu kiểm tra `POST`, `CsrfFilter` có thể chặn ngay với `403`. Request chưa tới `AuthorizationFilter`, nên bạn chưa thấy phản hồi `401` hoặc redirect sang trang đăng nhập như khi một request đi qua bước phân quyền. `403` tại đây **không nhất thiết** có nghĩa là người dùng đã đăng nhập nhưng thiếu role.
+If the request matches a CSRF-enabled chain and the default matcher requires checking `POST`, `CsrfFilter` can block it immediately with `403`. The request never reaches `AuthorizationFilter`, so you will not see a `401` response or a redirect to the login page as when a request reaches authorization. A `403` here **does not necessarily** mean the user is logged in but lacks a role.
 
-Phân biệt một số tình huống thường gặp:
+Distinguishing common symptoms:
 
-| Dấu hiệu | Lớp nên kiểm tra trước |
+| Symptom | Layer to Check First |
 | --- | --- |
-| `GET /login` thành công, `POST /login` trả `403` | Hidden field/header CSRF, session cookie, request handler |
-| `POST` có `permitAll()` nhưng vẫn `403` | `CsrfFilter` chạy trước `AuthorizationFilter` |
-| `GET` trả `200`, `POST` cùng URL trả `403` | Matcher theo HTTP method và token |
-| `POST` có token nhưng vẫn `403` | Token không khớp session, token cũ, kiểu masked/raw, chain thực tế |
-| Request `OPTIONS` thất bại | Cấu hình CORS/preflight, route hoặc filter khác; matcher CSRF mặc định bỏ qua `OPTIONS` |
-| `POST` có token vượt qua CSRF nhưng bị `403` sau đó | Có thể là phân quyền (`AuthorizationFilter`), cần xem log và exception gốc |
+| `GET /login` succeeds, `POST /login` returns `403` | Hidden CSRF field/header, session cookie, request handler |
+| `POST` has `permitAll()` yet still returns `403` | `CsrfFilter` runs before `AuthorizationFilter` |
+| `GET` returns `200`, `POST` to the same URL returns `403` | Matcher by HTTP method and token |
+| `POST` includes a token yet still returns `403` | Token does not match session, stale token, masked/raw type, active chain |
+| `OPTIONS` request fails | CORS/preflight config, route, or another filter; default CSRF matcher ignores `OPTIONS` |
+| `POST` with token passes CSRF yet gets `403` afterward | Likely authorization (`AuthorizationFilter`); check logs and underlying exception |
 
-`CsrfFilter` có `AccessDeniedHandler` riêng cho lỗi xác minh token. Bởi vậy khi chẩn đoán, cần xác định **filter phát sinh lỗi**, thay vì quy mọi `403` về cấu hình `exceptionHandling()` hoặc thiếu quyền ở controller.
+`CsrfFilter` has its own `AccessDeniedHandler` for token verification failures. Therefore, when diagnosing, identify **which filter raised the error**, rather than attributing every `403` to `exceptionHandling()` configuration or missing controller permissions.
 
-## 8. CSRF, CORS và các lớp bảo vệ HTTP khác kết hợp thế nào?
+## 8. How Do CSRF, CORS, and Other HTTP Protections Work Together?
 
-**CORS không phải cơ chế chống CSRF.** CORS điều khiển khả năng truy cập cross-origin của JavaScript theo chính sách trình duyệt và xử lý preflight. Một form HTML cross-origin vẫn có thể gây ra một số request mà không cần đọc response. Vì vậy thêm `Access-Control-Allow-Origin` hay `http.cors(...)` không thể thay thế token CSRF.
+**CORS is not a CSRF defense.** CORS governs JavaScript's cross-origin access under browser policy and handles preflight requests. A cross-origin HTML form can still trigger certain requests without needing to read the response. Thus, adding `Access-Control-Allow-Origin` or `http.cors(...)` cannot replace CSRF tokens.
 
-Khi bật CORS trong Spring Security Servlet, xử lý preflight cần diễn ra đủ sớm, thường trước những filter đòi hỏi session/đăng nhập. Request `OPTIONS` mặc định không cần CSRF token, nhưng vẫn có thể bị CORS từ chối nếu origin, method hoặc header không được cho phép.
+When CORS is enabled in Spring Security Servlet, preflight handling needs to happen early enough, usually before filters that require a session or login. An `OPTIONS` request does not require a CSRF token by default, though it can still be rejected by CORS if the origin, method, or headers are not permitted.
 
-Các lớp phòng vệ trong module có thể phối hợp theo vai trò:
+The defense layers in the module collaborate according to their roles:
 
-- **Security headers / CSP:** giảm các bề mặt tấn công trình duyệt, đặc biệt giúp hạn chế XSS vốn có thể làm lộ token CSRF.
-- **HSTS:** yêu cầu trình duyệt dùng HTTPS cho host đã nhận chính sách, giúp bảo vệ kênh truyền khi triển khai đúng.
-- **HTTP firewall:** chuẩn hóa hoặc từ chối request bất thường trước khi xử lý sâu hơn; không thay thế logic token CSRF.
-- **Bảo vệ session:** quản lý cookie, vòng đời và đổi session ID khi xác thực; token dựa trên session cần được đồng bộ với vòng đời này.
+- **Security headers / CSP:** reduce browser attack surfaces, especially helping limit XSS that could expose the CSRF token.
+- **HSTS:** instructs the browser to use HTTPS for hosts that have received the policy, protecting the transport channel when deployed properly.
+- **HTTP firewall:** normalizes or rejects malformed requests before deeper processing; does not replace CSRF token logic.
+- **Session protection:** manages cookies, lifecycle, and rotating session IDs upon authentication; session-backed tokens must stay synchronized with this lifecycle.
 
-Nếu ứng dụng bị XSS, mã độc chạy cùng origin có thể đọc hoặc gửi token theo quyền của trang. Vì thế CSRF và XSS cần được phòng vệ đồng thời.
+If an application suffers from XSS, malicious script running in the same origin can read or submit tokens with the page's privileges. Hence CSRF and XSS must be defended against together.
 
-## 9. Ví dụ theo dõi một request thực tế
+## 9. Tracing a Real Request Example
 
-Giả sử người dùng truy cập trang chỉnh email có form chứa token:
+Suppose a user visits an email edit page containing a form with a token:
 
 ```text
 1) GET /profile/edit
-   -> CsrfFilter: GET không cần kiểm tra token.
-   -> Controller render form; view truy cập _csrf để có token.
-   -> Trình duyệt nhận HTML và cookie session nếu cần.
+   -> CsrfFilter: GET does not require token verification.
+   -> Controller renders form; view accesses _csrf to obtain the token.
+   -> Browser receives HTML and session cookie if needed.
 
 2) POST /profile/email
-   Cookie: JSESSIONID=<cùng phiên>
-   Body: email=...&_csrf=<token từ form>
-   -> CsrfFilter: POST cần token.
-   -> Repository nạp token kỳ vọng của session.
-   -> RequestHandler đọc token client gửi.
-   -> Token khớp: request tiếp tục tới authentication/authorization/controller.
+   Cookie: JSESSIONID=<same session>
+   Body: email=...&_csrf=<token from form>
+   -> CsrfFilter: POST requires a token.
+   -> Repository loads the expected token for the session.
+   -> RequestHandler reads the token sent by the client.
+   -> Token matches: request proceeds to authentication/authorization/controller.
 
-3) POST /profile/email thiếu _csrf hoặc khác session
-   -> CsrfFilter không xác minh được token.
-   -> AccessDeniedHandler trả 403; controller không chạy.
+3) POST /profile/email missing _csrf or from a different session
+   -> CsrfFilter cannot verify the token.
+   -> AccessDeniedHandler returns 403; controller does not run.
 ```
 
-Điều kiện “token khớp” chỉ nói rằng **cửa CSRF đã qua**; request bước 2 vẫn có thể bị từ chối do chưa đăng nhập, thiếu quyền, dữ liệu sai hoặc quy tắc nghiệp vụ.
+The "token matches" condition only states that **the CSRF gate was passed**; the step-2 request can still be rejected due to not being logged in, lacking permissions, invalid data, or business rules.
 
-### Ví dụ lỗi với SPA
+### SPA Failure Example
 
-Một SPA nhận cookie `XSRF-TOKEN`, đọc nó và gửi header `X-XSRF-TOKEN`. Nếu server dùng request handler chỉ giải quyết **masked token** trong khi SPA gửi token gốc, request có thể trả `403` dù header có vẻ trùng cookie. Giải pháp là cấu hình luồng SPA đúng với phiên bản Spring Security đang dùng, xác định cách server tạo/phát token và cách handler giải quyết giá trị header. Sau khi đăng nhập/đăng xuất, phải bảo đảm client nhận token hiện hành thay vì tái sử dụng một giá trị đã bị xóa hoặc thay đổi.
+An SPA receives the `XSRF-TOKEN` cookie, reads it, and sends the `X-XSRF-TOKEN` header. If the server uses a request handler that only resolves **masked tokens** while the SPA sends the raw token, the request can return `403` even though the header appears to match the cookie. The solution is to configure the SPA flow properly for your Spring Security version, clarifying how the server generates/issues the token and how the handler resolves the header value. After login/logout, ensure the client receives the current token rather than reusing a value that was cleared or rotated.
 
-## 10. Kiểm thử `CsrfFilter` bằng MockMvc
+## 10. Testing `CsrfFilter` with MockMvc
 
-Thư viện `spring-security-test` cung cấp `SecurityMockMvcRequestPostProcessors.csrf()` để tạo request có token hợp lệ, và `.useInvalidToken()` để mô phỏng token sai. Cách này kiểm tra luồng filter thực tế thay vì tự gán một chuỗi token bất kỳ.
+The `spring-security-test` library provides `SecurityMockMvcRequestPostProcessors.csrf()` to build a request with a valid token, and `.useInvalidToken()` to simulate an invalid token. This tests the actual filter flow instead of hardcoding an arbitrary token string.
 
-Giả sử dự án Spring Boot có controller sau, với `GET` để đọc và `POST` để thay đổi cấu hình:
+Suppose a Spring Boot project has the following controller, with `GET` for reading and `POST` for changing settings:
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -293,7 +293,7 @@ class SettingsController {
 }
 ```
 
-Với cấu hình bật CSRF như mục 6, các bài test dưới đây tách rõ kết quả kiểm tra token khỏi việc xác thực bằng `@WithMockUser`:
+With CSRF enabled as in section 6, the tests below isolate token verification results from authentication using `@WithMockUser`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -341,49 +341,49 @@ class CsrfFlowTest {
 }
 ```
 
-Các kỳ vọng `200` ở đây dựa trên controller minh họa, người dùng thử đã được xác thực và không có quy tắc nghiệp vụ bổ sung. Nếu dự án thực tế có controller, security chain hoặc kết quả HTTP khác, hãy sửa kỳ vọng của test theo luồng đó. Điều quan trọng là so sánh ba trường hợp **thiếu**, **đúng**, **sai** token trên cùng một endpoint `POST`.
+The `200` expectations here are based on the illustrative controller, an authenticated test user, and no additional business rules. If a real project has a different controller, security chain, or HTTP outcomes, adjust the test expectations to match that flow. What matters is comparing the three cases—**missing**, **valid**, and **invalid** token—on the same `POST` endpoint.
 
-Ngoài MockMvc, khi thử thủ công bằng trình duyệt, `curl` hoặc Postman nên ghi lại **cả cookie session và giá trị token**. Chỉ copy `_csrf` từ một phiên sang một phiên khác không chứng minh được CSRF hoạt động sai.
+Beyond MockMvc, when testing manually with a browser, `curl`, or Postman, capture **both the session cookie and the token value**. Merely copying `_csrf` from one session into another does not prove CSRF is misbehaving.
 
-## 11. Quy trình chẩn đoán khi nghi ngờ `CsrfFilter` chặn request
+## 11. Diagnostic Workflow When `CsrfFilter` Is Suspected of Blocking a Request
 
-Khi gặp `403`, đi theo thứ tự sau:
+When encountering a `403`, follow this order:
 
-1. **Xác định method và URL thực tế.** Đặc biệt kiểm tra `POST`, `PUT`, `PATCH`, `DELETE`; không suy từ URL rằng một request được miễn CSRF.
-2. **Xác định `SecurityFilterChain` khớp request.** Với nhiều chain, thứ tự `@Order` và `securityMatcher(...)` quyết định chain được dùng.
-3. **Kiểm tra `CsrfFilter` có trong chain không.** Có thể bật logging dành cho môi trường phát triển, ví dụ `org.springframework.security.web.FilterChainProxy=DEBUG` và `org.springframework.security.web.csrf=TRACE`, rồi xem filter và exception liên quan. Tránh ghi giá trị token nhạy cảm vào log.
-4. **Kiểm tra client gửi token qua kênh đúng.** Form parameter hay header? Tên field/header có khớp repository và request handler không?
-5. **Kiểm tra tính liên tục của session và vòng đời token.** Cookie có được gửi lại không? Phiên có hết hạn không? Có vừa login/logout làm xóa token cũ không?
-6. **Kiểm tra cơ chế masked token / raw token.** Đặc biệt quan trọng với SPA và `CookieCsrfTokenRepository`.
-7. **Nếu token hợp lệ mà vẫn `403`, kiểm tra tầng tiếp theo.** Xem authorization, CORS, firewall và lỗi nghiệp vụ. Không phải mọi `403` đều do CSRF.
+1. **Identify the actual HTTP method and URL.** Check `POST`, `PUT`, `PATCH`, `DELETE` in particular; do not infer from the URL that a request is exempt from CSRF.
+2. **Identify the `SecurityFilterChain` matching the request.** With multiple chains, `@Order` and `securityMatcher(...)` determine which chain is used.
+3. **Check whether `CsrfFilter` is in the chain.** You can enable development-only logging, such as `org.springframework.security.web.FilterChainProxy=DEBUG` and `org.springframework.security.web.csrf=TRACE`, and inspect the relevant filter and exception. Avoid logging sensitive token values.
+4. **Verify the client sends the token via the right channel.** Form parameter or header? Does the field/header name match the repository and request handler?
+5. **Check session continuity and token lifecycle.** Is the cookie being sent back? Has the session expired? Did a recent login/logout invalidate the old token?
+6. **Check masked token vs. raw token handling.** Especially important for SPAs and `CookieCsrfTokenRepository`.
+7. **If the token is valid yet `403` persists, check the next layer.** Inspect authorization, CORS, firewall, and business errors. Not every `403` comes from CSRF.
 
-Ví dụ cấu hình log tạm thời trong môi trường phát triển:
+Example temporary logging configuration in a development environment:
 
 ```properties
 logging.level.org.springframework.security.web.FilterChainProxy=DEBUG
 logging.level.org.springframework.security.web.csrf=TRACE
 ```
 
-Không bật log chi tiết này bừa bãi trong môi trường production. Khi debug, mục tiêu là tìm **filter nào chặn request và tại sao**, không thu thập hoặc phát tán token thật.
+Do not leave this verbose logging enabled carelessly in production. When debugging, the goal is to find **which filter blocked the request and why**, not to collect or leak real tokens.
 
-## 12. Những hiểu nhầm dễ dẫn tới lỗ hổng
+## 12. Misconceptions That Easily Lead to Vulnerabilities
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “`permitAll()` cho phép POST không cần CSRF” | `permitAll()` là luật authorization, không vô hiệu hóa `CsrfFilter` |
-| “Đã cấu hình CORS nên không cần CSRF” | CORS và CSRF có hai mục tiêu độc lập |
-| “API stateless chắc chắn không cần CSRF” | Phải xét credentials có được trình duyệt tự gửi hay không |
-| “GET có token là được, GET đổi trạng thái cũng an toàn” | Matcher mặc định bỏ qua GET; GET không nên làm thay đổi trạng thái |
-| “Mọi `403` đều là thiếu role” | `CsrfFilter` có thể trả `403` trước khi authorization chạy |
-| “Token hiển thị thay đổi là session đã đổi” | Với masked token, biểu diễn có thể đổi theo response trong khi token gốc giữ nguyên |
-| “Tắt CSRF giải quyết ổn thỏa lỗi form” | Tắt CSRF có thể loại bỏ một lớp phòng vệ cần thiết với cookie/session |
+| "`permitAll()` allows POST without CSRF" | `permitAll()` is an authorization rule; it does not disable `CsrfFilter` |
+| "CORS is already configured so CSRF isn't needed" | CORS and CSRF serve two independent goals |
+| "A stateless API definitely doesn't need CSRF" | You must check whether credentials are automatically sent by the browser |
+| "GET with a token is fine, state-changing GET is safe too" | The default matcher skips GET; GET should not mutate state |
+| "Every `403` means missing role" | `CsrfFilter` can return `403` before authorization runs |
+| "The displayed token changed so the session changed" | With masked tokens, the representation can vary per response while the raw token stays the same |
+| "Disabling CSRF cleanly fixes form errors" | Disabling CSRF can remove a necessary defense layer for cookies/sessions |
 
-## 13. Tự kiểm tra kiến thức
+## 13. Self-Check Questions
 
-1. Trong luồng `DelegatingFilterProxy` → `FilterChainProxy` → `SecurityFilterChain`, thành phần nào chọn chain khớp request và thành phần nào xác minh token CSRF?
-2. Vì sao `POST /login` có thể trả `403` dù `/login` được `permitAll()`?
-3. Vì sao một request `GET` có thể đi qua `CsrfFilter` nhưng chưa cần tải token từ session?
-4. `CookieCsrfTokenRepository` và `XorCsrfTokenRequestAttributeHandler` có thể gây vướng mắc gì nếu SPA gửi token gốc trong header?
-5. Khi một request `POST` có token hợp lệ vẫn nhận `403`, bạn sẽ kiểm tra những filter hoặc lớp chính sách nào tiếp theo?
+1. In the `DelegatingFilterProxy` → `FilterChainProxy` → `SecurityFilterChain` flow, which component selects the matching chain and which component verifies the CSRF token?
+2. Why can `POST /login` return `403` even when `/login` has `permitAll()`?
+3. Why can a `GET` request pass through `CsrfFilter` without yet loading the token from the session?
+4. What issue can `CookieCsrfTokenRepository` and `XorCsrfTokenRequestAttributeHandler` cause if an SPA sends the raw token in a header?
+5. When a `POST` request with a valid token still receives `403`, which subsequent filters or policy layers will you inspect?
 
-**Ghi nhớ:** `CsrfFilter` là điểm kiểm tra CSRF của **Servlet security filter chain**. Nó chuẩn bị token qua repository và request handler, áp dụng matcher theo request, rồi **chặn với `403` trước khi chuyển request đi tiếp** nếu token không hợp lệ. Hiểu vị trí này là nền tảng để cấu hình form login, SPA, webhook và kiểm thử các kịch bản tấn công web một cách chính xác.
+**Remember:** `CsrfFilter` is the CSRF checkpoint of the **Servlet security filter chain**. It prepares the token via the repository and request handler, applies the request matcher, and **blocks with `403` before forwarding the request** if the token is invalid. Understanding this position is the foundation for configuring form login, SPAs, webhooks, and testing web attack scenarios accurately.

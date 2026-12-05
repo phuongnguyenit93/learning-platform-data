@@ -1,23 +1,23 @@
-# Serialize page metadata trong Spring HATEOAS
+# Serializing page metadata in Spring HATEOAS
 
-Khi một REST API trả về collection có phân trang, client thường cần biết trang hiện tại, kích thước trang, tổng số phần tử và tổng số trang. Spring HATEOAS biểu diễn thông tin này bằng `PagedModel.PageMetadata`. Khi `PagedModel` được serialize thành HAL JSON bằng Jackson và cấu hình hypermedia phù hợp, metadata được công bố trong thuộc tính `page` bên cạnh `_embedded` và `_links`.
+When a REST API returns a paginated collection, clients usually need to know the current page, page size, total elements, and total pages. Spring HATEOAS represents this information with `PagedModel.PageMetadata`. When `PagedModel` is serialized into HAL JSON using Jackson and the proper hypermedia configuration, the metadata is exposed in the `page` property alongside `_embedded` and `_links`.
 
-Điều quan trọng là chọn đúng representation trước khi serialize. `Page<T>` của Spring Data là kết quả truy vấn phía server; `PagedModel<T>` là representation hypermedia dành cho client. `PagedResourcesAssembler` chuyển đổi `Page<T>` thành `PagedModel<T>`, tạo metadata trang và các link điều hướng. Jackson sau đó serialize model theo media type mà API công bố.
+The important step is choosing the right representation before serializing. Spring Data's `Page<T>` is a server-side query result; `PagedModel<T>` is the hypermedia representation intended for clients. `PagedResourcesAssembler` converts `Page<T>` into `PagedModel<T>`, generating page metadata and navigation links. Jackson then serializes the model according to the media type advertised by the API.
 
-## 1. Page metadata là gì?
+## 1. What is page metadata?
 
-Page metadata mô tả vị trí và kích thước của một trang trong toàn bộ tập kết quả. Trong Spring HATEOAS, metadata này được biểu diễn bằng `PagedModel.PageMetadata`.
+Page metadata describes the position and size of a page within the overall result set. In Spring HATEOAS, this metadata is represented by `PagedModel.PageMetadata`.
 
-Các trường chính:
+Primary fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `size` | Số phần tử tối đa trên một trang. |
-| `number` | Chỉ số trang hiện tại, mặc định bắt đầu từ `0`. |
-| `totalElements` | Tổng số phần tử trong toàn bộ kết quả. |
-| `totalPages` | Tổng số trang theo kích thước trang và số phần tử. |
+| `size` | Maximum number of elements per page. |
+| `number` | Current page index, starting from `0` by default. |
+| `totalElements` | Total number of elements across the entire result set. |
+| `totalPages` | Total number of pages based on page size and element count. |
 
-Ví dụ, nếu có 53 đơn hàng và mỗi trang chứa tối đa 20 đơn, metadata của trang thứ hai có thể là:
+For example, if there are 53 orders and each page holds at most 20 orders, the metadata for the second page could be:
 
 ```json
 {
@@ -28,25 +28,25 @@ Ví dụ, nếu có 53 đơn hàng và mỗi trang chứa tối đa 20 đơn, me
 }
 ```
 
-`number` là `1` vì Spring Data dùng chỉ số trang bắt đầu từ `0`; đây là trang thứ hai theo cách đếm thông thường. Metadata mô tả trang hiện tại, còn các liên kết như `prev` và `next` cho client biết cách chuyển trang.
+`number` is `1` because Spring Data uses 0-based page indexing; this is the second page in ordinary counting. Metadata describes the current page, while links such as `prev` and `next` tell the client how to change pages.
 
-## 2. Phân biệt Page, PageMetadata và PagedModel
+## 2. Distinguishing Page, PageMetadata, and PagedModel
 
-Ba kiểu thường xuất hiện trong luồng phân trang nhưng có trách nhiệm khác nhau:
+Three types frequently appear in a pagination flow, each with a different responsibility:
 
-| Kiểu | Vai trò |
+| Type | Role |
 | --- | --- |
-| `Page<T>` | Kết quả phân trang từ tầng truy vấn, thường do Spring Data trả về. |
-| `PagedModel.PageMetadata` | Các con số mô tả trang: size, number, totalElements và totalPages. |
-| `PagedModel<T>` | Representation hypermedia chứa các item, page metadata và link cấp collection. |
+| `Page<T>` | Paginated query result from the data access layer, usually returned by Spring Data. |
+| `PagedModel.PageMetadata` | Numbers describing the page: size, number, totalElements, and totalPages. |
+| `PagedModel<T>` | Hypermedia representation containing items, page metadata, and collection-level links. |
 
-Không nên xem `Page<T>` là hợp đồng JSON công khai. Cấu trúc nội bộ của `Page` có thể thay đổi theo phiên bản Spring Data và không tự diễn đạt đầy đủ các relation hypermedia mà client cần. Hãy chuyển `Page<T>` thành `PagedModel<T>` trước khi trả response.
+Do not treat `Page<T>` as a public JSON contract. The internal structure of `Page` can change across Spring Data versions and does not automatically express all hypermedia relations clients need. Convert `Page<T>` into `PagedModel<T>` before returning the response.
 
-`PagedModel` kế thừa khả năng biểu diễn collection và link của Spring HATEOAS, đồng thời giữ metadata trang. Khi serialize HAL, các item thường nằm dưới `_embedded`, các link nằm dưới `_links`, còn metadata nằm dưới `page`.
+`PagedModel` inherits Spring HATEOAS's ability to represent collections and links while retaining page metadata. When serialized as HAL, items usually appear under `_embedded`, links under `_links`, and metadata under `page`.
 
-## 3. Cấu trúc HAL JSON có page metadata
+## 3. HAL JSON structure with page metadata
 
-Một response HAL cho collection đơn hàng có thể có dạng:
+A HAL response for an order collection might look like:
 
 ```json
 {
@@ -79,17 +79,17 @@ Một response HAL cho collection đơn hàng có thể có dạng:
 }
 ```
 
-Đây là response minh họa; số item trong `_embedded.orders` phụ thuộc dữ liệu thực của trang và các link phụ thuộc request cùng kết quả truy vấn. Ba phần có ý nghĩa riêng:
+This is an illustrative response; the number of items in `_embedded.orders` depends on actual page data, and links depend on the request and query results. Each of the three parts has a distinct purpose:
 
-- `_embedded.orders` chứa representation của từng đơn hàng.
-- `_links` cho phép client điều hướng giữa collection và các trang.
-- `page` cho biết metadata định lượng của trang hiện tại.
+- `_embedded.orders` contains the representation of each order.
+- `_links` lets the client navigate between the collection and pages.
+- `page` provides quantitative metadata for the current page.
 
-Client nên sử dụng link `next` hoặc `prev` khi cần chuyển trang và dùng metadata để hiển thị thông tin như “trang 2 trên 3”. Không nên tự tính URI tiếp theo chỉ từ `number` và `size`.
+Clients should use the `next` or `prev` links when changing pages and use the metadata to display information such as "page 2 of 3". They should not compute the next URI solely from `number` and `size`.
 
-## 4. Tạo PagedModel thủ công bằng PageMetadata
+## 4. Creating PagedModel manually with PageMetadata
 
-Có thể tạo `PagedModel` trực tiếp khi đã có danh sách representation và metadata:
+You can create a `PagedModel` directly when you already have a list of representations and metadata:
 
 ```java
 List<EntityModel<OrderView>> items = orders.stream()
@@ -98,7 +98,7 @@ List<EntityModel<OrderView>> items = orders.stream()
 
 PagedModel.PageMetadata metadata = new PagedModel.PageMetadata(
         20,  // size
-        1,   // number: trang thứ hai, đánh số từ 0
+        1,   // number: second page, 0-indexed
         53,  // totalElements
         3    // totalPages
 );
@@ -107,23 +107,23 @@ PagedModel<EntityModel<OrderView>> model =
         PagedModel.of(items, metadata);
 ```
 
-Thứ tự tham số của constructor là `size`, `number`, `totalElements`, `totalPages`. Hãy chú ý không đảo `number` và `size`, vì cả hai đều là số và trình biên dịch không thể phát hiện lỗi ngữ nghĩa này.
+The constructor parameter order is `size`, `number`, `totalElements`, `totalPages`. Be careful not to swap `number` and `size`, because both are numeric and the compiler cannot catch this semantic mistake.
 
-Khi tự tạo model, bạn chịu trách nhiệm thêm link cấp collection:
+When creating the model manually, you are responsible for adding collection-level links:
 
 ```java
 model.add(Link.of("/orders?page=1&size=20", "self"));
 ```
 
-Ví dụ dùng URI cố định chỉ để minh họa việc gắn link. Trong ứng dụng thực tế, nên tạo URI từ mapping controller hoặc builder phù hợp và giữ các tham số lọc, sắp xếp hiện tại.
+The example uses a fixed URI solely to illustrate attaching a link. In a real application, build URIs from controller mappings or an appropriate builder while preserving current filter and sort parameters.
 
-Tạo `PageMetadata` thủ công phù hợp khi dữ liệu phân trang đến từ nguồn không phải Spring Data `Page`, hoặc khi ứng dụng tự quản lý thuật toán phân trang. Nếu đã có `Page<T>`, hãy ưu tiên assembler để tránh tự tính sai metadata và link.
+Creating `PageMetadata` manually is appropriate when paginated data comes from a source other than a Spring Data `Page`, or when the application manages its own pagination algorithm. If you already have a `Page<T>`, prefer the assembler to avoid miscalculating metadata and links.
 
-## 5. Chuyển Page thành PagedModel bằng PagedResourcesAssembler
+## 5. Converting Page to PagedModel with PagedResourcesAssembler
 
-Trong Spring MVC tích hợp Spring Data, `PagedResourcesAssembler<T>` chuyển `Page<T>` thành `PagedModel` và tạo các link điều hướng tương ứng. Có thể truyền một `RepresentationModelAssembler` để chuyển từng phần tử.
+In Spring MVC integrated with Spring Data, `PagedResourcesAssembler<T>` converts `Page<T>` into `PagedModel` and creates the corresponding navigation links. You can pass a `RepresentationModelAssembler` to convert each element.
 
-Ví dụ assembler cho item:
+Example item assembler:
 
 ```java
 @Component
@@ -178,15 +178,15 @@ class OrderController {
 }
 ```
 
-`toModel(page, assembler)` chuyển từng `Order` thành `EntityModel<OrderView>`, tạo `PagedModel`, gắn page metadata và xây các link phân trang. Việc này giúp controller tập trung vào việc lấy `Page` từ service và trả representation.
+`toModel(page, assembler)` converts each `Order` into an `EntityModel<OrderView>`, creates the `PagedModel`, attaches page metadata, and builds pagination links. This allows the controller to focus on fetching `Page` from the service and returning the representation.
 
-`PagedResourcesAssembler` được Spring Data Web cung cấp khi cấu hình phân giải `Pageable` được bật. Trong ứng dụng Spring Boot thông thường, tính năng này thường được auto-configure; với cấu hình tùy chỉnh, hãy xác nhận Spring Data Web đã được đăng ký.
+`PagedResourcesAssembler` is provided by Spring Data Web when `Pageable` resolution is enabled. In a typical Spring Boot application, this feature is usually auto-configured; with custom configurations, verify that Spring Data Web is registered.
 
-## 6. Jackson serialize page metadata như thế nào?
+## 6. How does Jackson serialize page metadata?
 
-Khi controller trả `PagedModel` và request chọn HAL JSON, bộ chuyển đổi HTTP của Spring HATEOAS dùng cấu hình Jackson hỗ trợ hypermedia để serialize model. `PageMetadata` được biểu diễn thành object `page` với các thuộc tính `size`, `totalElements`, `totalPages` và `number`.
+When a controller returns `PagedModel` and the request selects HAL JSON, Spring HATEOAS's HTTP converter uses the hypermedia-capable Jackson configuration to serialize the model. `PageMetadata` is represented as a `page` object with `size`, `totalElements`, `totalPages`, and `number` properties.
 
-Luồng khái quát:
+Overview flow:
 
 ```mermaid
 flowchart TD
@@ -197,15 +197,15 @@ flowchart TD
     E --> F[HAL JSON: _embedded, _links, page]
 ```
 
-Jackson không cần serialize trực tiếp `PageImpl` để tạo phần `page`. Metadata đã được biểu diễn rõ ràng trong `PagedModel`. Đây là một ranh giới hữu ích: tầng truy vấn cung cấp kết quả trang; Spring HATEOAS tạo representation; Jackson serialize representation theo media type.
+Jackson does not need to serialize `PageImpl` directly to produce the `page` section. The metadata is already explicitly represented in `PagedModel`. This is a useful boundary: the query layer supplies page results; Spring HATEOAS builds the representation; Jackson serializes the representation according to the media type.
 
-Nếu response chỉ chứa mảng JSON hoặc cấu trúc không có `_links`, `_embedded` và `page` như dự kiến, hãy kiểm tra kiểu trả về của controller, `Accept` header và converter hypermedia đang xử lý response.
+If the response only contains a JSON array or a structure lacking `_links`, `_embedded`, and `page` as expected, check the controller's return type, the `Accept` header, and the hypermedia converter handling the response.
 
-## 7. Cấu hình HAL converter và Jackson module
+## 7. Configuring the HAL converter and Jackson module
 
-Spring HATEOAS cần cấu hình hypermedia để Jackson biết cách serialize `RepresentationModel`, `Link`, `CollectionModel` và `PagedModel`. Với Spring Boot sử dụng starter HATEOAS, auto-configuration thường đăng ký converter và Jackson module phù hợp với media type được hỗ trợ.
+Spring HATEOAS requires hypermedia configuration so Jackson knows how to serialize `RepresentationModel`, `Link`, `CollectionModel`, and `PagedModel`. With Spring Boot using the HATEOAS starter, auto-configuration normally registers converters and Jackson modules suitable for the supported media types.
 
-Trong ứng dụng cấu hình thủ công, có thể bật HAL qua:
+In manual configuration, HAL can be enabled via:
 
 ```java
 @Configuration
@@ -214,65 +214,65 @@ class HypermediaConfiguration {
 }
 ```
 
-Client yêu cầu HAL JSON:
+Client requesting HAL JSON:
 
 ```http
 GET /orders?page=1&size=20 HTTP/1.1
 Accept: application/hal+json
 ```
 
-Response cần có content type tương thích với `application/hal+json`. Không nên tự tạo một `ObjectMapper` mới rồi dùng nó để serialize `PagedModel` nếu mapper đó chưa được đăng ký các module và cấu hình hypermedia cần thiết. Làm vậy có thể khiến link và metadata được serialize như object Java thông thường hoặc không đúng định dạng HAL.
+The response should have a content type compatible with `application/hal+json`. Do not manually create a new `ObjectMapper` and use it to serialize `PagedModel` if that mapper has not been registered with the required hypermedia modules and configuration. Doing so can cause links and metadata to be serialized as ordinary Java objects or in a non-HAL format.
 
-Nếu ứng dụng cần tùy chỉnh Jackson, hãy mở rộng cấu hình mapper/converter do Spring Boot hoặc Spring HATEOAS quản lý, thay vì thay thế toàn bộ cấu hình mặc định mà không đăng ký lại hỗ trợ hypermedia.
+If the application needs Jackson customization, extend the mapper/converter configuration managed by Spring Boot or Spring HATEOAS instead of replacing the entire default configuration without re-registering hypermedia support.
 
-## 8. Ý nghĩa và quy tắc của từng giá trị metadata
+## 8. Meaning and rules of each metadata value
 
-`size` là kích thước trang được sử dụng trong truy vấn. Trang cuối có thể chứa ít item hơn giá trị này; `size` không phải số item thực tế có trong response.
+`size` is the page size used in the query. The last page may contain fewer items than this value; `size` is not the actual number of items present in the response.
 
-`number` là chỉ số trang hiện tại. Với cấu hình mặc định của Spring Data, trang đầu tiên là `0`. Nếu API thay đổi cách đánh số trang ở lớp web, hãy kiểm tra resolver và link được tạo để client nhận đúng quy ước.
+`number` is the current page index. With Spring Data's default configuration, the first page is `0`. If an API changes page numbering at the web layer, verify the resolver and generated links so clients receive a consistent convention.
 
-`totalElements` là tổng số phần tử phù hợp với truy vấn, thường tính sau khi áp dụng filter. Nó không nhất thiết là tổng số bản ghi của toàn bảng.
+`totalElements` is the total number of elements matching the query, typically calculated after filters are applied. It is not necessarily the total number of rows in the entire table.
 
-`totalPages` là tổng số trang theo kích thước trang và tổng số phần tử. Với collection rỗng, số trang có thể là `0`; hãy kiểm tra response rỗng của ứng dụng và không tự giả định luôn có ít nhất một trang.
+`totalPages` is the total number of pages given the page size and total elements. For an empty collection, the page count can be `0`; check your application's empty response and do not assume there is always at least one page.
 
-Metadata và links bổ sung cho nhau. `page` cung cấp số liệu để hiển thị hoặc tính toán; `_links` là nguồn điều hướng thực tế. Khi API dùng cursor pagination hoặc URI có query parameter phức tạp, client càng nên theo link thay vì tự suy luận URL.
+Metadata and links complement each other. `page` provides numbers for display or calculation; `_links` is the actual source of navigation. When an API uses cursor pagination or URIs with complex query parameters, it is even more important for clients to follow links instead of guessing URLs.
 
-## 9. Metadata không chứa mọi thông tin truy vấn
+## 9. Metadata does not contain all query information
 
-`PageMetadata` mô tả kích thước, chỉ số trang, tổng số phần tử và tổng số trang. Nó không phải bản mô tả đầy đủ của toàn bộ truy vấn.
+`PageMetadata` describes page size, page index, total elements, and total pages. It is not a complete description of the entire query.
 
-Ví dụ, metadata không nhất thiết chứa:
+For example, metadata does not necessarily include:
 
-- Các điều kiện filter như `status=PENDING`.
-- Tiêu chí sort như `createdAt,desc`.
-- Tên tenant hoặc phạm vi dữ liệu.
-- Cursor hoặc token truy vấn tùy chỉnh.
+- Filter conditions such as `status=PENDING`.
+- Sort criteria such as `createdAt,desc`.
+- Tenant name or data scope.
+- Custom query cursors or tokens.
 
-Những thông tin này thường được phản ánh trong URI của các link phân trang hoặc trong dữ liệu mà API công bố riêng. Khi tạo link thủ công, phải giữ các query parameter ảnh hưởng đến kết quả. Khi dùng `PagedResourcesAssembler`, hãy kiểm tra các link được tạo với request có filter và sort để xác nhận ngữ cảnh truy vấn được giữ đúng.
+This information is typically reflected in the URIs of pagination links or in data the API exposes separately. When building links manually, preserve query parameters that affect the result. When using `PagedResourcesAssembler`, inspect generated links on requests with filters and sorting to verify that query context is preserved properly.
 
-## 10. Xử lý collection rỗng và trang cuối
+## 10. Handling empty collections and the last page
 
-Với collection rỗng, response vẫn có thể là một `PagedModel` có metadata và self link. Không nên trả một kiểu JSON hoàn toàn khác chỉ vì không có item nếu hợp đồng endpoint xác định response luôn là paged representation.
+For an empty collection, the response can still be a `PagedModel` containing metadata and a self link. Do not return an entirely different JSON shape just because there are no items if the endpoint contract specifies that responses are always paged representations.
 
-Với trang đầu, thường không có `prev`; với trang cuối, thường không có `next`. Các link `first`, `last` và `self` phụ thuộc cách assembler tạo pagination links và trạng thái kết quả. Hãy dùng response thực tế làm căn cứ trong test thay vì giả định mọi relation luôn xuất hiện.
+On the first page, `prev` is normally absent; on the last page, `next` is normally absent. The `first`, `last`, and `self` links depend on how the assembler builds pagination links and the result state. Base tests on actual responses rather than assuming every relation always appears.
 
-Ví dụ ma trận kiểm thử:
+Example test matrix:
 
-| Tình huống | number | prev | next |
+| Scenario | number | prev | next |
 | --- | ---: | --- | --- |
-| Trang đầu, có nhiều trang | `0` | Không | Có |
-| Trang giữa | `1` hoặc lớn hơn | Có | Có |
-| Trang cuối | `totalPages - 1` | Có | Không |
-| Chỉ có một trang | `0` | Không | Không |
-| Không có phần tử | Theo metadata của page rỗng | Không có trang trước | Không có trang sau |
+| First page, multiple pages | `0` | Absent | Present |
+| Middle page | `1` or greater | Present | Present |
+| Last page | `totalPages - 1` | Present | Absent |
+| Single page only | `0` | Absent | Absent |
+| No elements | Per empty page metadata | No previous page | No next page |
 
-Nếu client cần hiển thị “không có kết quả”, hãy dựa vào content rỗng hoặc `totalElements == 0`, không suy luận chỉ từ việc thiếu `next`.
+If a client needs to display "no results", rely on empty content or `totalElements == 0`, not merely on the absence of `next`.
 
-## 11. Tùy chỉnh serialization của page metadata
+## 11. Customizing serialization of page metadata
 
-Trong hầu hết trường hợp, nên giữ cấu trúc `page` chuẩn của `PagedModel` để client có thể sử dụng một hợp đồng ổn định. Nếu chỉ cần đổi tên hoặc bổ sung một trường hiển thị, hãy cân nhắc tạo representation riêng thay vì chỉnh sửa trực tiếp class framework.
+In most cases, keep `PagedModel`'s standard `page` structure so clients can rely on a stable contract. If you only need to rename or add a display field, consider creating a separate representation instead of modifying framework classes directly.
 
-Ví dụ, nếu API cần thêm thông tin mô tả filter đang áp dụng, có thể tạo wrapper hoặc DTO metadata riêng:
+For example, if the API needs to add information describing the active filter, a separate metadata wrapper or DTO can be created:
 
 ```java
 public record OrderPageInfo(
@@ -284,27 +284,27 @@ public record OrderPageInfo(
 ) {}
 ```
 
-Wrapper representation có thể chứa `PagedModel` hoặc dùng model riêng để công bố thêm thông tin. Cần cân nhắc kỹ cấu trúc HAL cuối cùng để không làm mất `_links`, `_embedded` hoặc relation collection.
+A wrapper representation can contain `PagedModel` or use a dedicated model to expose additional information. Carefully consider the final HAL structure so you do not lose `_links`, `_embedded`, or collection relations.
 
-Không nên áp dụng `@JsonIgnore` hoặc custom serializer lên `PagedModel` một cách tùy tiện để ẩn `page`, vì client có thể đang dựa vào metadata đó. Nếu có yêu cầu đổi cấu trúc lớn, hãy xem đó là thay đổi hợp đồng API và kiểm thử tất cả client liên quan.
+Do not arbitrarily apply `@JsonIgnore` or a custom serializer onto `PagedModel` to hide `page`, as clients may rely on that metadata. If major structural changes are required, treat them as breaking API contract changes and test all affected clients.
 
-## 12. Không serialize PageImpl trực tiếp làm hợp đồng API
+## 12. Do not serialize PageImpl directly as an API contract
 
-Một controller có thể trả `Page<Order>` trực tiếp và Jackson có thể serialize một số thuộc tính của implementation đó. Tuy nhiên, cấu trúc này gắn response với chi tiết của Spring Data thay vì một representation hypermedia được thiết kế rõ.
+A controller might return `Page<Order>` directly and Jackson can serialize some properties of that implementation. However, this couples the response to Spring Data internals instead of a deliberately designed hypermedia representation.
 
-Những vấn đề thường gặp:
+Common issues:
 
-- Response có thể lộ cấu trúc nội bộ của `PageImpl`.
-- Không có các relation điều hướng hypermedia phù hợp.
-- Cấu trúc JSON có thể thay đổi theo phiên bản thư viện.
-- Client phải hiểu cấu trúc của Spring Data thay vì hợp đồng API.
-- Khó bổ sung link self, next, prev và relation nghiệp vụ một cách nhất quán.
+- Responses can expose internal details of `PageImpl`.
+- Appropriate hypermedia navigation relations are missing.
+- The JSON structure can change across library versions.
+- Clients must understand Spring Data's structure rather than the API contract.
+- It is difficult to add `self`, `next`, `prev`, and business relations consistently.
 
-Hãy chuyển `Page<T>` thành `PagedModel<D>` bằng `PagedResourcesAssembler` hoặc tạo `PagedModel` thủ công khi có lý do rõ ràng. Cách này giúp định nghĩa hợp đồng công khai độc lập với kiểu kết quả truy vấn.
+Convert `Page<T>` to `PagedModel<D>` using `PagedResourcesAssembler` or create `PagedModel` manually when there is a clear reason. This defines a public contract independent of the query result type.
 
-## 13. Kiểm thử page metadata với MockMvc
+## 13. Testing page metadata with MockMvc
 
-Kiểm thử HTTP xác nhận Jackson và converter đã serialize `PagedModel` đúng media type. Ví dụ:
+HTTP tests verify that Jackson and the converter serialized `PagedModel` in the right media type. Example:
 
 ```java
 mockMvc.perform(get("/orders")
@@ -321,20 +321,20 @@ mockMvc.perform(get("/orders")
     .andExpect(jsonPath("$._embedded.orders").isArray());
 ```
 
-Tên relation `orders` cần khớp relation collection mà ứng dụng cấu hình. Nếu page metadata không xuất hiện, kiểm tra controller có trả `PagedModel` không, request có chọn HAL JSON không và converter hypermedia có được đăng ký không.
+The relation name `orders` should match the collection relation configured by the application. If page metadata does not appear, check whether the controller returns `PagedModel`, the request selects HAL JSON, and the hypermedia converter is registered.
 
-Nên bổ sung kiểm thử cho:
+Additional tests to include:
 
-- Trang đầu, trang giữa và trang cuối.
-- Collection rỗng và collection chỉ có một trang.
-- Filter và sort được giữ trong các link `prev`/`next`.
-- Self link của từng item và self link của collection.
-- URI được sinh đúng sau reverse proxy nếu ứng dụng dùng URI tuyệt đối.
-- Client đọc `page` metadata và theo link để chuyển trang.
+- First page, middle page, and last page.
+- Empty collection and single-page collection.
+- Filters and sorts preserved in `prev`/`next` links.
+- Self links for individual items and self link for the collection.
+- URIs generated correctly behind a reverse proxy if the application uses absolute URIs.
+- Clients reading `page` metadata and following links to change pages.
 
-## 14. Kiểm tra metadata trong unit test
+## 14. Checking metadata in unit tests
 
-Ngoài HTTP test, có thể kiểm tra `PagedModel` trong bộ nhớ trước khi serialize:
+In addition to HTTP tests, `PagedModel` can be verified in memory before serialization:
 
 ```java
 PagedModel.PageMetadata metadata = new PagedModel.PageMetadata(
@@ -349,44 +349,44 @@ assertThat(model.getMetadata().getTotalElements()).isEqualTo(53);
 assertThat(model.getMetadata().getTotalPages()).isEqualTo(3);
 ```
 
-Unit test xác nhận metadata được tạo đúng trong model. Nó không thay thế kiểm thử serialization vì JSON output còn phụ thuộc Jackson module, converter và media type. Hãy dùng cả hai mức test để tách lỗi tạo model khỏi lỗi serialize.
+Unit tests confirm that metadata is constructed accurately in the model. They do not replace serialization tests because JSON output also depends on Jackson modules, converters, and media types. Use both test levels to separate model-building errors from serialization errors.
 
-## 15. Các lỗi thường gặp khi serialize page metadata
+## 15. Common mistakes when serializing page metadata
 
-**Trả `Page<T>` trực tiếp.** Dùng `PagedModel<T>` làm representation công khai để kiểm soát metadata và hypermedia links.
+**Returning `Page<T>` directly.** Use `PagedModel<T>` as the public representation to control metadata and hypermedia links.
 
-**Nhầm chỉ số trang bắt đầu từ 1.** Spring Data mặc định dùng `0` cho trang đầu. Kiểm tra `number` và URI `page` trong response.
+**Confusing 1-based page indexing.** Spring Data defaults to `0` for the first page. Check `number` and the `page` URI parameter in the response.
 
-**Đảo thứ tự tham số PageMetadata.** Constructor nhận `size`, `number`, `totalElements`, `totalPages`. Viết test cho từng trường để phát hiện lỗi.
+**Swapping PageMetadata parameter order.** The constructor takes `size`, `number`, `totalElements`, `totalPages`. Write assertions for each field to catch mistakes.
 
-**Chỉ kiểm tra page mà bỏ qua links.** Metadata không thay thế `prev`, `next` hoặc `self`. Client nên điều hướng theo URI được công bố.
+**Checking only `page` and ignoring links.** Metadata does not replace `prev`, `next`, or `self`. Clients should navigate via advertised URIs.
 
-**Tự tạo ObjectMapper không có module HATEOAS.** Mapper có thể không serialize link và model theo HAL. Hãy dùng converter/cấu hình do Spring quản lý hoặc đăng ký đầy đủ hỗ trợ hypermedia.
+**Creating an ObjectMapper manually without HATEOAS modules.** The mapper may fail to serialize links and models as HAL. Use the Spring-managed converter/configuration or register full hypermedia support.
 
-**Nhầm size với số item thực tế.** Trang cuối có thể ít item hơn `size`; `size` mô tả kích thước trang.
+**Confusing `size` with actual item count.** The last page may have fewer items than `size`; `size` describes the page capacity.
 
-**Cho rằng page metadata chứa filter và sort.** Các tham số này thường được giữ trong link hoặc mô tả riêng, không nằm trong bốn trường metadata cơ bản.
+**Assuming page metadata carries filters and sorts.** Those parameters are typically preserved in links or described separately, not inside the four basic metadata fields.
 
-**Không kiểm thử page rỗng.** Response rỗng vẫn cần tuân theo hợp đồng representation và không có link điều hướng tới trang không tồn tại.
+**Not testing empty pages.** Empty responses still need to conform to the representation contract and omit navigation links to nonexistent pages.
 
-## 16. Bài tập thực hành và tiêu chí hoàn thành
+## 16. Practice exercise and completion criteria
 
-Hãy xây dựng endpoint `GET /orders` có phân trang và serialize metadata bằng Jackson:
+Build a paginated `GET /orders` endpoint and serialize metadata using Jackson:
 
-1. Tạo service trả `Page<Order>` từ Spring Data repository.
-2. Tạo `OrderModelAssembler` chuyển mỗi `Order` thành `EntityModel<OrderView>` có self link.
-3. Dùng `PagedResourcesAssembler.toModel(page, assembler)` trong controller.
-4. Yêu cầu `application/hal+json` và kiểm tra response có `_embedded`, `_links`, `page`.
-5. Xác nhận `size`, `number`, `totalElements`, `totalPages` khớp `Page` nguồn.
-6. Kiểm tra trang đầu, trang giữa, trang cuối và collection rỗng.
-7. Thêm filter và sort, xác nhận các link phân trang giữ query parameter.
-8. Viết unit test cho `PageMetadata` và integration test cho JSON output.
-9. Thử trả trực tiếp `Page<T>` trong một test để quan sát sự khác biệt với `PagedModel`.
-10. Xác nhận client có thể dùng link `next` và `prev` mà không tự ghép URL.
+1. Create a service returning `Page<Order>` from a Spring Data repository.
+2. Create an `OrderModelAssembler` converting each `Order` into an `EntityModel<OrderView>` with a self link.
+3. Use `PagedResourcesAssembler.toModel(page, assembler)` in the controller.
+4. Request `application/hal+json` and verify the response contains `_embedded`, `_links`, and `page`.
+5. Confirm `size`, `number`, `totalElements`, and `totalPages` match the source `Page`.
+6. Test the first page, middle page, last page, and empty collection.
+7. Add filtering and sorting, verifying pagination links preserve query parameters.
+8. Write unit tests for `PageMetadata` and integration tests for JSON output.
+9. Try returning `Page<T>` directly in a test to observe the difference compared to `PagedModel`.
+10. Verify clients can follow `next` and `prev` links without assembling URLs manually.
 
-Bạn đã hiểu cách serialize page metadata khi có thể chuyển `Page<T>` thành `PagedModel`, tạo metadata đúng thứ tự, cấu hình Jackson/HAL converter, đọc được object `page` trong JSON và kiểm thử đồng thời metadata cùng pagination links. Điều đó giúp API công bố thông tin phân trang ổn định, dễ tiêu thụ và ít phụ thuộc vào cấu trúc nội bộ của Spring Data.
+You have mastered serializing page metadata when you can convert `Page<T>` into `PagedModel`, construct metadata in the right parameter order, configure the Jackson/HAL converter, inspect the `page` object in JSON, and test both metadata and pagination links together. This enables your API to expose pagination data that is stable, easy to consume, and decoupled from Spring Data internals.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [Spring HATEOAS Reference Documentation – Paged Resources](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.paged-resources)
 - [PagedModel API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/PagedModel.html)

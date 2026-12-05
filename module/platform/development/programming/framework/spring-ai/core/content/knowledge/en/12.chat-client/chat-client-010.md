@@ -1,58 +1,58 @@
-# Tái sử dụng cấu hình client và tránh chia sẻ trạng thái yêu cầu
+# Reusing Client Configuration and Avoiding Shared Request State
 
-`ChatClient` là API fluent của Spring AI để xây dựng prompt và gọi mô hình chat. Trong ứng dụng Spring Boot, nhiều request thường dùng chung provider, model mặc định, system instruction và các tùy chọn vận hành. Tạo lại client cho từng request vừa lặp cấu hình vừa làm vòng đời tài nguyên khó kiểm soát. Ngược lại, lưu nội dung request hoặc lịch sử hội thoại vào field dùng chung của một service singleton có thể khiến dữ liệu giữa các người dùng bị trộn lẫn khi có request đồng thời.
+`ChatClient` is Spring AI's fluent API for building prompts and invoking chat models. In a Spring Boot application, many requests often share the same provider, default model, system instructions, and operational options. Rebuilding the client for every request duplicates configuration and makes resource lifecycles harder to manage. Conversely, storing request content or conversation history in shared fields of a singleton service can mix data across users under concurrent requests.
 
-Thiết kế phù hợp là tạo `ChatClient` đã cấu hình một lần trong Spring context rồi tái sử dụng; mỗi lần gọi tạo prompt, tham số và dữ liệu hội thoại riêng trong phạm vi request đó. Bài học này giải thích cách tổ chức cấu hình mặc định, tạo nhiều client có mục đích riêng, cô lập trạng thái request và kiểm thử an toàn khi có nhiều lời gọi cùng lúc.
+The proper design is to create a configured `ChatClient` once in the Spring context and reuse it, while each call creates its own prompt, parameters, and conversation data scoped to that request. This lesson explains how to organize default configuration, create multiple purpose-specific clients, isolate request state, and test safety under concurrent calls.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích phần nào của `ChatClient` nên được tái sử dụng và phần nào thuộc từng request.
-- Tạo bean `ChatClient` đã cấu hình trong Spring Boot.
-- Đặt system instruction và `ChatOptions` mặc định tại thời điểm xây dựng client.
-- Dùng `@Qualifier` khi ứng dụng có nhiều client hoặc model.
-- Tạo prompt, tham số và options riêng cho từng lần gọi.
-- Tránh lưu user input, prompt hoặc conversation state trong field mutable của singleton service.
-- Cô lập lịch sử hội thoại theo người dùng/phiên và xử lý request đồng thời.
-- Kiểm thử rằng request của người dùng này không ảnh hưởng request khác.
+- Explain which parts of `ChatClient` should be reused and which belong to each request.
+- Create configured `ChatClient` beans in Spring Boot.
+- Configure default system instructions and `ChatOptions` at client build time.
+- Use `@Qualifier` when an application has multiple clients or models.
+- Create fresh prompts, parameters, and options per call.
+- Avoid storing user input, prompts, or conversation state in mutable fields of singleton services.
+- Isolate conversation history by user/session and handle concurrent requests safely.
+- Write tests proving that one user's request does not affect another's.
 
-## 1. Phân biệt cấu hình client và trạng thái request
+## 1. Distinguishing Client Configuration from Request State
 
-Một ứng dụng thường có những giá trị ổn định trong suốt thời gian chạy:
+An application usually has values that remain stable across its runtime:
 
-- `ChatModel` hoặc provider được chọn cho một tác vụ.
-- System instruction mặc định.
-- `ChatOptions` mặc định như temperature và giới hạn đầu ra.
-- Advisor hoặc cơ chế quan sát được cấu hình chung.
-- Chính sách timeout, retry và các giới hạn vận hành được cấu hình ở tầng provider.
+- The `ChatModel` or provider chosen for a task.
+- Default system instructions.
+- Default `ChatOptions` such as temperature and output limits.
+- Shared advisors or observability hooks.
+- Timeout policies, retry policies, and operational limits configured at the provider layer.
 
-Những giá trị này phù hợp để cấu hình khi khởi tạo bean `ChatClient`.
+These values belong in the initialization of the `ChatClient` bean.
 
-Ngược lại, những dữ liệu sau thay đổi theo từng lần gọi:
+By contrast, the following data changes on every call:
 
-- Câu hỏi hoặc nội dung người dùng gửi.
-- Tham số template như ngôn ngữ, tên tài liệu hoặc loại tác vụ đã được backend xác thực.
-- Các đoạn context được truy xuất cho request hiện tại.
-- Conversation ID và message history của một phiên cụ thể.
-- Tùy chọn được điều chỉnh riêng cho một tác vụ, nếu policy cho phép.
-- `Prompt`, `ChatResponse` và dữ liệu trung gian trong quá trình xử lý.
+- The question or content submitted by the user.
+- Template parameters such as language, document name, or backend-validated task type.
+- Context snippets retrieved for the current request.
+- Conversation ID and message history of a specific session.
+- Options tuned for a specific task, when allowed by policy.
+- `Prompt`, `ChatResponse`, and intermediate processing data.
 
-Không lưu nhóm dữ liệu thứ hai vào field mutable dùng chung trong một bean singleton.
+Never store this second group of data in shared mutable fields of a singleton bean.
 
-| Thành phần | Vòng đời phù hợp | Ví dụ |
+| Component | Appropriate Lifecycle | Example |
 |---|---|---|
-| `ChatClient` đã build | Toàn ứng dụng hoặc một bean được định danh | Client hỏi đáp tài liệu |
-| System instruction mặc định | Cấu hình client | Quy tắc trả lời của trợ lý |
-| `ChatOptions` mặc định | Cấu hình client | Temperature mặc định |
-| Request spec/prompt | Một lần gọi | Câu hỏi và context hiện tại |
-| Conversation ID | Một phiên hội thoại | ID của cuộc trò chuyện đã xác thực |
-| Message history | Một cuộc hội thoại được phân vùng | Các lượt user/assistant của phiên đó |
-| Response | Một lần gọi | Nội dung và usage metadata |
+| Built `ChatClient` | Application-wide or a named bean | Document Q&A client |
+| Default system instruction | Client configuration | Assistant response rules |
+| Default `ChatOptions` | Client configuration | Default temperature |
+| Request spec / prompt | Single call | Current question and context |
+| Conversation ID | Single conversation session | Authenticated conversation ID |
+| Message history | Partitioned conversation | User/assistant turns for that session |
+| Response | Single call | Content and usage metadata |
 
-## 2. Tạo `ChatClient` một lần trong Spring context
+## 2. Creating `ChatClient` Once in the Spring Context
 
-Khi provider starter đã cấu hình `ChatModel`, có thể tạo một bean `ChatClient` trong lớp cấu hình:
+Once the provider starter configures `ChatModel`, you can create a `ChatClient` bean in a configuration class:
 
 ```java
 @Configuration
@@ -62,8 +62,8 @@ public class AiClientConfiguration {
     ChatClient assistantChatClient(ChatModel chatModel) {
         return ChatClient.builder(chatModel)
             .defaultSystem("""
-                Bạn là trợ lý của ứng dụng.
-                Trả lời rõ ràng và nêu rõ khi thiếu dữ kiện.
+                You are an assistant for the application.
+                Answer clearly and state explicitly when facts are missing.
                 """)
             .defaultOptions(ChatOptions.builder()
                 .temperature(0.2)
@@ -74,11 +74,11 @@ public class AiClientConfiguration {
 }
 ```
 
-`ChatClient.builder(chatModel)` tạo builder từ model đã được Spring cấu hình. `defaultSystem(...)` và `defaultOptions(...)` đặt giá trị mặc định cho các request dùng client này. Sau khi gọi `build()`, bean có thể được inject vào nhiều service và tái sử dụng.
+`ChatClient.builder(chatModel)` creates a builder from the Spring-configured model. `defaultSystem(...)` and `defaultOptions(...)` configure defaults for requests using this client. After calling `build()`, the bean can be injected into multiple services and reused.
 
-Tên phương thức hoặc option chi tiết có thể thay đổi theo phiên bản Spring AI/provider. Ví dụ `maxTokens` chỉ minh họa một giới hạn đầu ra; cần kiểm tra option được adapter đang dùng hỗ trợ. Không đưa API key vào builder. Credential, base URL và HTTP client thuộc cấu hình provider của Spring Boot.
+Exact method names or option fields may vary across Spring AI/provider versions. For example, `maxTokens` illustrates an output limit; verify which options your active adapter supports. Do not put API keys into the builder. Credentials, base URLs, and HTTP clients belong to Spring Boot provider configuration.
 
-### Inject client vào service
+### Injecting the Client into a Service
 
 ```java
 @Service
@@ -98,17 +98,17 @@ public class DocumentAnswerService {
 }
 ```
 
-Mỗi lần gọi `prompt()` tạo một request spec mới để bổ sung nội dung của lượt hiện tại. Service không cần tạo lại `ChatClient` hoặc thay đổi cấu hình mặc định.
+Each call to `prompt()` creates a new request spec to add content for the current turn. The service never needs to rebuild `ChatClient` or alter default configuration.
 
-### Vì sao không build client trong mỗi request?
+### Why Not Build the Client on Every Request?
 
-Nếu mỗi lần gọi đều dùng `ChatClient.builder(chatModel)...build()`, cấu hình mặc định có thể bị lặp ở nhiều nơi. Điều đó làm khó kiểm soát khi cần đổi system instruction, options, advisor hoặc cách quan sát. Tạo client tại composition/configuration layer giúp cấu hình tập trung và dễ review.
+If every call runs `ChatClient.builder(chatModel)...build()`, default configuration gets duplicated across multiple places. That makes it harder to keep control when updating system instructions, options, advisors, or observability. Building the client in the composition/configuration layer keeps configuration centralized and easy to review.
 
-Việc build client một lần cũng không có nghĩa phải dùng duy nhất một client cho mọi tác vụ. Nếu các tác vụ cần system policy hoặc model khác nhau, hãy tạo các bean riêng có tên rõ ràng.
+Building the client once also does not mean using only a single client for every task. If tasks require different system policies or models, create separate beans with explicit names.
 
-## 3. Quản lý cấu hình mặc định bằng properties
+## 3. Managing Default Configuration with Properties
 
-Không nên hard-code mọi giá trị trong lớp cấu hình nếu chúng cần thay đổi theo môi trường. Có thể gom các tham số ứng dụng vào `@ConfigurationProperties`:
+Do not hardcode every value in a configuration class if it needs to vary by environment. Group application parameters into `@ConfigurationProperties`:
 
 ```java
 @ConfigurationProperties(prefix = "app.ai.assistant")
@@ -120,18 +120,18 @@ public record AssistantClientProperties(
 ) {}
 ```
 
-Đăng ký properties bằng `@ConfigurationPropertiesScan` ở lớp ứng dụng hoặc `@EnableConfigurationProperties` trong lớp cấu hình.
+Register the properties using `@ConfigurationPropertiesScan` on the application class or `@EnableConfigurationProperties` on a configuration class.
 
 ```yaml
 app:
   ai:
     assistant:
-      system-prompt: "Trả lời bằng tiếng Việt, không suy đoán khi thiếu dữ kiện."
+      system-prompt: "Reply in English, and do not guess when facts are missing."
       temperature: 0.2
       max-output-tokens: 700
 ```
 
-Sau đó dùng properties khi tạo client:
+Then use those properties when creating the client:
 
 ```java
 @Configuration
@@ -154,11 +154,11 @@ public class AiClientConfiguration {
 }
 ```
 
-Các giá trị số chỉ mang tính minh họa. Miền giá trị và cách diễn giải của temperature hoặc giới hạn token phụ thuộc model/provider. Nếu provider có namespace cấu hình riêng cho model, API key và endpoint, hãy giữ các giá trị đó trong cấu hình provider tương ứng.
+Numeric values are only illustrative. Value ranges and interpretation of temperature or token limits depend on the model/provider. If the provider has its own configuration namespace for model, API key, and endpoint, keep those settings in the corresponding provider configuration.
 
-## 4. Nhiều client cho nhiều tác vụ
+## 4. Multiple Clients for Multiple Tasks
 
-Một ứng dụng có thể có client cho hỏi đáp tài liệu, phân loại ticket và tóm tắt. Mỗi client có thể dùng model, system instruction hoặc options mặc định khác nhau.
+An application may have separate clients for document Q&A, ticket classification, and summarization. Each client can use a different model, system instruction, or default options.
 
 ```java
 @Configuration
@@ -168,7 +168,7 @@ public class AiClientConfiguration {
     ChatClient summaryChatClient(
             @Qualifier("summaryChatModel") ChatModel model) {
         return ChatClient.builder(model)
-            .defaultSystem("Tóm tắt tài liệu, giữ lại dữ kiện quan trọng.")
+            .defaultSystem("Summarize the document, preserving important facts.")
             .defaultOptions(ChatOptions.builder()
                 .temperature(0.2)
                 .maxTokens(900)
@@ -180,7 +180,7 @@ public class AiClientConfiguration {
     ChatClient classificationChatClient(
             @Qualifier("classificationChatModel") ChatModel model) {
         return ChatClient.builder(model)
-            .defaultSystem("Phân loại theo tập nhãn đã được cung cấp.")
+            .defaultSystem("Classify according to the provided label set.")
             .defaultOptions(ChatOptions.builder()
                 .temperature(0.0)
                 .maxTokens(120)
@@ -190,9 +190,9 @@ public class AiClientConfiguration {
 }
 ```
 
-Đây là ví dụ wiring cho ứng dụng đã khai báo hai bean `ChatModel` tương ứng. Nếu chỉ có một model, không cần tạo các qualifier giả. Tên qualifier phải khớp bean thực tế; nếu thiếu bean, Spring sẽ báo lỗi khi khởi tạo context.
+This illustrates wiring for an application that has already declared the two corresponding `ChatModel` beans. If there is only one model, do not invent artificial qualifiers. Qualifier names must match actual beans; if a bean is missing, Spring fails during context startup.
 
-Service sử dụng đúng client:
+A service injects the intended client:
 
 ```java
 @Service
@@ -206,13 +206,13 @@ public class TicketClassificationService {
 }
 ```
 
-Việc chọn client nên do cấu hình backend quyết định theo tác vụ. Không nhận tên bean, provider hoặc model ID tùy ý từ request công khai.
+Client selection should be decided by backend configuration per task. Never accept arbitrary bean names, providers, or model IDs from public requests.
 
-## 5. Giữ dữ liệu request trong phạm vi từng lời gọi
+## 5. Scoping Request Data to Each Invocation
 
-Một service Spring thường là singleton. Nhiều request có thể gọi cùng một instance đồng thời. Vì vậy, field của service chỉ nên chứa dependency ổn định như `ChatClient`, repository hoặc properties bất biến.
+A Spring service is normally a singleton. Multiple requests can invoke the same instance concurrently. Therefore, service fields should hold only stable dependencies such as `ChatClient`, repositories, or immutable properties.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
 @Service
@@ -234,9 +234,9 @@ public class UnsafeAssistantService {
 }
 ```
 
-Nếu hai thread gọi `answer()` cùng lúc, thread thứ hai có thể ghi đè `currentQuestion` trước khi thread thứ nhất đọc giá trị. Kết quả là request có thể nhận câu hỏi của người khác.
+If two threads call `answer()` simultaneously, the second thread can overwrite `currentQuestion` before the first thread reads it. As a result, a request may end up answering someone else's question.
 
-Phiên bản an toàn giữ dữ liệu trong biến cục bộ:
+The safe version keeps data in local variables:
 
 ```java
 @Service
@@ -251,7 +251,7 @@ public class AssistantService {
         String validatedQuestion = validate(question);
 
         return chatClient.prompt()
-            .user(user -> user.text("Câu hỏi: {question}")
+            .user(user -> user.text("Question: {question}")
                 .param("question", validatedQuestion))
             .call()
             .content();
@@ -266,34 +266,34 @@ public class AssistantService {
 }
 ```
 
-`validatedQuestion` chỉ tồn tại trong lần gọi phương thức đó. `ChatClient` được tái sử dụng, còn request spec và dữ liệu động được tạo riêng cho từng lời gọi.
+`validatedQuestion` exists only for that method invocation. `ChatClient` is reused, while the request spec and dynamic data are created fresh for every call.
 
-### Những đối tượng không nên lưu trong field dùng chung
+### Objects That Should Not Be Stored in Shared Fields
 
-- User input hoặc nội dung tài liệu của request hiện tại.
-- `Prompt`, request spec của `ChatClient` hoặc builder đang được cấu hình dở.
-- Danh sách message có thể bị thêm/xóa trong từng request.
-- Map tham số template được tái sử dụng và sửa đổi giữa các request.
-- `ChatResponse` hoặc kết quả tạm thời của người dùng trước.
-- Conversation ID hoặc message history của phiên hiện tại.
+- User input or document content from the current request.
+- `Prompt`, `ChatClient` request specs, or partially configured builders.
+- Message lists that may be mutated per request.
+- Template parameter maps reused and mutated across requests.
+- `ChatResponse` or intermediate results from a previous user.
+- Current session's conversation ID or message history.
 
-Nếu cần giữ cấu hình, dùng properties bất biến hoặc object được tạo xong trước khi publish bean. Nếu cần giữ lịch sử, dùng kho memory có phân vùng theo conversation/user thay vì field trong singleton.
+If configuration must be held, use immutable properties or objects fully constructed before publishing the bean. If history must be stored, use a memory store partitioned by conversation/user rather than singleton fields.
 
-## 6. Không sửa builder dùng chung trong lúc xử lý request
+## 6. Do Not Mutate a Shared Builder While Handling Requests
 
-`ChatClient.Builder` là đối tượng dùng để cấu hình client. Hãy hoàn tất cấu hình và gọi `build()` ở giai đoạn khởi tạo bean. Không giữ builder trong service rồi thay `defaultSystem`, `defaultOptions` hoặc model cho từng request.
+`ChatClient.Builder` is an object meant for configuring a client. Finish configuration and call `build()` during bean initialization. Never keep a builder in a service and change `defaultSystem`, `defaultOptions`, or the model per request.
 
-Ví dụ thiết kế cần tránh:
+Design pattern to avoid:
 
 ```java
-// Không nên: thay đổi cấu hình builder dùng chung theo request.
+// Avoid: mutating shared builder configuration per request.
 sharedBuilder.defaultSystem(request.systemPrompt());
 ChatClient client = sharedBuilder.build();
 ```
 
-Hai request đồng thời có thể can thiệp vào trạng thái builder và khiến request dùng nhầm cấu hình. Ngoài ra, việc cho request công khai thay đổi system prompt có thể mở đường để người dùng sửa policy của ứng dụng.
+Two concurrent requests can interfere with builder state and cause a request to use the wrong configuration. Furthermore, letting public requests alter the system prompt opens a path for users to modify application policy.
 
-Nếu một tác vụ cần options riêng, tạo `ChatOptions` mới trong phương thức và gắn vào request spec:
+If a task requires custom options, build a new `ChatOptions` instance inside the method and attach it to the request spec:
 
 ```java
 public String summarize(String document, int outputLimit) {
@@ -303,7 +303,7 @@ public String summarize(String document, int outputLimit) {
         .build();
 
     return chatClient.prompt()
-        .user(user -> user.text("Tóm tắt tài liệu sau: {document}")
+        .user(user -> user.text("Summarize the following document: {document}")
             .param("document", document))
         .options(requestOptions)
         .call()
@@ -311,43 +311,43 @@ public String summarize(String document, int outputLimit) {
 }
 ```
 
-`outputLimit` cần được kiểm tra với giới hạn mà backend cho phép trước khi tạo options. Cách kết hợp options mặc định và options theo request có thể phụ thuộc phiên bản Spring AI/provider; hãy kiểm thử giá trị hiệu lực cuối cùng thay vì giả định mọi option đều được ghi đè theo cùng một cách.
+`outputLimit` must be checked against backend-permitted bounds before constructing options. How default options merge with per-request options can depend on the Spring AI/provider version; test the final effective values rather than assuming every option overrides identically.
 
-## 7. Cô lập lịch sử hội thoại
+## 7. Isolating Conversation History
 
-Tái sử dụng `ChatClient` không có nghĩa chia sẻ lịch sử giữa mọi người dùng. Lịch sử phải được lưu và truy xuất theo một định danh hội thoại đã được xác thực.
+Reusing `ChatClient` does not mean sharing history across all users. History must be stored and retrieved under an authenticated conversation identifier.
 
-Một luồng phù hợp:
+An appropriate flow:
 
-1. Backend xác thực người dùng và xác định tenant/phiên hội thoại.
-2. Tạo hoặc kiểm tra quyền với conversation ID.
-3. Lấy lịch sử chỉ thuộc conversation đó.
-4. Chọn các message cần thiết và giới hạn token.
-5. Tạo prompt cho request hiện tại bằng client dùng chung.
-6. Lưu message và kết quả vào đúng conversation sau khi xử lý thành công.
+1. The backend authenticates the user and identifies the tenant/conversation session.
+2. Create or authorize access to the conversation ID.
+3. Retrieve history belonging strictly to that conversation.
+4. Select needed messages and enforce token limits.
+5. Build the prompt for the current request using the shared client.
+6. Persist the messages and result to the right conversation after processing succeeds.
 
-Không dùng một biến `currentConversationId` trong service singleton. Cũng không dùng một conversation ID cố định cho mọi request nếu advisor hoặc memory dùng ID đó để tải lịch sử.
+Do not use a `currentConversationId` field in a singleton service. Likewise, do not use a hardcoded conversation ID across all requests if an advisor or memory store uses that ID to load history.
 
-Nếu sử dụng chat memory advisor của Spring AI, truyền conversation ID theo từng request qua cơ chế được phiên bản đang dùng hỗ trợ. ID cần được lấy từ ngữ cảnh đã xác thực, không tin trực tiếp một ID do client gửi mà chưa kiểm tra quyền. Cấu hình advisor có thể được tái sử dụng, nhưng tham số conversation phải riêng cho mỗi lời gọi.
+If using Spring AI's chat memory advisor, pass the conversation ID per request through the mechanism supported by your version. Derive the ID from authenticated context—never blindly trust a client-supplied ID without authorization checks. Advisor configuration can be reused, but conversation parameters must be per-call.
 
-### Không nhầm memory với client configuration
+### Do Not Confuse Memory with Client Configuration
 
-Client configuration mô tả cách gọi model. Memory lưu message của các cuộc hội thoại. Hai phần có vòng đời khác nhau:
+Client configuration describes how to invoke the model. Memory stores messages across conversations. The two have different lifecycles:
 
-- `ChatClient` có thể là bean singleton.
-- Advisor có thể được cấu hình cùng client nếu nó không chứa trạng thái request dùng chung có thể thay đổi.
-- Conversation ID và history thuộc từng phiên.
-- Kho memory phải phân vùng dữ liệu và áp dụng quyền truy cập.
+- `ChatClient` can be a singleton bean.
+- An advisor can be configured alongside the client as long as it holds no mutable shared request state.
+- Conversation IDs and history belong to individual sessions.
+- The memory store must partition data and enforce access control.
 
-Giới hạn số message không bảo đảm giới hạn token; cần kiểm soát cả độ dài nội dung khi dựng prompt.
+Limiting message count does not guarantee token limits; also control content length when building prompts.
 
-## 8. Xử lý request đồng thời và reactive flow
+## 8. Handling Concurrent Requests and Reactive Flows
 
-Trong môi trường web, nhiều request có thể được xử lý đồng thời trên cùng service và cùng `ChatClient`. Thiết kế không trạng thái ở tầng service giúp tránh race condition và rò rỉ dữ liệu.
+In a web environment, many requests can execute concurrently on the same service and the same `ChatClient`. Stateless service design prevents race conditions and data leaks.
 
-Với Reactor, giữ dữ liệu cần thiết trong biến cục bộ hoặc truyền tường minh qua chuỗi reactive. Không dùng `ThreadLocal` để giữ user ID, conversation ID hoặc prompt context nếu luồng có thể chuyển thread. Nếu cần truyền metadata xuyên suốt reactive pipeline, dùng Reactor Context hoặc cơ chế context propagation phù hợp.
+With Reactor, keep required data in local variables or pass it explicitly through the reactive chain. Do not use `ThreadLocal` to hold user IDs, conversation IDs, or prompt context if execution can hop threads. When metadata must travel across a reactive pipeline, use Reactor `Context` or an appropriate context propagation mechanism.
 
-Ví dụ streaming:
+Streaming example:
 
 ```java
 public Flux<String> streamAnswer(String question) {
@@ -360,84 +360,84 @@ public Flux<String> streamAnswer(String question) {
 }
 ```
 
-Mỗi lần gọi `streamAnswer` tạo một request spec riêng và trả về publisher của request đó. Không lưu `Flux` của một người dùng vào field để chia sẻ cho người dùng khác. Cần để cancellation và lỗi truyền đúng tới subscriber, đồng thời không coi stream bị ngắt là kết quả hoàn tất.
+Each call to `streamAnswer` creates an isolated request spec and returns that request's publisher. Never store one user's `Flux` in a field to share with another user. Allow cancellation and errors to propagate properly to the subscriber, and never treat an interrupted stream as a completed result.
 
-### Giới hạn tải vẫn cần được quản lý
+### Load Limits Still Must Be Managed
 
-Client dùng chung không tự giới hạn số request đang chạy. Nếu provider có rate limit hoặc ứng dụng có ngân sách concurrency, cần cấu hình giới hạn ở tầng phù hợp như rate limiter, bulkhead, semaphore hoặc gateway. Không giải quyết tải đồng thời bằng cách dùng chung một mutable request object hoặc khóa toàn bộ service nếu không có lý do cụ thể.
+A shared client does not automatically cap concurrent in-flight requests. If the provider enforces rate limits or the application has a concurrency budget, configure limits at the appropriate layer using a rate limiter, bulkhead, semaphore, or gateway. Do not attempt to manage concurrent load by sharing a mutable request object or locking the entire service without a specific reason.
 
-## 9. Kiểm thử khả năng tái sử dụng và cô lập trạng thái
+## 9. Testing Reusability and State Isolation
 
-### Kiểm thử cấu hình mặc định
+### Testing Default Configuration
 
-Kiểm tra bean được tạo đúng model, system instruction, options mặc định và advisor. Nếu có nhiều client, xác nhận qualifier nối đúng client với service tương ứng.
+Verify that beans are created with the expected model, system instructions, default options, and advisors. When multiple clients exist, confirm qualifiers wire the right client to each service.
 
-### Kiểm thử request độc lập
+### Testing Request Independence
 
-Gọi service với hai input khác nhau và capture `Prompt` được gửi tới `ChatModel`. Xác nhận mỗi prompt chứa đúng input của nó và không có dữ liệu từ request còn lại.
+Invoke the service with two different inputs and capture the `Prompt` sent to `ChatModel`. Verify each prompt contains only its own input and zero data from the other request.
 
-Ví dụ ý tưởng với Mockito:
+Conceptual example using Mockito:
 
 ```java
 ArgumentCaptor<Prompt> promptCaptor = ArgumentCaptor.forClass(Prompt.class);
 
-service.answer("Câu hỏi A");
-service.answer("Câu hỏi B");
+service.answer("Question A");
+service.answer("Question B");
 
 verify(chatModel, times(2)).call(promptCaptor.capture());
 List<Prompt> prompts = promptCaptor.getAllValues();
 
-assertThat(prompts.get(0)).containsUserText("Câu hỏi A");
-assertThat(prompts.get(1)).containsUserText("Câu hỏi B");
+assertThat(prompts.get(0)).containsUserText("Question A");
+assertThat(prompts.get(1)).containsUserText("Question B");
 ```
 
-`containsUserText(...)` ở đây là hàm trợ giúp giả định của test để minh họa ý tưởng; có thể thay bằng cách đọc message list từ `Prompt` theo API thực tế. Cần kiểm tra thêm rằng prompt thứ nhất không chứa dữ liệu của B và prompt thứ hai không chứa dữ liệu của A.
+`containsUserText(...)` here is a hypothetical test helper to illustrate the idea; replace it by inspecting the message list from `Prompt` using the actual API. Also assert that the first prompt contains no data from B and the second prompt contains no data from A.
 
-### Kiểm thử đồng thời
+### Concurrency Testing
 
-Dùng executor hoặc công cụ test concurrency để gửi nhiều request cùng lúc với dữ liệu đánh dấu khác nhau. Mock `ChatModel` có thể giữ lại các prompt nhận được rồi trả response tương ứng. Xác nhận không có request nào nhận nhầm input, conversation ID hoặc kết quả.
+Use an executor or concurrency test utility to submit multiple simultaneous requests with distinct marker payloads. A mock `ChatModel` can record received prompts and return corresponding responses. Confirm no request receives another request's input, conversation ID, or result.
 
-Không chỉ kiểm thử tuần tự; race condition thường chỉ xuất hiện khi các lời gọi chồng lấp thời gian.
+Do not test only sequentially; race conditions typically surface only when calls overlap in time.
 
-### Kiểm thử conversation isolation
+### Testing Conversation Isolation
 
-Tạo hai conversation thuộc hai người dùng hoặc tenant khác nhau, lưu message riêng và gửi request tiếp theo cho từng conversation. Xác nhận mỗi prompt chỉ nhận lịch sử được phép. Thử cả trường hợp người dùng đoán hoặc gửi conversation ID của người khác; backend phải từ chối hoặc không trả lịch sử đó.
+Create two conversations belonging to two different users or tenants, save separate messages, and send follow-up requests for each conversation. Verify each prompt receives only authorized history. Also test cases where a user guesses or sends someone else's conversation ID; the backend must reject it or withhold that history.
 
-### Kiểm thử streaming và cancellation
+### Testing Streaming and Cancellation
 
-Xác nhận mỗi subscriber nhận đúng stream của request, cancellation không làm ảnh hưởng request khác và lỗi của một stream không kết thúc publisher của request khác. Không dùng một mutable buffer dùng chung để ghép nội dung từ nhiều stream.
+Verify each subscriber receives only its request's stream, cancellation does not disrupt other requests, and an error on one stream does not terminate another request's publisher. Never use a shared mutable buffer to assemble content from multiple streams.
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-| Lỗi | Hậu quả | Cách điều chỉnh |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Tạo `ChatClient` trong mỗi request | Cấu hình lặp và khó quản lý vòng đời | Build bean tại configuration layer |
-| Thay đổi `ChatClient.Builder` dùng chung | Request đồng thời có thể nhận cấu hình sai | Chỉ cấu hình builder lúc khởi tạo |
-| Lưu user input trong field singleton | Dữ liệu request có thể ghi đè lẫn nhau | Dùng biến cục bộ theo lần gọi |
-| Lưu `Prompt` hoặc request spec trong field | Request có thể chia sẻ dữ liệu động | Tạo prompt/spec mới trong mỗi phương thức |
-| Dùng conversation ID cố định | Lịch sử nhiều người dùng bị trộn | Dùng ID được xác thực cho từng conversation |
-| Dùng ThreadLocal trong reactive pipeline | Context có thể mất hoặc gắn sai thread | Truyền tường minh hoặc dùng Reactor Context |
-| Dùng chung mutable list/map cho template | Tham số có thể thay đổi giữa lúc render | Tạo collection riêng hoặc immutable per request |
-| Cho client tự chọn model tùy ý | Có thể truy cập model hoặc chi phí ngoài policy | Ánh xạ tác vụ sang client/model được phê duyệt |
-| Cho rằng singleton tự giới hạn concurrency | Có thể vượt rate limit hoặc quá tải | Dùng giới hạn tải và rate control riêng |
+| Building `ChatClient` on every request | Duplicated config and hard-to-manage lifecycles | Build the bean in the configuration layer |
+| Mutating a shared `ChatClient.Builder` | Concurrent requests can receive wrong configuration | Configure the builder only at initialization |
+| Storing user input in a singleton field | Request data can overwrite each other | Use local variables per invocation |
+| Storing `Prompt` or request spec in a field | Requests can share dynamic data | Create a fresh prompt/spec inside each method |
+| Using a hardcoded conversation ID | Multiple users' histories get mixed together | Use an authenticated ID per conversation |
+| Using `ThreadLocal` in a reactive pipeline | Context can be lost or attached to the wrong thread | Pass explicitly or use Reactor `Context` |
+| Sharing a mutable list/map for templates | Parameters can mutate mid-render | Create dedicated or immutable collections per request |
+| Letting clients pick arbitrary models | Access to unapproved models or unexpected costs | Map tasks to approved clients/models |
+| Assuming a singleton caps concurrency automatically | Can exceed rate limits or overload the system | Apply dedicated load limits and rate controls |
 
-## 11. Quy trình triển khai
+## 11. Implementation Workflow
 
-Khi thêm `ChatClient` vào ứng dụng Spring AI, có thể làm theo thứ tự:
+When adding `ChatClient` to a Spring AI application, follow this order:
 
-1. Xác định các nhóm tác vụ và model/provider cần dùng.
-2. Định nghĩa system instruction, options và advisor mặc định cho từng client.
-3. Tạo bean `ChatClient` trong lớp cấu hình bằng model đã được Spring inject.
-4. Dùng tên bean và `@Qualifier` nếu có nhiều client.
-5. Inject client vào service qua constructor.
-6. Tạo prompt, template parameters và request options mới trong từng lần gọi.
-7. Giữ lịch sử trong memory store có phân vùng theo conversation/user.
-8. Tránh field mutable, builder mutation và ThreadLocal cho dữ liệu request.
-9. Kiểm thử request độc lập, đồng thời, conversation isolation và cancellation.
-10. Theo dõi concurrency, latency, usage và lỗi; không ghi nội dung nhạy cảm vào log.
+1. Identify task groups and required models/providers.
+2. Define default system instructions, options, and advisors for each client.
+3. Create `ChatClient` beans in a configuration class using Spring-injected models.
+4. Use bean names and `@Qualifier` when multiple clients exist.
+5. Inject clients into services via constructors.
+6. Create fresh prompts, template parameters, and request options on every call.
+7. Keep history in a memory store partitioned by conversation/user.
+8. Avoid mutable fields, builder mutation, and `ThreadLocal` for request data.
+9. Test request independence, concurrency, conversation isolation, and cancellation.
+10. Monitor concurrency, latency, usage, and errors; never log sensitive content.
 
-## Kết luận
+## Conclusion
 
-`ChatClient` đã được cấu hình có thể được tạo một lần trong Spring context và tái sử dụng qua nhiều request. System instruction, options mặc định, model và advisor thuộc cấu hình client; câu hỏi, tham số template, prompt, conversation ID và message history thuộc từng lần gọi hoặc từng phiên hội thoại.
+A configured `ChatClient` can be created once in the Spring context and reused across requests. System instructions, default options, models, and advisors belong to client configuration; questions, template parameters, prompts, conversation IDs, and message history belong to each invocation or conversation session.
 
-Giữ service singleton không trạng thái, không sửa builder dùng chung trong lúc xử lý request, tạo request spec và dữ liệu động riêng cho mỗi lời gọi, đồng thời phân vùng memory theo conversation đã xác thực. Cách tổ chức này giúp tận dụng cấu hình client dùng chung mà vẫn bảo vệ tính riêng tư và tính đúng đắn khi nhiều người dùng gọi model đồng thời.
+Keep singleton services stateless, never mutate shared builders while processing requests, create fresh request specs and dynamic data per call, and partition memory by authenticated conversation. This structure lets you reuse shared client configuration while protecting privacy and correctness when many users call the model concurrently.

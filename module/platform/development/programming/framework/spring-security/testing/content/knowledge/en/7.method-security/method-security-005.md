@@ -1,57 +1,57 @@
-# @PreFilter, @PostFilter và dữ liệu được giữ hoặc loại bỏ
+# @PreFilter, @PostFilter, and Retained or Removed Data
 
-## 1. Bài toán: một lời gọi xử lý nhiều đối tượng với quyền khác nhau
+## 1. The Problem: One Call Processing Multiple Objects with Different Permissions
 
-Trong chương **Bảo mật phương thức** của module **SPRING_SECURITY_TESTING**, người học kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng spring-security-test trên ứng dụng Servlet và Reactive. Ngoài việc quyết định một lời gọi có được thực hiện hay không, ứng dụng còn cần lọc từng phần tử trong một tập dữ liệu.
+In the **Method Security** chapter of the **SPRING_SECURITY_TESTING** module, learners verify authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive applications. Beyond deciding whether a call is allowed to run, an application sometimes needs to filter individual elements in a dataset.
 
-Ví dụ một người dùng gửi danh sách tài liệu để xử lý hàng loạt. Một số tài liệu thuộc người đó, số khác thuộc người dùng khác. Hoặc service truy vấn nhiều tài liệu và chỉ một phần trong đó được phép hiển thị cho principal hiện tại. Nếu chính sách cần **giữ phần tử hợp lệ và loại phần tử không hợp lệ**, Spring Security cung cấp:
+For instance, a user submits a list of documents for batch processing. Some documents belong to that user, while others belong to someone else. Or a service queries multiple documents and only a subset may be shown to the current principal. When a policy needs to **keep valid elements and remove invalid ones**, Spring Security provides:
 
-- **@PreFilter**: đánh giá từng phần tử của tham số collection trước khi thân phương thức chạy.
-- **@PostFilter**: đánh giá từng phần tử của giá trị trả về sau khi thân phương thức đã chạy.
+- **`@PreFilter`**: evaluates each element of a collection parameter before the method body runs.
+- **`@PostFilter`**: evaluates each element of the return value after the method body has executed.
 
-Hai annotation này thực hiện lọc theo biểu thức SpEL. Biến **filterObject** đại diện cho phần tử đang được xét; biểu thức thường dùng **authentication.name**, authority hoặc gọi một policy bean.
+Both annotations filter using SpEL expressions. The **`filterObject`** variable represents the element currently being evaluated; expressions typically use **`authentication.name`**, authorities, or a policy bean call.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lọc tham số đầu vào và lọc kết quả trả về với kiểm tra quyền trên toàn bộ lời gọi.
-- Viết **@PreFilter** cho collection đầu vào, chỉ định **filterTarget** khi có nhiều tham số collection.
-- Viết **@PostFilter** cho collection trả về và hiểu cách xử lý **Map.Entry**, array và stream.
-- Kiểm thử dữ liệu được giữ, bị loại, tập rỗng và nhiều principal bằng **@WithMockUser**.
-- Dùng MockMvc và WebTestClient để kiểm tra đường đi HTTP trong Servlet và Reactive.
-- Nhận diện rủi ro khi lọc dữ liệu trong bộ nhớ, xử lý batch một phần, collection không phù hợp và tác dụng phụ đã xảy ra trước khi **@PostFilter** hoàn tất.
+- Distinguish input/output element filtering from whole-invocation authorization checks.
+- Write **`@PreFilter`** for input collections and specify **`filterTarget`** when there are multiple collection parameters.
+- Write **`@PostFilter`** for returned collections and understand how **`Map.Entry`**, arrays, and streams are handled.
+- Test retained data, removed data, empty sets, and multiple principals using **`@WithMockUser`**.
+- Use `MockMvc` and `WebTestClient` to verify HTTP paths in Servlet and Reactive applications.
+- Recognize the risks of in-memory filtering, partial batch processing, unsuitable collections, and side effects occurring before **`@PostFilter`** finishes.
 
-> **Phiên bản và kiểu dữ liệu:** Ví dụ chính dùng Spring Security 6.x, Spring Boot 3.x, Java và JUnit 5. Reference Guide 6.5 liệt kê collection, map, array và stream cho các cơ chế lọc; riêng Javadoc PreFilter 6.5.11 mô tả filter target là một Collection khác null, hỗ trợ remove, và ghi rõ không hỗ trợ array. Để có ví dụ ổn định, phần Servlet dùng collection cho **@PreFilter**; hãy đối chiếu Javadoc của đúng phiên bản đã resolve trước khi dùng container khác. **@PostFilter** trong Reference Guide có ví dụ cho collection, map, array và stream còn đang mở.
+> **Versions and data types:** The main examples use Spring Security 6.x, Spring Boot 3.x, Java, and JUnit 5. Reference Guide 6.5 lists collections, maps, arrays, and streams for filtering mechanisms; specifically, the `PreFilter` 6.5.11 Javadoc describes the filter target as a non-null `Collection` supporting `remove`, and explicitly notes that arrays are not supported. For stable examples, the Servlet section uses collections for **`@PreFilter`**; verify the Javadoc of your exact resolved version before using other containers. **`@PostFilter`** in the Reference Guide includes examples for collections, maps, arrays, and open streams.
 
-## 2. Lọc từng phần tử khác với từ chối toàn bộ lời gọi
+## 2. Filtering Individual Elements vs. Denying the Whole Call
 
-Hãy phân biệt ba mức quyết định:
+Distinguish three levels of decision-making:
 
-| Cơ chế | Thời điểm | Kết quả khi một phần tử không đạt điều kiện |
+| Mechanism | Timing | Outcome when an element fails the condition |
 |---|---|---|
-| **@PreAuthorize** | Trước khi thân phương thức chạy | Từ chối toàn bộ lời gọi; phương thức không chạy. |
-| **@PreFilter** | Trước khi thân phương thức chạy | Loại phần tử không đạt điều kiện khỏi tham số được lọc; phương thức vẫn chạy với các phần tử còn lại. |
-| **@PostFilter** | Sau khi thân phương thức trả kết quả | Loại phần tử không đạt điều kiện khỏi kết quả gửi cho caller; phương thức đã chạy. |
+| **`@PreAuthorize`** | Before the method body runs | Denies the entire call; the method does not run. |
+| **`@PreFilter`** | Before the method body runs | Removes non-matching elements from the filtered parameter; the method still runs with the remaining elements. |
+| **`@PostFilter`** | After the method returns a result | Removes non-matching elements from the result returned to the caller; the method has already run. |
 
-Luồng khái quát:
+High-level flow:
 
 ~~~mermaid
 flowchart TD
-    A["Caller gửi danh sách"] --> B["Spring method-security proxy"]
-    B --> C["@PreFilter: xét filterObject từng phần tử"]
-    C --> D["Danh sách đầu vào đã lọc"]
-    D --> E["Chạy thân phương thức"]
-    E --> F["Danh sách kết quả"]
-    F --> G["@PostFilter: xét filterObject từng phần tử"]
-    G --> H["Chỉ trả các phần tử được giữ"]
+    A["Caller sends list"] --> B["Spring method-security proxy"]
+    B --> C["@PreFilter: evaluate filterObject per element"]
+    C --> D["Filtered input list"]
+    D --> E["Execute method body"]
+    E --> F["Result list"]
+    F --> G["@PostFilter: evaluate filterObject per element"]
+    G --> H["Return only retained elements"]
 ~~~
 
-Ví dụ principal Alice gửi ba tài liệu: doc-1 của Alice, doc-2 của Bob và doc-3 của Alice. Với biểu thức **filterObject.owner == authentication.name**, **@PreFilter** đưa doc-1 và doc-3 vào phương thức; doc-2 bị loại. Nếu phương thức trả về cả tài liệu Alice và Bob, **@PostFilter** chỉ đưa tài liệu Alice về caller.
+For example, principal Alice submits three documents: `doc-1` owned by Alice, `doc-2` owned by Bob, and `doc-3` owned by Alice. With **`filterObject.owner == authentication.name`**, **`@PreFilter`** passes `doc-1` and `doc-3` into the method; `doc-2` is removed. If the method returns both Alice's and Bob's documents, **`@PostFilter`** sends only Alice's documents back to the caller.
 
-Điểm quan trọng: hai annotation **không tự động ném AccessDeniedException chỉ vì có một phần tử bị loại**. Nếu tất cả phần tử bị loại, phương thức có thể vẫn chạy với collection rỗng hoặc caller nhận collection rỗng. Khi nghiệp vụ yêu cầu “chỉ cần một phần tử sai quyền là từ chối toàn bộ batch”, hãy dùng kiểm tra toàn bộ đầu vào bằng policy/validator phù hợp và chủ động ném lỗi nghiệp vụ hoặc từ chối authorization; không coi **@PreFilter** là cơ chế all-or-nothing.
+Important point: neither annotation **automatically throws `AccessDeniedException` just because an element is removed**. If every element is removed, the method can still run with an empty collection, or the caller receives an empty collection. When business rules require "rejecting the whole batch if even one element is unauthorized," validate the entire input upfront with an appropriate policy/validator and explicitly throw a business error or deny authorization; do not treat **`@PreFilter`** as an all-or-nothing mechanism.
 
-## 3. Điều kiện để annotation được thực thi
+## 3. Conditions for the Annotations to Execute
 
-Trong ứng dụng Servlet, bật method security bằng một class cấu hình được Spring nạp:
+In a Servlet application, enable method security via a configuration class loaded by Spring:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -63,56 +63,56 @@ public class MethodSecurityConfig {
 }
 ~~~
 
-**@EnableMethodSecurity** kích hoạt các interceptor cho **@PreAuthorize**, **@PostAuthorize**, **@PreFilter** và **@PostFilter** theo cấu hình mặc định hiện đại. Spring Boot Starter Security tự nó không tự bật method-level authorization.
+**`@EnableMethodSecurity`** activates interceptors for **`@PreAuthorize`**, **`@PostAuthorize`**, **`@PreFilter`**, and **`@PostFilter`** under modern default configuration. Spring Boot Starter Security alone does not automatically enable method-level authorization.
 
-Service cần là Spring bean và caller cần gọi qua tham chiếu bean do Spring inject. Ví dụ sau bỏ qua proxy nên không có gì đảm bảo lọc được áp dụng:
+The service must be a Spring bean, and callers must invoke it via a Spring-injected bean reference. The example below bypasses the proxy, so there is no guarantee filtering will apply:
 
 ~~~java
 DocumentService service = new DocumentService();
 service.processBatch(documents);
 ~~~
 
-Tương tự, lời gọi nội bộ **this.processBatch(...)** trong cùng bean có thể bỏ qua Spring AOP proxy. Hãy kiểm tra bằng cách inject service vào test context và gọi qua bean thật. Nếu chỉ viết unit test cho phương thức Java trực tiếp, test đó không chứng minh method-security interceptor đã hoạt động.
+Similarly, an internal **`this.processBatch(...)`** call within the same bean can bypass the Spring AOP proxy. Verify by injecting the service into the test context and calling the real bean. Calling a Java method directly in a plain unit test does not prove the method-security interceptor is working.
 
-## 4. filterObject và biểu thức SpEL
+## 4. `filterObject` and SpEL Expressions
 
-**filterObject** là biến đặc biệt đại diện cho phần tử hiện tại đang được kiểm tra. Với một collection các tài liệu:
+**`filterObject`** is the special variable representing the current element under evaluation. For a collection of documents:
 
 ~~~java
 @PreFilter("filterObject.owner == authentication.name")
 public List<Document> processBatch(List<Document> documents) {
-    // Chỉ nhận các document có owner trùng principal.
+    // Receives only documents whose owner matches the principal.
     return new ArrayList<>(documents);
 }
 ~~~
 
-Với mỗi phần tử, Spring đánh giá **filterObject.owner == authentication.name**. Nếu biểu thức đúng, phần tử được giữ; nếu sai, phần tử bị loại. **owner** ở đây là JavaBean property có getter **getOwner()**.
+For each element, Spring evaluates **`filterObject.owner == authentication.name`**. If true, the element is kept; if false, it is removed. **`owner`** here is a JavaBean property backed by **`getOwner()`**.
 
-Một số biểu thức minh họa:
+Several illustrative expressions:
 
 ~~~java
-// Chỉ giữ đối tượng của principal hiện tại.
+// Keep only objects belonging to the current principal.
 @PreFilter("filterObject.owner == authentication.name")
 
-// Chỉ giữ tài liệu có nhãn được phép.
+// Keep only documents with an allowed label.
 @PostFilter("filterObject.classification != 'INTERNAL'")
 
-// Giữ phần tử khi có authority đọc.
+// Keep elements when the caller has read authority.
 @PostFilter("hasAuthority('document:read')")
 
-// Kiểm tra quyền đọc thông qua policy bean.
+// Check read permission via a policy bean.
 @PostFilter("@documentPolicy.canRead(authentication, filterObject.id)")
 ~~~
 
-Biểu thức cuối hữu ích khi policy phức tạp hơn một phép so sánh thuộc tính. **documentPolicy** phải là bean Spring có tên tương ứng, và logic trong đó nên được kiểm thử riêng. Nếu biểu thức truy cập thuộc tính không tồn tại, gọi bean sai tên hoặc trả kiểu không thể chuyển thành boolean, lời gọi có thể lỗi khi thực thi.
+The last expression is useful when the policy is more complex than a property comparison. **`documentPolicy`** must be a Spring bean with that name, and its logic should be tested independently. If an expression accesses a nonexistent property, calls a misspelled bean name, or returns a type that cannot be converted to boolean, the invocation can fail at runtime.
 
-Không lấy owner, tenantId hoặc classification từ dữ liệu do client tự khai rồi xem đó là nguồn tin cậy. Phần tử cần được đối chiếu với dữ liệu nghiệp vụ từ server hoặc policy bean có kiểm tra quyền đáng tin cậy.
+Do not take `owner`, `tenantId`, or `classification` from client-supplied data and treat it as a trusted source. Elements must be checked against server-side business data or a policy bean enforcing trustworthy permission checks.
 
-## 5. @PreFilter với collection đầu vào
+## 5. `@PreFilter` with Input Collections
 
-### 5.1. Ví dụ service đơn giản
+### 5.1. Simple Service Example
 
-Dùng một đối tượng tài liệu nhỏ:
+Use a small document class:
 
 ~~~java
 // Document.java
@@ -149,7 +149,7 @@ public class Document {
 }
 ~~~
 
-Service nhận một collection và trả về danh sách phần tử mà thân phương thức thực sự nhận được:
+A service receiving a collection and returning the elements the method body actually received:
 
 ~~~java
 // DocumentBatchService.java
@@ -164,29 +164,29 @@ public class DocumentBatchService {
 
     @PreFilter("filterObject.owner == authentication.name")
     public List<Document> processBatch(List<Document> candidates) {
-        // Minh họa phần nghiệp vụ nhìn thấy dữ liệu đã lọc.
+        // Illustrates business logic seeing only the filtered data.
         return new ArrayList<>(candidates);
     }
 }
 ~~~
 
-Nếu caller là Alice và gửi danh sách gồm tài liệu của Alice lẫn Bob, phương thức chỉ nhận những phần tử có owner là Alice. Collection là tham số duy nhất cần lọc nên không cần khai báo **filterTarget**.
+If the caller is Alice and sends a list containing documents belonging to both Alice and Bob, the method only receives elements whose owner is Alice. Because there is only one collection parameter to filter, **`filterTarget`** does not need to be declared.
 
-**Chọn collection phù hợp:** Javadoc của **@PreFilter** yêu cầu filter target là một **Collection** khác null và hỗ trợ thao tác **remove**. Vì vậy, dùng một collection có thể chỉnh sửa như **ArrayList** là lựa chọn rõ ràng cho ví dụ:
+**Choosing a suitable collection:** The Javadoc for **`@PreFilter`** requires the filter target to be a non-null **`Collection`** supporting **`remove`**. Using a mutable collection such as **`ArrayList`** is therefore a clear choice for examples:
 
 ~~~java
 List<Document> submitted = new ArrayList<>(List.of(
-    new Document("doc-1", "alice", "Kế hoạch A"),
-    new Document("doc-2", "bob", "Kế hoạch B"),
-    new Document("doc-3", "alice", "Kế hoạch C")
+    new Document("doc-1", "alice", "Plan A"),
+    new Document("doc-2", "bob", "Plan B"),
+    new Document("doc-3", "alice", "Plan C")
 ));
 ~~~
 
-Không mặc định mọi collection đều có thể bị lọc. **List.of(...)**, **Collections.unmodifiableList(...)** và một số collection bất biến không đáp ứng hợp đồng có thể chỉnh sửa mà **@PreFilter** yêu cầu. Đừng dựa vào việc truyền collection bất biến rồi mong Spring tự tạo bản thay thế theo cách giống nhau ở mọi phiên bản. Kiểm tra đúng implementation và dùng collection phù hợp.
+Do not assume every collection can be filtered. **`List.of(...)`**, **`Collections.unmodifiableList(...)`**, and certain immutable collections do not satisfy the mutability contract required by **`@PreFilter`**. Do not rely on passing an immutable collection and hoping Spring replaces it identically across every version. Check your implementation and use an appropriate collection.
 
-### 5.2. Nhiều tham số collection và filterTarget
+### 5.2. Multiple Collection Parameters and `filterTarget`
 
-Khi method có nhiều tham số collection, Spring cần biết collection nào là mục tiêu lọc. Dùng thuộc tính **filterTarget** để chỉ rõ tên tham số:
+When a method accepts multiple collection parameters, Spring needs to know which collection is the filter target. Use **`filterTarget`** to specify the parameter name:
 
 ~~~java
 import java.util.ArrayList;
@@ -207,25 +207,25 @@ public class DocumentImportService {
             @P("documents") List<Document> documents,
             List<String> requestedTags) {
 
-        // documents đã được lọc; requestedTags vẫn giữ nguyên.
+        // documents has been filtered; requestedTags remains unchanged.
         return new ArrayList<>(documents);
     }
 }
 ~~~
 
-Trong ví dụ, chỉ tham số **documents** bị lọc. **requestedTags** không bị tác động bởi biểu thức đó. **@P("documents")** giúp khai báo tên tham số cho Spring Security; dự án cũng cần cấu hình giữ tên tham số phù hợp, chẳng hạn biên dịch với **-parameters**, theo cách nhận diện tham số của phiên bản đang dùng.
+In this example, only the **`documents`** parameter is filtered. **`requestedTags`** is unaffected by that expression. **`@P("documents")`** declares the parameter name for Spring Security; the project also needs an appropriate parameter-name retention setup, such as compiling with **`-parameters`**, according to your version's parameter-resolution mechanism.
 
-Nếu không chỉ định đúng **filterTarget** khi có nhiều tham số collection, Spring có thể không xác định được tham số nào cần lọc và ném lỗi lúc gọi method. Đây là lỗi nên được phát hiện bằng test cho chính chữ ký phương thức thực tế.
+If **`filterTarget`** is omitted or wrong when multiple collection parameters exist, Spring may fail to identify which parameter to filter and throw an error at invocation time. This is an error that tests targeting the actual method signature should catch.
 
-### 5.3. Kết quả khi mọi phần tử đều bị loại
+### 5.3. Outcome When Every Element Is Removed
 
-Với Alice, nếu collection chỉ có tài liệu của Bob, biểu thức không giữ lại phần tử nào. Phương thức vẫn được gọi với collection rỗng. Đây là hành vi lọc, không phải từ chối toàn bộ lời gọi.
+For Alice, if the collection contains only Bob's documents, the expression retains zero elements. The method is still invoked with an empty collection. That is element-filtering behavior, not whole-call denial.
 
-Điều này phù hợp với một số nghiệp vụ nhập batch có chủ đích chấp nhận phần hợp lệ. Nhưng nếu hệ thống phải bảo đảm toàn bộ batch được xử lý nguyên tử, hãy kiểm tra tất cả phần tử trước khi bắt đầu xử lý và từ chối khi có bất kỳ phần tử không hợp lệ nào. Nếu phương thức ghi database, cân nhắc transaction cho phần nghiệp vụ được phép; transaction không thay thế quyết định authorization.
+This suits batch-import workflows designed to accept valid items. However, if the system must guarantee atomic batch processing, validate all elements before starting work and reject the batch if any element is invalid. If the method writes to a database, use transactions for the allowed business work; transactions do not replace authorization decisions.
 
-## 6. @PostFilter với collection trả về
+## 6. `@PostFilter` with Returned Collections
 
-**@PostFilter** đánh giá từng phần tử sau khi phương thức đã chạy và trước khi kết quả được trả về caller:
+**`@PostFilter`** evaluates each element after the method has run and before the result is returned to the caller:
 
 ~~~java
 // DocumentQueryService.java
@@ -240,28 +240,28 @@ public class DocumentQueryService {
 
     @PostFilter("filterObject.owner == authentication.name")
     public List<Document> findAll() {
-        // Dữ liệu mô phỏng: một phần thuộc Alice, một phần thuộc Bob.
+        // Simulated data: some belonging to Alice, some belonging to Bob.
         List<Document> result = new ArrayList<>();
-        result.add(new Document("doc-1", "alice", "Kế hoạch A"));
-        result.add(new Document("doc-2", "bob", "Kế hoạch B"));
-        result.add(new Document("doc-3", "alice", "Kế hoạch C"));
+        result.add(new Document("doc-1", "alice", "Plan A"));
+        result.add(new Document("doc-2", "bob", "Plan B"));
+        result.add(new Document("doc-3", "alice", "Plan C"));
         return result;
     }
 }
 ~~~
 
-Khi Alice gọi **findAll()**, caller chỉ nhận doc-1 và doc-3. Thân phương thức đã thực thi và đã tạo danh sách gồm ba phần tử trước khi interceptor áp dụng biểu thức lọc.
+When Alice calls **`findAll()`**, the caller receives only `doc-1` and `doc-3`. The method body has already executed and constructed the three-element list before the interceptor applied the filter expression.
 
-Một số kiểu dữ liệu được Reference Guide mô tả:
+Data types described in the Reference Guide:
 
-| Kiểu trả về | filterObject đại diện | Lưu ý |
+| Return type | What `filterObject` represents | Notes |
 |---|---|---|
-| **Collection<Document>** | Từng **Document** | Đây là dạng phổ biến nhất. |
-| **Map<String, Document>** | Từng **Map.Entry** | Truy cập giá trị qua **filterObject.value**; khóa qua **filterObject.key**. |
-| **Document[]** | Từng **Document** | **@PostFilter** tạo mảng mới chỉ chứa phần tử được giữ. |
-| **Stream<Document>** | Từng **Document** | Stream phải còn mở khi lọc và chỉ được tiêu thụ một lần. |
+| **`Collection<Document>`** | Each **`Document`** | Most common form. |
+| **`Map<String, Document>`** | Each **`Map.Entry`** | Access values via **`filterObject.value`**; keys via **`filterObject.key`**. |
+| **`Document[]`** | Each **`Document`** | **`@PostFilter`** creates a new array containing only retained elements. |
+| **`Stream<Document>`** | Each **`Document`** | Stream must remain open during filtering and can only be consumed once. |
 
-Ví dụ lọc map:
+Map filtering example:
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -270,35 +270,35 @@ import java.util.Map;
 @PostFilter("filterObject.value.owner == authentication.name")
 public Map<String, Document> findByKeys() {
     Map<String, Document> result = new LinkedHashMap<>();
-    result.put("a", new Document("doc-1", "alice", "Kế hoạch A"));
-    result.put("b", new Document("doc-2", "bob", "Kế hoạch B"));
+    result.put("a", new Document("doc-1", "alice", "Plan A"));
+    result.put("b", new Document("doc-2", "bob", "Plan B"));
     return result;
 }
 ~~~
 
-Vì **filterObject** là **Map.Entry**, biểu thức phải dùng **filterObject.value.owner**. Viết **filterObject.owner** sẽ không đúng kiểu phần tử đang được xét. Nếu muốn kiểm tra key, dùng **filterObject.key**.
+Because **`filterObject`** is a **`Map.Entry`**, the expression must use **`filterObject.value.owner`**. Writing **`filterObject.owner`** does not match the element type being evaluated. To inspect the key, use **`filterObject.key`**.
 
-Ví dụ array:
+Array example:
 
 ~~~java
 @PostFilter("filterObject.owner == authentication.name")
 public Document[] findArray() {
     return new Document[] {
-        new Document("doc-1", "alice", "Kế hoạch A"),
-        new Document("doc-2", "bob", "Kế hoạch B")
+        new Document("doc-1", "alice", "Plan A"),
+        new Document("doc-2", "bob", "Plan B")
     };
 }
 ~~~
 
-Đối với array, kết quả được lọc là một array mới. Với **Stream**, cần giữ stream ở trạng thái mở cho đến khi quá trình lọc/tiêu thụ hoàn tất; không tái sử dụng một stream đã được tiêu thụ.
+For arrays, the filtered result is a new array. For **`Stream`**, keep the stream open until filtering and consumption complete; do not reuse an already consumed stream.
 
-**Lưu ý về collection dùng chung:** Không trả trực tiếp một collection mutable đang được chia sẻ trong cache hoặc dùng chung cho nhiều request rồi dựa vào filter. Hãy trả một kết quả riêng cho mỗi lần gọi (ví dụ bản sao từ repository/cache). Điều này giúp tránh việc lọc của một principal ảnh hưởng đến dữ liệu mà caller khác sẽ đọc, đồng thời tránh phụ thuộc vào danh tính hoặc khả năng sửa đổi của collection gốc.
+**Note on shared collections:** Never directly return a mutable collection shared in a cache or across multiple requests and rely on filtering. Return a fresh result per call (e.g., a copy from the repository/cache). This prevents filtering for one principal from mutating data read by another caller, and avoids depending on the identity or mutability of the underlying collection.
 
-Các wrapper như **Optional<T>** hoặc **Page<T>** không phải là collection đơn giản được nêu trong danh sách kiểu hỗ trợ. Không gắn **@PostFilter** vào một kiểu trả về bất kỳ rồi giả định Spring sẽ tự lọc phần tử bên trong. Với **Page<T>**, nên lọc ở truy vấn dữ liệu để phân trang, tổng số bản ghi và thứ tự vẫn đúng.
+Wrappers such as **`Optional<T>`** or **`Page<T>`** are not simple collections listed among supported containers. Do not attach **`@PostFilter`** to arbitrary return types assuming Spring will automatically filter inner elements. For **`Page<T>`**, filter at the data query level so pagination, total counts, and ordering remain accurate.
 
-## 7. Kiểm thử bằng @WithMockUser
+## 7. Testing with `@WithMockUser`
 
-Các test phải gọi bean thật từ Spring context. Ví dụ dưới đây kết hợp **DocumentBatchService** và **DocumentQueryService** ở trên:
+Tests must invoke the real bean from the Spring context. The example below combines **`DocumentBatchService`** and **`DocumentQueryService`** from above:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -375,21 +375,21 @@ class DocumentFilteringTest {
 }
 ~~~
 
-Các test trên cho thấy cùng một phương thức có thể trả về tập phần tử khác nhau tùy **authentication.name**. Đặc biệt, test principal Carol xác minh kết quả rỗng hợp lệ khi không có phần tử nào thuộc về người đó.
+These tests show that the same method can return different subsets depending on **`authentication.name`**. In particular, the test for principal Carol verifies a valid empty result when no elements belong to that user.
 
-**@WithMockUser** thiết lập Authentication thử nghiệm trong SecurityContext. Nó phù hợp để kiểm tra biểu thức authorization/filter với username và authorities đã định trước; nó không xác minh mật khẩu, chữ ký JWT hoặc quá trình đăng nhập với identity provider thật. Nếu biểu thức còn yêu cầu **hasAuthority('document:read')**, hãy khai báo authority đó trong annotation, ví dụ **@WithMockUser(username = "alice", authorities = "document:read")**.
+**`@WithMockUser`** populates a test `Authentication` in `SecurityContext`. It is well suited for testing authorization/filter expressions with a predefined username and authorities; it does not verify passwords, JWT signatures, or login against a real identity provider. If an expression also requires **`hasAuthority('document:read')`**, declare that authority in the annotation, such as **`@WithMockUser(username = "alice", authorities = "document:read")`**.
 
-### Kiểm thử filterTarget
+### Testing `filterTarget`
 
-Với method có nhiều collection tham số, thêm test gọi đúng chữ ký **importDocuments(documents, requestedTags)** và xác minh chỉ **documents** bị lọc. Nên đặt một phần tử của collection thứ hai có giá trị dễ nhận biết để bảo đảm nó không bị thay đổi. Nếu tên tham số không được Spring nhận diện hoặc **filterTarget** sai, test sẽ phát hiện lỗi khi method được gọi.
+For methods with multiple collection parameters, add a test calling the exact signature **`importDocuments(documents, requestedTags)`** and verify that only **`documents`** is filtered. Populate recognizable items in the second collection to confirm it remains untouched. If parameter names are not resolved by Spring or **`filterTarget`** is wrong, the test will expose the error when the method is called.
 
-### Kiểm thử method body nhận dữ liệu đã lọc
+### Verifying the Method Body Receives Filtered Data
 
-Một test có thể kiểm chứng kích thước batch mà thân phương thức quan sát được. Ví dụ service ghi nhận **documents.size()** vào một dependency hoặc trả về chính các phần tử đã nhận. Test phải gọi qua bean Spring proxy. Không chỉ gọi helper lọc tự viết trong unit test, vì điều đó không xác minh **@PreFilter** interceptor.
+A test can assert the batch size observed inside the method body. For example, the service records **`documents.size()`** on a dependency or returns the elements it received. The test must call through the Spring-proxied bean. Do not only call a custom filtering helper in a unit test, as that does not verify the **`@PreFilter`** interceptor.
 
-## 8. Kiểm thử HTTP Servlet bằng MockMvc
+## 8. HTTP Servlet Testing with `MockMvc`
 
-Để kiểm tra đường đi từ HTTP đến service, controller inject bean thật:
+To test the path from HTTP to the service, the controller injects the real beans:
 
 ~~~java
 import java.util.List;
@@ -426,7 +426,7 @@ public class DocumentController {
 }
 ~~~
 
-Để cô lập method filtering trong bài thực hành, có thể cấu hình HTTP filter chain cho phép request tới controller. Ví dụ này không phải cấu hình production hoàn chỉnh:
+To isolate method filtering in this exercise, the HTTP filter chain can permit requests to reach the controller. This example is not a complete production configuration:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -449,7 +449,7 @@ public class DemoHttpSecurityConfig {
 }
 ~~~
 
-MockMvc test với Spring Boot 3.x:
+`MockMvc` test with Spring Boot 3.x:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -503,13 +503,13 @@ class DocumentFilteringHttpTest {
 }
 ~~~
 
-**GET** trong ví dụ không cần CSRF token; **POST** có **csrf()** để không bị CSRF filter chặn trước khi đi vào controller. Test này giả định HTTP config và controller như trên. Trong ứng dụng thực tế, URL policy có thể yêu cầu xác thực, CSRF, bearer token hoặc handler riêng; status HTTP phụ thuộc cấu hình đó.
+**`GET`** in the example does not need a CSRF token; **`POST`** includes **`csrf()`** so the CSRF filter does not block it before reaching the controller. These tests assume the HTTP config and controller above. In a real application, URL policies may require authentication, CSRF, bearer tokens, or custom handlers; HTTP statuses depend on that configuration.
 
-Nếu dùng **@WebMvcTest** và mock service, bạn chỉ kiểm tra controller gọi mock như mong đợi; bạn không chứng minh **@PreFilter** hoặc **@PostFilter** trên service thật hoạt động. Với mục tiêu xác minh method security, dùng Spring context có bean service thật, hoặc thiết kế test slice để import đầy đủ hạ tầng method security và service thật.
+If you use **`@WebMvcTest`** and mock the services, you only check that the controller calls the mock as expected; you do not prove **`@PreFilter`** or **`@PostFilter`** on the real service works. To verify method security, use a Spring context with real service beans, or design a test slice importing the full method-security infrastructure and real services.
 
-## 9. Reactive WebFlux và WebTestClient
+## 9. Reactive WebFlux and `WebTestClient`
 
-Spring Security Reactive có các interceptor riêng cho **@PreFilter** và **@PostFilter**. Với WebFlux, bật method security reactive và bảo đảm Authentication có mặt trong Reactor Context. Ví dụ dưới đây dùng **Flux<Document>**: **@PreFilter** lọc từng phần tử của publisher đầu vào trước khi service xử lý; **@PostFilter** lọc từng phần tử publisher trả về trước khi caller nhận.
+Spring Security Reactive has dedicated interceptors for **`@PreFilter`** and **`@PostFilter`**. On WebFlux, enable reactive method security and ensure `Authentication` is present in Reactor Context. The example below uses **`Flux<Document>`**: **`@PreFilter`** filters each element of the input publisher before the service processes it; **`@PostFilter`** filters each element of the returned publisher before the caller receives it.
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -523,7 +523,7 @@ public class ReactiveSecurityConfig {
 }
 ~~~
 
-Service Reactive:
+Reactive service:
 
 ~~~java
 import org.springframework.security.access.prepost.PostFilter;
@@ -537,22 +537,22 @@ public class ReactiveDocumentService {
 
     @PreFilter("filterObject.owner == authentication.name")
     public Flux<Document> processBatch(Flux<Document> candidates) {
-        // Publisher đã được lọc trước khi đi vào thân method.
+        // The publisher is already filtered before entering the method body.
         return candidates;
     }
 
     @PostFilter("filterObject.owner == authentication.name")
     public Flux<Document> findAll() {
         return Flux.just(
-            new Document("doc-1", "alice", "Kế hoạch A"),
-            new Document("doc-2", "bob", "Kế hoạch B"),
-            new Document("doc-3", "alice", "Kế hoạch C")
+            new Document("doc-1", "alice", "Plan A"),
+            new Document("doc-2", "bob", "Plan B"),
+            new Document("doc-3", "alice", "Plan C")
         );
     }
 }
 ~~~
 
-Controller WebFlux:
+WebFlux controller:
 
 ~~~java
 import org.springframework.http.MediaType;
@@ -590,7 +590,7 @@ public class ReactiveDocumentController {
 }
 ~~~
 
-Trong cấu hình Reactive đầy đủ, cần có **SecurityWebFilterChain**. Để cô lập method filtering trong bài thực hành, request được phép đi tới controller:
+In a complete Reactive configuration, a **`SecurityWebFilterChain`** is needed. To isolate method filtering in this exercise, requests are permitted to reach the controller:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -611,7 +611,7 @@ public class DemoReactiveHttpConfig {
 }
 ~~~
 
-Test với WebTestClient và reactive mock user:
+Test with `WebTestClient` and reactive `mockUser`:
 
 ~~~java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockUser;
@@ -682,59 +682,58 @@ class ReactiveDocumentFilteringTest {
 }
 ~~~
 
-Các test trên yêu cầu ứng dụng thật sự chạy WebFlux, nạp **ReactiveSecurityConfig**, **DemoReactiveHttpConfig**, controller và service. **@EnableReactiveMethodSecurity(useAuthorizationManager = true)** là cấu hình được dùng trong ví dụ 6.x; đối chiếu annotation của đúng phiên bản nếu dùng nhánh Spring Security khác. WebTestClient gửi request và subscribe publisher nên có thể quan sát các phần tử đã lọc. Khi test trực tiếp **Flux**, dùng StepVerifier hoặc subscriber trong Reactor Context thích hợp; chỉ tạo publisher mà không subscribe thì chưa quan sát kết quả.
+These tests require the application to actually run WebFlux and load **`ReactiveSecurityConfig`**, **`DemoReactiveHttpConfig`**, the controller, and the service. **`@EnableReactiveMethodSecurity(useAuthorizationManager = true)`** is the configuration used in the 6.x example; check your exact version's annotation if using a different Spring Security line. `WebTestClient` sends the request and subscribes to the publisher, enabling observation of the filtered elements. When testing **`Flux`** directly, use `StepVerifier` or a subscriber in the appropriate Reactor Context; simply creating a publisher without subscribing will not observe results.
 
-Không trộn **@EnableMethodSecurity** Servlet và **@EnableReactiveMethodSecurity** vào cùng một ví dụ rồi suy đoán cơ chế nào đang chạy. Chọn đúng application type và security context của stack đang kiểm thử.
+Do not mix Servlet **`@EnableMethodSecurity`** and **`@EnableReactiveMethodSecurity`** in the same example and guess which mechanism is running. Choose the exact application type and security context for the stack under test.
 
-## 10. Các lỗi thường gặp và cách xử lý
+## 10. Common Errors and How to Fix Them
 
-| Hiện tượng | Nguyên nhân | Cách kiểm tra/sửa |
+| Symptom | Cause | How to check/fix |
 |---|---|---|
-| Phương thức nhận cả phần tử không thuộc principal. | Chưa bật method security, bean không qua proxy hoặc test tạo service bằng **new**. | Inject bean thật, viết test với một phần tử đúng và một phần tử sai. |
-| **@PreFilter** báo lỗi khi truyền collection. | Collection không hỗ trợ **remove**, target null hoặc filterTarget không hợp lệ. | Dùng collection mutable, không truyền null và chỉ định đúng **filterTarget**. |
-| Có nhiều collection tham số nhưng không biết lọc tham số nào. | Thiếu **filterTarget**. | Chỉ định tên tham số cần lọc; kiểm tra tên được Spring nhận diện. |
-| Tất cả phần tử bị loại nhưng method vẫn chạy. | Đây là semantics của lọc từng phần tử. | Nếu cần từ chối cả batch, dùng authorization/validation all-or-nothing. |
-| **@PostFilter** trả về danh sách rỗng. | Không phần tử nào thỏa biểu thức. | Kiểm tra principal, dữ liệu owner và authority; xác định empty result có đúng nghiệp vụ. |
-| **Map** không lọc đúng. | **filterObject** là **Map.Entry**, nhưng expression truy cập như một entity trực tiếp. | Dùng **filterObject.value.owner** hoặc **filterObject.key**. |
-| Stream bị lỗi hoặc không có dữ liệu. | Stream đã đóng hoặc đã bị tiêu thụ trước khi filter. | Trả stream mới, giữ mở đến khi caller tiêu thụ và không dùng lại stream. |
-| **Page<T>** hoặc wrapper khác gây lỗi. | Kiểu trả về không nằm trong container được hỗ trợ. | Lọc trong repository/query layer thay vì áp **@PostFilter** lên wrapper. |
-| MockMvc trả 403 nhưng service filter không được thực thi. | CSRF hoặc URL rule chặn request trước controller. | Gửi CSRF khi cần và kiểm thử service trực tiếp bằng bean thật. |
-| WebFlux test trả đủ phần tử dù có annotation. | Sai reactive method-security config hoặc thiếu Reactor SecurityContext. | Dùng reactive security config và WebTestClient **mockUser()**/**springSecurity()**. |
-| Kết quả của request này ảnh hưởng request khác. | Phương thức trả collection mutable dùng chung hoặc dữ liệu cache bị chia sẻ. | Trả bản sao riêng cho từng lời gọi; không đưa cache dùng chung qua filter. |
+| Method receives elements not owned by the principal. | Method security not enabled, bean not proxied, or test instantiated service with **`new`**. | Inject the real bean and write a test with one valid and one invalid element. |
+| **`@PreFilter`** throws an error when passing a collection. | Collection does not support **`remove`**, target is `null`, or `filterTarget` is invalid. | Pass a mutable collection, avoid `null`, and specify **`filterTarget`** accurately. |
+| Multiple collection parameters exist and Spring cannot tell which to filter. | Missing **`filterTarget`**. | Specify the target parameter name and verify Spring resolves parameter names. |
+| All elements are removed, yet the method still executes. | This is the semantics of element-wise filtering. | If the whole batch must be rejected, use all-or-nothing authorization/validation. |
+| **`@PostFilter`** returns an empty list. | No elements satisfy the expression. | Check principal, owner data, and authorities; confirm whether an empty result is expected. |
+| **`Map`** is not filtered properly. | **`filterObject`** is a **`Map.Entry`**, while the expression treats it as a direct entity. | Use **`filterObject.value.owner`** or **`filterObject.key`**. |
+| `Stream` fails or yields no data. | Stream is already closed or was consumed before filtering. | Return a fresh stream, keep it open until the caller consumes it, and do not reuse streams. |
+| **`Page<T>`** or another wrapper fails. | Return type is not a supported container. | Filter in the repository/query layer instead of applying **`@PostFilter`** to a wrapper. |
+| `MockMvc` returns 403 without running the service filter. | CSRF or a URL rule blocked the request before reaching the controller. | Send CSRF when needed and test the service directly using the real bean. |
+| WebFlux test returns all elements despite the annotation. | Wrong reactive method-security config or missing Reactor `SecurityContext`. | Use reactive security config and `WebTestClient` **`mockUser()`**/**`springSecurity()`**. |
+| One request's results affect another request. | Method returns a shared mutable collection or shared cached data. | Return a separate copy per invocation; never pass shared cache instances through filtering. |
 
-## 11. Khi nào nên lọc ở tầng dữ liệu?
+## 11. When Should Filtering Happen in the Data Layer?
 
-**@PostFilter** rất tiện cho tập dữ liệu nhỏ, nhưng nó không thay thế truy vấn dữ liệu có điều kiện. Giả sử database có 100.000 tài liệu và một principal chỉ được đọc 200 tài liệu. Nếu repository tải cả 100.000 bản ghi rồi **@PostFilter** loại phần lớn trong bộ nhớ, ứng dụng đã tốn tài nguyên truy vấn, network, heap và CPU cho dữ liệu caller không thể sử dụng.
+**`@PostFilter`** is convenient for small datasets, but it does not replace conditional data queries. Suppose a database holds 100,000 documents and a principal may only read 200 of them. If the repository loads all 100,000 records and **`@PostFilter`** discards most of them in memory, the application wastes query, network, heap, and CPU resources on data the caller cannot access.
 
-Với phân trang, vấn đề còn rõ hơn. Nếu repository lấy 20 bản ghi đầu rồi **@PostFilter** chỉ giữ lại 2, caller nhận một trang có 2 phần tử dù có thể còn nhiều tài liệu hợp lệ ở trang kế tiếp. Tổng số bản ghi, số trang và điều kiện sắp xếp cũng không phản ánh đúng tập dữ liệu mà người dùng được phép xem.
+With pagination, the problem is even clearer. If the repository fetches the first 20 records and **`@PostFilter`** keeps only 2, the caller receives a 2-item page even though many valid documents exist on subsequent pages. Total record counts, page counts, and sorting no longer reflect the dataset the user is allowed to see.
 
-Vì vậy:
+Therefore:
 
-- Dùng **@PreFilter** cho batch đầu vào vừa phải, khi nghiệp vụ chủ đích loại riêng từng phần tử trước khi xử lý.
-- Dùng **@PostFilter** cho tập kết quả nhỏ hoặc khi việc lọc tại service thực sự là ranh giới thuận tiện.
-- Với truy vấn lớn, tenant isolation, ACL hoặc phân trang, đưa điều kiện owner/tenant/permission xuống repository hoặc query layer.
-- Với lệnh ghi cần tất cả hoặc không gì cả, kiểm tra toàn bộ quyền trước khi thực hiện; không để lọc im lặng tạo ra một batch chỉ được xử lý một phần ngoài ý muốn.
-- Tránh để dữ liệu bị loại xuất hiện trong log, cache, event hoặc response phụ trước khi filter hoàn tất.
+- Use **`@PreFilter`** for moderately sized input batches when business logic intentionally strips individual elements before processing.
+- Use **`@PostFilter`** for small result sets or where service-layer filtering is genuinely a clean boundary.
+- For large queries, tenant isolation, ACLs, or pagination, push owner/tenant/permission predicates down into the repository or query layer.
+- For all-or-nothing write operations, validate all permissions before executing; never let silent filtering produce unintended partial batch writes.
+- Avoid letting filtered-out data appear in logs, caches, events, or secondary responses before filtering completes.
 
-Một policy bean có thể giúp giữ logic truy cập nhất quán, nhưng nếu policy cần query từng phần tử trong một danh sách lớn thì vẫn có nguy cơ N+1 query. Hãy cân nhắc truy vấn theo tập ID, join hoặc predicate ở tầng dữ liệu.
+A policy bean can help keep access logic consistent, yet if the policy queries per element over a large list, N+1 queries still occur. Consider batch ID queries, joins, or data-layer predicates.
 
-## 12. Bài thực hành và tiêu chí hoàn thành
+## 12. Practice Exercises and Completion Criteria
 
-1. Tạo **Document**, **DocumentBatchService** và **DocumentQueryService**; bật **@EnableMethodSecurity**.
-2. Với **@PreFilter**, gửi collection có tài liệu của Alice và Bob dưới principal Alice. Chứng minh method body chỉ nhận tài liệu Alice.
-3. Thêm một tham số collection thứ hai và chỉ định **filterTarget**. Xác minh collection thứ hai không bị lọc.
-4. Thử collection không hỗ trợ **remove**, quan sát hành vi của phiên bản đang dùng và điều chỉnh input thành collection phù hợp.
-5. Với **@PostFilter**, trả về danh sách Alice/Bob/Carol và kiểm tra từng principal chỉ nhận các phần tử hợp lệ. Thử trường hợp kết quả rỗng.
-6. Tạo method trả **Map<String, Document>** và dùng **filterObject.value.owner**. So sánh với truy cập **filterObject.owner** để hiểu phần tử được đánh giá là **Map.Entry**.
-7. Tạo controller và kiểm thử GET/POST bằng MockMvc. Với POST, gửi CSRF token hợp lệ để không nhầm lỗi filter HTTP với kết quả method filtering.
-8. Trên WebFlux, dùng **Flux<Document>**, reactive method security và WebTestClient để kiểm chứng **@PreFilter** đầu vào và **@PostFilter** đầu ra dưới principal giả lập.
-9. Đánh giá một endpoint có phân trang và giải thích vì sao lọc sau khi lấy page có thể làm sai kích thước trang và tổng số kết quả; đề xuất predicate ở repository.
+1. Create **`Document`**, **`DocumentBatchService`**, and **`DocumentQueryService`**; enable **`@EnableMethodSecurity`**.
+2. With **`@PreFilter`**, send a collection containing Alice's and Bob's documents as principal Alice. Prove the method body receives only Alice's documents.
+3. Add a second collection parameter and specify **`filterTarget`**. Verify the second collection is not filtered.
+4. Try passing a collection that does not support **`remove`**, observe the behavior in your version, and adjust the input to a suitable collection.
+5. With **`@PostFilter`**, return a list for Alice/Bob/Carol and verify each principal receives only matching elements. Test the empty-result case.
+6. Create a method returning **`Map<String, Document>`** and use **`filterObject.value.owner`**. Compare against accessing **`filterObject.owner`** to understand why the evaluated element is a **`Map.Entry`**.
+7. Create a controller and test `GET`/`POST` with `MockMvc`. For `POST`, send a valid CSRF token so HTTP filter errors are not confused with method filtering results.
+8. On WebFlux, use **`Flux<Document>`**, reactive method security, and `WebTestClient` to verify input **`@PreFilter`** and output **`@PostFilter`** under a mock principal.
+9. Evaluate a paginated endpoint and explain why filtering after fetching a page breaks page sizes and total counts; propose a repository-level predicate instead.
 
-**Tiêu chí hoàn thành:** Người học chứng minh được phần tử hợp lệ được giữ, phần tử không hợp lệ bị loại ở đúng thời điểm, và phân biệt rõ lọc từng phần tử với từ chối toàn bộ lời gọi. Các phép thử phải gọi bean Spring thật hoặc WebTestClient/MockMvc tích hợp security đúng stack, có cả principal cho kết quả không rỗng và principal cho kết quả rỗng.
+**Completion criteria:** Learners prove that valid elements are retained, invalid elements are removed at the proper stage, and element-wise filtering is clearly distinguished from whole-call denial. Tests must invoke real Spring beans or `WebTestClient`/`MockMvc` integrated with stack-appropriate security, including both principals yielding non-empty results and principals yielding empty results.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security 6.5 — Method Security (Servlet)](https://docs.spring.io/spring-security/reference/6.5/servlet/authorization/method-security.html)
 - [Spring Security 6.5 — Reactive Method Security](https://docs.spring.io/spring-security/reference/6.5/reactive/authorization/method.html)
 - [Spring Security 6.5.11 — PreFilter API](https://docs.spring.io/spring-security/reference/6.5/api/java/org/springframework/security/access/prepost/PreFilter.html)
-

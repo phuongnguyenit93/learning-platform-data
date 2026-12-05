@@ -1,55 +1,55 @@
-# Tạo bộ lọc động, sắp xếp và phân trang danh sách đơn hàng
+# Building Dynamic Filters, Sorting, and Pagination for an Order List
 
-Trong một ứng dụng thương mại điện tử, trang quản lý đơn hàng thường cần kết hợp nhiều điều kiện: trạng thái đơn, khách hàng, số tiền, khoảng ngày tạo và mã đơn hàng. Người dùng có thể chọn cột sắp xếp, hướng tăng/giảm và chuyển trang. Việc tạo một phương thức repository riêng cho **mọi tổ hợp bộ lọc** nhanh chóng trở nên khó bảo trì; việc ghép trực tiếp chuỗi người dùng vào SQL++ lại gây rủi ro injection, truy vấn quá rộng và lỗi phân quyền đa tenant.
+In an e-commerce application, an order management screen often needs to combine multiple criteria: order status, customer, amount, creation date range, and order code. Users can choose a sort column, ascending/descending direction, and navigate pages. Creating a dedicated repository method for **every filter combination** quickly becomes unmaintainable; concatenating raw user strings directly into SQL++ introduces injection risks, overly broad queries, and multi-tenant authorization leaks.
 
-Bài **“Tạo bộ lọc động, sắp xếp và phân trang danh sách đơn hàng”** thuộc chương **Bài thực hành** trong module **SPRING_DATA_COUCHBASE**. Chúng ta áp dụng document mapping, `ReactiveCouchbaseRepository`, Couchbase SDK reactive query, SQL++, bucket/scope/collection, chỉ mục, phân trang và `StepVerifier` để xây một endpoint tìm kiếm đơn hàng có thể chạy trong Spring WebFlux. Đồng thời, bài giải thích sự khác biệt giữa **giới hạn dòng trả về** và **chi phí truy vấn**, lưu ý TTL, CAS, consistency và cách mở rộng sang thao tác ghi hoặc transaction nếu bài toán phát triển.
+The lesson **"Building Dynamic Filters, Sorting, and Pagination for an Order List"** belongs to the **Hands-on Exercises** chapter in the **SPRING_DATA_COUCHBASE** module. We apply document mapping, `ReactiveCouchbaseRepository`, Couchbase SDK reactive queries, SQL++, buckets/scopes/collections, indexes, pagination, and `StepVerifier` to build an order search endpoint runnable in Spring WebFlux. At the same time, the lesson explains the difference between **limiting returned rows** and **query execution cost**, notes TTL, CAS, and consistency, and outlines how to extend to writes or transactions if requirements grow.
 
-> **Bài học cốt lõi:** Giá trị bộ lọc phải được **bind bằng tham số**; tên field và từ khóa `ORDER BY` phải lấy từ **allowlist do server định nghĩa**; `tenantId` phải lấy từ ngữ cảnh xác thực, không nhận từ client; `LIMIT`/`OFFSET` cần được đẩy xuống SQL++; và kết quả phân trang chỉ đáng tin khi có **thứ tự xác định** cùng index/`EXPLAIN` phù hợp.
+> **Core takeaway:** Filter values must be **bound via parameters**; field names and `ORDER BY` keywords must come from a **server-defined allowlist**; `tenantId` must come from the authenticated security context rather than the client; `LIMIT`/`OFFSET` must be pushed down to SQL++; and paginated results are reliable only with a **deterministic sort order** backed by proper indexes/`EXPLAIN`.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau khi hoàn thành bài thực hành, bạn có thể:
+After completing this exercise, you will be able to:
 
-1. Thiết kế document `Order` trong Couchbase collection riêng, cùng khóa document và field JSON nhất quán.
-2. Viết mô hình yêu cầu tìm kiếm với bộ lọc tùy chọn nhưng **được validate**.
-3. Xây SQL++ `WHERE` động mà không ghép giá trị người dùng trực tiếp vào statement.
-4. Xây `ORDER BY` với ba trường hợp hợp lệ và khóa phụ ổn định.
-5. Thực hiện phân trang `LIMIT`/`OFFSET` ở Query Service, với kích thước trang bị giới hạn.
-6. Trả `hasNext` bằng kỹ thuật yêu cầu `pageSize + 1` dòng thay vì luôn chạy `COUNT`.
-7. Gọi SQL++ qua Couchbase Java SDK reactive bên cạnh Spring Data Couchbase repository cho CRUD.
-8. Cung cấp endpoint WebFlux trả `Mono<OrderPage>` mà không gọi `block()`/`subscribe()`.
-9. Áp dụng tenant isolation, read-only query, timeout và error handling có chủ đích.
-10. Thiết kế index cho hai kiểu lọc/sắp xếp phổ biến và kiểm tra `EXPLAIN`.
-11. Hiểu giới hạn của offset pagination khi dữ liệu đổi trong lúc người dùng chuyển trang.
-12. Nâng cấp sang keyset/cursor pagination khi trang sâu hoặc dữ liệu lớn.
-13. Viết unit tests cho input, bộ dựng query và service; viết integration tests với Couchbase thật.
-14. Đánh giá đúng hiệu năng, giới hạn của secondary-index consistency và các trường hợp cần CAS/transaction.
+1. Design an `Order` document in a dedicated Couchbase collection with consistent document keys and JSON fields.
+2. Model a search request with optional yet **validated** filters.
+3. Build a dynamic SQL++ `WHERE` clause without concatenating user values directly into the statement.
+4. Build `ORDER BY` with three valid columns and a deterministic tie-breaker.
+5. Implement `LIMIT`/`OFFSET` pagination in the Query Service with bounded page size.
+6. Return `hasNext` using the `pageSize + 1` technique instead of always running `COUNT`.
+7. Execute SQL++ via the Couchbase Java SDK reactive API alongside a Spring Data Couchbase repository for CRUD.
+8. Expose a WebFlux endpoint returning `Mono<OrderPage>` without calling `block()`/`subscribe()`.
+9. Apply tenant isolation, read-only queries, timeouts, and deliberate error handling.
+10. Design indexes for two common filter/sort patterns and inspect `EXPLAIN`.
+11. Understand the limitations of offset pagination when data mutates while a user pages through results.
+12. Upgrade to keyset/cursor pagination for deep pages or large datasets.
+13. Write unit tests for inputs, the query builder, and the service; write integration tests against a real Couchbase cluster.
+14. Evaluate performance, secondary-index consistency limits, and cases requiring CAS/transactions accurately.
 
-## 2. Đề bài nghiệp vụ
+## 2. Business Problem
 
-Xây endpoint:
+Build the endpoint:
 
 ```http
 GET /api/orders?status=PAID&customerId=CUST-001&minTotalMinor=100000&page=0&size=20&sort=CREATED_AT&direction=DESC
 ```
 
-Một người quản lý đã đăng nhập xem danh sách đơn hàng của **tenant mình được phép truy cập**. API cho lọc:
+An authenticated manager views the list of orders for **the tenant they are authorized to access**. The API supports filtering by:
 
-| Trường | Ví dụ | Ngữ nghĩa |
+| Field | Example | Semantics |
 | --- | --- | --- |
-| `status` | `PAID` | Chỉ lấy đơn có trạng thái tương ứng. |
-| `customerId` | `CUST-001` | Chỉ lấy đơn của một khách hàng. |
-| `minTotalMinor` | `100000` | Tổng tiền tính bằng đơn vị nhỏ nhất, lớn hơn hoặc bằng giá trị. |
-| `maxTotalMinor` | `500000` | Tổng tiền nhỏ hơn hoặc bằng giá trị. |
-| `createdFromMs` | Epoch milliseconds | Thời gian tạo **từ mốc này, gồm mốc**. |
-| `createdToMs` | Epoch milliseconds | Thời gian tạo **trước mốc này, không gồm mốc**. |
-| `orderCodePrefix` | `O-2026-` | Mã đơn hàng bắt đầu bằng tiền tố hợp lệ. |
-| `page` | `0` | Chỉ số trang bắt đầu từ 0. |
-| `size` | `20` | Số dòng trong một trang, từ 1 đến 100. |
-| `sort` | `CREATED_AT` | `CREATED_AT`, `TOTAL` hoặc `ORDER_CODE`. |
-| `direction` | `DESC` | `ASC` hoặc `DESC`. |
+| `status` | `PAID` | Only return orders with the matching status. |
+| `customerId` | `CUST-001` | Only return orders for a single customer. |
+| `minTotalMinor` | `100000` | Total amount in minor units, greater than or equal to the value. |
+| `maxTotalMinor` | `500000` | Total amount less than or equal to the value. |
+| `createdFromMs` | Epoch milliseconds | Creation time **from this instant, inclusive**. |
+| `createdToMs` | Epoch milliseconds | Creation time **before this instant, exclusive**. |
+| `orderCodePrefix` | `O-2026-` | Order code starting with a valid prefix. |
+| `page` | `0` | Zero-based page index. |
+| `size` | `20` | Number of rows per page, from 1 to 100. |
+| `sort` | `CREATED_AT` | `CREATED_AT`, `TOTAL`, or `ORDER_CODE`. |
+| `direction` | `DESC` | `ASC` or `DESC`. |
 
-Đầu ra ví dụ:
+Sample output:
 
 ```json
 {
@@ -70,20 +70,20 @@ Một người quản lý đã đăng nhập xem danh sách đơn hàng của **
 }
 ```
 
-JSON trên **minh họa cấu trúc**; `hasNext: true` giả định còn ít nhất một kết quả ngoài trang hiện tại. Không phải kết quả thực tế được truy xuất từ cluster trong bài viết này.
+The JSON above **illustrates the structure**; `hasNext: true` assumes at least one additional result exists beyond the current page. It is not real output queried from a cluster in this article.
 
-### Tiêu chí chấp nhận
+### Acceptance Criteria
 
-- Thiếu filter thì không làm mất điều kiện tenant và `deleted = FALSE`.
-- Filter có giá trị rỗng/không hợp lệ được từ chối hoặc chuẩn hóa theo quy tắc rõ.
-- Không chèn được tên cột/từ khóa SQL++ tùy ý qua `sort` hoặc `direction`.
-- Trang 0, size 20 trả tối đa 20 item, có `hasNext` dựa trên dòng thứ 21.
-- Các trang có thứ tự xác định khi nhiều đơn có cùng thời gian tạo.
-- Tenant A không thể xem đơn Tenant B qua bất kỳ tổ hợp filter nào.
-- Không truy vấn `findAll().filter(...).skip(...).take(...)` để phân trang tại Java.
-- Có index/`EXPLAIN` và kiểm thử với số đơn lớn hơn page size.
+- Omitting optional filters never drops the tenant predicate or `deleted = FALSE`.
+- Empty or invalid filter values are rejected or normalized according to clear rules.
+- Arbitrary column names or SQL++ keywords cannot be injected via `sort` or `direction`.
+- Page 0, size 20 returns at most 20 items, setting `hasNext` based on the 21st row.
+- Pages maintain a deterministic order when multiple orders share the same creation timestamp.
+- Tenant A cannot view Tenant B's orders through any filter combination.
+- Never run `findAll().filter(...).skip(...).take(...)` to paginate in Java.
+- Indexes/`EXPLAIN` are verified, and tests run with more orders than a single page size.
 
-## 3. Phạm vi kiến trúc và lựa chọn API
+## 3. Architecture Scope and API Choices
 
 ```mermaid
 flowchart LR
@@ -98,21 +98,21 @@ flowchart LR
     I --> H
     H --> C
     C --> B
-    J[ReactiveCouchbaseRepository] --> K[KV CRUD theo ID]
+    J[ReactiveCouchbaseRepository] --> K[KV CRUD by ID]
 ```
 
-Trong cùng ứng dụng Spring Data Couchbase:
+Within the same Spring Data Couchbase application:
 
-- **`ReactiveCouchbaseRepository<OrderEntity,String>`** tiện cho CRUD, `findById` và document mapping.
-- **`ReactiveCouchbaseTemplate`** có thể hỗ trợ truy vấn tùy biến theo API của release; cần kiểm tra chữ ký/hỗ trợ sort/projection/paging.
-- **Couchbase Java SDK reactive query** là đường thực hành được chọn để kiểm soát tường minh SQL++, named parameters, `ORDER BY` và `LIMIT` khi điều kiện tùy chọn thay đổi nhiều.
-- **Không trộn dữ liệu từ các đường trên** rồi giả định chúng có cùng entity callbacks, metadata CAS, auditing hay transaction context.
+- **`ReactiveCouchbaseRepository<OrderEntity,String>`** is convenient for CRUD, `findById`, and document mapping.
+- **`ReactiveCouchbaseTemplate`** can support custom queries depending on the release API; check signatures and support for sorting, projection, and paging.
+- **Couchbase Java SDK reactive query** is the path chosen in this exercise for explicit control over SQL++, named parameters, `ORDER BY`, and `LIMIT` when optional predicates vary widely.
+- **Do not mix results across these paths** assuming they share identical entity callbacks, CAS metadata, auditing, or transaction context.
 
-Ví dụ dùng cú pháp khái niệm của **Couchbase Java SDK 3.x**, Spring Data Couchbase, Java 17+, Spring WebFlux và Reactor. Với phiên bản triển khai khác, cần đối chiếu chính xác API query options, reactive result mapping, annotations và phần auto-configuration. Không coi các đoạn mã rời là một project đã chạy nếu chưa thêm dependency, cấu hình cluster, fixture, security và test.
+Examples use conceptual syntax from **Couchbase Java SDK 3.x**, Spring Data Couchbase, Java 17+, Spring WebFlux, and Reactor. For other deployment versions, verify exact query option APIs, reactive result mapping, annotations, and auto-configuration. Do not treat isolated snippets as a runnable project without adding dependencies, cluster configuration, fixtures, security, and tests.
 
-## 4. Chuẩn bị môi trường thực hành
+## 4. Preparing the Practice Environment
 
-Cần một Couchbase Server/cluster được phép tạo index và đọc/ghi document trong **môi trường phát triển hoặc test riêng**. Dùng:
+You need a Couchbase Server/cluster where creating indexes and reading/writing documents is permitted in a **dedicated development or test environment**. Use:
 
 ```text
 Bucket:      app
@@ -120,17 +120,17 @@ Scope:       sales
 Collection:  orders
 ```
 
-Dữ liệu này chỉ là namespace minh họa. Khi chạy thật, cấu hình ứng dụng và SQL++ phải trỏ cùng bucket/scope/collection, user có quyền KV/query/index phù hợp, và collection tồn tại trước khi seed.
+These names are illustrative namespaces. When running for real, application configuration and SQL++ must point to the exact same bucket/scope/collection, the user must have appropriate KV/query/index permissions, and the collection must exist before seeding.
 
-Trong Spring Boot, các dependency thường bao gồm Spring WebFlux, Spring Data Couchbase reactive support, Couchbase Java SDK và thư viện test Reactor/JUnit. Chọn BOM/version tương thích theo Spring Boot đang dùng; **không thêm hai SDK khác phiên bản chỉ vì copy snippet**.
+In Spring Boot, dependencies typically include Spring WebFlux, Spring Data Couchbase reactive support, the Couchbase Java SDK, and Reactor/JUnit test libraries. Pick a compatible BOM/version via your Spring Boot version; **never add two different SDK versions just because you copied a snippet**.
 
-### 4.1. Quy tắc an toàn khi thử
+### 4.1. Safety Rules for Testing
 
-Không tạo index hoặc seed/xóa hàng loạt trên production để làm bài này. Dữ liệu fixture phải được tách biệt theo keyspace hoặc tenant test, có cleanup. Không dùng thông tin người dùng thật hay token thật trong bản ghi ví dụ.
+Never create indexes or run bulk seed/delete operations on production for this exercise. Fixture data must be isolated in a test keyspace or test tenant and cleaned up afterward. Never use real user PII or real tokens in sample records.
 
-## 5. Thiết kế document Order
+## 5. Designing the Order Document
 
-Một document chuẩn hóa:
+A normalized document:
 
 ```json
 {
@@ -152,17 +152,17 @@ Document ID:
 order::tenant-a::O-2026-101
 ```
 
-Quy tắc:
+Rules:
 
-1. `tenant_id` và `order_code` phải được kiểm chứng từ nghiệp vụ/identity, không để client tự chọn tenant khi tìm kiếm.
-2. `total_minor` là số nguyên biểu diễn **đơn vị nhỏ nhất của tiền tệ**; không dùng `double` cho số tiền.
-3. `created_at_ms`/`updated_at_ms` lưu epoch milliseconds nhất quán; chuyển đổi từ thời gian người dùng tại biên request.
-4. `deleted` có giá trị boolean rõ trên **mọi document**. Predicate `deleted = FALSE` không tự bao gồm document thiếu field.
-5. `status` dùng giá trị được chuẩn hóa, ví dụ `NEW`, `PAID`, `SHIPPED`, `CANCELLED`.
-6. Document key có thể hỗ trợ nhận dạng, nhưng **không thay điều kiện tenant hoặc kiểm tra quyền**.
-7. Nếu đơn hàng có array lines lớn, query danh sách nên chọn **projection hẹp**, không tải cả document.
+1. `tenant_id` and `order_code` must be validated from business/identity context—never let the client supply an arbitrary tenant when searching.
+2. `total_minor` is an integer representing **the currency's smallest minor unit**; never use `double` for monetary values.
+3. `created_at_ms`/`updated_at_ms` store consistent epoch milliseconds; convert user timestamps at the request boundary.
+4. `deleted` has an explicit boolean value on **every document**. The predicate `deleted = FALSE` does not automatically include documents missing the field.
+5. `status` uses standardized values such as `NEW`, `PAID`, `SHIPPED`, `CANCELLED`.
+6. The document key helps identify records, but **never replaces the tenant predicate or authorization checks**.
+7. If orders contain large line-item arrays, list queries should use a **narrow projection** rather than loading full documents.
 
-### 5.1. Entity dùng cho KV CRUD
+### 5.1. Entity for KV CRUD
 
 ```java
 package example.orders;
@@ -219,11 +219,11 @@ public class OrderEntity {
     public String getStatus() { return status; }
     public Long getTotalMinor() { return totalMinor; }
 
-    // Factory, validation và các accessors khác lược bỏ.
+    // Factory, validation, and other accessors omitted.
 }
 ```
 
-`@Version` là optimistic locking/CAS trong các đường Spring Data Couchbase hỗ trợ theo release; không tự tạo field JSON `version` hoặc transaction nhiều document.
+`@Version` provides optimistic locking/CAS on supported Spring Data Couchbase paths depending on release; it does not create a JSON `version` field or multi-document transactions.
 
 ```java
 package example.orders;
@@ -235,13 +235,13 @@ public interface OrderRepository
 }
 ```
 
-Bài tìm kiếm danh sách sử dụng SDK query cho projection DTO; repository ở đây thể hiện tích hợp CRUD của cùng module. **Không** map một phần JSON từ query list sang `OrderEntity` rồi save entity thiếu field.
+The list search exercise uses an SDK query returning a projection DTO; the repository here illustrates CRUD integration in the same module. **Never** map partial JSON from a list query into `OrderEntity` and then save an entity missing fields.
 
-## 6. Dữ liệu thử nghiệm: có trùng khóa sort
+## 6. Test Dataset: Including Sort-Key Ties
 
-Nên seed ít nhất 25–50 documents cho một tenant để test `hasNext`, cùng một số document của tenant khác. Bảng mẫu:
+Seed at least 25–50 documents for one tenant to test `hasNext`, plus some documents for another tenant. Sample table:
 
-| Tenant | Mã đơn | Trạng thái | Khách hàng | Tổng (minor) | created_at_ms | deleted |
+| Tenant | Order Code | Status | Customer | Total (minor) | created_at_ms | deleted |
 | --- | --- | --- | --- | ---: | ---: | --- |
 | tenant-a | O-2026-101 | PAID | CUST-001 | 145000 | 1795000000000 | false |
 | tenant-a | O-2026-102 | PAID | CUST-001 | 245000 | 1795000000000 | false |
@@ -251,9 +251,9 @@ Nên seed ít nhất 25–50 documents cho một tenant để test `hasNext`, c�
 | tenant-a | O-2026-106 | PAID | CUST-002 | 155000 | 1794600000000 | true |
 | tenant-b | O-2026-201 | PAID | CUST-001 | 999000 | 1795000000000 | false |
 
-**Điểm kiểm tra:** `O-2026-101` và `O-2026-102` có cùng `created_at_ms`, buộc API phải có **tie-breaker** để thứ tự không thay đổi tùy plan.
+**Checkpoint:** `O-2026-101` and `O-2026-102` share the same `created_at_ms`, forcing the API to use a **tie-breaker** so ordering never shifts across query plans.
 
-### 6.1. Seed một document bằng SQL++
+### 6.1. Seeding a Document via SQL++
 
 ```sql
 INSERT INTO `app`.`sales`.`orders` (KEY, VALUE)
@@ -273,11 +273,11 @@ VALUES (
 );
 ```
 
-Chạy trên keyspace test. Dùng ID cố định để không sinh nhiều document trùng khi seed lại; nếu đã tồn tại, xử lý lỗi duplicate hoặc reset fixture theo quy trình có kiểm soát, không dùng `UPSERT` bừa bãi trên production.
+Run against the test keyspace. Use fixed IDs so re-seeding never creates duplicate documents; if already present, handle duplicate errors or reset fixtures through a controlled procedure—never run `UPSERT` recklessly in production.
 
-## 7. Mô hình bộ lọc: nullable nhưng có hợp đồng
+## 7. Filter Model: Nullable with a Strict Contract
 
-Khai báo status:
+Status enum:
 
 ```java
 package example.orders;
@@ -287,7 +287,7 @@ public enum OrderStatus {
 }
 ```
 
-Hướng sắp xếp và cột cho phép:
+Sort direction and allowed columns:
 
 ```java
 package example.orders;
@@ -301,9 +301,9 @@ public enum SortDirection {
 }
 ```
 
-Trong dự án Java thật, mỗi top-level `public enum` phải ở file cùng tên; bài gom vào một khối mã để dễ đọc, không hàm ý hai enum `public` đặt trong một file duy nhất.
+In a real Java project, each top-level `public enum` must reside in its own identically named file; this article groups them into one block for readability rather than implying two `public` enums belong in a single file.
 
-Bộ lọc:
+Filter record:
 
 ```java
 package example.orders;
@@ -380,17 +380,17 @@ public record OrderFilter(
 }
 ```
 
-Những quyết định có chủ đích:
+Intentional design choices:
 
-- `null` nghĩa là **không áp dụng** điều kiện tương ứng; không ghép `field = NULL` rồi trông chờ nó tự bỏ lọc.
-- `customerId` chỉ trim và giới hạn chiều dài vì giá trị được bind, không phải fragment SQL++.
-- `minTotalMinor`/`maxTotalMinor` có cận và quan hệ min ≤ max.
-- Mốc thời gian dùng nửa khoảng `[createdFromMs, createdToMs)`, dễ ghép nhiều khoảng liên tiếp mà không trùng biên.
-- `orderCodePrefix` được chuẩn hóa và chỉ cho `A–Z`, số và dấu gạch nối. Vì dùng `LIKE prefix%`, cấm `%`/`_` do client tự cung cấp.
-- Với dữ liệu legacy có code chứa ký tự khác, phải thiết kế escape LIKE đúng SQL++ version thay vì mở rộng regex tùy tiện.
-- Không có field `tenantId` trong `OrderFilter` do client gửi.
+- `null` means **do not apply** that predicate; never write `field = NULL` expecting the query engine to drop the filter automatically.
+- `customerId` only needs trimming and a length limit because its value is bound as a parameter, not concatenated into a SQL++ fragment.
+- `minTotalMinor`/`maxTotalMinor` enforce non-negativity and `min <= max`.
+- Time boundaries use a half-open interval `[createdFromMs, createdToMs)`, making contiguous ranges easy to chain without overlapping boundaries.
+- `orderCodePrefix` is normalized and restricted to `A–Z`, digits, and hyphens. Because `LIKE prefix%` is used, client-supplied `%` and `_` wildcards are forbidden.
+- If legacy codes contain other characters, implement SQL++-version-appropriate `LIKE` escaping rather than loosely widening the regex.
+- There is no `tenantId` field on the client-supplied `OrderFilter`.
 
-## 8. Mô hình phân trang và sắp xếp
+## 8. Pagination and Sorting Model
 
 ```java
 package example.orders;
@@ -431,27 +431,27 @@ public record OrderPageRequest(
 }
 ```
 
-Không tính `page * size` bằng `int` rồi mới ép sang `long`: phép nhân có thể overflow trước khi convert. Quy tắc `offset ≤ 10000` chỉ là **giới hạn minh họa**; ứng dụng production chọn dựa trên SLO và chi phí query đo thực tế.
+Never compute `page * size` as an `int` before casting to `long`: integer multiplication can overflow prior to conversion. The `offset <= 10000` cap is purely an **illustrative bound**; production applications choose limits based on SLOs and measured query cost.
 
-### 8.1. Tại sao cần khóa phụ khi sort?
+### 8.1. Why Is a Secondary Sort Key Required?
 
-Nếu hai đơn đều có `created_at_ms = 1795000000000`, `ORDER BY created_at_ms DESC` không xác định thứ tự của hai row cùng timestamp. Khi phân trang bằng `OFFSET`, chúng có thể đổi vị trí ở các lần gọi/plan khác nhau.
+If two orders share `created_at_ms = 1795000000000`, `ORDER BY created_at_ms DESC` leaves their relative order undefined. During `OFFSET` pagination, rows can swap positions across calls or query plans.
 
-Giải pháp: thêm **document ID** làm tie-breaker:
+Solution: add the **document ID** as a tie-breaker:
 
 ```sql
 ORDER BY o.created_at_ms DESC, META(o).id DESC
 ```
 
-Nếu sort theo tổng tiền:
+When sorting by total amount:
 
 ```sql
 ORDER BY o.total_minor ASC, META(o).id ASC
 ```
 
-`META(o).id` là document ID và là khóa phân biệt các row trong collection. Chọn cùng hướng cho tie-breaker giúp biểu thức cursor đơn giản hơn. Phải đánh giá index và plan: thêm `META(o).id` có thể ảnh hưởng khả năng tận dụng index để sort, không mặc định sort luôn được index pushdown.
+`META(o).id` is the document ID and uniquely distinguishes every row in the collection. Matching the tie-breaker direction keeps cursor expressions simpler. Evaluate indexes and plans: adding `META(o).id` can affect index sort pushdown, so never assume sorting is always pushed down automatically.
 
-## 9. Mô hình response: DTO thay vì entity đầy đủ
+## 9. Response Model: DTO Instead of Full Entity
 
 ```java
 package example.orders;
@@ -482,45 +482,45 @@ public record OrderPage(
 }
 ```
 
-Không trả CAS/version, thông tin thanh toán nhạy cảm, address hoặc toàn bộ order lines nếu màn hình chỉ cần những field ở trên. Giảm projection giúp hạn chế bytes mạng và mapping, nhưng **không tự bảo đảm** covering index; phải xem `EXPLAIN`.
+Do not return CAS/version, sensitive payment fields, street addresses, or full line items when the list screen needs only the fields above. Narrow projections reduce network bytes and mapping overhead, though they **do not automatically guarantee** a covering index—always inspect `EXPLAIN`.
 
-## 10. Nguyên tắc dựng SQL++ động an toàn
+## 10. Principles for Building Dynamic SQL++ Safely
 
-Trong một câu query động, có hai nhóm đầu vào:
+A dynamic query has two categories of inputs:
 
-**Giá trị dữ liệu** như tenant, status, min/max, timestamp và prefix **được bind** qua `$tenantId`, `$status`, `$minTotalMinor`...
+**Data values** such as tenant, status, min/max, timestamps, and prefix **are bound** via `$tenantId`, `$status`, `$minTotalMinor`, etc.
 
-**Cấu trúc SQL++** như tên cột, hướng `ASC`/`DESC`, tên collection **không được lấy trực tiếp từ chuỗi client**. Chúng phải được server lựa chọn từ một tập constant cho phép.
+**SQL++ structure** such as column names, `ASC`/`DESC` direction, and collection names **must never come directly from client strings**. They must be selected by the server from a fixed set of constants.
 
-### 10.1. Ví dụ nguy hiểm: ghép raw input vào `ORDER BY`
+### 10.1. Dangerous Example: Concatenating Raw Input into `ORDER BY`
 
 ```java
-// Anti-pattern: cho client nhập nguyên SQL fragment.
+// Anti-pattern: letting the client inject arbitrary SQL fragments.
 String sql = "SELECT ... FROM ... ORDER BY "
     + requestSort;
 ```
 
-`requestSort` do client gửi có thể phá cú pháp hoặc thay cấu trúc truy vấn. Named parameters **không thay thế việc allowlist identifier**: `ORDER BY $sortField` không được hiểu như một cách bind tên column tùy ý.
+Client-supplied `requestSort` can break syntax or alter query structure. Named parameters **do not replace identifier allowlisting**: `ORDER BY $sortField` cannot be used to bind arbitrary column names.
 
-### 10.2. Ví dụ nguy hiểm: ghép filter value
+### 10.2. Dangerous Example: Concatenating Filter Values
 
 ```java
-// Anti-pattern: nối customerId thành SQL literal.
+// Anti-pattern: concatenating customerId into a SQL literal.
 String sql = "WHERE o.customer_id = '"
     + customerId
     + "'";
 ```
 
-Ngay cả khi code cố tự escape chuỗi, độ đúng còn phụ thuộc encoding và quy tắc SQL++. Dùng **named parameters** sẽ an toàn và dễ test hơn.
+Even if code attempts manual escaping, correctness depends on character encoding and SQL++ parsing rules. Using **named parameters** is safer and easier to test.
 
-## 11. Tạo `QuerySpec` độc lập với cách chạy query
+## 11. Creating `QuerySpec` Independent of Query Execution
 
 ```java
 package example.orders;
 
 import com.couchbase.client.java.json.JsonObject;
 
-// Mô hình ứng dụng, không phải class sẵn của SDK.
+// Application model, not a built-in SDK class.
 public record QuerySpec(
     String statement,
     JsonObject parameters
@@ -528,16 +528,16 @@ public record QuerySpec(
 }
 ```
 
-Tầng dựng query chỉ chịu trách nhiệm:
+The query builder layer is responsible solely for:
 
-- Dựng SQL++ có cấu trúc hợp lệ.
-- Thu thập named parameters.
-- Kiểm tra allowlist cột sắp xếp.
-- Không phụ thuộc Spring WebFlux hay SDK kết nối thật.
+- Constructing structurally valid SQL++.
+- Collecting named parameters.
+- Enforcing the sort column allowlist.
+- Remaining free of Spring WebFlux or live SDK connection dependencies.
 
-Tách riêng tầng này cho phép unit test **SQL++ text và bind values** mà không cần cluster.
+Separating this layer lets you unit test **SQL++ text and bound values** without a running cluster.
 
-## 12. Bài giải: builder SQL++ với bộ lọc động
+## 12. Solution: SQL++ Builder with Dynamic Filters
 
 ```java
 package example.orders;
@@ -630,7 +630,7 @@ public final class OrderQueryBuilder {
             );
         }
 
-        // Chỉ ghép biểu thức từ enum do server định nghĩa.
+        // Only append expressions mapped from server-defined enums.
         String sortExpression = switch (page.sort()) {
             case CREATED_AT -> "o.created_at_ms";
             case TOTAL -> "o.total_minor";
@@ -655,20 +655,20 @@ public final class OrderQueryBuilder {
 }
 ```
 
-Trong phương thức `build`:
+Inside `build`:
 
-- `authenticatedTenant` do **service** truyền từ security context, không đến từ query string của client.
-- `deleted = FALSE` là điều kiện luôn có, không thể bị `status == null` làm mất.
-- Chỉ khi field có giá trị mới thêm điều kiện tương ứng.
-- Tất cả **giá trị** sử dụng `JsonObject`/named parameters.
-- `sortExpression` và `direction` đến từ enum/switch cố định, không ghép raw string của người dùng.
-- `LIMIT` dùng `size + 1` để phát hiện còn trang sau.
-- `OFFSET` đã được validate trong `OrderPageRequest`.
-- `ORDER BY` có document ID làm khóa phụ để ổn định thứ tự khi các giá trị chính trùng nhau.
+- `authenticatedTenant` is passed by the **service** from the security context, never from a client query parameter.
+- `deleted = FALSE` is always present and cannot be dropped when `status == null`.
+- Predicates are appended only when the corresponding filter field is present.
+- All **values** use `JsonObject` named parameters.
+- `sortExpression` and `direction` come from fixed enums/switches—never raw client strings.
+- `LIMIT` requests `size + 1` to detect whether another page exists.
+- `OFFSET` is already validated inside `OrderPageRequest`.
+- `ORDER BY` includes the document ID as a tie-breaker to stabilize ordering when primary sort keys collide.
 
-### 12.1. Một SQL++ được tạo ra
+### 12.1. Example Generated SQL++
 
-Với `status=PAID`, `minTotalMinor=100000`, `sort=TOTAL`, `direction=ASC`:
+With `status=PAID`, `minTotalMinor=100000`, `sort=TOTAL`, `direction=ASC`:
 
 ```sql
 SELECT META(o).id AS id,
@@ -687,7 +687,7 @@ ORDER BY o.total_minor ASC, META(o).id ASC
 LIMIT $limit OFFSET $offset;
 ```
 
-Tham số tương ứng:
+Corresponding parameters:
 
 ```json
 {
@@ -699,33 +699,33 @@ Tham số tương ứng:
 }
 ```
 
-**Không tự nối** dấu `;` vào mọi dynamic query nếu dùng driver/SDK có quy tắc statement khác. Ví dụ hiển thị trong SQL++ chỉ để dễ đọc.
+**Do not automatically append** `;` to every dynamic query if your driver/SDK follows different statement rules. The semicolon shown in the SQL++ example is just for readability.
 
-### 12.2. Vì sao không dùng `($status IS NULL OR o.status = $status)` cho mọi filter?
+### 12.2. Why Not Use `($status IS NULL OR o.status = $status)` for Every Filter?
 
-Viết một statement cố định với nhiều `OR` có thể thuận tiện, nhưng với các optional filters phức tạp, `OR` có thể làm Query Service khó chọn index/scan range hiệu quả. Việc thêm **điều kiện chỉ khi cần** làm intent rõ hơn và cho phép đánh giá plan theo từng kiểu truy vấn. Tuy nhiên, cũng tạo nhiều statement shapes: cần theo dõi query plans, prepared statement/cache và hiệu năng với workload thực tế.
+Writing one static statement with many `OR` branches can seem convenient, but with complex optional filters `OR` can prevent the Query Service from choosing efficient indexes and scan ranges. Appending **predicates only when provided** makes intent clearer and lets you evaluate plans per query shape. However, it also produces multiple statement shapes: monitor query plans, prepared statement caches, and performance under real workloads.
 
-## 13. Query port: tách SQL builder khỏi SDK
+## 13. Query Port: Decoupling the SQL Builder from the SDK
 
 ```java
 package example.orders;
 
 import reactor.core.publisher.Flux;
 
-// Port do ứng dụng định nghĩa.
+// Application-defined port.
 public interface OrderQueryPort {
     Flux<OrderListItem> fetch(QuerySpec spec);
 }
 ```
 
-Lợi ích:
+Benefits:
 
-- Builder không cần biết API query reactive cụ thể.
-- Service chỉ phụ thuộc `Flux<OrderListItem>`.
-- Unit test có thể dùng fake port.
-- Thay `Cluster.reactive().query` bằng `ReactiveCouchbaseTemplate` hoặc thư viện wrapper theo release không làm thay đổi hợp đồng service.
+- The builder does not depend on any specific reactive query API.
+- The service depends only on `Flux<OrderListItem>`.
+- Unit tests can supply a fake port.
+- Switching between `Cluster.reactive().query`, `ReactiveCouchbaseTemplate`, or a release-specific wrapper leaves the service contract unchanged.
 
-## 14. Adapter Couchbase SDK reactive
+## 14. Reactive Couchbase SDK Adapter
 
 ```java
 package example.orders;
@@ -761,7 +761,7 @@ public final class CouchbaseOrderQueryPort
     }
 
     private OrderListItem toItem(JsonObject row) {
-        // Fixture/schema đảm bảo các field required không null.
+        // Fixtures/schema ensure required fields are non-null.
         return new OrderListItem(
             row.getString("id"),
             row.getString("orderCode"),
@@ -775,32 +775,32 @@ public final class CouchbaseOrderQueryPort
 }
 ```
 
-**Lưu ý API:** Đây là hình dạng thường dùng của **Couchbase Java SDK 3.x**. Kiểm tra `Cluster.reactive().query`, `QueryOptions`, `rowsAsObject()`, `readonly(true)` và return types theo SDK đang có. Đường mapping JSON trong ví dụ tạo **DTO đọc**, không đi qua Spring Data entity auditing callbacks/converters như `repository.save`.
+**API note:** This reflects the typical shape of **Couchbase Java SDK 3.x**. Verify `Cluster.reactive().query`, `QueryOptions`, `rowsAsObject()`, `readonly(true)`, and return types against your installed SDK. Mapping JSON here builds a **read-only projection DTO** and bypasses Spring Data entity auditing callbacks/converters used by `repository.save`.
 
-**Dữ liệu không hợp lệ:** `getLong` trả null nếu field vắng/mapping sai; autounboxing có thể ném lỗi. Trong production, cần ràng buộc schema lúc ghi, kiểm tra null/kiểu dữ liệu, metrics và xử lý bản ghi legacy rõ ràng. **Không tự gán `0` cho amount thiếu** để API âm thầm sai giá trị tiền.
+**Invalid data:** `getLong` returns `null` if the field is missing or mis-typed, causing auto-unboxing to throw. In production, enforce schema constraints on write, add explicit null/type checks, emit metrics, and handle legacy records cleanly. **Never default a missing amount to `0`** so the API silently misreports monetary values.
 
-### 14.1. Query chỉ đọc, không mutation
+### 14.1. Read-Only Queries Perform No Mutations
 
-`readonly(true)` là query option phù hợp với SELECT theo API SDK hỗ trợ; nó **không thay** phân quyền RBAC tại Couchbase hoặc kiểm tra tenant trong SQL++.
+`readonly(true)` is the appropriate query option for `SELECT` under SDK support; it **does not replace** Couchbase RBAC permissions or the tenant predicate in SQL++.
 
-### 14.2. Không đóng Cluster ở mỗi request
+### 14.2. Never Close `Cluster` per Request
 
-`Cluster` thường là bean chia sẻ theo application lifecycle. Không gọi `disconnect` từ `doFinally` cho từng `fetch`. Resource kết nối do Spring Boot/application quản lý.
+`Cluster` is typically a singleton bean shared across the application lifecycle. Never call `disconnect` inside `doFinally` per `fetch`. Connection resources are managed by Spring Boot/the application container.
 
-### 14.3. Vì sao không `block()`?
+### 14.3. Why Never Call `block()`?
 
-Không viết:
+Never write:
 
 ```java
-// Anti-pattern trong WebFlux:
+// Anti-pattern in WebFlux:
 var result = cluster.reactive()
     .query(statement)
     .block();
 ```
 
-`block()` chặn thread trong khi request chờ SDK. Trả `Flux`/`Mono` cho tầng service để WebFlux quản lý subscription/cancellation.
+`block()` stalls the calling thread while waiting on the SDK. Return `Flux`/`Mono` to the service layer so WebFlux manages subscription and cancellation.
 
-## 15. Service xây trang bằng kỹ thuật `size + 1`
+## 15. Service Building Pages with the `size + 1` Technique
 
 ```java
 package example.orders;
@@ -868,7 +868,7 @@ public final class OrderSearchService {
 }
 ```
 
-`TrustedTenantProvider` là một **port của ứng dụng**:
+`TrustedTenantProvider` is an **application port**:
 
 ```java
 package example.orders;
@@ -880,19 +880,19 @@ public interface TrustedTenantProvider {
 }
 ```
 
-Implementation production phải lấy tenant từ principal/claims đã được xác thực trong Spring Security reactive context, kiểm tra quyền truy cập và không trả một tenant rỗng. `ReactiveSecurityContextHolder` giúp đọc `SecurityContext`; tuy nhiên việc ánh xạ principal sang tenant phụ thuộc identity schema của hệ thống, không dùng `getName()` như tenant nếu chưa chứng minh.
+A production implementation must extract the tenant from verified principal/claims in the Spring Security reactive context, verify authorization, and never return an empty tenant. `ReactiveSecurityContextHolder` lets you read `SecurityContext`; however, mapping the principal to a tenant depends on your identity schema—never blindly use `getName()` as the tenant without verification.
 
-### 15.1. Vì sao `collectList` ở đây chấp nhận được?
+### 15.1. Why Is `collectList` Acceptable Here?
 
-Bài này **đặt `LIMIT = size + 1` ở SQL++** và validate `size ≤ 100`. Khi query/SDK tuân thủ giới hạn row đó, `collectList` chỉ gom tối đa 101 DTO cho một request, thay vì gom toàn bộ đơn hàng của tenant.
+This exercise **sets `LIMIT = size + 1` in SQL++** and validates `size <= 100`. When the query and SDK honor that row limit, `collectList` collects at most 101 DTOs per request rather than loading all orders of a tenant.
 
-Cần vẫn cân nhắc **kích thước mỗi row** (projection hẹp), concurrency của nhiều HTTP requests và overhead SDK. `collectList` không được dùng trên một `findAll()` không giới hạn.
+Still account for **row size** (keep projections narrow), HTTP request concurrency, and SDK overhead. `collectList` must never be called on an unbounded `findAll()`.
 
-### 15.2. Vì sao không chạy `COUNT` ngay?
+### 15.2. Why Not Run `COUNT` Immediately?
 
-Để hiển thị nút “Trang sau”, chỉ cần biết liệu có **row thứ 21** khi size=20. Truy vấn `COUNT(*)` riêng có thể phải scan nhiều entries và thêm latency, đặc biệt với filter phức tạp. Nếu UI thật sự cần tổng số trang, hãy cân nhắc chiến lược count riêng hoặc trì hoãn, đồng thời chấp nhận rằng hai query độc lập có thể quan sát hai trạng thái dữ liệu khác nhau.
+To render a "Next Page" button when `size=20`, you only need to know whether a **21st row** exists. A separate `COUNT(*)` query may have to scan many index entries and add latency, especially with complex filters. If the UI genuinely needs total page counts, adopt a dedicated or deferred count strategy while accepting that two independent queries can observe slightly different database states.
 
-## 16. WebFlux controller nhận filter tùy chọn
+## 16. WebFlux Controller Accepting Optional Filters
 
 ```java
 package example.orders;
@@ -968,59 +968,59 @@ public final class OrdersController {
 }
 ```
 
-Spring WebFlux có thể bind enum từ query string như `PAID`, `CREATED_AT` và `DESC`, tùy conversion configuration. Input sai cần được phản hồi 400 thông qua framework/exception handler. Code không nhận `tenantId` từ query string.
+Spring WebFlux binds enums from query strings like `PAID`, `CREATED_AT`, and `DESC` depending on conversion configuration. Invalid inputs must return 400 through the framework/exception handler. Notice the code never accepts `tenantId` from the query string.
 
-### 16.1. Dùng DTO riêng cho API thực tế
+### 16.1. Use a Dedicated DTO in Real APIs
 
-Khi filter phát triển thêm, controller có thể dùng request DTO/validation và binder thay vì hàng chục tham số. Tuy nhiên, không đưa **sort field SQL++ raw** hoặc tenant do client kiểm soát vào DTO rồi dùng trực tiếp trong builder.
+As filters grow, the controller can adopt a request DTO with validation and binding instead of dozens of parameters. However, never place a **raw SQL++ sort field** or client-controlled tenant into a DTO and pass it straight into the builder.
 
-### 16.2. Phân trang không phải transaction
+### 16.2. Pagination Is Not a Transaction
 
-Mỗi lần client gọi `GET /api/orders?page=n` là một query độc lập. Kể cả lần gọi dùng `Mono` được compose đúng, nó **không tự tạo snapshot** cho tất cả các trang. Dữ liệu mới được insert, update hoặc hết TTL có thể thay đổi tập kết quả giữa các request.
+Each `GET /api/orders?page=n` call is an independent query. Even when properly composed with `Mono`, it **does not create a cross-page snapshot**. Newly inserted, updated, or TTL-expired documents can shift the result set between requests.
 
-## 17. Thử endpoint bằng các kịch bản rõ ràng
+## 17. Testing the Endpoint with Clear Scenarios
 
-### 17.1. Không có bộ lọc
+### 17.1. No Filters
 
 ```http
 GET /api/orders?page=0&size=20
 ```
 
-Kỳ vọng: danh sách các đơn chưa bị xóa mềm của **tenant đã xác thực**, sắp theo `createdAtMs DESC` và document ID DESC, tối đa 20 item; không có đơn tenant khác.
+Expect: list of non-soft-deleted orders belonging to the **authenticated tenant**, sorted by `createdAtMs DESC` then document ID `DESC`, up to 20 items, with zero orders from other tenants.
 
-### 17.2. Trạng thái + khách hàng
+### 17.2. Status + Customer
 
 ```http
 GET /api/orders?status=PAID&customerId=CUST-001&page=0&size=10
 ```
 
-Kỳ vọng: chỉ các đơn `PAID` của `CUST-001` thuộc tenant hiện tại. SQL++ phải chứa **cả** `tenant_id`, `deleted = FALSE`, `status` và `customer_id`.
+Expect: only `PAID` orders for `CUST-001` within the current tenant. SQL++ must contain **all of** `tenant_id`, `deleted = FALSE`, `status`, and `customer_id`.
 
-### 17.3. Khoảng tổng tiền
+### 17.3. Total Amount Range
 
 ```http
 GET /api/orders?minTotalMinor=100000&maxTotalMinor=250000&sort=TOTAL&direction=ASC
 ```
 
-Kỳ vọng: bao gồm cả hai biên tổng tiền; đơn tăng dần theo `total_minor`, cùng tổng tiền sắp tiếp theo bằng document ID.
+Expect: inclusive bounds on both ends; ascending order by `total_minor`, breaking ties by document ID.
 
-### 17.4. Khoảng ngày tạo
+### 17.4. Creation Date Range
 
 ```http
 GET /api/orders?createdFromMs=1794500000000&createdToMs=1795100000000
 ```
 
-Kỳ vọng: `created_at_ms >= from` và `created_at_ms < to`. Không nhầm epoch **seconds** với **milliseconds**.
+Expect: `created_at_ms >= from` and `created_at_ms < to`. Do not confuse epoch **seconds** with **milliseconds**.
 
-### 17.5. Mã đơn hàng bắt đầu bằng tiền tố
+### 17.5. Order Code Prefix
 
 ```http
 GET /api/orders?orderCodePrefix=O-2026-&size=30
 ```
 
-Kỳ vọng: builder truyền `"O-2026-%"` qua named parameter `$orderCodePattern`. Nếu client gửi `%`, `_` hoặc ký tự không hợp lệ trong prefix, trả 400 thay vì ghép raw LIKE.
+Expect: the builder binds `"O-2026-%"` via named parameter `$orderCodePattern`. If the client supplies `%`, `_`, or invalid characters in the prefix, return 400 instead of assembling a raw `LIKE`.
 
-### 17.6. Input bị từ chối
+### 17.6. Rejected Inputs
 
 ```http
 GET /api/orders?page=-1&size=500
@@ -1029,45 +1029,45 @@ GET /api/orders?sort=RAW_SQL
 GET /api/orders?direction=SIDEWAYS
 ```
 
-Kỳ vọng: đều bị từ chối bởi validation/binding, không phát một SQL++ tự động sửa/giới hạn mà người dùng không biết.
+Expect: all rejected by validation/binding—never run SQL++ that silently clamps or guesses parameters without the user knowing.
 
-## 18. Xử lý lỗi WebFlux và phân quyền
+## 18. WebFlux Error Handling and Authorization
 
-Hợp đồng HTTP minh họa:
+Illustrative HTTP contract:
 
-| Nhóm lỗi | Response thường xem xét |
+| Error Category | Typical Response |
 | --- | --- |
-| page/size/filter/date sai | `400 Bad Request` |
-| Không đăng nhập | `401 Unauthorized` |
-| Không có quyền tenant hoặc thao tác | `403 Forbidden` hoặc `404` theo chính sách |
-| Query Service/SDK tạm thời unavailable | `503 Service Unavailable` |
-| Backend timeout | `504 Gateway Timeout` tùy kiến trúc |
-| SQL++ syntax/index bị cấu hình sai | `5xx` kèm correlation ID, cảnh báo vận hành |
-| Kết quả rỗng hợp lệ | `200 OK` với `items: []`, `hasNext: false` |
+| Invalid page/size/filter/date | `400 Bad Request` |
+| Unauthenticated | `401 Unauthorized` |
+| Unauthorized tenant or action | `403 Forbidden` or `404` per policy |
+| Query Service/SDK temporarily unavailable | `503 Service Unavailable` |
+| Backend timeout | `504 Gateway Timeout` depending on architecture |
+| Misconfigured SQL++ syntax/index | `5xx` with correlation ID, operational alert |
+| Valid empty result | `200 OK` with `items: []`, `hasNext: false` |
 
-Không làm:
+Do not do this:
 
 ```java
-// Anti-pattern: che outage bằng trang rỗng.
+// Anti-pattern: masking outages with an empty page.
 return queryPort.fetch(spec)
     .onErrorResume(error -> Flux.empty());
 ```
 
-Lỗi database phải được phân loại, không coi như “không có đơn hàng”. Trả raw SQL++/stack trace hoặc bind values nhạy cảm cho client cũng không phù hợp.
+Database errors must be properly classified rather than disguised as "no orders found." Returning raw SQL++, stack traces, or sensitive bind values to clients is also inappropriate.
 
-### 18.1. Validate ở boundary và service
+### 18.1. Validate at Both the Boundary and Service
 
-Controller validation giúp phản hồi 400 sớm, nhưng service vẫn cần kiểm tra tenant/context và có thể lặp kiểm tra input nếu được gọi từ job/worker không qua HTTP. Không xem request DTO đến từ nội bộ là được phép bỏ qua toàn bộ business validation.
+Controller validation catches bad requests early with 400, while the service must still verify tenant/context and re-validate inputs when invoked from background jobs or consumers bypassing HTTP. Never treat internal callers as exempt from business validation.
 
-### 18.2. DTO có `status` là chuỗi, nhưng input status dùng enum
+### 18.2. DTO `status` Is a String While Input Status Uses an Enum
 
-`OrderListItem.status` là string lấy từ document JSON; nếu dữ liệu legacy chứa trạng thái lạ, ứng dụng cần policy hiển thị/ẩn hoặc lỗi dữ liệu. Không tự ép trạng thái lạ thành `PAID`. Input của người dùng được giới hạn bằng `OrderStatus` enum để tránh lọc tùy ý.
+`OrderListItem.status` is a string read from document JSON; if legacy documents hold unexpected statuses, the app needs a clear policy for displaying, hiding, or flagging data errors. Never coerce unknown statuses into `PAID`. User filter inputs are restricted to the `OrderStatus` enum to prevent arbitrary filtering.
 
-## 19. Index cho truy vấn phổ biến
+## 19. Indexes for Common Queries
 
-Bộ lọc động có nhiều tổ hợp; **không nên** tạo một index cho mọi tổ hợp. Bắt đầu từ workload thực tế và đo.
+Dynamic filters yield many combinations; **do not** create an index for every permutation. Start from actual workloads and measure.
 
-### 19.1. Danh sách mặc định theo tenant và thời gian
+### 19.1. Default List by Tenant and Time
 
 ```sql
 CREATE INDEX ix_orders_tenant_live_created
@@ -1078,7 +1078,7 @@ ON `app`.`sales`.`orders` (
 WHERE `deleted` = FALSE;
 ```
 
-### 19.2. Danh sách theo trạng thái và thời gian
+### 19.2. List by Status and Time
 
 ```sql
 CREATE INDEX ix_orders_tenant_status_created
@@ -1090,7 +1090,7 @@ ON `app`.`sales`.`orders` (
 WHERE `deleted` = FALSE;
 ```
 
-### 19.3. Danh sách theo khách hàng và thời gian
+### 19.3. List by Customer and Time
 
 ```sql
 CREATE INDEX ix_orders_tenant_customer_created
@@ -1102,11 +1102,11 @@ ON `app`.`sales`.`orders` (
 WHERE `deleted` = FALSE;
 ```
 
-Các index trên là **gợi ý ban đầu**, không phải bảo đảm planner sẽ dùng hoặc bao hết projection. Với `ORDER BY META(o).id` làm khóa phụ, có thể vẫn cần sort/fetch; nếu nhiều query sort theo `total_minor`, cân nhắc index phục vụ sort đó sau khi đo.
+These indexes are **initial starting points**, not guarantees that the planner will pick them or cover every projection. With `ORDER BY META(o).id` as a tie-breaker, sorting or fetching may still be required; if many queries sort by `total_minor`, evaluate a supporting index after measuring.
 
-### 19.4. Kiểm tra `EXPLAIN`
+### 19.4. Inspecting `EXPLAIN`
 
-Ví dụ trên dữ liệu test:
+Example on test data:
 
 ```sql
 EXPLAIN
@@ -1122,21 +1122,21 @@ ORDER BY o.created_at_ms DESC, META(o).id DESC
 LIMIT 21 OFFSET 0;
 ```
 
-Đọc plan và runtime metrics:
+Inspect the plan and runtime metrics:
 
-- Index nào được chọn? Có đúng keyspace/predicate không?
-- Index scan có khoanh vùng theo tenant/status không?
-- Có bước `Fetch` phải tải document rộng không?
-- `ORDER BY` có cần sort nhiều candidate trước khi trả 21 row không?
-- `LIMIT` được áp dụng/pushdown ở đâu?
-- Kích thước result và thời gian query thay đổi ra sao khi tăng page?
-- Có cần thêm field trong index để hỗ trợ covering query không?
+- Which index was chosen? Does it match the keyspace and predicates?
+- Does the index scan narrow down by tenant and status?
+- Is there a `Fetch` operator pulling wide documents?
+- Does `ORDER BY` have to sort many candidates before returning 21 rows?
+- Where is `LIMIT` applied or pushed down?
+- How do result size and query duration change as `page` grows?
+- Should extra fields be included in the index for a covering query?
 
-**Đừng khẳng định `LIMIT 21` làm index chỉ scan đúng 21 entries.** Filter, sort, phân trang và kế hoạch thực thi có thể yêu cầu nhiều công việc hơn.
+**Never claim `LIMIT 21` forces the index to scan only 21 entries.** Filtering, sorting, paging, and execution plans may require significantly more work.
 
-## 20. Tại sao phân trang offset sẽ chậm ở trang sâu?
+## 20. Why Does Offset Pagination Slow Down on Deep Pages?
 
-`OFFSET` yêu cầu server xác định rồi bỏ qua phần đầu của tập kết quả theo thứ tự query:
+`OFFSET` requires the server to determine and discard the leading portion of the ordered result set:
 
 ```sql
 SELECT META(o).id AS id, o.order_code AS orderCode
@@ -1147,19 +1147,19 @@ ORDER BY o.created_at_ms DESC, META(o).id DESC
 LIMIT 21 OFFSET 100000;
 ```
 
-Query chỉ trả tối đa 21 row, nhưng để tới vị trí offset 100.000 có thể cần scan/sort/skip rất nhiều rows tùy index và kế hoạch. Vì vậy bài giải có cap offset, thay vì nhận `page=9999999`.
+The query returns at most 21 rows, yet reaching offset 100,000 can require scanning, sorting, and skipping huge numbers of rows depending on the index and plan. That is why this solution caps offset rather than accepting `page=9999999`.
 
-### 20.1. Bất ổn khi dữ liệu đổi giữa hai trang
+### 20.1. Instability When Data Changes Between Pages
 
-Giả sử client gọi trang 0 với `size=2`, sau đó có một đơn mới được tạo ở đầu danh sách. Trang 1 dùng `OFFSET 2` có thể chứa lại một đơn vừa ở trang 0; hoặc nếu một đơn bị xóa, có thể bỏ sót một đơn. **Tie-breaker giúp thứ tự xác định trong một trạng thái dữ liệu, nhưng không tạo snapshot qua nhiều requests.**
+Suppose a client fetches page 0 with `size=2`, and then a new order is inserted at the top of the list. Page 1 using `OFFSET 2` can repeat an order just shown on page 0; conversely, if an order is deleted, an item can be skipped. **A tie-breaker stabilizes ordering within a single state, but it does not create a snapshot across multiple requests.**
 
-### 20.2. Khi nào offset vẫn phù hợp?
+### 20.2. When Is Offset Still Appropriate?
 
-Offset tương đối đơn giản cho trang đầu, tập dữ liệu nhỏ/vừa, UI cần nhảy trực tiếp đến số trang và độ thay đổi của dữ liệu chấp nhận được. Không nên loại bỏ offset một cách máy móc; chọn dựa trên query cost, SLO và UX.
+Offset works well enough for early pages, small/medium datasets, UIs needing direct page-number jumps, and tolerable mutation rates. Do not ban offset mechanically—choose based on query cost, SLOs, and UX.
 
-## 21. Bài nâng cao: keyset/cursor pagination
+## 21. Advanced Exercise: Keyset/Cursor Pagination
 
-Khi UI chỉ cần “Xem thêm” và danh sách lớn, có thể dùng keyset với **sort cố định**:
+When the UI only needs "Load More" over a large dataset, use keyset pagination with a **fixed sort order**:
 
 ```sql
 SELECT META(o).id AS id,
@@ -1180,15 +1180,15 @@ ORDER BY o.created_at_ms DESC, META(o).id DESC
 LIMIT $limit;
 ```
 
-Điều kiện cursor chỉ có ở **trang tiếp theo**; trang đầu phải bỏ toàn bộ nhóm điều kiện `lastCreatedAtMs/lastDocumentId`, không truyền `NULL` rồi mặc định `< NULL` sẽ bỏ qua.
+The cursor predicate applies only on **subsequent pages**; the first page must omit the entire `lastCreatedAtMs/lastDocumentId` group—never pass `NULL` expecting `< NULL` to be ignored.
 
-Khi sort giảm dần, một row ở trang sau phải có giá trị **nhỏ hơn** cursor cuối của trang trước, hoặc cùng timestamp nhưng document ID nhỏ hơn. Nếu sort tăng dần, đổi cả dấu so sánh và thứ tự.
+When sorting descending, rows on the next page must have a **smaller** primary sort key than the previous page's last cursor, or an equal timestamp with a smaller document ID. For ascending sorts, flip both the comparison operators and the sort direction.
 
-### 21.1. Cursor là một phần của hợp đồng bảo mật
+### 21.1. Cursors Are Part of the Security Contract
 
-Cursor không nên chỉ là base64 của `tenantId:lastCreatedAtMs:lastDocumentId` không ký. Người dùng có thể sửa nội dung để vượt phạm vi hoặc tìm dữ liệu khác.
+A cursor must not be an unsigned base64 string of `tenantId:lastCreatedAtMs:lastDocumentId`. Users could tamper with it to escape bounds or probe other data.
 
-Một cursor production có thể chứa:
+A production cursor might contain:
 
 ```json
 {
@@ -1201,15 +1201,15 @@ Một cursor production có thể chứa:
 }
 ```
 
-Sau đó **ký/HMAC hoặc xác thực tính toàn vẹn** theo khóa server quản lý, và luôn ràng buộc tenant đã xác thực, filter/sort, phiên bản cursor và thời hạn. Cursor không thay `WHERE tenant_id = $tenantId`.
+Then **sign/HMAC or integrity-check** it with a server-managed key, and always bind it to the authenticated tenant, filter/sort hash, cursor version, and expiration. A cursor never replaces `WHERE tenant_id = $tenantId`.
 
-### 21.2. Keyset vẫn không tự là snapshot
+### 21.2. Keyset Still Does Not Automatically Provide a Snapshot
 
-Keyset thường ổn định hơn offset khi có insert mới ở đầu danh sách, nhưng khi `created_at_ms`, status hoặc deleted flag của row thay đổi giữa requests, vẫn có thể gặp chênh lệch. Nếu nghiệp vụ yêu cầu snapshot bất biến, phải thiết kế cơ chế versioned snapshot/export phù hợp; Reactor/cursor không tự cấp snapshot nhiều HTTP calls.
+Keyset is usually more stable than offset when new records arrive at the top of the list, yet if an existing row's `created_at_ms`, status, or deleted flag mutates between requests, drift can still happen. When business rules require an immutable snapshot, design a versioned snapshot/export mechanism; Reactor/cursors do not span multiple HTTP calls as one snapshot.
 
-### 21.3. Cursor cho sort khác cần thiết kế riêng
+### 21.3. Other Sort Orders Need Dedicated Cursors
 
-Với `TOTAL ASC`:
+For `TOTAL ASC`:
 
 ```sql
 AND (
@@ -1222,11 +1222,11 @@ AND (
 ORDER BY o.total_minor ASC, META(o).id ASC
 ```
 
-Cần bind cả tuple (`totalMinor`, document ID), và kiểm tra null/missing, sort direction, filters hash và index. Không lấy cursor của `CREATED_AT_DESC` sử dụng lại cho `TOTAL_ASC`.
+You must bind the full tuple (`totalMinor`, document ID) and check null/missing values, sort direction, filter hash, and indexes. Never reuse a `CREATED_AT_DESC` cursor for `TOTAL_ASC`.
 
-## 22. Nếu UI cần totalCount thì sao?
+## 22. What If the UI Needs `totalCount`?
 
-Một số UI muốn “Trang 2 / 58”. Khi đó cần đếm theo **cùng bộ filter và tenant**, không đếm toàn collection:
+Some UIs display "Page 2 of 58." In that case, count using the **exact same filters and tenant**, never the whole collection:
 
 ```sql
 SELECT COUNT(1) AS totalCount
@@ -1236,58 +1236,58 @@ WHERE o.tenant_id = $tenantId
   AND o.status = $status;
 ```
 
-Ví dụ chỉ chứa filter `status`; một count thật phải tái sử dụng **đúng tập predicate** từ builder cho các filter hiện có. Đừng copy một câu `WHERE` khác thiếu tenant, deleted hoặc khoảng tiền.
+This snippet shows only `status`; a real count query must reuse the **exact predicate set** built for all active filters. Never copy a separate `WHERE` clause missing `tenant`, `deleted`, or amount bounds.
 
-### 22.1. Hai query không tự có snapshot chung
+### 22.1. Two Queries Do Not Share a Snapshot Automatically
 
-Nếu service thực hiện query data và count song song, có thể có insert/update/delete/TTL giữa hai thời điểm; số lượng count và items không luôn khớp tuyệt đối. `Mono.zip(dataQuery, countQuery)` chỉ phối hợp publisher, **không tạo transaction hay snapshot**.
+If the service runs data and count queries concurrently, inserts, updates, deletes, or TTL expirations can occur between them; `totalCount` and `items` will not always agree strictly. `Mono.zip(dataQuery, countQuery)` coordinates publishers—it **does not create a transaction or snapshot**.
 
-### 22.2. COUNT không nhất thiết rẻ
+### 22.2. `COUNT` Is Not Necessarily Cheap
 
-`COUNT(1)` chỉ trả một row nhưng có thể quét nhiều index entries. Cân nhắc:
-- Chỉ lấy count khi UI thật sự cần.
-- Dùng `hasNext` cho kiểu “Load more”.
-- Cache hoặc count gần đúng nếu nghiệp vụ cho phép và gắn nhãn.
-- Tối ưu index theo filter, đo p95/p99 và query scans.
+`COUNT(1)` returns one row, yet it can scan many index entries. Consider:
+- Fetching counts only when the UI truly requires them.
+- Using `hasNext` for "Load more" UX.
+- Caching or returning approximate counts when allowed and labeled clearly.
+- Tuning indexes for filters and measuring p95/p99 latency and index scans.
 
-## 23. Kết quả tìm kiếm và tính nhất quán của index
+## 23. Search Results and Index Consistency
 
-Couchbase lưu document bằng KV, trong khi SQL++ thường dùng secondary index để tìm theo `tenant_id`, `status`, `total_minor`...
+Couchbase stores documents in KV, whereas SQL++ typically relies on secondary indexes to query by `tenant_id`, `status`, `total_minor`, etc.
 
-Sau mutation:
+After a mutation:
 
 ```java
 Mono<OrderEntity> saved =
     orderRepository.save(order);
 ```
 
-Một `findById` theo key có thể thấy document, còn SQL++ query theo status có thể **chưa thấy ngay** nếu secondary index chưa cập nhật ở scan consistency thông thường.
+A KV `findById` by key sees the document immediately, whereas a SQL++ query by status may **not see it right away** if the secondary index has not caught up under default scan consistency.
 
-Nếu UI cần read-your-own-write ngay sau tạo đơn, đánh giá scan consistency tương đương `REQUEST_PLUS` hoặc mutation-state/consistent-with options **khi SDK/Framework release hỗ trợ**. Consistency mạnh hơn có thể phải chờ index và tăng độ trễ; không bật cho mọi truy vấn khi nghiệp vụ chấp nhận eventual visibility.
+If the UI requires read-your-own-write immediately after order creation, evaluate `REQUEST_PLUS` scan consistency or mutation-state/`consistentWith` options **where supported by your SDK/framework release**. Stronger consistency can wait on indexes and increase latency; avoid enabling it on every query when eventual visibility is acceptable.
 
-### 23.1. `hasNext` cũng theo dữ liệu tại thời điểm query
+### 23.1. `hasNext` Also Reflects Data at Query Time
 
-Dòng thứ `size + 1` tồn tại tại thời điểm Query Service thực hiện. Không bảo đảm đến lúc client bấm “Next” dòng đó vẫn tồn tại; TTL, soft delete hay update status có thể đổi danh sách.
+The `(size + 1)`th row existed when the Query Service ran. There is no guarantee it still exists when the user clicks "Next"; TTL, soft deletes, or status changes can alter the list.
 
-### 23.2. Query options phải được chọn có chủ đích
+### 23.2. Query Options Must Be Chosen Deliberately
 
-Ở `CouchbaseOrderQueryPort`, có thể mở rộng options timeout/scan consistency/tracing/metrics theo SDK version. Không tự giả định mọi option SDK gắn vào `Cluster.reactive().query` sẽ được `ReactiveCouchbaseRepository` dùng giống hệt. Hai đường API có cấu hình và lifecycle riêng.
+In `CouchbaseOrderQueryPort`, you can expand timeout, scan consistency, tracing, and metrics options per SDK version. Never assume options attached to `Cluster.reactive().query` apply identically inside `ReactiveCouchbaseRepository`. Each API path has its own configuration and lifecycle.
 
-## 24. Retry, timeout và overload
+## 24. Retries, Timeouts, and Overload
 
-Một tìm kiếm đơn hàng là **SELECT/read-only**, nhưng vẫn có thể rất đắt nếu index không phù hợp. Retry mọi timeout bằng `retry(10)` có thể khiến Query Service quá tải.
+An order search is **SELECT/read-only**, yet it can still be expensive without suitable indexes. Retrying every timeout with `retry(10)` can overload the Query Service.
 
-Chính sách nên gồm:
+Your policy should include:
 
-- Timeout SDK/query theo SLA, cùng deadline HTTP end-to-end.
-- Retry hữu hạn chỉ cho lỗi có thể phục hồi, với backoff và jitter.
-- Không retry input validation, quyền, SQL++ syntax hoặc index configuration error.
-- Giới hạn số concurrent queries bằng admission/bulkhead theo instance/tenant.
-- Nếu queue đầy, từ chối sớm với lỗi phù hợp thay vì giữ vô hạn request.
-- Đo attempts, retries, query scans, response bytes và p95/p99.
+- SDK/query timeouts aligned with SLAs and an end-to-end HTTP deadline.
+- Bounded retries only for transient recoverable errors, using backoff and jitter.
+- Never retrying input validation, permission, SQL++ syntax, or index configuration errors.
+- Limiting concurrent queries via admission control/bulkheads per instance or tenant.
+- Failing fast when queues fill instead of holding requests indefinitely.
+- Measuring attempts, retries, query scans, response bytes, and p95/p99 latency.
 
 ```java
-// Ví dụ ý định chính sách retry đọc, chưa có classifier cụ thể.
+// Illustrative read-retry policy intent without a concrete classifier.
 Retry retry = Retry.backoff(
         2,
         java.time.Duration.ofMillis(150)
@@ -1296,22 +1296,22 @@ Retry retry = Retry.backoff(
     .filter(this::isTransientReadFailure);
 ```
 
-`isTransientReadFailure` là helper ứng dụng phải phân loại theo SDK/Spring Data release và operation. Không dùng `instanceof RuntimeException` làm điều kiện vì sẽ retry cả lỗi lập trình và validation.
+`isTransientReadFailure` is an application helper that classifies errors per SDK/Spring Data release and operation. Never filter on `instanceof RuntimeException`, which would retry programming bugs and validation errors.
 
-### 24.1. Cancellation không nhất thiết hủy công việc Server
+### 24.1. Cancellation Does Not Necessarily Stop Server Work
 
-Khi client disconnect hoặc `timeout` làm Reactor cancel subscription, Query Service có thể đã scan/sort/buffer dữ liệu. Không khẳng định cancellation sẽ dừng Query Service tức thì hoặc không có tài nguyên nào bị tiêu tốn.
+When a client disconnects or `timeout` makes Reactor cancel the subscription, the Query Service may already be scanning, sorting, or buffering rows. Never claim client cancellation halts Query Service execution instantaneously with zero resource cost.
 
-## 25. Bảo mật đa tenant: test như một tính năng bắt buộc
+## 25. Multi-Tenant Security: Test It as a Mandatory Feature
 
-Hãy seed ít nhất hai tenant cùng `customer_id` và `status`, rồi đảm bảo mọi query thực thi có `o.tenant_id = $tenantId` từ identity đã xác thực.
+Seed at least two tenants sharing the same `customer_id` and `status`, and verify every executed query enforces `o.tenant_id = $tenantId` from the authenticated identity.
 
-### 25.1. Không tin chuỗi tenant ở endpoint
+### 25.1. Do Not Trust a Tenant String in the Endpoint
 
-Tránh endpoint:
+Avoid endpoints like:
 
 ```java
-// Anti-pattern: client tự chọn tenant, thiếu authorization.
+// Anti-pattern: client picks tenant, missing authorization.
 @GetMapping("/orders")
 Flux<OrderEntity> list(@RequestParam String tenantId) {
     return repository.findAll()
@@ -1319,17 +1319,17 @@ Flux<OrderEntity> list(@RequestParam String tenantId) {
 }
 ```
 
-Nó không chỉ tốn tài nguyên vì lọc ở Java, mà còn cho client chọn tenant để đọc. Query tại Server phải có predicate tenant từ security context.
+Not only does this waste resources filtering in Java, it lets callers pick any tenant to read. The server-side query must enforce the tenant predicate from the security context.
 
-### 25.2. Field `customerId` chưa chắc là điều kiện đủ để cấp quyền
+### 25.2. `customerId` Alone May Not Suffice for Authorization
 
-Một nhân viên của tenant A có thể chỉ được xem đơn của các nhóm khách hàng họ quản lý. Nếu có rule này, cần thêm predicate/authorization từ policy đáng tin cậy (và kiểm tra plan/index), không chỉ có tenant. Bài thực hành sử dụng tenant isolation tối thiểu; production cần mô hình ACL/RBAC/ABAC thực tế.
+An employee of tenant A might only be allowed to view orders for customer groups they manage. When such rules apply, add policy-driven predicates/authorization (and check plans/indexes) rather than relying on tenant alone. This lab demonstrates baseline tenant isolation; production requires real ACL/RBAC/ABAC enforcement.
 
-### 25.3. Limit page size cũng là một biện pháp an toàn
+### 25.3. Bounding Page Size Is Also a Safety Control
 
-`size=1000000` có thể tạo response lớn, tăng tải Query/Index Service và bộ nhớ app. Validation size và offset, rate limit, timeout và projection phải áp dụng kể cả user đã đăng nhập hợp lệ.
+`size=1000000` can generate massive responses, spiking Query/Index Service load and application memory. Size/offset validation, rate limits, timeouts, and narrow projections must be enforced even for authenticated users.
 
-## 26. Test builder: không cần cluster vẫn kiểm tra được an toàn
+## 26. Testing the Builder: Verifying Safety Without a Cluster
 
 ```java
 package example.orders;
@@ -1415,28 +1415,28 @@ class OrderQueryBuilderTest {
 }
 ```
 
-Các tests kiểm tra cấu trúc query và validation, **chưa chứng minh** SQL++ thực thi được hoặc index sử dụng hiệu quả. Vẫn cần integration test.
+These tests verify query structure and validation, **not** that SQL++ executes cleanly or uses indexes efficiently. Integration tests are still required.
 
-### 26.1. Test nhiều tổ hợp filter
+### 26.1. Testing Multiple Filter Combinations
 
-Dùng parameterized tests cho:
-- Không filter.
-- Mỗi filter độc lập.
-- Status + customer + range + prefix cùng lúc.
-- Sort 3 trường × 2 hướng.
-- Timestamp equality ở biên.
+Use parameterized tests covering:
+- No filters.
+- Each filter individually.
+- Status + customer + ranges + prefix combined.
+- Sort across all 3 fields × 2 directions.
+- Boundary equality on timestamps.
 - Missing/empty/invalid prefix.
-- Tenant ID rỗng bị từ chối.
-- Size 1, size 100, size 0 và 101.
-- Page 0 và page/offset vượt cap.
+- Blank tenant ID rejected.
+- Size 1, size 100, size 0, and 101.
+- Page 0 and page/offset exceeding the cap.
 
-### 26.2. Test injection
+### 26.2. Injection Tests
 
-Bộ lọc `orderCodePrefix` chứa `%`/`_` hoặc chuỗi cố ghép lệnh phải bị reject theo policy; sort và direction chỉ là enum, không cho arbitrary SQL expression. Với `customerId`, vì value bind an toàn, không test bằng cách nối trực tiếp vào statement; assert value chỉ nằm trong `parameters`.
+`orderCodePrefix` containing `%`/`_` or injection attempts must be rejected per policy; `sort` and `direction` are strict enums disallowing arbitrary SQL expressions. For `customerId`, since values are safely bound, do not test by concatenating into the statement—assert the value appears solely inside `parameters`.
 
-## 27. Test service bằng fake query port và `StepVerifier`
+## 27. Testing the Service with a Fake Query Port and `StepVerifier`
 
-Có thể kiểm tra `size + 1` mà không cần Couchbase bằng một fake `OrderQueryPort` trả 3 item khi size=2.
+You can test the `size + 1` logic without Couchbase using a fake `OrderQueryPort` returning 3 items when `size=2`.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1501,30 +1501,30 @@ class OrderSearchServiceTest {
 }
 ```
 
-Test này xác nhận cách cắt list và tính `hasNext`. **Fake port** không chứng minh SDK `LIMIT` hoạt động; integration test phải kiểm tra statement thực và số row khi seed hơn một trang.
+This test verifies list slicing and `hasNext` calculation. A **fake port** does not prove SDK `LIMIT` works; integration tests must execute the real statement and verify row counts when seeding more than one page.
 
-### 27.1. Tránh test giả che việc thiếu tenant
+### 27.1. Ensure Tests Catch Missing Tenants
 
-Đặt fake `TrustedTenantProvider` trả `Mono.empty()`, assert service báo lỗi và **không gọi queryPort**. Với request không được xác thực, không sinh SQL++ bằng tenant rỗng rồi trả toàn bộ dữ liệu.
+Configure the fake `TrustedTenantProvider` to return `Mono.empty()`, assert the service emits an error, and **never invokes `queryPort`**. For unauthenticated requests, never emit SQL++ with an empty tenant and leak all data.
 
-### 27.2. Test kết quả rỗng
+### 27.2. Testing Empty Results
 
-Fake port phát `Flux.empty()`; service phải trả `OrderPage(items=[], hasNext=false)` bình thường. Không ép empty thành lỗi “database unavailable”.
+When the fake port emits `Flux.empty()`, the service must return `OrderPage(items=[], hasNext=false)` cleanly. Never turn empty results into a "database unavailable" error.
 
-## 28. Integration test với Couchbase thật
+## 28. Integration Testing Against Real Couchbase
 
-Một test integration cần:
+An integration test should:
 
-1. Tạo namespace test và index theo cấu hình.
-2. Seed ít nhất 30 đơn `tenant-a`, thêm đơn `tenant-b` và `deleted=true`.
-3. Dùng implementation `CouchbaseOrderQueryPort` thực thay vì fake.
-4. Gọi service với tenant giả lập được kiểm soát.
-5. Đọc response bằng `StepVerifier`.
-6. Assert size, hasNext, thứ tự và field projection.
-7. Gọi page tiếp theo và đối chiếu IDs nếu dữ liệu fixture bất biến.
-8. Kiểm tra SQL++/`EXPLAIN` với query shape phổ biến.
+1. Create the test namespace and configured indexes.
+2. Seed at least 30 orders for `tenant-a`, plus orders for `tenant-b` and `deleted=true`.
+3. Use the real `CouchbaseOrderQueryPort` implementation rather than a fake.
+4. Invoke the service with a controlled test tenant.
+5. Verify responses using `StepVerifier`.
+6. Assert `size`, `hasNext`, sort order, and field projection.
+7. Fetch the next page and cross-check IDs on an immutable fixture dataset.
+8. Inspect SQL++/`EXPLAIN` for common query shapes.
 
-Khung:
+Skeleton:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1532,7 +1532,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import org.junit.jupiter.api.Test;
 import reactor.test.StepVerifier;
 
-// Khung minh họa: integration fixture/service đã được cấu hình.
+// Illustrative skeleton: integration fixtures/service already wired.
 @Test
 void firstPageHasTwentyResultsWhenMoreExist() {
     OrderFilter filters = new OrderFilter(
@@ -1560,161 +1560,161 @@ void firstPageHasTwentyResultsWhenMoreExist() {
 }
 ```
 
-Kết quả PASS phụ thuộc **fixture có ít nhất 21 đơn PAID của tenant đang test**. Nếu dataset chỉ có 3 đơn PAID, test cần kỳ vọng `hasNext=false` và size thực, hoặc phải seed đủ.
+Passing depends on **fixtures containing at least 21 PAID orders for the tested tenant**. If a dataset only has 3 PAID orders, the test must expect `hasNext=false` and the actual size, or seed sufficient data.
 
-### 28.1. Test tie-breaker
+### 28.1. Tie-Breaker Test
 
-Seed hai đơn cùng `created_at_ms` với ID khác nhau, rồi lặp truy vấn nhiều lần trên dataset **không thay đổi**. Assert thứ tự theo `META().id`. Không chỉ so số lượng row.
+Seed two orders with identical `created_at_ms` and distinct IDs, then repeat the query multiple times on an **unchanged** dataset. Assert ordering by `META().id`, not merely row count.
 
-### 28.2. Test tenant isolation
+### 28.2. Tenant Isolation Test
 
-Gọi bằng tenant A, assert không có ID `order::tenant-b::...` dù đơn tenant B trùng status/customer/số tiền. Đồng thời dùng tenant B để xác minh dữ liệu của B xuất hiện khi được xác thực đúng. Nếu security context mapping phức tạp, test cả lớp WebFlux filter/controller chứ không chỉ giả lập provider trong service.
+Query as tenant A and assert no `order::tenant-b::...` IDs appear even when tenant B has orders matching status, customer, and amount. Also query as tenant B to verify B's data appears when properly authenticated. If security-context mapping is complex, test the WebFlux filter/controller layer too rather than only mocking the provider in the service.
 
-### 28.3. Test index/consistency có kiểm soát
+### 28.3. Controlled Index/Consistency Testing
 
-Khi seed bằng KV rồi query ngay, một index có thể chưa sẵn sàng ở scan consistency mặc định. Integration test cần đợi index sẵn sàng/đặt consistency phù hợp theo SDK release và không dùng `Thread.sleep` tùy tiện như một cơ chế đảm bảo.
+When seeding via KV and querying immediately, an index may not yet be caught up under default scan consistency. Integration tests should wait for index readiness or specify appropriate consistency per SDK release rather than relying on arbitrary `Thread.sleep` calls as a guarantee.
 
-## 29. Phân tích lỗi thường gặp
+## 29. Common Error Analysis
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Trả đơn tenant khác | Thiếu tenant predicate hoặc lấy tenant từ client | Kiểm tra builder, SecurityContext và cross-tenant tests. |
-| Filter status không có tác dụng | Field JSON khác property Java hoặc quên append | Kiểm tra `@Field`, params và statement. |
-| Filter ngày trả sai | Dùng epoch seconds thay milliseconds hoặc biên sai | Assert điều kiện `>= from` / `< to` với fixture biên. |
-| Prefix có `%` làm query rộng | Không validate/escape LIKE pattern | Whitelist prefix, bind pattern. |
-| Sort tùy ý gây SQL++ error | Ghép raw user input vào ORDER BY | Enum/switch allowlist. |
-| Hai trang lặp/mất row | Sort không ổn định hoặc dữ liệu đổi | Tie-breaker, keyset/UX snapshot policy. |
-| `hasNext=false` dù còn dữ liệu | Query chỉ LIMIT size, không lấy row thứ size+1 | `LIMIT size + 1`, fixture > size. |
-| Response quá lớn | Không giới hạn size, projection rộng | Validate size, DTO projection. |
-| Query chậm dù LIMIT 20 | Index không phù hợp, sort/fetch/scan rộng | `EXPLAIN` và runtime metrics. |
-| Page sâu rất chậm | OFFSET lớn | Keyset/cursor và offset cap. |
-| Count lệch items | Hai query không cùng thời điểm/consistency | Giải thích eventual consistency, snapshot policy. |
-| Query vừa save chưa thấy đơn | Secondary index lag | Read by ID, scan consistency, test mapping. |
-| SDK mapping lỗi null | Document thiếu field hoặc kiểu sai | Validate schema, readback, migration. |
-| Client timeout nhưng Server còn tải | Cancel không dừng ngay Query Service | Timeout SDK/Server, admission, metrics. |
-| Filter kết quả rỗng che outage | `onErrorResume(Flux.empty())` quá rộng | Phân biệt empty/error, log/trace. |
+| Returns another tenant's orders | Missing tenant predicate or reading tenant from client | Check builder, `SecurityContext`, and cross-tenant tests. |
+| Status filter has no effect | JSON field differs from Java property or predicate not appended | Check `@Field`, `params`, and statement. |
+| Date filter returns wrong rows | Using epoch seconds instead of milliseconds, or wrong bounds | Assert `>= from` / `< to` against boundary fixtures. |
+| Prefix with `%` widens query | `LIKE` pattern not validated/escaped | Whitelist prefix, bind pattern. |
+| Arbitrary sort causes SQL++ error | Raw user input concatenated into `ORDER BY` | Enum/switch allowlist. |
+| Pages duplicate or skip rows | Unstable sort or mutating data | Tie-breaker, keyset/UX snapshot policy. |
+| `hasNext=false` when more data exists | Query used `LIMIT size` without fetching `size+1` | `LIMIT size + 1`, fixture > size. |
+| Response too large | Unbounded `size`, wide projection | Validate `size`, DTO projection. |
+| Query slow despite `LIMIT 20` | Unsuitable index, wide sort/fetch/scan | `EXPLAIN` and runtime metrics. |
+| Deep pages very slow | Large `OFFSET` | Keyset/cursor and offset cap. |
+| Count disagrees with items | Two queries at different instants/consistency | Explain eventual consistency, snapshot policy. |
+| Newly saved order missing from query | Secondary index lag | Read by ID, scan consistency, test mapping. |
+| SDK mapping null error | Document missing field or wrong type | Validate schema, readback, migration. |
+| Client times out while server stays busy | Cancel does not immediately halt Query Service | SDK/Server timeouts, admission control, metrics. |
+| Empty filter result hides outage | Overly broad `onErrorResume(Flux.empty())` | Distinguish empty vs. error, log/trace. |
 
-## 30. Mở rộng bài thực hành theo mức độ
+## 30. Graduated Exercise Extensions
 
-### Mức 1 — Hoàn thiện bắt buộc
+### Level 1 — Mandatory Completion
 
-- Implement entity, repository, DTO và bộ lọc.
-- Xây builder dùng named parameters và allowlist sort.
-- Tạo adapter SDK reactive, service và WebFlux endpoint.
-- Seed hơn một trang, có hai tenant và cùng timestamp.
-- Test validation, hasNext, no-cross-tenant và index plan.
+- Implement the entity, repository, DTOs, and filter model.
+- Build the query builder with named parameters and a sort allowlist.
+- Implement the reactive SDK adapter, service, and WebFlux endpoint.
+- Seed more than one page with two tenants and tied timestamps.
+- Test validation, `hasNext`, zero cross-tenant leakage, and index plans.
 
-### Mức 2 — Hiệu năng và sản phẩm
+### Level 2 — Performance and Product
 
-- Ghi metrics query duration, số row/bytes, p95/p99, retries.
-- Thêm index cho filter có tần suất lớn.
-- Thêm response metadata: sort, effective filters, request ID.
-- Hạn chế count khi không cần.
-- Đưa cursor pagination vào endpoint `/api/orders/search` hoặc cùng endpoint với một `cursor` parameter riêng.
-- Kiểm tra page size và query load theo tenant quota.
+- Record metrics for query duration, row/byte counts, p95/p99, and retries.
+- Add indexes for high-frequency filter combinations.
+- Add response metadata: sort, effective filters, request ID.
+- Avoid running count queries when unnecessary.
+- Add cursor pagination on `/api/orders/search` or the same endpoint via a dedicated `cursor` parameter.
+- Enforce page size and query load quotas per tenant.
 
-### Mức 3 — Nhất quán và vận hành
+### Level 3 — Consistency and Operations
 
-- Phân biệt read-after-write cần consistency nào.
-- Xây job export đơn hàng với checkpoint và memory bounded.
-- Thiết kế soft delete/tombstone và retention.
-- Nếu bổ sung cập nhật trạng thái đơn, dùng CAS/`@Version` và kiểm tra transition.
-- Nếu cần đổi trạng thái đơn cùng inventory/ledger, dùng transaction-aware API đúng release hoặc outbox/saga.
-- Có runbook khi index chưa sẵn sàng, Query Service quá tải hoặc client retry nhiều.
+- Identify which read-after-write flows require stronger scan consistency.
+- Build an order export job with checkpoints and bounded memory.
+- Design soft deletes/tombstones and retention policies.
+- If adding order status updates, use CAS/`@Version` and validate state transitions.
+- If order status changes must coordinate with inventory/ledgers, use release-supported transactions or outbox/saga patterns.
+- Create runbooks for unavailable indexes, Query Service overload, and retry storms.
 
-## 31. Những câu hỏi tự kiểm tra
+## 31. Self-Check Questions
 
-**Câu 1.** Vì sao không tạo một derived repository method cho mọi tổ hợp status/customer/min/max/date/sort?
+**Q1.** Why not create a derived repository method for every combination of status/customer/min/max/date/sort?
 
-Vì số tổ hợp tăng nhanh, tên method khó đọc và mỗi kiểu sort/pagination có thể cần chính sách riêng. SQL++ builder được kiểm soát hoặc abstraction truy vấn động phù hợp giúp tập trung validation, tenant predicate và query plan.
+Because combinations grow exponentially, method names become unreadable, and different sorts/paginations need tailored policies. A controlled SQL++ builder or dynamic query abstraction centralizes validation, the tenant predicate, and query plan control.
 
-**Câu 2.** Giá trị `customerId` chứa dấu nháy đơn có nguy cơ SQL injection không?
+**Q2.** Does a `customerId` containing a single quote pose a SQL injection risk?
 
-Nếu nó **chỉ được bind** qua named parameter và không trở thành fragment SQL++, dấu nháy là dữ liệu. Vẫn cần giới hạn chiều dài/định dạng theo nghiệp vụ. Nguy cơ đến từ việc ghép raw text vào statement.
+If it is **strictly bound** via a named parameter and never spliced into a SQL++ fragment, the quote is treated as data. You should still bound length/format per business rules. The risk comes from concatenating raw text into statements.
 
-**Câu 3.** Có nên bind `$sortField` để thay tên column trong `ORDER BY` không?
+**Q3.** Should you bind `$sortField` to substitute column names in `ORDER BY`?
 
-Không dùng nó như cách cấp quyền tên field động. Dùng enum/switch allowlist ở server và chèn **biểu thức SQL++ do server kiểm soát**.
+Never use it as a way to accept dynamic field names from callers. Use a server-side enum/switch allowlist and append **server-controlled SQL++ expressions**.
 
-**Câu 4.** Vì sao `ORDER BY created_at_ms` chưa đủ?
+**Q4.** Why is `ORDER BY created_at_ms` insufficient?
 
-Nhiều document có thể cùng timestamp. Cần tie-breaker duy nhất như `META(o).id` để thứ tự ổn định cho cùng snapshot dữ liệu.
+Multiple documents can share the same timestamp. You need a unique tie-breaker like `META(o).id` to keep ordering deterministic for a given data snapshot.
 
-**Câu 5.** `size=20` nhưng builder dùng `LIMIT 21`, tại sao?
+**Q5.** Why does the builder use `LIMIT 21` when `size=20`?
 
-Dòng thứ 21 dùng để biết còn trang sau (`hasNext=true`); response chỉ trả 20 dòng.
+The 21st row determines whether a next page exists (`hasNext=true`); the response returns only 20 rows.
 
-**Câu 6.** `LIMIT 21` có bảo đảm Query Service chỉ scan 21 documents không?
+**Q6.** Does `LIMIT 21` guarantee the Query Service scans only 21 documents?
 
-Không. Filter, sort, index và query plan có thể yêu cầu scan/fetch nhiều candidate. Dùng `EXPLAIN` và runtime metrics.
+No. Filters, sorting, indexes, and query plans can require scanning/fetching many more candidates. Check `EXPLAIN` and runtime metrics.
 
-**Câu 7.** `collectList` có luôn nguy hiểm không?
+**Q7.** Is `collectList` always dangerous?
 
-Không. Khi SQL++ giới hạn tối đa 101 DTO nhỏ, việc gom thành trang thường chấp nhận được. Nguy hiểm là gom `Flux` không có server-side bound hoặc row quá lớn.
+No. When SQL++ caps results at 101 small DTOs, collecting into a page is typically acceptable. What is dangerous is collecting an unbounded `Flux` without server-side limits or with oversized rows.
 
-**Câu 8.** Vì sao `status = NULL` không đại diện cho “bỏ filter”?
+**Q8.** Why does `status = NULL` not mean "ignore filter"?
 
-Trong SQL++, `NULL`/`MISSING` có semantics riêng và predicate không tự bị loại bỏ. Builder chỉ thêm `AND status = $status` nếu status được cung cấp.
+In SQL++, `NULL`/`MISSING` have distinct semantics and do not automatically disable a predicate. The builder appends `AND status = $status` only when status is supplied.
 
-**Câu 9.** Vì sao hai lần gọi trang 0 và trang 1 có thể lặp ID dù sort có tie-breaker?
+**Q9.** Why can consecutive calls to page 0 and page 1 repeat an ID even with a tie-breaker in the sort?
 
-Vì các request có thể thấy **hai trạng thái dữ liệu khác nhau** khi có insert/delete/update giữa calls. Tie-breaker giải quyết thứ tự trong cùng trạng thái, không tạo snapshot đa request.
+Because consecutive requests can observe **two different states of the dataset** when inserts, deletes, or updates happen between calls. A tie-breaker orders rows within one state; it does not create a multi-request snapshot.
 
-**Câu 10.** Khi nào nên dùng cursor?
+**Q10.** When should you use a cursor?
 
-Khi trang sâu, kiểu “Xem thêm”, hoặc muốn hạn chế chi phí OFFSET và giảm một số vấn đề khi insert mới ở đầu. Cursor vẫn phải ràng buộc tenant/filter/sort và không tự tạo snapshot.
+For deep pages, "Load More" flows, or when you want to avoid high `OFFSET` costs and reduce certain anomalies from inserts at the top of the list. Cursors must still bind tenant/filters/sort and still do not create snapshots.
 
-**Câu 11.** Vì sao count và data không luôn khớp?
+**Q11.** Why do count and data not always match?
 
-Chúng thường là hai SQL++ queries độc lập, có thể chạy ở các thời điểm/consistency khác nhau. `Mono.zip` không tạo transaction.
+They are usually two independent SQL++ queries that can execute at different instants or consistency points. `Mono.zip` does not create a transaction.
 
-**Câu 12.** Có thể lọc tenant bằng `Flux.filter` sau `findAll()` không?
+**Q12.** Can you filter by tenant using `Flux.filter` after `findAll()`?
 
-Không nên. Ứng dụng đã có thể đọc dữ liệu tenant khác và tiêu tốn tải lớn. Tenant predicate phải ở query Server và được lấy từ identity đáng tin.
+No. The application would read other tenants' data and incur massive unnecessary load. The tenant predicate must run server-side using a trusted identity.
 
-**Câu 13.** KV `findById` thấy đơn mới còn SQL++ query chưa thấy, do đâu?
+**Q13.** KV `findById` sees a newly saved order, while SQL++ does not—why?
 
-Thường cần kiểm tra secondary index lag, scan consistency, keyspace, field mapping và type discriminator. Không tự kết luận write thất bại.
+Check secondary index lag, scan consistency, keyspace, field mapping, and type discriminators. Never jump to the conclusion that the write failed.
 
-**Câu 14.** `@Version` trên `OrderEntity` có làm hai page queries dùng cùng snapshot không?
+**Q14.** Does `@Version` on `OrderEntity` force two page queries to share the same snapshot?
 
-Không. Nó dùng cho optimistic locking/CAS trên đường mutation hỗ trợ, không phải snapshot của truy vấn phân trang.
+No. It provides optimistic locking/CAS on supported mutation paths, not snapshot isolation across paginated queries.
 
-**Câu 15.** Tại sao không gọi `repository.save(order)` trong `map` của kết quả tìm kiếm rồi tự `subscribe()`?
+**Q15.** Why never call `repository.save(order)` inside `map` on search results and manually `subscribe()`?
 
-Vì nó tạo side effect ngoài vòng đời query, mất error propagation và có thể lặp khi resubscription. Trang tìm kiếm phải là read-only; mutation cần service riêng với authorization, CAS/transaction và idempotency khi phù hợp.
+It introduces side effects outside the query lifecycle, breaks error propagation, and can repeat on resubscription. Search endpoints must remain read-only; mutations belong in dedicated services with authorization, CAS/transactions, and idempotency where appropriate.
 
-## 32. Checklist hoàn thành bài
+## 32. Completion Checklist
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 | --- | --- |
-| Namespace đúng | Bucket/scope/collection test tồn tại. |
-| Entity mapping đúng | `@Field` khớp JSON, `@Id` khớp key. |
-| Tenant không đến từ client | `TrustedTenantProvider` lấy identity đã xác thực. |
-| Filter optional hợp lệ | Unit tests min/max/date/prefix. |
-| Bộ lọc không làm mất tenant/deleted | Test SQL++ text + cross-tenant fixture. |
-| Query values được bind | `JsonObject` named parameters, không nối raw literal. |
-| Sort có allowlist | Enums/switch, test input sai. |
-| Có tie-breaker ổn định | `META(o).id` trong ORDER BY. |
-| Page size/offset có cap | `OrderPageRequest` validation. |
-| Query-side LIMIT có thêm một row | `size + 1`, hasNext test. |
-| Response dùng DTO/projection hẹp | Không trả toàn bộ document không cần thiết. |
-| Controller không `block`/`subscribe` | WebFlux return `Mono<OrderPage>`. |
-| SDK query adapter dùng đúng release | Test `Cluster.reactive().query` và mapping rows. |
-| Dữ liệu thiếu field được xử lý | Không tự gán amount=0. |
-| Index cho workload phổ biến | `CREATE INDEX` trên test và `EXPLAIN`. |
-| Page 0/1 đúng với fixture > size | Integration test, stable dataset. |
-| Không lộ tenant B | Cross-tenant integration tests. |
-| Query lỗi không biến thành trang rỗng | Error handling/metrics tests. |
-| Có timeout/admission | SDK/Query options và service limits. |
-| Consistency được hiểu đúng | KV read vs SQL++ index tests. |
-| Cursor có nguyên tắc ràng buộc | Tenant/filter/sort/HMAC/expiry nếu triển khai. |
-| Có báo cáo chi phí query | p95/p99, scans, rows/bytes, timeout. |
-| TTL/soft delete được xét | Fixture và điều kiện `deleted=FALSE`. |
-| Mutation mở rộng dùng CAS/transaction khi cần | Không suy atomicity từ Reactor. |
+| Correct namespace | Test bucket/scope/collection exist. |
+| Correct entity mapping | `@Field` matches JSON, `@Id` matches key. |
+| Tenant never from client | `TrustedTenantProvider` reads verified identity. |
+| Valid optional filters | Unit tests for min/max/date/prefix. |
+| Filters never drop tenant/deleted | Tests for SQL++ text + cross-tenant fixtures. |
+| Query values are bound | `JsonObject` named parameters, no raw literal concatenation. |
+| Sort uses an allowlist | Enums/switch, invalid input tests. |
+| Deterministic tie-breaker | `META(o).id` in `ORDER BY`. |
+| Page size/offset capped | `OrderPageRequest` validation. |
+| Query-side `LIMIT` fetches extra row | `size + 1`, `hasNext` tests. |
+| Response uses narrow DTO/projection | Does not return unnecessary full documents. |
+| Controller never calls `block`/`subscribe` | WebFlux returns `Mono<OrderPage>`. |
+| SDK query adapter matches release | Tests `Cluster.reactive().query` and row mapping. |
+| Missing-field documents handled | Never defaults `amount=0`. |
+| Indexes for common workloads | `CREATE INDEX` in test env and `EXPLAIN`. |
+| Pages 0/1 verified with fixture > size | Integration tests on a stable dataset. |
+| No tenant B leakage | Cross-tenant integration tests. |
+| Query failures never become empty pages | Error handling/metrics tests. |
+| Timeouts/admission controls present | SDK/Query options and service limits. |
+| Consistency properly understood | KV read vs. SQL++ index tests. |
+| Cursors follow binding rules | Tenant/filter/sort/HMAC/expiry if implemented. |
+| Query cost reported | p95/p99, scans, rows/bytes, timeouts. |
+| TTL/soft delete accounted for | Fixtures and `deleted=FALSE` predicate. |
+| Future mutations use CAS/transactions | Never infer atomicity from Reactor. |
 
-## 33. Ghi nhớ
+## 33. Key Takeaways
 
-**Bộ lọc động, sắp xếp và phân trang** trong Spring Data Couchbase cần được xây theo **một hợp đồng truy vấn an toàn và có thể đo được**. Dùng `OrderFilter` để validate, builder để chỉ thêm điều kiện cần thiết, **named parameters** cho dữ liệu, **allowlist** cho `ORDER BY`, document ID làm khóa phụ ổn định, và `LIMIT size+1 / OFFSET` tại Query Service để trả trang có `hasNext`. Với WebFlux, service và adapter SDK reactive phải **return publisher**, không `block()` hay tự `subscribe()`.
+**Dynamic filtering, sorting, and pagination** in Spring Data Couchbase should follow **a safe, measurable query contract**. Use `OrderFilter` for validation, a builder that appends only active predicates, **named parameters** for data values, an **allowlist** for `ORDER BY`, document ID as a deterministic tie-breaker, and `LIMIT size+1 / OFFSET` at the Query Service to return pages with `hasNext`. In WebFlux, services and reactive SDK adapters must **return publishers** without calling `block()` or `subscribe()`.
 
-Tính đúng đắn còn bao gồm **tenant isolation, projection nhỏ, chỉ mục phù hợp và xử lý lỗi rõ ràng**. Offset pagination đơn giản nhưng tốn kém ở trang sâu và không tạo snapshot xuyên requests; cursor/keyset là bước mở rộng khi cần. Secondary index có thể chưa thấy mutation mới ở consistency thông thường, còn TTL/soft delete/update có thể làm kết quả thay đổi theo thời gian. Hãy hoàn thành bài bằng **unit tests cho builder và service, integration tests với nhiều tenant/cùng timestamp, cùng `EXPLAIN` và đo tải thực tế** — không chỉ bằng việc endpoint trả HTTP 200.
+Correctness also requires **tenant isolation, narrow projections, proper indexes, and explicit error handling**. Offset pagination is simple but costly on deep pages and does not create snapshots across requests; cursor/keyset pagination is the next step when scale demands it. Secondary indexes may lag recent mutations under default consistency, and TTL/soft deletes/updates can shift results over time. Complete the exercise with **unit tests for the builder and service, integration tests across multiple tenants and tied timestamps, plus `EXPLAIN` and real load measurement**—not merely seeing the endpoint return HTTP 200.

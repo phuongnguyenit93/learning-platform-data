@@ -1,109 +1,109 @@
-# WebSession và thay đổi định danh trong ứng dụng Reactive
+# WebSession and identifier rotation in Reactive applications
 
-> **Chương:** Session và cookie  
-> **Phạm vi:** Spring Framework WebFlux và Spring Security Reactive, với `WebSession`, `WebSessionManager`, `WebSessionIdResolver`, `WebSessionStore`, `WebSessionServerSecurityContextRepository` và cơ chế đổi session ID.  
-> **Mục tiêu:** Phân biệt session ID với trạng thái phiên và CSRF token; hiểu đúng `Mono<Void> changeSessionId()`; thiết lập cookie an toàn; kiểm thử việc đổi ID khi xác thực thành công, sự tồn tại của thuộc tính phiên và việc ID cũ không còn dùng để hưởng quyền.
+> **Chapter:** Sessions and cookies  
+> **Scope:** Spring Framework WebFlux and Spring Security Reactive, covering `WebSession`, `WebSessionManager`, `WebSessionIdResolver`, `WebSessionStore`, `WebSessionServerSecurityContextRepository`, and session ID rotation.  
+> **Objective:** Distinguish the session ID from session state and the CSRF token; understand `Mono<Void> changeSessionId()` properly; configure secure cookies; and test ID rotation on successful authentication, retention of session attributes, and ensuring the old ID can no longer be used to inherit privileges.
 
-Trong module `SPRING_SECURITY_HTTP_PROTECTION`, người học áp dụng các lớp phòng vệ HTTP và trình duyệt của Spring Security: CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session/cookie. Module bao quát cả Servlet lẫn Reactive, đồng thời nhấn mạnh kiểm thử tấn công web và chẩn đoán xung đột bảo mật trong triển khai thực tế. Bài này tập trung vào **ứng dụng Reactive dùng Spring WebFlux**. Không dùng `HttpSession`, `HttpServletRequest.changeSessionId()` hay `HttpSecurity` để cấu hình những ví dụ Reactive bên dưới.
+In the `SPRING_SECURITY_HTTP_PROTECTION` module, learners apply Spring Security's HTTP and browser defense layers: CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and session/cookie protection. The module covers both Servlet and Reactive, while emphasizing web attack testing and diagnosing security conflicts in real deployments. This lesson focuses on **Reactive applications using Spring WebFlux**. Do not use `HttpSession`, `HttpServletRequest.changeSessionId()`, or `HttpSecurity` to configure the Reactive examples below.
 
-## 1. Vấn đề: tại sao session phải thay định danh?
+## 1. The problem: why must a session rotate its identifier?
 
-Một ứng dụng đăng nhập bằng cookie giữ trạng thái xác thực trên server, còn trình duyệt gửi **session ID** trong cookie để xác định trạng thái đó. Session ID lúc đã đăng nhập là một dạng **bearer credential**: ai dùng được ID hợp lệ trong điều kiện tương ứng có thể được ánh xạ đến cùng trạng thái phiên.
+An application using cookie-based login keeps authentication state on the server, while the browser sends a **session ID** in a cookie to identify that state. Once logged in, the session ID acts as a **bearer credential**: anyone who presents a valid ID under matching conditions can be mapped to the same session state.
 
-**Session fixation** xảy ra khi kẻ tấn công biết hoặc tìm cách áp đặt ID của một phiên **trước khi nạn nhân đăng nhập**. Nếu ứng dụng gắn danh tính đã xác thực vào chính ID bị biết trước, kẻ tấn công có thể dùng ID ấy để truy cập phiên đã nâng quyền. Việc browser có cho phép áp đặt cookie hay không phụ thuộc nhiều yếu tố, nhưng phòng vệ tại ranh giới xác thực vẫn cần thiết.
+**Session fixation** occurs when an attacker knows or manages to impose a session ID **before the victim logs in**. If the application attaches the authenticated identity to that exact pre-known ID, the attacker can use it to access the elevated session. Whether a browser permits imposing a cookie depends on many factors, yet defending at the authentication boundary remains essential.
 
-Biện pháp cốt lõi là **đổi session ID từ A thành B khi nâng trạng thái xác thực**, và bảo đảm A **không thể dùng để truy cập quyền của B**.
+The core control is **rotating the session ID from A to B upon elevating authentication state**, and ensuring A **cannot be used to access B's privileges**.
 
 ```mermaid
 sequenceDiagram
-    participant X as Kẻ biết ID A
-    participant B as Browser người dùng
+    participant X as Holder of ID A
+    participant B as User browser
     participant W as Spring Security WebFlux
     participant S as WebSessionStore
-    X-->>B: Cố gắng áp đặt cookie ID A khi chưa đăng nhập
-    B->>W: POST /login với cookie A, credentials + CSRF token
-    W->>W: Xác thực thành công
-    W->>S: Lưu SecurityContext, changeSessionId A -> B
-    S-->>W: Session hiện tại có ID B
+    X-->>B: Attempts to impose cookie ID A before login
+    B->>W: POST /login with cookie A, credentials + CSRF token
+    W->>W: Authentication succeeds
+    W->>S: Save SecurityContext, changeSessionId A -> B
+    S-->>W: Session now has ID B
     W-->>B: Set-Cookie SESSION=B
-    B->>W: GET /me với cookie B
-    W-->>B: Trả tài nguyên đã xác thực
-    X->>W: GET /me với cookie A
-    W-->>X: Không nhận được quyền của B
+    B->>W: GET /me with cookie B
+    W-->>B: Returns authenticated resource
+    X->>W: GET /me with cookie A
+    W-->>X: Does not receive B's privileges
 ```
 
-**Không chỉ assert `A != B`.** Một hệ session store/gateway viết sai có thể cấp ID B mà vẫn để A ánh xạ tới state đã xác thực. Kiểm thử hoàn chỉnh phải dùng **hai client/cookie jar** và xác minh ID cũ không thể khôi phục danh tính vừa đăng nhập.
+**Do not assert only `A != B`.** A buggy session store/gateway can issue ID B while still leaving A mapped to the authenticated state. Complete testing must use **two clients/cookie jars** and verify that the old ID cannot restore the newly logged-in identity.
 
-## 2. Năm thành phần phải phân biệt
+## 2. Five components you must distinguish
 
-| Đối tượng | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| **`WebSession`** | Đại diện phiên của Spring WebFlux, giữ ID, attributes, thời gian truy cập và thao tác bất đồng bộ. | `exchange.getSession()` |
-| **Session ID** | Định danh duy nhất của một phiên trong session store. | `session.getId()` |
-| **Session cookie** | Cách browser gửi ID qua HTTP; tên mặc định của `CookieWebSessionIdResolver` là `SESSION`. | `Cookie: SESSION=...` |
-| **`SecurityContext`** | Dữ liệu xác thực/`Authentication` được lưu trong phiên khi dùng session-based security. | `WebSessionServerSecurityContextRepository` |
-| **CSRF token** | Token frontend phải chủ động gửi để bảo vệ request dùng cookie; có thể lưu trong `WebSession`. | Header `X-CSRF-TOKEN` hoặc form `_csrf` |
+| **`WebSession`** | Spring WebFlux's session abstraction, holding ID, attributes, access times, and async operations. | `exchange.getSession()` |
+| **Session ID** | Unique identifier of a session in the session store. | `session.getId()` |
+| **Session cookie** | How the browser sends the ID over HTTP; default name in `CookieWebSessionIdResolver` is `SESSION`. | `Cookie: SESSION=...` |
+| **`SecurityContext`** | Authentication/`Authentication` data stored in the session when using session-based security. | `WebSessionServerSecurityContextRepository` |
+| **CSRF token** | Token the frontend must actively send to protect cookie-using requests; may be stored in `WebSession`. | `X-CSRF-TOKEN` header or `_csrf` form field |
 
-Đây là **năm thành phần có liên quan nhưng không đồng nhất**. Đổi session ID có thể **giữ nguyên attributes** của cùng `WebSession`, tức giỏ hàng và raw CSRF token vẫn có thể còn. Ngược lại, một CSRF request handler dùng XOR masking có thể tạo **chuỗi token xuất ra khác nhau trên hai GET** mà session ID không đổi.
+These are **five related but distinct components**. Rotating the session ID can **preserve attributes** of the same `WebSession`, meaning the cart and raw CSRF token may remain. Conversely, a CSRF request handler using XOR masking can emit **different rendered token strings across two GETs** without the session ID changing.
 
-### Thuộc tính và định danh khác nhau về vòng đời
+### Attributes and identifiers differ in lifecycle
 
-`WebSession.changeSessionId()` không có nghĩa "xóa sạch phiên". Hợp đồng của Spring Framework là **tạo ID mới, cập nhật storage và làm `getId()` phản ánh ID mới sau khi publisher hoàn tất**. Trạng thái trong `getAttributes()` được giữ ở cùng session, trừ khi các thành phần khác chủ động thay hoặc xóa.
+`WebSession.changeSessionId()` does not mean "wipe the session clean." Spring Framework's contract is **generating a new ID, updating storage, and making `getId()` reflect the new ID once the publisher completes**. State in `getAttributes()` stays in the same session unless other components explicitly modify or remove it.
 
-Ngược lại, `WebSession.invalidate()` **vô hiệu hóa session và xóa trạng thái lưu trữ**. Timeout do session store xử lý lại là một tình huống khác: client có thể vẫn gửi cookie cũ, nhưng server không còn tìm thấy state cũ.
+By contrast, `WebSession.invalidate()` **invalidates the session and clears stored state**. Timeout handled by the session store is yet another case: the client might still send the old cookie, but the server no longer finds the old state.
 
-## 3. Kiến trúc WebSession: từ cookie đến store
+## 3. WebSession architecture: from cookie to store
 
-Spring WebFlux sử dụng các thành phần:
+Spring WebFlux uses the following components:
 
-- `ServerWebExchange.getSession()` trả **`Mono<WebSession>`** cho request.
-- `WebSessionManager` lấy hoặc tạo phiên tương ứng với exchange.
-- `WebSessionIdResolver` đọc/gửi định danh phiên bằng cookie hoặc cách truyền phù hợp.
-- `WebSessionStore` lưu, tìm, xóa và cập nhật phiên; mặc định Framework có in-memory store, còn Spring Session có thể nối Redis hoặc repository khác.
-- `WebSession` là trạng thái phiên mà handler/filter thao tác.
+- `ServerWebExchange.getSession()` returns **`Mono<WebSession>`** for the request.
+- `WebSessionManager` retrieves or creates the session corresponding to the exchange.
+- `WebSessionIdResolver` reads/writes the session identifier via cookies or an appropriate transport.
+- `WebSessionStore` stores, finds, deletes, and updates sessions; Framework defaults to an in-memory store, while Spring Session can connect Redis or another repository.
+- `WebSession` is the session state manipulated by handlers/filters.
 
 ```mermaid
 flowchart TD
     A["HTTP request + Cookie: SESSION=A"] --> B["DefaultWebSessionManager"]
     B --> C["CookieWebSessionIdResolver.resolveSessionIds()"]
     C --> D["WebSessionStore.retrieveSession(A)"]
-    D --> E{"Session A còn hợp lệ?"}
-    E -- "Có" --> F["WebSession A với attributes"]
-    E -- "Không" --> G["Tạo WebSession mới (chưa chắc được start)"]
-    F --> H["Handler / Spring Security đọc và sửa session"]
+    D --> E{"Is session A still valid?"}
+    E -- "Yes" --> F["WebSession A with attributes"]
+    E -- "No" --> G["Create new WebSession (not necessarily started)"]
+    F --> H["Handler / Spring Security reads and mutates session"]
     G --> H
-    H --> I["Session save trước response commit"]
-    I --> J["WebSessionIdResolver phát cookie mới nếu cần"]
+    H --> I["Session save before response commit"]
+    I --> J["WebSessionIdResolver emits new cookie if needed"]
 ```
 
-**Nhận được `Mono<WebSession>` không có nghĩa đã gửi cookie `SESSION`.** WebFlux có thể tạo một đối tượng session chưa được start. Nếu session không được start và không có attributes mới, việc lưu một session chưa có state thường không khiến client nhận ID; điều này giúp tránh tạo phiên cho mọi GET chỉ đọc dữ liệu.
+**Receiving `Mono<WebSession>` does not mean a `SESSION` cookie has been sent.** WebFlux can instantiate an unstarted session object. If the session has not started and has no new attributes, saving a stateless session typically does not send an ID to the client; this avoids creating sessions on every read-only GET.
 
-### Các phương thức `WebSession` cần biết
+### `WebSession` methods to know
 
-| API | Ý nghĩa | Lưu ý khi dùng |
+| API | Meaning | Usage notes |
 | --- | --- | --- |
-| `getId()` | Đọc ID hiện tại. | Giá trị sẽ đổi **sau khi `changeSessionId()` hoàn tất**. |
-| `getAttributes()` | Truy cập map attributes của session. | Thêm attribute có thể làm session được start ngầm. |
-| `getAttribute(name)` / `getRequiredAttribute(name)` | Lấy một attribute theo tên. | `getRequiredAttribute` báo lỗi nếu thiếu. |
-| `start()` | Chủ động đánh dấu session được start. | Không phải cứ gọi `getSession()` là session đã start. |
-| `isStarted()` | Có được start thủ công hoặc qua attributes hay chưa. | Hữu ích khi test phát session cookie. |
-| `changeSessionId()` | Trả `Mono<Void>` để đổi ID và cập nhật storage. | Phải **đưa publisher vào pipeline**. |
-| `invalidate()` | Trả `Mono<Void>` để hủy session và clear storage. | Không tương đương `changeSessionId()`. |
-| `save()` | Trả `Mono<Void>` để lưu qua store. | Framework thường gọi **trước khi response commit**; application không nên tự gọi tùy tiện. |
-| `setMaxIdleTime(Duration)` | Đặt thời gian nhàn rỗi tối đa. | Không tự làm store hết hạn ngay khi setter chạy. |
-| `getLastAccessTime()`, `getCreationTime()` | Thời gian được quản lý bởi session. | Dùng cho chẩn đoán có kiểm soát, không đoán expiry từ cookie đơn lẻ. |
+| `getId()` | Reads the current ID. | Value changes **after `changeSessionId()` completes**. |
+| `getAttributes()` | Accesses the session's attribute map. | Adding an attribute can implicitly start the session. |
+| `getAttribute(name)` / `getRequiredAttribute(name)` | Retrieves an attribute by name. | `getRequiredAttribute` throws if missing. |
+| `start()` | Explicitly marks the session as started. | Simply calling `getSession()` does not mean the session is started. |
+| `isStarted()` | Whether started manually or via attributes. | Useful when testing session cookie emission. |
+| `changeSessionId()` | Returns `Mono<Void>` to rotate the ID and update storage. | Must **compose the publisher into the pipeline**. |
+| `invalidate()` | Returns `Mono<Void>` to invalidate the session and clear storage. | Not equivalent to `changeSessionId()`. |
+| `save()` | Returns `Mono<Void>` to save via the store. | Framework usually calls this **before response commit**; applications should not invoke it arbitrarily. |
+| `setMaxIdleTime(Duration)` | Sets maximum idle duration. | Does not immediately expire the store when the setter runs. |
+| `getLastAccessTime()`, `getCreationTime()` | Timestamps managed by the session. | Use for controlled diagnostics; do not guess expiry from a standalone cookie. |
 
-## 4. Reactive là bất đồng bộ: `changeSessionId()` cần được subscribe
+## 4. Reactive is asynchronous: `changeSessionId()` must be subscribed
 
-Trên Servlet, `HttpServletRequest.changeSessionId()` thực thi đồng bộ và trả về ID mới. Trên WebFlux:
+On Servlet, `HttpServletRequest.changeSessionId()` executes synchronously and returns the new ID. On WebFlux:
 
 ```java
 Mono<Void> rotation = session.changeSessionId();
 ```
 
-Đây là **publisher mô tả thao tác**, không phải thao tác đồng bộ có thể bỏ qua kết quả. Cách sử dụng đúng là ghép `Mono<Void>` vào chuỗi xử lý mà WebFlux sẽ subscribe.
+This is a **publisher describing an operation**, not a synchronous fire-and-forget call whose result can be ignored. The right usage is composing `Mono<Void>` into the processing chain that WebFlux subscribes to.
 
-### 4.1. Ví dụ đúng: ghép vào pipeline
+### 4.1. Correct example: composing into the pipeline
 
 ```java
 import org.springframework.web.server.ServerWebExchange;
@@ -118,9 +118,9 @@ final class SessionRotationService {
 }
 ```
 
-Tầng authentication/authorization phải gọi `rotateAfterPrivilegeElevation` **sau khi xác minh việc nâng quyền thành công**, và trả/chain publisher đó trước khi gửi response. **Đừng thêm endpoint rotate ID công khai chỉ vì có sẵn service này**: request đến từ browser cần authentication, authorization, CSRF và kiểm soát concurrency phù hợp.
+The authentication/authorization layer must call `rotateAfterPrivilegeElevation` **after verifying privilege elevation succeeded**, and return/chain that publisher before sending the response. **Do not expose a public ID-rotation endpoint just because this service exists**: browser requests require authentication, authorization, CSRF, and proper concurrency control.
 
-### 4.2. Ví dụ có kiểm tra ID trước/sau
+### 4.2. Example verifying the ID before/after
 
 ```java
 import org.springframework.web.server.ServerWebExchange;
@@ -139,45 +139,45 @@ Mono<SessionRotationObservation> rotate(ServerWebExchange exchange) {
 }
 ```
 
-Đọc `session.getId()` **sau** `then(...)` để chắc chắn thao tác đổi ID đã kết thúc. Trong ví dụ chỉ trả **boolean**, không xuất raw session ID vào log, metrics, JSON hay response. Với session store thật, nếu thao tác đổi ID lỗi, publisher phải phát lỗi; không dùng `onErrorResume` để lặng lẽ tiếp tục một login không được bảo vệ.
+Read `session.getId()` **after** `then(...)` to ensure the ID-rotation operation has finished. The example returns only a **boolean** and never emits raw session IDs to logs, metrics, JSON, or responses. With a real session store, if ID rotation fails, the publisher must propagate the error; never use `onErrorResume` to silently continue an unprotected login.
 
-### 4.3. Những anti-pattern Reactive
+### 4.3. Reactive anti-patterns
 
 ```java
-// SAI: gọi rồi bỏ publisher; thao tác chưa được nối vào response pipeline.
+// WRONG: calls and discards publisher; operation is not wired into the response pipeline.
 exchange.getSession().doOnNext(session -> session.changeSessionId());
 
-// SAI: tạo subscription độc lập, dễ chạy sau khi response commit.
+// WRONG: creates an independent subscription, likely running after response commit.
 exchange.getSession().subscribe(session -> session.changeSessionId().subscribe());
 
-// SAI: chặn event loop, gây BlockHound/IllegalStateException hoặc giảm throughput.
+// WRONG: blocks the event loop, causing BlockHound/IllegalStateException or hurting throughput.
 exchange.getSession().block().changeSessionId().block();
 
-// ĐÚNG: flatMap + trả Mono cho pipeline xử lý.
+// CORRECT: flatMap + return Mono to the processing pipeline.
 return exchange.getSession().flatMap(session -> session.changeSessionId());
 ```
 
-Đây là các **đoạn minh họa**, không phải một file Java độc lập. `doOnNext` ở ví dụ sai chỉ tạo một publisher bên trong mà không consume nó; `subscribe()` thủ công tách công việc khỏi vòng đời HTTP; `block()` không phù hợp với Netty event loop. Tương tự, nếu cần **invalidate session**, phải trả `exchange.getSession().flatMap(WebSession::invalidate)`.
+These are **illustrative snippets**, not a standalone Java file. `doOnNext` in the wrong example only creates an inner publisher without consuming it; manual `subscribe()` detaches work from the HTTP lifecycle; `block()` is unsuitable on a Netty event loop. Similarly, when **invalidating a session**, return `exchange.getSession().flatMap(WebSession::invalidate)`.
 
-## 5. Khi nào Spring Security Reactive tự đổi session ID?
+## 5. When does Spring Security Reactive rotate the session ID automatically?
 
-Với form login mặc định sử dụng session-based authentication, Spring Security có class `org.springframework.security.web.server.context.WebSessionServerSecurityContextRepository`.
+For default form login using session-based authentication, Spring Security provides `org.springframework.security.web.server.context.WebSessionServerSecurityContextRepository`.
 
-Đây là implementation của `ServerSecurityContextRepository`, lưu `SecurityContext` trong `WebSession`. **Javadoc xác nhận: khi lưu một `SecurityContext`, repository đổi session ID để bảo vệ chống session fixation.**
+It is an implementation of `ServerSecurityContextRepository` that stores `SecurityContext` in `WebSession`. **The Javadoc confirms: when saving a `SecurityContext`, the repository rotates the session ID to protect against session fixation.**
 
-Hợp đồng repository:
+Repository contract:
 
 ```java
 Mono<Void> save(ServerWebExchange exchange, SecurityContext context);
 Mono<SecurityContext> load(ServerWebExchange exchange);
 ```
 
-- `save(...)` tham gia vào việc lưu Authentication/`SecurityContext` và đổi ID theo implementation.
-- `load(...)` đọc lại context; không có context thì trả `Mono.empty()`.
-- Lưu context không tương đương với chỉ gọi `ReactiveSecurityContextHolder.withAuthentication(...)` trong một reactive chain. Nếu security context cần **tồn tại giữa các HTTP request**, phải được lưu vào repository đúng cách.
-- `SecurityContext` và cookie session là các lớp khác nhau: request sau chỉ khôi phục được context nếu gửi ID đúng và session store tìm thấy state.
+- `save(...)` participates in saving `Authentication`/`SecurityContext` and rotates the ID per the implementation.
+- `load(...)` reads back the context; returns `Mono.empty()` when none exists.
+- Saving the context is not equivalent to merely calling `ReactiveSecurityContextHolder.withAuthentication(...)` inside a reactive chain. If the security context must **persist across HTTP requests**, it must be saved to the repository properly.
+- `SecurityContext` and the session cookie are separate layers: subsequent requests restore the context only if they send the right ID and the session store finds the state.
 
-### 5.1. Luồng form login thông thường
+### 5.1. Typical form login flow
 
 ```mermaid
 sequenceDiagram
@@ -187,40 +187,40 @@ sequenceDiagram
     participant Repo as WebSessionServerSecurityContextRepository
     participant Session as WebSession / Store
     Browser->>Login: POST /login + credentials + cookie + CSRF token
-    Note over Login: CsrfWebFilter kiểm tra token trước login
+    Note over Login: CsrfWebFilter validates token before login
     Login->>Auth: authenticate(credentials)
-    alt Xác thực sai
+    alt Authentication fails
         Auth-->>Login: AuthenticationException
-        Login-->>Browser: Failure handler, không nâng quyền
-    else Xác thực thành công
-        Auth-->>Login: Authentication đã xác thực
+        Login-->>Browser: Failure handler, no privilege escalation
+    else Authentication succeeds
+        Auth-->>Login: Authenticated Authentication
         Login->>Repo: save(exchange, SecurityContext)
-        Repo->>Session: Lưu context + changeSessionId()
-        Session-->>Repo: ID mới sau khi publisher hoàn tất
-        Login-->>Browser: Success response + session cookie mới
+        Repo->>Session: Save context + changeSessionId()
+        Session-->>Repo: New ID once publisher completes
+        Login-->>Browser: Success response + new session cookie
     end
 ```
 
-Điểm trọng tâm: WebFlux **không sử dụng `SessionFixationConfigurer` của Servlet**. Không sao chép `http.sessionManagement(session -> session.sessionFixation(...))` từ `HttpSecurity` sang `ServerHttpSecurity`. Cơ chế chống fixation của form login Reactive gắn với **quá trình lưu security context vào `WebSession`**, không phải một Servlet `SessionAuthenticationStrategy` đồng bộ.
+Key point: WebFlux **does not use Servlet's `SessionFixationConfigurer`**. Do not copy `http.sessionManagement(session -> session.sessionFixation(...))` from `HttpSecurity` into `ServerHttpSecurity`. Fixation protection for Reactive form login is tied to **saving the security context into `WebSession`**, not a synchronous Servlet `SessionAuthenticationStrategy`.
 
-### 5.2. Có phải ID chỉ thay sau login?
+### 5.2. Does the ID only change after login?
 
-**Không.** Theo hợp đồng của `WebSessionServerSecurityContextRepository`, **khi `SecurityContext` được lưu** thì ID được thay. Luồng form login chuẩn thông thường lưu context tại lúc xác thực mới thành công, nhưng nếu custom code gọi `save(...)` nhiều lần không cần thiết thì ID có thể thay lặp lại.
+**No.** Per `WebSessionServerSecurityContextRepository`'s contract, **whenever `SecurityContext` is saved**, the ID rotates. Standard form login normally saves the context on fresh authentication success, yet if custom code invokes `save(...)` repeatedly without need, the ID can rotate repeatedly.
 
-Ngoài ra, một thành phần **khác** cũng có thể đổi ID: `WebSessionServerCsrfTokenRepository` triển khai `saveToken(...)` bằng cách cập nhật attributes rồi gọi `session.changeSessionId()`. Vì vậy quan sát hai cookie `SESSION` khác nhau **không đủ để kết luận người dùng vừa đăng nhập**.
+Moreover, **another** component can also rotate the ID: `WebSessionServerCsrfTokenRepository` implements `saveToken(...)` by updating attributes and calling `session.changeSessionId()`. Therefore, observing two different `SESSION` cookies is **not enough to conclude the user just logged in**.
 
-Các phép kiểm thử nên phân biệt:
+Tests should distinguish:
 
-1. **Đổi ID vì lưu security context**: unit test trực tiếp `WebSessionServerSecurityContextRepository.save(...)`.
-2. **Đổi ID vì cấp/thu hồi CSRF token**: kiểm tra `WebSessionServerCsrfTokenRepository.saveToken(...)` khi dùng repository đó.
-3. **Đổi ID thủ công**: ứng dụng gọi `WebSession.changeSessionId()` ở điểm nâng quyền riêng.
-4. **Tạo session mới**: invalidate/timeout khiến client được ánh xạ sang một `WebSession` khác — không phải đổi ID của cùng session.
+1. **ID rotation from saving security context**: unit-test `WebSessionServerSecurityContextRepository.save(...)` directly.
+2. **ID rotation from issuing/revoking a CSRF token**: test `WebSessionServerCsrfTokenRepository.saveToken(...)` when using that repository.
+3. **Manual ID rotation**: the application calls `WebSession.changeSessionId()` at a custom privilege-elevation point.
+4. **Creating a new session**: invalidation/timeout causes the client to map to a different `WebSession` — not rotating the ID of the same session.
 
-Đừng xây hệ thống audit dựa trên “cookie SESSION đổi = login”. Để nhận biết đăng nhập, dùng **event/hook xác thực** đáng tin cậy và chỉ log metadata không nhạy cảm.
+Do not build an audit system based on "SESSION cookie changed = login." To detect logins, use reliable **authentication events/hooks** and log only non-sensitive metadata.
 
-## 6. Cấu hình `SecurityWebFilterChain` cho ứng dụng có session
+## 6. Configuring `SecurityWebFilterChain` for session-based apps
 
-Một ứng dụng WebFlux tối giản dùng form login, protected endpoint và CSRF:
+A minimal WebFlux application using form login, a protected endpoint, and CSRF:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -247,11 +247,11 @@ class ReactiveSessionSecurityConfig {
 }
 ```
 
-`csrf(Customizer.withDefaults())` chỉ làm rõ chủ đích: CSRF **bật mặc định** với WebFlux. `permitAll()` cho `GET /csrf`/`GET /login` không miễn CSRF đối với `POST /login`. Với form login dùng cookie session, phải có CSRF token được cấp và gửi hợp lệ.
+`csrf(Customizer.withDefaults())` simply makes intent explicit: CSRF is **enabled by default** in WebFlux. `permitAll()` on `GET /csrf`/`GET /login` does not exempt `POST /login` from CSRF. For form login using cookie sessions, a valid CSRF token must be issued and submitted.
 
-### 6.1. User test cho các ví dụ tiếp theo
+### 6.1. Test user for the following examples
 
-Ví dụ có thể thêm user trong test configuration:
+For example, you can add a user in test configuration:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -259,7 +259,7 @@ import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.MapReactiveUserDetailsService;
 import org.springframework.security.core.userdetails.ReactiveUserDetailsService;
 
-// Trong class @Configuration dùng CHỈ ở test/dev:
+// Inside a @Configuration class used ONLY for test/dev:
 @Bean
 ReactiveUserDetailsService testUsers() {
     return new MapReactiveUserDetailsService(
@@ -270,16 +270,16 @@ ReactiveUserDetailsService testUsers() {
 }
 ```
 
-`{noop}` là **chỉ dành cho học/test**; không dùng mật khẩu plaintext trong production. Với hệ thống thật, dùng password encoder an toàn, secret management, chống brute force và chính sách xác thực thích hợp.
+`{noop}` is **for learning/testing only**; never use plaintext passwords in production. In real systems, use a secure password encoder, secret management, brute-force protection, and appropriate authentication policies.
 
-### 6.2. Custom `ServerSecurityContextRepository`: nguy cơ bỏ rotation
+### 6.2. Custom `ServerSecurityContextRepository`: risk of losing rotation
 
-Khi tùy chỉnh xác thực, `ServerHttpSecurity.formLogin(...).securityContextRepository(...)` quyết định nơi form login **ghi context**; `ServerHttpSecurity.securityContextRepository(...)` liên quan đến nơi chain **đọc context**. Các thành phần này cần phối hợp.
+When customizing authentication, `ServerHttpSecurity.formLogin(...).securityContextRepository(...)` decides where form login **writes the context**; `ServerHttpSecurity.securityContextRepository(...)` relates to where the chain **reads the context**. These components must be aligned.
 
 ```java
 import org.springframework.security.web.server.context.WebSessionServerSecurityContextRepository;
 
-// Đặt trong @Bean SecurityWebFilterChain có biến ServerHttpSecurity http:
+// Place inside a @Bean SecurityWebFilterChain method that has ServerHttpSecurity http:
 var contexts = new WebSessionServerSecurityContextRepository();
 
 return http
@@ -292,21 +292,21 @@ return http
     .build();
 ```
 
-Đoạn mã là **một cách thay thế** cấu hình ở mục 6, không tạo hai bean `SecurityWebFilterChain` xung đột. Ứng dụng thông thường nên giữ default; chỉ tùy chỉnh nếu thật sự cần.
+This snippet is an **alternative** to the configuration in section 6; do not create two conflicting `SecurityWebFilterChain` beans. Ordinary applications should keep the default; customize only when genuinely necessary.
 
-Nếu custom `ServerSecurityContextRepository` chỉ lưu `SecurityContext` mà **không thay session ID**, bạn không thể suy ra ứng dụng còn chống fixation theo mặc định. Nếu dùng `NoOpServerSecurityContextRepository` và ứng dụng hoàn toàn stateless, mô hình rủi ro là bearer-token authentication khác session cookie; không sử dụng cấu hình stateless như một cách tắt persistence cho ứng dụng vẫn cần form login stateful.
+If a custom `ServerSecurityContextRepository` only saves `SecurityContext` without **rotating the session ID**, you cannot assume the application still prevents fixation by default. If using `NoOpServerSecurityContextRepository` in a fully stateless app, the threat model is bearer-token authentication rather than session cookies; do not use stateless config as a way to disable persistence for an app that still relies on stateful form login.
 
-## 7. `WebSession` được start và persist lúc nào?
+## 7. When is `WebSession` started and persisted?
 
-Đây là nguồn gốc của nhiều lỗi “GET đã lấy session mà không có cookie” trong WebFlux. Theo hợp đồng Spring Framework:
+This is the source of many "GET accessed session without issuing a cookie" issues in WebFlux. Per Spring Framework's contract:
 
-- `exchange.getSession()` tạo/lấy **một `Mono<WebSession>`**; có thể là phiên chưa start.
-- `session.start()` đánh dấu phiên cần được duy trì; việc thêm thuộc tính vào `session.getAttributes()` cũng có thể tự start phiên.
-- `session.isStarted()` báo trạng thái đó.
-- `session.save()` được `WebSessionManager` dùng trước khi response commit; **ứng dụng không nên tự gọi `save()` tùy tiện** trong handler.
-- Nếu session mới chưa từng start và không có attributes, `save()` có thể không lưu state hoặc cấp cookie cho browser.
+- `exchange.getSession()` creates/retrieves **a `Mono<WebSession>`**; it may be an unstarted session.
+- `session.start()` marks the session for persistence; adding an attribute to `session.getAttributes()` can also implicitly start the session.
+- `session.isStarted()` reports that state.
+- `session.save()` is called by `WebSessionManager` before response commit; **applications should not call `save()` arbitrarily** in handlers.
+- If a new session was never started and has no attributes, `save()` may neither persist state nor issue a cookie to the browser.
 
-### 7.1. Ví dụ chủ động start session (chỉ khi có nhu cầu)
+### 7.1. Example: explicitly starting a session (only when needed)
 
 ```java
 import org.springframework.web.server.ServerWebExchange;
@@ -317,13 +317,13 @@ Mono<Void> ensureSessionStarted(ServerWebExchange exchange) {
 }
 ```
 
-Điều này chỉ cần khi ứng dụng **có chủ đích muốn tạo session**. Không gọi `start()` cho mọi request công khai: tạo session không cần thiết làm tăng cookie, dung lượng store và bề mặt quản lý session.
+This is only needed when the application **deliberately wants to create a session**. Do not call `start()` on every public request: unnecessary session creation inflates cookies, store capacity, and session management surface.
 
-### 7.2. GET công bố CSRF token: session có thể được tạo từ repository
+### 7.2. GET publishing CSRF token: the session can be created by the repository
 
-Với `WebSessionServerCsrfTokenRepository`, token được giữ trong attributes; khi cần sinh token và lưu, repo có thể start session ngầm và đổi session ID. Nếu một endpoint chỉ đọc `Mono<CsrfToken>` từ exchange nhưng **không consume publisher**, token chưa chắc được lưu hoặc cấp ra client.
+With `WebSessionServerCsrfTokenRepository`, the token is held in attributes; when generating and saving a token, the repository may implicitly start the session and rotate the session ID. If an endpoint only retrieves `Mono<CsrfToken>` from the exchange without **consuming the publisher**, the token may never be saved or emitted to the client.
 
-Ví dụ endpoint cung cấp **token đã được request handler xử lý**:
+Example endpoint serving **the token processed by the request handler**:
 
 ```java
 import org.springframework.http.CacheControl;
@@ -345,7 +345,7 @@ class CsrfTokenApi {
 
         if (source == null) {
             return Mono.error(new IllegalStateException(
-                "CsrfWebFilter chưa cung cấp CSRF token publisher"));
+                "CsrfWebFilter has not provided a CSRF token publisher"));
         }
 
         return source.map(csrf -> ResponseEntity.ok()
@@ -358,13 +358,13 @@ class CsrfTokenApi {
 }
 ```
 
-`map(...)` bảo đảm việc tải/sinh/lưu token xảy ra trong pipeline response mà WebFlux subscribe. Spring Security 6+ có thể XOR-mask token trả về; frontend phải gửi **nguyên token đã được công bố**, không thay bằng raw token từ repository.
+`map(...)` ensures loading/generating/saving the token occurs inside the response pipeline subscribed to by WebFlux. Spring Security 6+ may XOR-mask the returned token; the frontend must send **the exact published token**, not substitute the raw token from the repository.
 
-## 8. Cookie `SESSION` và `CookieWebSessionIdResolver`
+## 8. The `SESSION` cookie and `CookieWebSessionIdResolver`
 
-WebFlux thường dùng `CookieWebSessionIdResolver` với tên cookie mặc định **`SESSION`**. Khi session ID thay, resolver giúp phản hồi gửi ID mới cho browser. Tên, scope và flags của cookie có thể tùy chỉnh; nếu dùng Spring Session hoặc gateway, cần xác nhận thực tế response `Set-Cookie` chứ không chỉ dựa vào code.
+WebFlux normally uses `CookieWebSessionIdResolver` with the default cookie name **`SESSION`**. When the session ID changes, the resolver sends the new ID to the browser in the response. The cookie name, scope, and flags can be customized; when using Spring Session or a gateway, verify the actual `Set-Cookie` response header rather than relying solely on code.
 
-### 8.1. Ví dụ cấu hình cookie an toàn
+### 8.1. Secure cookie configuration example
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -389,95 +389,95 @@ class ReactiveSessionCookieConfiguration {
 }
 ```
 
-**Điều kiện áp dụng:** Ví dụ này dành cho ứng dụng triển khai bằng **HTTPS**, nơi browser có thể gửi cookie `Secure`. Nếu app chỉ chạy HTTP trong môi trường test, cookie `Secure` có thể không được browser gửi lại. Với TLS termination, cần cấu hình proxy/forwarded headers đáng tin cậy và kiểm tra cookie thực tế trên trình duyệt.
+**Applicability conditions:** This example targets applications deployed over **HTTPS**, where browsers can send `Secure` cookies. If the app runs over plain HTTP in a test environment, `Secure` cookies may not be sent back by the browser. With TLS termination, configure trusted proxy/forwarded headers and verify real cookie behavior in the browser.
 
-### 8.2. Tác dụng và giới hạn của cookie flags
+### 8.2. Effects and limits of cookie flags
 
-| Thuộc tính | Giảm rủi ro nào? | Không thay thế điều gì? |
+| Attribute | Which risk does it reduce? | What does it not replace? |
 | --- | --- | --- |
-| `Secure` | Giảm khả năng gửi cookie phiên qua HTTP không mã hóa. | Không thực hiện đổi ID sau đăng nhập. |
-| `HttpOnly` | Giảm khả năng JavaScript đọc session ID qua `document.cookie`. | Không ngăn mọi dạng session theft/cookie injection. |
-| `SameSite=Lax/Strict` | Giảm một số request cross-site tự gửi cookie. | **Không thay CSRF token**, đặc biệt với luồng phức tạp hoặc browser policy khác nhau. |
-| `Path=/` | Xác định phạm vi đường dẫn nhận cookie. | Không tự giới hạn quyền truy cập tài nguyên. |
-| Không đặt `Domain` tùy tiện | Hạn chế scope cookie và nguy cơ subdomain gây cookie shadowing/tossing. | Không thay session ID rotation. |
-| Session `Max-Age` | Giới hạn thời gian cookie tồn tại phía browser. | Không tự hủy state server nếu store/TTL quản lý khác. |
+| `Secure` | Reduces the chance of sending session cookies over unencrypted HTTP. | Does not perform post-login ID rotation. |
+| `HttpOnly` | Reduces the ability of JavaScript to read the session ID via `document.cookie`. | Does not prevent all forms of session theft/cookie injection. |
+| `SameSite=Lax/Strict` | Reduces certain cross-site requests from automatically sending cookies. | **Does not replace CSRF tokens**, especially with complex flows or varying browser policies. |
+| `Path=/` | Defines the path scope receiving the cookie. | Does not itself restrict resource access control. |
+| Avoiding arbitrary `Domain` | Restricts cookie scope and risk of subdomains causing cookie shadowing/tossing. | Does not replace session ID rotation. |
+| Session `Max-Age` | Limits how long the cookie persists in the browser. | Does not destroy server state if store/TTL is managed separately. |
 
-Nếu muốn dùng tên cookie tiền tố **`__Host-`**, browser yêu cầu `Secure`, `Path=/` và **không có `Domain`**. Ví dụ có thể đặt `resolver.setCookieName("__Host-SESSION")` khi thật sự triển khai HTTPS và thỏa các ràng buộc đó; cần thay tên cookie tương ứng trong frontend/test và loại bỏ cookie cũ khi chuyển đổi tên.
+If you want to use the **`__Host-`** cookie name prefix, browsers require `Secure`, `Path=/`, and **no `Domain`**. For instance, you can set `resolver.setCookieName("__Host-SESSION")` when genuinely deployed over HTTPS and satisfying those constraints; update the cookie name accordingly in frontend/tests and clear old cookies during migration.
 
-### 8.3. Tránh đồng thời nhiều cách truyền session ID
+### 8.3. Avoid multiple simultaneous session ID transports
 
-`CookieWebSessionIdResolver` định danh session bằng cookie. Spring Framework cũng hỗ trợ `HeaderWebSessionIdResolver` dùng header trong các thiết kế phù hợp. Khi hệ thống tích hợp SPA/browser và API client, đừng tùy tiện đọc session ID từ query string hay custom header do bất kỳ origin nào gửi mà không đánh giá kiến trúc và CORS.
+`CookieWebSessionIdResolver` identifies sessions via cookies. Spring Framework also supports `HeaderWebSessionIdResolver` using headers in suitable architectures. When integrating SPAs/browsers and API clients, do not arbitrarily read session IDs from query strings or custom headers sent by any origin without evaluating the architecture and CORS.
 
-**CSRF có mô hình rủi ro gắn với credential browser tự gửi.** Nếu một API chỉ dùng bearer token do client chủ động thêm vào `Authorization` và không sử dụng cookie để xác thực, rủi ro CSRF có thể khác. Nhưng không được dùng điều đó để bỏ bảo vệ các endpoint **vẫn** dựa vào session cookie trong cùng ứng dụng.
+**CSRF's threat model is tied to browser-automatically-sent credentials.** If an API exclusively uses bearer tokens explicitly attached by the client in `Authorization` and never uses cookies to authenticate, its CSRF risk profile differs. However, never use that as an excuse to drop protection on endpoints that **still** rely on session cookies in the same application.
 
-## 9. Login, logout và session timeout không phải một thao tác
+## 9. Login, logout, and session timeout are not the same operation
 
-### 9.1. Sau login thành công
+### 9.1. After successful login
 
-Trong luồng form login WebFlux sử dụng `WebSessionServerSecurityContextRepository`:
+In a WebFlux form login flow using `WebSessionServerSecurityContextRepository`:
 
-1. Browser gửi `POST /login` với cookie hiện có và CSRF token hợp lệ.
-2. `ReactiveAuthenticationManager` xác thực credential.
-3. Authentication filter tạo/lưu `SecurityContext`.
-4. Repository lưu context vào `WebSession` và đổi ID.
-5. Response gửi session ID hiện hành; browser phải gửi **cookie mới** cho request sau.
+1. Browser sends `POST /login` with the current cookie and a valid CSRF token.
+2. `ReactiveAuthenticationManager` authenticates the credentials.
+3. Authentication filter creates/saves `SecurityContext`.
+4. Repository stores the context in `WebSession` and rotates the ID.
+5. Response emits the active session ID; browser must send **the new cookie** on subsequent requests.
 
-**Không khẳng định ID chỉ có thể đổi ở bước 4.** Nếu GET form trước đó đã lưu CSRF token, repository CSRF cũng có thể đổi ID, nên cần snapshot cookie *ngay trước POST login* và so với cookie *sau login*.
+**Do not assert that the ID can only change at step 4.** If an earlier GET form saved a CSRF token, the CSRF repository may also have rotated the ID, so snapshot the cookie *immediately before POST login* and compare it against the cookie *after login*.
 
-### 9.2. Logout mặc định trên WebFlux
+### 9.2. Default logout on WebFlux
 
-Theo tài liệu Spring Security Reactive, endpoint logout mặc định xóa dữ liệu trong `ServerCsrfTokenRepository` và `ServerSecurityContextRepository`, rồi chuyển về trang đăng nhập. Việc **invalidate toàn bộ `WebSession`** là một lựa chọn bổ sung cần cấu hình nếu ứng dụng mong muốn.
+Per Spring Security Reactive documentation, the default logout endpoint clears data in `ServerCsrfTokenRepository` and `ServerSecurityContextRepository`, then redirects to the login page. **Invalidating the entire `WebSession`** is an additional option to configure if the application requires it.
 
-Ví dụ kết hợp logout handler:
+Example combining logout handlers:
 
 ```java
 import org.springframework.security.web.server.authentication.logout.DelegatingServerLogoutHandler;
 import org.springframework.security.web.server.authentication.logout.SecurityContextServerLogoutHandler;
 import org.springframework.security.web.server.authentication.logout.WebSessionServerLogoutHandler;
 
-// Trong cấu hình @Bean SecurityWebFilterChain, trước return http...:
+// Inside @Bean SecurityWebFilterChain configuration, before return http...:
 var logoutHandlers = new DelegatingServerLogoutHandler(
     new SecurityContextServerLogoutHandler(),
     new WebSessionServerLogoutHandler());
 
-// Trong ServerHttpSecurity builder:
+// Inside ServerHttpSecurity builder:
 .logout(logout -> logout.logoutHandler(logoutHandlers))
 ```
 
-`SecurityContextServerLogoutHandler` xử lý security context, còn `WebSessionServerLogoutHandler` gọi invalidation cho `WebSession` hiện hành. Nếu thay logout handler mặc định bằng custom handlers, phải kiểm tra cơ chế **CSRF cleanup** còn phù hợp; việc invalidate session có thể làm mất mọi attributes của session, không chỉ authentication.
+`SecurityContextServerLogoutHandler` handles the security context, while `WebSessionServerLogoutHandler` invokes invalidation on the current `WebSession`. If replacing the default logout handler with custom handlers, verify that **CSRF cleanup** remains appropriate; invalidating the session clears all session attributes, not just authentication.
 
-Đây là **trích đoạn cấu hình** thay cho default logout, không phải file Java độc lập. Trên một request `POST /logout`, CSRF protection vẫn phải hoạt động. Không biến logout thành GET có side effect chỉ để tránh truyền token.
+This is a **configuration snippet** replacing default logout, not a standalone Java file. On a `POST /logout` request, CSRF protection must still remain active. Never turn logout into a side-effecting GET just to avoid sending a token.
 
-### 9.3. Invalidate và đổi ID giải quyết hai việc khác nhau
+### 9.3. Invalidate and rotating ID solve two different problems
 
-| API/hành động | ID hiện hành | Attributes | Session state sau request |
+| API/action | Current ID | Attributes | Session state after request |
 | --- | --- | --- | --- |
-| `changeSessionId()` | Tạo ID mới cho **cùng session**. | **Giữ** attributes. | Tiếp tục phiên với định danh mới. |
-| `invalidate()` | ID cũ bị vô hiệu. | **Clear** attributes. | Phiên cũ không còn sử dụng; client cần session mới nếu tiếp tục. |
-| Timeout `maxIdleTime` tại store | ID cũ không được dùng sau expiry. | Store không còn phục vụ state đó. | Yêu cầu tiếp theo có thể được cấp phiên mới. |
-| Xóa `SecurityContext` | ID/session có thể vẫn tồn tại. | Context bị xóa, attributes khác có thể còn. | Không còn Authentication cũ trong context. |
-| Xóa CSRF token | ID có thể đổi tùy repository. | Chỉ token CSRF bị xóa. | Cần cấp token mới khi frontend thực hiện unsafe request. |
+| `changeSessionId()` | Creates new ID for **same session**. | **Preserves** attributes. | Continues the session under the new identifier. |
+| `invalidate()` | Old ID is invalidated. | **Clears** attributes. | Old session is unusable; client needs a new session to continue. |
+| `maxIdleTime` timeout in store | Old ID is unusable after expiry. | Store no longer serves that state. | Next request may be issued a new session. |
+| Clearing `SecurityContext` | ID/session may still exist. | Context removed; other attributes may remain. | Old `Authentication` is gone from context. |
+| Clearing CSRF token | ID may rotate depending on repository. | Only CSRF token removed. | New token must be issued before frontend sends unsafe requests. |
 
-**Không mặc định mọi login đều xóa toàn bộ session; cũng không mặc định logout luôn invalidate session.** Test chính sách thực tế theo handler/repository đã đăng ký.
+**Do not assume every login wipes the entire session; nor assume logout always invalidates the session.** Test actual policies according to the registered handlers/repositories.
 
-### 9.4. Timeout và Spring Session
+### 9.4. Timeout and Spring Session
 
-`WebSession.setMaxIdleTime(Duration)` cấu hình thời gian idle tối đa cho session; việc timeout được quyết định bởi **session store và thời gian truy cập**, không phải chỉ đọc một cookie đã lâu. Với Spring Session/Redis, TTL, persistence, serialization, nhiều node và session cleanup có thể ảnh hưởng kết quả.
+`WebSession.setMaxIdleTime(Duration)` configures the maximum idle duration for a session; expiration is governed by **the session store and access timestamps**, not merely inspecting an aged cookie. With Spring Session/Redis, TTL, persistence, serialization, multiple nodes, and session cleanup all affect the outcome.
 
-Trong integration test, để xác minh expiry:
+In integration tests, to verify expiry:
 
-- Tạo session A, cấp cookie A và lưu context thử nghiệm.
-- Làm session A thực sự hết hạn trong store (test clock hoặc TTL phù hợp).
-- Gửi cookie A cũ đến protected endpoint; **không được** khôi phục quyền từ session cũ.
-- Tạo session B và đăng nhập lại; bảo đảm các token/cookie mới hoạt động bình thường.
+- Create session A, obtain cookie A, and store a test context.
+- Let session A genuinely expire in the store (using a test clock or short TTL).
+- Send old cookie A to a protected endpoint; **must not** restore privileges from the old session.
+- Create session B and log in again; verify new tokens/cookies work normally.
 
-Đừng thay kiểm thử TTL thật bằng `Thread.sleep(...)` quá dài trong CI nếu có thể dùng clock/store điều khiển được. `MockWebSession.setMaxIdleTime(...)` đơn lẻ **không chứng minh** manager/store thực đã gỡ phiên hết hạn.
+Do not replace real TTL tests with excessively long `Thread.sleep(...)` calls in CI if a controllable clock/store is available. `MockWebSession.setMaxIdleTime(...)` alone **does not prove** the real manager/store evicts expired sessions.
 
-## 10. Unit test `WebSession.changeSessionId()` với StepVerifier
+## 10. Unit testing `WebSession.changeSessionId()` with StepVerifier
 
-`MockWebSession` từ `spring-test` cho phép kiểm tra hợp đồng session trong bộ nhớ. Các test sau **không thực thi HTTP filter**, chỉ xác minh hành vi object.
+`MockWebSession` from `spring-test` lets you test the session contract in memory. The following tests **do not execute HTTP filters**, only object behavior.
 
-### 10.1. Đổi ID nhưng giữ attributes
+### 10.1. Rotating ID while preserving attributes
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -523,9 +523,9 @@ class WebSessionIdentityTest {
 }
 ```
 
-**Ý nghĩa test:** `getId()` đổi sau khi subscribe `changeSessionId()`; `cartId` không bị xóa chỉ vì đổi ID. `invalidate()` lại xóa attrs. Test `isStarted()` xác nhận vì sao một session có thể tồn tại như object nhưng chưa làm browser nhận cookie.
+**Test takeaway:** `getId()` changes after subscribing to `changeSessionId()`; `cartId` is not cleared simply because the ID changed. `invalidate()`, by contrast, clears attributes. The `isStarted()` test demonstrates why a session can exist as an object yet still not cause the browser to receive a cookie.
 
-### 10.2. Dùng `MockServerWebExchange` để giữ cùng session qua hai request
+### 10.2. Using `MockServerWebExchange` to share the same session across two requests
 
 ```java
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
@@ -540,11 +540,11 @@ static MockServerWebExchange exchangeFor(MockWebSession session, String path) {
 }
 ```
 
-Đây là **helper** đặt trong class test, không phải class Java độc lập. `MockServerWebExchange.from(request)` tạo nhanh một exchange nhưng **không tự chứng minh** hai exchange được dựng ở các dòng khác nhau dùng cùng session. `builder(request).session(session)` làm rõ rằng ta đang mô phỏng **cùng đối tượng `MockWebSession`** qua các request.
+This is a **helper** placed inside a test class, not a standalone Java class. `MockServerWebExchange.from(request)` quickly builds an exchange, yet **does not automatically ensure** two exchanges built on separate lines share the same session. `builder(request).session(session)` makes explicit that we are simulating **the same `MockWebSession` object** across requests.
 
-## 11. Unit test `WebSessionServerSecurityContextRepository`
+## 11. Unit testing `WebSessionServerSecurityContextRepository`
 
-Test quan trọng của chủ đề này là **việc lưu context đổi ID**, không phải chỉ gọi `changeSessionId()` thủ công. Với `spring-security-web`, `spring-test`, `reactor-test` và JUnit 5:
+The central test for this topic is that **saving the context rotates the ID**, not merely calling `changeSessionId()` manually. With `spring-security-web`, `spring-test`, `reactor-test`, and JUnit 5:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -583,7 +583,7 @@ class WebSessionSecurityContextRotationTest {
         assertNotEquals(oldId, session.getId());
         assertEquals("cart-42", session.getAttribute("cartId"));
 
-        // Exchange khác, nhưng cùng WebSession được truyền tường minh.
+        // Different exchange, but the same WebSession is passed explicitly.
         var afterLogin = MockServerWebExchange.builder(
                 MockServerHttpRequest.get("/me"))
             .session(session)
@@ -600,23 +600,23 @@ class WebSessionSecurityContextRotationTest {
 }
 ```
 
-Test chứng minh ba điều: (1) `repository.save(...)` được subscribe và ID đổi; (2) attributes của cùng session vẫn còn; (3) `repository.load(...)` lấy được `Authentication` ở request mới **dùng cùng session**. Nó chưa chứng minh cookie/session store phân tán thực sự loại bỏ mapping ID cũ — cần HTTP integration test.
+The test proves three things: (1) `repository.save(...)` is subscribed and the ID changes; (2) attributes of the same session remain; (3) `repository.load(...)` retrieves `Authentication` on a new request **using the same session**. It does not prove that a distributed cookie/session store actually deletes the old ID mapping — an HTTP integration test is needed for that.
 
-### 11.1. Vì sao không test bằng `mockUser()`?
+### 11.1. Why not test using `mockUser()`?
 
-`SecurityMockServerConfigurers.mockUser()` đưa một danh tính test vào security context của request; nó **không nhất thiết chạy luồng POST login thật và save repository của form login**. Vì vậy:
+`SecurityMockServerConfigurers.mockUser()` injects a test identity into the request's security context; it **does not necessarily execute a real POST login flow and form login's repository save**. Therefore:
 
-- Dùng `mockUser()` để test authorization hoặc CSRF trong request riêng.
-- Dùng test trực tiếp `WebSessionServerSecurityContextRepository.save(...)` để kiểm tra hợp đồng repository.
-- Dùng **POST /login với credential test thật** để xác minh ứng dụng có đổi session cookie khi xác thực thành công.
+- Use `mockUser()` to test authorization or CSRF in isolated requests.
+- Use direct tests of `WebSessionServerSecurityContextRepository.save(...)` to verify the repository contract.
+- Use **POST /login with real test credentials** to verify the application rotates the session cookie on successful authentication.
 
-Nếu thay repository mặc định bằng repository custom, cả ba loại test cần được duy trì; một custom implementation lưu context thành công nhưng không đổi ID là nguy cơ session fixation với cookie auth.
+If you replace the default repository with a custom repository, all three test types must be maintained; a custom implementation that saves the context successfully without rotating the ID poses a session fixation risk with cookie auth.
 
-## 12. Unit test: lưu CSRF token cũng có thể đổi session ID
+## 12. Unit test: saving a CSRF token can also rotate the session ID
 
-Một bẫy trong ứng dụng Reactive là suy luận “session ID đổi thì người dùng vừa đăng nhập”. Mã nguồn `WebSessionServerCsrfTokenRepository` của Spring Security thực hiện `saveToken(...)` bằng cách cập nhật token attribute và **gọi `session.changeSessionId()`**.
+A common trap in Reactive apps is assuming "session ID changed means the user just logged in." Spring Security's `WebSessionServerCsrfTokenRepository` implements `saveToken(...)` by updating the token attribute and **calling `session.changeSessionId()`**.
 
-Test độc lập:
+Standalone test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -645,27 +645,27 @@ class WebSessionCsrfIdRotationTest {
                 .flatMap(token -> repository.saveToken(exchange, token)))
             .verifyComplete();
 
-        // Phản ánh implementation Spring Security đang được kiểm thử;
-        // xác nhận lại khi nâng cấp phiên bản.
+        // Reflects the Spring Security implementation under test;
+        // re-verify when upgrading versions.
         assertNotEquals(idBefore, session.getId());
         assertEquals("cart-42", session.getAttribute("cartId"));
     }
 }
 ```
 
-**Hệ quả:** Nếu GET tạo CSRF token và POST login đều làm đổi cookie session, đó là hai thao tác có **nguyên nhân riêng**. Test phải so ID/cookie ở đúng thời điểm, đồng thời kiểm tra session store. Đừng xóa `WebSessionServerCsrfTokenRepository` hoặc tắt CSRF để làm session ID “ổn định hơn”.
+**Consequence:** If both GET generating a CSRF token and POST login change the session cookie, those are two operations with **distinct causes**. Tests must compare IDs/cookies at the proper checkpoints while checking the session store. Never remove `WebSessionServerCsrfTokenRepository` or disable CSRF just to make the session ID "more stable."
 
-## 13. HTTP integration test với `WebTestClient`: ID A → B sau login
+## 13. HTTP integration test with `WebTestClient`: ID A → B after login
 
-Unit test dùng `MockWebSession` không mô phỏng đầy đủ việc client nhận `Set-Cookie` và store tìm session từ cookie. Bài kiểm thử end-to-end cần:
+Unit tests using `MockWebSession` do not fully simulate the client receiving `Set-Cookie` and the store looking up the session from the cookie. The end-to-end test must:
 
-1. Gọi `GET /csrf` để server cấp token và session cookie **A**.
-2. Gửi `POST /login` với cookie A, credential hợp lệ và CSRF token vừa nhận.
-3. Xác nhận response login cấp cookie **B** và **`A != B`**.
-4. Dùng B gọi endpoint authenticated `GET /me`; phải lấy được đúng danh tính.
-5. Dùng **A cũ từ một client khác** gọi `GET /me`; không được hưởng quyền đã xác thực của B.
+1. Call `GET /csrf` so the server issues a token and session cookie **A**.
+2. Send `POST /login` with cookie A, valid credentials, and the newly received CSRF token.
+3. Verify the login response issues cookie **B** and **`A != B`**.
+4. Call the authenticated endpoint `GET /me` using B; must retrieve the expected identity.
+5. Call `GET /me` using **old A from another client**; must not receive B's authenticated privileges.
 
-### 13.1. Endpoint nhận diện người dùng
+### 13.1. User identity endpoint
 
 ```java
 import java.security.Principal;
@@ -682,11 +682,11 @@ class IdentityEndpoint {
 }
 ```
 
-Trong `SecurityWebFilterChain` ở mục 6, `GET /me` thuộc `anyExchange().authenticated()`. Browser chưa đăng nhập phải được redirect tới login hoặc nhận `401` tùy cấu hình; user đã đăng nhập phải đọc được tên mình.
+In the `SecurityWebFilterChain` from section 6, `GET /me` falls under `anyExchange().authenticated()`. Unauthenticated browsers must be redirected to login or receive `401` depending on configuration; logged-in users must be able to read their own name.
 
-### 13.2. Tạo WebTestClient gắn security filter chain
+### 13.2. Creating a WebTestClient wired with the security filter chain
 
-Đoạn sau giả định test khởi tạo Spring application context có bean security, controller, user test và JSON serialization:
+The snippet below assumes the test boots a Spring application context containing security beans, controllers, the test user, and JSON serialization:
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -712,11 +712,11 @@ class ReactiveLoginCookieTest {
 }
 ```
 
-Đây là **khung class test**; có thể thêm `@SpringBootTest` và các cấu hình/annotation test tương ứng để chạy. Nếu dùng `@AutoConfigureWebTestClient`, cũng có thể nhận client do Spring Boot cung cấp. Khi làm test **container/network/session store thật**, nên dùng `WebTestClient.bindToServer()` hoặc client được cấp cổng từ `@SpringBootTest(webEnvironment = RANDOM_PORT)`.
+This is a **test class skeleton**; add `@SpringBootTest` and appropriate test configurations/annotations to run it. With `@AutoConfigureWebTestClient`, you can also inject the Spring Boot-provided client. When testing against a **real container/network/session store**, use `WebTestClient.bindToServer()` or a client targeting the port provided by `@SpringBootTest(webEnvironment = RANDOM_PORT)`.
 
-### 13.3. Kiểm tra GET cấp cookie A, login cấp B
+### 13.3. Testing GET issuing cookie A, login issuing B
 
-Thêm test sau vào `ReactiveLoginCookieTest`, dùng record `CsrfView` từ mục 7 và user `alice` ở mục 6:
+Add the following test to `ReactiveLoginCookieTest`, using record `CsrfView` from section 7 and user `alice` from section 6:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -762,178 +762,178 @@ void loginReplacesSessionIdentifierAndOldIdLosesAccess() {
         .expectStatus().isOk()
         .expectBody(String.class).isEqualTo("alice");
 
-    // Client cố tình giữ ID A cũ, không dùng cookie jar đã tự đổi sang B.
+    // Client intentionally holds old ID A instead of using a cookie jar that auto-updated to B.
     client.get().uri("/me")
         .cookie(cookieA.getName(), cookieA.getValue())
         .exchange()
-        .expectStatus().is3xxRedirection(); // Form login mặc định.
+        .expectStatus().is3xxRedirection(); // Default form login.
 }
 ```
 
-**Điều kiện trước khi chạy:** cần app có `GET /csrf`, `GET /me`, form login cùng user test, CSRF và session cookie tên `SESSION`. Nếu resolver đổi cookie name, thay chuỗi `SESSION` ở test. Dùng đúng token từ `GET /csrf`: token đó có thể đã XOR-masked, nhưng `POST /login` sẽ gửi nguyên giá trị từ response. Không dùng `mockUser()` hoặc `csrf()` test mutator cho test này, vì mục tiêu là xác minh **luồng tạo token/cookie và authentication thật**.
+**Preconditions to run:** the app needs `GET /csrf`, `GET /me`, form login with the test user, CSRF, and session cookie named `SESSION`. If the resolver changes the cookie name, update `"SESSION"` in the test. Use the exact token from `GET /csrf`: that token may already be XOR-masked, and `POST /login` sends the verbatim value from the response. Do not use `mockUser()` or the `csrf()` test mutator for this test, as the goal is verifying **real token/cookie generation and authentication flows**.
 
-**Giới hạn assertion cuối:** Trên form login mặc định, anonymous request thường redirect; với API trả `401`, kiểm tra unauthenticated tương ứng. **Không bắt mọi ứng dụng phải trả 302**. Bất biến thực là **cookie A không được làm `/me` trả “alice”**.
+**Limitation of the final assertion:** On default form login, anonymous requests typically redirect; for an API returning `401`, assert unauthenticated accordingly. **Do not force every app to return 302**. The true invariant is **cookie A must not cause `/me` to return "alice"**.
 
-### 13.4. Tại sao cần test container/session store thật?
+### 13.4. Why test against a real container/session store?
 
-Một `WebTestClient.bindToApplicationContext(...)` chạy filter bằng mock exchange và session manager của test; nó kiểm tra rất tốt phần code/security chain. Nhưng với Redis/Spring Session và load balancer, vẫn cần một integration test kết nối thật:
+`WebTestClient.bindToApplicationContext(...)` runs filters using a test mock exchange and session manager; it checks code/security chains very well. However, with Redis/Spring Session and a load balancer, you still need a live integration test:
 
 ```text
 Client A: GET /csrf             -> token A + session cookie A
 Client A: POST /login           -> session cookie B
-Client A: GET /me với B         -> alice
-Client B: GET /me với A cũ      -> unauthenticated
-Client B: thử A trên node khác  -> unauthenticated
+Client A: GET /me with B        -> alice
+Client B: GET /me with old A    -> unauthenticated
+Client B: try A on another node -> unauthenticated
 ```
 
-Kiểm thử bằng **hai cookie jars độc lập** và session store giống topology production. Một hệ thống có thể tạo cookie mới B nhưng **vẫn để A ánh xạ đến `SecurityContext` của B do lỗi store/proxy**, vì vậy chỉ assert `cookieA != cookieB` là chưa đủ.
+Test with **two independent cookie jars** and a session store matching the production topology. A system can issue new cookie B yet **still leave A mapped to B's `SecurityContext` due to a store/proxy bug**, which is why asserting `cookieA != cookieB` alone is insufficient.
 
-## 14. Các tình huống khó khi session ID thay đổi
+## 14. Tricky scenarios when the session ID changes
 
-### 14.1. Hai tab cùng một browser
+### 14.1. Two tabs in the same browser
 
-Hai tab thường chia sẻ cookie `SESSION`. Tab A đang mở form với CSRF token cũ; tab B vừa đăng nhập hoặc logout, khiến session ID/token thay đổi. Tab A có thể gửi request với cookie mới và token của trạng thái cũ.
+Two tabs generally share the `SESSION` cookie. Tab A has an open form holding an older CSRF token; tab B just logged in or logged out, changing the session ID/token. Tab A may send a request with the new cookie and the stale state's token.
 
-Kết quả phụ thuộc session repository và CSRF lifecycle:
+The outcome depends on the session repository and CSRF lifecycle:
 
-- **Chỉ đổi ID của cùng session:** raw CSRF token trong attributes có thể vẫn được giữ.
-- **CSRF token bị xóa/thu hồi riêng:** tab A dùng token cũ có thể bị `403`.
-- **Invalidate session khi logout:** tab A không còn session xác thực; cần tải lại form/token và có thể phải đăng nhập lại.
-- **XOR masking:** hai lần GET có token hiển thị khác nhau **không chứng minh** token kỳ vọng hoặc session đã đổi.
+- **Only rotating the ID of the same session:** a raw CSRF token in attributes may still be retained.
+- **CSRF token cleared/revoked separately:** tab A using the old token may receive `403`.
+- **Invalidating the session on logout:** tab A loses its authenticated session; it must reload the form/token and may need to log in again.
+- **XOR masking:** two GETs showing different rendered tokens **do not prove** the expected token or session changed.
 
-Đừng sửa một lỗi `403` sau login bằng cách tắt CSRF hoặc bỏ session ID rotation. Cần xác định **cookie thuộc phiên nào, expected token nằm ở đâu và token do client gửi được request handler hiểu ở dạng raw/masked nào**.
+Do not fix a post-login `403` by disabling CSRF or removing session ID rotation. Identify **which session the cookie belongs to, where the expected token lives, and which raw/masked format the request handler expects from the client**.
 
-### 14.2. Request đồng thời khi cookie A đổi sang B
+### 14.2. Concurrent requests while cookie A rotates to B
 
-Trong HTTP thực, request R1 dùng cookie A có thể đang chạy khi response R2 phát cookie B. Một browser có thể đã gửi request khác với A **trước khi nhận B**. Kiểm thử concurrency cần tránh giả định thứ tự tuyệt đối trên mạng.
+In real HTTP, request R1 using cookie A may still be in flight when response R2 emits cookie B. A browser may have already dispatched another request with A **before receiving B**. Concurrency testing must avoid assuming strict network ordering.
 
-Mục tiêu an ninh là **không để A tiếp tục được chấp nhận như ID authenticated sau khi quá trình nâng quyền đã hoàn tất**. Hệ thống cần chính sách rõ ràng cho những request đã bắt đầu trước rotation, các thao tác ghi dữ liệu và các node đang xử lý cùng session.
+The security goal is **never letting A continue to be accepted as an authenticated ID once privilege elevation completes**. The system needs an explicit policy for requests started prior to rotation, write operations, and nodes handling the same session.
 
-Nếu ứng dụng tự gọi `changeSessionId()` nhiều lần chỉ vì mỗi lần lưu context, cookie có thể đổi liên tục. Kiểm tra thời điểm `WebSessionServerSecurityContextRepository.save(...)` được gọi thay vì cố giữ alias A hợp lệ để tránh lỗi UI.
+If the application calls `changeSessionId()` repeatedly merely because context is saved repeatedly, cookies will churn continuously. Audit when `WebSessionServerSecurityContextRepository.save(...)` is called rather than keeping alias A valid to paper over UI errors.
 
-### 14.3. Session fixation và session hijacking không giống nhau
+### 14.3. Session fixation and session hijacking are not the same
 
-| Vấn đề | Thời điểm kẻ tấn công biết/kiểm soát ID | Phòng vệ chính |
+| Issue | When the attacker knows/controls the ID | Primary defense |
 | --- | --- | --- |
-| **Session fixation** | **Trước khi nạn nhân xác thực/nâng quyền** | Thay ID sau authentication, loại bỏ quyền của ID cũ. |
-| **Session hijacking** | Đánh cắp/tái sử dụng ID **đang có quyền** | HTTPS, cookie flags, giảm XSS, timeout, phát hiện bất thường, revoke session, v.v. |
-| **CSRF** | Browser tự gửi credential đến server theo một request giả mạo | CSRF token trong header/form, cookie policy, origin checks thích hợp. |
+| **Session fixation** | **Before the victim authenticates/elevates privileges** | Rotate ID after authentication; revoke privileges of the old ID. |
+| **Session hijacking** | Stealing/reusing an ID **that already holds privileges** | HTTPS, cookie flags, XSS mitigation, timeouts, anomaly detection, session revocation, etc. |
+| **CSRF** | Browser automatically sends credentials to the server on a forged request | CSRF tokens in headers/forms, cookie policies, appropriate origin checks. |
 
-Đổi ID sau login **không thể ngăn mọi cuộc tấn công chiếm đoạt ID B về sau**. Nó giải quyết cửa sổ nâng quyền từ A → B. Kết hợp với các lớp phòng vệ HTTP/trình duyệt khác trong `SPRING_SECURITY_HTTP_PROTECTION`.
+Rotating the ID after login **cannot prevent every later attack that steals ID B**. It closes the privilege-escalation window from A → B. Combine it with the other HTTP/browser defense layers in `SPRING_SECURITY_HTTP_PROTECTION`.
 
-### 14.4. Không dùng ID làm dữ liệu của ứng dụng
+### 14.4. Never use the ID as application data
 
-Một số hệ thống có thói quen ghi `session.getId()` vào business record hoặc dùng nó làm correlation ID. Cách này vừa **lộ credential nhạy cảm**, vừa sai khi ID được đổi hợp lệ. Nên dùng correlation/request ID độc lập và có vòng đời phù hợp; nếu cần liên kết phiên cho audit, dùng mã tham chiếu được bảo vệ riêng, không lưu/hiển thị raw session ID.
+Some systems have a habit of storing `session.getId()` in business records or using it as a correlation ID. This both **leaks a sensitive credential** and breaks whenever the ID is legitimately rotated. Use an independent correlation/request ID with an appropriate lifecycle; if session linkage is required for auditing, use a separately protected reference token and never store/display raw session IDs.
 
-## 15. Ma trận kiểm thử hồi quy
+## 15. Regression test matrix
 
-| ID | Tiền đề | Thao tác | Kỳ vọng |
+| ID | Precondition | Action | Expectation |
 | --- | --- | --- | --- |
-| R01 | WebSession mới chưa được start | Chỉ gọi `exchange.getSession()` | Không mặc định yêu cầu cookie session được phát. |
-| R02 | WebSession chưa start | Gọi `session.start()` rồi hoàn tất response | Session được quản lý như phiên đã start. |
-| R03 | Session có `cartId` | Subscribe `changeSessionId()` | ID đổi, `cartId` còn. |
-| R04 | Session có attributes | Subscribe `invalidate()` | Attributes bị xóa; phiên cũ mất hiệu lực. |
-| R05 | Session có ID A | Gọi `changeSessionId()` nhưng bỏ publisher | Test phải phát hiện không được dựa vào công việc chưa subscribe. |
-| R06 | Session có ID A | `WebSessionServerSecurityContextRepository.save(context)` | ID đổi; `SecurityContext` đọc lại được. |
-| R07 | Session A đã lưu context | Exchange mới dùng **cùng session A đã đổi ID** | `load(...)` trả Authentication đúng. |
-| R08 | Custom context repository | Save/load thành công nhưng không rotate | Test phải phát hiện thiếu chống fixation nếu dùng cookie auth. |
-| R09 | `GET /csrf` chưa có token | Consume `Mono<CsrfToken>` | Token được sinh/lưu, cookie/ID theo repository. |
-| R10 | `WebSessionServerCsrfTokenRepository.saveToken` | Lưu token | Quan sát được khả năng đổi ID theo implementation. |
-| R11 | Browser có cookie A/token từ GET | POST login credential đúng, CSRF hợp lệ | Login thành công, cookie B thuộc session authenticated. |
-| R12 | Browser có cookie B | GET `/me` | Trả đúng user đã đăng nhập. |
-| R13 | Browser độc lập chỉ giữ A cũ | GET `/me` sau login | **Không** khôi phục Authentication của B. |
-| R14 | Sai password | POST /login | Không tạo authenticated state; không suy luận rotation từ thất bại. |
-| R15 | POST login thiếu CSRF token | Gửi cookie nhưng không gửi token | Bị CSRF bảo vệ từ chối, trừ ngoại lệ được thiết kế rõ. |
-| R16 | Đăng nhập xong | Mở form ở tab cũ | Kiểm tra raw/masked token và session/cookie, không tắt CSRF. |
-| R17 | Đã có Authentication | Logout mặc định | Security context/CSRF token được dọn theo handler; kiểm tra policy session. |
-| R18 | Có `WebSessionServerLogoutHandler` | POST logout hợp lệ | Session bị invalidate, cookie B cũ không còn quyền. |
-| R19 | Session A hết idle timeout | Gửi lại A | Không khôi phục context cũ; session manager/store xử lý expiry. |
-| R20 | Redis/session store nhiều node | Login trên node 1, thử cookie A trên node 2 | A không có quyền, B được nhận diện đúng theo chính sách. |
-| R21 | Cookie `Secure`/`HttpOnly`/`SameSite` | GET và login qua HTTPS | Flags và scope đúng trên `Set-Cookie` thực. |
-| R22 | Custom logout thay default | Kiểm tra cleanup | Không bỏ sót xóa context, CSRF token hoặc invalidate theo chính sách. |
-| R23 | Client gọi JSON API khác origin | Gửi credential + CSRF header | CORS, cookie `SameSite` và request handler đều đúng. |
-| R24 | Hai request đồng thời lúc rotation | Gửi cookie A/B theo thứ tự kiểm soát | Không duy trì alias A → authenticated state ngoài policy an toàn. |
+| R01 | New unstarted WebSession | Only call `exchange.getSession()` | Does not require emitting a session cookie by default. |
+| R02 | Unstarted WebSession | Call `session.start()` then complete response | Session is managed as a started session. |
+| R03 | Session with `cartId` | Subscribe to `changeSessionId()` | ID changes; `cartId` remains. |
+| R04 | Session with attributes | Subscribe to `invalidate()` | Attributes cleared; old session invalidated. |
+| R05 | Session with ID A | Call `changeSessionId()` but discard publisher | Test must catch that unsubscribed work cannot be relied on. |
+| R06 | Session with ID A | `WebSessionServerSecurityContextRepository.save(context)` | ID changes; `SecurityContext` is readable afterward. |
+| R07 | Session A with saved context | New exchange using **same session A with rotated ID** | `load(...)` returns the proper `Authentication`. |
+| R08 | Custom context repository | Save/load works without rotation | Test must detect missing fixation protection when using cookie auth. |
+| R09 | `GET /csrf` without token | Consume `Mono<CsrfToken>` | Token generated/saved; cookie/ID per repository. |
+| R10 | `WebSessionServerCsrfTokenRepository.saveToken` | Save token | Observe possible ID rotation per implementation. |
+| R11 | Browser has cookie A/token from GET | POST login with valid credentials, valid CSRF | Login succeeds; cookie B belongs to authenticated session. |
+| R12 | Browser has cookie B | GET `/me` | Returns the logged-in user. |
+| R13 | Independent browser holding only old A | GET `/me` after login | **Does not** restore B's `Authentication`. |
+| R14 | Wrong password | POST /login | No authenticated state created; do not infer rotation from failure. |
+| R15 | POST login missing CSRF token | Send cookie without token | Rejected by CSRF protection, absent explicit designed exceptions. |
+| R16 | Already logged in | Open form in old tab | Inspect raw/masked token and session/cookie without disabling CSRF. |
+| R17 | Has Authentication | Default logout | Security context/CSRF token cleaned per handler; verify session policy. |
+| R18 | With `WebSessionServerLogoutHandler` | Valid POST logout | Session invalidated; old cookie B loses privileges. |
+| R19 | Session A past idle timeout | Resend A | Does not restore old context; session manager/store enforces expiry. |
+| R20 | Multi-node Redis/session store | Login on node 1, try cookie A on node 2 | A has no privileges; B is recognized per policy. |
+| R21 | Cookie `Secure`/`HttpOnly`/`SameSite` | GET and login over HTTPS | Flags and scope correct on real `Set-Cookie`. |
+| R22 | Custom logout replacing default | Verify cleanup | Must not omit clearing context, CSRF token, or invalidation per policy. |
+| R23 | Cross-origin JSON API client | Send credentials + CSRF header | CORS, cookie `SameSite`, and request handler all behave properly. |
+| R24 | Two concurrent requests during rotation | Send cookies A/B in controlled order | Must not keep alias A → authenticated state outside safe policy. |
 
-**Thứ tự chạy hợp lý:** test `WebSession` riêng → repository unit test → security chain qua `WebTestClient` → browser E2E → session store/container thật. Mỗi tầng kiểm tra một hợp đồng khác nhau; mock exchange **không thể thay** kiểm thử Redis, proxy và cookie persistence thực tế.
+**Sensible execution order:** isolated `WebSession` tests → repository unit tests → security chain via `WebTestClient` → browser E2E → real container/session store. Each layer tests a different contract; mock exchanges **cannot replace** testing Redis, proxies, and real cookie persistence.
 
-### Gợi ý assertion không làm lộ session ID
+### Tips for assertions that do not leak session IDs
 
 ```java
 assertNotEquals(beforeId, afterId);
 assertEquals("cart-42", session.getAttribute("cartId"));
 
-// Không:
+// Do not:
 // System.out.println("Session token is " + session.getId());
 // log.info("Cookie: {}", response.getHeaders().getFirst("Set-Cookie"));
 ```
 
-Nếu assertion thất bại, framework test có thể tự in giá trị chuỗi; với ID phiên thực, nên dùng assertion có message tĩnh hoặc so sánh boolean rồi thông báo **“session ID was not rotated”** thay vì làm rò hai giá trị ra CI log. Các ví dụ unit test dùng mock ID, nhưng production integration test phải có chính sách redaction.
+If an assertion fails, the test framework may print string values automatically; for real session IDs, prefer assertions with static messages or boolean comparisons that report **"session ID was not rotated"** instead of leaking both values into CI logs. Unit test examples use mock IDs, while production integration tests must enforce redaction policies.
 
-## 16. Chẩn đoán xung đột cấu hình WebSession
+## 16. Diagnosing WebSession configuration conflicts
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| GET nhận `Mono<WebSession>` nhưng không thấy cookie | Session chưa `start()` và không có attributes | Kiểm tra `isStarted()`/state khi response commit; không tạo session cho GET vô ích. |
-| Đã gọi `changeSessionId()` mà ID vẫn như cũ | Publisher không được subscribe; gọi trong `doOnNext` mà không chain | Trả `Mono<Void>` từ `flatMap`, xác minh bằng `StepVerifier`. |
-| Sau login cookie ID không đổi | Form login dùng repository tùy chỉnh không rotate, hoặc test chưa có session A hợp lệ | Xác định nơi `SecurityContext` được save, xem request/response thật. |
-| Cookie ID thay ngay từ `GET /csrf` | CSRF repository khi lưu token có thể gọi `changeSessionId()` | Test `WebSessionServerCsrfTokenRepository.saveToken` riêng; không kết luận login xảy ra. |
-| Session ID bị đổi ở mọi request | Custom code gọi `save(SecurityContext)` hoặc `changeSessionId()` lặp lại | Theo dõi call site và thời điểm authentication success; không giữ alias cũ để chữa. |
-| Login trả success nhưng request sau anonymous | Security context không được lưu hoặc form login dùng khác repository với chain đọc | Kiểm tra `formLogin.securityContextRepository` và `securityContextRepository`. |
-| Cookie B không được browser gửi | HTTPS/`Secure`/`SameSite`/`Path`/`Domain` hoặc reverse proxy cấu hình sai | Kiểm tra `Set-Cookie` ở login, `Cookie` ở GET sau và proxy headers đáng tin cậy. |
-| Session mới làm mất cart | Ứng dụng tự invalidate/thay session hoặc cleanup business state | Phân biệt ID rotation của cùng session với tạo session mới. |
-| Form ở tab khác bị `403` sau login/logout | CSRF token cũ, session khác, raw/masked token sai | Lấy token theo session hiện tại; kiểm tra header/form và CSRF request handler. |
-| Token CSRF trả ra khác token lưu raw | XOR masking từ Spring Security 6+ | Không so chuỗi trực tiếp; gửi nguyên token handler công bố. |
-| Logout xong attributes vẫn còn | Logout mặc định không nhất thiết invalidate toàn bộ WebSession | Thêm `WebSessionServerLogoutHandler` nếu chính sách cần hủy session. |
-| Spring Session/Redis cho A cũ đọc được context B | Store giữ mapping cũ hoặc race khi đổi ID | Test hai cookie jar trên các node, xác minh invalidation/alias. |
-| `WebTestClient` pass nhưng browser fail | Cookie jar, CORS/credentials, TLS, redirect hoặc store thực khác mock | Test qua HTTP browser/network và production-like proxy/store. |
-| `setMaxIdleTime` đã gọi nhưng session chưa hết hạn | Timeout do session store theo thời gian, không phải setter tức thì | Điều khiển TTL/clock test, xác minh store đã loại A. |
-| Người dùng không có cookie nhưng có Authentication trong unit test | Dùng `mockUser()`/context mock, bỏ qua persistence | Test login thật và `ServerSecurityContextRepository`. |
+| GET acquires `Mono<WebSession>` but no cookie appears | Session not `start()`ed and has no attributes | Check `isStarted()`/state at response commit; do not create sessions on pointless GETs. |
+| Called `changeSessionId()` yet ID stayed the same | Publisher was never subscribed; called inside `doOnNext` without chaining | Return `Mono<Void>` from `flatMap`; verify with `StepVerifier`. |
+| Cookie ID does not change after login | Form login uses a custom non-rotating repository, or test lacked valid session A | Check where `SecurityContext` is saved; inspect real requests/responses. |
+| Cookie ID changes right on `GET /csrf` | CSRF repository can call `changeSessionId()` when saving the token | Test `WebSessionServerCsrfTokenRepository.saveToken` separately; do not assume login occurred. |
+| Session ID changes on every request | Custom code repeatedly calls `save(SecurityContext)` or `changeSessionId()` | Trace call sites and authentication success timing; never keep old aliases as a workaround. |
+| Login returns success but next request is anonymous | Security context wasn't saved, or form login uses a different repository from the reading chain | Check `formLogin.securityContextRepository` and `securityContextRepository`. |
+| Cookie B is not sent by the browser | HTTPS/`Secure`/`SameSite`/`Path`/`Domain` or reverse proxy misconfigured | Inspect `Set-Cookie` on login, `Cookie` on next GET, and trusted proxy headers. |
+| New session loses shopping cart | App manually invalidated/replaced the session or cleaned business state | Distinguish same-session ID rotation from creating a brand-new session. |
+| Form in another tab gets `403` after login/logout | Stale CSRF token, different session, raw/masked token mismatch | Fetch token for the current session; verify header/form and CSRF request handler. |
+| Returned CSRF token differs from stored raw token | XOR masking in Spring Security 6+ | Do not compare strings directly; send the exact token published by the handler. |
+| Attributes remain after logout | Default logout does not necessarily invalidate the entire `WebSession` | Add `WebSessionServerLogoutHandler` if policy requires destroying the session. |
+| Spring Session/Redis lets old A read B's context | Store kept old mapping or race during ID change | Test two cookie jars across nodes; inspect invalidation/aliasing. |
+| `WebTestClient` passes but browser fails | Cookie jar, CORS/credentials, TLS, redirects, or real store differ from mocks | Test via HTTP browser/network and a production-like proxy/store. |
+| `setMaxIdleTime` called yet session hasn't expired | Timeout is enforced by the session store over time, not an immediate setter | Control test TTL/clock; verify the store evicted A. |
+| User has Authentication in unit test without cookie | Used `mockUser()`/mock context, bypassing persistence | Test real login and `ServerSecurityContextRepository`. |
 
-**Trình tự điều tra:** request đến chain nào → cookie có được resolver đọc không → session store trả phiên nào → `isStarted`/attributes → auth filter có lưu context không → repository có đổi ID không → response có cookie ID hiện hành không → request sau dùng cookie gì → CSRF/authorization có từ chối không → logout/timeout có cleanup không. Không ghi raw cookie/session ID, `Authorization` hoặc CSRF token vào log để chẩn đoán.
+**Investigation sequence:** which chain handles the request → did resolver read the cookie → which session did store return → `isStarted`/attributes → did auth filter save context → did repository rotate ID → does response emit active ID cookie → which cookie does next request send → do CSRF/authorization reject it → do logout/timeout clean up. Never write raw cookies/session IDs, `Authorization`, or CSRF tokens to logs while diagnosing.
 
-### Tránh nhầm `403` CSRF với `401/403` do quyền
+### Avoid confusing CSRF `403` with authorization `401/403`
 
-Sau khi session thay đổi, một `POST` thiếu CSRF token có thể bị trả `403` **trước controller**, trong khi `GET /me` với ID cũ thường bị xử lý như request **chưa xác thực**. Hai biểu hiện khác nhau không chứng minh session management mâu thuẫn:
+After a session changes, a `POST` missing a CSRF token can return `403` **before reaching the controller**, whereas `GET /me` with an old ID is typically treated as an **unauthenticated** request. Two different responses do not mean session management is contradictory:
 
-- Nếu `GET /me` bằng ID A cũ bị redirect tới login/`401`: đó là tín hiệu ID cũ không có Authentication.
-- Nếu `POST /profile` bằng ID B + token sai bị `403`: đó là lỗi CSRF, dù ID B đã được xác thực.
-- Nếu `GET /admin` bằng B có Authentication nhưng thiếu quyền bị `403`: đó là authorization denied.
+- If `GET /me` with old ID A redirects to login/`401`: that signals the old ID has no `Authentication`.
+- If `POST /profile` with ID B + wrong token returns `403`: that is a CSRF failure, even though ID B is authenticated.
+- If `GET /admin` with B has `Authentication` but lacks authority and gets `403`: that is authorization denied.
 
-Hãy test ba đường đi riêng. Không tắt CSRF hoặc authorization để làm “cookie rotation test” trông đơn giản hơn.
+Test all three paths separately. Never disable CSRF or authorization just to make a "cookie rotation test" look simpler.
 
-## 17. Bài thực hành và tự kiểm tra
+## 17. Hands-on exercises and self-check
 
-**Bài thực hành theo thứ tự:**
+**Hands-on exercises in order:**
 
-1. Tạo ứng dụng WebFlux có form login, `GET /csrf`, `GET /me` và user test `alice`. Giữ cấu hình repository/context và CSRF mặc định.
-2. Viết `StepVerifier` cho `WebSession.changeSessionId()`: từ ID A đổi thành B, `cartId` vẫn còn; sau `invalidate()` attrs bị xóa.
-3. Viết test `WebSessionServerSecurityContextRepository.save/load`: lưu Authentication làm ID đổi; dùng exchange mới với cùng `MockWebSession` để load lại.
-4. Thử `WebSessionServerCsrfTokenRepository.saveToken(...)` và ghi nhận ID có thể đổi ngay khi cấp token; phân biệt với login success.
-5. Dùng `WebTestClient`: `GET /csrf` lấy cookie A và token → `POST /login` → cookie B → `GET /me` bằng B thành công, bằng A cũ không được authenticated.
-6. Thêm logout (với hoặc không có `WebSessionServerLogoutHandler`), session timeout, hai tab và Spring Session/Redis; xác minh không còn state authenticated ngoài policy.
-7. Kiểm tra `Secure`, `HttpOnly`, `SameSite`, `Path`, `Domain` và hành vi sau reverse proxy HTTPS. Bảo đảm CSRF token trong request body/header được gửi đúng.
+1. Create a WebFlux app with form login, `GET /csrf`, `GET /me`, and test user `alice`. Keep default context repository and CSRF configurations.
+2. Write `StepVerifier` tests for `WebSession.changeSessionId()`: rotates ID A to B while keeping `cartId`; after `invalidate()`, attributes are cleared.
+3. Write tests for `WebSessionServerSecurityContextRepository.save/load`: saving `Authentication` rotates the ID; a new exchange using the same `MockWebSession` loads it back.
+4. Exercise `WebSessionServerCsrfTokenRepository.saveToken(...)` and note that the ID can rotate even when issuing a token; distinguish this from login success.
+5. Use `WebTestClient`: `GET /csrf` to obtain cookie A and token → `POST /login` → cookie B → `GET /me` with B succeeds, while old A is unauthenticated.
+6. Add logout (with and without `WebSessionServerLogoutHandler`), session timeout, two tabs, and Spring Session/Redis; verify no authenticated state persists outside policy.
+7. Verify `Secure`, `HttpOnly`, `SameSite`, `Path`, `Domain`, and behavior behind an HTTPS reverse proxy. Ensure CSRF tokens in request body/headers are sent properly.
 
-**Câu hỏi tự đánh giá:**
+**Self-assessment questions:**
 
-1. Vì sao chỉ gọi `exchange.getSession()` không bảo đảm browser nhận cookie?
-2. Vì sao `changeSessionId()` trả `Mono<Void>`, và lỗi gì xảy ra nếu gọi `subscribe()` thủ công hoặc bỏ publisher?
-3. Vì sao `WebSession.changeSessionId()` khác `WebSession.invalidate()`?
-4. Vì sao Spring Security WebFlux có thể đổi ID khi `WebSessionServerSecurityContextRepository.save(...)`, và vì sao không được suy ra “cookie đổi = login”?
-5. Nếu `GET /csrf` và POST login đều có thể tác động đến ID, nên chụp cookie A ở thời điểm nào?
-6. Vì sao ID A và B khác nhau **vẫn chưa chứng minh** chống session fixation nếu store còn cho A đọc Authentication?
-7. Vì sao không thể sao chép `HttpSecurity.sessionManagement().sessionFixation()` từ Servlet sang Reactive?
+1. Why does merely calling `exchange.getSession()` not guarantee the browser receives a cookie?
+2. Why does `changeSessionId()` return `Mono<Void>`, and what bugs occur if you call `subscribe()` manually or discard the publisher?
+3. Why does `WebSession.changeSessionId()` differ from `WebSession.invalidate()`?
+4. Why can Spring Security WebFlux rotate the ID during `WebSessionServerSecurityContextRepository.save(...)`, and why shouldn't you conclude "cookie changed = login"?
+5. If both `GET /csrf` and `POST /login` can affect the ID, at what moment should cookie A be captured?
+6. Why do different IDs A and B **still fail to prove** session fixation protection if the store still lets A read `Authentication`?
+7. Why can't `HttpSecurity.sessionManagement().sessionFixation()` from Servlet be copied over to Reactive?
 
-## 18. Tổng kết
+## 18. Summary
 
-- **`WebSession` là abstraction phiên Reactive** của Spring WebFlux; `ServerWebExchange.getSession()` trả `Mono<WebSession>` và session chỉ được persist/cấp cookie khi phù hợp vòng đời start/attributes/save.
-- **`WebSession.changeSessionId()` trả `Mono<Void>`**, tạo định danh mới cho **cùng session** và cập nhật storage. Phải ghép vào reactive pipeline; không `block()`/`subscribe()` thủ công.
-- **Lưu `SecurityContext` bằng `WebSessionServerSecurityContextRepository` làm đổi session ID** để giảm nguy cơ fixation, đặc biệt trong form login mặc định.
-- **Lưu CSRF token qua `WebSessionServerCsrfTokenRepository` cũng có thể đổi ID**; việc quan sát ID đổi không phải bằng chứng độc lập đã xảy ra login.
-- **Invalidate/timeout khác rotation**: invalidate xóa session, còn đổi ID giữ attributes. Logout WebFlux mặc định xử lý context/CSRF; muốn invalidate toàn bộ session phải cấu hình phù hợp.
-- **Bảo vệ thực sự phải được kiểm thử qua cookie A/B và session store**: B mang quyền của user mới xác thực, còn A không được mang quyền đó.
-- **Không bỏ quên các lớp phòng vệ còn lại** trong `SPRING_SECURITY_HTTP_PROTECTION`: CSRF, CORS, CSP, HTTPS/HSTS, security headers, cookie flags và authorization cùng bảo vệ phiên.
+- **`WebSession` is Spring WebFlux's Reactive session abstraction**; `ServerWebExchange.getSession()` returns `Mono<WebSession>`, and sessions are only persisted/cookie-issued per the start/attributes/save lifecycle.
+- **`WebSession.changeSessionId()` returns `Mono<Void>`**, generating a new identifier for the **same session** and updating storage. Compose it into the reactive pipeline; never `block()` or manually `subscribe()`.
+- **Saving `SecurityContext` with `WebSessionServerSecurityContextRepository` rotates the session ID** to mitigate fixation, especially in default form login.
+- **Saving a CSRF token via `WebSessionServerCsrfTokenRepository` can also rotate the ID**; observing an ID change alone is not independent proof that login occurred.
+- **Invalidation/timeout differs from rotation**: invalidation deletes the session, whereas rotating the ID preserves attributes. Default WebFlux logout clears context/CSRF; configure appropriately if you want full session invalidation.
+- **Real protection must be tested via cookies A/B and the session store**: B carries the newly authenticated user's privileges, while A must not.
+- **Do not neglect the remaining defense layers** in `SPRING_SECURITY_HTTP_PROTECTION`: CSRF, CORS, CSP, HTTPS/HSTS, security headers, cookie flags, and authorization work together to protect sessions.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [Spring Framework — WebSession API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/server/WebSession.html)
 - [Spring Framework — DefaultWebSessionManager API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/server/session/DefaultWebSessionManager.html)

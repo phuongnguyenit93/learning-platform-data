@@ -1,50 +1,50 @@
-# Nhận đồng bộ bằng RabbitTemplate.receive() trong Spring AMQP
+# Synchronous Consumption with RabbitTemplate.receive() in Spring AMQP
 
-Khi tích hợp RabbitMQ với Spring AMQP, phần lớn ứng dụng xử lý thông điệp liên tục bằng `@RabbitListener`. Tuy nhiên, một số tác vụ cần **chủ động lấy một message tại thời điểm xác định**: công cụ kiểm tra queue, lệnh quản trị, bước chạy theo lịch hoặc tác vụ xử lý ít dữ liệu. Trong các trường hợp ấy, `RabbitTemplate.receive()` và các overload của nó cho phép ứng dụng **nhận đồng bộ (synchronous polling)** từ một queue.
+When integrating RabbitMQ with Spring AMQP, most applications process messages continuously using `@RabbitListener`. However, some tasks need to **actively fetch a single message at a specific time**: queue inspection tools, administrative commands, scheduled job steps, or low-volume processing tasks. In such cases, `RabbitTemplate.receive()` and its overloads allow the application to perform **synchronous polling** from a queue.
 
-Bài này thuộc chương **Nhận thông điệp** của module **SPRING_AMQP** — học tích hợp RabbitMQ bằng `RabbitTemplate`, `@RabbitListener`, exchange, queue và binding; thực hành định tuyến, xác nhận giao nhận, retry, dead-letter, giao dịch và quan sát hệ thống để xây các xử lý bất đồng bộ đáng tin cậy. Trọng tâm là hiểu đúng thời điểm `receive()` trả về, cấu hình queue/timeout, cách nhận body hoặc object, đặc biệt là **ý nghĩa acknowledgement** trước khi dùng polling cho nghiệp vụ.
+This lesson belongs to the **Message Consumption** chapter of the **SPRING_AMQP** module — learning to integrate RabbitMQ with `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings; practicing routing, delivery acknowledgements, retries, dead-lettering, transactions, and system observability to build reliable asynchronous processing. The focus is on understanding when `receive()` returns, configuring queue/timeout, receiving the body or an object, and especially **understanding acknowledgement semantics** before using polling for business logic.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích `RabbitTemplate.receive()` khác `@RabbitListener` ở điểm nào và khi nào nên chọn polling.
-2. Phân biệt `receive()`, `receive(queueName)`, `receive(timeoutMillis)` và `receive(queueName, timeoutMillis)`.
-3. Xử lý đúng `null` khi queue trống, đọc `Message` body/properties, hoặc dùng `receiveAndConvert(...)` để nhận object.
-4. Hiểu `basic.get` của đường nhận tức thời và consumer tạm của đường nhận có timeout, cùng chi phí tài nguyên tương ứng.
-5. Đánh giá rủi ro message đã được ack trước khi nghiệp vụ xử lý xong; phân biệt polling thông thường với consumer acknowledgement được kiểm soát.
-6. Thiết kế vòng poll có giới hạn, backoff, log và phép thử RabbitMQ thực tế, không làm queue mất message âm thầm.
+1. Explain how `RabbitTemplate.receive()` differs from `@RabbitListener` and when to choose polling.
+2. Distinguish `receive()`, `receive(queueName)`, `receive(timeoutMillis)`, and `receive(queueName, timeoutMillis)`.
+3. Properly handle `null` when a queue is empty, read `Message` body/properties, or use `receiveAndConvert(...)` to receive objects.
+4. Understand `basic.get` on the immediate receive path and temporary consumers on the timeout receive path, along with their respective resource costs.
+5. Evaluate the risk of a message already being acked before business logic finishes; distinguish regular polling from controlled consumer acknowledgement.
+6. Design bounded polling loops with backoff, logging, and realistic RabbitMQ tests without silently losing messages from the queue.
 
-## 2. Nhận đồng bộ là gì?
+## 2. What Is Synchronous Consumption?
 
-Với cơ chế nhận đồng bộ, **thread của ứng dụng chủ động gọi phương thức lấy message**, rồi tiếp tục xử lý kết quả trả về. Nếu không có message, API có thể trả `null` ngay hoặc đợi đến timeout do bạn chỉ định. Điều này khác với `@RabbitListener`: listener container duy trì consumer và gọi callback khi broker giao message.
+With synchronous consumption, **the application thread actively calls a method to fetch a message**, then continues processing the returned result. If no message is available, the API can return `null` immediately or wait until a timeout you specify. This differs from `@RabbitListener`, where a listener container maintains a consumer and invokes a callback when the broker delivers a message.
 
 ~~~mermaid
 flowchart LR
     P["Producer<br/>RabbitTemplate"] --> E["Exchange"]
     E -->|"Binding / routing key"| Q["Queue"]
-    Q -->|"Lấy khi ứng dụng gọi receive()"| T["Thread tác vụ<br/>RabbitTemplate.receive()"]
-    T --> B{"Có Message?"}
-    B -->|"Có"| H["Đọc body/properties<br/>xử lý dữ liệu"]
-    B -->|"Không"| N["null<br/>không có message sẵn có"]
+    Q -->|"Fetch when app calls receive()"| T["Task thread<br/>RabbitTemplate.receive()"]
+    T --> B{"Message available?"}
+    B -->|"Yes"| H["Read body/properties<br/>process data"]
+    B -->|"No"| N["null<br/>no message available"]
 ~~~
 
-Một queue có thể đang có **nhiều consumer cạnh tranh**: `@RabbitListener`, ứng dụng polling và consumer từ service khác. Mỗi message chỉ được giao cho **một lần nhận** tại một thời điểm, theo cơ chế broker; không thể giả định `receive()` sẽ lấy được message chỉ vì producer vừa publish khi consumer khác có thể lấy trước.
+A queue may have **multiple competing consumers**: `@RabbitListener`, a polling application, and consumers from other services. Each message is delivered to **only one receive operation** at a time according to broker mechanics; you cannot assume `receive()` will get a message just because a producer recently published one when another consumer might take it first.
 
-| Tiêu chí | `RabbitTemplate.receive()` | `@RabbitListener` |
+| Criterion | `RabbitTemplate.receive()` | `@RabbitListener` |
 |---|---|---|
-| Ai khởi tạo nhận? | Code chủ động gọi vào thời điểm cần | Listener container đăng ký consumer và chờ delivery |
-| Kiểu thực thi | Đồng bộ trên thread gọi | Callback được container điều phối |
-| Queue rỗng | Trả `null` ngay hoặc chờ theo timeout | Consumer vẫn đăng ký, đợi message đến |
-| Mô hình tải | Thường cho ít message hoặc tác vụ theo yêu cầu | Thường phù hợp xử lý liên tục, throughput cao |
-| Xử lý ack/retry | Cần đặc biệt hiểu semantics của template nhận | Container có ack mode, retry và error handling riêng |
-| Chi phí lặp lại | Gọi thường xuyên có overhead polling | Consumer lâu dài tránh tạo consumer tạm theo từng lần chờ |
+| Who initiates consumption? | Code actively calls at the needed time | Listener container registers a consumer and awaits deliveries |
+| Execution style | Synchronous on the calling thread | Callback coordinated by the container |
+| Empty queue | Returns `null` immediately or waits up to timeout | Consumer remains registered, waiting for messages to arrive |
+| Load profile | Typically for low volume or on-demand tasks | Typically suitable for continuous, high-throughput processing |
+| Ack/retry handling | Requires special understanding of template receive semantics | Container has its own ack modes, retries, and error handling |
+| Repeated cost | Frequent calls incur polling overhead | Long-lived consumers avoid creating temporary consumers per wait |
 
-**Nhận đồng bộ không đồng nghĩa request/reply.** `receive()` chỉ lấy message từ queue; nó không tự gửi request hay chờ câu trả lời của một RPC. `convertSendAndReceive(...)` và `sendAndReceive(...)` là các API khác.
+**Synchronous consumption does not mean request/reply.** `receive()` only fetches a message from a queue; it does not send a request or wait for an RPC reply. `convertSendAndReceive(...)` and `sendAndReceive(...)` are different APIs.
 
-## 3. Bốn overload receive cơ bản
+## 3. Four Basic receive Overloads
 
-Spring AMQP hỗ trợ các overload thường gặp:
+Spring AMQP supports these common overloads:
 
 ~~~java
 Message receive();
@@ -53,43 +53,43 @@ Message receive(long timeoutMillis);
 Message receive(String queueName, long timeoutMillis);
 ~~~
 
-Các chữ ký trên là **trích yếu API để học**, không phải phương thức cần tự khai báo trong ứng dụng. `Message` ở đây là `org.springframework.amqp.core.Message` chứ không phải `jakarta.jms.Message` hay `org.springframework.messaging.Message`.
+The signatures above are **API summaries for learning**, not methods you declare yourself in an application. `Message` here is `org.springframework.amqp.core.Message`, not `jakarta.jms.Message` or `org.springframework.messaging.Message`.
 
-| Lời gọi | Queue đích | Cách chờ |
+| Call | Target Queue | Wait Behavior |
 |---|---|---|
-| `receive()` | Default receive queue của template | Theo `receiveTimeout` trên template (mặc định 0) |
-| `receive("orders.pull.q")` | Queue truyền trực tiếp | Theo `receiveTimeout` trên template (mặc định 0) |
-| `receive(1500)` | Default receive queue | Chờ tối đa 1.500 ms |
-| `receive("orders.pull.q", 1500)` | Queue truyền trực tiếp | Chờ tối đa 1.500 ms |
-| `receive("orders.pull.q", 0)` | Queue truyền trực tiếp | Không đợi; không có message thì trả `null` |
-| `receive("orders.pull.q", -1)` | Queue truyền trực tiếp | Chờ vô hạn theo hợp đồng API, trừ khi kết nối bị mất hoặc có lỗi |
+| `receive()` | Template's default receive queue | Uses `receiveTimeout` on the template (default 0) |
+| `receive("orders.pull.q")` | Directly passed queue | Uses `receiveTimeout` on the template (default 0) |
+| `receive(1500)` | Default receive queue | Waits up to 1,500 ms |
+| `receive("orders.pull.q", 1500)` | Directly passed queue | Waits up to 1,500 ms |
+| `receive("orders.pull.q", 0)` | Directly passed queue | Does not wait; returns `null` if no message |
+| `receive("orders.pull.q", -1)` | Directly passed queue | Waits indefinitely per API contract, unless the connection is lost or an error occurs |
 
-**Phân biệt các giá trị timeout:**
+**Distinguishing timeout values:**
 
-- `0`: kiểm tra queue hiện tại và trả kết quả ngay theo hành vi không-blocking của API (vẫn có thể tốn thời gian cho I/O mạng và RPC).
-- **Dương**: đợi message xuất hiện trong khoảng thời gian tối đa, ví dụ `2000` là **2 giây**.
-- **Âm**: yêu cầu đợi vô hạn; tránh dùng trực tiếp trên request thread, scheduler có khả năng bị dừng hoặc tài nguyên có hạn.
+- `0`: checks the current queue and returns immediately according to the API's non-blocking behavior (may still take time for network I/O and RPC).
+- **Positive**: waits up to the specified duration for a message to appear, e.g., `2000` is **2 seconds**.
+- **Negative**: requests waiting indefinitely; avoid using directly on request threads, stoppable schedulers, or constrained resources.
 
-Timeout của `receive` đo khoảng đợi **message**, không đồng nghĩa toàn lời gọi sẽ kết thúc chính xác tại mili giây đó nếu còn overhead kết nối, handshake, channel hay lỗi mạng.
+The `receive` timeout measures the wait for a **message**, which does not mean the entire call will finish at that exact millisecond if there is connection, handshake, channel, or network error overhead.
 
 ### Default receive queue
 
-Các overload **không truyền tên queue** yêu cầu template được thiết lập `defaultReceiveQueue`. Bạn có thể đặt:
+Overloads **without a queue name** require `defaultReceiveQueue` to be configured on the template. You can set it as follows:
 
 ~~~java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 
-// rabbitTemplate là bean đã được inject và cấu hình phù hợp.
+// rabbitTemplate is an injected and properly configured bean.
 rabbitTemplate.setDefaultReceiveQueue("orders.pull.q");
 
 Message message = rabbitTemplate.receive();
 ~~~
 
-Nếu chưa thiết lập default receive queue, `receive()` không thể tự suy ra tên queue từ exchange hoặc routing key; nó có thể báo lỗi cấu hình. Trong code nhiều nghiệp vụ, `receive("orders.pull.q")` thường rõ ràng hơn. Đừng nhầm `defaultReceiveQueue` với **default exchange** của RabbitMQ: một bên là tên queue dùng khi nhận, một bên là exchange có tên rỗng dùng khi publish.
+If no default receive queue is configured, `receive()` cannot infer a queue name from an exchange or routing key; it may throw a configuration error. In multi-domain code, `receive("orders.pull.q")` is usually clearer. Do not confuse `defaultReceiveQueue` with RabbitMQ's **default exchange**: one is a queue name used when receiving, while the other is the empty-named exchange used when publishing.
 
-## 4. Không chờ: receive() và basic.get
+## 4. Non-Waiting: receive() and basic.get
 
-Mặc định `RabbitTemplate` dùng `receiveTimeout = 0`. Khi đó, đường nhận tức thời sử dụng thao tác AMQP **`basic.get`** để hỏi broker về một message trong queue.
+By default, `RabbitTemplate` uses `receiveTimeout = 0`. In that case, the immediate receive path uses the AMQP **`basic.get`** operation to ask the broker for a single message from the queue.
 
 ~~~mermaid
 sequenceDiagram
@@ -98,27 +98,27 @@ sequenceDiagram
     participant B as RabbitMQ broker
     APP->>RT: receive("orders.pull.q", 0)
     RT->>B: basic.get(queue)
-    alt Queue có message sẵn
+    alt Queue has an available message
         B-->>RT: basic.get-ok + body/properties
         RT-->>APP: Message
-    else Queue trống
+    else Queue is empty
         B-->>RT: basic.get-empty
         RT-->>APP: null
     end
 ~~~
 
-Đây là dạng **pull một lần**: không có consumer được giữ lâu dài chỉ vì bạn đã gọi `receive()`. Gọi hai lần nghĩa là hai lần chủ động hỏi broker; một lần nhận chỉ trả **tối đa một** message.
+This is a **one-shot pull**: no consumer is kept alive simply because you called `receive()`. Calling it twice means actively querying the broker twice; each receive returns **at most one** message.
 
-Những điều dễ bị hiểu sai:
+Common misconceptions:
 
-1. `receive()` **không tự tạo queue**. Queue phải tồn tại trong đúng virtual host, tài khoản phải có quyền cần thiết.
-2. `null` nghĩa là không có message sẵn **ở thời điểm nhận và trong phạm vi chờ**, không chứng minh queue sẽ luôn trống hoặc producer chưa từng gửi.
-3. Vì cần giao tiếp với broker, `receive(..., 0)` vẫn là thao tác I/O; “không đợi message” không có nghĩa phương thức chắc chắn chạy xong ngay trong 0 ms.
-4. Message có thể bị consumer khác lấy trước; không coi kết quả `null` là lỗi routing khi chưa kiểm tra binding, queue, producer và các consumer khác.
+1. `receive()` **does not automatically create the queue**. The queue must already exist in the right virtual host, and the account must have the necessary permissions.
+2. `null` means no message was available **at the time of the call and within the wait window**, not proof that the queue will remain empty or that the producer never sent anything.
+3. Because it must communicate with the broker, `receive(..., 0)` is still an I/O operation; "not waiting for a message" does not mean the method is guaranteed to finish in 0 ms.
+4. A message may be taken first by another consumer; do not treat `null` as a routing bug before checking bindings, queues, producers, and other consumers.
 
-## 5. Có chờ: receive(queue, timeout) dùng consumer tạm
+## 5. Waiting: receive(queue, timeout) Uses a Temporary Consumer
 
-Khi timeout **khác 0**, Spring AMQP dùng cơ chế nhận có chờ, trong đó một consumer tạm được đăng ký qua `basic.consume` trong lúc đợi delivery. Sau khi nhận được một message hoặc hết thời gian chờ, consumer tạm được hủy/thu dọn theo lifecycle của template. Đây là khác biệt quan trọng so với `basic.get` tức thời.
+When the timeout is **non-zero**, Spring AMQP uses a waiting receive mechanism in which a temporary consumer is registered via `basic.consume` while waiting for a delivery. After receiving a message or timing out, the temporary consumer is canceled/cleaned up according to the template's lifecycle. This is an important difference from immediate `basic.get`.
 
 ~~~mermaid
 sequenceDiagram
@@ -126,18 +126,18 @@ sequenceDiagram
     participant RT as RabbitTemplate
     participant B as RabbitMQ broker
     APP->>RT: receive("orders.pull.q", 2000)
-    RT->>B: basic.consume (consumer tạm)
+    RT->>B: basic.consume (temporary consumer)
     B-->>RT: consumer registered
-    alt Có delivery trong khoảng chờ
+    alt Delivery arrives within wait window
         B-->>RT: deliver Message
         RT-->>APP: Message
-    else Hết 2 giây chưa có delivery
+    else 2 seconds elapse without delivery
         RT-->>APP: null
     end
-    RT->>B: Hủy / thu dọn consumer tạm
+    RT->>B: Cancel / clean up temporary consumer
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.amqp.core.Message;
@@ -162,13 +162,13 @@ public class PullOnce {
 }
 ~~~
 
-Khi workload thấp, timeout dương có thể giúp một tác vụ chờ message đến thay vì liên tục hỏi broker. Nhưng vì **mỗi lần chờ có overhead đăng ký consumer tạm**, phương pháp này thường không tối ưu cho hệ thống nhận liên tục với throughput cao. Nếu mục tiêu là xử lý mọi message ngay khi đến, dùng `@RabbitListener` với consumer lâu dài sẽ phù hợp hơn.
+Under low workload, a positive timeout can let a task wait for an incoming message instead of repeatedly querying the broker. However, because **each wait incurs the overhead of registering a temporary consumer**, this approach is usually suboptimal for continuous, high-throughput consumption. If the goal is to process every message as soon as it arrives, `@RabbitListener` with a long-lived consumer is a better fit.
 
-**Phụ thuộc phiên bản:** từ Spring AMQP 2.4.8, với non-zero timeout, template hỗ trợ thêm consumer arguments cho `basic.consume` (ví dụ consumer priority). Cần kiểm tra Reference/Javadoc của **đúng phiên bản** trước khi sao chép ví dụ dùng `addConsumerArg(...)`.
+**Version dependency:** starting in Spring AMQP 2.4.8, with a non-zero timeout, the template supports adding consumer arguments for `basic.consume` (such as consumer priority). Check the Reference/Javadoc for your **exact version** before copying examples that use `addConsumerArg(...)`.
 
-## 6. Thiết lập môi trường thực hành tối thiểu
+## 6. Setting Up a Minimal Practice Environment
 
-Giả sử một ứng dụng Spring Boot có dependency `spring-boot-starter-amqp` và có thể kết nối RabbitMQ. Ta tạo một direct exchange, một durable queue và binding để chủ động gửi/nhận.
+Assume a Spring Boot application has the `spring-boot-starter-amqp` dependency and can connect to RabbitMQ. We create a direct exchange, a durable queue, and a binding to actively send and receive.
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -201,9 +201,9 @@ public class PullDemoTopology {
 }
 ~~~
 
-Nếu Spring Boot/Spring AMQP auto-configure `RabbitAdmin` phù hợp, các bean này có thể được khai báo lên broker khi có kết nối và quyền `configure`. Trong một môi trường đã quản lý topology bằng IaC, không nên khai báo trùng với cấu hình mâu thuẫn. Cần xác nhận queue/exchange/binding tồn tại trong **cùng virtual host** của producer và polling consumer.
+If Spring Boot/Spring AMQP auto-configures a suitable `RabbitAdmin`, these beans can be declared on the broker when a connection and `configure` permissions are present. In an environment where topology is already managed via IaC, avoid declaring duplicate or conflicting configurations. Verify that the queue/exchange/binding exist in the **same virtual host** for both the producer and the polling consumer.
 
-Publisher tạo message:
+Publisher creating a message:
 
 ~~~java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -227,11 +227,11 @@ public class PullDemoPublisher {
 }
 ~~~
 
-Điều kiện nhận được là message **đã được định tuyến vào queue** và chưa bị consumer khác lấy hoặc bị chính sách queue loại. `RabbitTemplate.receive("orders.pull.q")` không lấy trực tiếp từ exchange `orders.pull.x`.
+The prerequisite for receiving is that the message **has already been routed into the queue** and has not been taken by another consumer or discarded by queue policies. `RabbitTemplate.receive("orders.pull.q")` does not pull directly from the exchange `orders.pull.x`.
 
-## 7. Nhận Message thô và đọc message properties
+## 7. Receiving Raw Message and Reading Message Properties
 
-Với `receive(...)`, kiểu trả về là `org.springframework.amqp.core.Message`, chứa body dạng `byte[]` và `MessageProperties`.
+With `receive(...)`, the return type is `org.springframework.amqp.core.Message`, containing a `byte[]` body and `MessageProperties`.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -249,7 +249,7 @@ public class PullMessageInspector {
     public void inspectOnce() {
         Message message = rabbitTemplate.receive("orders.pull.q", 0);
         if (message == null) {
-            System.out.println("Queue hiện không có message sẵn.");
+            System.out.println("Queue currently has no available messages.");
             return;
         }
 
@@ -267,38 +267,38 @@ public class PullMessageInspector {
 }
 ~~~
 
-Đoạn này **giả định** body thực sự là text UTF-8; không decode tùy tiện nếu producer gửi Avro, protobuf, dữ liệu nén hoặc JSON dùng charset khác. Trong ứng dụng thật, không log nguyên body khi có thông tin cá nhân, dữ liệu tài chính hoặc secret.
+This snippet **assumes** the body is actually UTF-8 text; do not decode arbitrarily if the producer sends Avro, protobuf, compressed data, or JSON with a different charset. In real applications, do not log the raw body if it contains personal data, financial data, or secrets.
 
-| Thuộc tính | Ý nghĩa thực hành |
+| Property | Practical Meaning |
 |---|---|
-| `getBody()` | Byte array của message được lấy ra |
-| `getContentType()` | Gợi ý định dạng payload như `text/plain`, `application/json` |
-| `getContentEncoding()` | Gợi ý charset/mã hóa nếu producer đặt |
-| `getMessageId()` | ID message nếu có; có thể dùng để truy vết/idempotency |
-| `getReceivedExchange()` | Exchange broker đã nhận publish ban đầu |
-| `getReceivedRoutingKey()` | Routing key của delivery |
-| `getHeaders()` | Application headers do producer/framework gắn |
+| `getBody()` | Byte array of the retrieved message |
+| `getContentType()` | Payload format hint such as `text/plain`, `application/json` |
+| `getContentEncoding()` | Charset/encoding hint if set by the producer |
+| `getMessageId()` | Message ID if present; useful for tracing/idempotency |
+| `getReceivedExchange()` | Exchange to which the broker originally received the publish |
+| `getReceivedRoutingKey()` | Routing key of the delivery |
+| `getHeaders()` | Application headers attached by producer/framework |
 
-**Chú ý:** Một message trả về từ `receive()` không kèm theo một channel đang mở để bạn tùy ý gọi `basicAck(deliveryTag)` sau khi phương thức đã kết thúc. Việc `MessageProperties` có metadata delivery không đồng nghĩa caller đang sở hữu AMQP channel của delivery đó.
+**Note:** A message returned by `receive()` does not come with an open channel on which you can arbitrarily call `basicAck(deliveryTag)` after the method returns. Having delivery metadata in `MessageProperties` does not mean the caller owns the AMQP channel of that delivery.
 
-## 8. Cấu hình receiveTimeout: đặt trên template hay từng lần gọi?
+## 8. Configuring receiveTimeout: On the Template or Per Call?
 
-Trong các phiên bản Spring Boot hỗ trợ property tương ứng, có thể cấu hình:
+In Spring Boot versions that support the corresponding property, you can configure:
 
 ~~~properties
 spring.rabbitmq.template.receive-timeout=2s
 ~~~
 
-Khi Spring Boot auto-configure `RabbitTemplate` và áp dụng thuộc tính đó, `rabbitTemplate.receive("orders.pull.q")` sẽ đợi message tối đa khoảng 2 giây thay vì trả `null` ngay khi không có message.
+When Spring Boot auto-configures `RabbitTemplate` and applies that property, `rabbitTemplate.receive("orders.pull.q")` will wait up to about 2 seconds for a message instead of returning `null` immediately when none is available.
 
-Hoặc cấu hình trực tiếp:
+Or configure directly:
 
 ~~~java
-// Chỉ minh họa cấu hình khi khởi tạo template.
+// Illustrates configuration during template initialization only.
 rabbitTemplate.setReceiveTimeout(2_000L);
 ~~~
 
-Lưu ý: đừng thay `setReceiveTimeout` của bean `RabbitTemplate` dùng chung liên tục trong các request đồng thời. Nếu mỗi tác vụ cần timeout khác nhau, hãy dùng overload:
+Note: do not repeatedly mutate `setReceiveTimeout` on a shared `RabbitTemplate` bean across concurrent requests. If different tasks need different timeouts, use the overload:
 
 ~~~java
 Message immediate = rabbitTemplate.receive("orders.pull.q", 0);
@@ -306,28 +306,28 @@ Message waitOneSecond = rabbitTemplate.receive("orders.pull.q", 1_000);
 Message waitFiveSeconds = rabbitTemplate.receive("orders.pull.q", 5_000);
 ~~~
 
-Các lời gọi trên là **ba lượt nhận khác nhau**, và mỗi lượt có thể lấy một message riêng; không được coi chúng là ba cách đọc lại cùng một message.
+The calls above are **three separate receive attempts**, and each attempt can fetch a distinct message; do not treat them as three ways to re-read the same message.
 
-### Receive timeout không phải reply timeout
+### Receive timeout is not reply timeout
 
-| Thuộc tính/API | Tình huống sử dụng |
+| Property/API | Use Case |
 |---|---|
-| `spring.rabbitmq.template.receive-timeout` | `receive()` hoặc `receiveAndConvert()` lấy message chủ động từ queue |
-| `spring.rabbitmq.template.reply-timeout` | `convertSendAndReceive()` đợi RPC reply |
-| `spring.rabbitmq.connection-timeout` | Thiết lập kết nối mạng đến RabbitMQ |
-| Listener container `receiveTimeout` | Điều tiết vòng nhận/batch nội bộ của listener container, khác timeout của template |
+| `spring.rabbitmq.template.receive-timeout` | `receive()` or `receiveAndConvert()` actively fetching a message from a queue |
+| `spring.rabbitmq.template.reply-timeout` | `convertSendAndReceive()` waiting for an RPC reply |
+| `spring.rabbitmq.connection-timeout` | Establishing the network connection to RabbitMQ |
+| Listener container `receiveTimeout` | Throttling internal receive/batch loops of the listener container, distinct from template timeout |
 
-Nếu request HTTP chờ `receive(..., 30_000)` và broker không gửi message, bạn đã giữ một HTTP worker trong suốt khoảng chờ. Phải cân nhắc timeout ở tầng web, hủy tác vụ và nguồn thread trước khi dùng polling trong API.
+If an HTTP request waits on `receive(..., 30_000)` and the broker sends no message, you tie up an HTTP worker for the entire wait. Consider web-tier timeouts, task cancellation, and thread pools before using polling in an API.
 
-## 9. receiveAndConvert(): lấy object thay vì Message
+## 9. receiveAndConvert(): Getting an Object Instead of Message
 
-`receive()` trả **Message thô**. Nếu cần object Java, `receiveAndConvert(...)` dùng `MessageConverter` đã cấu hình của template để chuyển payload.
+`receive()` returns a **raw Message**. If you need a Java object, `receiveAndConvert(...)` uses the template's configured `MessageConverter` to convert the payload.
 
 ~~~java
 Object result = rabbitTemplate.receiveAndConvert("orders.pull.q", 1_000);
 
 if (result == null) {
-    System.out.println("Không có message để chuyển đổi.");
+    System.out.println("No message to convert.");
 } else if (result instanceof String text) {
     System.out.println("Text: " + text);
 } else {
@@ -335,9 +335,9 @@ if (result == null) {
 }
 ~~~
 
-Với `SimpleMessageConverter`, message text có thể chuyển thành `String`, các message khác có thể thành `byte[]` hoặc kiểu Java theo content type/serialization. **Không mặc định** `receiveAndConvert` sẽ trả DTO JSON nếu chưa gắn JSON converter phù hợp.
+With `SimpleMessageConverter`, text messages may convert to `String`, while others may convert to `byte[]` or Java types based on content type/serialization. **Do not assume** `receiveAndConvert` will return a JSON DTO by default if no appropriate JSON converter is attached.
 
-Ví dụ cấu hình JSON converter cho **Spring AMQP 3.x / Jackson 2**:
+Example JSON converter configuration for **Spring AMQP 3.x / Jackson 2**:
 
 ~~~java
 import org.springframework.amqp.support.converter.Jackson2JsonMessageConverter;
@@ -355,11 +355,11 @@ public class AmqpPollingConverterConfig {
 }
 ~~~
 
-Trên **Spring AMQP 4.0+ với Jackson 3**, class converter dành cho thế hệ mới là `JacksonJsonMessageConverter`. Hai class thuộc những nhánh Jackson khác nhau; không tự trộn Jackson 2 `com.fasterxml.jackson.databind.ObjectMapper` với mapper của Jackson 3. Hãy kiểm tra Javadoc, BOM và dependency tree của phiên bản thực tế. Việc tạo bean `MessageConverter` có thể được Boot áp dụng cho template auto-configured theo nhánh; nếu template được tạo thủ công, hãy kiểm tra wiring riêng.
+On **Spring AMQP 4.0+ with Jackson 3**, the converter class for the newer generation is `JacksonJsonMessageConverter`. The two classes belong to different Jackson branches; do not mix Jackson 2 `com.fasterxml.jackson.databind.ObjectMapper` with the Jackson 3 mapper. Check the Javadoc, BOM, and dependency tree for your actual version. Defining a `MessageConverter` bean may be applied by Boot to the auto-configured template depending on the version branch; if a template is created manually, verify its wiring separately.
 
-### Typed receiveAndConvert với generic type
+### Typed receiveAndConvert with generic types
 
-Với `SmartMessageConverter` hỗ trợ target type, có thể dùng `ParameterizedTypeReference`:
+With a `SmartMessageConverter` that supports target types, you can use `ParameterizedTypeReference`:
 
 ~~~java
 import java.util.List;
@@ -375,63 +375,63 @@ List<OrderCreated> events = rabbitTemplate.receiveAndConvert(
 );
 ~~~
 
-`OrderCreated` ở đây là DTO của ứng dụng; ví dụ giả định producer đã gửi **một message với body là JSON array**. Phương thức **không tự lấy nhiều message từ queue rồi ghép chúng thành List**. Nếu queue không có message, kết quả có thể là `null`; nếu converter không hỗ trợ `SmartMessageConverter` hoặc payload khác schema dự kiến, có thể phát sinh lỗi conversion.
+`OrderCreated` here is an application DTO; the example assumes the producer sent **a single message whose body is a JSON array**. The method **does not automatically pull multiple messages from the queue and combine them into a List**. If the queue has no message, the result may be `null`; if the converter does not support `SmartMessageConverter` or the payload differs from the expected schema, a conversion error may occur.
 
-## 10. Điểm sống còn: acknowledgement của receive() thông thường
+## 10. Critical Point: Acknowledgement of Standard receive()
 
-Với `RabbitTemplate` **không bật transaction**, đường `receive(..., 0)` sử dụng `basic.get` với **auto-ack**; đường `receive(queue, timeout khác 0)` dùng consumer tạm và template thực hiện acknowledgement khi nhận trước khi trả kết quả về caller.
+With a **non-transactional** `RabbitTemplate`, the `receive(..., 0)` path uses `basic.get` with **auto-ack**; the `receive(queue, non-zero timeout)` path uses a temporary consumer and the template performs acknowledgement upon receipt before returning the result to the caller.
 
-Điều này có một hệ quả lớn: **message có thể đã bị broker coi là xử lý xong trước khi nghiệp vụ của bạn thực sự xử lý xong**.
+This has a major consequence: **the broker may already consider the message processed before your business logic actually finishes processing it**.
 
 ~~~mermaid
 sequenceDiagram
     participant B as RabbitMQ broker
     participant T as RabbitTemplate.receive()
     participant APP as Business code
-    B-->>T: Delivery Message
-    Note over B,T: Non-transactional receive được xác nhận ở tầng nhận
+    B-->>T: Deliver Message
+    Note over B,T: Non-transactional receive is acknowledged at the receive layer
     T-->>APP: return Message
     APP->>APP: saveOrderToDatabase()
-    Note over APP: Nếu throw exception tại đây,<br/>không có auto-nack cho message vừa lấy
+    Note over APP: If an exception is thrown here,<br/>there is no auto-nack for the fetched message
 ~~~
 
-Ví dụ có rủi ro:
+Risky example:
 
 ~~~java
 Message message = rabbitTemplate.receive("payments.tasks.q", 0);
 if (message != null) {
-    paymentService.charge(message.getBody()); // Có thể lỗi sau khi message đã ack.
+    paymentService.charge(message.getBody()); // May fail after the message has already been acked.
 }
 ~~~
 
-Nếu `paymentService.charge(...)` ném exception, `receive()` không tự quay lại broker để `basicNack`/requeue message. Message có thể đã biến mất khỏi queue. Đây là lý do **không nên dùng polling thông thường cho workflow cần xử lý chắc chắn từng task**, đặc biệt thanh toán, lập hóa đơn hoặc nghiệp vụ không chấp nhận mất công việc.
+If `paymentService.charge(...)` throws an exception, `receive()` does not go back to the broker to `basicNack`/requeue the message. The message may already be gone from the queue. This is why **you should not use standard polling for workflows requiring guaranteed per-task processing**, especially payments, invoicing, or operations that cannot afford losing work.
 
-### Khi bật channelTransacted thì sao?
+### What happens when channelTransacted is enabled?
 
-`RabbitTemplate.setChannelTransacted(true)` cho phép thao tác AMQP đi qua **transactional channel**. Khi template thực hiện một `receive` riêng lẻ ngoài Spring transaction bao quanh, transaction AMQP cục bộ có thể được commit trước khi phương thức trả message cho caller. Vì vậy:
+`RabbitTemplate.setChannelTransacted(true)` allows AMQP operations to run through a **transactional channel**. When the template performs a standalone `receive` outside an enclosing Spring transaction, the local AMQP transaction may be committed before the method returns the message to the caller. Therefore:
 
-- **Không được suy** rằng chỉ bật `channelTransacted=true` là exception của business code *sau* `receive()` sẽ rollback được message.
-- Nếu muốn commit/rollback của receive gắn với một phạm vi xử lý lớn hơn, phải cấu hình và kiểm chứng **Spring transaction/thread-bound channel** đúng cách, phân biệt RabbitMQ transaction với transaction database.
-- Transaction AMQP không phải XA/atomic transaction xuyên RabbitMQ và database. Với nghiệp vụ quan trọng, ưu tiên mẫu consumer có ack rõ ràng, idempotency và/outbox theo yêu cầu.
+- **Do not assume** that merely enabling `channelTransacted=true` means a business exception *after* `receive()` will roll back the message.
+- If you want receive commit/rollback tied to a broader processing scope, you must properly configure and verify **Spring transactions / thread-bound channels**, distinguishing RabbitMQ transactions from database transactions.
+- An AMQP transaction is not an XA/atomic transaction spanning RabbitMQ and a database. For critical business logic, prefer a consumer pattern with explicit acks, idempotency, and/or an outbox as needed.
 
-| Cách nhận | Khi nào ack message? | Nếu business code thất bại? |
+| Receive Method | When is the message acked? | What if business code fails? |
 |---|---|---|
-| `receive(queue, 0)` không giao dịch | Broker auto-ack khi basic.get thành công | Không còn message để auto-requeue |
-| `receive(queue, timeout > 0)` không giao dịch | Template ack delivery trước khi trả message | Lỗi business sau đó không tự nack |
-| `receive` với transactional channel | Theo scope transaction và cách framework commit/rollback | Phải kiểm tra transaction boundary thực tế |
-| `@RabbitListener` với container `AUTO` | Container ack sau khi handler xử lý thành công theo chính sách | Có đường error handling/reject/requeue |
-| `@RabbitListener` với `MANUAL` | Ứng dụng gọi `basicAck/basicNack` trên channel của delivery | Kiểm soát ack nhưng phải tự xử lý failure đúng |
+| Non-transactional `receive(queue, 0)` | Broker auto-acks when `basic.get` succeeds | Message is no longer there to auto-requeue |
+| Non-transactional `receive(queue, timeout > 0)` | Template acks delivery before returning message | Subsequent business errors do not auto-nack |
+| `receive` with transactional channel | Follows transaction scope and how the framework commits/rolls back | Actual transaction boundary must be verified |
+| `@RabbitListener` with container `AUTO` | Container acks after handler succeeds per policy | Has error handling/reject/requeue paths |
+| `@RabbitListener` with `MANUAL` | Application calls `basicAck/basicNack` on the delivery channel | Full ack control, but failures must be handled properly |
 
-Chữ **AUTO** của listener container (`AcknowledgeMode.AUTO`) **không giống** RabbitMQ **auto-ack/noAck** khi lấy bằng `basic.get`. Trong container, AUTO nghĩa là framework quyết định gửi ack dựa trên outcome handler; trong `basic.get(..., autoAck=true)`, broker coi message đã được ack ngay khi delivery.
+The listener container's **AUTO** (`AcknowledgeMode.AUTO`) is **not the same** as RabbitMQ's **auto-ack/noAck** when fetching via `basic.get`. In a container, AUTO means the framework decides whether to send an ack based on the handler's outcome; in `basic.get(..., autoAck=true)`, the broker considers the message acked immediately upon delivery.
 
-## 11. Muốn manual ack thì không dùng receive() thông thường
+## 11. If You Need Manual Ack, Do Not Use Standard receive()
 
-Nếu cần **chỉ ack sau khi nghiệp vụ hoàn tất**, `RabbitTemplate.receive()` thông thường không phải API cho caller cầm delivery tag và trì hoãn ack tùy ý. Có hai cách phù hợp hơn:
+If you need to **ack only after business logic completes**, standard `RabbitTemplate.receive()` is not an API that lets the caller hold a delivery tag and delay the ack arbitrarily. There are two better approaches:
 
-1. **Ưu tiên:** `@RabbitListener` với `AcknowledgeMode.AUTO` hoặc `MANUAL`, retry và DLX được thiết kế rõ. Phù hợp xử lý liên tục và an toàn hơn.
-2. Nếu bắt buộc đồng bộ/poll một lần: dùng API thấp hơn `RabbitTemplate.execute(ChannelCallback)` để gọi `Channel.basicGet(queue, false)`, xử lý trên **cùng channel**, rồi `basicAck` hoặc `basicReject/basicNack` một cách tường minh.
+1. **Preferred:** `@RabbitListener` with `AcknowledgeMode.AUTO` or `MANUAL`, with clearly designed retries and DLX. Suitable for continuous processing and safer.
+2. If synchronous/one-shot polling is strictly required: use the lower-level `RabbitTemplate.execute(ChannelCallback)` API to call `Channel.basicGet(queue, false)`, process on the **same channel**, and then explicitly call `basicAck` or `basicReject/basicNack`.
 
-Ví dụ mức thấp, chỉ để thấy ranh giới ack:
+Low-level example, solely to illustrate the ack boundary:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -463,7 +463,7 @@ public class ManualAckPoller {
                 channel.basicAck(tag, false);
                 return true;
             } catch (Exception failure) {
-                channel.basicReject(tag, false); // Không requeue; có thể DLX.
+                channel.basicReject(tag, false); // Do not requeue; may route to DLX.
                 throw failure;
             }
         });
@@ -471,27 +471,27 @@ public class ManualAckPoller {
 }
 ~~~
 
-Đoạn trên thực hiện acknowledgement **trên cùng channel** với `basicGet(queue, false)`, vì delivery tag chỉ có ý nghĩa trong channel đó. `basicReject(tag, false)` yêu cầu không requeue; message chỉ đến DLQ nếu broker có cấu hình DLX và binding phù hợp. Với lỗi tạm thời, một chính sách retry/backoff có giới hạn sẽ phù hợp hơn việc reject vô điều kiện. Nếu thao tác `basicAck` thất bại vì mất connection, kết quả xử lý có thể không chắc chắn và message có thể được giao lại.
+The snippet above performs acknowledgement **on the same channel** as `basicGet(queue, false)`, because a delivery tag is only valid within that channel. `basicReject(tag, false)` requests no requeue; the message only reaches a DLQ if the broker has an appropriate DLX and binding configured. For transient errors, a bounded retry/backoff policy is more appropriate than unconditional rejection. If `basicAck` fails due to a connection loss, the processing outcome may be uncertain and the message may be redelivered.
 
-Đây là ví dụ **nâng cao**: cần tự thiết kế transaction boundary, phân loại lỗi, retry, quan sát và kiểm tra bản Spring AMQP/RabbitMQ đang dùng. Không lưu `channel`/delivery tag để ack trên thread khác sau khi `execute` đã trả về. Đối với tác vụ quan trọng, `@RabbitListener` hoặc container consumer thường là lựa chọn dễ duy trì hơn.
+This is an **advanced** example: you must design transaction boundaries, error classification, retries, observability, and check the Spring AMQP/RabbitMQ version in use. Do not store the `channel`/delivery tag to ack on another thread after `execute` returns. For critical tasks, `@RabbitListener` or a container consumer is usually much easier to maintain.
 
-## 12. Khi nào polling phù hợp, khi nào không?
+## 12. When Is Polling Suitable, and When Is It Not?
 
-| Tình huống | Polling bằng `receive()` | Khuyến nghị |
+| Scenario | Polling with `receive()` | Recommendation |
 |---|---|---|
-| Công cụ quản trị đọc thử một message trên queue test | Phù hợp | Nhớ thao tác này có thể **lấy mất message** khỏi queue |
-| Job định kỳ tiêu thụ ít thông báo không trọng yếu | Có thể phù hợp | Dùng lịch chạy, timeout hữu hạn và theo dõi số message |
-| Kiểm tra queue trống trong integration test | Phù hợp trong điều kiện cô lập | Assert `null` với queue test riêng |
-| Worker thanh toán, tạo hóa đơn, xử lý task quan trọng | Không nên dùng receive không giao dịch đơn thuần | `@RabbitListener`, ack/retry/idempotency rõ ràng |
-| Hệ thống hàng nghìn message/giây | Polling liên tục kém phù hợp | Consumer lâu dài với concurrency/prefetch phù hợp |
-| Muốn chờ một RPC response từ service khác | API khác phù hợp hơn | Dùng `convertSendAndReceive`/replyTo/correlation |
-| Muốn lấy “tất cả messages hiện có” | Phải lặp nhiều lần và có race | Đặt giới hạn, không coi snapshot của queue là ổn định |
+| Admin tool inspecting a test message from a queue | Suitable | Remember this operation can **remove the message** from the queue |
+| Scheduled job consuming low-volume non-critical notifications | Can be suitable | Use a schedule, finite timeout, and monitor message counts |
+| Checking for an empty queue in an integration test | Suitable under isolated conditions | Assert `null` against a dedicated test queue |
+| Payment worker, invoicing, or critical task processing | Do not use plain non-transactional receive | `@RabbitListener` with clear ack/retry/idempotency |
+| Systems handling thousands of messages/second | Continuous polling is a poor fit | Long-lived consumers with appropriate concurrency/prefetch |
+| Waiting for an RPC response from another service | Another API is better suited | Use `convertSendAndReceive`/replyTo/correlation |
+| Wanting to fetch "all currently available messages" | Must loop multiple times with races | Set a cap; do not treat a queue snapshot as stable |
 
-**Tránh busy polling:** đoạn code `while(true) { rabbitTemplate.receive("q", 0); }` có thể gây nhiều round trip, tăng CPU/load broker và tạo lưu lượng vô ích khi queue trống. Dùng scheduler/backoff hoặc chuyển sang listener.
+**Avoid busy polling:** code like `while(true) { rabbitTemplate.receive("q", 0); }` can cause excessive round trips, spike CPU/broker load, and generate useless traffic when the queue is empty. Use a scheduler/backoff or switch to a listener.
 
-## 13. Thiết kế một polling job có giới hạn
+## 13. Designing a Bounded Polling Job
 
-Ví dụ một tác vụ theo lịch cần xử lý **tối đa 20 message trong một lần chạy**. Đoạn code dưới đây minh họa về mặt điều phối, **không thay đổi bản chất auto-ack** của `receive()`.
+Suppose a scheduled task needs to process **at most 20 messages per run**. The code below illustrates orchestration only; it **does not change the auto-ack nature** of `receive()`.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -528,64 +528,64 @@ public class BoundedPollingJob {
 }
 ~~~
 
-Để `@Scheduled` hoạt động, ứng dụng phải bật scheduling, ví dụ `@EnableScheduling` trong cấu hình Spring. Thuộc tính `app.poll.interval-ms` ở đây là **property ứng dụng do bạn định nghĩa**, không phải cấu hình RabbitMQ chuẩn. Queue `metrics.sample.q` là tên minh họa và cần tồn tại.
+For `@Scheduled` to work, the application must enable scheduling, e.g., with `@EnableScheduling` in a Spring configuration. The property `app.poll.interval-ms` here is an **application-defined property**, not a standard RabbitMQ configuration. The queue `metrics.sample.q` is an illustrative name and must exist.
 
-Giải thích lựa chọn:
+Explanation of design choices:
 
-- `max 20` ngăn một lần chạy chiếm thread mãi nếu queue liên tục nhận thêm message.
-- `receive(..., 0)` tránh tạo consumer chờ mới cho từng lần nhận trong vòng lặp.
-- Nếu queue trống, job thoát sớm thay vì quay vòng liên tục.
-- `fixedDelay` giúp kiểm soát khoảng cách giữa **kết thúc lần chạy** và **bắt đầu lần kế tiếp** trong môi trường scheduler thông thường.
-- **Không phù hợp cho message bắt buộc phải xử lý chắc chắn**, vì exception ở phần in/ghi/đẩy ra ngoài sau `receive` không tự requeue message.
+- `max 20` prevents a single run from occupying the thread indefinitely if the queue keeps receiving messages.
+- `receive(..., 0)` avoids creating a new waiting consumer for each iteration inside the loop.
+- If the queue is empty, the job exits early rather than spinning continuously.
+- `fixedDelay` controls the interval between the **end of one run** and the **start of the next** in standard scheduler setups.
+- **Not suitable for messages requiring guaranteed processing**, because exceptions while printing/writing/forwarding after `receive` do not automatically requeue the message.
 
-Nếu nhiều instance chạy cùng cron/scheduler, chúng có thể cạnh tranh lấy message; nếu nghiệp vụ không muốn concurrency, cần cơ chế phối hợp hoặc một consumer group theo đúng thiết kế. Nếu yêu cầu backpressure, có thể dừng polling hoặc giảm tốc độ thay vì dùng timeout âm vô hạn.
+If multiple instances run the same cron/scheduler, they will compete for messages; if business logic does not allow concurrency, a coordination mechanism or proper consumer group design is needed. If backpressure is required, pause polling or reduce the rate instead of using an infinite negative timeout.
 
-## 14. Những trường hợp cần phân biệt khi chẩn đoán
+## 14. Cases to Distinguish When Troubleshooting
 
-| Hiện tượng | Có thể là gì? | Hướng kiểm tra |
+| Symptom | What Could It Be? | What to Check |
 |---|---|---|
-| `receive()` trả `null` ngay | Queue trống; default timeout = 0 | Kiểm tra queue ready count, tên queue, consumers khác |
-| `receive(queue, 2000)` trả `null` sau khoảng 2 giây | Không có delivery trong khoảng chờ | Đừng nhầm timeout với connect failure |
-| `receive()` không có tên queue báo lỗi | Chưa đặt `defaultReceiveQueue` | Dùng overload có queue hoặc cấu hình default |
-| Broker báo `404 NOT_FOUND`, channel đóng | Queue không tồn tại ở virtual host hiện tại | Xác minh queue, quyền, topology và vhost |
-| `receiveAndConvert` ném conversion exception | Body/contentType/DTO/type mapping không hợp lệ | Kiểm tra bytes, converter và schema; nhớ rủi ro message đã ack |
-| `receive()` trả message nhưng nghiệp vụ lỗi, queue không thấy message | Template non-transacted đã ack khi nhận | Chọn listener/ack strategy phù hợp |
-| Queue còn nhiều message nhưng poller thường xuyên nhận `null` | Consumer khác giành delivery, race, nhầm vhost/queue | Quan sát consumer count, ready/unacked |
-| CPU/broker requests tăng khi queue trống | Busy-loop `receive(queue, 0)` | Thêm giới hạn/scheduler/backoff |
-| Poller nhận chậm dù có message | Broker/network chậm, consumer tạm, channel/caching hoặc flow control | Đo latency, connections/channels, timeout và log hai phía |
-| Message đến DLQ sau khi poller lỗi? | Chỉ xảy ra nếu có reject/nack/dead-letter phù hợp | Không giả định auto-ack nontransacted sẽ sinh DLQ |
+| `receive()` returns `null` immediately | Queue is empty; default timeout = 0 | Check queue ready count, queue name, other consumers |
+| `receive(queue, 2000)` returns `null` after ~2 seconds | No delivery arrived within the wait window | Do not confuse timeout with connect failure |
+| `receive()` without queue name throws an error | `defaultReceiveQueue` not set | Use the queue-name overload or configure the default |
+| Broker reports `404 NOT_FOUND`, channel closes | Queue does not exist in the current virtual host | Verify queue, permissions, topology, and vhost |
+| `receiveAndConvert` throws conversion exception | Invalid body/contentType/DTO/type mapping | Inspect bytes, converter, and schema; remember the acked-message risk |
+| `receive()` returns message, business logic fails, message missing from queue | Non-transacted template acked on receive | Choose an appropriate listener/ack strategy |
+| Queue still has many messages, but poller frequently gets `null` | Other consumers taking deliveries, race, wrong vhost/queue | Observe consumer count, ready/unacked counts |
+| CPU/broker requests spike when queue is empty | Busy-loop `receive(queue, 0)` | Add bounds/scheduler/backoff |
+| Poller receives slowly despite messages present | Slow broker/network, temporary consumer, channel/caching, or flow control | Measure latency, connections/channels, timeouts, and logs on both sides |
+| Does a message go to DLQ after poller fails? | Only if appropriate reject/nack/dead-lettering is configured | Do not assume non-transacted auto-ack produces DLQ entries |
 
-### Không nhầm “queue trống” với “không có message trong hệ thống”
+### Do not confuse "queue is empty" with "no messages in the system"
 
-Một publish có thể thất bại vì exchange không tồn tại, route nhầm queue, bị trả `NO_ROUTE`, hoặc chờ ở một queue khác. Polling từ `orders.pull.q` chỉ trả lời câu hỏi **queue này có message có thể giao vào thời điểm đó không**. Muốn điều tra đường đi của message, cần kiểm tra publisher confirms/returns, exchange, binding, queue ready/unacked và các consumer khác.
+A publish can fail because the exchange does not exist, routed to the wrong queue, returned as `NO_ROUTE`, or is waiting in another queue. Polling from `orders.pull.q` only answers **whether that queue has a deliverable message at that moment**. To trace a message's path, check publisher confirms/returns, exchanges, bindings, queue ready/unacked counts, and other consumers.
 
-## 15. Kết nối, channel và timeout khi nhận đồng bộ
+## 15. Connections, Channels, and Timeouts in Synchronous Consumption
 
-`RabbitTemplate` lấy channel qua `ConnectionFactory`; với `CachingConnectionFactory`, các channel có thể được tái sử dụng sau thao tác. Khi nhiều thread đồng thời gọi `receive`, khả năng sử dụng channel sẽ ảnh hưởng đến latency/timeout của ứng dụng.
+`RabbitTemplate` obtains channels through `ConnectionFactory`; with `CachingConnectionFactory`, channels may be reused after the operation. When multiple threads call `receive` concurrently, channel availability affects application latency and timeouts.
 
-- **Connection timeout:** giới hạn thời gian thiết lập kết nối mạng; khác với thời gian đợi message.
-- **Channel checkout timeout:** nếu cấu hình cache với giới hạn channel, người gọi có thể phải chờ channel rảnh trước khi nhận.
-- **receive timeout:** khoảng đợi delivery khi đã thực hiện thao tác nhận phù hợp.
-- **Heartbeat:** phát hiện mất kết nối AMQP; không chứng minh một job polling xử lý message thành công.
+- **Connection timeout:** time limit for establishing the network connection; distinct from waiting for a message.
+- **Channel checkout timeout:** if caching is configured with a channel limit, callers may have to wait for a free channel before receiving.
+- **receive timeout:** wait duration for a delivery once the appropriate receive operation begins.
+- **Heartbeat:** detects AMQP connection loss; does not prove a polling job processed a message successfully.
 
-Một `receive(queue, -1)` có thể giữ thread/channel trong lúc chờ rất lâu. Nếu có ít channel, nhiều request cùng chờ âm vô hạn có thể gây cạn tài nguyên. Dùng timeout hữu hạn trong worker hoặc thiết kế consumer lâu dài khi cần chờ liên tục.
+A `receive(queue, -1)` can hold a thread/channel during a very long wait. If channels are scarce, multiple requests waiting indefinitely can exhaust resources. Use finite timeouts in workers or design a long-lived consumer when continuous waiting is needed.
 
-Không lưu `Message` rồi giả định một transaction/channel sẽ tự tồn tại cho đến khi logic nghiệp vụ hoàn tất. Đối với API có ack do template xử lý, việc giữ object trong Java lâu hơn không thay đổi trạng thái delivery đã được broker xác nhận.
+Do not store a `Message` and assume a transaction/channel will stay open until business logic completes. For template-managed acks, holding onto the Java object longer does not change the delivery state already acknowledged to the broker.
 
-## 16. Thực hành kiểm thử với RabbitMQ thật
+## 16. Practice Testing Against a Real RabbitMQ Broker
 
-Để tránh nhầm với các listener đang hoạt động, sử dụng **queue test riêng** và dừng mọi consumer khác đối với queue đó. Kiểm tra topology đã được tạo trước khi chạy.
+To avoid interference from active listeners, use a **dedicated test queue** and stop all other consumers on that queue. Verify the topology has been created before running tests.
 
-### Thử nghiệm A — Queue trống
+### Experiment A — Empty queue
 
 ~~~java
 Message empty = rabbitTemplate.receive("orders.pull.q", 0);
 assert empty == null;
 ~~~
 
-Điều kiện: queue test thực sự trống và không có producer đồng thời. Nếu cần assertion chuẩn trong JUnit, sử dụng AssertJ/JUnit thay cho từ khóa `assert` (vì Java assertion có thể bị tắt nếu không bật JVM option).
+Precondition: the test queue is genuinely empty and has no concurrent producers. For standard JUnit assertions, use AssertJ/JUnit instead of the `assert` keyword (since Java assertions may be disabled unless the JVM option is enabled).
 
-### Thử nghiệm B — Nhận một message
+### Experiment B — Receiving a single message
 
 ~~~java
 rabbitTemplate.convertAndSend(
@@ -602,11 +602,11 @@ if (!"OrderCreated:O-1001".equals(payload)) {
 }
 ~~~
 
-Điều kiện: không có consumer cạnh tranh, exchange/binding đúng, publisher thực sự gửi thành công. Để tránh flaky test, kiểm thử integration cần broker test hoạt động ổn định, queue test sạch và xác nhận phù hợp khi cần.
+Precondition: no competing consumers, correct exchange/binding, and the publisher actually succeeded. To avoid flaky tests, integration tests need a stable test broker, a clean test queue, and appropriate publisher confirms where needed.
 
-### Thử nghiệm C — Nhận lần thứ hai
+### Experiment C — Receiving a second time
 
-Sau khi B nhận message duy nhất:
+After B receives the sole message:
 
 ~~~java
 Message second = rabbitTemplate.receive("orders.pull.q", 0);
@@ -615,104 +615,104 @@ if (second != null) {
 }
 ~~~
 
-Lưu ý message được lấy ra khỏi queue; đây không phải API **peek** xem dữ liệu nhưng vẫn giữ nguyên message. Đừng dùng polling trên queue production nếu chỉ muốn kiểm tra nội dung bằng mắt.
+Note that the message is removed from the queue; this is not a **peek** API that inspects data while leaving the message intact. Do not use polling on a production queue if you only want to visually inspect its contents.
 
-### Thử nghiệm D — Timeout và đo thời gian
+### Experiment D — Timeout and timing measurement
 
-Queue trống, gọi `receive("orders.pull.q", 1_000)`. Đo thời gian bằng `System.nanoTime()` và kiểm tra kết quả `null`. Đừng assert thời gian chính xác tuyệt đối 1000 ms vì scheduling, network, JVM pause hoặc overhead tài nguyên có thể tạo sai lệch.
+With an empty queue, call `receive("orders.pull.q", 1_000)`. Measure elapsed time with `System.nanoTime()` and verify the result is `null`. Do not assert an exact 1000 ms duration because scheduling, network, JVM pauses, or resource overhead can cause variance.
 
-### Thử nghiệm E — Conversion lỗi
+### Experiment E — Conversion error
 
-Đặt contentType JSON cho một message có body JSON hỏng hoặc không phù hợp DTO, rồi gọi `receiveAndConvert`. Ghi lại exception và xác minh message còn trong queue hay không. Trên template không transacted, **message thường đã được ack ở bước nhận**, nên không có bảo đảm redelivery sau lỗi conversion.
+Set the JSON contentType on a message with malformed JSON or a body incompatible with the DTO, then call `receiveAndConvert`. Capture the exception and verify whether the message remains in the queue. On a non-transacted template, **the message is usually already acked during the receive step**, so there is no guarantee of redelivery after a conversion error.
 
-### Thử nghiệm F — Manual ack ở API mức thấp
+### Experiment F — Manual ack via low-level API
 
-Trên queue riêng, chạy một lần `basicGet(queue, false)` trong `execute(ChannelCallback)`; thử `basicReject(tag, false)` và theo dõi DLQ (nếu cấu hình) hoặc `basicNack(tag, false, true)` để kiểm chứng requeue. Không tạo poison-message loop vô hạn; dùng môi trường test, consumer count hạn chế và message ID ổn định.
+On a dedicated queue, run `basicGet(queue, false)` once inside `execute(ChannelCallback)`; try `basicReject(tag, false)` and observe the DLQ (if configured) or `basicNack(tag, false, true)` to verify requeuing. Avoid creating an infinite poison-message loop; use a test environment, a limited consumer count, and stable message IDs.
 
-### Ma trận kết quả kỳ vọng
+### Expected Results Matrix
 
-| Kịch bản | Lời gọi | Kết quả API | Điều cần kiểm chứng thêm |
+| Scenario | Call | API Result | Additional Verification |
 |---|---|---|---|
-| A | `receive(queue, 0)` | `null` | Queue trống ở thời điểm thử |
-| B | `receive(queue, 2000)` | `Message` | Payload và properties đúng |
-| C | Nhận lần hai khi chỉ gửi một message | `null` | Không phải peek; đã lấy message |
-| D | `receive(queue, 1000)` khi trống | `null` sau khoảng đợi | Timeout không tuyệt đối đến từng ms |
-| E | `receiveAndConvert` với JSON sai | Lỗi converter có thể phát sinh | Message đã ack hay vẫn nằm trong transaction? |
-| F | Raw `basicGet(queue, false)` + reject/nack | Theo cờ requeue và cấu hình broker | Không dùng `receive()` để trì hoãn ack |
+| A | `receive(queue, 0)` | `null` | Queue is empty at test time |
+| B | `receive(queue, 2000)` | `Message` | Payload and properties match |
+| C | Second receive when only one message was sent | `null` | Not a peek; message was consumed |
+| D | `receive(queue, 1000)` when empty | `null` after wait | Timeout is not exact to the millisecond |
+| E | `receiveAndConvert` with invalid JSON | Converter error may occur | Was the message acked or still in a transaction? |
+| F | Raw `basicGet(queue, false)` + reject/nack | Follows requeue flag and broker config | Do not use `receive()` to delay acks |
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-### Bài 1 — Nhận 5 lần có chắc được 5 message?
+### Exercise 1 — Does calling receive 5 times guarantee 5 messages?
 
-Một queue chỉ có 3 message và không có producer mới. Thread gọi `receive("q", 0)` năm lần. Có chắc mọi lần đều trả `Message`?
+A queue has only 3 messages and no new producers. A thread calls `receive("q", 0)` five times. Is every call guaranteed to return a `Message`?
 
-**Đáp án:** không. Nếu không có consumer khác và không có chính sách loại message, ba lần đầu có thể lấy ba message, hai lần sau trả `null`. Thực tế, consumer khác hoặc queue policy có thể làm khác kết quả; không có cam kết luôn đủ năm message.
+**Answer:** No. If there are no other consumers and no message-discard policies, the first three calls can retrieve the three messages, and the last two return `null`. In practice, other consumers or queue policies can alter the outcome; there is no guarantee of always getting five messages.
 
-### Bài 2 — Timeout âm
+### Exercise 2 — Negative timeout
 
-`receive("q", -1)` có nghĩa là “thử một lần rồi bỏ qua lỗi” hay “đợi vô hạn”?
+Does `receive("q", -1)` mean "try once and ignore errors" or "wait indefinitely"?
 
-**Đáp án:** yêu cầu chờ vô hạn, trừ khi kết nối lỗi hoặc thao tác bị gián đoạn theo semantics của API. Không thích hợp cho HTTP request thread cần giới hạn thời gian đáp ứng.
+**Answer:** It requests waiting indefinitely, unless the connection fails or the operation is interrupted per the API semantics. It is unsuitable for HTTP request threads that require bounded response times.
 
-### Bài 3 — Điểm khác giữa receive và receiveAndConvert
+### Exercise 3 — Difference between receive and receiveAndConvert
 
-`receive("q")` trả gì, `receiveAndConvert("q")` trả gì?
+What does `receive("q")` return, and what does `receiveAndConvert("q")` return?
 
-**Đáp án:** API thứ nhất trả `org.springframework.amqp.core.Message` hoặc `null`; thứ hai trả object đã được `MessageConverter` xử lý hoặc `null`. Không đảm bảo object luôn là DTO JSON nếu converter không phù hợp.
+**Answer:** The first API returns `org.springframework.amqp.core.Message` or `null`; the second returns an object processed by `MessageConverter` or `null`. It is not guaranteed to be a JSON DTO unless a suitable converter is configured.
 
-### Bài 4 — Lỗi sau receive
+### Exercise 4 — Failure after receive
 
-Một service lấy được payment task bằng `receive()`, sau đó lỗi khi ghi database. Vì sao queue không tự giao lại message?
+A service fetches a payment task using `receive()`, then fails while writing to the database. Why does the queue not redeliver the message automatically?
 
-**Đáp án:** template ở chế độ nontransacted đã ack ở tầng nhận. Business exception xảy ra sau khi method return không tự biến thành consumer nack. Hãy chọn listener/ack strategy khác cho nghiệp vụ quan trọng.
+**Answer:** A template in non-transacted mode already acked at the receive layer. A business exception thrown after the method returns does not automatically turn into a consumer nack. Choose a different listener/ack strategy for critical business logic.
 
-### Bài 5 — basic.get với manual ack
+### Exercise 5 — basic.get with manual ack
 
-Vì sao phải dùng `Channel.basicGet(queue, false)` và ack trên **cùng channel**, không dùng delivery tag lấy từ một `Message` rồi ack trên channel mới?
+Why must you use `Channel.basicGet(queue, false)` and ack on the **same channel**, rather than taking a delivery tag from a `Message` and acking on a new channel?
 
-**Đáp án:** delivery tag chỉ hợp lệ trong channel đã giao message, còn `RabbitTemplate.receive()` không cung cấp quyền sở hữu channel đó cho caller sau lời gọi.
+**Answer:** A delivery tag is only valid on the channel that delivered the message, and `RabbitTemplate.receive()` does not grant ownership of that channel to the caller after the call returns.
 
-### Bài 6 — Polling hay listener?
+### Exercise 6 — Polling or listener?
 
-Một hệ thống nhận 20.000 event/giây cần retry, DLQ và khả năng xử lý trùng. Bạn chọn vòng `receive(queue, 5000)` hay `@RabbitListener`?
+A system receiving 20,000 events/second needs retries, DLQ, and duplicate handling. Do you choose a `receive(queue, 5000)` loop or `@RabbitListener`?
 
-**Gợi ý:** ưu tiên listener container lâu dài, quản lý concurrency/prefetch, ack/retry/DLX và idempotency. Polling với consumer tạm có overhead, khó kiểm soát outcome sau `receive` và không phù hợp throughput cao.
+**Hint:** Prefer a long-lived listener container managing concurrency/prefetch, ack/retry/DLX, and idempotency. Polling with temporary consumers incurs overhead, makes post-`receive` outcomes hard to control, and is unsuitable for high throughput.
 
-### Bài 7 — Queue trống nhưng producer có log “sent”
+### Exercise 7 — Queue is empty even though producer logged "sent"
 
-Producer gọi `convertAndSend` thành công nhưng `receive()` trả `null`. Hãy nêu tối thiểu bốn nguyên nhân.
+The producer calls `convertAndSend` successfully, yet `receive()` returns `null`. Name at least four possible causes.
 
-**Gợi ý:** routing key/binding sai, exchange hoặc vhost khác, consumer khác đã nhận, producer chưa có confirm, message bị TTL/overflow, publish unroutable mà không bật returns. `receive()` không giải thích toàn bộ trạng thái publish.
+**Hint:** Wrong routing key/binding, different exchange or vhost, another consumer already received it, producer lacks publisher confirms, message expired by TTL/overflow, or unroutable publish without returns enabled. `receive()` does not explain the full publish state.
 
-### Bài 8 — Tạo job theo lịch
+### Exercise 8 — Creating a scheduled job
 
-Viết một job chạy mỗi 5 giây, lấy tối đa 10 message không trọng yếu mỗi lần và thoát ngay khi queue trống. Với yêu cầu không được mất message quan trọng, cần đổi thiết kế thế nào?
+Write a job that runs every 5 seconds, fetches at most 10 non-critical messages per run, and exits immediately when the queue is empty. If the requirement changes so that critical messages must never be lost, how must the design change?
 
-**Gợi ý:** dùng `@Scheduled` + vòng `receive(queue, 0)` có giới hạn cho dữ liệu không trọng yếu. Nếu dữ liệu quan trọng, chuyển sang listener có ack sau xử lý hoặc raw channel có ack đúng và chiến lược lỗi, idempotency, DLQ.
+**Hint:** Use `@Scheduled` + a bounded `receive(queue, 0)` loop for non-critical data. For critical data, switch to a listener that acks after processing, or a raw channel with proper acks and error, idempotency, and DLQ strategies.
 
-## 18. Checklist áp dụng trong dự án
+## 18. Project Implementation Checklist
 
-- [ ] Chọn đúng queue (và virtual host), xác nhận queue đã được tạo và có binding phù hợp.
-- [ ] Khi dùng `receive()` không tham số, cấu hình `defaultReceiveQueue`; nếu không, dùng overload tên queue rõ ràng.
-- [ ] Phân biệt `receiveTimeout = 0` (basic.get ngay), timeout dương (consumer tạm chờ) và timeout âm (đợi vô hạn).
-- [ ] Xử lý `null` bình thường, không coi đây là exception hoặc chắc chắn producer không gửi.
-- [ ] Không giải mã `byte[]` tùy tiện; dùng contentType/encoding và JSON converter tương thích khi cần.
-- [ ] Hiểu `receiveAndConvert` không phải API lấy một batch nhiều message.
-- [ ] Nhớ **nontransactional `receive()` xác nhận delivery ở tầng nhận**, không chờ business code thành công.
-- [ ] Không dùng `receive()` đơn thuần cho task bắt buộc xử lý chắc chắn; chọn `@RabbitListener` và ack/error handler phù hợp.
-- [ ] Nếu bắt buộc manual ack đồng bộ, dùng `basicGet(..., false)` trên channel được quản lý rõ ràng và kiểm thử lỗi.
-- [ ] Tránh vòng polling sát không nghỉ; dùng scheduler/backoff, giới hạn số message/lượt và timeout hữu hạn.
-- [ ] Theo dõi queue ready/unacked, lượng message đã nhận, lỗi conversion, consumer count và DLQ.
-- [ ] Có test RabbitMQ thật về queue trống, message xuất hiện, timeout, conversion failure, consumer cạnh tranh và lost connection.
-- [ ] Kiểm tra tài liệu API theo Spring AMQP version, nhất là các option liên quan timeout và consumer arguments.
+- [ ] Choose the right queue (and virtual host), confirming the queue exists and has the right binding.
+- [ ] When using the no-arg `receive()`, configure `defaultReceiveQueue`; otherwise, use the explicit queue-name overload.
+- [ ] Distinguish `receiveTimeout = 0` (immediate `basic.get`), positive timeout (waiting temporary consumer), and negative timeout (indefinite wait).
+- [ ] Handle `null` normally; do not treat it as an exception or proof the producer did not send.
+- [ ] Do not decode `byte[]` arbitrarily; use contentType/encoding and a compatible JSON converter when needed.
+- [ ] Understand that `receiveAndConvert` is not an API for fetching a batch of multiple messages.
+- [ ] Remember that **non-transactional `receive()` acknowledges delivery at the receive layer**, without waiting for business code to succeed.
+- [ ] Do not use plain `receive()` for tasks requiring guaranteed processing; choose `@RabbitListener` with appropriate ack/error handlers.
+- [ ] If synchronous manual ack is mandatory, use `basicGet(..., false)` on an explicitly managed channel and test failure paths.
+- [ ] Avoid tight busy-polling loops; use a scheduler/backoff, per-run message caps, and finite timeouts.
+- [ ] Monitor queue ready/unacked counts, received message counts, conversion errors, consumer counts, and DLQs.
+- [ ] Write real RabbitMQ tests for empty queue, message arrival, timeout, conversion failure, competing consumers, and lost connection.
+- [ ] Check API documentation for your Spring AMQP version, especially options related to timeouts and consumer arguments.
 
-## 19. Tài liệu tham khảo chính thức
+## 19. Official References
 
-- [Spring AMQP — Polling Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/polling-consumer.html): hành vi `receive`, overload, timeout và `receiveAndConvert`.
-- [Spring AMQP — RabbitTemplate API](https://docs.spring.io/spring-amqp/api/org/springframework/amqp/rabbit/core/RabbitTemplate.html): chữ ký `receive`, `setReceiveTimeout`, `setDefaultReceiveQueue`.
-- [Spring AMQP — Transactions](https://docs.spring.io/spring-amqp/reference/amqp/transactions.html): `channelTransacted`, phạm vi Spring transaction và rollback.
+- [Spring AMQP — Polling Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/polling-consumer.html): `receive` behavior, overloads, timeouts, and `receiveAndConvert`.
+- [Spring AMQP — RabbitTemplate API](https://docs.spring.io/spring-amqp/api/org/springframework/amqp/rabbit/core/RabbitTemplate.html): signatures for `receive`, `setReceiveTimeout`, `setDefaultReceiveQueue`.
+- [Spring AMQP — Transactions](https://docs.spring.io/spring-amqp/reference/amqp/transactions.html): `channelTransacted`, Spring transaction scope, and rollback.
 - [Spring AMQP — Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): ack modes, concurrency, listener error handling.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ý nghĩa broker auto-ack và consumer manual acknowledgement.
-- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): consumer lifecycle, competing consumers và cách broker giao delivery.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): meaning of broker auto-ack and consumer manual acknowledgement.
+- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): consumer lifecycle, competing consumers, and how the broker dispatches deliveries.
 
-**Ghi nhớ:** `RabbitTemplate.receive()` là API **chủ động lấy một message đồng bộ từ queue**, trả `Message` hoặc `null`. Mặc định nó kiểm tra ngay bằng `basic.get`; timeout dương dùng consumer tạm để chờ. Quan trọng nhất, trong chế độ không giao dịch, message được broker xác nhận ở bước nhận **trước khi business code xử lý xong**. Vì vậy, hãy dùng polling cho tình huống phù hợp và chọn consumer container/ack strategy khác khi bạn cần bảo đảm xử lý từng message có khả năng retry và quan sát đầy đủ.
+**Key Takeaway:** `RabbitTemplate.receive()` is an API for **actively fetching a single message synchronously from a queue**, returning a `Message` or `null`. By default, it checks immediately via `basic.get`; a positive timeout uses a temporary consumer to wait. Most importantly, in non-transactional mode, the broker acknowledges the message at the receive step **before business code finishes processing it**. Therefore, use polling only for fitting scenarios and choose a consumer container/ack strategy when you need guaranteed per-message processing with retries and full observability.

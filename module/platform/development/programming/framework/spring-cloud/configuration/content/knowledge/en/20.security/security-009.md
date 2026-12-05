@@ -1,99 +1,99 @@
-# Kiểm soát lịch sử Git và xử lý khi bí mật đã bị commit
+# Controlling Git History and Responding When a Secret Is Committed
 
-## 1. Vì sao xóa secret khỏi file hiện tại chưa đủ?
+## 1. Why Removing a Secret from the Current File Is Not Enough
 
-Repository cấu hình của Spring Cloud Config thường chứa endpoint nội bộ, username, password, token, API key, private key hoặc thông tin kết nối database. Nếu một secret bị commit vào Git, xóa dòng đó trong commit mới chỉ làm file hiện tại sạch hơn. Giá trị cũ vẫn có thể tồn tại trong các commit trước, branch khác, tag, pull request, fork, clone của developer, mirror và cache của Git provider.
+A Spring Cloud Config repository often contains internal endpoints, usernames, passwords, tokens, API keys, private keys, or database connection details. If a secret is committed to Git, deleting that line in a new commit only cleans up the current file. The old value can still exist in previous commits, other branches, tags, pull requests, forks, developer clones, mirrors, and Git provider caches.
 
-Git lưu lịch sử theo object bất biến. Một commit mới không ghi đè nội dung commit cũ; nó tạo một commit khác trỏ đến snapshot mới. Vì vậy, người có quyền đọc repository vẫn có thể checkout hoặc xem lịch sử cũ để tìm secret đã bị xóa khỏi phiên bản hiện tại.
+Git stores history as immutable objects. A new commit does not overwrite an old commit's contents; it creates another commit pointing to a new snapshot. Consequently, anyone with read access to the repository can check out or inspect old history to recover a secret removed from the latest version.
 
-Khi phát hiện secret đã được commit, cần xử lý hai mục tiêu riêng:
+When a committed secret is discovered, address two distinct objectives:
 
-1. **Làm secret cũ mất hiệu lực**: revoke hoặc rotate credential tại hệ thống đã cấp nó.
-2. **Làm sạch lịch sử và các bản sao**: viết lại Git history, cập nhật remote refs và xử lý clone, fork, cache, log, artifact có thể chứa secret.
+1. **Invalidate the old secret**: revoke or rotate the credential on the issuing system.
+2. **Scrub history and copies**: rewrite Git history, update remote refs, and clean up clones, forks, caches, logs, and artifacts that may contain the secret.
 
-Viết lại lịch sử giúp giảm khả năng tiếp tục truy cập secret từ repository. Nó không thay thế việc thu hồi secret đã lộ.
+Rewriting history reduces ongoing access to the secret from the repository. It does not replace revoking the exposed secret.
 
-## 2. Xem secret đã commit là có khả năng bị lộ
+## 2. Treat Any Committed Secret as Potentially Compromised
 
-Ngay cả khi repository là private, secret đã commit vẫn có thể bị đọc bởi thành viên, bot, CI runner, ứng dụng tích hợp, mirror hoặc tài khoản bị xâm nhập. Không thể kết luận secret an toàn chỉ vì commit tồn tại trong thời gian ngắn hoặc repository chưa public.
+Even when a repository is private, a committed secret may have been read by team members, bots, CI runners, integrations, mirrors, or compromised accounts. You cannot assume a secret is safe just because the commit existed briefly or the repository is not public.
 
-Các loại dữ liệu cần xử lý gồm:
+Data types that must be addressed include:
 
-| Loại dữ liệu | Ví dụ | Hành động ưu tiên |
+| Data Type | Example | Priority Action |
 |---|---|---|
-| Password và database credential | `spring.datasource.password` | Đổi password, thu hồi credential cũ và kiểm tra connection đang dùng. |
-| API key/token | Git token, cloud access key, payment API key | Revoke token cũ, cấp token mới với scope tối thiểu. |
-| Private key | SSH deploy key, TLS private key, signing key | Thu hồi key/certificate cũ, thay key pair và cập nhật trust/authorized keys. |
-| Signing/encryption key | JWT signing key, encryption key | Đánh giá dữ liệu/chữ ký phụ thuộc, triển khai key mới và giữ key cũ chỉ trong thời gian chuyển đổi cần thiết. |
-| Connection string | URL chứa username/password | Thay credential, xóa thông tin nhạy cảm khỏi URL và kiểm tra log. |
-| Secret của môi trường thử nghiệm | Sandbox token hoặc test password | Vẫn phải revoke nếu có quyền truy cập hệ thống hoặc được dùng lại ở môi trường khác. |
+| Passwords and database credentials | `spring.datasource.password` | Change password, revoke old credentials, and check active connections. |
+| API keys/tokens | Git tokens, cloud access keys, payment API keys | Revoke the old token and issue a new token with least-privilege scopes. |
+| Private keys | SSH deploy keys, TLS private keys, signing keys | Revoke the old key/certificate, replace the key pair, and update trust/authorized keys. |
+| Signing/encryption keys | JWT signing keys, encryption keys | Assess dependent data/signatures, roll out new keys, and retain old keys only during the required transition window. |
+| Connection strings | URLs containing username/password | Replace credentials, remove sensitive info from URLs, and inspect logs. |
+| Test environment secrets | Sandbox tokens or test passwords | Must still be revoked if they grant system access or are reused in other environments. |
 
-Nếu cùng một secret được tái sử dụng ở nhiều môi trường hoặc dịch vụ, phải kiểm tra và thay ở tất cả nơi sử dụng. Không chỉ thay giá trị trong repository cấu hình.
+If the same secret was reused across multiple environments or services, inspect and replace it everywhere it is used—do not change only the value in the configuration repository.
 
-## 3. Quy trình ứng phó: thu hồi trước, rewrite history sau
+## 3. Incident Response Workflow: Revoke First, Rewrite History Second
 
-Thứ tự xử lý khuyến nghị:
+Recommended order of operations:
 
-1. **Xác nhận loại secret và phạm vi**: xác định nhà cung cấp, tài khoản, quyền, môi trường, thời điểm commit và các hệ thống đang sử dụng credential.
-2. **Revoke hoặc rotate ngay**: làm secret cũ mất hiệu lực tại nơi cấp. Nếu không thể revoke tức thì, giới hạn quyền hoặc khóa tài khoản trong thời gian xử lý.
-3. **Cấp secret mới an toàn**: tạo credential mới, scope tối thiểu, thời hạn phù hợp và cấp qua secret manager hoặc nền tảng triển khai.
-4. **Kiểm tra hoạt động phụ thuộc**: cập nhật Config Server, Config Client, CI/CD, job, integration và workload sử dụng credential mới.
-5. **Lưu bằng chứng sự cố**: ghi nhận commit SHA, refs, loại secret, thời điểm phát hiện, thời điểm revoke và hành động đã thực hiện; không sao chép plaintext vào ticket hoặc log.
-6. **Viết lại lịch sử Git**: loại secret khỏi mọi commit/ref có liên quan và kiểm tra kết quả.
-7. **Cập nhật remote và các bản sao**: phối hợp force-push, yêu cầu fresh clone, xử lý fork/mirror/cache và artifact.
-8. **Quét lại và đóng sự cố**: xác nhận secret cũ không còn hoạt động, lịch sử đã được làm sạch và credential mới hoạt động bình thường.
+1. **Confirm secret type and scope**: identify the provider, account, permissions, environment, commit timestamp, and systems currently using the credential.
+2. **Revoke or rotate immediately**: invalidate the old secret at the issuing source. If immediate revocation is impossible, restrict permissions or lock the account while responding.
+3. **Provision a new secret safely**: create a new credential with minimal scope and appropriate expiration, and supply it via a secret manager or deployment platform.
+4. **Verify dependent workloads**: update Config Server, Config Clients, CI/CD, jobs, integrations, and workloads to use the new credential.
+5. **Preserve incident evidence**: record commit SHAs, refs, secret type, discovery time, revocation time, and actions taken; never copy plaintext secrets into tickets or logs.
+6. **Rewrite Git history**: remove the secret from all affected commits/refs and verify the result.
+7. **Update remotes and copies**: coordinate force-pushes, require fresh clones, and clean up forks/mirrors/caches and artifacts.
+8. **Rescan and close the incident**: confirm the old secret no longer works, history is clean, and the new credential operates normally.
 
-Không trì hoãn revoke để chờ hoàn tất việc rewrite. Một lịch sử sạch không làm token cũ mất hiệu lực; ngược lại, token đã revoke vẫn có thể còn trong lịch sử nhưng không còn dùng được.
+Do not delay revocation while waiting for history rewriting to finish. A clean history does not invalidate an old token; conversely, a revoked token might linger in history momentarily yet can no longer be used.
 
-## 4. Khoanh vùng secret đã xuất hiện ở đâu
+## 4. Mapping Where the Secret Appeared
 
-Trước khi rewrite, cần xác định phạm vi để không bỏ sót refs hoặc bản sao.
+Before rewriting, map the full scope so no refs or copies are missed.
 
-### Trong repository
+### Inside the Repository
 
-- Commit chứa secret và commit cha/con liên quan.
-- Tất cả branch đang tồn tại, kể cả branch feature chưa merge.
-- Tag release và annotated tag.
-- Branch đã xóa nhưng commit vẫn còn được tham chiếu ở nơi khác.
-- File đã đổi tên hoặc di chuyển thư mục.
-- Pull request, merge request, review diff và ref do Git provider quản lý.
+- The commit containing the secret and related parent/child commits.
+- All existing branches, including unmerged feature branches.
+- Release tags and annotated tags.
+- Deleted branches whose commits are still referenced elsewhere.
+- Renamed files or files moved across directories.
+- Pull requests, merge requests, review diffs, and Git provider-managed refs.
 
-### Ngoài repository chính
+### Outside the Main Repository
 
-- Fork và mirror của tổ chức hoặc cá nhân.
-- Clone trên máy developer, máy build và runner.
-- CI logs, job artifacts, test reports và cache.
-- Docker image, package, binary hoặc bundle được tạo từ repository.
-- Backup, snapshot, archive và bản export repository.
-- Chat, ticket, paste, tài liệu hoặc log đã nhận nội dung secret.
+- Organizational or personal forks and mirrors.
+- Clones on developer machines, build servers, and runners.
+- CI logs, job artifacts, test reports, and caches.
+- Docker images, packages, binaries, or bundles built from the repository.
+- Backups, snapshots, archives, and repository exports.
+- Chats, tickets, pastes, documents, or logs that received the secret contents.
 
-Secret scanning và audit log của Git provider có thể giúp tìm commit, người truy cập và thời gian phơi lộ. Khi tìm kiếm, tránh in plaintext secret vào terminal output hoặc gửi nó vào công cụ không được phép xử lý dữ liệu nhạy cảm.
+Secret scanning and the Git provider's audit logs can help locate commits, viewers, and exposure duration. When searching, avoid printing plaintext secrets to terminal output or sending them to tools not approved for sensitive data.
 
-## 5. Chuẩn bị trước khi viết lại Git history
+## 5. Preparing Before Rewriting Git History
 
-Rewrite history làm thay đổi commit SHA của các commit bị ảnh hưởng và mọi commit con phụ thuộc vào chúng. Đây là thay đổi phối hợp, không nên thực hiện khi nhiều người vẫn tiếp tục push vào các branch cũ.
+Rewriting history changes the commit SHA of every affected commit and every descendant commit depending on them. This is a coordinated change and must not be performed while people continue pushing to old branches.
 
-Trước khi làm:
+Before proceeding:
 
-1. Thông báo cửa sổ bảo trì repository và yêu cầu tạm dừng push/merge.
-2. Ghi lại danh sách branch, tag và remote refs đang tồn tại.
-3. Xác định tất cả đường dẫn lịch sử có chứa secret, bao gồm tên file cũ sau rename.
-4. Tạo bản sao lưu repository có kiểm soát quyền truy cập để phục vụ điều tra/khôi phục khi cần; bản sao lưu vẫn chứa secret nên phải được bảo vệ như dữ liệu nhạy cảm.
-5. Chọn một clone mới, không dùng working tree đang có thay đổi của developer.
-6. Cài và xác minh công cụ rewrite được phê duyệt, thường là `git-filter-repo`.
-7. Xác định cách cập nhật remote refs và các refs đặc biệt do Git provider quản lý.
+1. Announce a repository maintenance window and pause pushes/merges.
+2. Record the list of existing branches, tags, and remote refs.
+3. Identify every historical path containing the secret, including previous filenames prior to renames.
+4. Take an access-controlled repository backup for investigation/recovery if needed; the backup still holds the secret and must be protected as sensitive data.
+5. Work from a fresh clone, never a developer's dirty working tree.
+6. Install and verify an approved rewrite tool, typically `git-filter-repo`.
+7. Determine how remote refs and special Git provider-managed refs will be updated.
 
-Không để người khác tiếp tục push trong lúc rewrite. Một push từ clone cũ có thể đưa commit chứa secret trở lại remote sau khi đã làm sạch.
+Do not let others push during the rewrite. A push from a stale clone can reintroduce commits containing the secret back to the remote after cleanup.
 
-Viết lại commit cũng làm mất hiệu lực chữ ký số gắn với commit/tag đã thay đổi. Nếu tổ chức yêu cầu signed commit hoặc signed release tag, cần tạo lại chữ ký theo danh tính được phép sau khi rewrite và cập nhật quy trình xác minh provenance. Không coi chữ ký cũ còn hợp lệ chỉ vì tên tag vẫn giữ nguyên.
+Rewriting commits also invalidates digital signatures attached to modified commits/tags. If your organization requires signed commits or signed release tags, re-sign with an authorized identity after rewriting and update provenance verification workflows. Never assume an old signature remains valid merely because the tag name stayed the same.
 
-## 6. Dùng git-filter-repo để xóa file khỏi toàn bộ lịch sử
+## 6. Using `git-filter-repo` to Remove a File from All History
 
-`git-filter-repo` là công cụ phổ biến để viết lại Git history. Nó không phải lệnh có sẵn trong mọi bản Git; cần cài theo hướng dẫn chính thức của dự án và phiên bản được tổ chức phê duyệt. Công cụ này thường được ưu tiên hơn `git filter-branch` cho tác vụ rewrite lớn.
+`git-filter-repo` is a widely used tool for rewriting Git history. It is not bundled with every Git installation; install it following official project instructions using an organization-approved version. It is generally preferred over `git filter-branch` for large rewrites.
 
-Nếu một file chuyên chứa secret cần được loại bỏ hoàn toàn khỏi mọi commit, có thể dùng `--path` cùng `--invert-paths`.
+If a file dedicated to secrets must be completely removed from every commit, combine `--path` with `--invert-paths`.
 
-Ví dụ trên một mirror clone mới:
+Example on a fresh mirror clone:
 
 ```bash
 git clone --mirror https://git.example.internal/platform/config-repo.git config-repo-clean.git
@@ -101,9 +101,9 @@ cd config-repo-clean.git
 git filter-repo --path config/secrets-prod.yml --invert-paths
 ```
 
-`--path` nhận đường dẫn tương đối từ root repository. `--invert-paths` giữ lại mọi nội dung khác và loại file được chỉ định khỏi lịch sử được xử lý.
+`--path` takes paths relative to the repository root. `--invert-paths` retains everything else and strips the specified file from the processed history.
 
-Nếu file từng nằm ở nhiều đường dẫn do rename hoặc di chuyển, phải liệt kê tất cả đường dẫn lịch sử:
+If the file previously lived at multiple paths due to renames or moves, list every historical path:
 
 ```bash
 git filter-repo \
@@ -112,51 +112,51 @@ git filter-repo \
   --invert-paths
 ```
 
-Chỉ xóa file nếu toàn bộ file không cần giữ trong lịch sử. Nếu file chứa cả cấu hình hợp lệ và secret, dùng phương pháp thay thế nội dung ở phần tiếp theo để giữ lại các dòng không nhạy cảm.
+Delete the whole file only if none of it needs to remain in history. If the file contains both valid configuration and a secret, use the content-replacement approach in the next section to keep non-sensitive lines.
 
-## 7. Thay một giá trị secret trong toàn bộ lịch sử
+## 7. Replacing a Secret Value Across All History
 
-Nếu secret nằm trong file vẫn cần giữ, `git-filter-repo --replace-text` có thể thay chuỗi đã biết trong nội dung các commit.
+If the secret sits inside a file that must be kept, `git-filter-repo --replace-text` can replace known strings across commit contents.
 
-Tạo file quy tắc thay thế tạm thời, ví dụ `replacements.txt`:
+Create a temporary replacement rules file, such as `replacements.txt`:
 
 ```text
 literal:OLD_SECRET_VALUE==>***REMOVED***
 ```
 
-Sau đó chạy trong clone rewrite:
+Then run inside the rewrite clone:
 
 ```bash
 git filter-repo --replace-text replacements.txt
 ```
 
-`literal:` yêu cầu khớp chính xác chuỗi. Có thể thêm nhiều quy tắc cho các biến thể đã xuất hiện, nhưng phải xác định đúng giá trị cần loại bỏ. Nếu secret có nhiều dạng encode, URL-encode hoặc bị chia nhỏ trong file, cần tìm và xử lý từng dạng có thể khôi phục.
+`literal:` requires an exact string match. You can add multiple rules for variants that appeared, but you must accurately identify all values to remove. If the secret was encoded, URL-encoded, or split across lines in files, locate and handle each recoverable form.
 
-File quy tắc chứa secret cũ, do đó:
+The rules file contains the old secret, therefore:
 
-- Không commit file này.
-- Hạn chế quyền đọc và lưu trong thư mục tạm an toàn.
-- Không in nội dung file ra log hoặc terminal dùng chung.
-- Xóa file theo chính sách xử lý dữ liệu nhạy cảm sau khi hoàn tất.
+- Never commit this file.
+- Restrict read permissions and keep it in a secure temporary directory.
+- Never print the file's contents to logs or shared terminals.
+- Delete the file per sensitive-data handling policies once done.
 
-Nếu secret đã xuất hiện trong nhiều file hoặc nhiều dạng biểu diễn, quét toàn bộ history để xác định mọi vị trí. Đừng chỉ thay một lần xuất hiện đầu tiên.
+If the secret appeared in multiple files or representations, scan the entire history to find every occurrence—do not replace only the first match.
 
-Nếu secret bị ghi trong commit message hoặc annotated tag message thay vì nội dung file, dùng cơ chế thay thế message riêng của `git-filter-repo`, chẳng hạn `--replace-message`, với file quy tắc tương ứng. `--replace-text` tập trung vào nội dung file; không giả định nó tự làm sạch mọi metadata của commit/tag.
+If the secret was written in a commit message or annotated tag message rather than file contents, use `git-filter-repo`'s message replacement mechanism, such as `--replace-message`, with an appropriate rules file. `--replace-text` targets file contents; do not assume it automatically scrubs all commit/tag metadata.
 
-## 8. Kiểm tra lịch sử sau rewrite
+## 8. Verifying History After Rewriting
 
-Sau khi chạy filter, không chỉ mở file ở branch hiện tại rồi kết luận đã sạch. Cần kiểm tra tất cả refs mà clone xử lý.
+After running the filter, do not merely open the file on the current branch and declare it clean. Inspect every ref processed by the clone.
 
-Các kiểm tra nên thực hiện:
+Checks to perform:
 
-1. Liệt kê refs và xác nhận branch/tag dự kiến vẫn tồn tại.
-2. Chạy secret scanner đã được tổ chức phê duyệt trên toàn bộ refs/history.
-3. Tìm đường dẫn file cũ trong lịch sử để xác nhận không còn blob chứa file đó.
-4. Kiểm tra diff của các commit đã viết lại để xác nhận file và cấu hình không liên quan vẫn được giữ.
-5. Kiểm tra tag, branch release, branch bảo trì và refs khác ngoài branch chính.
-6. Xác nhận ứng dụng vẫn có cấu hình hợp lệ sau khi file secret bị xóa hoặc thay thế.
+1. List refs and confirm expected branches/tags still exist.
+2. Run an organization-approved secret scanner across all refs/history.
+3. Search historical file paths to verify no blobs still contain the removed file.
+4. Inspect diffs of rewritten commits to confirm unrelated files and configurations remain intact.
+5. Check tags, release branches, maintenance branches, and refs beyond the main branch.
+6. Confirm applications still have valid configuration after the secret file was removed or replaced.
 
-Một số lệnh Git hữu ích để kiểm kê refs và đường dẫn:
+Useful Git commands for inventorying refs and paths:
 
 ```bash
 git for-each-ref --format="%(refname)"
@@ -164,104 +164,104 @@ git log --all --full-history -- config/secrets-prod.yml
 git rev-list --objects --all
 ```
 
-Các lệnh trên hỗ trợ kiểm kê nhưng không tự chứng minh mọi secret đã biến mất. `git log` theo đường dẫn không phát hiện một secret đã được copy sang file khác; `git rev-list --objects` liệt kê object/path chứ không quét nội dung blob. Hãy dùng secret scanner có khả năng quét lịch sử hoặc quy trình kiểm tra nội dung object được phê duyệt.
+These commands assist inventorying but do not by themselves prove every secret is gone. `git log` by path will not catch a secret copied to another file; `git rev-list --objects` lists objects/paths without scanning blob contents. Use a secret scanner capable of scanning history or an approved blob-content inspection process.
 
-Không đưa secret vào tham số lệnh hoặc truy vấn tìm kiếm nếu shell history, process list hay log có thể lưu lại. Báo cáo kết quả bằng tên rule, file, commit và trạng thái phát hiện; không in plaintext.
+Never pass secrets in command-line arguments or search queries if shell history, process listings, or logs might record them. Report results by rule name, file, commit, and detection status; never print plaintext.
 
-## 9. Cập nhật remote sau khi rewrite
+## 9. Updating the Remote After Rewriting
 
-Sau khi rewrite, commit SHA đã thay đổi. Cần cập nhật các branch/tag tương ứng trên Git provider bằng quy trình được phê duyệt.
+After rewriting, commit SHAs have changed. Update the corresponding branches/tags on the Git provider following an approved procedure.
 
-`git-filter-repo` thường xóa remote tên `origin` sau khi chạy để tránh push nhầm lịch sử đã viết lại. Kiểm tra lại remote trước khi push:
+`git-filter-repo` typically removes the `origin` remote after running to prevent accidental pushes of rewritten history. Re-check remotes before pushing:
 
 ```bash
 git remote -v
 git remote add origin https://git.example.internal/platform/config-repo.git
 ```
 
-Trước khi rewrite, hãy lưu SHA hiện tại của từng remote ref. Khi push, có thể dùng explicit lease để chỉ ghi đè nếu remote vẫn trỏ đến SHA đã kiểm kê:
+Before rewriting, record the current SHA of each remote ref. When pushing, you can use an explicit lease so the remote is overwritten only if it still points to the inventoried SHA:
 
-Ví dụ cập nhật một branch:
+Example updating one branch:
 
 ```bash
 git push --force-with-lease=refs/heads/main:OLD_REMOTE_SHA origin refs/heads/main:refs/heads/main
 ```
 
-Thay `OLD_REMOTE_SHA` bằng SHA thật đã ghi nhận trước khi rewrite; không dùng nguyên văn placeholder. `--force-with-lease` kiểm tra remote ref chưa thay đổi ngoài dự kiến trước khi ghi đè. Với nhiều branch và tag, cần cập nhật từng ref đã được kiểm kê, theo chính sách của tổ chức. Nếu remote đã thay đổi kể từ lúc kiểm kê, dừng lại và đối chiếu thay đổi trước khi thử push lại.
+Replace `OLD_REMOTE_SHA` with the real SHA recorded prior to rewriting; never leave the literal placeholder. `--force-with-lease` verifies the remote ref has not changed unexpectedly before overwriting. For multiple branches and tags, update each inventoried ref per organizational policy. If the remote changed since inventorying, stop and reconcile changes before attempting to push again.
 
-Nếu phải xóa một branch remote đã bị loại khỏi lịch sử:
+If a remote branch removed from history must be deleted:
 
 ```bash
 git push origin :refs/heads/obsolete-feature
 ```
 
-Nếu tag phải được cập nhật theo commit mới sau rewrite, cần xử lý rõ ràng theo chính sách tag release; tag được bảo vệ có thể cần quyền quản trị hoặc quy trình riêng. Không tự ý force-update tag phát hành đã được công bố mà chưa đánh giá hệ thống triển khai và kiểm toán đang tham chiếu tag đó.
+If tags must be updated to new commits after rewriting, handle them explicitly per release tag policy; protected tags may require admin privileges or a dedicated workflow. Never force-update published release tags without evaluating deployment and auditing systems referencing those tags.
 
-Không chạy `git push --mirror` một cách máy móc trên Git provider dùng refs đặc biệt cho pull request, merge request hoặc hệ thống nội bộ. Mirror push có thể force-update hoặc xóa refs ngoài dự kiến. Chỉ dùng khi đã hiểu chính xác toàn bộ refs sẽ bị thay đổi và có phê duyệt rõ ràng.
+Do not run `git push --mirror` blindly against Git providers that maintain special refs for pull requests, merge requests, or internal systems. Mirror pushing can force-update or delete refs unexpectedly. Only use it when you know every ref that will change and have explicit approval.
 
-Một số Git provider giữ refs hoặc cache do nền tảng quản lý mà người dùng không thể cập nhật bằng push thông thường. Với pull request refs, cached views hoặc object còn được nền tảng giữ lại, cần dùng quy trình hỗ trợ chính thức của provider.
+Some Git providers retain platform-managed refs or caches that users cannot update with normal pushes. For pull request refs, cached views, or objects retained by the platform, follow the provider's official support procedure.
 
-## 10. Phối hợp developer sau khi lịch sử bị viết lại
+## 10. Coordinating Developers After History Is Rewritten
 
-Sau force-push, clone cũ vẫn giữ commit SHA và object lịch sử trước khi rewrite. Nếu developer tiếp tục làm việc trên branch cũ rồi push, họ có thể đưa lịch sử chứa secret trở lại remote.
+After a force-push, old clones still hold pre-rewrite commit SHAs and historical objects. If a developer continues working on an old branch and pushes, they can reintroduce commits containing the secret back to the remote.
 
-Với repository chứa secret nhạy cảm, cách an toàn thường là:
+For repositories containing sensitive secrets, the safe procedure is typically:
 
-1. Yêu cầu developer dừng push từ clone cũ.
-2. Lưu riêng các thay đổi chưa được tích hợp nếu chúng không chứa secret.
-3. Xóa hoặc cách ly clone cũ theo chính sách xử lý dữ liệu nhạy cảm.
-4. Clone lại repository từ remote đã làm sạch.
-5. Áp dụng lại thay đổi hợp lệ bằng patch/cherry-pick có kiểm tra từ các commit sạch.
-6. Không merge branch cũ hoặc tag cũ vào lịch sử mới.
+1. Ask developers to stop pushing from old clones.
+2. Save unintegrated changes separately if they contain no secrets.
+3. Delete or quarantine old clones per sensitive-data handling policies.
+4. Re-clone the repository from the cleaned remote.
+5. Reapply valid changes via audited patches/cherry-picks from clean commits.
+6. Never merge old branches or old tags into the rewritten history.
 
-Nếu buộc phải giữ clone hiện tại, phải xử lý branch, tag, reflog và object cũ theo quy trình Git chuyên biệt. Chỉ `git pull` hoặc `git reset --hard origin/main` không bảo đảm secret đã biến mất khỏi object database và reflog của clone.
+If an existing clone must be kept, clean old branches, tags, reflogs, and objects via a specialized Git procedure. Running only `git pull` or `git reset --hard origin/main` does not guarantee the secret has vanished from the clone's object database and reflog.
 
-## 11. Làm sạch fork, mirror, CI và artifact
+## 11. Cleaning Up Forks, Mirrors, CI, and Artifacts
 
-Viết lại remote chính không tự sửa mọi bản sao đã được tạo trước đó.
+Rewriting the primary remote does not automatically clean up copies created beforehand.
 
-| Nơi có thể còn dữ liệu | Việc cần làm |
+| Where Data May Remain | Action Required |
 |---|---|
-| Fork cá nhân/tổ chức | Xác định owner, phối hợp rewrite hoặc xóa fork theo chính sách. Nếu không kiểm soát được, yêu cầu provider hỗ trợ. |
-| Mirror repository | Đồng bộ lịch sử đã rewrite, kiểm tra refs và dừng mirror job trong cửa sổ bảo trì. |
-| CI runner/workspace | Xóa workspace/cache có chứa clone cũ và tạo runner workspace sạch. |
-| Job log và artifact | Thu hồi quyền truy cập, xóa artifact/log chứa secret theo chính sách retention và incident response. |
-| Docker image/package | Build lại từ source sạch, thu hồi image/package cũ và kiểm tra layer/cache. |
-| Backup/snapshot | Đánh dấu dữ liệu có secret, giới hạn quyền truy cập và áp dụng retention/secure deletion phù hợp. |
-| Git provider cached views | Dùng quy trình xóa cached view hoặc liên hệ support theo hướng dẫn của provider. |
-| Ticket/chat/document | Xóa hoặc hạn chế truy cập nội dung đã dán secret; thay bằng mã tham chiếu sự cố. |
+| Personal/org forks | Identify owners, coordinate rewrites or delete forks per policy. If outside your control, request provider assistance. |
+| Mirror repositories | Sync rewritten history, verify refs, and pause mirror jobs during the maintenance window. |
+| CI runners/workspaces | Wipe workspaces/caches holding old clones and create clean runner workspaces. |
+| Job logs and artifacts | Revoke access, delete logs/artifacts containing secrets per retention and incident response policies. |
+| Docker images/packages | Rebuild from clean source, revoke old images/packages, and inspect layers/caches. |
+| Backups/snapshots | Tag data containing secrets, restrict access, and apply appropriate retention/secure deletion. |
+| Git provider cached views | Use cached-view purge procedures or contact support per provider instructions. |
+| Tickets/chats/documents | Delete or restrict access to pasted secrets; replace with an incident reference ID. |
 
-Nếu secret đã bị public, giả định mọi người có thể đã sao chép nó. Không thể chứng minh mọi bản sao ngoài tổ chức đã bị xóa; vì vậy revoke/rotate credential vẫn là biện pháp bảo vệ quan trọng nhất.
+If a secret became public, assume anyone may have copied it. You cannot prove all external copies have been deleted; therefore revoking/rotating credentials remains the primary safeguard.
 
-## 12. Cập nhật ứng dụng Spring Cloud Config sau sự cố
+## 12. Updating Spring Cloud Config Applications After an Incident
 
-Với repository cấu hình, secret có thể được đọc bởi Config Server và phân phối đến nhiều Config Client. Sau khi rotate credential:
+With a configuration repository, secrets may be read by Config Server and distributed to many Config Clients. After rotating credentials:
 
-1. Cập nhật secret mới trong secret manager hoặc nguồn cấu hình được phép.
-2. Cấp quyền cho Config Server/Client cần sử dụng secret mới theo đúng mô hình bảo mật.
-3. Xóa giá trị cũ khỏi file cấu hình hiện tại và làm sạch toàn bộ Git history.
-4. Kiểm tra Config Server trả giá trị mới cho đúng application/profile/label.
-5. Refresh client hoặc restart nếu bean/tài nguyên không hỗ trợ cập nhật động.
-6. Kiểm tra kết nối thực tế, log lỗi xác thực và metric sau thay đổi.
-7. Thu hồi credential cũ sau khi xác nhận không còn workload hợp lệ sử dụng nó.
+1. Update the new secret in the secret manager or authorized configuration source.
+2. Grant access to Config Server/Clients requiring the new secret per your security model.
+3. Remove the old value from current configuration files and scrub all Git history.
+4. Verify Config Server returns the new value for the right application/profile/label.
+5. Refresh clients or restart if beans/resources do not support dynamic updates.
+6. Verify live connectivity, authentication error logs, and metrics after the change.
+7. Revoke the old credential once you confirm no legitimate workloads still rely on it.
 
-Nếu secret được mã hóa bằng Spring Cloud Config `{cipher}`, cần xác định key mã hóa riêng với credential ứng dụng. Nếu key mã hóa cũng bị commit, phải xử lý như một secret độc lập, đánh giá toàn bộ ciphertext phụ thuộc và lập kế hoạch re-encrypt trước khi thu hồi key cũ.
+If the secret was encrypted with Spring Cloud Config `{cipher}`, keep the encryption key distinct from application credentials. If the encryption key itself was committed, treat it as an independent secret, assess all dependent ciphertexts, and plan re-encryption before revoking the old key.
 
-## 13. Ngăn secret bị commit trở lại
+## 13. Preventing Future Secret Commits
 
-Sau khi xử lý sự cố, cần thêm lớp phòng ngừa ở nhiều giai đoạn:
+After resolving the incident, add safeguards across multiple stages:
 
-- **Secret manager**: lưu credential trong Vault hoặc secret store của cloud/platform; Git chỉ chứa tên tham chiếu hoặc cấu hình không nhạy cảm.
-- **Least privilege**: token chỉ có quyền cần thiết, tách credential theo môi trường và dịch vụ.
-- **Short-lived credentials**: ưu tiên token ngắn hạn hoặc workload identity thay cho key lâu dài.
-- **`.gitignore`**: loại file local secret khỏi các lần add mới; nhớ rằng `.gitignore` không xóa file đã được track.
-- **Pre-commit hook**: quét secret trước khi tạo commit, nhưng xem đây là lớp hỗ trợ vì hook có thể bị bỏ qua.
-- **Server-side scanning/push protection**: bật secret scanning và push protection trên Git provider nếu được hỗ trợ.
-- **CI scanning**: quét diff và lịch sử trong pipeline, chặn build/release khi phát hiện secret.
-- **Review**: yêu cầu review file cấu hình và kiểm tra các URL, header, credential hoặc private key được thêm vào.
-- **Audit**: theo dõi secret access, token issuance, revoke và thay đổi quyền repository.
+- **Secret manager**: store credentials in Vault or a cloud/platform secret store; Git holds only reference names or non-sensitive configuration.
+- **Least privilege**: tokens hold only required permissions, separated by environment and service.
+- **Short-lived credentials**: prefer short-lived tokens or workload identities over long-lived static keys.
+- **`.gitignore`**: keep local secret files out of future `git add` commands; remember `.gitignore` does not untrack already-tracked files.
+- **Pre-commit hooks**: scan for secrets before committing, treated as an assistive layer since hooks can be bypassed.
+- **Server-side scanning/push protection**: enable secret scanning and push protection on your Git provider where supported.
+- **CI scanning**: scan diffs and history in pipelines, blocking builds/releases when secrets are detected.
+- **Reviews**: require reviews on configuration files and inspect added URLs, headers, credentials, or private keys.
+- **Auditing**: track secret access, token issuance, revocations, and repository permission changes.
 
-Ví dụ `.gitignore`:
+Example `.gitignore`:
 
 ```gitignore
 # Local secrets and developer-specific configuration
@@ -273,89 +273,89 @@ config/private/
 *.jks
 ```
 
-Điều chỉnh pattern theo cấu trúc dự án; không ignore rộng các file cấu hình mẫu mà nhóm cần version control. `.gitignore` chỉ ngăn Git tự động đề xuất file chưa được track; nếu file đã được `git add` hoặc commit, cần gỡ khỏi index và xử lý history riêng.
+Adjust patterns to your project layout; do not overly ignore template config files your team needs version-controlled. `.gitignore` only stops Git from suggesting untracked files; if a file was already staged with `git add` or committed, remove it from the index and handle history separately.
 
-## 14. Những cách xử lý sai thường gặp
+## 14. Common Mistakes to Avoid
 
-| Cách làm sai | Vì sao chưa đủ hoặc nguy hiểm | Cách làm đúng |
+| Mistake | Why It Is Insufficient or Dangerous | Right Approach |
 |---|---|---|
-| Chỉ xóa dòng secret trong commit mới | Commit cũ vẫn chứa blob và diff cũ. | Revoke secret, sau đó rewrite toàn bộ refs/history. |
-| Chỉ xóa branch chứa secret | Commit có thể vẫn tồn tại qua tag, branch khác, fork hoặc reflog. | Kiểm kê mọi refs và bản sao. |
-| Chỉ đổi tên file | Lịch sử vẫn chứa nội dung cũ ở đường dẫn trước. | Rewrite path cũ và path mới trên toàn bộ history. |
-| Rewrite history nhưng không rotate token | Secret cũ vẫn có thể dùng được nếu ai đó đã sao chép. | Revoke/rotate trước hoặc ngay khi phát hiện. |
-| Force-push mà không thông báo nhóm | Clone cũ có thể đưa commit cũ trở lại. | Dừng push, phối hợp, cập nhật clone và kiểm tra remote sau rewrite. |
-| Chạy `git push --mirror` không kiểm tra refs | Có thể xóa/ghi đè refs do provider quản lý hoặc refs ngoài phạm vi. | Kiểm kê refs và cập nhật theo quy trình provider. |
-| Tin rằng private repository không bị lộ | Thành viên, bot, CI và integration vẫn có thể đọc. | Xử lý như secret đã bị lộ và xem audit log. |
-| Chỉ bật `.gitignore` | Không ảnh hưởng file đã được track hoặc lịch sử cũ. | Gỡ khỏi index, rewrite history và thêm scanning. |
+| Deleting only the secret line in a new commit | Old commits still hold the old blob and diff. | Revoke the secret, then rewrite all refs/history. |
+| Deleting only the branch containing the secret | The commit may persist via tags, other branches, forks, or reflogs. | Inventory all refs and copies. |
+| Renaming only the file | History still holds the old content at the previous path. | Rewrite both old and new paths across all history. |
+| Rewriting history without rotating the token | The old secret still works if anyone copied it. | Revoke/rotate first or immediately upon discovery. |
+| Force-pushing without notifying the team | Stale clones can push old commits right back. | Pause pushes, coordinate, refresh clones, and verify remote after rewrite. |
+| Running `git push --mirror` without checking refs | May delete/overwrite provider-managed refs or out-of-scope refs. | Inventory refs and update per provider procedures. |
+| Assuming private repositories cannot leak | Members, bots, CI, and integrations can still read them. | Treat as exposed and inspect audit logs. |
+| Adding only `.gitignore` | Does not affect already-tracked files or prior history. | Remove from index, rewrite history, and add scanning. |
 
-## 15. Checklist đóng sự cố
+## 15. Incident Closure Checklist
 
-Chỉ đóng sự cố khi các mục phù hợp đã được xác minh:
+Close the incident only once all applicable items are verified:
 
-- [ ] Secret cũ đã revoke/rotate và không còn xác thực được.
-- [ ] Credential mới đã được cấp qua kênh an toàn và chỉ có quyền tối thiểu.
-- [ ] Đã kiểm kê branch, tag, refs và đường dẫn lịch sử chứa secret.
-- [ ] Git history đã được rewrite trên tất cả refs có quyền kiểm soát.
-- [ ] Secret scanner không còn phát hiện giá trị cũ trong remote repository đã làm sạch.
-- [ ] Git provider đã xử lý cached views/refs đặc biệt nếu cần.
-- [ ] Fork, mirror, clone, CI workspace, logs, artifacts và images đã được xử lý.
-- [ ] Developer đã clone lại hoặc làm sạch clone cũ theo hướng dẫn.
-- [ ] Config Server và Config Client dùng credential mới; kết nối thực tế đã được kiểm tra.
-- [ ] Audit log, thời điểm phơi lộ, phạm vi truy cập và hành động ứng phó đã được ghi nhận mà không lưu plaintext secret.
-- [ ] Secret scanning, push protection và quy trình review đã được cải thiện.
+- [ ] Old secret revoked/rotated and can no longer authenticate.
+- [ ] New credential issued through a secure channel with least-privilege permissions.
+- [ ] Inventoried branches, tags, refs, and historical paths containing the secret.
+- [ ] Git history rewritten across all controllable refs.
+- [ ] Secret scanner detects no old values in the cleaned remote repository.
+- [ ] Git provider handled cached views/special refs if applicable.
+- [ ] Forks, mirrors, clones, CI workspaces, logs, artifacts, and images addressed.
+- [ ] Developers re-cloned or cleaned stale clones per instructions.
+- [ ] Config Server and Config Clients use the new credential; live connectivity verified.
+- [ ] Audit logs, exposure window, access scope, and response actions documented without storing plaintext secrets.
+- [ ] Secret scanning, push protection, and review workflows improved.
 
-## 16. Bài thực hành
+## 16. Hands-On Exercise
 
-### Bước 1: Tạo repository thử nghiệm có secret giả
+### Step 1: Create a Test Repository with a Fake Secret
 
-Tạo repository local với một file `config/secrets.yml`, commit một chuỗi giả lập như `DEMO_TOKEN_DO_NOT_USE`, sau đó sửa file và commit để xóa chuỗi đó.
+Create a local repository with a `config/secrets.yml` file, commit a dummy string such as `DEMO_TOKEN_DO_NOT_USE`, then edit and commit to delete that string.
 
-**Kết quả cần đạt:** xác nhận giá trị vẫn xuất hiện trong lịch sử cũ dù file hiện tại đã sạch.
+**Expected outcome:** confirm the value still appears in prior history even though the current file is clean.
 
-### Bước 2: Rewrite bằng git-filter-repo
+### Step 2: Rewrite with `git-filter-repo`
 
-Tạo mirror clone của repository thử nghiệm. Dùng `--path ... --invert-paths` để loại file giả khỏi mọi commit; sau đó kiểm tra refs và lịch sử.
+Create a mirror clone of the test repository. Use `--path ... --invert-paths` to purge the dummy file from every commit; then inspect refs and history.
 
-**Kết quả cần đạt:** hiểu rewrite history thay đổi commit SHA và loại nội dung file khỏi lịch sử được xử lý.
+**Expected outcome:** understand how rewriting history changes commit SHAs and strips file contents from processed history.
 
-### Bước 3: Thay một chuỗi thay vì xóa file
+### Step 3: Replace a String Instead of Deleting the File
 
-Tạo lại repository thử nghiệm với một file có cả cấu hình hợp lệ và chuỗi giả. Dùng file quy tắc `--replace-text` để thay chuỗi giả bằng `***REMOVED***`.
+Recreate the test repository with a file containing both valid configuration and a dummy string. Use a `--replace-text` rules file to replace the dummy string with `***REMOVED***`.
 
-**Kết quả cần đạt:** giữ nội dung hợp lệ nhưng loại chuỗi nhạy cảm khỏi các commit.
+**Expected outcome:** retain valid content while removing the sensitive string across commits.
 
-### Bước 4: Cập nhật remote và clone cộng tác
+### Step 4: Update Remote and Collaborator Clones
 
-Tạo remote thử nghiệm, push history ban đầu, sau đó rewrite và force-update branch trong cửa sổ bảo trì. Dùng một clone cũ để quan sát nguy cơ đưa commit cũ trở lại; sau đó clone lại từ remote sạch.
+Create a test remote, push initial history, then rewrite and force-update the branch during a maintenance window. Use an old clone to observe the risk of reintroducing old commits; then clone freshly from the cleaned remote.
 
-**Kết quả cần đạt:** hiểu vì sao phải phối hợp mọi contributor và không merge branch cũ.
+**Expected outcome:** understand why all contributors must coordinate and never merge old branches.
 
-### Bước 5: Diễn tập incident response
+### Step 5: Rehearse Incident Response
 
-Giả lập một API token test bị commit. Thu hồi token ở hệ thống cấp, cấp token mới, cập nhật workload, rewrite Git history và quét lại repository.
+Simulate an accidentally committed test API token. Revoke the token at the issuer, issue a new token, update workloads, rewrite Git history, and rescan the repository.
 
-**Kết quả cần đạt:** thực hiện đúng thứ tự revoke/rotate trước, rewrite và cleanup sau.
+**Expected outcome:** execute the proper order: revoke/rotate first, rewrite and clean up second.
 
-## 17. Tự kiểm tra
+## 17. Self-Check
 
-1. Vì sao xóa secret khỏi file hiện tại không loại bỏ nó khỏi Git history?
-2. Khi phát hiện secret đã commit, vì sao phải revoke/rotate trước khi rewrite history?
-3. Branch, tag, fork, clone và reflog có thể giữ secret như thế nào?
-4. `git-filter-repo --path ... --invert-paths` làm gì?
-5. Khi file đã bị rename, cần làm gì để xóa mọi phiên bản lịch sử?
-6. `--replace-text` phù hợp với tình huống nào?
-7. Vì sao phải quét toàn bộ refs thay vì chỉ branch chính?
-8. Force-push sau rewrite ảnh hưởng thế nào đến clone của developer?
-9. Vì sao `git push --mirror` cần được kiểm tra cẩn thận trên Git provider?
-10. Ngoài repository chính, những nơi nào có thể còn bản sao secret?
-11. Sau khi rotate secret trong Git backend, cần xác minh Config Server và Config Client ra sao?
-12. `.gitignore`, pre-commit hook và secret scanning có vai trò khác nhau thế nào?
+1. Why does deleting a secret from the current file fail to remove it from Git history?
+2. When a committed secret is discovered, why must you revoke/rotate before rewriting history?
+3. How can branches, tags, forks, clones, and reflogs preserve a secret?
+4. What does `git-filter-repo --path ... --invert-paths` do?
+5. When a file has been renamed, what must you do to erase all historical versions?
+6. In which scenario is `--replace-text` appropriate?
+7. Why must you scan all refs rather than only the main branch?
+8. How does force-pushing after a rewrite affect developer clones?
+9. Why must `git push --mirror` be examined carefully on Git providers?
+10. Outside the main repository, where else might copies of a secret persist?
+11. After rotating a secret in the Git backend, how should you verify Config Server and Config Clients?
+12. How do `.gitignore`, pre-commit hooks, and secret scanning play different roles?
 
-Khi hoàn thành bài thực hành, người học có thể xử lý sự cố secret bị commit theo một quy trình đầy đủ: thu hồi credential, rewrite Git history, cập nhật remote refs, làm sạch bản sao và CI artifacts, xác minh hệ thống Spring Cloud Config dùng secret mới, đồng thời giảm nguy cơ tái diễn.
+Upon completing the exercise, you will be able to handle a committed-secret incident end-to-end: revoking credentials, rewriting Git history, updating remote refs, cleaning copies and CI artifacts, verifying Spring Cloud Config uses the new secret, and reducing recurrence risk.
 
-## Tài liệu tham khảo
+## References
 
-- [GitHub Docs – Removing sensitive data from a repository](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository): phối hợp rewrite history, fork, cached views và xử lý dữ liệu nhạy cảm.
-- [git-filter-repo – Documentation](https://github.com/newren/git-filter-repo): lọc đường dẫn, thay thế nội dung và viết lại lịch sử Git.
-- [Git – git-push](https://git-scm.com/docs/git-push): force push, force-with-lease và cập nhật refs từ xa.
-- [Git – gitignore](https://git-scm.com/docs/gitignore): quy tắc bỏ qua file chưa được track.
+- [GitHub Docs – Removing sensitive data from a repository](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository): coordinating history rewrites, forks, cached views, and sensitive data handling.
+- [git-filter-repo – Documentation](https://github.com/newren/git-filter-repo): path filtering, content replacement, and Git history rewriting.
+- [Git – git-push](https://git-scm.com/docs/git-push): force push, force-with-lease, and updating remote refs.
+- [Git – gitignore](https://git-scm.com/docs/gitignore): rules for ignoring untracked files.

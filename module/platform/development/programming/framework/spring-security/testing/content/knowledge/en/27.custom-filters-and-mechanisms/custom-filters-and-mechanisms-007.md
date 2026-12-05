@@ -1,103 +1,103 @@
-# ExceptionTranslationFilter và phạm vi chuyển lỗi sang phản hồi
+# ExceptionTranslationFilter and the scope of translating errors to responses
 
-Trong Spring Security Servlet, `ExceptionTranslationFilter` là cầu nối giữa **lỗi bảo mật** và **phản hồi HTTP**. Khi một thành phần *nằm phía sau nó trong security filter chain* ném `AuthenticationException` hoặc `AccessDeniedException`, filter này có thể chuyển quyền xử lý sang `AuthenticationEntryPoint` hoặc `AccessDeniedHandler`. Nhưng nó **không phải trình xử lý mọi exception của ứng dụng**: `NullPointerException`, lỗi database, validation, exception đã được Spring MVC giải quyết, lỗi xảy ra ở filter chạy trước nó hoặc lỗi phát sinh sau khi response đã được commit có ranh giới xử lý khác.
+In Spring Security Servlet, `ExceptionTranslationFilter` bridges **security exceptions** and **HTTP responses**. When a component *placed after it in the security filter chain* throws `AuthenticationException` or `AccessDeniedException`, this filter can delegate handling to `AuthenticationEntryPoint` or `AccessDeniedHandler`. However, it is **not a handler for every application exception**: `NullPointerException`, database errors, validation failures, exceptions already resolved by Spring MVC, errors thrown in filters running before it, or errors occurring after the response has committed all have different handling boundaries.
 
-Bài học thuộc module **SPRING_SECURITY_TESTING**, dùng `spring-security-test` để kiểm chứng xác thực, phân quyền và bảo vệ HTTP. Trọng tâm là ứng dụng **Servlet + MockMvc**, bao gồm cách phân biệt các response `401`, `403` và lỗi nghiệp vụ; cách đặt custom filter đúng vị trí; và cách tạo test thực sự chứng minh thành phần nào đã biến exception thành HTTP response. Cuối bài đối chiếu với `ExceptionTranslationWebFilter` trong Spring Security Reactive và `WebTestClient`.
+This lesson belongs to the **SPRING_SECURITY_TESTING** module, using `spring-security-test` to verify authentication, authorization, and HTTP protection. The focus is **Servlet + MockMvc** applications, covering how to distinguish `401`, `403`, and business errors; how to position custom filters properly; and how to write tests that genuinely prove which component converted an exception into an HTTP response. The end of the lesson contrasts this with `ExceptionTranslationWebFilter` in Spring Security Reactive and `WebTestClient`.
 
-## 1. Vai trò thực sự của ExceptionTranslationFilter
+## 1. The actual role of ExceptionTranslationFilter
 
-Trong một security chain Servlet điển hình, thứ tự liên quan đến bài học có thể hình dung như sau:
+In a typical Servlet security chain, the order relevant to this lesson can be pictured as:
 
 ```mermaid
 flowchart TD
-    A["Request HTTP"] --> B["SecurityFilterChain / các filter xác thực"]
+    A["HTTP Request"] --> B["SecurityFilterChain / authentication filters"]
     B --> C["AnonymousAuthenticationFilter"]
     C --> D["ExceptionTranslationFilter"]
-    D --> E["Custom filter nằm sau ETF"]
+    D --> E["Custom filter after ETF"]
     E --> F["AuthorizationFilter"]
     F --> G["DispatcherServlet / Controller"]
     G --> H["Response"]
     F -. "AccessDeniedException" .-> D
     E -. "AuthenticationException / AccessDeniedException" .-> D
-    D --> I{"Exception loại nào?"}
+    D --> I{"Which exception type?"}
     I -->|"AuthenticationException"| J["AuthenticationEntryPoint"]
     I -->|"AccessDeniedException, anonymous / remember-me"| J
-    I -->|"AccessDeniedException, đã xác thực đầy đủ"| K["AccessDeniedHandler"]
-    J --> L["Thông thường 401 hoặc redirect login"]
-    K --> M["Thông thường 403"]
+    I -->|"AccessDeniedException, fully authenticated"| K["AccessDeniedHandler"]
+    J --> L["Usually 401 or login redirect"]
+    K --> M["Usually 403"]
 ```
 
-Sơ đồ mô tả **đường xử lý exception phía sau `ExceptionTranslationFilter`**, không có nghĩa mọi `401` trong ứng dụng đều do filter này tạo ra. Ví dụ, `BasicAuthenticationFilter` hoặc `BearerTokenAuthenticationFilter` có thể xử lý lỗi xác thực ngay tại filter của chính nó, với entry point/failure handler riêng. Nếu exception được xử lý ở đó, nó không còn truyền đến `ExceptionTranslationFilter`.
+The diagram depicts the **exception-handling path downstream of `ExceptionTranslationFilter`**; it does not mean every `401` in an application comes from this filter. For instance, `BasicAuthenticationFilter` or `BearerTokenAuthenticationFilter` can handle authentication errors directly inside the filter itself using its own entry point or failure handler. If the exception is handled there, it never reaches `ExceptionTranslationFilter`.
 
-Hai nhóm exception chính:
+Two primary exception categories:
 
-- `AuthenticationException`: biểu thị lỗi **xác thực** hoặc yêu cầu tái xác thực; `ExceptionTranslationFilter` gọi `AuthenticationEntryPoint.commence(...)` khi nhận exception thuộc phạm vi nó bắt.
-- `AccessDeniedException`: biểu thị **không được phép** truy cập. Nếu request đang anonymous hoặc cơ chế trust resolver coi authentication chưa đủ, filter có thể khởi động authentication qua `AuthenticationEntryPoint`. Nếu caller đã được xác thực đầy đủ nhưng không đủ quyền, nó gọi `AccessDeniedHandler.handle(...)`.
+- `AuthenticationException`: indicates an **authentication** failure or a need for re-authentication; `ExceptionTranslationFilter` calls `AuthenticationEntryPoint.commence(...)` when receiving an exception within its catch scope.
+- `AccessDeniedException`: indicates access is **not permitted**. If the request is anonymous or the trust resolver considers authentication insufficient, the filter can initiate authentication via `AuthenticationEntryPoint`. If the caller is fully authenticated yet lacks permissions, it calls `AccessDeniedHandler.handle(...)`.
 
-**Quan trọng:** một `AccessDeniedException` không đồng nghĩa HTTP `403` trong mọi trường hợp. Người dùng **chưa xác thực** đi vào tài nguyên yêu cầu đăng nhập thường nhận `401` (hoặc redirect) qua entry point; người dùng **đã xác thực nhưng thiếu quyền** thường nhận `403` qua denied handler.
+**Important:** an `AccessDeniedException` does not mean HTTP `403` in every case. An **unauthenticated** user accessing a resource requiring login usually receives `401` (or a redirect) via the entry point; an **authenticated user lacking permission** usually receives `403` via the access denied handler.
 
-### 1.1. Ba thành phần, ba trách nhiệm
+### 1.1. Three components, three responsibilities
 
-| Thành phần | Trách nhiệm | Ví dụ kết quả |
+| Component | Responsibility | Example outcome |
 | --- | --- | --- |
-| `ExceptionTranslationFilter` | Bắt exception bảo mật trong phần filter chain mà nó bao bọc; chọn đường xử lý | Chuyển exception đến entry point hoặc denied handler |
-| `AuthenticationEntryPoint` | Bắt đầu hoặc yêu cầu quy trình xác thực khi xác thực chưa đủ | `401` + `WWW-Authenticate`, hoặc `302` tới trang đăng nhập |
-| `AccessDeniedHandler` | Xử lý trường hợp đã xác thực nhưng bị từ chối quyền | `403`, JSON lỗi hoặc trang lỗi truy cập |
-| `HandlerExceptionResolver` / `@ControllerAdvice` | Xử lý exception ở tầng Spring MVC | JSON lỗi nghiệp vụ, validation error, `4xx/5xx` phù hợp |
-| Filter xác thực trước ETF | Có thể tự xử lý lỗi xác thực mà không ném tiếp đến ETF | `401` từ Bearer/Basic authentication entry point |
+| `ExceptionTranslationFilter` | Catches security exceptions in the filter chain segment it wraps; selects the handling path | Delegates exception to entry point or denied handler |
+| `AuthenticationEntryPoint` | Starts or requests an authentication flow when authentication is insufficient | `401` + `WWW-Authenticate`, or `302` to login page |
+| `AccessDeniedHandler` | Handles cases where an authenticated caller is denied access | `403`, JSON error payload, or access-denied page |
+| `HandlerExceptionResolver` / `@ControllerAdvice` | Handles exceptions at the Spring MVC layer | Business error JSON, validation error, appropriate `4xx/5xx` |
+| Authentication filter before ETF | Can handle authentication errors itself without propagating to ETF | `401` from Bearer/Basic authentication entry point |
 
-`ExceptionTranslationFilter` không tự kiểm tra mật khẩu, không xác minh chữ ký JWT và không quyết định business role có đúng hay không. Những việc đó thuộc authentication provider, authorization manager và các thành phần khác trong Spring Security.
+`ExceptionTranslationFilter` does not check passwords, verify JWT signatures, or decide whether business roles match. Those responsibilities belong to authentication providers, authorization managers, and other Spring Security components.
 
-## 2. Phạm vi exception: lúc nào filter có thể bắt được?
+## 2. Exception scope: when can the filter catch it?
 
-Hãy xét một đoạn code khái niệm:
+Consider a conceptual snippet:
 
 ```java
 try {
-    // Tiếp tục filter chain phía sau ExceptionTranslationFilter.
+    // Continue the filter chain downstream of ExceptionTranslationFilter.
     filterChain.doFilter(request, response);
 } catch (Exception ex) {
-    // Tìm AuthenticationException/AccessDeniedException thích hợp
-    // trong exception/cause chain rồi chuyển cho handler tương ứng.
+    // Locate an appropriate AuthenticationException/AccessDeniedException
+    // in the exception/cause chain and delegate to the matching handler.
 }
 ```
 
-Đây chỉ là **mô hình hóa hành vi** chứ không phải source code đầy đủ của Spring Security. Bộ lọc dùng cơ chế phân tích exception chain, kiểm tra trạng thái response và những thành phần cộng tác khác. Điểm then chốt là **phạm vi `filterChain.doFilter(...)` nằm phía sau ETF**, không phải toàn bộ quá trình HTTP.
+This is only a **behavioral model**, not Spring Security's full source code. The filter analyzes the exception cause chain, checks response committed status, and coordinates with collaborators. The key takeaway is that **its scope is `filterChain.doFilter(...)` downstream of ETF**, not the entire HTTP pipeline.
 
-### 2.1. Khi nào có thể chuyển sang entry point/denied handler?
+### 2.1. When can it delegate to the entry point / denied handler?
 
-| Tình huống | ETF có khả năng xử lý? | Lý do |
+| Scenario | Can ETF handle it? | Reason |
 | --- | --- | --- |
-| `AuthorizationFilter` phía sau ETF ném `AccessDeniedException` | Có | Exception đi ngược lại qua ETF |
-| Custom filter nằm **sau** ETF ném `BadCredentialsException` | Có | `BadCredentialsException` là `AuthenticationException` |
-| Custom filter nằm **sau** ETF ném `AccessDeniedException` | Có | Đúng loại exception và đúng phạm vi |
-| Custom filter nằm **trước** ETF tự ném exception | Không qua ETF của chain đó | ETF chưa được vào để bao bọc filter |
-| `BasicAuthenticationFilter` trước ETF tự xử lý lỗi login | Không cần ETF | Authentication filter có entry point/failure path riêng |
-| Controller ném exception nghiệp vụ và `@ControllerAdvice` đã xử lý | Thông thường không | Exception được MVC chuyển thành response trước khi trở ra filter |
-| Controller ném `AccessDeniedException` không được MVC xử lý | Có thể | Nếu exception thực sự lan ngược qua filter chain và response chưa commit |
-| Controller ném `IllegalStateException` không được xử lý | Không chuyển bằng ETF | Không thuộc hai loại exception bảo mật mục tiêu |
-| Exception xảy ra sau response đã commit | Không thể thay response an toàn | Header/status/body có thể đã gửi cho client |
-| Exception trong công việc async tách rời khỏi request | Không bảo đảm | Không còn nằm trong invocation/filter chain mà ETF đang bao bọc |
+| `AuthorizationFilter` after ETF throws `AccessDeniedException` | Yes | Exception unwinds back through ETF |
+| Custom filter **after** ETF throws `BadCredentialsException` | Yes | `BadCredentialsException` is an `AuthenticationException` |
+| Custom filter **after** ETF throws `AccessDeniedException` | Yes | Matching exception type and inside scope |
+| Custom filter **before** ETF throws an exception | Not via that chain's ETF | ETF has not been entered to wrap that filter |
+| `BasicAuthenticationFilter` before ETF handles login error itself | Does not need ETF | Authentication filter has its own entry point / failure path |
+| Controller throws business exception handled by `@ControllerAdvice` | Normally no | MVC converts the exception into a response before returning to filters |
+| Controller throws `AccessDeniedException` unhandled by MVC | Possibly | If the exception propagates back out to the filter chain and response is uncommitted |
+| Controller throws unhandled `IllegalStateException` | Not translated by ETF | Not one of the two target security exception types |
+| Exception occurs after response is committed | Cannot safely replace response | Headers/status/body may already have been sent to client |
+| Exception in async work detached from the request | Not guaranteed | No longer inside the invocation/filter chain wrapped by ETF |
 
-**Không suy diễn chỉ từ tên exception.** `AccessDeniedException` bị ném ở đâu, có bị `@ExceptionHandler` bắt trước không, và response đã commit chưa là những yếu tố quyết định luồng xử lý.
+**Do not infer from exception class name alone.** Where `AccessDeniedException` is thrown, whether an `@ExceptionHandler` intercepts it first, and whether the response is committed all determine the handling path.
 
-### 2.2. AccessDeniedException ở controller hoặc method security
+### 2.2. AccessDeniedException in controllers or method security
 
-Với `@PreAuthorize` trên service, có thể có `AccessDeniedException` được phát sinh trong lời gọi từ controller. Trong ứng dụng Servlet, nếu exception đó không được Spring MVC hoặc exception resolver khác xử lý và tiếp tục lan qua filter chain, `ExceptionTranslationFilter` có thể bắt được. Nhưng một `@RestControllerAdvice` hoặc `HandlerExceptionResolver` có thể xử lý exception trước.
+With `@PreAuthorize` on a service, an `AccessDeniedException` may be thrown during a controller call. In a Servlet application, if that exception is not caught by Spring MVC or another exception resolver and continues unwinding through the filter chain, `ExceptionTranslationFilter` can catch it. However, a `@RestControllerAdvice` or `HandlerExceptionResolver` might handle the exception first.
 
-Do vậy không nên khẳng định rằng **mọi** `@PreAuthorize` thất bại đều được ETF chuyển thành `403`. Hãy viết test qua HTTP với configuration thực tế, kiểm tra cả body/header và nơi response được tạo.
+Therefore, do not claim that **every** `@PreAuthorize` failure is translated to `403` by ETF. Write HTTP tests against the real configuration, checking both body/headers and where the response was produced.
 
-### 2.3. Response đã được commit
+### 2.3. Committed responses
 
-Nếu ứng dụng đã gọi `flushBuffer()`, ghi body/headers đến client hoặc streaming response bắt đầu, việc đổi một response thành `401/403` có thể không còn thực hiện được. `ExceptionTranslationFilter` kiểm tra điều này và có thể ném lỗi thay vì gọi entry point/denied handler để ghi đè response.
+If the application has already called `flushBuffer()`, written body/headers to the client, or begun streaming a response, changing the response to `401/403` may no longer be possible. `ExceptionTranslationFilter` checks this and may rethrow instead of calling the entry point or denied handler to overwrite the response.
 
-Vì vậy custom filter hoặc controller không nên ghi một phần response rồi mới ném `AccessDeniedException` với kỳ vọng framework “quay lại” tạo JSON `403`. Ưu tiên xác thực, phân quyền **trước khi ghi nội dung** và trước các tác dụng phụ không thể hoàn tác.
+Hence, custom filters and controllers must never write part of a response and then throw `AccessDeniedException` expecting the framework to "roll back" and emit a `403` JSON body. Perform authentication and authorization **before writing output** and before irreversible side effects.
 
-## 3. Dựng ứng dụng Servlet để quan sát ai xử lý lỗi
+## 3. Building a Servlet app to observe which component handles errors
 
-Ví dụ dùng Java 17+, Spring Boot, Spring MVC, Spring Security và `spring-security-test`. Các đoạn code lược bỏ `package` và `import` để làm rõ thiết kế. Các class bên dưới cùng thuộc package được Spring Boot quét.
+The example uses Java 17+, Spring Boot, Spring MVC, Spring Security, and `spring-security-test`. Snippets omit `package` and `import` statements to keep the design clear. The classes below belong to a package scanned by Spring Boot.
 
-Dependency Gradle cơ bản:
+Basic Gradle dependencies:
 
 ```groovy
 dependencies {
@@ -109,7 +109,7 @@ dependencies {
 }
 ```
 
-Định nghĩa controller tối thiểu:
+Minimal controller definition:
 
 ```java
 @RestController
@@ -127,11 +127,11 @@ class ApiController {
 }
 ```
 
-Phần đầu sẽ được Spring Security bảo vệ bằng authority `SCOPE_reports.read`. Phần thứ hai minh họa **exception nghiệp vụ** được Spring MVC xử lý, không phải lỗi xác thực/ủy quyền.
+The first endpoint will be protected by Spring Security with authority `SCOPE_reports.read`. The second illustrates a **business exception** handled by Spring MVC rather than authentication/authorization error handling.
 
-### 3.1. Custom filter phát sinh lỗi có chủ đích
+### 3.1. Custom filter intentionally throwing errors
 
-Tạo một filter mô phỏng cơ chế bảo mật tùy biến. Khi request chứa header `X-Demo-Reject: auth`, filter ném `BadCredentialsException`; với `X-Demo-Reject: access`, nó ném `AccessDeniedException`:
+Create a filter simulating a custom security mechanism. When the request carries `X-Demo-Reject: auth`, the filter throws `BadCredentialsException`; with `X-Demo-Reject: access`, it throws `AccessDeniedException`:
 
 ```java
 final class DemoRejectingFilter extends OncePerRequestFilter {
@@ -170,11 +170,11 @@ final class DemoRejectingFilter extends OncePerRequestFilter {
 }
 ```
 
-Filter này chỉ dùng để **quan sát hành vi ETF trong test**, không phải mẫu đề xuất cho production authentication. Một authentication filter thực thường có `AuthenticationManager`, cơ chế parse credential, success/failure handlers và thứ tự filter do Spring Security quy định.
+This filter is strictly for **observing ETF behavior in tests**, not a recommended pattern for production authentication. A real authentication filter typically uses an `AuthenticationManager`, credential parsing, success/failure handlers, and Spring Security's standard filter order.
 
-### 3.2. SecurityFilterChain với entry point và denied handler riêng
+### 3.2. SecurityFilterChain with distinct entry point and denied handler
 
-Chọn hai response khác nhau và đánh dấu bằng header `X-Handled-By` để test chứng minh chính xác nhánh xử lý.
+Choose two distinct responses and tag them with an `X-Handled-By` header so tests prove the exact handling branch.
 
 ```java
 @Configuration
@@ -207,11 +207,11 @@ class ApiSecurityConfig {
                     )
                 )
             )
-            // API demo không giữ request chưa xác thực trong session.
+            // Demo API does not save unauthenticated requests in session.
             .requestCache(cache ->
                 cache.requestCache(new NullRequestCache())
             )
-            // Đặt sau ETF để ETF bao bọc lời gọi doFilter của filter này.
+            // Place after ETF so ETF wraps this filter's doFilter call.
             .addFilterAfter(
                 new DemoRejectingFilter(),
                 ExceptionTranslationFilter.class
@@ -234,15 +234,15 @@ class ApiSecurityConfig {
 }
 ```
 
-Cấu hình trên dùng custom JSON entry point và handler để minh họa. Trong API production, chọn entry point phù hợp với cơ chế xác thực thực (ví dụ `BearerTokenAuthenticationEntryPoint` hoặc HTTP Basic entry point), trả `WWW-Authenticate` phù hợp với giao thức và tránh tiết lộ chi tiết exception nội bộ. Không coi JSON demo là mẫu hoàn chỉnh cho mọi kiểu authentication.
+The configuration above uses a custom JSON entry point and handler for illustration. In a production API, pick an entry point matching your real authentication mechanism (such as `BearerTokenAuthenticationEntryPoint` or an HTTP Basic entry point), return protocol-appropriate `WWW-Authenticate` challenges, and avoid leaking internal exception details. Do not treat this JSON demo as a complete template for every authentication style.
 
-**Vì sao `addFilterAfter(..., ExceptionTranslationFilter.class)`?** Filter mô phỏng phải chạy *phía sau* ETF mới có thể đẩy exception ngược về ETF. Trong thứ tự mặc định của Spring Security, `AuthorizationFilter` cũng nằm về phía sau ETF. Khi xây dựng custom filter thực, thứ tự còn phụ thuộc chức năng: không nên tùy tiện dời một filter đăng nhập/đọc token ra sau ETF chỉ để test pass.
+**Why `addFilterAfter(..., ExceptionTranslationFilter.class)`?** The simulated filter must run *after* ETF to let exceptions unwind back into ETF. In Spring Security's default order, `AuthorizationFilter` also sits after ETF. When building real custom filters, order also depends on responsibility: do not arbitrarily move a login or token-reading filter after ETF just to make a test pass.
 
-**Không đăng ký `DemoRejectingFilter` như một Servlet `@Component`/`@Bean Filter` toàn cục** đồng thời với `http.addFilterAfter(...)`. Spring Boot có thể tự đăng ký filter kiểu Servlet ở container, khiến nó chạy hai lần hoặc chạy **ngoài** `springSecurityFilterChain`, làm kết luận vị trí filter sai.
+**Do not register `DemoRejectingFilter` as a global Servlet `@Component`/`@Bean Filter`** at the same time as `http.addFilterAfter(...)`. Spring Boot can auto-register Servlet filter beans on the container, causing it to execute twice or run **outside** `springSecurityFilterChain`, leading to false conclusions about filter position.
 
-### 3.3. Tách lỗi MVC bằng @RestControllerAdvice
+### 3.3. Separating MVC errors with @RestControllerAdvice
 
-Một `IllegalStateException` từ controller có thể được xử lý bởi MVC, **không qua entry point/denied handler**:
+An `IllegalStateException` from a controller can be handled by MVC **without going through the entry point or denied handler**:
 
 ```java
 @RestControllerAdvice
@@ -259,11 +259,11 @@ class ApiErrorAdvice {
 }
 ```
 
-Đây là ví dụ cố ý gán HTTP `503` cho lỗi nghiệp vụ giả lập. Ứng dụng thực phải thiết kế mapping exception theo domain của mình; không nên biến mọi `IllegalStateException` thành `503` một cách máy móc.
+This example intentionally maps the simulated business failure to HTTP `503`. A real application must design exception mappings around its domain; do not mechanically turn every `IllegalStateException` into `503`.
 
-## 4. Kiểm thử 401/403 đúng đường xử lý với MockMvc
+## 4. Testing 401/403 through the right handling path with MockMvc
 
-Cấu hình test khởi chạy đầy đủ Spring Security filter chain:
+The test setup boots the full Spring Security filter chain:
 
 ```java
 @SpringBootTest
@@ -307,17 +307,17 @@ class ExceptionTranslationMvcTest {
 }
 ```
 
-Trong ví dụ, `@WithMockUser` đến từ `org.springframework.security.test.context.support.WithMockUser`. Nó cung cấp `Authentication` giả cho test; mục đích là kiểm tra **authorization và exception mapping**, không kiểm tra mật khẩu thật. Không cần cấu hình `UserDetailsService` thực để ba ca trên chạy.
+In this example, `@WithMockUser` comes from `org.springframework.security.test.context.support.WithMockUser`. It supplies a mocked `Authentication` for tests; the goal is testing **authorization and exception mapping**, not verifying real passwords. A real `UserDetailsService` is not needed to run these three cases.
 
-Ba test kết hợp nhau cung cấp bằng chứng rõ hơn một assertion `status().isForbidden()` đơn lẻ:
+Together, these three tests provide stronger evidence than a standalone `status().isForbidden()` assertion:
 
-- Không có authentication, `AuthorizationFilter` từ chối, ETF dẫn đến **entry point**.
-- Có authentication nhưng authority sai, ETF dẫn đến **access denied handler**.
-- Có authentication và authority đúng, request đi đến controller mà không qua handler lỗi.
+- Without authentication, `AuthorizationFilter` denies and ETF routes to the **entry point**.
+- With authentication but the wrong authority, ETF routes to the **access denied handler**.
+- With authentication and the right authority, the request reaches the controller without entering error handlers.
 
-### 4.1. Custom filter phía sau ETF ném AuthenticationException
+### 4.1. Custom filter after ETF throws AuthenticationException
 
-Bổ sung test:
+Add a test:
 
 ```java
 @Test
@@ -334,11 +334,11 @@ void downstreamAuthenticationExceptionUsesEntryPoint() throws Exception {
 }
 ```
 
-Đây là ca cần thiết để không chỉ chứng minh `AuthorizationFilter` thông thường được xử lý mà còn xác minh rằng **custom filter đã đặt đúng về phía sau ETF** và exception được dẫn đến entry point.
+This test is necessary not only to prove normal `AuthorizationFilter` handling works, but also to verify that **the custom filter is placed properly after ETF** and its exception reaches the entry point.
 
-Lưu ý dù `@WithMockUser` đã xác thực Alice, một `AuthenticationException` phát sinh phía sau ETF vẫn biểu thị lỗi cần bước authentication; do đó entry point có thể trả `401`. Không nên suy rằng cứ “đã có user” thì mọi exception đều chuyển thành `403`.
+Note that even though `@WithMockUser` authenticated Alice, an `AuthenticationException` raised after ETF still signals an error requiring authentication; thus the entry point can return `401`. Never assume that once "a user exists", every exception turns into `403`.
 
-### 4.2. Custom filter phía sau ETF ném AccessDeniedException
+### 4.2. Custom filter after ETF throws AccessDeniedException
 
 ```java
 @Test
@@ -355,9 +355,9 @@ void downstreamAccessDeniedExceptionUsesHandler() throws Exception {
 }
 ```
 
-Caller có quyền theo `AuthorizationFilter` nhưng custom filter chủ ý từ chối. Vì authentication đã đầy đủ, ETF chọn denied handler. Test chứng minh **lỗi truy cập từ custom filter phía sau ETF** được xử lý, không chỉ policy `hasAuthority(...)`.
+The caller satisfies `AuthorizationFilter` yet the custom filter intentionally denies access. Because authentication is full, ETF selects the denied handler. This test proves **access errors from a custom filter after ETF** are handled, not just `hasAuthority(...)` rules.
 
-Để kiểm tra nhánh `AccessDeniedException` **khi caller anonymous**, có thể thêm:
+To test the `AccessDeniedException` branch **when the caller is anonymous**, add:
 
 ```java
 @Test
@@ -371,9 +371,9 @@ void anonymousAccessDeniedExceptionStartsAuthentication()
 }
 ```
 
-Ca này làm rõ logic `AuthenticationTrustResolver`: cùng một `AccessDeniedException` nhưng ngữ cảnh authentication khác sẽ dẫn đến response khác.
+This case highlights `AuthenticationTrustResolver` logic: the exact same `AccessDeniedException` leads to different responses depending on authentication state.
 
-### 4.3. Lỗi nghiệp vụ được MVC xử lý khác ETF
+### 4.3. Business error handled by MVC rather than ETF
 
 ```java
 @Test
@@ -387,11 +387,11 @@ void businessExceptionIsHandledByMvcAdvice() throws Exception {
 }
 ```
 
-Nếu test trả `503` từ `ApiErrorAdvice` và không có header đánh dấu entry point/handler, đây là bằng chứng rằng exception nghiệp vụ đã được MVC xử lý theo đường riêng. Nếu không có `@ExceptionHandler`, hành vi có thể là exception lan lên container/test harness hoặc được cơ chế lỗi khác xử lý; **không** mặc định sẽ có JSON `500` chuẩn từ ETF.
+If the test returns `503` from `ApiErrorAdvice` with no entry-point/handler header, that is evidence the business exception was handled along MVC's own path. Without an `@ExceptionHandler`, the exception may propagate to the container/test harness or another error mechanism; do **not** assume ETF produces a standard `500` JSON response.
 
-## 5. Vị trí custom filter quyết định ai nhìn thấy exception
+## 5. Custom filter placement determines who sees exceptions
 
-Một lỗi thường gặp là tự đăng ký filter xử lý token:
+A common mistake is registering a token-processing filter like this:
 
 ```java
 http.addFilterBefore(
@@ -400,40 +400,40 @@ http.addFilterBefore(
 );
 ```
 
-Vị trí trước `UsernamePasswordAuthenticationFilter` thường cũng nằm **trước** `ExceptionTranslationFilter` trong thứ tự chuẩn. Nếu `CustomAuthenticationFilter` tự ném `BadCredentialsException` và không bắt nó, ETF sẽ không thể xử lý exception do một filter trước ETF phát sinh, vì lời gọi của ETF chưa xảy ra.
+A position before `UsernamePasswordAuthenticationFilter` typically also sits **before** `ExceptionTranslationFilter` in the default order. If `CustomAuthenticationFilter` throws `BadCredentialsException` without catching it, ETF cannot handle an exception thrown by an earlier filter, because ETF has not even been entered yet.
 
-**Cách thiết kế phù hợp** tùy cơ chế:
+**Appropriate designs** depend on the mechanism:
 
-1. Để filter xác thực **tự xử lý thất bại** thông qua `AuthenticationFailureHandler` hoặc `AuthenticationEntryPoint` phù hợp, sau đó kết thúc response.
-2. Sử dụng filter/framework mặc định như `BearerTokenAuthenticationFilter`, `BasicAuthenticationFilter` hoặc `AuthenticationFilter` cùng các extension points mà Spring Security cung cấp.
-3. Khi tạo filter *chỉ kiểm tra authorization* và đặt phía sau ETF, có thể ném `AccessDeniedException` để ETF xử lý — với điều kiện response chưa commit và filter thực sự nằm trong chain do ETF bao bọc.
+1. Let authentication filters **handle failures themselves** via an appropriate `AuthenticationFailureHandler` or `AuthenticationEntryPoint`, then terminate the response.
+2. Use built-in filters/framework components such as `BearerTokenAuthenticationFilter`, `BasicAuthenticationFilter`, or `AuthenticationFilter` along with Spring Security's extension points.
+3. When building a filter *strictly for authorization checks* placed after ETF, it can throw `AccessDeniedException` for ETF to handle—provided the response has not committed and the filter genuinely sits inside the chain wrapped by ETF.
 
-Không nên di chuyển bừa custom authentication filter xuống sau ETF để “sửa lỗi 500 thành 401”, vì điều đó có thể thay đổi thứ tự authentication, anonymous handling, request cache và authorization. Hãy hiểu **vai trò của filter** trước khi chọn vị trí.
+Do not blindly move a custom authentication filter after ETF just to "turn a 500 into a 401", because doing so can alter authentication ordering, anonymous handling, request caching, and authorization. Understand the **filter's role** before choosing its placement.
 
-### 5.1. Filter toàn cục ngoài Spring Security chain
+### 5.1. Global filters outside the Spring Security chain
 
-Spring Boot có thể đăng ký một `Filter` bean như filter của Servlet container. Filter này có thể chạy *bên ngoài* `FilterChainProxy` do Spring Security quản lý. Nếu nó ném exception trước khi gọi `springSecurityFilterChain`, ETF sẽ không bao bọc được.
+Spring Boot can register a `Filter` bean as a Servlet container filter. That filter may execute *outside* the `FilterChainProxy` managed by Spring Security. If it throws an exception before calling `springSecurityFilterChain`, ETF cannot wrap it.
 
-Để kiểm chứng:
+To verify:
 
-- Chỉ đăng ký filter một lần và xác định nó thuộc **Servlet container** hay **Spring Security chain**.
-- Với filter cần tham gia Spring Security, thêm vào `HttpSecurity` theo vị trí mong muốn.
-- Nếu dùng Filter bean để inject vào security chain nhưng không muốn Boot auto-register ở container, cấu hình `FilterRegistrationBean` để vô hiệu hóa registration ở lớp container.
-- Viết test làm filter ném `AuthenticationException` hoặc `AccessDeniedException`, kiểm tra entry point/handler có được gọi hay không. Assertion status đơn thuần chưa đủ.
+- Register the filter only once and decide whether it belongs to the **Servlet container** or the **Spring Security chain**.
+- For filters participating in Spring Security, add them to `HttpSecurity` at the desired position.
+- When injecting a Filter bean into the security chain without letting Boot auto-register it in the container, configure a `FilterRegistrationBean` to disable container-level registration.
+- Write a test causing the filter to throw `AuthenticationException` or `AccessDeniedException`, verifying whether the entry point / handler is invoked. A status assertion alone is insufficient.
 
-Một lỗi `500` từ filter đứng trước ETF không tự chứng minh Spring Security bỏ qua lỗi bảo mật; nó có thể chỉ phản ánh **sai kỳ vọng về phạm vi bắt exception**.
+A `500` error from a filter positioned before ETF does not prove Spring Security ignores security exceptions; it may simply reflect a **wrong assumption about exception-catching scope**.
 
-### 5.2. Nhiều SecurityFilterChain cùng tồn tại
+### 5.2. Multiple SecurityFilterChains coexisting
 
-Spring Security cho phép nhiều `SecurityFilterChain` được chọn theo request matcher và thứ tự ưu tiên. Nếu bạn thêm `DemoRejectingFilter` vào chain dành cho `/api/**` nhưng thực tế request khớp một chain khác, custom filter sẽ không chạy. Các test nên dùng URL đúng matcher, và nếu cần, kiểm tra behavior của chain còn lại.
+Spring Security allows multiple `SecurityFilterChain` beans selected by request matcher and priority order. If you add `DemoRejectingFilter` to the `/api/**` chain while a request actually matches another chain, the custom filter will not run. Tests should use URLs matching the target matcher and, where needed, verify the other chain's behavior.
 
-Trong ví dụ, `securityMatcher("/api/**")` giới hạn chain. Những request ngoài `/api/**` không thể dùng để kết luận filter có được cài đúng hay không.
+In our example, `securityMatcher("/api/**")` restricts the chain. Requests outside `/api/**` cannot be used to conclude whether the filter was installed properly.
 
-## 6. RequestCache, entry point và redirect login
+## 6. RequestCache, entry points, and login redirects
 
-Khi ETF quyết định bắt đầu xác thực, nó có thể lưu request ban đầu qua `RequestCache` rồi gọi `AuthenticationEntryPoint`. Với form login, việc lưu request giúp người dùng quay lại URL đã định sau khi login; entry point có thể trả **redirect** chứ không phải `401`.
+When ETF decides to initiate authentication, it can save the original request via `RequestCache` before calling `AuthenticationEntryPoint`. With form login, saving the request lets users return to their intended URL after logging in; the entry point may return a **redirect** rather than `401`.
 
-Trong API stateless, việc vô tình tạo session chỉ để lưu request thường không mong muốn. Ví dụ ở mục 3 dùng:
+In stateless APIs, accidentally creating an HTTP session just to cache a request is usually undesirable. The Section 3 example uses:
 
 ```java
 .requestCache(cache ->
@@ -441,35 +441,35 @@ Trong API stateless, việc vô tình tạo session chỉ để lưu request th�
 )
 ```
 
-Điều này tắt cơ chế lưu request phục vụ authentication entry point trong chain demo. Đừng kết luận cứ có ETF là có session; hành vi phụ thuộc request cache và session policy được cấu hình.
+This disables saving requests for the authentication entry point in the demo chain. Do not assume ETF always creates a session; behavior depends on the configured request cache and session policy.
 
-### 6.1. 401 không phải lúc nào cũng giống nhau
+### 6.1. 401 is not always identical
 
-| Cơ chế xác thực | AuthenticationEntryPoint điển hình | Dạng phản hồi |
+| Authentication mechanism | Typical `AuthenticationEntryPoint` | Response format |
 | --- | --- | --- |
-| HTTP Basic | `BasicAuthenticationEntryPoint` | `401` và `WWW-Authenticate: Basic ...` |
-| OAuth2 Resource Server Bearer | `BearerTokenAuthenticationEntryPoint` | `401` với Bearer challenge phù hợp |
-| Form login | `LoginUrlAuthenticationEntryPoint` | Redirect tới trang login |
-| API tùy biến | Entry point do ứng dụng định nghĩa | `401`/body JSON theo contract và challenge phù hợp |
-| Denied handler cho caller đã xác thực | `AccessDeniedHandler` | Thường `403`, không khởi động login lại |
+| HTTP Basic | `BasicAuthenticationEntryPoint` | `401` and `WWW-Authenticate: Basic ...` |
+| OAuth2 Resource Server Bearer | `BearerTokenAuthenticationEntryPoint` | `401` with appropriate Bearer challenge |
+| Form login | `LoginUrlAuthenticationEntryPoint` | Redirect to login page |
+| Custom API | Application-defined entry point | `401`/JSON body per contract and appropriate challenge |
+| Denied handler for authenticated caller | `AccessDeniedHandler` | Typically `403`, without restarting login |
 
-Đừng kiểm tra cứng `401` cho ứng dụng form login nếu thiết kế thật trả `302`. Ngược lại, đừng dùng trang HTML login như hành vi mặc định của một REST API chỉ chấp nhận Bearer token. Chọn assertion theo **entry point đang cấu hình**.
+Do not hardcode `401` assertions for a form-login app if the real design returns `302`. Conversely, do not expect an HTML login page as the default behavior of a REST API accepting only Bearer tokens. Choose assertions based on the **configured entry point**.
 
-### 6.2. Không để response body tiết lộ chi tiết bảo mật
+### 6.2. Keep security internals out of response bodies
 
-Một custom `AuthenticationEntryPoint` có thể đọc `authException.getMessage()`, nhưng không nên trả thẳng message chứa token, internal user lookup hay stack trace cho client. JSON mẫu trong bài chỉ trả mã lỗi ổn định:
+A custom `AuthenticationEntryPoint` can inspect `authException.getMessage()`, yet it must not return messages containing tokens, internal user lookup details, or stack traces to clients. The sample JSON in this lesson returns only a stable error code:
 
 ```json
 {"error":"authentication_required"}
 ```
 
-Tương tự, denied handler có thể ghi log nội bộ cho phân tích bảo mật nhưng response gửi đến caller chỉ nên chứa thông tin cần thiết để họ hiểu quyền bị từ chối.
+Similarly, a denied handler may log details internally for security analysis, while the response sent to the caller should contain only what is necessary to communicate denied access.
 
-## 7. Exception trong Spring MVC khác với exception trong filter chain
+## 7. Exceptions in Spring MVC vs. exceptions in the filter chain
 
-Spring MVC có cơ chế riêng qua `HandlerExceptionResolver` và `@ControllerAdvice`. Một exception của controller có thể được resolver chuyển thành response trước khi lan ngược đến các filter.
+Spring MVC has its own exception handling via `HandlerExceptionResolver` and `@ControllerAdvice`. A controller exception can be converted into a response by a resolver before unwinding to the filters.
 
-Ví dụ:
+Example:
 
 ```java
 @RestControllerAdvice
@@ -486,40 +486,40 @@ class ValidationAdvice {
 }
 ```
 
-Nếu controller ném `IllegalArgumentException` và được advice này xử lý, kết quả là `400` do MVC. ETF không biến nó thành `401` hoặc `403`, vì nó không phải security exception thuộc trách nhiệm của ETF.
+If a controller throws `IllegalArgumentException` and this advice handles it, MVC produces `400`. ETF does not turn it into `401` or `403`, because it is not a security exception under ETF's responsibility.
 
-Đối với `AccessDeniedException` phát sinh từ service dưới controller, còn một điểm cần chú ý: nếu controller advice custom bắt quá rộng như `@ExceptionHandler(Exception.class)` và trả `500`, nó có thể **nuốt** cả exception bảo mật thay vì cho Spring Security xử lý theo mong muốn. Khi thiết kế global exception handler, cần xem xét để những exception bảo mật được giải quyết bởi cơ chế phù hợp, tránh biến lỗi phân quyền thành lỗi dịch vụ.
+For `AccessDeniedException` thrown by a service beneath a controller, note one caveat: if a custom controller advice catches overly broadly such as `@ExceptionHandler(Exception.class)` and returns `500`, it can **swallow** security exceptions instead of letting Spring Security handle them as intended. When designing global exception handlers, ensure security exceptions are resolved by the proper mechanism rather than turning authorization denials into service errors.
 
-Không dùng `@RestControllerAdvice` để “vá” lỗi do custom filter trước ETF một cách tùy tiện. Exception phát sinh trong filter **trước DispatcherServlet** không đi qua cơ chế xử lý exception của MVC như exception được controller ném; filter cần xử lý đúng tại tầng filter hoặc thông qua entry point thích hợp.
+Do not use `@RestControllerAdvice` to arbitrarily "patch" errors thrown by a custom filter running before ETF. Exceptions thrown in filters **before `DispatcherServlet`** do not pass through MVC's exception handlers the way controller exceptions do; filters must handle errors properly at the filter layer or via an appropriate entry point.
 
-## 8. Cách viết test chắc chắn hơn chỉ assert status
+## 8. Writing stronger tests than status-only assertions
 
-Để test một cơ chế custom filter, nên quan sát nhiều điểm:
+When testing a custom filter mechanism, observe multiple signals:
 
-| Assertion | Chứng minh được điều gì? |
+| Assertion | What it proves |
 | --- | --- |
-| `status().isUnauthorized()` | Response HTTP là `401` |
-| Header `X-Handled-By=entry-point` trong ví dụ | Entry point do test cấu hình đã được gọi |
-| Header `X-Handled-By=access-denied-handler` | Denied handler đã được gọi |
-| JSON body `$.error` | Contract thông báo lỗi được giữ |
-| Mock controller/service có `verifyNoInteractions(...)` | Request bị từ chối trước khi chạy nghiệp vụ |
-| Request hợp lệ `200` và service được gọi | Chain không chặn nhầm người có quyền |
-| Request qua chain khác không kích hoạt filter demo | Matcher/ordering hoạt động theo thiết kế |
-| Filter ném `IllegalStateException` nhưng ETF không tạo JSON bảo mật | ETF không bắt mọi loại exception |
+| `status().isUnauthorized()` | HTTP response is `401` |
+| Header `X-Handled-By=entry-point` in the example | The test-configured entry point was invoked |
+| Header `X-Handled-By=access-denied-handler` | The denied handler was invoked |
+| JSON body `$.error` | Error message contract is preserved |
+| Mock controller/service with `verifyNoInteractions(...)` | Request was rejected before business execution |
+| Valid request `200` and service invoked | Chain does not block authorized users by mistake |
+| Request to another chain does not trigger demo filter | Matchers/ordering behave as designed |
+| Filter throws `IllegalStateException` without ETF producing security JSON | ETF does not catch every exception type |
 
-Có thể dùng `@MockitoBean` để mock service thật trong một test controller rồi verify service không được gọi khi request bị từ chối. Tuy nhiên nếu mục tiêu bao gồm method security trên service, không được mock đi annotation `@PreAuthorize` cần kiểm tra; khi đó phải nạp service thật qua proxy hoặc dùng integration test phù hợp.
+You can use `@MockitoBean` to mock a real service inside a controller test and verify the service is never called on rejection. However, if your goal includes testing method security on the service itself, do not mock away the `@PreAuthorize` target; in that case load the real proxied service or write a matching integration test.
 
-### 8.1. Phân biệt authentication helper và đường xác thực thực
+### 8.1. Distinguishing authentication helpers from real authentication paths
 
-`@WithMockUser`, `user("alice")`, `jwt()` và `opaqueToken()` của `spring-security-test` tạo authentication giả để kiểm tra authorization. Điều này phù hợp với bài học của ETF: ta muốn chọn ngữ cảnh anonymous/authenticated rồi kiểm tra handler.
+`@WithMockUser`, `user("alice")`, `jwt()`, and `opaqueToken()` from `spring-security-test` create fake authentications to test authorization. That fits our ETF lesson: we choose anonymous vs. authenticated context and verify which handler runs.
 
-Nhưng các helper đó **không chứng minh** mật khẩu Basic, chữ ký JWT hoặc opaque introspection thực tế. Nếu muốn xác minh Spring Security có thực sự từ chối Bearer token không hợp lệ, phải gửi header `Authorization: Bearer ...` và dùng decoder/introspector thực hoặc mock đúng ranh giới kiểm thử.
+However, those helpers **do not prove** real Basic passwords, JWT signatures, or opaque token introspection. To verify that Spring Security actually rejects an invalid Bearer token, send `Authorization: Bearer ...` and use a real decoder/introspector or a mock strictly at the verification boundary.
 
-Đặc biệt, `BearerTokenAuthenticationFilter` và `BasicAuthenticationFilter` có thể xử lý lỗi xác thực tại chính chúng. Một test `401` vì token sai **không tự chứng minh** ETF đã gọi entry point; cần kiểm tra đường đi thực tế thay vì gán trách nhiệm cho ETF dựa trên status.
+In particular, `BearerTokenAuthenticationFilter` and `BasicAuthenticationFilter` can handle authentication errors themselves. A `401` test from an invalid token **does not automatically prove** ETF called the entry point; verify the actual execution path rather than attributing responsibility to ETF from status alone.
 
-### 8.2. Khi test với MockMvc dựng thủ công
+### 8.2. When constructing MockMvc manually
 
-`@SpringBootTest` + `@AutoConfigureMockMvc` trong ví dụ sẽ nạp Spring Security filters theo cấu hình. Nếu tự dựng từ `WebApplicationContext`, cần:
+`@SpringBootTest` + `@AutoConfigureMockMvc` in the example loads Spring Security filters per configuration. When building manually from `WebApplicationContext`, include:
 
 ```java
 MockMvc mvc = MockMvcBuilders
@@ -528,39 +528,39 @@ MockMvc mvc = MockMvcBuilders
     .build();
 ```
 
-Không nên dùng `@AutoConfigureMockMvc(addFilters = false)` để kiểm chứng ETF: làm vậy bạn tắt chính filter chain cần quan sát. `MockMvcBuilders.standaloneSetup(controller)` cũng không tự động mang đầy đủ security chain production.
+Do not use `@AutoConfigureMockMvc(addFilters = false)` when verifying ETF: doing so disables the very filter chain you need to observe. `MockMvcBuilders.standaloneSetup(controller)` also does not automatically include the full production security chain.
 
-## 9. Những tình huống tinh vi cần kiểm chứng thêm
+## 9. Subtle scenarios worth verifying further
 
-### 9.1. AccessDeniedException trong cause chain
+### 9.1. AccessDeniedException in the cause chain
 
-Exception bảo mật có thể bị một thành phần phía sau bọc trong exception khác. ETF có logic tìm exception bảo mật trong nguyên nhân phù hợp để xử lý. Tuy nhiên không nên giả định nó sẽ tháo mọi lớp wrapping tùy ý, đặc biệt khi response đã được ghi hoặc exception được resolver khác xử lý.
+A security exception may be wrapped inside another exception by a downstream component. ETF inspects the cause chain to find relevant security exceptions to handle. Still, do not assume it unwraps every arbitrary wrapper, especially when output has been written or another resolver intercepts first.
 
-Nếu ứng dụng có custom filter wrapping `AccessDeniedException`, hãy tạo test gửi request để kiểm tra filter chain/exception handler thực tế thay vì chỉ unit test class wrapper.
+If your application has a custom filter wrapping `AccessDeniedException`, send requests in tests against the real filter chain and exception handlers instead of unit testing only the wrapper class.
 
-### 9.2. Streaming response và ghi body trước phân quyền
+### 9.2. Streaming responses and writing body before authorization
 
-Với Servlet async, streaming hoặc Server-Sent Events, lỗi phát sinh sau khi response bắt đầu có thể không thể đổi sang `401/403`. Test nên cố tình kiểm tra việc xác thực/ủy quyền xảy ra **trước** khi xuất dữ liệu nhạy cảm. Nếu dùng `StreamingResponseBody`, async dispatch hoặc background task, hãy thêm integration tests phù hợp với transport thật; test MockMvc đơn giản có thể chưa bao phủ thời điểm commit.
+With Servlet async, streaming, or Server-Sent Events, errors occurring after the response begins may no longer be convertible into `401/403`. Tests should explicitly verify that authentication and authorization occur **before** emitting sensitive data. When using `StreamingResponseBody`, async dispatches, or background tasks, add integration tests over real transport; basic MockMvc tests may not reflect commit timing.
 
-### 9.3. Custom access denied response thiếu thông tin đúng chuẩn
+### 9.3. Custom access denied responses missing expected details
 
-Một API có thể yêu cầu body theo `ProblemDetail`/RFC 9457 hoặc một JSON schema chung. Handler cần giữ consistency về `status`, `Content-Type`, `WWW-Authenticate` (nếu authentication challenge yêu cầu) và headers khác. ETF chỉ chọn handler; **nội dung response là trách nhiệm của handler/entry point**.
+An API may require `ProblemDetail`/RFC 9457 payloads or a shared JSON schema. Handlers must stay consistent across `status`, `Content-Type`, `WWW-Authenticate` (when required by an auth challenge), and other headers. ETF only selects the handler; **response content is the handler/entry point's responsibility**.
 
-Ví dụ body JSON mẫu của bài không áp dụng chuẩn Problem Details; trong production, hãy cân nhắc dùng format lỗi thống nhất và tránh để stack trace xuất hiện với client.
+The sample JSON body in this lesson does not follow Problem Details; in production, consider a unified error format and keep stack traces hidden from clients.
 
-### 9.4. Không dùng AccessDeniedException cho lỗi nghiệp vụ
+### 9.4. Do not use AccessDeniedException for business errors
 
-Một service báo “hết hàng”, “báo cáo chưa sẵn sàng” hoặc “tài nguyên không tồn tại” không nên ném `AccessDeniedException` chỉ để lấy status `403`. Hãy phân loại lỗi nghiệp vụ và dùng `@ControllerAdvice`/exception resolver phù hợp. `AccessDeniedException` biểu thị quyết định bảo mật, không phải generic bad request.
+A service reporting "out of stock", "report not ready", or "resource does not exist" should not throw `AccessDeniedException` just to obtain a `403` status. Classify business errors and use `@ControllerAdvice` or an appropriate exception resolver. `AccessDeniedException` represents a security decision, not a generic bad request.
 
-### 9.5. Không để entry point/handler tự ném lỗi sau khi response đã ghi
+### 9.5. Do not let entry points/handlers throw after writing the response
 
-Nếu custom handler viết JSON lỗi rồi ném thêm exception, client có thể nhận response một phần hoặc container ghi lỗi mới. Test cần xác nhận body hoàn chỉnh, Content-Type và không có exception trong test runner. Giữ handler đơn giản, idempotent theo phạm vi gọi và không phát tán token/mật khẩu.
+If a custom handler writes error JSON and then throws another exception, the client may receive a partial response or a container-generated error. Tests should assert a complete body, `Content-Type`, and no unhandled exception in the test runner. Keep handlers simple, idempotent within their invocation scope, and free of leaked tokens or passwords.
 
-## 10. Phần tương đương trong Reactive: ExceptionTranslationWebFilter
+## 10. Reactive counterpart: ExceptionTranslationWebFilter
 
-**WebFlux không dùng Servlet `ExceptionTranslationFilter`.** Thành phần tương ứng là `ExceptionTranslationWebFilter` trong security web filter chain của Spring Security Reactive. Nó làm việc với `Mono<Void>`, `ServerAuthenticationEntryPoint` và `ServerAccessDeniedHandler`.
+**WebFlux does not use Servlet `ExceptionTranslationFilter`.** Its counterpart is `ExceptionTranslationWebFilter` in Spring Security Reactive's web filter chain. It works with `Mono<Void>`, `ServerAuthenticationEntryPoint`, and `ServerAccessDeniedHandler`.
 
-Một cấu hình minh họa:
+An illustrative configuration:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -601,7 +601,7 @@ class ReactiveApiController {
 }
 ```
 
-Với `WebTestClient` đã kết nối Spring Security:
+With `WebTestClient` wired to Spring Security:
 
 ```java
 @WebFluxTest(controllers = ReactiveApiController.class)
@@ -642,58 +642,58 @@ class ReactiveExceptionMappingTest {
 }
 ```
 
-Nếu dự án tự dựng `WebTestClient.bindToApplicationContext(context)`, áp dụng `.apply(springSecurity())` để security test mutators hoạt động. `mockUser()` giả lập identity trong Reactor Context; nó không kiểm tra Basic/JWT/opaque token thực.
+If a project constructs `WebTestClient.bindToApplicationContext(context)` manually, apply `.apply(springSecurity())` so security test mutators work. `mockUser()` simulates an identity in Reactor Context; it does not verify real Basic/JWT/opaque tokens.
 
-**Đặc điểm cần nhớ:** Reactor error signal, filter ordering và thời điểm response commit cũng quyết định khả năng chuyển exception trong WebFlux. Một exception trong publisher bị xử lý bởi `onErrorResume` hoặc `@ExceptionHandler` trước khi đi tới security handler sẽ không còn được giải quyết tại `ExceptionTranslationWebFilter`. Đừng đưa class Servlet `ExceptionTranslationFilter` vào WebFlux configuration.
+**Key thing to remember:** Reactor error signals, filter ordering, and response commit timing also govern exception translation in WebFlux. An exception inside a publisher caught by `onErrorResume` or `@ExceptionHandler` before reaching the security handler will no longer be resolved by `ExceptionTranslationWebFilter`. Never import Servlet's `ExceptionTranslationFilter` into WebFlux configuration.
 
-## 11. Checklist phân tích một lỗi 401/403 bất thường
+## 11. Checklist for diagnosing an unexpected 401/403
 
-Khi người dùng hỏi “vì sao Spring Security trả 401/403?”, hãy kiểm tra theo thứ tự:
+When someone asks "why did Spring Security return 401/403?", check in order:
 
-1. Request khớp **SecurityFilterChain nào**? Có `securityMatcher` hoặc `@Order` làm chọn chain khác không?
-2. Lỗi xuất phát từ **authentication** hay **authorization**? Exception là `AuthenticationException`, `AccessDeniedException` hay loại khác?
-3. Filter ném lỗi nằm **trước hay sau ExceptionTranslationFilter**? Nó có tự catch lỗi hay gọi failure handler không?
-4. Nếu là `AccessDeniedException`, caller anonymous, remember-me hay đã xác thực đầy đủ theo `AuthenticationTrustResolver`?
-5. Response do **AuthenticationEntryPoint**, **AccessDeniedHandler**, filter xác thực, hay **HandlerExceptionResolver** tạo?
-6. Response đã **commit** trước khi exception bị ném chưa?
-7. Test `@WithMockUser` hoặc `jwt()` có bỏ qua cơ chế authentication thật đang muốn kiểm chứng không?
-8. Có request cache/session/challenge header/redirect khác kỳ vọng không?
-9. Test có assert cả **trạng thái, header, body và việc controller/service không chạy** không?
-10. Khi chuyển sang WebFlux, đã thay đúng sang `ExceptionTranslationWebFilter` và `SecurityWebFilterChain` chưa?
+1. Which **`SecurityFilterChain`** matched the request? Did a `securityMatcher` or `@Order` pick a different chain?
+2. Did the failure originate in **authentication** or **authorization**? Is the exception `AuthenticationException`, `AccessDeniedException`, or something else?
+3. Does the throwing filter sit **before or after `ExceptionTranslationFilter`**? Does it catch errors itself or invoke a failure handler?
+4. If `AccessDeniedException`, is the caller anonymous, remember-me, or fully authenticated per `AuthenticationTrustResolver`?
+5. Was the response produced by **`AuthenticationEntryPoint`**, **`AccessDeniedHandler`**, an authentication filter, or **`HandlerExceptionResolver`**?
+6. Was the response already **committed** before the exception was thrown?
+7. Did `@WithMockUser` or `jwt()` in the test bypass the real authentication mechanism you meant to verify?
+8. Did request cache, session, challenge headers, or redirects behave unexpectedly?
+9. Did the test assert **status, headers, body, and that controllers/services did not run**?
+10. When switching to WebFlux, did you properly switch to `ExceptionTranslationWebFilter` and `SecurityWebFilterChain`?
 
-Các câu hỏi này giúp phân biệt lỗi cấu hình, vị trí filter sai, cơ chế authentication phù hợp nhưng thiếu quyền, và exception nghiệp vụ không thuộc phạm vi ETF.
+These questions separate configuration errors, wrong filter placement, valid authentication lacking permissions, and business exceptions outside ETF's scope.
 
-## 12. Bài thực hành
+## 12. Practice exercises
 
-1. Tạo `ApiController`, `ApiSecurityConfig`, `DemoRejectingFilter` và `ApiErrorAdvice` theo mục 3.
-2. Viết ca anonymous gọi `/api/protected`, kỳ vọng `401` với header `X-Handled-By: entry-point`.
-3. Dùng `@WithMockUser(authorities="SCOPE_other.read")`, kỳ vọng `403` với header `X-Handled-By: access-denied-handler`.
-4. Dùng `@WithMockUser(authorities="SCOPE_reports.read")`, kỳ vọng `200` và JSON `result=visible`.
-5. Với người dùng có quyền, gửi `X-Demo-Reject: auth` và `X-Demo-Reject: access`, xác nhận lần lượt vào entry point và denied handler. Tạo thêm ca anonymous + `access` để thấy cùng một exception có thể dẫn tới entry point.
-6. Gọi `/api/business-error` với người dùng hợp lệ, khẳng định `503` do `@RestControllerAdvice`, không có `X-Handled-By`.
-7. Thử chuyển vị trí demo filter lên **trước** ETF trên một nhánh thử nghiệm, quan sát khác biệt và giải thích vì sao không thể mặc nhiên mong ETF catch exception đó. Khôi phục cấu hình sau khi thử.
-8. Viết biến thể WebFlux dùng `ExceptionTranslationWebFilter`/`WebTestClient`; kiểm tra ba ca `200/401/403`.
+1. Create `ApiController`, `ApiSecurityConfig`, `DemoRejectingFilter`, and `ApiErrorAdvice` as in Section 3.
+2. Write an anonymous test calling `/api/protected`, expecting `401` with header `X-Handled-By: entry-point`.
+3. Use `@WithMockUser(authorities="SCOPE_other.read")`, expecting `403` with header `X-Handled-By: access-denied-handler`.
+4. Use `@WithMockUser(authorities="SCOPE_reports.read")`, expecting `200` and JSON `result=visible`.
+5. With an authorized user, send `X-Demo-Reject: auth` and `X-Demo-Reject: access`, confirming the entry point and denied handler run respectively. Add an anonymous + `access` case to see how the same exception can lead to the entry point.
+6. Call `/api/business-error` with a valid user, confirming `503` from `@RestControllerAdvice` with no `X-Handled-By` header.
+7. Temporarily move the demo filter **before** ETF on a test branch, observe the difference, and explain why ETF cannot automatically be expected to catch that exception. Restore configuration afterward.
+8. Write a WebFlux variant using `ExceptionTranslationWebFilter`/`WebTestClient`; test the three `200/401/403` cases.
 
-Ma trận tóm tắt:
+Summary matrix:
 
-| Caller | Exception hoặc nguyên nhân | Nơi xử lý trong cấu hình mẫu | Kết quả |
+| Caller | Exception or cause | Handled where in sample config | Outcome |
 | --- | --- | --- | --- |
-| Anonymous | Thiếu authentication cho resource yêu cầu quyền | ETF → Entry point | `401` |
-| Đã xác thực, scope sai | `AccessDeniedException` từ authorization | ETF → Denied handler | `403` |
-| Đã xác thực, scope đúng | Không có lỗi | Controller | `200` |
-| Đã xác thực, custom filter ném `BadCredentialsException` sau ETF | `AuthenticationException` | ETF → Entry point | `401` |
-| Đã xác thực, custom filter ném `AccessDeniedException` sau ETF | `AccessDeniedException` | ETF → Denied handler | `403` |
-| Anonymous, custom filter ném `AccessDeniedException` sau ETF | `AccessDeniedException` + trust resolver | ETF → Entry point | `401` |
-| Đã xác thực, controller ném `IllegalStateException` | Lỗi nghiệp vụ đã có MVC advice | `@RestControllerAdvice` | `503` |
-| Custom filter trước ETF ném exception | Ngoài phạm vi catch của ETF | Filter/container/error handling khác | Không khẳng định cứng `401/403` |
+| Anonymous | Missing authentication for protected resource | ETF → Entry point | `401` |
+| Authenticated, wrong scope | `AccessDeniedException` from authorization | ETF → Denied handler | `403` |
+| Authenticated, right scope | No error | Controller | `200` |
+| Authenticated, custom filter throws `BadCredentialsException` after ETF | `AuthenticationException` | ETF → Entry point | `401` |
+| Authenticated, custom filter throws `AccessDeniedException` after ETF | `AccessDeniedException` | ETF → Denied handler | `403` |
+| Anonymous, custom filter throws `AccessDeniedException` after ETF | `AccessDeniedException` + trust resolver | ETF → Entry point | `401` |
+| Authenticated, controller throws `IllegalStateException` | Business error with MVC advice | `@RestControllerAdvice` | `503` |
+| Custom filter before ETF throws exception | Outside ETF's catch scope | Filter/container/other error handling | Cannot assume `401/403` |
 
-**Tiêu chí hoàn thành:** bạn giải thích được vì sao `ExceptionTranslationFilter` chuyển một số exception thành phản hồi xác thực/ủy quyền nhưng **không phải mọi exception của ứng dụng**. Khi kiểm thử, bạn chứng minh được đúng entry point hoặc denied handler đã chạy, không chỉ dựa trên mã HTTP; đồng thời nhận diện được khác biệt giữa Spring Security Servlet và Reactive.
+**Completion criteria:** you can explain why `ExceptionTranslationFilter` turns certain exceptions into authentication/authorization responses yet **not every application exception**. In tests, you can prove the right entry point or denied handler executed rather than relying on HTTP status codes alone, while recognizing the differences between Spring Security Servlet and Reactive.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Security — ExceptionTranslationFilter](https://docs.spring.io/spring-security/reference/servlet/architecture.html#servlet-exceptiontranslationfilter): vai trò của filter và logic authentication/authorization exception.
-- [Spring Security — Architecture (Servlet)](https://docs.spring.io/spring-security/reference/servlet/architecture.html): `FilterChainProxy`, thứ tự filter và nhiều security chains.
-- [Spring Security — Handling Security Exceptions](https://docs.spring.io/spring-security/reference/servlet/architecture.html#servlet-exceptiontranslationfilter): `AuthenticationEntryPoint`, `AccessDeniedHandler` và request cache.
-- [Spring Security — MockMvc Security Tests](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html): `springSecurity()`, `@WithMockUser` và request post-processors.
-- [Spring Security — Reactive WebFlux Security](https://docs.spring.io/spring-security/reference/reactive/configuration/webflux.html): `SecurityWebFilterChain` và `ServerHttpSecurity`.
-- [Spring Security — Reactive WebTestClient Setup](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html): `WebTestClient` và `springSecurity()`.
+- [Spring Security — ExceptionTranslationFilter](https://docs.spring.io/spring-security/reference/servlet/architecture.html#servlet-exceptiontranslationfilter): filter role and authentication/authorization exception logic.
+- [Spring Security — Architecture (Servlet)](https://docs.spring.io/spring-security/reference/servlet/architecture.html): `FilterChainProxy`, filter ordering, and multiple security chains.
+- [Spring Security — Handling Security Exceptions](https://docs.spring.io/spring-security/reference/servlet/architecture.html#servlet-exceptiontranslationfilter): `AuthenticationEntryPoint`, `AccessDeniedHandler`, and request cache.
+- [Spring Security — MockMvc Security Tests](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html): `springSecurity()`, `@WithMockUser`, and request post-processors.
+- [Spring Security — Reactive WebFlux Security](https://docs.spring.io/spring-security/reference/reactive/configuration/webflux.html): `SecurityWebFilterChain` and `ServerHttpSecurity`.
+- [Spring Security — Reactive WebTestClient Setup](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html): `WebTestClient` and `springSecurity()`.

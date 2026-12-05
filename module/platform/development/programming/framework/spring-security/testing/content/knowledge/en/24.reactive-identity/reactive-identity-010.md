@@ -1,61 +1,61 @@
-# Kiểm tra principal và authorities mà handler Reactive quan sát
+# Checking the Principal and Authorities Observed by a Reactive Handler
 
-Trong một ứng dụng Spring WebFlux, request có thể được Spring Security xác thực đúng ở tầng HTTP nhưng handler vẫn đọc sai tên người dùng, nhầm loại principal hoặc hiểu sai các quyền đang được cấp. Ngược lại, một test chỉ kiểm tra response `200 OK` có thể bỏ sót lỗi: controller nhận danh tính khác dự kiến, authority thiếu tiền tố, hoặc code lấy `SecurityContext` sai cách trong luồng Reactive.
+In a Spring WebFlux application, a request may be properly authenticated by Spring Security at the HTTP layer yet the handler still reads the wrong username, mistakes the principal type, or misunderstands the granted permissions. Conversely, a test checking only a `200 OK` response can miss bugs: the controller receives a different identity than expected, authorities lack prefixes, or code retrieves `SecurityContext` improperly in the Reactive flow.
 
-Bài học thuộc chương **Danh tính Reactive** của module **`SPRING_SECURITY_TESTING`**, nơi người học kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên Servlet và Reactive. Ta sẽ dùng `WebTestClient` để đưa các loại `Authentication` thử nghiệm vào một WebFlux handler, rồi kiểm tra **chính giá trị principal và authorities mà handler quan sát**. Các tình huống bao gồm user/password giả lập, JWT, OAuth2/OIDC, custom principal và quyền được cấp hoặc bị từ chối.
+This lesson belongs to the **Reactive Identity** chapter of the **`SPRING_SECURITY_TESTING`** module, where learners verify real authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive. We will use `WebTestClient` to inject test `Authentication` types into a WebFlux handler, then check **the exact principal and authorities observed by the handler**. Scenarios include mocked user/password, JWT, OAuth2/OIDC, custom principals, and granted or denied permissions.
 
-Mục tiêu sau bài học:
+Learning objectives:
 
-- Phân biệt `Authentication`, `Authentication.getPrincipal()`, `Authentication.getName()` và `Authentication.getAuthorities()` trong WebFlux.
-- Giải thích tại sao `ReactiveSecurityContextHolder` dùng **Reactor Context**, không thể mặc định đọc bằng `SecurityContextHolder` kiểu ThreadLocal.
-- Cấu hình `WebTestClient.bindToApplicationContext(...).apply(springSecurity())` để request đi qua `SecurityWebFilterChain` thật.
-- Dùng `mockUser()`, `mockAuthentication()`, `mockJwt()` và `mockOidcLogin()` để đưa đúng loại danh tính vào handler.
-- Assert cả response HTTP và dữ liệu trả ra từ handler; phân biệt 401, 403 với tình huống đã xác thực nhưng principal/authority không đúng.
-- Biết ranh giới của test với mock identity: nó xác minh **hành vi khi đã có Authentication**, không tự chứng minh mật khẩu, chữ ký JWT hoặc OIDC redirect/token exchange đã được kiểm tra.
+- Distinguish `Authentication`, `Authentication.getPrincipal()`, `Authentication.getName()`, and `Authentication.getAuthorities()` in WebFlux.
+- Explain why `ReactiveSecurityContextHolder` uses **Reactor Context**, and cannot by default be read using ThreadLocal-based `SecurityContextHolder`.
+- Configure `WebTestClient.bindToApplicationContext(...).apply(springSecurity())` so requests traverse the real `SecurityWebFilterChain`.
+- Use `mockUser()`, `mockAuthentication()`, `mockJwt()`, and `mockOidcLogin()` to deliver the right identity type into the handler.
+- Assert both the HTTP response and data returned by the handler; distinguish 401 and 403 from cases where authentication succeeded yet principal/authorities are wrong.
+- Know the boundary of mocked identity tests: they verify **behavior once an Authentication exists**, without automatically proving passwords, JWT signatures, or OIDC redirects/token exchanges were tested.
 
-## 1. Đường đi của danh tính trong Spring Security Reactive
+## 1. Path of Identity in Spring Security Reactive
 
-Khi request đi qua Spring WebFlux, một `AuthenticationWebFilter` hoặc cơ chế security phù hợp có thể xác thực yêu cầu. `SecurityContext` mang kết quả sẽ được truyền theo **Reactor Context** trong pipeline. Từ đó, authorization và handler có thể lấy cùng một `Authentication`.
+When a request enters Spring WebFlux, an `AuthenticationWebFilter` or appropriate security mechanism can authenticate the request. The `SecurityContext` holding the result propagates via **Reactor Context** through the pipeline. From there, authorization and handlers can read the same `Authentication`.
 
 ```mermaid
 flowchart TD
     A["WebTestClient / HTTP request"] --> B["WebFilterChainProxy"]
     B --> C["Reactive authentication mechanism"]
-    C --> D["SecurityContext chứa Authentication"]
+    C --> D["SecurityContext containing Authentication"]
     D --> E["Reactor Context"]
     E --> F["AuthorizationWebFilter"]
-    F -->|Được phép| G["WebFlux handler/controller"]
-    F -->|Bị từ chối| H["AuthenticationEntryPoint hoặc AccessDeniedHandler"]
+    F -->|Allowed| G["WebFlux handler/controller"]
+    F -->|Denied| H["AuthenticationEntryPoint or AccessDeniedHandler"]
     G --> I["Principal / Authentication / authorities"]
     I --> J["Mono / Flux response"]
 ```
 
-Trong test, một mutator như `mockUser("alice")` có thể cung cấp trực tiếp `Authentication` cho request để kiểm tra các thành phần ở phần sau của pipeline. Lúc này **security filters và authorization vẫn được thực thi**, nhưng bước kiểm tra mật khẩu hoặc decode token được thay bằng danh tính thử nghiệm.
+In tests, a mutator such as `mockUser("alice")` can directly supply an `Authentication` for the request to test downstream pipeline components. Here **security filters and authorization still execute**, while password checking or token decoding is replaced by the test identity.
 
-| Giá trị | Nó mô tả gì? | Cách đọc trong handler |
+| Value | What Does It Describe? | How to Read in Handler |
 | --- | --- | --- |
-| `Authentication` | Token xác thực hiện tại, loại authentication, authorities và trạng thái | `Mono<Principal>` rồi ép sang `Authentication` hoặc `ReactiveSecurityContextHolder` |
-| `Authentication.getName()` | Tên được suy ra theo loại authentication/principal | `authentication.getName()` |
-| `Authentication.getPrincipal()` | Đối tượng danh tính: `UserDetails`, `Jwt`, `OidcUser`, custom principal… | `authentication.getPrincipal()` |
-| `Authentication.getAuthorities()` | Danh sách `GrantedAuthority` dùng để quyết định quyền | `authority.getAuthority()` |
-| `SecurityContext` | Nơi giữ `Authentication` của luồng thực thi hiện tại | `ReactiveSecurityContextHolder.getContext()` |
+| `Authentication` | Current authentication token, authentication type, authorities, and status | `Mono<Principal>` cast to `Authentication` or `ReactiveSecurityContextHolder` |
+| `Authentication.getName()` | Name derived from the authentication/principal type | `authentication.getName()` |
+| `Authentication.getPrincipal()` | Identity object: `UserDetails`, `Jwt`, `OidcUser`, custom principal… | `authentication.getPrincipal()` |
+| `Authentication.getAuthorities()` | List of `GrantedAuthority` used to make permission decisions | `authority.getAuthority()` |
+| `SecurityContext` | Holder of `Authentication` for the current execution flow | `ReactiveSecurityContextHolder.getContext()` |
 
-**Principal không nhất thiết là một chuỗi.** Với `mockUser()`, principal thường là `org.springframework.security.core.userdetails.User`; với `mockJwt()` có thể là `Jwt`; với `mockOidcLogin()` là `OidcUser`. `getName()` thường tiện dùng để log/hiển thị định danh nhưng không thay thế cho việc kiểm tra kiểu và thuộc tính của principal khi ứng dụng cần chúng.
+**A principal is not necessarily a string.** With `mockUser()`, the principal is usually `org.springframework.security.core.userdetails.User`; with `mockJwt()` it may be `Jwt`; with `mockOidcLogin()` it is `OidcUser`. `getName()` is convenient for logging/displaying an identifier, but does not replace verifying the principal's type and properties when the application depends on them.
 
-**Authorities không tự đồng nghĩa với roles.** `ROLE_ADMIN` và `SCOPE_reports.read` đều là các `GrantedAuthority` dạng chuỗi nhưng có ý nghĩa và quy ước tiền tố khác nhau. Rule `hasRole("ADMIN")` thường tìm `ROLE_ADMIN`; `hasAuthority("SCOPE_reports.read")` tìm chính xác `SCOPE_reports.read`.
+**Authorities are not automatically synonymous with roles.** `ROLE_ADMIN` and `SCOPE_reports.read` are both string-based `GrantedAuthority` objects, yet have different meanings and prefix conventions. A `hasRole("ADMIN")` rule normally looks for `ROLE_ADMIN`; `hasAuthority("SCOPE_reports.read")` looks for the exact `SCOPE_reports.read` string.
 
-## 2. Vì sao WebFlux không nên đọc danh tính bằng ThreadLocal?
+## 2. Why Should WebFlux Not Read Identity via ThreadLocal?
 
-Trong ứng dụng Servlet, lập trình viên thường gặp cách:
+In Servlet applications, developers frequently see:
 
 ```java
 Authentication authentication =
         SecurityContextHolder.getContext().getAuthentication();
 ```
 
-`SecurityContextHolder` mặc định dựa trên `ThreadLocal`. Một Reactive pipeline có thể chuyển scheduler hoặc tiếp tục chạy trên thread khác sau một thao tác bất đồng bộ. Nếu code trong WebFlux phụ thuộc vào ThreadLocal này để lấy danh tính, kết quả có thể là `null` hoặc context không tương ứng với subscriber hiện tại.
+`SecurityContextHolder` relies on `ThreadLocal` by default. A Reactive pipeline may switch schedulers or resume on another thread after an asynchronous operation. If WebFlux code depends on this ThreadLocal to read identity, the result may be `null` or a context not matching the current subscriber.
 
-Với WebFlux, dùng **Reactor Context**:
+With WebFlux, use **Reactor Context**:
 
 ```java
 import org.springframework.security.core.Authentication;
@@ -69,9 +69,9 @@ public Mono<String> currentUsername() {
 }
 ```
 
-`ReactiveSecurityContextHolder.getContext()` trả về `Mono<SecurityContext>`. Không nên gọi `.block()` trong handler đang xử lý request reactive để lấy Authentication, vì blocking phá vỡ mô hình bất đồng bộ và có thể gây lỗi trên non-blocking event loop.
+`ReactiveSecurityContextHolder.getContext()` returns `Mono<SecurityContext>`. Never call `.block()` inside a handler processing a reactive request to fetch Authentication, because blocking breaks the asynchronous model and can cause errors on the non-blocking event loop.
 
-Trong controller, bạn cũng có thể khai báo:
+In a controller, you can also declare:
 
 ```java
 @GetMapping("/api/current")
@@ -80,7 +80,7 @@ Mono<String> current(Mono<Principal> principal) {
 }
 ```
 
-Spring WebFlux giải quyết `Mono<Principal>` từ request hiện tại. Nếu cần authorities, `Authentication` triển khai `Principal` nên có thể cast sau khi request được Spring Security xác thực:
+Spring WebFlux resolves `Mono<Principal>` from the current request. If authorities are needed, `Authentication` implements `Principal` so it can be cast after Spring Security authenticates the request:
 
 ```java
 @GetMapping("/api/authorities")
@@ -93,13 +93,13 @@ Mono<List<String>> authorities(Mono<Principal> principal) {
 }
 ```
 
-Đối với một endpoint có thể cho anonymous truy cập, `exchange.getPrincipal()` hoặc `Mono<Principal>` có thể rỗng tùy cơ chế bảo mật. Đừng ép `block()` hoặc mặc định mọi request đều có danh tính đã đăng nhập. Khi cần bắt buộc người dùng xác thực, hãy cấu hình `authenticated()` ở security chain trước, rồi viết test cho cả nhánh được phép và bị từ chối.
+For an endpoint that allows anonymous access, `exchange.getPrincipal()` or `Mono<Principal>` may be empty depending on the security mechanism. Never force `block()` or assume every request has a logged-in identity. When authentication is mandatory, configure `authenticated()` in the security chain first, then write tests for both allowed and denied branches.
 
-## 3. Tạo ứng dụng Reactive mẫu để quan sát Authentication
+## 3. Creating a Sample Reactive App to Observe Authentication
 
-Ví dụ dùng Java 17+, Spring Boot 3.x, Spring Security 6.x, dependency `spring-boot-starter-webflux`, `spring-boot-starter-security`, `spring-boot-starter-test` và `spring-security-test`. Chạy như một **ứng dụng WebFlux thuần** (không thêm `spring-boot-starter-web` chỉ vì các ví dụ Servlet). Các class dưới đây có thể đặt cùng package, mỗi public class ở một file Java.
+Examples use Java 17+, Spring Boot 3.x, Spring Security 6.x, and dependencies `spring-boot-starter-webflux`, `spring-boot-starter-security`, `spring-boot-starter-test`, and `spring-security-test`. Run as a **pure WebFlux application** (do not add `spring-boot-starter-web` just because of Servlet examples). The classes below can live in the same package, each public class in its own Java file.
 
-### 3.1. Application và SecurityWebFilterChain
+### 3.1. Application and SecurityWebFilterChain
 
 ```java
 import org.springframework.boot.SpringApplication;
@@ -152,11 +152,11 @@ class ReactiveIdentitySecurityConfig {
 }
 ```
 
-`httpBasic()` trong ví dụ giúp nhánh chưa xác thực với endpoint `/api/**` trả `401 Unauthorized` trong test. Nếu ứng dụng thực dùng form login, OAuth2 Login hoặc API bearer token, entry point và mã HTTP có thể khác; hãy assert theo security chain được cấu hình. Tài khoản với `{noop}` ở đây chỉ để cấu hình chạy trong môi trường học tập. Ứng dụng thật cần password encoder, nguồn danh tính và cơ chế xác thực phù hợp.
+`httpBasic()` in this example makes the unauthenticated branch for `/api/**` endpoints return `401 Unauthorized` in tests. If the real app uses form login, OAuth2 Login, or a bearer token API, the entry point and HTTP status code may differ; assert according to the configured security chain. The `{noop}` account here is strictly for running in a learning environment. Real applications need a proper password encoder, identity source, and authentication mechanism.
 
-### 3.2. Controller trả chính danh tính mà nó quan sát
+### 3.2. Controller Returning the Exact Identity It Observes
 
-Để kiểm chứng kết quả rõ ràng, controller trả các trường tên, loại Authentication, loại principal và authorities đã sắp xếp. Trong sản phẩm thật, endpoint kiểm tra danh tính không cần trả toàn bộ nội dung này; các trường chỉ nhằm mục đích học và test.
+To verify results clearly, the controller returns the name, Authentication type, principal type, and sorted authorities. In production, an identity endpoint does not need to expose all of these internal details; these fields are strictly for learning and testing.
 
 ```java
 import java.security.Principal;
@@ -214,17 +214,17 @@ class ReactiveIdentityController {
 }
 ```
 
-Ba đường lấy principal có trách nhiệm khác nhau:
+The three ways of retrieving the principal have distinct responsibilities:
 
-- `Mono<Principal>` phù hợp khi handler muốn đọc principal theo HTTP request hiện tại. Ta cast sang `Authentication` để kiểm tra authorities.
-- `@AuthenticationPrincipal UserDetails` thích hợp khi security principal được biết chắc là `UserDetails`, chẳng hạn sau username/password authentication. Nó không phù hợp nếu request đang mang principal `Jwt` hoặc `OidcUser`; lúc đó cần đúng kiểu.
-- `ReactiveSecurityContextHolder.getContext()` phù hợp cho code service nằm sâu trong pipeline, khi không có method argument resolver của controller.
+- `Mono<Principal>` works well when the handler wants to read the principal for the current HTTP request. We cast to `Authentication` to inspect authorities.
+- `@AuthenticationPrincipal UserDetails` is suitable when the security principal is known to be `UserDetails`, such as after username/password authentication. It is unsuitable if the request carries a `Jwt` or `OidcUser` principal; in that case use the matching type.
+- `ReactiveSecurityContextHolder.getContext()` works for service code deep inside the pipeline, where controller method argument resolvers are unavailable.
 
-**Điểm quan sát cần kiểm tra:** nếu request được gắn mock user “alice” với `ROLE_USER`, `/api/identity` phải trả `name=alice`, principal type `User` và authorities chứa `ROLE_USER`. Điều đó chứng minh handler thực sự nhận đúng object/roles đã được đặt trong Reactive security context.
+**Observation point to verify:** if the request carries mock user "alice" with `ROLE_USER`, `/api/identity` must return `name=alice`, principal type `User`, and authorities containing `ROLE_USER`. That proves the handler actually received the expected object/roles placed in the Reactive security context.
 
-## 4. Dựng WebTestClient đúng cách
+## 4. Building WebTestClient Properly
 
-`WebTestClient` có thể bind trực tiếp tới application context, không cần mở một HTTP port thật. Để tích hợp Spring Security Test, áp dụng `springSecurity()`:
+`WebTestClient` can bind directly to the application context without opening a real HTTP port. To integrate Spring Security Test, apply `springSecurity()`:
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -253,21 +253,21 @@ class ReactiveIdentityWebTest {
                 .build();
     }
 
-    // Các @Test bên dưới được đặt trong lớp này.
+    // The @Test methods below are placed inside this class.
 }
 ```
 
-`bindToApplicationContext(...)` dùng các WebFlux components đã đăng ký trong context, bao gồm `SecurityWebFilterChain` và controller. `springSecurity()` gắn hỗ trợ test cho Reactive security context; nếu thiếu bước này, một số mutator của `spring-security-test` có thể không tác động như mong đợi lên request.
+`bindToApplicationContext(...)` uses the WebFlux components registered in the context, including `SecurityWebFilterChain` and controllers. `springSecurity()` hooks test support for Reactive security context; without this step, some `spring-security-test` mutators may not affect the request as expected.
 
-Một cách khác là dùng `@AutoConfigureWebTestClient` của Spring Boot trong `@SpringBootTest` WebFlux. Trong bài này, cách bind thủ công giúp nhìn rõ điểm tích hợp. Không trộn `MockMvc` của Servlet với `SecurityWebFilterChain` của WebFlux.
+Another option is using Spring Boot's `@AutoConfigureWebTestClient` in a WebFlux `@SpringBootTest`. In this lesson, manual binding makes the integration point explicit. Never mix Servlet's `MockMvc` with WebFlux's `SecurityWebFilterChain`.
 
-**Không mặc định `WebTestClient.bindToController(controller)` đã có bảo vệ Spring Security của ứng dụng.** Khi chỉ bind trực tiếp một controller không gắn application context/filter chain, các assertion 401/403 có thể không có ý nghĩa bảo mật. Dùng bind-to-context như trên hoặc cấu hình riêng security WebFilters/handler phù hợp khi cố ý làm slice test.
+**Never assume `WebTestClient.bindToController(controller)` already includes the application's Spring Security protection.** When binding a single controller directly without the application context/filter chain, 401/403 assertions may have no security meaning. Use bind-to-context as above or explicitly configure matching security WebFilters/handlers when writing a slice test intentionally.
 
-## 5. Test người dùng và authorities bằng `mockUser()`
+## 5. Testing Users and Authorities with `mockUser()`
 
-`SecurityMockServerConfigurers.mockUser()` gắn một `UsernamePasswordAuthenticationToken` thử nghiệm vào request. Dù tên là “mockUser”, test vẫn có thể quan sát chính xác principal mà handler nhận được.
+`SecurityMockServerConfigurers.mockUser()` attaches a test `UsernamePasswordAuthenticationToken` to the request. Despite the name "mockUser", the test can observe the exact principal received by the handler.
 
-Đặt các ví dụ `@Test` sau **bên trong `ReactiveIdentityWebTest`**:
+Place the following `@Test` examples **inside `ReactiveIdentityWebTest`**:
 
 ```java
 import static org.springframework.security.test.web.reactive.server
@@ -311,9 +311,9 @@ void reactiveContextContainsSameCurrentUsername() {
 }
 ```
 
-Tại test đầu, `roles("USER")` chuyển thành authority `ROLE_USER`. Test thứ hai dùng `@AuthenticationPrincipal UserDetails`, còn test thứ ba đi qua `ReactiveSecurityContextHolder`. Nếu cả ba đều trả đúng “alice” thì bạn đã kiểm tra ba cách truy xuất identity trong **cùng một security setup**.
+In the first test, `roles("USER")` converts to authority `ROLE_USER`. The second test uses `@AuthenticationPrincipal UserDetails`, and the third goes through `ReactiveSecurityContextHolder`. If all three return "alice", you have verified three ways of retrieving identity within **the same security setup**.
 
-Đổi thành `.roles("ADMIN")` sẽ tạo authority `ROLE_ADMIN`; nếu cần một quyền tùy ý như `inventory:read` hoặc `SCOPE_reports.read`, dùng:
+Changing to `.roles("ADMIN")` creates authority `ROLE_ADMIN`; if you need an arbitrary permission like `inventory:read` or `SCOPE_reports.read`, use:
 
 ```java
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -329,11 +329,11 @@ client.mutateWith(mockUser("alice").authorities(
         .isEqualTo("SCOPE_reports.read");
 ```
 
-**Không lẫn `hasRole` với `hasAuthority`:** Rule `hasRole("ADMIN")` kiểm tra `ROLE_ADMIN`; truyền một authority `ADMIN` không tự động được coi là `ROLE_ADMIN`. Khi test JWT/resource server, scope thường có tiền tố `SCOPE_`, không phải `ROLE_`, trừ khi ứng dụng đã cấu hình converter tùy chỉnh.
+**Do not confuse `hasRole` with `hasAuthority`:** `hasRole("ADMIN")` checks `ROLE_ADMIN`; passing an authority `"ADMIN"` is not automatically treated as `ROLE_ADMIN`. When testing JWT/resource servers, scopes usually have the `SCOPE_` prefix rather than `ROLE_`, unless the application configures a custom converter.
 
-### Phân biệt chưa xác thực, thiếu quyền và được phép
+### Distinguishing Unauthenticated, Insufficient Permission, and Allowed
 
-Với cấu hình `httpBasic()` và `/api/**` ở mục 3:
+With the `httpBasic()` and `/api/**` setup from section 3:
 
 ```java
 @Test
@@ -365,19 +365,19 @@ void authenticatedAdmin_isAllowedAndObserved() {
 }
 ```
 
-Đây là ba bằng chứng khác nhau:
+These are three distinct pieces of evidence:
 
-1. **401**: security chain yêu cầu xác thực nhưng request chưa cung cấp danh tính.
-2. **403**: đã có danh tính xác thực nhưng thiếu `ROLE_ADMIN` để vào endpoint.
-3. **200**: đủ quyền; controller còn quan sát đúng tên người được phép.
+1. **401**: the security chain requires authentication, yet the request provided no identity.
+2. **403**: an authenticated identity exists, yet it lacks `ROLE_ADMIN` to enter the endpoint.
+3. **200**: permissions suffice; the controller also observes the exact allowed user's name.
 
-Trong ứng dụng có `formLogin()`, OAuth2 Login hoặc custom entry point, request chưa xác thực có thể được redirect tới trang login thay vì trả 401. Hãy giữ assertion tương ứng với cấu hình test, không áp một mã status mặc định cho mọi security chain.
+In applications with `formLogin()`, OAuth2 Login, or custom entry points, unauthenticated requests may redirect to a login page instead of returning 401. Keep assertions aligned with the test configuration rather than forcing one default status code onto every security chain.
 
-## 6. Custom principal với `mockAuthentication()`
+## 6. Custom Principal with `mockAuthentication()`
 
-Ứng dụng thực đôi khi có principal do chính mình định nghĩa, chứa thông tin như tenant, account ID hoặc tên hiển thị. Test chỉ dùng `mockUser()` không kiểm chứng được việc handler nhận đúng kiểu principal đó. `mockAuthentication()` cho phép gắn một `Authentication` đã tạo trước vào request.
+Real applications sometimes define custom principals holding details like tenant, account ID, or display name. Tests using only `mockUser()` cannot verify that the handler receives that specific principal type. `mockAuthentication()` allows attaching a pre-built `Authentication` to the request.
 
-Định nghĩa một principal nhỏ:
+Define a small principal:
 
 ```java
 import java.security.Principal;
@@ -391,7 +391,7 @@ record MemberPrincipal(String name, String tenant)
 }
 ```
 
-Controller có thể đọc custom principal qua `@AuthenticationPrincipal`:
+The controller can read the custom principal via `@AuthenticationPrincipal`:
 
 ```java
 @GetMapping("/api/tenant")
@@ -400,7 +400,7 @@ Mono<String> tenant(@AuthenticationPrincipal MemberPrincipal member) {
 }
 ```
 
-Thêm endpoint này vào `ReactiveIdentityController` ở mục 3 trước khi chạy test. Sau đó tạo authentication test:
+Add this endpoint to `ReactiveIdentityController` in section 3 before running the test. Then construct the test authentication:
 
 ```java
 import java.util.List;
@@ -442,28 +442,28 @@ void customPrincipal_isVisibleToReactiveHandler() {
 }
 ```
 
-Constructor `UsernamePasswordAuthenticationToken(principal, credentials, authorities)` tạo token đã xác thực, nên authorization filter có thể kiểm tra roles. Vì `MemberPrincipal` triển khai `Principal#getName()`, `authentication.getName()` trả về “mai”, còn `authentication.getPrincipal()` vẫn là object `MemberPrincipal` đầy đủ thông tin tenant.
+The `UsernamePasswordAuthenticationToken(principal, credentials, authorities)` constructor creates an authenticated token, so the authorization filter can check roles. Since `MemberPrincipal` implements `Principal#getName()`, `authentication.getName()` returns "mai", while `authentication.getPrincipal()` remains the `MemberPrincipal` object with full tenant details.
 
-**Điểm cần tránh:** dùng `@AuthenticationPrincipal MemberPrincipal` cho route mà test lại gắn `mockUser()`. Principal của `mockUser()` là `UserDetails`, không phải `MemberPrincipal`; đối số có thể không được resolve theo kiểu mong muốn. Test phải gắn đúng loại danh tính mà ứng dụng thực sử dụng.
+**Pitfall to avoid:** using `@AuthenticationPrincipal MemberPrincipal` on a route while the test attaches `mockUser()`. The principal from `mockUser()` is `UserDetails`, not `MemberPrincipal`; the argument may fail to resolve to the expected type. Tests must attach the exact identity type used by the real application.
 
-Nếu cần bảo đảm không trộn danh tính giữa các tenant, thêm các test với `MemberPrincipal("mai","tenant-blue")` và `MemberPrincipal("mai","tenant-red")` trên **các request độc lập**, rồi assert response từng request. Đừng lưu principal vào static field hoặc `ThreadLocal` toàn cục.
+To guarantee tenants are never mixed, add tests with `MemberPrincipal("mai","tenant-blue")` and `MemberPrincipal("mai","tenant-red")` on **independent requests**, and assert each request's response. Never store principals in static fields or global `ThreadLocal`s.
 
-## 7. JWT, OAuth2 và OIDC: cùng một handler có thể thấy các principal khác nhau
+## 7. JWT, OAuth2, and OIDC: One Handler Can See Different Principals
 
-Một REST API WebFlux có thể xác thực bằng JWT hoặc opaque bearer token; một giao diện WebFlux khác có thể đăng nhập OAuth2/OIDC. Các test helpers của `spring-security-test` giúp tạo **các loại authentication khác nhau** mà không cần gọi Identity Provider.
+A WebFlux REST API may authenticate with JWT or opaque bearer tokens; another WebFlux UI may use OAuth2/OIDC login. `spring-security-test` helpers construct **different authentication types** without calling an Identity Provider.
 
-| Test mutator | Authentication thường được tạo | Principal thường thấy | Có kiểm tra credential/token thật? |
+| Test Mutator | Typical Authentication Created | Typical Principal Seen | Verifies Real Credentials/Token? |
 | --- | --- | --- | --- |
-| `mockUser("alice")` | `UsernamePasswordAuthenticationToken` | `UserDetails` | Không kiểm tra mật khẩu |
-| `mockAuthentication(auth)` | Chính `Authentication` được cung cấp | Theo đối tượng test truyền vào | Không, trừ khi test tự gọi cơ chế kiểm tra |
-| `mockJwt()` | `JwtAuthenticationToken` | `Jwt` | Không decode hoặc xác minh chữ ký |
-| `mockOpaqueToken()` | `BearerTokenAuthentication` | `OAuth2AuthenticatedPrincipal` | Không introspect token thật |
-| `mockOAuth2Login()` | `OAuth2AuthenticationToken` | `OAuth2User` | Không chạy redirect/token exchange |
-| `mockOidcLogin()` | `OAuth2AuthenticationToken` | `OidcUser` | Không xác minh ID token/nonce/issuer |
+| `mockUser("alice")` | `UsernamePasswordAuthenticationToken` | `UserDetails` | Does not verify password |
+| `mockAuthentication(auth)` | The exact `Authentication` provided | Whatever the test passes in | No, unless test invokes verification itself |
+| `mockJwt()` | `JwtAuthenticationToken` | `Jwt` | Does not decode or verify signature |
+| `mockOpaqueToken()` | `BearerTokenAuthentication` | `OAuth2AuthenticatedPrincipal` | Does not introspect a real token |
+| `mockOAuth2Login()` | `OAuth2AuthenticationToken` | `OAuth2User` | Does not run redirect/token exchange |
+| `mockOidcLogin()` | `OAuth2AuthenticationToken` | `OidcUser` | Does not verify ID token/nonce/issuer |
 
-### 7.1. Quan sát `JwtAuthenticationToken` và scope
+### 7.1. Observing `JwtAuthenticationToken` and Scopes
 
-`mockJwt()` tạo `JwtAuthenticationToken` cho request. Ta chủ động đặt subject và authority để kiểm tra handler:
+`mockJwt()` creates a `JwtAuthenticationToken` for the request. We explicitly set subject and authorities to verify the handler:
 
 ```java
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -494,13 +494,13 @@ void jwtPrincipalAndScope_areVisibleToHandler() {
 }
 ```
 
-Ở test này, `.authorities(...)` chỉ định quyền trực tiếp. Nó **không chứng minh `JwtGrantedAuthoritiesConverter` trong production đã đọc claim `scope` và sinh đúng authority**. Muốn kiểm chứng converter thật và filter đọc bearer header, hãy gửi `Authorization: Bearer token` đến WebFlux Resource Server với `ReactiveJwtDecoder` được mock, rồi kiểm tra decoder được gọi và kết quả 200/403. Muốn kiểm chứng chữ ký, `exp` hoặc issuer, cần test `ReactiveJwtDecoder` thật với khóa và validators phù hợp.
+In this test, `.authorities(...)` specifies permissions directly. It **does not prove that production's `JwtGrantedAuthoritiesConverter` read the `scope` claim and generated the right authority**. To verify the real converter and the filter reading bearer headers, send `Authorization: Bearer token` to the WebFlux Resource Server with a mocked `ReactiveJwtDecoder`, then verify the decoder was called and check 200/403 outcomes. To verify signature, `exp`, or issuer, test the real `ReactiveJwtDecoder` with appropriate keys and validators.
 
-Nếu ứng dụng dùng claim `roles` tùy chỉnh, test `mockJwt().authorities(...)` giúp kiểm tra rule sau conversion; test tích hợp cho converter phải kiểm tra riêng claims được ánh xạ thành authorities theo quy tắc ứng dụng.
+If the application uses a custom `roles` claim, `mockJwt().authorities(...)` helps test post-conversion rules; integration tests for the converter must separately verify claims map to authorities per application rules.
 
-### 7.2. Quan sát OIDC principal
+### 7.2. Observing an OIDC Principal
 
-Trong ứng dụng WebFlux hỗ trợ OAuth2 Login, có thể dùng `mockOidcLogin()`:
+In a WebFlux application supporting OAuth2 Login, you can use `mockOidcLogin()`:
 
 ```java
 import static org.springframework.security.test.web.reactive.server
@@ -524,25 +524,25 @@ void oidcUser_isObservedAsOAuth2Authentication() {
 }
 ```
 
-Với OIDC, `getName()` thường dựa trên subject của ID token theo cấu hình principal; nếu hệ thống dùng một name attribute tùy chỉnh, test phải assert theo contract đó. `OidcUser` còn có `getIdToken()` và claims. Nếu controller cần principal kiểu `OidcUser` qua `@AuthenticationPrincipal`, dùng helper tương ứng thay vì `mockUser()`.
+With OIDC, `getName()` typically uses the ID token's subject according to principal configuration; if the system uses a custom name attribute, the test must assert against that contract. `OidcUser` also exposes `getIdToken()` and claims. If a controller expects an `OidcUser` principal via `@AuthenticationPrincipal`, use the corresponding helper instead of `mockUser()`.
 
-`mockOAuth2Login()` phục vụ danh tính `OAuth2User`; `mockOpaqueToken()` phục vụ principal từ introspection. Mỗi helper thay đổi loại authentication mà handler nhìn thấy. Hãy chọn helper theo **stack và cơ chế xác thực thật** của endpoint, thay vì chỉ tìm cách khiến response trả 200.
+`mockOAuth2Login()` serves `OAuth2User` identities; `mockOpaqueToken()` serves principals from introspection. Each helper changes the authentication type the handler sees. Choose the helper matching the endpoint's **real stack and authentication mechanism**, rather than simply looking for a way to make the response return 200.
 
-### 7.3. Khi cần kiểm thử luồng bearer hoặc OAuth2 Login thực
+### 7.3. When You Need to Test Real Bearer or OAuth2 Login Flows
 
-Một test với `mockJwt()` không gửi bearer header hay gọi decoder. Một test với `mockOidcLogin()` cũng không thực hiện redirect sang IdP hoặc xác thực callback. Các phép thử đó hữu ích để kiểm tra **hành vi của handler khi đã có identity**.
+A test with `mockJwt()` does not send a bearer header or call the decoder. A test with `mockOidcLogin()` likewise does not redirect to an IdP or validate a callback. Those tests are useful for verifying **handler behavior once an identity is present**.
 
-Để mở rộng:
+To expand coverage:
 
-- **Reactive JWT Resource Server:** gửi header Bearer thật qua `WebTestClient`, mock `ReactiveJwtDecoder.decode(rawToken)` để kiểm tra filter/provider/claim converter; bổ sung test decoder thật cho chữ ký/validation.
-- **Reactive opaque resource server:** mock `ReactiveOpaqueTokenIntrospector.introspect(rawToken)` với `Mono<OAuth2AuthenticatedPrincipal>`; assert 401/403/200 và verify token được đưa tới introspector.
-- **OAuth2/OIDC Login:** kiểm tra redirect, state/session/cookie, authorization callback, token exchange và ID token verification bằng provider giả lập khi cần kiểm chứng toàn bộ luồng.
+- **Reactive JWT Resource Server:** send a real Bearer header via `WebTestClient`, mock `ReactiveJwtDecoder.decode(rawToken)` to verify filter/provider/claim converter; add real-decoder tests for signature/validation.
+- **Reactive opaque resource server:** mock `ReactiveOpaqueTokenIntrospector.introspect(rawToken)` with `Mono<OAuth2AuthenticatedPrincipal>`; assert 401/403/200 and verify the token reaches the introspector.
+- **OAuth2/OIDC Login:** test redirect, state/session/cookie, authorization callback, token exchange, and ID token verification with a mock provider when verifying the full flow.
 
-Mỗi lớp test trả lời một câu hỏi khác nhau. Không dùng shortcut principal để khẳng định bạn đã kiểm tra bước authentication bên ngoài.
+Each test layer answers a different question. Never use a principal shortcut to claim you tested external authentication steps.
 
-## 8. Test `ReactiveSecurityContextHolder` ở tầng service bằng StepVerifier
+## 8. Testing `ReactiveSecurityContextHolder` at the Service Layer with StepVerifier
 
-Không phải mọi logic đều nằm trong handler. Một service Reactive có thể đọc security context để gắn tên người dùng vào audit record hoặc lọc dữ liệu theo danh tính. Có thể test riêng service đó mà không cần HTTP.
+Not all logic resides in handlers. A Reactive service may read the security context to attach the username to an audit record or filter data by identity. You can test that service separately without HTTP.
 
 ```java
 import org.springframework.security.core.Authentication;
@@ -558,7 +558,7 @@ class ReactiveCurrentUserService {
 }
 ```
 
-Dùng `StepVerifier` và đặt `Authentication` vào Reactor Context khi subscribe:
+Use `StepVerifier` and put `Authentication` into Reactor Context upon subscription:
 
 ```java
 import java.util.List;
@@ -600,13 +600,13 @@ class ReactiveCurrentUserServiceTest {
 }
 ```
 
-`ReactiveSecurityContextHolder.withAuthentication(alice)` tạo Reactor `Context` dùng cho subscriber tương ứng. `contextWrite(...)` đặt context ở ranh giới subscription; `currentName()` đọc lại nó trong luồng. Nếu không có security context, `getContext()` trả `Mono.empty()`, nên test thứ hai hoàn thành mà không phát ra username.
+`ReactiveSecurityContextHolder.withAuthentication(alice)` creates the Reactor `Context` for the corresponding subscriber. `contextWrite(...)` sets the context at the subscription boundary; `currentName()` reads it downstream in the flow. Without a security context, `getContext()` returns `Mono.empty()`, so the second test completes without emitting a username.
 
-Không cần đưa Spring Test, `WebTestClient` hoặc `@WithMockUser` vào test thuần service này. Đối với logic cần HTTP request và authorization filter, quay lại `WebTestClient`. Cũng không nên đặt test context vào một biến static toàn cục: Reactor Context có phạm vi subscriber, rất thích hợp kiểm tra nhiều request đồng thời mà không trộn danh tính.
+There is no need to bring Spring Test, `WebTestClient`, or `@WithMockUser` into this pure service test. For logic requiring HTTP requests and authorization filters, return to `WebTestClient`. Never put test context into a global static variable: Reactor Context is subscriber-scoped, ideal for testing concurrent requests without mixing identities.
 
-### Điều gì xảy ra khi đổi scheduler?
+### What Happens When Switching Schedulers?
 
-Trong Reactor, operators hoạt động với `Context` của subscription. Một pipeline dùng `publishOn(...)` vẫn có thể truy cập Reactor Context qua các toán tử đúng cách:
+In Reactor, operators work with the subscription's `Context`. A pipeline using `publishOn(...)` can still access Reactor Context across operators properly:
 
 ```java
 Mono<String> name = ReactiveSecurityContextHolder.getContext()
@@ -614,11 +614,11 @@ Mono<String> name = ReactiveSecurityContextHolder.getContext()
         .map(ctx -> ctx.getAuthentication().getName());
 ```
 
-Điểm quan trọng không phải “mọi thread đều có `SecurityContextHolder`”, mà là **Reactor subscription mang Context qua pipeline**. Với các API tự khởi tạo thread, callback nằm ngoài chain hoặc thư viện không hỗ trợ context propagation, cần đánh giá riêng. Không chuyển `SecurityContext` qua một biến toàn cục để chữa lỗi mất context.
+The key point is not "every thread has `SecurityContextHolder`", but **the Reactor subscription carries Context through the pipeline**. For APIs that spawn threads manually, callbacks outside the chain, or libraries lacking context propagation support, evaluate separately. Never move `SecurityContext` into a global variable to work around a lost context bug.
 
-## 9. Phân quyền ở method level và những assertion có ý nghĩa
+## 9. Method-Level Authorization and Meaningful Assertions
 
-Ngoài `authorizeExchange(...)`, WebFlux có thể dùng Reactive method security:
+In addition to `authorizeExchange(...)`, WebFlux can use Reactive method security:
 
 ```java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -634,7 +634,7 @@ class ReactiveReportService {
 }
 ```
 
-Để annotation thật sự được áp dụng, cần bật `@EnableReactiveMethodSecurity` trong configuration và gọi method qua Spring bean proxy, không tạo service bằng `new ReactiveReportService()` trong test controller. Với ví dụ này, muốn kiểm chứng route được phép:
+For the annotation to take effect, enable `@EnableReactiveMethodSecurity` in configuration and invoke the method through the Spring bean proxy—do not instantiate the service with `new ReactiveReportService()` in a test controller. With this example, to verify the allowed route:
 
 ```java
 client.mutateWith(mockJwt().authorities(
@@ -645,69 +645,69 @@ client.mutateWith(mockJwt().authorities(
         .expectStatus().isOk();
 ```
 
-Đoạn trên giả định đã có controller `GET /api/reports` gọi bean `ReactiveReportService.readReport()` và cấu hình method security. Cần viết thêm test thiếu `SCOPE_reports.read` trả 403 để chứng minh annotation đang hoạt động.
+The snippet above assumes a `GET /api/reports` controller calling the `ReactiveReportService.readReport()` bean and method security configuration already exist. Add a test lacking `SCOPE_reports.read` returning 403 to prove the annotation is active.
 
-Nếu test chỉ assert `/api/identity` trả 200 với JWT, nó không bảo đảm method security đã kiểm tra scope. Ngược lại, nếu test chỉ assert 403, có thể request bị chặn ngay ở HTTP chain mà chưa chạm vào method security. Hãy định nghĩa route sao cho HTTP chỉ cần `authenticated()`, rồi để `@PreAuthorize` quyết định permission; khi đó test 200/403 mới quan sát đúng tầng phương thức.
+If a test only asserts `/api/identity` returns 200 with a JWT, it does not guarantee method security checked the scope. Conversely, if a test only asserts 403, the request might have been blocked at the HTTP chain without reaching method security. Define the route so HTTP requires only `authenticated()`, letting `@PreAuthorize` decide permission; then 200/403 tests accurately observe the method layer.
 
-## 10. Những sai lầm khiến test Reactive “đúng trạng thái, sai danh tính”
+## 10. Mistakes That Make Reactive Tests "Right Status, Wrong Identity"
 
-**1. Chỉ kiểm tra `200 OK`.** Endpoint có thể thành công với principal ngoài ý muốn. Trả hoặc kiểm tra thông tin nội bộ ở handler test: name, principal type và authority strings; assert những thuộc tính thật sự là contract.
+**1. Checking only `200 OK`.** The endpoint may succeed with an unintended principal. Return or inspect internal details in handler tests: name, principal type, and authority strings; assert the attributes that form the actual contract.
 
-**2. Lấy `SecurityContextHolder` trong code reactive.** ThreadLocal không phải nguồn chính cho security context của subscriber. Ưu tiên `Mono<Principal>`, `@AuthenticationPrincipal`, `ReactiveSecurityContextHolder` và Reactor Context.
+**2. Reading `SecurityContextHolder` in reactive code.** ThreadLocal is not the primary source of a subscriber's security context. Prefer `Mono<Principal>`, `@AuthenticationPrincipal`, `ReactiveSecurityContextHolder`, and Reactor Context.
 
-**3. Không `apply(springSecurity())` khi bind WebTestClient thủ công.** Mutator có thể không ảnh hưởng request nếu mock security infrastructure chưa được tích hợp. Kiểm tra client setup, security filters và kết quả trực tiếp trên handler.
+**3. Not calling `apply(springSecurity())` when manually binding WebTestClient.** Mutators may have no effect on requests if mock security infrastructure is not integrated. Inspect client setup, security filters, and direct handler outcomes.
 
-**4. Dùng `bindToController` để tuyên bố đã thử Spring Security filter chain.** Binding controller trần không tự tái hiện security configuration của toàn ứng dụng. Với test authorization, dùng application context có `SecurityWebFilterChain` phù hợp.
+**4. Using `bindToController` and claiming the Spring Security filter chain was tested.** Bare controller binding does not reproduce the entire application's security configuration. For authorization tests, use an application context with the appropriate `SecurityWebFilterChain`.
 
-**5. Sử dụng sai loại principal.** `mockUser()` thường cung cấp `UserDetails`; `mockJwt()` cung cấp `Jwt`; `mockOidcLogin()` cung cấp `OidcUser`. Một handler yêu cầu `@AuthenticationPrincipal OidcUser` sẽ không nhận cùng loại khi bạn dùng mock user.
+**5. Using the wrong principal type.** `mockUser()` normally supplies `UserDetails`; `mockJwt()` supplies `Jwt`; `mockOidcLogin()` supplies `OidcUser`. A handler expecting `@AuthenticationPrincipal OidcUser` will not receive that type if you use mock user.
 
-**6. Nhầm role, authority và scope.** `roles("ADMIN")` tạo `ROLE_ADMIN`. `hasAuthority("SCOPE_reports.read")` yêu cầu chuỗi đầy đủ này. Một JWT claim `scope` không tự chứng minh converter thật đã chạy nếu test đặt authorities trực tiếp bằng mutator.
+**6. Confusing roles, authorities, and scopes.** `roles("ADMIN")` produces `ROLE_ADMIN`. `hasAuthority("SCOPE_reports.read")` requires that exact full string. A JWT `scope` claim does not prove the real converter ran if the test set authorities directly via the mutator.
 
-**7. Dùng `mockJwt()` để chứng minh bearer filter và chữ ký JWT hoạt động.** Mutator cung cấp authentication thử nghiệm, bỏ qua decoder. Test bearer pipeline bằng HTTP Authorization header + `ReactiveJwtDecoder`; test chữ ký/issuer/expiration bằng decoder thật.
+**7. Using `mockJwt()` to prove the bearer filter and JWT signature work.** The mutator supplies a test authentication, bypassing the decoder. Test the bearer pipeline with an HTTP Authorization header + `ReactiveJwtDecoder`; test signature/issuer/expiration with a real decoder.
 
-**8. Gắn identity vào một WebTestClient rồi dùng lại cho test anonymous.** `mutateWith(...)` tạo client dẫn xuất mang identity cho request dùng client đó. Test anonymous phải dùng `client` gốc không mang mock user, hoặc tạo client mới phù hợp.
+**8. Attaching an identity to a WebTestClient and reusing it for anonymous tests.** `mutateWith(...)` creates a derived client carrying the identity for requests on that client. Anonymous tests must use the original `client` without a mock user, or build a fresh clean client.
 
-**9. Gọi `block()` để “nhanh chóng lấy principal”.** Blocking trong request handler Reactive làm giảm tính đúng đắn của pipeline và có thể gây lỗi event-loop. Dùng `Mono.map/flatMap` và assert bằng WebTestClient/StepVerifier.
+**9. Calling `block()` to "quickly grab the principal".** Blocking inside a Reactive request handler undermines pipeline correctness and can cause event-loop errors. Use `Mono.map/flatMap` and assert via WebTestClient/StepVerifier.
 
-**10. Test service không đặt Reactor Context khi subscribe.** `ReactiveSecurityContextHolder.getContext()` sẽ rỗng; assertion thất bại dù service đúng. Dùng `contextWrite(ReactiveSecurityContextHolder.withAuthentication(...))` hoặc test qua HTTP security chain.
+**10. Testing a service without setting Reactor Context on subscription.** `ReactiveSecurityContextHolder.getContext()` will be empty; assertions fail even when the service is correct. Use `contextWrite(ReactiveSecurityContextHolder.withAuthentication(...))` or test through the HTTP security chain.
 
-**11. Đọc danh tính ở ngoài subscription.** Kết quả `ReactiveSecurityContextHolder.getContext()` có ý nghĩa trong pipeline/subscription cụ thể. Đưa nó ra một static singleton hoặc lưu vào thread-local khi assembly có thể dẫn tới sai danh tính ở request khác.
+**11. Reading identity outside subscription.** `ReactiveSecurityContextHolder.getContext()` is meaningful within a specific pipeline/subscription. Pulling it out into a static singleton or saving to thread-local at assembly time can leak wrong identities to other requests.
 
-**12. Bỏ qua HTTP status khi kiểm tra handler.** Nếu request không đủ quyền, handler không được thực thi; một test chỉ quan sát body rỗng mà không assert 401/403 dễ nhầm với publisher trống. Dùng status trước, body/principal sau.
+**12. Ignoring HTTP status when checking handlers.** If a request lacks permission, the handler is not executed; a test observing only an empty body without asserting 401/403 can mistake it for an empty publisher. Check status first, body/principal second.
 
-## 11. Bảng quyết định và checklist kiểm thử
+## 11. Decision Table and Testing Checklist
 
-| Mục tiêu | Helper/thiết lập | Bằng chứng nên assert |
+| Goal | Helper/Setup | Evidence to Assert |
 | --- | --- | --- |
-| Kiểm tra handler thấy username và role | `mockUser("alice").roles("USER")` | `name=alice`, principal `User`, `ROLE_USER` |
-| Kiểm tra principal do ứng dụng định nghĩa | `mockAuthentication(auth)` | Đúng kiểu custom principal và thuộc tính |
-| Kiểm tra handler thấy danh tính JWT | `mockJwt()` | `JwtAuthenticationToken`, subject, authorities |
-| Kiểm tra handler OIDC | `mockOidcLogin()` | `OidcUser` và claims cần dùng |
-| Kiểm tra role ADMIN | `mockUser("root").roles("ADMIN")` | 200; user thường 403 |
-| Kiểm tra request chưa xác thực | Không dùng mutator trên client gốc | 401 hoặc redirect theo entry point |
-| Kiểm tra service Reactive đọc context | `StepVerifier` + `contextWrite(withAuthentication)` | Username phát ra đúng từ subscriber |
-| Kiểm tra bearer token thật được giải mã | Header `Authorization` + decoder/introspector thích hợp | Decoder được gọi, claims chuyển thành authorities |
-| Kiểm tra password/OIDC login thực | Authentication manager hoặc IdP thử nghiệm | Credential/callback/token validation thật |
+| Check handler sees username and role | `mockUser("alice").roles("USER")` | `name=alice`, principal `User`, `ROLE_USER` |
+| Check application-defined principal | `mockAuthentication(auth)` | Exact custom principal type and properties |
+| Check handler sees JWT identity | `mockJwt()` | `JwtAuthenticationToken`, subject, authorities |
+| Check OIDC handler | `mockOidcLogin()` | `OidcUser` and needed claims |
+| Check ADMIN role | `mockUser("root").roles("ADMIN")` | 200; regular user gets 403 |
+| Check unauthenticated request | No mutator on base client | 401 or redirect per entry point |
+| Check Reactive service reading context | `StepVerifier` + `contextWrite(withAuthentication)` | Expected username emitted from subscriber |
+| Check real bearer token decoding | `Authorization` header + suitable decoder/introspector | Decoder invoked, claims converted to authorities |
+| Check real password/OIDC login | Authentication manager or test IdP | Real credential/callback/token validation |
 
-Một test tốt về **Reactive identity** nên trả lời được cả ba câu:
+A good **Reactive identity** test should answer all three questions:
 
-1. Request có vượt qua authorization filter không, và theo điều kiện nào?
-2. Handler hoặc service thấy **ai** (tên và kiểu principal), thấy **quyền nào** (chuỗi `GrantedAuthority` chính xác)?
-3. Authentication đó được **giả lập** cho mục tiêu test hay được tạo qua **cơ chế xác thực thật** đã kiểm tra riêng?
+1. Did the request pass the authorization filter, and under what condition?
+2. **Who** did the handler or service see (name and principal type), and **what permissions** (exact `GrantedAuthority` strings)?
+3. Was that authentication **mocked** for test purposes or created through a **real authentication mechanism** tested separately?
 
-### Bài tập thực hành
+### Practice Exercises
 
-**Bài 1.** Với `mockUser("alice").roles("USER")`, viết test assert cả `/api/identity` và `/api/context-name` trả tên giống nhau. Đổi tên sang “bob” trên request kế tiếp và chứng minh không rò danh tính từ request trước.
+**Exercise 1.** With `mockUser("alice").roles("USER")`, write a test asserting both `/api/identity` and `/api/context-name` return the same name. Change the name to "bob" on the next request and prove no identity leaks from the previous request.
 
-**Bài 2.** Viết một test cho `/api/admin` với authority `ADMIN` và một test với `ROLE_ADMIN`. Giải thích vì sao chỉ test thứ hai thỏa `hasRole("ADMIN")` trong cấu hình mẫu.
+**Exercise 2.** Write one test for `/api/admin` with authority `ADMIN` and one with `ROLE_ADMIN`. Explain why only the second test satisfies `hasRole("ADMIN")` in the sample configuration.
 
-**Bài 3.** Tạo `MemberPrincipal("mai","tenant-blue")` bằng `mockAuthentication()`; viết controller dùng `@AuthenticationPrincipal` để trả tenant, rồi assert tenant đúng. Thử dùng `mockUser("mai")` và quan sát vì sao kiểu principal không phù hợp.
+**Exercise 3.** Create `MemberPrincipal("mai","tenant-blue")` using `mockAuthentication()`; write a controller using `@AuthenticationPrincipal` to return the tenant, and assert the right tenant. Try using `mockUser("mai")` and observe why the principal type does not match.
 
-**Bài 4.** Dùng `mockJwt()` đặt subject `svc-123` và `SCOPE_reports.read`, kiểm tra cả `authenticationType`, `principalType` và authority. Viết một test khác dùng `ReactiveJwtDecoder` mock với bearer header để xác minh điểm khác nhau.
+**Exercise 4.** Use `mockJwt()` to set subject `svc-123` and `SCOPE_reports.read`, verifying `authenticationType`, `principalType`, and authority. Write another test using a mocked `ReactiveJwtDecoder` with a bearer header to verify the difference.
 
-**Bài 5.** Đặt `ReactiveSecurityContextHolder.withAuthentication(alice)` vào `contextWrite(...)` của `StepVerifier`. Thay bằng “bob” ở một subscription thứ hai; cả hai phải cho ra tên riêng, không cần biến static.
+**Exercise 5.** Put `ReactiveSecurityContextHolder.withAuthentication(alice)` into `contextWrite(...)` of `StepVerifier`. Switch to "bob" in a second subscription; both must emit their own name without needing static variables.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Security — Reactive Test Support](https://docs.spring.io/spring-security/reference/reactive/test/index.html)
 - [Spring Security — WebTestClient Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/index.html)
@@ -715,4 +715,4 @@ Một test tốt về **Reactive identity** nên trả lời được cả ba c�
 - [Spring Security — Reactive Security Context](https://docs.spring.io/spring-security/reference/reactive/authentication/index.html)
 - [Spring Framework — WebFlux Controller Method Arguments](https://docs.spring.io/spring-framework/reference/web/webflux/controller/ann-methods/arguments.html)
 
-Trong WebFlux, điều cần chứng minh không chỉ là request được phép truy cập, mà còn là **danh tính được bảo toàn đúng theo Reactor Context đến tận handler**. `WebTestClient` với `springSecurity()` cho phép kiểm tra HTTP authorization và quan sát principal/authorities; `StepVerifier` giúp kiểm tra logic Reactive độc lập. Dùng đúng kiểu `Authentication` thử nghiệm và assert tên, loại principal, chuỗi authorities sẽ giúp phát hiện sớm các lỗi mà assertion status đơn thuần không thể chỉ ra.
+In WebFlux, what must be proven is not only that a request is granted access, but also that **identity is faithfully preserved through Reactor Context all the way to the handler**. `WebTestClient` with `springSecurity()` lets you test HTTP authorization and observe principals/authorities; `StepVerifier` helps test Reactive logic independently. Using the right test `Authentication` type and asserting name, principal type, and authority strings catches bugs early that plain status assertions cannot reveal.

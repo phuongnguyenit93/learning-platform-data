@@ -1,21 +1,21 @@
-# Không phá chu kỳ bằng cách mở toàn bộ module
+# Do Not Break Cycles by Opening All Modules
 
-Khi `ApplicationModules.verify()` phát hiện chu trình phụ thuộc, đổi các module liên quan sang kiểu `OPEN` có thể khiến kiểm tra chu trình không còn báo lỗi. Tuy nhiên, chu trình trong mã nguồn vẫn tồn tại. Spring Modulith loại các open module khỏi thuật toán phát hiện chu trình; đồng thời, kiểu `OPEN` làm lộ các kiểu ở package con và cho phép module khác truy cập phần nội bộ của module đó.
+When `ApplicationModules.verify()` detects a dependency cycle, switching the involved modules to `OPEN` may stop the cycle check from reporting errors. However, the cycle in the source code still exists. Spring Modulith excludes open modules from its cycle detection algorithm; at the same time, `OPEN` exposes types in subpackages and allows other modules to access that module's internals.
 
-Vì vậy, mở toàn bộ module chỉ làm giảm khả năng kiểm soát ranh giới và làm mất một phần giá trị của kiểm tra kiến trúc. Cách xử lý đúng là xác định hướng phụ thuộc nghiệp vụ, loại bỏ quan hệ ngược và thiết kế lại hợp đồng giao tiếp để dependency graph trở thành đồ thị có hướng không chu trình (DAG).
+Therefore, opening all modules only weakens boundary enforcement and forfeits part of the value of architectural verification. The right fix is to determine the business dependency direction, eliminate reverse relationships, and redesign communication contracts so the dependency graph becomes a directed acyclic graph (DAG).
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao `OPEN` module bị loại khỏi cycle detection.
-- Nhận biết khác biệt giữa sửa chu trình và làm cho công cụ không còn phát hiện chu trình.
-- Đánh giá rủi ro khi mở nhiều module hoặc mở toàn bộ module.
-- Chọn hướng phụ thuộc dựa trên quyền sở hữu nghiệp vụ.
-- Dùng API, event contract, dependency inversion hoặc module orchestration để loại bỏ cạnh ngược.
-- Xác minh lại đồ thị sau khi tái cấu trúc.
+- Explain why `OPEN` modules are excluded from cycle detection.
+- Recognize the difference between fixing a cycle and preventing the tool from detecting it.
+- Evaluate the risks of opening multiple modules or opening all modules.
+- Choose dependency directions based on business ownership.
+- Use APIs, event contracts, dependency inversion, or orchestration modules to eliminate reverse edges.
+- Re-verify the graph after refactoring.
 
-## 1. Chu trình là vấn đề kiến trúc cần giải quyết
+## 1. A Cycle Is an Architectural Problem to Solve
 
-Một dependency graph có chu trình khi có thể đi theo các cạnh phụ thuộc và quay lại module ban đầu. Ví dụ:
+A dependency graph has a cycle when you can follow dependency edges and return to the starting module. For example:
 
 ```mermaid
 flowchart LR
@@ -24,19 +24,19 @@ flowchart LR
     catalog --> order
 ```
 
-Đồ thị có ba quan hệ:
+The graph has three relationships:
 
-- `order` cần API của `inventory` để giữ hàng.
-- `inventory` cần API của `catalog` để kiểm tra sản phẩm.
-- `catalog` lại tham chiếu `order` để biết sản phẩm đã được đặt hay chưa.
+- `order` needs `inventory`'s API to reserve stock.
+- `inventory` needs `catalog`'s API to check products.
+- `catalog` references `order` to find out whether a product has been ordered yet.
 
-Ba cạnh tạo thành chu trình `order → inventory → catalog → order`. Các module không còn có thứ tự phụ thuộc rõ ràng. Một thay đổi trong hợp đồng của một module có thể buộc các module còn lại thay đổi theo; việc khởi tạo theo thứ tự phụ thuộc cũng khó xác định.
+The three edges form the cycle `order → inventory → catalog → order`. The modules no longer have a clear dependency order. A change in one module's contract can force the remaining modules to change; dependency-ordered initialization also becomes difficult to determine.
 
-Spring Modulith yêu cầu các module kiểu `CLOSED` không tham gia chu trình. `ApplicationModules.verify()` kiểm tra dependency graph để bảo đảm các quan hệ phụ thuộc ở cấp module tạo thành DAG. Khi có chu trình, lỗi xác minh là tín hiệu cho thấy cần xem lại ranh giới và hướng phụ thuộc.
+Spring Modulith requires `CLOSED` modules not to participate in cycles. `ApplicationModules.verify()` checks the dependency graph to ensure module-level dependencies form a DAG. When a cycle exists, the verification failure is a signal to revisit boundaries and dependency directions.
 
-## 2. `OPEN` thay đổi điều gì trong kiểm tra?
+## 2. What Does `OPEN` Change in Verification?
 
-Bạn có thể khai báo module kiểu `OPEN` trong `package-info.java`:
+You can declare a module as `OPEN` in `package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -45,49 +45,49 @@ Bạn có thể khai báo module kiểu `OPEN` trong `package-info.java`:
 package com.acme.shop.inventory;
 ```
 
-Open module có hai đặc điểm quan trọng:
+An open module has two important characteristics:
 
-1. Các kiểu trong package gốc và package con được đưa vào unnamed named interface, trừ các kiểu đã được gán rõ ràng vào named interface khác. Do đó, module khác có thể truy cập các kiểu nằm trong những package vốn thường được dùng làm nội bộ.
-2. Open module bị loại khỏi thuật toán phát hiện chu trình.
+1. Types in the root package and subpackages are placed into an unnamed named interface, except for types explicitly assigned to another named interface. Consequently, other modules can access types located in packages normally meant to be internal.
+2. Open modules are excluded from the cycle detection algorithm.
 
-Đặc điểm thứ hai là lý do việc đổi tất cả module sang `OPEN` có thể làm cho một bài kiểm tra chu trình không còn báo lỗi. Thuật toán không còn xét các open module như những node cần tham gia kiểm tra chu trình. Việc này không xóa các tham chiếu Java, không thay đổi luồng gọi và cũng không làm cho dependency graph thực tế trở thành DAG.
+The second characteristic is why changing all modules to `OPEN` can stop a cycle check from failing. The algorithm no longer considers open modules as nodes subject to cycle checking. This does not remove Java references, does not change runtime call flows, and does not make the actual dependency graph a DAG.
 
-So sánh hai trạng thái:
+Comparing the two states:
 
-| Trạng thái | Quyền truy cập package | Cycle detection |
+| State | Package access | Cycle detection |
 |---|---|---|
-| `CLOSED` | Chỉ API package gốc và named interface được công khai | Module phải không tham gia chu trình |
-| `OPEN` | Các package con cũng được đưa vào unnamed interface; truy cập nội bộ được mở rộng | Module bị loại khỏi thuật toán phát hiện chu trình |
+| `CLOSED` | Only the root API package and exposed named interfaces | The module must not participate in a cycle |
+| `OPEN` | Subpackages are also placed in the unnamed interface; internal access is broadened | The module is excluded from the cycle detection algorithm |
 
-Nếu cả `order`, `inventory` và `catalog` đều được khai báo `OPEN`, kiểm tra chu trình không còn chứng minh được rằng nhóm module đó tạo thành DAG. Kết quả `verify()` không báo lỗi chu trình trong trường hợp này không thể được xem là bằng chứng chu trình đã được sửa.
+If `order`, `inventory`, and `catalog` are all declared `OPEN`, cycle verification no longer proves that this group of modules forms a DAG. A `verify()` run that reports no cycle errors in this situation cannot be taken as proof that the cycle was fixed.
 
-## 3. Vì sao mở toàn bộ module là một cách xử lý sai?
+## 3. Why Is Opening All Modules the Wrong Fix?
 
-### Mất ranh giới API
+### Loss of API Boundaries
 
-Khi mở module, package `internal`, `persistence`, `repository` hoặc các package triển khai khác cũng được đưa vào unnamed interface nếu không được gán vào named interface riêng. Module tiêu thụ có thể bắt đầu import trực tiếp các lớp triển khai đó.
+When a module is opened, `internal`, `persistence`, `repository`, or other implementation packages are also included in the unnamed interface unless assigned to a separate named interface. Consuming modules can begin importing those implementation classes directly.
 
-Ví dụ, `checkout` có thể phụ thuộc vào `inventory.internal.DefaultStockRepository` thay vì hợp đồng `InventoryManagement`. Khi repository thay đổi, module `checkout` cũng có nguy cơ phải sửa theo. Một chi tiết triển khai đã trở thành phụ thuộc liên module.
+For example, `checkout` might depend on `inventory.internal.DefaultStockRepository` instead of the `InventoryManagement` contract. When the repository changes, the `checkout` module risks needing changes too. An implementation detail has turned into a cross-module dependency.
 
-### Che khuất chu trình
+### Masking Cycles
 
-Nếu các module trong chu trình đều là `OPEN`, chúng bị loại khỏi cycle detection. Bài kiểm tra không còn bảo vệ được quy tắc DAG cho phần đồ thị đó. Chu trình vẫn có thể gây khó khăn khi thay đổi code, tổ chức test, khởi tạo module hoặc xác định quyền sở hữu nghiệp vụ.
+If the modules in a cycle are all `OPEN`, they are excluded from cycle detection. The test no longer protects the DAG rule for that part of the graph. The cycle can still cause friction when changing code, organizing tests, initializing modules, or determining business ownership.
 
-### Làm phụ thuộc mới xuất hiện dễ dàng hơn
+### Making New Dependencies Easier to Introduce
 
-Khi mọi package đều có thể được truy cập, lập trình viên dễ chọn lớp đang có sẵn trong module khác thay vì thiết kế một hợp đồng công khai ổn định. Số lượng tham chiếu chéo có thể tăng dần mà không có ranh giới rõ ràng.
+When every package is accessible, developers are tempted to pick an existing class from another module instead of designing a stable public contract. Cross-references can gradually grow without clear boundaries.
 
-### Làm cho việc đóng module về sau khó hơn
+### Making It Harder to Close Modules Later
 
-Một khi nhiều module đã phụ thuộc vào các package nội bộ của module `OPEN`, chuyển module đó về `CLOSED` có thể tạo ra hàng loạt vi phạm. Nhóm phải tìm và thay thế các tham chiếu nội bộ đã trở thành một phần của codebase.
+Once multiple modules depend on internal packages of an `OPEN` module, switching that module back to `CLOSED` can produce a wave of violations. The team has to locate and replace internal references that have become embedded across the codebase.
 
-Spring Modulith chủ yếu cung cấp `OPEN` để hỗ trợ đưa các codebase cũ vào quá trình modular hóa từng bước. Trong ứng dụng đã có ranh giới module rõ ràng, mở toàn bộ module thường là dấu hiệu cấu trúc package hoặc quyền sở hữu hợp đồng cần được xem xét lại.
+Spring Modulith primarily provides `OPEN` to support migrating legacy codebases into modularization incrementally. In an application that already has clear module boundaries, opening all modules is usually a sign that package structure or contract ownership needs to be re-examined.
 
-## 4. Chọn hướng phụ thuộc theo quyền sở hữu nghiệp vụ
+## 4. Choosing Dependency Direction by Business Ownership
 
-Trước khi sửa code, hãy hỏi module nào có thể tồn tại độc lập và module nào đang sử dụng năng lực của module kia. Hãy để module sở hữu khái niệm nghiệp vụ cung cấp API hoặc event contract cho module tiêu thụ.
+Before editing code, ask which module can exist independently and which module is consuming the other's capability. Let the module owning the business concept provide the API or event contract for consuming modules.
 
-Ví dụ, `catalog` có thể tồn tại mà không cần biết quy trình đặt hàng. `order` cần thông tin và khả năng thay đổi trạng thái sản phẩm để hoàn tất nghiệp vụ đặt hàng. Hướng hợp lý là `order → catalog`.
+For example, `catalog` can exist without knowing the ordering workflow. `order` needs product information and the ability to update product state to complete the ordering business flow. The sensible direction is `order → catalog`.
 
 ```mermaid
 flowchart LR
@@ -95,13 +95,13 @@ flowchart LR
     inventory["inventory"] --> catalog
 ```
 
-Nếu `catalog` cần biết sản phẩm đã được bán, hãy thiết kế thao tác hoặc hợp đồng do `catalog` sở hữu. `order` gọi API đó hoặc phát một sự kiện theo contract của `catalog`. `catalog` không cần import `OrderCompleted` để hiểu quy trình đặt hàng.
+If `catalog` needs to know that a product was sold, design an operation or contract owned by `catalog`. `order` invokes that API or emits an event according to `catalog`'s contract. `catalog` does not need to import `OrderCompleted` to understand the ordering workflow.
 
-## 5. Các cách loại bỏ cạnh ngược
+## 5. Ways to Eliminate Reverse Edges
 
-### Giữ một hướng gọi qua API công khai
+### Keep Calls One-Way Through a Public API
 
-Nếu `order` đã phụ thuộc vào `catalog`, hãy để `order` gọi API của `catalog` khi cần cập nhật trạng thái sản phẩm. `catalog` chỉ cung cấp năng lực nghiệp vụ như `markSold`, không cần biết thao tác đó được kích hoạt bởi use case đặt hàng nào.
+If `order` already depends on `catalog`, let `order` call `catalog`'s API when product status needs updating. `catalog` simply provides a business capability such as `markSold`, without needing to know which ordering use case triggered it.
 
 ```java
 package com.acme.shop.catalog;
@@ -133,13 +133,13 @@ class CompleteOrderService {
 }
 ```
 
-Quan hệ compile-time là `order → catalog`. `catalog` không cần phụ thuộc ngược vào `order` để thực hiện thay đổi trạng thái của sản phẩm.
+The compile-time relationship is `order → catalog`. `catalog` does not need to depend back on `order` to update the product's state.
 
-### Đặt event contract ở module sở hữu khái niệm
+### Place Event Contracts in the Module Owning the Concept
 
-Event cũng tạo ra quan hệ phụ thuộc. Nếu `catalog` import `OrderCompleted` do `order` sở hữu để đăng ký listener, đồ thị có cạnh `catalog → order`. Khi `order` đồng thời gọi API `catalog`, chu trình vẫn tồn tại.
+Events also create dependency relationships. If `catalog` imports `OrderCompleted` owned by `order` to register a listener, the graph has the edge `catalog → order`. When `order` also calls `catalog`'s API, the cycle still exists.
 
-Thay vào đó, hãy để module sở hữu khái niệm sản phẩm định nghĩa event contract hoặc abstraction mà module khác có thể phát. Ví dụ, `catalog` công khai một contract `ProductSold`; `order` phụ thuộc vào contract đó và phát sự kiện phù hợp. Listener trong `catalog` chỉ tham chiếu kiểu contract thuộc chính module `catalog`.
+Instead, let the module owning the product concept define an event contract or abstraction that other modules can emit. For example, `catalog` exposes a `ProductSold` contract; `order` depends on that contract and emits a matching event. The listener in `catalog` only references the contract type belonging to `catalog` itself.
 
 ```java
 package com.acme.shop.catalog;
@@ -170,18 +170,18 @@ class ProductSoldListener {
 
     @ApplicationModuleListener
     void on(ProductSold event) {
-        // Chuyển trạng thái sản phẩm sang SOLD
+        // Transition product status to SOLD
     }
 }
 ```
 
-Trong ví dụ, `order` phụ thuộc vào contract do `catalog` sở hữu. `catalog` không cần tham chiếu kiểu `OrderProductSold` hay package `order`. Event được dispatch theo kiểu contract mà listener chấp nhận. Hãy kiểm tra lại thiết kế event, transaction và publication bằng module integration test.
+In this example, `order` depends on the contract owned by `catalog`. `catalog` does not need to reference the `OrderProductSold` type or the `order` package. The event is dispatched according to the contract type accepted by the listener. Re-verify the event, transaction, and publication design with module integration tests.
 
-### Đảo chiều phụ thuộc bằng port do module tiêu thụ sở hữu
+### Invert Dependencies Using a Port Owned by the Consuming Module
 
-Khi một module cần một năng lực nhưng không nên phụ thuộc compile-time vào module cung cấp implementation, module tiêu thụ có thể định nghĩa port. Module cung cấp implementation sẽ phụ thuộc vào abstraction đó.
+When a module needs a capability but should not have a compile-time dependency on the module providing the implementation, the consuming module can define a port. The implementing module then depends on that abstraction.
 
-Ví dụ, `order` định nghĩa port giữ hàng:
+For example, `order` defines a stock reservation port:
 
 ```java
 package com.acme.shop.order;
@@ -192,7 +192,7 @@ public interface StockReservation {
 }
 ```
 
-Module `inventory` triển khai port:
+The `inventory` module implements the port:
 
 ```java
 package com.acme.shop.inventory;
@@ -205,17 +205,17 @@ class InventoryStockReservation implements StockReservation {
 
     @Override
     public boolean reserve(String sku, int quantity) {
-        // Kiểm tra và giữ hàng trong module inventory
+        // Check and reserve stock inside the inventory module
         return true;
     }
 }
 ```
 
-`OrderService` chỉ phụ thuộc vào interface thuộc module `order`. Quan hệ compile-time đi từ `inventory → order` vì implementation trong `inventory` import port của `order`. Spring có thể inject implementation vào port tại runtime. Cách này phù hợp khi module tiêu thụ thực sự sở hữu abstraction và module cung cấp có thể thực hiện abstraction đó mà không cần biết quy trình gọi.
+`OrderService` only depends on the interface inside the `order` module. The compile-time relationship runs from `inventory → order` because the implementation in `inventory` imports `order`'s port. Spring can inject the implementation into the port at runtime. This fits well when the consuming module genuinely owns the abstraction and the providing module can fulfill that abstraction without knowing the calling workflow.
 
-### Đưa orchestration vào module use case
+### Move Orchestration into a Use-Case Module
 
-Nếu hai module không nên gọi trực tiếp lẫn nhau, hãy xem liệu một module điều phối use case có thể phụ thuộc vào cả hai hay không. Ví dụ, `checkout` gọi API của `order` và `inventory`; hai module nghiệp vụ không cần import nhau.
+If two modules should not call each other directly, consider whether a use-case orchestration module can depend on both. For example, `checkout` calls the APIs of `order` and `inventory`; the two business modules do not need to import each other.
 
 ```mermaid
 flowchart TD
@@ -224,28 +224,28 @@ flowchart TD
     order --> catalog["catalog"]
 ```
 
-Module điều phối giữ trình tự của use case. Các module nghiệp vụ tập trung vào năng lực và dữ liệu do mình sở hữu.
+The orchestrating module maintains the use-case sequence. The business modules focus on the capabilities and data they own.
 
-### Tách hoặc hợp nhất module khi ranh giới chưa đúng
+### Split or Merge Modules When Boundaries Are Wrong
 
-Nếu hai nhóm chức năng luôn cần truy cập sâu vào nhau và thường xuyên thay đổi cùng nhau, có thể chúng chưa phải hai module độc lập. Hãy xem lại ranh giới nghiệp vụ, phân chia trách nhiệm hoặc hợp nhất chúng thành một module có nội bộ rõ ràng.
+If two feature areas always require deep access to each other and frequently change together, they may not be two independent modules yet. Revisit business boundaries, divide responsibilities cleanly, or merge them into one module with clear internal structure.
 
-Chỉ tạo shared module khi có một khái niệm hoặc hợp đồng thực sự dùng chung và có quyền sở hữu độc lập. Tránh chuyển mọi kiểu đang gây chu trình vào một package `common` chỉ để làm mất các cạnh trên sơ đồ.
+Create a shared module only when there is a genuinely shared concept or contract with independent ownership. Avoid dumping every type causing a cycle into a `common` package just to erase edges from the diagram.
 
-## 6. Quy trình xử lý chu trình mà không mở module
+## 6. Process for Resolving Cycles Without Opening Modules
 
-Khi `verify()` báo chu trình, hãy thực hiện theo trình tự:
+When `verify()` reports a cycle, proceed in sequence:
 
-1. Đọc thông báo để ghi lại các module và đường cạnh tạo thành chu trình.
-2. Xác định type hoặc hợp đồng tạo ra từng cạnh bằng dependency model và mã nguồn.
-3. Xác định module nào sở hữu khái niệm nghiệp vụ và module nào chỉ tiêu thụ năng lực đó.
-4. Chọn cách sửa: giữ một hướng API, đặt event contract đúng module, đảo chiều qua port, thêm orchestration module, hoặc điều chỉnh ranh giới.
-5. Xóa tham chiếu ngược trong code và cập nhật các contract liên quan.
-6. Giữ module ở kiểu `CLOSED` nếu không có yêu cầu rõ ràng phải mở.
-7. Chạy lại `ApplicationModules.of(ShopApplication.class).verify()` và kiểm tra các module liên quan.
-8. Bổ sung test cho luồng nghiệp vụ để bảo đảm thay đổi dependency direction không làm sai hành vi.
+1. Read the report to record the modules and edges forming the cycle.
+2. Identify the type or contract producing each edge using the dependency model and source code.
+3. Determine which module owns the business concept and which module merely consumes that capability.
+4. Choose a fix: keep a one-way API, place the event contract in the right module, invert via a port, add an orchestration module, or adjust boundaries.
+5. Remove the reverse reference in code and update the affected contracts.
+6. Keep modules `CLOSED` unless there is an explicit reason to open one.
+7. Re-run `ApplicationModules.of(ShopApplication.class).verify()` and inspect the affected modules.
+8. Add tests for the business flow to ensure changing the dependency direction did not alter behavior.
 
-Ví dụ architecture test:
+Example architecture test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -260,26 +260,26 @@ class ModularityTests {
 }
 ```
 
-Sau khi sửa, cần xác nhận cả hai điều: `verify()` không còn phát hiện chu trình và các module chỉ truy cập API được phép. Một kết quả thành công khi các module vẫn là `OPEN` không chứng minh được DAG cho những module đã bị loại khỏi cycle detection.
+After fixing, verify both conditions: `verify()` no longer detects a cycle, and modules only access permitted APIs. A passing result while modules remain `OPEN` does not prove a DAG for modules that were excluded from cycle detection.
 
-## 7. Khi nào có thể giữ một module `OPEN`?
+## 7. When Can a Module Be Kept `OPEN`?
 
-Có thể giữ một module `OPEN` trong giai đoạn chuyển đổi codebase cũ khi nhiều module đang phụ thuộc vào package con và việc đóng ngay sẽ tạo ra quá nhiều thay đổi. Khi đó, hãy giới hạn phạm vi và thời gian sử dụng:
+You can keep a module `OPEN` during a legacy codebase transition when many modules depend on subpackages and closing it immediately would cause too much churn. In that case, limit the scope and duration:
 
-- Mở đúng module đang cần chuyển đổi, không mở toàn bộ ứng dụng.
-- Ghi nhận những package nội bộ đang được module khác sử dụng.
-- Tạo API hoặc named interface cho các hợp đồng ổn định.
-- Chuyển dần consumer khỏi package triển khai.
-- Đóng module lại khi các tham chiếu nội bộ đã được xử lý.
-- Duy trì kiểm tra chu trình cho các module `CLOSED` còn lại.
+- Open only the specific module undergoing transition, not the entire application.
+- Document which internal packages are currently used by other modules.
+- Create APIs or named interfaces for stable contracts.
+- Gradually migrate consumers off implementation packages.
+- Close the module once internal references have been resolved.
+- Maintain cycle verification for the remaining `CLOSED` modules.
 
-Nếu cần theo dõi tiến độ, hãy coi việc chuyển `OPEN` về `CLOSED` là một mục công việc kiến trúc có tiêu chí hoàn thành rõ ràng. Không nên xem trạng thái `OPEN` là cách xử lý vĩnh viễn cho một chu trình chưa được giải quyết.
+If you need to track progress, treat transitioning `OPEN` back to `CLOSED` as an architectural work item with clear completion criteria. Do not treat the `OPEN` state as a permanent workaround for an unresolved cycle.
 
-## 8. Ghi nhớ
+## 8. Key Takeaways
 
-`OPEN` module không sửa dependency cycle. Nó mở rộng phần API có thể truy cập và bị loại khỏi thuật toán cycle detection. Mở toàn bộ module vì vậy có thể khiến `verify()` không còn phát hiện chu trình trong phần đồ thị đó, đồng thời làm lộ package nội bộ và tăng coupling. Hãy xác định hướng phụ thuộc theo quyền sở hữu nghiệp vụ, loại bỏ cạnh ngược bằng API, event contract, dependency inversion hoặc orchestration, rồi giữ các module ở trạng thái `CLOSED` để cycle detection tiếp tục bảo vệ kiến trúc. Chỉ dùng `OPEN` như một bước chuyển tiếp có phạm vi rõ ràng khi modular hóa codebase cũ.
+An `OPEN` module does not fix a dependency cycle. It widens the accessible API surface and is excluded from the cycle detection algorithm. Opening all modules can therefore stop `verify()` from detecting cycles in that part of the graph while exposing internal packages and increasing coupling. Determine dependency directions based on business ownership, eliminate reverse edges using APIs, event contracts, dependency inversion, or orchestration, and keep modules `CLOSED` so cycle detection continues protecting the architecture. Only use `OPEN` as a tightly scoped transitional step when modularizing a legacy codebase.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Fundamentals – Open Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith API 2.2.0 – `ApplicationModule.Type`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/ApplicationModule.Type.html)

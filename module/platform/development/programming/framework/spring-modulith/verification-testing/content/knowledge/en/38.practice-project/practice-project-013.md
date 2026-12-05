@@ -1,40 +1,40 @@
-# Ghi report và chẩn đoán một test thất bại
+# Writing a Report and Diagnosing a Failing Test
 
-Đây là **dự án thực hành** trong `SPRING_MODULITH_VERIFICATION_TESTING`: rèn kỹ năng đọc một kết quả JUnit thất bại, truy nguyên từ assertion đến luồng tương tác giữa các module Spring Modulith và ghi lại report có thể tái hiện. Bài chỉ theo dõi **một lỗi cụ thể**: module `inventory` nhận sự kiện đặt hàng nhưng lưu số lượng giữ chỗ sai. Bài thực hành sử dụng `@ApplicationModuleTest`, `Scenario`, JPA và báo cáo Surefire; `ApplicationModules.verify()` là bước kiểm tra ranh giới bổ trợ khi xác nhận bản sửa.
+This is a **practice project** in `SPRING_MODULITH_VERIFICATION_TESTING`: practicing how to read a failing JUnit result, trace back from an assertion to the interaction flow across Spring Modulith modules, and write a reproducible report. The exercise tracks **one specific bug**: the `inventory` module receives an order-placed event yet saves the wrong reservation quantity. The exercise uses `@ApplicationModuleTest`, `Scenario`, JPA, and Surefire reports; `ApplicationModules.verify()` serves as a complementary boundary check when confirming the fix.
 
-Các lớp ứng dụng dưới đây là **mã mẫu của dự án thực hành**, không phải API có sẵn của Spring Modulith. Các đoạn log là **kết quả dự kiến khi cố ý cài lỗi**, không phải log được chạy trong tài liệu này. Bạn cần có ứng dụng Spring Boot 3.x với Java 17+, Spring Data JPA, H2 (test runtime), Spring Modulith Test, JUnit 5 và AssertJ; quản lý phiên bản phụ thuộc bằng Spring Boot/Spring Modulith BOM tương thích. Đặt lớp ứng dụng `ShopApplication` trong package `com.example.shop`, hai module trực tiếp dưới package gốc là `ordering` và `inventory`.
+The application classes below are **sample code for the practice project**, not built-in Spring Modulith APIs. The log excerpts are **expected output when the bug is intentionally planted**, not logs executed within this document. You need a Spring Boot 3.x application with Java 17+, Spring Data JPA, H2 (test runtime), Spring Modulith Test, JUnit 5, and AssertJ; manage dependency versions via a compatible Spring Boot/Spring Modulith BOM. Place the application class `ShopApplication` in package `com.example.shop`, with two direct modules beneath the root package: `ordering` and `inventory`.
 
-## 1. Xác định yêu cầu, test cần đỏ và bằng chứng phải bàn giao
+## 1. Defining Requirements, Target Red Test, and Evidence to Deliver
 
-**Yêu cầu nghiệp vụ:** khi `ordering` phát `OrderPlaced(orderId, quantity=3)` trong một transaction **đã commit**, listener thuộc `inventory` phải tạo một `Reservation` có cùng `orderId` và `quantity=3`. Mỗi `orderId` trong bài chỉ được tạo một bản ghi.
+**Business requirement:** when `ordering` emits `OrderPlaced(orderId, quantity=3)` inside a **committed** transaction, the listener in `inventory` must create one `Reservation` with the same `orderId` and `quantity=3`. Each `orderId` in the exercise may create only one record.
 
-| Thành phần | Quy ước cho bài thực hành |
+| Item | Practice Exercise Convention |
 | --- | --- |
-| Đầu vào | Sự kiện `OrderPlaced(UUID orderId, int quantity)` với `quantity=3` |
-| Kết quả mong đợi | `Reservation.orderId` khớp và `Reservation.quantity == 3` |
-| Test mục tiêu | `ReservationOnOrderPlacedTest.savesExactQuantity` |
-| Lỗi được cài | Listener lưu `event.quantity() - 1`, vì vậy kết quả là `2` |
-| Báo cáo bàn giao | Lệnh tái hiện, môi trường/commit, failure excerpt, nguyên nhân gốc, diff sửa, kết quả chạy lại |
+| Input | Event `OrderPlaced(UUID orderId, int quantity)` with `quantity=3` |
+| Expected result | `Reservation.orderId` matches and `Reservation.quantity == 3` |
+| Target test | `ReservationOnOrderPlacedTest.savesExactQuantity` |
+| Planted bug | Listener saves `event.quantity() - 1`, so the result is `2` |
+| Deliverable report | Repro command, environment/commit, failure excerpt, root cause, fix diff, re-run result |
 
-Giữ cố định đầu vào và oracle (`expected=3`) trong suốt quá trình chẩn đoán. Không sửa assertion thành `isEqualTo(2)` chỉ để test xanh. Bài đạt yêu cầu khi chỉ ra được sự khác nhau giữa **triệu chứng** (expected 3, actual 2) và **nguyên nhân** (phép trừ trong listener), đồng thời ghi được bằng chứng sau khi sửa.
+Keep the input and oracle (`expected=3`) fixed throughout diagnosis. Never edit the assertion to `isEqualTo(2)` just to turn the test green. The exercise passes when you distinguish the **symptom** (expected 3, actual 2) from the **root cause** (the subtraction inside the listener), while recording post-fix evidence.
 
-## 2. Chuẩn bị hai module và hợp đồng sự kiện
+## 2. Preparing Two Modules and the Event Contract
 
-Cấu trúc package tối thiểu:
+Minimal package structure:
 
 ```text
 com.example.shop
 ├── ShopApplication.java
 ├── ordering
-│   └── OrderPlaced.java            # Public API của module ordering
+│   └── OrderPlaced.java            # Public API of the ordering module
 └── inventory
     ├── Reservation.java
     ├── ReservationRepository.java
     ├── ReserveOnOrderPlaced.java
-    └── ReservationOnOrderPlacedTest.java  # Trong src/test/java
+    └── ReservationOnOrderPlacedTest.java  # In src/test/java
 ```
 
-Đặt event công khai ở **package gốc của module** `ordering`, để module `inventory` không phải import từ package nội bộ:
+Place the public event in the **root package of the `ordering` module** so `inventory` does not need to import from an internal package:
 
 ```java
 // com/example/shop/ordering/OrderPlaced.java
@@ -45,7 +45,7 @@ import java.util.UUID;
 public record OrderPlaced(UUID orderId, int quantity) {}
 ```
 
-Dùng một entity JPA để có trạng thái thật mà test có thể truy vấn:
+Use a JPA entity so tests can query real persisted state:
 
 ```java
 // com/example/shop/inventory/Reservation.java
@@ -94,11 +94,11 @@ public interface ReservationRepository extends JpaRepository<Reservation, UUID> 
 }
 ```
 
-Với bài lab, cấu hình H2 riêng cho test và tạo schema từ các entity (ví dụ `spring.jpa.hibernate.ddl-auto=create-drop` trong profile test). Không dùng database production để cài lỗi. Ràng buộc unique theo `order_id` giúp kết quả kiểm tra không bị nhầm với bản ghi trùng lặp.
+For the lab, configure an isolated H2 database for tests and generate the schema from entities (e.g., `spring.jpa.hibernate.ddl-auto=create-drop` in the test profile). Never use a production database to plant bugs. The unique constraint on `order_id` prevents test queries from being confused by duplicate records.
 
-## 3. Cài đúng một lỗi trong listener cần chẩn đoán
+## 3. Planting Exactly One Bug in the Listener Under Diagnosis
 
-Listener của module `inventory` sử dụng `@ApplicationModuleListener`, hoạt động theo cơ chế transactional event listener và mặc định bất đồng bộ. Lệnh `save` vẫn chạy được nên đây là **lỗi nghiệp vụ**, không phải lỗi compile hoặc khởi tạo context:
+The `inventory` module listener uses `@ApplicationModuleListener`, operating as a transactional event listener and asynchronous by default. `save` still executes, making this a **business logic bug** rather than a compilation or context-startup failure:
 
 ```java
 // com/example/shop/inventory/ReserveOnOrderPlaced.java
@@ -119,17 +119,17 @@ class ReserveOnOrderPlaced {
 
     @ApplicationModuleListener
     public void on(OrderPlaced event) {
-        // BUG CỐ Ý: lệch 1 so với quantity nhận từ module ordering.
+        // INTENTIONAL BUG: off by 1 from the quantity received from the ordering module.
         reservations.save(new Reservation(event.orderId(), event.quantity() - 1));
     }
 }
 ```
 
-Không cài thêm lỗi thiếu annotation, sai package hay xóa repository trong cùng lượt; như vậy chỉ có một biến gây lỗi để report có thể quy được nguyên nhân. Giữ event `OrderPlaced` trong API công khai: lỗi cần tìm là phép chuyển dữ liệu, không phải vi phạm phụ thuộc module.
+Do not simultaneously introduce missing annotations, wrong packages, or deleted repositories in the same run; keeping a single faulty variable lets the report isolate the root cause cleanly. Keep `OrderPlaced` in the public API: the bug to find is a data transformation error, not a module dependency violation.
 
-## 4. Viết test tích hợp có assertion và transaction commit thật
+## 4. Writing an Integration Test with Assertions and a Real Transaction Commit
 
-Đặt lớp test trong package `com.example.shop.inventory` để `@ApplicationModuleTest` khởi động module chứa listener. Sử dụng `TransactionTemplate` để sự kiện được phát trong transaction và **commit** trước khi `Scenario` chờ tác dụng phụ của listener. Không đặt `@Transactional` lên test method vì rollback mặc định có thể khiến listener `AFTER_COMMIT` không chạy.
+Place the test class in `com.example.shop.inventory` so `@ApplicationModuleTest` boots the module containing the listener. Use `TransactionTemplate` so the event is published inside a transaction and **commits** before `Scenario` waits for listener side effects. Never annotate the test method with `@Transactional`, because default rollback can stop `AFTER_COMMIT` listeners from running.
 
 ```java
 // src/test/java/com/example/shop/inventory/ReservationOnOrderPlacedTest.java
@@ -166,18 +166,18 @@ class ReservationOnOrderPlacedTest {
                     Reservation saved = found.orElseThrow();
                     assertThat(saved.getOrderId()).isEqualTo(orderId);
                     assertThat(saved.getQuantity())
-                            .as("Số lượng đặt giữ phải bằng quantity của OrderPlaced")
+                            .as("Reserved quantity must equal the quantity of OrderPlaced")
                             .isEqualTo(event.quantity());
                 });
     }
 }
 ```
 
-`Scenario.andWaitForStateChange(...)` chờ `Optional<Reservation>` chuyển từ rỗng sang có giá trị; `andVerify(...)` mới là nơi kiểm tra **nội dung**. Khi listener lưu số lượng `2`, test sẽ thất bại tại assertion. Nếu listener không chạy, test có thể thất bại vì chờ quá hạn; đó là một **kiểu lỗi khác**, cần phân biệt trong report. `PublishedEvents` chỉ chứng minh phía phát event, không thay thế assertion trên database của listener.
+`Scenario.andWaitForStateChange(...)` waits for `Optional<Reservation>` to transition from empty to present; `andVerify(...)` is where **contents** are checked. When the listener saves quantity `2`, the test fails at the assertion. If the listener never runs, the test fails due to timeout; that is a **different failure mode** and must be distinguished in the report. `PublishedEvents` proves only the event-publishing side, never replacing assertions on listener database writes.
 
-## 5. Tái hiện một test thất bại và giữ nguyên chứng cứ
+## 5. Reproducing a Failing Test and Preserving Evidence Intact
 
-Giả định dự án dùng Maven Wrapper và Surefire để chạy JUnit 5. Trong thư mục gốc dự án, chạy đúng test mục tiêu:
+Assume the project uses Maven Wrapper and Surefire to run JUnit 5. In the project root directory, run only the target test:
 
 ```powershell
 # Windows PowerShell
@@ -189,83 +189,83 @@ Giả định dự án dùng Maven Wrapper và Surefire để chạy JUnit 5. Tr
 ./mvnw -Dtest=ReservationOnOrderPlacedTest test
 ```
 
-Lưu lại command, đường dẫn module, mã commit hiện tại, phiên bản Java/Maven/Spring và thời điểm chạy. Sau khi test hoàn tất, lấy từ báo cáo Surefire (thường ở `target/surefire-reports/`) tên test, tổng số test chạy, failure message và stack trace. Không chỉnh sửa log gốc trước khi chụp phần liên quan vào report.
+Record the command, module path, current commit hash, Java/Maven/Spring versions, and execution timestamp. Once the test finishes, extract from the Surefire report (typically under `target/surefire-reports/`) the test name, total tests run, failure message, and stack trace. Never edit raw logs before capturing the relevant excerpt in the report.
 
-Ví dụ **log dự kiến** khi lỗi ở mục 3 được kích hoạt (câu chữ và tên báo cáo thực tế thay đổi theo phiên bản):
+Example **expected log** when the bug in section 3 is active (exact phrasing and report filename vary by version):
 
 ```text
 ReservationOnOrderPlacedTest.savesExactQuantity  FAILED
-Số lượng đặt giữ phải bằng quantity của OrderPlaced
+Reserved quantity must equal the quantity of OrderPlaced
 expected: 3
  but was: 2
 Tests run: 1, Failures: 1, Errors: 0, Skipped: 0
 ```
 
-Nếu máy của bạn cho ra `Errors: 1` vì context hoặc database không khởi động, **chưa** thể kết luận lỗi lệch số lượng; xử lý lỗi môi trường đó trước và tái hiện lại đúng case. Không tuyên bố đã chạy thành công chỉ dựa trên output minh họa.
+If your machine produces `Errors: 1` because the context or database failed to boot, you **cannot** yet conclude the off-by-one quantity bug; fix that environment issue first and re-reproduce the exact case. Never claim successful execution based solely on illustrative output.
 
-## 6. Đọc failure report theo thứ tự để không chữa nhầm lỗi
+## 6. Reading the Failure Report in Order So You Never Fix the Wrong Thing
 
-Trong `target/surefire-reports`, file `TEST-com.example.shop.inventory.ReservationOnOrderPlacedTest.xml` (tên có thể khác theo cấu hình) thường chứa testcase, failure type, message và stack trace. Đọc cả console và báo cáo XML; đối chiếu trường `tests`, `failures`, `errors`, `skipped` để chắc chắn **test mục tiêu thật sự được chạy**.
+In `target/surefire-reports`, the file `TEST-com.example.shop.inventory.ReservationOnOrderPlacedTest.xml` (filename may vary by configuration) typically contains the testcase, failure type, message, and stack trace. Read both console output and the XML report; cross-check `tests`, `failures`, `errors`, and `skipped` to verify **the target test actually ran**.
 
-| Dấu hiệu trong kết quả | Hướng điều tra tiếp theo |
+| Clue in Results | Next Investigation Step |
 | --- | --- |
-| `expected: 3, actual: 2` sau khi tìm thấy entity | Oracle đã chạy; truy dữ liệu trong listener hoặc phép biến đổi `quantity` |
-| Hết thời gian chờ `Scenario` | Kiểm tra bean listener, phase `AFTER_COMMIT`, transaction và repository trước khi xét payload |
-| `Failed to load ApplicationContext` | Kiểm tra dependency, component scan, datasource và cấu hình module; chưa phải failure của assertion |
-| `Tests run: 0` hoặc test bị `skipped` | Kiểm tra discovery của JUnit/Surefire, annotation và tham số chạy; không được ghi là test xanh |
+| `expected: 3, actual: 2` after entity found | Oracle ran; trace data inside listener or `quantity` transformation |
+| `Scenario` timeout | Check listener bean, `AFTER_COMMIT` phase, transaction, and repository before inspecting payload |
+| `Failed to load ApplicationContext` | Check dependencies, component scan, datasource, and module config; not an assertion failure |
+| `Tests run: 0` or test `skipped` | Check JUnit/Surefire discovery, annotations, and run flags; never log as green |
 
-Với case bài này, tập trung vào dòng thất bại của `savesExactQuantity` và assertion `saved.getQuantity() == event.quantity()`. Phần lớn stack trace framework có thể lược khi viết tóm tắt, nhưng cần giữ đường dẫn tới log đầy đủ để người khác có thể mở rộng.
+For this case, focus on the failure line in `savesExactQuantity` and the `saved.getQuantity() == event.quantity()` assertion. Most framework stack trace frames can be trimmed in the summary, while keeping a path to the full log so others can inspect deeper.
 
-## 7. Lần dấu vết từ đầu vào đến trạng thái database
+## 7. Tracing Back from Input to Database State
 
-Đi ngược từ **giá trị sai** thay vì đoán theo tên test. Lập bảng đối chiếu các điểm quan sát cho cùng một `orderId`:
+Work backward from the **wrong value** rather than guessing from the test name. Build an observation table across checkpoints for the same `orderId`:
 
-| Điểm quan sát | Giá trị mong đợi | Giá trị ở mã có lỗi | Ý nghĩa |
+| Observation Point | Expected Value | Value in Buggy Code | Meaning |
 | --- | --- | --- | --- |
-| Test tạo `new OrderPlaced(id, 3)` | `3` | `3` | Fixture đúng |
-| `publishEvent(event)` trong transaction đã commit | Event mang `3` | Event mang `3` | Kích thích đúng đầu vào |
-| Listener `on(OrderPlaced)` | Truyền `3` xuống repository | Tính `3 - 1` | Vị trí biến đổi sai |
-| `Reservation` đọc từ database | `quantity=3` | `quantity=2` | Assertion phát hiện sai lệch |
+| Test creates `new OrderPlaced(id, 3)` | `3` | `3` | Fixture is accurate |
+| `publishEvent(event)` inside committed tx | Event carries `3` | Event carries `3` | Input stimulus is accurate |
+| Listener `on(OrderPlaced)` | Passes `3` to repository | Computes `3 - 1` | Exact site of wrong transformation |
+| `Reservation` read from database | `quantity=3` | `quantity=2` | Assertion catches discrepancy |
 
-Thứ tự kiểm tra thực tế: xác nhận `orderId` của entity bằng ID từ test; nếu có bản ghi, kiểm tra `getQuantity()`; sau đó xem dòng tạo `new Reservation(...)` trong listener. Có thể đặt breakpoint vào `on(...)` hoặc bật log SQL theo cấu hình test để xác nhận truy vấn. Log SQL là bằng chứng bổ sung, **không thay thế** assertion so sánh giá trị nghiệp vụ.
+Practical check sequence: confirm the entity's `orderId` matches the test's ID; if a record exists, inspect `getQuantity()`; then check the `new Reservation(...)` line in the listener. You can set a breakpoint inside `on(...)` or enable SQL logging in test configuration to confirm the query. SQL logs are supporting evidence, **never a substitute** for assertions comparing business values.
 
-**Kết luận chẩn đoán của bài:** `@ApplicationModuleListener` đã tạo được bản ghi cho đúng đơn hàng, nhưng phép `event.quantity() - 1` làm sai hợp đồng truyền nguyên số lượng. Lỗi nằm ở logic mapping của listener `inventory`; không có bằng chứng cho thấy `ApplicationModules.verify()` hay bộ đếm coverage là nguyên nhân. Đừng sửa cấu hình transaction hoặc tăng timeout khi test đã quan sát được bản ghi với sai giá trị.
+**Diagnostic conclusion of the exercise:** `@ApplicationModuleListener` created the record for the right order, yet `event.quantity() - 1` broke the contract of preserving quantity verbatim. The bug lies in the mapping logic of the `inventory` listener; there is no evidence blaming `ApplicationModules.verify()` or coverage counters. Never tweak transaction configuration or raise timeouts when the test already observed the record with the wrong value.
 
-## 8. Viết report ngắn, có thể kiểm chứng và tái hiện
+## 8. Writing a Short, Verifiable, and Reproducible Report
 
-Một report tốt trả lời đủ bốn câu hỏi: **điều gì sai, bằng chứng ở đâu, vì sao sai và đã kiểm tra bản sửa thế nào**. Mẫu sau chứa các giá trị minh họa của case; điền thông tin phiên bản/commit/đường dẫn thực tế sau khi chạy:
+A solid report answers four questions completely: **what failed, where the evidence is, why it failed, and how the fix was verified**. The template below contains illustrative case details; fill in actual versions/commits/paths after running:
 
 ```markdown
 # Test Failure Report — ReservationOnOrderPlacedTest.savesExactQuantity
 
-- Trạng thái: FAIL trước sửa; PASS sau sửa (chỉ ghi PASS khi đã chạy lại).
-- Môi trường: Java <version>; Spring Boot <version>; Spring Modulith <version>.
-- Revision: <git-commit>; thời điểm chạy: <timestamp>; OS: <os>.
-- Lệnh tái hiện: ./mvnw -Dtest=ReservationOnOrderPlacedTest test
+- Status: FAIL before fix; PASS after fix (mark PASS only after re-running).
+- Environment: Java <version>; Spring Boot <version>; Spring Modulith <version>.
+- Revision: <git-commit>; run timestamp: <timestamp>; OS: <os>.
+- Repro command: ./mvnw -Dtest=ReservationOnOrderPlacedTest test
 - Artifact: target/surefire-reports/TEST-...ReservationOnOrderPlacedTest.xml
 
-## Yêu cầu và triệu chứng
-OrderPlaced(orderId=<uuid>, quantity=3) phải tạo Reservation.quantity=3.
-Ví dụ lỗi được cài: assertion expected=3, actual=2; 1 failed test.
+## Requirement and Symptom
+OrderPlaced(orderId=<uuid>, quantity=3) must create Reservation.quantity=3.
+Example planted bug: assertion expected=3, actual=2; 1 failed test.
 
-## Bằng chứng và nguyên nhân
-- Fixture phát event quantity=3 trong transaction đã commit.
-- Scenario tìm thấy Reservation của cùng orderId.
-- Listener tạo Reservation(event.orderId(), event.quantity() - 1).
-- Root cause: mapping quantity bị trừ 1 trước khi persist.
+## Evidence and Root Cause
+- Fixture published event quantity=3 inside a committed transaction.
+- Scenario found the Reservation for the same orderId.
+- Listener created Reservation(event.orderId(), event.quantity() - 1).
+- Root cause: quantity mapping subtracted 1 before persisting.
 
-## Sửa và xác minh
-- Fix: dùng event.quantity() nguyên vẹn khi tạo Reservation.
+## Fix and Verification
+- Fix: pass event.quantity() unmodified when constructing Reservation.
 - Targeted test: <command, actual tests/failures/errors/skipped>.
 - Full suite/architecture gate: <command, actual outcome>.
-- Phạm vi chưa kiểm chứng: <nếu có, ghi rõ>.
+- Unverified scope: <if any, state explicitly>.
 ```
 
-Các trường `<...>` là chỗ cần điền bằng dữ liệu quan sát được, không tự suy diễn. Gắn stack trace gọn ở phần bằng chứng và giữ report đầy đủ trong artifact CI; không chép thông tin nhạy cảm từ database hay token vào báo cáo.
+The `<...>` placeholders must be filled with directly observed data, never extrapolated. Attach a concise stack trace under evidence and keep the full report in CI artifacts; never paste sensitive database data or tokens into reports.
 
-## 9. Sửa nguyên nhân tối thiểu và chạy xác minh
+## 9. Applying the Minimal Fix and Running Verification
 
-Chỉ thay **một biểu thức** trong `ReserveOnOrderPlaced`:
+Change only **one expression** in `ReserveOnOrderPlaced`:
 
 ```diff
  @ApplicationModuleListener
@@ -275,7 +275,7 @@ Chỉ thay **một biểu thức** trong `ReserveOnOrderPlaced`:
  }
 ```
 
-Chạy lại lệnh mục 5 trên code đã sửa và đọc số liệu thực tế của Surefire. Trong bài lab này, kết quả cần đạt là `savesExactQuantity` **PASS**, một bản ghi đúng `orderId`, `quantity=3`, không có failures/errors; không chấp nhận “PASS” nếu test không được discover. Sau đó chạy toàn bộ JUnit theo cấu hình dự án, ví dụ `./mvnw -B verify`, và bảo đảm gate kiến trúc cũng chạy:
+Re-run the command from section 5 on the fixed code and read Surefire's actual counts. In this lab, the required outcome is `savesExactQuantity` **PASSing**, one record with matching `orderId` and `quantity=3`, and zero failures/errors; never accept "PASS" if the test was not discovered. Then run the full JUnit suite per project configuration, e.g. `./mvnw -B verify`, and ensure the architecture gate also runs:
 
 ```java
 @Test
@@ -284,21 +284,21 @@ void moduleBoundariesRemainValid() {
 }
 ```
 
-Phần test kiến trúc trên cần đặt trong class JUnit được Surefire/Failsafe phát hiện và thêm import của `ApplicationModules` cùng `ShopApplication`. `verify()` kiểm tra phụ thuộc giữa các module; nó không thay thế assertion trên dữ liệu `Reservation`. Khi đưa vào CI, cấu hình báo cáo kiểm thử như một artifact và làm build thất bại khi có test đỏ; với test tích hợp đặt tên `*IT` phải có Failsafe hoặc runner tương ứng.
+The architecture test snippet above must live inside a JUnit class discovered by Surefire/Failsafe with imports for `ApplicationModules` and `ShopApplication`. `verify()` checks cross-module dependencies; it does not replace assertions on `Reservation` data. When wiring into CI, archive test reports as artifacts and fail the build on any red test; for integration tests named `*IT`, ensure Failsafe or an equivalent runner is configured.
 
-## 10. Checklist nghiệm thu và bài tập mở rộng có kiểm soát
+## 10. Acceptance Checklist and Controlled Extension Exercises
 
-Chỉ kết thúc dự án thực hành khi đã tự xác nhận:
+Conclude the practice project only after verifying:
 
-- [ ] Test `savesExactQuantity` thực sự được runner chạy; đã ghi số test/failure/error/skipped.
-- [ ] Lưu command, môi trường, revision, timestamp và đường dẫn báo cáo XML/console.
-- [ ] Phân biệt lỗi assertion `expected 3/actual 2` với lỗi timeout, không tải được context hay test bị skip.
-- [ ] Chỉ ra được một dòng mã nguồn tạo sai giá trị; có bằng chứng xuyên từ event đến entity.
-- [ ] Report nêu yêu cầu, cách tái hiện, triệu chứng, nguyên nhân, thay đổi tối thiểu và kết quả **thực chạy** sau sửa.
-- [ ] Test đọc được dữ liệu từ repository thật và kiểm tra cả `orderId`, `quantity`.
-- [ ] Chạy lại test mục tiêu và full suite/quality gate, hoặc ghi rõ phần nào chưa chạy cùng lý do.
-- [ ] Hoàn nguyên mọi lỗi cố ý khác; không giữ cấu hình debug hay dữ liệu thử trong môi trường dùng chung.
+- [ ] `savesExactQuantity` actually ran under the test runner; recorded test/failure/error/skipped counts.
+- [ ] Saved command, environment, revision, timestamp, and XML/console report path.
+- [ ] Distinguished the `expected 3/actual 2` assertion failure from timeouts, context-load failures, or skipped tests.
+- [ ] Pinpointed the exact single line of source producing the wrong value; traced evidence from event to entity.
+- [ ] Report states requirement, reproduction steps, symptom, root cause, minimal change, and **actually executed** post-fix results.
+- [ ] Test reads from the real repository and asserts both `orderId` and `quantity`.
+- [ ] Re-ran the targeted test and full suite/quality gate, or explicitly documented any unrun scope and why.
+- [ ] Reverted all other intentional faults; no debug configs or test data left in shared environments.
 
-**Bài tập nối tiếp (vẫn dùng cùng test):** tạm xóa annotation `@ApplicationModuleListener`, chạy lại và so sánh báo cáo *timeout* với báo cáo *assertion mismatch*. Hoàn nguyên annotation rồi tạm cho publisher phát event trong transaction rollback; mô tả vì sao listener `AFTER_COMMIT` không tạo reservation. Cuối cùng khôi phục transaction commit và bản sửa đúng, chạy lại để có kết quả PASS. Mỗi lần thay đổi chỉ một yếu tố; report phải nêu bằng chứng riêng cho kiểu thất bại mới, tránh dùng lại kết luận “mapping sai” khi dấu hiệu không còn khớp.
+**Follow-up exercise (using the same test):** temporarily remove `@ApplicationModuleListener`, re-run, and compare the *timeout* report against the *assertion mismatch* report. Restore the annotation, then temporarily have the publisher emit the event inside a rolled-back transaction; explain why the `AFTER_COMMIT` listener creates no reservation. Finally, restore transaction commit and the right fix, and re-run to confirm PASS. Change only one factor per run; the report must cite distinct evidence for each new failure mode rather than reusing "wrong mapping" when symptoms no longer match.
 
-**Sản phẩm cuối:** một report dựa trên log thực tế, xác định được nguyên nhân gốc của **một** JUnit failure và một bản sửa nhỏ làm test đỏ chuyển xanh sau khi chạy lại. Đó là quy trình truy nguyên hồi quy có thể áp dụng cho test sự kiện, database và ranh giới module của Spring Modulith.
+**Final deliverable:** a report grounded in real logs, pinpointing the root cause of **one** JUnit failure and a minimal fix turning the red test green upon re-run. That is the regression-tracing workflow applicable across Spring Modulith event, database, and module-boundary tests.

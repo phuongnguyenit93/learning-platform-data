@@ -1,12 +1,12 @@
-# Tạo dữ liệu mẫu và cô lập adapter giữa các phép thử
+# Creating Test Fixtures and Isolating Adapters Between Tests
 
-Kiểm thử Spring Data KeyValue đáng tin cậy cần hai điều: dữ liệu đầu vào phải có thể tái tạo, và mỗi phép thử phải biết rõ adapter đang giữ trạng thái nào. Với Map adapter, dữ liệu được lưu trong bộ nhớ của đối tượng store và có thể tồn tại xuyên suốt nhiều method test nếu Spring TestContext tái sử dụng cùng application context. Vì vậy, một test có thể đọc thấy dữ liệu do test trước để lại nếu không chủ động dọn keyspace hoặc tạo adapter/store mới.
+Reliable Spring Data KeyValue testing requires two things: input data must be reproducible, and each test must know exactly what state the adapter holds. With the Map adapter, data is stored in the memory of the store object and can persist across multiple test methods if Spring TestContext reuses the same application context. Consequently, one test may see data left behind by a previous test unless you actively clean the keyspace or create a fresh adapter/store.
 
-Hãy chuẩn bị fixture với ID xác định, tạo entity mới cho mỗi lần chạy, và chọn chiến lược cô lập phù hợp với loại test. Repository integration test thường dọn đúng keyspace trước mỗi method; adapter contract test có thể tạo một `MapKeyValueAdapter` cùng `KeySpaceStore` mới cho từng test. Cách làm này giúp kết quả không phụ thuộc thứ tự chạy test.
+Prepare fixtures with deterministic IDs, create new entities for each run, and choose an isolation strategy suited to the test type. Repository integration tests usually clean the corresponding keyspace before each method; adapter contract tests can create a new `MapKeyValueAdapter` with a fresh `KeySpaceStore` for each test. This approach ensures results do not depend on test execution order.
 
-## 1. Vì sao dữ liệu mẫu và isolation quan trọng?
+## 1. Why Do Test Fixtures and Isolation Matter?
 
-Giả sử một test lưu sản phẩm P-100, còn test tiếp theo cũng dùng ID đó. Nếu cả hai dùng chung Map store, kết quả test sau có thể phụ thuộc vào trạng thái test trước:
+Suppose one test saves product P-100, and the next test uses that same ID. If both share the same Map store, the later test's outcome can depend on the previous test's state:
 
 ~~~text
 Test A
@@ -14,7 +14,7 @@ Test A
   assertion PASS
        |
        v
-Map store vẫn giữ P-100
+Map store still holds P-100
        |
        v
 Test B
@@ -22,30 +22,30 @@ Test B
   DuplicateKeyException
 ~~~
 
-Ngay cả khi test B chỉ truy vấn, dữ liệu cũ cũng có thể làm số lượng kết quả hoặc assertion sai. Một test có thể PASS khi chạy riêng nhưng FAIL khi chạy cùng suite.
+Even when Test B only queries, stale data can skew result counts or assertions. A test might PASS when run alone yet FAIL when run as part of the suite.
 
-Các nguồn gây nhiễm trạng thái thường gặp:
+Common sources of state pollution:
 
-- Một singleton adapter hoặc store được giữ trong Spring application context.
-- Spring TestContext cache tái sử dụng context giữa nhiều test class có cùng cấu hình.
-- Fixture dùng ID cố định nhưng không xóa dữ liệu trước khi chạy.
-- Test dùng static Map, static List hoặc object mutable dùng chung.
-- Test chạy song song trên cùng keyspace.
-- Test gọi clear() và vô tình xóa dữ liệu của repository khác dùng chung adapter.
+- A singleton adapter or store retained inside the Spring application context.
+- Spring TestContext caching reusing the context across multiple test classes with identical configurations.
+- Fixtures using fixed IDs without deleting data before running.
+- Tests using static Maps, static Lists, or shared mutable objects.
+- Tests running in parallel against the same keyspace.
+- A test calling clear() and accidentally deleting data belonging to another repository sharing the adapter.
 
-Isolation là một phần của thiết kế test. Không nên giả định mỗi method test tự động nhận một Map store mới.
+Isolation is part of test design. Never assume each test method automatically receives a fresh Map store.
 
-## 2. Tạo fixture với ID xác định
+## 2. Creating Fixtures with Deterministic IDs
 
-Fixture là dữ liệu được chuẩn bị để một test có thể tập trung vào hành vi cần kiểm tra. Fixture tốt có các đặc điểm:
+A fixture is prepared data so a test can focus on the behavior under verification. Good fixtures have these traits:
 
-- Có ID và giá trị rõ ràng, dễ đọc trong assertion.
-- Mỗi lần tạo trả về object mới, tránh dùng chung entity mutable.
-- Chỉ chứa dữ liệu cần cho kịch bản.
-- Có thể tạo lại theo cùng một cách ở mọi lần chạy.
-- Không phụ thuộc vào thứ tự test hoặc dữ liệu ngoài môi trường.
+- Clear IDs and values that are easy to read in assertions.
+- Returning new objects each time they are created, avoiding shared mutable entities.
+- Containing only the data needed for the scenario.
+- Reproducible in the exact same way on every run.
+- Independent of test ordering or external environment data.
 
-Ví dụ entity:
+Example entity:
 
 ~~~java
 package com.example.keyvalue.product;
@@ -91,7 +91,7 @@ public class Product {
 }
 ~~~
 
-Repository dùng trong test:
+Repository used in tests:
 
 ~~~java
 package com.example.keyvalue.product;
@@ -103,7 +103,7 @@ public interface ProductRepository
 }
 ~~~
 
-Tạo fixture factory:
+Create a fixture factory:
 
 ~~~java
 package com.example.keyvalue.product;
@@ -133,15 +133,15 @@ public final class ProductFixtures {
 }
 ~~~
 
-catalog() gọi các factory method để tạo entity mới mỗi lần. Không giữ một static final List<Product> chứa các instance mutable rồi dùng chung giữa các test. Nếu test thay đổi một entity trong list đó, test sau có thể nhận trạng thái đã bị biến đổi.
+catalog() invokes the factory methods to create fresh entities each time. Do not hold a static final List<Product> containing mutable instances and share it across tests. If one test mutates an entity in that list, subsequent tests could receive mutated state.
 
-ID cố định giúp assertion dễ hiểu. Với test kiểm tra thứ tự, hãy chọn tên hoặc giá trị khác nhau để kết quả không phụ thuộc vào thứ tự iteration của Map.
+Fixed IDs make assertions easy to read. For tests verifying ordering, choose distinct names or values so results do not depend on Map iteration order.
 
-## 3. Dọn đúng keyspace trước mỗi repository test
+## 3. Cleaning the Right Keyspace Before Each Repository Test
 
-Repository test thường dùng Spring context để xác nhận mapping, repository proxy, query derivation và adapter cùng hoạt động. Spring TestContext có thể cache application context; các singleton bean trong context đó tiếp tục sống giữa các method test.
+Repository tests typically use a Spring context to verify that mapping, repository proxies, query derivation, and the adapter work together. Spring TestContext can cache the application context; singleton beans in that context live across test methods.
 
-Với repository cho Product, có thể dọn dữ liệu của keyspace tương ứng qua deleteAll():
+With a repository for Product, you can clean the corresponding keyspace's data via deleteAll():
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -198,30 +198,30 @@ class ProductRepositoryTest {
 }
 ~~~
 
-Ví dụ dùng EnableMapRepositories để bật Map repositories cho package chứa ProductRepository. Nếu dự án đã có cấu hình Spring Boot hoặc cấu hình repository riêng, dùng cấu hình hiện có của ứng dụng thay vì khai báo thêm một cấu hình trùng lặp.
+The example uses EnableMapRepositories to enable Map repositories for the package containing ProductRepository. If the project already has a Spring Boot configuration or a custom repository configuration, use the application's existing configuration instead of declaring a duplicate one.
 
-deleteAll() ở repository xóa dữ liệu của tập hợp entity do repository đó quản lý. Đây là lựa chọn phù hợp khi nhiều repository hoặc entity cùng dùng một adapter. AfterEach dọn trạng thái sau test; BeforeEach vẫn cần thiết để test bắt đầu từ trạng thái sạch ngay cả khi một lần chạy trước đó bị dừng giữa chừng.
+deleteAll() on the repository deletes data from the entity collection managed by that repository. This is the right choice when multiple repositories or entities share one adapter. AfterEach cleans up state after the test; BeforeEach is still necessary so each test starts from a clean state even if a previous run stopped midway.
 
-Nếu không cần kiểm tra cleanup sau test, chỉ dùng BeforeEach cũng có thể đủ cho một suite cô lập. Dùng cả hai giúp giảm dữ liệu tồn dư khi cùng store được tái sử dụng trong quá trình phát triển.
+If you do not need post-test cleanup verification, BeforeEach alone can suffice for an isolated suite. Using both reduces leftover data when the same store is reused during development.
 
-## 4. Phân biệt deleteAll và clear
+## 4. Distinguishing deleteAll and clear
 
-deleteAll() trên repository làm việc trong phạm vi repository/keyspace của entity. KeyValueAdapter.clear() xóa dữ liệu của toàn bộ store mà adapter quản lý.
+deleteAll() on a repository operates within the scope of that entity's repository/keyspace. KeyValueAdapter.clear() deletes data across the entire store managed by the adapter.
 
-| Thao tác | Phạm vi | Khi nên dùng |
+| Operation | Scope | When to Use |
 |---|---|---|
-| products.deleteAll() | Các sản phẩm trong keyspace products | Dọn fixture của Product repository |
-| operations.delete(Product.class) | Dữ liệu thuộc kiểu Product | Dọn theo entity khi dùng template |
-| adapter.deleteAllOf("products") | Một keyspace cụ thể | Adapter-level test hoặc code hạ tầng có chủ đích |
-| adapter.clear() | Tất cả keyspace trong adapter | Chỉ khi test sở hữu riêng toàn bộ adapter/store |
+| products.deleteAll() | Products in the products keyspace | Cleaning up Product repository fixtures |
+| operations.delete(Product.class) | Data of type Product | Entity-scoped cleanup when using template |
+| adapter.deleteAllOf("products") | One specific keyspace | Adapter-level tests or intentional infrastructure code |
+| adapter.clear() | All keyspaces in the adapter | Only when the test exclusively owns the entire adapter/store |
 
-Không gọi clear() trên adapter singleton dùng chung nếu test khác đang lưu Customer, Session hoặc một entity khác. Một test dọn dữ liệu của mình không được xóa fixture thuộc test khác.
+Do not call clear() on a shared singleton adapter if other tests store Customer, Session, or other entities. A test cleaning up its own data must not delete fixtures belonging to another test.
 
-Nếu test cần gọi trực tiếp clear(), hãy tạo một adapter/store riêng cho test đó. Khi store chỉ thuộc quyền sở hữu của test, thao tác clear toàn bộ mới có phạm vi an toàn và dễ hiểu.
+If a test needs to call clear() directly, create a dedicated adapter/store for that test. Only when the store is exclusively owned by the test is a full clear safely and clearly scoped.
 
-## 5. Cấu hình Map repositories cho integration test
+## 5. Configuring Map Repositories for Integration Tests
 
-EnableMapRepositories đăng ký repository dựa trên Map adapter. Trong test tích hợp, có thể tạo một context tối giản chỉ quét package repository cần kiểm tra:
+EnableMapRepositories registers repositories backed by the Map adapter. In integration tests, you can create a minimal context that scans only the repository package under test:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -233,7 +233,7 @@ class ProductMapTestConfiguration {
 }
 ~~~
 
-Test sử dụng context:
+Test using the context:
 
 ~~~java
 @SpringJUnitConfig(ProductMapTestConfiguration.class)
@@ -249,13 +249,13 @@ class ProductRepositoryIntegrationTest {
 }
 ~~~
 
-Nếu cần cấu hình một MapKeyValueAdapter hoặc KeySpaceStore riêng, đăng ký bean đó trong test configuration theo cách mà phiên bản Spring Data KeyValue của dự án yêu cầu. Không tạo adapter mới trong mỗi method test rồi mong repository proxy tự động chuyển sang adapter đó; repository được kết nối với các bean trong application context khi context được khởi tạo.
+If you need to configure a custom MapKeyValueAdapter or KeySpaceStore, register that bean in the test configuration as required by your project's Spring Data KeyValue version. Do not create a new adapter inside each test method expecting the repository proxy to automatically switch to it; repositories are wired to beans in the application context when the context initializes.
 
-Với repository integration test, cleanup theo keyspace là cách đơn giản nhất khi adapter được quản lý bởi Spring context. Với adapter contract test không cần repository proxy, tạo adapter mới trực tiếp thường gọn hơn.
+For repository integration tests, keyspace-scoped cleanup is the simplest approach when the adapter is managed by a Spring context. For adapter contract tests that do not need repository proxies, creating a fresh adapter directly is usually cleaner.
 
-## 6. Tạo adapter riêng cho từng adapter-level test
+## 6. Creating a Separate Adapter per Adapter-Level Test
 
-Khi kiểm thử hành vi của MapKeyValueAdapter, có thể tạo một adapter cùng KeySpaceStore mới trong mỗi method test:
+When testing MapKeyValueAdapter behavior, you can create a new adapter with a fresh KeySpaceStore in each test method:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -292,9 +292,9 @@ class MapKeyValueAdapterIsolationTest {
 }
 ~~~
 
-Mỗi method nhận một MapKeyValueAdapter mới cùng store mới, nên entry của test trước không được chia sẻ với test sau. Đây là isolation ở cấp adapter, không cần dựng Spring application context.
+Each method receives a new MapKeyValueAdapter with a fresh store, so entries from the previous test are not shared with the next. This is adapter-level isolation without spinning up a Spring application context.
 
-Nếu muốn xác nhận hai adapter độc lập:
+If you want to verify two independent adapters:
 
 ~~~java
 @Test
@@ -312,24 +312,24 @@ void separateAdaptersDoNotShareEntries() {
 }
 ~~~
 
-Đây là test cho thấy hai store được tạo độc lập không chia sẻ entry. Nó không kiểm tra repository scanning, mapping entity hay query method; các nội dung đó cần repository integration test.
+This test shows that two independently created stores do not share entries. It does not test repository scanning, entity mapping, or query methods; those require repository integration tests.
 
-## 7. Tạo dữ liệu mẫu theo mục tiêu test
+## 7. Designing Test Fixtures Around Test Goals
 
-Không nên dùng một fixture khổng lồ cho mọi test. Hãy tạo dữ liệu vừa đủ để chứng minh hành vi cần kiểm tra.
+Do not use one giant fixture for every test. Create just enough data to prove the behavior under test.
 
-| Mục tiêu test | Fixture nên có |
+| Test Goal | What the Fixture Should Have |
 |---|---|
-| Tra cứu theo ID | Một entity với ID xác định |
-| ID không tồn tại | Store sạch hoặc ID chưa được tạo |
-| Insert trùng ID | Hai lần insert cùng ID trong cùng keyspace |
-| Cô lập keyspace | Hai entity type khác nhau nhưng có cùng ID |
-| Query theo trạng thái | Ít nhất một entity thỏa và một entity không thỏa |
-| Sort | Nhiều giá trị khác nhau; nếu test tie-breaker thì có giá trị trùng ở tiêu chí chính |
-| Pagination | Đủ entity để có ít nhất hai trang và có tie-breaker ổn định |
-| Object graph | Entity có object lồng nhau hoặc collection đại diện cho trường hợp cần kiểm tra |
+| Lookup by ID | One entity with a known ID |
+| Non-existent ID | Clean store or an ID not yet created |
+| Duplicate ID insert | Two inserts with the same ID in the same keyspace |
+| Keyspace isolation | Two different entity types sharing the same ID |
+| Status query | At least one matching entity and one non-matching entity |
+| Sort | Multiple distinct values; if testing tie-breakers, duplicate values on the primary criterion |
+| Pagination | Enough entities for at least two pages and a deterministic tie-breaker |
+| Object graph | Entities with nested objects or collections representing the case under test |
 
-Ví dụ fixture cho query trạng thái cần cả hai loại:
+For example, a fixture for a status query needs both kinds:
 
 ~~~java
 List<Product> products = List.of(
@@ -339,13 +339,13 @@ List<Product> products = List.of(
 );
 ~~~
 
-Nếu chỉ tạo sản phẩm active, test query active == true không chứng minh được điều kiện lọc loại bỏ sản phẩm inactive.
+If you only create active products, testing an `active == true` query does not prove the filter excludes inactive products.
 
-Nếu test sort theo giá, hãy tạo ít nhất hai sản phẩm cùng category nhưng khác giá để kiểm tra tiêu chí phụ. Nếu test tie-breaker, tạo hai sản phẩm có cùng giá và category nhưng ID khác nhau.
+If testing sorting by price, create at least two products in the same category with different prices to verify secondary criteria. If testing tie-breakers, create two products with the same price and category but different IDs.
 
-## 8. Dùng fixture builder cho object graph phức tạp
+## 8. Using a Fixture Builder for Complex Object Graphs
 
-Khi entity có nhiều field, builder giúp test chỉ định rõ những field liên quan. Ví dụ:
+When an entity has many fields, a builder helps tests specify only the relevant fields clearly. For example:
 
 ~~~java
 public final class ProductFixtureBuilder {
@@ -376,7 +376,7 @@ public final class ProductFixtureBuilder {
 }
 ~~~
 
-Dùng builder:
+Using the builder:
 
 ~~~java
 Product activeKeyboard = new ProductFixtureBuilder()
@@ -391,15 +391,15 @@ Product inactiveMouse = new ProductFixtureBuilder()
         .build();
 ~~~
 
-Builder phải tạo object mới mỗi lần gọi build(). Nếu builder trả lại cùng một instance đã tạo trước đó, test vẫn có thể bị ảnh hưởng bởi mutation.
+The builder must create a new object every time build() is called. If the builder returns the same previously created instance, tests can still suffer from mutation side effects.
 
-Với entity có collection, hãy tạo collection riêng cho từng object nếu test cần sửa nội dung. Tránh chia sẻ một ArrayList mutable giữa nhiều fixture trừ khi chính việc chia sẻ đó là nội dung test.
+For entities with collections, create a separate collection for each object if tests need to modify its contents. Avoid sharing a mutable ArrayList across multiple fixtures unless sharing itself is what is being tested.
 
-## 9. Không phụ thuộc thứ tự chạy test
+## 9. Never Depend on Test Execution Order
 
-Mỗi test phải tự thiết lập dữ liệu cần thiết. Không viết test B dựa vào việc test A đã chạy trước và lưu một entity.
+Every test must set up the data it needs. Never write test B assuming test A already ran and saved an entity.
 
-Ví dụ không tốt:
+Bad example:
 
 ~~~java
 @Test
@@ -413,9 +413,9 @@ void readsProductCreatedByPreviousTest() {
 }
 ~~~
 
-Hai test này có quan hệ ngầm qua store. Khi chạy riêng test thứ hai, nó thất bại; khi đổi thứ tự hoặc chạy song song, kết quả không xác định.
+These two tests have an implicit dependency through the store. When running the second test alone, it fails; when changing order or running in parallel, the result is nondeterministic.
 
-Mỗi test nên tự tạo fixture:
+Each test should create its own fixture:
 
 ~~~java
 @Test
@@ -427,84 +427,84 @@ void readsProductAfterSavingIt() {
 }
 ~~~
 
-Test tự chứa dữ liệu và hành động cần thiết, nên có thể chạy độc lập.
+The test is self-contained with the data and actions it requires, so it can run independently.
 
-## 10. Cô lập khi test chạy song song
+## 10. Isolation When Running Tests in Parallel
 
-Nếu nhiều test dùng cùng Spring application context và cùng keyspace, cleanup trong BeforeEach không đủ để ngăn race condition khi các test chạy đồng thời:
+If multiple tests share the same Spring application context and the same keyspace, cleanup in BeforeEach is not enough to prevent race conditions when tests run concurrently:
 
 ~~~text
 Test A: deleteAll()
 Test B: save(P-200)
 Test A: save(P-100)
-Test B: findAll()  -> có thể thấy cả P-100
+Test B: findAll()  -> may also see P-100
 ~~~
 
-Các chiến lược phù hợp:
+Appropriate strategies:
 
-1. Tạo adapter/store riêng cho từng test hoặc từng test class.
-2. Dùng keyspace riêng nếu cấu hình cho phép và test thực sự cần tách namespace.
-3. Không chạy song song các test chia sẻ cùng store, hoặc dùng cơ chế khóa tài nguyên của test framework.
-4. Dùng context riêng khi cần kiểm tra cấu hình Spring khác nhau.
+1. Create a separate adapter/store per test or per test class.
+2. Use separate keyspaces if configuration permits and the tests genuinely need namespace separation.
+3. Do not run tests sharing the same store in parallel, or use the test framework's resource locking mechanism.
+4. Use separate contexts when testing different Spring configurations.
 
-ID duy nhất cho từng test chỉ ngăn ghi đè khóa. Nó không ngăn query findAll() hoặc query theo điều kiện nhìn thấy dữ liệu của test khác trong cùng keyspace. Vì vậy, unique ID không thay thế isolation.
+Unique IDs per test only prevent key collisions. They do not prevent `findAll()` or conditional queries from seeing another test's data in the same keyspace. Therefore, unique IDs do not replace isolation.
 
-Với JUnit Jupiter, có thể dùng ResourceLock để tuần tự hóa các test chia sẻ một tài nguyên:
+With JUnit Jupiter, you can use ResourceLock to serialize tests sharing a resource:
 
 ~~~java
 import org.junit.jupiter.api.parallel.ResourceLock;
 
 @ResourceLock("spring-data-keyvalue-products")
 class ProductRepositoryParallelTest {
-    // Các test trong lớp dùng chung Product keyspace.
+    // Tests in this class share the Product keyspace.
 }
 ~~~
 
-Resource lock chỉ phối hợp những test cùng khai báo đúng tên lock. Mọi test class cùng truy cập store phải tuân theo một quy ước chung; nếu một class bỏ qua lock, race condition vẫn có thể xảy ra.
+Resource locks only coordinate tests that declare the exact same lock name. Every test class accessing the store must follow a shared convention; if one class omits the lock, race conditions can still occur.
 
-## 11. Khi nào nên dùng @DirtiesContext?
+## 11. When Should You Use @DirtiesContext?
 
-@DirtiesContext đánh dấu application context là không còn dùng được và yêu cầu Spring TestContext loại bỏ context khỏi cache. Lần test tiếp theo cần context mới.
+@DirtiesContext marks the application context as dirty and tells Spring TestContext to evict the context from its cache. The next test will receive a fresh context.
 
-Có thể cân nhắc:
+Consider it when:
 
-- Test làm thay đổi cấu hình singleton bean hoặc trạng thái toàn cục không thể dọn bằng API thông thường.
-- Test cần xác nhận lifecycle khi context bị đóng.
-- Một test cố ý làm hỏng trạng thái của context.
+- A test alters singleton bean configuration or global state that cannot be cleaned up with regular APIs.
+- A test needs to verify lifecycle behavior when the context closes.
+- A test intentionally corrupts context state.
 
-Không nên dùng @DirtiesContext sau mọi method chỉ để dọn vài entity. Khởi tạo lại context tốn thời gian và có thể làm suite chậm đáng kể. Với Map repository thông thường, deleteAll() theo keyspace hoặc store mới cho adapter-level test thường đủ.
+Do not use @DirtiesContext after every method just to clear a few entities. Recreating the context is costly and can slow down the suite significantly. For ordinary Map repositories, keyspace-level deleteAll() or a fresh store in adapter-level tests is usually sufficient.
 
-## 12. Không dựa vào @Transactional để rollback Map store
+## 12. Do Not Rely on @Transactional to Roll Back the Map Store
 
-Một số test database dùng @Transactional để rollback dữ liệu sau mỗi test. Không nên tự động áp dụng giả định đó cho Map adapter.
+Some database tests use @Transactional to roll back data after each test. Do not automatically apply that assumption to the Map adapter.
 
-MapKeyValueAdapter lưu dữ liệu trong Map của tiến trình. Nó không tự cung cấp transaction manager hoặc rollback semantics cho các thay đổi Map. Đặt @Transactional trên test không tự khôi phục Map về trạng thái trước test nếu không có transaction integration thực sự hỗ trợ adapter.
+MapKeyValueAdapter stores data in an in-process Map. It does not inherently provide a transaction manager or rollback semantics for Map mutations. Putting @Transactional on a test will not automatically restore the Map to its pre-test state without real transaction integration supporting the adapter.
 
-Với Map adapter:
+For the Map adapter:
 
-- Chủ động dọn dữ liệu qua repository hoặc template.
-- Tạo adapter/store riêng khi cần isolation mạnh.
-- Kiểm thử transaction riêng nếu adapter tùy biến có tích hợp transaction manager.
-- Không dùng rollback test database làm bằng chứng rằng Map store đã được dọn.
+- Proactively clean up data via the repository or template.
+- Create an isolated adapter/store when strong isolation is required.
+- Test transactions separately if a custom adapter integrates with a transaction manager.
+- Do not treat database test rollback as proof that the Map store was cleaned.
 
-## 13. Kiểm thử theo từng tầng
+## 13. Testing by Layer
 
-Fixture và adapter isolation cần được áp dụng phù hợp với mục tiêu test:
+Fixtures and adapter isolation should be applied according to the test objective:
 
-| Loại test | Cách chuẩn bị dữ liệu | Cách cô lập |
+| Test Type | How to Prepare Data | How to Isolate |
 |---|---|---|
-| Unit test entity | Tạo object trực tiếp | Không cần adapter |
-| Unit test service | Tạo entity fixture và mock/fake repository | Mock không chia sẻ store |
-| Repository integration test | Fixture factory + repository thật | deleteAll() theo keyspace trước mỗi test |
-| Adapter contract test | Entity hoặc object đơn giản | Tạo adapter/store mới mỗi test |
-| Context/lifecycle test | Dữ liệu tối thiểu trong Spring context | Context riêng hoặc @DirtiesContext có chủ đích |
-| Parallel test | Fixture độc lập và namespace rõ | Adapter riêng hoặc resource lock |
+| Entity unit test | Instantiate objects directly | No adapter needed |
+| Service unit test | Create entity fixtures and mock/fake repositories | Mocks do not share a store |
+| Repository integration test | Fixture factory + real repository | Keyspace-scoped deleteAll() before each test |
+| Adapter contract test | Simple entities or objects | Create a fresh adapter/store per test |
+| Context/lifecycle test | Minimal data in Spring context | Dedicated context or intentional @DirtiesContext |
+| Parallel test | Independent fixtures and clear namespaces | Dedicated adapter or resource lock |
 
-Không cần khởi tạo Spring context để kiểm tra một entity factory. Ngược lại, một unit test gọi mock repository không thể chứng minh EnableMapRepositories đã tạo đúng repository proxy hoặc query engine hoạt động.
+You do not need to start a Spring context to test an entity factory. Conversely, a unit test calling a mock repository cannot prove that EnableMapRepositories created the right repository proxy or that the query engine works.
 
-## 14. Ví dụ test hoàn chỉnh với fixture và cleanup
+## 14. Complete Test Example with Fixtures and Cleanup
 
-Ví dụ sau kết hợp fixture factory, cleanup trước/sau mỗi test và assertion không phụ thuộc thứ tự iteration khi không kiểm tra sorting:
+The following example combines a fixture factory, pre/post-test cleanup, and assertions independent of iteration order when not testing sorting:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -556,74 +556,74 @@ class ProductRepositoryFixtureTest {
 }
 ~~~
 
-ProductMapTestConfiguration là cấu hình test đã bật EnableMapRepositories cho package repository. Nếu dùng cấu hình này trong nhiều test class, Spring có thể tái sử dụng context; cleanup theo keyspace vẫn cần thiết.
+ProductMapTestConfiguration is a test configuration enabling EnableMapRepositories for the repository package. If this configuration is used across multiple test classes, Spring may reuse the context; keyspace-level cleanup is still required.
 
-Test thứ nhất xác nhận fixture được nạp đúng. Test thứ hai xác nhận sort theo tên. Mỗi test bắt đầu với cùng một trạng thái dữ liệu được tạo mới, không phụ thuộc method nào chạy trước.
+The first test verifies the fixture is loaded properly. The second test verifies sorting by name. Each test starts with the same freshly created data state, regardless of which method ran earlier.
 
-## 15. Các lỗi thường gặp
+## 15. Common Mistakes
 
-### Dùng static entity hoặc collection mutable cho fixture
+### Using static entities or mutable collections for fixtures
 
-Một test thay đổi entity có thể làm thay đổi dữ liệu test khác. Factory nên tạo instance mới; nếu dùng builder, mỗi lần build() cũng phải tạo instance mới.
+One test mutating an entity can alter another test's data. Factories should return new instances; if using a builder, every build() call must also create a new instance.
 
-### Chỉ xóa dữ liệu ở cuối test
+### Only deleting data at the end of a test
 
-Nếu test trước bị dừng bất thường hoặc tiến trình test kết thúc trước cleanup, dữ liệu có thể còn trong store. Dọn trước mỗi test để bảo đảm trạng thái đầu vào.
+If the previous test terminated abnormally or the test process exited before cleanup, data may remain in the store. Clean before every test to guarantee initial state.
 
-### Gọi clear trên adapter dùng chung
+### Calling clear on a shared adapter
 
-Clear có thể xóa dữ liệu của tất cả keyspace. Dùng deleteAll() của repository hoặc deleteAllOf(keyspace) khi chỉ cần dọn một vùng.
+Clear can wipe data from every keyspace. Use the repository's deleteAll() or deleteAllOf(keyspace) when only one region needs cleaning.
 
-### Dùng ID duy nhất nhưng không dọn keyspace
+### Using unique IDs without cleaning the keyspace
 
-ID duy nhất tránh collision nhưng query vẫn có thể thấy dữ liệu của test khác. Cần cô lập cả phạm vi query.
+Unique IDs avoid key collisions, yet queries can still see another test's data. Query scope must also be isolated.
 
-### Dựa vào thứ tự iteration của Map
+### Relying on Map iteration order
 
-Nếu test không kiểm tra sorting, dùng assertion không phụ thuộc thứ tự. Nếu kiểm tra sorting, truyền Sort rõ ràng và assertion thứ tự mong đợi.
+If a test is not testing sorting, use order-independent assertions. If testing sorting, pass an explicit Sort and assert the expected order.
 
-### Dùng @Transactional như cơ chế rollback mặc định
+### Treating @Transactional as a default rollback mechanism
 
-Map adapter không tự có transaction rollback. Dọn dữ liệu hoặc tạo store mới.
+The Map adapter has no built-in transaction rollback. Clean up data explicitly or create a fresh store.
 
-### Dùng @DirtiesContext cho mọi test
+### Using @DirtiesContext for every test
 
-Context reload tốn thời gian. Chỉ dùng khi trạng thái context thực sự cần được loại bỏ.
+Context reloading is slow. Only use it when context state genuinely must be discarded.
 
-### Chạy song song các test cùng keyspace mà không khóa
+### Running tests sharing a keyspace in parallel without locks
 
-Cleanup, insert và query có thể xen kẽ. Dùng store riêng hoặc resource lock thống nhất.
+Cleanup, inserts, and queries can interleave. Use dedicated stores or a consistent resource lock.
 
-## 16. Checklist tạo fixture và cô lập adapter
+## 16. Fixture and Adapter Isolation Checklist
 
-- [ ] Fixture có ID và dữ liệu xác định, có thể tái tạo.
-- [ ] Mỗi lần tạo fixture trả về entity mới.
-- [ ] Mỗi test tự chuẩn bị dữ liệu mà nó cần.
-- [ ] Repository test dọn đúng keyspace trước khi nạp fixture.
-- [ ] Cleanup không xóa keyspace của repository khác.
-- [ ] clear() chỉ được dùng khi test sở hữu riêng toàn bộ adapter/store.
-- [ ] Adapter-level test tạo KeySpaceStore và adapter mới khi cần isolation.
-- [ ] Test không phụ thuộc thứ tự chạy hoặc dữ liệu của test khác.
-- [ ] Assertion không phụ thuộc thứ tự Map nếu không kiểm tra sorting.
-- [ ] Test chạy song song dùng adapter riêng hoặc resource lock chung.
-- [ ] Không giả định @Transactional tự rollback Map store.
-- [ ] @DirtiesContext chỉ dùng khi cần loại bỏ application context.
+- [ ] Fixtures have deterministic, reproducible IDs and data.
+- [ ] Each fixture creation call returns fresh entities.
+- [ ] Every test sets up the data it needs.
+- [ ] Repository tests clean the right keyspace before loading fixtures.
+- [ ] Cleanup does not delete another repository's keyspace.
+- [ ] clear() is only used when the test exclusively owns the entire adapter/store.
+- [ ] Adapter-level tests create a new KeySpaceStore and adapter when isolation is required.
+- [ ] Tests do not depend on execution order or another test's data.
+- [ ] Assertions do not depend on Map order unless sorting is being tested.
+- [ ] Parallel tests use separate adapters or a shared resource lock.
+- [ ] Never assume @Transactional automatically rolls back the Map store.
+- [ ] @DirtiesContext is only used when the application context must be discarded.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-1. Vì sao Map store có thể giữ dữ liệu sau khi một method test kết thúc?
-2. Spring TestContext cache ảnh hưởng thế nào tới singleton adapter?
-3. Vì sao nên dùng fixture factory thay cho một static List<Product> chứa object mutable?
-4. products.deleteAll() khác adapter.clear() ở phạm vi nào?
-5. Khi nào nên tạo MapKeyValueAdapter và KeySpaceStore mới cho từng test?
-6. Vì sao ID duy nhất không đủ để cô lập query findAll()?
-7. Khi nào ResourceLock hữu ích cho test chạy song song?
-8. Vì sao @Transactional không tự rollback thay đổi của Map adapter?
-9. Trường hợp nào phù hợp để dùng @DirtiesContext?
+1. Why can a Map store retain data after a test method finishes?
+2. How does the Spring TestContext cache affect a singleton adapter?
+3. Why should you use a fixture factory instead of a static List<Product> holding mutable objects?
+4. How does products.deleteAll() differ from adapter.clear() in scope?
+5. When should you create a new MapKeyValueAdapter and KeySpaceStore per test?
+6. Why are unique IDs insufficient to isolate findAll() queries?
+7. When is ResourceLock useful for parallel tests?
+8. Why does @Transactional not automatically roll back Map adapter changes?
+9. In what situations is @DirtiesContext appropriate?
 
-**Gợi ý:** Chạy một test riêng, chạy cả class và chạy cả suite. Nếu kết quả khác nhau, kiểm tra store dùng chung, cleanup, static fixture và parallel execution trước khi sửa assertion.
+**Hint:** Run a single test alone, run the whole class, and run the full suite. If results differ, check shared stores, cleanup, static fixtures, and parallel execution before changing assertions.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data KeyValue – Map Repositories](https://docs.spring.io/spring-data/keyvalue/reference/4.1/keyvalue/repository/map-repositories.html)
 - [Spring Data KeyValue – MapKeyValueAdapter API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/map/MapKeyValueAdapter.html)

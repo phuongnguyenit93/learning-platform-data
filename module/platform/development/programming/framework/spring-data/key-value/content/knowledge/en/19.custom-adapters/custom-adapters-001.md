@@ -1,127 +1,127 @@
-# Khi nào cần triển khai KeyValueAdapter riêng
+# When to Implement a Custom KeyValueAdapter
 
-Trong module **SPRING_DATA_KEY_VALUE**, ứng dụng thao tác với dữ liệu dạng khóa–giá trị thông qua entity, keyspace, `KeyValueTemplate` và repository. `KeyValueAdapter` là điểm nối ở tầng lưu trữ: nó chuyển các thao tác mà Spring Data yêu cầu thành thao tác trên backend thực tế. Spring Data Map đã cung cấp `MapKeyValueAdapter` cho dữ liệu lưu trong bộ nhớ. Vì vậy, chỉ nên triển khai adapter riêng khi backend hoặc yêu cầu lưu trữ của ứng dụng có đặc điểm mà adapter hiện có không đáp ứng.
+In the **SPRING_DATA_KEY_VALUE** module, the application interacts with key–value data through entities, keyspaces, `KeyValueTemplate`, and repositories. `KeyValueAdapter` is the bridge at the storage layer: it translates the operations requested by Spring Data into operations on the actual backend. Spring Data Map already provides `MapKeyValueAdapter` for in-memory data. Therefore, a custom adapter should only be implemented when the backend or storage requirements of the application have characteristics that existing adapters cannot satisfy.
 
-Một adapter riêng phù hợp khi cần kết nối một kho key-value nội bộ, dịch vụ lưu trữ từ xa, hệ thống legacy hoặc một backend có giao thức đặc thù. Adapter phải thực hiện đúng hợp đồng đọc/ghi của Spring Data KeyValue, đồng thời xác định rõ cách xử lý keyspace, ID, chuyển đổi dữ liệu, lỗi, đồng thời và vòng đời. Việc triển khai adapter không tự tạo ra transaction, độ bền, chỉ mục hay khả năng truy vấn mà backend không cung cấp.
+A custom adapter is appropriate when you need to connect an internal key-value store, a remote storage service, a legacy system, or a backend with a specialized protocol. The adapter must fulfill Spring Data KeyValue's read/write contract while clearly defining how keyspaces, IDs, data conversion, errors, concurrency, and lifecycle are handled. Implementing an adapter does not automatically create transactions, durability, indexing, or query capabilities that the backend does not provide.
 
-## 1. KeyValueAdapter nằm ở đâu trong kiến trúc?
+## 1. Where Does KeyValueAdapter Fit in the Architecture?
 
-Luồng truy cập dữ liệu thường đi qua các lớp sau:
+The data access flow typically passes through the following layers:
 
 ```mermaid
 flowchart TD
-    A[Service] --> B[Repository hoặc KeyValueTemplate]
+    A[Service] --> B[Repository or KeyValueTemplate]
     B --> C[KeyValueOperations]
     C --> D[KeyValueAdapter]
-    D --> E[Backend cụ thể]
-    E --> F[(Map / dịch vụ key-value / kho legacy)]
+    D --> E[Specific Backend]
+    E --> F[(Map / key-value service / legacy store)]
 ```
 
-- **Repository** cung cấp API theo entity và ID, ví dụ `CustomerRepository`.
-- **KeyValueTemplate** cung cấp API thao tác trực tiếp với kho key-value.
-- **KeyValueOperations** là abstraction mà template và các thành phần Spring Data sử dụng.
-- **KeyValueAdapter** là SPI ở ranh giới backend, nhận các thao tác keyspace/ID và chuyển chúng thành thao tác lưu trữ.
-- **Backend** là nơi thực sự giữ dữ liệu, chẳng hạn Map trong heap, một dịch vụ từ xa hoặc hệ thống lưu trữ nội bộ.
+- **Repository** provides an API based on entities and IDs, such as `CustomerRepository`.
+- **KeyValueTemplate** provides an API for interacting directly with the key-value store.
+- **KeyValueOperations** is the abstraction used by the template and Spring Data components.
+- **KeyValueAdapter** is the SPI at the backend boundary, receiving keyspace/ID operations and translating them into storage operations.
+- **Backend** is where the data actually resides, such as an in-heap Map, a remote service, or an internal storage system.
 
-Nhờ ranh giới này, service và repository không cần gọi trực tiếp SDK của backend. Nếu thay adapter nhưng giữ nguyên mapping và hợp đồng dữ liệu, phần lớn mã nghiệp vụ có thể tiếp tục sử dụng repository như trước.
+Thanks to this boundary, services and repositories do not need to call the backend SDK directly. If the adapter is replaced while preserving the mapping and data contract, most business code can continue using repositories as before.
 
-## 2. Khi nào nên triển khai adapter riêng?
+## 2. When Should You Implement a Custom Adapter?
 
-Adapter riêng đáng cân nhắc khi có một yêu cầu lưu trữ cụ thể và không thể đáp ứng hợp lý bằng adapter có sẵn:
+A custom adapter is worth considering when there is a specific storage requirement that cannot be reasonably satisfied by an existing adapter:
 
-| Tình huống | Vì sao cần adapter riêng? | Điều cần xác minh |
+| Scenario | Why a custom adapter is needed? | What needs to be verified |
 |---|---|---|
-| Tổ chức có key-value service nội bộ | Backend chỉ cung cấp SDK hoặc giao thức riêng | Khả năng đọc/ghi theo keyspace và ID, timeout, xác thực |
-| Phải tích hợp hệ thống legacy | Dữ liệu đã nằm trong kho cũ và không thể thay ngay | Quy tắc khóa, định dạng dữ liệu, lỗi và giới hạn API cũ |
-| Dùng một remote key-value store chưa có adapter tương thích | Cần chuyển SPI của Spring Data thành lệnh của backend | Serialization, connection management, consistency và retry |
-| Có quy tắc namespace hoặc mã hóa khóa đặc thù | Cách tạo khóa vật lý phải tuân theo quy ước hệ thống | Không để hai keyspace hoặc ID khác nhau ánh xạ trùng khóa |
-| Cần tích hợp một thiết bị hoặc dịch vụ chuyên dụng | API lưu trữ không phải Map thông thường | Độ trễ, giới hạn kích thước, tính sẵn sàng và lỗi phần cứng |
-| Muốn chuẩn hóa truy cập nhiều môi trường | Cùng hợp đồng ứng dụng nhưng backend dev/test/prod khác nhau | Hành vi giữa các adapter phải tương thích với kỳ vọng của ứng dụng |
+| The organization has an internal key-value service | The backend only provides a proprietary SDK or protocol | Read/write capability by keyspace and ID, timeouts, authentication |
+| Must integrate a legacy system | Data already resides in an old store and cannot be replaced immediately | Key rules, data format, errors, and legacy API limitations |
+| Using a remote key-value store without a compatible adapter | Need to translate Spring Data's SPI into backend commands | Serialization, connection management, consistency, and retry |
+| Special namespace or key-encoding rules exist | Physical key construction must follow system conventions | Prevent two different keyspaces or IDs from colliding on the same key |
+| Need to integrate a specialized device or service | The storage API is not a regular Map | Latency, size limits, availability, and hardware errors |
+| Want to standardize access across multiple environments | Same application contract but different dev/test/prod backends | Behavior across adapters must be compatible with application expectations |
 
-Ví dụ, doanh nghiệp có dịch vụ lưu trạng thái tác vụ qua HTTP với API `read(namespace, key)` và `write(namespace, key, payload)`. Nếu muốn các repository Spring Data KeyValue sử dụng dịch vụ đó, một adapter có thể chuyển lời gọi `KeyValueAdapter` thành request đến dịch vụ nội bộ.
+For example, an enterprise has a task-state storage service over HTTP with the API `read(namespace, key)` and `write(namespace, key, payload)`. If you want Spring Data KeyValue repositories to use that service, an adapter can translate `KeyValueAdapter` calls into requests to the internal service.
 
-Adapter cũng có thể hữu ích khi cần đóng gói một backend cũ để dần chuyển ứng dụng sang repository abstraction. Tuy nhiên, adapter không làm backend cũ tự có transaction, query engine hay khả năng mở rộng mới.
+An adapter can also be useful when encapsulating a legacy backend to gradually migrate the application to the repository abstraction. However, an adapter does not give an old backend transactions, a query engine, or new scalability on its own.
 
-## 3. Khi nào không cần adapter riêng?
+## 3. When Is a Custom Adapter Not Needed?
 
-Không phải mọi tùy biến đều thuộc tầng adapter. Hãy chọn extension point hẹp nhất đáp ứng yêu cầu:
+Not every customization belongs in the adapter layer. Choose the narrowest extension point that satisfies the requirement:
 
-| Nhu cầu thực tế | Hướng phù hợp hơn |
+| Actual need | Better approach |
 |---|---|
-| Đổi tên thuộc tính hoặc keyspace của entity | Mapping metadata và `@KeySpace` |
-| Chuyển đổi enum, UUID hoặc kiểu miền nghiệp vụ | Spring Data converters / conversion service |
-| Thêm một thao tác nghiệp vụ cho repository | Repository fragment hoặc custom repository implementation |
-| Tạo truy vấn theo thuộc tính | Derived query, `KeyValueQuery` hoặc query extension phù hợp |
-| Kiểm tra dữ liệu trước khi lưu | Bean Validation, domain logic hoặc entity callback phù hợp |
-| Ghi log/metric quanh thao tác | Decorator, instrumentation hoặc event phù hợp |
-| Chỉ cần lưu dữ liệu tạm trong một tiến trình | `MapKeyValueAdapter` có sẵn |
+| Rename a property or entity keyspace | Mapping metadata and `@KeySpace` |
+| Convert enums, UUIDs, or domain types | Spring Data converters / conversion service |
+| Add a business operation to a repository | Repository fragment or custom repository implementation |
+| Query by properties | Derived query, `KeyValueQuery`, or an appropriate query extension |
+| Validate data before saving | Bean Validation, domain logic, or an appropriate entity callback |
+| Log/record metrics around operations | Decorator, instrumentation, or an appropriate event |
+| Only need temporary data storage in a single process | Built-in `MapKeyValueAdapter` |
 
-Nếu chỉ cần thêm một method `findActiveCustomers`, không cần viết adapter mới. Repository method hoặc query phù hợp sẽ giữ phần truy vấn ở đúng tầng. Nếu chỉ muốn đổi cách biểu diễn một field, converter thường ít xâm lấn hơn việc tự xây lại toàn bộ lưu trữ.
+If you only need to add a `findActiveCustomers` method, there is no need to write a new adapter. A repository method or appropriate query keeps the query logic in the right layer. If you only want to change how a field is represented, a converter is usually far less invasive than rebuilding the entire storage layer.
 
-## 4. Hiểu hợp đồng của KeyValueAdapter
+## 4. Understanding the KeyValueAdapter Contract
 
-`KeyValueAdapter` là SPI để thao tác dữ liệu theo ba khái niệm chính: **keyspace**, **ID** và **item**. Trong các phiên bản Spring Data KeyValue thông dụng, hợp đồng gồm các thao tác tương tự sau:
+`KeyValueAdapter` is an SPI for operating on data around three core concepts: **keyspace**, **ID**, and **item**. In common Spring Data KeyValue versions, the contract consists of operations similar to the following:
 
-| Thao tác | Tham số/phạm vi | Kết quả mong đợi |
+| Operation | Parameters/scope | Expected result |
 |---|---|---|
-| `put(id, item, keyspace)` | Lưu item tại ID trong keyspace | Giá trị trước đó nếu hợp đồng phiên bản trả về giá trị cũ |
-| `get(id, keyspace)` | Đọc item theo ID trong keyspace | Item tương ứng hoặc kết quả không tồn tại theo hợp đồng |
-| `delete(id, keyspace)` | Xóa item theo ID trong keyspace | Item bị xóa nếu API trả về giá trị đó |
-| `contains(id, keyspace)` | Kiểm tra ID có tồn tại | `boolean` |
-| `getAllOf(keyspace)` | Đọc các item trong một keyspace | `Iterable` các item |
-| `getAllOf(keyspace, sort)` | Đọc item trong keyspace với thứ tự yêu cầu | `Iterable` đã được sắp xếp nếu adapter hỗ trợ |
-| `count(keyspace)` | Đếm item trong keyspace | Số lượng item |
-| `clear()` | Xóa dữ liệu theo phạm vi mà hợp đồng adapter quy định | Không còn dữ liệu trong phạm vi clear |
+| `put(id, item, keyspace)` | Store the item at ID in keyspace | The previous value if the version's contract returns the old value |
+| `get(id, keyspace)` | Read the item by ID in keyspace | The corresponding item or a not-found result according to the contract |
+| `delete(id, keyspace)` | Delete the item by ID in keyspace | The deleted item if the API returns that value |
+| `contains(id, keyspace)` | Check whether the ID exists | `boolean` |
+| `getAllOf(keyspace)` | Read the items in a keyspace | `Iterable` of items |
+| `getAllOf(keyspace, sort)` | Read items in the keyspace in the requested order | Sorted `Iterable` if the adapter supports sorting |
+| `count(keyspace)` | Count items in the keyspace | Number of items |
+| `clear()` | Clear data according to the scope defined by the adapter contract | No data remains in the cleared scope |
 
-Đây là bản tóm tắt vai trò của SPI; chữ ký và chi tiết null/return contract cần được đối chiếu với interface của đúng phiên bản Spring Data KeyValue trong dự án trước khi triển khai. Không suy ra rằng adapter có thêm API native như TTL, transaction hoặc atomic update nếu các khả năng đó không xuất hiện trong hợp đồng hoặc extension riêng.
+This is a summary of the SPI's role; exact signatures and null/return contract details must be checked against the interface of the specific Spring Data KeyValue version in your project before implementation. Do not assume the adapter has native APIs such as TTL, transactions, or atomic updates if those capabilities do not appear in the contract or a dedicated extension.
 
-### Keyspace và ID phải tạo thành địa chỉ ổn định
+### Keyspace and ID Must Form a Stable Address
 
-Adapter phải phân biệt dữ liệu theo cặp keyspace và ID. Ví dụ:
+The adapter must distinguish data by the pair of keyspace and ID. For example:
 
 ```text
 keyspace = "customers", id = "1001" -> Customer
 keyspace = "products",  id = "1001" -> Product
 ```
 
-Hai bản ghi trên không được va chạm chỉ vì ID giống nhau. Nếu backend chỉ có một không gian khóa phẳng, adapter cần mã hóa cả keyspace và ID thành khóa vật lý, ví dụ `customers:1001` và `products:1001`. Quy tắc ghép phải tránh va chạm khi thành phần chứa ký tự phân cách; có thể dùng encoding có thể đảo ngược hoặc cấu trúc khóa riêng của backend.
+These two records must not collide merely because their IDs are identical. If the backend only has a flat key space, the adapter must encode both the keyspace and the ID into the physical key, such as `customers:1001` and `products:1001`. The concatenation rule must prevent collisions when components contain the separator character; a reversible encoding or the backend's native key structure can be used.
 
-### Phải giữ đúng ngữ nghĩa của từng thao tác
+### Preserve the Semantics of Each Operation
 
-`put` cần có ngữ nghĩa ghi/ghi đè rõ ràng; `get` phải đọc đúng entry; `delete` phải xóa đúng phạm vi; `contains` phải phân biệt entry tồn tại với entry không tồn tại; `count` và `getAllOf` phải áp dụng đúng keyspace. Nếu backend có ngữ nghĩa khác, adapter phải chuyển đổi minh bạch hoặc tài liệu hóa giới hạn.
+`put` must have clear write/overwrite semantics; `get` must read the exact entry; `delete` must delete only within the target scope; `contains` must distinguish an existing entry from a non-existent one; `count` and `getAllOf` must apply to the exact keyspace. If the backend has different semantics, the adapter must translate them transparently or document the limitation.
 
-Không nên trả về dữ liệu của keyspace khác, đếm toàn bộ backend thay vì keyspace được yêu cầu, hoặc coi lỗi kết nối như trường hợp “không tìm thấy”. Những hành vi này khiến repository trả kết quả sai nhưng khó chẩn đoán.
+Do not return data from another keyspace, count the entire backend instead of the requested keyspace, or treat a connection error as a "not found" case. Such behaviors cause repositories to return incorrect results that are difficult to diagnose.
 
-## 5. Adapter phải xử lý chuyển đổi dữ liệu như thế nào?
+## 5. How Should the Adapter Handle Data Conversion?
 
-Map adapter có thể giữ object trực tiếp trong bộ nhớ. Backend từ xa thường cần chuyển object thành byte, JSON, binary hoặc một định dạng khác. Adapter phải đảm bảo dữ liệu được đọc lại thành dạng mà Spring Data mapping layer có thể xử lý.
+A Map adapter can hold objects directly in memory. A remote backend usually needs to convert objects into bytes, JSON, binary, or another format. The adapter must ensure that data can be read back into a form that the Spring Data mapping layer can process.
 
-Một luồng ghi/đọc thường có dạng:
+A write/read flow typically looks like this:
 
 ```mermaid
 flowchart LR
-    A[Entity từ Template] --> B[Adapter]
+    A[Entity from Template] --> B[Adapter]
     B --> C[Codec / Serializer]
-    C --> D[Payload của backend]
+    C --> D[Backend Payload]
     D --> E[Backend]
-    E --> F[Payload đọc lại]
+    E --> F[Read Payload]
     F --> G[Codec / Deserializer]
-    G --> H[Object trả về cho Template]
+    G --> H[Object returned to Template]
 ```
 
-Khi thiết kế serialization, cần quyết định:
+When designing serialization, you need to decide:
 
-1. Định dạng payload là gì: JSON, binary hay định dạng riêng.
-2. Type information được lưu như thế nào để đọc lại đúng entity.
-3. Field mới hoặc bị đổi tên được xử lý ra sao khi dữ liệu cũ còn tồn tại.
-4. Enum, ngày giờ, UUID, số thập phân và kiểu lồng nhau được biểu diễn thế nào.
-5. Dữ liệu không hợp lệ hoặc phiên bản schema không tương thích sẽ phát sinh lỗi gì.
+1. What the payload format is: JSON, binary, or a custom format.
+2. How type information is stored so the right entity is deserialized.
+3. How new or renamed fields are handled when older data still exists.
+4. How enums, date/time values, UUIDs, decimals, and nested types are represented.
+5. What errors are raised for invalid data or incompatible schema versions.
 
-Không nên đưa Java native serialization vào hệ thống phân tán một cách mặc định. Nó ràng buộc dữ liệu với class/version Java và có thể tạo rủi ro tương thích hoặc an toàn khi deserialize dữ liệu không tin cậy. Chọn codec có schema/version rõ ràng và kiểm soát type được phép deserialize.
+Do not use Java native serialization in a distributed system by default. It couples data to Java classes/versions and can create compatibility or security risks when deserializing untrusted data. Choose a codec with explicit schema/versioning and control which types are allowed to be deserialized.
 
-## 6. Thiết kế adapter cho backend từ xa
+## 6. Designing an Adapter for a Remote Backend
 
-Một adapter cho remote store thường cần quản lý client hoặc connection pool, codec và chính sách timeout. Cấu hình có thể được inject qua constructor:
+An adapter for a remote store typically needs to manage a client or connection pool, a codec, and a timeout policy. Configuration can be injected via the constructor:
 
 ```java
 public final class RemoteKeyValueAdapter implements KeyValueAdapter {
@@ -136,14 +136,14 @@ public final class RemoteKeyValueAdapter implements KeyValueAdapter {
         this.codec = codec;
     }
 
-    // Implement các thao tác KeyValueAdapter theo hợp đồng
-    // của phiên bản Spring Data KeyValue đang sử dụng.
+    // Implement KeyValueAdapter operations according to the contract
+    // of the Spring Data KeyValue version in use.
 }
 ```
 
-`RemoteKeyValueClient` và `KeyValueCodec` trong ví dụ là abstraction do ứng dụng định nghĩa, không phải class có sẵn của Spring Data. Tách client khỏi adapter giúp test adapter bằng fake client và thay SDK backend mà không đổi logic chuyển đổi keyspace/ID.
+`RemoteKeyValueClient` and `KeyValueCodec` in the example are application-defined abstractions, not built-in Spring Data classes. Separating the client from the adapter makes it possible to test the adapter with a fake client and swap the backend SDK without changing keyspace/ID conversion logic.
 
-Đăng ký adapter và template trong Spring:
+Registering the adapter and template in Spring:
 
 ```java
 @Configuration
@@ -163,97 +163,97 @@ public class RemoteKeyValueConfiguration {
 }
 ```
 
-Sau đó, cấu hình repository scanning bằng registrar tương ứng với store extension đang sử dụng. `@EnableMapRepositories` dành cho Spring Data Map; không nên mặc định annotation đó là registrar phù hợp cho mọi adapter tùy chỉnh. Nếu dự án dùng hạ tầng KeyValue tổng quát, hãy kiểm tra cơ chế repository configuration mà phiên bản/module đang cung cấp.
+Next, configure repository scanning using the registrar corresponding to the store extension in use. `@EnableMapRepositories` is for Spring Data Map; do not assume that annotation is the right registrar for every custom adapter. If the project uses the general KeyValue infrastructure, check the repository configuration mechanism provided by your version/module.
 
-## 7. Lỗi và exception translation
+## 7. Errors and Exception Translation
 
-Adapter là ranh giới giữa Spring Data và backend, vì vậy cần phân biệt rõ:
+The adapter sits at the boundary between Spring Data and the backend, so it must clearly distinguish:
 
-- Không tìm thấy key: một kết quả bình thường theo hợp đồng đọc.
-- Dữ liệu không thể deserialize: lỗi dữ liệu hoặc schema.
-- Timeout/mất kết nối: lỗi hạ tầng, không phải key không tồn tại.
-- Bị từ chối quyền truy cập: lỗi xác thực/phân quyền.
-- Backend quá tải hoặc giới hạn tốc độ: lỗi tài nguyên/tạm thời.
+- Key not found: a normal outcome under the read contract.
+- Unreadable/undeserializable data: a data or schema error.
+- Timeout/connection loss: an infrastructure error, not a missing key.
+- Access denied: an authentication/authorization error.
+- Overloaded or rate-limited backend: a resource/transient error.
 
-Không chuyển mọi lỗi thành `null` hoặc `false`. Ví dụ, nếu backend timeout khi `get`, trả `null` sẽ khiến service hiểu nhầm rằng entity không tồn tại và có thể tạo mới hoặc xóa nhầm dữ liệu.
+Do not turn every error into `null` or `false`. For example, if the backend times out on `get`, returning `null` misleads the service into thinking the entity does not exist, which may cause it to create a duplicate or mistakenly delete data.
 
-Adapter nên giữ nguyên cause khi chuyển exception sang loại phù hợp với hệ sinh thái Spring Data, ví dụ hệ exception truy cập dữ liệu khi extension và hợp đồng của backend hỗ trợ. Chỉ retry các lỗi tạm thời đã xác định; tránh retry vô hạn hoặc retry thao tác ghi không idempotent mà không có request ID/idempotency strategy.
+The adapter should preserve the cause when translating exceptions to types appropriate for the Spring Data ecosystem, such as the data access exception hierarchy when supported by the extension and backend contract. Only retry well-defined transient errors; avoid infinite retries or retrying non-idempotent writes without a request ID/idempotency strategy.
 
-## 8. Đồng thời và tính nguyên tử
+## 8. Concurrency and Atomicity
 
-SPI cơ bản của `KeyValueAdapter` mô tả các thao tác lưu, đọc, xóa, đếm và liệt kê. Không nên suy ra rằng một chuỗi `get` rồi `put` được thực hiện nguyên tử. Nếu nghiệp vụ cần conditional update, compare-and-set hoặc transaction, hãy kiểm tra backend có cung cấp primitive đó hay không.
+The basic `KeyValueAdapter` SPI describes store, read, delete, count, and listing operations. Do not assume that a `get` followed by a `put` is executed atomically. If business logic requires conditional updates, compare-and-set, or transactions, verify whether the backend provides those primitives.
 
-Ví dụ, quy trình “đọc số lượng → kiểm tra đủ → trừ số lượng → ghi lại” có thể mất cập nhật khi hai request chạy đồng thời. Việc backend có thread-safe không tự bảo vệ toàn bộ chuỗi thao tác.
+For instance, a flow like "read quantity → check sufficiency → subtract quantity → write back" can lose updates when two requests run concurrently. Even if the backend itself is thread-safe, that alone does not protect the entire sequence of operations.
 
-Nếu cần atomic update:
+If atomic updates are needed:
 
-1. Ưu tiên primitive nguyên tử của backend như CAS, conditional write hoặc script.
-2. Nếu mọi writer nằm trong một JVM và dữ liệu chỉ dùng trong tiến trình, có thể dùng khóa đồng bộ ở service.
-3. Nếu nhiều instance cùng ghi, khóa JVM không đủ; cần cơ chế phối hợp ở backend hoặc dịch vụ phân tán.
-4. Nếu cần cập nhật nhiều key trong một đơn vị rollback, cần backend và transaction manager hỗ trợ transaction phù hợp.
+1. Prefer native backend primitives such as CAS, conditional writes, or scripts.
+2. If all writers run inside a single JVM and data is process-local, synchronization locks in the service layer may suffice.
+3. If multiple instances write concurrently, JVM locks are not enough; coordination at the backend or a distributed service is required.
+4. If multiple keys must be updated in a single rollback unit, a backend and transaction manager supporting appropriate transactions are needed.
 
-Nếu `KeyValueAdapter` SPI không thể biểu diễn một tính năng native, đừng nhồi tính năng đó vào `put` hoặc `get` bằng side effect khó hiểu. Hãy cung cấp extension riêng, repository fragment hoặc API store-specific cho nghiệp vụ cần primitive đó.
+If the `KeyValueAdapter` SPI cannot express a native feature, do not cram that feature into `put` or `get` via obscure side effects. Provide a dedicated extension, repository fragment, or store-specific API for the business logic that requires that primitive.
 
-## 9. Durability, backup và vòng đời
+## 9. Durability, Backup, and Lifecycle
 
-Triển khai adapter không tự làm dữ liệu bền vững. Độ bền phụ thuộc backend và cấu hình thực tế:
+Implementing an adapter does not make data durable by itself. Durability depends on the backend and its actual configuration:
 
-| Backend | Điều cần đánh giá |
+| Backend | What to evaluate |
 |---|---|
-| Map trong heap | Mất dữ liệu khi tiến trình kết thúc; giới hạn bởi heap |
-| Remote in-memory store | Persistence, replication, snapshot và chính sách failover của sản phẩm |
-| Database hoặc durable key-value engine | Commit, journal/log, backup, restore và consistency |
-| Legacy service | SLA, backup, khả năng phục hồi và giới hạn API của hệ thống nguồn |
+| In-heap Map | Data is lost when the process exits; bounded by heap size |
+| Remote in-memory store | Persistence, replication, snapshot, and failover policies of the product |
+| Database or durable key-value engine | Commit, journal/log, backup, restore, and consistency |
+| Legacy service | SLA, backup, recovery capability, and API limits of the source system |
 
-Adapter cần quản lý vòng đời client đúng cách: connection pool được tạo và đóng theo lifecycle bean, timeout có giới hạn, tài nguyên không bị rò rỉ. Nếu backend có TTL, adapter chỉ nên áp dụng TTL khi hợp đồng và yêu cầu ứng dụng xác định rõ; không tự xóa dữ liệu chỉ vì một request đọc thất bại.
+The adapter must manage client lifecycle properly: connection pools are created and closed along with bean lifecycles, timeouts are bounded, and resources do not leak. If the backend supports TTL, the adapter should apply TTL only when the contract and application requirements explicitly specify it; never delete data just because a read request failed.
 
-## 10. Sort, query và khả năng của backend
+## 10. Sorting, Querying, and Backend Capabilities
 
-`KeyValueAdapter` có các thao tác cơ bản để đọc một keyspace và có thể nhận yêu cầu sort. Tuy nhiên, điều đó không đảm bảo backend có secondary index hoặc query engine đầy đủ. Việc tìm theo thuộc tính, kết hợp nhiều điều kiện, sắp xếp và phân trang có thể cần duyệt toàn bộ keyspace nếu backend không hỗ trợ truy vấn tương ứng.
+`KeyValueAdapter` provides basic operations to read a keyspace and can accept a sort request. However, that does not guarantee the backend has secondary indexes or a full query engine. Filtering by properties, combining multiple conditions, sorting, and pagination may require scanning the entire keyspace if the backend does not support the corresponding queries.
 
-Trước khi triển khai adapter, hãy xác định:
+Before implementing an adapter, determine:
 
-- `getAllOf(keyspace)` có thể trả toàn bộ dữ liệu hay phải giới hạn batch.
-- `getAllOf(keyspace, sort)` được backend thực hiện hay phải sort trong ứng dụng.
-- `count(keyspace)` có chi phí thấp hay phải đếm toàn bộ entry.
-- Query theo field được thực thi ở backend, qua query engine hay bằng cách lọc trong bộ nhớ.
-- Có cần pagination, cursor hoặc streaming không; nếu cần, SPI cơ bản có đủ biểu diễn không.
+- Whether `getAllOf(keyspace)` can return all data or must be batched.
+- Whether `getAllOf(keyspace, sort)` is executed by the backend or must be sorted in the application.
+- Whether `count(keyspace)` is cheap or must count every entry.
+- Whether field queries execute on the backend, through a query engine, or by in-memory filtering.
+- Whether pagination, cursors, or streaming are needed; if so, whether the basic SPI can represent them.
 
-Nếu backend có API native cho query, adapter cơ bản có thể chưa đủ để khai thác hết khả năng đó. Hãy cân nhắc query engine hoặc repository extension chuyên biệt thay vì làm adapter trở nên khó hiểu và mang quá nhiều trách nhiệm.
+If the backend has a native query API, the basic adapter may not be enough to leverage all of those capabilities. Consider a dedicated query engine or repository extension instead of making the adapter hard to understand and overloaded with responsibilities.
 
-## 11. Những yêu cầu phi chức năng cần thiết kế
+## 11. Non-Functional Requirements to Design For
 
-Một adapter dùng trong production cần đánh giá nhiều yếu tố ngoài việc đọc/ghi thành công:
+A production-ready adapter must evaluate several factors beyond basic read/write success:
 
-| Chủ đề | Câu hỏi thiết kế |
+| Topic | Design questions |
 |---|---|
-| Connection | Client có thread-safe không? Pool có giới hạn không? |
-| Timeout | Connect/read/write timeout được cấu hình ở đâu? |
-| Retry | Lỗi nào retry được? Ghi có idempotent không? |
-| Consistency | Read-after-write có được bảo đảm không? Có replica lag không? |
-| Security | Credential, TLS, tenant và quyền truy cập được quản lý thế nào? |
-| Observability | Có metric latency, error rate, timeout và pool usage không? |
-| Serialization | Schema version, dữ liệu cũ và lỗi deserialize được xử lý ra sao? |
-| Capacity | Có giới hạn kích thước value, số keyspace và dung lượng không? |
-| Shutdown | Client/pool được đóng đúng lifecycle của Spring bean không? |
+| Connection | Is the client thread-safe? Is the pool bounded? |
+| Timeout | Where are connect/read/write timeouts configured? |
+| Retry | Which errors are retryable? Are writes idempotent? |
+| Consistency | Is read-after-write guaranteed? Is there replica lag? |
+| Security | How are credentials, TLS, tenants, and access permissions managed? |
+| Observability | Are there metrics for latency, error rate, timeouts, and pool usage? |
+| Serialization | How are schema versions, legacy data, and deserialization errors handled? |
+| Capacity | Are there limits on value size, number of keyspaces, and storage capacity? |
+| Shutdown | Are clients/pools closed properly with the Spring bean lifecycle? |
 
-Đừng log payload đầy đủ nếu có dữ liệu nhạy cảm. Log nên chứa operation, keyspace đã được phép ghi log, mã lỗi và correlation ID; cần tránh ghi credential hoặc dữ liệu cá nhân không cần thiết.
+Do not log full payloads if they contain sensitive data. Logs should contain the operation, allowed keyspace, error code, and correlation ID; avoid logging credentials or unnecessary personal data.
 
-## 12. Kiểm thử adapter theo hợp đồng
+## 12. Contract-Testing the Adapter
 
-Adapter nên có bộ test kiểm tra hành vi hợp đồng độc lập với service. Có thể dùng fake client hoặc backend test để xác minh:
+An adapter should have a test suite verifying contract behavior independently of services. A fake client or test backend can be used to verify:
 
-1. `put` rồi `get` trả lại đúng object sau round-trip serialization.
-2. Cùng ID ở hai keyspace không va chạm.
-3. `contains` phản ánh đúng trạng thái tồn tại.
-4. `delete` chỉ xóa entry trong keyspace được yêu cầu.
-5. `count` và `getAllOf` không trộn dữ liệu giữa keyspace.
-6. Sort có thứ tự đúng theo hợp đồng; nếu backend không hỗ trợ thì hành vi phải rõ ràng.
-7. Timeout, connection failure và deserialize failure không bị hiểu nhầm là key không tồn tại.
-8. Client được đóng đúng khi Spring context dừng.
-9. Các thao tác đồng thời không vi phạm bảo đảm mà adapter tuyên bố hỗ trợ.
+1. `put` followed by `get` returns the exact object after a serialization round-trip.
+2. The same ID in two different keyspaces does not collide.
+3. `contains` accurately reflects existence state.
+4. `delete` removes only the entry in the requested keyspace.
+5. `count` and `getAllOf` do not mix data across keyspaces.
+6. Sorting orders items according to the contract; if unsupported by the backend, the behavior is explicit.
+7. Timeouts, connection failures, and deserialization failures are not mistaken for missing keys.
+8. The client is properly closed when the Spring context stops.
+9. Concurrent operations do not violate the guarantees the adapter claims to support.
 
-Ví dụ kiểm thử khái niệm:
+Conceptual test example:
 
 ```java
 @Test
@@ -266,38 +266,38 @@ void keepsSameIdSeparateAcrossKeyspaces() {
 }
 ```
 
-Ví dụ này minh họa invariant quan trọng của keyspace. Tên biến và cách tạo payload cần điều chỉnh theo adapter, codec và chữ ký thật của interface trong phiên bản dự án.
+This example illustrates a key keyspace invariant. Variable names and payload construction must be adapted to the actual adapter, codec, and interface signatures in your project version.
 
-Ngoài unit test, nên có integration test với backend thật hoặc container tương ứng để kiểm tra serialization, consistency, timeout, retry và semantics mà fake client không thể tái hiện đầy đủ.
+In addition to unit tests, you should have integration tests against a real backend or corresponding container to verify serialization, consistency, timeouts, retries, and semantics that a fake client cannot fully reproduce.
 
-## 13. Quy trình quyết định triển khai adapter riêng
+## 13. Decision Process for Implementing a Custom Adapter
 
-Trước khi bắt đầu viết adapter, hãy đi qua các bước sau:
+Before writing an adapter, walk through the following steps:
 
-1. Xác định backend và yêu cầu cụ thể mà adapter có sẵn chưa đáp ứng.
-2. Kiểm tra có extension point hẹp hơn như converter, repository fragment, query extension hoặc wrapper hay không.
-3. Đối chiếu `KeyValueAdapter` của đúng phiên bản để biết đầy đủ method và return contract.
-4. Thiết kế ánh xạ keyspace + ID sang khóa vật lý, bảo đảm không va chạm.
-5. Chọn codec và quy tắc schema/version cho payload.
-6. Xác định semantics cho missing key, overwrite, delete, count, enumeration và sort.
-7. Xác định exception translation, timeout, retry và idempotency.
-8. Làm rõ concurrency, atomicity, transaction và durability backend thực sự hỗ trợ.
-9. Đăng ký adapter và `KeyValueTemplate` trong Spring, sau đó bật repository scanning bằng cơ chế đúng với store extension.
-10. Chạy contract test và integration test trên backend mục tiêu.
+1. Identify the backend and specific requirements that existing adapters do not satisfy.
+2. Check whether a narrower extension point exists, such as a converter, repository fragment, query extension, or wrapper.
+3. Review the exact version of `KeyValueAdapter` to confirm all method signatures and return contracts.
+4. Design the mapping from keyspace + ID to physical key, ensuring no collisions.
+5. Choose a codec and schema/versioning rules for payloads.
+6. Define semantics for missing keys, overwrites, deletes, counts, enumeration, and sorting.
+7. Define exception translation, timeouts, retries, and idempotency.
+8. Clarify what concurrency, atomicity, transactions, and durability the backend actually supports.
+9. Register the adapter and `KeyValueTemplate` in Spring, then enable repository scanning using the mechanism appropriate for the store extension.
+10. Run contract tests and integration tests against the target backend.
 
-## 14. Checklist trước khi đưa adapter vào sử dụng
+## 14. Pre-Production Checklist
 
-| Câu hỏi | Kết quả cần có |
+| Question | Required outcome |
 |---|---|
-| Có lý do rõ ràng để tự triển khai không? | Backend hoặc yêu cầu cụ thể chưa được adapter hiện có đáp ứng |
-| Đã chọn đúng extension point chưa? | Không dùng adapter để giải quyết riêng vấn đề mapping/query/business |
-| Keyspace và ID có được tách biệt? | Khóa vật lý không va chạm giữa namespace |
-| Round-trip dữ liệu có chính xác? | Codec đọc lại đúng entity và schema được quản lý |
-| Missing key khác lỗi backend? | Không chuyển timeout thành kết quả rỗng |
-| Concurrency được mô tả rõ? | Biết thao tác nào atomic và phạm vi nào được bảo vệ |
-| Durability có đúng yêu cầu? | Backup, restore và restart được đánh giá theo backend |
-| Query/sort có giới hạn gì? | Đã biết chi phí và khả năng thực tế |
-| Resource lifecycle có an toàn? | Client/pool được tạo, quản lý và đóng đúng cách |
-| Đã có contract/integration test? | Kiểm tra keyspace, ID, CRUD, lỗi, sort và concurrency |
+| Is there a clear reason to build a custom implementation? | A specific backend or requirement is not met by existing adapters |
+| Was the right extension point chosen? | The adapter is not used solely to solve mapping/query/business issues |
+| Are keyspace and ID isolated? | Physical keys do not collide across namespaces |
+| Is the data round-trip accurate? | The codec deserializes the exact entity and schema is managed |
+| Are missing keys distinct from backend errors? | Timeouts are not turned into empty results |
+| Is concurrency clearly documented? | Known which operations are atomic and what scope is protected |
+| Does durability meet requirements? | Backup, restore, and restarts are evaluated according to the backend |
+| What are the query/sort limitations? | Actual cost and capabilities are understood |
+| Is the resource lifecycle safe? | Clients/pools are created, managed, and closed properly |
+| Are contract/integration tests in place? | Keyspace, ID, CRUD, errors, sorting, and concurrency are verified |
 
-Chỉ nên triển khai `KeyValueAdapter` riêng khi thực sự cần nối Spring Data KeyValue với một backend hoặc chính sách lưu trữ đặc thù. Adapter phải giữ đúng hợp đồng keyspace–ID, chuyển đổi dữ liệu an toàn, phân biệt lỗi backend với dữ liệu không tồn tại và công bố rõ giới hạn về truy vấn, đồng thời cùng độ bền. Nếu yêu cầu chỉ nằm ở mapping, validation, query nghiệp vụ hoặc một vài method repository, hãy dùng extension point tương ứng để giữ adapter nhỏ và dễ bảo trì.
+Only implement a custom `KeyValueAdapter` when you genuinely need to connect Spring Data KeyValue to a specialized backend or storage policy. The adapter must uphold the keyspace–ID contract, convert data safely, distinguish backend errors from missing data, and clearly state its limits on querying, concurrency, and durability. If the requirement only involves mapping, validation, business queries, or a few repository methods, use the corresponding extension point to keep the adapter small and maintainable.

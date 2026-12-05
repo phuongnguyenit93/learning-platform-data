@@ -1,12 +1,12 @@
-# Xóa theo đối tượng hoặc theo ID và kiểu dữ liệu
+# Deleting by Object or by ID and Data Type
 
-Spring Data KeyValue cung cấp hai cách xóa dữ liệu qua `KeyValueOperations` (được triển khai bởi `KeyValueTemplate`): truyền trực tiếp đối tượng cần xóa hoặc truyền **ID cùng kiểu entity**. Hai cách gọi cùng hướng tới việc xác định một entry, nhưng chúng cung cấp thông tin đầu vào khác nhau. Khi xóa theo đối tượng, template lấy thông tin định danh và kiểu dữ liệu từ entity. Khi xóa theo ID, bạn phải truyền kiểu entity để Spring Data xác định metadata và keyspace tương ứng.
+Spring Data KeyValue provides two ways to delete data through `KeyValueOperations` (implemented by `KeyValueTemplate`): passing the target object directly or passing the **ID together with the entity type**. Both calls aim to identify a single entry, yet they supply different inputs. When deleting by object, the template reads the identifier and data type from the entity. When deleting by ID, you must pass the entity type so Spring Data can resolve the metadata and corresponding keyspace.
 
-Điểm quan trọng là ID không phải lúc nào cũng duy nhất trên toàn bộ kho. Một ID có thể xuất hiện ở nhiều keyspace. Vì vậy, chỉ truyền ID là chưa đủ để xác định entry cần xóa; kiểu dữ liệu giúp xác định namespace mà entry thuộc về. Bài này trình bày cách chọn API, các trường hợp dễ xóa nhầm và cách kiểm thử hành vi xóa với Map adapter.
+The crucial point is that an ID is not necessarily unique across the entire store. The same ID can appear in multiple keyspaces. Therefore, passing only the ID is not enough to identify the entry to delete; the data type identifies the namespace to which the entry belongs. This lesson covers how to choose the API, common mistakes that lead to deleting the wrong entry, and how to test delete behavior with the Map adapter.
 
-## 1. Hai cách xóa của KeyValueOperations
+## 1. Two Ways to Delete in KeyValueOperations
 
-`KeyValueTemplate` cung cấp API `KeyValueOperations`. Hai dạng thao tác cần phân biệt là:
+`KeyValueTemplate` exposes the `KeyValueOperations` API. The two operation forms to distinguish are:
 
 ```java
 operations.delete(entity);
@@ -14,16 +14,16 @@ operations.delete(entity);
 operations.delete(id, EntityType.class);
 ```
 
-| Cách gọi | Thông tin đầu vào | Cách xác định entry |
+| Call | Input Information | How the Entry Is Identified |
 |---|---|---|
-| `delete(entity)` | Một object entity | Dựa vào kiểu entity và thuộc tính ID được mapping từ object đó. |
-| `delete(id, EntityType.class)` | ID và class của entity | Dựa vào ID được cung cấp cùng metadata của kiểu entity để xác định keyspace. |
+| `delete(entity)` | An entity object | Based on the entity type and the mapped ID property of that object. |
+| `delete(id, EntityType.class)` | ID and entity class | Based on the supplied ID combined with the entity type's metadata to resolve the keyspace. |
 
-Hai cách gọi không phải hai chính sách xóa khác nhau. Chúng là hai cách cung cấp thông tin để template xác định địa chỉ logic của entry. Với mô hình KeyValue, địa chỉ này gắn với keyspace và ID.
+These two calls are not two different deletion policies. They are two ways of providing information for the template to resolve the entry's logical address. In the KeyValue model, that address is tied to a keyspace and an ID.
 
-## 2. Xóa bằng đối tượng
+## 2. Deleting by Object
 
-Khi đã có entity cần xóa, có thể truyền trực tiếp object cho template:
+When you already hold the entity to delete, you can pass the object directly to the template:
 
 ```java
 import org.springframework.data.keyvalue.core.KeyValueOperations;
@@ -33,7 +33,7 @@ void removeProduct(KeyValueOperations operations, Product product) {
 }
 ```
 
-Giả sử entity được ánh xạ như sau:
+Assume the entity is mapped as follows:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -47,27 +47,27 @@ public class Product {
 
     private String name;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Khi nhận `Product`, template có thể dùng metadata của kiểu `Product` để xác định keyspace `products`, đồng thời đọc thuộc tính `@Id` để lấy ID. Nếu object đại diện cho sản phẩm có ID `p-42`, entry được nhắm tới là:
+When receiving a `Product`, the template can use `Product`'s metadata to determine the `products` keyspace while reading the `@Id` property to obtain the ID. If the object represents the product with ID `p-42`, the targeted entry is:
 
 ```text
 (products, p-42)
 ```
 
-Object truyền vào không cần phải là chính instance đang được giữ trong Map. Điều quan trọng là kiểu entity và giá trị định danh của nó phải đủ để xác định đúng entry theo mapping. Vì thế, một object được dựng lại từ request hoặc đọc từ nơi khác nhưng mang cùng ID vẫn có thể nhắm tới entry đó.
+The passed object does not have to be the exact same instance currently held in the Map. What matters is that its entity type and identifier value are sufficient to identify the right entry under the mapping. Thus, an object reconstructed from a request or read elsewhere that carries the same ID can still target that entry.
 
-### 2.1. Nội dung các thuộc tính khác không phải điều kiện so khớp
+### 2.1. Other Property Values Are Not Matching Criteria
 
-Không nên hiểu `delete(entity)` là tìm một object có toàn bộ field giống hệt object được truyền vào rồi mới xóa. Trong mô hình KeyValue, thao tác xóa được định vị theo thông tin keyspace và ID. Các field như `name`, `quantity` hoặc `description` không thay thế vai trò của `@Id`.
+Do not interpret `delete(entity)` as searching for an object whose fields all match the passed object before deleting it. In the KeyValue model, the delete operation locates the entry by keyspace and ID. Fields such as `name`, `quantity`, or `description` do not replace the role of `@Id`.
 
-Ví dụ, object truyền vào có thể chứa tên cũ nhưng cùng ID với entry hiện tại. Nếu template xác định được cùng cặp keyspace/ID, entry đó vẫn là mục tiêu xóa. Do đó, hãy xác nhận ID trước khi gọi `delete(entity)`.
+For example, the passed object might hold an old name yet share the same ID as the current entry. If the template resolves the same keyspace/ID pair, that entry is still the deletion target. Therefore, always verify the ID before calling `delete(entity)`.
 
-## 3. Xóa bằng ID và kiểu dữ liệu
+## 3. Deleting by ID and Data Type
 
-Nếu không có entity trong tay, có thể xóa trực tiếp theo ID và class:
+If you do not have the entity in hand, you can delete directly by ID and class:
 
 ```java
 void removeProduct(KeyValueOperations operations, String productId) {
@@ -75,24 +75,24 @@ void removeProduct(KeyValueOperations operations, String productId) {
 }
 ```
 
-Với `productId = "p-42"`, template sử dụng metadata của `Product` để xác định keyspace, sau đó xóa entry tương ứng với ID `p-42`.
+With `productId = "p-42"`, the template uses `Product` metadata to resolve the keyspace, then removes the entry corresponding to ID `p-42`.
 
-Cách này hữu ích khi service chỉ nhận ID từ request hoặc một sự kiện nghiệp vụ, và không cần đọc entity trước khi xóa. Nó tránh một lượt đọc không cần thiết nếu quy trình chỉ yêu cầu xóa theo định danh.
+This is useful when a service receives only an ID from a request or business event and does not need to read the entity before deleting. It avoids an unnecessary read when the workflow only requires deletion by identifier.
 
-Tham số `Class` là bắt buộc về mặt ý nghĩa vì ID có thể trùng giữa các keyspace. Ví dụ:
+The `Class` parameter is semantically required because IDs can overlap across keyspaces. For example:
 
 ```text
 (products, 42)  -> Product
 (customers, 42) -> Customer
 ```
 
-Lệnh `delete("42", Product.class)` chỉ định namespace của `Product`. Lệnh `delete("42", Customer.class)` chỉ định namespace của `Customer`. Hai lệnh nhắm tới hai entry khác nhau dù ID giống nhau.
+Calling `delete("42", Product.class)` targets the `Product` namespace. Calling `delete("42", Customer.class)` targets the `Customer` namespace. The two calls target two different entries even though the ID is identical.
 
-Nếu chỉ có chuỗi `"42"` mà không biết entity type, template không có đủ thông tin để suy ra keyspace một cách an toàn. Hãy giữ loại dữ liệu trong hợp đồng service hoặc chuyển ID cùng loại entity qua ranh giới gọi hàm.
+With only the string `"42"` and no entity type, the template lacks enough information to safely infer the keyspace. Keep the data type in the service contract or pass the ID together with the entity type across function boundaries.
 
-## 4. So sánh với thao tác xóa qua Repository
+## 4. Comparing with Deletion via Repository
 
-Repository gắn với một entity type cụ thể, nên các phương thức xóa không cần truyền thêm class:
+A repository is bound to a specific entity type, so its delete methods do not require an extra class parameter:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -107,18 +107,18 @@ productRepository.delete(product);
 productRepository.deleteById("p-42");
 ```
 
-| API | Cách xác định entity type | Khi phù hợp |
+| API | How the Entity Type Is Determined | When Suitable |
 |---|---|---|
-| `operations.delete(entity)` | Từ kiểu của object | Đã có entity và muốn thao tác qua template. |
-| `operations.delete(id, Product.class)` | Class được truyền tường minh | Chỉ có ID nhưng cần xóa bằng template. |
-| `repository.delete(entity)` | Từ entity type mà repository quản lý | Service đang sử dụng repository cho một miền cụ thể. |
-| `repository.deleteById(id)` | Từ entity type của repository | Chỉ có ID và đã biết repository tương ứng. |
+| `operations.delete(entity)` | From the object's type | You already have the entity and want to operate through the template. |
+| `operations.delete(id, Product.class)` | Class passed explicitly | You only have the ID and need to delete via the template. |
+| `repository.delete(entity)` | From the entity type managed by the repository | Service uses a repository for a specific domain. |
+| `repository.deleteById(id)` | From the repository's entity type | You only have the ID and already know the corresponding repository. |
 
-Repository giúp đóng gói entity type trong abstraction theo miền. Template linh hoạt hơn khi một thành phần cần thao tác với nhiều kiểu entity hoặc muốn sử dụng API KeyValue trực tiếp.
+Repositories encapsulate the entity type within a domain-oriented abstraction. The template is more flexible when a component needs to work with multiple entity types or use the KeyValue API directly.
 
-## 5. Chọn đúng keyspace khi ID bị trùng
+## 5. Choosing the Right Keyspace When IDs Overlap
 
-Giả sử ứng dụng có hai entity:
+Suppose the application has two entities:
 
 ```java
 @KeySpace("products")
@@ -134,77 +134,77 @@ class Customer {
 }
 ```
 
-Hai entry sau có thể cùng tồn tại:
+The following two entries can coexist:
 
 ```text
 (products, 42)
 (customers, 42)
 ```
 
-Để xóa sản phẩm:
+To delete the product:
 
 ```java
 operations.delete("42", Product.class);
 ```
 
-Để xóa khách hàng:
+To delete the customer:
 
 ```java
 operations.delete("42", Customer.class);
 ```
 
-Không thay `Product.class` bằng `Customer.class` chỉ vì ID có cùng giá trị. Sai entity type có thể khiến thao tác nhắm vào keyspace khác và để lại entry bạn thực sự muốn xóa. Đây là lý do tham số class là một phần của định danh thao tác, không phải tham số phụ để Java suy luận kiểu trả về.
+Do not substitute `Customer.class` for `Product.class` just because the ID has the same value. The wrong entity type can direct the operation at a different keyspace and leave behind the entry you actually intended to delete. This is why the class parameter is part of the operation's addressing, not an auxiliary parameter for Java return-type inference.
 
-## 6. Điều kiện để xóa theo đối tượng thành công
+## 6. Conditions for Deleting by Object to Succeed
 
-Khi dùng `delete(entity)`, hãy kiểm tra:
+When using `delete(entity)`, check:
 
-- Object khác `null` và có kiểu phù hợp với metadata mapping.
-- Thuộc tính được đánh dấu `@Id` có giá trị hợp lệ.
-- Entity được ánh xạ vào đúng keyspace.
-- ID có cùng kiểu và cách biểu diễn với ID đã dùng khi lưu.
-- Object không bị nhầm với entity type khác có keyspace hoặc quy tắc ID riêng.
+- The object is non-null and its type matches the mapping metadata.
+- The property annotated with `@Id` holds a valid value.
+- The entity is mapped to the right keyspace.
+- The ID has the same type and representation as the ID used when storing.
+- The object is not confused with another entity type that has its own keyspace or ID rules.
 
-Nếu ID bị thiếu, template không thể xác định chính xác entry cần xóa. Cách hệ thống phản hồi trong trường hợp ID `null`, entity không được mapping hoặc entry không tồn tại có thể phụ thuộc phiên bản và adapter. Hãy kiểm tra hành vi thực tế bằng test thay vì giả định tất cả adapter đều ném cùng một exception hoặc đều im lặng.
+If the ID is missing, the template cannot reliably identify the entry to delete. How the system responds when the ID is `null`, the entity is unmapped, or the entry does not exist can depend on the version and adapter. Verify actual behavior with tests rather than assuming every adapter throws the same exception or fails silently.
 
-## 7. Rủi ro khi xóa bằng object cũ hoặc stale object
+## 7. Risks of Deleting with an Old or Stale Object
 
-Một entity đã đọc trước đó có thể trở thành stale object nếu dữ liệu được cập nhật ở nơi khác. Tuy nhiên, nếu lệnh xóa chỉ dựa trên keyspace và ID, nội dung field cũ không bảo vệ entry mới khỏi bị xóa.
+An entity read earlier can become a stale object if the data was updated elsewhere. However, if deletion relies solely on keyspace and ID, stale field contents do not protect the newer entry from being deleted.
 
-Ví dụ:
+For example:
 
-1. Service A đọc Product có ID `p-42`, tên `Coffee`.
-2. Service B cập nhật cùng ID thành tên `Premium Coffee`.
-3. Service A vẫn giữ object cũ và gọi `operations.delete(staleProduct)`.
-4. Nếu thao tác định vị theo cùng keyspace/ID, entry hiện tại có thể bị xóa dù object của A chứa dữ liệu cũ.
+1. Service A reads Product with ID `p-42`, name `Coffee`.
+2. Service B updates the same ID to name `Premium Coffee`.
+3. Service A still holds the old object and calls `operations.delete(staleProduct)`.
+4. If the operation locates the entry by the same keyspace/ID, the current entry may be deleted even though A's object holds stale data.
 
-Vì vậy, không nên dùng object cũ như một bằng chứng rằng bản ghi chưa thay đổi. Nếu nghiệp vụ cần xóa có điều kiện, ví dụ chỉ xóa khi version vẫn là `3` hoặc trạng thái vẫn là `DRAFT`, hãy đọc/kiểm tra điều kiện và thực hiện thao tác có kiểm soát phù hợp với khả năng nguyên tử của backend. API xóa cơ bản không tự cung cấp optimistic locking hay compare-and-delete.
+Therefore, do not treat an old object as proof that the record has not changed. If business logic requires conditional deletion, such as deleting only when the version is still `3` or the status is still `DRAFT`, read/verify the condition and execute a controlled operation suited to the backend's atomicity capabilities. Basic delete APIs do not automatically provide optimistic locking or compare-and-delete.
 
-## 8. Xóa không đồng nghĩa với xóa vật lý trên mọi backend
+## 8. Deleting Does Not Mean Physical Deletion on Every Backend
 
-`delete` diễn đạt ý định xóa một entry qua abstraction KeyValue. Cách backend thực hiện có thể khác nhau:
+`delete` expresses the intent to remove an entry via the KeyValue abstraction. How the backend implements it can vary:
 
-- Map adapter có thể loại bỏ entry khỏi cấu trúc Map trong bộ nhớ.
-- Backend từ xa có thể gửi lệnh xóa tới dịch vụ lưu trữ.
-- Một hệ thống khác có thể dùng tombstone, soft delete hoặc cơ chế đánh dấu xóa theo thiết kế adapter.
+- The Map adapter can remove the entry from the in-memory Map structure.
+- A remote backend can issue a delete command to a storage service.
+- Another system can use tombstones, soft deletes, or a deletion marker depending on adapter design.
 
-Không nên suy ra rằng gọi `delete` sẽ xóa sạch mọi bản sao, cache, bản backup hoặc lịch sử của dữ liệu. Hợp đồng của adapter và backend quyết định phạm vi thực tế. Nếu ứng dụng cần xóa dữ liệu theo chính sách lưu trữ hoặc tuân thủ, cần kiểm tra toàn bộ đường đi dữ liệu và cơ chế của backend.
+Do not assume calling `delete` wipes every replica, cache, backup, or data history. The adapter and backend contract determine the actual scope. If the application must delete data for retention or compliance policies, inspect the entire data path and backend mechanisms.
 
-Với Map adapter, xóa entry chỉ thay đổi trạng thái trong bộ nhớ của tiến trình. Nó không phải thao tác ghi bền vững và cũng không ảnh hưởng đến một Map khác hoặc một ApplicationContext độc lập đang giữ store riêng.
+With the Map adapter, deleting an entry only alters state in the process's memory. It is not a durable write and does not affect another Map or an independent ApplicationContext holding its own store.
 
-## 9. Hành vi khi entry không tồn tại
+## 9. Behavior When the Entry Does Not Exist
 
-Một thao tác xóa có thể được gọi với ID chưa từng được lưu hoặc đã bị xóa trước đó. Đây là trường hợp cần được xác định trong hợp đồng ứng dụng:
+A delete operation may be called with an ID that was never stored or was already deleted earlier. This case should be defined in the application contract:
 
-- Nếu API được dùng theo hướng idempotent, gọi xóa nhiều lần có thể được xem là cùng một kết quả cuối: entry không tồn tại.
-- Một adapter hoặc backend có thể báo lỗi hay trả kết quả khác khi không tìm thấy entry.
-- Nếu cần phân biệt “đã xóa” với “không tồn tại”, ứng dụng cần API kiểm tra hoặc kết quả thao tác phù hợp, đồng thời cân nhắc race condition giữa kiểm tra và xóa.
+- If the API is used idempotently, calling delete multiple times can be treated as yielding the same final outcome: the entry does not exist.
+- An adapter or backend may raise an error or return a different result when the entry is not found.
+- If you need to distinguish "deleted" from "did not exist," the application needs an existence check or an appropriate operation result, while accounting for race conditions between checking and deleting.
 
-Không nên viết logic nghiệp vụ dựa vào giả định rằng mọi implementation của `KeyValueOperations` xử lý missing ID giống nhau. Hãy đọc hợp đồng API và kiểm thử adapter đang dùng.
+Do not write business logic assuming every `KeyValueOperations` implementation handles missing IDs identically. Read the API contract and test the adapter in use.
 
-## 10. Ví dụ service với hai lựa chọn xóa
+## 10. Service Example with Both Delete Options
 
-Service dưới đây minh họa hai cách nhận đầu vào. Constructor injection giúp dependency rõ ràng:
+The service below illustrates both ways of accepting input. Constructor injection keeps dependencies explicit:
 
 ```java
 import org.springframework.data.keyvalue.core.KeyValueOperations;
@@ -229,25 +229,25 @@ class ProductRemovalService {
 }
 ```
 
-Trong ứng dụng có nhiều `KeyValueOperations` bean, hãy dùng `@Qualifier` để inject đúng template. Với một service chỉ thao tác `Product`, repository có thể diễn đạt ý định miền rõ hơn; dùng template trực tiếp khi cần thao tác chung hoặc cần kiểm soát API KeyValue ở tầng hạ tầng.
+In an application with multiple `KeyValueOperations` beans, use `@Qualifier` to inject the right template. For a service operating exclusively on `Product`, a repository may express domain intent more clearly; use the template directly when generic operations or infrastructure-level control of the KeyValue API are needed.
 
-Trước khi gọi hai phương thức trên, tầng nghiệp vụ nên xác thực quyền xóa và kiểm tra điều kiện cần thiết. Không để client tự quyết định entity class hoặc keyspace tùy ý, đặc biệt trong ứng dụng nhiều tenant.
+Before invoking either method above, the business layer should verify deletion permissions and check required preconditions. Do not let clients arbitrarily choose the entity class or keyspace, especially in multi-tenant applications.
 
-## 11. Kiểm thử phạm vi xóa
+## 11. Testing Deletion Scope
 
-Với Map adapter, hãy kiểm thử cả hai overload và tình huống ID trùng giữa keyspace:
+With the Map adapter, test both overloads and the case of overlapping IDs across keyspaces:
 
-| Trường hợp | Dữ liệu ban đầu | Thao tác | Kết quả cần xác minh |
+| Case | Initial Data | Operation | Result to Verify |
 |---|---|---|---|
-| Xóa theo object | `Product` ở `(products, 42)` | `delete(product)` | Product không còn được tìm thấy. |
-| Xóa theo ID/type | `Product` ở `(products, 42)` | `delete("42", Product.class)` | Product không còn được tìm thấy. |
-| ID trùng keyspace | Product và Customer đều ID `42` | Xóa `Product.class` | Customer ở keyspace khác vẫn còn. |
-| Sai type | Product và Customer đều ID `42` | Xóa với `Customer.class` | Chỉ entry trong keyspace Customer bị nhắm tới. |
-| Entity thiếu ID | Object Product không có ID hợp lệ | `delete(product)` | Xác minh lỗi hoặc hành vi theo adapter, không giả định. |
-| Không tồn tại | Không có entry cho ID | Xóa theo ID/type | Xác minh hợp đồng khi entry vắng mặt. |
-| Object cũ | Đã đọc entity rồi dữ liệu được cập nhật | Xóa bằng object cũ | Xác minh thao tác có định vị chỉ theo ID hay có kiểm tra version. |
+| Delete by object | `Product` at `(products, 42)` | `delete(product)` | Product is no longer found. |
+| Delete by ID/type | `Product` at `(products, 42)` | `delete("42", Product.class)` | Product is no longer found. |
+| Overlapping ID across keyspaces | Product and Customer both have ID `42` | Delete `Product.class` | Customer in the other keyspace remains intact. |
+| Wrong type | Product and Customer both have ID `42` | Delete with `Customer.class` | Only the entry in the Customer keyspace is targeted. |
+| Entity missing ID | Product object without a valid ID | `delete(product)` | Verify error or adapter behavior without assuming. |
+| Non-existent | No entry for the ID | Delete by ID/type | Verify contract when entry is absent. |
+| Stale object | Entity read, then data updated | Delete with stale object | Verify whether operation locates only by ID or checks version. |
 
-Ví dụ test khung:
+Skeleton test example:
 
 ```java
 @Test
@@ -265,39 +265,39 @@ void deleteByIdAndTypeOnlyRemovesTheSelectedKeyspace() {
 }
 ```
 
-Đây là khung minh họa; cần tạo context và adapter dùng chung cho cả thao tác ghi, xóa và đọc. Tùy phiên bản API, cách biểu diễn kết quả không tìm thấy có thể là `null` hoặc một kiểu wrapper ở tầng repository; điều chỉnh assertion theo chữ ký thực tế. Mục tiêu của test là chứng minh entity type chọn đúng keyspace.
+This is an illustrative skeleton; you must create a shared context and adapter for the write, delete, and read operations. Depending on the API version, how a missing result is represented may be `null` or a repository-layer wrapper type; adjust assertions to match the actual signature. The goal of the test is to demonstrate that the entity type selects the right keyspace.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Chỉ truyền ID nhưng không có entity type | Không đủ thông tin để xác định keyspace khi dùng template | Dùng `delete(id, Entity.class)` hoặc repository gắn với entity type. |
-| Truyền nhầm class | Xóa entry ở keyspace khác hoặc không xóa entry mong muốn | Kiểm tra entity type và metadata mapping. |
-| Dùng object stale để xóa | Có thể xóa phiên bản mới hơn của cùng ID | Kiểm tra version/trạng thái hoặc dùng thao tác có điều kiện được backend hỗ trợ. |
-| Cho rằng template so sánh toàn bộ field | Đánh giá sai phạm vi của thao tác xóa | Xác định entry bằng keyspace và ID. |
-| Không kiểm tra ID null | Không thể xác định entry đáng tin cậy | Validate ID trước khi gọi delete. |
-| Cho rằng delete luôn là hard delete | Hiểu sai hành vi backend hoặc cache | Kiểm tra hợp đồng adapter và chính sách lưu trữ. |
-| Cho rằng delete không tồn tại luôn thành công im lặng | Có thể bỏ qua lỗi backend hoặc khác biệt implementation | Kiểm thử missing-entry behavior và xử lý kết quả rõ ràng. |
+| Passing only ID without entity type | Insufficient information to resolve keyspace when using template | Use `delete(id, Entity.class)` or a repository bound to the entity type. |
+| Passing the wrong class | Deletes an entry in another keyspace or fails to delete the intended entry | Check entity type and mapping metadata. |
+| Using a stale object to delete | May delete a newer version of the same ID | Check version/status or use backend-supported conditional operations. |
+| Assuming template compares all fields | Misjudges the scope of the delete operation | Identify entries by keyspace and ID. |
+| Failing to check for null ID | Cannot reliably identify the entry | Validate the ID before calling delete. |
+| Assuming delete is always a hard delete | Misunderstands backend or cache behavior | Check adapter contract and storage policy. |
+| Assuming deleting a missing entry always succeeds silently | May miss backend errors or implementation differences | Test missing-entry behavior and handle results explicitly. |
 
-## 13. Bài tập và checklist
+## 13. Exercises and Checklist
 
-**Bài 1 — Xóa bằng object:** lưu Product, đọc lại rồi gọi `operations.delete(product)`. Xác nhận entry không còn trong keyspace `products`.
+**Exercise 1 — Delete by object:** save a Product, read it back, then call `operations.delete(product)`. Confirm the entry is no longer in the `products` keyspace.
 
-**Bài 2 — Xóa bằng ID/type:** xóa cùng Product bằng `operations.delete("p-42", Product.class)`. So sánh số lượt đọc và thông tin cần có giữa hai cách.
+**Exercise 2 — Delete by ID/type:** delete the same Product with `operations.delete("p-42", Product.class)`. Compare the number of reads and required inputs between the two approaches.
 
-**Bài 3 — ID trùng keyspace:** lưu Product và Customer cùng ID `42`; xóa Product bằng class tương ứng và xác nhận Customer vẫn còn.
+**Exercise 3 — Overlapping ID across keyspaces:** save a Product and a Customer with the same ID `42`; delete Product using its corresponding class and verify Customer still remains.
 
-**Bài 4 — Object cũ:** đọc Product, cập nhật nó qua một luồng khác, sau đó thử xóa bằng object cũ. Ghi lại hành vi và đề xuất cách bảo vệ nếu cần kiểm tra version.
+**Exercise 4 — Stale object:** read a Product, update it through another flow, then attempt to delete using the old object. Record the behavior and propose a safeguard if version checking is required.
 
-**Bài 5 — Repository:** so sánh `repository.delete(entity)` và `repository.deleteById(id)` với hai phương thức của template. Giải thích vì sao repository không cần tham số class bổ sung.
+**Exercise 5 — Repository:** compare `repository.delete(entity)` and `repository.deleteById(id)` with the two template methods. Explain why the repository does not require an additional class parameter.
 
-- [ ] Tôi giải thích được sự khác nhau giữa `delete(entity)` và `delete(id, Entity.class)`.
-- [ ] Tôi hiểu entity type giúp xác định keyspace.
-- [ ] Tôi biết ID giống nhau vẫn có thể thuộc các entry khác nhau ở keyspace khác nhau.
-- [ ] Tôi hiểu xóa theo object không nhất thiết so sánh mọi thuộc tính.
-- [ ] Tôi nhận diện được rủi ro xóa bằng stale object.
-- [ ] Tôi xác minh được hành vi khi ID null hoặc entry không tồn tại.
-- [ ] Tôi phân biệt xóa qua abstraction với hard delete và độ bền dữ liệu.
-- [ ] Tôi đã kiểm thử cả hai cách xóa với adapter thực tế.
+- [ ] I can explain the difference between `delete(entity)` and `delete(id, Entity.class)`.
+- [ ] I understand that the entity type resolves the keyspace.
+- [ ] I know the same ID can still belong to different entries in different keyspaces.
+- [ ] I understand deleting by object does not necessarily compare all properties.
+- [ ] I recognize the risk of deleting with a stale object.
+- [ ] I have verified behavior when the ID is null or the entry does not exist.
+- [ ] I distinguish deletion through the abstraction from hard deletion and data durability.
+- [ ] I have tested both delete approaches against the actual adapter.
 
-Hãy chọn overload dựa trên dữ liệu bạn đang có: dùng `delete(entity)` khi đã có entity hợp lệ; dùng `delete(id, Entity.class)` khi chỉ có ID nhưng biết rõ kiểu dữ liệu. Trong cả hai trường hợp, hãy kiểm tra đúng keyspace và ID trước khi xóa. Điều này đặc biệt quan trọng khi ứng dụng có nhiều entity hoặc nhiều tenant có thể dùng chung một giá trị ID.
+Choose the overload based on the data you hold: use `delete(entity)` when you already have a valid entity; use `delete(id, Entity.class)` when you only have the ID but clearly know the data type. In both cases, verify the right keyspace and ID before deleting. This is especially important when an application has multiple entities or multiple tenants that may share the same ID value.

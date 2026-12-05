@@ -1,14 +1,14 @@
-# Thu thập log chẩn đoán có che token, cookie và thông tin xác thực
+# Collecting Diagnostic Logs with Token, Cookie, and Credential Redaction
 
-Khi một ca kiểm thử Spring Security thất bại trên CI, kỹ sư thường muốn xem càng nhiều thông tin càng tốt: request, response, các filter, exception, claims của JWT và trạng thái session. Nhưng một câu lệnh tưởng như vô hại như `log.debug("headers={}", requestHeaders)` có thể ghi **Bearer access token, refresh token, cookie phiên, API key hoặc mật khẩu** vào console, file log, báo cáo JUnit XML hoặc artifact được lưu lâu hơn môi trường test.
+When a Spring Security test fails in CI, engineers naturally want as much context as possible: requests, responses, filters, exceptions, JWT claims, and session state. Yet a seemingly harmless statement like `log.debug("headers={}", requestHeaders)` can write **Bearer access tokens, refresh tokens, session cookies, API keys, or passwords** into the console, log files, JUnit XML reports, or artifacts stored far longer than the test environment itself.
 
-Bài thuộc chương **Bộ kiểm thử và CI** của module **SPRING_SECURITY_TESTING**. Module này kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên Servlet và Reactive; người học sử dụng `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, JWT/OAuth2/OIDC giả lập và các ca được phép hoặc bị từ chối. Đề bài tập trung vào **thu thập log chẩn đoán đủ để hiểu test hỏng nhưng không tiết lộ token, cookie và thông tin xác thực**.
+This lesson belongs to the **Test Suites and CI** chapter of the **SPRING_SECURITY_TESTING** module. The module verifies authentication, authorization, and real HTTP protection using `spring-security-test` on Servlet and Reactive stacks; learners use `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, simulated JWT/OAuth2/OIDC, and allow/deny cases. This topic focuses on **collecting diagnostic logs sufficient to debug failing tests without disclosing tokens, cookies, or credentials**.
 
-> **Nguyên tắc cốt lõi:** An toàn nhất là **không đưa bí mật vào sự kiện log ngay từ đầu**. Chỉ log các trường được phép (allowlist). Masking/redaction bằng regex, tính năng “mask secrets” của CI và quyền truy cập log là các lớp phòng vệ bổ sung; không được dựa vào chúng như cơ chế bảo vệ duy nhất.
+> **Core principle:** The safest approach is **never putting secrets into log events in the first place**. Log only approved fields (an allowlist). Regex masking/redaction, CI "mask secrets" features, and log access controls are defense-in-depth layers; never rely on them as the sole protection mechanism.
 
-## 1. Vì sao log kiểm thử cũng là một ranh giới bảo mật?
+## 1. Why are test logs also a security boundary?
 
-Trên máy lập trình, log có vẻ chỉ là văn bản tạm thời. Trên CI, cùng dữ liệu ấy có thể đi qua:
+On a developer workstation, logs look like ephemeral text. In CI, that exact same data can travel through:
 
 ```mermaid
 flowchart TD
@@ -16,76 +16,76 @@ flowchart TD
     L --> C["CI job logs"]
     L --> X["JUnit XML / test reports"]
     L --> F["File logs / archived artifacts"]
-    C --> U["Người xem build"]
+    C --> U["Build viewers"]
     X --> U
     F --> U
     C --> M["Search / monitoring / log shipping"]
-    M --> R["Retention và sao lưu"]
+    M --> R["Retention and backups"]
 ```
 
-Một token xuất hiện trong stdout có thể bị lưu ở **nhiều nơi** ngay cả khi team đã xóa dòng khỏi màn hình CI. Test thường chạy song song, được rerun, và có thể được thực thi trên pull request từ môi trường ít tin cậy hơn.
+A token printed to stdout can end up stored in **multiple places** even after the team deletes a line from the CI screen. Tests often run in parallel, get rerun, and may execute on pull requests from less trusted environments.
 
-Rủi ro chính:
+Primary risks:
 
-- **Token replay:** Bearer token bị lộ có thể được sử dụng cho đến khi hết hạn/thu hồi, tùy cơ chế.
-- **Session hijacking:** Cookie phiên hoặc `Set-Cookie` mang session ID có thể cho phép giả danh.
-- **Credential disclosure:** `Authorization: Basic ...`, API key, OAuth2 client secret, password và OTP có thể bị tái sử dụng.
-- **Lộ danh tính và dữ liệu nhạy cảm:** Claims JWT, email, số điện thoại, địa chỉ, tenant ID và payload nghiệp vụ.
-- **Lan truyền bí mật:** Một lỗi assertion in toàn bộ request có thể khiến báo cáo test, issue tracker và chatbot nhận token ngoài dự định.
-- **Sai lệch chẩn đoán:** Log chứa token nguyên vẹn khuyến khích copy credential thật để tái hiện lỗi thay vì tạo dữ liệu test an toàn.
+- **Token replay:** an exposed Bearer token can be replayed until expiration or revocation, depending on the mechanism.
+- **Session hijacking:** a session cookie or `Set-Cookie` carrying a session ID enables impersonation.
+- **Credential disclosure:** `Authorization: Basic ...`, API keys, OAuth2 client secrets, passwords, and OTPs can be reused.
+- **Identity and sensitive data exposure:** JWT claims, emails, phone numbers, addresses, tenant IDs, and business payloads.
+- **Secret sprawl:** an assertion failure dumping the whole request can push tokens into test reports, issue trackers, and chatbots unexpectedly.
+- **Skewed debugging:** logs containing intact tokens encourage copying real credentials to reproduce bugs instead of constructing safe test data.
 
-Ngay cả token được tạo riêng cho test cũng cần được quản lý. Nó có thể trỏ vào IdP sandbox hoặc tài nguyên thực trong môi trường tích hợp; không có bảo đảm rằng mọi credential có hậu tố `-test` đều vô hại.
+Even tokens created specifically for tests must be governed. They may point at a sandbox IdP or real resources in an integration environment; there is no guarantee every credential suffixed with `-test` is harmless.
 
-## 2. Phân loại dữ liệu trước khi bật logging
+## 2. Classify data before enabling logging
 
-Đặt chính sách cụ thể cho từng loại dữ liệu. Đừng quyết định dựa trên cảm giác rằng “chỉ chạy ở test nên có thể log hết”.
+Set an explicit policy for each data category. Never decide based on a hunch that "it only runs in tests so we can log everything".
 
-| Dữ liệu | Ví dụ | Chính sách mặc định |
+| Data | Example | Default policy |
 |---|---|---|
-| Access token / refresh token | `Bearer eyJ...`, opaque token | **Không log giá trị** |
-| ID token OIDC | JWT chứa danh tính người dùng | **Không log giá trị hoặc raw claims** |
-| Authorization header | `Bearer ...`, `Basic ...` | Không log giá trị; chỉ có thể log loại cơ chế nếu cần |
-| Cookie yêu cầu | `Cookie: SESSION=...` | Không log giá trị |
-| Cookie phản hồi | `Set-Cookie: SESSION=...; HttpOnly` | Không log giá trị; có thể kiểm thuộc tính bằng assertion riêng |
-| API key | `X-Api-Key`, `api_key`, query secret | Không log giá trị |
-| Mật khẩu, OTP, recovery code | Form/JSON body, query | Không log giá trị |
-| OAuth2 authorization code | Callback `?code=...` | Không log giá trị |
-| OAuth2 client secret | Token endpoint body/Basic auth | Không log giá trị |
-| PKCE `code_verifier` | Token request | Không log giá trị |
-| CSRF token / anti-forgery secret | Header/form/cookie | Không log giá trị |
-| Session ID / JSESSIONID | Cookie, URL rewriting | Không log giá trị |
-| Raw JWT claims | `sub`, `email`, `aud`, custom claims | Chỉ ghi trường tối thiểu sau khi đã đánh giá riêng |
-| Request body | JSON/form/GraphQL | Mặc định không log; test riêng nếu cần payload chẩn đoán |
-| Query string | `?token=...&code=...` | Không log nguyên chuỗi |
-| Raw path | `/users/alice@example.com` | Ưu tiên route template, không path có giá trị cụ thể |
-| HTTP method | `GET`, `POST` | Có thể log sau kiểm soát format |
-| Route template | `/api/orders/{id}` | Có thể log |
-| HTTP status | `200`, `401`, `403` | Có thể log |
-| Duration | `duration_ms=23` | Có thể log |
-| Request/correlation ID do server cấp | UUID không mang bí mật | Có thể log |
-| Error category | `BAD_CREDENTIALS`, `ACCESS_DENIED` | Có thể log |
-| Tên exception đã phân loại | `BadCredentialsException` | Có thể log nếu chính sách cho phép |
-| Raw exception message / stack trace | Có thể chứa URI/token/header | Không log mặc định ở nhánh credential |
+| Access token / refresh token | `Bearer eyJ...`, opaque token | **Never log values** |
+| OIDC ID token | JWT containing user identity | **Never log values or raw claims** |
+| Authorization header | `Bearer ...`, `Basic ...` | Never log value; may log mechanism type only if needed |
+| Request cookie | `Cookie: SESSION=...` | Never log value |
+| Response cookie | `Set-Cookie: SESSION=...; HttpOnly` | Never log value; verify attributes via dedicated assertions |
+| API key | `X-Api-Key`, `api_key`, query secret | Never log value |
+| Password, OTP, recovery code | Form/JSON body, query | Never log value |
+| OAuth2 authorization code | Callback `?code=...` | Never log value |
+| OAuth2 client secret | Token endpoint body/Basic auth | Never log value |
+| PKCE `code_verifier` | Token request | Never log value |
+| CSRF token / anti-forgery secret | Header/form/cookie | Never log value |
+| Session ID / JSESSIONID | Cookie, URL rewriting | Never log value |
+| Raw JWT claims | `sub`, `email`, `aud`, custom claims | Log minimal fields only after dedicated review |
+| Request body | JSON/form/GraphQL | Do not log by default; test separately if diagnostic payload needed |
+| Query string | `?token=...&code=...` | Never log raw string |
+| Raw path | `/users/alice@example.com` | Prefer route template, not path containing concrete values |
+| HTTP method | `GET`, `POST` | Safe to log after format validation |
+| Route template | `/api/orders/{id}` | Safe to log |
+| HTTP status | `200`, `401`, `403` | Safe to log |
+| Duration | `duration_ms=23` | Safe to log |
+| Server-issued request/correlation ID | Secret-free UUID | Safe to log |
+| Error category | `BAD_CREDENTIALS`, `ACCESS_DENIED` | Safe to log |
+| Classified exception type | `BadCredentialsException` | Safe to log if policy permits |
+| Raw exception message / stack trace | May contain URI/token/header | Do not log by default on credential paths |
 
-**Chú ý:** Header `Authorization` có thể chứa Basic credential mã hóa Base64. Base64 **không phải mã hóa bảo mật**; không log chuỗi và cũng không log giá trị sau giải mã. Cookie `HttpOnly` giúp ngăn JavaScript truy cập trong browser, **không** làm giá trị cookie trở nên an toàn để ghi vào server logs.
+**Caution:** The `Authorization` header may carry Base64-encoded Basic credentials. Base64 is **not encryption**; log neither the encoded string nor the decoded value. An `HttpOnly` cookie stops browser JavaScript access, yet does **not** make cookie values safe to write into server logs.
 
-## 3. Allowlist thay vì “log tất cả rồi thay chuỗi”
+## 3. Allowlist instead of "log everything then mask strings"
 
-Hai chiến lược:
+Two strategies:
 
-**Chiến lược yếu:**
+**Weak strategy:**
 
 ```java
-// KHÔNG DÙNG: đưa nguyên request vào log trước khi mask.
+// DO NOT USE: passing the raw request into logs before masking.
 log.debug("request={}", request);
 log.debug("headers={}", request.getHeaderNames());
 log.debug("auth={}",
         request.getHeader("Authorization"));
 ```
 
-Ghi header names riêng lẻ thường không lộ giá trị, nhưng các lời gọi ghi request object, all headers, body hoặc `Authorization` có thể lộ credential. Một layout/appender hoặc formatter sau đó có thể lưu dữ liệu trước khi regex che xong.
+Logging header names alone rarely leaks values, whereas logging the request object, all headers, body, or `Authorization` can expose credentials. A downstream layout/appender or formatter may persist the data before regex masking finishes.
 
-**Chiến lược được ưu tiên:**
+**Preferred strategy:**
 
 ```java
 log.info(
@@ -97,9 +97,9 @@ log.info(
     elapsedMillis);
 ```
 
-Các giá trị **được tạo hoặc xác minh** từ nguồn phù hợp. Không truyền `HttpServletRequest`, `ServerWebExchange`, `Authentication`, `Jwt`, `HttpHeaders`, `Cookie[]` hoặc đối tượng DTO chứa bí mật vào logger.
+Values are **constructed or validated** from safe sources. Never pass `HttpServletRequest`, `ServerWebExchange`, `Authentication`, `Jwt`, `HttpHeaders`, `Cookie[]`, or DTOs holding secrets into a logger.
 
-Một record log JSON dạng allowlist:
+An allowlist JSON log record:
 
 ```json
 {
@@ -113,43 +113,43 @@ Một record log JSON dạng allowlist:
 }
 ```
 
-Record trên hỗ trợ chẩn đoán “request nào, endpoint nào, bị từ chối như thế nào, chậm bao lâu” mà không chứa access token hoặc session cookie.
+This record answers "which request, which endpoint, how it was rejected, and how long it took" without containing an access token or session cookie.
 
-### 3.1. Không giả định mọi trường metadata đều an toàn
+### 3.1. Do not assume all metadata fields are safe
 
-- `request.getRequestURI()` có thể chứa email, mã truy cập nhúng trong path, tên tài khoản hoặc định danh nhạy cảm.
-- `request.getQueryString()` có thể chứa `code`, `state`, `access_token`, `password`, `client_secret`.
-- `X-Correlation-ID` do client gửi có thể là chuỗi dài, có newline/control chars hoặc cố tình chứa token.
-- `exception.getMessage()` có thể nhắc raw request target, username hoặc nội dung credential do thư viện ngoài tạo.
-- `authentication.getPrincipal()` có thể là toàn bộ JWT/OIDC object có thông tin cá nhân.
-- MDC được cấu hình không kiểm soát có thể mang dữ liệu từ request khác hoặc chứa giá trị do client gửi.
+- `request.getRequestURI()` may contain emails, path-embedded access codes, usernames, or sensitive identifiers.
+- `request.getQueryString()` may contain `code`, `state`, `access_token`, `password`, or `client_secret`.
+- Client-supplied `X-Correlation-ID` may be huge, contain newlines/control characters, or intentionally embed a token.
+- `exception.getMessage()` may echo the raw request target, username, or credential contents from third-party libraries.
+- `authentication.getPrincipal()` may be a full JWT/OIDC object carrying personal information.
+- Uncontrolled MDC may carry data from another request or client-supplied values.
 
-Bởi vậy, chỉ log **server-generated request ID** hoặc một correlation ID đã được kiểm định format/độ dài. Nếu không cần giữ ID do client gửi, tạo UUID mới và echo nó trong `X-Request-ID`.
+Therefore, log only a **server-generated request ID** or a correlation ID validated for format and length. If preserving a client ID is unnecessary, generate a fresh UUID and echo it in `X-Request-ID`.
 
-## 4. Tách chẩn đoán, audit và bảo vệ credential
+## 4. Separating diagnostics, audit, and credential protection
 
-Có ba nhu cầu khác nhau:
+There are three distinct needs:
 
-| Mục đích | Ví dụ | Dữ liệu cần thiết |
+| Purpose | Example | Required data |
 |---|---|---|
-| **Diagnostic logging** | Test trả `401` ngoài dự kiến | Route template, status, error category, request ID, duration |
-| **Security audit** | Ai cố thực hiện thao tác trái phép | Subject đã xác minh hoặc định danh nội bộ tối thiểu, action, resource class/ID theo policy, outcome |
-| **Incident investigation** | Điều tra tấn công hoặc sự cố hệ thống | Sự kiện có nguồn gốc, kiểm soát quyền truy cập, retention và dữ liệu tối thiểu theo chính sách |
+| **Diagnostic logging** | Test unexpectedly returns `401` | Route template, status, error category, request ID, duration |
+| **Security audit** | Who attempted an unauthorized action | Verified subject or minimal internal ID, action, resource class/ID per policy, outcome |
+| **Incident investigation** | Investigating an attack or system incident | Provenance-tracked events, access controls, retention, and minimal policy-approved data |
 
-Không vì muốn debug JWT validation mà ghi JWT nguyên vẹn vào audit. Một audit record cũng không nên sử dụng `X-User-Id` do client tự gửi để thay identity đã được xác thực.
+Never log an intact JWT to audit logs just to debug JWT validation. Nor should an audit record trust a client-supplied `X-User-Id` header in place of the authenticated identity.
 
-Nếu cần phân biệt `AUTHENTICATION_FAILED` với `AUTHORIZATION_DENIED`, có thể ghi:
+To distinguish `AUTHENTICATION_FAILED` from `AUTHORIZATION_DENIED`, log:
 
 ```text
 security_auth event=authentication_failed mechanism=bearer reason=invalid_token request_id=...
 security_auth event=authorization_denied mechanism=bearer rule=reports.read request_id=...
 ```
 
-`reason=invalid_token` là mã phân loại do ứng dụng xác định; **không** dùng raw `OAuth2Error.getDescription()`, parser error chứa token, hoặc message của exception làm reason nếu chưa qua kiểm định. Tránh log chi tiết quá mức về cơ chế xác thực vào phản hồi client để không tạo oracle hỗ trợ tấn công.
+`reason=invalid_token` is an application-defined classification code; **never** use raw `OAuth2Error.getDescription()`, parser errors containing tokens, or unvetted exception messages as the reason. Avoid returning overly detailed authentication failure internals in client responses so you do not create an attack oracle.
 
-## 5. Thiết kế schema log chuẩn cho suite
+## 5. Designing a standard log schema for the suite
 
-Một schema an toàn ở mức test/HTTP:
+A safe HTTP/test-level schema:
 
 ```text
 event_type
@@ -163,24 +163,24 @@ http_status
 outcome_code
 auth_mechanism
 duration_ms
-test_case_id          (chỉ trong test)
+test_case_id          (tests only)
 ```
 
-Quy ước:
+Conventions:
 
-- `service` là tên dịch vụ do config quản lý, không phải giá trị header bất kỳ.
-- `test_case_id` là một tên cố định của bài test, không phải raw display name có dữ liệu bí mật.
-- `auth_mechanism` chỉ là `none`, `basic`, `bearer`, `form`, `oidc`... nếu hệ thống xác định đáng tin; không kèm token.
-- `trace_id` do hệ thống tracing sinh ra hoặc đã qua validation.
-- `outcome_code` lấy từ enum/allowlist, không từ exception message.
-- `route_template` như `/api/reports/{id}`, không phải URL raw.
-- `duration_ms` đo bằng monotonic clock (`System.nanoTime()`), không dựa hiệu hai timestamp UTC có thể thay đổi đồng hồ.
+- `service` is a configuration-managed service name, not an arbitrary header value.
+- `test_case_id` is a fixed test identifier, not a raw display name carrying secret data.
+- `auth_mechanism` is only `none`, `basic`, `bearer`, `form`, `oidc`, etc. when reliably determined by the system; no tokens attached.
+- `trace_id` is generated by the tracing system or validated.
+- `outcome_code` comes from an enum/allowlist, never an exception message.
+- `route_template` is `/api/reports/{id}`, not the raw URL.
+- `duration_ms` is measured via a monotonic clock (`System.nanoTime()`), not by subtracting two UTC wall timestamps that can jump.
 
-**Nên tránh log username/email theo mặc định.** Nếu audit bắt buộc có actor ID, chỉ lấy sau xác thực từ nguồn đáng tin cậy và áp dụng quyền truy cập/retention riêng; pseudonym hóa bằng hash không khóa không phải lúc nào cũng bảo vệ được danh tính, nhất là khi tập giá trị nhỏ.
+**Avoid logging usernames/emails by default.** If auditing requires an actor ID, take it strictly post-authentication from a trusted source under separate access controls and retention; unsalted hashing does not always protect identity, especially over small value sets.
 
-## 6. Servlet: một filter ghi log an toàn với dữ liệu allowlist
+## 6. Servlet: a safe logging filter using allowlisted data
 
-Ví dụ sau thiết kế filter chẩn đoán cho Spring MVC. Nó **không truy xuất Authorization, Cookie hoặc request body**, không lấy raw query string, không log exception message và dùng UUID do server tạo.
+The following example designs a diagnostic filter for Spring MVC. It **never accesses `Authorization`, `Cookie`, or the request body**, never reads the raw query string, never logs exception messages, and uses a server-generated UUID.
 
 ```java
 public final class SafeHttpDiagnosticFilter
@@ -204,7 +204,7 @@ public final class SafeHttpDiagnosticFilter
         String requestId = UUID.randomUUID().toString();
         long startedNanos = System.nanoTime();
 
-        // Trả request ID không bí mật cho client để tra log.
+        // Return non-secret request ID to the client for log lookup.
         response.setHeader("X-Request-ID", requestId);
 
         String outcome = "completed";
@@ -215,7 +215,7 @@ public final class SafeHttpDiagnosticFilter
                 chain.doFilter(request, response);
             } catch (ServletException | IOException
                     | RuntimeException failure) {
-                // Không log failure.getMessage() hoặc raw stacktrace.
+                // Never log failure.getMessage() or raw stacktrace.
                 outcome = "unhandled_exception";
                 throw failure;
             } finally {
@@ -232,8 +232,8 @@ public final class SafeHttpDiagnosticFilter
                     ? (String) routeAttribute
                     : "not_routed";
 
-                // Nếu có exception chưa được map, status ở đây
-                // có thể chưa là HTTP status cuối cùng.
+                // If an exception was not mapped yet, status here
+                // may not be the final HTTP status.
                 String status = "unhandled_exception"
                         .equals(outcome)
                     ? "unresolved"
@@ -253,7 +253,7 @@ public final class SafeHttpDiagnosticFilter
 }
 ```
 
-Các import tiêu biểu:
+Typical imports:
 
 ```java
 import java.io.IOException;
@@ -274,19 +274,19 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.web.servlet.HandlerMapping;
 ```
 
-**Điều được bảo đảm ở ví dụ:** Filter tạo một record chỉ từ metadata được phép và không lấy raw credential. Chuyện một logger ở component khác có ghi credential hay không **không được bảo đảm** bởi riêng filter này.
+**What the example guarantees:** The filter emits a record built strictly from allowlisted metadata without reading raw credentials. Whether a logger in another component records credentials is **not guaranteed** by this filter alone.
 
-**Giới hạn cần hiểu:**
+**Limitations to understand:**
 
-- Khi Spring Security từ chối trước Spring MVC HandlerMapping, `BEST_MATCHING_PATTERN_ATTRIBUTE` có thể chưa tồn tại. `not_routed` là fallback an toàn; **không** thay bằng `request.getRequestURI()` nếu chưa đánh giá dữ liệu nhạy cảm.
-- Một exception chưa được map có thể khiến response status cuối do container thiết lập **sau khi filter thoát**; log `unresolved` thay vì ghi nhầm `200`.
-- Nếu Servlet bắt đầu xử lý async và response chưa commit, record ở dispatch ban đầu chưa phản ánh kết quả cuối. Muốn log final response, dùng async lifecycle/observation integration riêng và kiểm trường hợp async dispatch.
-- MDC của Servlet thread được xóa sau `try-with-resources`. Đừng giả định MDC tự đi theo `@Async`, thread pool hoặc Reactor context.
-- Header `X-Request-ID` không phải session/credential; không dùng nó làm căn cứ cho authorization.
+- When Spring Security denies a request before Spring MVC `HandlerMapping`, `BEST_MATCHING_PATTERN_ATTRIBUTE` may not exist yet. `not_routed` is a safe fallback; **do not** substitute `request.getRequestURI()` without evaluating sensitive data exposure.
+- An unmapped exception may leave the final response status to be set by the container **after the filter exits**; log `unresolved` instead of mistakenly logging `200`.
+- If Servlet starts async processing and the response has not committed yet, the initial dispatch log does not reflect the final outcome. To log final responses, use proper async lifecycle/observation integration and test async dispatches.
+- The Servlet thread's MDC is cleared after `try-with-resources`. Do not assume MDC automatically follows `@Async`, thread pools, or Reactor context.
+- `X-Request-ID` is not a session or credential; never use it as a basis for authorization.
 
-### 6.1. Đăng ký đúng một lần, không phá SecurityFilterChain
+### 6.1. Registering once without breaking SecurityFilterChain
 
-Một lựa chọn là đăng ký filter ở ranh giới Servlet container:
+One option is registering the filter at the Servlet container boundary:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -311,7 +311,7 @@ class SafeDiagnosticConfiguration {
 }
 ```
 
-Import:
+Imports:
 
 ```java
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
@@ -320,16 +320,16 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
 ```
 
-Đây là cách đăng ký **Servlet filter**, khác với thêm filter vào `SecurityFilterChain`. Không đồng thời khai báo `@Component` auto-registration và `.addFilterBefore(...)`/`.addFilterAfter(...)` cho cùng filter mà chưa kiểm cơ chế đăng ký; filter chạy hai lần có thể tạo log lặp hoặc sai thứ tự.
+This registers a **Servlet filter**, distinct from adding a filter inside `SecurityFilterChain`. Do not simultaneously annotate with `@Component` auto-registration and call `.addFilterBefore(...)`/`.addFilterAfter(...)` for the same filter without checking registration mechanics; a filter running twice produces duplicate logs or wrong ordering.
 
-Trong cấu hình có nhiều dispatch (REQUEST/ASYNC/ERROR), quyết định rõ cần một log cho mỗi dispatch hay một log cho request cuối, rồi viết test tương ứng. Log thử nghiệm này là **ví dụ chẩn đoán**; không nên thay thế observability/HTTP server metrics chuẩn nếu dự án đã có cơ chế phù hợp.
+In setups with multiple dispatches (REQUEST/ASYNC/ERROR), decide explicitly whether you want one log per dispatch or one log for the final request, and write tests accordingly. This experimental logger is a **diagnostic example**; it should not replace standard observability/HTTP server metrics if your project already has proper tooling.
 
-### 6.2. Vì sao không đọc headers rồi tự che?
+### 6.2. Why not read headers and mask them yourself?
 
-Mẫu không an toàn:
+Unsafe pattern:
 
 ```java
-// KHÔNG DÙNG:
+// DO NOT USE:
 log.debug("Authorization = {}",
     request.getHeader("Authorization"));
 
@@ -337,13 +337,13 @@ log.debug("Cookie = {}",
     request.getHeader("Cookie"));
 ```
 
-Ngay cả khi dùng layout regex che token ở cuối pipeline, raw secret đã nằm trong log event/argument array và có thể được một appender khác ghi ra. **Không xây log event có bí mật** là cách phòng vệ mạnh hơn.
+Even if a layout regex masks tokens at the end of the pipeline, the raw secret is already inside the log event/argument array and can be emitted by another appender. **Never constructing log events with secrets** is a far stronger defense.
 
-## 7. Kiểm tra Servlet filter bằng MockMvc và secret canary
+## 7. Testing the Servlet filter with MockMvc and canary secrets
 
-Ta cần một phép thử cố ý gửi **giá trị giả dạng credential** nhưng có chuỗi nhận diện riêng, sau đó xác nhận output log không chứa chúng. Không sử dụng token production thật để kiểm redaction.
+We need a test that deliberately sends **credential-shaped dummy values** with distinctive markers and then verifies log output does not contain them. Never use real production tokens to test redaction.
 
-Ví dụ giả định ứng dụng Spring MVC có route `/api/private` yêu cầu Bearer JWT, decoder production sẽ từ chối token không hợp lệ, và `SafeHttpDiagnosticFilter` đã đăng ký.
+The example assumes a Spring MVC app with `/api/private` requiring a Bearer JWT, a production decoder that rejects invalid tokens, and `SafeHttpDiagnosticFilter` registered.
 
 ```java
 @SpringBootTest
@@ -387,7 +387,7 @@ class SafeDiagnosticsIT {
 }
 ```
 
-Import chính:
+Key imports:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -409,47 +409,47 @@ import static org.springframework.test.web.servlet.result
     .MockMvcResultMatchers.status;
 ```
 
-**Ý nghĩa:** Test gửi ba chuỗi không có giá trị bảo mật vào các vị trí dễ rò rỉ, kiểm response `401` và kiểm log do `OutputCaptureExtension` thu thập không chứa chúng. Đây là kiểm tra **luồng output được capture trong môi trường test**, chưa chứng minh mọi appender/file/remote sink đều an toàn.
+**Meaning:** The test sends three non-secret strings in leak-prone locations, checks the `401` response, and checks that logs captured by `OutputCaptureExtension` do not contain them. This checks **the captured output stream in the test environment**; it does not by itself prove every appender/file/remote sink is safe.
 
-Để test thực sự kiểm filter/chính sách:
+To make the test genuinely verify filter/policy behavior:
 
-1. Có một ca dương với credential test hợp lệ nhận status đúng, giúp phát hiện trường hợp mọi request đều bị từ chối vì cấu hình sai.
-2. Chạy logger với cấu hình tương tự CI, không tắt toàn bộ logging chỉ để test redaction xanh.
-3. Bảo đảm request đi qua `SecurityFilterChain` thật; không dùng `.with(jwt())` trong ca muốn kiểm decoder JWT.
-4. Không gọi `.andDo(print())` hoặc in `MvcResult` nguyên vẹn vì có thể đưa headers/cookies ra console **trước lúc assert redaction**.
-5. Nếu application log nằm ở file riêng hoặc Logback appender khác stdout/stderr, phải kiểm sink ấy bằng cách thích hợp; `CapturedOutput` chỉ bao phủ output mà extension bắt được.
-6. Không chạy test capture global stdout không cô lập song song với test khác dùng cùng JVM nếu dễ lẫn output.
+1. Include a positive case with valid test credentials receiving the expected status, catching misconfigurations that reject every request.
+2. Run loggers at a level matching CI rather than turning off all logging just to make redaction tests pass.
+3. Ensure requests traverse the real `SecurityFilterChain`; do not use `.with(jwt())` in a case meant to exercise the JWT decoder.
+4. Do not call `.andDo(print())` or print the raw `MvcResult`, which dumps headers/cookies to the console **before redaction assertions**.
+5. If application logs go to a dedicated file or a Logback appender other than stdout/stderr, verify that sink appropriately; `CapturedOutput` covers only output captured by the extension.
+6. Do not run unisolated global stdout capture tests concurrently with other tests in the same JVM where output can mix.
 
-### 7.1. Test authorization đúng nhưng log không lộ dữ liệu
+### 7.1. Testing authorization works while logs leak nothing
 
-Một suite nên có cả ba nhóm:
+A suite should cover all three groups:
 
-| Ca | Request | HTTP assertion | Log assertion |
+| Case | Request | HTTP assertion | Log assertion |
 |---|---|---|---|
-| A | Không Bearer | `401` | Có request ID/status; không có cookie |
-| B | Bearer sai | `401` | Không có raw token hoặc raw parser message |
-| C | Bearer đúng thiếu scope | `403` | Có loại sự kiện từ chối; không có access token |
-| D | Bearer đúng đủ scope | `200` | Chỉ có metadata cho phép |
-| E | Session cookie sai | Unauthorized theo policy | Không có cookie raw |
-| F | OAuth2 login callback lỗi | Login fail | Không có `code`, `state` raw hoặc ID token |
-| G | Request có password trong JSON | Từ chối hoặc xử lý đúng contract | Không in request body/password |
-| H | Response phát `Set-Cookie` | Status theo contract | Log không chứa session ID |
+| A | Missing Bearer | `401` | Has request ID/status; no cookie |
+| B | Invalid Bearer | `401` | No raw token or raw parser message |
+| C | Valid Bearer lacking scope | `403` | Has denial event type; no access token |
+| D | Valid Bearer with scope | `200` | Only allowlisted metadata |
+| E | Invalid session cookie | Unauthorized per policy | No raw cookie |
+| F | Failed OAuth2 login callback | Login fail | No raw `code`, `state`, or ID token |
+| G | Request with password in JSON | Rejected or handled per contract | Never prints request body/password |
+| H | Response issues `Set-Cookie` | Status per contract | Logs contain no session ID |
 
-Một test `doesNotContain("Bearer")` có thể gây false positive vì log được phép ghi **tên cơ chế** `mechanism=bearer` bằng chữ thường. Để kiểm leak thực tế, ưu tiên canary value riêng và các dạng encoded của nó, đồng thời đánh giá đầy đủ các sink.
+A `doesNotContain("Bearer")` check can cause false positives because logs may legitimately record lowercase **mechanism names** like `mechanism=bearer`. To test real leaks, prefer unique canary values and their encoded forms, and inspect all relevant sinks.
 
-## 8. CapturedOutput, ListAppender và ý nghĩa của từng loại bằng chứng
+## 8. `CapturedOutput`, `ListAppender`, and what each piece of evidence means
 
-Có nhiều cách thu thập log trong bài test:
+There are multiple ways to collect logs in tests:
 
-| Công cụ | Phạm vi | Rủi ro |
+| Tool | Scope | Risk |
 |---|---|---|
-| `OutputCaptureExtension` của Spring Boot Test | stdout/stderr được capture | Không bao phủ chắc chắn mọi appender hay log shipping |
-| Logback `ListAppender` | Event của logger cụ thể | Không tự bao phủ logger/framework khác; event có thể giữ argument/raw throwable |
-| In-memory fake audit sink | Các audit events ứng dụng tạo | Chỉ bao phủ cổng audit được inject |
-| File appender trong test | Log file với layout/encoder đã cấu hình | Cần cleanup và bảo vệ file/artifact |
-| E2E CI artifact inspection | File/test report thực sau job | Có thể phát hiện leak từ nhiều tầng nhưng phải tránh lưu/copy secret mới |
+| Spring Boot Test `OutputCaptureExtension` | Captured stdout/stderr | Does not automatically cover every appender or log shipping |
+| Logback `ListAppender` | Events from a specific logger | Does not cover other loggers/frameworks; events may still hold arguments/raw throwables |
+| In-memory fake audit sink | App-generated audit events | Covers only the injected audit port |
+| Test file appender | Log files with configured layout/encoder | Requires cleanup and file/artifact protection |
+| E2E CI artifact inspection | Real files/test reports post-job | Catches multi-layer leaks, yet avoid saving/copying real secrets |
 
-Có thể dùng `ListAppender<ILoggingEvent>` để khẳng định một component **không truyền credential vào log event**:
+You can use `ListAppender<ILoggingEvent>` to assert a component **never passes credentials into a log event**:
 
 ```java
 Logger logger = (Logger) LoggerFactory
@@ -461,8 +461,8 @@ appender.start();
 logger.addAppender(appender);
 
 try {
-    // Gọi MockMvc với các secret canary test.
-    // Đọc các event đã capture:
+    // Call MockMvc with test secret canaries.
+    // Read captured events:
     List<String> messages = appender.list.stream()
         .map(ILoggingEvent::getFormattedMessage)
         .toList();
@@ -477,17 +477,17 @@ try {
 }
 ```
 
-Đây là một ví dụ **đoạn test hỗ trợ**; `Logger` là `ch.qos.logback.classic.Logger`, còn `ListAppender` và `ILoggingEvent` là API Logback. Cần logback-classic trên test classpath. Không dùng đoạn này với một SLF4J provider khác khi cast không tương thích.
+This is a **helper test snippet**; `Logger` is `ch.qos.logback.classic.Logger`, and `ListAppender` and `ILoggingEvent` are Logback APIs. Requires `logback-classic` on the test classpath. Never use this with another SLF4J provider where the cast is incompatible.
 
-Chỉ đọc `getFormattedMessage()` chưa bao phủ mọi đường rò rỉ: event có thể giữ `getArgumentArray()`, throwable proxy, MDC và marker/key-value pairs chứa dữ liệu, hoặc một appender khác đã nhận raw event. Khi mục tiêu là bảo đảm không đưa credential vào logger, hãy **kiểm các thành phần của event** và ưu tiên kiểm code chỉ dựng record từ allowlist.
+Reading `getFormattedMessage()` alone does not cover every leak path: an event can still hold `getArgumentArray()`, throwable proxies, MDC, and markers/key-value pairs with sensitive data, or another appender may receive the raw event. When the goal is ensuring no credentials enter the logger, **inspect event fields** and prefer code that builds records strictly from an allowlist.
 
-Đừng duy trì một root logger appender tạm thời dùng chung trong các test chạy song song nếu nó thu thập dữ liệu của test khác; khi cần capture root logs, cô lập JVM/suite hoặc tuần tự hóa.
+Never leave a temporary root logger appender shared across parallel tests where it collects events from other tests; when capturing root logs, isolate the JVM/suite or serialize execution.
 
-## 9. Reactive WebFlux: log tại WebFilter mà không lộ Reactor context
+## 9. Reactive WebFlux: logging in a `WebFilter` without exposing Reactor context
 
-Trong WebFlux, request đi qua `SecurityWebFilterChain`, còn danh tính được quản lý qua Reactor Context. Không nên dùng `SecurityContextHolder.getContext()` trên thread xử lý để suy ra user của request Reactive, và cũng không được log toàn bộ `ServerWebExchange`.
+In WebFlux, requests pass through `SecurityWebFilterChain` and identity lives in the Reactor Context. Never use `SecurityContextHolder.getContext()` on a processing thread to infer a Reactive request's user, and never log the whole `ServerWebExchange`.
 
-Một `WebFilter` minh họa log allowlist:
+An illustrative allowlist-logging `WebFilter`:
 
 ```java
 @Component
@@ -545,7 +545,7 @@ public final class SafeReactiveDiagnosticWebFilter
 }
 ```
 
-Import:
+Imports:
 
 ```java
 import java.util.UUID;
@@ -562,19 +562,19 @@ import org.springframework.web.server.WebFilterChain;
 import reactor.core.publisher.Mono;
 ```
 
-Ví dụ cố ý **không truy cập raw Authorization, Cookie, body, query hoặc JWT claims**. `doFinally` chạy khi subscription hoàn tất, thất bại hoặc bị cancel; điều này hữu ích để chẩn đoán tín hiệu Reactive.
+The example intentionally **never accesses raw Authorization, Cookie, body, query, or JWT claims**. `doFinally` runs when the subscription completes, errors, or cancels, which is helpful for diagnosing Reactive signals.
 
-**Giới hạn quan trọng:**
+**Important limitations:**
 
-- Một error handler nằm ngoài WebFilter này có thể đổi HTTP status **sau** signal lỗi, vì vậy status ở đây đôi khi là `unresolved` hoặc trạng thái trung gian. Nếu cần log status cuối, dùng cơ chế observation/error-handler tích hợp đúng thứ tự.
-- Với streaming/SSE vô hạn, `doFinally` chỉ chạy khi stream kết thúc/cancel; không coi log terminal là “request đầu tiên trả headers”.
-- Reactor `Context` không đồng nhất với SLF4J MDC của thread hiện tại. Nếu muốn trace IDs xuất hiện ở operator khác, dùng context propagation được cấu hình đúng, không tự chép principal/JWT sang MDC.
-- Spring WebFlux WebFilter bean được auto đăng ký; không đồng thời add cùng filter vào chain riêng khi chưa đánh giá thứ tự và duplicate registration.
-- `getMethod().name()` trả một giá trị HTTP method, nhưng nếu môi trường nhận method bất thường vẫn nên chuẩn hóa theo allowlist như Servlet khi cần compliance log nghiêm ngặt.
+- An error handler outside this `WebFilter` may update the HTTP status **after** the error signal, so status here can occasionally be `unresolved` or an intermediate state. To log final status reliably, use properly ordered observation/error-handler integration.
+- For infinite streams/SSE, `doFinally` runs only when the stream terminates/cancels; do not treat the terminal log as "initial response headers sent".
+- Reactor `Context` is not identical to the current thread's SLF4J MDC. If trace IDs must appear across operators, use properly configured context propagation rather than manually copying principals/JWTs into MDC.
+- Spring WebFlux `WebFilter` beans are auto-registered; do not also add the same filter to a separate chain without checking ordering and duplicate registration.
+- `getMethod().name()` returns an HTTP method value, though if the environment receives unusual methods, normalize against an allowlist like Servlet when strict compliance logging is required.
 
-### 9.1. WebTestClient kiểm log và phản hồi ở hai ranh giới
+### 9.1. `WebTestClient` checking logs and responses across two boundaries
 
-Với ứng dụng WebFlux chạy ở random port:
+With a WebFlux app running on a random port:
 
 ```java
 @SpringBootTest(
@@ -614,21 +614,21 @@ class ReactiveSafeDiagnosticsIT {
 }
 ```
 
-`WebTestClient.bindToServer()` gửi HTTP thật tới app. Nếu dùng `.mutateWith(mockJwt())` trên client bind-to-context, JWT object được chèn vào test server để kiểm authorization; đó **không** phải test việc decoder nhận token từ mạng. Khi muốn kiểm chữ ký/issuer/audience thật, gửi Bearer JWT test được ký bằng test key qua header và giữ decoder/validators của application.
+`WebTestClient.bindToServer()` sends real HTTP to the app. Calling `.mutateWith(mockJwt())` on a context-bound client injects a JWT object into the test server to check authorization; it does **not** test the decoder receiving tokens over the network. To verify real signature/issuer/audience checks, send a test-key-signed Bearer JWT via the header and keep the application's real decoder/validators.
 
-## 10. Lỗi authentication: log mã lỗi, không log credential
+## 10. Authentication errors: log error codes, not credentials
 
-Một mẫu dễ rò rỉ:
+A leak-prone pattern:
 
 ```java
-// KHÔNG DÙNG:
+// DO NOT USE:
 catch (AuthenticationException ex) {
     log.warn("Authentication failed: {}",
         ex.getMessage(), ex);
 }
 ```
 
-`ex.getMessage()` và exception cause/stack trace có thể mang raw URI hoặc credential nếu exception được tạo từ thư viện không kiểm soát. Thay bằng mã lỗi được **phân loại tường minh**:
+`ex.getMessage()` and exception causes/stack traces can carry raw URIs or credentials if thrown by an uncontrolled library. Replace with an **explicitly classified** error code:
 
 ```java
 enum AuthOutcome {
@@ -652,7 +652,7 @@ AuthOutcome classify(AuthenticationException ex) {
 }
 ```
 
-Trong failure handler của Servlet, ghi:
+In a Servlet failure handler, log:
 
 ```java
 AuthOutcome result = classify(exception);
@@ -662,9 +662,9 @@ log.warn(
     result.name(), safeRequestId);
 ```
 
-Nếu cần phân biệt signature/issuer/audience chính xác, đưa các lỗi ấy vào taxonomy **chỉ khi decoder/validator có tín hiệu đáng tin**, không parse chuỗi exception message bằng các mảnh regex dễ thay đổi. Những lỗi nội bộ không thuộc authentication failure có thể cần audit/incident handling riêng; tránh quy tất cả thành `BAD_CREDENTIALS`.
+To distinguish exact signature/issuer/audience failures, include them in the taxonomy **only when the decoder/validator emits reliable signals**, rather than parsing exception messages with brittle regexes. Internal errors unrelated to authentication failure may need separate audit/incident handling; avoid collapsing everything into `BAD_CREDENTIALS`.
 
-**Không log trực tiếp:**
+**Never log directly:**
 
 ```java
 log.warn("failed auth={}", authentication);
@@ -673,90 +673,90 @@ log.warn("claims={}", jwt.getClaims());
 log.warn("details={}", exception.getMessage());
 ```
 
-`Authentication` thường chứa credentials hoặc principal details; `Jwt` có raw token và claims. Khi cần tìm nguyên nhân thiếu scope, log **rule identifier** và outcome, không dump toàn bộ authorities/claims nếu chúng có thể chứa thông tin nhạy cảm.
+`Authentication` often contains credentials or principal details; `Jwt` contains raw tokens and claims. When diagnosing missing scopes, log the **rule identifier** and outcome rather than dumping full authorities/claims if they may hold sensitive information.
 
-## 11. OAuth2/OIDC: nơi bí mật thường xuất hiện ngoài Authorization header
+## 11. OAuth2/OIDC: where secrets commonly appear outside the Authorization header
 
-Trong integration test OAuth2/OIDC, thông tin nhạy cảm không chỉ nằm ở Bearer header.
+In OAuth2/OIDC integration tests, sensitive data is not confined to Bearer headers.
 
-| Ranh giới | Trường dễ lộ | Cách chẩn đoán an toàn |
+| Boundary | Leak-prone fields | Safe diagnostic approach |
 |---|---|---|
-| Redirect tới authorization endpoint | `state`, `nonce`, `code_challenge`, `redirect_uri` | Ghi `registrationId`, flow step và request ID; không log full Location |
-| Callback OIDC/OAuth2 | `code`, `state`, `session` | Ghi callback matched/failed và reason code |
-| Token endpoint | `client_secret`, `code_verifier`, authorization code | Ghi grant type/HTTP result, không body/Basic auth |
-| ID token validation | ID token, `sub`, email, profile claims | Ghi validator category và kết quả |
-| JWT Resource Server | Bearer/JWT raw, scope, audience | Ghi status và mã lỗi/required rule |
-| Refresh token exchange | Refresh token và token response mới | Ghi token refresh attempted/succeeded/failed |
-| Logout | Session cookie, ID token hint, logout token | Ghi loại logout và kết quả, không URL/body raw |
-| Test IdP/HTTP stub | RecordedRequest có raw credential | Không in nguyên RecordedRequest; assert trực tiếp trong memory |
+| Redirect to authorization endpoint | `state`, `nonce`, `code_challenge`, `redirect_uri` | Log `registrationId`, flow step, and request ID; never log full `Location` |
+| OIDC/OAuth2 callback | `code`, `state`, `session` | Log callback matched/failed and reason code |
+| Token endpoint | `client_secret`, `code_verifier`, authorization code | Log grant type/HTTP outcome, never body/Basic auth |
+| ID token validation | ID token, `sub`, email, profile claims | Log validator category and outcome |
+| JWT Resource Server | Raw Bearer/JWT, scope, audience | Log status and error code/required rule |
+| Refresh token exchange | Refresh token and new token response | Log token refresh attempted/succeeded/failed |
+| Logout | Session cookie, ID token hint, logout token | Log logout type and outcome, never raw URL/body |
+| Test IdP/HTTP stub | `RecordedRequest` holding raw credentials | Never print full `RecordedRequest`; assert directly in memory |
 
-Một ví dụ đặc biệt nguy hiểm:
+An especially dangerous example:
 
 ```java
-// CÓ THỂ LỘ code và state trong query.
+// CAN EXPOSE code and state in the query string.
 log.debug("redirect={}",
     mvcResult.getResponse().getRedirectedUrl());
 ```
 
-Trong test cần kiểm callback/redirect, parse response **trong memory**, assert các trường yêu cầu, rồi không in URL hoàn chỉnh. Thay vì log nguyên `Location`, có thể ghi `redirect_uri_matches_config=true` hoặc `flow_step=authorization_redirect`.
+In tests verifying callbacks/redirects, parse the response **in memory**, assert required fields, and never print the full URL. Instead of logging the full `Location`, log `redirect_uri_matches_config=true` or `flow_step=authorization_redirect`.
 
-`state` và `nonce` không có cùng công dụng với access token, nhưng vẫn là dữ liệu giao dịch xác thực cần được giữ kín ở nhiều mô hình threat. Không thêm chúng vào log chẩn đoán theo thói quen.
+`state` and `nonce` serve different purposes than access tokens, yet remain authentication-transaction data that must stay confidential under many threat models. Do not drop them into diagnostic logs out of habit.
 
-## 12. URL, payload, cookie và lỗi framework
+## 12. URLs, payloads, cookies, and framework errors
 
-Các nguồn rò rỉ vượt ra ngoài logger của ứng dụng:
+Leak sources extend beyond the application's own loggers:
 
-### 12.1. `MockMvcResultHandlers.print()` và lỗi assertion
+### 12.1. `MockMvcResultHandlers.print()` and assertion failures
 
 ```java
-// Dễ đưa request/response header, cookie và body vào CI log.
+// Easily dumps request/response headers, cookies, and body into CI logs.
 mockMvc.perform(get("/api/private")
         .header("Authorization", "Bearer " + token))
     .andDo(print());
 ```
 
-Dùng `andExpect(...)` và log metadata đã allowlist thay vì `print()` ở suite chung. Nếu phải phân tích một request cụ thể, chạy local bằng credential giả, giới hạn quyền truy cập console và loại bỏ cơ chế dump sau khi chẩn đoán.
+Use `andExpect(...)` and log allowlisted metadata instead of `print()` in shared suites. If you must inspect one specific request, run locally with dummy credentials, restrict console access, and remove the dump before committing.
 
-### 12.2. WebTestClient exchange details
+### 12.2. `WebTestClient` exchange details
 
-`WebTestClient` có thể xuất diagnostics khi assertion HTTP/body thất bại. Đừng in nguyên `ExchangeResult`, `requestHeaders`, `responseHeaders` hoặc response body nếu có cookie, token hoặc PII. Tránh tự thêm `consumeWith(result -> log.debug("{}", result))`.
+`WebTestClient` can print diagnostics when HTTP/body assertions fail. Never print the raw `ExchangeResult`, `requestHeaders`, `responseHeaders`, or response body if cookies, tokens, or PII are present. Avoid adding `consumeWith(result -> log.debug("{}", result))`.
 
-Với API trả `Set-Cookie`, test thuộc tính bằng assertion như `HttpOnly`, `Secure`, `SameSite` theo hợp đồng; không ghi giá trị cookie vào log để chứng minh cookie tồn tại.
+For APIs returning `Set-Cookie`, verify attributes like `HttpOnly`, `Secure`, and `SameSite` via contract assertions; never log the cookie value to prove the cookie exists.
 
-### 12.3. HTTP wiretap và request logging middleware
+### 12.3. HTTP wiretap and request-logging middleware
 
-HTTP client/server logging middleware, Reactor Netty wiretap, filter dump headers, proxy access log hoặc HTTP trace/HAR có thể ghi thông tin:
+HTTP client/server logging middleware, Reactor Netty wiretap, header-dumping filters, proxy access logs, or HTTP traces/HARs can capture sensitive info:
 
-- Netty/wiretap ở chế độ HEX/byte/text có thể hiển thị raw HTTP headers/body.
-- Request logging bật `includeHeaders`/`includePayload` có thể ghi bí mật trong header/form/JSON.
-- Server access log có thể ghi request line **kèm query string**; OAuth2 callback có `code` và `state`.
-- Reverse proxy/API gateway/load balancer có thể lưu `Authorization`, cookie hoặc query theo cấu hình riêng.
-- Exception handler có thể log URI raw hoặc `Throwable` được dựng kèm secrets.
+- Netty/wiretap in HEX/byte/text mode can expose raw HTTP headers/bodies.
+- Request logging with `includeHeaders`/`includePayload` enabled can capture secrets in headers/forms/JSON.
+- Server access logs can record request lines **including query strings**; OAuth2 callbacks carry `code` and `state`.
+- Reverse proxies/API gateways/load balancers may log `Authorization`, cookies, or queries per their config.
+- Exception handlers may log raw URIs or `Throwable`s built with embedded secrets.
 
-Không bật các tùy chọn dump raw traffic trên shared CI chỉ để debug một test `401`. Nếu buộc capture ở máy cô lập, dùng **secrets giả, retention ngắn, quyền truy cập hẹp**, đồng thời xóa artifact sau khi phân tích theo quy trình.
+Never enable raw traffic dumps on shared CI just to debug a `401` test. If forced to capture on an isolated machine, use **dummy secrets, short retention, and narrow access**, deleting artifacts immediately after analysis per procedure.
 
-### 12.4. Không log object `SecurityContext`
+### 12.4. Never log the `SecurityContext` object
 
 ```java
-// KHÔNG DÙNG:
+// DO NOT USE:
 log.debug("context={}",
     SecurityContextHolder.getContext());
 ```
 
-Context có thể chứa principal/credentials và chi tiết nguồn xác thực. Với Reactive, `ReactiveSecurityContextHolder.getContext()` là publisher gắn với subscription; log cả context hoặc JWT vào MDC còn có nguy cơ rò rỉ giữa threads nếu cấu hình propagation sai.
+The context can hold principals/credentials and authentication source details. In Reactive, `ReactiveSecurityContextHolder.getContext()` is a subscription-bound publisher; logging full contexts or JWTs into MDC also risks cross-thread leaks if propagation is misconfigured.
 
-## 13. Masking/redaction ở layout: chỉ là phòng vệ bổ sung
+## 13. Layout-level masking/redaction: supplementary defense only
 
-Có thể áp dụng regex hoặc encoder redaction ở logging sink để che giá trị không mong muốn. Nhưng cần hiểu giới hạn:
+Regexes or redacting encoders at the logging sink can mask unwanted values. However, recognize their limits:
 
-- Header có thể viết hoa/thường khác nhau, có whitespace lạ hoặc ở dạng nhiều dòng.
-- Credential có thể nằm trong query string, JSON escaped, URL encoded, Base64 hoặc binary/hex dump.
-- Bản sao dữ liệu có thể đã được appender khác hoặc exporter khác nhận **trước lúc che**.
-- Stack trace, MDC, structured key-value pairs hoặc nested objects có thể bypass bộ lọc regex chỉ xử lý message.
-- Một logger mới hoặc thay đổi thư viện có thể dùng format khác regex đã dự kiến.
-- CI secret masking thường chỉ nhận diện đúng chuỗi được cấu hình; token ngẫu nhiên, token được chia nhỏ/encode và credential phát sinh sau đó không nhất thiết được che.
+- Headers may vary in casing, have unusual whitespace, or span multiple lines.
+- Credentials can appear in query strings, JSON-escaped, URL-encoded, Base64, or binary/hex dumps.
+- Copies of data may already have reached another appender or exporter **before masking**.
+- Stack traces, MDC, structured key-value pairs, or nested objects can bypass regex filters that only inspect the message string.
+- A new logger or library upgrade may change formatting away from what the regex expects.
+- CI secret masking usually matches only pre-configured literal strings; dynamic tokens, split/encoded tokens, and newly generated credentials are not guaranteed to be masked.
 
-Một danh sách bảo vệ nên bao phủ:
+A protection checklist should cover:
 
 ```text
 Authorization
@@ -772,54 +772,54 @@ code_verifier, csrf_token
 JSESSIONID, SESSION, session_id
 ```
 
-Đây là **danh mục cần tìm kiếm và loại khỏi nguồn log**, không phải lời hứa rằng một regex chứa các tên trên sẽ xử lý mọi trường hợp. Ưu tiên chỉ phát những trường đã được duyệt, sau đó thêm kiểm tra phát hiện canary ở sink.
+This is a **checklist of items to locate and exclude at the log source**, not a promise that a regex matching those names covers every case. Prioritize emitting only approved fields, then add canary detection checks at the sinks.
 
-### 13.1. Tránh tự tạo “fingerprint” token không an toàn
+### 13.1. Avoid inventing unsafe token "fingerprints"
 
-Không log bốn ký tự cuối access token để phân biệt request; không log hash SHA-256 thô của secret rồi giả định nó vô danh. Một mã có entropy thấp hoặc không được bảo vệ có thể bị đoán bằng dictionary.
+Do not log the last four characters of an access token to distinguish requests; do not log an unsalted SHA-256 hash of a secret and assume it is anonymous. Low-entropy or unprotected codes can be dictionary-guessed.
 
-Nếu doanh nghiệp cần đối chiếu token trong audit, hãy có thiết kế riêng với **HMAC có khóa, rotation, quyền truy cập hạn chế và đánh giá dữ liệu riêng tư**; còn với bài kiểm thử Spring Security thông thường, `requestId`, `traceId`, `clientRegistrationId` hoặc `eventId` là đủ để chẩn đoán mà không phải ghi token.
+If the organization requires correlating tokens in audit logs, build a dedicated design using **keyed HMAC, key rotation, restricted access, and privacy review**; for routine Spring Security tests, `requestId`, `traceId`, `clientRegistrationId`, or `eventId` suffice for diagnostics without touching tokens.
 
-## 14. Kiểm redaction bằng nhiều canary và nhiều đường truyền
+## 14. Testing redaction with multiple canaries and multiple paths
 
-Một canary tốt phải:
+A good canary must:
 
-- Không có giá trị sử dụng bên ngoài test.
-- Có prefix dễ phân biệt, ví dụ `SENSITIVE_COOKIE_CANARY_...`.
-- Không giống thông tin thật của người dùng.
-- Xuất hiện ở **đúng vị trí rủi ro**: cookie, Authorization, query, body, OAuth2 callback, response.
-- Có ID riêng cho mỗi ca hoặc fixture, tránh nhầm với output từ test khác.
+- Have zero validity outside tests.
+- Carry an unmistakable prefix, e.g., `SENSITIVE_COOKIE_CANARY_...`.
+- Not resemble real user data.
+- Be placed in **every risky slot**: cookies, Authorization, queries, bodies, OAuth2 callbacks, responses.
+- Have a unique ID per case or fixture to avoid confusing output from another test.
 
-Ma trận đề nghị:
+Suggested matrix:
 
-| ID | Input giả | Nơi có thể rò rỉ | Kết quả kiểm |
+| ID | Dummy input | Possible leak location | Check result |
 |---|---|---|---|
-| L01 | `Authorization: Bearer CANARY_A` | Servlet/Reactive log, JWT exception | Không có CANARY_A |
-| L02 | `Authorization: Basic CANARY_B` | HTTP Basic filter/logger | Không có CANARY_B |
-| L03 | `Cookie: SESSION=CANARY_C` | Request logging/access log | Không có CANARY_C |
-| L04 | `Set-Cookie: SESSION=CANARY_D` | Response logging/test failure | Không có CANARY_D |
-| L05 | `X-Api-Key: CANARY_E` | Custom filter/provider | Không có CANARY_E |
-| L06 | Form `password=CANARY_F` | Request body/logger | Không có CANARY_F |
-| L07 | JSON `"password":"CANARY_G"` | Body dump/exception | Không có CANARY_G |
-| L08 | `?code=CANARY_H&state=...` | Access log/redirect print | Không có CANARY_H |
-| L09 | OAuth2 `client_secret=CANARY_I` | Token endpoint wiretap | Không có CANARY_I |
-| L10 | JWT raw `CANARY_J` | Decoder failure | Không có CANARY_J |
-| L11 | ID token raw `CANARY_K` | OIDC login failure | Không có CANARY_K |
-| L12 | Header `X-Request-ID` chứa control chars | MDC/log injection | Server cấp ID chuẩn; không log raw |
-| L13 | Path chứa email/secret | Raw request target | Log route template, không path raw |
-| L14 | URL encoded token | Access log/query formatter | Không ghi raw/decoded value |
-| L15 | Password xuất hiện trong exception message | Exception logger | Chỉ ghi error category |
-| L16 | Request hợp lệ nhận `200` | Business/service logs | Không lộ credential dù success |
-| L17 | Auth failure `401` | Error logs | Không lộ raw token/cookie |
-| L18 | Access denied `403` | Authorization logs | Không lộ claims và secret |
-| L19 | Reactive pipeline đổi scheduler | MDC/log context | Không lẫn dữ liệu request khác |
-| L20 | Test fail và có JUnit XML artifact | Test reports | Không chứa bất kỳ canary nào |
+| L01 | `Authorization: Bearer CANARY_A` | Servlet/Reactive log, JWT exception | No CANARY_A |
+| L02 | `Authorization: Basic CANARY_B` | HTTP Basic filter/logger | No CANARY_B |
+| L03 | `Cookie: SESSION=CANARY_C` | Request logging/access log | No CANARY_C |
+| L04 | `Set-Cookie: SESSION=CANARY_D` | Response logging/test failure | No CANARY_D |
+| L05 | `X-Api-Key: CANARY_E` | Custom filter/provider | No CANARY_E |
+| L06 | Form `password=CANARY_F` | Request body/logger | No CANARY_F |
+| L07 | JSON `"password":"CANARY_G"` | Body dump/exception | No CANARY_G |
+| L08 | `?code=CANARY_H&state=...` | Access log/redirect print | No CANARY_H |
+| L09 | OAuth2 `client_secret=CANARY_I` | Token endpoint wiretap | No CANARY_I |
+| L10 | Raw JWT `CANARY_J` | Decoder failure | No CANARY_J |
+| L11 | Raw ID token `CANARY_K` | OIDC login failure | No CANARY_K |
+| L12 | `X-Request-ID` header containing control chars | MDC/log injection | Server issues clean ID; raw not logged |
+| L13 | Path containing email/secret | Raw request target | Logs route template, not raw path |
+| L14 | URL-encoded token | Access log/query formatter | Logs neither raw nor decoded value |
+| L15 | Password appearing in exception message | Exception logger | Logs error category only |
+| L16 | Valid request gets `200` | Business/service logs | Leaks no credentials even on success |
+| L17 | Auth failure `401` | Error logs | Leaks no raw token/cookie |
+| L18 | Access denied `403` | Authorization logs | Leaks no claims or secrets |
+| L19 | Reactive pipeline switches schedulers | MDC/log context | Does not mix another request's data |
+| L20 | Failing test produces JUnit XML artifact | Test reports | Contains zero canaries |
 
-**Không chỉ kiểm success path.** Rò rỉ thường xảy ra ở lỗi parse JWT/OIDC, exception message hoặc test assertion fail, nơi nhóm phát triển có xu hướng bật DEBUG.
+**Never test only the success path.** Leaks commonly appear on JWT/OIDC parse errors, exception messages, or test assertion failures where developers tend to turn on DEBUG.
 
-### 14.1. Kết quả test không có canary chưa đủ nếu không có log
+### 14.1. A test finding no canary is insufficient if nothing was logged
 
-Một test không thấy canary vì **không ghi log gì** cũng xanh. Do đó thêm positive control:
+A test seeing no canary simply because **nothing was logged** will also pass. Therefore add a positive control:
 
 ```java
 assertThat(output.getAll())
@@ -829,11 +829,11 @@ assertThat(output.getAll())
     .doesNotContain(bearerCanary);
 ```
 
-Với Logback ListAppender, assert tồn tại event ở logger cụ thể, field `status`, `request_id` hợp lệ, và event không mang raw secret trong message/arguments/MDC. Ngoài ra, kiểm các sinks khác đã được bật trong CI.
+With Logback `ListAppender`, assert the event exists on the target logger with valid `status` and `request_id` fields, and carries no raw secrets in message/arguments/MDC. In addition, inspect other sinks enabled in CI.
 
-## 15. Kiểm rò rỉ trong artifact CI chứ không chỉ console
+## 15. Checking leaks in CI artifacts, not just console output
 
-Một pipeline thường sinh ra:
+A pipeline typically generates:
 
 ```text
 build/test-results/test/*.xml
@@ -844,47 +844,47 @@ screenshots/
 network-captures/
 ```
 
-Đây là **đường dẫn ví dụ** (không phải yêu cầu tạo hoặc quét file trong STEP 4). Dữ liệu nguy hiểm có thể xuất hiện ở:
+These are **illustrative paths** (not a requirement to create or scan files in STEP 4). Sensitive data can appear in:
 
-- `<system-out>` / `<system-err>` trong JUnit XML.
-- Stack trace trong failure report khi assertion in body/headers.
-- HTML report của Gradle/Maven.
-- Browser screenshot/HTML snapshot chứa session token trong DOM/URL.
-- HAR/network capture chứa Cookie/Authorization.
-- HTTP stub recorded requests được serialize làm artifact.
-- Console logs từ test containers, proxy hoặc identity server.
-- Log files được upload theo glob quá rộng.
+- `<system-out>` / `<system-err>` in JUnit XML.
+- Stack traces in failure reports when assertions print bodies/headers.
+- Gradle/Maven HTML reports.
+- Browser screenshots/HTML snapshots containing session tokens in the DOM/URL.
+- HAR/network captures containing Cookie/Authorization.
+- Serialized HTTP stub recorded requests uploaded as artifacts.
+- Console logs from test containers, proxies, or identity servers.
+- Log files uploaded by overly broad globs.
 
-**Quy trình CI phù hợp:**
+**Sound CI workflow:**
 
-1. Trước build, xác định log sink và artifact nào được tạo.
-2. Trên test fixture an toàn, đưa canary vào tất cả nguồn credential cần bảo vệ.
-3. Chạy các ca success/failure và giữ nguyên mức log dự kiến của CI.
-4. Kiểm stdout, JUnit XML, HTML report, file log và artifact được phép upload **trước khi publish**.
-5. Nếu tìm thấy canary, coi là một regression bảo mật; sửa tại nguồn log và bổ sung test bắt lỗi.
-6. Chỉ upload đúng file chẩn đoán đã được kiểm duyệt; không upload cả thư mục môi trường hoặc raw network dump.
-7. Áp dụng retention ngắn, quyền xem/download tối thiểu và chính sách xóa dữ liệu phù hợp.
-8. Không dùng credential production trong job có quyền đọc artifacts rộng.
+1. Before building, inventory every log sink and artifact produced.
+2. On safe test fixtures, inject canaries into every credential source requiring protection.
+3. Run success and failure cases at the expected CI log level.
+4. Check stdout, JUnit XML, HTML reports, log files, and uploadable artifacts **before publishing**.
+5. If a canary is found, treat it as a security regression; fix at the log source and add a regression test.
+6. Upload only vetted diagnostic files; never upload entire environment directories or raw network dumps.
+7. Apply short retention, least-privilege view/download permissions, and proper deletion policies.
+8. Never use production credentials in jobs whose artifacts have broad read access.
 
-Nếu một job đã ghi **credential thật**, không chỉ xóa artifact: cần kích hoạt quy trình ứng phó, thu hồi/rotate credential theo khả năng, kiểm người đã truy cập log và xóa mọi bản sao có thể xử lý theo chính sách.
+If a job ever records **real credentials**, do not merely delete the artifact: trigger incident response, revoke/rotate credentials where possible, audit who accessed the logs, and purge all addressable copies per policy.
 
-## 16. Cấu hình test logging trên CI: đủ để debug, không thừa bí mật
+## 16. Configuring CI test logging: enough to debug, no extra secrets
 
-Chọn mức log theo mục tiêu:
+Pick log levels by purpose:
 
-| Logger/tầng | Mức đề xuất mặc định | Lý do |
+| Logger / layer | Default recommended level | Reason |
 |---|---|---|
-| Application security events allowlist | `INFO` cho outcome cần quan sát | Có request ID, status và reason code |
-| Framework HTTP wiretap | Tắt/không bật | Tránh raw HTTP headers và body |
-| Full request/response dump | Tắt trên shared CI | Tránh token/cookie/PII |
-| `org.springframework.security` | Không bật DEBUG rộng mặc định | Có thể sinh log quá chi tiết; tùy phiên bản và filter |
-| Custom auth provider | Code-only reason category | Không chứa raw credential |
-| Test output / assertion failure | Chỉ field hữu ích | Không in request object nguyên vẹn |
-| Audit bảo mật | Theo chính sách riêng | Có retention/quyền xem khác diagnostic |
+| Application allowlisted security events | `INFO` for observable outcomes | Provides request ID, status, and reason code |
+| Framework HTTP wiretap | Off / disabled | Avoids raw HTTP headers and bodies |
+| Full request/response dump | Off on shared CI | Avoids tokens/cookies/PII |
+| `org.springframework.security` | Do not enable broad DEBUG by default | Can emit overly detailed logs depending on version/filters |
+| Custom auth provider | Code-only reason category | Contains no raw credentials |
+| Test output / assertion failures | Useful fields only | Never prints full request objects |
+| Security audit | Per dedicated policy | Distinct retention/access controls from diagnostics |
 
-Đừng bật `--debug`, `--info`, `--stacktrace` trên toàn bộ build và giả định CI masking sẽ xử lý mọi bí mật. Các tùy chọn đó **không nhất thiết luôn lộ bí mật**, nhưng có thể tăng lượng dữ liệu và bề mặt cần kiểm; chỉ bật có chủ đích, với fixture an toàn và kiểm soát artifact.
+Never pass `--debug`, `--info`, or `--stacktrace` across the entire build assuming CI masking will catch every secret. Those flags **do not automatically leak secrets**, yet expand the surface area that must be audited; enable them only deliberately, with safe fixtures and controlled artifacts.
 
-Một ví dụ Gradle task test hiển thị summary/failures nhưng không tự động show standard streams:
+A Gradle test task example showing summaries/failures without automatically printing standard streams:
 
 ```groovy
 tasks.withType(Test).configureEach {
@@ -898,45 +898,45 @@ tasks.withType(Test).configureEach {
 }
 ```
 
-Đây là **một lớp giảm tiếng ồn**, không bảo đảm log an toàn: thư viện, test runner và report XML vẫn có thể ghi stdout/stack traces. `exceptionFormat = "short"` có thể ẩn chi tiết hữu ích, nên chọn theo nhu cầu chẩn đoán, nhưng không thay thế việc loại secrets tại nguồn.
+This is **a noise-reduction layer**, not a safety guarantee: libraries, test runners, and XML reports can still write stdout/stack traces. `exceptionFormat = "short"` can hide helpful details, so tune it to diagnostic needs, yet never treat it as a substitute for eliminating secrets at the source.
 
-### 16.1. Nếu dùng GitHub Actions hoặc CI khác
+### 16.1. Using GitHub Actions or other CI systems
 
-Nên:
+Best practices:
 
-- Truyền secrets bằng cơ chế secret store và biến môi trường có quyền tối thiểu.
-- Hạn chế secrets trên pull request từ fork hoặc workflow không tin cậy.
-- Tránh shell tracing (`set -x`) khi chạy lệnh có credential.
-- Không in environment/config toàn bộ.
-- Không đặt token trong command-line arguments dễ bị lộ trong logs/process listing.
-- Không upload toàn bộ workspace, browser profile hoặc HTTP captures.
-- Cân nhắc tắt artifact upload khi kiểm redaction chưa đạt.
-- Nhớ rằng secret masking của CI thường **không bảo đảm che token được encode/chia nhỏ hoặc token phát sinh động**.
+- Pass secrets via a secret store and least-privilege environment variables.
+- Restrict secrets on pull requests from forks or untrusted workflows.
+- Avoid shell tracing (`set -x`) when running commands with credentials.
+- Never print the full environment/configuration.
+- Never place tokens in command-line arguments visible in logs/process listings.
+- Never upload the full workspace, browser profiles, or HTTP captures.
+- Consider disabling artifact uploads until redaction checks pass.
+- Remember that CI secret masking usually **does not guarantee masking encoded/split tokens or dynamically generated tokens**.
 
-Không dùng tên biến môi trường như `SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_*` hoặc cấu hình YAML làm lý do in toàn bộ properties; các properties có thể chứa `client-secret`.
+Do not use environment variable names like `SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_*` or YAML dumps as an excuse to print all properties; properties can contain `client-secret`.
 
-## 17. Bảo vệ log khi test JWT, OAuth2 và OIDC thật
+## 17. Protecting logs when testing real JWT, OAuth2, and OIDC
 
 ### 17.1. JWT Resource Server
 
-Để test chữ ký/issuer/audience, gửi token đã ký bằng khóa test qua `Authorization: Bearer ...`, giữ `JwtDecoder` hoặc `ReactiveJwtDecoder` thật.
+To test signatures/issuer/audience, send tokens signed with a test key via `Authorization: Bearer ...`, keeping the real `JwtDecoder` or `ReactiveJwtDecoder`.
 
-Với token sai:
+For invalid tokens:
 
 - **HTTP assertion:** `401`.
-- **Diagnostic assertion:** có `request_id`, `status=401` hoặc mã lỗi thích hợp.
-- **Redaction assertion:** token raw không xuất hiện trong console/file/artifacts.
-- **Business assertion:** không ghi dữ liệu hoặc tạo event trái phép.
+- **Diagnostic assertion:** includes `request_id`, `status=401`, or matching error code.
+- **Redaction assertion:** raw token never appears in console/files/artifacts.
+- **Business assertion:** no data written and no unauthorized events emitted.
 
-Với token hợp lệ thiếu scope:
+For valid tokens lacking scope:
 
-- HTTP thường `403` theo chain minh họa.
-- Log `ACCESS_DENIED` và route/rule code, **không** dump claims/access token.
-- Không tự động log out user do một authorization denial, trừ chính sách có yêu cầu riêng.
+- HTTP typically `403` per the illustrative chain.
+- Log `ACCESS_DENIED` and route/rule code, **never** dumping claims/access tokens.
+- Do not automatically log users out on an authorization denial unless policy specifically requires it.
 
-### 17.2. OAuth2 Client và OIDC Login
+### 17.2. OAuth2 Client and OIDC Login
 
-Với authorization code flow:
+For the authorization code flow:
 
 ```mermaid
 sequenceDiagram
@@ -953,28 +953,28 @@ sequenceDiagram
     C-->>B: Authenticated session/redirect
 ```
 
-Một diagnostic event an toàn:
+A safe diagnostic event:
 
 ```text
 auth_flow registration=org stage=token_exchange outcome=failed request_id=...
 ```
 
-Một diagnostic event không an toàn:
+An unsafe diagnostic event:
 
 ```text
 token_request code=... code_verifier=... client_secret=...
 id_token=... refresh_token=...
 ```
 
-`oauth2Login()`/`oidcLogin()` trong `spring-security-test` tạo principal giả lập. Dùng chúng cho logic ứng dụng, nhưng đừng kết luận đã kiểm toàn bộ OIDC flow. Khi test IdP stub, RecordedRequest có thể giữ Basic client authentication và token body; chỉ assert fields **trong memory**, không dump raw request.
+`oauth2Login()`/`oidcLogin()` in `spring-security-test` create simulated principals. Use them for application logic, yet never conclude the entire OIDC flow was tested. When testing an IdP stub, `RecordedRequest` may contain Basic client auth and the token body; assert fields strictly **in memory**, never dumping raw requests.
 
-### 17.3. Tránh log thông tin xác thực trong response lỗi
+### 17.3. Avoid leaking credentials in error responses
 
-Thông báo lỗi công khai nên sử dụng mã lỗi phù hợp và request ID, không chứa access token, password, client secret, session ID hoặc raw JWT validation message. Một test nên kiểm **cả HTTP body và log**; che token trong log nhưng trả nó về client qua error JSON vẫn là lỗ hổng.
+Public error messages should use appropriate error codes and request IDs, never access tokens, passwords, client secrets, session IDs, or raw JWT validation details. Tests should check **both the HTTP body and logs**; masking a token in logs while echoing it back to the client in error JSON is still a vulnerability.
 
-## 18. Chẩn đoán thất bại 401/403 mà không cần lộ credential
+## 18. Diagnosing 401/403 failures without exposing credentials
 
-Khi test JWT sai, các trường thường đủ để trả lời câu hỏi kỹ thuật:
+When a bad-JWT test fails, these fields usually answer the technical question:
 
 ```text
 test_case=wrongAudienceIsUnauthorized
@@ -988,7 +988,7 @@ validator=AUDIENCE
 duration_ms=12
 ```
 
-Những gì **không cần thiết**:
+What is **unnecessary**:
 
 ```text
 Authorization: Bearer eyJ...
@@ -998,19 +998,19 @@ id_token=...
 aud claim full object=...
 ```
 
-Nếu phân loại `validator=AUDIENCE` phải có bằng chứng từ validator production, có thể ghi category ấy. Nếu parser chỉ báo chung `invalid_token`, đừng suy diễn rằng lỗi do audience rồi in claims để “xem rõ hơn”. Tạo test độc lập cho sai chữ ký, issuer, audience và thời hạn với đối chứng token hợp lệ.
+If classifying `validator=AUDIENCE` has reliable evidence from the production validator, logging that category is fine. If the parser only reports a generic `invalid_token`, do not guess it was an audience failure and print claims to "see better". Write separate independent tests for wrong signature, issuer, audience, and expiration paired with a valid-token control.
 
-### 18.1. Cẩn thận khi kiểm test thất bại
+### 18.1. Be careful when writing failure tests
 
-Một bộ test log redaction phải **cố ý tạo lỗi** như malformed token và invalid API key vì exception path là nơi hay có log raw credential nhất. Nhưng không nên đặt credential thật vào assertion message:
+A log-redaction suite must **intentionally trigger errors** such as malformed tokens and invalid API keys because exception paths are where raw credentials leak most often. Still, never put real credentials inside assertion messages:
 
 ```java
-// KHÔNG DÙNG:
+// DO NOT USE:
 assertThat(response).as("JWT " + rawToken)
     .isNotNull();
 ```
 
-Đặt thông điệp an toàn:
+Write a safe message:
 
 ```java
 assertThat(response)
@@ -1018,27 +1018,27 @@ assertThat(response)
     .isNotNull();
 ```
 
-Request ID ở đây phải là giá trị nội bộ được kiểm soát; nếu lấy từ user input thì cần validate.
+`requestId` here must be a controlled internal value; if derived from user input, validate it first.
 
-## 19. Log injection, dữ liệu bị encode và lẫn context
+## 19. Log injection, encoded data, and context mix-ups
 
-Người tấn công có thể cung cấp:
+An attacker can supply:
 
 ```text
 X-Correlation-ID: normal-value\nstatus=200 actor=admin
 ```
 
-Nếu logger ghi thẳng chuỗi đó, một dòng log có thể bị giả mạo hoặc parser log bị nhiễu. Vì vậy:
+If a logger writes that string verbatim, a log line can be forged or log parsers disrupted. Therefore:
 
-- Nếu dùng client-provided correlation ID, giới hạn ký tự/độ dài và chuẩn hóa theo allowlist trước khi log.
-- Có thể tạo UUID riêng phía server và chỉ lưu mapping sang external trace ID qua cơ chế tracing an toàn.
-- Không log raw route URI/query cho request chưa qua validation.
-- Với JSON structured logging, dùng encoder chuẩn thay vì tự nối JSON bằng string.
-- MDC phải được clear khi thread/request kết thúc, đặc biệt trong Servlet thread pools.
-- Trong Reactor, context gắn với subscriber; không giả định MDC ThreadLocal sẽ tự đi theo mỗi operator nếu chưa có integration context propagation.
-- Một exception từ thư viện ngoài có thể chứa chuỗi đã URL encode hoặc Base64; redaction test nên dùng nhiều dạng canary, nhưng chính sách **không ghi đầu vào bí mật** vẫn là tuyến phòng thủ chính.
+- When accepting client-provided correlation IDs, restrict characters/length and normalize against an allowlist before logging.
+- Or generate a server-side UUID and store any mapping to external trace IDs only through a safe tracing mechanism.
+- Never log raw route URIs/queries for unvalidated requests.
+- For JSON structured logging, use a standard encoder rather than string concatenation.
+- Clear MDC when a thread/request completes, especially in Servlet thread pools.
+- In Reactor, context attaches to subscribers; never assume ThreadLocal MDC automatically follows every operator without configured context propagation.
+- Third-party exceptions may contain URL-encoded or Base64 strings; redaction tests should cover multiple canary encodings, while the policy **never log secret inputs** stays the primary defense.
 
-Ví dụ kiểm correlation ID đã được cấp thay vì tin header:
+Example issuing a clean correlation ID instead of trusting headers:
 
 ```java
 String safeRequestId = UUID.randomUUID().toString();
@@ -1050,80 +1050,80 @@ log.info("request_id={} outcome={}",
     "ACCESS_DENIED");
 ```
 
-Không đưa `response.getHeader("Set-Cookie")` hoặc raw `request.getHeader("Cookie")` vào MDC để phục vụ correlation.
+Never put `response.getHeader("Set-Cookie")` or raw `request.getHeader("Cookie")` into MDC for correlation.
 
-## 20. Bài thực hành tổng hợp
+## 20. Capstone practice exercise
 
-Giả sử có Spring Boot API `/api/reports` bảo vệ bằng JWT có scope `reports.read`; môi trường test có IdP/JWKS giả lập và có thể tạo JWT test ký thật.
+Assume a Spring Boot API `/api/reports` protected by a JWT with scope `reports.read`; the test environment has a mock IdP/JWKS and can mint real signed test JWTs.
 
-### Phần A — Diagnostic filter an toàn
+### Part A — Safe diagnostic filter
 
-1. Tạo filter Servlet hoặc WebFlux chỉ log method, route template, response status, request ID, duration và normalized outcome.
-2. Không truy xuất `Authorization`, `Cookie`, `Set-Cookie`, request body hoặc query string để xây event log.
-3. Trả `X-Request-ID` an toàn cho client để đối chiếu HTTP response với dòng log.
-4. Với Servlet, xử lý MDC lifecycle; với WebFlux, tránh dùng ThreadLocal như nguồn danh tính.
-5. Nếu request async/streaming, ghi rõ thời điểm log được phát và có phải response cuối cùng hay không.
+1. Create a Servlet or WebFlux filter logging only method, route template, response status, request ID, duration, and normalized outcome.
+2. Never access `Authorization`, `Cookie`, `Set-Cookie`, request body, or query string to construct log events.
+3. Return a safe `X-Request-ID` to the client for correlating HTTP responses with log lines.
+4. For Servlet, manage the MDC lifecycle; for WebFlux, avoid ThreadLocal as an identity source.
+5. If requests are async/streaming, document when the log is emitted and whether it reflects the final response.
 
-### Phần B — Test `401/403/200`
+### Part B — `401/403/200` tests
 
-1. Gửi request **không Bearer**, assert `401`, log có request ID nhưng không chứa cookie test.
-2. Gửi malformed Bearer token canary, assert `401`, log không chứa token.
-3. Gửi JWT ký thật thiếu scope, assert `403`, không log token/raw JWT claims.
-4. Gửi JWT hợp lệ đủ scope, assert `200`, vẫn không log token.
-5. Với cả bốn ca, assert route template/status đúng và kết quả HTTP không lộ credential.
-6. Nếu API trả `Set-Cookie`, assert cookie security attributes theo contract mà không in raw value.
+1. Send a request **without Bearer**, assert `401`, logs carry request ID without containing test cookies.
+2. Send a malformed Bearer canary token, assert `401`, logs contain no token.
+3. Send a real signed JWT lacking scope, assert `403`, logs contain no token/raw JWT claims.
+4. Send a valid JWT with sufficient scope, assert `200`, still logging no token.
+5. Across all four cases, assert proper route template/status and that HTTP responses disclose no credentials.
+6. If the API issues `Set-Cookie`, assert cookie security attributes per contract without printing the raw value.
 
-### Phần C — Đưa bài test vào CI
+### Part C — Integrating into CI
 
-1. Dùng `OutputCaptureExtension` cho stdout/stderr và cơ chế capture sink appender/file khác.
-2. Cố ý tạo failure path của JWT, API key, OAuth2 callback và request body chứa canary.
-3. Chạy với đúng log level dự kiến của CI.
-4. Đọc report/console/artifact được phép sinh; kiểm không có canary raw/encoded.
-5. Nếu tìm thấy canary, sửa **điểm tạo log event** trước, rồi thêm defense-in-depth redaction.
-6. Không publish/upload raw debug traces; kiểm retention và quyền truy cập report.
+1. Use `OutputCaptureExtension` for stdout/stderr and capture mechanisms for any other file/sink appenders.
+2. Intentionally trigger failure paths for JWTs, API keys, OAuth2 callbacks, and request bodies containing canaries.
+3. Run at the exact log level expected in CI.
+4. Inspect generated reports/console/uploadable artifacts; verify zero raw/encoded canaries appear.
+5. If a canary appears, fix **where the log event is built** first, then add defense-in-depth redaction.
+6. Never publish/upload raw debug traces; verify report retention and access controls.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**1.** Vì sao không ghi `Authorization` rồi dựa vào regex thay bằng `***`? Vì raw secret đã được đưa vào log event và có thể đi qua appender/encoder không được che, chưa kể các định dạng encode khác.
+**1.** Why not log `Authorization` and rely on regex replacement with `***`? Because the raw secret already entered the log event and can reach unmasked appenders/encoders, not to mention alternative encodings.
 
-**2.** `CapturedOutput` không thấy token có chứng minh mọi log sink an toàn chưa? **Chưa.** Nó chỉ kiểm stdout/stderr được capture, không tự bao gồm file/remote appender/JUnit XML.
+**2.** Does `CapturedOutput` showing no token prove every log sink is safe? **No.** It checks only captured stdout/stderr, not automatically files, remote appenders, or JUnit XML.
 
-**3.** `MockMvc.andDo(print())` nguy hiểm ở đâu? Nó có thể in raw request/response headers, cookie, body và URI vào console/CI report.
+**3.** Why is `MockMvc.andDo(print())` dangerous? It can print raw request/response headers, cookies, bodies, and URIs into console/CI reports.
 
-**4.** Có nên log ID token OIDC để debug sai `nonce` không? **Không.** Nên ghi validator outcome và request ID; ID token chứa dữ liệu danh tính và có thể bị lạm dụng.
+**4.** Should we log OIDC ID tokens to debug a mismatched `nonce`? **No.** Log validator outcomes and request IDs; ID tokens contain identity data and can be misused.
 
-**5.** Token hết hạn nhận `401`, nhưng log không có request ID: vấn đề gì? Không thể correlate request/response để điều tra; nên có safe request ID mà không ghi token.
+**5.** An expired token gets `401`, yet logs lack a request ID: what is the problem? You cannot correlate the request/response for investigation; include a safe request ID without logging the token.
 
-**6.** Có thể dùng `X-Correlation-ID` do client gửi nguyên vẹn làm MDC không? **Không nên.** Cần validate/giới hạn hoặc sinh ID mới để tránh log injection và vô tình ghi secret.
+**6.** Can a client-supplied `X-Correlation-ID` be put verbatim into MDC? **No.** Validate/bound it or generate a fresh ID to avoid log injection and accidental secret logging.
 
-**7.** `HttpOnly` trên session cookie có làm cookie an toàn để ghi vào log không? **Không.** Nó chỉ giới hạn JavaScript trong browser, không bảo vệ cookie trong server logs.
+**7.** Does `HttpOnly` on a session cookie make the cookie safe to log? **No.** It only restricts browser JavaScript access, offering zero protection for server logs.
 
-**8.** Không thấy `SENSITIVE_*` trong output nhưng test cũng không có record `security_http`: kết luận gì? Bằng chứng redaction chưa đủ vì log có thể đã bị tắt; cần đối chứng log event hợp lệ xuất hiện.
+**8.** Output lacks `SENSITIVE_*`, yet the test also shows no `security_http` record: what do you conclude? Redaction evidence is insufficient because logging may have been turned off; require a positive control showing valid log events appear.
 
-## 21. Checklist review trước khi bật log trên CI
+## 21. Review checklist before enabling CI logging
 
-- [ ] Schema log là allowlist, không phải serialize request/response.
-- [ ] Không log Authorization, Cookie, Set-Cookie, API key, password, OTP, client secret, CSRF token.
-- [ ] Không log raw JWT, ID token, refresh token, OAuth2 code, `state`, `code_verifier`.
-- [ ] Không log raw query string, request body, URI chứa identifier nhạy cảm.
-- [ ] Chỉ ghi route template, status, request ID và outcome code khi cần.
-- [ ] Correlation ID được sinh/validate an toàn; không tin user header nguyên vẹn.
-- [ ] MDC được dọn đúng request/thread; WebFlux dùng context propagation đúng.
-- [ ] Failure handler không log raw exception message, stack trace chưa kiểm.
-- [ ] Không bật HTTP wiretap/full request logging trên CI dùng credential nhạy cảm.
-- [ ] Test cả login thành công, token sai, token thiếu scope, OAuth2 callback lỗi.
-- [ ] Có canary riêng cho Bearer, Basic, session cookie, API key và body.
-- [ ] Test redaction có positive control cho phép logger thật sự chạy.
-- [ ] Kiểm console, file log, JUnit XML, HTML report, HAR/screenshot nếu có.
-- [ ] Không upload raw test dump/RecordedRequest/binary network capture.
-- [ ] Artifact được duyệt có retention tối thiểu và quyền download hạn chế.
-- [ ] Suite chạy song song không làm lẫn event/captured output hoặc MDC.
-- [ ] Log và response error không chứa token hay thông tin cá nhân quá phạm vi.
-- [ ] Khi phát hiện leak thật, có quy trình revoke/rotate và xử lý bản sao.
-- [ ] Test bảo mật vẫn assert status, authorization và hậu điều kiện; redaction không thay thế test phân quyền.
-- [ ] Kết luận ghi rõ những sink/môi trường được kiểm, không tuyên bố “mọi log đều an toàn” khi chỉ capture stdout.
+- [ ] The log schema is an allowlist, not request/response serialization.
+- [ ] Never logs Authorization, Cookie, Set-Cookie, API keys, passwords, OTPs, client secrets, or CSRF tokens.
+- [ ] Never logs raw JWTs, ID tokens, refresh tokens, OAuth2 codes, `state`, or `code_verifier`.
+- [ ] Never logs raw query strings, request bodies, or URIs carrying sensitive identifiers.
+- [ ] Logs only route templates, statuses, request IDs, and outcome codes when needed.
+- [ ] Correlation IDs are safely generated/validated; never trusts raw user headers.
+- [ ] MDC is cleared per request/thread; WebFlux uses proper context propagation.
+- [ ] Failure handlers never log raw exception messages or unvetted stack traces.
+- [ ] HTTP wiretap/full request logging is off in CI runs using sensitive credentials.
+- [ ] Tests cover successful login, bad tokens, insufficient-scope tokens, and failed OAuth2 callbacks.
+- [ ] Dedicated canaries exist for Bearer, Basic, session cookies, API keys, and bodies.
+- [ ] Redaction tests include a positive control proving the logger actually runs.
+- [ ] Checked console, log files, JUnit XML, HTML reports, and HARs/screenshots if any.
+- [ ] Never uploads raw test dumps/`RecordedRequest`/binary network captures.
+- [ ] Approved artifacts have minimal retention and restricted download access.
+- [ ] Parallel suite runs never mix events/captured output or MDC.
+- [ ] Logs and error responses contain neither tokens nor out-of-scope personal data.
+- [ ] When a real leak occurs, a revoke/rotate and copy-remediation process exists.
+- [ ] Security tests still assert statuses, authorization, and postconditions; redaction never replaces authorization tests.
+- [ ] Conclusions explicitly list which sinks/environments were verified rather than claiming "all logs are safe" from stdout capture alone.
 
-## 22. Tài liệu tham khảo
+## 22. References
 
 - [Spring Security — Testing with MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html)
 - [Spring Security — Servlet Authentication Architecture](https://docs.spring.io/spring-security/reference/servlet/authentication/architecture.html)
@@ -1137,4 +1137,4 @@ Giả sử có Spring Boot API `/api/reports` bảo vệ bằng JWT có scope `r
 - [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750.html)
 - [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749.html)
 
-**Kết luận:** Log chẩn đoán tốt không phải log nhiều dữ liệu nhất, mà là log **đúng bằng chứng cần thiết**: request ID, route, status, outcome và độ trễ đủ để điều tra `401/403` mà không lộ token, cookie hoặc thông tin xác thực. Với `MockMvc`, `WebTestClient`, JWT/OAuth2/OIDC và CI, hãy loại secrets ngay từ lúc tạo event, kiểm bằng canary trên mọi sink liên quan, rồi dùng masking/retention/access control làm các lớp bổ sung. Một bộ test xanh chỉ đáng tin khi vừa kiểm được chính sách bảo mật, vừa không tạo ra rủi ro mới trong quá trình chẩn đoán.
+**Conclusion:** Good diagnostic logging is not logging the most data, but logging **the exact necessary evidence**: request ID, route, status, outcome, and latency are enough to investigate `401/403` without disclosing tokens, cookies, or credentials. Across `MockMvc`, `WebTestClient`, JWT/OAuth2/OIDC, and CI, eliminate secrets right when events are built, test with canaries across every relevant sink, and use masking/retention/access controls as supplementary layers. A green test suite is trustworthy only when it both verifies security policies and introduces no new exposure risk during diagnostics.

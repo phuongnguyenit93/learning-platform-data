@@ -1,29 +1,29 @@
-# first, one, all, count và exists
+# first, one, all, count, and exists
 
-Trong fluent query của Spring Data Commons, cấu hình điều kiện và chọn cách nhận kết quả là hai việc khác nhau. Cùng một điều kiện tìm kiếm có thể được dùng để lấy phần tử đầu tiên, yêu cầu tối đa một phần tử, lấy danh sách, đếm số phần tử hoặc chỉ kiểm tra có kết quả hay không.
+In Spring Data Commons fluent queries, configuring search criteria and choosing how to receive results are two distinct tasks. The same search criteria can be used to fetch the first element, require at most one element, fetch a list, count elements, or simply check whether any match exists.
 
-Năm thao tác `first()`, `one()`, `all()`, `count()` và `exists()` thể hiện năm ý định đó. Chọn đúng thao tác giúp mã diễn đạt rõ hợp đồng nghiệp vụ, xử lý đúng trường hợp không có dữ liệu và tránh tải dữ liệu không cần thiết.
+The five operations `first()`, `one()`, `all()`, `count()`, and `exists()` express those five intents. Choosing the right operation helps your code state the business contract clearly, handle empty results properly, and avoid loading unnecessary data.
 
-## 1. Phạm vi và mục tiêu
+## 1. Scope and Objectives
 
-Bài học tập trung vào fluent query đồng bộ, cụ thể là `FluentQuery.FetchableFluentQuery`, được sử dụng qua callback của `QueryByExampleExecutor.findBy`.
+This lesson focuses on synchronous fluent queries—specifically `FluentQuery.FetchableFluentQuery`—used through the `QueryByExampleExecutor.findBy` callback.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt lấy phần tử đầu tiên với yêu cầu kết quả duy nhất.
-- Dự đoán hành vi khi có 0, 1 hoặc nhiều bản ghi phù hợp.
-- Chọn đúng kiểu trả về giữa `Optional<T>`, `List<T>`, `long` và `boolean`.
-- Dùng `Sort` để xác định phần tử đầu tiên theo nghiệp vụ.
-- Hiểu vì sao kiểm tra tồn tại không thay thế ràng buộc duy nhất khi ghi dữ liệu.
-- Nhận biết phần hợp đồng thuộc Commons và phần thực thi phụ thuộc module lưu trữ.
+- Distinguish fetching the first element from requiring a unique result.
+- Predict behavior when 0, 1, or multiple records match.
+- Choose the proper return type among `Optional<T>`, `List<T>`, `long`, and `boolean`.
+- Use `Sort` to define the business meaning of the first element.
+- Understand why an existence check does not replace uniqueness constraints during writes.
+- Identify which parts of the contract belong to Commons and which execution details depend on the storage module.
 
-Các ví dụ dùng QBE để cung cấp điều kiện. Những interface fluent khác, đặc biệt API reactive, có kiểu trả về và cách thực thi khác; không áp nguyên xi bảng kiểu trả về đồng bộ trong bài cho mọi API.
+The examples use QBE to supply criteria. Other fluent interfaces—especially reactive APIs—have different return types and execution models; do not apply the synchronous return-type table in this lesson verbatim to every API.
 
-Các ví dụ không thiết lập giới hạn số kết quả bằng một tùy chọn riêng. Khi đọc tài liệu của phiên bản hoặc API khác có thêm khả năng giới hạn, cần đối chiếu hợp đồng của chính thao tác đang dùng.
+The examples do not configure a result limit through a separate option. When reading documentation for another version or API that includes limiting capabilities, verify the contract of the exact operation in use.
 
-## 2. Điều kiện truy vấn và thao tác kết thúc
+## 2. Query Criteria and Terminal Operations
 
-QBE nhận một probe cùng `ExampleMatcher` để xác định bản ghi phù hợp. Fluent query cho phép bổ sung cấu hình như sắp xếp, rồi chọn thao tác kết thúc:
+QBE takes a probe and an `ExampleMatcher` to determine matching records. A fluent query lets you add configuration such as sorting, then select a terminal operation:
 
 ```java
 Optional<Customer> result = customerRepository.findBy(
@@ -34,32 +34,32 @@ Optional<Customer> result = customerRepository.findBy(
 );
 ```
 
-Có ba phần cần phân biệt:
+Three parts should be distinguished:
 
-1. `example` xác định tập bản ghi phù hợp.
-2. `sortBy(sort)` xác định thứ tự lấy kết quả.
-3. `first()` chọn cách thực thi và hình dạng giá trị trả về.
+1. `example` determines the matching set of records.
+2. `sortBy(sort)` determines the order in which results are retrieved.
+3. `first()` chooses the execution mode and return value shape.
 
-Callback cần trả về kết quả đã được thực thi như `Optional`, danh sách, số đếm hoặc boolean. Không trả đối tượng fluent query ra ngoài callback để tiếp tục sử dụng sau đó.
+The callback must return the executed result such as an `Optional`, list, count, or boolean. Do not return the fluent query object outside the callback for continued use later.
 
-Một callback nên thể hiện rõ một nhu cầu đọc. Nhiều lời gọi kết thúc trong cùng callback không mặc nhiên là một truy vấn duy nhất hoặc một snapshot dữ liệu dùng chung.
+A callback should express one clear read requirement. Multiple terminal calls inside the same callback do not automatically constitute a single query or a shared data snapshot.
 
-## 3. Chuẩn bị ví dụ
+## 3. Preparing the Example
 
-### 3.1. Domain và repository
+### 3.1. Domain and Repository
 
-Giả sử ứng dụng có domain `Customer` với các thuộc tính sau:
+Assume the application has a `Customer` domain type with the following properties:
 
-| Thuộc tính | Kiểu Java | Ý nghĩa |
+| Property | Java Type | Meaning |
 | --- | --- | --- |
-| `id` | `Long` | Định danh duy nhất |
-| `displayName` | `String` | Tên hiển thị |
-| `email` | `String` | Email dùng trong ví dụ tra cứu |
-| `country` | `String` | Mã quốc gia |
+| `id` | `Long` | Unique identifier |
+| `displayName` | `String` | Display name |
+| `email` | `String` | Email used in lookup examples |
+| `country` | `String` | Country code |
 
-Domain có getter, setter và mapping phù hợp với module đang dùng. Các thuộc tính tham chiếu không được gán sẵn giá trị khi tạo probe mới.
+The domain class has getters, setters, and mapping appropriate for the module in use. Reference properties are not pre-populated when creating a fresh probe.
 
-Repository khai báo khả năng QBE:
+The repository declares QBE capability:
 
 ```java
 import org.springframework.data.repository.Repository;
@@ -71,9 +71,9 @@ public interface CustomerRepository
 }
 ```
 
-Module lưu trữ cần hỗ trợ QBE và fluent execution tương ứng. Interface `Repository` là marker interface; khai báo trên không tự bổ sung toàn bộ phương thức CRUD.
+The storage module must support QBE and the corresponding fluent execution. `Repository` is a marker interface; the declaration above does not automatically add all CRUD methods.
 
-### 3.2. Tạo điều kiện tìm theo quốc gia
+### 3.2. Creating Criteria to Search by Country
 
 ```java
 import org.springframework.data.domain.Example;
@@ -88,16 +88,16 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll()
 Example<Customer> example = Example.of(probe, matcher);
 ```
 
-Các thuộc tính còn lại đang null nên được bỏ qua. Nếu domain thực tế có field nguyên thủy hoặc giá trị khởi tạo sẵn, phải kiểm soát chúng để tránh thêm điều kiện ngoài ý muốn.
+The remaining properties are null and therefore ignored. If a real domain class has primitive fields or pre-initialized values, control them carefully to avoid introducing unintended criteria.
 
-Trong các đoạn mã tiếp theo:
+In the following code snippets:
 
-- `customerRepository` là repository được ứng dụng cấu hình.
-- `example` là điều kiện tìm quốc gia VN.
-- Cách so khớp mã quốc gia được giả định phù hợp với mapping và matcher của module.
-- Các đoạn mã là những cách sử dụng thay thế nhau, không bắt buộc phải gọi liên tiếp tất cả.
+- `customerRepository` is the repository configured by the application.
+- `example` is the condition searching for country `VN`.
+- Matching on the country code is assumed to fit the module's mapping and matcher.
+- The snippets represent alternative usage patterns and do not need to be invoked sequentially together.
 
-### 3.3. Dữ liệu minh họa
+### 3.3. Sample Data
 
 | id | displayName | email | country |
 | --- | --- | --- | --- |
@@ -106,27 +106,27 @@ Trong các đoạn mã tiếp theo:
 | 103 | Binh | binh@example.test | TH |
 | 104 | Chi | chi@example.test | VN |
 
-Có ba khách hàng ở VN, một khách hàng ở TH và không có khách hàng ở JP. Email trùng ở hai bản ghi được giữ có chủ đích để minh họa hành vi khi dữ liệu không duy nhất.
+There are three customers in `VN`, one customer in `TH`, and no customers in `JP`. Duplicate emails across two records are kept intentionally to illustrate behavior when data is not unique.
 
-## 4. Bảng hợp đồng của năm thao tác
+## 4. Contract Table of the Five Operations
 
-Trong fluent query đồng bộ đang xét:
+In the synchronous fluent query under discussion:
 
-| Thao tác | Kiểu trả về | Không có kết quả | Có một kết quả | Có nhiều kết quả |
+| Operation | Return Type | No Results | One Result | Multiple Results |
 | --- | --- | --- | --- | --- |
-| `first()` | `Optional<T>` | `Optional.empty()` | Phần tử đó | Phần tử đầu theo thứ tự truy vấn |
-| `one()` | `Optional<T>` | `Optional.empty()` | Phần tử đó | Ném `IncorrectResultSizeDataAccessException` |
-| `all()` | `List<T>` | Danh sách rỗng | Danh sách một phần tử | Danh sách toàn bộ kết quả phù hợp |
-| `count()` | `long` | `0L` | `1L` | Số phần tử phù hợp |
+| `first()` | `Optional<T>` | `Optional.empty()` | That element | First element in query order |
+| `one()` | `Optional<T>` | `Optional.empty()` | That element | Throws `IncorrectResultSizeDataAccessException` |
+| `all()` | `List<T>` | Empty list | Single-element list | List of all matching results |
+| `count()` | `long` | `0L` | `1L` | Number of matching elements |
 | `exists()` | `boolean` | `false` | `true` | `true` |
 
-Điểm dễ nhầm nhất là `one()` không yêu cầu bắt buộc phải có một kết quả. Nó yêu cầu **không có nhiều hơn một kết quả**. Trường hợp không có dữ liệu vẫn được biểu diễn bằng `Optional.empty()`.
+The most common point of confusion is that `one()` does not require a result to exist. It requires **no more than one result**. Absence of data is still represented by `Optional.empty()`.
 
-Nếu nghiệp vụ yêu cầu đúng một phần tử, cần kết hợp `one()` với xử lý trường hợp Optional rỗng.
+If business logic requires exactly one element, combine `one()` with handling for an empty `Optional`.
 
-## 5. first(): lấy phần tử đầu tiên
+## 5. first(): Fetching the First Element
 
-### 5.1. Chỉ rõ ý nghĩa của “đầu tiên”
+### 5.1. Defining What “First” Means
 
 ```java
 import java.util.Optional;
@@ -147,38 +147,38 @@ Optional<Customer> firstCustomer =
     );
 ```
 
-Với bộ dữ liệu minh họa, kết quả là khách hàng 101:
+With the sample dataset, the result is customer `101`:
 
-- Chỉ các bản ghi quốc gia VN tham gia.
-- Tên An đứng trước tên Chi theo giả định thứ tự trong ví dụ.
-- Hai bản ghi tên An được phân định bằng ID tăng dần.
+- Only records with country `VN` participate.
+- `An` comes before `Chi` under the example's assumed collation.
+- The two records named `An` are ordered by ascending `id`.
 
-Tên trong `Sort` là tên thuộc tính domain như `displayName`, không phải tên cột lưu trữ hoặc tên getter.
+Names in `Sort` are domain property names like `displayName`, not storage column names or getter names.
 
-### 5.2. Không có sort thì không có lựa chọn nghiệp vụ ổn định
+### 5.2. Without Sort, There Is No Stable Business Selection
 
 ```java
 Optional<Customer> anyFirst =
     customerRepository.findBy(example, query -> query.first());
 ```
 
-Đoạn mã diễn đạt lấy phần tử đầu tiên theo cách kho dữ liệu trả kết quả, nhưng không xác định đó là khách hàng nhỏ tuổi nhất, mới nhất hay có ID nhỏ nhất.
+This snippet expresses fetching the first element in whatever order the data store returns results, without specifying whether that means the youngest customer, newest customer, or lowest ID.
 
-Không suy ra thứ tự từ kết quả của một lần chạy. Nếu nghiệp vụ nói “bản ghi mới nhất”, domain cần một thuộc tính thời gian phù hợp và truy vấn cần sắp xếp giảm dần theo thuộc tính đó, thêm khóa phân định khi cần.
+Do not infer an ordering guarantee from the output of a single run. If business logic says “most recent record”, the domain needs an appropriate timestamp property and the query needs to sort descending by that property, adding a tie-breaker key when needed.
 
-Thêm khóa duy nhất vào cuối thứ tự giúp phân định các bản ghi có cùng giá trị sắp xếp. Nó không khóa dữ liệu và không bảo đảm kết quả giữ nguyên nếu dữ liệu thay đổi giữa các lần gọi.
+Adding a unique key at the end of the sort order breaks ties among records with equal sort values. It does not lock the data and does not guarantee results remain unchanged if data changes between calls.
 
-### 5.3. first không xác nhận dữ liệu duy nhất
+### 5.3. first Does Not Confirm Data Uniqueness
 
-Với hai bản ghi cùng email, `first()` vẫn trả một bản ghi. Đây là hành vi đúng khi nghiệp vụ chủ động chọn một kết quả đại diện.
+With two records sharing the same email, `first()` still returns one record. That is the right behavior when business logic intentionally picks a representative result.
 
-Nhưng nếu email phải duy nhất, dùng `first()` có thể che khuất tình trạng dữ liệu trùng. Muốn phát hiện nhiều kết quả, cần hợp đồng của `one()` và ràng buộc dữ liệu phù hợp.
+However, if email must be unique, using `first()` can mask duplicate data. To detect multiple matches, you need the contract of `one()` together with appropriate data constraints.
 
-## 6. one(): yêu cầu tối đa một kết quả
+## 6. one(): Requiring at Most One Result
 
-### 6.1. Trường hợp hợp lệ
+### 6.1. Valid Case
 
-Giả sử probe lọc quốc gia TH:
+Suppose a probe filters by country `TH`:
 
 ```java
 Customer thailandProbe = new Customer();
@@ -196,20 +196,20 @@ Optional<Customer> uniqueCustomer =
     );
 ```
 
-Với dữ liệu minh họa, Optional chứa khách hàng 103. Nếu đổi quốc gia thành JP, kết quả là Optional rỗng.
+With the sample data, the `Optional` contains customer `103`. If the country is changed to `JP`, the result is an empty `Optional`.
 
-### 6.2. Nhiều kết quả là lỗi cardinality
+### 6.2. Multiple Results Are a Cardinality Error
 
-Với `example` quốc gia VN:
+With `example` for country `VN`:
 
 ```java
 Optional<Customer> uniqueCustomer =
     customerRepository.findBy(example, query -> query.one());
 ```
 
-Có ba bản ghi phù hợp nên truy vấn không trả một phần tử tùy ý. Nó ném `org.springframework.dao.IncorrectResultSizeDataAccessException`.
+Three records match, so the query does not pick an arbitrary element. It throws `org.springframework.dao.IncorrectResultSizeDataAccessException`.
 
-Sắp xếp không làm các bản ghi trùng biến thành duy nhất:
+Sorting does not make duplicate matches unique:
 
 ```java
 customerRepository.findBy(
@@ -220,31 +220,31 @@ customerRepository.findBy(
 );
 ```
 
-Nếu điều kiện vẫn phù hợp với nhiều bản ghi, hợp đồng `one()` vẫn bị vi phạm. Muốn chọn phần tử đứng đầu, hãy dùng `first()`; muốn kiểm tra tính duy nhất của kết quả, hãy giữ `one()`.
+If the criteria still match multiple records, the `one()` contract is still violated. To pick the leading element, use `first()`; to verify result uniqueness, keep `one()`.
 
-### 6.3. Phân biệt vắng dữ liệu và lỗi dữ liệu trùng
+### 6.3. Distinguishing Missing Data from Duplicate Data Errors
 
-Nếu nghiệp vụ yêu cầu phải tìm thấy một khách hàng, có thể chuyển Optional rỗng thành lỗi ứng dụng:
+If business logic requires finding a customer, you can convert an empty `Optional` into an application error:
 
 ```java
 Customer customer = customerRepository.findBy(
     thailandExample,
     query -> query.one()
 ).orElseThrow(
-    () -> new IllegalStateException("Không tìm thấy khách hàng")
+    () -> new IllegalStateException("Customer not found")
 );
 ```
 
-Hai tình huống khác nhau vẫn được giữ:
+The two distinct situations remain separate:
 
-- Không có kết quả: xử lý bởi `orElseThrow`.
-- Có nhiều kết quả: lỗi cardinality phát sinh khi thực thi `one()`.
+- No results: handled by `orElseThrow`.
+- Multiple results: cardinality error thrown when executing `one()`.
 
-Không nên bắt lỗi nhiều kết quả rồi chuyển thành `Optional.empty()`, vì như vậy dữ liệu trùng bị báo thành không tìm thấy dữ liệu.
+Do not catch the multiple-results error and turn it into `Optional.empty()`, because that reports duplicate data as data not found.
 
-Việc chọn exception nghiệp vụ và ánh xạ sang phản hồi API thuộc thiết kế ứng dụng; ví dụ chỉ minh họa cách tách hai trường hợp.
+Choosing business exceptions and mapping them to API responses belongs to application design; the example only illustrates separating the two cases.
 
-## 7. all(): lấy danh sách kết quả phù hợp
+## 7. all(): Fetching the List of Matching Results
 
 ```java
 import java.util.List;
@@ -258,19 +258,19 @@ List<Customer> customers =
     );
 ```
 
-Với dữ liệu minh họa, danh sách chứa các ID 101, 102 và 104 theo thứ tự đã chọn.
+With the sample data, the list contains IDs `101`, `102`, and `104` in the chosen order.
 
-Nếu không có bản ghi phù hợp, `all()` trả danh sách rỗng. Vì vậy, xử lý trường hợp không có dữ liệu bằng `isEmpty()`, không cần dựa vào null:
+If no records match, `all()` returns an empty list. Therefore, handle missing data with `isEmpty()` without relying on `null`:
 
 ```java
 if (customers.isEmpty()) {
-    // Xử lý trường hợp không có khách hàng phù hợp.
+    // Handle the case where no matching customers exist.
 }
 ```
 
-Trong ví dụ không đặt giới hạn này, `all()` lấy toàn bộ tập kết quả phù hợp và tạo một danh sách. Không dùng thao tác này cho tập dữ liệu có thể lớn chỉ để lấy một phần tử, kiểm tra tồn tại hoặc đếm.
+In this unbounded example, `all()` fetches the entire matching result set and builds a list. Do not use this operation on a potentially large dataset just to grab one element, check existence, or count.
 
-Đặc biệt, cách sau có hai vấn đề:
+In particular, the following pattern has two problems:
 
 ```java
 Customer first = customerRepository.findBy(
@@ -279,14 +279,14 @@ Customer first = customerRepository.findBy(
 ).get(0);
 ```
 
-- Có thể tải toàn bộ danh sách trong khi chỉ cần một phần tử.
-- Ném lỗi truy cập chỉ số nếu danh sách rỗng.
+- It may load the entire list when only one element is needed.
+- It throws an index out-of-bounds error if the list is empty.
 
-`first()` diễn đạt đúng nhu cầu hơn và trả Optional để biểu diễn trường hợp không có dữ liệu.
+`first()` expresses the need accurately and returns an `Optional` to represent the empty case.
 
-Khi giao diện cần từng trang, hãy dùng thao tác phân trang được module hỗ trợ thay vì gọi `all()` rồi cắt danh sách trong bộ nhớ.
+When the UI needs pages, use a pagination operation supported by the module instead of calling `all()` and slicing the list in memory.
 
-## 8. count(): lấy số lượng, không lấy danh sách
+## 8. count(): Getting the Count Without Loading a List
 
 ```java
 long total = customerRepository.findBy(
@@ -295,11 +295,11 @@ long total = customerRepository.findBy(
 );
 ```
 
-Với điều kiện quốc gia VN trong bộ dữ liệu minh họa, `total` bằng `3L`.
+With the `VN` country filter in the sample dataset, `total` equals `3L`.
 
-Kiểu trả về là `long`. Nếu tầng API hoặc cấu trúc dữ liệu khác chỉ nhận `int`, cần xử lý khả năng vượt giới hạn trước khi chuyển kiểu.
+The return type is `long`. If an API layer or another data structure only accepts `int`, handle potential overflow before casting.
 
-So sánh với cách đếm qua danh sách:
+Compare with counting via a list:
 
 ```java
 int totalAfterLoading = customerRepository.findBy(
@@ -308,13 +308,13 @@ int totalAfterLoading = customerRepository.findBy(
 ).size();
 ```
 
-Cách thứ hai yêu cầu lấy và biểu diễn các phần tử trước khi đếm kích thước danh sách. Nếu nhu cầu chỉ là số lượng, hãy dùng `count()` để implementation có cơ hội thực thi theo cách đếm phù hợp với kho dữ liệu.
+The second approach requires fetching and materializing the elements before checking list size. If you only need the count, use `count()` so the implementation can execute a count appropriate for the data store.
 
-Không khẳng định mọi module đều phát ra SQL `COUNT(*)`: module có thể dùng SQL, lệnh đếm của kho tài liệu hoặc cơ chế khác. Ngay cả một truy vấn đếm chuyên biệt cũng có thể tốn kém trên tập dữ liệu lớn.
+Do not assert that every module emits SQL `COUNT(*)`: a module may use SQL, a document store count command, or another mechanism. Even a dedicated count query can be expensive on large datasets.
 
-Thứ tự không phải thông tin cần thiết để trả lời có bao nhiêu bản ghi. Ví dụ đếm không gọi `sortBy`; đừng dựa vào sắp xếp để thay đổi ý nghĩa phép đếm.
+Ordering is not needed to answer how many records match. The count example does not call `sortBy`; do not rely on sorting to alter the meaning of a count.
 
-## 9. exists(): chỉ trả lời có hay không
+## 9. exists(): Answering Only Yes or No
 
 ```java
 boolean found = customerRepository.findBy(
@@ -323,12 +323,12 @@ boolean found = customerRepository.findBy(
 );
 ```
 
-Kết quả:
+Result:
 
-- Có ít nhất một bản ghi phù hợp: `true`.
-- Không có bản ghi phù hợp: `false`.
+- At least one matching record: `true`.
+- No matching records: `false`.
 
-Nếu câu hỏi nghiệp vụ chỉ là “Có khách hàng ở VN không?”, `exists()` thể hiện đúng yêu cầu hơn hai cách sau:
+If the business question is simply “Are there any customers in VN?”, `exists()` expresses that requirement better than either of these alternatives:
 
 ```java
 boolean foundByCounting = customerRepository.findBy(
@@ -342,21 +342,21 @@ boolean foundByLoading = !customerRepository.findBy(
 ).isEmpty();
 ```
 
-Cách đếm yêu cầu một kết quả số lượng chính xác. Cách lấy danh sách yêu cầu tải các phần tử. Cả hai đều cung cấp nhiều thông tin hơn điều kiện có/không cần dùng.
+Counting asks for an exact numeric total. Fetching a list asks to load the elements. Both ask for more information than a yes/no check requires.
 
-`exists()` cho implementation cơ hội chọn chiến lược kiểm tra tồn tại phù hợp. Nó không bảo đảm mọi module sẽ thực hiện cùng một lệnh, luôn dừng sau đúng một bản ghi hay luôn nhanh hơn trong mọi tình huống. Hiệu quả cụ thể phụ thuộc implementation, điều kiện, index và kho dữ liệu.
+`exists()` gives the implementation an opportunity to choose an appropriate existence-checking strategy. It does not guarantee every module runs the same command, always stops after exactly one record, or is always faster in every scenario. Actual efficiency depends on the implementation, criteria, indexes, and data store.
 
-## 10. Áp dụng one và exists cho tra cứu email
+## 10. Applying one and exists to Email Lookups
 
-### 10.1. Tra cứu email với hợp đồng duy nhất
+### 10.1. Email Lookup with a Uniqueness Contract
 
-Ví dụ một phương thức trong service đã được cung cấp `customerRepository`:
+Example of a method inside a service provided with `customerRepository`:
 
 ```java
 public Optional<Customer> findUniqueByEmail(String email) {
     if (email == null || email.isBlank()) {
         throw new IllegalArgumentException(
-            "Email tìm kiếm không được để trống"
+            "Search email must not be blank"
         );
     }
 
@@ -379,50 +379,50 @@ public Optional<Customer> findUniqueByEmail(String email) {
 }
 ```
 
-Đoạn mã dùng `String.isBlank()` của Java 11 trở lên, cùng các import `Optional`, `Example` và `ExampleMatcher` đã giới thiệu.
+This snippet uses Java 11+ `String.isBlank()`, along with the `Optional`, `Example`, and `ExampleMatcher` imports introduced earlier.
 
-Cần xác định trước quy tắc email của ứng dụng, bao gồm chuẩn hóa, phân biệt hoa thường và collation của kho. Quy tắc so khớp trong truy vấn và quy tắc duy nhất trong lưu trữ phải nhất quán.
+Define the application's email rules upfront, including normalization, case sensitivity, and store collation. Matching rules in the query and uniqueness rules in storage must be consistent.
 
-Với dữ liệu minh họa, tìm `shared@example.test` theo quy tắc so khớp đã nêu sẽ gặp hai kết quả và `one()` báo lỗi cardinality. Tìm `chi@example.test` trả khách hàng 104.
+With the sample data, searching for `shared@example.test` under the stated matching rule encounters two results and `one()` throws a cardinality error. Searching for `chi@example.test` returns customer `104`.
 
-Kiểm tra email đầu vào giúp tránh việc giá trị null bị matcher bỏ qua, biến một truy vấn tra cứu cụ thể thành truy vấn rộng ngoài ý muốn.
+Validating the email input prevents a null value from being ignored by the matcher, which would turn a specific lookup into an unintended broad query.
 
-### 10.2. Kiểm tra email tồn tại không bảo đảm việc tạo mới sẽ hợp lệ
+### 10.2. Checking Email Existence Does Not Guarantee a Valid Creation
 
-Giả sử luồng xử lý là:
+Suppose the processing flow is:
 
 ```text
-1. exists(email) trả false
-2. Tạo khách hàng với email đó
+1. exists(email) returns false
+2. Create a customer with that email
 ```
 
-Hai request đồng thời có thể đều thực hiện bước 1 trước khi bất kỳ request nào hoàn tất bước 2. Cả hai cùng quan sát không tồn tại, rồi cùng cố ghi.
+Two concurrent requests can both execute step 1 before either completes step 2. Both observe non-existence, then both attempt to write.
 
-Vì vậy:
+Therefore:
 
-- `exists()` hữu ích cho phản hồi sớm hoặc thông báo trên giao diện.
-- Nó không tự tạo ràng buộc duy nhất và không tự khóa khoảng thời gian giữa kiểm tra và ghi.
-- Nếu nghiệp vụ yêu cầu duy nhất, cần cơ chế bảo đảm phù hợp với kho dữ liệu, chẳng hạn unique constraint hoặc unique index với phạm vi và quy tắc so sánh đúng.
-- Luồng ghi vẫn cần xử lý việc kho dữ liệu từ chối do xung đột duy nhất.
+- `exists()` is useful for early feedback or UI messaging.
+- It does not create a uniqueness constraint and does not lock the window between checking and writing.
+- If business rules require uniqueness, you need an enforcement mechanism appropriate for the data store, such as a unique constraint or unique index with the right scope and comparison rules.
+- The write path still needs to handle store rejections caused by uniqueness conflicts.
 
-Tương tự, `one()` kiểm tra cardinality của kết quả đọc tại lần thực thi. Nó không thay thế cơ chế ngăn dữ liệu trùng trong tương lai.
+Similarly, `one()` checks the cardinality of the read result at execution time. It does not replace mechanisms that prevent duplicate data in the future.
 
-## 11. Chọn thao tác theo câu hỏi nghiệp vụ
+## 11. Choosing Operations by Business Question
 
-| Câu hỏi | Thao tác phù hợp | Lý do |
+| Question | Appropriate Operation | Reason |
 | --- | --- | --- |
-| Khách hàng đứng đầu theo một thứ tự là ai? | `sortBy(...).first()` | Chủ động chọn một phần tử, cho phép có nhiều phần tử phù hợp |
-| Tối đa một khách hàng được phép khớp mã tra cứu này là ai? | `one()` | Phát hiện trường hợp có nhiều kết quả |
-| Phải có đúng một khách hàng phù hợp | `one()` và xử lý Optional rỗng | Tách yêu cầu không trùng và yêu cầu phải tồn tại |
-| Toàn bộ khách hàng trong tập kết quả nhỏ là những ai? | `all()` | Cần danh sách các phần tử |
-| Có bao nhiêu khách hàng phù hợp? | `count()` | Chỉ cần số lượng |
-| Có khách hàng phù hợp hay không? | `exists()` | Chỉ cần boolean |
+| Who is the leading customer under an order? | `sortBy(...).first()` | Deliberately picks one element while allowing multiple matches |
+| Which single customer (at most) matches this lookup key? | `one()` | Detects when multiple results exist |
+| Must match exactly one customer | `one()` plus handling empty `Optional` | Separates no-duplicates requirement from must-exist requirement |
+| Who are all customers in a small result set? | `all()` | Needs the list of elements |
+| How many customers match? | `count()` | Needs only the count |
+| Do any matching customers exist? | `exists()` | Needs only a boolean |
 
-Không chọn `one()` chỉ vì màn hình có chỗ hiển thị một khách hàng. Cần hỏi rõ dữ liệu được phép có nhiều kết quả và giao diện chọn một phần tử, hay nhiều kết quả là vi phạm nghiệp vụ.
+Do not choose `one()` merely because a screen only has space to display one customer. Clarify whether data is allowed to have multiple matches with the UI showing one, or whether multiple matches constitute a business violation.
 
-## 12. Cùng một Example không tạo cùng một thời điểm quan sát
+## 12. The Same Example Does Not Create the Same Observation Point
 
-Các lời gọi dưới đây là những lần thực thi riêng:
+The calls below are separate executions:
 
 ```java
 boolean found = customerRepository.findBy(
@@ -436,19 +436,19 @@ long total = customerRepository.findBy(
 );
 ```
 
-Không thể suy ra `found == true` thì `total` trong lần gọi sau chắc chắn lớn hơn 0, nếu dữ liệu có thể bị xóa giữa hai lần đọc.
+You cannot deduce that if `found == true` then `total` in the subsequent call is guaranteed to be greater than `0`, if data can be deleted between the two reads.
 
-Tương tự, sau khi `count()` trả một giá trị, `all()` gọi sau đó có thể trả danh sách với kích thước khác nếu dữ liệu thay đổi.
+Similarly, after `count()` returns a value, a subsequent `all()` call may return a list of a different size if data changes.
 
-Nếu nghiệp vụ cần các kết quả nhất quán theo cùng snapshot, phải xem xét transaction, isolation và khả năng của kho dữ liệu. Chỉ đặt hai thao tác trong cùng callback hoặc cùng một phương thức Java không tự cung cấp tính nhất quán đó; ngay cả transaction cũng cần mức cô lập phù hợp.
+If business logic needs results consistent with the same snapshot, you must consider transactions, isolation, and store capabilities. Merely placing two operations inside the same callback or the same Java method does not provide that consistency; even a transaction requires an appropriate isolation level.
 
-Không nên gọi `exists()` trước mọi lần gọi `first()` để tránh Optional rỗng. `first()` đã biểu diễn trực tiếp trường hợp không có kết quả, còn bước kiểm tra trước thêm một lần đọc và vẫn có khoảng thời gian dữ liệu thay đổi.
+Do not call `exists()` before every `first()` call to avoid an empty `Optional`. `first()` already represents the empty case directly, whereas the pre-check adds an extra read and still leaves a window where data can change.
 
-## 13. Projection và giới hạn hỗ trợ của từng module
+## 13. Projections and Module Support Limits
 
-Năm thao tác này thuộc hợp đồng fluent query, nhưng implementation do module Spring Data cụ thể cung cấp.
+These five operations belong to the fluent query contract, while implementations are provided by specific Spring Data modules.
 
-Nếu module hỗ trợ projection, có thể đổi kiểu phần tử trước thao tác lấy dữ liệu:
+If the module supports projections, you can switch the element type before the fetch operation:
 
 ```java
 public interface CustomerSummary {
@@ -468,53 +468,53 @@ Optional<CustomerSummary> summary =
     );
 ```
 
-Trong trường hợp này, Optional chứa `CustomerSummary` thay vì `Customer`. Hợp đồng chọn phần tử đầu tiên vẫn là ý định của `first()`.
+In this case, the `Optional` holds a `CustomerSummary` instead of a `Customer`. The contract for picking the first element remains the intent of `first()`.
 
-Đổi hình dạng kết quả không đồng nghĩa kiểm tra tính duy nhất của một giá trị hiển thị. Nếu nhiều khách hàng cùng tên, projection chỉ chứa tên không tự biến tập khách hàng đó thành một khách hàng duy nhất. Không dùng `one()` như một phép đếm số giá trị tên khác nhau.
+Changing the result shape does not mean checking uniqueness of a displayed value. If multiple customers share the same name, a projection containing only the name does not turn those customers into a single unique customer. Do not use `one()` as a count of distinct name values.
 
-Trước khi áp dụng:
+Before applying this in practice:
 
-- Đối chiếu phiên bản Commons mà dự án đang dùng có API tương ứng.
-- Xác định repository và module có hỗ trợ fluent QBE hay không.
-- Xác minh kiểu projection, đường dẫn sắp xếp và cách so khớp được hỗ trợ.
-- Quan sát cách thực thi nếu cần khẳng định hiệu quả của `first`, `count` hoặc `exists`.
+- Verify that the Commons version used by your project provides the corresponding API.
+- Confirm whether the repository and module support fluent QBE.
+- Verify supported projection types, sort paths, and matching semantics.
+- Observe actual execution if you need to confirm the efficiency of `first`, `count`, or `exists`.
 
-Không mặc định một module dùng SQL hoặc cho rằng một dạng projection dùng được với mọi kho dữ liệu. Số truy vấn, cách giới hạn, cách đếm và chiến lược kiểm tra tồn tại là chi tiết implementation.
+Do not assume every module uses SQL or that a single projection form works across all data stores. Query count, limiting behavior, counting strategy, and existence-check strategy are implementation details.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `first()` để xác nhận duy nhất | Dữ liệu trùng có thể bị che khuất | Dùng `one()` cho hợp đồng tối đa một kết quả |
-| Dùng `one()` để chọn bất kỳ một bản ghi | Lỗi khi có nhiều kết quả | Dùng `first()` với thứ tự phù hợp |
-| Cho rằng `one()` bắt buộc có dữ liệu | Xử lý thiếu trường hợp Optional rỗng | Thêm quy tắc vắng dữ liệu ở tầng ứng dụng |
-| Gọi `all().get(0)` | Tải thừa và lỗi khi danh sách rỗng | Dùng `first()` |
-| Gọi `all().size()` chỉ để đếm | Tải các phần tử không cần thiết | Dùng `count()` |
-| Gọi `count() > 0` chỉ để kiểm tra có dữ liệu | Yêu cầu số lượng khi chỉ cần boolean | Dùng `exists()` |
-| Gọi `first()` không có thứ tự nhưng mong bản ghi mới nhất | Kết quả không được xác định theo nghiệp vụ | Thêm Sort trên thuộc tính phù hợp |
-| Bắt lỗi nhiều kết quả và trả Optional rỗng | Lẫn dữ liệu trùng với không tìm thấy | Giữ hoặc ánh xạ lỗi cardinality rõ ràng |
-| Kiểm tra `exists` rồi xem đó là bảo đảm duy nhất khi ghi | Có thể xảy ra tranh chấp đồng thời | Bảo đảm duy nhất tại cơ chế lưu trữ phù hợp |
+| Using `first()` to verify uniqueness | Duplicate data can be masked | Use `one()` for an at-most-one contract |
+| Using `one()` to pick any single record | Errors when multiple results exist | Use `first()` with an appropriate sort order |
+| Assuming `one()` guarantees data exists | Missing handling for empty `Optional` | Add absence handling in the application layer |
+| Calling `all().get(0)` | Excessive loading and error on empty list | Use `first()` |
+| Calling `all().size()` just to count | Loads unnecessary elements | Use `count()` |
+| Calling `count() > 0` just to check existence | Requests a full count when only a boolean is needed | Use `exists()` |
+| Calling `first()` without ordering while expecting the newest record | Result is undefined in business terms | Add `Sort` on an appropriate property |
+| Catching multiple-results error and returning empty `Optional` | Conflates duplicate data with not found | Preserve or map cardinality errors explicitly |
+| Checking `exists` and treating it as a uniqueness guarantee on write | Concurrent race conditions can occur | Enforce uniqueness via the appropriate storage mechanism |
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-Dùng bộ dữ liệu minh họa và thứ tự `displayName ASC, id ASC`:
+Using the sample dataset and the sort order `displayName ASC, id ASC`:
 
-1. Với quốc gia VN, `first()` trả bản ghi nào?
-2. Với quốc gia VN, `one()` trả gì?
-3. Với quốc gia TH, kết quả của cả năm thao tác khác nhau thế nào?
-4. Với quốc gia JP, `one()` có ném lỗi vì không có dữ liệu không?
-5. Nếu hai khách hàng cùng email nhưng ứng dụng dùng `first()`, điều gì bị bỏ qua?
-6. Nếu chỉ cần biết có khách hàng nào ở VN, vì sao nên chọn `exists()`?
-7. Nếu `exists(email)` trả false, có thể bảo đảm một request khác chưa tạo email đó trước bước ghi tiếp theo không?
+1. For country `VN`, which record does `first()` return?
+2. For country `VN`, what does `one()` return?
+3. For country `TH`, how do the results of all five operations compare?
+4. For country `JP`, does `one()` throw an error because there is no data?
+5. If two customers share the same email but the application uses `first()`, what goes unnoticed?
+6. If you only need to know whether any customers exist in `VN`, why should you choose `exists()`?
+7. If `exists(email)` returns `false`, can you guarantee another request has not created that email before the subsequent write step?
 
-Gợi ý đáp án:
+Suggested answers:
 
-1. Optional chứa khách hàng 101.
-2. Ném `IncorrectResultSizeDataAccessException` vì có ba khách hàng phù hợp.
-3. `first` và `one` trả Optional chứa khách hàng 103; `all` trả danh sách một phần tử; `count` trả `1L`; `exists` trả `true`.
-4. Không. Nó trả `Optional.empty()`.
-5. Tình trạng nhiều kết quả không bị phát hiện qua hợp đồng của `first()`.
-6. Nó diễn đạt đúng nhu cầu có/không và không yêu cầu danh sách hoặc tổng số.
-7. Không. Cần cơ chế bảo đảm duy nhất và xử lý đồng thời phù hợp với kho dữ liệu.
+1. An `Optional` containing customer `101`.
+2. Throws `IncorrectResultSizeDataAccessException` because three customers match.
+3. `first` and `one` return an `Optional` containing customer `103`; `all` returns a single-element list; `count` returns `1L`; `exists` returns `true`.
+4. No. It returns `Optional.empty()`.
+5. The multiple-matches condition goes undetected under `first()`'s contract.
+6. It accurately expresses the yes/no requirement without requesting a list or total count.
+7. No. A uniqueness enforcement mechanism and concurrency handling appropriate to the data store are required.
 
-Chọn thao tác kết thúc theo thông tin nghiệp vụ thực sự cần: một phần tử theo thứ tự, tối đa một phần tử, danh sách, số lượng hoặc sự tồn tại. Sau đó xử lý rõ trường hợp rỗng, nhiều kết quả và dữ liệu thay đổi giữa các lần đọc.
+Choose the terminal operation based on the business information actually needed: one ordered element, at most one element, a list, a count, or existence. Then explicitly handle empty results, multiple results, and data changes between reads.

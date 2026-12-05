@@ -1,34 +1,34 @@
-# Bỏ qua trường không lưu trữ bằng @Transient
+# Ignoring Non-Persisted Fields with `@Transient`
 
-Trong **Spring Data LDAP**, một entity ODM thường đại diện cho một LDAP entry. Theo mặc định, các field của entity được ánh xạ thành LDAP attribute theo tên field; các annotation như `@Id`, `@Attribute` và `@DnAttribute` điều chỉnh cách ánh xạ đó. Nhưng không phải dữ liệu nào trong object Java cũng thuộc về directory.
+In **Spring Data LDAP**, an ODM entity typically represents an LDAP entry. By default, entity fields are mapped to LDAP attributes using the field name; annotations such as `@Id`, `@Attribute`, and `@DnAttribute` adjust that mapping. However, not all data inside a Java object belongs in the directory.
 
-Một entity có thể cần thêm các field phục vụ giao diện hoặc xử lý trong ứng dụng, chẳng hạn:
+An entity may need additional fields for UI presentation or in-application processing, such as:
 
-- `displayLabel` được ghép từ họ tên và mã nhân viên.
-- `selected` cho biết dòng dữ liệu đang được chọn trên màn hình.
-- `searchScore` lưu điểm xếp hạng của một lần tìm kiếm.
-- `localNote` là ghi chú chỉ dùng trong một quy trình nội bộ.
-- `department` lấy từ thành phần OU của DN nhưng không cần lưu thêm thành LDAP attribute.
+- `displayLabel` assembled from full name and employee ID.
+- `selected` indicating whether a row is currently selected on screen.
+- `searchScore` holding the ranking score of a search result.
+- `localNote` serving as a note used only in an internal workflow.
+- `department` extracted from an OU component of the DN without needing to be stored again as an LDAP attribute.
 
-Nếu để các field này tham gia mapping mặc định, ODM có thể tìm cách đọc hoặc ghi chúng như attribute của LDAP entry. Điều đó có thể gây lỗi schema, làm dữ liệu directory phình to hoặc lưu nhầm trạng thái giao diện vào nguồn dữ liệu dùng chung.
+If these fields are left in the default mapping, ODM may attempt to read or write them as LDAP entry attributes. That can trigger schema errors, bloat directory data, or accidentally store UI state into a shared data source.
 
-Spring LDAP ODM cung cấp annotation **`org.springframework.ldap.odm.annotations.Transient`** để đánh dấu field không thuộc mapping LDAP. Field vẫn là một phần của object Java, nhưng Object Directory Mapper bỏ qua field đó khi ánh xạ entry.
+Spring LDAP ODM provides the **`org.springframework.ldap.odm.annotations.Transient`** annotation to mark fields excluded from LDAP mapping. The field remains part of the Java object, while the Object Directory Mapper skips that field when mapping entries.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao ODM mặc định ánh xạ field theo tên.
-- Dùng đúng annotation `org.springframework.ldap.odm.annotations.Transient`.
-- Phân biệt Spring LDAP `@Transient` với Java `transient`, JPA `@Transient` và Jackson `@JsonIgnore`.
-- Dùng `@Transient` cho field dẫn xuất, trạng thái tạm thời và field chỉ phục vụ ứng dụng.
-- Kết hợp `@DnAttribute` với `@Transient` khi chỉ muốn lấy giá trị từ DN.
-- Hiểu ảnh hưởng tới create, find và update trong `LdapTemplate`/repository.
-- Kiểm thử để bảo đảm field không xuất hiện trong LDAP entry.
+- Explain why ODM maps fields by name by default.
+- Properly use `org.springframework.ldap.odm.annotations.Transient`.
+- Distinguish Spring LDAP `@Transient` from Java `transient`, JPA `@Transient`, and Jackson `@JsonIgnore`.
+- Use `@Transient` for derived fields, temporary state, and application-only fields.
+- Combine `@DnAttribute` with `@Transient` when you only want to extract a value from the DN.
+- Understand effects on create, find, and update in `LdapTemplate`/repositories.
+- Write tests ensuring the field does not appear on LDAP entries.
 
-## 1. ODM ánh xạ field như thế nào?
+## 1. How Does ODM Map Fields?
 
-Spring LDAP Object-Directory Mapping (ODM) ánh xạ object Java sang LDAP entry. Entity được quản lý cần có `@Entry` ở cấp lớp và `@Id` cho DN. Các field còn lại mặc định được ánh xạ thành LDAP attribute theo tên field.
+Spring LDAP Object-Directory Mapping (ODM) maps Java objects to LDAP entries. A managed entity needs `@Entry` at the class level and `@Id` for the DN. The remaining fields are mapped to LDAP attributes by field name by default.
 
-Ví dụ:
+Example:
 
 ```java
 @Entry(
@@ -52,79 +52,79 @@ public class PersonEntry {
 }
 ```
 
-Các field `uid`, `cn`, `sn` và `mail` được ánh xạ theo tên tương ứng. Không cần khai báo `@Attribute` nếu tên Java field giống tên LDAP attribute.
+The fields `uid`, `cn`, `sn`, and `mail` are mapped by their corresponding names. `@Attribute` is not required when the Java field name matches the LDAP attribute name.
 
-Khi tên field và tên attribute khác nhau, dùng `@Attribute`:
+When the field name and attribute name differ, use `@Attribute`:
 
 ```java
 @Attribute(name = "cn")
 private String commonName;
 ```
 
-Khi field biểu diễn một thành phần trong DN, dùng `@DnAttribute`:
+When a field represents a component in the DN, use `@DnAttribute`:
 
 ```java
 @DnAttribute("uid")
 private String username;
 ```
 
-ODM có quy tắc ánh xạ mặc định rộng: **field không được loại trừ sẽ được xem xét như dữ liệu LDAP**. Một field chỉ phục vụ ứng dụng cần được đánh dấu rõ ràng.
+ODM has a broad default mapping rule: **any field not excluded will be treated as LDAP data**. An application-only field must be marked explicitly.
 
-## 2. @Transient của Spring LDAP ODM
+## 2. Spring LDAP ODM's `@Transient`
 
-Annotation cần import:
+Annotation to import:
 
 ```java
 import org.springframework.ldap.odm.annotations.Transient;
 ```
 
-Đặc điểm của annotation trong Spring LDAP:
+Characteristics of the annotation in Spring LDAP:
 
-| Thuộc tính | Giá trị |
+| Property | Value |
 | --- | --- |
 | Package | `org.springframework.ldap.odm.annotations` |
 | Target | `FIELD` |
 | Retention | `RUNTIME` |
-| Mục đích | Đánh dấu field trong lớp `@Entry` không được persist/map thành LDAP attribute |
-| Thành phần áp dụng | Spring LDAP ODM / `OdmManager` |
+| Purpose | Marks a field in an `@Entry` class not to be persisted/mapped as an LDAP attribute |
+| Applicable Component | Spring LDAP ODM / `OdmManager` |
 
-Ví dụ:
-
-```java
-@Transient
-private String displayLabel;
-```
-
-Field `displayLabel`:
-
-- Vẫn tồn tại trong object Java.
-- Có thể được ứng dụng gán hoặc tính toán.
-- Không được ODM ánh xạ thành LDAP attribute.
-- Không được ODM nạp giá trị từ LDAP attribute khi materialize entity.
-- Không được ODM ghi giá trị của field này vào LDAP khi tạo hoặc cập nhật entity.
-
-**`@Transient` không xóa field khỏi class.** Nó chỉ điều khiển mapping của Spring LDAP ODM. Nếu ứng dụng cần serialize object, tạo JSON, ghi log hoặc đưa object vào cache, field vẫn có thể xuất hiện tùy cách xử lý ở các tầng đó.
-
-### 2.1. Khác với mặc định ánh xạ field
-
-Không có `@Transient`:
-
-```java
-private String displayLabel;
-```
-
-ODM xem field này như LDAP attribute tên `displayLabel`.
-
-Có `@Transient`:
+Example:
 
 ```java
 @Transient
 private String displayLabel;
 ```
 
-ODM bỏ qua field này. Nếu directory schema không định nghĩa `displayLabel`, việc cố ghi field không được loại trừ có thể dẫn tới lỗi schema hoặc lỗi khi server xử lý entry.
+The `displayLabel` field:
 
-### 2.2. Ví dụ entity hoàn chỉnh
+- Still exists on the Java object.
+- Can be assigned or computed by the application.
+- Is not mapped by ODM to an LDAP attribute.
+- Is not populated by ODM from an LDAP attribute when materializing the entity.
+- Is not written by ODM to LDAP when creating or updating the entity.
+
+**`@Transient` does not remove the field from the class.** It only controls Spring LDAP ODM mapping. If the application serializes the object, produces JSON, logs it, or puts it into a cache, the field can still appear depending on how those layers handle it.
+
+### 2.1. Difference from default field mapping
+
+Without `@Transient`:
+
+```java
+private String displayLabel;
+```
+
+ODM treats this field as an LDAP attribute named `displayLabel`.
+
+With `@Transient`:
+
+```java
+@Transient
+private String displayLabel;
+```
+
+ODM ignores this field. If the directory schema does not define `displayLabel`, attempting to write an unexcluded field can cause schema errors or server failures when processing the entry.
+
+### 2.2. Complete entity example
 
 ```java
 import javax.naming.Name;
@@ -223,15 +223,15 @@ public class PersonEntry {
 }
 ```
 
-Trong ví dụ, `uid`, `cn`, `sn` và `mail` là dữ liệu directory. `displayLabel` và `selected` chỉ là trạng thái ứng dụng.
+In this example, `uid`, `cn`, `sn`, and `mail` are directory data. `displayLabel` and `selected` are purely application state.
 
-## 3. Field dẫn xuất và trạng thái tạm thời
+## 3. Derived Fields and Temporary State
 
-`@Transient` đặc biệt hữu ích cho những field có thể tính lại từ dữ liệu đã lưu.
+`@Transient` is especially useful for fields that can be recomputed from persisted data.
 
-### 3.1. Field dẫn xuất
+### 3.1. Derived fields
 
-Ví dụ nhãn hiển thị được ghép từ tên và UID:
+Example of a display label built from name and UID:
 
 ```java
 @Transient
@@ -247,14 +247,14 @@ public void rebuildDisplayLabel() {
 }
 ```
 
-Giá trị `displayLabel` không cần lưu vào LDAP vì có thể tính lại từ `commonName` và `uid`. Lợi ích:
+The `displayLabel` value does not need to be stored in LDAP because it can be recomputed from `commonName` and `uid`. Benefits:
 
-- Không nhân đôi dữ liệu trong directory.
-- Không phải cập nhật nhiều attribute khi tên hoặc UID thay đổi.
-- Không cần thêm LDAP schema attribute chỉ để phục vụ UI.
-- Quy tắc hiển thị có thể thay đổi mà không phải migration directory.
+- Avoids duplicating data in the directory.
+- Avoids updating multiple attributes when name or UID changes.
+- Avoids adding LDAP schema attributes solely for UI needs.
+- Display rules can change without directory migrations.
 
-Khi đọc entity, ứng dụng gọi phương thức tính toán sau khi ODM đã nạp các field persistent:
+When reading an entity, the application calls the computation method after ODM has populated persistent fields:
 
 ```java
 PersonEntry person = ldapTemplate.findOne(
@@ -266,11 +266,11 @@ if (person != null) {
 }
 ```
 
-ODM không tự gọi `rebuildDisplayLabel()`. Nếu muốn giá trị dẫn xuất luôn có mặt, hãy gọi ở service/factory hoặc tạo DTO response.
+ODM does not call `rebuildDisplayLabel()` automatically. If the derived value must always be present, invoke it in a service/factory or build a response DTO.
 
-### 3.2. Trạng thái giao diện
+### 3.2. UI state
 
-Ví dụ:
+Example:
 
 ```java
 @Transient
@@ -283,39 +283,39 @@ private int searchScore;
 private String highlightText;
 ```
 
-Những field này chỉ có ý nghĩa trong một lần tìm kiếm hoặc một màn hình. Không nên lưu `selected` hoặc `searchScore` vào LDAP vì chúng không phải thuộc tính bền vững của người dùng.
+These fields are only meaningful during a single search or screen interaction. You should not store `selected` or `searchScore` in LDAP since they are not durable user attributes.
 
-### 3.3. Dữ liệu tính toán có thể cache
+### 3.3. Cacheable computed data
 
-Một entity có thể chứa giá trị đã tính:
+An entity can hold computed values:
 
 ```java
 @Transient
 private List<String> validationMessages;
 ```
 
-Ứng dụng có thể gán danh sách thông báo sau khi kiểm tra dữ liệu. Khi đọc entity mới từ LDAP, ODM không khôi phục danh sách này. Nếu cần hiển thị lại, phải chạy validation hoặc dựng response từ dữ liệu persistent.
+The application may populate the message list after validating data. When loading a fresh entity from LDAP, ODM does not restore this list. If it needs to be displayed again, re-run validation or construct a response from persistent data.
 
-Đừng nhầm cache trong object với cache bền vững. Nếu cần lưu cache qua nhiều process hoặc nhiều lần restart, hãy dùng một cache store phù hợp thay vì mong đợi `@Transient` giữ dữ liệu.
+Do not confuse in-object caching with persistent caching. If data must persist across processes or restarts, use a proper cache store instead of expecting `@Transient` to retain values.
 
-## 4. Ảnh hưởng tới create, read và update
+## 4. Effects on Create, Read, and Update
 
-`@Transient` có tác dụng trong quy trình mapping ODM, không chỉ trong lúc ghi.
+`@Transient` takes effect throughout the ODM mapping workflow, not only during writes.
 
-| Operation | Field có `@Transient` |
+| Operation | `@Transient` Field |
 | --- | --- |
-| Create | Không được ghi thành LDAP attribute |
-| Find/lookup bằng ODM | Không được nạp từ LDAP attribute |
-| Update | Không được ODM dùng để tạo modification cho LDAP attribute |
-| Delete | Không ảnh hưởng tới việc xác định DN hoặc xóa entry |
+| Create | Not written as an LDAP attribute |
+| Find/lookup via ODM | Not populated from an LDAP attribute |
+| Update | Not used by ODM to generate LDAP attribute modifications |
+| Delete | Does not affect DN resolution or entry deletion |
 
-### 4.1. Create entity
+### 4.1. Creating an entity
 
-Giả sử ứng dụng tạo:
+Suppose the application creates:
 
 ```java
 PersonEntry person = new PersonEntry();
-// Giả sử DN đã được gán thành javax.naming.Name hợp lệ cho entry.
+// Assume DN has been set to a valid javax.naming.Name for the entry.
 person.setUid("lan");
 person.setCommonName("Nguyen Thi Lan");
 person.setSurname("Nguyen");
@@ -325,11 +325,11 @@ person.setDisplayLabel("Nguyen Thi Lan [lan]");
 ldapTemplate.create(person);
 ```
 
-LDAP entry chỉ nhận các field được ODM mapping. `displayLabel` không được ghi thành attribute.
+The LDAP entry receives only ODM-mapped fields. `displayLabel` is not written as an attribute.
 
-### 4.2. Đọc lại entity
+### 4.2. Reading the entity back
 
-Sau khi đọc entry bằng ODM:
+After reading the entry via ODM:
 
 ```java
 PersonEntry loaded = ldapTemplate.findOne(
@@ -338,9 +338,9 @@ PersonEntry loaded = ldapTemplate.findOne(
         PersonEntry.class);
 ```
 
-ODM nạp `uid`, `cn`, `sn` và `mail` theo mapping. Field `displayLabel` không được lấy từ LDAP. Giá trị của field này phụ thuộc constructor/khởi tạo object và logic ứng dụng; nó không được khôi phục từ directory.
+ODM loads `uid`, `cn`, `sn`, and `mail` per the mapping. The `displayLabel` field is not fetched from LDAP. Its value depends on the constructor/field initialization and application logic; it is not restored from the directory.
 
-Nếu cần hiển thị nhãn:
+If the label needs to be displayed:
 
 ```java
 if (loaded != null) {
@@ -348,7 +348,7 @@ if (loaded != null) {
 }
 ```
 
-### 4.3. Update entity
+### 4.3. Updating an entity
 
 ```java
 loaded.setCommonName("Nguyen Lan");
@@ -357,13 +357,13 @@ loaded.setDisplayLabel("Lan Nguyen [lan]");
 ldapTemplate.update(loaded);
 ```
 
-ODM cập nhật các field persistent theo mapping. Giá trị `displayLabel` không trở thành LDAP modification.
+ODM updates persistent fields per the mapping. The `displayLabel` value does not become an LDAP modification.
 
-**Lưu ý:** Nếu LDAP entry đã có attribute cùng tên với field `@Transient`, annotation không phải lệnh xóa attribute đó. ODM bỏ qua field; việc xóa attribute đã tồn tại phải được thực hiện bằng thao tác LDAP tường minh hoặc migration dữ liệu.
+**Note:** If the LDAP entry already contains an attribute matching the `@Transient` field name, the annotation is not a command to delete that attribute. ODM simply ignores the field; removing an existing attribute must be done via an explicit LDAP operation or data migration.
 
-### 4.4. @Transient không phải lệnh xóa attribute
+### 4.4. `@Transient` is not an attribute-deletion command
 
-Giả sử entry đang có:
+Suppose an entry currently has:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -377,9 +377,9 @@ sn: Nguyen
 description: Old directory note
 ```
 
-Nếu field `description` trong entity được đánh dấu `@Transient`, ODM sẽ không map giá trị đó vào object. Việc thêm annotation không tự xóa `description: Old directory note` khỏi LDAP.
+If the `description` field on the entity is marked `@Transient`, ODM will not map that value onto the object. Adding the annotation does not delete `description: Old directory note` from LDAP.
 
-Nếu nghiệp vụ yêu cầu xóa attribute, dùng modification riêng:
+If business logic requires deleting the attribute, use an explicit modification:
 
 ```java
 import javax.naming.directory.BasicAttribute;
@@ -395,17 +395,17 @@ ldapTemplate.modifyAttributes(
         new ModificationItem[] {removeDescription});
 ```
 
-Chỉ thực hiện thao tác xóa khi đã xác định đúng DN, attribute và quyền. `@Transient` chỉ điều khiển ODM mapping, không thay thế CRUD attribute tường minh.
+Only execute the deletion after verifying the DN, attribute, and permissions. `@Transient` only controls ODM mapping; it does not replace explicit attribute CRUD.
 
-## 5. Kết hợp @DnAttribute và @Transient
+## 5. Combining `@DnAttribute` and `@Transient`
 
-Đây là một trường hợp quan trọng trong Spring LDAP ODM.
+This is an important case in Spring LDAP ODM.
 
-`@DnAttribute` lấy giá trị từ một thành phần của DN. Nhưng **`@DnAttribute` không tự loại field khỏi mapping attribute**. Tài liệu Spring LDAP nêu rõ field có `@DnAttribute` vẫn được ánh xạ thành LDAP attribute trừ khi được đánh dấu thêm `@Transient`.
+`@DnAttribute` extracts a value from a DN component. However, **`@DnAttribute` does not automatically exclude the field from attribute mapping**. Spring LDAP documentation states clearly that a field with `@DnAttribute` is still mapped as an LDAP attribute unless also annotated with `@Transient`.
 
-### 5.1. Khi chỉ cần giá trị từ DN
+### 5.1. When only the value from the DN is needed
 
-Ví dụ DN:
+Example DN:
 
 ```text
 uid=lan,ou=engineering,ou=people,dc=example,dc=org
@@ -419,16 +419,16 @@ Entity:
 private String department;
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `@DnAttribute` lấy thành phần `ou=engineering` từ DN theo index đã khai báo.
-- `@Transient` ngăn field `department` được ánh xạ thêm thành LDAP attribute.
+- `@DnAttribute` extracts the `ou=engineering` component from the DN at the declared index.
+- `@Transient` prevents the `department` field from also being mapped as an LDAP attribute.
 
-Nếu bỏ `@Transient`, field vừa có thể được lấy từ DN vừa tham gia mapping attribute theo tên Java field. Điều này không phải lúc nào cũng mong muốn.
+If `@Transient` is omitted, the field can both be extracted from the DN and participate in attribute mapping under the Java field name. That is not always desirable.
 
-### 5.2. Khi muốn lưu cả DN component và LDAP attribute
+### 5.2. When both the DN component and an LDAP attribute are desired
 
-Nếu nghiệp vụ thực sự cần cả giá trị DN component và một attribute LDAP tương ứng, có thể dùng `@DnAttribute` cùng `@Attribute` theo thiết kế phù hợp, không đánh dấu `@Transient`:
+If business logic genuinely needs both the DN component value and a corresponding LDAP attribute, you can use `@DnAttribute` with `@Attribute` in a suitable design, without `@Transient`:
 
 ```java
 @Attribute(name = "ou")
@@ -436,69 +436,69 @@ Nếu nghiệp vụ thực sự cần cả giá trị DN component và một att
 private String department;
 ```
 
-Lúc này field được dùng cho cả DN mapping và LDAP attribute mapping. Cần bảo đảm schema, naming rule và dữ liệu nhất quán.
+In this case, the field is used for both DN mapping and LDAP attribute mapping. Ensure schema, naming rules, and data remain consistent.
 
-### 5.3. Chọn đúng ý nghĩa
+### 5.3. Choosing the right semantics
 
-| Yêu cầu | Annotation |
+| Requirement | Annotation |
 | --- | --- |
-| Lấy giá trị từ LDAP attribute | `@Attribute` hoặc mapping mặc định |
-| Lấy giá trị từ DN component | `@DnAttribute` |
-| Lấy từ DN nhưng không lưu thành LDAP attribute | `@DnAttribute` + `@Transient` |
-| Chỉ dùng trong ứng dụng | `@Transient` |
-| Vừa lấy từ DN vừa map thành LDAP attribute | `@DnAttribute` + `@Attribute` (không `@Transient`) |
+| Read value from an LDAP attribute | `@Attribute` or default mapping |
+| Read value from a DN component | `@DnAttribute` |
+| Read from DN without storing as an LDAP attribute | `@DnAttribute` + `@Transient` |
+| Application-only use | `@Transient` |
+| Both read from DN and map as an LDAP attribute | `@DnAttribute` + `@Attribute` (without `@Transient`) |
 
-Không gắn `@Transient` nếu field thực sự phải được lưu trong directory. Annotation sẽ khiến ODM bỏ qua mapping mà bạn đang mong đợi.
+Do not add `@Transient` if the field genuinely needs to be stored in the directory. The annotation will cause ODM to skip the mapping you expect.
 
-## 6. Phân biệt các annotation cùng tên
+## 6. Distinguishing Similarly Named Annotations
 
-Trong hệ sinh thái Java/Spring có nhiều cơ chế mang tên “transient”. Chọn sai import có thể khiến mapping LDAP không hoạt động như dự kiến.
+In the Java/Spring ecosystem, multiple mechanisms share the name "transient". Choosing the wrong import can prevent LDAP mapping from working as expected.
 
-| Cơ chế | Package/cú pháp | Mục đích |
+| Mechanism | Package/Syntax | Purpose |
 | --- | --- | --- |
-| Spring LDAP ODM | `org.springframework.ldap.odm.annotations.Transient` | Bỏ field khỏi mapping LDAP ODM |
-| Java Serialization | Từ khóa `transient` | Không đưa field vào Java Object Serialization mặc định |
-| JPA | `jakarta.persistence.Transient` | Bỏ property khỏi persistence mapping JPA |
-| Spring Data Commons | `org.springframework.data.annotation.Transient` | Bỏ property khỏi mapping framework Spring Data tương ứng |
-| Jackson | `@JsonIgnore` | Bỏ property khỏi quá trình JSON serialization/deserialization theo cấu hình Jackson |
+| Spring LDAP ODM | `org.springframework.ldap.odm.annotations.Transient` | Excludes field from Spring LDAP ODM mapping |
+| Java Serialization | `transient` keyword | Excludes field from default Java Object Serialization |
+| JPA | `jakarta.persistence.Transient` | Excludes property from JPA persistence mapping |
+| Spring Data Commons | `org.springframework.data.annotation.Transient` | Excludes property from the corresponding Spring Data framework mapping |
+| Jackson | `@JsonIgnore` | Excludes property from JSON serialization/deserialization per Jackson configuration |
 
-### 6.1. Dùng đúng import cho Spring LDAP ODM
+### 6.1. Use the right import for Spring LDAP ODM
 
-Đúng:
+Right:
 
 ```java
 import org.springframework.ldap.odm.annotations.Transient;
 ```
 
-Không thay bằng:
+Do not substitute:
 
 ```java
 import jakarta.persistence.Transient;
 import org.springframework.data.annotation.Transient;
 ```
 
-Spring LDAP repository yêu cầu entity được annotate bằng bộ annotation ODM của Spring LDAP. Dùng annotation cùng tên từ framework khác không phải cách thay thế tương đương cho ODM.
+Spring LDAP repositories require entities annotated with Spring LDAP's ODM annotation suite. Using a similarly named annotation from another framework is not an equivalent substitute for ODM.
 
-### 6.2. Java transient keyword không thay annotation ODM
+### 6.2. Java `transient` keyword does not replace the ODM annotation
 
-Ví dụ:
+Example:
 
 ```java
 private transient String displayLabel;
 ```
 
-Từ khóa Java `transient` thuộc cơ chế Java Serialization. Nó không diễn đạt rõ quy tắc mapping của Spring LDAP ODM. Để loại field khỏi ODM, dùng:
+The Java `transient` keyword belongs to Java Serialization. It does not clearly express Spring LDAP ODM mapping rules. To exclude a field from ODM, use:
 
 ```java
 @Transient
 private String displayLabel;
 ```
 
-Nếu một ứng dụng đồng thời cần loại field khỏi Java Serialization và LDAP ODM, có thể dùng cả Java modifier và annotation ODM, nhưng hai cơ chế giải quyết hai mục đích khác nhau. Chỉ thêm Java modifier không thay thế annotation Spring LDAP.
+If an application simultaneously needs to exclude a field from Java Serialization and LDAP ODM, both the Java modifier and the ODM annotation can be used, but the two mechanisms solve different problems. Adding only the Java modifier does not replace the Spring LDAP annotation.
 
-### 6.3. @Transient không thay @JsonIgnore
+### 6.3. `@Transient` does not replace `@JsonIgnore`
 
-Một field được ODM bỏ qua vẫn có thể được Jackson serialize nếu nó có getter và được cấu hình đưa vào JSON:
+A field skipped by ODM can still be serialized by Jackson if it has a getter and is configured to be included in JSON:
 
 ```java
 @Transient
@@ -509,41 +509,41 @@ public String getInternalCalculation() {
 }
 ```
 
-Nếu API không được phép trả field này, cần thiết kế DTO response hoặc cấu hình JSON riêng, chẳng hạn `@JsonIgnore` khi phù hợp. **Không dùng annotation persistence để thay thế kiểm soát dữ liệu API.**
+If the API must not return this field, design a response DTO or configure JSON explicitly, such as `@JsonIgnore` where appropriate. **Do not use persistence annotations as a substitute for API data controls.**
 
-### 6.4. @Transient không phải biện pháp bảo mật LDAP
+### 6.4. `@Transient` is not an LDAP security control
 
-Annotation không:
+The annotation does not:
 
-- Tạo hoặc sửa LDAP ACL.
-- Ngăn service account đọc một attribute bằng truy vấn JNDI thủ công.
-- Mã hóa giá trị trong directory.
-- Ẩn field khỏi log, debugger hoặc JSON.
-- Xóa attribute đã tồn tại trong directory.
+- Create or modify LDAP ACLs.
+- Prevent a service account from reading an attribute via manual JNDI queries.
+- Encrypt values in the directory.
+- Hide fields from logs, debuggers, or JSON.
+- Delete existing attributes in the directory.
 
-Nếu field chứa dữ liệu nhạy cảm, cần kiểm soát quyền LDAP, query projection, DTO, logging và cache ở các tầng tương ứng.
+If a field contains sensitive data, enforce LDAP permissions, query projections, DTOs, logging rules, and caching controls at their respective layers.
 
-## 7. Phạm vi tác dụng của @Transient
+## 7. Scope of `@Transient`
 
-`@Transient` có hiệu lực trong mapping do Spring LDAP ODM thực hiện. Không nên mở rộng ý nghĩa của annotation sang mọi API xử lý LDAP.
+`@Transient` applies to mapping performed by Spring LDAP ODM. Do not extend the annotation's semantics to every LDAP API.
 
-| Cách truy cập | `@Transient` có điều khiển không? |
+| Access Method | Controlled by `@Transient`? |
 | --- | --- |
-| `LdapTemplate.findOne(query, Entity.class)` | Có, khi dùng ODM mapping |
-| `LdapTemplate.find(query, Entity.class)` | Có |
-| `LdapTemplate.findByDn(dn, Entity.class)` | Có |
-| `LdapTemplate.create(entity)` | Có |
-| `LdapTemplate.update(entity)` | Có |
-| Spring LDAP repository với ODM entity | Có, thông qua ODM |
-| `LdapTemplate.search(query, AttributesMapper)` | Không tự động; mapper do ứng dụng quyết định |
-| JNDI `DirContext.getAttributes(...)` | Không |
-| `LdapTemplate.modifyAttributes(...)` | Không tự động |
-| Jackson JSON serialization | Không |
-| Java Serialization | Không |
+| `LdapTemplate.findOne(query, Entity.class)` | Yes, when using ODM mapping |
+| `LdapTemplate.find(query, Entity.class)` | Yes |
+| `LdapTemplate.findByDn(dn, Entity.class)` | Yes |
+| `LdapTemplate.create(entity)` | Yes |
+| `LdapTemplate.update(entity)` | Yes |
+| Spring LDAP repository with ODM entity | Yes, through ODM |
+| `LdapTemplate.search(query, AttributesMapper)` | Not automatically; mapper is defined by application |
+| JNDI `DirContext.getAttributes(...)` | No |
+| `LdapTemplate.modifyAttributes(...)` | Not automatically |
+| Jackson JSON serialization | No |
+| Java Serialization | No |
 
-### 7.1. AttributesMapper vẫn có thể đọc attribute
+### 7.1. `AttributesMapper` can still read the attribute
 
-Nếu cần đọc một LDAP attribute bằng truy vấn thủ công, bạn vẫn có thể dùng `AttributesMapper`:
+If you need to read an LDAP attribute with a manual query, you can still use `AttributesMapper`:
 
 ```java
 String description = ldapTemplate.lookup(
@@ -557,45 +557,45 @@ String description = ldapTemplate.lookup(
         });
 ```
 
-Field `description` trong một entity ODM có thể được đánh dấu `@Transient`, nhưng truy vấn thủ công ở trên vẫn đọc attribute `description` nếu directory trả về và caller có quyền. Đây là hai đường mapping khác nhau.
+The `description` field on an ODM entity might be marked `@Transient`, yet the manual query above still reads the `description` attribute if the directory returns it and the caller has permission. Those are two separate mapping paths.
 
-### 7.2. Query projection là vấn đề khác
+### 7.2. Query projection is a separate concern
 
-`@Transient` không nhất thiết làm LDAP server ngừng gửi attribute. Nếu truy vấn lấy toàn bộ attribute, server vẫn có thể trả về attribute mà ODM sau đó bỏ qua.
+`@Transient` does not necessarily stop the LDAP server from sending the attribute. If a query requests all attributes, the server may still return the attribute, which ODM then ignores.
 
-Nếu mục tiêu là giảm dữ liệu truyền qua mạng, cần chọn attribute trả về trong search controls/query projection, ví dụ `SearchControls.setReturningAttributes(...)`. Nếu mục tiêu là giới hạn quyền đọc, cần cấu hình ACL phía directory.
+If the goal is to reduce network payload, specify returned attributes in search controls/query projections, such as `SearchControls.setReturningAttributes(...)`. If the goal is to restrict read access, configure directory ACLs.
 
-Ba việc cần phân biệt:
+Three distinct mechanisms:
 
-- `@Transient`: field Java không tham gia ODM mapping.
-- Returning attributes: client yêu cầu server gửi tập attribute nào.
-- LDAP ACL: server cho phép principal đọc attribute nào.
+- `@Transient`: Java field excluded from ODM mapping.
+- Returning attributes: client asks the server for a specific attribute subset.
+- LDAP ACLs: server controls which principal may read which attributes.
 
-## 8. Constructor, giá trị mặc định và vòng đời field
+## 8. Constructors, Default Values, and Field Lifecycle
 
-Vì ODM bỏ qua field transient, nó không nạp field đó từ LDAP. Giá trị thực tế trong object phụ thuộc cách object được tạo:
+Because ODM ignores transient fields, it does not populate them from LDAP. Their actual runtime values depend on how the object is constructed:
 
-- Field primitive có giá trị mặc định của Java nếu không được khởi tạo.
-- Field tham chiếu có thể là `null` nếu không được khởi tạo.
-- Constructor hoặc field initializer có thể gán giá trị cục bộ.
-- Logic ứng dụng có thể gán giá trị sau khi ODM hoàn tất mapping.
+- Primitive fields have Java default values if uninitialized.
+- Reference fields may be `null` if uninitialized.
+- Constructors or field initializers can assign local values.
+- Application logic can assign values after ODM completes mapping.
 
-Không nên giả định ODM tự tính lại field dẫn xuất hoặc gọi một lifecycle callback của JPA.
+Do not assume ODM automatically recomputes derived fields or invokes a JPA lifecycle callback.
 
-### 8.1. Field có giá trị khởi tạo
+### 8.1. Field with an initializer
 
 ```java
 @Transient
 private List<String> warnings = new ArrayList<>();
 ```
 
-ODM không nạp `warnings` từ LDAP. Một object được tạo bằng constructor khởi tạo field có thể giữ danh sách rỗng; ứng dụng cần thêm warning sau đó.
+ODM does not load `warnings` from LDAP. An object instantiated by a constructor initializing the field can retain an empty list; the application adds warnings afterward.
 
-### 8.2. Constructor có tham số
+### 8.2. Parameterized constructors
 
-Khi thiết kế entity có constructor, bảo đảm constructor và quy trình khởi tạo phù hợp với cơ chế ODM của phiên bản Spring LDAP đang dùng. Field transient không có giá trị directory để khôi phục. Đừng thiết kế constructor bắt buộc một field transient phải có giá trị lấy từ LDAP.
+When designing entities with constructors, ensure constructors and instantiation align with the ODM mechanism of your Spring LDAP version. Transient fields have no directory values to restore. Never design a constructor that requires a transient field to be populated from LDAP.
 
-Ví dụ, nếu `displayLabel` cần được tính từ `commonName`:
+For example, if `displayLabel` should be computed from `commonName`:
 
 ```java
 public void rebuildDisplayLabel() {
@@ -604,23 +604,23 @@ public void rebuildDisplayLabel() {
 }
 ```
 
-Gọi phương thức sau khi object đã được nạp hoặc tạo từ dữ liệu persistent. Không mong đợi ODM tự gọi phương thức này.
+Call this method after the object is loaded or constructed from persistent data. Do not expect ODM to call it automatically.
 
-### 8.3. Không dùng @Transient để che một lỗi mapping
+### 8.3. Do not use `@Transient` to hide a mapping error
 
-Nếu field thực sự cần được lưu mà schema báo lỗi, đánh dấu transient sẽ chỉ che triệu chứng và làm mất dữ liệu persistence. Hãy kiểm tra:
+If a field genuinely needs to be saved and the schema reports an error, marking it transient merely masks the symptom and drops persisted data. Check:
 
-- Tên attribute và chính tả.
-- Schema có định nghĩa attribute không.
-- Attribute có được phép bởi objectClass của entry không.
-- Syntax, cardinality và converter có phù hợp không.
-- Service account có quyền ghi attribute không.
+- Attribute name and spelling.
+- Whether the schema defines the attribute.
+- Whether the entry's `objectClass` permits the attribute.
+- Whether syntax, cardinality, and converters are compatible.
+- Whether the service account has write permission for the attribute.
 
-Chỉ dùng `@Transient` khi field thực sự nằm ngoài mô hình dữ liệu LDAP.
+Only use `@Transient` when the field truly sits outside the LDAP data model.
 
-## 9. Kết hợp với Spring LDAP repository
+## 9. Combining with Spring LDAP Repositories
 
-Spring LDAP repository làm việc với entity được annotate bằng Spring LDAP ODM. Ví dụ:
+Spring LDAP repositories work with entities annotated using Spring LDAP ODM. Example:
 
 ```java
 import java.util.Optional;
@@ -634,9 +634,9 @@ public interface PersonRepository
 }
 ```
 
-Entity `PersonEntry` có thể chứa các field `@Transient`. Khi repository materialize entity, ODM áp dụng metadata của entity và bỏ qua field transient.
+The `PersonEntry` entity can contain `@Transient` fields. When the repository materializes the entity, ODM applies entity metadata and skips transient fields.
 
-Ví dụ service:
+Service example:
 
 ```java
 @Service
@@ -658,28 +658,28 @@ public class PersonDirectoryService {
 }
 ```
 
-Field `displayLabel` được tính trong service sau khi repository trả entity. Nó không được lưu lại khi gọi repository save/update.
+The `displayLabel` field is computed in the service after the repository returns the entity. It is not saved back when calling repository save/update.
 
-**Lưu ý:** `@Transient` không biến một field thành thuộc tính có thể query trong repository. Nếu cần tìm theo LDAP attribute, attribute đó phải thực sự tồn tại và được hỗ trợ bởi query/filter. Một field transient chỉ là trạng thái Java.
+**Note:** `@Transient` does not turn a field into a queryable repository property. If you need to search by an LDAP attribute, that attribute must actually exist and be supported by queries/filters. A transient field is purely Java state.
 
-## 10. Những trường hợp nên và không nên dùng
+## 10. When to Use and When Not to Use
 
-| Trường hợp | Có nên dùng? | Lý do |
+| Case | Should You Use It? | Reason |
 | --- | --- | --- |
-| Nhãn hiển thị tính từ CN và UID | Có | Có thể tính lại |
-| Cờ chọn dòng trong UI | Có | Chỉ thuộc trạng thái giao diện |
-| Điểm xếp hạng một lần search | Có | Không phải dữ liệu directory |
-| Cache validation messages | Có | Có thể tính lại |
-| Giá trị lấy từ DN nhưng không cần attribute riêng | Có, kết hợp `@DnAttribute` | Tránh map trùng |
-| Email chính của người dùng | Không | Đây là dữ liệu cần lưu trong directory |
-| Số điện thoại liên hệ | Không nếu nghiệp vụ cần persistence | Annotation sẽ loại field khỏi mapping |
-| Membership nhóm dùng cho authorization | Không | Không được bỏ khỏi mô hình dữ liệu nếu cần đọc/ghi |
-| Mã nhân viên cần đồng bộ giữa hệ thống | Không | Cần lưu hoặc quản lý ở nguồn dữ liệu phù hợp |
-| Password/hash được lưu trong directory | Không dùng `@Transient` để bảo vệ | Cần ACL và quy trình xác thực an toàn |
+| Display label computed from CN and UID | Yes | Can be recomputed |
+| Row selection flag in UI | Yes | UI-only state |
+| Search ranking score | Yes | Not directory data |
+| Cached validation messages | Yes | Can be recomputed |
+| Value extracted from DN without needing a separate attribute | Yes, combined with `@DnAttribute` | Avoids duplicate attribute mapping |
+| User's primary email | No | Data that must be persisted in the directory |
+| Contact phone number | No if business logic requires persistence | Annotation removes field from mapping |
+| Group membership used for authorization | No | Must not be omitted from data model if read/write is needed |
+| Employee ID synced across systems | No | Needs to be stored or managed in an appropriate data source |
+| Password/hash stored in directory | Do not use `@Transient` for protection | Requires ACLs and secure authentication flows |
 
-### 10.1. Khi dữ liệu chỉ phục vụ API
+### 10.1. When data is only for API responses
 
-Nếu mục tiêu là response khác entity persistence, thường nên tạo DTO:
+If the goal is a response differing from the persistence entity, creating a DTO is usually preferable:
 
 ```java
 public record PersonResponse(
@@ -690,7 +690,7 @@ public record PersonResponse(
 }
 ```
 
-Service ánh xạ entity sang DTO:
+Service maps entity to DTO:
 
 ```java
 PersonResponse toResponse(PersonEntry person, boolean selected) {
@@ -706,13 +706,13 @@ PersonResponse toResponse(PersonEntry person, boolean selected) {
 }
 ```
 
-DTO giúp tách hợp đồng API khỏi mô hình LDAP. `@Transient` vẫn hữu ích cho field nội bộ của entity, nhưng không nên dùng entity ODM làm response model mặc định.
+DTOs decouple API contracts from the LDAP model. `@Transient` remains helpful for internal entity fields, though ODM entities should not be used as default API response models.
 
-## 11. Kiểm thử @Transient
+## 11. Testing `@Transient`
 
-Một unit test kiểm tra annotation có thể xác nhận metadata đã khai báo, nhưng integration test mới chứng minh field thực sự không bị ghi/đọc qua ODM.
+A unit test checking annotations can verify declared metadata, while an integration test proves the field is actually not written/read through ODM.
 
-### 11.1. Kiểm tra annotation ở cấp field
+### 11.1. Field-level annotation check
 
 ```java
 import java.lang.reflect.Field;
@@ -726,11 +726,11 @@ if (!field.isAnnotationPresent(Transient.class)) {
 }
 ```
 
-Đây là kiểm tra cấu trúc class, không chứng minh directory server không nhận attribute.
+This checks class structure, not whether the directory server receives the attribute.
 
-### 11.2. Integration test create không ghi field transient
+### 11.2. Integration test verifying create does not write transient fields
 
-Chuẩn bị entity:
+Prepare entity:
 
 ```java
 PersonEntry person = new PersonEntry();
@@ -743,7 +743,7 @@ person.setDisplayLabel("Nguyen Thi Lan [lan]");
 ldapTemplate.create(person);
 ```
 
-Sau đó đọc trực tiếp LDAP attribute để xác minh `displayLabel` không tồn tại:
+Then read the LDAP attribute directly to verify `displayLabel` does not exist:
 
 ```java
 Boolean hasDisplayLabel = ldapTemplate.lookup(
@@ -756,11 +756,11 @@ if (Boolean.TRUE.equals(hasDisplayLabel)) {
 }
 ```
 
-Test phải dùng một directory test có schema và objectClass tương ứng. Nếu attribute không được schema cho phép, việc kiểm tra vẫn hữu ích nhưng cần bảo đảm test xác nhận đúng lý do field không được ghi, không chỉ vì server từ chối attribute.
+The test must run against a test directory with the corresponding schema and `objectClass`. Even if the attribute is disallowed by the schema, checking remains useful—just ensure the test confirms the right reason the field was not written, not merely server rejection of the attribute.
 
-### 11.3. Integration test read không nạp field transient
+### 11.3. Integration test verifying read does not load transient fields
 
-Seed entry có một attribute được schema hỗ trợ nhưng field Java tương ứng được đánh dấu transient:
+Seed an entry with a schema-supported attribute whose corresponding Java field is marked transient:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -782,21 +782,21 @@ Entity:
 private String description;
 ```
 
-Khi tìm entry bằng ODM, field `description` không được nạp từ LDAP. Để kiểm tra attribute vẫn tồn tại ở directory, dùng một `AttributesMapper` riêng hoặc truy vấn trực tiếp.
+When finding the entry via ODM, the `description` field is not populated from LDAP. To verify the attribute still exists in the directory, use a separate `AttributesMapper` or a direct lookup.
 
-### 11.4. Integration test update không ghi field transient
+### 11.4. Integration test verifying update does not write transient fields
 
-1. Tạo hoặc đọc một entry.
-2. Gán giá trị mới vào field transient.
-3. Cập nhật entity qua ODM.
-4. Đọc trực tiếp attribute trong LDAP.
-5. Xác minh field transient không tạo LDAP modification.
+1. Create or read an entry.
+2. Assign a new value to the transient field.
+3. Update the entity via ODM.
+4. Read the attribute directly in LDAP.
+5. Verify the transient field generated no LDAP modification.
 
-Nếu attribute đã tồn tại trước đó, xác minh annotation không tự xóa nó. Việc xóa cần một test riêng cho `modifyAttributes(REMOVE_ATTRIBUTE)`.
+If the attribute already existed beforehand, verify the annotation did not automatically delete it. Deletion requires a separate test for `modifyAttributes(REMOVE_ATTRIBUTE)`.
 
-### 11.5. Kiểm tra @DnAttribute kết hợp @Transient
+### 11.5. Verifying `@DnAttribute` combined with `@Transient`
 
-Chuẩn bị DN có thành phần OU:
+Prepare a DN with an OU component:
 
 ```text
 uid=lan,ou=engineering,ou=people,dc=example,dc=org
@@ -810,118 +810,118 @@ Entity:
 private String department;
 ```
 
-Kiểm tra:
+Verify:
 
-- Giá trị department được lấy từ thành phần `ou=engineering` theo cấu hình index 0 trong DN tương đối với base `ou=people`.
-- Không có LDAP attribute riêng do field `department` tạo ra.
-- Update entity không ghi một attribute `department` chỉ vì field này có giá trị.
+- The `department` value is extracted from the `ou=engineering` component per index 0 configuration in the DN relative to base `ou=people`.
+- No separate LDAP attribute is created for the `department` field.
+- Updating the entity does not write a `department` attribute simply because this field holds a value.
 
-### 11.6. Ma trận kiểm thử
+### 11.6. Test matrix
 
-| Test case | Kỳ vọng |
+| Test Case | Expectation |
 | --- | --- |
-| Field persistent không có `@Transient` | ODM map theo tên field |
-| Field có `@Transient` khi create | Không tạo LDAP attribute tương ứng |
-| Field có `@Transient` khi find | Không nạp giá trị từ LDAP attribute |
-| Field có `@Transient` khi update | Không tạo modification từ field |
-| Attribute cũ đã tồn tại | Annotation không tự xóa attribute |
-| `@DnAttribute` + `@Transient` | Đọc thành phần DN nhưng không map thêm LDAP attribute |
-| Dùng sai package annotation | Test phát hiện field không được ODM loại như mong muốn |
-| JSON serialize entity | Field vẫn có thể xuất hiện nếu không có DTO/JSON rule |
-| Truy vấn bằng AttributesMapper | Có thể đọc attribute độc lập với ODM annotation |
+| Persistent field without `@Transient` | ODM maps by field name |
+| `@Transient` field on create | Does not create corresponding LDAP attribute |
+| `@Transient` field on find | Does not load value from LDAP attribute |
+| `@Transient` field on update | Does not create modification from field |
+| Old attribute already exists | Annotation does not delete attribute automatically |
+| `@DnAttribute` + `@Transient` | Reads DN component without mapping an extra LDAP attribute |
+| Wrong annotation package used | Test detects field is not excluded by ODM as intended |
+| JSON serializing the entity | Field can still appear without DTO/JSON rules |
+| Querying with `AttributesMapper` | Can read attribute independently of ODM annotations |
 
-## 12. Các lỗi thường gặp
+## 12. Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to Handle |
 | --- | --- | --- |
-| Create entry lỗi schema vì field phụ | Field chưa được loại khỏi mapping mặc định | Thêm Spring LDAP `@Transient` |
-| Field transient luôn null sau khi find | ODM không nạp field đó | Tính lại trong service hoặc DTO |
-| Đã dùng Java `transient` nhưng ODM vẫn map field | Nhầm Java Serialization với ODM | Dùng đúng annotation package |
-| Import `jakarta.persistence.Transient` nhưng ODM vẫn ghi | Dùng annotation JPA thay annotation Spring LDAP | Import `org.springframework.ldap.odm.annotations.Transient` |
-| Field `@DnAttribute` vẫn tạo attribute | `@DnAttribute` không tự loại mapping attribute | Kết hợp `@Transient` nếu chỉ cần DN component |
-| Thêm `@Transient` nhưng attribute cũ vẫn còn | Annotation không phải lệnh xóa dữ liệu | Dùng LDAP modify/remove hoặc migration |
-| Field không xuất hiện trong JSON như mong đợi | Nhầm ODM mapping với JSON serialization | Dùng DTO hoặc `@JsonIgnore` |
-| Field nhạy cảm vẫn đọc được bằng JNDI | `@Transient` không phải ACL | Giới hạn quyền đọc ở LDAP server |
-| Search thủ công vẫn trả attribute | `AttributesMapper` tự đọc dữ liệu, không qua ODM mapping | Kiểm soát returning attributes và mapper |
-| Field dẫn xuất bị null trong API | Không có logic tính sau khi ODM load | Tính ở service/factory hoặc DTO |
-| Gắn transient vào field cần lưu | Phân loại sai dữ liệu persistent | Bỏ annotation và kiểm tra schema |
-| Update không xóa attribute cũ | ODM không quản lý field transient | Thực hiện modification rõ ràng |
+| Entry creation fails schema due to auxiliary field | Field was not excluded from default mapping | Add Spring LDAP `@Transient` |
+| Transient field is always null after find | ODM does not populate that field | Recompute in service or DTO |
+| Used Java `transient` yet ODM still maps field | Confused Java Serialization with ODM | Use the proper annotation package |
+| Imported `jakarta.persistence.Transient` yet ODM still writes | Used JPA annotation instead of Spring LDAP annotation | Import `org.springframework.ldap.odm.annotations.Transient` |
+| `@DnAttribute` field still creates an attribute | `@DnAttribute` does not automatically exclude attribute mapping | Combine with `@Transient` if only the DN component is needed |
+| Added `@Transient` yet old attribute remains | Annotation is not a data-deletion command | Use LDAP modify/remove or migration |
+| Field does not appear/disappear in JSON as expected | Confused ODM mapping with JSON serialization | Use DTO or `@JsonIgnore` |
+| Sensitive field is still readable via JNDI | `@Transient` is not an ACL | Restrict read permissions on the LDAP server |
+| Manual search still returns attribute | `AttributesMapper` reads data directly, bypassing ODM mapping | Control returning attributes and mapper |
+| Derived field is null in API | Missing computation logic after ODM load | Compute in service/factory or DTO |
+| Added transient to a field that must be saved | Misclassified persistent data | Remove annotation and check schema |
+| Update does not delete old attribute | ODM does not manage transient fields | Perform explicit modification |
 
-## 13. Quy trình chọn field trước khi gắn @Transient
+## 13. Checklist Before Adding `@Transient` to a Field
 
-Trước khi đánh dấu một field, hãy trả lời:
+Before marking a field, answer:
 
-1. Giá trị này có cần tồn tại trong LDAP sau khi ứng dụng restart không?
-2. Giá trị có thể tính lại từ attribute hoặc DN hiện có không?
-3. Giá trị chỉ phục vụ một request, màn hình hoặc tác vụ không?
-4. Có hệ thống khác cần đọc giá trị này từ directory không?
-5. Nếu bỏ mapping, có làm mất dữ liệu nghiệp vụ cần đồng bộ không?
-6. Field có đang dùng `@DnAttribute` và cần tránh mapping thành attribute không?
-7. Có cần ẩn field khỏi JSON/log/cache riêng không?
-8. Nếu attribute đã tồn tại trong directory, có cần migration/xóa dữ liệu không?
+1. Does this value need to persist in LDAP after the application restarts?
+2. Can the value be recomputed from existing attributes or the DN?
+3. Does the value serve only a single request, screen, or task?
+4. Do other systems need to read this value from the directory?
+5. If mapping is omitted, will business data requiring synchronization be lost?
+6. Is the field using `@DnAttribute` and needing to avoid attribute mapping?
+7. Does the field need to be excluded separately from JSON/logs/caches?
+8. If the attribute already exists in the directory, is data migration/cleanup needed?
 
-Nếu field là dữ liệu nghiệp vụ bền vững, hãy giữ mapping và sửa schema/converter/ACL nếu cần. Nếu field chỉ là dữ liệu tính toán hoặc trạng thái tạm thời, `@Transient` là lựa chọn phù hợp.
+If the field is durable business data, keep the mapping and fix the schema/converter/ACL if necessary. If the field is purely computed data or temporary state, `@Transient` is the right choice.
 
-## 14. Bài tập tự luyện
+## 14. Practice Exercises
 
-**Câu 1.** Vì sao một field Java không có annotation vẫn có thể trở thành LDAP attribute?
+**Question 1.** Why can an unannotated Java field still become an LDAP attribute?
 
-*Gợi ý:* ODM ánh xạ field theo tên mặc định; annotation điều chỉnh cách ánh xạ.
+*Hint:* ODM maps fields by name by default; annotations customize the mapping.
 
-**Câu 2.** `@Transient` của Spring LDAP nằm trong package nào?
+**Question 2.** Which package does Spring LDAP's `@Transient` reside in?
 
-*Gợi ý:* `org.springframework.ldap.odm.annotations`.
+*Hint:* `org.springframework.ldap.odm.annotations`.
 
-**Câu 3.** Field `displayLabel` được đánh dấu `@Transient`. Khi đọc entity mới từ LDAP, ODM có khôi phục giá trị label cũ không?
+**Question 3.** Field `displayLabel` is marked `@Transient`. When loading a new entity from LDAP, does ODM restore the previous label value?
 
-*Gợi ý:* Không. ODM không map field này; ứng dụng cần tính lại hoặc gán sau khi load.
+*Hint:* No. ODM does not map this field; the application must recompute or set it after loading.
 
-**Câu 4.** Khác biệt giữa Java `transient` và Spring LDAP `@Transient` là gì?
+**Question 4.** What is the difference between Java `transient` and Spring LDAP `@Transient`?
 
-*Gợi ý:* Một thuộc Java Serialization; một điều khiển mapping ODM.
+*Hint:* One belongs to Java Serialization; the other controls ODM mapping.
 
-**Câu 5.** Nếu dùng `@DnAttribute("ou")` mà không có `@Transient`, field có thể được ánh xạ như thế nào?
+**Question 5.** If `@DnAttribute("ou")` is used without `@Transient`, how can the field be mapped?
 
-*Gợi ý:* Ngoài việc lấy thành phần DN, field vẫn được ánh xạ thành LDAP attribute theo mặc định.
+*Hint:* In addition to extracting the DN component, the field is still mapped as an LDAP attribute by default.
 
-**Câu 6.** Vì sao cần thêm `@Transient` vào field có `@DnAttribute` trong trường hợp chỉ cần DN component?
+**Question 6.** Why must `@Transient` be added to a field with `@DnAttribute` when only the DN component is needed?
 
-*Gợi ý:* Để tránh field được lưu thêm thành attribute LDAP.
+*Hint:* To prevent the field from also being persisted as an LDAP attribute.
 
-**Câu 7.** Thêm `@Transient` vào field đã có attribute trong LDAP có tự xóa attribute không?
+**Question 7.** Does adding `@Transient` to a field whose attribute already exists in LDAP automatically delete that attribute?
 
-*Gợi ý:* Không. Annotation chỉ loại field khỏi ODM mapping; xóa phải dùng modification riêng.
+*Hint:* No. The annotation only excludes the field from ODM mapping; deletion requires a separate modification.
 
-**Câu 8.** `@Transient` có ngăn Jackson serialize field không?
+**Question 8.** Does `@Transient` prevent Jackson from serializing a field?
 
-*Gợi ý:* Không. DTO hoặc cấu hình JSON là trách nhiệm của tầng API.
+*Hint:* No. DTOs or JSON configuration are the responsibility of the API layer.
 
-**Câu 9.** Một truy vấn `LdapTemplate.search(query, AttributesMapper)` có bị `@Transient` chặn không?
+**Question 9.** Is an `LdapTemplate.search(query, AttributesMapper)` query blocked by `@Transient`?
 
-*Gợi ý:* Không. AttributesMapper do ứng dụng định nghĩa và có thể đọc attribute trực tiếp.
+*Hint:* No. `AttributesMapper` is application-defined and can read attributes directly.
 
-**Câu 10.** Field chứa email nhân viên có nên đánh dấu transient nếu email cần được đồng bộ giữa các hệ thống?
+**Question 10.** Should a field holding an employee's email be marked transient if email must be synchronized across systems?
 
-*Gợi ý:* Không, nếu LDAP là nguồn lưu trữ cho dữ liệu đó. Field cần mapping persistent và schema phù hợp.
+*Hint:* No, if LDAP is the storage source for that data. The field needs persistent mapping and a matching schema.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- Spring LDAP ODM mặc định ánh xạ field theo tên field thành LDAP attribute.
-- **`@Transient` đúng package là `org.springframework.ldap.odm.annotations.Transient`**, dùng trên field của lớp `@Entry`.
-- Field transient vẫn tồn tại trong Java object, nhưng ODM không map field đó khi đọc/ghi LDAP.
-- Field dẫn xuất, trạng thái UI, search score và cache tạm thời là các trường hợp phù hợp.
-- Field transient không được tự động tính lại sau khi load; ứng dụng phải gán hoặc tính lại.
-- **`@DnAttribute` không tự loại field khỏi attribute mapping.** Kết hợp `@DnAttribute` + `@Transient` khi chỉ cần lấy giá trị từ DN.
-- Java `transient`, JPA `@Transient`, Spring Data Commons `@Transient` và Jackson `@JsonIgnore` là các cơ chế khác nhau.
-- Annotation không xóa attribute đã tồn tại, không thay ACL, không ẩn field khỏi JSON/log và không chặn JNDI/AttributesMapper.
-- Kiểm thử create, find, update và trường hợp attribute cũ để xác minh mapping thực tế.
-- Nếu dữ liệu là thông tin nghiệp vụ cần tồn tại trong directory, đừng đánh dấu transient để né lỗi schema.
+- Spring LDAP ODM maps fields to LDAP attributes by field name by default.
+- **The proper `@Transient` package is `org.springframework.ldap.odm.annotations.Transient`**, placed on fields of an `@Entry` class.
+- A transient field still exists on the Java object, but ODM does not map it when reading/writing LDAP.
+- Derived fields, UI state, search scores, and temporary caches are appropriate use cases.
+- Transient fields are not automatically recomputed after load; the application must assign or recompute them.
+- **`@DnAttribute` does not automatically exclude a field from attribute mapping.** Combine `@DnAttribute` + `@Transient` when you only want to extract a value from the DN.
+- Java `transient`, JPA `@Transient`, Spring Data Commons `@Transient`, and Jackson `@JsonIgnore` are different mechanisms.
+- The annotation does not delete existing attributes, replace ACLs, hide fields from JSON/logs, or block JNDI/`AttributesMapper`.
+- Test create, find, update, and pre-existing attribute cases to verify actual mapping behavior.
+- If data is business information that belongs in the directory, do not mark it transient just to dodge schema errors.
 
-**Tài liệu tham khảo chính thức:**
+**Official references:**
 
-- [Spring LDAP — Object-Directory Mapping (ODM)](https://docs.spring.io/spring-ldap/reference/odm.html): quy tắc ánh xạ field mặc định, `@Entry`, `@Id`, `@Attribute`, `@DnAttribute` và `@Transient`.
-- [Spring LDAP API — Transient](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/odm/annotations/Transient.html): target FIELD, retention RUNTIME và mục đích không persist field vào LDAP.
-- [Spring LDAP API — Entry](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/odm/annotations/Entry.html): entity class và quy tắc các field được persist trừ khi đánh dấu Transient.
-- [Spring LDAP — Repositories](https://docs.spring.io/spring-ldap/reference/repositories.html): repository sử dụng entity được annotate bằng ODM.
-- [Spring LDAP API — LdapTemplate](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): object mapping operations và thao tác LDAP trực tiếp.
-- [Spring Data Commons — Transient](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/Transient.html): phân biệt annotation mapping với Java Serialization transient.
+- [Spring LDAP — Object-Directory Mapping (ODM)](https://docs.spring.io/spring-ldap/reference/odm.html): default field mapping rules, `@Entry`, `@Id`, `@Attribute`, `@DnAttribute`, and `@Transient`.
+- [Spring LDAP API — Transient](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/odm/annotations/Transient.html): target FIELD, retention RUNTIME, and purpose of excluding fields from LDAP persistence.
+- [Spring LDAP API — Entry](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/odm/annotations/Entry.html): entity class and rule that fields are persisted unless marked Transient.
+- [Spring LDAP — Repositories](https://docs.spring.io/spring-ldap/reference/repositories.html): repositories using ODM-annotated entities.
+- [Spring LDAP API — LdapTemplate](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): object mapping operations and direct LDAP operations.
+- [Spring Data Commons — Transient](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/Transient.html): distinguishing mapping annotations from Java Serialization `transient`.

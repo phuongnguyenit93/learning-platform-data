@@ -1,39 +1,39 @@
-# Tách chi phí sinh câu trả lời, embedding, công cụ và đánh giá
+# Separating Answer Generation, Embedding, Tool, and Evaluation Costs
 
-## 1. Một câu trả lời AI có nhiều nguồn chi phí
+## 1. An AI Answer Has Multiple Cost Sources
 
-Một request Spring AI có thể trông như một lần gọi API từ phía người dùng, nhưng bên trong có thể thực hiện nhiều hoạt động có hóa đơn và tài nguyên riêng:
+A Spring AI request may look like a single API call from the user's perspective, but internally it can execute multiple operations with separate bills and resources:
 
-- Gọi ChatModel một hoặc nhiều lần để lập kế hoạch, gọi tool và tạo câu trả lời.
-- Tạo embedding cho câu hỏi, hoặc cho tài liệu trong một pipeline ingest chạy trước đó.
-- Truy vấn VectorStore, đọc dữ liệu, rerank hoặc lấy tài liệu từ kho lưu trữ.
-- Thực thi tool gọi API nghiệp vụ, dịch vụ bên thứ ba, database hoặc compute.
-- Chạy evaluator, LLM-as-a-judge, fact checker hoặc model đánh giá relevance.
-- Gửi telemetry, lưu trace, metrics, logs và kết quả evaluation.
-- Dùng CPU, RAM, GPU, network, storage và các thành phần hạ tầng dùng chung.
+- Calling `ChatModel` one or more times to plan, invoke tools, and generate the answer.
+- Generating embeddings for the query, or for documents in an earlier ingestion pipeline.
+- Querying the `VectorStore`, reading data, reranking, or retrieving documents from the storage backend.
+- Executing tools that call business APIs, third-party services, databases, or compute.
+- Running evaluators, LLM-as-a-judge, fact checkers, or relevance evaluation models.
+- Sending telemetry, storing traces, metrics, logs, and evaluation results.
+- Consuming CPU, RAM, GPU, network, storage, and shared infrastructure components.
 
-Nếu gộp tất cả thành một con số “giá mỗi câu trả lời”, nhóm khó biết chi phí tăng vì model sinh dài hơn, retrieval tốn hơn, tool retry, evaluator chạy thêm lượt hay hạ tầng bị quá tải.
+If everything is lumped into a single "cost per answer" number, the team will struggle to tell whether costs increased because the model generated longer outputs, retrieval became more expensive, tools retried, the evaluator ran extra passes, or infrastructure was overloaded.
 
-Trong module SPRING_AI_EVALUATION_OBSERVABILITY, việc tách chi phí giúp so sánh prompt, model, retrieval pipeline và tool policy theo cùng dataset. Mỗi thay đổi cần được đánh giá đồng thời về chất lượng, latency và chi phí.
+In the `SPRING_AI_EVALUATION_OBSERVABILITY` module, separating costs helps compare prompts, models, retrieval pipelines, and tool policies against the same dataset. Every change needs to be evaluated simultaneously on quality, latency, and cost.
 
-**Nguyên tắc:** đo theo hoạt động tạo ra chi phí, sau đó phân bổ về request, case, attempt, evaluation run, tenant hoặc phiên bản pipeline. Một request có thể có nhiều lần gọi model; một lần ingest tài liệu có thể phục vụ hàng nghìn request; một lượt đánh giá có thể phát sinh chi phí model độc lập với candidate đang được đánh giá.
+**Principle:** measure by the activity that generates the cost, then allocate to the request, case, attempt, evaluation run, tenant, or pipeline version. A single request may involve multiple model calls; a single document ingestion run may serve thousands of requests; an evaluation pass may incur model costs independent of the candidate being evaluated.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân rã chi phí generation, embedding, retrieval/vector DB, tool, evaluator và telemetry/compute.
-2. Phân biệt chi phí online của một request với chi phí offline của ingest và evaluation.
-3. Tính chi phí token từ usage thực tế và bảng giá có version.
-4. Tính chi phí của tool/API theo số lần gọi và đơn giá của nhà cung cấp.
-5. Phân bổ chi phí dùng chung cho từng case hoặc tenant theo quy tắc minh bạch.
-6. Theo dõi cost per request, cost per successful task, cost per 1,000 cases và cost per tenant.
-7. Kết hợp latency, throughput, token usage và chất lượng để chọn tối ưu.
-8. Thiết lập budget, quota, retry limit và cảnh báo chi phí.
+1. Break down costs across generation, embedding, retrieval/vector DB, tools, evaluators, and telemetry/compute.
+2. Distinguish online per-request costs from offline ingestion and evaluation costs.
+3. Calculate token costs from actual usage and versioned pricing tables.
+4. Calculate tool/API costs based on call counts and provider unit prices.
+5. Allocate shared costs to each case or tenant using transparent rules.
+6. Track cost per request, cost per successful task, cost per 1,000 cases, and cost per tenant.
+7. Combine latency, throughput, token usage, and quality to make optimization choices.
+8. Configure budgets, quotas, retry limits, and cost alerts.
 
-## 2. Bản đồ chi phí trong một pipeline Spring AI
+## 2. Cost Map in a Spring AI Pipeline
 
-Một pipeline RAG có tool và evaluator có thể được phân rã như sau:
+A RAG pipeline with tools and evaluators can be broken down as follows:
 
 ~~~mermaid
 flowchart TD
@@ -61,53 +61,53 @@ flowchart TD
     OBS --> BILL
 ~~~
 
-| Nhóm chi phí | Hoạt động phát sinh | Đơn vị đo thường gặp |
+| Cost group | Cost-generating activity | Common measurement units |
 |---|---|---|
-| Chat generation | Input/output tokens, cached tokens, image/audio tokens, model calls | Token theo loại, request/call |
-| Embedding | Embed query, embed document/chunk | Input tokens, số item, batch |
-| Retrieval/vector DB | Query, read/write, index, storage, replicas | Request, read/write unit, GB/tháng |
-| Reranking | Gọi reranker model hoặc dịch vụ | Pair/document, token, request |
-| Tool/API | Gọi dịch vụ ngoài, compute hoặc database | Call, operation, compute time, data transfer |
-| Evaluation | Judge model, fact-check model, evaluator compute | Judge tokens, số case, CPU/GPU time |
-| Observability | Export, ingest, index và lưu telemetry | Span/log volume, metric series, GB/ngày |
+| Chat generation | Input/output tokens, cached tokens, image/audio tokens, model calls | Tokens by type, request/call |
+| Embedding | Embed query, embed document/chunk | Input tokens, item count, batch |
+| Retrieval/vector DB | Query, read/write, index, storage, replicas | Request, read/write unit, GB/month |
+| Reranking | Calling reranker model or service | Pair/document, token, request |
+| Tool/API | Calling external services, compute, or databases | Call, operation, compute time, data transfer |
+| Evaluation | Judge model, fact-check model, evaluator compute | Judge tokens, case count, CPU/GPU time |
+| Observability | Export, ingest, index, and store telemetry | Span/log volume, metric series, GB/day |
 | Application infrastructure | App, worker, queue, cache, database | CPU/RAM/GPU, node-hour, storage, network |
 
-Không phải mọi dòng đều có hóa đơn theo request. Vector DB, cluster, logging backend và app runtime thường là chi phí dùng chung theo tháng hoặc theo capacity. Phải giữ riêng **chi phí đo trực tiếp** và **chi phí phân bổ**.
+Not every line item is billed per request. Vector DBs, clusters, logging backends, and app runtimes are often shared monthly or capacity-based costs. Keep **directly measured costs** separate from **allocated costs**.
 
-## 3. Chọn đơn vị hạch toán trước khi tính
+## 3. Choose Accounting Units Before Calculating
 
-Một số đơn vị thường được dùng:
+Several units are commonly used:
 
-| Đơn vị | Định nghĩa | Dùng khi |
+| Unit | Definition | When to use |
 |---|---|---|
-| Request | Một HTTP/API request đến ứng dụng | Theo dõi trải nghiệm trực tuyến |
-| Task | Một mục tiêu nghiệp vụ hoàn chỉnh | So sánh chi phí hoàn thành công việc |
-| Attempt | Một lần thử thực hiện task, bao gồm retry | Đo chi phí retry/failure |
-| Model call | Một lần gửi request đến model provider | Tính usage và giá model |
-| Evaluation case | Một tình huống trong dataset | So sánh chi phí kiểm thử |
-| Evaluation run | Một lượt chạy toàn bộ hoặc một phần dataset | Tính ngân sách regression |
-| Tenant/project | Đơn vị khách hàng hoặc sản phẩm | Chargeback/showback |
-| Pipeline version | Tập hợp prompt, model, retriever, tools và evaluator version | So sánh các cấu hình |
+| Request | One HTTP/API request to the application | Tracking online user experience |
+| Task | One complete business objective | Comparing the cost of completing work |
+| Attempt | One try at executing a task, including retries | Measuring retry/failure cost |
+| Model call | One request sent to a model provider | Calculating model usage and price |
+| Evaluation case | One scenario in a dataset | Comparing testing costs |
+| Evaluation run | One execution over all or part of a dataset | Budgeting regression runs |
+| Tenant/project | Customer or product unit | Chargeback/showback |
+| Pipeline version | Set of prompt, model, retriever, tools, and evaluator versions | Comparing configurations |
 
-Không đồng nhất request với model call. Một request có thể có hai lần gọi model do tool loop; một attempt có thể được retry ba lần; một evaluation case có thể chạy nhiều candidate và nhiều judge.
+Do not conflate a request with a model call. One request can have two model calls due to a tool loop; one attempt can be retried three times; one evaluation case can run multiple candidates and multiple judges.
 
-### Định danh cần giữ
+### Identifiers to Retain
 
-Một result ledger nên có tối thiểu:
+A result ledger should include at a minimum:
 
-- runId, caseId, attemptId, requestId.
-- pipelineVersion, promptVersion, modelConfigVersion.
-- datasetVersion, rubricVersion, evaluatorVersion.
-- operationType: chat, embedding, retrieval, tool, judge, telemetry.
-- provider, model, region hoặc deployment alias.
-- usage, unit, unitPrice, currency, priceVersion.
-- startedAt, completedAt, status, traceId nếu có.
+- `runId`, `caseId`, `attemptId`, `requestId`.
+- `pipelineVersion`, `promptVersion`, `modelConfigVersion`.
+- `datasetVersion`, `rubricVersion`, `evaluatorVersion`.
+- `operationType`: `chat`, `embedding`, `retrieval`, `tool`, `judge`, `telemetry`.
+- `provider`, `model`, `region` or deployment alias.
+- `usage`, `unit`, `unitPrice`, `currency`, `priceVersion`.
+- `startedAt`, `completedAt`, `status`, `traceId` if available.
 
-Các ID duy nhất nên lưu trong result store/ledger hoặc trace attributes đã được bảo vệ. Không đưa caseId, requestId, runId có cardinality cao vào labels Prometheus.
+Unique IDs should be stored in the result store/ledger or protected trace attributes. Do not put high-cardinality `caseId`, `requestId`, or `runId` values into Prometheus labels.
 
-## 4. Công thức tổng chi phí
+## 4. Total Cost Formula
 
-Một cách phân rã:
+One way to break it down:
 
 \[
 C_{\mathrm{total}} =
@@ -121,24 +121,24 @@ C_{\mathrm{observability}} +
 C_{\mathrm{infrastructure}}
 \]
 
-Trong đó:
+Where:
 
-- C_generation: mọi ChatModel calls trong request, bao gồm retry và follow-up sau tool.
-- C_embedding: query embeddings và phần document embeddings được phân bổ.
-- C_retrieval: vector DB, document store, search/read/index/storage.
-- C_reranking: model hoặc dịch vụ rerank.
-- C_tools: API, database, compute và dịch vụ ngoài do tool gọi.
-- C_evaluation: judge/fact-check model và compute của evaluator.
-- C_observability: ingest/index/retention telemetry.
-- C_infrastructure: phần compute/network/storage của ứng dụng và các dịch vụ dùng chung.
+- `C_generation`: all `ChatModel` calls in the request, including retries and post-tool follow-ups.
+- `C_embedding`: query embeddings and the allocated portion of document embeddings.
+- `C_retrieval`: vector DB, document store, search/read/index/storage.
+- `C_reranking`: reranking model or service.
+- `C_tools`: external APIs, databases, compute, and services called by tools.
+- `C_evaluation`: judge/fact-check models and evaluator compute.
+- `C_observability`: telemetry ingest/index/retention.
+- `C_infrastructure`: compute/network/storage share of the application and shared services.
 
-Không cộng trùng một khoản. Ví dụ, nếu vector database invoice đã bao gồm storage và query units, không cộng thêm cùng khoản storage từ dashboard nội bộ. Nếu model provider đã tính cached input tokens theo một mức giá riêng, không tính chúng lần nữa như uncached input.
+Do not double-count any item. For example, if the vector database invoice already includes storage and query units, do not add the same storage item again from an internal dashboard. If the model provider already bills cached input tokens at a separate rate, do not count them again as uncached input.
 
-### Hai góc nhìn chi phí
+### Two Cost Perspectives
 
-**Direct cost** lấy từ usage và invoice theo hoạt động cụ thể. **Allocated cost** chia chi phí dùng chung theo quy tắc như số request, token, tenant share, CPU time hoặc dung lượng lưu trữ.
+**Direct cost** comes from usage and invoices for specific activities. **Allocated cost** divides shared costs according to rules such as request count, tokens, tenant share, CPU time, or storage capacity.
 
-Nên báo cáo riêng:
+Report them separately:
 
 \[
 C_{\mathrm{observed}} = \sum C_{\mathrm{direct}}
@@ -148,23 +148,23 @@ C_{\mathrm{observed}} = \sum C_{\mathrm{direct}}
 C_{\mathrm{allocated}} = C_{\mathrm{observed}} + \sum C_{\mathrm{shared\ allocation}}
 \]
 
-Nếu chưa có invoice hoặc pricing source đáng tin cậy, đánh dấu estimated, partial hoặc unknown; không gọi một ước tính chưa đầy đủ là actual cost.
+If no reliable invoice or pricing source is available yet, mark the cost as `estimated`, `partial`, or `unknown`; do not call an incomplete estimate an actual cost.
 
-## 5. Tách chi phí ChatModel generation
+## 5. Separating ChatModel Generation Costs
 
-Đây thường là khoản dễ thấy nhất trong ứng dụng AI, nhưng không chỉ là output token.
+This is usually the most visible item in an AI application, but it is not just output tokens.
 
-Một model call có thể tính theo:
+A model call can be billed based on:
 
-- Input tokens: system/developer instructions, user prompt, retrieved context, tool definitions và lịch sử hội thoại.
-- Output tokens: câu trả lời, reasoning token nếu provider tính phí riêng, hoặc dữ liệu tool-call được sinh ra.
-- Cached input tokens: phần input được provider cache và áp dụng giá riêng.
-- Image/audio/video hoặc modality khác: đơn vị tính có thể khác token văn bản.
-- Model tier, region, batch/priority service và context window.
+- Input tokens: system/developer instructions, user prompt, retrieved context, tool definitions, and conversation history.
+- Output tokens: the answer, reasoning tokens if billed separately by the provider, or generated tool-call payloads.
+- Cached input tokens: the portion of input cached by the provider and billed at a separate rate.
+- Image/audio/video or other modalities: billing units may differ from text tokens.
+- Model tier, region, batch/priority service, and context window.
 
-### Công thức token
+### Token Formula
 
-Nếu bảng giá niêm yết theo một triệu token:
+If the price list is quoted per one million tokens:
 
 \[
 C_{\mathrm{generation}} =
@@ -176,26 +176,26 @@ T_{\mathrm{cached},i}P_{\mathrm{cached},i}
 }{1{,}000{,}000}
 \]
 
-Trong công thức trên, `T_input` là số input tokens chưa được tính vào cached input; `T_cached` là cached tokens được billing tách riêng. Nếu provider báo tổng input đã bao gồm cached tokens, hãy trừ phần cached trước khi áp dụng công thức để tránh tính hai lần. Đơn giá phải dùng đúng loại token và đúng model/version/region.
+In the formula above, `T_input` is the number of input tokens not counted toward cached input; `T_cached` is cached tokens billed separately. If a provider reports total input already including cached tokens, subtract the cached portion before applying the formula to avoid double counting. Unit prices must match the exact token type and the exact model/version/region.
 
-Nếu provider tính theo đơn vị khác (ví dụ image, audio minute, request hoặc character), dùng công thức theo đơn vị billing của provider thay vì quy đổi tùy ý sang text token.
+If a provider bills by another unit (for example, image, audio minute, request, or character), use a formula based on the provider's billing unit instead of arbitrarily converting to text tokens.
 
-### Mỗi model call phải là một dòng usage
+### Every Model Call Must Be a Usage Entry
 
-Ví dụ một request có:
+For example, suppose a request has:
 
-1. Model call đầu để quyết định có cần tool.
-2. Tool trả dữ liệu.
-3. Model call thứ hai để tạo câu trả lời cuối.
-4. Một retry model call vì timeout.
+1. First model call to decide whether a tool is needed.
+2. Tool returns data.
+3. Second model call to generate the final answer.
+4. One retry model call due to a timeout.
 
-Tổng generation cost là tổng usage của cả bốn calls, kể cả call thất bại nếu provider đã tính phí. Không chỉ tính call cuối trả câu trả lời thành công.
+The total generation cost is the sum of usage across all four calls, including failed calls if the provider billed for them. Do not count only the final call that returned a successful answer.
 
-## 6. Đọc usage từ Spring AI và provider
+## 6. Reading Usage from Spring AI and Providers
 
-Spring AI có thể cung cấp usage metadata trong response của ChatModel. Với API/version cụ thể, response metadata có thể expose prompt/input tokens, generation/output tokens và total tokens. Tên method/type có thể khác theo version và provider adapter.
+Spring AI can provide usage metadata in the `ChatModel` response. Depending on the specific API/version, response metadata may expose prompt/input tokens, generation/output tokens, and total tokens. Method/type names may vary by version and provider adapter.
 
-Ví dụ minh họa cách tiếp cận:
+Illustrative example of the approach:
 
 ~~~java
 ChatResponse response = chatModel.call(prompt);
@@ -210,30 +210,30 @@ if (usage != null) {
 }
 ~~~
 
-Đây là ví dụ khái niệm; hãy xác nhận import, kiểu số và API usage của Spring AI release đang dùng. Một số provider không trả đầy đủ usage, đặc biệt với streaming hoặc khi adapter chưa chuyển tiếp usage metadata. Khi thiếu dữ liệu, ghi null/unknown và điều tra provider options; không suy token chính xác từ độ dài ký tự.
+This is a conceptual example; verify the imports, numeric types, and usage API of the Spring AI release you are using. Some providers do not return complete usage, especially with streaming or when an adapter does not yet forward usage metadata. When data is missing, record `null`/`unknown` and investigate provider options; do not infer exact token counts from character length.
 
-### Ba nguồn dữ liệu cần đối chiếu
+### Three Data Sources to Reconcile
 
-| Nguồn | Giá trị | Mức tin cậy |
+| Source | Value | Reliability |
 |---|---|---|
-| Response usage metadata | Usage theo từng model call | Tốt để liên kết với request nếu provider trả đủ |
-| Provider usage/billing API | Tổng usage được provider ghi nhận | Đối chiếu invoice và usage ledger |
-| Invoice/billing export | Số tiền thực bị tính | Nguồn đối soát tài chính |
+| Response usage metadata | Usage per individual model call | Good for linking to requests if the provider returns complete data |
+| Provider usage/billing API | Total usage recorded by the provider | Reconciling invoices and usage ledger |
+| Invoice/billing export | Actual amount charged | Financial reconciliation source of truth |
 
-Usage metadata là số đo của request; invoice là số liệu billing cuối cùng. Chúng có thể lệch do rounding, cache, retries, minimum charges, thời gian tổng hợp hoặc các hoạt động ngoài application.
+Usage metadata is a request-level measurement; the invoice is the final billing figure. They can differ due to rounding, caching, retries, minimum charges, aggregation windows, or activities outside the application.
 
-## 7. Tách chi phí embedding khỏi chi phí sinh câu trả lời
+## 7. Separating Embedding Costs from Answer Generation Costs
 
-Embedding là hoạt động biến văn bản thành vector. Trong RAG, có ít nhất hai loại embedding:
+Embedding is the operation of converting text into vectors. In RAG, there are at least two types of embedding:
 
-1. **Document embedding:** tạo vector cho tài liệu/chunk khi ingest hoặc re-index.
-2. **Query embedding:** tạo vector cho câu hỏi khi người dùng tìm kiếm.
+1. **Document embedding:** creating vectors for documents/chunks during ingestion or re-indexing.
+2. **Query embedding:** creating a vector for the user's question during search.
 
-Hai loại có thời điểm và cách phân bổ chi phí khác nhau.
+The two types differ in timing and cost allocation.
 
-### Document embedding: chi phí offline
+### Document Embedding: Offline Cost
 
-Ví dụ pipeline:
+Example pipeline:
 
 ~~~text
 Document source
@@ -243,20 +243,20 @@ Document source
   -> vector index write
 ~~~
 
-Chi phí ingest thường gồm:
+Ingestion costs typically include:
 
-- Token hoặc item dùng để embed tất cả chunks.
-- Số batch/request đến embedding provider.
-- Chi phí parse/OCR nếu có.
-- Compute của worker và queue.
+- Tokens or items used to embed all chunks.
+- Number of batches/requests sent to the embedding provider.
+- Parsing/OCR costs if applicable.
+- Worker and queue compute.
 - Vector DB write/index/storage.
-- Re-embedding khi đổi model, chunking hoặc dữ liệu.
+- Re-embedding when changing models, chunking, or source data.
 
-Nếu ingest 100.000 chunks, không nên cộng toàn bộ chi phí đó vào mỗi request truy vấn. Hãy giữ ingestion ledger riêng, rồi phân bổ theo kỳ, tenant, tài liệu hoặc số lượt truy cập nếu business cần unit economics.
+If you ingest 100,000 chunks, you should not add that entire cost to every query request. Keep a separate ingestion ledger, then allocate it by period, tenant, document, or access count if the business needs unit economics.
 
-### Query embedding: chi phí online
+### Query Embedding: Online Cost
 
-Mỗi câu hỏi RAG có thể tạo một embedding cho query. Chi phí này thường nhỏ hơn generation nhưng tăng theo số query, retries, multi-query retrieval hoặc sub-question decomposition.
+Each RAG question can generate one query embedding. This cost is usually smaller than generation, but it grows with query volume, retries, multi-query retrieval, or sub-question decomposition.
 
 \[
 C_{\mathrm{embedding}} =
@@ -264,72 +264,72 @@ C_{\mathrm{embedding}} =
 + C_{\mathrm{document\ ingest\ allocation}}
 \]
 
-Nếu embedding provider tính theo item hoặc request, thay phần token bằng đơn vị billable tương ứng.
+If the embedding provider bills per item or per request, replace the token term with the corresponding billable unit.
 
-### Không tính embedding hai lần
+### Do Not Double-Count Embeddings
 
-Document embedding đã được ghi nhận trong pipeline ingest. Khi request chỉ truy vấn vector store, chỉ tính query embedding và retrieval cost của request. Phần document ingestion có thể được phân bổ như shared cost, nhưng phải có quy tắc và kỳ phân bổ rõ ràng.
+Document embedding is already recorded in the ingestion pipeline. When a request only queries the vector store, count only the request's query embedding and retrieval cost. Document ingestion can be allocated as a shared cost, but there must be an explicit allocation rule and period.
 
-## 8. Tách chi phí VectorStore và retrieval
+## 8. Separating VectorStore and Retrieval Costs
 
-VectorStore không đồng nghĩa với embedding provider. Một query có thể phát sinh chi phí database dù embedding được tính ở provider khác.
+`VectorStore` is not synonymous with the embedding provider. A query can incur database costs even when embeddings are billed by a different provider.
 
-Các khoản có thể có:
+Possible cost items include:
 
-- Query/search request.
-- Read units hoặc compute units.
-- Index/write/upsert/delete.
-- Storage của vectors, metadata và payload.
-- Replicas, backup, snapshots và retention.
+- Query/search requests.
+- Read units or compute units.
+- Index/write/upsert/delete operations.
+- Storage of vectors, metadata, and payloads.
+- Replicas, backups, snapshots, and retention.
 - Network/data transfer.
-- Dedicated cluster/node hoặc serverless capacity.
+- Dedicated cluster/node or serverless capacity.
 
-### Retrieval cost per request
+### Retrieval Cost per Request
 
-Ví dụ một request có:
+For example, suppose a request has:
 
-1. Một query embedding.
-2. Một vector similarity search.
-3. Một metadata fetch cho top-k chunks.
-4. Một rerank call.
+1. One query embedding.
+2. One vector similarity search.
+3. One metadata fetch for top-k chunks.
+4. One rerank call.
 
-Hãy ghi riêng từng operation. Nếu hệ thống dùng hybrid search, có thể có cả vector query và keyword search. Nếu dùng multi-query retrieval, một request có thể phát sinh nhiều query.
+Record each operation separately. If the system uses hybrid search, there may be both vector queries and keyword searches. If using multi-query retrieval, a single request may generate multiple queries.
 
-### Phân bổ storage
+### Storage Allocation
 
-Vector storage là shared cost. Có thể phân bổ theo:
+Vector storage is a shared cost. It can be allocated by:
 
-- Bytes/vector hoặc số vectors của tenant.
-- Số document/chunk được tenant sở hữu.
-- Số query hoặc read units.
-- Tỷ lệ sử dụng compute/capacity.
+- Bytes/vectors or number of vectors per tenant.
+- Number of documents/chunks owned by the tenant.
+- Number of queries or read units.
+- Compute/capacity utilization share.
 
-Không phân bổ chỉ theo request count nếu một tenant lưu hàng triệu vectors còn tenant khác lưu vài nghìn, trừ khi đây là quy tắc giá sản phẩm đã công bố.
+Do not allocate solely by request count if one tenant stores millions of vectors while another stores only a few thousand, unless that is a published product pricing rule.
 
-## 9. Tách chi phí reranking
+## 9. Separating Reranking Costs
 
-Reranking thường nhận câu hỏi và danh sách documents/chunks để sắp xếp lại theo relevance. Đây có thể là:
+Reranking typically takes a question and a list of documents/chunks and reorders them by relevance. This can be:
 
-- Một API reranker tính theo số query-document pairs.
-- Một ChatModel được dùng để chấm điểm relevance.
-- Một model chuyên biệt tính theo token hoặc request.
-- Một thuật toán nội bộ chạy CPU/GPU, không có hóa đơn API nhưng tiêu thụ compute.
+- A reranker API billed per query-document pair.
+- A `ChatModel` used to score relevance.
+- A specialized model billed per token or per request.
+- An internal algorithm running on CPU/GPU that has no API bill but consumes compute.
 
-Ghi rerankerProvider, rerankerModel, số candidate đầu vào, số kết quả giữ lại, usage và latency. Không gộp rerank vào embedding hay generation chỉ vì tất cả đều liên quan đến retrieval.
+Record `rerankerProvider`, `rerankerModel`, number of input candidates, number of retained results, usage, and latency. Do not merge reranking into embedding or generation simply because all of them relate to retrieval.
 
-Một thay đổi từ top-k 5 lên top-k 20 có thể làm rerank tốn hơn, context dài hơn và generation input token tăng. Đánh giá cả ba khoản khi điều chỉnh retrieval.
+Changing top-k from 5 to 20 can make reranking more expensive, lengthen the context, and increase generation input tokens. Evaluate all three cost items when tuning retrieval.
 
-## 10. Tách chi phí tool và API bên ngoài
+## 10. Separating Tool and External API Costs
 
-Model tool calling và tool execution là hai hoạt động khác nhau:
+Model tool calling and tool execution are two different activities:
 
-- Model có thể phát sinh token để chọn tool, tạo tên tool và arguments.
-- Ứng dụng thực thi tool, có thể gọi API/database/compute tính phí.
-- Sau tool result, model có thể được gọi lại và phát sinh thêm token.
+- The model may consume tokens to choose a tool and generate the tool name and arguments.
+- The application executes the tool, which may call billable APIs/databases/compute.
+- After receiving the tool result, the model may be called again and consume more tokens.
 
-Không cộng tiền thực thi tool vào model token cost. Cũng không bỏ qua model token cost chỉ vì request được gọi là tool call.
+Do not add tool execution fees to model token costs. Nor should you ignore model token costs just because a request is categorized as a tool call.
 
-### Công thức tool cost
+### Tool Cost Formula
 
 \[
 C_{\mathrm{tools}} =
@@ -341,51 +341,51 @@ C_{\mathrm{data},j}
 \right)
 \]
 
-Tùy nhà cung cấp, một tool call có thể được tính theo request, record, transaction, compute seconds, GB transfer hoặc tier subscription.
+Depending on the vendor, a tool call may be billed per request, record, transaction, compute second, GB transferred, or subscription tier.
 
-### Tool cost cần theo dõi
+### Tool Costs to Track
 
-| Thuộc tính | Ví dụ |
+| Attribute | Example |
 |---|---|
-| Tool name/version | get_order_status, inventory.lookup.v2 |
-| Operation | read, search, calculate |
-| Calls | số lần thực thi, kể cả retry |
-| Status | success, timeout, denied, error |
-| Duration | thời gian tool thực thi |
+| Tool name/version | `get_order_status`, `inventory.lookup.v2` |
+| Operation | `read`, `search`, `calculate` |
+| Calls | execution count, including retries |
+| Status | `success`, `timeout`, `denied`, `error` |
+| Duration | tool execution time |
 | Billable units | request count, records, compute time |
-| Unit price | giá theo hợp đồng/API tier |
-| External request ID | ID để đối soát provider nếu được phép |
+| Unit price | contract/API tier price |
+| External request ID | ID for provider reconciliation if permitted |
 
-Không lưu raw arguments/result có PII hoặc secret chỉ để tính chi phí. Phần lớn báo cáo cần tool name, operation class, status, duration và billable units đã chuẩn hóa.
+Do not store raw arguments/results containing PII or secrets solely for cost accounting. Most reports need only the tool name, operation class, status, duration, and normalized billable units.
 
-### Retry và side effects
+### Retries and Side Effects
 
-Retry một tool read-only có thể làm tăng API cost và latency. Retry một tool ghi dữ liệu có thể tạo side effect lặp lại nếu thiếu idempotency key. Phải tính cả các attempt bị lỗi nếu provider tính phí; lưu idempotency và retry policy để giải thích chênh lệch.
-## 11. Tách chi phí evaluation và LLM-as-a-judge
+Retrying a read-only tool can increase API cost and latency. Retrying a write tool can cause duplicate side effects if an idempotency key is missing. Failed attempts must still be counted if the provider charges for them; store idempotency and retry policies to explain discrepancies.
+## 11. Separating Evaluation and LLM-as-a-Judge Costs
 
-Evaluation là một pipeline riêng, có thể tiêu thụ model và compute ngay cả khi ứng dụng candidate chỉ được gọi một lần.
+Evaluation is a separate pipeline that can consume model and compute resources even when the candidate application is called only once.
 
-Một evaluation run có thể gồm:
+An evaluation run may include:
 
-- Chạy candidate application trên mỗi case.
-- Gọi model để sinh câu trả lời.
-- Gọi model judge để chấm relevance, groundedness hoặc style.
-- Gọi model fact-check để kiểm tra từng claim.
-- Gọi embedding model để tính semantic similarity hoặc tìm evidence.
-- Chạy deterministic evaluator bằng code.
-- Chạy nhiều judge hoặc nhiều lượt adjudication khi kết quả bất đồng.
+- Running the candidate application on each case.
+- Calling a model to generate the answer.
+- Calling a judge model to score relevance, groundedness, or style.
+- Calling a fact-check model to verify each claim.
+- Calling an embedding model to compute semantic similarity or find evidence.
+- Running deterministic code-based evaluators.
+- Running multiple judges or multiple adjudication passes when scores disagree.
 
-Phải phân biệt **candidate cost** và **evaluation cost**:
+You must distinguish **candidate cost** from **evaluation cost**:
 
-| Loại | Bao gồm | Dùng để trả lời |
+| Type | Includes | Used to answer |
 |---|---|---|
-| Candidate cost | Generation, query embedding, retrieval, tool | Tốn bao nhiêu để hệ thống thực hiện task? |
-| Evaluation cost | Judge model, fact-check model, evaluation embeddings, evaluator compute | Tốn bao nhiêu để đo chất lượng candidate? |
-| End-to-end experiment cost | Candidate + evaluation + shared run overhead | Tốn bao nhiêu để hoàn thành một thí nghiệm? |
+| Candidate cost | Generation, query embedding, retrieval, tools | How much does it cost the system to perform the task? |
+| Evaluation cost | Judge model, fact-check model, evaluation embeddings, evaluator compute | How much does it cost to measure candidate quality? |
+| End-to-end experiment cost | Candidate + evaluation + shared run overhead | How much does it cost to complete an experiment? |
 
-Không gán judge token vào token usage của candidate. Nếu so sánh prompt A và B, judge cost phải được báo riêng; nếu không, một candidate có thể bị coi là đắt hơn chỉ vì evaluator gọi thêm một model.
+Do not attribute judge tokens to candidate token usage. When comparing prompts A and B, judge cost must be reported separately; otherwise, one candidate could appear more expensive merely because the evaluator invoked an extra model.
 
-### Công thức evaluation cost
+### Evaluation Cost Formula
 
 \[
 C_{\mathrm{evaluation}} =
@@ -395,36 +395,36 @@ C_{\mathrm{evaluation\ embedding}} +
 C_{\mathrm{deterministic\ compute}}
 \]
 
-Deterministic evaluator có thể không tạo model API bill, nhưng vẫn dùng CPU, memory và thời gian worker. Nếu dùng LLM-as-a-judge, ghi model/version, rubric version, input/output usage, số lượt judge và retries.
+Deterministic evaluators may not generate a model API bill, but they still consume CPU, memory, and worker time. When using LLM-as-a-judge, record the model/version, rubric version, input/output usage, number of judge passes, and retries.
 
-### Một case có thể bị đánh giá nhiều lần
+### A Case Can Be Evaluated Multiple Times
 
-Ví dụ:
+For example:
 
-1. Judge relevance.
-2. Judge factual correctness.
-3. Fact-check từng claim.
-4. Adjudicator xử lý trường hợp hai judge bất đồng.
+1. Relevance judge.
+2. Factual correctness judge.
+3. Claim-by-claim fact-checker.
+4. Adjudicator handling cases where two judges disagree.
 
-Đây là bốn hoạt động có thể phát sinh bốn lần model call. Có thể giảm chi phí bằng cách gộp tiêu chí vào một prompt judge nếu độ tin cậy vẫn đạt yêu cầu, hoặc dùng deterministic checks cho các điều kiện có thể xác minh bằng code.
+These are four activities that can generate four model calls. You can reduce costs by combining criteria into a single judge prompt if reliability remains acceptable, or by using deterministic checks for conditions verifiable in code.
 
-Không dùng một điểm judge duy nhất làm bằng chứng cho mọi tiêu chí. Tối ưu chi phí evaluator phải giữ rubric, calibration, inter-rater agreement và hard gates.
+Do not use a single judge score as evidence for every criterion. Optimizing evaluator costs must preserve rubrics, calibration, inter-rater agreement, and hard gates.
 
-## 12. Chi phí evaluation theo dataset và run
+## 12. Evaluation Costs by Dataset and Run
 
-Khi chạy regression trên dataset, số case không phải yếu tố duy nhất quyết định ngân sách.
+When running regression tests on a dataset, case count is not the only factor determining budget.
 
-Các biến ảnh hưởng:
+Impacting variables include:
 
-- Số lượng case và số candidate/prompt/model cần so sánh.
-- Số attempt mỗi case do retry hoặc flaky provider.
-- Số model calls trong mỗi attempt.
-- Số judge và fact-check calls.
-- Kích thước context/reference gửi vào evaluator.
-- Số embedding operations.
-- Tỷ lệ case được chọn để human review/adjudication.
+- Number of cases and number of candidates/prompts/models being compared.
+- Number of attempts per case due to retries or flaky providers.
+- Number of model calls per attempt.
+- Number of judge and fact-check calls.
+- Size of context/reference passed to the evaluator.
+- Number of embedding operations.
+- Percentage of cases selected for human review/adjudication.
 
-Ước tính sơ bộ:
+Rough estimate:
 
 \[
 C_{\mathrm{run}} \approx
@@ -437,71 +437,71 @@ C_{\mathrm{judge/case}}
 + C_{\mathrm{shared}}
 \]
 
-Đây là mô hình ngân sách, không phải số tiền invoice. Dùng distribution thực tế của usage để dự báo tốt hơn; không chỉ nhân average nếu một số case có tool loop/context rất lớn.
+This is a budget model, not an invoice amount. Use the actual usage distribution for better forecasting; do not simply multiply the average if some cases have very large tool loops or contexts.
 
-### Chạy thử một mẫu trước khi chạy toàn bộ
+### Run a Pilot Sample Before a Full Run
 
-Trước khi chạy 10.000 cases:
+Before running 10,000 cases:
 
-1. Chọn một tập pilot đại diện gồm case thường, case dài, RAG, tool, lỗi và boundary.
-2. Đo usage và cost theo từng operation.
-3. Tính median, p90/p95 và max usage/cost mỗi case.
-4. Ước lượng tổng run theo phân bố case type.
-5. Đặt budget cap và concurrency phù hợp.
-6. Chạy batch nhỏ, so actual usage với dự báo rồi mới mở rộng.
+1. Select a representative pilot set including normal cases, long cases, RAG, tools, errors, and boundaries.
+2. Measure usage and cost per operation.
+3. Calculate median, p90/p95, and max usage/cost per case.
+4. Estimate the total run cost based on the distribution of case types.
+5. Set appropriate budget caps and concurrency.
+6. Run a small batch, compare actual usage against the forecast, and only then scale up.
 
-Case khó hoặc có context lớn có thể tạo cost tail dài. Chỉ dùng average để lập budget dễ đánh giá thấp chi phí thực.
+Hard cases or large contexts can create a long cost tail. Budgeting solely on the average easily underestimates actual costs.
 
-## 13. Chi phí telemetry và hạ tầng quan sát
+## 13. Telemetry and Observability Infrastructure Costs
 
-Observability giúp tìm nguyên nhân suy giảm chất lượng, nhưng cũng có chi phí:
+Observability helps pinpoint causes of quality degradation, but it also has costs:
 
-- Trace ingest, indexing, storage và retention.
-- Log ingest, parsing, indexing và archive.
-- Metrics storage, cardinality và query compute.
-- Network transfer giữa app, Collector và backend.
-- Collector CPU/memory, queue và replicas.
+- Trace ingest, indexing, storage, and retention.
+- Log ingest, parsing, indexing, and archiving.
+- Metrics storage, cardinality, and query compute.
+- Network transfer between the app, Collector, and backend.
+- Collector CPU/memory, queues, and replicas.
 - Dashboard/query workloads.
 
-Sampling trace giảm số spans được gửi, nhưng không thay thế redaction hoặc retention policy. Một trace được giữ vẫn có thể chứa payload lớn và nhạy cảm.
+Trace sampling reduces the number of spans sent, but it does not replace redaction or retention policies. A retained trace can still contain large and sensitive payloads.
 
-### Chi phí do cardinality
+### Cardinality-Driven Costs
 
-Metric label có giá trị duy nhất như requestId, caseId, userId hoặc raw prompt có thể tạo hàng triệu time series. Điều này làm tăng memory, index size, ingest và query cost.
+Metric labels with unique values such as `requestId`, `caseId`, `userId`, or raw prompts can create millions of time series. This increases memory, index size, ingest, and query costs.
 
-Dùng low-cardinality dimensions như:
+Use low-cardinality dimensions such as:
 
-- application/service.
-- environment/region.
-- model/provider alias đã chuẩn hóa.
-- operation type.
-- task type.
-- outcome/status class.
+- `application`/`service`.
+- `environment`/`region`.
+- Normalized `model`/`provider` alias.
+- `operation` type.
+- `task` type.
+- `outcome`/`status` class.
 
-Giữ requestId, caseId, runId và traceId trong trace/result store có phân quyền, không làm metric labels.
+Keep `requestId`, `caseId`, `runId`, and `traceId` in an access-controlled trace/result store, not as metric labels.
 
-### Tối ưu trace volume có chủ đích
+### Intentional Trace Volume Optimization
 
-- Sampling theo môi trường và risk.
-- Tail sampling để ưu tiên lỗi/chậm nếu kiến trúc routing hỗ trợ.
-- Filter attributes không cần thiết trước export.
-- Không capture raw prompt/completion mặc định.
-- Giới hạn retention theo nhu cầu điều tra và chính sách dữ liệu.
-- Theo dõi dropped spans và exporter queue để không hiểu nhầm backend trống là hệ thống không lỗi.
+- Sample by environment and risk.
+- Use tail sampling to prioritize errors/slow requests if the routing architecture supports it.
+- Filter unnecessary attributes before export.
+- Do not capture raw prompts/completions by default.
+- Limit retention based on investigation needs and data policies.
+- Monitor dropped spans and the exporter queue so an empty backend is not mistaken for a healthy system.
 
-## 14. Ví dụ tính chi phí một request
+## 14. Request Cost Calculation Example
 
-Giả sử một request RAG có một query embedding, một lần vector search, hai ChatModel calls do tool loop và một lượt judge. Các đơn giá sau **hoàn toàn giả định để minh họa phép tính**, không phải bảng giá của nhà cung cấp:
+Suppose a RAG request has one query embedding, one vector search, two `ChatModel` calls due to a tool loop, and one judge pass. The following unit prices are **purely hypothetical to illustrate the calculation**, not actual provider pricing:
 
-| Hoạt động | Usage | Đơn giá giả định |
+| Activity | Usage | Hypothetical unit price |
 |---|---:|---:|
-| Chat input | 2.500 tokens | 2,00 USD / 1 triệu tokens |
-| Chat output | 500 tokens | 8,00 USD / 1 triệu tokens |
-| Query embedding | 40 tokens | 0,10 USD / 1 triệu tokens |
-| Judge input | 1.500 tokens | 1,00 USD / 1 triệu tokens |
-| Judge output | 200 tokens | 4,00 USD / 1 triệu tokens |
-| Vector search | 1 query | Chưa có đơn giá |
-| Tool API | 1 call | Chưa có đơn giá |
+| Chat input | 2,500 tokens | 2.00 USD / 1 million tokens |
+| Chat output | 500 tokens | 8.00 USD / 1 million tokens |
+| Query embedding | 40 tokens | 0.10 USD / 1 million tokens |
+| Judge input | 1,500 tokens | 1.00 USD / 1 million tokens |
+| Judge output | 200 tokens | 4.00 USD / 1 million tokens |
+| Vector search | 1 query | Unit price unavailable |
+| Tool API | 1 call | Unit price unavailable |
 
 Generation:
 
@@ -527,30 +527,30 @@ C_{\mathrm{judge}} =
 = \$0.0023
 \]
 
-Tổng phần model có thể tính:
+Total calculable model portion:
 
 \[
 C_{\mathrm{known}} = 0.009 + 0.000004 + 0.0023
 = \$0.011304
 \]
 
-Con số trên **chưa phải total request cost** vì chưa có đơn giá vector DB, tool API, document-ingest allocation, observability và infrastructure. Hãy báo cáo là known model cost/partial cost, không đổi nhãn thành total.
+The figure above is **not yet the total request cost** because unit prices for the vector DB, tool API, document-ingest allocation, observability, and infrastructure are missing. Report it as known model cost/partial cost; do not relabel it as total.
 
-Nếu model call đầu và follow-up có usage khác nhau, tính từng call riêng rồi cộng; bảng trên đã gộp tổng usage chat để đơn giản hóa ví dụ.
+If the initial model call and the follow-up have different usage, calculate each call separately and sum them; the table above combines total chat usage to simplify the example.
 
-## 15. Phân bổ chi phí document ingestion
+## 15. Allocating Document Ingestion Costs
 
-Document embedding thường xảy ra trước request. Để tính unit economics, tổ chức có thể phân bổ chi phí ingest theo một kỳ hoặc vòng đời tài liệu.
+Document embedding usually occurs before requests arrive. To calculate unit economics, an organization can allocate ingestion costs over a time period or document lifecycle.
 
-Ví dụ:
+For example:
 
-- Tổng ingest cost của một tập tài liệu: 120 USD.
-- Có 60.000 query trong kỳ phân bổ.
-- Phần ingest cost phân bổ trung bình: 120 / 60.000 = 0,002 USD/query.
+- Total ingestion cost for a document set: 120 USD.
+- Number of queries during the allocation period: 60,000.
+- Average allocated ingestion cost: 120 / 60,000 = 0.002 USD/query.
 
-Đây chỉ là quy tắc phân bổ minh họa. Nó không có nghĩa mỗi query đã phát sinh một lần embedding tài liệu. Nếu query volume thấp hoặc tài liệu được sử dụng lâu dài, có thể chọn kỳ phân bổ theo tháng/quý hoặc theo tenant.
+This is only an illustrative allocation rule. It does not mean each query triggered a document embedding operation. If query volume is low or documents are used long-term, you can choose a monthly/quarterly allocation period or allocate per tenant.
 
-Một cách khác là phân bổ theo số chunk được tenant sở hữu:
+Another approach is allocating by the number of chunks owned by each tenant:
 
 \[
 C_{\mathrm{tenant\ ingest}} =
@@ -559,13 +559,13 @@ C_{\mathrm{total\ ingest}}
 \frac{\mathrm{tenant\ chunks}}{\mathrm{all\ chunks}}
 \]
 
-Quy tắc phải được ghi trong cost ledger để có thể giải thích và đối soát. Khi re-index do thay embedding model hoặc chunk size, ghi một ingestion event/version mới; không ghi đè chi phí lịch sử.
+The rule must be recorded in the cost ledger so it can be explained and reconciled. When re-indexing due to an embedding model or chunk size change, record a new ingestion event/version; do not overwrite historical costs.
 
-## 16. Cost ledger: lưu một dòng cho mỗi hoạt động billable
+## 16. Cost Ledger: Record One Row per Billable Activity
 
-Không nên chỉ lưu một trường totalCost trên request. Một ledger chi tiết cho phép truy vết từ số tiền về usage và bảng giá.
+You should not store only a single `totalCost` field on the request. A granular ledger allows tracing from monetary amounts back to usage and price tables.
 
-Ví dụ schema:
+Example schema:
 
 ~~~yaml
 costEvent:
@@ -594,45 +594,45 @@ costEvent:
   traceId: 4bf92f3577b34da6a3ce929d0e0e4736
 ~~~
 
-Đây là schema minh họa, không phải format billing chuẩn của Spring AI. amount.status nên phân biệt actual, estimated, partial và unknown. Không ghi credentials hoặc raw prompt trong cost ledger.
+This is an illustrative schema, not a standard Spring AI billing format. `amount.status` should distinguish `actual`, `estimated`, `partial`, and `unknown`. Do not store credentials or raw prompts in the cost ledger.
 
-### Các trường nên có cho mọi operation
+### Fields Recommended for Every Operation
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| eventId | ID duy nhất của cost event |
-| operationType | generation, embedding, retrieval, tool, judge, telemetry |
-| owner IDs | request/task/attempt/run/tenant |
-| provider/resource | provider, model, vector DB, tool hoặc service |
-| usage + unit | Số lượng và đơn vị billing |
-| unitPrice + currency | Đơn giá và tiền tệ |
-| priceVersion | Phiên bản bảng giá/hợp đồng |
-| amount + status | Số tiền và mức độ xác thực |
-| timestamp | Thời điểm phát sinh |
-| source | response usage, provider API, invoice hoặc allocation rule |
+| `eventId` | Unique ID of the cost event |
+| `operationType` | `generation`, `embedding`, `retrieval`, `tool`, `judge`, `telemetry` |
+| `owner IDs` | `request`/`task`/`attempt`/`run`/`tenant` |
+| `provider`/`resource` | provider, model, vector DB, tool, or service |
+| `usage` + `unit` | Quantity and billing unit |
+| `unitPrice` + `currency` | Unit price and currency |
+| `priceVersion` | Price list/contract version |
+| `amount` + `status` | Monetary amount and verification status |
+| `timestamp` | Time of occurrence |
+| `source` | response usage, provider API, invoice, or allocation rule |
 
-Nếu provider invoice tổng hợp theo ngày hoặc theo project thay vì request, có thể cần reconciliation job để ghép tổng usage/invoice với cost events. Đừng tạo cảm giác precision theo request khi nguồn chỉ có số tổng theo ngày.
+If a provider invoice aggregates daily or by project rather than by request, a reconciliation job may be needed to match total usage/invoices with cost events. Do not create the illusion of per-request precision when the source only provides daily totals.
 
-## 17. Phân bổ cost về request, case, run và tenant
+## 17. Attributing Costs to Requests, Cases, Runs, and Tenants
 
-Một hoạt động có thể thuộc trực tiếp một request, nhưng chi phí dùng chung phải phân bổ.
+An activity can belong directly to a request, whereas shared costs must be allocated.
 
-| Cost event | Cách gắn |
+| Cost event | Attribution method |
 |---|---|
 | Chat generation | Request ID + model call ID |
 | Query embedding | Request ID + embedding operation ID |
 | Document embedding | Ingestion run + document/index version |
 | Vector DB query | Request ID + operation count/units |
-| Vector DB storage | Tenant/index share theo kỳ |
+| Vector DB storage | Tenant/index share per period |
 | Tool API | Request ID + tool execution ID |
 | Judge call | Evaluation run + case + judge attempt |
-| Evaluator compute | Evaluation run hoặc case theo worker time |
-| Observability storage | Service/environment share, hoặc trace/log volume |
-| App infrastructure | Service/tenant share theo CPU, memory, request hoặc capacity |
+| Evaluator compute | Evaluation run or case by worker time |
+| Observability storage | Service/environment share, or trace/log volume |
+| App infrastructure | Service/tenant share by CPU, memory, request, or capacity |
 
-### Cost per successful task
+### Cost per Successful Task
 
-Chỉ chia tổng chi phí cho số request thành công có thể che giấu chi phí retry và thất bại. Nên theo dõi:
+Dividing total cost only by successful requests can hide retry and failure costs. Track:
 
 \[
 \mathrm{Cost\ per\ successful\ task} =
@@ -640,15 +640,15 @@ Chỉ chia tổng chi phí cho số request thành công có thể che giấu ch
 {\mathrm{Number\ of\ successful\ tasks}}
 \]
 
-Ví dụ, 100 attempts có 80 task thành công và tổng cost 12 USD:
+For example, 100 attempts yield 80 successful tasks with a total cost of 12 USD:
 
 \[
 12 / 80 = \$0.15 \text{ per successful task}
 \]
 
-Đây là unit economics theo kết quả cuối. Đồng thời báo cost per attempt và failure rate để thấy phần lãng phí.
+This measures outcome-based unit economics. Also report cost per attempt and failure rate to expose wasted spend.
 
-### Cost per 1,000 evaluation cases
+### Cost per 1,000 Evaluation Cases
 
 \[
 \mathrm{Cost/1{,}000\ cases} =
@@ -656,237 +656,237 @@ Ví dụ, 100 attempts có 80 task thành công và tổng cost 12 USD:
 {\mathrm{Cases\ evaluated}} \times 1000
 \]
 
-Khi so sánh run, giữ nguyên cách tính candidate/evaluator/shared allocation và ghi số case thực sự hoàn thành. Không so một run đã judge toàn bộ cases với run mới chỉ chạy candidate mà không ghi khác biệt.
+When comparing runs, keep the candidate/evaluator/shared allocation calculation consistent and record the number of cases actually completed. Do not compare a run where all cases were judged against a run that only executed the candidate without noting the difference.
 
-## 18. Kết hợp chi phí với latency và throughput
+## 18. Combining Cost with Latency and Throughput
 
-Chi phí thấp không tự động có nghĩa hệ thống hiệu quả. Một model rẻ hơn nhưng chậm gấp ba hoặc làm tăng retry có thể làm cost per successful task cao hơn.
+Low cost does not automatically mean an efficient system. A cheaper model that is three times slower or causes more retries can end up with a higher cost per successful task.
 
-Các số đo cần đi cùng:
+Measurements that belong together:
 
-| Chỉ số | Câu hỏi |
+| Metric | Question |
 |---|---|
-| Cost per request | Một request trung bình tốn bao nhiêu? |
-| Cost per successful task | Chi phí để hoàn thành đúng một task là bao nhiêu? |
-| p50/p95/p99 latency | Người dùng chờ bao lâu và tail latency ra sao? |
-| Time to first token (TTFT) | Streaming bắt đầu trả nội dung nhanh đến đâu? |
-| Inter-token latency | Khoảng cách giữa các token có ổn định không? |
-| Throughput | Hệ thống xử lý được bao nhiêu request/token mỗi giây? |
-| Retry rate | Bao nhiêu operation phải thử lại? |
-| Error rate | Bao nhiêu request/model/tool operation thất bại? |
-| Quality score/hard gates | Câu trả lời có đúng và hành vi tool có an toàn không? |
+| Cost per request | How much does an average request cost? |
+| Cost per successful task | What is the cost to complete one task properly? |
+| p50/p95/p99 latency | How long do users wait and what is the tail latency? |
+| Time to first token (TTFT) | How fast does streaming begin returning content? |
+| Inter-token latency | Is the spacing between tokens stable? |
+| Throughput | How many requests/tokens per second can the system process? |
+| Retry rate | How many operations had to be retried? |
+| Error rate | How many request/model/tool operations failed? |
+| Quality score/hard gates | Is the answer accurate and is tool behavior safe? |
 
-### Không cộng p95 của từng span để ra p95 end-to-end
+### Do Not Sum Individual Span p95s to Get End-to-End p95
 
-Latency các span có thể lồng nhau hoặc chạy song song. p95 của retrieval cộng p95 của model không bằng p95 của request. Đo end-to-end latency trực tiếp ở request; dùng trace waterfall để giải thích thành phần chậm.
+Span latencies can be nested or run in parallel. The p95 of retrieval plus the p95 of the model does not equal the p95 of the request. Measure end-to-end latency directly at the request level; use trace waterfalls to explain slow components.
 
-### Throughput và concurrency
+### Throughput and Concurrency
 
-Concurrency cao có thể tăng throughput đến một ngưỡng, sau đó queueing, rate limits và provider throttling làm latency tăng. Thử nghiệm cần ghi concurrency, request mix, warm/cold cache, model/provider quota và tỷ lệ lỗi. So sánh hai model ở tải khác nhau không tạo kết luận công bằng.
+Higher concurrency can increase throughput up to a threshold, after which queueing, rate limits, and provider throttling drive latency up. Experiments should record concurrency, request mix, warm/cold cache state, model/provider quotas, and error rates. Comparing two models under different loads does not yield a fair conclusion.
 
-## 19. Đo cost/quality frontier thay vì chọn model chỉ theo giá
+## 19. Measuring the Cost/Quality Frontier Instead of Picking Models by Price Alone
 
-Khi so sánh hai cấu hình, ghi cùng một dataset và rubric:
+When comparing two configurations, evaluate on the same dataset and rubric:
 
 | Candidate | Quality pass rate | Cost/success | p95 latency | Hard gates |
 |---|---:|---:|---:|---|
 | Model A + prompt A | 96% | 0.12 USD | 1.8 s | Pass |
-| Model B + prompt B | 92% | 0.07 USD | 1.2 s | Có 1 vi phạm |
+| Model B + prompt B | 92% | 0.07 USD | 1.2 s | 1 violation |
 | Model C + RAG tuned | 97% | 0.10 USD | 1.6 s | Pass |
 
-Các số trong bảng là ví dụ giả định. Candidate B rẻ hơn và nhanh hơn nhưng có hard-gate violation, do đó không thể coi là thay thế tương đương. Candidate C có thể là lựa chọn tốt hơn nếu rubric, sample size và confidence phù hợp.
+The numbers in the table are hypothetical examples. Candidate B is cheaper and faster, yet it has a hard-gate violation and therefore cannot be considered an equivalent replacement. Candidate C may be the better choice if the rubric, sample size, and confidence are appropriate.
 
-Một cấu hình nằm trên cost/quality frontier khi không có cấu hình khác vừa rẻ hơn vừa đạt chất lượng bằng hoặc cao hơn trong điều kiện tải tương đương. Cần đưa latency và hard gates vào quyết định, không chỉ quality average.
+A configuration lies on the cost/quality frontier when no other configuration is both cheaper and achieves equal or higher quality under comparable load conditions. Include latency and hard gates in the decision, not just average quality.
 
-## 20. Theo dõi cost metrics mà không tạo cardinality cao
+## 20. Tracking Cost Metrics Without High Cardinality
 
-Có thể export các metric tổng hợp như:
+Aggregate metrics can be exported such as:
 
-- ai_cost_usd_total — tổng cost đã chuẩn hóa theo USD và loại operation.
-- ai_tokens_total — token usage theo provider/model/token type.
-- ai_model_calls_total — số model calls theo operation/status.
-- ai_tool_calls_total — số tool calls theo tool/status.
-- ai_evaluation_cases_total — số case theo outcome/dataset family.
-- ai_request_duration_seconds — latency theo operation.
+- `ai_cost_usd_total` — total cost normalized to USD and operation type.
+- `ai_tokens_total` — token usage by provider/model/token type.
+- `ai_model_calls_total` — model call count by operation/status.
+- `ai_tool_calls_total` — tool call count by tool/status.
+- `ai_evaluation_cases_total` — case count by outcome/dataset family.
+- `ai_request_duration_seconds` — latency by operation.
 
-Đây là tên metric gợi ý do ứng dụng tự thiết kế, không phải metric mặc định Spring AI. Cần định nghĩa đơn vị, counter/gauge/histogram semantics, currency conversion và reset behavior.
+These are suggested application-designed metric names, not default Spring AI metrics. Define units, counter/gauge/histogram semantics, currency conversion, and reset behavior.
 
-### Labels phù hợp
+### Appropriate Labels
 
-| Nên dùng | Tránh dùng |
+| Use | Avoid |
 |---|---|
-| service, environment, region | raw requestId |
-| provider, normalized model alias | raw prompt/completion |
-| operationType | caseId duy nhất |
-| outcome/status class | userId/customerId |
-| taskType/category có tập giá trị hữu hạn | external request ID không giới hạn |
-| pipelineVersion theo release hữu hạn | arbitrary tool arguments |
+| `service`, `environment`, `region` | raw `requestId` |
+| `provider`, normalized model alias | raw prompt/completion |
+| `operationType` | unique `caseId` |
+| `outcome`/`status` class | `userId`/`customerId` |
+| bounded-set `taskType`/`category` | unbounded external request ID |
+| finite-release `pipelineVersion` | arbitrary tool arguments |
 
-Đừng dùng amount làm label; cost amount là value của metric hoặc ledger event. Với nhiều currency, ghi currency thành dimension có tập giá trị hữu hạn và quy đổi trong cost ledger/reporting layer theo FX source/time.
-## 21. Tối ưu generation cost mà không làm giảm chất lượng
+Do not use `amount` as a label; the cost amount is the value of a metric or ledger event. With multiple currencies, record `currency` as a bounded dimension and convert in the cost ledger/reporting layer using an FX source/timestamp.
+## 21. Optimizing Generation Costs Without Degrading Quality
 
-Các cách thường dùng:
+Common approaches:
 
-### Giảm input tokens
+### Reduce Input Tokens
 
-- Loại lịch sử hội thoại không còn liên quan.
-- Rút gọn system/developer instructions nhưng giữ nguyên hard constraints.
-- Chỉ đưa retrieved chunks có relevance đủ cao vào context.
-- Loại trùng lặp giữa các chunks và metadata.
-- Giữ tool schema tối thiểu, rõ ràng và chỉ cung cấp tool cần thiết.
-- Dùng prompt template có cấu trúc để tránh gửi lại nội dung dư thừa.
+- Drop conversation history that is no longer relevant.
+- Trim system/developer instructions while keeping hard constraints intact.
+- Include only retrieved chunks with sufficiently high relevance in the context.
+- Deduplicate overlapping chunks and metadata.
+- Keep tool schemas minimal, clear, and supply only necessary tools.
+- Use structured prompt templates to avoid resending redundant content.
 
-Không cắt context chỉ để giảm token nếu bằng chứng cần thiết bị loại. Đo factual correctness, groundedness và retrieval recall trên dataset trước/sau.
+Do not cut context solely to save tokens if essential evidence is removed. Measure factual correctness, groundedness, and retrieval recall on the dataset before and after.
 
-### Giảm output tokens
+### Reduce Output Tokens
 
-- Đặt output token budget phù hợp task.
-- Yêu cầu format có giới hạn, ví dụ câu trả lời ngắn hoặc JSON schema.
-- Không yêu cầu model lặp lại toàn bộ retrieved context.
-- Dừng generation khi đã đạt mục tiêu, nếu provider/API hỗ trợ và semantics phù hợp.
+- Set an output token budget tailored to the task.
+- Request a bounded format, such as a concise answer or JSON schema.
+- Do not ask the model to repeat the entire retrieved context.
+- Stop generation once the goal is reached, if the provider/API supports it and semantics allow.
 
-Output quá ngắn có thể làm câu trả lời thiếu điều kiện hoặc bằng chứng. Theo dõi cả completeness và unsupported claims.
+Output that is too short can omit conditions or supporting evidence. Monitor both completeness and unsupported claims.
 
-### Chọn model theo loại tác vụ
+### Choose Models by Task Type
 
-- Dùng model nhỏ cho classification, routing hoặc extraction đơn giản nếu chất lượng đủ.
-- Dùng model mạnh hơn cho reasoning phức tạp hoặc case rủi ro cao.
-- Route sang model khác khi confidence thấp hoặc task cần độ chính xác cao.
-- Giữ cùng rubric và test set để so sánh model routing.
+- Use smaller models for simple classification, routing, or extraction if quality is sufficient.
+- Use stronger models for complex reasoning or high-risk cases.
+- Route to another model when confidence is low or the task requires high precision.
+- Keep the same rubric and test set to compare model routing.
 
-Model rẻ hơn chưa chắc rẻ hơn trên mỗi task thành công nếu phải retry hoặc sửa câu trả lời nhiều lần.
+A cheaper model is not necessarily cheaper per successful task if it requires multiple retries or answer corrections.
 
-## 22. Tối ưu embedding và retrieval
+## 22. Optimizing Embedding and Retrieval
 
-Embedding cost và retrieval quality phụ thuộc số chunks, kích thước chunks, query strategy và tần suất re-index.
+Embedding cost and retrieval quality depend on chunk count, chunk size, query strategy, and re-indexing frequency.
 
-Các hướng tối ưu:
+Optimization directions:
 
-- Batch document embedding để giảm overhead request và tận dụng batch pricing nếu provider hỗ trợ.
-- Deduplicate tài liệu/chunks trước khi embed.
-- Chỉ re-embed documents thay đổi hoặc khi model/index version cần đổi.
-- Chọn chunk size/overlap dựa trên recall, relevance và context budget.
-- Cache query embeddings cho các truy vấn lặp lại nếu freshness và privacy cho phép.
-- Giảm multi-query expansion khi không cải thiện retrieval.
-- Dùng metadata filters để giới hạn search space.
-- Đo top-k và reranking cost đồng thời với groundedness.
+- Batch document embeddings to reduce request overhead and take advantage of batch pricing if the provider supports it.
+- Deduplicate documents/chunks before embedding.
+- Re-embed only changed documents or when model/index versions require updating.
+- Choose chunk size/overlap based on recall, relevance, and context budget.
+- Cache query embeddings for repeated queries if freshness and privacy allow.
+- Reduce multi-query expansion when it does not improve retrieval.
+- Use metadata filters to narrow the search space.
+- Measure top-k and reranking costs alongside groundedness.
 
-### Không tối ưu bằng cách giảm top-k một cách mù quáng
+### Do Not Optimize by Blindly Lowering Top-k
 
-Top-k thấp có thể giảm vector read, rerank candidates và input tokens. Nhưng nếu bỏ mất evidence quan trọng, evaluator sẽ phát hiện factual correctness hoặc answer completeness giảm.
+A lower top-k can reduce vector reads, rerank candidates, and input tokens. However, if critical evidence is dropped, evaluators will detect declines in factual correctness or answer completeness.
 
-Thử các cấu hình k trên cùng dataset và ghi:
+Test different `k` configurations on the same dataset and record:
 
-| Cấu hình | Retrieval recall | Input tokens | Cost/task | Quality pass |
+| Configuration | Retrieval recall | Input tokens | Cost/task | Quality pass |
 |---|---:|---:|---:|---:|
-| k=5 | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế |
-| k=10 | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế |
-| k=20 | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế |
+| k=5 | Actual measured | Actual measured | Actual measured | Actual measured |
+| k=10 | Actual measured | Actual measured | Actual measured | Actual measured |
+| k=20 | Actual measured | Actual measured | Actual measured | Actual measured |
 
-Không điền số liệu ước đoán vào bảng benchmark. Lưu index version, chunking strategy, embedding model và filter để tái lập.
+Do not populate benchmark tables with guessed figures. Save the index version, chunking strategy, embedding model, and filters for reproducibility.
 
-## 23. Tối ưu tool calling
+## 23. Optimizing Tool Calling
 
-Tool loop có thể làm tăng cả model calls lẫn API calls. Một số hướng:
+Tool loops can increase both model calls and API calls. Some approaches:
 
-- Giảm số tool definitions hiển thị cho model bằng routing theo task.
-- Dùng schema ngắn và mô tả rõ input/output.
-- Gộp các truy vấn read-only có thể thực hiện an toàn thành một tool operation.
-- Chạy song song các tool độc lập khi semantics cho phép.
-- Cache kết quả read-only có TTL phù hợp.
-- Chặn tool calls lặp lại không có tiến triển.
-- Giới hạn số vòng tool và tổng thời gian tool.
-- Dùng timeout, circuit breaker và idempotency cho operation có side effect.
+- Reduce the number of tool definitions exposed to the model using task-based routing.
+- Use concise schemas with clear input/output descriptions.
+- Combine read-only queries that can be safely executed together into a single tool operation.
+- Run independent tools in parallel when semantics permit.
+- Cache read-only results with an appropriate TTL.
+- Block repeated tool calls that make no progress.
+- Cap the number of tool rounds and total tool execution time.
+- Use timeouts, circuit breakers, and idempotency for operations with side effects.
 
-Gộp tool không được làm mất authorization boundary, auditability hoặc validation. Một tool lớn có quyền rộng có thể tiết kiệm một model round-trip nhưng làm tăng rủi ro bảo mật và chi phí sai sót.
+Combining tools must not weaken authorization boundaries, auditability, or validation. A broad-privilege mega-tool might save one model round-trip while increasing security risk and error cost.
 
-### Theo dõi tool efficiency
+### Tracking Tool Efficiency
 
-Các chỉ số hữu ích:
+Useful metrics:
 
 - Tool calls per successful task.
 - Tool retry rate.
 - Tool timeout/error rate.
 - Tool latency p50/p95.
 - Billable units per operation.
-- Tỷ lệ tool result thực sự được dùng trong câu trả lời cuối.
+- Percentage of tool results actually used in the final answer.
 
-Tool được gọi nhưng kết quả không được dùng có thể chỉ ra prompt/tool selection kém. Đừng chỉ tối ưu số call; hãy đánh giá độ đúng của quyết định tool.
+Tools being called without their results being used can point to poor prompt/tool selection. Do not optimize call count alone; evaluate the correctness of tool decisions.
 
-## 24. Tối ưu evaluator nhưng giữ chất lượng phép đo
+## 24. Optimizing Evaluators While Preserving Measurement Quality
 
-Evaluation cũng cần được quản lý như một hệ thống có budget.
+Evaluation also needs to be managed as a budgeted system.
 
-Các lựa chọn:
+Options:
 
-- Dùng deterministic checks cho schema, required fields, policy gates và tool authorization.
-- Dùng judge model cho tiêu chí cần hiểu ngữ nghĩa.
-- Chỉ fact-check claims có rủi ro hoặc được rubric yêu cầu.
-- Gộp tiêu chí vào một judge call nếu độ tin cậy đã được kiểm chứng.
-- Chạy adjudication cho trường hợp bất đồng hoặc gần ngưỡng.
-- Dùng stratified sampling cho human review, giữ nguyên hard-gate cases.
-- Cache kết quả evaluator chỉ khi input, rubric, judge model và evaluator version giống hệt.
+- Use deterministic checks for schemas, required fields, policy gates, and tool authorization.
+- Use judge models for criteria requiring semantic understanding.
+- Fact-check only high-risk claims or those required by the rubric.
+- Combine criteria into one judge call if reliability has been validated.
+- Run adjudication for disagreements or borderline cases.
+- Use stratified sampling for human review, keeping hard-gate cases intact.
+- Cache evaluator results only when the input, rubric, judge model, and evaluator version match identically.
 
-### Cẩn thận với cache evaluator
+### Be Careful with Evaluator Caching
 
-Nếu prompt candidate, output, retrieved evidence hoặc rubric thay đổi, kết quả cũ không còn hợp lệ. Cache key phải bao gồm các version liên quan. Không tái sử dụng điểm judge của một output cho candidate khác.
+If the candidate prompt, output, retrieved evidence, or rubric changes, previous results are no longer valid. The cache key must include all relevant versions. Never reuse a judge score from one output for a different candidate.
 
-Một evaluator rẻ nhưng bias theo model family hoặc rubric không ổn định có thể làm quyết định release sai. Đo calibration và agreement trên tập human-labeled trước khi mở rộng.
+A cheap evaluator biased toward a model family or using an unstable rubric can lead to wrong release decisions. Measure calibration and agreement on a human-labeled set before scaling up.
 
-## 25. Cache: tiết kiệm cost và latency có điều kiện
+## 25. Caching: Conditional Cost and Latency Savings
 
-Cache có thể áp dụng cho:
+Caching can be applied to:
 
-| Cache | Có thể tiết kiệm | Điều kiện cần kiểm soát |
+| Cache | Can save | Conditions to control |
 |---|---|---|
-| Exact response cache | Model generation | Cùng input/context/tenant/policy và dữ liệu còn fresh |
-| Query embedding cache | Embedding calls | Cùng normalization, model và embedding version |
-| Retrieval cache | Vector DB query | Index version, metadata filter, ACL và freshness |
+| Exact response cache | Model generation | Identical input/context/tenant/policy and fresh data |
+| Query embedding cache | Embedding calls | Identical normalization, model, and embedding version |
+| Retrieval cache | Vector DB queries | Index version, metadata filter, ACL, and freshness |
 | Tool result cache | API/database calls | Read-only semantics, TTL, authorization |
-| Prompt prefix cache | Input token cost tùy provider | Prefix phải đúng điều kiện cache của provider |
-| Evaluation cache | Judge calls | Cùng output, rubric, judge/evaluator version |
+| Prompt prefix cache | Input token cost depending on provider | Prefix must meet the provider's caching conditions |
+| Evaluation cache | Judge calls | Identical output, rubric, judge/evaluator version |
 
-Cache hit có thể giảm latency và billable units, nhưng cache key thiếu tenant/ACL có thể trả nhầm dữ liệu. Cache stale có thể làm câu trả lời sai hoặc dùng trạng thái nghiệp vụ cũ. Đưa cache hit/miss và stale rate vào benchmark.
+Cache hits can reduce latency and billable units, but a cache key missing tenant/ACL info can leak the wrong data. Stale caches can produce wrong answers or rely on outdated business state. Include cache hit/miss and stale rates in benchmarks.
 
-## 26. Batch, concurrency và retry
+## 26. Batching, Concurrency, and Retries
 
-### Batch
+### Batching
 
-Batching phù hợp với document embedding, evaluation cases và tác vụ offline. Batch có thể giảm overhead và tăng throughput, nhưng làm tăng thời gian chờ của từng item nếu batch phải đợi đủ kích thước.
+Batching fits document embeddings, evaluation cases, and offline workloads. Batching can reduce overhead and increase throughput, but it increases per-item wait time if batches must wait to fill up.
 
-Đo:
+Measure:
 
 - Batch size.
 - Batch wait time.
-- Throughput items/tokens per second.
+- Throughput in items/tokens per second.
 - Error/retry rate.
 - Cost per item.
 
 ### Concurrency
 
-Concurrency giúp tận dụng quota và compute nhưng có thể gây queueing hoặc rate limit. Tìm mức concurrency đạt throughput tốt mà vẫn giữ latency/error SLO.
+Concurrency helps utilize quotas and compute, yet it can trigger queueing or rate limits. Find the concurrency level that achieves strong throughput while maintaining latency/error SLOs.
 
-### Retry
+### Retries
 
-Retry chỉ nên dùng cho lỗi có thể phục hồi và cần backoff/jitter, maximum attempts và deadline tổng. Retry một request đã được provider tính phí vẫn làm cost tăng.
+Retries should only be used for recoverable errors and require backoff/jitter, maximum attempts, and an overall deadline. Retrying a request already billed by the provider still increases costs.
 
-Không retry lỗi validation, authorization hoặc tool side effect không idempotent như thể đó là lỗi mạng. Lưu attempt count và reason để tính cost per successful task.
+Do not retry validation errors, authorization failures, or non-idempotent tool side effects as though they were network errors. Store attempt counts and reasons to calculate cost per successful task.
 
-## 27. Budget và guardrails cho production
+## 27. Production Budgets and Guardrails
 
-Một hệ thống cost-aware cần giới hạn cả cấp request lẫn cấp tenant/run:
+A cost-aware system needs limits at both the request level and the tenant/run level:
 
-- Max input/output tokens cho từng task type.
-- Max model calls và max tool rounds mỗi request.
-- Max retry attempts và tổng deadline.
+- Max input/output tokens per task type.
+- Max model calls and max tool rounds per request.
+- Max retry attempts and total deadline.
 - Max retrieved chunks/context budget.
-- Max evaluator calls cho mỗi case/run.
-- Quota theo tenant, API key hoặc project.
-- Budget theo ngày/tháng và alert theo ngưỡng.
-- Circuit breaker khi provider có lỗi hoặc cost vượt ngưỡng.
-- Fallback model hoặc graceful degradation có kiểm tra chất lượng.
+- Max evaluator calls per case/run.
+- Quotas per tenant, API key, or project.
+- Daily/monthly budgets and threshold alerts.
+- Circuit breakers when providers error out or costs exceed thresholds.
+- Fallback models or quality-verified graceful degradation.
 
-### Ví dụ policy giới hạn
+### Example Limit Policy
 
 ~~~yaml
 aiBudget:
@@ -905,145 +905,145 @@ aiBudget:
     alertThresholdPercent: 80
 ~~~
 
-Đây là ví dụ cấu hình ứng dụng, không phải property chuẩn Spring AI. Giá trị phải dựa trên task risk, provider limits, product tier và SLO.
+This is an example application configuration, not standard Spring AI properties. Values should reflect task risk, provider limits, product tiers, and SLOs.
 
-### Budget vượt ngưỡng thì làm gì?
+### What to Do When a Budget Exceeds Its Threshold?
 
-Quy định hành vi trước:
+Define the behavior in advance:
 
-1. Chặn request mới của tenant khi vượt hard limit nếu hợp đồng/product policy yêu cầu.
-2. Cho phép task ưu tiên cao qua quota riêng nếu đã được cấp.
-3. Giảm concurrency hoặc chuyển sang fallback model đã được đánh giá.
-4. Trả response degraded/clear error thay vì tiếp tục tool/model loop vô hạn.
-5. Giữ audit event và cost ledger để giải thích quyết định.
+1. Block new requests from the tenant upon hitting a hard limit if required by contract/product policy.
+2. Allow high-priority tasks through a dedicated quota if granted.
+3. Reduce concurrency or switch to an evaluated fallback model.
+4. Return a degraded response or clear error rather than continuing an infinite tool/model loop.
+5. Retain audit events and cost ledger entries to explain the decision.
 
-Không âm thầm đổi model hoặc bỏ bước fact-check trong một task rủi ro cao chỉ để giảm hóa đơn.
+Do not silently swap models or skip fact-checking on a high-risk task just to lower the bill.
 
-## 28. Dashboard cost và performance
+## 28. Cost and Performance Dashboards
 
-Một dashboard vận hành hữu ích nên chia thành các góc nhìn:
+A useful operational dashboard should be organized into these views:
 
-| Panel | Metric/measure | Mục đích |
+| Panel | Metric/measure | Purpose |
 |---|---|---|
-| Cost overview | Cost by operation/provider/model | Xác định nhóm chi phí tăng |
-| Unit economics | Cost/request, cost/successful task | Theo dõi hiệu quả sản phẩm |
-| Token usage | Input/output/cached tokens | Phát hiện prompt/context phình to |
-| Embedding | Query/document tokens, batch count | Tách online query khỏi offline ingest |
-| Tool | Calls, billable units, retry, latency | Phát hiện tool loop và API đắt |
-| Evaluation | Judge tokens, cost/case, run cost | Lập ngân sách regression |
-| Latency | p50/p95/p99 per operation và end-to-end | Xác định tail latency |
-| Quality | Pass rate, factual correctness, hard gates | Không đánh đổi chất lượng âm thầm |
-| Reliability | Error, timeout, retry, queue | Giải thích cost spike và latency |
+| Cost overview | Cost by operation/provider/model | Identify growing cost groups |
+| Unit economics | Cost/request, cost/successful task | Track product efficiency |
+| Token usage | Input/output/cached tokens | Detect prompt/context bloat |
+| Embedding | Query/document tokens, batch count | Separate online queries from offline ingestion |
+| Tool | Calls, billable units, retries, latency | Detect tool loops and expensive APIs |
+| Evaluation | Judge tokens, cost/case, run cost | Budget regression runs |
+| Latency | p50/p95/p99 per operation and end-to-end | Identify tail latency |
+| Quality | Pass rate, factual correctness, hard gates | Avoid silently trading off quality |
+| Reliability | Errors, timeouts, retries, queues | Explain cost spikes and latency |
 
-### Drill-down nên theo thứ tự
+### Recommended Drill-Down Order
 
-1. Chọn environment và time range.
-2. Chọn service/pipeline version.
-3. Chọn operation type/provider/model alias.
-4. Xem aggregate cost/usage và latency.
-5. Mở result ledger theo request/run/case để xem hoạt động chi tiết.
-6. Mở trace nếu trace đã được sample và lưu.
+1. Select environment and time range.
+2. Select service/pipeline version.
+3. Select operation type/provider/model alias.
+4. Inspect aggregate cost/usage and latency.
+5. Open the result ledger by request/run/case to see detailed operations.
+6. Open the trace if traces have been sampled and stored.
 
-Metrics dashboard không cần chứa mọi request ID. Dùng ledger/trace để drill-down chi tiết, bảo đảm RBAC và privacy.
+Metrics dashboards do not need every request ID. Use the ledger/traces for detailed drill-downs while preserving RBAC and privacy.
 
-## 29. Quy trình benchmark cost-performance
+## 29. Cost-Performance Benchmarking Process
 
-Khi thay prompt, model, embedding model, top-k, reranker hoặc tool policy, chạy một benchmark có thể tái lập:
+When changing prompts, models, embedding models, top-k, rerankers, or tool policies, run a reproducible benchmark:
 
-1. Khóa dataset, rubric và evaluation version.
-2. Ghi candidate config: prompt, model, retriever, index, tools và cache policy.
-3. Chọn request mix đại diện: simple, long context, RAG, tool, boundary, failure.
-4. Cố định concurrency, region, quota và warm/cold cache conditions.
-5. Thu usage từng model call, embedding operation, vector query, tool call và judge.
-6. Thu end-to-end latency, per-operation latency, throughput, retry và error.
-7. Chấm quality và hard gates bằng cùng evaluator/human calibration.
-8. Tính direct cost, allocated cost, cost per successful task và cost per 1,000 cases.
-9. So sánh confidence/variance, không chỉ average.
-10. Đưa candidate lên cost/quality/latency frontier và quyết định theo SLO.
+1. Lock the dataset, rubric, and evaluation version.
+2. Record candidate config: prompt, model, retriever, index, tools, and cache policy.
+3. Select a representative request mix: simple, long context, RAG, tools, boundary, failure.
+4. Fix concurrency, region, quota, and warm/cold cache conditions.
+5. Collect usage for each model call, embedding operation, vector query, tool call, and judge.
+6. Collect end-to-end latency, per-operation latency, throughput, retries, and errors.
+7. Score quality and hard gates using the same evaluator/human calibration.
+8. Compute direct cost, allocated cost, cost per successful task, and cost per 1,000 cases.
+9. Compare confidence/variance, not just averages.
+10. Plot candidates on the cost/quality/latency frontier and decide according to SLOs.
 
-### Báo cáo so sánh cần giữ
+### Comparison Report Fields to Retain
 
-| Nhóm | Trường |
+| Group | Fields |
 |---|---|
-| Reproducibility | datasetVersion, rubricVersion, candidateVersion |
-| Model | provider, model, region, pricingVersion |
+| Reproducibility | `datasetVersion`, `rubricVersion`, `candidateVersion` |
+| Model | `provider`, `model`, `region`, `pricingVersion` |
 | Usage | input/output/cached tokens, embedding units, tool calls |
 | Cost | generation, embedding, retrieval, tools, evaluator, infra |
 | Performance | p50/p95/p99, TTFT, throughput, retry/error |
 | Quality | relevance, factual correctness, groundedness, hard gates |
-| Confidence | sample size, variance, CI hoặc human review notes |
+| Confidence | sample size, variance, CI, or human review notes |
 
-Nếu giá provider thay đổi, lưu pricing version để so sánh lịch sử theo giá lúc chạy. Có thể tính thêm normalized cost theo bảng giá hiện tại để so hiệu quả kỹ thuật, nhưng phải giữ cả actual billed cost.
+If provider pricing changes, save the pricing version to compare historical runs at the prices active when they ran. You can also compute normalized cost using the current price list to compare technical efficiency, but retain the actual billed cost.
 
-## 30. Bài thực hành: phân rã cost cho một evaluation run RAG
+## 30. Practice Exercise: Breaking Down Costs for a RAG Evaluation Run
 
-Giả sử một run có 200 cases, hai candidate prompt/model, RAG và một tool read-only. Mỗi candidate được judge bằng một LLM-as-a-judge; một số case có retry.
+Suppose a run has 200 cases, two candidate prompts/models, RAG, and one read-only tool. Each candidate is evaluated by an LLM-as-a-judge; some cases experience retries.
 
-Thực hiện:
+Steps:
 
-1. Tạo cost ledger event riêng cho mỗi ChatModel call, query embedding, vector query, tool execution và judge call.
-2. Ghi riêng document ingestion cost và version của vector index.
-3. Thu usage input/output/cached tokens từ provider response metadata.
-4. Đối chiếu tổng usage với provider billing export khi có thể.
-5. Ghi billable units của vector DB và tool API.
-6. Tính evaluator cost riêng với candidate cost.
-7. Phân bổ ingestion, storage và observability theo quy tắc đã công bố.
-8. Tính cost per attempt, cost per successful task và cost per 1,000 cases.
-9. Thu p95 end-to-end latency, tool latency, retrieval latency và retry rate.
-10. Chấm relevance, factual correctness và hard gates.
-11. So sánh hai candidate trên cùng dataset/rubric/concurrency.
-12. Xác định candidate nào đạt quality gate với chi phí và latency phù hợp.
+1. Create separate cost ledger events for every `ChatModel` call, query embedding, vector query, tool execution, and judge call.
+2. Record document ingestion cost and vector index version separately.
+3. Collect input/output/cached token usage from provider response metadata.
+4. Reconcile total usage with provider billing exports whenever possible.
+5. Record billable units for the vector DB and tool APIs.
+6. Calculate evaluator cost separately from candidate cost.
+7. Allocate ingestion, storage, and observability according to published rules.
+8. Compute cost per attempt, cost per successful task, and cost per 1,000 cases.
+9. Collect p95 end-to-end latency, tool latency, retrieval latency, and retry rate.
+10. Score relevance, factual correctness, and hard gates.
+11. Compare the two candidates on the same dataset/rubric/concurrency.
+12. Determine which candidate meets the quality gate with acceptable cost and latency.
 
-### Câu hỏi tự kiểm
+### Self-Check Questions
 
-**Câu 1:** Một request RAG có hai model calls vì tool loop. Generation cost tính một hay hai lần?
+**Question 1:** A RAG request has two model calls due to a tool loop. Is generation cost counted once or twice?
 
-Tính từng model call theo usage thực tế rồi cộng; tool execution cost được ghi ở nhóm riêng.
+Calculate each model call from its actual usage and sum them; tool execution cost is recorded in its own group.
 
-**Câu 2:** Document embeddings đã tạo tuần trước. Request hôm nay chỉ query vector store. Có tính lại toàn bộ document embedding cost không?
+**Question 2:** Document embeddings were created last week. Today's request only queries the vector store. Do we recount the entire document embedding cost?
 
-Không. Chỉ tính query embedding và retrieval cost trực tiếp; document ingestion được lưu riêng hoặc phân bổ theo quy tắc.
+No. Count only direct query embedding and retrieval costs; document ingestion is stored separately or allocated by rule.
 
-**Câu 3:** Judge model tiêu thụ 2.000 input tokens. Có cộng vào candidate model token usage không?
+**Question 3:** The judge model consumes 2,000 input tokens. Should that be added to candidate model token usage?
 
-Không. Đây là evaluation cost; báo riêng và có thể cộng vào tổng experiment cost.
+No. That is an evaluation cost; report it separately and optionally include it in total experiment cost.
 
-**Câu 4:** Một candidate có cost/request thấp hơn nhưng factual correctness thấp hơn và hard gate fail. Có nên chọn không?
+**Question 4:** A candidate has lower cost/request, but lower factual correctness and fails a hard gate. Should it be chosen?
 
-Không thể coi là tương đương. Candidate phải đạt quality/hard-gate requirements trước khi tối ưu cost.
+It cannot be treated as equivalent. A candidate must meet quality/hard-gate requirements before optimizing for cost.
 
-**Câu 5:** Vì sao retry cần được tính vào cost per successful task?
+**Question 5:** Why must retries be included in cost per successful task?
 
-Retry tạo thêm model/tool usage và có thể bị tính phí; bỏ qua nó sẽ đánh giá thấp chi phí hoàn thành task.
+Retries generate additional model/tool usage and can be billed; omitting them underestimates the true cost of completing a task.
 
-## 31. Checklist trước khi công bố cost-performance
+## 31. Pre-Publication Cost-Performance Checklist
 
-- [ ] Đã phân rã generation, embedding, retrieval, reranking, tools, evaluation, telemetry và infrastructure.
-- [ ] Tách document ingestion cost khỏi online query cost.
-- [ ] Ghi usage theo từng model call, bao gồm retry và follow-up sau tool.
-- [ ] Cached tokens được tính đúng loại giá và không double-count.
-- [ ] Usage metadata được đối chiếu với provider usage/billing khi có thể.
-- [ ] Bảng giá có currency, unit, region, model/version và effective date.
-- [ ] Unknown/partial/estimated được gắn nhãn rõ ràng.
-- [ ] Tool API cost tách khỏi model tool-call token cost.
-- [ ] Judge/fact-check cost tách khỏi candidate cost.
-- [ ] Shared storage/infra/observability có quy tắc phân bổ.
-- [ ] Không cộng trùng khoản đã nằm trong invoice.
-- [ ] Cost per successful task tính cả failed/retried attempts trong numerator.
-- [ ] Latency, throughput, error, retry và quality được xem cùng cost.
-- [ ] Hard gates và factual correctness không bị hy sinh để giảm giá.
-- [ ] Metrics labels có cardinality thấp; chi tiết request nằm trong ledger/result store.
-- [ ] Budget, quota, max model/tool rounds và retry limits được định nghĩa.
-- [ ] Cache key bảo đảm tenant/ACL/freshness và version correctness.
-- [ ] Benchmark giữ dataset, rubric, concurrency và candidate version có thể tái lập.
+- [ ] Generation, embedding, retrieval, reranking, tools, evaluation, telemetry, and infrastructure are broken down.
+- [ ] Document ingestion costs are separated from online query costs.
+- [ ] Usage is recorded per model call, including retries and post-tool follow-ups.
+- [ ] Cached tokens are priced at the correct tier and not double-counted.
+- [ ] Usage metadata is reconciled against provider usage/billing when possible.
+- [ ] Price lists include currency, unit, region, model/version, and effective date.
+- [ ] Unknown/partial/estimated values are clearly labeled.
+- [ ] Tool API costs are separated from model tool-call token costs.
+- [ ] Judge/fact-check costs are separated from candidate costs.
+- [ ] Shared storage/infra/observability have defined allocation rules.
+- [ ] Items already on an invoice are not double-counted.
+- [ ] Cost per successful task includes failed/retried attempts in the numerator.
+- [ ] Latency, throughput, errors, retries, and quality are reviewed alongside cost.
+- [ ] Hard gates and factual correctness are never sacrificed to cut bills.
+- [ ] Metric labels have low cardinality; request details live in the ledger/result store.
+- [ ] Budgets, quotas, max model/tool rounds, and retry limits are defined.
+- [ ] Cache keys enforce tenant/ACL/freshness and version correctness.
+- [ ] Benchmarks keep dataset, rubric, concurrency, and candidate versions reproducible.
 
-### Tài liệu chính thức để đối chiếu
+### Official Documentation for Reference
 
 - Spring AI Observability: https://docs.spring.io/spring-ai/reference/observability/
 - Spring AI Chat Models: https://docs.spring.io/spring-ai/reference/api/chatmodel.html
 - Spring AI Embeddings: https://docs.spring.io/spring-ai/reference/api/embeddings.html
 - Spring AI Vector Stores: https://docs.spring.io/spring-ai/reference/api/vectordbs.html
 - Micrometer Observation: https://docs.micrometer.io/micrometer/reference/observation.html
-- OpenTelemetry GenAI semantic conventions: https://opentelemetry.io/docs/specs/semconv/gen-ai/
+- OpenTelemetry GenAI semantic conventions: https://opentelemetry.io/docs/specs/gen-ai/
 
-**Kết luận:** muốn biết một task AI thực sự tốn bao nhiêu, hãy tính từng hoạt động billable và giữ riêng chi phí candidate, evaluation, ingest và hạ tầng dùng chung. Dùng usage thực, bảng giá có version và ledger có thể đối soát; kết hợp cost với latency, throughput, retries và quality gates. Khi đó nhóm có thể tối ưu prompt, model, retrieval, tool và evaluator mà vẫn giải thích được chất lượng cũng như chi phí của từng phiên bản.
+**Conclusion:** to know what an AI task actually costs, account for each billable activity and keep candidate, evaluation, ingestion, and shared infrastructure costs separate. Use actual usage, versioned price tables, and a reconcilable ledger; pair cost with latency, throughput, retries, and quality gates. That enables the team to optimize prompts, models, retrieval, tools, and evaluators while still explaining both the quality and the cost of every version.

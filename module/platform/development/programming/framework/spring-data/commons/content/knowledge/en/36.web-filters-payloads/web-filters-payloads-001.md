@@ -1,41 +1,41 @@
-# QuerydslPredicateArgumentResolver và @QuerydslPredicate
+# QuerydslPredicateArgumentResolver and @QuerydslPredicate
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong chương **Bộ lọc và payload web** của module **Spring Data Commons**, Querydsl web support cho phép chuyển các query parameter của HTTP thành một predicate có cấu trúc. Controller có thể nhận predicate rồi chuyển xuống tầng ứng dụng thay vì tự đọc từng chuỗi tham số.
+In the **Web Filters and Payloads** chapter of the **Spring Data Commons** module, Querydsl web support enables converting HTTP query parameters into a structured predicate. Controllers can accept the predicate and pass it to the application layer instead of manually parsing each parameter string.
 
-Hai thành phần trung tâm là:
+The two central components are:
 
 ~~~java
 org.springframework.data.web.querydsl.QuerydslPredicateArgumentResolver
 org.springframework.data.querydsl.binding.QuerydslPredicate
 ~~~
 
-Resolver tham gia hạ tầng Spring MVC. Annotation giúp xác định domain root và cách binding cho tham số predicate.
+The resolver participates in the Spring MVC infrastructure. The annotation helps specify the domain root and binding rules for the predicate parameter.
 
-Sau bài học, bạn cần làm được:
+After this lesson, you should be able to:
 
-- Nhận diện đúng predicate của Querydsl và annotation của Spring Data.
-- Hiểu quy tắc binding mặc định cho một giá trị, nhiều giá trị và nhiều thuộc tính.
-- Khai báo domain root tường minh khi response dùng DTO.
-- Giới hạn thuộc tính được lọc bằng QuerydslBindings.
-- Kết hợp predicate client với phạm vi truy cập do server quyết định.
-- Phân biệt bộ lọc Querydsl với phân trang, sorting và việc bind JSON body.
-- Kiểm tra truy vấn thực tế thay vì chỉ quan sát chuỗi biểu thức.
+- Properly distinguish Querydsl's predicate and Spring Data's annotation.
+- Understand default binding rules for single values, multiple values, and multiple properties.
+- Explicitly declare the domain root when the response uses a DTO.
+- Restrict filterable properties using QuerydslBindings.
+- Combine client predicates with server-determined access scopes.
+- Distinguish Querydsl filters from pagination, sorting, and JSON body binding.
+- Verify the actual executed queries rather than relying solely on the expression string.
 
-Ví dụ chọn **Spring MVC, Spring Data JPA và Querydsl**, với Java 17 trở lên và một cấu hình JPA dùng namespace Jakarta phù hợp. Phần web binding thuộc Spring Data Commons; khả năng thực thi predicate vẫn phụ thuộc mô-đun lưu trữ.
+The examples use **Spring MVC, Spring Data JPA, and Querydsl**, with Java 17 or higher and a compatible JPA configuration using the Jakarta namespace. The web binding portion belongs to Spring Data Commons; the ability to execute predicates still depends on the backing store module.
 
-Không suy ra rằng mọi repository của mọi store đều thực thi được Querydsl chỉ vì interface hoặc annotation có trong dependency.
+Do not assume that every repository of every store can execute Querydsl simply because the interface or annotation is present in the dependencies.
 
-## 2. Từ request đến truy vấn
+## 2. From Request to Query
 
-Một request tìm sách:
+A request to search for books:
 
 ~~~http
 GET /books?title=Spring&category=BOOKS&active=true&page=0&size=20
 ~~~
 
-có thể đi qua luồng sau:
+can follow this flow:
 
 ~~~text
 Query parameters
@@ -43,53 +43,53 @@ Query parameters
         v
 QuerydslPredicateArgumentResolver
         |
-        +-- Xác định root Book và QBook
-        +-- Áp dụng QuerydslBindings
-        +-- Chuyển giá trị chuỗi sang kiểu property
-        +-- Tạo Querydsl Predicate
+        +-- Determine root Book and QBook
+        +-- Apply QuerydslBindings
+        +-- Convert string values to property types
+        +-- Build Querydsl Predicate
         |
         v
-Controller nhận Predicate + Pageable
+Controller receives Predicate + Pageable
         |
         v
-Service ghép phạm vi dữ liệu bắt buộc
+Service combines mandatory data scope
         |
         v
-Repository thực thi predicate theo hỗ trợ của store
+Repository executes predicate according to store support
 ~~~
 
-`page`, `size`, `sort` do cơ chế phân trang/sorting tương ứng xử lý. Chúng không tự biến thành một điều kiện nghiệp vụ trong Querydsl predicate.
+`page`, `size`, and `sort` are handled by the corresponding pagination/sorting mechanism. They do not automatically turn into business conditions inside the Querydsl predicate.
 
-Resolver tạo điều kiện. Nó không tự gọi `findAll`, không tự áp quyền người dùng và không tự chọn DTO phản hồi.
+The resolver builds conditions. It does not automatically call `findAll`, enforce user permissions, or choose the response DTO.
 
-## 3. Các điều kiện cần có
+## 3. Prerequisites
 
-### 3.1. Querydsl và Q-type
+### 3.1. Querydsl and Q-types
 
-Domain type cần có đường dẫn Querydsl tương ứng, thường là Q-type được sinh trong quá trình biên dịch:
+The domain type needs a corresponding Querydsl path, typically a Q-type generated during compilation:
 
 ~~~text
 Book -> QBook
 ~~~
 
-Ví dụ biểu thức type-safe:
+Examples of type-safe expressions:
 
 ~~~java
 QBook.book.title.eq("Spring");
 QBook.book.price.goe(new BigDecimal("100.00"));
 ~~~
 
-Q-type giúp tham chiếu tên property và kiểu giá trị bằng Java. Nó không đồng nghĩa mọi biểu thức đều được chấp nhận từ HTTP.
+The Q-type enables referencing property names and value types in Java. It does not imply that every expression is accepted over HTTP.
 
-Ứng dụng cần cấu hình annotation processing và các dependency Querydsl tương thích với phiên bản Spring Data, JPA và namespace đang dùng. Với JPA Jakarta, không trộn các thành phần sinh mã dành cho namespace javax vào ví dụ một cách máy móc.
+The application needs annotation processing configured along with Querydsl dependencies compatible with the Spring Data version, JPA, and namespace in use. With Jakarta JPA, do not mechanically mix code-generation components intended for the javax namespace into the configuration.
 
-Nếu QBook chưa được sinh hoặc không được đưa vào source set cần thiết, lỗi nằm ở hạ tầng Querydsl trước khi nói đến query parameter.
+If QBook has not been generated or is not included in the required source set, the error lies in the Querydsl infrastructure before query parameters even come into play.
 
-### 3.2. Spring Data Web support
+### 3.2. Spring Data Web Support
 
-Ứng dụng phải đăng ký tích hợp Spring Data Web và có các thành phần Querydsl cần thiết trên classpath. Trong cấu hình phù hợp, Spring Data Web có thể bổ sung resolver tương ứng.
+The application must register Spring Data Web integration and have the required Querydsl components on the classpath. In an appropriate configuration, Spring Data Web can register the corresponding resolver.
 
-Một ứng dụng cấu hình thủ công có thể dùng:
+A manually configured application can use:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -101,13 +101,13 @@ class DataWebConfiguration {
 }
 ~~~
 
-Với Spring Boot đang auto-configure hạ tầng này, cần hiểu cấu hình hiện có trước khi thêm annotation thủ công. Mục tiêu là xác nhận resolver thật sự có trong MVC, không phải chồng nhiều cơ chế cấu hình.
+When Spring Boot auto-configures this infrastructure, understand the existing configuration before adding manual annotations. The goal is to confirm that the resolver is actually registered in MVC, not to stack multiple configuration mechanisms.
 
-Ví dụ của bài dùng MVC. Không mặc định rằng đăng ký một resolver MVC sẽ giải quyết tham số trong WebFlux.
+The examples in this lesson use MVC. Do not assume that registering an MVC resolver will resolve parameters in WebFlux.
 
-### 3.3. Repository thực thi Querydsl
+### 3.3. Repository Executing Querydsl
 
-Trong ví dụ JPA:
+In the JPA example:
 
 ~~~java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -119,11 +119,11 @@ public interface BookRepository
 }
 ~~~
 
-`QuerydslPredicateExecutor` cung cấp hợp đồng truy vấn bằng predicate. Store và repository factory tương ứng phải có implementation hỗ trợ.
+`QuerydslPredicateExecutor` provides the predicate querying contract. The corresponding store and repository factory must have a supporting implementation.
 
-`QuerydslPredicateArgumentResolver` không tạo implementation executor cho một store vốn không hỗ trợ nó.
+`QuerydslPredicateArgumentResolver` does not create an executor implementation for a store that does not support it.
 
-## 4. Chữ ký controller và import cần dùng đúng
+## 4. Controller Signature and Correct Imports
 
 ~~~java
 import com.querydsl.core.types.Predicate;
@@ -154,100 +154,100 @@ public class BookSearchController {
 }
 ~~~
 
-`PagedModel` trong snippet là DTO trang của Spring Data Web, không phải PagedModel của Spring HATEOAS. Ví dụ cần dòng Spring Data có hỗ trợ lớp này; dự án có hợp đồng response khác có thể thay lớp biểu diễn mà không đổi ý nghĩa predicate.
+`PagedModel` in the snippet is the page DTO from Spring Data Web, not PagedModel from Spring HATEOAS. The example requires a Spring Data version that supports this class; projects with a different response contract can swap the representation class without changing the meaning of the predicate.
 
-Ba import dễ nhầm:
+Three easily confused imports:
 
-| Tên | Import đúng trong ví dụ | Không thay thế bằng |
+| Name | Correct import in the example | Do not replace with |
 | --- | --- | --- |
 | Predicate | `com.querydsl.core.types.Predicate` | `java.util.function.Predicate` |
-| QuerydslPredicate | `org.springframework.data.querydsl.binding.QuerydslPredicate` | Một annotation JPA hoặc annotation validation |
-| Pageable | `org.springframework.data.domain.Pageable` | DTO query tự đặt cùng tên |
+| QuerydslPredicate | `org.springframework.data.querydsl.binding.QuerydslPredicate` | A JPA annotation or validation annotation |
+| Pageable | `org.springframework.data.domain.Pageable` | A custom query DTO with the same name |
 
-Predicate Querydsl là một biểu thức truy vấn, không phải một hàm Java nhận object rồi trả boolean.
+A Querydsl Predicate is a query expression, not a Java function that takes an object and returns a boolean.
 
-### 4.1. Vì sao khai báo root = Book.class?
+### 4.1. Why Declare root = Book.class?
 
-Predicate phải được tạo trên domain có các đường dẫn dùng cho truy vấn.
+The predicate must be constructed against the domain that contains the paths used for querying.
 
-Controller ở trên trả `PagedModel<BookView>`. Nếu dựa vào việc suy ra kiểu từ chữ ký response, root có thể không phải domain cần truy vấn hoặc không suy ra được theo thiết kế mong muốn.
+The controller above returns `PagedModel<BookView>`. Relying on type inference from the response signature may result in a root that is not the domain to be queried, or one that cannot be inferred as intended.
 
-Khai báo:
+Declaring:
 
 ~~~java
 @QuerydslPredicate(root = Book.class)
 ~~~
 
-nói rõ các tham số lọc được diễn giải theo `Book`, không phải theo DTO BookView.
+explicitly states that the filter parameters are interpreted against `Book`, not against the BookView DTO.
 
-Root không phải tên bảng SQL và không phải biểu thức tùy ý từ client.
+The root is not an SQL table name and is not an arbitrary expression from the client.
 
-## 5. Quy tắc binding mặc định cần hiểu trước khi tùy chỉnh
+## 5. Default Binding Rules to Understand Before Customizing
 
-Với binding mặc định và những property được cho phép:
+With default bindings and allowed properties:
 
-| Property và đầu vào | Ý nghĩa điển hình |
+| Property and input | Typical semantics |
 | --- | --- |
-| Property scalar, một giá trị | So sánh bằng |
-| Property scalar, nhiều giá trị | Thành viên trong tập giá trị, tương đương in |
-| Property collection, một giá trị | Điều kiện collection chứa giá trị |
-| Nhiều property khác nhau | Kết hợp các điều kiện bằng AND |
+| Scalar property, single value | Equality comparison |
+| Scalar property, multiple values | Membership in value set, equivalent to in |
+| Collection property, single value | Condition that collection contains the value |
+| Multiple distinct properties | Combines conditions with AND |
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /books?category=BOOKS&active=true
 ~~~
 
-có ý nghĩa gần với:
+has semantics close to:
 
 ~~~text
 category = 'BOOKS' AND active = true
 ~~~
 
-Còn:
+Whereas:
 
 ~~~http
 GET /books?category=BOOKS&category=COURSE
 ~~~
 
-với scalar `category` và binding mặc định có ý nghĩa gần với:
+with a scalar `category` and default binding has semantics close to:
 
 ~~~text
 category IN ('BOOKS', 'COURSE')
 ~~~
 
-Điều đó không có nghĩa mọi property lặp đều tạo cùng một phép toán. Binding được tùy chỉnh có thể thay đổi quy tắc.
+That does not mean every repeated property produces the same operation. Custom bindings can change the rule.
 
-### 5.1. Chuỗi mặc định không tự là containsIgnoreCase
+### 5.1. Default String Binding Is Not Automatically containsIgnoreCase
 
-Nếu chưa có custom binding, không nên mặc định:
+Without a custom binding, you should not assume:
 
 ~~~http
 GET /books?title=Spring
 ~~~
 
-sẽ tìm được mọi title có chứa từ Spring, không phân biệt hoa thường.
+will find every title containing the word Spring, case-insensitively.
 
-Binding mặc định cho một scalar thường là equality. Muốn contains, prefix hoặc quy tắc khác, cần khai báo rõ.
+The default binding for a scalar is typically equality. If you want contains, prefix, or another rule, you need to declare it explicitly.
 
-### 5.2. Không có ngôn ngữ điều kiện tùy ý chỉ từ annotation
+### 5.2. No Arbitrary Condition Language from the Annotation Alone
 
-Request:
+The request:
 
 ~~~http
 GET /books?price.goe=100
 ~~~
 
-không tự trở thành một hợp đồng “price lớn hơn hoặc bằng 100” chỉ vì Querydsl có phương thức `goe`.
+does not automatically become a contract for "price greater than or equal to 100" simply because Querydsl has a `goe` method.
 
-Tên property, alias và cách diễn giải giá trị phải được bindings hỗ trợ. Annotation không cung cấp một ngôn ngữ query tổng quát với OR, ngoặc, toán tử và biểu thức lồng tùy ý.
+Property names, aliases, and value interpretation must be supported by the bindings. The annotation does not provide a general-purpose query language with arbitrary ORs, parentheses, operators, and nested expressions.
 
-Khi cần tìm kiếm phức tạp, một DTO bộ lọc hoặc một hợp đồng truy vấn riêng có thể dễ kiểm soát hơn.
+When complex search is needed, a filter DTO or a dedicated query contract may be easier to control.
 
-## 6. Model minh họa cho ví dụ JPA
+## 6. Illustrative Model for the JPA Example
 
-Các field cần thiết:
+Required fields:
 
 ~~~java
 import java.math.BigDecimal;
@@ -308,9 +308,9 @@ public class Book {
 }
 ~~~
 
-QBook được sinh từ model tương ứng. Ví dụ không trình bày migration hoặc chính sách ràng buộc schema của một database cụ thể.
+QBook is generated from the corresponding model. The example does not cover migrations or schema constraint policies of a specific database.
 
-DTO công khai:
+Public DTO:
 
 ~~~java
 import java.math.BigDecimal;
@@ -324,13 +324,13 @@ public record BookView(
 }
 ~~~
 
-DTO không cần công bố tenantId chỉ vì entity có property đó.
+The DTO does not need to expose tenantId just because the entity has that property.
 
-Mỗi kiểu public ở ví dụ cần một file Java riêng khi triển khai thật. Các snippet là nội dung học tập trong bài, không phải yêu cầu tạo thêm file tại bước viết Markdown này.
+Each public type in the examples requires its own Java file in real implementation. The snippets are educational content in this lesson, not a requirement to create additional files while writing this Markdown.
 
-## 7. Giới hạn thuộc tính và tùy chỉnh binding tại repository
+## 7. Restricting Properties and Customizing Bindings on the Repository
 
-Một repository có thể cung cấp customizer:
+A repository can provide a customizer:
 
 ~~~java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -361,11 +361,11 @@ public interface BookRepository
 }
 ~~~
 
-Đây là khai báo repository đầy đủ thay cho phiên bản đơn giản ở phần trước.
+This is the complete repository declaration replacing the simplified version from the earlier section.
 
-### 7.1. Allowlist làm gì?
+### 7.1. What Does the Allowlist Do?
 
-Chỉ bốn property được đưa vào hợp đồng lọc:
+Only four properties are included in the filter contract:
 
 ~~~text
 title
@@ -374,65 +374,65 @@ active
 price
 ~~~
 
-`tenantId` và `id` không nằm trong danh sách được cho phép để tạo predicate từ query parameter trong ví dụ.
+`tenantId` and `id` are not in the list of properties allowed to construct predicates from query parameters in this example.
 
-Allowlist giúp endpoint không tự công khai mọi property có thể truy cập từ model. Khi entity được bổ sung một field mới, field đó không tự trở thành một bộ lọc công khai theo chính sách này.
+An allowlist prevents the endpoint from automatically exposing every accessible property on the model. When a new field is added to the entity, that field does not automatically become a public filter under this policy.
 
-Tuy nhiên, allowlist không tự tạo HTTP 400 cho mọi tham số không được bind. Những tham số không được nhận diện hoặc bị loại khỏi binding có thể không đóng góp điều kiện vào predicate.
+However, an allowlist does not automatically return HTTP 400 for every unbound parameter. Unrecognized or excluded parameters may simply contribute no condition to the predicate.
 
-Do đó:
+Therefore:
 
 ~~~http
 GET /books?tenantId=999
 ~~~
 
-không được coi là một cơ chế yêu cầu dữ liệu tenant 999. Nhưng việc loại nó khỏi binding cũng chưa đủ để bảo đảm dữ liệu được giới hạn vào tenant của người dùng. Service vẫn cần phạm vi bắt buộc riêng.
+is not treated as a mechanism to request data for tenant 999. Still, excluding it from binding is not sufficient on its own to guarantee that data is restricted to the user's tenant. The service still needs its own mandatory scoping.
 
-### 7.2. Binding title đã thay đổi ý nghĩa request
+### 7.2. Binding title Changes Request Semantics
 
-Sau customizer:
+After the customizer:
 
 ~~~http
 GET /books?title=spring
 ~~~
 
-có ý nghĩa tìm title chứa chuỗi theo quy tắc containsIgnoreCase của Querydsl và khả năng thực thi tương ứng của store.
+means searching for titles containing the substring according to Querydsl's containsIgnoreCase rule and the store's corresponding execution capability.
 
-Không đồng nhất điều đó với một chính sách tìm kiếm ngôn ngữ tự nhiên hoặc bỏ dấu tiếng Việt. Collation và khả năng so sánh chuỗi của database vẫn liên quan đến kết quả thực tế.
+Do not equate this with a natural-language search policy or Vietnamese diacritic-insensitive matching. Database collation and string comparison capabilities still affect actual results.
 
-### 7.3. first không phải validation “chỉ được gửi một lần”
+### 7.3. first Is Not Validation for "Sent Only Once"
 
-Đoạn:
+The code:
 
 ~~~java
 bindings.bind(root.title).first(...);
 ~~~
 
-chỉ định binding sử dụng giá trị đầu tiên cho đường dẫn đó.
+specifies that the binding uses the first value for that path.
 
-Nếu client gửi title nhiều lần, không suy ra hệ thống sẽ tự trả HTTP 400:
+If the client sends title multiple times, do not assume the system will automatically return HTTP 400:
 
 ~~~http
 GET /books?title=Spring&title=Kotlin
 ~~~
 
-Nếu hợp đồng cần từ chối title lặp, phải kiểm tra số lượng giá trị ở biên request bằng một cơ chế thích hợp. Không dùng tên `first` để ngầm cam kết “mọi giá trị đều được kết hợp”.
+If the contract must reject repeated title parameters, you must validate the value count at the request boundary using an appropriate mechanism. Do not rely on the name `first` to implicitly promise "all values are combined".
 
-Ngược lại, `category` chưa có custom binding nên scalar nhiều giá trị vẫn có thể theo quy tắc in mặc định.
+Conversely, `category` has no custom binding, so a multi-valued scalar can still follow the default in rule.
 
-### 7.4. Binding một giá trị và binding nhiều giá trị
+### 7.4. Single-Value Binding vs. Multi-Value Binding
 
-`first` thuận tiện khi chính sách chỉ dùng một giá trị.
+`first` is convenient when the policy only uses a single value.
 
-`all` cho phép xử lý tập giá trị và trả về một predicate tùy chỉnh, thường qua `Optional<Predicate>`. Đây là điểm mở rộng khi cần một hợp đồng đa giá trị rõ ràng.
+`all` lets you process a collection of values and return a custom predicate, typically via `Optional<Predicate>`. This is the extension point when a clear multi-value contract is required.
 
-Không viết một binding khoảng giá rồi mặc định hai giá trị bất kỳ luôn là min và max hợp lệ. Cần quyết định số lượng được phép, thứ tự, trường hợp thiếu đầu mút và điều kiện min không lớn hơn max.
+Do not write a price range binding and assume any two values are always valid min and max bounds. You need to decide the allowed count, ordering, missing endpoints, and the condition that min does not exceed max.
 
-Với API có nhiều quy tắc như vậy, một DTO bộ lọc tường minh có thể giúp kiểm tra dễ hơn việc dồn mọi logic vào bindings.
+For APIs with many such rules, an explicit filter DTO can make validation easier than stuffing all logic into bindings.
 
-## 8. Chỉ định customizer riêng tại endpoint
+## 8. Specifying a Dedicated Customizer at the Endpoint
 
-Nếu nhiều endpoint truy vấn cùng domain nhưng có hợp đồng lọc khác nhau, có thể chỉ định loại customizer qua annotation:
+If multiple endpoints query the same domain with different filter contracts, you can specify the customizer class via the annotation:
 
 ~~~java
 @QuerydslPredicate(
@@ -441,7 +441,7 @@ Nếu nhiều endpoint truy vấn cùng domain nhưng có hợp đồng lọc kh
 Predicate predicate
 ~~~
 
-Ví dụ một policy chỉ cho title và category:
+Example of a policy allowing only title and category:
 
 ~~~java
 import org.springframework.data.querydsl.binding.QuerydslBinderCustomizer;
@@ -464,17 +464,17 @@ public class PublicBookBindings
 }
 ~~~
 
-Ứng dụng cần để hạ tầng binding tạo hoặc lấy được customizer theo cơ chế cấu hình đang dùng. Class ví dụ không có dependency và có constructor mặc định.
+The application must allow the binding infrastructure to instantiate or obtain the customizer under the active configuration mechanism. The example class has no dependencies and has a default constructor.
 
-Chọn rõ nơi định nghĩa chính sách. Khi chỉ định customizer tường minh, không mặc định mọi customizer repository và endpoint sẽ tự được hợp nhất theo đúng mong muốn.
+Choose clearly where policies are defined. When specifying an explicit customizer, do not assume repository and endpoint customizers will automatically merge as expected.
 
-Nếu muốn tái sử dụng một policy nền, hãy tổ chức việc tái sử dụng trong code và kiểm tra kết quả binding thay vì dựa vào một thứ tự cấu hình chưa được xác nhận.
+If you want to reuse a base policy, organize that reuse in code and verify the resulting bindings rather than relying on an unverified configuration order.
 
-## 9. Predicate của client phải được ghép với điều kiện bắt buộc của server
+## 9. Client Predicates Must Be Combined with Mandatory Server Conditions
 
-Giả sử người dùng chỉ được xem dữ liệu tenant hiện tại.
+Suppose a user may only view data for the current tenant.
 
-Một abstraction lấy tenant từ ngữ cảnh đã xác thực:
+An abstraction retrieving the tenant from the authenticated context:
 
 ~~~java
 public interface CurrentTenant {
@@ -482,7 +482,7 @@ public interface CurrentTenant {
 }
 ~~~
 
-Implementation phải lấy phạm vi từ cơ chế xác thực/ủy quyền của ứng dụng, không coi một query parameter tenantId là bằng chứng quyền truy cập.
+The implementation must obtain the scope from the application's authentication/authorization mechanism, and never treat a tenantId query parameter as proof of access rights.
 
 Service:
 
@@ -534,159 +534,159 @@ public class BookSearchService {
 }
 ~~~
 
-Ý nghĩa cuối cùng là:
+The resulting semantics are:
 
 ~~~text
-tenantId = tenant hiện tại
+tenantId = current tenant
 AND
-các bộ lọc client được cho phép
+allowed client filters
 ~~~
 
-Không dùng OR để ghép điều kiện tenant với predicate client:
+Do not use OR to combine the tenant condition with the client predicate:
 
 ~~~text
-tenantId = tenant hiện tại OR title chứa 'Spring'
+tenantId = current tenant OR title contains 'Spring'
 ~~~
 
-Biểu thức đó có thể lấy sách ngoài tenant chỉ vì title khớp.
+That expression could retrieve books outside the tenant simply because the title matches.
 
-Ví dụ service tập trung vào việc ghép phạm vi và ánh xạ DTO. Ứng dụng vẫn cần chính sách Pageable/Sort phù hợp trước khi gọi truy vấn.
+The service example focuses on combining scope and mapping to a DTO. The application still needs appropriate Pageable/Sort policies before executing the query.
 
-### 9.1. Request không có bộ lọc
+### 9.1. Requests Without Filters
 
-Một request không có điều kiện được bind có thể tạo predicate rỗng. Tùy đường gọi, code cũng có thể nhận giá trị không có điều kiện hữu hiệu.
+A request with no bound conditions may produce an empty predicate. Depending on the call path, the code may also receive a value with no effective conditions.
 
-Không dùng “predicate rỗng” để suy ra người dùng đã bị từ chối truy cập. Nếu truyền một predicate rỗng trực tiếp cho truy vấn không có điều kiện bắt buộc, nó có thể tương đương việc không lọc tập dữ liệu.
+Do not treat an "empty predicate" as implying that the user has been denied access. If you pass an empty predicate directly to a query without mandatory conditions, it can be equivalent to querying the dataset unfiltered.
 
-Service ví dụ luôn bắt đầu từ điều kiện tenant. Khi không có bộ lọc client, phạm vi vẫn còn:
+The example service always starts with the tenant condition. When there are no client filters, the scope remains:
 
 ~~~text
-tenantId = tenant hiện tại
+tenantId = current tenant
 ~~~
 
-### 9.2. Allowlist lọc không giới hạn Sort
+### 9.2. Filter Allowlist Does Not Restrict Sort
 
-Các property được đưa vào QuerydslBindings kiểm soát predicate. Chúng không đồng thời tạo allowlist cho:
+Properties added to QuerydslBindings control the predicate. They do not simultaneously create an allowlist for:
 
 ~~~http
 GET /books?sort=tenantId,asc
 ~~~
 
-Sort đi qua cơ chế khác. Nếu chỉ cho sắp xếp theo title, price và id, cần kiểm tra Sort theo policy đó trước khi truy vấn.
+Sort goes through a different mechanism. If sorting is only allowed by title, price, and id, you must validate Sort against that policy before querying.
 
-Tương tự, cần giới hạn page size, cân nhắc độ sâu offset và có một thứ tự ổn định phù hợp. Annotation QuerydslPredicate không tự thực hiện các chính sách này.
+Similarly, you need to cap page size, consider offset depth, and establish an appropriate deterministic tie-breaker order. The QuerydslPredicate annotation does not enforce these policies automatically.
 
-## 10. Chuyển kiểu, đầu vào sai và tham số không được bind
+## 10. Type Conversion, Invalid Input, and Unbound Parameters
 
-### 10.1. Chuyển kiểu dựa trên property
+### 10.1. Property-Based Type Conversion
 
-Với property active kiểu boolean và price kiểu BigDecimal:
+For a boolean property active and BigDecimal property price:
 
 ~~~http
 GET /books?active=true&price=120.00
 ~~~
 
-resolver và hạ tầng chuyển đổi tương ứng tạo giá trị theo kiểu property trước khi binding.
+the resolver and corresponding conversion infrastructure produce values matching the property types before binding.
 
-Không phải mọi giá trị chuỗi đều hợp lệ:
+Not every string value is valid:
 
 ~~~http
 GET /books?price=not-a-number
 ~~~
 
-Ứng dụng cần có chính sách chuyển lỗi chuyển đổi thành phản hồi client phù hợp, thường là HTTP 400 với định dạng ổn định.
+The application needs a policy for turning conversion errors into an appropriate client response, typically HTTP 400 with a consistent format.
 
-Không mặc định một `@RestControllerAdvice` chỉ bắt một loại lỗi phổ biến của `@RequestParam` sẽ bắt đúng mọi lỗi xuất phát từ Querydsl binding. Cần kiểm tra loại exception thực tế ở đường resolver và cấu hình đang dùng.
+Do not assume that a `@RestControllerAdvice` catching only one common `@RequestParam` exception type will catch all errors originating from Querydsl binding. You must verify the actual exception types thrown along the resolver path and active configuration.
 
-Không catch toàn bộ Exception rồi trả một danh sách rỗng; cách đó che cả lỗi query, lỗi kết nối và lỗi lập trình thành “không có kết quả”.
+Do not catch all Exceptions and return an empty list; doing so masks query failures, connection errors, and programming bugs as "no results".
 
-### 10.2. Rỗng không tự có nghĩa là IS NULL
+### 10.2. Empty Does Not Mean IS NULL
 
 ~~~http
 GET /books?title=
 ~~~
 
-không tự công bố một hợp đồng tìm title NULL.
+does not automatically establish a contract for finding NULL titles.
 
-Tương tự, việc không gửi title thường biểu đạt “không áp dụng bộ lọc title”, không phải “title phải bằng NULL”.
+Similarly, omitting title usually expresses "do not apply a title filter", not "title must be NULL".
 
-Nếu API cần lọc NULL, blank hoặc missing theo những nghĩa khác nhau, hãy thiết kế tham số và binding rõ ràng rồi kiểm tra từng trường hợp.
+If the API needs to filter NULL, blank, or missing with distinct semantics, design explicit parameters and bindings and test each case.
 
-### 10.3. Validation nghiệp vụ không tự xuất hiện
+### 10.3. Business Validation Does Not Happen Automatically
 
-Chuyển price thành BigDecimal không tự kiểm tra price không âm. QuerydslPredicate cũng không tự bảo đảm một category thuộc danh mục được ứng dụng cho phép.
+Converting price to BigDecimal does not automatically validate that price is non-negative. QuerydslPredicate also does not automatically ensure a category belongs to an application-allowed set.
 
-Cần phân biệt:
+Distinguish between:
 
-| Loại kiểm tra | Ví dụ |
+| Check type | Example |
 | --- | --- |
-| Cú pháp/chuyển kiểu | price có chuyển thành BigDecimal được không |
-| Miền đầu vào | price có âm không |
-| Hợp đồng query | title có được lặp không |
-| Phạm vi dữ liệu | người dùng được xem tenant nào |
-| Năng lực store | predicate có được mô-đun thực thi không |
+| Syntax/type conversion | Can price be converted to BigDecimal |
+| Input domain | Is price negative |
+| Query contract | Is title allowed to repeat |
+| Data scope | Which tenant can the user view |
+| Store capability | Can the module execute the predicate |
 
-Nếu hợp đồng trở nên phức tạp, controller nhận một DTO tìm kiếm rồi service chủ động xây predicate có thể phù hợp hơn.
+If the contract becomes complex, having the controller accept a search DTO and letting the service proactively build the predicate may be more suitable.
 
-### 10.4. Tham số lạ có thể làm request rộng hơn client nghĩ
+### 10.4. Unknown Parameters Can Widen Requests Beyond Client Expectations
 
-Ví dụ client gõ sai:
+For example, if the client makes a typo:
 
 ~~~http
 GET /books?catgory=BOOKS
 ~~~
 
-Nếu tên này không được bind và không có cơ chế từ chối tham số lạ, query có thể chạy mà không có bộ lọc category.
+If this name is not bound and there is no mechanism rejecting unknown parameters, the query may run without the category filter.
 
-Allowlist bảo vệ những property được phép sử dụng, nhưng không phải bộ xác thực toàn bộ query string.
+An allowlist protects which properties are permitted for use, but it is not a validator for the entire query string.
 
-Nếu API cần strict contract, hãy kiểm tra tên query parameter được phép, đồng thời giữ page/size/sort và các tham số nghiệp vụ hợp lệ trong danh sách tương ứng.
+If the API requires a strict contract, validate allowed query parameter names while keeping page/size/sort and valid business parameters in the corresponding allowed list.
 
-## 11. Ví dụ kết quả để kiểm tra ngữ nghĩa
+## 11. Sample Results for Semantic Verification
 
-Giả sử dữ liệu kiểm tra:
+Suppose the test data is:
 
 | Id | Tenant | Title | Category | Active | Price |
 | --- | --- | --- | --- | --- | --- |
-| 1 | A | Spring Data căn bản | BOOKS | true | 120.00 |
-| 2 | A | Spring MVC thực hành | BOOKS | true | 90.00 |
-| 3 | A | Spring Data nâng cao | COURSE | false | 120.00 |
-| 4 | B | Spring Data căn bản | BOOKS | true | 120.00 |
+| 1 | A | Spring Data Basics | BOOKS | true | 120.00 |
+| 2 | A | Spring MVC in Practice | BOOKS | true | 90.00 |
+| 3 | A | Advanced Spring Data | COURSE | false | 120.00 |
+| 4 | B | Spring Data Basics | BOOKS | true | 120.00 |
 
-Người dùng hiện tại thuộc tenant A, bindings title dùng containsIgnoreCase như ví dụ.
+The current user belongs to tenant A, and the title binding uses containsIgnoreCase as in the example.
 
-| Query | Kết quả kỳ vọng theo bộ lọc và phạm vi |
+| Query | Expected results under filters and scope |
 | --- | --- |
-| Không có bộ lọc | Id 1, 2, 3 |
+| No filters | Id 1, 2, 3 |
 | `title=Spring&category=BOOKS&active=true` | Id 1, 2 |
 | `title=Spring&category=BOOKS&active=true&price=120.00` | Id 1 |
 | `category=BOOKS&category=COURSE` | Id 1, 2, 3 |
 | `active=false` | Id 3 |
-| `title=không-tồn-tại` | Không có kết quả |
-| `tenantId=B` | Không được mở phạm vi sang tenant B |
+| `title=non-existent` | No results |
+| `tenantId=B` | Must not expand scope to tenant B |
 
-Ở dòng cuối, tenantId bị loại khỏi binding trong policy ví dụ. Không khẳng định request tự trả 400; nếu chưa có strict parameter validation, phạm vi truy vấn vẫn phải được server giữ tại tenant A.
+In the last row, tenantId is excluded from binding in the example policy. Do not claim the request automatically returns 400; without strict parameter validation, the query scope must still be constrained by the server to tenant A.
 
-Thứ tự các id trong bảng là tập kết quả kỳ vọng, không phải cam kết thứ tự query. Muốn assert một danh sách theo thứ tự, cần Sort xác định.
+The id order in the table represents the expected result set, not a guarantee of query ordering. To assert an ordered list, a deterministic Sort is required.
 
-## 12. Kiểm tra theo từng lớp
+## 12. Layer-by-Layer Verification
 
-### 12.1. Kiểm tra binding
+### 12.1. Binding Verification
 
-Cần xác minh:
+Verify that:
 
-- Root được chọn là Book.
-- Title dùng containsIgnoreCase.
-- Category lặp đi theo quy tắc nhiều giá trị đã công bố.
-- TenantId không được client bind.
-- Endpoint có customizer riêng chỉ công khai đúng property của nó.
-- Giá trị đầu vào sai không bị âm thầm biến thành một truy vấn rộng ngoài hợp đồng.
+- The chosen root is Book.
+- Title uses containsIgnoreCase.
+- Repeated category follows the published multi-value rule.
+- TenantId cannot be bound by the client.
+- Endpoints with a dedicated customizer expose only their own properties.
+- Invalid input values are not silently turned into an overly broad query outside the contract.
 
-Không dùng riêng `predicate.toString()` làm bằng chứng đầy đủ về query thực thi. Chuỗi biểu thức không kiểm tra được mapping, collation hay khả năng của store.
+Do not use `predicate.toString()` alone as sufficient proof of the executed query. The expression string does not verify mapping, collation, or store capabilities.
 
-### 12.2. Kiểm tra MVC
+### 12.2. MVC Verification
 
-Một request minh họa:
+An illustrative request:
 
 ~~~java
 mockMvc.perform(get("/books")
@@ -699,53 +699,53 @@ mockMvc.perform(get("/books")
     .andExpect(jsonPath("$.content").isArray());
 ~~~
 
-Snippet giả định MockMvc, service và các import kiểm tra đã được cấu hình. Chỉ assert mảng content chưa đủ chứng minh predicate đúng.
+The snippet assumes MockMvc, service, and test imports are already configured. Asserting only the content array is not sufficient to prove the predicate is correct.
 
-Cần cấu hình MVC thực sự có Querydsl resolver và binding factory. Một test standalone thiếu resolver không đại diện cho đường request trong ứng dụng.
+You need an MVC configuration that actually includes the Querydsl resolver and binding factory. A standalone test missing the resolver does not represent the application's request path.
 
-Với mock service, có thể kiểm tra predicate và Pageable được truyền xuống. Tuy nhiên, mock không chứng minh repository thực thi predicate đúng trên database.
+With a mocked service, you can verify the predicate and Pageable passed down. However, mocks do not prove that the repository executes the predicate correctly against the database.
 
-### 12.3. Kiểm tra tích hợp store
+### 12.3. Store Integration Verification
 
-Dùng fixture như bảng trên và thực hiện request hoặc gọi đường truy vấn phù hợp để xác minh tập id:
+Use a fixture like the table above and execute requests or invoke the appropriate query path to verify the set of ids:
 
-- Người dùng A không nhận id 4 trong mọi biến thể bộ lọc.
-- Không có bộ lọc vẫn giữ tenant A.
-- Nhiều property được kết hợp bằng AND.
-- Nhiều category hoạt động đúng hợp đồng.
-- Tổng số và nội dung Page đều phù hợp với predicate đã scope.
-- DTO không công bố field ngoài hợp đồng.
+- User A never receives id 4 across all filter variations.
+- No filters still enforces tenant A.
+- Multiple properties are combined with AND.
+- Multiple categories work according to the contract.
+- Both the total count and Page content match the scoped predicate.
+- The DTO does not expose out-of-contract fields.
 
-Kiểm tra thêm cú pháp sai, tham số lặp và tham số bị bỏ qua theo policy của API. Không coi một HTTP 200 là bằng chứng mọi tham số đều đã được áp dụng.
+Also verify invalid syntax, repeated parameters, and ignored parameters according to the API policy. Do not treat an HTTP 200 as proof that all parameters were applied.
 
-## 13. Các lỗi thường gặp
+## 13. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to check | Remediation |
 | --- | --- | --- |
-| Predicate không được phân giải | Thiếu tích hợp web hoặc Querydsl | Kiểm tra resolver trong cấu hình MVC |
-| Không tìm thấy QBook | Q-type chưa được sinh/đưa vào build | Sửa cấu hình sinh mã của dự án |
-| Không suy ra root mong muốn | Chữ ký response dùng DTO hoặc kiểu bọc | Khai báo root tường minh |
-| Predicate không có kiểu đúng | Import java.util.function.Predicate | Dùng Predicate của Querydsl |
-| Title chỉ khớp đúng toàn chuỗi | Đang dùng binding equality mặc định | Khai báo contains/prefix theo hợp đồng |
-| Title lặp không tạo OR | Customizer dùng first | Công bố hoặc thay quy tắc đa giá trị |
-| Query có nhiều trường ngoài dự kiến | Property chưa được giới hạn | Dùng allowlist |
-| Gõ sai query nhưng vẫn 200 | Tham số không được bind bị bỏ qua | Thêm strict parameter validation nếu cần |
-| Sort vẫn dùng property ngoài allowlist | Nhầm QuerydslBindings với Sort policy | Kiểm tra Sort độc lập |
-| Không lọc thấy toàn bộ dữ liệu | Predicate rỗng được dùng không có scope | Ghép điều kiện bắt buộc tại server |
-| Client đổi được phạm vi tenant | Dùng query parameter như quyền truy cập | Lấy scope từ ngữ cảnh đã xác thực |
-| Mô-đun không thực thi được predicate | Suy năng lực store từ API Commons | Chọn executor/template được store hỗ trợ |
+| Predicate is not resolved | Missing web or Querydsl integration | Check resolver in MVC configuration |
+| QBook not found | Q-type not generated/included in build | Fix project code generation configuration |
+| Desired root is not inferred | Response signature uses DTO or wrapper type | Explicitly declare root |
+| Predicate has wrong type | Imported java.util.function.Predicate | Use Querydsl's Predicate |
+| Title only matches exact full string | Using default equality binding | Declare contains/prefix per contract |
+| Repeated title does not produce OR | Customizer uses first | Document or change multi-value rule |
+| Query includes unexpected fields | Properties not restricted | Use allowlist |
+| Typo in query still returns 200 | Unbound parameters are ignored | Add strict parameter validation if needed |
+| Sort still allows properties outside allowlist | Confusing QuerydslBindings with Sort policy | Validate Sort independently |
+| Unfiltered request exposes all data | Empty predicate used without scoping | Combine mandatory condition on the server |
+| Client can switch tenant scope | Treating query parameter as access permission | Derive scope from authenticated context |
+| Module cannot execute predicate | Inferring store capability from Commons API | Choose an executor/template supported by the store |
 
-## 14. Bài thực hành
+## 14. Hands-on Exercise
 
-1. Tạo domain sách và bảo đảm Q-type được sinh trong cấu hình dự án tương thích.
-2. Khai báo repository Querydsl cho một mô-đun có hỗ trợ thực thi.
-3. Tạo endpoint nhận `@QuerydslPredicate(root = Book.class) Predicate` cùng Pageable.
-4. Chỉ cho phép lọc title, category, active và price.
-5. Đổi title thành containsIgnoreCase và mô tả rõ cách xử lý title lặp.
-6. Ghép điều kiện tenant tại service bằng AND trước khi truy vấn.
-7. Kiểm tra request không có filter, filter nhiều thuộc tính và category nhiều giá trị.
-8. Phân biệt tham số không được bind, lỗi chuyển kiểu và lỗi nghiệp vụ.
-9. Giới hạn Sort và page size bằng chính sách riêng.
-10. Giải thích khi nào nên chuyển sang DTO bộ lọc do ứng dụng chủ động xử lý.
+1. Create the book domain and ensure the Q-type is generated in a compatible project setup.
+2. Declare a Querydsl repository for a module that supports execution.
+3. Create an endpoint accepting `@QuerydslPredicate(root = Book.class) Predicate` together with Pageable.
+4. Allow filtering only by title, category, active, and price.
+5. Change title to containsIgnoreCase and clearly document how repeated title parameters are handled.
+6. Combine the tenant condition in the service using AND before querying.
+7. Test requests with no filters, multi-property filters, and multi-valued category.
+8. Distinguish unbound parameters, type conversion errors, and business validation errors.
+9. Restrict Sort and page size using separate policies.
+10. Explain when to switch to a filter DTO proactively handled by the application.
 
-Bài thực hành đạt yêu cầu khi bạn chứng minh được **request tạo predicate theo binding đã công bố**, **client chỉ dùng các property được cho phép**, và **mọi truy vấn vẫn giữ phạm vi dữ liệu do server quyết định**.
+The exercise is complete when you can demonstrate that **requests produce predicates matching the published bindings**, **clients can only use allowed properties**, and **every query preserves the server-determined data scope**.

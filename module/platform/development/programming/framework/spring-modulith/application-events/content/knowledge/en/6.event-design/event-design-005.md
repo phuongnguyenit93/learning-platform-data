@@ -1,26 +1,26 @@
-# Immutable event trong Spring Modulith
+# Immutable Events in Spring Modulith
 
-## 1. Vì sao event nên bất biến?
+## 1. Why should events be immutable?
 
-Trong kiến trúc theo module, **application event** là thông điệp mô tả một sự thật nghiệp vụ đã xảy ra, chẳng hạn `OrderPlaced` (đơn hàng đã được tạo) hay `PaymentCompleted` (thanh toán đã hoàn tất). Module phát sự kiện công bố điều đã xảy ra; các module quan tâm sẽ nhận và xử lý theo trách nhiệm của mình.
+In a modular architecture, an **application event** is a message describing a business fact that has occurred, such as `OrderPlaced` or `PaymentCompleted`. The publishing module announces what happened; interested modules receive and handle it according to their own responsibilities.
 
-Một event được coi là **immutable (bất biến)** khi trạng thái có ý nghĩa của nó **không thể bị thay đổi sau lúc tạo**. Cùng một event được chuyển cho nhiều listener, xử lý bất đồng bộ hoặc thử lại vẫn phải mang cùng dữ liệu nghiệp vụ ban đầu.
+An event is considered **immutable** when its meaningful state **cannot be changed after creation**. The exact same event passed to multiple listeners, processed asynchronously, or retried must carry the exact same original business data.
 
-Trong module học `SPRING_MODULITH_APPLICATION_EVENTS`, tính bất biến giúp đạt các mục tiêu:
+In the `SPRING_MODULITH_APPLICATION_EVENTS` learning module, immutability helps achieve the following goals:
 
-- **Bảo vệ ranh giới module:** listener nhận một hợp đồng dữ liệu rõ ràng, không được cầm và sửa trực tiếp entity nội bộ của publisher.
-- **Tránh thay đổi ngoài ý muốn:** một listener không thể sửa payload để làm listener khác nhận dữ liệu khác.
-- **Phù hợp xử lý sau commit và bất đồng bộ:** event là ảnh chụp dữ liệu cần thiết tại thời điểm phát, không phụ thuộc đối tượng đang tiếp tục bị sửa ở luồng khác.
-- **Dễ kiểm thử và xử lý lại:** có thể đối chiếu nhiều lần giao cùng event bằng `eventId`, `orderId` và các giá trị ban đầu.
-- **Dễ kiểm soát phiên bản:** hợp đồng event có trường và kiểu dữ liệu được định nghĩa tường minh, thuận lợi cho thay đổi có chủ đích.
+- **Protecting module boundaries:** listeners receive a clear data contract without holding and directly mutating the publisher's internal entities.
+- **Preventing unintended modifications:** one listener cannot mutate the payload and cause another listener to see different data.
+- **Supporting post-commit and asynchronous processing:** the event is a snapshot of necessary data at publication time, independent of objects continuing to be mutated on other threads.
+- **Simplifying testing and reprocessing:** multiple deliveries of the same event can be reconciled via `eventId`, `orderId`, and original values.
+- **Easier version control:** the event contract has explicitly defined fields and types, facilitating intentional changes.
 
-Ví dụ: khi đơn hàng được chốt với tổng tiền 250.000 VND, event `OrderPlaced` nên luôn phản ánh trạng thái đã chốt đó. Nếu sau khi phát event, một mã nguồn khác sửa tổng tiền qua tham chiếu dùng chung, module thanh toán có thể nhận giá trị khác với module thông báo.
+Example: when an order is finalized with a total of 250,000 VND, the `OrderPlaced` event should always reflect that finalized state. If other code mutates the total via a shared reference after the event is published, the billing module might see a different value from the notifications module.
 
-> **Immutable event không đồng nghĩa giao sự kiện chắc chắn thành công.** Tính bất biến thuộc về thiết kế payload; transaction, Event Publication Registry, retry và idempotency giải quyết các khía cạnh khác của giao sự kiện tin cậy.
+> **An immutable event does not guarantee that event delivery succeeds.** Immutability belongs to payload design; transactions, the Event Publication Registry, retries, and idempotency address other aspects of reliable event delivery.
 
-## 2. Tính bất biến có nhiều cấp độ
+## 2. Immutability has multiple levels
 
-Trong Java, có sự khác nhau giữa **không thể gán lại tham chiếu** và **không thể thay đổi trạng thái dữ liệu mà tham chiếu trỏ đến**.
+In Java, there is a difference between **cannot reassign a reference** and **cannot mutate the data state that the reference points to**.
 
 ```java
 import java.util.ArrayList;
@@ -30,26 +30,26 @@ List<String> source = new ArrayList<>();
 source.add("SKU-01");
 
 final List<String> items = source;
-// items = new ArrayList<>();  // Không được gán lại tham chiếu.
-items.add("SKU-02");          // Vẫn thay đổi được nội dung List.
+// items = new ArrayList<>();  // Reference cannot be reassigned.
+items.add("SKU-02");          // List contents can still be mutated.
 ```
 
-Từ khóa `final` chỉ ngăn gán lại biến hoặc trường. Nó **không đóng băng** đối tượng `ArrayList` được tham chiếu.
+The `final` keyword only prevents reassigning the variable or field. It **does not freeze** the referenced `ArrayList` object.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Trường `final` | Tham chiếu hoặc giá trị trường không thể được gán lại sau khởi tạo | `private final List<String> items` |
-| Đối tượng không cho sửa (*unmodifiable*) | Không thể gọi thao tác sửa thành công thông qua giao diện đó | `List.copyOf(items)` |
-| Bất biến nông (*shallow immutability*) | Các trường không gán lại được, nhưng đối tượng lồng bên trong có thể còn thay đổi | `record Event(List<MutableItem> items)` |
-| Bất biến sâu về mặt thực tế (*deep immutability*) | Toàn bộ dữ liệu quan sát được qua các thành phần của event đều ổn định | `record Event(List<ImmutableItem> items)` với bản sao list bảo vệ và item bất biến |
+| `final` field | The field's reference or value cannot be reassigned after initialization | `private final List<String> items` |
+| Unmodifiable object | Mutation operations cannot succeed through that interface | `List.copyOf(items)` |
+| Shallow immutability | Fields cannot be reassigned, but nested objects inside can still mutate | `record Event(List<MutableItem> items)` |
+| Practically deep immutability | All data observable through the event's components remains stable | `record Event(List<ImmutableItem> items)` with defensive list copy and immutable items |
 
-Để một event thật sự an toàn khi chia sẻ giữa nhiều listener, phải xét cả **collection**, **array**, **đối tượng lồng nhau**, **getter/accessor** và **tham chiếu được tái sử dụng từ entity nghiệp vụ**.
+For an event to be genuinely safe when shared across multiple listeners, you must consider **collections**, **arrays**, **nested objects**, **getters/accessors**, and **references reused from business entities**.
 
-## 3. Vì sao Java record là lựa chọn phù hợp?
+## 3. Why are Java records a good fit?
 
-Từ Java 16, `record` là cách ngắn gọn để khai báo một kiểu dữ liệu mang giá trị. Java tự cung cấp constructor chính, accessor, `equals()`, `hashCode()` và `toString()` dựa trên các thành phần record.
+Since Java 16, `record` has been a concise way to declare a value-carrying data type. Java automatically provides the canonical constructor, accessors, `equals()`, `hashCode()`, and `toString()` based on record components.
 
-Ví dụ event chỉ chứa kiểu dữ liệu bất biến:
+Example event containing only immutable types:
 
 ```java
 package com.example.shop.orders.events;
@@ -64,43 +64,43 @@ public record OrderPlaced(
 }
 ```
 
-Các trường thành phần của record là `private final`; accessor như `orderId()` trả về giá trị của thành phần. `UUID` và `Instant` là các kiểu bất biến. Nếu các giá trị đầu vào hợp lệ, payload này có trạng thái ổn định sau khi khởi tạo.
+Record component fields are `private final`; accessors like `orderId()` return the component's value. `UUID` and `Instant` are immutable types. If inputs are valid, this payload has stable state after initialization.
 
-Các trường ở đây có vai trò khác nhau:
+The fields here have distinct roles:
 
-- `eventId`: định danh **lần phát sinh sự kiện cụ thể**, hữu ích để đối chiếu publication và khử trùng xử lý.
-- `orderId`: định danh **đối tượng nghiệp vụ** mà sự kiện mô tả; một đơn hàng có thể có nhiều sự kiện khác nhau.
-- `occurredAt`: thời điểm nghiệp vụ hoặc publisher ghi nhận sự kiện, **không tự động là thời điểm giao dịch commit hoặc listener nhận**.
+- `eventId`: identifies **the specific event occurrence**, useful for correlating publications and deduplicating processing.
+- `orderId`: identifies **the business object** described by the event; one order can have many different events.
+- `occurredAt`: the timestamp when the business logic or publisher recorded the event, **not automatically the transaction commit time or listener receipt time**.
 
-Record giảm công viết boilerplate, nhưng **không mặc định tạo bất biến sâu**. Nếu thành phần là `List`, `Map`, array hoặc một object mutable, nội dung bên trong vẫn có thể thay đổi.
+Records reduce boilerplate, but **do not provide deep immutability by default**. If a component is a `List`, `Map`, array, or mutable object, its internal contents can still be mutated.
 
-### 3.1. Không dùng entity JPA làm payload sự kiện
+### 3.1. Do not use JPA entities as event payloads
 
-Một anti-pattern là công bố trực tiếp đối tượng entity thuộc module:
+One anti-pattern is publishing a module's entity object directly:
 
 ```java
-// Ví dụ KHÔNG NÊN dùng
+// Example NOT recommended for use
 public record OrderPlaced(OrderEntity order) {}
 
-// orders thay đổi entity sau khi đã phát event:
+// orders mutates the entity after publishing the event:
 publisher.publishEvent(new OrderPlaced(order));
 order.setStatus(OrderStatus.CANCELLED);
 ```
 
-Hai vấn đề xuất hiện:
+Two problems arise:
 
-1. Payload giữ **tham chiếu trực tiếp đến một object có thể thay đổi**. Giá trị listener quan sát có thể khác dữ liệu lúc event được phát.
-2. `OrderEntity` là chi tiết triển khai dữ liệu của module `orders`. Nếu module `inventory` phải import kiểu entity đó, hợp đồng sự kiện gây phụ thuộc vào nội bộ, có thể vi phạm ranh giới Spring Modulith.
+1. The payload holds a **direct reference to a mutable object**. Values observed by listeners may differ from the data when the event was published.
+2. `OrderEntity` is a data-implementation detail of the `orders` module. If the `inventory` module has to import that entity type, the event contract leaks internal coupling and may violate Spring Modulith boundaries.
 
-Entity JPA còn có thể chứa quan hệ lazy, proxy, chu trình tham chiếu hoặc dữ liệu nhạy cảm. Những yếu tố này khiến event khó kiểm thử và có thể gây vấn đề khi một cơ chế lưu trữ publication cần biểu diễn payload bền vững.
+JPA entities may also contain lazy relationships, proxies, circular references, or sensitive data. Those factors make events hard to test and can cause issues when a publication persistence mechanism needs to store the payload durably.
 
-Hãy dùng **giá trị được trích xuất và sao chụp** từ entity; chỉ đưa những trường module tiêu thụ thực sự cần.
+Use **values extracted and snapshotted** from the entity; include only fields that consuming modules genuinely need.
 
-## 4. Thiết kế một immutable event có dữ liệu lồng nhau
+## 4. Designing an immutable event with nested data
 
-Giả sử module `orders` phải thông báo danh sách mặt hàng đã được đặt để module `inventory` tiến hành giữ hàng. Một payload đủ rõ có thể gồm `eventId`, `orderId`, `occurredAt` và các dòng hàng.
+Suppose the `orders` module must announce the list of ordered items so the `inventory` module can reserve stock. A clear payload may include `eventId`, `orderId`, `occurredAt`, and line items.
 
-Ví dụ Java 17+:
+Java 17+ example:
 
 ```java
 package com.example.shop.orders.events;
@@ -140,17 +140,17 @@ public record OrderPlaced(
 }
 ```
 
-Thiết kế này có các điểm chủ chốt:
+Key design points here:
 
-1. `OrderPlaced` là record, do đó các thành phần không được gán lại sau constructor.
-2. `items = List.copyOf(items)` tạo một list không cho sửa và không bị thay đổi chỉ vì caller tiếp tục chỉnh sửa **list nguồn**.
-3. Mỗi phần tử là `LineItem`, một record chỉ chứa `UUID` và `int` bất biến. Vì thế phần tử cũng không có trạng thái mutable để listener sửa.
-4. Compact constructor của mỗi record kiểm tra dữ liệu tại thời điểm tạo, giúp event không tồn tại với `eventId` rỗng hoặc số lượng hàng không hợp lệ.
-5. `List.copyOf` không chấp nhận phần tử `null`; không có phần tử null lọt vào `items`.
+1. `OrderPlaced` is a record, so components cannot be reassigned after construction.
+2. `items = List.copyOf(items)` creates an unmodifiable list that will not change simply because the caller continues modifying the **source list**.
+3. Each element is a `LineItem`, a record containing only immutable `UUID` and `int`. Therefore elements also have no mutable state for listeners to alter.
+4. Each record's compact constructor validates inputs at creation time, preventing events with a null `eventId` or invalid item quantities.
+5. `List.copyOf` rejects `null` elements; no null element can sneak into `items`.
 
-Lưu ý: `List.copyOf` tạo **bản sao cấu trúc hoặc tái sử dụng một danh sách không thể sửa được** theo hợp đồng API. Điều bảo đảm quan trọng là caller không thể thay đổi list trong event thông qua list nguồn và event không cung cấp thao tác sửa. `List.copyOf` **không clone sâu từng phần tử**, nên việc dùng `LineItem` bất biến là thiết yếu.
+Note: `List.copyOf` creates a **structural copy or reuses an already unmodifiable list** per its API contract. The key guarantee is that callers cannot alter the event's list via the source list and the event provides no mutating operations. `List.copyOf` **does not deep-clone each element**, making immutable `LineItem` essential.
 
-### 4.1. Kiểm tra event không bị thay đổi sau khi tạo
+### 4.1. Verifying the event cannot be mutated after creation
 
 ```java
 import java.time.Instant;
@@ -169,23 +169,23 @@ OrderPlaced event = new OrderPlaced(
     source
 );
 
-source.clear();                 // Chỉ thay đổi danh sách nguồn.
+source.clear();                 // Modifies only the source list.
 assert event.items().size() == 1;
 
 // event.items().clear();       // UnsupportedOperationException.
-// event.items().get(0).quantity = 3; // Không thể gán record component.
+// event.items().get(0).quantity = 3; // Cannot assign to a record component.
 ```
 
-Ví dụ dùng `assert` để làm rõ ý tưởng; trong kiểm thử tự động nên dùng assertion của JUnit thay vì phụ thuộc vào cờ JVM `-ea`.
+The example uses `assert` to illustrate the idea; in automated tests, use JUnit assertions rather than relying on the JVM `-ea` flag.
 
-## 5. Những bẫy bất biến thường gặp
+## 5. Common immutability traps
 
-### 5.1. Record chứa collection mutable
+### 5.1. Record containing a mutable collection
 
 ```java
 import java.util.List;
 
-// Anti-pattern: record chỉ bất biến ở lớp ngoài.
+// Anti-pattern: record is only shallowly immutable.
 public record BadOrderPlaced(List<String> productCodes) {}
 ```
 
@@ -194,11 +194,11 @@ List<String> codes = new java.util.ArrayList<>();
 codes.add("SKU-01");
 BadOrderPlaced event = new BadOrderPlaced(codes);
 
-codes.add("SKU-02");       // event.productCodes() cũng quan sát SKU-02.
-event.productCodes().clear(); // Listener có thể sửa payload.
+codes.add("SKU-02");       // event.productCodes() also observes SKU-02.
+event.productCodes().clear(); // Listeners can mutate the payload.
 ```
 
-Giải pháp là sao chép phòng vệ ở constructor:
+The fix is defensive copying in the constructor:
 
 ```java
 public record BetterOrderPlaced(List<String> productCodes) {
@@ -208,9 +208,9 @@ public record BetterOrderPlaced(List<String> productCodes) {
 }
 ```
 
-Vì `String` là bất biến, list chứa các chuỗi và được sao chép như trên đáp ứng yêu cầu ổn định của ví dụ.
+Because `String` is immutable, a list of strings copied as shown meets this example's stability requirements.
 
-### 5.2. Collections.unmodifiableList không tạo snapshot
+### 5.2. `Collections.unmodifiableList` does not create a snapshot
 
 ```java
 List<String> source = new java.util.ArrayList<>();
@@ -218,12 +218,12 @@ source.add("SKU-01");
 List<String> view = java.util.Collections.unmodifiableList(source);
 
 source.add("SKU-02");
-// view vẫn quan sát được SKU-02 vì chỉ bọc cùng list nguồn.
+// view still observes SKU-02 because it only wraps the same source list.
 ```
 
-`Collections.unmodifiableList(source)` ngăn sửa **qua view**, nhưng không bảo vệ khỏi việc một mã nguồn khác sửa `source`. Khi tạo event, nên tạo snapshot độc lập, ví dụ `List.copyOf(source)`.
+`Collections.unmodifiableList(source)` blocks mutations **through the view**, but does not protect against other code mutating `source`. When constructing an event, create an independent snapshot, such as `List.copyOf(source)`.
 
-### 5.3. List.copyOf không đóng băng phần tử mutable
+### 5.3. `List.copyOf` does not freeze mutable elements
 
 ```java
 class MutableLine {
@@ -238,15 +238,15 @@ public record LeakyEvent(List<MutableLine> lines) {
 }
 ```
 
-Mặc dù `lines` không thể thêm/xóa phần tử, caller hoặc listener vẫn có thể sửa `event.lines().get(0).quantity`. Hãy dùng `record LineItem(...)` với các thành phần bất biến, hoặc thực hiện **deep copy** có kiểm soát khi dữ liệu đầu vào là object mutable.
+Even though elements cannot be added to or removed from `lines`, callers or listeners can still modify `event.lines().get(0).quantity`. Use a `record LineItem(...)` with immutable components, or perform a controlled **deep copy** when inputs are mutable objects.
 
-### 5.4. Array và các kiểu thời gian mutable
+### 5.4. Arrays and mutable date/time types
 
 ```java
 public record UnsafePayload(byte[] checksum) {}
 ```
 
-Constructor của record lưu tham chiếu array đầu vào; accessor `checksum()` trả lại cùng array. Caller hoặc listener có thể thay đổi các byte. Nếu thực sự cần array, phải **clone khi nhận và clone khi trả**:
+The record constructor stores the input array reference; the `checksum()` accessor returns that same array. Callers or listeners can mutate the bytes. If an array is truly required, you must **clone on receipt and clone on return**:
 
 ```java
 import java.util.Objects;
@@ -263,18 +263,18 @@ public record SafePayload(byte[] checksum) {
 }
 ```
 
-Lưu ý thêm: array có `equals()` tham chiếu; record chứa array vẫn có ngữ nghĩa `equals()`/`hashCode()` mặc định dựa vào so sánh array theo tham chiếu. Nếu cần so sánh theo **nội dung bytes**, hãy cân nhắc kiểu giá trị khác hoặc chủ động cài đặt semantics phù hợp.
+Additional note: arrays have reference-based `equals()`; a record containing an array retains default `equals()`/`hashCode()` semantics based on array reference comparison. If you need comparison by **byte contents**, consider another value type or explicitly implement appropriate semantics.
 
-Tương tự, `java.util.Date` là kiểu mutable; nên dùng `java.time.Instant`, `LocalDate` hoặc kiểu thời gian bất biến phù hợp với ý nghĩa nghiệp vụ. Với `Map<K,V>`, `Map.copyOf` chỉ bảo vệ cấu trúc map, còn key/value cần được xem xét riêng.
+Similarly, `java.util.Date` is mutable; use `java.time.Instant`, `LocalDate`, or an immutable time type matching the business semantics. For `Map<K,V>`, `Map.copyOf` only protects the map's structure; keys and values must be evaluated separately.
 
-## 6. Tạo snapshot tại ranh giới publisher
+## 6. Creating a snapshot at the publisher boundary
 
-Sự kiện là **bản tường thuật điều đã xảy ra**. Vì vậy publisher nên sao chụp dữ liệu nghiệp vụ ổn định ngay tại thời điểm quyết định phát, không chuyển tham chiếu đến entity hoặc collection đang thuộc quản lý của ORM.
+An event is a **report of what has happened**. Therefore, the publisher should snapshot stable business data right at the moment it decides to publish, rather than passing references to entities or collections still managed by the ORM.
 
-Giả sử module đơn hàng có entity `Order`, mỗi dòng có `productId` và `quantity`. Đoạn sau minh họa cách tạo event từ dữ liệu vừa lưu:
+Suppose the orders module has an `Order` entity, where each line has `productId` and `quantity`. The snippet below illustrates building an event from the newly saved data:
 
 ```java
-// Trích đoạn minh họa trong OrderService; Order/Repository là kiểu nội bộ.
+// Illustrative snippet in OrderService; Order/Repository are internal types.
 @Transactional
 public UUID placeOrder(PlaceOrderCommand command) {
     Order order = repository.create(command);
@@ -297,30 +297,30 @@ public UUID placeOrder(PlaceOrderCommand command) {
 }
 ```
 
-`OrderPlaced.LineItem` và `OrderPlaced` sao chụp **giá trị**, không sao chụp entity. Đoạn trích dựa trên API `repository.create(...)` và `Order` giả định của ví dụ, không phải một ứng dụng hoàn chỉnh có thể chạy ngay.
+`OrderPlaced.LineItem` and `OrderPlaced` snapshot **values**, not entities. The snippet relies on illustrative `repository.create(...)` and `Order` APIs, not a complete runnable application.
 
-Có hai quyết định thiết kế cần tách biệt:
+Two design decisions should be kept separate:
 
-- **Những gì xảy ra tại thời điểm phát:** payload được tạo từ trạng thái nghiệp vụ hiện tại. `occurredAt` của ví dụ là lúc event được khởi tạo, chưa chắc là thời điểm giao dịch commit.
-- **Những gì xảy ra tại thời điểm xử lý:** listener có thể chạy sau commit hoặc muộn hơn khi được thử lại. Dữ liệu hiện tại trong database lúc listener xử lý có thể đã tiếp tục thay đổi, còn snapshot trong event thì không.
+- **What happens at publication time:** the payload is constructed from current business state. The example's `occurredAt` is when the event object is created, not necessarily the transaction commit time.
+- **What happens at processing time:** listeners may run after commit or later upon retry. Current database data when a listener runs may have kept changing, whereas the snapshot inside the event remains fixed.
 
-Nếu listener cần xử lý đúng **số lượng sản phẩm tại thời điểm đặt hàng**, event nên mang số lượng đó. Nếu listener cần biết **trạng thái mới nhất**, có thể chỉ nhận `orderId` và đọc qua một API công khai phù hợp, nhưng phải chấp nhận rằng trạng thái đọc được có thể khác thời điểm event phát.
+If a listener needs to process the exact **product quantities at placement time**, the event should carry those quantities. If a listener needs the **latest state**, it can receive only `orderId` and read via an appropriate public API, accepting that the read state may differ from when the event was published.
 
-### 6.1. Payload nhỏ và đủ ý nghĩa nghiệp vụ
+### 6.1. Small payloads with clear business meaning
 
-Không phải event nào cũng cần chở toàn bộ dòng hàng. Chọn dữ liệu theo nhu cầu xử lý và mức độ độc lập giữa các module:
+Not every event needs to carry all line items. Choose data based on processing needs and desired inter-module independence:
 
-| Thiết kế payload | Phù hợp khi | Đánh đổi |
+| Payload design | Suitable when | Trade-off |
 | --- | --- | --- |
-| `OrderPlaced(UUID eventId, UUID orderId)` | Listener chỉ cần định danh đơn để thực hiện một bước khác | Có thể phải gọi API/query để lấy thông tin |
-| `OrderPlaced(..., List<LineItem> items)` | Kho cần lượng hàng tại đúng thời điểm đơn được tạo | Payload lớn hơn; hợp đồng có nhiều trường cần quản lý |
-| Mang nguyên `OrderEntity` vào event | Không nên dùng làm hợp đồng giữa module | Rò rỉ triển khai, dữ liệu mutable, rủi ro lazy loading và serialization |
+| `OrderPlaced(UUID eventId, UUID orderId)` | Listeners only need the order ID to perform a follow-up step | May require calling an API/query to fetch details |
+| `OrderPlaced(..., List<LineItem> items)` | Inventory needs the exact quantities at order creation time | Larger payload; more contract fields to manage |
+| Passing the full `OrderEntity` in the event | Should not be used as an inter-module contract | Leaks implementation, mutable data, lazy-loading and serialization risks |
 
-Tránh sao chép dữ liệu cá nhân nhạy cảm hoặc nội dung không cần thiết vào event, nhất là khi hệ thống có thể lưu publication hoặc xuất thông tin phục vụ chẩn đoán.
+Avoid copying sensitive personal data or unnecessary contents into events, especially when the system may persist publications or export diagnostic information.
 
-## 7. Immutable event và ranh giới module
+## 7. Immutable events and module boundaries
 
-Để một listener ở module `inventory` sử dụng `OrderPlaced` hợp lệ, kiểu event cần nằm trong **API được công bố** của `orders`. Có thể đặt event trực tiếp ở package gốc `orders`, hoặc đặt ở `orders.events` rồi công bố named interface:
+For a listener in the `inventory` module to use `OrderPlaced` validly, the event type must reside in `orders`' **published API**. Place the event directly in the `orders` root package, or in `orders.events` exposed via a named interface:
 
 ```java
 // orders/events/package-info.java
@@ -328,7 +328,7 @@ Tránh sao chép dữ liệu cá nhân nhạy cảm hoặc nội dung không c�
 package com.example.shop.orders.events;
 ```
 
-Nếu muốn chỉ cho phép `inventory` tham chiếu nhóm sự kiện này, dùng:
+To allow `inventory` to reference only this group of events, use:
 
 ```java
 // inventory/package-info.java
@@ -338,24 +338,24 @@ Nếu muốn chỉ cho phép `inventory` tham chiếu nhóm sự kiện này, d�
 package com.example.shop.inventory;
 ```
 
-Khi đó module `inventory` phụ thuộc vào **hợp đồng giá trị bất biến `orders::events`**, không phụ thuộc vào repository, service hoặc entity nội bộ của `orders`.
+Then the `inventory` module depends on the **immutable value contract `orders::events`**, not on `orders`' internal repositories, services, or entities.
 
 ```mermaid
 flowchart LR
-    O["orders.internal / OrderService"] -->|"publishEvent"| E["orders::events / OrderPlaced bất biến"]
-    E -->|"lắng nghe"| I["inventory / Listener"]
-    E -->|"lắng nghe"| B["billing / Listener"]
-    O -.->|"không cần import"| I
-    O -.->|"không cần import"| B
+    O["orders.internal / OrderService"] -->|"publishEvent"| E["orders::events / Immutable OrderPlaced"]
+    E -->|"listen"| I["inventory / Listener"]
+    E -->|"listen"| B["billing / Listener"]
+    O -.->|"no need to import"| I
+    O -.->|"no need to import"| B
 ```
 
-Hợp đồng immutable giúp hạn chế quyền sửa dữ liệu giữa module. Nó **không thay thế** kiểm chứng kiến trúc bằng `ApplicationModules.of(ShopApplication.class).verify()` và không cấm một module gọi trực tiếp repository của module khác nếu dự án chưa kiểm tra đúng quy tắc ranh giới.
+An immutable contract helps restrict cross-module data mutation. It **does not replace** architectural verification with `ApplicationModules.of(ShopApplication.class).verify()`, nor does it stop one module from calling another module's repository directly if boundary rules are not enforced in the project.
 
-## 8. Immutable event khi xử lý sau commit, bất đồng bộ và retry
+## 8. Immutable events in post-commit, asynchronous, and retry processing
 
-Trong Spring Framework, `ApplicationEventPublisher.publishEvent(event)` là thao tác công bố sự kiện; bản thân nó không đồng nghĩa mọi listener đều chạy bất đồng bộ hoặc sau commit. Một `@EventListener` thông thường mặc định xử lý đồng bộ trong quá trình công bố.
+In the Spring Framework, `ApplicationEventPublisher.publishEvent(event)` publishes an event; by itself it does not mean every listener runs asynchronously or after commit. A standard `@EventListener` executes synchronously during publication by default.
 
-Với Spring Modulith, `@ApplicationModuleListener` là lựa chọn tiện dụng để xử lý sự kiện giữa các module sau commit, bất đồng bộ và có transaction riêng khi được cấu hình phù hợp:
+With Spring Modulith, `@ApplicationModuleListener` is a convenient choice for handling cross-module events after commit, asynchronously, and in a separate transaction when configured appropriately:
 
 ```java
 package com.example.shop.inventory.internal;
@@ -383,9 +383,9 @@ class OrderPlacedListener {
 }
 ```
 
-`StockReservationService.reserveOnce(...)` là API nghiệp vụ nội bộ **giả định** trong module kho. Nó cần được hiện thực để xử lý transaction, chống trùng và cập nhật tồn kho theo chính sách thực tế.
+`StockReservationService.reserveOnce(...)` is a **hypothetical** internal business API in the inventory module. It must be implemented to handle transactions, deduplication, and stock updates according to actual policy.
 
-### 8.1. Một event, nhiều thời điểm xử lý
+### 8.1. One event, multiple processing timestamps
 
 ```mermaid
 sequenceDiagram
@@ -394,42 +394,42 @@ sequenceDiagram
     participant E as Immutable OrderPlaced
     participant I as Inventory Listener
     participant B as Billing Listener
-    O->>T: Lưu đơn, publish OrderPlaced
-    T-->>O: Commit thành công
-    E-->>I: Giao dữ liệu event sau commit
-    E-->>B: Giao dữ liệu event sau commit
-    Note over I,B: Mỗi listener đọc cùng snapshot
+    O->>T: Save order, publish OrderPlaced
+    T-->>O: Commit succeeds
+    E-->>I: Deliver event data after commit
+    E-->>B: Deliver event data after commit
+    Note over I,B: Each listener reads the same snapshot
 ```
 
-Sơ đồ biểu diễn hai listener được cấu hình xử lý sau commit. Thứ tự chạy và thời gian hoàn tất của các listener có thể khác nhau; không nên giả định listener kho luôn chạy trước listener thanh toán.
+The diagram shows two listeners configured for post-commit execution. Execution order and completion times across listeners can vary; do not assume the inventory listener always runs before the billing listener.
 
-Vì các listener có thể xử lý đồng thời hoặc cách xa thời điểm publisher tạo event, tính bất biến giảm rủi ro *data race do sửa chung payload*. Tuy nhiên, bất biến của event **không làm các thao tác cơ sở dữ liệu trong listener tự trở thành thread-safe** và không thay thế các quy tắc đồng bộ dữ liệu nghiệp vụ.
+Because listeners may run concurrently or long after the publisher created the event, immutability reduces the risk of *data races caused by mutating a shared payload*. However, event immutability **does not make database operations inside listeners automatically thread-safe** and does not replace business data synchronization rules.
 
-### 8.2. Event Publication Registry, retry và idempotency
+### 8.2. Event Publication Registry, retries, and idempotency
 
-Khi giao dịch tạo đơn đã commit mà một listener thất bại, event bất biến giúp quá trình xử lý lại sử dụng **cùng dữ liệu nghiệp vụ**. Spring Modulith cung cấp cơ chế **Event Publication Registry** để theo dõi publication tới transactional event listener khi ứng dụng cấu hình cơ chế lưu trữ phù hợp.
+When the order-creation transaction commits but a listener fails, an immutable event ensures that reprocessing uses **the exact same business data**. Spring Modulith provides the **Event Publication Registry** to track publications to transactional event listeners when the application configures an appropriate persistence mechanism.
 
-Registry có thể ghi nhận publication chưa hoàn thành để phục vụ phát hiện và tái xử lý. Phương thức retry, lịch phát lại, thời điểm kích hoạt và lưu trữ bền vững phụ thuộc vào phiên bản, dependency và cấu hình cụ thể. Chỉ dùng record bất biến hoặc thêm annotation listener **không tự bảo đảm** retry tự động, at-least-once hay exactly-once trong mọi tình huống.
+The registry can record incomplete publications to support detection and reprocessing. Retry mechanics, replay schedules, trigger timing, and durable storage depend on the specific version, dependencies, and configuration. Using an immutable record or adding a listener annotation alone **does not automatically guarantee** automatic retries, at-least-once, or exactly-once delivery in every scenario.
 
-Tính bất biến và **idempotency** bổ sung cho nhau:
+Immutability and **idempotency** complement each other:
 
-- **Bất biến:** `eventId`, `orderId` và `items` luôn mang cùng nội dung khi xử lý lại cùng publication.
-- **Idempotency:** listener kiểm tra khóa xử lý, ràng buộc duy nhất hoặc dữ liệu nghiệp vụ để không giữ hàng hay thu tiền hai lần khi sự kiện được giao lại.
-- **Quan sát:** cần theo dõi số publication chưa hoàn tất, thời gian trễ, số lần xử lý lỗi và số lần trùng để xác nhận hệ thống vận hành đúng.
+- **Immutability:** `eventId`, `orderId`, and `items` always carry the same content when reprocessing the same publication.
+- **Idempotency:** listeners check processing keys, unique constraints, or business state so stock is not reserved or payment charged twice when an event is redelivered.
+- **Observability:** monitor incomplete publication counts, lag duration, failure counts, and duplicate counts to confirm the system operates properly.
 
-Đừng tạo `eventId` mới ở từng lần **retry cùng một sự kiện**: hành động đó sẽ khiến listener khó nhận biết đây là một lần xử lý lại. Nếu một sự kiện nghiệp vụ **mới** xảy ra, khi đó event mới có định danh riêng.
+Do not generate a new `eventId` on each **retry of the same event**: doing so prevents listeners from recognizing a redelivery. Only when a **new** business event occurs should the new event receive its own identifier.
 
-## 9. Tương thích phiên bản và khả năng lưu trữ
+## 9. Version compatibility and persistence
 
-Một immutable event là **hợp đồng giữa các module**, vì vậy thay đổi cấu trúc record cần được quản lý như thay đổi API.
+An immutable event is an **inter-module contract**, so structural changes to the record must be managed like API changes.
 
-Ví dụ event ban đầu:
+Example initial event:
 
 ```java
 public record OrderPlaced(UUID eventId, UUID orderId) {}
 ```
 
-Sau đó nghiệp vụ muốn thêm `occurredAt`. Thay đổi constructor thành ba thành phần có thể buộc tất cả vị trí khởi tạo record và một số listener phải được cập nhật:
+Later, the business wants to add `occurredAt`. Changing the constructor to three components can force all instantiation sites and some listeners to be updated:
 
 ```java
 public record OrderPlaced(
@@ -438,20 +438,20 @@ public record OrderPlaced(
         java.time.Instant occurredAt) {}
 ```
 
-Các ứng dụng chạy cùng mã nguồn có thể cập nhật đồng bộ trong một đợt build, nhưng **event publication đã lưu từ trước** (nếu có) hoặc hệ thống ngoài đang tiêu thụ event có thể vẫn dựa trên phiên bản payload cũ. Cần cân nhắc:
+Applications running from the same codebase can update synchronously in one build, but **previously persisted event publications** (if any) or external systems consuming the event may still rely on the old payload version. Consider:
 
-1. **Ý nghĩa nghiệp vụ có đổi không?** Đổi từ “đơn đã được tạo” thành “đơn đã thanh toán” là thay đổi ngữ nghĩa, không nên chỉ sửa lại nội dung cũ mà giữ nguyên tên `OrderPlaced`.
-2. **Có publication đang chờ xử lý không?** Nếu registry lưu payload đã được tuần tự hóa, việc nâng cấp kiểu event hoặc serializer có thể ảnh hưởng quá trình khôi phục/tái phát.
-3. **Có cần version event không?** Có thể dùng loại event hoặc phiên bản hợp đồng mới khi có thay đổi không tương thích, kèm quy trình chuyển đổi được kiểm thử.
-4. **Có nên chỉ thêm trường tùy chọn?** Quyết định phụ thuộc quy tắc miền và cơ chế serialization; không mặc định `null` là lựa chọn phù hợp cho mọi dữ liệu.
+1. **Has the business meaning changed?** Changing from “order created” to “order paid” is a semantic change; do not just alter old contents while keeping the name `OrderPlaced`.
+2. **Are there pending publications?** If the registry stores serialized payloads, upgrading event types or serializers can affect recovery/republication.
+3. **Is an event version needed?** A new event type or contract version can be introduced for breaking changes, paired with a tested migration procedure.
+4. **Should only optional fields be added?** That depends on domain rules and serialization mechanics; do not assume `null` is a valid default for all data.
 
-**Lưu ý kỹ thuật:** Spring application events thông thường được truyền dưới dạng object trong tiến trình. Việc **serialize/deserialize** để lưu hoặc phát lại phụ thuộc cơ chế Event Publication Registry và bộ chuyển đổi được cấu hình. Record bất biến không bảo đảm một mình khả năng tương thích serialization của mọi phiên bản.
+**Technical note:** Standard Spring application events are passed as in-process objects. **Serialization/deserialization** for persistence or replay depends on the Event Publication Registry mechanism and configured converters. An immutable record does not by itself guarantee serialization compatibility across all versions.
 
-## 10. Kiểm thử các tính chất bất biến
+## 10. Testing immutability properties
 
-Một thiết kế tốt nên có kiểm thử chuyên biệt cho trạng thái payload, bên cạnh các bài kiểm thử về luồng phát/nhận sự kiện.
+A solid design should include dedicated tests for payload state alongside tests for event publication and consumption flows.
 
-### 10.1. Kiểm thử phòng vệ list nguồn và list được trả về
+### 10.1. Testing defensive protection of source and returned lists
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -491,31 +491,31 @@ class OrderPlacedTest {
 }
 ```
 
-Kiểm thử trên bảo đảm caller không thể thay đổi list trong event thông qua tham chiếu nguồn và listener không thể tự sửa collection của event. Kiểu `LineItem` bất biến bảo vệ luôn dữ liệu phần tử.
+The test above ensures callers cannot mutate the list inside the event via the source reference and listeners cannot alter the event's collection. The immutable `LineItem` type protects element data as well.
 
-### 10.2. Các lớp kiểm thử khác cần thiết
+### 10.2. Other necessary test categories
 
-| Loại kiểm thử | Điều cần xác minh |
+| Test type | What to verify |
 | --- | --- |
-| Unit test event | Constructor từ chối dữ liệu sai; dữ liệu lồng nhau không bị sửa ngoài ý muốn |
-| Publisher test | Payload phản ánh đúng trạng thái nghiệp vụ tại thời điểm phát; `eventId` được tạo một lần |
-| Module boundary test | Listener chỉ import hợp đồng sự kiện được công bố; không dùng entity/repository của publisher |
-| After-commit test | Listener sau commit không thực hiện nghiệp vụ khi giao dịch publisher rollback |
-| Retry/idempotency test | Giao lại cùng event không nhân đôi thao tác; payload không biến đổi qua các lần xử lý |
-| Persistence/compatibility test | Nếu dùng registry lưu publication, dữ liệu có thể lưu và khôi phục theo cấu hình và phiên bản đang dùng |
+| Event unit tests | Constructor rejects invalid data; nested data cannot be mutated inadvertently |
+| Publisher tests | Payload accurately reflects business state at publish time; `eventId` is created once |
+| Module boundary tests | Listeners import only published event contracts; do not use publisher entities/repositories |
+| After-commit tests | Post-commit listeners perform no business work when the publisher's transaction rolls back |
+| Retry/idempotency tests | Redelivering the same event does not duplicate work; payload remains unchanged across attempts |
+| Persistence/compatibility tests | If using a persistent registry, data can be stored and recovered under the active configuration and version |
 
-Không nên dùng việc record có trường `final` làm bằng chứng duy nhất cho tính bất biến. Hãy thử thay đổi collection đầu vào, phần tử lồng nhau và dữ liệu trả về qua accessor trong kiểm thử.
+Do not rely on a record's `final` fields as sole proof of immutability. Explicitly try mutating input collections, nested elements, and data returned by accessors in tests.
 
-## 11. Checklist trước khi công bố immutable event
+## 11. Checklist before publishing an immutable event
 
-1. **Sự kiện mô tả sự thật nghiệp vụ:** tên ở dạng đã xảy ra (`OrderPlaced`, `PaymentCompleted`), có thời điểm và định danh phù hợp.
-2. **Không mang entity nội bộ:** payload dùng kiểu giá trị, không dùng entity JPA hoặc object mutable được chia sẻ qua module.
-3. **Đảm bảo bất biến cả dữ liệu lồng nhau:** `record` không đủ nếu chứa `List<MutableItem>`, `Map` có value mutable hoặc array.
-4. **Sao chụp tại ranh giới phát sự kiện:** dùng `List.copyOf`/`Map.copyOf` khi thích hợp, chuyển phần tử mutable sang immutable DTO và bảo vệ accessor nếu cần.
-5. **Kiểm tra đầu vào:** tránh `null` không mong muốn, quantity âm hoặc payload thiếu thông tin nghiệp vụ bắt buộc.
-6. **Bảo vệ API module:** công bố event qua package API hoặc `@NamedInterface`; kiểm tra `allowedDependencies` và `ApplicationModules.verify()`.
-7. **Thiết kế thời điểm xử lý:** chọn listener phù hợp với transaction, tránh nhầm publish với xử lý sau commit.
-8. **Sẵn sàng cho xử lý lại:** event có định danh ổn định, listener có chính sách idempotency, cơ chế theo dõi publication và quan sát lỗi phù hợp.
-9. **Quản lý thay đổi hợp đồng:** kiểm tra tác động tới listener, dữ liệu publication tồn đọng và cơ chế serialization nếu có.
+1. **The event describes a business fact:** named in past-occurrence form (`OrderPlaced`, `PaymentCompleted`), with appropriate timestamp and identifiers.
+2. **No internal entities carried:** payload uses value types, not JPA entities or mutable objects shared across modules.
+3. **Nested data is also immutable:** a `record` is insufficient if it contains `List<MutableItem>`, a `Map` with mutable values, or an array.
+4. **Snapshot at the publishing boundary:** use `List.copyOf`/`Map.copyOf` as appropriate, convert mutable items to immutable DTOs, and guard accessors if needed.
+5. **Validate inputs:** prevent unexpected `null` values, negative quantities, or payloads missing mandatory business data.
+6. **Protect module APIs:** expose events via the API package or `@NamedInterface`; verify `allowedDependencies` and `ApplicationModules.verify()`.
+7. **Design processing timing:** align listeners with transactions, avoiding confusion between publish time and post-commit processing.
+8. **Prepare for reprocessing:** events have stable IDs, listeners enforce idempotency policies, and appropriate publication tracking and failure observability are in place.
+9. **Manage contract changes:** assess impact on listeners, backlogged publications, and serialization if applicable.
 
-**Ghi nhớ:** Immutable event là một **snapshot bất biến của điều đã xảy ra trong nghiệp vụ**, được thể hiện bằng hợp đồng dữ liệu nhỏ, rõ nghĩa và an toàn khi dùng chung giữa các module. Java `record` là nền tảng tốt, nhưng cần chủ động sao chụp các thành phần mutable. Trong Spring Modulith, thiết kế này hỗ trợ giao tiếp ít kết dính; sự tin cậy đầu cuối vẫn đòi hỏi xử lý sau commit, lưu vết publication, retry, idempotency, kiểm thử và quan sát.
+**Key takeaway:** An immutable event is an **unchangeable snapshot of what happened in the business domain**, expressed through a small, clear data contract safe to share across modules. Java `record`s provide a strong foundation, but mutable components must be actively snapshotted. In Spring Modulith, this design supports low-coupling communication; end-to-end reliability still requires post-commit processing, publication tracking, retries, idempotency, testing, and observability.

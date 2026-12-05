@@ -1,74 +1,74 @@
-# Đầu vào nhiều dòng và điều kiện tiếp tục dòng khi terminal hỗ trợ
+# Multiline Input and Line Continuation Conditions When Terminal Supports It
 
-Một command Spring Shell có thể dài vì chứa nhiều option, đường dẫn hoặc chuỗi mô tả. Khi nhập trong terminal tương tác, người dùng có thể chia command thành nhiều dòng để dễ đọc. Spring Shell kết hợp JLine và parser để nhận biết khi nào dòng hiện tại chưa hoàn chỉnh, hiển thị dấu nhắc phụ và chờ phần tiếp theo trước khi thực thi command.
+A Spring Shell command can be long because it contains many options, paths, or descriptive strings. When entering commands in an interactive terminal, users can split a command across multiple lines for readability. Spring Shell combines JLine and the parser to detect when the current line is incomplete, display a secondary prompt, and wait for the remaining input before executing the command.
 
-Có hai cách tiếp tục dòng thường gặp: đặt dấu gạch chéo ngược (`\`) ở cuối dòng hoặc nhấn Enter khi một cặp dấu nháy vẫn chưa được đóng. Khi command hoàn chỉnh được gửi tới parser, các dòng được nối với nhau như một dòng lệnh; dấu xuống dòng được thay bằng khoảng trắng. Vì vậy, đây là cách chia nhỏ cú pháp command, không phải cách gửi một chuỗi văn bản nhiều dòng nguyên vẹn vào tham số.
+There are two common ways to continue a line: placing a backslash (`\`) at the end of a line or pressing Enter while a pair of quotes is still unclosed. When the complete command is sent to the parser, the lines are joined into a single command line; line breaks are replaced with spaces. Therefore, this is a way to break up command syntax, not a way to pass a literal multiline text string intact into a parameter.
 
-Spring Shell hỗ trợ khai báo command, xử lý đối số, validation, trợ giúp và tự hoàn thành; đồng thời có thể chạy ở chế độ tương tác hoặc đọc command từ script. Bài này giải thích cách nhập nhiều dòng, điều kiện để terminal hiển thị dấu nhắc tiếp tục, cách dùng continuation trong script và cách xử lý khi môi trường không hỗ trợ phiên tương tác.
+Spring Shell supports command declaration, argument handling, validation, help, and autocompletion, while being able to run interactively or read commands from scripts. This article explains how to enter multiline input, the conditions required for a terminal to display a continuation prompt, how to use continuation in scripts, and how to handle environments that do not support interactive sessions.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chia một command dài thành nhiều dòng bằng dấu `\` ở cuối dòng.
-- Tiếp tục nhập khi đang ở bên trong chuỗi được đặt trong dấu nháy.
-- Phân biệt nối dòng command với việc truyền dữ liệu văn bản có newline.
-- Nhận biết điều kiện cần có của JLine và interactive runner.
-- Viết command script có continuation và xử lý các lỗi thường gặp.
+- Split a long command across multiple lines using `\` at the end of a line.
+- Continue typing while inside a quoted string.
+- Distinguish command line continuation from passing text data containing newlines.
+- Identify the requirements for JLine and the interactive runner.
+- Write command scripts with continuation and troubleshoot common errors.
 
-## 1. Hai khái niệm cần phân biệt
+## 1. Two concepts to distinguish
 
-Trong một command, có hai loại xuống dòng rất khác nhau:
+In a command, there are two very different kinds of line breaks:
 
-- **Nối dòng cú pháp:** chia một command dài thành nhiều dòng để dễ nhập. Spring Shell ghép các phần lại trước khi thực thi.
-- **Dữ liệu có newline:** một tham số thực sự cần chứa ký tự xuống dòng, ví dụ nội dung email hoặc văn bản nhiều đoạn. Continuation của command không bảo toàn newline như dữ liệu.
+- **Syntactic line continuation:** splitting a long command across multiple lines for easier typing. Spring Shell joins the parts together before execution.
+- **Data containing newlines:** a parameter that genuinely needs to contain newline characters, such as email body text or multi-paragraph prose. Command continuation does not preserve newlines as data.
 
-Ví dụ, command sau được viết trên ba dòng:
+For example, the following command is written across three lines:
 
 ```text
-shell:>customer create --name "Nguyễn An" \
+shell:>customer create --name "Nguyen An" \
 > --email an@example.com \
 > --status ACTIVE
 ```
 
-Về mặt cú pháp, shell xử lý tương đương một dòng:
+Syntactically, the shell processes this equivalently to a single line:
 
 ```text
-customer create --name "Nguyễn An" --email an@example.com --status ACTIVE
+customer create --name "Nguyen An" --email an@example.com --status ACTIVE
 ```
 
-Các dòng được nối bằng khoảng trắng. Parser sau đó mới tách tên command, option và giá trị để ánh xạ vào tham số Java.
+The lines are joined with spaces. Only then does the parser split the command name, options, and values to map them to Java parameters.
 
 ```mermaid
 flowchart TD
-    A[Người dùng nhập một phần command] --> B{Có dấu tiếp tục hoặc cú pháp chưa đóng?}
-    B -- Có --> C[Hiển thị dấu nhắc phụ]
-    C --> D[Nhận dòng tiếp theo]
+    A[User enters part of a command] --> B{Continuation marker or unclosed syntax?}
+    B -- Yes --> C[Display secondary prompt]
+    C --> D[Read next line]
     D --> B
-    B -- Không --> E[Hoàn tất buffer command]
-    E --> F[Nối các phần thành đầu vào hoàn chỉnh]
-    F --> G[Parse, bind và thực thi command]
+    B -- No --> E[Complete command buffer]
+    E --> F[Join parts into complete input]
+    F --> G[Parse, bind, and execute command]
 ```
 
-## 2. Cách thứ nhất: đặt `\` ở cuối dòng
+## 2. First way: placing `\` at the end of a line
 
-Khi command quá dài, đặt dấu gạch chéo ngược ở cuối dòng rồi nhấn Enter. Spring Shell tiếp tục nhận phần còn lại thay vì thực thi ngay.
+When a command is too long, put a backslash at the end of the line and press Enter. Spring Shell continues reading the rest instead of executing immediately.
 
 ```text
 shell:>report export --from 2026-01-01 --to 2026-12-31 \
 > --format csv \
 > --output "reports/annual report.csv"
-Đã xuất báo cáo.
+Report exported.
 ```
 
-Trong ví dụ:
+In this example:
 
-1. Dòng đầu kết thúc bằng `\`, báo hiệu command còn tiếp tục.
-2. Dấu nhắc phụ `>` cho biết shell đang chờ phần tiếp theo.
-3. Dòng thứ hai cũng kết thúc bằng `\`, vì vậy shell tiếp tục chờ.
-4. Dòng cuối không có dấu tiếp tục, nên toàn bộ command được gửi để xử lý.
+1. The first line ends with `\`, signaling that the command continues.
+2. The secondary prompt `>` indicates the shell is waiting for the next part.
+3. The second line also ends with `\`, so the shell keeps waiting.
+4. The last line has no continuation marker, so the entire command is submitted for processing.
 
-Khi nhập tại dấu nhắc phụ, chỉ cung cấp phần còn thiếu của command. Không lặp lại tên command ở mỗi dòng trừ khi đó thực sự là một argument hoặc giá trị cần truyền.
+When typing at the secondary prompt, supply only the remaining part of the command. Do not repeat the command name on each line unless it is actually an argument or value to pass.
 
-### Ví dụ với command có nhiều option
+### Example with a multi-option command
 
 ```java
 import org.springframework.shell.standard.ShellComponent;
@@ -78,19 +78,19 @@ import org.springframework.shell.standard.ShellOption;
 @ShellComponent
 public class ReportCommands {
 
-    @ShellMethod(key = "report export", value = "Xuất báo cáo theo khoảng ngày.")
+    @ShellMethod(key = "report export", value = "Export report by date range.")
     public String export(
             @ShellOption("--from") String from,
             @ShellOption("--to") String to,
             @ShellOption("--format") String format,
             @ShellOption("--output") String output) {
-        return "Đã nhận yêu cầu xuất " + format + " từ " + from
-                + " đến " + to + " tại " + output;
+        return "Received request to export " + format + " from " + from
+                + " to " + to + " at " + output;
     }
 }
 ```
 
-Command trên có thể được gọi bằng một dòng hoặc nhiều dòng:
+The command above can be invoked on one line or across multiple lines:
 
 ```text
 report export --from 2026-01-01 --to 2026-12-31 --format csv --output report.csv
@@ -103,78 +103,78 @@ report export --from 2026-01-01 \
 > --output report.csv
 ```
 
-Hai cách nhập truyền cùng một tập giá trị cho phương thức `export()`.
+Both input styles pass the same set of values to the `export()` method.
 
-### Quy tắc đặt dấu tiếp tục
+### Rules for placing the continuation character
 
-- Đặt `\` ở cuối dòng cần nối; nên để nó là ký tự cuối cùng, không thêm khoảng trắng hoặc nội dung sau nó.
-- Chỉ dòng cần tiếp tục mới có dấu `\`; dòng cuối bỏ dấu này để kết thúc command.
-- Dùng dấu nhắc phụ để nhận biết shell vẫn đang chờ đầu vào.
-- Nếu lỡ nhấn Enter mà không có dấu tiếp tục và cú pháp đã hoàn chỉnh, command có thể được thực thi ngay. Khi đó hãy chờ kết quả rồi nhập command mới.
-- Tránh đặt dấu `\` ở cuối một dòng chỉ vì giá trị đường dẫn có dấu gạch chéo ngược; parser có thể hiểu đó là dấu tiếp tục.
+- Place `\` at the end of the line to join; keep it as the very last character, with no trailing whitespace or content after it.
+- Only lines that continue should have `\`; omit it on the final line to end the command.
+- Use the secondary prompt to verify that the shell is still waiting for input.
+- If you accidentally press Enter without a continuation marker and the syntax is already complete, the command may execute immediately. Wait for the result and then enter a new command.
+- Avoid ending a line with `\` simply because a path value contains a backslash; the parser may interpret it as a continuation marker.
 
-## 3. Cách thứ hai: tiếp tục khi dấu nháy chưa đóng
+## 3. Second way: continuing when quotes are unclosed
 
-Spring Shell cũng có thể tiếp tục đọc khi người dùng nhấn Enter bên trong một chuỗi đang được mở bằng dấu nháy đơn hoặc nháy kép. JLine nhận biết rằng chuỗi chưa hoàn chỉnh và hiển thị dấu nhắc phụ phù hợp.
+Spring Shell can also keep reading when the user presses Enter inside a string opened with single or double quotes. JLine recognizes that the string is incomplete and displays the corresponding secondary prompt.
 
-Ví dụ với dấu nháy kép:
-
-```text
-shell:>customer note --id 42 --text "Khách hàng đề nghị
-dquote> gọi lại vào sáng mai"
-Đã lưu ghi chú.
-```
-
-Ví dụ với dấu nháy đơn:
+Example with double quotes:
 
 ```text
-shell:>message send --text 'Vui lòng chuẩn bị
-squote> hồ sơ trước cuộc họp ngày mai'
-Đã gửi thông điệp.
+shell:>customer note --id 42 --text "Customer requested
+dquote> a callback tomorrow morning"
+Note saved.
 ```
 
-`dquote>` và `squote>` là ví dụ về dấu nhắc phụ khi đang ở trong chuỗi có dấu nháy tương ứng. Nội dung cần tiếp tục cho tới khi dấu nháy được đóng. Khi command được gửi đi, line break được xử lý như khoảng trắng, vì vậy giá trị nhận được tương đương:
+Example with single quotes:
 
 ```text
-Khách hàng đề nghị gọi lại vào sáng mai
+shell:>message send --text 'Please prepare
+squote> the documents before the meeting tomorrow'
+Message sent.
 ```
 
-### Dùng dấu nháy để bảo vệ khoảng trắng
-
-Dấu nháy còn có nhiệm vụ giữ các từ có khoảng trắng thành một giá trị duy nhất. Ví dụ:
+`dquote>` and `squote>` are examples of secondary prompts while inside a string with the corresponding quote character. Input must continue until the quote is closed. When the command is submitted, line breaks are treated as spaces, so the received value is equivalent to:
 
 ```text
-customer create --name "Nguyễn An"
+Customer requested a callback tomorrow morning
 ```
 
-Nếu tên có khoảng trắng mà không đặt trong dấu nháy, parser có thể tách thành nhiều token. Có thể dùng dấu nháy đơn hoặc kép; nếu cần đưa chính loại dấu nháy đang bao quanh chuỗi vào nội dung, hãy escape theo quy tắc parser của phiên bản đang dùng.
+### Using quotes to protect whitespace
 
-## 4. Dấu nhắc phụ cho biết shell đang chờ gì
+Quotes also serve to keep words containing spaces together as a single value. For example:
 
-Trong phiên tương tác, dấu nhắc phụ giúp người dùng biết vì sao Enter chưa thực thi command:
+```text
+customer create --name "Nguyen An"
+```
 
-| Dấu nhắc minh họa | Nguyên nhân | Cách tiếp tục |
+If a name contains spaces without quotes, the parser may split it into multiple tokens. You can use single or double quotes; if you need to include the enclosing quote character inside the content, escape it according to the active version's parser rules.
+
+## 4. Secondary prompts show what the shell is waiting for
+
+In an interactive session, secondary prompts help users understand why pressing Enter has not executed the command yet:
+
+| Illustrative prompt | Cause | How to continue |
 |---|---|---|
-| `>` | Dòng trước kết thúc bằng dấu `\` | Nhập phần tiếp theo; dòng cuối bỏ dấu `\`. |
-| `dquote>` | Đang ở trong chuỗi mở bằng `"` | Tiếp tục nội dung và đóng dấu `"`. |
-| `squote>` | Đang ở trong chuỗi mở bằng `'` | Tiếp tục nội dung và đóng dấu `'`. |
+| `>` | Previous line ended with `\` | Enter the next part; omit `\` on the last line. |
+| `dquote>` | Inside a string opened with `"` | Continue the content and close with `"`. |
+| `squote>` | Inside a string opened with `'` | Continue the content and close with `'`. |
 
-Tên và cách trình bày dấu nhắc phụ phụ thuộc JLine, parser và cấu hình shell. Điều quan trọng là buffer chưa hoàn chỉnh nên shell chưa chuyển nó thành một lần gọi command.
+The name and formatting of secondary prompts depend on JLine, the parser, and shell configuration. The key point is that the buffer is incomplete, so the shell has not dispatched it as a command invocation yet.
 
-Nếu nhập nhầm và muốn hủy phần đang gõ, dùng thao tác ngắt hoặc xóa dòng mà terminal/JLine hỗ trợ, thường là `Ctrl+C` để hủy đầu vào hiện tại. Phím này có thể có hành vi khác khi một command đang chạy; hãy thử trong môi trường phát triển để biết cách terminal của bạn xử lý.
+If you make a mistake and want to cancel what you are typing, use the interrupt or line-clear action supported by your terminal/JLine, typically `Ctrl+C` to cancel the current input. This key may behave differently while a command is running; test it in your development environment to see how your terminal handles it.
 
-## 5. Điều kiện để nhập nhiều dòng trong terminal tương tác
+## 5. Conditions for multiline input in an interactive terminal
 
-Continuation tương tác phụ thuộc vào đường đọc đầu vào, không chỉ phụ thuộc nội dung command. Các điều kiện thường cần có:
+Interactive continuation depends on the input reading path, not just the command content. Typical prerequisites include:
 
-1. **Ứng dụng chạy interactive runner.** Spring Shell phải vào vòng lặp tương tác thay vì chỉ nhận command từ tham số khởi chạy rồi kết thúc.
-2. **Đầu vào được đọc qua JLine.** Interactive runner dùng JLine để đọc và chỉnh sửa dòng, nhận biết cú pháp chưa hoàn chỉnh và hiển thị secondary prompt.
-3. **Terminal hỗ trợ phiên nhập tương tác.** Terminal emulator hoặc console cần chuyển được phím Enter, dữ liệu bàn phím và đầu ra của dấu nhắc. Nếu stdin bị redirect từ pipe hoặc không có TTY, hành vi tương tác có thể không tồn tại.
-4. **Parser giữ trạng thái cú pháp chưa hoàn chỉnh.** Parser phải nhận ra dấu escape cuối dòng hoặc dấu nháy chưa đóng. Nếu ứng dụng thay parser mặc định, cần kiểm tra lại hai tình huống này.
+1. **The application runs the interactive runner.** Spring Shell must enter the interactive loop rather than accepting a command from startup arguments and exiting.
+2. **Input is read through JLine.** The interactive runner uses JLine for line reading and editing, detecting incomplete syntax, and displaying secondary prompts.
+3. **The terminal supports interactive input sessions.** The terminal emulator or console must transmit Enter keys, keyboard input, and prompt output. If stdin is redirected from a pipe or lacks a TTY, interactive behavior may not exist.
+4. **The parser preserves incomplete syntax state.** The parser must recognize a trailing escape or an unclosed quote. If the application replaces the default parser, re-test both scenarios.
 
-### Cấu hình interactive runner ở Spring Shell 3.3.x
+### Configuring the interactive runner in Spring Shell 3.3.x
 
-Từ Spring Shell 3.3.x, chỉ `NonInteractiveShellRunner` được bật mặc định. Nếu ứng dụng cần dấu nhắc tương tác, hãy bật interactive runner trong cấu hình:
+Starting in Spring Shell 3.3.x, only `NonInteractiveShellRunner` is enabled by default. If the application needs an interactive prompt, enable the interactive runner in configuration:
 
 ```yaml
 spring:
@@ -183,7 +183,7 @@ spring:
       enabled: true
 ```
 
-Nếu đồng thời dùng script runner, cấu hình script riêng:
+If you also use the script runner, configure script separately:
 
 ```yaml
 spring:
@@ -194,25 +194,25 @@ spring:
       enabled: true
 ```
 
-Các phiên bản trước 3.3.x có mặc định runner khác. Khi nâng cấp, hãy kiểm tra lại thuộc tính `spring.shell.interactive.enabled` và `spring.shell.script.enabled` thay vì suy ra hành vi từ phiên bản Spring Boot.
+Versions prior to 3.3.x have different runner defaults. When upgrading, verify `spring.shell.interactive.enabled` and `spring.shell.script.enabled` rather than inferring behavior from the Spring Boot version.
 
-### Chạy trong container, IDE hoặc môi trường tự động
+### Running in containers, IDEs, or automated environments
 
-Một ứng dụng có thể hoạt động bình thường trên terminal máy phát triển nhưng không có continuation khi chạy trong CI, container hoặc console của IDE. Nguyên nhân thường là môi trường không cấp terminal tương tác hoặc ứng dụng đang chọn non-interactive runner.
+An application may work normally on a developer's local terminal yet lack continuation when run in CI, a container, or an IDE console. The usual cause is that the environment does not allocate an interactive terminal or the application selects the non-interactive runner.
 
-- Khi chạy container, cần cấp TTY và stdin tương tác nếu muốn dùng JLine như một terminal thật.
-- Khi chạy CI hoặc pipe đầu vào, ưu tiên truyền command hoàn chỉnh trên một dòng hoặc dùng script file.
-- Khi chạy từ IDE, kiểm tra console có hỗ trợ nhập tương tác và cập nhật dấu nhắc phụ không.
-- Nếu ứng dụng khởi chạy với một command-line argument để chạy trực tiếp, hãy phân biệt chế độ non-interactive với phiên REPL tương tác.
+- When running in a container, allocate a TTY and interactive stdin if you want to use JLine like a real terminal.
+- When running in CI or piping input, prefer passing complete single-line commands or using a script file.
+- When running from an IDE, check whether its console supports interactive input and secondary prompt updates.
+- If the application starts with a command-line argument to execute directly, distinguish non-interactive mode from an interactive REPL session.
 
-## 6. Nối dòng trong file script
+## 6. Line continuation in script files
 
-Spring Shell có thể đọc nhiều command từ file thông qua built-in `script` command hoặc `ScriptShellRunner`. Trong file script, một dòng kết thúc bằng `\` sẽ được nối với dòng tiếp theo trước khi command được thực thi.
+Spring Shell can read multiple commands from a file via the built-in `script` command or `ScriptShellRunner`. In a script file, a line ending with `\` is joined with the next line before the command is executed.
 
-Ví dụ nội dung `reports.shell`:
+Example contents of `reports.shell`:
 
 ```text
-// Xuất báo cáo năm
+// Export annual report
 report export --from 2026-01-01 \
   --to 2026-12-31 \
   --format csv \
@@ -221,47 +221,47 @@ report export --from 2026-01-01 \
 report list --limit 10
 ```
 
-Các dòng kết thúc bằng `\` thuộc cùng một command. Dòng `report list` bắt đầu command tiếp theo. Trong script, việc nối dòng được xử lý bởi input provider đọc file; không cần người dùng nhập dấu nhắc phụ.
+Lines ending with `\` belong to the same command. The `report list` line starts the next command. In scripts, line joining is handled by the input provider reading the file; no user interaction with a secondary prompt is needed.
 
-Spring Shell 3.3.x mô tả built-in `script` command đọc file và phát lại từng command; các dòng kết thúc bằng `\` kích hoạt continuation. Nếu dùng `ScriptShellRunner` để khởi chạy script qua runner, bật `spring.shell.script.enabled` theo cấu hình phiên bản. Built-in `script` command và `ScriptShellRunner` là hai cách chạy script khác nhau; kiểm tra `help script` và cấu hình runner để xác định cách ứng dụng đang dùng.
+Spring Shell 3.3.x documents the built-in `script` command that reads a file and replays each command; lines ending with `\` trigger continuation. If using `ScriptShellRunner` to launch a script via runner, enable `spring.shell.script.enabled` according to your version's configuration. The built-in `script` command and `ScriptShellRunner` are two different ways of running scripts; check `help script` and runner configuration to see which one your application uses.
 
-### Script khác với lệnh nhiều dòng của hệ điều hành
+### Scripts vs. OS shell multiline commands
 
-Phân biệt ba nơi có thể nhận dấu `\`:
+Distinguish three places that can receive `\`:
 
-| Nơi nhập | Ai xử lý continuation? | Ghi chú |
+| Where input is entered | Who handles continuation? | Notes |
 |---|---|---|
-| Bên trong dấu nhắc Spring Shell | JLine và parser của Spring Shell | Dùng `\` ở cuối dòng hoặc để chuỗi chưa đóng. |
-| Bên trong file script do Spring Shell đọc | Input provider/script runner của Spring Shell | Dòng kết thúc bằng `\` được nối với dòng kế tiếp. |
-| Terminal hệ điều hành trước khi Spring Shell khởi động | Bash, PowerShell hoặc shell hệ điều hành khác | Cú pháp phụ thuộc shell chủ, ví dụ PowerShell dùng backtick cho continuation. |
+| Inside the Spring Shell prompt | JLine and Spring Shell's parser | Use `\` at end of line or leave a string unclosed. |
+| Inside a script file read by Spring Shell | Spring Shell's input provider/script runner | Lines ending with `\` are joined with the next line. |
+| OS terminal before Spring Shell starts | Bash, PowerShell, or another OS shell | Syntax depends on the host shell, e.g., PowerShell uses backtick for continuation. |
 
-Nếu bạn đang gõ `java -jar app.jar ...` ở dấu nhắc PowerShell, ký tự nối dòng do PowerShell xử lý trước khi Java nhận tham số. Khi ứng dụng đã hiển thị dấu nhắc `shell:>`, quy tắc nhập command thuộc Spring Shell. Không dùng lẫn cú pháp của hai lớp shell.
+If you are typing `java -jar app.jar ...` at a PowerShell prompt, line continuation is handled by PowerShell before Java receives arguments. Once the application displays the `shell:>` prompt, command input rules belong to Spring Shell. Do not mix the syntax of the two shell layers.
 
-## 7. Nối dòng không giữ newline trong giá trị
+## 7. Line continuation does not preserve newlines inside values
 
-Continuation phục vụ việc chia command dài thành các dòng dễ đọc. Nó không phải cơ chế nhập nội dung nhiều đoạn với newline nguyên gốc.
+Continuation is meant for splitting long commands into readable lines. It is not a mechanism for entering multi-paragraph content with literal newlines preserved.
 
-Ví dụ:
-
-```text
-shell:>message send --text "Dòng thứ nhất
-dquote> Dòng thứ hai"
-```
-
-Giá trị nhận được tương đương:
+Example:
 
 ```text
-Dòng thứ nhất Dòng thứ hai
+shell:>message send --text "First line
+dquote> Second line"
 ```
 
-Nếu nghiệp vụ cần giữ xuống dòng, hãy chọn một cách truyền dữ liệu khác:
+The received value is equivalent to:
 
-- Nhận đường dẫn file qua option như `--file`, sau đó command đọc nguyên nội dung file.
-- Dùng một command tương tác riêng để đọc nhiều dòng cho đến khi gặp dấu kết thúc do ứng dụng định nghĩa.
-- Dùng định dạng mã hóa rõ ràng cho newline, chẳng hạn chuỗi có `\n`, rồi giải mã trong command nếu hợp đồng đầu vào cho phép.
-- Dùng file script hoặc file dữ liệu thay vì cố đưa toàn bộ văn bản nhiều đoạn vào một command line.
+```text
+First line Second line
+```
 
-Ví dụ thiết kế command đọc nội dung từ file:
+If business logic requires preserving line breaks, choose a different data-passing approach:
+
+- Accept a file path via an option such as `--file`, then have the command read the raw file contents.
+- Use a dedicated interactive command to read multiple lines until an application-defined terminator is reached.
+- Use an explicit encoding for newlines, such as `\n` in a string, and decode it inside the command if the input contract allows.
+- Use a script file or data file instead of trying to cram multi-paragraph text into one command line.
+
+Example of designing a command that reads content from a file:
 
 ```java
 import java.io.IOException;
@@ -276,72 +276,72 @@ import org.springframework.shell.standard.ShellOption;
 @ShellComponent
 public class MessageCommands {
 
-    @ShellMethod(key = "message import", value = "Đọc nội dung thông điệp từ file.")
+    @ShellMethod(key = "message import", value = "Read message content from a file.")
     public String importMessage(@ShellOption("--file") String filePath) throws IOException {
         String content = Files.readString(Path.of(filePath), StandardCharsets.UTF_8);
-        return "Đã đọc " + content.length() + " ký tự.";
+        return "Read " + content.length() + " characters.";
     }
 }
 ```
 
-Với cách này, nội dung file giữ nguyên các ký tự newline. Cần kiểm tra quyền truy cập file và xử lý lỗi I/O theo yêu cầu của ứng dụng.
+With this approach, file contents retain their newline characters. Check file access permissions and handle I/O errors according to application requirements.
 
-## 8. Parser và khả năng tùy biến
+## 8. Parser and customization capabilities
 
-Spring Shell 3.x cung cấp `ExtendedDefaultParser` trong package `org.springframework.shell.jline`. Parser này tích hợp với JLine và có các phương thức cấu hình:
+Spring Shell 3.x provides `ExtendedDefaultParser` in package `org.springframework.shell.jline`. This parser integrates with JLine and exposes configuration methods:
 
-- `setQuoteChars(...)` và `getQuoteChars()` để làm việc với ký tự quote.
-- `setEscapeChars(...)` và `getEscapeChars()` để cấu hình ký tự escape.
-- `setEofOnEscapedNewLine(...)` để điều chỉnh việc parser xem newline được escape là EOF.
-- `setEofOnUnclosedQuote(...)` để điều chỉnh việc parser xem quote chưa đóng là EOF.
+- `setQuoteChars(...)` and `getQuoteChars()` to configure quote characters.
+- `setEscapeChars(...)` and `getEscapeChars()` to configure escape characters.
+- `setEofOnEscapedNewLine(...)` to control whether the parser treats an escaped newline as EOF.
+- `setEofOnUnclosedQuote(...)` to control whether the parser treats an unclosed quote as EOF.
 
-Các setter này là API mức parser. Nếu ứng dụng thay parser hoặc thay cách dựng `LineReader`, cần xác minh cả luồng đọc dòng lẫn cách parser báo rằng đầu vào còn chưa hoàn chỉnh. Chỉ đổi parser mà không kiểm tra secondary prompt có thể khiến người dùng không biết phải nhập tiếp hoặc khiến command được gửi quá sớm.
+These setters are parser-level APIs. If an application replaces the parser or changes how `LineReader` is constructed, verify both the line-reading flow and how the parser signals that input is still incomplete. Changing the parser without checking secondary prompts can leave users unaware that more input is expected or cause commands to be dispatched prematurely.
 
-Không nên thay parser chỉ để làm command dài dễ đọc. Dấu `\` ở cuối dòng và continuation trong quote đã đáp ứng phần lớn nhu cầu. Chỉ tùy biến khi cú pháp sản phẩm cần một quy tắc khác và có integration test bao phủ cả terminal tương tác lẫn script.
+Do not replace the parser just to make long commands easier to read. Trailing `\` and in-quote continuation already cover most needs. Customize only when product syntax requires different rules and you have integration tests covering both interactive terminals and scripts.
 
-## 9. Lỗi thường gặp và cách xử lý
+## 9. Common errors and fixes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| Enter thực thi command ngay | Dòng không có `\` cuối dòng và quote đã đóng | Thêm dấu continuation hoặc chia command thành một dòng hoàn chỉnh. |
-| Dấu nhắc phụ không xuất hiện | Không chạy interactive runner, stdin không phải TTY hoặc parser tùy chỉnh kết thúc dòng ngay | Bật interactive runner, cấp terminal tương tác và kiểm tra parser. |
-| `\` không nối dòng | Có ký tự hoặc khoảng trắng sau dấu `\`, hoặc parser đã bị thay đổi | Đặt `\` ở cuối dòng và thử với parser mặc định. |
-| Shell cứ chờ dù đã nhập đủ | Một dấu nháy chưa đóng hoặc escape cuối dòng vẫn còn | Đóng dấu nháy, xóa escape thừa hoặc hủy buffer hiện tại. |
-| Nội dung tham số mất xuống dòng | Continuation thay line break bằng khoảng trắng | Đọc nội dung từ file hoặc dùng giao thức nhập nhiều dòng riêng. |
-| Script dừng giữa command | Dòng nối thiếu `\` hoặc dòng kết thúc không như mong đợi | Kiểm tra nội dung file và bảo đảm mỗi dòng cần nối có dấu `\` ở cuối. |
-| Hoạt động khác nhau giữa máy cá nhân và CI | Một môi trường có TTY còn môi trường kia dùng pipe/non-interactive runner | Dùng script hoặc đầu vào một dòng trong CI; kiểm thử riêng chế độ tương tác. |
-| Đường dẫn Windows làm shell chờ tiếp | Dấu `\` cuối đường dẫn bị hiểu là dấu continuation | Đặt đường dẫn trong dấu nháy và bảo đảm ký tự cuối của dòng là dấu nháy đóng. |
+| Enter executes the command immediately | Line has no trailing `\` and quotes are closed | Add a continuation marker or keep the command on one complete line. |
+| Secondary prompt does not appear | Not running interactive runner, stdin is not a TTY, or custom parser terminates the line immediately | Enable interactive runner, provide an interactive terminal, and check the parser. |
+| `\` does not continue the line | Characters or whitespace follow `\`, or the parser was changed | Put `\` at the very end of the line and test with the default parser. |
+| Shell keeps waiting even after full input | A quote remains unclosed or a trailing escape is still present | Close the quote, remove extra escapes, or cancel the current buffer. |
+| Parameter content loses line breaks | Continuation replaces line breaks with spaces | Read content from a file or use a separate multiline input protocol. |
+| Script stops mid-command | Continued line is missing `\` or line endings behave unexpectedly | Inspect the file contents and ensure each continued line ends with `\`. |
+| Behavior differs between local machine and CI | One environment has a TTY while the other uses pipes/non-interactive runner | Use scripts or single-line input in CI; test interactive mode separately. |
+| Windows path makes the shell wait for more input | Trailing `\` in the path is treated as continuation | Wrap the path in quotes and ensure the last character on the line is the closing quote. |
 
-## 10. Checklist trước khi phát hành CLI
+## 10. Checklist before releasing a CLI
 
-- Command dài có thể nhập bằng một dòng và bằng continuation.
-- Dấu `\` được đặt ở cuối dòng cần nối.
-- Chuỗi có khoảng trắng được quote và quote chưa đóng dẫn tới dấu nhắc phụ khi chạy tương tác.
-- Ứng dụng bật interactive runner khi cần dùng terminal tương tác.
-- Ứng dụng có phương án chạy không cần TTY, thường là command một dòng hoặc script.
-- Script được kiểm tra với các dòng continuation và command kế tiếp.
-- Dữ liệu cần giữ newline được truyền qua file hoặc cơ chế nhập riêng.
-- Parser tùy chỉnh, nếu có, được kiểm tra với escape newline và quote chưa đóng.
-- Cú pháp của Spring Shell không bị nhầm với cú pháp continuation của Bash, PowerShell hoặc shell hệ điều hành khác.
+- Long commands can be entered on a single line or using continuation.
+- `\` is placed at the end of lines to be continued.
+- Strings with spaces are quoted, and unclosed quotes trigger secondary prompts in interactive mode.
+- The application enables the interactive runner when an interactive terminal is required.
+- The application has a non-TTY execution option, usually single-line commands or scripts.
+- Scripts are tested with continued lines followed by subsequent commands.
+- Data requiring preserved newlines is passed via files or a dedicated input mechanism.
+- Custom parsers, if any, are tested with escaped newlines and unclosed quotes.
+- Spring Shell syntax is not confused with continuation syntax in Bash, PowerShell, or other OS shells.
 
-## 11. Bài tập thực hành
+## 11. Hands-on exercise
 
-Tạo command `deployment create` nhận `--name`, `--environment`, `--version` và `--description`.
+Create a `deployment create` command that accepts `--name`, `--environment`, `--version`, and `--description`.
 
-1. Gọi command trên một dòng.
-2. Chia command thành ba dòng bằng dấu `\`.
-3. Chia command bằng cách mở dấu nháy kép cho `--description`, xuống dòng rồi đóng dấu nháy ở dòng tiếp theo.
-4. Quan sát dấu nhắc phụ và giải thích vì sao command chưa được thực thi ở các dòng trung gian.
-5. Lưu command vào file script, dùng `\` để nối dòng rồi chạy script.
-6. Thử chạy ứng dụng trong môi trường không có TTY và giải thích vì sao không có dấu nhắc phụ.
-7. Nếu mô tả cần giữ newline thật, chuyển nội dung mô tả sang file và thay option thành `--description-file`.
+1. Invoke the command on a single line.
+2. Split the command across three lines using `\`.
+3. Split the command by opening double quotes for `--description`, pressing Enter, and closing the quotes on the next line.
+4. Observe the secondary prompts and explain why the command was not executed on intermediate lines.
+5. Save the command into a script file, use `\` for line continuation, and run the script.
+6. Try running the application in an environment without a TTY and explain why secondary prompts do not appear.
+7. If the description must preserve real newlines, move the description text to a file and replace the option with `--description-file`.
 
-Khi hoàn thành, hãy so sánh đầu vào sau khi nối dòng với nội dung file nhiều dòng để xác định trường hợp nào giữ được ký tự newline.
+When finished, compare the joined input from line continuation with the contents of a multiline file to identify which approach preserves newline characters.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.0 – Interacting with the Shell](https://docs.spring.io/spring-shell/docs/3.0.0-M1/site/reference/htmlsingle/): continuation bằng dấu `\`, continuation khi quote chưa đóng và hành vi JLine trong phiên tương tác.
-- [Spring Shell 3.3.4 – Script](https://docs.spring.io/spring-shell/reference/3.3/commands/builtin/script.html): dòng trong file script kết thúc bằng `\` sẽ được nối với dòng kế tiếp.
-- [Spring Shell 3.3.4 – Execution](https://docs.spring.io/spring-shell/reference/3.3/execution.html): interactive, non-interactive và script runner; cấu hình bật runner.
-- [Spring Shell 3.3.0 – ExtendedDefaultParser API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/jline/ExtendedDefaultParser.html): cấu hình quote, escape và cách parser xử lý newline.
-- [JLine – Line Reader](https://jline.org/versions/3.x/docs/line-reader/): cơ chế đọc dòng, chỉnh sửa và nhập nhiều dòng của JLine.
+- [Spring Shell 3.0 – Interacting with the Shell](https://docs.spring.io/spring-shell/docs/3.0.0-M1/site/reference/htmlsingle/): continuation with `\`, continuation on unclosed quotes, and JLine behavior in interactive sessions.
+- [Spring Shell 3.3.4 – Script](https://docs.spring.io/spring-shell/reference/3.3/commands/builtin/script.html): lines in a script file ending with `\` are joined with the next line.
+- [Spring Shell 3.3.4 – Execution](https://docs.spring.io/spring-shell/reference/3.3/execution.html): interactive, non-interactive, and script runners; configuration to enable runners.
+- [Spring Shell 3.3.0 – ExtendedDefaultParser API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/jline/ExtendedDefaultParser.html): configuring quotes, escapes, and how the parser handles newlines.
+- [JLine – Line Reader](https://jline.org/versions/3.x/docs/line-reader/): JLine's line reading, editing, and multiline input mechanism.

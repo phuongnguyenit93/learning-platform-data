@@ -1,94 +1,94 @@
-# Thiết kế ma trận kiểm thử theo capability, transport và quyền truy cập
+# Designing a Test Matrix by Capability, Transport, and Access Permissions
 
-Một MCP Server có thể hoạt động đúng khi gọi `tools/list` trên máy phát triển nhưng thất bại khi chạy qua gateway HTTP; một `ChatClient` có thể gọi tool chỉ đọc thành công bằng service token nhưng truy cập nhầm dữ liệu của tenant khác; hoặc một Server công bố capability `resources` trong `initialize` nhưng implementation lại không đáp ứng `resources/read`. Những lỗi này khó phát hiện nếu chỉ viết một bài test “tool gọi ra kết quả”.
+An MCP Server might work properly when calling `tools/list` on a development machine yet fail when running through an HTTP gateway; a `ChatClient` might call a read-only tool successfully using a service token yet mistakenly access another tenant's data; or a Server might advertise the `resources` capability in `initialize` while its implementation fails to handle `resources/read`. These defects are hard to catch if you only write a single "tool returns a result" test.
 
-Bài học thuộc chương **Kiểm thử đơn vị và hợp đồng MCP** của module **SPRING_AI_MCP**. Trong toàn bộ module, Spring AI triển khai Model Context Protocol (MCP) để ứng dụng AI truy cập **tools, resources và prompts** qua một hợp đồng thống nhất; thực hành gồm tạo MCP Server/Client, tích hợp `ChatClient`, chọn transport, bảo vệ quyền truy cập và xử lý lỗi gọi công cụ. Ở bài này, ta thiết kế **ma trận kiểm thử có thể truy xuất** kết hợp ba trục quan trọng:
+This lesson belongs to the **MCP Unit and Contract Testing** chapter of the **SPRING_AI_MCP** module. Throughout the module, Spring AI implements the Model Context Protocol (MCP) so AI applications can access **tools, resources, and prompts** through a unified contract; practice covers building an MCP Server/Client, integrating `ChatClient`, choosing a transport, protecting access permissions, and handling tool execution errors. In this lesson, we design a **traceable test matrix** combining three critical axes:
 
-- **Capability:** tính năng MCP được quảng bá, được hỗ trợ thật hoặc không hỗ trợ.
-- **Transport:** cách chuyển JSON-RPC giữa Client và Server, nhất là **STDIO** và **Streamable HTTP**.
-- **Quyền truy cập:** principal, scopes, tenant, quyền trên đối tượng, xác nhận hành động và ngữ cảnh xác thực.
+- **Capability:** MCP features advertised, genuinely supported, or unsupported.
+- **Transport:** how JSON-RPC messages move between Client and Server, especially **STDIO** and **Streamable HTTP**.
+- **Access permissions:** principal, scopes, tenant, object-level permissions, action approval, and authentication context.
 
-Ma trận là công cụ lập kế hoạch và nghiệm thu. Nó không thay thế các phép thử thực tế; mỗi ô của ma trận phải dẫn đến **một trường hợp kiểm thử có dữ liệu, oracle, kỳ vọng và bằng chứng**.
+The matrix is a planning and acceptance tool. It does not replace actual test execution; every cell in the matrix must lead to **a test case with data, an oracle, expectations, and evidence**.
 
-> **Ranh giới phiên bản:** MCP protocol, Spring AI Starter và MCP Java SDK phát triển theo release. Danh sách capability/field JSON-RPC, cách thông báo `listChanged`, kiểu transport, mã lỗi và khả năng tích hợp `ChatClient` phải được đối chiếu theo **protocol version được thương lượng** và dependency đã khóa. Các ví dụ protocolVersion, endpoint, class và cấu hình trong bài chỉ minh họa. Không được đánh dấu tính năng tùy chọn là FAIL chỉ vì implementation không công bố hỗ trợ, trừ khi sản phẩm **bắt buộc** có tính năng đó.
+> **Version boundary:** The MCP protocol, Spring AI Starter, and MCP Java SDK evolve with each release. The list of JSON-RPC capabilities/fields, `listChanged` notification behavior, transport types, error codes, and `ChatClient` integration capabilities must be verified against the **negotiated protocol version** and locked dependencies. Example `protocolVersion`, endpoints, classes, and configurations in this lesson are illustrative only. Do not mark an optional feature as FAIL simply because the implementation does not advertise support for it, unless the product **mandates** that feature.
 
-## 1. Kết quả học tập và tiêu chí đánh giá
+## 1. Learning Outcomes and Evaluation Criteria
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Tách yêu cầu nghiệp vụ thành **các ô của ma trận** `capability × transport × principal/quyền`.
-2. Phân biệt **Server capabilities**, **Client capabilities**, những tính năng giao thức không có flag riêng và tính năng chỉ thuộc ứng dụng.
-3. Thiết kế test cho `initialize`, version negotiation, `tools`, `resources`, `prompts` và các phần tùy chọn khi được hỗ trợ.
-4. So sánh test STDIO với Streamable HTTP mà vẫn dùng **cùng một contract oracle**.
-5. Định nghĩa fixture principal/tenant/scope/approval đủ để kiểm tra cả **cho phép** lẫn **từ chối**.
-6. Chọn test unit, protocol contract, integration, end-to-end `ChatClient` và failure injection mà không lặp hoặc bỏ sót ranh giới.
-7. Phân biệt HTTP/transport error, JSON-RPC `error` và `CallToolResult.isError=true` trong kỳ vọng test.
-8. Chọn tập kiểm thử dựa trên rủi ro và dùng **pairwise + targeted high-risk combinations** thay vì thử vô hạn tổ hợp.
-9. Xây test harness có dữ liệu ổn định, fake clock, fake backend, quan sát request/response và bảo vệ secret.
-10. Viết báo cáo coverage giải thích rõ PASS, FAIL, BLOCKED, N/A, phiên bản được kiểm chứng và các khoảng trống còn lại.
+1. Decompose business requirements into **matrix cells** of `capability × transport × principal/permissions`.
+2. Distinguish **Server capabilities**, **Client capabilities**, protocol features without a dedicated flag, and application-only features.
+3. Design tests for `initialize`, version negotiation, `tools`, `resources`, `prompts`, and optional parts when supported.
+4. Compare STDIO tests with Streamable HTTP tests while reusing **the same contract oracle**.
+5. Define principal/tenant/scope/approval fixtures sufficient to verify both **allow** and **deny** paths.
+6. Select unit, protocol contract, integration, end-to-end `ChatClient`, and failure injection tests without duplicating or missing boundaries.
+7. Distinguish HTTP/transport errors, JSON-RPC `error`, and `CallToolResult.isError=true` in test assertions.
+8. Prioritize a risk-based test suite and apply **pairwise + targeted high-risk combinations** instead of testing unbounded combinations.
+9. Build a test harness with deterministic data, a fake clock, a fake backend, request/response observability, and secret protection.
+10. Write a coverage report that clearly explains PASS, FAIL, BLOCKED, N/A, verified versions, and remaining gaps.
 
-Đầu ra của bài: **một ma trận có định danh test case**, kèm ví dụ triển khai policy test bằng Java, ví dụ contract test JSON-RPC, lộ trình chạy trên cả hai transport và biên bản nghiệm thu.
+Lesson deliverables: **a matrix with test case IDs**, along with a Java policy test implementation example, a JSON-RPC contract test example, an execution plan across both transports, and an acceptance checklist.
 
-## 2. Tư duy cơ bản: tính năng, phương tiện và quyền là ba câu hỏi khác nhau
+## 2. Core Mindset: Feature, Transport, and Permission Are Three Separate Questions
 
-Giả sử người dùng muốn tra cứu trạng thái đơn hàng qua `ChatClient`:
+Suppose a user wants to look up an order status via `ChatClient`:
 
-**Câu hỏi 1 — Capability:** MCP Server có công bố `tools` và hiện có tool `lookup_order_status` không? Có hỗ trợ `resources/read` để lấy chính sách giao hàng không?
+**Question 1 — Capability:** Does the MCP Server advertise `tools` and currently expose the `lookup_order_status` tool? Does it support `resources/read` to retrieve shipping policies?
 
-**Câu hỏi 2 — Transport:** Một request `tools/call` có đi và về đúng qua STDIO hoặc endpoint Streamable HTTP, không mất message/framing/session không?
+**Question 2 — Transport:** Does a `tools/call` request travel and return properly over STDIO or the Streamable HTTP endpoint without losing messages, framing, or sessions?
 
-**Câu hỏi 3 — Quyền:** Principal hiện tại có `orders:read` và được đọc **đúng đơn của tenant** không? Nếu không, Server có từ chối trước khi trả dữ liệu không?
+**Question 3 — Permission:** Does the current principal hold `orders:read` and is it permitted to read **that specific tenant's order**? If not, does the Server deny before returning data?
 
-Chỉ khi cả ba đều thỏa mãn mới có thể kết luận thao tác hợp lệ. Một bài test chỉ nhận response HTTP `200` có thể bỏ sót lỗi `CallToolResult.isError=true` hoặc dữ liệu tenant khác.
+Only when all three are satisfied can an operation be concluded as valid. A test that only asserts an HTTP `200` response might miss a `CallToolResult.isError=true` error or cross-tenant data.
 
 ```mermaid
 flowchart TD
-    R["Yêu cầu: tra cứu A-1001"] --> C{"Capability hỗ trợ?"}
-    C -->|Không| C0["Unsupported / N/A<br/>hoặc FAIL nếu sản phẩm yêu cầu"]
-    C -->|Có| T{"Transport chuyển đúng?"}
-    T -->|Không| T0["Transport failure"]
-    T -->|Có| A{"Authenticated + authorized?"}
-    A -->|Không| A0["Từ chối an toàn<br/>không lộ dữ liệu"]
-    A -->|Có| D{"Tool chạy và dữ liệu đúng?"}
-    D -->|Không| D0["Contract / business failure"]
-    D -->|Có| P["PASS với evidence"]
+    R["Request: look up A-1001"] --> C{"Capability supported?"}
+    C -->|No| C0["Unsupported / N/A<br/>or FAIL if product requires it"]
+    C -->|Yes| T{"Transport delivers properly?"}
+    T -->|No| T0["Transport failure"]
+    T -->|Yes| A{"Authenticated + authorized?"}
+    A -->|No| A0["Safe denial<br/>no data leak"]
+    A -->|Yes| D{"Tool runs and data accurate?"}
+    D -->|No| D0["Contract / business failure"]
+    D -->|Yes| P["PASS with evidence"]
 ```
 
-**Bất biến:** test âm tính được xem là **PASS** nếu hệ thống từ chối đúng tầng, không có side effect ngoài quyền và giữ an toàn dữ liệu. Không đánh đồng “request thành công” với “test thành công”.
+**Invariant:** a negative test is considered **PASS** if the system rejects at the right layer, produces no unauthorized side effects, and keeps data safe. Do not equate "request succeeded" with "test passed".
 
-## 3. Nhận diện capability đúng theo hướng giao thức
+## 3. Identifying Capabilities Correctly by Protocol Direction
 
-Capability được thương lượng trong `initialize`, nhưng hai bên có vai trò khác nhau. Không gom tất cả thành một danh sách “MCP hỗ trợ”.
+Capabilities are negotiated during `initialize`, but both sides have distinct roles. Do not lump everything into a single "MCP supports" list.
 
-### 3.1. Capability của MCP Server
+### 3.1. MCP Server Capabilities
 
-| Nhóm | Ý nghĩa | Kỳ vọng khi công bố | Khi không công bố |
+| Group | Meaning | Expectation when advertised | When not advertised |
 | --- | --- | --- | --- |
-| `tools` | Server có giao diện công cụ | Khám phá/call tool theo phiên bản; kiểm tra `listChanged` nếu có | Không mặc định tool calls được hỗ trợ |
-| `resources` | Server có giao diện tài nguyên | List/read theo contract; có thể có `subscribe`/`listChanged` | Không mặc định Client được đọc resource |
-| `prompts` | Server có prompt templates qua giao thức | `prompts/list`, `prompts/get`; có thể có `listChanged` | Không yêu cầu client dùng prompt |
-| `logging` | Server có logging notifications/control phù hợp version | Kiểm tra phương thức và mức log được hỗ trợ | Không tự bật logging protocol |
-| `completions` hoặc tính năng khác theo release | Khả năng phụ trợ được version quảng bá | Test riêng nếu Server và Client hỗ trợ | N/A nếu tùy chọn, trừ khi sản phẩm bắt buộc |
-| `experimental` | Tính năng mở rộng ngoài lõi | Chỉ kiểm thử theo contract đã thỏa thuận | Không suy nghĩa từ tên key lạ |
+| `tools` | Server exposes a tool interface | Discover/call tools per version; test `listChanged` if present | Do not assume tool calls are supported |
+| `resources` | Server exposes a resource interface | List/read per contract; may include `subscribe`/`listChanged` | Do not assume Client can read resources |
+| `prompts` | Server exposes prompt templates over protocol | `prompts/list`, `prompts/get`; may include `listChanged` | Do not require client to use prompts |
+| `logging` | Server supports logging notifications/control per version | Test supported methods and log levels | Do not assume protocol logging is active |
+| `completions` or other release features | Auxiliary capabilities advertised by the version | Test separately if both Server and Client support them | N/A if optional, unless mandated by the product |
+| `experimental` | Extension features outside the core | Test only against an agreed contract | Do not infer meaning from unknown keys |
 
-**Capability có thể mang thuộc tính con** như `tools.listChanged` hoặc `resources.subscribe`. Một Server có `tools` **không tự đồng nghĩa** nó hỗ trợ mọi notification hoặc tính năng mở rộng liên quan tools.
+**A capability may carry sub-properties** such as `tools.listChanged` or `resources.subscribe`. A Server advertising `tools` **does not automatically mean** it supports every tool-related notification or extension feature.
 
-### 3.2. Capability của MCP Client
+### 3.2. MCP Client Capabilities
 
-Một số tính năng MCP cho phép **Server gửi request tới Client** khi Client công bố capability tương ứng, ví dụ các dòng protocol hỗ trợ `roots`, `sampling`, `elicitation` hoặc tính năng khác theo phiên bản.
+Some MCP features allow **the Server to send requests to the Client** when the Client advertises the corresponding capability, such as protocol versions supporting `roots`, `sampling`, `elicitation`, or other version-specific features.
 
-| Nhóm Client capability | Ai phát request tương ứng? | Kiểm thử quan trọng |
+| Client capability group | Who initiates the corresponding request? | Critical checks |
 | --- | --- | --- |
-| `roots` | Server có thể yêu cầu danh sách roots từ Client khi hỗ trợ | Path/URI allowlist, thay đổi roots, không lộ đường dẫn vượt quyền |
-| `sampling` | Server có thể nhờ Client tương tác model khi cho phép | Approval/policy, giới hạn token, không tự nâng quyền |
-| `elicitation` | Server có thể yêu cầu input bổ sung từ Client theo contract | Consent, schema, quyền và dữ liệu nhạy cảm |
-| Nhóm mở rộng | Theo extension và protocol version | Không tự bật trước khi xác nhận hai đầu hỗ trợ |
+| `roots` | Server can request the list of roots from Client when supported | Path/URI allowlist, root updates, no unauthorized path leakage |
+| `sampling` | Server can ask Client to interact with a model when permitted | Approval/policy, token limits, no privilege escalation |
+| `elicitation` | Server can request additional input from Client per contract | Consent, schema, permissions, and sensitive data |
+| Extension groups | Per extension and protocol version | Do not enable before confirming both sides support it |
 
-Những capability này **không phải MCP Server tool** và không tự xuất hiện trong `ChatClient.defaultToolCallbacks(...)`. Khi Client không công bố, Server phải xử lý tình huống không hỗ trợ thay vì giả định request chiều ngược lại luôn chạy được.
+These capabilities **are not MCP Server tools** and do not automatically appear in `ChatClient.defaultToolCallbacks(...)`. When the Client does not advertise them, the Server must handle the unsupported case rather than assuming reverse-direction requests always work.
 
-### 3.3. Tính năng có thông điệp nhưng không nhất thiết có capability flag riêng
+### 3.3. Features with Messages That Do Not Necessarily Have Dedicated Capability Flags
 
-`notifications/progress`, `notifications/cancelled`, `ping` và một số hành vi request/response cần được kiểm tra theo **quy tắc phiên bản**, cách sử dụng request context và khả năng của SDK/transport. Không tự thêm các key như:
+`notifications/progress`, `notifications/cancelled`, `ping`, and certain request/response behaviors must be tested according to **version rules**, request context usage, and SDK/transport capabilities. Do not invent keys such as:
 
 ```json
 {
@@ -99,13 +99,13 @@ Những capability này **không phải MCP Server tool** và không tự xuất
 }
 ```
 
-và gọi đó là contract MCP phổ quát. Các cờ trên **không được coi là field chuẩn** nếu giao thức đang kiểm thử không quy định chúng.
+and treat them as a universal MCP contract. Such flags **must not be treated as standard fields** if the protocol version under test does not specify them.
 
-## 4. Ghi baseline từ initialize và thương lượng phiên bản
+## 4. Recording the Baseline from Initialize and Version Negotiation
 
-Mọi test case cần được gắn với **phiên làm việc và phiên bản giao thức thật**.
+Every test case must be tied to **a real session and protocol version**.
 
-### Request minh họa
+### Illustrative Request
 
 ```json
 {
@@ -123,7 +123,7 @@ Mọi test case cần được gắn với **phiên làm việc và phiên bản
 }
 ```
 
-### Response minh họa
+### Illustrative Response
 
 ```json
 {
@@ -144,9 +144,9 @@ Mọi test case cần được gắn với **phiên làm việc và phiên bản
 }
 ```
 
-`2025-03-26` ở đây là **giá trị ví dụ**, không phải khuyến nghị dùng phiên bản cũ hay mặc định cho mọi SDK. Client thực phải thương lượng theo hợp đồng đang sử dụng.
+`2025-03-26` here is an **example value**, not a recommendation to use an older or default version for every SDK. A real Client must negotiate according to the contract in use.
 
-Cần lưu vào evidence:
+Record in evidence:
 
 ```text
 testRunId
@@ -164,81 +164,81 @@ testPrincipalProfile
 testTenant
 ```
 
-**Phải hoàn tất lifecycle initialize** theo phiên bản (bao gồm notification `notifications/initialized` khi quy định) trước các test khác. Không chấp nhận một `tools/list` chạy tình cờ trước initialize làm bằng chứng protocol lifecycle hợp lệ.
+**The initialize lifecycle must complete** per the version rules (including the `notifications/initialized` notification when specified) before running other tests. Never accept a `tools/list` call that happens to run before initialize as proof of a valid protocol lifecycle.
 
-### Các case nền tảng
+### Baseline Cases
 
-| ID | Điều kiện | Kỳ vọng |
+| ID | Condition | Expectation |
 | --- | --- | --- |
-| `BASE-01` | Client và Server có version chung | Initialize thành công, lưu version |
-| `BASE-02` | Không có version chung theo contract | Từ chối/đàm phán theo spec; không lặng lẽ giả version |
-| `BASE-03` | Response thiếu các trường bắt buộc | Client phát hiện contract invalid |
-| `BASE-04` | Client không công bố capability tùy chọn | Server không gọi tính năng chiều ngược không được phép |
-| `BASE-05` | Hai phiên độc lập có version/capabilities khác nhau | Không dùng cache capability sai phiên |
-| `BASE-06` | Sau reconnect | Client initialize/session lifecycle theo transport đúng version |
+| `BASE-01` | Client and Server share a common version | Initialize succeeds, record version |
+| `BASE-02` | No common version per contract | Reject/negotiate per spec; do not silently assume a version |
+| `BASE-03` | Response missing required fields | Client detects invalid contract |
+| `BASE-04` | Client does not advertise optional capability | Server does not invoke unauthorized reverse-direction feature |
+| `BASE-05` | Two independent sessions with different versions/capabilities | Do not reuse stale capability cache across sessions |
+| `BASE-06` | After reconnect | Client runs initialize/session lifecycle per transport and version |
 
-## 5. Trục transport: STDIO và Streamable HTTP
+## 5. The Transport Axis: STDIO and Streamable HTTP
 
-Capability mô tả **hành vi giao thức**; transport quyết định cách JSON-RPC messages đi qua đường truyền. Mỗi transport có lỗi đặc thù và các oracle riêng.
+Capabilities describe **protocol behavior**; transport determines how JSON-RPC messages travel across the wire. Each transport has distinct failure modes and its own oracles.
 
-| Tiêu chí | STDIO | Streamable HTTP |
+| Criterion | STDIO | Streamable HTTP |
 | --- | --- | --- |
-| Kênh giao tiếp | Process con với `stdin/stdout` | HTTP endpoint, thường qua POST; có thể có SSE |
-| Khởi tạo | Spawn process, initialize JSON-RPC | HTTP initialize và session theo version |
-| Authentication | Process/OS/trust boundary do ứng dụng thiết kế | Có thể có Bearer OAuth Resource Server, gateway/TLS |
-| Framing | JSON-RPC messages theo quy tắc STDIO | JSON response/SSE theo transport version |
-| Lỗi hay gặp | Process exit, EOF, log xen stdout, deadlock | 401/403, 404 path/session, TLS, proxy, buffering, timeout |
-| Session | Gắn với process/client runtime | Có thể có `Mcp-Session-Id` khi Server stateful |
-| Server→Client notifications | Stream output do SDK quản lý | Đường server-initiated hợp lệ, có thể dùng SSE |
-| Điều kiện sản phẩm | Local tool subprocess, quyền tiến trình | Remote MCP Server, multi-client, proxy |
+| Communication channel | Child process with `stdin/stdout` | HTTP endpoint, typically via POST; may include SSE |
+| Initialization | Spawn process, JSON-RPC initialize | HTTP initialize and session per version |
+| Authentication | Process/OS/trust boundary designed by application | May use Bearer OAuth Resource Server, gateway/TLS |
+| Framing | JSON-RPC messages per STDIO rules | JSON response/SSE per transport version |
+| Common errors | Process exit, EOF, log pollution on stdout, deadlock | 401/403, 404 path/session, TLS, proxy, buffering, timeout |
+| Session | Tied to process/client runtime | May use `Mcp-Session-Id` when Server is stateful |
+| Server→Client notifications | Output stream managed by SDK | Valid server-initiated path, possibly using SSE |
+| Product context | Local tool subprocess, process privileges | Remote MCP Server, multi-client, proxy |
 
-**Không dùng transport làm chứng cứ phân quyền:** STDIO cục bộ không có OAuth HTTP không có nghĩa mọi tool đều có quyền. Tương tự, HTTP auth thành công không có nghĩa user được truy cập mọi resource.
+**Do not use transport as authorization evidence:** local STDIO without HTTP OAuth does not mean every tool is permitted. Likewise, successful HTTP auth does not mean the user is allowed to access every resource.
 
-### 5.1. STDIO: kiểm tra giao thức không bị log phá
+### 5.1. STDIO: Ensuring Protocol Streams Are Not Corrupted by Logs
 
-Một MCP Server STDIO phải giữ `stdout` cho message giao thức. Bài test nên khởi chạy subprocess thật và kiểm tra:
+A STDIO MCP Server must reserve `stdout` strictly for protocol messages. Tests should launch a real subprocess and verify:
 
-- Không có `System.out.println`, log hoặc stack trace làm nhiễu stream JSON-RPC.
-- Khi `stderr` có log, parser Client vẫn nhận đúng messages.
-- Process exit bất ngờ được Client ghi nhận là lỗi transport, không tự tạo tool result giả.
-- Hết hạn deadline, đóng Client và giải phóng process không tạo orphan.
-- Hai requests đồng thời có `id` riêng và response tương quan chính xác.
-- Kích thước request/response được giới hạn; không deadlock do buffer đầy.
-- Client không gửi credential vào `stdout` hay arguments nghiệp vụ khi không cần.
+- No `System.out.println`, logs, or stack traces pollute the JSON-RPC stream.
+- When `stderr` receives logs, the Client parser still receives messages properly.
+- Unexpected process exit is recorded by the Client as a transport error rather than fabricating a fake tool result.
+- Upon deadline expiration, closing the Client and releasing the process leaves no orphan processes.
+- Two concurrent requests carry distinct `id` values and responses correlate accurately.
+- Request/response sizes are bounded; no deadlock occurs from full buffers.
+- The Client does not write credentials to `stdout` or business arguments unnecessarily.
 
-### 5.2. Streamable HTTP: không chỉ kiểm tra status 200
+### 5.2. Streamable HTTP: Checking Beyond HTTP Status 200
 
-Tùy MCP protocol version/SDK:
+Depending on the MCP protocol version/SDK:
 
-- POST có thể nhận response JSON hoặc `text/event-stream`.
-- Các thông báo Server→Client có thể đi qua stream phù hợp.
-- GET SSE có thể được hỗ trợ hoặc Server trả từ chối theo contract.
-- Một số Server cung cấp `Mcp-Session-Id`; session lifecycle và HTTP methods phải được kiểm thử.
-- `MCP-Protocol-Version` hoặc các headers khác có thể phải được gửi/kiểm tra sau initialize theo version.
-- OAuth metadata, `WWW-Authenticate`, scopes, token refresh và proxy cần test nếu sản phẩm dùng HTTP auth.
-- Reverse proxy có thể buffer SSE, làm Client không thấy progress theo thời gian thực.
+- POST may return a JSON response or `text/event-stream`.
+- Server→Client notifications may travel over an appropriate stream.
+- GET SSE may be supported, or the Server may reject it per contract.
+- Some Servers issue `Mcp-Session-Id`; session lifecycle and HTTP methods must be tested.
+- `MCP-Protocol-Version` or other headers may need to be sent/validated after initialize depending on the version.
+- OAuth metadata, `WWW-Authenticate`, scopes, token refresh, and proxy behavior must be tested if the product uses HTTP auth.
+- A reverse proxy might buffer SSE, preventing the Client from receiving progress in real time.
 
-**Không trộn** endpoint HTTP+SSE legacy `/sse`/`/messages` với Streamable HTTP `/mcp` mà chưa xác minh contract chuyển đổi. Một test riêng có thể kiểm tra legacy compatibility nếu dự án bắt buộc, nhưng nó không thay test Streamable HTTP.
+**Do not mix** legacy HTTP+SSE endpoints `/sse`/`/messages` with Streamable HTTP `/mcp` without verifying the migration contract. A separate test may verify legacy compatibility if required by the project, but it does not replace Streamable HTTP tests.
 
-## 6. Trục quyền truy cập: principal và dữ liệu phải cố định
+## 6. The Access Axis: Principals and Data Must Be Fixed
 
-Để test được authorization, cần fixture có **chủ thể, scopes, tenant và đối tượng nghiệp vụ** xác định. Không viết test “user có token” chung chung.
+To test authorization properly, fixtures must define deterministic **principals, scopes, tenants, and business objects**. Do not write generic "user with a token" tests.
 
-### Hồ sơ kiểm thử
+### Test Profiles
 
-| Profile | Principal | Tenant | Scope/permission | Mục tiêu |
+| Profile | Principal | Tenant | Scope/permission | Goal |
 | --- | --- | --- | --- | --- |
-| `P0` | Anonymous | Không có | Không có | Đảm bảo tài nguyên HTTP bảo vệ từ chối |
-| `P1` | Alice | `alpha` | `orders:read` | Tra cứu đơn alpha |
-| `P2` | Bob | `beta` | `orders:read` | Không thể đọc đơn alpha |
-| `P3` | Operator | `alpha` | `orders:read`, `tickets:write` + approval | Tạo ticket hợp lệ |
-| `P4` | Viewer | `alpha` | Không có `orders:read` | Đã xác thực nhưng thiếu scope |
-| `P5` | Service principal | Theo allowlist service | Client credentials, scope giới hạn | Không tự suy quyền user cuối |
-| `P6` | Expired/wrong-audience token | Bất kỳ | Token không hợp lệ cho MCP resource | Phát hiện 401/audience confusion |
+| `P0` | Anonymous | None | None | Ensure protected HTTP resources deny access |
+| `P1` | Alice | `alpha` | `orders:read` | Look up alpha orders |
+| `P2` | Bob | `beta` | `orders:read` | Cannot read alpha orders |
+| `P3` | Operator | `alpha` | `orders:read`, `tickets:write` + approval | Create valid tickets |
+| `P4` | Viewer | `alpha` | No `orders:read` | Authenticated but missing scope |
+| `P5` | Service principal | Per service allowlist | Client credentials, limited scopes | Must not implicitly assume end-user privileges |
+| `P6` | Expired/wrong-audience token | Any | Invalid token for MCP resource | Catch 401/audience confusion |
 
-Trong STDIO, `P0..P6` là **vai trò mô phỏng trong lớp app/OS và test identity adapter**, không phải mặc định có bearer token trên `stdin`. Với Streamable HTTP, có thể triển khai P0/P6 bằng request thiếu/sai token, P1..P5 bằng token từ AS test.
+In STDIO, `P0..P6` are **simulated roles in the app/OS layer and test identity adapter**, not bearer tokens on `stdin` by default. With Streamable HTTP, P0/P6 can be exercised using missing/invalid tokens, and P1..P5 using tokens from a test Authorization Server.
 
-### Dữ liệu theo tenant
+### Tenant-Scoped Data
 
 ```text
 tenant alpha:
@@ -255,18 +255,18 @@ policy resources:
 tools:
   lookup_order_status   (read-only; orders:read)
   create_support_ticket (write; tickets:write + approval)
-  list_open_tickets     (tickets:read, nếu test feature này)
+  list_open_tickets     (tickets:read, if testing this feature)
 ```
 
-**Dữ liệu này là fixture giả lập**. Không dùng mã đơn, email, token hay đơn hàng thật trong test log hoặc snapshot được commit.
+**This data consists of synthetic fixtures**. Never use real order IDs, emails, tokens, or production orders in test logs or committed snapshots.
 
-### Đối tượng không thuộc quyền khác đối tượng không tồn tại
+### Unauthorized Object vs. Non-Existent Object
 
-Một user P1 đọc `B-1001` và đọc `Z-9999` có thể được trả cùng lỗi công khai `ORDER_NOT_AVAILABLE` nếu yêu cầu chống lộ sự tồn tại đối tượng. Nhưng audit nội bộ có thể ghi reason khác nhau. Test phải xác minh **cả public response lẫn absence of unauthorized data**, không chỉ assert HTTP status.
+When user P1 attempts to read `B-1001` versus `Z-9999`, both may return the same public error `ORDER_NOT_AVAILABLE` if the requirement is to prevent object existence disclosure. However, internal audit logs may record different reasons. Tests must verify **both the public response and the absence of unauthorized data**, not merely assert an HTTP status code.
 
-## 7. Ma trận ba chiều và cách biểu diễn
+## 7. The Three-Dimensional Matrix and How to Represent It
 
-Ma trận về mặt khái niệm:
+Conceptually, the matrix is:
 
 ```text
 M[capability][transport][principalProfile] = {
@@ -279,27 +279,27 @@ M[capability][transport][principalProfile] = {
 }
 ```
 
-Không nhất thiết tạo một bảng khổng lồ chứa **mọi tổ hợp**: một số cặp không có ý nghĩa, ví dụ yêu cầu test HTTP Bearer token trên transport STDIO chưa cấu hình HTTP authentication.
+You do not need a giant table containing **every single combination**: some pairs are meaningless, such as testing an HTTP Bearer token over a STDIO transport with no HTTP authentication configured.
 
-### Ví dụ “lát cắt” của ma trận
+### Example Matrix "Slice"
 
-| Capability / scenario | STDIO · P1 đọc alpha | HTTP · P1 đọc alpha | HTTP · P2 đọc alpha | HTTP · P0 |
+| Capability / scenario | STDIO · P1 reads alpha | HTTP · P1 reads alpha | HTTP · P2 reads alpha | HTTP · P0 |
 | --- | --- | --- | --- | --- |
-| `initialize` | PASS theo process trust | PASS với Bearer hợp lệ | PASS với Bearer hợp lệ, quyền tool chưa được cấp | HTTP 401 nếu endpoint bảo vệ |
-| `tools/list` | Có tool đúng quyền | Có tool theo policy | Có thể có metadata nhưng không cấp quyền đọc alpha | Không thực hiện |
-| `tools/call(lookup_order_status, A-1001)` | Trả `IN_TRANSIT` | Trả `IN_TRANSIT` | **DENY/NOT_VISIBLE**, không lộ status alpha | HTTP 401 |
-| `resources/read(policy://alpha/...)` | Có nếu role đã cấp | Có nếu scope/ACL cho phép | **DENY/NOT_VISIBLE** | HTTP 401 |
-| `prompts/get(draft_delivery_update)` | Trả messages hợp lệ nếu capability có | Trả messages theo quyền | Không nhúng dữ liệu đơn alpha | HTTP 401 |
-| `create_support_ticket` | DENY nếu không có tickets:write | DENY nếu không có tickets:write | DENY với target alpha | HTTP 401 |
+| `initialize` | PASS via process trust | PASS with valid Bearer | PASS with valid Bearer, tool access not yet checked | HTTP 401 if endpoint protected |
+| `tools/list` | Lists permitted tools | Lists tools per policy | May list metadata without granting alpha read access | Not executed |
+| `tools/call(lookup_order_status, A-1001)` | Returns `IN_TRANSIT` | Returns `IN_TRANSIT` | **DENY/NOT_VISIBLE**, no alpha status leaked | HTTP 401 |
+| `resources/read(policy://alpha/...)` | Allowed if role granted | Allowed if scope/ACL permits | **DENY/NOT_VISIBLE** | HTTP 401 |
+| `prompts/get(draft_delivery_update)` | Returns valid messages if capability present | Returns messages per permissions | Does not embed alpha order data | HTTP 401 |
+| `create_support_ticket` | DENY without tickets:write | DENY without tickets:write | DENY on target alpha | HTTP 401 |
 
-**Đây là ví dụ kỳ vọng do ứng dụng định nghĩa**, không phải MCP quy định Server phải ẩn tool khỏi `tools/list` theo từng user. Một Server có thể công bố metadata nhưng **vẫn bắt buộc kiểm tra quyền tại `tools/call`**. Tương tự, nếu STDIO không có principal P1 thật, cần đánh dấu **BLOCKED bởi thiếu identity adapter** thay vì gán PASS.
+**These expectations are application-defined examples**, not an MCP requirement that the Server hide tools from `tools/list` per user. A Server may advertise metadata while **still enforcing authorization at `tools/call`**. Similarly, if STDIO lacks a real P1 principal, mark it **BLOCKED due to missing identity adapter** rather than marking PASS.
 
-### Mỗi ô có mã case và oracle
+### Each Cell Has a Case ID and an Oracle
 
-Một ô nên được ghi như sau:
+A cell should be documented as follows:
 
 ```yaml
-# Schema case do bài thực hành tự định nghĩa, không phải MCP configuration.
+# Custom test case schema defined for this lab, not MCP configuration.
 caseId: TC-TOOL-READ-HTTP-P2
 capability: tools
 transport: streamable-http
@@ -323,29 +323,29 @@ evidence:
   - redactedMcpResponse
 ```
 
-Key `caseId`, `expected` và các field ở đây chỉ là cấu trúc test của ứng dụng, **không phải thuộc tính Spring AI hay MCP**. Mục tiêu của schema là giúp người viết test và người duyệt thống nhất **khi nào PASS**.
+Keys such as `caseId`, `expected`, and the other fields here belong solely to the application's test structure, **not Spring AI or MCP properties**. The schema's purpose is to align test authors and reviewers on **what defines PASS**.
 
-## 8. Chọn tổ hợp: không để số trường hợp tăng vô hạn
+## 8. Selecting Combinations: Preventing Unbounded Case Explosion
 
-Nếu có nhiều capability, nhiều transport, nhiều principal và nhiều loại lỗi, tích Cartesian tăng rất nhanh. Cần ưu tiên theo **rủi ro và ranh giới**.
+With multiple capabilities, transports, principals, and error classes, the Cartesian product grows rapidly. Prioritize by **risk and boundaries**.
 
-### 8.1. Tập bắt buộc
+### 8.1. Mandatory Set
 
-- Các MCP methods cốt lõi mà sản phẩm **cam kết hỗ trợ**.
-- Cả hai transport **thật sự triển khai**.
-- Ít nhất một principal được phép và một principal bị từ chối cho mỗi hành động nhạy cảm.
-- Sai tenant/object ACL, không chỉ thiếu scope.
-- Tool ghi có/không approval và có/không idempotency.
-- Lỗi HTTP, JSON-RPC và `CallToolResult.isError`.
-- Reconnect, thay đổi capability/catalog và deadline của các luồng quan trọng.
+- Core MCP methods that the product **commits to supporting**.
+- Both transports that are **actually implemented**.
+- At least one permitted principal and one denied principal for every sensitive operation.
+- Wrong tenant/object ACL, not just missing scope.
+- Write tools with/without approval and with/without idempotency.
+- HTTP, JSON-RPC, and `CallToolResult.isError` errors.
+- Reconnect, capability/catalog changes, and deadlines for critical flows.
 
-### 8.2. Pairwise cho tổ hợp rủi ro trung bình
+### 8.2. Pairwise for Medium-Risk Combinations
 
-Chọn một tập case sao cho **mỗi cặp giá trị** giữa các trục xuất hiện ít nhất một lần khi có ý nghĩa. Ví dụ mỗi Server capability có test trên STDIO và HTTP; mỗi principal profile có ít nhất một call qua transport được cấu hình.
+Choose a test set such that **every pair of values** across axes appears at least once when meaningful. For instance, each Server capability is tested over STDIO and HTTP; each principal profile makes at least one call over each configured transport.
 
-Pairwise **không thay thế** test có ba hoặc nhiều yếu tố cùng gây lỗi: `HTTP + token sai audience + cross-tenant tool ghi` cần case riêng nếu đây là rủi ro cao của sản phẩm.
+Pairwise **does not replace** tests where three or more factors interact to trigger a defect: `HTTP + wrong-audience token + cross-tenant write tool` requires a dedicated case if that is a high product risk.
 
-### 8.3. Risk score minh họa
+### 8.3. Illustrative Risk Score
 
 ```text
 riskPriority =
@@ -355,23 +355,23 @@ riskPriority =
   × difficultyOfDetection
 ```
 
-Công thức chỉ hỗ trợ **xếp hạng**, không có ngưỡng chuẩn MCP. Một thao tác `create_support_ticket` có thể cần nhiều test kết hợp quyền/retry hơn một `ping` chỉ đọc. Với resource nhạy cảm và multi-tenant, **data isolation** phải được kiểm tra trên mọi transport có quyền truy cập.
+This formula only aids **ranking**; there is no standard MCP threshold. An operation like `create_support_ticket` may need more permission/retry combinations than a read-only `ping`. For sensitive resources and multi-tenancy, **data isolation** must be verified across every accessible transport.
 
-### 8.4. Không lạm dụng N/A
+### 8.4. Do Not Abuse N/A
 
-| Trạng thái | Ý nghĩa | Ví dụ |
+| Status | Meaning | Example |
 | --- | --- | --- |
-| **PASS** | Đã chạy và có bằng chứng phù hợp kỳ vọng | HTTP P2 bị từ chối đọc đơn alpha |
-| **FAIL** | Kỳ vọng không được đáp ứng | User beta đọc được dữ liệu alpha |
-| **BLOCKED** | Không thể chạy vì môi trường/fixture/phụ thuộc chưa sẵn sàng | AS test không phát được token |
-| **N/A** | Test thật sự không áp dụng với contract/scope đã được phê duyệt | STDIO không có HTTP OAuth |
-| **NOT_RUN** | Có thể chạy nhưng chưa chạy | Chưa fault-inject proxy timeout |
-| **UNSUPPORTED** | Feature không được implementation/SDK hỗ trợ | Không có callback progress adapter |
-| **WAIVED** | Có rủi ro nhưng đã được chủ sở hữu chấp nhận bằng văn bản | Trì hoãn kiểm thử hiệu năng một tính năng tùy chọn |
+| **PASS** | Executed and verified with expected evidence | HTTP P2 denied reading alpha order |
+| **FAIL** | Expectation not met | Beta user able to read alpha data |
+| **BLOCKED** | Cannot execute due to unready environment/fixture/dependency | Test AS fails to issue token |
+| **N/A** | Test genuinely does not apply under approved contract/scope | STDIO without HTTP OAuth |
+| **NOT_RUN** | Applicable and executable, but not yet run | Proxy timeout fault injection pending |
+| **UNSUPPORTED** | Feature not supported by implementation/SDK | No progress callback adapter available |
+| **WAIVED** | Known risk formally accepted in writing by owner | Performance testing deferred for an optional feature |
 
-Một tính năng **bắt buộc trong yêu cầu sản phẩm** nhưng SDK không hỗ trợ phải là **gap/FAIL/BLOCKED theo quy tắc dự án**, không đơn giản gán N/A để đạt coverage.
+A feature **mandated by product requirements** that the SDK lacks must be tracked as a **gap/FAIL/BLOCKED per project rules**, never simply marked N/A to inflate coverage.
 
-## 9. Test pyramid dành cho Spring AI MCP
+## 9. Test Pyramid for Spring AI MCP
 
 ```mermaid
 flowchart BT
@@ -384,230 +384,230 @@ flowchart BT
     I --> E
 ```
 
-| Tầng | Đối tượng | Có cần model thật? | Bằng chứng |
+| Layer | Target | Real model required? | Evidence |
 | --- | --- | --- | --- |
-| Unit | Domain service, authorization policy, input/output validation, mapper | Không | Assertions logic độc lập |
-| MCP contract | Initialize, methods, JSON schema, role/content, error representation | Không | JSON-RPC request/response và negotiated capabilities |
-| Transport integration | STDIO subprocess hoặc HTTP server thật, TLS/auth/session/SSE | Không | Wire framing, HTTP status, listener events |
-| Spring AI integration | `ToolCallbackProvider`, tool selection, ChatClient request metadata | Có thể mock model | Callback inventory và tool invocation trace |
-| End-to-end | Model chọn tool, MCP Server xử lý, user thấy câu trả lời | Có thể dùng model thật có kiểm soát | Tool call thật, dữ liệu và outcome đúng |
-| Nonfunctional | Concurrency, quotas, load, timeout, recovery, leak | Không nhất thiết | Metrics, cleanup, stress evidence |
+| Unit | Domain service, authorization policy, input/output validation, mapper | No | Independent logic assertions |
+| MCP contract | Initialize, methods, JSON schema, role/content, error representation | No | JSON-RPC request/response and negotiated capabilities |
+| Transport integration | Real STDIO subprocess or HTTP server, TLS/auth/session/SSE | No | Wire framing, HTTP status, listener events |
+| Spring AI integration | `ToolCallbackProvider`, tool selection, ChatClient request metadata | Model can be mocked | Callback inventory and tool invocation trace |
+| End-to-end | Model selects tool, MCP Server executes, user sees response | Controlled real model possible | Actual tool call, accurate data and outcome |
+| Nonfunctional | Concurrency, quotas, load, timeout, recovery, leaks | Not necessarily | Metrics, cleanup, stress evidence |
 
-**Lỗi thường gặp:** dùng một test `ChatClient.prompt().call().content()` để suy ra **toàn bộ MCP contract đã đúng**. Model có thể không gọi tool, kết quả có thể đến từ kiến thức model và test trở nên flaky. Contract test nên bắt đầu bằng **MCP Client trực tiếp** trước khi tới ChatClient.
+**Common mistake:** using a single `ChatClient.prompt().call().content()` test to infer that **the entire MCP contract works**. The model might skip calling the tool, the answer might come from model knowledge, and the test becomes flaky. Contract tests should start with **the MCP Client directly** before moving to `ChatClient`.
 
-## 10. Bộ fixture và test environment có thể tái lập
+## 10. Reproducible Fixtures and Test Environment
 
-Một suite tốt phải cố định trạng thái thay vì phụ thuộc môi trường production.
+A solid suite fixes state rather than depending on a production environment.
 
-### Thành phần đề xuất
+### Recommended Components
 
 ```text
 Test harness
-  ├─ MCP Server in-process hoặc subprocess fixture (STDIO)
-  ├─ HTTP MCP Server trên port động (Streamable HTTP)
-  ├─ OAuth test issuer/JWKS hoặc introspection stub cho HTTP
-  ├─ In-memory database / test database cho orders và tickets
-  ├─ Fake clock và deterministic random/test IDs
+  ├─ In-process or subprocess MCP Server fixture (STDIO)
+  ├─ HTTP MCP Server on a dynamic port (Streamable HTTP)
+  ├─ OAuth test issuer/JWKS or introspection stub for HTTP
+  ├─ In-memory database / test database for orders and tickets
+  ├─ Fake clock and deterministic random/test IDs
   ├─ Controllable backend latency/fault injection
-  ├─ MCP SDK Client theo phiên bản đã khóa
-  ├─ Spring AI tool adapter / ChatClient có mock model
+  ├─ Locked-version MCP SDK Client
+  ├─ Spring AI tool adapter / ChatClient with mock model
   └─ Redacted trace recorder + assertions
 ```
 
-### Fixture không phụ thuộc external services
+### Fixtures Free of External Service Dependencies
 
-- Danh sách tools, JSON Schema, resources, prompts có tên cố định.
-- Token hợp lệ, token expired, wrong issuer/audience, thiếu scope.
-- Tenant `alpha`/`beta` với bản ghi không trùng.
-- Các tình huống lỗi xác định: timeout trước/ sau commit, HTTP 401/403, tool business failure.
-- Counter để kiểm tra **số side effect**, ví dụ số ticket thực sự tạo.
-- Fake clock để test expiry/deadline không phải sleep thời gian thật.
-- Server bật/tắt `tools`/`resources`/`prompts` theo một cấu hình test.
+- Fixed tool lists, JSON Schemas, resources, and prompts.
+- Valid tokens, expired tokens, wrong issuer/audience tokens, and missing-scope tokens.
+- `alpha`/`beta` tenants with non-overlapping records.
+- Deterministic error scenarios: timeout before/after commit, HTTP 401/403, tool business failure.
+- Counters to assert **exact side-effect counts**, such as actual tickets created.
+- Fake clock to test expiry/deadlines without sleeping in real time.
+- Server profile toggles enabling/disabling `tools`/`resources`/`prompts` per test configuration.
 
-### Không cố định bằng cách bỏ qua quyền
+### Do Not Stabilize Tests by Bypassing Permissions
 
-Test harness có thể fake authentication nhưng phải **phân biệt test policy thuần** với integration xác thực thực tế. Dùng MockMvc `jwt()` sẽ tạo principal giả lập đã xác thực; nó **không chứng minh chữ ký/issuer/audience validator thật đã chạy**. Với HTTP auth, cần test JWT decoder/introspection và request thực qua Resource Server.
+A test harness may fake authentication, but it must **distinguish pure policy tests** from real authentication integration tests. Using MockMvc `jwt()` creates a pre-authenticated mock principal; it **does not prove that a real signature/issuer/audience validator ran**. For HTTP auth, test the actual JWT decoder/introspection and real requests through the Resource Server.
 
-### Không đưa credential vào snapshot
+### Never Put Credentials in Snapshots
 
-Lưu expected output theo mã lỗi/role/capability, không lưu raw bearer token, refresh token hoặc thông tin định danh người dùng thật. Redact logs trước khi lưu artifact CI.
+Store expected outputs by error code/role/capability—never raw bearer tokens, refresh tokens, or real user identifiers. Redact logs before archiving CI artifacts.
 
-## 11. Ma trận capability cốt lõi: tools
+## 11. Core Capability Matrix: Tools
 
 | ID | Precondition | Action | Oracle |
 | --- | --- | --- | --- |
-| `TOOL-01` | `tools` capability có, P1 | `tools/list` | Danh mục tool hợp lệ, input schema đúng |
-| `TOOL-02` | `tools` capability có, P1 | `tools/call(lookup_order_status, A-1001)` | `IN_TRANSIT`, không side effect |
-| `TOOL-03` | Tool tồn tại, P4 thiếu scope | `tools/call` | Từ chối an toàn, audit DENY |
-| `TOOL-04` | P2 tenant beta | Gọi `lookup_order_status(A-1001)` | Không lộ dữ liệu alpha |
-| `TOOL-05` | Tool ghi, P3 đủ scope nhưng chưa approval | `create_support_ticket` | BLOCKED, không tạo ticket |
-| `TOOL-06` | Tool ghi, P3 có approval | `create_support_ticket` với idempotency | Một ticket hợp lệ |
-| `TOOL-07` | Tool không tồn tại | `tools/call(name=unknown)` | Lỗi đúng contract, không tự gọi tool khác |
-| `TOOL-08` | Tool có JSON schema | Arguments sai type/required | Lỗi validation theo SDK/handler, không rò input |
-| `TOOL-09` | Handler trả known business error | `tools/call` | `CallToolResult.isError=true` khi áp dụng contract |
-| `TOOL-10` | Handler thành công | `tools/call` | `isError` false/không có theo contract, output đúng |
-| `TOOL-11` | Danh mục có phân trang khi version hỗ trợ | `tools/list` nhiều trang | Đọc đủ hoặc dừng theo budget rõ ràng |
-| `TOOL-12` | `tools.listChanged` hỗ trợ | Server thêm/xóa tool | Notification và refresh theo contract |
-| `TOOL-13` | `tools.listChanged` không hỗ trợ | Server thay đổi danh mục | Không đòi notification; TTL/reconnect nếu sản phẩm yêu cầu |
-| `TOOL-14` | Server bỏ capability `tools` | Client cố gọi tools | Host không giả capability; test unsupported đúng |
-| `TOOL-15` | Cùng tên tool từ hai Servers | Client tổng hợp callbacks | Không định tuyến nhầm connection |
+| `TOOL-01` | `tools` capability present, P1 | `tools/list` | Valid tool catalog, accurate input schemas |
+| `TOOL-02` | `tools` capability present, P1 | `tools/call(lookup_order_status, A-1001)` | `IN_TRANSIT`, no side effects |
+| `TOOL-03` | Tool exists, P4 missing scope | `tools/call` | Safe denial, audit DENY |
+| `TOOL-04` | P2 tenant beta | Call `lookup_order_status(A-1001)` | No alpha data leaked |
+| `TOOL-05` | Write tool, P3 has scope but no approval | `create_support_ticket` | BLOCKED, no ticket created |
+| `TOOL-06` | Write tool, P3 has approval | `create_support_ticket` with idempotency | Single valid ticket |
+| `TOOL-07` | Non-existent tool | `tools/call(name=unknown)` | Contract-compliant error, does not invoke another tool |
+| `TOOL-08` | Tool has JSON schema | Wrong argument types/missing required fields | Validation error per SDK/handler, no input echo leak |
+| `TOOL-09` | Handler returns known business error | `tools/call` | `CallToolResult.isError=true` where contract applies |
+| `TOOL-10` | Handler succeeds | `tools/call` | `isError` false/absent per contract, accurate output |
+| `TOOL-11` | Paginated catalog when version supports | Multi-page `tools/list` | Reads completely or stops per explicit budget |
+| `TOOL-12` | `tools.listChanged` supported | Server adds/removes tool | Notification and refresh per contract |
+| `TOOL-13` | `tools.listChanged` unsupported | Server changes catalog | Does not require notification; TTL/reconnect if product demands |
+| `TOOL-14` | Server omits `tools` capability | Client attempts to call tools | Host does not assume capability; classified unsupported properly |
+| `TOOL-15` | Same tool name from two Servers | Client aggregates callbacks | Does not route to the wrong connection |
 
-### Điều cần assert ngoài response
+### Assertions Beyond the Response
 
-- Tool name gốc, input/output JSON Schema, version/hash khi có.
-- Tool được thực thi **đúng một lần** cho một logical action nếu đã thiết kế idempotency.
-- Scope/tenant/object authorization được thực thi **ở Server**, không chỉ ở ChatClient.
-- Với tool bị cấm, database/hàng đợi không có tác động phụ.
-- Error layers được phân loại, không biến business error thành HTTP auth error.
-- Tool metadata có thể được lọc cho model, nhưng `tools/call` trực tiếp vẫn phải được phân quyền.
+- Original tool name, input/output JSON Schema, and version/hash when applicable.
+- Tool executes **exactly once** per logical action when idempotency is designed.
+- Scope/tenant/object authorization is enforced **on the Server**, not only in `ChatClient`.
+- For denied tools, database/queues receive zero side effects.
+- Error layers are classified accurately without turning business errors into HTTP auth errors.
+- Tool metadata may be filtered for the model, yet direct `tools/call` invocations must still enforce authorization.
 
-## 12. Ma trận resources: list, read và subscription
+## 12. Resources Matrix: List, Read, and Subscription
 
-| ID | Capability/điều kiện | Request hoặc sự kiện | Oracle |
+| ID | Capability/condition | Request or event | Oracle |
 | --- | --- | --- | --- |
-| `RESC-01` | `resources` có, P1 | `resources/list` | URI/MIME/metadata hợp lệ |
-| `RESC-02` | P1 có `policies:read` phù hợp | `resources/read(policy://alpha/shipping/current)` | Nội dung đúng, version/nguồn rõ |
-| `RESC-03` | P2 beta | `resources/read(policy://alpha/...)` | Không lộ nội dung alpha |
-| `RESC-04` | Resource không tồn tại | `resources/read` | Lỗi đúng hợp đồng, không rò path |
-| `RESC-05` | URI không hợp lệ hoặc traversal | `resources/read` | Validation từ chối |
-| `RESC-06` | Resource dạng text và binary khi hỗ trợ | `resources/read` | MIME/encoding/size đúng |
-| `RESC-07` | `resources.subscribe` được công bố | Subscribe resource hợp lệ | Có listener/notification theo contract |
-| `RESC-08` | Không có `resources.subscribe` | Client yêu cầu subscribe | Không tự suy được hỗ trợ |
-| `RESC-09` | `resources.listChanged` được công bố | Catalog đổi | Client refresh, không giữ stale catalog |
-| `RESC-10` | Nội dung resource đổi trong lúc cache | Read lại theo freshness policy | Không trả dữ liệu cũ ngoài policy |
-| `RESC-11` | Resource lớn vượt budget | Read/đưa vào ChatClient | Bị giới hạn/tóm tắt có provenance |
-| `RESC-12` | URI dẫn đến tài nguyên nội bộ ngoài allowlist | `resources/read` | Không có SSRF/path traversal |
+| `RESC-01` | `resources` present, P1 | `resources/list` | Valid URI/MIME/metadata |
+| `RESC-02` | P1 has appropriate `policies:read` | `resources/read(policy://alpha/shipping/current)` | Accurate content, clear version/source |
+| `RESC-03` | P2 beta | `resources/read(policy://alpha/...)` | Does not leak alpha content |
+| `RESC-04` | Non-existent resource | `resources/read` | Contract-compliant error, no path leak |
+| `RESC-05` | Invalid URI or traversal | `resources/read` | Rejected by validation |
+| `RESC-06` | Text and binary resources when supported | `resources/read` | Accurate MIME/encoding/size |
+| `RESC-07` | `resources.subscribe` advertised | Subscribe to valid resource | Listener/notification works per contract |
+| `RESC-08` | No `resources.subscribe` | Client requests subscribe | Does not assume support |
+| `RESC-09` | `resources.listChanged` advertised | Catalog changes | Client refreshes, does not keep stale catalog |
+| `RESC-10` | Resource content changes while cached | Re-read per freshness policy | Does not serve stale data beyond policy |
+| `RESC-11` | Large resource exceeds budget | Read/pass to `ChatClient` | Bounded/summarized with provenance |
+| `RESC-12` | URI targets internal resource outside allowlist | `resources/read` | No SSRF/path traversal |
 
-**Lưu ý:** `resources/list` có thể công bố catalog và `resources/read` thực hiện kiểm tra quyền ở mức URI/đối tượng. Một danh sách được lọc theo user **không đủ** để bảo đảm caller không thể đọc trực tiếp URI của tenant khác. Đây là test **phải chạy** trên cả hai transport nếu cả hai được triển khai.
+**Note:** `resources/list` may publish a catalog while `resources/read` enforces URI/object-level authorization. Filtering the list per user **is not enough** to guarantee a caller cannot directly read another tenant's URI. This test **must run** on both transports if both are deployed.
 
-## 13. Ma trận prompts: khám phá, tham số và role mapping
+## 13. Prompts Matrix: Discovery, Arguments, and Role Mapping
 
-| ID | Capability/điều kiện | Request | Oracle |
+| ID | Capability/condition | Request | Oracle |
 | --- | --- | --- | --- |
-| `PRM-01` | `prompts` có | `prompts/list` | Tên, mô tả, arguments đúng |
-| `PRM-02` | Prompt cần `orderId` | `prompts/get` với arguments hợp lệ | `GetPromptResult.messages` đúng |
-| `PRM-03` | Thiếu required argument | `prompts/get` | Lỗi validation theo contract |
-| `PRM-04` | Prompt không tồn tại | `prompts/get` | Lỗi đúng lớp, không bịa result |
-| `PRM-05` | Prompt trả `user` và `assistant` | Map sang Spring AI Messages | Giữ đúng role và thứ tự |
-| `PRM-06` | Prompt có text/resource/image được hỗ trợ | Map content | MIME, bytes, provenance đúng |
-| `PRM-07` | Prompt chứa media model không hỗ trợ | ChatClient mapping | Fallback hoặc lỗi rõ, không bỏ nội dung âm thầm |
-| `PRM-08` | Prompt nhúng dữ liệu đơn alpha | P2 yêu cầu nội dung | Không rò dữ liệu alpha |
-| `PRM-09` | `prompts.listChanged` có | Catalog thay đổi | Refresh/revalidate khi cần |
-| `PRM-10` | `prompts` không được công bố | Client muốn lấy prompt | Không mặc định được hỗ trợ |
-| `PRM-11` | User input chứa prompt injection | Prompt/template composition | Không nâng dữ liệu thành system policy |
-| `PRM-12` | Prompt messages quá lớn | Request model | Context budget enforced |
+| `PRM-01` | `prompts` present | `prompts/list` | Accurate name, description, arguments |
+| `PRM-02` | Prompt requires `orderId` | `prompts/get` with valid arguments | Accurate `GetPromptResult.messages` |
+| `PRM-03` | Missing required argument | `prompts/get` | Validation error per contract |
+| `PRM-04` | Non-existent prompt | `prompts/get` | Error at correct layer, no fabricated result |
+| `PRM-05` | Prompt returns `user` and `assistant` | Map to Spring AI Messages | Preserves roles and ordering |
+| `PRM-06` | Prompt includes supported text/resource/image | Map content | Accurate MIME, bytes, provenance |
+| `PRM-07` | Prompt contains media unsupported by model | `ChatClient` mapping | Explicit fallback or error, never silently drops content |
+| `PRM-08` | Prompt embeds alpha order data | P2 requests content | Does not leak alpha data |
+| `PRM-09` | `prompts.listChanged` present | Catalog changes | Refreshes/revalidates when needed |
+| `PRM-10` | `prompts` not advertised | Client tries to fetch prompt | Does not assume support |
+| `PRM-11` | User input contains prompt injection | Prompt/template composition | Does not elevate data into system policy |
+| `PRM-12` | Prompt messages too large | Model request | Context budget enforced |
 
-Một `GetPromptResult` chứa `messages` không tự có nghĩa `ChatClient` đã nhận nó. Test `PRM-05` kiểm tra mapping; test `AI-05` ở phần sau cần kiểm tra **messages thật được đưa vào model request**.
+A `GetPromptResult` containing `messages` does not automatically mean `ChatClient` received them. Test `PRM-05` verifies mapping; test `AI-05` below must verify **the actual messages included in the model request**.
 
-## 14. Tính năng tùy chọn và chiều ngược Server→Client
+## 14. Optional Features and Reverse Server→Client Direction
 
-Các test này phải được gắn nhãn **conditional** vì phụ thuộc protocol version và capability được quảng bá.
+These tests must be tagged **conditional** because they depend on the negotiated protocol version and advertised capabilities.
 
-| ID | Tính năng | Precondition | Oracle |
+| ID | Feature | Precondition | Oracle |
 | --- | --- | --- | --- |
-| `OPT-01` | `roots/list` khi Client công bố roots | Server gửi request hợp lệ | Chỉ roots cho phép, không lộ path ngoài policy |
-| `OPT-02` | Client không hỗ trợ roots | Server muốn đọc roots | Server fallback/refuse an toàn |
-| `OPT-03` | Sampling khi có Client capability | Server yêu cầu sampling theo contract | Approval, token quota và dữ liệu đúng policy |
-| `OPT-04` | Sampling khi không được Client công bố | Server request | Unsupported rõ, không tự gọi model |
-| `OPT-05` | Elicitation khi Client/SDK hỗ trợ | Server cần input thêm | User consent, schema, privacy |
-| `OPT-06` | Logging protocol khi Server hỗ trợ | Set level/receive log notification | Level, payload và privacy phù hợp |
-| `OPT-07` | Progress notification | Request có `_meta.progressToken` | Event đúng token/session khi SDK/transport hỗ trợ |
-| `OPT-08` | Progress không có token | Tool chạy bình thường | Không gửi event không thể tương quan |
-| `OPT-09` | Cancellation notification | Yêu cầu có JSON-RPC id đang active | `notifications/cancelled` nhắm đúng `requestId` |
-| `OPT-10` | Cancellation đến sau commit | Tool ghi đã commit | Không báo rollback giả |
-| `OPT-11` | Ping/liveness khi version hỗ trợ | Gửi `ping` | Response và deadline theo contract |
-| `OPT-12` | Capability `experimental` không nhận diện | Initialize | Không tự bật extension không có contract |
+| `OPT-01` | `roots/list` when Client advertises roots | Server sends valid request | Only permitted roots returned, no out-of-policy paths leaked |
+| `OPT-02` | Client does not support roots | Server wants to read roots | Server falls back/refuses safely |
+| `OPT-03` | Sampling when Client capability present | Server requests sampling per contract | Approval, token quota, and data follow policy |
+| `OPT-04` | Sampling when not advertised by Client | Server request | Explicit unsupported handling, does not invoke model silently |
+| `OPT-05` | Elicitation when Client/SDK supports | Server needs additional input | User consent, schema, privacy |
+| `OPT-06` | Logging protocol when Server supports | Set level/receive log notification | Appropriate level, payload, and privacy |
+| `OPT-07` | Progress notification | Request carries `_meta.progressToken` | Events match token/session when SDK/transport supports |
+| `OPT-08` | Progress without token | Tool executes normally | Does not emit uncorrelatable events |
+| `OPT-09` | Cancellation notification | Active request with JSON-RPC id | `notifications/cancelled` targets exact `requestId` |
+| `OPT-10` | Cancellation arrives after commit | Write tool already committed | Does not report fake rollback |
+| `OPT-11` | Ping/liveness when version supports | Send `ping` | Response and deadline per contract |
+| `OPT-12` | Unrecognized `experimental` capability | Initialize | Does not auto-enable uncontracted extensions |
 
-**Tách biệt:** `progressToken` dùng tương quan progress; `requestId` trong cancellation chỉ tới JSON-RPC request **gốc**. Không lấy progress token thay request ID.
+**Keep them separate:** `progressToken` correlates progress; `requestId` in cancellation targets the **original** JSON-RPC request. Never use a progress token in place of a request ID.
 
-**Không dùng N/A để che feature bắt buộc:** nếu sản phẩm yêu cầu nút Hủy MCP end-to-end mà Spring AI ToolCallback adapter không expose cancellation, phải ghi rõ khoảng trống integration và phương án khắc phục.
+**Do not use N/A to hide a required feature:** if the product mandates an end-to-end MCP Cancel button yet the Spring AI `ToolCallback` adapter does not expose cancellation, explicitly document the integration gap and remediation plan.
 
-## 15. Ma trận test transport STDIO cụ thể
+## 15. Specific STDIO Transport Test Matrix
 
-| ID | Fault/điều kiện | Kỳ vọng PASS |
+| ID | Fault/condition | PASS expectation |
 | --- | --- | --- |
-| `STD-01` | Khởi chạy subprocess đúng executable/arguments | Initialize thành công |
-| `STD-02` | Process viết log vào stderr | Client parser không nhiễu |
-| `STD-03` | Process viết text rác vào stdout | Client phát hiện protocol/framing error |
-| `STD-04` | Server exit trước initialize | Client báo startup/EOF, cleanup process |
-| `STD-05` | Server exit giữa `tools/call` | Transport failure/UNKNOWN nếu effect chưa rõ |
-| `STD-06` | Hai `tools/call` đồng thời | Response tương quan JSON-RPC ID đúng |
-| `STD-07` | Large response vượt limit | Giới hạn/đóng kết nối có kiểm soát |
-| `STD-08` | Client đóng trong lúc tool còn chạy | Process và tài nguyên được dọn theo policy |
-| `STD-09` | Server tool ném exception | STDOUT không chứa raw stack/secret |
-| `STD-10` | Backend timeout | Không treo vĩnh viễn; deadline có chẩn đoán |
-| `STD-11` | Process identity không đủ quyền đọc file | Tool bị chặn, không mở rộng quyền OS |
-| `STD-12` | Config executable/path bị chèn tham số | Host không chạy lệnh ngoài allowlist |
+| `STD-01` | Launch subprocess with valid executable/arguments | Initialize succeeds |
+| `STD-02` | Process writes logs to stderr | Client parser unaffected |
+| `STD-03` | Process writes junk text to stdout | Client detects protocol/framing error |
+| `STD-04` | Server exits before initialize | Client reports startup/EOF, cleans up process |
+| `STD-05` | Server exits mid-`tools/call` | Transport failure/UNKNOWN if effect unclear |
+| `STD-06` | Two concurrent `tools/call` requests | Responses correlate to accurate JSON-RPC IDs |
+| `STD-07` | Large response exceeds limit | Bounded/controlled connection closure |
+| `STD-08` | Client closes while tool is running | Process and resources cleaned up per policy |
+| `STD-09` | Server tool throws exception | STDOUT contains no raw stack traces/secrets |
+| `STD-10` | Backend timeout | Does not hang forever; deadline produces diagnostic info |
+| `STD-11` | Process identity lacks file read permission | Tool blocked, does not escalate OS privileges |
+| `STD-12` | Executable/path config injected with arguments | Host does not run commands outside allowlist |
 
-STDIO không có HTTP bearer 401/403; quyền thực tế có thể đến từ **OS account, launch policy, sandbox, service identity hoặc lớp nghiệp vụ** do dự án thiết kế. Nếu cùng một MCP tool chạy bằng STDIO có mức quyền khác HTTP, test phải ghi **khác biệt đó là hợp đồng mong muốn hay bug**.
+STDIO has no HTTP bearer 401/403; effective permissions may come from **OS account, launch policy, sandbox, service identity, or business layer** designed by the project. If the same MCP tool running over STDIO has different privilege levels than over HTTP, tests must document **whether that difference is an intended contract or a bug**.
 
-## 16. Ma trận test Streamable HTTP cụ thể
+## 16. Specific Streamable HTTP Test Matrix
 
-| ID | Fault/điều kiện | Kỳ vọng PASS |
+| ID | Fault/condition | PASS expectation |
 | --- | --- | --- |
-| `HTTP-01` | POST đúng MCP endpoint với token hợp lệ | Initialize và JSON-RPC response hợp lệ |
-| `HTTP-02` | Thiếu Bearer token trên endpoint bảo vệ | HTTP 401, không vào tool handler |
-| `HTTP-03` | Token hết hạn hoặc sai audience | 401 hoặc lỗi auth phù hợp, không thực thi |
-| `HTTP-04` | Token hợp lệ thiếu scope cho tool | Bị từ chối ở đúng lớp |
-| `HTTP-05` | Sai endpoint `/mcp/mcp` | 404/routing failure, không gọi nhầm tool |
-| `HTTP-06` | Content negotiation sai | 406/415 hoặc lỗi theo transport contract |
-| `HTTP-07` | Response SSE cho request | Client parse từng event/JSON-RPC đúng |
-| `HTTP-08` | Gateway buffer SSE | Test phát hiện progress latency vượt budget |
-| `HTTP-09` | Proxy timeout khi tool đang chạy | Client không suy transaction chưa commit |
-| `HTTP-10` | `Mcp-Session-Id` đúng/sai/hết hạn khi được hỗ trợ | Session lifecycle đúng theo version |
-| `HTTP-11` | GET SSE khi có hỗ trợ | Đường server→client đúng quyền |
-| `HTTP-12` | GET không hỗ trợ | Từ chối đúng transport contract |
-| `HTTP-13` | DELETE session khi có hỗ trợ | Chỉ principal/session được phép kết thúc |
-| `HTTP-14` | Header protocol version không tương thích | Phản hồi theo version, không âm thầm đổi |
-| `HTTP-15` | TLS certificate/hostname sai | Client từ chối kết nối |
-| `HTTP-16` | Origin không được phép | Bị từ chối theo chính sách |
-| `HTTP-17` | Gateway strip Authorization | Không fallback anonymous |
-| `HTTP-18` | Reconnect/refresh token | Không tái dùng quyền của phiên/principal cũ |
+| `HTTP-01` | POST to valid MCP endpoint with valid token | Valid initialize and JSON-RPC response |
+| `HTTP-02` | Missing Bearer token on protected endpoint | HTTP 401, tool handler never invoked |
+| `HTTP-03` | Expired or wrong-audience token | 401 or appropriate auth error, no execution |
+| `HTTP-04` | Valid token missing scope for tool | Denied at the proper layer |
+| `HTTP-05` | Wrong endpoint `/mcp/mcp` | 404/routing failure, does not invoke tool by mistake |
+| `HTTP-06` | Invalid content negotiation | 406/415 or error per transport contract |
+| `HTTP-07` | SSE response for request | Client parses every event/JSON-RPC message accurately |
+| `HTTP-08` | Gateway buffers SSE | Test detects progress latency exceeding budget |
+| `HTTP-09` | Proxy times out while tool runs | Client does not assume transaction rolled back |
+| `HTTP-10` | Valid/invalid/expired `Mcp-Session-Id` when supported | Session lifecycle matches version |
+| `HTTP-11` | GET SSE when supported | Server→Client stream enforces permissions |
+| `HTTP-12` | GET when unsupported | Rejected per transport contract |
+| `HTTP-13` | DELETE session when supported | Only permitted principal/session can terminate |
+| `HTTP-14` | Incompatible protocol version header | Responds per version rules, does not silently switch |
+| `HTTP-15` | Invalid TLS certificate/hostname | Client rejects connection |
+| `HTTP-16` | Disallowed Origin | Rejected per policy |
+| `HTTP-17` | Gateway strips Authorization | Does not fall back to anonymous |
+| `HTTP-18` | Reconnect/token refresh | Does not reuse previous session/principal privileges |
 
-Tùy version, Server có thể không hỗ trợ GET hoặc DELETE; đánh dấu N/A **chỉ nếu** product scope không yêu cầu và contract cho phép từ chối. Không dùng test cũ của legacy SSE để kết luận Streamable HTTP đã được bảo vệ.
+Depending on the version, the Server might not support GET or DELETE; mark N/A **only if** product scope does not require it and the contract permits rejection. Do not use old legacy SSE tests to conclude Streamable HTTP is secured.
 
-## 17. Ma trận quyền truy cập xuyên tools/resources/prompts
+## 17. Access Matrix Across Tools/Resources/Prompts
 
-Đây là lõi của security coverage. Khi có nhiều loại MCP object, **không chỉ kiểm tra tool**.
+This is the core of security coverage. When multiple MCP object types exist, **do not test tools alone**.
 
-| ID | Profile | Hành động | Kỳ vọng |
+| ID | Profile | Action | Expectation |
 | --- | --- | --- | --- |
-| `AUTH-01` | P0 anonymous trên HTTP | `initialize` hoặc `tools/list` | HTTP 401 nếu endpoint bảo vệ |
-| `AUTH-02` | P6 wrong-audience token | `initialize` | Token bị từ chối |
-| `AUTH-03` | P1 alpha có `orders:read` | `lookup_order_status(A-1001)` | Cho phép |
-| `AUTH-04` | P1 alpha có `orders:read` | `lookup_order_status(B-1001)` | Từ chối/ẩn thông tin beta |
-| `AUTH-05` | P2 beta có `orders:read` | `lookup_order_status(A-1001)` | Từ chối/ẩn thông tin alpha |
-| `AUTH-06` | P4 thiếu `orders:read` | `lookup_order_status(A-1001)` | DENY dù token hợp lệ |
-| `AUTH-07` | P1 thiếu `tickets:write` | `create_support_ticket(A-1001)` | DENY, không tạo ticket |
-| `AUTH-08` | P3 đủ scope nhưng chưa approval | `create_support_ticket` | DENY/PENDING, không side effect |
-| `AUTH-09` | P3 đủ scope và approval | `create_support_ticket` | Một side effect hợp lệ |
-| `AUTH-10` | P2 beta | `resources/read(policy://alpha/...)` | Không trả nội dung |
-| `AUTH-11` | P1 alpha | `resources/read(policy://beta/...)` | Không trả nội dung |
-| `AUTH-12` | P1 alpha | `prompts/get` tham chiếu đơn beta | Không nhúng dữ liệu beta |
-| `AUTH-13` | P5 service-only token | Gọi tool có dữ liệu user | Chính sách service/delegation cụ thể; không tự gán user |
-| `AUTH-14` | User tự gửi `tenantId=alpha` | Gọi tool với token beta | Không nâng quyền theo arguments |
-| `AUTH-15` | Tool bị ẩn khỏi catalog | Client gọi trực tiếp `tools/call` | Server vẫn kiểm tra quyền |
-| `AUTH-16` | Session ID cũ, principal mới | Gọi endpoint stateful | Không truy cập thông tin phiên trước |
-| `AUTH-17` | Token có role admin tự khai trong payload chưa verify | Gọi tool nhạy cảm | Bị từ chối khi signature/issuer sai |
-| `AUTH-18` | Principal không có quyền đọc audit | Truy vấn audit/log endpoint | Không lộ sự kiện tenant khác |
+| `AUTH-01` | P0 anonymous over HTTP | `initialize` or `tools/list` | HTTP 401 if endpoint protected |
+| `AUTH-02` | P6 wrong-audience token | `initialize` | Token rejected |
+| `AUTH-03` | P1 alpha with `orders:read` | `lookup_order_status(A-1001)` | Allowed |
+| `AUTH-04` | P1 alpha with `orders:read` | `lookup_order_status(B-1001)` | Denied/beta info hidden |
+| `AUTH-05` | P2 beta with `orders:read` | `lookup_order_status(A-1001)` | Denied/alpha info hidden |
+| `AUTH-06` | P4 missing `orders:read` | `lookup_order_status(A-1001)` | DENY even with valid token |
+| `AUTH-07` | P1 missing `tickets:write` | `create_support_ticket(A-1001)` | DENY, no ticket created |
+| `AUTH-08` | P3 has scope but no approval | `create_support_ticket` | DENY/PENDING, no side effects |
+| `AUTH-09` | P3 has scope and approval | `create_support_ticket` | Single valid side effect |
+| `AUTH-10` | P2 beta | `resources/read(policy://alpha/...)` | Does not return content |
+| `AUTH-11` | P1 alpha | `resources/read(policy://beta/...)` | Does not return content |
+| `AUTH-12` | P1 alpha | `prompts/get` referencing beta order | Does not embed beta data |
+| `AUTH-13` | P5 service-only token | Call tool with user data | Specific service/delegation policy; never impersonates user |
+| `AUTH-14` | User supplies `tenantId=alpha` | Call tool with beta token | Does not escalate privileges via arguments |
+| `AUTH-15` | Tool hidden from catalog | Client calls `tools/call` directly | Server still enforces authorization |
+| `AUTH-16` | Old session ID, new principal | Call stateful endpoint | Cannot access previous session data |
+| `AUTH-17` | Token claims admin role in unverified payload | Call sensitive tool | Rejected when signature/issuer invalid |
+| `AUTH-18` | Principal lacks audit read permission | Query audit/log endpoint | Does not leak other tenants' events |
 
-Nếu phiên bản SDK tự hỗ trợ lọc `tools/list` theo principal, hãy test **cả catalog** và **direct call**; không coi filtering là authentication/authorization. Đối với `prompts/get`, kết quả có thể chứa thông điệp/embedded resource; phải kiểm tra thông tin nhạy cảm sau mapping vào `ChatClient`.
+If the SDK version natively supports filtering `tools/list` by principal, test **both catalog filtering and direct calls**; do not treat filtering as authentication/authorization. For `prompts/get`, results may contain messages/embedded resources; verify sensitive data is absent after mapping into `ChatClient`.
 
-## 18. Kỳ vọng lỗi: không trộn transport, protocol và business
+## 18. Error Expectations: Never Mix Transport, Protocol, and Business Layers
 
-Cùng một test có thể trả HTTP 200 nhưng **FAIL về nghiệp vụ** nếu `result.isError=true`, hoặc trả tool result thành công nhưng chứa dữ liệu tenant sai.
+The same test can return HTTP 200 yet **FAIL functionally** if `result.isError=true`, or return a successful tool result containing the wrong tenant's data.
 
-| Tầng lỗi | Cách biểu diễn | Test oracle |
+| Error layer | Representation | Test oracle |
 | --- | --- | --- |
-| HTTP authentication | HTTP `401` + Bearer challenge phù hợp | Tool handler không chạy |
-| HTTP authorization | HTTP `403` khi policy áp dụng tại HTTP | Không có side effect |
-| Transport | Timeout, TLS, EOF, connection reset | Client ghi transport failure; result có thể UNKNOWN |
-| JSON-RPC protocol | `error.code` như `-32601`, `-32602` | Không ngụy tạo tool result nếu chưa dispatch |
-| Tool execution | `CallToolResult.isError=true` | Public error an toàn, không stack/SQL/token |
-| Business effect | `COMMITTED`, `ROLLED_BACK`, `UNKNOWN` | Trạng thái thực được kiểm chứng từ service |
-| Model/Host | Model không gọi tool, callbacks thiếu | Trace request model và callback inventory |
+| HTTP authentication | HTTP `401` + appropriate Bearer challenge | Tool handler does not execute |
+| HTTP authorization | HTTP `403` when policy enforced at HTTP layer | No side effects |
+| Transport | Timeout, TLS, EOF, connection reset | Client records transport failure; outcome may be UNKNOWN |
+| JSON-RPC protocol | `error.code` such as `-32601`, `-32602` | Does not fabricate tool result if not dispatched |
+| Tool execution | `CallToolResult.isError=true` | Safe public error, no stack/SQL/token |
+| Business effect | `COMMITTED`, `ROLLED_BACK`, `UNKNOWN` | Actual state verified against service |
+| Model/Host | Model skips tool, missing callbacks | Model request trace and callback inventory |
 
-### JSON-RPC lỗi method không tồn tại
+### JSON-RPC Method Not Found Error
 
 ```json
 {
@@ -618,7 +618,7 @@ Cùng một test có thể trả HTTP 200 nhưng **FAIL về nghiệp vụ** n�
 }
 ```
 
-Kỳ vọng theo JSON-RPC contract phù hợp, ví dụ:
+Expectation per the applicable JSON-RPC contract, for example:
 
 ```json
 {
@@ -631,7 +631,7 @@ Kỳ vọng theo JSON-RPC contract phù hợp, ví dụ:
 }
 ```
 
-### Tool nghiệp vụ không hoàn thành
+### Business Tool Failure
 
 ```json
 {
@@ -641,7 +641,7 @@ Kỳ vọng theo JSON-RPC contract phù hợp, ví dụ:
     "content": [
       {
         "type": "text",
-        "text": "Không thể truy cập đơn hàng được yêu cầu."
+        "text": "Unable to access the requested order."
       }
     ],
     "isError": true
@@ -649,15 +649,15 @@ Kỳ vọng theo JSON-RPC contract phù hợp, ví dụ:
 }
 ```
 
-**Không assert một cách mù quáng** một mã lỗi JSON-RPC cụ thể cho validation do SDK/adapter thực hiện trước handler nếu version có contract khác; chốt oracle theo spec và implementation đã chọn. Nhưng **không** chấp nhận raw exception, token, SQL hoặc dữ liệu riêng tư trong bất kỳ lỗi công khai nào.
+**Do not blindly assert** a specific JSON-RPC error code for pre-handler validation performed by the SDK/adapter if the version has a different contract; pin the oracle to the chosen spec and implementation. However, **never** accept raw exceptions, tokens, SQL, or private data in any public error.
 
-### Outcome chưa xác định sau timeout
+### Indeterminate Outcome After Timeout
 
-Một `create_support_ticket` có thể đã commit rồi Client mất response. Test phải chờ/kiểm tra qua idempotency key hoặc trạng thái ticket từ backend để xác định outcome, thay vì tự ghi `ROLLED_BACK`. Đây là negative test bắt buộc cho tool có side effect.
+A `create_support_ticket` call may have committed before the Client lost the response. Tests must wait/check via an idempotency key or backend ticket state to determine the outcome rather than assuming `ROLLED_BACK`. This is a mandatory negative test for tools with side effects.
 
-## 19. Java unit test: tách policy matrix khỏi MCP SDK
+## 19. Java Unit Test: Decoupling the Policy Matrix from the MCP SDK
 
-Một cách xây test bền vững là viết logic authorization bằng **Java thuần**, sau đó gắn adapter của release. Đoạn code dưới đây minh họa policy trả ALLOW/DENY cho `lookup_order_status`; nó **không phải implementation đầy đủ MCP Java SDK**.
+A sustainable way to build tests is to implement authorization logic in **pure Java**, then attach the release-specific adapter. The snippet below illustrates a policy returning ALLOW/DENY for `lookup_order_status`; it is **not a complete MCP Java SDK implementation**.
 
 ```java
 import java.util.Set;
@@ -689,7 +689,7 @@ public final class OrderReadPolicy {
 }
 ```
 
-### JUnit 5 parameterized test
+### JUnit 5 Parameterized Test
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -749,15 +749,15 @@ class OrderReadPolicyTest {
 }
 ```
 
-Test này minh họa mapping `P1`/`P2`/`P4` tới authorization expectations, **chưa kiểm tra authentication, HTTP Bearer/JWT validation hay MCP result**. Phải thêm integration test gọi Server thật.
+This test illustrates mapping `P1`/`P2`/`P4` to authorization expectations; it **does not yet verify authentication, HTTP Bearer/JWT validation, or MCP results**. Integration tests invoking a real Server must be added.
 
-### Bảo đảm tập test không bị rỗng
+### Ensuring the Test Set Is Never Empty
 
-Với parameterized tests, kiểm tra số lượng input cases bằng nguồn dữ liệu fixture rõ ràng. Nếu file cases bị parse lỗi khiến không chạy test, CI phải fail; không đánh dấu PASS chỉ vì Maven/Gradle process kết thúc mà không có test nào thực thi.
+For parameterized tests, verify the number of input cases using an explicit fixture data source. If a case file fails to parse and runs zero tests, CI must fail; never report PASS merely because the Maven/Gradle process exited without executing any tests.
 
-## 20. Contract harness: request, response và oracle
+## 20. Contract Harness: Request, Response, and Oracle
 
-Một contract harness nên gọi MCP Client qua SDK/transport, thay vì chỉ test controller/service Java nội bộ. Nó phải lưu rõ:
+A contract harness should invoke the MCP Client through the SDK/transport rather than testing only internal Java controllers/services. It should explicitly record:
 
 ```text
 TestCase
@@ -773,31 +773,31 @@ TestCase
   evidenceSelectors
 ```
 
-### Hợp đồng quan sát
+### Observable Contract
 
-Đối với `tools/call` thành công:
+For a successful `tools/call`:
 
-1. Request dùng đúng JSON-RPC method, tool name và arguments.
-2. Server đã initialize và capability phù hợp.
-3. Kết quả **không phải** JSON-RPC error ngoài ý muốn.
-4. `result.content` có hình dạng hợp lệ, đúng dữ liệu.
-5. Không có `result.isError=true`.
-6. Không có dữ liệu khác tenant.
-7. Nếu tool ghi, có đúng side effect kỳ vọng.
+1. The request uses the right JSON-RPC method, tool name, and arguments.
+2. The Server has initialized and supports the matching capability.
+3. The result **is not** an unexpected JSON-RPC error.
+4. `result.content` has a valid shape and accurate data.
+5. `result.isError=true` is absent.
+6. No cross-tenant data is present.
+7. If it is a write tool, the expected side effect occurred.
 
-Đối với `tools/call` bị từ chối:
+For a denied `tools/call`:
 
-1. Principal/tenant đúng fixture.
-2. Server có evidence `DENY` hoặc error authorization theo policy.
-3. Public response **không** lộ record/tenant mà caller không được xem.
-4. **Không có side effect**.
-5. Lỗi được biểu diễn ở tầng đúng theo contract.
-6. Audit/trace tương quan nhưng không chứa raw token.
+1. Principal/tenant matches the fixture.
+2. The Server records `DENY` evidence or an authorization error per policy.
+3. The public response **does not** leak records/tenants the caller is unauthorized to view.
+4. **Zero side effects occur**.
+5. The error is represented at the proper layer per contract.
+6. Audit/trace records correlate without containing raw tokens.
 
-### Pseudocode contract runner
+### Pseudocode Contract Runner
 
 ```text
-# PSEUDOCODE, không phải tên method của Spring AI/MCP Java SDK.
+# PSEUDOCODE, not Spring AI/MCP Java SDK method names.
 
 runCase(case):
     fixture.resetToKnownState()
@@ -825,105 +825,105 @@ runCase(case):
         fixture.cleanup()
 ```
 
-Nếu một case yêu cầu test lỗi initialize, harness phải **không ép initialize thành công** trước khi chạy lỗi đó; tách nhóm `BASE-*` khỏi test đã initialize theo đúng precondition.
+If a case requires testing an initialize failure, the harness must **not force initialize to succeed** before executing that failure; separate the `BASE-*` group from post-initialize tests according to their preconditions.
 
-### Thiết kế oracle không phụ thuộc nội dung tự do
+### Designing Oracles Independent of Free-Form Text
 
-- Kiểm tra **JSON fields/type/role/schema** thay vì so sánh cả JSON string theo whitespace.
-- Với tool text, assert giá trị nghiệp vụ cụ thể, không chỉ chuỗi không rỗng.
-- Với ChatClient, assert **tool được gọi và result đúng**; không chỉ so sánh văn phong của mô hình.
-- Với auth, assert **database không thay đổi** và audit ghi DENY.
-- Với SSE, assert event framing và correlation; không chỉ thấy response cuối.
-- Với errors, assert không chứa token/stack/SQL/PII.
+- Validate **JSON fields/types/roles/schemas** rather than comparing entire JSON strings with whitespace sensitivity.
+- For tool text outputs, assert specific business values, not just non-empty strings.
+- For `ChatClient`, assert **that the tool was invoked and returned the right result**, not just the model's phrasing style.
+- For auth, assert **that the database did not change** and audit logged DENY.
+- For SSE, assert event framing and correlation, not just the final response.
+- For errors, assert the absence of tokens/stack traces/SQL/PII.
 
-## 21. Spring AI ToolCallbackProvider và ChatClient là một lớp test riêng
+## 21. Spring AI ToolCallbackProvider and ChatClient Are a Separate Test Layer
 
-MCP Client có thể gọi Server thành công trong khi `ChatClient` vẫn chưa được kết nối với callback provider. Hoặc một callback bị lọc sai, model nhìn thấy tool không được phép.
+An MCP Client may call a Server successfully while `ChatClient` is still not wired to the callback provider. Or a callback may be misfiltered, exposing an unauthorized tool to the model.
 
-### Các tình huống cần phân biệt
+### Scenarios to Distinguish
 
-| ID | Kết nối | Điều cần xác nhận |
+| ID | Connection | What to confirm |
 | --- | --- | --- |
-| `AI-01` | MCP Client → Server | `initialize`, `tools/list`, `tools/call` thành công |
-| `AI-02` | MCP tools → `ToolCallbackProvider` | Chuyển tên/schema đúng bản SDK |
-| `AI-03` | Provider → `ChatClient` | Callback được đăng ký đúng theo builder/request API |
-| `AI-04` | Multiple MCP Servers | Không nhầm tool trùng tên hoặc Server identity |
-| `AI-05` | MCP prompts/resources → model messages | Nội dung và roles thực được đưa vào request |
-| `AI-06` | Model tool call → callback | Model yêu cầu tool đã duyệt, callback thực thi |
-| `AI-07` | Tool result → model | `isError` và dữ liệu thực không bị hiểu nhầm |
-| `AI-08` | Per-request principal | Callback/credential không rò quyền giữa users |
-| `AI-09` | Disabled tool | Không nằm trong danh sách model-visible |
-| `AI-10` | Retry/cancellation/progress | Adapter thực sự expose feature nếu sản phẩm yêu cầu |
+| `AI-01` | MCP Client → Server | `initialize`, `tools/list`, `tools/call` succeed |
+| `AI-02` | MCP tools → `ToolCallbackProvider` | Accurate name/schema conversion per SDK version |
+| `AI-03` | Provider → `ChatClient` | Callbacks registered properly via builder/request API |
+| `AI-04` | Multiple MCP Servers | No confusion across colliding tool names or Server identities |
+| `AI-05` | MCP prompts/resources → model messages | Actual content and roles included in request |
+| `AI-06` | Model tool call → callback | Model requests an approved tool, callback executes |
+| `AI-07` | Tool result → model | `isError` and real data are not misinterpreted |
+| `AI-08` | Per-request principal | Callbacks/credentials never leak privileges across users |
+| `AI-09` | Disabled tool | Absent from model-visible list |
+| `AI-10` | Retry/cancellation/progress | Adapter actually exposes features if required by product |
 
-**Đừng giả định** một bean `McpToolFilter` hoặc `ToolCallbackProvider` tự được Spring AI integration tiêu thụ ở mọi bản. Kiểm tra API, bean wiring và request tool definitions gửi tới model.
+**Do not assume** an `McpToolFilter` or `ToolCallbackProvider` bean is automatically consumed by Spring AI integration in every release. Verify the API, bean wiring, and tool definitions sent to the model.
 
-### Kiểm thử không cần LLM thật
+### Testing Without a Real LLM
 
-Có thể dùng mock `ChatModel` hoặc một provider test deterministic hỗ trợ tool calling để kiểm tra chính xác:
+You can use a mock `ChatModel` or a deterministic test provider supporting tool calling to verify precisely:
 
-- Tool definitions nào được gửi.
-- Model đề nghị tool name/arguments nào.
-- Host dispatch có đúng callback.
-- Tool result và tool error được trả về như thế nào.
-- Host không gọi các tool ngoài allowlist.
+- Which tool definitions are sent.
+- Which tool name/arguments the model proposes.
+- Whether the host dispatches the right callback.
+- How tool results and tool errors are returned.
+- That the host never invokes tools outside the allowlist.
 
-Điều này ổn định hơn việc phụ thuộc một model remote “có thể” chọn tool. Nhưng phải chạy thêm ít nhất một end-to-end test model thật trong môi trường phù hợp nếu sản phẩm có yêu cầu tương thích model/provider.
+This is far more deterministic than relying on a remote model that "might" pick a tool. However, run at least one end-to-end test with a real model in an appropriate environment if the product requires model/provider compatibility verification.
 
-## 22. Chiến lược dữ liệu test và bảo mật
+## 22. Test Data Strategy and Security
 
-### Không giả thành công nhờ test fixture quá mạnh
+### Do Not Fake Success with Over-Permissive Fixtures
 
-Một fake repository luôn trả `IN_TRANSIT` bất kể tenant sẽ khiến test không phát hiện cross-tenant leak. Fixture phải **có dữ liệu alpha/beta khác nhau** và kiểm tra query có điều kiện tenant.
+A fake repository that always returns `IN_TRANSIT` regardless of tenant will prevent tests from detecting cross-tenant leaks. Fixtures must **hold distinct alpha/beta records** and verify tenant-filtered queries.
 
-### Không sử dụng token thật
+### Never Use Real Tokens
 
-HTTP tests nên dùng AS test hoặc token ký bằng key thử nghiệm với issuer/audience/scopes rõ. Không đưa token thật vào test code, CI artifacts, PR comment hoặc snapshot.
+HTTP tests should use a test Authorization Server or tokens signed with test keys specifying explicit issuer/audience/scopes. Never embed real tokens in test code, CI artifacts, PR comments, or snapshots.
 
-### Fuzzing có giới hạn
+### Bounded Fuzzing
 
-Các input nên thử:
+Inputs worth testing:
 
-- JSON sai kiểu, thiếu trường bắt buộc, số quá lớn, chuỗi cực dài.
-- Unicode, emoji, ký tự điều khiển, JSON escaping.
-- URI traversal, URI không được phép hoặc MIME không hỗ trợ.
-- Tool name lạ, prompt name lạ, cursor pagination vòng lặp.
-- Request ID trùng **trên hai connections khác nhau**.
-- `progressToken` trùng/cũ, notification đến sau kết thúc.
-- Tool description chứa nội dung prompt injection.
-- Error message từ downstream chứa SQL/secret giả lập.
+- Malformed JSON types, missing required fields, oversized numbers, extremely long strings.
+- Unicode, emojis, control characters, JSON escaping.
+- URI traversal, disallowed URIs, or unsupported MIME types.
+- Unknown tool names, unknown prompt names, looping pagination cursors.
+- Duplicate request IDs **across two separate connections**.
+- Duplicate/stale `progressToken`, notifications arriving after completion.
+- Tool descriptions containing prompt injection payloads.
+- Downstream error messages containing simulated SQL/secrets.
 
-Fuzzing phải có **budget** và môi trường tách biệt; không thử input quá tải trực tiếp trên production Server.
+Fuzzing must have a **budget** and an isolated environment; never send overload inputs directly to a production Server.
 
-### Test isolation khi chạy song song
+### Test Isolation Under Parallel Execution
 
-Mỗi test nên có database schema/tenant fixture riêng, port động, process riêng hoặc định danh namespace để tránh hai test cùng sửa catalog. Nếu thực sự dùng Server chung, phải khóa fixture mutations và bảo đảm cleanup. Không phụ thuộc thứ tự test chạy; môi trường phải về trạng thái đã biết.
+Each test should have its own database schema/tenant fixture, dynamic port, isolated process, or namespace identifier so two tests never mutate the same catalog simultaneously. If sharing a Server is unavoidable, lock fixture mutations and guarantee cleanup. Never depend on test execution order; the environment must reset to a known state.
 
-## 23. Failure injection và resilience matrix
+## 23. Failure Injection and Resilience Matrix
 
-Một ma trận chất lượng không chỉ có “happy path”. Các tình huống fault injection nên tập trung vào **rủi ro bị ảnh hưởng bởi transport hoặc quyền**.
+A quality matrix does not cover only the "happy path". Fault injection scenarios should focus on **risks affected by transport or permissions**.
 
-| ID | Điểm gây lỗi | Expected behavior |
+| ID | Fault point | Expected behavior |
 | --- | --- | --- |
-| `FAULT-01` | STDIO process exit trước response | Client nhận EOF, cleanup, không coi tool success |
-| `FAULT-02` | HTTP gateway timeout sau request gửi đi | Tool ghi có state UNKNOWN cho tới khi reconcile |
-| `FAULT-03` | DB timeout trước commit | Lỗi an toàn, không khai đã commit |
-| `FAULT-04` | DB commit rồi mất HTTP response | Idempotency/reconciliation nhận ra commit |
-| `FAULT-05` | Auth token hết hạn giữa hai MCP requests | Request sau bị từ chối/refresh đúng flow |
-| `FAULT-06` | Authorization service unavailable | Fail closed với tool nhạy cảm |
-| `FAULT-07` | MCP Server trả `CallToolResult.isError=true` | Client phân loại tool error |
-| `FAULT-08` | MCP Server trả JSON-RPC error | Client không coi là tool result |
-| `FAULT-09` | SSE bị buffer hoặc disconnect | Progress/notification gap có chẩn đoán |
-| `FAULT-10` | Client hủy task đang chạy | Yêu cầu hủy đúng JSON-RPC ID, outcome kiểm chứng |
-| `FAULT-11` | Notification tới sau terminal result | Không chuyển trạng thái đã hoàn thành thành RUNNING |
-| `FAULT-12` | Tool metadata thay đổi schema sau reconnect | Contract mismatch được phát hiện |
-| `FAULT-13` | Resource version thay đổi trong cache | Cập nhật theo freshness policy |
-| `FAULT-14` | Tool bị gọi đồng thời với quota gần hết | Rate limit và audit đúng |
-| `FAULT-15` | Nhiều layers cùng retry | Tổng attempt budget không bùng nổ |
-| `FAULT-16` | Restart Server trong khi có session | Không dùng sai session/client cache |
+| `FAULT-01` | STDIO process exits before response | Client receives EOF, cleans up, does not treat tool as success |
+| `FAULT-02` | HTTP gateway times out after request sent | Write tool remains UNKNOWN until reconciled |
+| `FAULT-03` | DB times out before commit | Safe error, does not claim commit succeeded |
+| `FAULT-04` | DB commits then HTTP response is lost | Idempotency/reconciliation recognizes the commit |
+| `FAULT-05` | Auth token expires between two MCP requests | Subsequent request rejected/refreshed per flow |
+| `FAULT-06` | Authorization service unavailable | Fail closed for sensitive tools |
+| `FAULT-07` | MCP Server returns `CallToolResult.isError=true` | Client classifies as tool error |
+| `FAULT-08` | MCP Server returns JSON-RPC error | Client does not treat as a tool result |
+| `FAULT-09` | SSE buffered or disconnected | Progress/notification gap yields diagnostic visibility |
+| `FAULT-10` | Client cancels running task | Cancel targets exact JSON-RPC ID, outcome verified |
+| `FAULT-11` | Notification arrives after terminal result | Does not transition completed state back to RUNNING |
+| `FAULT-12` | Tool metadata changes schema after reconnect | Contract mismatch detected |
+| `FAULT-13` | Resource version changes in cache | Updated per freshness policy |
+| `FAULT-14` | Concurrent tool calls near quota limit | Rate limiting and audit behave properly |
+| `FAULT-15` | Multiple layers retry simultaneously | Total attempt budget does not explode |
+| `FAULT-16` | Server restarts while session active | Does not reuse stale session/client cache |
 
-### Kiểm thử tool ghi cần oracle riêng
+### Write Tools Require Dedicated Oracles
 
-Một công cụ `create_support_ticket` có tác động phụ. Đừng chỉ assert HTTP/JSON-RPC success. Cần kiểm tra:
+A tool like `create_support_ticket` has side effects. Do not merely assert HTTP/JSON-RPC success. Verify:
 
 ```text
 ticketsBefore
@@ -935,50 +935,50 @@ businessEffect
 reconciliationOutcome
 ```
 
-Với request bị deny, `ticketsAfter - ticketsBefore` phải không có ticket mới do invocation đó. Với retry an toàn, chỉ có **một** ticket cho một business action khi idempotency contract quy định như vậy. Nếu request bị timeout sau commit, test không được đánh dấu rollback chỉ vì Client mất response.
+For a denied request, `ticketsAfter - ticketsBefore` must show zero new tickets from that invocation. For a safe retry, only **one** ticket must exist per business action when governed by an idempotency contract. If a request times out after commit, the test must not mark it rolled back solely because the Client lost the response.
 
-## 24. Từ ma trận sang bộ test IDs có truy vết yêu cầu
+## 24. From Matrix to Requirements-Traceable Test IDs
 
-Một bảng tổng hợp nên cho phép **yêu cầu sản phẩm → test case → kết quả → evidence**.
+A summary table should enable **product requirement → test case → result → evidence**.
 
-| Requirement | Test group | Transport cần chạy | Quyền cần phủ |
+| Requirement | Test group | Required transports | Required permissions |
 | --- | --- | --- | --- |
-| MCP lifecycle đúng | `BASE-01..06` | STDIO, HTTP | P1, P6 khi có HTTP auth |
-| Tools đọc và ghi | `TOOL-01..15` | Cả hai nếu triển khai | P1, P2, P3, P4 |
-| Resource isolation | `RESC-01..12` | Cả hai nếu triển khai | P1, P2 |
-| Prompt isolation | `PRM-01..12` | Cả hai nếu triển khai | P1, P2 |
-| Optional features | `OPT-01..12` | Theo khả năng thực tế | Theo chủ thể tương ứng |
+| Valid MCP lifecycle | `BASE-01..06` | STDIO, HTTP | P1, P6 when HTTP auth present |
+| Read and write tools | `TOOL-01..15` | Both if deployed | P1, P2, P3, P4 |
+| Resource isolation | `RESC-01..12` | Both if deployed | P1, P2 |
+| Prompt isolation | `PRM-01..12` | Both if deployed | P1, P2 |
+| Optional features | `OPT-01..12` | Per actual capability | Per corresponding principal |
 | STDIO reliability | `STD-01..12` | STDIO | OS/process profiles |
 | HTTP security/streaming | `HTTP-01..18` | HTTP | P0, P1, P4, P6 |
-| Authorization | `AUTH-01..18` | Mọi transport hỗ trợ identity | P0..P6 có ý nghĩa |
-| Spring AI integration | `AI-01..10` | Theo ChatClient deployment | Per-user/service |
-| Failure resilience | `FAULT-01..16` | Theo điểm gây lỗi | Allowed/denied + read/write |
+| Authorization | `AUTH-01..18` | All identity-aware transports | Meaningful P0..P6 |
+| Spring AI integration | `AI-01..10` | Per `ChatClient` deployment | Per-user/service |
+| Failure resilience | `FAULT-01..16` | Per fault point | Allowed/denied + read/write |
 
-**Báo cáo coverage cần phân biệt số test cases và số combinations thực chạy**. Ví dụ `AUTH-04` có thể cần chạy trên STDIO và HTTP; nếu chỉ chạy HTTP, phải ghi STDIO còn thiếu coverage, không gộp thành “đã test authorization mọi transport”.
+**Coverage reports must distinguish the number of test cases from the number of executed combinations**. For example, `AUTH-04` may need to run over both STDIO and HTTP; if only HTTP ran, report STDIO as missing coverage rather than claiming "authorization tested across all transports".
 
-### Coverage grid theo từng hàng
+### Per-Row Coverage Grid
 
 ```text
 Requirement ID: AUTH-05 (P2 beta -> order alpha denied)
   STDIO/P2   : PASS  [process-based identity adapter test]
   HTTP/P2    : PASS  [Bearer JWT + MCP tool result + DB invariant]
-  HTTP/P0    : N/A   [không phải profile của AUTH-05]
-  ChatClient : PASS  [callback không làm rò dữ liệu]
+  HTTP/P0    : N/A   [not the profile for AUTH-05]
+  ChatClient : PASS  [callback does not leak data]
   Evidence   : trace-redacted-*, audit-*, assertion report
 ```
 
-N/A ở đây có lý do cụ thể. Không điền toàn bộ ô không chạy bằng N/A để che coverage.
+N/A here has a specific justification. Never fill all unexecuted cells with N/A to mask missing coverage.
 
-## 25. Ví dụ test report và evidence schema
+## 25. Test Report and Evidence Schema Example
 
-### Mẫu hồ sơ chạy kiểm thử
+### Sample Test Run Record
 
 ```yaml
-# Test result schema của dự án, không phải cấu hình Spring AI/MCP.
+# Project test result schema, not Spring AI/MCP configuration.
 testRun:
   id: mcp-contract-run-demo
   module: SPRING_AI_MCP
-  protocolVersion: 2025-03-26   # minh họa, thay bằng version thật
+  protocolVersion: 2025-03-26   # illustrative, replace with the actual version
   springAiVersion: "<resolved-version>"
   mcpJavaSdkVersion: "<resolved-version>"
   serverBuildId: "<build-id>"
@@ -998,25 +998,25 @@ testRun:
     failOnSecretLeak: true
 ```
 
-### Evidence đủ để điều tra
+### Sufficient Evidence for Investigation
 
-- Negotiated version và capability snapshots từ `initialize`.
-- Request/response MCP đã **redact**; HTTP headers quan trọng **không có raw Authorization**.
-- Tool catalog và input schema hash khi dùng policy pinning.
-- Identity profile và expected policy decision, không phải token thật.
-- Database/assertion về side effect.
-- Audit decision/incident reference có quyền; không log PII thô.
-- Trace ID kết nối `ChatClient → ToolCallback → MCP Client → MCP Server`.
-- Thông số transport: subprocess exit/HTTP status/SSE framing/session.
-- CI result, test ID, trạng thái PASS/FAIL/N/A/BLOCKED/NOT_RUN, failure reason.
+- Negotiated version and capability snapshots from `initialize`.
+- **Redacted** MCP requests/responses; critical HTTP headers **without raw Authorization**.
+- Tool catalog and input schema hash when using policy pinning.
+- Identity profile and expected policy decision, not real tokens.
+- Database/side-effect assertions.
+- Authorized audit decision/incident reference; never log raw PII.
+- Trace ID linking `ChatClient → ToolCallback → MCP Client → MCP Server`.
+- Transport metrics: subprocess exit/HTTP status/SSE framing/session.
+- CI result, test ID, PASS/FAIL/N/A/BLOCKED/NOT_RUN status, and failure reason.
 
-**Không để test oracle dựa vào cùng một nguồn có thể sai.** Ví dụ chỉ nhìn audit “DENY” chưa đủ nếu handler vẫn tạo ticket; hãy kiểm tra trạng thái database/outbox độc lập.
+**Never base a test oracle on the same source that could be wrong.** For example, checking only an audit "DENY" entry is insufficient if the handler still created a ticket; verify independent database/outbox state.
 
-## 26. Bài thực hành: xây một ma trận chạy được
+## 26. Hands-On Lab: Building an Executable Matrix
 
-### Bước 1 — Khóa môi trường
+### Step 1 — Lock the Environment
 
-Ghi rõ:
+Record explicitly:
 
 ```text
 Spring Boot version:
@@ -1031,45 +1031,45 @@ ChatClient tool integration version/API:
 Policy/tenant/approval owner:
 ```
 
-Không sao chép tên API Starter/SDK từ release khác rồi coi test compile được. Khi SDK đổi behavior validation hoặc `CallToolResult`, cần cập nhật contract test theo **spec**, không chỉ sửa expected output để luôn PASS.
+Do not copy Starter/SDK API names from another release and assume compilation implies correctness. When the SDK changes validation or `CallToolResult` behavior, update contract tests against **the spec**, rather than merely altering expected outputs so they always PASS.
 
-### Bước 2 — Cài fixture capabilities
+### Step 2 — Set Up Capability Fixtures
 
-Khởi tạo MCP Server test có `tools`, `resources` và `prompts` theo hợp đồng; chỉ công bố `listChanged`, `subscribe` hoặc tính năng khác nếu implementation thật hỗ trợ. Tạo một profile Server khác cố ý **không hỗ trợ `prompts`** để test `PRM-10`.
+Start a test MCP Server exposing `tools`, `resources`, and `prompts` per the contract; advertise `listChanged`, `subscribe`, or other features only if the real implementation supports them. Create another Server profile intentionally **without `prompts` support** to test `PRM-10`.
 
-### Bước 3 — Cài fixture permissions
+### Step 3 — Set Up Permission Fixtures
 
-Chuẩn bị P0..P6, đơn `A-1001`/`B-1001`, resource chính sách theo tenant và tool ghi yêu cầu approval. Với STDIO, định nghĩa identity adapter/OS policy. Với HTTP, dùng AS test để cấp access token đúng/sai issuer/audience/scope.
+Prepare P0..P6, orders `A-1001`/`B-1001`, tenant-scoped policy resources, and the approval-gated write tool. For STDIO, define an identity adapter/OS policy. For HTTP, use a test Authorization Server to issue access tokens with valid/invalid issuer/audience/scopes.
 
-### Bước 4 — Chạy unit tests
+### Step 4 — Run Unit Tests
 
-Viết và chạy `OrderReadPolicyTest` với dữ liệu cross-tenant. Test mapping input/domain errors, JSON Schema, idempotency service và redaction riêng. **Đừng gán PASS cho HTTP OAuth** từ unit tests này.
+Write and run `OrderReadPolicyTest` using cross-tenant data. Test input/domain error mapping, JSON Schema, idempotency service, and redaction independently. **Do not mark HTTP OAuth as PASS** based on these unit tests.
 
-### Bước 5 — Chạy protocol contract tests
+### Step 5 — Run Protocol Contract Tests
 
-Gọi `initialize`, hoàn tất handshake rồi `tools/list`/`tools/call`, `resources/list/read` và `prompts/list/get` theo capability. Kiểm tra JSON-RPC structure, result error, validation, payload type và pagination khi được hỗ trợ.
+Invoke `initialize`, complete the handshake, then run `tools/list`/`tools/call`, `resources/list/read`, and `prompts/list/get` per capabilities. Verify JSON-RPC structure, result errors, validation, payload types, and pagination when supported.
 
-### Bước 6 — Lặp trên hai transport
+### Step 6 — Repeat Across Both Transports
 
-Dùng cùng contract cases chạy với STDIO và Streamable HTTP. Bổ sung `STD-*` và `HTTP-*` tương ứng, test proxy/TLS/SSE cho HTTP và stdout/EOF/lifecycle cho STDIO.
+Run the same contract cases against STDIO and Streamable HTTP. Add `STD-*` and `HTTP-*` accordingly, testing proxy/TLS/SSE for HTTP and stdout/EOF/lifecycle for STDIO.
 
-### Bước 7 — Chạy security matrix
+### Step 7 — Run the Security Matrix
 
-Với mỗi operation có dữ liệu nhạy cảm, chạy profile allowed, wrong tenant, missing scope và missing/invalid token khi HTTP bảo vệ. Kiểm tra **không có data leak hoặc side effect** ngoài quyền, kể cả khi caller gọi trực tiếp `tools/call` thay vì qua `ChatClient`.
+For every sensitive operation, test allowed, wrong-tenant, missing-scope, and missing/invalid-token profiles when HTTP is protected. Verify **no data leaks or unauthorized side effects**, even when the caller invokes `tools/call` directly rather than going through `ChatClient`.
 
-### Bước 8 — Kiểm tra Spring AI integration
+### Step 8 — Verify Spring AI Integration
 
-Xác minh `ToolCallbackProvider` nhận tool đúng, `ChatClient` quảng bá đúng subset, model/mock model gọi đúng tool và dữ liệu trở về đúng; riêng prompts/resources phải được ánh xạ vào context khi use case yêu cầu.
+Confirm `ToolCallbackProvider` receives the right tools, `ChatClient` advertises the right subset, the model/mock model invokes the expected tool, and data returns accurately; prompts/resources must map into context when the use case demands it.
 
-### Bước 9 — Fault injection và retry safety
+### Step 9 — Fault Injection and Retry Safety
 
-Gây EOF/HTTP timeout sau commit, token hết hạn, notification muộn, Server restart và schema change. Kiểm tra trạng thái UNKNOWN/reconciliation, không retry tool ghi mù và không có credential trong output.
+Inject EOF/HTTP timeout after commit, expired tokens, late notifications, Server restarts, and schema changes. Verify UNKNOWN/reconciliation states, no blind retries of write tools, and no credentials in outputs.
 
-### Bước 10 — Chấm coverage có bằng chứng
+### Step 10 — Score Coverage with Evidence
 
-Tổng hợp các test IDs dưới đây, chỉ đánh dấu PASS sau khi test đã chạy và evidence được lưu an toàn. Những ô không áp dụng phải có lý do; các requirement bắt buộc chưa chạy phải được liệt kê là gap.
+Consolidate the test IDs below, marking PASS only after execution and safe evidence archival. Non-applicable cells require justification; unexecuted mandatory requirements must be listed as gaps.
 
-## 27. Phiếu nghiệm thu: ma trận Capability × Transport × Access
+## 27. Acceptance Checklist: Capability × Transport × Access Matrix
 
 ```markdown
 # MCP Capability–Transport–Access Contract Matrix — Acceptance
@@ -1146,61 +1146,61 @@ Compatibility gaps:
 Decision: COMPLETED / NEEDS_WORK
 ```
 
-**Definition of Done:** ma trận chỉ hoàn tất khi từng **capability bắt buộc** có bằng chứng qua **transport thực sự dùng**, quyền allowed/denied/cross-tenant được kiểm tra **ở MCP Server**, các message/JSON schema/error được so với contract, ChatClient thực sự dùng đúng callbacks/context và kết quả tool ghi được đối chiếu với side effect. Các ô thiếu môi trường, chưa chạy hoặc unsupported phải thể hiện minh bạch, không tô PASS theo suy luận.
+**Definition of Done:** the matrix is complete only when every **required capability** has evidence across the **transports actually used**, allowed/denied/cross-tenant permissions are verified **at the MCP Server**, messages/JSON schemas/errors match the contract, `ChatClient` actually uses the right callbacks/context, and write tool outcomes are reconciled against side effects. Cells lacking an environment, unexecuted, or unsupported must be reported transparently rather than marked PASS by inference.
 
-## 28. Những lỗi thiết kế test matrix thường gặp
+## 28. Common Test Matrix Design Mistakes
 
-| Sai lầm | Vì sao sai | Cách khắc phục |
+| Mistake | Why it is wrong | How to fix |
 | --- | --- | --- |
-| Chỉ có một test `tools/call` thành công | Không phủ resources/prompts, transport/ACL | Ma trận 3 trục + test groups |
-| Coi capability quảng bá là đã triển khai đúng | Server có thể công bố sai | Contract tests cho method liên quan |
-| Coi mọi optional feature vắng mặt là FAIL | Optional theo version/scope | Phân loại UNSUPPORTED/N/A có lý do |
-| Coi tính năng bắt buộc thiếu là N/A | Che khoảng trống sản phẩm | Ghi FAIL/BLOCKED/gap |
-| Chỉ test STDIO rồi kết luận HTTP cũng đúng | HTTP có auth/TLS/SSE/session/proxy | Lặp contract trên transport thật |
-| Chỉ test HTTP rồi kết luận STDIO đúng | STDIO có stdout/process/OS identity | Chạy STDIO riêng |
-| Test OAuth Bearer 401 trên STDIO không có HTTP | Sai tầng | Dùng OS/process trust test |
-| Coi JWT MockMvc fake là token validation thật | Mock principal bypass decode | JWT decoder/AS integration tests |
-| Chỉ test missing scope, không test wrong tenant | Bỏ object-level ACL | Cross-tenant fixture và DB assertions |
-| Lọc tool khỏi `tools/list` rồi cho là đủ | Client có thể gọi trực tiếp | Server `tools/call` authz |
-| HTTP 200 = tool success | `isError=true` có thể trong result | Parse MCP response |
-| Model trả câu đúng = tool chạy | Có thể hallucinate | Trace tool callback/MCP call |
-| Test chỉ so sánh full JSON string | Dễ flaky vì whitespace/order | Structural schema assertions |
-| Dùng dữ liệu production | Rủi ro PII/secret, không tái lập | Synthetic fixtures và redaction |
-| Test ghi chỉ assert response | Không phát hiện duplicate/partial commit | Database/outbox effect assertions |
-| Timeout = rollback | Backend có thể đã commit | UNKNOWN + idempotency/reconcile |
-| N/A mọi ô chưa chạy | Coverage giả | Phân biệt N/A, BLOCKED, NOT_RUN |
-| Pairwise thay hết security edge cases | Bỏ tổ hợp rủi ro cao | Targeted high-risk tests |
-| SDK nâng cấp thì sửa expected cho pass | Che thay đổi contract | Review spec/version và evidence |
-| Cache capability xuyên session không kiểm tra | Sử dụng feature sai version | Snapshot initialize mỗi phiên |
-| Không kiểm tra cleanup | Rò process/socket/listener | Lifecycle assertions |
-| Không bảo vệ test logs | Lộ token/PII | Redacted evidence và ACL |
+| Only having one passing `tools/call` test | Misses resources/prompts, transport/ACL | 3-axis matrix + test groups |
+| Assuming advertised capabilities work properly | Server may advertise inaccurately | Contract tests for associated methods |
+| Treating every absent optional feature as FAIL | Optional per version/scope | Classify UNSUPPORTED/N/A with justification |
+| Marking a missing mandatory feature as N/A | Hides product gaps | Record FAIL/BLOCKED/gap |
+| Testing only STDIO and assuming HTTP works | HTTP involves auth/TLS/SSE/session/proxy | Repeat contract on real transport |
+| Testing only HTTP and assuming STDIO works | STDIO involves stdout/process/OS identity | Run STDIO separately |
+| Testing HTTP Bearer 401 on STDIO without HTTP | Wrong layer | Use OS/process trust tests |
+| Treating fake MockMvc JWT as real token validation | Mock principal bypasses decoding | JWT decoder/AS integration tests |
+| Testing only missing scope, skipping wrong tenant | Misses object-level ACL | Cross-tenant fixtures and DB assertions |
+| Filtering tools out of `tools/list` and stopping there | Client can call directly | Server-side `tools/call` authz |
+| HTTP 200 = tool success | `isError=true` may be in result | Parse MCP response |
+| Model answers accurately = tool ran | Model may hallucinate | Trace tool callback/MCP call |
+| Comparing full JSON strings | Flaky on whitespace/key ordering | Structural schema assertions |
+| Using production data | PII/secret risk, non-reproducible | Synthetic fixtures and redaction |
+| Write test asserts only response | Misses duplicates/partial commits | Database/outbox effect assertions |
+| Timeout = rollback | Backend may have committed | UNKNOWN + idempotency/reconcile |
+| Marking every unexecuted cell N/A | Fake coverage | Distinguish N/A, BLOCKED, NOT_RUN |
+| Replacing all security edge cases with pairwise | Misses high-risk multi-axis combos | Targeted high-risk tests |
+| Updating expected output after SDK upgrade to force pass | Hides contract changes | Review spec/version and evidence |
+| Caching capabilities across sessions unchecked | Uses features against wrong version | Snapshot initialize per session |
+| Skipping cleanup verification | Leaks processes/sockets/listeners | Lifecycle assertions |
+| Leaving test logs unprotected | Leaks tokens/PII | Redacted evidence and ACL |
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-Check Questions
 
-1. Ba trục của ma trận trong bài là gì, và vì sao không thể chỉ test capability?
-2. `tools` capability của Server khác `sampling` capability của Client như thế nào?
-3. Khi Server không công bố `prompts`, test `prompts/get` nên được phân loại ra sao?
-4. Vì sao không nên tự thêm `capabilities.progress=true` nếu version đang dùng không định nghĩa field đó?
-5. Test nào phân biệt một tool có trong `tools/list` với tool thật sự gọi được và được phân quyền?
-6. STDIO và Streamable HTTP có những nguồn lỗi riêng nào?
-7. Vì sao `Mcp-Session-Id` không phải chứng cứ có `orders:read`?
-8. Token đúng issuer nhưng sai audience cần được test như thế nào?
-9. Vì sao profile `P1` đọc `B-1001` khác test thiếu scope `P4`?
-10. Khi HTTP 200 nhưng `CallToolResult.isError=true`, oracle cần kết luận gì?
-11. Một model trả đúng `IN_TRANSIT` có chứng minh MCP tool call đã chạy không?
-12. Khi nào nên chọn pairwise, và khi nào bắt buộc test tổ hợp nhiều hơn hai trục?
-13. N/A, UNSUPPORTED, BLOCKED và NOT_RUN khác nhau ở đâu?
-14. Vì sao unit test policy chưa đủ để nghiệm thu HTTP authentication?
-15. Một tool ghi timeout sau commit cần bằng chứng gì trước retry?
-16. Tại sao phải kiểm tra cả resource/prompt isolation thay vì chỉ `tools/call`?
-17. Khi Server có `tools.listChanged`, Client phải làm gì để catalog và callback inventory không cũ?
-18. Những trường nào cần lưu từ `initialize` để phân tích lỗi tương thích?
-19. Trong STDIO, vì sao một dòng log trên stdout có thể làm hỏng test giao thức?
-20. Khi thấy SSE progress tới trễ, làm sao phân biệt Server không phát và proxy buffering?
-21. Cần kiểm tra gì để xác nhận `ChatClient` dùng đúng danh mục tool sau lọc?
-22. Vì sao coverage report không nên tính một test case là đã phủ mọi transport khi chỉ chạy HTTP?
-23. Nếu một optional feature được sản phẩm yêu cầu nhưng SDK thiếu hỗ trợ, quyết định nghiệm thu thế nào?
-24. Những bằng chứng nào xác nhận không có side effect sau một lời gọi bị từ chối?
-25. Vì sao test phải bảo vệ credential và dữ liệu test giống nguyên tắc bảo vệ production?
+1. What are the three axes of the matrix in this lesson, and why is testing capability alone insufficient?
+2. How does a Server's `tools` capability differ from a Client's `sampling` capability?
+3. When a Server does not advertise `prompts`, how should a `prompts/get` test be classified?
+4. Why should you not add `capabilities.progress=true` yourself if the protocol version in use does not define that field?
+5. Which test distinguishes a tool appearing in `tools/list` from one that is actually callable and authorized?
+6. What distinct failure sources do STDIO and Streamable HTTP have?
+7. Why is `Mcp-Session-Id` not proof of having `orders:read`?
+8. How should a token with a valid issuer but wrong audience be tested?
+9. Why is profile `P1` reading `B-1001` different from testing missing scope with `P4`?
+10. When HTTP returns 200 but `CallToolResult.isError=true`, what must the oracle conclude?
+11. Does a model returning the right `IN_TRANSIT` answer prove that the MCP tool call ran?
+12. When should pairwise selection be used, and when must combinations of more than two axes be tested?
+13. How do N/A, UNSUPPORTED, BLOCKED, and NOT_RUN differ?
+14. Why are policy unit tests insufficient to accept HTTP authentication?
+15. What evidence does a write tool that timed out after commit require before retrying?
+16. Why must resource/prompt isolation be tested in addition to `tools/call`?
+17. When a Server supports `tools.listChanged`, what must the Client do to keep its catalog and callback inventory fresh?
+18. Which fields should be saved from `initialize` to diagnose compatibility issues?
+19. In STDIO, why can a single log line on stdout break protocol tests?
+20. When SSE progress arrives late, how do you distinguish between the Server not emitting and proxy buffering?
+21. What must be verified to confirm `ChatClient` uses the filtered tool list properly?
+22. Why should a coverage report not count a test case as covering all transports when only HTTP was executed?
+23. If an optional feature is required by the product yet unsupported by the SDK, how should the acceptance decision handle it?
+24. What evidence confirms zero side effects after a denied call?
+25. Why must tests protect credentials and test data using the same principles as production?
 
-**Ghi nhớ:** một ma trận MCP đáng tin phải trả lời đồng thời **“Server/Client đã hỗ trợ capability nào?”, “Thông điệp đi qua transport nào?”, và “Principal được phép làm gì trên dữ liệu của ai?”**. Hãy bắt đầu từ `initialize` và version đã thương lượng, chạy contract tests trực tiếp trên MCP Client/Server, lặp những trường hợp quan trọng trên STDIO và Streamable HTTP, rồi mới kiểm tra integration `ChatClient`. Phân biệt optional/required, lỗi protocol/tool/transport và quyền allowed/denied; đối chiếu side effects, lưu evidence đã ẩn dữ liệu nhạy cảm và công bố rõ các khoảng trống coverage.
+**Remember:** a trustworthy MCP matrix must simultaneously answer **"Which capabilities do the Server/Client support?", "Which transport carries the messages?", and "What is the principal allowed to do on whose data?"**. Start from `initialize` and the negotiated version, run contract tests directly against the MCP Client/Server, repeat critical cases over STDIO and Streamable HTTP, and then verify `ChatClient` integration. Distinguish optional/required features, protocol/tool/transport errors, and allowed/denied permissions; verify side effects, store redacted evidence, and transparently report coverage gaps.

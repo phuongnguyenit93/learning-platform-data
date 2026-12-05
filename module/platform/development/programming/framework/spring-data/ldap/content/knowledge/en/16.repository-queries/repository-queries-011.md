@@ -1,27 +1,27 @@
-# Kiểm tra tính hợp lệ của phương thức truy vấn khi khởi động
+# Validating Query Methods at Startup
 
-Một nhóm phát triển thêm phương thức `findByMailAddress(String email)` vào `PersonRepository`. Ứng dụng biên dịch thành công, nhưng khi Spring khởi tạo repository, context dừng với lỗi cho biết entity `Person` không có property `mailAddress`. Trong LDAP, attribute `mail` vẫn tồn tại và có dữ liệu; vấn đề nằm ở chỗ derived query dùng **tên property Java**, không dùng trực tiếp tên LDAP attribute. Một lỗi khác thường gặp là viết sai `findBySurname` thành `findBySurnmae`: lỗi này có thể được phát hiện ngay khi repository được tạo, trước khi có request HTTP đầu tiên.
+A development team adds `findByMailAddress(String email)` to `PersonRepository`. The application compiles cleanly, yet when Spring initializes the repository, the context halts with an error stating that entity `Person` has no property `mailAddress`. In LDAP, the `mail` attribute exists and holds data; the issue is that derived queries use **Java property names**, not LDAP attribute names directly. Another common mistake is misspelling `findBySurname` as `findBySurnmae`: this error can be caught right when the repository is created, before the very first HTTP request arrives.
 
-Spring Data LDAP phân tích các phương thức truy vấn trong repository để tạo query tương ứng. Khi repository được khởi tạo theo chế độ eager mặc định, framework có thể kiểm tra cấu trúc tên phương thức, phân giải property trên entity và phát hiện nhiều lỗi định nghĩa ngay trong giai đoạn khởi động. Nhờ vậy, lỗi lập trình được phát hiện trước khi ứng dụng nhận lưu lượng thật.
+Spring Data LDAP parses repository query methods to construct the corresponding queries. When repositories are initialized eagerly by default, the framework validates method name structure, resolves properties on the entity, and catches many definition errors during startup. That way, programming mistakes surface before the application receives live traffic.
 
-Trong chương **Truy vấn Repository** của module **SPRING_DATA_LDAP**, bài này giải thích vòng đời tạo repository, các lớp kiểm tra query method, cách đọc lỗi khởi tạo, chiến lược tìm query và cách viết test để xác nhận repository được tạo thành công. Bài cũng phân biệt lỗi có thể phát hiện từ metadata Java với lỗi chỉ có thể phát hiện khi query thực sự được gửi tới LDAP server.
+In the **Repository Queries** chapter of the **SPRING_DATA_LDAP** module, this lesson explains the repository creation lifecycle, query-method validation layers, how to read startup errors, query lookup strategies, and how to write tests verifying repository initialization. It also distinguishes errors detectable from Java metadata from errors that only appear when queries actually hit the LDAP server.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả thời điểm Spring Data LDAP phân tích query method và tạo repository proxy.
-2. Phân biệt tên property Java với tên LDAP attribute được ánh xạ bằng ODM.
-3. Đọc cấu trúc `find...By...`, điều kiện `And`/`Or`, toán tử và property path.
-4. Phát hiện các lỗi thường gặp như sai property, sai tên method, nhầm `findById` và dùng toán tử không được LDAP hỗ trợ.
-5. Hiểu `CREATE`, `USE_DECLARED_QUERY` và `CREATE_IF_NOT_FOUND`.
-6. Phân biệt kiểm tra metadata lúc khởi động với kiểm tra filter, schema, ACL và matching rule trên server.
-7. Viết test để fail fast khi repository có phương thức truy vấn không hợp lệ.
-8. Chẩn đoán exception gốc khi Spring báo lỗi tạo repository.
+1. Describe when Spring Data LDAP parses query methods and creates repository proxies.
+2. Distinguish Java property names from LDAP attribute names mapped via ODM.
+3. Read `find...By...` structure, `And`/`Or` conditions, operators, and property paths.
+4. Spot common bugs such as wrong properties, misspelled method names, misusing `findById`, and using operators unsupported by LDAP.
+5. Understand `CREATE`, `USE_DECLARED_QUERY`, and `CREATE_IF_NOT_FOUND`.
+6. Distinguish startup metadata validation from server-side filter, schema, ACL, and matching-rule checks.
+7. Write tests to fail fast when a repository declares invalid query methods.
+8. Diagnose root-cause exceptions when Spring reports repository creation failures.
 
-## 2. Vì sao kiểm tra query method ngay lúc khởi động?
+## 2. Why Validate Query Methods at Startup?
 
-Một query method được khai báo bằng Java interface:
+A query method is declared on a Java interface:
 
 ~~~java
 public interface PersonRepository extends LdapRepository<Person> {
@@ -32,45 +32,45 @@ public interface PersonRepository extends LdapRepository<Person> {
 }
 ~~~
 
-Spring Data phải hiểu tên method để biết:
+Spring Data must parse the method name to determine:
 
-- `find` là thao tác truy vấn.
-- `By` đánh dấu vị trí bắt đầu phần điều kiện.
-- `Surname` là property cần tìm trong domain class.
-- Kiểu trả về `List<Person>` hoặc `Optional<Person>` mô tả cách nhận kết quả.
-- Tham số method cung cấp giá trị cho các điều kiện.
+- `find` is the query action.
+- `By` marks where the condition criteria begin.
+- `Surname` is the property to search on the domain class.
+- The return type `List<Person>` or `Optional<Person>` defines how results are collected.
+- Method parameters supply values for those conditions.
 
-Nếu `Surname` không phải property của `Person`, framework không thể tạo query đúng. Đây là lỗi định nghĩa repository, không phải lỗi dữ liệu LDAP. Để lỗi này chỉ xuất hiện khi người dùng gọi endpoint lần đầu sẽ khiến thời gian phát hiện và xử lý sự cố dài hơn.
+If `Surname` is not a property on `Person`, the framework cannot construct a valid query. This is a repository definition bug, not an LDAP data issue. Letting this failure surface only when a user first hits an endpoint increases detection and remediation time.
 
-### 2.1. Ba giai đoạn cần phân biệt
+### 2.1. Three Stages to Distinguish
 
 ~~~mermaid
 flowchart TD
-    A["Spring quét package repository"] --> B["Tạo LdapRepositoryFactoryBean"]
-    B --> C["Khởi tạo repository factory/proxy"]
-    C --> D["Tìm query cho từng method"]
-    D --> E["Phân tích tên method và property Java"]
-    E --> F{"Metadata và query definition hợp lệ?"}
-    F -- "Không" --> G["Lỗi tạo repository<br/>ApplicationContext không khởi động"]
-    F -- "Có" --> H["Repository proxy sẵn sàng"]
-    H --> I["Ứng dụng gọi query method"]
-    I --> J["Tạo filter và gửi LDAP request"]
-    J --> K{"LDAP server chấp nhận?"}
-    K -- "Không" --> L["Lỗi runtime: filter, schema, ACL, TLS..."]
-    K -- "Có" --> M["Map kết quả thành entity"]
+    A["Spring scans repository packages"] --> B["Creates LdapRepositoryFactoryBean"]
+    B --> C["Initializes repository factory and proxy"]
+    C --> D["Resolves query for each method"]
+    D --> E["Parses method name and Java properties"]
+    E --> F{"Are metadata and query definition valid?"}
+    F -- "No" --> G["Repository creation error\nApplicationContext fails to start"]
+    F -- "Yes" --> H["Repository proxy ready"]
+    H --> I["Application invokes query method"]
+    I --> J["Builds filter and sends LDAP request"]
+    J --> K{"Does LDAP server accept it?"}
+    K -- "No" --> L["Runtime error: filter, schema, ACL, TLS..."]
+    K -- "Yes" --> M["Maps results to entities"]
 ~~~
 
-Ở chế độ khởi tạo repository eager, bước phân tích query method diễn ra khi Spring tạo repository bean. Một lỗi property có thể làm `ApplicationContext` không hoàn tất khởi động.
+Under eager repository initialization, query-method parsing occurs when Spring creates the repository bean. A property error can prevent the `ApplicationContext` from finishing startup.
 
-Sau đó, khi ứng dụng thực sự gọi method, Spring LDAP mới thực hiện search trên directory. Lúc này server mới có thể xác nhận các vấn đề như attribute có tồn tại trong schema hay không, matching rule có phù hợp không, bind account có quyền search không và base DN có hợp lệ không.
+Later, when the application actually calls the method, Spring LDAP executes the search against the directory. Only then can the server verify whether attributes exist in the schema, matching rules fit, the bind account holds search permissions, and the base DN is valid.
 
-**Khởi động thành công không có nghĩa mọi truy vấn đã được LDAP server kiểm chứng.** Đây là hai lớp kiểm tra khác nhau và cần hai loại test khác nhau.
+**Successful startup does not mean every query has been validated by the LDAP server.** These are two distinct verification layers requiring two distinct kinds of tests.
 
-## 3. Query method dùng property Java, không dùng tên LDAP attribute
+## 3. Query Methods Use Java Properties, Not LDAP Attribute Names
 
-Đây là nguồn lỗi phổ biến nhất.
+This is the single most common source of errors.
 
-Giả sử entity được ánh xạ như sau:
+Suppose an entity is mapped as follows:
 
 ~~~java
 import javax.naming.Name;
@@ -103,21 +103,21 @@ public class Person {
     @Attribute(name = "employeeNumber")
     private String employeeNumber;
 
-    // Constructor, getter và setter theo yêu cầu của ODM.
+    // Constructor, getters, and setters as required by ODM.
 }
 ~~~
 
-Tên property Java và tên LDAP attribute:
+Java property names and LDAP attribute names:
 
-| Property Java | LDAP attribute |
+| Java Property | LDAP Attribute |
 | --- | --- |
-| `dn` | DN của entry, được đánh dấu bằng `@Id`. |
+| `dn` | Entry DN, marked with `@Id`. |
 | `username` | `uid`. |
 | `surname` | `sn`. |
 | `emailAddress` | `mail`. |
 | `employeeNumber` | `employeeNumber`. |
 
-Repository đúng:
+Valid repository:
 
 ~~~java
 import java.util.List;
@@ -134,40 +134,40 @@ public interface PersonRepository extends LdapRepository<Person> {
 }
 ~~~
 
-`findByEmailAddress` hợp lệ vì `emailAddress` là property Java. ODM ánh xạ property này tới LDAP attribute `mail`.
+`findByEmailAddress` is valid because `emailAddress` is a Java property. ODM maps this property to the LDAP attribute `mail`.
 
-Phương thức sau sai nếu entity không có property Java tên `mail`:
+The following method is invalid unless the entity actually has a Java property named `mail`:
 
 ~~~java
-// Sai nếu Person chỉ có property emailAddress được ánh xạ tới LDAP "mail".
+// Wrong if Person only has property emailAddress mapped to LDAP "mail".
 List<Person> findByMail(String mail);
 ~~~
 
-LDAP server có attribute `mail` không giúp query method hợp lệ. Spring Data phân tích property theo metadata domain class trước khi tạo filter. Hãy giữ tên property Java nhất quán và dùng `@Attribute(name = "...")` để khai báo tên attribute trong directory.
+Having a `mail` attribute on the LDAP server does not make the query method valid. Spring Data resolves properties against domain-class metadata before generating filters. Keep Java property names consistent and use `@Attribute(name = "...")` to declare the directory attribute name.
 
-### 3.1. `@Entry`, `@Attribute` và `@Id` phải nhất quán
+### 3.1. `@Entry`, `@Attribute`, and `@Id` Must Align
 
-Spring LDAP ODM dùng bộ annotation của Spring LDAP:
+Spring LDAP ODM uses Spring LDAP's annotations:
 
-- `@Entry` mô tả object class và base DN của entity.
-- `@Attribute` ánh xạ property Java tới tên LDAP attribute.
-- `@Id` đánh dấu property chứa DN.
+- `@Entry` describes the entity's object classes and base DN.
+- `@Attribute` maps a Java property to an LDAP attribute name.
+- `@Id` marks the property holding the DN.
 
-Spring Data LDAP yêu cầu entity ODM có DN làm ID; kiểu ID repository mặc định là `javax.naming.Name`. Dùng `org.springframework.ldap.odm.annotations.Id`, không dùng nhầm `org.springframework.data.annotation.Id`.
+Spring Data LDAP requires ODM entities to use a DN as their ID; the default repository ID type is `javax.naming.Name`. Use `org.springframework.ldap.odm.annotations.Id`, not `org.springframework.data.annotation.Id` by mistake.
 
-Nếu entity chưa được ODM ánh xạ đúng, lỗi có thể xảy ra trong quá trình tạo mapping metadata hoặc repository, dù tên query method có vẻ đúng.
+If the entity is not mapped properly for ODM, errors may occur when building mapping metadata or creating the repository, even if query method names look fine.
 
-## 4. Cách Spring phân tích tên phương thức
+## 4. How Spring Parses Method Names
 
-Một derived query thường có hai phần:
+A derived query typically has two parts:
 
 ~~~text
 find...By<Property><Operator><Property><Operator>...
 ~~~
 
-Phần đứng trước `By` mô tả loại thao tác và có thể chứa phần tên gợi nhớ. Phần sau `By` mô tả predicate thực sự.
+The prefix before `By` describes the operation type and may include descriptive text. The part after `By` defines the actual predicate.
 
-Ví dụ:
+Examples:
 
 ~~~java
 List<Person> findBySurnameAndEmailAddress(
@@ -179,113 +179,113 @@ List<Person> findBySurnameOrUsername(
         String username);
 ~~~
 
-Framework phân tích:
+The framework parses:
 
-- `findBySurnameAndEmailAddress`: hai điều kiện kết hợp AND.
-- `findBySurnameOrUsername`: hai điều kiện kết hợp OR.
+- `findBySurnameAndEmailAddress`: two conditions combined with AND.
+- `findBySurnameOrUsername`: two conditions combined with OR.
 
-Mỗi property trong predicate phải được phân giải trên domain class. Nếu một property không tồn tại, query derivation thất bại.
+Every property in the predicate must resolve on the domain class. If any property does not exist, query derivation fails.
 
-### 4.1. Các từ khóa Spring Data LDAP hỗ trợ
+### 4.1. Keywords Supported by Spring Data LDAP
 
-Tài liệu Spring Data LDAP liệt kê một tập từ khóa riêng cho query method. Không nên mặc định mọi từ khóa của Spring Data JPA hoặc Spring Data Commons đều có thể dùng trong LDAP.
+The Spring Data LDAP documentation lists a specific set of keywords for query methods. Do not assume every keyword in Spring Data JPA or Spring Data Commons works in LDAP.
 
-| Từ khóa | Ví dụ | Ý nghĩa filter |
+| Keyword | Example | Filter Meaning |
 | --- | --- | --- |
-| Không có toán tử | `findBySurname(String value)` | `(surname=value)` |
-| `And` | `findBySurnameAndUsername(...)` | Hai điều kiện cùng đúng. |
-| `Or` | `findBySurnameOrUsername(...)` | Một trong hai điều kiện đúng. |
+| No operator | `findBySurname(String value)` | `(surname=value)` |
+| `And` | `findBySurnameAndUsername(...)` | Both conditions hold. |
+| `Or` | `findBySurnameOrUsername(...)` | Either condition holds. |
 | `StartingWith` | `findBySurnameStartingWith(String prefix)` | `(surname=prefix*)` |
 | `EndingWith` | `findBySurnameEndingWith(String suffix)` | `(surname=*suffix)` |
 | `Containing` | `findBySurnameContaining(String part)` | `(surname=*part*)` |
-| `Like` | `findBySurnameLike(String value)` | So khớp theo biểu thức Like của Spring LDAP. |
-| `NotLike` / `IsNotLike` | `findBySurnameNotLike(String value)` | Phủ định điều kiện Like. |
-| `Not` | `findBySurnameNot(String value)` | Phủ định giá trị so khớp. |
-| `IsNull` / `Null` | `findByEmailAddressNull()` | Attribute không hiện diện. |
-| `IsNotNull` / `NotNull` | `findByEmailAddressNotNull()` | Attribute hiện diện. |
-| `LessThanEqual` | `findByAgeLessThanEqual(Integer age)` | So sánh nhỏ hơn hoặc bằng theo matching rule của LDAP. |
-| `GreaterThanEqual` | `findByAgeGreaterThanEqual(Integer age)` | So sánh lớn hơn hoặc bằng theo matching rule của LDAP. |
+| `Like` | `findBySurnameLike(String value)` | Matches per Spring LDAP `Like` expression. |
+| `NotLike` / `IsNotLike` | `findBySurnameNotLike(String value)` | Negates the `Like` condition. |
+| `Not` | `findBySurnameNot(String value)` | Negates equality match. |
+| `IsNull` / `Null` | `findByEmailAddressNull()` | Attribute is absent. |
+| `IsNotNull` / `NotNull` | `findByEmailAddressNotNull()` | Attribute is present. |
+| `LessThanEqual` | `findByAgeLessThanEqual(Integer age)` | Less-than-or-equal per LDAP matching rules. |
+| `GreaterThanEqual` | `findByAgeGreaterThanEqual(Integer age)` | Greater-than-or-equal per LDAP matching rules. |
 
-Tên method phải viết đúng cấu trúc từ khóa. Ví dụ `findBySurnameStartingWith` dùng property `surname` và toán tử `StartingWith`; `findByStartingWith` sẽ bị phân tích khác và không đại diện cho property `surname`.
+Method names must follow keyword structure accurately. For instance, `findBySurnameStartingWith` uses property `surname` and operator `StartingWith`; `findByStartingWith` is parsed differently and does not refer to `surname`.
 
-`LessThanEqual` và `GreaterThanEqual` còn phụ thuộc cú pháp attribute và matching rule của schema server. Việc method được parse không chứng minh server có matching rule phù hợp cho attribute đó.
+`LessThanEqual` and `GreaterThanEqual` also depend on attribute syntax and server schema matching rules. Successfully parsing the method does not prove the server provides an ordering matching rule for that attribute.
 
-### 4.2. Không suy rộng từ từ khóa của JPA sang LDAP
+### 4.2. Do Not Extrapolate JPA Keywords to LDAP
 
-Spring Data Commons có thể hiểu thêm nhiều từ khóa như `Between`, `In`, `IgnoreCase`, `OrderBy` hoặc tham số `Pageable`. Điều đó không có nghĩa Spring Data LDAP hỗ trợ tất cả các khả năng này. Tài liệu Spring Data LDAP nêu rõ paging và sorting không được hỗ trợ cho repository do đặc thù giao thức LDAP. Hãy chỉ dùng các predicate được tài liệu query methods của Spring Data LDAP liệt kê và kiểm thử trên server mục tiêu.
+Spring Data Commons recognizes additional keywords like `Between`, `In`, `IgnoreCase`, `OrderBy`, or `Pageable` parameters. That does not mean Spring Data LDAP supports all of them. Spring Data LDAP documentation explicitly states that paging and sorting are unsupported on repositories due to LDAP protocol characteristics. Stick to predicates documented in Spring Data LDAP's query-methods reference and test against your target server.
 
-### 4.3. Kiểm tra số lượng tham số
+### 4.3. Checking Parameter Counts
 
-Mỗi điều kiện cần tham số phải có giá trị tương ứng:
+Every condition requiring an argument must have a corresponding parameter:
 
 ~~~java
-// Hai property, hai tham số.
+// Two properties, two parameters.
 List<Person> findBySurnameAndUsername(
         String surname,
         String username);
 
-// Predicate kiểm tra sự hiện diện, không cần tham số.
+// Presence check predicate, needs no parameter.
 List<Person> findByEmailAddressNotNull();
 ~~~
 
-Khai báo sai:
+Invalid declaration:
 
 ~~~java
-// Sai: predicate có hai property nhưng chỉ có một tham số.
+// Wrong: predicate references two properties but takes only one parameter.
 List<Person> findBySurnameAndUsername(String surname);
 ~~~
 
-Spring Data có thể phát hiện lỗi cấu trúc tham số trong quá trình tạo query method hoặc khi chuẩn bị query, tùy loại query và phiên bản. Hãy xem nguyên nhân sâu nhất trong exception thay vì chỉ nhìn dòng `BeanCreationException` ngoài cùng.
+Spring Data can detect parameter-count mismatches during query-method creation or query preparation, depending on query kind and version. Inspect the deepest root cause in the exception rather than stopping at the outer `BeanCreationException` line.
 
-### 4.4. Property path lồng nhau và dấu gạch dưới
+### 4.4. Nested Property Paths and Underscores
 
-Spring Data Commons cho phép phân giải property path lồng nhau. Ví dụ:
+Spring Data Commons supports resolving nested property paths. For example:
 
 ~~~java
 List<Person> findByAddressZipCode(String zipCode);
 ~~~
 
-Framework thử tìm property trực tiếp `addressZipCode`; nếu không có, nó có thể phân tách thành `address.zipCode`. Khi tên property tạo ra nhiều cách hiểu, dùng dấu gạch dưới để đánh dấu ranh giới:
+The framework first looks for a direct property `addressZipCode`; if missing, it can split into `address.zipCode`. When property names create ambiguity, use an underscore to mark boundaries:
 
 ~~~java
 List<Person> findByAddress_ZipCode(String zipCode);
 ~~~
 
-Đường dẫn này chỉ hợp lệ khi domain class thực sự có `address.zipCode` và mapping của ứng dụng hỗ trợ mô hình đó. **Cấu trúc OU/DN trong LDAP không tự động trở thành property path lồng nhau trong Java.**
+This path is valid only if the domain class actually has `address.zipCode` and your application's mapping supports that model. **OU/DN hierarchy in LDAP does not automatically become nested Java property paths.**
 
-Để tránh nhập nhằng, dùng camelCase chuẩn cho property Java và dấu gạch dưới trong method name chỉ khi cần phân định rõ các đoạn property.
+To avoid ambiguity, use standard camelCase for Java properties and reserve underscores in method names strictly for disambiguating property segments.
 
-## 5. Những tên method đặc biệt dễ gây nhầm lẫn
+## 5. Special Method Names That Cause Confusion
 
-### 5.1. `findById` là phương thức dành riêng cho ID repository
+### 5.1. `findById` Is Reserved for Repository IDs
 
-Với Spring Data LDAP, ID của entity là DN (`javax.naming.Name`). Vì vậy:
+In Spring Data LDAP, an entity's ID is its DN (`javax.naming.Name`). Hence:
 
 ~~~java
 Optional<Person> findById(Name dn);
 ~~~
 
-là phương thức kế thừa/được dành riêng để tìm theo ID DN. Nó không mặc nhiên có nghĩa là tìm property Java tên `id`.
+is the inherited/reserved method for looking up by DN ID. It does not automatically mean searching a Java property named `id`.
 
-Nếu entity có thêm property Java tên `id` và bạn muốn tìm theo property đó, dùng một phần mô tả trước `By` để tránh trùng tên dành riêng:
+If an entity also has a Java property named `id` and you want to query by that property, insert a descriptive noun before `By` to avoid colliding with the reserved method:
 
 ~~~java
 Optional<Person> findPersonById(String id);
 ~~~
 
-Tương tự, những method dành riêng như `existsById` và `deleteById` nhắm tới ID repository. Hãy đọc chữ ký method kế thừa trước khi tạo derived query trùng tên.
+Similarly, reserved methods like `existsById` and `deleteById` target the repository ID. Check inherited method signatures before declaring derived queries with the same name.
 
-### 5.2. Từ khóa trong phần mô tả không phải property
+### 5.2. Words in the Descriptive Prefix Are Not Properties
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Person> findActivePeopleBySurname(String surname);
 ~~~
 
-`ActivePeople` nằm giữa `find` và `By`, chỉ là phần mô tả tên method. Predicate vẫn chỉ chứa property `surname`.
+`ActivePeople` sits between `find` and `By` and is purely descriptive method naming. The predicate still contains only property `surname`.
 
-Để thêm điều kiện trạng thái, phải khai báo property và toán tử trong predicate:
+To add a status condition, declare the property and operator inside the predicate:
 
 ~~~java
 List<Person> findBySurnameAndEmploymentStatus(
@@ -293,19 +293,19 @@ List<Person> findBySurnameAndEmploymentStatus(
         String employmentStatus);
 ~~~
 
-Điều này chỉ hợp lệ nếu entity có property `employmentStatus` được ánh xạ phù hợp với LDAP schema.
+This is valid only if the entity has an `employmentStatus` property mapped consistently with the LDAP schema.
 
-## 6. Chiến lược tìm query khi tạo repository
+## 6. Query Lookup Strategies During Repository Creation
 
-Spring Data LDAP có ba chiến lược `QueryLookupStrategy`:
+Spring Data LDAP supports three `QueryLookupStrategy` modes:
 
-| Chiến lược | Hành vi |
+| Strategy | Behavior |
 | --- | --- |
-| `CREATE` | Luôn tạo query bằng cách phân tích tên method. |
-| `USE_DECLARED_QUERY` | Tìm query được khai báo sẵn; nếu không tìm thấy query cho method thì repository khởi tạo thất bại. |
-| `CREATE_IF_NOT_FOUND` | Tìm query khai báo trước, nếu không có thì tạo query từ tên method. Đây là mặc định. |
+| `CREATE` | Always builds queries by parsing method names. |
+| `USE_DECLARED_QUERY` | Looks for a declared query; repository initialization fails if none is found for a method. |
+| `CREATE_IF_NOT_FOUND` | Checks for a declared query first; falls back to deriving from method name if absent. This is the default. |
 
-Khai báo chiến lược:
+Configuring the strategy:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -321,13 +321,13 @@ class LdapRepositoryConfiguration {
 }
 ~~~
 
-Thông thường có thể giữ mặc định `CREATE_IF_NOT_FOUND`. Khi đó, method có `@Query` hoặc named query sẽ dùng query khai báo; method không có query khai báo sẽ được phân tích từ tên.
+Normally, keeping the default `CREATE_IF_NOT_FOUND` works well. Methods with `@Query` or a named query use the declared query; methods without one are derived from their names.
 
-Nếu chọn `USE_DECLARED_QUERY`, mọi query method phải có query khai báo tương ứng. Thiếu query là lỗi cấu hình được phát hiện khi repository khởi tạo. Đây là cách buộc nhóm phát triển khai báo query tường minh, nhưng cần bảo đảm tất cả method đã có `@Query` hoặc named query được cấu hình.
+If you choose `USE_DECLARED_QUERY`, every query method must have a declared query. Missing declarations are configuration errors caught during repository initialization. This enforces explicit query declarations across a team, provided every method has `@Query` or a configured named query.
 
-### 6.1. Query khai báo bằng `@Query`
+### 6.1. Queries Declared with `@Query`
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.List;
@@ -343,15 +343,15 @@ public interface PersonRepository extends LdapRepository<Person> {
 }
 ~~~
 
-`@Query` dùng LDAP filter được khai báo trực tiếp. Spring Data LDAP hỗ trợ tham số đặt tên với cú pháp `:emailAddress` và tham số theo vị trí như `?0`. Tham số đặt tên giúp giảm nhầm lẫn khi refactor chữ ký method.
+`@Query` specifies the LDAP filter directly. Spring Data LDAP supports named parameters like `:emailAddress` and positional parameters like `?0`. Named parameters reduce mistakes when refactoring method signatures.
 
-Nếu dùng `USE_DECLARED_QUERY`, query method này có khai báo rõ ràng. Nếu query method không có `@Query` hoặc named query tương ứng, repository không thể tạo thành công theo chiến lược đó.
+Under `USE_DECLARED_QUERY`, this query method has an explicit declaration. If a query method lacks `@Query` or a matching named query, repository creation fails under that strategy.
 
-### 6.2. Kiểm tra encoding tham số
+### 6.2. Checking Parameter Encoding
 
-Spring Data LDAP mã hóa tham số của query dạng chuỗi theo quy tắc LDAP filter (tài liệu Spring Data LDAP mô tả theo RFC 2254). Có thể chọn encoder riêng bằng `@LdapEncode` cho từng tham số.
+Spring Data LDAP encodes string-based query parameters according to LDAP filter rules (documented as RFC 2254 in Spring Data LDAP docs). You can choose a custom encoder per parameter using `@LdapEncode`.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.List;
@@ -365,94 +365,94 @@ List<Person> findByMailWithCustomEncoding(
         @Param("emailAddress") String emailAddress);
 ~~~
 
-`MyMailEncoder` là encoder do ứng dụng định nghĩa theo ngữ cảnh filter cần dùng. Không sao chép ví dụ này mà chưa xác định rõ encoding mong muốn.
+`MyMailEncoder` is an application-defined encoder tailored to the target filter context. Do not copy this example without defining the desired encoding behavior.
 
-Một điểm quan trọng: `@LdapEncode` áp dụng cho tham số của query method; nó không tự áp dụng cho derived query, SpEL expression hoặc property placeholder. Giá trị được cung cấp từ SpEL/property placeholder không tự động escape theo RFC 2254. Nếu dùng các cơ chế đó, phải chủ động bảo đảm encoding đúng và kiểm thử với các ký tự đặc biệt như `*`, `(`, `)`, dấu gạch chéo ngược và NUL.
+Important detail: `@LdapEncode` applies to directly bound query-method parameters; it does not automatically apply to derived queries, SpEL expressions, or property placeholders. Values supplied via SpEL/property placeholders are not automatically RFC 2254-escaped. If you use those mechanisms, explicitly ensure proper encoding and test special characters like `*`, `(`, `)`, backslashes, and NUL.
 
-### 6.3. Query method hợp lệ không đồng nghĩa filter đã được LDAP server chấp nhận
+### 6.3. A Valid Query Method Does Not Mean the LDAP Server Accepts the Filter
 
-`@Query` có thể được tạo thành query method hợp lệ từ góc nhìn metadata Java nhưng filter vẫn có thể:
+A `@Query` method may pass Java metadata validation yet its filter can still:
 
-- Thiếu hoặc thừa dấu ngoặc.
-- Dùng attribute không tồn tại trong schema.
-- Dùng matching rule không được server hỗ trợ.
-- Tìm sai naming context hoặc base DN.
-- Bị từ chối do ACL hoặc quyền của bind account.
+- Miss or have extra parentheses.
+- Reference attributes absent from the schema.
+- Rely on matching rules unsupported by the server.
+- Target the wrong naming context or base DN.
+- Be rejected due to ACLs or bind account permissions.
 
-Startup không chứng minh server chấp nhận filter string hay schema. Hãy kiểm thử các query khai báo trên directory test đúng loại server/version mà ứng dụng sẽ triển khai. Việc Spring tạo được repository proxy không thay thế integration test.
+Startup does not prove the server accepts the filter string or schema. Test declared queries against a test directory matching the target server type and version. Spring successfully creating a repository proxy never replaces integration tests.
 
-## 7. Spring kiểm tra query method vào thời điểm nào?
+## 7. When Does Spring Validate Query Methods?
 
-Spring Data LDAP kích hoạt repository bằng `@EnableLdapRepositories` hoặc XML namespace. Cấu hình này quét package, phát hiện repository interface và đăng ký `LdapRepositoryFactoryBean` cho mỗi repository. Factory bean triển khai `InitializingBean`; khi khởi tạo, nó tạo repository factory và repository proxy theo vòng đời Spring Data.
+Spring Data LDAP enables repositories via `@EnableLdapRepositories` or XML namespaces. This scans packages, discovers repository interfaces, and registers an `LdapRepositoryFactoryBean` for each repository. The factory bean implements `InitializingBean`; upon initialization, it builds the repository factory and proxy per the Spring Data lifecycle.
 
-Với singleton bean được khởi tạo eager mặc định, việc tạo repository xảy ra trong lúc `ApplicationContext` khởi động. Query method được phân giải ở giai đoạn tạo repository, nên lỗi property trong derived query có thể làm startup thất bại.
+Because singletons initialize eagerly by default, repository creation happens during `ApplicationContext` startup. Query methods are resolved during repository creation, so property typos in derived queries fail startup immediately.
 
-### 7.1. Cấu hình eager và lazy
+### 7.1. Eager vs. Lazy Configuration
 
-Trong Spring, singleton bean thông thường được tạo eager. Nếu repository bean được đánh dấu lazy hoặc ứng dụng bật lazy initialization toàn cục, việc tạo repository có thể bị trì hoãn tới lần đầu bean được yêu cầu hoặc sử dụng. Khi đó lỗi query method có thể xuất hiện muộn hơn.
+In Spring, standard singleton beans are created eagerly. If a repository bean is marked lazy or global lazy initialization is enabled, repository creation can be deferred until the bean is first requested or invoked. In that case, query-method errors surface much later.
 
-Không nên bật lazy chỉ để làm startup nhanh hơn rồi cho rằng các query method đã được kiểm tra. Nếu mục tiêu là fail fast, hãy bảo đảm repository được tạo trong test/startup validation.
+Do not turn on lazy initialization just to speed up startup and assume query methods were still checked. If failing fast is the goal, ensure repositories initialize during tests and startup validation.
 
-Lưu ý riêng cho LDAP: `@EnableLdapRepositories` hiện cung cấp `queryLookupStrategy`, package scanning, `ldapTemplateRef` và các thuộc tính repository khác; API này **không có thuộc tính `bootstrapMode` như `@EnableJpaRepositories`**. Không sao chép cấu hình `bootstrapMode` từ ví dụ Spring Data JPA sang Spring Data LDAP.
+LDAP-specific note: `@EnableLdapRepositories` provides `queryLookupStrategy`, package scanning, `ldapTemplateRef`, and other repository attributes; it **does not have a `bootstrapMode` attribute like `@EnableJpaRepositories`**. Do not copy `bootstrapMode` settings from Spring Data JPA examples into Spring Data LDAP.
 
-### 7.2. Những gì được kiểm tra ở startup
+### 7.2. What Is Checked at Startup
 
-Thông thường, quá trình tạo repository có thể phát hiện:
+Typically, repository creation catches:
 
-- Repository interface không được cấu hình/scan đúng.
-- Không tìm được `LdapTemplate` hoặc bean phụ thuộc cần thiết.
-- Entity ODM hoặc metadata ID không hợp lệ.
-- Tên query method không thể phân tích.
-- Property path không tồn tại trong domain class.
-- Query lookup strategy không tìm được declared query theo cấu hình.
-- Một số lỗi cấu trúc method/parameter khi query được tạo.
+- Repository interfaces not properly configured or scanned.
+- Missing `LdapTemplate` or required dependent beans.
+- Invalid ODM entity or ID metadata.
+- Unparseable query method names.
+- Non-existent property paths on the domain class.
+- Missing declared queries under the configured lookup strategy.
+- Certain method/parameter structural mismatches during query creation.
 
-### 7.3. Những gì cần kiểm thử khi gửi query tới LDAP
+### 7.3. What Requires Testing Against LDAP
 
-Startup không chứng minh:
+Startup does not prove:
 
-- LDAP server đang chạy và có thể kết nối.
-- TLS certificate và hostname hợp lệ.
-- Base DN và naming context tồn tại.
-- LDAP attribute được khai báo trong schema server.
-- `objectClass` và matching rule phù hợp.
-- Bind account có quyền search/read.
-- Filter `@Query` được server chấp nhận.
-- Referral, size limit, time limit và kết quả mapping hoạt động như mong đợi.
+- The LDAP server is running and reachable.
+- TLS certificates and hostnames are valid.
+- The base DN and naming context exist.
+- LDAP attributes are declared in the server schema.
+- `objectClass` and matching rules are compatible.
+- The bind account has search/read permissions.
+- `@Query` filters are accepted by the server.
+- Referrals, size limits, time limits, and entity mapping behave as expected.
 
-Đây là lý do cần cả **repository bootstrap test** và **LDAP integration test**.
+That is why both **repository bootstrap tests** and **LDAP integration tests** are essential.
 
-## 8. Chẩn đoán lỗi khởi tạo repository
+## 8. Diagnosing Repository Initialization Failures
 
-Lỗi ngoài cùng thường là `BeanCreationException` hoặc lỗi phụ thuộc bean. Hãy tìm exception sâu nhất liên quan đến repository/query method.
+The outermost exception is often `BeanCreationException` or a bean dependency error. Look for the deepest cause relating to the repository or query method.
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `No property 'surnmae' found for type 'Person'` | Gõ sai property Java. | Sửa method thành `findBySurname`. |
-| `No property 'mail' found for type 'Person'` | Dùng LDAP attribute name thay cho Java property. | Dùng `findByEmailAddress` nếu property `emailAddress` được ánh xạ tới `mail`. |
-| `No property 'department' found for type 'Person'` | Entity không có property hoặc path được mô tả. | Kiểm tra entity và đường dẫn property thực tế. |
-| Property path bị phân giải sai | Tên camelCase nhập nhằng với một property khác. | Dùng `_` để xác định ranh giới, ví dụ `findByAddress_ZipCode`. |
-| `findById` tìm sai dữ liệu | Nhầm method dành riêng cho ID DN với property `id`. | Dùng `findPersonById` cho property Java tên `id`. |
-| Query không có declared definition | Chọn `USE_DECLARED_QUERY` nhưng method thiếu `@Query`/named query. | Khai báo query hoặc dùng chiến lược phù hợp. |
-| Filter bị từ chối lúc thực thi | `@Query` sai cú pháp hoặc filter không phù hợp server. | Kiểm thử filter trên LDAP test server; xem result code. |
-| Lỗi filter/schema từ LDAP server | Attribute không tồn tại, matching rule không phù hợp hoặc filter không hợp lệ. | Kiểm tra schema, tên attribute và diagnostic của server. |
-| `InsufficientAccessRights` | Bind account thiếu quyền. | Kiểm tra ACL, không sửa tên method để che lỗi quyền. |
+| `No property 'surnmae' found for type 'Person'` | Typo in Java property name. | Fix method name to `findBySurname`. |
+| `No property 'mail' found for type 'Person'` | Used LDAP attribute name instead of Java property. | Use `findByEmailAddress` if `emailAddress` maps to `mail`. |
+| `No property 'department' found for type 'Person'` | Entity lacks the referenced property or path. | Check the entity and actual property path. |
+| Property path resolved unexpectedly | Ambiguous camelCase matching another property. | Use `_` to mark boundaries, e.g., `findByAddress_ZipCode`. |
+| `findById` searches the wrong data | Confused reserved DN ID method with `id` property. | Use `findPersonById` for a Java property named `id`. |
+| Query has no declared definition | `USE_DECLARED_QUERY` active, but method lacks `@Query`/named query. | Declare the query or adjust lookup strategy. |
+| Filter rejected at execution time | Malformed `@Query` syntax or server-incompatible filter. | Test filter on an LDAP test server; inspect result code. |
+| Filter/schema error from LDAP server | Attribute missing, wrong matching rule, or invalid filter. | Inspect schema, attribute names, and server diagnostics. |
+| `InsufficientAccessRights` | Bind account lacks privileges. | Fix ACLs rather than altering method names to mask permission errors. |
 
-Spring Data Commons có `QueryCreationException` để biểu diễn lỗi không thể tạo query từ một method. Lỗi này có thể được bọc bởi exception tạo bean của Spring. Với lỗi property, thông báo thường nêu property không tìm thấy và domain type tương ứng.
+Spring Data Commons uses `QueryCreationException` when it cannot create a query from a method. This exception is often wrapped by Spring's bean creation exceptions. For property errors, the message typically names the missing property and corresponding domain type.
 
-### 8.1. Quy trình đọc stack trace
+### 8.1. Stack Trace Reading Workflow
 
-1. Tìm repository interface và method có tên trong thông báo.
-2. Đọc property đầu tiên bị báo không tìm thấy.
-3. So sánh với property Java trong entity ODM, không so sánh trực tiếp với LDAP attribute name.
-4. Kiểm tra `@Attribute(name = "...")` và `@Id`.
-5. Kiểm tra phần sau `By`, `And`, `Or`, operator và số tham số.
-6. Kiểm tra query lookup strategy nếu lỗi nói không tìm được declared query.
-7. Nếu repository đã khởi tạo nhưng method lỗi khi gọi, kiểm tra filter, base DN, schema, ACL và directory server.
+1. Locate the repository interface and method name in the message.
+2. Read the first property reported as not found.
+3. Compare it against Java properties on the ODM entity, not directly against LDAP attribute names.
+4. Check `@Attribute(name = "...")` and `@Id`.
+5. Inspect everything after `By`, `And`, `Or`, operators, and parameter counts.
+6. Check the query lookup strategy if the error states no declared query was found.
+7. If the repository initialized yet calls fail at runtime, check filter, base DN, schema, ACLs, and the directory server.
 
-Không bắt mọi exception rồi bỏ qua để ứng dụng tiếp tục khởi động. Một repository không được tạo có thể khiến service phụ thuộc bị thiếu và làm request lỗi muộn hơn.
+Never catch and ignore startup exceptions to let the application boot anyway. An uninitialized repository leaves dependent services broken and causes requests to fail later.
 
-## 9. Ví dụ sửa lỗi từ đầu đến cuối
+## 9. End-to-End Bug-Fix Walkthrough
 
 Entity:
 
@@ -465,18 +465,18 @@ public class Person {
     @Id
     private Name dn;
 
+    @Attribute(name = "uid")
+    private String username;
+
     @Attribute(name = "sn")
     private String surname;
 
     @Attribute(name = "mail")
     private String emailAddress;
-
-    @Attribute(name = "uid")
-    private String username;
 }
 ~~~
 
-Repository có lỗi:
+Broken repository:
 
 ~~~java
 public interface PersonRepository extends LdapRepository<Person> {
@@ -487,12 +487,12 @@ public interface PersonRepository extends LdapRepository<Person> {
 }
 ~~~
 
-Có hai vấn đề:
+There are two issues:
 
-1. `Surnmae` bị gõ sai; property Java là `surname`.
-2. `mail` là LDAP attribute được ánh xạ từ property Java `emailAddress`, không phải property Java trong entity.
+1. `Surnmae` is misspelled; the Java property is `surname`.
+2. `mail` is the LDAP attribute mapped from Java property `emailAddress`, not a Java property on the entity.
 
-Sửa:
+Fix:
 
 ~~~java
 public interface PersonRepository extends LdapRepository<Person> {
@@ -507,17 +507,17 @@ public interface PersonRepository extends LdapRepository<Person> {
 }
 ~~~
 
-Khi Spring tạo repository, nó có thể phân giải các property `surname`, `emailAddress` và `username` trên domain class. Nếu metadata đúng, repository proxy được tạo. Khi gọi `findByEmailAddress`, ODM sử dụng mapping `emailAddress` sang LDAP attribute `mail`.
+When Spring creates the repository, it resolves properties `surname`, `emailAddress`, and `username` on the domain class. Once metadata is valid, the repository proxy is built. When `findByEmailAddress` runs, ODM uses the mapping from `emailAddress` to LDAP attribute `mail`.
 
-Nếu query vẫn trả lỗi khi thực thi, hãy kiểm tra entry thực tế có `objectClass` phù hợp, attribute `mail` có trong schema và base `ou=people` có đúng với naming context của server.
+If the query still errors at runtime, verify that real entries have matching `objectClass` values, `mail` exists in the schema, and `ou=people` aligns with the server's naming context.
 
-## 10. Viết test để phát hiện lỗi trước khi triển khai
+## 10. Writing Tests to Catch Errors Before Deployment
 
-Nên chia test thành hai nhóm: kiểm tra repository có thể được tạo và kiểm tra query thực sự hoạt động với directory.
+Split tests into two groups: verifying the repository can be created, and verifying queries actually work against a directory.
 
-### 10.1. Repository bootstrap test
+### 10.1. Repository Bootstrap Test
 
-Một test Spring context đơn giản:
+A simple Spring context test:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -539,13 +539,13 @@ class PersonRepositoryBootstrapTest {
 }
 ~~~
 
-Với repository singleton eager theo cấu hình mặc định, Spring phải tạo được repository trước khi test chạy. Nếu một derived query chứa property sai, context có thể thất bại ngay ở bước khởi tạo, khiến test không chạy tới assertion.
+With default eager singletons, Spring must instantiate the repository before the test runs. If any derived query references an invalid property, the context fails right during startup before reaching assertions.
 
-Test này kiểm tra cấu trúc và metadata repository. Nó không bắt buộc thực hiện LDAP search. Tuy nhiên, nếu ứng dụng bật lazy initialization hoặc repository được đánh dấu lazy, chỉ inject bean có thể chưa kích hoạt tạo repository thực tế. Trong test fail-fast, hãy dùng cấu hình eager và tránh lazy initialization toàn cục.
+This test verifies repository structure and metadata without needing to execute an LDAP search. However, if lazy initialization is enabled or the repository is marked lazy, merely injecting the bean may not trigger repository creation yet. For fail-fast tests, use eager configuration and avoid global lazy initialization.
 
-### 10.2. Kiểm thử repository có method sai
+### 10.2. Testing a Repository with an Invalid Method
 
-Có thể tạo một repository interface riêng trong test fixture với method cố ý sai:
+You can define an isolated repository interface inside a test fixture with an intentionally broken method:
 
 ~~~java
 interface BrokenPersonRepository extends LdapRepository<Person> {
@@ -554,13 +554,13 @@ interface BrokenPersonRepository extends LdapRepository<Person> {
 }
 ~~~
 
-Đăng ký riêng interface này trong một test application context. Kỳ vọng context khởi tạo thất bại và root cause chỉ ra property `surnmae` không tồn tại trên `Person`. Không đưa repository cố ý sai vào package scan của ứng dụng production.
+Register this interface alone inside a dedicated test application context. Expect context startup to fail with a root cause pointing to missing property `surnmae` on `Person`. Never place intentionally broken repositories inside production component-scan packages.
 
-Mục đích của test là chứng minh pipeline bootstrap phát hiện lỗi property. Không cần gọi method trên LDAP server để kiểm tra lỗi này.
+The goal is proving your bootstrap pipeline catches property typos. You do not need to invoke the method against an LDAP server to verify this error.
 
-### 10.3. LDAP integration test
+### 10.3. LDAP Integration Test
 
-Dùng LDAP server test/embedded directory hoặc Testcontainers với fixture do test quản lý. Nạp một entry:
+Use a test LDAP server, embedded directory, or Testcontainers with test-managed fixtures. Load an entry:
 
 ~~~ldif
 dn: uid=lan.nguyen,ou=people,dc=example,dc=com
@@ -573,7 +573,7 @@ sn: Nguyen
 mail: lan.nguyen@example.com
 ~~~
 
-Sau đó gọi repository:
+Then invoke the repository:
 
 ~~~java
 @Test
@@ -586,54 +586,54 @@ void derivedQueryUsesMappedLdapAttribute() {
 }
 ~~~
 
-Test này kiểm tra đồng thời:
+This single test verifies:
 
-- Repository method đã được parse.
-- Property Java `emailAddress` được ánh xạ sang LDAP attribute `mail`.
-- Base DN và scope tìm kiếm phù hợp.
-- Server chấp nhận filter và bind account có quyền.
-- Kết quả LDAP được map thành `Person`.
+- The repository method parsed successfully.
+- Java property `emailAddress` mapped to LDAP attribute `mail`.
+- Base DN and search scope align.
+- The server accepted the filter and the bind account had permissions.
+- The LDAP result mapped into `Person`.
 
-Với `@Query`, cần có integration test tương tự để xác minh filter khai báo. Nếu dùng ký tự đặc biệt, kiểm tra thêm encoding tham số và không dùng dữ liệu production.
+For `@Query`, write equivalent integration tests verifying declared filters. When testing special characters, verify parameter encoding and never use production data.
 
-### 10.4. Ma trận kiểm thử đề xuất
+### 10.4. Recommended Test Matrix
 
-| Loại kiểm tra | Trường hợp | Kết quả mong đợi |
+| Test Type | Scenario | Expected Result |
 | --- | --- | --- |
-| Bootstrap | Property Java hợp lệ. | Repository được tạo. |
-| Bootstrap | Property bị gõ sai. | Context thất bại, báo property không tồn tại. |
-| Bootstrap | Property LDAP attribute khác tên Java property. | Method phải dùng tên property Java. |
-| Bootstrap | `findById` trùng tên method dành riêng. | Query nhắm ID DN; không nhầm với property `id`. |
-| Bootstrap | `USE_DECLARED_QUERY` nhưng method thiếu query khai báo. | Repository khởi tạo thất bại. |
-| Bootstrap | Property path nhập nhằng. | Dùng `_` để xác định ranh giới. |
-| Integration | Attribute tồn tại và ACL cho phép. | Query trả entry đúng. |
-| Integration | Attribute không tồn tại trong schema. | Server trả lỗi hoặc không match theo server. |
-| Integration | Bind account thiếu quyền. | Search bị từ chối hoặc kết quả bị giới hạn theo ACL. |
-| Integration | Filter `@Query` không hợp lệ. | Query thất bại khi thực thi. |
-| Integration | Ký tự đặc biệt trong tham số. | Giá trị được encode đúng, không mở rộng filter ngoài ý muốn. |
-| Integration | Base DN không tồn tại. | Kết quả/lỗi theo server; không giả định startup đã kiểm tra base. |
+| Bootstrap | Valid Java property. | Repository is created. |
+| Bootstrap | Misspelled property. | Context fails, reporting missing property. |
+| Bootstrap | LDAP attribute name differs from Java property. | Method must use Java property name. |
+| Bootstrap | `findById` collides with reserved method name. | Query targets DN ID; not confused with `id` property. |
+| Bootstrap | `USE_DECLARED_QUERY` active without declared query. | Repository initialization fails. |
+| Bootstrap | Ambiguous property path. | Use `_` to mark boundaries. |
+| Integration | Attribute exists and ACLs permit read. | Query returns the right entry. |
+| Integration | Attribute missing from schema. | Server returns error or no match per server rules. |
+| Integration | Bind account lacks permissions. | Search is denied or results restricted by ACLs. |
+| Integration | Invalid `@Query` filter. | Query fails upon execution. |
+| Integration | Special characters in parameters. | Values are properly encoded without unintended filter expansion. |
+| Integration | Base DN does not exist. | Server error/result; do not assume startup validated the base. |
 
-## 11. Checklist review trước khi merge
+## 11. Pre-Merge Review Checklist
 
-- [ ] Repository interface nằm trong package được `@EnableLdapRepositories` scan.
-- [ ] Repository extends `LdapRepository<Entity>` hoặc kiểu repository phù hợp.
-- [ ] Entity được ánh xạ bằng Spring LDAP ODM (`@Entry`, `@Attribute`, `@Id`).
-- [ ] ID của entity là DN kiểu `javax.naming.Name`.
-- [ ] Mọi property trong derived query đều tồn tại trên Java domain class.
-- [ ] Tên method dùng Java property, không dùng nhầm LDAP attribute name.
-- [ ] Phần `By`, `And`, `Or` và operator viết đúng.
-- [ ] Số lượng và kiểu tham số khớp predicate.
-- [ ] `findById` được hiểu là truy vấn theo ID DN.
-- [ ] Không dùng các toán tử chung của JPA mà Spring Data LDAP không hỗ trợ.
-- [ ] Không kỳ vọng paging/sorting repository như các store khác.
-- [ ] `queryLookupStrategy` phù hợp với việc dùng derived query hay declared query.
-- [ ] `@Query` có named/positional binding rõ ràng và encoding được kiểm thử.
-- [ ] Repository bootstrap test chạy với cấu hình eager.
-- [ ] LDAP integration test xác minh filter, schema, ACL, base DN và mapping.
+- [ ] Repository interface is in a package scanned by `@EnableLdapRepositories`.
+- [ ] Repository extends `LdapRepository<Entity>` or an appropriate repository type.
+- [ ] Entity is mapped using Spring LDAP ODM (`@Entry`, `@Attribute`, `@Id`).
+- [ ] Entity ID is a DN of type `javax.naming.Name`.
+- [ ] Every property in derived queries exists on the Java domain class.
+- [ ] Method names use Java properties, not LDAP attribute names by mistake.
+- [ ] `By`, `And`, `Or`, and operators are written accurately.
+- [ ] Parameter count and types match the predicate.
+- [ ] `findById` is understood as querying by DN ID.
+- [ ] Generic JPA operators unsupported by Spring Data LDAP are not used.
+- [ ] Repository paging/sorting is not assumed to work like other stores.
+- [ ] `queryLookupStrategy` matches use of derived vs. declared queries.
+- [ ] `@Query` uses clear named/positional binding and encoding is tested.
+- [ ] Repository bootstrap tests run with eager configuration.
+- [ ] LDAP integration tests verify filters, schema, ACLs, base DN, and mapping.
 
-## 12. Bài tập tình huống
+## 12. Case-Study Exercise
 
-Một ứng dụng quản lý nhân viên có entity:
+An employee management app defines an entity:
 
 ~~~java
 @Entry(base = "ou=employees",
@@ -674,41 +674,41 @@ public interface EmployeeRepository extends LdapRepository<Employee> {
 }
 ~~~
 
-Ứng dụng dừng khi khởi động với lỗi query creation. Nhóm phát triển cho rằng LDAP server bị lỗi vì `sn`, `mail` và `employeeNumber` đều có trong schema.
+The app halts at startup with a query creation error. The team suspects an LDAP server issue because `sn`, `mail`, and `employeeNumber` all exist in the schema.
 
-**Yêu cầu:**
+**Questions:**
 
-1. Xác định những method nào đang dùng sai tên property Java.
-2. Vì sao `sn` và `mail` có trong LDAP schema nhưng method `findBySn`/`findByEmail` vẫn có thể không hợp lệ?
-3. `findById` nhắm tới property nào trong Spring Data LDAP?
-4. Viết lại repository đúng theo entity đã cho.
-5. Nếu muốn dùng filter tùy chỉnh trực tiếp trên LDAP attribute `mail`, có thể dùng annotation nào?
-6. Nếu chọn `USE_DECLARED_QUERY`, điều gì xảy ra với method không có `@Query` hoặc named query?
-7. Một repository bootstrap test chứng minh được điều gì? Nó không chứng minh được điều gì?
-8. Cần những integration test nào để xác minh filter và mapping thực tế?
-9. Nếu bật lazy initialization toàn cục, tại sao lỗi method có thể xuất hiện muộn?
-10. Vì sao không nên sửa lỗi bằng cách bỏ qua exception tạo repository?
+1. Identify which methods use wrong Java property names.
+2. Why are `findBySn` and `findByEmail` invalid even though `sn` and `mail` exist in the LDAP schema?
+3. Which property does `findById` target in Spring Data LDAP?
+4. Rewrite the repository properly for the given entity.
+5. Which annotation lets you write a custom filter directly against LDAP attribute `mail`?
+6. With `USE_DECLARED_QUERY`, what happens to methods lacking `@Query` or a named query?
+7. What does a repository bootstrap test prove? What does it *not* prove?
+8. Which integration tests are needed to verify actual filters and mappings?
+9. If global lazy initialization is enabled, why might method errors appear late?
+10. Why should you never fix the error by catching and ignoring repository creation exceptions?
 
-**Gợi ý đáp án:**
+**Suggested Answers:**
 
-- Entity có property Java `surname`, `emailAddress`, `username` và `employeeNumber`; không có `sn` hay `email`.
-- `@Attribute` ánh xạ property Java sang LDAP attribute. Derived query dùng tên property Java.
-- `findById` là method dành riêng cho ID DN (`Name`), không phải property `id` thông thường.
-- Repository đúng có thể dùng `findBySurname`, `findByEmailAddress`, `findByEmployeeNumberAndSurname`.
-- `@Query` cho phép khai báo filter trực tiếp; tham số có thể đặt tên hoặc theo vị trí.
-- `USE_DECLARED_QUERY` yêu cầu query khai báo cho method; thiếu query làm repository bootstrap thất bại.
-- Bootstrap test xác minh repository/query metadata có thể được tạo; nó không chứng minh LDAP schema, ACL, TLS hoặc filter được server chấp nhận.
-- Integration test phải chạy với directory test, fixture, base DN và bind identity tương ứng.
-- Lazy initialization có thể dời thời điểm tạo repository tới lần sử dụng đầu tiên.
-- Bỏ qua exception sẽ che lỗi cấu hình và đẩy sự cố tới thời điểm request thật.
+- The entity declares Java properties `surname`, `emailAddress`, `username`, and `employeeNumber`; it has no `sn` or `email` property.
+- `@Attribute` maps Java properties to LDAP attributes. Derived queries use Java property names.
+- `findById` is reserved for the DN ID (`Name`), not a regular `id` property.
+- A valid repository can use `findBySurname`, `findByEmailAddress`, and `findByEmployeeNumberAndSurname`.
+- `@Query` lets you declare filters directly; parameters can be named or positional.
+- `USE_DECLARED_QUERY` requires declared queries on methods; missing declarations fail repository bootstrap.
+- Bootstrap tests verify repository/query metadata can be constructed; they do not prove LDAP schemas, ACLs, TLS, or filters are accepted by the server.
+- Integration tests must run against a test directory with fixtures, base DNs, and matching bind identities.
+- Lazy initialization can defer repository creation until first use.
+- Ignoring exceptions masks configuration bugs and pushes failures into live user requests.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-**Spring Data LDAP kiểm tra query method dựa trên domain metadata khi repository được tạo.** Derived query phải dùng tên property Java trong entity ODM; `@Attribute` mới ánh xạ property đó tới LDAP attribute. Khi repository được khởi tạo eager mặc định, lỗi property hoặc query definition có thể làm Spring context thất bại ngay khi startup.
+**Spring Data LDAP validates query methods against domain metadata when repositories are created.** Derived queries must use Java property names on the ODM entity; `@Attribute` maps those properties to LDAP attributes. With default eager repository initialization, property or query-definition errors cause the Spring context to fail fast at startup.
 
-`CREATE_IF_NOT_FOUND` là query lookup strategy mặc định; `CREATE` luôn derive từ tên method; `USE_DECLARED_QUERY` yêu cầu query khai báo. Hãy đọc exception gốc, sửa property path, tham số và mapping. Sau đó chạy LDAP integration test để xác minh filter, schema, ACL, base DN và matching rule trên server thật. Một repository proxy được tạo thành công mới xác nhận metadata query hợp lệ; nó chưa xác nhận directory sẽ thực thi truy vấn thành công.
+`CREATE_IF_NOT_FOUND` is the default query lookup strategy; `CREATE` always derives from method names; `USE_DECLARED_QUERY` requires declared queries. Read the root-cause exception, fix property paths, parameters, and mappings. Then run LDAP integration tests to verify filters, schemas, ACLs, base DNs, and matching rules against a real server. Successfully creating a repository proxy proves query metadata is valid; it does not yet prove the directory will execute queries successfully.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Data LDAP — Query Methods](https://docs.spring.io/spring-data/ldap/reference/ldap/query-methods.html)
 - [Spring Data LDAP — Defining Query Methods](https://docs.spring.io/spring-data/ldap/reference/repositories/query-methods-details.html)

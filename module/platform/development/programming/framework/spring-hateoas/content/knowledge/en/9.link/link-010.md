@@ -1,14 +1,14 @@
-# Tạo link bất biến trong Spring HATEOAS
+# Creating Immutable Links in Spring HATEOAS
 
-Trong Spring HATEOAS, `Link` là một value object bất biến đại diện cho một liên kết hypermedia. Sau khi tạo, không thể thay đổi trực tiếp URI, relation hay metadata của chính đối tượng đó. Các phương thức có tiền tố `with` như `withRel`, `withTitle` hoặc `withType` tạo và trả về một `Link` mới mang giá trị đã điều chỉnh.
+In Spring HATEOAS, `Link` is an immutable value object representing a hypermedia link. Once created, you cannot directly modify the URI, relation, or metadata of that object itself. Methods prefixed with `with`, such as `withRel`, `withTitle`, or `withType`, create and return a new `Link` with the adjusted values.
 
-Cách thiết kế này giúp mã tạo liên kết dễ dự đoán: một link đã được chia sẻ vẫn giữ nguyên giá trị, còn mỗi biến thể được lưu thành một đối tượng riêng. Cần phân biệt tính bất biến của đối tượng `Link` với độ bền vững của URI đích. Một `Link` bất biến không khiến tài nguyên ở URI đó trở thành bất biến hoặc bảo đảm URI sẽ tồn tại mãi mãi.
+This design makes link-building code predictable: a shared link retains its value, while each variant is stored as a separate object. Distinguish the immutability of the `Link` object from the permanence of the target URI. An immutable `Link` does not make the resource at that URI immutable or guarantee that the URI will exist forever.
 
-## 1. Link là một value object
+## 1. Link is a value object
 
-Một liên kết hypermedia có URI đích và relation mô tả ý nghĩa của liên kết. Spring HATEOAS biểu diễn nó bằng lớp `org.springframework.hateoas.Link`.
+A hypermedia link has a target URI and a relation describing the link's meaning. Spring HATEOAS represents it using the `org.springframework.hateoas.Link` class.
 
-Ví dụ tạo liên kết đến một đơn hàng:
+Example creating a link to an order:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -16,20 +16,20 @@ import org.springframework.hateoas.Link;
 Link orderLink = Link.of("/orders/42", "self");
 ```
 
-Hai thành phần chính:
+Two core components:
 
-- `href`: URI mà máy khách có thể truy cập.
-- `rel`: quan hệ cho biết liên kết đại diện cho điều gì, ví dụ `self`, `collection`, `next` hoặc một relation nghiệp vụ do API định nghĩa.
+- `href`: the URI that the client can access.
+- `rel`: the relation indicating what the link represents, such as `self`, `collection`, `next`, or a business relation defined by the API.
 
-Link có thể chứa metadata bổ sung như tiêu đề, media type, ngôn ngữ, tên hoặc thông tin deprecation. Những giá trị này giúp máy khách hiểu ngữ cảnh và cách sử dụng liên kết.
+A link can contain additional metadata such as title, media type, language, name, or deprecation information. These values help clients understand the context and how to use the link.
 
-`Link` thuộc tầng biểu diễn HTTP. Nó không phải entity JPA, không giữ trạng thái nghiệp vụ và không thực hiện request thay cho máy khách.
+`Link` belongs to the HTTP representation layer. It is not a JPA entity, does not hold business state, and does not execute requests on behalf of the client.
 
-## 2. Vì sao Link bất biến?
+## 2. Why is Link immutable?
 
-Đối tượng bất biến không cho phép thay đổi trạng thái sau khi được tạo. Thay vì cung cấp setter để sửa trực tiếp một instance, Spring HATEOAS cung cấp các phương thức `with...` trả về instance mới.
+An immutable object does not allow its state to change after creation. Instead of providing setters to mutate an instance directly, Spring HATEOAS provides `with...` methods that return a new instance.
 
-Ví dụ, tạo một link ban đầu rồi tạo phiên bản có relation khác:
+For example, create an initial link and then create a version with a different relation:
 
 ```java
 Link original = Link.of("/orders/42", "item");
@@ -37,13 +37,13 @@ Link original = Link.of("/orders/42", "item");
 Link selfLink = original.withRel("self");
 ```
 
-Sau lời gọi `withRel`:
+After calling `withRel`:
 
-- `original` vẫn giữ relation `item`.
-- `selfLink` có cùng URI nhưng relation là `self`.
-- Hai biến tham chiếu đến hai giá trị Link riêng biệt.
+- `original` still keeps the `item` relation.
+- `selfLink` has the same URI but the `self` relation.
+- The two variables reference two distinct `Link` values.
 
-Có thể tiếp tục tạo biến thể mới mà không ảnh hưởng đến các biến thể trước đó:
+You can continue creating new variants without affecting previous ones:
 
 ```java
 Link original = Link.of("/orders/42", "self");
@@ -53,43 +53,43 @@ Link titledLink = original.withTitle("Order details");
 Link typedLink = titledLink.withType("application/hal+json");
 ```
 
-`titledLink` có tiêu đề; `typedLink` giữ tiêu đề đó và bổ sung media type. `original` vẫn là link ban đầu.
+`titledLink` has a title; `typedLink` keeps that title and adds a media type. `original` remains the initial link.
 
-Đây là lý do nên gán kết quả trả về của phương thức `with...` vào biến hoặc truyền nó tiếp vào biểu thức. Nếu chỉ gọi phương thức mà bỏ qua kết quả, link ban đầu không được cập nhật:
+This is why you should assign the return value of a `with...` method to a variable or pass it into the next expression. If you merely call the method and ignore the return value, the original link is not updated:
 
 ```java
 Link link = Link.of("/orders/42", "self");
 
-// Kết quả mới bị bỏ đi; biến link vẫn giữ giá trị ban đầu.
+// The new result is discarded; the link variable still holds the original value.
 link.withTitle("Order details");
 ```
 
-Hãy viết:
+Write it as:
 
 ```java
 link = link.withTitle("Order details");
 ```
 
-Lệnh gán chỉ thay đổi biến đang tham chiếu đến đối tượng nào. Nó không sửa đối tượng Link cũ.
+The assignment only changes which object the variable references. It does not mutate the old `Link` object.
 
-## 3. Các phương thức with thường dùng
+## 3. Common with methods
 
-Các phương thức `with...` tạo ra một Link mới với một thuộc tính được thay đổi hoặc bổ sung.
+The `with...` methods create a new `Link` with one attribute changed or added.
 
-| Phương thức | Tác dụng |
+| Method | Effect |
 |---|---|
-| `withRel(...)` | Gán relation khác |
-| `withHref(...)` | Tạo link với URI đích khác |
-| `withTitle(...)` | Bổ sung hoặc thay tiêu đề |
-| `withType(...)` | Bổ sung hoặc thay media type |
-| `withHreflang(...)` | Bổ sung ngôn ngữ của tài nguyên đích |
-| `withName(...)` | Gán tên cho liên kết |
-| `withDeprecation(...)` | Cung cấp URI mô tả tình trạng deprecation |
-| `withProfile(...)` | Gắn URI profile mô tả semantics của biểu diễn |
-| `withMedia(...)` | Gắn thông tin media |
-| `withTemplated(...)` | Đặt trạng thái URI template |
+| `withRel(...)` | Assigns a different relation |
+| `withHref(...)` | Creates a link with a different target URI |
+| `withTitle(...)` | Adds or replaces the title |
+| `withType(...)` | Adds or replaces the media type |
+| `withHreflang(...)` | Adds the language of the target resource |
+| `withName(...)` | Assigns a name to the link |
+| `withDeprecation(...)` | Provides a URI describing deprecation status |
+| `withProfile(...)` | Attaches a profile URI describing representation semantics |
+| `withMedia(...)` | Attaches media information |
+| `withTemplated(...)` | Sets the URI template state |
 
-Ví dụ kết hợp metadata:
+Example combining metadata:
 
 ```java
 Link documentation = Link.of(
@@ -101,13 +101,13 @@ Link documentation = Link.of(
     .withHreflang("vi");
 ```
 
-Mỗi bước trả về một Link mới. Có thể nối các lời gọi để tạo giá trị cuối cùng hoặc tách thành nhiều biến nếu cần tái sử dụng từng phiên bản.
+Each step returns a new `Link`. You can chain the calls to build the final value or split them into separate variables if you need to reuse intermediate versions.
 
-Chỉ thêm metadata có ý nghĩa với hợp đồng API. Ví dụ `type` nên phản ánh media type thực tế của tài nguyên đích; `hreflang` nên phản ánh ngôn ngữ được cung cấp.
+Only add metadata that is meaningful to the API contract. For example, `type` should reflect the actual media type of the target resource; `hreflang` should reflect the language provided.
 
-## 4. Dùng relation chuẩn và relation mở rộng
+## 4. Using standard and extension relations
 
-Relation cho biết ý nghĩa của liên kết. Với relation đã được đăng ký, nên dùng hằng số của `IanaLinkRelations` để tránh sai chính tả:
+The relation indicates the meaning of the link. For registered relations, use constants from `IanaLinkRelations` to avoid typos:
 
 ```java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -120,15 +120,15 @@ Link collection = Link.of("/orders")
     .withRel(IanaLinkRelations.COLLECTION);
 ```
 
-Các relation thường gặp gồm:
+Common relations include:
 
-- `self`: tài nguyên hiện tại.
-- `collection`: tập hợp chứa hoặc liên quan đến tài nguyên.
-- `next`, `prev`: trang tiếp theo và trang trước.
-- `first`, `last`: trang đầu và trang cuối.
-- `related`: tài nguyên có liên quan.
+- `self`: the current resource.
+- `collection`: the collection containing or related to the resource.
+- `next`, `prev`: the next page and previous page.
+- `first`, `last`: the first page and last page.
+- `related`: a related resource.
 
-Với quan hệ nghiệp vụ riêng như hủy đơn hoặc thanh toán, API cần định nghĩa semantics rõ ràng và duy trì relation ổn định. Trong HAL, relation mở rộng nên được biểu diễn bằng URI relation hoặc CURIE theo quy ước của định dạng.
+For custom business relationships such as canceling an order or making a payment, the API needs to define clear semantics and keep the relation stable. In HAL, extension relations should be represented as URI relations or CURIEs following the format's conventions.
 
 ```java
 private static final String CANCEL_REL =
@@ -139,13 +139,13 @@ Link cancel = Link.of("/orders/42/cancel")
     .withTitle("Cancel this order");
 ```
 
-Máy khách có thể dựa vào relation đã được tài liệu hóa để nhận biết ý nghĩa liên kết. URI trong `href` cho biết đích đến cụ thể; relation cho biết máy khách đang nhìn vào loại điều hướng nào.
+Clients can rely on documented relations to recognize the meaning of a link. The URI in `href` specifies the concrete target; the relation tells the client what kind of navigation it is looking at.
 
-## 5. Phân biệt Link với LinkBuilder
+## 5. Distinguishing Link from LinkBuilder
 
-`Link` là kết quả biểu diễn liên kết. `WebMvcLinkBuilder` là công cụ tạo URI dựa trên mapping của controller Spring MVC.
+`Link` is the resulting link representation. `WebMvcLinkBuilder` is a tool for generating URIs from Spring MVC controller mappings.
 
-Ví dụ:
+Example:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -156,9 +156,9 @@ Link self = linkTo(
 ).withSelfRel();
 ```
 
-Lời gọi `linkTo(...)` và `methodOn(...)` giúp Spring HATEOAS xác định URI theo mapping và tham số của controller. `withSelfRel()` hoàn tất quá trình xây dựng và trả về một `Link`.
+The `linkTo(...)` and `methodOn(...)` calls allow Spring HATEOAS to resolve the URI from the controller mapping and parameters. `withSelfRel()` completes the building process and returns a `Link`.
 
-Nếu cần bổ sung metadata, tiếp tục trên kết quả Link:
+If you need to add metadata, continue chaining on the `Link` result:
 
 ```java
 Link self = linkTo(
@@ -168,13 +168,13 @@ Link self = linkTo(
     .withTitle("Order details");
 ```
 
-Nên xem builder là công cụ phục vụ quá trình tạo link, còn Link là giá trị đã được tạo để gắn vào representation, lưu trữ hoặc tuần tự hóa. Không nên nhầm việc tạo một builder với việc đã có một Link hoàn chỉnh.
+Treat the builder as a tool serving the link construction process, and `Link` as the constructed value to attach to representations, store, or serialize. Do not confuse creating a builder with already having a complete `Link`.
 
-## 6. Gắn Link bất biến vào RepresentationModel
+## 6. Attaching immutable Links to RepresentationModel
 
-Các representation model của Spring HATEOAS như `RepresentationModel`, `EntityModel` và `CollectionModel` có thể chứa các Link.
+Spring HATEOAS representation models such as `RepresentationModel`, `EntityModel`, and `CollectionModel` can hold `Link` instances.
 
-Ví dụ dùng DTO và EntityModel:
+Example using a DTO and `EntityModel`:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -190,15 +190,15 @@ model.add(self);
 model.add(collection);
 ```
 
-Mỗi Link được tạo độc lập và có thể được tái sử dụng. `EntityModel` cung cấp API `add` để tập hợp các liên kết trong lúc xây dựng biểu diễn.
+Each `Link` is created independently and can be reused. `EntityModel` provides the `add` API to assemble links while building the representation.
 
-Điểm cần phân biệt: tính bất biến đang nói đến đối tượng `Link`. Việc thêm hoặc tổ chức các liên kết trên representation model là thao tác xây dựng model. Không nên suy ra rằng toàn bộ `EntityModel` hoặc controller response đều bất biến chỉ vì các Link bên trong là immutable value object.
+Key distinction: immutability refers to the `Link` object. Adding or organizing links on a representation model is part of model construction. Do not infer that the entire `EntityModel` or controller response is immutable merely because the `Link` instances inside it are immutable value objects.
 
-## 7. Tái sử dụng Link an toàn
+## 7. Reusing Links safely
 
-Vì Link không bị sửa tại chỗ, có thể tái sử dụng một giá trị chung trong nhiều representation khi URI và semantics của nó thực sự giống nhau.
+Because a `Link` cannot be modified in place, you can reuse a shared value across multiple representations when its URI and semantics are truly identical.
 
-Ví dụ một liên kết tài liệu API dùng chung:
+Example of a shared API documentation link:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -219,24 +219,24 @@ public class ApiDocumentationLinks {
 }
 ```
 
-Mỗi lần gọi trả về cùng một giá trị Link bất biến. Một representation có thể thêm nó mà không làm thay đổi giá trị mà representation khác sử dụng.
+Each call returns the same immutable `Link` value. One representation can add it without altering the value used by another representation.
 
-Nếu cần tạo URI phụ thuộc vào ID, tenant, người dùng hoặc request hiện tại, hãy tạo Link riêng cho ngữ cảnh đó. Không dùng một hằng số chung cho URL có dữ liệu động.
+If you need to build a URI that depends on an ID, tenant, user, or current request, create a separate `Link` for that context. Do not use a shared constant for URLs with dynamic data.
 
-Việc chia sẻ một Link bất biến cũng không có nghĩa URI đích luôn truy cập được. Tài nguyên đích có thể bị xóa, chuyển hướng, thay đổi quyền hoặc thay đổi nội dung theo thời gian.
+Sharing an immutable `Link` also does not mean the target URI will always be reachable. The target resource may be deleted, redirected, have its permissions changed, or change content over time.
 
-## 8. Link bất biến không đồng nghĩa URI bất biến
+## 8. Immutable Link does not mean immutable URI
 
-Cụm từ “link bất biến” có thể bị hiểu theo hai nghĩa khác nhau:
+The phrase “immutable link” can be interpreted in two different ways:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Immutable Link object | Đối tượng Link không thể bị sửa tại chỗ; các phương thức `with...` trả về Link mới |
-| Stable/permanent URI | URI được duy trì ổn định trong hợp đồng để máy khách có thể tiếp tục sử dụng |
+| Immutable `Link` object | The `Link` object cannot be mutated in place; `with...` methods return a new `Link` |
+| Stable/permanent URI | A URI kept stable in the contract so clients can continue using it |
 
-Spring HATEOAS bảo đảm mô hình giá trị bất biến của đối tượng Link. Việc duy trì URI lâu dài là trách nhiệm thiết kế và vận hành API.
+Spring HATEOAS guarantees the immutable value model of the `Link` object. Maintaining long-lived URIs is an API design and operational responsibility.
 
-Ví dụ, một Link có thể không thay đổi:
+For example, a `Link` may never change:
 
 ```java
 Link payment = Link.of(
@@ -245,15 +245,15 @@ Link payment = Link.of(
 );
 ```
 
-Nhưng sau đó máy chủ có thể ngừng cung cấp URI đó hoặc thay đổi quyền truy cập. Đối tượng Link ở phía ứng dụng vẫn giữ chuỗi URI đã tạo; điều đó không bảo đảm request tới URI sẽ thành công.
+Yet later the server may stop serving that URI or change access permissions. The `Link` object in the application still holds the constructed URI string; that does not guarantee a request to the URI will succeed.
 
-Để hỗ trợ tiến hóa API, nên duy trì relation có ý nghĩa ổn định và để máy khách theo URI được trả về. Nếu endpoint đích thay đổi, máy chủ có thể cập nhật `href` trong representation mới mà không yêu cầu máy khách tự ghép đường dẫn.
+To support API evolution, maintain relations with stable semantics and let clients follow the returned URIs. If a target endpoint changes, the server can update `href` in new representations without requiring clients to construct paths themselves.
 
-## 9. Kiểm thử hành vi immutable
+## 9. Testing immutable behavior
 
-Kiểm thử nên xác nhận các phương thức `with...` tạo giá trị mới và không làm thay đổi Link ban đầu.
+Tests should verify that `with...` methods create a new value and do not mutate the original `Link`.
 
-Ví dụ với JUnit và AssertJ:
+Example with JUnit and AssertJ:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -277,9 +277,9 @@ class LinkImmutabilityTest {
 }
 ```
 
-Kiểm thử trên xác nhận instance mới được tạo và các giá trị URI, relation hiện có vẫn được giữ. Có thể bổ sung kiểm tra metadata tiêu đề bằng API getter tương ứng của phiên bản Spring HATEOAS mà dự án đang dùng.
+The test above verifies that a new instance is created and existing URI and relation values are preserved. You can add assertions on the title metadata using the corresponding getter API of the Spring HATEOAS version used in your project.
 
-Ngoài kiểm thử value object, nên kiểm tra representation HTTP sau khi Link được gắn vào model:
+Besides testing the value object, test the HTTP representation after the `Link` is attached to a model:
 
 ```java
 mockMvc.perform(
@@ -290,30 +290,30 @@ mockMvc.perform(
     .andExpect(jsonPath("$._links.self.title").value("Order details"));
 ```
 
-Kết quả cần được đối chiếu với media type và cấu hình URI thực tế của ứng dụng. Nếu hệ thống sinh absolute URI, giá trị `href` trong kiểm thử phải phản ánh host và context path tương ứng.
+Results must be checked against the application's actual media type and URI configuration. If the system generates absolute URIs, the `href` values in tests must reflect the corresponding host and context path.
 
-## 10. Những lỗi thường gặp
+## 10. Common mistakes
 
-| Lỗi | Vì sao sai | Cách xử lý |
+| Mistake | Why it is wrong | Resolution |
 |---|---|---|
-| Gọi `withTitle` nhưng bỏ qua giá trị trả về | Link ban đầu không thay đổi | Gán kết quả vào biến hoặc nối lời gọi |
-| Mong đợi `withRel` sửa relation hiện tại | Phương thức tạo một Link mới | Dùng Link trả về |
-| Nhầm Link với LinkBuilder | Builder dùng để tạo URI/link; Link là kết quả | Hoàn tất builder rồi lưu Link |
-| Dùng relation tùy ý không có tài liệu | Máy khách không hiểu semantics | Dùng relation chuẩn hoặc URI relation ổn định |
-| Dùng Link dùng chung cho URI phụ thuộc request | Link có thể trỏ sai tài nguyên hoặc ngữ cảnh | Tạo Link theo từng request |
-| Cho rằng immutable đồng nghĩa permanent | Đích đến vẫn có thể ngừng hoạt động | Thiết kế và duy trì URI như một phần hợp đồng API |
-| Cho rằng EntityModel cũng immutable | Model có API để thêm link khi xây dựng | Phân biệt bất biến của Link với cách lắp ghép representation |
+| Calling `withTitle` and ignoring the return value | The original `Link` does not change | Assign the result to a variable or chain calls |
+| Expecting `withRel` to mutate the current relation | The method creates a new `Link` | Use the returned `Link` |
+| Confusing `Link` with `LinkBuilder` | The builder constructs the URI/link; `Link` is the result | Complete the builder and store the `Link` |
+| Using arbitrary undocumented relations | Clients do not understand the semantics | Use standard relations or stable URI relations |
+| Using a shared `Link` for request-dependent URIs | The link may point to the wrong resource or context | Create `Link` instances per request |
+| Assuming immutable means permanent | The target can still go offline | Design and maintain URIs as part of the API contract |
+| Assuming `EntityModel` is also immutable | The model has APIs to add links during construction | Distinguish `Link` immutability from representation assembly |
 
-## 11. Quy trình tạo và sử dụng Link
+## 11. Workflow for creating and using Links
 
-Khi tạo link trong Spring HATEOAS, có thể thực hiện theo trình tự:
+When creating links in Spring HATEOAS, you can follow this sequence:
 
-1. Xác định tài nguyên đích và relation mô tả ý nghĩa của liên kết.
-2. Tạo URI bằng `WebMvcLinkBuilder` hoặc `Link.of(...)` tùy ngữ cảnh.
-3. Gắn relation chuẩn hoặc relation mở rộng đã được tài liệu hóa.
-4. Dùng các phương thức `with...` để tạo phiên bản có metadata cần thiết.
-5. Giữ lại Link trả về từ mỗi lời gọi thay vì mong đợi đối tượng cũ bị thay đổi.
-6. Gắn Link vào representation model phù hợp.
-7. Kiểm thử cả giá trị Link lẫn biểu diễn HTTP được tuần tự hóa.
+1. Identify the target resource and the relation describing the link's meaning.
+2. Build the URI using `WebMvcLinkBuilder` or `Link.of(...)` depending on context.
+3. Attach a standard relation or a documented extension relation.
+4. Use `with...` methods to create variants with the necessary metadata.
+5. Keep the `Link` returned from each call rather than expecting the old object to be mutated.
+6. Attach the `Link` to the appropriate representation model.
+7. Test both `Link` values and the serialized HTTP representation.
 
-`Link` bất biến giúp việc xây dựng và tái sử dụng liên kết dễ dự đoán. Mỗi biến thể là một giá trị riêng, không làm thay đổi link đã tạo trước đó. Khi kết hợp với relation rõ nghĩa, URI được duy trì theo hợp đồng và representation model của Spring HATEOAS, các liên kết trở thành phần ổn định, dễ kiểm thử của API hypermedia.
+Immutable `Link` objects make constructing and reusing links predictable. Each variant is a distinct value that does not alter previously created links. When combined with clear relations, contract-maintained URIs, and Spring HATEOAS representation models, links become a stable, easily testable part of a hypermedia API.

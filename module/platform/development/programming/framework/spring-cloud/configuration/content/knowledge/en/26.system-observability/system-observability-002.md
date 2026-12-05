@@ -1,62 +1,62 @@
-# Phân biệt ứng dụng đang sống với cấu hình đã được nạp thành công
+# Distinguishing a Running Application from Successfully Loaded Configuration
 
-## 1. Một process đang chạy chưa chắc đã sẵn sàng phục vụ
+## 1. A Running Process Is Not Necessarily Ready to Serve
 
-Trong hệ thống Spring Cloud Config, ứng dụng Spring Boot có thể khởi động thành công về mặt JVM nhưng chưa có đủ cấu hình để xử lý nghiệp vụ. Ngược lại, một ứng dụng đã nạp và kiểm tra cấu hình hợp lệ có thể tiếp tục phục vụ bằng cấu hình hiện có dù Config Server tạm thời mất kết nối.
+In a Spring Cloud Config system, a Spring Boot application can start up successfully at the JVM level without having enough configuration to handle business logic. Conversely, an application that has loaded and validated configuration can continue serving with its current configuration even if the Config Server temporarily loses connectivity.
 
-Vì vậy cần tách ba câu hỏi:
+Therefore, separate three distinct questions:
 
-1. **Liveness**: process còn sống và có khả năng tiếp tục hoạt động không?
-2. **Configuration state**: ứng dụng đã nạp được cấu hình cần thiết và xác nhận các giá trị hợp lệ chưa?
-3. **Readiness**: instance có đủ điều kiện nhận traffic tại thời điểm này không?
+1. **Liveness**: is the process alive and able to continue operating?
+2. **Configuration state**: has the application loaded the required configuration and validated its values?
+3. **Readiness**: is the instance eligible to receive traffic at this moment?
 
-Ba trạng thái có liên quan nhưng không đồng nghĩa. Nếu dùng một health check duy nhất để trả lời cả ba câu hỏi, hệ thống có thể restart hàng loạt khi Config Server gặp sự cố, hoặc đưa một instance thiếu cấu hình vào load balancer.
+These three states are related but not synonymous. Using a single health check to answer all three questions can trigger mass restarts during a Config Server outage or allow an under-configured instance into the load balancer.
 
-## 2. Liveness, readiness và startup probe
+## 2. Liveness, Readiness, and Startup Probes
 
-Spring Boot Actuator cung cấp các health group cho Kubernetes:
+Spring Boot Actuator provides health groups for Kubernetes:
 
-| Trạng thái/probe | Câu hỏi | Hành động của nền tảng |
+| State/Probe | Question | Platform Action |
 |---|---|---|
-| Liveness | Ứng dụng có còn chạy và tự tiến triển được không? | Nếu thất bại liên tục, nền tảng có thể restart container. |
-| Readiness | Ứng dụng có thể nhận và xử lý traffic an toàn không? | Nếu thất bại, Pod bị loại khỏi Service endpoints cho đến khi sẵn sàng. |
-| Startup | Ứng dụng đã hoàn thành khởi tạo ban đầu chưa? | Trong khi startup probe chưa thành công, liveness/readiness chưa được dùng để kết luận container cần restart hoặc nhận traffic. |
+| Liveness | Is the application still running and making progress? | On repeated failure, the platform may restart the container. |
+| Readiness | Can the application safely accept and process traffic? | On failure, the Pod is removed from Service endpoints until ready. |
+| Startup | Has the application finished initial startup? | While the startup probe has not succeeded, liveness/readiness are not yet used to restart the container or route traffic. |
 
-Liveness nên phản ánh tình trạng nội tại của process: event loop/thread pool có còn hoạt động, ứng dụng có bị deadlock hoặc mắc kẹt không. Nó không nên phụ thuộc trực tiếp vào Config Server, Consul, database, broker hay dịch vụ bên ngoài.
+Liveness should reflect internal process health: whether the event loop/thread pool is active and the application is not deadlocked or stuck. It should not directly depend on Config Server, Consul, databases, brokers, or external services.
 
-Readiness phản ánh khả năng phục vụ. Nếu ứng dụng bắt buộc phải có `orders.max-items` và `orders.timeout` hợp lệ trước khi xử lý request, readiness cần ở trạng thái chưa sẵn sàng cho đến khi cấu hình đó được nạp và validation thành công.
+Readiness reflects serving capability. If the application requires valid `orders.max-items` and `orders.timeout` before handling requests, readiness should remain unready until that configuration is loaded and passes validation.
 
-Startup probe dành cho ứng dụng khởi động lâu, chẳng hạn phải nạp cấu hình từ xa, tạo cache ban đầu hoặc khởi tạo tài nguyên. Nó giúp Kubernetes không kết luận liveness thất bại quá sớm trong thời gian khởi động được cho phép.
+The startup probe is for slow-starting applications—for example, those that must load remote configuration, populate initial caches, or initialize resources. It prevents Kubernetes from prematurely failing liveness during the permitted startup window.
 
-## 3. Vì sao không nên đưa Config Server vào liveness?
+## 3. Why Not Include Config Server in Liveness?
 
-Giả sử 30 instance `order-service` đang hoạt động. Config Server mất kết nối trong 20 giây nhưng các instance vẫn giữ cấu hình hợp lệ trong Spring `Environment` và vẫn truy cập được database.
+Suppose 30 `order-service` instances are running. Config Server loses connectivity for 20 seconds, while the instances still hold valid configuration in the Spring `Environment` and can still reach the database.
 
-Nếu liveness gọi Config Server để kiểm tra:
+If liveness calls Config Server to check:
 
-1. Config Server mất kết nối.
-2. Liveness của 30 instance cùng thất bại.
-3. Kubernetes restart các container.
-4. Các instance mới cùng bootstrap và gọi Config Server.
-5. Config Server vừa phục hồi phải xử lý thêm một đợt request lớn.
+1. Config Server loses connectivity.
+2. Liveness fails across all 30 instances simultaneously.
+3. Kubernetes restarts the containers.
+4. All new instances bootstrap together and call Config Server.
+5. The newly recovered Config Server gets hit by another massive wave of requests.
 
-Health check đã biến một sự cố phụ thuộc ngắn thành restart storm. Khi Config Server phục hồi, chính các lần restart do liveness tạo ra có thể tiếp tục làm quá tải hệ thống.
+The health check turns a brief dependency outage into a restart storm. When Config Server recovers, the restarts triggered by liveness can continue overloading the system.
 
-Với liveness, chỉ kiểm tra những điều kiện mà process có thể tự khắc phục bằng restart. Nếu Config Server hoặc Consul tạm thời unavailable nhưng ứng dụng vẫn có cấu hình hợp lệ, việc restart process thường không giải quyết được nguyên nhân.
+For liveness, check only conditions the process can recover from via a restart. If Config Server or Consul is temporarily unavailable while the application still holds valid configuration, restarting the process usually does not fix the root cause.
 
-## 4. Cấu hình đã được nạp thành công nghĩa là gì?
+## 4. What Does Successfully Loaded Configuration Mean?
 
-Không nên chỉ kiểm tra một cờ boolean kiểu `configLoaded=true`. Trạng thái cấu hình nên thể hiện ít nhất:
+Do not check only a boolean flag such as `configLoaded=true`. Configuration state should capture at least:
 
-- Nguồn cấu hình đã được truy cập hoặc nguồn dự phòng đã được chọn.
-- Các property bắt buộc đã tồn tại.
-- Kiểu dữ liệu và miền giá trị đã được validation.
-- Ứng dụng đang dùng application name, profile và label/revision dự kiến.
-- Thời điểm nạp thành công gần nhất.
-- Lần refresh gần nhất thành công hay thất bại.
-- Nếu dùng fallback/last-known-good, ứng dụng đang ở chế độ nào và snapshot có còn được phép sử dụng không.
+- Whether the configuration source was reached or a fallback source was selected.
+- Required properties exist.
+- Data types and value ranges passed validation.
+- The application is using the expected application name, profile, and label/revision.
+- Timestamp of the latest successful load.
+- Whether the latest refresh succeeded or failed.
+- If using fallback/last-known-good, which mode the application is in and whether the snapshot is still permitted for use.
 
-Ví dụ một snapshot trạng thái an toàn để quan sát:
+Example of a safe observable status snapshot:
 
 ```json
 {
@@ -73,13 +73,13 @@ Ví dụ một snapshot trạng thái an toàn để quan sát:
 }
 ```
 
-Đây là metadata trạng thái, không phải nội dung property. Không đưa password, token, private key hoặc giá trị cấu hình nhạy cảm vào health response.
+This is status metadata, not property content. Never include passwords, tokens, private keys, or sensitive configuration values in the health response.
 
-## 5. Config Data import bắt buộc và tùy chọn
+## 5. Required vs. Optional Config Data Imports
 
-Với Spring Boot Config Data, Config Client có thể khai báo nguồn Config Server bằng `spring.config.import`.
+With Spring Boot Config Data, a Config Client can declare a Config Server source using `spring.config.import`.
 
-### Nguồn bắt buộc
+### Required Source
 
 ```yaml
 spring:
@@ -87,11 +87,11 @@ spring:
     import: "configserver:https://config.internal"
 ```
 
-Khi import bắt buộc không thể được xử lý, quá trình khởi động có thể thất bại. Đây là lựa chọn phù hợp khi thiếu cấu hình trung tâm khiến ứng dụng không thể hoạt động an toàn.
+When a required import cannot be processed, startup can fail. This is the right choice when missing central configuration prevents the application from operating safely.
 
-Nếu ứng dụng không hoàn thành khởi động, Actuator server có thể chưa mở cổng HTTP để Kubernetes gọi health endpoint. Startup probe không thể làm cho một Config Data import bắt buộc thành công khi Config Server vẫn unavailable.
+If the application does not finish starting, the Actuator server may not have opened its HTTP port yet for Kubernetes to call the health endpoint. A startup probe cannot make a required Config Data import succeed while Config Server remains unavailable.
 
-### Nguồn tùy chọn
+### Optional Source
 
 ```yaml
 spring:
@@ -99,15 +99,15 @@ spring:
     import: "optional:configserver:https://config.internal"
 ```
 
-`optional:` cho phép ứng dụng tiếp tục xử lý các nguồn cấu hình khác khi Config Server không sẵn sàng theo quy tắc Config Data. Nó không tự chứng minh ứng dụng đã có đủ property để chạy.
+`optional:` lets the application continue processing other configuration sources when Config Server is unavailable according to Config Data rules. By itself, it does not prove the application has all required properties to run.
 
-Nếu ứng dụng cần `orders.max-items` nhưng không có trong file local hoặc nguồn khác, việc import tùy chọn có thể khiến thiếu cấu hình chỉ được phát hiện ở bước binding/validation hoặc lúc nghiệp vụ sử dụng. Do đó, cần kiểm tra property bắt buộc trước khi readiness chuyển sang `UP`.
+If the application needs `orders.max-items` but it is missing from local files or other sources, an optional import may delay missing-config detection until binding/validation or business execution. Therefore, validate required properties before readiness transitions to `UP`.
 
-## 6. Validation giúp phân biệt “đã tải” với “đã dùng được”
+## 6. Validation Distinguishes "Downloaded" from "Usable"
 
-Một phản hồi Config Server thành công chưa bảo đảm giá trị phù hợp với ứng dụng. YAML có thể hợp lệ nhưng thiếu khóa; một giá trị số có thể nằm ngoài miền cho phép; endpoint có thể trả nhầm profile hoặc label.
+A successful Config Server response does not guarantee the values are suitable for the application. YAML can be syntactically valid yet miss a key; a numeric value can be out of range; the endpoint can return the wrong profile or label.
 
-Dùng `@ConfigurationProperties` cùng Jakarta Bean Validation để kiểm tra cấu hình lúc bind:
+Use `@ConfigurationProperties` with Jakarta Bean Validation to check configuration during binding:
 
 ```java
 import jakarta.validation.constraints.Min;
@@ -125,15 +125,15 @@ public record OrdersProperties(
 }
 ```
 
-Nếu `orders.request-timeout` thiếu hoặc `orders.max-items-per-request` nhỏ hơn 1, binding/validation phải báo lỗi theo cấu hình ứng dụng. Có thể đăng ký properties bằng `@ConfigurationPropertiesScan` hoặc `@EnableConfigurationProperties`.
+If `orders.request-timeout` is missing or `orders.max-items-per-request` is less than 1, binding/validation must report an error per application configuration. Properties can be registered via `@ConfigurationPropertiesScan` or `@EnableConfigurationProperties`.
 
-Validation nên tập trung vào các giá trị ảnh hưởng đến việc phục vụ request: endpoint, timeout, giới hạn, mode, tên schema hoặc feature policy. Tránh kiểm tra bằng cách in toàn bộ Environment vì có thể làm lộ secret.
+Validation should focus on values affecting request serving: endpoints, timeouts, limits, modes, schema names, or feature policies. Avoid validating by printing the entire Environment, which risks leaking secrets.
 
-## 7. Theo dõi trạng thái cấu hình bằng health indicator riêng
+## 7. Tracking Configuration State with a Custom Health Indicator
 
-Spring Boot cho phép tạo `HealthIndicator` tùy chỉnh. Với cấu hình từ xa, indicator nên đọc **trạng thái snapshot cục bộ** do thành phần nạp/validate cấu hình cập nhật, thay vì gọi Config Server mỗi lần Kubernetes hỏi readiness.
+Spring Boot lets you create a custom `HealthIndicator`. For remote configuration, the indicator should read the **local snapshot state** updated by the loading/validation component, rather than calling Config Server every time Kubernetes polls readiness.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```java
 import java.time.Instant;
@@ -184,13 +184,13 @@ public class ConfigurationHealthIndicator implements HealthIndicator {
 }
 ```
 
-`ConfigState` là thành phần do ứng dụng quản lý, lưu snapshot mới nhất sau khi quá trình nạp và validation hoàn tất. Mã minh họa giả định `current()` trả snapshot an toàn khi nhiều thread cùng đọc; có thể dùng `AtomicReference<ConfigSnapshot>` để cập nhật snapshot nguyên tử.
+`ConfigState` is an application-managed component storing the latest snapshot after loading and validation complete. The illustration assumes `current()` returns a thread-safe snapshot across concurrent readers; an `AtomicReference<ConfigSnapshot>` can be used for atomic snapshot updates.
 
-Không đặt URL có credential, token, password, exception message chứa response body hoặc giá trị property vào `Health` details. Chỉ trả metadata đã được cho phép công khai.
+Do not place URLs with credentials, tokens, passwords, exception messages containing response bodies, or property values into `Health` details. Return only approved public metadata.
 
-## 8. Đưa configuration state vào readiness group
+## 8. Adding Configuration State to the Readiness Group
 
-Ví dụ bật health probes và thêm health indicator `configuration` vào readiness:
+Example enabling health probes and adding the `configuration` health indicator to readiness:
 
 ```yaml
 management:
@@ -204,85 +204,85 @@ management:
           include: readinessState,configuration
 ```
 
-Khi bật probes, Spring Boot cung cấp các nhóm `liveness` và `readiness`. Với `add-additional-paths: true`, các path `/livez` và `/readyz` có thể được expose trên cổng HTTP chính của ứng dụng, thuận tiện cho Kubernetes probe mà không cần đi qua management port riêng.
+When probes are enabled, Spring Boot exposes the `liveness` and `readiness` groups. With `add-additional-paths: true`, `/livez` and `/readyz` can be exposed on the main application HTTP port, which is convenient for Kubernetes probes without routing through a separate management port.
 
-Ví dụ cấu hình liveness mặc định nên chỉ dựa vào trạng thái liveness của process. Readiness group bao gồm readiness state của Spring Boot và health indicator cấu hình. Nếu configuration indicator trả `DOWN`, readiness group không `UP`, vì thế instance không nhận traffic.
+In the example, default liveness relies solely on process liveness state. The readiness group includes Spring Boot's readiness state and the configuration health indicator. If the configuration indicator returns `DOWN`, the readiness group is not `UP`, so the instance receives no traffic.
 
-Không đưa `configServer` health indicator vào readiness một cách máy móc. Nếu Config Server mất kết nối sau khi ứng dụng đã nạp cấu hình hợp lệ, readiness không nhất thiết phải xuống. Chỉ đưa dependency vào readiness nếu instance thực sự không thể phục vụ request khi dependency đó unavailable.
+Do not blindly add the `configServer` health indicator to readiness. If Config Server loses connectivity after the application has already loaded valid configuration, readiness does not necessarily need to drop. Add a dependency to readiness only if the instance genuinely cannot serve requests when that dependency is unavailable.
 
-## 9. Trạng thái cấu hình nên có nhiều mức
+## 9. Configuration State Should Have Multiple Levels
 
-Trong production, một trạng thái nhị phân có thể không đủ. Có thể mô hình hóa các trạng thái:
+In production, a binary state may not suffice. You can model states such as:
 
-| Trạng thái | Ý nghĩa | Readiness gợi ý |
+| State | Meaning | Suggested Readiness |
 |---|---|---|
-| `NOT_LOADED` | Chưa nạp được nguồn cấu hình hoặc chưa hoàn thành bootstrap. | `DOWN` |
-| `VALIDATING` | Đang kiểm tra property bắt buộc và miền giá trị. | `DOWN` |
-| `READY_REMOTE` | Đã nạp và validate cấu hình remote hiện hành. | `UP` |
-| `READY_FALLBACK` | Đang dùng cấu hình local/last-known-good được cho phép. | `UP` hoặc `DEGRADED` tùy policy |
-| `REFRESH_FAILED_USING_OLD` | Lần refresh thất bại nhưng snapshot trước vẫn hợp lệ. | Có thể tiếp tục `UP`, đồng thời cảnh báo |
-| `INVALID_NEW_CONFIG` | Cấu hình mới không qua validation. | Giữ snapshot cũ nếu rollback được; không áp dụng snapshot lỗi |
-| `STALE_EXPIRED` | Snapshot cũ vượt quá tuổi tối đa được policy cho phép. | `DOWN` hoặc `OUT_OF_SERVICE` |
+| `NOT_LOADED` | Configuration source has not been loaded or bootstrap is incomplete. | `DOWN` |
+| `VALIDATING` | Checking required properties and value ranges. | `DOWN` |
+| `READY_REMOTE` | Current remote configuration loaded and validated. | `UP` |
+| `READY_FALLBACK` | Using permitted local/last-known-good configuration. | `UP` or `DEGRADED` per policy |
+| `REFRESH_FAILED_USING_OLD` | Latest refresh failed, but the previous snapshot remains valid. | Can stay `UP` while alerting |
+| `INVALID_NEW_CONFIG` | New configuration failed validation. | Keep old snapshot if rollbackable; never apply invalid snapshot |
+| `STALE_EXPIRED` | Old snapshot exceeded the maximum age permitted by policy. | `DOWN` or `OUT_OF_SERVICE` |
 
-Readiness là quyết định nghiệp vụ/vận hành. Ví dụ một dịch vụ đọc catalog có thể tiếp tục với snapshot cấu hình cũ trong 15 phút; một dịch vụ xử lý quyền truy cập hoặc credential rotation có thể cần dừng nhận traffic ngay khi không xác nhận được policy mới.
+Readiness is a business/operational decision. For example, a catalog read service may continue with a stale configuration snapshot for 15 minutes; a service handling access control or credential rotation may need to stop accepting traffic immediately when the new policy cannot be confirmed.
 
-Hãy xác định rõ freshness policy cho từng nhóm cấu hình. Không áp dụng một ngưỡng stale chung cho timeout, feature flag, authorization policy và secret.
+Define clear freshness policies per configuration group. Do not apply a single staleness threshold across timeouts, feature flags, authorization policies, and secrets.
 
-## 10. Config Server down sau startup không đồng nghĩa config client chưa sẵn sàng
+## 10. Config Server Down After Startup Does Not Mean Config Client Is Unready
 
-Giả sử `order-service` đã:
+Suppose `order-service` has:
 
-- Lấy cấu hình từ `main` hoặc tag release.
-- Bind thành công `OrdersProperties`.
-- Tạo các bean cần thiết.
-- Kết nối database và dependency phục vụ request.
+- Fetched configuration from `main` or a release tag.
+- Successfully bound `OrdersProperties`.
+- Created the required beans.
+- Connected to the database and dependencies needed to serve requests.
 
-Sau đó Config Server mất kết nối. Ứng dụng vẫn có thể xử lý request bằng `Environment` đã nạp trong bộ nhớ. Nếu readiness được định nghĩa là “Config Server phải trả lời ngay tại mọi thời điểm”, toàn bộ instance có thể bị loại khỏi traffic dù chúng vẫn hoạt động đúng.
+Then Config Server loses connectivity. The application can still process requests using the `Environment` already loaded in memory. If readiness is defined as "Config Server must respond immediately at all times," all instances could be pulled from traffic even though they are functioning properly.
 
-Chính sách phù hợp thường là:
+An appropriate policy is typically:
 
-- Readiness dựa vào snapshot cấu hình hiện tại có tồn tại và còn hợp lệ không.
-- Theo dõi riêng khả năng kết nối Config Server và tuổi lần refresh thành công.
-- Nếu snapshot vượt freshness limit hoặc thay đổi bảo mật bắt buộc chưa được áp dụng, chuyển readiness xuống theo policy.
-- Khi Config Server phục hồi, refresh một cách có kiểm soát rồi xác nhận giá trị mới.
+- Readiness depends on whether a current configuration snapshot exists and remains valid.
+- Track Config Server connectivity and the age of the last successful refresh separately.
+- If the snapshot exceeds the freshness limit or a mandatory security change has not been applied, transition readiness down per policy.
+- When Config Server recovers, refresh in a controlled manner and verify the new values.
 
-Điều này tách “khả năng phục vụ bằng cấu hình đã nạp” khỏi “khả năng lấy cấu hình mới ngay lúc này”. Hai chỉ số đều quan trọng nhưng phục vụ quyết định khác nhau.
+This separates "ability to serve using loaded configuration" from "ability to fetch new configuration right now." Both indicators matter, but they drive different decisions.
 
-## 11. Phân biệt health của Config Server và readiness của Config Client
+## 11. Distinguishing Config Server Health from Config Client Readiness
 
-Hai endpoint nằm ở hai tiến trình khác nhau:
+The two endpoints belong to two different processes:
 
-| Endpoint | Trả lời câu hỏi |
+| Endpoint | Question Answered |
 |---|---|
-| Config Server `/actuator/health` | Server có hoạt động và các thành phần mà health indicator của server kiểm tra có ổn không? |
-| Config Client `/actuator/health/liveness` | Process client có còn sống không? |
-| Config Client `/actuator/health/readiness` | Instance client có đủ điều kiện nhận traffic không? |
-| Config Client custom `configuration` indicator | Cấu hình cục bộ đã nạp và validate thành công chưa? |
+| Config Server `/actuator/health` | Is the server running and are the components checked by its health indicators healthy? |
+| Config Client `/actuator/health/liveness` | Is the client process still alive? |
+| Config Client `/actuator/health/readiness` | Is the client instance eligible to receive traffic? |
+| Config Client custom `configuration` indicator | Has local configuration been loaded and validated successfully? |
 
-Config Server health `UP` không chứng minh một client đã lấy đúng application/profile/label. Tương tự, Config Server health `DOWN` không nhất thiết có nghĩa các client đã nạp cấu hình trước đó phải dừng phục vụ ngay lập tức.
+Config Server health `UP` does not prove a client received the right application/profile/label. Likewise, Config Server health `DOWN` does not necessarily mean clients with previously loaded configuration must stop serving immediately.
 
-Với Config Server dùng Git backend, có thể cấu hình health check repository riêng. Tuy nhiên, việc kiểm tra repository cũng có thể tạo request hoặc phụ thuộc cache. Hãy phân biệt health của server, health của Git backend và trạng thái config snapshot trong từng client.
+For Config Server using a Git backend, repository health checks can be configured separately. However, repository checks may also generate requests or rely on cache. Distinguish server health, Git backend health, and the config snapshot state inside each client.
 
-## 12. Kiểm tra revision, profile và nguồn cấu hình
+## 12. Verifying Revision, Profile, and Configuration Source
 
-Một client có thể tải thành công nhưng nhận nhầm profile hoặc label. Ví dụ ứng dụng production vô tình active `dev`, hoặc label trỏ đến tag cũ.
+A client can load successfully yet receive the wrong profile or label. For instance, a production app accidentally activates `dev`, or the label points to an old tag.
 
-Nên ghi nhận các metadata sau sau mỗi lần nạp:
+Record the following metadata after each load:
 
 - `spring.application.name`.
-- Danh sách active profiles.
-- Config Server URI/cluster identifier, không kèm credential.
-- Label/branch/tag yêu cầu.
-- Revision/commit SHA trả về nếu có.
-- Thời điểm tải thành công và thời điểm refresh gần nhất.
-- Chế độ `REMOTE`, `LOCAL_FALLBACK` hoặc `LAST_KNOWN_GOOD`.
-- Kết quả validation và số lượng property bắt buộc đã kiểm tra.
+- List of active profiles.
+- Config Server URI/cluster identifier, without credentials.
+- Requested label/branch/tag.
+- Returned revision/commit SHA if available.
+- Timestamp of successful load and latest refresh.
+- Mode `REMOTE`, `LOCAL_FALLBACK`, or `LAST_KNOWN_GOOD`.
+- Validation result and count of checked required properties.
 
-Config Server Environment response có thể chứa `name`, `profiles`, `label`, `version`, `state` và `propertySources`. Ứng dụng có thể dùng metadata revision/label được nền tảng cung cấp để hiển thị trạng thái, nhưng không nên ghi toàn bộ property source vào log.
+A Config Server Environment response may contain `name`, `profiles`, `label`, `version`, `state`, and `propertySources`. Applications can use platform-provided revision/label metadata to expose status, but should not log full property sources.
 
-## 13. Cấu hình Kubernetes probes
+## 13. Configuring Kubernetes Probes
 
-Ví dụ Deployment:
+Example Deployment:
 
 ```yaml
 apiVersion: apps/v1
@@ -328,40 +328,40 @@ spec:
             failureThreshold: 2
 ```
 
-Các con số là ví dụ cho ứng dụng có startup tương đối dài. `failureThreshold × periodSeconds` xác định khoảng thời gian probe có thể thất bại trước khi Kubernetes áp dụng hành động tương ứng; cần tính cả timeout và thời gian khởi tạo thực tế.
+The numbers are examples for an application with relatively long startup. `failureThreshold × periodSeconds` determines how long a probe can fail before Kubernetes takes the corresponding action; account for timeouts and actual initialization duration.
 
-Nếu ứng dụng không thể mở web server cho đến khi Config Data import bắt buộc thành công, startup probe không thể truy cập endpoint trong lúc đó. Khi ấy phải cấu hình retry/deadline ở Config Client và thời gian khởi động của container phù hợp. Probe không thay thế retry policy.
+If the application cannot open its web server until a required Config Data import succeeds, the startup probe cannot reach the endpoint during that time. In that case, configure retries/deadlines on the Config Client and an appropriate container startup budget. Probes do not replace retry policies.
 
-## 14. Xử lý refresh thất bại sau khi ứng dụng đã sẵn sàng
+## 14. Handling Refresh Failures After the Application Is Ready
 
-Khi Config Server có revision mới nhưng client refresh thất bại, cần tránh đánh đồng lỗi refresh với process chết.
+When Config Server has a new revision but a client refresh fails, avoid equating a refresh error with a dead process.
 
-Một quy trình an toàn:
+A safe workflow:
 
-1. Giữ snapshot cấu hình đang dùng nếu nó vẫn hợp lệ và chưa hết thời hạn cho phép.
-2. Ghi nhận `lastRefresh=FAILED`, thời điểm, revision đang dùng và mã lỗi đã được lọc secret.
-3. Phát cảnh báo nếu quá thời gian freshness policy.
-4. Retry refresh có giới hạn, backoff và jitter; không broadcast liên tục.
-5. Khi tải cấu hình mới, validate trước khi thay snapshot đang dùng.
-6. Chỉ chuyển sang revision mới sau khi validation thành công và các bean/tài nguyên có thể áp dụng an toàn.
-7. Nếu refresh thất bại hoặc cấu hình mới không hợp lệ, tiếp tục dùng snapshot cũ trong giới hạn policy hoặc chuyển readiness xuống.
+1. Keep the active configuration snapshot if it remains valid and within its allowed lifetime.
+2. Record `lastRefresh=FAILED`, timestamp, active revision, and a secret-scrubbed error code.
+3. Trigger an alert if the freshness policy window is exceeded.
+4. Retry refresh with bounds, backoff, and jitter; avoid continuous broadcasts.
+5. When loading new configuration, validate it before replacing the active snapshot.
+6. Switch to the new revision only after validation succeeds and beans/resources can apply it safely.
+7. If refresh fails or the new configuration is invalid, continue with the old snapshot within policy limits or drop readiness.
 
-Không mặc định rằng mọi cơ chế refresh của framework cung cấp transaction toàn cục hoặc rollback tự động cho mọi bean. Với ứng dụng cần bảo đảm mạnh, thiết kế bước validate và chuyển đổi cấu hình rõ ràng; một số thay đổi vẫn cần restart/rollout.
+Do not assume every framework refresh mechanism provides a global transaction or automatic rollback for every bean. For applications requiring strong guarantees, design explicit validation and configuration transition steps; some changes still require a restart/rollout.
 
-## 15. Không để health endpoint làm lộ cấu hình
+## 15. Preventing Health Endpoints from Exposing Configuration
 
-Actuator `env`, `configprops` và health details có thể tiết lộ thông tin về property source, endpoint nội bộ hoặc cấu hình nhạy cảm nếu expose không đúng cách.
+Actuator `env`, `configprops`, and health details can leak property sources, internal endpoints, or sensitive configuration if exposed improperly.
 
-Khuyến nghị:
+Recommendations:
 
-- Chỉ expose `health`, `info` và các endpoint thực sự cần.
-- Không expose `env` hoặc `configprops` công khai.
-- Dùng `show-details: when-authorized` nếu cần health detail.
-- Trả revision, profile và timestamp đã được cho phép; không trả property value.
-- Bảo vệ management endpoint bằng authentication/authorization và network policy.
-- Không ghi response Config Server hoặc toàn bộ Spring `Environment` vào log.
+- Expose only `health`, `info`, and genuinely needed endpoints.
+- Do not expose `env` or `configprops` publicly.
+- Use `show-details: when-authorized` if health details are needed.
+- Return approved revision, profile, and timestamp metadata; do not return property values.
+- Protect management endpoints with authentication/authorization and network policies.
+- Do not log Config Server responses or the full Spring `Environment`.
 
-Ví dụ:
+Example:
 
 ```yaml
 management:
@@ -374,102 +374,102 @@ management:
       show-details: when-authorized
 ```
 
-## 16. Những lỗi thường gặp
+## 16. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Remediation |
 |---|---|---|
-| Process sống nhưng nhận request rồi lỗi thiếu property | Liveness chỉ kiểm tra JVM; chưa kiểm tra cấu hình bắt buộc. | Thêm binding/validation và configuration health indicator vào readiness. |
-| Pod restart hàng loạt khi Config Server down | Liveness gọi Config Server hoặc dependency bên ngoài. | Chỉ dùng liveness cho trạng thái nội tại; theo dõi config availability riêng. |
-| Optional import khiến app lên nhưng readiness vẫn UP dù thiếu property | Chưa có validation/config state indicator. | Đánh dấu chưa sẵn sàng đến khi property bắt buộc hợp lệ. |
-| Config Server health UP nhưng client dùng profile sai | Health server không xác nhận request cụ thể của client. | Kiểm tra application/profile/label/revision trong client metadata. |
-| Config Server down nhưng instance cũ vẫn phục vụ | Instance giữ snapshot trong memory. | Có thể hợp lệ; áp dụng freshness policy và theo dõi last successful load. |
-| Refresh thất bại làm readiness DOWN ngay | Health gắn trực tiếp vào lần kết nối Config Server hiện tại. | Dựa vào snapshot đang dùng và policy stale; tách refresh health khỏi serving readiness. |
-| Readiness UP dù config mới không hợp lệ | Health indicator chỉ kiểm tra đã tải, không kiểm tra validation. | Validate trước khi đánh dấu snapshot hợp lệ. |
-| Health endpoint lộ nội dung cấu hình | Expose `env`, `configprops` hoặc health details quá rộng. | Giới hạn endpoint và lọc metadata. |
-| Startup probe không giúp app khởi động | Config Data import bắt buộc fail trước khi web server mở cổng. | Cấu hình retry/deadline hoặc fallback có chủ ý; probe không thể sửa bootstrap failure. |
+| Process is alive but incoming requests fail due to missing properties | Liveness checks only the JVM; required configuration was not checked. | Add binding/validation and a configuration health indicator to readiness. |
+| Mass pod restarts when Config Server goes down | Liveness calls Config Server or external dependencies. | Use liveness only for internal state; monitor config availability separately. |
+| Optional import lets app start, yet readiness is UP despite missing properties | Missing validation/config state indicator. | Mark unready until required properties are valid. |
+| Config Server health UP while client uses wrong profile | Server health does not verify a specific client's request. | Check application/profile/label/revision in client metadata. |
+| Config Server down while old instances keep serving | Instances hold an in-memory snapshot. | Can be valid; enforce freshness policy and track last successful load. |
+| Refresh failure immediately drops readiness DOWN | Health is tied directly to the current Config Server connection attempt. | Base readiness on the active snapshot and stale policy; separate refresh health from serving readiness. |
+| Readiness UP even though new config is invalid | Health indicator checks only loaded state, not validation. | Validate before marking a snapshot valid. |
+| Health endpoint leaks configuration contents | Overly broad exposure of `env`, `configprops`, or health details. | Restrict endpoints and sanitize metadata. |
+| Startup probe does not help app start | Required Config Data import fails before the web server opens its port. | Configure retry/deadlines or deliberate fallback; probes cannot fix bootstrap failures. |
 
-## 17. Checklist quan sát production
+## 17. Production Observability Checklist
 
-- [ ] Liveness không phụ thuộc trực tiếp Config Server, Consul, database hoặc broker.
-- [ ] Startup probe có ngân sách thời gian tương thích với bootstrap/retry.
-- [ ] Readiness chỉ chuyển UP sau khi cấu hình bắt buộc đã bind và validate.
-- [ ] Optional import có fallback rõ ràng và validation cho property bắt buộc.
-- [ ] Configuration state ghi nhận source, profile, label/revision và thời điểm nạp.
-- [ ] Config Server availability và client config readiness được đo riêng.
-- [ ] Refresh failure không tự động làm process restart nếu snapshot cũ còn hợp lệ.
-- [ ] Có freshness policy riêng cho cấu hình thông thường, policy bảo mật và secret.
-- [ ] Cấu hình mới được validate trước khi áp dụng vào bean/tài nguyên.
-- [ ] Health endpoint không trả secret hoặc property values.
-- [ ] Có alert cho missing config, invalid config, stale snapshot, refresh failure và sai revision.
-- [ ] Có diễn tập Config Server unavailable lúc startup và sau startup.
+- [ ] Liveness does not depend directly on Config Server, Consul, databases, or brokers.
+- [ ] Startup probe has a time budget compatible with bootstrap/retries.
+- [ ] Readiness transitions to UP only after required configuration binds and validates.
+- [ ] Optional imports have explicit fallbacks and validation for required properties.
+- [ ] Configuration state records source, profile, label/revision, and load timestamp.
+- [ ] Config Server availability and client config readiness are measured separately.
+- [ ] Refresh failures do not automatically restart processes while the old snapshot remains valid.
+- [ ] Separate freshness policies exist for standard config, security policies, and secrets.
+- [ ] New configuration is validated before being applied to beans/resources.
+- [ ] Health endpoints return no secrets or property values.
+- [ ] Alerts exist for missing config, invalid config, stale snapshots, refresh failures, and wrong revisions.
+- [ ] Drills are conducted for Config Server unavailability both at startup and post-startup.
 
-## 18. Bài thực hành
+## 18. Hands-On Lab
 
-### Bước 1: Tạo ứng dụng có cấu hình bắt buộc
+### Step 1: Create an Application with Required Configuration
 
-Khai báo `OrdersProperties` với `requestTimeout` và `maxItemsPerRequest`, bật validation. Chạy ứng dụng khi Config Server hoạt động và khi thiếu một property.
+Declare `OrdersProperties` with `requestTimeout` and `maxItemsPerRequest`, and enable validation. Run the application when Config Server is healthy and when one property is missing.
 
-**Kết quả cần đạt:** xác nhận ứng dụng không đánh dấu cấu hình hợp lệ nếu thiếu khóa bắt buộc.
+**Expected result:** confirm the application does not mark configuration valid if a required key is missing.
 
-### Bước 2: So sánh required và optional import
+### Step 2: Compare Required and Optional Imports
 
-Tắt Config Server, chạy lần lượt `configserver:` và `optional:configserver:`. Quan sát startup behavior và xác minh optional không tự bổ sung giá trị còn thiếu.
+Stop Config Server, then run with `configserver:` and `optional:configserver:` in turn. Observe startup behavior and verify that `optional:` does not automatically supply missing values.
 
-**Kết quả cần đạt:** phân biệt import policy với config validation.
+**Expected result:** distinguish import policy from config validation.
 
-### Bước 3: Thêm configuration health indicator
+### Step 3: Add a Configuration Health Indicator
 
-Tạo `ConfigState` lưu `loaded`, `valid`, `revision`, `loadedAt` và `mode`. Tạo `HealthIndicator` đọc snapshot cục bộ, không gọi Config Server mỗi lần probe.
+Create `ConfigState` storing `loaded`, `valid`, `revision`, `loadedAt`, and `mode`. Create a `HealthIndicator` that reads the local snapshot without calling Config Server on every probe.
 
-**Kết quả cần đạt:** readiness phản ánh cấu hình đã nạp và hợp lệ.
+**Expected result:** readiness reflects loaded and validated configuration.
 
-### Bước 4: Cấu hình health groups
+### Step 4: Configure Health Groups
 
-Bật Actuator probes, thêm `configuration` vào readiness và giữ liveness chỉ dựa trên `livenessState`. Gọi `/actuator/health/liveness` và `/actuator/health/readiness`.
+Enable Actuator probes, add `configuration` to readiness, and keep liveness based solely on `livenessState`. Call `/actuator/health/liveness` and `/actuator/health/readiness`.
 
-**Kết quả cần đạt:** khi config thiếu, readiness DOWN nhưng liveness vẫn UP.
+**Expected result:** when configuration is missing, readiness is DOWN while liveness remains UP.
 
-### Bước 5: Mô phỏng outage sau startup
+### Step 5: Simulate a Post-Startup Outage
 
-Khởi động với cấu hình hợp lệ, sau đó dừng Config Server. Kiểm tra instance vẫn phục vụ bằng snapshot hiện tại và theo dõi refresh failure riêng.
+Start with valid configuration, then stop Config Server. Verify the instance keeps serving with its current snapshot and track the refresh failure separately.
 
-**Kết quả cần đạt:** tránh restart instance chỉ vì Config Server tạm thời unavailable.
+**Expected result:** avoid restarting instances merely because Config Server is temporarily unavailable.
 
-### Bước 6: Mô phỏng cấu hình mới không hợp lệ
+### Step 6: Simulate Invalid New Configuration
 
-Đẩy một revision có giá trị ngoài miền validation. Thử refresh và xác minh ứng dụng không đánh dấu snapshot mới là hợp lệ; kiểm tra policy tiếp tục dùng snapshot cũ hoặc chuyển readiness xuống.
+Push a revision with a value outside the validation range. Trigger a refresh and verify the application does not mark the new snapshot valid; check the policy to retain the old snapshot or drop readiness.
 
-**Kết quả cần đạt:** phân biệt tải thành công với cấu hình hợp lệ và được áp dụng an toàn.
+**Expected result:** distinguish successful download from valid and safely applied configuration.
 
-### Bước 7: Kiểm tra Kubernetes probes
+### Step 7: Test Kubernetes Probes
 
-Triển khai startup/readiness/liveness probes trong cluster lab. Tạm dừng Config Server và quan sát Pod có bị restart hàng loạt hay chỉ mất readiness theo policy.
+Deploy startup/readiness/liveness probes in a lab cluster. Temporarily pause Config Server and observe whether Pods suffer mass restarts or only lose readiness according to policy.
 
-**Kết quả cần đạt:** probe được dùng đúng mục đích và không tạo restart storm.
+**Expected result:** probes are used for their intended purposes without causing a restart storm.
 
-## 19. Tự kiểm tra
+## 19. Self-Check
 
-1. Liveness khác readiness ở câu hỏi nào?
-2. Vì sao không nên gọi Config Server trong liveness probe?
-3. Một process đang chạy có thể chưa sẵn sàng nhận traffic trong trường hợp nào?
-4. `configserver:` khác `optional:configserver:` ra sao?
-5. Vì sao optional import không bảo đảm cấu hình đã đầy đủ?
-6. `@ConfigurationProperties` validation giúp phát hiện lỗi gì?
-7. Configuration health indicator nên đọc trạng thái nào và vì sao không nên gọi remote server mỗi lần probe?
-8. Khi Config Server down sau startup, khi nào instance vẫn có thể readiness UP?
-9. Khi nào stale configuration phải làm readiness DOWN?
-10. Config Server health khác Config Client readiness như thế nào?
-11. Vì sao startup probe không giải quyết được lỗi Config Data import bắt buộc trước khi HTTP server mở cổng?
-12. Cần theo dõi metadata nào để xác nhận đúng application/profile/label/revision?
-13. Làm thế nào xử lý refresh thất bại mà không restart hàng loạt instance?
-14. Vì sao health endpoint không nên trả property values hoặc secret?
+1. What question distinguishes liveness from readiness?
+2. Why should Config Server not be called inside a liveness probe?
+3. Under what circumstances can a running process be unready to receive traffic?
+4. How does `configserver:` differ from `optional:configserver:`?
+5. Why does an optional import not guarantee complete configuration?
+6. What errors does `@ConfigurationProperties` validation help detect?
+7. Which state should a configuration health indicator read, and why should it avoid calling the remote server on every probe?
+8. When Config Server goes down after startup, when can an instance remain readiness UP?
+9. When must stale configuration cause readiness to go DOWN?
+10. How does Config Server health differ from Config Client readiness?
+11. Why can a startup probe not fix a required Config Data import failure occurring before the HTTP server opens its port?
+12. Which metadata should be tracked to confirm the right application/profile/label/revision?
+13. How should refresh failures be handled without restarting all instances at once?
+14. Why should health endpoints not return property values or secrets?
 
-Khi hoàn thành bài thực hành, người học có thể tách biệt process liveness, trạng thái nạp/validation cấu hình và readiness nhận traffic; thiết kế health indicator phản ánh snapshot cấu hình thực tế; đồng thời tránh restart storm khi Config Server tạm thời không sẵn sàng.
+Upon completing this lab, you will be able to separate process liveness, configuration load/validation status, and traffic readiness; design a health indicator reflecting the actual configuration snapshot; and prevent restart storms when Config Server is temporarily unavailable.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot – Actuator: Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes): liveness, readiness, startup và health groups.
-- [Spring Boot – Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): Config Data import và nguồn cấu hình bên ngoài.
-- [Spring Boot – Configuration Metadata and Validation](https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.typesafe-configuration-properties.validation): bind và validate `@ConfigurationProperties`.
-- [Spring Cloud Config Client](https://docs.spring.io/spring-cloud-config/reference/client.html): Config Data import, fail-fast và cấu hình client.
-- [Kubernetes – Liveness, Readiness, and Startup Probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/): hành vi kubelet khi probe thành công/thất bại.
+- [Spring Boot – Actuator: Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes): liveness, readiness, startup, and health groups.
+- [Spring Boot – Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): Config Data imports and external configuration sources.
+- [Spring Boot – Configuration Metadata and Validation](https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.typesafe-configuration-properties.validation): binding and validating `@ConfigurationProperties`.
+- [Spring Cloud Config Client](https://docs.spring.io/spring-cloud-config/reference/client.html): Config Data imports, fail-fast, and client configuration.
+- [Kubernetes – Liveness, Readiness, and Startup Probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/): kubelet behavior on probe success and failure.

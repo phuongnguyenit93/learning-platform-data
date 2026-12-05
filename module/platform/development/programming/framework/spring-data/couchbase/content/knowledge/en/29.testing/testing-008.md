@@ -1,26 +1,26 @@
-# Kiểm thử CAS bằng hai cập nhật cạnh tranh trong Spring Data Couchbase
+# Testing CAS with Two Concurrent Updates in Spring Data Couchbase
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả chính xác **Compare-And-Swap (CAS)** của Couchbase: giá trị CAS nằm trong metadata, làm token điều kiện ghi, không phải số thứ tự nghiệp vụ.
-2. Hiểu vai trò của `@Version` trong Spring Data Couchbase và phân biệt lỗi `OptimisticLockingFailureException` với lỗi domain hoặc kết nối.
-3. Viết một test **tuần tự nhưng tái hiện được stale snapshot** bằng cách đọc hai bản của cùng document trước khi ghi.
-4. Viết test **hai luồng ghi cạnh tranh thực sự**, sử dụng `ExecutorService` và `CountDownLatch` để bảo đảm cả hai đọc **cùng phiên bản trước khi bắt đầu save**.
-5. Kiểm tra bất biến **chính xác một write thành công, một write bị từ chối** và dữ liệu cuối không bị cập nhật thất lạc.
-6. Xác minh hành vi CAS độc lập qua Couchbase Java SDK `GetResult.cas()` và `ReplaceOptions.cas(...)`.
-7. Thiết kế **retry có giới hạn**: đọc lại trạng thái, tính lại thao tác nghiệp vụ, xử lý hết hàng và idempotency; không lặp mãi một entity stale.
-8. Phân biệt CAS với transaction đa document, durability, TTL, sub-document mutation và reactive I/O.
-9. Tổ chức Testcontainers, fixture, cleanup và CI để test concurrency đáng tin, không phụ thuộc thứ tự scheduler hay tốc độ máy.
+1. Describe Couchbase **Compare-And-Swap (CAS)** accurately: the CAS value lives in metadata and acts as a conditional write token, not a business sequence number.
+2. Understand the role of `@Version` in Spring Data Couchbase and distinguish `OptimisticLockingFailureException` from domain or connection errors.
+3. Write a **sequential test that reliably reproduces a stale snapshot** by reading two copies of the same document before writing.
+4. Write a **true concurrent two-thread write test**, using `ExecutorService` and `CountDownLatch` to ensure both read the **same version before either starts saving**.
+5. Verify the invariant **exactly one write succeeds, one write is rejected**, and final data suffers no lost updates.
+6. Verify CAS behavior independently using Couchbase Java SDK `GetResult.cas()` and `ReplaceOptions.cas(...)`.
+7. Design **bounded retries**: re-read state, recompute business operations, handle out-of-stock, and enforce idempotency—never retrying a stale entity indefinitely.
+8. Distinguish CAS from multi-document transactions, durability, TTL, sub-document mutations, and reactive I/O.
+9. Organize Testcontainers, fixtures, cleanup, and CI so concurrency tests are reliable and independent of scheduler order or machine speed.
 
-Bài thuộc chương **Kiểm thử** của module **SPRING_DATA_COUCHBASE**: xây dựng tầng truy cập Couchbase bằng Spring Data document mapping, repository, `CouchbaseTemplate` và SQL++; đồng thời học bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và lựa chọn reactive API. Ở đây, đối tượng kiểm chứng trung tâm là **điều kiện ghi bằng CAS trên Couchbase Server thật**, không phải một mock được lập trình để ném lỗi.
+This lesson belongs to the **Testing** chapter of the **SPRING_DATA_COUCHBASE** module: building the Couchbase access layer using Spring Data document mapping, repositories, `CouchbaseTemplate`, and SQL++, alongside buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs. Here, the central verification target is **CAS conditional writes on a real Couchbase Server**, not a mock scripted to throw an error.
 
-> **Hợp đồng cần chứng minh:** Khi hai writers đọc cùng phiên bản V0 của một document, rồi cùng muốn thay nó, **không thể cả hai đều ghi thành công dựa trên CAS V0**. Có một write thắng và một write bị từ chối do stale CAS, trừ khi mã thực thi retry bằng cách **đọc lại** và thử trên phiên bản mới.
+> **Contract to prove:** When two writers read the same version V0 of a document and both try to update it, **both cannot succeed based on CAS V0**. One write wins and one write is rejected due to stale CAS, unless the code retries by **re-reading** and attempting again on the new version.
 
-## 1. Bài toán lost update khi hai request cùng sửa một document
+## 1. The Lost Update Problem When Two Requests Modify One Document
 
-Giả sử kho hàng có:
+Suppose inventory holds:
 
 ~~~json
 {
@@ -30,7 +30,7 @@ Giả sử kho hàng có:
 }
 ~~~
 
-Hai request đặt hàng A và B cùng đọc số lượng còn 10, cùng muốn trừ 1:
+Two order requests A and B both read 10 remaining units and both try to subtract 1:
 
 ~~~text
 T0: Document available_units = 10, CAS = C0
@@ -38,21 +38,21 @@ T0: Document available_units = 10, CAS = C0
 Writer A: read -> 10, CAS C0
 Writer B: read -> 10, CAS C0
 
-Writer A: tính 10 - 1 = 9
-Writer B: tính 10 - 1 = 9
+Writer A: computes 10 - 1 = 9
+Writer B: computes 10 - 1 = 9
 
-Writer A: replace toàn document -> 9
-Writer B: replace toàn document -> 9
+Writer A: replaces whole document -> 9
+Writer B: replaces whole document -> 9
 
-Kết quả sai: 9, mặc dù đã chấp nhận hai đơn.
-Kết quả đúng nếu chấp nhận cả hai đơn: 8.
+Wrong result: 9, even though two orders were accepted.
+Correct result if both orders are accepted: 8.
 ~~~
 
-Nếu dùng `upsert`/replace **không có điều kiện CAS**, request B có thể ghi đè công việc của request A. Đây là **lost update**.
+If using `upsert` or unconditional `replace` **without a CAS condition**, request B can overwrite request A's work. This is a **lost update**.
 
-### 1.1. CAS thay đổi điều gì?
+### 1.1. What Does CAS Change?
 
-Couchbase gắn cho mỗi phiên bản document một token CAS. Client đọc cả body và CAS; khi `replace`, client có thể gửi `expectedCas`:
+Couchbase attaches a CAS token to every document version. The client reads both body and CAS; on `replace`, the client can pass `expectedCas`:
 
 ~~~mermaid
 sequenceDiagram
@@ -67,24 +67,24 @@ sequenceDiagram
     CB-->>B: CAS mismatch (current C1)
 ~~~
 
-Đây là ví dụ thứ tự A thắng. Nếu B đến trước, B thắng và A bị từ chối. **Test đúng không giả định writer A luôn thắng**, vì lịch chạy của thread và network không xác định.
+This illustrates the case where A wins. If B arrives first, B wins and A is rejected. **A proper test never assumes writer A always wins**, because thread scheduling and network timing are non-deterministic.
 
-### 1.2. Phạm vi bất biến
+### 1.2. Scope of the Invariant
 
-CAS bảo vệ **một lần mutation trên một document** khỏi ghi đè dựa trên bản đọc cũ. Nó không tự:
+CAS protects **a single mutation on a single document** from overwriting based on a stale read. By itself, it does not:
 
-- Biến hai update liên tiếp thành transaction đa document.
-- Bảo đảm business operation B đã thành công khi B nhận CAS conflict.
-- Tự xử lý retry, idempotency hoặc hoàn tiền.
-- Bảo đảm document không bị xóa/expire giữa read và write.
-- Bảo đảm toàn bộ workflow qua Kafka, HTTP hay service khác là atomic.
-- Bảo đảm durability tới replica/quorum chỉ vì CAS đã khớp.
+- Turn two sequential updates into a multi-document transaction.
+- Guarantee business operation B succeeded when B receives a CAS conflict.
+- Automatically handle retries, idempotency, or refunds.
+- Guarantee the document is not deleted/expired between read and write.
+- Make an entire workflow across Kafka, HTTP, or other services atomic.
+- Guarantee replica/quorum durability merely because CAS matched.
 
-**Kiểm thử CAS** khác **kiểm thử transaction** hoặc **kiểm thử hệ thống chấp nhận đồng thời hai đơn**.
+**Testing CAS** differs from **testing transactions** or **testing a system that accepts two concurrent orders**.
 
-## 2. CAS là metadata, không phải @Field trong body
+## 2. CAS Is Metadata, Not a @Field in the Body
 
-Spring Data Couchbase có thể ánh xạ CAS qua `@Version`:
+Spring Data Couchbase can map CAS via `@Version`:
 
 ~~~java
 import org.springframework.data.annotation.Version;
@@ -93,73 +93,73 @@ import org.springframework.data.annotation.Version;
 private Long cas;
 ~~~
 
-| Thành phần | Vai trò | Nằm ở đâu? |
+| Component | Role | Where Does It Live? |
 | --- | --- | --- |
-| Document key `@Id` | Xác định document trong collection | KV key metadata |
-| CAS `@Version` | Token phiên bản dùng kiểm tra ghi | Metadata do Server cấp |
-| `available_units` | Số lượng tồn kho nghiệp vụ | JSON body |
-| `last_writer` | Dữ liệu quan sát writer cuối | JSON body |
-| Schema version `schema_version` | Định dạng JSON/migration | JSON body nếu ứng dụng khai báo |
-| TTL/expiry | Chính sách hết hạn | Metadata expiry |
+| Document key `@Id` | Identifies document in collection | KV key metadata |
+| CAS `@Version` | Version token used for conditional writes | Server-issued metadata |
+| `available_units` | Business inventory quantity | JSON body |
+| `last_writer` | Data to observe winning writer | JSON body |
+| Schema version `schema_version` | JSON format/migration | JSON body if declared by app |
+| TTL/expiry | Expiration policy | Expiry metadata |
 
-**Không đồng nhất CAS với version số nguyên tăng liên tục.** CAS có thể được SDK biểu diễn bằng `long` nhưng là token opaque. Assert “khác CAS cũ” hoặc dùng token làm điều kiện ghi; không assert `newCas == oldCas + 1`, không tự tạo CAS.
+**Never equate CAS with a sequentially incrementing integer version.** Although the SDK may represent CAS as a `long`, it is an opaque token. Assert “differs from old CAS” or pass the token as a write condition; never assert `newCas == oldCas + 1` or fabricate CAS values.
 
-### 2.1. Ảnh hưởng của @Version
+### 2.1. Effect of @Version
 
-Trong Spring Data Couchbase, `@Version` kích hoạt optimistic locking khi ghi entity có CAS phiên bản đã đọc. Khi một writer giữ CAS cũ và writer khác đã thay document, thao tác dựa trên bản cũ sẽ thất bại. Exception tại tầng Spring có thể được diễn đạt là:
+In Spring Data Couchbase, `@Version` enables optimistic locking when saving an entity carrying the CAS read earlier. When one writer holds an old CAS and another writer has modified the document, saving from the stale version fails. At the Spring layer, the exception can surface as:
 
 ~~~java
 org.springframework.dao.OptimisticLockingFailureException
 ~~~
 
-Cần kiểm chứng trên phiên bản Spring Data thực tế vì một số exception có subclass hoặc được translation qua repository/template API. Test nên bắt **loại đủ cụ thể** và kiểm tra server state cuối; không coi mọi `RuntimeException` là chứng minh CAS.
+Verify on your actual Spring Data version because some exceptions use subclasses or translation across repository/template APIs. Tests should catch a **sufficiently specific type** and inspect the final server state; never treat arbitrary `RuntimeException` as proof of CAS.
 
-### 2.2. @Version không làm tăng số nguyên thủ công
+### 2.2. @Version Is Not a Manually Incremented Integer
 
-Không viết:
+Never write:
 
 ~~~java
 @Version
 private Long cas;
 
-// Sai: tự điều chỉnh CAS như application counter.
+// Wrong: mutating CAS manually like an application counter.
 this.cas = this.cas + 1;
 ~~~
 
-CAS do Couchbase Server sinh khi mutation thành công. Entity giữ token được mapper materialize; application không được biến nó thành business field có thể tăng hoặc ép giá trị bất kỳ.
+CAS is generated by Couchbase Server upon successful mutation. The entity holds the mapper-materialized token; application code must never turn it into a mutable business field or force arbitrary values.
 
-### 2.3. Null CAS, entity mới và insert
+### 2.3. Null CAS, New Entities, and Inserts
 
-Với Spring Data, trạng thái entity mới/đã tồn tại có thể ảnh hưởng đường `save` (insert/replace). Khi test CAS:
+In Spring Data, whether an entity is considered new or existing affects `save` behavior (insert vs replace). When testing CAS:
 
-1. Tạo entity mới với ID riêng và `cas == null`.
-2. Ghi entity lần đầu vào Couchbase.
-3. **Đọc lại entity từ repository** để nhận CAS hiện hành.
-4. Từ đây mới tạo hai snapshots cạnh tranh.
+1. Create a new entity with a unique ID and `cas == null`.
+2. Persist the entity for the first time in Couchbase.
+3. **Reload the entity from the repository** to obtain the active CAS.
+4. Create two competing snapshots starting from there.
 
-Đừng tự gán CAS cố định cho fixture; làm như vậy dễ biến test thành kiểm thử một trường hợp không đại diện cho normal persistence path. Những khác biệt newness detection giữa phiên bản `@Version` và custom `Persistable` phải được kiểm tra riêng khi dự án có cấu hình ấy.
+Never hardcode a non-null CAS on fixtures; doing so easily turns the test into an unrepresentative path. Any differences in newness detection between `@Version` and custom `Persistable` configurations must be tested separately when used.
 
-## 3. Môi trường kiểm thử phù hợp với CAS
+## 3. Test Environment Suitable for CAS
 
-Để tái hiện CAS trên **một key trong một collection**, về nguyên tắc chỉ cần Couchbase KV Service và document thật. Không cần tạo secondary index chỉ cho `findById` hoặc `replace`.
+To reproduce CAS on **one key in one collection**, in principle only the Couchbase KV Service and a real document are required. There is no need to create secondary indexes solely for `findById` or `replace`.
 
-| Nhu cầu | Tài nguyên tối thiểu |
+| Need | Minimum Resources |
 | --- | --- |
-| Hai `get` cùng key + `replace` với CAS | KV service |
-| Spring Data `findById/save` cùng entity | KV service, converter, repository, named collection nếu có |
-| Query theo `sku` hoặc `last_writer` | Query + Index Services, secondary index |
-| Reactive `findById/save` | Reactive repository/client + server thực |
-| Transaction hai document | Couchbase Transactions đúng cấu hình, có thể cần services khác tùy thao tác |
-| Durability/failover nhiều replica | Multi-node topology với replicas/quorum, không chỉ một container |
+| Two `get`s on same key + `replace` with CAS | KV service |
+| Spring Data `findById/save` on entity | KV service, converter, repository, named collection if used |
+| Queries on `sku` or `last_writer` | Query + Index Services, secondary index |
+| Reactive `findById/save` | Reactive repository/client + real server |
+| Two-document transactions | Properly configured Couchbase Transactions, plus other services as needed |
+| Multi-replica durability/failover | Multi-node topology with replicas/quorum, not a single container |
 
-### 3.1. Version được sử dụng trong ví dụ
+### 3.1. Versions Used in Examples
 
-Các đoạn Java chính minh họa **Java 17+, Spring Boot 3.5.x, Testcontainers 1.x, Couchbase Java SDK 3.x**. Với Boot 4.x/Testcontainers 2.x, kiểm tra tương thích và thay imports/artifacts.
+Primary Java snippets illustrate **Java 17+, Spring Boot 3.5.x, Testcontainers 1.x, and Couchbase Java SDK 3.x**. For Boot 4.x/Testcontainers 2.x, verify compatibility and update imports/artifacts.
 
-| Thành phần | Spring Boot 3.x / Testcontainers 1.x | Spring Boot 4.x / Testcontainers 2.x |
+| Component | Spring Boot 3.x / Testcontainers 1.x | Spring Boot 4.x / Testcontainers 2.x |
 | --- | --- | --- |
-| Boot data starter | `spring-boot-starter-data-couchbase` | Starter tương ứng |
-| Boot test slice | `spring-boot-starter-test` | `spring-boot-starter-data-couchbase-test` hoặc module tương ứng |
+| Boot data starter | `spring-boot-starter-data-couchbase` | Corresponding starter |
+| Boot test slice | `spring-boot-starter-test` | `spring-boot-starter-data-couchbase-test` or matching module |
 | `@DataCouchbaseTest` | `org.springframework.boot.test.autoconfigure.data.couchbase.DataCouchbaseTest` | `org.springframework.boot.data.couchbase.test.autoconfigure.DataCouchbaseTest` |
 | Boot Testcontainers | `spring-boot-testcontainers` | `spring-boot-testcontainers` |
 | Couchbase Testcontainers | `org.testcontainers:couchbase` | `org.testcontainers:testcontainers-couchbase` |
@@ -178,18 +178,18 @@ dependencies {
 }
 ~~~
 
-Dùng BOM theo dự án, không trộn modules Testcontainers 1.x và 2.x. Image minh họa:
+Use your project's BOM and never mix Testcontainers 1.x and 2.x modules. Sample image:
 
 ~~~java
 DockerImageName image =
     DockerImageName.parse("couchbase/server:community-7.2.5");
 ~~~
 
-Đây là **tag cố định làm ví dụ**, không phải đề xuất bắt buộc. Dự án cần pin image nằm trong compatibility matrix Couchbase Server / Java SDK / Spring Data đã được kiểm chứng.
+This is an **illustrative pinned tag**, not a mandatory recommendation. Projects should pin an image verified within their Couchbase Server / Java SDK / Spring Data compatibility matrix.
 
-## 4. Entity StockDocument có @Version và ranh giới nghiệp vụ
+## 4. StockDocument Entity with @Version and Business Boundaries
 
-Ví dụ quản lý một SKU trong bucket `shop_it`, scope `warehouse`, collection `stocks`.
+Example managing a SKU in bucket `shop_it`, scope `warehouse`, collection `stocks`.
 
 ~~~text
 Bucket:       shop_it
@@ -200,7 +200,7 @@ Body:         sku, available_units, last_writer
 Metadata:     CAS token
 ~~~
 
-### 4.1. Java entity
+### 4.1. Java Entity
 
 ~~~java
 package com.example.shop.inventory;
@@ -238,7 +238,7 @@ public class StockDocument {
         if (id == null || id.isBlank()
                 || sku == null || sku.isBlank()
                 || availableUnits < 0) {
-            throw new IllegalArgumentException("Stock không hợp lệ");
+            throw new IllegalArgumentException("Invalid Stock");
         }
         this.id = id;
         this.sku = sku;
@@ -254,10 +254,10 @@ public class StockDocument {
 
     public void reserveOne(String writer) {
         if (writer == null || writer.isBlank()) {
-            throw new IllegalArgumentException("Thiếu writer ID");
+            throw new IllegalArgumentException("Missing writer ID");
         }
         if (availableUnits <= 0) {
-            throw new IllegalStateException("Hết hàng");
+            throw new IllegalStateException("Out of stock");
         }
         availableUnits--;
         lastWriter = writer;
@@ -265,7 +265,7 @@ public class StockDocument {
 }
 ~~~
 
-Một document được mong đợi có dạng:
+Expected document shape:
 
 ~~~json
 {
@@ -276,7 +276,7 @@ Một document được mong đợi có dạng:
 }
 ~~~
 
-`_class` có thể khác nếu dự án dùng type alias, nhưng trường JSON `cas` **không bắt buộc nằm trong body**. Để kiểm tra, đọc raw JSON qua SDK; đừng chỉ dùng repository save–read, vì hai chiều mapping có thể cùng sai.
+`_class` may differ if the project uses type aliases, and a JSON `cas` field **does not need to exist in the body**. To verify, read raw JSON via the SDK rather than relying only on repository save–read, because symmetric mapping bugs can hide on both sides.
 
 ### 4.2. Repository
 
@@ -290,9 +290,9 @@ public interface StockRepository
 }
 ~~~
 
-Test CAS cần `save`, `findById` và `deleteById`; đây chủ yếu là **KV operations**. Method tìm theo `sku` sẽ cần Query Service/index nếu được bổ sung, nhưng **không cần cho bài kiểm thử CAS cơ bản**.
+CAS tests require `save`, `findById`, and `deleteById`, which are primarily **KV operations**. A query method by `sku` would require Query Service/indexes if added, but is **not needed for basic CAS testing**.
 
-## 5. Testcontainers và @DataCouchbaseTest cho kho hàng
+## 5. Testcontainers and @DataCouchbaseTest for Inventory
 
 ~~~java
 package com.example.shop.inventory;
@@ -342,26 +342,26 @@ class StockCasIT {
         try {
             manager.createScope("warehouse");
         } catch (ScopeExistsException alreadyExists) {
-            // Fixture idempotent.
+            // Idempotent fixture.
         }
 
         try {
             manager.createCollection(
                 CollectionSpec.create("stocks", "warehouse"));
         } catch (CollectionExistsException alreadyExists) {
-            // Không xóa collection hiện hữu.
+            // Do not delete existing collection.
         }
 
-        // Chờ đường KV của warehouse.stocks usable theo mục 5.1.
+        // Wait until warehouse.stocks KV path is usable as shown in Section 5.1.
     }
 
-    // Các @Test ở mục 6-9.
+    // @Test methods in Sections 6-9.
 }
 ~~~
 
-`@ServiceConnection` cấp thông tin kết nối từ `CouchbaseContainer`, **không tự tạo scope/collection**. `spring.data.couchbase.bucket-name=shop_it` phải trùng tên bucket đã khai báo. `@DataCouchbaseTest` không tự spawn server và không mặc định tải mọi `@Service` trong ứng dụng.
+`@ServiceConnection` supplies connection details from `CouchbaseContainer`, **not scopes/collections**. `spring.data.couchbase.bucket-name=shop_it` must match the declared bucket name. `@DataCouchbaseTest` does not start a server automatically or scan all `@Service` beans in the application.
 
-Nếu sử dụng `@DynamicPropertySource` thay `@ServiceConnection`:
+If using `@DynamicPropertySource` instead of `@ServiceConnection`:
 
 ~~~java
 @DynamicPropertySource
@@ -377,11 +377,11 @@ static void couchbaseProperties(DynamicPropertyRegistry registry) {
 }
 ~~~
 
-Cách này cần imports `DynamicPropertySource` và `DynamicPropertyRegistry` từ Spring Test; không dùng **cả hai phương thức cấp endpoint** mà không hiểu precedence. Không hardcode `localhost:8091` vì Docker port mapping thay đổi.
+This requires importing `DynamicPropertySource` and `DynamicPropertyRegistry` from Spring Test; never enable **both endpoint-wiring mechanisms** without understanding precedence. Never hardcode `localhost:8091` since Docker port mappings change.
 
-### 5.1. Chờ named collection sẵn sàng trước khi test
+### 5.1. Wait for the Named Collection Before Running Tests
 
-Cluster và bucket ready không có nghĩa collection vừa tạo đã được toàn bộ đường request nhận diện. Có thể dùng một **KV probe** và deadline:
+Cluster and bucket readiness do not mean a newly created collection is recognized across all request paths yet. Use a **KV probe** with a deadline:
 
 ~~~java
 import java.time.Duration;
@@ -396,34 +396,34 @@ Instant deadline = Instant.now().plus(Duration.ofSeconds(30));
 while (true) {
     try {
         collection.exists("it::readiness::never-created");
-        break; // Request được collection chấp nhận.
+        break; // Request accepted by the collection.
     } catch (CollectionNotFoundException transientFailure) {
         if (Instant.now().isAfter(deadline)) {
             throw new IllegalStateException(
-                "Collection stocks chưa usable", transientFailure);
+                "Collection stocks not usable in time", transientFailure);
         }
         try {
             Thread.sleep(200);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
-            throw new IllegalStateException("Bị ngắt", interrupted);
+            throw new IllegalStateException("Interrupted", interrupted);
         }
     }
 }
 ~~~
 
-Đây là polling có **điều kiện thực và timeout**, không phải ngủ 5 giây rồi hy vọng resource sẵn sàng. Nếu gặp authentication failure, sai bucket hoặc thiếu quyền, phải fail fast, không retry vô hạn.
+This is **conditional polling with a timeout**, not sleeping 5 seconds and hoping the resource is ready. On authentication failure, wrong bucket, or missing permissions, fail fast instead of retrying endlessly.
 
-### 5.2. Vòng đời test và isolation
+### 5.2. Test Lifecycle and Isolation
 
-- Tạo một key `it::<UUID>::stock::coffee-250g` **riêng cho từng test**.
-- Chỉ xóa key do test tạo; không `deleteAll()` trong collection dùng chung.
-- Không dùng `@Transactional` trong test rồi giả định mọi Couchbase mutation được rollback tự động giống JPA.
-- Với nhiều test classes, quản lý Spring context cache cùng vòng đời container; tránh context giữ port của container đã dừng.
+- Create a dedicated `it::<UUID>::stock::coffee-250g` key **per test**.
+- Delete only keys created by the test; never call `deleteAll()` on shared collections.
+- Never put `@Transactional` on tests expecting automatic JPA-style rollback of all Couchbase mutations.
+- Across multiple test classes, keep Spring context caching aligned with container lifecycles; avoid cached contexts pointing to stopped container ports.
 
-## 6. Test nền tảng: hai snapshots, hai lần save tuần tự
+## 6. Foundational Test: Two Snapshots, Sequential Saves
 
-Trước khi thử concurrency thật bằng threads, hãy làm phép thử **cố tình stale** theo thứ tự cố định. Nó cho bằng chứng trực tiếp mà không phụ thuộc scheduler.
+Before testing real thread concurrency, run a deterministic **intentional stale** test. It provides direct proof without depending on OS scheduling.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -438,10 +438,10 @@ void staleSnapshotMustNotOverwriteNewerVersion() {
         + "::stock::coffee-250g";
 
     try {
-        // 1. Seed dữ liệu thật.
+        // 1. Seed real data.
         stocks.save(new StockDocument(key, "coffee-250g", 10));
 
-        // 2. Đọc thành HAI object Java độc lập, cùng một CAS.
+        // 2. Load into TWO independent Java objects with the same CAS.
         StockDocument writerA =
             stocks.findById(key).orElseThrow();
         StockDocument writerB =
@@ -451,18 +451,18 @@ void staleSnapshotMustNotOverwriteNewerVersion() {
         assertNotNull(writerA.getCas());
         assertEquals(writerA.getCas(), writerB.getCas());
 
-        // 3. Writer A thành công, server cấp CAS mới.
+        // 3. Writer A succeeds; server issues a new CAS.
         writerA.reserveOne("A");
         stocks.save(writerA);
 
-        // 4. Writer B vẫn dùng CAS cũ.
+        // 4. Writer B still holds the stale CAS.
         writerB.reserveOne("B");
 
         assertThrows(
             OptimisticLockingFailureException.class,
             () -> stocks.save(writerB));
 
-        // 5. Xác minh chính STATE được server giữ lại.
+        // 5. Verify the exact STATE preserved on the server.
         StockDocument stored =
             stocks.findById(key).orElseThrow();
 
@@ -477,39 +477,39 @@ void staleSnapshotMustNotOverwriteNewerVersion() {
 }
 ~~~
 
-Đây là test **hai cập nhật cạnh tranh về phiên bản**, mặc dù các lệnh ghi được sắp thứ tự tuần tự trong test. Vì hai writers cùng đọc trước khi writer A ghi, writer B là stale snapshot chắc chắn. Cách này đặc biệt hữu ích khi cần test regression nhanh, ổn định.
+This tests **version-competing updates**, even though the writes execute sequentially in the test body. Because both writers read before writer A saves, writer B is guaranteed to be a stale snapshot. This pattern is especially valuable for fast, deterministic regression suites.
 
-### 6.1. Test đang chứng minh những gì?
+### 6.1. What Does This Test Prove?
 
-- Thực sự có **hai object độc lập**, không chỉ hai biến trỏ cùng entity.
-- Cả hai ban đầu có **cùng CAS token**.
-- Sau khi writer A ghi, Server lưu body mới và CAS khác.
-- Writer B dùng CAS cũ bị từ chối.
-- Dữ liệu writer A được giữ; không bị writer B ghi đè.
-- Test không giả định CAS là số tự tăng.
+- There are genuinely **two independent objects**, not two variables referencing the same entity.
+- Both initially share the **same CAS token**.
+- After writer A saves, the Server persists the new body and assigns a different CAS.
+- Writer B using the stale CAS is rejected.
+- Writer A's data is preserved and not overwritten by writer B.
+- The test never assumes CAS is an auto-incrementing integer.
 
-Test **không chứng minh** cùng một lúc hai thread có thể đến server; cho mục đích đó, xem mục 8.
+This test **does not prove** two threads can hit the server simultaneously; for that, see Section 8.
 
-### 6.2. Vì sao chỉ assert exception là chưa đủ?
+### 6.2. Why Asserting an Exception Alone Is Insufficient
 
-Nếu code của test:
+If the test writes:
 
 ~~~java
 assertThrows(Exception.class, () -> stocks.save(writerB));
 ~~~
 
-thì exception do bucket sai, SDK timeout, database chưa chạy hoặc validation cũng khiến test PASS giả. Dùng exception loại rõ ràng và **kiểm tra state cuối**. Nếu Spring Data version đang chạy dịch exception sang subclass của `OptimisticLockingFailureException`, `assertThrows` với superclass vẫn chấp nhận subclass đó.
+then exceptions from a wrong bucket, SDK timeout, unstarted database, or validation error will also produce a false PASS. Assert the specific exception type and **verify the final state**. If your Spring Data version translates to a subclass of `OptimisticLockingFailureException`, `assertThrows` on the superclass still matches it.
 
-Một test mạnh còn nên kiểm tra:
+A strong test should also check:
 
 ~~~java
 assertEquals(9, stored.getAvailableUnits());
 assertEquals("A", stored.getLastWriter());
 ~~~
 
-Nếu result cuối là 8 hoặc 9 với `last_writer="B"`, lỗi lost update đã xảy ra dù một nhánh code có vẻ báo conflict.
+If the final state is 8 or 9 with `last_writer="B"`, a lost update occurred even if some code path appeared to throw a conflict.
 
-### 6.3. Cách test sai: đọc snapshot B sau khi A đã save
+### 6.3. Wrong Test Pattern: Loading Snapshot B After A Already Saved
 
 ~~~java
 StockDocument a = stocks.findById(key).orElseThrow();
@@ -518,16 +518,16 @@ stocks.save(a);
 
 StockDocument b = stocks.findById(key).orElseThrow();
 b.reserveOne("B");
-stocks.save(b); // Hoàn toàn có thể THÀNH CÔNG!
+stocks.save(b); // Can legitimately SUCCEED!
 ~~~
 
-`b` đã có CAS **mới**, nên đây không phải stale update. Test cần **đọc cả A và B trước khi bất kỳ writer nào lưu**, hoặc dùng barrier trong concurrency test.
+`b` already carries the **new** CAS, so this is not a stale update. Tests must **load both A and B before either writer saves**, or use a barrier in concurrent tests.
 
-## 7. Đối chiếu CAS độc lập bằng Couchbase Java SDK
+## 7. Independent CAS Verification with the Couchbase Java SDK
 
-Spring Data giúp mapping entity và translation exception. Để kiểm chứng rằng **Couchbase Server thực sự áp dụng CAS**, hãy thử trực tiếp SDK với cùng key trong cùng collection.
+Spring Data handles entity mapping and exception translation. To verify **Couchbase Server actually enforces CAS**, test directly with the SDK against the same key in the same collection.
 
-### 7.1. Đọc CAS từ metadata
+### 7.1. Reading CAS from Metadata
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -547,9 +547,9 @@ assertNotEquals(0L, serverCas);
 assertFalse(fromSdk.contentAsObject().containsKey("cas"));
 ~~~
 
-Không so CAS bằng phép cộng 1, không sử dụng JSON field tên `cas` thay `GetResult.cas()`. Nếu một custom converter chủ động lưu body field `cas` cho mục đích riêng, field đó **không thay thế** metadata CAS.
+Never compare CAS by adding 1, and never read a JSON body field named `cas` instead of `GetResult.cas()`. Even if a custom converter intentionally stores a `cas` field for another purpose, it **does not replace** server CAS metadata.
 
-### 7.2. Hai SDK get trả hai snapshots cùng version
+### 7.2. Two SDK gets Returning Two Snapshots with the Same Version
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -592,7 +592,7 @@ assertEquals("sdk-A",
     latest.contentAsObject().getString("last_writer"));
 ~~~
 
-Đoạn trên **giả định key đã được seed với 10 units** và phải cleanup sau test. Khi chạy độc lập:
+This snippet **assumes the key was seeded with 10 units** and must be cleaned up afterward. When running standalone:
 
 ~~~java
 String key = "it::" + UUID.randomUUID()
@@ -603,7 +603,7 @@ collection.insert(key, JsonObject.create()
     .put("last_writer", "seed"));
 
 try {
-    // Hai get + replace with cas như ví dụ phía trên.
+    // Two gets + replace with cas as in the example above.
 } finally {
     if (collection.exists(key).exists()) {
         collection.remove(key);
@@ -611,20 +611,20 @@ try {
 }
 ~~~
 
-SDK ném `CasMismatchException` khi expected CAS không còn khớp. Spring Data repository có thể chuyển điều kiện này thành `OptimisticLockingFailureException`. **Không nên đòi exception hai tầng có cùng tên.**
+The SDK throws `CasMismatchException` when expected CAS no longer matches. Spring Data repositories can translate this into `OptimisticLockingFailureException`. **Do not expect both layers to throw the exact same exception class name.**
 
-### 7.3. SDK replace không có CAS sẽ chứng minh điều ngược lại
+### 7.3. SDK replace Without CAS Proves the Opposite
 
 ~~~java
-// Không dùng cho cập nhật read-modify-write có yêu cầu tránh lost update:
+// Never use this for read-modify-write updates that must avoid lost updates:
 collection.replace(key, snapshotB.contentAsObject());
 ~~~
 
-Nếu `replace` không mang `ReplaceOptions.cas(...)`, Server không kiểm tra rằng phiên bản hiện tại còn là phiên bản B đã đọc. Test âm tính trên **collection độc quyền** có thể chứng minh sự khác biệt, nhưng đừng để một ví dụ race cố tình unsafe chạy trên dữ liệu quan trọng.
+When `replace` omits `ReplaceOptions.cas(...)`, the Server does not check whether the current version still matches what B read. Negative tests on an **exclusive collection** can demonstrate the difference, but never run intentionally unsafe races on critical data.
 
-### 7.4. Đọc raw body để bắt lỗi mapping
+### 7.4. Read Raw Body to Catch Mapping Bugs
 
-Sau khi Spring Data writer A save, SDK raw JSON phải cho thấy:
+After Spring Data writer A saves, SDK raw JSON should show:
 
 ~~~java
 var json = collection.get(key).contentAsObject();
@@ -634,25 +634,25 @@ assertEquals("A", json.getString("last_writer"));
 assertFalse(json.containsKey("id"));
 ~~~
 
-Nếu developer đổi annotation nhầm thành `@Field("availble_units")`, repository save–read vẫn có thể cùng sai mà test PASS; SDK raw JSON assertion phát hiện.
+If a developer accidentally writes `@Field("availble_units")`, repository save–read could share the typo and PASS; the SDK raw JSON check catches it.
 
-## 8. Test hai cập nhật song song thật bằng CountDownLatch
+## 8. Testing Two True Parallel Updates with CountDownLatch
 
-Phép thử tuần tự ở mục 6 xác minh stale CAS một cách bền vững. Nhưng khi nghiệp vụ xử lý nhiều requests đồng thời, bạn cũng muốn kiểm chứng hai threads cùng đi qua **đường repository thực**.
+The sequential test in Section 6 verifies stale CAS deterministically. However, when business flows handle concurrent requests, you also want to verify two threads executing concurrently through the **real repository path**.
 
-Sai lầm thường gặp là chạy hai futures rồi hy vọng chúng vô tình đọc cùng CAS:
+A common mistake is submitting two futures and hoping they happen to read the same CAS:
 
 ~~~java
 pool.submit(() -> readModifySave("A"));
 pool.submit(() -> readModifySave("B"));
 ~~~
 
-Một task có thể chạy trọn trước khi task kia đọc; cả hai lần save đều hợp lệ và test không hề tạo conflict.
+One task can finish completely before the other even reads; both saves succeed cleanly and the test never produces a conflict.
 
-**Giải pháp:** dùng hai latches:
+**Solution:** use two latches:
 
-- `loaded`: cả hai writers đã đọc snapshot.
-- `release`: chỉ khi đã có **hai snapshots cùng CAS**, mới cho cả hai đi tới thao tác lưu.
+- `loaded`: both writers have read their snapshots.
+- `release`: only once **both snapshots share the same CAS** are both allowed to proceed to save.
 
 ~~~mermaid
 sequenceDiagram
@@ -675,9 +675,9 @@ sequenceDiagram
     Test->>CB: findById final state
 ~~~
 
-### 8.1. Outcome tách success và conflict
+### 8.1. Outcome Separating Success and Conflict
 
-Trong test class `StockCasIT`, khai báo một record nhỏ:
+Inside test class `StockCasIT`, declare a small record:
 
 ~~~java
 private record Outcome(
@@ -688,9 +688,9 @@ private record Outcome(
 ) {}
 ~~~
 
-Không đưa exception tùy ý vào nhóm `conflict`; chỉ bắt `OptimisticLockingFailureException`. Lỗi mạng/authentication cần làm test fail.
+Do not group arbitrary exceptions into `conflict`; catch only `OptimisticLockingFailureException`. Network or authentication failures must fail the test.
 
-### 8.2. Worker helper: đọc xong phải chờ barrier
+### 8.2. Worker Helper: Read First, Then Wait at the Barrier
 
 ~~~java
 private Outcome reserveFromSameSnapshot(
@@ -707,7 +707,7 @@ private Outcome reserveFromSameSnapshot(
 
     if (!release.await(15, TimeUnit.SECONDS)) {
         throw new AssertionError(
-            "Không nhận được tín hiệu bắt đầu save");
+            "Did not receive signal to start save");
     }
 
     snapshot.reserveOne(writer);
@@ -721,7 +721,7 @@ private Outcome reserveFromSameSnapshot(
 }
 ~~~
 
-Các imports trong class:
+Imports in the class:
 
 ~~~java
 import java.util.concurrent.CountDownLatch;
@@ -729,9 +729,9 @@ import java.util.concurrent.TimeUnit;
 import org.springframework.dao.OptimisticLockingFailureException;
 ~~~
 
-**Tại sao `loaded.countDown()` nằm sau `findById`?** Nếu báo sẵn sàng trước khi đọc, test thread có thể cho writer A save xong rồi writer B mới đọc CAS mới — lúc ấy không còn conflict bắt buộc.
+**Why is `loaded.countDown()` placed after `findById`?** If signaled before reading, the test thread could let writer A finish saving before writer B even reads the new CAS—eliminating the guaranteed conflict.
 
-### 8.3. Test concurrent race hoàn chỉnh
+### 8.3. Complete Concurrent Race Test
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -767,7 +767,7 @@ void exactlyOneConcurrentWriterCanSaveTheOldCas()
             reserveFromSameSnapshot(
                 key, "B", loaded, release));
 
-        // Cả HAI đã đọc trước khi cho phép bất kỳ save nào.
+        // BOTH have read before any save is allowed.
         assertTrue(loaded.await(20, TimeUnit.SECONDS));
         release.countDown();
 
@@ -777,7 +777,7 @@ void exactlyOneConcurrentWriterCanSaveTheOldCas()
         assertNotNull(a.readCas());
         assertEquals(a.readCas(), b.readCas());
 
-        // Không phụ thuộc A hay B thắng.
+        // Independent of whether A or B wins.
         assertEquals(1, java.util.stream.Stream.of(a, b)
             .filter(Outcome::saved).count());
         assertEquals(1, java.util.stream.Stream.of(a, b)
@@ -793,7 +793,7 @@ void exactlyOneConcurrentWriterCanSaveTheOldCas()
         Outcome winner = a.saved() ? a : b;
         assertEquals(winner.writer(), stored.getLastWriter());
     } finally {
-        // Giải phóng thread nếu test bị timeout ở await/assertion.
+        // Unblock threads if the test times out during await/assertions.
         release.countDown();
         pool.shutdownNow();
         pool.awaitTermination(10, TimeUnit.SECONDS);
@@ -805,47 +805,47 @@ void exactlyOneConcurrentWriterCanSaveTheOldCas()
 }
 ~~~
 
-**Hai asserts quan trọng nhất** là:
+**The two most critical assertions** are:
 
 ~~~java
 assertEquals(1, successes);
 assertEquals(1, conflicts);
 ~~~
 
-và trạng thái cuối `availableUnits == 9`. Nếu cả hai writes đều thành công dựa trên snapshot cũ, đây là bug hoặc thiếu CAS guard. Nếu cả hai đều thất bại, có thể môi trường/setup/cơ chế mapping không đúng — không được coi đó là CAS PASS.
+plus final state `availableUnits == 9`. If both writes succeed from the stale snapshot, there is a bug or missing CAS guard. If both fail, the environment, setup, or mapping is broken—never treat that as a passing CAS check.
 
-### 8.4. Điều gì vẫn có thể làm test này thất bại vì hạ tầng?
+### 8.4. What Infrastructure Issues Can Still Fail This Test?
 
-- Container chưa sẵn sàng, bucket/collection chưa provision.
-- Một thread bị block lâu do CPU CI, `loaded.await` timeout.
-- Spring Data converter gặp lỗi, không phải CAS conflict.
-- Thiếu quyền runtime, network đứt hoặc container bị dừng.
-- Test khác sửa **cùng key** do fixture dùng key cố định.
-- Cleanup chạy trước khi futures kết thúc nếu test code quản lý lifecycle sai.
+- Container not ready yet; bucket/collection not provisioned.
+- A thread stalls under CI CPU contention, timing out `loaded.await`.
+- Spring Data converter fails rather than throwing a CAS conflict.
+- Missing runtime permissions, network drop, or stopped container.
+- Another test modifies the **same key** due to a fixed fixture key.
+- Cleanup runs before futures finish if test lifecycle handling is wrong.
 
-Vì vậy test dùng **UUID cho key**, hai futures cùng một class và timeout riêng cho barrier/get; không dùng `Thread.sleep(500)` để tạo race.
+That is why the test uses **UUID keys**, keeps both futures inside one test class, and sets explicit timeouts on barriers/`get()` rather than `Thread.sleep(500)` to manufacture a race.
 
-### 8.5. Tại sao không dùng Thread.sleep để ép race?
+### 8.5. Why Avoid Thread.sleep to Force a Race?
 
 
-## 9. Hành vi khi có conflict: từ chối hay retry?
+## 9. Behavior on Conflict: Reject or Retry?
 
-Phép thử mục 8 cố ý **không retry**. Một lần reserve thành công, một lần bị từ chối, tồn kho còn 9. Đó là kết quả đúng của **một vòng optimistic write không retry**, nhưng chưa phải kết quả cuối cùng của một nghiệp vụ muốn xử lý cả hai yêu cầu.
+The test in Section 8 intentionally **does not retry**. One reservation succeeds, one is rejected, and 9 units remain. That is the right outcome for **a single optimistic write without retries**, though not the final outcome when the business flow wants to fulfill both requests.
 
-Có hai hợp đồng khác nhau:
+There are two distinct contracts:
 
-| Hợp đồng | Xử lý writer thua CAS | Kỳ vọng tồn kho từ 10 khi có 2 yêu cầu |
+| Contract | Handling the Writer That Lost CAS | Expected Stock from 10 with 2 Requests |
 | --- | --- | --- |
-| **Fail fast** | Trả conflict/409, client quyết định thử lại | 9 và một request thất bại |
-| **Retry có giới hạn** | Đọc trạng thái mới, kiểm tra lại invariant, lưu trên CAS mới | 8 nếu cả hai yêu cầu hợp lệ và retry thành công |
-| **Hết hàng** | Đọc lại thấy không đủ hàng | Không âm, từ chối yêu cầu còn lại |
-| **Lỗi hạ tầng** | Timeout, auth failure, ambiguous mutation | Không coi như CAS; phải phân loại |
+| **Fail fast** | Return conflict/409; caller decides whether to retry | 9 and one request fails |
+| **Bounded retry** | Read fresh state, re-check invariants, save with new CAS | 8 if both requests are valid and retry succeeds |
+| **Out of stock** | Re-read sees insufficient units | Never negative; reject remaining request |
+| **Infrastructure error** | Timeout, auth failure, ambiguous mutation | Never treat as CAS; classify separately |
 
-**Đừng viết test “hai thread đều phải thành công” cho đoạn code chỉ có một lần `save`.** Mục tiêu đó thuộc service retry/idempotency, không thuộc cơ chế CAS tự thân.
+**Never write a test asserting “both threads must succeed” against code with only a single `save`.** That belongs to service retry/idempotency logic, not CAS itself.
 
-### 9.1. Retry đúng: luôn đọc lại document trước khi ghi tiếp
+### 9.1. Proper Retry: Always Re-Read the Document Before Writing Again
 
-Ví dụ service nghiệp vụ có một retry budget nhỏ:
+Example business service with a small retry budget:
 
 ~~~java
 package com.example.shop.inventory;
@@ -865,12 +865,12 @@ public class StockReservationService {
             String key, String writer) {
 
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-            // Mỗi vòng phải đọc CAS mới và trạng thái mới nhất.
+            // Each attempt must read the latest CAS and state.
             StockDocument current =
                 stocks.findById(key).orElseThrow();
 
-            // Có thể ném lỗi domain nếu available_units == 0.
-            // Lỗi này KHÔNG được retry như CAS conflict.
+            // May throw a domain error if available_units == 0.
+            // This error MUST NOT be retried as a CAS conflict.
             current.reserveOne(writer);
 
             try {
@@ -879,37 +879,37 @@ public class StockReservationService {
                 if (attempt == MAX_ATTEMPTS) {
                     throw conflict;
                 }
-                // Vòng sau đọc lại, không save current stale nữa.
+                // Next iteration reloads; never re-saves stale current.
             }
         }
-        throw new IllegalStateException("Không thể tới đây");
+        throw new IllegalStateException("Unreachable");
     }
 }
 ~~~
 
-Đây là **thuật toán nền tảng**, chưa phải production implementation hoàn chỉnh. Ứng dụng thật thường bổ sung backoff + jitter, timeout, metrics, cancellation, idempotency và xử lý lỗi kết nối không rõ mutation đã áp dụng hay chưa.
+This is a **foundational algorithm**, not a complete production implementation. Real applications add backoff + jitter, timeouts, metrics, cancellation, idempotency, and handling for ambiguous connection errors where it is unknown whether the mutation applied.
 
-Không retry một exception khác như `DocumentNotFoundException` hoặc authentication failure bằng cùng policy nếu chưa xác định rõ nguyên nhân và hành vi mong muốn.
+Never retry unrelated exceptions like `DocumentNotFoundException` or authentication failures under the same policy without verifying the cause and intended behavior.
 
-### 9.2. Cách retry sai: lặp lại chính stale object
+### 9.2. Wrong Retry Pattern: Retrying the Exact Stale Object
 
 ~~~java
 StockDocument stale = stocks.findById(key).orElseThrow();
 
 for (int attempt = 0; attempt < 5; attempt++) {
     try {
-        stocks.save(stale); // Nếu CAS cũ thì lặp vẫn CAS cũ.
+        stocks.save(stale); // If CAS is stale, retrying keeps the same stale CAS.
     } catch (OptimisticLockingFailureException ignored) {
-        // SAI: không reload state hoặc recompute thay đổi.
+        // WRONG: neither reloads state nor recomputes changes.
     }
 }
 ~~~
 
-Một stale CAS sẽ không tự trở thành token mới chỉ vì thêm sleep hoặc retry `save`. Thao tác nghiệp vụ còn phải được **tính lại trên state mới**, tránh ghi đè số lượng đã bị request khác thay đổi.
+A stale CAS will not magically become fresh simply by sleeping or retrying `save`. Business actions must also be **recomputed over the new state** to avoid clobbering quantities updated by another request.
 
-### 9.3. Test retry theo thứ tự xác định
+### 9.3. Deterministic Retry Test
 
-Nếu service retry ở trên chưa được inject vào test slice, ta vẫn có thể chứng minh **semantics đọc lại và ghi lần thứ hai**:
+Even before injecting the retry service into the test slice, we can verify **reload-and-second-write semantics**:
 
 ~~~java
 @Test
@@ -931,7 +931,7 @@ void aRejectedReservationCanSucceedAfterReload() {
             OptimisticLockingFailureException.class,
             () -> stocks.save(stale));
 
-        // B phải reload rồi mới thử lại.
+        // B must reload before trying again.
         StockDocument refreshed =
             stocks.findById(key).orElseThrow();
 
@@ -953,103 +953,103 @@ void aRejectedReservationCanSucceedAfterReload() {
 }
 ~~~
 
-Test này phân biệt rõ **không retry thì một success**, **đọc lại và retry thì có thể có hai success**. Nó cũng chứng minh CAS không tự “khóa” document mãi mãi sau conflict.
+This test clearly contrasts **no retry gives one success** vs **reload and retry allows two successes**. It also confirms CAS does not permanently “lock” a document after a conflict.
 
-### 9.4. Hết hàng: invariant quan trọng hơn số lần retry
+### 9.4. Out of Stock: The Invariant Matters More Than Retry Count
 
-Nếu `available_units = 1` và hai requests cùng reserve 1:
+If `available_units = 1` and two requests both try to reserve 1:
 
-1. Cả hai ban đầu đọc 1/CAS C0.
-2. Một writer save thành công, còn 0/CAS C1.
-3. Writer thứ hai bị CAS mismatch.
-4. Khi retry, writer thua đọc 0.
-5. Domain `reserveOne` phải trả lỗi **hết hàng**, không lưu `-1`.
+1. Both initially read 1 / CAS C0.
+2. One writer saves successfully, leaving 0 / CAS C1.
+3. The second writer hits CAS mismatch.
+4. On retry, the losing writer reads 0.
+5. Domain `reserveOne` must throw an **out-of-stock** error and never persist `-1`.
 
-Test phải kiểm tra **final available_units == 0** và chỉ **một reservation được chấp nhận**. Nếu test chỉ assert có CAS exception nhưng không test business invariant, vẫn có thể cho phép âm hàng trong đường retry.
+Tests must assert **final `available_units == 0`** and **only one reservation accepted**. If a test only asserts that a CAS exception occurred without checking business invariants, negative inventory could still slip through in the retry path.
 
-### 9.5. Timeout hoặc kết quả mutation không rõ khác CAS mismatch
+### 9.5. Timeouts or Ambiguous Mutation Outcomes Differ from CAS Mismatch
 
-Trong hệ phân tán, client có thể timeout sau khi Server đã áp dụng mutation nhưng trước khi client nhận response. Đây là tình huống **ambiguous outcome**, không giống CAS mismatch được Server xác nhận.
+In distributed systems, a client can time out after the Server applied a mutation but before the client received the response. That is an **ambiguous outcome**, unlike a Server-confirmed CAS mismatch.
 
-- Khi nhận CAS mismatch, xác nhận expected CAS không còn khớp.
-- Khi nhận timeout/ambiguous mutation, **chưa chắc** thao tác đã thành công hay thất bại.
-- Nếu tự retry một lệnh trừ hàng không có idempotency key, có nguy cơ **trừ hàng hai lần**.
-- Cần query state/reconcile hoặc dùng một protocol idempotency được thiết kế rõ.
+- A CAS mismatch confirms the expected CAS no longer matched.
+- On a timeout/ambiguous mutation, it is **uncertain** whether the operation succeeded or failed.
+- Blindly retrying a stock-decrement command without an idempotency key risks **decrementing twice**.
+- Query state/reconcile or use an explicit idempotency protocol.
 
-**Không bắt `Exception.class` rồi retry như CAS mismatch.** Đây là một lỗi vận hành có thể gây duplicate side effect.
+**Never catch `Exception.class` and retry as if it were a CAS mismatch.** That operational bug causes duplicate side effects.
 
-## 10. Idempotency: một request được gửi lại không phải request mới
+## 10. Idempotency: A Resent Request Is Not a New Request
 
-CAS phát hiện lost update giữa hai snapshot, nhưng không ngăn client retry cùng một **business command** dưới một key mới hoặc sau timeout.
+CAS prevents lost updates between two snapshots, yet does not stop a client from retrying the same **business command** with a fresh read or after a timeout.
 
-Ví dụ:
+Example:
 
 ~~~text
 Order requestId = req-789
-Client gửi reserveOne(req-789)
-Response bị mất
-Client gửi lại reserveOne(req-789)
+Client sends reserveOne(req-789)
+Response is lost
+Client resends reserveOne(req-789)
 
-Nếu chỉ lấy stock mới nhất rồi trừ 1:
-  Có thể trừ hàng hai lần cho cùng một request.
+If we simply read latest stock and subtract 1:
+  We can subtract twice for the exact same request.
 ~~~
 
-Hãy phân biệt:
+Distinguish clearly:
 
-- **Concurrency control:** CAS kiểm tra một phiên bản document có bị thay đổi.
-- **Idempotency:** một `requestId` đã xử lý rồi không được áp dụng lại.
-- **Transactional consistency:** nhiều document/bản ghi side effect có được commit cùng nhau.
+- **Concurrency control:** CAS checks whether a document version changed.
+- **Idempotency:** an already-processed `requestId` is not applied again.
+- **Transactional consistency:** multiple documents/side-effect records commit together.
 
-### 10.1. Những hướng thiết kế idempotency
+### 10.1. Idempotency Design Approaches
 
-1. Tạo operation document với key xác định, ví dụ `reservation::req-789`, được ghi bằng insert-only và có trạng thái xử lý.
-2. Nếu cần atomically update stock + operation record, cân nhắc Couchbase Transactions/outbox hoặc workflow reconciliation phù hợp.
-3. Có thể ghi token thao tác trong Stock document để đảm bảo điều kiện single-document, nhưng **không để danh sách request IDs tăng không giới hạn**.
-4. Đặt expiry/retention của idempotency record theo thời hạn nghiệp vụ chấp nhận duplicate.
-5. Test cả trường hợp request lặp lại **sau khi lần đầu thành công**, không chỉ hai requests ID khác nhau.
+1. Create an operation document with a deterministic key, e.g. `reservation::req-789`, written insert-only with processing state.
+2. When stock and operation records must update atomically, consider Couchbase Transactions, outbox patterns, or reconciliation workflows.
+3. Operation tokens can be recorded inside the Stock document for single-document atomicity, provided you **never let an array of request IDs grow unboundedly**.
+4. Set expiry/retention on idempotency records matching the business duplicate window.
+5. Test replaying a request **after the first attempt succeeded**, not only two requests with distinct IDs.
 
-Chỉ lưu một field `last_writer` trong ví dụ Stock **không đủ** để chống replay request cũ; nó nhằm dễ quan sát winner trong CAS test.
+Storing only `last_writer` in the Stock example **is insufficient** to block replayed old requests; it exists merely to observe the winner in CAS tests.
 
-### 10.2. Test cases bắt buộc cho idempotent reservation
+### 10.2. Required Test Cases for Idempotent Reservations
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| `req-1` lần đầu | Trừ 1 đúng một lần |
-| `req-1` gửi lại sau response bị mất | Không trừ lần hai |
-| `req-1` và `req-2` cạnh tranh, stock còn đủ | Cả hai được xử lý đúng theo retry/transaction policy |
-| `req-1` và `req-2` cạnh tranh, stock chỉ còn 1 | Chỉ một được chấp nhận, stock không âm |
-| Timeout giữa stock update và operation record | Reconcile có thể xác định trạng thái |
-| Idempotency key trùng nhưng payload khác | Từ chối hoặc xử lý theo policy rõ, không im lặng |
+| `req-1` first time | Decrements by 1 exactly once |
+| `req-1` resent after lost response | Does not decrement a second time |
+| `req-1` and `req-2` compete, enough stock | Both succeed per retry/transaction policy |
+| `req-1` and `req-2` compete, only 1 unit left | Only one accepted; stock never negative |
+| Timeout between stock update and operation record | Reconciliation determines exact state |
+| Same idempotency key with different payload | Rejected or handled explicitly, never silent |
 
-Một bài test CAS thuần **không đủ** chứng minh tất cả kịch bản idempotency; nên có suite riêng khi đây là tính năng sản phẩm.
+A pure CAS test **is not enough** to prove all idempotency scenarios; keep a dedicated suite when idempotency is a product feature.
 
-## 11. Các đường ghi có thể vô tình bỏ qua CAS guard
+## 11. Write Paths That Can Accidentally Bypass CAS Guards
 
-Một class entity có `@Version` không đảm bảo **mọi code trong ứng dụng** luôn sử dụng CAS. Hãy kiểm kê:
+Having `@Version` on an entity class does not guarantee **every code path in the application** uses CAS. Audit all paths:
 
-- Repository `save(entity)` có version mapping.
-- `CouchbaseTemplate` thực thi save/replace theo API và metadata tương ứng.
-- SDK `Collection.upsert(...)` được gọi trực tiếp mà không có điều kiện.
-- SDK `Collection.replace(...)` **có/không có** `ReplaceOptions.cas(...)`.
-- Sub-document `mutateIn(...)` có/không có `MutateInOptions.cas(...)`.
-- SQL++ `UPDATE` theo predicate có/không có kiểm soát phiên bản.
-- Transaction wrapper có conflict/rollback semantics riêng.
+- Repository `save(entity)` with version mapping.
+- `CouchbaseTemplate` executing save/replace per its API and metadata.
+- Direct SDK `Collection.upsert(...)` called unconditionally.
+- SDK `Collection.replace(...)` **with vs without** `ReplaceOptions.cas(...)`.
+- Sub-document `mutateIn(...)` **with vs without** `MutateInOptions.cas(...)`.
+- SQL++ `UPDATE` by predicate with or without version checks.
+- Transaction wrappers with their own conflict/rollback semantics.
 
-| Đường mutation | CAS tự động vì Java entity có @Version? | Hành động kiểm thử |
+| Mutation Path | Automatic CAS Because Java Entity Has `@Version`? | What to Test |
 | --- | --- | --- |
-| Spring Data repository save entity đã đọc | Theo mapping/version của repository | Test stale snapshot |
-| Spring Data CouchbaseTemplate save entity | Theo API/configuration cụ thể | Test chính đường template |
-| SDK `replace` với `cas(expected)` | Có điều kiện CAS SDK | Test `CasMismatchException` |
-| SDK `replace` không truyền CAS | Không có expected CAS từ caller | Test lost-update risk nếu dùng |
-| SDK `upsert` thông thường | Không dựa vào `@Version` của entity Java | Không dùng thay CAS-safe RMW |
-| SDK sub-document mutateIn có CAS options | Có CAS nếu truyền expected CAS | Test path + metadata |
-| SQL++ UPDATE theo field | Không tự hiểu `@Version` Java | Kiểm tra predicate/version/transaction semantics |
+| Spring Data repository saves loaded entity | Per repository mapping/version | Test stale snapshot |
+| Spring Data `CouchbaseTemplate` saves entity | Per specific API/config | Test that template path directly |
+| SDK `replace` with `cas(expected)` | Yes, SDK CAS condition | Test `CasMismatchException` |
+| SDK `replace` without CAS | No expected CAS from caller | Test lost-update risk if used |
+| Regular SDK `upsert` | Does not inspect Java `@Version` | Never substitute for CAS-safe RMW |
+| SDK sub-document `mutateIn` with CAS options | Yes if expected CAS passed | Test path + metadata |
+| SQL++ `UPDATE` by field | Does not understand Java `@Version` | Test predicate/version/transaction semantics |
 
-**Quy tắc:** kiểm thử chính đường ghi mà production sử dụng. Không test repository `save` rồi tuyên bố SDK `upsert` ở một adapter khác cũng an toàn.
+**Rule:** test the exact write path used in production. Never test repository `save` and claim an SDK `upsert` in another adapter is equally safe.
 
-### 11.1. Sub-document mutation và CAS
+### 11.1. Sub-Document Mutations and CAS
 
-Sub-document `mutateIn` cho phép sửa một path mà không phải gửi cả JSON body, nhưng **cùng một document vẫn có CAS metadata**. Nếu nghiệp vụ cần điều kiện “chỉ update nếu document chưa thay đổi”, dùng CAS options của sub-document mutation:
+Sub-document `mutateIn` edits a path without transmitting the whole JSON body, while **the same document still carries CAS metadata**. If business rules require “update only if the document has not changed”, pass CAS options on the sub-document mutation:
 
 ~~~java
 import static com.couchbase.client.java.kv.MutateInOptions.mutateInOptions;
@@ -1065,82 +1065,82 @@ collection.mutateIn(
 );
 ~~~
 
-Code trên **không thực hiện reserve stock**; nó chỉ minh họa CAS guard trên sub-document path. Nếu muốn tăng/giảm số lượng atomically bằng counter subdoc, cần hiểu semantics của counter operation và domain invariant; một lệnh counter không tự kiểm tra `available_units >= 1`.
+The snippet above **does not reserve stock**; it only illustrates a CAS guard on a sub-document path. If incrementing/decrementing quantities atomically with subdoc counters, understand counter operation semantics and domain invariants; a counter mutation does not enforce `available_units >= 1` by itself.
 
-### 11.2. SQL++ UPDATE là một bài kiểm thử khác
+### 11.2. SQL++ UPDATE Is a Separate Test
 
-Một câu SQL++ UPDATE không tự áp dụng optimistic locking của Spring Data Java entity chỉ vì class có `@Version`. Nếu dự án dùng SQL++ mutation, hãy kiểm tra predicate dựa trên `META().cas` hoặc cơ chế transaction/guard tương ứng **theo Server version**, đồng thời xác minh số document thực được sửa và state cuối.
+A SQL++ `UPDATE` does not automatically apply Spring Data Java entity optimistic locking just because the class has `@Version`. If the project executes SQL++ mutations, test predicates using `META().cas` or the appropriate transaction/guard mechanism **for your Server version**, verifying the modified document count and final state.
 
-Không dùng một `UPDATE ... WHERE id = ...` không có CAS condition rồi coi nó là tương đương repository `save` có version.
+Never write `UPDATE ... WHERE id = ...` without a CAS condition and treat it as equivalent to a versioned repository `save`.
 
-## 12. CAS và giao dịch đa document
+## 12. CAS and Multi-Document Transactions
 
-Giả sử khi xác nhận đơn hàng phải:
+Suppose confirming an order must:
 
-1. Trừ tồn kho ở `warehouse.stocks`.
-2. Cập nhật `sales.orders` thành CONFIRMED.
-3. Ghi operation/outbox event.
+1. Decrement stock in `warehouse.stocks`.
+2. Update `sales.orders` to CONFIRMED.
+3. Write an operation/outbox event.
 
-CAS trên Stock bảo vệ **một document**, không tự bảo đảm ba mutation commit cùng lúc. Có thể Stock đã giảm nhưng Order update thất bại.
+CAS on Stock protects **a single document**, and does not guarantee all three mutations commit together. Stock could decrement while updating Order fails.
 
-### 12.1. Phân biệt câu hỏi kiểm thử
+### 12.1. Distinguish Test Questions
 
-| Câu hỏi | Cơ chế cần xác minh |
+| Question | Mechanism to Verify |
 | --- | --- |
-| Hai writers update cùng Stock có lost update không? | CAS per document |
-| Stock và Order có cùng commit/abort không? | Couchbase Transactions hoặc workflow consistency |
-| Side effect gửi Kafka có trùng không? | Outbox/idempotency |
-| Mất node khi ghi có ảnh hưởng durability không? | Multi-node topology, replicas/quorum |
-| Query SQL++ có thấy mutation ngay không? | Index consistency và query options |
+| Can two writers updating the same Stock lose updates? | Per-document CAS |
+| Do Stock and Order commit/abort together? | Couchbase Transactions or workflow consistency |
+| Can Kafka side effects duplicate? | Outbox/idempotency |
+| Does losing a node during writes affect durability? | Multi-node topology, replicas/quorum |
+| Does SQL++ immediately see mutations? | Index consistency and query options |
 
-Một container Couchbase đơn node có thể kiểm chứng **CAS behavior** và một số transaction flows cơ bản, nhưng không đủ cho kịch bản failover/quorum nhiều node.
+A single-node Couchbase container can verify **CAS behavior** and basic transaction flows, but is insufficient for multi-node failover/quorum scenarios.
 
-### 12.2. @Transactional không đồng nghĩa rollback test kiểu JPA
+### 12.2. @Transactional Does Not Mean JPA-Style Test Rollback
 
-Không mặc định thêm `@Transactional` vào JUnit test là mọi dữ liệu Couchbase sẽ tự rollback sau test. Spring Data Couchbase transaction configuration và Couchbase SDK Transactions có cơ chế riêng, cần xác minh theo phiên bản. Test nên **cleanup document keys đã tạo** một cách tường minh.
+Do not assume adding `@Transactional` to a JUnit test rolls back all Couchbase data automatically. Spring Data Couchbase transaction configuration and Couchbase SDK Transactions have distinct mechanics that must be verified per version. Tests should **clean up created document keys** explicitly.
 
-### 12.3. Conflict trong transaction không phải chỉ một exception CAS
+### 12.3. Transaction Conflicts Are Not Just One CAS Exception
 
-Transactions có khả năng retry và conflict resolution bên trong tùy SDK/configuration. Nếu test yêu cầu atomicity, phải xác minh **cả hai documents** sau commit/abort, không chỉ assert một exception. Test CAS ở mục 6/8 tập trung **non-transactional KV write** để thấy rõ compare-and-swap behavior.
+Transactions perform internal retries and conflict resolution depending on SDK/configuration. When a test requires atomicity, inspect **both documents** after commit/abort rather than merely asserting an exception. The CAS tests in Sections 6 and 8 focus on **non-transactional KV writes** to highlight pure compare-and-swap behavior.
 
-## 13. TTL, remove và recreate giữa hai snapshots
+## 13. TTL, Removal, and Recreation Between Two Snapshots
 
-Một race không chỉ gồm hai lần replace. Ví dụ:
+A race is not limited to two `replace` calls. For example:
 
 ~~~text
 Writer A: GET key -> CAS C0
 Writer B: REMOVE key
-Writer C: INSERT lại key -> CAS Cnew
-Writer A: REPLACE key với C0
+Writer C: INSERT key again -> CAS Cnew
+Writer A: REPLACE key with C0
 ~~~
 
-Expected CAS của writer A không còn hợp lệ. Tùy thời điểm và operation, Server có thể trả **not found** khi document đã bị xóa, hoặc **CAS mismatch** khi key được tạo lại. Đừng viết test cứng rằng mọi delete race đều ném đúng một exception không đổi.
+Writer A's expected CAS is no longer valid. Depending on timing and operation, the Server can return **not found** if deleted, or **CAS mismatch** if recreated. Do not write brittle tests assuming every delete race throws one fixed exception.
 
-### 13.1. TTL có thể làm document biến mất giữa read và write
+### 13.1. TTL Can Make a Document Disappear Between Read and Write
 
-Nếu Stock được cấu hình TTL ngắn và hết hạn trước khi writer ghi:
+If Stock has a short TTL and expires before the writer saves:
 
-- Đây có thể là `DocumentNotFound`, không phải stale-CAS conflict thông thường.
-- Không tự tạo lại document với `upsert` nếu business policy yêu cầu missing stock là lỗi.
-- Xác định rõ expiry khi ghi lại: mutation có thể giữ, bỏ hoặc đặt lại TTL tùy SDK/options.
-- Test TTL riêng bằng **server clock** và polling có deadline, không dùng Java `Clock.fixed` để tua thời gian server.
+- This can surface as `DocumentNotFound`, not a typical stale-CAS conflict.
+- Do not silently recreate the document with `upsert` if business policy treats missing stock as an error.
+- Specify expiry behavior on updates: mutations can preserve, clear, or reset TTL depending on SDK/options.
+- Test TTL separately against the **server clock** and deadline-bounded polling, never Java `Clock.fixed` to fake server time.
 
-### 13.2. CAS token và ABA pattern
+### 13.2. CAS Tokens and the ABA Pattern
 
-ABA theo nghĩa trạng thái body trở lại giá trị cũ:
+ABA in the sense that body values return to their prior state:
 
 ~~~text
 Body 10 (CAS C0) -> Body 9 (CAS C1) -> Body 10 (CAS C2)
 ~~~
 
-Dù body lại bằng 10, writer giữ CAS C0 **không được giả định còn hợp lệ**. CAS bảo vệ **phiên bản mutation**, không so sánh nội dung JSON đơn thuần. Test này cho thấy vì sao “nếu body equals snapshot cũ thì cứ save” là cách chống lost update không đúng.
+Even though the body reads 10 again, a writer holding CAS C0 **must not assume it is still valid**. CAS protects the **mutation version**, not plain JSON content equality. This shows why “just save if current body equals old snapshot” is a flawed lost-update check.
 
-### 13.3. CAS không bảo đảm thứ tự nghiệp vụ
+### 13.3. CAS Does Not Guarantee Business Ordering
 
 
-## 14. Reactive: giữ cùng bằng chứng nhưng phải subscribe
+## 14. Reactive: Keep the Same Proof, Ensure Subscription
 
-Với Spring Data Couchbase reactive, có thể định nghĩa:
+With reactive Spring Data Couchbase, you can define:
 
 ~~~java
 import org.springframework.data.couchbase.repository.ReactiveCouchbaseRepository;
@@ -1150,11 +1150,11 @@ public interface ReactiveStockRepository
 }
 ~~~
 
-Một publisher `Mono` không được subscribe thì thường **chưa chạy I/O**. Vì vậy test reactive CAS cần `StepVerifier` hoặc một cơ chế subscribe rõ ràng, không chỉ khởi tạo hai `Mono` rồi assert dữ liệu giả.
+An unsubscribed `Mono` publisher typically **runs no I/O**. Therefore reactive CAS tests require `StepVerifier` or explicit subscription rather than constructing two `Mono`s and asserting mock data.
 
-### 14.1. Reactive stale CAS theo thứ tự cố định
+### 14.1. Deterministic Reactive Stale CAS
 
-Mẫu sử dụng `Mono.zip` để đọc cả hai snapshots rồi lưu A trước B:
+Pattern using `Mono.zip` to load both snapshots and then save A before B:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1175,7 +1175,7 @@ Mono<Void> race = Mono.zip(
         a.reserveOne("A");
         b.reserveOne("B");
 
-        // Lưu A xong mới lưu B, nhưng cả hai đọc V0.
+        // Save A first, then B, while both read V0.
         return reactiveStocks.save(a)
             .then(reactiveStocks.save(b))
             .then();
@@ -1185,159 +1185,159 @@ StepVerifier.create(race)
     .expectError(OptimisticLockingFailureException.class)
     .verify();
 
-// Read-back từ server để kiểm tra available_units = 9
-// và last_writer = "A", rồi cleanup key do test sở hữu.
+// Read back from server to assert available_units = 9
+// and last_writer = "A", then clean up the test-owned key.
 ~~~
 
-Đây là **test stale snapshot trong reactive chain**, không phải hai writes chạy đồng thời. `Mono.zip` đảm bảo hai reads hoàn tất trước khi bắt đầu lưu. Nếu muốn kiểm thử hai reactive saves cạnh tranh thực sự, cần tạo hai snapshots trước, chạy writes song song, thu lại **cả success và conflict**; đừng để một error kết thúc pipeline rồi bỏ mất outcome của writer còn lại.
+This is a **stale-snapshot test in a reactive chain**, not two writes executing concurrently. `Mono.zip` ensures both reads complete before saving starts. To test two genuinely concurrent reactive saves, load two snapshots first, run writes concurrently, and capture **both success and conflict** rather than letting one error terminate the pipeline and lose the other writer's outcome.
 
-### 14.2. Reactive cleanup phải thực sự chạy
+### 14.2. Reactive Cleanup Must Actually Execute
 
 ~~~java
 StepVerifier.create(reactiveStocks.deleteById(key))
     .verifyComplete();
 ~~~
 
-Nếu chỉ viết `reactiveStocks.deleteById(key);` rồi bỏ publisher, không có bằng chứng cleanup đã được thực thi. `StepVerifier.withVirtualTime` không tua nhanh CAS, bootstrap, index build hoặc TTL trên server.
+Calling `reactiveStocks.deleteById(key);` and discarding the publisher provides zero proof cleanup executed. `StepVerifier.withVirtualTime` does not fast-forward CAS, bootstrap, index builds, or server TTL.
 
-### 14.3. Không block event-loop
+### 14.3. Never Block the Event Loop
 
-Trong test setup có thể dùng blocking SDK provision keyspace rồi kiểm tra reactive repository, nhưng **không** đưa `block()` vào production reactive pipeline để xử lý CAS. Với retry reactive, dùng `retryWhen` **chỉ cho lỗi được phân loại**, có retry budget và tái tạo thao tác **sau khi đọc state mới**. Nếu source publisher giữ sẵn stale entity, chỉ resubscribe nhiều lần không tự sửa CAS.
+In test setup, you can use the blocking SDK to provision keyspaces before testing the reactive repository, but **never** put `block()` inside production reactive pipelines to handle CAS. For reactive retries, use `retryWhen` **only on classified errors**, with a retry budget, regenerating the operation **after re-reading fresh state**. If the upstream publisher holds a stale entity, resubscribing repeatedly will never fix CAS.
 
-## 15. Giám sát và hiệu năng khi hot document nhận nhiều writes
+## 15. Monitoring and Performance When a Hot Document Receives Heavy Writes
 
-CAS giúp ngăn lost update, nhưng một document bị ghi quá thường xuyên vẫn có thể trở thành hot key:
+CAS prevents lost updates, yet a document written too frequently can still become a hot key:
 
 ~~~text
-100 requests cùng đọc Stock K / CAS C0
+100 requests read Stock K / CAS C0 together
     |
-    +--> Một writer được commit
+    +--> One writer commits
     |
-    +--> Nhiều writers thua CAS
+    +--> Many writers lose CAS
                 |
-                +--> Reload + Retry gây I/O bổ sung
+                +--> Reload + Retry causes extra I/O
                 |
-                +--> Lại cạnh tranh phiên bản mới
+                +--> Competing again on the new version
 ~~~
 
-### 15.1. Các chỉ số nên đo
+### 15.1. Metrics to Measure
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `stock_cas_conflicts_total` | Mutation thất bại do optimistic lock |
-| `stock_cas_retry_attempts_total` | Tổng số lượt retry sau conflict |
-| `stock_cas_retry_exhausted_total` | Request hết retry budget |
-| `stock_reservation_rejected_total` | Domain rejection như hết hàng |
-| `stock_reservation_latency` | Latency và p95/p99 |
-| `stock_hot_key_write_rate` | Tần suất writes theo key nóng, tổng hợp an toàn |
-| `stock_ambiguous_mutations_total` | Timeout/kết quả mutation không rõ |
-| `stock_negative_inventory_violations_total` | Vi phạm invariant, mục tiêu bằng 0 |
+| `stock_cas_conflicts_total` | Mutations failing due to optimistic lock |
+| `stock_cas_retry_attempts_total` | Total retries after conflict |
+| `stock_cas_retry_exhausted_total` | Requests exhausting retry budget |
+| `stock_reservation_rejected_total` | Domain rejections such as out-of-stock |
+| `stock_reservation_latency` | Latency and p95/p99 |
+| `stock_hot_key_write_rate` | Write rate on hot keys, safely aggregated |
+| `stock_ambiguous_mutations_total` | Timeouts / ambiguous mutation outcomes |
+| `stock_negative_inventory_violations_total` | Invariant violations, target zero |
 
-Không gộp CAS conflict với hết hàng. Conflict có thể retry thành công; hết hàng là kết luận nghiệp vụ. Khi theo dõi, ghi số retry cuối, % success after retry và tỉ lệ lỗi hạ tầng để phân biệt contention với outage.
+Never lump CAS conflicts together with out-of-stock rejections. Conflicts can succeed on retry; out-of-stock is a domain outcome. Track final retries, post-retry success rate, and infrastructure error rates to separate contention from outages.
 
-### 15.2. Khi nào cần thay đổi thiết kế hot key?
+### 15.2. When to Redesign a Hot Key?
 
-Nếu retry storm làm latency cao:
+If retry storms drive latency up:
 
-- Hạn chế số writers cùng cập nhật một document.
-- Dùng queue/serialized processor nếu nghiệp vụ chấp nhận điều phối có thứ tự.
-- Phân vùng/shard dữ liệu khi consistency model cho phép.
-- Xem xét atomic KV/sub-document operations nếu vẫn giữ đúng invariant.
-- Thêm admission control, backoff + jitter, request deadline.
-- Dùng event log/operation documents và reconciliation khi phù hợp.
-- Đo hiệu quả theo workload thực thay vì suy từ một test concurrency có hai threads.
+- Limit the number of writers updating a single document concurrently.
+- Use queues or serialized processors if the domain accepts ordered coordination.
+- Partition/shard inventory when the consistency model allows it.
+- Evaluate atomic KV/sub-document operations if invariants still hold.
+- Add admission control, backoff + jitter, and request deadlines.
+- Use event logs/operation documents and reconciliation where appropriate.
+- Measure impact against realistic workloads rather than extrapolating from a two-thread concurrency test.
 
-Các lựa chọn này **không thay thế CAS một cách mặc định**; đó là biện pháp quản lý contention và thiết kế hệ thống.
+These options **do not automatically replace CAS**; they are contention-management and system-design techniques.
 
-## 16. Phân loại lỗi CAS, mapping và hạ tầng
+## 16. Classifying CAS, Mapping, and Infrastructure Failures
 
-| Triệu chứng | Nguyên nhân có thể | Cách chẩn đoán |
+| Symptom | Possible Cause | Diagnosis |
 | --- | --- | --- |
-| Cả hai writers ghi thành công dựa trên cùng snapshot | Không có CAS guard hoặc race không được tái hiện | Kiểm tra `@Version`, SDK options và barrier |
-| Không có conflict khi test threads | Writer B đọc sau writer A save | So hai `readCas`, dùng latch sau read |
-| Cả hai writers thất bại | Lỗi bucket, mapping, network, permission | Xem exception class thực |
-| CAS token null sau read | Mapping `@Version`/newness sai | Đối chiếu SDK `get().cas()` |
-| SDK báo `CasMismatchException` nhưng repo báo loại khác | Exception translation khác tầng | Kiểm tra Spring exception taxonomy |
-| Retry liên tục không thành công | Lặp lại entity stale | Reload và recompute ở mỗi attempt |
-| Stock giảm 2 nhưng chỉ một request được ghi nhận | Idempotency/ambiguous outcome bug | Operation IDs, events và reconciliation |
-| App báo hai successes nhưng stock chỉ giảm 1 | Lost update hoặc báo success trước commit | So accepted commands với state thực |
-| Lúc PASS lúc FAIL theo CPU | Sleep thay synchronization | Dùng latches và timeout hữu hạn |
-| Test PASS riêng nhưng FAIL trong suite | Key trùng hoặc cleanup xóa lẫn | UUID/ownership, không `deleteAll` |
-| Document not found thay CAS mismatch | Document bị remove hoặc TTL expiry | Kiểm tra delete/recreate race |
-| Reactive test không có mutation | Mono/Flux chưa subscribe | StepVerifier và terminal signal |
+| Both writers succeed from same snapshot | Missing CAS guard or race not reproduced | Check `@Version`, SDK options, and barrier |
+| No conflict in thread test | Writer B read after writer A saved | Compare both `readCas`; put latch after read |
+| Both writers fail | Bucket, mapping, network, or permission error | Inspect actual exception class |
+| Null CAS token after read | Broken `@Version`/newness mapping | Compare with SDK `get().cas()` |
+| SDK throws `CasMismatchException`, repo differs | Cross-layer exception translation | Check Spring exception taxonomy |
+| Retries repeatedly fail | Retrying the exact stale entity | Reload and recompute on every attempt |
+| Stock drops by 2, only one request recorded | Idempotency / ambiguous outcome bug | Operation IDs, events, and reconciliation |
+| App reports two successes, stock drops by 1 | Lost update or premature success response | Compare accepted commands with real state |
+| Flips PASS/FAIL by CPU load | Sleeping instead of synchronizing | Use latches and finite timeouts |
+| Passes alone, FAILS in suite | Key collisions or cross-test cleanup | UUIDs/ownership, no `deleteAll` |
+| Document not found instead of CAS mismatch | Document removed or expired via TTL | Check delete/recreate race |
+| Reactive test performs no mutation | Unsubscribed `Mono`/`Flux` | Use `StepVerifier` and terminal signals |
 
-**Chỉ bắt lỗi CAS để test CAS.** Một `assertThrows(Exception.class, ...)` có thể PASS vì Docker chưa sẵn sàng, không chứng minh optimistic locking.
+**Catch only CAS errors when testing CAS.** An `assertThrows(Exception.class, ...)` can PASS simply because Docker isn't running, proving nothing about optimistic locking.
 
-### 16.1. API trả lỗi đúng hợp đồng
+### 16.1. API Error Responses Must Match the Contract
 
-Một adapter có thể chuyển `OptimisticLockingFailureException` thành HTTP 409, domain hết hàng thành một business rejection, invalid quantity thành validation error, timeout thành tình trạng cần xác minh lại. **HTTP status là lựa chọn API**, không phải Couchbase tự cấp. Unit test adapter kiểm tra response; integration test này kiểm tra nguyên nhân persistence.
+An adapter may translate `OptimisticLockingFailureException` to HTTP 409, domain out-of-stock to a business rejection, invalid quantities to a validation error, and timeouts to a state requiring verification. **HTTP status codes are API design choices**, not issued by Couchbase automatically. Adapter unit tests verify response mapping; these integration tests verify the underlying persistence cause.
 
-### 16.2. Log đủ để điều tra nhưng không lộ dữ liệu
+### 16.2. Log Enough to Investigate Without Leaking Data
 
-Có thể log synthetic test key, operation ID giả lập, số lần retry và thời gian xử lý. Không log password, PII, full JSON production hoặc credentials. CAS token là metadata kỹ thuật, không cần đưa ra public API.
+Log synthetic test keys, synthetic operation IDs, retry counts, and durations. Never log passwords, PII, full production JSON, or credentials. CAS tokens are technical metadata and do not belong in public APIs.
 
-## 17. Thiết kế bộ test CAS theo nhiều lớp
+## 17. Designing a Multi-Layered CAS Test Suite
 
-| Test class | Trọng tâm | Couchbase thật? |
+| Test Class | Focus | Real Couchbase? |
 | --- | --- | --- |
-| `StockPolicyTest` | Không cho tồn kho âm | Không cần |
-| `StockCasStaleIT` | Hai snapshots, writer sau bị từ chối | Có |
-| `StockCasConcurrentIT` | Hai threads cùng CAS, đúng một success | Có |
-| `StockCasSdkIT` | CAS trực tiếp với `ReplaceOptions.cas` | Có |
-| `StockReservationRetryIT` | Reload/recompute và state sau retry | Có |
-| `StockReservationIdempotencyIT` | Replay request ID không trừ hai lần | Có, thêm resource nếu cần |
-| `StockCasReactiveIT` | Publisher/exception signal | Có |
-| `StockTtlRaceIT` | Expiry/remove giữa read và write | Có |
-| `StockTransactionIT` | Atomicity Order + Stock | Có, config giao dịch riêng |
-| `StockLoadIT` | Hot key p95/p99 và retry contention | Môi trường đại diện |
+| `StockPolicyTest` | Disallow negative stock | Not needed |
+| `StockCasStaleIT` | Two snapshots, second writer rejected | Yes |
+| `StockCasConcurrentIT` | Two threads sharing CAS, exactly one success | Yes |
+| `StockCasSdkIT` | Direct CAS with `ReplaceOptions.cas` | Yes |
+| `StockReservationRetryIT` | Reload/recompute and post-retry state | Yes |
+| `StockReservationIdempotencyIT` | Replayed request ID does not double-decrement | Yes, plus extra resources if needed |
+| `StockCasReactiveIT` | Publisher/exception signals | Yes |
+| `StockTtlRaceIT` | Expiry/remove between read and write | Yes |
+| `StockTransactionIT` | Atomicity across Order + Stock | Yes, dedicated transaction config |
+| `StockLoadIT` | Hot-key p95/p99 and retry contention | Representative environment |
 
-### 17.1. Checklist vận hành CI
+### 17.1. CI Operations Checklist
 
-1. Pin Spring Boot/Spring Data/SDK/Testcontainers/Server version tương thích.
-2. Bảo đảm Docker runtime và quota RAM/CPU; thiếu Docker nghĩa là **chưa chạy integration test**.
-3. Cung cấp bucket/scope/collection đúng, chờ KV readiness.
-4. Không dùng URL/credential production.
-5. Seed từng test với key UUID và ownership rõ.
-6. Dùng barrier có timeout cho concurrency, không sleep đoán race.
-7. Cleanup **sau khi tasks đã hoàn tất**.
-8. Phân loại lỗi hạ tầng, conflict và domain.
-9. Không chạy tải hot-key nặng trong cùng CI job với tests hồi quy nhỏ nếu thiếu tài nguyên.
-10. Readback state từ Server, không chỉ kiểm tra Java object local.
+1. Pin compatible Spring Boot/Spring Data/SDK/Testcontainers/Server versions.
+2. Ensure Docker runtime and RAM/CPU quotas; missing Docker means **integration tests did not run**.
+3. Provision exact bucket/scope/collection and wait for KV readiness.
+4. Never use production URLs or credentials.
+5. Seed every test with UUID keys and explicit ownership.
+6. Use bounded-timeout barriers for concurrency, never sleeps guessing a race.
+7. Clean up **after worker tasks finish**.
+8. Classify infrastructure, conflict, and domain errors separately.
+9. Avoid running heavy hot-key load in the same CI job as small regression suites if resources are tight.
+10. Read final state back from the Server rather than inspecting only local Java objects.
 
-### 17.2. Assertions không phụ thuộc lịch thread
+### 17.2. Assertions Independent of Thread Scheduling
 
-Không retry:
+Without retry:
 
 ~~~text
 successes == 1
 CAS conflicts == 1
 final available_units == 9
-last_writer thuộc {A, B}
+last_writer in {A, B}
 last_writer == winner.writer
 ~~~
 
-Không nên assert:
+Never assert:
 
 ~~~text
-Writer A luôn thắng
-CAS mới == CAS cũ + 1
-Writer B luôn hoàn tất sau writer A theo thời gian wall-clock
+Writer A always wins
+new CAS == old CAS + 1
+Writer B always finishes after writer A in wall-clock time
 ~~~
 
-Có retry, stock đủ hai units:
+With retry, enough stock for two units:
 
 ~~~text
-Cả hai business operations khác ID đều hoàn tất
-available_units giảm đúng 2
-Không có stock âm
-Không có duplicate operation IDs
+Both business operations with distinct IDs complete
+available_units decreases by exactly 2
+No negative stock
+No duplicate operation IDs
 ~~~
 
-**Một test không ném exception chưa chứng minh CAS an toàn nếu nó chưa ép hai snapshots cùng phiên bản.**
+**A test that throws no exception does not prove CAS safety unless it forced two snapshots to share the same version.**
 
-## 18. Bài thực hành: hai người cùng giữ chỗ cuối cùng
+## 18. Practice Exercise: Two Users Reserving the Last Seat
 
-**Bối cảnh:** ứng dụng vé dùng document `SeatInventory`:
+**Context:** a ticketing app uses `SeatInventory` documents:
 
 ~~~json
 {
@@ -1347,109 +1347,106 @@ Không có duplicate operation IDs
 }
 ~~~
 
-Document key dạng `it::<runId>::seat::evt-demo`.
+Document key pattern `it::<runId>::seat::evt-demo`.
 
-### 18.1. Yêu cầu
+### 18.1. Requirements
 
-1. Tạo Testcontainers Couchbase và collection `events.seat_inventory`.
-2. Định nghĩa `SeatInventory` với `@Id`, `@Version` và `@Field("available_seats")`.
-3. Test tuần tự: đọc snapshots A/B trước; A giữ chỗ, B save CAS cũ.
-4. Assert optimistic conflict, Server có `available_seats=0` và `last_reservation_id="A"`.
-5. Test concurrent dùng `CountDownLatch` để chặn cả hai ở sau `findById`.
-6. Cho A hoặc B thắng, nhưng phải **một success + một conflict** nếu không retry.
-7. Thêm retry có giới hạn; writer thua reload thấy zero phải nhận domain hết ghế.
-8. Test một `requestId` gửi lại hai lần và thiết kế idempotency riêng.
-9. Đối chiếu CAS với SDK `get().cas()` và `replace(..., cas)`.
-10. Cleanup key riêng; không `deleteAll`.
+1. Set up Testcontainers Couchbase and collection `events.seat_inventory`.
+2. Define `SeatInventory` with `@Id`, `@Version`, and `@Field("available_seats")`.
+3. Sequential test: load snapshots A and B first; A reserves, B saves with stale CAS.
+4. Assert optimistic conflict, Server holds `available_seats=0` and `last_reservation_id="A"`.
+5. Concurrent test using `CountDownLatch` holding both threads right after `findById`.
+6. Allow either A or B to win, requiring **one success + one conflict** when no retries occur.
+7. Add bounded retry; losing writer reloading zero must receive a domain sold-out error.
+8. Test sending the same `requestId` twice and design explicit idempotency.
+9. Cross-check CAS using SDK `get().cas()` and `replace(..., cas)`.
+10. Clean up owned keys; never call `deleteAll`.
 
-### 18.2. Sơ đồ kết quả
+### 18.2. Outcome Diagram
 
 ~~~mermaid
 flowchart TD
-    A["A và B đọc seats=1, CAS C0"] --> B{"Ai save trước?"}
+    A["A and B read seats=1, CAS C0"] --> B{"Who saves first?"}
     B --> C["Winner: seats=0, CAS C1"]
     C --> D["Loser CAS C0 -> conflict"]
-    D --> E{"Loser retry?"}
-    E -->|"Không"| F["Trả conflict, seats vẫn 0"]
-    E -->|"Có"| G["Reload seats=0"]
-    G --> H["Domain reject: hết ghế, không âm"]
+    D --> E{"Loser retries?"}
+    E -->|"No"| F["Returns conflict, seats stay 0"]
+    E -->|"Yes"| G["Reloads seats=0"]
+    G --> H["Domain rejects: sold out, never negative"]
 ~~~
 
-### 18.3. Biến thể từ 2 ghế
+### 18.3. Variant Starting with 2 Seats
 
-Nếu ban đầu có `available_seats=2`:
+If `available_seats=2` initially:
 
-- Không retry: một success, một CAS conflict, cuối cùng còn 1 ghế.
-- Có retry đọc lại: hai reservations khác ID có thể cùng thành công, cuối cùng còn 0 ghế.
-- Không có CAS guard: nguy cơ báo cả hai thành công nhưng cuối cùng còn 1 ghế.
+- Without retry: one success, one CAS conflict, 1 seat left.
+- With reload-and-retry: two reservations with distinct IDs can both succeed, 0 seats left.
+- Without CAS guard: risk reporting both succeeded while 1 seat still remains.
 
-Nếu ban đầu chỉ 1 ghế, retry đúng **không thể làm cả hai thành công**, vì domain invariant quan trọng hơn retry.
+If only 1 seat exists initially, proper retries **cannot let both succeed**, because domain invariants override retries.
 
-### 18.4. Tự kiểm tra kiến thức
+### 18.4. Self-Check Knowledge Quiz
 
-1. **CAS nằm ở đâu?** Metadata Couchbase document.
-2. **`@Version` ánh xạ gì?** CAS token.
-3. **CAS là bộ đếm +1?** Không, token opaque.
-4. **Hai biến Java trỏ cùng object có là hai snapshots?** Không.
-5. **Vì sao A/B phải đọc trước khi có write?** Để cùng expected CAS.
-6. **`loaded.countDown` nên ở trước hay sau `findById`?** Sau khi đọc xong.
-7. **Hai CAS writes dựa cùng phiên bản có thể cùng thành công?** Không.
-8. **Test có được giả định writer A thắng?** Không.
-9. **Không retry, từ 10 units có hai yêu cầu, cuối cùng còn?** 9 nếu một success.
-10. **Có retry hợp lệ cho hai yêu cầu, cuối cùng còn?** 8.
-11. **Từ 1 unit, loser retry thì sao?** Domain hết hàng/ghế.
-12. **Retry cùng stale entity có sửa CAS không?** Không.
-13. **SDK option nào cho conditional replace?** `ReplaceOptions.cas(expectedCas)`.
-14. **SDK CAS exception thường là gì?** `CasMismatchException`.
-15. **Spring exception là gì?** `OptimisticLockingFailureException` hoặc subclass phù hợp.
-16. **CAS có commit cùng lúc hai documents không?** Không.
-17. **TTL làm key biến mất có luôn ném CAS mismatch không?** Không.
-18. **SDK upsert không có CAS có được `@Version` tự bảo vệ không?** Không.
-19. **Reactive publisher không subscribe có chạy KV I/O không?** Không nên giả định.
-20. **CAS có tự giải quyết duplicate request IDs không?** Không.
+1. **Where does CAS live?** Couchbase document metadata.
+2. **What does `@Version` map to?** The CAS token.
+3. **Is CAS a +1 counter?** No, it is an opaque token.
+4. **Are two Java variables pointing to the same object two snapshots?** No.
+5. **Why must A and B both read before any write?** So they share the same expected CAS.
+6. **Should `loaded.countDown` run before or after `findById`?** After reading completes.
+7. **Can two CAS writes from the same version both succeed?** No.
+8. **Can a test assume writer A always wins?** No.
+9. **Without retry, starting from 10 units with two requests, how many remain?** 9 when one succeeds.
+10. **With valid retry for two requests, how many remain?** 8.
+11. **Starting from 1 unit, what happens when the loser retries?** Domain out-of-stock/sold-out error.
+12. **Does retrying the exact same stale entity fix CAS?** No.
+13. **Which SDK option enables conditional replace?** `ReplaceOptions.cas(expectedCas)`.
+14. **What is the usual SDK CAS exception?** `CasMismatchException`.
+15. **What is the Spring exception?** `OptimisticLockingFailureException` or an appropriate subclass.
+16. **Does CAS commit two documents atomically together?** No.
+17. **Does TTL expiration always throw CAS mismatch?** No.
+18. **Does an SDK `upsert` without CAS get protected automatically by `@Version`?** No.
+19. **Does an unsubscribed reactive publisher run KV I/O?** Never assume so.
+20. **Does CAS automatically deduplicate replayed request IDs?** No.
 
-## 19. Checklist trước khi kết luận CAS đã được kiểm thử
+## 19. Checklist Before Concluding CAS Is Tested
 
-- [ ] Test dùng Couchbase Server thật, không chỉ Mockito.
-- [ ] Bucket/scope/collection đúng entity và KV ready.
-- [ ] Entity có `@Id` và `@Version` mapping chính xác.
-- [ ] Không tự gán/tăng CAS; để Server cấp token.
-- [ ] Seed bằng key UUID riêng, read lại để nhận CAS thật.
-- [ ] Đọc hai snapshots độc lập **trước khi write**.
-- [ ] Assert hai snapshots có cùng CAS ban đầu.
-- [ ] Test stale writer ném optimistic locking exception.
-- [ ] Kiểm tra state cuối để phát hiện lost update.
-- [ ] SDK test có `ReplaceOptions.cas` và `CasMismatchException`.
-- [ ] Concurrency test dùng CountDownLatch sau read/trước save.
-- [ ] Futures và barrier có timeout; cleanup sau khi workers kết thúc.
-- [ ] Không giả định A/B thắng cố định.
-- [ ] Assert đúng một save thành công và một CAS conflict khi không retry.
-- [ ] Retry phải reload state và recompute action, có giới hạn attempts.
-- [ ] Test domain invariant khi hàng/ghế cạn.
-- [ ] Có idempotency policy riêng khi một requestId gửi lại.
-- [ ] Phân biệt optimistic conflict với ambiguous mutation timeout.
-- [ ] Kiểm tra đường SDK/template/SQL++/sub-document không bypass CAS guard.
-- [ ] Không suy multi-document transaction hay failover từ CAS test.
-- [ ] Reactive test và cleanup phải subscribe.
-- [ ] Không dùng sleep cố định để tạo race.
-- [ ] CI phải báo rõ hạ tầng thiếu, không biến skipped test thành PASS.
-- [ ] Có metrics conflict/retry/exhaustion và log an toàn.
-- [ ] Content QA học thuật được thực hiện ở bước riêng, không đồng nhất với ghi file.
+- [ ] Tests run against real Couchbase Server, not Mockito alone.
+- [ ] Bucket/scope/collection match the entity and are KV-ready.
+- [ ] Entity has accurate `@Id` and `@Version` mappings.
+- [ ] Never assign or increment CAS manually; let Server issue tokens.
+- [ ] Seed with an isolated UUID key and reload to obtain real CAS.
+- [ ] Read two independent snapshots **before writing**.
+- [ ] Assert both snapshots start with the same initial CAS.
+- [ ] Verify the stale writer throws an optimistic locking exception.
+- [ ] Inspect final server state to catch lost updates.
+- [ ] Include an SDK test with `ReplaceOptions.cas` and `CasMismatchException`.
+- [ ] Use `CountDownLatch` after reads and before saves in concurrency tests.
+- [ ] Apply timeouts to futures and barriers; clean up after workers finish.
+- [ ] Never assume A or B always wins.
+- [ ] Assert exactly one successful save and one CAS conflict without retry.
+- [ ] Retries reload state and recompute actions with a bounded attempt limit.
+- [ ] Test domain invariants when stock/seats run out.
+- [ ] Maintain a dedicated idempotency policy when a `requestId` is replayed.
+- [ ] Distinguish optimistic conflicts from ambiguous mutation timeouts.
+- [ ] Verify SDK/template/SQL++/sub-document paths do not bypass CAS guards.
+- [ ] Do not infer multi-document transactions or failover from CAS tests.
+- [ ] Ensure reactive tests and cleanup subscribe.
+- [ ] Never use fixed sleeps to manufacture races.
+- [ ] CI reports missing infrastructure clearly instead of turning skipped tests into PASS.
+- [ ] Expose conflict/retry/exhaustion metrics and safe logs.
+- [ ] Perform academic content QA as a separate step from file authoring.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Id`, `@Version`, CAS metadata.
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): CRUD và optimistic locking.
-- [Spring Data Couchbase — CouchbaseTemplate](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): template API và mapping.
-- [Couchbase Java SDK — Concurrent Document Mutations](https://docs.couchbase.com/java-sdk/current/howtos/concurrent-document-mutations.html): CAS và conditional replace.
-- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): read, replace/upsert và CAS errors.
-- [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): mutateIn và CAS options.
-- [Couchbase Java SDK — Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): multi-document transaction và retry.
-- [Testcontainers Java — Couchbase Module](https://java.testcontainers.org/modules/databases/couchbase/): CouchbaseContainer và BucketDefinition.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): CRUD and optimistic locking.
+- [Spring Data Couchbase — CouchbaseTemplate](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): template API and mapping.
+- [Couchbase Java SDK — Concurrent Document Mutations](https://docs.couchbase.com/java-sdk/current/howtos/concurrent-document-mutations.html): CAS and conditional replace.
+- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): read, replace/upsert, and CAS errors.
+- [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): `mutateIn` and CAS options.
+- [Couchbase Java SDK — Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): multi-document transactions and retries.
+- [Testcontainers Java — Couchbase Module](https://java.testcontainers.org/modules/databases/couchbase/): `CouchbaseContainer` and `BucketDefinition`.
 - [Testcontainers Java — JUnit Jupiter](https://java.testcontainers.org/test_framework_integration/junit_5/): container lifecycle.
-- [Spring Boot — Testcontainers Support](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): ServiceConnection, CouchbaseConnectionDetails.
-- [Spring Boot — Data Couchbase Tests](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): DataCouchbaseTest.
-- [Project Reactor — StepVerifier](https://projectreactor.io/docs/test/release/reference/): reactive assertions và error signals.
-
-
-
+- [Spring Boot — Testcontainers Support](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `ServiceConnection`, `CouchbaseConnectionDetails`.
+- [Spring Boot — Data Couchbase Tests](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): `DataCouchbaseTest`.
+- [Project Reactor — StepVerifier](https://projectreactor.io/docs/test/release/reference/): reactive assertions and error signals.

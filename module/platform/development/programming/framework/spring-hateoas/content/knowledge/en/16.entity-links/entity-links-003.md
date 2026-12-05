@@ -1,19 +1,19 @@
 # Collection resource link
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể giải thích collection resource trong REST hypermedia, tạo liên kết đến collection bằng `EntityLinks` của Spring HATEOAS, phân biệt link collection với link item, cấu hình controller để thư viện nhận diện loại tài nguyên và kiểm thử các relation trong response HAL.
+After this lesson, you will be able to explain collection resources in hypermedia REST, create links to collections using Spring HATEOAS's `EntityLinks`, distinguish collection links from item links, configure controllers so the library recognizes resource types, and test relations in HAL responses.
 
-## 1. Collection resource là gì?
+## 1. What is a collection resource?
 
-Một collection resource đại diện cho tập hợp các tài nguyên cùng loại. Ví dụ, `/orders` là điểm truy cập collection đơn hàng, còn `/orders/42` là tài nguyên đơn hàng có định danh 42.
+A collection resource represents a set of resources of the same type. For example, `/orders` is the entry point to the order collection, while `/orders/42` is the order resource with identifier 42.
 
-Hai URI này có vai trò khác nhau:
+These two URIs serve different roles:
 
-- **Collection resource:** cho phép client duyệt hoặc tìm kiếm tập hợp đơn hàng.
-- **Item resource:** cho phép client truy cập một đơn hàng cụ thể.
+- **Collection resource:** allows clients to browse or search the set of orders.
+- **Item resource:** allows clients to access a specific order.
 
-Một response HAL của item có thể chứa link đến collection:
+A HAL response for an item may include a link to the collection:
 
 ```json
 {
@@ -30,9 +30,9 @@ Một response HAL của item có thể chứa link đến collection:
 }
 ```
 
-Relation `self` trỏ đến đơn hàng hiện tại; relation `collection` dẫn đến tập hợp chứa đơn hàng. Client có thể quay lại danh sách thông qua link collection mà không cần tự ghép URL từ ID hoặc tên endpoint.
+The `self` relation points to the current order; the `collection` relation leads to the collection containing the order. Clients can navigate back to the list via the collection link without constructing URLs from IDs or endpoint names.
 
-Collection link cũng có thể xuất hiện trên chính representation của collection:
+A collection link can also appear on the representation of the collection itself:
 
 ```json
 {
@@ -56,20 +56,20 @@ Collection link cũng có thể xuất hiện trên chính representation của 
 }
 ```
 
-Trong response này, `_links.self` ở cấp ngoài là self link của collection. `_links.self` bên trong từng phần tử là self link của item. Không nên nhầm hai cấp liên kết này.
+In this response, `_links.self` at the outer level is the collection's self link. `_links.self` inside each element is the item's self link. Do not confuse these two link levels.
 
-## 2. EntityLinks trong Spring HATEOAS
+## 2. EntityLinks in Spring HATEOAS
 
-Spring HATEOAS cung cấp abstraction `EntityLinks` để tạo link đến collection resource hoặc item resource dựa trên loại tài nguyên. Thay vì tham chiếu trực tiếp một phương thức controller ở mỗi nơi, assembler có thể yêu cầu link theo class của domain resource.
+Spring HATEOAS provides the `EntityLinks` abstraction to build links to collection resources or item resources based on resource type. Instead of referencing a controller method directly in every place, an assembler can request a link by the domain resource class.
 
-Hai phương thức thường dùng:
+Two commonly used methods:
 
-| Phương thức | Mục đích |
+| Method | Purpose |
 |---|---|
-| `linkToCollectionResource(Order.class)` | Tạo link đến collection của đơn hàng |
-| `linkToItemResource(Order.class, id)` | Tạo link đến một đơn hàng theo định danh |
+| `linkToCollectionResource(Order.class)` | Creates a link to the orders collection |
+| `linkToItemResource(Order.class, id)` | Creates a link to an order by identifier |
 
-Ví dụ:
+Example:
 
 ```java
 Link orders = entityLinks
@@ -81,15 +81,15 @@ Link order = entityLinks
         .withSelfRel();
 ```
 
-`EntityLinks` tách quy tắc tạo link khỏi cách controller được tổ chức. Nếu mapping của collection thay đổi, implementation có thể tạo link theo mapping đã cấu hình thay vì buộc từng assembler giữ chuỗi URL.
+`EntityLinks` decouples link creation rules from how controllers are organized. If the collection mapping changes, the implementation can build links from the configured mapping instead of forcing every assembler to hold URL strings.
 
-Lưu ý tên `EntityLinks` ở đây là API của Spring HATEOAS. Nó không phải một collection trong JPA hay một quan hệ entity của Spring Data.
+Note that the name `EntityLinks` here is a Spring HATEOAS API. It is not a JPA collection or a Spring Data entity relationship.
 
-## 3. Khai báo controller bằng @ExposesResourceFor
+## 3. Declaring controllers with @ExposesResourceFor
 
-Để implementation dựa trên controller biết controller nào công bố một loại tài nguyên, hãy đánh dấu controller bằng `@ExposesResourceFor`.
+So that the controller-based implementation knows which controller exposes a given resource type, annotate the controller with `@ExposesResourceFor`.
 
-Ví dụ:
+Example:
 
 ```java
 @RestController
@@ -119,9 +119,9 @@ public class OrderController {
 }
 ```
 
-Annotation `@ExposesResourceFor(Order.class)` khai báo rằng controller này cung cấp endpoint cho tài nguyên `Order`. Mapping `/orders` ở cấp lớp kết hợp với mapping phương thức để xác định các đường dẫn collection và item.
+The `@ExposesResourceFor(Order.class)` annotation declares that this controller provides endpoints for the `Order` resource. The class-level `/orders` mapping combines with method mappings to determine the collection and item paths.
 
-Các import chính:
+Key imports:
 
 ```java
 import java.util.UUID;
@@ -135,11 +135,11 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 ```
 
-Ứng dụng cần bật hạ tầng Spring HATEOAS để có implementation `EntityLinks` phù hợp. Trong ứng dụng Spring Boot sử dụng starter HATEOAS, các thành phần hypermedia thường được auto-configure. Với cấu hình Spring thủ công, hãy bảo đảm implementation dựa trên controller được đăng ký và có thể phát hiện các controller đã khai báo `@ExposesResourceFor`.
+The application must enable Spring HATEOAS infrastructure to have an appropriate `EntityLinks` implementation. In a Spring Boot application using the HATEOAS starter, hypermedia components are typically auto-configured. With manual Spring configuration, ensure the controller-based implementation is registered and can discover controllers annotated with `@ExposesResourceFor`.
 
-## 4. Inject EntityLinks vào assembler
+## 4. Injecting EntityLinks into an assembler
 
-Assembler là nơi thích hợp để tập trung cách tạo representation và các liên kết của tài nguyên. Có thể inject `EntityLinks` vào assembler qua constructor:
+An assembler is the right place to centralize how representations and resource links are built. You can inject `EntityLinks` into an assembler via its constructor:
 
 ```java
 @Component
@@ -167,7 +167,7 @@ public class OrderModelAssembler
 }
 ```
 
-Các import liên quan:
+Related imports:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -177,16 +177,16 @@ import org.springframework.hateoas.server.EntityLinks;
 import org.springframework.hateoas.server.RepresentationModelAssembler;
 ```
 
-Khi assembler chuyển một đơn hàng thành `EntityModel`, nó tạo hai link:
+When the assembler converts an order into an `EntityModel`, it creates two links:
 
-1. `linkToItemResource(...)` tạo href đến đúng đơn hàng và được gắn relation `self`.
-2. `linkToCollectionResource(...)` tạo href đến collection và được gắn relation `collection`.
+1. `linkToItemResource(...)` generates the href to the specific order and attaches the `self` relation.
+2. `linkToCollectionResource(...)` generates the href to the collection and attaches the `collection` relation.
 
-Controller chỉ cần gọi assembler. Điều này giữ logic tạo link tập trung và tránh lặp mapping trong nhiều endpoint.
+The controller only needs to call the assembler. This keeps link creation logic centralized and avoids duplicating mappings across multiple endpoints.
 
-## 5. Thêm self link cho collection resource
+## 5. Adding a self link for the collection resource
 
-Khi trả về danh sách, collection representation cũng cần self link ở cấp ngoài. Có thể dùng chính `EntityLinks`:
+When returning a list, the collection representation also needs a self link at the outer level. You can use `EntityLinks` itself:
 
 ```java
 @GetMapping
@@ -202,9 +202,9 @@ public CollectionModel<EntityModel<Order>> getOrders() {
 }
 ```
 
-Trong trường hợp này, `EntityLinks` được inject vào controller hoặc một thành phần tạo collection model. Nếu muốn controller gọn hơn, hãy chuyển phần tạo collection representation vào một assembler chuyên trách.
+In this case, `EntityLinks` is injected into the controller or a component that builds the collection model. If you want a leaner controller, move building the collection representation into a dedicated assembler.
 
-Kết quả HAL có cấu trúc minh họa:
+Sample HAL output structure:
 
 ```json
 {
@@ -231,13 +231,13 @@ Kết quả HAL có cấu trúc minh họa:
 }
 ```
 
-Ở đây, link `collection` trong từng item cho phép quay về tập hợp. Link `self` cấp ngoài xác định URI của collection response hiện tại. Nếu API hỗ trợ lọc hoặc phân trang, self link của collection cần phản ánh đúng request hiện tại, bao gồm query parameter liên quan.
+Here, the `collection` link inside each item lets clients return to the collection. The outer `self` link identifies the URI of the current collection response. If the API supports filtering or pagination, the collection's self link should reflect the current request, including relevant query parameters.
 
-## 6. Collection link và link phân trang
+## 6. Collection links and pagination links
 
-Collection resource không nhất thiết là một danh sách không phân trang. Với kết quả phân trang, Spring HATEOAS có thể biểu diễn collection dưới dạng `PagedModel` và tạo link điều hướng như `first`, `prev`, `next`, `last`.
+A collection resource does not have to be an unpaginated list. For paginated results, Spring HATEOAS can represent the collection as a `PagedModel` and generate navigation links such as `first`, `prev`, `next`, and `last`.
 
-Ví dụ response rút gọn:
+Abbreviated response example:
 
 ```json
 {
@@ -267,31 +267,31 @@ Ví dụ response rút gọn:
 }
 ```
 
-`collection` thường chỉ collection resource, còn `self` của một response phân trang chỉ URI của trang hiện tại. Link `next` và `prev` cho phép client đi qua các trang. Các link này cần giữ lại tiêu chí lọc và sắp xếp để client không vô tình mất ngữ cảnh tìm kiếm khi chuyển trang.
+`collection` typically points to the collection resource, whereas `self` on a paginated response points to the URI of the current page. `next` and `prev` links allow clients to step through pages. These links should preserve filtering and sorting criteria so clients do not accidentally lose search context when changing pages.
 
-Nếu dùng Spring Data, `PagedResourcesAssembler` có thể chuyển `Page<T>` thành `PagedModel` và tạo metadata trang. `EntityLinks` vẫn hữu ích để tạo link collection hoặc item trong các representation không được assembler phân trang tự động tạo ra.
+If using Spring Data, `PagedResourcesAssembler` can convert a `Page<T>` into a `PagedModel` and generate page metadata. `EntityLinks` remains useful for creating collection or item links in representations not automatically generated by the pagination assembler.
 
-## 7. Khi nào dùng EntityLinks và khi nào dùng linkTo(methodOn)?
+## 7. When to use EntityLinks vs. linkTo(methodOn)?
 
-Hai cách tạo link có mục tiêu gần nhau nhưng phù hợp với các trường hợp khác nhau:
+Both link-building approaches have similar goals but fit different situations:
 
-| Cách tạo link | Phù hợp khi |
+| Link-building approach | Best suited when |
 |---|---|
-| `EntityLinks` | Muốn tạo link collection/item dựa trên loại tài nguyên đã được controller công bố |
-| `linkTo(methodOn(...))` | Muốn tham chiếu một phương thức controller cụ thể, gồm tham số và mapping cụ thể |
-| `Link.of(...)` | Đích URI là giá trị tường minh, ví dụ link đến tài liệu hoặc hệ thống bên ngoài |
+| `EntityLinks` | You want to build collection/item links based on a resource type exposed by a controller |
+| `linkTo(methodOn(...))` | You want to reference a specific controller method, including specific parameters and mappings |
+| `Link.of(...)` | The target URI is an explicit value, such as a link to documentation or an external system |
 
-Dùng `EntityLinks` khi assembler chỉ cần biết loại tài nguyên và định danh của nó. Cách này giảm phụ thuộc vào tên controller và phương thức.
+Use `EntityLinks` when an assembler only needs to know the resource type and its identifier. This reduces dependency on controller names and methods.
 
-Dùng `linkTo(methodOn(...))` khi link trỏ đến một thao tác hoặc mapping cụ thể, chẳng hạn endpoint tìm kiếm có query parameter, endpoint cập nhật hoặc endpoint không tuân theo quy ước collection/item thông thường.
+Use `linkTo(methodOn(...))` when a link points to a specific operation or mapping, such as a search endpoint with query parameters, an update endpoint, or an endpoint that does not follow standard collection/item conventions.
 
-Với URI ngoài ứng dụng, có thể dùng `Link.of(...)` hoặc lấy URI từ cấu hình. Không nên dùng `EntityLinks` để tạo link đến endpoint mà controller của ứng dụng không quản lý.
+For external URIs outside the application, you can use `Link.of(...)` or retrieve the URI from configuration. Do not use `EntityLinks` to create links to endpoints not managed by your application's controllers.
 
-## 8. Kiểm thử collection resource link
+## 8. Testing collection resource links
 
-Kiểm thử nên xác nhận relation và href được công bố đúng trong response HAL.
+Tests should verify that relations and hrefs are properly exposed in the HAL response.
 
-Với endpoint item:
+For the item endpoint:
 
 ```java
 mockMvc.perform(get("/orders/{id}", orderId)
@@ -304,7 +304,7 @@ mockMvc.perform(get("/orders/{id}", orderId)
             .value(org.hamcrest.Matchers.endsWith("/orders")));
 ```
 
-Với endpoint collection:
+For the collection endpoint:
 
 ```java
 mockMvc.perform(get("/orders")
@@ -316,41 +316,40 @@ mockMvc.perform(get("/orders")
             .exists());
 ```
 
-Nên kiểm tra thêm:
+Additional checks to include:
 
-1. Collection rỗng vẫn có self link cấp collection.
-2. Item có self link trỏ đúng ID.
-3. Relation `collection` của item trỏ đến collection đúng.
-4. Mapping collection thay đổi thì link do EntityLinks tạo ra cũng thay đổi tương ứng.
-5. Khi collection có phân trang hoặc bộ lọc, self link giữ đúng query parameter hiện tại.
+1. An empty collection still has a collection-level self link.
+2. An item has a self link pointing to the right ID.
+3. The item's `collection` relation points to the right collection.
+4. When the collection mapping changes, links produced by EntityLinks change accordingly.
+5. When the collection is paginated or filtered, the self link preserves current query parameters.
 
-Các kiểm thử này bảo vệ cấu trúc hypermedia mà client sử dụng. Không nên chỉ xác nhận JSON có thuộc tính `_links`; cần kiểm tra relation và đích thực tế.
+These tests protect the hypermedia structure that clients rely on. Do not merely assert that the JSON has a `_links` property; verify the actual relations and targets.
 
-## 9. Lỗi thường gặp
+## 9. Common pitfalls
 
-**Quên khai báo loại tài nguyên trên controller.** Nếu implementation dựa trên controller không biết controller nào công bố `Order`, việc tạo link theo `Order.class` có thể không tìm được mapping. Hãy khai báo `@ExposesResourceFor(Order.class)` và bảo đảm hạ tầng EntityLinks được cấu hình.
+**Forgetting to declare the resource type on the controller.** If the controller-based implementation does not know which controller exposes `Order`, building links by `Order.class` may fail to locate the mapping. Declare `@ExposesResourceFor(Order.class)` and ensure the EntityLinks infrastructure is configured.
 
-**Nhầm collection link với self link của item.** `linkToCollectionResource(Order.class)` trỏ đến danh sách; `linkToItemResource(Order.class, id)` trỏ đến một đơn hàng. Chọn phương thức theo đúng cấp tài nguyên.
+**Confusing a collection link with an item self link.** `linkToCollectionResource(Order.class)` points to the list; `linkToItemResource(Order.class, id)` points to a single order. Choose the method matching the resource level.
 
-**Chỉ thêm self link cho từng item.** Collection response vẫn cần self link riêng ở cấp ngoài nếu hợp đồng API yêu cầu client có thể truy cập lại collection.
+**Only adding a self link to each item.** A collection response still needs its own self link at the outer level if the API contract requires clients to re-access the collection.
 
-**Hard-code đường dẫn collection.** Chuỗi `"/orders"` có thể lệch khi controller mapping đổi hoặc ứng dụng có context path. Dùng EntityLinks khi đường dẫn thuộc controller được khai báo.
+**Hardcoding the collection path.** The string `"/orders"` can drift when controller mappings change or when the application has a context path. Use EntityLinks when the path belongs to a declared controller.
 
-**Dùng EntityLinks cho endpoint hành động bất kỳ.** EntityLinks tập trung vào collection và item resource. Với endpoint như `/orders/{id}/cancellations`, dùng link builder tham chiếu phương thức controller hoặc affordance phù hợp.
+**Using EntityLinks for arbitrary action endpoints.** EntityLinks focuses on collection and item resources. For endpoints like `/orders/{id}/cancellations`, use a link builder referencing the controller method or an appropriate affordance.
 
-**Không kiểm tra query của collection.** Với collection lọc hoặc phân trang, link self cần phản ánh đúng request hiện tại. Link đến collection gốc không nhất thiết tương đương link đến trang hoặc kết quả lọc hiện tại.
+**Ignoring collection query parameters.** For filtered or paginated collections, the self link should reflect the current request. A link to the root collection is not necessarily equivalent to a link to the current page or filtered result.
 
-## 10. Nguyên tắc thiết kế
+## 10. Design principles
 
-- Khai báo rõ controller công bố loại tài nguyên nào bằng `@ExposesResourceFor`.
-- Dùng `linkToCollectionResource` cho collection và `linkToItemResource` cho từng item.
-- Tập trung tạo link trong assembler để response nhất quán.
-- Giữ riêng self link của collection và self link của từng phần tử.
-- Dùng `PagedModel` và `PagedResourcesAssembler` khi collection có phân trang.
-- Dùng `linkTo(methodOn(...))` cho endpoint hoặc hành động cụ thể ngoài quy ước collection/item.
-- Kiểm thử relation và href như một phần của hợp đồng API.
+- Explicitly declare which resource type a controller exposes using `@ExposesResourceFor`.
+- Use `linkToCollectionResource` for collections and `linkToItemResource` for individual items.
+- Centralize link creation in assemblers so responses stay consistent.
+- Keep the collection's self link separate from each element's self link.
+- Use `PagedModel` and `PagedResourcesAssembler` when collections are paginated.
+- Use `linkTo(methodOn(...))` for specific endpoints or actions outside collection/item conventions.
+- Test relations and hrefs as part of the API contract.
 
-## Kết luận
+## Conclusion
 
-`EntityLinks` giúp Spring HATEOAS tạo link đến collection resource và item resource theo loại tài nguyên mà controller công bố. Đánh dấu controller bằng `@ExposesResourceFor`, inject `EntityLinks` vào assembler và sử dụng `linkToCollectionResource` hoặc `linkToItemResource` để tránh lặp URL trong mã nguồn. Khi trả collection, hãy phân biệt self link của tập hợp với self link của từng item; khi kiểm thử, xác nhận cả relation và href thực tế mà client sẽ theo.
-
+`EntityLinks` enables Spring HATEOAS to generate links to collection resources and item resources based on the resource type exposed by a controller. Annotate controllers with `@ExposesResourceFor`, inject `EntityLinks` into assemblers, and use `linkToCollectionResource` or `linkToItemResource` to avoid repeating URLs in code. When returning a collection, distinguish the collection's self link from each item's self link; when testing, verify both the relations and the actual hrefs that clients will follow.

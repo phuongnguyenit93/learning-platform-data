@@ -1,48 +1,48 @@
-# Cấu hình kết nối động cho Spring Boot test với Spring Data LDAP
+# Dynamic Connection Configuration for Spring Boot Tests with Spring Data LDAP
 
-## 1. Bài toán: địa chỉ LDAP thay đổi sau khi môi trường kiểm thử khởi động
+## 1. Problem: The LDAP Address Changes After the Test Environment Starts
 
-Trong ứng dụng **Spring Data LDAP**, repository và `LdapTemplate` truy cập directory thông qua `ContextSource` do Spring LDAP/JNDI quản lý. Directory lưu entry theo **Distinguished Name (DN)**, `objectClass` và schema; truy vấn cần đúng base DN, LDAP filter, quyền bind và địa chỉ máy chủ.
+In a **Spring Data LDAP** application, repositories and `LdapTemplate` access the directory through a `ContextSource` managed by Spring LDAP/JNDI. The directory stores entries by **Distinguished Name (DN)**, `objectClass`, and schema; queries require the proper base DN, LDAP filter, bind permissions, and server address.
 
-Khi chạy kiểm thử tích hợp, LDAP server có thể được tạo ngay lúc chạy test:
+When running integration tests, the LDAP server may be spun up dynamically at test time:
 
-- **Embedded LDAP** nằm trong tiến trình test, có cổng được cấp tự động.
-- **LDAP container** chạy qua Testcontainers, có cổng 389/636 *bên trong container* nhưng **host và cổng bên ngoài thay đổi** theo máy chạy hoặc job CI.
-- **Directory dùng riêng cho một job** được tạo bằng hạ tầng test, cung cấp URL và tài khoản bind khi khởi tạo xong.
+- **Embedded LDAP** runs inside the test process with an automatically assigned port.
+- **LDAP container** runs via Testcontainers, using port 389/636 *inside the container* while the **external host and port vary** by runner machine or CI job.
+- **Job-dedicated directory** provisioned by test infrastructure provides its URL and bind credentials once created.
 
-Nếu ghi cố định `spring.ldap.urls=ldap://localhost:389` trong `application-test.yml`, test có thể hoạt động trên laptop nhưng thất bại trong CI vì port host không phải 389, Docker daemon chạy qua môi trường khác hoặc server chưa sẵn sàng. Tệ hơn, cấu hình test bị lẫn với profile production có thể khiến thao tác `save`/`delete` nhắm sai directory.
+If you hardcode `spring.ldap.urls=ldap://localhost:389` in `application-test.yml`, tests may pass on a laptop yet fail in CI because the host port is not 389, the Docker daemon runs on another host, or the server is not ready yet. Worse, mixing test config with production profiles can send `save`/`delete` operations to the wrong directory.
 
-**Cấu hình kết nối động** là kỹ thuật chuyển thông tin LDAP *đã biết khi môi trường test được tạo* thành các property Spring **trước khi `ApplicationContext` khởi tạo các bean kết nối**.
+**Dynamic connection configuration** is the technique of passing LDAP details *discovered once the test environment starts* into Spring properties **before the `ApplicationContext` initializes connection beans**.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-1. Phân biệt cấu hình tĩnh và cấu hình động của Spring Boot test.
-2. Áp dụng `@DynamicPropertySource` với `DynamicPropertyRegistry` để inject URL, base DN, bind DN và password của LDAP Testcontainers.
-3. Kiểm tra `ContextSource`/`LdapTemplate` thực sự trỏ vào directory thử nghiệm bằng smoke test.
-4. Phân biệt mô hình container với Spring Boot embedded LDAP.
-5. Xử lý lifecycle, cache `ApplicationContext`, quyền truy cập, TLS, dữ liệu fixture và các lỗi thường gặp.
+1. Distinguish static and dynamic Spring Boot test configuration.
+2. Apply `@DynamicPropertySource` with `DynamicPropertyRegistry` to inject the URL, base DN, bind DN, and password of an LDAP Testcontainer.
+3. Verify `ContextSource`/`LdapTemplate` actually points to the test directory with a smoke test.
+4. Contrast the container model with Spring Boot embedded LDAP.
+5. Handle lifecycle, `ApplicationContext` caching, permissions, TLS, fixture data, and common errors.
 
-> **Nguyên tắc an toàn:** Test phải hướng đến một directory riêng, có thể xóa hoặc tái tạo; không bao giờ thử CRUD bằng cấu hình kết nối LDAP production.
+> **Safety principle:** Tests must target a dedicated directory that can be wiped or recreated; never test CRUD using production LDAP connection settings.
 
-## 2. Bốn property xác định kết nối LDAP phía ứng dụng
+## 2. Four Properties Defining the Client-Side LDAP Connection
 
-Trong một dự án Spring Boot dùng cơ chế tự cấu hình Spring LDAP:
+In a Spring Boot project using Spring LDAP auto-configuration:
 
-| Property | Giá trị minh họa | Vai trò |
+| Property | Illustrative value | Role |
 | --- | --- | --- |
-| `spring.ldap.urls` | `ldap://127.0.0.1:49173` | Một hoặc nhiều endpoint của LDAP server |
-| `spring.ldap.base` | `dc=example,dc=org` | Base DN được client dùng khi phân giải DN tương đối |
-| `spring.ldap.username` | `cn=admin,dc=example,dc=org` | Bind DN/tài khoản kết nối |
-| `spring.ldap.password` | Secret của môi trường test | Credential dùng với bind identity |
+| `spring.ldap.urls` | `ldap://127.0.0.1:49173` | One or more LDAP server endpoints |
+| `spring.ldap.base` | `dc=example,dc=org` | Base DN used by the client when resolving relative DNs |
+| `spring.ldap.username` | `cn=admin,dc=example,dc=org` | Bind DN / connection account |
+| `spring.ldap.password` | Test environment secret | Credential for the bind identity |
 
-Cần tách biệt:
+Keep these separate:
 
-- **Endpoint** xác định kết nối mạng: host, port và `ldap://`/`ldaps://`.
-- **Server naming context** (ví dụ `dc=example,dc=org`) phải **tồn tại tại server**. Property `spring.ldap.base` không tạo entry hay suffix.
-- **Base DN của client** quyết định ý nghĩa của `ldapTemplate.search("ou=people", ...)` và DN `uid=alice,ou=people` khi `ContextSource` có base `dc=example,dc=org`.
-- **Bind identity** có thể xác thực thành công nhưng vẫn không có quyền search/read/modify, tùy ACL.
+- **Endpoint** specifies network connectivity: host, port, and `ldap://`/`ldaps://`.
+- **Server naming context** (e.g., `dc=example,dc=org`) must **already exist on the server**. `spring.ldap.base` does not create entries or suffixes.
+- **Client base DN** determines the meaning of `ldapTemplate.search("ou=people", ...)` and DN `uid=alice,ou=people` when `ContextSource` has base `dc=example,dc=org`.
+- **Bind identity** may authenticate successfully yet still lack search/read/modify permissions depending on ACLs.
 
-Ví dụ cây dữ liệu của server test:
+Example test server data tree:
 
 ~~~text
 dc=example,dc=org
@@ -56,11 +56,11 @@ dc=example,dc=org
     └── cn=reviewers
 ~~~
 
-Mỗi property cần được áp dụng **trước khi `LdapContextSource` hoặc bean repository sử dụng nó**. Đổi giá trị property sau khi bean đã tạo không tự cập nhật các kết nối/pool đang mở.
+Each property must take effect **before `LdapContextSource` or repository beans consume it**. Changing property values after beans are instantiated does not automatically update open connections/pools.
 
-## 3. Vì sao `@DynamicPropertySource` phù hợp với Testcontainers?
+## 3. Why Does `@DynamicPropertySource` Fit Testcontainers?
 
-`@DynamicPropertySource` là annotation thuộc **Spring TestContext Framework**. Nó đánh dấu một phương thức **`static`** nhận tham số `DynamicPropertyRegistry`. Phương thức này đăng ký các `Supplier` cung cấp property cho `Environment` của `ApplicationContext` dùng trong test.
+`@DynamicPropertySource` belongs to the **Spring TestContext Framework**. It marks a **`static`** method taking a `DynamicPropertyRegistry` parameter. This method registers `Supplier` instances supplying properties to the test `ApplicationContext`'s `Environment`.
 
 ~~~java
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -72,17 +72,17 @@ static void registerProperties(DynamicPropertyRegistry registry) {
 }
 ~~~
 
-Giá trị ở đây chỉ minh họa cú pháp. Với Testcontainers, `Supplier` sẽ **đọc host và mapped port từ container đang chạy**, không dùng số cổng cố định.
+The value here merely illustrates syntax. With Testcontainers, the `Supplier` **reads the host and mapped port from the running container**, never a fixed port number.
 
-Đặc điểm cần nhớ:
+Key characteristics to remember:
 
-- `@DynamicPropertySource` được Spring TestContext xử lý **trước khi tạo các bean cần property**.
-- Supplier thường được gọi khi property được **resolve**, không phải “chạy một lần để chép tĩnh tất cả biến” lúc compile test.
-- Các property đăng ký từ `@DynamicPropertySource` có **độ ưu tiên cao** trong TestContext, kể cả so với nhiều property đến từ `@TestPropertySource`, environment variables và file cấu hình. Nếu một giá trị “không đổi được” dù đã sửa YAML, hãy kiểm tra dynamic override.
-- Đăng ký ở lớp test hoặc lớp test base dùng chung; không thiết kế nó như một lời gọi setter diễn ra tùy ý trong mỗi phương thức `@Test`.
-- `DynamicPropertyRegistry.add(...)` nhận supplier; **không** sử dụng nó như một phương tiện thay đổi kết nối của bean đã khởi tạo sau khi test bắt đầu.
+- `@DynamicPropertySource` is processed by Spring TestContext **before creating beans that depend on the properties**.
+- Suppliers are typically evaluated when properties are **resolved**, rather than "run once to statically copy variables" at test compile time.
+- Properties registered via `@DynamicPropertySource` have **high precedence** in TestContext, overriding many properties from `@TestPropertySource`, environment variables, and config files. If a value "won't change" despite editing YAML, check for a dynamic override.
+- Declare it on the test class or a shared base test class; do not treat it as an arbitrary setter invoked inside each `@Test` method.
+- `DynamicPropertyRegistry.add(...)` accepts a supplier; **do not** use it as a way to switch connections on already-initialized beans after tests start.
 
-### Luồng khởi tạo
+### Initialization Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -102,11 +102,11 @@ sequenceDiagram
     App-->>JUnit: Test assertions
 ~~~
 
-Đây là sơ đồ trình tự logic, không phải cam kết từng callback có thứ tự y hệt ở mọi phiên bản framework. Điểm bất biến là **container phải sẵn sàng cho đến khi supplier được sử dụng**, và các thuộc tính phải được đăng ký trước lúc Spring dựng kết nối.
+This is a logical sequence diagram, not a guarantee of identical callback ordering across every framework version. The invariant is that **the container must be ready by the time the supplier is evaluated**, and properties must be registered before Spring builds connections.
 
-## 4. Dependency cho integration test với LDAP container
+## 4. Dependencies for LDAP Container Integration Tests
 
-Ví dụ Gradle Kotlin DSL, giả sử dự án dùng Spring Boot và Java 17+:
+Gradle Kotlin DSL example, assuming Spring Boot and Java 17+:
 
 ~~~kotlin
 dependencies {
@@ -118,29 +118,29 @@ dependencies {
 }
 ~~~
 
-Những dependency này có các vai trò khác nhau:
+These dependencies play distinct roles:
 
-- `spring-boot-starter-data-ldap`: Spring LDAP, Spring Data LDAP và auto-configuration tương thích.
+- `spring-boot-starter-data-ldap`: Spring LDAP, Spring Data LDAP, and compatible auto-configuration.
 - `spring-boot-starter-test`: Spring TestContext, JUnit Jupiter, AssertJ.
-- `testcontainers`: tạo/quản lý container test bằng Java.
-- `junit-jupiter` của Testcontainers: tích hợp `@Testcontainers`/`@Container` với vòng đời JUnit 5.
+- `testcontainers`: Java API for creating and managing test containers.
+- Testcontainers `junit-jupiter`: integrates `@Testcontainers`/`@Container` with the JUnit 5 lifecycle.
 
-Để tránh xung đột dependency, quản lý phiên bản Spring Boot, Spring Data LDAP và Testcontainers bằng BOM/dependency management tương thích của dự án. Tên dependency và API phải được đối chiếu với **phiên bản đang sử dụng**, không copy một version bất kỳ từ bài viết cũ.
+To avoid dependency conflicts, manage Spring Boot, Spring Data LDAP, and Testcontainers versions through your project's compatible BOM/dependency management. Verify dependency names and APIs against the **actual versions in use**, rather than copying arbitrary versions from older articles.
 
-Không đóng gói Testcontainers hoặc server test vào artifact ứng dụng production. Nếu dùng image LDAP từ registry bên ngoài, ghim **tag/digest đã được phê duyệt** và tuân thủ chính sách image vulnerability scanning của tổ chức.
+Never package Testcontainers or test servers into production application artifacts. If pulling LDAP images from external registries, pin **approved tags/digests** and follow your organization's image vulnerability scanning policy.
 
-## 5. Ví dụ hoàn chỉnh: `GenericContainer` + `@DynamicPropertySource`
+## 5. Complete Example: `GenericContainer` + `@DynamicPropertySource`
 
-### 5.1. Khởi động server LDAP với host/port động
+### 5.1. Starting the LDAP Server with Dynamic Host/Port
 
-Trong ví dụ này dùng image `osixia/openldap:1.5.0` để minh họa API Testcontainers. Image thuộc một nhánh cũ, vì vậy khi triển khai thực tế cần kiểm tra tình trạng bảo trì và thay bằng **image OpenLDAP được tổ chức phê duyệt**, có thông số bootstrap tương ứng.
+This example uses `osixia/openldap:1.5.0` to illustrate the Testcontainers API. That image belongs to an older line, so in real projects verify maintenance status and substitute an **organization-approved OpenLDAP image** with its corresponding bootstrap settings.
 
-Một số giả định dành riêng cho image minh họa:
+Assumptions specific to this illustrative image:
 
-- `LDAP_DOMAIN=example.org` tạo base `dc=example,dc=org`.
-- Bind admin minh họa: `cn=admin,dc=example,dc=org`.
-- Cổng LDAP nội bộ là `389`.
-- `LDAP_TLS=false` **chỉ dành cho mạng test cô lập** để tập trung vào cơ chế inject URL. Không sao chép cấu hình plaintext này vào production.
+- `LDAP_DOMAIN=example.org` creates base `dc=example,dc=org`.
+- Illustrative admin bind: `cn=admin,dc=example,dc=org`.
+- Internal LDAP port is `389`.
+- `LDAP_TLS=false` is **strictly for an isolated test network** to focus on URL injection mechanics. Never copy this plaintext setup into production.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -167,7 +167,7 @@ class DynamicLdapConnectionIT {
 
     private static final int LDAP_PORT = 389;
 
-    // Chỉ là credential của container throwaway.
+    // Throwaway container credential only.
     private static final String TEST_PASSWORD = "test-password-only";
 
     @Container
@@ -228,30 +228,30 @@ class DynamicLdapConnectionIT {
 }
 ~~~
 
-Đoạn test đọc attribute `dc` của **entry gốc** thông qua `LdapTemplate`; nó không chỉ kiểm tra port đã mở. Với `spring.ldap.base=dc=example,dc=org`, lookup với DN rỗng `""` nhắm tới chính entry base trong quy ước của `ContextSource`.
+The test reads the `dc` attribute of the **root entry** via `LdapTemplate`; it does not merely check that a port is open. With `spring.ldap.base=dc=example,dc=org`, looking up the empty DN `""` targets the base entry itself under `ContextSource` conventions.
 
-**Giải thích các điểm kết nối động:**
+**Dynamic connection details explained:**
 
-1. `withExposedPorts(389)` khai báo cổng **bên trong** container; host port được Testcontainers phân bổ ngẫu nhiên.
-2. `LDAP.getHost()` cho biết hostname mà JVM test cần dùng. Không giả định trong CI luôn là `localhost`.
-3. `LDAP.getMappedPort(389)` lấy cổng **host** tương ứng. Không dùng trực tiếp `389` hoặc một số cổng hardcode ở máy host.
-4. `@DynamicPropertySource` trả các giá trị động cho Spring Boot khi khởi tạo kết nối LDAP.
-5. `@Container static` có vòng đời thường là **một container cho mỗi test class** với JUnit extension, không phải một container mới cho mỗi phương thức.
-6. Phép lookup cuối cùng chứng minh URL, base DN, bind DN, mật khẩu, đường mạng và một thao tác LDAP cơ bản phối hợp thành công.
+1. `withExposedPorts(389)` declares the port **inside** the container; Testcontainers assigns the host port dynamically.
+2. `LDAP.getHost()` returns the hostname the test JVM must reach. Never assume CI is always `localhost`.
+3. `LDAP.getMappedPort(389)` retrieves the corresponding **host** port. Never hardcode `389` or a fixed host port.
+4. `@DynamicPropertySource` supplies dynamic values to Spring Boot when initializing the LDAP connection.
+5. `@Container static` typically lives for **one container per test class** under the JUnit extension, rather than a new container per test method.
+6. The final lookup proves that URL, base DN, bind DN, password, network path, and a basic LDAP operation work together.
 
-**Lưu ý readiness:** `Wait.forListeningPort()` chỉ xác nhận listener đã mở; chưa chắc quá trình bootstrap schema/entry đã xong. Nếu image mất thời gian import LDIF hoặc thiết lập tài khoản, bổ sung wait strategy phù hợp với image và kiểm thử bind/lookup có **retry giới hạn** để phân biệt server chưa sẵn sàng với lỗi cấu hình.
+**Readiness note:** `Wait.forListeningPort()` only confirms the listener is accepting connections; schema/entry bootstrap may not be done yet. If an image takes time importing LDIF or setting up accounts, add an image-appropriate wait strategy and a **bounded-retry** bind/lookup check to distinguish unready servers from configuration errors.
 
-### 5.2. Tại sao không gọi `LDAP.start()` trong `@DynamicPropertySource`?
+### 5.2. Why Not Call `LDAP.start()` Inside `@DynamicPropertySource`?
 
-Trong ví dụ đã có `@Container` và `@Testcontainers`, JUnit extension chịu trách nhiệm start/stop. Đặt `LDAP.start()` tùy tiện bên trong supplier gây tác dụng phụ khi Spring resolve property, làm khó kiểm soát vòng đời và lặp lại lỗi.
+In the example, `@Container` and `@Testcontainers` let the JUnit extension manage start/stop. Putting `LDAP.start()` arbitrarily inside a supplier triggers side effects during Spring property resolution, making lifecycle and failure reproduction hard to control.
 
-Nếu chủ động quản lý container bằng `static { LDAP.start(); }`, cần thiết kế cleanup, lifecycle và context cache riêng; **không đồng thời dựa vào hai cơ chế quản lý vòng đời** mà không hiểu hậu quả.
+If you manually manage container startup via `static { LDAP.start(); }`, design explicit cleanup, lifecycle, and context caching behavior; **do not mix two lifecycle mechanisms simultaneously** without understanding the consequences.
 
-Cũng không nên khởi tạo container trong mỗi lần gọi `registry.add`: lúc đó URL và port có thể thuộc một container khác với container mà test sẽ truy vấn.
+Likewise, never start a container inside every `registry.add` callback: the URL and port could end up belonging to a different container than the one tests query.
 
-### 5.3. Nếu muốn test bằng repository
+### 5.3. When Testing with a Repository
 
-Giả sử dự án có entity:
+Suppose the project defines an entity:
 
 ~~~java
 import javax.naming.Name;
@@ -305,7 +305,7 @@ public interface PersonRepository extends LdapRepository<PersonEntry> {
 }
 ~~~
 
-Một test có thể gọi:
+A test might call:
 
 ~~~java
 import javax.naming.ldap.LdapName;
@@ -316,13 +316,13 @@ var alice = repository.findById(
 assertThat(alice).isPresent();
 ~~~
 
-Đây là **đoạn sử dụng bên trong test method**, với `repository` là bean `PersonRepository` đã được inject. Nó **chỉ đúng khi** fixture đã khởi tạo `ou=people` và Alice trên container, đồng thời class/repository nằm trong phạm vi component scanning. Image OpenLDAP bootstrap chỉ từ `LDAP_DOMAIN` **không mặc định chứa Alice**. Không coi phép assert ở trên là một phần của smoke test tối thiểu nếu chưa seed dữ liệu.
+This is a **snippet used inside a test method** with `repository` injected as a `PersonRepository` bean. It **only passes when** a fixture has already created `ou=people` and Alice in the container, and the class/repository fall within component scanning. An OpenLDAP image bootstrapped solely with `LDAP_DOMAIN` **does not contain Alice by default**. Do not include this assertion in a minimal smoke test before data is seeded.
 
-## 6. Seed dữ liệu thử nghiệm sau khi kết nối đã đúng
+## 6. Seeding Test Data Once the Connection Works
 
-### 6.1. Mẫu LDIF cho entry con
+### 6.1. LDIF Sample for Child Entries
 
-Giả sử OpenLDAP image đã tạo `dc=example,dc=org`. Một file LDIF chỉ cần tạo **OU và các entry con**:
+Assuming the OpenLDAP image already created `dc=example,dc=org`, an LDIF file only needs to create the **OU and child entries**:
 
 ~~~ldif
 dn: ou=people,dc=example,dc=org
@@ -341,19 +341,19 @@ sn: Nguyen
 mail: alice@example.org
 ~~~
 
-Không import lại root `dc=example,dc=org` nếu image đã tạo entry đó, vì server thường trả `entryAlreadyExists`.
+Do not re-import root `dc=example,dc=org` if the image already created it, as the server typically returns `entryAlreadyExists`.
 
-Có thể chọn một trong các cơ chế:
+You can choose one of these mechanisms:
 
-- Copy LDIF vào **đường dẫn bootstrap do image tài liệu hóa**, trước khi container khởi động.
-- Gọi `ldapadd` trên container sau khi sẵn sàng, với DN/password chỉ dành cho test.
-- Seed qua `LdapTemplate.bind(...)` hoặc API phù hợp trong một bước setup riêng.
+- Copy LDIF into the **bootstrap path documented by the image** before container startup.
+- Invoke `ldapadd` on the container once ready, using test-only DN/password.
+- Seed via `LdapTemplate.bind(...)` or an equivalent API in an explicit setup step.
 
-**Đừng giả định mọi image LDAP dùng cùng thư mục bootstrap.** Khi đổi image từ OpenLDAP sang LLDAP hoặc server khác, đường dẫn, biến môi trường và schema có thể thay đổi.
+**Never assume every LDAP image uses the same bootstrap directory.** Switching from OpenLDAP to LLDAP or another server changes paths, environment variables, and schemas.
 
-### 6.2. Một phép round-trip nhỏ với `LdapTemplate`
+### 6.2. A Small Round-Trip Check with `LdapTemplate`
 
-Nếu muốn xác minh ứng dụng có thể tạo/read/delete entry trong directory **throwaway** của test, có thể dùng `LdapTemplate` trực tiếp. Ví dụ sau tạo **một OU test riêng** với tên ngẫu nhiên, rồi dọn trong `finally`:
+If you want to verify the app can create/read/delete entries in a **throwaway** test directory, you can use `LdapTemplate` directly. The example below creates a **dedicated test OU** with a random name, then cleans up in `finally`:
 
 ~~~java
 import java.util.UUID;
@@ -372,7 +372,7 @@ void createsAndReadsAnEntryInThrowawayDirectory() {
     attributes.put(objectClass);
     attributes.put("ou", "it-" + suffix);
 
-    // Dùng LDAP test account có quyền add và delete.
+    // Use a test LDAP account with add and delete permissions.
     ldapTemplate.bind(rdn, null, attributes);
 
     try {
@@ -388,15 +388,15 @@ void createsAndReadsAnEntryInThrowawayDirectory() {
 }
 ~~~
 
-Đây là ví dụ cần đặt **trong test class có trường `ldapTemplate` được inject**. Nó kiểm tra `ContextSource` dùng đúng directory và thao tác write. Chỉ thực hiện trong môi trường **cho phép xóa test entry**, không dùng trên directory dùng chung. Phải kiểm tra dữ liệu server sau cleanup nếu test thất bại giữa chừng; một `finally` cũng có thể gặp lỗi mạng trong lúc dọn.
+This snippet belongs **inside a test class with an injected `ldapTemplate` field**. It verifies that `ContextSource` targets the right directory and write operations work. Only run this in an environment **where deleting test entries is permitted**, never against a shared directory. Inspect server state after cleanup if a test fails midway; even a `finally` block can hit a network error during cleanup.
 
-Không lạm dụng `@Transactional` để giả định toàn bộ CRUD LDAP tự rollback như database. Các thao tác LDAP trên nhiều entry không có bảo đảm transaction chung nếu server/cơ chế transaction không hỗ trợ.
+Do not abuse `@Transactional` to assume all LDAP CRUD rolls back automatically like a relational database. LDAP operations across multiple entries do not share multi-entry transaction guarantees unless the server and transaction mechanism support them.
 
-## 7. Embedded LDAP: khi nào không cần `@DynamicPropertySource`?
+## 7. Embedded LDAP: When Is `@DynamicPropertySource` Unnecessary?
 
-Spring Boot có hỗ trợ một **embedded UnboundID LDAP server** cho kiểm thử, khi dependency và các property `spring.ldap.embedded.*` được cấu hình đúng. Trong phương án này, Spring Boot tự thiết lập URL/port cho `ContextSource` nội bộ; **thường không cần tự inject mapped port** bằng `@DynamicPropertySource` như khi dùng Testcontainers.
+Spring Boot supports an **embedded UnboundID LDAP server** for testing when the dependency and `spring.ldap.embedded.*` properties are properly configured. With this approach, Spring Boot automatically sets the URL/port for the internal `ContextSource`; **you normally do not inject the mapped port manually** via `@DynamicPropertySource` as you do with Testcontainers.
 
-Ví dụ test dependency:
+Example test dependency:
 
 ~~~kotlin
 dependencies {
@@ -404,7 +404,7 @@ dependencies {
 }
 ~~~
 
-Ví dụ `application-ldap-embedded.yml`:
+Example `application-ldap-embedded.yml`:
 
 ~~~yaml
 spring:
@@ -417,204 +417,204 @@ spring:
         enabled: true
 ~~~
 
-Cần phân biệt:
+Keep these distinct:
 
-| Property | Bên nào sử dụng? |
+| Property | Which side uses it? |
 | --- | --- |
-| `spring.ldap.embedded.base-dn` | Định nghĩa base/naming context của embedded server |
-| `spring.ldap.base` | Base DN của client kết nối tới embedded server |
-| `spring.ldap.embedded.ldif` | LDIF để seed dữ liệu kiểm thử |
-| `spring.ldap.embedded.port` | Chỉ định port server nhúng nếu có yêu cầu; có thể để framework chọn |
-| `spring.ldap.urls` | URL LDAP cho client bên ngoài; trong embedded test tránh ghi đè URL do Boot tự thiết lập |
+| `spring.ldap.embedded.base-dn` | Defines the embedded server's base/naming context |
+| `spring.ldap.base` | Client base DN connecting to the embedded server |
+| `spring.ldap.embedded.ldif` | LDIF used to seed test data |
+| `spring.ldap.embedded.port` | Fixes the embedded server port if required; otherwise let the framework choose |
+| `spring.ldap.urls` | LDAP URL for external clients; in embedded tests avoid overriding the Boot-configured URL |
 
-Nếu đặt một profile `ldap-embedded` và một profile `ldap-container`, **không bật cả hai cơ chế cùng lúc** trong một test nếu không hiểu cơ chế auto-configuration. Ví dụ, `spring.ldap.embedded.base-dn` còn sót từ config khác có thể làm Boot dựng server nhúng và ứng dụng trỏ nhầm endpoint dù `@DynamicPropertySource` cũng đã đăng ký URL.
+If you maintain both an `ldap-embedded` profile and an `ldap-container` profile, **do not enable both simultaneously** in one test without understanding auto-configuration mechanics. For instance, a leftover `spring.ldap.embedded.base-dn` from another config can cause Boot to launch an embedded server and route the app to the wrong endpoint even though `@DynamicPropertySource` registered a URL.
 
-Một lợi ích của embedded là test mapping DN, schema và filter nhanh mà không cần Docker. Nhưng embedded directory **không chứng minh** toàn bộ hành vi TLS, ACL hoặc controls của LDAP server production; những phần đó cần môi trường tương đương.
+One benefit of embedded LDAP is fast testing of DN mapping, schemas, and filters without Docker. However, an embedded directory **does not verify** all TLS, ACL, or control behaviors of a production LDAP server; those require an equivalent environment.
 
-## 8. Property precedence và cách tránh ghi đè cấu hình không mong muốn
+## 8. Property Precedence and Avoiding Unwanted Overrides
 
-Trong test Spring Boot, property có thể đến từ nhiều nguồn:
+In Spring Boot tests, properties can come from several sources:
 
-- `application.yml` và file theo profile như `application-ldap-container.yml`.
-- Environment variables, JVM system properties và command-line arguments.
+- `application.yml` and profile files such as `application-ldap-container.yml`.
+- Environment variables, JVM system properties, and command-line arguments.
 - `@TestPropertySource`, `@SpringBootTest(properties=...)`.
-- `@DynamicPropertySource` / cơ chế đăng ký property động được Spring Test hỗ trợ.
+- `@DynamicPropertySource` / dynamic property registration supported by Spring Test.
 
-Với LDAP container test, nên:
+For LDAP container tests, you should:
 
-1. Để **property động** (`spring.ldap.urls`, và credential được tạo khi provision nếu có) ở **một nơi duy nhất**.
-2. Để **property cố định theo test** (`base DN`, một số timeout không phụ thuộc container) ở profile hoặc dynamic registry theo hợp đồng.
-3. Không để profile test kế thừa giá trị LDAP production khi chưa có cơ chế bảo vệ.
-4. Kiểm tra trường hợp property dynamic bị ghi đè: `@DynamicPropertySource` có precedence cao, nên một giá trị YAML sửa sau đó có thể không tác dụng.
-5. Nếu có nhiều `ContextSource` hoặc bean tự tạo, xác minh bean thực sự đọc `spring.ldap.*`, thay vì các property custom khác.
+1. Keep **dynamic properties** (`spring.ldap.urls`, and provisioned credentials if any) in **one single place**.
+2. Keep **test-static properties** (`base DN`, container-independent timeouts) in a profile or consistently in the dynamic registry.
+3. Prevent test profiles from inheriting production LDAP values without guardrails.
+4. Watch for dynamic property overrides: `@DynamicPropertySource` has high precedence, so editing YAML afterward may appear to have no effect.
+5. If multiple `ContextSource` instances or custom beans exist, verify the beans actually read `spring.ldap.*` rather than custom properties.
 
-Ví dụ profile:
+Example profile:
 
 ~~~yaml
 # application-ldap-container.yml:
 spring:
   ldap:
     base: "dc=example,dc=org"
-# urls/username/password được cấp bởi @DynamicPropertySource.
+# urls/username/password are supplied by @DynamicPropertySource.
 ~~~
 
-Không cần tạo giá trị giả `spring.ldap.urls=ldap://localhost:389` trong profile nếu các test luôn dùng registry động. Cấu hình giả đôi khi che giấu việc `@DynamicPropertySource` không được tìm thấy.
+Do not put a dummy `spring.ldap.urls=ldap://localhost:389` in the profile if tests always use the dynamic registry. Dummy config sometimes masks cases where `@DynamicPropertySource` was never discovered.
 
-### Đừng lẫn `@DynamicPropertySource` với thay đổi bằng `System.setProperty`
+### Do Not Confuse `@DynamicPropertySource` with `System.setProperty`
 
 ~~~java
-// Không nên dùng cách này để cấu hình test container.
+// Do not use this pattern to configure test containers.
 System.setProperty("spring.ldap.urls", dynamicUrl);
 ~~~
 
-System properties là trạng thái **toàn tiến trình JVM**. Nếu nhiều test chạy song song hoặc context đã được tạo, chúng có thể dùng sai giá trị hoặc ảnh hưởng test khác. `@DynamicPropertySource` gắn property vào **Spring TestContext của bài test**, dễ kiểm soát hơn.
+System properties are **JVM-process-global state**. If multiple tests run in parallel or a context was already cached, they can read the wrong value or affect other tests. `@DynamicPropertySource` binds properties to **that test's Spring TestContext**, making isolation far cleaner.
 
-### `@ServiceConnection` có thay thế được không?
+### Can `@ServiceConnection` Replace It?
 
-Spring Boot có cơ chế `@ServiceConnection` cho **những service/container type được tích hợp ConnectionDetails tương ứng**. Tuy nhiên, **không mặc định** rằng một `GenericContainer` LDAP sẽ được Spring Boot nhận dạng và tự tạo LDAP connection details. Cần kiểm tra module, phiên bản và cơ chế factory thực tế.
+Spring Boot provides `@ServiceConnection` for **service/container types with built-in `ConnectionDetails` integration**. However, **do not assume** an arbitrary LDAP `GenericContainer` is recognized by Spring Boot to generate LDAP connection details automatically. Verify the actual module, version, and factory support.
 
-Với một LDAP image tùy chọn, `@DynamicPropertySource` vẫn là cách biểu diễn rõ nhất: ghi tường minh **URL, base DN, bind identity và password** mà ứng dụng mong muốn.
+With an arbitrary LDAP image, `@DynamicPropertySource` remains the clearest declaration: explicitly stating the **URL, base DN, bind identity, and password** the application expects.
 
-## 9. Vòng đời test và bộ nhớ đệm `ApplicationContext`
+## 9. Test Lifecycle and `ApplicationContext` Caching
 
-### 9.1. Container `static` và test context
+### 9.1. `static` Containers and Test Contexts
 
-Một `@Container static` thường khởi động trước các test method và dừng sau test class. Spring TestContext có thể **cache `ApplicationContext`** để tái sử dụng giữa các lớp test có cấu hình tương đương.
+A `static` `@Container` normally starts before test methods and stops after the test class. Spring TestContext may **cache `ApplicationContext`** to reuse across test classes with matching configurations.
 
-Hai vòng đời này **không đồng nhất**:
+These two lifecycles **are not identical**:
 
 ~~~text
 Class A
   LDAP container A -> hostPort 49173
-  Spring ApplicationContext -> ContextSource kết nối port 49173
+  Spring ApplicationContext -> ContextSource connects to port 49173
 
 Class B
   LDAP container B -> hostPort 49184
-  Nếu reuse ApplicationContext từ A không phù hợp:
-  ContextSource có thể vẫn nhắm port 49173 (container A đã dừng).
+  If ApplicationContext from A is reused improperly:
+  ContextSource may still target port 49173 (container A already stopped).
 ~~~
 
-Vì vậy, nếu nhiều lớp test cùng dùng static container khác nhau nhưng được Spring xem là cùng cấu hình context, có thể xảy ra lỗi ngẫu nhiên: class đầu chạy xanh, class sau nhận `Connection refused` hoặc đọc nhầm directory.
+Therefore, if multiple test classes declare separate static containers while Spring treats their context configuration as identical, intermittent errors appear: the first class passes, while the next hits `Connection refused` or reads the wrong directory.
 
-Cách xử lý:
+How to handle this:
 
-- **Chia sẻ một container trong vòng đời toàn bộ nhóm test có cùng cấu hình**, nếu đã có chiến lược seed/reset và quản lý lifecycle đáng tin cậy.
-- **Phân tách context rõ ràng** giữa các nhóm test dùng endpoint khác nhau.
-- Dùng `@DirtiesContext` khi test context cần được bỏ khỏi cache và tạo lại với property mới. Đây là biện pháp có chi phí khởi động lại; không dùng cho mọi test theo thói quen.
-- Không đặt các value động phụ thuộc container từng lớp vào một base class được kế thừa nếu Spring có thể cache context qua các lớp nhưng container đó đã thay đổi.
+- **Share one container across the lifecycle of a test group with matching config**, provided you have a reliable seed/reset strategy and lifecycle setup.
+- **Isolate contexts cleanly** between test groups targeting different endpoints.
+- Use `@DirtiesContext` when a test context must be evicted from the cache and rebuilt with fresh properties. Because this incurs restart cost, avoid adding it habitually to every test.
+- Do not place per-class container-dependent dynamic values in an inherited base class if Spring can cache the context across subclasses while the underlying container changes.
 
-Tài liệu Spring TestContext cảnh báo riêng: các `@DynamicPropertySource` được kế thừa từ base class nhưng **giá trị động thay đổi giữa các subclass** có thể cần `@DirtiesContext` để bảo đảm mỗi subclass nhận đúng cấu hình.
+Spring TestContext documentation specifically warns that `@DynamicPropertySource` inherited from a base class whose **dynamic values vary across subclasses** may require `@DirtiesContext` so each subclass gets the proper configuration.
 
-### 9.2. `@DynamicPropertySource` không phải công cụ đổi URL sau mỗi test
+### 9.2. `@DynamicPropertySource` Is Not a Tool to Switch URLs Between Tests
 
-Nếu muốn một test method trỏ vào server A, method khác trỏ server B bằng cách sửa biến toàn cục giữa chừng, các bean đang hoạt động có thể giữ kết nối cũ. Một `LdapContextSource` thường được khởi tạo với property đã resolve; việc đọc supplier về sau không tự cập nhật bean.
+If you want one test method to hit server A and another to hit server B by mutating a global variable mid-run, active beans may retain old connections. An `LdapContextSource` is normally initialized with resolved properties; re-reading a supplier later does not reconfigure the bean.
 
-Giải pháp là thiết kế hai **ApplicationContext độc lập** hoặc hai `ContextSource` được khai báo/cấu hình rõ ràng khi nghiệp vụ thật sự cần hai directory. Không tự sửa trường `urls` của bean đang được repository sử dụng đồng thời.
+The solution is two **independent `ApplicationContext`s** or two explicitly declared/configured `ContextSource` beans when the domain genuinely needs two directories. Never mutate the `urls` field of a bean concurrently used by repositories.
 
-### 9.3. Chạy song song
+### 9.3. Parallel Execution
 
-Khi CI chạy nhiều JVM hoặc nhiều test class:
+When CI runs multiple JVMs or test classes in parallel:
 
-- Cổng host phải **động** (Testcontainers quản lý).
-- Fixture/DN của test nên **riêng biệt** hoặc được reset.
-- Container nên có **vòng đời rõ ràng**, tránh tái sử dụng không kiểm soát.
-- Property không được ghi ở mức JVM chung để tránh ảnh hưởng chéo.
-- Nếu các lớp cùng ghi một directory, phải có chiến lược namespace/OU và đồng bộ, hoặc tắt parallelism cho nhóm test đó.
+- Host ports must be **dynamic** (managed by Testcontainers).
+- Test fixtures/DNs must be **isolated** or reset.
+- Containers need a **clear lifecycle**, avoiding uncontrolled reuse.
+- Properties must never be written at global JVM level to avoid cross-test interference.
+- If classes write to the same directory, enforce namespace/OU partitioning and synchronization, or disable parallelism for that test group.
 
-## 10. Bảo mật khi chạy test LDAP
+## 10. Security When Running LDAP Tests
 
-Ví dụ Testcontainers dùng `ldap://` và mật khẩu giả để tập trung vào cơ chế động. **Đó không phải cấu hình production.**
+Testcontainers examples use `ldap://` and dummy passwords to highlight dynamic wiring. **That is not a production configuration.**
 
-Đối với test LDAPS/StartTLS, cần bổ sung:
+For LDAPS/StartTLS tests, also configure:
 
-- LDAP server hỗ trợ TLS, certificate có SAN phù hợp với hostname mà client kết nối.
-- JVM tin cậy **CA kiểm thử đã xác minh**; không dùng `TrustManager` “trust-all”.
-- Nếu dùng `ldaps://`, mapped port phải tương ứng với **cổng LDAPS thực** của image (thường 636) chứ không phải vẫn map 389.
-- Nếu dùng StartTLS, phải có cơ chế thực hiện StartTLS trước khi bind; `ldap://` không tự nâng cấp TLS.
-- Đọc secret từ secret store của môi trường test nếu đó là credential thật của shared test directory. **Không commit mật khẩu production**.
+- An LDAP server supporting TLS with a certificate SAN matching the hostname the client connects to.
+- A JVM trusting a **verified test CA**; never use a "trust-all" `TrustManager`.
+- When using `ldaps://`, the mapped port must point to the image's **actual LDAPS port** (usually 636), not 389.
+- When using StartTLS, ensure StartTLS is negotiated before binding; `ldap://` does not upgrade to TLS automatically.
+- Load secrets from the test environment's secret store if they are real credentials for a shared test directory. **Never commit production passwords.**
 
-Khi dùng certificate tự ký trong môi trường test, có thể tạo CA riêng cho test rồi cấp server certificate có SAN phù hợp. Không tự tắt hostname verification chỉ vì Testcontainers cấp host động; hãy thiết kế certificate hoặc endpoint cho phù hợp.
+When using self-signed certificates in test environments, create a dedicated test CA and issue server certificates with matching SANs. Never disable hostname verification simply because Testcontainers assigns a dynamic host; design certificates or endpoints appropriately.
 
-Một tài khoản LDAP dùng cho kiểm thử **đọc** nên không có quyền xóa; nếu test cần CRUD, chỉ cấp quyền trên **nhánh test cô lập**. Không chạy `deleteAll()` từ repository vào một directory dùng chung.
+An LDAP account used for **read** tests should lack delete rights; if tests need CRUD, grant rights only on an **isolated test branch**. Never run `deleteAll()` from a repository against a shared directory.
 
-## 11. Chẩn đoán lỗi kết nối động
+## 11. Diagnosing Dynamic Connection Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra/sửa |
+| Symptom | Common cause | How to check/fix |
 | --- | --- | --- |
-| `Connection refused` trên `localhost:389` | URL bị hardcode, không dùng mapped port | Kiểm tra `spring.ldap.urls`, dynamic registry và `getMappedPort(389)` |
-| `Connection refused` trên mapped port cũ | Container đã dừng nhưng Spring context cache còn dùng kết nối cũ | Xem vòng đời container, `@DirtiesContext` hoặc tổ chức shared container |
-| DNS/host lỗi trong CI | Giả định `localhost` thay vì host Testcontainers trả về | Dùng `container.getHost()` |
-| Container port mở nhưng bind fail | Bootstrap chưa hoàn tất, wrong credential, server chưa ready | Thêm LDAP-level readiness, kiểm tra log khởi tạo |
-| `Invalid credentials` (LDAP code 49) | Sai admin DN/password hoặc account chưa được tạo | So sánh image env, `spring.ldap.username/password`; không thay bằng admin production |
-| `noSuchObject` | `spring.ldap.base` sai, root/OU chưa có hoặc DN truyền sai | Đọc naming context, đối chiếu DN tương đối |
-| Lấy dữ liệu từ môi trường không mong muốn | Profile test không hoạt động hoặc custom `ContextSource` bỏ qua dynamic properties | Xác nhận profile và bean được inject |
-| Test thay YAML nhưng URL không đổi | `@DynamicPropertySource` có precedence cao | Kiểm tra dynamic property đã đăng ký |
-| Đọc root được nhưng `findById` rỗng | Fixture user chưa seed hoặc `@Entry`/DN sai | Tách smoke kết nối khỏi test dữ liệu |
-| LDAP schema lỗi khi tạo entry | Thiếu `objectClass`, `cn`, `sn`, OU parent | Dùng LDIF/schema đúng và tạo parent trước child |
-| TLS/PKIX lỗi | Sai truststore, CA chain, SAN hoặc cổng/protocol | Kiểm tra certificate và truststore thật của JVM |
-| Test xanh trên embedded nhưng fail trên container | Khác schema/ACL/vendor controls | Test theo cùng mục tiêu, ghi nhận khác biệt server |
+| `Connection refused` on `localhost:389` | Hardcoded URL instead of mapped port | Check `spring.ldap.urls`, dynamic registry, and `getMappedPort(389)` |
+| `Connection refused` on old mapped port | Container stopped while cached Spring context kept old connection | Review container lifecycle, `@DirtiesContext`, or shared container setup |
+| DNS/host error in CI | Assuming `localhost` instead of the host returned by Testcontainers | Use `container.getHost()` |
+| Container port open yet bind fails | Bootstrap unfinished, wrong credentials, server not ready | Add LDAP-level readiness check and inspect startup logs |
+| `Invalid credentials` (LDAP code 49) | Wrong admin DN/password or account not yet created | Compare image env vars and `spring.ldap.username/password`; never substitute production admin |
+| `noSuchObject` | Wrong `spring.ldap.base`, missing root/OU, or wrong relative DN | Inspect naming context and compare relative DNs |
+| Reading data from an unexpected environment | Test profile inactive or custom `ContextSource` ignores dynamic properties | Verify active profile and injected bean |
+| Edited YAML yet URL stayed unchanged | `@DynamicPropertySource` takes higher precedence | Inspect registered dynamic properties |
+| Root read succeeds yet `findById` is empty | User fixture not seeded or `@Entry`/DN mismatch | Separate connection smoke check from data tests |
+| LDAP schema error on entry creation | Missing `objectClass`, `cn`, `sn`, or parent OU | Use valid LDIF/schema and create parents before children |
+| TLS/PKIX error | Wrong truststore, CA chain, SAN, or port/protocol | Inspect certificate and JVM truststore |
+| Passes on embedded yet fails on container | Different schema/ACL/vendor controls | Test toward the same target and record server differences |
 
-### Chiến lược debug theo thứ tự
+### Ordered Debugging Strategy
 
-1. Xác nhận container thật sự được start và `getMappedPort(...)` có giá trị hợp lệ.
-2. Xác nhận cấu hình active profile; bảo đảm không có profile embedded đang kích hoạt ngoài ý muốn.
-3. Kiểm tra bean `LdapContextSource` đang dùng URL từ dynamic registry (chỉ ghi URL test và metadata, không ghi password).
-4. Thử root lookup bằng `LdapTemplate`, **chưa** dùng entity ODM/repository để loại trừ lỗi mapping.
-5. Nếu root lookup thành công, kiểm tra fixture DN/OU/schema rồi thử repository.
-6. Nếu chỉ lớp test thứ hai thất bại, điều tra cache `ApplicationContext` và vòng đời `@Container static`.
-7. Khi lỗi kết nối xuất hiện trên CI mà không có ở local, kiểm tra Docker/runtime/network, readiness và cách lấy host/mapped port.
+1. Confirm the container actually started and `getMappedPort(...)` returns a valid port.
+2. Confirm active profiles; ensure no embedded profile is unintentionally enabled.
+3. Inspect the `LdapContextSource` bean URL from the dynamic registry (log only test URL and metadata, never passwords).
+4. Try a root lookup using `LdapTemplate`, **without** ODM entities/repositories, to rule out mapping bugs.
+5. Once root lookup works, verify fixture DN/OU/schema and then test the repository.
+6. If only the second test class fails, investigate `ApplicationContext` caching and `static` `@Container` lifecycles.
+7. When connection errors occur on CI but not locally, inspect Docker/runtime/networking, readiness, and host/mapped-port resolution.
 
-## 12. Ma trận kiểm thử nên có trong CI
+## 12. Recommended CI Test Matrix
 
-| Kịch bản | Thiết lập | Kỳ vọng |
+| Scenario | Setup | Expectation |
 | --- | --- | --- |
-| Port host ngẫu nhiên | `@Container` + `getMappedPort(389)` | Không phụ thuộc `localhost:389` |
-| Host không cố định | `getHost()` | Chạy trên runner tương thích Testcontainers |
-| Base DN đúng | Client `dc=example,dc=org`, root hiện diện | Lookup root thành công |
-| Base DN sai | Thử với suffix không tồn tại trong môi trường cô lập | Báo lỗi DN, không tự đọc dữ liệu ngoài phạm vi |
-| Credential sai | Mật khẩu test không đúng | Bind bị từ chối với lỗi xác thực |
-| Directory chưa sẵn sàng | Bootstrap có độ trễ | Readiness có retry giới hạn và fail rõ ràng |
-| Fixture user có sẵn | Seed LDIF với Alice | Repository hoặc `LdapTemplate` đọc được UID |
-| Tạo/sửa/xóa entry test | Tài khoản có quyền trên OU test | Đọc lại state, cleanup đúng |
-| Hai test class với container khác nhau | Tách context/cache | Không còn dùng mapped port cũ |
-| Chạy song song | Mỗi class có container và dữ liệu riêng | Không tranh chấp DN/cổng |
-| TLS test | CA/cert dành cho test | Bắt tay thành công với cert hợp lệ, fail với CA sai |
-| Profile production bị lẫn | Test không nhận secret/URL production | Có guardrail, không tác động production |
+| Random host port | `@Container` + `getMappedPort(389)` | No dependency on `localhost:389` |
+| Non-fixed host | `getHost()` | Runs across Testcontainers-compatible runners |
+| Valid base DN | Client `dc=example,dc=org`, root present | Root lookup succeeds |
+| Invalid base DN | Test non-existent suffix in isolated environment | DN error raised; never reads out-of-scope data |
+| Wrong credentials | Incorrect test password | Bind rejected with authentication failure |
+| Directory not ready yet | Delayed bootstrap | Readiness uses bounded retries and fails clearly |
+| Seeded user fixture | LDIF seeded with Alice | Repository or `LdapTemplate` reads UID |
+| Create/update/delete test entry | Account with rights on test OU | State read back, cleaned up properly |
+| Two test classes with separate containers | Isolated contexts/caches | No stale mapped port reuse |
+| Parallel execution | Each class has its own container and data | No DN/port contention |
+| TLS test | Test-only CA/cert | Handshake succeeds with valid cert, fails with wrong CA |
+| Production profile mix-up | Tests never receive production secrets/URLs | Guardrails prevent touching production |
 
-Nên dùng `@Tag("ldap-integration")` cho nhóm integration test cần container để CI biết rõ suite nào đã chạy. Nếu Docker không khả dụng, không nên âm thầm bỏ qua suite rồi báo kết quả “toàn bộ test đạt” mà không ghi nhận **skipped/infrastructure failure**.
+Tag container-dependent integration tests with `@Tag("ldap-integration")` so CI clearly tracks which suites ran. If Docker is unavailable, never silently skip the suite and report "all tests passed" without recording **skipped/infrastructure failure**.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Vì sao `spring.ldap.urls=ldap://localhost:389` không đáng tin cậy khi dùng Testcontainers trong CI?
-2. `withExposedPorts(389)` khác `getMappedPort(389)` ở điểm nào?
-3. `@DynamicPropertySource` cần phương thức có chữ ký thế nào? Tại sao nên dùng `Supplier`?
-4. Khi property có trong `application.yml` và `@DynamicPropertySource`, cấu hình nào thường có precedence cao hơn?
-5. Vì sao một test root lookup được là bằng chứng về kết nối tốt hơn chỉ assert `container.isRunning()`?
-6. `spring.ldap.base` có tự tạo suffix `dc=example,dc=org` trên LDAP server không?
-7. Nếu chỉ test `findById("uid=alice,ou=people")` thất bại còn root lookup thành công, cần kiểm tra những gì?
-8. Khi dùng Spring Boot embedded UnboundID, có nhất thiết phải tự inject mapped port bằng `@DynamicPropertySource` không?
-9. Một test class chạy xanh, test class sau bị `Connection refused` trên port cũ. Hai vòng đời nào cần điều tra?
-10. Vì sao thay `System.setProperty` bằng `@DynamicPropertySource` có thể cải thiện cô lập test?
-11. `@ServiceConnection` có tự cấu hình `GenericContainer<?>` LDAP bất kỳ không? Bạn cần xác minh điều gì?
-12. Khi test LDAPS với mapped port động, cần xử lý SAN/truststore ra sao?
-13. Nếu test có quyền ghi, vì sao cần tạo DN/OU riêng và cleanup có kiểm soát?
-14. Hãy đề xuất một smoke test phân biệt **kết nối sai endpoint** với **repository entity mapping sai**.
+1. Why is `spring.ldap.urls=ldap://localhost:389` unreliable when using Testcontainers in CI?
+2. How does `withExposedPorts(389)` differ from `getMappedPort(389)`?
+3. What method signature does `@DynamicPropertySource` require? Why use a `Supplier`?
+4. When a property appears in both `application.yml` and `@DynamicPropertySource`, which usually has higher precedence?
+5. Why is a test that executes a root lookup better proof of connectivity than asserting `container.isRunning()`?
+6. Does `spring.ldap.base` automatically create the `dc=example,dc=org` suffix on the LDAP server?
+7. If `findById("uid=alice,ou=people")` fails while root lookup succeeds, what should you check?
+8. When using Spring Boot embedded UnboundID, do you usually need to inject the mapped port manually with `@DynamicPropertySource`?
+9. One test class passes, and the next test class gets `Connection refused` on the old port. Which two lifecycles should you investigate?
+10. Why does replacing `System.setProperty` with `@DynamicPropertySource` improve test isolation?
+11. Does `@ServiceConnection` auto-configure any LDAP `GenericContainer<?>` out of the box? What should you verify?
+12. When testing LDAPS with a dynamically mapped port, how must SAN/truststore be handled?
+13. If a test has write permissions, why should it create a dedicated DN/OU and perform controlled cleanup?
+14. Propose a smoke test that distinguishes **wrong endpoint connection** from **wrong repository entity mapping**.
 
-## 14. Tổng kết
+## 14. Summary
 
-**Cấu hình kết nối động** giúp Spring Boot test giao tiếp đúng LDAP server được tạo tại runtime, đặc biệt khi Testcontainers cấp **host và mapped port không cố định**. Với `@DynamicPropertySource`, Spring TestContext đăng ký các property `spring.ldap.*` từ container đang chạy **trước khi** khởi tạo `LdapContextSource`, `LdapTemplate` và repository. Test phải xác nhận kết nối thật bằng bind/lookup, không chỉ kiểm tra container đã start.
+**Dynamic connection configuration** enables Spring Boot tests to talk to LDAP servers created at runtime, especially when Testcontainers assigns **non-fixed hosts and mapped ports**. With `@DynamicPropertySource`, Spring TestContext registers `spring.ldap.*` properties from the running container **before** initializing `LdapContextSource`, `LdapTemplate`, and repositories. Tests must verify real connectivity via bind/lookup rather than merely checking container startup.
 
-Khi dùng embedded UnboundID, Spring Boot thường tự cấp địa chỉ kết nối và không cần inject port thủ công; khi dùng container, phải phân biệt lifecycle Testcontainers với cache `ApplicationContext`. Hãy tách rõ **endpoint**, **base DN**, **bind credential**, **fixture** và **schema/ACL**, bảo vệ secret, kiểm tra TLS nếu cần, và cô lập test khỏi production.
+With embedded UnboundID, Spring Boot typically provides the connection address automatically without manual port injection; with containers, separate Testcontainers lifecycles from `ApplicationContext` caching. Keep **endpoint**, **base DN**, **bind credentials**, **fixtures**, and **schema/ACLs** cleanly separated, protect secrets, test TLS when needed, and isolate tests from production.
 
-Nhờ các nguyên tắc này, bộ kiểm thử Spring Data LDAP vừa có thể chạy lặp lại trên laptop/CI vừa phát hiện đúng lỗi ở tầng network, bind, DN, filter, repository mapping hoặc hành vi directory.
+Following these practices, a Spring Data LDAP test suite runs reproducibly on laptops and CI while accurately catching faults across networking, bind, DNs, filters, repository mapping, and directory behavior.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Framework Reference — `@DynamicPropertySource` và dynamic property registration](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/dynamic-property-sources.html).
+- [Spring Framework Reference — `@DynamicPropertySource` and dynamic property registration](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/dynamic-property-sources.html).
 - [Spring Framework Javadoc — `DynamicPropertySource`](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/test/context/DynamicPropertySource.html).
-- [Spring Boot Reference — LDAP và embedded LDAP](https://docs.spring.io/spring-boot/reference/data/nosql.html).
+- [Spring Boot Reference — LDAP and embedded LDAP](https://docs.spring.io/spring-boot/reference/data/nosql.html).
 - [Spring Boot Reference — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html).
-- [Testcontainers for Java — GenericContainer và host/mapped ports](https://java.testcontainers.org/features/networking/).
+- [Testcontainers for Java — GenericContainer and host/mapped ports](https://java.testcontainers.org/features/networking/).
 - [Testcontainers for Java — JUnit Jupiter integration](https://java.testcontainers.org/test_framework_integration/junit_5/).
 - [Spring LDAP Reference — Basic Usage](https://docs.spring.io/spring-ldap/reference/basic-usage.html).
 - [RFC 4511 — LDAPv3 Protocol](https://www.rfc-editor.org/rfc/rfc4511).

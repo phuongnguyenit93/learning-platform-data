@@ -1,14 +1,14 @@
-# Tùy chỉnh claims và authorities trong mockJwt
+# Customizing Claims and Authorities in mockJwt
 
-Một JWT có thể chứa nhiều claim: `sub`, `scope`, `aud`, `tenant`, `permissions` hoặc `roles`. Khi kiểm thử một endpoint WebFlux, bạn cần xác minh principal đọc đúng claim, authority phản ánh quyền cần thiết và policy cho phép hoặc từ chối đúng trường hợp. `mockJwt()` cho phép dựng JWT giả lập để kiểm tra các hành vi đó mà không cần phát hành token thật cho mỗi test.
+A JWT can contain multiple claims: `sub`, `scope`, `aud`, `tenant`, `permissions`, or `roles`. When testing a WebFlux endpoint, you need to verify that the principal reads the right claims, authorities reflect the required permissions, and the policy allows or denies the right cases. `mockJwt()` lets you construct a mock JWT to test these behaviors without issuing a real token for every test.
 
-Bài học thuộc chương **OAuth2 Reactive** của module **SPRING_SECURITY_TESTING**. Module hướng dẫn kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên ứng dụng Servlet và Reactive. Nội dung tập trung vào việc tùy chỉnh claim bằng `mockJwt().jwt(...)`, cấp authority trực tiếp, kiểm tra principal/claim tùy chỉnh và xác minh converter ánh xạ claim thành authority. Bạn cũng sẽ phân biệt test authorization dùng JWT giả lập với test xác thực token thật qua `ReactiveJwtDecoder`.
+This lesson belongs to the **Reactive OAuth2** chapter of the **SPRING_SECURITY_TESTING** module. The module guides verifying authentication, authorization, and HTTP protection using `spring-security-test` in Servlet and Reactive applications. The content focuses on customizing claims with `mockJwt().jwt(...)`, supplying authorities directly, testing custom principals/claims, and verifying converters that map claims into authorities. You will also distinguish authorization tests using mock JWTs from real token verification tests through `ReactiveJwtDecoder`.
 
-## 1. Claims và authorities có vai trò khác nhau
+## 1. Claims and Authorities Serve Different Roles
 
-JWT là tập hợp các claim được đóng gói trong token. Claim mô tả chủ thể hoặc thuộc tính của token; authority là quyền mà Spring Security dùng khi đánh giá authorization.
+A JWT is a set of claims packaged inside a token. Claims describe the subject or attributes of the token; authorities are the permissions Spring Security uses when evaluating authorization.
 
-Ví dụ payload minh họa:
+Example payload:
 
 ~~~json
 {
@@ -20,23 +20,23 @@ Ví dụ payload minh họa:
 }
 ~~~
 
-Một số claim thường gặp:
+Common claims:
 
-| Claim | Ý nghĩa | Cách thường được dùng |
+| Claim | Meaning | Typical Usage |
 | --- | --- | --- |
-| `sub` | Subject, định danh chủ thể token | Principal name mặc định |
-| `preferred_username` | Username thân thiện do issuer cung cấp | Principal name nếu converter được cấu hình |
-| `scope` | OAuth2 scopes, thường là chuỗi phân tách bằng khoảng trắng | Converter mặc định tạo `SCOPE_...` authorities |
-| `scp` | Claim scope dạng khác mà converter mặc định có thể hỗ trợ | Mapping scope tùy phiên bản/cấu hình |
-| `roles` | Role do issuer hoặc hệ thống phát hành quy ước | Cần mapping nếu muốn biến thành authority |
-| `permissions` | Permission chi tiết của ứng dụng | Thường cần converter tùy chỉnh |
-| `tenant` | Tenant hoặc tổ chức của chủ thể | Dùng trong policy kiểm tra phạm vi dữ liệu |
-| `aud` | Audience mà token hướng tới | Validator xác minh token thật; code có thể đọc claim |
-| `iss` | Issuer phát hành token | Validator xác minh issuer của token thật |
+| `sub` | Subject, identifier of the token principal | Default principal name |
+| `preferred_username` | Friendly username provided by the issuer | Principal name if converter is configured |
+| `scope` | OAuth2 scopes, typically a space-delimited string | Default converter creates `SCOPE_...` authorities |
+| `scp` | Alternate scope claim format that default converters may support | Scope mapping depending on version/configuration |
+| `roles` | Roles defined by the issuer or issuing system | Requires mapping to become authorities |
+| `permissions` | Fine-grained application permissions | Typically requires a custom converter |
+| `tenant` | Tenant or organization of the subject | Used in policies checking data scope |
+| `aud` | Audience the token is intended for | Validator verifies real tokens; code can read the claim |
+| `iss` | Issuer that issued the token | Validator verifies the issuer of real tokens |
 
-Ví dụ `scope = "reports:read"` không đồng nghĩa trong JWT đã có một authority tên `SCOPE_reports:read`. Resource Server chuyển claim thành `GrantedAuthority` thông qua converter. Với converter mặc định, scope thường được thêm tiền tố `SCOPE_`.
+For example, `scope = "reports:read"` does not mean the JWT already contains an authority named `SCOPE_reports:read`. The Resource Server transforms claims into `GrantedAuthority` instances through a converter. With the default converter, scopes are typically prefixed with `SCOPE_`.
 
-Authorization rule thường kiểm tra authority:
+Authorization rules usually check authorities:
 
 ~~~java
 .authorizeExchange(exchanges -> exchanges
@@ -46,17 +46,17 @@ Authorization rule thường kiểm tra authority:
 )
 ~~~
 
-Vì vậy, khi viết test, hãy xác định rõ bạn đang kiểm tra **claim có trong JWT**, **authority được tạo ra từ claim**, hay **quyết định authorization dựa trên authority**. Đây là ba lớp liên quan nhưng không phải một.
+Therefore, when writing tests, be clear about whether you are testing **claims present in the JWT**, **authorities generated from claims**, or **authorization decisions based on authorities**. These are three related layers, not the same thing.
 
-## 2. Tùy chỉnh claim với mockJwt().jwt(...)
+## 2. Customizing Claims with mockJwt().jwt(...)
 
-`mockJwt()` là configurer cho `WebTestClient` trong package:
+`mockJwt()` is a `WebTestClient` configurer in the package:
 
 ~~~java
 org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers
 ~~~
 
-Dùng `.jwt(...)` để thay đổi JWT giả lập bằng builder:
+Use `.jwt(...)` to customize the mock JWT via a builder:
 
 ~~~java
 webTestClient
@@ -72,7 +72,7 @@ webTestClient
         .expectStatus().isOk();
 ~~~
 
-Các import cần thiết cho đoạn trên:
+Required imports for the snippet above:
 
 ~~~java
 import java.util.List;
@@ -81,21 +81,21 @@ import static org.springframework.security.test.web.reactive.server
         .SecurityMockServerConfigurers.mockJwt;
 ~~~
 
-`jwt(...)` nhận một consumer của `Jwt.Builder`. Bạn có thể thiết lập subject, header và claim tùy chỉnh. Các kiểu dữ liệu claim nên phản ánh cấu trúc mà ứng dụng thật nhận từ issuer:
+`jwt(...)` accepts a `Jwt.Builder` consumer. You can set the subject, headers, and custom claims. Claim data types should reflect the structure the real application receives from its issuer:
 
-Builder do `mockJwt()` tạo sẵn một số giá trị mặc định cho header `alg` và các claim `sub`, `scope`. Nếu test cần khẳng định danh sách authority chính xác, hãy ghi đè scope hoặc cấp authorities tường minh để không vô tình phụ thuộc các giá trị mặc định đó.
+The builder created by `mockJwt()` pre-populates some defaults for the `alg` header and the `sub` and `scope` claims. If a test needs to assert an exact list of authorities, override `scope` or supply authorities explicitly so you do not accidentally depend on those default values.
 
-- Chuỗi cho `tenant`, `preferred_username` hoặc một claim định danh.
-- Danh sách chuỗi cho `permissions` dạng mảng.
-- Chuỗi phân tách bằng khoảng trắng cho `scope` theo quy ước OAuth2 phổ biến.
-- Danh sách chuỗi cho `aud` nếu cần mô phỏng audience dạng mảng.
-- Số hoặc thời điểm cho claim số như `iat`, `exp`, `nbf` nếu code ứng dụng đọc chúng.
+- Strings for `tenant`, `preferred_username`, or an identifier claim.
+- A list of strings for array-shaped `permissions`.
+- A space-delimited string for `scope` following common OAuth2 conventions.
+- A list of strings for `aud` if simulating an array-valued audience.
+- Numbers or instants for numeric claims such as `iat`, `exp`, `nbf` if application code reads them.
 
-Claim tùy chỉnh chỉ có ý nghĩa khi code ứng dụng thực sự đọc hoặc converter/policy sử dụng nó. Thêm `tenant` vào JWT mock không tự động tạo tenant context hoặc áp dụng tenant isolation.
+Custom claims only matter when application code actually reads them or a converter/policy uses them. Adding `tenant` to a mock JWT does not automatically create a tenant context or enforce tenant isolation.
 
-## 3. Dùng claim để kiểm tra principal và dữ liệu của controller
+## 3. Using Claims to Test the Principal and Controller Data
 
-Với Resource Server Reactive, principal thường là `Jwt`. Controller có thể nhận JWT qua `@AuthenticationPrincipal`:
+With a Reactive Resource Server, the principal is typically a `Jwt`. Controllers can receive the JWT via `@AuthenticationPrincipal`:
 
 ~~~java
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -119,7 +119,7 @@ class IdentityController {
 }
 ~~~
 
-Test có thể cung cấp claim và xác minh response:
+A test can supply claims and verify the response:
 
 ~~~java
 @Test
@@ -140,13 +140,13 @@ void controllerReadsCustomClaims() {
 }
 ~~~
 
-Test này kiểm tra controller đọc claim từ principal JWT giả lập. Nó không chứng minh `JwtDecoder` đã kiểm tra chữ ký, issuer hoặc audience. Nếu claim `tenant` quyết định quyền truy cập dữ liệu, cần thêm ca tenant đúng và tenant sai ở policy/service thay vì chỉ kiểm tra JSON response.
+This test verifies that the controller reads claims from the mock JWT principal. It does not prove that `JwtDecoder` verified the signature, issuer, or audience. If the `tenant` claim governs data access, add matching-tenant and mismatched-tenant test cases at the policy/service layer rather than checking only the JSON response.
 
-## 4. Authorities mặc định từ scope
+## 4. Default Authorities from Scope
 
-Resource Server mặc định thường dùng `JwtGrantedAuthoritiesConverter` để chuyển `scope` hoặc `scp` thành authorities. Mỗi scope được gắn tiền tố `SCOPE_`.
+The default Resource Server setup typically uses `JwtGrantedAuthoritiesConverter` to convert `scope` or `scp` into authorities. Each scope receives the `SCOPE_` prefix.
 
-JWT mock:
+Mock JWT:
 
 ~~~java
 webTestClient
@@ -159,22 +159,22 @@ webTestClient
         .expectStatus().isOk();
 ~~~
 
-Authorities mong đợi với mapping mặc định:
+Expected authorities under default mapping:
 
 ~~~text
 SCOPE_reports:read
 SCOPE_reports:export
 ~~~
 
-Rule tương ứng:
+Corresponding rule:
 
 ~~~java
 .hasAuthority("SCOPE_reports:read")
 ~~~
 
-Nếu ứng dụng kiểm tra `hasAuthority("reports:read")`, rule sẽ không khớp với authority mặc định có tiền tố. Có thể thay đổi prefix hoặc dùng custom converter, nhưng cần đảm bảo cấu hình ứng dụng và test thống nhất.
+If the application checks `hasAuthority("reports:read")`, the rule will not match the default prefixed authority. You can change the prefix or use a custom converter, but make sure application configuration and tests align.
 
-Có thể viết assertion trong reactive pipeline để quan sát authority:
+You can write assertions in the reactive pipeline to inspect authorities:
 
 ~~~java
 import org.springframework.security.core.Authentication;
@@ -187,11 +187,11 @@ Mono<Authentication> authentication =
                 .map(SecurityContext::getAuthentication);
 ~~~
 
-Kiểu dữ liệu là `Mono<Authentication>` vì `ReactiveSecurityContextHolder.getContext()` trả về `Mono<SecurityContext>`. Publisher cần được compose trong pipeline; không đọc `SecurityContextHolder` theo mô hình ThreadLocal của Servlet để suy ra context Reactive.
+The type is `Mono<Authentication>` because `ReactiveSecurityContextHolder.getContext()` returns `Mono<SecurityContext>`. The publisher must be composed into the pipeline; do not read `SecurityContextHolder` using the Servlet ThreadLocal model to infer a Reactive context.
 
-## 5. Cấp authorities trực tiếp trong mockJwt
+## 5. Supplying Authorities Directly in mockJwt
 
-Khi muốn kiểm tra authorization mà không phụ thuộc vào claim converter, có thể cấp authority trực tiếp cho JWT mock:
+When you want to test authorization without depending on the claim converter, you can supply authorities directly to the mock JWT:
 
 ~~~java
 import java.util.List;
@@ -210,15 +210,15 @@ webTestClient
         .expectStatus().isOk();
 ~~~
 
-Trong ví dụ, claim `permissions` được thêm vào JWT để test có thể kiểm tra dữ liệu claim, còn authority `PERM_report:read` được cấp trực tiếp cho authentication. Rule authorization phải yêu cầu đúng authority đó, ví dụ:
+In this example, the `permissions` claim is added to the JWT so the test can inspect claim data, while the `PERM_report:read` authority is granted directly to the authentication. The authorization rule must require that exact authority, for example:
 
 ~~~java
 .hasAuthority("PERM_report:read")
 ~~~
 
-Cách cấp authority trực tiếp giúp cô lập test authorization. Nó không chứng minh converter production đã đọc claim `permissions` và tạo ra `PERM_report:read`. Nếu mapping claim là yêu cầu của ứng dụng, hãy test converter riêng hoặc chạy request qua luồng xác thực JWT thật.
+Supplying authorities directly isolates authorization tests. It does not prove that the production converter reads the `permissions` claim and produces `PERM_report:read`. If claim mapping is an application requirement, test the converter separately or run a request through the real JWT authentication flow.
 
-Có thể dùng cách này để kiểm tra ma trận quyền:
+You can use this approach to test a permission matrix:
 
 ~~~java
 @Test
@@ -240,11 +240,11 @@ void exportOnlyPermissionCannotRead() {
 }
 ~~~
 
-Hai test trên giả định route yêu cầu `PERM_report:read` và JWT mock tạo authentication cho request. Request có authentication nhưng thiếu authority sẽ thường nhận `403 Forbidden`.
+Both tests above assume the route requires `PERM_report:read` and the mock JWT creates authentication for the request. An authenticated request lacking the required authority will typically receive `403 Forbidden`.
 
-### Derive authorities từ chính JWT mock
+### Deriving Authorities from the Mock JWT Itself
 
-Ngoài danh sách authority cố định, `JwtMutator` còn có overload nhận `Converter<Jwt, Collection<GrantedAuthority>>`. Overload này nhận JWT đã được dựng bằng `.jwt(...)` rồi tính authorities từ claim của chính JWT đó:
+Besides a fixed list of authorities, `JwtMutator` also has an overload accepting `Converter<Jwt, Collection<GrantedAuthority>>`. This overload receives the JWT built by `.jwt(...)` and computes authorities from that JWT's claims:
 
 ~~~java
 import java.util.List;
@@ -270,19 +270,19 @@ webTestClient
         .expectStatus().isOk();
 ~~~
 
-Đây là converter được truyền riêng cho **test configurer**. Nó hữu ích khi muốn chứng minh cách một JWT mock cụ thể được biến thành authorities trong request test. Tuy nhiên, nó không tự gọi `ReactiveJwtAuthenticationConverter` đã cấu hình trong `SecurityWebFilterChain` của ứng dụng. Nếu muốn xác minh converter production, hãy test bean converter riêng hoặc gửi bearer token qua decoder/filter chain thật.
+This is a converter passed specifically to the **test configurer**. It is useful when you want to demonstrate how a given mock JWT is turned into authorities in a test request. However, it does not invoke the `ReactiveJwtAuthenticationConverter` configured in the application's `SecurityWebFilterChain`. To verify the production converter, test the converter bean separately or send a bearer token through the real decoder/filter chain.
 
-Ba cách cấp authority trong `JwtMutator` phục vụ các mục tiêu khác nhau:
+The three ways to supply authorities in `JwtMutator` serve different goals:
 
-| Cách cấu hình | Ý nghĩa |
+| Configuration Method | Purpose |
 | --- | --- |
-| `.authorities(Collection<GrantedAuthority>)` | Gắn một danh sách authority cố định vào authentication mock |
-| `.authorities(GrantedAuthority...)` | Cách truyền danh sách cố định bằng varargs |
-| `.authorities(Converter<Jwt, Collection<GrantedAuthority>>)` | Tính authority từ JWT mock, ví dụ đọc claim `permissions` |
+| `.authorities(Collection<GrantedAuthority>)` | Attaches a fixed collection of authorities to the mock authentication |
+| `.authorities(GrantedAuthority...)` | Varargs form for passing a fixed list |
+| `.authorities(Converter<Jwt, Collection<GrantedAuthority>>)` | Computes authorities from the mock JWT, e.g., reading the `permissions` claim |
 
-## 6. Tùy chỉnh converter cho claim permissions
+## 6. Customizing the Converter for the permissions Claim
 
-Nhiều issuer phát hành claim ứng dụng như:
+Many issuers emit application claims such as:
 
 ~~~json
 {
@@ -292,7 +292,7 @@ Nhiều issuer phát hành claim ứng dụng như:
 }
 ~~~
 
-Bạn có thể cấu hình Reactive JWT authentication converter để biến mỗi permission thành authority có tiền tố `PERM_`. Ví dụ:
+You can configure a Reactive JWT authentication converter to turn each permission into an authority prefixed with `PERM_`. For example:
 
 ~~~java
 import java.util.List;
@@ -351,18 +351,18 @@ class ReactiveJwtClaimsConfig {
 }
 ~~~
 
-Converter ở đây thực hiện hai việc:
+The converter here performs two tasks:
 
-1. Đọc danh sách claim `permissions` và tạo các `GrantedAuthority` có tiền tố `PERM_`.
-2. Dùng claim `preferred_username` làm principal name thay vì mặc định `sub`.
+1. Reads the `permissions` claim list and creates `GrantedAuthority` objects prefixed with `PERM_`.
+2. Uses the `preferred_username` claim as the principal name instead of the default `sub`.
 
-Nếu ứng dụng cần giữ cả scope mặc định và permission tùy chỉnh, converter phải kết hợp cả hai nguồn authority. Đoạn ví dụ chỉ ánh xạ `permissions` để làm rõ cơ chế. Trong dự án thật, tránh vô tình bỏ các scope authority đang được policy khác sử dụng.
+If the application needs to keep both default scopes and custom permissions, the converter must combine both authority sources. The example snippet maps only `permissions` to keep the mechanism clear. In real projects, avoid accidentally dropping scope authorities that other policies rely on.
 
-## 7. Kiểm thử converter riêng biệt
+## 7. Testing the Converter in Isolation
 
-`mockJwt()` dựng authentication cho request test; nó không phải bằng chứng rằng converter cấu hình trong `SecurityWebFilterChain` đã được gọi. Vì vậy, hãy kiểm tra converter bằng một test riêng.
+`mockJwt()` builds authentication for a test request; it is not evidence that the converter configured in `SecurityWebFilterChain` was invoked. Therefore, test the converter with a dedicated test.
 
-Ví dụ gọi converter trực tiếp:
+Example of calling the converter directly:
 
 ~~~java
 import java.util.List;
@@ -405,13 +405,13 @@ class ReactiveJwtAuthenticationConverterTest {
 }
 ~~~
 
-Test này kiểm tra converter tạo principal name và authorities đúng từ claim. JWT được tạo trực tiếp bằng builder, không được ký hoặc giải mã. Đây là unit test mapping, không phải test chữ ký JWT.
+This test verifies that the converter produces the right principal name and authorities from claims. The JWT is constructed directly via the builder, not signed or decoded. This is a mapping unit test, not a JWT signature test.
 
-Trong test thực tế, nên inject converter bean thay vì tự gọi constructor cấu hình nếu class config có dependency khác. Có thể tách converter thành một bean độc lập để unit test dễ dàng.
+In real tests, inject the converter bean rather than calling the configuration constructor manually if the config class has other dependencies. You can extract the converter into a standalone bean for easy unit testing.
 
-## 8. Kiểm thử allowed/denied với custom claims
+## 8. Testing Allowed/Denied with Custom Claims
 
-Giả sử endpoint yêu cầu `PERM_report:read` và converter production đọc claim `permissions`. Dùng `mockJwt()` với authority trực tiếp để kiểm tra policy:
+Suppose the endpoint requires `PERM_report:read` and the production converter reads the `permissions` claim. Use `mockJwt()` with direct authorities to test the policy:
 
 ~~~java
 @Test
@@ -447,23 +447,23 @@ void userWithoutReadPermissionIsForbidden() {
 }
 ~~~
 
-Hai test trên xác minh authorization khi authentication đã được cung cấp. Nếu muốn xác minh mapping production, hãy bổ sung test converter hoặc test tích hợp gửi bearer token thật. Không suy luận rằng việc `mockJwt().authorities(...)` thành công có nghĩa claim converter đang hoạt động.
+The two tests above verify authorization once authentication is supplied. If you want to verify production mapping, add converter tests or integration tests sending a real bearer token. Do not infer that because `mockJwt().authorities(...)` passes, the claim converter works.
 
-Một ma trận test hữu ích:
+A helpful test matrix:
 
-| JWT mock | Authority được cấp | Rule | Kết quả |
+| Mock JWT | Supplied Authority | Rule | Result |
 | --- | --- | --- | --- |
-| Có `permissions = [report:read]` | `PERM_report:read` | `hasAuthority("PERM_report:read")` | Cho phép |
-| Có `permissions = [report:export]` | `PERM_report:export` | `hasAuthority("PERM_report:read")` | Từ chối |
-| Có `tenant = north` | Authority hợp lệ | Policy yêu cầu tenant `south` | Từ chối nếu policy kiểm tra tenant |
-| Không có JWT mock | Không có JWT authentication | Route yêu cầu xác thực | Thường `401` |
-| JWT mock có authority trực tiếp nhưng claim thiếu | Có authority | Rule chỉ kiểm tra authority | Có thể được phép; test này không chứng minh claim mapping |
+| Has `permissions = [report:read]` | `PERM_report:read` | `hasAuthority("PERM_report:read")` | Allowed |
+| Has `permissions = [report:export]` | `PERM_report:export` | `hasAuthority("PERM_report:read")` | Denied |
+| Has `tenant = north` | Valid authority | Policy requires tenant `south` | Denied if policy checks tenant |
+| No mock JWT | No JWT authentication | Route requires authentication | Typically `401` |
+| Mock JWT with direct authority but missing claim | Has authority | Rule checks only authority | May be allowed; this test does not prove claim mapping |
 
-## 9. Kết hợp claim tenant với authorization policy
+## 9. Combining the tenant Claim with an Authorization Policy
 
-Một claim tùy chỉnh có thể được dùng để giới hạn dữ liệu theo tenant. Tuy nhiên, việc claim tồn tại trong JWT không tự bảo vệ dữ liệu; ứng dụng cần policy thực sự kiểm tra claim và tài nguyên.
+A custom claim can be used to restrict data by tenant. However, the presence of a claim in a JWT does not protect data automatically; the application needs a policy that actually checks the claim against the resource.
 
-Ví dụ service:
+Service example:
 
 ~~~java
 @Service
@@ -476,7 +476,7 @@ class TenantReportService {
 }
 ~~~
 
-Nếu dùng `@PreAuthorize` trên reactive method, hãy bật Reactive Method Security trong cấu hình:
+If using `@PreAuthorize` on reactive methods, enable Reactive Method Security in configuration:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -488,7 +488,7 @@ class ReactiveMethodSecurityConfig {
 }
 ~~~
 
-Policy có thể đọc principal và claim từ `JwtAuthenticationToken`:
+The policy can read the principal and claims from `JwtAuthenticationToken`:
 
 ~~~java
 import org.springframework.security.core.Authentication;
@@ -510,7 +510,7 @@ class TenantPolicy {
 }
 ~~~
 
-Test cho tenant phù hợp và không phù hợp:
+Tests for matching and mismatched tenants:
 
 ~~~java
 @Test
@@ -542,58 +542,58 @@ void differentTenantIsForbidden() {
 }
 ~~~
 
-Các test giả định endpoint gọi method được bảo vệ, Reactive Method Security đã bật nếu dùng method security, và URL tenant được truyền vào service. Nếu authorization chỉ cấu hình ở route, hãy đặt rule tương ứng ở `authorizeExchange` hoặc kiểm tra policy trong controller/service. Đừng để test pass chỉ vì endpoint không thực sự sử dụng claim tenant.
+The tests assume the endpoint invokes the protected method, Reactive Method Security is enabled if using method security, and the URL tenant is passed into the service. If authorization is configured only at the route level, place the corresponding rule in `authorizeExchange` or test the policy in the controller/service. Do not let a test pass merely because the endpoint never actually checks the `tenant` claim.
 
-## 10. Phân biệt claim mapping với xác thực JWT thật
+## 10. Distinguishing Claim Mapping from Real JWT Verification
 
-`mockJwt()` giúp kiểm tra phần ứng dụng sau khi authentication đã có. Nó không kiểm tra các bước xác thực token:
+`mockJwt()` helps test application logic after authentication is already present. It does not test token verification steps:
 
-| Điều cần xác minh | Dùng mockJwt? | Test phù hợp |
+| What to Verify | Use mockJwt? | Appropriate Test |
 | --- | --- | --- |
-| Controller đọc `tenant` hoặc `preferred_username` | Có | Dựng claim bằng `.jwt(...)` |
-| Rule cho phép/từ chối theo authority | Có | Dựng authority bằng `.authorities(...)` hoặc claim với mapping mặc định |
-| Custom converter tạo authority từ `permissions` | Không chỉ dựa vào mockJwt | Unit test converter hoặc integration test qua decoder |
-| `JwtDecoder` đọc bearer token | Không | Gửi `Authorization: Bearer ...` qua filter chain/server |
-| Chữ ký token hợp lệ | Không | Token ký bằng test key và decoder xác minh |
-| Issuer/audience đúng | Không | Test validator với giá trị đúng và sai |
-| Token hết hạn hoặc chưa có hiệu lực | Không | Test `exp`/`nbf` với clock/validator |
-| JWK Set endpoint hoặc issuer discovery | Không | Integration test với issuer/JWK endpoint test |
-| OAuth2 Authorization Code/OIDC login | Không | Dùng test support cho OAuth2/OIDC login phù hợp |
+| Controller reading `tenant` or `preferred_username` | Yes | Build claims with `.jwt(...)` |
+| Rules allowing/denying by authority | Yes | Supply authorities via `.authorities(...)` or claims with default mapping |
+| Custom converter creating authorities from `permissions` | Do not rely solely on mockJwt | Converter unit test or integration test through decoder |
+| `JwtDecoder` reading bearer token | No | Send `Authorization: Bearer ...` through filter chain/server |
+| Valid token signature | No | Token signed with test key and verified by decoder |
+| Valid issuer/audience | No | Test validator with valid and invalid values |
+| Expired or not-yet-valid token | No | Test `exp`/`nbf` with clock/validator |
+| JWK Set endpoint or issuer discovery | No | Integration test with test issuer/JWK endpoint |
+| OAuth2 Authorization Code/OIDC login | No | Use appropriate OAuth2/OIDC login test support |
 
-Ví dụ test converter hoặc `mockJwt()` có thể đưa claim `iss` và `aud` vào JWT mock, nhưng điều đó không chứng minh validator đã kiểm tra chúng. Khi cần xác minh chữ ký và metadata issuer, hãy tạo token ký bằng test key và gửi qua `ReactiveJwtDecoder` trong filter chain.
+For example, a converter test or `mockJwt()` can put `iss` and `aud` claims into a mock JWT, but that does not prove the validator checked them. When signature and issuer metadata verification are needed, create a token signed with a test key and send it through `ReactiveJwtDecoder` in the filter chain.
 
-## 11. Các lỗi thường gặp
+## 11. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Controller đọc claim trả `null` | Claim chưa được thêm hoặc sai kiểu dữ liệu | Dùng `.claim(...)` với kiểu phù hợp và kiểm tra tên claim |
-| Rule không khớp dù JWT có scope | Authority có tiền tố khác | Kiểm tra converter và dùng đúng `SCOPE_` hoặc prefix đã cấu hình |
-| Có `permissions` nhưng không tạo authority | Converter mặc định không ánh xạ claim tùy chỉnh đó | Cấu hình converter hoặc cấp authority trực tiếp chỉ cho test authorization |
-| Test `mockJwt().authorities(...)` pass nhưng production fail | Mock bỏ qua converter/decoder thật | Test converter riêng và gửi bearer token thật qua server |
-| Principal name không phải username mong muốn | Mặc định dùng `sub` hoặc converter chưa đổi principal claim | Cấu hình `setPrincipalClaimName(...)` và kiểm tra |
-| Tenant claim đúng nhưng vẫn đọc dữ liệu tenant khác | Policy không kiểm tra claim hoặc endpoint bỏ qua policy | Kiểm tra call path và viết ca tenant đúng/sai |
-| Test trả `401` dù đã dùng mockJwt | Client/filter chain chưa được tích hợp hoặc test đang gửi tới live server | Dùng WebTestClient bind ApplicationContext + `springSecurity()`; live server cần bearer header |
-| Test trả `403` dù claim có scope | Converter tạo authority khác rule hoặc mock authority không đúng | Assert danh sách authorities thực tế |
-| `ReactiveSecurityContextHolder` không có context | Đọc ngoài Reactor pipeline hoặc filter chain chưa chạy | Compose `Mono` trong pipeline và kiểm tra WebTestClient setup |
+| Controller reading claim returns `null` | Claim not added or wrong data type | Use `.claim(...)` with matching type and verify claim name |
+| Rule does not match despite JWT having scope | Authority has a different prefix | Check converter and use proper `SCOPE_` or configured prefix |
+| `permissions` present but no authority created | Default converter does not map that custom claim | Configure converter or supply authorities directly only for authorization tests |
+| `mockJwt().authorities(...)` test passes but production fails | Mock bypasses real converter/decoder | Test converter separately and send a real bearer token through the server |
+| Principal name is not the expected username | Defaults to `sub` or converter has not changed principal claim | Configure `setPrincipalClaimName(...)` and test |
+| Tenant claim matches yet reads another tenant's data | Policy does not check claim or endpoint bypasses policy | Check call path and write matching/mismatched tenant cases |
+| Test returns `401` despite using mockJwt | Client/filter chain not integrated or test targets a live server | Bind WebTestClient to ApplicationContext + `springSecurity()`; live server needs bearer header |
+| Test returns `403` despite claim having scope | Converter produces different authority than rule or mock authority is wrong | Assert actual authority list |
+| `ReactiveSecurityContextHolder` has no context | Read outside Reactor pipeline or filter chain did not run | Compose `Mono` in pipeline and check WebTestClient setup |
 
-## 12. Bài thực hành
+## 12. Hands-On Exercise
 
-Tạo một WebFlux Resource Server với endpoint `GET /api/reports` yêu cầu `PERM_report:read` và endpoint `GET /api/tenants/{tenant}/reports` kiểm tra tenant. Hoàn thành các nhiệm vụ:
+Create a WebFlux Resource Server with a `GET /api/reports` endpoint requiring `PERM_report:read` and a `GET /api/tenants/{tenant}/reports` endpoint checking the tenant. Complete these tasks:
 
-1. Dựng `WebTestClient` bằng `bindToApplicationContext(...)` và `springSecurity()`.
-2. Dùng `mockJwt().jwt(...)` để thêm `sub`, `preferred_username`, `tenant` và `permissions`.
-3. Xác minh controller đọc đúng claim qua `@AuthenticationPrincipal Jwt`.
-4. Cấp authority trực tiếp `PERM_report:read` và kiểm tra request được phép.
-5. Cấp `PERM_report:export` và xác minh request đọc báo cáo bị từ chối.
-6. Viết `ReactiveJwtAuthenticationConverter` để chuyển claim `permissions` thành authority `PERM_...`.
-7. Test converter độc lập với `StepVerifier` để xác minh cả principal name và danh sách authority.
-8. Kiểm tra tenant đúng và tenant sai bằng policy thực sự được gọi bởi endpoint/service.
-9. So sánh test dùng authority trực tiếp với test converter: nêu rõ mỗi test chứng minh điều gì.
-10. Tạo token ký bằng test key, gửi bearer token tới server test và xác minh decoder/issuer/audience/expiry; so sánh với `mockJwt()`.
+1. Build `WebTestClient` using `bindToApplicationContext(...)` and `springSecurity()`.
+2. Use `mockJwt().jwt(...)` to add `sub`, `preferred_username`, `tenant`, and `permissions`.
+3. Verify the controller reads the claims properly via `@AuthenticationPrincipal Jwt`.
+4. Supply the `PERM_report:read` authority directly and verify the request is allowed.
+5. Supply `PERM_report:export` and verify the report-reading request is denied.
+6. Write a `ReactiveJwtAuthenticationConverter` to convert the `permissions` claim into `PERM_...` authorities.
+7. Test the converter standalone with `StepVerifier` to verify both principal name and authority list.
+8. Test matching and mismatched tenants using a policy actually invoked by the endpoint/service.
+9. Compare tests using direct authorities with converter tests: state clearly what each test proves.
+10. Create a token signed with a test key, send a bearer token to a test server, and verify the decoder/issuer/audience/expiry; compare with `mockJwt()`.
 
-Sau khi hoàn thành, hãy trả lời bốn câu hỏi: **JWT mock chứa claim nào? Authority được cấp trực tiếp hay được converter tạo? Authorization rule yêu cầu quyền gì? Test có đi qua decoder để xác minh token thật không?** Trả lời rõ bốn câu hỏi này giúp bạn thiết kế test có phạm vi chính xác và tránh nhầm dữ liệu claim với quyền đã được cấp.
+After completing the exercise, answer four questions: **Which claims does the mock JWT contain? Are the authorities supplied directly or generated by a converter? What permission does the authorization rule require? Does the test go through a decoder to verify a real token?** Answering these four questions clearly helps you design tests with accurate scope and avoid confusing claim data with granted permissions.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security — Reactive OAuth2 Resource Server JWT](https://docs.spring.io/spring-security/reference/reactive/oauth2/resource-server/jwt.html)
 - [Spring Security — Reactive Testing](https://docs.spring.io/spring-security/reference/reactive/test/index.html)

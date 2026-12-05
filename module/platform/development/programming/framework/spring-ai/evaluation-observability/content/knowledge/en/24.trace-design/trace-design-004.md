@@ -1,34 +1,34 @@
-# Phân biệt span cha con với span link cho tác vụ bất đồng bộ
+# Distinguishing Parent-Child Spans from Span Links for Async Tasks
 
-Một request Spring AI có thể trả lời người dùng trong một giây, sau đó một worker tiếp tục chấm relevance, groundedness và fact checking trong vài phút. Một message khác có thể gom hàng chục kết quả từ nhiều request để chạy batch evaluation. Nếu mọi tác vụ đều được gắn thành **span con của HTTP request ban đầu**, trace có thể kéo dài quá lâu, khó lấy mẫu và không phản ánh đúng vòng đời công việc. Nếu mỗi worker tự tạo trace mới mà không giữ mối liên hệ với request nguồn, ta lại mất khả năng lần ngược nguyên nhân.
+A Spring AI request may answer a user in one second, after which a worker spends several minutes grading relevance, groundedness, and fact checking. Another message may gather dozens of results from multiple requests to run a batch evaluation. If every task is attached as a **child span of the initial HTTP request**, traces can stay open far too long, become hard to sample, and misrepresent work lifecycles. Yet if every worker creates a new trace without preserving its relationship to the source request, we lose the ability to trace root causes backward.
 
-Trong chương **Thiết kế trace** của module `SPRING_AI_EVALUATION_OBSERVABILITY`, bài học này tập trung vào hai quan hệ khác nhau của distributed tracing:
+In the **Trace Design** chapter of the `SPRING_AI_EVALUATION_OBSERVABILITY` module, this lesson focuses on two distinct distributed tracing relationships:
 
-- **Parent–child (span cha–con):** một operation là phần thực thi nằm trong operation khác, cùng một trace tree và có đúng một parent.
-- **Span link:** một operation có quan hệ nhân quả hoặc liên quan với span/trace khác, nhưng không nhất thiết thuộc cây cha–con của nó. Một span có thể có nhiều links.
+- **Parent–child:** an operation executes inside another operation, sharing the same trace tree with exactly one parent.
+- **Span link:** an operation has a causal or contextual association with another span/trace without necessarily belonging to its parent–child tree. A single span can carry multiple links.
 
-Ta sẽ dùng các tình huống async executor, `@Async`, Reactor, message queue, retry, batch/fan-in và worker đánh giá Spring AI để quyết định khi nào dùng quan hệ nào. Đồng thời, bài học kết nối trace với `runId`, `caseId`, prompt/model/index/rubric version, metrics, latency, token và chi phí để điều tra regression của RAG hoặc tool calling.
+We will use Spring AI async executors, `@Async`, Reactor, message queues, retries, batch/fan-in, and evaluation workers to decide which relationship applies. We also connect traces with `runId`, `caseId`, prompt/model/index/rubric versions, metrics, latency, tokens, and cost to investigate RAG or tool-calling regressions.
 
-> **Nguyên tắc:** Chọn quan hệ theo **vòng đời và ý nghĩa nhân quả của operation**, không theo việc code có chạy trên thread khác hay không. Async không tự động có nghĩa là span link; chạy cùng thread cũng không tự động bảo đảm parent–child đúng.
+> **Principle:** Choose the relationship based on **the operation's lifecycle and causal semantics**, not merely whether code runs on another thread. Async does not automatically mean span link; running on the same thread does not automatically guarantee parent–child is right either.
 
-## 1. Trace tree và span link giải quyết hai câu hỏi khác nhau
+## 1. Trace trees and span links answer two different questions
 
-Một **trace tree** mô tả các operation được tổ chức theo quan hệ cha–con. Mỗi span (trừ root) có một parent duy nhất. Các span con có thể chạy tuần tự hoặc song song, nhưng cùng thuộc một trace.
+A **trace tree** models operations organized by parent–child hierarchy. Every span (except the root) has a single parent. Child spans can execute sequentially or in parallel, yet all belong to the same trace.
 
-**Span link** biểu diễn mối quan hệ giữa span hiện tại với một hoặc nhiều span context khác. Link không làm span nguồn trở thành parent, và không gộp hai trace thành một cây duy nhất.
+A **span link** expresses a relationship between the current span and one or more other span contexts. A link does not make the source span a parent, and does not merge two traces into one tree.
 
-| Đặc điểm | Parent–child | Span link |
+| Characteristic | Parent–child | Span link |
 |---|---|---|
-| Quan hệ | Một parent trực tiếp cho mỗi span con | Một span có thể link tới nhiều span context |
-| Trace ID | Thường cùng trace với parent | Có thể cùng hoặc khác trace |
-| Dùng khi | Operation là một phần của vòng đời operation cha | Có liên quan nhân quả nhưng có lifecycle/ownership độc lập |
-| Ví dụ | HTTP request → truy vấn RAG đồng bộ | HTTP answer → job judge chạy sau khi response đã kết thúc |
-| Biểu diễn | Cây span | Link metadata giữa các spans |
-| Ảnh hưởng sampling | Parent-based sampler có thể kế thừa quyết định từ parent | Link không tự kế thừa sampled decision của trace nguồn |
+| Relationship | Exactly one direct parent per child span | One span can link to multiple span contexts |
+| Trace ID | Typically same trace as parent | Can be same or different trace |
+| Use when | Operation is part of the parent operation's lifecycle | Causally related, but independent lifecycle/ownership |
+| Example | HTTP request → synchronous RAG retrieval | HTTP answer → judge job running after response ends |
+| Representation | Span tree | Link metadata between spans |
+| Sampling effect | Parent-based sampler can inherit upstream decision | Link does not automatically inherit source trace's sampled decision |
 
-### 1.1. Parent–child: operation thuộc cùng một luồng công việc
+### 1.1. Parent–child: operations within a single workflow
 
-Giả sử HTTP request nhận câu hỏi và **đợi** retrieval, model và tool hoàn thành trước khi trả response:
+Suppose an HTTP request receives a question and **waits** for retrieval, model, and tool calls to complete before returning a response:
 
 ```text
 TRACE T1
@@ -41,11 +41,11 @@ SERVER POST /api/answers                 [root]
     └── chat.model.call.after_tool
 ```
 
-Các bước trên là phần công việc trực tiếp tạo ra response. Parent–child cho phép đọc một timeline từ request tới kết quả, đo end-to-end latency và tìm operation nào gây chậm.
+These steps directly produce the response. Parent–child lets us read a single timeline from request to output, measure end-to-end latency, and find which operation caused delays.
 
-### 1.2. Span link: công việc có liên quan nhưng chạy độc lập
+### 1.2. Span link: related work running independently
 
-Giả sử API đã lưu answer và trả HTTP response. Một queue nhận event, rồi worker đánh giá answer sau đó:
+Suppose the API has saved the answer and returned the HTTP response. A queue receives an event, and a worker grades the answer afterward:
 
 ```text
 TRACE T1: answer request
@@ -56,66 +56,66 @@ SERVER POST /api/answers
 TRACE T2: asynchronous evaluation
 app.ai.evaluation.process
   links:
-    - answer.persist (span thuộc TRACE T1)
+    - answer.persist (span in TRACE T1)
   ├── judge.model.call
   ├── rubric.validate
   └── evaluation.result.persist
 ```
 
-Worker có một trace riêng T2. Link nói rằng job này được khởi tạo từ answer span ở T1, nhưng **T2 không phải child trong trace tree T1**. Cách tổ chức này phù hợp khi HTTP request đã kết thúc, queue có thời gian chờ, worker có retry hoặc job được lên lịch lại.
+The worker gets its own trace T2. The link states that this job was triggered by the answer span in T1, yet **T2 is not a child inside trace tree T1**. This layout fits when the HTTP request has finished, queues introduce wait time, workers retry, or jobs are rescheduled.
 
-### 1.3. Đừng dùng span link để che một trace tree bị đứt
+### 1.3. Never use a span link to mask a broken trace tree
 
-Nếu một lời gọi retrieval chạy đồng bộ bên trong `app.rag.pipeline` nhưng mất parent do context propagation lỗi, tạo một link tới span cha **không sửa được lỗi propagation**. Cần khôi phục context để retrieval thực sự là child. Span link dành cho quan hệ độc lập có chủ đích, không phải cách chữa mọi span root bất thường.
+If a synchronous retrieval call runs inside `app.rag.pipeline` yet loses its parent due to broken context propagation, adding a link to the parent **does not fix the propagation bug**. Restore context propagation so retrieval is a real child. Span links are for intentionally independent relationships, not patching unexpected root spans.
 
-## 2. Quy tắc quyết định: parent–child hay span link?
+## 2. Decision rules: parent–child or span link?
 
-Hãy trả lời bốn câu hỏi:
+Answer four questions:
 
-1. **Operation cha còn đang thực hiện và thực sự sở hữu công việc này không?** Nếu có, parent–child thường phù hợp.
-2. **Kết quả công việc con có cần hoàn thành trước khi cha hoàn tất không?** Nếu có, đó là dấu hiệu mạnh cho parent–child.
-3. **Công việc được tách thành transaction/job độc lập, có thể bắt đầu sau khi cha kết thúc, retry hoặc được worker khác nhận không?** Span link thường phù hợp hơn.
-4. **Một operation phụ thuộc vào nhiều nguồn/requests khác nhau không?** Nếu có, một parent duy nhất không thể biểu diễn toàn bộ provenance; dùng links tới các nguồn.
+1. **Is the parent operation still running and genuinely owning this work?** If yes, parent–child usually fits.
+2. **Must the child work finish before the parent completes?** If yes, that strongly signals parent–child.
+3. **Is the work split into an independent transaction/job that can start after the parent finishes, retry, or be picked up by another worker?** Span links usually fit better.
+4. **Does one operation depend on multiple distinct sources/requests?** If yes, a single parent cannot express full provenance; use links to the sources.
 
-| Tình huống | Lựa chọn thường hợp lý | Vì sao |
+| Scenario | Usually appropriate choice | Why |
 |---|---|---|
-| HTTP gọi RAG đồng bộ và chờ kết quả | Parent–child | Retrieval là một phần của response |
-| ChatClient gọi model rồi gọi tool trước khi trả answer | Parent–child | Tool loop nằm trong cùng answer operation |
-| Fan-out hai retrievers rồi join trước khi trả answer | Parent–child với hai child spans | Cả hai thuộc cùng pipeline |
-| Task ngắn trong executor, được await trước khi HTTP kết thúc | Parent–child | Cùng operation và vòng đời cha bao phủ task |
-| Fire-and-forget notification sau response | Trace riêng + link, tùy ý nghĩa nghiệp vụ | Operation thông báo có vòng đời độc lập |
-| Judge worker xử lý event sau khi answer API đã trả response | Trace riêng + link | Không kéo dài HTTP span |
-| Batch chấm 100 answers từ nhiều request | Trace batch + nhiều links | Một batch có nhiều nguồn |
-| Scheduled evaluation ban đêm cho dataset | Root trace của batch; link nếu có nguồn answer cụ thể | Không có một HTTP parent duy nhất |
-| Queue consumer xử lý một message ngay sau publish | Parent hoặc link theo mô hình messaging/lifecycle | Phải chọn rõ ownership và thời gian |
-| Queue consumer gộp nhiều messages | Consumer span với nhiều links | Một span không thể có nhiều parent |
+| HTTP calls RAG synchronously and awaits result | Parent–child | Retrieval is part of building the response |
+| ChatClient calls model then tool before returning answer | Parent–child | Tool loop belongs to the same answer operation |
+| Fan-out two retrievers then join before answering | Parent–child with two child spans | Both belong to the same pipeline |
+| Short executor task awaited before HTTP completes | Parent–child | Same operation and parent lifecycle covers the task |
+| Fire-and-forget notification after response | Separate trace + link, per business semantics | Notification operation has an independent lifecycle |
+| Judge worker processes event after answer API responded | Separate trace + link | Avoids extending HTTP span |
+| Batch grading 100 answers from multiple requests | Batch trace + multiple links | One batch has multiple sources |
+| Nightly scheduled dataset evaluation | Batch root trace; links if tied to specific answer sources | No single HTTP parent exists |
+| Queue consumer processes one message right after publish | Parent or link per messaging/lifecycle model | Ownership and timing must be explicitly chosen |
+| Queue consumer batches multiple messages | Consumer span with multiple links | A span cannot have multiple parents |
 
-**Đây là hướng dẫn ra quyết định, không phải quy tắc bắt buộc cho mọi hệ thống.** Messaging semantic conventions, framework và backend có thể chọn mô hình parent/link khác nhau. Hãy định nghĩa chính sách nhất quán, kiểm tra dữ liệu trace thực và ghi rõ lý do.
+**This is decision guidance, not a mandatory rule for every system.** Messaging semantic conventions, frameworks, and backends may choose different parent/link models. Define a consistent policy, inspect real trace data, and document the rationale.
 
-### 2.1. Async không đồng nghĩa span link
+### 2.1. Async does not automatically mean span link
 
-Một method được đánh dấu `@Async` có thể chạy trên thread khác nhưng vẫn là **một phần của HTTP operation**. Nếu caller chờ `Future` và chỉ trả response khi task hoàn thành, child span là lựa chọn tự nhiên. Context cần được capture/propagate sang executor.
+A method annotated `@Async` may run on another thread while remaining **part of the HTTP operation**. If the caller awaits the `Future` and only responds once the task finishes, a child span is the natural choice. Context must be captured/propagated to the executor.
 
-Ngược lại, một tác vụ chạy trên cùng thread nhưng được tạo như một job độc lập, không thuộc transaction của operation hiện tại, vẫn có thể cần root span riêng và link. **Thread là chi tiết thực thi; quan hệ span phản ánh ngữ nghĩa operation.**
+Conversely, work running on the same thread yet dispatched as an independent job outside the current operation's transaction may still warrant its own root span and link. **Thread is an execution detail; span relationships reflect operation semantics.**
 
-### 2.2. Async không đồng nghĩa luôn phải giữ parent span mở
+### 2.2. Async does not mean holding the parent span open forever
 
-Không cần giữ HTTP server span mở nhiều phút chỉ để đợi job đánh giá sau response. Điều đó làm latency của HTTP bị thổi phồng, giữ lifecycle request lâu hơn cần thiết và làm trace khó lấy mẫu. Khi job độc lập, dùng trace riêng và link tới nguồn.
+There is no need to hold an HTTP server span open for minutes waiting for a post-response evaluation job. Doing so inflates HTTP latency, retains request lifecycles longer than needed, and complicates trace sampling. For independent jobs, use a separate trace and link to the source.
 
-Về mặt kỹ thuật, một span con vẫn có thể được tạo từ **SpanContext đã capture** sau khi span cha kết thúc; mô hình tracing không yêu cầu parent phải còn active tại đúng thời điểm child bắt đầu. Tuy nhiên, duration của parent không bao phủ phần công việc chạy muộn, exporter/collector có thể đã xử lý trace nguồn, và lifecycle của job không còn đồng nhất với request. Chỉ giữ cùng trace khi job thực sự là một phần của operation cha và hệ thống chấp nhận mô hình này; nếu job được tách thành transaction độc lập, trace mới + link thường dễ diễn giải hơn.
+Technically, a child span can still be created from a **captured `SpanContext`** after the parent span ends; the tracing model does not require the parent to still be active when the child starts. However, the parent's duration will not cover the late work, exporters/collectors may already have flushed the source trace, and the job lifecycle no longer aligns with the request. Only keep the same trace when the job truly belongs to the parent operation and your system accepts that model; if the job is an independent transaction, a new trace + link is usually much clearer.
 
-## 3. Cây span chỉ có một parent, links có thể có nhiều nguồn
+## 3. A span tree has one parent; links can have many sources
 
-Một span trong mô hình trace tree có tối đa **một parent**. Điều này phù hợp với luồng lồng nhau thông thường, nhưng không diễn tả đủ các tình huống **fan-in**:
+In the trace tree model, a span has at most **one parent**. That fits standard nested calls, yet fails to capture **fan-in** scenarios:
 
-- Batch evaluator gom answer từ 20 request khác nhau.
-- Một báo cáo tổng hợp lấy kết quả từ nhiều evaluation runs.
-- Một workflow hợp nhất kết quả từ semantic search và keyword search độc lập.
-- Một incident handler xử lý nhiều messages/alerts có nguồn khác nhau.
+- A batch evaluator collecting answers from 20 separate requests.
+- An aggregate report drawing results from multiple evaluation runs.
+- A workflow merging results from independent semantic and keyword searches.
+- An incident handler processing messages/alerts from multiple origins.
 
-Nếu tạo batch span làm child của request đầu tiên, trace sẽ ngụ ý sai rằng request đầu tiên sở hữu toàn bộ batch. Nếu tạo các request khác thành child của batch, ta cũng không thể thay đổi parent của spans đã tồn tại để tạo một cây đa cha. **Span links** giải quyết phần quan hệ nhiều nguồn.
+Making the batch span a child of the first request falsely implies that the first request owns the entire batch. Making the other requests children of the batch is impossible too—you cannot rewrite parents of existing spans into a multi-parent tree. **Span links** solve multi-source relationships.
 
-### 3.1. Ví dụ batch judge có ba nguồn
+### 3.1. Example: batch judge with three sources
 
 ```text
 TRACE A: request A -> answer span A
@@ -132,11 +132,11 @@ TRACE D: evaluation.batch
   └── judge.case C
 ```
 
-Trace D có root riêng. Các links thể hiện batch phụ thuộc vào ba answer spans. Các case con của batch vẫn là child của batch span, vì chúng thuộc vòng đời xử lý batch.
+Trace D has its own root. Links indicate the batch depends on the three answer spans. Child case spans inside the batch remain children of the batch span, since they run inside the batch lifecycle.
 
-### 3.2. Link không thay thế business correlation
+### 3.2. Links do not replace business correlation
 
-Link là metadata tracing để truy vấn quan hệ. Để bảo đảm một case được chấm đúng một lần và có thể replay, vẫn cần khóa nghiệp vụ:
+Links are tracing metadata for querying relationships. To ensure a case is graded exactly once and can be replayed, you still need business keys:
 
 ```text
 runId
@@ -150,41 +150,41 @@ answerSpanId
 judgeTraceId
 ```
 
-`answerTraceId` đơn lẻ chưa đủ để tạo span link OpenTelemetry: link cần **SpanContext hợp lệ**, gồm trace ID, span ID và flags/tracestate tương ứng. Nên truyền tracing context qua carrier/header hoặc lưu SpanContext có cấu trúc theo chính sách. Không tự tạo link từ một trace ID không có span ID.
+`answerTraceId` alone is insufficient to create an OpenTelemetry span link: a link requires a **valid `SpanContext`**, including trace ID, span ID, and matching flags/tracestate. Propagate tracing context via carriers/headers or store structured SpanContext per policy. Never fabricate a link from a trace ID without a span ID.
 
-## 4. SpanContext và Span Link trong OpenTelemetry
+## 4. SpanContext and Span Links in OpenTelemetry
 
-Trong OpenTelemetry, **SpanContext** là phần định danh và trạng thái cần thiết để liên kết spans, thường bao gồm trace ID, span ID, trace flags và trace state. Một **Link** chứa SpanContext của một span liên quan, có thể kèm attributes giải thích quan hệ.
+In OpenTelemetry, **`SpanContext`** holds the identifiers and state required to connect spans—typically trace ID, span ID, trace flags, and trace state. A **`Link`** holds a related span's `SpanContext`, optionally with attributes explaining the relationship.
 
-Span link thường được thêm khi **tạo span**, thông qua `SpanBuilder.addLink(...)`. Điều này quan trọng với sampler: quyết định lấy mẫu tại lúc start span có thể cần biết các links đã tồn tại. Không nên tạo span trước, rồi mới mong thêm links sau sẽ thay đổi quyết định head sampling đã thực hiện.
+Span links are normally added at **span creation time** via `SpanBuilder.addLink(...)`. This matters for samplers: sampling decisions made at span start may inspect existing links. Do not start a span first and expect adding links afterward to alter an already-made head sampling decision.
 
-### 4.1. Những điều link không làm
+### 4.1. What links do NOT do
 
-- Không biến hai trace thành một trace.
-- Không tạo parent–child relationship.
-- Không truyền Chat Memory hoặc user context.
-- Không bảo đảm trace nguồn đã được lưu trong backend.
-- Không thay thế `runId`, `caseId`, message ID hay idempotency key.
-- Không tự động tạo link chỉ vì JSON payload có `answerTraceId`.
+- They do not merge two traces into one trace.
+- They do not establish a parent–child relationship.
+- They do not propagate Chat Memory or user context.
+- They do not guarantee the source trace was retained in the backend.
+- They do not replace `runId`, `caseId`, message IDs, or idempotency keys.
+- They are not created automatically just because a JSON payload contains `answerTraceId`.
 
-### 4.2. Span link có thể có attributes
+### 4.2. Span links can carry attributes
 
-Một link có thể gắn attributes ít nhạy cảm, ví dụ:
+A link can hold low-sensitivity attributes, such as:
 
-| Attribute gợi ý | Ví dụ | Mục đích |
+| Suggested attribute | Example | Purpose |
 |---|---|---|
-| `link.type` | `answer_source` | Vai trò của span nguồn |
-| `message.operation` | `process` | Operation messaging |
-| `evaluation.variant` | `prompt-B` | Biến thể thí nghiệm |
-| `batch.position` | `3` | Vị trí nguồn trong batch |
+| `link.type` | `answer_source` | Role of the source span |
+| `message.operation` | `process` | Messaging operation |
+| `evaluation.variant` | `prompt-B` | Experiment variant |
+| `batch.position` | `3` | Position of source in batch |
 
-Đây là quy ước của ứng dụng, không phải các attribute bắt buộc của W3C. Không gắn full prompt, document text, email, token hoặc secret vào link attributes.
+These are application conventions, not mandatory W3C attributes. Never put full prompts, document text, emails, tokens, or secrets in link attributes.
 
-## 5. Chọn mô hình cho từng loại tác vụ bất đồng bộ
+## 5. Choosing a model for each async task pattern
 
-### 5.1. Task ngắn, được await trước khi trả response
+### 5.1. Short task awaited before returning a response
 
-Ví dụ một request cần gọi semantic retrieval và keyword retrieval song song, rồi join kết quả trước khi sinh answer. Cả hai operation là thành phần của **cùng một câu trả lời**:
+For example, a request invokes semantic retrieval and keyword retrieval in parallel, then joins results before generating an answer. Both operations belong to **the same answer**:
 
 ```text
 TRACE T1
@@ -195,11 +195,11 @@ SERVER POST /api/answers
         └── app.rag.keyword.search
 ```
 
-Đây là parent–child phù hợp dù hai search chạy trên hai threads. Caller vẫn sở hữu operation, chờ kết quả và chỉ hoàn tất HTTP sau khi cả hai nhánh hoàn tất hoặc bị hủy theo policy.
+Parent–child fits here even though the two searches run on two threads. The caller retains ownership, awaits both results, and finishes HTTP only after both branches finish or cancel per policy.
 
-### 5.2. Fire-and-forget sau khi response hoàn tất
+### 5.2. Fire-and-forget after response completes
 
-Ví dụ API lưu answer và phát sự kiện analytics không ảnh hưởng response. Operation analytics có thể chạy sau khi HTTP span kết thúc:
+For example, the API saves an answer and emits an analytics event that does not affect the response. The analytics operation may run after the HTTP span finishes:
 
 ```text
 TRACE T1
@@ -212,20 +212,20 @@ app.analytics.record
   link -> answer.persist in T1
 ```
 
-Một span link giúp tìm request đã tạo sự kiện. Nếu analytics chỉ là một phần nhỏ được chạy và đợi trong cùng request, parent–child vẫn hợp lý; quyết định phụ thuộc **ownership/lifecycle**, không chỉ từ khóa “async”.
+A span link traces back to the originating request. If analytics were instead a small awaited step within the same request, parent–child would still make sense; the choice depends on **ownership/lifecycle**, not the keyword "async".
 
-### 5.3. Queue consumer xử lý một message
+### 5.3. Queue consumer processing a single message
 
-Với một message duy nhất, có hai lựa chọn phổ biến:
+For a single message, two common options exist:
 
-- **Continue context làm parent:** consumer span dùng context được inject trong message làm parent. Hữu ích khi muốn xem đường đi producer → consumer như một trace nhân quả liên tục và khoảng chờ queue thuộc cùng transaction logic.
-- **New trace + link:** consumer tạo trace riêng, link tới producer span. Hữu ích khi consumer là một transaction độc lập, có thể chạy muộn, retry/redelivery hoặc có lifecycle dài hơn producer.
+- **Continue context as parent:** the consumer span uses the context injected in the message as its parent. Useful when viewing producer → queue → consumer as one continuous causal trace and treating queue wait as part of the logical transaction.
+- **New trace + link:** the consumer starts its own trace and links to the producer span. Useful when the consumer is an independent transaction, may run late, retries/redelivers, or outlives the producer.
 
-Không có lựa chọn duy nhất cho mọi broker/framework. Cần xem messaging instrumentation đang áp dụng semantic convention nào và **không tự tạo thêm parent/link song song** nếu instrumentation đã quyết định một mô hình.
+There is no universal choice across every broker/framework. Check which semantic convention your messaging instrumentation applies and **avoid creating duplicate parents/links alongside it** if instrumentation already chose one model.
 
-### 5.4. Batch consumer có nhiều messages
+### 5.4. Batch consumer receiving multiple messages
 
-Một consumer span xử lý batch có thể nhận messages được tạo từ nhiều trace khác nhau. Một span chỉ có một parent, do đó không thể làm child của tất cả producer spans. Mô hình thường hợp lý là:
+A batch consumer span may receive messages produced by many different traces. A span has only one parent, so it cannot be a child of every producer span. A clean layout is:
 
 ```text
 TRACE T_BATCH
@@ -239,17 +239,17 @@ messaging.process.batch
   └── process.message C
 ```
 
-### 5.5. Scheduled job và replay
+### 5.5. Scheduled jobs and replays
 
-Một job chạy mỗi đêm đánh giá lại dataset không có một HTTP parent duy nhất. Tạo root span cho job run; nếu từng case liên kết với answer/request đã có trace nguồn, thêm links cho các nguồn tương ứng. Nếu chỉ là benchmark mới trên corpus/dataset độc lập, không cần giả tạo links đến một request không liên quan.
+A nightly job re-evaluating a dataset has no single HTTP parent. Create a root span for the job run; if individual cases tie back to prior answers/requests with source traces, add links to those sources. If it is simply a fresh benchmark over an independent corpus/dataset, do not fabricate links to unrelated requests.
 
-Replay cũng nên có trace/run ID mới để phân biệt lần chạy gốc và lần tái hiện. Giữ `sourceRunId`, `sourceCaseId`, `sourceAnswerId` trong result manifest. Nếu replay thực sự được khởi tạo từ một span nguồn, có thể thêm link; nếu không, business correlation đủ để chỉ ra provenance.
+Replays should also receive a new trace/run ID to separate original runs from reproductions. Record `sourceRunId`, `sourceCaseId`, and `sourceAnswerId` in the result manifest. If a replay was directly triggered from a specific source span, you may add a link; otherwise, business correlation suffices for provenance.
 
-## 6. Spring Boot/Micrometer: giữ parent context cho async child
+## 6. Spring Boot/Micrometer: preserving parent context for async children
 
-Micrometer Observation/Tracing thường tích hợp với context hiện tại để tạo span con khi một observation bắt đầu bên trong scope đang active. Khi công việc chuyển sang executor, cần **capture/restore context** theo cơ chế được hỗ trợ.
+Micrometer Observation/Tracing integrates with the current context to emit child spans when an observation starts inside an active scope. When execution moves to an executor, **capture and restore context** using a supported mechanism.
 
-### 6.1. Cấu hình executor cho Spring Framework 6.1+
+### 6.1. Configuring an executor for Spring Framework 6.1+
 
 ```java
 import java.util.concurrent.Executor;
@@ -277,9 +277,9 @@ class ObservedExecutorConfiguration {
 }
 ```
 
-`ContextPropagatingTaskDecorator` của Spring Framework 6.1+ capture context lúc submit task và khôi phục trong lúc chạy. Nó chỉ truyền những context đã đăng ký/được framework hỗ trợ; **không tự biến một job dài thành span link** và cũng không quyết định lifecycle nghiệp vụ. Với Spring Framework cũ hơn, dùng cơ chế context propagation tương thích phiên bản, không sao chép class này nếu dependency chưa có.
+Spring Framework 6.1+'s `ContextPropagatingTaskDecorator` captures context upon task submission and restores it during execution. It propagates registered/framework-supported contexts only; **it does not turn a long-running job into a span link**, nor does it decide business lifecycle. On older Spring Framework versions, use a version-compatible context propagation mechanism rather than copying this class if it is absent from your dependencies.
 
-### 6.2. Async child được chờ hoàn tất
+### 6.2. Awaited async children
 
 ```java
 import io.micrometer.observation.Observation;
@@ -327,7 +327,7 @@ interface SearchPort {
 record SearchResult(int hitCount) {}
 ```
 
-Caller có thể kết hợp hai futures và đợi trước khi hoàn tất operation:
+The caller can combine both futures and await them before finishing the operation:
 
 ```java
 CompletableFuture<SearchResult> semantic =
@@ -340,23 +340,23 @@ SearchResult semanticResult = semantic.join();
 SearchResult keywordResult = keyword.join();
 ```
 
-Các đoạn trên minh họa **một thiết kế**, không phải một class có thể biên dịch độc lập: cần bean `SearchPort`, `SearchResult` và caller được cấu hình. `@Async` phải được gọi qua Spring proxy; self-invocation không kích hoạt async interception. Nếu caller chờ cả hai kết quả trong HTTP request, hai observations là child của operation đang active **khi context propagation được cấu hình đúng**.
+These snippets illustrate **a design**, not a standalone compilable class: you need wired `SearchPort` beans, `SearchResult`, and a caller. `@Async` must be invoked via a Spring proxy; self-invocation skips async interception. When the caller awaits both results inside an HTTP request, both observations become children of the active operation **when context propagation is configured properly**.
 
-**Không gọi `CompletableFuture.supplyAsync` trên common pool một cách tùy tiện** rồi giả định parent context được truyền. Dùng executor được quản lý và kiểm tra trace thực. Cũng cần bảo đảm task không tiếp tục chạy sau khi parent đã kết thúc do timeout/cancellation; nếu nó trở thành job độc lập, chuyển sang mô hình trace riêng/link theo policy.
+**Never blindly call `CompletableFuture.supplyAsync` on the common pool** assuming parent context will follow. Use a managed executor and inspect real traces. Also ensure tasks do not keep running after the parent ends on timeout/cancellation; if a task becomes an independent background job, switch to a separate trace/link per policy.
 
-### 6.3. Không double-wrap instrumentation
+### 6.3. Do not double-wrap instrumentation
 
-Nếu `@Async` executor đã có `ContextPropagatingTaskDecorator` và Spring Observation instrumentation hoạt động, không cần thêm một lớp tự capture/restore `ThreadLocal` nữa. Double propagation có thể làm khó xác định context nào đang active. Chọn một cơ chế chuẩn, test parent IDs và kiểm tra cleanup sau task.
+If your `@Async` executor already uses `ContextPropagatingTaskDecorator` and Spring Observation instrumentation is active, do not add another manual `ThreadLocal` capture/restore layer. Double propagation obscures which context is active. Standardize on one mechanism, test parent IDs, and verify post-task cleanup.
 
-## 7. Tạo root span mới có link bằng OpenTelemetry API
+## 7. Creating a new root span with links using the OpenTelemetry API
 
-Micrometer Observation phù hợp để instrument operation thông thường và tạo metrics/traces qua bridge. **Span links là khả năng tracing cụ thể**; nếu abstraction đang dùng không cung cấp API links phù hợp, có thể sử dụng OpenTelemetry API được cấu hình trên **cùng tracing SDK** để tạo span có links.
+Micrometer Observation works well for standard operations and emitting metrics/traces through a bridge. **Span links are a tracing-specific capability**; if your abstraction lacks a suitable link API, you can use the OpenTelemetry API configured on the **same tracing SDK** to create spans with links.
 
-Không khởi tạo một OpenTelemetry SDK thứ hai độc lập chỉ để tạo link khi ứng dụng đã dùng Micrometer Tracing bridge. Cần một pipeline tracing thống nhất để các spans có thể được export và truy vấn cùng backend.
+Do not initialize a second standalone OpenTelemetry SDK just to add links when the app already uses the Micrometer Tracing bridge. You want one unified tracing pipeline so spans export and query in the same backend.
 
-### 7.1. Ví dụ detached evaluation span với một link
+### 7.1. Example: detached evaluation span with a link
 
-Giả sử worker nhận được `SpanContext` của answer span từ message headers đã được propagator extract. Worker tạo một root span mới và thêm link tới answer span:
+Suppose the worker receives the answer span's `SpanContext` extracted from message headers by the propagator. The worker starts a new root span and adds a link to the answer span:
 
 ```java
 import io.opentelemetry.api.trace.Span;
@@ -412,25 +412,25 @@ record EvaluationEvent(
 record JudgeResult(String status) {}
 ```
 
-Đây là ví dụ dùng OpenTelemetry API Java. Các dependency, bean `Tracer` và wiring với Micrometer bridge phải theo phiên bản Spring Boot/OTel của dự án. `setNoParent()` chủ động tạo root mới; `addLink(answerSpanContext)` thêm mối quan hệ tới answer span. Nếu bỏ `setNoParent()`, builder có thể lấy current context của worker làm parent, khiến mô hình không còn là root độc lập như dự định.
+This example uses the OpenTelemetry Java API. Dependencies, the `Tracer` bean, and Micrometer bridge wiring must match your project's Spring Boot/OTel versions. `setNoParent()` explicitly creates a new root; `addLink(answerSpanContext)` attaches the link to the answer span. Without `setNoParent()`, the builder may pick up the worker's current context as parent, defeating the intended independent root.
 
-### 7.2. Khi nào không nên tạo link?
+### 7.2. When should you NOT add a link?
 
-- Không có span nguồn thực sự, chỉ có một `caseId` trong dataset.
-- Tác vụ chỉ là child đồng bộ và context hiện tại đã đúng.
-- Chỉ biết trace ID nhưng không có span ID/SpanContext hợp lệ.
-- Link sẽ làm lộ metadata nhạy cảm qua attributes.
-- Backend/sampler policy không cần quan hệ này và result store đã đáp ứng nhu cầu correlation đơn giản.
+- There is no real source span—only a `caseId` in a dataset.
+- The task is simply a synchronous child and current context is already accurate.
+- Only a trace ID is known, without a valid span ID/`SpanContext`.
+- The link would expose sensitive metadata in attributes.
+- Backend/sampler policy does not need it and the result store already satisfies simple correlation.
 
-Trong những trường hợp đó, giữ business correlation trong result store là đủ; đừng tạo link giả.
+In those situations, keeping business correlation in the result store is enough; do not fabricate links.
 
-## 8. Truyền SpanContext qua message queue để tạo link
+## 8. Propagating SpanContext over message queues to create links
 
-Để worker tạo link tới answer span, worker phải nhận được **SpanContext của span nguồn**, không chỉ một trace ID. Với message queue, cách chuẩn là inject/extract context qua message headers bằng propagator đã cấu hình.
+For a worker to link to an answer span, it must receive the **source span's `SpanContext`**, not just a trace ID. With message queues, the standard pattern is injecting/extracting context via message headers using the configured propagator.
 
-### 8.1. Producer inject context
+### 8.1. Producer injects context
 
-Ví dụ dưới đây dùng một `Map<String, String>` làm carrier minh họa. Kafka/RabbitMQ thực tế có kiểu headers riêng; dùng instrumentation hoặc adapter chuyển đổi carrier tương ứng:
+The example below uses `Map<String, String>` as an illustrative carrier. Real Kafka/RabbitMQ headers have their own types; use library instrumentation or a matching carrier adapter:
 
 ```java
 import io.opentelemetry.api.OpenTelemetry;
@@ -455,7 +455,7 @@ final class EvaluationEventPublisher {
     void publish(EvaluationEvent event) {
         Map<String, String> headers = new HashMap<>();
 
-        // Gọi khi publish span/current context đang active.
+        // Call while publish span/current context is active.
         openTelemetry.getPropagators()
                 .getTextMapPropagator()
                 .inject(Context.current(), headers, SETTER);
@@ -469,9 +469,9 @@ interface MessageBroker {
 }
 ```
 
-Propagator có thể ghi `traceparent`, `tracestate` và baggage nếu đã bật. **Không tự ghi đè headers tracing bằng giá trị do payload hoặc user cung cấp.** Nếu Spring Kafka/AMQP hoặc agent đã tự động inject context, dùng một cơ chế thống nhất và kiểm tra header thực; không inject lần hai bằng code thủ công.
+The propagator may write `traceparent`, `tracestate`, and baggage if enabled. **Never overwrite tracing headers with values from payloads or user inputs.** If Spring Kafka/AMQP or an agent already injects context automatically, standardize on one mechanism and inspect real headers; do not inject a second time manually.
 
-### 8.2. Consumer extract context
+### 8.2. Consumer extracts context
 
 ```java
 import io.opentelemetry.api.OpenTelemetry;
@@ -512,20 +512,20 @@ final class EvaluationMessageContextExtractor {
 }
 ```
 
-Nếu header thiếu hoặc không hợp lệ, extracted context có thể không chứa SpanContext hợp lệ. Worker vẫn có thể xử lý event theo policy, nhưng không được tạo link giả. Ghi rõ tracing context missing/invalid bằng một attribute an toàn nếu cần điều tra; việc xử lý message không nên phụ thuộc trace header để quyết định quyền nghiệp vụ.
+If headers are missing or malformed, the extracted context may lack a valid `SpanContext`. The worker can still process the event per policy, without creating a fake link. Record missing/invalid tracing context using a safe attribute if diagnostics need it; message processing must never rely on trace headers for business authorization.
 
-### 8.3. Chọn parent hoặc link sau khi extract
+### 8.3. Choosing parent or link after extraction
 
-Sau khi extract, **chọn một trong hai cách**, không dùng cả hai cho cùng một quan hệ:
+After extraction, **pick one approach**—never apply both to the same relationship:
 
 ```java
-// Lựa chọn A: consumer tiếp tục producer context làm parent.
+// Option A: consumer continues producer context as parent.
 var continued = tracer.spanBuilder("evaluation.consume")
         .setParent(extractedMessageContext)
         .setSpanKind(SpanKind.CONSUMER)
         .startSpan();
 
-// Lựa chọn B: consumer mở trace riêng và link về producer.
+// Option B: consumer starts a separate trace and links back to producer.
 var detached = tracer.spanBuilder("evaluation.consume")
         .setNoParent()
         .setSpanKind(SpanKind.CONSUMER)
@@ -533,13 +533,13 @@ var detached = tracer.spanBuilder("evaluation.consume")
         .startSpan();
 ```
 
-Đây là các **mẫu lựa chọn**, không chạy đồng thời. Lựa chọn A giữ một trace liên tục; lựa chọn B tạo một root mới có link. Nếu messaging instrumentation đã tạo consumer span, không tự tạo thêm một span `evaluation.consume` bọc cùng một thao tác trừ khi đó là operation nghiệp vụ khác.
+These are **mutually exclusive pattern options**, not meant to run simultaneously. Option A keeps a single continuous trace; Option B starts a new root with a link. If messaging instrumentation already creates a consumer span, do not create another `evaluation.consume` span wrapping the same work unless it represents a distinct business operation.
 
-## 9. Fan-in và batch: một span link tới nhiều nguồn
+## 9. Fan-in and batches: one span linking to multiple sources
 
-Batch evaluation là ví dụ điển hình cho span links. Một batch có thể chấm nhiều answer được tạo từ các request độc lập. Cây cha–con không thể có nhiều parent, vì vậy một batch span có thể là root mới và link tới từng answer span.
+Batch evaluation is a classic use case for span links. A batch can grade many answers produced by independent requests. A parent–child tree cannot have multiple parents, so a batch span can be a new root linked to each answer span.
 
-### 9.1. Tạo batch span có nhiều links
+### 9.1. Creating a batch span with multiple links
 
 ```java
 import io.opentelemetry.api.trace.Span;
@@ -588,15 +588,15 @@ interface BatchJudge {
 record BatchResult(int completed, int failed) {}
 ```
 
-Đoạn code chỉ minh họa cách thêm nhiều links. Trong production:
+This snippet only illustrates adding multiple links. In production:
 
-- Giới hạn số links theo kích thước batch và giới hạn backend/SDK.
-- Không gắn toàn bộ `caseId` hoặc raw payload vào link attributes.
-- Nếu batch quá lớn, có thể chia thành các batch con, mỗi batch có links cho một nhóm nguồn.
-- Bảo đảm `sourceContexts` thực sự đến từ message headers/span contexts tin cậy trong nội bộ tracing; không nhận SpanContext tự do từ client ngoài.
-- Lưu danh sách case IDs và source trace/span IDs trong result store được phân quyền để truy vấn đầy đủ, vì backend có thể giới hạn số links hiển thị.
+- Bound link counts to batch size and backend/SDK limits.
+- Never put full `caseId` lists or raw payloads into link attributes.
+- If a batch is too large, split into sub-batches, each linking to a subset of sources.
+- Ensure `sourceContexts` genuinely come from trusted internal message headers/span contexts; never accept arbitrary `SpanContext`s from external clients.
+- Store the list of case IDs and source trace/span IDs in an access-controlled result store for complete querying, as backends may cap displayed links.
 
-### 9.2. Batch span và child case spans
+### 9.2. Batch spans and child case spans
 
 ```text
 TRACE T_BATCH
@@ -607,43 +607,43 @@ app.ai.evaluation.batch
   └── app.ai.evaluation.case C
 ```
 
-Các `case` spans là child vì chúng được thực thi trong vòng đời batch. Nếu từng case lại được đẩy sang worker độc lập, mỗi worker có thể tạo trace riêng và link tới answer nguồn cùng batch span nếu có quan hệ. Không gắn tất cả vào một parent tùy tiện chỉ để có một trace lớn.
+The `case` spans are children because they execute inside the batch lifecycle. If each case is dispatched further to an independent worker, each worker can start its own trace and link to both the source answer and the batch span if meaningful. Never attach everything to one arbitrary parent just to get a single giant trace.
 
-## 10. Retry, redelivery và idempotency không phải cùng một khái niệm
+## 10. Retries, redelivery, and idempotency are distinct concepts
 
-Một tác vụ bất đồng bộ có thể được chạy nhiều lần vì:
+An async task can execute multiple times because of:
 
-- HTTP client retry khi gặp 503/429.
-- Queue redelivery do consumer lỗi trước khi ack.
-- Worker retry vì judge timeout.
-- Người vận hành replay case để điều tra regression.
-- Một scheduler chạy lại toàn bộ dataset ở run mới.
+- HTTP client retries on 503/429.
+- Queue redelivery when a consumer crashes before acking.
+- Worker retries after judge timeouts.
+- An operator replaying a case to investigate a regression.
+- A scheduler re-running the entire dataset in a new run.
 
-Trace cần cho thấy **mỗi attempt** và quan hệ với công việc nguồn, còn result store cần bảo đảm **một final outcome theo khóa nghiệp vụ**.
+Traces must reveal **every attempt** and its link to the source work, while the result store guarantees **one final outcome per business key**.
 
-### 10.1. Mô hình trace cho retry bên trong một worker invocation
+### 10.1. Trace model for retries inside one worker invocation
 
-Nếu một worker invocation thử lại judge ba lần trước khi kết thúc, các attempts có thể là child spans dưới operation xử lý:
+If one worker invocation retries the judge three times before finishing, attempts can be child spans under the processing operation:
 
 ```text
 TRACE T_WORKER
 app.ai.evaluation.process
-  links -> answer span nguồn
+  links -> source answer span
   ├── judge.attempt 1   ERROR: timeout
-  ├── retry.backoff    event hoặc span nếu đủ ý nghĩa
+  ├── retry.backoff    event or span if meaningful enough
   ├── judge.attempt 2   ERROR: HTTP 503
   └── judge.attempt 3   PASS: valid verdict
 ```
 
-Worker invocation là operation cha; attempts là các operation con. Không tạo một trace mới cho mỗi retry nếu chúng là các attempts của cùng một lần xử lý và cần quan sát chung budget/deadline.
+The worker invocation is the parent operation; attempts are child operations. Do not start a new trace per retry when they are attempts inside a single handling pass sharing one budget/deadline.
 
-### 10.2. Redelivery thành worker invocation mới
+### 10.2. Redelivery as a new worker invocation
 
-Nếu broker phát lại message sau khi consumer chết hoặc lease hết hạn, lần xử lý sau có thể là một invocation độc lập. Nó có thể tạo trace mới, link tới producer context và giữ `messageId`/`eventId` giống lần trước. Dùng `attemptNo`/delivery count để phân biệt lần thực thi, không ghi đè trace trước.
+If the broker redelivers a message after a consumer crash or lease expiration, the subsequent handling can be an independent invocation. It can start a new trace, link to the producer context, and keep the same `messageId`/`eventId`. Use `attemptNo`/delivery count to distinguish executions rather than overwriting the earlier trace.
 
-### 10.3. Idempotency key
+### 10.3. Idempotency keys
 
-Với evaluation:
+For evaluation:
 
 ```text
 final_result_key =
@@ -656,58 +656,58 @@ delivery_key =
   (messageId, deliveryCount)
 ```
 
-Các khóa trên là **quy ước ví dụ**. Hệ thống thật có thể cần `pipelineVersion`, `judgeModelVersion` hoặc `datasetVersion` trong unique key. Trace ID không phải idempotency key: retry có thể cùng trace hoặc trace mới tùy mô hình, nhưng kết quả cuối vẫn phải tuân thủ hợp đồng nghiệp vụ.
+These keys are **illustrative conventions**. A real system may need `pipelineVersion`, `judgeModelVersion`, or `datasetVersion` in its unique key. Trace ID is not an idempotency key: retries may share a trace or create new traces depending on the model, while final results must always obey the business contract.
 
-### 10.4. Không chọn PASS bằng cách retry FAIL
+### 10.4. Do not fish for PASS by retrying FAIL
 
-Retry chỉ phục hồi lỗi tạm thời, không phải cách thử nhiều lần đến khi có verdict mong muốn. Nếu judge trả FAIL hợp lệ, không retry để tìm PASS. Nếu judge timeout/429/JSON invalid, giữ ERROR/INVALID hoặc retry trong giới hạn; nếu attempt sau trả PASS hợp lệ, final outcome có thể PASS nhưng phải giữ lịch sử attempts và chi phí của các lần trước.
+Retries recover transient failures—they are not a mechanism for rerolling until a desired verdict appears. If the judge returns a valid FAIL, do not retry hoping for PASS. On timeouts/429s/invalid JSON, record ERROR/INVALID or retry within budget; if a later attempt yields a valid PASS, the final outcome may be PASS while preserving prior attempt history and cost.
 
-## 11. Sampling và span links
+## 11. Sampling and span links
 
-Parent-based sampling thường dựa vào sampled decision của parent. Với một root span mới có links, **link không tự động khiến root kế thừa sampled decision của nguồn**. Nếu job T2 được tạo từ answer span T1 nhưng T2 dùng `setNoParent()`, sampler của T2 sẽ áp dụng chính sách cho root mới.
+Parent-based sampling typically relies on the parent's sampled decision. For a new root span with links, **a link does not automatically cause the root to inherit the source's sampled decision**. If job T2 is triggered from answer span T1 yet T2 calls `setNoParent()`, T2's sampler applies its root sampling policy.
 
-Điều này có hệ quả:
+Consequences:
 
-- T1 có thể được giữ, nhưng T2 bị head sampler bỏ.
-- T2 có thể được giữ độc lập dù T1 không được giữ.
-- Link có thể giúp tail sampler ở collector nhận diện trace liên quan, nếu spans/link được export đầy đủ và policy hỗ trợ.
-- Nếu cần sampler dựa vào links, links phải được cung cấp **trước khi span bắt đầu** để sampler có thể xem chúng.
+- T1 may be kept while T2 is dropped by head sampling.
+- T2 may be kept independently even though T1 was dropped.
+- Links can help a collector's tail sampler spot related traces, if spans/links are exported completely and policy supports it.
+- If a sampler needs to inspect links, links must be provided **before the span starts** so the sampler sees them.
 
-### 11.1. Chọn sampling theo mục tiêu
+### 11.1. Choosing sampling by objective
 
-| Mục tiêu | Hướng cân nhắc |
+| Objective | Consideration |
 |---|---|
-| Theo dõi đầy đủ parent-child trong integration test | Sampling 100% trong môi trường test biệt lập |
-| Giữ traces lỗi/chậm sau khi quan sát | Tail sampling ở collector nếu hạ tầng hỗ trợ |
-| Giữ worker độc lập có link tới request critical | Root sampling policy có nhận biết links hoặc quyết định theo attributes an toàn |
-| Thống kê toàn bộ evaluation cases | Metrics/result store luôn ghi theo case, không phụ thuộc trace sampling |
-| Giảm chi phí production | Head sampling/parent-based sampling và retention phù hợp |
+| Inspect full parent–child trees in integration tests | 100% sampling in isolated test environments |
+| Keep error/slow traces after observation | Tail sampling at the collector if infrastructure supports it |
+| Keep independent workers linked to critical requests | Link-aware root sampling policy or decisions on safe attributes |
+| Aggregate stats across all evaluation cases | Metrics/result store always record per case, independent of trace sampling |
+| Control production cost | Head/parent-based sampling and appropriate retention |
 
-**Không dùng trace sampling để tính pass rate.** Một trace không được lưu không có nghĩa case không chạy. Result store phải giữ PASS/FAIL/INVALID/ERROR và coverage theo toàn bộ dataset đã lên lịch.
+**Never compute pass rates from sampled traces.** An unsampled trace does not mean the case did not run. The result store must retain PASS/FAIL/INVALID/ERROR and coverage across the entire scheduled dataset.
 
-### 11.2. Link và head sampler
+### 11.2. Links and head samplers
 
-Với head sampling, quyết định thường diễn ra khi span được start. Vì vậy:
+With head sampling, decisions usually happen when the span starts. Therefore:
 
-1. Thu thập các SpanContexts nguồn trước khi tạo batch/worker span.
-2. Thêm links bằng `SpanBuilder.addLink(...)`.
-3. Sau đó mới gọi `startSpan()`.
-4. Nếu link chỉ được phát hiện sau khi span đã start, sampler head đã không thể dùng nó để ra quyết định.
+1. Collect source `SpanContext`s before building the batch/worker span.
+2. Add links via `SpanBuilder.addLink(...)`.
+3. Only then call `startSpan()`.
+4. If links are discovered only after the span started, the head sampler could not use them.
 
-Tail sampling có thể xét toàn bộ trace sau khi nhận spans, nhưng cần collector giữ dữ liệu đủ lâu và xử lý trường hợp các traces nguồn đến lệch thời gian. Đừng giả định một span link bảo đảm backend luôn giữ cả trace nguồn và trace đích.
+Tail sampling can inspect entire traces after receiving spans, but requires the collector to buffer long enough and handle skewed arrival times between source and linked traces. Never assume a span link guarantees the backend retains both source and destination traces.
 
-## 12. Tích hợp Spring AI: request answer và job evaluation độc lập
+## 12. Spring AI integration: answer request and independent evaluation job
 
-Trong một ứng dụng Spring AI, luồng trả lời có thể dùng `ChatClient`, advisor RAG, model và tool. Worker đánh giá có thể dùng một `ChatClient` riêng hoặc evaluator khác. Cần phân biệt:
+In a Spring AI application, the answer flow may use `ChatClient`, a RAG advisor, a model, and tools. The evaluation worker may use a separate `ChatClient` or another evaluator. Distinguish:
 
-- **Answer operation:** công việc đồng bộ trả lời người dùng, thường thuộc HTTP trace.
-- **Evaluation operation:** công việc chấm theo dataset/rubric, có thể chạy async sau response.
-- **Case attempt:** một lần thực thi judge cụ thể, có thể là child của evaluation operation.
-- **Provider request:** từng lần gọi model thật, có thể có transport retries bên trong.
+- **Answer operation:** synchronous work answering the user, typically inside the HTTP trace.
+- **Evaluation operation:** grading work per dataset/rubric, possibly running asynchronously after the response.
+- **Case attempt:** a specific judge execution, possibly a child of the evaluation operation.
+- **Provider request:** each real model call, potentially wrapping internal transport retries.
 
-### 12.1. Tạo event mang business correlation
+### 12.1. Creating an event carrying business correlation
 
-Payload message có thể gồm:
+Message payload might contain:
 
 ```json
 {
@@ -726,20 +726,20 @@ Payload message có thể gồm:
 }
 ```
 
-Các giá trị chỉ minh họa. Payload giữ **business correlation và provenance**; trace context nên được truyền trong headers qua propagator nếu cần parent/link. Nếu chỉ lưu `answerTraceId`/`answerSpanId` như string để tra cứu, chưa thể coi đó là link trong telemetry cho đến khi SpanContext được tạo/khôi phục hợp lệ.
+Values are illustrative. The payload carries **business correlation and provenance**; trace context should travel in headers via the propagator when parent or link relationships are needed. Storing `answerTraceId`/`answerSpanId` as lookup strings does not count as a telemetry link until a valid `SpanContext` is constructed/restored.
 
-### 12.2. Hai mô hình xử lý worker
+### 12.2. Two worker processing models
 
-| Mô hình | Trace của worker | Khi phù hợp |
+| Model | Worker trace | When suitable |
 |---|---|---|
-| Consumer tiếp tục message context | Worker span là child của producer context | Muốn một trace xuyên producer → queue → consumer, thời gian queue thuộc operation logic |
-| Worker tạo root và link | Worker có trace mới, link tới producer span | Job độc lập, xử lý lâu, retry/redelivery, batch hoặc nhiều nguồn |
+| Consumer continues message context | Worker span is a child of producer context | Want one trace across producer → queue → consumer, with queue wait part of logical operation |
+| Worker creates new root and links | Worker starts a new trace, links to producer span | Independent job, long processing, retries/redelivery, batches, or multiple sources |
 
-Khi dùng Spring Kafka/AMQP instrumentation, framework có thể đã chọn propagation model. Trước khi tạo span thủ công, xem spans thực tế và semantic convention của phiên bản đang dùng; không tạo consumer span trùng với span tự động.
+With Spring Kafka/AMQP instrumentation, the framework may already choose a propagation model. Before adding manual spans, inspect real spans and your version's semantic conventions; never create a duplicate consumer span alongside automatic instrumentation.
 
-### 12.3. Span cho judge attempts
+### 12.3. Spans for judge attempts
 
-Một trace worker có thể tổ chức:
+A worker trace might look like:
 
 ```text
 app.ai.evaluation.process
@@ -752,67 +752,67 @@ app.ai.evaluation.process
   └── app.ai.result.persist
 ```
 
-Mỗi attempt ghi model ID, rubric version, provider status, duration và usage nếu có. Không đặt toàn bộ prompt/evidence trong span attributes. Kết quả cuối ghi trạng thái rõ:
+Each attempt records model ID, rubric version, provider status, duration, and usage if available. Never place full prompts/evidence into span attributes. Final outcomes record explicit statuses:
 
-| Judge execution | Verdict | Ý nghĩa |
+| Judge execution | Verdict | Meaning |
 |---|---|---|
-| Thành công | PASS | Judge trả phán quyết đạt hợp lệ |
-| Thành công | FAIL | Judge trả phán quyết không đạt hợp lệ |
-| Output không hợp đồng | INVALID | Chưa có verdict hợp lệ |
-| Timeout/429/5xx | ERROR | Chưa hoàn tất việc chấm |
+| Succeeded | PASS | Judge returned a valid passing verdict |
+| Succeeded | FAIL | Judge returned a valid failing verdict |
+| Non-conforming output | INVALID | No valid verdict produced |
+| Timeout/429/5xx | ERROR | Grading did not complete |
 
-Một trace worker thành công về mặt kỹ thuật không có nghĩa answer PASS; trạng thái evaluation và verdict là dữ liệu khác nhau.
+A technically successful worker trace does not mean the answer PASSED; evaluation execution status and quality verdict are distinct data.
 
-## 13. Bảo mật và giới hạn khi dùng span links
+## 13. Security and limits when using span links
 
-Trace context có thể đi qua HTTP headers, queue metadata và telemetry backend. Link cũng mang theo SpanContext của một nguồn; do đó cần quản lý **ai được phép tạo/đọc các quan hệ này**.
+Trace context crosses HTTP headers, queue metadata, and telemetry backends. Links also carry a source's `SpanContext`; therefore, govern **who is allowed to create/read these relationships**.
 
-| Rủi ro | Cách xử lý |
+| Risk | Mitigation |
 |---|---|
-| Caller bên ngoài gửi traceparent giả | Xử lý ở trust boundary theo policy; không dùng làm authentication |
-| Payload chứa trace/span ID không đáng tin | Chỉ lấy context từ propagator/carrier đã kiểm soát; validate SpanContext |
-| Baggage mang email/API key | Allowlist và loại bỏ trước egress |
-| Link attributes chứa prompt/document text | Chỉ dùng metadata ít nhạy cảm |
-| Batch link quá nhiều nguồn | Giới hạn kích thước, chia batch và lưu provenance trong result store |
-| Trace nguồn đã hết retention | Link vẫn có thể tồn tại nhưng không mở được nguồn; lưu business correlation độc lập |
-| Tenant A dò trace của tenant B | Phân quyền trace backend và result store theo tenant/run |
-| Metric label chứa trace ID | Không dùng ID duy nhất làm metric label |
+| External caller sends fake `traceparent` | Handle at trust boundary per policy; never use for auth |
+| Payload contains untrusted trace/span IDs | Extract context only from controlled propagators/carriers; validate `SpanContext` |
+| Baggage carries emails/API keys | Allowlist and strip before egress |
+| Link attributes contain prompts/document text | Use low-sensitivity metadata only |
+| Batch links too many sources | Bound batch size, split batches, and store provenance in result store |
+| Source trace expired past retention | Link remains, source unviewable; store independent business correlation |
+| Tenant A inspects tenant B's traces | Enforce tenant/run RBAC on trace backend and result store |
+| Metric labels contain trace IDs | Never use unique IDs as metric labels |
 
-### 13.1. Không dùng link để vượt qua trust boundary
+### 13.1. Never use links to bypass trust boundaries
 
-Một span link hợp lệ về cấu trúc chỉ cho biết có một SpanContext. Nó không chứng minh span nguồn đến từ một service đáng tin, cũng không cấp quyền truy cập dữ liệu nguồn. Nếu nhận context từ bên ngoài, gateway cần quyết định có tiếp tục context đó hay tạo trace mới; không dùng nó để chọn tenant, đọc memory hay mở result artifact.
+A syntactically valid span link only says a `SpanContext` exists. It does not prove the source span came from a trusted service, nor grant access to source data. When receiving external context, the gateway decides whether to continue it or start a fresh trace; never use it to select tenants, read memory, or open result artifacts.
 
-### 13.2. Link có thể trỏ tới span không còn xem được
+### 13.2. Links may point to traces no longer viewable
 
-Trace backend có thể sampling hoặc retention khác nhau giữa T1 và T2. Worker T2 còn link tới T1 nhưng T1 đã bị xóa hoặc không được lưu. Đây không nhất thiết là lỗi tạo link. Hãy giữ `answerId`, `runId`, `caseId` và provenance trong result store theo retention phù hợp để điều tra khi trace gốc không còn.
+The trace backend may apply different sampling or retention between T1 and T2. Worker T2 may link to T1 while T1 has been deleted or dropped. This is not necessarily a link-creation bug. Keep `answerId`, `runId`, `caseId`, and provenance in the result store under suitable retention so investigations survive expired traces.
 
-## 14. Kiểm thử parent–child và span links
+## 14. Testing parent–child spans and span links
 
-Kiểm thử phải xác nhận **ngữ nghĩa quan hệ**, không chỉ xác nhận có span cùng tên. Dùng fake worker và in-memory span exporter trong integration test; không cần gọi LLM thật để kiểm tra parent IDs hoặc links.
+Tests must verify **relational semantics**, not merely that spans share a name. Use fake workers and an in-memory span exporter in integration tests; you do not need real LLMs to verify parent IDs or links.
 
-### 14.1. Ma trận kiểm thử
+### 14.1. Test matrix
 
-| ID | Kịch bản | Assertion |
+| ID | Scenario | Assertion |
 |---|---|---|
-| `TRACE-REL-01` | RAG đồng bộ trong HTTP request | RAG span cùng trace, parent là operation phù hợp |
-| `TRACE-REL-02` | Async task được await trong request | Child span giữ trace context qua executor |
-| `TRACE-REL-03` | Fire-and-forget sau response | Job có trace riêng và link tới nguồn theo policy |
-| `TRACE-REL-04` | Worker nhận message context | Consumer dùng parent hoặc link đúng một mô hình |
-| `TRACE-REL-05` | Batch nhận 3 message từ 3 traces | Batch span có links tới cả 3 source contexts |
-| `TRACE-REL-06` | Source context invalid | Không tạo link giả; worker vẫn theo policy |
-| `TRACE-REL-07` | Link được thêm trước startSpan | Sampler có thể quan sát links |
-| `TRACE-REL-08` | Link được thêm sau khi span start | Test không kỳ vọng thay đổi head sampling |
-| `TRACE-REL-09` | Judge retry trong một worker invocation | Attempts là child spans của worker |
-| `TRACE-REL-10` | Queue redelivery thành invocation mới | Trace/attempt mới, cùng business event key |
-| `TRACE-REL-11` | Two cases chạy song song | Không trộn parent context |
-| `TRACE-REL-12` | Parent span kết thúc trước detached job | Job vẫn có trace độc lập và link |
-| `TRACE-REL-13` | Sampling một phần | Result counts không phụ thuộc số traces được giữ |
-| `TRACE-REL-14` | Baggage có secret giả | Secret không xuất hiện trong spans/links |
-| `TRACE-REL-15` | Answer trace bị retention xóa | Result store vẫn tra cứu provenance bằng business IDs |
+| `TRACE-REL-01` | Synchronous RAG in HTTP request | RAG span shares trace; parent is the right operation |
+| `TRACE-REL-02` | Async task awaited inside request | Child span preserves trace context across executor |
+| `TRACE-REL-03` | Fire-and-forget after response | Job gets separate trace and links to source per policy |
+| `TRACE-REL-04` | Worker receives message context | Consumer consistently uses either parent or link |
+| `TRACE-REL-05` | Batch receives 3 messages from 3 traces | Batch span carries links to all 3 source contexts |
+| `TRACE-REL-06` | Invalid source context | No fake link created; worker still handles event per policy |
+| `TRACE-REL-07` | Link added before `startSpan` | Sampler can inspect links |
+| `TRACE-REL-08` | Link added after span starts | Test does not expect altered head sampling |
+| `TRACE-REL-09` | Judge retries in one worker invocation | Attempts are child spans of the worker |
+| `TRACE-REL-10` | Queue redelivery as new invocation | New trace/attempt, same business event key |
+| `TRACE-REL-11` | Two cases run concurrently | Parent contexts never mix |
+| `TRACE-REL-12` | Parent span ends before detached job | Job still gets independent trace and link |
+| `TRACE-REL-13` | Partial sampling | Result counts do not depend on kept trace counts |
+| `TRACE-REL-14` | Baggage contains fake secret | Secret never appears in spans/links |
+| `TRACE-REL-15` | Answer trace deleted by retention | Result store still resolves provenance via business IDs |
 
-### 14.2. Assertion parent–child
+### 14.2. Parent–child assertions
 
-Với test exporter, lấy các spans được export và kiểm tra:
+With a test exporter, retrieve exported spans and check:
 
 ```text
 parentSpan.traceId == childSpan.traceId
@@ -820,33 +820,33 @@ childSpan.parentSpanId == parentSpan.spanId
 childSpan.spanId != parentSpan.spanId
 ```
 
-Nếu có HTTP client/server instrumentation trung gian, parent của server span có thể là client span chứ không phải business span. Test nên xác định đúng **span trực tiếp trước ranh giới service**, không so nhầm với root.
+When intermediate HTTP client/server instrumentation exists, the server span's parent may be the client span rather than the business span. Tests should match the **exact span right across the service boundary**, not compare mistakenly against the root.
 
-### 14.3. Assertion span link
+### 14.3. Span link assertions
 
 ```text
-workerSpan.traceId != answerSpan.traceId       # nếu worker là trace mới
-workerSpan.parentSpanId is empty/root          # không có parent answer
+workerSpan.traceId != answerSpan.traceId       # if worker is a new trace
+workerSpan.parentSpanId is empty/root          # no answer parent
 workerSpan.links contains answerSpan.context
 workerSpan.links.count == expected source count
 ```
 
-Nếu worker span được tạo trong một trace khác, trace IDs khác nhau là điều mong đợi. Nếu nó cùng trace nhưng link tới một span khác, link vẫn có thể hợp lệ, song cần xem có thực sự cần link thay vì parent–child hay không. Không chỉ assert trace ID khác nhau rồi kết luận mọi thứ đúng.
+When the worker runs in a separate trace, differing trace IDs are expected. If it shares a trace while linking to another span, the link can still be valid, though check whether a link was truly needed instead of parent–child. Never assert differing trace IDs alone and declare everything working.
 
-### 14.4. Test exporter không phải live quality test
+### 14.4. A test exporter is not a live quality test
 
-In-memory exporter/fake tracer kiểm tra cấu trúc spans, parent, links, attributes và lỗi. Nó không xác minh:
+An in-memory exporter/fake tracer verifies span structure, parents, links, attributes, and errors. It does not prove:
 
-- Judge có chấm đúng factuality hay không.
-- Retriever có trả nguồn liên quan hay không.
-- Model thật có chọn tool đúng hay không.
-- Provider thực tế tính token/cost ra sao.
+- Whether the judge grades factuality accurately.
+- Whether the retriever fetches relevant sources.
+- Whether a real model chooses the right tools.
+- How a real provider bills tokens/cost.
 
-Các câu hỏi chất lượng cần golden dataset, verified facts, tool trace expectations và evaluation với model thật theo ngân sách. Không trộn kết quả kỹ thuật của instrumentation với quality verdict.
+Quality questions require golden datasets, verified facts, tool trace expectations, and budgeted real-model evaluations. Never conflate technical instrumentation results with quality verdicts.
 
-## 15. Phân tích trace khi async evaluation bị lỗi
+## 15. Analyzing traces when async evaluation fails
 
-Giả sử một answer API trả thành công, event vào queue và judge worker timeout:
+Suppose the answer API succeeds, publishes an event, and the judge worker times out:
 
 ```text
 TRACE T1: answer-api
@@ -864,126 +864,126 @@ app.ai.evaluation.process
   └── evaluation.result.persist: ERROR
 ```
 
-Kết quả:
+Outcome:
 
-- HTTP answer API có thể là 2xx; answer đã được tạo.
-- RAG/model spans ở T1 cho biết source IDs, prompt/model version, latency và token.
-- T2 cho biết worker được tạo từ answer nào và judge đã thử bao nhiêu lần.
-- Evaluation result là ERROR vì chưa có verdict hợp lệ.
-- Release gate không được tự coi case này PASS; phải tính valid coverage và retry/defer theo policy.
+- The HTTP answer API can return 2xx; the answer was produced.
+- RAG/model spans in T1 show source IDs, prompt/model version, latency, and tokens.
+- T2 shows which answer spawned the worker and how many times the judge tried.
+- The evaluation result is ERROR because no valid verdict exists.
+- Release gates must never treat this case as PASS; track valid coverage and retry/defer per policy.
 
-### 15.1. Khi worker có trace riêng nhưng không tìm thấy trace nguồn
+### 15.1. Worker has its own trace, yet source trace is missing
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. Message headers có chứa tracing context khi producer publish không?
-2. Producer inject context lúc span nguồn còn active hay sau khi context đã đóng/mất?
-3. Consumer có extract đúng carrier và propagator không?
-4. Worker có gọi `setNoParent()` rồi thêm link trước `startSpan()` không?
-5. Trace backend có lưu cả hai traces và hiển thị links không?
-6. Retention/sampling có làm trace nguồn không còn truy vấn được không?
-7. Result store có `answerId`, `answerTraceId`, `runId` và `caseId` để tra cứu dự phòng không?
+1. Did message headers carry tracing context when the producer published?
+2. Did the producer inject context while the source span was active or after it closed/dropped?
+3. Did the consumer extract with the matching carrier and propagator?
+4. Did the worker call `setNoParent()` and add the link before `startSpan()`?
+5. Does the trace backend store both traces and render links?
+6. Did retention/sampling remove the source trace from query visibility?
+7. Does the result store hold `answerId`, `answerTraceId`, `runId`, and `caseId` as lookup fallback?
 
-Không khắc phục bằng cách gán `answerTraceId` thành `parentSpanId`; hai ID có định dạng/ý nghĩa khác nhau.
+Never work around this by assigning `answerTraceId` as `parentSpanId`; the two IDs have different formats and meanings.
 
-### 15.2. Khi worker bị gắn nhầm làm child của request
+### 15.2. Worker mistakenly attached as child of the request
 
-Nếu HTTP root kết thúc ngay sau khi enqueue nhưng worker span vẫn là child:
+If the HTTP root closed right after enqueuing while the worker span remains a child:
 
-- Có thể context được capture từ producer và consumer tiếp tục cùng trace.
-- Đây không tự động là sai, nếu mô hình messaging muốn một trace nhân quả liên tục.
-- Nếu job có lifecycle độc lập, retry dài, batch/fan-in hoặc cần sampling riêng, cân nhắc root trace mới + link.
-- Đừng sửa bằng cách xóa propagation hoàn toàn; vẫn cần link hoặc business correlation để giữ provenance.
+- Context may have been captured from the producer and continued by the consumer.
+- That is not automatically wrong if your messaging model intends one continuous causal trace.
+- If the job has an independent lifecycle, long retries, batch/fan-in, or needs separate sampling, consider a new root trace + link.
+- Do not fix by deleting propagation altogether; you still need links or business correlation to keep provenance.
 
-## 16. Bài thực hành: thiết kế trace cho answer và judge worker
+## 16. Hands-on exercise: designing traces for answer and judge worker
 
-**Bối cảnh:** Một ứng dụng Spring AI nhận câu hỏi, truy xuất PGvector, gọi ChatClient và trả answer. Sau đó queue gửi event tới worker để chấm relevance, groundedness và fact checking. Dataset có nhiều cases, có retry và có batch report.
+**Context:** A Spring AI application receives a question, queries PGvector, calls `ChatClient`, and returns an answer. Then a queue sends an event to a worker grading relevance, groundedness, and fact checking. The dataset has many cases, retries, and batch reports.
 
-### Phần A — Quyết định quan hệ
+### Part A — Decide relationships
 
-1. Vẽ trace T1 cho HTTP answer: retrieval, model, tool (nếu có) và persist là các child operations.
-2. Xác định judge worker chạy trước hay sau HTTP response; nếu sau response, tạo một trace/job độc lập.
-3. Quyết định dùng message context làm parent hay dùng root mới + link; ghi lý do theo lifecycle và ownership.
-4. Với batch chấm nhiều answers, tạo một root batch span và links tới các answer spans.
-5. Giữ `runId`, `caseId`, `variant`, `rubricVersion`, `answerId` làm business correlation.
+1. Draw trace T1 for the HTTP answer: retrieval, model, tool (if any), and persist as child operations.
+2. Determine whether the judge worker runs before or after the HTTP response; if after, give it an independent trace/job.
+3. Choose between continuing message context as parent vs. new root + link; document the rationale based on lifecycle and ownership.
+4. For a batch grading multiple answers, create a batch root span with links to the answer spans.
+5. Keep `runId`, `caseId`, `variant`, `rubricVersion`, and `answerId` as business correlation.
 
-### Phần B — Implement propagation và links
+### Part B — Implement propagation and links
 
-1. Bật một tracing SDK thống nhất qua Micrometer/OTel theo version Spring Boot đã khóa.
-2. Dùng propagator inject context vào queue headers tại producer.
-3. Consumer extract context; kiểm tra SpanContext hợp lệ trước khi tạo link.
-4. Dùng `SpanBuilder.setNoParent().addLink(...).startSpan()` cho detached worker.
-5. Nếu task ngắn được await, dùng context propagation executor và child span thay vì link.
+1. Enable one unified tracing SDK via Micrometer/OTel aligned with your pinned Spring Boot version.
+2. Have the producer inject context into queue headers using the propagator.
+3. Have the consumer extract context; validate `SpanContext` before creating links.
+4. Use `SpanBuilder.setNoParent().addLink(...).startSpan()` for detached workers.
+5. For short awaited tasks, use a context-propagating executor and child spans instead of links.
 
-### Phần C — Retry, batch và idempotency
+### Part C — Retries, batches, and idempotency
 
-1. Mô phỏng judge timeout rồi HTTP 503 rồi thành công; attempts là child spans dưới worker invocation.
-2. Mô phỏng queue redelivery; invocation mới có trace riêng hoặc parent theo policy, nhưng cùng event ID.
-3. Chạy batch có ba answer traces; assert batch span có ba links.
-4. Đảm bảo unique final result key không ghi đúp verdict.
-5. Không retry một FAIL hợp lệ chỉ để tìm PASS.
+1. Simulate judge timeout, then HTTP 503, then success; make attempts child spans under the worker invocation.
+2. Simulate queue redelivery; the new invocation gets a separate trace or parent per policy, sharing the event ID.
+3. Run a batch of three answer traces; assert the batch span holds three links.
+4. Ensure unique final result keys prevent double-writing verdicts.
+5. Never retry a valid FAIL just to fish for PASS.
 
-### Phần D — Kiểm tra và điều tra
+### Part D — Verify and investigate
 
-1. Dùng in-memory exporter kiểm tra trace IDs, parent IDs và links.
-2. Cho worker nhận header thiếu/invalid; không tạo link giả và vẫn giữ event theo policy.
-3. Chạy A/B trên cùng dataset/rubric; lưu answerTraceId/judgeTraceId và prompt/model/index versions.
-4. Khi judge ERROR, xác minh answer trace vẫn tra cứu được và valid coverage giảm đúng.
-5. Khi sampling giảm, xác minh metrics/result store vẫn ghi toàn bộ cases.
+1. Use an in-memory exporter to verify trace IDs, parent IDs, and links.
+2. Feed missing/invalid headers to the worker; do not create fake links and still handle the event per policy.
+3. Run A/B on the same dataset/rubric; store `answerTraceId`/`judgeTraceId` and prompt/model/index versions.
+4. When the judge ERRORS, verify the answer trace stays queryable and valid coverage drops accurately.
+5. When lowering sampling, verify metrics/result stores still record all cases.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**1. Một task chạy trên thread khác nhưng caller chờ Future trước khi trả HTTP response. Nên dùng link hay child span?**  
-Thường dùng child span. Task là một phần của operation cha; cần propagate context sang executor. Thread khác không tự biến công việc thành operation độc lập.
+**1. A task runs on another thread, yet the caller awaits its `Future` before returning the HTTP response. Should we use a link or a child span?**  
+Usually a child span. The task belongs to the parent operation; propagate context to the executor. Running on another thread does not automatically make it an independent operation.
 
-**2. Worker chấm answer sau khi HTTP request đã kết thúc. Vì sao thường tạo trace riêng và link?**  
-Worker có lifecycle, retry và sampling độc lập; giữ HTTP span mở sẽ làm latency request sai nghĩa. Link bảo toàn quan hệ tới answer nguồn mà không kéo dài trace gốc.
+**2. A worker grades the answer after the HTTP request finishes. Why do we typically create a separate trace and link?**  
+The worker has its own lifecycle, retries, and sampling; keeping the HTTP span open distorts request latency. A link preserves the relationship to the source answer without stretching the root trace.
 
-**3. Một batch chấm 50 answers từ 50 traces. Có thể chọn request đầu làm parent không?**  
-Không nên, vì nó làm sai ownership và bỏ mất 49 nguồn còn lại. Tạo batch root và links tới các source spans; lưu đầy đủ correlation trong result store.
+**3. A batch grades 50 answers from 50 traces. Can we make the first request the parent?**  
+No, because that misrepresents ownership and drops the other 49 sources. Create a batch root with links to the source spans, and store full correlation in the result store.
 
-**4. Chỉ có answerTraceId, có thể gọi addLink bằng ID đó không?**  
-Không. Link cần SpanContext hợp lệ, tối thiểu trace ID và span ID cùng trace state/flags; cần extract từ carrier hoặc lấy từ nguồn lưu trữ đáng tin.
+**4. Given only `answerTraceId`, can you call `addLink` with that ID?**  
+No. A link requires a valid `SpanContext`—at minimum trace ID and span ID plus trace state/flags; extract it from a carrier or retrieve it from trusted storage.
 
-**5. Worker root span có link tới answer span, vậy nó sẽ tự được sample nếu answer span được sample không?**  
-Không. Link không tự kế thừa sampled decision của parent; root span áp dụng sampler của chính nó. Có thể dùng tail sampling hoặc policy nhận biết links nếu hạ tầng hỗ trợ.
+**5. A worker root span links to an answer span—will it automatically be sampled if the answer span was sampled?**  
+No. Links do not inherit the source's sampled decision; the root span uses its own sampler. You can use tail sampling or a link-aware policy if infrastructure supports it.
 
-**6. Judge timeout hai lần rồi PASS ở lần ba. Có thể bỏ hai attempts lỗi không?**  
-Không. Cần giữ lịch sử attempts, latency và usage/chi phí nếu biết; final verdict PASS chỉ hợp lệ khi attempt cuối trả phán quyết hợp lệ theo policy.
+**6. The judge timed out twice and PASSED on the third try. Can we discard the two failed attempts?**  
+No. Keep the attempt history, latency, and usage/cost if known; the final PASS verdict is only valid if the final attempt returned a valid verdict per policy.
 
-## 17. Những sai lầm cần tránh
+## 17. Pitfalls to avoid
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Mọi async task đều dùng span link | Cây trace của task được await bị đứt | Dùng child nếu thuộc operation cha |
-| Mọi background job đều là child HTTP | HTTP trace kéo dài/ownership sai | Trace riêng + link khi job độc lập |
-| Dùng link để chữa context propagation bị mất | Che lỗi instrumentation | Khôi phục parent context đúng |
-| Chọn một request làm parent cho batch nhiều nguồn | Mất provenance và sai quan hệ | Batch root + nhiều links |
-| Chỉ lưu trace ID, không có span ID | Không tạo được link chính xác | Lưu/extract SpanContext |
-| Tạo link sau startSpan rồi kỳ vọng head sampler dùng nó | Sampling decision đã xảy ra | Add links trước startSpan |
-| Nghĩ link làm hai trace thành một | Hiểu sai trace tree | Link chỉ là quan hệ liên kết |
-| Nghĩ link kế thừa sampled flag của nguồn | Worker có thể bị sampling độc lập | Sampling policy riêng/tail sampling |
-| Dùng trace ID làm idempotency key | Retry/redelivery ghi đè hoặc đếm sai | Business key + attempt/delivery IDs |
-| Không phân biệt retry và redelivery | Mất lịch sử execution | Worker invocation và attempt spans rõ |
-| Tự tạo SDK/tracer thứ hai để addLink | Trace pipeline phân mảnh | Dùng chung tracing SDK/bridge |
-| Inject/extract message context hai lần | Parent/link trùng và khó debug | Một instrumentation owner |
-| Tin baggage/trace header để xác thực | Rủi ro vượt quyền | Authentication độc lập |
-| Dùng pass rate từ traces đã sample | Sai mẫu số evaluation | Result store/metrics độc lập sampling |
-| Coi judge ERROR là PASS | Thổi phồng chất lượng | ERROR/INVALID và coverage riêng |
+| Using span links for every async task | Awaited task trace tree breaks | Use child spans if owned by parent operation |
+| Making every background job an HTTP child | Bloated HTTP traces, wrong ownership | Separate trace + link for independent jobs |
+| Using links to patch broken propagation | Hides instrumentation bugs | Fix parent context propagation |
+| Picking one request as parent for multi-source batch | Lost provenance and wrong hierarchy | Batch root + multiple links |
+| Saving trace ID without span ID | Cannot construct accurate links | Store/extract full `SpanContext` |
+| Adding links after `startSpan` expecting head sampling | Sampling decision already occurred | Add links before `startSpan` |
+| Thinking links merge two traces into one | Misunderstanding trace trees | Links only express associative relationships |
+| Assuming links inherit source sampled flag | Workers get sampled independently | Explicit sampling policy / tail sampling |
+| Using trace ID as idempotency key | Retries/redeliveries overwrite or double-count | Business keys + attempt/delivery IDs |
+| Conflating retries with redeliveries | Lost execution history | Distinct worker invocation and attempt spans |
+| Initializing a second SDK/tracer to call `addLink` | Fragmented tracing pipeline | Share one tracing SDK/bridge |
+| Injecting/extracting message context twice | Duplicate parents/links, hard to debug | Single instrumentation owner |
+| Trusting baggage/trace headers for auth | Privilege escalation risk | Independent authentication |
+| Computing pass rates from sampled traces | Wrong evaluation denominator | Sampling-independent result store/metrics |
+| Treating judge ERROR as PASS | Inflated quality metrics | Explicit ERROR/INVALID and separate coverage |
 
-## 18. Ghi nhớ
+## 18. Key takeaways
 
-- **Parent–child** mô tả operation con thuộc vòng đời và trách nhiệm của operation cha; mỗi span chỉ có một parent.
-- **Span link** mô tả quan hệ tới một hoặc nhiều spans khác mà không gộp chúng vào cùng trace tree.
-- **Async không tự quyết định quan hệ:** task ngắn được await có thể là child; job độc lập sau response thường phù hợp trace riêng + link.
-- **Fan-in/batch nhiều nguồn** là trường hợp điển hình cho một span có nhiều links, vì một span không thể có nhiều parents.
-- **SpanContext đầy đủ** cần để tạo link; chỉ một trace ID trong payload không đủ.
-- **OpenTelemetry SpanBuilder** cho phép thêm links trước `startSpan()`; điều này quan trọng nếu sampler cần xem links.
-- **Micrometer Observation** hữu ích cho operation thông thường; với links, dùng API tương thích trên cùng tracing SDK hoặc instrumentation messaging đã hỗ trợ.
-- **Queue producer inject, consumer extract** context qua propagator; chọn parent hoặc link theo semantic convention/lifecycle và tránh instrument trùng.
-- **Retry, redelivery và replay** cần trace/attempt rõ cùng idempotency key nghiệp vụ; không retry FAIL hợp lệ để tìm PASS.
-- **Sampling độc lập với evaluation coverage:** metrics và result store phải ghi toàn bộ cases, dù traces chỉ được lấy mẫu.
-- **Trace links không thay authentication, authorization, business correlation hay result provenance.**
-- **Quality verdict không phải span status:** HTTP/model/worker span OK không chứng minh relevance, groundedness, fact checking hoặc tool accuracy PASS.
+- **Parent–child** models sub-operations within a parent's lifecycle and ownership; each span has at most one parent.
+- **Span links** model associations to one or more other spans without merging them into the same trace tree.
+- **Async alone does not dictate the relationship:** short awaited tasks can be children; post-response independent jobs usually fit separate traces + links.
+- **Multi-source fan-in/batches** are the classic use case for one span with multiple links, since a span cannot have multiple parents.
+- **A complete `SpanContext`** is required to build a link; a bare trace ID in a payload is not enough.
+- **OpenTelemetry `SpanBuilder`** lets you attach links before `startSpan()`; this matters when samplers inspect links.
+- **Micrometer Observation** fits standard operations; for links, use compatible APIs on the same tracing SDK or supported messaging instrumentation.
+- **Queue producers inject, consumers extract** context via propagators; choose parent or link based on semantic conventions/lifecycle and avoid double instrumentation.
+- **Retries, redeliveries, and replays** need explicit trace/attempt tracking alongside business idempotency keys; never retry valid FAILs hoping for PASS.
+- **Sampling must stay decoupled from evaluation coverage:** metrics and result stores must capture every case even when traces are sampled.
+- **Trace links do not replace authentication, authorization, business correlation, or result provenance.**
+- **Quality verdicts are not span statuses:** OK HTTP/model/worker spans do not prove relevance, groundedness, fact checking, or tool accuracy PASSED.
 
-Phân biệt đúng span cha–con với span link giúp một hệ thống Spring AI biểu diễn cả **luồng xử lý bên trong request** lẫn **công việc độc lập được kích hoạt từ request đó**. Khi answer trace, RAG/tool spans và async judge traces được liên kết theo đúng ngữ nghĩa, nhóm phát triển có thể lần ngược nguồn của từng kết quả, giữ đúng lifecycle, kiểm soát retry/sampling và giải thích biến động chất lượng, độ trễ, token cùng chi phí qua từng phiên bản prompt, model và pipeline.
+Properly distinguishing parent–child spans from span links enables a Spring AI system to represent both **in-request execution** and **independent background work triggered by that request**. When answer traces, RAG/tool spans, and async judge traces are linked with accurate semantics, engineering teams can trace every result to its origin, preserve clean lifecycles, control retries and sampling, and explain shifts in quality, latency, tokens, and cost across prompt, model, and pipeline versions.

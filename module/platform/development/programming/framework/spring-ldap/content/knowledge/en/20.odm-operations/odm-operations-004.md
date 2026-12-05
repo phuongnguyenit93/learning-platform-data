@@ -1,14 +1,14 @@
-# Update object và phát hiện thay đổi attribute trong Spring LDAP ODM
+# Updating Objects and Detecting Attribute Changes in Spring LDAP ODM
 
-Trong Spring LDAP, **Object-Directory Mapping (ODM)** giúp ánh xạ một LDAP entry thành Java object có chú thích, rồi ghi thay đổi trở lại directory thông qua `LdapTemplate.update(Object)`. Ví dụ, nhân viên đổi tên hiển thị, bộ phận nhân sự cập nhật mô tả, hoặc hệ thống quản lý bổ sung email. Với ODM, lập trình viên sửa field trên Java object và gọi `update` thay vì tự lắp ghép từng `ModificationItem`.
+In Spring LDAP, **Object-Directory Mapping (ODM)** maps an LDAP entry to an annotated Java object and writes changes back to the directory through `LdapTemplate.update(Object)`. For instance, an employee changes their display name, HR updates a description, or an admin system adds an email address. With ODM, developers modify fields on a Java object and call `update` instead of manually assembling individual `ModificationItem` instances.
 
-Tuy nhiên, **phát hiện thay đổi attribute** trong ODM cần được hiểu chính xác. `LdapTemplate.update` sẽ **đọc trạng thái hiện tại của entry từ LDAP**, so sánh với những giá trị được ánh xạ từ object và tính ra các thao tác sửa đổi cần thiết. Nó không vận hành như một persistence context của JPA/Hibernate tự theo dõi mọi setter trên một object đã được quản lý. Vì vậy, gửi một object chỉ chứa một vài field hoặc dùng object cũ trong môi trường ghi đồng thời có thể tạo thay đổi ngoài dự kiến.
+However, **attribute change detection** in ODM must be understood accurately. `LdapTemplate.update` **reads the entry's current state from LDAP**, compares it with the values mapped from the object, and computes the required modification operations. It does not operate like a JPA/Hibernate persistence context that tracks every setter call on a managed object. Therefore, passing an object containing only a few fields or using a stale object under concurrent writes can produce unintended changes.
 
-Bài học thuộc chương **ODM operations**, tập trung vào luồng update, cách xác định attribute nào thật sự khác nhau, các quy tắc mapping cần chú ý và cách kiểm thử để cập nhật dữ liệu thư mục một cách an toàn.
+This lesson belongs to the **ODM operations** chapter and focuses on the update workflow, how to determine which attributes actually differ, mapping rules to watch out for, and how to test to update directory data safely.
 
-## 1. Từ LDAP entry đến Java object
+## 1. From LDAP Entry to Java Object
 
-Giả sử directory có entry:
+Suppose the directory has the entry:
 
 ~~~ldif
 dn: uid=an,ou=people,dc=example,dc=org
@@ -24,7 +24,7 @@ mail: an.work@example.org
 mail: an.personal@example.org
 ~~~
 
-Ứng dụng muốn đổi `description` thành `Senior backend developer` nhưng giữ nguyên tên và hai email. Nếu thực hiện bằng JNDI, lập trình viên có thể tạo một `ModificationItem` với phép `REPLACE_ATTRIBUTE`. Với ODM, có thể dùng:
+The application wants to change `description` to `Senior backend developer` while keeping the name and both emails intact. Using JNDI, a developer might construct a `ModificationItem` with `REPLACE_ATTRIBUTE`. With ODM, one can write:
 
 ~~~java
 EmployeeEntry person = ldapTemplate.findByDn(dn, EmployeeEntry.class);
@@ -32,48 +32,48 @@ person.setDescription("Senior backend developer");
 ldapTemplate.update(person);
 ~~~
 
-Ở trường hợp không đổi DN, cơ chế update của Spring LDAP dựa trên dữ liệu hiện tại trong directory và những field được ánh xạ để sinh các `ModificationItem` tương ứng. Đây là tiện ích đáng giá, nhưng cần phân biệt **giá trị được đưa vào object** với **những giá trị thật sự đã thay đổi trên server**.
+When the DN does not change, Spring LDAP's update mechanism uses the current data in the directory and the mapped fields to generate corresponding `ModificationItem`s. This is a valuable convenience, but you must distinguish between **values placed in the object** and **values that actually changed on the server**.
 
-## 2. Cơ chế update của LdapTemplate
+## 2. How `LdapTemplate.update` Works
 
-Spring LDAP cung cấp các thao tác ODM qua `LdapOperations` / `LdapTemplate`:
+Spring LDAP provides ODM operations via `LdapOperations` / `LdapTemplate`:
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| `findByDn(Name, Class<T>)` | Đọc một entry theo DN và ánh xạ thành entity |
-| `find(LdapQuery, Class<T>)` | Tìm nhiều entity theo LDAP query |
-| `create(Object)` | Tạo LDAP entry từ entity |
-| `update(Object)` | Cập nhật entry đã tồn tại dựa trên metadata ODM |
-| `delete(Object)` | Xóa entry được xác định bởi entity |
+| `findByDn(Name, Class<T>)` | Reads an entry by DN and maps it to an entity |
+| `find(LdapQuery, Class<T>)` | Searches for multiple entities via an LDAP query |
+| `create(Object)` | Creates an LDAP entry from an entity |
+| `update(Object)` | Updates an existing entry based on ODM metadata |
+| `delete(Object)` | Deletes the entry identified by the entity |
 
-Theo JavaDoc `LdapTemplate.update(Object)`, ở **đường cập nhật thông thường khi DN không đổi**, quy trình có thể hình dung như sau:
+According to the `LdapTemplate.update(Object)` JavaDoc, along the **standard update path when the DN is unchanged**, the flow can be visualized as:
 
 ~~~mermaid
 flowchart TD
-    A["Java entity với các field mong muốn"] --> B["Xác định DN từ @Id hoặc @DnAttribute"]
-    B --> C{"DN tính ra khác DN hiện tại?"}
-    C -->|Không| D["Đọc entry hiện tại từ LDAP"]
-    D --> E["ODM ánh xạ field thành các thuộc tính mong muốn"]
-    E --> F["So sánh với trạng thái LDAP vừa đọc"]
-    F --> G["Tạo ModificationItem cho các khác biệt"]
-    G --> H["Gửi modifyAttributes đến LDAP server"]
-    C -->|Có| I["Nhánh di chuyển entry theo cơ chế ODM"]
-    I --> J["Cần xem xét unbind/bind và rủi ro riêng"]
+    A["Java entity with desired fields"] --> B["Determine DN from @Id or @DnAttribute"]
+    B --> C{"Does computed DN differ from current DN?"}
+    C -->|No| D["Read current entry from LDAP"]
+    D --> E["ODM maps fields to desired attributes"]
+    E --> F["Compare with freshly read LDAP state"]
+    F --> G["Generate ModificationItems for differences"]
+    G --> H["Send modifyAttributes to LDAP server"]
+    C -->|Yes| I["Move-entry branch per ODM mechanism"]
+    I --> J["Consider unbind/bind and specific risks"]
 ~~~
 
-Những kết luận thực tế:
+Practical takeaways:
 
-1. **Đối tượng Java không giữ một “bản gốc” tự động để đánh dấu dirty field như JPA.** Việc so sánh xảy ra với dữ liệu được đọc lại từ directory trong quá trình `update`.
-2. **Chỉ các field được ODM quản lý mới tham gia ánh xạ.** `@Transient` loại một field khỏi thao tác lưu; `@Attribute` cho biết tên attribute trên LDAP khi khác với tên field.
-3. **Không phải field nào được gán setter cũng chắc chắn sinh thay đổi LDAP.** Nếu giá trị mong muốn đã giống giá trị server, bộ tính chênh lệch có thể không tạo phép sửa đổi cho field đó.
-4. **Mảng thay đổi là chi tiết thực thi, không phải hợp đồng “mỗi setter tạo đúng một REPLACE”.** Với nhiều giá trị, thuật toán có thể xét tập giá trị và tính thay đổi tương ứng.
-5. **DN có quy tắc riêng.** Nếu cấu hình `@DnAttribute` cho phép tính DN và DN tính được khác `@Id`, JavaDoc mô tả nhánh **di chuyển entry bằng unbind rồi bind**. Đây là luồng khác với modify thuộc tính thông thường.
+1. **The Java object does not hold an automatic "original snapshot" to mark dirty fields like JPA.** Comparison happens against data re-read from the directory during `update`.
+2. **Only ODM-managed fields participate in mapping.** `@Transient` excludes a field from persistence; `@Attribute` specifies the LDAP attribute name when it differs from the field name.
+3. **Not every field modified via a setter is guaranteed to produce an LDAP change.** If the desired value already equals the server value, the diff calculator may skip generating a modification for that field.
+4. **The array of modifications is an implementation detail, not a "one setter equals one REPLACE" contract.** For multi-valued attributes, the algorithm may examine the value set and compute corresponding changes.
+5. **DNs have special rules.** If `@DnAttribute` is configured to compute the DN and the computed DN differs from `@Id`, the JavaDoc describes a **move branch via unbind then bind**. That is a different flow from regular attribute modification.
 
-Spring LDAP xử lý cơ chế này qua `ObjectDirectoryMapper`, `DirContextAdapter`/`DirContextOperations` và những phương thức modify của `LdapTemplate`. Không nên tự diễn giải một lần gọi `update` là transaction bao trùm nhiều entry hoặc là optimistic locking.
+Spring LDAP handles this mechanism via `ObjectDirectoryMapper`, `DirContextAdapter`/`DirContextOperations`, and `LdapTemplate`'s modify methods. Do not interpret a single `update` call as a multi-entry transaction or optimistic locking.
 
-## 3. Định nghĩa entity ODM rõ ràng
+## 3. Defining a Clear ODM Entity
 
-Một entity tối thiểu phải có `@Entry` và `@Id`. Ví dụ dưới đây dùng thêm `@Attribute` để ánh xạ đúng tên LDAP, `@Transient` cho field chỉ phục vụ giao diện.
+A minimal entity must have `@Entry` and `@Id`. The example below also uses `@Attribute` to map exact LDAP names and `@Transient` for a UI-only field.
 
 ~~~java
 import java.util.Set;
@@ -174,19 +174,19 @@ public class EmployeeEntry {
 }
 ~~~
 
-Các điểm cần hiểu:
+Points to understand:
 
-- `@Id` chứa DN với kiểu `javax.naming.Name`. Nếu `ContextSource` đặt base `dc=example,dc=org`, DN truyền cho `LdapTemplate` thông thường là DN **tương đối** như `uid=an,ou=people`.
-- `@Entry(objectClasses = ...)` khai báo object class thuộc phạm vi mapping. Cần bao gồm các class phù hợp với những attribute muốn quản lý; chọn class theo schema thực tế của server.
-- Tên Java `fullName` được ánh xạ sang LDAP `cn`, tên `emails` được ánh xạ sang `mail`. Nếu không có `@Attribute`, Spring LDAP thường mặc định dùng tên field làm tên LDAP attribute.
-- `selectedInUi` không được ghi xuống LDAP vì có `@Transient`.
-- `Set<String>` phù hợp để biểu diễn `mail` đa trị vì thứ tự các giá trị thuộc tính LDAP thường không có ý nghĩa. Hãy kiểm tra converter phù hợp cho kiểu collection trên phiên bản Spring LDAP đang dùng.
+- `@Id` stores the DN with type `javax.naming.Name`. If `ContextSource` sets base `dc=example,dc=org`, the DN passed to `LdapTemplate` is typically a **relative** DN such as `uid=an,ou=people`.
+- `@Entry(objectClasses = ...)` declares the object classes within the mapping's scope. Include classes covering the attributes you intend to manage, chosen according to the server's actual schema.
+- Java name `fullName` maps to LDAP `cn`, and `emails` maps to `mail`. Without `@Attribute`, Spring LDAP normally defaults to using the field name as the LDAP attribute name.
+- `selectedInUi` is not written to LDAP because it carries `@Transient`.
+- `Set<String>` fits multi-valued `mail` well because the order of LDAP attribute values usually carries no meaning. Verify converter support for the collection type in your Spring LDAP version.
 
-Ví dụ không dùng `@DnAttribute` cho DN để tránh vô tình kích hoạt cơ chế di chuyển khi chỉ cần cập nhật thuộc tính.
+The example avoids using `@DnAttribute` for the DN to prevent accidentally triggering a move operation when only updating attributes.
 
-## 4. Ví dụ hoàn chỉnh: đọc, sửa và update
+## 4. Complete Example: Read, Modify, and Update
 
-Service dưới đây nhận UID từ nghiệp vụ, đọc entity trước khi cập nhật `description`, gọi `update`, rồi đọc lại để xác nhận giá trị. Giả định `ContextSource` có base DN `dc=example,dc=org`, đã kết nối qua TLS và tài khoản bind có quyền đọc/ghi tại `ou=people`.
+The service below accepts a UID from business logic, reads the entity before updating `description`, calls `update`, and reads it back to confirm the value. It assumes `ContextSource` has base DN `dc=example,dc=org`, connects over TLS, and uses a bind account with read/write rights under `ou=people`.
 
 ~~~java
 import javax.naming.Name;
@@ -208,7 +208,7 @@ public class EmployeeDirectoryService {
             String uid, String newDescription) {
 
         if (newDescription == null || newDescription.isBlank()) {
-            throw new IllegalArgumentException("description không được rỗng");
+            throw new IllegalArgumentException("description must not be blank");
         }
 
         Name dn = userDn(uid);
@@ -218,12 +218,12 @@ public class EmployeeDirectoryService {
         person.setDescription(newDescription);
         ldapTemplate.update(person);
 
-        // Xác nhận trạng thái quan sát được sau update.
+        // Confirm the observed state after update.
         EmployeeEntry confirmed =
             ldapTemplate.findByDn(dn, EmployeeEntry.class);
         if (!newDescription.equals(confirmed.getDescription())) {
             throw new IllegalStateException(
-                "LDAP update đã gọi nhưng giá trị đọc lại không khớp"
+                "LDAP update was called but read-back value does not match"
             );
         }
         return confirmed;
@@ -231,7 +231,7 @@ public class EmployeeDirectoryService {
 
     private static Name userDn(String uid) {
         if (uid == null || uid.isBlank()) {
-            throw new IllegalArgumentException("uid không được rỗng");
+            throw new IllegalArgumentException("uid must not be blank");
         }
         return LdapNameBuilder.newInstance()
             .add("ou", "people")
@@ -241,13 +241,13 @@ public class EmployeeDirectoryService {
 }
 ~~~
 
-Khi `findByDn` hoặc `update` báo lỗi (ví dụ DN không tồn tại, không đủ quyền, lỗi schema, lỗi TLS), `LdapTemplate` sẽ ném ngoại lệ tương ứng; ứng dụng phải xử lý ở tầng nghiệp vụ. `update` trả `void`, nên đọc lại là **bước kiểm chứng tùy nhu cầu**, không phải chứng nhận tuyệt đối rằng không có tiến trình khác sửa dữ liệu sau thời điểm đọc. Nếu có replication, lần đọc có thể đến replica chậm đồng bộ.
+When `findByDn` or `update` fails (e.g., DN does not exist, insufficient permissions, schema violation, TLS failure), `LdapTemplate` throws the corresponding exception; the application must handle it at the business layer. `update` returns `void`, so reading back is an **optional verification step depending on needs**, not an absolute guarantee that no other process modified the data after the read. With replication, a read might hit a lagging replica.
 
-Khi muốn **xóa description tùy chọn**, có thể dùng một workflow riêng đặt field đó thành `null` và cập nhật, sau khi đã xác nhận mapping/schema và cách chuyển đổi `null` của phiên bản đang dùng. Không nên biến một chuỗi trắng hoặc một field bị bỏ qua trong request thành lệnh xóa một cách ngầm định.
+To **delete an optional `description`**, use a dedicated workflow that sets that field to `null` and updates, after confirming the mapping/schema and how your version handles `null` conversion. Never implicitly turn a blank string or an omitted request field into a delete command.
 
-## 5. Phát hiện thay đổi: “giá trị Java khác giá trị LDAP hiện tại”
+## 5. Change Detection: "Java Value Differs from Current LDAP Value"
 
-Giả sử trạng thái LDAP tại thời điểm `update` đọc entry là:
+Suppose the LDAP state when `update` reads the entry is:
 
 ~~~text
 cn          = An Nguyen
@@ -255,22 +255,22 @@ description = Backend developer
 mail        = {an.work@example.org, an.personal@example.org}
 ~~~
 
-Các thay đổi dự kiến của object:
+Planned changes to the object:
 
-| Giá trị entity đưa vào update | So với trạng thái LDAP hiện tại | Ý nghĩa |
+| Entity Value Passed to Update | Compared to Current LDAP State | Meaning |
 | --- | --- | --- |
-| `description = "Senior backend developer"` | Khác `Backend developer` | Cần cập nhật description |
-| `description = "Backend developer"` | Bằng hiện tại | Không cần thay đổi description |
-| `mail = {work, personal, alt}` | Có thêm email mới | Cần cập nhật tập mail |
-| `mail = {work}` | Thiếu email personal | Email personal có thể bị gỡ khỏi LDAP |
-| `selectedInUi = true` | Field `@Transient` | Không tham gia so sánh attribute LDAP |
-| `dn` không đổi | Không thay đổi vị trí | Đi theo nhánh sửa thuộc tính thông thường |
+| `description = "Senior backend developer"` | Differs from `Backend developer` | Description needs updating |
+| `description = "Backend developer"` | Matches current value | No change needed for description |
+| `mail = {work, personal, alt}` | Includes a new email | Email set needs updating |
+| `mail = {work}` | Missing personal email | Personal email may be removed from LDAP |
+| `selectedInUi = true` | `@Transient` field | Does not participate in LDAP attribute comparison |
+| `dn` unchanged | Location unchanged | Follows regular attribute modification branch |
 
-Đừng dựa vào số lần gọi setter để suy ra số thao tác LDAP. Ví dụ, lời gọi `person.setDescription(person.getDescription())` không làm nội dung khác đi; ngược lại, một object được dựng từ dữ liệu cũ có thể **khác với trạng thái mới trên server** dù ứng dụng không chủ ý sửa field đó.
+Do not infer the number of LDAP operations from the number of setter calls. For example, calling `person.setDescription(person.getDescription())` does not change content; conversely, an object built from stale data can **differ from the newer server state** even though the application did not intentionally edit that field.
 
-### 5.1. Cập nhật tập giá trị đa trị
+### 5.1. Updating Multi-Valued Attribute Sets
 
-Với thuộc tính `mail` gồm nhiều giá trị, nên thao tác trên **tập đầy đủ** thay vì chỉ gán một giá trị nếu nghiệp vụ là “thêm email, giữ email cũ”:
+For multi-valued `mail`, operate on the **complete set** instead of assigning a single value if the requirement is "add an email while keeping existing ones":
 
 ~~~java
 EmployeeEntry person = ldapTemplate.findByDn(dn, EmployeeEntry.class);
@@ -284,13 +284,13 @@ person.setEmails(next);
 ldapTemplate.update(person);
 ~~~
 
-Nếu chỉ gán `Set.of("an.project@example.org")` vào `emails`, object mô tả **toàn bộ tập mới** gồm một email; dữ liệu email cũ có nguy cơ bị xóa khi ODM đồng bộ hóa thuộc tính. Để chỉ thêm một giá trị trong môi trường có nhiều tiến trình cập nhật, hãy cân nhắc dùng `ModificationItem` với `ADD_ATTRIBUTE` trực tiếp, đồng thời xử lý trường hợp giá trị đã tồn tại.
+If you only assign `Set.of("an.project@example.org")` to `emails`, the object describes the **entire new set** consisting of one email; older email values risk being deleted when ODM synchronizes the attribute. To add just one value under concurrent updates, consider using `ModificationItem` with `ADD_ATTRIBUTE` directly while handling the case where the value already exists.
 
-Spring LDAP còn hỗ trợ kiểu `Set<Name>` để ánh xạ các thuộc tính tham chiếu DN trong nhóm; khi cập nhật các tập DN, ODM có cơ chế so sánh theo sự bằng nhau của DN thay vì chỉ so chuỗi biểu diễn. Cần kiểm thử thực tế với schema, canonical DN và converter của server.
+Spring LDAP also supports `Set<Name>` for mapping DN-reference attributes in groups; when updating DN sets, ODM compares by DN equality rather than raw string representation. Always test in practice with your server's schema, canonical DNs, and converters.
 
-## 6. Xem thay đổi cụ thể bằng DirContextAdapter
+## 6. Inspecting Exact Changes with `DirContextAdapter`
 
-Nếu cần **quan sát danh sách attribute dự kiến thay đổi trước khi gửi**, sử dụng tầng thấp hơn với `DirContextOperations` / `DirContextAdapter`. Adapter khi ở update mode có thể xác định các thuộc tính thay đổi qua `getNamesOfModifiedAttributes()` và tạo `ModificationItem[`] bằng `getModificationItems()`.
+If you need to **inspect the list of attributes expected to change before sending**, drop down to `DirContextOperations` / `DirContextAdapter`. In update mode, the adapter can determine modified attributes via `getNamesOfModifiedAttributes()` and build `ModificationItem[]` via `getModificationItems()`.
 
 ~~~java
 import java.util.Arrays;
@@ -309,7 +309,7 @@ public void updateDescriptionWithVisibleDiff(
     String[] names = context.getNamesOfModifiedAttributes();
     ModificationItem[] items = context.getModificationItems();
 
-    // Chỉ ghi tên thuộc tính, không log dữ liệu LDAP nhạy cảm.
+    // Log attribute names only; never log sensitive LDAP data.
     System.out.println("Modified attributes: " + Arrays.toString(names));
 
     if (items.length > 0) {
@@ -318,13 +318,13 @@ public void updateDescriptionWithVisibleDiff(
 }
 ~~~
 
-**Lưu ý:** đây là API cập nhật qua `DirContextAdapter`, không phải cách lấy trực tiếp danh sách sửa đổi từ một `EmployeeEntry` của ODM. Cả hai cùng sử dụng ý tưởng so sánh trạng thái thuộc tính, nhưng `LdapTemplate.update(Object)` không trả về `ModificationItem[`] để caller xem hoặc phê duyệt. Nếu yêu cầu là preview chính xác mọi phép sửa đổi của một object trước khi update, cần thiết kế luồng riêng để tính/kiểm tra khác biệt và quản lý nguy cơ trạng thái server thay đổi trước khi ghi.
+**Note:** This is the `DirContextAdapter` update API, not a way to directly obtain the modification list from an ODM `EmployeeEntry`. Both share the idea of comparing attribute states, yet `LdapTemplate.update(Object)` does not return `ModificationItem[]` for the caller to inspect or approve. If a requirement demands previewing every modification of an object before updating, design a separate flow to compute/inspect differences and manage the risk of server state changing before write.
 
-Không coi việc đọc `names` như bằng chứng đã ghi thành công. Chỉ sau khi `modifyAttributes` không báo lỗi và khi cần đã đọc lại, ta mới có căn cứ để mô tả trạng thái đã quan sát.
+Do not treat reading `names` as proof of a successful write. Only after `modifyAttributes` completes without error—and after reading back when needed—do you have grounds to report the observed state.
 
-## 7. ODM update khác với PATCH một attribute
+## 7. ODM Update Differs from Single-Attribute PATCH
 
-Giả sử API HTTP nhận payload:
+Suppose an HTTP API receives the payload:
 
 ~~~json
 {
@@ -332,11 +332,11 @@ Giả sử API HTTP nhận payload:
 }
 ~~~
 
-Nếu tạo một `EmployeeEntry` mới, chỉ gán `dn` và `description`, các field `cn`, `sn`, `mail`, `uid` có thể là `null`. Gọi `ldapTemplate.update(partialObject)` trong tình huống này **nguy hiểm**: ODM có thể xem những giá trị thiếu trong object là trạng thái mong muốn và làm mất dữ liệu đã lưu. Nó **không tự hiểu** rằng field không có trong HTTP payload nghĩa là “giữ nguyên”.
+If you instantiate a new `EmployeeEntry` and set only `dn` and `description`, fields `cn`, `sn`, `mail`, and `uid` may be `null`. Calling `ldapTemplate.update(partialObject)` in this situation is **dangerous**: ODM may treat missing values in the object as the desired state and wipe out stored data. It **does not automatically infer** that fields absent from an HTTP payload mean "keep unchanged".
 
-Hai cách thực hiện phổ biến:
+Two common implementation approaches:
 
-**A. Đọc full entity, sửa field cần thiết, update entity**
+**A. Read full entity, edit needed field, update entity**
 
 ~~~java
 EmployeeEntry person = ldapTemplate.findByDn(dn, EmployeeEntry.class);
@@ -344,9 +344,9 @@ person.setDescription(newDescription);
 ldapTemplate.update(person);
 ~~~
 
-Cách này dễ đọc khi entity được ánh xạ đầy đủ và số lượng thuộc tính quản lý vừa phải. Tuy nhiên, do có hai lần đọc/ghi khác nhau và object có thể cũ so với server, cần xem xét cập nhật đồng thời.
+This approach is readable when the entity is fully mapped and the number of managed attributes is moderate. However, because there are separate read and write calls and the object may become stale relative to the server, concurrent updates must be considered.
 
-**B. Chỉ gửi đúng attribute cần sửa**
+**B. Send only the exact attribute to modify**
 
 ~~~java
 import javax.naming.directory.BasicAttribute;
@@ -362,60 +362,60 @@ ModificationItem[] changes = {
 ldapTemplate.modifyAttributes(dn, changes);
 ~~~
 
-Ở cách B, thao tác ghi thể hiện rõ chỉ định cập nhật `description`, nên hợp lý với API kiểu PATCH, các thuộc tính nhạy cảm hoặc trường hợp cần tránh ghi đè những field không liên quan. Vẫn cần xử lý quyền ghi, schema, kiểm tra dữ liệu và lỗi cạnh tranh cập nhật.
+In approach B, the write operation explicitly targets updating `description`, making it suitable for PATCH-style APIs, sensitive attributes, or cases where unrelated fields must not be overwritten. Write permissions, schema, data validation, and concurrent update conflicts still need handling.
 
-| Nhu cầu | Cách cân nhắc | Điều cần kiểm soát |
+| Need | Approach to Consider | What to Control |
 | --- | --- | --- |
-| Cập nhật object đầy đủ, mô hình ổn định | `LdapTemplate.update(entity)` | Mapping của toàn bộ field, DN, xung đột đồng thời |
-| Chỉ sửa một attribute có phạm vi rõ | `modifyAttributes(dn, mods)` | Chỉ định phép ADD / REPLACE / REMOVE chính xác |
-| Muốn quan sát thay đổi trước ghi | `lookupContext` + `DirContextOperations` | Khoảng thời gian giữa đọc/so sánh/ghi |
-| Chuyển entry sang DN khác | Workflow rename/move riêng | Bảo toàn entry, tham chiếu DN, tính nguyên tử, quyền |
+| Update full object, stable model | `LdapTemplate.update(entity)` | Mapping of all fields, DN, concurrent conflicts |
+| Edit only a single well-scoped attribute | `modifyAttributes(dn, mods)` | Specify exact ADD / REPLACE / REMOVE operation |
+| Inspect changes before writing | `lookupContext` + `DirContextOperations` | Time window between read/compare/write |
+| Move entry to another DN | Dedicated rename/move workflow | Entry preservation, DN references, atomicity, permissions |
 
-## 8. Cập nhật đồng thời: trường hợp dễ bị mất dữ liệu
+## 8. Concurrent Updates: Where Data Loss Easily Occurs
 
-Điểm khó của ODM nằm ở việc `update` so sánh **object gửi vào** với **entry đang tồn tại trên server**. Giả sử:
+The tricky part of ODM is that `update` compares the **submitted object** against the **entry currently on the server**. Suppose:
 
 ~~~text
-T0: LDAP có cn = "An Nguyen", description = "Backend developer".
-T1: Client A đọc object: cn = "An Nguyen".
-T2: Client B sửa LDAP: cn = "An N.", description không đổi.
-T3: Client A chỉ gọi setDescription("Senior backend developer").
-T4: Client A gọi ldapTemplate.update(object đọc ở T1).
+T0: LDAP has cn = "An Nguyen", description = "Backend developer".
+T1: Client A reads object: cn = "An Nguyen".
+T2: Client B updates LDAP: cn = "An N.", description unchanged.
+T3: Client A only calls setDescription("Senior backend developer").
+T4: Client A calls ldapTemplate.update(object read at T1).
 ~~~
 
-Ở T4, object A vẫn giữ `cn = "An Nguyen"`, trong khi server có `cn = "An N."`. Phần so sánh ODM có thể xem đây là **một khác biệt cần ghi**, qua đó đưa `cn` về giá trị cũ và làm mất cập nhật của B. Đây là dạng **lost update**; ODM không tự cung cấp optimistic locking như `@Version` của JPA.
+At T4, object A still holds `cn = "An Nguyen"`, while the server has `cn = "An N."`. ODM's comparison can treat this as **a difference that needs writing**, reverting `cn` to the old value and losing B's update. This is a classic **lost update**; ODM does not automatically provide optimistic locking like JPA's `@Version`.
 
-Để giảm rủi ro:
+To reduce this risk:
 
-1. **Giới hạn attribute có quyền sửa** theo nghiệp vụ và tránh gửi object dựng dở.
-2. **Ưu tiên sửa đúng field** bằng `ModificationItem` khi chỉ cần cập nhật một thuộc tính.
-3. **Kiểm soát phiên bản hoặc điều kiện ghi** nếu directory hỗ trợ. Có thể xem LDAP assertion control (RFC 4528), dùng control/extension phù hợp với server hoặc cơ chế ứng dụng; điều này cần thiết kế riêng, không xuất hiện tự động trong `update(Object)`.
-4. **Đọc lại để xác nhận** các thuộc tính cần bảo toàn lẫn thuộc tính mới. Đọc lại chỉ cho biết trạng thái quan sát, không thay thế cơ chế chống tranh chấp.
-5. **Không retry mù quáng** khi request lỗi hoặc timeout: dữ liệu có thể đã được áp dụng ở lần đầu.
+1. **Limit editable attributes** per business rules and avoid passing partially constructed objects.
+2. **Prefer targeted field edits** using `ModificationItem` when updating a single attribute.
+3. **Enforce versioning or conditional writes** if the directory supports them. Consider LDAP assertion control (RFC 4528), server-supported controls/extensions, or application-level mechanisms; this requires explicit design and does not happen automatically in `update(Object)`.
+4. **Read back to confirm** both preserved attributes and new values. Reading back only reveals observed state and does not replace concurrency control.
+5. **Do not retry blindly** on errors or timeouts: the first attempt may already have been applied.
 
-Nếu `@DnAttribute(index = ...)` được dùng để tính DN, thay đổi các field thuộc DN có thể kích hoạt **di chuyển entry**, theo JavaDoc có nhánh `unbind` rồi `bind`. Hai bước đó không tương đương một Modify DN nguyên tử và có thể ảnh hưởng tham chiếu, ACL, thuộc tính do server quản lý hoặc entry con. Với nghiệp vụ đổi OU/rename, hãy thiết kế và kiểm thử luồng riêng thay vì vô tình thay một field có tham gia DN.
+If `@DnAttribute(index = ...)` is used to compute the DN, modifying DN-participating fields can trigger an **entry move**, which per JavaDoc takes an `unbind` then `bind` path. Those two steps are not equivalent to an atomic Modify DN operation and can impact references, ACLs, server-managed attributes, or child entries. For OU-change/rename workflows, design and test a dedicated flow instead of inadvertently changing a field that participates in the DN.
 
-## 9. Kiểm thử update và phát hiện thay đổi
+## 9. Testing Updates and Change Detection
 
-Unit test ở tầng Java có thể kiểm tra việc service sửa đúng field và chọn đúng phương thức. Tuy nhiên, để khẳng định ODM sinh thay đổi LDAP như mong đợi, nên có **integration test** trên LDAP server thử nghiệm với schema và quyền gần giống hệ thống thật.
+Java-layer unit tests can verify that a service modifies the right fields and selects the right method. However, to confirm that ODM generates the expected LDAP changes, write **integration tests** against a test LDAP server with schema and permissions resembling production.
 
-### 9.1. Ma trận kiểm thử
+### 9.1. Test Matrix
 
-| Trạng thái ban đầu | Thao tác | Kỳ vọng khi đọc lại |
+| Initial State | Operation | Expected on Read-Back |
 | --- | --- | --- |
-| `description=A`, `cn=An` | Đổi description sang B | `description=B`, `cn=An` |
-| `description=A` | Update object vẫn chứa A | Không có thay đổi nội dung LDAP ngoài dự kiến |
-| `mail={a,b}` | Bổ sung c bằng cách tạo tập `{a,b,c}` | `mail={a,b,c}`, không mất a/b |
-| `mail={a,b}` | Gán tập `{c}` | Chỉ còn c theo hợp đồng thay thế toàn bộ tập |
-| `selectedInUi=false` | Đặt `selectedInUi=true` rồi update | Không có attribute `selectedInUi` trong LDAP |
-| Entry có thuộc tính bắt buộc | Tạo object thiếu `cn`, gọi update | Phải được phát hiện và xử lý; không được coi là PATCH an toàn |
-| Client A giữ object cũ | Client B sửa `cn` rồi A update description | Phát hiện nguy cơ ghi đè giá trị mới của B |
-| Entry DN cũ khác DN tính từ `@DnAttribute` | Update object | Có thể đi nhánh move; xác minh DN, entry và hậu quả liên quan |
-| Tài khoản bind không có quyền ghi | Update một field | Nhận lỗi quyền; không báo thành công |
+| `description=A`, `cn=An` | Change description to B | `description=B`, `cn=An` |
+| `description=A` | Update object still holding A | No unexpected LDAP content changes |
+| `mail={a,b}` | Add c by creating set `{a,b,c}` | `mail={a,b,c}`, a/b preserved |
+| `mail={a,b}` | Assign set `{c}` | Only c remains per full-set replacement contract |
+| `selectedInUi=false` | Set `selectedInUi=true` then update | No `selectedInUi` attribute in LDAP |
+| Entry with required attributes | Create object missing `cn`, call update | Must be caught and handled; not treated as a safe PATCH |
+| Client A holds stale object | Client B edits `cn`, then A updates description | Detect risk of overwriting B's newer value |
+| Old entry DN differs from DN computed by `@DnAttribute` | Update object | May enter move branch; verify DN, entry, and side effects |
+| Bind account lacks write permission | Update a field | Receive permission error; never report success |
 
-### 9.2. Ví dụ kiểm thử tích hợp (khung minh họa)
+### 9.2. Integration Test Example (Illustrative Skeleton)
 
-Đoạn kiểm thử sau giả định test fixture đã cung cấp `LdapTemplate` trỏ tới LDAP test server và đã tạo entry `uid=an,ou=people,dc=example,dc=org`. Test đọc lại cả attribute đổi và attribute phải giữ:
+The test below assumes a test fixture provides an `LdapTemplate` pointing to a test LDAP server and has seeded entry `uid=an,ou=people,dc=example,dc=org`. The test reads back both the modified attribute and attributes that must remain intact:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -428,7 +428,7 @@ class EmployeeOdmUpdateIntegrationTest {
 
     private final LdapTemplate ldapTemplate;
 
-    // Ví dụ: test fixture sẽ inject ldapTemplate và seed dữ liệu LDAP.
+    // Example: test fixture injects ldapTemplate and seeds LDAP data.
     EmployeeOdmUpdateIntegrationTest(LdapTemplate ldapTemplate) {
         this.ldapTemplate = ldapTemplate;
     }
@@ -457,58 +457,58 @@ class EmployeeOdmUpdateIntegrationTest {
 }
 ~~~
 
-Đây là **khung minh họa**, cần cấu hình JUnit/Spring Test và fixture trong dự án trước khi chạy; chỉ truyền constructor như trên không tự khiến JUnit tạo được `LdapTemplate`. Hãy quản lý vòng đời entry test, dọn dữ liệu và không chạy trên production. Test cũng nên bổ sung trường hợp dữ liệu đa trị, thiếu thuộc tính, lỗi schema và ghi đồng thời có chủ đích.
+This is an **illustrative skeleton** requiring JUnit/Spring Test and fixture configuration in your project before running; declaring a constructor alone does not cause JUnit to instantiate `LdapTemplate`. Manage test entry lifecycles, clean up test data, and never run against production. Tests should also cover multi-valued attributes, missing attributes, schema errors, and intentional concurrent writes.
 
-### 9.3. Theo dõi attribute thật sự gửi qua mạng
+### 9.3. Tracking Attributes Actually Sent Over the Network
 
-Để kiểm chứng “chỉ field X thay đổi”, kiểm tra cả **trạng thái trước/sau** và **thao tác LDAP được ghi nhận** nếu cần. Có thể dùng audit log của LDAP test server hoặc công cụ bắt thao tác được phép trong môi trường kiểm thử. Chỉ kiểm tra Java object sau `setDescription` không cho biết server đã nhận phép `ADD_ATTRIBUTE`, `REPLACE_ATTRIBUTE` hay `REMOVE_ATTRIBUTE` nào. Không ghi mật khẩu, token, giá trị nhạy cảm vào log.
+To verify "only field X changed", inspect both **before/after state** and **recorded LDAP operations** when needed. You can use the test LDAP server's audit log or authorized traffic-inspection tools in the test environment. Inspecting the Java object after `setDescription` alone does not show whether the server received `ADD_ATTRIBUTE`, `REPLACE_ATTRIBUTE`, or `REMOVE_ATTRIBUTE`. Never log passwords, tokens, or sensitive values.
 
-Khi dữ liệu bị chặn bởi ACL hoặc LDAP server tự chuẩn hóa giá trị, phép so sánh có thể cho kết quả khác dự kiến. Cần đối chiếu schema, matching rule, các field đa trị và quyền của bind account. Việc đọc lại trên replica cũng có thể bị ảnh hưởng bởi replication lag.
+When data is blocked by ACLs or normalized by the LDAP server, comparisons may yield unexpected results. Cross-check schema, matching rules, multi-valued fields, and bind account permissions. Reading back from a replica can also be affected by replication lag.
 
-## 10. Lỗi và hiểu nhầm thường gặp
+## 10. Common Errors and Misconceptions
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `update` làm mất mail không có trong payload | Entity partial, field không được nạp nhưng vẫn tham gia mapping | Dùng full entity hoặc `modifyAttributes` cho field mục tiêu |
-| Update description lại thay cả cn | Object cũ so với LDAP đang thay đổi bởi client khác | Kiểm soát đồng thời; cập nhật field cụ thể |
-| Không thấy cập nhật ở server | Giá trị mới đã trùng giá trị cũ, ACL từ chối, hoặc đọc nhầm replica | Kiểm tra exception, trạng thái thực tế, endpoint và audit |
-| Update kéo entry sang nhánh khác | Field tham gia `@DnAttribute` bị đổi làm DN tính ra khác | Tách quy trình rename/move, xác minh DN trước update |
-| Object đã update nhưng không tự refresh | `update` trả `void`, entity Java không phải live view của LDAP | Đọc lại theo DN khi cần xác nhận dữ liệu |
-| Lỗi schema khi ghi thuộc tính | `@Entry` không khớp objectClasses, attribute sai tên/kiểu hoặc thiếu trường bắt buộc | Rà soát schema, converter và objectClasses |
-| Thao tác qua nhiều entry được coi là nguyên tử | Mỗi lời gọi update chỉ áp dụng cho entry mục tiêu | Thiết kế transaction/compensation riêng theo server |
-| Không đọc được attribute nhưng gán null | ACL hoặc truy vấn không trả thuộc tính | Không suy luận null là yêu cầu xóa; kiểm tra quyền và mapping |
+| `update` wipes out emails omitted from payload | Partial entity where unpopulated fields still participate in mapping | Use full entity or `modifyAttributes` for target field |
+| Updating description also changes `cn` | Stale object compared to LDAP modified by another client | Control concurrency; update specific field |
+| No update visible on server | New value equals old value, ACL denied, or reading wrong replica | Check exceptions, actual state, endpoints, and audit logs |
+| Update moves entry to another branch | Modifying a `@DnAttribute`-mapped field changes computed DN | Separate rename/move flow; verify DN before update |
+| Updated object does not auto-refresh | `update` returns `void`; Java entity is not a live view of LDAP | Re-read by DN when confirmation is needed |
+| Schema error when writing attributes | `@Entry` mismatches objectClasses, wrong attribute name/type, or missing required field | Review schema, converters, and objectClasses |
+| Multi-entry operations assumed atomic | Each update call applies only to its target entry | Design server-appropriate transaction/compensation logic |
+| Unreadable attribute becomes `null` | ACL or query omits the attribute | Do not interpret `null` as a delete request; check permissions and mapping |
 
-Trong Spring LDAP ODM, các ngoại lệ LDAP/JNDI được chuyển thành họ ngoại lệ runtime của Spring LDAP khi gọi qua `LdapTemplate`. Cần phân loại không tồn tại entry, thiếu quyền, trùng tên, vi phạm schema, kết nối/TLS và xung đột nghiệp vụ. Với trường nhạy cảm như `userPassword`, không nên cập nhật như field văn bản thông thường; dùng quy trình đổi mật khẩu được LDAP server của bạn hỗ trợ.
+In Spring LDAP ODM, LDAP/JNDI exceptions are translated into Spring LDAP's runtime exception hierarchy when invoked through `LdapTemplate`. Classify entry-not-found, insufficient permissions, name collisions, schema violations, connection/TLS issues, and business conflicts. For sensitive fields like `userPassword`, avoid updating them like ordinary text fields; use the password change workflow supported by your LDAP server.
 
-## 11. Bài tập vận dụng
+## 11. Practice Exercises
 
-Một entity `EmployeeEntry` được đọc lúc 09:00 có `cn="An Nguyen"`, `description="Backend developer"` và `mail={work,personal}`. Sau đó:
+An `EmployeeEntry` entity read at 09:00 has `cn="An Nguyen"`, `description="Backend developer"`, and `mail={work,personal}`. Then:
 
-1. Ứng dụng đặt `description="Senior backend developer"` rồi gọi `update`. Trong trường hợp không có ghi đồng thời và DN không đổi, thuộc tính nào cần khác đi?
-2. Ứng dụng tạo entity **mới**, chỉ gán `dn` và `description`, các field khác để `null`, rồi gọi `update`. Vì sao không được xem đây là PATCH một field?
-3. Trước khi A gọi `update`, một ứng dụng khác đã sửa `cn` thành `An N.`. Mối nguy nào xuất hiện khi A vẫn dùng object cũ?
-4. Để bổ sung email thứ ba nhưng giữ email trước đó, nên sửa collection như thế nào?
-5. Một field được gắn `@Transient` có tạo LDAP attribute tương ứng sau `update` không?
-6. Nếu thay đổi field `@DnAttribute` khiến DN tính ra khác, có được mặc định `update` chỉ gửi `modifyAttributes` không?
-7. Nếu nghiệp vụ chỉ sửa `description`, khi nào nên chọn `ModificationItem(REPLACE_ATTRIBUTE, ...)`?
+1. The application sets `description="Senior backend developer"` and calls `update`. With no concurrent writes and an unchanged DN, which attribute should differ?
+2. The application creates a **new** entity, assigns only `dn` and `description`, leaves all other fields `null`, and calls `update`. Why must this not be treated as a single-field PATCH?
+3. Before A calls `update`, another application changes `cn` to `An N.`. What hazard arises when A still uses its stale object?
+4. To add a third email while keeping previous emails, how should the collection be modified?
+5. Does a field annotated with `@Transient` create a corresponding LDAP attribute after `update`?
+6. If modifying a `@DnAttribute` field produces a different computed DN, can you assume `update` will only send `modifyAttributes`?
+7. If business logic only updates `description`, when should you choose `ModificationItem(REPLACE_ATTRIBUTE, ...)`?
 
-**Gợi ý:** (1) chỉ `description` cần khác khi các giá trị khác giữ nguyên; (2) các field chưa gán có thể bị hiểu là trạng thái mong muốn và làm mất attribute; (3) lost update, đưa `cn` về giá trị cũ; (4) đọc tập đầy đủ rồi thêm email, hoặc dùng ADD_ATTRIBUTE trực tiếp có kiểm soát; (5) không; (6) không, có thể đi nhánh move/unbind/bind; (7) khi cần PATCH rõ phạm vi, tránh ảnh hưởng các attribute không liên quan hoặc có nguy cơ ghi đồng thời.
+**Hints:** (1) only `description` should differ while other values remain intact; (2) unassigned fields may be interpreted as the desired state and remove attributes; (3) lost update, reverting `cn` to its old value; (4) read the full set then add the email, or use controlled direct `ADD_ATTRIBUTE`; (5) no; (6) no, it may enter the move/unbind/bind path; (7) when a tightly scoped PATCH is needed to avoid affecting unrelated attributes or risking concurrent overwrite.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- `LdapTemplate.update(Object)` cập nhật một LDAP entry dựa trên metadata ODM, **đọc trạng thái hiện tại** và tính chênh lệch giữa LDAP với dữ liệu entity.
-- Cơ chế này **không phải dirty tracking kiểu JPA**: Java object cũ hoặc partial object có thể dẫn đến khác biệt ngoài ý định.
-- `@Entry`, `@Id`, `@Attribute`, `@Transient` và `@DnAttribute` quyết định đối tượng nào và attribute nào tham gia ánh xạ. DN có quy tắc update/move riêng.
-- Với thuộc tính đa trị, hãy nghĩ tới **toàn bộ tập giá trị**; thay tập bằng một phần tử có thể xóa các giá trị khác.
-- Nếu chỉ muốn sửa một thuộc tính, `modifyAttributes(dn, ModificationItem[])` thường biểu đạt thao tác rõ ràng hơn. `DirContextAdapter` cho phép xem `getModificationItems()` trước khi gửi cập nhật.
-- ODM không tự bảo đảm optimistic locking, snapshot xuyên nhiều lời gọi hay tính nguyên tử của quy trình đổi DN. Cần bảo vệ quyền ghi, kiểm soát đồng thời và kiểm tra lại trên LDAP server phù hợp.
+- `LdapTemplate.update(Object)` updates an LDAP entry based on ODM metadata, **reads current state**, and computes differences between LDAP and entity data.
+- This mechanism is **not JPA-style dirty tracking**: stale Java objects or partial objects can lead to unintended diffs.
+- `@Entry`, `@Id`, `@Attribute`, `@Transient`, and `@DnAttribute` determine which objects and attributes participate in mapping. DNs follow dedicated update/move rules.
+- For multi-valued attributes, think in terms of the **entire set of values**; replacing a set with a single element can delete the others.
+- If you only want to edit a single attribute, `modifyAttributes(dn, ModificationItem[])` usually expresses the operation more clearly. `DirContextAdapter` lets you inspect `getModificationItems()` before sending updates.
+- ODM does not automatically guarantee optimistic locking, snapshots across multiple calls, or atomicity of DN-change flows. Protect write permissions, control concurrency, and verify against a suitable LDAP server.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring LDAP — Object-Directory Mapping (ODM)](https://docs.spring.io/spring-ldap/reference/odm.html)
 - [Spring LDAP — LdapTemplate.update(Object) API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html)
 - [Spring LDAP — ObjectDirectoryMapper API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/odm/core/ObjectDirectoryMapper.html)
-- [Spring LDAP — DirContextAdapter và getModificationItems()](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/DirContextAdapter.html)
+- [Spring LDAP — DirContextAdapter and getModificationItems()](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/DirContextAdapter.html)
 - [Spring LDAP — Updating data with DirContextAdapter](https://docs.spring.io/spring-ldap/reference/dirobjectfactory.html)
 - [RFC 4511 — LDAP Modify Operation](https://www.rfc-editor.org/rfc/rfc4511.html#section-4.6)
 - [RFC 4528 — LDAP Assertion Control](https://www.rfc-editor.org/rfc/rfc4528)

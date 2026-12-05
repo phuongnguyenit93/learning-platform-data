@@ -1,28 +1,28 @@
-# Stateless interaction
+# Stateless Interaction
 
-Trong REST, **stateless interaction** (tương tác phi trạng thái) là ràng buộc yêu cầu mỗi request từ client phải mang đủ thông tin để server hiểu và xử lý request đó. Server không dựa vào một phiên hội thoại được lưu từ request trước của chính client để diễn giải request hiện tại.
+In REST, **stateless interaction** is the constraint requiring each request from the client to carry enough information for the server to understand and process that request. The server does not rely on a conversational session stored from a previous request by the same client to interpret the current request.
 
-Ràng buộc này ảnh hưởng trực tiếp đến cách thiết kế API. Client gửi thông tin xác thực, tham số và dữ liệu cần thiết trong từng request. Server xử lý request dựa trên thông tin đó cùng trạng thái tài nguyên mà server quản lý. Khi trả về representation, server có thể cung cấp các liên kết hypermedia để client khám phá bước tiếp theo. Client theo các liên kết này trong những request độc lập tiếp theo.
+This constraint directly shapes API design. The client sends authentication credentials, parameters, and required data in every request. The server processes the request based on that information together with the resource state managed by the server. When returning a representation, the server can provide hypermedia links so the client discovers the next steps. The client follows these links in subsequent independent requests.
 
-## 1. Hiểu đúng khái niệm stateless
+## 1. Understanding statelessness accurately
 
-Stateless không có nghĩa là server không lưu dữ liệu. Một API quản lý đơn hàng vẫn phải lưu đơn hàng, trạng thái thanh toán, lịch sử giao dịch và các dữ liệu nghiệp vụ khác. Những dữ liệu đó là **trạng thái tài nguyên** (*resource state*), thuộc về miền nghiệp vụ và được lưu trữ lâu dài hoặc trong khoảng thời gian cần thiết.
+Stateless does not mean the server stores no data. An order management API still must persist orders, payment statuses, transaction history, and other business data. Those data are **resource state**, belonging to the business domain and persisted long-term or for as long as needed.
 
-Điều REST hạn chế là trạng thái phiên của client (*client session state*): thông tin tạm thời về cuộc trao đổi giữa client và server mà server phải giữ để hiểu request tiếp theo. Ví dụ, nếu server ghi nhớ rằng một client đang ở bước thứ ba của quy trình tạo đơn hàng, rồi xử lý request tiếp theo dựa vào thông tin trong session thay vì dữ liệu request, tương tác đó phụ thuộc vào trạng thái phiên phía server.
+What REST restricts is **client session state**: temporary information about the conversation between client and server that the server has to keep in order to understand the next request. For example, if the server remembers that a client is on step three of an order-creation flow and processes the next request using information from the session rather than the request payload, that interaction depends on server-side session state.
 
-Có thể phân biệt hai nhóm trạng thái như sau:
+Two categories of state can be distinguished as follows:
 
-| Loại trạng thái | Nơi quản lý thường gặp | Ví dụ |
+| Type of state | Where it is typically managed | Example |
 | --- | --- | --- |
-| Trạng thái tài nguyên | Server | Đơn hàng `42` đang ở trạng thái `PENDING`; tài khoản có số dư hiện tại |
-| Trạng thái ứng dụng của client (*application state*) | Client | Client đang xem đơn hàng `42`, vừa theo liên kết `cancel`, hoặc đang hiển thị bước xác nhận |
-| Trạng thái phiên hội thoại | Không lưu ở server để làm ngữ cảnh bắt buộc cho request kế tiếp | Server nhớ client đã chọn địa chỉ giao hàng ở request trước dù request hiện tại không gửi lại thông tin đó |
+| Resource state | Server | Order `42` is in `PENDING` status; an account has a current balance |
+| Client application state (*application state*) | Client | The client is viewing order `42`, has just followed the `cancel` link, or is displaying a confirmation step |
+| Conversational session state | Not stored on the server as required context for the next request | The server remembers the client chose a shipping address in a previous request even though the current request does not resend that information |
 
-Client có thể lưu trạng thái điều hướng hoặc dữ liệu giao diện ở phía mình. Server vẫn lưu và cập nhật tài nguyên nghiệp vụ. Vì vậy, một ứng dụng REST hoàn toàn có thể quản lý dữ liệu rất phức tạp mà vẫn tuân thủ ràng buộc stateless.
+The client can hold navigation state or UI data on its side. The server still stores and updates business resources. Therefore, a REST application can manage very complex data while still adhering to the stateless constraint.
 
-## 2. Mỗi request phải tự cung cấp ngữ cảnh cần thiết
+## 2. Each request must supply the necessary context
 
-Giả sử client muốn đọc đơn hàng `42`. Một request có thể chứa định danh tài nguyên, thông tin xác thực và kiểu representation mà client chấp nhận:
+Suppose the client wants to read order `42`. A request can contain the resource identifier, authentication credentials, and the representation type the client accepts:
 
 ```http
 GET /orders/42 HTTP/1.1
@@ -31,7 +31,7 @@ Authorization: Bearer <access-token>
 Accept: application/hal+json
 ```
 
-Server xác thực request, đọc trạng thái đơn hàng từ kho dữ liệu và trả về representation. Nếu client tiếp tục hủy đơn, request hủy cũng phải tự mang thông tin xác thực và mọi dữ liệu đầu vào cần thiết:
+The server authenticates the request, reads the order state from the data store, and returns a representation. If the client proceeds to cancel the order, the cancellation request must also carry authentication credentials and all required input data on its own:
 
 ```http
 POST /orders/42/cancellation HTTP/1.1
@@ -40,25 +40,25 @@ Authorization: Bearer <access-token>
 Accept: application/hal+json
 ```
 
-Request thứ hai không được hiểu là “hãy hủy đơn mà tôi đã chọn trong phiên trước”. Nó chỉ rõ tài nguyên cần thao tác qua URI và mang thông tin cần thiết để server xác thực, kiểm tra điều kiện nghiệp vụ rồi thực hiện hành động.
+The second request is not interpreted as "cancel the order I selected in the previous session." It explicitly identifies the target resource via the URI and carries the information needed for the server to authenticate, check business conditions, and perform the action.
 
-Với một request thực tế, ngữ cảnh cần thiết có thể gồm:
+For a real-world request, the required context may include:
 
-- Phương thức HTTP và URI xác định thao tác, tài nguyên đích.
-- Thông tin xác thực hoặc thông tin định danh cần cho việc kiểm soát truy cập.
-- Header như `Accept`, `Content-Type`, mã tương quan hoặc điều kiện như `If-Match` khi API sử dụng chúng.
-- Query parameter, path variable và body cần thiết cho thao tác.
+- The HTTP method and URI identifying the operation and target resource.
+- Authentication credentials or identity information needed for access control.
+- Headers such as `Accept`, `Content-Type`, correlation IDs, or preconditions like `If-Match` when used by the API.
+- Query parameters, path variables, and request body required for the operation.
 
-Không phải request nào cũng cần tất cả các thành phần trên. Nguyên tắc là server không cần truy xuất một session hội thoại để bổ sung dữ liệu bắt buộc còn thiếu cho request.
+Not every request needs all of these elements. The principle is that the server does not need to look up a conversational session to supply missing required data for the request.
 
-## 3. Stateless kết hợp với hypermedia
+## 3. Combining statelessness with hypermedia
 
-Stateless và hypermedia giải quyết hai vấn đề liên quan nhưng khác nhau:
+Statelessness and hypermedia solve two related but distinct problems:
 
-- Stateless quy định server xử lý mỗi request độc lập, dựa trên ngữ cảnh có trong request và trạng thái tài nguyên.
-- Hypermedia giúp client khám phá các tài nguyên và hành động có thể thực hiện thông qua liên kết được gửi trong representation.
+- Statelessness specifies that the server processes each request independently, based on context present in the request and resource state.
+- Hypermedia enables clients to discover available resources and actions through links sent in representations.
 
-Ví dụ, server trả về đơn hàng đang chờ xử lý cùng liên kết `self` và `cancel`:
+For example, the server returns a pending order with `self` and `cancel` links:
 
 ```json
 {
@@ -75,19 +75,19 @@ Ví dụ, server trả về đơn hàng đang chờ xử lý cùng liên kết `
 }
 ```
 
-Client đọc quan hệ `cancel` để biết representation hiện tại cung cấp đường dẫn cho hành động hủy. Client gửi request đến URI đó và tự cung cấp thông tin xác thực. Server vẫn phải kiểm tra quyền của người gọi, trạng thái mới nhất của đơn hàng và quy tắc nghiệp vụ trước khi chấp nhận thao tác.
+The client reads the `cancel` relation to know that the current representation provides a path for the cancel action. The client sends a request to that URI and supplies authentication credentials itself. The server must still verify the caller's permissions, the latest state of the order, and business rules before accepting the operation.
 
-Sau khi hủy thành công, server có thể trả về representation mới với `status` là `CANCELLED` và không còn liên kết `cancel`. Tập liên kết thay đổi theo trạng thái tài nguyên. Client có thể dựa vào representation mới để biết các bước tiếp theo mà không cần server ghi nhớ client đã đi qua những màn hình nào.
+After canceling successfully, the server can return a new representation with `status` set to `CANCELLED` and without the `cancel` link. The set of links changes according to resource state. The client can rely on the new representation to know the next steps without requiring the server to remember which screens the client has visited.
 
-Liên kết hypermedia không phải session token. Nó giúp client điều hướng đến tài nguyên hoặc hành động; bản thân liên kết không thay thế thông tin xác thực, không cấp quyền và không đảm bảo hành động sẽ thành công khi client gửi request. Trạng thái tài nguyên có thể đã thay đổi giữa lúc server phát liên kết và lúc client sử dụng liên kết.
+A hypermedia link is not a session token. It helps the client navigate to a resource or action; the link itself does not replace authentication credentials, does not grant authorization, and does not guarantee the action will succeed when the client sends the request. Resource state may have changed between the time the server emitted the link and when the client uses it.
 
-Ngoài ra, một liên kết HAL cơ bản chủ yếu cung cấp URI và quan hệ liên kết. Nó không nhất thiết mô tả đầy đủ HTTP method hoặc cấu trúc dữ liệu đầu vào. Nếu client cần khám phá cả chi tiết thao tác, có thể dùng affordance của Spring HATEOAS và kiểu biểu diễn hỗ trợ metadata đó, hoặc cung cấp hợp đồng API tương ứng. Không nên giả định mọi liên kết HAL đều tự mô tả đầy đủ một biểu mẫu hay request body.
+Additionally, a basic HAL link mainly provides a URI and a link relation. It does not necessarily describe the full HTTP method or input payload structure. If the client needs to discover operation details as well, you can use Spring HATEOAS affordances and a representation format that supports that metadata, or provide the corresponding API contract. Do not assume every HAL link is self-descriptive enough to fully define a form or request body.
 
-## 4. Biểu diễn tài nguyên stateless bằng Spring HATEOAS
+## 4. Representing stateless resources with Spring HATEOAS
 
-Spring HATEOAS cung cấp các kiểu mô hình để gắn liên kết vào representation. `RepresentationModel` là lớp cơ sở cho mô hình representation tùy chỉnh; `EntityModel<T>` bọc một đối tượng; `CollectionModel<T>` biểu diễn một tập hợp. Các kiểu này giúp controller trả dữ liệu cùng liên kết trong một cấu trúc thống nhất.
+Spring HATEOAS provides model types for attaching links to representations. `RepresentationModel` is the base class for custom representation models; `EntityModel<T>` wraps a single object; `CollectionModel<T>` represents a collection. These types allow controllers to return data along with links in a consistent structure.
 
-Ví dụ sau biểu diễn một đơn hàng. Giả sử ứng dụng đã có `Order`, `OrderView`, `OrderService` và các quy tắc nghiệp vụ tương ứng:
+The following example represents an order. Assume the application already defines `Order`, `OrderView`, `OrderService`, and corresponding business rules:
 
 ```java
 import java.util.UUID;
@@ -138,40 +138,40 @@ class OrderController {
 }
 ```
 
-Phương thức `toModel` tạo representation từ trạng thái đơn hàng hiện tại. `linkTo(methodOn(...))` tạo URI dựa trên mapping của controller, nhờ đó việc đổi cấu trúc đường dẫn có thể được phản ánh qua mapping thay vì phải ghép chuỗi URI thủ công. `withSelfRel()` gắn quan hệ `self`; `withRel("cancel")` gắn quan hệ nghiệp vụ cho hành động hủy.
+The `toModel` method builds the representation from the current order state. `linkTo(methodOn(...))` generates URIs based on controller mappings, so path structure changes can be reflected via mappings instead of manually concatenating URI strings. `withSelfRel()` attaches the `self` relation; `withRel("cancel")` attaches the business relation for the cancel action.
 
-Liên kết `cancel` chỉ được thêm khi quy tắc nghiệp vụ cho phép hủy tại thời điểm tạo representation. Khi request hủy đến server, `OrderService.cancel` vẫn phải kiểm tra lại điều kiện. Việc ẩn một liên kết giúp client hiểu các hành động đang khả dụng, còn kiểm tra quyền và tính hợp lệ ở server mới là lớp bảo vệ thực sự.
+The `cancel` link is only added when business rules allow cancellation at the time the representation is created. When the cancellation request arrives at the server, `OrderService.cancel` must still re-validate the conditions. Hiding a link helps clients understand which actions are available, while server-side permission and validity checks remain the real layer of protection.
 
-Khi ứng dụng cấu hình Spring HATEOAS để xuất HAL, representation có thể được tuần tự hóa thành JSON với dữ liệu tài nguyên và mục `_links`, như ví dụ ở phần trước. Client có thể yêu cầu kiểu nội dung HAL qua `Accept: application/hal+json`. Cấu hình cụ thể phụ thuộc vào cách ứng dụng tích hợp Spring HATEOAS và content negotiation.
+When the application configures Spring HATEOAS to output HAL, the representation can be serialized into JSON containing the resource fields and a `_links` section, as in the earlier example. Clients can request HAL content via `Accept: application/hal+json`. Exact configuration depends on how the application integrates Spring HATEOAS and content negotiation.
 
-Ví dụ này không dùng `HttpSession` để lưu đơn hàng đang được chọn hoặc bước hiện tại của client. Mỗi lần gọi `get` hay `cancel`, controller lấy tài nguyên theo định danh trong request. Các liên kết được tạo từ trạng thái đơn hàng vừa đọc.
+This example does not use `HttpSession` to store the currently selected order or the client's current step. Every time `get` or `cancel` is invoked, the controller retrieves the resource by the identifier in the request. Links are generated from the freshly read order state.
 
-## 5. Những nhầm lẫn thường gặp
+## 5. Common misconceptions
 
-**“Stateless nghĩa là server không lưu dữ liệu.”** Không đúng. Server vẫn lưu trạng thái tài nguyên và dữ liệu nghiệp vụ. Điều cần tránh là phụ thuộc vào trạng thái phiên hội thoại của client để xử lý request kế tiếp.
+**"Stateless means the server stores no data."** Incorrect. The server still persists resource state and business data. What should be avoided is depending on client conversational session state to process subsequent requests.
 
-**“Dùng cookie hoặc JWT thì API chắc chắn stateless.”** Không thể kết luận chỉ từ loại token. Cookie chứa mã session trỏ đến dữ liệu phiên phía server vẫn tạo ra phụ thuộc session. JWT có thể hỗ trợ xác thực không cần session nếu server tự xác minh token, nhưng hệ thống vẫn có thể tra cứu trạng thái thu hồi, quyền hoặc dữ liệu khác ở server. Hãy xem request có tự mang đủ ngữ cảnh và server có phụ thuộc vào session hay không.
+**"Using cookies or JWT means the API is definitely stateless."** You cannot conclude this solely from the token type. A cookie holding a session ID pointing to server-side session data still creates session coupling. A JWT can support sessionless authentication if the server verifies the token itself, though the system may still query revocation state, permissions, or other data on the server. Check whether each request carries sufficient context itself and whether the server relies on a session.
 
-**“Client đã nhận liên kết thì có quyền thực hiện hành động.”** Không đúng. Liên kết thể hiện hành động mà representation hiện tại quảng bá. Server phải xác thực người gọi, kiểm tra phân quyền và kiểm tra lại điều kiện nghiệp vụ cho mỗi request.
+**"If the client received a link, it has permission to perform the action."** Incorrect. A link indicates an action advertised by the current representation. The server must authenticate the caller, enforce authorization, and re-check business conditions for every request.
 
-**“Stateless đồng nghĩa với idempotent.”** Đây là hai khái niệm khác nhau. Stateless nói về nơi lưu ngữ cảnh tương tác; idempotent nói về kết quả khi thực hiện cùng một request nhiều lần. Ví dụ, `PUT` thường được thiết kế idempotent, còn `POST` tạo giao dịch có thể tạo nhiều kết quả nếu client gửi lại request. Với thao tác cần chống xử lý trùng, API có thể dùng idempotency key hoặc mã yêu cầu và lưu dấu vết xử lý trong dữ liệu nghiệp vụ.
+**"Stateless means idempotent."** These are two distinct concepts. Stateless describes where interaction context is kept; idempotent describes the outcome of executing the same request multiple times. For example, `PUT` is typically designed to be idempotent, whereas `POST` creating a transaction may create duplicate outcomes if the client resends the request. For operations that must guard against duplicate processing, the API can use an idempotency key or request ID and record processing state in business data.
 
-**“Server có thể tin rằng trạng thái không đổi sau khi gửi liên kết.”** Không đúng. Một liên kết `cancel` có thể được phát ra khi đơn hàng còn `PENDING`, nhưng đơn hàng có thể đã được thanh toán hoặc giao đi trước khi client gọi liên kết. Server cần kiểm tra lại trạng thái mới nhất và trả lỗi phù hợp nếu chuyển trạng thái không còn hợp lệ.
+**"The server can assume state has not changed after sending a link."** Incorrect. A `cancel` link might be emitted while the order is still `PENDING`, yet the order could already be paid or shipped before the client invokes the link. The server needs to re-check the latest state and return an appropriate error if the state transition is no longer valid.
 
-## 6. Lợi ích và chi phí thiết kế
+## 6. Benefits and design trade-offs
 
-Stateless giúp mỗi request có thể được định tuyến đến bất kỳ instance phù hợp nào trong cụm server mà không cần khôi phục session hội thoại từ một instance cụ thể. Điều này hỗ trợ mở rộng ngang, cân bằng tải, xử lý lỗi và quan sát request độc lập. Cache cũng dễ áp dụng hơn với các response phù hợp vì server không phải ghép kết quả với trạng thái phiên ẩn của client.
+Statelessness allows each request to be routed to any suitable instance in a server cluster without recovering conversational session state from a specific instance. This supports horizontal scaling, load balancing, error recovery, and independent request observability. Caching is also easier to apply to appropriate responses because the server does not have to combine results with hidden client session state.
 
-Đổi lại, request có thể phải mang lại thông tin xác thực và ngữ cảnh cần thiết ở mỗi lần gọi. Server phải thiết kế cơ chế xác thực, phân quyền, quản lý token và xử lý chuyển trạng thái rõ ràng. Client cũng cần lưu trạng thái điều hướng của mình và làm việc với các representation mới nhận được. Stateless không tự động làm API nhanh hơn hoặc bảo đảm mọi thao tác có thể retry an toàn; những đặc tính đó cần được thiết kế riêng.
+In return, requests may have to resend authentication credentials and necessary context on every call. The server must design clear authentication, authorization, token management, and state transition handling. The client must also maintain its own navigation state and work with newly received representations. Statelessness does not automatically make an API faster or guarantee that every operation can be retried safely; those properties must be designed explicitly.
 
-## 7. Checklist khi thiết kế API Spring HATEOAS
+## 7. Checklist when designing Spring HATEOAS APIs
 
-- Mỗi endpoint nhận đủ định danh, dữ liệu đầu vào và thông tin xác thực cần thiết qua request.
-- Controller truy xuất tài nguyên theo định danh request thay vì dựa vào “tài nguyên hiện tại” được lưu trong session.
-- Server lưu trạng thái nghiệp vụ dưới dạng tài nguyên và kiểm tra điều kiện chuyển trạng thái ở mỗi thao tác.
-- Representation dùng `EntityModel`, `CollectionModel` hoặc mô hình kế thừa `RepresentationModel` phù hợp, đồng thời cung cấp `self` và các liên kết có ý nghĩa.
-- Các liên kết hành động phản ánh trạng thái tài nguyên tại thời điểm tạo response; endpoint vẫn kiểm tra quyền và điều kiện khi được gọi.
-- Client theo liên kết nhận được để điều hướng và gửi lại thông tin xác thực trong request tiếp theo.
-- Các thao tác có thể được gửi lại được thiết kế với ngữ nghĩa HTTP phù hợp; thao tác tạo giao dịch cần cơ chế chống trùng nếu nghiệp vụ yêu cầu.
+- Every endpoint receives sufficient identifiers, input payloads, and authentication credentials through the request.
+- Controllers retrieve resources using request identifiers rather than relying on a "current resource" stored in a session.
+- The server stores business state as resources and validates state transition conditions on every operation.
+- Representations use `EntityModel`, `CollectionModel`, or an appropriate subclass of `RepresentationModel`, providing `self` and meaningful links.
+- Action links reflect resource state at the time the response is built; endpoints still check permissions and conditions when called.
+- Clients follow received links to navigate and resend authentication credentials in subsequent requests.
+- Operations that may be retried are designed with appropriate HTTP semantics; transaction-creating operations include deduplication mechanisms if required by business rules.
 
-Khi kiểm thử, hãy gọi một endpoint bằng request độc lập có đầy đủ thông tin cần thiết, sau đó gọi một liên kết trong response bằng request mới. Thử thực hiện request thứ hai từ một kết nối hoặc instance server khác nếu môi trường cho phép. Kết quả đúng không phụ thuộc vào việc request đầu tiên đã tạo một session hội thoại ở server; nó phụ thuộc vào request hiện tại, quyền của người gọi và trạng thái tài nguyên thực tế.
+When testing, call an endpoint with an independent request containing all required information, then invoke a link from the response using a new request. Try executing the second request over a different connection or against a different server instance if the environment permits. A correct result does not depend on the first request having created a conversational session on the server; it depends on the current request, caller permissions, and actual resource state.

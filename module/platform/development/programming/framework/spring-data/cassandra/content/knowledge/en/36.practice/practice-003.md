@@ -1,55 +1,55 @@
-# Xây dựng CRUD bằng Repository và CassandraTemplate
+# Building CRUD with Repository and CassandraTemplate
 
-Trong bài thực hành này, bạn sẽ xây dựng một API quản lý **công việc (Task)** bằng **Spring Data Cassandra** và **Apache Cassandra**. Cùng một bảng dữ liệu sẽ được truy cập qua hai cách: **`CassandraRepository`** cho CRUD phổ biến và **`CassandraTemplate`** khi cần kiểm soát rõ hơn các thao tác truy cập dữ liệu. Cuối bài, bạn sẽ có endpoint tạo, đọc, cập nhật, xóa công việc, có thể kiểm tra dữ liệu thật bằng CQL và viết được integration test không phụ thuộc bản ghi còn sót.
+In this practice, you will build a **Task** management API using **Spring Data Cassandra** and **Apache Cassandra**. The same table will be accessed in two ways: **`CassandraRepository`** for common CRUD operations and **`CassandraTemplate`** when finer-grained control over data access is required. By the end, you will have endpoints to create, read, update, and delete tasks, be able to inspect real data via CQL, and write repeatable integration tests without leftover records.
 
-Bài thuộc chương **Bài thực hành** của module `SPRING_DATA_CASSANDRA`. Vì Cassandra là hệ quản trị dữ liệu phân tán, ta cũng cần thực hành cách thiết kế bảng theo truy vấn, chọn **partition key**, hiểu ngữ nghĩa **upsert**, kiểm soát **consistency**, và biết vì sao phân trang phải sử dụng **paging state** thay vì tư duy `OFFSET` của cơ sở dữ liệu quan hệ.
+This exercise belongs to the **Practice** chapter of the `SPRING_DATA_CASSANDRA` module. Because Cassandra is a distributed database, you also need to practice query-driven table design, choosing a **partition key**, understanding **upsert** semantics, controlling **consistency**, and recognizing why pagination must use **paging state** instead of relational database `OFFSET` thinking.
 
-## 1. Yêu cầu bài toán và tiêu chí hoàn thành
+## 1. Problem Requirements and Completion Criteria
 
-Ứng dụng quản lý các công việc trong một dự án. Mỗi công việc có:
+The application manages tasks within a project. Each task has:
 
-| Thuộc tính | Kiểu dữ liệu | Ý nghĩa |
+| Attribute | Data Type | Meaning |
 | --- | --- | --- |
-| `projectId` | `UUID` | Dự án chứa công việc; dùng làm partition key |
-| `taskId` | `UUID` | Định danh công việc trong dự án |
-| `title` | `String` | Tên công việc |
-| `status` | `String` | Một trong `TODO`, `DOING`, `DONE` |
-| `createdAt` | `Instant` | Thời điểm tạo |
-| `updatedAt` | `Instant` | Thời điểm cập nhật |
+| `projectId` | `UUID` | Project containing the task; used as the partition key |
+| `taskId` | `UUID` | Task identifier within the project |
+| `title` | `String` | Task name |
+| `status` | `String` | One of `TODO`, `DOING`, `DONE` |
+| `createdAt` | `Instant` | Creation timestamp |
+| `updatedAt` | `Instant` | Update timestamp |
 
-API cần xử lý những yêu cầu:
+The API must handle these requirements:
 
-- Tạo công việc trong một dự án.
-- Đọc chi tiết công việc theo `projectId` và `taskId`.
-- Thay đổi trạng thái của công việc.
-- Xóa một công việc, không ảnh hưởng đến công việc khác.
-- Truy vấn một tập nhỏ công việc trong một dự án để kiểm tra cách Cassandra sử dụng partition key.
+- Create a task in a project.
+- Read task details by `projectId` and `taskId`.
+- Change a task's status.
+- Delete a task without affecting other tasks.
+- Query a small set of tasks in a project to observe how Cassandra uses the partition key.
 
-**Tiêu chí hoàn thành:** các thao tác chạy trên Cassandra thật; cùng một khóa chính đọc được cùng một bản ghi bằng Repository hoặc Template; update thay đổi dữ liệu; delete làm bản ghi không còn được tìm thấy; test chạy lại được mà không cần `TRUNCATE` toàn bảng.
+**Completion criteria:** operations run against real Cassandra; the same primary key reads the same record via Repository or Template; updates modify data; deletes make the record unretrievable; tests can be re-run without calling `TRUNCATE` on the whole table.
 
-## 2. Sơ đồ tổng quan
+## 2. Architecture Overview
 
 ```mermaid
 flowchart LR
     A[HTTP client] --> B[TaskController]
     B --> C[RepositoryTaskService]
-    B -. Có thể thay bằng .-> D[TemplateTaskService]
+    B -. Can swap with .-> D[TemplateTaskService]
     C --> E[CassandraRepository]
     D --> F[CassandraTemplate]
     E --> G[(Cassandra: tasks_by_project)]
     F --> G
 ```
 
-Hai service minh họa **hai cách triển khai cùng nghiệp vụ**. Controller trong ví dụ sẽ sử dụng `RepositoryTaskService`; sau khi kiểm tra xong, bạn có thể thay service ở controller bằng bản Template hoặc thử trực tiếp qua integration test. Không cần tạo hai bảng chỉ để so sánh hai API.
+The two services illustrate **two ways to implement the same business logic**. The controller in the example uses `RepositoryTaskService`; once verified, you can swap the service in the controller with the Template version or exercise it directly via integration tests. Do not create two separate tables just to compare the two APIs.
 
-### Công cụ
+### Tools
 
-- JDK 17 trở lên, Maven và một dự án Spring Boot phù hợp với Spring Data Cassandra đang sử dụng.
-- Cassandra chạy cục bộ hoặc một cluster **dành riêng cho môi trường phát triển/test**; có thể sử dụng Docker hoặc Testcontainers.
-- `cqlsh` hoặc công cụ chạy CQL tương đương.
-- Một HTTP client như `curl`/Postman.
+- JDK 17 or later, Maven, and a Spring Boot project matching your Spring Data Cassandra version.
+- Local Cassandra or a cluster **dedicated to development/testing**; Docker or Testcontainers may be used.
+- `cqlsh` or an equivalent CQL execution tool.
+- An HTTP client such as `curl`/Postman.
 
-Dependency Maven cơ bản (phiên bản được quản lý bởi Spring Boot BOM của dự án):
+Basic Maven dependencies (versions managed by your project's Spring Boot BOM):
 
 ```xml
 <dependencies>
@@ -73,11 +73,11 @@ Dependency Maven cơ bản (phiên bản được quản lý bởi Spring Boot B
 </dependencies>
 ```
 
-Đây là phần `dependencies` để chèn vào `pom.xml` **đã dùng Spring Boot parent/BOM**, không phải toàn bộ file Maven. Nhóm ví dụ Java ở các bước sau giả định các lớp nằm trong cùng package `com.example.cassandralab` hoặc được import đúng khi tách package.
+This is the `dependencies` block to insert into a `pom.xml` **that already uses the Spring Boot parent/BOM**, not a complete Maven file. The Java examples in later steps assume classes live in the same package `com.example.cassandralab` or are imported properly when split across packages.
 
-## 3. Thiết kế bảng theo cách ứng dụng đọc dữ liệu
+## 3. Designing the Table from How the Application Reads Data
 
-Đường truy cập quan trọng nhất là **đọc một công việc bằng `(projectId, taskId)`**. Ngoài ra, màn hình dự án có thể cần xem danh sách nhỏ các công việc của cùng dự án. Một bảng phù hợp cho bài thực hành:
+The primary access path is **reading one task by `(projectId, taskId)`**. Additionally, a project screen may need to view a small list of tasks in the same project. A suitable table for this practice:
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS spring_data_lab
@@ -99,20 +99,20 @@ CREATE TABLE IF NOT EXISTS tasks_by_project (
 );
 ```
 
-**Giải thích thiết kế:**
+**Design explanation:**
 
-- `project_id` là **partition key**, dùng để tìm partition và phân phối dữ liệu trên cluster.
-- `task_id` là **clustering column**. Cặp `(project_id, task_id)` xác định duy nhất một hàng.
-- Cassandra sắp xếp hàng trong mỗi partition theo `task_id` (mặc định tăng dần), **không theo `created_at`**. Do đó không thể tự nhận danh sách trả về là “công việc mới nhất”.
-- Không có foreign key hay join với bảng `projects`. Nếu sau này cần liệt kê công việc theo người được giao hoặc theo thời điểm tạo, hãy thiết kế bảng truy vấn/projection tương ứng thay vì dùng `ALLOW FILTERING`.
+- `project_id` is the **partition key**, used to locate the partition and distribute data across the cluster.
+- `task_id` is the **clustering column**. The pair `(project_id, task_id)` uniquely identifies one row.
+- Cassandra sorts rows within each partition by `task_id` (ascending by default), **not by `created_at`**. Hence you cannot treat the returned list as "newest tasks."
+- There are no foreign keys or joins with a `projects` table. If you later need to list tasks by assignee or creation time, design an appropriate query/projection table instead of using `ALLOW FILTERING`.
 
-`SimpleStrategy` với replication factor 1 ở đây **chỉ để chạy Cassandra một node trong phòng thực hành**. Với môi trường nhiều datacenter, chọn `NetworkTopologyStrategy` và replication factor theo topology thực tế; không sao chép cấu hình lab sang production.
+`SimpleStrategy` with replication factor 1 here is **only for running single-node Cassandra in a practice lab**. For multi-datacenter environments, choose `NetworkTopologyStrategy` and a replication factor suited to the actual topology; do not copy lab settings into production.
 
-**Giới hạn thiết kế:** bảng theo `project_id` phù hợp khi số công việc/dự án còn được kiểm soát. Nếu một dự án chứa hàng triệu công việc, partition có thể quá lớn; cần đo kích thước partition và xem xét bucket/shard theo đường truy cập. Việc chọn partition key phải bắt đầu từ **truy vấn thật**, không chỉ từ mối quan hệ đối tượng trong Java.
+**Design limits:** partitioning by `project_id` works while the task count per project remains bounded. If one project accumulates millions of tasks, the partition can grow too large; measure partition sizes and consider bucketing/sharding by access path. Choosing a partition key must begin with **real queries**, not merely Java object relationships.
 
-## 4. Kết nối Spring Boot với Cassandra
+## 4. Connecting Spring Boot to Cassandra
 
-Ví dụ `application.yml` cho Cassandra local:
+Example `application.yml` for local Cassandra:
 
 ```yaml
 spring:
@@ -123,9 +123,9 @@ spring:
     schema-action: NONE
 ```
 
-Tên datacenter `datacenter1` là **ví dụ** thường gặp ở một số môi trường Cassandra local; phải thay bằng datacenter thực của cluster. `schema-action: NONE` thể hiện lựa chọn khởi tạo bảng bằng script CQL ở bước 3. Nếu vừa bật Spring tự quản lý schema vừa dùng migration độc lập, có thể phát sinh thay đổi schema không mong đợi.
+The datacenter name `datacenter1` is a common **example** in local Cassandra setups; replace it with your cluster's actual datacenter. `schema-action: NONE` reflects the choice to initialize tables via the CQL script in step 3. Mixing Spring auto-schema management with independent migrations can cause unexpected schema changes.
 
-Kiểm tra trước khi chạy API:
+Check before running the API:
 
 ```sql
 DESCRIBE KEYSPACE spring_data_lab;
@@ -135,13 +135,13 @@ FROM spring_data_lab.tasks_by_project
 WHERE project_id = 11111111-1111-1111-1111-111111111111;
 ```
 
-Truy vấn trên chỉ để xác nhận schema và đường truy cập, có thể trả về không hàng nào. Không cần tạo dữ liệu mẫu cố định vì API ở bước sau sẽ tự tạo ID riêng cho mỗi công việc.
+The query above only confirms the schema and access path; it may return zero rows. No fixed sample data is needed because the API in subsequent steps generates its own IDs per task.
 
-Nếu ứng dụng không kết nối được, kiểm tra lần lượt: địa chỉ và cổng CQL `9042`, firewall, local datacenter, keyspace tồn tại và credential/TLS nếu cluster có bật xác thực. Tên thuộc tính có thể thay đổi giữa các phiên bản Spring Boot; ví dụ này dùng cấu trúc phổ biến của Spring Boot 3.x.
+If the application fails to connect, check in order: CQL host and port `9042`, firewall, local datacenter, keyspace existence, and credentials/TLS if authentication is enabled. Property names can vary across Spring Boot versions; this example uses the standard Spring Boot 3.x structure.
 
-## 5. Ánh xạ composite primary key thành Java entity
+## 5. Mapping the Composite Primary Key to a Java Entity
 
-Do bảng có **partition key + clustering key**, ta tạo `TaskKey` dùng `@PrimaryKeyClass` và `@PrimaryKeyColumn`. Không dùng `@Id` của JPA vì đây là ứng dụng **Spring Data Cassandra**, không phải Hibernate/JPA.
+Because the table has a **partition key + clustering key**, create `TaskKey` using `@PrimaryKeyClass` and `@PrimaryKeyColumn`. Do not use JPA `@Id` because this is a **Spring Data Cassandra** application, not Hibernate/JPA.
 
 ### `TaskKey.java`
 
@@ -211,7 +211,7 @@ public class TaskKey implements Serializable {
 }
 ```
 
-`equals`/`hashCode` giúp Java so sánh khóa theo giá trị và giúp các thao tác Repository nhận diện ID nhất quán. Khóa phải đầy đủ trước khi ghi; Cassandra không cho đặt giá trị `null` cho thành phần primary key.
+`equals`/`hashCode` enable Java value-based key comparison and ensure Repository operations recognize IDs consistently. The key must be complete before writing; Cassandra does not allow `null` values in primary key components.
 
 ### `ProjectTask.java`
 
@@ -286,9 +286,9 @@ public class ProjectTask {
 }
 ```
 
-Các annotation mapping xác định tên bảng/cột theo CQL. `Instant` tương ứng với kiểu Cassandra `timestamp`; các giá trị thời gian cần nhất quán với UTC ở tầng API. Trong ví dụ, entity là lớp mutable để dễ minh họa cập nhật; nếu ứng dụng dùng immutable entity/record, cần tuân thủ cơ chế khởi tạo đối tượng của phiên bản Spring Data đang dùng.
+Mapping annotations specify CQL table and column names. `Instant` corresponds to Cassandra's `timestamp` type; timestamp values should be consistently UTC at the API layer. In this example, the entity is mutable to demonstrate updates easily; if using immutable entities/records, follow the object instantiation mechanism of your Spring Data version.
 
-## 6. CRUD cách 1: `CassandraRepository`
+## 6. CRUD Approach 1: `CassandraRepository`
 
 ### `TaskRepository.java`
 
@@ -304,7 +304,7 @@ import org.springframework.data.cassandra.repository.Query;
 public interface TaskRepository
         extends CassandraRepository<ProjectTask, TaskKey> {
 
-    // Phục vụ danh sách nhỏ trong một partition của bài lab.
+    // Serves a small list within one partition for the lab exercise.
     @Query("""
         SELECT project_id, task_id, title, status, created_at, updated_at
         FROM tasks_by_project
@@ -315,7 +315,7 @@ public interface TaskRepository
 }
 ```
 
-Kế thừa `CassandraRepository<ProjectTask, TaskKey>` cung cấp các thao tác thông dụng như `save`, `findById`, `existsById` và `deleteById`. Với `@Query`, truy vấn sử dụng `project_id` là partition key nên không cần `ALLOW FILTERING`. `LIMIT 20` chỉ phù hợp bài lab cần vài hàng; một API danh sách thực tế cần phân trang đúng cơ chế Cassandra và xác định thứ tự kết quả theo clustering key.
+Extending `CassandraRepository<ProjectTask, TaskKey>` provides common operations like `save`, `findById`, `existsById`, and `deleteById`. In `@Query`, the query filters by `project_id`, the partition key, so `ALLOW FILTERING` is not needed. `LIMIT 20` is only suitable for a lab needing a few rows; a real list API needs proper Cassandra paging and ordering defined by clustering keys.
 
 ### `RepositoryTaskService.java`
 
@@ -349,7 +349,7 @@ public class RepositoryTaskService {
         TaskKey key = new TaskKey(projectId, taskId);
         return repository.findById(key).orElseThrow(() ->
             new ResponseStatusException(
-                HttpStatus.NOT_FOUND, "Không tìm thấy công việc"));
+                HttpStatus.NOT_FOUND, "Task not found"));
     }
 
     public ProjectTask changeStatus(
@@ -366,13 +366,13 @@ public class RepositoryTaskService {
 }
 ```
 
-Trong mã này, `create` sinh một khóa mới rồi `save`, `get` dùng composite key, `changeStatus` đọc và thay giá trị, `delete` gửi lệnh xóa đúng khóa. Với khóa đã tồn tại, `save` thường thực hiện **upsert**: lệnh ghi không tự đảm bảo thao tác “create” chỉ thành công một lần hay “update” chỉ tác động lên hàng đã có.
+Here, `create` generates a new key and calls `save`, `get` uses the composite key, `changeStatus` reads and updates fields, and `delete` issues a delete by key. When a key already exists, `save` typically performs an **upsert**: the write command does not inherently guarantee that "create" succeeds only once or that "update" affects only an existing row.
 
-**Giới hạn đồng thời:** quy trình `get → setStatus → save` không phải giao dịch read-modify-write nguyên tử. Nếu hai client cập nhật cùng một hàng, có thể xảy ra lost update. Đối với thay đổi trạng thái đòi hỏi điều kiện chặt chẽ, xem xét CQL `UPDATE ... IF status = ?` với lightweight transaction (LWT), hoặc cơ chế versioning phù hợp; không suy ra khóa hàng từ việc dùng `@Service` hay Repository.
+**Concurrency limit:** the `get -> setStatus -> save` sequence is not an atomic read-modify-write transaction. If two clients update the same row concurrently, a lost update can occur. For state transitions requiring strict preconditions, consider CQL `UPDATE ... IF status = ?` with a lightweight transaction (LWT), or an appropriate versioning mechanism; do not assume row locking from `@Service` or Repository usage.
 
-## 7. CRUD cách 2: `CassandraTemplate`
+## 7. CRUD Approach 2: `CassandraTemplate`
 
-`CassandraTemplate` cho phép service thao tác trực tiếp với entity mapping, đồng thời thuận tiện khi muốn xây truy vấn bằng `Query`/`Criteria` hoặc dùng các phương thức CQL chuyên biệt. Các thao tác cơ bản sau viết lên **cùng bảng và cùng `TaskKey`** như Repository.
+`CassandraTemplate` lets the service work directly with mapped entities while making it convenient to build queries with `Query`/`Criteria` or invoke specialized CQL methods. The following basic operations target the **same table and same `TaskKey`** as the Repository.
 
 ### `TemplateTaskService.java`
 
@@ -416,7 +416,7 @@ public class TemplateTaskService {
             UUID projectId, UUID taskId, String nextStatus) {
         ProjectTask current = find(projectId, taskId)
             .orElseThrow(() -> new ResponseStatusException(
-                HttpStatus.NOT_FOUND, "Không tìm thấy công việc"));
+                HttpStatus.NOT_FOUND, "Task not found"));
         current.setStatus(nextStatus);
         current.setUpdatedAt(Instant.now());
         template.update(current);
@@ -431,23 +431,23 @@ public class TemplateTaskService {
 }
 ```
 
-Đoạn `delete` đọc entity trước khi xóa để minh họa rõ ID được dùng, nên nó tốn thêm một lần đọc. Trong ứng dụng có tải lớn, cân nhắc API xóa bằng khóa/`Query` phù hợp của phiên bản Spring Data để tránh read không cần thiết; vẫn phải giới hạn đúng primary key.
+The `delete` snippet reads the entity first to clearly show the ID being used, incurring an extra read. In high-load applications, consider a key/`Query`-based delete API appropriate to your Spring Data version to avoid the unnecessary read; still restrict by the exact primary key.
 
-Đối chiếu hai cách:
+Comparing the two approaches:
 
-| Công việc | Repository | CassandraTemplate |
+| Task | Repository | CassandraTemplate |
 | --- | --- | --- |
 | Create | `repository.save(task)` | `template.insert(task)` |
 | Read by key | `repository.findById(key)` | `template.selectOneById(key, ProjectTask.class)` |
 | Update | `repository.save(task)` | `template.update(task)` |
 | Delete | `repository.deleteById(key)` | `template.delete(task)` |
-| Truy vấn đặc thù | Method query/`@Query` trên interface | `Query`, `Criteria`, phương thức template/CQL |
+| Custom queries | Derived methods / `@Query` on interface | `Query`, `Criteria`, template/CQL methods |
 
-**Lưu ý quan trọng:** cả cách gọi `insert`/`update` qua template lẫn `save` qua repository **không thay thế một ràng buộc duy nhất bằng LWT**. Cassandra không có giao dịch SQL với constraint unique trên các cột nghiệp vụ. Khi tạo đơn hoặc hành động không được phép trùng, cần thiết kế ID/khóa chống trùng ổn định và các điều kiện ghi thích hợp.
+**Important note:** neither `insert`/`update` via template nor `save` via repository **replaces a uniqueness constraint via LWT**. Cassandra does not support SQL transactions with unique constraints on business columns. When creating orders or actions that must not duplicate, design stable deduplication IDs/keys and appropriate conditional writes.
 
-## 8. Đưa CRUD qua HTTP REST
+## 8. Exposing CRUD over HTTP REST
 
-Ta sẽ sử dụng `RepositoryTaskService` để triển khai một controller. Các DTO tách biệt với entity để không cho client tự ghi `projectId`, `taskId` hoặc `createdAt` trong body.
+We will use `RepositoryTaskService` to implement a controller. DTOs are kept separate from the entity so clients cannot directly supply `projectId`, `taskId`, or `createdAt` in the request body.
 
 ### `TaskController.java`
 
@@ -542,45 +542,45 @@ public class TaskController {
 }
 ```
 
-Trong ví dụ này, `POST` trả `201 Created` với `Location` và dữ liệu mới; `GET` trả `200` hoặc `404`; `PUT` cập nhật trạng thái; `DELETE` trả `204 No Content`. Thao tác xóa thiết kế lũy đẳng về trạng thái cuối cùng: xóa lại cùng khóa không làm xuất hiện bản ghi mới.
+In this example, `POST` returns `201 Created` with a `Location` header and the created resource; `GET` returns `200` or `404`; `PUT` updates status; `DELETE` returns `204 No Content`. Deletion is idempotent with respect to final state: deleting the same key again does not introduce a new record.
 
-Để thử `TemplateTaskService`, tạo một controller thử nghiệm riêng hoặc thay phần gọi `tasks` trong controller bằng các phương thức tương ứng của template service. Không cần song song duy trì hai cách CRUD trong production trừ khi có lý do rõ ràng.
+To test `TemplateTaskService`, create a separate test controller or replace the `tasks` calls in this controller with the corresponding methods from the template service. There is no need to maintain two parallel CRUD paths in production without a clear reason.
 
-**Bảo mật cho ứng dụng thực:** `projectId` trên URL không có nghĩa caller được phép đọc/sửa dự án đó. Thêm xác thực và kiểm tra quyền trên từng operation, kể cả DELETE và đọc danh sách. Ví dụ lab tạm lược bỏ phần authentication/authorization để tập trung vào Cassandra.
+**Security for real applications:** having `projectId` in the URL does not mean the caller is authorized to read or modify that project. Add authentication and per-operation authorization checks, including DELETE and list reads. The lab omits authentication/authorization to focus on Cassandra.
 
-## 9. Chạy thủ công và đối chiếu với CQL
+## 9. Manual Execution and CQL Verification
 
-Giả sử ứng dụng Spring Boot đang chạy trên `http://localhost:8080`. Dùng một `projectId` mẫu:
+Assume the Spring Boot application is running on `http://localhost:8080`. Use a sample `projectId`:
 
 ```bash
-# 1. Tạo công việc. Giữ lại taskId trong response.
+# 1. Create a task. Keep the taskId from the response.
 curl -i -X POST \
   "http://localhost:8080/api/projects/11111111-1111-1111-1111-111111111111/tasks" \
   -H "Content-Type: application/json" \
-  -d '{"title":"Hoàn thành CRUD Cassandra"}'
+  -d '{"title":"Complete Cassandra CRUD"}'
 
-# 2. Đọc. Thay <TASK_ID> bằng taskId vừa nhận.
+# 2. Read. Replace <TASK_ID> with the taskId just received.
 curl -i \
   "http://localhost:8080/api/projects/11111111-1111-1111-1111-111111111111/tasks/<TASK_ID>"
 
-# 3. Cập nhật trạng thái.
+# 3. Update status.
 curl -i -X PUT \
   "http://localhost:8080/api/projects/11111111-1111-1111-1111-111111111111/tasks/<TASK_ID>/status" \
   -H "Content-Type: application/json" \
   -d '{"status":"DOING"}'
 
-# 4. Xóa.
+# 4. Delete.
 curl -i -X DELETE \
   "http://localhost:8080/api/projects/11111111-1111-1111-1111-111111111111/tasks/<TASK_ID>"
 
-# 5. Đọc lại sau khi xóa: kỳ vọng 404.
+# 5. Read again after deletion: expect 404.
 curl -i \
   "http://localhost:8080/api/projects/11111111-1111-1111-1111-111111111111/tasks/<TASK_ID>"
 ```
 
-Nếu chạy PowerShell trên Windows, `curl` có thể là alias của `Invoke-WebRequest` trong một số môi trường; sử dụng `curl.exe` hoặc một HTTP client tương đương khi cần cú pháp trên.
+When running PowerShell on Windows, `curl` may be an alias for `Invoke-WebRequest` in some environments; use `curl.exe` or an equivalent HTTP client when executing the syntax above.
 
-Để kiểm tra trực tiếp trước khi xóa:
+To inspect directly before deletion:
 
 ```sql
 SELECT project_id, task_id, title, status, created_at, updated_at
@@ -589,7 +589,7 @@ WHERE project_id = 11111111-1111-1111-1111-111111111111
   AND task_id = <TASK_UUID>;
 ```
 
-`<TASK_UUID>` là placeholder của bài học; trong `cqlsh` cần thay bằng giá trị UUID thực tế, không giữ dấu ngoặc nhọn. Sau DELETE, cùng truy vấn trên phải không trả về hàng. Để xem một nhóm nhỏ hàng trong partition:
+`<TASK_UUID>` is a lesson placeholder; in `cqlsh`, replace it with the actual UUID value without angle brackets. After DELETE, the same query should return zero rows. To inspect a small batch of rows in the partition:
 
 ```sql
 SELECT project_id, task_id, title, status
@@ -598,23 +598,23 @@ WHERE project_id = 11111111-1111-1111-1111-111111111111
 LIMIT 20;
 ```
 
-Không thử `SELECT * FROM tasks_by_project` trên dữ liệu lớn hoặc dùng `ALLOW FILTERING` chỉ để phục vụ thao tác quản trị. Hãy bắt đầu từ các query mà schema cho phép thực hiện hiệu quả.
+Do not run `SELECT * FROM tasks_by_project` on large datasets or use `ALLOW FILTERING` merely for admin convenience. Start from queries the schema supports efficiently.
 
-### Kết quả dự kiến
+### Expected Results
 
-| Bước | HTTP | Dữ liệu Cassandra |
+| Step | HTTP | Cassandra Data |
 | --- | --- | --- |
-| POST | `201 Created`, có `taskId` | Xuất hiện một hàng `TODO` theo khóa mới |
-| GET | `200 OK` | Đọc đúng bản ghi |
-| PUT status | `200 OK`, `DOING` | Cột `status` và `updated_at` thay đổi |
-| DELETE | `204 No Content` | Hàng theo khóa không còn xuất hiện ở truy vấn thường |
-| GET sau DELETE | `404 Not Found` | Không đọc thấy hàng |
+| POST | `201 Created`, with `taskId` | One `TODO` row appears under the new key |
+| GET | `200 OK` | Exact record is read |
+| PUT status | `200 OK`, `DOING` | `status` and `updated_at` columns change |
+| DELETE | `204 No Content` | Row by key no longer appears in normal queries |
+| GET after DELETE | `404 Not Found` | Row cannot be read |
 
-**Đừng nhầm xóa logic với xóa vật lý ngay lập tức.** Cassandra dùng tombstone cho thao tác DELETE; dữ liệu xóa có thể còn dấu vết trong SSTable cho đến khi compaction và các điều kiện an toàn cho phép dọn.
+**Do not confuse logical deletion with immediate physical removal.** Cassandra uses tombstones for DELETE operations; deleted data may remain in SSTables until compaction and safety conditions allow reclamation.
 
-## 10. Viết integration test chạy lại được
+## 10. Writing Repeatable Integration Tests
 
-Unit test có thể mock Repository hoặc Template, nhưng để kiểm tra đúng annotation `@Table`, `@PrimaryKeyClass`, mapping CQL và sự tồn tại của schema, cần một **integration test trên Cassandra thật**. Ví dụ dưới đây giả định cấu hình Spring Boot test đã kết nối tới một keyspace **dành riêng cho test**; có thể sử dụng Testcontainers để tạo Cassandra tạm.
+Unit tests can mock Repository or Template, but to verify `@Table`, `@PrimaryKeyClass`, CQL mapping, and schema presence, you need an **integration test against real Cassandra**. The example below assumes your Spring Boot test configuration connects to a **dedicated test keyspace**; Testcontainers can spin up an ephemeral Cassandra instance.
 
 ### `CrudIntegrationTest.java`
 
@@ -642,12 +642,12 @@ class CrudIntegrationTest {
 
     @Test
     void repositoryAndTemplateSeeTheSameData() {
-        UUID projectId = UUID.randomUUID(); // Cô lập partition.
+        UUID projectId = UUID.randomUUID(); // Isolate partition.
         UUID taskId = null;
 
         try {
             ProjectTask created = repositoryTasks.create(
-                projectId, "Test Repository và Template");
+                projectId, "Test Repository and Template");
             taskId = created.getKey().getTaskId();
 
             var fromTemplate = templateTasks.find(projectId, taskId);
@@ -666,7 +666,7 @@ class CrudIntegrationTest {
             assertTrue(templateTasks.find(projectId, taskId).isEmpty());
         } finally {
             if (taskId != null) {
-                // Xóa đúng fixture thuộc test, không TRUNCATE bảng.
+                // Delete only the test fixture, do not TRUNCATE the table.
                 repository.deleteById(new TaskKey(projectId, taskId));
             }
         }
@@ -674,23 +674,23 @@ class CrudIntegrationTest {
 }
 ```
 
-Vì `projectId` được tạo riêng, test không đụng partition của test khác. `finally` cleanup theo khóa cụ thể ngay cả khi assertion thất bại (nếu JVM vẫn chạy). Với test nâng cao cần chịu được timeout sau write, hãy **tạo và đăng ký ID trước khi gửi thao tác ghi** để dọn được trường hợp ghi thành công nhưng client không nhận phản hồi.
+Because `projectId` is generated uniquely, the test does not collide with another test's partition. The `finally` block cleans up by exact key even if an assertion fails (while the JVM keeps running). For advanced tests tolerant to write timeouts, **generate and register the ID before issuing the write** so you can still clean up if the write succeeded without the client receiving a response.
 
-Khi chạy nhiều test song song hoặc nhiều CI worker, không dùng `repository.deleteAll()`, `TRUNCATE` hay `DROP KEYSPACE` trên tài nguyên chia sẻ. Nếu toàn bộ keyspace chỉ thuộc về một suite test, có thể hủy keyspace/container ở cấp suite sau khi các test dừng; không giao quyền hủy tài nguyên chung cho từng test.
+When running tests in parallel or across CI workers, never run `repository.deleteAll()`, `TRUNCATE`, or `DROP KEYSPACE` on shared resources. If an entire keyspace belongs exclusively to one test suite, the suite can tear down the keyspace/container after tests stop; do not grant shared-resource destruction to individual tests.
 
-Các assertion bổ sung nên thử:
+Additional assertions to try:
 
-1. `findById` với `taskId` khác trả `Optional.empty()`.
-2. `GET` sai `projectId` trả `404`, dù `taskId` tồn tại ở project khác.
-3. `PUT` status ngoài `TODO|DOING|DONE` bị từ chối ở validation của API.
-4. Hai lần đọc cùng khóa trả cùng dữ liệu khi không có ghi cạnh tranh.
-5. Xóa lại đúng khóa không tạo lỗi ghi trùng hoặc làm mất bản ghi thuộc project khác.
+1. `findById` with a different `taskId` returns `Optional.empty()`.
+2. `GET` with the wrong `projectId` returns `404`, even if `taskId` exists in another project.
+3. `PUT` with a status outside `TODO|DOING|DONE` is rejected by API validation.
+4. Two consecutive reads with the same key return identical data without concurrent writes.
+5. Re-deleting the same key does not throw a duplicate-write error or delete records belonging to another project.
 
-## 11. Những khác biệt với RDBMS cần hiểu khi thực hành
+## 11. Differences from RDBMS to Understand in Practice
 
-### 11.1. `save` và `update` không mặc định là cập nhật có điều kiện
+### 11.1. `save` and `update` Are Not Conditional Updates by Default
 
-Cassandra thường thực hiện **upsert** khi ghi theo primary key. Nếu application tạo hai UUID khác nhau cho cùng một yêu cầu logic được retry, cả hai hàng có thể tồn tại. Để tạo **chỉ khi chưa tồn tại**, xem xét:
+Cassandra normally performs an **upsert** when writing by primary key. If the application generates two different UUIDs for a retried logical request, both rows will exist. To create **only if absent**, consider:
 
 ```sql
 INSERT INTO tasks_by_project (
@@ -699,66 +699,66 @@ INSERT INTO tasks_by_project (
 IF NOT EXISTS;
 ```
 
-Đây là **lightweight transaction (LWT)**, cần kiểm tra kết quả `[applied]`. LWT có chi phí phối hợp cao hơn ghi thường và chỉ bảo đảm điều kiện trong phạm vi dữ liệu liên quan; không biến nhiều thao tác ứng dụng thành một giao dịch ACID tùy ý. Ví dụ CRUD chính sử dụng upsert để người học thấy hành vi mặc định.
+This is a **lightweight transaction (LWT)**, which requires checking the `[applied]` result. LWT has higher coordination overhead than regular writes and enforces conditions only within the affected data scope; it does not turn arbitrary multi-step application operations into an ACID transaction. The main CRUD example uses upsert so learners observe default behavior.
 
-### 11.2. Không có join/fan-out tự động giữa các bảng
+### 11.2. No Automatic Joins or Fan-Out Across Tables
 
-Nếu API cần “tất cả công việc của một người dùng trên mọi dự án”, bảng `tasks_by_project` không tự hỗ trợ đường truy vấn đó hiệu quả. Một projection như `tasks_by_assignee` có thể phù hợp hơn, nhưng khi ghi vào nhiều bảng cần thiết kế đồng bộ/đối soát. Không thiết kế thêm bảng trước khi biết truy vấn cần phục vụ.
+If the API needs "all tasks of one user across all projects," `tasks_by_project` does not support that access path efficiently. A projection such as `tasks_by_assignee` fits better, though writing to multiple tables requires synchronization and reconciliation design. Do not create extra tables before knowing the queries to serve.
 
-### 11.3. Consistency phải được chọn theo nghiệp vụ
+### 11.3. Consistency Must Match Business Requirements
 
-Ví dụ workshop một node với replication factor 1 giúp kiểm tra CRUD nhưng không chứng minh hành vi của nhiều replica. Trong cluster, mức `LOCAL_ONE`, `LOCAL_QUORUM` và các mức nhất quán khác ảnh hưởng độ trễ và mức xác nhận dữ liệu. Một số thao tác đọc ngay sau ghi cần lựa chọn read/write consistency phù hợp với replication topology và khả năng lỗi. Không tự hạ consistency khi gặp timeout chỉ để bài test báo xanh.
+The single-node workshop example with replication factor 1 verifies CRUD but does not prove multi-replica behavior. In a cluster, `LOCAL_ONE`, `LOCAL_QUORUM`, and other consistency levels affect latency and acknowledgment guarantees. Read-after-write flows need read/write consistency levels aligned with replication topology and failure tolerance. Do not lower consistency on timeouts just to make tests pass.
 
-Với yêu cầu xác định consistency trên từng câu lệnh, có thể cấu hình thông qua DataStax Java Driver và `CqlSession`, hoặc các cấu hình request của driver được ứng dụng sử dụng. Tránh giả định toàn bộ operation của Repository và Template luôn dùng cùng consistency nếu dự án có cấu hình khác nhau.
+When per-statement consistency is needed, configure it via the DataStax Java Driver and `CqlSession`, or the driver request profiles used by your application. Avoid assuming all Repository and Template operations always share the same consistency if the project configures them differently.
 
-### 11.4. Phân trang bằng paging state
+### 11.4. Pagination Using Paging State
 
-`LIMIT 20` trong `@Query` chỉ phù hợp demo. Một API đọc danh sách dài nên dùng **Cassandra paging state** (trực tiếp qua driver hoặc abstraction hỗ trợ của Spring Data), giới hạn số hàng mỗi trang và bảo vệ token trả cho client. Không dựng `OFFSET n` và bỏ qua `n` hàng như SQL quan hệ: điều đó không phù hợp cách Cassandra truy xuất phân tán.
+`LIMIT 20` in `@Query` is only for demos. A production list API should use **Cassandra paging state** (directly via the driver or Spring Data's paging support), bound page sizes, and protect tokens returned to clients. Do not build `OFFSET n` and skip `n` rows like relational SQL: that does not fit Cassandra's distributed data retrieval.
 
-Paging state phải gắn với **truy vấn, bind values và quyền truy cập** tạo ra nó. Nếu lấy trực tiếp từ driver rồi đưa qua HTTP, bảo vệ token bằng HMAC/AEAD và kiểm tra tenant/filter khi lấy trang sau. Paging state không cung cấp snapshot bất biến nếu dữ liệu thay đổi giữa các trang.
+Paging state must be bound to the **query, bind values, and access permissions** that produced it. If obtained from the driver and exposed over HTTP, protect the token with HMAC/AEAD and re-verify tenant/filters on subsequent pages. Paging state does not provide an immutable snapshot if underlying data changes between pages.
 
-### 11.5. Không để một partition tăng vô hạn
+### 11.5. Prevent Unbounded Partition Growth
 
-Khi `project_id` có quá nhiều task, partition có thể lớn và nóng. Trước khi mở rộng hệ thống, theo dõi số hàng/partition, kích thước ước lượng, read latency và tombstone. Nếu cần list theo ngày hoặc trạng thái ở quy mô lớn, cân nhắc thiết kế bảng/bucket theo truy vấn; việc thêm điều kiện `WHERE status = ? ALLOW FILTERING` không sửa được mô hình dữ liệu.
+When a `project_id` accumulates too many tasks, the partition can grow large and hot. Before scaling, monitor rows/partition, estimated size, read latency, and tombstones. If large-scale listing by date or status is required, design query-driven tables/buckets; adding `WHERE status = ? ALLOW FILTERING` does not fix the data model.
 
-## 12. Bảng khắc phục lỗi thường gặp
+## 12. Common Troubleshooting Table
 
-| Hiện tượng | Nguyên nhân hay gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 | --- | --- | --- |
-| `AllNodesFailedException` khi khởi động | Contact point, port, DC, auth/TLS hoặc mạng sai | Kiểm tra `9042`, `local-datacenter`, Cassandra log và quyền kết nối |
-| `InvalidQueryException: unconfigured table` | Chưa tạo bảng, schema sai keyspace | Chạy `DESCRIBE KEYSPACE` và kiểm tra `keyspace-name` |
-| `NoHostAvailable` hoặc timeout | Cluster chưa sẵn sàng hoặc không đáp ứng | Kiểm tra node, retry hữu hạn và timeout theo ngân sách yêu cầu |
-| Repository không map được khóa | Thiếu `@PrimaryKeyClass` hoặc kiểu của repository không đúng | Xem `TaskKey`, `@PrimaryKey` và tên cột |
-| `findById` không trả hàng vừa ghi | Dùng sai `projectId` hoặc `taskId`, ghi chưa thành công hoặc consistency không phù hợp | In/đối chiếu cả hai thành phần khóa và trạng thái response |
-| `save` không báo “đã có ID” | Cassandra dùng upsert theo key | Dùng LWT `IF NOT EXISTS` nếu cần create có điều kiện |
-| `deleteAll()` làm test khác lỗi | Test xóa vượt phạm vi mình sở hữu | Dùng `deleteById` theo khóa fixture hoặc keyspace riêng |
-| `ALLOW FILTERING` bị từ chối/chậm | Truy vấn không phù hợp primary key và clustering | Thiết kế lại bảng theo truy vấn thay vì ép scan |
-| Danh sách “20 mới nhất” sai thứ tự | `task_id` là clustering key, `created_at` không được dùng để sắp xếp | Chọn clustering key/bảng tương ứng đường truy vấn “mới nhất” |
-| Đọc/xóa quá chậm sau nhiều lần test | Nhiều tombstone, partition lớn hoặc cluster quá tải | Theo dõi metric, dọn môi trường test theo phạm vi, tránh quét toàn bảng |
+| `AllNodesFailedException` on startup | Wrong contact point, port, DC, auth/TLS, or network | Check `9042`, `local-datacenter`, Cassandra logs, and connection credentials |
+| `InvalidQueryException: unconfigured table` | Table not created or schema in wrong keyspace | Run `DESCRIBE KEYSPACE` and verify `keyspace-name` |
+| `NoHostAvailable` or timeout | Cluster unready or unresponsive | Check nodes, bounded retries, and timeouts per request budget |
+| Repository fails to map key | Missing `@PrimaryKeyClass` or mismatched repository ID type | Inspect `TaskKey`, `@PrimaryKey`, and column names |
+| `findById` misses just-written row | Wrong `projectId` or `taskId`, failed write, or inappropriate consistency | Print/compare both key components and write response status |
+| `save` does not report "ID already exists" | Cassandra uses key-based upsert | Use LWT `IF NOT EXISTS` if conditional creation is required |
+| `deleteAll()` breaks other tests | Test deletes beyond what it owns | Use `deleteById` on fixture keys or isolated keyspace |
+| `ALLOW FILTERING` rejected or slow | Query does not match primary key and clustering | Redesign table for the query instead of forcing scans |
+| "Latest 20" list out of order | `task_id` is clustering key, `created_at` is not used for sorting | Choose clustering keys/table aligned with "latest" access path |
+| Reads/deletes very slow after many test runs | Accumulated tombstones, large partitions, or overloaded cluster | Monitor metrics, clean test scope properly, avoid full-table scans |
 
-## 13. Bài tập mở rộng
+## 13. Extension Exercises
 
-Sau khi hoàn thành CRUD cơ bản, thực hiện lần lượt:
+After finishing basic CRUD, work through these steps:
 
-1. **So sánh Repository và Template:** viết test tạo qua Template, đọc/sửa/xóa qua Repository; làm ngược lại; so sánh kết quả. Mục đích là chứng minh cả hai sử dụng cùng mapping và khóa.
-2. **Thêm truy vấn theo đường truy cập mới:** xây danh sách công việc theo người được giao. Thiết kế bảng mới dựa trên `assignee_id` và kiểu truy vấn cần dùng, không dùng `ALLOW FILTERING`. Nêu chi phí cập nhật projection khi đổi người phụ trách.
-3. **Thêm create có điều kiện:** thực thi `INSERT ... IF NOT EXISTS` bằng CQL/driver, giải thích `[applied] = true/false` và xử lý timeout không rõ kết quả.
-4. **Thêm phân trang an toàn:** dùng query theo `project_id` với page size nhỏ; lưu/khôi phục paging state và kiểm tra token không thể bị chuyển sang project khác.
-5. **Thử tải và quan sát:** tạo nhiều task trên các project khác nhau, đo p95 latency, số request, kích thước partition và các cảnh báo tombstone. So sánh khi gom tất cả vào một project.
-6. **Bảo vệ API:** xác thực người dùng và kiểm tra quyền trên `projectId` ở tất cả endpoint; chứng minh token/user của project A không đọc được dữ liệu project B.
+1. **Compare Repository and Template:** write a test that creates via Template and reads/updates/deletes via Repository, and vice versa; compare results. The aim is proving both share the same mapping and key semantics.
+2. **Add a query for a new access path:** build a task list by assignee. Design a new table keyed by `assignee_id` and the required query pattern without `ALLOW FILTERING`. Note the projection update cost when reassigning a task.
+3. **Add conditional creation:** execute `INSERT ... IF NOT EXISTS` via CQL/driver, explain `[applied] = true/false`, and handle timeouts with unknown outcome.
+4. **Add secure pagination:** query by `project_id` with a small page size; save/restore paging state and verify tokens cannot be replayed against another project.
+5. **Load test and observe:** create many tasks across multiple projects, measure p95 latency, request count, partition size, and tombstone warnings. Compare against concentrating all tasks into one project.
+6. **Secure the API:** authenticate callers and enforce authorization on `projectId` across all endpoints; prove a token/user for Project A cannot read Project B's data.
 
-## 14. Checklist tự đánh giá
+## 14. Self-Assessment Checklist
 
-- [ ] Cassandra local/test và keyspace/bảng đã tồn tại; ứng dụng Spring Boot kết nối thành công.
-- [ ] `TaskKey` ánh xạ đúng `project_id` là partition key và `task_id` là clustering key.
-- [ ] `ProjectTask` dùng annotation Spring Data Cassandra, không trộn annotation JPA.
-- [ ] Repository CRUD hoạt động cho đúng cặp `(projectId, taskId)`.
-- [ ] Template CRUD thao tác trên cùng entity và cùng dữ liệu.
-- [ ] Controller có POST, GET, PUT status, DELETE với validation và mã HTTP thích hợp.
-- [ ] Sau POST → GET → PUT → GET → DELETE → GET, dữ liệu thay đổi như dự kiến.
-- [ ] Test tích hợp tạo ID riêng, cleanup theo khóa chính xác và chạy lại được.
-- [ ] Hiểu `save`/`update` không phải khóa duy nhất hay giao dịch read-modify-write nguyên tử.
-- [ ] Có thể giải thích khi nào cần LWT, consistency phù hợp, paging state hoặc thiết kế bảng mới theo truy vấn.
-- [ ] Nhận biết dấu hiệu partition lớn, tombstone và truy vấn rộng trước khi mở rộng quy mô.
+- [ ] Local/test Cassandra and keyspace/table exist; Spring Boot connects successfully.
+- [ ] `TaskKey` correctly maps `project_id` as partition key and `task_id` as clustering key.
+- [ ] `ProjectTask` uses Spring Data Cassandra annotations, without mixing JPA annotations.
+- [ ] Repository CRUD works for the exact `(projectId, taskId)` pair.
+- [ ] Template CRUD operates on the same entity and data.
+- [ ] Controller exposes POST, GET, PUT status, and DELETE with proper validation and HTTP codes.
+- [ ] Following POST -> GET -> PUT -> GET -> DELETE -> GET, data transitions as expected.
+- [ ] Integration tests generate isolated IDs, clean up by exact key, and are repeatable.
+- [ ] Understand that `save`/`update` are neither uniqueness constraints nor atomic read-modify-write transactions.
+- [ ] Can explain when LWT, appropriate consistency, paging state, or a new query-driven table is required.
+- [ ] Recognize signs of large partitions, tombstones, and broad scans before scaling up.
 
-**Kết luận:** Với Spring Data Cassandra, `CassandraRepository` giúp triển khai CRUD nhanh bằng entity và primary key, còn `CassandraTemplate` cung cấp API truy cập dữ liệu linh hoạt hơn khi cần điều khiển truy vấn. Cả hai dựa vào cùng một mô hình Cassandra: **thiết kế bảng theo truy vấn, hiểu chính xác partition/clustering key, xử lý upsert và consistency**, đồng thời kiểm soát paging và hiệu năng. Khi đã thực hành CRUD chạy trên Cassandra thật và kiểm chứng được qua test, bạn có nền tảng để mở rộng sang truy vấn đặc thù, LWT, retry lũy đẳng và vận hành ở quy mô lớn.
+**Conclusion:** With Spring Data Cassandra, `CassandraRepository` enables rapid CRUD around entities and primary keys, while `CassandraTemplate` offers a more flexible data access API when finer query control is needed. Both rely on the same Cassandra model: **query-driven table design, exact understanding of partition/clustering keys, upsert and consistency handling**, plus pagination and performance discipline. Once CRUD runs against real Cassandra and is verified with tests, you have the foundation to expand into custom queries, LWTs, idempotent retries, and large-scale operations.

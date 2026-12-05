@@ -1,25 +1,25 @@
-# Tạo công cụ tra cứu dữ liệu mẫu từ Spring service
+# Creating a Sample Data Lookup Tool from a Spring Service
 
-## 1. Mục tiêu và bài toán thực hành
+## 1. Objectives and Practice Problem
 
-Trong chương **Xây dựng MCP Server đầu tiên qua STDIO**, chúng ta sẽ triển khai một chức năng nhỏ nhưng hoàn chỉnh: **tra cứu thông tin sản phẩm bằng mã SKU**. Dữ liệu mẫu được lưu trong một Spring service, còn chức năng tra cứu được công bố thành một **MCP tool** để ứng dụng AI có thể phát hiện và gọi thông qua Model Context Protocol (MCP).
+In the **Building Your First MCP Server over STDIO** chapter, we will implement a small but complete feature: **looking up product information by SKU code**. The sample data is stored in a Spring service, and the lookup functionality is exposed as an **MCP tool** so an AI application can discover and invoke it via the Model Context Protocol (MCP).
 
-Đây là một trường hợp sử dụng điển hình của **Spring AI MCP**: ứng dụng AI cần đọc dữ liệu mà mô hình ngôn ngữ không tự biết; một MCP Server đưa chức năng Spring hiện có ra ngoài bằng hợp đồng thống nhất. Sau này, cùng cách thiết kế có thể áp dụng cho tra cứu đơn hàng, tài liệu nội bộ, tồn kho hoặc phiếu hỗ trợ, rồi kết nối với MCP Client và `ChatClient`.
+This is a classic **Spring AI MCP** use case: an AI application needs to read data that the language model does not know on its own; an MCP Server exposes existing Spring functionality through a unified contract. Later, the same design pattern can be applied to order lookups, internal documentation, inventory, or support tickets, and then wired into an MCP Client and `ChatClient`.
 
-Trong bài này, server chạy như **tiến trình cục bộ** và trao đổi thông điệp MCP qua **stdin/stdout**, không mở cổng HTTP.
+In this lesson, the server runs as a **local process** and exchanges MCP messages over **stdin/stdout**, without opening an HTTP port.
 
-Kết quả học tập mong đợi:
+Expected learning outcomes:
 
-1. Tạo một Spring Boot application có MCP Server sử dụng transport `stdio`.
-2. Viết Spring service quản lý dữ liệu mẫu và xử lý tra cứu, kiểm tra đầu vào.
-3. Dùng `@Tool` và `ToolCallbackProvider` để công bố method của Java thành MCP tool.
-4. Kết nối MCP Client, khám phá tool và gọi thành công một SKU hợp lệ.
-5. Phân biệt trường hợp tìm thấy, không tìm thấy, đầu vào sai và tiến trình server lỗi.
-6. Hiểu cách bảo vệ dữ liệu, giữ `stdout` sạch và mở rộng công cụ cho `ChatClient`.
+1. Create a Spring Boot application with an MCP Server using the `stdio` transport.
+2. Write a Spring service that manages sample data, performs lookups, and validates input.
+3. Use `@Tool` and `ToolCallbackProvider` to expose a Java method as an MCP tool.
+4. Connect an MCP Client, discover the tool, and successfully call it with a valid SKU.
+5. Distinguish among found, not-found, invalid input, and failed server process cases.
+6. Understand how to protect data, keep `stdout` clean, and extend tools for `ChatClient`.
 
-### 1.1. Yêu cầu đầu ra
+### 1.1. Expected Output
 
-MCP Server sẽ cung cấp tool tên `lookup_product`, nhận đầu vào:
+The MCP Server will provide a tool named `lookup_product` taking input:
 
 ```json
 {
@@ -27,30 +27,30 @@ MCP Server sẽ cung cấp tool tên `lookup_product`, nhận đầu vào:
 }
 ```
 
-Khi tìm thấy sản phẩm, dữ liệu nghiệp vụ mong đợi có dạng:
+When a product is found, the expected business payload looks like:
 
 ```json
 {
   "sku": "SKU-101",
   "found": true,
-  "name": "Bàn phím cơ",
+  "name": "Mechanical keyboard",
   "priceVnd": 1290000,
   "availableQuantity": 12,
-  "message": "Tìm thấy sản phẩm"
+  "message": "Product found"
 }
 ```
 
-Đây là **đối tượng kết quả nghiệp vụ**. MCP SDK có thể đóng gói đối tượng đó vào trường `result.content` của phản hồi `tools/call` theo định dạng hỗ trợ; không nên nhầm JSON nghiệp vụ trên với toàn bộ JSON-RPC frame truyền qua `stdio`.
+This is the **business result object**. The MCP SDK may wrap that object inside `result.content` of the `tools/call` response in its supported format; do not confuse the business JSON above with the full JSON-RPC frame transmitted over `stdio`.
 
-## 2. Thiết kế luồng Spring service → MCP tool → MCP Client
+## 2. Designing the Flow: Spring Service → MCP Tool → MCP Client
 
 ```mermaid
 flowchart LR
-    H[MCP Host / Ứng dụng AI] --> C[MCP Client]
-    C -->|stdin: JSON-RPC| P[Tiến trình Java<br/>Spring AI MCP Server]
+    H[MCP Host / AI Application] --> C[MCP Client]
+    C -->|stdin: JSON-RPC| P[Java Process<br/>Spring AI MCP Server]
     P -->|ToolCallbackProvider| T[CatalogTools<br/>lookup_product]
     T --> S[ProductCatalogService]
-    S --> D[(Map dữ liệu mẫu)]
+    S --> D[(Sample data Map)]
     D --> S
     S --> T
     T --> P
@@ -58,43 +58,43 @@ flowchart LR
     C --> H
 ```
 
-Các thành phần có trách nhiệm khác nhau:
+Each component has distinct responsibilities:
 
-| Thành phần | Trách nhiệm | Không nên chứa |
+| Component | Responsibility | Should NOT contain |
 |---|---|---|
-| `ProductCatalogService` | Chứa dữ liệu mẫu, chuẩn hóa SKU, kiểm tra đầu vào và trả kết quả | Logic của giao thức MCP hoặc chi tiết prompt |
-| `CatalogTools` | Định nghĩa tên/mô tả tool, nhận tham số và gọi service | Truy cập dữ liệu vượt qua service, tự quyết định quyền người dùng |
-| `ToolCallbackProvider` | Cho Spring AI MCP Server biết những method nào được công bố thành tool | Dữ liệu sản phẩm và logic truy vấn |
-| MCP Server qua `stdio` | Trao đổi JSON-RPC, quảng bá danh sách tools, điều phối lời gọi | Nội dung log/debug in bừa ra stdout |
-| MCP Client/Host | Khởi chạy server, khởi tạo phiên, khám phá và gọi tool; có thể tích hợp `ChatClient` | Giả định kết quả chưa xác minh là dữ liệu thật |
+| `ProductCatalogService` | Holds sample data, normalizes SKUs, validates input, and returns results | MCP protocol logic or prompt details |
+| `CatalogTools` | Defines tool name/description, accepts parameters, and delegates to the service | Direct data access bypassing the service, or making user authorization decisions |
+| `ToolCallbackProvider` | Tells the Spring AI MCP Server which methods are exposed as tools | Product data and query logic |
+| MCP Server over `stdio` | Exchanges JSON-RPC, advertises the tool list, dispatches calls | Arbitrary log/debug output printed to stdout |
+| MCP Client/Host | Launches the server, initializes the session, discovers and invokes tools; may integrate `ChatClient` | Treating unverified results as ground-truth data |
 
-### 2.1. Vì sao dùng dữ liệu mẫu trong service?
+### 2.1. Why Use Sample Data in a Service?
 
-Trong lần thực hành đầu tiên, sử dụng một `Map` bất biến trong bộ nhớ giúp kiểm tra **hợp đồng tool** mà chưa cần kết nối database, REST API hay credentials. Khi thay sang Spring Data, repository hoặc `WebClient`, method `lookup_product` vẫn có thể giữ nguyên tên, tham số và kiểu kết quả.
+In a first hands-on implementation, using an immutable in-memory `Map` lets you verify the **tool contract** without needing a database, REST API, or credentials yet. When you swap in Spring Data, a repository, or `WebClient`, the `lookup_product` method can keep the same name, parameters, and return type.
 
-### 2.2. STDIO là kênh giao thức, không phải console tùy ý
+### 2.2. STDIO Is a Protocol Channel, Not an Arbitrary Console
 
-- **stdin:** MCP Client ghi các thông điệp JSON-RPC đến tiến trình Java.
-- **stdout:** tiến trình Java chỉ được ghi thông điệp JSON-RPC hợp lệ trở lại client.
-- **stderr:** dành cho log vận hành, lỗi và thông tin debug nếu được cấu hình.
+- **stdin:** the MCP Client writes JSON-RPC messages to the Java process.
+- **stdout:** the Java process must write only valid JSON-RPC messages back to the client.
+- **stderr:** reserved for operational logs, errors, and diagnostic details if configured.
 
-Banner Spring Boot, dòng `System.out.println`, stack trace hay log ghi lên stdout có thể làm client không giải mã được thông điệp MCP. Vì vậy bài thực hành sẽ tắt banner và log console ở cấu hình tối thiểu. Trong dự án thật, nên cấu hình logging về **stderr** hoặc một kênh log riêng, thay vì vô hiệu hóa hoàn toàn khả năng quan sát.
+The Spring Boot banner, `System.out.println` lines, stack traces, or logs written to stdout can prevent the client from decoding MCP messages. Therefore, this lab disables the banner and console logs in the minimal config. In real projects, configure logging to **stderr** or a dedicated log sink rather than disabling observability completely.
 
-## 3. Chuẩn bị dự án Spring Boot
+## 3. Setting Up the Spring Boot Project
 
-### 3.1. Chọn bộ phiên bản tương thích
+### 3.1. Choosing Compatible Versions
 
-Cần một JDK được nhánh Spring Boot hỗ trợ, Maven hoặc Gradle tương ứng và **một phiên bản Spring AI có starter MCP Server qua STDIO**. Bộ ví dụ dưới đây dùng **Java 17, Spring Boot 3.4.5 và Spring AI 1.0.0** để minh họa một cấu trúc dự án theo nhánh Spring AI 1.0. Đây không phải tuyên bố về bộ phiên bản mới nhất hoặc bản vá được duy trì tại thời điểm bạn học; trước khi áp dụng vào dự án thật, hãy đối chiếu tài liệu và ma trận tương thích của bản Spring AI đang chọn.
+You need a JDK supported by your Spring Boot branch, the corresponding Maven or Gradle tooling, and **a Spring AI version that provides the MCP Server STDIO starter**. The examples below use **Java 17, Spring Boot 3.4.5, and Spring AI 1.0.0** to illustrate a project structure on the Spring AI 1.0 line. This is not a claim about the newest release or supported patch level at the time you study; before applying to a production project, check the documentation and compatibility matrix of your chosen Spring AI release.
 
-Tham khảo:
+References:
 
-- [Spring AI Reference](https://docs.spring.io/spring-ai/reference/) — starter MCP, `@Tool`, `ToolCallbackProvider` và cấu hình server.
-- [Spring AI Releases](https://github.com/spring-projects/spring-ai/releases) — thay đổi giữa các phiên bản.
-- [Spring Boot Reference](https://docs.spring.io/spring-boot/) — yêu cầu JDK, Maven và auto-configuration.
+- [Spring AI Reference](https://docs.spring.io/spring-ai/reference/) — MCP starter, `@Tool`, `ToolCallbackProvider`, and server configuration.
+- [Spring AI Releases](https://github.com/spring-projects/spring-ai/releases) — changes across versions.
+- [Spring Boot Reference](https://docs.spring.io/spring-boot/) — JDK requirements, Maven, and auto-configuration.
 
-### 3.2. Cấu trúc thư mục ứng dụng
+### 3.2. Application Directory Layout
 
-Một dự án Maven đơn giản:
+A simple Maven project:
 
 ```text
 product-catalog-mcp/
@@ -112,11 +112,11 @@ product-catalog-mcp/
             └── application.yml
 ```
 
-Tất cả class nằm trong package `dev.example.catalog`, được quét tự động từ `@SpringBootApplication`.
+All classes live in the `dev.example.catalog` package and are scanned automatically by `@SpringBootApplication`.
 
-### 3.3. Cấu hình Maven
+### 3.3. Maven Configuration
 
-Tạo `pom.xml`:
+Create `pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -172,13 +172,13 @@ Tạo `pom.xml`:
 </project>
 ```
 
-**Giải thích:** `spring-ai-starter-mcp-server` là starter server nền tảng dùng cho bài thực hành STDIO trong nhánh tương ứng. Không cần bổ sung một web starter chỉ để MCP Server giao tiếp qua stdin/stdout. `spring-ai-bom` giữ các module Spring AI nhất quán; khi đổi nhánh phát hành, hãy xác nhận lại **tên starter, hỗ trợ STDIO và property** trong reference docs.
+**Explanation:** `spring-ai-starter-mcp-server` is the foundational server starter used for the STDIO lab in the corresponding release line. There is no need to add a web starter just for the MCP Server to communicate over stdin/stdout. `spring-ai-bom` keeps Spring AI modules aligned; when switching release lines, verify **starter names, STDIO support, and properties** in the reference docs.
 
-## 4. Viết Spring service trả dữ liệu mẫu
+## 4. Writing a Spring Service Returning Sample Data
 
-### 4.1. Mô hình sản phẩm
+### 4.1. Product Models
 
-Tạo `ProductSnapshot.java`:
+Create `ProductSnapshot.java`:
 
 ```java
 package dev.example.catalog;
@@ -191,9 +191,9 @@ public record ProductSnapshot(
 ) {}
 ```
 
-`ProductSnapshot` là dữ liệu đầu vào tĩnh. Dùng `long` để biểu diễn giá nguyên bằng VND trong ví dụ, tránh số thực làm tròn không cần thiết. Với sản phẩm thực tế, cần thêm quy tắc về loại tiền, thuế, thời điểm hiệu lực của giá và định danh hàng hóa.
+`ProductSnapshot` represents static input data. Using `long` models integer VND prices in the example without unnecessary floating-point rounding. For real products, add rules for currency, taxes, price effective dates, and item identifiers.
 
-Tạo `ProductLookupResult.java`:
+Create `ProductLookupResult.java`:
 
 ```java
 package dev.example.catalog;
@@ -208,11 +208,11 @@ public record ProductLookupResult(
 ) {}
 ```
 
-`found` phân biệt rõ “không tìm thấy” với “tìm thấy nhưng số lượng tồn bằng 0”. Các trường `Long` và `Integer` cho phép kết quả không tìm thấy biểu diễn dữ liệu không tồn tại bằng `null`, thay vì đưa về số `0` dễ gây hiểu nhầm.
+`found` clearly distinguishes "not found" from "found with 0 stock." Using `Long` and `Integer` lets a not-found result represent missing data as `null` rather than misleading `0` values.
 
-### 4.2. Service chứa dữ liệu và quy tắc tra cứu
+### 4.2. Service Containing Data and Lookup Rules
 
-Tạo `ProductCatalogService.java`:
+Create `ProductCatalogService.java`:
 
 ```java
 package dev.example.catalog;
@@ -227,11 +227,11 @@ public class ProductCatalogService {
 
     private final Map<String, ProductSnapshot> products = Map.of(
             "SKU-101", new ProductSnapshot(
-                    "SKU-101", "Bàn phím cơ", 1_290_000L, 12),
+                    "SKU-101", "Mechanical keyboard", 1_290_000L, 12),
             "SKU-102", new ProductSnapshot(
-                    "SKU-102", "Chuột không dây", 450_000L, 0),
+                    "SKU-102", "Wireless mouse", 450_000L, 0),
             "SKU-103", new ProductSnapshot(
-                    "SKU-103", "Tai nghe USB", 790_000L, 5)
+                    "SKU-103", "USB headset", 790_000L, 5)
     );
 
     public ProductLookupResult findBySku(String rawSku) {
@@ -241,40 +241,40 @@ public class ProductCatalogService {
 
         if (!sku.matches("SKU-[0-9]{3}")) {
             throw new IllegalArgumentException(
-                    "SKU phải có định dạng SKU-xxx, ví dụ SKU-101");
+                    "SKU must match format SKU-xxx, e.g. SKU-101");
         }
 
         ProductSnapshot product = products.get(sku);
         if (product == null) {
             return new ProductLookupResult(
                     sku, false, null, null, null,
-                    "Không tìm thấy sản phẩm trong dữ liệu mẫu");
+                    "Product not found in sample data");
         }
 
         return new ProductLookupResult(
                 product.sku(), true, product.name(),
                 product.priceVnd(), product.availableQuantity(),
-                "Tìm thấy sản phẩm");
+                "Product found");
     }
 }
 ```
 
-Vài lựa chọn thiết kế đáng chú ý:
+Several design choices stand out:
 
-- `Map.of(...)` tạo bộ dữ liệu minh họa bất biến, đủ cho tra cứu mà không phụ thuộc database.
-- `trim()` và `toUpperCase(Locale.ROOT)` chuẩn hóa đầu vào, giúp `sku-101` và `SKU-101` cùng tìm đúng sản phẩm.
-- Biểu thức `SKU-[0-9]{3}` ràng buộc định dạng để từ chối tham số không hợp lệ ngay ở service. Đây là quy tắc **chỉ dành cho dữ liệu mẫu**, không phải chuẩn SKU phổ quát.
-- SKU hợp lệ nhưng không có dữ liệu trả `found=false`, thể hiện một kết quả nghiệp vụ bình thường.
-- SKU không đúng định dạng gây `IllegalArgumentException`, để lớp tích hợp có thể xử lý riêng như lỗi đầu vào.
-- SKU-102 tồn kho bằng 0 nhưng vẫn trả `found=true`; điều này giúp trợ lý không nhầm “hết hàng” thành “không có sản phẩm”.
+- `Map.of(...)` creates an immutable sample dataset, sufficient for lookups without a database dependency.
+- `trim()` and `toUpperCase(Locale.ROOT)` normalize input so `sku-101` and `SKU-101` resolve to the same product.
+- The regex `SKU-[0-9]{3}` enforces a format constraint to reject invalid arguments directly in the service. This rule is **for sample data only**, not a universal SKU standard.
+- A valid-format SKU with no matching record returns `found=false`, representing a normal business outcome.
+- A malformed SKU throws `IllegalArgumentException` so the integration layer can handle it separately as an input error.
+- `SKU-102` has 0 inventory yet still returns `found=true`; this keeps the assistant from confusing "out of stock" with "product does not exist."
 
-**Không đặt logic tra cứu trực tiếp vào lớp MCP.** Nhờ giữ nghiệp vụ trong `ProductCatalogService`, cùng chức năng có thể được gọi từ REST controller, batch job hoặc MCP tool mà vẫn thống nhất quy tắc đầu vào.
+**Do not place lookup logic directly inside the MCP layer.** Keeping business logic in `ProductCatalogService` lets the same capability be invoked from a REST controller, batch job, or MCP tool with consistent input rules.
 
-## 5. Công bố service thành MCP tool
+## 5. Exposing the Service as an MCP Tool
 
-### 5.1. Định nghĩa tool với `@Tool`
+### 5.1. Defining the Tool with `@Tool`
 
-Tạo `CatalogTools.java`:
+Create `CatalogTools.java`:
 
 ```java
 package dev.example.catalog;
@@ -294,32 +294,32 @@ public class CatalogTools {
 
     @Tool(
             name = "lookup_product",
-            description = "Tra cứu tên, giá VND và số lượng tồn kho "
-                    + "của một sản phẩm mẫu theo mã SKU")
+            description = "Look up the name, price in VND, and available quantity "
+                    + "of a sample product by SKU")
     public ProductLookupResult lookupProduct(
             @ToolParam(
-                    description = "Mã sản phẩm dạng SKU-xxx, ví dụ SKU-101")
+                    description = "Product code in SKU-xxx format, e.g. SKU-101")
             String sku) {
         return catalogService.findBySku(sku);
     }
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-| Thành phần | Ý nghĩa |
+| Element | Meaning |
 |---|---|
-| `name = "lookup_product"` | Tên MCP tool mà client khám phá và gọi; nên ổn định giữa các phiên bản |
-| `description` của `@Tool` | Giúp ứng dụng AI hiểu công dụng và phạm vi tool |
-| `@ToolParam` | Mô tả ý nghĩa tham số, hỗ trợ tạo schema công cụ |
-| `String sku` | Dữ liệu người gọi cung cấp, phải được xác minh ở service |
-| `ProductLookupResult` | Kết quả nghiệp vụ có cấu trúc, dễ kiểm tra và diễn giải |
+| `name = "lookup_product"` | The MCP tool name discovered and called by clients; keep it stable across versions |
+| `description` of `@Tool` | Helps the AI application understand the tool's purpose and scope |
+| `@ToolParam` | Describes the parameter meaning, helping generate the tool schema |
+| `String sku` | Caller-supplied input that must be validated in the service |
+| `ProductLookupResult` | Structured business result that is easy to inspect and interpret |
 
-Mô tả tool nên đủ cụ thể để mô hình chọn đúng chức năng. Một mô tả mơ hồ như “Lấy dữ liệu” không cho biết tham số hay trường hợp sử dụng. Mô tả rõ cũng **không thay thế xác thực hoặc kiểm tra dữ liệu ở server**.
+The tool description should be specific enough for the model to choose the right function. A vague description like "Get data" gives no clue about parameters or use cases. A clear description also **does not replace server-side authorization or input validation**.
 
-### 5.2. Đăng ký `ToolCallbackProvider`
+### 5.2. Registering `ToolCallbackProvider`
 
-Tạo `McpToolConfiguration.java`:
+Create `McpToolConfiguration.java`:
 
 ```java
 package dev.example.catalog;
@@ -341,13 +341,13 @@ public class McpToolConfiguration {
 }
 ```
 
-Chỉ thêm `@Tool` vào method Java chưa đủ để bảo đảm starter MCP Server nhìn thấy nó. **`ToolCallbackProvider`** là cầu nối công bố các method được đánh dấu `@Tool` cho cơ chế tool callback và MCP Server theo quy ước tích hợp của Spring AI.
+Merely adding `@Tool` to a Java method does not guarantee the MCP Server starter sees it. **`ToolCallbackProvider`** is the bridge that exposes `@Tool`-annotated methods to Spring AI's tool callback mechanism and MCP Server according to Spring AI integration conventions.
 
-Ứng dụng này chỉ công bố một `lookup_product`. Khi cần thêm tool, hãy đánh giá kỹ công cụ nào nên được công bố; không tự động đưa toàn bộ service, repository và method nội bộ lên MCP.
+This application exposes only `lookup_product`. When adding more tools, carefully evaluate which capabilities should be exposed; never automatically expose every internal service, repository, and method over MCP.
 
-### 5.3. Khởi động Spring Boot application
+### 5.3. Starting the Spring Boot Application
 
-Tạo `CatalogMcpApplication.java`:
+Create `CatalogMcpApplication.java`:
 
 ```java
 package dev.example.catalog;
@@ -363,13 +363,13 @@ public class CatalogMcpApplication {
 }
 ```
 
-Không cần tự viết vòng lặp đọc stdin hoặc `ObjectMapper` để parse JSON-RPC. Khi dependency và cấu hình được chọn đúng phiên bản, MCP Server starter cùng MCP SDK chịu trách nhiệm transport, initialize, khám phá tool và điều phối lời gọi từ MCP Client.
+There is no need to write a manual stdin read loop or `ObjectMapper` code to parse JSON-RPC. When compatible dependency versions and configurations are chosen, the MCP Server starter and MCP SDK handle transport, initialization, tool discovery, and dispatching calls from the MCP Client.
 
-## 6. Bật STDIO và giữ stdout sạch
+## 6. Enabling STDIO and Keeping stdout Clean
 
-### 6.1. Cấu hình `application.yml`
+### 6.1. Configuring `application.yml`
 
-Tạo `src/main/resources/application.yml`:
+Create `src/main/resources/application.yml`:
 
 ```yaml
 spring:
@@ -387,26 +387,26 @@ spring:
         type: SYNC
         stdio: true
 
-# Cấu hình tối thiểu để log mặc định không làm bẩn stdout.
-# Ở ứng dụng thực tế, chuyển log sang stderr hoặc hệ thống log riêng.
+# Minimal config so default logging does not pollute stdout.
+# In production applications, route logs to stderr or a dedicated logging sink.
 logging:
   level:
     root: OFF
 ```
 
-Giải thích:
+Explanation:
 
-- `web-application-type: none` tránh khởi tạo web server không cần thiết.
-- `banner-mode: off` và `log-startup-info: false` tránh các dòng startup thông thường chen vào luồng JSON-RPC.
-- `spring.ai.mcp.server.stdio: true` chọn transport dùng stdin/stdout trên nhánh Spring AI hỗ trợ property này.
-- `type: SYNC` phù hợp với phương thức `findBySku` trả kết quả ngay; không phải khai báo SSE hay HTTP.
-- `logging.level.root: OFF` chỉ là cách **đơn giản hóa demo** để tránh log console ghi stdout. Production nên cấu hình Logback/Log4j ghi stderr hoặc file riêng và giữ đủ log để điều tra lỗi.
+- `web-application-type: none` avoids starting an unnecessary web server.
+- `banner-mode: off` and `log-startup-info: false` keep normal startup lines out of the JSON-RPC stream.
+- `spring.ai.mcp.server.stdio: true` selects the stdin/stdout transport on Spring AI branches supporting this property.
+- `type: SYNC` fits `findBySku`, which returns immediately; no SSE or HTTP declaration is needed.
+- `logging.level.root: OFF` is only a **demo simplification** to stop console logs from writing to stdout. Production apps should configure Logback/Log4j to write to stderr or a separate file while retaining enough logs to investigate failures.
 
-**Kiểm tra tài liệu đúng phiên bản**: tên property `stdio`, `type`, starter và hành vi ghi log có thể thay đổi khi nâng cấp Spring AI. Nếu dự án đang dùng nhánh khác, xác nhận những thuộc tính đó từ tài liệu của nhánh đang khóa trước khi chạy.
+**Verify documentation for your exact version**: properties such as `stdio`, `type`, starter names, and logging behavior can change when upgrading Spring AI. If your project uses another release branch, verify those properties in that pinned version's docs before running.
 
-### 6.2. Build và chạy đúng chế độ tiến trình
+### 6.2. Building and Running in the Right Process Mode
 
-Tại thư mục dự án thực hành, có thể dùng:
+In the lab project directory, you can run:
 
 ```bash
 java -version
@@ -415,26 +415,26 @@ mvn -DskipTests package
 java -jar target/product-catalog-mcp-0.0.1-SNAPSHOT.jar
 ```
 
-Với transport `stdio`, thao tác `java -jar` sẽ đưa tiến trình vào trạng thái chờ nhận thông điệp trên stdin. **Không kỳ vọng trang web xuất hiện ở `localhost:8080`**, vì server không dùng HTTP. Nếu chạy trực tiếp từ terminal mà không có MCP Client cấp dữ liệu đầu vào, ứng dụng có thể chờ hoặc kết thúc khi stdin đóng, tùy implementation của SDK và môi trường terminal.
+With the `stdio` transport, running `java -jar` puts the process into a state waiting for messages on stdin. **Do not expect a web page at `localhost:8080`**, since the server does not use HTTP. If run directly in a terminal without an MCP Client feeding input, the app may wait or exit when stdin closes, depending on the SDK implementation and terminal environment.
 
-Nên để MCP Host hoặc MCP Client **khởi chạy và quản lý tiến trình server** thông qua `command` và `args`. Bằng cách đó, host sở hữu stdin/stdout và có thể dừng server khi không dùng nữa.
+You should let an MCP Host or MCP Client **launch and manage the server process** via `command` and `args`. That way, the host owns stdin/stdout and can terminate the server when no longer needed.
 
-### 6.3. Những thứ không được ghi vào stdout
+### 6.3. What Must Never Be Written to stdout
 
-Ví dụ dưới đây là **mã sai cần tránh** trong server STDIO:
+The snippet below is **incorrect code to avoid** in a STDIO server:
 
 ```java
-// Tránh: làm bẩn luồng giao thức
+// Avoid: pollutes the protocol stream
 System.out.println("ProductCatalogService started!");
 ```
 
-Nếu phải in log thủ công cho bài thử, có thể dùng `System.err.println(...)` hoặc tốt hơn là cấu hình framework logging ghi stderr. Tránh in bí mật, toàn bộ tham số người dùng và nội dung nghiệp vụ nhạy cảm vào log.
+If you need manual diagnostic printing during an exercise, use `System.err.println(...)` or better yet configure your logging framework to target stderr. Avoid printing secrets, full user parameters, or sensitive business payloads to logs.
 
-## 7. Khám phá và gọi tool từ MCP Client
+## 7. Discovering and Calling the Tool from an MCP Client
 
-### 7.1. Khởi chạy server bằng một MCP Host
+### 7.1. Launching the Server from an MCP Host
 
-Phần lớn MCP Host hỗ trợ khai báo lệnh chạy server STDIO. Một cấu hình minh họa ở dạng JSON:
+Most MCP Hosts allow declaring the command to run a STDIO server. An illustrative JSON configuration:
 
 ```json
 {
@@ -450,16 +450,16 @@ Phần lớn MCP Host hỗ trợ khai báo lệnh chạy server STDIO. Một c�
 }
 ```
 
-Tên key cấu hình có thể khác theo MCP Host; kiểm tra tài liệu của host đang dùng. Đường dẫn trên là **placeholder**, phải thay bằng đường dẫn tuyệt đối của file JAR đã build. Trên Windows, sử dụng đường dẫn đúng kiểu của máy hoặc dấu `/` theo quy tắc phần mềm host; nếu `java` không có trong `PATH`, cung cấp đường dẫn đầy đủ tới `java.exe`.
+Configuration keys vary by MCP Host; check the documentation of the host you use. The path above is a **placeholder** and must be replaced with the absolute path to your built JAR. On Windows, use native path conventions or forward slashes as expected by the host software; if `java` is not on `PATH`, supply the full path to `java.exe`.
 
-Sau khi host khởi chạy process, luồng trao đổi diễn ra theo thứ tự:
+Once the host launches the process, the message exchange proceeds in order:
 
-1. Client gửi `initialize` và kiểm tra capability server.
-2. Client gửi `notifications/initialized` để hoàn thành giai đoạn khởi tạo.
-3. Client gọi `tools/list` để đọc tên, mô tả và input schema của `lookup_product`.
-4. Client gọi `tools/call` với `name = "lookup_product"` và `arguments.sku = "SKU-101"`.
-5. Server chuyển dữ liệu vào method Java; service tra cứu và trả `ProductLookupResult`.
-6. Client nhận JSON-RPC response chứa kết quả tool rồi chuyển cho host hoặc `ChatClient` khi cần.
+1. The client sends `initialize` and inspects server capabilities.
+2. The client sends `notifications/initialized` to complete the initialization phase.
+3. The client calls `tools/list` to read the name, description, and input schema of `lookup_product`.
+4. The client calls `tools/call` with `name = "lookup_product"` and `arguments.sku = "SKU-101"`.
+5. The server passes the argument into the Java method; the service looks up the item and returns `ProductLookupResult`.
+6. The client receives the JSON-RPC response containing the tool result and forwards it to the host or `ChatClient` as needed.
 
 ```mermaid
 sequenceDiagram
@@ -468,8 +468,8 @@ sequenceDiagram
     participant P as Java MCP Server (stdio)
     participant T as CatalogTools
     participant S as ProductCatalogService
-    H->>P: initialize (JSON-RPC qua stdin)
-    P-->>H: capabilities (JSON-RPC qua stdout)
+    H->>P: initialize (JSON-RPC via stdin)
+    P-->>H: capabilities (JSON-RPC via stdout)
     H->>P: notifications/initialized
     H->>P: tools/list
     P-->>H: lookup_product + input schema
@@ -481,9 +481,9 @@ sequenceDiagram
     P-->>H: JSON-RPC result
 ```
 
-### 7.2. Gọi tool qua MCP protocol
+### 7.2. Calling the Tool Over the MCP Protocol
 
-Một thông điệp JSON-RPC yêu cầu gọi công cụ có dạng:
+A JSON-RPC message requesting a tool invocation looks like:
 
 ```json
 {
@@ -499,9 +499,9 @@ Một thông điệp JSON-RPC yêu cầu gọi công cụ có dạng:
 }
 ```
 
-Đây chỉ là **body thông điệp**. Khi dùng STDIO, SDK MCP xử lý việc gửi/nhận theo định dạng transport; client phải initialize trước và phân biệt `id` của request với kết quả. Không cần tự viết HTTP POST và không có endpoint `/mcp` ở ví dụ này.
+This is only the **message body**. Over STDIO, the MCP SDK handles transport framing; the client must initialize first and match each request `id` with its response. No manual HTTP POST is needed, and there is no `/mcp` endpoint in this example.
 
-Phản hồi MCP điển hình có `id` tương ứng và kết quả `tools/call` nằm trong `result.content`, có thể được biểu diễn thành text JSON tùy SDK:
+A typical MCP response carries the matching `id` and places the `tools/call` result inside `result.content`, potentially serialized as JSON text depending on the SDK:
 
 ```json
 {
@@ -511,7 +511,7 @@ Phản hồi MCP điển hình có `id` tương ứng và kết quả `tools/cal
     "content": [
       {
         "type": "text",
-        "text": "{\"sku\":\"SKU-101\",\"found\":true,\"name\":\"Bàn phím cơ\",\"priceVnd\":1290000,\"availableQuantity\":12,\"message\":\"Tìm thấy sản phẩm\"}"
+        "text": "{\"sku\":\"SKU-101\",\"found\":true,\"name\":\"Mechanical keyboard\",\"priceVnd\":1290000,\"availableQuantity\":12,\"message\":\"Product found\"}"
       }
     ],
     "isError": false
@@ -519,11 +519,11 @@ Phản hồi MCP điển hình có `id` tương ứng và kết quả `tools/cal
 }
 ```
 
-Đây là **kết quả minh họa**, không phải cam kết byte-for-byte của mọi phiên bản Spring AI MCP. Trường hợp dùng structured content hoặc một phương thức serialize khác sẽ tạo cách biểu diễn khác; hãy xác minh bằng MCP Client thực tế.
+This is an **illustrative result**, not a byte-for-byte guarantee across every Spring AI MCP version. Structured content or a different serialization strategy will produce a different representation; verify against an actual MCP Client.
 
-### 7.3. Kết nối từ ứng dụng Spring AI MCP Client
+### 7.3. Connecting from a Spring AI MCP Client Application
 
-Nếu muốn thử server bằng một Spring Boot host riêng, dùng starter MCP Client của nhánh Spring AI tương ứng, ví dụ `org.springframework.ai:spring-ai-starter-mcp-client`, và cấu hình kết nối STDIO:
+If you want to test the server from a separate Spring Boot host, include the MCP Client starter for your Spring AI release, e.g., `org.springframework.ai:spring-ai-starter-mcp-client`, and configure the STDIO connection:
 
 ```yaml
 spring:
@@ -540,103 +540,103 @@ spring:
                 - /absolute/path/product-catalog-mcp-0.0.1-SNAPSHOT.jar
 ```
 
-Ví dụ YAML trên thể hiện **cách host khởi chạy process**, không phải cấu hình đặt trong ứng dụng MCP Server. Đảm bảo client và server dùng cùng kiểu transport STDIO, JDK chạy được JAR, working directory và quyền đọc file phù hợp. Nếu phiên bản Spring AI có cách khai báo khác, hãy dùng reference docs của phiên bản đó.
+The YAML above shows **how the host launches the process**, not configuration placed inside the MCP Server app. Make sure client and server use matching STDIO transport settings, a compatible JDK to run the JAR, an appropriate working directory, and file read permissions. If your Spring AI version uses different properties, follow that version's reference docs.
 
-Khi MCP Client đăng ký tool callback với `ChatClient`, mô hình có thể chọn `lookup_product` để trả lời “Giá và tồn kho SKU-101 là bao nhiêu?”. Ứng dụng vẫn cần cấu hình model starter, credentials, quyền truy cập và cách xử lý lỗi. Tool được tìm thấy qua MCP **không tự động có quyền truy cập mọi dữ liệu**.
+When the MCP Client registers the tool callbacks with `ChatClient`, the model can choose `lookup_product` to answer "What are the price and stock for SKU-101?" The application still needs its model starter, credentials, authorization, and error handling configured. A tool discovered over MCP **does not automatically grant permission to access all data**.
 
-## 8. Kiểm thử các tình huống dữ liệu và giao thức
+## 8. Testing Data and Protocol Scenarios
 
-### 8.1. Kết quả nghiệp vụ mong đợi
+### 8.1. Expected Business Outcomes
 
-| Tham số `sku` | Kết quả từ service | Ý nghĩa |
+| `sku` argument | Service result | Meaning |
 |---|---|---|
-| `SKU-101` | `found=true`, giá `1290000`, tồn `12` | Sản phẩm tồn tại và còn hàng |
-| `sku-102` | `found=true`, giá `450000`, tồn `0` | Được chuẩn hóa thành `SKU-102`; sản phẩm có tồn kho bằng 0 |
-| `SKU-999` | `found=false`, thông báo không tìm thấy | SKU đúng định dạng nhưng không có trong dữ liệu mẫu |
-| `ABC` | `IllegalArgumentException` | Sai định dạng; đầu vào cần được từ chối |
-| `""` hoặc thiếu `sku` | Lỗi tham số hoặc lỗi validate | Không gọi tra cứu như một SKU hợp lệ |
+| `SKU-101` | `found=true`, price `1290000`, stock `12` | Product exists and is in stock |
+| `sku-102` | `found=true`, price `450000`, stock `0` | Normalized to `SKU-102`; product has zero stock |
+| `SKU-999` | `found=false`, not-found message | Valid SKU format but absent from sample data |
+| `ABC` | `IllegalArgumentException` | Invalid format; input must be rejected |
+| `""` or missing `sku` | Parameter or validation error | Never treated as a valid SKU lookup |
 
-**Phân biệt hai loại lỗi:** `found=false` là **kết quả tra cứu hợp lệ**; lỗi schema hoặc `IllegalArgumentException` là **lỗi đầu vào/thực thi tool**. SDK có thể chuyển lỗi thành JSON-RPC error hoặc kết quả tool mang `isError=true`, tùy nơi lỗi xảy ra và cách xử lý. Client cần dựa vào kết quả thực nhận được, không đoán cấu trúc lỗi.
+**Distinguish two error classes:** `found=false` is a **valid lookup outcome**; schema failures or `IllegalArgumentException` are **input/tool execution errors**. Depending on where the failure occurs and how it is handled, the SDK may convert it into a JSON-RPC error or a tool result with `isError=true`. Clients should inspect actual responses rather than guessing error structures.
 
-### 8.2. Kiểm tra khám phá tool
+### 8.2. Verifying Tool Discovery
 
-Sau khi MCP Host kết nối:
+Once the MCP Host connects:
 
-1. Xác minh `tools/list` chứa đúng `lookup_product` với một tham số chuỗi `sku`.
-2. Xác minh mô tả tool giúp phân biệt tra cứu sản phẩm với các tool khác.
-3. Gọi thử SKU tồn tại, SKU không tồn tại và SKU sai định dạng.
-4. Kiểm tra số lần `ProductCatalogService.findBySku` thực sự được gọi để bảo đảm luồng đi qua service.
-5. Kiểm tra output chuẩn của process không chứa banner hay dòng log lẫn vào JSON-RPC.
+1. Verify `tools/list` contains `lookup_product` with a single string parameter `sku`.
+2. Verify the tool description distinguishes product lookup from other tools.
+3. Test calling an existing SKU, a missing SKU, and a malformed SKU.
+4. Check invocation counts on `ProductCatalogService.findBySku` to confirm traffic reaches the service.
+5. Verify the process standard output contains no banner or log lines mixed into JSON-RPC.
 
-Có thể dùng MCP Inspector hoặc một MCP Host đã hỗ trợ STDIO để kiểm tra các bước này. Tránh kết luận rằng tool hoạt động chỉ vì tiến trình Java đã khởi động; phải xác minh cả **discovery** và **tool invocation**.
+You can use MCP Inspector or an MCP Host with STDIO support for these checks. Avoid concluding that a tool works merely because the Java process started; you must verify both **discovery** and **tool invocation**.
 
-### 8.3. Kiểm tra lỗi tiến trình và runtime
+### 8.3. Checking Process and Runtime Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | How to fix |
 |---|---|---|
-| `java: command not found` | Host không tìm được JDK/JRE trong PATH | Dùng đường dẫn Java đầy đủ hoặc điều chỉnh môi trường host |
-| `Unable to access jarfile` | `args` dùng đường dẫn tương đối/sai file | Dùng đường dẫn tuyệt đối tới JAR đã build |
-| `UnsupportedClassVersionError` | JDK chạy server cũ hơn bytecode build | Kiểm tra target Java, JDK build và runtime |
-| Client báo lỗi parse JSON | Spring Boot banner, log hoặc `println` trên stdout | Chuyển log sang stderr và giữ stdout dành riêng cho MCP |
-| `tools/list` không có `lookup_product` | Chưa đăng ký `ToolCallbackProvider`, scan package sai hoặc starter không phù hợp | Kiểm tra bean, package và cấu hình Spring AI MCP Server |
-| `tools/call` trả lỗi tham số | Tên tool sai, thiếu `sku` hoặc input schema không đúng | Đối chiếu `tools/list` và dữ liệu gọi |
-| Client đóng kết nối | Process crash, stdin bị đóng hoặc host dừng server | Kiểm tra stderr, exit code, quy trình lifecycle và retry có giới hạn |
-| Tool trả kết quả khác dữ liệu mong đợi | Service đổi dữ liệu hoặc logic chuẩn hóa sai | Kiểm tra service độc lập trước, rồi kiểm tra tool mapping |
+| `java: command not found` | Host cannot find JDK/JRE on PATH | Provide full path to `java` or adjust host environment |
+| `Unable to access jarfile` | `args` uses a relative or wrong file path | Use the absolute path to the built JAR |
+| `UnsupportedClassVersionError` | Runtime JDK is older than build bytecode | Check Java target, build JDK, and runtime JDK |
+| Client reports JSON parse error | Spring Boot banner, log, or `println` on stdout | Move logs to stderr and reserve stdout strictly for MCP |
+| `tools/list` missing `lookup_product` | `ToolCallbackProvider` not registered, wrong package scan, or wrong starter | Check beans, package structure, and Spring AI MCP Server config |
+| `tools/call` returns parameter error | Wrong tool name, missing `sku`, or schema mismatch | Compare `tools/list` output and call payload |
+| Client closes connection | Process crashed, stdin closed, or host stopped server | Inspect stderr, exit code, lifecycle handling, and bounded retries |
+| Tool returns unexpected data | Sample data changed or normalization bug | Test the service independently first, then check tool mapping |
 
-Nếu luồng giao thức bị mất sau khi gọi tool ghi, **không tự retry bừa** vì thao tác phía server có thể đã thực hiện. Trong bài này, `lookup_product` chỉ đọc nên dễ kiểm thử hơn; với tool ghi, cần kiểm soát idempotency và trạng thái giao dịch.
+If the protocol stream drops after invoking a write tool, **do not blindly retry** because the server-side operation may already have succeeded. In this lesson, `lookup_product` is read-only, making testing simpler; for write tools, enforce idempotency and transaction state tracking.
 
-## 9. Bảo mật và mở rộng từ dữ liệu mẫu sang dữ liệu thật
+## 9. Security and Scaling from Sample Data to Real Data
 
-### 9.1. STDIO không tự cấp quyền truy cập dữ liệu
+### 9.1. STDIO Does Not Grant Data Access Authorization
 
-Vì server là tiến trình cục bộ do host khởi chạy, nó thường chạy với quyền của tài khoản hệ điều hành đó và có thể thừa hưởng các biến môi trường. Điều này có ba hệ quả:
+Because the server is a local process launched by the host, it normally runs with the privileges of that OS user account and may inherit environment variables. This has three consequences:
 
-- Không lưu token, khóa API hoặc mật khẩu trực tiếp vào mô tả tool hay mã nguồn.
-- Không cấp cho tiến trình quyền đọc toàn bộ thư mục hoặc cơ sở dữ liệu khi chỉ cần tra cứu danh mục sản phẩm.
-- Nếu cùng một host phục vụ nhiều người dùng, service phải kiểm tra rõ **dữ liệu của ai được phép trả về**; một tham số như `userId` do LLM tự đưa vào không phải bằng chứng xác thực.
+- Do not store tokens, API keys, or passwords in tool descriptions or source code.
+- Do not grant the process read access to entire directories or databases when it only needs to query a product catalog.
+- If the same host serves multiple users, the service must explicitly verify **whose data is allowed to be returned**; a parameter like `userId` generated by an LLM is not authentication proof.
 
-Dữ liệu mẫu trong `Map` không có thông tin nhạy cảm. Khi đổi sang đơn hàng hoặc hồ sơ khách hàng, cần thêm lớp xác thực/phân quyền tại service và truyền ngữ cảnh danh tính theo cơ chế đáng tin cậy. Đừng dựa vào việc tiến trình “đã chạy cục bộ” để bỏ qua kiểm tra quyền.
+The sample `Map` data contains no sensitive records. When switching to orders or customer profiles, add authentication/authorization at the service layer and propagate identity context through a trusted mechanism. Never skip permission checks just because a process "runs locally."
 
-### 9.2. Khi chuyển sang cơ sở dữ liệu thật
+### 9.2. Moving to a Real Database
 
-Có thể thay `Map` trong `ProductCatalogService` bằng Spring Data Repository mà giữ nguyên hợp đồng MCP bên ngoài:
+You can replace the `Map` in `ProductCatalogService` with a Spring Data Repository while keeping the external MCP contract intact:
 
 ```java
-// Minh họa định hướng; ProductRepository và ProductEntity do dự án định nghĩa.
+// Illustrative direction; ProductRepository and ProductEntity are defined by the project.
 public ProductLookupResult findBySku(String rawSku) {
     String sku = normalizeAndValidate(rawSku);
     return productRepository.findBySku(sku)
             .map(this::toLookupResult)
             .orElseGet(() -> new ProductLookupResult(
-                    sku, false, null, null, null, "Không tìm thấy sản phẩm"));
+                    sku, false, null, null, null, "Product not found"));
 }
 ```
 
-Ở đoạn minh họa trên, `normalizeAndValidate`, `productRepository` và `toLookupResult` là các thành phần cần được triển khai thêm; không thể dán riêng đoạn này thay cho service đầy đủ ở mục 4 rồi kỳ vọng biên dịch ngay. Mục đích là cho thấy **lớp tool không cần thay đổi** nếu hợp đồng tra cứu giữ ổn định.
+In the illustration above, `normalizeAndValidate`, `productRepository`, and `toLookupResult` are components you still need to implement; you cannot paste this snippet standalone in place of the full service from section 4 and expect it to compile immediately. Its purpose is to show that **the tool layer does not need to change** if the lookup contract stays stable.
 
-Với API hoặc database thật, bổ sung timeout, giới hạn lượng dữ liệu trả về, bộ lọc trường nhạy cảm, kiểm soát truy cập, xử lý lỗi và quan sát theo tool. Kết quả từ resource hoặc tool có thể chứa nội dung không đáng tin; host không được coi dữ liệu trả về là chỉ thị có quyền cao hơn quy tắc hệ thống.
+With a real API or database, add timeouts, result size limits, sensitive-field filtering, access controls, error handling, and per-tool observability. Data returned by a resource or tool can contain untrusted content; the host must never treat returned data as instructions overriding system policies.
 
-## 10. Bài tập tự thực hiện và tiêu chí đạt
+## 10. Hands-On Exercise and Acceptance Criteria
 
-Thực hiện từng yêu cầu theo thứ tự:
+Complete each step in order:
 
-1. Tạo dự án `product-catalog-mcp` theo cấu trúc đã nêu; cấu hình STDIO và không sử dụng web server.
-2. Tạo ba sản phẩm mẫu trong `ProductCatalogService`, với ít nhất một sản phẩm tồn kho `0`.
-3. Tạo `lookup_product` bằng `@Tool`, đăng ký `MethodToolCallbackProvider`.
-4. Build JAR và cho MCP Host hoặc Spring AI MCP Client khởi chạy qua `java -jar`.
-5. Gọi `tools/list` và xác nhận tool có mô tả, schema đầu vào đúng.
-6. Gọi `lookup_product` với `SKU-101`, `SKU-999`, `ABC`; ghi lại kết quả hoặc lỗi thực nhận được.
-7. Thêm tạm một log bằng `System.out.println`, quan sát lỗi protocol, sau đó bỏ log và đặt kênh logging thích hợp.
-8. Nếu có ứng dụng `ChatClient`, thử câu hỏi “Sản phẩm SKU-102 còn hàng không?”; xác minh trợ lý trả lời dựa trên `availableQuantity=0`, không suy đoán.
+1. Create the `product-catalog-mcp` project following the layout shown; configure STDIO and disable the web server.
+2. Add three sample products in `ProductCatalogService`, with at least one product having `0` stock.
+3. Create `lookup_product` with `@Tool` and register `MethodToolCallbackProvider`.
+4. Build the JAR and let an MCP Host or Spring AI MCP Client launch it via `java -jar`.
+5. Call `tools/list` and verify the tool has an accurate description and input schema.
+6. Call `lookup_product` with `SKU-101`, `SKU-999`, and `ABC`; record the actual responses or errors.
+7. Temporarily add a `System.out.println` log, observe the protocol failure, then remove it and configure a proper logging sink.
+8. If you have a `ChatClient` app, ask "Is SKU-102 in stock?" and verify the assistant answers based on `availableQuantity=0` rather than guessing.
 
-| Tiêu chí | Đạt khi… |
+| Criterion | Passed when… |
 |---|---|
-| Spring service hoạt động | SKU hợp lệ tìm được dữ liệu chính xác; đầu vào sai bị từ chối |
-| MCP tool đăng ký đúng | `tools/list` hiển thị `lookup_product` và schema có `sku` |
-| STDIO hoạt động | Client initialize, gọi tool và nhận JSON-RPC response mà không lỗi parse |
-| Tách lớp rõ ràng | Method `@Tool` chỉ điều phối đến service, không tự giữ toàn bộ dữ liệu |
-| Xử lý kết quả đúng | Phân biệt `found=false`, tồn kho `0` và lỗi tham số |
-| Bảo vệ transport | Không có banner/log/`println` chen vào stdout |
-| Có thể mở rộng | Thay kho dữ liệu không buộc đổi tên tool và đầu ra công khai |
+| Spring service works | Valid SKUs return accurate data; invalid inputs are rejected |
+| MCP tool properly registered | `tools/list` displays `lookup_product` with a `sku` schema |
+| STDIO works | Client initializes, invokes tool, and receives JSON-RPC responses without parse errors |
+| Clean layering | `@Tool` method only delegates to the service instead of holding all data itself |
+| Correct result handling | Distinguishes `found=false`, zero stock, and parameter errors |
+| Transport protected | No banner, logs, or `println` output leaks into stdout |
+| Extensible | Swapping the data store does not force renaming the tool or changing public output |
 
-**Kết luận thực hành:** Tạo được một MCP Server qua STDIO không chỉ là bật `spring.ai.mcp.server.stdio`. Phần cốt lõi là thiết kế một Spring service có nghiệp vụ rõ ràng, công bố một tool với schema dễ hiểu, đăng ký `ToolCallbackProvider`, rồi xác minh thông điệp qua MCP Client. Khi các bước đó hoạt động, ứng dụng AI có thể truy cập cùng chức năng qua hợp đồng MCP thống nhất, và bạn đã có nền tảng để tích hợp `ChatClient`, chọn transport phù hợp, kiểm soát quyền cũng như kiểm thử các tình huống lỗi khi gọi công cụ.
+**Practical takeaway:** Creating an MCP Server over STDIO is more than enabling `spring.ai.mcp.server.stdio`. The core work is designing a Spring service with clear business logic, exposing a tool with a clear schema, registering `ToolCallbackProvider`, and verifying protocol messages through an MCP Client. Once those pieces work, AI applications can reach the same capability over a unified MCP contract, giving you a solid foundation for `ChatClient` integration, transport selection, authorization controls, and tool error testing.

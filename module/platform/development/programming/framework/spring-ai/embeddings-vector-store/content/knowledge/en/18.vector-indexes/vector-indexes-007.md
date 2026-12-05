@@ -1,167 +1,167 @@
-# Ảnh hưởng của bộ lọc metadata và phân vùng đến chất lượng ANN
+# Impact of metadata filters and partitioning on ANN quality
 
-Trong hệ thống vector search, ANN index như HNSW hoặc IVFFlat giúp tìm các vector gần truy vấn mà không phải tính khoảng cách với toàn bộ corpus. Tuy nhiên, ứng dụng thường cần giới hạn kết quả theo tenant, trạng thái, loại tài liệu, thời gian hiệu lực hoặc quyền truy cập. Khi kết hợp metadata filter với ANN, số lượng candidate được khám phá và thứ tự áp dụng filter có thể làm thay đổi recall, số kết quả thực tế và độ trễ.
+In a vector search system, ANN indexes such as HNSW or IVFFlat help locate vectors close to a query without computing distances against the entire corpus. However, applications typically need to restrict results by tenant, status, document type, effective date, or access permissions. When combining metadata filters with ANN, the number of explored candidates and the order in which filters are applied can change recall, actual returned counts, and latency.
 
-Phân vùng dữ liệu (partitioning) là một cách tổ chức corpus thành các tập nhỏ hơn theo khóa có ý nghĩa, chẳng hạn tenant bucket, khu vực hoặc loại dữ liệu. Nếu truy vấn chứa partition key, database có thể loại bỏ các partition không liên quan trước khi tìm kiếm vector. Cách này có thể giảm phạm vi tìm kiếm và tạo một dạng pre-filter ở mức lưu trữ. Tuy vậy, partition quá nhỏ, quá nhiều hoặc phân bố lệch có thể làm tăng chi phí quản trị, tạo index thiếu dữ liệu và làm giảm hiệu quả truy xuất.
+Data partitioning is a way to organize a corpus into smaller subsets by a meaningful key, such as tenant bucket, region, or data type. If a query includes the partition key, the database can eliminate irrelevant partitions before searching vectors. This reduces search scope and acts as a storage-level pre-filter. However, partitions that are too small, too numerous, or heavily skewed can raise management overhead, starve indexes of data, and degrade retrieval efficiency.
 
-Bài học này giải thích mối quan hệ giữa metadata filter, candidate set, ANN recall và partition pruning; cách áp dụng trong Spring AI/pgvector; cùng phương pháp benchmark để chọn thiết kế phù hợp.
+This lesson explains the relationship between metadata filters, candidate sets, ANN recall, and partition pruning; how to apply them in Spring AI/pgvector; and how to benchmark to pick an appropriate design.
 
-## 1. Các khái niệm cần phân biệt
+## 1. Concepts to distinguish
 
 ### 1.1. Metadata filter
 
-Metadata filter là điều kiện giới hạn những document được phép tham gia hoặc được giữ lại trong kết quả tìm kiếm. Ví dụ:
+A metadata filter is a condition restricting which documents may participate in or remain in search results. Examples:
 
-- Chỉ tìm tài liệu thuộc tenant hiện tại.
-- Chỉ lấy tài liệu có trạng thái ACTIVE.
-- Chỉ lấy runbook thuộc nhóm platform.
-- Chỉ lấy tài liệu có hiệu lực tại thời điểm truy vấn.
-- Chỉ lấy tài liệu người dùng có quyền xem.
+- Search only documents belonging to the current tenant.
+- Retrieve only documents with status ACTIVE.
+- Retrieve only runbooks belonging to the platform team.
+- Retrieve only documents effective at query time.
+- Retrieve only documents the user is authorized to view.
 
-Filter có thể được thực thi trong database/vector store hoặc ở tầng ứng dụng sau khi nhận candidate. Thời điểm và cách thực thi phụ thuộc adapter, backend và query plan.
+Filters can execute inside the database/vector store or in the application layer after receiving candidates. When and how they execute depends on the adapter, backend, and query plan.
 
 ### 1.2. Filter selectivity
 
-Trong bài này, filter selectivity được mô tả bằng **tỷ lệ bản ghi được giữ lại** sau filter:
+In this lesson, filter selectivity is expressed as the **fraction of records retained** after filtering:
 
 \[
-p = \frac{\text{Số vector thỏa filter}}{\text{Tổng số vector}}
+p = \frac{\text{Vectors matching filter}}{\text{Total vectors}}
 \]
 
-Ví dụ corpus có 1.000.000 vector, trong đó 100.000 vector thuộc tenant đang truy vấn, thì tỷ lệ giữ lại p = 0,1 (10%). Tỷ lệ càng nhỏ, filter càng thu hẹp tập dữ liệu.
+For example, if a corpus has 1,000,000 vectors and 100,000 belong to the querying tenant, the retention ratio is p = 0.1 (10%). The smaller the fraction, the more narrowly the filter restricts the dataset.
 
-Một số tài liệu dùng từ selectivity theo nghĩa tỷ lệ bị loại thay vì tỷ lệ được giữ. Khi benchmark, nên ghi rõ công thức và số liệu thay vì chỉ ghi “selectivity cao/thấp”.
+Some literature uses selectivity to mean the fraction excluded rather than retained. When benchmarking, state the exact formula and figures explicitly rather than just writing "high/low selectivity".
 
-### 1.3. Candidate set và top K
+### 1.3. Candidate set and top K
 
-- **Candidate set** là tập vector mà ANN hoặc tầng tìm kiếm đã khám phá để xếp hạng.
-- **topK** là số kết quả tối đa mà ứng dụng yêu cầu.
-- **Filtered result** là candidate còn lại sau khi áp dụng điều kiện metadata.
+- **Candidate set** is the set of vectors explored by ANN or the search layer for ranking.
+- **topK** is the maximum number of results requested by the application.
+- **Filtered result** is the set of candidates remaining after applying metadata conditions.
 
-Nếu filter chạy sau khi candidate set đã bị giới hạn, kết quả cuối có thể ít hơn topK. Nếu filter được áp dụng trước hoặc được tích hợp vào quá trình khám phá index, hệ thống có thể tìm topK trong tập đủ điều kiện, nhưng hiệu năng và recall vẫn phụ thuộc backend.
+If filtering runs after the candidate set is capped, final results may be fewer than topK. If filtering applies beforehand or is integrated into index traversal, the system can locate topK within the eligible set, though performance and recall still depend on the backend.
 
 ### 1.4. Partitioning
 
-Partitioning chia một bảng hoặc corpus thành các partition dựa trên partition key. Truy vấn có điều kiện trên key có thể được database pruning để chỉ truy cập các partition liên quan. Mỗi partition có thể có index riêng hoặc index con tương ứng.
+Partitioning splits a table or corpus into partitions based on a partition key. Queries filtering on that key can benefit from database partition pruning to access only relevant partitions. Each partition can have its own index or corresponding sub-index.
 
-Partitioning là cách tổ chức dữ liệu ở tầng lưu trữ. Metadata filter là điều kiện truy vấn. Một metadata field chỉ giúp pruning nếu nó được ánh xạ vào partition key mà query plan có thể sử dụng.
+Partitioning is a storage-layer data organization technique. A metadata filter is a query condition. A metadata field enables pruning only if it is mapped to a partition key usable by the query plan.
 
-## 2. Filter ảnh hưởng đến ANN như thế nào?
+## 2. How do filters affect ANN?
 
-ANN index khám phá một phần không gian vector để tìm các candidate gần query. Khi filter được áp dụng sau bước khám phá hoặc sau khi lấy một số lượng candidate cố định, các candidate không thỏa điều kiện bị loại. Nếu phần lớn candidate bị loại, kết quả cuối có thể thiếu dù corpus vẫn có nhiều document phù hợp ở xa hơn trong thứ hạng toàn cục.
+An ANN index explores part of the vector space to find candidates near the query. When a filter is applied after exploration or after pulling a fixed number of candidates, non-matching candidates are discarded. If most candidates are discarded, final results may fall short even though the corpus still holds many qualifying documents slightly farther down in global ranking.
 
 ~~~mermaid
 flowchart TD
-    A[Query embedding] --> B[ANN index khám phá candidate]
-    B --> C[Giới hạn candidate set]
-    C --> D[Áp dụng metadata filter]
-    D --> E{Đủ số kết quả?}
-    E -->|Có| F[Trả topK phù hợp]
-    E -->|Không| G[Underfill: ít hơn topK]
+    A[Query embedding] --> B[ANN index explores candidates]
+    B --> C[Cap candidate set]
+    C --> D[Apply metadata filter]
+    D --> E{Enough results?}
+    E -->|Yes| F[Return matching topK]
+    E -->|No| G[Underfill: fewer than topK]
     G --> H[Over-fetch / iterative scan / partition pruning]
 ~~~
 
-Giả sử truy vấn yêu cầu 10 kết quả. ANN tìm được 20 candidate gần nhất, nhưng chỉ 4 candidate thuộc tenant và trạng thái được phép. Nếu hệ thống chỉ lọc trên 20 candidate đó, kết quả cuối chỉ có 4 document. Một document hợp lệ xếp hạng thứ 21 toàn cục có thể không được khám phá.
+Suppose a query requests 10 results. ANN finds the 20 closest candidates, but only 4 belong to the allowed tenant and status. If the system only filters across those 20 candidates, the final result contains just 4 documents. A valid document ranked 21st globally may never be explored.
 
-Vì vậy, cần phân biệt hai câu hỏi:
+Therefore, distinguish two questions:
 
-1. **Độ liên quan trong tập đủ điều kiện:** các document được trả về có phù hợp với query không?
-2. **Độ bao phủ của ANN trong tập đủ điều kiện:** ANN có tìm lại được các láng giềng chính xác tốt nhất trong phạm vi filter không?
+1. **Relevance within the eligible set:** are the returned documents relevant to the query?
+2. **ANN coverage within the eligible set:** did ANN recover the best exact neighbors within the filter scope?
 
-Một hệ thống có thể có precision cao nhưng recall thấp: các kết quả trả về đều tốt, nhưng bỏ sót nhiều kết quả tốt khác.
+A system can have high precision yet low recall: every returned result is good, while many other good results are missed.
 
-## 3. Pre-filter, post-filter và filter tích hợp trong ANN
+## 3. Pre-filter, post-filter, and filter-aware ANN
 
 ### 3.1. Pre-filter
 
-Pre-filter giới hạn tập document đủ điều kiện trước khi xếp hạng hoặc trước khi tìm candidate vector. Mục tiêu là tìm topK trong tập đã lọc:
+Pre-filtering restricts the eligible document set before ranking or before searching vector candidates. The goal is to find topK within the filtered set:
 
 \[
 R_{pre}=TopK_{d \in D,\ F(d)=true}(sim(q,d))
 \]
 
-Ưu điểm:
+Advantages:
 
-- TopK được chọn trong phạm vi document thỏa điều kiện.
-- Tránh candidate ngoài phạm vi chiếm chỗ trong danh sách kết quả.
-- Phù hợp với tenant, ACL, classification và trạng thái hiệu lực khi backend thực thi filter an toàn.
+- TopK is selected strictly from qualifying documents.
+- Prevents out-of-scope candidates from occupying slots in the candidate list.
+- Suited for tenant, ACL, classification, and validity status checks when the backend enforces filters safely.
 
-Hạn chế:
+Limitations:
 
-- Filter rất chọn lọc có thể làm ANN khó tìm đủ candidate nếu index không hỗ trợ filter tốt.
-- Backend có thể phải quét nhiều vùng index hoặc chuyển sang scan khác.
-- Filter không có index metadata phù hợp có thể tăng chi phí.
+- Highly selective filters can make it hard for ANN to gather enough candidates if the index lacks strong filter support.
+- The backend may need to scan wide regions of the index or fall back to a different scan.
+- Filters without suitable metadata indexes can increase cost.
 
 ### 3.2. Post-filter
 
-Post-filter lấy candidate theo vector trước, sau đó mới loại document không thỏa điều kiện:
+Post-filtering fetches vector candidates first and then discards documents failing the condition:
 
 \[
 R_{post}=\{d \in TopM(sim(q,d)) \mid F(d)=true\}
 \]
 
-M là số candidate lấy trước filter. Nếu M bằng K, số kết quả cuối thường nhỏ hơn K. Nếu M lớn hơn K (over-fetch), có thể bù một phần candidate bị loại.
+M is the number of candidates retrieved prior to filtering. If M equals K, final result counts are often below K. If M exceeds K (over-fetch), it can partially compensate for discarded candidates.
 
-Post-filter có thể dùng cho quy tắc hiển thị không nhạy cảm, nhưng không nên dùng ở tầng ứng dụng làm ranh giới bảo mật tenant/ACL. Document ngoài quyền đã được chuyển vào tiến trình ứng dụng và có thể lọt vào log, trace, cache hoặc nhánh xử lý khác.
+Post-filtering may be acceptable for non-sensitive display rules, but should not be used at the application layer as a tenant/ACL security boundary. Out-of-scope documents have already entered the application process and could leak into logs, traces, caches, or other code paths.
 
-### 3.3. Filter-aware hoặc iterative ANN
+### 3.3. Filter-aware or iterative ANN
 
-Một số vector database và phiên bản pgvector hỗ trợ cơ chế kết hợp filter với quá trình khám phá candidate, tiếp tục quét index khi số kết quả sau filter chưa đủ. Cơ chế cụ thể khác nhau giữa backend:
+Some vector databases and pgvector versions support integrating filters into candidate exploration, continuing to scan the index when post-filter results fall short. Exact mechanisms vary by backend:
 
-- Backend có thể đẩy metadata filter xuống storage engine.
-- ANN có thể tiếp tục khám phá thêm candidate thay vì dừng ở một giới hạn cố định.
-- Có thể có chế độ strict ordering hoặc relaxed ordering.
-- Một số backend dùng filter-aware graph hoặc cấu trúc index kết hợp metadata.
+- The backend may push metadata filters down to the storage engine.
+- ANN may continue exploring additional candidates instead of stopping at a fixed cap.
+- Strict ordering or relaxed ordering modes may be available.
+- Some backends use filter-aware graphs or hybrid metadata-vector index structures.
 
-Không nên suy ra hành vi vật lý chỉ từ API filter ở tầng Spring AI. Cần kiểm tra tài liệu adapter/backend, query plan và kết quả thực tế.
+Do not infer physical execution behavior solely from the Spring AI filter API. Check adapter/backend documentation, query plans, and observed results.
 
-## 4. Vì sao số kết quả có thể ít hơn topK?
+## 4. Why can returned results be fewer than topK?
 
-Giả sử:
+Suppose:
 
-- K là số kết quả ứng dụng mong muốn.
-- M là số candidate ANN khám phá trước khi post-filter.
-- p là tỷ lệ candidate trong vùng lân cận truy vấn thỏa filter.
+- K is the desired number of results.
+- M is the number of candidates ANN explores before post-filtering.
+- p is the fraction of candidates in the query's neighborhood matching the filter.
 
-Số kết quả kỳ vọng có thể ước lượng:
+The expected result count can be approximated as:
 
 \[
 E[\text{results}] \approx M \times p
 \]
 
-Để kỳ vọng có K kết quả:
+To expect K results:
 
 \[
 M \approx \frac{K}{p}
 \]
 
-Ví dụ K = 10 và tỷ lệ candidate thỏa filter quan sát được là 20%:
+For example, with K = 10 and an observed local filter match rate of 20%:
 
 \[
 M \approx \frac{10}{0.2}=50
 \]
 
-Ứng dụng có thể bắt đầu thử 50 candidate rồi lọc xuống 10. Đây chỉ là ước lượng. Tỷ lệ phù hợp trong vùng lân cận query có thể khác tỷ lệ metadata của toàn corpus và thay đổi theo từng query.
+An application might start by fetching 50 candidates and filtering down to 10. This is only an estimate. The match rate in a query's neighborhood can differ from the corpus-wide metadata ratio and vary from query to query.
 
 ### 4.1. Fill rate
 
-Một metric đơn giản để theo dõi underfill:
+A simple metric for tracking underfill:
 
 \[
-FillRate = \frac{\text{Số kết quả thực tế}}{K}
+FillRate = \frac{\text{Actual result count}}{K}
 \]
 
-Nếu yêu cầu 10 nhưng chỉ nhận 6, fill rate là 60%. Cần theo dõi theo loại filter, tenant size, query category và backend.
+If 10 results are requested and only 6 arrive, the fill rate is 60%. Track this across filter types, tenant sizes, query categories, and backends.
 
-Không tự động bỏ filter hoặc hạ ngưỡng similarity chỉ để fill rate đạt 100%. Nếu filter là điều kiện quyền truy cập hoặc nghiệp vụ bắt buộc, ít kết quả vẫn có thể là hành vi đúng.
+Never automatically drop filters or lower similarity thresholds just to hit a 100% fill rate. When filters enforce access control or mandatory business rules, fewer results can be the correct outcome.
 
-### 4.2. Over-fetch có giới hạn
+### 4.2. Bounded over-fetch
 
-Over-fetch tăng M để bù candidate bị loại:
+Over-fetching increases M to compensate for discarded candidates:
 
 ~~~java
 int requestedK = 10;
-int candidateK = 50; // Giá trị minh họa; cần benchmark theo filter selectivity.
+int candidateK = 50; // Illustrative value; benchmark according to filter selectivity.
 
 SearchRequest request = SearchRequest.builder()
         .query(question)
@@ -172,55 +172,55 @@ SearchRequest request = SearchRequest.builder()
 List<Document> candidates = vectorStore.similaritySearch(request);
 ~~~
 
-Đoạn mã minh họa ý tưởng lấy candidate rộng hơn. Nếu filterExpression được backend thực thi trước khi chọn topK, over-fetch có thể không cần thiết. Nếu adapter/backend thực thi theo semantics khác, hành vi cũng khác. Không được giả định rằng tăng topK luôn giải quyết underfill.
+This snippet illustrates fetching a wider candidate pool. If `filterExpression` is executed by the backend before picking topK, over-fetching may be unnecessary. If an adapter/backend uses different semantics, behavior will differ. Never assume raising topK always fixes underfill.
 
-Đặt giới hạn trên cho candidateK để tránh tăng payload, latency và bộ nhớ không kiểm soát. Đo tỷ lệ candidate phù hợp trong vùng lân cận query thay vì lấy một hệ số cố định cho mọi filter.
+Place an upper bound on `candidateK` to prevent uncontrolled spikes in payload size, latency, and memory. Measure the local match ratio near queries rather than applying a single fixed multiplier to every filter.
 
-## 5. Filter selectivity và recall ANN
+## 5. Filter selectivity and ANN recall
 
-Khi filter giữ lại tỷ lệ rất nhỏ corpus, ANN có thể phải khám phá nhiều candidate hơn để tìm đủ vector phù hợp. Nếu số candidate hoặc search breadth bị giới hạn, recall trong tập đã lọc có thể giảm.
+When a filter retains a tiny fraction of the corpus, ANN may have to explore many more candidates to locate enough qualifying vectors. If candidate counts or search breadth are capped, recall within the filtered set can drop.
 
-Các yếu tố tác động:
+Contributing factors:
 
-- Tỷ lệ vector thỏa filter.
-- Filter có tương quan với vị trí vector trong không gian hay không.
-- Candidate budget của ANN.
-- HNSW search breadth hoặc IVFFlat probes.
-- Cơ chế iterative scan/filter-aware search của backend.
-- Metadata index và query plan.
-- Kích thước partition và độ lệch dữ liệu giữa các partition.
+- Fraction of vectors matching the filter.
+- Whether the filter correlates with vector positions in embedding space.
+- ANN candidate budget.
+- HNSW search breadth or IVFFlat probes.
+- Backend iterative scan / filter-aware search mechanisms.
+- Metadata indexes and query plans.
+- Partition sizes and data skew across partitions.
 
-Ví dụ hai filter cùng giữ 10% corpus nhưng có hành vi khác:
+For instance, two filters each retaining 10% of the corpus can behave very differently:
 
-- Filter A giữ các tài liệu của một nhóm chủ đề gần nhau trong embedding space.
-- Filter B giữ các tài liệu rải đều trên toàn embedding space.
+- Filter A retains documents from a single topic cluster grouped closely in embedding space.
+- Filter B retains documents scattered evenly across the entire embedding space.
 
-Tỷ lệ giữ giống nhau nhưng khả năng ANN tìm đủ candidate có thể khác. Vì vậy, chỉ biết p toàn cục chưa đủ để dự đoán recall; cần đo trên query set đại diện.
+Retention rates are identical, yet ANN's ability to locate enough candidates differs. Knowing global p alone is therefore insufficient to predict recall; measure on a representative query set.
 
-## 6. Partitioning giúp giảm phạm vi tìm kiếm
+## 6. Partitioning narrows the search scope
 
 ### 6.1. Partition pruning
 
-Nếu bảng được partition theo một cột như tenant_bucket hoặc region, truy vấn có điều kiện trên cột đó có thể cho PostgreSQL loại bỏ các partition không liên quan trước khi truy cập dữ liệu. Đây là partition pruning.
+If a table is partitioned by a column such as `tenant_bucket` or `region`, queries constraining that column allow PostgreSQL to skip irrelevant partitions before touching data. This is partition pruning.
 
 ~~~mermaid
 flowchart TD
-    A[Query có partition key] --> B[PostgreSQL partition pruning]
-    B --> C[Chỉ chọn partition phù hợp]
-    C --> D[ANN index cục bộ trong partition]
-    D --> E[Candidate trong phạm vi nhỏ hơn]
-    E --> F[TopK / merge kết quả]
+    A[Query with partition key] --> B[PostgreSQL partition pruning]
+    B --> C[Select matching partitions only]
+    C --> D[Local ANN index per partition]
+    D --> E[Candidates in smaller scope]
+    E --> F[TopK / merge results]
 ~~~
 
-Ví dụ, corpus được chia theo tenant_bucket. Query của bucket A chỉ cần truy cập partition A nếu điều kiện partition key được đưa vào SQL và planner có thể chứng minh điều kiện đó.
+For example, if the corpus is partitioned by `tenant_bucket`, a query for bucket A only visits partition A provided the partition key condition is included in SQL and the planner can prove it.
 
-Partition pruning giảm số vector cần xét hoặc vùng index cần truy cập. Tuy nhiên, nếu truy vấn không có partition key, database có thể phải fan-out qua nhiều partition rồi merge kết quả.
+Partition pruning shrinks the number of vectors or index regions accessed. However, if a query omits the partition key, the database may have to fan out across many partitions and merge results.
 
-### 6.2. Partition key phải xuất hiện trong truy vấn
+### 6.2. The partition key must appear in the query
 
-Metadata filter trong JSON không tự động đảm bảo PostgreSQL prune partition. Nếu partition key là một cột riêng, query phải có điều kiện tương ứng trên cột đó.
+A metadata filter inside JSON does not automatically ensure PostgreSQL prunes partitions. If the partition key is a separate column, the query must contain a matching condition on that column.
 
-Ví dụ bảng:
+Example table:
 
 ~~~sql
 CREATE TABLE knowledge_vectors (
@@ -241,7 +241,7 @@ PARTITION OF knowledge_vectors
 FOR VALUES IN ('bucket-b');
 ~~~
 
-Tạo HNSW index trên từng partition:
+Creating an HNSW index on each partition:
 
 ~~~sql
 CREATE INDEX knowledge_vectors_a_hnsw
@@ -253,7 +253,7 @@ ON knowledge_vectors_b
 USING hnsw (embedding vector_cosine_ops);
 ~~~
 
-Query có partition key:
+Query with partition key:
 
 ~~~sql
 SELECT id, content
@@ -264,11 +264,11 @@ ORDER BY embedding <=> :query_embedding
 LIMIT 10;
 ~~~
 
-PostgreSQL có thể prune partition B và chỉ tìm trong partition A. Cần xác nhận bằng EXPLAIN (ANALYZE, BUFFERS), vì khả năng pruning phụ thuộc biểu thức query, parameterization, partition scheme và phiên bản PostgreSQL.
+PostgreSQL can prune partition B and search only within partition A. Verify with `EXPLAIN (ANALYZE, BUFFERS)`, as pruning depends on query expressions, parameterization, partitioning scheme, and PostgreSQL version.
 
-### 6.3. Mapping từ Spring AI
+### 6.3. Mapping from Spring AI
 
-Spring AI cung cấp SearchRequest.filterExpression để biểu diễn metadata filter ở mức abstraction:
+Spring AI provides `SearchRequest.filterExpression` to express metadata filters at the abstraction level:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
@@ -281,97 +281,97 @@ SearchRequest request = SearchRequest.builder()
 List<Document> results = vectorStore.similaritySearch(request);
 ~~~
 
-Biểu thức trên không tự chứng minh cột tenant_bucket đã được thêm vào SQL. Với schema PGvector mặc định, metadata thường được lưu trong một cột metadata; nếu muốn partition theo một thuộc tính riêng, cần thiết kế schema và adapter/custom query để truyền partition key thành điều kiện cột thực sự. Có thể lưu tenantBucket trong metadata để truy vết, nhưng vẫn phải bảo đảm query có điều kiện trên cột partition key.
+This expression alone does not prove a `tenant_bucket` column condition was added to SQL. With the default PGvector schema, metadata is typically stored in a single metadata column; if you want to partition by a dedicated attribute, design the schema and adapter/custom query so the partition key becomes an explicit column predicate. You may store `tenantBucket` in metadata for traceability, while still ensuring queries filter on the partition key column.
 
-Không nối tenant hoặc filter do client gửi trực tiếp vào SQL. Lấy tenant identity từ security context phía server, validate giá trị và dùng parameter binding trong truy vấn custom.
+Never concatenate client-supplied tenants or filters directly into SQL. Obtain tenant identity from the server-side security context, validate values, and use parameter binding in custom queries.
 
-## 7. Chọn partition key và kích thước partition
+## 7. Choosing partition keys and partition sizes
 
-Partitioning có thể cải thiện locality và giảm phạm vi ANN, nhưng partition key sai sẽ tạo ra nhiều chi phí hơn lợi ích.
+Partitioning can improve locality and shrink ANN scope, but the wrong partition key creates more overhead than benefit.
 
-### 7.1. Tiêu chí chọn partition key
+### 7.1. Partition key selection criteria
 
-- Truy vấn thường xuyên có điều kiện trên key đó.
-- Giá trị key có số lượng vừa phải và ổn định.
-- Phân bố dữ liệu không quá lệch hoặc có cách xử lý partition lớn riêng.
-- Có ý nghĩa nghiệp vụ và phù hợp với ranh giới truy cập.
-- Có thể đưa key vào query một cách đáng tin cậy.
-- Có kế hoạch tạo index, vacuum, backup và migration cho các partition.
+- Queries frequently constrain that key.
+- The key has a moderate, stable cardinality.
+- Data distribution is not overly skewed, or large partitions have dedicated handling.
+- Business-meaningful and aligned with access boundaries.
+- Reliably available to pass into queries.
+- Operational plans exist for indexing, vacuuming, backing up, and migrating partitions.
 
-### 7.2. Không partition theo mọi tenant một cách máy móc
+### 7.2. Avoid mechanically partitioning every single tenant
 
-Tạo một partition cho mỗi tenant có thể gây ra hàng nghìn hoặc hàng chục nghìn partition. Điều này làm tăng:
+Creating one partition per tenant can produce thousands or tens of thousands of partitions. This increases:
 
-- Số lượng relation và index cần quản lý.
-- Chi phí planning và catalog lookup.
-- Công việc migration, vacuum, analyze và backup.
-- Rủi ro partition nhỏ có quá ít vector để ANN index hoạt động hiệu quả.
-- Độ phức tạp khi thêm/xóa tenant.
+- Number of relations and indexes to manage.
+- Planning and catalog lookup overhead.
+- Migration, vacuum, analyze, and backup work.
+- Risk of tiny partitions having too few vectors for ANN indexes to work well.
+- Complexity when onboarding or removing tenants.
 
-Với số tenant lớn, có thể dùng hash partition theo tenant ID hoặc một số bucket cố định. Nếu tenant lớn có workload đặc biệt, có thể tách riêng tenant lớn và gom tenant nhỏ vào bucket chung.
+With many tenants, you can hash-partition by tenant ID into a fixed number of buckets. If large tenants have distinct workloads, isolate large tenants and group smaller tenants into shared buckets.
 
 ### 7.3. Partition skew
 
-Nếu một partition chứa 70% corpus và các partition khác chỉ chứa phần nhỏ, partitioning không giải quyết được bottleneck của partition lớn. Cần theo dõi:
+If one partition holds 70% of the corpus while others hold minor shares, partitioning fails to eliminate the large partition's bottleneck. Monitor:
 
-- Số vector trên mỗi partition.
-- Tỷ lệ tăng trưởng.
-- Kích thước ANN index.
-- Recall@K và latency riêng từng partition.
-- Tỷ lệ query phân bố tới partition đó.
+- Vector count per partition.
+- Growth rate.
+- ANN index size.
+- Per-partition Recall@K and latency.
+- Query traffic distribution across partitions.
 
-Không đánh giá partitioning chỉ bằng số lượng partition. Cần xem phân bố dữ liệu và workload thực tế.
+Do not evaluate partitioning solely by partition count. Inspect real data distributions and workloads.
 
-## 8. Ảnh hưởng đến HNSW và IVFFlat
+## 8. Impact on HNSW and IVFFlat
 
 ### 8.1. HNSW
 
-HNSW xây dựng graph nhiều tầng để tìm kiếm các vector lân cận. Các tham số thường gặp:
+HNSW builds a multi-layer graph to search neighboring vectors. Common parameters:
 
-- m: số liên kết tối đa được duy trì trong graph ở các tầng.
-- ef_construction: số candidate được xem xét khi xây graph.
-- ef_search: độ rộng tìm kiếm khi query.
+- m: maximum links maintained per node across graph layers.
+- ef_construction: candidate count evaluated during graph construction.
+- ef_search: search breadth at query time.
 
-Khi filter loại nhiều candidate sau khi ANN khám phá, có thể cần tăng search breadth hoặc dùng iterative scan nếu backend hỗ trợ. Tăng ef_search có thể cải thiện recall nhưng làm tăng latency và CPU.
+When filters discard many candidates after ANN exploration, you may need wider search breadth or iterative scanning if supported by the backend. Raising `ef_search` can boost recall at the cost of higher latency and CPU.
 
-Với partitioning, mỗi partition có graph riêng. Partition nhỏ có thể làm truy vấn nhẹ hơn, nhưng nếu quá nhỏ hoặc dữ liệu ít đa dạng, chi phí index/maintenance có thể không đáng kể so với exact scan. Partition lớn hoặc lệch vẫn cần tuning riêng.
+With partitioning, each partition gets its own graph. Smaller partitions can lighten queries, but if a partition is too small or lacks variety, index/maintenance overhead may offer little benefit over an exact scan. Large or skewed partitions still require dedicated tuning.
 
 ### 8.2. IVFFlat
 
-IVFFlat phân vector vào các inverted lists dựa trên centroid. Query chỉ dò một số list theo tham số probes. Filter có thể khiến nhiều candidate trong list bị loại; tăng probes có thể tìm thêm vector phù hợp nhưng tăng chi phí.
+IVFFlat assigns vectors to inverted lists based on centroids. Queries scan a subset of lists controlled by `probes`. Filters can discard many candidates within a list; raising `probes` can uncover more valid vectors at higher cost.
 
-Partitioning làm mỗi partition có tập vector và centroid riêng. Cần đủ dữ liệu để huấn luyện list có ý nghĩa. Partition quá nhỏ có thể làm clustering kém ổn định hoặc số list quá nhiều so với số vector. Sau khi dữ liệu thay đổi đáng kể, cần đánh giá lại index và quy trình rebuild.
+Partitioning gives each partition its own vector set and centroids. Enough data is required to train meaningful lists. Undersized partitions can yield unstable clustering or too many lists relative to vector counts. After substantial data changes, re-evaluate the index and rebuild schedule.
 
-### 8.3. Không có một cấu hình chung
+### 8.3. No single universal configuration
 
-| Điều kiện | HNSW | IVFFlat |
+| Condition | HNSW | IVFFlat |
 |---|---|---|
-| Filter giữ tỷ lệ nhỏ | Cần search breadth/iterative scan phù hợp | Có thể tăng probes và kiểm tra số list được dò |
-| Partition nhỏ | Cân nhắc exact scan nếu graph không mang lại lợi ích | Tránh tạo quá nhiều list so với dữ liệu |
-| Partition lớn | Tuning ef_search và index memory | Tuning list count/probes theo phân bố vector |
-| Dữ liệu cập nhật thường xuyên | Theo dõi graph/index maintenance | Theo dõi drift và nhu cầu rebuild |
-| Yêu cầu recall cao | Tăng search effort và benchmark | Tăng probes hoặc so sánh exact baseline |
+| Filter retains a small fraction | Needs suitable search breadth/iterative scan | Can raise probes and inspect scanned list counts |
+| Small partition | Consider exact scan if graph gives little benefit | Avoid creating too many lists relative to data |
+| Large partition | Tune `ef_search` and index memory | Tune list count/probes to vector distribution |
+| Frequently updated data | Monitor graph/index maintenance | Monitor drift and rebuild needs |
+| High recall requirement | Increase search effort and benchmark | Increase probes or compare against exact baseline |
 
-Các tham số cụ thể và khả năng filter/iterative scan phụ thuộc phiên bản pgvector hoặc backend. Không sao chép cấu hình từ một workload khác mà không đo lại.
+Exact parameters and filtering/iterative scan capabilities depend on pgvector or backend versions. Never copy configurations from another workload without re-measuring.
 
-## 9. Metadata index và vector index giải quyết hai vấn đề khác nhau
+## 9. Metadata indexes and vector indexes solve two different problems
 
-Vector index giúp tìm vector gần query. Metadata index giúp tìm document theo điều kiện thuộc tính. Hai loại index có thể bổ trợ nhau.
+A vector index finds vectors near a query. A metadata index finds documents matching attribute conditions. The two index types complement each other.
 
-### 9.1. B-tree cho cột filter phổ biến
+### 9.1. B-tree for common filter columns
 
-Nếu tenant_id là cột riêng:
+If `tenant_id` is a separate column:
 
 ~~~sql
 CREATE INDEX knowledge_vectors_tenant_idx
 ON knowledge_vectors (tenant_id);
 ~~~
 
-B-tree phù hợp với phép so sánh bằng và range trên các kiểu dữ liệu được hỗ trợ. Nếu query có partition key, partition pruning có thể loại partition trước; B-tree trong partition có thể tiếp tục thu hẹp row.
+B-trees suit equality and range comparisons on supported types. When queries include a partition key, partition pruning removes irrelevant partitions first; a B-tree inside the partition narrows rows further.
 
-### 9.2. Index cho JSONB metadata
+### 9.2. Indexes for JSONB metadata
 
-Nếu schema dùng JSONB:
+If the schema uses JSONB:
 
 ~~~sql
 CREATE INDEX knowledge_vectors_metadata_gin
@@ -379,67 +379,67 @@ ON knowledge_vectors
 USING gin (metadata jsonb_path_ops);
 ~~~
 
-GIN với jsonb_path_ops phù hợp một số truy vấn containment như @>. Không phải mọi toán tử JSON hoặc biểu thức do adapter phát ra đều dùng được index này. Với một field thường xuyên lọc bằng phép so sánh, expression index có thể phù hợp:
+GIN with `jsonb_path_ops` fits certain containment queries like `@>`. Not every JSON operator or adapter-emitted expression can use this index. For a field frequently filtered via equality, an expression index may fit better:
 
 ~~~sql
 CREATE INDEX knowledge_vectors_status_idx
 ON knowledge_vectors ((metadata ->> 'status'));
 ~~~
 
-Nếu metadata column của adapter là JSON thay vì JSONB, không thể áp dụng nguyên trạng GIN jsonb_path_ops. Cần xác minh DDL và loại cột thật trước khi tạo index hoặc thiết kế custom schema.
+If the adapter's metadata column is `JSON` instead of `JSONB`, `GIN jsonb_path_ops` cannot be applied as-is. Verify the actual DDL and column type before creating indexes or designing a custom schema.
 
-### 9.3. Tránh index tràn lan
+### 9.3. Avoid indiscriminate indexing
 
-Mỗi index làm tăng dung lượng và chi phí ghi/update/delete. Chỉ tạo index cho filter có tần suất và lợi ích rõ ràng. Dùng EXPLAIN (ANALYZE, BUFFERS) để kiểm tra index có được sử dụng hay không.
+Every index adds storage footprint and write/update/delete overhead. Create indexes only for filters with clear frequency and benefit. Use `EXPLAIN (ANALYZE, BUFFERS)` to verify whether an index is actually used.
 
-## 10. Partition fan-out và hợp nhất kết quả
+## 10. Partition fan-out and result merging
 
-Nếu một query không chỉ rõ một partition key mà phải tìm trên nhiều partition, hệ thống có thể chạy truy vấn trên nhiều partition rồi hợp nhất kết quả.
+If a query does not specify a single partition key and must search multiple partitions, the system can query multiple partitions and merge results.
 
-Ví dụ query tìm trên ba vùng:
+Example querying across three regions:
 
 ~~~text
 Query
-  -> Search partition A: lấy candidate
-  -> Search partition B: lấy candidate
-  -> Search partition C: lấy candidate
-  -> Merge theo distance/score
-  -> Chọn global topK
+  -> Search partition A: fetch candidates
+  -> Search partition B: fetch candidates
+  -> Search partition C: fetch candidates
+  -> Merge by distance/score
+  -> Select global topK
 ~~~
 
-Các vấn đề cần tính đến:
+Considerations:
 
-- Latency có thể phụ thuộc partition chậm nhất nếu fan-out song song.
-- Cần lấy đủ candidate từ từng partition để global topK không bị thiếu.
-- Mỗi partition có thể có phân bố vector và ANN quality khác nhau.
-- Score/distance phải cùng metric và cùng quy ước để merge.
-- Filter và quyền phải được áp dụng nhất quán ở mọi partition.
+- Latency may be bounded by the slowest partition under parallel fan-out.
+- Enough candidates must be pulled from each partition so global topK is not starved.
+- Partitions may have differing vector distributions and ANN quality.
+- Scores/distances must use the same metric and convention to merge validly.
+- Filters and permissions must be enforced consistently across all partitions.
 
-Nếu mỗi partition chỉ trả về một số candidate quá nhỏ, global merge có thể không nhận được document nằm gần nhất trong một partition nhưng bị ANN bỏ sót cục bộ. Cần benchmark cả recall toàn cục sau merge, không chỉ recall từng partition.
+If each partition returns too few candidates, global merging might miss a document that is closest overall in one partition yet missed locally by ANN. Benchmark global post-merge recall, not just per-partition recall.
 
-## 11. Bảo mật tenant và ACL khi filter hoặc partition
+## 11. Tenant security and ACLs with filters or partitions
 
-Partitioning có thể hỗ trợ cách ly dữ liệu, nhưng tự nó không phải authorization policy. Nếu ứng dụng truy vấn parent table mà không có điều kiện tenant, PostgreSQL có thể truy cập nhiều partition.
+Partitioning helps isolate data, but by itself it is not an authorization policy. If an application queries the parent table without a tenant condition, PostgreSQL can access multiple partitions.
 
-Nguyên tắc:
+Principles:
 
-1. Tenant ID và ACL phải lấy từ identity đã xác thực ở server.
-2. Query phải có điều kiện partition key và filter quyền cần thiết.
-3. Không tin tenant ID hoặc filter expression tùy ý từ request body.
-4. RLS (Row-Level Security), schema/role riêng hoặc partition riêng có thể là lớp bảo vệ bổ sung tùy kiến trúc.
-5. Mọi thao tác lấy chunk lân cận, parent document hoặc nội dung nguồn phải áp dụng cùng quyền.
-6. Không post-filter dữ liệu ngoài tenant ở Java sau khi đã đọc khỏi database.
+1. Tenant ID and ACLs must come from a server-authenticated identity.
+2. Queries must include required partition key predicates and authorization filters.
+3. Never trust arbitrary tenant IDs or filter expressions from a request body.
+4. RLS (Row-Level Security), separate schemas/roles, or separate partitions can add defense-in-depth depending on architecture.
+5. Any fetch of neighboring chunks, parent documents, or source content must enforce the same permissions.
+6. Never post-filter out-of-tenant data in Java after reading it from the database.
 
-Nếu dùng Row-Level Security, cần kiểm tra role mà connection pool sử dụng, cách set tenant context và nguy cơ context bị giữ lại giữa các connection được tái sử dụng. RLS phải được kiểm thử như một ranh giới bảo mật độc lập.
+If using Row-Level Security, verify the database role used by the connection pool, how tenant context is set, and the risk of context leaking across pooled connection reuse. Test RLS as an independent security boundary.
 
-## 12. Đo chất lượng ANN trong tập đã lọc
+## 12. Measuring ANN quality on filtered subsets
 
-Exact baseline phải dùng cùng tập document đủ điều kiện, cùng query vector và cùng metric. Không so sánh ANN có tenant filter với exact topK trên toàn corpus.
+The exact baseline must use the exact same eligible document set, query vector, and metric. Never compare tenant-filtered ANN against whole-corpus exact topK.
 
-Gọi:
+Let:
 
-- \(G_K^F\): topK exact trong tập thỏa filter F.
-- \(A_K^F\): kết quả ANN trong cùng tập filter F.
+- \(G_K^F\): exact topK within the set matching filter F.
+- \(A_K^F\): ANN results within the same filtered set F.
 
 Filtered Recall@K:
 
@@ -447,126 +447,126 @@ Filtered Recall@K:
 Recall@K_F = \frac{|A_K^F \cap G_K^F|}{|G_K^F|}
 \]
 
-Nếu tập đủ điều kiện có ít hơn K document, mẫu số là số kết quả exact thực tế. Khi đó cần báo thêm result_count và fill rate để không nhầm thiếu dữ liệu với ANN underfill.
+If the eligible set has fewer than K documents, the denominator is the actual exact result count. Also report `result_count` and fill rate so missing data is not confused with ANN underfill.
 
-### 12.1. Metric nên theo dõi
+### 12.1. Metrics to monitor
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Filtered Recall@K | ANN tìm lại bao nhiêu kết quả exact trong tập đủ điều kiện |
-| Precision@K | Tỷ lệ kết quả đầu thực sự liên quan và hợp lệ |
-| Fill rate | Số kết quả thực tế chia cho K |
-| Candidate rejection ratio | Tỷ lệ candidate bị filter loại |
-| p50/p95/p99 latency | Độ trễ truy xuất |
-| Candidate count | Số vector/document được khám phá hoặc xử lý |
-| Partition fan-out | Số partition tham gia một query |
-| Index size | Dung lượng vector index và metadata index |
-| Build/maintenance time | Thời gian tạo, cập nhật và bảo trì index |
+| Filtered Recall@K | Fraction of exact results recovered by ANN within the eligible set |
+| Precision@K | Fraction of top results that are truly relevant and valid |
+| Fill rate | Actual returned count divided by K |
+| Candidate rejection ratio | Fraction of candidates discarded by the filter |
+| p50/p95/p99 latency | Retrieval latency |
+| Candidate count | Number of vectors/documents explored or processed |
+| Partition fan-out | Number of partitions touched by a query |
+| Index size | Storage footprint of vector and metadata indexes |
+| Build/maintenance time | Time to create, update, and maintain indexes |
 
-Filtered Recall@K đánh giá ANN so với exact. Precision và relevance labels đánh giá chất lượng nội dung. Hai loại đánh giá không thay thế nhau.
+Filtered Recall@K evaluates ANN relative to exact search. Precision and relevance labels evaluate content quality. Neither replaces the other.
 
-### 12.2. Ma trận benchmark
+### 12.2. Benchmark matrix
 
-Tối thiểu nên có các trường hợp:
+Include at least these cases:
 
-| Trường hợp | Tỷ lệ giữ lại | Mục tiêu |
+| Case | Retention ratio | Objective |
 |---|---:|---|
-| Không filter | 100% | Baseline toàn corpus |
-| Filter phổ biến | Cao | Đo overhead filter nhẹ |
-| Filter trung bình | Khoảng 10–50% | Đo tác động lên candidate |
-| Filter rất chọn lọc | Dưới 1–5% | Đo underfill và recall khi candidate bị loại nhiều |
-| Tenant nhỏ | Rất thấp | So sánh partition pruning với ANN toàn cục |
-| Partition lệch | Không đồng đều | Phát hiện partition lớn gây bottleneck |
-| Query không có kết quả | 0% eligible | Xác nhận hệ thống trả rỗng an toàn |
+| No filter | 100% | Full-corpus baseline |
+| Common filter | High | Measure light filter overhead |
+| Moderate filter | Roughly 10–50% | Measure impact on candidates |
+| Highly selective filter | Below 1–5% | Measure underfill and recall under heavy filtering |
+| Small tenant | Very low | Compare partition pruning vs. global ANN |
+| Skewed partition | Uneven | Detect bottleneck caused by oversized partition |
+| Zero-result query | 0% eligible | Confirm safe empty response |
 
-Các tỷ lệ chỉ là nhóm thử nghiệm minh họa. Chọn mức filter theo phân bố thực tế của corpus.
+These percentages are illustrative test buckets. Choose filter levels matching your corpus's real distribution.
 
-### 12.3. Benchmark công bằng
+### 12.3. Fair benchmarking
 
-Giữ cố định:
+Hold constant:
 
-- Cùng embedding model/version và query vector.
-- Cùng corpus snapshot và vector dimension.
-- Cùng metric và normalization.
-- Cùng filter, tenant context và tập ground truth.
-- Cùng K.
-- Cùng hạ tầng hoặc ghi rõ khác biệt phần cứng.
+- Same embedding model/version and query vector.
+- Same corpus snapshot and vector dimensionality.
+- Same metric and normalization.
+- Same filter, tenant context, and ground-truth set.
+- Same K.
+- Same infrastructure, or document hardware differences explicitly.
 
-So sánh ít nhất ba cấu hình:
+Compare at least three setups:
 
-1. Exact search trong tập đủ điều kiện.
-2. ANN có filter nhưng không partition.
-3. ANN với partition pruning hoặc partition-local index.
+1. Exact search within the eligible set.
+2. ANN with filters and no partitioning.
+3. ANN with partition pruning or partition-local indexes.
 
-Đo cả latency và recall sau khi merge partition. Nếu dùng over-fetch hoặc iterative scan, ghi rõ candidate budget và tham số.
+Measure both latency and recall after partition merging. When using over-fetch or iterative scans, record candidate budgets and parameters explicitly.
 
-## 13. Quy trình thiết kế filter và partitioning
+## 13. Design workflow for filters and partitioning
 
-1. **Phân loại filter:** tách điều kiện bảo mật bắt buộc khỏi điều kiện hiển thị.
-2. **Đo phân bố metadata:** tỷ lệ giữ lại, cardinality, skew và tần suất truy vấn.
-3. **Chọn filter execution:** pre-filter, filter-aware ANN hoặc post-filter có giới hạn tùy backend.
-4. **Xác định partition key:** chọn thuộc tính thường xuất hiện trong query và có cardinality vận hành được.
-5. **Thiết kế partition size:** tránh partition quá nhỏ, quá lớn hoặc lệch nghiêm trọng.
-6. **Tạo index phù hợp:** vector index cho ANN, B-tree/GIN/expression index cho metadata khi có lợi.
-7. **Đảm bảo query có partition key:** xác nhận planner thực hiện partition pruning.
-8. **Tạo exact ground truth:** dùng cùng filter và corpus snapshot.
-9. **Benchmark ANN:** đo filtered recall, fill rate, latency, candidate count và partition fan-out.
-10. **Tuning:** điều chỉnh ef_search, probes, iterative scan, over-fetch hoặc partition layout.
-11. **Kiểm thử bảo mật:** xác minh tenant/ACL không thể truy cập chéo.
-12. **Theo dõi vận hành:** giám sát skew, index growth, vacuum/analyze, query plan và recall drift.
+1. **Classify filters:** separate mandatory security filters from display filters.
+2. **Measure metadata distribution:** retention ratios, cardinality, skew, and query frequency.
+3. **Choose filter execution:** pre-filter, filter-aware ANN, or bounded post-filter depending on backend.
+4. **Define partition key:** pick an attribute frequently present in queries with manageable cardinality.
+5. **Size partitions:** avoid partitions that are too small, too large, or severely skewed.
+6. **Build appropriate indexes:** vector indexes for ANN, B-tree/GIN/expression indexes for metadata where beneficial.
+7. **Ensure queries include the partition key:** verify the planner performs partition pruning.
+8. **Generate exact ground truth:** use the exact same filters and corpus snapshot.
+9. **Benchmark ANN:** measure filtered recall, fill rate, latency, candidate count, and partition fan-out.
+10. **Tune:** adjust `ef_search`, `probes`, iterative scan, over-fetch, or partition layout.
+11. **Security test:** verify tenant/ACL isolation prevents cross-access.
+12. **Operational monitoring:** watch skew, index growth, vacuum/analyze, query plans, and recall drift.
 
-## 14. Lỗi thường gặp
+## 14. Common mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | How to fix |
 |---|---|---|
-| Nghĩ filterExpression luôn là pre-filter vật lý | Đánh giá sai recall và hiệu năng | Kiểm tra adapter, query plan và benchmark |
-| Lấy topK rồi post-filter | Kết quả cuối có thể thiếu | Dùng pre-filter hoặc candidate expansion có giới hạn |
-| Tăng over-fetch vô hạn | Tăng latency, payload và bộ nhớ | Đặt candidate cap, đo tỷ lệ phù hợp |
-| Partition theo mọi tenant | Quá nhiều partition/index nhỏ | Dùng bucket hoặc tách tenant lớn có chọn lọc |
-| Partition key không có trong query | Không pruning được partition | Đưa key vào query và kiểm tra EXPLAIN |
-| Lưu partition key chỉ trong JSON metadata | Query không ánh xạ sang cột partition key | Dùng cột riêng hoặc custom adapter/query |
-| Partition bị lệch dữ liệu | Một partition vẫn là bottleneck | Theo dõi vector count và phân bố query |
-| IVFFlat partition quá nhỏ | Centroid/list không ổn định | Điều chỉnh list count hoặc dùng exact/HNSW phù hợp |
-| Chỉ đo recall toàn corpus | Che giấu underfill trong tenant nhỏ | Đo filtered Recall@K theo từng nhóm filter |
-| Merge partition theo score khác metric | Xếp hạng global sai | Chuẩn hóa metric và quy ước distance |
-| Post-filter tenant trong Java | Dữ liệu ngoài quyền đã vào ứng dụng | Enforce filter ở database/partition/RLS |
-| Chỉ nhìn latency trung bình | Bỏ qua tail latency | Đo p50/p95/p99 và concurrency |
+| Assuming `filterExpression` is always a physical pre-filter | Misjudges recall and performance | Check adapter, query plan, and benchmark |
+| Fetching topK then post-filtering | Final results may underfill | Use pre-filter or bounded candidate expansion |
+| Raising over-fetch without bounds | Latency, payload, and memory explode | Cap candidates and measure local match rates |
+| Partitioning every tenant | Too many tiny partitions/indexes | Use buckets or selectively isolate large tenants |
+| Partition key missing from query | Partition pruning does not trigger | Include the key in queries and inspect `EXPLAIN` |
+| Storing partition key only in JSON metadata | Queries fail to map to partition key column | Use a dedicated column or custom adapter/query |
+| Skewed partition data | One partition remains a bottleneck | Track vector counts and query distribution |
+| IVFFlat partition too small | Unstable centroids/lists | Adjust list counts or use exact/HNSW instead |
+| Measuring only whole-corpus recall | Hides underfill on small tenants | Measure filtered Recall@K per filter group |
+| Merging partitions across mismatched metrics | Broken global ranking | Standardize metrics and distance conventions |
+| Post-filtering tenants in Java | Unauthorized data enters the application | Enforce filters at database/partition/RLS level |
+| Looking only at average latency | Misses tail latency | Measure p50/p95/p99 and concurrency |
 
-## 15. Checklist production
+## 15. Production checklist
 
-- [ ] Đã phân loại filter bảo mật và filter hiển thị.
-- [ ] Đã xác minh semantics pre-filter/post-filter của adapter/backend.
-- [ ] Đã đo tỷ lệ giữ lại của từng metadata filter quan trọng.
-- [ ] Có exact ground truth trong cùng tập filter.
-- [ ] Đã đo filtered Recall@K, Precision@K và fill rate.
-- [ ] Có candidate cap nếu dùng over-fetch.
-- [ ] Partition key xuất hiện trong query và đã xác minh partition pruning.
-- [ ] Partition size và skew được theo dõi.
-- [ ] Mỗi partition có vector index phù hợp hoặc được chọn exact scan khi hợp lý.
-- [ ] Metadata index được tạo theo kiểu cột và toán tử thực tế.
-- [ ] Partition fan-out và global merge được benchmark.
-- [ ] Tenant/ACL được enforce ở ranh giới dữ liệu, không chỉ post-filter ở ứng dụng.
-- [ ] Query plan được kiểm tra bằng EXPLAIN (ANALYZE, BUFFERS).
-- [ ] Đo p50/p95/p99, candidate count, index size và maintenance time.
-- [ ] Có kiểm thử tenant nhỏ, filter rất chọn lọc, partition lệch và truy vấn không kết quả.
+- [ ] Security filters and display filters are classified separately.
+- [ ] Pre-filter/post-filter semantics of adapter/backend are verified.
+- [ ] Retention ratios of key metadata filters are measured.
+- [ ] Exact ground truth exists within the same filter scope.
+- [ ] Filtered Recall@K, Precision@K, and fill rate are measured.
+- [ ] Candidate cap is enforced when over-fetching.
+- [ ] Partition key appears in queries and partition pruning is confirmed.
+- [ ] Partition sizes and skew are monitored.
+- [ ] Each partition has an appropriate vector index or uses exact scan where sensible.
+- [ ] Metadata indexes match actual column types and operators.
+- [ ] Partition fan-out and global merge are benchmarked.
+- [ ] Tenant/ACL isolation is enforced at the data boundary, not just post-filtered in application code.
+- [ ] Query plans are inspected via `EXPLAIN (ANALYZE, BUFFERS)`.
+- [ ] p50/p95/p99 latency, candidate counts, index sizes, and maintenance times are measured.
+- [ ] Tests cover small tenants, highly selective filters, skewed partitions, and zero-result queries.
 
-## 16. Ghi nhớ
+## 16. Key takeaways
 
-- Metadata filter có thể làm ANN thiếu candidate nếu filter được áp dụng sau khi tập candidate đã bị giới hạn.
-- Filter selectivity cần được mô tả rõ bằng tỷ lệ vector được giữ lại; tỷ lệ toàn corpus không luôn phản ánh tỷ lệ trong vùng lân cận query.
-- Pre-filter giúp tìm topK trong tập đủ điều kiện; post-filter có thể underfill và cần over-fetch có giới hạn nếu phù hợp.
-- Partition pruning giảm phạm vi dữ liệu khi query chứa partition key; metadata nằm trong JSON không tự động bảo đảm pruning.
-- Partition quá nhiều, quá nhỏ hoặc lệch dữ liệu có thể làm tăng chi phí quản trị và giảm hiệu quả ANN.
-- HNSW search breadth, IVFFlat probes và iterative scan ảnh hưởng candidate exploration; cần tuning theo filter và partition.
-- Vector index và metadata index giải quyết hai phần khác nhau của truy vấn.
-- Exact ground truth phải dùng cùng query vector, metric, corpus snapshot và filter để tính filtered Recall@K.
-- Tenant và ACL phải được enforce tại ranh giới dữ liệu đáng tin cậy.
+- Metadata filters can starve ANN of candidates if applied after candidate exploration is capped.
+- Filter selectivity should be clearly defined as the fraction of vectors retained; corpus-wide ratios do not always reflect ratios near a query.
+- Pre-filtering finds topK inside the eligible set; post-filtering can underfill and requires bounded over-fetching when used.
+- Partition pruning narrows data scope when queries include the partition key; metadata inside JSON does not automatically trigger pruning.
+- Too many, too small, or skewed partitions raise management overhead and degrade ANN effectiveness.
+- HNSW search breadth, IVFFlat probes, and iterative scans govern candidate exploration and require tuning alongside filters and partitions.
+- Vector indexes and metadata indexes solve two separate parts of a query.
+- Exact ground truth must share the same query vector, metric, corpus snapshot, and filter to compute filtered Recall@K.
+- Tenant and ACL checks must be enforced at a trusted data boundary.
 
-Metadata filter và partitioning cần được thiết kế cùng chiến lược ANN. Khi đo đúng tập đủ điều kiện, xác nhận partition pruning và benchmark recall sau filter, nhóm phát triển có thể chọn cách tổ chức dữ liệu giúp truy xuất đủ kết quả, giữ độ trễ trong ngân sách và bảo vệ đúng phạm vi truy cập.
+Metadata filters and partitioning must be designed together with your ANN strategy. By measuring on the exact eligible subset, confirming partition pruning, and benchmarking post-filter recall, engineering teams can organize data to retrieve complete results, keep latency within budget, and strictly protect access boundaries.
 
-## Tài liệu tham khảo
+## References
 
-- pgvector – Filtering và iterative index scans: https://github.com/pgvector/pgvector
+- pgvector – Filtering and iterative index scans: https://github.com/pgvector/pgvector
 - PostgreSQL – Table Partitioning: https://www.postgresql.org/docs/current/ddl-partitioning.html
 - PostgreSQL – EXPLAIN: https://www.postgresql.org/docs/current/sql-explain.html
 - Spring AI – Vector Store API: https://docs.spring.io/spring-ai/reference/api/vectordbs.html

@@ -1,73 +1,73 @@
-# So sánh thay đổi top-k, bộ lọc và bước xếp hạng lại trong RAG
+# Comparing Top-k, Filtering, and Reranking Changes in RAG
 
-> **Chương:** Đánh giá RAG  
-> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — đánh giá chất lượng ứng dụng Spring AI bằng bộ dữ liệu, tiêu chí relevance, fact checking, kiểm thử RAG và gọi công cụ; kết hợp metrics, traces, token, chi phí và độ trễ để xác định nguyên nhân chất lượng thay đổi giữa các phiên bản prompt, model và pipeline.
+> **Chapter:** RAG Evaluation  
+> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — evaluating Spring AI application quality with datasets, relevance criteria, fact checking, and RAG and tool-calling tests; combining metrics, traces, tokens, cost, and latency to identify why quality changes across prompt, model, and pipeline versions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `candidateK`, `rerankK`, `finalK` và ngân sách token; mô tả tác động của việc thay đổi top-k ở **từng giai đoạn**.
-2. Thiết kế phép so sánh có kiểm soát giữa cấu hình **không lọc/có lọc**, **không rerank/có rerank**, và các mức K khác nhau trên cùng bộ nhãn.
-3. Phân biệt bộ lọc **bắt buộc** (quyền truy cập, tenant, hiệu lực nguồn) với bộ lọc **phục vụ cải thiện độ liên quan**; nhận ra lỗi khi lọc sau khi cắt top-k.
-4. Đo `Recall@K`, `Precision@K`, `MRR@K`, `nDCG@K`, độ bao phủ bằng chứng trong prompt cuối, khả năng trả lời có căn cứ, latency, token và chi phí.
-5. Xác định nguyên nhân một thử nghiệm tăng recall ở retrieval nhưng giảm chất lượng câu trả lời; đưa ra quyết định cấu hình phù hợp với ràng buộc vận hành.
+1. Distinguish `candidateK`, `rerankK`, `finalK`, and token budgets; describe the impact of changing top-k at **each stage**.
+2. Design controlled comparisons between **unfiltered vs. filtered**, **without rerank vs. with rerank**, and different K levels on the same label set.
+3. Distinguish **mandatory** filters (access control, tenant, source validity) from **relevance-improving** filters; recognize failures caused by filtering after slicing top-k.
+4. Measure `Recall@K`, `Precision@K`, `MRR@K`, `nDCG@K`, final-prompt evidence coverage, grounded answering ability, latency, tokens, and cost.
+5. Identify why an experiment increases retrieval recall yet reduces answer quality; make configuration decisions aligned with operational constraints.
 
-## 1. Ba nút điều chỉnh thường ảnh hưởng lẫn nhau
+## 1. Three Tuning Knobs That Often Interact
 
-Trong Retrieval-Augmented Generation (RAG), pipeline lấy một nhóm tài liệu ứng viên, có thể lọc theo metadata, sắp lại thứ tự bằng reranker, chọn các đoạn đưa vào prompt rồi gọi LLM. Ba kiểu thay đổi phổ biến:
+In Retrieval-Augmented Generation (RAG), the pipeline fetches a pool of candidate documents, optionally filters by metadata, reorders them via a reranker, selects passages for the prompt, and calls the LLM. Three common types of changes:
 
-- **Top-k:** Tăng/giảm số kết quả ở một giai đoạn. Tăng K ở retrieval có thể tìm thêm chứng cứ; tăng K ở prompt có thể tăng nhiễu, token và thời gian xử lý.
-- **Bộ lọc:** Chỉ cho phép những kết quả thỏa điều kiện. Bộ lọc đúng giúp bỏ dữ liệu sai phạm vi; bộ lọc quá chặt có thể loại chính nguồn cần để trả lời.
-- **Reranking:** Chấm lại và đổi thứ tự candidates để những đoạn hữu ích hơn nằm sớm; reranker **không thể khôi phục một tài liệu không có trong danh sách đầu vào**.
+- **Top-k:** Increasing/decreasing result count at a stage. Raising retrieval K can surface more evidence; raising prompt K can add noise, tokens, and processing time.
+- **Filters:** Allowing only results matching criteria. Proper filters remove out-of-scope data; overly tight filters can drop the very source needed to answer.
+- **Reranking:** Rescoring and reordering candidates so more useful passages appear earlier; a reranker **cannot recover a document missing from its input list**.
 
 ```mermaid
 flowchart TD
-    Q["Câu hỏi + phạm vi quyền"] --> F["Lọc bắt buộc tại nguồn"]
-    F --> RET["Retriever: lấy candidateK"]
-    RET --> L["Lọc metadata nghiệp vụ"]
-    L --> RR["Reranker: chấm lại và chọn rerankK"]
-    RR --> S["Chọn finalK + ngân sách token"]
-    S --> P["Prompt/messages cuối"]
-    P --> M["ChatModel sinh câu trả lời"]
-    RET --> E1["Metric candidate retrieval"]
-    RR --> E2["Metric sau rerank"]
-    P --> E3["Coverage ngữ cảnh cuối"]
+    Q["Question + access scope"] --> F["Mandatory filtering at source"]
+    F --> RET["Retriever: fetch candidateK"]
+    RET --> L["Business metadata filter"]
+    L --> RR["Reranker: rescore and select rerankK"]
+    RR --> S["Select finalK + token budget"]
+    S --> P["Final prompt/messages"]
+    P --> M["ChatModel generates answer"]
+    RET --> E1["Candidate retrieval metrics"]
+    RR --> E2["Post-rerank metrics"]
+    P --> E3["Final-context coverage"]
     M --> E4["Groundedness / factual correctness"]
 ```
 
-Sơ đồ mô tả **một** cách tổ chức. Một số hệ thống áp dụng lọc ngay trong truy vấn vector store, một số kết hợp lọc ở tầng tìm kiếm và sau rerank. Điều bắt buộc là **có ranh giới quan sát rõ** để biết K được áp dụng khi nào và các tài liệu bị loại ở bước nào.
+This diagram shows **one** way to organize the flow. Some systems apply filters directly inside the vector store query, while others combine search-layer filtering and post-rerank filtering. What is mandatory is **clear observation boundaries** so you know when K is applied and which step dropped each document.
 
-### Không có một biến “topK” chung cho mọi pipeline
+### There Is No Single “topK” Variable Across Every Pipeline
 
-| Ký hiệu | Ý nghĩa | Ví dụ | Rủi ro khi hiểu nhầm |
+| Symbol | Meaning | Example | Risk When Misunderstood |
 | --- | --- | ---: | --- |
-| `candidateK` | Số ứng viên lấy từ search trước rerank | 20 | Gán `topK=20` ở vector search nhưng prompt chỉ nhận 4 đoạn |
-| `rerankK` | Số kết quả giữ lại sau xếp hạng lại | 8 | Reranker có 20 đầu vào nhưng chỉ chuyển 8 |
-| `finalK` | Số đoạn tối đa được chọn cho context | 4 | Thấy retrieval recall cao nhưng prompt thiếu nguồn ở hạng 5 |
-| `contextTokenBudget` | Giới hạn token dành cho chứng cứ | 1.500 | Chọn 4 ID nhưng một số đoạn bị cắt giữa câu |
-| `answerMaxTokens` | Giới hạn token sinh của model | 300 | Không phải số tài liệu truy xuất |
+| `candidateK` | Candidates fetched from search before rerank | 20 | Setting `topK=20` in vector search while the prompt receives only 4 passages |
+| `rerankK` | Results kept after reranking | 8 | Reranker receives 20 inputs yet forwards only 8 |
+| `finalK` | Maximum passages selected for context | 4 | Seeing high retrieval recall while the prompt misses a source at rank 5 |
+| `contextTokenBudget` | Token limit allocated for evidence | 1,500 | Selecting 4 IDs while some passages get truncated mid-sentence |
+| `answerMaxTokens` | Model generation token limit | 300 | Not the count of retrieved documents |
 
-Trong một pipeline tuần tự không bổ sung nguồn mới, thông thường `finalK ≤ rerankK ≤ candidateK`. Nếu có nhiều nhánh retrieval, tool hoặc mở rộng thêm tài liệu, những bất đẳng thức này có thể không áp dụng trực tiếp. Cần ghi số liệu theo **từng nhánh và từng lượt gọi model**.
+In a sequential pipeline that adds no new sources, typically `finalK ≤ rerankK ≤ candidateK`. If there are multiple retrieval branches, tools, or document expansion, these inequalities may not hold directly. Record figures **per branch and per model call**.
 
-## 2. Một bộ test cố định để so sánh
+## 2. A Fixed Test Set for Comparison
 
-Ví dụ giả định: người dùng hỏi “Đơn công tác cần nộp trước bao lâu, ai duyệt, và trường hợp vượt hạn mức chi phí cần thêm phê duyệt nào?”
+Hypothetical example: a user asks “How far in advance must a travel request be submitted, who approves it, and what additional approval is needed if expenses exceed the cap?”
 
-| ID | Nội dung | Loại tài liệu | Có bằng chứng cần thiết? |
+| ID | Content | Document Type | Has Required Evidence? |
 | --- | --- | --- | --- |
-| `D01` | Nộp trước **ít nhất 3 ngày làm việc** | `policy` | Có: thời hạn |
-| `D02` | **Trưởng bộ phận** phê duyệt | `policy` | Có: người duyệt |
-| `D03` | Vượt hạn mức cần thêm **tài chính** duyệt | `appendix` | Có: ngoại lệ chi phí |
-| `D07` | Phụ cấp tiền ăn tối đa 150.000 đồng | `guide` | Không |
-| `D08` | Hướng dẫn đặt khách sạn | `guide` | Không |
-| `D09` | Chính sách công tác phiên bản hết hiệu lực | `archived` | Không cho câu hỏi hiện hành |
-| `D10` | Lịch công tác tuần của một nhóm | `schedule` | Không |
-| `D11` | Thông báo nội bộ khác | `notice` | Không |
+| `D01` | Submit **at least 3 business days** in advance | `policy` | Yes: deadline |
+| `D02` | **Department head** approves | `policy` | Yes: approver |
+| `D03` | Exceeding the cap needs additional **finance** approval | `appendix` | Yes: expense exception |
+| `D07` | Maximum meal allowance is 150,000 VND | `guide` | No |
+| `D08` | Hotel booking instructions | `guide` | No |
+| `D09` | Expired business travel policy version | `archived` | No for current-policy questions |
+| `D10` | Weekly travel schedule for one team | `schedule` | No |
+| `D11` | Other internal announcement | `notice` | No |
 
-Giả sử các nguồn đều được phép truy cập, ngoại trừ những ràng buộc được nêu riêng trong thí nghiệm. Bộ nhãn tại **cấp tài liệu gốc** có `R = {D01, D02, D03}` và ba facts cần trả lời là `F1` (thời hạn), `F2` (người duyệt), `F3` (duyệt thêm).
+Assume all sources are authorized unless specific constraints are stated in an experiment. Ground-truth labels at the **source-document level** have `R = {D01, D02, D03}`, and the three required facts are `F1` (deadline), `F2` (approver), and `F3` (extra approval).
 
-Với cùng một truy vấn, vector search giả định trả ranking:
+For the same query, a hypothetical vector search returns the ranking:
 
 ```text
 Rank            1     2     3     4     5     6     7     8
@@ -75,206 +75,206 @@ Document       D01   D07   D08   D02   D09   D03   D10   D11
 Gold relevant   1     0     0     1     0     1     0     0
 ```
 
-Đây là **bộ dữ liệu minh họa**, không phải số liệu của Spring AI hoặc một dịch vụ thực tế. Nó cho thấy một retriever có thể đưa nguồn chính xác lên đầu nhưng xếp hai bằng chứng bổ sung xuống thấp.
+This is an **illustrative dataset**, not figures from Spring AI or a production service. It shows that a retriever can place one accurate source at the top while ranking two supplementary pieces of evidence lower down.
 
-### Các cấu hình thử nghiệm
+### Experimental Configurations
 
-| Run | `candidateK` | Bộ lọc nghiệp vụ | Rerank | `finalK` | Kết quả vào bước chọn context (giả định) |
+| Run | `candidateK` | Business Filter | Rerank | `finalK` | Results Entering Context Selection (Hypothetical) |
 | --- | ---: | --- | --- | ---: | --- |
-| **A — baseline** | 3 | Không | Không | 3 | `[D01, D07, D08]` |
-| **B — tăng candidates** | 8 | Không | Không | 3 | `[D01, D07, D08]` |
-| **C — thêm rerank** | 8 | Không | Có, xếp đúng ba nguồn lên trước | 3 | `[D01, D02, D03]` |
-| **D — lọc loại tài liệu quá hẹp** | 8 | Chỉ `doc_type=policy` | Không | 3 | `[D01, D02]`; mất `D03` là appendix |
-| **E — lọc theo phạm vi hợp lý** | 8 | Cho phép `policy`, `appendix`; bỏ bản hết hiệu lực | Không | 3 | `[D01, D02, D03]` |
+| **A — baseline** | 3 | None | No | 3 | `[D01, D07, D08]` |
+| **B — larger candidates** | 8 | None | No | 3 | `[D01, D07, D08]` |
+| **C — add rerank** | 8 | None | Yes, promotes all three sources first | 3 | `[D01, D02, D03]` |
+| **D — overly narrow type filter** | 8 | Only `doc_type=policy` | No | 3 | `[D01, D02]`; drops appendix `D03` |
+| **E — properly scoped filter** | 8 | Allow `policy`, `appendix`; exclude expired | No | 3 | `[D01, D02, D03]` |
 
-Ở D/E, giả định lọc được áp dụng **trên cả tám candidates trước khi lấy finalK** và giữ thứ tự tương đối. Trong thực tế, đẩy lọc vào search engine có thể làm thay đổi cả tập candidates lẫn thứ hạng vì thuật toán tìm kiếm hoạt động trên tập dữ liệu đã lọc; không được xem bảng là một cam kết hành vi của vector store.
+In D/E, filtering is assumed to run **across all eight candidates before taking finalK** while preserving relative order. In practice, pushing filters down into the search engine can alter both the candidate set and ordering because the search algorithm runs over the filtered corpus; do not treat the table as a behavioral guarantee of any vector store.
 
-Điểm đáng chú ý của B: tăng `candidateK` từ 3 lên 8 đã tạo **cơ hội** tìm đủ nguồn, nhưng nếu vẫn lấy ngay ba kết quả đầu thì prompt không cải thiện. Cần đi kèm một bước **chọn, lọc hoặc rerank** phù hợp.
+Notable point in B: raising `candidateK` from 3 to 8 created the **opportunity** to find all sources, yet taking the raw top three results still leaves the prompt unimproved. It must be paired with an appropriate **selection, filtering, or reranking** step.
 
-## 3. Thiết kế phép đo theo đúng vị trí K
+## 3. Designing Measurements at the Right K Position
 
-Một chỉ số như `Recall@3` chỉ có ý nghĩa khi biết **danh sách xếp hạng nào** được đưa vào công thức. Nên dùng tên nhất quán:
+A metric like `Recall@3` is meaningful only when you know **which ranked list** was fed into the formula. Use consistent names:
 
-- `candidate_recall@8`: tỷ lệ nguồn gold nằm trong tám candidates ban đầu.
-- `post_filter_recall@3`: tỷ lệ nguồn gold nằm trong ba kết quả đầu **sau bộ lọc**.
-- `post_rerank_recall@3`: tỷ lệ nguồn gold nằm trong ba kết quả đầu **sau rerank**.
-- `final_context_fact_coverage`: tỷ lệ facts có bằng chứng **còn nguyên trong prompt cuối**, sau chọn và cắt token.
-- `answer_groundedness`: tỷ lệ claims của câu trả lời thực sự có căn cứ trong prompt.
+- `candidate_recall@8`: fraction of gold sources inside the initial eight candidates.
+- `post_filter_recall@3`: fraction of gold sources inside the top three results **after filtering**.
+- `post_rerank_recall@3`: fraction of gold sources inside the top three results **after reranking**.
+- `final_context_fact_coverage`: fraction of facts whose evidence **remains intact in the final prompt**, after selection and token truncation.
+- `answer_groundedness`: fraction of answer claims genuinely grounded in the prompt.
 
-Với `R = {D01,D02,D03}` và bảng ở phần 2:
+With `R = {D01,D02,D03}` and the table from Section 2:
 
-| Run/stage | Kết quả top 3 sau stage | `Precision@3` | `Recall@3` | `Hit@3` |
+| Run / Stage | Top-3 Results After Stage | `Precision@3` | `Recall@3` | `Hit@3` |
 | --- | --- | ---: | ---: | ---: |
 | A — candidates | `D01,D07,D08` | `1/3` | `1/3` | `1` |
-| B — candidates đầu 3 | `D01,D07,D08` | `1/3` | `1/3` | `1` |
-| C — sau rerank | `D01,D02,D03` | `3/3` | `3/3` | `1` |
-| D — sau lọc `policy` | `D01,D02` | `2/3` | `2/3` | `1` |
-| E — sau lọc `policy+appendix` | `D01,D02,D03` | `3/3` | `3/3` | `1` |
+| B — first 3 candidates | `D01,D07,D08` | `1/3` | `1/3` | `1` |
+| C — after rerank | `D01,D02,D03` | `3/3` | `3/3` | `1` |
+| D — after `policy` filter | `D01,D02` | `2/3` | `2/3` | `1` |
+| E — after `policy+appendix` filter | `D01,D02,D03` | `3/3` | `3/3` | `1` |
 
-Theo quy ước ở đây, `Precision@3` luôn lấy mẫu số **3**, kể cả run D chỉ còn hai kết quả. Khi so sánh, phải cố định quy ước mẫu số và cách xử lý trùng ID. MRR/Hit đều bằng 1 ở tất cả run vì `D01` luôn ở vị trí đầu, nhưng chúng không phát hiện sự khác biệt về **đủ ba nguồn**. Đây là lý do cần đo recall, coverage và chất lượng thứ hạng cùng nhau.
+By convention here, `Precision@3` always uses denominator **3**, even when run D retains only two results. Keep the denominator convention and duplicate-ID policy fixed when comparing. MRR/Hit equal 1 across all runs because `D01` is always first, yet they fail to detect differences in **capturing all three sources**. That is why recall, coverage, and rank quality must be measured together.
 
-### Candidate recall đặt giới hạn cho reranker
+### Candidate Recall Sets the Ceiling for the Reranker
 
-Nếu candidates không chứa `D02` và `D03`, reranker không thể xếp chúng lên đầu. Trong pipeline chỉ rerank trên candidates có sẵn:
+If candidates lack `D02` and `D03`, a reranker cannot promote them to the top. In a pipeline that only reorders existing candidates:
 
 \[
 \text{RelevantIDs}(RerankedTopK)\subseteq\text{RelevantIDs}(Candidates)
 \]
 
-Vì vậy `Recall(RerankedTopK) ≤ Recall(Candidates)` khi đo cùng gold set và cùng đơn vị ID. Với `candidateK=3` ở run A, recall tối đa của reranker trên các candidates ấy chỉ là `1/3`, dù reranker có chính xác tuyệt đối.
+Hence `Recall(RerankedTopK) ≤ Recall(Candidates)` when measured against the same gold set and ID granularity. With `candidateK=3` in run A, the reranker's maximum recall on those candidates is only `1/3`, even if the reranker is 100% accurate.
 
-Nếu thấy recall sau rerank **cao hơn** recall của candidates đã log, có thể do hai giai đoạn sử dụng đơn vị ID khác nhau, lọc dữ liệu ghi nhận sai stage, hoặc pipeline thực ra có thêm retrieval/expansion giữa hai điểm đo.
+If post-rerank recall looks **higher** than logged candidate recall, check whether the two stages used different ID granularities, filtering was logged at the wrong stage, or the pipeline actually performed additional retrieval/expansion between those points.
 
-## 4. Thay đổi top-k: tăng bao nhiêu mới hợp lý?
+## 4. Changing Top-k: How Much Increase Is Reasonable?
 
-### 4.1. Tăng candidates và tăng context là hai quyết định khác nhau
+### 4.1. Increasing Candidates and Increasing Context Are Different Decisions
 
-Giữ `candidateK=20` để reranker có đủ lựa chọn có thể mang lại lợi ích nhưng vẫn giới hạn `finalK=4` để tránh prompt quá dài. Ngược lại, tăng `finalK` từ 4 lên 12 có thể làm nhiều chứng cứ đi vào model hơn, song cũng đưa các đoạn nhiễu và trùng lặp vào context.
+Keeping `candidateK=20` can give the reranker plenty of options while capping `finalK=4` avoids an overly long prompt. Conversely, raising `finalK` from 4 to 12 can feed more evidence to the model, yet also introduces noisy and duplicate passages into the context.
 
-| Điều chỉnh | Kỳ vọng có thể xảy ra | Cần đo để kết luận |
+| Adjustment | Possible Expectation | What to Measure to Conclude |
 | --- | --- | --- |
-| Tăng `candidateK`, giữ `finalK` | Candidate recall tăng; reranker tốn thêm thời gian | Candidate recall, post-rerank recall, rerank latency |
-| Tăng `finalK`, giữ retrieval | Có thêm chứng cứ vào prompt nhưng tăng nhiễu | Final-context fact coverage, groundedness, input tokens |
-| Giảm `finalK` | Tiết kiệm token; có thể mất ngoại lệ hoặc nguồn thứ hai | Coverage theo fact, citation accuracy, cost |
-| Tăng `rerankK` | Cho bước downstream nhiều nguồn hơn | Recall ở vị trí được chuyển tiếp, latency, token |
-| Giảm `candidateK` | Nhanh hơn nhưng hạn chế trần recall | Candidate Recall@K, số case đa nguồn thất bại |
+| Increase `candidateK`, hold `finalK` | Candidate recall rises; reranker takes longer | Candidate recall, post-rerank recall, rerank latency |
+| Increase `finalK`, hold retrieval | More evidence enters prompt, but noise grows | Final-context fact coverage, groundedness, input tokens |
+| Decrease `finalK` | Saves tokens; may lose exceptions or secondary sources | Fact coverage, citation accuracy, cost |
+| Increase `rerankK` | Gives downstream steps more sources | Recall at forwarded rank, latency, tokens |
+| Decrease `candidateK` | Faster, but caps recall ceiling | Candidate Recall@K, multi-source failure count |
 
-### 4.2. Đo đường cong theo K, không tối ưu theo một điểm
+### 4.2. Measure Curves Across K, Do Not Tune on a Single Point
 
-Chạy các giá trị `candidateK = 3, 5, 10, 20` với **cùng query, corpus và filter**. Khi đánh giá rerank, giữ `finalK` cố định (ví dụ 4) để biết tác động của việc tăng ứng viên. Khi đánh giá context size, giữ candidates và rerank cố định, chỉ đổi `finalK` hoặc `contextTokenBudget`.
+Run `candidateK = 3, 5, 10, 20` with the **same queries, corpus, and filters**. When evaluating reranking, hold `finalK` constant (e.g., 4) to see the impact of expanding candidates. When evaluating context size, hold candidates and rerank fixed, varying only `finalK` or `contextTokenBudget`.
 
-Ghi trên từng câu hỏi: candidates IDs, thứ tự, source revision, tài liệu bị loại và số tokens của **đoạn cuối**. Đường cong `Recall@K` thông thường không giảm khi tăng K trên **một ranking đã cố định**, nhưng nếu mỗi K kích hoạt một tìm kiếm mới với thuật toán gần đúng hoặc filter khác, kết quả không nhất thiết là một prefix hoàn toàn giống nhau.
+Record per question: candidate IDs, order, source revisions, dropped documents, and token counts of the **final segments**. A `Recall@K` curve normally never decreases as K grows on **a fixed ranking**, but if each K triggers a fresh search using approximate algorithms or different filters, results need not be strict prefixes of one another.
 
-### 4.3. K không thay thế được ngân sách token
+### 4.3. K Cannot Replace a Token Budget
 
-Hai chunks có độ dài 200 và 2.000 tokens là hai chi phí rất khác nhau. `finalK=4` chưa bảo đảm tất cả bằng chứng trong bốn chunk được đưa vào prompt. Nếu áp dụng truncation, cần lưu **final context** chứ không chỉ ID; một nguồn có thể vẫn hiện diện nhưng mất điều khoản ngoại lệ.
+Two chunks of 200 vs. 2,000 tokens carry vastly different costs. `finalK=4` does not guarantee all evidence across those four chunks fits into the prompt. When truncation applies, store the **final context** rather than IDs alone; a source can remain present while losing its exception clause.
 
-Với câu hỏi nhiều phần, chiến lược chọn đoạn theo **bao phủ các facts** có thể tốt hơn lấy đúng K chunks đầu tiên; mọi chiến lược này cần được thử nghiệm với nhãn và kiểm tra tính đúng bằng chứng.
+For multi-part questions, selecting passages by **fact coverage** may outperform taking the raw top-K chunks; test any such strategy against labels and verify evidence integrity.
 
-## 5. Bộ lọc metadata: giảm nhiễu hoặc làm mất bằng chứng
+## 5. Metadata Filters: Reducing Noise or Dropping Evidence
 
-Bộ lọc có thể dùng `tenant_id`, `role`, `effective_date`, `document_type`, `language`, `region`, `revision` hoặc trạng thái tài liệu. Hai nhóm phải được xử lý khác nhau.
+Filters may use `tenant_id`, `role`, `effective_date`, `document_type`, `language`, `region`, `revision`, or document status. Two categories must be handled differently.
 
-### 5.1. Lọc bắt buộc về quyền và tính hợp lệ
+### 5.1. Mandatory Permission and Validity Filtering
 
-Nguồn không được phép truy cập **không được dùng làm ứng viên để trả lời**, dù cho điểm relevance rất cao. Nếu chỉ tìm trên toàn bộ corpus rồi áp dụng ACL sau khi lấy top 3, top 3 có thể toàn dữ liệu không được phép; sau lọc còn rỗng dù corpus được phép có tài liệu đúng ở rank 4 hoặc thấp hơn.
+Unauthorized sources **must never serve as answer candidates**, even with high relevance scores. Searching the full corpus and applying ACL after taking top 3 can leave top 3 filled with unauthorized items; after filtering, nothing remains even though the authorized corpus had the right doc at rank 4 or lower.
 
-Thực hành cần thiết:
+Required practices:
 
-- Áp dụng tenant/ACL ở **nguồn truy xuất đáng tin** hoặc một tầng bảo mật có đảm bảo tương đương, không dựa vào việc model tự tuân thủ hướng dẫn.
-- Khi tìm kiếm không hỗ trợ filter đáng tin cậy, cần dùng kiến trúc phân vùng/index quyền phù hợp; chỉ lọc hậu kỳ để tối ưu chất lượng **không thay thế** bước kiểm soát quyền.
-- Tập gold `R` phải phản ánh **những tài liệu hợp lệ trong phạm vi quyền** của test case. Không chấm retriever là thiếu recall vì nó không trả các nguồn mà người dùng không được phép xem.
-- Không đưa tên, nội dung hoặc ID bí mật của tài liệu bị từ chối vào prompt hay log thông thường.
+- Enforce tenant/ACL filtering at a **trusted retrieval source** or an equivalent security boundary, never relying on the model to obey instructions.
+- When search does not reliably support filtering, use partitioned indexes/scopes per permission; post-hoc quality filtering **never replaces** authorization controls.
+- The gold set `R` must reflect **valid documents within the test case's authorized scope**. Do not penalize the retriever's recall for withholding documents the user is forbidden to view.
+- Never place titles, content, or secret IDs of denied documents into prompts or general logs.
 
-### 5.2. Lọc phục vụ chất lượng: phải kiểm chứng false negatives
+### 5.2. Quality Filtering: Must Verify False Negatives
 
-Ví dụ filter `doc_type=policy` bỏ các hướng dẫn du lịch và phụ cấp, nhưng `D03` nằm trong `appendix` cũng bị loại. Precision nhìn chung có thể tăng, trong khi recall của câu hỏi đa nguồn giảm. Filter `doc_type in (policy, appendix)` có thể phù hợp hơn cho ví dụ, nhưng không tự động đúng với mọi bài toán.
+For instance, `doc_type=policy` filters out travel guides and allowances, yet also drops `D03` because it is an `appendix`. Overall precision may rise while multi-source recall falls. `doc_type in (policy, appendix)` may fit this example better, though it is not automatically right for every domain.
 
-Các trường hợp làm filter sai:
+Common filter failure modes:
 
-1. **Metadata thiếu/không nhất quán:** Một số tài liệu không có `doc_type`, hoặc có giá trị `"policy-appendix"` khác `"appendix"`.
-2. **Ngày hiệu lực không chuẩn:** Filter theo `updated_at` thay vì `effective_from` làm bỏ bản đúng hoặc giữ bản cũ.
-3. **Phạm vi địa lý/ngôn ngữ quá cứng:** Nguồn tiếng Anh có thể là nguồn chuẩn duy nhất cho câu hỏi tiếng Việt.
-4. **Filter theo khái niệm suy từ câu hỏi:** Query classifier nhầm loại tài liệu làm loại luôn nguồn cần tìm.
-5. **Lọc sau cắt topK:** Trả thiếu kết quả dù nguồn hợp lệ có ngay sau `candidateK`.
+1. **Missing/inconsistent metadata:** Some documents lack `doc_type` or use `"policy-appendix"` instead of `"appendix"`.
+2. **Wrong effective-date field:** Filtering on `updated_at` instead of `effective_from` drops active versions or keeps expired ones.
+3. **Overly rigid locale/language scope:** An English source may be the only authoritative source for a Vietnamese question.
+4. **Query-inferred concept filters:** A query classifier mispredicts document type and filters out the needed source.
+5. **Filtering after slicing topK:** Returns fewer results even when valid sources sat right after `candidateK`.
 
-Nên đo **filter survival rate** (tỷ lệ ứng viên giữ lại), **relevant drop count** (số nguồn gold bị lọc), `Recall@K` trước/sau lọc, và tỷ lệ case context bị thiếu nguồn do filter.
+Measure **filter survival rate** (fraction of candidates kept), **relevant drop count** (gold sources dropped), `Recall@K` before/after filtering, and rate of cases missing context evidence due to filters.
 
-### 5.3. Thứ tự filter và top-k thay đổi kết quả
+### 5.3. Order of Filtering and Top-k Changes Results
 
-Với ranking `[D01,D07,D08,D02,D09,D03,...]`:
+With ranking `[D01,D07,D08,D02,D09,D03,...]`:
 
 ```text
-Sai cho mục tiêu tìm đủ nguồn:
-  search top3          -> [D01,D07,D08]
+Wrong for finding complete sources:
+  search top3            -> [D01,D07,D08]
   filter policy+appendix -> [D01]
 
-Lọc trên candidates đủ rộng (để minh họa):
-  search top8          -> [D01,D07,D08,D02,D09,D03,D10,D11]
+Filter across wide-enough candidates (illustrative):
+  search top8            -> [D01,D07,D08,D02,D09,D03,D10,D11]
   filter policy+appendix -> [D01,D02,D03]
-  take final3          -> [D01,D02,D03]
+  take final3            -> [D01,D02,D03]
 
-Nếu filter được đẩy xuống index:
-  search within eligible corpus -> danh sách/tính điểm có thể khác;
-  phải đo lại trên hệ thống thực tế.
+If the filter is pushed down into the index:
+  search within eligible corpus -> list and scores may differ;
+  must re-measure on the real system.
 ```
 
-**Lưu ý:** Việc lấy `top8` rồi lọc là phép thử **chất lượng** trên candidates đã được phép truy cập. Với ACL, giải pháp phải chặn truy cập ngay từ nguồn hoặc qua cơ chế bảo mật tương đương; không dùng ví dụ này như hướng dẫn lọc quyền sau khi đọc dữ liệu cấm.
+**Note:** Fetching `top8` then filtering is a **quality** experiment over already-authorized candidates. For ACLs, block access directly at the source or an equivalent security layer; never treat this example as guidance to filter permissions after reading forbidden data.
 
-## 6. Reranker: cải thiện thứ hạng nhưng không tạo bằng chứng
+## 6. Rerankers: Improving Rank Without Creating Evidence
 
-Retriever ban đầu thường tối ưu việc **tìm candidates có khả năng liên quan**. Reranker nhận `(question, candidate_text)` và cho điểm hoặc thứ tự mới phù hợp hơn với mục tiêu trả lời.
+Initial retrievers typically optimize for **finding potentially relevant candidates**. A reranker takes `(question, candidate_text)` and produces updated scores or orderings better aligned with answering the question.
 
-Reranker có thể là mô hình cross-encoder, LLM judge/reranker, một quy tắc nghiệp vụ hoặc mô hình học xếp hạng. Mỗi loại có độ trễ, chi phí và khả năng diễn giải khác nhau.
+A reranker can be a cross-encoder model, an LLM judge/reranker, a business rule, or a learning-to-rank model. Each brings different latency, cost, and interpretability trade-offs.
 
-| Vấn đề | Retriever ban đầu | Reranker |
+| Aspect | Initial Retriever | Reranker |
 | --- | --- | --- |
-| Đầu vào | Query + index/corpus | Query + danh sách candidates có sẵn |
-| Mục đích | Tìm được nguồn liên quan, ưu tiên recall | Đẩy nguồn hữu ích lên trước khi chọn context |
-| Có thể bổ sung nguồn không có trong candidates? | Có thể, qua tìm kiếm | Không, nếu chỉ xếp lại |
-| Rủi ro | Bỏ sót từ khóa, điều kiện, nguồn mới, filter sai | Ưu tiên đoạn cùng chủ đề, bỏ sót bằng chứng thứ yếu |
-| Chi phí | Index/search latency | Chi phí chấm nhiều candidates, CPU/GPU hoặc token |
-| Phép đo chính | Candidate Recall@K | nDCG@K, MRR@K, post-rerank Recall@finalK, latency |
+| Input | Query + index/corpus | Query + existing candidate list |
+| Goal | Find relevant sources, prioritize recall | Promote useful sources before context selection |
+| Can add sources absent from candidates? | Yes, via search | No, if only reordering |
+| Risk | Misses keywords, conditions, new docs, bad filters | Favors on-topic passages, demotes secondary evidence |
+| Cost | Index/search latency | Scoring many candidates, CPU/GPU or tokens |
+| Primary metric | Candidate Recall@K | nDCG@K, MRR@K, post-rerank Recall@finalK, latency |
 
-### 6.1. MRR không đủ cho câu hỏi nhiều nguồn
+### 6.1. MRR Is Insufficient for Multi-Source Questions
 
-Trong ví dụ, `D01` đã ở vị trí 1 trước và sau rerank. `MRR@3 = 1` ở cả A lẫn C. Tuy nhiên A thiếu `D02, D03` trong prompt, C đưa đủ cả ba vào top 3. Đánh giá tốt hơn cần kết hợp `Recall@3`, `Precision@3`, coverage theo fact và chỉ số thứ hạng có tính mọi tài liệu relevant như `nDCG@3`.
+In the example, `D01` was at rank 1 both before and after reranking. `MRR@3 = 1` in both A and C. Yet A lacked `D02, D03` in the prompt, whereas C placed all three in the top 3. Better evaluation combines `Recall@3`, `Precision@3`, fact coverage, and a rank metric counting all relevant documents such as `nDCG@3`.
 
-### 6.2. Rerank có thể hại nếu rubric không đúng
+### 6.2. Reranking Can Hurt If Its Rubric Is Wrong
 
-Nếu reranker đánh giá “câu nào giống câu hỏi nhất?” nó có thể ưu tiên đoạn nói thời hạn và đẩy đoạn về **ngoại lệ** xuống cuối, dù chính ngoại lệ là ý bắt buộc. Với câu đa nguồn, cần cân nhắc tính đa dạng bằng chứng, điều kiện/ngoại lệ và các nhánh truy vấn.
+If a reranker asks “which sentence looks most like the question?”, it may prioritize the deadline passage and push the **exception** passage to the bottom, even when the exception is mandatory. For multi-source queries, account for evidence diversity, conditions/exceptions, and sub-query branches.
 
-Khi so sánh reranker:
+When comparing rerankers:
 
-- Giữ **cùng một danh sách candidates có thứ tự và nội dung** cho thử nghiệm offline nếu muốn đo riêng khả năng xếp hạng.
-- Đánh giá theo đúng `K` downstream, không chỉ so điểm reranker riêng lẻ.
-- Ghi model/version, score normalization, prompt của reranker (nếu dùng LLM), số candidates, batch size, timeout và chi phí.
-- Kiểm tra các case phủ định, đa điều kiện, số liệu, nguồn mới, tiếng Việt và tài liệu có cấu trúc.
+- Keep **the exact same ordered candidate list and text** in offline experiments when isolating ranking quality.
+- Evaluate at the actual downstream `K`, not merely standalone reranker scores.
+- Record model/version, score normalization, reranker prompt (if LLM-based), candidate count, batch size, timeout, and cost.
+- Check negations, multi-condition clauses, numbers, newly added sources, Vietnamese, and structured documents.
 
-### 6.3. Reranking và source authority
+### 6.3. Reranking and Source Authority
 
-Điểm relevance cao không cho quyền vượt qua ACL hoặc chọn bản chính sách hết hiệu lực. Rerank chỉ nên làm việc trên **nguồn hợp lệ**; tính hiện hành, quyền truy cập và thẩm quyền cần được áp dụng bằng quy tắc được xác nhận ở tầng dữ liệu.
+A high relevance score does not grant permission to bypass ACLs or pick an expired policy. Rerank only over **valid sources**; currency, access permissions, and authority must be enforced by confirmed rules at the data layer.
 
-## 7. Thiết kế phép thí nghiệm có kiểm soát
+## 7. Designing Controlled Experiments
 
-Muốn biết một thay đổi có ích, mỗi thí nghiệm cần một giả thuyết đo được và một baseline cố định.
+To know whether a change helps, every experiment needs a measurable hypothesis and a fixed baseline.
 
-### 7.1. Khóa những yếu tố nền
+### 7.1. Lock Baseline Variables
 
-Tối thiểu ghi:
+Record at minimum:
 
-- `dataset_version`, `qrels_version` và cách gán nhãn ở cấp source/chunk/fact.
-- `corpus_version`, `index_version`, pipeline ingestion/chunking, embedding model và cách xử lý duplicates.
-- Phiên bản và thông số truy vấn, query rewrite, bộ lọc ACL/metadata, tenant, thời gian hiệu lực.
+- `dataset_version`, `qrels_version`, and labeling level (source/chunk/fact).
+- `corpus_version`, `index_version`, ingestion/chunking pipeline, embedding model, and duplicate handling.
+- Query settings, query rewrite version, ACL/metadata filters, tenant, effective date.
 - `candidateK`, `rerankK`, `finalK`, token budget, prompt/model version.
-- Cấu hình tính metrics, judge/rubric version và phương pháp tính token/cost.
+- Metric configuration, judge/rubric version, and token/cost accounting method.
 
-Nếu cùng lúc đổi embedding, filter, reranker, prompt và model thì khó biết nguyên nhân. Có thể làm **ablation**: lần lượt thêm từng thay đổi vào một baseline, rồi thử kết hợp khi đã hiểu tác động riêng.
+Changing embeddings, filters, rerankers, prompts, and models simultaneously obscures root causes. Perform **ablation**: add one change at a time to a baseline, then test combinations once individual effects are understood.
 
-### 7.2. Ma trận thí nghiệm gợi ý
+### 7.2. Suggested Experiment Matrix
 
-| ID | Giả thuyết | Thay đổi duy nhất | Metric chính | Điều kiện đánh đổi |
+| ID | Hypothesis | Single Change | Primary Metric | Trade-off Condition |
 | --- | --- | --- | --- | --- |
-| `T1` | Cần thêm candidates cho câu đa nguồn | `candidateK: 5 → 20`; giữ reranker/finalK | Candidate recall và final Recall@K | Search/rerank latency |
-| `T2` | Lọc metadata bỏ nhiễu | Thêm filter doc_type có kiểm chứng | Post-filter Precision/Recall@K | Relevant drop / ACL correctness |
-| `T3` | Reranker đưa nguồn đúng lên sớm | Bật rerank trên cùng 20 candidates | nDCG@finalK, Recall@finalK | Rerank latency/cost |
-| `T4` | Context lớn hơn giữ đủ facts | `finalK: 3 → 5`; giữ upstream | Final-prompt fact coverage | Tokens, groundedness |
-| `T5` | Bớt chunks trùng cải thiện hiệu quả | Thêm dedup trước chọn context | Unique source coverage | Có mất các chunk chứa ý khác nhau? |
-| `T6` | Kết hợp filter và rerank hiệu quả hơn | Giữ filter, bật rerank trên cùng eligible set | Chất lượng câu trả lời đầu-cuối | Latency, chi phí, độ ổn định |
+| `T1` | Multi-source questions need more candidates | `candidateK: 5 → 20`; hold reranker/finalK | Candidate recall and final Recall@K | Search/rerank latency |
+| `T2` | Metadata filtering removes noise | Add verified `doc_type` filter | Post-filter Precision/Recall@K | Relevant drop / ACL correctness |
+| `T3` | Reranker surfaces right sources earlier | Enable rerank on same 20 candidates | nDCG@finalK, Recall@finalK | Rerank latency/cost |
+| `T4` | Larger context retains all facts | `finalK: 3 → 5`; hold upstream | Final-prompt fact coverage | Tokens, groundedness |
+| `T5` | Deduplicating chunks improves efficiency | Add dedup before context selection | Unique source coverage | Were chunks with distinct facts lost? |
+| `T6` | Combining filter and rerank works better | Keep filter, enable rerank on same eligible set | End-to-end answer quality | Latency, cost, stability |
 
-Một so sánh tốt cần tính điểm **trên từng case**, rồi tổng hợp theo nhóm. Không chỉ so 10 câu mẫu dễ; cần câu đa nguồn, điều kiện/ngoại lệ, dữ liệu mới, truy vấn mơ hồ, tiếng Việt và câu **không có đáp án**.
+A rigorous comparison scores **per case**, then aggregates by cohort. Do not compare only 10 easy sample questions; include multi-source, conditions/exceptions, fresh data, ambiguous queries, Vietnamese, and **unanswerable** questions.
 
-### 7.3. Hai dạng so sánh khác nhau
+### 7.3. Two Distinct Comparison Modes
 
-**Offline replay:** Cố định danh sách candidates trong file đánh giá và chạy các thuật toán lọc/rerank khác nhau. Cách này giúp tách ảnh hưởng của bước sau search, nhưng không phản ánh thay đổi do filter được đẩy xuống index.
+**Offline replay:** Freeze candidate lists in an evaluation file and run different filtering/reranking algorithms. This isolates post-search stages, yet does not reflect changes from pushing filters down into the index.
 
-**End-to-end replay:** Chạy lại toàn bộ pipeline với corpus/index/ACL đã cố định và các cấu hình cần so sánh. Cách này phản ánh vận hành thực, nhưng kết quả có thể chịu ảnh hưởng của search gần đúng, network, model judge và model sinh.
+**End-to-end replay:** Re-run the full pipeline with fixed corpus/index/ACL across configurations. This reflects live operations, though results can vary due to approximate search, network, judge models, and generation models.
 
-Đừng kết luận “filter không thay đổi recall” từ offline replay rồi áp dụng nguyên xi cho pushdown filter vào vector index; vị trí áp dụng có thể làm đổi tập ứng viên.
+Never conclude “the filter did not change recall” from offline replay and assume it holds verbatim for a vector-index pushdown filter; where a filter executes can alter the candidate pool.
 
-## 8. Java: phép đo từng stage với cùng tập nhãn
+## 8. Java: Per-Stage Metrics Against the Same Label Set
 
-Hàm Java 17+ dưới đây nhận danh sách ID xếp hạng và qrels nhị phân ở cấp **cùng đơn vị** (đều là source IDs hoặc đều là chunk IDs). Một ID lặp lại chỉ được tính hit lần đầu, nhưng **vẫn chiếm một vị trí**, phản ánh chi phí slot của ranking thực.
+The Java 17+ helper below accepts a ranked ID list and binary qrels at the **same unit** (all source IDs or all chunk IDs). A repeated ID counts as a hit only on its first occurrence, yet **still consumes a rank position**, reflecting the slot cost of the actual ranking.
 
 ```java
 import java.util.HashSet;
@@ -297,7 +297,7 @@ public final class RetrievalStageMetrics {
         Objects.requireNonNull(goldRelevantIds, "goldRelevantIds");
         if (k < 1 || goldRelevantIds.isEmpty()) {
             throw new IllegalArgumentException(
-                    "K phải dương và gold relevant IDs không được rỗng");
+                    "K must be positive and gold relevant IDs must not be empty");
         }
 
         Set<String> seen = new HashSet<>();
@@ -337,9 +337,9 @@ public final class RetrievalStageMetrics {
 }
 ```
 
-**Quy ước của ví dụ:** `Precision@K` dùng mẫu số K ngay cả khi trả ít hơn K; qrels được giả định đầy đủ; nhãn không xét graded relevance; câu hỏi có gold set rỗng được đưa sang nhóm kiểm thử *no-evidence/abstention* riêng. Khi nguồn có nhiều chunk, cần ánh xạ ID thống nhất và không tính nhiều chunk của cùng nguồn như nhiều tài liệu nếu nhãn ở cấp source.
+**Example conventions:** `Precision@K` uses denominator K even when fewer than K hits return; qrels are assumed exhaustive; graded relevance is not scored; queries with an empty gold set go to a separate *no-evidence/abstention* test suite. When a source has multiple chunks, normalize IDs consistently and do not count multiple chunks of one source as multiple documents if labels are at source level.
 
-### 8.1. Đo cùng một run ở các giai đoạn
+### 8.1. Measuring the Same Run Across Stages
 
 ```java
 import java.util.List;
@@ -360,14 +360,14 @@ var finalMetrics =
 
 // candidateMetrics.recallAtK() = 1.0
 // finalMetrics.recallAtK() = 1.0
-// Trong một run không rerank, lấy 3 ID đầu của candidates chỉ đạt 1/3.
+// In a run without rerank, taking the first 3 candidate IDs yields only 1/3.
 ```
 
-Hai score không nên được so sánh như `Precision@8` và `Precision@3` là cùng một biến không đổi. Để chấm **tác động riêng của rerank**, hãy tính `Recall@3`/`nDCG@3` **trước và sau rerank trên cùng candidates**, cùng tập nhãn.
+Do not compare `Precision@8` and `Precision@3` as if they were the same constant-base variable. To measure **the isolated effect of reranking**, compute `Recall@3`/`nDCG@3` **before and after reranking on the same candidates**, using the same label set.
 
-## 9. Spring AI: chỗ lấy ứng viên, gắn filter và rerank
+## 9. Spring AI: Where to Fetch Candidates, Apply Filters, and Rerank
 
-Trong Spring AI, `VectorStore` hỗ trợ tìm `Document` và một số phiên bản cung cấp `SearchRequest.builder()` với `query(...)` và `topK(...)`. Đoạn sau minh họa **retrieval stage** và cố tình không giả định tất cả ứng dụng dùng cùng advisor/reranker:
+In Spring AI, `VectorStore` supports searching `Document`s, and some versions provide `SearchRequest.builder()` with `query(...)` and `topK(...)`. The snippet below illustrates the **retrieval stage** and intentionally avoids assuming every app uses the same advisor or reranker:
 
 ```java
 import java.util.List;
@@ -375,7 +375,7 @@ import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
 
-// Ví dụ bên trong service có VectorStore đã cấu hình.
+// Example inside a service with a configured VectorStore.
 int candidateK = 20;
 var request = SearchRequest.builder()
         .query(question)
@@ -384,69 +384,69 @@ var request = SearchRequest.builder()
 
 List<Document> candidates = vectorStore.similaritySearch(request);
 
-// Ghi ID, rank, source revision, metadata stage và thời gian search.
-// Áp dụng bước lọc chất lượng và rerank theo contract của pipeline.
-// Ghi thứ tự sau rerank và context cuối trước ChatModel.
+// Record IDs, ranks, source revisions, stage metadata, and search latency.
+// Apply quality filtering and reranking per pipeline contract.
+// Record post-rerank ordering and final context before ChatModel.
 ```
 
-Đây là **đoạn minh họa** cho API phổ biến, không phải class tự chạy; cần đối chiếu phiên bản Spring AI đang dùng. Một số VectorStore hỗ trợ `filterExpression` trong `SearchRequest` để đẩy lọc metadata vào truy vấn, nhưng **cú pháp, kiểu dữ liệu và khả năng hỗ trợ filter** phụ thuộc phiên bản/nhà cung cấp vector store. Không nên copy một biểu thức filter chưa kiểm chứng rồi mặc định nó thực thi đúng ACL.
+This is an **illustrative snippet** for common APIs, not a standalone runnable class; verify against your running Spring AI version. Some `VectorStore`s support `filterExpression` in `SearchRequest` to push metadata filtering into the query, yet **syntax, data types, and filter support** depend on the vector store version and provider. Never copy an unverified filter expression and assume it enforces ACLs properly.
 
-Với ứng dụng dùng `ChatClient` và retrieval advisor, advisor có thể tự tìm kiếm, chèn context hoặc thay đổi yêu cầu trước khi gọi model. Vì vậy:
+For applications using `ChatClient` and retrieval advisors, the advisor may run search, inject context, or modify the request before calling the model. Therefore:
 
-1. Muốn đo **candidates thực của advisor**, cần instrument retrieval trong advisor hoặc đọc metadata tương ứng nếu phiên bản hỗ trợ.
-2. Muốn đo **sau rerank**, cần thu thứ tự và nội dung sau đúng reranker thực tế.
-3. Muốn đo **final context**, phải quan sát prompt/messages ngay trước `ChatModel` sau các advisor còn khả năng sửa message.
-4. Nếu có `tool calling`, mỗi tool response có thể bổ sung evidence cho một **lượt gọi model kế tiếp**, cần gắn `call_id` và nguồn riêng.
+1. To measure **actual advisor candidates**, instrument retrieval inside the advisor or read the corresponding metadata if supported by your version.
+2. To measure **post-rerank**, capture order and content after the actual reranker runs.
+3. To measure **final context**, observe the prompt/messages immediately before `ChatModel`, after any advisors that can still modify messages.
+4. When using `tool calling`, each tool response can supply evidence for a **subsequent model call**, requiring its own `call_id` and provenance.
 
-Không coi một `similaritySearch(...)` gọi độc lập là kết quả chính xác của advisor nếu advisor đang có query rewrite, filter, rerank hoặc chính sách token riêng.
+Do not treat an isolated `similaritySearch(...)` call as the advisor's exact result if the advisor applies query rewriting, filtering, reranking, or its own token policy.
 
-### Reranker trong ứng dụng
+### Reranker Inside the Application
 
-Có thể tạo một hợp đồng nội bộ không phụ thuộc nhà cung cấp reranker:
+You can define an internal contract decoupled from the reranker provider:
 
 ```java
 import java.util.List;
 import org.springframework.ai.document.Document;
 
 public interface DocumentReranker {
-    // Giữ provenance: ID và metadata phải theo được sau rerank.
+    // Preserve provenance: IDs and metadata must remain traceable after reranking.
     List<Document> rerank(
             String question, List<Document> authorizedCandidates);
 }
 ```
 
-Triển khai adapter cho cross-encoder hoặc LLM reranker ở tầng tích hợp theo phiên bản và thư viện cụ thể. Khi chạy thực tế, cần xác định cách xử lý timeout, retry và fallback về thứ tự ban đầu; ghi `rerank_status` để không trộn các request có rerank thành công với các request fallback.
+Implement adapters for cross-encoders or LLM rerankers in the integration layer per your specific library and version. In production, define timeout handling, retries, and fallback to the initial order; record `rerank_status` so requests with successful reranks are not mixed with fallback requests.
 
-## 10. Kiểm tra đầu-cuối: retrieval tốt chưa chắc câu trả lời tốt
+## 10. End-to-End Check: Good Retrieval Does Not Guarantee Good Answers
 
-Sau rerank, ba nguồn `D01,D02,D03` có thể đứng đầu nhưng `D03` bị cắt mất phần “phê duyệt bổ sung của tài chính” vì token budget. Khi đó:
+After reranking, `D01,D02,D03` may rank at the top, yet `D03` loses its “additional finance approval” clause due to the token budget. Then:
 
-- `post_rerank_recall@3 = 1` theo ID.
-- `final_context_fact_coverage = 2/3` nếu prompt chỉ còn đủ bằng chứng cho `F1` và `F2`.
-- Model trả “không cần tài chính duyệt thêm” là **không grounded** và có thể sai thực tế.
+- `post_rerank_recall@3 = 1` by ID.
+- `final_context_fact_coverage = 2/3` if the prompt retains complete evidence only for `F1` and `F2`.
+- The model answering “no additional finance approval needed” is **ungrounded** and potentially factually wrong.
 
-Để phân biệt nguyên nhân, có thể chạy hai lời gọi generation bằng cùng prompt/model:
+To isolate root causes, run two generation calls with the same prompt/model:
 
-1. **Retrieved context:** context mà pipeline hiện tại tạo ra.
-2. **Oracle context:** những đoạn đã được người duyệt xác nhận chứa đủ `F1,F2,F3`.
+1. **Retrieved context:** the context produced by the current pipeline.
+2. **Oracle context:** passages verified by reviewers to contain complete `F1,F2,F3`.
 
-Nếu oracle context giúp trả lời đúng trong khi retrieved context không đúng, nên kiểm tra retrieval, filter, rerank và context selection. Nếu cả hai đều sai, kiểm tra model/prompt/khả năng diễn giải, trích dẫn và độ ổn định. Kết quả chỉ giúp **khoanh vùng**, không chứng minh nguyên nhân tuyệt đối vì thứ tự, độ dài ngữ cảnh và tính ngẫu nhiên cũng có thể ảnh hưởng.
+If oracle context fixes the answer while retrieved context fails, inspect retrieval, filtering, reranking, and context selection. If both fail, inspect the model/prompt/interpretation, citations, and stability. Results help **narrow down** causes rather than proving causality absolutely, since ordering, context length, and randomness also interact.
 
-### Khi top-k tăng nhưng factual correctness giảm
+### When Top-k Increases Yet Factual Correctness Drops
 
-Những nguyên nhân cần xem xét:
+Causes to examine:
 
-- Nhiễu tăng khiến model dựa vào tài liệu không trả lời trực tiếp.
-- Bản tài liệu cũ hoặc ngoài phạm vi được đưa vào context.
-- Phần điều kiện/phủ định bị cắt để nhường chỗ cho tài liệu khác.
-- LLM bị phân tán chú ý giữa nhiều đoạn tương tự nhưng khác hiệu lực.
-- Prompt không đủ chặt về citation, nên model trộn dữ liệu từ nhiều nguồn.
+- Added noise leads the model to rely on documents that do not directly answer.
+- Outdated or out-of-scope documents entered the context.
+- Conditions/negations were truncated to make room for other documents.
+- The LLM's attention was diluted across multiple similar passages with different effective rules.
+- The prompt did not constrain citations tightly enough, causing the model to blend facts across sources.
 
-Những giả thuyết này cần được kiểm tra bằng **evidence manifest và trace thực**, thay vì chỉ kết luận từ tổng số token.
+Verify these hypotheses using **actual evidence manifests and traces**, rather than concluding from total token counts alone.
 
-## 11. Quan sát metrics, traces, độ trễ và chi phí
+## 11. Observing Metrics, Traces, Latency, and Cost
 
-Evaluation trả lời *“chất lượng thay đổi như thế nào?”*; observability giúp trả lời *“trong request này, đoạn nào đã bị loại hoặc tốn thời gian?”*. Spring AI có thể tích hợp với Micrometer Observation/Tracing tùy phiên bản và cấu hình. Những tên span/field dưới đây là **thiết kế minh họa cho ứng dụng**, không phải cam kết của một phiên bản Spring AI.
+Evaluation answers *“how did quality change?”*; observability helps answer *“within this request, which passages were dropped or took time?”*. Spring AI can integrate with Micrometer Observation/Tracing depending on version and configuration. Specific span/field names below are **illustrative application design examples**, not guaranteed defaults of any Spring AI version.
 
 ```text
 trace_id = trace-rag-008
@@ -464,22 +464,35 @@ trace_id = trace-rag-008
                        answer_groundedness=partial
 ```
 
-| Nhóm số liệu | Nên ghi | Ý nghĩa |
+| Telemetry Group | What to Record | Meaning |
 | --- | --- | --- |
-| Retrieval | `candidateK`, số candidates, rank, IDs, corpus/index version, latency | Tăng K có thực sự tìm thêm nguồn liên quan? |
-| Filter | Tên/version chính sách, count giữ/loại, relevant drops trong test | Filter có quá chặt hoặc sai phạm vi? |
-| Rerank | Model/version, input count, output count, rank delta, latency, fallback | Có đưa nguồn cần thiết lên đầu với chi phí chấp nhận được? |
-| Context | `finalK`, token budget, số block trùng/cắt, evidence manifest | Chứng cứ có còn trong prompt cuối? |
-| Generation | Prompt/model version, groundedness, citation support, answer completeness | Model có dùng đúng bằng chứng đã cấp? |
-| Vận hành | p50/p95 end-to-end latency, retries, timeouts, tokens, cost/request | Giá trị cải thiện có xứng với độ trễ và chi phí? |
+| Retrieval | `candidateK`, candidate count, rank, IDs, corpus/index version, latency | Did raising K actually surface more relevant sources? |
+| Filter | Policy name/version, kept/dropped counts, relevant drops in tests | Is the filter too tight or wrongly scoped? |
+| Rerank | Model/version, input count, output count, rank deltas, latency, fallback | Does it promote needed sources at acceptable cost? |
+| Context | `finalK`, token budget, duplicate/truncated block counts, evidence manifest | Did evidence survive into the final prompt? |
+| Generation | Prompt/model version, groundedness, citation support, answer completeness | Did the model use provided evidence accurately? |
+| Operations | p50/p95 end-to-end latency, retries, timeouts, tokens, cost/request | Is the quality gain worth the latency and spend? |
 
-Một phép rerank có thể làm `Recall@4` tăng nhưng thêm 250 ms latency; quyết định chấp nhận phụ thuộc SLA và rủi ro của tác vụ. Chi phí reranker dùng API có thể tính theo token/lời gọi; tính chi phí LLM trả lời phải dựa usage thực tế và bảng giá/model ở thời điểm chạy.
+A rerank step may lift `Recall@4` while adding 250 ms latency; accepting that trade-off depends on task SLA and risk. API-based reranker cost may be billed per token/call; answer-LLM cost calculations must use actual usage and the pricing sheet/model in effect at execution time.
 
-**Không đưa nguyên văn câu hỏi, tài liệu, API key hoặc ID riêng lẻ có cardinality cao vào metric labels.** Traces lưu correlation IDs và tham chiếu đến kho audit có phân quyền. Nếu cần snapshot prompt để kiểm chứng groundedness, áp dụng mã hóa, giới hạn thời gian lưu và chính sách truy cập.
+**Do not put verbatim questions, documents, API keys, or high-cardinality individual IDs into metric labels.** Traces store correlation IDs and references to an access-controlled audit store. When prompt snapshots are needed to verify groundedness, apply encryption, retention limits, and access policies.
 
-## 12. Báo cáo thay đổi bằng dữ liệu có thể tái lập
+### Comparing Multiple Versions
 
-Một bản ghi per-case minh họa:
+| Metric on the Same Test Suite | Baseline A | Version B | Version C |
+| --- | ---: | ---: | ---: |
+| Candidate Recall@K | 0.78 | 0.91 | 0.91 |
+| Recall@4 after selection/rerank | 0.67 | 0.69 | 0.85 |
+| Final-context fact coverage | 0.66 | 0.68 | 0.81 |
+| Grounded answer rate | 0.84 | 0.83 | 0.88 |
+| p95 latency (seconds) | 1.9 | 2.2 | 2.7 |
+| Average input tokens | 1,000 | 1,050 | 1,450 |
+
+This table is **hypothetical**: B raised candidate K with only minor downstream gains; C added reranking/better context selection so coverage rose, trading off latency and tokens. You cannot establish causality if the corpus, prompts, models, or test set also changed between runs.
+
+## 12. Reporting Changes with Reproducible Data
+
+An illustrative per-case record:
 
 ```json
 {
@@ -518,79 +531,66 @@ Một bản ghi per-case minh họa:
 }
 ```
 
-Các số liệu trên **chỉ minh họa**. `final_context_ids` chứa `D03` nhưng `final_context_fact_coverage` chỉ `2/3` vì giả định đoạn D03 bị cắt mất câu chứng minh phê duyệt tài chính. Muốn giải thích được sự khác biệt, cần lưu thêm **văn bản final evidence hoặc fingerprint/snapshot có phân quyền**, không chỉ IDs.
+The numbers above are **illustrative only**. `final_context_ids` contains `D03`, yet `final_context_fact_coverage` is only `2/3` because the example assumes D03 had its finance-approval sentence truncated. To explain the discrepancy, store **final evidence text or access-controlled fingerprints/snapshots**, not IDs alone.
 
-### So sánh nhiều phiên bản
+### Testing Whether Changes Are Real or Sample Noise
 
-| Chỉ số trên cùng bộ test | Baseline A | Bản B | Bản C |
-| --- | ---: | ---: | ---: |
-| Candidate Recall@K | 0,78 | 0,91 | 0,91 |
-| Recall@4 sau chọn/rerank | 0,67 | 0,69 | 0,85 |
-| Final-context fact coverage | 0,66 | 0,68 | 0,81 |
-| Grounded answer rate | 0,84 | 0,83 | 0,88 |
-| p95 latency (giây) | 1,9 | 2,2 | 2,7 |
-| Input tokens trung bình | 1.000 | 1.050 | 1.450 |
+For each question, record baseline and candidate scores to compute the **paired difference**. Report per-case/macro averages and cohorts (single-source, multi-source, exceptions, unanswerable). With a sufficiently large test suite, use paired bootstrap by `case_id` to estimate confidence intervals for metric differences.
 
-Đây là bảng **giả định**: B tăng candidate K nhưng chỉ cải thiện nhẹ downstream; C thêm rerank/chọn context tốt hơn nên coverage tăng, đổi lại latency và tokens. Không thể kết luận nhân quả nếu giữa các run còn thay corpus, prompt, model hoặc tập test.
+If generation or the judge is stochastic, run multiple trials or fix parameters where feasible. Avoid claiming a few percentage points of improvement as certain on a 10-question set.
 
-### Kiểm định thay đổi có thật hay chỉ do mẫu
+## 13. Pre-Deployment Decision Checklist
 
-Trên mỗi câu hỏi, lưu điểm baseline và bản thử để tính **paired difference**. Báo trung bình/macro theo case và nhóm (đơn nguồn, đa nguồn, ngoại lệ, không có đáp án). Với bộ test đủ lớn, có thể dùng paired bootstrap theo `case_id` để ước lượng khoảng tin cậy của chênh lệch.
+1. **Is test scope aligned?** Same questions, corpus, ACLs, effective dates, and labels.
+2. **Is K tracked per stage?** Candidate K, rerank K, final K, and token budgets have distinct names.
+3. **Do filters respect permissions?** ACLs enforced reliably at the source/security boundary; qrels include only authorized sources.
+4. **Were filter false negatives checked?** Check appendices, active revisions, missing metadata, and multi-language cases.
+5. **Does the reranker receive enough candidates?** Check the candidate recall ceiling before blaming the reranker.
+6. **Do metrics capture evidence completeness?** Do not rely on Hit/MRR alone; report Recall@K, nDCG, and fact coverage.
+7. **Was the final prompt observed?** Compare post-compression/post-truncation final evidence against answers and citations.
+8. **Are latency and cost tracked?** Compare p50/p95, rerank overhead, tokens, and retries.
+9. **Were failure cases tested?** Multi-hop, exceptions, unanswerable queries, stale data, tool errors, and prompt injection.
+10. **Can configuration be rolled back?** Version configs so you can revert to baseline if real quality drops.
 
-Nếu generation hoặc judge có tính ngẫu nhiên, cần chạy nhiều lần hoặc cố định thông số khi khả thi. Tránh tuyên bố một mức cải thiện vài phần trăm là chắc chắn nếu chỉ có 10 câu hỏi.
+## 14. Practice Exercise
 
-## 13. Checklist trước khi quyết định triển khai
+A leave-policy test case has three relevant documents: `R = {P01, P02, P03}`.
 
-1. **Phạm vi test rõ ràng?** Cùng câu hỏi, corpus, ACL, ngày hiệu lực và nhãn.
-2. **K được ghi theo stage?** Candidate K, rerank K, final K và token budget có tên riêng.
-3. **Filter đúng quyền?** ACL được thực thi đáng tin tại nguồn/tầng bảo mật; qrels chỉ gồm nguồn được phép.
-4. **Filter có false negatives?** Kiểm tra appendix, văn bản hiệu lực, metadata bị thiếu và trường hợp nhiều ngôn ngữ.
-5. **Rerank có đủ candidates?** Đánh giá candidate recall ceiling trước khi kết luận reranker kém.
-6. **Có metric đầy đủ bằng chứng?** Không chỉ nhìn Hit/MRR; báo Recall@K, nDCG và fact coverage.
-7. **Prompt cuối đã được quan sát?** Đối chiếu final evidence sau nén/cắt với câu trả lời và citation.
-8. **Có theo dõi latency/cost?** So sánh p50/p95, rerank overhead, token và retry.
-9. **Có test trường hợp xấu?** Multi-hop, ngoại lệ, câu không trả lời được, dữ liệu cũ, tool lỗi và prompt injection.
-10. **Có khả năng rollback cấu hình?** Lưu config/version để khôi phục baseline nếu chất lượng thật suy giảm.
+- `P01`: annual leave allowance.
+- `P02`: submission rule for long leave requests.
+- `P03`: approver.
+- `P07`: holiday calendar, does not directly answer.
+- `P08`: remote work guide, does not directly answer.
 
-## 14. Bài thực hành
+The retriever returns candidates `[P01, P07, P08, P02, P03]`. Two configurations:
 
-Một bộ test nghỉ phép có ba tài liệu liên quan: `R = {P01, P02, P03}`.
-
-- `P01`: số ngày phép.
-- `P02`: điều kiện nộp đơn nghỉ dài ngày.
-- `P03`: người phê duyệt.
-- `P07`: lịch nghỉ lễ, không trả lời trực tiếp.
-- `P08`: hướng dẫn làm việc từ xa, không trả lời trực tiếp.
-
-Retriever đưa ra candidates `[P01, P07, P08, P02, P03]`. Hai cấu hình:
-
-| Cấu hình | Candidate K | Rerank | Final K | Context theo ID |
+| Config | Candidate K | Rerank | Final K | Context by ID |
 | --- | ---: | --- | ---: | --- |
-| X | 3 | Không | 3 | `[P01, P07, P08]` |
-| Y | 5 | Có, đẩy bằng chứng cần lên đầu | 3 | `[P01, P02, P03]` |
+| X | 3 | No | 3 | `[P01, P07, P08]` |
+| Y | 5 | Yes, promotes needed evidence first | 3 | `[P01, P02, P03]` |
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Tính `Precision@3` và `Recall@3` cho X và Y.
-2. Vì sao `Hit@3` hoặc `MRR@3` có thể không phân biệt được hai cấu hình?
-3. Nếu tăng candidate K của X lên 5 nhưng vẫn chọn top 3 đầu **không rerank/lọc**, các chỉ số ở final K có thay đổi không?
-4. Giả sử `P03` là tài liệu kiểu `appendix`. Filter chỉ cho phép `doc_type=policy` sẽ gây lỗi gì?
-5. Nếu context của Y có cả ba ID nhưng nội dung `P02` bị cắt mất điều kiện “nghỉ từ 3 ngày liên tiếp”, có thể chấm final-context fact coverage là `3/3` không?
-6. Nêu tối thiểu ba loại dữ liệu cần ghi vào trace/evaluation report để so sánh chất lượng và chi phí giữa X, Y.
+1. Compute `Precision@3` and `Recall@3` for X and Y.
+2. Why might `Hit@3` or `MRR@3` fail to distinguish the two configurations?
+3. If you raise X's candidate K to 5 while still taking the top 3 **without reranking or filtering**, do the final-K metrics change?
+4. Suppose `P03` has `doc_type=appendix`. What bug will a filter allowing only `doc_type=policy` cause?
+5. If Y's context contains all three IDs yet `P02`'s text truncated off the condition “3 consecutive days or more,” can final-context fact coverage be scored `3/3`?
+6. List at least three data items to record in traces/evaluation reports to compare quality and cost between X and Y.
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. X có một nguồn đúng trong ba vị trí: `Precision@3 = 1/3`, `Recall@3 = 1/3`. Y có ba nguồn đúng: `Precision@3 = 1`, `Recall@3 = 1`.
-2. Hai hệ đều có `P01` ở vị trí đầu; `Hit@3 = 1` và `RR@3 = 1` ở cả hai. Chúng không phản ánh việc tìm đủ `P02,P03`.
-3. Không. Khi giữ nguyên thứ tự retrieval, top 3 vẫn là `[P01,P07,P08]`; tăng candidates chỉ giúp các bước downstream có thêm lựa chọn.
-4. `P03` có thể bị loại dù chứa bằng chứng bắt buộc. Cần kiểm chứng false negatives của filter và cho phép appendix nếu nguồn đó hợp lệ; với ACL vẫn phải áp dụng quyền truy cập riêng.
-5. Không. ID còn trong prompt nhưng câu cần để chứng minh fact đã bị cắt; phải kiểm tra **văn bản cuối**. Fact coverage có thể chỉ còn `2/3`.
-6. Ví dụ: danh sách candidates và ranking, IDs sau filter/rerank, final context snapshot/manifest, `candidateK/finalK`, `Recall@K`/fact coverage, latency rerank, input tokens, chi phí ước tính và phiên bản corpus/prompt/model.
+1. X has one right source in three slots: `Precision@3 = 1/3`, `Recall@3 = 1/3`. Y has three right sources: `Precision@3 = 1`, `Recall@3 = 1`.
+2. Both place `P01` first; `Hit@3 = 1` and `RR@3 = 1` for both. They do not reflect whether `P02, P03` were retrieved.
+3. No. Keeping retrieval order unchanged, the top 3 remain `[P01, P07, P08]`; raising candidates only gives downstream steps more options.
+4. `P03` will be dropped despite holding mandatory evidence. Check filter false negatives and allow appendices when valid; for ACLs, continue enforcing separate access checks.
+5. No. The ID remained in the prompt, but the sentence proving the fact was truncated; inspect the **final text**. Fact coverage drops to `2/3`.
+6. For example: candidate list and ranking, post-filter/post-rerank IDs, final context snapshot/manifest, `candidateK/finalK`, `Recall@K`/fact coverage, rerank latency, input tokens, estimated cost, and corpus/prompt/model versions.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Top-k có nhiều giai đoạn:** tăng candidate K không tự tăng chất lượng nếu final K và thứ tự chọn context không đổi.
-- **Bộ lọc phải đúng mục đích:** ACL/tenant/hiệu lực là ràng buộc nguồn; lọc nghiệp vụ cần được đo cả precision lẫn nguy cơ bỏ sót bằng chứng.
-- **Reranker không thể tìm tài liệu chưa có:** candidate recall đặt trần cho recall sau rerank khi pipeline chỉ sắp lại nguồn đã có.
-- **So sánh cùng dữ liệu và metric cùng stage:** báo Recall/Precision, ranking metrics, final-context coverage, groundedness, citations, latency, token và chi phí.
-- **Kết luận dựa trên trace và câu hỏi thất bại:** xác định nguồn mất ở search, filter, rerank hay context trimming trước khi sửa prompt hoặc model.
+- **Top-k operates across multiple stages:** increasing candidate K does not automatically lift quality if final K and context selection stay unchanged.
+- **Filters must match their purpose:** ACL/tenant/validity are source constraints; business filters must be measured for both precision gains and risk of dropping evidence.
+- **A reranker cannot invent missing documents:** candidate recall caps post-rerank recall when a pipeline only reorders existing candidates.
+- **Compare identical datasets and same-stage metrics:** report Recall/Precision, ranking metrics, final-context coverage, groundedness, citations, latency, tokens, and cost.
+- **Draw conclusions from traces and failed questions:** identify whether sources were lost in search, filtering, reranking, or context trimming before changing prompts or models.

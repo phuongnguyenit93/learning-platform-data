@@ -1,90 +1,90 @@
-# Không tìm thấy namespace hoặc tên tài nguyên mong đợi
+# Expected Namespace or Resource Name Not Found
 
-## 1. Mục tiêu và tình huống
+## 1. Objective and Scenario
 
-Trong chương **Chẩn đoán sự cố** của module **SPRING_CLOUD_KUBERNETES**, bài này hướng dẫn xử lý tình huống ứng dụng không tìm được namespace, ConfigMap, Secret hoặc Service mà người vận hành cho rằng đã tồn tại.
+In the **Troubleshooting** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson guides you through handling situations where an application cannot find a namespace, ConfigMap, Secret, or Service that the operator expects to already exist.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Xác định ứng dụng thực sự đang tìm loại tài nguyên nào, tên gì và trong namespace nào.
-- Phân biệt sai phạm vi truy vấn với thiếu quyền, lỗi DNS và thiếu endpoint.
-- Kiểm tra quy tắc chọn namespace, tên nguồn cấu hình và service ID.
-- Sửa đúng cấu hình của ứng dụng, DiscoveryServer hoặc Configuration Watcher.
-- Xác minh kết quả bằng danh tính và đường truy cập thực tế của thành phần lỗi.
+- Determine what resource type, name, and namespace the application is actually looking for.
+- Distinguish wrong query scope from missing permissions, DNS failures, and missing endpoints.
+- Check namespace resolution rules, configuration source names, and service IDs.
+- Fix configuration on the right component: the application, DiscoveryServer, or Configuration Watcher.
+- Verify the result using the failing component's actual identity and access path.
 
-Ví dụ xuyên suốt:
+Running example:
 
-| Thành phần | Vị trí/tên thực tế |
+| Component | Actual location/name |
 | --- | --- |
-| Deployment ứng dụng | `apps-lab/orders-api` |
+| Application Deployment | `apps-lab/orders-api` |
 | `spring.application.name` | `orders-api` |
-| Service của ứng dụng | `apps-lab/orders-service` |
-| Service phụ thuộc | `apps-lab/inventory` |
-| ConfigMap ứng dụng cần | `config-lab/orders-settings` |
-| Configuration Watcher nếu dùng | Chạy trong `ops-lab` |
+| Application Service | `apps-lab/orders-service` |
+| Dependent Service | `apps-lab/inventory` |
+| ConfigMap needed by app | `config-lab/orders-settings` |
+| Configuration Watcher if used | Running in `ops-lab` |
 
-Tên ứng dụng, Deployment, Service và ConfigMap trong ví dụ cố ý khác nhau. Mỗi tên có vai trò riêng; không giả định chúng tự ánh xạ sang nhau.
+The application, Deployment, Service, and ConfigMap names in the example are intentionally different. Each name has its own role; do not assume they automatically map to one another.
 
-Các lệnh dưới đây dành cho môi trường lab đã chuẩn bị. Tài liệu tham chiếu Spring Cloud Kubernetes nhánh 5.1; với dự án nhánh khác, kiểm tra đúng dependency, loại client và cơ chế nạp cấu hình trước khi áp dụng tên thuộc tính.
+The commands below are for the prepared lab environment. The documentation references the Spring Cloud Kubernetes 5.1 branch; for projects on another branch, check the exact dependencies, client type, and configuration loading mechanism before applying property names.
 
-## 2. Biến thông báo “không tìm thấy” thành một câu hỏi cụ thể
+## 2. Turn "Not Found" into a Concrete Question
 
-### 2.1. Ghi đủ địa chỉ của lần tìm kiếm
+### 2.1. Record the Full Search Address
 
-Thay vì ghi “không thấy orders”, hãy ghi:
+Instead of writing "cannot find orders", write:
 
 ~~~text
-Thành phần gửi request: ConfigMap PropertySource của orders-api
-Đích Kubernetes: cluster lab-a
-API group/tài nguyên: core/configmaps
-Namespace được truy vấn: apps-lab
-Tên được tìm: orders-api
-Danh tính: system:serviceaccount:apps-lab:orders-api
-Kết quả: không chọn được nguồn mong đợi
+Requesting component: ConfigMap PropertySource of orders-api
+Kubernetes target: cluster lab-a
+API group/resource: core/configmaps
+Queried namespace: apps-lab
+Searched name: orders-api
+Identity: system:serviceaccount:apps-lab:orders-api
+Result: expected source could not be selected
 
-Đối tượng người vận hành muốn dùng:
+Object the operator intended to use:
 cluster lab-a / config-lab / ConfigMap / orders-settings
 ~~~
 
-Hai địa chỉ trên khác cả namespace lẫn tên. Tạo thêm một ConfigMap tên `orders-api` trong `apps-lab` có thể làm lỗi tạm biến mất nhưng chưa chắc phù hợp thiết kế ban đầu.
+The two addresses above differ in both namespace and name. Creating an extra ConfigMap named `orders-api` in `apps-lab` might make the error disappear temporarily, but may not align with the original design.
 
-Với một request API, cần xác định tối thiểu:
+For an API request, identify at minimum:
 
 ~~~text
 cluster + API group/resource + namespace + name/selector + verb + identity
 ~~~
 
-Với lời gọi discovery, bổ sung service ID, phạm vi namespace của discovery, bộ lọc Service và trạng thái đồng bộ. Với DNS, ghi hostname thực sự được resolver nhận và namespace của Pod gọi.
+For a discovery call, add the service ID, discovery namespace scope, Service filters, and sync state. For DNS, record the actual hostname passed to the resolver and the calling Pod's namespace.
 
-### 2.2. Phân loại kết quả trước khi thay đổi cấu hình
+### 2.2. Classify the Result Before Changing Configuration
 
-| Dấu hiệu | Chưa thể kết luận | Hướng kiểm tra đầu tiên |
+| Symptom | Cannot conclude yet | First investigation direction |
 | --- | --- | --- |
-| Không phân giải được namespace lúc khởi động | Namespace `default` là lựa chọn đúng | Nguồn xác định namespace và cấu hình sớm |
-| API trả `404 NotFound` | Toàn cluster không có đối tượng đó | Đúng cluster, loại tài nguyên, namespace và tên chưa |
-| API trả `403 Forbidden` | Namespace hoặc tài nguyên không tồn tại | Danh tính, động từ và phạm vi quyền |
-| API trả `401 Unauthorized` | Sai tên ConfigMap | Credential được gửi và được chấp nhận chưa |
-| LIST thành công nhưng rỗng | Tài nguyên không tồn tại ở mọi nơi | Namespace, label/field selector và dữ liệu trong phạm vi đó |
-| Discovery trả không có instance | Không có Service | Tên Service, endpoint, readiness, filter và đồng bộ |
-| DNS trả NXDOMAIN/không phân giải được | ServiceAccount thiếu quyền GET Service | Hostname, DNS search path và hệ thống DNS |
-| Timeout hoặc lỗi TLS | Tên namespace sai | Đường mạng, API endpoint, CA và credential tương ứng |
+| Cannot resolve namespace at startup | `default` namespace is the right choice | Namespace resolution source and early configuration |
+| API returns `404 NotFound` | The object does not exist anywhere in the cluster | Right cluster, resource kind, namespace, and name? |
+| API returns `403 Forbidden` | The namespace or resource does not exist | Identity, verb, and permission scope |
+| API returns `401 Unauthorized` | Wrong ConfigMap name | Were credentials sent and accepted? |
+| LIST succeeds but is empty | Resource does not exist anywhere | Namespace, label/field selectors, and data in that scope |
+| Discovery returns zero instances | Service does not exist | Service name, endpoints, readiness, filters, and sync |
+| DNS returns NXDOMAIN/unresolved | ServiceAccount lacks GET Service permission | Hostname, DNS search path, and DNS system |
+| Timeout or TLS error | Wrong namespace name | Network path, API endpoint, CA, and matching credentials |
 
-Đọc lỗi gốc và thành phần trả phản hồi. Một HTTP 404 từ Ingress hoặc ứng dụng không phải bằng chứng Kubernetes API trả NotFound.
+Read the root error and the component returning the response. An HTTP 404 from an Ingress or the application is not proof that the Kubernetes API returned NotFound.
 
-Không biến mọi ngoại lệ thành danh sách rỗng rồi chẩn đoán như “không có Service”. Cách xử lý đó làm mất khác biệt giữa lỗi quyền, lỗi kết nối và kết quả truy vấn hợp lệ.
+Do not turn every exception into an empty list and diagnose it as "no Service exists". Doing so erases the difference between permission errors, connection errors, and valid query results.
 
-## 3. Kiểm tra cluster, namespace và danh tính của người quan sát
+## 3. Check Cluster, Namespace, and Observer Identity
 
-### 3.1. Kubectl và ứng dụng có thể đang nhìn hai nơi khác nhau
+### 3.1. Kubectl and the Application May Be Looking at Two Different Places
 
 ~~~powershell
 kubectl config current-context
 kubectl config view --minify -o jsonpath='{.contexts[0].context.namespace}'
 ~~~
 
-Namespace rỗng trong context của kubectl thường dẫn tới việc kubectl dùng namespace mặc định cho request namespaced không có `-n`. Điều đó không xác định namespace mà Spring Cloud Kubernetes trong Pod đã chọn.
+An empty namespace in the kubectl context usually causes kubectl to use the default namespace for namespaced requests without `-n`. That does not determine which namespace Spring Cloud Kubernetes chose inside the Pod.
 
-Trong các bước điều tra, ghi rõ namespace:
+In investigation steps, specify the namespace explicitly:
 
 ~~~powershell
 kubectl -n apps-lab get deployment orders-api
@@ -92,85 +92,85 @@ kubectl -n apps-lab get service inventory -o name
 kubectl -n config-lab get configmap orders-settings -o name
 ~~~
 
-Nếu cần chọn context khác, dùng context đã xác minh cho đúng môi trường. Không sửa tài nguyên chỉ vì kết quả ở một context không khớp dự kiến.
+If another context must be selected, use the verified context for the right environment. Do not modify resources just because output from one context does not match expectations.
 
-Namespace phân chia phạm vi tên của nhiều tài nguyên. Cùng tên ConfigMap có thể tồn tại ở nhiều namespace và là những đối tượng khác nhau. Xem [Namespaces](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/).
+Namespaces partition the naming scope of many resources. ConfigMaps with the same name can exist in multiple namespaces and are distinct objects. See [Namespaces](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/).
 
-### 3.2. Namespace của Pod không phải namespace mặc định của mọi tính năng
+### 3.2. The Pod's Namespace Is Not Every Feature's Default Namespace
 
-Lấy một Pod thuộc đúng Deployment:
+Select one Pod belonging to the exact Deployment:
 
 ~~~powershell
 kubectl -n apps-lab get pods -l app=orders-api -o custom-columns=NAME:.metadata.name,UID:.metadata.uid,SA:.spec.serviceAccountName
 ~~~
 
-Label chỉ giúp tìm ban đầu; kiểm tra owner reference nếu có khả năng nhiều workload cùng dùng label.
+Labels only help with initial lookup; check owner references if multiple workloads might share a label.
 
-Có ít nhất bốn phạm vi cần tách:
+There are at least four scopes to keep separate:
 
-- Namespace nơi Pod ứng dụng chạy.
-- Namespace nơi nguồn ConfigMap/Secret được đặt.
-- Namespace mà discovery được cấu hình tìm.
-- Namespace mà Watcher được cấu hình theo dõi.
+- The namespace where the application Pod runs.
+- The namespace where ConfigMap/Secret sources live.
+- The namespace(s) discovery is configured to search.
+- The namespace(s) Watcher is configured to monitor.
 
-Trong ví dụ, Pod chạy ở `apps-lab` nhưng ConfigMap nằm ở `config-lab`. Hai điều này không mâu thuẫn nếu đường API và RBAC cho phép. Tuy nhiên, mount ConfigMap/Secret bằng tham chiếu volume thông thường phải trỏ nguồn trong namespace của Pod; không thêm trường namespace tùy ý vào nguồn volume để mount xuyên namespace.
+In the example, the Pod runs in `apps-lab` while the ConfigMap lives in `config-lab`. There is no conflict if the API path and RBAC allow it. However, mounting a ConfigMap/Secret via standard volume references must point to a source in the Pod's namespace; do not invent a namespace field on a volume source to mount across namespaces.
 
-### 3.3. Khi cần kiểm tra Namespace object
+### 3.3. When Checking the Namespace Object
 
-Người vận hành có quyền tương ứng có thể kiểm tra:
+An operator with appropriate permissions can check:
 
 ~~~powershell
 kubectl get namespace apps-lab
 kubectl get namespace config-lab
 ~~~
 
-Nếu lệnh bị Forbidden, chưa có bằng chứng namespace không tồn tại. Nhờ kênh quản trị có quyền xác minh đối tượng trong đúng cluster.
+If the command gets Forbidden, there is still no evidence the namespace does not exist. Ask an admin channel with sufficient rights to verify the object in the right cluster.
 
-Ứng dụng đọc ConfigMap trong một namespace không mặc nhiên cần quyền liệt kê mọi Namespace object. Không cấp `list namespaces` hoặc quyền đọc toàn cluster chỉ để chữa một lỗi chọn sai namespace.
+An application reading a ConfigMap in one namespace does not inherently need permission to list all Namespace objects. Do not grant `list namespaces` or cluster-wide read rights just to fix a namespace-selection mistake.
 
-Cũng không dùng `kubectl get all` làm bằng chứng đã kiểm tra mọi loại tài nguyên; cần hỏi đúng `configmaps`, `secrets`, `services` hoặc tài nguyên liên quan.
+Nor should you use `kubectl get all` as proof that every resource type was checked; query `configmaps`, `secrets`, `services`, or the relevant resource directly.
 
-## 4. Namespace được Spring Cloud Kubernetes chọn từ đâu?
+## 4. Where Does Spring Cloud Kubernetes Resolve the Namespace From?
 
-### 4.1. Ưu tiên cấu hình cụ thể cho nguồn khi thiết kế yêu cầu
+### 4.1. Prefer Source-Specific Configuration When the Design Requires It
 
-Với ConfigMap/Secret, namespace có thể được chỉ định ở cấu hình nguồn. Khi không có namespace cụ thể, tài liệu mô tả chuỗi tìm gồm:
+For ConfigMaps/Secrets, the namespace can be specified in the source configuration. When no specific namespace is set, the documentation describes a lookup chain consisting of:
 
 1. `spring.cloud.kubernetes.client.namespace`.
-2. Tệp được cấu hình bằng `spring.cloud.kubernetes.client.serviceAccountNamespacePath`.
-3. Tệp chuẩn `/var/run/secrets/kubernetes.io/serviceaccount/namespace`.
-4. Cơ chế lấy namespace của client nền nếu client hỗ trợ.
+2. The file configured by `spring.cloud.kubernetes.client.serviceAccountNamespacePath`.
+3. The standard file `/var/run/secrets/kubernetes.io/serviceaccount/namespace`.
+4. The underlying client's namespace lookup mechanism if supported by the client.
 
-Không xác định được namespace có thể dẫn tới exception; không giả định Spring Cloud Kubernetes luôn tự chọn `default`. Xem [Namespace resolution](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/namespace-resolution.html).
+Failure to determine a namespace can throw an exception; do not assume Spring Cloud Kubernetes always falls back to `default`. See [Namespace resolution](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/namespace-resolution.html).
 
-Với dự án cụ thể, ghi cả cấu hình cấp tính năng và cấp từng source. Một `sources[].namespace` cũ có thể vẫn điều hướng việc đọc dù người vận hành vừa sửa namespace mặc định của client.
+For a specific project, record both feature-level and per-source configuration. An old `sources[].namespace` entry can still redirect reads even after the operator updated the client's default namespace.
 
-### 4.2. Kiểm tra giá trị có hiệu lực, không chỉ tệp trong repository
+### 4.2. Check the Effective Value, Not Only Files in the Repository
 
-Các nguồn có thể làm giá trị khác với dự định:
+Sources that can make the effective value differ from what was intended:
 
-| Nguồn | Ví dụ sai lệch |
+| Source | Example mismatch |
 | --- | --- |
-| Env của container | Còn `SPRING_CLOUD_KUBERNETES_CLIENT_NAMESPACE=old-lab` |
-| System property/command line | Ghi đè cấu hình đóng gói trong image |
-| Profile | Một file profile chọn namespace khác |
-| Danh sách sources | Một phần tử vẫn ghi namespace cũ |
-| Client nền | Kubeconfig hoặc cơ chế riêng của Fabric8 |
-| Template đã render | Pipeline thêm prefix hoặc giá trị môi trường khác |
-| Pod cũ | Chưa được thay sau khi sửa env/template |
+| Container env | Still has `SPRING_CLOUD_KUBERNETES_CLIENT_NAMESPACE=old-lab` |
+| System properties/command line | Overrides configuration packaged inside the image |
+| Profile | A profile file selects a different namespace |
+| `sources` list | One entry still specifies the old namespace |
+| Underlying client | Kubeconfig or Fabric8-specific mechanism |
+| Rendered template | Pipeline injects a prefix or different environment value |
+| Old Pod | Not yet replaced after editing env/template |
 
-Spring Boot có quy tắc precedence giữa các nguồn cấu hình. Cần đối chiếu giá trị thực sự được nạp và đúng giai đoạn, không chỉ nhìn một file YAML. Xem [Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html).
+Spring Boot defines precedence rules among configuration sources. Cross-check the value actually loaded and at the right phase, rather than looking at just one YAML file. See [Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html).
 
-Không coi các biến sau là tương đương:
+Do not treat the following variables as equivalent:
 
-- `POD_NAMESPACE` chỉ là tên biến do bạn đặt; không tự cấu hình mọi client.
-- `KUBERNETES_NAMESPACE` có thể được client nền hỗ trợ, nhưng không phải quy ước chung cho mọi implementation.
-- `SPRING_CLOUD_KUBERNETES_CLIENT_NAMESPACE` ánh xạ vào thuộc tính Spring tương ứng.
-- `KUBERNETES_SERVICE_HOST` chỉ ra đích API theo cơ chế môi trường, không phải namespace ứng dụng.
+- `POD_NAMESPACE` is just an arbitrary variable name you define; it does not automatically configure every client.
+- `KUBERNETES_NAMESPACE` may be supported by an underlying client, but it is not a universal convention across all implementations.
+- `SPRING_CLOUD_KUBERNETES_CLIENT_NAMESPACE` maps to the corresponding Spring property.
+- `KUBERNETES_SERVICE_HOST` indicates the API target via environment variables, not the application namespace.
 
-### 4.3. Cấp namespace Pod bằng Downward API
+### 4.3. Provide the Pod Namespace via Downward API
 
-Nếu mục tiêu là dùng namespace của Pod làm namespace client, có thể cung cấp trực tiếp:
+If the goal is to use the Pod's namespace as the client namespace, you can supply it directly:
 
 ~~~yaml
 env:
@@ -184,21 +184,21 @@ env:
         fieldPath: metadata.namespace
 ~~~
 
-Đây là phần ghép vào container đã có. Downward API cung cấp metadata namespace mà ứng dụng không cần gọi API để liệt kê namespace. Xem [Downward API](https://kubernetes.io/docs/concepts/workloads/pods/downward-api/).
+This snippet attaches to an existing container. Downward API supplies the namespace metadata without requiring the application to call the API to list namespaces. See [Downward API](https://kubernetes.io/docs/concepts/workloads/pods/downward-api/).
 
-Cấu hình này không cấp credential hoặc RBAC. Khi tắt tự mount token, một tệp namespace thường có thể không được cung cấp theo đường mặc định; cấp namespace qua env chỉ giải quyết việc chọn phạm vi, không làm API client tự xác thực được.
+This configuration does not grant credentials or RBAC. When token automounting is disabled, the standard namespace file might not be provided at the default path; supplying the namespace via env only solves scope selection, not API client authentication.
 
-### 4.4. Tránh vòng phụ thuộc lúc khởi động
+### 4.4. Avoid Startup Dependency Cycles
 
-Không đặt thông tin duy nhất giúp tìm ConfigMap vào chính ConfigMap chưa thể tìm.
+Do not place the sole locator needed to find a ConfigMap inside that very ConfigMap that cannot be found yet.
 
-Ví dụ cấu hình namespace chỉ nằm trong `orders-settings`, nhưng ứng dụng cần biết namespace trước để nạp nguồn đó. Nếu không có một nguồn sớm khác, thiết kế tạo vòng phụ thuộc.
+For example, putting the namespace setting only inside `orders-settings` when the application must know the namespace beforehand to load that source. Without an earlier source, the design creates a dependency cycle.
 
-Đặt thông tin định vị cần thiết trong nguồn có sẵn trước lần đọc: cấu hình đóng gói, env, tham số khởi động hoặc cơ chế client đã xác định. Với lỗi xảy ra trong giai đoạn import/bootstrap, một endpoint chỉ tồn tại sau khi ứng dụng khởi động không giúp chứng minh bước import đã chọn gì; cần log và cấu hình của đúng giai đoạn.
+Place required locator settings in a source available before the read: packaged config, env, startup arguments, or a defined client mechanism. When errors happen during the import/bootstrap phase, an endpoint that only exists after the application starts cannot prove what the import step selected; examine logs and configuration from that exact phase.
 
-## 5. Kiểm tra tên ConfigMap, Secret và các nguồn phụ
+## 5. Check ConfigMap, Secret, and Secondary Source Names
 
-### 5.1. Phân biệt tên tài nguyên với khóa dữ liệu
+### 5.1. Distinguish Resource Name from Data Key
 
 ~~~yaml
 apiVersion: v1
@@ -213,26 +213,26 @@ data:
         revision: "display-v1"
 ~~~
 
-Trong ví dụ:
+In this example:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `orders-settings` | `metadata.name` của ConfigMap |
-| `config-lab` | Namespace của ConfigMap |
-| `application.yaml` | Khóa trong `data`, chứa tài liệu cấu hình |
-| `orders.display.revision` | Thuộc tính Spring sau khi nội dung được xử lý |
+| `orders-settings` | `metadata.name` of the ConfigMap |
+| `config-lab` | Namespace of the ConfigMap |
+| `application.yaml` | Key inside `data`, holding the configuration document |
+| `orders.display.revision` | Spring property after the content is parsed |
 
-`kubectl get configmap application.yaml` đang tìm một tài nguyên khác, không tìm khóa bên trong `orders-settings`.
+`kubectl get configmap application.yaml` looks for a different resource, not a key inside `orders-settings`.
 
-Tương tự, tên Secret và tên key `password` bên trong Secret là hai thành phần khác nhau. Có Secret đúng tên nhưng thiếu key được tham chiếu là một lỗi khác với không có Secret.
+Likewise, the Secret name and a key `password` inside that Secret are two separate things. Having a Secret with the right name that is missing the referenced key is a different error from the Secret not existing.
 
-### 5.2. Quy tắc mặc định có thể tìm tên khác điều bạn nghĩ
+### 5.2. Default Rules May Look Up a Different Name Than You Expect
 
-Tài liệu ConfigMap PropertySource mô tả tên nguồn dựa vào `spring.cloud.kubernetes.config.name`, tên ứng dụng hoặc `application` theo cấu hình. `sources` cho phép chỉ định nhiều nguồn và namespace. Xem [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html).
+The ConfigMap PropertySource documentation describes source naming based on `spring.cloud.kubernetes.config.name`, the application name, or `application` depending on configuration. `sources` lets you specify multiple sources and namespaces. See [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html).
 
-Với ví dụ của bài, nếu không chỉ định nguồn mà tên ứng dụng là `orders-api`, không nên kỳ vọng thư viện tự suy ra ConfigMap `orders-settings` trong namespace khác.
+In this lesson's example, if no source is specified and the application name is `orders-api`, you should not expect the library to infer ConfigMap `orders-settings` in another namespace.
 
-Cấu hình định vị tường minh cho đường Config Data qua API, với starter tương thích đã có:
+Explicit locator configuration for the Config Data API path, with a compatible starter already present:
 
 ~~~yaml
 spring:
@@ -252,54 +252,54 @@ spring:
         enabled: false
 ~~~
 
-Mẫu chỉ nạp ConfigMap cho mục tiêu chẩn đoán, không bật đọc Secret ngoài nhu cầu. `kubernetes:` cần dependency và cơ chế import đúng phiên bản; chỉ thêm chuỗi đó không cài đặt một Kubernetes client. Xem [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
+This snippet loads only ConfigMaps for troubleshooting purposes and does not enable reading Secrets unnecessarily. `kubernetes:` requires the proper dependency and import mechanism for your version; adding the string alone does not install a Kubernetes client. See [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
 
-Đặt thông tin định vị trên ở nguồn sớm như phần 4.4. Nếu có source khác đang cấu hình ở env hoặc profile, phải kiểm tra cả danh sách thực tế được bind.
+Place the locator configuration above in an early source as in section 4.4. If additional sources are configured in env or profiles, check the entire effective bound list.
 
-### 5.3. Profile có thể phát sinh tên nguồn phụ
+### 5.3. Profiles Can Generate Secondary Source Names
 
-Với nguồn có tên và profile `dev`, cấu hình có thể thử tìm thêm nguồn như `orders-settings-dev`. Thông báo thiếu nguồn phụ chưa đủ chứng minh ConfigMap gốc không tồn tại.
+With a named source and the `dev` profile, configuration may also look up secondary sources such as `orders-settings-dev`. A message about a missing secondary source is not enough to prove the base ConfigMap does not exist.
 
-Xác định:
+Determine:
 
-- Tên chính xác được thử tìm.
-- Profile thực sự đang active.
-- Nguồn nào bắt buộc theo hợp đồng khởi động.
-- Lỗi đó có làm dừng khởi động hay chỉ phản ánh một lần tìm nguồn phụ.
-- Cấu hình `include-profile-specific-sources` có phù hợp phiên bản/cách chọn nguồn không.
+- The exact name being looked up.
+- Which profiles are actually active.
+- Which sources are mandatory under the startup contract.
+- Whether the error halts startup or merely reflects a secondary source lookup.
+- Whether `include-profile-specific-sources` fits the version/source-selection design.
 
-Ví dụ trên tắt tìm nguồn theo profile để giảm biến số trong lab. Không tắt cơ chế này trên hệ thống đang dùng nguồn profile như một phần thiết kế chỉ để làm log im lặng.
+The example above disables profile-specific sources to reduce variables in the lab. Do not disable this mechanism in systems that rely on profile sources by design just to quiet logs.
 
-`fail-fast: false`, import tùy chọn hoặc retry không sửa tên/namespace sai. Ứng dụng khởi động được bằng mặc định cũng chưa chứng minh đã nạp nguồn mong muốn.
+`fail-fast: false`, optional imports, or retries do not fix a wrong name or namespace. An application starting up with defaults also does not prove it loaded the intended source.
 
-### 5.4. Tên sau render và tên ghi trong mã có thể khác nhau
+### 5.4. Rendered Names and Names Written in Code May Differ
 
-Công cụ đóng gói có thể tạo prefix, suffix hoặc tên gắn hash, chẳng hạn:
+Packaging tools can add prefixes, suffixes, or hash-appended names, such as:
 
 ~~~text
-Dự định trong cấu hình ứng dụng: orders-settings
-Đối tượng sau render: lab-orders-settings-7m4d2
+Intended in application config: orders-settings
+Object after rendering: lab-orders-settings-7m4d2
 ~~~
 
-Kiểm tra manifest đã render và tham chiếu thực tế. Không xóa hash hoặc tạo thêm tài nguyên tên ngắn khi chưa hiểu quy trình phát hành.
+Inspect the rendered manifests and actual references. Do not strip hashes or create duplicate short-named resources before understanding the release pipeline.
 
-Các tham chiếu trong PodSpec có thể được công cụ biến đổi, trong khi một chuỗi tên nằm bên trong cấu hình ứng dụng chưa chắc được biến đổi theo. Đối chiếu cả hai nơi.
+References inside PodSpec may be transformed by tooling, while a string name embedded in application config might not be transformed along with them. Check both places.
 
-Nếu được phép tìm trong các namespace dự kiến, chỉ lấy metadata cần thiết:
+If permitted to search in expected namespaces, fetch only necessary metadata:
 
 ~~~powershell
 kubectl -n config-lab get configmaps -o custom-columns=NAME:.metadata.name,NAMESPACE:.metadata.namespace,UID:.metadata.uid
 ~~~
 
-Danh sách trả về phụ thuộc quyền và phạm vi của người chạy. Đối với Secret, quyền đọc/liệt kê có thể cho phép nhận nội dung bí mật dù chỉ định dạng hiển thị metadata; không cấp quyền này chỉ để thuận tiện tìm tên. Secrets PropertySource cũng cần được đánh giá đường mount/API và trạng thái bật riêng. Xem [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/secrets-propertysource.html).
+The returned list depends on the caller's permissions and scope. For Secrets, read/list permissions can grant access to secret contents even if output formatting only displays metadata; never grant these permissions merely for convenience when looking up names. Secrets PropertySource must also have its mount/API path and enabled state evaluated separately. See [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/secrets-propertysource.html).
 
-## 6. Xác minh quyền bằng đúng danh tính ứng dụng
+## 6. Verify Permissions Using the Application's Exact Identity
 
-### 6.1. “Kubectl của tôi đọc được” chưa đủ
+### 6.1. "My Kubectl Can Read It" Is Not Enough
 
-Người vận hành có thể đọc `config-lab/orders-settings` nhưng ứng dụng dùng ServiceAccount `apps-lab/orders-api` lại bị từ chối.
+An operator might be able to read `config-lab/orders-settings` while the application using ServiceAccount `apps-lab/orders-api` is denied.
 
-Với tài khoản vận hành được phép impersonate danh tính và các nhóm tương ứng:
+With an operator account permitted to impersonate the identity and its corresponding groups:
 
 ~~~powershell
 $appIdentity = @(
@@ -315,28 +315,28 @@ kubectl auth can-i watch configmaps -n config-lab @appIdentity
 kubectl -n config-lab get configmap orders-settings -o name @appIdentity
 ~~~
 
-`can-i` kiểm tra khả năng được phép làm một thao tác, không kiểm tra tài nguyên tồn tại. GET cuối kiểm tra một request đọc cụ thể; nó vẫn chưa chứng minh client dùng LIST/WATCH có đủ quyền cho vòng đời của nó. Xem [kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
+`can-i` checks whether an operation is permitted, not whether the resource exists. The final GET checks one specific read request; it still does not prove a client using LIST/WATCH has sufficient permissions for its lifecycle. See [kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
 
-Nếu bị từ chối impersonation, đó là lỗi của kênh kiểm tra, chưa phải phản hồi theo quyền ứng dụng đích. Không cấp quyền impersonate cho runtime chỉ để chạy các lệnh này.
+If impersonation is denied, that is an error on the verification channel, not a verdict on the target application's permissions. Do not grant impersonate permissions to the runtime just to run these commands.
 
-Kết quả chỉ đại diện cho danh tính đã chọn. Nếu Kubernetes client dùng credential khác do kubeconfig, env hoặc cấu hình tùy biến, cần xác định danh tính thật từ cấu hình và kênh audit phù hợp.
+Results represent only the chosen identity. If the Kubernetes client uses different credentials via kubeconfig, env, or custom configuration, identify the real identity from configuration and appropriate audit channels.
 
-### 6.2. GET, LIST và WATCH có thể khác nhau
+### 6.2. GET, LIST, and WATCH Can Differ
 
-Một Role cho GET `orders-settings` không tự cho LIST mọi ConfigMap trong namespace. Client đọc theo batch hoặc informer có thể phát sinh request khác với một lệnh GET thử tay.
+A Role allowing GET on `orders-settings` does not automatically allow LIST on all ConfigMaps in the namespace. A batch-reading client or informer can issue different requests from a manual GET command.
 
-Khi dùng `resourceNames`, LIST/WATCH cần request tương thích với giới hạn tên và field selector tương ứng. Bộ lọc label trong ứng dụng không tự tạo quyền đọc theo label tại API server. Xem [RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+When using `resourceNames`, LIST/WATCH requires requests compatible with the name restriction and matching field selector. Application-side label filtering does not create label-based read permission at the API server. See [RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Nếu GET được nhưng ứng dụng vẫn lỗi:
+If GET works but the application still fails:
 
-1. Đọc động từ và tài nguyên thật trong lỗi.
-2. Kiểm tra client đang dùng chế độ đọc nào.
-3. Kiểm tra quyền cho bước khởi tạo, theo dõi và đồng bộ lại.
-4. Chọn cơ chế đọc hoặc Role đúng hợp đồng, thay vì cộng quyền toàn cluster.
+1. Read the actual verb and resource in the error.
+2. Check which read mode the client uses.
+3. Check permissions for initial load, watching, and resyncing.
+4. Pick a read mechanism or Role matching the contract, rather than adding cluster-wide permissions.
 
-### 6.3. RoleBinding xuyên namespace phải đặt đúng chỗ
+### 6.3. Cross-Namespace RoleBindings Must Live in the Right Place
 
-Giả sử Role `orders-config-reader` đã tồn tại trong `config-lab`, có các tài nguyên/động từ phù hợp đường đọc đã kiểm chứng. Binding cho ServiceAccount của ứng dụng phải nằm ở namespace nguồn:
+Suppose Role `orders-config-reader` already exists in `config-lab` with the resources/verbs matching the verified read path. The binding for the application's ServiceAccount must reside in the source namespace:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -354,20 +354,20 @@ roleRef:
   name: orders-config-reader
 ~~~
 
-Hai trường namespace có nghĩa khác nhau:
+The two namespace fields mean different things:
 
-- `metadata.namespace: config-lab`: nơi Role và tài nguyên được cấp quyền tồn tại.
-- `subjects[].namespace: apps-lab`: nơi ServiceAccount được định danh.
+- `metadata.namespace: config-lab`: where the Role and authorized resources reside.
+- `subjects[].namespace: apps-lab`: where the ServiceAccount is defined.
 
-Đặt binding ở `apps-lab` không tự cấp quyền đọc ConfigMap trong `config-lab`. Cũng không cần tạo một ServiceAccount trùng tên ở `config-lab` nếu chủ thể thực tế vẫn là ServiceAccount của Pod trong `apps-lab`.
+Placing the binding in `apps-lab` does not grant permission to read ConfigMaps in `config-lab`. Nor should you create a duplicate-named ServiceAccount in `config-lab` if the real subject remains the Pod's ServiceAccount in `apps-lab`.
 
-Không sửa namespace toàn cục của ứng dụng để “đi theo RoleBinding” nếu thiết kế chỉ cần một source ở namespace khác. Sửa đúng phạm vi nguồn và quyền của chủ thể.
+Do not change the application's global namespace to "follow the RoleBinding" if the design only needs one source from another namespace. Fix the source scope and the subject's permissions properly.
 
-## 7. Khi DiscoveryClient hoặc LoadBalancer không tìm được dịch vụ
+## 7. When DiscoveryClient or LoadBalancer Cannot Find a Service
 
-### 7.1. Service ID thường là tên Service, không phải tên Deployment
+### 7.1. Service ID Is Usually the Service Name, Not the Deployment Name
 
-Trong ví dụ:
+In the example:
 
 ~~~text
 Deployment: inventory-api
@@ -375,22 +375,22 @@ spring.application.name: inventory-api
 Service metadata.name: inventory
 ~~~
 
-Với đường discovery theo tên Service, việc gọi `getInstances("inventory-api")` không tự ánh xạ sang `inventory`. Tương tự, tên Pod có hậu tố do controller sinh không phải service ID mặc định.
+With Service-name-based discovery, calling `getInstances("inventory-api")` does not automatically map to `inventory`. Likewise, controller-generated Pod names with suffixes are not the default service ID.
 
-Spring Cloud Kubernetes trả service name theo `Service.metadata.name`; `spring.application.name` không đổi tên đăng ký Kubernetes. Xem [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+Spring Cloud Kubernetes returns service names from `Service.metadata.name`; `spring.application.name` does not rename Kubernetes registrations. See [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Kiểm tra đối tượng trước:
+Inspect the object first:
 
 ~~~powershell
 kubectl -n apps-lab get service inventory -o custom-columns=NAME:.metadata.name,NAMESPACE:.metadata.namespace,TYPE:.spec.type
 kubectl -n apps-lab get service inventory -o jsonpath='{.spec.selector}'
 ~~~
 
-Nếu ứng dụng dùng một client có LoadBalancer, kiểm tra service ID/hostname mà lớp chọn đích thực sự nhận. Đừng chỉ nhìn tên biến trong code hoặc URL hiển thị ở một trang cấu hình.
+If the application uses a client with LoadBalancer, check the service ID/hostname the target-selection layer actually receives. Do not look only at a variable name in code or a URL shown on one config page.
 
-### 7.2. Discovery có phạm vi namespace riêng
+### 7.2. Discovery Has Its Own Namespace Scope
 
-Cấu hình định hướng khi chỉ cần danh mục `apps-lab`:
+Targeted configuration when only the `apps-lab` catalog is needed:
 
 ~~~yaml
 spring:
@@ -402,90 +402,90 @@ spring:
           - apps-lab
 ~~~
 
-Kiểm tra env/profile còn giá trị ghi đè không. Danh sách namespace của discovery khác với `config.sources[].namespace`.
+Check whether env/profiles have overriding values. Discovery's namespace list is distinct from `config.sources[].namespace`.
 
-Đặc biệt, đừng đổi `spring.cloud.kubernetes.client.namespace` từ `apps-lab` sang `config-lab` chỉ để tìm ConfigMap rồi vô tình làm một tính năng discovery dùng namespace mặc định tìm sai nơi. Ưu tiên cấu hình đúng cấp khi chỉ một tính năng cần namespace khác.
+In particular, do not change `spring.cloud.kubernetes.client.namespace` from `apps-lab` to `config-lab` just to find a ConfigMap and accidentally send a default-namespace discovery feature looking in the wrong place. Prefer configuring the right level when only one feature needs a different namespace.
 
-Với HTTP DiscoveryClient, thành phần đọc Kubernetes có thể là DiscoveryServer. Cần sửa phạm vi trên server tương ứng, không chỉ trên ứng dụng gọi HTTP. Bật namespace trên sai tiến trình không thay đổi request mà server đang gửi.
+With HTTP DiscoveryClient, the component querying Kubernetes may be DiscoveryServer. You must fix the scope on that server, not just on the HTTP-calling application. Setting namespaces on the wrong process does not alter the requests the server sends.
 
-### 7.3. Service tồn tại nhưng không có instance dùng được
+### 7.3. The Service Exists but Has No Usable Instances
 
-Khi GET Service thành công, chuyển nhánh điều tra:
+When GET Service succeeds, shift the investigation branch:
 
 ~~~powershell
 kubectl -n apps-lab get endpointslices -l kubernetes.io/service-name=inventory -o wide
 kubectl -n apps-lab get pods -l app=inventory -o wide
 ~~~
 
-Label `app=inventory` ở lệnh Pod chỉ là ví dụ; phải thay bằng selector thực tế của Service.
+The `app=inventory` label in the Pod command is only an example; replace it with the Service's actual selector.
 
-Cần kiểm tra:
+Check:
 
-- Service selector có khớp label Pod không.
-- Các Pod đích có Ready theo thiết kế không.
-- EndpointSlice có địa chỉ và trạng thái phù hợp không.
-- Cổng Service, targetPort và quy tắc chọn cổng có đúng không.
-- Client dùng Endpoints hay EndpointSlice và có quyền với đúng tài nguyên không.
-- Client đã hoàn tất đồng bộ hay còn lỗi nền.
+- Does the Service selector match Pod labels?
+- Are the target Pods Ready per design?
+- Do EndpointSlices contain appropriate addresses and conditions?
+- Are the Service port, targetPort, and port-selection rules right?
+- Does the client use Endpoints or EndpointSlices, and does it have permissions for the right resource?
+- Has the client completed syncing, or is there a background error?
 
-Service và endpoint liên quan là hai lớp khác nhau. Kubernetes có hướng dẫn điều tra selector, endpoint và đường truyền tại [Debug Services](https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/).
+A Service and its endpoints are two different layers. Kubernetes provides guidance for investigating selectors, endpoints, and traffic paths at [Debug Services](https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/).
 
-Không bật tìm địa chỉ chưa Ready chỉ để che lỗi readiness cho request nghiệp vụ. Nếu cần tính năng đó để giám sát, đánh giá nó như một mục tiêu riêng.
+Do not enable discovering unready addresses just to mask readiness failures for business traffic. If that capability is needed for monitoring, evaluate it as a separate goal.
 
-### 7.4. Bộ lọc có thể loại Service đúng tên
+### 7.4. Filters Can Exclude a Rightly Named Service
 
-Với discovery, phân biệt:
+For discovery, distinguish:
 
-| Cấu hình | Đối tượng được xét |
+| Configuration | Target evaluated |
 | --- | --- |
-| `discovery.namespaces` | Namespace của tài nguyên trong danh mục |
-| `discovery.service-labels` | Label trên đối tượng Service |
-| `discovery.filter` | Biểu thức lọc theo implementation hỗ trợ |
-| Service `spec.selector` | Label của Pod mà Service chọn |
-| Quy tắc readiness | Địa chỉ endpoint được dùng cho mục tiêu tương ứng |
+| `discovery.namespaces` | Namespace of resources in the catalog |
+| `discovery.service-labels` | Labels on the Service object itself |
+| `discovery.filter` | Filter expression supported by the implementation |
+| Service `spec.selector` | Labels of Pods selected by the Service |
+| Readiness rules | Endpoint addresses used for the corresponding target |
 
-Service có selector `app=inventory` không có nghĩa chính Service cũng có metadata label `app=inventory`. Nếu discovery lọc metadata label đó nhưng Service không mang nó, Service có thể bị loại dù vẫn chọn đúng Pod.
+A Service having selector `app=inventory` does not mean the Service itself carries metadata label `app=inventory`. If discovery filters by that metadata label while the Service lacks it, the Service can be excluded even though it selects the right Pods.
 
-Nếu bật tìm nhiều namespace, các Service cùng tên có thể làm việc diễn giải danh mục khó hơn. Không chỉ nhìn một tên duy nhất trong `getServices()` rồi kết luận đã tìm đúng namespace; đối chiếu dữ liệu instance và phạm vi tìm thực tế.
+If multi-namespace lookup is enabled, identically named Services can make interpreting the catalog harder. Do not look at one single name in `getServices()` and conclude it came from the right namespace; check instance metadata and actual search scope.
 
-Cache rỗng, lỗi đồng bộ hoặc lỗi bị lớp bọc nuốt cũng có thể tạo triệu chứng “không có instance”. Ghi nhận exception gốc và tình trạng đồng bộ thay vì tăng retry cho cùng một service ID sai.
+Empty caches, sync failures, or swallowed exceptions in a wrapper layer can also produce a "no instances" symptom. Record the root exception and sync state instead of increasing retries for the same wrong service ID.
 
-### 7.5. Tách lỗi DNS khỏi lỗi discovery
+### 7.5. Separate DNS Errors from Discovery Errors
 
-Từ Pod ở `ops-lab`, hostname ngắn `inventory` thường được tìm trong namespace của Pod gọi. Nó không tự trở thành Service `inventory` ở `apps-lab`.
+From a Pod in `ops-lab`, the short hostname `inventory` is normally searched in the calling Pod's namespace. It does not automatically resolve to the `inventory` Service in `apps-lab`.
 
-Để gọi xuyên namespace bằng DNS, dùng tên có namespace hoặc FQDN phù hợp, chẳng hạn:
+To call across namespaces via DNS, use a namespace-qualified name or appropriate FQDN, such as:
 
 ~~~text
 inventory.apps-lab.svc.cluster.local
 ~~~
 
-`cluster.local` là miền cluster minh họa; kiểm tra miền thực tế của môi trường. Xem [DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/).
+`cluster.local` is an illustrative cluster domain; verify your environment's actual domain. See [DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/).
 
-Nếu dùng HTTP client thông thường gọi DNS, đó là đường phân giải tên của hệ thống DNS. Nếu dùng `@LoadBalanced` hoặc bộ lọc LoadBalancer, hostname có thể được hiểu thành service ID của discovery. Đừng thay service ID bằng FQDN rồi giả định mọi implementation xử lý giống resolver DNS.
+If a plain HTTP client calls DNS, that uses the DNS system's resolution path. If `@LoadBalanced` or a LoadBalancer filter is used, the hostname may be interpreted as a discovery service ID. Do not replace a service ID with an FQDN and assume every implementation handles it like a DNS resolver.
 
-Spring Cloud Kubernetes LoadBalancer có các chế độ POD/SERVICE với đường tìm đích tương ứng; SERVICE mode không tự đồng nghĩa với một HTTP client thuần DNS không dùng API. Xem [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
+Spring Cloud Kubernetes LoadBalancer offers POD/SERVICE modes with corresponding target-lookup paths; SERVICE mode does not automatically mean a pure DNS HTTP client without API calls. See [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
 
-Một Service GET được ở API chưa chứng minh DNS của Pod gọi hoạt động. DNS phân giải được cũng chưa chứng minh endpoint đích đang phục vụ đúng cổng.
+Being able to GET a Service from the API does not prove DNS works for the calling Pod. DNS resolving also does not prove the target endpoint is serving on the expected port.
 
-## 8. Configuration Watcher: hai phạm vi và một ánh xạ tên
+## 8. Configuration Watcher: Two Scopes and One Name Mapping
 
-Trong ví dụ, Watcher ở `ops-lab`, ConfigMap ở `config-lab`, Service ứng dụng ở `apps-lab`. Cần kiểm tra riêng:
+In the example, Watcher is in `ops-lab`, the ConfigMap is in `config-lab`, and the application Service is in `apps-lab`. Check each separately:
 
 ~~~text
-Watcher theo dõi nguồn ở đâu?
+Where does Watcher watch sources?
   -> config-lab / ConfigMap / orders-settings
 
-Watcher tìm ứng dụng nhận refresh ở đâu?
+Where does Watcher look for applications to refresh?
   -> apps-lab / Service / orders-service
 
-Ứng dụng được thông báo đọc nguồn ở đâu?
+Where is the application told to read sources from?
   -> config-lab / ConfigMap / orders-settings
 ~~~
 
-### 8.1. Phạm vi theo dõi không phải phạm vi discovery
+### 8.1. Watch Scope Is Not Discovery Scope
 
-Cấu hình env minh họa trên Deployment của **Watcher**:
+Illustrative env configuration on the **Watcher** Deployment:
 
 ~~~yaml
 env:
@@ -495,13 +495,13 @@ env:
     value: "apps-lab"
 ~~~
 
-Đây là hai phần tử ghép vào cấu hình Watcher đã có; cần dependency/image, RBAC, các bộ lọc và cơ chế thông báo phù hợp phiên bản.
+These are two entries added to an existing Watcher configuration; compatible dependencies/image, RBAC, filters, and notification mechanism for your version are required.
 
-Nếu Watcher chỉ theo dõi namespace nơi chính nó chạy, việc đổi ConfigMap ở `config-lab` có thể không tạo thông báo. Nếu đã thấy sự kiện nhưng discovery chỉ nhìn `config-lab`, nó vẫn có thể không tìm được ứng dụng ở `apps-lab`.
+If Watcher only watches its own namespace, modifying the ConfigMap in `config-lab` may not trigger a notification. If it sees the event while discovery only searches `config-lab`, it still cannot find the application in `apps-lab`.
 
-### 8.2. Tên nguồn không nhất thiết là tên ứng dụng đích
+### 8.2. Source Name Is Not Necessarily the Target Application Name
 
-Theo cơ chế định tuyến được tài liệu mô tả, khi tên nguồn và tên ứng dụng trong discovery khác nhau, có thể chỉ định ứng dụng đích qua annotation phù hợp. Ví dụ:
+According to the documented routing mechanism, when the source name and the discovery application name differ, the target application can be specified via an appropriate annotation. For example:
 
 ~~~yaml
 apiVersion: v1
@@ -520,157 +520,157 @@ data:
         revision: "display-v1"
 ~~~
 
-`orders-service` ở đây là tên đích trong discovery của ví dụ, không phải suy từ Deployment `orders-api`. Kiểm tra quy tắc chọn đích và label/annotation được hỗ trợ ở đúng phiên bản. Xem [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+Here `orders-service` is the example's target name in discovery, not inferred from Deployment `orders-api`. Verify target-selection rules and supported labels/annotations for your exact version. See [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Một annotation đúng tên không tự cấp quyền hoặc bảo đảm HTTP endpoint truy cập được. Nếu có cơ chế chọn đích theo label cùng tồn tại, xem quy tắc ưu tiên thực tế thay vì chỉ nhìn một annotation.
+A properly named annotation does not grant permissions or guarantee the HTTP endpoint is reachable. If label-based target selection coexists, check actual precedence rules rather than inspecting only one annotation.
 
-### 8.3. Xác minh từng chủ thể
+### 8.3. Verify Each Subject
 
-Watcher cần quyền của ServiceAccount **Watcher** để theo dõi ConfigMap và đọc danh mục đích. Ứng dụng cần quyền/cách mount riêng để đọc lại cấu hình. Hai chủ thể không dùng chung quyền chỉ vì cùng tham gia một lần refresh.
+Watcher needs permissions on **Watcher**'s ServiceAccount to watch ConfigMaps and read the target catalog. The application needs its own permissions/mounts to reload configuration. Two subjects do not share permissions simply by participating in the same refresh flow.
 
-Nếu log đã chuyển từ “không tìm được đích” sang lỗi HTTP 401, 403, 404 hoặc timeout của endpoint quản trị, việc tìm nguồn/đích có thể đã qua được một bước. Chuyển sang nhánh xác thực, đường dẫn, cổng hoặc mạng tương ứng; không tiếp tục đổi namespace một cách ngẫu nhiên.
+If logs shift from "target not found" to HTTP 401, 403, 404, or timeout on the management endpoint, source/target lookup may have already succeeded. Move to the corresponding authentication, path, port, or network branch; do not keep changing namespaces at random.
 
-Cuối cùng vẫn cần xác nhận cấu hình có hiệu lực trên từng replica. “Đã tìm được Service” hoặc “đã gửi refresh” chưa chứng minh mọi bean đã áp dụng nguồn mong muốn.
+Finally, still verify the effective configuration on each replica. "Found the Service" or "sent refresh" does not prove every bean applied the intended source.
 
-## 9. Cây quyết định để điều tra
+## 9. Investigation Decision Tree
 
 ~~~mermaid
 flowchart TD
-    A["Thông báo không tìm thấy"]
-    A --> B{"Đã xác định đúng thành phần, đích và danh tính?"}
-    B -->|"Chưa"| C["Ghi cluster, resource, namespace, name/selector, verb"]
-    B -->|"Rồi"| D{"Kết quả gốc là gì?"}
-    D -->|"401 hoặc TLS/timeout"| E["Kiểm tra credential, CA, đích API và mạng"]
-    D -->|"403"| F["Kiểm tra quyền đúng chủ thể và thao tác"]
-    D -->|"404 hoặc LIST rỗng"| G["So tên/namespace/selector với nguồn đã render và API"]
-    D -->|"Discovery không có instance"| H["Kiểm tra Service ID, phạm vi, filter, endpoint và readiness"]
-    D -->|"DNS không phân giải"| I["Kiểm tra hostname, namespace gọi và DNS"]
-    G --> J{"Đối tượng đúng tồn tại và đọc được?"}
-    J -->|"Không"| K["Sửa nguồn triển khai hoặc tham chiếu theo thiết kế"]
-    J -->|"Có"| L["Kiểm tra import, profile, client và giá trị có hiệu lực"]
-    H --> M["Đối chiếu dữ liệu ứng dụng với API cùng thời điểm"]
-    L --> N["Xác minh chức năng và các replica sau sửa"]
+    A["Not found message"]
+    A --> B{"Identified exact component, target, and identity?"}
+    B -->|"No"| C["Record cluster, resource, namespace, name/selector, verb"]
+    B -->|"Yes"| D{"What is the underlying result?"}
+    D -->|"401 or TLS/timeout"| E["Check credentials, CA, API target, and network"]
+    D -->|"403"| F["Check permissions for exact subject and operation"]
+    D -->|"404 or empty LIST"| G["Compare name/namespace/selector with rendered sources and API"]
+    D -->|"Discovery has no instances"| H["Check Service ID, scope, filters, endpoints, and readiness"]
+    D -->|"DNS fails to resolve"| I["Check hostname, caller namespace, and DNS"]
+    G --> J{"Right object exists and is readable?"}
+    J -->|"No"| K["Fix deployment source or reference per design"]
+    J -->|"Yes"| L["Check import, profiles, client, and effective values"]
+    H --> M["Compare application data with API at the same timestamp"]
+    L --> N["Verify behavior and replicas after fix"]
     M --> N
     K --> N
 ~~~
 
-Cây quyết định là hướng dẫn điều tra, không thay cho việc đọc lỗi chi tiết. Nếu proxy hoặc lớp bọc đã chuyển đổi lỗi, cần truy về thành phần phát sinh kết quả gốc.
+The decision tree guides investigation rather than replacing reading detailed errors. If a proxy or wrapper transformed an error, trace back to the component producing the underlying result.
 
-### 9.1. Một lượt điều tra tối thiểu
+### 9.1. A Minimal Investigation Pass
 
-| Bước | Bằng chứng cần lấy | Kết luận được phép |
+| Step | Evidence to gather | Allowed conclusion |
 | --- | --- | --- |
-| 1 | Context/đích API và namespace Pod | Đang quan sát môi trường nào |
-| 2 | Loại, tên, namespace đối tượng mong muốn | Địa chỉ tài nguyên dự kiến |
-| 3 | Cấu hình định vị có hiệu lực của thành phần | Nó thực sự đang tìm ở đâu |
-| 4 | Request và lỗi theo danh tính thật | Sai phạm vi, thiếu quyền hay lỗi kết nối |
-| 5 | Kết quả GET/LIST phù hợp | Có/không có trong phạm vi đã kiểm tra |
-| 6 | Filter, endpoint, readiness nếu dùng discovery | Vì sao chưa có instance dùng được |
-| 7 | Hành vi sau áp dụng sửa | Đường truy cập dự kiến đã hoạt động chưa |
+| 1 | Context/API target and Pod namespace | Which environment is being observed |
+| 2 | Expected object kind, name, namespace | Intended resource address |
+| 3 | Component's effective locator configuration | Where it is actually looking |
+| 4 | Request and error under actual identity | Wrong scope, missing permissions, or connection error |
+| 5 | Appropriate GET/LIST result | Present/absent in the checked scope |
+| 6 | Filters, endpoints, readiness if using discovery | Why no usable instance is available |
+| 7 | Behavior after applying the fix | Whether the intended access path works |
 
-Không bỏ bước 3: phần lớn nhầm lẫn trong ví dụ đến từ việc người vận hành kiểm tra đúng tài nguyên nhưng ứng dụng lại tìm tài nguyên khác.
+Do not skip step 3: most confusion in the example stems from the operator inspecting the right resource while the application queries a different one.
 
-### 9.2. Khi tài nguyên thực sự chưa tồn tại
+### 9.2. When the Resource Truly Does Not Exist Yet
 
-Sau khi xác nhận đúng cluster, loại, namespace, tên và quyền, có thể phát hiện nguồn triển khai chưa tạo đối tượng cần thiết.
+After confirming the right cluster, kind, namespace, name, and permissions, you may find the deployment source never created the needed object.
 
-Lúc này kiểm tra:
+At this point check:
 
-- Manifest đã render có đối tượng đó không.
-- Giai đoạn triển khai tạo namespace/nguồn đã hoàn tất chưa.
-- Công cụ phát hành có đổi tên hoặc bỏ nguồn theo điều kiện không.
-- Tài nguyên có bị thay thế hoặc dọn bởi controller/quy trình khác không.
-- Ứng dụng khởi động trước nguồn bắt buộc hay đang giữ tham chiếu cũ.
+- Does the rendered manifest include that object?
+- Has the deployment step creating the namespace/source completed?
+- Did the release tool rename or conditionally omit the source?
+- Was the resource replaced or pruned by another controller/process?
+- Did the application start before a mandatory source, or is it holding a stale reference?
 
-Tạo tài nguyên theo nguồn được quản lý và nội dung đã duyệt. Không tạo một Secret rỗng hoặc sao chép dữ liệu môi trường khác chỉ để làm hết lỗi NotFound.
+Create the resource from managed sources with approved content. Never create an empty Secret or copy data from another environment just to silence a NotFound error.
 
-## 10. Bài thực hành: tìm đúng nguồn và đúng dịch vụ
+## 10. Hands-On Exercise: Finding the Right Source and Service
 
-### 10.1. Chuẩn bị lab
+### 10.1. Prepare the Lab
 
-Chuẩn bị qua quy trình triển khai lab:
+Prepare through the lab deployment process:
 
-- Namespace `apps-lab`, `config-lab`; thêm `ops-lab` nếu thử Watcher.
-- Ứng dụng `orders-api` dùng starter đúng phiên bản, có cơ chế quan sát cấu hình không nhạy cảm.
-- ConfigMap `config-lab/orders-settings` như ví dụ.
-- Service `apps-lab/inventory` có workload đích và endpoint hợp lệ.
-- ServiceAccount ứng dụng có quyền đọc đúng nguồn/danh mục cần dùng.
-- Một marker an toàn, chẳng hạn `orders.display.revision=display-v1`, để xác nhận nguồn thực sự được nạp.
+- Namespaces `apps-lab`, `config-lab`; add `ops-lab` if testing Watcher.
+- Application `orders-api` using a version-compatible starter with a way to observe non-sensitive configuration.
+- ConfigMap `config-lab/orders-settings` as shown in the example.
+- Service `apps-lab/inventory` with a target workload and valid endpoints.
+- Application ServiceAccount with permission to read the exact needed source/catalog.
+- A safe marker, such as `orders.display.revision=display-v1`, to confirm the source is actually loaded.
 
-Đây là hướng dẫn thực hành; bài viết không tự triển khai hay chạy các phép thử trên cluster của bạn.
+This is a hands-on guide; the article does not automatically deploy or run tests against your cluster.
 
-### 10.2. Tạo từng tình huống độc lập
+### 10.2. Reproduce Each Scenario Independently
 
-| Tình huống | Cách tạo trong lab | Dấu hiệu cần phân biệt |
+| Scenario | How to create in the lab | Symptom to distinguish |
 | --- | --- | --- |
-| Namespace chưa được xác định | Bỏ các nguồn namespace được dùng bởi cấu hình thử nghiệm | Lỗi xác định namespace, khác với đối tượng không tồn tại |
-| Sai namespace nguồn | Cấu hình tìm ConfigMap ở `apps-lab` | Không tìm ở đúng địa chỉ `config-lab/orders-settings` |
-| Sai tên nguồn | Tìm `orders-api` thay vì `orders-settings` | Tên ứng dụng không tự ánh xạ tên ConfigMap |
-| Nguồn profile phụ không có | Bật profile và cơ chế tìm nguồn phụ phù hợp | Phân biệt nguồn phụ với nguồn bắt buộc |
-| Thiếu quyền | Bỏ một grant cần thiết trong lab được kiểm soát | Forbidden/thiếu quyền, không kết luận nguồn biến mất |
-| Sai service ID | Hỏi discovery tên Deployment thay vì `inventory` | API có Service nhưng caller hỏi tên khác |
-| Service bị filter | Filter label mà Service không có | Khác với Service selector chọn Pod |
-| Không có endpoint sẵn sàng | Đích không Ready hoặc selector sai trong lab | Service tồn tại nhưng không có instance dùng được |
-| Watcher sai phạm vi | Chỉ theo dõi namespace của Watcher | Không nhận sự kiện của nguồn ngoài phạm vi |
-| Watcher sai tên đích | Dùng tên ConfigMap như service ID khi hai tên khác nhau | Nhận sự kiện nhưng không tìm đúng ứng dụng |
+| Namespace unresolved | Remove namespace sources used by the test configuration | Namespace resolution error, distinct from non-existent object |
+| Wrong source namespace | Configure lookup for ConfigMap in `apps-lab` | Does not query the right address `config-lab/orders-settings` |
+| Wrong source name | Look up `orders-api` instead of `orders-settings` | Application name does not automatically map to ConfigMap name |
+| Profile secondary source absent | Enable a profile and matching secondary-source lookup | Distinguish secondary source from mandatory source |
+| Missing permissions | Remove one required grant in a controlled lab | Forbidden/missing permission; do not conclude the source vanished |
+| Wrong service ID | Query discovery for Deployment name instead of `inventory` | API has the Service, but caller queries another name |
+| Service filtered out | Filter by a label the Service lacks | Distinct from Service selector choosing Pods |
+| No ready endpoints | Target unready or wrong selector in the lab | Service exists, but has no usable instances |
+| Watcher wrong scope | Watch only Watcher's own namespace | Misses events from out-of-scope sources |
+| Watcher wrong target name | Use ConfigMap name as service ID when the two differ | Sees event, but cannot find the right application |
 
-Với mỗi tình huống, giữ nguyên những yếu tố khác và thu bằng chứng trước khi sửa. Nếu tạo nhiều lỗi đồng thời, phải ghi rõ thứ tự xử lý vì lỗi sau có thể chỉ xuất hiện khi lỗi trước đã được giải quyết.
+For each scenario, hold other factors constant and collect evidence before fixing. If introducing multiple faults at once, record the resolution order because a later error may surface only after an earlier one is resolved.
 
-Việc bỏ nguồn namespace trong một lab đang dùng credential/file chuẩn có thể vẫn còn fallback hợp lệ. Muốn thử nhánh “không xác định được namespace”, cần hiểu và kiểm soát tất cả fallback của client thử nghiệm; không giả định bỏ một biến env là đủ.
+Removing a namespace source in a lab using standard credentials/files may still leave a valid fallback. To test the "namespace unresolved" branch, understand and control all fallbacks of the test client; do not assume removing one env variable suffices.
 
-### 10.3. Sửa đúng cấp và xác minh
+### 10.3. Fix at the Right Level and Verify
 
-Với case chính của bài:
+For the main lesson case:
 
-1. Giữ namespace mặc định của client phù hợp với Pod/danh mục cần dùng.
-2. Chỉ định `config.sources[].name=orders-settings` và namespace `config-lab`.
-3. Xác minh quyền của ServiceAccount ứng dụng đối với request đọc thực tế.
-4. Dùng service ID `inventory` và giới hạn discovery ở `apps-lab`.
-5. Nếu dùng Watcher, đặt phạm vi nguồn `config-lab`, phạm vi discovery `apps-lab` và ánh xạ đích `orders-service`.
-6. Áp dụng thay đổi theo cơ chế hỗ trợ của ứng dụng và phiên bản đang dùng.
-7. Kiểm tra marker cấu hình, danh mục instance và request nghiệp vụ trên các replica liên quan.
+1. Keep the client default namespace aligned with the Pod/catalog as needed.
+2. Specify `config.sources[].name=orders-settings` and namespace `config-lab`.
+3. Verify the application ServiceAccount's permissions for the actual read request.
+4. Use service ID `inventory` and restrict discovery to `apps-lab`.
+5. If using Watcher, set source scope `config-lab`, discovery scope `apps-lab`, and target mapping `orders-service`.
+6. Apply changes according to the mechanism supported by the application and version in use.
+7. Check the configuration marker, instance catalog, and business requests across relevant replicas.
 
-Thay đổi namespace/name có thể liên quan tới khởi tạo nguồn cấu hình hoặc informer. Không mặc định POST refresh sẽ tái cấu hình mọi client và mọi watch; dùng rollout/restart có kiểm soát khi hợp đồng triển khai yêu cầu.
+Changing namespace/name can involve re-initializing configuration sources or informers. Do not assume POST refresh reconfigures every client and watch automatically; use a controlled rollout/restart when the deployment contract requires it.
 
-Sau sửa, thử lại cả quyền không được phép. Tìm đúng nguồn không nên đi cùng việc vô tình mở quyền đọc mọi namespace hoặc mọi Secret.
+After fixing, re-verify unauthorized paths as well. Finding the right source should not come with accidentally opening read access to all namespaces or all Secrets.
 
-## 11. Những cách sửa dễ che mất nguyên nhân
+## 11. Quick Fixes That Mask the Root Cause
 
-| Cách sửa vội | Rủi ro/giới hạn | Hướng thay thế |
+| Hasty fix | Risk/limitation | Better alternative |
 | --- | --- | --- |
-| Bật `all-namespaces` | Đọc rộng, có thể gặp Service trùng tên | Chốt namespace cần thiết và cấp quyền tương ứng |
-| Cấp `cluster-admin` | Che lỗi quyền bằng grant quá lớn | Kiểm tra chủ thể, tài nguyên và động từ |
-| Tạo nguồn cùng tên ở `default` | Ứng dụng có thể đọc nhầm cấu hình | Sửa tham chiếu về nguồn được thiết kế |
-| Đổi `spring.application.name` để chữa mọi lỗi | Tác động tới nhiều tính năng, vẫn không đổi Service metadata | Chỉ định tên nguồn/service ID đúng cấp |
-| Sao chép Secret xuyên môi trường | Có thể dùng sai credential hoặc lộ bí mật | Cấp nguồn phù hợp qua quy trình bảo mật |
-| Tăng retry | Lặp lại cùng request sai | Sửa đích, tên hoặc phạm vi trước |
-| Tắt fail-fast/đánh dấu optional | Có thể chạy bằng mặc định không mong muốn | Phân loại nguồn bắt buộc và xác minh cấu hình có hiệu lực |
-| Bật địa chỉ chưa Ready | Có thể gửi việc tới Pod chưa phục vụ được | Sửa readiness/selector hoặc dùng mục tiêu giám sát riêng |
-| Restart liên tục | Không sửa tên sai, làm mất dấu vết ban đầu | Ghi lỗi và địa chỉ tìm kiếm trước khi đổi |
+| Enable `all-namespaces` | Broad reads; may encounter duplicate Service names | Pin required namespaces and grant matching permissions |
+| Grant `cluster-admin` | Hides permission bugs behind an overly broad grant | Verify subject, resource, and verb |
+| Create duplicate-named source in `default` | Application may read unintended config | Point references to the designed source |
+| Change `spring.application.name` to fix everything | Affects multiple features, still does not change Service metadata | Specify source name/service ID at the right level |
+| Copy Secrets across environments | Can use wrong credentials or expose secrets | Provision proper sources via security process |
+| Increase retries | Repeats the same wrong request | Fix target, name, or scope first |
+| Disable fail-fast/mark optional | May run with unintended defaults | Classify mandatory sources and verify effective config |
+| Enable unready addresses | May send traffic to Pods not ready to serve | Fix readiness/selectors or use a separate monitoring target |
+| Continuous restarts | Does not fix wrong names; erases initial traces | Record error and search address before changing |
 
-Chỉ tạo hoặc đổi namespace/tên khi đó là thay đổi thiết kế được quản lý. Namespace, tên tài nguyên và RBAC là một phần hợp đồng triển khai, không phải các biến thử ngẫu nhiên cho tới khi log hết lỗi.
+Only create or rename namespaces/resources as a managed design change. Namespaces, resource names, and RBAC are part of the deployment contract, not random variables to tweak until logs turn silent.
 
-## 12. Bằng chứng để kết thúc sự cố
+## 12. Evidence Required to Close the Incident
 
-Hồ sơ kết thúc nên ghi:
+The closing record should state:
 
 ~~~text
-Thành phần phát sinh lỗi:
-Phiên bản và loại client:
+Failing component:
+Client version and type:
 Cluster/API endpoint:
-Pod name/UID và ServiceAccount:
-Loại tài nguyên, API group:
-Namespace/name hoặc selector trước khi sửa:
-Địa chỉ nguồn/đích đúng theo thiết kế:
-Kết quả gốc và thao tác bị lỗi:
-Nguyên nhân xác định:
-Thay đổi đã áp dụng:
-Bằng chứng đọc/tìm được bằng đúng danh tính:
-Bằng chứng cấu hình/instance/hành vi thực tế:
-Replica và phạm vi đã kiểm tra:
-Giới hạn còn lại hoặc bước theo dõi:
+Pod name/UID and ServiceAccount:
+Resource kind and API group:
+Namespace/name or selector before fix:
+Intended source/target address per design:
+Original result and failing operation:
+Confirmed root cause:
+Applied change:
+Evidence of reading/finding under the right identity:
+Evidence of effective config/instances/actual behavior:
+Checked replicas and scope:
+Remaining limitations or follow-up steps:
 ~~~
 
-Không đưa token, nội dung Secret hoặc toàn bộ Environment vào hồ sơ này.
+Do not include tokens, Secret contents, or full environment dumps in this record.
 
-Chỉ kết luận sự cố đã được xử lý khi thành phần lỗi tìm đúng đối tượng trong đúng phạm vi, thực hiện được thao tác được phép và chức năng liên quan hoạt động theo thiết kế. Một lệnh kubectl thành công bằng tài khoản khác hoặc việc không còn log cảnh báo chưa đủ thay thế các bằng chứng đó.
+Only declare the incident resolved when the failing component finds the right object in the right scope, executes the permitted operation, and the related functionality behaves as designed. One successful kubectl command under another account or the disappearance of warning logs is not enough to replace that evidence.

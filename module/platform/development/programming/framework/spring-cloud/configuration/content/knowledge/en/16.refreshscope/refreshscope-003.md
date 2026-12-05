@@ -1,24 +1,24 @@
-# Đặt RefreshScope trên @Bean hay trên lớp cấu hình
+# Placing `@RefreshScope` on `@Bean` vs. on a Configuration Class
 
-Khi cấu hình từ xa thay đổi, Spring Cloud có thể làm mới `Environment` của ứng dụng. Tuy nhiên, các bean singleton đã được tạo thường vẫn giữ trạng thái và giá trị mà chúng nhận lúc khởi tạo. `@RefreshScope` giải quyết một phần vấn đề này bằng cách đặt bean vào một scope có thể xóa target đã cache để bean được tạo lại khi cần.
+When remote configuration changes, Spring Cloud can refresh an application's `Environment`. However, already-created singleton beans usually keep the state and values they received at initialization time. `@RefreshScope` partially solves this by placing the bean into a scope whose cached target can be evicted so the bean is recreated when needed.
 
-Vị trí đặt annotation quyết định đối tượng nào thực sự thuộc refresh scope. Nếu muốn một bean do phương thức `@Bean` tạo ra được khởi tạo lại sau refresh, hãy đặt `@RefreshScope` trực tiếp trên phương thức đó. Đặt annotation trên lớp `@Configuration` chỉ áp dụng scope cho chính bean cấu hình; nó không tự động biến mọi bean được khai báo trong lớp thành refresh-scoped bean.
+Where you place the annotation determines which object actually belongs to the refresh scope. If you want a bean produced by a `@Bean` method to be recreated after a refresh, place `@RefreshScope` directly on that method. Placing the annotation on a `@Configuration` class applies the scope only to the configuration bean itself; it does not automatically make every bean declared in the class a refresh-scoped bean.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích `@RefreshScope` hoạt động thông qua scoped proxy và cache target bean.
-- Phân biệt đặt `@RefreshScope` trên phương thức `@Bean`, trên lớp `@Configuration` và trên một component bean.
-- Chọn đúng vị trí annotation để tái tạo bean chứa cấu hình thay đổi.
-- Mô tả vòng đời bean trước và sau lệnh refresh.
-- Hiểu vì sao singleton khác vẫn có thể giữ proxy và nhận target mới sau refresh.
-- Nhận biết giới hạn với tham chiếu trực tiếp, bean không do Spring quản lý, tài nguyên và các loại bean không thể refresh.
-- Thiết kế kiểm thử và vận hành refresh an toàn trong ứng dụng Spring Cloud Config.
+- Explain how `@RefreshScope` works through a scoped proxy and target bean cache.
+- Distinguish placing `@RefreshScope` on a `@Bean` method, on a `@Configuration` class, and on a component bean.
+- Choose the right annotation placement to recreate beans holding changed configuration.
+- Describe the bean lifecycle before and after a refresh command.
+- Understand why other singletons can still hold a proxy and receive a new target after a refresh.
+- Recognize limitations with direct references, non-Spring-managed beans, resources, and non-refreshable bean types.
+- Design tests and safely operate refresh in a Spring Cloud Config application.
 
-## 2. Vì sao cần `@RefreshScope`?
+## 2. Why Is `@RefreshScope` Needed?
 
-Giả sử `order-service` đọc địa chỉ của dịch vụ inventory từ Config Server:
+Suppose `order-service` reads the inventory service address from Config Server:
 
 ```yaml
 inventory:
@@ -27,55 +27,55 @@ inventory:
     read-timeout: 3s
 ```
 
-Ứng dụng tạo một HTTP client lúc khởi động và dùng client đó trong suốt vòng đời của singleton service. Sau khi nhóm vận hành đổi `base-url` trong Git và ứng dụng nhận cấu hình mới, trường hợp sau có thể xảy ra:
+The application creates an HTTP client at startup and uses that client throughout the singleton service's lifetime. After the operations team changes `base-url` in Git and the application receives the new configuration, the following can happen:
 
-- `Environment` đã chứa giá trị `base-url` mới.
-- Bean HTTP client đã được tạo trước đó vẫn giữ URL cũ.
-- Singleton service vẫn đang sử dụng bean HTTP client cũ.
+- The `Environment` already contains the new `base-url` value.
+- The previously created HTTP client bean still holds the old URL.
+- The singleton service is still using the old HTTP client bean.
 
-Việc nạp lại property source không tự động tạo lại mọi object đã được khởi tạo. Nếu một bean cần được tạo lại để áp dụng giá trị mới, có thể đặt bean đó trong `@RefreshScope`.
+Reloading property sources does not automatically recreate every already-initialized object. If a bean must be recreated to apply new values, you can place that bean in `@RefreshScope`.
 
-`@RefreshScope` thường phù hợp với bean có cấu hình được đọc khi khởi tạo, chẳng hạn HTTP client, bộ định tuyến hoặc một thành phần tích hợp có thể xây dựng lại an toàn. Nó không phải cơ chế tự động cập nhật mọi biến trong ứng dụng và cũng không thay thế thiết kế quản lý cấu hình.
+`@RefreshScope` is typically suitable for beans whose configuration is read at initialization, such as HTTP clients, routers, or integration components that can be safely rebuilt. It is not a mechanism that automatically updates every variable in the application, nor does it replace proper configuration management design.
 
-## 3. `@RefreshScope` hoạt động như thế nào?
+## 3. How Does `@RefreshScope` Work?
 
-`@RefreshScope` là một scope của Spring Cloud, được triển khai dựa trên scoped proxy. Thay vì để các bean khác giữ trực tiếp target object, Spring cung cấp một proxy đại diện cho bean refresh-scoped.
+`@RefreshScope` is a Spring Cloud scope implemented via a scoped proxy. Instead of letting other beans hold the target object directly, Spring provides a proxy representing the refresh-scoped bean.
 
-Vòng đời cơ bản:
+Basic lifecycle:
 
-1. Spring đăng ký bean definition trong refresh scope và tạo proxy để các bean khác inject.
-2. Khi proxy được gọi lần đầu, scope tạo target bean thật và cache target đó.
-3. Các lời gọi tiếp theo đi qua proxy đến target đang được cache.
-4. Khi sự kiện refresh được xử lý, scope xóa target đã cache.
-5. Target không nhất thiết được tạo lại ngay tại thời điểm refresh. Ở lần gọi tiếp theo qua proxy, scope tạo target mới bằng `Environment` hiện tại.
-6. Proxy mà các bean khác đang giữ vẫn có thể giữ nguyên; nó chuyển lời gọi đến target mới.
+1. Spring registers the bean definition in the refresh scope and creates a proxy for other beans to inject.
+2. When the proxy is called for the first time, the scope creates the real target bean and caches it.
+3. Subsequent calls route through the proxy to the cached target.
+4. When a refresh event is processed, the scope evicts the cached target.
+5. The target is not necessarily recreated immediately at refresh time. On the next call through the proxy, the scope creates a new target using the current `Environment`.
+6. The proxy held by other beans can remain unchanged; it forwards calls to the new target.
 
 ```mermaid
 sequenceDiagram
-    participant Caller as Singleton sử dụng bean
+    participant Caller as Singleton using the bean
     participant Proxy as Refresh-scoped proxy
     participant Scope as RefreshScope
     participant Target as Target bean
-    Caller->>Proxy: Gọi phương thức
-    Proxy->>Scope: Lấy target hiện tại
-    Scope->>Target: Tạo target lần đầu (nếu chưa có)
+    Caller->>Proxy: Invoke method
+    Proxy->>Scope: Get current target
+    Scope->>Target: Create target on first call (if absent)
     Target-->>Proxy: Target instance
-    Proxy->>Target: Chuyển tiếp lời gọi
-    Target-->>Caller: Kết quả
-    Note over Scope,Target: Khi refresh, scope xóa target khỏi cache
-    Caller->>Proxy: Gọi phương thức tiếp theo
-    Proxy->>Scope: Lấy target hiện tại
-    Scope->>Target: Tạo target mới từ Environment mới
-    Proxy->>Target: Chuyển tiếp lời gọi
+    Proxy->>Target: Forward call
+    Target-->>Caller: Result
+    Note over Scope,Target: On refresh, scope evicts target from cache
+    Caller->>Proxy: Invoke next method
+    Proxy->>Scope: Get current target
+    Scope->>Target: Create new target from updated Environment
+    Proxy->>Target: Forward call
 ```
 
-Refresh chủ yếu làm mất hiệu lực target đang cache. Đây là lý do một bean được refresh scope có thể nhận giá trị mới mà singleton đang inject nó không cần được tạo lại.
+Refresh primarily invalidates the cached target. This is why a refresh-scoped bean can pick up new values without the singleton injecting it having to be recreated.
 
-## 4. Đặt `@RefreshScope` trên phương thức `@Bean`
+## 4. Placing `@RefreshScope` on a `@Bean` Method
 
-Đây là cách rõ ràng khi mục tiêu là làm mới một bean cụ thể được tạo trong lớp cấu hình.
+This is the clearest approach when the goal is to refresh a specific bean created inside a configuration class.
 
-Ví dụ:
+Example:
 
 ```java
 import java.net.URI;
@@ -99,14 +99,14 @@ public class InventoryClientConfiguration {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `InventoryClientConfiguration` là lớp cấu hình thông thường.
-- `inventoryClient()` tạo một bean có tên `inventoryClient`.
-- `@RefreshScope` được đặt trên phương thức `@Bean`, vì vậy bean `InventoryClient` do phương thức tạo ra là bean cần được refresh.
-- Các tham số `@Value` được phân giải khi target bean được tạo. Sau refresh, lần tạo target tiếp theo sử dụng giá trị từ `Environment` mới.
+- `InventoryClientConfiguration` is a regular configuration class.
+- `inventoryClient()` produces a bean named `inventoryClient`.
+- `@RefreshScope` is placed on the `@Bean` method, so the `InventoryClient` bean produced by the method is the one to be refreshed.
+- The `@Value` parameters are resolved when the target bean is created. After a refresh, the next target creation uses values from the updated `Environment`.
 
-Một service singleton có thể inject bean đó:
+A singleton service can inject that bean:
 
 ```java
 @Service
@@ -124,17 +124,17 @@ public class StockReservationService {
 }
 ```
 
-Spring inject scoped proxy cho `InventoryClient`. `StockReservationService` vẫn là singleton; khi gọi `inventoryClient.reserve(...)`, proxy tìm target hiện tại. Sau khi target cũ bị xóa khỏi refresh scope, lời gọi tiếp theo sẽ kích hoạt tạo target mới.
+Spring injects a scoped proxy for `InventoryClient`. `StockReservationService` remains a singleton; when calling `inventoryClient.reserve(...)`, the proxy looks up the current target. After the old target is evicted from the refresh scope, the next call triggers creation of a new target.
 
-### Vì sao nên dùng tham số phương thức `@Bean`?
+### Why Use `@Bean` Method Parameters?
 
-Đặt cấu hình ở tham số phương thức giúp thể hiện rõ giá trị được đọc khi bean target được tạo. Nó cũng tránh việc lớp cấu hình giữ một field đã được bind một lần rồi truyền cùng object cũ vào những lần tạo bean tiếp theo.
+Placing configuration in method parameters makes it explicit that values are read when the target bean is created. It also avoids having the configuration class hold a field bound once and pass the same old object into subsequent bean creations.
 
-Với lớp cấu hình dùng `proxyBeanMethods = false`, nên khai báo dependency qua tham số phương thức `@Bean` thay vì gọi trực tiếp phương thức `@Bean` khác. Cách này làm quan hệ phụ thuộc rõ ràng và không dựa vào method interception của `@Configuration`.
+For a configuration class using `proxyBeanMethods = false`, declare dependencies via `@Bean` method parameters instead of directly calling another `@Bean` method. This keeps dependency relationships explicit and does not rely on `@Configuration` method interception.
 
-## 5. Đặt `@RefreshScope` trên lớp `@Configuration`
+## 5. Placing `@RefreshScope` on a `@Configuration` Class
 
-Có thể thấy ví dụ như sau:
+You might see an example like this:
 
 ```java
 @Configuration
@@ -155,9 +155,9 @@ public class InventoryClientConfiguration {
 }
 ```
 
-Điểm quan trọng: annotation ở đây áp dụng cho bean `InventoryClientConfiguration` (bean đại diện cho lớp cấu hình). Nó không tự động đặt scope `refresh` lên các bean được khai báo bởi những phương thức `@Bean` bên trong.
+Important point: the annotation here applies to the `InventoryClientConfiguration` bean (the bean representing the configuration class). It does not automatically apply the `refresh` scope to beans declared by `@Bean` methods inside it.
 
-Do đó, nếu `InventoryClient` là bean cần được tái tạo sau refresh, hãy đặt `@RefreshScope` trên chính phương thức `inventoryClient()`. Nếu `InventoryHealthIndicator` cũng giữ trạng thái hoặc tài nguyên được tạo từ cấu hình cũ và cần tái tạo, hãy đánh giá riêng bean đó và đặt annotation trên phương thức tương ứng.
+Therefore, if `InventoryClient` is the bean that needs to be recreated after refresh, place `@RefreshScope` on the `inventoryClient()` method itself. If `InventoryHealthIndicator` also holds state or resources created from old configuration and needs recreation, evaluate that bean separately and annotate its corresponding method.
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -178,19 +178,19 @@ public class InventoryClientConfiguration {
 }
 ```
 
-Trong ví dụ thứ hai, chỉ `InventoryClient` được refresh-scoped. `InventoryHealthIndicator` vẫn là singleton nhưng giữ tham chiếu đến proxy `InventoryClient`, nên nó có thể gọi target mới thông qua proxy. Nếu health indicator tự lưu URL hoặc trạng thái khác từ cấu hình lúc khởi tạo, nó cũng có thể cần được refresh riêng.
+In the second example, only `InventoryClient` is refresh-scoped. `InventoryHealthIndicator` remains a singleton, yet holds a reference to the `InventoryClient` proxy, so it can invoke the new target through the proxy. If the health indicator itself stores a URL or other state from configuration at startup, it may also need to be refreshed separately.
 
-### Khi nào nên đặt trên lớp cấu hình?
+### When Should It Be Placed on the Configuration Class?
 
-Chỉ cân nhắc khi chính bean cấu hình có trạng thái hoặc phụ thuộc cần được tạo lại và nhóm hiểu rõ vòng đời của configuration bean. Đây không phải cách rút gọn để làm mới tất cả bean sản xuất trong lớp.
+Consider this only when the configuration bean itself holds state or dependencies that need to be recreated and the team clearly understands the configuration bean's lifecycle. It is not a shorthand for refreshing all beans produced by the class.
 
-Trong phần lớn trường hợp, đặt annotation trên từng phương thức `@Bean` cần làm mới sẽ diễn đạt chính xác ý định hơn và tránh tạo kỳ vọng rằng mọi bean con đều được refresh.
+In most cases, placing the annotation on each `@Bean` method that needs refreshing expresses intent more accurately and avoids creating the expectation that every child bean is refreshed.
 
-## 6. Đặt `@RefreshScope` trên một component class
+## 6. Placing `@RefreshScope` on a Component Class
 
-Nếu bean được tạo bằng component scanning thay vì một phương thức `@Bean`, có thể đặt annotation trực tiếp trên lớp component.
+If a bean is created via component scanning rather than a `@Bean` method, you can place the annotation directly on the component class.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -214,62 +214,62 @@ public class CheckoutPolicy {
 }
 ```
 
-Ở đây `CheckoutPolicy` là bean component và chính bean đó thuộc refresh scope. Khi target bị xóa khỏi cache, lần gọi tiếp theo tạo một `CheckoutPolicy` mới và đọc giá trị `checkout.new-flow.enabled` từ `Environment` hiện tại.
+Here `CheckoutPolicy` is a component bean and that bean itself belongs to the refresh scope. When the target is evicted from the cache, the next call creates a new `CheckoutPolicy` and reads `checkout.new-flow.enabled` from the current `Environment`.
 
-Một component class chỉ nên có `@RefreshScope` nếu việc tạo lại object là an toàn. Tránh đặt scope này trên bean có constructor tạo side effect không thể lặp lại, ví dụ gửi giao dịch, đăng ký listener không có cơ chế hủy hoặc khởi tạo tài nguyên bên ngoài mà không giải phóng đúng cách.
+A component class should have `@RefreshScope` only if recreating the object is safe. Avoid placing this scope on beans whose constructors cause non-idempotent side effects, such as sending transactions, registering listeners without a deregistration mechanism, or initializing external resources without proper release.
 
-## 7. So sánh các vị trí đặt annotation
+## 7. Comparing Annotation Placements
 
-| Vị trí đặt `@RefreshScope` | Bean được áp dụng scope | Các bean do phương thức `@Bean` tạo ra | Khi nên dùng |
+| `@RefreshScope` Placement | Bean Receiving Scope | Beans Produced by `@Bean` Methods | When to Use |
 | --- | --- | --- | --- |
-| Trên phương thức `@Bean` | Bean do phương thức đó định nghĩa | Chỉ bean được đánh dấu chịu refresh scope | Khi cần tái tạo một hoặc một số bean cụ thể |
-| Trên lớp `@Configuration` | Chính bean cấu hình | Không tự động chuyển mọi bean sản xuất sang refresh scope | Khi chính configuration bean cần được refresh và đã hiểu tác động |
-| Trên lớp `@Component` hoặc bean stereotype | Chính component bean | Không liên quan đến các bean khác | Khi component đó cần đọc lại cấu hình bằng cách tạo target mới |
+| On `@Bean` method | The bean defined by that method | Only the annotated bean is subject to refresh scope | When one or a few specific beans need recreation |
+| On `@Configuration` class | The configuration bean itself | Does not automatically move produced beans into refresh scope | When the configuration bean itself needs refreshing and the impact is understood |
+| On `@Component` or stereotype bean class | The component bean itself | Does not affect other beans | When that component needs to re-read configuration by creating a new target |
 
-Một quy tắc dễ áp dụng: hãy đánh dấu đúng bean cần được tạo lại. Nếu bean được khai báo bằng `@Bean`, đánh dấu phương thức `@Bean`; nếu bean được phát hiện qua component scan, đánh dấu lớp component. Đừng đánh dấu lớp `@Configuration` với kỳ vọng tất cả phương thức `@Bean` của nó tự động được refresh.
+A simple rule of thumb: annotate the exact bean that needs to be recreated. If the bean is declared with `@Bean`, annotate the `@Bean` method; if the bean is discovered via component scan, annotate the component class. Do not annotate a `@Configuration` class expecting all of its `@Bean` methods to be refreshed automatically.
 
-## 8. Điều gì xảy ra với các bean singleton đang sử dụng proxy?
+## 8. What Happens to Singleton Beans Using the Proxy?
 
-Giả sử `StockReservationService` là singleton và inject `InventoryClient` có `@RefreshScope`. Trong thời gian chạy:
+Suppose `StockReservationService` is a singleton and injects an `@RefreshScope` `InventoryClient`. At runtime:
 
-- `StockReservationService` được tạo một lần.
-- Trường `inventoryClient` giữ scoped proxy.
-- Proxy tra cứu target hiện tại trong refresh scope mỗi khi cần chuyển tiếp lời gọi.
-- Khi refresh xóa target cũ, proxy không cần được inject lại vào `StockReservationService`.
-- Lần gọi kế tiếp tạo target mới và chuyển tiếp đến object mới.
+- `StockReservationService` is created once.
+- The `inventoryClient` field holds the scoped proxy.
+- The proxy looks up the current target in the refresh scope whenever it needs to forward a call.
+- When a refresh removes the old target, the proxy does not need to be re-injected into `StockReservationService`.
+- The next call creates a new target and forwards to the new object.
 
-Điều này chỉ hoạt động khi lời gọi tiếp tục đi qua proxy. Nếu một bean lấy target thật rồi lưu tham chiếu trực tiếp bằng cách bỏ qua proxy, tham chiếu đó không tự được thay thế. Tương tự, nếu code tự tạo object bằng `new InventoryClient(...)` thay vì để Spring quản lý, refresh scope không kiểm soát object đó.
+This only works as long as calls continue going through the proxy. If a bean extracts the real target and stores a direct reference bypassing the proxy, that reference is not automatically replaced. Similarly, if code instantiates objects manually with `new InventoryClient(...)` instead of letting Spring manage them, refresh scope does not control those objects.
 
-Tránh gọi `AopTestUtils.getTargetObject`, unwrap proxy hoặc giữ target nội bộ trong biến static. Những thao tác này có thể làm mất lợi ích của scope.
+Avoid calling `AopTestUtils.getTargetObject`, unwrapping the proxy, or storing the inner target in a static variable. Such practices undermine the benefits of the scope.
 
-## 9. Refresh scope không đồng nghĩa tạo lại ngay lập tức
+## 9. Refresh Scope Does Not Mean Immediate Recreation
 
-Một điểm dễ hiểu nhầm là thời điểm target được tạo lại. Khi refresh được kích hoạt, Spring Cloud cập nhật cấu hình và refresh scope xóa target đang cache. Target mới thường chỉ được khởi tạo ở lần truy cập tiếp theo.
+A common misconception concerns when the target is recreated. When a refresh is triggered, Spring Cloud updates configuration and refresh scope evicts the cached target. The new target is usually instantiated only on the next access.
 
-Ví dụ:
+Example:
 
-1. `inventoryClient` đang dùng `https://inventory-v1.internal`.
-2. Git được cập nhật thành `https://inventory-v2.internal`.
-3. Config Client nhận cấu hình mới và xử lý refresh.
-4. Refresh scope xóa target `InventoryClient` cũ.
-5. Không có lời gọi nào đến proxy trong khoảng thời gian này thì target mới chưa cần được tạo.
-6. Request tiếp theo gọi `inventoryClient` qua proxy, target mới được tạo với URL v2.
+1. `inventoryClient` is using `https://inventory-v1.internal`.
+2. Git is updated to `https://inventory-v2.internal`.
+3. Config Client receives the new configuration and processes the refresh.
+4. Refresh scope evicts the old `InventoryClient` target.
+5. If no calls hit the proxy during this interval, the new target does not need to be created yet.
+6. The next request calls `inventoryClient` through the proxy, and a new target is created with the v2 URL.
 
-Lazy recreation giúp tránh tạo lại mọi bean ngay cả khi không có ai sử dụng. Tuy nhiên, nếu constructor của bean mới thất bại, lỗi có thể chỉ xuất hiện ở lần truy cập đầu tiên sau refresh. Vì vậy, với bean quan trọng, cần có health check hoặc kiểm thử sau refresh để phát hiện sớm.
+Lazy recreation avoids recreating every bean even when nothing uses it. However, if the new bean's constructor fails, the error may only surface on the first access after refresh. Therefore, for critical beans, include health checks or post-refresh tests to catch failures early.
 
-## 10. Kích hoạt refresh trong ứng dụng
+## 10. Triggering Refresh in an Application
 
-Config Server có thể đọc được commit mới từ Git, nhưng client đang chạy không mặc nhiên tự cập nhật mọi bean. Cần một cơ chế gửi yêu cầu refresh đến client.
+Config Server can read new commits from Git, but running clients do not automatically update every bean by default. You need a mechanism to send a refresh request to the client.
 
-Với Spring Boot Actuator và Spring Cloud Context, một cách thường dùng là gọi endpoint refresh:
+With Spring Boot Actuator and Spring Cloud Context, a common approach is calling the refresh endpoint:
 
 ```bash
 curl -X POST http://localhost:8080/actuator/refresh
 ```
 
-Endpoint này yêu cầu ứng dụng làm mới các nguồn cấu hình có thể refresh và phát sự kiện để các thành phần như RefreshScope xử lý. Tên endpoint và hành vi chi tiết cần đối chiếu phiên bản Spring Cloud đang dùng.
+This endpoint instructs the application to refresh refreshable configuration sources and publish an event for components such as `RefreshScope` to handle. Check exact endpoint names and behavior against your Spring Cloud version.
 
-Để expose endpoint trong cấu hình Actuator:
+To expose the endpoint in Actuator configuration:
 
 ```yaml
 management:
@@ -279,66 +279,66 @@ management:
         include: health,info,refresh
 ```
 
-Chỉ expose endpoint cần thiết. Endpoint refresh có thể làm thay đổi hành vi ứng dụng đang chạy nên phải được bảo vệ bằng xác thực, phân quyền và giới hạn mạng. Không để endpoint quản trị mở công khai.
+Expose only necessary endpoints. The refresh endpoint can alter the behavior of a running application, so it must be protected with authentication, authorization, and network restrictions. Never leave management endpoints open to the public.
 
-Trong hệ thống nhiều instance, Spring Cloud Bus có thể phát sự kiện refresh đến nhiều client. Khi đó, mỗi instance xử lý refresh và refresh scope cục bộ xóa target đã cache. Bus phân phối sự kiện; nó không tự đảm bảo mọi bean đều được tạo lại thành công hoặc mọi instance đã nhận cùng cấu hình. Cần quan sát kết quả trên từng instance.
+In multi-instance systems, Spring Cloud Bus can broadcast refresh events to multiple clients. Each instance then handles the refresh and its local refresh scope evicts cached targets. Bus distributes the event; it does not by itself guarantee that every bean is recreated successfully or that every instance received the same configuration. Inspect the outcome on each instance.
 
-## 11. Các trường hợp không phù hợp với `@RefreshScope`
+## 11. Cases Unsuitable for `@RefreshScope`
 
-Không phải mọi bean đều nên được đặt trong refresh scope.
+Not every bean should be placed in refresh scope.
 
-### Bean có side effect khi tạo
+### Beans with Creation Side Effects
 
-Nếu constructor hoặc factory method gửi email, tạo giao dịch, đăng ký tài nguyên ngoài hoặc chạy một tác vụ không thể lặp lại an toàn, việc tạo lại target có thể lặp side effect. Hãy chuyển side effect sang một lifecycle hoặc service có kiểm soát riêng.
+If a constructor or factory method sends emails, creates transactions, registers external resources, or runs a task that cannot be safely repeated, recreating the target may repeat those side effects. Move side effects to a separately controlled lifecycle or service.
 
-### Tài nguyên cần đóng và giải phóng
+### Resources Requiring Closing and Release
 
-HTTP client, connection pool, thread pool hoặc file watcher có thể cần đóng trước khi thay thế. Hãy bảo đảm bean triển khai lifecycle callback như `close()` hoặc `@PreDestroy` phù hợp để tài nguyên cũ được giải phóng khi target bị hủy.
+HTTP clients, connection pools, thread pools, or file watchers may need to be closed before replacement. Ensure the bean implements appropriate lifecycle callbacks such as `close()` or `@PreDestroy` so old resources are released when the target is destroyed.
 
-### Bean bị giữ tham chiếu trực tiếp
+### Beans Held by Direct Reference
 
-Nếu code lưu target thật thay vì proxy, việc xóa target khỏi scope không thay thế tham chiếu đã lưu. Thiết kế phụ thuộc nên inject proxy và gọi qua proxy.
+If code stores the real target instead of the proxy, evicting the target from the scope does not replace the stored reference. Dependency design should inject the proxy and invoke through it.
 
-### Bean không do Spring quản lý
+### Beans Not Managed by Spring
 
-Object được tạo bằng `new`, static singleton tự quản lý hoặc object do thư viện bên ngoài tạo không tự tham gia refresh scope. Hãy đưa việc tạo object qua Spring hoặc xây dựng cơ chế cập nhật riêng.
+Objects created with `new`, self-managed static singletons, or objects created by external libraries do not automatically participate in refresh scope. Delegate object creation to Spring or build a dedicated update mechanism.
 
-### Bean hoặc loại tài nguyên không hỗ trợ refresh
+### Non-Refreshable Beans or Resource Types
 
-Một số loại bean có ràng buộc lifecycle hoặc được Spring Cloud đánh dấu không refreshable. Ví dụ, `HikariDataSource` nằm trong danh sách mặc định không thể refresh của Spring Cloud Context. Không nên giả định chỉ cần thêm annotation là mọi connection pool hoặc tài nguyên nền tảng có thể được thay thế an toàn.
+Some bean types have lifecycle constraints or are marked non-refreshable by Spring Cloud. For instance, `HikariDataSource` is in Spring Cloud Context's default non-refreshable list. Do not assume that merely adding an annotation lets any connection pool or infrastructure resource be replaced safely.
 
-Với datasource, hãy đánh giá riêng việc thay URL/credential, đóng connection hiện có, giao dịch đang chạy và khả năng tạo pool mới. Có thể cần rollout ứng dụng hoặc dùng cơ chế xoay vòng connection chuyên biệt thay vì refresh scope.
+For datasources, separately evaluate URL/credential rotation, closing existing connections, in-flight transactions, and creating a new pool. You may need an application rollout or a specialized connection-rotation mechanism instead of refresh scope.
 
-## 12. `@RefreshScope` và `@ConfigurationProperties`
+## 12. `@RefreshScope` and `@ConfigurationProperties`
 
-`@ConfigurationProperties` gom các thuộc tính có cấu trúc thành một bean. Spring Cloud có cơ chế rebind một số bean cấu hình khi refresh. Tuy nhiên, rebind giá trị và tái tạo bean là hai hành vi khác nhau.
+`@ConfigurationProperties` groups structured properties into a bean. Spring Cloud provides a mechanism to rebind certain configuration beans on refresh. However, rebinding values and recreating a bean are two distinct behaviors.
 
-- Nếu bean properties được rebind, các trường/thuộc tính của bean được cập nhật theo `Environment` mới theo cơ chế binding.
-- Nếu một bean khác đã dùng giá trị properties để tạo một client hoặc tài nguyên, việc rebind bean properties không tự tạo lại tài nguyên đó.
-- Nếu cần tái tạo tài nguyên phụ thuộc cấu hình, hãy đặt tài nguyên đó trong refresh scope hoặc thiết kế factory/reconfiguration riêng.
+- If a properties bean is rebound, its fields/properties are updated from the new `Environment` according to the binding mechanism.
+- If another bean already used those property values to construct a client or resource, rebinding the properties bean does not automatically recreate that resource.
+- If configuration-dependent resources must be recreated, place those resources in refresh scope or design a dedicated factory/reconfiguration mechanism.
 
-Ví dụ, `InventoryClientProperties` có thể được rebind, nhưng `InventoryClient` được tạo với `baseUrl` cũ vẫn có thể giữ giá trị cũ nếu nó không được làm mới. Đây là lý do cần xác định bean nào chứa dữ liệu cấu hình và bean nào chứa tài nguyên được xây dựng từ dữ liệu đó.
+For example, `InventoryClientProperties` might be rebound, yet an `InventoryClient` constructed with the old `baseUrl` could still hold the old value if it is not refreshed. That is why you must distinguish which bean holds configuration data and which bean holds resources built from that data.
 
-Không nên thêm `@RefreshScope` vào mọi lớp `@ConfigurationProperties` theo thói quen. Hãy chọn cơ chế phù hợp với cách ứng dụng sử dụng các giá trị và kiểm tra hành vi với phiên bản Spring Cloud cụ thể.
+Do not add `@RefreshScope` to every `@ConfigurationProperties` class out of habit. Choose the mechanism that matches how the application uses the values and verify behavior with your specific Spring Cloud version.
 
-## 13. Kiểm thử việc chọn vị trí annotation
+## 13. Testing Annotation Placement
 
-Một bài kiểm thử tốt cần chứng minh target bean được tạo lại và nhận cấu hình mới, đồng thời bean singleton sử dụng proxy vẫn hoạt động.
+A good test should prove that the target bean is recreated and receives the new configuration while the singleton bean using the proxy continues working.
 
-Có thể kiểm thử theo các bước:
+You can test with these steps:
 
-1. Khởi động context với `inventory.client.base-url=https://inventory-v1.internal`.
-2. Lấy `StockReservationService` và gọi phương thức dùng `InventoryClient`.
-3. Xác nhận target ban đầu nhận URL v1.
-4. Cập nhật property trong `Environment` hoặc dùng cơ chế refresh test phù hợp.
-5. Phát sự kiện refresh hoặc gọi `RefreshScope.refreshAll()` trong test.
-6. Gọi lại service singleton.
-7. Xác nhận proxy tạo target mới và target mới nhận URL v2.
-8. Xác nhận tài nguyên của target cũ được giải phóng nếu bean có lifecycle cleanup.
+1. Start the context with `inventory.client.base-url=https://inventory-v1.internal`.
+2. Obtain `StockReservationService` and invoke the method using `InventoryClient`.
+3. Verify the initial target received the v1 URL.
+4. Update the property in `Environment` or use an appropriate test refresh mechanism.
+5. Publish a refresh event or call `RefreshScope.refreshAll()` in the test.
+6. Call the singleton service again.
+7. Verify the proxy creates a new target and the new target receives the v2 URL.
+8. Verify old target resources are released if the bean has lifecycle cleanup.
 
-Nên có một kiểm thử đối chứng: đặt `@RefreshScope` chỉ trên lớp `@Configuration`, để chứng minh bean sản phẩm không tự động trở thành refresh-scoped. Điều này giúp tránh regression khi người khác chuyển annotation từ phương thức `@Bean` lên lớp cấu hình.
+Consider adding a control test: place `@RefreshScope` only on the `@Configuration` class to prove the produced bean does not automatically become refresh-scoped. This helps prevent regressions if someone later moves the annotation from the `@Bean` method up to the configuration class.
 
-Ví dụ test ở mức khái niệm:
+Conceptual test example:
 
 ```java
 @SpringBootTest
@@ -355,59 +355,59 @@ class InventoryClientRefreshTest {
 
     @Test
     void recreatesClientAfterRefresh() {
-        // Thiết lập property ban đầu và gọi service để tạo target v1.
-        // Cập nhật property trong test Environment.
-        // Gọi refreshScope.refresh("inventoryClient") hoặc refreshAll().
-        // Gọi service lần nữa và xác nhận target được tạo với giá trị mới.
+        // Set initial property and call service to create v1 target.
+        // Update property in the test Environment.
+        // Call refreshScope.refresh("inventoryClient") or refreshAll().
+        // Call service again and verify target is created with the new value.
     }
 }
 ```
 
-Đoạn test là khung minh họa, không phải test hoàn chỉnh có thể chạy ngay. Cách thay đổi `Environment`, đăng ký `RefreshScope` và phát refresh event phụ thuộc cấu hình test và phiên bản Spring Cloud. Trong test tích hợp, ưu tiên dùng cơ chế refresh thật của ứng dụng để xác nhận toàn bộ đường đi từ cập nhật cấu hình đến target mới.
+This snippet is an illustrative skeleton, not a complete runnable test. How `Environment` is mutated, `RefreshScope` is registered, and refresh events are published depends on your test setup and Spring Cloud version. In integration tests, prefer exercising the application's real refresh mechanism to verify the full path from configuration update to the new target.
 
-## 14. Những lỗi thường gặp
+## 14. Common Pitfalls
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Resolve |
 | --- | --- | --- |
-| Đổi cấu hình nhưng bean vẫn dùng giá trị cũ | Bean không thuộc refresh scope hoặc refresh chưa được kích hoạt | Kiểm tra vị trí annotation và sự kiện refresh |
-| Đặt `@RefreshScope` trên `@Configuration` nhưng bean `@Bean` không đổi | Annotation chỉ áp dụng cho configuration bean | Đặt annotation trên từng phương thức `@Bean` cần refresh |
-| Service singleton vẫn hoạt động với target cũ | Nó giữ tham chiếu trực tiếp đến target thay vì scoped proxy | Inject proxy và không unwrap/giữ target thật |
-| Target mới lỗi khi được gọi | Cấu hình mới không hợp lệ hoặc constructor/factory thất bại | Kiểm tra property source, validation và log lần tạo target |
-| Tài nguyên cũ vẫn tồn tại | Bean không đóng tài nguyên đúng lifecycle hoặc thư viện tự quản lý tài nguyên | Bổ sung cleanup callback và kiểm thử giải phóng |
-| Một số bean cập nhật, một số bean không | Chỉ một phần bean được refresh-scoped hoặc rebind | Lập danh sách bean phụ thuộc cấu hình và chọn cơ chế riêng cho từng bean |
-| Datasource không thay đổi sau refresh | Loại datasource không refreshable hoặc pool có lifecycle đặc biệt | Kiểm tra `never-refreshable`, chính sách datasource và cân nhắc rollout |
-| Refresh endpoint trả lỗi hoặc không truy cập được | Endpoint chưa expose, thiếu dependency hoặc bị bảo vệ/chặn mạng | Kiểm tra Actuator exposure, security và log |
-| Nhiều instance có trạng thái khác nhau | Chỉ một instance nhận refresh hoặc sự kiện Bus chưa tới mọi client | Kiểm tra Bus, instance ID, log và trạng thái từng instance |
+| Configuration changed, but bean still uses old value | Bean is not in refresh scope or refresh was not triggered | Check annotation placement and refresh events |
+| Placed `@RefreshScope` on `@Configuration`, but `@Bean` bean did not change | Annotation only applies to the configuration bean | Place the annotation on each `@Bean` method that needs refreshing |
+| Singleton service still operates on the old target | It holds a direct reference to the target instead of the scoped proxy | Inject the proxy and do not unwrap/retain the real target |
+| New target fails when called | Invalid new configuration or constructor/factory failure | Check property sources, validation, and target creation logs |
+| Old resources remain active | Bean does not close resources on lifecycle destruction or library manages resources itself | Add cleanup callbacks and test resource release |
+| Some beans update, others do not | Only some beans are refresh-scoped or rebound | Inventory config-dependent beans and choose the right mechanism for each |
+| Datasource does not change after refresh | Datasource type is non-refreshable or pool has a special lifecycle | Check `never-refreshable`, datasource policy, and consider a rollout |
+| Refresh endpoint returns an error or is unreachable | Endpoint not exposed, missing dependency, or blocked by security/network | Check Actuator exposure, security, and logs |
+| Multiple instances have inconsistent state | Only one instance received refresh or Bus event did not reach all clients | Check Bus, instance IDs, logs, and per-instance state |
 
-## 15. Hướng dẫn chọn cách đặt annotation
+## 15. Guide to Choosing Annotation Placement
 
-| Tình huống | Cách đặt đề xuất | Lý do |
+| Scenario | Recommended Placement | Reason |
 | --- | --- | --- |
-| Một HTTP client được tạo từ phương thức `@Bean` cần đọc lại URL và timeout | `@RefreshScope` trên phương thức `@Bean` | Chỉ target client cần được tái tạo |
-| Một component chứa cờ tính năng được inject qua constructor | `@RefreshScope` trên component class | Chính component là bean cần tạo lại |
-| Một lớp `@Configuration` khai báo nhiều bean, chỉ một client thay đổi | `@RefreshScope` trên phương thức tạo client | Tránh refresh nhầm phạm vi hoặc tưởng mọi bean đều được scope |
-| Nhiều bean trong cùng configuration cần refresh độc lập | Đánh dấu từng phương thức `@Bean` cần thiết | Phạm vi và lifecycle rõ ràng cho từng bean |
-| Một bean properties chỉ cần cập nhật trường cấu hình | Dùng cơ chế rebind phù hợp; không thêm scope nếu không cần tái tạo | Rebind và recreate là hai yêu cầu khác nhau |
-| Một pool hoặc tài nguyên bị đánh dấu không refreshable | Dùng rollout hoặc cơ chế quản lý tài nguyên chuyên biệt | Annotation không vượt qua giới hạn lifecycle của loại tài nguyên |
+| An HTTP client created from a `@Bean` method needs to re-read URL and timeout | `@RefreshScope` on the `@Bean` method | Only the client target needs to be recreated |
+| A component holding feature flags injected via constructor | `@RefreshScope` on the component class | The component itself is the bean to recreate |
+| A `@Configuration` class declares multiple beans, only one client changes | `@RefreshScope` on the client's factory method | Avoids mis-scoping or assuming all beans are scoped |
+| Multiple beans in the same configuration need independent refresh | Annotate each required `@Bean` method | Clear scope and lifecycle per bean |
+| A properties bean only needs updated config fields | Use appropriate rebind mechanism; do not add scope unless recreation is needed | Rebinding and recreating are different requirements |
+| A pool or resource marked non-refreshable | Use rollout or a dedicated resource-management mechanism | The annotation does not bypass resource-type lifecycle limits |
 
-Hãy bắt đầu từ câu hỏi: object nào phải được tạo lại để áp dụng cấu hình mới? Sau đó đặt annotation lên bean tương ứng. Đây là cách giữ phạm vi refresh nhỏ, giảm thời gian gián đoạn và tránh tạo lại những thành phần không liên quan.
+Start with the question: which object must be recreated to apply the new configuration? Then place the annotation on the corresponding bean. This keeps the refresh blast radius small, reduces disruption, and avoids recreating unrelated components.
 
-## 16. Checklist trước khi dùng `@RefreshScope`
+## 16. Checklist Before Using `@RefreshScope`
 
-- [ ] Đã xác định bean cụ thể cần được tạo lại sau refresh.
-- [ ] Nếu bean được tạo bằng `@Bean`, annotation đặt trên đúng phương thức `@Bean`.
-- [ ] Không kỳ vọng annotation trên `@Configuration` tự động áp dụng cho mọi bean sản phẩm.
-- [ ] Nếu bean là component, annotation đặt trên đúng component class.
-- [ ] Bean được Spring quản lý và các consumer sử dụng scoped proxy.
-- [ ] Giá trị cấu hình được đọc lại khi target mới được tạo.
-- [ ] Constructor/factory có thể chạy lại an toàn và không lặp side effect ngoài ý muốn.
-- [ ] Tài nguyên cũ có lifecycle cleanup phù hợp.
-- [ ] Đã kiểm tra bean/resource có thuộc nhóm không refreshable hay không.
-- [ ] Đã cấu hình và bảo vệ endpoint refresh hoặc cơ chế phát sự kiện tương ứng.
-- [ ] Đã kiểm thử target cũ bị loại bỏ và target mới nhận giá trị mong muốn.
-- [ ] Đã kiểm tra hành vi trên tất cả instance nếu hệ thống chạy nhiều replica.
+- [ ] Identified the specific bean that needs to be recreated after refresh.
+- [ ] If created via `@Bean`, placed the annotation on the exact `@Bean` method.
+- [ ] Do not expect an annotation on `@Configuration` to automatically apply to all produced beans.
+- [ ] If the bean is a component, placed the annotation on the exact component class.
+- [ ] Bean is Spring-managed and consumers use the scoped proxy.
+- [ ] Configuration values are re-read when the new target is created.
+- [ ] Constructor/factory can safely re-run without repeating unintended side effects.
+- [ ] Old resources have appropriate lifecycle cleanup.
+- [ ] Checked whether the bean/resource belongs to a non-refreshable group.
+- [ ] Configured and secured the refresh endpoint or corresponding event broadcast mechanism.
+- [ ] Tested that the old target is evicted and the new target receives expected values.
+- [ ] Verified behavior across all instances if running multiple replicas.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
 - [Spring Cloud Context — Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html#refresh-scope)
 - [Spring Cloud Config Client](https://docs.spring.io/spring-cloud-config/reference/client.html)

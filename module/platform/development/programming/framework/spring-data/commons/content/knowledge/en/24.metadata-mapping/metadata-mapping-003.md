@@ -1,28 +1,28 @@
-# PersistentProperty, Association và mối quan hệ thuộc tính
+# PersistentProperty, Association, and Property Relationships
 
-Trong mô hình ánh xạ của Spring Data, một thuộc tính không chỉ có tên và kiểu Java. Framework còn cần biết thuộc tính thuộc kiểu miền nào, có phải định danh hoặc phiên bản không, chứa một giá trị hay nhiều giá trị, và có đại diện cho một liên kết được module lưu trữ nhận diện hay không.
+In Spring Data's mapping model, a property has more than just a Java name and type. The framework also needs to know which domain type the property belongs to, whether it is an identifier or version, whether it holds one value or multiple values, and whether it represents a link recognized by the storage module.
 
-`PersistentProperty` mô tả **metadata của một thuộc tính**. `Association` mô tả **metadata liên kết giữa các phía thuộc tính theo mô hình của module**. Chúng không chứa dữ liệu của một bản ghi và không tự quyết định toàn bộ cách tải, lưu hoặc truy vấn quan hệ.
+`PersistentProperty` describes the **metadata of a property**. `Association` describes the **association metadata between property sides according to the module's model**. They do not hold data for a specific record and do not on their own determine the entire way relationships are loaded, saved, or queried.
 
-Bài học thuộc chương **Metadata ánh xạ** của **SPRING_DATA_COMMONS**. Mục tiêu là hiểu các abstraction dùng chung để đọc metadata đúng ngữ nghĩa, đồng thời tôn trọng cách từng store ánh xạ đối tượng, collection, map và tham chiếu.
+This lesson belongs to the **Mapping Metadata** chapter of **SPRING_DATA_COMMONS**. The goal is to understand the shared abstractions for reading metadata semantically correctly, while respecting how each store maps objects, collections, maps, and references.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `PersistentEntity`, `PersistentProperty` và `Association`.
-- Đọc metadata tên, chủ sở hữu, kiểu và các vai trò đặc biệt của thuộc tính.
-- Phân biệt thuộc tính phức hợp, object nhúng và liên kết được module nhận diện.
-- Giải thích vì sao collection hoặc một trường tên `customerId` chưa đủ để kết luận có association.
-- Thiết kế công cụ đọc metadata có xét generic type, vòng tham chiếu và khác biệt giữa các store.
+- Distinguish `PersistentEntity`, `PersistentProperty`, and `Association`.
+- Read metadata for names, owners, types, and special property roles.
+- Distinguish composite properties, embedded objects, and module-recognized associations.
+- Explain why a collection or a field named `customerId` is not enough to conclude there is an association.
+- Design metadata-reading utilities that account for generic types, reference cycles, and differences between stores.
 
-## 1. Ba lớp metadata cần tách biệt
+## 1. Three Metadata Layers to Keep Separate
 
-| Abstraction | Câu hỏi chính |
+| Abstraction | Main Question |
 |---|---|
-| `PersistentEntity` | Kiểu miền này được mô tả và ánh xạ như thế nào? |
-| `PersistentProperty` | Một thuộc tính của kiểu miền có những đặc điểm gì? |
-| `Association` | Một liên kết được mô hình metadata mô tả qua các thuộc tính ra sao? |
+| `PersistentEntity` | How is this domain type described and mapped? |
+| `PersistentProperty` | What characteristics does a property of the domain type have? |
+| `Association` | How is a link described by the metadata model across properties? |
 
-Ví dụ một đơn hàng có:
+For example, an order has:
 
 ~~~text
 PurchaseOrder
@@ -33,101 +33,101 @@ PurchaseOrder
   customer
 ~~~
 
-Ở mức dữ liệu, một đối tượng `PurchaseOrder` có giá trị cụ thể cho các trường trên.
+At the data level, a `PurchaseOrder` object has concrete values for the fields above.
 
-Ở mức metadata:
+At the metadata level:
 
 ~~~text
-PersistentEntity của PurchaseOrder
+PersistentEntity of PurchaseOrder
         |
-        +--> PersistentProperty của id
-        +--> PersistentProperty của orderNumber
-        +--> PersistentProperty của shippingAddress
-        +--> PersistentProperty của items
-        +--> PersistentProperty của customer
+        +--> PersistentProperty of id
+        +--> PersistentProperty of orderNumber
+        +--> PersistentProperty of shippingAddress
+        +--> PersistentProperty of items
+        +--> PersistentProperty of customer
                     |
-                    +--> Association nếu module nhận diện
-                         đây là thuộc tính liên kết
+                    +--> Association if the module recognizes
+                         this as an association property
 ~~~
 
-Việc `shippingAddress` hoặc `items` chứa kiểu miền khác không tự chứng minh chúng có cùng ngữ nghĩa association với `customer`.
+The fact that `shippingAddress` or `items` holds another domain type does not automatically prove they share the same association semantics as `customer`.
 
-### 1.1. Metadata và giá trị là hai loại thông tin khác nhau
+### 1.1. Metadata and Values Are Two Different Kinds of Information
 
-| Thông tin | Metadata hay dữ liệu? |
+| Information | Metadata or Data? |
 |---|---|
-| Tên thuộc tính là `orderNumber` | Metadata |
-| Kiểu Java là `String` | Metadata |
-| Giá trị là `"ORD-2026-001"` | Dữ liệu |
-| Thuộc tính được nhận diện là định danh | Metadata |
-| Khách hàng được tham chiếu có id `"C01"` | Dữ liệu |
-| Module nhận diện thuộc tính là association | Metadata |
+| Property name is `orderNumber` | Metadata |
+| Java type is `String` | Metadata |
+| Value is `"ORD-2026-001"` | Data |
+| Property is recognized as the identifier | Metadata |
+| Referenced customer has id `"C01"` | Data |
+| Module recognizes the property as an association | Metadata |
 
-Cùng một `PersistentProperty` có thể dùng để mô tả nhiều đối tượng đơn hàng khác nhau. Nó không đại diện riêng cho trường của một bản ghi cụ thể.
+The same `PersistentProperty` can be used to describe many different order objects. It does not uniquely represent a field of a specific record.
 
-## 2. PersistentProperty mô tả những gì?
+## 2. What Does PersistentProperty Describe?
 
-Kiểu này nằm trong package:
+This type resides in the package:
 
 ~~~java
 org.springframework.data.mapping.PersistentProperty
 ~~~
 
-Nó dùng generic tự tham chiếu theo dạng:
+It uses self-referential generics of the form:
 
 ~~~java
 PersistentProperty<P extends PersistentProperty<P>>
 ~~~
 
-Cấu trúc này cho phép module định nghĩa một loại property riêng rồi giữ kiểu đó nhất quán trong entity metadata, association và các API liên quan.
+This structure allows a module to define its own property type and keep that type consistent across entity metadata, associations, and related APIs.
 
-Ví dụ module MongoDB có `MongoPersistentProperty`. Đây là metadata thuộc tính được mở rộng với thông tin của MongoDB, không phải một lớp dữ liệu miền khác.
+For example, the MongoDB module has `MongoPersistentProperty`. This is property metadata extended with MongoDB-specific information, not a different domain data class.
 
-Một số phương thức quan trọng:
+Some important methods:
 
-| Nhóm | API tiêu biểu | Ý nghĩa |
+| Group | Representative API | Meaning |
 |---|---|---|
-| Nhận diện | `getName()`, `getOwner()` | Tên thuộc tính và entity metadata chứa nó |
-| Kiểu | `getType()`, `getTypeInformation()` | Kiểu Java và mô tả kiểu có thêm thông tin generic |
-| Container | `isCollectionLike()`, `isArray()`, `isMap()` | Đặc điểm của kiểu chứa dữ liệu |
-| Thành phần | `getComponentType()`, `getMapValueType()` | Kiểu phần tử hoặc giá trị map khi xác định được |
-| Vai trò | `isIdProperty()`, `isVersionProperty()` | Thuộc tính định danh hoặc phiên bản |
-| Liên kết | `isAssociation()`, `getAssociation()` | Có phải liên kết được module nhận diện và metadata liên quan |
-| Persistence | `isTransient()`, `isWritable()` | Vai trò trong ánh xạ và khả năng ghi theo metadata |
-| Annotation | `findAnnotation(...)` | Đọc annotation theo quy tắc của property implementation |
+| Identification | `getName()`, `getOwner()` | Property name and the entity metadata that contains it |
+| Type | `getType()`, `getTypeInformation()` | Java type and type descriptor with generic information |
+| Container | `isCollectionLike()`, `isArray()`, `isMap()` | Characteristics of the data-holding type |
+| Component | `getComponentType()`, `getMapValueType()` | Element type or map value type when determinable |
+| Role | `isIdProperty()`, `isVersionProperty()` | Identifier or version property |
+| Link | `isAssociation()`, `getAssociation()` | Whether it is a module-recognized link and its associated metadata |
+| Persistence | `isTransient()`, `isWritable()` | Role in mapping and writability according to metadata |
+| Annotation | `findAnnotation(...)` | Read annotations according to the property implementation's rules |
 
-Các thông tin như field, getter, setter hoặc cách truy cập cũng có thể được metadata cung cấp. Không nên giả định mọi property đều chỉ tương ứng với một field có thể sửa trực tiếp.
+Information such as field, getter, setter, or access method may also be provided by metadata. You should not assume every property corresponds solely to a directly mutable field.
 
-### 2.1. Owner là kiểu đang chứa thuộc tính
+### 2.1. Owner Is the Containing Type
 
-Nếu đang xét `PurchaseOrder.customer`:
+When examining `PurchaseOrder.customer`:
 
 ~~~text
 property.getName()        -> customer
-property.getOwner()       -> metadata của PurchaseOrder
+property.getOwner()       -> metadata of PurchaseOrder
 property.getType()        -> Customer
 ~~~
 
-Owner không phải kiểu đích của tham chiếu. Nó là entity metadata chứa property đang xét.
+The owner is not the target type of the reference. It is the entity metadata containing the property being inspected.
 
-Phân biệt này quan trọng khi xây tên đường dẫn, đọc annotation hoặc xác định nơi khai báo quy tắc ánh xạ.
+This distinction is important when building path names, reading annotations, or determining where mapping rules are declared.
 
-### 2.2. Vai trò định danh và phiên bản không suy từ tên một cách chung
+### 2.2. Identifier and Version Roles Are Not Inferred Generally from Names
 
-Không viết công cụ metadata theo quy tắc:
+Do not write metadata tools following the rule:
 
 ~~~text
-Tên bằng "id" thì chắc chắn là định danh.
-Tên bằng "version" thì chắc chắn là phiên bản.
+Name equals "id" means it is definitely the identifier.
+Name equals "version" means it is definitely the version.
 ~~~
 
-Module có quy ước và annotation riêng. Hãy dùng metadata `isIdProperty()` hoặc `isVersionProperty()` của module đã cấu hình.
+Modules have their own conventions and annotations. Use the `isIdProperty()` or `isVersionProperty()` metadata of the configured module.
 
-Ngược lại, một trường tên `customerId` có thể chỉ là một giá trị tham chiếu do ứng dụng quản lý, không phải định danh của chính entity đang xét.
+Conversely, a field named `customerId` might simply be an application-managed reference value, not the identifier of the entity itself.
 
-## 3. Kiểu Java, generic type và kiểu phần tử
+## 3. Java Types, Generic Types, and Element Types
 
-Giả sử mô hình có:
+Suppose the model has:
 
 ~~~java
 private Address shippingAddress;
@@ -135,19 +135,19 @@ private List<LineItem> items;
 private Map<String, Address> contactsByRole;
 ~~~
 
-Cần đọc chúng ở hai mức:
+They should be read at two levels:
 
-| Thuộc tính | Kiểu chứa | Kiểu dữ liệu cần quan tâm thêm |
+| Property | Container Type | Inner Data Type of Interest |
 |---|---|---|
-| `shippingAddress` | `Address` | Chính kiểu Address |
-| `items` | `List` | Phần tử LineItem |
-| `contactsByRole` | `Map` | Khóa String và giá trị Address |
+| `shippingAddress` | `Address` | The Address type itself |
+| `items` | `List` | Element LineItem |
+| `contactsByRole` | `Map` | Key String and value Address |
 
-Chỉ đọc `getType()` của `items` sẽ thấy kiểu container, chưa đủ để duyệt metadata của `LineItem`.
+Reading only `getType()` on `items` gives the container type, which is not enough to traverse `LineItem` metadata.
 
-`getTypeInformation()` giữ mô tả kiểu phong phú hơn. Với collection, có thể dùng thông tin phần tử; với map, cần xem riêng kiểu giá trị thay vì mặc định dùng cùng một quy tắc như list.
+`getTypeInformation()` holds a richer type description. For collections, you can use element information; for maps, you need to inspect the value type separately rather than assuming the same rule as a list.
 
-Ví dụ đọc mô tả:
+Example reading the description:
 
 ~~~java
 import org.springframework.data.mapping.PersistentProperty;
@@ -179,61 +179,61 @@ public static void printProperty(PersistentProperty<?> property) {
 }
 ~~~
 
-Đoạn mã chỉ đọc metadata. Nó không đọc hoặc thay đổi dữ liệu của bất kỳ đơn hàng nào.
+This code only reads metadata. It does not read or modify data of any order.
 
-### 3.1. Không giả định generic type luôn xác định được
+### 3.1. Do Not Assume Generic Types Are Always Determinable
 
-Raw type như:
+A raw type such as:
 
 ~~~java
 private List items;
 ~~~
 
-làm mất thông tin phần tử so với `List<LineItem>`.
+loses element information compared to `List<LineItem>`.
 
-Các chuỗi kế thừa generic cũng có thể cần metadata trong đúng ngữ cảnh kiểu chủ sở hữu để giải quyết type variable.
+Generic inheritance hierarchies may also require metadata in the right owner-type context to resolve type variables.
 
-Vì vậy, công cụ đọc metadata phải xử lý trường hợp không xác định được kiểu phần tử hoặc kiểu giá trị. Không tự gán `Object` rồi suy ra đó là một entity có đầy đủ thuộc tính để duyệt.
+Therefore, metadata-reading utilities must handle cases where the element type or value type cannot be determined. Do not blindly assign `Object` and infer that it is a full-fledged entity with properties to traverse.
 
-## 4. Association không đồng nghĩa mọi object lồng nhau
+## 4. Association Does Not Mean Every Nested Object
 
-Một thuộc tính có thể liên quan đến kiểu miền khác theo nhiều cách:
+A property can relate to another domain type in several ways:
 
-1. Chứa một object được nhúng vào bản ghi hiện tại.
-2. Chứa collection các giá trị được lưu cùng aggregate.
-3. Chứa một mã định danh do ứng dụng dùng để tra cứu.
-4. Chứa một tham chiếu được module nhận diện và ánh xạ bằng cơ chế riêng.
-5. Đại diện một quan hệ theo mô hình store.
+1. Holding an object embedded into the current record.
+2. Holding a collection of values stored with the aggregate.
+3. Holding an identifier used by the application for lookup.
+4. Holding a reference recognized and mapped by the module via a dedicated mechanism.
+5. Representing a relationship according to the store's model.
 
-`isAssociation()` trả lời theo quy tắc của property implementation, không chỉ theo việc kiểu Java là một class do ứng dụng định nghĩa.
+`isAssociation()` answers according to the property implementation's rules, not merely whether the Java type is an application-defined class.
 
-### 4.1. Thuộc tính phức hợp khác liên kết được nhận diện
+### 4.1. Composite Properties Differ from Recognized Associations
 
-Trong một store tài liệu:
+In a document store:
 
 ~~~java
 private Address shippingAddress;
 ~~~
 
-có thể được lưu như object nhúng. Framework có thể cần metadata của Address để ánh xạ các thuộc tính con, nhưng điều đó không buộc property phải có `isAssociation() == true`.
+can be stored as an embedded object. The framework may need `Address` metadata to map child properties, but that does not force the property to have `isAssociation() == true`.
 
-Ngược lại, một thuộc tính tham chiếu có annotation của module có thể được nhận diện là association.
+Conversely, a reference property with a module annotation may be recognized as an association.
 
-Do đó:
+Therefore:
 
 ~~~text
-Có kiểu miền lồng nhau
-        không tự suy ra
-Là association của module
+Having a nested domain type
+        does not automatically imply
+Being a module association
 ~~~
 
-Tương tự, “entity” trong API metadata Commons không được hiểu tự động là “lớp có annotation @Entity của JPA”. Cách nhận diện persistent type và simple type phụ thuộc mapping context, converter và module.
+Similarly, "entity" in the Commons metadata API must not be automatically understood as "a class annotated with JPA's @Entity." How persistent types and simple types are recognized depends on the mapping context, converters, and module.
 
-## 5. Ví dụ cụ thể với MongoDB mapping metadata
+## 5. Concrete Example with MongoDB Mapping Metadata
 
-Ví dụ này chọn Spring Data MongoDB để có một mapping context cụ thể. Nó không thiết lập quy tắc chung rằng mọi module đều phân loại thuộc tính giống MongoDB.
+This example chooses Spring Data MongoDB to provide a concrete mapping context. It does not establish a universal rule that every module classifies properties the same way as MongoDB.
 
-### 5.1. Mô hình minh họa
+### 5.1. Illustrative Model
 
 ~~~java
 import java.math.BigDecimal;
@@ -277,7 +277,7 @@ public class PurchaseOrder {
 }
 ~~~
 
-Các kiểu liên quan:
+Related types:
 
 ~~~java
 public class Address {
@@ -309,34 +309,34 @@ public class Customer {
 }
 ~~~
 
-Mã chỉ trình bày các field phục vụ phân tích metadata. MongoDB mapping có thể dùng field access; không cần thêm getter/setter chỉ để các ví dụ đọc metadata dưới đây nhìn thấy thuộc tính.
+The code only shows fields for metadata analysis. MongoDB mapping can use field access; there is no need to add getters/setters just for the metadata-reading examples below to see the properties.
 
-Giả định không có custom converter làm thay đổi cách ánh xạ Address, LineItem hoặc Customer trong ví dụ.
+Assume no custom converter changes how Address, LineItem, or Customer is mapped in the example.
 
-### 5.2. Phân loại theo ý nghĩa lưu trữ
+### 5.2. Classification by Storage Meaning
 
-| Thuộc tính | Ý nghĩa trong ví dụ |
+| Property | Meaning in Example |
 |---|---|
-| `id` | Định danh do metadata module nhận diện |
-| `version` | Thuộc tính phiên bản |
-| `orderNumber` | Thuộc tính chuỗi, có tên trường lưu trữ khác tên Java |
-| `shippingAddress` | Object nhúng |
-| `items` | Collection các giá trị được ánh xạ bên trong tài liệu |
-| `tags` | Mảng giá trị chuỗi |
-| `contactsByRole` | Map có giá trị là object Address |
-| `customer` | Tham chiếu được đánh dấu bằng `@DBRef` |
-| `customerId` | Một giá trị chuỗi; tên trường không tự tạo association |
-| `displayTotal` | Thuộc tính bị loại khỏi lưu trữ bởi `@Transient` |
+| `id` | Identifier recognized by module metadata |
+| `version` | Version property |
+| `orderNumber` | String property, with a stored field name differing from the Java name |
+| `shippingAddress` | Embedded object |
+| `items` | Collection of values mapped inside the document |
+| `tags` | Array of string values |
+| `contactsByRole` | Map whose values are Address objects |
+| `customer` | Reference marked with `@DBRef` |
+| `customerId` | A string value; the field name does not create an association on its own |
+| `displayTotal` | Property excluded from storage by `@Transient` |
 
-Với cấu hình ánh xạ thông thường của ví dụ, `customer` là association được module nhận diện qua `@DBRef`. Các object nhúng và collection giá trị không tự trở thành association chỉ vì chúng chứa kiểu do ứng dụng định nghĩa.
+With the standard mapping configuration in the example, `customer` is an association recognized by the module via `@DBRef`. Embedded objects and value collections do not automatically become associations just because they contain application-defined types.
 
-Tên `customerId` không tự tạo ràng buộc khóa ngoại, không tự tra cứu Customer và không tự đồng bộ với `customer`.
+The name `customerId` does not automatically create a foreign-key constraint, does not automatically look up Customer, and does not automatically synchronize with `customer`.
 
-Trong mô hình thực tế, chỉ nên giữ cả hai trường nếu ứng dụng có hợp đồng rõ về vai trò của chúng. Bài dùng cả hai để minh họa khác biệt metadata.
+In a real model, keep both fields only if the application has an explicit contract for their roles. The lesson uses both to illustrate metadata differences.
 
-### 5.3. Đọc property từ mapping context
+### 5.3. Reading Properties from the Mapping Context
 
-Giả định `mappingContext` là `MongoMappingContext` đã được cấu hình trong ứng dụng:
+Assuming `mappingContext` is a configured `MongoMappingContext` in the application:
 
 ~~~java
 import org.springframework.data.mongodb.core.mapping.MongoPersistentEntity;
@@ -359,41 +359,41 @@ printProperty(items);
 printProperty(customer);
 ~~~
 
-`printProperty` là helper ở mục 3.
+`printProperty` is the helper from section 3.
 
-Các quan sát đáng chú ý:
+Notable observations:
 
-- Tên property Java vẫn là `orderNumber`, dù tên trường lưu là `order_no`.
-- `items` có kiểu container và có thông tin phần tử LineItem.
-- `customer` có kiểu Customer và được module nhận diện là association.
-- Metadata owner của cả ba property là PurchaseOrder.
+- The Java property name remains `orderNumber`, even though the stored field name is `order_no`.
+- `items` has a container type and holds LineItem element information.
+- `customer` has type Customer and is recognized by the module as an association.
+- The owner metadata of all three properties is PurchaseOrder.
 
-`getRequiredPersistentProperty` thích hợp khi tên thuộc tính là một yêu cầu chắc chắn của công cụ; nếu không có, phương thức sẽ báo lỗi theo hợp đồng thay vì trả về một property giả định.
+`getRequiredPersistentProperty` is suitable when the property name is a strict requirement of the tool; if absent, the method fails according to contract instead of returning a hypothetical property.
 
-Khi tên đầu vào có thể không tồn tại, dùng `getPersistentProperty(...)` rồi xử lý trường hợp không có metadata.
+When the input name might not exist, use `getPersistentProperty(...)` and handle the missing-metadata case.
 
-### 5.4. Thuộc tính transient có thể không nằm trong tập metadata được đăng ký
+### 5.4. Transient Properties May Not Be in the Registered Metadata Set
 
-Không kỳ vọng mọi field Java đều xuất hiện như một property có thể duyệt trong `PersistentEntity`.
+Do not expect every Java field to appear as a traversable property in `PersistentEntity`.
 
-Ví dụ:
+For example:
 
 ~~~java
 MongoPersistentProperty displayTotal =
     entity.getPersistentProperty("displayTotal");
 ~~~
 
-Module có thể loại thuộc tính transient khỏi tập persistent property được đăng ký, nên kết quả lookup có thể không có.
+The module may exclude transient properties from the registered persistent property set, so the lookup result may be absent.
 
-`isTransient()` là một phần hợp đồng property metadata; điều đó không đồng nghĩa một vòng duyệt persistent properties nhất định sẽ luôn trả cả những property transient.
+`isTransient()` is part of the property metadata contract; that does not mean iterating over persistent properties will always yield transient properties as well.
 
-Vì vậy, không viết logic kiểm tra thành công theo kiểu “phải tìm thấy displayTotal rồi cờ transient mới được phép true”. Hãy kiểm tra cả việc thuộc tính có nằm trong tập metadata mà API đang cung cấp hay không.
+Therefore, do not write assertion logic like "displayTotal must be found and then its transient flag must be true." Also check whether the property is present in the metadata set provided by the API.
 
-## 6. Đọc Association mà không gán nhầm ngữ nghĩa
+## 6. Reading Association Without Misassigning Semantics
 
-`Association<P>` nằm trong package `org.springframework.data.mapping`.
+`Association<P>` resides in the package `org.springframework.data.mapping`.
 
-Có thể lấy nó từ property đã được module nhận diện là association:
+It can be obtained from a property recognized by the module as an association:
 
 ~~~java
 import org.springframework.data.mapping.Association;
@@ -415,7 +415,7 @@ public static void printAssociationSide(
         PersistentProperty<?> property) {
 
     if (property == null) {
-        System.out.println(side + "=không có metadata phía này");
+        System.out.println(side + "=no metadata on this side");
         return;
     }
 
@@ -428,54 +428,54 @@ public static void printAssociationSide(
 }
 ~~~
 
-Helper kiểm tra null ở từng phía để không giả định lúc nào cũng có metadata đối ứng.
+The helper checks for null on each side so it does not assume reciprocal metadata always exists.
 
-Các tên `getInverse()` và `getObverse()` là tên trong abstraction association. Không dùng chúng để suy ngay ra owning side, `mappedBy`, khóa ngoại hoặc quy tắc cascade của JPA.
+The names `getInverse()` and `getObverse()` are names in the association abstraction. Do not use them to immediately infer JPA's owning side, `mappedBy`, foreign keys, or cascade rules.
 
-Cần đọc ý nghĩa mà implementation module gắn cho các phía. Một liên kết một chiều không bắt buộc có một property đối ứng trên kiểu đích.
+You must read the meaning that the module implementation assigns to the sides. A unidirectional link does not require a corresponding property on the target type.
 
-### 6.1. Association liên kết metadata, không chứa đối tượng Customer
+### 6.1. Association Links Metadata, Not a Customer Object
 
-Một `Association` không phải:
+An `Association` is not:
 
-- Customer đã được tải từ database.
-- Một cursor dùng để truy xuất Customer.
-- Một join SQL được thực thi ngay khi gọi getter metadata.
-- Một quy tắc cascade chung của mọi store.
+- A Customer already loaded from the database.
+- A cursor used to fetch Customer.
+- A SQL join executed immediately when calling the metadata getter.
+- A universal cascade rule for all stores.
 
-Đọc association chỉ giúp hiểu mô hình ánh xạ. Cách chuyển tham chiếu thành dữ liệu và thời điểm truy xuất phụ thuộc converter, reference resolver, repository hoặc cơ chế của module.
+Reading the association only helps understand the mapping model. How references are resolved into data and when they are fetched depends on converters, reference resolvers, repositories, or module mechanisms.
 
-### 6.2. Có association không tự sinh quan hệ hai chiều
+### 6.2. Having an Association Does Not Auto-Generate a Bidirectional Relationship
 
-Nếu PurchaseOrder tham chiếu Customer, không suy ra Customer tự có collection các đơn hàng.
+If PurchaseOrder references Customer, do not infer that Customer automatically has a collection of orders.
 
-Muốn có chiều truy cập ngược, mô hình hoặc truy vấn phải được thiết kế tương ứng. Ngay cả khi có hai property ở hai phía, dữ liệu cũng không tự được đồng bộ chỉ vì metadata mô tả được liên kết.
+To have the reverse traversal direction, the model or queries must be designed accordingly. Even when properties exist on both sides, data is not automatically synchronized just because metadata describes the link.
 
-### 6.3. Association không tự bảo đảm toàn vẹn tham chiếu
+### 6.3. Association Does Not Automatically Guarantee Referential Integrity
 
-Trong ví dụ `@DBRef`, metadata không tạo ra một ràng buộc khóa ngoại quan hệ theo nghĩa SQL. Nếu dữ liệu đích không tồn tại, cách xử lý thuộc về module và thiết kế ứng dụng.
+In the `@DBRef` example, metadata does not create a relational foreign-key constraint in the SQL sense. If target data does not exist, how it is handled belongs to the module and application design.
 
-Không suy từ cờ association rằng framework sẽ tự lưu Customer mới khi lưu PurchaseOrder, tự xóa các đơn liên quan hoặc tự duy trì toàn bộ đồ thị đối tượng.
+Do not infer from the association flag that the framework will automatically save a new Customer when saving PurchaseOrder, automatically delete related orders, or automatically maintain the entire object graph.
 
-## 7. Ba trường hợp null cần phân biệt
+## 7. Three Null Cases to Distinguish
 
-| Trường hợp | Ý nghĩa |
+| Case | Meaning |
 |---|---|
-| Lookup property không có kết quả | Không có property metadata tương ứng trong entity metadata đang dùng |
-| `property.getAssociation()` không có kết quả | Không có association metadata cho property đó theo implementation |
-| Giá trị `order.customer` là null | Một đối tượng dữ liệu cụ thể không có giá trị Customer |
+| Property lookup yields no result | No matching property metadata in the entity metadata in use |
+| `property.getAssociation()` yields no result | No association metadata for that property according to the implementation |
+| Value of `order.customer` is null | A specific data object has no Customer value |
 
-Một property có association metadata vẫn có thể mang giá trị null trong một đối tượng cụ thể.
+A property with association metadata can still hold a null value in a specific object.
 
-Ngược lại, một property không phải association vẫn có thể chứa object Address với nhiều giá trị con.
+Conversely, a non-association property can still hold an Address object with multiple child values.
 
-Đừng dùng sự có mặt của dữ liệu để tự thay đổi phân loại metadata trong mỗi bản ghi.
+Do not use the presence of data to alter metadata classification per record.
 
-## 8. Metadata không phải API đọc giá trị tại một instance
+## 8. Metadata Is Not an API for Reading Values from an Instance
 
-Để đọc giá trị, cần một đối tượng dữ liệu và cơ chế truy cập tương ứng.
+To read a value, you need a data object and the corresponding access mechanism.
 
-Abstraction liên quan là `PersistentPropertyAccessor`. Ví dụ helper generic:
+The relevant abstraction is `PersistentPropertyAccessor`. Generic helper example:
 
 ~~~java
 import org.springframework.data.mapping.PersistentEntity;
@@ -491,274 +491,274 @@ public static <T, P extends PersistentProperty<P>> Object readValue(
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `entity` và `property` mô tả mô hình.
-- `instance` là đối tượng dữ liệu cụ thể.
-- Accessor đọc giá trị theo cơ chế truy cập được hỗ trợ.
+- `entity` and `property` describe the model.
+- `instance` is the concrete data object.
+- The accessor reads the value via the supported access mechanism.
 
-Không tự chuyển `property.getName()` thành thao tác reflection vào private field khi framework đã có accessor phù hợp.
+Do not turn `property.getName()` into manual reflection into a private field when the framework already provides a suitable accessor.
 
-Với mô hình bất biến, thao tác thay đổi thuộc tính có thể cần constructor hoặc cơ chế tạo lại đối tượng. Cờ `isWritable()` không nên được hiểu thành “có thể tùy ý sửa mọi object bằng reflection”.
+With immutable models, modifying a property may require a constructor or object reconstruction mechanism. The `isWritable()` flag should not be understood as "any object can be mutated arbitrarily via reflection."
 
-Cũng cần tách việc thay giá trị trong một object khỏi việc lưu giá trị đó về store. Metadata và accessor không tự thay thế một thao tác persistence.
+You must also separate changing a value in an object from saving that value back to the store. Metadata and accessors do not replace a persistence operation.
 
-## 9. Collection, map và số lượng liên kết là các trục khác nhau
+## 9. Collection, Map, and Link Multiplicity Are Independent Axes
 
-Cần phân loại một property theo nhiều câu hỏi độc lập:
+A property should be classified along multiple independent questions:
 
-| Câu hỏi | Ví dụ thông tin |
+| Question | Example Information |
 |---|---|
-| Kiểu chứa là gì? | Một giá trị, mảng, collection hay map |
-| Kiểu giá trị bên trong là gì? | String, LineItem, Address hoặc Customer |
-| Module có nhận diện association không? | Có/Không theo quy tắc ánh xạ |
-| Dữ liệu được lưu theo cấu trúc nào? | Nhúng, tham chiếu hoặc cấu trúc khác |
-| Vòng đời dữ liệu do ai quản lý? | Aggregate, entity riêng hoặc quy tắc ứng dụng |
+| What is the container type? | Single value, array, collection, or map |
+| What is the inner value type? | String, LineItem, Address, or Customer |
+| Does the module recognize an association? | Yes/No per mapping rules |
+| In what structure is the data stored? | Embedded, reference, or other structure |
+| Who manages the data lifecycle? | Aggregate, separate entity, or application rules |
 
-So sánh:
+Compare:
 
 ~~~java
 private List<LineItem> items;
 ~~~
 
-với:
+with:
 
 ~~~java
 @DBRef
 private List<Customer> reviewers;
 ~~~
 
-Cả hai đều chứa nhiều phần tử. Nhưng trong ví dụ MongoDB, một bên có thể là danh sách giá trị nhúng, bên còn lại là danh sách tham chiếu được module nhận diện.
+Both hold multiple elements. Yet in the MongoDB example, one side can be an embedded value list, while the other is a list of references recognized by the module.
 
-Cờ `isCollectionLike()` không thay thế `isAssociation()`. Cả hai cũng không tự cho biết:
+The `isCollectionLike()` flag does not replace `isAssociation()`. Neither one by itself tells you:
 
-- Có tải dữ liệu theo kiểu lazy hay không.
-- Có tự lưu hoặc xóa phần tử liên quan không.
-- Có ràng buộc duy nhất hoặc bắt buộc hay không.
-- Có cần join hoặc truy vấn riêng khi đọc không.
+- Whether data is loaded lazily.
+- Whether related elements are automatically saved or deleted.
+- Whether uniqueness or required constraints exist.
+- Whether a join or separate query is needed on read.
 
-Với map, còn có phân biệt khóa map và giá trị map. Không nên coi mọi key động là một property Java được khai báo tĩnh.
+With maps, there is also a distinction between map keys and map values. Do not treat every dynamic key as a statically declared Java property.
 
-## 10. Từ property đơn đến đường dẫn thuộc tính
+## 10. From a Single Property to a Property Path
 
-Một đường dẫn như:
+A path such as:
 
 ~~~text
 shippingAddress.city
 ~~~
 
-gồm nhiều property:
+consists of multiple properties:
 
 ~~~text
 PurchaseOrder.shippingAddress
 Address.city
 ~~~
 
-Để hiểu đầy đủ, cần:
+To understand it completely, you need to:
 
-1. Tìm metadata của `shippingAddress` trong owner PurchaseOrder.
-2. Xác định kiểu giá trị mà property mô tả.
-3. Lấy metadata phù hợp của Address nếu context hỗ trợ.
-4. Tìm property `city` trong Address.
+1. Find metadata for `shippingAddress` in owner PurchaseOrder.
+2. Determine the value type described by the property.
+3. Obtain the appropriate metadata for Address if the context supports it.
+4. Find property `city` in Address.
 
-Một property đơn không tự chứa toàn bộ ý nghĩa của mọi đường dẫn đi qua nó.
+A single property does not by itself hold the full meaning of every path passing through it.
 
-### 10.1. Tên đường dẫn Java khác đường dẫn lưu trữ
+### 10.1. Java Path Names Differ from Storage Paths
 
-Trong ví dụ:
+In the example:
 
 ~~~text
-Tên Java: orderNumber
-Tên lưu: order_no
+Java name: orderNumber
+Storage name: order_no
 ~~~
 
-Công cụ metadata chung nên giữ rõ hai vai trò. Metadata module có thể bổ sung tên trường, cột hoặc thông tin lưu trữ tương ứng.
+Shared metadata utilities should keep these two roles distinct. Module metadata can supplement field names, column names, or corresponding storage information.
 
-Không thay tên Java bằng tên lưu rồi dùng tùy tiện cho mọi API repository. Derived query, projection, sort hoặc matcher có quy tắc tiếp nhận đường dẫn riêng.
+Do not replace Java names with storage names and use them arbitrarily across all repository APIs. Derived queries, projections, sorts, or matchers have their own path acceptance rules.
 
-### 10.2. Đi qua collection cần ngữ nghĩa truy vấn
+### 10.2. Traversing a Collection Requires Query Semantics
 
-Đường dẫn hình dung:
+A conceptual path:
 
 ~~~text
 items.sku
 ~~~
 
-không chỉ là đọc một field trên một object duy nhất. Nó đi qua nhiều LineItem.
+is not just reading a field on a single object. It traverses multiple LineItems.
 
-Một truy vấn cần quy định điều gì được yêu cầu:
+A query must specify what is required:
 
-- Có ít nhất một phần tử có sku khớp?
-- Tất cả phần tử đều phải khớp?
-- Hai điều kiện phải cùng đúng trên một phần tử hay có thể đúng ở hai phần tử khác nhau?
+- Does at least one element have a matching sku?
+- Must all elements match?
+- Must two conditions both hold on the same element, or can they hold on two different elements?
 
-Metadata giúp biết đã đi qua collection; nó không tự chọn các lượng từ truy vấn thay ứng dụng.
+Metadata helps reveal that a collection is being traversed; it does not choose query quantifiers on behalf of the application.
 
-Ví dụ:
+For example:
 
 ~~~text
-items có sku = A
-AND items có quantity > 10
+items with sku = A
+AND items with quantity > 10
 ~~~
 
-có thể cần yêu cầu “cùng một LineItem”. Chỉ duyệt được hai đường dẫn metadata không chứng minh API truy vấn đã diễn đạt đúng ràng buộc đó.
+may need the requirement "same LineItem." Merely resolving two metadata paths does not prove a query API has expressed that constraint accurately.
 
-### 10.3. Đi qua map cần xử lý khóa động
+### 10.3. Traversing a Map Requires Handling Dynamic Keys
 
-Với:
+With:
 
 ~~~java
 Map<String, Address> contactsByRole;
 ~~~
 
-metadata biết giá trị map là Address, nhưng không tự biết dữ liệu hiện có những khóa nào như `billing` hay `shipping`.
+metadata knows the map value is Address, but does not inherently know which keys exist in the data, such as `billing` or `shipping`.
 
-Cách truy cập một khóa cụ thể trong truy vấn phụ thuộc store. Đừng tự ghép dấu chấm rồi cho rằng mọi backend sẽ hiểu như nhau.
+How a specific key is accessed in a query depends on the store. Do not blindly concatenate with dots and assume every backend interprets it identically.
 
-## 11. Duyệt đồ thị metadata mà không bị vòng lặp
+## 11. Traversing the Metadata Graph Without Cycles
 
-Một công cụ tạo báo cáo metadata có thể muốn duyệt tất cả kiểu liên quan.
+A metadata reporting tool might want to traverse all related types.
 
-Nhưng mô hình có thể chứa vòng:
+However, the model can contain cycles:
 
 ~~~text
 PurchaseOrder -> Customer -> PurchaseOrder -> ...
 ~~~
 
-Nếu cứ gặp kiểu phức hợp là đệ quy tiếp, công cụ có thể lặp vô hạn.
+If the tool keeps recursing whenever it encounters a complex type, it can loop infinitely.
 
-Một thiết kế cần xác định:
+A design must decide:
 
-- Duyệt cấu trúc nhúng hay cả tham chiếu?
-- Có theo association sang kiểu đích không?
-- Dừng ở simple type theo cấu hình nào?
-- Giới hạn độ sâu là bao nhiêu?
-- Cách nhận diện một kiểu hoặc đường đi đã gặp?
+- Traverse embedded structures only, or references too?
+- Follow associations to target types or not?
+- Stop at simple types under which configuration?
+- What is the depth limit?
+- How is an already-encountered type or path identified?
 
-### 11.1. Mục đích báo cáo quyết định cách đánh dấu đã thăm
+### 11.1. Reporting Purpose Determines How Visited Nodes Are Marked
 
-Có hai mục đích khác nhau:
+There are two different purposes:
 
-| Mục đích | Cách xử lý cần cân nhắc |
+| Purpose | Handling to Consider |
 |---|---|
-| Lập danh sách các kiểu trong đồ thị | Có thể đánh dấu toàn cục các kiểu đã gặp |
-| Liệt kê mọi đường dẫn từ một root | Cần giữ ngữ cảnh đường đi và chặn vòng trên nhánh hiện tại |
+| List all types in the graph | Can globally mark encountered types |
+| Enumerate all paths from a root | Must maintain path context and break cycles along the current branch |
 
-Nếu PurchaseOrder có cả `shippingAddress` và `billingAddress`, việc đánh dấu Address đã thăm toàn cục ngay sau nhánh đầu có thể làm mất các đường dẫn ở nhánh thứ hai.
+If PurchaseOrder has both `shippingAddress` and `billingAddress`, marking Address globally visited right after the first branch can cause paths in the second branch to be missed.
 
-Ngược lại, nếu chỉ cần danh sách kiểu, lặp lại mọi property của Address cho từng đường đi có thể không cần thiết.
+Conversely, if you only need a list of types, repeating every property of Address for each path may be unnecessary.
 
-Với mô hình generic, khóa nhận diện chỉ bằng `Class<?>` đôi khi không giữ đủ khác biệt kiểu. Khi cần phân biệt các ngữ cảnh generic, hãy dùng thông tin kiểu phù hợp từ metadata.
+With generic models, an identification key using only `Class<?>` sometimes fails to preserve type distinctions. When you need to distinguish generic contexts, use appropriate type information from metadata.
 
-### 11.2. Nhận diện cấu trúc lưu trữ trước khi đệ quy
+### 11.2. Identify Storage Structure Before Recursing
 
-Không phải mọi kiểu Java phức tạp đều nên bị mở ra thành cây property.
+Not every complex Java type should be expanded into a property tree.
 
-Một kiểu giá trị như Money có thể được converter lưu thành biểu diễn đơn giản. Khi đó, công cụ phải theo cấu hình mapping/conversion thực tế thay vì chỉ thấy đây là một class có nhiều field.
+A value type like Money may be stored by a converter as a simple representation. In that case, the tool must follow the actual mapping/conversion configuration instead of merely seeing a class with multiple fields.
 
-Tương tự, theo association sang một entity khác là lựa chọn của công cụ; nó không có cùng ý nghĩa với mở rộng object nhúng bên trong cùng tài liệu hoặc aggregate.
+Similarly, following an association to another entity is a choice made by the tool; it does not carry the same meaning as expanding an embedded object inside the same document or aggregate.
 
-### 11.3. Phác thảo thuật toán
+### 11.3. Algorithm Outline
 
 ~~~text
 describe(property, path, ancestors):
-    xuất tên, owner, kiểu và các cờ metadata
+    output name, owner, type, and metadata flags
 
-    nếu property là association:
-        xuất metadata liên kết
-        quyết định có theo sang kiểu liên quan hay không
+    if property is an association:
+        output association metadata
+        decide whether to follow to the related type
 
-    xác định kiểu giá trị:
-        map -> xét kiểu giá trị map
-        collection/array -> xét kiểu phần tử
-        còn lại -> xét kiểu property
+    determine value type:
+        map -> inspect map value type
+        collection/array -> inspect element type
+        otherwise -> inspect property type
 
-    nếu kiểu chưa xác định, là simple type hoặc đạt giới hạn:
-        dừng
+    if type is undetermined, is a simple type, or reaches limit:
+        stop
 
-    nếu kiểu tạo vòng trên đường đi hiện tại:
-        ghi nhận vòng và dừng nhánh
+    if type creates a cycle on the current path:
+        record cycle and stop branch
 
-    lấy persistent entity từ context đã cấu hình
-    duyệt các property theo hợp đồng API của entity đó
+    get persistent entity from configured context
+    iterate properties per that entity's API contract
 ~~~
 
-Đây là thuật toán mô tả, không phải cam kết rằng một API Commons duy nhất có thể suy ra mọi kiểu lưu trữ và vòng đời của mọi store.
+This is an illustrative algorithm, not a guarantee that a single Commons API can infer all storage types and lifecycles of every store.
 
-Khi dùng callback duyệt property và callback duyệt association, cần đọc hợp đồng của API tương ứng. Không cộng hai kết quả một cách máy móc rồi cho rằng chúng luôn là hai tập độc lập trong mọi cách truy xuất metadata.
+When using property-traversal and association-traversal callbacks, read the contract of the corresponding API. Do not mechanically sum both results and assume they are always two disjoint sets across every metadata access pattern.
 
-## 12. Mapping context phải phù hợp môi trường thực tế
+## 12. Mapping Context Must Match the Real Environment
 
-Metadata có ý nghĩa trong context đã tạo nó.
+Metadata has meaning within the context that created it.
 
-Một context được cấu hình bởi ứng dụng có thể biết:
+An application-configured context can know:
 
-- Các kiểu được nhận diện là persistent type.
-- Những kiểu được coi là simple type.
-- Quy tắc đặt tên và annotation của module.
-- Thông tin generic và các đặc điểm ánh xạ liên quan.
-- Cấu hình cần phối hợp với conversion của module.
+- Types recognized as persistent types.
+- Types considered simple types.
+- Module naming rules and annotations.
+- Generic information and related mapping characteristics.
+- Configuration coordinated with the module's conversions.
 
-Nếu công cụ tự tạo một context khác rồi bỏ qua các cấu hình đó, kết quả có thể lệch với cách ứng dụng thực sự đọc và ghi dữ liệu.
+If a tool creates another context on its own and omits those configurations, the results may diverge from how the application actually reads and writes data.
 
-Ví dụ, ứng dụng có converter đặc biệt cho Address nhưng công cụ lại đệ quy vào các field của Address theo giả định mặc định. Báo cáo khi đó có thể mô tả cấu trúc không tương ứng với dữ liệu lưu.
+For example, the application has a special converter for Address, yet the tool recurses into Address's fields under default assumptions. The report could then describe a structure that does not match the stored data.
 
-Đọc metadata trong context phù hợp thường hữu ích hơn tự quét `getDeclaredFields()` rồi đoán mọi quy tắc.
+Reading metadata in the right context is usually much more reliable than scanning `getDeclaredFields()` yourself and guessing all rules.
 
-## 13. Không áp dụng nguyên vẹn mô hình của một store sang store khác
+## 13. Do Not Apply One Store's Model Intact to Another Store
 
-| Ngữ cảnh | Điểm cần phân biệt |
+| Context | Point to Distinguish |
 |---|---|
-| MongoDB | Object nhúng và tham chiếu như DBRef có cách ánh xạ riêng |
-| JDBC/R2DBC | Cấu trúc aggregate, bảng con và tham chiếu định danh có quy tắc của module |
-| JPA | Quan hệ và entity metadata gắn với metamodel, mapping và provider JPA |
-| Công cụ dùng Commons | Chỉ có thể dựa vào phần hợp đồng chung mà implementation thực sự cung cấp |
+| MongoDB | Embedded objects and references such as DBRef have their own mapping |
+| JDBC/R2DBC | Aggregate structures, child tables, and identifier references follow module rules |
+| JPA | Relationships and entity metadata are tied to JPA metamodel, mapping, and provider |
+| Tools using Commons | Can rely only on the shared contract actually provided by the implementation |
 
-Ví dụ JPA có các khái niệm `@ManyToOne`, `@OneToMany`, owning side và `mappedBy`. Không lấy kết quả `Association` của một context MongoDB để giải thích thay cho các khái niệm đó.
+For example, JPA has concepts like `@ManyToOne`, `@OneToMany`, owning side, and `mappedBy`. Do not take the `Association` result from a MongoDB context to explain those concepts instead.
 
-Cũng không mặc định mọi module JPA đều cung cấp cùng một mapping context với mô hình property giống MongoDB. Một số nhu cầu metadata JPA đi qua metamodel và các abstraction riêng của module/provider.
+Nor should you assume every JPA module provides the exact same mapping context with a MongoDB-like property model. Some JPA metadata needs go through the metamodel and module/provider-specific abstractions.
 
-Điều có thể dùng chung là cách đặt câu hỏi: owner là ai, property có kiểu gì, container chứa gì, module nhận diện vai trò nào và cơ chế store nào chịu trách nhiệm thực thi.
+What can be shared is how to ask questions: who is the owner, what type does the property have, what does the container hold, which role does the module recognize, and which store mechanism is responsible for execution.
 
-## 14. Ứng dụng thực tế của metadata thuộc tính
+## 14. Practical Applications of Property Metadata
 
-Một số công cụ có thể tận dụng `PersistentProperty` và `Association`:
+Several tools can leverage `PersistentProperty` and `Association`:
 
-| Công cụ | Giá trị của metadata | Giới hạn cần giữ rõ |
+| Tool | Value of Metadata | Boundary to Keep Clear |
 |---|---|---|
-| Báo cáo cấu trúc mô hình | Liệt kê owner, tên, kiểu và vai trò | Không phải bản sao schema database đầy đủ |
-| Công cụ chẩn đoán ánh xạ | So sánh tên Java, annotation và metadata module | Cần dùng context thực tế |
-| Xây đường dẫn thuộc tính | Biết các bước chuyển kiểu và container | Chưa chứng minh một query API hỗ trợ đường dẫn đó |
-| Hỗ trợ kiểm tra quy tắc chung | Nhận diện id, version và đặc điểm property | Không tự thay thế validation nghiệp vụ |
-| Công cụ đọc/ghi object | Kết hợp metadata với property accessor | Không tự lưu dữ liệu xuống store |
-| Tạo biểu diễn dữ liệu | Biết kiểu và liên kết để chọn cách trình bày | Cần hợp đồng serialization và vòng tham chiếu riêng |
+| Model structure reporting | Lists owner, name, type, and roles | Not a complete replica of the database schema |
+| Mapping diagnostic tools | Compares Java names, annotations, and module metadata | Must use the real context |
+| Building property paths | Knows type and container traversal steps | Does not prove a query API supports that path |
+| Supporting generic rule checks | Identifies id, version, and property traits | Does not replace business validation |
+| Object read/write tools | Combines metadata with property accessors | Does not persist data to the store on its own |
+| Generating data representations | Knows types and links to choose presentation | Needs its own serialization and cycle-handling contract |
 
-Không nên tự sinh một API cập nhật mọi property chỉ vì metadata cho biết chúng tồn tại. Việc cho phép sửa thuộc tính nào thuộc hợp đồng ứng dụng; định danh, phiên bản và giá trị tính toán có vai trò khác nhau.
+You should not auto-generate an API that updates every property just because metadata says they exist. Which properties are editable belongs to the application contract; identifiers, versions, and computed values have different roles.
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common Confusions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Confusion | Correct Understanding |
 |---|---|
-| `PersistentProperty` chứa giá trị của một bản ghi | Nó mô tả property; đọc giá trị cần instance và accessor |
-| Owner của `PurchaseOrder.customer` là Customer | Owner là metadata PurchaseOrder |
-| Mọi class lồng nhau đều là association | Object nhúng và association là các phân loại khác nhau |
-| Mọi collection đều là liên kết tới entity riêng | Collection có thể chứa simple value hoặc giá trị nhúng |
-| Trường tên `customerId` tự tạo tham chiếu | Cần quy tắc/annotation/module hoặc logic ứng dụng phù hợp |
-| `getType()` đủ cho mọi generic type | Container và kiểu phần tử cần được phân biệt |
-| Lookup property null nghĩa là dữ liệu null | Đó là việc không có metadata trong lookup hiện tại |
-| Có association thì dữ liệu đích luôn tồn tại | Metadata không tự bảo đảm toàn vẹn tham chiếu |
-| Có hai phía metadata thì dữ liệu tự đồng bộ | Vòng đời và đồng bộ phụ thuộc store và ứng dụng |
-| Tên các phía association chính là owning/inverse JPA | Không được gán ngữ nghĩa đó một cách chung |
-| Field transient luôn xuất hiện trong vòng duyệt | Module có thể loại khỏi tập persistent properties |
-| Metadata duyệt được nghĩa là query hỗ trợ | Khả năng truy vấn còn phụ thuộc API và module |
+| `PersistentProperty` holds a record's value | It describes the property; reading values requires an instance and accessor |
+| Owner of `PurchaseOrder.customer` is Customer | Owner is PurchaseOrder metadata |
+| Every nested class is an association | Embedded objects and associations are different classifications |
+| Every collection is a link to a separate entity | A collection can hold simple values or embedded values |
+| A field named `customerId` creates a reference on its own | Requires appropriate rules/annotations/module support or application logic |
+| `getType()` is sufficient for all generic types | Container and element types must be distinguished |
+| Null property lookup means null data | It means no metadata exists in the current lookup |
+| Having an association means target data always exists | Metadata does not automatically enforce referential integrity |
+| Having both metadata sides means data auto-syncs | Lifecycle and synchronization depend on the store and application |
+| Association side names mean JPA owning/inverse | That semantics must not be assigned generically |
+| Transient fields always appear during iteration | The module may exclude them from the persistent properties set |
+| Traversable metadata means queries support it | Query capability also depends on the API and module |
 
-## 16. Bài thực hành
+## 16. Practice Exercises
 
-### 16.1. Lập bảng property
+### 16.1. Build a Property Table
 
-Với mô hình MongoDB ở mục 5, đọc metadata và điền:
+With the MongoDB model in section 5, inspect metadata and fill in:
 
-| Thuộc tính | Owner | Kiểu chứa | Kiểu phần tử/giá trị | Vai trò đặc biệt | Association? |
+| Property | Owner | Container Type | Element/Value Type | Special Role | Association? |
 |---|---|---|---|---|---|
 | id |  |  |  |  |  |
 | orderNumber |  |  |  |  |  |
@@ -768,37 +768,37 @@ Với mô hình MongoDB ở mục 5, đọc metadata và điền:
 | customer |  |  |  |  |  |
 | customerId |  |  |  |  |  |
 
-Chỉ dùng metadata từ context để kết luận; không gán nhãn association theo tên trường.
+Use only metadata from the context to draw conclusions; do not label associations based on field names.
 
-### 16.2. Quan sát khác biệt giữa metadata và dữ liệu
+### 16.2. Observe Differences Between Metadata and Data
 
-Tạo hai đối tượng PurchaseOrder trong ứng dụng học tập:
+Create two PurchaseOrder objects in a learning application:
 
-- Một đối tượng có customer.
-- Một đối tượng có customer bằng null.
+- One object with a customer.
+- One object with customer set to null.
 
-Xác nhận property metadata của `customer` vẫn mô tả cùng một quy tắc ánh xạ. Sau đó dùng accessor phù hợp để quan sát hai giá trị khác nhau.
+Verify that the property metadata of `customer` still describes the exact same mapping rule. Then use the appropriate accessor to observe the two different values.
 
-Bản thân việc đọc metadata không yêu cầu gọi repository để tải một customer.
+Reading metadata itself does not require calling a repository to load a customer.
 
-### 16.3. Thay đổi mô hình có kiểm soát
+### 16.3. Controlled Model Changes
 
-Trong môi trường thực hành:
+In a practice environment:
 
-1. So sánh một thuộc tính Customer có `@DBRef` với một thuộc tính Customer được ánh xạ nhúng.
-2. So sánh `List<LineItem>` với raw `List` và quan sát thông tin kiểu phần tử.
-3. Thêm một thuộc tính Address thứ hai để kiểm tra thuật toán liệt kê đường dẫn không bỏ mất nhánh.
-4. Tạo một vòng tham chiếu kiểu và xác nhận công cụ có điểm dừng.
-5. Kiểm tra lookup của thuộc tính `@Transient` thay vì giả định nó phải xuất hiện.
-6. Quan sát `orderNumber` so với tên lưu `order_no`.
+1. Compare a Customer property with `@DBRef` against an embedded Customer property.
+2. Compare `List<LineItem>` against raw `List` and observe element type information.
+3. Add a second Address property to verify the path-listing algorithm does not drop branches.
+4. Create a type reference cycle and verify the tool has a stopping condition.
+5. Check lookup of the `@Transient` property instead of assuming it must appear.
+6. Observe `orderNumber` compared to stored name `order_no`.
 
-### 16.4. Tự giải thích kết quả
+### 16.4. Explain Results Yourself
 
-Với mỗi quan sát, trả lời:
+For each observation, answer:
 
-- Thông tin này thuộc metadata hay giá trị của một object?
-- Kết luận dựa trên hợp đồng Commons hay quy tắc MongoDB?
-- Có cần thông tin generic để hiểu đúng property không?
-- Có đang suy ra quá nhiều về fetch, cascade hoặc truy vấn từ một cờ metadata không?
+- Does this information belong to metadata or an object's value?
+- Is the conclusion based on the Commons contract or MongoDB rules?
+- Is generic information needed to understand the property properly?
+- Are you inferring too much about fetching, cascading, or querying from a single metadata flag?
 
-Một cách đọc metadata đáng tin cậy luôn tách các lớp: property mô tả thuộc tính, association mô tả liên kết mà module nhận diện, accessor làm việc với giá trị của instance và store quyết định cách persistence thực thi. Giữ rõ các lớp đó giúp sử dụng abstraction Spring Data Commons đúng với mô hình và khả năng của từng kho dữ liệu.
+A reliable way to read metadata always separates the layers: property describes the property, association describes links recognized by the module, accessor works with instance values, and the store decides how persistence executes. Keeping these layers clear helps use Spring Data Commons abstractions accurately with the model and capabilities of each data store.

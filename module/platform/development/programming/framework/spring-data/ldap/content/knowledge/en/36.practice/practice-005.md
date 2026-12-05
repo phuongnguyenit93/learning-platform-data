@@ -1,79 +1,79 @@
-# Đọc danh bạ lớn bằng phân trang LDAP
+# Reading Large Directories with LDAP Paging
 
-Một ứng dụng Spring Boot cần xuất danh bạ gồm hàng chục nghìn entry LDAP để đối soát dữ liệu. Cách đơn giản là gọi `ldapTemplate.search(...)`, gom toàn bộ kết quả vào một `List` rồi xử lý. Nhưng directory server thường giới hạn số entry của một truy vấn, còn ứng dụng có thể hết bộ nhớ, timeout hoặc ngộ nhận rằng “1.000 kết quả nhận được” là toàn bộ 30.000 người dùng.
+A Spring Boot application needs to export a directory containing tens of thousands of LDAP entries for data reconciliation. The naive approach is calling `ldapTemplate.search(...)`, collecting all results into a `List`, and processing them. However, directory servers typically cap the number of entries returned by a single query, while the application risks running out of memory, timing out, or mistakenly treating "the 1,000 results received" as all 30,000 users.
 
-Trong bài **Thực hành** thuộc module **SPRING_DATA_LDAP**, chúng ta xây dựng một chương trình đọc directory **theo từng trang bằng Simple Paged Results (RFC 2696)**. Spring Data LDAP cung cấp repository/ODM ánh xạ entry Java, trong khi `LdapTemplate` của Spring LDAP có thể gửi các LDAP search control chuyên biệt. Bài tập sẽ sử dụng context kết nối, filter theo `objectClass`, DN/base/scope, mapper, cookie phân trang và cơ chế kiểm thử với directory thật. Mọi thao tác đều phải giữ filter an toàn, ACL đọc tối thiểu và kết nối TLS đáng tin cậy.
+In this **Practice** lab in the **SPRING_DATA_LDAP** module, we build a program that reads a directory **page by page using Simple Paged Results (RFC 2696)**. Spring Data LDAP provides repositories/ODM for mapping Java entries, while Spring LDAP's `LdapTemplate` can send specialized LDAP search controls. This exercise uses connection contexts, `objectClass` filters, DN/base/scope, mappers, paging cookies, and testing against a real directory. All operations must maintain safe filters, least-privilege read ACLs, and trusted TLS connections.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích sự khác nhau giữa server-side paging, `countLimit` và phân trang một danh sách Java đã tải.
-2. Kiểm tra máy chủ có hỗ trợ RFC 2696, control OID `1.2.840.113556.1.4.319` hay không.
-3. Tạo search có base DN, scope, filter, danh sách attribute và page size phù hợp.
-4. Dùng `PagedResultsControlExchangeDirContextProcessor` và `SingleContextSource` trên Spring LDAP 4.1+ để đọc nhiều trang trên **cùng LDAP connection**.
-5. Xử lý từng trang mà không giữ toàn bộ directory trong bộ nhớ.
-6. Kiểm thử danh bạ **2.505 entry**, page size **250**, phát hiện lỗi cookie, thiếu/trùng entry và mất kết nối.
-7. Phân biệt quét đầy đủ với scan bị cắt hoặc thất bại; hiểu vì sao paging **không bảo đảm snapshot nhất quán**.
+1. Explain the differences between server-side paging, `countLimit`, and slicing an already-loaded Java list.
+2. Check whether the server supports RFC 2696, control OID `1.2.840.113556.1.4.319`.
+3. Build a search with an appropriate base DN, scope, filter, returning attributes, and page size.
+4. Use `PagedResultsControlExchangeDirContextProcessor` and `SingleContextSource` on Spring LDAP 4.1+ to read multiple pages over the **same LDAP connection**.
+5. Process each page without holding the entire directory in memory.
+6. Test a directory of **2,505 entries** with page size **250**, detecting cookie errors, missing/duplicate entries, and connection drops.
+7. Distinguish a complete scan from a truncated or failed scan; understand why paging **does not guarantee a consistent snapshot**.
 
-**Kết quả thực hành:** Một service Java chỉ đọc OU test `ou=practice`, trả thống kê tổng số trang và entry sau khi server báo hết trang. Bài có bước tạo dữ liệu mẫu, chạy `ldapsearch` đối chiếu, kiểm thử lỗi và bài tập mở rộng. Không áp dụng các thao tác tạo/xóa lên directory production.
+**Lab deliverable:** A read-only Java service targeting the test OU `ou=practice`, returning total page and entry statistics only after the server signals there are no more pages. The lesson includes generating sample data, verifying with `ldapsearch`, failure testing, and extension exercises. Never run create/delete operations against a production directory.
 
-## 2. Cách Simple Paged Results hoạt động
+## 2. How Simple Paged Results Works
 
-RFC 2696 định nghĩa một request control chứa kích thước trang và **cookie**. Server gửi một nhóm kết quả cùng response control; nếu còn dữ liệu, cookie được dùng cho lần search kế tiếp. Khi đã hết, server gửi trạng thái cookie kết thúc.
+RFC 2696 defines a request control carrying a page size and a **cookie**. The server returns a batch of results along with a response control; if more data remains, the cookie is sent in the next search. When finished, the server returns an empty termination cookie state.
 
 ~~~text
 Spring Boot                     LDAP server
     |                               |
     |-- search(size=250, cookie=∅) ->|
-    |<-- 250 entry + cookie A ------|
+    |<-- 250 entries + cookie A ----|
     |                               |
     |-- search(size=250, cookie=A) ->|
-    |<-- 250 entry + cookie B ------|
+    |<-- 250 entries + cookie B ----|
     |              ...              |
     |-- search(size=250, cookie=J) ->|
-    |<-- 5 entry + cookie kết thúc --|
+    |<-- 5 entries + end cookie ----|
     |                               |
-  xử lý đủ 2.505 entry
+  processes all 2,505 entries
 ~~~
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| **Page size** | Số entry client đề nghị server trả trong một response. |
-| **Request control** | Control RFC 2696, có page size và cookie của trang trước. |
-| **Response control** | Control trả về cookie tiếp tục; tổng số entry nếu có chỉ là ước lượng do server cung cấp. |
-| **Cookie** | Giá trị nhị phân *opaque*, do server tạo, không phải số thứ tự trang. |
-| **Base/filter/scope** | Phạm vi tìm kiếm; phải giữ nguyên trong một chuỗi paging. |
-| **Connection** | Cần được giữ nhất quán giữa các trang theo hợp đồng Spring LDAP, vì cookie có thể phụ thuộc connection/server. |
+| **Page size** | Number of entries the client asks the server to return in one response. |
+| **Request control** | RFC 2696 control containing the page size and the previous page's cookie. |
+| **Response control** | Control returning the continuation cookie; any total count if present is only a server estimate. |
+| **Cookie** | An *opaque* binary value generated by the server, not a page index. |
+| **Base/filter/scope** | Search parameters; must remain unchanged across a paging sequence. |
+| **Connection** | Must be kept consistent across pages per Spring LDAP's contract, because cookies can be bound to a connection/server. |
 
-**Không kết luận trang cuối chỉ vì `page.size() < PAGE_SIZE`.** Server có thể trả ít hơn page size vì chính sách của nó. Tín hiệu hoàn tất phải đến từ response control/cookie, qua `processor.hasMore()`.
+**Do not conclude it is the last page just because `page.size() < PAGE_SIZE`.** The server may return fewer entries than the page size due to its own policies. The completion signal must come from the response control/cookie via `processor.hasMore()`.
 
-### Ba cách đọc khác nhau
+### Three Different Ways to Read
 
-| Phương pháp | Có thể tiếp tục lấy trang kế tiếp? | Rủi ro |
+| Method | Can fetch the next page? | Risks |
 | --- | --- | --- |
-| Lấy toàn bộ rồi dùng `subList()`. | Chỉ khi đã tải được toàn bộ dữ liệu. | Chiếm RAM và có thể chạm server size limit. |
-| `countLimit(250)` / `SearchControls.setCountLimit(250)`. | **Không**, giới hạn số kết quả không tự tạo cookie. | Gọi lặp một search có thể trả lại cùng 250 entry. |
-| RFC 2696 **Simple Paged Results**. | **Có**, nếu server hỗ trợ và client gửi cookie đúng cách. | Cần quản lý kết nối, control, lỗi và trạng thái scan. |
+| Fetch all, then call `subList()`. | Only if all data was already downloaded. | Consumes RAM and can hit the server size limit. |
+| `countLimit(250)` / `SearchControls.setCountLimit(250)`. | **No**; limiting result count does not create a cookie. | Repeating the same search may return the same 250 entries. |
+| RFC 2696 **Simple Paged Results**. | **Yes**, if the server supports it and the client sends cookies properly. | Requires managing connections, controls, errors, and scan state. |
 
-### Vòng lặp xử lý
+### Processing Loop
 
 ~~~mermaid
 flowchart TD
-    A["Tạo context đọc LDAP"] --> B["Tạo processor, pageSize=250"]
-    B --> C["Search cố định base + filter + scope"]
-    C --> D["Nhận một trang + response control"]
-    D --> E["Ánh xạ và xử lý trang"]
-    E --> F{"Có cookie tiếp tục?"}
-    F -- "Có" --> C
-    F -- "Không" --> G["Kết thúc scan thành công, đóng context"]
-    C -- "Timeout / lỗi ACL / control" --> H["Scan FAILED, dữ liệu chỉ là partial"]
-    E -- "Lỗi consumer/DB" --> H
+    A["Create LDAP read context"] --> B["Create processor, pageSize=250"]
+    B --> C["Search with fixed base + filter + scope"]
+    C --> D["Receive a page + response control"]
+    D --> E["Map and process page"]
+    E --> F{"Continuation cookie present?"}
+    F -- "Yes" --> C
+    F -- "No" --> G["Finish scan successfully, close context"]
+    C -- "Timeout / ACL / control error" --> H["Scan FAILED, data is only partial"]
+    E -- "Consumer/DB error" --> H
 ~~~
 
-## 3. Môi trường và phạm vi bài thực hành
+## 3. Lab Environment and Scope
 
-Giả sử một LDAP server hỗ trợ `inetOrgPerson`, `uid` và RFC 2696 với cây:
+Assume an LDAP server supporting `inetOrgPerson`, `uid`, and RFC 2696 with this tree:
 
 ~~~text
 dc=example,dc=org
@@ -87,7 +87,7 @@ dc=example,dc=org
     └── cn=lab-writer
 ~~~
 
-Một entry mẫu:
+A sample entry:
 
 ~~~ldif
 dn: uid=practice0001,ou=practice,dc=example,dc=org
@@ -101,19 +101,19 @@ sn: Example
 mail: practice0001@example.org
 ~~~
 
-### 3.1. Điều kiện cần
+### 3.1. Prerequisites
 
-- JDK/Spring Boot và dependency `spring-boot-starter-data-ldap` phù hợp với phiên bản Spring LDAP.
-- Một directory **test** hỗ trợ paged search; **không giả định** mọi LDAP server đều hỗ trợ RFC 2696.
-- Công cụ `ldapsearch` có hỗ trợ tham số `-E pr=...` để đối chiếu.
-- Tài khoản `lab-reader` có quyền bind/search/read trên `ou=practice` và các attribute cần dùng.
-- Chỉ khi seed dữ liệu, tài khoản `lab-writer` được cấp quyền **thêm entry test**, không cần quyền quản trị toàn directory.
+- JDK/Spring Boot and `spring-boot-starter-data-ldap` matching the Spring LDAP version.
+- A **test** directory supporting paged search; **do not assume** every LDAP server supports RFC 2696.
+- `ldapsearch` CLI supporting `-E pr=...` for cross-checking.
+- Account `lab-reader` with bind/search/read permissions on `ou=practice` and the required attributes.
+- Only when seeding data, `lab-writer` is granted permission to **add test entries**, without directory-wide admin privileges.
 
-Với Active Directory, bộ lọc và attribute có thể là `objectClass=user`, `sAMAccountName`, `objectGUID` và base DN khác. Ví dụ hiện tại dùng schema `inetOrgPerson`/`uid` để lab dễ hiểu; không sao chép cấu hình này sang AD mà không kiểm tra schema.
+For Active Directory, filters and attributes might be `objectClass=user`, `sAMAccountName`, `objectGUID`, and a different base DN. This example uses `inetOrgPerson`/`uid` for clarity; do not copy this setup to AD without verifying the schema.
 
-### 3.2. Kiểm tra control paging
+### 3.2. Checking Paging Control Support
 
-LDAP root DSE có thể công bố các control hỗ trợ qua `supportedControl`:
+The LDAP root DSE can advertise supported controls via `supportedControl`:
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -122,9 +122,9 @@ ldapsearch -LLL -x \
   -b "" -s base "(objectClass=*)" supportedControl
 ~~~
 
-Tìm OID `1.2.840.113556.1.4.319`. Nếu không thấy, kiểm tra quyền đọc root DSE, tài liệu server và chạy thử truy vấn paging trên môi trường test. Không bỏ qua một lỗi **unsupported control** rồi coi trang đầu là toàn bộ dữ liệu.
+Look for OID `1.2.840.113556.1.4.319`. If absent, check root DSE read permissions, server documentation, and test a paged query in the test environment. Never ignore an **unsupported control** error and treat the first page as the complete dataset.
 
-Thử phân trang ngay trên CLI:
+Test paging directly from the CLI:
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -135,11 +135,11 @@ ldapsearch -LLL -x \
   "(objectClass=inetOrgPerson)" dn uid cn
 ~~~
 
-`-E pr=250/noprompt` là cú pháp OpenLDAP `ldapsearch` để yêu cầu paged results và tự tiếp tục. `-W` nhập password tương tác; không đưa mật khẩu vào command line. **CLI thành công không chứng minh Java tự giữ cùng connection**, vì hai client có cơ chế quản lý context khác nhau.
+`-E pr=250/noprompt` is OpenLDAP `ldapsearch` syntax to request paged results and continue automatically. `-W` prompts interactively for the password; do not pass passwords on the command line. **CLI success does not prove Java automatically holds the same connection**, as the two clients manage contexts differently.
 
-## 4. Tạo 2.505 entry thử nghiệm
+## 4. Generating 2,505 Test Entries
 
-Nếu OU test đã có dữ liệu đủ lớn và biết chắc số lượng, bạn có thể bỏ qua bước này. Nếu không, bảo đảm entry cha `ou=practice` tồn tại. LDIF tạo OU khi chưa có:
+If the test OU already has sufficient entries with a known count, you can skip this step. Otherwise, ensure the parent entry `ou=practice` exists. LDIF to create the OU if missing:
 
 ~~~ldif
 dn: ou=practice,dc=example,dc=org
@@ -148,7 +148,7 @@ objectClass: organizationalUnit
 ou: practice
 ~~~
 
-Sau khi tạo OU **trong directory thử nghiệm được cấp quyền**, tại terminal có shell POSIX, sinh tệp LDIF:
+After creating the OU **in an authorized test directory**, run this in a POSIX shell terminal to generate the LDIF file:
 
 ~~~bash
 for n in $(seq 1 2505); do
@@ -168,7 +168,7 @@ EOF
 done > /tmp/ldap-practice-paging.ldif
 ~~~
 
-Kiểm tra nội dung file trước khi chạy `ldapadd`. Nạp dữ liệu vào **directory test**, không phải production:
+Inspect the generated file before running `ldapadd`. Load the data into a **test directory**, never production:
 
 ~~~bash
 ldapadd -x \
@@ -177,9 +177,9 @@ ldapadd -x \
   -f /tmp/ldap-practice-paging.ldif
 ~~~
 
-Nếu đã chạy seed trước đó, server có thể báo entry trùng. Đừng tự xóa OU hoặc ghi đè dữ liệu mà không xác minh; dùng một nhánh test riêng để tránh ảnh hưởng tài khoản khác. Những entry đều là dữ liệu giả, không chứa thông tin cá nhân thật.
+If the seed was already run earlier, the server may report duplicate entries. Do not delete the OU or overwrite data without verifying; use a dedicated test branch to avoid impacting other accounts. These entries are synthetic data and contain no real PII.
 
-## 5. Cấu hình Spring Boot và dependency
+## 5. Spring Boot Configuration and Dependencies
 
 Gradle Kotlin DSL:
 
@@ -203,42 +203,42 @@ spring:
       com.sun.jndi.ldap.read.timeout: "7000"
 ~~~
 
-Ví dụ biến môi trường:
+Example environment variables:
 
 ~~~dotenv
 LDAP_URL=ldaps://ldap.example.org:636
 LDAP_BASE_DN=dc=example,dc=org
 LDAP_BIND_DN=cn=lab-reader,ou=services,dc=example,dc=org
-LDAP_BIND_PASSWORD=<secret-cua-moi-truong>
+LDAP_BIND_PASSWORD=<environment-secret>
 ~~~
 
-Các timeout `3000/7000 ms` chỉ minh họa cho JNDI LDAP provider của JVM, không phải SLA của toàn job. `ldaps://` yêu cầu chứng chỉ máy chủ hợp lệ và CA/hostname được JVM tin cậy. Nếu dùng `ldap://`, cần bật StartTLS tường minh; không coi LDAP cổng 389 là đã mã hóa.
+The `3000/7000 ms` timeouts illustrate JVM JNDI LDAP provider settings, not an SLA for the entire job. `ldaps://` requires a valid server certificate and a CA/hostname trusted by the JVM. If using `ldap://`, enable StartTLS explicitly; never treat port 389 LDAP as encrypted.
 
-Với `spring.ldap.base=dc=example,dc=org`, search base `ou=practice` là **tương đối với context base**. Truy vấn thực tế bắt đầu từ `ou=practice,dc=example,dc=org`. Không ghép lặp context base hoặc cho client HTTP tự gửi base DN rộng.
+With `spring.ldap.base=dc=example,dc=org`, the search base `ou=practice` is **relative to the context base**. The actual query starts at `ou=practice,dc=example,dc=org`. Do not repeat the context base or let HTTP clients submit broad base DNs.
 
-### 5.1. Lựa chọn API theo phiên bản
+### 5.1. Choosing the API by Version
 
-Tài liệu Spring LDAP mới dùng `PagedResultsControlExchangeDirContextProcessor` (có từ Spring LDAP **4.1**) cùng `SingleContextSource`. Các phiên bản trước dùng `PagedResultsDirContextProcessor`, nay được đánh dấu deprecated trong API mới.
+Modern Spring LDAP uses `PagedResultsControlExchangeDirContextProcessor` (available since Spring LDAP **4.1**) together with `SingleContextSource`. Earlier versions used `PagedResultsDirContextProcessor`, which is now deprecated in the newer API.
 
-| Phiên bản Spring LDAP | API dùng cho lab |
+| Spring LDAP Version | API for this lab |
 | --- | --- |
 | **4.1+** | `PagedResultsControlExchangeDirContextProcessor`. |
-| **Trước 4.1** | `PagedResultsDirContextProcessor`, với cơ chế `getCookie()/hasMore()` tương ứng. |
+| **Before 4.1** | `PagedResultsDirContextProcessor`, with the corresponding `getCookie()/hasMore()` mechanism. |
 
-**Ví dụ Java chính dưới đây dành cho Spring LDAP 4.1+.** Trước khi copy vào dự án, kiểm tra version được Spring Boot BOM quản lý. Không cố import class 4.1 vào dự án chỉ có Spring LDAP 3.x. Dù dùng API cũ hay mới, yêu cầu **same underlying connection** giữa các lần gọi vẫn quan trọng.
+**The main Java example below targets Spring LDAP 4.1+.** Before copying into your project, check the version managed by your Spring Boot BOM. Do not try to import 4.1 classes into a project on Spring LDAP 3.x. Regardless of whether you use the older or newer API, keeping the **same underlying connection** across calls remains essential.
 
-## 6. Viết service đọc từng trang
+## 6. Writing the Paged Reader Service
 
-Mục tiêu của service:
+Service goals:
 
-- Tìm tất cả entry phù hợp filter cố định dưới OU test.
-- Mỗi lần chỉ giữ một trang `List<PersonRow>`.
-- Mapper chỉ lấy `uid`, `cn`, `mail`.
-- Một paging processor tồn tại xuyên suốt vòng lặp.
-- Một `SingleContextSource` cung cấp **cùng context** cho mọi trang.
-- Trả `ScanStats` **chỉ sau khi** server báo hết trang.
+- Find all entries matching a fixed filter under the test OU.
+- Hold only one `List<PersonRow>` page at a time.
+- Map only `uid`, `cn`, and `mail`.
+- Keep one paging processor across the entire loop.
+- Use `SingleContextSource` to provide the **same context** for every page.
+- Return `ScanStats` **only after** the server reports no more pages.
 
-### 6.1. Mã Java minh họa đầy đủ — Spring LDAP 4.1+
+### 6.1. Complete Illustrative Java Code — Spring LDAP 4.1+
 
 ~~~java
 import java.util.List;
@@ -280,20 +280,20 @@ public final class PagedDirectoryReader {
 
     public ScanStats scan(Consumer<PersonRow> consumer) {
         if (consumer == null) {
-            throw new IllegalArgumentException("consumer bat buoc");
+            throw new IllegalArgumentException("consumer is required");
         }
 
         SearchControls controls = new SearchControls();
         controls.setSearchScope(SearchControls.SUBTREE_SCOPE);
         controls.setReturningAttributes(
                 new String[] {"uid", "cn", "mail"});
-        controls.setTimeLimit(5000); // cho tung LDAP search
+        controls.setTimeLimit(5000); // per individual LDAP search
 
         var pager =
                 new PagedResultsControlExchangeDirContextProcessor(
                         PAGE_SIZE);
 
-        // Cung context LDAP duoc giu trong toan bo callback.
+        // Same LDAP context is held throughout the entire callback.
         return SingleContextSource.doWithSingleContext(
                 contextSource,
                 operations -> {
@@ -303,7 +303,7 @@ public final class PagedDirectoryReader {
                     do {
                         if (pages >= MAX_PAGES) {
                             throw new IllegalStateException(
-                                    "Scan vuot so trang cho phep");
+                                    "Scan exceeded permitted page limit");
                         }
 
                         List<PersonRow> page = operations.search(
@@ -318,9 +318,9 @@ public final class PagedDirectoryReader {
 
                     return new ScanStats(pages, entries);
                 },
-                true,  // context chi doc
-                false, // khong bo qua PartialResultException
-                false  // khong bo qua NameNotFoundException
+                true,  // read-only context
+                false, // do not ignore PartialResultException
+                false  // do not ignore NameNotFoundException
         );
     }
 
@@ -336,62 +336,62 @@ public final class PagedDirectoryReader {
 }
 ~~~
 
-### 6.2. Giải thích từng thành phần
+### 6.2. Explaining Each Component
 
-**`ContextSource`.** Spring Boot cung cấp context kết nối theo `spring.ldap.*` khi auto-configuration phù hợp. Trong ví dụ, service nhận `ContextSource` để dùng với `SingleContextSource`; tài khoản bind có quyền chỉ đọc OU test.
+**`ContextSource`.** Spring Boot provides the connection context configured via `spring.ldap.*` when auto-configuration applies. Here, the service injects `ContextSource` to pass to `SingleContextSource`; the bind account has read-only access to the test OU.
 
-**`SearchControls`.** `SUBTREE_SCOPE` tìm cả OU và mọi entry dưới OU test; `setReturningAttributes` giảm payload còn ba trường. `setTimeLimit(5000)` áp dụng cho từng search, **không** cho toàn bộ nhiều trang. Một page có thể trả ít entry hơn `PAGE_SIZE` theo chính sách server.
+**`SearchControls`.** `SUBTREE_SCOPE` searches the OU and any nested entries under the test OU; `setReturningAttributes` reduces the payload to three attributes. `setTimeLimit(5000)` applies per individual search, **not** across all pages combined. A page may return fewer than `PAGE_SIZE` entries depending on server policy.
 
-**Paging processor.** `PagedResultsControlExchangeDirContextProcessor` gắn paged results control vào LDAP context, đọc response control và giữ cookie để dùng ở lần search kế tiếp. `pager.hasMore()` báo có cần thêm trang hay không.
+**Paging processor.** `PagedResultsControlExchangeDirContextProcessor` attaches the paged results control to the LDAP context, reads the response control, and stores the cookie for the next search. `pager.hasMore()` indicates whether another page is needed.
 
-**`SingleContextSource`.** Đây là phần cốt lõi. Spring LDAP có thể đóng context sau mỗi lời gọi `LdapTemplate.search` thông thường. Cookie phân trang có thể chỉ hợp lệ trên cùng connection/server; `SingleContextSource.doWithSingleContext` giữ cùng underlying context xuyên suốt callback rồi giải phóng khi kết thúc, kể cả khi xảy ra lỗi.
+**`SingleContextSource`.** This is the critical piece. Spring LDAP normally closes the context after each regular `LdapTemplate.search` call. Paging cookies may only be valid on the same connection/server; `SingleContextSource.doWithSingleContext` holds the same underlying context for the duration of the callback and releases it at the end, even if an error occurs.
 
-**`operations.search(...)`.** Callback nhận `LdapOperations` (API template) với overload hỗ trợ `SearchControls`, `AttributesMapper` và `DirContextProcessor`. Đây là cách làm theo Spring LDAP template, không tự quản lý `DirContext.search` ở mỗi trang.
+**`operations.search(...)`.** The callback receives `LdapOperations` (the template API) with an overload accepting `SearchControls`, `AttributesMapper`, and `DirContextProcessor`. This follows the Spring LDAP template model without manually managing `DirContext.search` per page.
 
-**`consumer.accept(person)`.** Chỉ xử lý các entry của trang hiện tại. Không có danh sách toàn bộ danh bạ được gom vào RAM. Một consumer production phải được thiết kế idempotent và không nên giữ cả triệu entry trong một danh sách khác.
+**`consumer.accept(person)`.** Processes only the entries of the current page. No full-directory list is accumulated in RAM. A production consumer must be designed to be idempotent and should avoid buffering millions of entries into another list.
 
-**`MAX_PAGES`.** Nếu vượt giới hạn trong khi còn cookie, service **báo lỗi**, không trả trạng thái thành công thiếu dữ liệu. Hạn mức 100 cho lab 2.505 entry; trong hệ thống thật phải gắn với SLA, quy mô và cảnh báo vận hành.
+**`MAX_PAGES`.** If exceeded while a cookie is still present, the service **throws an error** rather than returning an incomplete success state. The cap of 100 suits a 2,505-entry lab; in production, tie it to SLAs, expected scale, and operational alerts.
 
-### 6.3. Vì sao không chỉ gọi `LdapRepository.findAll()`?
+### 6.3. Why Not Just Call `LdapRepository.findAll()`?
 
-Repository/LDAP ODM thuận tiện cho entity `@Entry`, `@Id` và các truy vấn theo thuộc tính như `findByUid`. Tuy nhiên, **đừng mặc định `findAll()` hoặc `findBy...` tự triển khai RFC 2696**. Khi cần kiểm soát paged results control/cookie và connection, dùng API Spring LDAP chuyên biệt như trong lab.
+Repository/LDAP ODM is convenient for `@Entry`, `@Id`, and property-based lookups such as `findByUid`. However, **do not assume `findAll()` or `findBy...` implements RFC 2696 automatically**. When you need explicit control over paged results controls/cookies and connection affinity, use the dedicated Spring LDAP API shown in this lab.
 
-`countLimit(250)` trong `LdapQueryBuilder` hay `SearchControls` không biến một truy vấn thành phân trang server-side. Tương tự, chia một `List` sau khi đã tải không khắc phục size limit do directory áp đặt.
+`countLimit(250)` in `LdapQueryBuilder` or `SearchControls` does not turn a query into server-side paging. Likewise, slicing a `List` after downloading cannot overcome directory-enforced size limits.
 
-## 7. Chạy lab và đo kết quả
+## 7. Running the Lab and Measuring Results
 
-Ví dụ gọi từ một job hoặc integration test đã inject `PagedDirectoryReader reader`:
+Example invocation from a job or integration test with `PagedDirectoryReader reader` injected:
 
 ~~~java
 PagedDirectoryReader.ScanStats stats = reader.scan(person -> {
     if (person.uid() == null || person.uid().isBlank()) {
-        throw new IllegalStateException("UID trong lab bi thieu");
+        throw new IllegalStateException("Lab UID is missing");
     }
-    // Co the xu ly theo batch; khong log PII.
+    // Can process in batches; do not log PII.
 });
 
 System.out.printf("pages=%d, entries=%d%n",
         stats.pages(), stats.entries());
 ~~~
 
-Với đúng 2.505 entry và server phục vụ tối đa 250 entry mỗi lần, dự kiến:
+With exactly 2,505 entries and a server returning up to 250 entries per page, expect:
 
 ~~~text
 pages=11, entries=2505
 ~~~
 
-Phép tính:
+The math:
 
 ~~~text
-10 trang x 250 = 2.500 entry
- 1 trang x 5   =     5 entry
-                  -----------
-                   2.505 entry
+10 pages x 250 = 2,500 entries
+ 1 page  x 5   =     5 entries
+                  -------------
+                   2,505 entries
 ~~~
 
-**Số trang thực tế có thể khác** do server quyết định kích thước response. Số entry xử lý được và tín hiệu `hasMore() == false` mới là căn cứ xác nhận vòng lặp đã kết thúc, sau khi không có lỗi.
+**The actual page count may differ** because the server decides response sizes. The processed entry count and `hasMore() == false` with no errors are what confirm the loop finished properly.
 
-### 7.1. So sánh với công cụ dòng lệnh
+### 7.1. Comparing with the CLI Tool
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -403,11 +403,11 @@ ldapsearch -LLL -x \
   | grep -c '^dn:'
 ~~~
 
-Trong fixture không thay đổi, kết quả mong đợi là `2505`. Lệnh `grep` chỉ là kiểm tra nhanh; nếu `ldapsearch` lỗi giữa các trang, pipeline có thể vẫn in con số thiếu. Hãy kiểm tra **exit status và stderr của LDAP command** trước khi tin số đếm.
+On an unmodified fixture, the expected count is `2505`. The `grep` pipeline is only a quick check; if `ldapsearch` fails mid-scan, the pipeline can still print a partial count. Always check the **exit status and stderr of the LDAP command** before trusting the count.
 
-### 7.2. Thử phát hiện kết quả trùng
+### 7.2. Testing for Duplicate Results
 
-Vì dữ liệu lab được tạo với UID duy nhất, có thể dùng `Set` trong test:
+Since the lab dataset has unique UIDs, a `Set` can verify uniqueness in tests:
 
 ~~~java
 import java.util.HashSet;
@@ -416,79 +416,79 @@ import java.util.Set;
 Set<String> seen = new HashSet<>();
 PagedDirectoryReader.ScanStats result = reader.scan(person -> {
     if (!seen.add(person.uid())) {
-        throw new IllegalStateException("Trung UID trong lab");
+        throw new IllegalStateException("Duplicate UID in lab");
     }
 });
 
 if (result.entries() != 2505 || seen.size() != 2505) {
-    throw new IllegalStateException("Scan lab chua day du");
+    throw new IllegalStateException("Lab scan is incomplete");
 }
 ~~~
 
-**Không sử dụng tập `HashSet` chứa hàng triệu UID trong production**. Với đồng bộ thật, lưu trạng thái và upsert theo stable external ID trong database có unique constraint; `uid`, email và DN có thể thay đổi hoặc được cấp lại.
+**Do not hold a `HashSet` of millions of UIDs in production**. For real synchronization, persist state and upsert by stable external ID in a database with a unique constraint; `uid`, email, and DN can change or be reassigned.
 
-## 8. Cookie không phải số trang hay checkpoint dài hạn
+## 8. Cookies Are Not Page Numbers or Long-Lived Checkpoints
 
-Cookie RFC 2696 là dữ liệu opaque của server. Nó không phải `offset`, không phải một mã trang HTTP có thể lưu nhiều giờ, và không phải một checkpoint bền vững của job.
+An RFC 2696 cookie is opaque server data. It is not an `offset`, not an HTTP page token to store for hours, and not a durable job checkpoint.
 
-### 8.1. Vì sao không chuyển cookie giữa hai server?
+### 8.1. Why Can't Cookies Be Transferred Between Two Servers?
 
 ~~~text
-Trang 1: server A -> cookie A
-Trang 2: server B <- cookie A  (có thể không hợp lệ)
+Page 1: server A -> cookie A
+Page 2: server B <- cookie A  (may be invalid)
 ~~~
 
-Nếu dùng nhiều LDAP URL, load balancer hoặc connection pooling, phải kiểm tra việc giữ cùng connection trong chuỗi paging. **Failover giữa chừng** không đồng nghĩa có thể tiếp tục cookie cũ trên backend mới.
+If you use multiple LDAP URLs, load balancers, or connection pooling, verify that the same connection is held across the paging sequence. **Mid-scan failover** does not mean an old cookie can resume on a different backend.
 
-Nếu mất kết nối ở trang 4, hãy đánh dấu scan **FAILED**. Thực hiện lại một chuỗi scan mới hoặc dùng cơ chế đồng bộ incremental do provider hỗ trợ, thay vì mang cookie cũ sang context mới và đoán rằng nó còn hợp lệ.
+If the connection drops on page 4, mark the scan **FAILED**. Start a fresh scan or use a provider-supported incremental sync mechanism instead of carrying the old cookie into a new context and assuming it remains valid.
 
-### 8.2. Vì sao trang ngắn không có nghĩa là đã hết?
+### 8.2. Why Doesn't a Short Page Mean the End?
 
-Không viết:
+Never write:
 
 ~~~java
-// SAI: do dai trang khong thay the server response cookie.
+// WRONG: page length does not replace the server response cookie.
 if (page.size() < PAGE_SIZE) {
     break;
 }
 ~~~
 
-Đúng là kiểm tra `pager.hasMore()` **sau** search. Nếu server trả trang rỗng nhưng vẫn còn cookie, client phải xử lý trạng thái theo protocol, có giới hạn vòng lặp/deadline để không treo vô hạn.
+Instead, check `pager.hasMore()` **after** each search. If the server returns an empty page while still sending a cookie, the client must follow the protocol loop with a loop/deadline cap so it never hangs indefinitely.
 
-### 8.3. Nếu server không hỗ trợ control?
+### 8.3. What If the Server Does Not Support the Control?
 
-Một server có thể trả lỗi `unavailableCriticalExtension` hoặc không phản hồi đúng control theo policy/cấu hình. **Không âm thầm fallback** sang một search thường rồi đánh dấu thành công. Khi dữ liệu cần đầy đủ, phải xác minh hỗ trợ RFC 2696 và kiểm tra response trên server thực tế.
+A server may return `unavailableCriticalExtension` or fail to return the expected control due to policy or configuration. **Never silently fall back** to an unpaged search and mark it successful. When completeness is required, verify RFC 2696 support and test responses on the real server.
 
-### 8.4. Bảo mật cookie
+### 8.4. Cookie Security
 
-Không log raw cookie, không cố parse nội dung server-private, không phát cookie nguyên bản cho client HTTP phổ thông. Nếu xây API cho người dùng duyệt trang, cần thiết kế **session/authorization riêng** và một cơ chế pagination phù hợp, không dùng thẳng LDAP cookie làm bookmark vượt phiên.
+Never log raw cookies, try to parse server-private cookie bytes, or expose raw cookies to public HTTP clients. If building a user-facing paginated API, design **separate session/authorization controls** and an appropriate pagination model rather than passing raw LDAP cookies as cross-session bookmarks.
 
-## 9. Thay đổi dữ liệu trong lúc quét: không có snapshot tự động
+## 9. Data Changes During a Scan: No Automatic Snapshot
 
-RFC 2696 giúp chia truy vấn thành các trang; nó **không bảo đảm** các trang cùng phản ánh một snapshot LDAP tại một thời điểm duy nhất.
+RFC 2696 splits a query into pages; it **does not guarantee** that all pages reflect a single point-in-time LDAP snapshot.
 
 ~~~text
-T0: Quét bắt đầu ở OU People.
-T1: Nhận trang đầu.
-T2: Admin tạo, xóa hoặc move một entry.
-T3: Nhận các trang kế tiếp.
-T4: Quét hoàn tất.
+T0: Scan starts at People OU.
+T1: Receive first page.
+T2: Admin creates, deletes, or moves an entry.
+T3: Receive subsequent pages.
+T4: Scan finishes.
 ~~~
 
-Tùy server, thứ tự trả entry, replication và kiểu thay đổi, job có thể thấy entry mới, không thấy entry đã xóa, hoặc có kết quả bị trùng/thiếu so với một thời điểm tham chiếu. Không khẳng định kết quả chính xác tại T0 hay T4 chỉ vì `hasMore()` đã chuyển false.
+Depending on the server, entry ordering, replication, and the nature of edits, the job may see newly added entries, miss deleted ones, or observe duplicates/gaps relative to a reference point in time. Do not claim exact consistency as of T0 or T4 solely because `hasMore()` became false.
 
-### 9.1. Đồng bộ sang database cần thêm những gì?
+### 9.1. What Else Is Needed to Sync to a Database?
 
-Một luồng reconciliation nên:
+A reconciliation pipeline should:
 
-1. Dùng định danh entry ổn định của provider, ví dụ `entryUUID` với server hỗ trợ RFC 4530 hoặc `objectGUID` với AD; không dùng DN/username/email làm khóa bất biến.
-2. Lưu liên kết bằng cặp `(provider_key, external_id)` và unique constraint.
-3. Xử lý mỗi entry theo cách **idempotent** để có thể replay khi scan thất bại.
-4. Đánh dấu `last_seen_run_id` sau khi xử lý thành công.
-5. **Chỉ đánh dấu entry không còn** khi toàn bộ scan đúng phạm vi đã hoàn thành và qua đối soát phù hợp; tuyệt đối không hard-delete hàng loạt vì thiếu entry trong một lần quét lỗi.
-6. Khi cần theo dõi biến động liên tục, xem xét changelog/change feed/DirSync/syncrepl tùy server; Simple Paged Results **không phải change tracking**.
+1. Use a stable provider-assigned entry identifier, such as `entryUUID` on RFC 4530 servers or `objectGUID` on AD; avoid using DN, username, or email as immutable keys.
+2. Store links keyed by `(provider_key, external_id)` with a unique constraint.
+3. Process each entry **idempotently** so failed scans can be replayed safely.
+4. Update `last_seen_run_id` after successful processing.
+5. **Mark entries as absent only** after a full, properly scoped scan completes and passes reconciliation checks; never bulk hard-delete based on a failed scan.
+6. When continuous change tracking is required, evaluate changelogs, change feeds, DirSync, or syncrepl depending on the server; Simple Paged Results is **not change tracking**.
 
-Ví dụ schema tối giản cho liên kết:
+Minimal schema example for identity linking:
 
 ~~~sql
 CREATE TABLE directory_identity_link (
@@ -501,89 +501,89 @@ CREATE TABLE directory_identity_link (
 );
 ~~~
 
-Bảng minh họa ràng buộc chống trùng, chưa phải migration đầy đủ: production cần foreign key tới user, retention, audit, transaction database và quy tắc linking/provisioning. LDAP và database không có transaction xuyên hệ thống mặc định.
+This table illustrates the deduplication constraint, not a full migration: production needs foreign keys to users, retention, auditing, database transactions, and linking/provisioning rules. LDAP and relational databases do not share a built-in cross-system transaction.
 
-## 10. Giới hạn tài nguyên và vận hành
+## 10. Resource Limits and Operations
 
-| Giới hạn | Mục đích | Giá trị ví dụ |
+| Limit | Purpose | Example Value |
 | --- | --- | --- |
-| Page size | Kiểm soát số entry trong một response. | 250. |
-| Max pages | Ngăn loop vô hạn/quét ngoài ý muốn. | 100 (lab). |
-| Search base | Chỉ đọc OU nghiệp vụ được phép. | `ou=practice`. |
-| Search scope | Giới hạn độ sâu. | `SUBTREE_SCOPE` khi cần OU con. |
-| Returning attributes | Không tải dữ liệu nhạy cảm/không cần thiết. | `uid`, `cn`, `mail`. |
-| Time limit từng search | Kiểm soát độ trễ của một page. | 5.000 ms. |
-| Connect/read timeout | Kiểm soát kết nối JNDI. | 3.000/7.000 ms. |
-| Deadline toàn job | Không giữ context vô hạn. | Do scheduler/application áp đặt. |
-| Concurrency | Tránh nhiều scan cạnh tranh tài nguyên. | Một job đồng thời cho lab. |
-| Metrics | Phát hiện lỗi/quét thiếu. | Số trang, số entry, lỗi, duration, lần quét đầy đủ. |
+| Page size | Controls entries per server response. | 250. |
+| Max pages | Prevents infinite loops or runaway scans. | 100 (lab). |
+| Search base | Restricts reads to the authorized business OU. | `ou=practice`. |
+| Search scope | Limits tree depth. | `SUBTREE_SCOPE` when sub-OUs are needed. |
+| Returning attributes | Avoids fetching sensitive or unneeded data. | `uid`, `cn`, `mail`. |
+| Per-search time limit | Bounds latency of each page request. | 5,000 ms. |
+| Connect/read timeouts | Bounds JNDI socket operations. | 3,000/7,000 ms. |
+| Overall job deadline | Prevents holding a context indefinitely. | Enforced by scheduler/application. |
+| Concurrency | Prevents multiple scans from contending on resources. | One concurrent job for the lab. |
+| Metrics | Detects failures and incomplete scans. | Pages read, entries processed, errors, duration, last full scan. |
 
-Phân trang **không vượt qua mọi giới hạn** của server. LDAP server có thể giới hạn kích thước trang, thời gian truy vấn, số cookie/session hoặc quyền đọc; cần phối hợp với người quản trị directory và đo tải thực tế.
+Paging **does not bypass all server limits**. LDAP servers can enforce page size caps, query timeouts, open cookie/session limits, or read ACLs; coordinate with directory administrators and benchmark realistic load.
 
-**Không mở endpoint HTTP trả toàn bộ directory cho mọi caller.** Nếu cần chức năng duyệt danh bạ, bổ sung Spring Security, filter theo nghiệp vụ, phân quyền từng OU, DTO giới hạn và thiết kế trang UI riêng; đừng trộn raw LDAP cookie vào API công khai.
+**Never expose an HTTP endpoint returning the entire directory to arbitrary callers.** If directory browsing is needed, add Spring Security, business filters, per-OU authorization, minimal DTOs, and a dedicated UI pagination design; never leak raw LDAP cookies into public APIs.
 
-## 11. Xử lý lỗi đúng tầng
+## 11. Handling Errors at the Right Layer
 
-| Triệu chứng | Nguyên nhân có thể | Hành động |
+| Symptom | Possible Cause | Action |
 | --- | --- | --- |
-| Search thường chỉ trả khoảng 1.000 entry. | Server size limit, không gửi paging control. | Xác minh RFC 2696, thử `ldapsearch -E pr=...`. |
-| Trang đầu được, trang sau lỗi cookie. | Context đổi, connection đóng, backend thay hoặc cookie hết hiệu lực. | Dùng `SingleContextSource`, giữ query/connection. |
-| Control không được hỗ trợ. | Server/ACL/policy không có Simple Paged Results. | Báo lỗi capability, không dùng dữ liệu partial. |
-| Job trả thiếu entry. | Base/scope/filter, ACL, lỗi giữa trang, dữ liệu thay đổi. | Đối chiếu CLI với cùng account, ghi metrics trang. |
-| Memory tăng theo tổng số user. | Code đang gom mọi trang vào `List`/`Set`. | Xử lý theo batch, không giữ dữ liệu cả scan. |
-| LDAP code 49/50. | Credential bind sai hoặc ACL thiếu. | Xác minh tài khoản dịch vụ, nhánh và attribute. |
-| `SSLHandshakeException`. | CA/hostname/truststore chưa đúng. | Cấu hình TLS, không tắt xác minh chứng chỉ. |
-| `PartialResultException`. | Referral/partial search do topology server. | Chính sách referrals rõ, không bỏ qua lỗi để coi scan thành công. |
-| Paged search bị timeout ở trang n. | Server chậm/mạng không ổn định. | Đánh dấu FAILED, retry an toàn từ đầu/changelog. |
-| Đọc lại tạo bản ghi trùng. | Consumer không idempotent, thiếu khóa stable ID. | Unique constraint + upsert theo nguồn và ID. |
+| Regular search returns only ~1,000 entries. | Server size limit, paging control not sent. | Verify RFC 2696 support; test `ldapsearch -E pr=...`. |
+| First page succeeds, subsequent page fails on cookie. | Context changed, connection closed, backend switched, or cookie expired. | Use `SingleContextSource`; keep query and connection fixed. |
+| Control unsupported. | Server, ACL, or policy disables Simple Paged Results. | Surface capability error; never use partial data. |
+| Job returns fewer entries than expected. | Base/scope/filter, ACLs, mid-scan error, or live edits. | Cross-check via CLI with the same account; record page metrics. |
+| Memory grows with total user count. | Code accumulates all pages in a `List`/`Set`. | Process per batch without retaining the full scan in memory. |
+| LDAP code 49/50. | Invalid bind credentials or insufficient ACLs. | Verify service account, branch, and attribute permissions. |
+| `SSLHandshakeException`. | Invalid CA, hostname, or truststore config. | Fix TLS configuration; never disable certificate verification. |
+| `PartialResultException`. | Referrals or partial search from directory topology. | Define explicit referral policy; never ignore errors to report success. |
+| Paged search times out at page n. | Slow server or unstable network. | Mark FAILED and retry safely from start or via changelog. |
+| Re-reading creates duplicate records. | Non-idempotent consumer or missing stable ID key. | Add unique constraint and upsert by source + stable ID. |
 
-## 12. Ma trận kiểm thử chấp nhận
+## 12. Acceptance Test Matrix
 
-| Tình huống | Bước thử | Kỳ vọng |
+| Scenario | Test Step | Expected Outcome |
 | --- | --- | --- |
-| 2.505 entry, page=250. | Chạy scan trên fixture cố định. | Tổng 2.505, hoàn tất theo cookie; thường 11 trang. |
-| Chỉ 50 entry, page=250. | Đổi OU test nhỏ. | Một trang, đủ 50 entry. |
-| Đúng 500 entry, page=250. | Thử khi tổng là bội số page size. | Kết thúc theo control, không suy theo `page.size()`. |
-| Dataset rỗng. | Filter không khớp entry nào. | 0 kết quả và hoàn tất hợp lệ khi control xử lý đúng. |
-| Lỗi ở trang 4. | Ngắt mạng trên directory test. | Scan FAILED, không tuyên bố dữ liệu đầy đủ. |
-| Không hỗ trợ RFC 2696. | Thử trên server test khác. | Báo lỗi rõ, không fallback lặng lẽ. |
-| Server A → B giữa chuỗi. | Ép chuyển backend trên môi trường test. | Không giả định cookie tiếp tục được ở B. |
-| Thêm/rename entry giữa scan. | Sửa entry test có kiểm soát. | Không kỳ vọng snapshot nhất quán, có kế hoạch reconcile. |
-| ACL không đủ. | Dùng bind account chỉ đọc ngoài vùng. | Không trả dữ liệu vượt quyền; phân biệt lỗi với “không có entry”. |
-| Consumer thất bại ở một trang. | Giả lập lỗi ghi DB. | Dừng scan, retry idempotent, không đánh dấu full scan thành công. |
-| Nhiều scan song song. | Chạy nhiều job thử nghiệm. | Có giới hạn concurrency và cảnh báo tải. |
+| 2,505 entries, page=250. | Run scan against fixed fixture. | Total 2,505, terminates via cookie; typically 11 pages. |
+| Only 50 entries, page=250. | Switch to a smaller test OU. | One page, all 50 entries. |
+| Exact 500 entries, page=250. | Test when total is an exact multiple of page size. | Terminates via control, not inferred from `page.size()`. |
+| Empty dataset. | Filter matches zero entries. | 0 results and clean completion when control handling is correct. |
+| Failure on page 4. | Drop network connectivity to test directory. | Scan FAILED; never claims data is complete. |
+| RFC 2696 unsupported. | Test against a server without control support. | Fails loudly; no silent fallback. |
+| Server A → B mid-sequence. | Force backend switch in test environment. | Does not assume cookie continues on B. |
+| Entry added/renamed mid-scan. | Perform controlled edit on test entry. | Does not assume consistent snapshot; reconciliation handles it. |
+| Insufficient ACLs. | Use a read-only bind account outside scope. | No unauthorized data returned; distinguishes errors from "no entries". |
+| Consumer fails on a page. | Simulate DB write failure. | Stops scan, retries idempotently, never marks full scan successful. |
+| Concurrent scans. | Launch multiple test jobs. | Concurrency limit and load alerts behave as designed. |
 
-**Unit test mapper** có thể xác nhận xử lý attribute thiếu hoặc sai định dạng; nhưng **integration test** mới chứng minh được Java thực sự gửi paged control, nhận cookie, giữ cùng connection và xử lý lỗi server. Mock `LdapTemplate` trả lần lượt ba trang không thay thế được phép thử trên directory có RFC 2696.
+**Unit tests for mappers** verify missing or malformed attribute handling; however, only **integration tests** prove that Java actually sends the paged control, receives cookies, holds the same connection, and handles server errors. Mocking `LdapTemplate` to return three sequential pages cannot replace testing against a directory with RFC 2696.
 
-## 13. Bài tập mở rộng
+## 13. Extension Exercises
 
-1. Thử các page size `100`, `250` và `500`, đo tổng số request và thời gian. Vì sao page lớn nhất chưa chắc nhanh nhất?
-2. Đổi `SUBTREE_SCOPE` thành `ONELEVEL_SCOPE`. Nếu có `ou=archive` bên dưới `ou=practice`, entry trong nhánh con có được trả về không?
-3. Xóa thuộc tính `mail` khỏi một entry test. Mapper và DTO nên xử lý như thế nào?
-4. Ngắt kết nối sau ba trang. Viết trạng thái `FAILED` và giải thích vì sao không nên tiếp tục raw cookie khi tạo context mới.
-5. Thêm entry trong lúc scan, giải thích tại sao kết quả không là một snapshot ở T0.
-6. Thêm `entryUUID` (hoặc `objectGUID` với AD) vào mapper; thiết kế dedup dựa trên nguồn + stable ID thay vì `uid`.
-7. Nếu ứng dụng đồng bộ database, hãy thiết kế unique constraint và `last_seen_run_id`; chỉ đánh dấu vắng mặt khi **full scan** đã hoàn tất.
-8. Viết test xác nhận khi server trả ít hơn page size nhưng còn cookie, chương trình vẫn tiếp tục.
-9. Nếu directory dùng hai LDAP URL, những điều kiện nào phải đúng để scan không bị lỗi khi backend A ngừng phục vụ?
-10. Đề xuất số liệu vận hành: `pages_read`, `entries_processed`, `duration`, `failed_scans`, `last_successful_scan` mà không log PII/cookie.
+1. Try page sizes `100`, `250`, and `500`, measuring total requests and duration. Why is the largest page size not always the fastest?
+2. Change `SUBTREE_SCOPE` to `ONELEVEL_SCOPE`. If `ou=archive` exists under `ou=practice`, are entries in that child branch returned?
+3. Remove the `mail` attribute from a test entry. How should the mapper and DTO handle it?
+4. Drop the connection after three pages. Record the `FAILED` status and explain why raw cookies should not be reused across a new context.
+5. Add an entry mid-scan and explain why the output is not a T0 snapshot.
+6. Add `entryUUID` (or `objectGUID` for AD) to the mapper; design deduplication based on source + stable ID instead of `uid`.
+7. When syncing to a database, design the unique constraint and `last_seen_run_id`; mark entries absent only after a **full scan** succeeds.
+8. Write a test verifying that when the server returns fewer items than page size while a cookie remains, the loop still continues.
+9. If the directory exposes two LDAP URLs, what conditions must hold so a scan does not fail silently if backend A goes down?
+10. Propose operational metrics: `pages_read`, `entries_processed`, `duration`, `failed_scans`, `last_successful_scan` without logging PII or cookies.
 
-**Gợi ý đáp án:** Page nhỏ tăng round-trip nhưng giảm response size; page lớn giảm round-trip nhưng tăng RAM/network. `ONELEVEL` chỉ lấy entry con trực tiếp, `SUBTREE` bao gồm OU con. Attribute `mail` có thể vắng, DTO phải cho phép theo hợp đồng. Cookie chỉ là token của một chuỗi query/connection, không phải checkpoint dài hạn. Với đồng bộ, xử lý idempotent theo stable ID và coi partial scan là thất bại, không xóa dữ liệu nội bộ dựa trên kết quả thiếu.
+**Answer hints:** Smaller pages increase round-trips but reduce response size; larger pages reduce round-trips at the cost of RAM and network buffers. `ONELEVEL` reads only direct children, whereas `SUBTREE` includes child OUs. `mail` may be absent, so the DTO must allow null per contract. A cookie is only a token for one query/connection sequence, not a durable checkpoint. For synchronization, upsert idempotently by stable ID and treat partial scans as failures—never delete local records based on incomplete scan output.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-**Phân trang LDAP đúng nghĩa cần RFC 2696, paging control và cookie, không phải chỉ `countLimit` hoặc `List.subList()`.** Khi dùng Spring LDAP 4.1+, `PagedResultsControlExchangeDirContextProcessor` xử lý request/response control; `SingleContextSource` giữ cùng connection xuyên suốt mọi trang. Mỗi lần chỉ giữ một trang dữ liệu, giữ base/filter/scope cố định và kết thúc theo `hasMore()`.
+**Proper LDAP paging requires RFC 2696, paging controls, and cookies—not just `countLimit` or `List.subList()`.** On Spring LDAP 4.1+, `PagedResultsControlExchangeDirContextProcessor` manages request/response controls, while `SingleContextSource` maintains the same connection across all pages. Hold only one page at a time in memory, keep base/filter/scope constant, and terminate via `hasMore()`.
 
-Phân trang hỗ trợ đọc directory lớn với mức tiêu thụ bộ nhớ kiểm soát được, nhưng **không bảo đảm snapshot nhất quán** hoặc khả năng resume sau crash. Muốn đồng bộ an toàn cần định danh ổn định, upsert idempotent, đối soát full scan, ACL tối thiểu, TLS, giới hạn tài nguyên và integration test với directory thật.
+Paging lets you read large directories with bounded memory, yet **does not guarantee a consistent snapshot** or crash resumability. Safe synchronization still requires stable identifiers, idempotent upserts, full-scan reconciliation, minimal ACLs, TLS, resource caps, and integration testing against a real directory.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 2696 — LDAP Control Extension for Simple Paged Results Manipulation](https://www.rfc-editor.org/rfc/rfc2696)
 - [Spring LDAP Reference — Processing the DirContext / Paged Search Results](https://docs.spring.io/spring-ldap/reference/processing-the-dircontext.html)
 - [Spring LDAP API — PagedResultsControlExchangeDirContextProcessor](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/control/PagedResultsControlExchangeDirContextProcessor.html)
 - [Spring LDAP API — SingleContextSource](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/SingleContextSource.html)
 - [Spring LDAP API — LdapTemplate](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html)
-- [Spring LDAP API — PagedResultsDirContextProcessor (API cũ)](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/control/PagedResultsDirContextProcessor.html)
+- [Spring LDAP API — PagedResultsDirContextProcessor (legacy API)](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/control/PagedResultsDirContextProcessor.html)
 - [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/)
 - [RFC 4511 — LDAPv3 Search Operation](https://www.rfc-editor.org/rfc/rfc4511)
 - [RFC 4515 — LDAP Search Filter String Representation](https://www.rfc-editor.org/rfc/rfc4515)

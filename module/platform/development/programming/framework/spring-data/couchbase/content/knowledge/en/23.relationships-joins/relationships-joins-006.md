@@ -1,61 +1,61 @@
-# Phạm vi tải liên kết và các tùy chọn phụ thuộc phiên bản trong Spring Data Couchbase
+# Association Fetch Scope and Version-Dependent Options in Spring Data Couchbase
 
-Một ứng dụng bán hàng có thể cần lấy đơn hàng cùng khách hàng, danh sách lô giao hàng, lịch sử trạng thái và dữ liệu sản phẩm. Trong mô hình document, câu hỏi không chỉ là **có quan hệ gì** mà còn là **khi nào và bằng cách nào tải từng quan hệ**. Tải quá nhiều ngay từ đầu làm API danh sách chậm; trì hoãn mọi liên kết đến lúc truy cập có thể tạo hàng trăm truy vấn bổ sung; còn gắn hint join không tương thích phiên bản có thể làm truy vấn lỗi hoặc không đạt hiệu năng như dự tính.
+An e-commerce application may need to retrieve an order alongside its customer, list of shipments, status timeline, and product details. In a document model, the question is not just **what relationships exist** but **when and how each relationship is loaded**. Loading too much upfront slows list APIs down; deferring every link until field access can generate hundreds of extra queries; and attaching version-incompatible join hints can break queries or fail to deliver expected performance.
 
-Với **Spring Data Couchbase**, `@N1qlJoin` cung cấp cách khai báo quan hệ theo trường dữ liệu và điều khiển thời điểm tải qua `FetchType.IMMEDIATE` hoặc `FetchType.LAZY`. Nhưng phạm vi tải liên kết không chỉ nằm ở một enum. Nó còn phụ thuộc vào **phương thức repository**, số entity được đọc, field nào thực sự được truy cập, keyspace đang dùng, quy tắc lọc, tình trạng chỉ mục, phiên bản Couchbase Server/SDK/Spring Data và edition của Couchbase.
+In **Spring Data Couchbase**, `@N1qlJoin` provides a way to declare field-based relationships and control load timing via `FetchType.IMMEDIATE` or `FetchType.LAZY`. Yet association fetch scope goes well beyond a single enum. It also depends on the **repository method**, number of root entities read, which fields are actually accessed, target keyspaces, filter rules, index readiness, Couchbase Server/SDK/Spring Data versions, and Couchbase edition.
 
-Bài thuộc chương **Quan hệ và JOIN** của module **SPRING_DATA_COUCHBASE** — tầng truy cập Couchbase dựa trên document mapping, repository, `CouchbaseTemplate` và SQL++; gắn với bucket/scope/collection, index, TTL, CAS, giao dịch và API reactive để giữ hiệu năng, tính nhất quán và khả năng vận hành.
+This lesson belongs to the **Relationships and JOINs** chapter of the **SPRING_DATA_COUCHBASE** module—the Couchbase access layer built on document mapping, repositories, `CouchbaseTemplate`, and SQL++, tied to bucket/scope/collection design, indexes, TTL, CAS, transactions, and reactive APIs to preserve performance, consistency, and operability.
 
-**Nguyên tắc cốt lõi:** Chọn phạm vi tải nhỏ nhất đáp ứng đúng hợp đồng API, sau đó dùng bằng chứng từ **SQL++ thực, `EXPLAIN`, Query Profile và metrics** thay vì suy đoán chỉ từ tên annotation.
+**Core principle:** Choose the smallest fetch scope that satisfies the API contract, then verify with evidence from **actual SQL++, `EXPLAIN`, Query Profile, and metrics** rather than guessing from annotation names alone.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **tập entity gốc**, **association được khai báo**, **thời điểm tải**, **độ sâu quan hệ** và **projection trả về**.
-2. Sử dụng `@N1qlJoin` với `on`, `where` và `fetchType`, hiểu các alias `lks`/`rks`.
-3. So sánh `FetchType.IMMEDIATE` và `FetchType.LAZY` theo số query/round trip, số document và kích thước response, nhận diện N+1.
-4. Hiểu phạm vi và giới hạn của các hint `index`, `rightIndex`, `hashside`, `keys` phụ thuộc Couchbase Server/edition và Spring Data.
-5. Xác định phiên bản thực tế của Spring Data Couchbase, Java SDK, Couchbase Server, edition và schema trước khi dùng một tùy chọn.
-6. Chọn DTO/projection, query tường minh, KV lookup hoặc reactive pipeline khi annotation không đem lại phạm vi tải mong muốn.
-7. Kiểm soát quyền tenant, dữ liệu thiếu, CAS, transaction, TTL và scan consistency khi tải nhiều document.
-8. Xây dựng bài kiểm chứng compatibility và hiệu năng trước khi nâng phiên bản hoặc rollout production.
+1. Distinguish **root entity set**, **declared associations**, **load timing**, **relationship depth**, and **returned projections**.
+2. Use `@N1qlJoin` with `on`, `where`, and `fetchType`, understanding the `lks`/`rks` aliases.
+3. Compare `FetchType.IMMEDIATE` and `FetchType.LAZY` by query/round-trip count, document count, and response size, identifying N+1 issues.
+4. Understand the scope and limits of `index`, `rightIndex`, `hashside`, and `keys` hints across Couchbase Server/edition and Spring Data versions.
+5. Determine the exact versions of Spring Data Couchbase, Java SDK, Couchbase Server, edition, and schema before adopting an option.
+6. Choose DTOs/projections, explicit queries, KV lookups, or reactive pipelines when annotations do not give the desired fetch scope.
+7. Control tenant authorization, missing data, CAS, transactions, TTL, and scan consistency when loading across multiple documents.
+8. Build compatibility and performance verification tests before upgrading versions or rolling out to production.
 
-## 2. “Phạm vi tải liên kết” thực ra có những chiều nào?
+## 2. What Dimensions Actually Make Up "Association Fetch Scope"?
 
-Khi phát biểu “tải Order cùng Customer và Shipments”, ít nhất phải chốt năm chiều:
+When saying "load Order with Customer and Shipments," lock down at least five dimensions:
 
-| Chiều | Câu hỏi bắt buộc | Ví dụ |
+| Dimension | Required Question | Example |
 | --- | --- | --- |
-| **Tập gốc** | Lấy mấy Order? Dựa trên ID hay query? | Một Order theo ID; hoặc 50 Order theo tenant |
-| **Quan hệ** | Field nào cần đọc thêm? | Customer; Shipments; hay cả hai |
-| **Thời điểm** | Tải ngay khi có Order hay khi code truy cập field? | `IMMEDIATE` hoặc `LAZY` |
-| **Độ sâu** | Có tải thêm quan hệ của Customer/Shipment không? | Customer → preferences; Shipment → events |
-| **Độ rộng dữ liệu** | Cần toàn entity hay vài field trong DTO? | `customerName` thay vì email/toàn Customer |
+| **Root set** | How many Orders are fetched? By ID or query? | One Order by ID; or 50 Orders by tenant |
+| **Relationships** | Which extra fields must be read? | Customer; Shipments; or both |
+| **Timing** | Load with the Order or upon field access? | `IMMEDIATE` or `LAZY` |
+| **Depth** | Must Customer/Shipment associations load too? | Customer → preferences; Shipment → events |
+| **Data width** | Need the full entity or a few DTO fields? | `customerName` instead of email/full Customer |
 
-Một lựa chọn `LAZY` chỉ tác động **thời điểm tải association**, không tự biến quan hệ 1:N thành truy vấn phân trang, không tự tạo projection nhỏ, và không quyết định những quan hệ sâu hơn có được truy cập hay không.
+Choosing `LAZY` only affects **when an association loads**; it does not turn a 1:N relation into a paginated query, does not produce a slim projection, and does not govern whether deeper relationships get touched.
 
-### 2.1. Một entity gốc không đồng nghĩa một document được đọc
+### 2.1. One Root Entity Does Not Mean One Document Read
 
-Giả sử:
+Suppose:
 
 ```java
 SalesOrder order = repository.findById("order::1001").orElseThrow();
 ```
 
-`findById` theo ID thường khởi đầu bằng KV lookup. Nhưng nếu entity được cấu hình tải association theo cơ chế framework hỗ trợ, tổng chi phí truy cập ở tầng mapping/service có thể vượt một lần KV read. Ngược lại, repository query dùng SQL++ để tìm **nhiều** Order có thể tạo một tập gốc lớn và làm chi phí tải các association phình theo số Order.
+`findById` by ID typically starts with a KV lookup. However, if the entity declares framework-managed associations, total access cost at the mapping/service layer can exceed a single KV read. Conversely, a repository query using SQL++ to locate **many** Orders can produce a large root set and scale association-loading cost with Order count.
 
-Không đếm round trip bằng cách nhìn đúng một method call Java.
+Never count round trips by looking at a single Java method call.
 
-### 2.2. Phạm vi tải còn là một quyết định nghiệp vụ
+### 2.2. Fetch Scope Is Also a Product Decision
 
-Trang **Order List** có thể chỉ cần `orderId`, `status`, `createdAt` và tổng tiền. Trang **Order Detail** cần Customer, địa chỉ giao hàng và 3 Shipment. Trang **Shipment Timeline** cần phân trang 50 sự kiện trong tổng hàng chục nghìn.
+An **Order List** page may only need `orderId`, `status`, `createdAt`, and total. An **Order Detail** page needs Customer, shipping address, and 3 Shipments. A **Shipment Timeline** page needs to paginate 50 events out of tens of thousands.
 
-Nếu dùng một object graph tải tất cả quan hệ cho cả ba màn hình, API list sẽ chịu chi phí của detail và timeline mà không nhận lợi ích. Cách thiết kế tốt là xác định **read model riêng cho từng loại endpoint**, dù các entity dùng chung storage.
+Using one object graph that loads every relationship for all three screens forces the list API to pay the detail and timeline costs for zero benefit. Sound design defines **dedicated read models per endpoint class**, even though entities share underlying storage.
 
-## 3. Dataset xuyên suốt và ranh giới collection
+## 3. Running Dataset and Collection Boundaries
 
-Giả sử bucket `commerce`:
+Assume the `commerce` bucket:
 
 ```text
 commerce
@@ -67,7 +67,7 @@ commerce
     └── shipment_events
 ```
 
-Order tại `commerce.sales.orders`, ID `order::TENANT-A::1001`:
+Order in `commerce.sales.orders`, ID `order::TENANT-A::1001`:
 
 ```json
 {
@@ -82,7 +82,7 @@ Order tại `commerce.sales.orders`, ID `order::TENANT-A::1001`:
 }
 ```
 
-Customer tại `commerce.crm.customers`, ID `customer::TENANT-A::42`:
+Customer in `commerce.crm.customers`, ID `customer::TENANT-A::42`:
 
 ```json
 {
@@ -94,7 +94,7 @@ Customer tại `commerce.crm.customers`, ID `customer::TENANT-A::42`:
 }
 ```
 
-Hai Shipment thuộc Order, lưu riêng trong `commerce.sales.shipments`:
+Two Shipments belonging to the Order, stored separately in `commerce.sales.shipments`:
 
 ```json
 {
@@ -118,61 +118,61 @@ Hai Shipment thuộc Order, lưu riêng trong `commerce.sales.shipments`:
 }
 ```
 
-Một Shipment có thể có hàng nghìn `shipment_events` với `trackingNumber` hoặc `shipmentId` làm khóa tham chiếu. **Không** mặc định tải toàn bộ events khi chỉ cần hai dòng Shipment trên trang chi tiết Order.
+A Shipment can have thousands of `shipment_events` referencing `trackingNumber` or `shipmentId`. **Never** load all events by default when only two Shipment lines are needed on the Order detail page.
 
-Các ví dụ dùng `tenantId` làm ranh giới logic. Hai tenant có thể có cùng `customerCode` hoặc `orderNumber`; điều kiện liên kết **bắt buộc** bảo đảm cùng tenant theo mô hình nghiệp vụ. Tên `_class`, cấu trúc `Instant` hoặc aliases phải được kiểm tra trên JSON runtime.
+The examples use `tenantId` as the logical boundary. Two tenants can share `customerCode` or `orderNumber`; link conditions **must** enforce matching tenants per business rules. `_class` names, `Instant` representation, and aliases must be checked against runtime JSON.
 
-## 4. Ranh giới khả năng theo phiên bản: phải xem cả Server, framework và edition
+## 4. Version-Based Capability Boundaries: Check Server, Framework, and Edition
 
-Tài liệu chính thức Spring Data Couchbase mô tả ANSI JOIN trên Couchbase Server **từ 5.5**, cho phép kết hợp document theo các field. Các phiên bản Server trước đó có những hình thức index/lookup join khác, không nên giả định `@N1qlJoin` theo ANSI JOIN chạy giống hệt. Đây là **mốc của tính năng Server**, không phải mã phiên bản của Spring Data.
+Official Spring Data Couchbase documentation describes ANSI JOIN starting in Couchbase Server **5.5**, enabling document joins across fields. Earlier Server versions offered different index/lookup join mechanisms, so `@N1qlJoin` using ANSI JOIN should not be assumed to behave identically there. Note that this is a **Server capability milestone**, not a Spring Data version number.
 
-### 4.1. Ba tầng không được đánh đồng
+### 4.1. Three Layers You Must Not Conflate
 
-| Tầng | Cần kiểm tra | Vì sao |
+| Layer | What to Verify | Why |
 | --- | --- | --- |
-| **Couchbase Server** | Phiên bản, edition, SQL++/Query Service, Index Service | Quyết định cú pháp ANSI JOIN, join algorithm, hints, scope/collection và quyền |
-| **Spring Data Couchbase** | Phiên bản dependency thực được ứng dụng dùng | Quyết định annotation/API có tồn tại, tên field, mapping, cách immediate/lazy hoạt động |
-| **Java SDK và Spring Boot** | Phiên bản SDK được quản lý bởi BOM/Boot, Java runtime | Quyết định query options, reactive/sync API, timeouts, serializer và khả năng tích hợp |
+| **Couchbase Server** | Version, edition, SQL++/Query Service, Index Service | Governs ANSI JOIN syntax, join algorithms, hints, scopes/collections, and permissions |
+| **Spring Data Couchbase** | Exact dependency version used by the application | Governs annotation/API availability, field names, mapping, and immediate/lazy mechanics |
+| **Java SDK and Spring Boot** | SDK version managed by BOM/Boot, Java runtime | Governs query options, reactive/sync APIs, timeouts, serializers, and integration behavior |
 
-Không suy từ “ứng dụng dùng Spring Boot mới” rằng mọi kiểu JOIN, collection mapping hay query hint cũng sẽ hoạt động trên một Couchbase Server cũ.
+Never conclude from "the app uses a recent Spring Boot" that every JOIN style, collection mapping, or query hint works against an older Couchbase Server.
 
-### 4.2. Bảng kiểm chứng theo nhóm version
+### 4.2. Version Verification Matrix
 
-| Khả năng | Điều có thể xác nhận từ tài liệu | Việc phải thử trên dự án |
+| Capability | What Docs Confirm | What Must Be Tested in Your Project |
 | --- | --- | --- |
-| ANSI JOIN theo field | Tài liệu Couchbase mô tả từ Server 5.5 | Chạy SQL++ trên Server thực và xem plan |
-| `@N1qlJoin(on = "...")` | Có trong các Javadoc Spring Data Couchbase cũ và mới | Kiểm tra package/API của đúng dependency |
-| `FetchType.IMMEDIATE` / `LAZY` | `IMMEDIATE` là mặc định; `LAZY` tải khi truy cập | Đo query khi `findById`, derived query và getter |
-| `where`, `index`, `rightIndex`, `keys` | Các phần tử được mô tả trong Javadoc | Xác minh generated SQL++ và hint được chấp nhận |
-| `hashside` | Javadoc ghi chú hỗ trợ liên quan Enterprise Edition | Xem license/edition và `EXPLAIN` |
-| Scope/collection mapping | Có API phù hợp ở những dòng Spring Data/Server hỗ trợ collections | Xác nhận đúng bucket/scope/collection tại runtime |
-| Reactive query | Có API reactive tùy dòng framework/SDK | Kiểm tra loại trả về và lazy getter không vô tình blocking |
+| Field-based ANSI JOIN | Couchbase docs describe from Server 5.5+ | Run SQL++ on the real Server and inspect the plan |
+| `@N1qlJoin(on = "...")` | Present in older and newer Spring Data Couchbase Javadocs | Verify package/API in your exact dependency |
+| `FetchType.IMMEDIATE` / `LAZY` | `IMMEDIATE` is default; `LAZY` loads on access | Measure queries during `findById`, derived queries, and getters |
+| `where`, `index`, `rightIndex`, `keys` | Elements documented in Javadoc | Verify generated SQL++ and hint acceptance |
+| `hashside` | Javadoc notes Enterprise Edition requirement | Verify license/edition and `EXPLAIN` |
+| Scope/collection mapping | APIs available in Spring Data/Server lines supporting collections | Verify exact bucket/scope/collection at runtime |
+| Reactive queries | Reactive APIs vary by framework/SDK line | Verify return types and ensure lazy getters do not accidentally block |
 
-Bảng này **không cam kết** tính năng xuất hiện ở mọi patch release hoặc mọi tổ hợp version. Để tránh sai, cần lập *compatibility matrix theo phiên bản thực tế* trước rollout. Tài liệu annotation riêng của từng bản có giá trị hơn suy đoán từ bài viết của bản khác.
+This table **does not promise** a feature exists in every patch release or version combination. To stay safe, build a *version-specific compatibility matrix* before rollout. Javadocs for your exact dependency version beat extrapolating from articles written for another release.
 
-### 4.3. Cách xác định version thực mà không đoán
+### 4.3. How to Determine Exact Versions Without Guessing
 
-Trong một dự án thật, người vận hành cần:
+In a real project, operators should:
 
-1. Kiểm tra dependency graph/lockfile/BOM của build để biết **Spring Data Couchbase** và **Java SDK** thực.
-2. Xem Spring Boot version và các override riêng, không chỉ đọc cấu hình ở cấp cao.
-3. Xem phiên bản **Couchbase Server** và edition từ hệ thống được kết nối.
-4. Xác nhận Query Service, Index Service, bucket/scope/collection đang dùng.
-5. Mở Javadoc và Reference **đúng nhánh version**; build một ví dụ tối thiểu rồi chạy integration test.
+1. Inspect the build's dependency graph/lockfile/BOM for actual **Spring Data Couchbase** and **Java SDK** versions.
+2. Check the Spring Boot version and any explicit overrides, not just high-level configuration.
+3. Check the connected **Couchbase Server** version and edition.
+4. Confirm active Query Service, Index Service, and bucket/scope/collection setup.
+5. Open Javadocs and Reference docs for **that exact version branch**; build a minimal example and run integration tests.
 
-Trong bài học này không tự đọc cấu hình project hay khẳng định version cụ thể. Các snippet mang tính minh họa API trên những version có hỗ trợ; phương pháp xác minh được trình bày để áp dụng vào môi trường thật.
+This lesson does not inspect a live project config or assert a single version. Code snippets illustrate APIs on supporting versions; the verification method is designed for your real environment.
 
-## 5. `@N1qlJoin` là khai báo association, không phải foreign key
+## 5. `@N1qlJoin` Is an Association Declaration, Not a Foreign Key
 
-### 5.1. Annotation, alias và điều kiện
+### 5.1. Annotation, Aliases, and Conditions
 
-Theo tài liệu Spring Data Couchbase, `@N1qlJoin` nằm trong package:
+Per Spring Data Couchbase docs, `@N1qlJoin` resides in package:
 
 ```java
 import org.springframework.data.couchbase.core.query.N1qlJoin;
 ```
 
-Nó được khai báo trên field liên quan:
+It is placed on the related field:
 
 ```java
 @N1qlJoin(
@@ -182,46 +182,46 @@ Nó được khai báo trên field liên quan:
 private Customer customer;
 ```
 
-`lks` là **left keyspace**, entity chứa annotation; `rks` là **right keyspace**, entity đích. `on` là biểu thức boolean được dùng làm tiêu chí kết hợp.
+`lks` is the **left keyspace** (the entity holding the annotation); `rks` is the **right keyspace** (the target entity). `on` is the boolean expression defining match criteria.
 
-Khi dùng tên field, phải căn cứ **key JSON thực**, không mặc định annotation `@Field`/converter của một version luôn biến mọi tên Java thành tên SQL++ theo đúng cách dự đoán.
+When referencing field names, rely on **actual JSON keys**—never assume `@Field` or converters in a given version always transform Java names into SQL++ names the way you guess.
 
-### 5.2. Không đồng nghĩa phép liên kết luôn được materialize vào JSON gốc
+### 5.2. It Does Not Materialize Links Into the Source JSON
 
-`@N1qlJoin` mô tả **cách tải dữ liệu liên quan**, không tự sửa JSON Order để nhúng toàn bộ Customer/Shipment vào document. Một field association được materialize trong Java theo cơ chế framework khác với mảng object thực lưu dưới `order.items`.
+`@N1qlJoin` describes **how to load related data**; it does not rewrite Order JSON to embed Customer/Shipment inside the document. An association field materialized in Java by the framework differs from a real embedded object array under `order.items`.
 
-| Khái niệm | Dữ liệu lưu ở đâu? | Cách đọc |
+| Concept | Where Is Data Stored? | How Is It Read? |
 | --- | --- | --- |
-| Object nhúng `shippingAddress` | Trong JSON Order | Một KV read Order thường đã có |
-| `customerCode` | Chuỗi trong Order; Customer riêng | ANSI JOIN theo trường hoặc truy vấn tương đương |
-| `customerId` | Document ID tham chiếu trong Order | KV lookup hoặc lookup `JOIN ... ON KEYS` |
-| `@N1qlJoin Customer customer` | Association ở mức mapping Java | Framework tải theo query khi điều kiện/fetch áp dụng |
-| DTO `customerName` | Chỉ ở response/read model hoặc một field denormalized | Projection SQL++/service rõ ràng |
+| Embedded `shippingAddress` object | Inside Order JSON | Typically returned by one Order KV read |
+| `customerCode` | String on Order; Customer separate | Field-based ANSI JOIN or equivalent query |
+| `customerId` | Reference document ID on Order | KV lookup or lookup `JOIN ... ON KEYS` |
+| `@N1qlJoin Customer customer` | Java-mapping-level association | Framework loads via query per criteria/fetch policy |
+| `customerName` DTO | Response/read model or denormalized field only | Explicit SQL++/service projection |
 
-Do đó, `@N1qlJoin` không tự bảo đảm cascade save/delete, uniqueness của business key hay transaction nhiều document.
+Thus, `@N1qlJoin` does not enforce cascade save/delete, business-key uniqueness, or multi-document transactions.
 
-### 5.3. Sơ đồ phạm vi tải
+### 5.3. Fetch Scope Flowchart
 
 ```mermaid
 flowchart TD
-    A["HTTP Order List / Detail"] --> B["Repository đọc tập Order gốc"]
-    B --> C{"Association có cần ở endpoint?"}
-    C -->|"Không"| D["DTO Order nhẹ"]
-    C -->|"Có"| E{"Thời điểm tải"}
-    E -->|"IMMEDIATE"| F["Tải liên kết theo cơ chế framework"]
-    E -->|"LAZY"| G["Truy cập field lần đầu"]
+    A["HTTP Order List / Detail"] --> B["Repository reads root Order set"]
+    B --> C{"Is association needed on endpoint?"}
+    C -->|"No"| D["Lightweight Order DTO"]
+    C -->|"Yes"| E{"Load timing"}
+    E -->|"IMMEDIATE"| F["Load link per framework mechanism"]
+    E -->|"LAZY"| G["First field access"]
     G --> F
     F --> H["Customer / Shipments"]
-    H --> I{"Số con lớn hoặc cần phân trang?"}
-    I -->|"Có"| J["Query con riêng + LIMIT/cursor"]
-    I -->|"Không"| K["Ghép DTO và trả API"]
+    H --> I{"Large child count or pagination needed?"}
+    I -->|"Yes"| J["Separate child query + LIMIT/cursor"]
+    I -->|"No"| K["Assemble DTO and return API"]
 ```
 
-Mũi tên trong sơ đồ là luồng quyết định, **không phải cam kết số query SQL++**. Cùng một annotation có thể được kích hoạt qua các đường mapping khác nhau; cần quan sát runtime.
+Arrows in the diagram show decision flow, **not a guarantee of SQL++ query count**. The same annotation may execute through different mapping paths; observe runtime behavior.
 
-## 6. Ví dụ Spring Data: một Customer và nhiều Shipment
+## 6. Spring Data Example: One Customer and Many Shipments
 
-### 6.1. Entity bên phải
+### 6.1. Right-Side Entities
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -239,7 +239,7 @@ public class Customer {
     private String tenantId;
     private String customerCode;
     private String displayName;
-    // Constructor, getters và setters được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
@@ -262,11 +262,11 @@ public class Shipment {
     private String trackingNumber;
     private String state;
     private Instant shippedAt;
-    // Constructor, getters và setters được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-### 6.2. Entity gốc có hai association khác phạm vi
+### 6.2. Root Entity with Two Associations of Different Scope
 
 ```java
 import java.time.Instant;
@@ -308,15 +308,15 @@ public class SalesOrder {
     )
     private List<Shipment> shipments;
 
-    // Constructor, getters và setters được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Lý do dùng `LAZY` trong ví dụ là để **không cố ý tải Customer/Shipments cho mọi endpoint danh sách**. Nếu trang Order Detail luôn cần cả hai và cardinality nhỏ, có thể thử `IMMEDIATE`; quyết định dựa trên profile của endpoint.
+Using `LAZY` here intentionally avoids **loading Customer/Shipments across every list endpoint**. If the Order Detail page always needs both and cardinality is small, you can test `IMMEDIATE`; decide based on endpoint profiling.
 
-Field `customer` có kỳ vọng 0..1 hoặc 1:1; `shipments` có 0..N. Nếu `customers` có hai document cùng `(tenantId,customerCode)`, việc field Java chỉ có kiểu `Customer` **không tạo uniqueness trong Couchbase**; phải xử lý dữ liệu trùng.
+The `customer` field expects 0..1 or 1:1; `shipments` expects 0..N. If `customers` holds two documents sharing `(tenantId,customerCode)`, declaring a single Java field `Customer` **does not create uniqueness in Couchbase**; handle duplicate data explicitly.
 
-### 6.3. Repository đọc Order gốc
+### 6.3. Repository Reading Root Orders
 
 ```java
 import java.util.List;
@@ -331,15 +331,15 @@ public interface SalesOrderRepository
 }
 ```
 
-Phương thức `findBy...` tìm entity theo thuộc tính, thường dựa trên SQL++ ở phiên bản hỗ trợ. Ngược lại `findById` với ID được biết thường đi qua KV. Nhưng **chi phí association phải tính riêng với chi phí tìm Order**, nhất là khi mapping/fetch policy kích hoạt truy vấn liên quan.
+`findBy...` queries entities by attributes, typically via SQL++ on supporting versions. Conversely, `findById` with a known ID usually runs over KV. However, **association loading cost must be accounted for separately from Order lookup cost**, especially when mapping/fetch policies trigger extra queries.
 
-Bucket `commerce` được ứng dụng cấu hình qua operations; chỉ có `@Scope` và `@Collection` không quyết định bucket. Khi chạy ví dụ cần xác nhận entity bên phải thực sự được mapping vào `crm.customers` hoặc `sales.shipments` ở runtime.
+The `commerce` bucket comes from operations configuration; `@Scope` and `@Collection` alone do not select the bucket. When running the example, confirm right-side entities actually map to `crm.customers` and `sales.shipments` at runtime.
 
-## 7. `FetchType.IMMEDIATE`: tải ngay, nhưng ngay đến mức nào?
+## 7. `FetchType.IMMEDIATE`: Loaded Upfront, but How Immediately?
 
-### 7.1. Mặc định của annotation
+### 7.1. Annotation Default
 
-Theo Javadoc Spring Data Couchbase, `FetchType.IMMEDIATE` là mặc định của `@N1qlJoin`:
+Per Spring Data Couchbase Javadocs, `FetchType.IMMEDIATE` is the default on `@N1qlJoin`:
 
 ```java
 @N1qlJoin(
@@ -350,34 +350,34 @@ Theo Javadoc Spring Data Couchbase, `FetchType.IMMEDIATE` là mặc định củ
 private Customer customer;
 ```
 
-Ý nghĩa ở mức API: framework **tải associated entity ngay** thay vì trì hoãn đến khi truy cập association. Tuy nhiên, đừng tự suy ra mọi lần tải dùng **một SQL++ JOIN duy nhất** hoặc một round trip: cách materialization phụ thuộc đường repository, mapping và version. Cần log/trace query thực trên đúng luồng gọi.
+API-level meaning: the framework **loads the associated entity upfront** rather than deferring until association access. Still, never assume every load uses **a single SQL++ JOIN** or one round trip: materialization depends on repository path, mapping, and version. Log and trace actual queries on the exact call path.
 
-### 7.2. Ví dụ chi phí của một trang Order
+### 7.2. Example Cost for an Order List Page
 
-Giả sử trang `/orders` trả 50 Order, mỗi Order có một Customer và 3 Shipment:
+Suppose `/orders` returns 50 Orders, each with one Customer and 3 Shipments:
 
-| Phạm vi tải | Khối lượng logic nếu nạp đủ |
+| Fetch Scope | Logical Volume If Fully Populated |
 | --- | --- |
-| Chỉ Order | 50 Order |
-| Order + Customer | 50 Order + tối đa 50 Customer |
-| Order + Customer + Shipment | 50 Order + tối đa 50 Customer + khoảng 150 Shipment |
+| Order only | 50 Orders |
+| Order + Customer | 50 Orders + up to 50 Customers |
+| Order + Customer + Shipment | 50 Orders + up to 50 Customers + roughly 150 Shipments |
 
-Đây là **số đối tượng logic giả định**, không phải số SQL++ query hoặc KV round trip chắc chắn xảy ra. Có thể nhiều Order dùng chung Customer; có thể framework/SDK gom truy vấn hoặc tải riêng. Để biết thực tế phải đo.
+These are **hypothetical logical object counts**, not guaranteed SQL++ query or KV round-trip counts. Multiple Orders may share a Customer; the framework/SDK may batch or issue separate queries. Measure to know for sure.
 
-Nếu endpoint chỉ trả `orderNumber`, `status` và `total`, 150 Shipment nạp thêm không mang giá trị. `IMMEDIATE` làm đường read phình dù client không đọc field.
+If the endpoint returns only `orderNumber`, `status`, and `total`, loading 150 Shipments adds zero value. `IMMEDIATE` bloats the read path even when the client ignores those fields.
 
-### 7.3. Khi immediate hợp lý
+### 7.3. When Immediate Makes Sense
 
-- Trang chi tiết **luôn cần** một association nhỏ.
-- Cardinality có giới hạn thấp và dữ liệu thường tồn tại.
-- Truy cập từng quan hệ sau đó là phần chính của endpoint, và profile xác nhận chi phí chấp nhận được.
-- Đơn giản hóa object mapping có giá trị hơn việc viết query riêng, sau khi kiểm tra version.
+- A detail page **always requires** a small association.
+- Cardinality has a tight upper bound and data usually exists.
+- Accessing each relationship immediately follows in the endpoint, and profiling confirms acceptable cost.
+- Simpler object mapping outweighs custom queries, verified for your version.
 
-Immediate không tự động là “xấu”; nó chỉ là một **quyết định tải dữ liệu trước**, cần chứng minh phù hợp bằng workload.
+Immediate is not inherently "bad"; it is simply an **eager data-loading commitment** that must be justified by the workload.
 
-## 8. `FetchType.LAZY`: tải lần đầu khi truy cập, không phải phân trang tự động
+## 8. `FetchType.LAZY`: Loaded on First Access, Not Automatic Pagination
 
-### 8.1. Cấu hình lazy
+### 8.1. Lazy Configuration
 
 ```java
 @N1qlJoin(
@@ -388,9 +388,9 @@ Immediate không tự động là “xấu”; nó chỉ là một **quyết đ�
 private List<Shipment> shipments;
 ```
 
-Theo Javadoc enum `FetchType`, `LAZY` tải associated entities **khi được truy cập** và lần fetch của association được mô tả là **chỉ xảy ra một lần** trên đối tượng được quản lý theo semantics của API. Câu này không đồng nghĩa toàn request chỉ có một query.
+Per the `FetchType` Javadoc, `LAZY` loads associated entities **when accessed**, and the association fetch is documented as occurring **only once** on the managed object under API semantics. That does not mean the whole HTTP request issues only one query.
 
-### 8.2. Một request có thể chạm vào nhiều object khác nhau
+### 8.2. One Request Can Touch Many Different Objects
 
 ```java
 List<SalesOrder> orders = repository
@@ -400,66 +400,66 @@ List<SalesOrder> orders = repository
 
 for (SalesOrder order : orders) {
     int count = order.getShipments().size();
-    // Tạo dòng hiển thị của từng Order.
+    // Build display row for each Order.
 }
 ```
 
-Nếu có 100 Order, vòng lặp truy cập 100 association. Mỗi proxy/association có thể fetch một lần, **nhưng vẫn có 100 lần tải ở mức logic**. Đây là một biến thể **N+1**: một truy vấn lấy danh sách cha và nhiều truy vấn/lookup theo từng cha.
+With 100 Orders, the loop touches 100 associations. Each proxy/association fetches once, **yet 100 logical fetches still occur**. This is a variant of **N+1**: one query for the parent list plus many queries/lookups per parent.
 
-Không thể nhìn `fetchType = LAZY` rồi khẳng định API đã tránh được N+1. Nó chỉ **trì hoãn** phần công việc có thể phát sinh.
+You cannot look at `fetchType = LAZY` and claim an API avoids N+1. It only **defers** work that may still happen.
 
-### 8.3. Serialization, `toString()` và mapping DTO có thể kích hoạt tải
+### 8.3. Serialization, `toString()`, and DTO Mapping Can Trigger Loading
 
-Những đoạn code tưởng như không liên quan:
+Seemingly innocent lines:
 
 ```java
-logger.debug("order={}", order);  // toString() có thể gọi getter
-return objectMapper.writeValueAsString(order); // serializer có thể đọc getter
+logger.debug("order={}", order);  // toString() may invoke getters
+return objectMapper.writeValueAsString(order); // serializer may read getters
 ```
 
-có thể truy cập `getCustomer()` hoặc `getShipments()` tùy cách định nghĩa class/serializer. Vì thế:
+can invoke `getCustomer()` or `getShipments()` depending on class and serializer definitions. Therefore:
 
-1. Không expose trực tiếp entity có association lazy như một API response lớn.
-2. Không đưa association getter vào `toString()`, `equals()` hoặc hash logic vô tình kích hoạt I/O.
-3. Dùng DTO/projection rõ các field cần trả.
-4. Đo số query trong **toàn request**, gồm cả serialize response, không chỉ repository call.
+1. Never expose entities with lazy associations directly as large API responses.
+2. Never call association getters inside `toString()`, `equals()`, or hash logic that accidentally triggers I/O.
+3. Use explicit DTOs/projections listing only needed fields.
+4. Measure query counts across the **entire request**, including response serialization—not just the repository call.
 
-### 8.4. Lazy không tự tạo snapshot bất biến
+### 8.4. Lazy Does Not Create an Immutable Snapshot
 
-Giả sử Order được tải lúc 10:00, nhưng Shipment được lazy fetch lúc 10:01 sau khi một nhân viên thêm lô giao mới. Phần Order và Shipments có thể phản ánh **những thời điểm khác nhau**. Điều này không nhất thiết sai nếu UI muốn “thông tin mới nhất”; nhưng không được dùng làm snapshot kế toán nguyên tử khi nghiệp vụ yêu cầu tính đồng bộ nhiều document.
+Suppose an Order loads at 10:00, and Shipments are lazily fetched at 10:01 after a staff member adds a new shipment. The Order and Shipments can reflect **different points in time**. That is fine if the UI wants "latest info," yet unacceptable as an atomic accounting snapshot when multi-document consistency is required.
 
-Nếu một association đã tải, việc data bên phải đổi sau đó cũng **không mặc nhiên làm field Java tự refresh**. Tài liệu `FetchType.LAZY` nói tải khi truy cập lần đầu, không hứa cơ chế subscription/watch liên tục.
+Once an association is loaded, later changes to right-side documents **do not automatically refresh the Java field**. `FetchType.LAZY` documents loading on first access, not a live subscription or watch stream.
 
-### 8.5. Lazy không có nghĩa giới hạn số child
+### 8.5. Lazy Does Not Bound Child Count
 
-Một Order có 30.000 Shipment hoặc Event sẽ vẫn có một tập liên kết rất lớn nếu getter được truy cập và API cố materialize tất cả. Nếu cần 20 mới nhất, hãy tạo query con riêng với `WHERE`, `ORDER BY`, `LIMIT` và chỉ mục phù hợp.
+An Order with 30,000 Shipments or Events still pulls an enormous collection once the getter triggers materialization. If you need the 20 latest records, build a dedicated child query with `WHERE`, `ORDER BY`, `LIMIT`, and matching indexes.
 
-## 9. Phạm vi tải ở các đường truy cập khác nhau
+## 9. Fetch Scope Across Different Access Paths
 
-Không nên coi tất cả các đường sau là tương đương:
+Do not assume all of the following paths behave identically:
 
-| Đường đọc | Cần kiểm chứng | Rủi ro |
+| Read Path | What to Verify | Risk |
 | --- | --- | --- |
-| `repository.findById(id)` | KV lookup gốc, association có được xử lý không và khi nào | Đếm thiếu query nếu chỉ nhìn KV |
-| Derived query `findByTenantId...` | SQL++ của root, discriminator, projection, association fetch | Fan-out khi trả nhiều root |
-| Repository `@Query` trả entity | Query tùy chỉnh có tạo đủ metadata để map entity không | Mapping khác expected |
-| Repository `@Query` trả projection | Có thực sự tạo full entity/association không | Projection có thể khác root entity |
-| `CouchbaseTemplate` | Entity conversion và query API cụ thể của version | Đường map/fetch khác repository |
-| Java SDK `Cluster.query(...)` | Chỉ nhận JSON/rows rồi map thủ công | Không tự áp `@N1qlJoin` của Spring Data |
-| Reactive repository/template | Loại trả về, mapping, khả năng lazy không blocking | Blocking getter, concurrency, N+1 |
+| `repository.findById(id)` | Root KV lookup, whether and when associations load | Undercounting queries if looking only at KV |
+| Derived query `findByTenantId...` | Root SQL++, discriminator, projection, association fetch | Fan-out when returning many roots |
+| Repository `@Query` returning entity | Whether custom query provides metadata to map entity | Unexpected mapping behavior |
+| Repository `@Query` returning projection | Whether full entity/associations are materialized | Projection may differ from root entity |
+| `CouchbaseTemplate` | Version-specific entity conversion and query APIs | Different mapping/fetch paths than repositories |
+| Java SDK `Cluster.query(...)` | Returns raw JSON/rows mapped manually | Does not apply Spring Data's `@N1qlJoin` |
+| Reactive repository/template | Return types, mapping, non-blocking lazy behavior | Blocking getters, concurrency, N+1 |
 
-### 9.1. Hai lớp tải khác nhau
+### 9.1. Two Distinct Loading Phases
 
-Trong bài nên giữ ranh giới:
+Keep a clear boundary between:
 
-- **Root acquisition:** tìm hay đọc document Order, theo KV hoặc SQL++.
-- **Association materialization:** tải Customer/Shipments dựa trên điều kiện join và fetch policy.
+- **Root acquisition:** finding or reading Order documents via KV or SQL++.
+- **Association materialization:** loading Customer/Shipments based on join conditions and fetch policy.
 
-Việc `EXPLAIN` cho root query nhanh không chứng minh tổng request nhanh nếu sau đó materialize rất nhiều association.
+A fast `EXPLAIN` on the root query does not prove the overall request is fast if materializing associations afterward dominates runtime.
 
-### 9.2. Không suy từ annotation rằng custom projection sẽ load quan hệ
+### 9.2. Do Not Assume Custom Projections Load Entity Associations
 
-`@N1qlJoin` thuộc mapping entity; một query chỉ trả DTO như:
+`@N1qlJoin` belongs to entity mapping; a query returning a slim DTO such as:
 
 ```sql
 SELECT META(o).id AS orderId, o.status
@@ -467,11 +467,11 @@ FROM `commerce`.`sales`.`orders` AS o
 WHERE o.tenantId = "TENANT-A";
 ```
 
-không tự biến thành “DTO có Customer và Shipments” chỉ vì entity Java có hai field annotation. Projection và phương thức map kết quả quyết định những field nào có mặt. Nếu API cần field từ nhiều collection, phải truy vấn rõ hoặc xác nhận đường association loading có hỗ trợ.
+does not magically turn into "DTO with Customer and Shipments" merely because the Java entity defines two annotated fields. The projection and result-mapping path determine which fields are populated. When an API needs fields from multiple collections, query them explicitly or verify association-loading support.
 
-## 10. `on`, `where` và giới hạn của filter
+## 10. `on`, `where`, and Filter Boundaries
 
-### 10.1. `on` xác định quan hệ
+### 10.1. `on` Defines the Relationship
 
 ```java
 @N1qlJoin(
@@ -481,11 +481,11 @@ không tự biến thành “DTO có Customer và Shipments” chỉ vì entity 
 private List<Shipment> shipments;
 ```
 
-Điều kiện ghép giúp xác định Shipment thuộc Order nào. Việc thiếu tenant trong một hệ thống có mã đơn trùng giữa tenant có thể gây kết quả sai và rò dữ liệu.
+The join condition specifies which Shipments belong to which Order. Omitting `tenantId` in systems with overlapping order numbers across tenants causes wrong results and data leaks.
 
-### 10.2. `where` là điều kiện bổ sung
+### 10.2. `where` Is an Additional Filter
 
-API annotation có tham số `where`:
+The annotation API includes `where`:
 
 ```java
 @N1qlJoin(
@@ -496,11 +496,11 @@ API annotation có tham số `where`:
 private List<Shipment> inTransitShipments;
 ```
 
-Với annotation, `on` và `where` dùng các alias `lks`/`rks`; cách chúng được kết hợp vào SQL++ cần được xác nhận trên version đang chạy. Đoạn minh họa trên không tự chứng minh framework sẽ giữ root Order trong mọi trường hợp không có Shipment.
+Within the annotation, `on` and `where` use `lks`/`rks` aliases; verify how they combine into SQL++ on your running version. This snippet alone does not guarantee the framework preserves the root Order when no Shipment matches.
 
-### 10.3. Cảnh báo `LEFT JOIN`: đặt predicate ở đâu làm thay đổi ý nghĩa
+### 10.3. `LEFT JOIN` Warning: Predicate Placement Changes Semantics
 
-Truy vấn giữ Order không có Shipment:
+Query preserving Orders without Shipments:
 
 ```sql
 SELECT META(o).id AS orderId, s.trackingNumber
@@ -512,13 +512,13 @@ LEFT JOIN `commerce`.`sales`.`shipments` AS s
 WHERE o.tenantId = "TENANT-A";
 ```
 
-Nếu chuyển `s.state = "IN_TRANSIT"` từ `ON` xuống `WHERE`, những Order không có Shipment phù hợp có thể **bị loại khỏi kết quả**. Đây là khác biệt ngữ nghĩa của SQL++, không phải chỉ vấn đề performance.
+Moving `s.state = "IN_TRANSIT"` from `ON` to `WHERE` can **drop Orders lacking a matching Shipment**. That is a SQL++ semantic difference, not merely a performance tweak.
 
-Với `@N1qlJoin(where=...)`, cần kiểm tra generated SQL++ và kết quả cho root không có match; không tự kết luận nó tương đương với điều kiện `ON`.
+With `@N1qlJoin(where=...)`, inspect generated SQL++ and test unmatched roots; never assume it equals placing the condition in `ON`.
 
-### 10.4. Filter trong annotation không thay thế phân trang
+### 10.4. Annotation Filters Do Not Replace Pagination
 
-`where = "rks.state = 'IN_TRANSIT'"` có thể thu hẹp tập Shipment theo trạng thái, nhưng không diễn đạt rõ “20 Shipment mới nhất theo `shippedAt` của mỗi Order”. Đối với truy vấn per-parent có limit/sort, hãy cân nhắc API riêng trên Shipment collection:
+`where = "rks.state = 'IN_TRANSIT'"` narrows Shipments by state, but cannot express "20 newest Shipments by `shippedAt` per Order." For per-parent sorted and limited child queries, use a dedicated API on the Shipment collection:
 
 ```sql
 SELECT META(s).id AS shipmentId,
@@ -530,23 +530,23 @@ ORDER BY s.shippedAt DESC, META(s).id DESC
 LIMIT 20;
 ```
 
-Với dữ liệu cần phân trang theo con, explicit query thường cho hợp đồng rõ ràng hơn một association list không giới hạn.
+When child pagination is required, explicit queries offer a far clearer contract than an unbounded association list.
 
-## 11. Các tùy chọn annotation phụ thuộc hỗ trợ của version
+## 11. Version-Dependent Annotation Options
 
-Theo Javadoc `N1qlJoin`, ngoài `on`, các phần tử tùy chọn gồm `fetchType`, `where`, `index`, `rightIndex`, `hashside` và `keys`. Hãy đọc chúng như **bộ công cụ có điều kiện**, không phải danh sách “bật tất cả để nhanh hơn”.
+According to the `N1qlJoin` Javadoc, beyond `on`, optional elements include `fetchType`, `where`, `index`, `rightIndex`, `hashside`, and `keys`. Treat them as a **conditional toolkit**, not a checklist to "enable everything for speed."
 
-| Tùy chọn | Phạm vi tác động | Mặc định theo Javadoc | Lưu ý |
+| Option | Scope of Effect | Javadoc Default | Notes |
 | --- | --- | --- | --- |
-| `on` | Điều kiện join giữa `lks` và `rks` | Bắt buộc | Phải đúng JSON field, tenant và cardinality |
-| `fetchType` | Thời điểm tải association | `IMMEDIATE` | `LAZY` trì hoãn, không tự batch/paginate |
-| `where` | Điều kiện lọc bổ sung | Chuỗi rỗng | Outer join có thể thay đổi ngữ nghĩa |
-| `index` | Index hint cho **`lks`**, phía entity hiện tại | Chuỗi rỗng | Chỉ có tác dụng khi planner hỗ trợ và index hợp lệ |
-| `rightIndex` | Index hint cho **`rks`**, phía associated entity | Chuỗi rỗng | Cần theo dõi khi đổi DDL |
-| `hashside` | Hint phía `rks` trong hash join | `NONE` | Có yêu cầu edition theo tài liệu |
-| `keys` | Hint tập document keys giới hạn keyspace | Mảng rỗng | Không thay foreign key hoặc biến `on` thành `ON KEYS` |
+| `on` | Join criteria between `lks` and `rks` | Required | Must match real JSON fields, tenant, and cardinality |
+| `fetchType` | Association load timing | `IMMEDIATE` | `LAZY` defers loading; does not batch or paginate |
+| `where` | Additional filter condition | Empty string | Can change outer-join semantics |
+| `index` | Index hint for **`lks`**, the current entity side | Empty string | Effective only when planner supports it and index is valid |
+| `rightIndex` | Index hint for **`rks`**, the associated entity side | Empty string | Must be maintained across DDL changes |
+| `hashside` | Hint for `rks` side in hash joins | `NONE` | Has edition requirements per docs |
+| `keys` | Document-key hint narrowing keyspace | Empty array | Does not replace foreign keys or make `on` into `ON KEYS` |
 
-### 11.1. `index` và `rightIndex` không phải annotation tạo index
+### 11.1. `index` and `rightIndex` Do Not Create Indexes
 
 ```java
 @N1qlJoin(
@@ -558,23 +558,23 @@ Theo Javadoc `N1qlJoin`, ngoài `on`, các phần tử tùy chọn gồm `fetchT
 private Customer customer;
 ```
 
-Đây là **ví dụ hint**, không phải lời khuyên bắt buộc thêm cho mọi entity. Hai index phải:
+This is a **hint example**, not mandatory advice for every entity. Both indexes must:
 
-1. Tồn tại trên **đúng collection**; đúng tên không đủ nếu ở scope khác.
-2. Đã build và có trạng thái có thể phục vụ query.
-3. Phù hợp với predicate và join algorithm mà optimizer sử dụng.
-4. Được đo trên workload đại diện trước/sau hint.
-5. Có kế hoạch thay khi tên index hoặc query schema đổi.
+1. Exist on the **exact target collections**; matching names in another scope do not count.
+2. Be built and online to serve queries.
+3. Align with the predicates and join algorithm chosen by the optimizer.
+4. Be benchmarked on representative workloads before and after adding hints.
+5. Have a maintenance plan whenever index names or query schemas change.
 
-Nếu chưa có bằng chứng, **bỏ hint trước** để optimizer tự chọn. Một hint có thể làm truy vấn kém linh hoạt khi statistics và phân bố dữ liệu thay đổi.
+Without evidence, **omit hints first** and let the optimizer choose. Hardcoded hints make queries brittle as statistics and data distributions shift.
 
-### 11.2. `hashside` và edition: không giả định Community hỗ trợ
+### 11.2. `hashside` and Edition: Do Not Assume Community Support
 
-API có `HashSide.BUILD`, `HashSide.PROBE` và `HashSide.NONE`. Tài liệu Spring Data Couchbase ghi chú **hash join hint cần hỗ trợ Enterprise Edition** của Couchbase Server theo tổ hợp version tương ứng.
+The API exposes `HashSide.BUILD`, `HashSide.PROBE`, and `HashSide.NONE`. Spring Data Couchbase docs note **hash join hints require Couchbase Enterprise Edition** support in applicable version combinations.
 
-Hash join xây dựng một cấu trúc hash ở phía build và dò từ phía probe; hiệu quả phụ thuộc kích thước hai tập, khả năng memory và độ chọn lọc. Không chỉ thấy `BUILD` rồi cố định `hashside` vào mọi query.
+A hash join builds a hash table on the build side and probes from the probe side; efficiency depends on both set sizes, available memory, and selectivity. Never slap `hashside = HashSide.BUILD` onto every query just after seeing `BUILD`. Check plans and edition requirements first.
 
-Ví dụ minh họa cú pháp Java **chỉ dùng khi đã xác minh hỗ trợ**:
+Java syntax illustration **for verified environments only**:
 
 ```java
 import org.springframework.data.couchbase.core.query.HashSide;
@@ -587,9 +587,9 @@ import org.springframework.data.couchbase.core.query.HashSide;
 private Customer customer;
 ```
 
-Trong một môi trường không có hỗ trợ tương ứng, hint có thể bị bỏ qua hoặc không tạo kế hoạch như dự kiến tùy phiên bản. Chỉ tin **SQL++ thực và `EXPLAIN`**, không tin riêng việc Java biên dịch.
+In an unsupported environment, hints may be ignored or fail to produce the expected plan depending on version. Trust only **actual SQL++ and `EXPLAIN`**, not the mere fact that Java compiles.
 
-### 11.3. `keys` giới hạn keyspace, không có nghĩa tham chiếu tự động
+### 11.3. `keys` Narrows Keyspace, Not Automatic Key Referencing
 
 ```java
 @N1qlJoin(
@@ -600,25 +600,25 @@ Trong một môi trường không có hỗ trợ tương ứng, hint có thể b
 private Customer customer;
 ```
 
-Ví dụ cho thấy hình thức của phần tử `String[] keys` trong những phiên bản hỗ trợ. **Không sao chép key cố định này vào mô hình production multi-tenant**: nó giới hạn keyspace theo đúng giá trị đã ghi trong annotation, không tự lấy ID động của mỗi Order.
+This illustrates the `String[] keys` element in supporting versions. **Never copy this static key into a multi-tenant production model**: it restricts the keyspace to the literal keys written in the annotation rather than dynamically reading each Order's reference ID.
 
-Nếu Order đã giữ document ID Customer, giải pháp tự nhiên hơn có thể là **KV lookup theo ID** hoặc SQL++ lookup `JOIN ... ON KEYS`, thay vì cố ép một `keys` tĩnh. Khi cần key hint, xác minh cách biểu thức được dịch sang SQL++ và hành vi khi thiếu key.
+If an Order already holds Customer's document ID, **KV lookups by ID** or SQL++ `JOIN ... ON KEYS` are much cleaner than forcing static `keys`. Whenever using a key hint, verify how it translates into SQL++ and what happens when keys are missing.
 
-### 11.4. Không trộn khả năng API của các phiên bản
+### 11.4. Do Not Mix API Capabilities Across Versions
 
-Một ứng dụng có source code import `N1qlJoin` không chứng minh tất cả `hashside`/`rightIndex`/`keys` trên tài liệu mới đều hoạt động với bản đang chạy. Cần:
+Compiling an import of `N1qlJoin` does not prove every `hashside`/`rightIndex`/`keys` feature from newer docs works on your running cluster. Always:
 
-- Kiểm tra annotation elements tại compile time của dependency thật.
-- Xác minh SQL++/hint mà framework gửi tới Server.
-- Kiểm tra edition và phiên bản Server.
-- So sánh `EXPLAIN`, số hàng và latency sau khi bật hint.
-- Đưa kiểm thử này vào pipeline nâng version.
+- Check annotation elements at compile time against the real dependency.
+- Inspect the exact SQL++/hints sent to the Server.
+- Verify Server version and edition.
+- Compare `EXPLAIN`, row counts, and latency after enabling hints.
+- Include these checks in version-upgrade pipelines.
 
-## 12. Tài nguyên và chỉ mục: phạm vi tải lớn dễ biến thành vấn đề Query Service
+## 12. Resources and Indexes: Broad Fetch Scopes Quickly Become Query Service Bottlenecks
 
-### 12.1. Index phía Order
+### 12.1. Order-Side Index
 
-Cho truy vấn danh sách theo tenant/status/time:
+For list queries by tenant/status/time:
 
 ```sql
 CREATE INDEX ix_orders_tenant_status_created
@@ -627,9 +627,9 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Index là **ứng viên** giúp chọn Order đầu vào. Một query root không có predicate phù hợp có thể quét nhiều document hơn và từ đó làm association fan-out lớn.
+This is a **candidate** index for selecting input Orders. A root query lacking selective predicates scans more documents and amplifies downstream association fan-out.
 
-### 12.2. Index phía Customer và Shipment
+### 12.2. Customer- and Shipment-Side Indexes
 
 ```sql
 CREATE INDEX ix_customers_tenant_code
@@ -643,11 +643,11 @@ ON `commerce`.`sales`.`shipments`(
 );
 ```
 
-Index Customer hỗ trợ ghép theo `tenantId/customerCode`; index Shipment hỗ trợ lấy child theo `tenantId/orderNumber` và một số query sắp xếp thời gian. Cần kiểm tra SQL++ thực vì association query không mặc nhiên có `ORDER BY shippedAt`.
+The Customer index supports matching on `tenantId/customerCode`; the Shipment index supports child lookups by `tenantId/orderNumber` and time-ordered queries. Check actual SQL++ because an association query does not implicitly add `ORDER BY shippedAt`.
 
-Mỗi index làm tăng chi phí build, lưu trữ và duy trì khi data mutation. Không tạo thêm `ix_shipments_tenant_order` ngắn hơn nếu chưa thấy lợi ích đủ lớn so với index hiện có.
+Every index adds build, storage, and mutation-maintenance overhead. Do not create a shorter `ix_shipments_tenant_order` unless benchmarks show substantial gains over the existing index.
 
-### 12.3. Kiểm tra trên đúng keyspace
+### 12.3. Verify on the Exact Keyspaces
 
 ```sql
 SELECT name, state, index_key, condition,
@@ -660,11 +660,11 @@ WHERE bucket_id = "commerce"
   );
 ```
 
-Một index ở `commerce.sales.orders` không dùng để index field JSON của `commerce.crm.customers`. Đợi trạng thái khả dụng (thường `online`), xác minh đúng định nghĩa, rồi mới bật query phụ thuộc.
+An index on `commerce.sales.orders` does not index JSON fields of `commerce.crm.customers`. Wait for indexes to become available (typically `online`), verify exact definitions, and only then enable dependent queries.
 
-### 12.4. `EXPLAIN` của root query chưa phản ánh toàn chi phí lazy
+### 12.4. Root Query `EXPLAIN` Does Not Capture Full Lazy Cost
 
-Ví dụ root:
+Root example:
 
 ```sql
 EXPLAIN
@@ -676,36 +676,36 @@ ORDER BY o.createdAt DESC
 LIMIT 50;
 ```
 
-Nếu sau đó service truy cập `getShipments()` của 50 Order, đây không còn là toàn bộ workload. Cần `EXPLAIN`/Query Profile cả **những query do association loading phát sinh**, nếu có, và đếm số lần chúng chạy.
+If the service subsequently calls `getShipments()` on 50 Orders, this root plan no longer reflects the full workload. Run `EXPLAIN` and Query Profile on **all association-loading queries** as well, and count how many times they execute.
 
-### 12.5. Những chỉ số phải đo
+### 12.5. Metrics You Must Measure
 
-| Tầng | Chỉ số | Điều cần chẩn đoán |
+| Layer | Metric | What to Diagnose |
 | --- | --- | --- |
-| HTTP/API | p50/p95/p99, response bytes, timeout | Association có làm response phình? |
-| Java | Repository calls, getter accesses, DTO/serialization time | Lazy bị kích hoạt khi nào? |
-| SQL++ | Tổng số query, total/avg duration, rows returned | N+1 hay một query lớn? |
-| Operator | IndexScan, spans, Fetch, join, Order, Limit | Đang quét/fetch bao nhiêu document? |
-| Index Service | CPU, memory, disk và tình trạng index | Có thiếu capacity/lag? |
-| KV | Lượt đọc theo ID, write latency | Có chuyển tải từ Query sang KV không? |
-| Consistency | Thời gian chờ index theo chế độ scan | Query đang đợi độ mới hay quét chậm? |
+| HTTP/API | p50/p95/p99, response bytes, timeouts | Are associations bloating payloads? |
+| Java | Repository calls, getter accesses, DTO/serialization time | When is lazy loading triggered? |
+| SQL++ | Total query count, total/avg duration, rows returned | N+1 or one oversized query? |
+| Operator | IndexScan, spans, Fetch, join, Order, Limit | How many documents are scanned/fetched? |
+| Index Service | CPU, memory, disk, and index state | Capacity shortage or lag? |
+| KV | Lookups by ID, write latency | Can load shift from Query to KV? |
+| Consistency | Index wait time by scan mode | Waiting on freshness or slow scans? |
 
-Tên metric cụ thể khác nhau theo phiên bản và công cụ quan sát. Đừng tự báo số request “chắc chắn là N+1” nếu chưa đếm query thực tế.
+Exact metric names vary by version and observability tooling. Never declare an endpoint "definitely N+1" without counting actual queries.
 
-## 13. Khi một association có cardinality lớn: chọn API chuyên biệt
+## 13. When an Association Has High Cardinality: Choose Dedicated APIs
 
-### 13.1. Phân biệt quan hệ nhỏ và quan hệ không giới hạn
+### 13.1. Distinguish Small vs. Unbounded Relationships
 
-| Quan hệ | Cardinality giả định | Chiến lược hợp lý để thử |
+| Relationship | Assumed Cardinality | Reasonable Strategy to Test |
 | --- | --- | --- |
-| Order → Customer | 0 hoặc 1 | `@N1qlJoin`/KV |
-| Order → Shipments | 0–5 | Association list hoặc query tường minh |
-| Shipment → Events | 0–100.000 | Query child riêng, phân trang |
-| Team → Members | 0–1.000.000 | Edge collection + index/cursor |
+| Order → Customer | 0 or 1 | `@N1qlJoin`/KV |
+| Order → Shipments | 0–5 | Association list or explicit query |
+| Shipment → Events | 0–100,000 | Separate paginated child query |
+| Team → Members | 0–1,000,000 | Edge collection + index/cursor |
 
-Một `List<Shipment>` được tải lazy vẫn là **cả list** khi getter materialize association. Nó không tự trở thành `Page<Shipment>` với giới hạn và cursor.
+A lazily loaded `List<Shipment>` still loads **the entire list** once the getter triggers materialization. It does not magically become a `Page<Shipment>` with limits and cursors.
 
-### 13.2. Query child riêng với phân trang
+### 13.2. Paginated Child Queries
 
 ```sql
 SELECT META(e).id AS eventId,
@@ -717,7 +717,7 @@ ORDER BY e.eventTime DESC, META(e).id DESC
 LIMIT 50;
 ```
 
-Index ứng viên:
+Candidate index:
 
 ```sql
 CREATE INDEX ix_events_tenant_tracking_time
@@ -726,11 +726,11 @@ ON `commerce`.`sales`.`shipment_events`(
 );
 ```
 
-Đối với cursor có tie-breaker theo ID, có thể cần kiểm tra thêm việc optimizer phục vụ thứ tự và điều kiện trang. Không khẳng định index trên chỉ ba field chắc chắn tránh `Order` cho biểu thức `META(e).id`; xác minh bằng `EXPLAIN`.
+For cursors using an ID tie-breaker, verify how the optimizer handles ordering and page predicates. Never claim a three-field index guarantees avoiding `Order` for `META(e).id`; confirm with `EXPLAIN`.
 
-### 13.3. Phân trang ở cấp parent trước khi join nhiều child
+### 13.3. Paginate at the Parent Level Before Joining Many Children
 
-Một query:
+A query:
 
 ```sql
 SELECT META(o).id AS orderId, s.trackingNumber
@@ -742,13 +742,13 @@ WHERE o.tenantId = "TENANT-A"
 LIMIT 50;
 ```
 
-trả tối đa 50 **hàng sau join**, không bảo đảm 50 **Order phân biệt**. Khi endpoint yêu cầu trang Order, hãy chọn tập Order trước và quyết định cách lấy dữ liệu child theo trang; không chỉ thêm `LIMIT` sau phép join rồi coi pagination đã đúng.
+returns up to 50 **post-join rows**, not 50 **distinct Orders**. When an endpoint requires a page of Orders, select the Orders first and decide how to fetch child data per page; never slap `LIMIT` onto a join and call pagination done.
 
-## 14. DTO, `@Query` và KV: tránh kéo object graph không cần thiết
+## 14. DTOs, `@Query`, and KV: Avoid Pulling Unnecessary Object Graphs
 
-### 14.1. DTO cho Order List
+### 14.1. DTO for an Order List
 
-Một DTO nhẹ:
+A lightweight DTO:
 
 ```java
 import java.time.Instant;
@@ -762,7 +762,7 @@ public record OrderListRow(
 ) {}
 ```
 
-Truy vấn SQL++ có thể chỉ chọn những field đó:
+A SQL++ query can project only those fields:
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -773,11 +773,11 @@ ORDER BY o.createdAt DESC
 LIMIT $limit;
 ```
 
-DTO không cần field `Customer customer` hay `List<Shipment> shipments`, nên API có thể tránh materialize association cho list. Hành vi mapping cụ thể phải tương thích Spring Data version; nếu cần chủ động hoàn toàn, dùng Java SDK Query và map JSON rows rõ ràng.
+The DTO has no `Customer customer` or `List<Shipment> shipments` fields, so the API avoids materializing associations for list pages. Specific mapping behavior must match your Spring Data version; when full control is needed, use Java SDK queries and map JSON rows explicitly.
 
-### 14.2. `@Query` cho một entity và câu SQL++ đa nguồn khác nhau
+### 14.2. Single-Entity `@Query` vs. Multi-Source SQL++
 
-Repository hỗ trợ `@Query` và các macro liên quan đến mapping entity:
+Repositories support `@Query` and entity-mapping macros:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} " +
@@ -787,7 +787,7 @@ List<SalesOrder> findOrdersForTenant(
 );
 ```
 
-Macro phục vụ ánh xạ entity, không tự tạo “fetch plan” đa quan hệ cho một DTO tùy ý. Khi cần chọn Customer cùng Order, có thể dùng SQL++ tường minh:
+Macros support single-entity mapping, not an automatic multi-relationship "fetch plan" for an arbitrary DTO. When you need Customer alongside Order, write explicit SQL++:
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -802,11 +802,11 @@ WHERE o.tenantId = $tenantId
 LIMIT $limit;
 ```
 
-Để trả DTO đúng, cần ánh xạ alias/`NULL`/`MISSING` rõ ràng. Không giả định field có cùng tên ở hai class Java được framework tự JOIN.
+To populate the DTO accurately, handle aliases and `NULL`/`MISSING` explicitly. Never assume matching field names across two Java classes trigger automatic framework JOINs.
 
-### 14.3. KV theo ID khác SQL++ theo field
+### 14.3. KV by ID vs. Field-Based SQL++
 
-Nếu Order lưu document ID Customer:
+If Order stores Customer's document ID:
 
 ```json
 {
@@ -814,9 +814,9 @@ Nếu Order lưu document ID Customer:
 }
 ```
 
-và API đã biết ID, `customerRepository.findById(customerId)` có thể dùng KV, không cần secondary index theo `customerCode` chỉ để tra một document.
+and the API already knows that ID, `customerRepository.findById(customerId)` uses KV without needing a secondary index on `customerCode` just to fetch one document.
 
-Trong SQL++ có thể viết lookup:
+In SQL++, you can write a lookup join:
 
 ```sql
 SELECT META(o).id AS orderId, c.displayName
@@ -826,13 +826,13 @@ JOIN `commerce`.`crm`.`customers` AS c
 WHERE o.tenantId = "TENANT-A";
 ```
 
-Đây là một **kiểu join khác** `@N1qlJoin` khai báo ANSI match theo field. Nếu mô hình có ID đích ổn định, hãy so sánh lợi ích của KV/lookup join so với việc duy trì quan hệ qua business key.
+This is a **different join mechanism** from `@N1qlJoin` declaring a field-based ANSI match. Whenever a model has stable target IDs, weigh the benefits of KV/lookup joins against maintaining business-key links.
 
-## 15. Reactive: giới hạn phiên bản và hợp đồng non-blocking
+## 15. Reactive: Version Limits and Non-Blocking Contracts
 
-Reactive query giúp Java xử lý I/O bất đồng bộ, nhưng **getter lazy của entity không tự biến thành một `Flux` hoặc `Mono`**.
+Reactive queries enable asynchronous I/O in Java, yet **lazy entity getters do not magically turn into a `Flux` or `Mono`**.
 
-### 15.1. Vì sao cần thận trọng?
+### 15.1. Why Caution Is Essential
 
 ```java
 Flux<SalesOrder> orders = reactiveOrderRepository
@@ -843,13 +843,13 @@ Flux<Integer> shipmentCounts = orders.map(
 );
 ```
 
-Đây là **minh họa ý tưởng**; repository method, getter và type phải được định nghĩa trong dự án. Lời gọi `getShipments()` có thể kích hoạt cơ chế tải association riêng, và không được tự suy ra nó non-blocking chỉ vì nằm trong `map`.
+This is a **conceptual illustration**; repository methods, getters, and types must be defined in your project. Calling `getShipments()` can invoke a dedicated association-loading mechanism, and must never be assumed non-blocking merely because it runs inside `map`.
 
-Trong một pipeline reactive, gọi API chặn thread của scheduler nhạy cảm có thể làm giảm throughput hoặc vi phạm kỳ vọng latency. Phải kiểm tra trên version Spring Data Couchbase thực, và dùng công cụ đo thread/I/O nếu cần.
+In a reactive pipeline, calling blocking code on a sensitive scheduler thread reduces throughput and violates latency guarantees. Verify on your actual Spring Data Couchbase version and inspect thread/I/O behavior when needed.
 
-### 15.2. Reactive query explicit thường dễ kiểm soát hơn
+### 15.2. Explicit Reactive Queries Are Usually Easier to Control
 
-Ví dụ repository reactive cho Shipment:
+Reactive repository example for Shipment:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -864,31 +864,31 @@ public interface ReactiveShipmentRepository
 }
 ```
 
-Service có thể chủ động gọi query này khi màn hình chi tiết thực sự cần Shipment, kiểm soát số request và timeout. Với danh sách 50 Order, `flatMap` gọi repository một lần cho mỗi Order vẫn có thể tạo N+1; cần giới hạn concurrency, gom các khóa nếu phù hợp hoặc thay bằng SQL++ query theo trang.
+The service explicitly calls this query only on detail screens needing Shipments, bounding request counts and timeouts. Across a 50-Order list, calling the repository inside `flatMap` per Order still creates N+1; bound concurrency, batch keys where appropriate, or use a page-level SQL++ query instead.
 
-### 15.3. Các điều kiện cần test cho reactive
+### 15.3. Required Reactive Tests
 
-1. Dùng bản Spring Data/SDK có reactive API tương ứng.
-2. Ghi lại thread và thời gian I/O khi truy cập association.
-3. Kiểm tra timeout, cancellation và backpressure của endpoint.
-4. Đo số query đồng thời và pool resources trên Query/KV Service.
-5. Đảm bảo object không bị serialize khiến lazy getter được gọi không kiểm soát.
-6. Xác nhận kết quả association không bị đọc nhầm tenant hoặc nhận dữ liệu đã hết TTL.
+1. Verify you are on a Spring Data/SDK version with the corresponding reactive APIs.
+2. Profile threads and I/O time when associations are accessed.
+3. Test timeouts, cancellation, and endpoint backpressure.
+4. Measure concurrent queries and Query/KV Service pool usage.
+5. Ensure serialization cannot trigger uncontrolled lazy getter calls.
+6. Verify associations cannot leak cross-tenant or expired-TTL data.
 
-Không nên tăng concurrency chỉ để che một thiết kế nạp liên kết quá rộng.
+Never raise concurrency merely to hide an overly broad association-fetching design.
 
-## 16. Tính đúng và bảo mật: phạm vi tải không được vượt phạm vi quyền
+## 16. Correctness and Security: Fetch Scope Must Never Exceed Authorization Scope
 
-### 16.1. Multi-tenant join
+### 16.1. Multi-Tenant Joins
 
-Quan hệ:
+This relationship:
 
 ```java
 @N1qlJoin(on = "lks.customerCode = rks.customerCode")
 private Customer customer;
 ```
 
-không đủ nếu `C-42` xuất hiện ở nhiều tenant. Cần ít nhất:
+is insufficient if `C-42` appears in multiple tenants. At minimum, use:
 
 ```java
 @N1qlJoin(
@@ -898,176 +898,176 @@ không đủ nếu `C-42` xuất hiện ở nhiều tenant. Cần ít nhất:
 private Customer customer;
 ```
 
-Điều kiện join chỉ bảo đảm matching theo data; **authorization** vẫn phải dựa trên danh tính, quyền và context tin cậy. Không cho phép client tùy ý chọn tenant hoặc xem mọi field Customer chỉ vì cùng mã khách.
+Join conditions only enforce data matching; **authorization** must still rely on authenticated identity, roles, and trusted context. Never allow clients to supply arbitrary tenants or inspect all Customer fields just because codes match.
 
-### 16.2. `NULL`, `MISSING` và dữ liệu trùng key
+### 16.2. `NULL`, `MISSING`, and Duplicate Keys
 
-Nếu Order `customerCode` là chuỗi `"42"` còn Customer là số `42`, đừng giả định phép equality sẽ tự chuẩn hóa. Nếu nhiều Customer cùng một business key, một field `Customer customer` chỉ có kiểu Java đơn lẻ **không sửa được lỗi uniqueness**.
+If Order's `customerCode` is string `"42"` while Customer's is number `42`, never assume equality normalizes types. If multiple Customers share a business key, a single-valued Java field `Customer customer` **cannot fix broken uniqueness**.
 
-Cần:
+You need:
 
-- Quy ước kiểu dữ liệu JSON nhất quán và canonicalization khi ghi.
-- Xác minh `NULL`/`MISSING`, key rỗng, soft delete, discriminator `_class`.
-- Định nghĩa ứng xử với 0/1/nhiều match.
-- Nếu cần uniqueness chặt, cân nhắc ID xác định và thao tác KV insert-if-absent hoặc cơ chế nghiệp vụ phù hợp.
-- Đối soát legacy data trước khi bật association ở mọi endpoint.
+- Consistent JSON types and canonicalization at write time.
+- Verification of `NULL`/`MISSING`, empty keys, soft deletes, and `_class` discriminators.
+- Explicit handling of 0/1/many matches.
+- Deterministic IDs with KV insert-if-absent or domain uniqueness checks when strict uniqueness is required.
+- Legacy data reconciliation before enabling associations on endpoints.
 
-### 16.3. TTL và quyền xóa
+### 16.3. TTL and Deletion Rights
 
-Customer hết hạn/xóa theo retention không tự xóa Order hay `customerCode`. Shipment hết hạn không tự làm `order.shipments` Java field trở thành một danh sách tự cập nhật. Nếu association lazy đã được tải, nó có thể giữ dữ liệu theo trạng thái tại thời điểm fetch cho tới khi entity được reload.
+Customer expiration/retention deletion does not clear Order or `customerCode`. Shipment expiration does not automatically refresh a Java `order.shipments` field. Once a lazy association loads, it keeps the state from fetch time until the entity is reloaded.
 
-Phải xử lý chính sách dữ liệu cá nhân, retention của snapshot/copy và quyền đối với collection đích. Tải rộng toàn Customer vào DTO công khai có thể làm lộ email/địa chỉ không cần thiết.
+Enforce personal-data policies, snapshot/copy retention, and target-collection permissions. Loading full Customer objects into public DTOs can leak emails or addresses unnecessarily.
 
-### 16.4. CAS và transaction là cơ chế ghi riêng
+### 16.4. CAS and Transactions Are Separate Write Mechanisms
 
-`@Version`/CAS giúp phát hiện ghi đè document cùng phiên bản; nó không đồng bộ thay đổi mã Customer ở cả Order và Customer. Giao dịch (trong phạm vi SDK/Couchbase hỗ trợ) phục vụ yêu cầu nguyên tử của nhiều thao tác; `@N1qlJoin` không tự tạo transaction hay cascade khi `save`.
+`@Version`/CAS detects concurrent overwrites on a single document; it does not synchronize Customer code changes across both Order and Customer. Transactions (within SDK/Couchbase support boundaries) provide multi-operation atomicity; `@N1qlJoin` never creates transactions or cascades during `save`.
 
-Một mô hình đọc association phải có **hợp đồng độ mới** rõ:
+An association-reading model must have an explicit **freshness contract**:
 
-- Snapshot lịch sử của Order có thể không đổi khi Customer cập nhật.
-- Tên Customer hiện hành có thể cần lấy lại khi mở trang.
-- Quyết định quyền nhạy cảm có thể đòi kiểm tra nguồn dữ liệu cập nhật hơn một cache association.
+- Historical Order snapshots may stay unchanged when Customer updates.
+- Current Customer names may need re-reading when opening a page.
+- Sensitive authorization decisions may need fresher data than an association cache.
 
-### 16.5. GSI consistency và nhiều thời điểm đọc
+### 16.5. GSI Consistency and Multiple Read Timestamps
 
-GSI được duy trì bất đồng bộ so với KV mutations. SQL++ dùng index có hai mức scan consistency thường gặp:
+GSIs are maintained asynchronously from KV mutations. Index-backed SQL++ queries have two common scan consistency modes:
 
-| Mức | Hành vi |
+| Level | Behavior |
 | --- | --- |
-| `NOT_BOUNDED` | Không đợi index bắt kịp mutation; có thể thấy trạng thái tạm cũ |
-| `REQUEST_PLUS` | Đợi index bắt kịp các mutation liên quan ở thời điểm query; có thể tăng latency |
+| `NOT_BOUNDED` | Does not wait for indexes to catch up; may observe temporarily stale state |
+| `REQUEST_PLUS` | Waits for indexes to catch up with relevant mutations at query time; may raise latency |
 
-Nếu entity gốc được tải trước, Customer/Shipments được lazy fetch sau, dữ liệu có thể thuộc **các thời điểm khác nhau**. `REQUEST_PLUS` không tự tạo snapshot giao dịch xuyên nhiều lượt đọc, và không thay thế kiểm soát CAS/transaction.
+If the root entity loads first and Customer/Shipments lazy-load afterward, the data can come from **different timestamps**. `REQUEST_PLUS` does not create an atomic snapshot across multiple reads, nor does it replace CAS/transactions.
 
-## 17. Bảng quyết định chọn phạm vi tải theo endpoint
+## 17. Decision Table: Choosing Fetch Scope per Endpoint
 
-| Đường đọc | Cardinality | Phạm vi khởi đầu phù hợp | Vì sao |
+| Read Path | Cardinality | Suitable Starting Scope | Why |
 | --- | --- | --- | --- |
-| `GET /orders/{id}` | 1 Order, 1 Customer, vài Shipment | IMMEDIATE nhỏ hoặc explicit DTO | Chi tiết cần association, nhưng vẫn nên đo |
-| `GET /orders?status=PAID` | 50 Order/trang | DTO không load association; hoặc LAZY nhưng không truy cập field | Hạn chế dữ liệu thừa |
-| `GET /orders/{id}/shipments` | 0–5 Shipment | Query riêng hoặc field association | Phân tách lifecycle và quyền |
-| `GET /shipments/{id}/events` | 0–100.000 Event | Query child phân trang/cursor | Không materialize toàn bộ list |
-| Dashboard hiển thị tên Customer cho hàng nghìn Order | Lặp Customer ID/code | SQL++ JOIN/DTO, batch, hoặc read model | Tránh N+1, chọn theo workload |
-| Thanh toán/đối soát kế toán | Yêu cầu snapshot chính xác | Snapshot/transaction theo nghiệp vụ | Lazy không đảm bảo snapshot |
-| API reactive tải nhiều Order | Độ đồng thời cao | Reactive query explicit, có giới hạn | Không giả định getter LAZY non-blocking |
+| `GET /orders/{id}` | 1 Order, 1 Customer, few Shipments | Small IMMEDIATE or explicit DTO | Detail view needs associations, though still benchmark |
+| `GET /orders?status=PAID` | 50 Orders/page | DTO without associations; or LAZY without field access | Avoids redundant data |
+| `GET /orders/{id}/shipments` | 0–5 Shipments | Dedicated query or field association | Separates lifecycle and permissions |
+| `GET /shipments/{id}/events` | 0–100,000 Events | Paginated/cursor child query | Never materialize the entire list |
+| Dashboard showing Customer names for thousands of Orders | Repeated Customer IDs/codes | SQL++ JOIN/DTO, batching, or read model | Avoids N+1, tuned to workload |
+| Payment / accounting reconciliation | Requires exact snapshot | Domain snapshot/transaction | Lazy does not guarantee a consistent snapshot |
+| Reactive API loading many Orders | High concurrency | Bounded explicit reactive queries | Never assume LAZY getters are non-blocking |
 
-### 17.1. Quy tắc đề xuất
+### 17.1. Recommended Rule of Thumb
 
-**Màn hình list nên có một read model list**, không dựa vào khả năng serialization nguyên entity. **Màn hình detail có thể có read model detail**, chọn association nhỏ và nhu cầu thật. Những quan hệ tăng vô hạn nên có endpoint phân trang riêng.
+**List screens should use a list read model**, rather than serializing full entities. **Detail screens can use a detail read model**, loading small associations genuinely needed. Unbounded relationships deserve dedicated paginated endpoints.
 
-Đây là hướng thiết kế, không phải cấm dùng `@N1qlJoin`. Khi framework hỗ trợ tốt và workload nhỏ, annotation giúp code đơn giản; khi yêu cầu query phức tạp/cursor/DTO, explicit SQL++ có thể dễ tối ưu hơn.
+This is a design guideline, not a ban on `@N1qlJoin`. When framework support fits and workloads are small, annotations keep code concise; when complex queries, cursors, or DTOs are required, explicit SQL++ is often easier to tune.
 
-## 18. Checklist nâng phiên bản và rollout
+## 18. Version Upgrade and Rollout Checklist
 
-### 18.1. Trước khi nâng dependency
+### 18.1. Before Upgrading Dependencies
 
-| Cổng kiểm tra | Cần xác minh |
+| Verification Gate | What to Confirm |
 | --- | --- |
-| API hiện diện | `N1qlJoin`, `FetchType`, `HashSide`, annotation elements trong Javadoc version |
-| Server compatible | ANSI JOIN trên Server, scope/collection mapping, Query Service |
-| Edition | Hash join/`hashside` có được hỗ trợ? |
-| JSON mapping | `@TypeAlias`, `@Field`, discriminator, `Instant` converter |
-| Repository path | `findById`, derived query, `@Query`, reactive có thay generated SQL++ không |
-| Fetch semantics | IMMEDIATE/LAZY có nạp đúng lúc và mấy query? |
-| Error behavior | 0/1/nhiều match, `NULL`/`MISSING`, timeout, index missing |
+| API presence | `N1qlJoin`, `FetchType`, `HashSide`, and annotation elements in that version's Javadoc |
+| Server compatibility | Server ANSI JOIN support, scope/collection mapping, Query Service |
+| Edition | Is hash join/`hashside` supported? |
+| JSON mapping | `@TypeAlias`, `@Field`, discriminators, `Instant` converters |
+| Repository paths | Do `findById`, derived queries, `@Query`, and reactive change generated SQL++? |
+| Fetch semantics | Do IMMEDIATE/LAZY load at the expected time and query count? |
+| Error behavior | 0/1/many matches, `NULL`/`MISSING`, timeouts, missing indexes |
 | Performance | Query p95/p99, N+1, response bytes, Index Service load |
 
-### 18.2. Khi thêm một hint
+### 18.2. When Adding a Hint
 
-Ví dụ muốn thử `rightIndex = "ix_customers_tenant_code"`:
+Suppose you want to test `rightIndex = "ix_customers_tenant_code"`:
 
-1. Xác nhận index đúng keyspace/definition và `online`.
-2. Chạy query không hint, lưu plan và Query Profile.
-3. Bật hint trong môi trường thử, đọc **generated SQL++**.
-4. Chạy lại trên cùng workload; đo latency, entries scanned, Fetch, Join rows.
-5. Đánh giá hiệu quả với tenant lớn/nhỏ và data skew.
-6. Nếu lợi ích không rõ, bỏ hint để giảm ràng buộc khi DDL thay đổi.
-7. Thử lại sau nâng Server/Spring Data vì optimizer và API có thể đổi.
+1. Confirm the index matches the exact keyspace/definition and is `online`.
+2. Run the query without the hint and record the plan and Query Profile.
+3. Enable the hint in a test environment and inspect the **generated SQL++**.
+4. Rerun on the same workload; measure latency, entries scanned, Fetch, and Join rows.
+5. Evaluate across large and small tenants and skewed data.
+6. If gains are unclear, drop the hint to avoid coupling to DDL changes.
+7. Re-test after Server/Spring Data upgrades since optimizers and APIs evolve.
 
-### 18.3. Expand → verify → switch → observe → contract
+### 18.3. Expand → Verify → Switch → Observe → Contract
 
 ```text
-Giữ đường đọc cũ
+Keep existing read path
    |
    v
-Tạo index cần thiết và chờ online
+Create needed indexes and wait for online
    |
    v
-Thử @N1qlJoin / DTO / explicit query ở staging
+Test @N1qlJoin / DTO / explicit query in staging
    |
    v
-Verify SQL++ thực, kết quả, N+1 và hiệu năng
+Verify actual SQL++, outputs, N+1, and performance
    |
    v
-Canary / feature flag cho endpoint mới
+Canary / feature flag for the new endpoint
    |
    v
-Theo dõi Query/Index/KV, kiểm tra quyền và rollback
+Monitor Query/Index/KV, verify permissions and rollback
    |
    v
-Gỡ index/đường đọc cũ khi hết phụ thuộc
+Retire old indexes/read path once dependencies are gone
 ```
 
-Nếu đổi code giữa hai phiên bản Spring Data, **giữ schema/index tương thích trong giai đoạn rolling deployment**. Đừng xóa index cũ ngay chỉ vì annotation mới đã build thành công; các instance/job cũ có thể vẫn dùng câu query khác.
+When shifting code across Spring Data versions, **keep schemas and indexes compatible during rolling deployments**. Never drop an old index merely because the new annotation builds; older instances or batch jobs may still execute different queries.
 
-## 19. Chẩn đoán nhanh các vấn đề loading và version
+## 19. Quick Diagnostics for Loading and Version Issues
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra/giải pháp |
+| Symptom | Possible Cause | Inspection / Fix |
 | --- | --- | --- |
-| Mã Java compile nhưng hint không tác dụng | Server/edition/plan không hỗ trợ hoặc optimizer không dùng | Đọc generated SQL++, `EXPLAIN`, edition |
-| Không biên dịch được `hashside`/`rightIndex` | API của dependency không trùng Javadoc đã xem | Kiểm tra version dependency và Javadoc đúng bản |
-| Một `findById` tạo nhiều request | IMMEDIATE association hoặc mapping tải bổ sung | Trace toàn request, so sánh IMMEDIATE/LAZY |
-| `getShipments()` rất chậm | LAZY đã kích hoạt tải một list lớn | Query Shipment riêng, phân trang và index |
-| List endpoint đột nhiên chậm | Serializer gọi getter lazy hoặc thêm IMMEDIATE | DTO, đo số query/response bytes |
-| Chuyển sang reactive nhưng vẫn có block | Getter lazy không được đảm bảo non-blocking | Dùng reactive repository/SDK query tường minh |
-| Customer tenant B xuất hiện | `on` thiếu tenant hoặc filter sai | Kiểm tra matching, authorization hai phía |
-| Association chỉ có một Customer dù data trùng | Bất biến uniqueness bị vi phạm, mapping khó dự đoán | Đối soát data, ID xác định, kiểm thử phiên bản |
-| `where` làm Order không còn kết quả | Lọc phía phải sau outer join | So sánh `ON`/`WHERE` trong SQL++ runtime |
-| Field liên kết luôn rỗng | Khác tên JSON, kiểu dữ liệu, `_class` hoặc scope | So sánh document thực, alias `lks`/`rks` |
-| Index vẫn `online` nhưng API chậm | Index không được chọn, fan-out/Fetch lớn | `EXPLAIN` và Query Profile của tất cả query |
-| LAZY lần sau trả thông tin cũ | Association đã fetch trước, không tự refresh | Định nghĩa reload/refresh, consistency phù hợp |
-| Query lỗi sau đổi tên index | Hint ghim tên cũ | Migration theo giai đoạn, bỏ/đổi hint |
-| Chỉ khi có Shipment mới gặp timeout | Tải nhiều child hoặc phân bố lệch | Kiểm tra cardinality, limit, pagination |
-| Vừa ghi Shipment nhưng không thấy | GSI chưa bắt kịp, timing lazy | Chọn scan consistency hoặc KV lookup |
-| Xóa Customer nhưng Order vẫn giữ mã | Không có FK/cascade tự động | Chính sách fallback, retention, cleanup |
-| Thay version làm khác số query | Materialization/mapping thay đổi | Integration regression trên chính version mới |
+| Java compiles yet hint has no effect | Server/edition/plan unsupported or optimizer ignores it | Read generated SQL++, `EXPLAIN`, check edition |
+| `hashside`/`rightIndex` fails to compile | Dependency API differs from docs read | Check actual dependency version and matching Javadoc |
+| One `findById` triggers multiple requests | IMMEDIATE associations or extra mapping loads | Trace full request, compare IMMEDIATE/LAZY |
+| `getShipments()` is very slow | LAZY triggered loading a huge list | Query Shipments separately with pagination and indexes |
+| List endpoint suddenly slows down | Serializer invoked lazy getter or IMMEDIATE added | Switch to DTOs, count queries and response bytes |
+| Reactive migration still blocks | Lazy getters are not guaranteed non-blocking | Use explicit reactive repository/SDK queries |
+| Tenant B Customer appears | `on` lacks tenant filter or broken filtering | Verify matching and dual-side authorization |
+| Association holds one Customer despite duplicates | Uniqueness invariant violated, unpredictable mapping | Reconcile data, deterministic IDs, version testing |
+| `where` drops Orders altogether | Right-side filter after outer join | Compare `ON`/`WHERE` in runtime SQL++ |
+| Association field is always empty | Wrong JSON name, data type, `_class`, or scope | Inspect raw documents and `lks`/`rks` aliases |
+| Index is `online` yet API stays slow | Index not selected, heavy fan-out/Fetch | `EXPLAIN` and Query Profile across all queries |
+| Subsequent LAZY call returns stale info | Association was already fetched; does not auto-refresh | Define reload/refresh and appropriate consistency |
+| Query breaks after index rename | Hint hardcodes old index name | Phased migration, update or remove hint |
+| Timeouts occur only when Shipments exist | Heavy child load or skewed distribution | Check cardinality, limits, pagination |
+| Newly written Shipment missing | GSI lagging or lazy timing | Choose scan consistency or KV lookup |
+| Deleted Customer leaves code on Order | No automatic FK/cascade | Fallback snapshot, retention, cleanup |
+| Version upgrade changes query count | Materialization/mapping changed | Integration regression suite on the target version |
 
-## 20. Bài thực hành: đo phạm vi tải liên kết theo phiên bản
+## 20. Hands-On Exercise: Measuring Association Fetch Scope Across Versions
 
-**Môi trường:** lab có Spring Data Couchbase bản thực sự cung cấp `@N1qlJoin`, Couchbase Server đủ điều kiện ANSI JOIN, các collection `commerce.sales.orders`, `commerce.sales.shipments` và `commerce.crm.customers`. Các DDL và thao tác xóa chỉ chạy trên dữ liệu thử nghiệm được cấp quyền.
+**Environment:** A lab with a Spring Data Couchbase version actually providing `@N1qlJoin`, a Couchbase Server supporting ANSI JOIN, and collections `commerce.sales.orders`, `commerce.sales.shipments`, and `commerce.crm.customers`. Run DDL and deletions only on authorized test data.
 
-### Bước 1 — Ghi nhận capability matrix
+### Step 1 — Record the Capability Matrix
 
-Điền:
+Fill in:
 
-| Thành phần | Giá trị thực cần ghi | Bằng chứng |
+| Component | Actual Recorded Value | Evidence |
 | --- | --- | --- |
-| Spring Boot | Chưa xác định | Build/dependency report |
-| Spring Data Couchbase | Chưa xác định | Dependency tree + Javadoc đúng version |
-| Java SDK | Chưa xác định | Dependency tree |
-| Couchbase Server | Chưa xác định | Cluster metadata |
-| Server edition | Chưa xác định | Cluster/enterprise licensing |
-| `@N1qlJoin` có `rightIndex` không | Chưa xác định | Compile/Javadoc |
-| `hashside` có được hỗ trợ không | Chưa xác định | Edition + generated SQL++/`EXPLAIN` |
+| Spring Boot | Not determined | Build/dependency report |
+| Spring Data Couchbase | Not determined | Dependency tree + matching Javadoc |
+| Java SDK | Not determined | Dependency tree |
+| Couchbase Server | Not determined | Cluster metadata |
+| Server edition | Not determined | Cluster/enterprise licensing |
+| Does `@N1qlJoin` have `rightIndex`? | Not determined | Compile/Javadoc |
+| Is `hashside` supported? | Not determined | Edition + generated SQL++/`EXPLAIN` |
 
-Không điền từ trí nhớ. Mục tiêu là nhận ra **hai môi trường cùng chạy Java code có thể có Server/edition và plan khác nhau**.
+Do not fill from memory. The goal is recognizing that **two environments running identical Java code can have different Server versions, editions, and execution plans**.
 
-### Bước 2 — Chuẩn bị dữ liệu chuẩn và dữ liệu biên
+### Step 2 — Prepare Baseline and Edge Data
 
-Tạo các trường hợp:
+Create test cases:
 
-1. Order A có một Customer và ba Shipment.
-2. Order B không có Customer, không có Shipment.
-3. Order C có mã Customer trùng mã của một Customer ở tenant khác.
-4. Order D có 100 Shipment để mô phỏng quan hệ lớn.
-5. Một Shipment có `state = "IN_TRANSIT"`, một Shipment có `state = "CANCELLED"`.
-6. Một Customer bị thay đổi `displayName` sau khi đã tải Order.
+1. Order A with one Customer and three Shipments.
+2. Order B with no Customer and no Shipments.
+3. Order C whose customer code matches a Customer in another tenant.
+4. Order D with 100 Shipments to simulate a larger relationship.
+5. One Shipment with `state = "IN_TRANSIT"`, another with `state = "CANCELLED"`.
+6. A Customer whose `displayName` changes after an Order has already been loaded.
 
-Các document phải có ID và `tenantId` rõ ràng; tránh dùng dữ liệu production.
+Ensure documents have clear IDs and `tenantId`; avoid production data.
 
-### Bước 3 — So sánh IMMEDIATE và LAZY trên một Order
+### Step 3 — Compare IMMEDIATE and LAZY on a Single Order
 
-Ở phiên bản A:
+Variant A:
 
 ```java
 @N1qlJoin(
@@ -1078,7 +1078,7 @@ Các document phải có ID và `tenantId` rõ ràng; tránh dùng dữ liệu p
 private List<Shipment> shipments;
 ```
 
-Ở phiên bản B:
+Variant B:
 
 ```java
 @N1qlJoin(
@@ -1089,19 +1089,19 @@ private List<Shipment> shipments;
 private List<Shipment> shipments;
 ```
 
-Đo:
+Measure:
 
-- Số SQL++ query khi `findById` chưa đọc getter.
-- Số query sau `getShipments()` lần đầu.
-- Số query khi truy cập getter lần thứ hai trên **cùng entity instance**.
-- Latency và bytes cho Order B (không có Shipment).
-- Thay đổi sau khi serialize entity thành JSON.
+- SQL++ query count on `findById` before touching the getter.
+- Query count after the first `getShipments()` call.
+- Query count on a second getter access on the **same entity instance**.
+- Latency and bytes for Order B (zero Shipments).
+- Impact of serializing the entity to JSON.
 
-Chỉ báo kết quả sau khi đo; không mặc định một config luôn thực thi bằng đúng một query.
+Report figures only after measuring; never assume one configuration always runs exactly one query.
 
-### Bước 4 — Thử N+1 trên danh sách
+### Step 4 — Reproduce N+1 on a List
 
-Tải 50 Order, mỗi Order có 1–3 Shipment:
+Load 50 Orders, each with 1–3 Shipments:
 
 ```java
 List<SalesOrder> orders = repository
@@ -1111,13 +1111,13 @@ List<SalesOrder> orders = repository
 
 for (SalesOrder order : orders) {
     int numberOfShipments = order.getShipments().size();
-    // Ghi lại số query và thời gian sau mỗi lượt.
+    // Record query count and elapsed time after each iteration.
 }
 ```
 
-So sánh `LAZY` có truy cập getter, `LAZY` không truy cập getter, và DTO list. Đo tất cả query SQL++/KV từ lúc bắt đầu đến khi response được serialize.
+Compare `LAZY` with getter access, `LAZY` without getter access, and a DTO list. Measure all SQL++/KV queries from start until the response finishes serializing.
 
-### Bước 5 — Thử `where` và dữ liệu thiếu
+### Step 5 — Test `where` and Missing Data
 
 ```java
 @N1qlJoin(
@@ -1129,11 +1129,11 @@ So sánh `LAZY` có truy cập getter, `LAZY` không truy cập getter, và DTO 
 private List<Shipment> inTransitShipments;
 ```
 
-Với Order không Shipment, xem có giữ được root Order không và field liên quan trả gì. So sánh generated SQL++ với hai câu `LEFT JOIN` đặt `s.state` ở `ON` hoặc `WHERE` để rút ra ngữ nghĩa thực tế.
+For an Order with zero Shipments, check whether the root Order survives and what the association returns. Compare generated SQL++ against two `LEFT JOIN` queries placing `s.state` in `ON` vs. `WHERE` to see the effective semantics.
 
-### Bước 6 — Đo index và thử hint ở staging
+### Step 6 — Benchmark Indexes and Test Hints in Staging
 
-Tạo index cho Customer và Shipment ở môi trường lab:
+Create Customer and Shipment indexes in the lab:
 
 ```sql
 CREATE INDEX ix_lab_customers_tenant_code
@@ -1147,68 +1147,68 @@ ON `commerce`.`sales`.`shipments`(
 );
 ```
 
-Chờ index `online`, chạy `EXPLAIN` trên query association thật và lưu plan. Sau đó thử `rightIndex` với tên index lab **chỉ nếu version hỗ trợ**, so sánh kế hoạch/latency. Với `hashside`, chỉ thử nếu edition và Server support đã được xác nhận; không bật bất chấp bản đang dùng.
+Wait until indexes are `online`, run `EXPLAIN` on the real association query, and save the plan. Next, test `rightIndex` with the lab index name **only if supported by your version**, comparing plans and latency. For `hashside`, test only after verifying edition and Server support; never force it regardless of environment.
 
-### Bước 7 — Kiểm tra thời điểm và tính nhất quán
+### Step 7 — Verify Timing and Consistency
 
-Tải Order, sau đó cập nhật Customer hoặc thêm Shipment. So sánh:
+Load an Order, then update the Customer or add a Shipment. Compare:
 
-- Association `LAZY` chưa từng được fetch, lần đầu fetch sau mutation.
-- Association đã fetch rồi trên **cùng Java object**.
-- Reload entity từ repository rồi fetch.
-- SQL++ `NOT_BOUNDED` so với `REQUEST_PLUS` khi endpoint cần thấy dữ liệu mới.
+- An unfetched `LAZY` association accessed for the first time after the mutation.
+- An already-fetched association on **the same Java object**.
+- Reloading the entity from the repository and fetching again.
+- SQL++ `NOT_BOUNDED` vs. `REQUEST_PLUS` when an endpoint must observe fresh writes.
 
-Giải thích vì sao sự khác nhau không nhất thiết là bug của annotation: có **trạng thái Java đã materialize**, **độ mới của GSI**, và **nhiều lượt đọc không có snapshot transaction chung**.
+Explain why differences are not necessarily annotation bugs: they involve **already-materialized Java state**, **GSI freshness**, and **multiple reads without a shared transaction snapshot**.
 
-### Mẫu bảng ghi nhận
+### Measurement Recording Template
 
-| Trường hợp | Query SQL++/KV | p95 latency | Documents/rows returned | Consistency | Kết luận |
+| Case | SQL++/KV Queries | p95 Latency | Documents/Rows Returned | Consistency | Conclusion |
 | --- | --- | --- | --- | --- | --- |
-| IMMEDIATE 1 Order | Chưa đo | Chưa đo | Chưa đo | Chưa xác định | |
-| LAZY, chưa getter | Chưa đo | Chưa đo | Chưa đo | Chưa xác định | |
-| LAZY, getter lần đầu | Chưa đo | Chưa đo | Chưa đo | Chưa xác định | |
-| LAZY, getter lần hai | Chưa đo | Chưa đo | Chưa đo | Chưa xác định | |
-| List 50 Order + getter | Chưa đo | Chưa đo | Chưa đo | Chưa xác định | |
-| DTO Order list | Chưa đo | Chưa đo | Chưa đo | Chưa xác định | |
-| Hint rightIndex | Chưa đo | Chưa đo | Chưa đo | Chưa xác định | |
+| IMMEDIATE 1 Order | Not measured | Not measured | Not measured | Not determined | |
+| LAZY, getter untouched | Not measured | Not measured | Not measured | Not determined | |
+| LAZY, first getter call | Not measured | Not measured | Not measured | Not determined | |
+| LAZY, second getter call | Not measured | Not measured | Not measured | Not determined | |
+| List 50 Orders + getter | Not measured | Not measured | Not measured | Not determined | |
+| Order list DTO | Not measured | Not measured | Not measured | Not determined | |
+| `rightIndex` hint | Not measured | Not measured | Not measured | Not determined | |
 
-Mẫu này là **khung thu thập bằng chứng**, không phải kết quả benchmark đã thực hiện.
+This template is an **evidence-gathering worksheet**, not pre-measured cluster output.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Phạm vi tải liên kết gồm những chiều nào ngoài `IMMEDIATE`/`LAZY`?
-2. Vì sao `findById` theo KV không bảo đảm tổng request chỉ có một lần đọc?
-3. `@N1qlJoin` đặt ở đâu và hai alias `lks`/`rks` đại diện điều gì?
-4. Mặc định của `fetchType` là gì theo Javadoc?
-5. “Lazy fetch một lần” có ngăn N+1 khi 100 entity cùng được truy cập association không?
-6. Serializer hoặc `toString()` có thể ảnh hưởng hiệu năng lazy loading thế nào?
-7. Vì sao association đã fetch có thể không tự đổi khi document phía phải đổi?
-8. `where` khác `on` thế nào khi cần giữ root không có match?
-9. `index` và `rightIndex` áp dụng cho bên nào?
-10. `hashside` phụ thuộc edition, kế hoạch và tài nguyên gì?
-11. `keys` có phải cơ chế thay thế foreign key hay `ON KEYS` động không?
-12. Vì sao version Spring Data và Couchbase Server phải được kiểm tra độc lập?
-13. Một danh sách 50 Order chỉ cần status có nên tải `List<Shipment>` không? Lựa chọn thay thế?
-14. Vì sao `LAZY` không phải API phân trang cho 100.000 events?
-15. Reactive repository có bảo đảm getter lazy là non-blocking không?
-16. `REQUEST_PLUS` có tạo snapshot nguyên tử qua hai lượt đọc cách nhau một phút không?
-17. Khi nâng version framework, cần lưu những bằng chứng gì để kết luận không có regression?
-18. Nếu JSON dùng field `customer_code` thay vì `customerCode`, phải kiểm tra gì ở điều kiện annotation?
+1. Which dimensions make up association fetch scope beyond `IMMEDIATE`/`LAZY`?
+2. Why does a KV `findById` not guarantee the whole request executes only one read?
+3. Where is `@N1qlJoin` placed, and what do `lks` and `rks` represent?
+4. What is the default `fetchType` according to the Javadoc?
+5. Does "lazy fetch once" prevent N+1 when 100 entities each have their association accessed?
+6. How can serializers or `toString()` affect lazy-loading performance?
+7. Why might an already-fetched association not update when the right-side document changes?
+8. How does `where` differ from `on` when unmatched roots must be kept?
+9. Which sides do `index` and `rightIndex` apply to?
+10. What edition, plan, and resource dependencies govern `hashside`?
+11. Does `keys` replace foreign keys or act as dynamic `ON KEYS`?
+12. Why must Spring Data and Couchbase Server versions be verified independently?
+13. Should a list of 50 Orders needing only status load `List<Shipment>`? What are the alternatives?
+14. Why is `LAZY` not a pagination API for 100,000 events?
+15. Does a reactive repository guarantee lazy getters are non-blocking?
+16. Does `REQUEST_PLUS` create an atomic snapshot across two reads one minute apart?
+17. When upgrading framework versions, what evidence should you capture to confirm zero regressions?
+18. If JSON uses field `customer_code` instead of `customerCode`, what must you verify in the annotation condition?
 
-## 21. Tài liệu tham khảo theo phiên bản
+## 21. Version-Specific Reference Documentation
 
-Các nguồn chính thức cần mở đúng phiên bản:
+Official sources to consult for your exact version:
 
-1. [Spring Data Couchbase — ANSI Joins](https://docs.spring.io/spring-data/couchbase/reference/couchbase/ansijoins.html): mô tả `@N1qlJoin`, `lks`/`rks`, `LAZY` và join hints.
-2. [Spring Data Couchbase — Javadoc `N1qlJoin`](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/query/N1qlJoin.html): phần tử bắt buộc/tùy chọn và giá trị mặc định.
-3. [Spring Data Couchbase — Javadoc `FetchType`](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/query/FetchType.html): định nghĩa `IMMEDIATE`, `LAZY` và lần fetch khi truy cập.
-4. [Couchbase Server — ANSI JOIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/join.html): các kiểu join, predicates, index/nested-loop/hash hints và giới hạn theo edition.
-5. [Spring Data Couchbase — Repository](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): repository, query và các lựa chọn truy cập dữ liệu.
+1. [Spring Data Couchbase — ANSI Joins](https://docs.spring.io/spring-data/couchbase/reference/couchbase/ansijoins.html): describes `@N1qlJoin`, `lks`/`rks`, `LAZY`, and join hints.
+2. [Spring Data Couchbase — Javadoc `N1qlJoin`](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/query/N1qlJoin.html): required/optional elements and defaults.
+3. [Spring Data Couchbase — Javadoc `FetchType`](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/query/FetchType.html): definitions of `IMMEDIATE`, `LAZY`, and fetch-on-access semantics.
+4. [Couchbase Server — ANSI JOIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/join.html): join types, predicates, index/nested-loop/hash hints, and edition limitations.
+5. [Spring Data Couchbase — Repository](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): repositories, queries, and data access options.
 
-Với dự án thực tế, thay đường dẫn tài liệu tổng quát bằng **nhánh version tương ứng** của framework/Server đã kiểm chứng. Chỉ khi đã biết dependency và cấu hình cluster mới có thể đưa ra khẳng định chính xác về một hint hoặc hành vi fetch cụ thể trong ứng dụng.
+In real projects, swap generic doc links for the **exact version branch** of your verified framework and Server. Only once dependencies and cluster configuration are known can you make firm claims about a specific hint or fetch behavior.
 
-## 22. Kết luận
+## 22. Conclusion
 
-**Phạm vi tải liên kết là một hợp đồng thiết kế, không phải chỉ một giá trị enum.** `@N1qlJoin` giúp khai báo association theo field, `IMMEDIATE` nạp sớm, `LAZY` trì hoãn đến khi truy cập, còn `where` và các hint điều chỉnh query trong giới hạn tính năng được hỗ trợ. Nhưng không tùy chọn nào tự giải quyết N+1, phân trang quan hệ lớn, uniqueness, cascade, transaction hay quyền truy cập.
+**Association fetch scope is a design contract, not just an enum value.** `@N1qlJoin` lets you declare field-based associations, `IMMEDIATE` loads eagerly, `LAZY` defers until access, and `where` plus hints tune queries within supported feature limits. Yet no option automatically solves N+1, large-relationship pagination, uniqueness, cascades, transactions, or access control.
 
-Trong **Spring Data Couchbase**, hãy giới hạn dữ liệu theo từng endpoint: dùng DTO nhẹ cho list, lựa chọn nạp association nhỏ khi thật sự cần, query child riêng cho tập lớn, hoặc KV/SQL++ tường minh khi cần điều khiển chính xác. Trước khi rollout hoặc nâng phiên bản, kiểm tra **Spring Data/SDK/Server/edition**, quan sát generated SQL++, đọc `EXPLAIN` và Query Profile, kiểm thử dữ liệu thiếu/trùng, tenant, TTL, CAS, giao dịch và scan consistency. Làm được như vậy, ứng dụng mới **tải đúng quan hệ, đúng thời điểm, đúng dung lượng và vẫn vận hành ổn định khi hệ thống phát triển**.
+In **Spring Data Couchbase**, tailor fetched data per endpoint: use lightweight DTOs for lists, small eager/lazy associations only when genuinely needed, separate child queries for large collections, or explicit KV/SQL++ when precise control matters. Before rolling out or upgrading versions, verify **Spring Data/SDK/Server/edition**, inspect generated SQL++, read `EXPLAIN` and Query Profile, and test missing/duplicate data, tenants, TTL, CAS, transactions, and scan consistency. Doing so keeps your application **fetching the right relationships, at the right time, at the right size, and stable as the system scales**.

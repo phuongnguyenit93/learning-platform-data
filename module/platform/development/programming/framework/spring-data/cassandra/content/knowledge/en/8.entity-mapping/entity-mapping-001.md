@@ -1,48 +1,48 @@
-# @Table và ánh xạ tên bảng
+# @Table and Table Name Mapping
 
-Trong **Spring Data Cassandra**, mỗi entity Java thường tương ứng với một bảng Apache Cassandra. Annotation `@Table` xác định **tên bảng CQL** mà framework sử dụng khi đọc hoặc ghi entity đó. Việc ánh xạ đúng tên bảng là nền tảng để `CassandraRepository` và `CassandraTemplate` truy cập đúng dữ liệu; nhưng bản thân annotation không thiết kế partition key, không tạo quan hệ giữa bảng và không bảo đảm bảng đã tồn tại.
+In **Spring Data Cassandra**, each Java entity typically corresponds to an Apache Cassandra table. The `@Table` annotation specifies the **CQL table name** that the framework uses when reading or writing that entity. Mapping the table name correctly is the foundation for `CassandraRepository` and `CassandraTemplate` to access the right data; however, the annotation itself does not design the partition key, create relationships between tables, or guarantee that the table already exists.
 
-Bài này thuộc chương **Ánh xạ entity** của module **`SPRING_DATA_CASSANDRA`**. Module tập trung truy cập Apache Cassandra qua entity mapping, repository, `CassandraTemplate` và CQL; đồng thời đặt thiết kế bảng theo truy vấn, khóa phân vùng, consistency level, paging và hiệu năng phân tán vào đúng bối cảnh. Với những yêu cầu đó, ta cần trả lời rõ: **một lớp Java trỏ đến bảng nào, trong keyspace nào, với các cột và khóa nào?**
+This lesson belongs to the **Entity Mapping** chapter of the **`SPRING_DATA_CASSANDRA`** module. The module focuses on accessing Apache Cassandra through entity mapping, repositories, `CassandraTemplate`, and CQL, while placing query-driven table design, partition keys, consistency levels, paging, and distributed performance in the right context. With those requirements, we need to answer clearly: **which table does a Java class point to, in which keyspace, and with which columns and keys?**
 
-Sau khi học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Khai báo `@Table` đúng package và chỉ định tên bảng bất kể tên lớp Java.
-2. Phân biệt ánh xạ tên bảng, ánh xạ tên cột và ánh xạ primary key.
-3. Giải thích khác biệt giữa tên CQL thông thường và tên có dấu nháy kép phân biệt chữ hoa/thường.
-4. Đối chiếu entity với schema CQL và keyspace được cấu hình trong ứng dụng Spring.
-5. Chẩn đoán lỗi sai bảng, sai tên cột và thay đổi schema không tương thích.
+1. Declare `@Table` from the correct package and specify a table name regardless of the Java class name.
+2. Distinguish between table name mapping, column name mapping, and primary key mapping.
+3. Explain the difference between unquoted CQL identifiers and case-sensitive double-quoted identifiers.
+4. Cross-check an entity against the CQL schema and the keyspace configured in the Spring application.
+5. Diagnose wrong-table, wrong-column-name, and incompatible schema change errors.
 
-## 1. Vai trò của @Table trong quá trình lưu và đọc
+## 1. Role of @Table in Saving and Reading
 
-Khi repository thao tác với một entity, Spring Data Cassandra đọc metadata mapping của lớp đó, kết hợp thông tin cột/khóa để dựng câu lệnh CQL phù hợp rồi nhờ Java Driver thực thi.
+When a repository operates on an entity, Spring Data Cassandra reads the mapping metadata of that class, combines column/key information to construct the appropriate CQL statement, and delegates execution to the Java Driver.
 
 ```mermaid
 flowchart TD
     A["Service: findById / save / select"] --> B["Repository / CassandraTemplate"]
-    B --> C["Metadata entity Java"]
-    C --> D["@Table: tên bảng"]
-    C --> E["@PrimaryKey và @Column: khóa và cột"]
-    D --> F["CQL truy cập bảng trong keyspace"]
+    B --> C["Java entity metadata"]
+    C --> D["@Table: table name"]
+    C --> E["@PrimaryKey and @Column: keys and columns"]
+    D --> F["CQL accessing table in keyspace"]
     E --> F
-    F --> G["CqlSession và Java Driver"]
+    F --> G["CqlSession and Java Driver"]
     G --> H["Cluster: token, replica, consistency"]
 ```
 
-Mỗi annotation trả lời một câu hỏi riêng:
+Each annotation answers a distinct question:
 
-| Annotation | Ý nghĩa | Ví dụ |
+| Annotation | Meaning | Example |
 | --- | --- | --- |
-| `@Table` | Entity trỏ đến bảng CQL nào? | `@Table("customer_profiles")` |
-| `@Column` | Property này tương ứng cột CQL nào? | `@Column("display_name")` |
-| `@PrimaryKey` | Khóa chính là property/đối tượng khóa nào? | `@PrimaryKey private UUID id;` |
-| `@PrimaryKeyClass` | Lớp nào gom các thành phần khóa tổng hợp? | `BookingKey` |
-| `@PrimaryKeyColumn` | Thành phần khóa là partition hay clustering, ở thứ tự nào? | `type = PrimaryKeyType.PARTITIONED` |
+| `@Table` | Which CQL table does the entity point to? | `@Table("customer_profiles")` |
+| `@Column` | Which CQL column does this property correspond to? | `@Column("display_name")` |
+| `@PrimaryKey` | Which property/key object is the primary key? | `@PrimaryKey private UUID id;` |
+| `@PrimaryKeyClass` | Which class groups the composite key components? | `BookingKey` |
+| `@PrimaryKeyColumn` | Is the key component a partition or clustering column, and in what order? | `type = PrimaryKeyType.PARTITIONED` |
 
-`@Table` được gắn trên **kiểu entity**, không gắn trên từng phương thức repository. Nó quyết định đích bảng mặc định của các thao tác mapping cho kiểu đó. Việc định vị partition và replica vẫn phụ thuộc **giá trị partition key**, partitioner, replication strategy và topology.
+`@Table` is placed on the **entity type**, not on individual repository methods. It determines the default target table for mapping operations on that type. Locating the partition and replicas still depends on the **partition key value**, partitioner, replication strategy, and topology.
 
-## 2. Ví dụ tối thiểu: entity CustomerProfile
+## 2. Minimal Example: CustomerProfile Entity
 
-Giả sử ứng dụng có keyspace `rental_learning` và bảng được tạo bằng CQL:
+Suppose the application has a keyspace `rental_learning` and a table created with CQL:
 
 ```sql
 CREATE TABLE IF NOT EXISTS rental_learning.customer_profiles (
@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS rental_learning.customer_profiles (
 );
 ```
 
-Bảng tên `customer_profiles`; cột `id` là primary key duy nhất, đồng thời là partition key. Entity Java có thể đặt tên khác bảng:
+The table is named `customer_profiles`; the `id` column is the sole primary key and also the partition key. The Java entity can be named differently from the table:
 
 ```java
 package example.cassandra.model;
@@ -95,60 +95,60 @@ public class CustomerProfile {
 }
 ```
 
-Đọc mapping từ trên xuống:
+Reading the mapping from top to bottom:
 
-- `CustomerProfile` là tên **lớp Java**, không bắt buộc giống tên bảng.
-- `@Table("customer_profiles")` khai báo **bảng vật lý** mà entity sẽ truy cập.
-- `@PrimaryKey` cho biết `id` tham gia primary key; tên cột trùng với Java field trong ví dụ này.
-- `@Column("display_name")` nối Java property `displayName` đến cột CQL `display_name`. Việc đặt tên tường minh giúp tránh phụ thuộc vào mặc định của naming strategy.
-- Cột `status` được khai báo tường minh để ví dụ dễ đối chiếu, dù tên Java và CQL giống nhau.
+- `CustomerProfile` is the **Java class** name, which does not have to match the table name.
+- `@Table("customer_profiles")` declares the **physical table** that the entity will access.
+- `@PrimaryKey` indicates that `id` participates in the primary key; the column name matches the Java field in this example.
+- `@Column("display_name")` connects the Java property `displayName` to the CQL column `display_name`. Explicit naming avoids relying on naming strategy defaults.
+- The `status` column is declared explicitly so the example is easy to cross-check, even though the Java and CQL names are identical.
 
-`@Table("customer_profiles")` và `@Table(value = "customer_profiles")` là hai cách viết tương đương khi cần đặt tên bảng.
+`@Table("customer_profiles")` and `@Table(value = "customer_profiles")` are two equivalent ways to specify the table name.
 
-### Import đúng annotation
+### Importing the Correct Annotation
 
-Với Spring Data Cassandra, cần:
+For Spring Data Cassandra, you need:
 
 ```java
 import org.springframework.data.cassandra.core.mapping.Table;
 ```
 
-Không dùng nhầm:
+Do not use these by mistake:
 
 ```java
-// Đây là annotation JPA, không thay thế mapping của Cassandra:
+// This is a JPA annotation and does not replace Cassandra mapping:
 // import jakarta.persistence.Table;
 // import javax.persistence.Table;
 ```
 
-Đặc biệt trong dự án vừa dùng JPA vừa dùng Cassandra, trình soạn thảo có thể tự import `Table` của thư viện khác. Hãy kiểm tra phần `import` chứ không chỉ thấy dấu `@Table` trong mã.
+Especially in projects that use both JPA and Cassandra, an IDE may auto-import `Table` from another library. Check the `import` statement rather than just looking for `@Table` in the code.
 
-## 3. Phân biệt tên class, tên bảng, tên cột và keyspace
+## 3. Distinguishing Class Name, Table Name, Column Name, and Keyspace
 
-| Phạm vi | Giá trị ví dụ | Được chọn ở đâu? |
+| Scope | Example Value | Where Is It Chosen? |
 | --- | --- | --- |
-| Java class | `CustomerProfile` | Mã nguồn Java |
-| Bảng CQL | `customer_profiles` | DDL và `@Table` |
-| Java property | `displayName` | Trường/getter Java |
-| Cột CQL | `display_name` | DDL và `@Column` |
-| Keyspace | `rental_learning` | Cấu hình cluster/session và schema |
-| Partition key | `id` | CQL `PRIMARY KEY` và mapping khóa |
+| Java class | `CustomerProfile` | Java source code |
+| CQL table | `customer_profiles` | DDL and `@Table` |
+| Java property | `displayName` | Java field/getter |
+| CQL column | `display_name` | DDL and `@Column` |
+| Keyspace | `rental_learning` | Cluster/session configuration and schema |
+| Partition key | `id` | CQL `PRIMARY KEY` and key mapping |
 
-Spring Data Cassandra có cơ chế suy ra tên từ Java class/property theo naming strategy. Tuy nhiên, cách suy ra này có thể phụ thuộc phiên bản framework và cấu hình dự án. Với bảng được tạo sẵn bằng CQL, **khai báo tường minh `@Table` và những `@Column` cần thiết** giúp tránh thay đổi ngoài ý muốn khi đổi tên Java class hoặc chuyển naming strategy.
+Spring Data Cassandra has a mechanism to derive names from Java classes/properties via a naming strategy. However, this derivation can depend on the framework version and project configuration. For tables pre-created with CQL, **explicitly declaring `@Table` and the necessary `@Column` annotations** helps prevent unintended changes when renaming a Java class or switching naming strategies.
 
-Một lớp tên `CustomerProfile` không tự chứng minh bảng phải tên `customer_profile`, `customerprofile` hay `customer_profiles`. Nguồn sự thật là **schema CQL thực tế** và metadata mapping sẽ tạo ra câu lệnh.
+A class named `CustomerProfile` does not by itself prove that the table must be named `customer_profile`, `customerprofile`, or `customer_profiles`. The source of truth is the **actual CQL schema** and the mapping metadata that generates the statements.
 
-### Bỏ @Table có được không?
+### Can @Table Be Omitted?
 
-Trong các cấu hình được hỗ trợ, Spring Data có thể dùng quy ước đặt tên mặc định khi không nêu tên bảng tường minh. Nhưng không nên dựa vào một quy tắc đoán tên khi dự án có schema CQL cố định hoặc đang chuyển qua nhiều phiên bản. Việc viết `@Table("customer_profiles")` làm rõ **ý định ánh xạ** và giúp reviewer đối chiếu trực tiếp.
+In supported configurations, Spring Data can use default naming conventions when no table name is explicitly specified. However, you should not rely on a name-guessing rule when a project has a fixed CQL schema or is upgrading across versions. Writing `@Table("customer_profiles")` makes the **mapping intent** explicit and helps reviewers verify it directly.
 
-## 4. Quy tắc tên định danh trong CQL
+## 4. Identifier Naming Rules in CQL
 
-CQL phân biệt **identifier không quote** và **identifier trong dấu nháy kép**. Đây là nguồn gây nhầm lẫn lớn khi ánh xạ tên bảng.
+CQL distinguishes between **unquoted identifiers** and **double-quoted identifiers**. This is a major source of confusion when mapping table names.
 
-### 4.1. Tên không có dấu nháy kép
+### 4.1. Unquoted Names
 
-Tên không quote được CQL xử lý không phân biệt chữ hoa/thường và chuẩn hóa về chữ thường. Vì vậy các câu sau cùng nhắc đến bảng `customer_profiles`:
+Unquoted names are treated by CQL as case-insensitive and normalized to lowercase. Therefore, the following statements refer to the same `customer_profiles` table:
 
 ```sql
 SELECT id, display_name
@@ -160,11 +160,11 @@ FROM CUSTOMER_PROFILES
 WHERE id = 1dd933e2-d043-45f1-b9d9-c2b8110cece5;
 ```
 
-**Khuyến nghị:** với bảng mới, dùng tên **`lower_snake_case`**, chẳng hạn `bookings_by_customer_day`, để thống nhất giữa CQL, Java Driver, Spring Data và công cụ migration.
+**Recommendation:** for new tables, use **`lower_snake_case`** names, such as `bookings_by_customer_day`, for consistency across CQL, the Java Driver, Spring Data, and migration tools.
 
-### 4.2. Tên có dấu nháy kép
+### 4.2. Double-Quoted Names
 
-Nếu tạo bảng:
+If a table is created as:
 
 ```sql
 CREATE TABLE rental_learning."CustomerProfiles" (
@@ -173,27 +173,27 @@ CREATE TABLE rental_learning."CustomerProfiles" (
 );
 ```
 
-thì tên `"CustomerProfiles"` có phân biệt hoa/thường và **khác** tên `customerprofiles` hoặc `customer_profiles`. Ánh xạ đến bảng dạng này cần kiểm tra cách mapping framework tạo **CQL identifier có quote**; chỉ ghi một chuỗi chữ hoa trong annotation mà không hiểu quy tắc escaping/quoting có thể tạo tên đích sai.
+then the name `"CustomerProfiles"` is case-sensitive and **differs** from `customerprofiles` or `customer_profiles`. Mapping to a table like this requires checking how the mapping framework generates **quoted CQL identifiers**; simply putting an uppercase string in the annotation without understanding escaping/quoting rules can produce the wrong target name.
 
-| Khai báo CQL | Tên logic | Điều cần nhớ |
+| CQL Declaration | Logical Name | Key Point to Remember |
 | --- | --- | --- |
-| `CREATE TABLE customer_profiles ...` | `customer_profiles` | Phù hợp tên bảng chữ thường |
-| `CREATE TABLE Customer_Profiles ...` | `customer_profiles` | Không tạo bảng hoa/thường riêng |
-| `CREATE TABLE "CustomerProfiles" ...` | `CustomerProfiles` | Phải giữ đúng casing và quoting |
-| `CREATE TABLE "customer_profiles" ...` | `customer_profiles` | Tên là chữ thường nhưng vẫn nên giữ quy ước rõ |
+| `CREATE TABLE customer_profiles ...` | `customer_profiles` | Suitable for lowercase table names |
+| `CREATE TABLE Customer_Profiles ...` | `customer_profiles` | Does not create a separate mixed-case table |
+| `CREATE TABLE "CustomerProfiles" ...` | `CustomerProfiles` | Must preserve exact casing and quoting |
+| `CREATE TABLE "customer_profiles" ...` | `customer_profiles` | Name is lowercase, though clear conventions should still be kept |
 
-Trong nhiều dự án, **tránh quoted identifier có chữ hoa** là cách đơn giản nhất để hạn chế lỗi. Khi làm việc với schema lịch sử, phải đối chiếu **DDL, metadata mapping và câu CQL thực thi thực sự**, thay vì đoán.
+In many projects, **avoiding quoted identifiers with uppercase letters** is the simplest way to reduce errors. When working with legacy schemas, you must cross-check the **DDL, mapping metadata, and the actual executed CQL**, rather than guessing.
 
-## 5. Keyspace và bảng là hai phạm vi độc lập
+## 5. Keyspace and Table Are Two Independent Scopes
 
-Một cluster có thể có hai bảng cùng tên ở hai keyspace:
+A cluster can have two tables with the same name in two keyspaces:
 
 ```text
 rental_learning.customer_profiles
 rental_staging.customer_profiles
 ```
 
-`@Table("customer_profiles")` xác định tên bảng. Trong cấu hình Spring Boot thông dụng, **keyspace mặc định** được lấy từ cấu hình session. Ví dụ với Spring Boot 3.x:
+`@Table("customer_profiles")` specifies the table name. In typical Spring Boot configurations, the **default keyspace** comes from the session configuration. For example, with Spring Boot 3.x:
 
 ```yaml
 spring:
@@ -205,11 +205,11 @@ spring:
     keyspace-name: rental_learning
 ```
 
-Khi câu CQL không chỉ rõ keyspace, `CqlSession` và hạ tầng mapping sẽ sử dụng ngữ cảnh keyspace phù hợp đã được cấu hình. Vì vậy lỗi “không thấy bảng” có thể xảy ra ngay cả khi `@Table` đúng, nếu ứng dụng đang dùng **keyspace hoặc cluster khác**.
+When a CQL statement does not specify a keyspace, `CqlSession` and the mapping infrastructure use the configured keyspace context. Therefore, a "table not found" error can occur even when `@Table` is correct, if the application is connected to a **different keyspace or cluster**.
 
-**Lưu ý phiên bản:** các thế hệ Spring Boot có thể sử dụng tên property Cassandra khác nhau; ví dụ trên theo phong cách `spring.cassandra.*` của Boot 3.x. Cần đối chiếu metadata cấu hình theo phiên bản ứng dụng.
+**Version note:** different generations of Spring Boot may use different Cassandra property names; the example above follows the `spring.cassandra.*` style of Boot 3.x. Check the configuration metadata for your application's version.
 
-Nếu viết CQL thủ công, tên đầy đủ có thể được chỉ rõ:
+When writing CQL manually, the fully qualified name can be specified:
 
 ```sql
 SELECT id, display_name
@@ -217,11 +217,11 @@ FROM rental_learning.customer_profiles
 WHERE id = 1dd933e2-d043-45f1-b9d9-c2b8110cece5;
 ```
 
-Đừng xem `@Table` là chỗ lưu thông tin xác thực, cấu hình datacenter hay replication factor. Các cấu hình đó thuộc keyspace, topology và `CqlSession`/driver.
+Do not treat `@Table` as a place to store authentication details, datacenter settings, or replication factors. Those settings belong to the keyspace, topology, and `CqlSession`/driver.
 
-## 6. Ví dụ thực tế: tên bảng gắn với hướng truy vấn
+## 6. Practical Example: Table Name Tied to Query Pattern
 
-Giả sử ứng dụng đặt chỗ cần chức năng “lấy 20 booking gần nhất của một khách trong một ngày”. Cassandra thường thiết kế bảng theo **truy vấn cần phục vụ**:
+Suppose a booking application needs a feature to "fetch the 20 most recent bookings for a customer on a given day". Cassandra typically designs tables around the **queries to be served**:
 
 ```sql
 CREATE TABLE IF NOT EXISTS rental_learning.bookings_by_customer_day (
@@ -235,18 +235,18 @@ CREATE TABLE IF NOT EXISTS rental_learning.bookings_by_customer_day (
 ) WITH CLUSTERING ORDER BY (created_at DESC, booking_id ASC);
 ```
 
-Partition key của bảng là **`(customer_id, booking_day)`**. Hai cột `created_at`, `booking_id` là clustering columns. Tên `bookings_by_customer_day` mô tả đường truy vấn; `@Table` ánh xạ entity vào đúng tên đó:
+The partition key of the table is **`(customer_id, booking_day)`**. The two columns `created_at` and `booking_id` are clustering columns. The name `bookings_by_customer_day` describes the query path; `@Table` maps the entity to that exact name:
 
 ```java
 @Table("bookings_by_customer_day")
 public class BookingByCustomerDay {
-    // Các property và khóa được ánh xạ theo schema.
+    // Properties and keys are mapped according to the schema.
 }
 ```
 
-### Khóa tổng hợp phải được khai báo riêng
+### Composite Keys Must Be Declared Separately
 
-Để mô tả primary key, có thể dùng `@PrimaryKeyClass` và `@PrimaryKeyColumn`:
+To describe the primary key, you can use `@PrimaryKeyClass` and `@PrimaryKeyColumn`:
 
 ```java
 package example.cassandra.model;
@@ -285,7 +285,7 @@ public class BookingKey implements Serializable {
         ordering = Ordering.ASCENDING)
     private UUID bookingId;
 
-    // Bổ sung constructor, getter/setter, equals và hashCode.
+    // Add constructors, getters/setters, equals, and hashCode.
 }
 ```
 
@@ -310,25 +310,25 @@ public class BookingByCustomerDay {
     @Column("total_amount_cents")
     private Long totalAmountCents;
 
-    // Bổ sung constructor, getter/setter.
+    // Add constructors and getters/setters.
 }
 ```
 
-Các đoạn mã tổng hợp ở đây nhằm giải thích annotation; trước khi biên dịch cần bổ sung các hàm Java còn thiếu và `equals`/`hashCode` nhất quán cho khóa. `LocalDate`, `Instant`, `UUID` và `Long` tương ứng các kiểu CQL thường dùng `date`, `timestamp`, `uuid` và `bigint`.
+The composite snippets here are meant to explain the annotations; before compiling, add the missing Java methods and consistent `equals`/`hashCode` for the key. `LocalDate`, `Instant`, `UUID`, and `Long` correspond to the common CQL types `date`, `timestamp`, `uuid`, and `bigint`.
 
-Điểm cần nắm:
+Key takeaways:
 
-1. `@Table` **chỉ định bảng** `bookings_by_customer_day`.
-2. `@PrimaryKey` gắn trường `key` với khóa của hàng.
-3. `@PrimaryKeyColumn(type = PARTITIONED)` xác định phần khóa để Cassandra tính token.
-4. `@PrimaryKeyColumn(type = CLUSTERED)` xác định thứ tự và nhận diện hàng trong partition.
-5. `@Column("total_amount_cents")` ánh xạ tên cột khác tên property `totalAmountCents`.
+1. `@Table` **specifies the table** `bookings_by_customer_day`.
+2. `@PrimaryKey` binds the `key` field to the row's key.
+3. `@PrimaryKeyColumn(type = PARTITIONED)` defines the key portion used by Cassandra to compute the token.
+4. `@PrimaryKeyColumn(type = CLUSTERED)` defines the ordering and row identification within a partition.
+5. `@Column("total_amount_cents")` maps a column name that differs from the `totalAmountCents` property name.
 
-Một `@Table` đúng nhưng partition key sai vẫn có thể khiến request không hợp lệ, ghi nhầm partition hoặc đọc thiếu dữ liệu. **Mapping phải khớp toàn bộ primary key trong CQL**, không chỉ tên bảng.
+A correct `@Table` with a wrong partition key can still cause invalid requests, writes to the wrong partition, or incomplete reads. **The mapping must match the entire CQL primary key**, not just the table name.
 
-## 7. Repository và CassandraTemplate dùng tên bảng như thế nào?
+## 7. How Repository and CassandraTemplate Use the Table Name
 
-Với entity `CustomerProfile` ở mục 2, repository có thể khai báo:
+With the `CustomerProfile` entity from Section 2, a repository can be declared as:
 
 ```java
 package example.cassandra.repository;
@@ -342,7 +342,7 @@ public interface CustomerProfileRepository
 }
 ```
 
-Ví dụ thao tác:
+Example usage:
 
 ```java
 UUID id = UUID.fromString("1dd933e2-d043-45f1-b9d9-c2b8110cece5");
@@ -351,9 +351,9 @@ repository.save(new CustomerProfile(id, "Mai", "ACTIVE"));
 CustomerProfile customer = repository.findById(id).orElse(null);
 ```
 
-Repository đọc metadata của `CustomerProfile` nên sử dụng bảng `customer_profiles` và mapping các cột tương ứng. Đổi tên Java class nhưng giữ `@Table("customer_profiles")` không đồng nghĩa đổi tên bảng vật lý.
+The repository reads the metadata of `CustomerProfile`, so it uses the `customer_profiles` table and maps the corresponding columns. Renaming the Java class while keeping `@Table("customer_profiles")` does not change the physical table name.
 
-`CassandraTemplate` cũng sử dụng metadata mapping khi bạn truyền kiểu entity:
+`CassandraTemplate` also uses mapping metadata when you pass the entity type:
 
 ```java
 import org.springframework.data.cassandra.core.CassandraTemplate;
@@ -365,11 +365,11 @@ CustomerProfile found =
         cassandraTemplate.selectOne(byId, CustomerProfile.class);
 ```
 
-Đường đọc theo `id` phù hợp partition key của bảng `customer_profiles`. Nếu truy vấn không dùng partition key phù hợp, template/repository không thể tự tạo phép JOIN hoặc phân tán lại dữ liệu để tối ưu.
+The lookup by `id` aligns with the partition key of `customer_profiles`. If a query does not use an appropriate partition key, the template/repository cannot automatically perform a JOIN or redistribute data to optimize it.
 
-### CQL thủ công có sử dụng metadata @Table không?
+### Does Manual CQL Use @Table Metadata?
 
-Khi tự viết câu CQL dưới dạng chuỗi bằng `CqlSession`:
+When writing CQL strings directly with `CqlSession`:
 
 ```java
 session.execute(
@@ -379,13 +379,13 @@ session.execute(
 );
 ```
 
-Driver gửi chính **tên bảng có trong câu CQL**, chứ không lấy `@Table` từ một Java class bất kỳ. Khi dùng song song repository, template và CQL trực tiếp, phải bảo đảm chúng trỏ đến cùng bảng.
+The driver sends the exact **table name written in the CQL statement**, rather than reading `@Table` from any Java class. When mixing repositories, templates, and direct CQL, make sure they point to the same table.
 
-Đối với dữ liệu đầu vào thay đổi theo request, ưu tiên `PreparedStatement` và bind giá trị. **Tên bảng/định danh CQL không phải giá trị cột để bind bằng dấu `?`**; tên bảng động cần được kiểm soát chặt chẽ và thường là dấu hiệu nên xem lại thiết kế dữ liệu.
+For input values that vary per request, prefer `PreparedStatement` and bind values. **Table names/CQL identifiers are not column values to be bound with `?`**; dynamic table names must be strictly controlled and are usually a sign that the data model should be revisited.
 
-## 8. @Table không tự tạo hoặc đổi tên bảng vật lý
+## 8. @Table Does Not Create or Rename Physical Tables
 
-Định nghĩa:
+Defining:
 
 ```java
 @Table("customer_profiles")
@@ -394,17 +394,17 @@ public class CustomerProfile {
 }
 ```
 
-không mặc nhiên có nghĩa Cassandra đã có bảng `customer_profiles`. `@Table` là **metadata ánh xạ**. Việc tạo bảng phụ thuộc migration CQL hoặc chính sách schema action được cấu hình riêng theo phiên bản Spring Data/ứng dụng.
+does not automatically mean that Cassandra already has the `customer_profiles` table. `@Table` is **mapping metadata**. Table creation depends on CQL migrations or a schema action policy configured separately according to the Spring Data/application version.
 
-Quy trình thường an toàn hơn:
+A generally safer workflow:
 
-1. Thiết kế bảng CQL theo query và partition key cần phục vụ.
-2. Tạo/migrate bảng vào keyspace dự kiến trong môi trường tương ứng.
-3. Viết `@Table`, `@PrimaryKey`/`@PrimaryKeyColumn` và `@Column` bám sát DDL.
-4. Đọc/ghi một dữ liệu kiểm thử qua repository hoặc template.
-5. So sánh kết quả với truy vấn CQL trực tiếp, xác nhận consistency và paging theo nhu cầu.
+1. Design the CQL table around the queries and partition keys you need to serve.
+2. Create/migrate the table into the target keyspace in the corresponding environment.
+3. Write `@Table`, `@PrimaryKey`/`@PrimaryKeyColumn`, and `@Column` closely matching the DDL.
+4. Read/write a test record via the repository or template.
+5. Compare the result with a direct CQL query, verifying consistency and paging as needed.
 
-Để xem schema trong `cqlsh`:
+To inspect the schema in `cqlsh`:
 
 ```sql
 DESCRIBE TABLE rental_learning.customer_profiles;
@@ -414,11 +414,11 @@ FROM rental_learning.customer_profiles
 WHERE id = 1dd933e2-d043-45f1-b9d9-c2b8110cece5;
 ```
 
-`DESCRIBE TABLE` cho biết tên và cột thực tế. Khi ứng dụng đọc lỗi, phải so sánh cả **tên bảng**, **tên cột**, **kiểu dữ liệu**, **primary key** và **keyspace**.
+`DESCRIBE TABLE` shows the actual table name and columns. When the application encounters read errors, compare the **table name**, **column names**, **data types**, **primary key**, and **keyspace**.
 
-### Đổi @Table không di chuyển dữ liệu
+### Changing @Table Does Not Migrate Data
 
-Giả sử ban đầu entity dùng:
+Suppose an entity initially uses:
 
 ```java
 @Table("bookings_by_customer_day")
@@ -427,54 +427,54 @@ public class BookingByCustomerDay {
 }
 ```
 
-Sau đó đổi thành `@Table("bookings_by_customer_hour")`. Spring Data sẽ cố truy cập bảng mới, nhưng **không copy các hàng cũ** sang đó. Nếu muốn đổi từ partition theo ngày sang partition theo giờ, thường cần tạo schema mới, backfill, điều chỉnh luồng ghi/đọc, kiểm tra dữ liệu rồi chuyển traffic.
+And is later changed to `@Table("bookings_by_customer_hour")`. Spring Data will attempt to access the new table, but **it will not copy old rows** over to it. If you want to change from daily partitioning to hourly partitioning, you typically need to create a new schema, backfill, adjust the read/write flows, verify the data, and then shift traffic.
 
-Cassandra không cho phép thay đổi primary key của bảng đã có dữ liệu chỉ bằng một lệnh `ALTER TABLE` đơn giản. Vì vậy một sửa đổi annotation có thể mang theo **chi phí migration lớn**.
+Cassandra does not allow changing the primary key of an existing table with data via a simple `ALTER TABLE` command. Therefore, a single annotation change can carry **significant migration cost**.
 
-## 9. Đặt tên theo truy vấn, tránh bảng động theo tenant
+## 9. Name Tables by Query Pattern, Avoid Dynamic Per-Tenant Tables
 
-Trong Cassandra, các bảng thường được thiết kế theo từng hướng tra cứu:
+In Cassandra, tables are typically designed per lookup path:
 
-| Truy vấn cần phục vụ | Tên bảng có thể đặt | Phần partition key cần xem xét |
+| Query to Serve | Possible Table Name | Partition Key to Consider |
 | --- | --- | --- |
-| Hồ sơ khách theo ID | `customer_profiles` | `id` |
-| Booking một khách theo ngày | `bookings_by_customer_day` | `(customer_id, booking_day)` |
-| Booking của một căn hộ theo ngày | `bookings_by_property_day` | `(property_id, booking_day)` |
-| Event tenant trong một giờ | `events_by_tenant_hour` | `(tenant_id, event_hour)` |
+| Customer profile by ID | `customer_profiles` | `id` |
+| A customer's bookings by day | `bookings_by_customer_day` | `(customer_id, booking_day)` |
+| A property's bookings by day | `bookings_by_property_day` | `(property_id, booking_day)` |
+| Tenant events in an hour | `events_by_tenant_hour` | `(tenant_id, event_hour)` |
 
-`@Table("bookings_by_customer_day")` không giúp tự động query mọi booking theo `property_id` nếu bảng không có đường truy vấn đó. Có thể cần bảng khác theo `property_id`, kèm logic đồng bộ dữ liệu và yêu cầu consistency phù hợp.
+`@Table("bookings_by_customer_day")` does not automatically let you query all bookings by `property_id` if the table lacks that query path. You may need another table keyed by `property_id`, along with data synchronization logic and appropriate consistency requirements.
 
-Không nên mặc định tạo một bảng riêng cho mỗi tenant rồi tìm cách thay `@Table` tại runtime. Annotation được dùng để ánh xạ kiểu entity theo metadata, **không phải tham số chọn tên bảng theo HTTP request**. Với multi-tenant, cần thiết kế khóa phân vùng, keyspace, phân quyền và kết nối dựa trên yêu cầu thực tế.
+Avoid creating a separate table per tenant by default and trying to swap `@Table` at runtime. The annotation maps an entity type via metadata; it is **not a parameter for selecting a table name per HTTP request**. For multi-tenancy, design partition keys, keyspaces, permissions, and connections based on actual requirements.
 
-Nếu nhiều bảng cùng lưu những lát cắt khác nhau của cùng một đối tượng nghiệp vụ, nên có các entity/DAO rõ ý nghĩa hoặc câu CQL được kiểm soát. Việc tái sử dụng một entity và thay bảng không rõ ràng dễ gây lỗi khi partition key/schema khác nhau.
+If multiple tables store different slices of the same business entity, use clearly named entities/DAOs or controlled CQL queries. Reusing a single entity and ambiguously swapping table names easily leads to bugs when partition keys or schemas differ.
 
-## 10. Những lỗi thường gặp
+## 10. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Repository báo bảng không tồn tại | Sai `@Table`, sai keyspace hoặc bảng chưa được tạo | Kiểm tra `DESCRIBE TABLE` và cấu hình session |
-| CQL trực tiếp chạy, repository lỗi | `FROM` trong CQL khác tên mà entity ánh xạ | Đối chiếu câu CQL và `@Table` |
-| Framework truy cập cột tên `displayName` không tồn tại | Mapping property sang `display_name` chưa đúng | Kiểm tra `@Column` và naming strategy |
-| Có `@Table` nhưng framework không nhận ra | Import annotation của JPA thay vì Spring Data Cassandra | Kiểm tra full package của `Table` |
-| Bảng tên chữ hoa bị báo không tồn tại | Quoted identifier sai casing hoặc cách tạo identifier | Kiểm tra DDL và CQL phát sinh |
-| Ứng dụng ghi sang môi trường không mong muốn | Session dùng keyspace hoặc cluster khác | Soát `keyspace-name`, contact points và thông tin kết nối |
-| Đọc theo điều kiện khác bị chậm | Partition key của bảng không phù hợp câu truy vấn | Xem lại schema và bảng theo truy vấn |
-| Thay tên `@Table` thì dữ liệu cũ “mất” | Mapping đã trỏ sang bảng mới, chưa có backfill | Lập migration và kiểm tra song song |
+| Repository reports table does not exist | Wrong `@Table`, wrong keyspace, or table not created | Check `DESCRIBE TABLE` and session configuration |
+| Direct CQL works, repository fails | `FROM` in CQL differs from the name mapped by the entity | Compare the CQL query and `@Table` |
+| Framework accesses non-existent `displayName` column | Property-to-`display_name` mapping is incorrect | Check `@Column` and naming strategy |
+| `@Table` is present but framework ignores it | Imported JPA annotation instead of Spring Data Cassandra | Check the full package of `Table` |
+| Uppercase table name reported as non-existent | Incorrect casing or identifier quoting | Check the DDL and generated CQL |
+| Application writes to unintended environment | Session uses a different keyspace or cluster | Verify `keyspace-name`, contact points, and connection details |
+| Reads by another condition are slow | Table's partition key does not match the query | Review the schema and query-driven table design |
+| Changing `@Table` makes old data "disappear" | Mapping now points to a new table without backfill | Plan migration and parallel verification |
 
-### Quy trình tìm lỗi có thể lặp lại
+### Repeatable Troubleshooting Workflow
 
-1. Xem `import` và giá trị `@Table` trong entity.
-2. Xác minh **cluster/keyspace** mà `CqlSession` thực sự sử dụng.
-3. Dùng `DESCRIBE TABLE` để kiểm tra bảng đã có và cấu trúc cột.
-4. Đối chiếu `@Column`, `@PrimaryKey` và `@PrimaryKeyColumn` với DDL.
-5. Chạy một truy vấn **đúng partition key** từ `cqlsh`.
-6. Chạy tương đương qua repository/template; nếu khác, xem metadata mapping, quoting, conversion và CQL thực thi.
+1. Check the `import` and `@Table` value in the entity.
+2. Verify the **cluster/keyspace** that `CqlSession` is actually using.
+3. Run `DESCRIBE TABLE` to confirm the table exists and inspect its columns.
+4. Cross-check `@Column`, `@PrimaryKey`, and `@PrimaryKeyColumn` against the DDL.
+5. Run a query using the **exact partition key** from `cqlsh`.
+6. Run the equivalent through the repository/template; if behavior differs, inspect mapping metadata, quoting, conversions, and the executed CQL.
 
-Tránh dùng `ALLOW FILTERING` hoặc quét toàn bảng chỉ để “chứng minh truy vấn chạy được”: thành công về mặt cú pháp không đồng nghĩa truy vấn phù hợp với Cassandra phân tán.
+Avoid using `ALLOW FILTERING` or full-table scans just to "prove a query runs": syntactic success does not mean the query is suitable for distributed Cassandra.
 
-## 11. Bài thực hành kiểm chứng ánh xạ
+## 11. Hands-On Verification Exercise
 
-**Bước 1:** Trong keyspace `rental_learning` đã có sẵn, tạo bảng:
+**Step 1:** In the existing `rental_learning` keyspace, create the table:
 
 ```sql
 CREATE TABLE IF NOT EXISTS rental_learning.customer_profiles (
@@ -484,9 +484,9 @@ CREATE TABLE IF NOT EXISTS rental_learning.customer_profiles (
 );
 ```
 
-**Bước 2:** Dùng entity `CustomerProfile` ở mục 2, giữ `@Table("customer_profiles")`, `@PrimaryKey` trên `id` và `@Column("display_name")`.
+**Step 2:** Use the `CustomerProfile` entity from Section 2, keeping `@Table("customer_profiles")`, `@PrimaryKey` on `id`, and `@Column("display_name")`.
 
-**Bước 3:** Ghi một hồ sơ bằng repository:
+**Step 3:** Save a profile using the repository:
 
 ```java
 UUID id = UUID.fromString("1dd933e2-d043-45f1-b9d9-c2b8110cece5");
@@ -497,9 +497,9 @@ CustomerProfile loaded = repository.findById(id).orElseThrow();
 System.out.println(loaded.getDisplayName());
 ```
 
-Kết quả mong đợi là `Mai` nếu Spring đã cấu hình session/keyspace, scanning entity/repository và schema đúng.
+The expected output is `Mai` if Spring has configured the session/keyspace, entity/repository scanning, and schema properly.
 
-**Bước 4:** Đối chiếu CQL:
+**Step 4:** Cross-check with CQL:
 
 ```sql
 SELECT id, display_name, status
@@ -507,63 +507,63 @@ FROM rental_learning.customer_profiles
 WHERE id = 1dd933e2-d043-45f1-b9d9-c2b8110cece5;
 ```
 
-Kết quả mong đợi có `display_name = 'Mai'` và `status = 'ACTIVE'`.
+The expected result has `display_name = 'Mai'` and `status = 'ACTIVE'`.
 
-**Bước 5:** Chỉ trong môi trường thí nghiệm, thử đổi annotation sang `@Table("customer_profile_wrong")` mà không tạo bảng tương ứng. Repository có thể báo bảng không tồn tại. Điều này minh họa rằng `@Table` đổi **đích truy vấn của entity**, chứ không tự tạo hay đổi tên bảng. Hoàn nguyên annotation sau bài tập.
+**Step 5:** Only in a lab environment, try changing the annotation to `@Table("customer_profile_wrong")` without creating that table. The repository may report that the table does not exist. This illustrates that `@Table` changes the **entity's query target**, rather than automatically creating or renaming tables. Revert the annotation after the exercise.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** CQL có bảng `customer_profiles` nhưng lớp Java tên `CustomerProfile`. Annotation nào dùng để chỉ rõ bảng?
-
-<details>
-<summary>Gợi ý</summary>
-
-`@Table("customer_profiles")` từ `org.springframework.data.cassandra.core.mapping.Table`. Tên class và tên bảng có thể khác nhau.
-</details>
-
-**Câu 2.** Property `displayName` tương ứng cột `display_name`. Có thể chỉ dùng `@Table` để chắc chắn mapping đúng không?
+**Question 1.** CQL has a `customer_profiles` table, but the Java class is named `CustomerProfile`. Which annotation specifies the table?
 
 <details>
-<summary>Gợi ý</summary>
+<summary>Hint</summary>
 
-Không. `@Table` ánh xạ bảng, còn `@Column("display_name")` chỉ rõ tên cột nếu không muốn phụ thuộc vào naming strategy.
+`@Table("customer_profiles")` from `org.springframework.data.cassandra.core.mapping.Table`. The class name and table name can differ.
 </details>
 
-**Câu 3.** Bảng tạo dưới tên `"CustomerProfiles"`. Vì sao `@Table("customerprofiles")` có thể trỏ sai?
+**Question 2.** The `displayName` property corresponds to the `display_name` column. Is `@Table` alone enough to ensure the mapping is correct?
 
 <details>
-<summary>Gợi ý</summary>
+<summary>Hint</summary>
 
-Vì quoted identifier `"CustomerProfiles"` phân biệt chữ hoa/thường. Cần kiểm tra metadata và cách Spring Data tạo CQL identifier có quote, hoặc dùng tên chữ thường nhất quán nếu có thể.
+No. `@Table` maps the table, while `@Column("display_name")` explicitly specifies the column name if you do not want to rely on a naming strategy.
 </details>
 
-**Câu 4.** Đổi `@Table("bookings_by_customer_day")` thành `@Table("bookings_by_customer_hour")` có chuyển dữ liệu cũ sang bảng mới không?
+**Question 3.** A table is created under the name `"CustomerProfiles"`. Why might `@Table("customerprofiles")` point to the wrong target?
 
 <details>
-<summary>Gợi ý</summary>
+<summary>Hint</summary>
 
-Không. Đó là thay đổi metadata mapping; muốn chuyển dữ liệu cần schema/migration/backfill và điều chỉnh cách tính partition key.
+Because the quoted identifier `"CustomerProfiles"` is case-sensitive. You must check the metadata and how Spring Data generates quoted CQL identifiers, or use consistent lowercase names whenever possible.
 </details>
 
-**Câu 5.** Vì sao `@Table` đúng tên không đủ để repository lấy danh sách theo cột không thuộc partition key?
+**Question 4.** Does changing `@Table("bookings_by_customer_day")` to `@Table("bookings_by_customer_hour")` move old data to the new table?
 
 <details>
-<summary>Gợi ý</summary>
+<summary>Hint</summary>
 
-Vì Cassandra định vị dữ liệu theo partition key và sắp xếp trong partition theo clustering columns. `@Table` không tạo index hay phép JOIN cho truy vấn khác. Cần thiết kế bảng theo đường truy vấn cần phục vụ.
+No. That is only a mapping metadata change; moving data requires schema changes, migration/backfill, and adjusting how the partition key is computed.
 </details>
 
-## 13. Ghi nhớ
+**Question 5.** Why isn't having the right `@Table` name enough for a repository to retrieve a list by a column outside the partition key?
 
-- **`@Table` gắn entity Spring Data Cassandra với tên bảng CQL**. Phải dùng đúng annotation của Spring Data Cassandra, tránh nhầm với JPA.
-- **`@Column` ánh xạ property sang cột**; **`@PrimaryKey`/`@PrimaryKeyColumn` ánh xạ khóa**. Tên bảng đúng chưa bảo đảm data model đúng.
-- **Bảng nằm trong keyspace**, session phải kết nối đúng cluster và keyspace. Khi có lỗi “table not found”, kiểm tra cả ba lớp này.
-- **Tên không quote trong CQL thường quy về chữ thường**; tên trong dấu nháy kép phân biệt hoa/thường. Ưu tiên `lower_snake_case` để dễ tương thích.
-- **Annotation không tự chuyển dữ liệu hoặc đổi primary key vật lý**. Mọi thay đổi schema cần kế hoạch migration phù hợp.
-- **Repository và `CassandraTemplate`** dùng metadata entity; **CQL trực tiếp qua `CqlSession`** dùng tên được viết trong câu lệnh.
-- Thiết kế bảng Cassandra phải xuất phát từ **truy vấn, partition key, tính nhất quán và paging**, rồi mới ánh xạ entity với `@Table` cho khớp.
+<details>
+<summary>Hint</summary>
 
-### Tài liệu tham khảo
+Because Cassandra locates data by partition key and orders rows within a partition by clustering columns. `@Table` does not create indexes or JOINs for other queries. You need to design tables around the query paths to be served.
+</details>
+
+## 13. Key Takeaways
+
+- **`@Table` binds a Spring Data Cassandra entity to a CQL table name**. Make sure to use the Spring Data Cassandra annotation rather than confusing it with JPA.
+- **`@Column` maps a property to a column**; **`@PrimaryKey`/`@PrimaryKeyColumn` map the key**. A correct table name does not guarantee a correct data model.
+- **Tables live inside a keyspace**, and the session must connect to the right cluster and keyspace. When a "table not found" error occurs, check all three layers.
+- **Unquoted CQL names generally normalize to lowercase**; double-quoted names are case-sensitive. Prefer `lower_snake_case` for compatibility.
+- **Annotations do not automatically migrate data or alter physical primary keys**. Any schema change requires an appropriate migration plan.
+- **Repositories and `CassandraTemplate`** use entity metadata; **direct CQL via `CqlSession`** uses the name written in the statement.
+- Cassandra table design must start from **queries, partition keys, consistency, and paging**, and only then map the entity with `@Table` to match.
+
+### References
 
 - [Spring Data for Apache Cassandra – Object mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html)
 - [Spring Data for Apache Cassandra – Cassandra repositories](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/repositories.html)

@@ -1,39 +1,39 @@
-# Xây nhóm lệnh quản lý tài nguyên dùng chung service
+# Building a Resource Management Command Group Sharing a Service
 
-Trong bài thực hành này, chúng ta xây một CLI nhỏ để quản lý tài nguyên dùng chung trong một nhóm. Người vận hành có thể tạo tài nguyên, liệt kê theo trạng thái, xem chi tiết, bàn giao, thu hồi, thanh lý và xóa tài nguyên. Các command được chia thành nhiều lớp Spring Shell nhưng cùng sử dụng một service nghiệp vụ.
+In this practice exercise, we build a small CLI to manage shared resources within a team. Operators can create resources, list them by status, view details, assign, release, retire, and delete resources. The commands are split across multiple Spring Shell classes while sharing a single business service.
 
-Mục tiêu quan trọng của bài không nằm ở từng command riêng lẻ. Ta cần bảo đảm tất cả command cùng đọc và cập nhật một nguồn dữ liệu, áp dụng cùng quy tắc nghiệp vụ và không tạo bản sao trạng thái trong từng lớp command.
+The key goal of this exercise is not each individual command. We need to ensure that all commands read from and update the same data source, enforce the same business rules, and do not maintain duplicate copies of state inside individual command classes.
 
-Ứng dụng dùng Spring Boot 4 và Spring Shell 4.0.4, mô hình đăng ký command bằng annotation. Dữ liệu được lưu trong bộ nhớ để tập trung vào cách tổ chức command và service; khi khởi động lại ứng dụng, dữ liệu mẫu sẽ mất. Phần cuối chỉ ra cách thay service bằng repository hoặc database khi triển khai thực tế.
+The application uses Spring Boot 4 and Spring Shell 4.0.4 with the annotation-based command registration model. Data is stored in memory to focus on how commands and services are organized; when the application restarts, sample data is lost. The final section shows how to replace the service's storage with a repository or database for real-world deployment.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcome
 
-Nhóm command có prefix là **resource**:
+The command group uses the prefix **resource**:
 
-| Command | Mục đích | Thay đổi dữ liệu |
+| Command | Purpose | Data Change |
 |---|---|---|
-| **resource add** | Tạo tài nguyên mới | Thêm tài nguyên trạng thái AVAILABLE |
-| **resource list** | Liệt kê tài nguyên, có thể lọc trạng thái | Không |
-| **resource show** | Xem chi tiết theo mã | Không |
-| **resource assign** | Bàn giao tài nguyên | Chuyển sang IN_USE |
-| **resource release** | Thu hồi tài nguyên | Chuyển về AVAILABLE |
-| **resource retire** | Thanh lý tài nguyên | Chuyển sang RETIRED |
-| **resource delete** | Xóa tài nguyên | Xóa khỏi danh mục nếu không đang được sử dụng |
+| **resource add** | Create a new resource | Adds a resource with status AVAILABLE |
+| **resource list** | List resources, optionally filtered by status | None |
+| **resource show** | View details by ID | None |
+| **resource assign** | Assign a resource | Transitions to IN_USE |
+| **resource release** | Release a resource | Transitions back to AVAILABLE |
+| **resource retire** | Retire a resource | Transitions to RETIRED |
+| **resource delete** | Delete a resource | Removes from the catalog if not currently in use |
 
-Một tài nguyên có mã tự sinh, tên, nhóm phân loại, trạng thái và thời điểm tạo. Service áp dụng các quy tắc:
+A resource has an auto-generated ID, name, category, status, and creation timestamp. The service enforces these rules:
 
-- Tên và nhóm phân loại không được để trống.
-- Tên tài nguyên tối đa 80 ký tự; nhóm phân loại tối đa 40 ký tự.
-- Mỗi tài nguyên có một mã duy nhất.
-- Tài nguyên đang IN_USE không được xóa.
-- Tài nguyên đang IN_USE phải được release trước khi retire.
-- Tài nguyên đã RETIRED không được assign hoặc release trở lại.
+- Name and category must not be blank.
+- Resource name is at most 80 characters; category is at most 40 characters.
+- Each resource has a unique ID.
+- A resource that is IN_USE cannot be deleted.
+- A resource that is IN_USE must be released before it can be retired.
+- A resource that is already RETIRED cannot be assigned or released again.
 
-Sau khi hoàn thành, các command ở ba lớp khác nhau vẫn thao tác trên cùng một ResourceCatalogService singleton do Spring quản lý.
+Once completed, commands across three separate classes still operate on the same Spring-managed singleton ResourceCatalogService.
 
-## 2. Tổ chức source code
+## 2. Organizing the Source Code
 
-Có thể đặt các lớp trong cùng package của ứng dụng:
+You can place the classes inside the application's base package:
 
 ~~~text
 src/main/java/com/example/resourcecli/
@@ -50,13 +50,13 @@ src/main/java/com/example/resourcecli/
     └── ResourceOutput.java
 ~~~
 
-Các command chỉ nhận input, gọi service và trình bày kết quả. Quy tắc kiểm tra dữ liệu và thay đổi trạng thái nằm trong service. Domain model mô tả tài nguyên và trạng thái hợp lệ.
+Commands only accept input, call the service, and format output. Data validation rules and state transitions reside in the service. The domain model describes a resource and its valid statuses.
 
-Không giữ một Map riêng trong từng command class. Nếu mỗi lớp command tự lưu dữ liệu, lệnh add có thể ghi vào một danh sách trong khi list đọc từ một danh sách khác. Tiêm cùng một service qua constructor giúp Spring cung cấp cùng bean cho mọi command.
+Do not keep a separate Map inside each command class. If each command class stores its own data, the add command might write to one list while list reads from another. Injecting the same service via constructor ensures Spring provides the exact same bean to every command.
 
-## 3. Tạo domain model
+## 3. Creating the Domain Model
 
-Đầu tiên khai báo các trạng thái:
+First, declare the statuses:
 
 ~~~java
 package com.example.resourcecli.domain;
@@ -68,7 +68,7 @@ public enum ResourceStatus {
 }
 ~~~
 
-Một tài nguyên được biểu diễn bằng record bất biến:
+A resource is represented as an immutable record:
 
 ~~~java
 package com.example.resourcecli.domain;
@@ -94,13 +94,13 @@ public record ResourceItem(
 }
 ~~~
 
-Record giúp dữ liệu sau khi tạo không bị thay đổi trực tiếp. Khi chuyển trạng thái, method withStatus tạo một record mới và giữ nguyên mã, tên, nhóm phân loại cùng thời điểm tạo.
+Using a record prevents data from being mutated directly after creation. When changing status, the withStatus method creates a new record while preserving the ID, name, category, and creation timestamp.
 
-Không đưa logic đọc terminal, in bảng hoặc parse command line vào domain model. Domain chỉ mô tả dữ liệu và những phép biến đổi thuộc về tài nguyên.
+Do not put terminal reading, table printing, or command-line parsing logic into the domain model. The domain only describes the data and transformations belonging to a resource.
 
-## 4. Xây ResourceCatalogService dùng chung
+## 4. Building the Shared ResourceCatalogService
 
-Service là nơi duy nhất sở hữu danh mục tài nguyên. Trong ví dụ này, ConcurrentHashMap lưu dữ liệu theo mã; AtomicLong tạo mã tăng dần. Các thao tác thay đổi trạng thái sử dụng compute để kiểm tra và cập nhật một mục nguyên tử.
+The service is the sole owner of the resource catalog. In this example, ConcurrentHashMap stores data by ID; AtomicLong generates sequential IDs. State-changing operations use compute to check and update an entry atomically.
 
 ~~~java
 package com.example.resourcecli.service;
@@ -129,8 +129,8 @@ public class ResourceCatalogService {
     private final AtomicLong sequence = new AtomicLong();
 
     public ResourceItem add(String name, String category) {
-        String normalizedName = requireText(name, "Tên", 80);
-        String normalizedCategory = requireText(category, "Nhóm", 40);
+        String normalizedName = requireText(name, "Name", 80);
+        String normalizedCategory = requireText(category, "Category", 40);
         String id = String.format(
                 Locale.ROOT,
                 "R-%04d",
@@ -157,7 +157,7 @@ public class ResourceCatalogService {
     }
 
     public Optional<ResourceItem> findById(String id) {
-        String key = requireText(id, "Mã tài nguyên", 20);
+        String key = requireText(id, "Resource ID", 20);
         return Optional.ofNullable(resources.get(key));
     }
 
@@ -165,9 +165,9 @@ public class ResourceCatalogService {
             String id,
             ResourceStatus nextStatus) {
 
-        String key = requireText(id, "Mã tài nguyên", 20);
+        String key = requireText(id, "Resource ID", 20);
         if (nextStatus == null) {
-            throw new IllegalArgumentException("Trạng thái mới không được để trống.");
+            throw new IllegalArgumentException("New status must not be null.");
         }
 
         AtomicReference<ResourceItem> changed = new AtomicReference<>();
@@ -177,13 +177,13 @@ public class ResourceCatalogService {
             }
             if (current.status() == ResourceStatus.RETIRED) {
                 throw new IllegalStateException(
-                        "Tài nguyên đã thanh lý, không thể đổi trạng thái."
+                        "Retired resource cannot change status."
                 );
             }
             if (current.status() == ResourceStatus.IN_USE
                     && nextStatus == ResourceStatus.RETIRED) {
                 throw new IllegalStateException(
-                        "Hãy thu hồi tài nguyên trước khi thanh lý."
+                        "Please release the resource before retiring it."
                 );
             }
 
@@ -196,7 +196,7 @@ public class ResourceCatalogService {
     }
 
     public boolean delete(String id) {
-        String key = requireText(id, "Mã tài nguyên", 20);
+        String key = requireText(id, "Resource ID", 20);
         AtomicBoolean removed = new AtomicBoolean();
 
         resources.compute(key, (ignored, current) -> {
@@ -205,7 +205,7 @@ public class ResourceCatalogService {
             }
             if (current.status() == ResourceStatus.IN_USE) {
                 throw new IllegalStateException(
-                        "Không thể xóa tài nguyên đang được sử dụng."
+                        "Cannot delete a resource that is currently in use."
                 );
             }
 
@@ -218,13 +218,13 @@ public class ResourceCatalogService {
 
     private String requireText(String value, String label, int maxLength) {
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException(label + " không được để trống.");
+            throw new IllegalArgumentException(label + " must not be blank.");
         }
 
         String normalized = value.trim();
         if (normalized.length() > maxLength) {
             throw new IllegalArgumentException(
-                    label + " không được vượt quá " + maxLength + " ký tự."
+                    label + " must not exceed " + maxLength + " characters."
             );
         }
         return normalized;
@@ -232,23 +232,23 @@ public class ResourceCatalogService {
 }
 ~~~
 
-Các method của service có hợp đồng rõ ràng:
+The service methods have clear contracts:
 
-| Method | Kết quả |
+| Method | Result |
 |---|---|
-| **add(name, category)** | Tạo và trả về ResourceItem mới |
-| **list(status)** | Trả danh sách đã sắp xếp; status null nghĩa là lấy tất cả |
-| **findById(id)** | Trả Optional để phân biệt tìm thấy và không tìm thấy |
-| **changeStatus(id, nextStatus)** | Trả Optional rỗng nếu không có mã; từ chối chuyển trạng thái vi phạm quy tắc |
-| **delete(id)** | Trả false nếu không có mã; từ chối xóa tài nguyên đang IN_USE |
+| **add(name, category)** | Creates and returns a new ResourceItem |
+| **list(status)** | Returns a sorted list; null status means return all |
+| **findById(id)** | Returns Optional to distinguish found from not found |
+| **changeStatus(id, nextStatus)** | Returns empty Optional if ID does not exist; rejects status transitions that violate rules |
+| **delete(id)** | Returns false if ID does not exist; rejects deleting an IN_USE resource |
 
-Service chuẩn hóa khoảng trắng ở đầu và cuối, kiểm tra độ dài và không phụ thuộc Spring Shell. Nhờ vậy, cùng quy tắc có thể được dùng từ command, REST API, scheduler hoặc test.
+The service trims leading and trailing whitespace, validates lengths, and has no dependency on Spring Shell. As a result, the same rules can be reused from commands, REST APIs, schedulers, or tests.
 
-ConcurrentHashMap và các phép compute giúp thao tác trên một mã được kiểm tra/cập nhật nhất quán khi có nhiều lời gọi đồng thời. Đây vẫn là kho dữ liệu trong bộ nhớ của một process, không cung cấp persistence hoặc đồng bộ giữa nhiều instance.
+ConcurrentHashMap and compute operations ensure that checks and updates for a given ID remain consistent under concurrent calls. This is still an in-memory store within a single process and does not provide persistence or synchronization across multiple instances.
 
-## 5. Tạo lớp định dạng output dùng chung
+## 5. Creating a Shared Output Formatter Class
 
-Command không nên tự định dạng cùng một tài nguyên theo nhiều kiểu khác nhau. Tạo một helper nhỏ để các command dùng chung:
+Commands should not format the same resource differently across classes. Create a small helper for commands to share:
 
 ~~~java
 package com.example.resourcecli.shell;
@@ -271,11 +271,11 @@ public final class ResourceOutput {
 }
 ~~~
 
-Helper này chỉ định dạng dữ liệu cho terminal. Nó không truy cập danh mục hoặc thay đổi trạng thái.
+This helper only formats data for the terminal. It does not access the catalog or modify state.
 
-## 6. Tạo command thêm và bàn giao tài nguyên
+## 6. Creating Commands to Add and Assign Resources
 
-Nhóm lệnh ghi sử dụng prefix **resource**. Spring Shell 4 có **@CommandGroup** để đặt prefix và tên nhóm cho các command method trong class. Annotation này cũng đăng ký class như một Spring component.
+The write command group uses the prefix **resource**. Spring Shell 4 provides **@CommandGroup** to set the prefix and group name for command methods in a class. This annotation also registers the class as a Spring component.
 
 ~~~java
 package com.example.resourcecli.shell;
@@ -290,7 +290,7 @@ import com.example.resourcecli.service.ResourceCatalogService;
 
 @CommandGroup(
         prefix = "resource",
-        name = "Quản lý tài nguyên"
+        name = "Resource Management"
 )
 public class ResourceWriteCommands {
 
@@ -300,36 +300,36 @@ public class ResourceWriteCommands {
         this.catalog = catalog;
     }
 
-    @Command(name = "add", description = "Tạo tài nguyên mới.")
+    @Command(name = "add", description = "Create a new resource.")
     public String add(
             @Option(longName = "name", required = true) String name,
             @Option(longName = "category", required = true) String category) {
 
         ResourceItem item = catalog.add(name, category);
-        return "Đã tạo tài nguyên: " + ResourceOutput.line(item);
+        return "Created resource: " + ResourceOutput.line(item);
     }
 
-    @Command(name = "assign", description = "Bàn giao tài nguyên.")
+    @Command(name = "assign", description = "Assign a resource.")
     public String assign(
             @Option(longName = "id", required = true) String id) {
 
         return catalog.changeStatus(id, ResourceStatus.IN_USE)
-                .map(item -> "Đã bàn giao tài nguyên " + item.id())
-                .orElse("Không tìm thấy tài nguyên " + id + ".");
+                .map(item -> "Assigned resource " + item.id())
+                .orElse("Resource " + id + " not found.");
     }
 }
 ~~~
 
-Điểm cần chú ý:
+Key points to note:
 
-- Class không tự tạo ResourceCatalogService bằng new. Constructor nhận bean do Spring quản lý.
-- Method add chỉ kiểm tra input ở mức cú pháp qua required; quy tắc độ dài và chuẩn hóa nằm trong service.
-- Method assign không trực tiếp truy cập Map. Nó gọi changeStatus và xử lý Optional.
-- Tên command hoàn chỉnh được tạo từ prefix resource và tên method-level add hoặc assign.
+- The class does not instantiate ResourceCatalogService with new. The constructor receives the Spring-managed bean.
+- The add method only validates input at the syntax level via required; length rules and normalization live in the service.
+- The assign method does not access the Map directly. It calls changeStatus and handles the Optional.
+- The full command name is built from the resource prefix and the method-level name add or assign.
 
-## 7. Tạo command truy vấn dùng cùng service
+## 7. Creating Query Commands Using the Same Service
 
-Lớp truy vấn cũng nhận chính ResourceCatalogService qua constructor:
+The query class also receives the same ResourceCatalogService via constructor:
 
 ~~~java
 package com.example.resourcecli.shell;
@@ -348,7 +348,7 @@ import com.example.resourcecli.service.ResourceCatalogService;
 
 @CommandGroup(
         prefix = "resource",
-        name = "Quản lý tài nguyên"
+        name = "Resource Management"
 )
 public class ResourceQueryCommands {
 
@@ -358,35 +358,35 @@ public class ResourceQueryCommands {
         this.catalog = catalog;
     }
 
-    @Command(name = "list", description = "Liệt kê tài nguyên.")
+    @Command(name = "list", description = "List resources.")
     public String list(
             @Option(longName = "status") ResourceStatus status) {
 
         List<ResourceItem> items = catalog.list(status);
         if (items.isEmpty()) {
-            return "Không có tài nguyên phù hợp.";
+            return "No matching resources.";
         }
 
         return Stream.concat(
-                Stream.of("MÃ | TÊN | NHÓM | TRẠNG THÁI"),
+                Stream.of("ID | NAME | CATEGORY | STATUS"),
                 items.stream().map(ResourceOutput::line)
         ).collect(Collectors.joining(System.lineSeparator()));
     }
 
-    @Command(name = "show", description = "Xem chi tiết tài nguyên.")
+    @Command(name = "show", description = "Show resource details.")
     public String show(
             @Option(longName = "id", required = true) String id) {
 
         return catalog.findById(id)
                 .map(ResourceOutput::line)
-                .orElse("Không tìm thấy tài nguyên " + id + ".");
+                .orElse("Resource " + id + " not found.");
     }
 }
 ~~~
 
-Option status là tùy chọn. Khi người dùng không truyền, Spring bind null và service trả toàn bộ tài nguyên. Khi truyền một giá trị enum hợp lệ, service lọc theo trạng thái đó.
+The status option is optional. When the user omits it, Spring binds null and the service returns all resources. When a valid enum value is passed, the service filters by that status.
 
-Các lời gọi:
+Example invocations:
 
 ~~~text
 resource list
@@ -395,11 +395,11 @@ resource list --status IN_USE
 resource show --id=R-0001
 ~~~
 
-Nếu giá trị trạng thái không chuyển được sang ResourceStatus, parser/conversion báo lỗi trước khi command gọi service. Không cần tự tách chuỗi command line trong method.
+If the status value cannot be converted to ResourceStatus, the parser/conversion layer reports an error before the command invokes the service. There is no need to split command-line strings manually inside the method.
 
-## 8. Tạo command thu hồi, thanh lý và xóa
+## 8. Creating Release, Retire, and Delete Commands
 
-Nhóm lifecycle chịu trách nhiệm kết thúc vòng đời tài nguyên:
+The lifecycle group is responsible for ending a resource's lifecycle:
 
 ~~~java
 package com.example.resourcecli.shell;
@@ -413,7 +413,7 @@ import com.example.resourcecli.service.ResourceCatalogService;
 
 @CommandGroup(
         prefix = "resource",
-        name = "Quản lý tài nguyên"
+        name = "Resource Management"
 )
 public class ResourceLifecycleCommands {
 
@@ -423,42 +423,42 @@ public class ResourceLifecycleCommands {
         this.catalog = catalog;
     }
 
-    @Command(name = "release", description = "Thu hồi tài nguyên đã bàn giao.")
+    @Command(name = "release", description = "Release an assigned resource.")
     public String release(
             @Option(longName = "id", required = true) String id) {
 
         return catalog.changeStatus(id, ResourceStatus.AVAILABLE)
-                .map(item -> "Đã thu hồi tài nguyên " + item.id())
-                .orElse("Không tìm thấy tài nguyên " + id + ".");
+                .map(item -> "Released resource " + item.id())
+                .orElse("Resource " + id + " not found.");
     }
 
-    @Command(name = "retire", description = "Thanh lý tài nguyên.")
+    @Command(name = "retire", description = "Retire a resource.")
     public String retire(
             @Option(longName = "id", required = true) String id) {
 
         return catalog.changeStatus(id, ResourceStatus.RETIRED)
-                .map(item -> "Đã thanh lý tài nguyên " + item.id())
-                .orElse("Không tìm thấy tài nguyên " + id + ".");
+                .map(item -> "Retired resource " + item.id())
+                .orElse("Resource " + id + " not found.");
     }
 
-    @Command(name = "delete", description = "Xóa tài nguyên khỏi danh mục.")
+    @Command(name = "delete", description = "Delete a resource from the catalog.")
     public String delete(
             @Option(longName = "id", required = true) String id) {
 
         return catalog.delete(id)
-                ? "Đã xóa tài nguyên " + id + "."
-                : "Không tìm thấy tài nguyên " + id + ".";
+                ? "Deleted resource " + id + "."
+                : "Resource " + id + " not found.";
     }
 }
 ~~~
 
-Ba lớp command cùng inject một kiểu service. Trong một Spring application context, mặc định một bean @Service là singleton. Vì vậy, các command thao tác trên cùng một danh mục.
+All three command classes inject the same service type. In a Spring application context, a @Service bean is a singleton by default. Therefore, all commands operate on the same catalog.
 
-Service kiểm tra quy tắc cuối cùng. Nếu một command khác trong tương lai cũng gọi changeStatus hoặc delete, quy tắc vẫn được áp dụng. Không đặt kiểm tra chỉ trong method retire hoặc delete vì đường gọi khác có thể bỏ qua chúng.
+The service enforces the final rules. If another command in the future also calls changeStatus or delete, the rules still apply. Do not place checks only inside retire or delete methods because other callers could bypass them.
 
-## 9. Khởi động ứng dụng và đăng ký command
+## 9. Starting the Application and Registering Commands
 
-Với Spring Boot, command annotation được tự động scan khi ứng dụng dùng cấu hình Spring Shell Boot phù hợp. Class chứa các command phải nằm trong phạm vi component scan của application class.
+With Spring Boot, command annotations are automatically scanned when the application uses the appropriate Spring Shell Boot configuration. Classes containing commands must reside within the application class's component scan scope.
 
 ~~~java
 package com.example.resourcecli;
@@ -475,18 +475,18 @@ public class ResourceCliApplication {
 }
 ~~~
 
-Đặt application class ở package cha của domain, service và shell. Khi đó component scan có thể tìm ResourceCatalogService và các class có @CommandGroup.
+Place the application class in the parent package of domain, service, and shell. Component scan can then locate ResourceCatalogService and classes annotated with @CommandGroup.
 
-Trong ứng dụng Spring Boot, không cần thêm @EnableCommand chỉ để đăng ký các command annotation. Nếu dùng Spring Framework mà không có Spring Boot auto-configuration, cần cấu hình đăng ký command theo cách tương ứng với ứng dụng đó.
+In a Spring Boot application, you do not need to add @EnableCommand just to register annotated commands. If using Spring Framework without Spring Boot auto-configuration, configure command registration according to that application setup.
 
-## 10. Chạy thử toàn bộ luồng nghiệp vụ
+## 10. Running the Full Business Flow
 
-Khởi động ứng dụng ở interactive mode rồi thực hiện các lệnh theo thứ tự:
+Start the application in interactive mode and run the commands in sequence:
 
 ~~~text
 help
-resource add --name="Laptop phòng họp" --category=IT
-resource add --name="Máy chiếu tầng 2" --category=AV
+resource add --name="Meeting Room Laptop" --category=IT
+resource add --name="Floor 2 Projector" --category=AV
 resource list
 resource show --id=R-0001
 resource assign --id=R-0001
@@ -498,45 +498,45 @@ resource delete --id=R-0001
 resource show --id=R-0001
 ~~~
 
-Kết quả mong đợi:
+Expected outcome:
 
-1. Hai tài nguyên được tạo với mã R-0001 và R-0002.
-2. resource list hiển thị cả hai tài nguyên ở trạng thái AVAILABLE.
-3. resource show tìm được tài nguyên R-0001.
-4. resource assign chuyển R-0001 sang IN_USE.
-5. resource list --status=IN_USE chỉ hiển thị R-0001.
-6. resource release đưa R-0001 về AVAILABLE.
-7. resource retire chuyển R-0002 sang RETIRED.
-8. resource delete xóa R-0001.
-9. resource show --id=R-0001 báo không tìm thấy.
+1. Two resources are created with IDs R-0001 and R-0002.
+2. resource list displays both resources in AVAILABLE status.
+3. resource show locates resource R-0001.
+4. resource assign transitions R-0001 to IN_USE.
+5. resource list --status=IN_USE displays only R-0001.
+6. resource release transitions R-0001 back to AVAILABLE.
+7. resource retire transitions R-0002 to RETIRED.
+8. resource delete removes R-0001.
+9. resource show --id=R-0001 reports not found.
 
-Luồng này chứng minh dữ liệu được chia sẻ qua các command class. Nếu service bị tạo mới trong mỗi command, lệnh list hoặc show có thể không nhìn thấy dữ liệu do add tạo ra.
+This flow proves that data is shared across command classes. If a new service were created in each command, list or show would not see data created by add.
 
-## 11. Kiểm tra các quy tắc nghiệp vụ
+## 11. Verifying Business Rules
 
-Thử các thao tác không hợp lệ:
+Try invalid operations:
 
 ~~~text
 resource add --name=" " --category=IT
-resource add --name="Tên tài nguyên vượt quá giới hạn..." --category=IT
+resource add --name="Resource name exceeding limit..." --category=IT
 resource delete --id=R-0001
 resource retire --id=R-0001
 resource assign --id=R-9999
 ~~~
 
-Điều cần xác nhận:
+What to verify:
 
-- Tên rỗng hoặc chỉ có khoảng trắng bị service từ chối.
-- Tên vượt quá 80 ký tự bị từ chối.
-- Không xóa được tài nguyên đang IN_USE.
-- Không thanh lý tài nguyên đang IN_USE trước khi release.
-- Mã không tồn tại không làm ứng dụng lỗi ngoài dự kiến.
+- Empty or whitespace-only names are rejected by the service.
+- Names exceeding 80 characters are rejected.
+- An IN_USE resource cannot be deleted.
+- An IN_USE resource cannot be retired before being released.
+- A non-existent ID does not cause an unexpected application crash.
 
-Sau khi release một tài nguyên, có thể retire hoặc delete tùy chính sách. Một tài nguyên RETIRED không thể được assign lại.
+After releasing a resource, it can be retired or deleted depending on policy. A RETIRED resource cannot be assigned again.
 
-## 12. Kiểm thử service độc lập
+## 12. Testing the Service Independently
 
-Service không phụ thuộc parser hoặc terminal, nên có thể kiểm thử bằng JUnit:
+The service has no dependency on the parser or terminal, so it can be unit-tested with JUnit:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -573,7 +573,7 @@ class ResourceCatalogServiceTests {
 
         assertThatThrownBy(() -> catalog.delete(created.id()))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("đang được sử dụng");
+                .hasMessageContaining("in use");
     }
 
     @Test
@@ -589,11 +589,11 @@ class ResourceCatalogServiceTests {
 }
 ~~~
 
-Mỗi test tạo service mới để không phụ thuộc thứ tự thực thi test khác. Các test tập trung vào validation, trạng thái ban đầu, lọc danh sách và quy tắc không xóa tài nguyên đang sử dụng.
+Each test creates a fresh service instance so it does not depend on the execution order of other tests. The tests focus on validation, initial status, list filtering, and the rule preventing deletion of an in-use resource.
 
-## 13. Kiểm thử xuyên nhiều command bằng ShellTestClient
+## 13. Testing Across Multiple Commands with ShellTestClient
 
-Service test chưa chứng minh các command annotation được scan đúng hoặc mọi command đều inject cùng service. Dùng **@ShellTest** và **ShellTestClient** để gửi nhiều command trong cùng test context:
+Service tests alone do not prove that command annotations are scanned properly or that all commands inject the same service. Use **@ShellTest** and **ShellTestClient** to send multiple commands within the same test context:
 
 ~~~java
 package com.example.resourcecli;
@@ -615,20 +615,20 @@ class ResourceCommandsTests {
     @Test
     void commandsShareTheSameResourceCatalog() throws Exception {
         var created = client.sendCommand(
-                "resource add --name=\"Laptop phòng họp\" --category=IT"
+                "resource add --name=\"Meeting Room Laptop\" --category=IT"
         );
         ShellAssertions.assertThat(created)
                 .containsText("R-0001");
 
         var listed = client.sendCommand("resource list");
         ShellAssertions.assertThat(listed)
-                .containsText("Laptop phòng họp");
+                .containsText("Meeting Room Laptop");
 
         var assigned = client.sendCommand(
                 "resource assign --id=R-0001"
         );
         ShellAssertions.assertThat(assigned)
-                .containsText("Đã bàn giao");
+                .containsText("Assigned");
 
         var filtered = client.sendCommand(
                 "resource list --status=IN_USE"
@@ -641,35 +641,35 @@ class ResourceCommandsTests {
                 "resource release --id=R-0001"
         );
         ShellAssertions.assertThat(released)
-                .containsText("Đã thu hồi");
+                .containsText("Released");
     }
 }
 ~~~
 
-Test gửi command add qua một command class, list qua command class khác, assign qua lớp ghi và release qua lớp lifecycle. Việc command sau nhìn thấy thay đổi của command trước là bằng chứng các lớp cùng sử dụng một ResourceCatalogService trong context.
+The test sends the add command through one command class, list through another command class, assign through the write class, and release through the lifecycle class. The fact that later commands observe changes made by earlier commands proves that all classes use the same ResourceCatalogService in the context.
 
-Nếu dùng Spring Shell test support, thêm module test tương ứng với phiên bản Spring Shell 4 đang dùng vào test runtime. @ShellTest tạo môi trường test cho shell; @ContextConfiguration cung cấp application class và component scan.
+When using Spring Shell test support, add the test module matching the Spring Shell 4 version in use to the test runtime. @ShellTest sets up the test environment for the shell; @ContextConfiguration provides the application class and component scan.
 
-## 14. Những điều cần giữ ở service, không đặt trong command
+## 14. What Belongs in the Service vs. Commands
 
-Command là adapter giữa cú pháp CLI và nghiệp vụ. Nó nên ngắn, dễ đọc và không chứa quy tắc dữ liệu lặp lại.
+A command is an adapter between CLI syntax and business logic. It should remain concise, readable, and free of duplicated data rules.
 
-| Trách nhiệm | Nơi phù hợp |
+| Responsibility | Appropriate Place |
 |---|---|
-| Tên command, alias, mô tả và option | Command annotation |
-| Chuyển input CLI thành lời gọi nghiệp vụ | Command method |
-| Kiểm tra tên, category và độ dài | ResourceCatalogService |
-| Sinh mã tài nguyên | ResourceCatalogService |
-| Quy tắc trạng thái và quyền xóa | ResourceCatalogService |
-| Tìm kiếm, lọc và sắp xếp dữ liệu | ResourceCatalogService |
-| Định dạng một dòng hiển thị | ResourceOutput |
-| Lưu dữ liệu bền vững | Repository/database ở tầng persistence |
+| Command name, aliases, description, and options | Command annotations |
+| Translating CLI input into business calls | Command method |
+| Validating name, category, and length | ResourceCatalogService |
+| Generating resource IDs | ResourceCatalogService |
+| Status transition and deletion rules | ResourceCatalogService |
+| Searching, filtering, and sorting data | ResourceCatalogService |
+| Formatting a single display line | ResourceOutput |
+| Persistent storage | Repository/database in the persistence layer |
 
-Nếu sau này thêm REST controller, scheduler hoặc giao diện web, các adapter đó cũng gọi ResourceCatalogService. Không copy validation hoặc quy tắc trạng thái sang từng adapter.
+If you later add a REST controller, scheduler, or web UI, those adapters will also call ResourceCatalogService. Do not copy validation or status rules into each adapter.
 
-## 15. Thay kho trong bộ nhớ bằng repository
+## 15. Replacing the In-Memory Store with a Repository
 
-Ví dụ hiện tại mất dữ liệu khi process dừng. Khi cần persistence, giữ nguyên command và hợp đồng service nhưng thay cấu trúc lưu trữ bằng repository:
+The current example loses data when the process exits. When persistence is required, keep the commands and service contract intact while replacing the storage structure with a repository:
 
 ~~~java
 public interface ResourceRepository {
@@ -684,67 +684,67 @@ public interface ResourceRepository {
 }
 ~~~
 
-Service sẽ inject ResourceRepository thay vì tự sở hữu ConcurrentHashMap. Quy tắc validation, chuyển trạng thái và kiểm tra không xóa tài nguyên đang dùng vẫn ở service. Repository chịu trách nhiệm lưu/đọc dữ liệu.
+The service will inject ResourceRepository instead of owning a ConcurrentHashMap directly. Validation rules, status transitions, and checks preventing deletion of in-use resources remain in the service. The repository handles storing and reading data.
 
-Với database thật, các thao tác thay đổi trạng thái và xóa cần transaction để bảo đảm kiểm tra và cập nhật không bị race condition giữa nhiều request. Có thể thêm unique constraint cho mã, optimistic locking hoặc khóa phù hợp tùy mức độ đồng thời.
+With a real database, status-changing and deletion operations need transactions to ensure checks and updates do not suffer race conditions across concurrent requests. You can add a unique constraint on the ID, optimistic locking, or appropriate locking depending on concurrency levels.
 
-Không để command gọi trực tiếp JdbcTemplate hoặc JPA repository. Nếu làm vậy, quy tắc nghiệp vụ sẽ bị phân tán và khó bảo đảm nhất quán giữa các command.
+Do not let commands call JdbcTemplate or a JPA repository directly. Doing so scatters business rules and makes consistency hard to guarantee across commands.
 
-## 16. Mở rộng nhóm command
+## 16. Extending the Command Group
 
-Sau khi luồng cơ bản hoạt động, có thể bổ sung:
+Once the basic flow works, you can add:
 
-- **resource search:** tìm theo tên hoặc category.
-- **resource history:** xem lịch sử bàn giao và thu hồi.
-- **resource import:** nhập danh sách từ CSV.
-- **resource export:** xuất danh mục sang CSV hoặc JSON.
-- **resource stats:** thống kê số lượng theo trạng thái và category.
-- **resource assign --to:** ghi nhận người nhận tài nguyên.
+- **resource search:** search by name or category.
+- **resource history:** view assignment and release history.
+- **resource import:** import a list from CSV.
+- **resource export:** export the catalog to CSV or JSON.
+- **resource stats:** summarize counts by status and category.
+- **resource assign --to:** record the assignee of the resource.
 
-Khi thêm command, tiếp tục inject cùng ResourceCatalogService hoặc service chuyên trách được tách ra từ nghiệp vụ. Nếu command mới cần một quy tắc dùng chung, thêm method vào service thay vì lặp code.
+When adding commands, continue injecting the same ResourceCatalogService or dedicated services extracted from business logic. If a new command needs a shared rule, add a method to the service rather than duplicating code.
 
-Nếu nhóm lệnh lớn, có thể tách thành các class theo use case: write, query, lifecycle, import/export. Dùng cùng **@CommandGroup(prefix = "resource", name = "Quản lý tài nguyên")** để các command xuất hiện dưới cùng prefix và nhóm help.
+If the command group grows large, split classes by use case: write, query, lifecycle, import/export. Use the same **@CommandGroup(prefix = "resource", name = "Resource Management")** so commands appear under the same prefix and help group.
 
-## 17. Lỗi thường gặp
+## 17. Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Command không xuất hiện trong help | Class không nằm trong component scan hoặc annotation sai | Kiểm tra package và @CommandGroup |
-| Prefix resource không được thêm | Method command khai báo sai hoặc group prefix không có | Kiểm tra @CommandGroup(prefix = "resource") |
-| add tạo dữ liệu nhưng list không thấy | Mỗi command tự tạo một service hoặc một Map | Inject cùng ResourceCatalogService singleton |
-| Spring báo nhiều bean service | Khai báo nhiều @Service hoặc @Bean trùng loại | Giữ một bean catalog hoặc dùng qualifier có chủ đích |
-| Giá trị có dấu cách bị cắt | Không quote option value | Dùng --name="Laptop phòng họp" |
-| status không chuyển đổi | Giá trị không khớp enum | Dùng AVAILABLE, IN_USE hoặc RETIRED |
-| Không tìm thấy ID vừa tạo | ID bị gõ sai hoặc process đã khởi động lại | Xem lại ID; nhớ kho dữ liệu ví dụ chỉ ở bộ nhớ |
-| Có thể xóa tài nguyên đang dùng | Kiểm tra nằm trong command khác thay vì service | Đặt invariant trong delete của service |
-| Test phụ thuộc thứ tự | Dùng chung state giữa test | Tạo context/service mới hoặc reset fixture |
-| Output các command không đồng nhất | Mỗi command tự định dạng | Dùng ResourceOutput chung |
-| Dữ liệu mất khi thoát ứng dụng | Dùng ConcurrentHashMap trong bộ nhớ | Thay bằng repository/database |
+| Command does not appear in help | Class is outside component scan or annotation is wrong | Check package and @CommandGroup |
+| resource prefix is not added | Command method declared incorrectly or group prefix missing | Check @CommandGroup(prefix = "resource") |
+| add creates data but list does not see it | Each command creates its own service or Map | Inject the same singleton ResourceCatalogService |
+| Spring reports multiple service beans | Multiple @Service or @Bean of the same type declared | Keep one catalog bean or use explicit qualifiers |
+| Values with spaces are truncated | Option value is not quoted | Use --name="Meeting Room Laptop" |
+| status fails to convert | Value does not match enum | Use AVAILABLE, IN_USE, or RETIRED |
+| Newly created ID cannot be found | Typo in ID or process restarted | Verify ID; remember example storage is in memory only |
+| In-use resource can be deleted | Check placed in another command instead of the service | Put invariant inside service delete method |
+| Tests depend on execution order | State shared across tests | Create a fresh context/service or reset fixtures |
+| Output differs across commands | Each command formats independently | Use shared ResourceOutput |
+| Data lost on application exit | Using in-memory ConcurrentHashMap | Replace with a repository/database |
 
-## 18. Checklist hoàn thành
+## 18. Completion Checklist
 
-- [ ] Có domain model ResourceItem và ResourceStatus.
-- [ ] Có một ResourceCatalogService được Spring quản lý.
-- [ ] Service kiểm tra tên và category, sinh ID và quản lý trạng thái.
-- [ ] Có command add, list, show, assign, release, retire và delete.
-- [ ] Các command được nhóm dưới prefix resource.
-- [ ] Nhiều command class cùng inject ResourceCatalogService.
-- [ ] Không có Map hoặc danh mục riêng trong command class.
-- [ ] Quy tắc không xóa tài nguyên IN_USE nằm trong service.
-- [ ] Output được định dạng nhất quán.
-- [ ] Đã chạy thử luồng tạo, xem, bàn giao, thu hồi, thanh lý và xóa.
-- [ ] Đã kiểm thử service độc lập.
-- [ ] Đã kiểm thử xuyên command bằng ShellTestClient.
-- [ ] Đã hiểu dữ liệu ví dụ chỉ tồn tại trong vòng đời process.
-- [ ] Có kế hoạch thay kho trong bộ nhớ bằng repository nếu cần persistence.
+- [ ] Domain model includes ResourceItem and ResourceStatus.
+- [ ] A single Spring-managed ResourceCatalogService exists.
+- [ ] Service validates name and category, generates IDs, and manages status.
+- [ ] Commands add, list, show, assign, release, retire, and delete exist.
+- [ ] Commands are grouped under the resource prefix.
+- [ ] Multiple command classes inject the same ResourceCatalogService.
+- [ ] No separate Map or catalog exists inside command classes.
+- [ ] The rule forbidding deletion of IN_USE resources resides in the service.
+- [ ] Output is formatted consistently.
+- [ ] Tested the full flow: create, view, assign, release, retire, and delete.
+- [ ] Tested the service independently.
+- [ ] Tested across commands using ShellTestClient.
+- [ ] Understood that example data exists only for the lifetime of the process.
+- [ ] Planned how to replace the in-memory store with a repository if persistence is needed.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 4 — Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html) — annotation-based registration, Spring-managed command bean và CommandRegistry.
-- [Spring Shell 4 — Organizing Commands](https://docs.spring.io/spring-shell/reference/commands/organize.html) — nhóm command bằng thuộc tính group.
-- [Spring Shell 4 API — CommandGroup](https://docs.spring.io/spring-shell/reference/4.0-SNAPSHOT/api/org/springframework/shell/core/command/annotation/CommandGroup.html) — prefix và tên nhóm command.
-- [Spring Shell 4 API — Command](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Command.html) — khai báo command, alias, group và mô tả.
-- [Spring Shell 4 API — Option](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Option.html) — shortName, longName, required và defaultValue.
-- [Spring Shell 4 — Testing](https://docs.spring.io/spring-shell/reference/testing.html) — ShellTest, ShellTestClient và kiểm thử nhiều command trong cùng test context.
-- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) — thay đổi command annotation, command group và command registration từ v3 sang v4.
-- [Spring Framework — Bean Scopes](https://docs.spring.io/spring-framework/reference/core/beans/factory-scopes.html) — singleton scope mặc định và vòng đời bean được inject dùng chung trong application context.
+- [Spring Shell 4 — Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html) — annotation-based registration, Spring-managed command beans, and CommandRegistry.
+- [Spring Shell 4 — Organizing Commands](https://docs.spring.io/spring-shell/reference/commands/organize.html) — grouping commands with the group attribute.
+- [Spring Shell 4 API — CommandGroup](https://docs.spring.io/spring-shell/reference/4.0-SNAPSHOT/api/org/springframework/shell/core/command/annotation/CommandGroup.html) — command prefix and group name.
+- [Spring Shell 4 API — Command](https://docs.spring.io/spring-shell/reference/4.0-SNAPSHOT/api/org/springframework/shell/core/command/annotation/Command.html) — declaring commands, aliases, group, and description.
+- [Spring Shell 4 API — Option](https://docs.spring.io/spring-shell/reference/4.0-SNAPSHOT/api/org/springframework/shell/core/command/annotation/Option.html) — shortName, longName, required, and defaultValue.
+- [Spring Shell 4 — Testing](https://docs.spring.io/spring-shell/reference/testing.html) — ShellTest, ShellTestClient, and testing multiple commands in the same test context.
+- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) — changes to command annotations, command groups, and command registration from v3 to v4.
+- [Spring Framework — Bean Scopes](https://docs.spring.io/spring-framework/reference/core/beans/factory-scopes.html) — default singleton scope and lifecycle of shared injected beans in an application context.

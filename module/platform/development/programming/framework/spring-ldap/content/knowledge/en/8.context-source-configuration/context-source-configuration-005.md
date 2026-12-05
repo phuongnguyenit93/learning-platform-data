@@ -1,50 +1,50 @@
-# ContextSource proxy và lazy context trong Spring LDAP
+# ContextSource Proxy and Lazy Context in Spring LDAP
 
-Trong ứng dụng Spring LDAP, `ContextSource` là điểm truy cập để tạo các đối tượng JNDI `DirContext`. Từ một `DirContext`, client có thể tìm kiếm, đọc hoặc chỉnh sửa entry trên LDAP server. Khi ứng dụng lớn lên, ta thường muốn **bọc `ContextSource` bằng một proxy** để bổ sung hành vi như quan sát truy vấn, quản lý context trong giao dịch bù trừ hoặc tái sử dụng kết nối. Đồng thời, Spring Framework cho phép **khởi tạo bean theo yêu cầu** (lazy initialization) thay vì tạo ngay khi ứng dụng khởi động.
+In a Spring LDAP application, `ContextSource` is the entry point for obtaining JNDI `DirContext` objects. From a `DirContext`, a client can search, read, or modify entries on the LDAP server. As an application grows, we often want to **wrap `ContextSource` in a proxy** to add behavior such as query observation, context management in compensating transactions, or connection reuse. At the same time, Spring Framework allows **on-demand bean initialization** (lazy initialization) instead of creating beans eagerly at application startup.
 
-Hai ý này liên quan nhưng **không đồng nhất**: một proxy của `ContextSource` có thể thay đổi cách lấy và đóng `DirContext` mà không trì hoãn khởi tạo bean; ngược lại, `@Lazy` có thể trì hoãn tạo bean mà không bảo đảm trì hoãn kết nối TCP hay cung cấp pooling. Hiểu rõ sự khác biệt giúp cấu hình Spring LDAP an toàn, tránh rò rỉ context và dễ kiểm tra lỗi kết nối.
+These two ideas are related but **not identical**: a `ContextSource` proxy can alter how `DirContext` instances are acquired and closed without delaying bean creation; conversely, `@Lazy` can delay bean creation without guaranteeing delayed TCP connections or providing pooling. Understanding the distinction helps you configure Spring LDAP safely, avoid context leaks, and easily test connection failures.
 
-Sau bài học trong chương **Cấu hình ContextSource**, bạn có thể:
+After this lesson in the **ContextSource Configuration** chapter, you will be able to:
 
-- Giải thích trách nhiệm của `ContextSource`, `DirContext`, `LdapTemplate` và proxy/decorator.
-- Phân biệt **lazy bean**, **lazy dependency proxy** và **thời điểm mở context/kết nối LDAP**.
-- Nhận diện các trường hợp dùng `TransactionAwareContextSourceProxy`, `SingleContextSource`, pooling và observation.
-- Sử dụng `@Lazy` đúng chỗ, nêu rõ điều kiện phát hiện lỗi bị dời sang lần truy cập đầu.
-- Kiểm thử số lần lấy/đóng context và hành vi khi LDAP server không sẵn sàng.
-- Lựa chọn cơ chế phù hợp với TLS, xác thực, quyền truy cập và tải thực tế.
+- Explain the responsibilities of `ContextSource`, `DirContext`, `LdapTemplate`, and proxies/decorators.
+- Distinguish **lazy beans**, **lazy dependency proxies**, and **when LDAP contexts/connections are actually opened**.
+- Identify use cases for `TransactionAwareContextSourceProxy`, `SingleContextSource`, pooling, and observation.
+- Use `@Lazy` appropriately, clearly stating the conditions under which error detection shifts to the first access.
+- Test context acquisition/closing counts and behavior when the LDAP server is unavailable.
+- Choose mechanisms suited to TLS, authentication, access permissions, and real workloads.
 
-## 1. Từ `ContextSource` tới một thao tác LDAP
+## 1. From `ContextSource` to an LDAP operation
 
-`ContextSource` là interface của Spring LDAP chịu trách nhiệm **cấu hình và cung cấp `DirContext`**. Ba phương thức chính:
+`ContextSource` is the Spring LDAP interface responsible for **configuring and providing `DirContext`** instances. Its three main methods:
 
-| Phương thức | Ý nghĩa thường dùng |
+| Method | Typical purpose |
 | --- | --- |
-| `getReadOnlyContext()` | Lấy context dành cho thao tác đọc |
-| `getReadWriteContext()` | Lấy context dành cho thao tác có thể ghi |
-| `getContext(principal, credentials)` | Lấy context xác thực bằng danh tính/mật khẩu cụ thể, thường phục vụ kiểm tra credential |
+| `getReadOnlyContext()` | Acquire a context intended for read operations |
+| `getReadWriteContext()` | Acquire a context for potentially write operations |
+| `getContext(principal, credentials)` | Acquire a context authenticated with a specific identity/password, commonly used for credential checks |
 
-Tên “read-only” mô tả mục đích API, **không phải cơ chế bảo mật tự động**. Quyền được đọc hoặc sửa entry vẫn do cách xác thực và ACL của LDAP server quyết định. Mặc định, một số triển khai `ContextSource` dùng cùng tài khoản được cấu hình cho context đọc và ghi, trừ khi có cấu hình riêng.
+The name “read-only” describes the API's intent, **not an automatic security mechanism**. Permission to read or modify entries is still determined by authentication and LDAP server ACLs. By default, some `ContextSource` implementations use the same configured account for both read and write contexts unless configured otherwise.
 
-`LdapContextSource` là triển khai cấu hình thường gặp; nó giữ các thông số như URL, base DN, bind DN, password và môi trường JNDI để tạo context. `LdapTemplate` là lớp phía trên, sử dụng `ContextSource` để lấy context, gọi LDAP và đóng tài nguyên khi thao tác kết thúc.
+`LdapContextSource` is the common configuration implementation; it holds parameters such as URL, base DN, bind DN, password, and JNDI environment to create contexts. `LdapTemplate` is the higher-level class that uses `ContextSource` to acquire a context, invoke LDAP, and close resources when the operation completes.
 
 ```text
-EmployeeDirectory / ứng dụng
+EmployeeDirectory / application
              │
              ▼
        LdapTemplate
-             │ gọi ContextSource.getReadOnlyContext()
+             │ calls ContextSource.getReadOnlyContext()
              ▼
        ContextSource
-             │ cấp DirContext
+             │ provides DirContext
              ▼
           DirContext ── LDAP server
              │
-             └── close() khi thao tác kết thúc
+             └── close() when operation ends
 ```
 
-Với nhiều thao tác thông thường, `LdapTemplate` thực hiện phần “plumbing”: lấy context, chạy lệnh, xử lý `NamingEnumeration` khi tìm kiếm, chuyển đổi lỗi JNDI và đóng context. Vì vậy, code nghiệp vụ thường không cần tạo `InitialDirContext` hay tự gọi `close()`. Vòng đời này có thể được điều chỉnh bởi những proxy chuyên dụng.
+For many typical operations, `LdapTemplate` handles the “plumbing”: acquiring the context, executing the command, processing `NamingEnumeration` during searches, translating JNDI errors, and closing the context. As a result, business code usually does not need to create `InitialDirContext` or call `close()` manually. This lifecycle can be adjusted by specialized proxies.
 
-Ví dụ sử dụng `LdapTemplate` với `ContextSource.base = "dc=example,dc=org"`:
+Example using `LdapTemplate` with `ContextSource.base = "dc=example,dc=org"`:
 
 ```java
 import java.util.List;
@@ -70,20 +70,20 @@ public final class PeopleReader {
 }
 ```
 
-Trong đoạn code, `ou=people` là **search base tương đối** với base của `ContextSource`; query builder xử lý escaping giá trị `uid`. Đối tượng `LdapTemplate` có thể sống xuyên suốt ứng dụng, nhưng điều đó **không có nghĩa** một `DirContext` luôn được dùng chung suốt thời gian chạy.
+In this code, `ou=people` is a **search base relative** to the `ContextSource` base; the query builder handles escaping the `uid` value. The `LdapTemplate` instance may live for the lifetime of the application, but that **does not mean** a single `DirContext` is shared across the entire runtime.
 
-## 2. ContextSource proxy là gì?
+## 2. What is a ContextSource proxy?
 
-Một **proxy/decorator của `ContextSource`** cũng thực hiện interface `ContextSource`, nhận một `ContextSource` đích (target), rồi chuyển tiếp hoặc thay đổi cách xử lý lời gọi:
+A **`ContextSource` proxy/decorator** also implements the `ContextSource` interface, wraps a target `ContextSource`, and forwards or modifies how calls are handled:
 
 ```text
 LdapTemplate
     │
     ▼
 ContextSource proxy
-    │     ├── quan sát / ghi metric
-    │     ├── quản lý context theo giao dịch
-    │     └── chính sách cấp và trả context
+    │     ├── observe / record metrics
+    │     ├── manage context per transaction
+    │     └── context issuance and return policy
     ▼
 LdapContextSource (target)
     │
@@ -91,48 +91,48 @@ LdapContextSource (target)
 JNDI DirContext → LDAP server
 ```
 
-Ý tưởng là **giữ nguyên giao diện** cho client. `LdapTemplate` vẫn gọi `getReadOnlyContext()` hoặc `getReadWriteContext()`; proxy có thể bọc context được trả về, theo dõi thời gian thao tác hoặc điều chỉnh vòng đời đóng.
+The idea is to **keep the same interface** for clients. `LdapTemplate` still calls `getReadOnlyContext()` or `getReadWriteContext()`; the proxy can wrap the returned context, track operation timing, or alter close lifecycle behavior.
 
-Proxy có thể ở hai mức khác nhau:
+Proxying can occur at two different levels:
 
-1. **Proxy `ContextSource`:** intercept việc yêu cầu context và quyết định trả về object nào.
-2. **Proxy `DirContext`:** intercept các phương thức như `search`, `modifyAttributes` hoặc `close` của context mà client đang dùng.
+1. **`ContextSource` proxy:** intercepts context acquisition requests and decides which object to return.
+2. **`DirContext` proxy:** intercepts methods such as `search`, `modifyAttributes`, or `close` on the context the client is using.
 
-Một implementation có thể kết hợp cả hai: proxy nguồn trả về proxy context. **Không được giả định** mọi proxy đều có cùng khả năng; hành vi phải đọc theo API/tài liệu của wrapper cụ thể.
+An implementation may combine both: the source proxy returns a proxied context. **Never assume** all proxies share the same capabilities; behavior must be checked against the specific wrapper's API/documentation.
 
-### Một số wrapper có thật trong hệ sinh thái Spring LDAP
+### Real wrappers in the Spring LDAP ecosystem
 
-| Thành phần | Mục đích | Không nên nhầm với |
+| Component | Purpose | Do not confuse with |
 | --- | --- | --- |
-| `TransactionAwareContextSourceProxy` | Đưa `DirContext` vào cơ chế giao dịch bù trừ do Spring LDAP quản lý | Lazy bean hay giao dịch LDAP atomic phía server |
-| `SingleContextSource` | Giữ **cùng một context** cho một nhóm thao tác, ví dụ một lượt xử lý phân trang | Pool toàn ứng dụng hoặc singleton `DirContext` dùng chung các thread |
-| `PoolingContextSource` / biến thể pool được hỗ trợ theo phiên bản | Quản lý nhóm context/kết nối để tái sử dụng có kiểm soát | `@Lazy`, vốn chỉ liên quan đến khởi tạo bean |
-| `ObservationContextSource` (ở phiên bản hỗ trợ) | Bọc context để ghi thời gian và trace của thao tác LDAP | Cơ chế retry hoặc cache kết quả |
-| `@Lazy` của Spring Framework | Trì hoãn giải quyết/khởi tạo dependency ở tầng IoC | Một lớp `ContextSource` proxy chuyên dụng của Spring LDAP |
+| `TransactionAwareContextSourceProxy` | Enlists `DirContext` into Spring LDAP's compensating transaction mechanism | Lazy beans or atomic server-side LDAP transactions |
+| `SingleContextSource` | Keeps **the same context** across a group of operations, e.g., a paged traversal | Application-wide pool or singleton `DirContext` shared across threads |
+| `PoolingContextSource` / version-supported pool variants | Manages a pool of contexts/connections for controlled reuse | `@Lazy`, which only relates to bean instantiation |
+| `ObservationContextSource` (in supported versions) | Wraps contexts to record timings and traces for LDAP operations | Retry mechanisms or result caching |
+| Spring Framework's `@Lazy` | Delays dependency resolution/instantiation at the IoC layer | A specialized Spring LDAP `ContextSource` proxy class |
 
-Các wrapper và API cụ thể có thể khác theo **phiên bản Spring LDAP và Spring Framework**. Hãy đối chiếu dependencies của ứng dụng với tài liệu đúng phiên bản trước khi cấu hình.
+Specific wrappers and APIs may differ across **Spring LDAP and Spring Framework versions**. Cross-check your application's dependencies against documentation for the exact version before configuring.
 
-## 3. Ba kiểu “lazy” rất dễ bị nhầm
+## 3. Three meanings of “lazy” that are easily confused
 
-Từ “lazy context” thường được dùng không chặt chẽ. Khi thảo luận thiết kế, nên chỉ rõ **điều gì được trì hoãn**:
+The phrase “lazy context” is often used loosely. When discussing design, specify **what is being deferred**:
 
-| Khía cạnh | Điều xảy ra | Cách kiểm soát |
+| Aspect | What happens | How it is controlled |
 | --- | --- | --- |
-| **Lazy bean** | Spring container tạo một bean khi được yêu cầu thay vì tạo ngay lúc startup | `@Lazy` trên bean/class hoặc cấu hình lazy initialization |
-| **Lazy dependency resolution** | Một collaborator nhận proxy; target dependency được resolve ở lần sử dụng đầu | `@Lazy` tại injection point, hoặc `ObjectProvider` |
-| **Acquisition của DirContext** | Code chỉ yêu cầu context khi bắt đầu thao tác LDAP cần nó | Cách `LdapTemplate` và `ContextSource` hoạt động |
-| **Kết nối mạng thực tế** | TCP/TLS/bind được thực hiện ở thời điểm do provider, cấu hình, pool và đường gọi quyết định | Quan sát JNDI provider, network, pool và thời điểm thao tác |
+| **Lazy bean** | Spring container creates a bean on demand instead of eagerly at startup | `@Lazy` on bean/class or lazy initialization config |
+| **Lazy dependency resolution** | A collaborator receives a proxy; the target dependency is resolved on first use | `@Lazy` at injection point, or `ObjectProvider` |
+| **DirContext acquisition** | Code only requests a context when starting an LDAP operation that needs it | How `LdapTemplate` and `ContextSource` work |
+| **Actual network connection** | TCP/TLS/bind occurs at a time determined by provider, config, pool, and call path | Observing JNDI provider, network, pool, and operation timing |
 
-Hai điểm cần nhớ:
+Two points to remember:
 
-- **Tạo bean `LdapContextSource` không đồng nghĩa kết nối LDAP đã thành công.** Một số lỗi URL/cấu hình có thể phát hiện sớm, trong khi lỗi DNS, TLS, bind hoặc kết nối có thể chỉ xuất hiện khi lấy context hay thực hiện thao tác. Thời điểm phụ thuộc phiên bản/provider/cấu hình.
-- **Đánh dấu `@Lazy` không đảm bảo “không có socket nào mở khi startup”** nếu bean khác, health check, bước initialization hoặc background task vẫn chủ động dùng LDAP.
+- **Creating the `LdapContextSource` bean does not mean the LDAP connection succeeded.** Some URL/configuration errors may be detected early, whereas DNS, TLS, bind, or connection errors may only appear when acquiring a context or executing an operation. Exact timing depends on version/provider/configuration.
+- **Annotating with `@Lazy` does not guarantee “no sockets open at startup”** if another bean, health check, initialization step, or background task still actively uses LDAP.
 
-Khi hệ thống có yêu cầu *fail fast* (không được nhận traffic nếu LDAP không hoạt động), trì hoãn quá nhiều có thể dời sự cố đến request đầu tiên. Ngược lại, nếu LDAP chỉ phục vụ tính năng tùy chọn, lazy initialization có thể giúp phần ứng dụng không phụ thuộc LDAP khởi động độc lập hơn. Lựa chọn dựa trên yêu cầu sẵn sàng của hệ thống.
+When a system has a *fail-fast* requirement (must not accept traffic if LDAP is down), deferring too much can push the failure to the first request. Conversely, if LDAP only serves an optional feature, lazy initialization can let parts of the application that do not depend on LDAP start more independently. Choose based on the system's availability requirements.
 
-## 4. Dùng `@Lazy` để trì hoãn resolve bean
+## 4. Using `@Lazy` to defer bean resolution
 
-Ví dụ một ứng dụng Spring có `LdapTemplate` đã được cấu hình bằng `ContextSource` (qua Spring Boot auto-configuration hoặc cấu hình Java riêng). Một service chỉ dùng LDAP khi người dùng thực sự mở tính năng danh bạ:
+Suppose a Spring application has `LdapTemplate` configured with a `ContextSource` (via Spring Boot auto-configuration or custom Java config). A service only uses LDAP when a user actually opens the directory feature:
 
 ```java
 import java.util.List;
@@ -161,11 +161,11 @@ public class OptionalDirectoryFeature {
 }
 ```
 
-`@Lazy` trên tham số constructor cho phép Spring tiêm một **lazy-resolution proxy**. Service có thể được tạo mà chưa cần resolve dependency này tại điểm injection; việc dùng `ldapTemplate.search(...)` sẽ buộc proxy lấy target khi cần.
+`@Lazy` on the constructor parameter lets Spring inject a **lazy-resolution proxy**. The service can be instantiated without resolving this dependency at the injection point; calling `ldapTemplate.search(...)` forces the proxy to retrieve the target when needed.
 
-**Lưu ý quan trọng:** nếu `LdapTemplate` đã được Spring tạo sẵn theo chính sách singleton eager hoặc do bean khác sử dụng lúc startup, lazy-resolution proxy trong service **không quay ngược thời gian để hủy việc tạo bean đó**. Nó chỉ làm lazy việc resolve tại injection point này.
+**Important note:** if `LdapTemplate` was already created eagerly as a singleton by Spring or triggered by another bean at startup, the lazy-resolution proxy in this service **cannot turn back time to undo that bean's creation**. It only makes resolution lazy at this specific injection point.
 
-Nếu ứng dụng tự khai báo bean `LdapTemplate`, có thể đánh dấu bean đó là lazy:
+If the application declares its own `LdapTemplate` bean, you can mark that bean itself as lazy:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -184,11 +184,11 @@ public class DirectoryTemplateConfiguration {
 }
 ```
 
-Đoạn này phù hợp khi bạn **quản lý bean template riêng**. Nếu Boot đã tạo `LdapTemplate`, tránh vô tình tạo thêm nhiều bean cùng kiểu gây lỗi dependency ambiguity; dùng cấu hình nhất quán và `@Qualifier` khi có nhiều template. Theo quy tắc của Spring, **một bean lazy vẫn có thể được tạo lúc startup nếu singleton eager khác yêu cầu nó trực tiếp**, nên cần xem toàn bộ dependency graph.
+This snippet applies when you **manage the template bean yourself**. If Boot already creates an `LdapTemplate`, avoid accidentally creating multiple beans of the same type and causing dependency ambiguity errors; use consistent configuration and `@Qualifier` when multiple templates exist. Under Spring rules, **a lazy bean will still be created at startup if another eager singleton directly depends on it**, so inspect the entire dependency graph.
 
-### Dùng `ObjectProvider` khi cần quyết định bằng code
+### Using `ObjectProvider` when programmatic control is needed
 
-`ObjectProvider<T>` của Spring cho phép trì hoãn thao tác **lấy dependency** đến khi logic chủ động gọi `getObject()`:
+Spring's `ObjectProvider<T>` lets you defer **retrieving the dependency** until logic explicitly calls `getObject()`:
 
 ```java
 import org.springframework.beans.factory.ObjectProvider;
@@ -204,65 +204,65 @@ public class DirectoryAvailabilityProbe {
     }
 
     public boolean canReadRoot() {
-        // Ở đây mới chủ động yêu cầu bean thông qua provider.
+        // Only here do we explicitly request the bean via the provider.
         LdapTemplate template = templateProvider.getObject();
         return template.lookup("") != null;
     }
 }
 ```
 
-Đây là ví dụ đơn giản về **thời điểm resolve dependency**, không phải một health check production hoàn chỉnh. `lookup("")` chỉ hữu ích nếu base context tồn tại và tài khoản có quyền đọc. Chỉ cần một bean khác dùng target trước đó thì target có thể đã được tạo từ trước. `getObject()` cũng không tự bảo đảm an toàn trước timeout hoặc lỗi LDAP.
+This is a simple example of **dependency resolution timing**, not a complete production health check. `lookup("")` is only useful if the base context exists and the account has read permission. If any other bean used the target earlier, the target may already have been created beforehand. `getObject()` also does not automatically protect against timeouts or LDAP errors.
 
-## 5. Phân biệt Spring lazy proxy với `ContextSource` proxy
+## 5. Distinguishing Spring lazy proxies from `ContextSource` proxies
 
-Hai luồng thực thi khác nhau:
+The two execution flows differ:
 
 ```text
-Trường hợp A — @Lazy tại injection point
+Case A — @Lazy at injection point
 
-Service ── lazy Spring bean proxy ── (lần gọi đầu) ── LdapTemplate
-                                                   │
-                                                   ▼
-                                             ContextSource
-                                                   │
-                                                   ▼
-                                                DirContext
+Service ── lazy Spring bean proxy ── (first call) ── LdapTemplate
+                                                           │
+                                                           ▼
+                                                     ContextSource
+                                                           │
+                                                           ▼
+                                                        DirContext
 
-Trường hợp B — ContextSource wrapper
+Case B — ContextSource wrapper
 
 Service ── LdapTemplate ── ContextSource proxy ── target ContextSource
                                 │
                                 ▼
-                       DirContext (có thể là proxy)
+                       DirContext (may be a proxy)
                                 │
                                 ▼
                              LDAP server
 ```
 
-Ở **A**, câu hỏi chính là “Spring đã khởi tạo/resolve collaborator chưa?”. Ở **B**, câu hỏi chính là “lấy context nào, có bọc context hay giữ nó không, khi đóng thì tác động tới context thật như thế nào?”.
+In **A**, the main question is “has Spring instantiated/resolved the collaborator yet?”. In **B**, the main question is “which context is acquired, is it wrapped or held, and what happens to the real context when closed?”.
 
-Hai cơ chế có thể dùng cùng nhau nhưng không bắt buộc đi đôi. Việc thêm `@Lazy` không làm `LdapTemplate` tự nhiên có transactional context hay connection pool, và việc dùng `TransactionAwareContextSourceProxy` không khiến mọi bean trong ứng dụng khởi tạo theo yêu cầu.
+Both mechanisms can be used together, but they do not have to go hand in hand. Adding `@Lazy` does not automatically give `LdapTemplate` transactional contexts or a connection pool, and using `TransactionAwareContextSourceProxy` does not make every bean in the application initialize on demand.
 
-## 6. Ví dụ `TransactionAwareContextSourceProxy`
+## 6. Example of `TransactionAwareContextSourceProxy`
 
-Spring LDAP có cơ chế **compensating transaction** trong những phiên bản/module hỗ trợ. Cơ chế này có thể ghi nhận thao tác chỉnh sửa LDAP và thực hiện thao tác bù để cố khôi phục trạng thái khi rollback.
+Spring LDAP provides a **compensating transaction** mechanism in supporting versions/modules. This mechanism can record LDAP modification operations and execute compensating operations to attempt restoring state on rollback.
 
-`TransactionAwareContextSourceProxy` bọc target `ContextSource` để các `DirContext` mà `LdapTemplate` nhận được nhận biết ngữ cảnh transaction. Nó phối hợp với `ContextSourceTransactionManager`, chứ **không tự tạo giao dịch** chỉ bằng việc bọc source.
+`TransactionAwareContextSourceProxy` wraps the target `ContextSource` so that `DirContext` instances obtained by `LdapTemplate` are aware of the transaction context. It works alongside `ContextSourceTransactionManager`, rather than **creating a transaction on its own** merely by wrapping the source.
 
-Một sơ đồ cấu hình:
+A configuration diagram:
 
 ```text
 ContextSourceTransactionManager ────────┐
-     dùng target ContextSource          │
+     uses target ContextSource          │
                                         ▼
                                   LdapContextSource
                                         ▲
-                                        │ target của proxy
+                                        │ proxy's target
 LdapTemplate ── TransactionAwareContextSourceProxy
-                   (bọc DirContext khi sử dụng)
+                   (wraps DirContext when used)
 ```
 
-Ví dụ wiring rút gọn, với bean raw source đã được cấu hình ở nơi khác:
+Abbreviated wiring example, assuming the raw source bean is configured elsewhere:
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -288,19 +288,19 @@ public class LdapTransactionProxyConfiguration {
 }
 ```
 
-**Về tính hoàn chỉnh:** ví dụ này chỉ minh họa **wiring của proxy và template**. Muốn dùng transaction thật trong ứng dụng phải cấu hình `ContextSourceTransactionManager` với **target context source** (không phải proxy), cấu hình transaction boundary/annotation và bảo đảm phiên bản thư viện cung cấp hỗ trợ này. Nếu đã có template/source do Boot tạo, cần quản lý bean name/qualifier để tránh nhập nhằng.
+**Regarding completeness:** this example only illustrates **wiring the proxy and template**. To use real transactions in an application, you must configure `ContextSourceTransactionManager` with the **target context source** (not the proxy), configure transaction boundaries/annotations, and verify your library version provides this support. If Boot already creates a template/source, manage bean names/qualifiers to avoid ambiguity.
 
-> Transaction bù trừ của Spring LDAP **không phải giao dịch ACID atomic được LDAP server bảo đảm**. Nếu mất kết nối giữa lúc rollback, một phần thao tác có thể không được hoàn tác. Không dùng proxy này như lời bảo đảm cho cập nhật dữ liệu nhạy cảm hoặc các thao tác cần atomicity liên hệ nhiều hệ thống.
+> Spring LDAP's compensating transactions are **not ACID atomic transactions guaranteed by the LDAP server**. If the connection drops during rollback, part of the operations may remain un-reverted. Do not rely on this proxy as a guarantee for sensitive data updates or operations requiring cross-system atomicity.
 
-Các trường hợp dùng transaction proxy thường liên quan đến chuỗi thao tác ghi có chính sách bù trừ; nó không cần thiết cho truy vấn đọc `lookup` đơn giản và cũng không phải giải pháp cải thiện latency do kết nối LDAP chậm.
+Use cases for the transaction proxy typically involve sequences of write operations with a compensating policy; it is unnecessary for simple `lookup` read queries and is not a solution for latency caused by slow LDAP connections.
 
-## 7. `SingleContextSource`: giữ cùng context trong một nhóm thao tác
+## 7. `SingleContextSource`: keeping the same context across a group of operations
 
-Theo mặc định, nhiều lần gọi độc lập vào `LdapTemplate` có thể lấy những `DirContext` khác nhau. Một số tác vụ đặc biệt, ví dụ **paged results** theo yêu cầu của LDAP server, cần giữ cùng kết nối/context giữa các bước xử lý cookie.
+By default, multiple independent calls to `LdapTemplate` may acquire different `DirContext` instances. Certain specialized tasks, such as **paged results** required by an LDAP server, need to keep the same connection/context across cookie-processing steps.
 
-Spring LDAP cung cấp `SingleContextSource` như một decorator: trong phạm vi một callback, nó có thể làm cho những thao tác `LdapOperations` sử dụng **cùng một context**. Wrapper context có thể **bỏ qua các lời gọi `close()` tạm thời** để context gốc còn dùng được, rồi đóng khi callback kết thúc.
+Spring LDAP provides `SingleContextSource` as a decorator: within the scope of a callback, it can make `LdapOperations` actions use **the same context**. The context wrapper can **suppress intermediate `close()` calls** so the underlying context remains usable, then close it when the callback completes.
 
-Ví dụ độc lập, mục đích cho thấy cách gom thao tác:
+Standalone example illustrating how operations are grouped:
 
 ```java
 import java.util.List;
@@ -333,32 +333,32 @@ public final class RelatedLookups {
 }
 ```
 
-Đoạn code trên giả định `ContextSource.base = "dc=example,dc=org"` và các entry có `cn`. Đây là ví dụ về **chung một context**; trong truy vấn tên đơn giản, thực tế không nhất thiết cần `SingleContextSource`. Hãy dùng nó khi có lý do kỹ thuật rõ ràng, chẳng hạn workflow phải chia nhiều bước phụ thuộc trạng thái kết nối.
+The code above assumes `ContextSource.base = "dc=example,dc=org"` and that the entries have `cn`. This is an example of **sharing a single context**; for simple name lookups in practice, `SingleContextSource` is not necessarily needed. Use it when there is a clear technical reason, such as a workflow split into multiple steps that depend on connection state.
 
-**Không giữ một `DirContext` sống vĩnh viễn như singleton application** và chia sẻ bừa bãi giữa các request/thread. `DirContext` là tài nguyên có trạng thái và vòng đời; cách dùng đó dễ gây vấn đề đồng thời, hết hạn kết nối và khó khôi phục khi LDAP server đóng session. `SingleContextSource.doWithSingleContext(...)` có phạm vi sử dụng/cleanup hữu hạn, khác với việc dùng một context toàn cục.
+**Never keep a `DirContext` alive permanently as an application singleton** and share it indiscriminately across requests/threads. `DirContext` is a stateful resource with a lifecycle; doing so easily causes concurrency issues, expired connections, and difficulty recovering when the LDAP server closes the session. `SingleContextSource.doWithSingleContext(...)` has a bounded usage/cleanup scope, unlike using a global context.
 
-## 8. Pooling và observation cũng là wrapper, nhưng không phải “lazy”
+## 8. Pooling and observation are also wrappers, not “lazy”
 
-**Pooling:** một `PoolingContextSource` hoặc biến thể được phiên bản Spring LDAP hỗ trợ có thể quản lý tập context để giảm chi phí tạo lại kết nối. Khi ứng dụng “đóng” context đã mượn, wrapper có thể **trả tài nguyên về pool**, thay vì đóng kết nối mạng ngay lập tức. Vì vậy, không thể suy ra rằng cứ gọi `close()` là TCP socket bị ngắt.
+**Pooling:** a `PoolingContextSource` or a variant supported by your Spring LDAP version can manage a set of contexts to reduce connection creation overhead. When the application “closes” a borrowed context, the wrapper may **return the resource to the pool** instead of immediately closing the network connection. Hence, calling `close()` does not imply the TCP socket was disconnected.
 
-Pooling cần chính sách về kích thước pool, validation, thời gian chờ, hủy kết nối hỏng và xoay vòng credential. Với Java/JNDI native pooling, cần chú ý giới hạn về kiểm tra kết nối và tương tác với TLS; không tự động bật pooling chỉ vì muốn “lazy connection”. Không dùng pool chia sẻ sai danh tính khi mỗi request bind bằng credential khác nhau.
+Pooling requires policies for pool size, validation, timeouts, evicting broken connections, and credential rotation. With Java/JNDI native pooling, watch out for limitations around connection validation and TLS interactions; never turn on pooling just because you want “lazy connections”. Never use a pool to share the wrong identity when each request binds with different credentials.
 
-**Observation:** ở các phiên bản hỗ trợ `ObservationContextSource`, context được bọc để ghi thời gian và trace của các thao tác directory. Wrapper giúp quan sát latency, lỗi và những vị trí gọi LDAP chậm. Đây là công cụ đo đạc; nó không tự thực hiện retry, caching, hay trì hoãn tạo bean.
+**Observation:** in versions supporting `ObservationContextSource`, the context is wrapped to record timings and traces for directory operations. The wrapper helps observe latency, errors, and slow LDAP call sites. It is a measurement tool; it does not perform retries, caching, or deferred bean creation.
 
-| Nhu cầu | Cơ chế phù hợp để xem xét | Điều phải kiểm chứng |
+| Need | Suitable mechanism to consider | What must be verified |
 | --- | --- | --- |
-| Chỉ tạo bean khi tính năng được sử dụng | `@Lazy`, `ObjectProvider` | Dependency graph, startup behavior |
-| Nhiều thao tác phải giữ cùng context | `SingleContextSource` trong một callback | Cleanup, session scope, hành vi provider |
-| Nhóm ghi cần quản lý rollback bù trừ | Transaction-aware proxy + manager | Ràng buộc rollback và failure modes |
-| Giảm chi phí cấp phát kết nối lặp lại | Pooling chuyên dụng | Pool validation, TLS, credentials, timeout |
-| Muốn trace/metric thao tác LDAP | Observation wrapper nếu có hỗ trợ | Phiên bản, dữ liệu nhạy cảm trong metric |
-| Yêu cầu truy vấn nhanh hơn | Index, filter, base/scope và đo đạc | Hiệu năng máy chủ, không tự suy ra từ proxy |
+| Instantiate beans only when a feature is used | `@Lazy`, `ObjectProvider` | Dependency graph, startup behavior |
+| Multiple operations must keep the same context | `SingleContextSource` inside a callback | Cleanup, session scope, provider behavior |
+| Group of writes needs compensating rollback management | Transaction-aware proxy + manager | Rollback constraints and failure modes |
+| Reduce repeated connection allocation cost | Dedicated pooling | Pool validation, TLS, credentials, timeouts |
+| Want traces/metrics for LDAP operations | Observation wrapper if supported | Version, sensitive data in metrics |
+| Require faster queries | Indexes, filters, base/scope, and benchmarking | Server performance; not inferred from a proxy |
 
-Trong một hệ thống thực tế, nhiều wrapper có thể được phối hợp. **Thứ tự bọc** ảnh hưởng context nào được đưa vào template, manager hoặc pool; cần áp dụng hướng dẫn của từng thành phần và test lifecycle sau khi cấu hình. Đừng tự suy ra mọi thứ tự proxy đều tương đương.
+In a real system, multiple wrappers may be combined. **Wrapping order** affects which context gets passed to the template, manager, or pool; follow each component's documentation and test the lifecycle after configuring. Never assume every proxy ordering is equivalent.
 
-## 9. Kết nối an toàn và thời điểm phát hiện lỗi
+## 9. Secure connections and when errors are detected
 
-Với Spring Boot, cấu hình cơ bản có thể đưa các giá trị môi trường vào `application.yml`:
+With Spring Boot, basic configuration can pass environment values into `application.yml`:
 
 ```yaml
 spring:
@@ -369,40 +369,40 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ```
 
-Những giá trị trên là ví dụ; không ghi mật khẩu thật vào file. Dùng LDAPS hoặc StartTLS được cấu hình với chứng chỉ tin cậy và xác minh hostname phù hợp. Bean lazy hay proxy **không làm thay đổi yêu cầu bảo mật**:
+The values above are examples; never put real passwords in files. Use LDAPS or StartTLS configured with trusted certificates and proper hostname verification. Lazy beans or proxies **do not change security requirements**:
 
-- **ACL phía LDAP server** vẫn quyết định tài khoản bind được làm gì.
-- **TLS** cần được bật/kiểm chứng; trì hoãn tạo context không giải quyết cấu hình chứng chỉ sai.
-- **Timeout** của kết nối và đọc dữ liệu cần được thiết lập theo JNDI provider/thư viện đang dùng; một proxy lazy không tạo timeout tự động.
-- **Không ghi log credential hoặc toàn bộ DN/filter nhạy cảm** khi bật tracing/observability.
-- **Health/readiness:** nếu directory là dependency bắt buộc, nên có cách kiểm tra kết nối bằng bind/read hợp lệ trước khi service nhận traffic; nếu directory tùy chọn, phản hồi lỗi truy cập feature rõ ràng khi context được tạo muộn.
+- **LDAP server ACLs** still determine what the bind account can do.
+- **TLS** must be enabled/verified; deferring context creation does not fix an invalid certificate configuration.
+- **Timeouts** for connecting and reading data must be set per the JNDI provider/library in use; a lazy proxy does not create timeouts automatically.
+- **Do not log credentials or full sensitive DNs/filters** when enabling tracing/observability.
+- **Health/readiness:** if the directory is a mandatory dependency, provide a way to verify connectivity with a valid bind/read before the service accepts traffic; if optional, return a clear feature-access error when the context is created lazily.
 
-Phân biệt lỗi theo thời điểm:
+Distinguishing errors by phase:
 
-| Thời điểm | Ví dụ lỗi | Cách hiểu |
+| Phase | Example error | How to interpret |
 | --- | --- | --- |
-| Tạo bean/đọc properties | Sai kiểu cấu hình, thiếu bean, URL không hợp lệ | Lỗi cấu hình Spring |
-| Lần đầu gọi proxy lazy | Dependency đích không tạo được | Lỗi bị hoãn tới lúc sử dụng |
-| Lấy `DirContext` / bind | TLS handshake, sai credential, không tới server | Lỗi xác thực hoặc kết nối LDAP |
-| Thực hiện search/modify | ACL, schema, timeout, referral, server limit | Lỗi truy vấn hoặc dữ liệu |
-| Trả context về pool/cleanup | Context lỗi, pool bị đóng, tài nguyên hết hạn | Lỗi vòng đời tài nguyên |
+| Bean creation / reading properties | Type mismatch in config, missing bean, invalid URL | Spring configuration error |
+| First call on lazy proxy | Target dependency cannot be constructed | Error deferred until first use |
+| Acquiring `DirContext` / bind | TLS handshake, wrong credentials, server unreachable | LDAP authentication or connection error |
+| Executing search/modify | ACL, schema, timeout, referral, server limit | Query or data error |
+| Returning context to pool/cleanup | Broken context, closed pool, expired resource | Resource lifecycle error |
 
-Không bắt mọi exception rồi trả “không tìm thấy người dùng”: một lỗi LDAP chưa hoàn tất không chứng minh entry không tồn tại. Tầng tích hợp cần phản ánh sự cố tới ứng dụng với chính sách retry, fallback hoặc báo lỗi tương ứng.
+Do not catch every exception and return “user not found”: an incomplete LDAP error does not prove the entry does not exist. The integration layer must propagate failures to the application with appropriate retry, fallback, or error reporting policies.
 
-## 10. Kiểm thử proxy và lazy context
+## 10. Testing proxies and lazy contexts
 
-Khi kiểm thử, nên tách những điều sau thành tiêu chí riêng:
+When testing, separate the following into distinct criteria:
 
-1. **Lazy bean:** bean target có bị tạo lúc startup không, hay chỉ sau lần gọi đầu?
-2. **Lazy dependency:** service nhận proxy có gọi được method và resolve đúng target không?
-3. **Context acquisition:** mỗi thao tác thường gọi `getReadOnlyContext()` hoặc `getReadWriteContext()` đúng mục đích không?
-4. **Cleanup:** trong đường thành công và đường lỗi, context được đóng/trả về pool như kỳ vọng không?
-5. **Proxy wrapping:** template đang dùng context source proxy đúng bean, transaction manager đang nhận target đúng bean?
-6. **Hạ tầng thực:** LDAP down, chứng chỉ sai, credential bị thu hồi, timeout và ACL có được biểu diễn bằng lỗi hợp lý không?
+1. **Lazy bean:** is the target bean created at startup, or only after the first call?
+2. **Lazy dependency:** can a service receiving a proxy invoke methods and resolve the right target?
+3. **Context acquisition:** does each operation normally call `getReadOnlyContext()` or `getReadWriteContext()` as intended?
+4. **Cleanup:** on both success and error paths, is the context closed/returned to the pool as expected?
+5. **Proxy wrapping:** does the template use the right context source proxy bean, and does the transaction manager receive the right target bean?
+6. **Real infrastructure:** are LDAP downtime, bad certificates, revoked credentials, timeouts, and ACLs represented by sensible errors?
 
-### 10.1. Unit test vòng đời context khi dùng `LdapTemplate`
+### 10.1. Unit testing context lifecycle with `LdapTemplate`
 
-Với Mockito và JUnit 5, có thể xác minh hành vi lấy/đóng context ở một thao tác đọc riêng:
+With Mockito and JUnit 5, you can verify acquire/close behavior for an isolated read operation:
 
 ```java
 import static org.mockito.Mockito.*;
@@ -432,40 +432,40 @@ class LdapTemplateContextLifecycleTest {
 }
 ```
 
-Test này kiểm tra **đường gọi Java** và callback của `LdapTemplate`; nó không chứng minh server LDAP thực đã nhận request, cũng không chứng minh pool đã đóng socket. Nếu source là wrapper pooling hoặc transaction-aware, ý nghĩa `close()` có thể khác với source thuần.
+This test checks the **Java call path** and `LdapTemplate`'s callback; it does not prove a real LDAP server received a request, nor does it prove a pool closed a socket. If `source` is a pooling or transaction-aware wrapper, the meaning of `close()` can differ from a plain source.
 
-### 10.2. Integration test cần môi trường đại diện
+### 10.2. Integration tests require a representative environment
 
-Trên LDAP server thử nghiệm hoặc embedded LDAP có schema phù hợp, nên kiểm tra:
+Against a test LDAP server or embedded LDAP with an appropriate schema, verify:
 
-- Đúng `ContextSource.base`: tên `uid=lan,ou=people` trỏ tới đúng DN đầy đủ.
-- Truy vấn đọc thành công với bind account chỉ có quyền cần thiết.
-- Kết nối sai TLS/credential trả lỗi rõ ràng; bật `@Lazy` không làm ứng dụng báo nhầm thành công.
-- Các thao tác đồng thời không dùng chung context có trạng thái ngoài phạm vi được thiết kế.
-- Khi pool được bật, context bị lỗi được loại bỏ/kiểm tra theo chính sách thực tế.
-- Khi dùng transaction-aware proxy, tình huống rollback được kiểm thử với giới hạn “compensating”, không giả định atomic server-side.
-- Nếu dùng `SingleContextSource` cho nhiều trang kết quả, xác minh dữ liệu đầy đủ và context được giải phóng khi callback kết thúc.
+- Correct `ContextSource.base`: `uid=lan,ou=people` points to the right full DN.
+- Read queries succeed using a bind account with only necessary permissions.
+- Bad TLS/credentials return clear errors; enabling `@Lazy` does not cause the application to report false success.
+- Concurrent operations do not share stateful contexts outside their designed scope.
+- When pooling is enabled, broken contexts are evicted/validated per actual policy.
+- When using a transaction-aware proxy, rollback scenarios are tested within “compensating” limits, without assuming server-side atomicity.
+- If using `SingleContextSource` for multiple result pages, verify complete data and that the context is released when the callback ends.
 
-Kiểm thử thêm một tình huống đặc biệt: **LDAP server không hoạt động tại startup nhưng hoạt động lại trước request đầu tiên**. Nếu cấu hình lazy, ứng dụng có thể khởi động nhưng cần kiểm chứng request đầu tiên có kết nối lại đúng không. Ngược lại, nếu directory là bắt buộc, cần xác định có chấp nhận startup trong trạng thái chưa sẵn sàng hay không.
+Test one special scenario as well: **the LDAP server is down at startup but recovers before the first request**. With lazy configuration, the application may start up, so verify whether the first request connects properly. Conversely, if the directory is mandatory, decide whether starting up in an unready state is acceptable.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| Đã khai báo `@Lazy` nên chắc chắn chưa có kết nối LDAP nào | Bean/proxy được resolve lazy; kết nối thực tế tùy provider và hoạt động của các bean khác |
-| Proxy `ContextSource` nào cũng trì hoãn tạo bean | Proxy LDAP chủ yếu bọc việc lấy/sử dụng context, có mục đích riêng |
-| `getReadOnlyContext()` bảo đảm server từ chối mọi lệnh ghi | Chỉ LDAP server và ACL mới là ranh giới phân quyền đáng tin cậy |
-| `LdapTemplate` là singleton nên dùng đúng một `DirContext` singleton | Template có thể lấy và đóng context theo từng thao tác; pool/wrapper thay đổi chính sách |
-| `close()` luôn đóng socket vật lý ngay | Proxy/pool có thể chặn `close()` hoặc trả tài nguyên về pool |
-| `SingleContextSource` đồng nghĩa pooling | Nó giữ một context trong callback; pool quản lý nhiều context cho nhiều lượt mượn |
-| Transaction-aware proxy bảo đảm rollback ACID | Cơ chế bù trừ có giới hạn, nhất là khi kết nối hỏng |
-| `@Lazy` làm LDAP chạy nhanh hơn | Nó đổi thời điểm khởi tạo, không tự tối ưu filter, index hay mạng |
-| Bật proxy/lazy có thể bỏ qua timeout, TLS hoặc credentials | Các ràng buộc kết nối và bảo mật vẫn cần cấu hình |
-| Unit test mock context chứng minh tích hợp LDAP thật đã đúng | Test tích hợp riêng mới kiểm chứng bind, schema, ACL và TLS thực tế |
+| `@Lazy` is declared, so definitely no LDAP connection exists yet | The bean/proxy is resolved lazily; actual connections depend on the provider and other beans' activity |
+| Every `ContextSource` proxy defers bean creation | LDAP proxies mainly wrap context acquisition/usage for specific purposes |
+| `getReadOnlyContext()` guarantees the server rejects all write commands | Only the LDAP server and ACLs form a reliable authorization boundary |
+| `LdapTemplate` is a singleton, so it uses one singleton `DirContext` | The template can acquire and close contexts per operation; pools/wrappers alter this policy |
+| `close()` always closes the physical socket immediately | Proxies/pools may intercept `close()` or return the resource to a pool |
+| `SingleContextSource` means pooling | It holds one context within a callback; a pool manages multiple contexts across borrows |
+| Transaction-aware proxy guarantees ACID rollback | Compensating mechanisms have limits, especially when connections drop |
+| `@Lazy` makes LDAP faster | It changes initialization timing, not filters, indexes, or network speed |
+| Enabling a proxy/lazy skips timeouts, TLS, or credentials | Connection and security constraints still need configuration |
+| Unit tests mocking contexts prove real LDAP integration is right | Separate integration tests are needed to verify real bind, schema, ACLs, and TLS |
 
-## 12. Bài thực hành tự kiểm tra
+## 12. Self-check hands-on exercise
 
-Giả sử ứng dụng có `LdapTemplate` dùng `ContextSource.base = "dc=example,dc=org"`. Directory chứa:
+Suppose an application has an `LdapTemplate` using `ContextSource.base = "dc=example,dc=org"`. The directory contains:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -478,41 +478,41 @@ cn: Lan Nguyen
 sn: Nguyen
 ```
 
-**Câu hỏi:**
+**Questions:**
 
-1. Nếu service được tạo bằng `@Lazy LdapTemplate` tại constructor injection, có thể khẳng định bean `LdapTemplate` chưa được tạo ở toàn ứng dụng không?
-2. `ContextSource` cung cấp loại object nào cho `LdapTemplate` thao tác LDAP?
-3. Vì sao `TransactionAwareContextSourceProxy` không tương đương với `@Lazy`?
-4. Nếu hai bước của paged results phải chạy trên cùng kết nối, wrapper nào là một lựa chọn để tìm hiểu?
-5. Tại sao không nên giữ một `DirContext` duy nhất trong field singleton dùng cho tất cả request?
-6. Một unit test xác minh `DirContext.close()` được gọi có chứng minh TCP connection đã đóng không?
-7. Nếu LDAP là dependency bắt buộc cho mọi request, có nên trì hoãn mọi lỗi kết nối đến request đầu tiên không?
-8. Trong ví dụ này, muốn `lookup` Lan qua template đã có base, DN tương đối nên là gì?
+1. If a service is constructed with `@Lazy LdapTemplate` via constructor injection, can we guarantee the `LdapTemplate` bean has not been created anywhere in the application?
+2. What kind of object does `ContextSource` provide to `LdapTemplate` for LDAP operations?
+3. Why is `TransactionAwareContextSourceProxy` not equivalent to `@Lazy`?
+4. If two steps of paged results must run on the same connection, which wrapper is an option to look into?
+5. Why should you not store a single `DirContext` in a singleton field shared across all requests?
+6. Does a unit test verifying `DirContext.close()` was called prove the TCP connection closed?
+7. If LDAP is a mandatory dependency for every request, should all connection errors be deferred until the first request?
+8. In this example, to `lookup` Lan via the template that already has a base set, what should the relative DN be?
 
-**Đáp án và giải thích:**
+**Answers and explanations:**
 
-1. Không. `@Lazy` ở injection point tạo proxy resolve dependency cho **chỗ injection đó**; một bean khác có thể đã khiến target được tạo trước.
-2. `DirContext` của JNDI, có thể đã được bọc/proxy theo cấu hình nguồn.
-3. Transaction-aware proxy can thiệp vào ngữ cảnh giao dịch/vòng đời context, còn `@Lazy` liên quan đến thời điểm resolve/khởi tạo bean.
-4. `SingleContextSource` với callback dùng một context; cần kiểm thử cách server xử lý cookie và cleanup.
-5. Context có trạng thái, vòng đời, timeout và có thể không phù hợp để chia sẻ giữa các thread; hãy để template/pool quản lý đúng phạm vi.
-6. Không. `close()` có thể được wrapper/pool diễn giải là “trả context”, và mock không có socket thật.
-7. Tùy yêu cầu vận hành; hệ thống phụ thuộc LDAP hoàn toàn thường cần readiness check hoặc fail-fast rõ ràng. Không nên dùng lazy như cách che giấu outage.
-8. `uid=lan,ou=people`. Phần `dc=example,dc=org` đã thuộc base context của `ContextSource`.
+1. No. `@Lazy` at an injection point creates a dependency-resolution proxy for **that injection site**; another bean may already have caused the target to be created earlier.
+2. A JNDI `DirContext`, which may be wrapped/proxied according to the source configuration.
+3. The transaction-aware proxy intervenes in the transaction context/context lifecycle, whereas `@Lazy` concerns bean resolution/instantiation timing.
+4. `SingleContextSource` with a single-context callback; you must test how the server handles cookies and cleanup.
+5. Contexts carry state, lifecycle, and timeouts and may not be safe to share across threads; let the template/pool manage the proper scope.
+6. No. `close()` may be interpreted by a wrapper/pool as “return context”, and mocks have no real sockets.
+7. It depends on operational requirements; systems strictly dependent on LDAP usually need readiness checks or clear fail-fast behavior. Do not use lazy init to hide an outage.
+8. `uid=lan,ou=people`. The `dc=example,dc=org` portion already belongs to `ContextSource`'s base context.
 
-## 13. Tổng kết và tài liệu tham khảo
+## 13. Summary and references
 
-**ContextSource proxy** là một lớp giữ interface `ContextSource` để điều chỉnh cách cấp, bọc và giải phóng `DirContext`. Mỗi loại wrapper có mục tiêu riêng: transaction bù trừ, giữ một context cho một nhóm thao tác, pooling hoặc observation. **Lazy initialization** của Spring là cơ chế riêng ở tầng IoC để trì hoãn khởi tạo/resolve bean. Còn thời điểm kết nối LDAP thật phụ thuộc provider, cấu hình và lúc ứng dụng yêu cầu thao tác.
+A **`ContextSource` proxy** is a layer preserving the `ContextSource` interface to customize how `DirContext` instances are issued, wrapped, and released. Each wrapper has a distinct purpose: compensating transactions, keeping one context for a group of operations, pooling, or observation. Spring's **lazy initialization** is a separate IoC-layer mechanism to defer bean creation/resolution. When an actual LDAP connection opens depends on the provider, configuration, and when the application requests an operation.
 
-Khi cấu hình Spring LDAP, hãy chọn cơ chế dựa trên mục tiêu cụ thể, quản lý đúng lifecycle của `DirContext`, kiểm tra TLS/ACL/timeout và test cả hành vi khi LDAP unavailable. Kết hợp `ContextSource` với `LdapTemplate` hoặc `LdapClient` giúp giữ phần JNDI và kết nối ở tầng tích hợp, trong khi nghiệp vụ chỉ nhìn thấy các chức năng thư mục cần thiết.
+When configuring Spring LDAP, choose mechanisms based on concrete goals, manage `DirContext` lifecycle properly, verify TLS/ACLs/timeouts, and test behavior when LDAP is unavailable. Combining `ContextSource` with `LdapTemplate` or `LdapClient` keeps JNDI and connection handling in the integration layer while business code sees only the directory capabilities it needs.
 
-Tài liệu chính thức:
+Official documentation:
 
-- [Spring LDAP — ContextSource API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/ContextSource.html): contract cấp context cho các thao tác LDAP.
-- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): lifecycle, tìm kiếm, đóng context và exception translation.
-- [Spring LDAP — TransactionAwareContextSourceProxy](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/transaction/compensating/manager/TransactionAwareContextSourceProxy.html): proxy tích hợp transaction bù trừ.
-- [Spring LDAP — SingleContextSource](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/SingleContextSource.html): giữ một context cho callback, hữu ích trong paged results.
-- [Spring LDAP — Pooling Support](https://docs.spring.io/spring-ldap/reference/pooling.html): pool context, validation và hạn chế triển khai.
-- [Spring LDAP — Observability Support](https://docs.spring.io/spring-ldap/reference/observability.html): observation wrapper và metric.
-- [Spring Framework — Lazy-initialized Beans](https://docs.spring.io/spring-framework/reference/core/beans/dependencies/factory-lazy-init.html): chính sách khởi tạo bean lazy.
-- [Spring Framework — `@Lazy` API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/annotation/Lazy.html): lazy-resolution proxy tại injection point.
+- [Spring LDAP — ContextSource API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/ContextSource.html): contract for issuing contexts for LDAP operations.
+- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): lifecycle, searching, closing contexts, and exception translation.
+- [Spring LDAP — TransactionAwareContextSourceProxy](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/transaction/compensating/manager/TransactionAwareContextSourceProxy.html): proxy integrating compensating transactions.
+- [Spring LDAP — SingleContextSource](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/SingleContextSource.html): holds a single context for a callback, useful for paged results.
+- [Spring LDAP — Pooling Support](https://docs.spring.io/spring-ldap/reference/pooling.html): context pooling, validation, and implementation limitations.
+- [Spring LDAP — Observability Support](https://docs.spring.io/spring-ldap/reference/observability.html): observation wrappers and metrics.
+- [Spring Framework — Lazy-initialized Beans](https://docs.spring.io/spring-framework/reference/core/beans/dependencies/factory-lazy-init.html): lazy bean initialization policies.
+- [Spring Framework — `@Lazy` API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/annotation/Lazy.html): lazy-resolution proxy at injection points.

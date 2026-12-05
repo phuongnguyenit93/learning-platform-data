@@ -1,25 +1,25 @@
-# @Value trên singleton thông thường và giá trị đã được khởi tạo
+# @Value on Regular Singletons and Initialized Values
 
-Trong Spring Boot, **@Value** lấy giá trị từ Spring Environment khi Spring tạo bean và inject giá trị đó vào bean. Với một bean singleton thông thường, quá trình này thường diễn ra một lần trong vòng đời của ApplicationContext. Nếu cấu hình từ Config Server thay đổi sau đó, Spring Environment có thể được refresh, nhưng field hoặc constructor value đã inject vào singleton không tự được gán lại.
+In Spring Boot, **@Value** retrieves values from the Spring Environment when Spring creates a bean and injects them into the bean. For a regular singleton bean, this process typically occurs once during the lifetime of the ApplicationContext. If configuration from the Config Server changes later, the Spring Environment may be refreshed, but the field or constructor value already injected into the singleton is not automatically reassigned.
 
-Đây là nguyên nhân phổ biến khiến một ứng dụng đã nhận cấu hình mới nhưng một số thành phần vẫn sử dụng giá trị cũ. Muốn áp dụng thay đổi khi ứng dụng đang chạy, cần chọn rõ cơ chế cập nhật: tạo lại bean bằng **@RefreshScope**, đọc giá trị động từ **Environment**, hoặc restart ứng dụng nếu thành phần không thể tái cấu hình an toàn.
+This is a common reason why an application receives new configuration yet some components continue using old values. To apply changes while the application is running, you must explicitly choose an update mechanism: recreate the bean using **@RefreshScope**, read values dynamically from **Environment**, or restart the application if the component cannot be safely reconfigured.
 
-Bài học này giải thích thời điểm Spring resolve **@Value**, vòng đời của singleton, điều gì xảy ra khi refresh cấu hình và cách kiểm tra bean thực sự sử dụng giá trị mới.
+This lesson explains when Spring resolves **@Value**, the lifecycle of singletons, what happens during configuration refresh, and how to verify that beans actually use the new values.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định khi nào placeholder trong **@Value** được resolve và inject.
-- Giải thích vì sao singleton thông thường giữ giá trị đã nhận dù Environment đã được refresh.
-- Phân biệt refresh Environment với việc tạo lại một bean.
-- Dùng **@RefreshScope** đúng chỗ để target bean được tạo lại và nhận giá trị mới.
-- Chọn giữa **@Value**, **Environment**, **@ConfigurationProperties**, refresh và restart theo nhu cầu.
-- Thiết kế kiểm thử để xác nhận giá trị mà mã ứng dụng đang sử dụng.
+- Identify when placeholders in **@Value** are resolved and injected.
+- Explain why a regular singleton retains its injected value even after the Environment is refreshed.
+- Distinguish between refreshing the Environment and recreating a bean.
+- Use **@RefreshScope** in the right places so target beans are recreated and receive new values.
+- Choose between **@Value**, **Environment**, **@ConfigurationProperties**, refresh, and restart based on requirements.
+- Design tests to confirm which value application code is actually using.
 
-## 1. @Value được resolve khi bean được tạo
+## 1. @Value Is Resolved When the Bean Is Created
 
-Spring xử lý placeholder trong **@Value** thông qua cơ chế dependency injection. Khi Spring tạo bean, nó resolve biểu thức từ Environment rồi gán giá trị vào constructor parameter hoặc field tương ứng.
+Spring processes placeholders in **@Value** through its dependency injection mechanism. When Spring creates a bean, it resolves the expression from the Environment and assigns the value to the corresponding constructor parameter or field.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 checkout:
@@ -27,7 +27,7 @@ checkout:
     max-attempts: 3
 ~~~
 
-Một bean đọc thuộc tính này bằng constructor injection:
+A bean reading this property via constructor injection:
 
 ~~~java
 import org.springframework.beans.factory.annotation.Value;
@@ -49,11 +49,11 @@ public class RetryPolicy {
 }
 ~~~
 
-Khi Spring tạo **RetryPolicy**, placeholder được resolve. Nếu Environment có giá trị **checkout.retry.max-attempts=3**, constructor nhận số 3 và lưu vào field **maxAttempts**.
+When Spring creates **RetryPolicy**, the placeholder is resolved. If the Environment has **checkout.retry.max-attempts=3**, the constructor receives the number 3 and stores it in the **maxAttempts** field.
 
-Dấu **:3** trong placeholder là giá trị mặc định nếu khóa không tồn tại. Nó không phải cơ chế refresh và cũng không khiến Spring đọc lại thuộc tính mỗi lần gọi phương thức.
+The **:3** in the placeholder is the default value if the key does not exist. It is not a refresh mechanism, nor does it cause Spring to re-read the property each time the method is called.
 
-Field injection có cùng đặc tính về thời điểm:
+Field injection shares the same timing behavior:
 
 ~~~java
 @Component
@@ -68,13 +68,13 @@ public class CheckoutSettings {
 }
 ~~~
 
-Spring gán field khi khởi tạo bean. Sau khi bean đã được tạo, thay đổi property source không tự gọi lại quá trình inject field.
+Spring assigns the field during bean initialization. Once the bean has been created, changes to property sources do not automatically re-trigger field injection.
 
-## 2. Vì sao singleton thông thường giữ giá trị cũ?
+## 2. Why Do Regular Singletons Retain Old Values?
 
-Trong Spring, singleton là một bean instance duy nhất cho mỗi bean definition trong một ApplicationContext. Bean được tạo khi ứng dụng khởi động theo mặc định, hoặc khi được truy cập lần đầu nếu bean dùng lazy initialization.
+In Spring, a singleton is a single bean instance per bean definition within an ApplicationContext. The bean is created at application startup by default, or upon first access if the bean uses lazy initialization.
 
-Sau khi bean được tạo, giá trị đã inject trở thành trạng thái của object. Ví dụ:
+Once the bean is created, the injected value becomes part of the object's state. Example:
 
 ~~~mermaid
 sequenceDiagram
@@ -83,41 +83,41 @@ sequenceDiagram
     participant Spring as Spring Container
     participant Bean as RetryPolicy singleton
 
-    Config->>Env: Cung cấp max-attempts = 3
-    Spring->>Env: Resolve placeholder khi tạo bean
-    Env-->>Spring: Trả về 3
-    Spring->>Bean: Tạo bean với maxAttempts = 3
-    Note over Bean: Field giữ giá trị 3
-    Config->>Env: Cấu hình mới max-attempts = 5
-    Note over Env: Environment được refresh
-    Note over Bean: Singleton vẫn giữ maxAttempts = 3
-    Spring->>Bean: Ứng dụng gọi maxAttempts()
-    Bean-->>Spring: Trả về 3
+    Config->>Env: Provide max-attempts = 3
+    Spring->>Env: Resolve placeholder on bean creation
+    Env-->>Spring: Return 3
+    Spring->>Bean: Create bean with maxAttempts = 3
+    Note over Bean: Field holds value 3
+    Config->>Env: New configuration max-attempts = 5
+    Note over Env: Environment is refreshed
+    Note over Bean: Singleton still holds maxAttempts = 3
+    Spring->>Bean: Application calls maxAttempts()
+    Bean-->>Spring: Return 3
 ~~~
 
-Giả sử Config Server đã đổi giá trị thành 5 và client đã refresh thành công:
+Suppose the Config Server has updated the value to 5 and the client has refreshed successfully:
 
-- Environment phía client có thể đã chứa giá trị mới là 5.
-- Bean **RetryPolicy** vẫn giữ field **maxAttempts=3**.
-- Gọi **retryPolicy.maxAttempts()** vẫn trả về 3.
-- Restart ứng dụng sẽ tạo bean mới và resolve lại placeholder, nên bean mới nhận giá trị 5.
+- The client-side Environment may now contain the new value 5.
+- The **RetryPolicy** bean still holds the field **maxAttempts=3**.
+- Calling **retryPolicy.maxAttempts()** still returns 3.
+- Restarting the application creates a new bean and resolves the placeholder again, so the new bean receives 5.
 
-Điểm cần phân biệt là trạng thái cấu hình và trạng thái object. Refresh Environment cập nhật nguồn dữ liệu cấu hình. Nó không đồng nghĩa mọi object singleton trong ApplicationContext được khởi tạo lại.
+The key distinction is configuration state versus object state. Refreshing the Environment updates the configuration data source. It does not mean every singleton object in the ApplicationContext is reinitialized.
 
-Điều này vẫn đúng khi dùng constructor injection, field injection hoặc setter injection với **@Value**. Cách inject khác nhau, nhưng giá trị chỉ được gán trong quá trình tạo bean; không có cơ chế tự động theo dõi property source để gán lại sau mỗi lần thay đổi.
+This holds true whether using constructor injection, field injection, or setter injection with **@Value**. The injection style differs, yet the value is assigned only during bean creation; there is no automatic mechanism watching property sources to reassign it after every change.
 
-## 3. Refresh cấu hình làm gì và không làm gì?
+## 3. What Does Configuration Refresh Do and Not Do?
 
-Trong hệ thống Spring Cloud Config, endpoint refresh có thể yêu cầu client lấy lại cấu hình từ Config Server và phát sự kiện thay đổi môi trường.
+In a Spring Cloud Config system, the refresh endpoint can instruct a client to re-fetch configuration from the Config Server and publish an environment change event.
 
-Ví dụ, sau khi repository cấu hình đã có revision mới, người vận hành gọi:
+For example, after the configuration repository has a new revision, the operator calls:
 
 ~~~bash
 curl --fail --show-error -X POST \
   http://localhost:8080/actuator/refresh
 ~~~
 
-Endpoint phải được expose trong Actuator và bảo vệ bằng xác thực, phân quyền. Ví dụ cấu hình trong môi trường kiểm thử:
+The endpoint must be exposed in Actuator and protected with authentication and authorization. Example configuration in a test environment:
 
 ~~~yaml
 management:
@@ -127,24 +127,24 @@ management:
         include: health,info,refresh
 ~~~
 
-Khi refresh thành công, Spring Cloud cập nhật Environment và phát sự kiện liên quan đến thay đổi cấu hình. Những thành phần hỗ trợ cơ chế refresh có thể phản ứng với thay đổi này.
+When refresh succeeds, Spring Cloud updates the Environment and publishes events related to the configuration change. Components supporting the refresh mechanism can react to this change.
 
-Tuy nhiên, với singleton thông thường:
+However, for regular singletons:
 
-- Constructor không được chạy lại chỉ vì một property thay đổi.
-- Field đã được inject bằng **@Value** không tự được gán lại.
-- Các biến thành viên đã copy giá trị cấu hình vẫn giữ giá trị cũ.
-- Một thư viện bên thứ ba không tự cấu hình lại nếu nó không có cơ chế nhận thay đổi.
+- Constructors are not re-executed merely because a property changed.
+- Fields injected with **@Value** are not automatically reassigned.
+- Member variables that copied configuration values retain their old values.
+- A third-party library does not reconfigure itself if it lacks a mechanism to receive changes.
 
-Refresh endpoint có thể trả về danh sách tên các property được nhận diện là đã thay đổi. Danh sách đó không chứng minh rằng mọi bean đã sử dụng giá trị mới. Cần kiểm tra trực tiếp thành phần tiêu thụ cấu hình.
+The refresh endpoint can return a list of property names detected as changed. That list does not prove that every bean is already using the new values. You must inspect the consuming components directly.
 
-Cũng cần xác nhận Config Server đã phục vụ revision mới trước khi refresh client. Nếu Config Server vẫn trả dữ liệu cũ do backend hoặc cache chưa cập nhật, client có thể refresh thành công về mặt kỹ thuật nhưng vẫn nhận giá trị cũ.
+You must also confirm that the Config Server is serving the new revision before refreshing the client. If the Config Server still returns stale data because its backend or cache has not updated, the client refresh may technically succeed yet still receive old values.
 
-## 4. Dùng @RefreshScope để tạo lại target bean
+## 4. Using @RefreshScope to Recreate Target Beans
 
-Nếu một bean có thể được tạo lại an toàn và cần nhận cấu hình mới khi chạy, Spring Cloud cung cấp **@RefreshScope**.
+If a bean can be safely recreated and needs to receive new configuration at runtime, Spring Cloud provides **@RefreshScope**.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.beans.factory.annotation.Value;
@@ -168,9 +168,9 @@ public class RefreshableRetryPolicy {
 }
 ~~~
 
-Spring đưa bean thuộc refresh scope qua một proxy. Khi refresh scope được làm mới, target bean hiện tại bị loại khỏi cache. Lần tiếp theo ứng dụng gọi bean qua proxy, Spring tạo target mới. Trong quá trình tạo target mới, placeholder **@Value** được resolve từ Environment hiện tại.
+Spring routes refresh-scoped beans through a proxy. When the refresh scope is refreshed, the current target bean is evicted from the cache. The next time the application calls the bean through the proxy, Spring creates a new target. During creation of the new target, **@Value** placeholders are resolved from the current Environment.
 
-Luồng hoạt động:
+How it works:
 
 ~~~mermaid
 sequenceDiagram
@@ -180,34 +180,34 @@ sequenceDiagram
     participant Target as RefreshableRetryPolicy target
 
     Config->>Env: max-attempts = 3
-    Proxy->>Target: Tạo target lần đầu
+    Proxy->>Target: Create initial target
     Target-->>Proxy: maxAttempts = 3
-    Config->>Env: Cập nhật max-attempts = 5
-    Note over Env: Client refresh Environment
-    Note over Proxy: Refresh scope xóa target khỏi cache
-    Proxy->>Target: Lần gọi tiếp theo tạo target mới
+    Config->>Env: Update max-attempts = 5
+    Note over Env: Client refreshes Environment
+    Note over Proxy: Refresh scope clears target from cache
+    Proxy->>Target: Next call creates new target
     Target-->>Proxy: Resolve @Value = 5
-    Proxy-->>Proxy: Phương thức trả về giá trị mới
+    Proxy-->>Proxy: Method returns new value
 ~~~
 
-Sau khi refresh, object proxy mà các bean khác đang giữ có thể vẫn là cùng một proxy. Điều thay đổi là target phía sau proxy được tạo lại khi cần. Vì vậy, bean tiêu thụ nên gọi qua proxy Spring quản lý, không giữ một tham chiếu trực tiếp đến target cũ hoặc copy giá trị ra field riêng rồi kỳ vọng field đó tự cập nhật.
+After refresh, the proxy object held by other beans may remain the same proxy instance. What changes is that the target behind the proxy is recreated when needed. Therefore, consuming beans should call through the Spring-managed proxy, rather than holding a direct reference to the old target or copying a value into a private field and expecting that field to update automatically.
 
-**@RefreshScope** phù hợp với bean có trạng thái cấu hình đơn giản và có thể khởi tạo lại an toàn. Không nên gắn annotation này một cách máy móc lên mọi bean. Việc tạo lại target có thể ảnh hưởng tài nguyên đang mở, request đang xử lý hoặc trạng thái nội bộ nếu bean không được thiết kế cho vòng đời đó.
+**@RefreshScope** suits beans with simple configuration state that can be safely reinitialized. Do not attach this annotation mechanically to every bean. Recreating targets can affect open resources, in-flight requests, or internal state if the bean is not designed for that lifecycle.
 
-Nếu dùng **@Bean** trong một lớp cấu hình, có thể đặt **@RefreshScope** trên phương thức tạo bean cần refresh. Đặt annotation trên lớp **@Configuration** không có nghĩa mọi bean được khai báo trong lớp đó tự động thuộc refresh scope.
+When using **@Bean** in a configuration class, you can place **@RefreshScope** on the factory method of the bean that needs refreshing. Placing the annotation on the **@Configuration** class itself does not mean every bean declared in that class automatically belongs to refresh scope.
 
-## 5. So sánh các cách đọc cấu hình
+## 5. Comparing Ways to Read Configuration
 
-| Cách đọc | Sau khi Environment refresh | Khi nào nên dùng |
+| Reading approach | After Environment refresh | When to use |
 |---|---|---|
-| **@Value** trong singleton thường | Field/constructor value đã inject vẫn cũ | Giá trị ít thay đổi hoặc chỉ cần khi khởi động |
-| **@Value** trong bean **@RefreshScope** | Target mới resolve lại placeholder | Bean có thể tạo lại an toàn và cần cập nhật nóng |
-| **Environment.getProperty** mỗi lần gọi | Có thể đọc giá trị mới từ Environment đã refresh | Giá trị cần tra cứu động tại thời điểm sử dụng |
-| **Environment.getProperty** rồi lưu vào field | Field đã lưu vẫn cũ | Không phù hợp nếu kỳ vọng giá trị tự cập nhật |
-| **@ConfigurationProperties** | Có thể được Spring Cloud rebinding theo cơ chế refresh | Nhóm cấu hình có cấu trúc, kiểu dữ liệu và validation |
-| Restart ứng dụng | Bean được tạo lại từ đầu | Thành phần không hỗ trợ refresh hoặc cần khởi tạo lại hạ tầng |
+| **@Value** in a regular singleton | Injected field/constructor value stays stale | Values that rarely change or are needed only at startup |
+| **@Value** in a **@RefreshScope** bean | New target re-resolves placeholder | Bean can be recreated safely and needs hot updates |
+| **Environment.getProperty** on every call | Can read new value from refreshed Environment | Values needing dynamic lookup at time of use |
+| **Environment.getProperty** then stored in a field | Stored field stays stale | Unsuitable if expecting the value to update automatically |
+| **@ConfigurationProperties** | Can be rebound by Spring Cloud via refresh mechanism | Structured configuration groups with data types and validation |
+| Application restart | Beans are created fresh from scratch | Components not supporting refresh or requiring infrastructure reinitialization |
 
-Ví dụ đọc động bằng Environment:
+Example of dynamic lookup with Environment:
 
 ~~~java
 import org.springframework.core.env.Environment;
@@ -232,15 +232,15 @@ public class DynamicRetryPolicy {
 }
 ~~~
 
-Phương thức **maxAttempts()** truy vấn Environment mỗi lần được gọi. Sau khi Environment được refresh, lần gọi tiếp theo có thể nhận giá trị mới. Nếu constructor đọc một lần rồi lưu kết quả vào field, hành vi sẽ trở lại giống singleton thông thường.
+The **maxAttempts()** method queries Environment each time it is called. After the Environment is refreshed, subsequent calls can receive the new value. If the constructor reads once and stores the result in a field, the behavior reverts to that of a regular singleton.
 
-Với **@ConfigurationProperties**, Spring Cloud Context có cơ chế rebinding một số bean cấu hình khi refresh. Tuy nhiên, cần kiểm tra cách đăng ký bean, tính bất biến của object, các tham chiếu đã được copy và phiên bản Spring Cloud đang sử dụng. Không giả định mọi object đã nhận một reference của cấu hình đều tự thay đổi theo.
+With **@ConfigurationProperties**, Spring Cloud Context has a mechanism to rebind certain configuration beans on refresh. However, you must verify bean registration style, object immutability, copied references, and the Spring Cloud version in use. Do not assume every object that received a reference to configuration will automatically change along with it.
 
-## 6. Một singleton khác giữ bản sao giá trị thì sao?
+## 6. What If Another Singleton Holds a Copy of the Value?
 
-Ngay cả khi bean cấu hình đã được refresh, một thành phần khác có thể vẫn giữ giá trị cũ nếu nó chỉ đọc giá trị một lần rồi lưu vào biến riêng.
+Even when a configuration bean has been refreshed, another component may still hold the old value if it read the value once and stored it in its own variable.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Component
@@ -258,9 +258,9 @@ public class CheckoutExecutor {
 }
 ~~~
 
-Constructor của **CheckoutExecutor** gọi proxy và lấy giá trị hiện tại, rồi lưu vào field **maxAttempts**. Nếu sau đó target của **RefreshableRetryPolicy** được tạo lại, field trong **CheckoutExecutor** không tự được tính lại. Nó vẫn giữ số đã copy lúc khởi tạo.
+**CheckoutExecutor**'s constructor calls the proxy, retrieves the current value, and stores it in the **maxAttempts** field. If the target of **RefreshableRetryPolicy** is later recreated, the field in **CheckoutExecutor** is not automatically recomputed. It retains the number copied at initialization.
 
-Có thể sửa bằng cách gọi bean refresh-scoped tại thời điểm sử dụng:
+This can be fixed by invoking the refresh-scoped bean at the time of use:
 
 ~~~java
 @Component
@@ -278,15 +278,15 @@ public class CheckoutExecutor {
 }
 ~~~
 
-Ở đây, **CheckoutExecutor** giữ proxy do Spring inject. Mỗi lần gọi **policy.maxAttempts()**, proxy định tuyến đến target hiện hành. Sau khi refresh scope bị xóa cache và target mới được tạo, lời gọi tiếp theo có thể nhận giá trị mới.
+Here, **CheckoutExecutor** holds the proxy injected by Spring. Every call to **policy.maxAttempts()** routes through the proxy to the active target. After the refresh scope cache is cleared and a new target is created, subsequent calls receive the new value.
 
-Quy tắc thực hành: nếu cần dữ liệu thay đổi theo refresh, hãy giữ reference đến thành phần refresh-aware và đọc giá trị qua nó khi cần. Tránh copy giá trị sang field bất biến của một singleton khác nếu mong muốn giá trị đó tự thay đổi.
+Rule of thumb: if data must change upon refresh, retain a reference to the refresh-aware component and read values through it when needed. Avoid copying values into immutable fields of another singleton if you expect those values to update automatically.
 
-## 7. Kiểm thử hành vi của @Value qua refresh
+## 7. Testing @Value Behavior Across Refresh
 
-Có thể kiểm tra khác biệt giữa singleton thông thường và refresh-scoped bean bằng một kịch bản tích hợp.
+You can test the difference between a regular singleton and a refresh-scoped bean with an integration scenario.
 
-Giả sử ban đầu Config Server trả:
+Suppose the Config Server initially returns:
 
 ~~~yaml
 checkout:
@@ -294,7 +294,7 @@ checkout:
     max-attempts: 3
 ~~~
 
-Client có hai bean dưới đây; đặt mỗi lớp public trong một file Java riêng:
+The client has the two beans below; place each public class in its own Java file:
 
 ~~~java
 @Component
@@ -329,85 +329,84 @@ public class ScopedRetryPolicy {
 }
 ~~~
 
-Thực hiện theo thứ tự:
+Proceed in order:
 
-1. Khởi động client và gọi cả hai bean. Cả hai trả về 3.
-2. Thay giá trị trong repository thành 5 và xác nhận Config Server đã trả về giá trị mới.
-3. Gọi **POST /actuator/refresh** trên Config Client.
-4. Gọi lại **OrdinaryRetryPolicy.maxAttempts()**. Kết quả vẫn là 3.
-5. Gọi **ScopedRetryPolicy.maxAttempts()**. Proxy tạo target mới khi cần; kết quả là 5.
-6. Restart ứng dụng. Cả hai bean được tạo mới và nhận giá trị 5.
+1. Start the client and call both beans. Both return 3.
+2. Change the value in the repository to 5 and confirm the Config Server returns the new value.
+3. Call **POST /actuator/refresh** on the Config Client.
+4. Call **OrdinaryRetryPolicy.maxAttempts()** again. The result is still 3.
+5. Call **ScopedRetryPolicy.maxAttempts()**. The proxy creates a new target as needed; the result is 5.
+6. Restart the application. Both beans are created anew and receive the value 5.
 
-Bảng kết quả mong đợi:
+Expected results table:
 
-| Thời điểm | Singleton thường | Bean @RefreshScope |
+| Point in time | Regular singleton | @RefreshScope bean |
 |---|---:|---:|
-| Khởi động với cấu hình 3 | 3 | 3 |
-| Environment đã refresh thành 5 | 3 | Target cũ đã bị loại khỏi cache; lần gọi tiếp theo tạo target mới |
-| Sau khi gọi bean qua proxy | 3 | 5 |
-| Sau khi restart ứng dụng | 5 | 5 |
+| Startup with config 3 | 3 | 3 |
+| Environment refreshed to 5 | 3 | Old target evicted from cache; next call creates new target |
+| After calling bean via proxy | 3 | 5 |
+| After restarting application | 5 | 5 |
 
-Trong bài kiểm thử, cần gọi phương thức trên proxy sau refresh để target mới thực sự được tạo. Nếu chỉ quan sát log của endpoint refresh mà chưa gọi bean, target có thể chưa được khởi tạo lại ngay tại thời điểm đó.
+In the test, you must invoke a method on the proxy after refresh for the new target to actually be created. If you only observe logs from the refresh endpoint without calling the bean, the target may not have been reinitialized yet at that moment.
 
-## 8. Khi nào nên dùng refresh và khi nào nên restart?
+## 8. When to Use Refresh vs. When to Restart?
 
-Không phải mọi thuộc tính đều thích hợp để thay đổi nóng. Cần xem bean và tài nguyên sử dụng giá trị có thể được tạo lại hoặc cấu hình lại an toàn hay không.
+Not every property is suitable for hot changes. You must evaluate whether the bean and resources using the value can be safely recreated or reconfigured.
 
-| Loại cấu hình | Cách xử lý thường phù hợp |
+| Configuration type | Usually suitable handling |
 |---|---|
-| Số lần retry, feature flag hoặc thông điệp hiển thị | Refresh bean hoặc đọc động nếu logic cho phép |
-| Ngưỡng xử lý mà bean có thể tạo lại an toàn | **@RefreshScope** và kiểm thử hành vi |
-| Cấu hình một thư viện đã khởi tạo connection pool | Kiểm tra API tái cấu hình; có thể cần restart |
-| Port server, listener hoặc TLS đã nạp lúc startup | Thường cần restart/rolling restart |
-| Static field hoặc singleton bên ngoài Spring | Cần thiết kế lại hoặc restart |
-| Cấu hình có ảnh hưởng transaction đang chạy | Cần kiểm soát thời điểm áp dụng và khả năng tương thích |
+| Retry counts, feature flags, or display messages | Refresh bean or read dynamically if logic permits |
+| Processing thresholds where bean can be safely recreated | **@RefreshScope** and test behavior |
+| Configuration of a library that initialized a connection pool | Check reconfiguration API; may require restart |
+| Server ports, listeners, or TLS loaded at startup | Usually requires restart/rolling restart |
+| Static fields or singletons outside Spring | Requires redesign or restart |
+| Configuration affecting in-flight transactions | Must control application timing and compatibility |
 
-Nếu thay đổi ảnh hưởng đến tài nguyên hạ tầng, hãy ưu tiên quy trình rollout có health check và khả năng rollback. Refresh thành công không chứng minh một connection pool, HTTP client hoặc thư viện bên thứ ba đã thay đổi cấu hình nội bộ.
+If a change affects infrastructure resources, prefer a rollout workflow with health checks and rollback capability. A successful refresh does not prove that a connection pool, HTTP client, or third-party library has updated its internal configuration.
 
-## 9. Lỗi thường gặp và cách chẩn đoán
+## 9. Common Errors and Diagnostics
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| **/actuator/refresh** báo có property thay đổi nhưng singleton vẫn trả giá trị cũ | **@Value** đã inject vào singleton khi bean tạo | Đọc trực tiếp field/giá trị qua phương thức và so sánh với Environment |
-| Bean có **@RefreshScope** vẫn trả giá trị cũ | Target chưa đi qua proxy, refresh chưa thành công hoặc Config Server vẫn trả cấu hình cũ | Kiểm tra proxy, response Config Server và kết quả refresh |
-| Bean tiêu thụ vẫn giữ giá trị cũ dù bean cấu hình đã refresh | Giá trị đã được copy vào field của bean tiêu thụ | Gọi qua proxy tại thời điểm sử dụng thay vì lưu bản sao |
-| Gọi endpoint refresh bị 404 | Endpoint chưa được expose hoặc dependency/context chưa có endpoint | Kiểm tra Actuator exposure và Spring Cloud Context |
-| Gọi endpoint refresh bị 401/403 | Thiếu quyền hoặc xác thực không hợp lệ | Kiểm tra security policy và danh tính vận hành |
-| Bean refresh scope tạo lại nhưng khởi tạo thất bại | Giá trị mới không hợp lệ hoặc tài nguyên không thể tạo lại | Kiểm tra validation, log đã che secret và vòng đời tài nguyên |
-| Một số bean đổi, một số bean không đổi | Các bean có cơ chế vòng đời khác nhau | Lập danh sách bean tiêu thụ cấu hình và kiểm tra từng bean |
+| **/actuator/refresh** reports changed properties, yet singleton still returns old value | **@Value** was injected into the singleton at bean creation | Read field/value directly via method and compare with Environment |
+| **@RefreshScope** bean still returns old value | Target not accessed via proxy, refresh did not succeed, or Config Server still returns old config | Check proxy, Config Server response, and refresh result |
+| Consuming bean keeps old value even though config bean refreshed | Value was copied into consuming bean's field | Call through proxy at time of use instead of saving a copy |
+| Calling refresh endpoint returns 404 | Endpoint not exposed or dependency/context lacks endpoint | Check Actuator exposure and Spring Cloud Context |
+| Calling refresh endpoint returns 401/403 | Missing permissions or invalid authentication | Check security policy and operational identity |
+| Refresh-scoped bean recreates but initialization fails | New value invalid or resource cannot be recreated | Check validation, secret-masked logs, and resource lifecycle |
+| Some beans update, some do not | Beans have different lifecycle mechanisms | Inventory beans consuming configuration and inspect each one |
 
-Không ghi giá trị bí mật vào log để kiểm tra. Nếu cần xác minh, hãy ghi tên property, revision hoặc trạng thái đã nạp; che giá trị nhạy cảm và bảo vệ các endpoint Actuator.
+Do not log secret values for debugging. When verification is needed, log property names, revisions, or loaded status; mask sensitive values and secure Actuator endpoints.
 
-## 10. Quy trình thiết kế một bean có cấu hình thay đổi
+## 10. Workflow for Designing a Bean with Changing Configuration
 
-Trước khi thêm **@Value** vào một bean, hãy trả lời:
+Before adding **@Value** to a bean, answer:
 
-1. Giá trị này chỉ cần đúng lúc khởi động hay có thể thay đổi trong lúc ứng dụng chạy?
-2. Nếu thay đổi, bean có thể tạo lại an toàn không?
-3. Có thành phần nào copy giá trị sang field hoặc cache riêng không?
-4. Có thể đọc trực tiếp từ Environment tại thời điểm sử dụng không?
-5. Nếu dùng **@RefreshScope**, các caller có giữ proxy Spring hay giữ target/value cũ?
-6. Thay đổi có ảnh hưởng tài nguyên ngoài bean như connection pool, socket hoặc listener không?
-7. Có kiểm thử chứng minh hành vi trước và sau refresh không?
+1. Is this value only needed at startup, or can it change while the application is running?
+2. If it changes, can the bean be safely recreated?
+3. Does any component copy the value into its own field or cache?
+4. Can it be read directly from Environment at the time of use?
+5. If using **@RefreshScope**, do callers hold the Spring proxy or an old target/value?
+6. Does the change affect resources outside the bean, such as connection pools, sockets, or listeners?
+7. Are there tests proving behavior before and after refresh?
 
-Với giá trị chỉ dùng khi khởi động, singleton thông thường và **@Value** là lựa chọn đơn giản. Với giá trị cần đổi nóng, hãy chọn **@RefreshScope** hoặc truy vấn Environment mỗi lần sử dụng. Với cấu hình phân cấp, cần nhiều kiểu dữ liệu và validation, hãy cân nhắc **@ConfigurationProperties** cùng cơ chế refresh phù hợp. Nếu tài nguyên không hỗ trợ thay đổi nóng, dùng restart/rolling restart.
+For startup-only values, a regular singleton and **@Value** are a simple choice. For values needing hot updates, choose **@RefreshScope** or query Environment on each use. For hierarchical configurations requiring multiple types and validation, consider **@ConfigurationProperties** with an appropriate refresh mechanism. If resources do not support hot changes, use a restart/rolling restart.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-1. Khi nào placeholder trong constructor parameter của **@Value** được resolve?
-2. Vì sao Environment có thể chứa giá trị mới nhưng field trong singleton vẫn chứa giá trị cũ?
-3. Gọi **POST /actuator/refresh** có làm constructor của mọi singleton chạy lại không?
-4. **@RefreshScope** sử dụng proxy và cache target như thế nào?
-5. Vì sao một singleton giữ proxy refresh-scoped có thể nhìn thấy target mới, nhưng singleton copy một số nguyên từ target lại không tự đổi?
-6. Khi nào **Environment.getProperty()** mỗi lần gọi phù hợp hơn việc inject **@Value** một lần?
-7. Những thay đổi cấu hình nào thường cần restart thay vì refresh?
-8. Cần kiểm tra những gì để chứng minh ứng dụng đang dùng giá trị mới sau refresh?
+1. When is a placeholder in a **@Value** constructor parameter resolved?
+2. Why can the Environment contain a new value while a field in a singleton still holds the old value?
+3. Does calling **POST /actuator/refresh** re-run the constructors of all singletons?
+4. How does **@RefreshScope** use proxies and target caching?
+5. Why can a singleton holding a refresh-scoped proxy see the new target, while a singleton that copied an integer from the target does not automatically update?
+6. When is calling **Environment.getProperty()** on each invocation preferable to injecting **@Value** once?
+7. Which configuration changes typically require a restart rather than a refresh?
+8. What must be verified to prove the application is using the new value after refresh?
 
-Hãy tạo hai bean thử nghiệm: một singleton thông thường và một bean có **@RefreshScope**. Inject cùng khóa bằng **@Value**, khởi động với giá trị 3, đổi cấu hình remote thành 5 rồi gọi refresh. So sánh kết quả qua từng bean và qua một singleton tiêu thụ giữ proxy. Sau đó thay singleton tiêu thụ để nó copy giá trị vào field, quan sát vì sao bản sao vẫn cũ. Ghi lại kết quả và xác định nơi nào cần đọc động, nơi nào cần refresh scope hoặc restart.
+Create two test beans: a regular singleton and a bean with **@RefreshScope**. Inject the same key with **@Value**, start with value 3, change remote configuration to 5, and call refresh. Compare the results via each bean and via a consuming singleton holding the proxy. Then modify the consuming singleton to copy the value into a field, and observe why the copy remains stale. Record the findings and identify where dynamic lookup, refresh scope, or restart is required.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Commons — Refresh Scope and Refreshing the Configuration](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html)
 - [Spring Cloud Config Client — Refreshing Configuration](https://docs.spring.io/spring-cloud-config/reference/client.html)
 - [Spring Framework — @Value Annotation](https://docs.spring.io/spring-framework/reference/core/beans/annotation-config/value-annotations.html)
-

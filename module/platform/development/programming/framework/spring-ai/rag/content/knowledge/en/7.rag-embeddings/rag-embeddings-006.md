@@ -1,250 +1,250 @@
-# Tác động của chuẩn hóa văn bản và metadata được đưa vào embedding
+# Impact of Text Normalization and Metadata Included in Embeddings
 
-Trong ứng dụng **SPRING_AI_RAG**, embedding model chuyển văn bản thành vector để hệ thống tìm các đoạn có ý nghĩa gần với câu hỏi. Chất lượng tìm kiếm vì vậy phụ thuộc trực tiếp vào văn bản mà mô hình nhận được. Nếu nội dung bị lỗi mã hóa, mất tiêu đề, trộn lẫn phần chân trang hoặc thiếu thông tin xác định phạm vi, vector tạo ra có thể không đại diện đúng cho đoạn tài liệu. Ngược lại, việc đưa mọi metadata vào văn bản embedding cũng có thể làm nhiễu biểu diễn và tăng chi phí.
+In a **SPRING_AI_RAG** application, the embedding model converts text into vectors so the system can find passages semantically close to a question. Search quality therefore depends directly on the text the model receives. If the content suffers from encoding corruption, missing headings, mixed-in footers, or missing scope information, the resulting vector may misrepresent the document passage. Conversely, stuffing every piece of metadata into the embedding text can add noise to the representation and inflate costs.
 
-Chuẩn hóa văn bản là quá trình làm sạch và thống nhất cách biểu diễn nội dung trước khi tạo embedding. Metadata là thông tin mô tả tài liệu hoặc đoạn tài liệu, chẳng hạn tiêu đề, loại tài liệu, phiên bản, nguồn, trang và phạm vi áp dụng. Một số metadata có ích về mặt ngữ nghĩa khi được đưa vào văn bản embedding; một số khác nên được giữ riêng để lọc, phân quyền, quản lý phiên bản hoặc dẫn nguồn.
+Text normalization is the process of cleaning and unifying how content is represented before generating embeddings. Metadata is information describing a document or passage, such as title, document type, version, source, page, and applicability scope. Some metadata is semantically helpful when included in the embedding text; other metadata should be kept separate for filtering, access control, version management, or source citation.
 
-Bài học này giải thích cách hai quyết định trên ảnh hưởng đến truy xuất, cách thiết kế văn bản embedding có kiểm soát và cách kiểm chứng thay đổi bằng thí nghiệm.
+This lesson explains how both decisions affect retrieval, how to design embedding text in a controlled way, and how to validate changes through experiments.
 
-## 1. Embedding phản ánh văn bản đầu vào
+## 1. Embeddings Reflect the Input Text
 
-Embedding model nhận một chuỗi văn bản và tạo ra vector số. Vector được dùng để so sánh mức độ gần nhau giữa câu hỏi và các đoạn tài liệu. Mô hình không tự biết một đoạn đến từ tài liệu nào, tiêu đề của nó là gì, áp dụng cho phiên bản nào hay người dùng hiện tại có quyền đọc nó, trừ khi những thông tin đó được cung cấp theo cách phù hợp.
+An embedding model takes a text string and produces a numeric vector. Vectors are used to compare proximity between a question and document passages. The model does not inherently know which document a passage came from, what its title is, which version it applies to, or whether the current user is authorized to read it, unless that information is provided appropriately.
 
-Có thể mô tả quá trình đơn giản như sau:
+The process can be illustrated simply as follows:
 
 ```text
-Tài liệu gốc
+Original document
     |
     v
-Trích xuất và chuẩn hóa văn bản
+Extract and normalize text
     |
-    +----> Metadata được giữ riêng để lọc và dẫn nguồn
+    +----> Metadata kept separate for filtering and citation
     |
     v
-Chọn nội dung ngữ nghĩa cần biểu diễn
+Select semantic content to represent
     |
     v
 Embedding model
     |
     v
-Vector + metadata trong vector store
+Vector + metadata in vector store
 ```
 
-Khi người dùng đặt câu hỏi, ứng dụng chuẩn hóa câu hỏi theo quy tắc tương thích, tạo vector truy vấn và tìm các vector gần nhất. Các đoạn được chọn sau đó mới được ghép vào ngữ cảnh cho chat model.
+When a user asks a question, the application normalizes the question using compatible rules, creates a query vector, and searches for the nearest vectors. The selected passages are only then assembled into context for the chat model.
 
-Một phép biến đổi văn bản có thể làm thay đổi vector. Ví dụ, xóa tiêu đề “Chính sách áp dụng cho khách hàng doanh nghiệp” có thể khiến nội dung phía dưới mất dấu hiệu về đối tượng áp dụng. Xóa dấu tiếng Việt có thể làm hai thuật ngữ khác nhau trở nên khó phân biệt. Thêm quá nhiều trường metadata như mã bản ghi, ngày cập nhật và tên hệ thống có thể khiến vector phản ánh các chuỗi lặp lại thay vì ý nghĩa của nội dung.
+A text transformation can alter the resulting vector. For example, removing the heading “Policy applicable to enterprise customers” can strip away cues about the target audience for the content underneath. Stripping Vietnamese diacritics can make two distinct terms hard to tell apart. Adding too many metadata fields such as record IDs, update dates, and system names can cause vectors to reflect repetitive boilerplate rather than content meaning.
 
-Vì vậy, mục tiêu không phải là làm văn bản ngắn nhất hoặc thêm nhiều thông tin nhất. Mục tiêu là cung cấp đầu vào rõ ràng, nhất quán và đủ ngữ cảnh để biểu diễn đúng ý nghĩa của từng chunk.
+Therefore, the goal is neither to make the text as short as possible nor to append the maximum amount of information. The goal is to supply clear, consistent input with enough context to accurately represent the meaning of each chunk.
 
-## 2. Chuẩn hóa văn bản trước khi tạo embedding
+## 2. Normalizing Text Before Generating Embeddings
 
-Văn bản thu thập từ PDF, Word, HTML, email hoặc hệ thống nghiệp vụ thường có định dạng không đồng nhất. Chuẩn hóa giúp giảm khác biệt kỹ thuật không mang ý nghĩa, đồng thời giữ lại các yếu tố có giá trị đối với truy xuất.
+Text collected from PDFs, Word files, HTML, emails, or business systems often has inconsistent formatting. Normalization reduces meaningless technical variation while preserving elements valuable for retrieval.
 
-### 2.1. Chuẩn hóa mã hóa và Unicode
+### 2.1. Encoding and Unicode Normalization
 
-Một ký tự tiếng Việt có thể được biểu diễn bằng một mã ký tự dựng sẵn hoặc một chuỗi ký tự cơ sở kết hợp dấu. Hai chuỗi nhìn giống nhau trên màn hình nhưng khác dạng Unicode có thể gây khác biệt khi so sánh hoặc xử lý văn bản.
+A Vietnamese character can be represented by a precomposed character code or a base character combined with diacritic sequences. Two strings that look identical on screen but use different Unicode forms can behave differently during comparison or text processing.
 
-Có thể chuẩn hóa Unicode về dạng NFC để đưa các biểu diễn tương đương về dạng nhất quán. Cần thực hiện nhất quán cho cả tài liệu và câu hỏi. Việc chuẩn hóa Unicode không đồng nghĩa với xóa dấu tiếng Việt.
+You can normalize Unicode to NFC form to bring equivalent representations into a consistent form. Apply this consistently to both documents and questions. Unicode normalization does not mean stripping Vietnamese diacritics.
 
-Ví dụ:
+For example:
 
-- Giữ nguyên dấu trong “bảo hiểm”, “bảo mật” và “bão”.
-- Chuẩn hóa các dạng Unicode tương đương về cùng biểu diễn.
-- Không chuyển toàn bộ tiếng Việt thành ASCII nếu chưa có thí nghiệm chứng minh cách đó có lợi cho mô hình và miền dữ liệu.
+- Preserve diacritics in “bảo hiểm”, “bảo mật”, and “bão”.
+- Normalize equivalent Unicode forms to a single representation.
+- Do not convert all Vietnamese text to ASCII unless experiments prove that approach benefits your model and domain data.
 
-Với dữ liệu đa ngôn ngữ, cần giữ nguyên các ký tự thuộc hệ chữ khác và kiểm tra các trường hợp tên riêng, ký hiệu kỹ thuật hoặc văn bản kết hợp nhiều ngôn ngữ.
+For multilingual data, preserve characters from other scripts and test edge cases involving proper names, technical symbols, or mixed-language text.
 
-### 2.2. Chuẩn hóa khoảng trắng và cấu trúc dòng
+### 2.2. Whitespace and Line Structure Normalization
 
-Có thể thống nhất kiểu xuống dòng, bỏ khoảng trắng thừa ở đầu/cuối dòng và giảm các chuỗi dấu cách không cần thiết. Tuy nhiên, không nên gộp mọi dòng thành một đoạn liên tục.
+You can standardize line endings, trim leading/trailing whitespace, and collapse redundant spaces. However, do not merge all lines into a single continuous paragraph.
 
-Tiêu đề, danh sách, bảng và ranh giới đoạn thường mang thông tin cấu trúc. Ví dụ, các dòng “Điều kiện”, “Ngoại lệ” và “Cách xử lý” cần được giữ riêng hoặc chuyển thành cấu trúc dễ đọc. Nếu nối chúng thành một câu dài, quan hệ giữa nhãn và nội dung có thể bị mờ.
+Headings, lists, tables, and paragraph breaks often carry structural information. For instance, lines such as “Conditions”, “Exceptions”, and “Handling Procedure” should remain separated or be converted into a clear readable structure. Merging them into one long sentence can blur the relationship between labels and values.
 
-Với bảng, nên giữ tên cột cùng giá trị tương ứng. Thay vì embedding các ô số rời rạc, có thể chuyển từng hàng thành câu có nhãn:
+For tables, keep column names together with their corresponding values. Instead of embedding isolated numeric cells, convert each row into labeled text:
 
 ```text
-Loại khách hàng: Doanh nghiệp
-Mức phí vận chuyển: 0 đồng
-Điều kiện: Đơn hàng từ 2.000.000 đồng
+Customer Type: Enterprise
+Shipping Fee: 0 VND
+Condition: Orders from 2,000,000 VND
 ```
 
-Cách chuyển đổi phải giữ đúng đơn vị, điều kiện và quan hệ giữa các cột.
+The conversion must preserve units, conditions, and relationships across columns accurately.
 
-### 2.3. Làm sạch nội dung trích xuất và OCR
+### 2.3. Cleaning Extracted and OCR Content
 
-PDF hoặc ảnh quét có thể tạo ra lỗi như ký tự nhận dạng nhầm, từ bị ngắt giữa dòng, tiêu đề lặp lại ở mỗi trang hoặc thứ tự đọc sai. Những lỗi này làm giảm chất lượng embedding vì mô hình nhận văn bản không giống nội dung gốc.
+PDFs or scanned images can introduce errors such as misrecognized characters, mid-line hyphenated word breaks, headers repeated on every page, or scrambled reading order. These errors degrade embedding quality because the model sees text that differs from the original content.
 
-Các thao tác thường hữu ích:
+Common helpful operations:
 
-- Ghép từ bị ngắt dòng khi xác định chắc chắn đó là lỗi trình bày.
-- Loại bỏ header/footer lặp lại không mang ý nghĩa đối với truy vấn.
-- Sửa lỗi OCR theo quy tắc có thể kiểm tra, giữ lại bản gốc để đối chiếu.
-- Khôi phục thứ tự đọc của cột và bảng.
-- Giữ tiêu đề, chú thích, đơn vị đo và nội dung cảnh báo có ý nghĩa.
+- Rejoin line-broken words when confirmed to be a layout artifact.
+- Remove repeated headers/footers that carry no search value.
+- Fix OCR errors using verifiable rules while preserving the original for reference.
+- Restore proper reading order across columns and tables.
+- Preserve headings, captions, units of measurement, and meaningful warning notices.
 
-Không tự động xóa mọi dòng ngắn, ký hiệu hoặc số. Một mã lỗi, số điều khoản, số phiên bản hay số hiệu tiêu chuẩn có thể là thông tin mà người dùng truy vấn chính xác.
+Do not automatically strip all short lines, symbols, or numbers. An error code, clause number, version number, or standard reference code may be the exact information users search for.
 
-### 2.4. Xử lý chữ hoa, chữ thường và dấu câu
+### 2.4. Handling Case and Punctuation
 
-Việc chuyển chữ hoa thành chữ thường có thể giảm khác biệt không cần thiết đối với văn bản thông thường. Tuy nhiên, một số miền có tên viết tắt, mã định danh, tên lớp Java, biến môi trường và mã sản phẩm phân biệt chữ hoa/chữ thường.
+Lowercasing can reduce unnecessary variation in general prose. However, some domains contain acronyms, identifiers, Java class names, environment variables, and product codes that are case-sensitive.
 
-Ví dụ, các chuỗi như ``JWT``, ``HTTP``, ``spring.ai.vectorstore`` hoặc ``RAG-API-401`` có thể cần được giữ nguyên. Dấu gạch nối, dấu chấm, dấu gạch dưới và dấu hai chấm cũng có thể là một phần của định danh.
+For example, strings like ``JWT``, ``HTTP``, ``spring.ai.vectorstore``, or ``RAG-API-401`` may need to remain intact. Hyphens, dots, underscores, and colons can also be part of identifiers.
 
-Không nên xóa toàn bộ dấu câu theo một quy tắc chung. Dấu câu giúp phân tách câu, điều kiện, danh sách và biểu thức kỹ thuật. Hãy chỉ chuẩn hóa những khác biệt trình bày thực sự không làm thay đổi nghĩa.
+Do not strip all punctuation under a blanket rule. Punctuation separates sentences, conditions, lists, and technical expressions. Normalize only formatting differences that truly do not alter meaning.
 
-### 2.5. Loại bỏ nội dung lặp và phần không hữu ích
+### 2.5. Removing Boilerplate and Unhelpful Content
 
-Một tài liệu có thể chứa banner, thông tin bản quyền, menu điều hướng hoặc chân trang giống nhau trên mọi trang. Những phần lặp lại này có thể chiếm nhiều vị trí trong embedding và làm các chunk khác nhau trở nên giống nhau không cần thiết.
+A document may contain banners, copyright notices, navigation menus, or identical footers on every page. These repeated blocks can occupy substantial space in embeddings and make distinct chunks appear artificially similar.
 
-Có thể loại bỏ phần lặp khi đã xác định rõ đó là nội dung trình bày. Cần thận trọng với các đoạn giống nhau nhưng có vai trò nghiệp vụ, ví dụ cảnh báo bảo mật, điều kiện áp dụng chung hoặc định nghĩa được nhắc lại có chủ đích. Nếu xóa chúng, chunk có thể mất ngữ cảnh cần thiết.
+Repeated sections can be removed once clearly identified as layout chrome. Be cautious with passages that repeat yet carry business meaning, such as security warnings, general applicability clauses, or intentionally restated definitions. Removing them can leave a chunk without necessary context.
 
-### 2.6. Chuẩn hóa theo loại nội dung
+### 2.6. Content-Type-Specific Normalization
 
-Không nên áp dụng cùng một bộ quy tắc cho mọi tài liệu. Một số ví dụ:
+Do not apply the exact same rule set to every document. Some examples:
 
-| Loại nội dung | Nên giữ hoặc xử lý | Rủi ro khi làm sạch quá mức |
+| Content Type | Keep or Process | Risk of Over-Cleaning |
 |---|---|---|
-| Tài liệu chính sách | Tiêu đề, điều khoản, phạm vi, ngày hiệu lực, ngoại lệ | Mất điều kiện hoặc nhầm phiên bản |
-| Tài liệu kỹ thuật | Tên API, mã lỗi, phiên bản, đoạn code và cấu hình | Hỏng định danh hoặc cú pháp |
-| Bảng dữ liệu | Tên cột, đơn vị, quan hệ hàng-cột | Số liệu mất ý nghĩa |
-| Tài liệu OCR | Thứ tự đọc, tiêu đề, chú thích, từ bị ngắt dòng | Nội dung sai hoặc thiếu |
-| FAQ | Cặp câu hỏi-trả lời và chủ đề | Câu trả lời tách khỏi câu hỏi |
-| Email hoặc biên bản | Người nói theo vai trò, thời điểm và chủ đề cần thiết | Mất ngữ cảnh hội thoại hoặc lộ dữ liệu cá nhân |
+| Policy documents | Titles, clauses, scope, effective dates, exceptions | Losing conditions or confusing versions |
+| Technical documentation | API names, error codes, versions, code snippets, and configs | Corrupting identifiers or syntax |
+| Data tables | Column names, units, row-column relationships | Numbers losing meaning |
+| OCR documents | Reading order, headings, captions, line-broken words | Corrupted or missing content |
+| FAQs | Question-answer pairs and topics | Answers detached from questions |
+| Emails or meeting notes | Speaker roles, timestamps, and necessary topics | Losing conversational context or exposing personal data |
 
-## 3. Metadata có thể ảnh hưởng đến embedding theo hai cách
+## 3. Metadata Can Affect Embeddings in Two Ways
 
-Cần phân biệt rõ hai cơ chế:
+Distinguish clearly between two mechanisms:
 
-1. **Metadata được giữ riêng:** lưu cùng tài liệu để lọc, phân quyền, quản lý phiên bản, hiển thị nguồn hoặc dẫn đến vị trí gốc. Các trường này không nhất thiết được chuyển thành văn bản để tạo embedding.
-2. **Metadata được đưa vào văn bản embedding:** chọn một số trường có giá trị ngữ nghĩa, ghép chúng với nội dung chunk trước khi tạo vector. Nhờ vậy, vector có thể phản ánh thêm chủ đề, loại tài liệu hoặc phạm vi nghiệp vụ.
+1. **Metadata kept separate:** stored alongside the document for filtering, authorization, version control, displaying sources, or linking back to the original location. These fields are not necessarily converted into text for embedding.
+2. **Metadata included in embedding text:** selecting fields with semantic value and prepending or combining them with chunk content before generating vectors. This enables vectors to capture topic, document type, or business scope.
 
-Trong Spring AI, ``Document`` tách nội dung văn bản và metadata thành các phần riêng. Cách một vector store hoặc integration tạo embedding từ ``Document`` phụ thuộc implementation và phiên bản. Không nên mặc định rằng mọi giá trị trong metadata map tự động được nối vào văn bản embedding. Nếu muốn một trường metadata tác động đến vector, hãy chủ động tạo văn bản đầu vào có chứa trường đó và xác minh đường đi dữ liệu trong phiên bản đang dùng.
+In Spring AI, ``Document`` separates text content and metadata into distinct parts. How a vector store or integration generates embeddings from a ``Document`` depends on the implementation and version. Do not assume all entries in the metadata map are automatically appended to the embedding text. If you want a metadata field to influence the vector, explicitly construct input text containing that field and verify the data path in your specific version.
 
-### 3.1. Metadata ngữ nghĩa nên cân nhắc đưa vào
+### 3.1. Semantic Metadata Worth Considering
 
-Những trường có thể giúp mô hình hiểu chunk đang nói về điều gì:
+Fields that help the model understand what a chunk is about:
 
-- Tiêu đề tài liệu hoặc tên chủ đề.
-- Tên chương, mục hoặc tiêu đề gần nhất của chunk.
-- Loại nội dung, chẳng hạn hướng dẫn, chính sách, FAQ hoặc tài liệu API.
-- Tên sản phẩm, dịch vụ, thành phần hoặc miền nghiệp vụ.
-- Đối tượng áp dụng nếu đối tượng đó là một phần ý nghĩa của nội dung.
-- Tên quy trình hoặc thuật ngữ chuyên môn cần thiết để hiểu đoạn trích.
+- Document title or topic name.
+- Chapter, section name, or nearest heading above the chunk.
+- Content type, such as guide, policy, FAQ, or API reference.
+- Product, service, component, or business domain name.
+- Target audience, when the audience is part of the content's meaning.
+- Workflow name or domain terminology necessary to understand the excerpt.
 
-Ví dụ, một chunk chỉ có nội dung “Thời hạn mặc định là 30 ngày” rất thiếu ngữ cảnh. Nếu thêm tiêu đề và mục, nội dung embedding có thể trở thành:
+For example, a chunk containing only “The default retention period is 30 days” lacks context. When title and section are added, the embedding content can become:
 
 ```text
-Tài liệu: Chính sách lưu trữ dữ liệu
-Mục: Nhật ký ứng dụng
-Loại nội dung: Quy định vận hành
+Document: Data Retention Policy
+Section: Application Logs
+Content Type: Operational Policy
 
-Nội dung:
-Thời hạn lưu nhật ký ứng dụng mặc định là 30 ngày để phục vụ điều tra sự cố.
+Content:
+The default retention period for application logs is 30 days to support incident investigation.
 ```
 
-Thông tin “Nhật ký ứng dụng” giúp phân biệt đoạn này với các quy định lưu trữ hồ sơ khách hàng, bản sao lưu hoặc dữ liệu giao dịch. Metadata được chọn đã bổ sung ngữ cảnh có ý nghĩa, thay vì chỉ thêm mã kỹ thuật.
+The “Application Logs” detail distinguishes this passage from policies covering customer records, backups, or transaction data. The selected metadata adds meaningful context instead of mere technical IDs.
 
-### 3.2. Metadata thường nên giữ riêng để lọc hoặc quản lý
+### 3.2. Metadata Typically Kept Separate for Filtering or Management
 
-Một số trường chủ yếu phục vụ truy vấn có điều kiện, định danh hoặc vận hành:
+Some fields primarily serve conditional queries, identification, or operations:
 
-| Trường metadata | Mục đích thường gặp | Có nên đưa vào embedding? |
+| Metadata Field | Common Purpose | Include in Embedding? |
 |---|---|---|
-| ``tenant_id`` | Cô lập dữ liệu theo khách hàng/tổ chức | Giữ riêng và dùng để lọc ở phía server |
-| ``access_roles`` | Kiểm soát quyền đọc | Giữ riêng; không dùng vector thay thế kiểm tra quyền |
-| ``document_id`` | Định danh và cập nhật tài liệu | Thường giữ riêng |
-| ``source_uri`` | Mở nguồn gốc hoặc dẫn nguồn | Giữ riêng; có thể đưa tên nguồn có ý nghĩa vào văn bản |
-| ``page_number`` | Xác định vị trí trích dẫn | Giữ riêng để hiển thị chính xác |
-| ``version`` | Lọc phiên bản tài liệu | Giữ riêng và dùng để lọc; chỉ đưa nhãn phiên bản vào văn bản nếu nó có ý nghĩa với truy vấn |
-| ``effective_from``, ``effective_to`` | Kiểm tra thời gian hiệu lực | Giữ riêng để lọc theo thời điểm |
-| ``ingested_at`` | Theo dõi thời điểm nạp | Thường giữ riêng |
-| ``checksum`` | Phát hiện nội dung thay đổi | Giữ riêng |
-| ``embedding_profile`` | Theo dõi quy tắc và mô hình tạo vector | Giữ riêng để quản lý chỉ mục |
+| ``tenant_id`` | Isolate data by customer/organization | Keep separate and filter server-side |
+| ``access_roles`` | Read access control | Keep separate; never substitute vectors for authorization checks |
+| ``document_id`` | Document identification and updates | Usually keep separate |
+| ``source_uri`` | Open original source or cite | Keep separate; meaningful source names may go in text |
+| ``page_number`` | Locate citation position | Keep separate for accurate display |
+| ``version`` | Filter document version | Keep separate for filtering; include version labels in text only if relevant to queries |
+| ``effective_from``, ``effective_to`` | Check validity period | Keep separate for time-based filtering |
+| ``ingested_at`` | Track ingestion timestamp | Usually keep separate |
+| ``checksum`` | Detect content changes | Keep separate |
+| ``embedding_profile`` | Track rules and model that generated vectors | Keep separate for index management |
 
-Không nên đưa mã tenant, danh sách quyền, token, bí mật hoặc thông tin cá nhân vào văn bản embedding chỉ vì chúng đang có sẵn trong metadata. Các trường này thường không giúp tìm kiếm ngữ nghĩa và có thể làm lộ thông tin nếu nội dung được gửi đến dịch vụ embedding bên ngoài.
+Do not put tenant IDs, permission lists, tokens, secrets, or personal data into embedding text simply because they exist in metadata. These fields rarely help semantic search and can leak information if content is sent to an external embedding service.
 
-Quan trọng hơn, việc một vector chứa thông tin về tenant hoặc quyền truy cập không tạo ra ranh giới bảo mật. Ứng dụng phải áp dụng bộ lọc theo danh tính đã xác thực ở phía server hoặc dùng cơ chế cô lập dữ liệu phù hợp. Không dựa vào similarity score hay prompt để ngăn truy cập trái phép.
+More importantly, embedding tenant or permission information inside a vector does not create a security boundary. The application must enforce filters based on authenticated identity server-side or use appropriate data isolation. Do not rely on similarity scores or prompts to block unauthorized access.
 
-## 4. Thiết kế văn bản embedding có cấu trúc
+## 4. Designing Structured Embedding Text
 
-Khi chọn metadata để đưa vào embedding, hãy tạo một mẫu văn bản nhất quán. Nhãn trường giúp mô hình phân biệt giá trị nào là tiêu đề, mục, sản phẩm hoặc nội dung chính. Không nên ghép các giá trị rời rạc thành một chuỗi khó hiểu.
+When selecting metadata to include in embeddings, define a consistent text template. Field labels help the model distinguish which value is the title, section, product, or main content. Do not concatenate unlabelled values into a confusing string.
 
-Một mẫu đơn giản:
+A simple template:
 
 ```text
-Tiêu đề: {title}
-Mục: {section}
-Loại tài liệu: {document_type}
-Sản phẩm: {product_name}
+Title: {title}
+Section: {section}
+Document Type: {document_type}
+Product: {product_name}
 
-Nội dung:
+Content:
 {normalized_chunk}
 ```
 
-Không phải trường nào cũng cần xuất hiện trong mọi tài liệu. Nếu một trường trống, hãy bỏ nhãn đó thay vì tạo các dòng “Sản phẩm: null” hoặc “Mục: không xác định” lặp lại trong hàng nghìn chunk. Giá trị chuẩn hóa nên ngắn gọn và có nghĩa với người đọc.
+Not every field needs to appear in every document. If a field is empty, omit that label instead of generating “Product: null” or “Section: unknown” lines repeated across thousands of chunks. Normalized values should be concise and meaningful to a human reader.
 
-Ví dụ, giả sử có hai chunk:
+For example, consider two chunks:
 
 **Chunk A**
 
 ```text
-Tiêu đề: Hướng dẫn tích hợp thanh toán
-Mục: Xác thực webhook
-Loại tài liệu: Hướng dẫn kỹ thuật
+Title: Payment Integration Guide
+Section: Webhook Verification
+Document Type: Technical Guide
 
-Nội dung:
-Máy chủ cần kiểm tra chữ ký webhook trước khi xử lý sự kiện thanh toán.
+Content:
+The server must verify the webhook signature before processing payment events.
 ```
 
 **Chunk B**
 
 ```text
-Tiêu đề: Hướng dẫn tích hợp thanh toán
-Mục: Xử lý hoàn tiền
-Loại tài liệu: Hướng dẫn kỹ thuật
+Title: Payment Integration Guide
+Section: Refund Processing
+Document Type: Technical Guide
 
-Nội dung:
-Chỉ thực hiện hoàn tiền sau khi xác minh trạng thái giao dịch và quyền của người yêu cầu.
+Content:
+Only issue refunds after verifying the transaction status and requester permissions.
 ```
 
-Nếu chỉ embedding phần nội dung ngắn, hai chunk có thể thiếu ngữ cảnh để phân biệt khi câu hỏi chỉ nói “xác minh trước khi xử lý”. Tiêu đề và mục giúp xác định phạm vi của từng chunk. Tuy vậy, thêm metadata cũng làm tăng số token và có thể khiến nhiều chunk cùng tài liệu giống nhau hơn. Cần đo tác động thay vì mặc định rằng thêm nhiều trường sẽ tốt hơn.
+If only the short body text were embedded, both chunks could lack distinguishing context when a query merely asks about “verifying before processing.” Title and section clarify each chunk's scope. However, adding metadata also increases token count and can make chunks from the same document look more similar to one another. Measure the impact instead of assuming more fields are always better.
 
-### 4.1. Giữ metadata nhất quán ở cấp chunk
+### 4.1. Keeping Metadata Consistent at the Chunk Level
 
-Khi chia một tài liệu thành nhiều chunk, mỗi chunk thường cần kế thừa các metadata cấp tài liệu như mã nguồn, phiên bản, loại tài liệu, tenant và trạng thái hiệu lực. Metadata cấp chunk có thể bổ sung trang, mục hoặc vị trí bắt đầu-kết thúc.
+When splitting a document into multiple chunks, each chunk usually needs to inherit document-level metadata such as source ID, version, document type, tenant, and validity status. Chunk-level metadata can add page, section, or start-end offsets.
 
-Cần tránh trường hợp một chunk được tạo từ trang của tài liệu A nhưng lại mang metadata của tài liệu B do lỗi ghép dữ liệu. Nên có quy tắc xác định metadata kế thừa, metadata riêng của chunk và cách xử lý khi một chunk đi qua ranh giới mục hoặc trang.
+Avoid bugs where a chunk extracted from a page of document A receives metadata from document B due to misaligned joins. Define clear rules for inherited metadata, chunk-specific metadata, and how to handle chunks that span section or page boundaries.
 
-Nếu chunk chứa nhiều mục khác nhau, có thể cân nhắc chia lại hoặc ghi rõ nhiều nhãn mục. Không gán một tiêu đề duy nhất khi nó không còn đại diện cho toàn bộ nội dung.
+If a chunk spans multiple distinct sections, consider re-splitting or listing multiple section labels explicitly. Do not assign a single heading when it no longer represents the entire content.
 
-### 4.2. Giữ bản gốc và phiên bản chuẩn hóa
+### 4.2. Retaining Originals Alongside Normalized Versions
 
-Không ghi đè tài liệu gốc bằng văn bản đã làm sạch. Nên lưu hoặc có thể tái tạo:
+Do not overwrite original documents with cleaned text. You should store or be able to reproduce:
 
-- Tệp và nội dung nguồn.
-- Văn bản sau trích xuất.
-- Văn bản chuẩn hóa.
-- Văn bản cuối cùng dùng để embedding.
-- Metadata nguồn và metadata đã chuẩn hóa.
-- Phiên bản pipeline chuẩn hóa và embedding profile.
+- Source file and raw content.
+- Post-extraction text.
+- Normalized text.
+- Final text used for embedding.
+- Source metadata and normalized metadata.
+- Normalization pipeline version and embedding profile.
 
-Điều này giúp kiểm tra khi kết quả truy xuất sai, so sánh cách xử lý trước và sau thay đổi, đồng thời tái tạo chỉ mục khi cần.
+This helps investigate bad retrieval results, compare behavior before and after changes, and rebuild indexes when needed.
 
-## 5. Áp dụng trong pipeline Spring AI
+## 5. Applying This in a Spring AI Pipeline
 
-Spring AI cung cấp ``Document`` để biểu diễn nội dung cùng metadata và ``VectorStore`` để lưu, tìm kiếm tài liệu. Khi tích hợp, cần xác định chính xác chuỗi nào được dùng để tạo embedding.
+Spring AI provides ``Document`` to represent content with metadata and ``VectorStore`` to store and search documents. When integrating, determine precisely which string is used to generate embeddings.
 
-Ví dụ minh họa dưới đây tạo văn bản embedding từ các trường ngữ nghĩa đã chọn, trong khi metadata vận hành được lưu riêng:
+The illustrative example below constructs embedding text from selected semantic fields while keeping operational metadata separate:
 
 ```java
 String normalizedChunk = normalizer.normalize(extractedChunk);
 
 String embeddingText = """
-        Tiêu đề: %s
-        Mục: %s
-        Loại tài liệu: %s
+        Title: %s
+        Section: %s
+        Document Type: %s
 
-        Nội dung:
+        Content:
         %s
         """.formatted(title, section, documentType, normalizedChunk);
 
@@ -262,9 +262,9 @@ Document document = new Document(embeddingText, metadata);
 vectorStore.add(List.of(document));
 ```
 
-Đây là ví dụ khái niệm; constructor và cách cấu hình bean phụ thuộc phiên bản Spring AI. Trong cấu hình thông thường, vector store nhận nội dung của ``Document`` để tạo embedding và lưu metadata đi kèm. Cần kiểm tra implementation cụ thể để xác nhận nó có sử dụng metadata map trong bước embedding hay không. Việc chủ động tạo ``embeddingText`` giúp những trường ngữ nghĩa đã chọn xuất hiện rõ trong nội dung đầu vào.
+This is a conceptual example; constructors and bean wiring depend on the Spring AI version. In a typical setup, the vector store reads the ``Document`` content to generate embeddings and persists the attached metadata. Check your specific implementation to confirm whether it uses the metadata map during embedding. Explicitly building ``embeddingText`` ensures selected semantic fields clearly appear in the embedding input.
 
-Ở thời điểm truy vấn, chuẩn hóa câu hỏi bằng quy tắc phù hợp và tạo truy vấn cho vector store:
+At query time, normalize the question with matching rules and construct a vector store query:
 
 ```java
 String normalizedQuestion = normalizer.normalizeQuery(question);
@@ -277,117 +277,117 @@ SearchRequest request = SearchRequest.builder()
 List<Document> candidates = vectorStore.similaritySearch(request);
 ```
 
-Cú pháp tìm kiếm và lọc metadata có thể khác theo phiên bản. Nếu cần lọc theo tenant, trạng thái hiệu lực hoặc quyền truy cập, hãy áp dụng điều kiện lọc được xây dựng từ thông tin đã xác thực ở server. Không nhận trực tiếp tenant hoặc quyền từ nội dung câu hỏi của người dùng.
+Search and metadata filter syntax may vary across versions. When filtering by tenant, validity status, or access permissions, build filter conditions from server-side authenticated identity. Never accept tenant or permission values directly from user question text.
 
-Trong ứng dụng thực tế, nên tách các trách nhiệm thành những thành phần dễ kiểm thử:
+In production applications, separate responsibilities into testable components:
 
-1. **Text extractor:** đọc PDF, HTML, Word hoặc nguồn dữ liệu khác và giữ lại cấu trúc cần thiết.
-2. **Normalizer:** chuẩn hóa Unicode, khoảng trắng, cấu trúc và lỗi trích xuất theo profile.
-3. **Metadata mapper:** tạo metadata cấp tài liệu và cấp chunk từ nguồn đáng tin cậy.
-4. **Embedding text builder:** chọn và ghép các trường ngữ nghĩa vào nội dung embedding.
-5. **Indexer:** tạo embedding, ghi vector và metadata vào vector store.
-6. **Retriever:** chuẩn hóa truy vấn, áp dụng bộ lọc quyền và tìm các chunk ứng viên.
-7. **Citation resolver:** dùng metadata nguồn và vị trí để tạo trích dẫn có thể kiểm chứng.
+1. **Text extractor:** reads PDFs, HTML, Word, or other sources and retains needed structure.
+2. **Normalizer:** standardizes Unicode, whitespace, layout, and extraction artifacts per profile.
+3. **Metadata mapper:** produces document-level and chunk-level metadata from trusted sources.
+4. **Embedding text builder:** selects and formats semantic fields into embedding content.
+5. **Indexer:** generates embeddings and writes vectors and metadata to the vector store.
+6. **Retriever:** normalizes queries, applies permission filters, and retrieves candidate chunks.
+7. **Citation resolver:** uses source and location metadata to build verifiable citations.
 
-Các thành phần này giúp quan sát được văn bản trước và sau chuẩn hóa, đồng thời xác định thay đổi nào đã tác động đến kết quả truy xuất.
+These components make text observable before and after normalization and pinpoint which change affected retrieval results.
 
-## 6. Những lỗi thiết kế thường gặp
+## 6. Common Design Mistakes
 
-| Lỗi | Tác động | Cách xử lý |
+| Mistake | Impact | How to Handle |
 |---|---|---|
-| Xóa dấu tiếng Việt hàng loạt | Làm mất khác biệt giữa các từ và giảm chất lượng ngữ nghĩa | Giữ dấu; chỉ thử biến đổi này khi có tập đánh giá chứng minh lợi ích |
-| Xóa tiêu đề và heading | Chunk mất chủ đề và phạm vi | Kế thừa tiêu đề gần nhất hoặc ghép nhãn mục vào embedding text |
-| Xóa mọi số và dấu câu | Mất mã lỗi, phiên bản, điều kiện và đơn vị | Giữ định danh, số liệu và dấu câu có ý nghĩa |
-| Ghép toàn bộ metadata vào nội dung | Nhiễu vector, tăng token và có thể đưa dữ liệu nhạy cảm vào embedding | Chọn trường có giá trị ngữ nghĩa; giữ metadata vận hành riêng |
-| Cho rằng metadata map tự động được embedding | Thiếu thông tin ngữ nghĩa dù metadata vẫn được lưu | Kiểm tra implementation và tạo embedding text tường minh khi cần |
-| Dùng metadata thay cho bộ lọc quyền | Có thể trả về tài liệu ngoài phạm vi truy cập | Lọc phía server hoặc cô lập dữ liệu trước khi đưa kết quả cho mô hình |
-| Chuẩn hóa tài liệu và truy vấn không nhất quán | Khoảng cách vector có thể thay đổi ngoài dự kiến | Dùng profile tương thích và kiểm thử cả hai luồng |
-| Thay profile nhưng giữ vector cũ | Chỉ mục chứa các vector được tạo từ quy tắc khác nhau | Version hóa profile và lập chỉ mục lại khi đầu vào embedding thay đổi |
-| Xóa nội dung lặp mà không kiểm tra | Mất cảnh báo hoặc điều kiện áp dụng chung | Chỉ loại bỏ phần trình bày đã được xác nhận là dư thừa |
+| Stripping Vietnamese diacritics in bulk | Blurs distinctions between words and degrades semantic quality | Preserve diacritics; only test removal when an evaluation set proves benefit |
+| Stripping titles and headings | Chunks lose topic and scope | Inherit the nearest heading or prepend section labels to embedding text |
+| Removing all numbers and punctuation | Loses error codes, versions, conditions, and units | Keep meaningful identifiers, figures, and punctuation |
+| Concatenating all metadata into content | Adds vector noise, inflates tokens, and risks putting sensitive data into embeddings | Select semantically useful fields; keep operational metadata separate |
+| Assuming the metadata map is automatically embedded | Missing semantic context even though metadata is stored | Check the implementation and build embedding text explicitly when needed |
+| Using metadata instead of permission filters | Risks returning out-of-scope documents | Filter server-side or isolate data before passing results to the model |
+| Inconsistent document and query normalization | Vector distances can shift unexpectedly | Use compatible profiles and test both paths |
+| Changing profile while keeping old vectors | Index holds vectors generated under conflicting rules | Version profiles and re-index whenever embedding inputs change |
+| Removing repeated content without checking | Loses warnings or shared applicability clauses | Only strip layout elements confirmed to be redundant |
 
-Một lỗi đặc biệt khó phát hiện là chuẩn hóa làm văn bản trông gọn hơn nhưng xóa mất thông tin quyết định câu trả lời. Ví dụ, bỏ cụm “chỉ áp dụng cho môi trường thử nghiệm” có thể khiến một chunk bị hiểu nhầm là quy định cho môi trường sản xuất. Vì vậy, kiểm tra chất lượng văn bản sau chuẩn hóa cần có cả người đọc và các truy vấn đánh giá đại diện.
+An especially hard-to-spot mistake is normalization that makes text look cleaner while stripping away information decisive for the answer. For instance, removing the phrase “applies only to test environments” can cause a chunk to be mistaken for a production rule. Post-normalization quality checks therefore require both human review and representative evaluation queries.
 
-## 7. Đo tác động bằng thí nghiệm có kiểm soát
+## 7. Measuring Impact Through Controlled Experiments
 
-Không thể kết luận một profile chuẩn hóa tốt hơn chỉ bằng cách nhìn vector hoặc một vài kết quả tìm kiếm. Cần dùng cùng một tập tài liệu, câu hỏi và embedding model để so sánh các biến thể.
+You cannot conclude one normalization profile is better just by inspecting vectors or a handful of search results. Use the same document set, question set, and embedding model to compare variants.
 
-### 7.1. Tạo các biến thể đối chứng
+### 7.1. Creating Controlled Variants
 
-Có thể bắt đầu với bốn cấu hình:
+You can start with four configurations:
 
-| Biến thể | Nội dung đưa vào embedding | Mục đích |
+| Variant | Content Sent to Embedding | Purpose |
 |---|---|---|
-| A — Baseline | Văn bản trích xuất gần nguyên bản | Mốc so sánh |
-| B — Normalized | Văn bản đã chuẩn hóa Unicode, khoảng trắng và lỗi trình bày | Đo tác động của chuẩn hóa |
-| C — Contextual | Văn bản chuẩn hóa cộng tiêu đề và mục | Đo tác động của ngữ cảnh cấu trúc |
-| D — Selected metadata | Cấu hình C cộng một số trường ngữ nghĩa như loại tài liệu hoặc sản phẩm | Đo lợi ích của metadata được chọn |
+| A — Baseline | Near-raw extracted text | Comparison baseline |
+| B — Normalized | Text with normalized Unicode, whitespace, and layout fixes | Measure normalization impact |
+| C — Contextual | Normalized text plus title and section | Measure structural context impact |
+| D — Selected metadata | Configuration C plus selected semantic fields such as document type or product | Measure benefit of selected metadata |
 
-Giữ cố định kích thước chunk, overlap, embedding model, metric, top-k và bộ câu hỏi trong một lượt so sánh. Nếu thay nhiều yếu tố cùng lúc, sẽ khó xác định yếu tố nào tạo ra khác biệt.
+Hold chunk size, overlap, embedding model, metric, top-k, and the question set constant within a comparison run. Changing multiple factors simultaneously makes it hard to identify which change caused the difference.
 
-### 7.2. Đánh giá chất lượng truy xuất
+### 7.2. Evaluating Retrieval Quality
 
-Chuẩn bị câu hỏi và các chunk bằng chứng đã được người hiểu nghiệp vụ xác nhận. Đo ít nhất:
+Prepare questions and ground-truth evidence chunks verified by domain experts. Measure at least:
 
-- **Recall@k:** tỷ lệ câu hỏi có đoạn bằng chứng cần thiết xuất hiện trong top-k.
-- **Precision@k:** tỷ lệ kết quả top-k thực sự liên quan.
-- **MRR hoặc nDCG:** mức ưu tiên của các kết quả quan trọng.
-- **Scope accuracy:** kết quả có đúng đối tượng, sản phẩm, phiên bản và phạm vi áp dụng không.
-- **Filter correctness:** kết quả có tuân thủ tenant và quyền truy cập không.
+- **Recall@k:** proportion of questions where needed evidence chunks appear in the top-k.
+- **Precision@k:** proportion of top-k results that are truly relevant.
+- **MRR or nDCG:** priority ranking of important results.
+- **Scope accuracy:** whether results match the right audience, product, version, and applicability scope.
+- **Filter correctness:** whether results respect tenant and access permissions.
 
-Một profile có thể tăng Recall@k nhưng giảm Precision@k do nhiều chunk cùng tiêu đề được xếp gần nhau. Cần xem cả chất lượng và thứ tự kết quả, không chỉ số lượng tài liệu tìm thấy.
+A profile may raise Recall@k while lowering Precision@k if many chunks sharing the same heading cluster together. Examine both result quality and ordering, not just the count of retrieved documents.
 
-### 7.3. Đánh giá câu trả lời cuối cùng
+### 7.3. Evaluating the Final Answer
 
-Sau khi chọn cấu hình retrieval, kiểm tra ảnh hưởng đến câu trả lời của chat model:
+After selecting a retrieval configuration, test its effect on the chat model's answers:
 
-- Tính đúng và đầy đủ của câu trả lời.
-- Mức độ từng nhận định được bằng chứng hỗ trợ.
-- Độ chính xác của trích dẫn và vị trí nguồn.
-- Khả năng nhận biết thiếu bằng chứng và từ chối đúng lúc.
-- Độ trễ, số token và chi phí tạo embedding/truy xuất/sinh câu trả lời.
+- Correctness and completeness of the answer.
+- Degree to which each claim is supported by evidence.
+- Accuracy of citations and source locations.
+- Ability to recognize missing evidence and abstain appropriately.
+- Latency, token counts, and cost of embedding/retrieval/generation.
 
-Metadata được đưa vào embedding có thể giúp truy xuất đúng chủ đề nhưng không tự bảo đảm chat model dẫn nguồn chính xác. Trích dẫn vẫn phải được tạo từ metadata nguồn đã lưu và kiểm tra với nội dung thực tế.
+Metadata included in embeddings can help retrieve the right topic, but it does not automatically guarantee the chat model cites sources accurately. Citations must still be constructed from stored source metadata and verified against actual content.
 
-### 7.4. Kiểm tra cả trường hợp truy vấn khó
+### 7.4. Testing Challenging Query Cases
 
-Tập đánh giá nên có:
+The evaluation set should include:
 
-- Câu hỏi dùng từ đồng nghĩa hoặc diễn đạt khác tiêu đề.
-- Câu hỏi chứa mã, tên API, số phiên bản và ký hiệu.
-- Câu hỏi tiếng Việt tìm tài liệu tiếng Anh hoặc ngược lại.
-- Tài liệu có nhiều mục gần nhau nhưng phạm vi khác nhau.
-- Tài liệu cũ và mới có nội dung tương tự.
-- Câu hỏi không có câu trả lời trong kho.
-- Người dùng chỉ có quyền truy cập một phần tài liệu.
+- Questions using synonyms or wording different from headings.
+- Questions containing codes, API names, version numbers, and symbols.
+- Vietnamese questions searching English documents, or vice versa.
+- Documents containing adjacent sections with different applicability scopes.
+- Old and new documents with similar content.
+- Questions with no answer in the store.
+- Users authorized to access only a subset of documents.
 
-Chia tập dữ liệu thành phần phát triển và phần kiểm thử giữ riêng. Dùng tập phát triển để điều chỉnh profile; dùng tập kiểm thử để xác nhận kết quả cuối cùng, tránh tối ưu quá mức cho những câu hỏi đã biết.
+Split the dataset into a development set and a held-out test set. Use the development set to tune profiles; use the test set to confirm final results and avoid overfitting to known questions.
 
-## 8. Quản lý phiên bản chuẩn hóa và tái lập chỉ mục
+## 8. Managing Normalization Versions and Re-Indexing
 
-Chuẩn hóa văn bản và cách ghép metadata là một phần của quy trình tạo embedding. Khi thay đổi các quy tắc này, vector mới có thể không còn tương thích với vector cũ về mặt ngữ nghĩa, ngay cả khi embedding model không đổi.
+Text normalization and metadata formatting are part of the embedding generation process. When these rules change, new vectors may no longer be semantically compatible with old vectors, even if the embedding model stays the same.
 
-Nên lưu các thông tin sau cho mỗi lần lập chỉ mục:
+Record the following for every indexing run:
 
-- Phiên bản parser hoặc bộ trích xuất.
-- Phiên bản normalization profile.
-- Quy tắc chọn metadata và phiên bản embedding text template.
-- Tên, phiên bản và số chiều embedding model.
-- Cấu hình chunking, overlap và bộ lọc dữ liệu.
-- Phiên bản tài liệu nguồn và thời điểm lập chỉ mục.
+- Parser or extractor version.
+- Normalization profile version.
+- Metadata selection rules and embedding text template version.
+- Embedding model name, version, and dimensions.
+- Chunking configuration, overlap, and data filters.
+- Source document version and indexing timestamp.
 
-Khi thay đổi chỉ tác động đến metadata vận hành được giữ riêng, có thể chỉ cần cập nhật metadata nếu vector store hỗ trợ thao tác đó và nội dung embedding không đổi. Khi thay đổi nội dung chuẩn hóa, trường ngữ nghĩa được ghép vào embedding text, chunking hoặc embedding model, cần tạo lại vector cho các chunk chịu ảnh hưởng. Không trộn vector cũ và mới mà không có kế hoạch tương thích và kiểm soát phiên bản.
+When changes only affect operational metadata kept separate, updating metadata alone may suffice if the vector store supports it and embedding content did not change. When normalized content, semantic fields concatenated into embedding text, chunking, or the embedding model change, regenerate vectors for affected chunks. Never mix old and new vectors without a compatibility plan and version control.
 
-Quy trình cập nhật nên bảo đảm không có khoảng thời gian mà ứng dụng truy vấn nhầm chỉ mục đang xây dựng dở. Có thể tạo chỉ mục mới theo profile mới, kiểm tra số lượng bản ghi và chất lượng truy xuất, sau đó chuyển ứng dụng sang chỉ mục mới. Việc xóa chỉ mục cũ cần theo chính sách lưu giữ và quy trình khôi phục của hệ thống.
+The update workflow must ensure there is no window where the application accidentally queries a partially built index. You can create a new index under the new profile, verify record counts and retrieval quality, and then switch the application to the new index. Deleting the old index should follow system retention and recovery policies.
 
-## 9. Nguyên tắc lựa chọn thực tế
+## 9. Practical Selection Guidelines
 
-Khi quyết định có nên chuẩn hóa hoặc đưa metadata vào embedding, hãy tự hỏi:
+When deciding whether to normalize or include metadata in embeddings, ask yourself:
 
-1. Thông tin này có giúp phân biệt ý nghĩa của chunk đối với câu hỏi không?
-2. Thông tin đó có ổn định và đáng tin cậy trong nguồn dữ liệu không?
-3. Nó có thể được xử lý tốt hơn bằng bộ lọc metadata thay vì similarity search không?
-4. Việc đưa nó vào embedding có làm lộ dữ liệu nhạy cảm hoặc tăng chi phí không?
-5. Có thể đo lợi ích bằng một tập truy vấn và bằng chứng chuẩn không?
-6. Có thể tái tạo vector khi quy tắc chuẩn hóa hoặc mẫu ghép metadata thay đổi không?
+1. Does this information help distinguish a chunk's meaning relative to user questions?
+2. Is the information stable and reliable in the source data?
+3. Can it be handled better via metadata filters instead of similarity search?
+4. Would including it in embeddings expose sensitive data or inflate costs?
+5. Can its benefit be measured using a benchmark query and evidence set?
+6. Can vectors be regenerated whenever normalization rules or metadata templates change?
 
-Chuẩn hóa tốt loại bỏ khác biệt kỹ thuật không cần thiết nhưng giữ nguyên ngữ nghĩa. Metadata tốt bổ sung đúng ngữ cảnh cho embedding và hỗ trợ lọc, phân quyền, quản lý nguồn ở nơi phù hợp. Khi hai phần được thiết kế tách bạch, version hóa và đánh giá có kiểm soát, pipeline RAG có thể truy xuất đúng phạm vi hơn, tạo trích dẫn đáng tin cậy hơn và duy trì được khả năng tái lập thí nghiệm.
+Good normalization removes unnecessary technical variation while preserving meaning. Good metadata adds helpful context to embeddings while supporting filtering, authorization, and source tracking in the right place. When both are cleanly separated, versioned, and evaluated in controlled experiments, a RAG pipeline retrieves more accurate scope, produces more trustworthy citations, and preserves experimental reproducibility.

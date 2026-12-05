@@ -1,24 +1,24 @@
-# Ủy quyền thao tác driver khi cần truy cập mức thấp
+# Delegating Driver Operations When Low-Level Access Is Needed
 
-`Neo4jClient` cung cấp API fluent để viết Cypher, bind tham số và ánh xạ kết quả. Phần lớn truy vấn ứng dụng có thể dùng trực tiếp API này. Tuy nhiên, đôi khi use case cần kiểm soát chi tiết hơn cách chạy statement, đọc `Record`, lấy `ResultSummary` hoặc thực hiện nhiều thao tác Driver trong cùng một callback. Khi đó, `Neo4jClient.delegateTo(...)` cho phép ủy quyền phần tương tác database cho Neo4j Java Driver thông qua một query runner do Spring quản lý.
+`Neo4jClient` provides a fluent API to write Cypher, bind parameters, and map results. Most application queries can use this API directly. However, a use case sometimes needs finer control over how statements are executed, reading `Record` instances, retrieving `ResultSummary`, or performing multiple Driver operations inside a single callback. In those cases, `Neo4jClient.delegateTo(...)` lets you delegate database interaction to the Neo4j Java Driver through a Spring-managed query runner.
 
-Điểm quan trọng là runner được ủy quyền có thể tham gia transaction Spring hiện tại. Nếu tự tạo session hoặc transaction mới bằng `Driver` bên trong một phương thức `@Transactional`, thao tác đó có thể chạy ngoài transaction đang quản lý bởi Spring. Vì vậy, khi cần API mức thấp mà vẫn muốn giữ transaction integration, hãy ưu tiên runner do `Neo4jClient` cung cấp.
+The key point is that the delegated runner can participate in the active Spring transaction. If you open a new session or transaction manually using `Driver` inside a `@Transactional` method, that operation may run outside the Spring-managed transaction. Therefore, when you need low-level API access while preserving transaction integration, prefer the runner provided by `Neo4jClient`.
 
-## 1. Khi nào cần truy cập mức thấp?
+## 1. When Is Low-Level Access Needed?
 
-`Neo4jClient.query(...).fetch()` và `fetchAs(...).mappedBy(...)` đã đáp ứng phần lớn nhu cầu đọc và ghi. Chỉ cân nhắc ủy quyền khi cần một khả năng cụ thể mà API fluent không diễn đạt thuận tiện, ví dụ:
+`Neo4jClient.query(...).fetch()` and `fetchAs(...).mappedBy(...)` already satisfy most read and write needs. Only consider delegation when you need a specific capability that the fluent API does not express conveniently, such as:
 
-- Thực hiện nhiều lần gọi `runner.run(...)` trong cùng callback.
-- Đọc trực tiếp `Record` và dùng các phương thức của Neo4j Java Driver.
-- Lấy `ResultSummary` và các counter của thao tác ghi.
-- Tận dụng một API nhận `QueryRunner` hoặc `ReactiveQueryRunner`, chẳng hạn một tiện ích nội bộ hoặc tích hợp Cypher-DSL.
-- Kiểm soát rõ cách tiêu thụ kết quả và chuyển đổi dữ liệu ở cấp Driver.
+- Making multiple `runner.run(...)` calls within the same callback.
+- Reading `Record` directly and calling Neo4j Java Driver methods.
+- Retrieving `ResultSummary` and counters from write operations.
+- Leveraging an API that expects a `QueryRunner` or `ReactiveQueryRunner`, such as an internal utility or Cypher-DSL integration.
+- Explicitly controlling result consumption and data conversion at the Driver level.
 
-Không cần dùng `delegateTo` chỉ để chạy một câu `MATCH` đơn giản, bind vài tham số hoặc map một DTO. Với các trường hợp đó, API `query`, `bind`, `fetchAs` và `run` của `Neo4jClient` dễ đọc hơn.
+Do not use `delegateTo` merely to run a simple `MATCH`, bind a few parameters, or map a DTO. For those cases, `Neo4jClient`'s `query`, `bind`, `fetchAs`, and `run` APIs are much easier to read.
 
-## 2. delegateTo() hoạt động như thế nào?
+## 2. How Does delegateTo() Work?
 
-Với imperative `Neo4jClient`, `delegateTo(...)` nhận callback sử dụng một `QueryRunner`. Callback trả về `Optional<T>`, sau đó gọi `.run()` để thực thi phần ủy quyền và nhận kết quả:
+With the imperative `Neo4jClient`, `delegateTo(...)` accepts a callback that uses a `QueryRunner`. The callback returns `Optional<T>`, and then `.run()` executes the delegation and returns the result:
 
 ```java
 Optional<Long> count = neo4jClient
@@ -34,20 +34,20 @@ Optional<Long> count = neo4jClient
         .run();
 ```
 
-Các thành phần trong ví dụ:
+Elements in the example:
 
-- `delegateTo(...)` chuyển quyền thực hiện truy vấn cho callback.
-- `runner` là query runner được Neo4jClient cung cấp; nó tương thích với API truy vấn mức thấp của Neo4j Java Driver.
-- `runner.run(...)` thực thi Cypher và trả về kết quả Driver.
-- `single()` đọc một record và yêu cầu kết quả có đúng một record.
-- `Optional.of(total)` trả kết quả cho lời gọi bên ngoài.
-- `.run()` cuối cùng kích hoạt callback và trả về `Optional<Long>`.
+- `delegateTo(...)` hands query execution control over to the callback.
+- `runner` is the query runner supplied by Neo4jClient; it is compatible with the Neo4j Java Driver's low-level query API.
+- `runner.run(...)` executes Cypher and returns a Driver result.
+- `single()` reads one record and requires the result to contain exactly one record.
+- `Optional.of(total)` returns the result to the outer caller.
+- `.run()` finally triggers the callback and returns `Optional<Long>`.
 
-Trong Spring Data Neo4j 8.1, kiểu callback được khai báo bằng `QueryRunner` của package `org.neo4j.driver`. Một số tài liệu tham khảo dùng tên `StatementRunner` để mô tả runner. Hãy đối chiếu chữ ký API của đúng phiên bản SDN mà dự án đang sử dụng.
+In Spring Data Neo4j 8.1, the callback type is declared using `QueryRunner` from the `org.neo4j.driver` package. Some reference materials use the name `StatementRunner` to describe the runner. Always verify the API signature against the exact SDN version your project uses.
 
-## 3. Đọc Record và bind tham số bằng Driver API
+## 3. Reading Records and Binding Parameters with the Driver API
 
-Trong callback, dùng các overload của `QueryRunner.run(...)` để truyền Cypher cùng map tham số. Cách này vẫn giữ dữ liệu tách khỏi câu lệnh và tránh nối chuỗi đầu vào:
+Inside the callback, use `QueryRunner.run(...)` overloads to pass Cypher along with a parameter map. This still keeps data separate from the statement and avoids string concatenation:
 
 ```java
 import java.util.Map;
@@ -90,20 +90,20 @@ public class PersonDriverReader {
 }
 ```
 
-DTO nhận kết quả:
+Result DTO:
 
 ```java
 public record PersonSummary(String personId, String name) {
 }
 ```
 
-`single()` phù hợp khi điều kiện truy vấn được bảo đảm trả đúng một record. Nếu không tìm thấy hoặc có nhiều hơn một record, thao tác này báo lỗi theo quy ước của Driver. Nếu kết quả có thể không tồn tại, hãy dùng cách đọc có kiểm soát như `list()` rồi xử lý danh sách rỗng hoặc dùng API kết quả phù hợp với phiên bản Driver.
+`single()` fits when the query condition is guaranteed to return exactly one record. If zero or more than one record is found, this operation throws an error per Driver semantics. When a result might not exist, use controlled reading like `list()` and handle empty lists, or use the result API suited to your Driver version.
 
-`Map.of(...)` không chấp nhận key hoặc value null. Nếu tham số có thể null, hãy dùng một `Map` có thể chứa giá trị null theo yêu cầu của Driver và xác định rõ ý nghĩa null trong Cypher.
+`Map.of(...)` does not accept null keys or values. If a parameter can be null, use a `Map` that allows null values as accepted by the Driver and explicitly define what null means in Cypher.
 
-## 4. Thực hiện nhiều thao tác trong cùng callback
+## 4. Performing Multiple Operations in the Same Callback
 
-Một lợi ích của delegation là có thể thực hiện nhiều lệnh qua cùng runner trong một callback. Ví dụ, đọc số lượng node và lấy danh sách label:
+One benefit of delegation is executing multiple statements via the same runner within one callback. For example, reading the node count and fetching the list of labels:
 
 ```java
 import java.util.List;
@@ -131,13 +131,13 @@ public Optional<GraphOverview> readOverview() {
 }
 ```
 
-Callback trả về một đối tượng tổng hợp từ hai kết quả Driver. Hãy tiêu thụ mỗi `Result` ngay trong callback bằng `single()`, `list(...)` hoặc `consume()`; không trả một `Result` chưa được tiêu thụ ra ngoài callback để dùng sau khi phạm vi delegation kết thúc.
+The callback returns an aggregated object built from two Driver results. Consume each `Result` immediately inside the callback via `single()`, `list(...)`, or `consume()`; do not return an unconsumed `Result` outside the callback to use after the delegation scope ends.
 
-Việc hai thao tác nằm trong cùng callback giúp chúng dùng runner được cung cấp cho cùng phạm vi tương tác. Nếu cần tính nguyên tử giữa nhiều lệnh, hãy gọi delegation trong transaction Spring đã cấu hình và bảo đảm transaction manager cùng Neo4jClient dùng chung Driver.
+Keeping both operations in the same callback lets them share the runner provided for that interaction scope. If atomicity across multiple statements is required, invoke the delegation inside a configured Spring transaction and ensure the transaction manager and `Neo4jClient` share the same Driver.
 
-## 5. Lấy ResultSummary và các counter
+## 5. Retrieving ResultSummary and Counters
 
-Với lệnh ghi không cần `RETURN`, có thể đọc `ResultSummary` từ kết quả Driver để biết số node, relationship hoặc property đã thay đổi:
+For write statements without `RETURN`, you can read `ResultSummary` from the Driver result to see how many nodes, relationships, or properties were modified:
 
 ```java
 import java.util.Map;
@@ -160,13 +160,13 @@ public Optional<Long> deactivatePerson(String personId) {
 }
 ```
 
-`consume()` tiêu thụ kết quả và trả về summary. `propertiesSet()` là số property đã được đặt trong transaction statement đó; nó không nhất thiết bằng số node được cập nhật vì một node có thể thay đổi nhiều property. Nếu cần biết có bao nhiêu node được cập nhật, hãy thiết kế query và counter phù hợp, hoặc trả về một số lượng rõ ràng từ Cypher.
+`consume()` consumes the result and returns the summary. `propertiesSet()` is the number of properties set by that statement; it does not necessarily equal the number of updated nodes because a single node can have multiple properties modified. If you need to know how many nodes were updated, design the query and counters accordingly, or return an explicit count from Cypher.
 
-Với truy vấn có `RETURN`, hãy đọc hết kết quả trước khi lấy summary. Với truy vấn không trả record, `consume()` là cách rõ ràng để hoàn tất và lấy thống kê thực thi.
+For queries with `RETURN`, read all results before inspecting the summary. For queries returning no records, `consume()` is a clean way to complete execution and retrieve execution statistics.
 
-## 6. Chọn database khi ủy quyền
+## 6. Selecting a Database When Delegating
 
-Theo mặc định, `delegateTo` dùng database được cấu hình trong Neo4jClient. Nếu cần chạy trên database khác, có thể chọn database trước khi gọi `.run()`:
+By default, `delegateTo` uses the database configured in `Neo4jClient`. If you need to run against a different database, select the database before calling `.run()`:
 
 ```java
 Optional<Long> count = neo4jClient
@@ -182,13 +182,13 @@ Optional<Long> count = neo4jClient
         .run();
 ```
 
-Tên database phải là giá trị được ứng dụng tin cậy và có quyền truy cập. Không lấy trực tiếp tên database từ request rồi chuyển vào `.in(...)` mà không kiểm tra danh sách cho phép. Nếu ứng dụng luôn dùng một database, hãy để cấu hình Neo4jClient quyết định thay vì truyền database lặp lại ở mọi nơi.
+The database name must be a value trusted and accessible by the application. Do not take a database name directly from a request and pass it into `.in(...)` without checking an allowlist. If the application always targets a single database, let `Neo4jClient`'s configuration decide rather than passing the database repeatedly everywhere.
 
-## 7. Giữ transaction Spring khi dùng QueryRunner
+## 7. Preserving Spring Transactions When Using QueryRunner
 
-`Neo4jClient` được tích hợp với transaction management của Spring. Runner mà callback nhận được được cung cấp để các thao tác Driver có thể tham gia transaction đang hoạt động.
+`Neo4jClient` integrates with Spring's transaction management. The runner supplied to the callback is provided so that Driver operations can participate in the active transaction.
 
-Ví dụ service có transaction:
+Example transactional service:
 
 ```java
 import java.util.Optional;
@@ -220,26 +220,26 @@ public class PersonMaintenanceService {
 }
 ```
 
-Trong ví dụ, `@Transactional` mở transaction ở tầng service; delegation dùng runner do Neo4jClient cung cấp để thực thi trong phạm vi transaction đó. Nếu có lỗi làm transaction rollback, thay đổi trong transaction cũng được rollback theo.
+In this example, `@Transactional` opens a transaction at the service layer; delegation uses the runner supplied by `Neo4jClient` to execute within that transaction's scope. If an error causes the transaction to roll back, changes made within the transaction are rolled back as well.
 
-Điều kiện quan trọng là Neo4jClient và `Neo4jTransactionManager` phải dùng cùng một `Driver` instance. Spring Boot starter thường cung cấp các bean được cấu hình đồng bộ; nếu tự tạo client hoặc transaction manager, hãy bảo đảm chúng chia sẻ cùng Driver.
+The critical requirement is that `Neo4jClient` and `Neo4jTransactionManager` must share the same `Driver` instance. The Spring Boot starter usually provides aligned beans; if you configure the client or transaction manager manually, ensure they share the same Driver.
 
-### Tránh tự mở session bên trong transaction Spring
+### Avoid Opening Sessions Manually Inside a Spring Transaction
 
-Đoạn code sau có thể tạo session và transaction riêng, không tự động tham gia transaction Spring hiện tại:
+The following code can create a separate session and transaction that do not automatically join the active Spring transaction:
 
 ```java
-// Không dùng cách này để tham gia transaction Spring đang hoạt động.
+// Do not use this approach to join an active Spring transaction.
 try (var session = driver.session()) {
     session.executeWrite(tx -> tx.run("MATCH (n) RETURN count(n)").consume());
 }
 ```
 
-Nếu thao tác này chạy trong một phương thức `@Transactional`, transaction được mở trực tiếp từ Driver có thể commit hoặc rollback độc lập. Khi cần tương tác mức thấp trong transaction Spring, hãy dùng runner được cấp bởi `delegateTo` hoặc `getQueryRunner()` của Neo4jClient theo API phiên bản dự án.
+If this runs inside a `@Transactional` method, the transaction opened directly from the Driver may commit or roll back independently. When you need low-level interaction inside a Spring transaction, use the runner provided by `Neo4jClient`'s `delegateTo` or `getQueryRunner()` according to your project's SDN API version.
 
-## 8. ReactiveNeo4jClient và ReactiveQueryRunner
+## 8. ReactiveNeo4jClient and ReactiveQueryRunner
 
-Với ứng dụng reactive, dùng `ReactiveNeo4jClient.delegateTo(...)`. Callback nhận `ReactiveQueryRunner` và trả về `Mono<T>`; không chặn luồng bằng `.block()` bên trong callback:
+For reactive applications, use `ReactiveNeo4jClient.delegateTo(...)`. The callback receives a `ReactiveQueryRunner` and returns `Mono<T>`; do not block the thread with `.block()` inside the callback:
 
 ```java
 import org.springframework.data.neo4j.core.ReactiveNeo4jClient;
@@ -264,13 +264,13 @@ public class ReactivePersonMaintenance {
 }
 ```
 
-Reactive runner sử dụng API reactive của Neo4j Driver. `Mono.from(...summary())` chuyển publisher summary thành `Mono`, sau đó `map` lấy số node đã xóa. Query chỉ thực thi khi publisher được subscribe.
+The reactive runner uses the Neo4j Driver's reactive API. `Mono.from(...summary())` converts the summary publisher into a `Mono`, and `map` extracts the deleted node count. The query executes only when the publisher is subscribed to.
 
-Không trộn `Neo4jClient` imperative với `ReactiveQueryRunner`, hoặc `ReactiveNeo4jClient` với API blocking `QueryRunner`. Chọn client phù hợp với transaction manager và mô hình lập trình của ứng dụng.
+Do not mix imperative `Neo4jClient` with `ReactiveQueryRunner`, or `ReactiveNeo4jClient` with the blocking `QueryRunner` API. Choose the client matching your application's transaction manager and programming model.
 
-## 9. Khi nào nên dùng getQueryRunner()?
+## 9. When to Use getQueryRunner()?
 
-Trong các phiên bản SDN hiện đại, `Neo4jClient` còn cung cấp `getQueryRunner()` để lấy một `QueryRunner` tương thích với Neo4j Java Driver và được gắn với Spring transaction hiện tại. Có thể dùng nó khi một API khác cần nhận runner thay vì nhận toàn bộ Neo4jClient.
+In modern SDN versions, `Neo4jClient` also provides `getQueryRunner()` to obtain a `QueryRunner` compatible with the Neo4j Java Driver and bound to the active Spring transaction. You can use it when another API expects a runner instead of the full `Neo4jClient`.
 
 ```java
 import org.neo4j.driver.QueryRunner;
@@ -278,38 +278,38 @@ import org.neo4j.driver.QueryRunner;
 QueryRunner runner = neo4jClient.getQueryRunner();
 ```
 
-Với database cụ thể, API có overload nhận `DatabaseSelection`. Tên kiểu và các overload có thể thay đổi theo phiên bản SDN; hãy kiểm tra Javadoc của dependency đang dùng. Nếu chỉ cần chạy một nhóm thao tác ngay tại chỗ, `delegateTo(...)` thường thể hiện phạm vi callback và kết quả rõ ràng hơn.
+For a specific database, the API has an overload taking `DatabaseSelection`. Type names and overloads can vary across SDN versions; check the Javadoc of your project's dependency. When you only need to run a group of operations inline, `delegateTo(...)` usually makes the callback scope and outcome clearer.
 
-Không giữ runner hoặc `Result` để dùng sau khi transaction/callback kết thúc. Hãy thực hiện và tiêu thụ các thao tác trong phạm vi mà runner được cấp.
+Do not retain the runner or `Result` for use after the transaction/callback completes. Perform and consume operations within the scope where the runner was provided.
 
-## 10. Những lưu ý về an toàn và vòng đời tài nguyên
+## 10. Safety and Resource Lifecycle Notes
 
-- Dùng named parameter cho mọi giá trị dữ liệu; không nối chuỗi đầu vào vào Cypher.
-- Chỉ chọn database từ cấu hình hoặc danh sách được phép.
-- Tiêu thụ kết quả bằng `single()`, `list(...)` hoặc `consume()` trước khi rời callback.
-- Không mở session hoặc transaction độc lập nếu mục tiêu là tham gia transaction Spring.
-- Không tự đóng Driver do Spring Boot quản lý.
-- Không giữ `QueryRunner`, `Result` hoặc `Record` để sử dụng ngoài phạm vi tương tác.
-- Với kết quả lớn, tránh `list()` nếu không cần giữ toàn bộ dữ liệu trong bộ nhớ; cân nhắc xử lý theo lô hoặc API streaming phù hợp.
-- Khi dùng reactive runner, giữ pipeline non-blocking và chỉ thực thi khi publisher được subscribe.
+- Use named parameters for all data values; never concatenate input strings into Cypher.
+- Select databases only from configuration or an allowlist.
+- Consume results with `single()`, `list(...)`, or `consume()` before leaving the callback.
+- Do not open independent sessions or transactions when the goal is to join a Spring transaction.
+- Do not manually close a Spring Boot-managed Driver.
+- Do not retain `QueryRunner`, `Result`, or `Record` for use outside the interaction scope.
+- For large result sets, avoid `list()` if you do not need all data in memory at once; consider batch processing or an appropriate streaming API.
+- When using the reactive runner, keep the pipeline non-blocking and execute only when subscribed.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng `Driver.session()` trong phương thức `@Transactional` | Session mới có thể chạy ngoài transaction Spring | Dùng runner từ `delegateTo` hoặc `getQueryRunner()` |
-| Tạo Driver riêng cho Neo4jClient | Không đồng bộ transaction với transaction manager đang dùng Driver khác | Dùng cùng một Driver instance do Spring quản lý |
-| Không tiêu thụ `Result` | Kết quả hoặc tài nguyên phía Driver chưa được hoàn tất đúng cách | Gọi `single()`, `list(...)` hoặc `consume()` trong callback |
-| Trả `Result` ra ngoài callback | Dùng kết quả sau phạm vi runner hoặc transaction | Map sang DTO/giá trị đã materialize ngay trong callback |
-| Dùng `single()` khi query có thể trả nhiều record | Driver báo lỗi vì kết quả không đúng cardinality | Chọn `list()` hoặc sửa điều kiện truy vấn |
-| Dùng `Map.of()` với tham số null | Java ném lỗi trước khi truy vấn chạy | Chuẩn hóa null hoặc dùng map phù hợp |
-| Nối chuỗi tham số vào Cypher | Rủi ro injection và lỗi escape | Dùng overload nhận parameter map |
-| Gọi blocking API trong reactive callback | Chặn event loop và làm giảm khả năng mở rộng | Dùng `ReactiveQueryRunner` và Reactor operators |
-| Nghĩ `delegateTo` tự động chạy trên database mong muốn | Truy vấn chạy vào database mặc định | Dùng `.in("database")` khi cần và kiểm soát tên database |
+| Calling `Driver.session()` inside a `@Transactional` method | The new session may run outside the Spring transaction | Use the runner from `delegateTo` or `getQueryRunner()` |
+| Creating a separate Driver for `Neo4jClient` | Transaction fails to synchronize with the transaction manager using another Driver | Share a single Spring-managed Driver instance |
+| Not consuming `Result` | Results or Driver-side resources are not properly finalized | Call `single()`, `list(...)`, or `consume()` inside the callback |
+| Returning `Result` outside the callback | Accessing results outside the runner or transaction scope | Map to materialized DTOs or values inside the callback |
+| Using `single()` when a query can return multiple records | Driver throws an error due to unexpected cardinality | Use `list()` or tighten the query conditions |
+| Using `Map.of()` with null parameters | Java throws an exception before the query runs | Normalize nulls or use a null-compatible map |
+| Concatenating parameter strings into Cypher | Injection risk and escaping bugs | Use the overload accepting a parameter map |
+| Calling blocking APIs inside a reactive callback | Blocks the event loop and reduces scalability | Use `ReactiveQueryRunner` and Reactor operators |
+| Assuming `delegateTo` automatically targets the desired database | Query executes on the default database | Use `.in("database")` when needed and validate database names |
 
-## 12. Bài tập thực hành
+## 12. Hands-On Exercise
 
-Tạo một số node `Person` và thử các thao tác mức thấp:
+Create a few `Person` nodes and try the low-level operations:
 
 ```cypher
 CREATE
@@ -318,19 +318,19 @@ CREATE
   (:Person {personId: 'P-103', name: 'Hoa', active: false});
 ```
 
-Thực hiện các yêu cầu:
+Complete the tasks:
 
-1. Dùng `delegateTo` và `QueryRunner` để đếm số node `Person`.
-2. Bind một tham số bằng overload `runner.run(cypher, parameters)` để tìm người theo `personId`.
-3. Dùng `single()` khi tìm theo khóa duy nhất và thử trường hợp không có kết quả.
-4. Dùng `list(...)` để lấy danh sách người inactive thành DTO.
-5. Dùng `consume()` để lấy `ResultSummary` sau khi cập nhật trạng thái một nhóm người.
-6. Gọi phương thức trong một service `@Transactional`, sau đó chủ động phát sinh lỗi để quan sát rollback.
-7. So sánh thao tác qua runner được ủy quyền với việc tự mở `Driver.session()`; giải thích vì sao hai cách có thể tham gia transaction khác nhau.
-8. Nếu dự án dùng reactive stack, viết phiên bản `ReactiveNeo4jClient.delegateTo(...)` và xác nhận truy vấn chỉ chạy khi publisher được subscribe.
+1. Use `delegateTo` and `QueryRunner` to count `Person` nodes.
+2. Bind a parameter with the `runner.run(cypher, parameters)` overload to find a person by `personId`.
+3. Use `single()` when querying by unique key and test the zero-result case.
+4. Use `list(...)` to fetch inactive people into DTOs.
+5. Use `consume()` to read `ResultSummary` after updating the status of a group of people.
+6. Call the method inside a `@Transactional` service, then intentionally raise an error to observe rollback.
+7. Compare running through the delegated runner against manually opening `Driver.session()`; explain why the two approaches behave differently with transactions.
+8. If your project uses the reactive stack, write a `ReactiveNeo4jClient.delegateTo(...)` version and verify that the query only executes when the publisher is subscribed to.
 
-Sau bài tập, cần giải thích được vì sao `delegateTo` là điểm nối giữa API SDN và Driver, vai trò của runner được quản lý, cách chọn database và cách giữ transaction Spring khi cần thao tác mức thấp.
+After the exercise, be able to explain why `delegateTo` bridges the SDN API and the Driver, the role of the managed runner, how to select databases, and how to preserve Spring transactions when low-level operations are needed.
 
-## Kết luận
+## Conclusion
 
-Khi API fluent của `Neo4jClient` chưa đủ cho một use case, `delegateTo(...)` cho phép thực hiện thao tác qua query runner của Neo4j Java Driver. Callback imperative trả `Optional<T>`; reactive callback trả `Mono<T>`. Runner được cung cấp để tham gia transaction Spring, vì vậy cần dùng cùng Driver instance với transaction manager, tiêu thụ kết quả trong callback và tránh tự mở session độc lập khi cần tính nguyên tử. Chỉ chuyển xuống mức Driver khi có nhu cầu cụ thể; với truy vấn thông thường, tiếp tục dùng API fluent của Neo4jClient để code đơn giản và dễ bảo trì.
+When `Neo4jClient`'s fluent API is not enough for a use case, `delegateTo(...)` lets you perform operations through the Neo4j Java Driver's query runner. The imperative callback returns `Optional<T>`; the reactive callback returns `Mono<T>`. The provided runner participates in Spring transactions, so ensure it shares the same Driver instance as the transaction manager, consume results inside the callback, and avoid opening independent sessions when atomicity is required. Drop down to the Driver level only when a specific need arises; for standard queries, continue using `Neo4jClient`'s fluent API to keep code simple and maintainable.

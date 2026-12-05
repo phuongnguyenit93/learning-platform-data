@@ -1,28 +1,28 @@
-# Giới hạn ổn định của định danh nội bộ và lựa chọn ID công khai
+# Stability Limits of Internal Identifiers and Choosing Public IDs
 
-Bài học này thuộc chương **Định danh** của module **SPRING_DATA_NEO4J**. Khi xây dựng tầng dữ liệu đồ thị bằng Spring Data Neo4j, ta cần định danh node để ánh xạ entity, lưu và tải dữ liệu qua repository, cũng như liên kết dữ liệu với các hệ thống bên ngoài. Một định danh thuận tiện cho cơ sở dữ liệu chưa chắc là định danh phù hợp để đưa vào API hoặc lưu lâu dài ở hệ thống khác.
+This lesson belongs to the **Identity** chapter of the **SPRING_DATA_NEO4J** module. When building a graph data layer with Spring Data Neo4j, we need node identifiers to map entities, save and load data via repositories, and link data with external systems. An identifier that is convenient for the database is not necessarily suitable for exposing in an API or storing long-term in another system.
 
-Neo4j quản lý định danh nội bộ cho node và relationship. Ứng dụng cũng có thể lưu một thuộc tính ID do mình tạo và kiểm soát. Hai loại định danh phục vụ những mục đích khác nhau. Bài học này giải thích giới hạn ổn định của ID nội bộ, cách Spring Data Neo4j ánh xạ ID và các tiêu chí chọn ID công khai có thể duy trì qua nhiều phiên bản ứng dụng, lần triển khai và hệ thống tích hợp.
+Neo4j manages internal identifiers for nodes and relationships. The application can also store an ID property that it creates and controls. The two types of identifiers serve different purposes. This lesson explains the stability limits of internal IDs, how Spring Data Neo4j maps IDs, and the criteria for choosing a public ID that can survive across application versions, deployments, and integrated systems.
 
-## 1. Định danh nội bộ trong Neo4j
+## 1. Internal Identifiers in Neo4j
 
-Mỗi node và relationship trong Neo4j có một định danh do cơ sở dữ liệu quản lý. Định danh này giúp Neo4j và các công cụ của nó tham chiếu đến phần tử đồ thị. Trong Cypher, các hàm thường gặp là:
+Every node and relationship in Neo4j has an identifier managed by the database. This identifier helps Neo4j and its tooling reference graph elements. In Cypher, common functions are:
 
 ```cypher
 MATCH (c:Customer {name: 'Lan'})
 RETURN id(c), elementId(c);
 ```
 
-- `id(c)` trả về ID nội bộ dạng số. Hàm `id()` đã bị đánh dấu deprecated trong các phiên bản Neo4j hiện đại; không nên xây dựng API mới phụ thuộc vào nó.
-- `elementId(c)` trả về định danh phần tử dạng chuỗi. Đây là cách biểu diễn mới hơn để quan sát hoặc tham chiếu phần tử trong phạm vi mà Neo4j bảo đảm.
+- `id(c)` returns the numeric internal ID. The `id()` function is marked deprecated in modern Neo4j versions; do not build new APIs that depend on it.
+- `elementId(c)` returns the string element identifier. This is the newer representation for observing or referencing an element within the scope guaranteed by Neo4j.
 
-Điểm quan trọng là cả hai đều thuộc quyền quản lý của Neo4j. Chúng không phải mã định danh nghiệp vụ do ứng dụng cam kết duy trì. Đặc biệt, `elementId()` không phải một hợp đồng bảo đảm rằng cùng một node sẽ luôn có cùng chuỗi định danh qua mọi transaction hoặc suốt vòng đời của hệ thống. Tài liệu Neo4j giới hạn việc dựa vào định danh phần tử trong phạm vi transaction; ứng dụng không nên lưu nó như khóa tham chiếu lâu dài ở bên ngoài cơ sở dữ liệu.
+The key point is that both are under Neo4j's management. They are not business identifiers that the application commits to maintaining. In particular, `elementId()` is not a contract guaranteeing that the same node will always have the same identifier string across all transactions or throughout the lifetime of the system. Neo4j documentation restricts relying on element identifiers to transaction scope; the application should not store it as a long-lived reference key outside the database.
 
-ID nội bộ cũng có thể được tái sử dụng sau khi node hoặc relationship bị xóa. Vì vậy, một giá trị ID từng trỏ đến một node có thể không còn đại diện cho node đó về sau. Không dùng ID nội bộ làm mã đơn hàng, mã khách hàng, khóa ngoại trong hệ thống khác hoặc định danh được ghi vào URL công khai.
+Internal IDs can also be reused after a node or relationship is deleted. Consequently, an ID value that once pointed to a node may no longer represent that node later. Do not use internal IDs as order codes, customer codes, foreign keys in other systems, or identifiers placed into public URLs.
 
-## 2. Phân biệt ID nội bộ và ID do ứng dụng quản lý
+## 2. Distinguishing Internal IDs from Application-Managed IDs
 
-Giả sử đồ thị có node khách hàng:
+Suppose the graph contains a customer node:
 
 ```text
 (:Customer {
@@ -31,25 +31,25 @@ Giả sử đồ thị có node khách hàng:
 })
 ```
 
-Neo4j quản lý ID nội bộ của node. Thuộc tính `publicId` là dữ liệu do ứng dụng ghi vào node và có thể được thiết kế thành định danh bền vững.
+Neo4j manages the node's internal ID. The `publicId` property is data written to the node by the application and can be designed as a durable identifier.
 
-| Tiêu chí | ID nội bộ Neo4j | ID do ứng dụng quản lý |
+| Criterion | Neo4j Internal ID | Application-Managed ID |
 |---|---|---|
-| Ai tạo và quản lý? | Neo4j | Ứng dụng hoặc hệ thống định danh được chọn |
-| Mục đích chính | Định vị phần tử trong cơ sở dữ liệu | Nhận diện thực thể trong nghiệp vụ và tích hợp |
-| Ổn định lâu dài | Không có cam kết phù hợp cho tham chiếu bên ngoài | Có thể được ứng dụng cam kết bất biến |
-| Phạm vi sử dụng | Hoạt động nội bộ, chẩn đoán trong phạm vi cho phép | API, URL, thông điệp, log nghiệp vụ và hệ thống khác |
-| Ví dụ | `id(node)`, `elementId(node)` | UUID, ULID, mã nghiệp vụ hoặc ID từ nhà cung cấp |
+| Who creates and manages it? | Neo4j | The application or chosen identity system |
+| Primary purpose | Locating elements inside the database | Identifying entities in business logic and integrations |
+| Long-term stability | No guarantee suitable for external references | Can be guaranteed immutable by the application |
+| Usage scope | Internal operations, diagnostics within permitted scope | APIs, URLs, messages, business logs, and external systems |
+| Examples | `id(node)`, `elementId(node)` | UUID, ULID, business code, or provider ID |
 
-ID công khai không nhất thiết phải được sinh bởi một dịch vụ trung tâm. Điều quan trọng là ứng dụng kiểm soát quy tắc tạo, tính duy nhất, khả năng bất biến và cách duy trì nó qua các thay đổi dữ liệu.
+A public ID does not necessarily have to be generated by a central service. What matters is that the application controls its generation rules, uniqueness, immutability, and how it is preserved across data changes.
 
-## 3. Ánh xạ ID trong Spring Data Neo4j
+## 3. Mapping IDs in Spring Data Neo4j
 
-Spring Data Neo4j dùng `@Id` để xác định thuộc tính định danh của một node entity. Cách khai báo `@GeneratedValue` ảnh hưởng đến nguồn tạo ID.
+Spring Data Neo4j uses `@Id` to identify the identifier property of a node entity. How `@GeneratedValue` is declared determines the source of ID generation.
 
-### Dùng ID nội bộ do Neo4j sinh
+### Using Neo4j-Generated Internal IDs
 
-Với cách ánh xạ ID nội bộ mặc định, entity thường được khai báo như sau:
+With default internal ID mapping, an entity is typically declared as follows:
 
 ```java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -67,11 +67,11 @@ public class Customer {
 }
 ```
 
-`@GeneratedValue` không chỉ định generator sử dụng cơ chế ID nội bộ mặc định của Spring Data Neo4j. Cách này có thể phù hợp khi ID chỉ phục vụ việc ánh xạ entity trong một cơ sở dữ liệu. Không trả `id` này cho client như một ID công khai và không lưu nó vào hệ thống khác để tham chiếu lâu dài.
+`@GeneratedValue` without specifying a generator uses Spring Data Neo4j's default internal ID mechanism. This can be appropriate when the ID only serves entity mapping within a single database. Do not return this `id` to clients as a public ID and do not store it in other systems for long-term references.
 
-### Dùng ID do ứng dụng cấp
+### Using Application-Assigned IDs
 
-Nếu muốn một ID có thể xuất hiện trong API và tồn tại qua các lần di chuyển dữ liệu, ứng dụng có thể tạo ID trước khi lưu node. Khi đó, dùng `@Id` mà không dùng `@GeneratedValue`:
+If you want an ID that can appear in APIs and survive data migrations, the application can generate the ID before saving the node. In that case, use `@Id` without `@GeneratedValue`:
 
 ```java
 import java.util.UUID;
@@ -98,16 +98,16 @@ public class Customer {
 }
 ```
 
-Khi gọi `Customer.create("Lan")`, ứng dụng sinh UUID và gán vào thuộc tính định danh trước khi lưu:
+When calling `Customer.create("Lan")`, the application generates a UUID and assigns it to the identifier property before saving:
 
 ```java
 Customer customer = Customer.create("Lan");
 customerRepository.save(customer);
 ```
 
-Trong trường hợp này, `id` là thuộc tính của node được lưu trong đồ thị. Spring Data Neo4j sử dụng giá trị đó để nhận diện entity. Vì ID được ứng dụng cấp, nó có thể được dùng trong đường dẫn API hoặc thông điệp tích hợp, với điều kiện ứng dụng duy trì tính duy nhất và không thay đổi giá trị sau khi tạo.
+In this case, `id` is a node property stored in the graph. Spring Data Neo4j uses that value to recognize the entity. Because the ID is assigned by the application, it can be used in API paths or integration messages, provided the application maintains uniqueness and does not mutate the value after creation.
 
-Repository phải khai báo kiểu ID khớp với kiểu thuộc tính `@Id`:
+The repository must declare an ID type matching the `@Id` property type:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -117,13 +117,13 @@ public interface CustomerRepository
 }
 ```
 
-Với repository này, `findById(id)` nhận giá trị ID ứng dụng đã gán. Nếu entity dùng `Long` làm ID nội bộ, kiểu tham số generic tương ứng phải là `Long`.
+With this repository, `findById(id)` accepts the application-assigned ID value. If the entity uses `Long` as an internal ID, the corresponding generic type parameter must be `Long`.
 
-## 4. Bảo đảm tính duy nhất của ID công khai
+## 4. Ensuring Uniqueness of Public IDs
 
-Sinh UUID ở ứng dụng giúp nhiều instance có thể tạo ID mà không cần xin số thứ tự từ một máy chủ trung tâm. Tuy nhiên, lựa chọn thuật toán sinh ID không thay thế ràng buộc dữ liệu. Cơ sở dữ liệu cần bảo vệ tính duy nhất để tránh hai node cùng mang một ID công khai do lỗi ứng dụng, import dữ liệu hoặc thao tác đồng thời.
+Generating UUIDs in the application enables multiple instances to create IDs without requesting sequence numbers from a central server. However, choosing an ID generation algorithm does not replace data constraints. The database must enforce uniqueness to prevent two nodes from sharing the same public ID due to application bugs, data imports, or concurrent operations.
 
-Với node `Customer`, tạo unique constraint trên thuộc tính ID công khai:
+For `Customer` nodes, create a unique constraint on the public ID property:
 
 ```cypher
 CREATE CONSTRAINT customer_public_id_unique IF NOT EXISTS
@@ -131,9 +131,9 @@ FOR (c:Customer)
 REQUIRE c.id IS UNIQUE;
 ```
 
-Unique constraint đảm bảo các giá trị `id` đã có trên các node mang nhãn `Customer` không bị trùng. Ràng buộc này được Neo4j hỗ trợ bằng index tương ứng. Lưu ý, unique constraint không tự bắt buộc mọi node phải có thuộc tính đó; ứng dụng cần bảo đảm thuộc tính ID được gán cho tất cả node trước khi lưu. Khi nâng cấp dữ liệu cũ, hãy kiểm tra và bổ sung các giá trị còn thiếu trước khi tạo ràng buộc.
+A unique constraint ensures that existing `id` values on nodes with the `Customer` label do not duplicate. This constraint is backed by a corresponding index in Neo4j. Note that a unique constraint does not automatically require every node to have that property; the application must ensure the ID property is assigned to all nodes before saving. When upgrading legacy data, inspect and backfill missing values before creating the constraint.
 
-Nếu mã chỉ duy nhất trong phạm vi một tenant, có thể dùng ràng buộc kết hợp:
+If a code is only unique within a single tenant, you can use a composite constraint:
 
 ```cypher
 CREATE CONSTRAINT product_tenant_sku_unique IF NOT EXISTS
@@ -141,46 +141,46 @@ FOR (p:Product)
 REQUIRE (p.tenantId, p.sku) IS UNIQUE;
 ```
 
-Trong ví dụ này, cùng một `sku` có thể xuất hiện ở hai tenant khác nhau, nhưng cặp `tenantId` và `sku` phải duy nhất. Cần xác định rõ phạm vi duy nhất của ID trước khi thiết kế constraint và API.
+In this example, the same `sku` can appear in two different tenants, but the `(tenantId, sku)` pair must be unique. Clearly determine the uniqueness scope of the ID before designing constraints and APIs.
 
-## 5. Chọn loại ID công khai
+## 5. Choosing a Public ID Format
 
-Không có một định dạng ID phù hợp cho mọi hệ thống. Hãy chọn theo yêu cầu về độ dài, khả năng sinh phân tán, thứ tự, mức độ dễ đoán và khả năng tương thích với hệ thống tích hợp.
+No single ID format fits every system. Choose according to requirements for length, distributed generation, ordering, predictability, and compatibility with integrated systems.
 
 ### UUID
 
-UUID v4 thường được tạo ngẫu nhiên và có không gian giá trị lớn, phù hợp khi nhiều instance cần tạo ID độc lập. Ví dụ:
+UUID v4 is usually generated randomly and has a large value space, suitable when multiple instances need to generate IDs independently. Example:
 
 ```text
 550e8400-e29b-41d4-a716-446655440000
 ```
 
-Ưu điểm là phổ biến, dễ hỗ trợ trong Java và nhiều hệ thống khác, không cần cấp phát tuần tự tập trung. Nhược điểm là chuỗi khá dài và không sắp xếp theo thời điểm tạo. Với UUID ngẫu nhiên, xác suất trùng rất thấp nhưng vẫn nên có unique constraint.
+Advantages are ubiquity, easy support in Java and many other systems, and no need for centralized sequential allocation. Disadvantages are a fairly long string and lack of creation-time ordering. With random UUIDs, collision probability is very low, yet you should still have a unique constraint.
 
-### ULID hoặc ID có thứ tự thời gian
+### ULID or Time-Ordered IDs
 
-ULID có biểu diễn gọn hơn UUID dạng có dấu gạch nối và có thành phần thời gian giúp sắp xếp gần theo thời điểm tạo. Loại ID này có thể hữu ích cho log, phân trang theo thứ tự tạo hoặc quan sát dữ liệu. Đổi lại, nó làm lộ thông tin gần đúng về thời điểm tạo và thứ tự phát sinh. Không nên dùng thứ tự ID như bằng chứng về thứ tự nghiệp vụ nếu hệ thống có xử lý bất đồng bộ hoặc đồng hồ giữa các máy không đồng nhất.
+ULID has a more compact representation than hyphenated UUIDs and includes a timestamp component that enables approximate sorting by creation time. This ID type can be useful for logs, creation-order pagination, or data inspection. In return, it exposes approximate creation time and generation order. Do not use ID order as proof of business order if the system uses asynchronous processing or clocks across machines are not synchronized.
 
-### Mã nghiệp vụ tự nhiên
+### Natural Business Codes
 
-Một mã như `INV-2026-000123` có thể dễ đọc và thuận tiện khi trao đổi với người dùng. Chỉ dùng mã nghiệp vụ làm định danh chính nếu nó có quy tắc duy nhất rõ ràng, không thay đổi trong suốt vòng đời thực thể và có thể được duy trì qua các hệ thống.
+A code such as `INV-2026-000123` can be readable and convenient when communicating with users. Only use a business code as the primary identifier if it has clear uniqueness rules, does not change throughout the entity's lifecycle, and can be preserved across systems.
 
-Nhiều thuộc tính nghiệp vụ có vẻ ổn định nhưng thực tế có thể thay đổi: email khách hàng, số điện thoại, tên sản phẩm, mã địa điểm hoặc tên đăng nhập. Khi một thuộc tính có thể đổi, hãy lưu nó như dữ liệu nghiệp vụ và dùng ID riêng làm định danh bền vững. Nếu cần tìm theo email, tạo index hoặc constraint phù hợp cho email mà không biến email thành định danh bất biến.
+Many business attributes appear stable but can actually change: customer email, phone number, product name, location code, or username. When a property can change, store it as business data and use a separate ID as the durable identifier. If you need to look up by email, create an appropriate index or constraint for email without turning email into an immutable identifier.
 
-### ID từ hệ thống bên ngoài
+### IDs from External Systems
 
-Nếu node đại diện cho dữ liệu từ nhà cung cấp, có thể cần lưu ID của nhà cung cấp. Hãy ghi nhận cả nguồn phát hành ID, ví dụ `provider` và `externalId`, vì hai nhà cung cấp có thể cùng phát hành một chuỗi. Nếu ID chỉ duy nhất trong phạm vi một tài khoản tích hợp, phạm vi tài khoản hoặc tenant cũng phải tham gia khóa kết hợp.
+If a node represents data from a provider, you may need to store the provider's ID. Record the issuing source as well—for example, `provider` and `externalId`—because two providers might issue the same string. If the ID is only unique within an integration account, the account or tenant scope must also be part of the composite key.
 
-| Lựa chọn | Phù hợp khi | Điểm cần cân nhắc |
+| Choice | Suitable When | Considerations |
 |---|---|---|
-| UUID | Sinh phân tán, ID ít phụ thuộc nghiệp vụ | Dài, không có thứ tự thời gian |
-| ULID | Cần chuỗi gọn và thứ tự gần theo thời điểm tạo | Có thể tiết lộ thời điểm tạo |
-| Mã nghiệp vụ | Người dùng cần đọc hoặc trao đổi mã | Có nguy cơ thay đổi theo quy trình nghiệp vụ |
-| ID nhà cung cấp | Đồng bộ dữ liệu với hệ thống ngoài | Phải lưu nguồn và phạm vi duy nhất |
+| UUID | Distributed generation, ID has minimal business coupling | Long, no chronological ordering |
+| ULID | Compact string and approximate creation-time ordering needed | Can leak creation timestamp |
+| Business code | Users need to read or exchange the code | Risk of changing with business processes |
+| Provider ID | Synchronizing data with external systems | Must store source and uniqueness scope |
 
-## 6. Có nên giữ cả ID nội bộ và ID công khai?
+## 6. Should You Keep Both an Internal ID and a Public ID?
 
-Một số hệ thống đã sử dụng ID nội bộ trong entity và cần bổ sung ID công khai cho API. Khi đó, có thể lưu thêm thuộc tính `publicId` trên node:
+Some systems already use an internal ID in entities and need to add a public ID for APIs. In that case, an additional `publicId` property can be stored on the node:
 
 ```java
 @Node("Customer")
@@ -196,7 +196,7 @@ public class Customer {
 }
 ```
 
-Trong thiết kế này, `internalId` phục vụ ánh xạ persistence theo cơ chế mặc định, còn `publicId` là thuộc tính do ứng dụng quản lý. Tạo unique constraint cho `publicId` và chỉ dùng thuộc tính này ở biên API. Vì `@Id` vẫn là `internalId`, `CustomerRepository<Customer, Long>.findById(...)` sẽ tìm theo ID nội bộ. Nếu cần tìm theo ID công khai, khai báo phương thức truy vấn riêng:
+In this design, `internalId` serves default persistence mapping, while `publicId` is an application-managed property. Create a unique constraint for `publicId` and expose only this property at the API boundary. Because `@Id` is still `internalId`, `CustomerRepository<Customer, Long>.findById(...)` searches by internal ID. If you need to look up by public ID, declare a dedicated query method:
 
 ```java
 import java.util.Optional;
@@ -212,44 +212,44 @@ public interface CustomerRepository
 }
 ```
 
-Cách này có thể hữu ích khi chuyển đổi một hệ thống đang vận hành. Tuy nhiên, nó tạo ra hai khái niệm định danh trong entity và cần được đặt tên rõ ràng. Với hệ thống mới, nếu ID công khai là định danh chính mà ứng dụng muốn duy trì, thường đơn giản hơn khi dùng trực tiếp ID do ứng dụng cấp làm thuộc tính `@Id`.
+This approach can be helpful when migrating a live system. However, it introduces two identity concepts in the entity and requires clear naming. For new systems, if the public ID is the primary identifier the application wants to maintain, it is usually simpler to use the application-assigned ID directly as the `@Id` property.
 
-## 7. ID công khai không thay thế kiểm soát truy cập
+## 7. Public IDs Do Not Replace Access Control
 
-UUID hoặc ULID khó đoán hơn số tăng tuần tự, nhưng không phải thông tin xác thực. Bất kỳ client nào biết một ID cũng không mặc nhiên có quyền đọc hoặc sửa node tương ứng. API vẫn phải kiểm tra người dùng, tenant, vai trò và quyền truy cập trên từng thao tác.
+UUIDs or ULIDs are harder to guess than sequential integers, but they are not credentials. Any client that knows an ID does not automatically gain permission to read or modify the corresponding node. The API must still verify the user, tenant, role, and access permissions on every operation.
 
-Tránh đưa thông tin nhạy cảm vào ID, chẳng hạn email, số điện thoại, mã định danh cá nhân hoặc dữ liệu có thể suy ra từ cấu trúc ID. ID xuất hiện trong URL, log, lịch sử trình duyệt và thông điệp tích hợp; hãy xem nó là dữ liệu có thể bị lộ.
+Avoid embedding sensitive information inside IDs, such as email, phone number, national ID, or data inferable from the ID structure. IDs appear in URLs, logs, browser history, and integration messages; treat them as data that can be exposed.
 
-Không tái sử dụng ID công khai của một thực thể đã xóa cho một thực thể mới. Việc tái sử dụng có thể khiến một URL cũ hoặc thông điệp được gửi trễ trỏ nhầm sang dữ liệu khác. Nếu cần lưu vết lịch sử, hãy giữ tombstone hoặc bản ghi vòng đời theo quy tắc nghiệp vụ, đồng thời bảo đảm ID đã phát hành không được cấp lại.
+Do not reuse the public ID of a deleted entity for a new entity. Reuse can cause an old URL or a delayed message to point to the wrong data. If historical tracking is needed, keep a tombstone or lifecycle record according to business rules, while ensuring issued IDs are never reissued.
 
-## 8. Định danh relationship và trường version
+## 8. Relationship Identifiers and the Version Field
 
-Relationship cũng có ID nội bộ. Trong Spring Data Neo4j, `@RelationshipId` có thể được dùng trong lớp `@RelationshipProperties` để ánh xạ định danh relationship phục vụ persistence. ID này có cùng giới hạn: không dùng làm mã giao dịch, mã liên kết công khai hoặc định danh bền vững ở hệ thống ngoài.
+Relationships also have internal IDs. In Spring Data Neo4j, `@RelationshipId` can be used in a `@RelationshipProperties` class to map the relationship identifier for persistence. This ID shares the same limitations: do not use it as a transaction code, public link code, or durable identifier in external systems.
 
-Nếu một relationship đại diện cho thực thể nghiệp vụ độc lập, chẳng hạn hợp đồng, lần giao hàng hoặc thành viên đăng ký, hãy cân nhắc mô hình hóa nó thành một node có ID ứng dụng riêng. Khi đó, vòng đời, thuộc tính, quyền truy cập và liên kết của thực thể được quản lý rõ ràng.
+If a relationship represents an independent business entity—such as a contract, delivery, or membership registration—consider modeling it as a node with its own application ID. Doing so lets the entity's lifecycle, properties, access control, and links be managed cleanly.
 
-Trường `@Version` trong Spring Data Neo4j giải quyết một vấn đề khác. Nó hỗ trợ kiểm soát phiên bản và phát hiện cập nhật đồng thời theo cơ chế optimistic locking. Version thay đổi khi entity được cập nhật; nó không phải ID và không nên dùng để nhận diện thực thể.
+The `@Version` field in Spring Data Neo4j solves a different problem. It supports version tracking and detects concurrent updates using optimistic locking. Version changes when the entity is updated; it is not an ID and should not be used to identify entities.
 
-## 9. Quy trình đưa ID công khai vào hệ thống đang có
+## 9. Process for Introducing Public IDs into an Existing System
 
-Khi bổ sung ID công khai cho dữ liệu đã tồn tại, cần triển khai theo thứ tự để tránh tạo ID trùng hoặc làm hỏng tham chiếu:
+When adding public IDs to existing data, roll out in sequence to avoid creating duplicate IDs or breaking references:
 
-1. **Xác định phạm vi duy nhất.** Quyết định ID duy nhất toàn bộ loại node, theo tenant hay theo nguồn dữ liệu.
-2. **Kiểm tra dữ liệu hiện tại.** Tìm node thiếu ID, giá trị trùng và các trường hợp dữ liệu không hợp lệ.
-3. **Sinh và ghi bù ID.** Gán một ID duy nhất cho từng node còn thiếu; không suy ra ID từ thuộc tính có thể thay đổi.
-4. **Tạo unique constraint.** Chỉ tạo sau khi dữ liệu đã được làm sạch để constraint không thất bại vì giá trị trùng.
-5. **Cập nhật tầng ứng dụng.** Dùng ID công khai trong URL và thông điệp; chuyển các truy vấn tìm kiếm sang thuộc tính này.
-6. **Kiểm tra tham chiếu và vận hành.** Xác minh dữ liệu cũ, log, job nền và consumer thông điệp đều hiểu cùng một định dạng ID.
+1. **Define the uniqueness scope.** Decide whether the ID is unique across the entire node type, per tenant, or per data source.
+2. **Inspect current data.** Find nodes missing an ID, duplicate values, and invalid data cases.
+3. **Generate and backfill IDs.** Assign a unique ID to each missing node; do not derive the ID from mutable properties.
+4. **Create the unique constraint.** Create it only after data has been cleaned so the constraint does not fail due to duplicates.
+5. **Update the application layer.** Use the public ID in URLs and messages; switch lookup queries to this property.
+6. **Verify references and operations.** Confirm legacy data, logs, background jobs, and message consumers all understand the same ID format.
 
-Trong giai đoạn chuyển đổi, nếu phải hỗ trợ cả client cũ và mới, hãy quy định rõ thời điểm ngừng sử dụng ID cũ. Không âm thầm diễn giải một chuỗi ID công khai như ID nội bộ hoặc ngược lại.
+During a transition period, if both old and new clients must be supported, define a clear sunset time for retiring the old ID. Never silently interpret a public ID string as an internal ID or vice versa.
 
-## 10. Nguyên tắc lựa chọn
+## 10. Selection Principles
 
-- Dùng ID nội bộ Neo4j cho mục đích persistence nội bộ khi chấp nhận được giới hạn ổn định của nó.
-- Dùng ID do ứng dụng quản lý khi cần tham chiếu bền vững qua API, log nghiệp vụ, sự kiện hoặc hệ thống khác.
-- Giữ ID công khai bất biến, không chứa dữ liệu nhạy cảm và không tái sử dụng sau khi xóa.
-- Đặt unique constraint phù hợp với phạm vi duy nhất và kiểm tra ID được gán cho mọi node.
-- Chọn UUID, ULID, mã nghiệp vụ hoặc ID nhà cung cấp theo nhu cầu thực tế; không chọn chỉ vì định dạng đang phổ biến.
-- Luôn kiểm tra quyền truy cập độc lập với việc client có biết ID hay không.
+- Use Neo4j internal IDs for internal persistence purposes when their stability limitations are acceptable.
+- Use application-managed IDs when durable references are needed across APIs, business logs, events, or other systems.
+- Keep public IDs immutable, free of sensitive data, and never reused after deletion.
+- Place unique constraints matching the uniqueness scope and verify IDs are assigned for all nodes.
+- Choose UUID, ULID, business codes, or provider IDs based on real requirements; do not choose merely because a format is popular.
+- Always enforce access control independently of whether the client knows the ID.
 
-Khi thiết kế định danh cho Spring Data Neo4j, hãy bắt đầu từ câu hỏi: “Giá trị này cần tồn tại ổn định trong phạm vi nào và ai chịu trách nhiệm duy trì nó?”. Nếu câu trả lời là Neo4j trong phạm vi lưu trữ nội bộ, ID nội bộ có thể đáp ứng. Nếu câu trả lời bao gồm API, hệ thống tích hợp hoặc vòng đời nghiệp vụ, hãy cấp một ID do ứng dụng quản lý và bảo vệ tính duy nhất của nó bằng ràng buộc dữ liệu.
+When designing identity for Spring Data Neo4j, start from the question: "Within what scope must this value remain stable, and who is responsible for maintaining it?". If the answer is Neo4j within internal storage scope, an internal ID may suffice. If the answer includes APIs, integrated systems, or business lifecycles, issue an application-managed ID and protect its uniqueness with data constraints.

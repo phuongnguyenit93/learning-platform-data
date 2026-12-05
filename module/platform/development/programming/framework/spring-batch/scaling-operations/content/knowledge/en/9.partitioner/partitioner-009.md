@@ -1,33 +1,33 @@
-# PartitionNameProvider khi restart trong Spring Batch
+# PartitionNameProvider on Restart in Spring Batch
 
-Giả sử một job xử lý 80 triệu giao dịch, đầu vào được tách thành hàng nghìn file hoặc khoảng ID. Để tạo các partition lần đầu, hệ thống phải quét manifest, đọc metadata nguồn, cân bằng kích thước shard và gắn `ExecutionContext` cho từng worker. Việc phân hoạch có thể mất vài phút. Sau khi 998 trong 1.000 partition đã hoàn tất, chỉ còn hai partition bị lỗi, liệu lần restart có cần **phân hoạch lại toàn bộ dữ liệu**?
+Suppose a job processes 80 million transactions, with inputs split into thousands of files or ID ranges. To create partitions initially, the system must scan a manifest, read source metadata, balance shard sizes, and attach an `ExecutionContext` to each worker. Planning can take several minutes. After 998 out of 1,000 partitions complete and only two fail, does a restart really need to **re-partition the entire dataset**?
 
-Trong Spring Batch, `PartitionNameProvider` giải quyết đúng vấn đề hiệu năng này: khi `Partitioner` đồng thời triển khai interface tùy chọn đó, cơ chế splitter có thể **chỉ yêu cầu tên các partition khi restart**, sử dụng thông tin partition đã lưu từ lần chạy trước trong `JobRepository` thay vì gọi lại logic phân hoạch tốn kém. Việc tối ưu chỉ an toàn nếu **tên partition ổn định và khớp chính xác với lần chạy ban đầu**.
+In Spring Batch, `PartitionNameProvider` solves precisely this performance problem: when a `Partitioner` also implements that optional interface, the splitter mechanism can **request only partition names on restart**, reusing the partition info saved from the prior run in `JobRepository` instead of invoking expensive partitioning logic again. This optimization is safe only if **partition names are stable and match the initial run exactly**.
 
-Bài học nằm trong chương **Partitioner** của module **SPRING_BATCH_SCALING_OPERATIONS**. Module nghiên cứu mở rộng Spring Batch bằng multi-threaded step, parallel steps, partitioning và mô hình phân tán trên workload dữ liệu lớn, đồng thời đo nút thắt, bảo đảm thread safety, retry/restart và vận hành theo tài nguyên thực tế. Trọng tâm của bài này là hợp đồng tên partition, cơ chế restart, thiết kế manifest bất biến, ví dụ Java và các tình huống cần kiểm thử.
+This lesson belongs to the **Partitioner** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. The module explores scaling Spring Batch via multi-threaded steps, parallel steps, partitioning, and distributed models on large-data workloads, while measuring bottlenecks, ensuring thread safety, handling retries/restarts, and operating within real resources. The focus here is the partition name contract, restart mechanics, immutable manifest design, Java examples, and scenarios to test.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nêu đúng lý do xuất hiện `PartitionNameProvider` và phân biệt với `Partitioner`.
-2. Giải thích đường đi từ `PartitionStep` đến `SimpleStepExecutionSplitter` và `JobRepository` ở lần chạy đầu và lần restart.
-3. Triển khai interface `PartitionNameProvider#getPartitionNames(int)` trong Spring Batch 5.2.x.
-4. Thiết kế tên partition ổn định khi nguồn file/range thay đổi thứ tự, khi đổi số worker hoặc khi restart.
-5. Nhận diện giới hạn: interface **không** tạo checkpoint mới, không tự chống ghi trùng và không chữa mất metadata.
-6. Tạo cơ chế lưu manifest/partition plan bất biến để đọc **tên nhanh** nhưng vẫn giữ context cũ.
-7. Kiểm thử rằng khi chỉ một partition lỗi, job không tái phân hoạch tốn kém và không chạy lại phần đã hoàn tất.
-8. Phân biệt tối ưu restart với scaling, chunk size, `gridSize` và execution concurrency.
+1. State accurately why `PartitionNameProvider` exists and how it differs from `Partitioner`.
+2. Explain the execution path from `PartitionStep` to `SimpleStepExecutionSplitter` and `JobRepository` on an initial run versus a restart.
+3. Implement `PartitionNameProvider#getPartitionNames(int)` in Spring Batch 5.2.x.
+4. Design stable partition names across changes in file/range listing order, worker counts, or restarts.
+5. Recognize limitations: the interface does **not** create new checkpoints, does not prevent duplicate writes on its own, and cannot repair lost metadata.
+6. Build an immutable manifest/partition plan store for **fast name lookup** while preserving old contexts.
+7. Test that when only one partition fails, the job skips expensive re-partitioning and does not re-run completed slices.
+8. Distinguish restart optimization from scaling, chunk size, `gridSize`, and execution concurrency.
 
-## 2. Nhắc lại cơ chế Partitioning Step
+## 2. Recap of Partitioning Step Mechanics
 
-Spring Batch partitioning có **manager step** điều phối một tập **worker StepExecution**. Một `Partitioner` tạo bảng ánh xạ:
+Spring Batch partitioning uses a **manager step** coordinating a set of **worker `StepExecution`s**. A `Partitioner` produces a mapping:
 
 ~~~java
 Map<String, ExecutionContext> partition(int gridSize);
 ~~~
 
-Ví dụ với ba file:
+Example with three files:
 
 ~~~text
 "file-001" -> { inputUri: "s3://batch/snapshots/v42/001.csv" }
@@ -35,7 +35,7 @@ Ví dụ với ba file:
 "file-003" -> { inputUri: "s3://batch/snapshots/v42/003.csv" }
 ~~~
 
-Tên `file-001`, `file-002`, `file-003` là **partition key**. Framework kết hợp tên worker step với key thành tên `StepExecution`, ví dụ:
+The names `file-001`, `file-002`, `file-003` are **partition keys**. The framework combines the worker step name with each key to form a `StepExecution` name, for example:
 
 ~~~text
 invoiceWorker:file-001
@@ -43,14 +43,14 @@ invoiceWorker:file-002
 invoiceWorker:file-003
 ~~~
 
-`ExecutionContext` của từng partition chứa tham số worker cần để biết file hoặc range nào phải xử lý. Với reader `@StepScope`, worker StepExecution có thể nạp tham số này qua late binding.
+Each partition's `ExecutionContext` holds the parameters the worker needs to know which file or range to process. With a `@StepScope` reader, the worker `StepExecution` loads these parameters via late binding.
 
 ~~~mermaid
 flowchart LR
     J["JobExecution"] --> M["Manager PartitionStep"]
     M --> S["StepExecutionSplitter"]
     S --> P["Partitioner"]
-    P --> C["Map: tên -> ExecutionContext"]
+    P --> C["Map: name -> ExecutionContext"]
     S --> R[("JobRepository")]
     S --> H["PartitionHandler"]
     H --> W1["worker:file-001"]
@@ -61,40 +61,40 @@ flowchart LR
     W3 --> R
 ~~~
 
-**Khác multi-threaded step:** partitioning tạo `StepExecution` và `ExecutionContext` **riêng theo từng partition**. Đây là cơ sở để framework biết partition nào đã `COMPLETED` và partition nào cần chạy lại khi restart.
+**Unlike a multi-threaded step:** partitioning creates a **separate `StepExecution` and `ExecutionContext` per partition**. That is how the framework knows which partitions are `COMPLETED` and which must re-run on restart.
 
-## 3. Vấn đề: partition() có thể rất tốn kém
+## 3. The Problem: partition() Can Be Very Expensive
 
-Một `Partitioner.partition(gridSize)` đơn giản có thể chỉ chia một khoảng ID cố định. Nhưng trong hệ thống thực, phân hoạch có thể bao gồm:
+A simple `Partitioner.partition(gridSize)` might only split a fixed ID interval. In production systems, however, partitioning may involve:
 
-- Quét hàng chục nghìn object trong object storage và lấy checksum/kích thước.
-- Đọc snapshot manifest, tính histogram phân bố theo khóa hoặc cỡ bản ghi.
-- Truy vấn `COUNT`, `MIN`, `MAX` theo shard trong một bảng rất lớn.
-- Tạo range cân bằng dựa trên chi phí xử lý ước tính, không chỉ số lượng ID.
-- Ghi hoặc khóa một partition plan trong metadata nghiệp vụ.
-- Kiểm tra tính đủ/không trùng của input trước khi chạy.
+- Scanning tens of thousands of objects in object storage and fetching checksums/sizes.
+- Reading a snapshot manifest and computing key-distribution or record-size histograms.
+- Querying `COUNT`, `MIN`, `MAX` per shard across a huge table.
+- Computing balanced ranges based on estimated processing cost rather than raw ID counts.
+- Writing or locking a partition plan in business metadata.
+- Validating input completeness/uniqueness before running.
 
-Lần chạy đầu **cần** tính được `ExecutionContext` cho từng worker. Nhưng sau khi job đã tạo các worker StepExecution và lưu metadata, việc chạy lại cùng logic phân hoạch có thể thừa hoặc nguy hiểm: input listing có thể thay đổi thứ tự và thuật toán có thể tạo key khác.
+The initial run **must** compute an `ExecutionContext` for every worker. Yet once the job has created worker `StepExecution`s and persisted metadata, re-running that same partitioning logic can be wasteful or dangerous: input listing order may change, and an algorithm could generate different keys.
 
-### 3.1. Không có PartitionNameProvider
+### 3.1. Without PartitionNameProvider
 
-Trong cách partitioner thông thường, ở quá trình split/restart, framework có thể gọi lại `partition(gridSize)` để có các partition key. Sau đó splitter dùng lịch sử StepExecution để chọn các phần cần phục hồi.
+With a plain partitioner, during splitting/restarting, the framework may call `partition(gridSize)` again to obtain partition keys. The splitter then inspects `StepExecution` history to select which slices need recovery.
 
 ~~~text
-Lần đầu:
-  partition(gridSize) -> map tên/context -> tạo StepExecution
+Initial run:
+  partition(gridSize) -> name/context map -> create StepExecution
 
-Lần restart:
-  partition(gridSize) -> tính lại map tên/context
-                    -> đối chiếu StepExecution cũ theo tên
-                    -> chọn partition chưa hoàn tất
+On restart:
+  partition(gridSize) -> recompute name/context map
+                    -> match previous StepExecutions by name
+                    -> select incomplete partitions
 ~~~
 
-Việc gọi lại `partition` không nhất thiết gây xử lý lại mọi partition, vì splitter vẫn dùng metadata. Nhưng **chi phí khám phá/sắp xếp/phân hoạch đầu vào** có thể phát sinh lần nữa.
+Calling `partition` again does not necessarily reprocess every partition, since the splitter still checks metadata. However, the **cost of discovering, sorting, and splitting inputs** recurs.
 
-### 3.2. Có PartitionNameProvider
+### 3.2. With PartitionNameProvider
 
-Với implementation tùy chọn:
+With the optional interface:
 
 ~~~java
 public interface PartitionNameProvider {
@@ -102,47 +102,47 @@ public interface PartitionNameProvider {
 }
 ~~~
 
-Ở Spring Batch 5.2.x, interface nằm trong package `org.springframework.batch.core.partition.support`. Nếu partitioner triển khai interface này, **khi restart framework dùng `getPartitionNames(...)` thay cho `partition(...)`** và khớp tên với partition của lần chạy trước trong repository. <https://docs.spring.io/spring-batch/reference/5.2/scalability.html>
+In Spring Batch 5.2.x, this interface resides in package `org.springframework.batch.core.partition.support`. When a partitioner implements it, **on restart the framework calls `getPartitionNames(...)` instead of `partition(...)`** and matches names against prior run partitions in the repository. <https://docs.spring.io/spring-batch/reference/5.2/scalability.html>
 
 ~~~text
-Lần đầu:
-  partition(gridSize) -> map tên/context đầy đủ -> lưu metadata
+Initial run:
+  partition(gridSize) -> full name/context map -> persist metadata
 
-Lần restart:
-  getPartitionNames(gridSize) -> collection tên
-                              -> đối chiếu metadata cũ
-                              -> khôi phục context đã lưu
-                              -> chỉ thực thi partition cần restart
+On restart:
+  getPartitionNames(gridSize) -> collection of names
+                              -> match previous metadata
+                              -> restore saved context
+                              -> execute only partitions needing restart
 ~~~
 
-**Đây là tối ưu việc lấy tên**, không phải cơ chế ghi `ExecutionContext` mới. Các context ban đầu được giữ trong `JobRepository`; nếu metadata tương ứng bị mất hoặc đã bị thay sai, `getPartitionNames` không thể tự khôi phục chúng từ một danh sách chuỗi.
+**This optimizes name retrieval**, not writing new `ExecutionContext`s. Original contexts remain stored in `JobRepository`; if that metadata was lost or tampered with, `getPartitionNames` cannot reconstruct them from a list of strings.
 
-### 3.3. So sánh ngắn
+### 3.3. Brief Comparison
 
-| Nội dung | Chỉ triển khai `Partitioner` | Triển khai thêm `PartitionNameProvider` |
+| Aspect | Implements `Partitioner` Only | Also Implements `PartitionNameProvider` |
 | --- | --- | --- |
-| Lần chạy đầu | Gọi `partition(gridSize)` | Vẫn gọi `partition(gridSize)` |
-| Khi restart với metadata hợp lệ | Có thể cần chạy lại `partition(...)` | Dùng `getPartitionNames(...)`, không tái tạo map context |
-| Dữ liệu trả về ở bước tính partition | `Map<String, ExecutionContext>` | Khi restart chỉ cần `Collection<String>` |
-| Tối ưu gì? | Chưa tách chi phí phân hoạch | Bỏ chi phí phân hoạch lại tốn kém |
-| Có bắt buộc để restart? | Không | Không; interface tùy chọn |
-| Có tự bảo đảm idempotency? | Không | Không |
-| Điều kiện cốt lõi | Tên và phạm vi ổn định | **Tên getPartitionNames phải khớp key của partition ban đầu** |
+| Initial run | Calls `partition(gridSize)` | Still calls `partition(gridSize)` |
+| Restart with valid metadata | May need to re-run `partition(...)` | Calls `getPartitionNames(...)`, skips rebuilding context map |
+| Return type at split step | `Map<String, ExecutionContext>` | On restart needs only `Collection<String>` |
+| What is optimized? | Does not separate planning cost | Skips expensive re-partitioning |
+| Required for restart? | No | No; optional interface |
+| Automatically ensures idempotency? | No | No |
+| Core condition | Stable names and ranges | **Names from `getPartitionNames` must match initial partition keys** |
 
-Lưu ý: các mô tả trên áp dụng cho cơ chế partitioning tiêu chuẩn dùng `SimpleStepExecutionSplitter` của Spring Batch 5.2.x. Nếu ứng dụng triển khai `StepExecutionSplitter` tùy biến, cần kiểm tra hợp đồng restart của chính implementation đó.
+Note: the descriptions above apply to standard partitioning using Spring Batch 5.2.x's `SimpleStepExecutionSplitter`. If an application provides a custom `StepExecutionSplitter`, inspect that implementation's restart contract.
 
-## 4. Cơ chế restart qua JobRepository
+## 4. Restart Mechanics via JobRepository
 
-Giả sử job `dailyInvoiceJob` đang xử lý snapshot `v42`:
+Suppose job `dailyInvoiceJob` is processing snapshot `v42`:
 
-| Partition | Lần chạy #510 | Khi restart #511 |
+| Partition | Run #510 | On Restart #511 |
 | --- | --- | --- |
-| `invoiceWorker:file-001` | `COMPLETED` | Không chạy lại theo mặc định |
-| `invoiceWorker:file-002` | `COMPLETED` | Không chạy lại theo mặc định |
-| `invoiceWorker:file-003` | `FAILED` | Chạy lại, có thể resume từ checkpoint |
-| `invoiceWorker:file-004` | `COMPLETED` | Không chạy lại theo mặc định |
+| `invoiceWorker:file-001` | `COMPLETED` | Not re-run by default |
+| `invoiceWorker:file-002` | `COMPLETED` | Not re-run by default |
+| `invoiceWorker:file-003` | `FAILED` | Re-runs; may resume from checkpoint |
+| `invoiceWorker:file-004` | `COMPLETED` | Not re-run by default |
 
-Spring Batch ghi `StepExecution` cùng `ExecutionContext` của từng partition qua `JobRepository`. Khi restart **cùng JobInstance**, splitter sử dụng tên để tìm các StepExecution lịch sử và quyết định cái nào cần chạy lại.
+Spring Batch persists each partition's `StepExecution` and `ExecutionContext` through `JobRepository`. When restarting the **same `JobInstance`**, the splitter uses names to look up historical `StepExecution`s and decide which ones need to run again.
 
 ~~~mermaid
 sequenceDiagram
@@ -151,44 +151,44 @@ sequenceDiagram
     participant N as PartitionNameProvider
     participant R as JobRepository
     participant W as Worker
-    O->>M: Restart cùng JobInstance
+    O->>M: Restart same JobInstance
     M->>N: getPartitionNames(gridSize)
     N-->>M: [file-001, file-002, file-003, file-004]
-    M->>R: Tra cứu StepExecution theo tên
+    M->>R: Look up StepExecution by name
     R-->>M: COMPLETED, COMPLETED, FAILED, COMPLETED
-    M->>R: Lấy ExecutionContext đã lưu của file-003
-    M->>W: Thực thi lại invoiceWorker:file-003
-    W->>R: Commit/checkpoint/status mới
-    Note over M,W: Các partition COMPLETED được giữ kết quả
+    M->>R: Fetch saved ExecutionContext for file-003
+    M->>W: Re-execute invoiceWorker:file-003
+    W->>R: New commit/checkpoint/status
+    Note over M,W: COMPLETED partitions preserve their results
 ~~~
 
-Sơ đồ là luồng logic, không khẳng định chính xác thứ tự từng lời gọi nội bộ của framework.
+The diagram shows the logical flow and does not assert the exact internal invocation order of the framework.
 
-### 4.1. Hai tầng phục hồi cần phân biệt
+### 4.1. Two Recovery Layers to Distinguish
 
-**Tầng partition:** `StepExecutionSplitter` xác định partition nào cần thực thi lại dựa trên tên và trạng thái trước đó.
+**Partition layer:** `StepExecutionSplitter` determines which partitions need re-execution based on name and prior status.
 
-**Tầng chunk:** reader/writer của worker partition khôi phục `ExecutionContext`/checkpoint của các chunk đã commit. Một partition lỗi ở item 8.001 có thể chỉ cần xử lý phần còn lại, không nhất thiết toàn bộ file.
+**Chunk layer:** the worker partition's reader/writer restore the `ExecutionContext`/checkpoint of committed chunks. A partition failing at item 8,001 may only need to process the remainder rather than the entire file.
 
-`PartitionNameProvider` **chỉ tham gia việc lấy danh sách tên**. Nó không thay cho `ItemStream.open/update/close`, transaction manager, checkpoint, error handling, logic retry hay reconciliation.
+`PartitionNameProvider` **only participates in retrieving the name list**. It does not replace `ItemStream.open/update/close`, the transaction manager, checkpoints, error handling, retry logic, or reconciliation.
 
-### 4.2. Metadata nào phải còn?
+### 4.2. Which Metadata Must Remain Intact?
 
-Để restart đúng, cần giữ:
+To restart reliably, preserve:
 
-- `JobInstance` cùng identifying `JobParameters`.
-- Lịch sử `JobExecution` của instance đó.
-- `StepExecution` của manager và từng partition, với tên không đổi.
-- `BATCH_STEP_EXECUTION_CONTEXT` hoặc kho context tương đương, chứa checkpoint/partition parameters.
-- Tình trạng thực tế của các worker (đặc biệt khi remote partitioning và có worker cũ chưa dừng).
+- `JobInstance` along with identifying `JobParameters`.
+- `JobExecution` history for that instance.
+- `StepExecution`s for the manager and every partition, with unchanged names.
+- `BATCH_STEP_EXECUTION_CONTEXT` or equivalent context store holding checkpoints/partition parameters.
+- Actual state of workers (especially in remote partitioning where old workers might still be alive).
 
-Không xóa metadata JobRepository để “chạy lại cho sạch” nếu mục tiêu là **restart từ điểm lỗi**. Nếu metadata mất, phải phục hồi backup hoặc thực hiện quy trình **reprocess có đối soát**, không tạo một danh sách tên giả rồi tin rằng checkpoint cũ còn tồn tại.
+Never wipe `JobRepository` metadata to "run cleanly" if your goal is to **restart from the failure point**. If metadata is lost, restore from backup or run a **reconciled reprocessing workflow**; never fabricate a dummy name list assuming old checkpoints still exist.
 
-## 5. Hợp đồng bất biến của tên partition
+## 5. Immutable Contract of Partition Names
 
-Spring Batch 5.2 Javadoc yêu cầu tên do `PartitionNameProvider` trả về phải **khớp các key do `Partitioner` cung cấp**. Không chỉ “gần giống” hoặc “cùng số partition”, mà phải khớp định danh logic cho cùng JobInstance.
+Spring Batch 5.2 Javadoc requires names returned by `PartitionNameProvider` to **match the keys supplied by `Partitioner`**. Not just "similar" or "same partition count", but exact logical identity for the same `JobInstance`.
 
-Ví dụ đúng:
+Valid example:
 
 ~~~text
 partition(12).keySet():
@@ -202,101 +202,101 @@ getPartitionNames(12):
     range-0003
 ~~~
 
-Ví dụ sai:
+Invalid example:
 
 ~~~text
-Lần đầu:
+Initial run:
     partition0 -> file A
     partition1 -> file B
     partition2 -> file C
 
-Restart sau khi danh sách file đổi thứ tự:
+Restart after file list order changed:
     partition0 -> file C
     partition1 -> file A
     partition2 -> file B
 ~~~
 
-Dù vẫn có ba key `partition0`, ánh xạ tên tới file đã thay đổi. Nếu code hoặc manifest sử dụng mapping mới thay vì context được lưu, một partition đã hoàn tất có thể được gắn với file sai. Ngay cả khi Spring Batch khôi phục context cũ, việc thiết kế tên theo thứ tự ngẫu nhiên vẫn là dấu hiệu của partition plan không bền vững và gây rủi ro ở các luồng reprocess khác.
+Although there are still three `partition0..2` keys, the name-to-file mapping shifted. If code or the manifest uses the new mapping instead of saved contexts, a completed partition could get paired with the wrong file. Even when Spring Batch restores old contexts, deriving names from unstable ordering signals a fragile partition plan that creates risk in other reprocessing flows.
 
-### 5.1. Tên tốt nên có tính chất nào?
+### 5.1. Properties of Good Partition Names
 
-1. **Deterministic:** cùng partition plan thì cùng tên, không phụ thuộc thời gian hiện tại hoặc thứ tự listing không bảo đảm.
-2. **Unique:** không có hai shard khác nhau dùng chung một key.
-3. **Stable across restart:** thay đổi số pod, thread pool hoặc máy chạy không làm đổi key.
-4. **Recoverable:** sau JVM crash vẫn lấy được danh sách tên từ một nguồn bền vững.
-5. **Meaningful:** đủ để chẩn đoán, ví dụ `file-0042` hoặc `tenant-018`; không nhất thiết chứa cả đường dẫn dài.
-6. **Scoped by JobInstance:** tên có thể dùng lại ở JobInstance khác, nhưng plan phải gắn với identifying parameters/snapshot tương ứng.
+1. **Deterministic:** the same partition plan yields the same names, independent of wall-clock time or unguaranteed listing order.
+2. **Unique:** no two distinct shards share a key.
+3. **Stable across restarts:** changing pod counts, thread pools, or hosts never alters keys.
+4. **Recoverable:** after a JVM crash, the name list can still be retrieved from durable storage.
+5. **Meaningful:** informative enough for diagnostics, such as `file-0042` or `tenant-018`; need not embed long paths.
+6. **Scoped by `JobInstance`:** names may repeat in a different `JobInstance`, while each plan binds to its corresponding identifying parameters/snapshot.
 
-**Tên partition ổn định là điều kiện cần, chưa đủ.** Phạm vi dữ liệu, snapshot version, checksum và quy tắc xử lý cũng phải giữ nhất quán qua restart.
+**Stable partition names are necessary, not sufficient.** Data ranges, snapshot versions, checksums, and processing rules must also stay consistent across restarts.
 
-### 5.2. Những cách đặt tên dễ lỗi
+### 5.2. Error-Prone Naming Practices
 
-| Cách đặt tên | Rủi ro | Phương án tốt hơn |
+| Naming Approach | Risk | Better Approach |
 | --- | --- | --- |
-| `UUID.randomUUID()` mỗi lần | Không khớp tên lần đầu | Tên sinh một lần, ghi vào manifest bền vững |
-| Chỉ số từ `File.listFiles()` chưa sort | File order có thể thay đổi | File ID hoặc manifest index cố định |
-| `hash(key) % currentWorkerCount` | Đổi số workers làm đổi mapping | Cố định shard count/algorithm theo snapshot |
-| Dùng timestamp chạy lại | Restart tạo tên khác | Lấy snapshot ID của JobInstance |
-| Chỉ số range tính từ `MAX(id)` mới | Vùng chia đổi khi DB có dữ liệu mới | Phân hoạch từ snapshot/cutoff bất biến |
-| Đổi worker step name | Tên StepExecution đầy đủ thay đổi | Giữ version tương thích hoặc migration có kiểm soát |
-| Trả danh sách chỉ gồm partition `FAILED` | Có thể không đúng hợp đồng danh tính của splitter | Trả **toàn bộ tên của plan gốc**, để framework chọn cái cần chạy |
+| `UUID.randomUUID()` every call | Fails to match initial names | Generate names once and persist in a durable manifest |
+| Index from unsorted `File.listFiles()` | File order can shift | Fixed file ID or manifest index |
+| `hash(key) % currentWorkerCount` | Changing worker count alters mapping | Fix shard count/algorithm per snapshot |
+| Using restart timestamp | Restart generates different names | Derive from the `JobInstance`'s snapshot ID |
+| Range index computed from live `MAX(id)` | Ranges shift as new DB rows arrive | Partition from an immutable snapshot/cutoff |
+| Renaming worker step | Full `StepExecution` name changes | Preserve compatible names during restart windows |
+| Returning only `FAILED` partition names | May break splitter identity contract | Return **all names from the original plan**; let the framework pick what to run |
 
-`getPartitionNames` không có nhiệm vụ tự quyết định “partition nào FAILED”. Nó phải cung cấp **tên của partition plan**, còn splitter dùng repository để quyết định phần được thực thi.
+`getPartitionNames` is not supposed to decide "which partitions `FAILED`". It must provide **the names of the partition plan**, while the splitter consults the repository to decide what executes.
 
-## 6. Thiết kế manifest bất biến để lấy tên nhanh
+## 6. Designing an Immutable Manifest for Fast Name Lookup
 
-Giải pháp dễ duy trì là **lưu partition plan ngay từ lúc chuẩn bị job**. Ví dụ có snapshot `2026-11-25-v42` và bảng manifest:
+A maintainable solution is to **persist the partition plan when preparing the job**. Suppose we have snapshot `2026-11-25-v42` and a manifest table:
 
-| snapshot_id | partition_key | input_uri | checksum | item_count |
+| `snapshot_id` | `partition_key` | `input_uri` | `checksum` | `item_count` |
 | --- | --- | --- | --- | ---: |
-| `v42` | `file-001` | `s3://batch/v42/a.csv` | `sha256:...` | 100.000 |
-| `v42` | `file-002` | `s3://batch/v42/b.csv` | `sha256:...` | 80.000 |
-| `v42` | `file-003` | `s3://batch/v42/c.csv` | `sha256:...` | 125.000 |
+| `v42` | `file-001` | `s3://batch/v42/a.csv` | `sha256:...` | 100,000 |
+| `v42` | `file-002` | `s3://batch/v42/b.csv` | `sha256:...` | 80,000 |
+| `v42` | `file-003` | `s3://batch/v42/c.csv` | `sha256:...` | 125,000 |
 
-**Luồng lần đầu:**
+**Initial run flow:**
 
-1. Hoàn thành manifest cho đúng snapshot/cutoff trước khi job chạy; chốt version immutable.
-2. `partition(gridSize)` đọc thông tin shard đầy đủ từ manifest và xây `Map<partitionKey, ExecutionContext>`.
-3. Splitter tạo `StepExecution` và lưu context trong JobRepository.
-4. Worker dùng URI/checksum/limits từ context để đọc đúng shard.
+1. Finalize the manifest for the exact snapshot/cutoff before the job runs; lock the immutable version.
+2. `partition(gridSize)` reads full shard info from the manifest and builds `Map<partitionKey, ExecutionContext>`.
+3. Splitter creates `StepExecution`s and persists contexts in `JobRepository`.
+4. Workers use URI/checksum/limits from context to read their assigned shards.
 
-**Luồng restart:**
+**Restart flow:**
 
-1. `getPartitionNames(gridSize)` đọc **chỉ cột `partition_key`** của manifest đã chốt, có thể bằng một index scan ngắn hoặc cache bền vững.
-2. Splitter dùng tên để khớp các StepExecution đã lưu.
-3. Worker lỗi dùng **context lịch sử** từ JobRepository, không cần gọi lại thuật toán cân bằng tải.
+1. `getPartitionNames(gridSize)` reads **only the `partition_key` column** of the finalized manifest, e.g., via a quick index scan or durable cache.
+2. Splitter uses names to match persisted `StepExecution`s.
+3. Failed workers reuse **historical contexts** from `JobRepository`, skipping load-balancing recalculation.
 
-Một table/manifest source có thể được cache, nhưng **bộ nhớ JVM đơn thuần không bền vững qua crash**. Nếu cache hết hạn khi restart, phải có cách lấy lại danh sách từ durable storage. Cần kiểm soát phiên bản manifest sao cho cùng `snapshotId` không trả về một tập shard khác.
+A manifest table/source can be cached, yet **plain JVM memory does not survive crashes**. If cache misses on restart, fall back to durable storage. Version manifests carefully so the same `snapshotId` never returns a different set of shards.
 
-### 6.1. Chi phí tính toán
+### 6.1. Computational Cost
 
-Giả sử lần đầu phải quét 10 triệu record metadata để chia thành 1.000 partition. Chi phí gần đúng:
+Suppose the initial run must scan 10 million metadata records to split into 1,000 partitions. Approximate cost:
 
 \[
 T_{\mathrm{initial}}
 = T_{\mathrm{discover}}+T_{\mathrm{plan}}+T_{\mathrm{persist}}
 \]
 
-Khi restart với `PartitionNameProvider`:
+On restart with `PartitionNameProvider`:
 
 \[
 T_{\mathrm{restart\ naming}}
 \approx T_{\mathrm{list\ 1000\ names}}
 \]
 
-Không có nghĩa `getPartitionNames` là `O(1)`: nó vẫn phải trả về một tên cho mỗi partition. Lợi ích là bỏ qua quét/đếm/chia lại input nặng, còn lookup `JobRepository` và phục hồi worker vẫn mất thời gian.
+This does not mean `getPartitionNames` is `O(1)`: it still returns one name per partition. The gain comes from skipping heavy input scanning/counting/splitting, while `JobRepository` lookups and worker recovery still take time.
 
-### 6.2. Không dùng nguồn động để tạo tên trên restart
+### 6.2. Never Use Live Dynamic Sources to Generate Names on Restart
 
-Nếu `getPartitionNames` lại quét bucket, tìm tất cả file đang có và sắp xếp theo kích thước, nó có thể tốn gần bằng `partition` và trả thêm/xóa tên ngoài plan gốc. Tối ưu thật cần **metadata nhẹ, có version, ổn định**, không chỉ đổi tên phương thức.
+If `getPartitionNames` re-scans a bucket, lists all current files, and sorts by size, it costs nearly as much as `partition` and risks adding/dropping names outside the original plan. Real optimization demands **lightweight, versioned, stable metadata**, not merely renaming the method.
 
-Nếu manifest bị xóa hoặc checksum không khớp, nên **fail closed** và yêu cầu xử lý vận hành. Sinh lại một plan mới một cách âm thầm có thể khiến worker đọc sai dữ liệu nhưng JobExecution vẫn báo thành công.
+If the manifest is deleted or checksums mismatch, **fail closed** and require operator intervention. Silently generating a new plan can cause workers to read wrong data while `JobExecution` still reports success.
 
-## 7. Ví dụ Java: Partitioner kiêm PartitionNameProvider
+## 7. Java Example: Partitioner Implementing PartitionNameProvider
 
-Ví dụ dưới đây dùng package của **Spring Batch 5.2.x** và Java 17+. Chúng ta viết một partitioner dựa trên manifest bền vững. Interface `PartitionPlanStore` là thành phần lưu trữ nghiệp vụ cần triển khai bằng PostgreSQL, object-storage index hoặc giải pháp tương đương. Ví dụ tách phần đọc **đủ context** và phần đọc **chỉ tên** để thấy rõ lợi ích tối ưu.
+The example below uses **Spring Batch 5.2.x** packages and Java 17+. We write a partitioner backed by a durable manifest. `PartitionPlanStore` is a business storage interface implemented via PostgreSQL, an object-storage index, or equivalent. The example separates reading **full contexts** from reading **names only** to highlight the optimization.
 
-### 7.1. Định nghĩa partition plan
+### 7.1. Defining the Partition Plan
 
 ~~~java
 import java.util.List;
@@ -310,17 +310,17 @@ public record ShardSpec(
 
 public interface PartitionPlanStore {
 
-    // Truy vấn đầy đủ chỉ dùng khi tạo partition ban đầu.
+    // Full query used only during initial partition creation.
     List<ShardSpec> loadShardSpecs(String snapshotId);
 
-    // Truy vấn nhẹ, chỉ lấy các key đã persist, dùng khi restart.
+    // Lightweight query fetching only persisted keys, used on restart.
     List<String> loadPartitionKeys(String snapshotId);
 }
 ~~~
 
-Cả hai phương thức phải đọc **cùng một snapshot manifest bất biến**; không tự sinh shard từ dữ liệu sống ở lần gọi sau. Nếu snapshot không tồn tại, store nên ném lỗi rõ ràng thay vì trả về danh sách rỗng và cho job “thành công” giả.
+Both methods must read **the exact same immutable snapshot manifest**; never synthesize shards from live data on later calls. If the snapshot does not exist, the store should throw an explicit error rather than returning an empty list and letting the job falsely "succeed".
 
-### 7.2. Triển khai hai interface
+### 7.2. Implementing Both Interfaces
 
 ~~~java
 import java.util.Collection;
@@ -380,7 +380,7 @@ public class ManifestPartitioner
 
     @Override
     public Collection<String> getPartitionNames(int gridSize) {
-        // Phải là TẤT CẢ key của kế hoạch gốc, không chỉ key FAILED.
+        // Must be ALL keys of the original plan, not only FAILED keys.
         List<String> names = store.loadPartitionKeys(snapshotId);
         if (names.isEmpty()) {
             throw new IllegalStateException(
@@ -399,19 +399,19 @@ public class ManifestPartitioner
 }
 ~~~
 
-Các điểm đáng chú ý:
+Notable details:
 
-- `implements Partitioner, PartitionNameProvider` là **hai hợp đồng khác nhau**. `partition(...)` trả context; `getPartitionNames(...)` chỉ trả tên.
-- `gridSize` là hint, không phải căn cứ duy nhất để sinh plan. Trong ví dụ, manifest snapshot đã cố định nên hai phương thức **cố ý bỏ qua** giá trị truyền vào.
-- `Map` và `Collection` không chứa key trùng. Kiểm tra này chỉ phát hiện vấn đề nội bộ một lần đọc, chưa đủ chứng minh **tập tên bằng nhau giữa hai lần gọi** khi manifest có thể bị sửa.
-- `String snapshotId` là identifying context của kỳ dữ liệu. Phải gắn nó với JobInstance và nguồn lưu manifest bất biến.
-- `getPartitionNames` không xây `ExecutionContext` giả mới, không mở từng file và không chạy lại thuật toán split.
-- Lời gọi `loadPartitionKeys` vẫn cần chịu được lỗi DB/network và có metric latency; nhanh hơn không có nghĩa không cần timeout.
-- Nếu worker sử dụng nhiều context keys hơn (`minId`, `maxId`, `tenantId`...), hãy lưu chúng ở lần `partition(...)` đầu. Không kỳ vọng `getPartitionNames` bổ sung key thiếu khi restart.
+- `implements Partitioner, PartitionNameProvider` represents **two distinct contracts**. `partition(...)` returns contexts; `getPartitionNames(...)` returns names only.
+- `gridSize` is a hint, not the sole basis for generating a plan. Here, the snapshot manifest is already fixed, so both methods **intentionally ignore** the passed value.
+- `Map` and `Collection` reject duplicate keys. This check catches problems within a single read, though it alone cannot prove **identical name sets across two calls** if the manifest can be mutated.
+- `String snapshotId` is the identifying context of the dataset cycle. Tie it to the `JobInstance` and an immutable manifest store.
+- `getPartitionNames` creates no dummy `ExecutionContext`s, opens no data files, and runs no splitting algorithm.
+- `loadPartitionKeys` still needs DB/network fault tolerance and latency metrics; faster does not mean no timeouts are needed.
+- If workers require more context keys (`minId`, `maxId`, `tenantId`, ...), store them during the initial `partition(...)` call. Never expect `getPartitionNames` to supply missing keys on restart.
 
-### 7.3. Bean wiring với JobParameters
+### 7.3. Bean Wiring with JobParameters
 
-Ví dụ đăng ký partitioner qua `@StepScope` để lấy `snapshotId` của JobInstance:
+Example registering the partitioner with `@StepScope` to bind the `JobInstance`'s `snapshotId`:
 
 ~~~java
 import org.springframework.batch.core.configuration.annotation.StepScope;
@@ -432,11 +432,11 @@ public class PartitionerConfiguration {
 }
 ~~~
 
-`@StepScope` cho phép bean được khởi tạo khi context của manager step sẵn sàng; không nên thay bằng singleton với `snapshotId` mutable bị ghi lại khi chạy nhiều job song song. Ví dụ này giả định `snapshotId` được cấu hình làm **identifying JobParameter** và manifest của snapshot đó không thay đổi.
+`@StepScope` lets the bean be created once the manager step's context is ready; never replace it with a singleton holding a mutable `snapshotId` overwritten across concurrent jobs. This example assumes `snapshotId` is an **identifying `JobParameter`** and that snapshot's manifest is immutable.
 
-Nếu custom infrastructure không cung cấp scope đúng cho partitioner, có thể tạo partitioner theo context khi manager step bắt đầu bằng một factory phù hợp, nhưng phải tránh lưu mutable “current snapshot” ở singleton dùng chung nhiều JobExecution.
+If custom infrastructure does not support scoping the partitioner properly, construct the partitioner from context when the manager step starts via an appropriate factory, while avoiding storing a mutable "current snapshot" on a singleton shared across `JobExecution`s.
 
-### 7.4. Manager step sử dụng partitioner
+### 7.4. Manager Step Using the Partitioner
 
 ~~~java
 import org.springframework.batch.core.Step;
@@ -462,13 +462,13 @@ public Step invoiceManagerStep(
 }
 ~~~
 
-Đây là snippet Spring Batch 5.2.x cho **local partitioning**. Worker step và executor được định nghĩa riêng, không được trình bày ở đây để giữ trọng tâm tên partition. Tương tự, remote partitioning có thể sử dụng partitioner này và thay handler/transport; cơ chế tên partition trong repository vẫn là nguyên tắc chung.
+This is a Spring Batch 5.2.x snippet for **local partitioning**. The worker step and executor are defined separately and omitted here to stay focused on partition names. Likewise, remote partitioning can use this same partitioner while swapping the handler/transport; partition naming mechanics in the repository follow the same principles.
 
-**Quan trọng:** `gridSize(12)` không giới hạn số worker threads hoặc bắt buộc đúng 12 partition. Số partition đến từ manifest; executor và `PartitionHandler` mới là nơi quyết định concurrency. Khi restart, splitter dùng kích thước/plan lịch sử theo hợp đồng của nó, không nên đổi tên partition chỉ vì số pod hiện tại tăng hoặc giảm.
+**Important:** `gridSize(12)` neither caps worker threads nor forces exactly 12 partitions. Partition count comes from the manifest; executor and `PartitionHandler` dictate concurrency. On restart, the splitter uses historical size/plan per its contract; never rename partitions just because pod count scaled up or down.
 
-## 8. Thiết kế reader kiểm tra snapshot
+## 8. Designing a Snapshot-Verifying Reader
 
-Trong ví dụ trên, worker `ExecutionContext` chứa:
+In the example above, the worker `ExecutionContext` contains:
 
 ~~~text
 snapshotId = v42
@@ -477,7 +477,7 @@ checksum   = sha256:...
 itemCount  = 100000
 ~~~
 
-Reader có thể dùng `@StepScope` để late-bind `inputUri` và kiểm tra checksum trước khi đọc:
+The reader can use `@StepScope` to late-bind `inputUri` and verify the checksum before reading:
 
 ~~~java
 @Bean
@@ -486,8 +486,8 @@ public FlatFileItemReader<InvoiceRow> invoiceReader(
         @Value("#{stepExecutionContext['inputUri']}") String inputUri,
         @Value("#{stepExecutionContext['checksum']}") String checksum) {
 
-    // Pseudocode phần lưu trữ: resource cần được resolve từ URI
-    // bằng adapter phù hợp và xác minh checksum/version trước khi đọc.
+    // Storage pseudocode: the resource must be resolved from the URI
+    // via an appropriate adapter and verified for checksum/version before reading.
     Resource resource = resolveAndVerifyResource(inputUri, checksum);
 
     return new FlatFileItemReaderBuilder<InvoiceRow>()
@@ -501,26 +501,26 @@ public FlatFileItemReader<InvoiceRow> invoiceReader(
 }
 ~~~
 
-Các hàm `resolveAndVerifyResource`, `toInvoiceRow` và class `InvoiceRow` do ứng dụng cung cấp; đây là **phác thảo logic**, không phải snippet tự biên dịch độc lập. Điểm cần hiểu: **checksum/snapshot và URI được khôi phục từ context đã lưu**, không lấy từ file listing mới trong lần restart.
+`resolveAndVerifyResource`, `toInvoiceRow`, and `InvoiceRow` are supplied by the application; this is a **logic sketch**, not a standalone compilable snippet. Key takeaway: **checksum/snapshot and URI are restored from saved context**, never from a fresh directory listing on restart.
 
-Khi worker bị lỗi giữa file, `ItemStream` quản lý checkpoint theo cơ chế Spring Batch. Vị trí đọc có thể phục hồi được nếu dữ liệu không đổi và `ExecutionContext` được ghi đúng với các transaction đã commit.
+When a worker fails mid-file, `ItemStream` manages checkpoints via Spring Batch's mechanism. Read position can recover cleanly provided data has not changed and `ExecutionContext` was saved consistently with committed transactions.
 
-### 8.1. Stateful readers và tính nhất quán
+### 8.1. Stateful Readers and Consistency
 
-Với local/remote partitioning, từng partition có `StepExecution` riêng, nên một reader `@StepScope` có thể có state riêng. Điều này **khác** multi-threaded step, nơi nhiều chunk threads có thể chia sẻ cùng một StepExecution và StepScoped bean.
+In local/remote partitioning, each partition has its own `StepExecution`, so a `@StepScope` reader can safely keep its own state. This **differs** from a multi-threaded step, where multiple chunk threads share the same `StepExecution` and `@StepScope` bean.
 
-Tuy nhiên, đừng suy rằng reader riêng đồng nghĩa output exactly-once:
+Even so, do not infer that an isolated reader equals exactly-once output:
 
-- Một chunk có thể rollback rồi được đọc/xử lý lại.
-- Worker chết sau khi API đã gửi request nhưng trước khi commit metadata.
-- Input file bị sửa giữa hai lần chạy.
-- Writer có thể ghi trùng nếu không có khóa idempotency.
+- A chunk can roll back and be re-read/re-processed.
+- A worker can crash after calling an external API before committing metadata.
+- An input file can be altered between runs.
+- A writer can duplicate rows without an idempotency key.
 
-Phải dùng transaction, unique business keys và đối soát khi cần.
+Always combine transactions, unique business keys, and reconciliation where needed.
 
-## 9. Test chính xác hợp đồng tên giữa hai API
+## 9. Testing the Name Contract Between Both APIs
 
-Lập test cho một snapshot cố định:
+Write a test against a fixed snapshot:
 
 ~~~java
 @Test
@@ -538,137 +538,137 @@ void namesMustEqualPartitionKeys() {
 }
 ~~~
 
-Ví dụ giả định `store` là test fixture bất biến và đã import đúng JUnit/collections. Nên kiểm tra thêm:
+The example assumes `store` is an immutable test fixture and JUnit/collections are imported. Also test that:
 
-- Tất cả key duy nhất, không blank, không chứa ký tự mơ hồ cho log/metric.
-- `getPartitionNames` và `partition` không phụ thuộc thứ tự không ổn định.
-- Snapshot khác có plan riêng và không bị lấy nhầm.
-- Gọi lại `getPartitionNames` sau khởi động JVM mới vẫn trả đúng danh sách.
-- `loadPartitionKeys` không chạm vào đường tính toán nặng hoặc quét lại nguồn.
-- Cả hai hàm thất bại rõ ràng nếu manifest mất/thay đổi bất hợp pháp.
+- All keys are unique, non-blank, and free of characters ambiguous in logs/metrics.
+- `getPartitionNames` and `partition` do not depend on unstable ordering.
+- Other snapshots maintain separate plans and never collide.
+- Calling `getPartitionNames` after a fresh JVM restart returns the exact same list.
+- `loadPartitionKeys` never touches heavy computation or re-scans sources.
+- Both methods fail explicitly if the manifest is missing or illegally mutated.
 
-### 9.1. Test không gọi partition() khi restart
+### 9.1. Testing That partition() Is Not Called on Restart
 
-Một bài test quan trọng khác phải chứng minh **hiệu năng và cơ chế thực thi**, không chỉ test hai hàm trong class:
+Another vital test must prove **execution behavior and optimization**, not just unit behavior of the two methods:
 
 ~~~text
 Run #1:
     create JobInstance(snapshot=v42)
-    partition() được gọi để tạo context ban đầu
+    partition() is called to create initial contexts
     file-001 -> COMPLETED
-    file-002 -> FAILED sau một số chunk đã commit
+    file-002 -> FAILED after several committed chunks
     file-003 -> COMPLETED
 
-Restart cùng JobInstance:
-    getPartitionNames() được gọi
-    partition() KHÔNG được gọi lại trong đường restart chuẩn
-    file-001 / file-003 không thực thi lại
-    file-002 tiếp tục từ context/checkpoint hợp lệ
-    output cuối giống clean run
+Restart same JobInstance:
+    getPartitionNames() is called
+    partition() is NOT called again on the standard restart path
+    file-001 / file-003 do not re-execute
+    file-002 resumes from valid context/checkpoint
+    final output equals a clean run
 ~~~
 
-Có thể dùng một `PartitionPlanStore` spy để đo số lần gọi `loadShardSpecs` và `loadPartitionKeys`, kết hợp test job thật với `JobRepository` bền vững. Không cần giả lập việc gọi `SimpleStepExecutionSplitter` ở mọi cấp nếu test end-to-end đã xác minh đúng.
+You can use a `PartitionPlanStore` spy to count calls to `loadShardSpecs` and `loadPartitionKeys`, combined with a real job test backed by a durable `JobRepository`. There is no need to mock `SimpleStepExecutionSplitter` at every layer if end-to-end tests verify it cleanly.
 
-**Điều kiện quan sát:** chỉ khẳng định không gọi lại `partition` khi cùng JobInstance được restart qua cơ chế splitter tiêu chuẩn và metadata còn hợp lệ. Nếu chạy một JobInstance **mới**, phải tạo partition plan ban đầu cho instance đó; đây không phải tình huống restart của instance cũ.
+**Observation condition:** only assert that `partition` is not re-invoked when the same `JobInstance` restarts through standard splitter mechanics with valid metadata. Launching a **new** `JobInstance` must run initial partitioning for that instance; that is not a restart of the old instance.
 
-## 10. Tình huống lỗi và kết quả mong đợi
+## 10. Failure Scenarios and Expected Behavior
 
-| Tình huống | Rủi ro | Phản ứng đúng |
+| Scenario | Risk | Correct Response |
 | --- | --- | --- |
-| `getPartitionNames` trả thiếu `file-002` | Partition lỗi bị mất khỏi tập tên cần đối chiếu | Fail/alert vì plan sai; không tuyên bố job đã đủ |
-| Trả thêm `file-999` không có context cũ | Tạo danh tính không thuộc plan gốc | Từ chối drift; phục hồi manifest/version |
-| Thay tên `file-002` bằng `partition2` | Không khớp StepExecution lịch sử | Giữ tên gốc hoặc migration có đối soát |
-| `gridSize` thay từ 12 sang 24 khi restart | Ứng dụng muốn repartition trong khi checkpoint cũ đang tồn tại | Không thay plan của JobInstance; scale số worker độc lập |
-| Manifest bị ghi đè | Tên có thể giữ nhưng `inputUri`/checksum sai | Dùng immutable/versioned manifest, xác minh checksum |
-| `JobRepository` mất bảng context | Không khôi phục được worker checkpoints | Backup/restore hoặc reprocess có đối soát |
-| Worker step được đổi tên | `workerStep:partitionKey` không còn khớp | Giữ tên tương thích trong thời gian restart |
-| DB/API bị nghẽn khi restart | Partition lỗi retry gây quá tải | Backoff, giới hạn concurrency, quan sát downstream |
-| Worker cũ vẫn chạy sau manager fail | Hai thế hệ xử lý cùng shard | Fencing/stop-confirmation, idempotency và kiểm tra liveness |
-| `allowStartIfComplete(true)` được bật | Partition đã thành công có thể chạy lại | Dùng chính sách mặc định nếu chỉ muốn restart partition lỗi |
-| Tăng `run.id` để chạy tiếp | Tạo JobInstance khác, mất mapping restart | Dùng `JobOperator.restart(...)` đúng execution |
-| Quét file ở mỗi lần `getPartitionNames` | Mất lợi ích tối ưu, dễ drift | Dùng manifest key index bền vững |
+| `getPartitionNames` omits `file-002` | Failed partition disappears from reconciliation name set | Fail/alert on invalid plan; never declare job complete |
+| Extra `file-999` returned without saved context | Introduces an identity absent from original plan | Reject drift; restore manifest/version |
+| `file-002` renamed to `partition2` | Fails to match historical `StepExecution` | Keep original names or perform reconciled migration |
+| `gridSize` changed from 12 to 24 on restart | Attempts repartitioning while old checkpoints exist | Never alter a `JobInstance`'s plan; scale workers independently |
+| Manifest overwritten | Names stay same yet `inputUri`/checksum are wrong | Use immutable/versioned manifests; verify checksums |
+| `JobRepository` loses context tables | Cannot recover worker checkpoints | Restore from backup or run reconciled reprocessing |
+| Worker step renamed | `workerStep:partitionKey` no longer matches | Preserve compatible step names across restarts |
+| DB/API congested during restart | Retried partitions overload downstream | Bounded backoff, cap concurrency, monitor downstream |
+| Old worker still running after manager fails | Two generations process the same shard | Fencing/stop confirmation, idempotency, liveness checks |
+| `allowStartIfComplete(true)` enabled | Already-succeeded partitions may re-run | Keep default policy if only failed partitions should restart |
+| Incrementing `run.id` to continue | Creates a new `JobInstance`, losing restart mapping | Use `JobOperator.restart(...)` on the target execution |
+| Scanning files inside `getPartitionNames` | Loses optimization and risks drift | Query a durable manifest key index |
 
-### 10.1. Case study: đổi số pod khi restart
+### 10.1. Case Study: Changing Pod Count on Restart
 
-Lần đầu manager phân 64 partition từ manifest `v42`, chạy trên tám worker pods; 60 partition hoàn tất, bốn partition lỗi. Khi restart, đội vận hành tăng worker pods lên 16.
+On the initial run, the manager splits manifest `v42` into 64 partitions running across eight worker pods; 60 partitions finish and four fail. On restart, operations scales worker pods up to 16.
 
-**Đúng:** `getPartitionNames` vẫn trả 64 tên của `v42`; splitter lựa chọn bốn partition cần chạy; handler có thể phân phối chúng trên 16 pod nếu resource quota cho phép.
+**Right:** `getPartitionNames` still returns all 64 names of `v42`; the splitter picks the four partitions needing execution; the handler can spread them across 16 pods if quotas allow.
 
-**Sai:** thay partitioner để trả 128 key mới vì “đã có 16 pod”, làm `StepExecution` lịch sử không còn khớp. Số pod là quyết định concurrency tại tầng thực thi, **không nên được dùng để đổi identity của partition plan đang restart**.
+**Wrong:** changing the partitioner to emit 128 new keys because "we now have 16 pods", breaking alignment with historical `StepExecution`s. Pod count is an execution-layer concurrency decision, **never a reason to alter the identity of a restarting partition plan**.
 
-### 10.2. Case study: file listing đổi thứ tự
+### 10.2. Case Study: File Listing Order Shifts
 
-Lần đầu `file-A`, `file-B`, `file-C` được map theo thứ tự listing thành `partition0`, `partition1`, `partition2`. Sau sự cố, object storage trả listing theo thứ tự `file-C`, `file-A`, `file-B`. Nếu `getPartitionNames` chỉ tạo các tên `partition0..2` nhưng một phần hệ thống bên ngoài lại dùng mapping theo listing mới, nguy cơ đối soát và logging sai vẫn tồn tại.
+Initially `file-A`, `file-B`, `file-C` were mapped by listing order to `partition0`, `partition1`, `partition2`. After an outage, object storage returns `file-C`, `file-A`, `file-B`. Even if `getPartitionNames` still emits `partition0..2`, if any external code resolves paths using the new listing order, reconciliation and logging break.
 
-Giải pháp là lưu một **mapping bất biến** từ `partitionKey` tới `URI/checksum` ngay từ lần đầu. Worker restart đọc context đã lưu. Nếu muốn inspect manifest, công cụ phải đọc phiên bản `v42`, không đọc folder “latest”.
+The fix is persisting an **immutable mapping** from `partitionKey` to `URI/checksum` from the start. Restarting workers read saved contexts. If operators inspect the manifest, tooling must read version `v42`, never a mutable "latest" folder.
 
-## 11. Không nhầm PartitionNameProvider với cơ chế scaling
+## 11. Do Not Confuse PartitionNameProvider with Scaling
 
-Bài toán của interface là **chi phí chia lại khi restart**, khác với số task chạy đồng thời.
+This interface addresses **re-partitioning cost on restart**, which is distinct from concurrent task execution.
 
-| Tham số/công cụ | Chức năng |
+| Parameter / Tool | Function |
 | --- | --- |
-| `Partitioner.partition(gridSize)` | Tạo tên và `ExecutionContext` cho các partition |
-| `PartitionNameProvider.getPartitionNames(gridSize)` | Lấy **chỉ tên** khi restart để tránh tái phân hoạch |
-| `StepExecutionSplitter` | Tạo/khôi phục StepExecution và quyết định phần cần chạy |
-| `gridSize` | Gợi ý số partition, không phải trần thread |
-| `TaskExecutor` | Giới hạn số worker step chạy đồng thời trong local partitioning |
-| Remote `PartitionHandler` | Phân phối StepExecution sang worker JVM |
-| `chunk(size)` | Ranh giới đọc/xử lý/ghi và commit của từng worker |
-| `JobRepository` | Metadata checkpoint/status để restart |
+| `Partitioner.partition(gridSize)` | Creates partition names and `ExecutionContext`s |
+| `PartitionNameProvider.getPartitionNames(gridSize)` | Fetches **names only** on restart to skip re-partitioning |
+| `StepExecutionSplitter` | Creates/restores `StepExecution`s and decides what runs |
+| `gridSize` | Partition count hint, not a thread ceiling |
+| `TaskExecutor` | Caps concurrent worker steps in local partitioning |
+| Remote `PartitionHandler` | Distributes `StepExecution`s to remote worker JVMs |
+| `chunk(size)` | Read/process/write and commit boundary per worker |
+| `JobRepository` | Checkpoint/status metadata for restarts |
 
-Nếu job đang chạy 2 giờ và mất 5 phút ở lần split đầu, thêm `PartitionNameProvider` **không làm thời gian xử lý bình thường giảm đáng kể**; nó giúp restart tránh lặp lại bước split đắt đỏ. Nếu quá trình đọc/ghi vẫn nghẽn DB, cần tối ưu truy vấn, worker concurrency, batching hoặc phân bố partition.
+If a job runs for 2 hours and spent 5 minutes on initial splitting, adding `PartitionNameProvider` **will not noticeably speed up normal runs**; it prevents restarts from repeating that expensive split. If reads/writes still bottleneck on the DB, optimize queries, worker concurrency, batching, or partition balance.
 
-### 11.1. Chi phí restart có ảnh hưởng SLA
+### 11.1. Restart Overhead Affects SLAs
 
-Giả sử deadline còn 20 phút. Hai partition lỗi cần 8 phút để chạy nốt; tính lại partition plan mất 15 phút; khởi động/đối soát thêm 3 phút:
+Suppose 20 minutes remain before an SLA deadline. Two failed partitions need 8 minutes to finish; recomputing the partition plan takes 15 minutes; startup/reconciliation adds 3 minutes:
 
 ~~~text
-Không có tối ưu:
-  15 phút repartition + 8 phút xử lý + 3 phút đối soát
-  = 26 phút -> trễ deadline.
+Without optimization:
+  15 min repartition + 8 min processing + 3 min reconciliation
+  = 26 min -> misses deadline.
 
-Có PartitionNameProvider với tra tên 10 giây:
-  ~0,17 phút + 8 phút + 3 phút
-  = ~11,17 phút -> còn headroom.
+With PartitionNameProvider (10s name lookup):
+  ~0.17 min + 8 min + 3 min
+  = ~11.17 min -> within headroom.
 ~~~
 
-Đây là phép tính **minh họa**, không phải một benchmark của Spring Batch. Quan trọng là đo thời gian `partition`, `getPartitionNames`, repository lookup, worker startup, remaining work, retry và publish trên môi trường thật.
+This is an **illustrative calculation**, not a Spring Batch benchmark. Measure `partition`, `getPartitionNames`, repository lookup, worker startup, remaining work, retries, and publishing in your real environment.
 
-## 12. Chọn số partition và gridSize trong vòng đời JobInstance
+## 12. Choosing Partition Count and gridSize Over a JobInstance Lifecycle
 
-**Lần chạy đầu:** partitioner có thể chọn số shard dựa trên manifest, `gridSize` chỉ là hint. Có thể tạo 128 partition logic nhưng chỉ chạy tám worker đồng thời để cân bằng tải và giảm skew.
+**Initial run:** the partitioner may pick shard count from a manifest, with `gridSize` merely as a hint. You can create 128 logical partitions while running eight concurrent workers to balance load and reduce skew.
 
-**Khi restart:** splitter cần khôi phục các partition từ lần chạy trước. Đừng kỳ vọng `gridSize` mới sẽ tự thay đổi các tên và phạm vi của partition đang có checkpoint. Muốn đổi kế hoạch phân vùng hoàn toàn, cần JobInstance mới/reprocess được thiết kế rõ, không coi đó là restart.
+**On restart:** the splitter recovers partitions from the prior run. Never expect a new `gridSize` to rename or resize partitions that already have checkpoints. To completely change a partitioning plan, launch a clearly defined new `JobInstance`/reprocess run rather than disguising it as a restart.
 
-Phương án khả thi để ứng phó tăng/giảm tải **trong cùng plan** là:
+Viable levers to adjust load **within the same plan**:
 
-- Điều chỉnh số remote worker pods.
-- Điều chỉnh executor concurrency có giới hạn trong local partitioning.
-- Tối ưu query hoặc writer mà không làm đổi thứ tự/ý nghĩa input của context đã lưu.
-- Giảm pressure DB bằng rate limiting, connection budget hoặc job scheduling.
+- Scale remote worker pod count.
+- Tune bounded executor concurrency in local partitioning.
+- Optimize queries or writers without changing input order or saved context semantics.
+- Ease DB pressure via rate limiting, connection budgets, or job scheduling.
 
-Nếu số partition logic quá ít gây skew nghiêm trọng, có thể cần kế hoạch phân hoạch mới cho kỳ xử lý tiếp theo; không được tự ý đổi mapping của JobInstance đang lỗi.
+If too few logical partitions cause severe skew, design a new partitioning plan for the next cycle; never silently alter mappings on a failing `JobInstance`.
 
-## 13. Metrics, log và bảo vệ JobRepository
+## 13. Metrics, Logging, and Protecting JobRepository
 
-Để chứng minh `PartitionNameProvider` hữu ích, đo:
+To prove `PartitionNameProvider` helps, measure:
 
-| Nhóm | Metric đề xuất | Câu hỏi |
+| Group | Suggested Metrics | Question |
 | --- | --- | --- |
-| Partition planning | `partition()` duration, count, metadata queries | Lần đầu phân hoạch tốn bao lâu? |
-| Restart naming | `getPartitionNames()` duration, returned count | Tra tên có nhanh và đủ không? |
-| Repository | StepExecution/context lookup latency, status counts | Metadata còn bền vững, lookup có nhanh không? |
-| Worker | Failed/completed partition count, remaining work, checkpoint lag | Có thực sự chỉ chạy lại phần lỗi? |
-| Throughput | Committed items/s, chunk duration, DB locks | Restart worker có bị nghẽn downstream? |
-| Data quality | Distinct business keys, expected totals, checksum | Có trùng/thiếu sau restart? |
-| SLA | ETA, recovery buffer, deadline | Tối ưu restart có giúp giữ hạn không? |
+| Partition planning | `partition()` duration, count, metadata queries | How long did initial splitting take? |
+| Restart naming | `getPartitionNames()` duration, returned count | Is name lookup fast and complete? |
+| Repository | `StepExecution`/context lookup latency, status counts | Is metadata durable and fast to query? |
+| Worker | Failed/completed partition counts, remaining work, checkpoint lag | Are only failed slices re-running? |
+| Throughput | Committed items/s, chunk duration, DB locks | Do restarted workers bottleneck downstream? |
+| Data quality | Distinct business keys, expected totals, checksums | Any duplicates/omissions after restart? |
+| SLA | ETA, recovery buffer, deadline | Did restart optimization preserve the SLA? |
 
-`PartitionNameProvider` không tự phát những metric trên; ứng dụng cần instrument repository/partitioner/handler hoặc tạo log theo tên partition và JobExecution ID.
+`PartitionNameProvider` does not emit these metrics automatically; instrument your repository/partitioner/handler or log with partition name and `JobExecution` ID.
 
-### 13.1. Truy vấn metadata chỉ đọc
+### 13.1. Read-Only Metadata Query
 
-Ví dụ xem lịch sử partition trong JobExecution cụ thể với schema mặc định:
+Example inspecting partition history in a specific `JobExecution` using the default schema:
 
 ~~~sql
 SELECT
@@ -687,33 +687,33 @@ WHERE se.JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY se.STEP_NAME;
 ~~~
 
-Khi restart, để hiểu đầy đủ cần xem **các JobExecution thuộc cùng JobInstance**, không chỉ lần chạy mới nhất: partition đã `COMPLETED` ở execution trước có thể không xuất hiện như một worker chạy lại ở execution sau.
+On restarts, examine **all `JobExecution`s belonging to the same `JobInstance`**, not just the latest execution: partitions that `COMPLETED` in an earlier execution may not appear as re-executed workers in the later execution.
 
-Không sửa trực tiếp `STATUS` hoặc `ExecutionContext` để “đánh dấu xong”. Khi metadata bất nhất với output, phải điều tra transaction, worker liveness và triển khai recovery có kiểm soát.
+Never directly edit `STATUS` or `ExecutionContext` to "mark done". Whenever metadata disagrees with output, investigate transactions, worker liveness, and run controlled recovery.
 
-## 14. Kế hoạch kiểm thử thực tế
+## 14. Practical Test Plan
 
-Chuẩn bị manifest immutable cho một snapshot chứa 20 partition và một nguồn output có khóa nghiệp vụ duy nhất. Chạy trên JobRepository và database thực trong môi trường integration.
+Prepare an immutable manifest for a snapshot with 20 partitions and an output table with a unique business key. Run integration tests against a real `JobRepository` and database.
 
-| Test | Kịch bản | Kết quả mong đợi |
+| Test | Scenario | Expected Result |
 | --- | --- | --- |
-| Contract tên | So `partition(...).keySet()` với `getPartitionNames(...)` | Hai tập tên bằng nhau, không duplicate/blank |
-| Thứ tự listing | Thay thứ tự trả về của object storage | Không làm đổi partition identity |
-| Lần chạy đầu | Chạy sạch, ghi lại invocations | `partition(...)` được gọi để tạo context |
-| Restart một partition | Cho partition `file-007` fail sau vài commit | `getPartitionNames` được dùng; không phân hoạch lại; chỉ partition cần phục hồi chạy |
-| Checkpoint | Kill worker giữa chunk sau khi các chunk trước commit | Context đúng, không thiếu/nhân đôi |
-| Manifest drift | Xóa/thay URI/checksum trong manifest cố định | Phát hiện lỗi và từ chối restart không an toàn |
-| Mất metadata | Xóa context trên môi trường test cô lập | Job không “phục hồi thành công” giả |
-| Đổi pool/pods | Giữ plan, tăng concurrency từ 4 lên 8 | Tên/coverage không đổi, tốc độ được đo |
-| Đổi gridSize | Thay hint khi restart | Splitter khôi phục plan cũ; không tự repartition |
-| Đổi worker step name | Dùng tên mới không còn khớp lịch sử | Bị phát hiện trước khi publish output |
-| Side effect replay | Giả lập commit trước crash/restart | Unique key/idempotency giữ output đúng |
-| DB contention | Khi restart DB chậm | Retry/backoff có giới hạn, queue không bùng vô hạn |
-| Rollout phiên bản | Restart sau khi triển khai worker mới | Context/schema/reader hợp đồng tương thích |
+| Name contract | Compare `partition(...).keySet()` with `getPartitionNames(...)` | Identical name sets; no duplicates/blanks |
+| Listing order | Permute object-storage listing order | Partition identities remain unchanged |
+| Initial run | Clean run recording invocations | `partition(...)` is called to create contexts |
+| Single-partition restart | Fail `file-007` after several commits | `getPartitionNames` is used; no re-partitioning; only incomplete partition runs |
+| Checkpoint | Kill worker mid-chunk after earlier chunks commit | Context intact; zero missing/duplicated records |
+| Manifest drift | Delete/alter URI/checksum in pinned manifest | Failure detected; unsafe restart rejected |
+| Lost metadata | Wipe context in an isolated test environment | Job does not falsely "recover successfully" |
+| Pod/pool change | Keep plan, raise concurrency from 4 to 8 | Names/coverage unchanged; speed measured |
+| `gridSize` change | Alter hint on restart | Splitter restores old plan; does not auto-repartition |
+| Worker step renamed | Use a new name no longer matching history | Caught before publishing outputs |
+| Side-effect replay | Simulate commit before crash/restart | Unique key/idempotency keeps output accurate |
+| DB contention | Slow DB during restart | Bounded retry/backoff; queue does not explode |
+| Version rollout | Restart after deploying new worker code | Context/schema/reader contracts stay compatible |
 
-### 14.1. Tiêu chí nghiệm thu
+### 14.1. Acceptance Criteria
 
-Kết quả integration test nên chứng minh:
+Integration test results should prove:
 
 ~~~text
 1. Original partition keys == restart partition keys
@@ -726,66 +726,66 @@ Kết quả integration test nên chứng minh:
 8. JobRepository retains a verifiable execution history
 ~~~
 
-Không chỉ assert tổng `readCount` hoặc `BatchStatus.COMPLETED`. Hai lỗi đọc trùng/bỏ sót có thể triệt tiêu số lượng, trong khi dữ liệu nghiệp vụ vẫn sai. Cần đối chiếu theo ID, version, checksum hoặc bất biến có ý nghĩa.
+Do not assert only total `readCount` or `BatchStatus.COMPLETED`. Double-reads and skipped records can cancel out in raw counts while business data is corrupt. Reconcile by IDs, versions, checksums, or meaningful invariants.
 
-## 15. Những hiểu nhầm thường gặp
+## 15. Common Misconceptions
 
-| Nhận định | Điều cần chỉnh |
+| Claim | Correction |
 | --- | --- |
-| “`PartitionNameProvider` làm partition chạy nhanh hơn.” | Nó tối ưu **khâu lấy tên khi restart**, không tăng CPU, JDBC capacity hoặc số threads. |
-| “Có `PartitionNameProvider` thì không cần `Partitioner`.” | Implementation thường phải thực hiện cả hai; lần đầu vẫn cần map context. |
-| “`getPartitionNames` trả `Map<String, ExecutionContext>`.” | Nó trả `Collection<String>`; context được khôi phục từ metadata đã lưu. |
-| “Chỉ trả tên partition lỗi là đủ.” | Hợp đồng là tên của kế hoạch ban đầu; splitter tự lọc trạng thái. |
-| “Tên có thể đổi vì số lượng vẫn như cũ.” | StepExecution và checkpoint được gắn theo identity tên. |
-| “Thay `gridSize` là đủ để chia lại khi restart.” | Restart dùng partition lịch sử, không phải một kế hoạch mới. |
-| “Dùng UUID ngẫu nhiên an toàn vì không trùng.” | Unique không đồng nghĩa stable giữa các lần chạy. |
-| “Đã có JobRepository thì input thay đổi cũng không sao.” | Checkpoint cũ trên file/query mới có thể gây sai dữ liệu. |
-| “Provider giúp khôi phục metadata bị xóa.” | Nó chỉ cung cấp tên, không tái tạo context/checkpoint đã mất. |
-| “Provider bảo đảm exactly-once.” | Retry/chunk rollback/external side effects vẫn cần idempotency. |
-| “Trong remote partitioning chỉ manager cần biết context.” | Remote worker cần đọc `StepExecution`/context đã lưu hoặc data được chuyển đúng. |
-| “Nếu getPartitionNames nhanh thì job luôn đạt SLA.” | Còn thời gian worker chạy lại, validation, publish và contention. |
+| "`PartitionNameProvider` makes partitions run faster." | It optimizes **name retrieval on restart**; it adds no CPU, JDBC capacity, or threads. |
+| "With `PartitionNameProvider`, you don't need `Partitioner`." | Implementations usually implement both; the initial run still needs the context map. |
+| "`getPartitionNames` returns `Map<String, ExecutionContext>`." | It returns `Collection<String>`; contexts are restored from persisted metadata. |
+| "Returning only failed partition names is enough." | The contract requires all names of the original plan; the splitter filters status itself. |
+| "Names can change as long as the count stays the same." | `StepExecution`s and checkpoints are keyed by name identity. |
+| "Changing `gridSize` is enough to re-split on restart." | Restarts reuse historical partitions, not a fresh plan. |
+| "Random UUIDs are safe because they don't collide." | Uniqueness does not imply stability across runs. |
+| "With `JobRepository`, changing inputs won't hurt." | Old checkpoints over modified files/queries corrupt data. |
+| "The provider recovers deleted metadata." | It only supplies names; it cannot recreate lost contexts/checkpoints. |
+| "The provider guarantees exactly-once." | Retries, chunk rollbacks, and external side effects still require idempotency. |
+| "In remote partitioning, only the manager needs context." | Remote workers must read saved `StepExecution`/contexts or properly delivered data. |
+| "If `getPartitionNames` is fast, the job always meets SLA." | Worker re-execution, validation, publishing, and contention still take time. |
 
-## 16. Checklist triển khai
+## 16. Implementation Checklist
 
-- [ ] Xác nhận `Partitioner.partition(...)` thực sự tốn chi phí đáng kể khi restart, cần tối ưu.
-- [ ] Lưu một **partition manifest bất biến** theo snapshot/JobInstance.
-- [ ] `partition(...)` và `getPartitionNames(...)` cùng dựa trên manifest đó.
-- [ ] Tập tên duy nhất, không blank và **khớp chính xác** giữa hai API.
-- [ ] Tên không phụ thuộc thứ tự listing, số workers hiện tại, random ID hoặc clock.
-- [ ] `getPartitionNames(...)` trả **toàn bộ tên** kế hoạch, không tự lọc FAILED.
-- [ ] Đảm bảo JobRepository/ExecutionContext bền vững, backup và retention.
-- [ ] Worker sử dụng context lịch sử và input snapshot không đổi.
-- [ ] Writer dùng transaction/idempotency, có cơ chế đối soát external side effect.
-- [ ] Không đổi worker step name, partition keys hoặc mapping trong cùng JobInstance.
-- [ ] Có metric thời gian partition/get names và số worker StepExecution thực thi lại.
-- [ ] Có test crash/restart, drift, missing metadata và đổi concurrency không đổi tên.
-- [ ] Tính thời gian restart vào SLA và recovery budget.
-- [ ] Khi muốn repartition, có quy trình reprocess/migration riêng thay vì giả dạng restart.
+- [ ] Confirmed `Partitioner.partition(...)` is genuinely expensive on restart and worth optimizing.
+- [ ] Persisted an **immutable partition manifest** tied to the snapshot/`JobInstance`.
+- [ ] Both `partition(...)` and `getPartitionNames(...)` read from that same manifest.
+- [ ] Names are unique, non-blank, and **match identically** across both APIs.
+- [ ] Names do not depend on listing order, current worker count, random IDs, or wall clock.
+- [ ] `getPartitionNames(...)` returns **all names** in the plan, never pre-filtering `FAILED`.
+- [ ] Ensured `JobRepository`/`ExecutionContext` durability, backups, and retention.
+- [ ] Workers use historical contexts and an immutable input snapshot.
+- [ ] Writers use transactions/idempotency, with reconciliation for external side effects.
+- [ ] Worker step name, partition keys, and mappings stay unchanged within a `JobInstance`.
+- [ ] Instrumented `partition`/`getPartitionNames` timing and re-executed worker `StepExecution` counts.
+- [ ] Tested crash/restart, manifest drift, missing metadata, and concurrency changes without renaming.
+- [ ] Factored restart time into SLAs and recovery budgets.
+- [ ] Established a dedicated reprocess/migration procedure when repartitioning is needed instead of faking a restart.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. `PartitionNameProvider#getPartitionNames(int)` trả về kiểu dữ liệu gì trong Spring Batch 5.2.x? Nó khác `Partitioner.partition(int)` ra sao?
-2. Trong lần chạy đầu, `partition(...)` có còn được gọi nếu class đã triển khai `PartitionNameProvider` không?
-3. Khi restart, vì sao danh sách tên phải bằng tập key của `partition(...)` ban đầu, chứ không chỉ có cùng số phần tử?
-4. Nếu `partition(...)` mất 12 phút vì phải quét manifest lớn, còn `getPartitionNames(...)` mất 2 giây, cải thiện nào có thể đạt trong **chi phí restart**?
-5. Có 100 partition và chỉ 2 partition `FAILED`. `getPartitionNames` nên trả 2 hay 100 tên? Ai quyết định partition phải chạy lại?
-6. Tại sao tăng `gridSize` từ 8 lên 16 trên cùng JobInstance không nên làm thay đổi partition key và context khi restart?
-7. Khi hệ thống đổi từ 4 lên 12 worker pods, tên partition có nên đổi theo số pod không?
-8. Nếu manifest mất nhưng JobRepository còn context cũ, có thể mặc định sinh tên mới rồi tiếp tục không?
-9. Một worker đã commit output nhưng process chết trước khi xác nhận trạng thái. Vì sao `PartitionNameProvider` không giúp chống ghi trùng?
-10. Vì sao `@StepScope` có ích cho reader theo partition nhưng không tự bảo đảm writer singleton thread-safe?
-11. Sự khác nhau giữa **restart cùng JobInstance** và **tạo JobInstance mới để reprocess** là gì?
-12. Test integration quan trọng nhất để chứng minh tối ưu provider có thực sự hoạt động là gì?
+1. What return type does `PartitionNameProvider#getPartitionNames(int)` have in Spring Batch 5.2.x? How does it differ from `Partitioner.partition(int)`?
+2. On the initial run, is `partition(...)` still called if the class implements `PartitionNameProvider`?
+3. On restart, why must the name list equal the original key set from `partition(...)`, not merely have the same size?
+4. If `partition(...)` takes 12 minutes scanning a huge manifest while `getPartitionNames(...)` takes 2 seconds, what improvement is achieved in **restart overhead**?
+5. Out of 100 partitions, only 2 are `FAILED`. Should `getPartitionNames` return 2 or 100 names? Who decides which partitions re-run?
+6. Why should raising `gridSize` from 8 to 16 on the same `JobInstance` not alter partition keys and contexts on restart?
+7. When scaling from 4 to 12 worker pods, should partition names change with pod count?
+8. If the manifest is lost while `JobRepository` still has old contexts, can you simply generate fresh names and continue?
+9. A worker committed output yet crashed before persisting completion status. Why doesn't `PartitionNameProvider` prevent duplicate writes?
+10. Why does `@StepScope` help per-partition readers yet not automatically make a singleton writer thread-safe?
+11. What is the difference between **restarting the same `JobInstance`** and **creating a new `JobInstance` to reprocess**?
+12. What is the single most important integration test proving the provider optimization actually works?
 
-**Gợi ý:** (1) `Collection<String>` so với `Map<String,ExecutionContext>`. (2) Có, lần đầu cần context đầy đủ. (3) Tên là danh tính để đối chiếu StepExecution/checkpoint. (4) Tiết kiệm khoảng 11 phút 58 giây ở khâu phân hoạch lại, nếu các giả định khác không đổi. (5) 100 tên; splitter đối chiếu repository và chọn phần cần chạy. (6) Plan/checkpoint cũ phải ổn định. (7) Không, chỉ điều chỉnh concurrency thực thi. (8) Không, phải phục hồi manifest đúng phiên bản hoặc dừng. (9) Retry vẫn có thể lặp side effect, cần idempotency/transaction. (10) Scope theo StepExecution; các singleton còn chia sẻ state. (11) Restart giữ checkpoint và identity cũ; reprocess là lần chạy nghiệp vụ khác. (12) Làm một partition fail, restart đúng instance, spy chứng minh `partition(...)` không bị gọi lại, `getPartitionNames(...)` được dùng và output vẫn đúng.
+**Hints:** (1) `Collection<String>` vs. `Map<String,ExecutionContext>`. (2) Yes, the initial run needs full contexts. (3) Names serve as identities to match `StepExecution`s/checkpoints. (4) Saves roughly 11 minutes 58 seconds in re-partitioning, all else equal. (5) 100 names; the splitter checks the repository and selects what needs running. (6) Existing plans/checkpoints must stay stable. (7) No, only adjust execution concurrency. (8) No, restore the matching manifest version or stop. (9) Retries can still replay side effects; idempotency/transactions are needed. (10) Scoped per `StepExecution`; singletons still share state. (11) Restart preserves checkpoints and original identity; reprocessing is a new logical business run. (12) Fail one partition, restart the exact instance, and use a spy to verify `partition(...)` was skipped, `getPartitionNames(...)` was called, and final output matches.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): `Partitioner`, `PartitionNameProvider`, tên partition và cơ chế restart.
-- [Spring Batch 5.2 Javadoc — PartitionNameProvider](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/partition/support/PartitionNameProvider.html): interface tùy chọn và hợp đồng trả `Collection<String> getPartitionNames(int)`.
+- [Spring Batch Reference 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): `Partitioner`, `PartitionNameProvider`, partition names, and restart mechanics.
+- [Spring Batch 5.2 Javadoc — PartitionNameProvider](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/partition/support/PartitionNameProvider.html): optional interface and `Collection<String> getPartitionNames(int)` contract.
 - [Spring Batch 5.2 Javadoc — Partitioner](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/partition/support/Partitioner.html): `Map<String, ExecutionContext> partition(int)`.
-- [Spring Batch 5.2 Javadoc — SimpleStepExecutionSplitter](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/partition/support/SimpleStepExecutionSplitter.html): quyết định worker executions khi restart.
-- [Spring Batch Reference — Step Scope và Late Binding](https://docs.spring.io/spring-batch/reference/step/late-binding.html): đọc `stepExecutionContext` từ reader/worker StepExecution.
-- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoint, `ItemStream` và khôi phục trạng thái.
+- [Spring Batch 5.2 Javadoc — SimpleStepExecutionSplitter](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/partition/support/SimpleStepExecutionSplitter.html): determines worker executions on restart.
+- [Spring Batch Reference — Step Scope and Late Binding](https://docs.spring.io/spring-batch/reference/step/late-binding.html): reading `stepExecutionContext` from worker readers/`StepExecution`s.
+- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoints, `ItemStream`, and state recovery.
 
-**Điểm cốt lõi:** `PartitionNameProvider` là **tối ưu hiệu năng khi restart partitioned step**. Lần đầu `Partitioner.partition(...)` vẫn tạo đủ context; sau khi metadata được lưu, restart có thể gọi `getPartitionNames(...)` để lấy tên và khôi phục context lịch sử thay vì chia lại input. Tính đúng đắn phụ thuộc vào **tên ổn định, partition manifest bất biến, JobRepository bền vững, checkpoint đúng và writer chống xử lý lặp**. Hãy dùng interface này khi phân hoạch ban đầu đắt đỏ và kiểm chứng bằng một lần crash/restart có đối soát dữ liệu thực.
+> **Core takeaway:** `PartitionNameProvider` is a **restart performance optimization for partitioned steps**. Initially `Partitioner.partition(...)` still builds full contexts; once metadata is saved, restarts can call `getPartitionNames(...)` to retrieve names and restore historical contexts instead of re-splitting inputs. Correctness depends on **stable names, an immutable partition manifest, durable `JobRepository`, sound checkpoints, and replay-safe writers**. Use this interface when initial partitioning is costly, and verify with a crash/restart test including full data reconciliation.

@@ -1,44 +1,44 @@
-# Lỗi yêu cầu 400, xung đột 409 và điều kiện phiên bản 412
+# Request Error 400, Conflict 409, and Version Precondition 412
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, broker tiếp nhận request từ platform để đọc catalog, provision service instance, update cấu hình, tạo binding hoặc thu hồi tài nguyên. Khi request không thể xử lý, HTTP status và error body phải cho platform biết vấn đề thuộc dữ liệu đầu vào, trạng thái tài nguyên hay điều kiện giao thức. Phân loại sai khiến platform retry một lỗi vĩnh viễn, bỏ qua một xung đột cần xử lý hoặc gửi request theo phiên bản API mà broker không hỗ trợ.
+In the **SPRING_CLOUD_SERVICE_BROKER** module, the broker receives requests from the platform to read the catalog, provision service instances, update configurations, create bindings, or reclaim resources. When a request cannot be processed, the HTTP status and error body must tell the platform whether the issue lies in the input data, resource state, or protocol conditions. Misclassification causes the platform to retry a permanent error, ignore a conflict that needs resolution, or send requests under an API version the broker does not support.
 
-Ba mã trong bài này có vai trò khác nhau:
+The three codes in this lesson serve distinct roles:
 
-- **400 Bad Request:** request không hợp lệ về cú pháp hoặc cấu trúc, thiếu dữ liệu bắt buộc hay chứa giá trị không đáp ứng hợp đồng đầu vào.
-- **409 Conflict:** request có thể hợp lệ về cấu trúc nhưng không thể áp dụng vào trạng thái tài nguyên hiện tại, hoặc định danh đã được dùng cho một ý định khác.
-- **412 Precondition Failed:** điều kiện tiên quyết của request không được đáp ứng. Trong OSB API, trường hợp quan trọng là phiên bản broker API được platform gửi qua header không được broker hỗ trợ.
+- **400 Bad Request:** the request is syntactically or structurally invalid, lacks required fields, or contains values that do not satisfy the input contract.
+- **409 Conflict:** the request may be structurally valid, but cannot be applied to the current resource state, or the identifier is already used for a different intent.
+- **412 Precondition Failed:** a request precondition is not met. In the OSB API, the critical case is when the broker API version sent by the platform via header is not supported by the broker.
 
-Các mã này không phải nhãn tùy chọn. Broker cần ánh xạ chúng từ lỗi ở tầng HTTP, domain, persistence và provider theo một chính sách nhất quán. Error response phải đủ rõ để platform hoặc operator khắc phục, đồng thời không tiết lộ credential, dữ liệu tenant khác hoặc chi tiết nội bộ nhạy cảm.
+These codes are not optional labels. The broker must map them from errors at the HTTP, domain, persistence, and provider layers under a consistent policy. Error responses must be clear enough for the platform or operator to remediate while never leaking credentials, other tenants' data, or sensitive internal details.
 
-## 1. Đọc status code theo nguyên nhân
+## 1. Reading Status Codes by Cause
 
-Status code mô tả kết quả của request ở góc nhìn HTTP. Error body bổ sung thông tin có thể đọc được. Broker nên xác định nguyên nhân trước rồi mới chọn status.
+A status code describes the request outcome from an HTTP perspective. The error body adds human-readable details. The broker should identify the cause first before choosing the status.
 
-| Status | Nhóm nguyên nhân | Ví dụ trong service broker |
+| Status | Cause category | Example in service broker |
 |---|---|---|
-| **400 Bad Request** | Request không đáp ứng cú pháp hoặc schema | JSON lỗi, thiếu service_id, parameters sai kiểu |
-| **409 Conflict** | Trạng thái hiện tại không cho phép áp dụng request | Instance ID đã gắn với plan khác, binding đang được tạo, update xung đột |
-| **412 Precondition Failed** | Điều kiện tiên quyết của request không thỏa | X-Broker-API-Version không nằm trong dải broker hỗ trợ |
-| 401 Unauthorized | Caller chưa được xác thực | Thiếu hoặc sai thông tin xác thực platform |
-| 403 Forbidden | Caller đã xác thực nhưng không có quyền | Tenant không được phép thao tác instance |
-| 404 Not Found | Resource hoặc route không tồn tại theo hợp đồng | Instance/binding không được tìm thấy |
-| 422 Unprocessable Entity | Request hợp lệ nhưng không thể xử lý theo quy tắc nghiệp vụ/giao thức | Async bắt buộc nhưng platform không gửi accepts_incomplete |
-| 500 Internal Server Error | Lỗi không dự kiến trong broker | Bug, lỗi dữ liệu nội bộ |
-| 502/503/504 | Lỗi giao tiếp hoặc khả năng phục vụ phụ thuộc hạ tầng | Provider gateway lỗi, broker/service phụ thuộc không sẵn sàng, timeout |
+| **400 Bad Request** | Request does not satisfy syntax or schema | Malformed JSON, missing `service_id`, wrong parameter type |
+| **409 Conflict** | Current state does not allow applying the request | Instance ID already bound to another plan, binding currently being created, conflicting update |
+| **412 Precondition Failed** | Request precondition is not satisfied | `X-Broker-API-Version` is outside the broker's supported range |
+| 401 Unauthorized | Caller is not authenticated | Missing or invalid platform authentication credentials |
+| 403 Forbidden | Caller is authenticated but lacks permission | Tenant is not allowed to operate on the instance |
+| 404 Not Found | Resource or route does not exist per contract | Instance/binding not found |
+| 422 Unprocessable Entity | Request is valid but cannot be processed per business/protocol rules | Async required but platform did not send `accepts_incomplete` |
+| 500 Internal Server Error | Unexpected error inside the broker | Bug, internal data corruption |
+| 502/503/504 | Communication or availability failure depending on infrastructure | Provider gateway failure, broker/dependent service unavailable, timeout |
 
-Bảng trên là định hướng phân loại. Endpoint cụ thể và phiên bản OSB API có thể quy định response chi tiết hơn. Broker cần đối chiếu hợp đồng của từng endpoint, tránh dùng một status duy nhất cho mọi exception.
+The table above is a classification guide. Specific endpoints and OSB API versions may define more detailed responses. The broker must check each endpoint's contract and avoid using a single status for all exceptions.
 
-Một quy tắc hữu ích:
+A helpful rule of thumb:
 
-- Nếu sửa request là đủ để gửi lại, thường xem xét 400.
-- Nếu cần giải quyết trạng thái hoặc yêu cầu đang tồn tại, xem xét 409.
-- Nếu caller phải đáp ứng một precondition của giao thức trước khi request được chấp nhận, xem xét 412.
+- If fixing the request is enough to resend it, usually consider 400.
+- If an existing state or ongoing request must be resolved, consider 409.
+- If the caller must satisfy a protocol precondition before the request is accepted, consider 412.
 
-Không dùng 400 cho mọi lỗi chỉ vì request thất bại. Không dùng 409 để báo mọi retry. Không dùng 412 cho mọi xung đột version nội bộ nếu hợp đồng endpoint không định nghĩa precondition đó.
+Do not use 400 for every error just because the request failed. Do not use 409 to signal every retry. Do not use 412 for internal version conflicts unless the endpoint contract defines that precondition.
 
-## 2. Cấu trúc error response trong OSB API
+## 2. Error Response Structure in OSB API
 
-OSB API dùng JSON error response với trường mô tả lỗi. Một response thường có dạng:
+The OSB API uses a JSON error response with an error description field. A response typically looks like:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -51,34 +51,34 @@ Content-Type: application/json
 }
 ~~~
 
-Trường description nên ngắn gọn, có thể hành động và không chứa dữ liệu nhạy cảm. Platform có thể hiển thị mô tả cho operator hoặc ghi vào log. Vì vậy, nội dung phải tránh:
+The `description` field should be concise, actionable, and free of sensitive data. The platform may display the description to operators or write it to logs. Therefore, the content must avoid:
 
-- Password, token, private key hoặc connection string.
-- Raw provider response có thể chứa thông tin hạ tầng.
-- SQL statement, stack trace hoặc tên class nội bộ.
-- Dữ liệu cá nhân hoặc metadata của tenant khác.
-- Thông tin xác thực trong query string.
+- Passwords, tokens, private keys, or connection strings.
+- Raw provider responses that may expose infrastructure details.
+- SQL statements, stack traces, or internal class names.
+- Personal data or metadata belonging to other tenants.
+- Authentication credentials in query strings.
 
-Broker có thể lưu error code nội bộ, correlation ID và nguyên nhân chi tiết trong log có kiểm soát. Error body công khai chỉ nên chứa phần mô tả phù hợp với contract OSB API.
+The broker can record internal error codes, correlation IDs, and detailed root causes in controlled logs. The public error body should only contain the description aligned with the OSB API contract.
 
-Không tự ý thêm nhiều field tùy chỉnh vào response nếu platform không hỗ trợ. Nếu cần mã lỗi ổn định cho quan sát nội bộ, có thể lưu trong structured log hoặc error catalog. Khi response contract chỉ quy định description, hãy trả đúng cấu trúc đó.
+Do not arbitrarily add custom fields to the response if the platform does not support them. If stable error codes are needed for internal observability, store them in structured logs or an error catalog. When the response contract specifies only `description`, return that exact structure.
 
-## 3. HTTP 400: request không hợp lệ
+## 3. HTTP 400: Invalid Request
 
-400 phù hợp khi broker không thể hiểu hoặc chấp nhận request do nội dung đầu vào không đáp ứng hợp đồng.
+400 is appropriate when the broker cannot understand or accept the request because the input content fails to satisfy the contract.
 
-Các trường hợp thường gặp:
+Common cases:
 
-- Body không phải JSON hợp lệ.
-- Content-Type không phù hợp với endpoint.
-- Thiếu field bắt buộc theo request schema.
-- Field có kiểu dữ liệu sai, ví dụ storage_gb là chuỗi thay vì integer.
-- Giá trị nằm ngoài giới hạn schema.
-- Query parameter có định dạng sai.
-- Path parameter rỗng hoặc không đáp ứng quy tắc định danh.
-- Request body có cấu trúc không được hỗ trợ theo phiên bản API.
+- Body is not valid JSON.
+- `Content-Type` does not match the endpoint.
+- Missing required field according to the request schema.
+- Field has the wrong data type, e.g., `storage_gb` is a string instead of an integer.
+- Value falls outside schema limits.
+- Query parameter has an invalid format.
+- Path parameter is empty or violates identifier rules.
+- Request body has a structure unsupported in the requested API version.
 
-Ví dụ JSON sai cú pháp:
+Example of syntactically invalid JSON:
 
 ~~~http
 PUT /v2/service_instances/instance-7f3a
@@ -91,11 +91,11 @@ Content-Type: application/json
   "plan_id": "plan-standard",
 ~~~
 
-Broker không parse được body nên trả 400. Không nên cố đoán ý định hoặc tự sửa JSON không hợp lệ.
+The broker cannot parse the body and returns 400. It should not try to guess intent or auto-repair invalid JSON.
 
-### 3.1. Thiếu field bắt buộc
+### 3.1. Missing Required Field
 
-Ví dụ request provision thiếu plan_id:
+Example of a provision request missing `plan_id`:
 
 ~~~json
 {
@@ -106,11 +106,11 @@ Ví dụ request provision thiếu plan_id:
 }
 ~~~
 
-Nếu endpoint và phiên bản OSB API yêu cầu plan_id, broker trả 400 với mô tả rõ field bị thiếu. Không tự chọn plan mặc định trừ khi contract sản phẩm đã định nghĩa hành vi đó và request hợp lệ theo đặc tả.
+If the endpoint and OSB API version require `plan_id`, the broker returns 400 clearly describing the missing field. Do not pick a default plan automatically unless the product contract defines that behavior and the request is valid under the spec.
 
-### 3.2. Sai kiểu hoặc vượt schema
+### 3.2. Wrong Type or Schema Violation
 
-Giả sử schema yêu cầu storage_gb là integer từ 10 đến 500:
+Suppose the schema requires `storage_gb` to be an integer from 10 to 500:
 
 ~~~json
 {
@@ -118,9 +118,9 @@ Giả sử schema yêu cầu storage_gb là integer từ 10 đến 500:
 }
 ~~~
 
-Giá trị là string, không phải integer. Broker không nên âm thầm ép kiểu nếu việc đó làm thay đổi contract hoặc khiến client không phát hiện lỗi serialization.
+The value is a string, not an integer. The broker should not silently coerce types if doing so alters the contract or prevents clients from catching serialization bugs.
 
-Một ví dụ khác:
+Another example:
 
 ~~~json
 {
@@ -128,42 +128,42 @@ Một ví dụ khác:
 }
 ~~~
 
-Kiểu dữ liệu đúng nhưng vượt maximum. Đây vẫn là lỗi đầu vào theo schema và có thể được biểu diễn bằng 400 theo contract endpoint. Nếu lỗi liên quan đến quota động của tenant hoặc capacity hiện tại, cần phân biệt với schema maximum cố định; đó có thể là lỗi nghiệp vụ hoặc xung đột trạng thái khác.
+The data type is right, but it exceeds the maximum. This is still an input error under the schema and can be represented with 400 per the endpoint contract. If the error relates to a tenant's dynamic quota or current capacity, distinguish it from a fixed schema maximum; that may be a business error or another state conflict.
 
-### 3.3. Lỗi cú pháp khác lỗi nghiệp vụ
+### 3.3. Syntax Errors vs. Business Errors
 
-Cần phân biệt:
+Distinguish among:
 
-- JSON không parse được: lỗi cú pháp.
-- JSON parse được nhưng sai schema: lỗi cấu trúc đầu vào.
-- Schema hợp lệ nhưng tenant hết quota: lỗi chính sách động.
-- Schema hợp lệ nhưng instance đang migration: lỗi trạng thái.
-- Schema hợp lệ nhưng provider tạm thời không sẵn sàng: lỗi phụ thuộc hạ tầng.
+- Unparseable JSON: syntax error.
+- Parseable JSON violating schema: input structure error.
+- Valid schema but tenant out of quota: dynamic policy error.
+- Valid schema but instance is migrating: state error.
+- Valid schema but provider temporarily unavailable: infrastructure dependency error.
 
-Không gom các trường hợp này vào một exception chung. Việc phân loại rõ giúp platform biết có nên yêu cầu người dùng sửa input, chờ operation hay retry sau.
+Do not lump these cases into a single generic exception. Clear classification helps the platform decide whether to ask the user to fix input, wait for an operation, or retry later.
 
-## 4. HTTP 409: xung đột với trạng thái hiện tại
+## 4. HTTP 409: Conflict with Current State
 
-409 phù hợp khi request không thể được áp dụng vì trạng thái tài nguyên hoặc một thao tác khác đang tồn tại tạo ra xung đột.
+409 is appropriate when the request cannot be applied because the resource state or another active operation creates a conflict.
 
-Ví dụ:
+Examples:
 
-- Instance ID đã được dùng cho service hoặc plan khác.
-- Binding ID đã được liên kết với consumer hoặc parameters khác.
-- Instance đang có update/deprovision operation chưa hoàn tất.
-- Một thao tác không tương thích đang chạy trên cùng resource.
-- Bản ghi đã thay đổi sau khi client đọc trạng thái trước đó.
-- Quy tắc lifecycle không cho phép chuyển từ trạng thái hiện tại sang trạng thái đích.
+- Instance ID is already used for another service or plan.
+- Binding ID is already associated with a different consumer or parameters.
+- Instance has an incomplete update/deprovision operation.
+- An incompatible operation is running on the same resource.
+- Record changed after the client previously read its state.
+- Lifecycle rules prohibit transitioning from the current state to the target state.
 
-409 không có nghĩa request JSON sai. Request có thể hoàn toàn hợp lệ nhưng thời điểm hoặc trạng thái áp dụng không phù hợp.
+409 does not mean the request JSON is malformed. The request can be completely valid, but the timing or state to which it is applied is incompatible.
 
-### 4.1. Cùng resource ID nhưng ý định khác
+### 4.1. Same Resource ID, Different Intent
 
-Giả sử instance-7f3a đã được provision với plan-standard. Một request mới dùng cùng instance ID nhưng yêu cầu service khác hoặc plan khác. Đây không phải retry của cùng request.
+Suppose `instance-7f3a` was provisioned with `plan-standard`. A new request uses the same instance ID but requests a different service or plan. This is not a retry of the same request.
 
-Broker cần so sánh service ID, plan ID và các dữ liệu có ý nghĩa với reservation đã lưu. Nếu ý định khác với resource đã tồn tại, trả conflict thay vì ghi đè hoặc tạo provider resource thứ hai.
+The broker must compare the service ID, plan ID, and meaningful data against the stored reservation. If the intent differs from the existing resource, return conflict instead of overwriting or creating a second provider resource.
 
-Ví dụ error response:
+Example error response:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -176,47 +176,47 @@ Content-Type: application/json
 }
 ~~~
 
-Không đưa tenant ID nội bộ hoặc cấu hình nhạy cảm của instance hiện có vào mô tả.
+Do not include internal tenant IDs or sensitive configurations of the existing instance in the description.
 
-### 4.2. Operation đang chạy
+### 4.2. Operation in Progress
 
-Một instance có thể đang PROVISIONING, UPDATING hoặc DEPROVISIONING. Request mới có thể xung đột với operation hiện tại.
+An instance may be in `PROVISIONING`, `UPDATING`, or `DEPROVISIONING`. A new request may conflict with the current operation.
 
-Ví dụ, platform gửi update plan trong lúc deprovision đang chạy. Nếu broker cho phép cả hai operation chạy song song, provider có thể nhận lệnh thay đổi và xóa cùng một tài nguyên. Broker nên kiểm tra state machine và trả conflict hoặc xếp hàng theo policy.
+For example, the platform sends a plan update while deprovision is running. If the broker allows both operations to run concurrently, the provider could receive modify and delete commands for the same resource. The broker should check the state machine and return conflict or queue according to policy.
 
-Nếu request là retry cùng operation đang chạy và broker có thể nhận diện đúng fingerprint, hãy tiếp tục/trả lại operation hiện có theo contract. Không trả 409 cho một retry hợp lệ chỉ vì resource đang có operation; 409 phù hợp hơn khi request mới xung đột với ý định hoặc trạng thái hiện tại.
+If the request is a retry of the same ongoing operation and the broker can recognize the exact fingerprint, resume/return the existing operation per the contract. Do not return 409 for a valid retry just because the resource has an operation; 409 is appropriate when the new request conflicts with the current intent or state.
 
-### 4.3. Binding ID đã tồn tại
+### 4.3. Binding ID Already Exists
 
-Khi PUT binding được retry với cùng instance ID, binding ID và cùng nội dung, broker nên xử lý idempotently. Nếu cùng binding ID được tái sử dụng cho một consumer hoặc permission profile khác, broker cần phát hiện xung đột.
+When `PUT` binding is retried with the same instance ID, binding ID, and content, the broker should handle it idempotently. If the same binding ID is reused for a different consumer or permission profile, the broker must detect the conflict.
 
-Ví dụ, billing-binding đã được tạo với role read_write. Request mới dùng lại binding ID nhưng yêu cầu role admin. Đây là thay đổi ý định và không được âm thầm ghi đè credential. Platform cần dùng quy trình phù hợp để thay đổi binding hoặc tạo binding mới.
+For example, `billing-binding` was created with role `read_write`. A new request reuses the binding ID but asks for role `admin`. This is a change of intent and must not silently overwrite credentials. The platform must use the proper workflow to change the binding or create a new binding.
 
-## 5. Phân biệt retry idempotent với conflict
+## 5. Distinguishing Idempotent Retry from Conflict
 
-Một hệ thống broker cần phân biệt ba tình huống:
+A broker system must distinguish three scenarios:
 
-| Tình huống | Resource ID | Request intent | Hành vi |
+| Scenario | Resource ID | Request intent | Behavior |
 |---|---|---|---|
-| Retry cùng request | Giống | Giống | Trả/tiếp tục kết quả hiện có, không tạo side effect trùng |
-| Request mới hợp lệ | Mới hoặc endpoint update phù hợp | Khác nhưng được phép | Thực hiện theo lifecycle và policy |
-| Xung đột | Giống | Khác hoặc trạng thái không tương thích | Trả 409 hoặc lỗi phù hợp |
+| Retry of same request | Same | Same | Return/continue existing outcome, create no duplicate side effects |
+| Valid new request | New or matching update endpoint | Different but permitted | Execute according to lifecycle and policy |
+| Conflict | Same | Different or incompatible state | Return 409 or appropriate error |
 
-Ví dụ:
+Examples:
 
-- PUT provision cùng instance ID, service ID, plan ID và parameters: có thể là retry.
-- PUT provision cùng instance ID nhưng plan khác: conflict.
-- PUT binding cùng instance ID + binding ID và cùng permission profile: retry.
-- PUT binding cùng ID nhưng parameters khác: conflict.
-- DELETE binding đã revoke: xử lý idempotently theo contract, không báo lỗi nội bộ chỉ vì resource đã absent nếu semantics yêu cầu coi trạng thái đích đã đạt.
+- `PUT` provision with same instance ID, service ID, plan ID, and parameters: may be a retry.
+- `PUT` provision with same instance ID but different plan: conflict.
+- `PUT` binding with same instance ID + binding ID and same permission profile: retry.
+- `PUT` binding with same ID but different parameters: conflict.
+- `DELETE` already-revoked binding: handle idempotently per contract; do not raise an internal error just because the resource is already absent if semantics require treating the target state as achieved.
 
-Request fingerprint có thể giúp phân biệt intent. Fingerprint cần được tạo từ payload đã canonicalize, bỏ các field không ảnh hưởng nghiệp vụ như trace ID hoặc timestamp. Không đưa secret thô vào log.
+A request fingerprint can help distinguish intent. The fingerprint should be generated from a canonicalized payload, omitting fields that do not affect business semantics such as trace IDs or timestamps. Do not put raw secrets in logs.
 
-## 6. HTTP 412: precondition của phiên bản OSB API
+## 6. HTTP 412: OSB API Version Precondition
 
-OSB API sử dụng header **X-Broker-API-Version** để platform cho biết phiên bản giao thức mà nó gửi request. Broker cần kiểm tra phiên bản đó trước khi xử lý body hoặc thực hiện side effect.
+The OSB API uses the **X-Broker-API-Version** header so the platform can indicate the protocol version of its request. The broker must verify that version before processing the body or executing side effects.
 
-Ví dụ:
+Example:
 
 ~~~http
 PUT /v2/service_instances/instance-7f3a
@@ -224,7 +224,7 @@ X-Broker-API-Version: 2.17
 Content-Type: application/json
 ~~~
 
-Nếu broker không hỗ trợ phiên bản được yêu cầu, response có thể là:
+If the broker does not support the requested version, the response can be:
 
 ~~~http
 HTTP/1.1 412 Precondition Failed
@@ -237,39 +237,39 @@ Content-Type: application/json
 }
 ~~~
 
-Đây là điều kiện tiên quyết của giao thức: platform yêu cầu broker xử lý theo một API version cụ thể nhưng broker không thể đáp ứng. Broker không nên tiếp tục xử lý request bằng cách tự hạ phiên bản hoặc bỏ qua header, vì semantics của request/response có thể khác.
+This is a protocol precondition: the platform asks the broker to handle a specific API version, and the broker cannot comply. The broker should not proceed by silently downgrading the version or ignoring the header, because request/response semantics may differ.
 
-### 6.1. Kiểm tra major và minor version
+### 6.1. Checking Major and Minor Versions
 
-Broker cần parse header theo định dạng phiên bản được OSB API quy định và kiểm tra dải hỗ trợ. Không so sánh chuỗi đơn giản theo thứ tự từ điển.
+The broker must parse the header according to the version format defined by the OSB API and check the supported range. Do not perform simple lexicographical string comparisons.
 
-Ví dụ, chuỗi "2.9" và "2.10" nếu so sánh lexical có thể cho kết quả sai. Hãy parse major/minor thành số và dùng một policy hỗ trợ rõ ràng.
+For example, comparing `"2.9"` and `"2.10"` lexicographically can yield wrong results. Parse major/minor as integers and apply an explicit support policy.
 
-Một policy có thể là:
+A policy might be:
 
-- Chỉ hỗ trợ một tập minor version đã được kiểm thử.
-- Hỗ trợ từ một minimum minor đến một maximum minor trong cùng major.
-- Từ chối major version không được hỗ trợ.
-- Không giả định minor version mới hơn luôn tương thích ngược nếu chưa đánh giá contract.
+- Support only a set of tested minor versions.
+- Support from a minimum minor to a maximum minor within the same major version.
+- Reject unsupported major versions.
+- Never assume a newer minor version is always backward compatible without evaluating the contract.
 
-### 6.2. Header thiếu hoặc sai định dạng
+### 6.2. Missing or Malformed Header
 
-Thiếu header và header sai định dạng cần được xử lý theo đúng contract OSB API version mà broker hỗ trợ. Không tự động coi header thiếu là phiên bản mới nhất nếu đặc tả yêu cầu platform gửi header.
+Missing headers and malformed headers must be handled according to the OSB API version contract the broker supports. Do not automatically treat a missing header as the latest version if the specification requires the platform to send the header.
 
-Cần phân biệt:
+Distinguish among:
 
-- Header không có: request thiếu thông tin phiên bản.
-- Header sai định dạng: không thể parse version.
-- Header hợp lệ nhưng version không hỗ trợ: precondition không thỏa.
-- Header hợp lệ và được hỗ trợ: tiếp tục validate request.
+- Header absent: request is missing version information.
+- Header malformed: version cannot be parsed.
+- Header valid but version unsupported: precondition not met.
+- Header valid and supported: proceed to request validation.
 
-Status cụ thể cho header thiếu hoặc malformed phải theo phiên bản đặc tả và chính sách tương thích của broker; không suy luận mọi lỗi header đều là 412.
+The exact status for a missing or malformed header must follow the specification version and the broker's compatibility policy; do not assume every header error is 412.
 
-## 7. 412 không đồng nghĩa với mọi optimistic locking conflict
+## 7. 412 Is Not Synonymous with Every Optimistic Locking Conflict
 
-Trong ứng dụng, developer có thể dùng version column hoặc ETag để ngăn ghi đè dữ liệu cũ. Đây là cơ chế concurrency control của resource. Nó khác với OSB API version header.
+In applications, developers may use a version column or ETag to prevent overwriting stale data. That is a resource concurrency control mechanism. It differs from the OSB API version header.
 
-Ví dụ một API nội bộ có thể dùng:
+For example, an internal API might use:
 
 ~~~http
 PATCH /internal/instances/instance-7f3a
@@ -277,35 +277,35 @@ If-Match: "version-12"
 Content-Type: application/json
 ~~~
 
-Nếu resource hiện tại đã lên version 13, precondition If-Match không còn đúng. HTTP 412 có thể phù hợp cho endpoint hỗ trợ conditional request theo semantics HTTP.
+If the current resource has moved to version 13, the `If-Match` precondition no longer holds. HTTP 412 may be appropriate for endpoints supporting conditional requests under HTTP semantics.
 
-Tuy nhiên, không được tự thêm If-Match vào OSB endpoint hoặc trả 412 cho mọi optimistic lock failure nếu contract OSB API không quy định. Với OSB request thông thường, xung đột trạng thái có thể cần được biểu diễn bằng 409 theo semantics của endpoint.
+However, do not unilaterally add `If-Match` to OSB endpoints or return 412 for every optimistic lock failure if the OSB API contract does not specify it. For standard OSB requests, state conflicts may need to be represented with 409 according to endpoint semantics.
 
-Cần tách ba version:
+Separate the three kinds of versions:
 
-| Loại version | Mục đích | Ví dụ |
+| Version type | Purpose | Example |
 |---|---|---|
-| OSB API version | Phiên bản giao thức giữa platform và broker | X-Broker-API-Version: 2.17 |
-| Resource version | Phiên bản bản ghi instance/binding để concurrency control | version = 13 |
-| Provider API version | Phiên bản API mà adapter gọi ở hạ tầng | Provider SDK/API release |
+| OSB API version | Protocol version between platform and broker | `X-Broker-API-Version: 2.17` |
+| Resource version | Record version of instance/binding for concurrency control | `version = 13` |
+| Provider API version | API version called by the adapter against infrastructure | Provider SDK/API release |
 
-Không so sánh hoặc dùng một loại version thay cho loại khác.
+Do not compare or substitute one kind of version for another.
 
-## 8. Quy trình xử lý lỗi tại lớp HTTP
+## 8. Error Handling Flow at the HTTP Layer
 
-Một request nên đi qua pipeline có thứ tự:
+A request should pass through an ordered pipeline:
 
-1. Nhận request và xác định route.
-2. Kiểm tra header giao thức và API version.
-3. Xác thực caller.
+1. Receive request and resolve route.
+2. Check protocol headers and API version.
+3. Authenticate caller.
 4. Parse body/query/path.
-5. Validate schema và các field bắt buộc.
-6. Tải resource và kiểm tra ownership.
-7. Kiểm tra state machine, idempotency và concurrency.
-8. Thực hiện nghiệp vụ hoặc tạo async operation.
-9. Map kết quả sang HTTP response và error body.
+5. Validate schema and required fields.
+6. Load resource and verify ownership.
+7. Check state machine, idempotency, and concurrency.
+8. Execute business logic or create async operation.
+9. Map result to HTTP response and error body.
 
-Một sơ đồ:
+A diagram:
 
 ~~~mermaid
 flowchart TD
@@ -324,41 +324,41 @@ flowchart TD
     J --> K["Map result or downstream failure"]
 ~~~
 
-Thứ tự chi tiết có thể thay đổi theo yêu cầu bảo mật và framework, nhưng API version phải được kiểm tra trước khi diễn giải semantics của body. Không thực hiện side effect trước khi xác nhận version, authorization và request validity.
+Exact ordering may vary based on security requirements and framework design, but the API version must be checked before interpreting body semantics. Never execute side effects before verifying version, authorization, and request validity.
 
-Nếu cần tránh tiết lộ sự tồn tại của resource cho caller không có quyền, có thể trả 404 thay vì phân biệt 403/409 tùy policy bảo mật. Điều này cần được áp dụng nhất quán để không tạo side channel.
+If it is necessary to avoid disclosing resource existence to unauthorized callers, 404 may be returned instead of distinguishing 403/409 depending on security policy. This must be applied consistently to avoid creating a side channel.
 
-## 9. Ánh xạ exception nội bộ sang HTTP status
+## 9. Mapping Internal Exceptions to HTTP Statuses
 
-Không nên để provider adapter tự quyết định HTTP status. Adapter nên trả lỗi có kiểu hoặc mã nguyên nhân; API boundary map chúng sang OSB response.
+Provider adapters should not decide HTTP statuses themselves. Adapters should return typed errors or cause codes; the API boundary maps them to OSB responses.
 
-Một error catalog nội bộ có thể gồm:
+An internal error catalog might include:
 
-| Exception/domain error | Nguyên nhân | Mapping gợi ý |
+| Exception/domain error | Cause | Suggested mapping |
 |---|---|---|
-| MalformedRequestException | Body/query/path không parse được | 400 |
-| RequestValidationException | Thiếu field hoặc sai schema | 400 |
-| UnsupportedApiVersionException | OSB API version không hỗ trợ | 412 |
-| InstanceRequestConflictException | Instance ID gắn với intent khác | 409 |
-| BindingRequestConflictException | Binding ID gắn với cấu hình khác | 409 |
-| LifecycleConflictException | Operation mới xung đột với state hiện tại | 409 |
-| ResourceNotFoundException | Instance/binding không tồn tại theo contract | 404 |
-| AuthorizationException | Caller không có quyền | 403 |
-| AsyncRequiredException | Thao tác cần async nhưng platform không chấp nhận | 422 theo OSB contract |
-| ProviderUnavailableException | Provider tạm thời không phục vụ | 502/503 tùy adapter và contract |
-| UnexpectedBrokerException | Lỗi không dự kiến | 500 |
+| `MalformedRequestException` | Body/query/path unparseable | 400 |
+| `RequestValidationException` | Missing field or schema violation | 400 |
+| `UnsupportedApiVersionException` | Unsupported OSB API version | 412 |
+| `InstanceRequestConflictException` | Instance ID tied to different intent | 409 |
+| `BindingRequestConflictException` | Binding ID tied to different configuration | 409 |
+| `LifecycleConflictException` | New operation conflicts with current state | 409 |
+| `ResourceNotFoundException` | Instance/binding does not exist per contract | 404 |
+| `AuthorizationException` | Caller lacks permission | 403 |
+| `AsyncRequiredException` | Operation needs async but platform does not accept | 422 per OSB contract |
+| `ProviderUnavailableException` | Provider temporarily unavailable | 502/503 depending on adapter and contract |
+| `UnexpectedBrokerException` | Unexpected error | 500 |
 
-Các mapping này là policy của API boundary; cần xác minh từng trường hợp với contract endpoint OSB và phiên bản đang hỗ trợ. Không trả nguyên exception message từ provider cho platform.
+These mappings are an API boundary policy; verify each case against the OSB endpoint contract and supported version. Do not return raw exception messages from providers to the platform.
 
-## 10. Thiết kế error object có thể hành động
+## 10. Designing Actionable Error Objects
 
-Một error description tốt nên trả lời:
+A good error description should answer:
 
-- Field hoặc điều kiện nào không đáp ứng?
-- Caller cần sửa request, chờ operation hay dùng phiên bản API khác?
-- Có thể retry cùng request hay cần tạo request mới?
+- Which field or condition was not satisfied?
+- Should the caller fix the request, wait for the operation, or use a different API version?
+- Can the same request be retried, or must a new request be created?
 
-Ví dụ 400:
+400 example:
 
 ~~~json
 {
@@ -366,7 +366,7 @@ Ví dụ 400:
 }
 ~~~
 
-Ví dụ 409:
+409 example:
 
 ~~~json
 {
@@ -374,7 +374,7 @@ Ví dụ 409:
 }
 ~~~
 
-Ví dụ 412:
+412 example:
 
 ~~~json
 {
@@ -382,61 +382,61 @@ Ví dụ 412:
 }
 ~~~
 
-Không nên đưa internal operation ID, database key hoặc provider host vào description nếu platform không cần. Nếu cần trace, broker có thể log correlation ID và cung cấp qua kênh hỗ trợ/observability được bảo vệ.
+Avoid putting internal operation IDs, database keys, or provider hosts in `description` if the platform does not need them. If tracing is needed, the broker can log a correlation ID and expose it through protected support/observability channels.
 
-Tránh mô tả mơ hồ như "Invalid request", "Something went wrong" hoặc "Conflict occurred" nếu có thể đưa ra hướng khắc phục an toàn hơn.
+Avoid vague descriptions like `"Invalid request"`, `"Something went wrong"`, or `"Conflict occurred"` when safer, actionable guidance can be provided.
 
-## 11. Retry policy theo từng status
+## 11. Retry Policy by Status
 
-Platform và broker cần biết lỗi nào có thể retry và điều kiện retry.
+Both platform and broker need to know which errors are retryable and under what conditions.
 
-| Status | Có nên retry tự động? | Điều kiện |
+| Status | Should auto-retry? | Conditions |
 |---|---|---|
-| 400 | Thường không | Phải sửa body hoặc query trước |
-| 409 | Không retry ngay theo cùng cách | Chờ operation hiện tại hoặc giải quyết xung đột; sau đó đọc lại state |
-| 412 | Không retry với cùng version | Nâng cấp/downgrade client hoặc broker để dùng version được hỗ trợ |
-| 429 | Có thể | Tuân theo Retry-After/backoff nếu endpoint hỗ trợ |
-| 500 | Có thể có điều kiện | Cần idempotency và xác định side effect trước khi retry |
-| 502/503/504 | Thường có thể | Exponential backoff, jitter và idempotency |
+| 400 | Usually no | Must fix body or query first |
+| 409 | Do not retry immediately the same way | Wait for current operation or resolve conflict; then re-read state |
+| 412 | Do not retry with same version | Upgrade/downgrade client or broker to use a supported version |
+| 429 | Possibly | Follow `Retry-After`/backoff if endpoint supports it |
+| 500 | Conditionally | Requires idempotency and verifying side effects before retrying |
+| 502/503/504 | Usually yes | Exponential backoff, jitter, and idempotency |
 
-Không dùng status code đơn lẻ để quyết định retry cho side effect đã bắt đầu. Ví dụ, client timeout không phải status response. Broker có thể đã tạo provider resource dù platform không nhận được response. Vì vậy request retry phải đi qua idempotency check.
+Do not rely on status codes alone to decide retries when side effects may have started. For example, a client timeout has no status response. The broker might have created the provider resource even though the platform never received the response. Therefore, retried requests must go through an idempotency check.
 
-Với 409 do operation đang chạy, platform có thể poll last operation thay vì gửi lại một request mới. Với 412 do API version, retry cùng header không giải quyết được nguyên nhân.
+For 409 caused by an in-progress operation, the platform can poll `last_operation` instead of sending a new request. For 412 caused by API version, retrying with the same header will not resolve the root cause.
 
-## 12. 400, 409 và 412 trong từng endpoint OSB
+## 12. 400, 409, and 412 Across OSB Endpoints
 
-Cùng một status có thể xuất hiện ở nhiều endpoint, nhưng nguyên nhân phải phù hợp với semantics của endpoint.
+The same status can appear on multiple endpoints, but the cause must match the endpoint's semantics.
 
 | Endpoint/use case | 400 | 409 | 412 |
 |---|---|---|---|
-| GET catalog | Query/header format không hợp lệ theo contract | Hiếm; chỉ khi có state-specific contract | API version không hỗ trợ |
-| PUT provision | Body thiếu/sai field hoặc parameters sai schema | Instance ID gắn với intent khác hoặc state conflict | API version không hỗ trợ |
-| PATCH update | Parameters sai schema hoặc request không hợp lệ | Update xung đột operation/state hiện tại | API version không hỗ trợ |
-| DELETE deprovision | Query/path không hợp lệ | Resource đang có lifecycle operation không tương thích | API version không hỗ trợ |
-| PUT binding | Binding parameters sai schema | Binding ID đã tồn tại với intent khác | API version không hỗ trợ |
-| DELETE unbinding | Request không hợp lệ theo contract | Binding đang có thao tác revoke khác hoặc state conflict | API version không hỗ trợ |
-| GET last operation | Query operation sai định dạng | Hiếm; token/state conflict theo policy | API version không hỗ trợ |
+| GET catalog | Invalid query/header format per contract | Rare; only when state-specific contract exists | Unsupported API version |
+| PUT provision | Missing/invalid body field or schema violation | Instance ID tied to different intent or state conflict | Unsupported API version |
+| PATCH update | Parameter schema violation or invalid request | Update conflicts with current operation/state | Unsupported API version |
+| DELETE deprovision | Invalid query/path | Resource has incompatible lifecycle operation running | Unsupported API version |
+| PUT binding | Binding parameter schema violation | Binding ID already exists with different intent | Unsupported API version |
+| DELETE unbinding | Invalid request per contract | Binding has another revoke operation or state conflict | Unsupported API version |
+| GET last operation | Malformed operation query | Rare; token/state conflict per policy | Unsupported API version |
 
-Đây là ma trận hướng dẫn thiết kế. Không phải mọi endpoint bắt buộc phải phát cả ba status. Nếu một status không có ý nghĩa trong contract của endpoint, không tạo lỗi giả chỉ để đồng nhất bảng.
+This is a design guidance matrix. Not every endpoint must emit all three statuses. If a status has no meaning in an endpoint's contract, do not fabricate errors just to make the table uniform.
 
-## 13. Spring Cloud Open Service Broker: phân tầng xử lý lỗi
+## 13. Spring Cloud Open Service Broker: Layering Error Handling
 
-Trong ứng dụng Spring, nên chia trách nhiệm:
+In a Spring application, responsibilities should be separated:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| HTTP/API layer | Đọc header, path, query và request body |
-| Version policy | Kiểm tra X-Broker-API-Version |
-| Authentication/authorization | Xác thực platform và quyền tenant/resource |
-| Request validator | Kiểm tra cấu trúc và schema |
-| Application service | Kiểm tra lifecycle, idempotency và domain policy |
-| Repository | Phát hiện unique constraint và optimistic locking |
-| Provider adapter | Gọi hạ tầng, phân loại lỗi downstream |
-| Error mapper | Map exception nội bộ sang status và OSB error body |
+| HTTP/API layer | Read headers, path, query, and request body |
+| Version policy | Check `X-Broker-API-Version` |
+| Authentication/authorization | Authenticate platform and verify tenant/resource permissions |
+| Request validator | Validate structure and schema |
+| Application service | Check lifecycle, idempotency, and domain policies |
+| Repository | Detect unique constraints and optimistic locking |
+| Provider adapter | Call infrastructure, classify downstream failures |
+| Error mapper | Map internal exceptions to status and OSB error body |
 
-Không nên đặt logic map status rải rác trong từng controller hoặc provider adapter. Một exception mapper tại API boundary giúp giữ response nhất quán.
+Status-mapping logic should not be scattered across individual controllers or provider adapters. A centralized exception mapper at the API boundary keeps responses consistent.
 
-Pseudocode kiểm tra API version:
+Pseudocode for API version validation:
 
 ~~~java
 public void requireSupportedVersion(String header) {
@@ -448,7 +448,7 @@ public void requireSupportedVersion(String header) {
 }
 ~~~
 
-Pseudocode phân loại conflict:
+Pseudocode for conflict classification:
 
 ~~~java
 public ProvisionResult provision(ProvisionCommand command) {
@@ -467,7 +467,7 @@ public ProvisionResult provision(ProvisionCommand command) {
 }
 ~~~
 
-Pseudocode error mapping:
+Pseudocode for error mapping:
 
 ~~~java
 public ResponseEntity<OsbErrorResponse> map(Exception exception) {
@@ -487,111 +487,111 @@ public ResponseEntity<OsbErrorResponse> map(Exception exception) {
 }
 ~~~
 
-Đây là pseudocode minh họa; Spring Cloud Open Service Broker có extension point và model response cụ thể theo phiên bản thư viện. Hãy sử dụng cơ chế exception handling/response của dependency đang dùng, không giả định các method hoặc class trong ví dụ là API cố định.
+This is illustrative pseudocode; Spring Cloud Open Service Broker has specific extension points and response models depending on the library version. Use the exception handling/response mechanisms of your active dependency rather than assuming the methods or classes in the examples are fixed APIs.
 
-### 13.1. Không biến mọi persistence exception thành 409
+### 13.1. Do Not Turn Every Persistence Exception into 409
 
-Unique constraint violation có thể là conflict, nhưng cũng có thể là retry race của cùng một request. Sau khi nhận duplicate-key exception, broker nên đọc lại bản ghi trong transaction phù hợp:
+A unique constraint violation might be a conflict, or it might be a retry race of the same request. After catching a duplicate-key exception, the broker should re-read the record within an appropriate transaction:
 
-- Nếu bản ghi có cùng fingerprint và trạng thái tương thích, xử lý như retry idempotent.
-- Nếu bản ghi có fingerprint khác, trả conflict.
-- Nếu transaction bị deadlock hoặc serialization failure, có thể retry transaction theo policy.
-- Nếu database unavailable, đây là lỗi hạ tầng nội bộ, không phải 409.
+- If the record has the same fingerprint and compatible state, handle it as an idempotent retry.
+- If the record has a different fingerprint, return conflict.
+- If the transaction hit a deadlock or serialization failure, retry the transaction according to policy.
+- If the database is unavailable, that is an internal infrastructure error, not a 409.
 
-Tương tự, optimistic locking exception không tự động có nghĩa client đã gửi request sai. Hãy đọc lại state và xác định đó là conflict nghiệp vụ hay lỗi concurrency có thể retry nội bộ.
+Similarly, an optimistic locking exception does not automatically mean the client sent an invalid request. Re-read the state and determine whether it is a business conflict or an internally retryable concurrency error.
 
-## 14. Version compatibility và triển khai theo giai đoạn
+## 14. Version Compatibility and Phased Rollout
 
-Khi broker nâng cấp thư viện hoặc hỗ trợ thêm OSB API version, cần bảo đảm các instance broker trong cùng deployment có chính sách version nhất quán.
+When a broker upgrades libraries or adds support for another OSB API version, all broker instances in the same deployment must enforce a consistent version policy.
 
-Một quy trình:
+A rollout process:
 
-1. Xác định dải API version broker dự định hỗ trợ.
-2. Kiểm tra model và endpoint của Spring dependency có đáp ứng các semantics đó không.
-3. Viết contract tests cho từng version được hỗ trợ.
-4. Triển khai version policy đồng nhất trên mọi replica.
-5. Theo dõi request bị từ chối bằng 412 theo version và platform.
-6. Chỉ bỏ hỗ trợ version cũ sau khi có kế hoạch tương thích với platform đang kết nối.
+1. Define the range of API versions the broker intends to support.
+2. Verify whether the Spring dependency's models and endpoints satisfy those semantics.
+3. Write contract tests for each supported version.
+4. Deploy the version policy uniformly across all replicas.
+5. Monitor requests rejected with 412 by version and platform.
+6. Drop support for older versions only after establishing a compatibility plan with connected platforms.
 
-Nếu load balancer phân phối request tới các replica có dải version khác nhau, cùng một request có thể thành công ở replica này nhưng nhận 412 ở replica khác. Điều đó gây lỗi khó chẩn đoán. Version policy nên được cấu hình tập trung hoặc phát hành đồng bộ.
+If a load balancer distributes requests across replicas with different version ranges, the same request might succeed on one replica and receive 412 on another. That causes hard-to-diagnose failures. Version policy should be configured centrally or rolled out atomically.
 
-Không tự động nhận phiên bản chưa kiểm thử chỉ vì cấu trúc request hiện tại trông tương thích. Minor version mới có thể bổ sung field hoặc thay đổi semantics mà broker chưa hiểu.
+Do not automatically accept untested versions just because the current request structure looks compatible. A new minor version can introduce fields or change semantics the broker does not yet understand.
 
-## 15. Bảo mật trong error handling
+## 15. Security in Error Handling
 
-Error response là một kênh thông tin ra bên ngoài. Cần kiểm soát nội dung để tránh lộ dữ liệu.
+Error responses are an outbound information channel. Content must be controlled to prevent data leaks.
 
-- Dùng message đã chuẩn hóa, không trả nguyên exception message từ provider.
-- Che token, password, connection string và private key.
-- Không tiết lộ resource ID hoặc tenant metadata ngoài phạm vi caller.
-- Không trả stack trace hoặc SQL.
-- Không dùng khác biệt message để xác nhận sự tồn tại của resource cho caller không có quyền.
-- Gắn correlation ID trong log nội bộ để operator tra cứu.
-- Rate limit các request sai lặp lại nếu cần bảo vệ broker.
-- Ghi metric theo error category và endpoint nhưng không đưa payload nhạy cảm vào label metric.
+- Use standardized messages; never return raw provider exception messages.
+- Mask tokens, passwords, connection strings, and private keys.
+- Do not expose resource IDs or tenant metadata outside the caller's scope.
+- Do not return stack traces or SQL.
+- Do not use differing error messages to confirm resource existence to unauthorized callers.
+- Attach correlation IDs in internal logs for operator lookups.
+- Rate-limit repeated malformed requests if needed to protect the broker.
+- Record metrics by error category and endpoint without putting sensitive payloads in metric labels.
 
-Với 400, chỉ rõ field sai mà không phản chiếu toàn bộ giá trị nhạy cảm. Với 409, mô tả trạng thái xung đột ở mức đủ hiểu nhưng không lộ operation của tenant khác. Với 412, mô tả version được yêu cầu không được hỗ trợ và hướng dẫn platform dùng version tương thích nếu chính sách cho phép công bố dải hỗ trợ.
+For 400, identify the invalid field without echoing full sensitive values. For 409, describe the conflicting state clearly enough to act on without exposing another tenant's operations. For 412, state that the requested version is unsupported and guide the platform toward a compatible version if policy allows advertising the supported range.
 
-## 16. Kiểm thử contract cho 400, 409 và 412
+## 16. Contract Testing for 400, 409, and 412
 
-Kiểm thử phải xác nhận cả status, body, side effect và khả năng retry.
+Tests must verify status, body, side effects, and retry behavior.
 
-| Nhóm | Test | Kết quả mong đợi |
+| Group | Test | Expected outcome |
 |---|---|---|
-| 400 syntax | JSON body lỗi | 400, không tạo resource/operation |
-| 400 schema | Thiếu field bắt buộc | 400, description an toàn |
-| 400 type | String gửi vào integer | 400, không âm thầm ép kiểu |
-| 400 range | Parameters vượt schema | 400 theo contract endpoint |
-| 409 provision | Cùng instance ID, fingerprint khác | 409, không tạo provider resource thứ hai |
-| 409 binding | Cùng binding ID, permission profile khác | 409, không tạo credential mới |
-| 409 lifecycle | Update trong lúc deprovision không tương thích | 409 hoặc hành vi tuần tự hóa đã định nghĩa |
-| 409 retry | Cùng ID và cùng intent | Idempotent result, không conflict giả |
-| 412 version | Header version không hỗ trợ | 412, không chạy business side effect |
-| Version parse | Header sai định dạng | Error theo contract version validation |
-| Provider failure | Provider timeout sau side effect | Không map mù quáng thành 400 |
-| Security | Error không chứa secret/stack trace | Response đã làm sạch |
-| Concurrency | Hai request cùng resource đồng thời | Một reservation; request còn lại được phân loại theo fingerprint |
-| Regression | Các version được hỗ trợ | Response tương thích với từng version |
+| 400 syntax | Malformed JSON body | 400, no resource/operation created |
+| 400 schema | Missing required field | 400, safe description |
+| 400 type | String sent for integer | 400, no silent coercion |
+| 400 range | Parameters exceed schema | 400 per endpoint contract |
+| 409 provision | Same instance ID, different fingerprint | 409, no second provider resource created |
+| 409 binding | Same binding ID, different permission profile | 409, no new credentials created |
+| 409 lifecycle | Incompatible update during deprovision | 409 or defined serialization behavior |
+| 409 retry | Same ID and same intent | Idempotent result, no false conflict |
+| 412 version | Unsupported version header | 412, no business side effects executed |
+| Version parse | Malformed header | Error per version validation contract |
+| Provider failure | Provider timeout after side effect | Not blindly mapped to 400 |
+| Security | Errors contain no secrets/stack traces | Sanitized response |
+| Concurrency | Two concurrent requests for same resource | One reservation; the other classified by fingerprint |
+| Regression | Supported versions | Responses compatible with each version |
 
-Một test integration hữu ích là gửi request provision với version không hỗ trợ rồi xác minh database không có reservation, operation hoặc provider call nào được tạo. Với 400, xác minh request bị chặn trước side effect. Với 409, xác minh resource hiện có không bị ghi đè.
+A useful integration test sends a provision request with an unsupported version and verifies that no reservation, operation, or provider call is created in the database. For 400, verify the request is blocked before side effects. For 409, verify existing resources are not overwritten.
 
-## 17. Quan sát và vận hành lỗi
+## 17. Observability and Error Operations
 
-Broker nên theo dõi lỗi theo endpoint, status, version và nguyên nhân nội bộ.
+The broker should track errors by endpoint, status, version, and internal cause.
 
-Một số metric hữu ích:
+Useful metrics:
 
-- Số lượng 400 theo endpoint và validation category.
-- Số lượng 409 theo resource state hoặc conflict category.
-- Số lượng 412 theo OSB API version và platform client.
-- Tỷ lệ request lỗi trên tổng request.
-- Tỷ lệ retry sau 409/5xx.
-- Số operation bị kẹt hoặc conflict với operation đang chạy.
-- Số provider error được map thành 502/503/504.
-- Số request bị từ chối do version header thiếu hoặc không hợp lệ.
+- Count of 400s by endpoint and validation category.
+- Count of 409s by resource state or conflict category.
+- Count of 412s by OSB API version and platform client.
+- Error request ratio over total requests.
+- Retry rate after 409/5xx.
+- Count of stuck operations or conflicts with running operations.
+- Count of provider errors mapped to 502/503/504.
+- Count of requests rejected due to missing or invalid version headers.
 
-Không dùng instance ID, tenant ID, binding ID hoặc error description tự do làm metric label có cardinality cao. Đưa các định danh đó vào structured log có quyền truy cập phù hợp và dùng correlation ID để nối request.
+Do not use instance ID, tenant ID, binding ID, or free-form error descriptions as high-cardinality metric labels. Put those identifiers in structured logs with proper access controls and link requests using correlation IDs.
 
-Dashboard vận hành cần phân biệt lỗi do client/platform, lỗi do state conflict và lỗi do broker/provider. Nếu tỷ lệ 400 tăng, có thể platform đang gửi payload không đúng schema. Nếu 409 tăng đột biến, có thể worker bị kẹt hoặc platform retry sai cách. Nếu 412 tăng, có thể platform nâng version trước khi broker được nâng cấp đồng bộ.
+Operational dashboards should distinguish client/platform errors, state conflict errors, and broker/provider errors. If the 400 rate rises, the platform may be sending payloads not matching the schema. If 409 spikes, workers may be stuck or the platform may be retrying improperly. If 412 rises, the platform may have upgraded versions before the broker was upgraded consistently.
 
-## 18. Checklist triển khai
+## 18. Implementation Checklist
 
-Trước khi phát hành error handling, hãy xác nhận:
+Before releasing error handling, verify:
 
-- [ ] 400 được dùng cho request syntax/schema/field không hợp lệ theo contract.
-- [ ] 409 được dùng cho xung đột resource state hoặc intent, không dùng cho retry idempotent hợp lệ.
-- [ ] 412 được dùng đúng cho precondition không thỏa, đặc biệt OSB API version không được hỗ trợ.
-- [ ] X-Broker-API-Version được parse và kiểm tra theo major/minor, không so sánh lexical.
-- [ ] Header thiếu, malformed và version unsupported được phân biệt theo contract.
-- [ ] Resource version, OSB API version và provider API version không bị trộn lẫn.
-- [ ] Error body theo cấu trúc OSB API và description có thể hành động.
-- [ ] Error response không chứa secret, stack trace hoặc raw provider response.
-- [ ] Persistence duplicate được phân biệt giữa retry cùng fingerprint và request xung đột.
-- [ ] State conflict được kiểm tra trước provider side effect.
-- [ ] Retry policy phù hợp từng status và có idempotency bảo vệ.
-- [ ] Có contract tests cho 400, 409, 412 và các lỗi liên quan.
-- [ ] Có metric/log để phân biệt client error, conflict, version mismatch và provider failure.
-- [ ] Mọi replica dùng cùng version policy.
-- [ ] Error mapping được tập trung tại API boundary và có tài liệu.
+- [ ] 400 is used for invalid request syntax/schema/fields per contract.
+- [ ] 409 is used for resource state or intent conflicts, not for valid idempotent retries.
+- [ ] 412 is used properly for unmet preconditions, especially unsupported OSB API versions.
+- [ ] `X-Broker-API-Version` is parsed and checked by major/minor, not lexical comparison.
+- [ ] Missing, malformed, and unsupported version headers are distinguished per contract.
+- [ ] Resource version, OSB API version, and provider API version are never conflated.
+- [ ] Error bodies follow OSB API structure and contain actionable descriptions.
+- [ ] Error responses contain no secrets, stack traces, or raw provider responses.
+- [ ] Persistence duplicates distinguish retries with matching fingerprints from conflicting requests.
+- [ ] State conflicts are checked before provider side effects.
+- [ ] Retry policies match each status and are protected by idempotency.
+- [ ] Contract tests cover 400, 409, 412, and related errors.
+- [ ] Metrics/logs distinguish client errors, conflicts, version mismatches, and provider failures.
+- [ ] All replicas share the same version policy.
+- [ ] Error mapping is centralized at the API boundary and documented.
 
-400, 409 và 412 đại diện cho ba câu hỏi khác nhau: request có hợp lệ không, trạng thái hiện tại có cho phép áp dụng không và điều kiện giao thức có được đáp ứng không. Khi broker phân loại lỗi theo nguyên nhân, kiểm tra API version trước side effect, phân biệt retry với conflict và trả error body an toàn, platform có thể khắc phục hoặc retry đúng cách. Đây là nền tảng để Spring Cloud Service Broker duy trì contract rõ ràng trong các workflow provision, update, binding và deprovision.
+400, 409, and 412 represent three distinct questions: is the request valid, does the current state allow applying it, and are the protocol preconditions met? When a broker classifies errors by cause, verifies the API version before side effects, distinguishes retries from conflicts, and returns safe error bodies, the platform can remediate or retry properly. This is the foundation for Spring Cloud Service Broker to maintain a clear contract across provision, update, binding, and deprovision workflows.

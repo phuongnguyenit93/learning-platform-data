@@ -1,14 +1,14 @@
-# Kiểm thử lỗi hypermedia
+# Testing Hypermedia Errors
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể kiểm thử error representation của REST API dùng Spring HATEOAS, xác nhận lỗi được trả theo Problem Details với media type phù hợp, kiểm tra sự nhất quán giữa HTTP status và trường `status`, xác nhận các metadata như `type`, `instance`, error code và link trợ giúp, đồng thời bảo đảm lỗi không làm lộ stack trace, dữ liệu cá nhân hoặc thông tin nội bộ.
+After this lesson, you will be able to test error representations of a REST API using Spring HATEOAS, verify that errors are returned as Problem Details with the appropriate media type, check consistency between the HTTP status and the `status` field, verify metadata such as `type`, `instance`, error codes, and support links, and ensure errors do not leak stack traces, personal data, or internal information.
 
-## 1. Vì sao cần kiểm thử lỗi hypermedia?
+## 1. Why Do Hypermedia Errors Need Testing?
 
-Một API hypermedia không chỉ cần representation đúng khi request thành công. Client cũng cần hiểu lỗi để quyết định có thể sửa request, xác thực lại, thử lại sau hay chuyển người dùng đến tài liệu trợ giúp.
+A hypermedia API does not only need accurate representations when requests succeed. Clients also need to understand errors to decide whether to fix the request, re-authenticate, retry later, or direct the user to support documentation.
 
-Ví dụ client yêu cầu một đơn hàng không tồn tại. API có thể trả Problem Details:
+For example, a client requests an order that does not exist. The API can return Problem Details:
 
 ```http
 HTTP/1.1 404 Not Found
@@ -20,59 +20,59 @@ Link: <https://api.example.com/problem-types/order-not-found>; rel="describedby"
 ```json
 {
   "type": "https://api.example.com/problem-types/order-not-found",
-  "title": "Không tìm thấy đơn hàng",
+  "title": "Order not found",
   "status": 404,
-  "detail": "Không tìm thấy đơn hàng được yêu cầu.",
+  "detail": "The requested order was not found.",
   "instance": "/orders/8c6c",
   "code": "ORDER_NOT_FOUND"
 }
 ```
 
-Response này cho client biết loại lỗi, status, chi tiết an toàn và đường dẫn đến tài liệu mô tả lỗi. Nó vẫn là error representation; client không nên giả định mọi response đều là HAL resource thành công.
+This response tells the client the error category, status, safe details, and a path to documentation describing the error. It remains an error representation; clients should not assume every response is a successful HAL resource.
 
-Kiểm thử lỗi hypermedia giúp bảo vệ các phần của hợp đồng sau:
+Testing hypermedia errors helps protect the following parts of the contract:
 
-- HTTP status phản ánh đúng kết quả xử lý.
-- Body có cấu trúc ổn định để client phân loại lỗi.
-- `Content-Type` chỉ ra đúng định dạng error representation.
-- Metadata và extension fields không thay đổi tùy tiện.
-- Link trợ giúp hoặc hướng dẫn khôi phục có relation rõ ràng.
-- Lỗi không tiết lộ stack trace, SQL, token hoặc thông tin nội bộ.
-- Các lỗi phát sinh từ Spring MVC và Spring Security cũng có định dạng nhất quán.
+- The HTTP status reflects the true processing outcome.
+- The body has a stable structure for clients to classify errors.
+- `Content-Type` identifies the right error representation format.
+- Metadata and extension fields do not change arbitrarily.
+- Help or recovery guidance links carry clear relations.
+- Errors do not leak stack traces, SQL, tokens, or internal details.
+- Errors originating from Spring MVC and Spring Security also follow a consistent format.
 
-## 2. Problem Details và media type application/problem+json
+## 2. Problem Details and the application/problem+json Media Type
 
-RFC 9457 định nghĩa Problem Details for HTTP APIs, kế thừa định dạng được giới thiệu trong RFC 7807. JSON representation dùng media type:
+RFC 9457 defines Problem Details for HTTP APIs, succeeding the format introduced in RFC 7807. Its JSON representation uses the media type:
 
 ```http
 Content-Type: application/problem+json
 ```
 
-Các member chuẩn thường gặp:
+Common standard members:
 
-| Member | Ý nghĩa | Ví dụ |
+| Member | Meaning | Example |
 |---|---|---|
-| `type` | URI định danh loại vấn đề | `https://api.example.com/problem-types/order-not-found` |
-| `title` | Tên ngắn, ổn định của loại vấn đề | `Không tìm thấy đơn hàng` |
-| `status` | HTTP status gắn với vấn đề | `404` |
-| `detail` | Giải thích cụ thể cho lần xảy ra lỗi | `Không tìm thấy đơn hàng được yêu cầu.` |
-| `instance` | URI reference nhận diện lần xảy ra lỗi | `/orders/8c6c` |
+| `type` | URI identifying the problem category | `https://api.example.com/problem-types/order-not-found` |
+| `title` | Short, stable name of the problem category | `Order not found` |
+| `status` | HTTP status associated with the problem | `404` |
+| `detail` | Specific explanation for this occurrence | `The requested order was not found.` |
+| `instance` | URI reference identifying the error occurrence | `/orders/8c6c` |
 
-`type` là định danh quan trọng để client phân loại lỗi. Client có thể xử lý dựa trên URI type đã biết mà không phải phân tích chuỗi `detail`, vốn có thể được bản địa hóa hoặc thay đổi cách diễn đạt.
+`type` is the primary identifier for clients to classify errors. Clients can branch on known `type` URIs without parsing the `detail` string, which may be localized or reworded.
 
-Nên giữ URI `type` ổn định trong suốt vòng đời hợp đồng và cung cấp tài liệu mô tả loại lỗi tại URI đó. Client có thể dùng URI như một định danh ngay cả khi không truy cập tài liệu được.
+Keep the `type` URI stable throughout the contract lifecycle and serve documentation describing the error category at that URI. Clients can still use the URI as an identifier even when they do not dereference the documentation.
 
-`status` trong body là thông tin mô tả status của vấn đề. HTTP status line vẫn là nguồn quyết định status thực tế của response; hai giá trị cần khớp nhau.
+`status` in the body describes the problem's status. The HTTP status line remains authoritative for the actual response status; the two values must match.
 
-`detail` nên giải thích điều client có thể làm tiếp theo. Không dùng trường này để đưa stack trace, câu SQL, tên class nội bộ, đường dẫn máy chủ hoặc nội dung exception chưa được lọc.
+`detail` should explain what the client can do next. Never use this field for stack traces, SQL statements, internal class names, server paths, or unfiltered exception messages.
 
-`instance` nhận diện lần xảy ra lỗi. Có thể dùng request path hoặc URI có mã định danh sự kiện. Không đưa query string vào `instance` nếu nó có thể chứa token hoặc dữ liệu cá nhân.
+`instance` identifies the error occurrence. You can use the request path or a URI containing an incident identifier. Do not include query strings in `instance` if they could contain tokens or personal data.
 
-## 3. ProblemDetail trong Spring Framework
+## 3. ProblemDetail in Spring Framework
 
-Từ Spring Framework 6, `org.springframework.http.ProblemDetail` cung cấp mô hình Java cho RFC 9457/7807 Problem Details.
+Since Spring Framework 6, `org.springframework.http.ProblemDetail` provides a Java model for RFC 9457/7807 Problem Details.
 
-Ví dụ tạo một problem:
+Example creating a problem:
 
 ```java
 import java.net.URI;
@@ -83,32 +83,32 @@ import org.springframework.http.ProblemDetail;
 
 ProblemDetail problem = ProblemDetail.forStatusAndDetail(
         HttpStatus.NOT_FOUND,
-        "Không tìm thấy đơn hàng được yêu cầu."
+        "The requested order was not found."
 );
 
 problem.setType(URI.create(
         "https://api.example.com/problem-types/order-not-found"
 ));
-problem.setTitle("Không tìm thấy đơn hàng");
+problem.setTitle("Order not found");
 String occurrenceId = UUID.randomUUID().toString();
 problem.setInstance(URI.create("urn:uuid:" + occurrenceId));
 problem.setProperty("code", "ORDER_NOT_FOUND");
 problem.setProperty("requestId", occurrenceId);
 ```
 
-Trong hệ thống thực tế, nên dùng request/correlation ID đã được tạo ở filter hoặc tracing layer và ghi cùng ID vào log. Ví dụ dùng UUID để minh họa một URI nhận diện riêng cho lần xảy ra lỗi. Nếu chỉ dùng request path, nhiều lỗi khác nhau trên cùng tài nguyên có thể có cùng `instance`.
+In production systems, use a request/correlation ID created in a filter or tracing layer and log that same ID. The example uses a UUID to illustrate a unique URI identifying the occurrence. If you only use the request path, multiple distinct errors on the same resource can end up sharing the same `instance`.
 
-Spring hỗ trợ serialize các member chuẩn của `ProblemDetail`. Các property bổ sung được đặt bằng `setProperty(...)` có thể được serialize như extension members khi Jackson integration của Spring được cấu hình.
+Spring supports serializing the standard members of `ProblemDetail`. Additional properties set via `setProperty(...)` are serialized as extension members when Spring's Jackson integration is configured.
 
-Không nên giả định mọi property Java đều tự động trở thành member ở top level. Hãy kiểm tra JSON thực tế trong MockMvc hoặc integration test để bảo đảm `code`, `errors` hay `traceId` được xuất hiện đúng vị trí theo hợp đồng.
+Do not assume every Java property automatically becomes a top-level member. Verify the actual JSON in `MockMvc` or integration tests to confirm `code`, `errors`, or `traceId` appear in the exact locations specified by the contract.
 
-Spring cũng cung cấp `ErrorResponse` và `ResponseEntityExceptionHandler` để tích hợp Problem Details vào xử lý lỗi của Spring MVC. Ứng dụng nên chọn một cơ chế nhất quán thay vì để mỗi controller tự tạo body theo cấu trúc riêng.
+Spring also provides `ErrorResponse` and `ResponseEntityExceptionHandler` to integrate Problem Details into Spring MVC error handling. An application should choose one consistent mechanism rather than letting each controller construct ad-hoc error bodies.
 
-## 4. Xây dựng error handler tập trung
+## 4. Building a Centralized Error Handler
 
-Dùng `@RestControllerAdvice` để ánh xạ exception nghiệp vụ sang Problem Details giúp các endpoint trả cùng cấu trúc lỗi.
+Using `@RestControllerAdvice` to map business exceptions to Problem Details ensures endpoints return the same error structure.
 
-Ví dụ:
+Example:
 
 ```java
 import java.net.URI;
@@ -132,13 +132,13 @@ public class ApiExceptionHandler {
 
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.NOT_FOUND,
-                "Không tìm thấy đơn hàng được yêu cầu."
+                "The requested order was not found."
         );
 
         problem.setType(URI.create(
                 "https://api.example.com/problem-types/order-not-found"
         ));
-        problem.setTitle("Không tìm thấy đơn hàng");
+        problem.setTitle("Order not found");
         String occurrenceId = UUID.randomUUID().toString();
         problem.setInstance(URI.create("urn:uuid:" + occurrenceId));
         problem.setProperty("code", "ORDER_NOT_FOUND");
@@ -156,37 +156,37 @@ public class ApiExceptionHandler {
 }
 ```
 
-Ví dụ giả định `OrderNotFoundException` đã được định nghĩa. Điểm cần chú ý:
+This example assumes `OrderNotFoundException` is already defined. Notable points:
 
-- `ProblemDetail` mô tả lỗi bằng các member chuẩn.
-- `code` là extension ổn định để client có thể xử lý theo mã.
-- `instance` dùng URI nhận diện lần xảy ra lỗi và không chứa query string nhạy cảm.
-- HTTP status và `ProblemDetail.status` đều là 404.
-- `Cache-Control: no-store` ngăn error response có dữ liệu theo request bị lưu ngoài ý muốn.
-- Link `describedby` dẫn đến tài liệu mô tả loại lỗi.
+- `ProblemDetail` describes the error using standard members.
+- `code` is a stable extension so clients can branch by error code.
+- `instance` uses an occurrence-identifying URI without sensitive query strings.
+- Both HTTP status and `ProblemDetail.status` are `404`.
+- `Cache-Control: no-store` prevents error responses carrying request-specific data from being cached unintentionally.
+- The `describedby` link leads to documentation describing the error type.
 
-Nếu ứng dụng có nhiều loại lỗi, nên tách việc tạo Problem Details vào factory hoặc helper để chuẩn hóa `type`, `title`, `instance`, error code và cache policy. Tránh sao chép logic này ở nhiều controller.
+If the application has many error types, extract Problem Details creation into a factory or helper to standardize `type`, `title`, `instance`, error codes, and cache policies. Avoid duplicating this logic across controllers.
 
-## 5. Link trong error representation
+## 5. Links in Error Representations
 
-Problem Details không phải HAL và RFC 9457 không định nghĩa member `_links` như HAL. Vì vậy, response `application/problem+json` không tự động có cấu trúc `_links` chỉ vì ứng dụng đang dùng Spring HATEOAS.
+Problem Details is not HAL, and RFC 9457 does not define a `_links` member like HAL does. Therefore, an `application/problem+json` response does not automatically have a `_links` structure merely because the application uses Spring HATEOAS.
 
-Nếu muốn công bố tài liệu hoặc quan hệ hỗ trợ từ error response, có thể dùng HTTP `Link` header theo Web Linking:
+To advertise documentation or support relations from an error response, you can use the HTTP `Link` header per Web Linking:
 
 ```http
 Link: <https://api.example.com/problem-types/order-not-found>; rel="describedby"
 ```
 
-Relation `describedby` cho biết URI target mô tả tài nguyên hoặc vấn đề hiện tại. Một API cũng có thể định nghĩa extension member riêng như `help` hoặc `errors`, nhưng cần tài liệu hóa schema, kiểu dữ liệu và semantics.
+The `describedby` relation indicates the target URI describes the current resource or problem. An API can also define its own extension member such as `help` or `errors`, provided it documents the schema, data types, and semantics.
 
-Ví dụ extension có hướng dẫn hỗ trợ:
+Example extension with support guidance:
 
 ```json
 {
   "type": "https://api.example.com/problem-types/invalid-order",
-  "title": "Đơn hàng không hợp lệ",
+  "title": "Invalid order",
   "status": 422,
-  "detail": "Một hoặc nhiều trường không đáp ứng quy tắc nghiệp vụ.",
+  "detail": "One or more fields do not meet business rules.",
   "instance": "/orders",
   "code": "INVALID_ORDER",
   "help": {
@@ -196,15 +196,15 @@ Ví dụ extension có hướng dẫn hỗ trợ:
 }
 ```
 
-`help` ở đây là extension do API định nghĩa, không phải member chuẩn của Problem Details. Client chỉ có thể dựa vào nó nếu hợp đồng công bố rõ.
+Here, `help` is an API-defined extension, not a standard Problem Details member. Clients can rely on it only if the contract explicitly publishes it.
 
-Không nên trộn cấu trúc HAL `_links` vào `application/problem+json` mà không định nghĩa rõ media type và extension contract. Nếu API chọn một error representation HAL riêng, hãy công bố media type đó và kiểm thử độc lập.
+Do not mix HAL's `_links` structure into `application/problem+json` without explicitly defining the media type and extension contract. If the API chooses a custom HAL error representation, advertise that media type and test it independently.
 
-## 6. Kiểm thử lỗi 404 bằng MockMvc
+## 6. Testing 404 Errors with MockMvc
 
-MockMvc cho phép kiểm tra HTTP status, content type và các member trong body.
+`MockMvc` allows asserting HTTP status, content type, and body members.
 
-Ví dụ:
+Example:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -227,10 +227,10 @@ void returnsProblemDetailsWhenOrderDoesNotExist() throws Exception {
             .andExpect(jsonPath("$.type").value(
                     "https://api.example.com/problem-types/order-not-found"))
             .andExpect(jsonPath("$.title")
-                    .value("Không tìm thấy đơn hàng"))
+                    .value("Order not found"))
             .andExpect(jsonPath("$.status").value(404))
             .andExpect(jsonPath("$.detail")
-                    .value("Không tìm thấy đơn hàng được yêu cầu."))
+                    .value("The requested order was not found."))
             .andExpect(jsonPath("$.instance").value(
                     org.hamcrest.Matchers.startsWith("urn:uuid:")))
             .andExpect(jsonPath("$.code").value("ORDER_NOT_FOUND"))
@@ -242,13 +242,13 @@ void returnsProblemDetailsWhenOrderDoesNotExist() throws Exception {
 }
 ```
 
-Test giả định controller/service ném `OrderNotFoundException` và `ApiExceptionHandler` được đăng ký trong test context. Với `@WebMvcTest`, có thể dùng `@Import(ApiExceptionHandler.class)` nếu advice không được component scan tự động.
+The test assumes the controller/service throws `OrderNotFoundException` and `ApiExceptionHandler` is registered in the test context. With `@WebMvcTest`, use `@Import(ApiExceptionHandler.class)` if the advice is not automatically component-scanned.
 
-Không chỉ assert status 404. Nếu body trả HTML hoặc JSON tự do không có `type` và `status`, client sẽ phải dùng logic khác để hiểu lỗi.
+Do not assert status `404` alone. If the body returns HTML or arbitrary JSON lacking `type` and `status`, clients will have to use separate logic to understand the error.
 
-## 7. Kiểm thử link mô tả lỗi
+## 7. Testing Error Documentation Links
 
-Nếu error response công bố link trợ giúp qua HTTP `Link` header, hãy xác nhận cả URI và relation:
+If the error response advertises a support link via the HTTP `Link` header, verify both the URI and the relation:
 
 ```java
 @Test
@@ -271,15 +271,15 @@ void exposesProblemDocumentationLink() throws Exception {
 }
 ```
 
-Nếu API dùng extension member thay cho Link header, test phải kiểm tra đúng schema extension. Không kiểm tra một field `help` nếu API chưa cam kết field đó.
+If the API uses an extension member instead of a `Link` header, the test must verify the exact extension schema. Do not assert a `help` field if the API has not committed to that field.
 
-Link trợ giúp nên trỏ đến tài liệu ổn định, không chứa token hoặc dữ liệu riêng của request. Với lỗi validation, tài liệu có thể giải thích quy tắc và cách sửa dữ liệu. Với lỗi authorization, không công bố link dẫn đến hành động mà principal không có quyền thực hiện.
+Support links should point to stable documentation without tokens or request-specific private data. For validation errors, documentation can explain the rules and how to fix input data. For authorization errors, never advertise links leading to actions the principal is not allowed to perform.
 
-## 8. Kiểm thử lỗi validation và extension members
+## 8. Testing Validation Errors and Extension Members
 
-Lỗi validation thường cần trả danh sách trường vi phạm. Không nên đưa giá trị người dùng gửi vào error body một cách mặc định vì dữ liệu đó có thể chứa thông tin cá nhân hoặc bí mật.
+Validation errors typically need to return the list of violating fields. Do not include user-submitted values in the error body by default because that data may contain personal information or secrets.
 
-Ví dụ handler tạo extension `errors` chỉ chứa field và code:
+Example handler building an `errors` extension containing only `field` and `code`:
 
 ```java
 import java.net.URI;
@@ -311,13 +311,13 @@ public ResponseEntity<ProblemDetail> handleValidation(
 
     ProblemDetail problem = ProblemDetail.forStatusAndDetail(
             HttpStatus.BAD_REQUEST,
-            "Một hoặc nhiều trường không hợp lệ."
+            "One or more fields are invalid."
     );
 
     problem.setType(URI.create(
             "https://api.example.com/problem-types/validation"
     ));
-    problem.setTitle("Dữ liệu không hợp lệ");
+    problem.setTitle("Invalid data");
     String occurrenceId = UUID.randomUUID().toString();
     problem.setInstance(URI.create("urn:uuid:" + occurrenceId));
     problem.setProperty("code", "VALIDATION_FAILED");
@@ -330,9 +330,9 @@ public ResponseEntity<ProblemDetail> handleValidation(
 }
 ```
 
-Extension `errors` là hợp đồng riêng của API. Ví dụ này cố ý không đưa `rejectedValue` hoặc thông báo exception thô vào body.
+The `errors` extension is an API-specific contract. This example deliberately omits `rejectedValue` and raw exception messages from the body.
 
-Test có thể xác nhận:
+A test can verify:
 
 ```java
 mockMvc.perform(post("/orders")
@@ -351,43 +351,43 @@ mockMvc.perform(post("/orders")
     .andExpect(jsonPath("$.errors[0].code").exists());
 ```
 
-Nếu ứng dụng bật Spring Security CSRF, request POST trong test cần token CSRF hoặc cấu hình test tương ứng. Test validation phải đi qua đúng controller và validator, không chỉ gọi trực tiếp exception handler.
+If the application enables Spring Security CSRF, `POST` requests in tests need a CSRF token or corresponding test configuration. Validation tests must go through the actual controller and validator, not just invoke the exception handler directly.
 
-## 9. Kiểm thử sự nhất quán giữa HTTP status và body
+## 9. Testing Consistency Between HTTP Status and Body
 
-Client có thể dựa vào HTTP status để quyết định luồng xử lý trước khi đọc body. Vì vậy, status line và member `status` trong Problem Details phải khớp nhau.
+Clients can rely on the HTTP status to decide handling logic before reading the body. Therefore, the status line and the `status` member in Problem Details must match.
 
-Ví dụ:
+Examples:
 
-| Tình huống | HTTP status | Problem status |
+| Scenario | HTTP status | Problem status |
 |---|---:|---:|
-| Request không hợp lệ | 400 | 400 |
-| Chưa xác thực | 401 | 401 |
-| Không đủ quyền | 403 | 403 |
-| Không tìm thấy tài nguyên | 404 | 404 |
-| Xung đột trạng thái | 409 | 409 |
-| Không chấp nhận media type request | 415 | 415 |
-| Không có representation phù hợp với Accept | 406 | 406 |
-| Lỗi hệ thống không dự kiến | 500 | 500 |
+| Invalid request | 400 | 400 |
+| Unauthenticated | 401 | 401 |
+| Insufficient permissions | 403 | 403 |
+| Resource not found | 404 | 404 |
+| State conflict | 409 | 409 |
+| Unsupported request media type | 415 | 415 |
+| No representation matching Accept | 406 | 406 |
+| Unexpected system error | 500 | 500 |
 
-Nên có test cho các nhóm lỗi quan trọng, không cần tạo một test riêng cho mọi exception class nếu chúng cùng dùng một mapping đã được kiểm chứng. Tuy nhiên, mỗi loại lỗi công khai nên có `type` và code ổn định nếu client cần phân biệt.
+Have tests for major error categories; you do not need a separate test for every exception class if they share an already verified mapping. However, each public error category should have a stable `type` and code if clients need to differentiate them.
 
-Một assertion tổng quát có thể kiểm tra status:
+A general assertion can check status consistency:
 
 ```java
 .andExpect(status().isConflict())
 .andExpect(jsonPath("$.status").value(409));
 ```
 
-Không trả HTTP 200 với body mô tả lỗi chỉ vì muốn đơn giản hóa client. Điều đó làm proxy, monitoring, retry policy và client library hiểu sai kết quả.
+Never return HTTP `200` with an error-describing body just to simplify client code. That causes proxies, monitoring, retry policies, and client libraries to misinterpret the outcome.
 
-## 10. Kiểm thử lỗi xác thực và authorization
+## 10. Testing Authentication and Authorization Errors
 
-Các lỗi bảo mật thường được tạo trước khi request đến controller. Vì vậy, `@RestControllerAdvice` không nhất thiết nhận được mọi lỗi 401 hoặc 403.
+Security errors are typically generated before a request reaches a controller. Thus, `@RestControllerAdvice` does not necessarily receive every `401` or `403` error.
 
-Trong Spring Security, cần cấu hình `AuthenticationEntryPoint` cho lỗi chưa xác thực và `AccessDeniedHandler` cho lỗi đã xác thực nhưng không đủ quyền. Nếu API yêu cầu Problem Details nhất quán, hai thành phần này cũng phải serialize error representation theo cùng schema.
+In Spring Security, configure `AuthenticationEntryPoint` for unauthenticated errors and `AccessDeniedHandler` for authenticated requests lacking permissions. If the API requires consistent Problem Details, these two components must also serialize error representations using the same schema.
 
-Cấu hình khái niệm:
+Conceptual configuration:
 
 ```java
 http.exceptionHandling(exceptions -> exceptions
@@ -396,18 +396,18 @@ http.exceptionHandling(exceptions -> exceptions
 );
 ```
 
-`problemAuthenticationEntryPoint` và `problemAccessDeniedHandler` là các bean do ứng dụng cung cấp. Chúng ghi status, `Content-Type: application/problem+json` và body Problem Details trực tiếp vào `HttpServletResponse`.
+`problemAuthenticationEntryPoint` and `problemAccessDeniedHandler` are application-provided beans. They write the status, `Content-Type: application/problem+json`, and the Problem Details body directly to `HttpServletResponse`.
 
-Các test nên bao gồm:
+Tests should cover:
 
-- Anonymous request đến endpoint cần đăng nhập trả 401 và Problem Details.
-- Principal đã đăng nhập nhưng thiếu authority trả 403 và Problem Details.
-- Response 401 phải giữ header `WWW-Authenticate` phù hợp với cơ chế xác thực đang dùng.
-- Response không tiết lộ tài nguyên bị cấm hoặc chính sách nội bộ.
-- Link hành động bị ẩn trong representation không thay thế authorization tại endpoint.
-- Khi API dùng 404 để che giấu sự tồn tại tài nguyên, test phản ánh chính sách concealment thay vì mặc định 403.
+- Anonymous requests to endpoints requiring login return `401` and Problem Details.
+- Authenticated principals lacking required authorities return `403` and Problem Details.
+- `401` responses preserve the `WWW-Authenticate` header appropriate to the authentication scheme in use.
+- Responses do not disclose forbidden resources or internal policies.
+- Hiding an action link in a representation does not replace endpoint-level authorization.
+- When an API uses `404` to conceal resource existence, tests reflect the concealment policy rather than assuming `403`.
 
-Ví dụ test 403 với Spring Security Test:
+Example `403` test with Spring Security Test:
 
 ```java
 @Test
@@ -424,32 +424,32 @@ void returnsProblemForForbiddenAction() throws Exception {
 }
 ```
 
-Test này giả định security filter chain đã cấu hình access denied handler trả Problem Details. `@WithMockUser` và `csrf()` cần dependency `spring-security-test`.
+This test assumes the security filter chain is configured with an access denied handler returning Problem Details. `@WithMockUser` and `csrf()` require the `spring-security-test` dependency.
 
-## 11. Kiểm thử lỗi do Spring MVC và content negotiation
+## 11. Testing Spring MVC Errors and Content Negotiation
 
-Không phải mọi lỗi đều đến từ exception nghiệp vụ. Spring MVC có thể tạo lỗi khi:
+Not all errors come from business exceptions. Spring MVC can raise errors when:
 
-- Không tìm thấy handler hoặc tài nguyên.
-- HTTP method không được hỗ trợ.
-- `Accept` không khớp representation được cung cấp.
-- `Content-Type` của request body không được hỗ trợ.
-- Body không thể deserialize.
-- Validation thất bại.
+- No handler or resource is found.
+- The HTTP method is unsupported.
+- `Accept` does not match any offered representation.
+- The request body's `Content-Type` is unsupported.
+- The body cannot be deserialized.
+- Validation fails.
 
-Nếu API muốn các lỗi này đều có Problem Details, cần kiểm tra cách ứng dụng xử lý các exception framework, thường bằng cách mở rộng `ResponseEntityExceptionHandler` hoặc cấu hình handler phù hợp.
+If the API wants these errors to also produce Problem Details, check how the application handles framework exceptions, typically by extending `ResponseEntityExceptionHandler` or configuring an appropriate handler.
 
-Một số status cần phân biệt:
+Statuses to distinguish:
 
-- 404: không tìm thấy route hoặc tài nguyên, tùy nơi phát sinh.
-- 405: method không được hỗ trợ; response nên có `Allow` nếu HTTP semantics yêu cầu.
-- 406: server không thể cung cấp representation phù hợp với `Accept`.
-- 415: server không chấp nhận media type của request body.
-- 400: request body sai cú pháp hoặc dữ liệu không hợp lệ, tùy exception và hợp đồng.
+- `404`: route or resource not found, depending on where it originates.
+- `405`: unsupported method; the response should include `Allow` when HTTP semantics require it.
+- `406`: the server cannot produce a representation matching `Accept`.
+- `415`: the server does not accept the request body's media type.
+- `400`: malformed syntax or invalid request body data, depending on exception and contract.
 
-Khi kiểm thử 406, hãy xác định error media type có được client chấp nhận hay không. Nếu request chỉ gửi `Accept: application/hal+json` nhưng server trả `application/problem+json`, API cần có chính sách rõ ràng cho error negotiation. Test nên gửi `Accept` phù hợp với error contract hoặc xác nhận hành vi fallback đã được tài liệu hóa.
+When testing `406`, determine whether the error media type is acceptable to the client. If a request only sends `Accept: application/hal+json` yet the server returns `application/problem+json`, the API needs a clear error-negotiation policy. Tests should send an `Accept` header compatible with the error contract or assert the documented fallback behavior.
 
-Ví dụ test 415:
+Example `415` test:
 
 ```java
 mockMvc.perform(post("/orders")
@@ -462,22 +462,22 @@ mockMvc.perform(post("/orders")
     .andExpect(jsonPath("$.status").value(415));
 ```
 
-Test này chỉ pass nếu ứng dụng đã ánh xạ exception media type không được hỗ trợ thành Problem Details. Nếu đang dùng default error handling, hãy cấu hình handler trước khi yêu cầu hợp đồng này.
+This test only passes if the application maps unsupported-media-type exceptions to Problem Details. If using default error handling, configure the handler before enforcing this contract.
 
-## 12. Kiểm thử dữ liệu nhạy cảm không xuất hiện trong lỗi
+## 12. Testing That Sensitive Data Never Appears in Errors
 
-Error response thường được tạo khi hệ thống gặp tình huống bất thường. Đây là nơi dễ vô tình làm lộ thông tin nội bộ nếu trả trực tiếp `exception.getMessage()`.
+Error responses are normally generated when the system hits unexpected conditions. This is where internal information can easily leak if `exception.getMessage()` is returned directly.
 
-Không nên đưa vào response:
+Never include in responses:
 
-- Stack trace hoặc tên class exception nội bộ.
-- SQL statement, tên bảng, connection string hoặc chi tiết database.
-- Token, cookie, session ID hoặc header `Authorization`.
-- Giá trị nhạy cảm người dùng gửi trong request.
-- Đường dẫn file hệ thống, hostname nội bộ hoặc địa chỉ IP riêng.
-- Quy tắc authorization chi tiết có thể hỗ trợ dò tìm tài nguyên.
+- Stack traces or internal exception class names.
+- SQL statements, table names, connection strings, or database details.
+- Tokens, cookies, session IDs, or `Authorization` headers.
+- Sensitive values submitted by the user in the request.
+- Filesystem paths, internal hostnames, or private IP addresses.
+- Detailed authorization rules that could help enumerate resources.
 
-Test có thể kiểm tra các field nguy hiểm không tồn tại và detail là thông báo đã kiểm soát:
+Tests can verify that dangerous fields are absent and `detail` is a controlled message:
 
 ```java
 mockMvc.perform(get("/orders/{id}", missingOrderId)
@@ -487,22 +487,22 @@ mockMvc.perform(get("/orders/{id}", missingOrderId)
     .andExpect(jsonPath("$.exception").doesNotExist())
     .andExpect(jsonPath("$.sql").doesNotExist())
     .andExpect(jsonPath("$.detail")
-            .value("Không tìm thấy đơn hàng được yêu cầu."));
+            .value("The requested order was not found."));
 ```
 
-Nếu response có `traceId` hoặc `requestId`, chỉ công bố mã tương quan không mang bí mật. Client có thể gửi mã đó cho bộ phận hỗ trợ; log nội bộ dùng cùng mã để tìm chi tiết mà không đưa stack trace ra ngoài.
+If the response includes `traceId` or `requestId`, publish only non-secret correlation identifiers. Clients can hand that ID to support; internal logs use the same ID to look up details without exposing stack traces externally.
 
-## 13. Kiểm thử lỗi không bị cache ngoài ý muốn
+## 13. Testing That Errors Are Not Unintentionally Cached
 
-Error representation cũng có thể chứa thông tin phụ thuộc người dùng, trạng thái hoặc request. Vì vậy, hãy xác định chính sách cache cho lỗi.
+Error representations can also contain user-, state-, or request-dependent information. Therefore, define a cache policy for errors.
 
-Với lỗi chứa dữ liệu riêng tư hoặc thông tin hỗ trợ gắn với request, có thể trả:
+For errors containing private data or request-bound support details, you can return:
 
 ```http
 Cache-Control: no-store
 ```
 
-Kiểm thử header:
+Test the header:
 
 ```java
 .andExpect(header().string(
@@ -511,15 +511,15 @@ Kiểm thử header:
 ));
 ```
 
-Không phải mọi lỗi HTTP đều bắt buộc `no-store`; một số response lỗi công khai, ổn định có thể được cache theo chính sách có chủ đích. Nhưng lỗi authorization, validation có dữ liệu đầu vào hoặc error response được cá nhân hóa cần đánh giá kỹ trước khi cho phép shared cache lưu.
+Not every HTTP error strictly requires `no-store`; some public, static error responses may be cached under an intentional policy. However, authorization errors, validation errors containing input details, or personalized error responses must be evaluated carefully before allowing shared caches to store them.
 
-Nếu response khác nhau theo ngôn ngữ hoặc media type, hãy kiểm tra `Vary` phù hợp. `Vary` không thay thế `private` hoặc `no-store` cho nội dung phụ thuộc principal.
+If a response varies by language or media type, verify the appropriate `Vary` header. `Vary` does not substitute for `private` or `no-store` on principal-dependent content.
 
-## 14. Kiểm thử hợp đồng error type ổn định
+## 14. Testing Stable Error Type Contracts
 
-Client nên phân loại lỗi theo `type` hoặc error code ổn định, không dựa vào chuỗi `detail`.
+Clients should classify errors by `type` or a stable error code, not by relying on the `detail` string.
 
-Ví dụ cùng loại lỗi có thể có detail tiếng Việt hoặc tiếng Anh:
+For example, the same error type may have English or Vietnamese details:
 
 ```json
 {
@@ -541,81 +541,81 @@ Ví dụ cùng loại lỗi có thể có detail tiếng Việt hoặc tiếng A
 }
 ```
 
-Hai response vẫn mô tả cùng problem type. Test hợp đồng nên ưu tiên xác nhận:
+Both responses still describe the same problem type. Contract tests should prioritize verifying that:
 
-- `type` và `code` ổn định.
-- HTTP status và body status nhất quán.
-- Các extension member có kiểu dữ liệu đúng.
-- `title` và `detail` có thể thay đổi theo ngôn ngữ nếu API hỗ trợ localization.
-- `instance` nhận diện đúng lần xảy ra lỗi mà không làm lộ query data.
+- `type` and `code` are stable.
+- HTTP status and body `status` are consistent.
+- Extension members have the expected data types.
+- `title` and `detail` can vary by language if the API supports localization.
+- `instance` properly identifies the occurrence without leaking query data.
 
-Không nên snapshot toàn bộ body nếu nội dung được bản địa hóa hoặc có instance khác nhau theo request. Dùng assertion theo field và semantics.
+Avoid snapshotting the entire body when content is localized or `instance` differs per request. Use field-level and semantic assertions instead.
 
-## 15. Một bộ test error representation nên có
+## 15. What an Error Representation Test Suite Should Cover
 
-Bảng dưới đây gợi ý phạm vi kiểm thử cho một API Spring HATEOAS:
+The table below suggests test coverage for a Spring HATEOAS API:
 
-| Tình huống | Assertion chính |
+| Scenario | Key Assertions |
 |---|---|
-| Resource không tồn tại | 404, Problem Details, type và code đúng |
-| Validation thất bại | 400, extension `errors` có field/code |
-| Trạng thái nghiệp vụ xung đột | 409, detail an toàn |
-| Chưa xác thực | 401, Problem Details từ AuthenticationEntryPoint |
-| Không đủ quyền | 403 hoặc 404 theo chính sách concealment |
-| Media type request không hỗ trợ | 415 và error representation đúng |
-| Accept không được hỗ trợ | 406 theo error negotiation contract |
-| Method không được hỗ trợ | 405 và `Allow` phù hợp |
-| Lỗi hệ thống không dự kiến | 500, không lộ exception nội bộ |
-| Link tài liệu lỗi | `Link` header có relation `describedby` |
-| Cache policy | `no-store` khi response có dữ liệu nhạy cảm |
-| Extension contract | `code`, `errors`, `traceId` có kiểu và semantics ổn định |
+| Resource does not exist | `404`, Problem Details, accurate `type` and `code` |
+| Validation failure | `400`, `errors` extension with `field`/`code` |
+| Business state conflict | `409`, safe `detail` |
+| Unauthenticated | `401`, Problem Details from `AuthenticationEntryPoint` |
+| Insufficient permissions | `403` or `404` per concealment policy |
+| Unsupported request media type | `415` and proper error representation |
+| Unsupported `Accept` | `406` per error negotiation contract |
+| Unsupported HTTP method | `405` and appropriate `Allow` header |
+| Unexpected system error | `500`, no internal exceptions leaked |
+| Error documentation link | `Link` header with `describedby` relation |
+| Cache policy | `no-store` when response carries sensitive data |
+| Extension contract | `code`, `errors`, `traceId` have stable types and semantics |
 
-Không nhất thiết phải gom mọi tình huống vào một test class. Có thể tách test theo exception advice, security filter chain và content negotiation để xác định lỗi nhanh hơn.
+It is not necessary to put every scenario in a single test class. You can split tests across exception advice, security filter chain, and content negotiation to pinpoint failures faster.
 
-## 16. Những lỗi thường gặp
+## 16. Common Pitfalls
 
-**Chỉ kiểm tra status code.** Client vẫn có thể nhận HTML hoặc JSON không theo hợp đồng. Kiểm tra media type và các member Problem Details.
+**Checking only the status code.** Clients could still receive HTML or non-compliant JSON. Verify media type and Problem Details members.
 
-**Dùng chuỗi detail làm mã lỗi.** Detail có thể thay đổi hoặc bản địa hóa. Dùng `type` và extension code ổn định.
+**Using the `detail` string as an error code.** `detail` can change or be localized. Use stable `type` and extension `code` values.
 
-**Để HTTP status khác body status.** Client và monitoring có thể đưa ra kết luận khác nhau. Assert hai giá trị luôn khớp.
+**Letting HTTP status differ from body `status`.** Clients and monitoring can reach conflicting conclusions. Assert that both values always match.
 
-**Đưa stack trace vào detail.** Điều này làm lộ cấu trúc nội bộ. Chỉ trả thông báo đã kiểm soát và mã tương quan.
+**Putting stack traces in `detail`.** This leaks internal structure. Return only controlled messages and correlation IDs.
 
-**Coi Problem Details là HAL.** `application/problem+json` không tự có `_links`. Dùng Link header hoặc extension contract được tài liệu hóa nếu cần điều hướng.
+**Treating Problem Details as HAL.** `application/problem+json` does not automatically include `_links`. Use `Link` headers or a documented extension contract when navigation is needed.
 
-**Cho rằng `@RestControllerAdvice` xử lý mọi lỗi.** Lỗi từ Spring Security filter chain có thể không đi qua controller advice. Cấu hình AuthenticationEntryPoint và AccessDeniedHandler.
+**Assuming `@RestControllerAdvice` handles every error.** Errors from the Spring Security filter chain may bypass controller advice. Configure `AuthenticationEntryPoint` and `AccessDeniedHandler`.
 
-**Không kiểm tra lỗi framework.** 406, 415 hoặc 405 có thể có body khác lỗi nghiệp vụ. Chuẩn hóa qua exception handling và test thực tế.
+**Neglecting framework errors.** `406`, `415`, or `405` may produce different bodies than business errors. Standardize via exception handling and test actual behavior.
 
-**Trả 200 cho error representation.** Client, proxy và monitoring hiểu sai. Dùng HTTP status phù hợp.
+**Returning `200` for error representations.** Clients, proxies, and monitoring misinterpret the outcome. Use the proper HTTP status.
 
-**Trả dữ liệu nhạy cảm trong lỗi validation.** Không echo rejected value hoặc request body một cách mặc định.
+**Returning sensitive data in validation errors.** Never echo rejected values or the request body by default.
 
-**Đưa query string vào `instance`.** URI có thể chứa token hoặc thông tin riêng tư. Chỉ dùng path hoặc mã sự kiện an toàn.
+**Putting query strings in `instance`.** URIs may contain tokens or private data. Use safe paths or occurrence IDs only.
 
-**Thêm extension không có tài liệu.** Client không biết schema hoặc semantics. Công bố rõ tên, kiểu và khả năng tương thích của extension.
+**Adding undocumented extensions.** Clients do not know the schema or semantics. Explicitly publish extension names, types, and compatibility guarantees.
 
-## 17. Nguyên tắc thiết kế
+## 17. Design Principles
 
-- Dùng Problem Details với `application/problem+json` cho error representation nếu đó là hợp đồng API.
-- Dùng `type` và error code ổn định để client phân loại lỗi.
-- Giữ HTTP status và member `status` trong body nhất quán.
-- Dùng `detail` an toàn, hướng đến hành động của client.
-- Dùng `instance` để nhận diện lỗi mà không đưa query string nhạy cảm vào response.
-- Dùng Link header `describedby` hoặc extension được tài liệu hóa cho tài liệu hỗ trợ.
-- Không giả định Problem Details tự động là HAL hoặc có `_links`.
-- Chuẩn hóa lỗi nghiệp vụ, validation, security và lỗi framework.
-- Kiểm tra 401/403 ở Security filter chain riêng.
-- Không trả stack trace, SQL, token, cookie hoặc dữ liệu nội bộ.
-- Xác định cache policy cho error response.
-- Dùng MockMvc và integration test để xác nhận cả status, body, media type, headers và thông tin nhạy cảm.
+- Use Problem Details with `application/problem+json` for error representations when that is the API contract.
+- Use stable `type` and error codes so clients can classify errors.
+- Keep the HTTP status and body `status` member consistent.
+- Use safe, client-actionable `detail` messages.
+- Use `instance` to identify error occurrences without leaking sensitive query strings into responses.
+- Use `describedby` `Link` headers or documented extensions for support documentation.
+- Do not assume Problem Details is automatically HAL or has `_links`.
+- Standardize business, validation, security, and framework errors.
+- Test `401`/`403` at the Security filter chain separately.
+- Never return stack traces, SQL, tokens, cookies, or internal data.
+- Define a cache policy for error responses.
+- Use `MockMvc` and integration tests to verify status, body, media type, headers, and absence of sensitive data.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử lỗi hypermedia bảo đảm client có thể hiểu và xử lý lỗi theo một hợp đồng ổn định. Problem Details cung cấp cấu trúc chuẩn cho loại vấn đề, status, detail và instance; Spring Framework hỗ trợ mô hình `ProblemDetail` cùng cơ chế xử lý exception. Nếu cần điều hướng đến tài liệu lỗi, API có thể công bố Link header `describedby` hoặc extension đã tài liệu hóa. Với Spring HATEOAS, cần phân biệt error representation `application/problem+json` với HAL resource thành công. MockMvc và integration test phải xác nhận status, media type, body, link hỗ trợ, lỗi từ Spring Security và việc không rò rỉ dữ liệu nội bộ.
+Testing hypermedia errors ensures clients can understand and handle failures under a stable contract. Problem Details provides a standard structure for problem type, status, detail, and instance; Spring Framework supports the `ProblemDetail` model alongside exception handling. When navigation to error documentation is needed, the API can advertise a `describedby` `Link` header or a documented extension. With Spring HATEOAS, keep `application/problem+json` error representations distinct from successful HAL resources. `MockMvc` and integration tests must verify status, media type, body, support links, Spring Security errors, and zero leakage of internal data.
 
-## Tài liệu tham khảo
+## References
 
 - [RFC 9457 – Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457.html)
 - [RFC 8288 – Web Linking](https://www.rfc-editor.org/rfc/rfc8288.html)
@@ -623,4 +623,3 @@ Kiểm thử lỗi hypermedia bảo đảm client có thể hiểu và xử lý 
 - [Spring Framework API – ProblemDetail](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/http/ProblemDetail.html)
 - [Spring Framework API – ResponseEntityExceptionHandler](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/servlet/mvc/method/annotation/ResponseEntityExceptionHandler.html)
 - [Spring Security Reference – Exception Handling](https://docs.spring.io/spring-security/reference/servlet/architecture.html)
-

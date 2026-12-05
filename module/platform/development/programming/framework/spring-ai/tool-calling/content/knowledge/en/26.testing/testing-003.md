@@ -1,53 +1,53 @@
-# Kiểm thử ToolCallback và ToolContext trực tiếp
+# Testing ToolCallback and ToolContext Directly
 
-Khi phát triển tool calling bằng Spring AI, không nên bắt đầu mọi ca kiểm thử bằng một ChatClient kết nối đến mô hình thật. Nếu mục tiêu là xác minh công cụ được tạo đúng schema, parse arguments đúng, chuyển kết quả thành String, nhận tenant/actor từ ToolContext và gọi đúng service nghiệp vụ, ta có thể kiểm thử trực tiếp ToolCallback ngay trong JVM.
+When developing tool calling with Spring AI, you should not start every test case with a `ChatClient` connected to a real model. When the goal is to verify that a tool generates the right schema, parses arguments properly, converts results to a `String`, receives the tenant/actor from `ToolContext`, and invokes the right business service, you can test `ToolCallback` directly inside the JVM.
 
-Trong Spring AI 2.1.0, ToolCallbacks.from(...) chuyển object chứa phương thức @Tool thành các ToolCallback. Mỗi callback có getToolDefinition(), getToolMetadata() và hai phương thức call(String) / call(String, ToolContext). Bởi vậy, một unit test có thể chủ động đưa JSON arguments vào callback, tự tạo ToolContext, chặn service bằng Mockito và kiểm tra response String bằng Jackson. Không cần API key, model provider, prompt hay vòng lặp advisor.
+In Spring AI 2.1.0, `ToolCallbacks.from(...)` converts objects containing `@Tool` methods into `ToolCallback` instances. Each callback exposes `getToolDefinition()`, `getToolMetadata()`, and the two `call(String)` / `call(String, ToolContext)` methods. Therefore, a unit test can supply JSON arguments directly to the callback, build a `ToolContext`, mock the service with Mockito, and assert the response `String` with Jackson. No API keys, model providers, prompts, or advisor loops are needed.
 
-Điểm cần phân biệt: **test trực tiếp chứng minh callback hoạt động đúng với input đã cho, không chứng minh mô hình sẽ chọn đúng callback đó**. Mô hình, ToolCallingAdvisor, ToolCallingManager và cơ chế gọi nhiều lượt là những ranh giới kiểm thử khác.
+Key distinction: **direct tests prove the callback behaves correctly for a given input; they do not prove the model will choose that callback**. Model selection, `ToolCallingAdvisor`, `ToolCallingManager`, and multi-turn loops belong to separate test boundaries.
 
-## Mục tiêu và phạm vi của bài
+## Lesson Goals and Scope
 
-Sau bài học, bạn cần tự viết được những nhóm test:
+After this lesson, you should be able to write tests covering:
 
-- Kiểm tra ToolDefinition: tên, description, JSON input schema, field required/optional.
-- Gọi ToolCallback.call(json, context) và kiểm tra tham số thực sự đến service.
-- Xác minh ToolContext được truyền riêng, không xuất hiện trong model-generated arguments.
-- Kiểm tra output serialization, kết quả nghiệp vụ và không lộ metadata nhạy cảm.
-- Kiểm thử thiếu context, sai tenant, không đủ quyền, arguments thiếu/sai kiểu và exception.
-- Tách lỗi bên trong callback khỏi cách ToolCallingManager xử lý lỗi cho mô hình.
-- Kiểm thử callback tạo thủ công hoặc FunctionToolCallback khi cần.
-- Giữ test nhanh, xác định được nguyên nhân thất bại và không gây side effect thật.
+- Inspecting `ToolDefinition`: name, description, JSON input schema, and required/optional fields.
+- Calling `ToolCallback.call(json, context)` and verifying the exact arguments delivered to the service.
+- Confirming `ToolContext` is passed out-of-band and never appears in model-generated arguments.
+- Verifying output serialization, business results, and that no sensitive metadata leaks.
+- Testing missing context, wrong tenant, insufficient permissions, missing/wrong-type arguments, and exceptions.
+- Separating internal callback errors from how `ToolCallingManager` formats errors for the model.
+- Testing manually constructed callbacks or `FunctionToolCallback` where needed.
+- Keeping tests fast, pinpointing failure causes, and avoiding real side effects.
 
-Bài dùng JUnit Jupiter 5, AssertJ, Mockito và Jackson với các API Spring AI 2.1.0. Các đoạn ví dụ là mẫu test kiến trúc; khi đưa vào dự án hãy điều chỉnh package, dependency và kiểu dữ liệu theo code thực tế.
+This lesson uses JUnit Jupiter 5, AssertJ, Mockito, and Jackson alongside Spring AI 2.1.0 APIs. The examples are architectural test templates; adapt package names, dependencies, and types to match your codebase.
 
-## Phân tách các tầng kiểm thử
+## Separating Test Layers
 
 ~~~mermaid
 flowchart TD
     A[Golden JSON arguments] --> B[ToolCallback.call]
-    C[ToolContext của test] --> B
-    B --> D[Parse và bind vào tham số Java]
-    D --> E[Method @Tool hoặc Function callback]
+    C[Test ToolContext] --> B
+    B --> D[Parse and bind to Java parameters]
+    D --> E[@Tool method or Function callback]
     E --> F[Mockito fake / application service]
-    F --> G[DTO kết quả]
+    F --> G[Result DTO]
     G --> H[ToolCallResultConverter]
     H --> I[String tool result]
-    I --> J[AssertJ và Jackson assertions]
-    K[ToolDefinition và ToolMetadata] --> L[Contract assertions]
+    I --> J[AssertJ and Jackson assertions]
+    K[ToolDefinition and ToolMetadata] --> L[Contract assertions]
 ~~~
 
-| Loại test | Đối tượng thực sự được chạy | Điều chứng minh |
+| Test type | What actually runs | What it proves |
 |---|---|---|
-| Unit test của service | Java service và dependency fake | Quy tắc nghiệp vụ, validation, authorization, mapping |
-| Direct ToolCallback test | Callback thật + method/functional tool + mocked service | JSON binding, ToolContext, converter, schema và lỗi callback |
-| ToolCallingManager test | Manager + callbacks + ChatResponse có tool calls | Dispatch theo tên, tool response messages, processor lỗi và returnDirect |
-| ChatClient/Advisor integration test | Advisor loop và fake/stub ChatModel | Tool được điều phối qua nhiều vòng, history và final answer |
-| Provider contract/e2e test | Model/provider thật cùng dịch vụ sandbox | Model có chọn công cụ, tạo arguments, trả lời cuối đáng tin không |
+| Service unit test | Java service and fake dependencies | Business rules, validation, authorization, mapping |
+| Direct ToolCallback test | Real callback + method/functional tool + mocked service | JSON binding, ToolContext, converter, schema, and callback errors |
+| ToolCallingManager test | Manager + callbacks + ChatResponse with tool calls | Dispatch by name, tool response messages, error processor, and returnDirect |
+| ChatClient/Advisor integration test | Advisor loop and fake/stub ChatModel | Multi-round tool orchestration, history, and final answer |
+| Provider contract/e2e test | Real model/provider with sandbox services | Whether the model reliably selects tools, forms arguments, and answers |
 
-Đây là kim tự tháp kiểm thử: direct callback test chạy nhiều nhất vì nhanh và ổn định; integration/e2e test ít hơn để kiểm tra những ranh giới không nằm trong callback.
+This forms a testing pyramid: direct callback tests run most frequently because they are fast and deterministic; integration and e2e tests are fewer and target boundaries outside the callback itself.
 
-## API tối thiểu cần nắm
+## Minimal APIs to Know
 
 ~~~java
 public interface ToolCallback {
@@ -61,9 +61,9 @@ public interface ToolCallback {
 }
 ~~~
 
-ToolDefinition là hợp đồng mô hình nhìn thấy: tên, mô tả và inputSchema (JSON Schema được biểu diễn thành String). ToolMetadata chứa các cờ điều phối như returnDirect và yêu cầu confirmation. call(String, ToolContext) thực thi callback bằng JSON input cùng context nội bộ.
+`ToolDefinition` is the contract visible to the model: name, description, and `inputSchema` (a JSON Schema represented as a `String`). `ToolMetadata` holds orchestration flags such as `returnDirect` and confirmation requirements. `call(String, ToolContext)` executes the callback with JSON input and internal context.
 
-Tạo callback từ object có @Tool:
+Create callbacks from an object containing `@Tool`:
 
 ~~~java
 ToolCallback[] callbacks = ToolCallbacks.from(orderTools);
@@ -78,13 +78,13 @@ String result = callback.call(
 );
 ~~~
 
-ToolContext thuộc package org.springframework.ai.chat.model. Constructor nhận Map<String, Object> và cung cấp getContext() như một view không cho sửa. Điều này không biến các object mutable nằm trong map thành immutable; hãy dùng giá trị đơn giản, immutable trong test và production.
+`ToolContext` lives in package `org.springframework.ai.chat.model`. Its constructor accepts a `Map<String, Object>` and exposes `getContext()` as an unmodifiable view. That does not make mutable objects placed inside the map immutable; use simple, immutable values in both tests and production.
 
-**Không gọi ChatModel.call() trong direct callback test.** Với Spring AI 2.x, ChatModel trực tiếp chỉ sinh tool call request; nó không tự thực thi callback. ChatClient với ToolCallingAdvisor mới quản lý vòng lặp model/tool. Direct test bỏ qua cả hai và kiểm tra đúng callback contract.
+**Do not call `ChatModel.call()` inside direct callback tests.** In Spring AI 2.x, `ChatModel` directly only produces tool call requests; it does not execute callbacks automatically. `ChatClient` with `ToolCallingAdvisor` manages the model/tool loop. Direct tests bypass both and validate the callback contract itself.
 
-## Chuẩn bị fixture nghiệp vụ có phân quyền
+## Preparing an Authorized Business Fixture
 
-Xét use case tra cứu trạng thái đơn hàng. Mô hình chỉ cung cấp orderId; tenant và actor phải đến từ ứng dụng qua ToolContext.
+Consider an order status lookup use case. The model supplies only `orderId`; tenant and actor must come from the application via `ToolContext`.
 
 ~~~java
 public record OrderSnapshot(
@@ -108,24 +108,24 @@ public final class OrderTools {
         this.orderQueryService = orderQueryService;
     }
 
-    @Tool(description = "Đọc trạng thái đơn hàng theo mã đơn, không cập nhật dữ liệu")
+    @Tool(description = "Read order status by order ID without modifying data")
     public OrderSnapshot getOrderStatus(
-            @ToolParam(description = "Mã đơn hàng") String orderId,
+            @ToolParam(description = "Order ID") String orderId,
             ToolContext toolContext) {
 
         if (orderId == null || orderId.isBlank()) {
-            throw new IllegalArgumentException("Thiếu mã đơn hàng");
+            throw new IllegalArgumentException("Missing order ID");
         }
 
         if (toolContext == null) {
-            throw new IllegalArgumentException("Thiếu tool context");
+            throw new IllegalArgumentException("Missing tool context");
         }
 
         Object tenantId = toolContext.getContext().get("tenantId");
         Object actorId = toolContext.getContext().get("actorId");
         if (!(tenantId instanceof String tenant) || tenant.isBlank()
                 || !(actorId instanceof String actor) || actor.isBlank()) {
-            throw new IllegalArgumentException("Thiếu danh tính đáng tin cậy");
+            throw new IllegalArgumentException("Missing trusted identity");
         }
 
         return orderQueryService.findAuthorized(orderId, tenant, actor);
@@ -133,19 +133,19 @@ public final class OrderTools {
 }
 ~~~
 
-Các public top-level types trong ví dụ nên tách ra những file Java tương ứng; test class ở những đoạn dưới được đặt trong một file test riêng. Tool method gọi service thay vì tự truy vấn database. findAuthorized là nơi kiểm tra đối tượng thật có thuộc tenant và actor được phép đọc đơn hay không; kiểm tra context có giá trị chỉ là bước đầu, chưa thay thế authorization.
+Top-level `public` types in this example should be placed in separate matching Java files; the test class in the sections below belongs in its own test file. The tool method delegates to the service rather than querying a database directly. `findAuthorized` is where the application checks that the target record actually belongs to the tenant and that the actor is authorized to read it; verifying non-empty context values is only the first step, not a substitute for authorization.
 
-Từ góc nhìn của mô hình, JSON arguments chỉ nên có:
+From the model's perspective, JSON arguments should contain only:
 
 ~~~json
 {"orderId":"ORD-100"}
 ~~~
 
-Không thêm tenantId, actorId, traceId vào JSON input do model tạo. Những giá trị đó là dữ liệu điều phối tin cậy do server cung cấp.
+Never add `tenantId`, `actorId`, or `traceId` to model-generated JSON inputs. Those values are trusted orchestration data provided by the server.
 
-## Test 1: tạo callback và gọi trực tiếp với context
+## Test 1: Creating the Callback and Calling It Directly with Context
 
-Một test JUnit Jupiter sử dụng Mockito để kiểm tra toàn bộ đường từ JSON input đến lời gọi service:
+A JUnit Jupiter test using Mockito verifies the full path from JSON input to the service call:
 
 ~~~java
 class OrderToolCallbackTest {
@@ -191,22 +191,22 @@ class OrderToolCallbackTest {
 }
 ~~~
 
-Trong file test, cần các static import thông thường: org.assertj.core.api.Assertions.assertThat, org.mockito.Mockito.*, và các annotation org.junit.jupiter.api.BeforeEach / Test. ObjectMapper / JsonNode thuộc com.fasterxml.jackson.databind. Những test tiếp theo là các method bổ sung vào cùng test class ở trên.
+In the test file, include standard static imports: `org.assertj.core.api.Assertions.assertThat`, `org.mockito.Mockito.*`, and annotations `org.junit.jupiter.api.BeforeEach` / `Test`. `ObjectMapper` / `JsonNode` come from `com.fasterxml.jackson.databind`. Subsequent tests are additional methods inside this same test class.
 
-Test này chứng minh:
+This test proves:
 
-1. Factory đọc được annotation @Tool và tạo callback.
-2. Callback parse orderId từ JSON.
-3. ToolContext truyền tenant/actor tới phương thức Java.
-4. Service được gọi với chính xác ba tham số mong muốn.
-5. Record kết quả được converter mặc định serialize thành JSON parse được.
-6. Không có lời gọi service dư thừa.
+1. The factory reads `@Tool` and creates the callback.
+2. The callback parses `orderId` from JSON.
+3. `ToolContext` delivers tenant/actor into the Java method.
+4. The service is called with the exact three expected arguments.
+5. The result record is serialized by the default converter into parseable JSON.
+6. No extra service invocations occur.
 
-Kết quả tool là String do callback converter tạo; không cần dùng ChatClient.entity() hoặc nhờ mô hình parse lại mới kiểm tra được. Dùng ObjectMapper.readTree tránh phụ thuộc vào thứ tự field trong JSON.
+The tool result is a `String` produced by the callback converter; you do not need `ChatClient.entity()` or a model to re-parse it for verification. Using `ObjectMapper.readTree` avoids coupling assertions to JSON field order.
 
-## Test 2: kiểm tra ToolDefinition và input schema
+## Test 2: Verifying ToolDefinition and Input Schema
 
-Test trực tiếp không chỉ gọi method; nó còn xác minh model được quảng bá công cụ nào và schema đầu vào có đúng không:
+Direct tests do more than invoke the method; they also confirm what tool is advertised to the model and whether its input schema is accurate:
 
 ~~~java
 @Test
@@ -215,7 +215,7 @@ void advertisesOnlyModelSuppliedArguments() throws Exception {
 
     assertThat(definition.name()).isEqualTo("getOrderStatus");
     assertThat(definition.description())
-            .contains("trạng thái đơn hàng");
+            .contains("order status");
 
     JsonNode schema = mapper.readTree(definition.inputSchema());
 
@@ -229,11 +229,11 @@ void advertisesOnlyModelSuppliedArguments() throws Exception {
 }
 ~~~
 
-Trong test production, nên so sánh schema bằng cây JSON hoặc schema snapshot đã chuẩn hóa thay vì so sánh String chứa whitespace/thứ tự properties. Khi sửa tên tool, mô tả, kiểu tham số, @ToolParam(required = false) hoặc annotation schema khác, test phải cảnh báo để tránh breaking change im lặng.
+In production tests, compare schemas using a JSON tree or normalized schema snapshots rather than raw string comparisons sensitive to whitespace or property ordering. When changing a tool's name, description, parameter types, `@ToolParam(required = false)`, or other schema annotations, tests should catch unintended breaking changes immediately.
 
-Một schema đúng hỗ trợ model tạo arguments, nhưng **không tự chứng minh service đã validate business rules**. Các trường hợp như mã đơn không tồn tại hoặc không thuộc tenant vẫn cần test ở service/callback.
+A valid schema helps the model form arguments, but **does not prove the service validates business rules**. Cases like nonexistent order IDs or cross-tenant orders must still be tested at the service/callback level.
 
-### Assert metadata điều phối riêng
+### Asserting orchestration metadata separately
 
 ~~~java
 @Test
@@ -244,11 +244,11 @@ void keepsFrameworkMetadataExplicit() {
 }
 ~~~
 
-Nếu tool được gắn @Tool(returnDirect = true), hãy kiểm tra cờ đó khi cần. Tuy nhiên, callback.call(...) trực tiếp chỉ trả về String; nó không tự tạo vòng model để minh họa returnDirect. Hành vi bỏ qua model call tiếp theo cần kiểm thử ở ToolCallingManager/Advisor.
+If a tool uses `@Tool(returnDirect = true)`, check that flag explicitly. However, calling `callback.call(...)` directly only returns a `String`; it does not run a model loop to demonstrate `returnDirect`. Skipping the subsequent model call must be tested at the `ToolCallingManager`/advisor level.
 
-## Test 3: thiếu ToolContext phải bị từ chối
+## Test 3: Missing ToolContext Must Be Rejected
 
-Không được để tool mặc định đọc tenant toàn hệ thống hoặc tự chọn tenant đầu tiên nếu context bị thiếu. Fixture đã kiểm tra lỗi trước khi chạm repository.
+Never allow a tool to default to reading system-wide tenants or picking the first tenant when context is missing. The fixture checks this before touching any repository.
 
 ~~~java
 @Test
@@ -264,11 +264,11 @@ void rejectsMissingContextBeforeCallingService() {
 }
 ~~~
 
-Đối với MethodToolCallback dựa trên method Java, exception được method ném ra thường được bọc vào ToolExecutionException (cause giữ lỗi gốc). Đây là hành vi ở callback boundary; **test trực tiếp không cần ToolExecutionExceptionProcessor**.
+For `MethodToolCallback` backed by a Java method, exceptions thrown by the method are typically wrapped in `ToolExecutionException` (with the cause holding the original exception). This occurs at the callback boundary; **direct tests do not require `ToolExecutionExceptionProcessor`**.
 
-Khi dùng callback.call(String) cho một phương thức yêu cầu ToolContext, code cũng phải thất bại có kiểm soát. Nếu tự triển khai ToolCallback, chú ý overload nhận ToolContext là default method ở interface và có thể chỉ chuyển sang overload không có context; phải override rõ khi cần xử lý context.
+When calling `callback.call(String)` on a method that requires `ToolContext`, the code must also fail safely. When implementing a custom `ToolCallback`, note that the `ToolContext` overload on the interface may have a default implementation delegating to the contextless overload; override it explicitly whenever context handling is required.
 
-### Context được truyền nhưng thiếu một trường bắt buộc
+### Context supplied but missing a required key
 
 ~~~java
 @Test
@@ -288,18 +288,18 @@ void rejectsContextWithoutActor() {
 }
 ~~~
 
-Kiểm tra cả trường rỗng, sai kiểu hoặc null tùy policy. Không đặt default tenant/actor đáng tin cậy trong object ToolCallback dùng chung giữa mọi request.
+Check blank strings, wrong types, or `null` according to your policy. Never store a trusted default tenant/actor inside a shared `ToolCallback` instance used across requests.
 
-## Test 4: xác thực tenant và quyền tại service
+## Test 4: Validating Tenant and Permissions in the Service
 
-Một người dùng có thể biết mã đơn của tenant khác. Test cần chứng minh callback không biến mã đơn đó thành quyền đọc dữ liệu.
+A user might know an order ID belonging to another tenant. Tests must confirm the callback does not turn that order ID into read access.
 
 ~~~java
 @Test
 void rejectsCrossTenantAccess() {
     when(orderQueryService.findAuthorized(
             "ORD-OTHER", "tenant-a", "user-7"))
-            .thenThrow(new SecurityException("Không có quyền đọc đơn"));
+            .thenThrow(new SecurityException("Not authorized to read order"));
 
     ToolContext context = new ToolContext(Map.of(
             "tenantId", "tenant-a",
@@ -316,13 +316,13 @@ void rejectsCrossTenantAccess() {
 }
 ~~~
 
-Test ở đây xác minh **callback truyền đúng identity và lan truyền lỗi quyền**. Vì service đang mock, nó không chứng minh query thật đã lọc tenant_id đúng. Phải có thêm integration test riêng cho implementation của OrderQueryService với dữ liệu thuộc hai tenant.
+Here the test verifies that **the callback forwards the exact identity and propagates the authorization error**. Because the service is mocked, it does not prove the real database query filters `tenant_id` properly. You must write a separate integration test for the `OrderQueryService` implementation using data belonging to two tenants.
 
-Không trả stack trace, nội dung query SQL hoặc thông tin đơn của tenant khác trong tool result. Nếu ứng dụng muốn model có thông báo lỗi an toàn, xử lý thông điệp sau khi policy đã chặn; không để callback tự che một lỗi quyền thành kết quả thành công.
+Never return stack traces, SQL queries, or another tenant's order details in the tool result. If the application wants the model to receive a safe error message, sanitize the message after the policy denies access; never let the callback mask a permission error as a successful response.
 
-## Test 5: ngữ cảnh của hai lần gọi không bị trộn
+## Test 5: Contexts from Two Calls Must Not Bleed Across Requests
 
-Một ToolCallback có thể được dùng trong nhiều request khác nhau. Nó không nên giữ tenantId hoặc actorId dưới dạng mutable field cập nhật sau mỗi request, vì đó là nguồn lỗi rò rỉ cross-tenant khi có concurrency.
+A single `ToolCallback` may serve many different requests. It must never store `tenantId` or `actorId` in mutable fields updated on each call, which causes cross-tenant leaks under concurrency.
 
 ~~~java
 @Test
@@ -360,9 +360,9 @@ void usesContextOfEachInvocationIndependently() {
 }
 ~~~
 
-Test tuần tự này bắt được lỗi callback lưu một context cố định từ lần đầu. Nó chưa đủ để chứng minh thread safety. Với component giữ state hoặc service dùng chung, thêm test đồng thời bằng ExecutorService với barrier để buộc hai call chồng thời gian, rồi kiểm tra từng operation không bị lẫn tenant/actor.
+This sequential test catches bugs where a callback caches the first call's context. It is not enough to prove thread safety. For stateful components or shared services, add concurrent tests using an `ExecutorService` and barrier to overlap two calls, verifying that neither operation receives the other request's tenant/actor.
 
-### ToolContext bảo vệ map khỏi thao tác ghi
+### ToolContext protects its map from writes
 
 ~~~java
 @Test
@@ -380,29 +380,29 @@ void exposesReadOnlyContextMap() {
 }
 ~~~
 
-Đây là kiểm thử tính bất biến của map view, không phải một test authorization. Việc truyền tenant-a từ test vẫn cần được service tin tưởng vì test tạo nó theo chủ đích; trong production, identity phải đến từ principal/session đã được xác thực ở server.
+This tests the immutability of the map view, not authorization. Passing `tenant-a` from the test still relies on trusting the caller; in production, identity must come from a server-verified principal/session.
 
-## Test 6: arguments không hợp lệ và ranh giới JSON Schema
+## Test 6: Invalid Arguments and JSON Schema Boundaries
 
-Một test cần phân biệt hai nhóm lỗi:
+Tests should distinguish two categories of errors:
 
-1. **Sai định dạng/kiểu dữ liệu:** JSON sai cú pháp, enum không có giá trị, số không parse được, field không tương thích với Java type.
-2. **Sai nghiệp vụ:** orderId rỗng, order không thuộc tenant, trạng thái không cho phép, quota vượt giới hạn.
+1. **Invalid format/data types:** malformed JSON syntax, invalid enum values, unparseable numbers, fields incompatible with the Java type.
+2. **Invalid business state:** blank `orderId`, order outside tenant, disallowed status, exceeded quota.
 
-Không suy ra input schema là cơ chế bảo vệ quyền hoặc xác thực mọi invariant nghiệp vụ. JSON Schema được gửi cho mô hình để hướng dẫn arguments; cách callback phản ứng với JSON cụ thể phụ thuộc converter, phiên bản Spring AI và kiểu phương thức.
+Do not treat the input schema as a security control or validator for all business invariants. JSON Schema is sent to the model to guide argument generation; how a callback reacts to specific JSON depends on the converter, Spring AI version, and method signature.
 
-| Input thử nghiệm | Kỳ vọng của bài test |
+| Test input | Test expectation |
 |---|---|
-| JSON đúng, có orderId | Service được gọi với orderId đúng. |
-| JSON malformed | Callback báo lỗi, không được thực thi side effect. |
-| Thiếu orderId | Không chấp nhận thao tác ghi; nếu framework bind null, service phải từ chối. |
-| orderId là object/array thay vì string | Ghi nhận rõ lỗi parse/bind hoặc validation theo kiểu đầu vào. |
-| orderId là chuỗi rỗng | Service phải kiểm tra quy tắc nghiệp vụ. |
-| Có field tenantId trong JSON nhưng ToolContext tenant khác | Không dùng field do mô hình cung cấp để quyết định quyền. |
-| Enum không hợp lệ | Có lỗi rõ, không âm thầm chọn giá trị mặc định nguy hiểm. |
-| Kích thước input rất lớn | Validation giới hạn độ dài/truy cập tài nguyên bảo vệ callback/service. |
+| Valid JSON with `orderId` | Service is called with the exact `orderId`. |
+| Malformed JSON | Callback reports an error; no side effects execute. |
+| Missing `orderId` | Reject write operations; if framework binds `null`, service must reject it. |
+| `orderId` is object/array instead of string | Clearly records parse/bind or input-type validation failure. |
+| `orderId` is empty string | Service must enforce business validation rules. |
+| JSON includes `tenantId` differing from `ToolContext` | Model-supplied field is never used for authorization decisions. |
+| Invalid enum | Clear error; never silently pick a dangerous default. |
+| Oversized input payload | Length/resource validation protects callback/service. |
 
-### Thử JSON malformed
+### Testing malformed JSON
 
 ~~~java
 @Test
@@ -418,9 +418,9 @@ void doesNotCallBusinessServiceForMalformedJson() {
 }
 ~~~
 
-Không nên cố định mọi lỗi parse thành ToolExecutionException trong test khi chưa kiểm tra implementation và phiên bản cụ thể. Một số lỗi argument có thể bị ném dưới dạng runtime exception khác trước khi logic tool chạy. Kết luận quan trọng ở đây là input không hợp lệ không được tạo side effect, không phải một thông điệp lỗi mặc định luôn có chữ cố định.
+Do not hardcode every parse error as `ToolExecutionException` in tests without checking the exact implementation and version. Some argument errors may be thrown as another runtime exception before tool logic runs. The key takeaway is that invalid input must not trigger side effects, not that a default error message always contains fixed wording.
 
-### Thử arguments có trường mạo danh tenant
+### Testing arguments with a spoofed tenant field
 
 ~~~java
 @Test
@@ -448,15 +448,15 @@ void ignoresModelSuppliedTenantForAuthorization() {
 }
 ~~~
 
-Test này chỉ có giá trị nếu callback hiện tại chấp nhận extra JSON fields; một số cấu hình có thể từ chối input ngay vì unknown fields. Khi đó, hành vi fail closed cũng an toàn: test nên chấp nhận lỗi được kiểm soát và xác minh service không chạy, thay vì ép parser phải bỏ qua mọi trường thừa.
+This test is meaningful only if the current callback tolerates extra JSON fields; some configurations reject unknown fields outright. In that case, failing closed is also safe: tests should accept a controlled rejection and verify the service did not run, rather than forcing the parser to ignore unknown fields.
 
-**Không để assertions về cách parser xử lý field thừa trở thành yêu cầu bảo mật.** Dù framework có bỏ qua field thừa, application service chỉ tin ToolContext đã xác thực; nếu framework từ chối, callback cũng không tạo side effect.
+**Do not turn assertions about how the parser handles extra fields into a security requirement.** Even if the framework ignores extra fields, the application service trusts only the verified `ToolContext`; if the framework rejects them, the callback produces no side effects either.
 
-## Cần test riêng trường hợp thiếu tham số kiểu primitive
+## Testing Missing Primitive Parameters Explicitly
 
-Với những method có tham số optional kiểu primitive như int, long, boolean, việc mô hình bỏ qua field có thể dẫn đến phản ứng khác nhau giữa các phiên bản Spring AI. Nếu argument bị bind thành null rồi reflection cố truyền vào primitive, lỗi có thể xuất hiện trước khi code tool được gọi.
+For methods with optional primitive parameters such as `int`, `long`, or `boolean`, a model omitting the field can behave differently across Spring AI versions. If the argument binds to `null` and reflection attempts to pass it to a primitive, an error may occur before the tool body executes.
 
-Ưu tiên các wrapper type Integer, Long, Boolean cho field có thể vắng mặt, kèm validation rõ ràng. Có thể thêm test:
+Prefer wrapper types (`Integer`, `Long`, `Boolean`) for fields that may be omitted, paired with explicit validation. Add a test like:
 
 ~~~java
 @Test
@@ -472,19 +472,19 @@ void rejectsMissingRequiredArgumentsBeforeAnyWrite() {
 }
 ~~~
 
-**Lưu ý về fixture:** Nếu method demo dùng String và không chủ động validate orderId, JSON thiếu field có thể được bind thành null rồi truyền vào mock, khiến test trên thất bại. Fixture đầu bài đã chủ động có validation này:
+**Note on the fixture:** If the demo method uses `String` without actively validating `orderId`, JSON missing that field may bind as `null` and reach the mock, causing the test above to fail. The fixture earlier in this lesson intentionally includes this guard:
 
 ~~~java
 if (orderId == null || orderId.isBlank()) {
-    throw new IllegalArgumentException("Thiếu mã đơn hàng");
+    throw new IllegalArgumentException("Missing order ID");
 }
 ~~~
 
-Validation phải chạy trước findAuthorized. Test trực tiếp giúp lộ lỗ hổng validation thay vì coi schema mô hình là đủ.
+Validation must run before `findAuthorized`. Direct testing exposes validation gaps instead of treating the model schema as sufficient.
 
-## Test 7: FunctionToolCallback với input DTO và context
+## Test 7: FunctionToolCallback with Input DTO and Context
 
-Không phải công cụ nào cũng khai báo bằng @Tool. Spring AI cũng hỗ trợ FunctionToolCallback cho Function, Supplier, Consumer và BiFunction. Với công cụ cần ToolContext, BiFunction giúp nhận cả input DTO và context:
+Not every tool is declared with `@Tool`. Spring AI also supports `FunctionToolCallback` for `Function`, `Supplier`, `Consumer`, and `BiFunction`. For tools needing `ToolContext`, `BiFunction` receives both the input DTO and context:
 
 ~~~java
 public record OrderLookupRequest(String orderId) {
@@ -497,7 +497,7 @@ BiFunction<OrderLookupRequest, ToolContext, OrderSnapshot> action =
             String actorId =
                     (String) context.getContext().get("actorId");
             if (tenantId == null || actorId == null) {
-                throw new IllegalArgumentException("Thiếu danh tính");
+                throw new IllegalArgumentException("Missing identity");
             }
             return orderQueryService.findAuthorized(
                     request.orderId(), tenantId, actorId);
@@ -505,7 +505,7 @@ BiFunction<OrderLookupRequest, ToolContext, OrderSnapshot> action =
 
 ToolCallback functionCallback = FunctionToolCallback
         .builder("lookupOrder", action)
-        .description("Tra cứu trạng thái đơn hàng theo mã")
+        .description("Look up order status by order ID")
         .inputType(OrderLookupRequest.class)
         .build();
 
@@ -517,13 +517,13 @@ String result = functionCallback.call(
 );
 ~~~
 
-Với cách này, kiểm thử cả ToolDefinition được sinh từ OrderLookupRequest, quá trình deserialize JSON thành record và giá trị ToolContext đến đúng BiFunction. Như @Tool, context không nên trở thành một property mà mô hình phải sinh.
+With this approach, test the `ToolDefinition` generated from `OrderLookupRequest`, JSON deserialization into the record, and `ToolContext` reaching the `BiFunction`. Just like `@Tool`, context must never become a property the model is expected to generate.
 
-Nếu dùng Function chỉ nhận một input, hãy xem implementation callback có đọc ToolContext hay không trước khi dựa vào context. Direct test sẽ phát hiện một callback bỏ qua overload có ToolContext.
+If you use a single-argument `Function`, check whether the callback implementation reads `ToolContext` before relying on context. Direct tests catch callbacks that ignore the `ToolContext` overload.
 
-## Test 8: dựng MethodToolCallback thủ công
+## Test 8: Constructing MethodToolCallback Manually
 
-Khi cần tự kiểm soát tên, schema hoặc đăng ký tool động, có thể xây MethodToolCallback từ Method và ToolDefinition:
+When you need explicit control over naming, schemas, or dynamic tool registration, you can build `MethodToolCallback` from a `Method` and `ToolDefinition`:
 
 ~~~java
 Method method = ReflectionUtils.findMethod(
@@ -535,7 +535,7 @@ Method method = ReflectionUtils.findMethod(
 assertThat(method).isNotNull();
 
 ToolDefinition definition = ToolDefinitions.builder(method)
-        .description("Tra cứu trạng thái đơn hàng có kiểm tra quyền")
+        .description("Look up order status with authorization check")
         .build();
 
 MethodToolCallback explicit = MethodToolCallback.builder()
@@ -548,13 +548,13 @@ assertThat(explicit.getToolDefinition().name())
         .isEqualTo("getOrderStatus");
 ~~~
 
-Test cần làm tiếp là gọi explicit.call(json, context) và so sánh kết quả/arguments với callback tạo bằng ToolCallbacks.from(...). Nếu có custom ToolCallResultConverter, xác minh formatter thực sự được dùng, không chỉ kiểm tra setter hoặc builder.
+Next, call `explicit.call(json, context)` and compare the result/arguments against callbacks built with `ToolCallbacks.from(...)`. If using a custom `ToolCallResultConverter`, verify the formatter actually runs rather than merely checking setters or builders.
 
-MethodToolCallback cho phép method private/static tùy API nhưng khi dự án dùng Spring transaction/security proxy, nên phân biệt việc reflection gọi được method với việc lời gọi có đi qua Spring bean proxy hay không. Direct test callback sẽ không tự chứng minh transaction được áp dụng, nếu target object được tạo bằng new hoặc bypass proxy.
+`MethodToolCallback` can invoke private or static methods depending on the API, but when your project relies on Spring transaction/security proxies, distinguish between reflection calling a method and the call passing through a Spring bean proxy. Direct callback tests will not prove transactions apply if the target object was instantiated with `new` or bypassed the proxy.
 
-## Test 9: kiểm tra custom result converter
+## Test 9: Testing a Custom Result Converter
 
-Đôi lúc cần chuyển record kết quả thành chuỗi riêng thay vì JSON mặc định. Một callback tùy chỉnh phải giữ hợp đồng đó ổn định.
+Sometimes you need to serialize the result record into a custom string format instead of default JSON. A custom callback must keep that contract stable.
 
 ~~~java
 ToolCallResultConverter converter = (value, returnType) -> {
@@ -571,7 +571,7 @@ Method method = ReflectionUtils.findMethod(
 
 MethodToolCallback callbackWithConverter = MethodToolCallback.builder()
         .toolDefinition(ToolDefinitions.builder(method)
-                .description("Tra cứu trạng thái đơn hàng")
+                .description("Look up order status")
                 .build())
         .toolMethod(method)
         .toolObject(new OrderTools(orderQueryService))
@@ -579,7 +579,7 @@ MethodToolCallback callbackWithConverter = MethodToolCallback.builder()
         .build();
 ~~~
 
-Một test sau đó có thể stub OrderQueryService để trả OrderSnapshot và assert:
+A subsequent test can stub `OrderQueryService` to return an `OrderSnapshot` and assert:
 
 ~~~java
 String output = callbackWithConverter.call(
@@ -592,11 +592,11 @@ String output = callbackWithConverter.call(
 assertThat(output).isEqualTo("ORD-100|SHIPPING");
 ~~~
 
-Ví dụ giả định service đã được stub để trả đúng snapshot. Một converter tự xây không được vô tình serialize tenant/actor, session token hoặc dữ liệu nội bộ. Nếu kết quả công cụ được mô hình đọc, phải dùng format rõ ràng, ổn định và giới hạn kích thước.
+This example assumes the service is stubbed to return the expected snapshot. A custom converter must never accidentally serialize tenant/actor IDs, session tokens, or internal data. If the tool result is read by a model, use a clear, stable, size-bounded format.
 
-## Direct callback test và lỗi ToolExecutionExceptionProcessor
+## Direct Callback Tests and ToolExecutionExceptionProcessor
 
-Một hiểu lầm phổ biến là callback tự chuyển exception thành lời giải thích an toàn cho mô hình. Thực tế có hai ranh giới:
+A common misconception is that the callback itself turns exceptions into safe explanations for the model. In reality, there are two distinct boundaries:
 
 ~~~mermaid
 sequenceDiagram
@@ -609,28 +609,28 @@ sequenceDiagram
     Callback->>Service: Execute
     Service--xCallback: RuntimeException
     Callback--xTest: ToolExecutionException
-    Note over Test,Callback: Direct test dừng ở đây
+    Note over Test,Callback: Direct test stops here
     Manager->>Callback: call(JSON, ToolContext)
     Callback--xManager: ToolExecutionException
     Manager->>Processor: process(error)
-    Processor-->>Manager: Safe error text hoặc throw
+    Processor-->>Manager: Safe error text or throw
 ~~~
 
-Direct test nên assert callback ném gì và có ngăn side effect ngoài ý muốn không. Một test khác ở ToolCallingManager nên tạo ChatResponse giả chứa tool call, rồi xác minh exception processor trả lỗi thành tool result hoặc rethrow theo cấu hình.
+Direct tests should assert what the callback throws and whether unintended side effects are prevented. A separate `ToolCallingManager` test should construct a fake `ChatResponse` containing a tool call and verify that the exception processor returns an error tool result or rethrows according to configuration.
 
-Trong Spring AI 2.1.0, processor mặc định có thể chuyển thông điệp của RuntimeException thành tool response; property spring.ai.tools.throw-exception-on-error thay đổi hành vi ném cho caller. Vì vậy:
+In Spring AI 2.1.0, the default processor can forward `RuntimeException` messages as tool responses; the `spring.ai.tools.throw-exception-on-error` property switches whether errors are rethrown to the caller. Therefore:
 
-- Không kỳ vọng mọi exception đều được chuyển thành String trong callback.call(...).
-- Không dùng text exception chứa stack trace, SQL, secret hoặc tenant data làm test expectation cho câu trả lời mô hình.
-- Không giả định mọi lỗi malformed JSON được bọc vào ToolExecutionException trong mọi phiên bản.
-- Kiểm tra lỗi parse/bind, lỗi từ method, lỗi dịch vụ ngoài và lỗi quyền riêng biệt.
-- Khi sửa error policy, chạy lại test ở cả callback và manager/advisor boundary.
+- Do not expect all exceptions to be converted into strings inside `callback.call(...)`.
+- Never use exception text containing stack traces, SQL, secrets, or tenant data as test expectations for model answers.
+- Do not assume all malformed JSON errors are wrapped in `ToolExecutionException` across every version.
+- Test parse/bind errors, method exceptions, external service failures, and authorization errors separately.
+- Whenever changing error policy, re-run tests at both the callback and manager/advisor boundaries.
 
-## Kiểm thử callback tùy chỉnh và cả hai overload call
+## Testing Custom Callbacks and Both call Overloads
 
-Nếu đội ngũ tự triển khai ToolCallback (ví dụ proxy tới MCP server, adapter gọi gRPC hoặc wrapper audit), interface có overload call(String, ToolContext) mặc định. Nếu không override, implementation có thể chỉ chuyển về call(String) và bỏ qua context.
+If your team implements `ToolCallback` directly (such as an MCP proxy, gRPC adapter, or audit wrapper), note that the interface provides a default `call(String, ToolContext)` overload. If left un-overridden, implementations may delegate straight to `call(String)` and silently drop the context.
 
-Một wrapper giữ nguyên contract nên:
+A contract-preserving wrapper should:
 
 ~~~java
 public final class DelegatingOrderCallback implements ToolCallback {
@@ -663,7 +663,7 @@ public final class DelegatingOrderCallback implements ToolCallback {
 }
 ~~~
 
-Test wrapper bằng Mockito spy hoặc fake callback để verify:
+Test the wrapper using a Mockito mock or fake callback to verify:
 
 ~~~java
 ToolCallback delegate = mock(ToolCallback.class);
@@ -681,11 +681,11 @@ assertThat(actual).isEqualTo("{\"ok\":true}");
 verify(delegate).call("{\"orderId\":\"ORD-100\"}", context);
 ~~~
 
-Test thêm getToolDefinition() và getToolMetadata() để bảo đảm wrapper không tự thay name/schema/returnDirect. Không đăng ký đồng thời wrapper và original dưới cùng tên trong tool catalog.
+Also assert `getToolDefinition()` and `getToolMetadata()` to make sure the wrapper does not alter name, schema, or `returnDirect`. Never register both the wrapper and the original under the same name in the tool catalog.
 
-## Kiểm thử side effect bằng fake repository hoặc sandbox
+## Testing Side Effects with Fake Repositories or Sandboxes
 
-Với công cụ cập nhật đơn hàng, gửi email hoặc thanh toán, direct callback test không nên chạm dịch vụ thật. Hãy dùng fake service lưu thay đổi trong bộ nhớ hoặc Mockito mock ghi lại invocation, ví dụ:
+For tools that update orders, send emails, or process payments, direct callback tests must never touch real services. Use an in-memory fake service storing state changes or a Mockito mock recording invocations, for example:
 
 ~~~java
 verify(commandService, times(1)).cancelOrder(
@@ -695,120 +695,120 @@ verify(commandService, times(1)).cancelOrder(
         anyString());
 ~~~
 
-Đồng thời cần test:
+At the same time, test that:
 
-- Request lặp với cùng idempotency key không tạo side effect trùng, ở lớp nghiệp vụ sở hữu idempotency.
-- Thiếu quyền hoặc confirmation thì callback/service không thực thi thao tác.
-- Khi tool nhận cùng orderId từ hai tenant, không dùng context của request trước.
-- Callback thất bại sau khi service đã commit thì hệ thống không coi việc model chưa nhận result là rollback.
-- Không có network request thật trong unit test; integration test sử dụng stub HTTP server hoặc môi trường sandbox.
+- Repeated requests with the same idempotency key do not create duplicate side effects in the business layer owning idempotency.
+- Missing permissions or confirmation prevent the callback/service from executing the operation.
+- When the tool receives the same `orderId` from two tenants, it never reuses the previous request's context.
+- If the callback fails after the service has already committed, the system does not treat the model missing a result as a rollback.
+- No real network requests occur in unit tests; integration tests use stub HTTP servers or sandbox environments.
 
-Lưu ý: confirmation được ToolCallingAdvisor/ToolCallingManager xử lý trước execution. Nếu gọi callback trực tiếp, ta đã chủ động bỏ qua lớp confirmation đó. **Không dùng direct callback test để kết luận tool có approval gate đúng**; phải kiểm thử thêm đúng tầng confirmation, và service vẫn cần authorization.
+Note: confirmations are handled by `ToolCallingAdvisor`/`ToolCallingManager` before execution. Calling a callback directly intentionally bypasses that confirmation layer. **Do not use direct callback tests to conclude a tool has a proper approval gate**; test the confirmation layer explicitly, and keep authorization inside the service.
 
-## Kiểm tra timeout, ngắt quãng và concurrency
+## Checking Timeouts, Cancellation, and Concurrency
 
-Direct callback test đồng bộ không có khái niệm model streaming. Tuy nhiên, vẫn có thể kiểm tra code service xử lý cancellation token, timeout hoặc nhiều request đồng thời nếu đó là một phần hợp đồng nghiệp vụ.
+Synchronous direct callback tests have no concept of model streaming. However, you can still test how service code handles cancellation tokens, timeouts, or concurrent requests if those are part of the business contract.
 
-Ví dụ kế hoạch test concurrency:
+Example concurrency test plan:
 
-1. Tạo một ToolCallback không giữ mutable identity trong instance field.
-2. Dùng ExecutorService chạy đồng thời N callback.call(json, contextN).
-3. Đặt CountDownLatch để các task bắt đầu tại cùng thời điểm.
-4. Fake service lưu lại các bộ (orderId, tenantId, actorId) đã nhận.
-5. Assert mỗi bộ chỉ thuộc request tương ứng; không có tenant/actor lẫn sang request khác.
-6. Đóng ExecutorService tại cuối test và dùng timeout để tránh test treo.
+1. Build a `ToolCallback` that stores no mutable identity in instance fields.
+2. Use an `ExecutorService` to run N concurrent `callback.call(json, contextN)` invocations.
+3. Use a `CountDownLatch` so all tasks start simultaneously.
+4. Have a fake service record every `(orderId, tenantId, actorId)` tuple received.
+5. Assert each tuple matches its corresponding request; no tenant/actor leaks across requests.
+6. Shut down the `ExecutorService` at the end of the test with a timeout so the test never hangs.
 
-Với logic ghi thật, hãy dùng integration test database để kiểm tra transaction và lock; Mockito không thể chứng minh isolation, lost update hoặc deadlock protection. Với cancellation của Flux và tool loop streaming, cần test advisor/stream path thay vì gọi callback đồng bộ rồi suy ra toàn bộ stream đã bị hủy.
+For real write logic, use database integration tests to verify transactions and locking; Mockito cannot prove isolation, lost-update prevention, or deadlock safety. For `Flux` cancellation and streaming tool loops, test the advisor/stream path rather than calling a synchronous callback and inferring the entire stream cancels properly.
 
-## Thiết kế test data và đặt tên test có thể đọc được
+## Designing Readable Test Data and Test Names
 
-Một danh sách test có thể bao phủ hầu hết lỗi trực tiếp:
+A comprehensive checklist of direct tests covers most callback bugs:
 
-| Ca kiểm thử | Đầu vào | Kỳ vọng |
+| Test case | Input | Expectation |
 |---|---|---|
-| Valid arguments + context | orderId hợp lệ, tenant/actor đầy đủ | Đúng service call và JSON result |
-| Definition shape | Callback từ @Tool | Name, description, schema đúng |
-| Context not model input | Schema + ToolContext | tenantId/actorId không nằm trong properties |
-| Missing context | Map rỗng | Từ chối, service không gọi |
-| Missing actor | Chỉ tenantId | Từ chối, service không gọi |
-| Invalid tenant | Resource tenant khác | Authorization từ chối |
-| Two requests | Hai context khác nhau | Không trộn identity |
-| Missing required orderId | JSON rỗng | Validation từ chối, không có side effect |
-| Malformed JSON | JSON chưa hoàn chỉnh | Parser/binder từ chối |
-| Bad enum / number | Giá trị sai kiểu | Không gọi side-effecting service |
-| Unknown JSON properties | Model tự chèn tenantId | Không được dùng tenantId giả |
-| Null/blank values | Chuỗi rỗng hoặc null | Validation nghiệp vụ |
-| Default result converter | Record kết quả | String JSON parse được |
-| Custom converter | Record kết quả | Format riêng đã thỏa thuận |
-| Function tool with context | DTO và ToolContext | BiFunction nhận đúng cả hai |
-| Wrapper callback | Hai overload call | Delegate đủ, không thay ToolDefinition |
-| Model/tool processor error | ToolExecutionException | Manager áp dụng error policy riêng |
-| returnDirect | ToolMetadata | Đúng cờ; loop behavior test riêng |
-| Confirmation | Tool có side effect | Test ở advisor/manager, không chỉ callback |
+| Valid arguments + context | Valid `orderId`, complete tenant/actor | Exact service call and JSON result |
+| Definition shape | Callback from `@Tool` | Exact name, description, and schema |
+| Context not model input | Schema + `ToolContext` | `tenantId`/`actorId` absent from `properties` |
+| Missing context | Empty map | Rejected, service not called |
+| Missing actor | Only `tenantId` | Rejected, service not called |
+| Invalid tenant | Resource from another tenant | Authorization rejects access |
+| Two requests | Two distinct contexts | Identities never mix |
+| Missing required `orderId` | Empty JSON | Validation rejects, no side effects |
+| Malformed JSON | Incomplete JSON | Parser/binder rejects |
+| Bad enum / number | Wrong value types | Side-effecting service never called |
+| Unknown JSON properties | Model injects `tenantId` | Spoofed `tenantId` is ignored |
+| Null/blank values | Empty string or `null` | Business validation rejects |
+| Default result converter | Result record | Parseable JSON string |
+| Custom converter | Result record | Agreed custom format |
+| Function tool with context | DTO and `ToolContext` | `BiFunction` receives both |
+| Wrapper callback | Both `call` overloads | Delegates properly without altering `ToolDefinition` |
+| Model/tool processor error | `ToolExecutionException` | Manager applies configured error policy |
+| `returnDirect` | `ToolMetadata` | Flag matches; loop behavior tested separately |
+| Confirmation | Tool with side effects | Tested at advisor/manager layer, not callback alone |
 
-Không nhất thiết viết một test cho mỗi dòng bằng một class riêng. Có thể nhóm các biến thể bằng @ParameterizedTest và @MethodSource, nhưng nên giữ test authorization/side effect dễ đọc và có tên cụ thể.
+You do not need a separate test class for every row. Group variants with `@ParameterizedTest` and `@MethodSource`, while keeping authorization and side-effect tests readable with descriptive names.
 
-## Những điểm direct test không thể chứng minh
+## What Direct Tests Cannot Prove
 
-Direct ToolCallback test có độ tin cậy cao cho code adapter nhưng không bao phủ:
+Direct `ToolCallback` tests give high confidence for adapter code, but do not cover:
 
-1. **Model selection:** mô hình có quyết định gọi đúng tool hay không.
-2. **Prompt injection:** mô hình có bị nội dung không đáng tin cậy lừa đổi tool hay arguments không.
-3. **Loop orchestration:** ToolCallingAdvisor có đưa tool result lại model và dừng đúng lúc không.
-4. **Multi-tool behavior:** tool call IDs, execution order, returnDirect khi nhiều tool cùng xuất hiện.
-5. **Provider schema compliance:** provider có tuân thủ input JSON schema không.
-6. **Framework error policy:** ToolExecutionExceptionProcessor xử lý ở manager layer ra sao.
-7. **Transaction thật:** service có commit/rollback đúng khi chạy qua Spring proxy và database không.
-8. **Remote integration:** MCP, HTTP, database driver hoặc downstream APIs có tương thích không.
+1. **Model selection:** whether the model chooses the right tool.
+2. **Prompt injection:** whether untrusted content tricks the model into switching tools or arguments.
+3. **Loop orchestration:** whether `ToolCallingAdvisor` returns tool results to the model and stops on time.
+4. **Multi-tool behavior:** tool call IDs, execution order, and `returnDirect` when multiple tools appear together.
+5. **Provider schema compliance:** whether the provider obeys the input JSON schema.
+6. **Framework error policy:** how `ToolExecutionExceptionProcessor` handles errors at the manager layer.
+7. **Real transactions:** whether the service commits/rolls back properly through Spring proxies and databases.
+8. **Remote integration:** whether MCP, HTTP, database drivers, or downstream APIs are compatible.
 
-Vì vậy, lịch kiểm thử phù hợp gồm direct callback tests chạy trong mọi pull request, integration tests dùng fake ChatModel/manager/service để xác nhận orchestration và một tập nhỏ provider contract tests chạy với môi trường giới hạn.
+Therefore, an effective test strategy runs direct callback tests on every pull request, integration tests with fake `ChatModel`/manager/service to verify orchestration, and a small set of provider contract tests in a controlled environment.
 
-## Bài tập thực hành
+## Hands-On Exercise
 
-Xây dựng ba công cụ:
+Build three tools:
 
-1. getOrderStatus(orderId): đọc thông tin đơn hàng, cần tenantId/actorId.
-2. getRefundEligibility(orderId): kiểm tra điều kiện refund, không tạo side effect.
-3. requestRefund(orderId): tạo lệnh refund có idempotency, yêu cầu permission/confirmation.
+1. `getOrderStatus(orderId)`: reads order details; requires `tenantId`/`actorId`.
+2. `getRefundEligibility(orderId)`: checks refund eligibility with no side effects.
+3. `requestRefund(orderId)`: issues a refund command with idempotency, requiring permission/confirmation.
 
-Với mỗi tool, viết các test trực tiếp:
+For each tool, write direct tests that:
 
-- Sinh ToolCallback bằng ToolCallbacks.from và xác minh name/inputSchema.
-- Gọi call(String, ToolContext) bằng JSON cố định và hai context thuộc hai tenant.
-- Mock service để verify đúng arguments, không gọi thừa và không lộ dữ liệu tenant khác.
-- Parse output JSON hoặc assert formatter riêng.
-- Thử thiếu context, sai kiểu JSON, thiếu field, enum sai và service trả exception.
-- Dùng wrapper callback giữ nguyên ToolDefinition/ToolMetadata, chạy cả hai overload.
-- Với requestRefund, chứng minh service từ chối khi thiếu idempotency hoặc quyền; approval gate ở advisor/manager phải có integration test riêng.
+- Generate `ToolCallback` instances with `ToolCallbacks.from` and verify `name`/`inputSchema`.
+- Invoke `call(String, ToolContext)` with fixed JSON and two contexts for two separate tenants.
+- Mock the service to verify exact arguments, zero extra calls, and no cross-tenant data leakage.
+- Parse output JSON or assert custom formatter output.
+- Test missing context, invalid JSON types, missing fields, invalid enums, and service exceptions.
+- Wrap the callback while preserving `ToolDefinition`/`ToolMetadata`, exercising both overloads.
+- For `requestRefund`, prove the service rejects missing idempotency or permissions; test the approval gate separately at the advisor/manager layer.
 
-Mục tiêu cuối là mọi test chạy được mà không kết nối model provider, và khi một test fail có thể chỉ ra lỗi ở schema, JSON binding, context propagation, authorization adapter, result conversion hay downstream service.
+The ultimate goal is that every test runs without connecting to a model provider, and any failure pinpoints whether the bug lies in the schema, JSON binding, context propagation, authorization adapter, result conversion, or downstream service.
 
-## Danh sách kiểm tra trước khi merge
+## Pre-Merge Checklist
 
-- [ ] ToolCallbacks.from tạo đúng tập callback mong đợi.
-- [ ] ToolDefinition name/description/inputSchema được kiểm tra bằng assertions ổn định.
-- [ ] ToolContext và các field identity không xuất hiện trong model input schema.
-- [ ] callback.call(json, context) nhận đúng arguments và context.
-- [ ] Service được mock/fake; không gọi network hoặc ghi dữ liệu thật trong unit test.
-- [ ] Output được parse/kiểm tra theo cấu trúc thay vì phụ thuộc JSON field order.
-- [ ] Thiếu/blank context bị từ chối trước khi truy vấn tài nguyên nhạy cảm.
-- [ ] Cross-tenant access được kiểm tra ở service integration test.
-- [ ] Malformed JSON/missing required field không gây side effect.
-- [ ] Test hiểu ranh giới giữa ToolExecutionException và ToolExecutionExceptionProcessor.
-- [ ] Callback wrapper delegate đủ hai overload và metadata framework.
-- [ ] Tool có side effect được test thêm idempotency, authorization và confirmation đúng tầng.
-- [ ] Có test request context độc lập và concurrency nếu callback dùng chung.
-- [ ] Không log raw tool arguments, credential hoặc context nhạy cảm trong test output.
-- [ ] Có test manager/advisor riêng cho loop, returnDirect, confirmation và tool-result messages.
-- [ ] Có provider contract test riêng khi thay model/provider hoặc schema behavior.
+- [ ] `ToolCallbacks.from` produces the expected set of callbacks.
+- [ ] `ToolDefinition` name/description/inputSchema are verified with stable assertions.
+- [ ] `ToolContext` and identity fields do not appear in the model input schema.
+- [ ] `callback.call(json, context)` receives exact arguments and context.
+- [ ] Services are mocked/faked; no real network calls or live writes occur in unit tests.
+- [ ] Outputs are parsed/inspected structurally rather than depending on JSON field order.
+- [ ] Missing/blank contexts are rejected before querying sensitive resources.
+- [ ] Cross-tenant access is verified in service integration tests.
+- [ ] Malformed JSON/missing required fields cause no side effects.
+- [ ] Tests respect the boundary between `ToolExecutionException` and `ToolExecutionExceptionProcessor`.
+- [ ] Callback wrappers delegate both overloads and framework metadata.
+- [ ] Side-effecting tools are also tested for idempotency, authorization, and confirmation at the proper layer.
+- [ ] Context isolation and concurrency tests exist for shared callbacks.
+- [ ] Raw tool arguments, credentials, or sensitive context values are never logged in test output.
+- [ ] Separate manager/advisor tests cover loops, `returnDirect`, confirmations, and tool-result messages.
+- [ ] Separate provider contract tests run when changing models/providers or schema behavior.
 
-**Kết luận:** kiểm thử ToolCallback và ToolContext trực tiếp là lớp kiểm thử nhanh, xác định và ít tốn chi phí nhất để chứng minh tool Java thực thi đúng hợp đồng đầu vào/đầu ra và không nhầm dữ liệu do mô hình tạo với dữ liệu tin cậy của ứng dụng. Sau khi lớp này ổn định, hãy kiểm thử thêm ToolCallingManager, ToolCallingAdvisor và provider ở đúng ranh giới của chúng; không bắt một test trực tiếp phải chứng minh những hành vi nó không chạy qua.
+**Conclusion:** testing `ToolCallback` and `ToolContext` directly is the fastest, most deterministic, and least expensive test layer to prove your Java tools enforce their input/output contracts and never confuse model-generated inputs with trusted application data. Once this layer is stable, test `ToolCallingManager`, `ToolCallingAdvisor`, and providers at their respective boundaries; never ask a direct test to prove behavior it does not execute.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 — Tool Calling, ToolCallback, JSON Schema và ToolContext](https://docs.spring.io/spring-ai/reference/api/tools.html)
-- [Spring AI 2.1.0 — ChatModel Tool Calling và vòng lặp do ứng dụng điều phối](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html)
+- [Spring AI 2.1.0 — Tool Calling, ToolCallback, JSON Schema, and ToolContext](https://docs.spring.io/spring-ai/reference/api/tools.html)
+- [Spring AI 2.1.0 — ChatModel Tool Calling and application-managed loops](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html)
 - [Spring AI 2.1.x API — ToolCallback](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/ToolCallback.html)
 - [Spring AI 2.1.x API — MethodToolCallback](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/method/MethodToolCallback.html)
 - [Spring AI 2.1.x API — ToolContext](https://docs.spring.io/spring-ai/docs/2.1.0-M1/api/org/springframework/ai/chat/model/ToolContext.html)
-- [Spring AI 2.1.x API — ToolExecutionException và result conversion](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/execution/package-summary.html)
+- [Spring AI 2.1.x API — ToolExecutionException and result conversion](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/execution/package-summary.html)

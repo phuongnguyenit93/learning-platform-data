@@ -1,97 +1,97 @@
-# Kiểm tra tính tương thích khi ứng dụng cũ và mới cùng hoạt động
+# Checking Compatibility While Old and New Applications Run Concurrently
 
-Bài học này thuộc chương **Migration dữ liệu** của module **SPRING_DATA_NEO4J**. Khi triển khai phiên bản mới theo kiểu rolling deployment, blue-green hoặc canary, các instance ứng dụng cũ và mới có thể cùng kết nối vào một Neo4j database trong một khoảng thời gian. Cả hai phiên bản có thể đọc và ghi cùng graph, dù chúng hiểu cấu trúc node, property và relationship theo những cách khác nhau.
+This lesson belongs to the **Data Migration** chapter of the **SPRING_DATA_NEO4J** module. When deploying a new version using rolling, blue-green, or canary deployments, old and new application instances may connect to the same Neo4j database concurrently for a period of time. Both versions may read and write to the same graph even though they interpret node structures, properties, and relationships differently.
 
-Vì vậy, migration dữ liệu cần giữ cho graph tương thích với mọi phiên bản ứng dụng còn đang hoạt động. Một thay đổi có vẻ đơn giản như đổi tên property, relationship type hoặc label có thể làm phiên bản cũ không đọc được dữ liệu mới, hoặc khiến phiên bản mới bỏ sót dữ liệu do phiên bản cũ vừa ghi.
+Therefore, data migrations must keep the graph compatible with all still-running application versions. A seemingly simple change such as renaming a property, relationship type, or label can break the old version's ability to read new data, or cause the new version to miss data recently written by the old version.
 
-Chiến lược phù hợp là **mở rộng cấu trúc trước, chuyển dữ liệu trong khi vẫn tương thích, rồi mới loại bỏ cấu trúc cũ**. Mẫu này thường được gọi là expand–migrate–contract hoặc parallel change. Nó chia một thay đổi phá vỡ tương thích thành nhiều bước nhỏ có thể triển khai và kiểm chứng độc lập.
+The right strategy is **expand the structure first, migrate data while staying compatible, and only then remove the old structure**. This pattern is commonly called expand–migrate–contract or parallel change. It breaks a breaking change into multiple small steps that can be deployed and verified independently.
 
-## 1. Vì sao ứng dụng cũ và mới cần tương thích?
+## 1. Why Must Old and New Applications Be Compatible?
 
-Giả sử ứng dụng v1 lưu tên người dùng trong property `fullName`:
+Suppose application v1 stores a user's name in the `fullName` property:
 
 ```cypher
 (:Person {id: 'p-42', fullName: 'Nguyen An'})
 ```
 
-Phiên bản v2 muốn đổi property thành `displayName`:
+Version v2 wants to rename the property to `displayName`:
 
 ```cypher
 (:Person {id: 'p-42', displayName: 'Nguyen An'})
 ```
 
-Nếu xóa `fullName` ngay khi triển khai v2, các instance v1 vẫn đang chạy sẽ không đọc được tên. Nếu chỉ ghi `displayName`, v1 có thể tạo hoặc cập nhật `fullName` mà v2 không nhìn thấy. Nếu backfill xong trước khi các instance v1 dừng, một lần ghi từ v1 có thể làm hai property lệch nhau.
+If `fullName` is deleted as soon as v2 deploys, still-running v1 instances cannot read the name. If only `displayName` is written, v1 may create or update `fullName` in ways v2 cannot see. If backfilling finishes before v1 instances stop, a write from v1 can cause the two properties to diverge.
 
-Trong thời gian rollout, graph có thể được truy cập bởi:
+During the rollout, the graph may be accessed by:
 
-- Instance v1 chỉ biết `fullName`.
-- Instance v2 biết cả `fullName` và `displayName`.
-- Job migration đang đọc và cập nhật các node cũ.
-- Consumer hoặc batch job khác vẫn dùng query Cypher cũ.
+- v1 instances that only know `fullName`.
+- v2 instances that know both `fullName` and `displayName`.
+- Migration jobs reading and updating legacy nodes.
+- Other consumers or batch jobs still using legacy Cypher queries.
 
-Không chỉ web application mới cần tính tương thích. Scheduled job, worker, script import, report, integration service và truy vấn vận hành cũng có thể là writer hoặc reader của graph. Trước khi contract schema cũ, phải xác định toàn bộ client còn sử dụng nó.
+Compatibility is not only for web applications. Scheduled jobs, workers, import scripts, reports, integration services, and operational queries may also be graph writers or readers. Before contracting old schema, identify every client still using it.
 
-## 2. Phân biệt migration ứng dụng với nâng cấp Neo4j DBMS
+## 2. Distinguishing Application Migrations from Neo4j DBMS Upgrades
 
-Bài học này tập trung vào **tính tương thích của graph data model khi nhiều phiên bản ứng dụng cùng hoạt động**. Đây là thay đổi ở label, property, relationship, constraint, index và cách mapping entity của ứng dụng.
+This lesson focuses on **graph data model compatibility while multiple application versions run concurrently**. These are changes to labels, properties, relationships, constraints, indexes, and how the application maps entities.
 
-Nâng cấp Neo4j DBMS là một quy trình riêng. Việc chuyển giữa các major version của Neo4j có thể yêu cầu rà soát cấu hình, application code và plugin. Hướng dẫn chính thức của Neo4j khuyến nghị thử nghiệm quá trình upgrade/migration và khả năng tương thích trong môi trường test trước khi thay đổi production. Không nên coi một migration property trong graph là thay thế cho quy trình nâng cấp server.
+Upgrading the Neo4j DBMS is a separate process. Moving between Neo4j major versions may require reviewing configuration, application code, and plugins. Official Neo4j guidance recommends testing upgrade/migration procedures and compatibility in a test environment before changing production. Do not treat a property migration in the graph as a substitute for a server upgrade procedure.
 
-## 3. Những chiều tương thích cần đánh giá
+## 3. Compatibility Dimensions to Evaluate
 
-Một thay đổi có thể tương thích ở một chiều nhưng phá vỡ chiều khác. Trước khi viết migration, đánh giá ít nhất các khía cạnh sau:
+A change may be compatible in one dimension while breaking another. Before writing a migration, evaluate at least these dimensions:
 
-| Chiều tương thích | Câu hỏi cần trả lời |
+| Compatibility Dimension | Question to Answer |
 |---|---|
-| Reader compatibility | Ứng dụng cũ có đọc được graph sau khi mở rộng không? Ứng dụng mới có đọc được node chưa migration không? |
-| Writer compatibility | Phiên bản cũ ghi dữ liệu có làm phiên bản mới bỏ sót hoặc đọc sai không? |
-| Mapping compatibility | Entity SDN cũ và mới có thể lưu cùng graph mà không xóa hoặc ghi đè dữ liệu ngoài ý muốn không? |
-| Query compatibility | Derived query, `@Query`, Cypher-DSL, report và batch job có còn chạy không? |
-| Constraint/index compatibility | Dữ liệu hiện có có đáp ứng điều kiện trước khi thêm constraint mới không? Index đã sẵn sàng phục vụ query chưa? |
-| API compatibility | DTO, JSON field và message gửi sang hệ thống khác có còn được client cũ hiểu không? |
-| Rollback compatibility | Có thể quay lại phiên bản trước trong thời gian rollback mà không mất dữ liệu mới không? |
+| Reader compatibility | Can the old application still read the graph after expansion? Can the new application read unmigrated nodes? |
+| Writer compatibility | Do writes from the old version cause the new version to miss or misread data? |
+| Mapping compatibility | Can old and new SDN entities save to the same graph without unintentionally deleting or overwriting data? |
+| Query compatibility | Do derived queries, `@Query`, Cypher-DSL, reports, and batch jobs still run? |
+| Constraint/index compatibility | Does existing data satisfy requirements before adding a new constraint? Are indexes ready to serve queries? |
+| API compatibility | Can old clients still understand DTOs, JSON fields, and messages sent to external systems? |
+| Rollback compatibility | Can you revert to the previous version during the rollback window without losing new data? |
 
-Một thay đổi chỉ được xem là an toàn khi các reader và writer đang hoạt động đều có hành vi xác định với graph ở từng giai đoạn.
+A change is considered safe only when all active readers and writers behave deterministically with the graph at each phase.
 
-## 4. Mẫu expand–migrate–contract
+## 4. The Expand–Migrate–Contract Pattern
 
-Quy trình tổng quát gồm ba pha:
+The overall workflow has three phases:
 
-1. **Expand:** thêm cấu trúc mới theo cách không làm hỏng ứng dụng cũ. Property hoặc relationship cũ vẫn tồn tại; trường mới có thể chưa được điền.
-2. **Migrate:** cập nhật dữ liệu cũ theo lô, đồng thời giữ reader/writer tương thích. Kiểm tra số lượng bản ghi, dữ liệu thiếu và sai khác giữa cấu trúc cũ/mới.
-3. **Contract:** sau khi tất cả ứng dụng và job cũ đã ngừng sử dụng cấu trúc cũ, chuyển sang cấu trúc mới hoàn toàn rồi mới xóa property, label hoặc relationship cũ.
+1. **Expand:** add new structures in a way that does not break the old application. Old properties or relationships remain; new fields may not yet be populated.
+2. **Migrate:** update legacy data in batches while keeping readers/writers compatible. Verify record counts, missing data, and discrepancies between old and new structures.
+3. **Contract:** after all old applications and jobs have stopped using the old structure, switch completely to the new structure and only then delete old properties, labels, or relationships.
 
 ```text
-Graph ban đầu
+Initial graph
   fullName
       |
       v
 EXPAND
   fullName + displayName
-  v1 vẫn đọc/ghi fullName
-  v2 đọc fullName, ghi cả hai
+  v1 still reads/writes fullName
+  v2 reads fullName, writes both
       |
       v
 MIGRATE
-  backfill displayName từ fullName
-  kiểm tra dữ liệu và đối soát sai khác
+  backfill displayName from fullName
+  verify data and reconcile discrepancies
       |
       v
 SWITCH READS
-  v3 đọc displayName, fallback fullName
-  v3 vẫn ghi cả hai trong thời gian rollback
+  v3 reads displayName, falls back to fullName
+  v3 still writes both during rollback window
       |
       v
 CONTRACT
-  v4 chỉ đọc/ghi displayName
-  sau thời gian rollback mới xóa fullName
+  v4 only reads/writes displayName
+  remove fullName only after rollback window expires
 ```
 
-Pha contract là pha phá vỡ tương thích. Chỉ thực hiện khi không còn instance, worker hoặc consumer cần cấu trúc cũ và đã hết thời gian rollback cần giữ khả năng tương thích.
+The contract phase is the breaking phase. Perform it only when no instances, workers, or consumers still require the old structure and the rollback window requiring compatibility has elapsed.
 
-## 5. Ví dụ đổi tên property trong Spring Data Neo4j
+## 5. Example: Renaming a Property in Spring Data Neo4j
 
-Giả sử entity v1 ánh xạ property `fullName`:
+Suppose the v1 entity maps the `fullName` property:
 
 ```java
 package com.example.graph.domain;
@@ -111,7 +111,7 @@ public class Person {
 }
 ```
 
-Phiên bản mới muốn dùng `displayName`. Không nên đổi mapping và xóa field cũ ngay trong một lần release. Thay vào đó, bản phát hành tương thích đầu tiên ánh xạ cả hai property:
+The new version wants to use `displayName`. Do not change the mapping and delete the old field in a single release. Instead, the first compatibility release maps both properties:
 
 ```java
 package com.example.graph.domain;
@@ -152,29 +152,29 @@ public class Person {
 }
 ```
 
-Trong release tương thích này, `fullName` vẫn là nguồn đọc chính thức. Mọi thao tác đổi tên phải ghi cả hai property trong cùng một lần lưu. Điều đó giữ cho v1 tiếp tục đọc được `fullName`, đồng thời bảo đảm các ghi mới từ v2 tạo ra `displayName`.
+In this compatibility release, `fullName` remains the canonical read source. Every rename operation must write both properties in the same save. That lets v1 continue reading `fullName`, while ensuring new writes from v2 also populate `displayName`.
 
-Không chỉ sửa entity. Hãy rà soát tất cả writer như service, import job, custom repository fragment và câu Cypher trực tiếp để bảo đảm chúng tuân thủ quy tắc dual-write trong giai đoạn này.
+Do not update only the entity. Audit all writers such as services, import jobs, custom repository fragments, and direct Cypher queries to ensure they adhere to the dual-write rule during this phase.
 
-## 6. Thứ tự rollout cho property rename
+## 6. Rollout Sequence for a Property Rename
 
-Một trình tự an toàn cho ví dụ `fullName` sang `displayName`:
+A safe sequence for the `fullName` to `displayName` example:
 
-| Giai đoạn | Phiên bản đang chạy | Reader | Writer |
+| Phase | Running Versions | Reader | Writer |
 |---|---|---|---|
-| Ban đầu | v1 | v1 đọc `fullName` | v1 ghi `fullName` |
-| Compatibility release | v1 + v2 | v1 đọc `fullName`; v2 vẫn đọc `fullName` | v1 ghi `fullName`; v2 ghi cả `fullName` và `displayName` |
-| Backfill | v2 | v2 đọc `fullName` | v2 ghi cả hai; migration đồng bộ `displayName` từ `fullName` |
-| Read switch | v2 + v3 | v2 đọc `fullName`; v3 đọc `displayName`, fallback `fullName` | Cả hai tiếp tục ghi cả hai |
-| New-only release | v4 | v4 đọc `displayName` | v4 ghi `displayName`; chỉ thực hiện sau khi v1/v2 và rollback về các phiên bản chỉ đọc `fullName` đã hết hạn |
+| Initial | v1 | v1 reads `fullName` | v1 writes `fullName` |
+| Compatibility release | v1 + v2 | v1 reads `fullName`; v2 still reads `fullName` | v1 writes `fullName`; v2 writes both `fullName` and `displayName` |
+| Backfill | v2 | v2 reads `fullName` | v2 writes both; migration syncs `displayName` from `fullName` |
+| Read switch | v2 + v3 | v2 reads `fullName`; v3 reads `displayName`, falls back to `fullName` | Both continue writing both |
+| New-only release | v4 | v4 reads `displayName` | v4 writes `displayName`; perform only after v1/v2 and rollbacks to `fullName`-only versions have expired |
 
-Lý do v2 vẫn đọc `fullName` trong lúc v1 còn chạy: v1 có thể cập nhật `fullName` sau khi v2 đã ghi `displayName`. Nếu v2 ưu tiên `displayName` quá sớm, giá trị mới có thể cũ hơn `fullName`. Giữ `fullName` làm nguồn đọc chính trong giai đoạn mixed-writer giúp tránh đọc một bản sao chưa được đồng bộ.
+Why v2 still reads `fullName` while v1 is running: v1 could update `fullName` after v2 wrote `displayName`. If v2 prioritized `displayName` too early, the new value could be staler than `fullName`. Keeping `fullName` as the canonical read source during the mixed-writer phase prevents reading an unsynchronized copy.
 
-Chỉ chạy backfill cuối cùng sau khi tất cả v1 instance, worker và job cũ đã được dừng hoặc nâng cấp. Sau đó v3 có thể chuyển nguồn đọc sang `displayName` và vẫn fallback về `fullName` để xử lý các node chưa hoàn chỉnh. v3 vẫn dual-write nên rollback từ v3 về v2 còn đọc được `fullName`; trước khi v4 ngừng ghi property cũ, phải kết thúc rollback window của v1/v2. v3 có thể tiếp tục là phiên bản rollback được hỗ trợ vì nó đọc `displayName` làm nguồn chính.
+Run the final backfill only after all v1 instances, workers, and legacy jobs have stopped or upgraded. Then v3 can switch its read source to `displayName` while falling back to `fullName` to handle incomplete nodes. v3 still dual-writes so rolling back from v3 to v2 can still read `fullName`; before v4 stops writing the old property, the rollback window for v1/v2 must end. v3 can remain a supported rollback target because it reads `displayName` as its primary source.
 
-## 7. Dual-write phải có tính nguyên tử và nhất quán
+## 7. Dual-Writes Must Be Atomic and Consistent
 
-Trong compatibility release, hai property nên được cập nhật trong cùng một lần ghi entity hoặc cùng một transaction. Giả sử service đã inject `PersonRepository` và đang xử lý entity `Person`:
+In the compatibility release, both properties should be updated in the same entity save or the same transaction. Suppose a service injects `PersonRepository` and updates a `Person` entity:
 
 ```java
 import com.example.graph.domain.Person;
@@ -186,9 +186,9 @@ public void changeDisplayName(Person person, String newName) {
 }
 ```
 
-Nếu ghi hai property bằng hai request độc lập, một request có thể thành công còn request kia thất bại. Khi đó graph rơi vào trạng thái lệch mà reader không thể dự đoán. Dùng một lần `save` hoặc một transaction bao trùm cả hai thay đổi.
+If two properties are written in two independent requests, one request can succeed while the other fails. The graph then falls into a diverged state that readers cannot predict. Use a single `save` or one transaction encompassing both changes.
 
-Với custom Cypher, có thể đặt cả hai property trong cùng câu lệnh:
+With custom Cypher, set both properties in the same statement:
 
 ```cypher
 MATCH (p:Person {id: $id})
@@ -197,15 +197,15 @@ SET p.fullName = $displayName,
 RETURN p
 ```
 
-Giữ parameter binding cho giá trị đầu vào. Không ghép chuỗi từ dữ liệu người dùng vào Cypher.
+Keep parameter binding for input values. Never concatenate user-supplied data directly into Cypher strings.
 
-Nếu nhiều writer cùng cập nhật một entity, cần xác định nguồn dữ liệu có thẩm quyền và quy tắc xử lý xung đột. Dual-write không tự giải quyết lost update; nó chỉ bảo đảm một writer ghi cả hai trường theo cùng một giá trị trong cùng thao tác.
+If multiple writers update the same entity concurrently, define the authoritative data source and conflict-resolution rules. Dual-writing does not automatically solve lost updates; it only ensures one writer writes both fields with the same value in the same operation.
 
-## 8. Backfill idempotent theo batch
+## 8. Idempotent Batched Backfills
 
-Backfill là công việc chuyển dữ liệu đã tồn tại sang cấu trúc mới. Một migration tốt có thể chạy lại mà không tạo dữ liệu trùng hoặc ghi đè giá trị mới đã hợp lệ.
+Backfilling moves existing data to the new structure. A good migration can be re-run without creating duplicates or overwriting valid new values.
 
-Sau khi mọi writer v1 đã ngừng hoạt động, có thể chạy từng batch để đồng bộ property:
+Once all v1 writers have stopped, you can run batches to synchronize the property:
 
 ```cypher
 MATCH (p:Person)
@@ -218,25 +218,25 @@ SET p.displayName = p.fullName
 RETURN count(p) AS migrated
 ```
 
-Migration runner lặp câu lệnh với `batchSize` phù hợp cho tới khi `migrated` bằng 0. Mỗi batch là một đơn vị commit riêng. Cách lọc theo điều kiện sai khác giúp chạy lại an toàn: node đã được đồng bộ không còn nằm trong tập dữ liệu cần sửa.
+The migration runner loops the statement with an appropriate `batchSize` until `migrated` equals 0. Each batch is a separate commit unit. Filtering by discrepancy makes re-runs safe: already-synchronized nodes no longer fall into the set needing updates.
 
-Nếu dùng `Neo4jClient` để thực thi batch, bind `batchSize` bằng parameter và đọc giá trị `migrated` từ kết quả. Không chạy một transaction khổng lồ cho hàng triệu node nếu có thể chia thành batch nhỏ, vì transaction quá lớn làm tăng bộ nhớ, thời gian lock và rủi ro rollback dài.
+If using `Neo4jClient` to execute batches, bind `batchSize` as a parameter and read `migrated` from the result. Do not run one giant transaction over millions of nodes when you can split it into small batches, because oversized transactions increase memory usage, lock duration, and long rollback risk.
 
-Với graph lớn, nên dùng cursor theo một ID ổn định hoặc checkpoint có lưu tiến độ. Migration runner cần có cơ chế tránh hai instance cùng chạy một job nếu thao tác không được thiết kế để chạy song song. Nếu job bị dừng giữa chừng, nó phải tiếp tục từ checkpoint hoặc chạy lại mà không gây hỏng dữ liệu.
+For large graphs, use a cursor over a stable ID or a checkpoint tracking progress. The migration runner needs a mechanism to prevent two instances from running the same job concurrently if the operation is not designed for concurrent execution. If a job stops midway, it must resume from the checkpoint or re-run without corrupting data.
 
-## 9. Backfill trong khi vẫn có writer cũ
+## 9. Backfilling While Old Writers Still Run
 
-Không phải lúc nào cũng có thể dừng toàn bộ writer cũ trước khi bắt đầu chuyển dữ liệu. Khi đó, cần tách backfill ban đầu và lần đối soát cuối:
+It is not always possible to stop all old writers before starting data migration. In that case, separate an initial backfill from a final reconciliation pass:
 
-- Trong giai đoạn v1 và v2 cùng chạy, v2 vẫn đọc `fullName`; v2 ghi cả hai property. Backfill có thể chuẩn bị các node cũ, nhưng giá trị `displayName` chưa được coi là nguồn chính thức.
-- Sau khi v1 đã rời khỏi hệ thống, chạy lại một lượt đối soát toàn bộ để đồng bộ các cập nhật cuối cùng mà v1 đã ghi vào `fullName`.
-- Chỉ chuyển reader sang `displayName` khi lượt đối soát cuối không còn dữ liệu sai khác.
+- While v1 and v2 run concurrently, v2 still reads `fullName`; v2 writes both properties. Backfilling can prepare legacy nodes, though `displayName` is not yet treated as authoritative.
+- After v1 leaves the system, run a final full reconciliation pass to synchronize the last updates v1 wrote to `fullName`.
+- Switch readers to `displayName` only when the final reconciliation pass shows zero discrepancies.
 
-Nếu có writer ngoài ứng dụng không thể nâng cấp ngay, phải giữ quy tắc tương thích cho writer đó hoặc thay đổi luồng ingest trước khi chuyển reader. Một backfill hoàn tất tại một thời điểm không bảo đảm dữ liệu tiếp tục đúng nếu còn writer chỉ cập nhật property cũ.
+If an external writer outside the application cannot be upgraded immediately, keep compatibility rules for that writer or adjust the ingestion pipeline before switching readers. A backfill completed at a point in time does not guarantee data stays valid if a writer remains that updates only the old property.
 
-## 10. Đọc tương thích trong giai đoạn chuyển đổi
+## 10. Compatible Reads During the Transition
 
-Sau khi backfill và dừng v1, phiên bản v3 có thể ưu tiên property mới và fallback về property cũ:
+After backfilling and stopping v1, v3 can prefer the new property and fall back to the old one:
 
 ```java
 import com.example.graph.domain.Person;
@@ -249,15 +249,15 @@ public String getEffectiveDisplayName(Person person) {
 }
 ```
 
-Fallback hữu ích cho dữ liệu chưa được migration hoặc record được tạo bởi một luồng ingest chưa cập nhật. Tuy nhiên, fallback không nên trở thành giải pháp vĩnh viễn để che giấu migration thiếu hoàn chỉnh. Theo dõi số lượng record còn phải fallback và đặt điều kiện rõ ràng trước khi loại bỏ property cũ.
+Fallback is useful for unmigrated data or records created by an un-upgraded ingestion stream. However, fallback should not become a permanent crutch hiding an incomplete migration. Track how many records still trigger fallback and define clear exit criteria before removing the old property.
 
-Nếu một property mới có thể mang giá trị rỗng hợp lệ, phân biệt rõ `null`, chuỗi rỗng và giá trị không hợp lệ theo quy tắc nghiệp vụ. Không dùng toán tử fallback tùy tiện khiến dữ liệu hợp lệ bị thay bằng giá trị legacy.
+If a new property can validly hold an empty value, clearly distinguish `null`, empty strings, and invalid values per business rules. Do not use a careless fallback operator that replaces valid new data with legacy values.
 
-## 11. Thay đổi label của node
+## 11. Changing Node Labels
 
-Label cũng là một phần của graph schema. Giả sử v1 truy vấn `:Customer` còn v2 muốn dùng `:Client`. Nếu đổi label ngay lập tức, query của v1 sẽ không còn tìm thấy node.
+Labels are also part of the graph schema. Suppose v1 queries `:Customer` while v2 wants to use `:Client`. If you swap the label immediately, v1 queries will stop finding nodes.
 
-Một cách chuyển đổi tương thích là giữ cả hai label trong thời gian chuyển tiếp:
+A compatible transition keeps both labels during the transition period:
 
 ```cypher
 MATCH (c:Customer)
@@ -265,20 +265,20 @@ SET c:Client
 RETURN count(c) AS updated
 ```
 
-Trong giai đoạn này:
+During this phase:
 
-- v1 tiếp tục match `:Customer`.
-- v2 có thể match `:Client`.
-- Writer mới cần gắn cả hai label cho node mới trong thời gian v1 còn hoạt động.
-- Sau khi mọi reader/writer cũ đã dừng và dữ liệu được kiểm tra, contract mới có thể loại bỏ label `Customer`.
+- v1 continues matching `:Customer`.
+- v2 can match `:Client`.
+- New writers must attach both labels to new nodes while v1 remains active.
+- Once all old readers/writers have stopped and data is verified, a contract migration can remove the `Customer` label.
 
-Với Spring Data Neo4j, mapping `@Node` quyết định label mà repository sử dụng. Nếu entity mới chỉ khai báo label mới, cần xác nhận mọi node đã được gắn label đó trước khi chuyển toàn bộ query. Các custom Cypher, relationship traversal, index và constraint gắn với label cũ cũng cần được rà soát.
+With Spring Data Neo4j, the `@Node` mapping determines the label the repository uses. If the new entity declares only the new label, confirm every node already carries that label before switching all queries. Custom Cypher, relationship traversals, indexes, and constraints attached to the old label must also be audited.
 
-## 12. Thay đổi relationship type hoặc cấu trúc quan hệ
+## 12. Changing Relationship Types or Edge Structure
 
-Đổi relationship type, ví dụ `MEMBER_OF` thành `PARTICIPATES_IN`, cũng có thể làm reader cũ mất cạnh. Trong giai đoạn chuyển tiếp, giữ relationship cũ và tạo relationship mới với một khóa migration ổn định để tránh nhân đôi khi chạy lại.
+Renaming a relationship type, such as `MEMBER_OF` to `PARTICIPATES_IN`, can also cause old readers to lose edges. During the transition, retain the old relationship and create the new relationship using a stable migration key to avoid duplication on re-runs.
 
-Ví dụ giả định mỗi relationship cũ có property `migrationKey` duy nhất và không null:
+Example assuming each old relationship has a unique, non-null `migrationKey` property:
 
 ```cypher
 MATCH (p:Person)-[old:MEMBER_OF]->(g:Group)
@@ -288,32 +288,32 @@ SET current += properties(old)
 RETURN count(current) AS processed
 ```
 
-`MERGE` với endpoint và khóa ổn định giúp migration có thể chạy lại mà không tạo thêm relationship tương ứng. Nếu relationship cũ chưa có khóa ổn định, phải xác định danh tính cạnh theo nghiệp vụ trước khi migration; không mặc định rằng một cặp node chỉ có một relationship giữa chúng.
+`MERGE` with endpoints and a stable key allows the migration to be re-run without creating duplicate relationships. If old relationships lack a stable key, establish edge identity according to business rules before migrating; do not assume a pair of nodes has at most one relationship between them.
 
-Reader v2 có thể đọc cả hai relationship type trong query Cypher:
+v2 readers can match both relationship types in Cypher queries:
 
 ```cypher
 MATCH (p:Person)-[r:MEMBER_OF|PARTICIPATES_IN]->(g:Group)
 RETURN DISTINCT p, g
 ```
 
-Nếu SDN entity đang dùng `@Relationship(type = "MEMBER_OF")`, annotation đó chỉ mô tả mapping theo type đã khai báo. Muốn đọc cả hai type trong giai đoạn chuyển tiếp, dùng custom Cypher hoặc thiết kế mapping tạm thời rõ ràng. Tránh để cùng một cạnh được ánh xạ hai lần vào collection mà không có quy tắc deduplicate.
+If the SDN entity currently uses `@Relationship(type = "MEMBER_OF")`, that annotation maps only the declared type. To read both types during the transition, use custom Cypher or design an explicit temporary mapping. Avoid mapping the same logical edge twice into a collection without a deduplication rule.
 
-Chỉ xóa relationship cũ sau khi mọi query, service, job và phiên bản ứng dụng đã chuyển sang type mới. Kiểm tra cả relationship properties, direction và cardinality; migration đúng type nhưng mất property hoặc đảo chiều cạnh vẫn là migration sai.
+Delete old relationships only after all queries, services, jobs, and application versions have switched to the new type. Check relationship properties, direction, and cardinality as well; migrating the type correctly while losing properties or reversing edge direction is still a broken migration.
 
-## 13. Thêm property bắt buộc và constraint mới
+## 13. Adding Mandatory Properties and New Constraints
 
-Một thay đổi additive như thêm property `tenantId` có thể vẫn phá vỡ ứng dụng nếu code mới giả định property luôn tồn tại trong khi graph cũ chưa được backfill.
+An additive change like adding a `tenantId` property can still break the application if new code assumes the property always exists while legacy nodes have not been backfilled yet.
 
-Trình tự nên là:
+The sequence should be:
 
-1. Thêm property vào mapping mới dưới dạng nullable hoặc có fallback.
-2. Triển khai writer mới để mọi node tạo mới có `tenantId`.
-3. Backfill `tenantId` cho node cũ bằng quy tắc nghiệp vụ xác định.
-4. Kiểm tra không còn node thiếu hoặc có giá trị sai.
-5. Thêm constraint hoặc chuyển code sang yêu cầu giá trị mới.
+1. Add the property to the new mapping as nullable or with a fallback.
+2. Deploy new writers so all newly created nodes include `tenantId`.
+3. Backfill `tenantId` on existing nodes using deterministic business rules.
+4. Verify no nodes remain missing or invalid.
+5. Add constraints or switch code to require the new value.
 
-Ví dụ kiểm tra dữ liệu thiếu:
+Example checking for missing data:
 
 ```cypher
 MATCH (p:Person)
@@ -321,7 +321,7 @@ WHERE p.tenantId IS NULL
 RETURN count(p) AS missingTenantId
 ```
 
-Nếu `externalId` cần duy nhất trong phạm vi label `Person`, chỉ tạo uniqueness constraint sau khi đã kiểm tra và xử lý dữ liệu trùng. `tenantId` trong ví dụ vẫn là property bắt buộc, nhưng không nhất thiết duy nhất:
+If `externalId` must be unique within the `Person` label, create the uniqueness constraint only after inspecting and cleaning duplicate data. In this example, `tenantId` is mandatory, though not necessarily unique:
 
 ```cypher
 CREATE CONSTRAINT person_external_id_unique IF NOT EXISTS
@@ -329,11 +329,11 @@ FOR (p:Person)
 REQUIRE p.externalId IS UNIQUE
 ```
 
-`IF NOT EXISTS` giúp tránh lỗi khi constraint tương ứng đã tồn tại, nhưng không làm dữ liệu vi phạm trở nên hợp lệ. Neo4j có thể từ chối tạo constraint nếu graph hiện tại chứa giá trị trùng hoặc vi phạm điều kiện của constraint. Vì vậy, hãy chạy truy vấn kiểm tra trước và theo dõi kết quả tạo constraint.
+`IF NOT EXISTS` avoids errors when a matching constraint already exists, but it does not make violating data valid. Neo4j can reject constraint creation if the current graph contains duplicates or values violating the constraint. Therefore, run verification queries beforehand and observe the constraint creation outcome.
 
-## 14. Index mới phải sẵn sàng trước khi chuyển query
+## 14. New Indexes Must Be Ready Before Switching Queries
 
-Nếu v2 chuyển truy vấn sang property mới, hãy tạo index tương ứng trong pha expand trước khi bật query mới ở production:
+If v2 shifts queries to a new property, create the corresponding index during the expand phase before enabling the new query in production:
 
 ```cypher
 CREATE INDEX person_display_name IF NOT EXISTS
@@ -341,33 +341,33 @@ FOR (p:Person)
 ON (p.displayName)
 ```
 
-Index có thể cần thời gian để population. Trong khi index còn ở trạng thái `POPULATING`, query chưa thể sử dụng index đó. Kiểm tra trạng thái:
+Indexes may need time for population. While an index is still in the `POPULATING` state, queries cannot use it yet. Check status:
 
 ```cypher
 SHOW INDEXES
 ```
 
-Chỉ chuyển traffic sang truy vấn phụ thuộc index sau khi index ở trạng thái `ONLINE`. Nếu tạo uniqueness constraint, Neo4j cũng tạo index backing tương ứng; không cần tạo thêm một range index trùng schema. Kiểm tra `SHOW CONSTRAINTS` và `SHOW INDEXES` để xác nhận trạng thái thực tế.
+Shift traffic to index-dependent queries only after the index enters the `ONLINE` state. When creating a uniqueness constraint, Neo4j also creates a backing index; there is no need to create another duplicate range index on the same schema. Inspect `SHOW CONSTRAINTS` and `SHOW INDEXES` to confirm the actual state.
 
-## 15. Migration phải có thể chạy lại và có thể quan sát
+## 15. Migrations Must Be Re-Runnable and Observable
 
-Migration job thường chạy lâu hơn một request thông thường. Thiết kế nó như một công việc vận hành có trạng thái rõ ràng:
+Migration jobs typically run longer than ordinary requests. Design them as operational jobs with clear state:
 
-- **Idempotent:** chạy lại không tạo relationship trùng, không ghi đè dữ liệu đã đúng và không làm mất cập nhật mới.
-- **Batch:** chia thành lô nhỏ, mỗi lô có ranh giới commit và giới hạn thời gian hợp lý.
-- **Checkpoint:** lưu tiến độ hoặc dùng điều kiện lọc để xác định record chưa được xử lý.
-- **Single owner hoặc coordination:** tránh nhiều runner cùng thực hiện một job nếu không có chiến lược concurrency.
-- **Metrics:** ghi số record đã xử lý, còn thiếu, sai khác, lỗi và thời gian mỗi batch.
-- **Retry có giới hạn:** retry lỗi tạm thời, nhưng không retry vô hạn lỗi dữ liệu hoặc lỗi constraint.
-- **Dry run:** cho phép đếm và xem trước phạm vi thay đổi trước khi ghi production.
+- **Idempotent:** re-runs do not create duplicate relationships, overwrite valid data, or lose newer updates.
+- **Batched:** split into small chunks, each with a commit boundary and reasonable timeout.
+- **Checkpointed:** persist progress or use filter predicates to identify unprocessed records.
+- **Single owner or coordinated:** avoid multiple runners executing the same job simultaneously without a concurrency strategy.
+- **Metrics:** log processed, missing, mismatched, and failed record counts along with per-batch durations.
+- **Bounded retries:** retry transient errors, but never infinitely retry data or constraint errors.
+- **Dry run:** allow counting and previewing change scope before writing to production.
 
-Không nên để mọi instance ứng dụng tự chạy cùng migration nặng khi khởi động. Một deployment job hoặc migration runner được điều phối riêng giúp kiểm soát thứ tự, quyền ghi, concurrency và audit log tốt hơn.
+Do not let every application instance run the same heavy migration automatically on startup. A separate deployment job or coordinated migration runner gives better control over ordering, write privileges, concurrency, and audit logs.
 
-## 16. Theo dõi mức độ tương thích trong lúc rollout
+## 16. Monitoring Compatibility During Rollout
 
-Không chuyển sang pha tiếp theo chỉ dựa vào việc deployment báo thành công. Cần theo dõi cả trạng thái ứng dụng lẫn trạng thái dữ liệu.
+Do not advance to the next phase solely because a deployment succeeded. Monitor both application state and data state.
 
-Với property rename, có thể đo số node còn thiếu hoặc lệch:
+For a property rename, you can measure remaining missing or diverged nodes:
 
 ```cypher
 MATCH (p:Person)
@@ -376,117 +376,117 @@ WHERE p.fullName IS NOT NULL
 RETURN count(p) AS pendingMigration
 ```
 
-Đo riêng các trường hợp không có giá trị cũ nhưng đã có giá trị mới, hoặc các node được tạo mới sau khi rollout. Nếu nghiệp vụ cho phép `fullName` null, không tự suy ra giá trị mới; cần quy tắc chuyển đổi rõ ràng.
+Separately measure cases that lack the old value while having the new value, or nodes created after rollout. If the domain permits `fullName` to be null, do not invent a new value automatically; define explicit transformation rules.
 
-Các tín hiệu vận hành cần quan sát:
+Operational signals to monitor:
 
-- Số instance theo phiên bản và số request còn đến từ v1.
-- Số worker, cron job và consumer vẫn dùng property/relationship cũ.
-- Tỷ lệ đọc phải fallback từ property mới sang property cũ.
-- Số node còn thiếu property mới hoặc có giá trị khác nhau.
-- Lỗi mapping, lỗi constraint và lỗi query sau khi chuyển reader.
-- Thời gian query, index state và query plan sau khi đổi property hoặc label.
+- Instance counts by version and requests still arriving from v1.
+- Workers, cron jobs, and consumers still using old properties/relationships.
+- Rate of reads falling back from the new property to the old property.
+- Count of nodes missing the new property or holding differing values.
+- Mapping errors, constraint errors, and query errors after switching readers.
+- Query latency, index states, and query plans after changing properties or labels.
 
-Chỉ chuyển reader khi dữ liệu đã được đối soát và mọi writer cũ đã dừng. Chỉ contract khi không còn reader cũ và rollback window đã kết thúc.
+Switch readers only when data is reconciled and all old writers have stopped. Contract only when no old readers remain and the rollback window has ended.
 
-## 17. Kiểm thử ma trận phiên bản cũ/mới
+## 17. Testing the Old/New Version Matrix
 
-Trước khi rollout, tạo test matrix mô phỏng những tổ hợp có thể xảy ra trong production:
+Before rolling out, build a test matrix simulating combinations that can occur in production:
 
-| Reader | Writer | Graph state | Kết quả cần xác nhận |
+| Reader | Writer | Graph State | Expected Result to Verify |
 |---|---|---|---|
-| v1 | v1 | Chỉ có property cũ | Hành vi hiện tại vẫn đúng |
-| v1 | v2 | Có cả property cũ và mới | v1 vẫn đọc được dữ liệu do v2 ghi |
-| v2 | v1 | v1 chỉ cập nhật property cũ | v2 vẫn đọc giá trị mới nhất theo nguồn canonical cũ |
-| v2 | v2 | Dual-write | Hai property được cập nhật cùng giá trị |
-| v3 | v2 | Đã backfill | v3 đọc property mới; v2 vẫn đọc property cũ |
-| v3 | v3 | Dual-write | Có thể rollback về v2 trong thời gian cho phép |
-| v4 | v4 | Chỉ dùng property mới | Không còn phụ thuộc property cũ sau contract |
+| v1 | v1 | Only old property | Existing behavior remains correct |
+| v1 | v2 | Both old and new properties | v1 can still read data written by v2 |
+| v2 | v1 | v1 only updates old property | v2 still reads the latest value from the canonical old source |
+| v2 | v2 | Dual-write | Both properties updated with the same value |
+| v3 | v2 | Backfilled | v3 reads new property; v2 still reads old property |
+| v3 | v3 | Dual-write | Can roll back to v2 within the allowed window |
+| v4 | v4 | Only new property | No dependency on old property after contract |
 
-Các integration test nên lưu dữ liệu bằng entity v1, đọc bằng entity v2; sau đó lưu bằng entity v2 và xác nhận v1 vẫn đọc được property cũ. Kiểm tra cả custom Cypher, derived query và relationship mapping, vì chúng có thể không đi qua cùng một đường code.
+Integration tests should persist data with the v1 entity and read it with the v2 entity; then persist with the v2 entity and confirm v1 can still read the old property. Test custom Cypher, derived queries, and relationship mappings too, as they may not follow the same code path.
 
-Kiểm thử migration job với dữ liệu đã chuyển một phần, chạy lại nhiều lần, dừng giữa batch và chạy tiếp. Xác nhận tổng số node/relationship, property quan trọng và tính duy nhất vẫn đúng. Một test chỉ chạy migration từ graph rỗng không thể phát hiện các vấn đề tương thích của dữ liệu production cũ.
+Test the migration job with partially migrated data, re-run multiple times, halt mid-batch, and resume. Verify total node/relationship counts, key properties, and uniqueness remain accurate. A test running migrations only from an empty graph cannot catch compatibility issues in legacy production data.
 
-## 18. Kế hoạch rollback
+## 18. Rollback Plan
 
-Rollback không chỉ là deploy lại binary cũ. Phiên bản cũ cần một graph state mà nó hiểu được.
+Rolling back is not just redeploying the old binary. The old version needs a graph state it understands.
 
-Trong thời gian rollback:
+During the rollback window:
 
-- Giữ property hoặc relationship cũ và tiếp tục dual-write nếu phiên bản cũ cần đọc chúng.
-- Không xóa label hoặc constraint mà query cũ còn phụ thuộc.
-- Không đổi semantics của field cũ trong khi vẫn tuyên bố nó tương thích.
-- Giữ migration script có thể chạy lại và có cách đối soát ngược nếu nghiệp vụ cho phép.
-- Xác định rõ thời điểm rollback không còn được hỗ trợ; sau mốc đó mới thực hiện contract.
+- Retain the old property or relationship and keep dual-writing if the old version needs to read them.
+- Do not remove labels or constraints that old queries still rely on.
+- Do not change the semantics of the old field while still claiming it is compatible.
+- Keep migration scripts re-runnable and provide a reverse reconciliation path if the domain permits.
+- Define clearly when rollback is no longer supported; perform contract only after that milestone.
 
-Nếu v4 ngừng ghi property cũ, không thể giả định rollback về v1/v2 vẫn an toàn: các phiên bản chỉ đọc `fullName` có thể thấy giá trị lỗi thời. Vì vậy, phải kết thúc rollback window của những phiên bản đó trước khi triển khai v4. v3 vẫn có thể là rollback target nếu nó đọc `displayName` trước và chỉ dùng `fullName` làm fallback. Sau khi xóa property cũ và gỡ mapping legacy, rollback về phiên bản còn phụ thuộc property đó không còn được hỗ trợ nếu không có migration ngược hoặc restore backup đã kiểm chứng.
+If v4 stops writing the old property, you cannot assume rolling back to v1/v2 is still safe: versions reading only `fullName` may see stale values. Therefore, the rollback window for those versions must close before deploying v4. v3 can remain a rollback target if it reads `displayName` first and uses `fullName` only as a fallback. After deleting the old property and removing legacy mappings, rolling back to a version dependent on that property is no longer supported without a reverse migration or a tested backup restore.
 
-## 19. Những thay đổi thường phá vỡ tương thích
+## 19. Changes That Commonly Break Compatibility
 
-| Thay đổi | Rủi ro khi old/new cùng chạy | Cách chuyển đổi an toàn |
+| Change | Risk While Old/New Coexist | Safe Transition |
 |---|---|---|
-| Đổi tên property | Code cũ không thấy field mới; code mới không thấy field cũ | Thêm property mới, dual-write, backfill, switch read, rồi xóa field cũ |
-| Đổi label | Query theo label cũ bỏ sót node | Gắn cả label cũ và mới, chuyển reader, rồi gỡ label cũ |
-| Đổi relationship type | Traversal cũ không còn thấy cạnh | Tạo type mới song song, giữ khóa cạnh ổn định, chuyển reader và writer |
-| Thêm property bắt buộc | Node cũ chưa có giá trị | Nullable/fallback, backfill, kiểm tra rồi mới enforce |
-| Thay kiểu dữ liệu | Parser hoặc mapping cũ không đọc được kiểu mới | Thêm property chuyển đổi riêng, chuẩn hóa dữ liệu và kiểm tra trước khi switch |
-| Thay hướng relationship | Traversal cũ không tìm được quan hệ | Tạo quan hệ mới đúng hướng, giữ quan hệ cũ trong giai đoạn chuyển tiếp |
-| Xóa enum hoặc đổi giá trị trạng thái | Code cũ không nhận ra giá trị mới | Mở rộng tập giá trị trước, triển khai reader tương thích rồi mới thu hẹp |
-| Xóa index/constraint cũ | Query chậm hoặc mất bảo vệ dữ liệu | Tạo và xác minh index/constraint mới trước khi gỡ cấu trúc cũ |
+| Renaming a property | Old code misses new field; new code misses old field | Add new property, dual-write, backfill, switch reads, then remove old field |
+| Renaming a label | Queries on old label miss nodes | Attach both old and new labels, switch readers, then remove old label |
+| Renaming a relationship type | Old traversals stop seeing edges | Create new type in parallel, keep a stable edge key, switch readers and writers |
+| Adding a mandatory property | Existing nodes lack a value | Nullable/fallback, backfill, verify, then enforce |
+| Changing a data type | Old parsers or mappings fail on the new type | Add a separate transition property, normalize data, and verify before switching |
+| Reversing relationship direction | Old traversals cannot find relationships | Create new edges with the right direction, keep old edges during transition |
+| Removing enum or changing status values | Old code does not recognize new values | Expand allowed values first, deploy compatible readers, then narrow |
+| Removing old indexes/constraints | Slow queries or lost data protection | Create and verify new indexes/constraints before removing old ones |
 
-## 20. Phân biệt tương thích dữ liệu và tương thích API
+## 20. Distinguishing Data Compatibility from API Compatibility
 
-Ứng dụng thường đồng thời cung cấp REST API, message event hoặc file export. Graph migration an toàn chưa chắc API an toàn.
+Applications often expose REST APIs, message events, or file exports at the same time. A safe graph migration does not automatically make the API safe.
 
-Nếu JSON v1 trả `fullName`, API v2 có thể thêm `displayName` nhưng vẫn giữ `fullName` trong thời gian client cũ còn sử dụng. Tương tự, khi phát event, producer mới không nên xóa field mà consumer cũ còn đọc. Dùng versioning hoặc schema registry nếu hệ thống message cần hợp đồng rõ ràng.
+If JSON v1 returns `fullName`, API v2 can add `displayName` while keeping `fullName` as long as old clients consume it. Similarly, when emitting events, a new producer should not drop fields old consumers still read. Use versioning or a schema registry if messaging systems need explicit contracts.
 
-Tách DTO API khỏi entity SDN giúp thay đổi graph mapping mà không buộc response contract đổi cùng lúc. Một entity có thể chứa cả property legacy và mới trong thời gian migration, trong khi DTO quyết định field nào được public cho từng API version.
+Decoupling API DTOs from SDN entities lets you change graph mappings without forcing response contracts to change simultaneously. An entity can hold both legacy and new properties during the migration, while DTOs decide which fields are exposed for each API version.
 
-## 21. Những lỗi thường gặp
+## 21. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| v1 không tìm thấy node sau deployment | Đã xóa property hoặc label cũ quá sớm | Expand trước và giữ cấu trúc cũ đến khi mọi reader cũ dừng |
-| v2 hiển thị dữ liệu cũ | v1 ghi property cũ sau khi backfill | Giữ field cũ làm nguồn canonical trong giai đoạn mixed-writer; đối soát sau khi v1 dừng |
-| Migration chạy hai lần tạo relationship trùng | Không có khóa migration ổn định hoặc không dùng thao tác idempotent | Dùng khóa nghiệp vụ và `MERGE` có định danh rõ |
-| Constraint không tạo được | Graph hiện có dữ liệu trùng hoặc vi phạm điều kiện | Kiểm tra và làm sạch dữ liệu trước khi tạo constraint |
-| Query mới vẫn chậm | Index còn `POPULATING` hoặc query chưa dùng index | Kiểm tra `SHOW INDEXES`, chờ `ONLINE` và xem query plan |
-| Rollback binary thành công nhưng dữ liệu lỗi | Contract đã xóa field cũ hoặc ngừng dual-write | Giữ cấu trúc cũ trong rollback window và định nghĩa rõ mốc contract |
-| Node mới không được backfill | Migration chỉ quét một lần trong lúc writer cũ vẫn hoạt động | Chạy lượt đối soát cuối sau khi old writer đã dừng |
-| Entity SDN lưu làm mất dữ liệu không mong muốn | Mapping hoặc relationship persistence có semantics khác kỳ vọng | Kiểm tra Cypher được sinh ra và integration test với entity cũ/mới |
-| Hai migration runner cùng sửa một tập dữ liệu | Không có coordination hoặc checkpoint | Dùng một runner được điều phối hoặc thiết kế migration an toàn khi chạy song song |
+| v1 cannot find nodes after deployment | Old property or label was deleted too early | Expand first and retain old structures until all old readers stop |
+| v2 displays stale data | v1 wrote the old property after backfill | Keep the old field canonical during mixed-writer phase; reconcile after v1 stops |
+| Running migration twice creates duplicate relationships | No stable migration key or non-idempotent operations | Use business keys and `MERGE` with explicit identity |
+| Constraint creation fails | Graph contains duplicate or violating data | Inspect and clean data before creating the constraint |
+| New queries remain slow | Index is still `POPULATING` or queries do not use the index | Check `SHOW INDEXES`, wait for `ONLINE`, and inspect query plan |
+| Binary rollback succeeds but data is broken | Contract deleted old fields or stopped dual-writes | Keep old structures during rollback window and define clear contract milestones |
+| New nodes are not backfilled | Migration scanned once while old writers were still active | Run a final reconciliation pass after old writers stop |
+| Saving SDN entity causes unintended data loss | Mapping or relationship persistence has unexpected semantics | Inspect generated Cypher and run integration tests with old/new entities |
+| Two migration runners edit the same dataset simultaneously | Lack of coordination or checkpointing | Use one coordinated runner or design migrations safe for concurrent execution |
 
-## 22. Checklist trước khi contract schema cũ
+## 22. Pre-Contract Checklist for Old Schema
 
-Chỉ loại bỏ property, label hoặc relationship cũ khi các điều kiện sau đã được xác nhận:
+Remove old properties, labels, or relationships only after confirming the following conditions:
 
-- [ ] Không còn instance ứng dụng cũ đang chạy.
-- [ ] Không còn worker, cron, import, report hoặc consumer dùng cấu trúc cũ.
-- [ ] Writer mới đã ghi cấu trúc mới đầy đủ trong thời gian cần thiết.
-- [ ] Backfill và lượt đối soát cuối đã hoàn tất.
-- [ ] Không còn record thiếu hoặc sai khác theo quy tắc nghiệp vụ.
-- [ ] Query mới đã được kiểm thử và index cần thiết ở trạng thái `ONLINE`.
-- [ ] Constraint mới đã được tạo và xác minh nếu nghiệp vụ cần.
-- [ ] Rollback window đã kết thúc hoặc đã có kế hoạch phục hồi được phê duyệt.
-- [ ] Dashboard và log không còn fallback hoặc truy cập cấu trúc cũ ngoài dự kiến.
-- [ ] Migration contract có thể chạy an toàn và được ghi nhận trong lịch sử triển khai.
+- [ ] No old application instances remain running.
+- [ ] No workers, cron jobs, imports, reports, or consumers still use the old structure.
+- [ ] New writers have been populating the new structure completely for the required duration.
+- [ ] Backfill and the final reconciliation pass are complete.
+- [ ] No missing or mismatched records remain per business rules.
+- [ ] New queries are tested and required indexes are `ONLINE`.
+- [ ] New constraints are created and verified if required by the domain.
+- [ ] Rollback window has ended or an approved recovery plan is in place.
+- [ ] Dashboards and logs show no unexpected fallback or old-structure access.
+- [ ] Contract migration can run safely and is recorded in deployment history.
 
-## 23. Nguyên tắc cần nhớ
+## 23. Key Principles to Remember
 
-- Xem graph schema là hợp đồng giữa tất cả phiên bản ứng dụng, worker và query đang truy cập Neo4j.
-- Dùng expand–migrate–contract cho thay đổi phá vỡ tương thích.
-- Giữ property/label/relationship cũ trong khi reader cũ còn hoạt động.
-- Dual-write các giá trị cũ và mới trong cùng transaction hoặc cùng thao tác ghi.
-- Giữ nguồn canonical rõ ràng khi old và new writer cùng tồn tại.
-- Chạy backfill idempotent theo batch và đối soát cuối sau khi old writer đã dừng.
-- Chuyển reader sau khi dữ liệu mới đầy đủ; contract sau khi reader cũ và rollback window kết thúc.
-- Tạo index/constraint mới trước khi query hoặc writer mới phụ thuộc vào chúng; kiểm tra trạng thái và dữ liệu hiện tại.
-- Kiểm thử ma trận phiên bản, entity mapping, custom Cypher, job migration và rollback.
-- Tách migration graph data model khỏi quy trình nâng cấp Neo4j DBMS.
+- Treat the graph schema as a contract across all application versions, workers, and queries accessing Neo4j.
+- Use expand–migrate–contract for breaking changes.
+- Retain old properties/labels/relationships while old readers remain active.
+- Dual-write old and new values in the same transaction or write operation.
+- Maintain a clear canonical source while old and new writers coexist.
+- Run idempotent batched backfills and a final reconciliation after old writers stop.
+- Switch readers once new data is complete; contract once old readers and the rollback window end.
+- Create new indexes/constraints before new queries or writers depend on them; check status and existing data.
+- Test the version matrix, entity mappings, custom Cypher, migration jobs, and rollbacks.
+- Separate graph data model migrations from Neo4j DBMS upgrade procedures.
 
-Khi nhiều phiên bản Spring Data Neo4j cùng hoạt động, an toàn migration phụ thuộc vào thứ tự triển khai và cách từng phiên bản đọc/ghi graph. Giữ cấu trúc cũ trong giai đoạn chuyển tiếp, thêm cấu trúc mới theo cách tương thích, chuyển dữ liệu có kiểm soát và chỉ contract khi không còn consumer cũ là cách giảm rủi ro mất dữ liệu và gián đoạn dịch vụ.
+When multiple Spring Data Neo4j versions operate concurrently, migration safety depends on deployment ordering and how each version reads and writes the graph. Retaining old structures during the transition, adding new structures compatibly, transforming data in a controlled manner, and contracting only when zero old consumers remain is the way to minimize data loss and service disruption.
 
-## Tài liệu tham khảo
+## References
 
 - [Neo4j Upgrade and Migration Guide – Introduction and preparation](https://neo4j.com/docs/upgrade-migration-guide/current/)
 - [Neo4j Cypher Manual – Create indexes](https://neo4j.com/docs/cypher-manual/current/indexes/performance-indexes/create-indexes/)

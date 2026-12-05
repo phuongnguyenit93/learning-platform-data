@@ -1,36 +1,36 @@
-# Giảm phạm vi truy vấn bằng label và bộ lọc
+# Narrowing Query Scope with Labels and Filters
 
-## 1. Vì sao phạm vi truy vấn cần được giới hạn?
+## 1. Why does query scope need to be constrained?
 
-Ứng dụng Spring trong `SPRING_CLOUD_KUBERNETES` có thể truy vấn Kubernetes API để discovery, đọc ConfigMap, Secret hoặc theo dõi thay đổi. Nếu client tìm toàn bộ cluster khi chỉ cần một vài resource, chi phí request, lượng dữ liệu, quyền RBAC và nguy cơ lộ thông tin đều tăng.
+A Spring application in `SPRING_CLOUD_KUBERNETES` can query the Kubernetes API for discovery, reading ConfigMaps and Secrets, or watching changes. If the client queries the entire cluster when it only needs a few resources, request cost, data volume, RBAC permissions, and information exposure risk all increase.
 
-Label, namespace và bộ lọc giúp biến nhu cầu mơ hồ như “tìm inventory service” thành truy vấn có phạm vi:
+Labels, namespaces, and filters turn a vague requirement like "find inventory service" into a scoped query:
 
 ```mermaid
 flowchart LR
-    Need[Nhu cầu ứng dụng] --> NS[Namespace giới hạn]
+    Need[Application need] --> NS[Restricted namespace]
     NS --> Label[Label selector]
-    Label --> Type[Resource type và tên]
-    Type --> RBAC[RBAC tối thiểu]
-    RBAC --> Result[Kết quả discovery/config]
+    Label --> Type[Resource type and name]
+    Type --> RBAC[Minimal RBAC]
+    RBAC --> Result[Discovery/config result]
 ```
 
-Giảm phạm vi không chỉ là tối ưu performance. Đây là quyết định bảo mật và correctness: client không nên thấy service của team khác, Secret không liên quan hoặc Pod của môi trường production khi đang chạy trong test.
+Narrowing scope is not only a performance optimization. It is a security and correctness decision: a client should not see another team's services, unrelated Secrets, or production Pods while running in test.
 
-## 2. Bốn lớp lọc nên phối hợp
+## 2. Four filtering layers that should work together
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| Namespace | Tìm trong phạm vi nào? | `orders-test` |
-| Resource type | Tìm loại object nào? | Service, ConfigMap, Secret |
-| Label selector | Chỉ chọn nhóm nào? | `app.kubernetes.io/part-of=commerce` |
-| Tên hoặc field | Có cần một object cụ thể? | `order-settings` |
+| Namespace | Search within which scope? | `orders-test` |
+| Resource type | Search for which kind of object? | Service, ConfigMap, Secret |
+| Label selector | Select only which group? | `app.kubernetes.io/part-of=commerce` |
+| Name or field | Is a specific object needed? | `order-settings` |
 
-Namespace thường là lớp lọc đầu tiên. Label giúp chọn nhóm resource trong namespace. Tên resource là bộ lọc hẹp nhất khi ứng dụng biết chính xác object cần đọc. Không phải mọi API hoặc starter hỗ trợ cùng một loại selector; phải kiểm tra implementation và version.
+Namespace is usually the first filtering layer. Labels select a group of resources within the namespace. Resource name is the narrowest filter when the application knows the exact object to read. Not every API or starter supports the same selector types; you must verify the implementation and version.
 
-## 3. Thiết kế label có thể truy vấn
+## 3. Designing queryable labels
 
-Label cần có ý nghĩa ổn định và được đặt nhất quán:
+Labels should have stable semantics and be applied consistently:
 
 ```yaml
 metadata:
@@ -42,13 +42,13 @@ metadata:
     environment: test
 ```
 
-Label `name` nhận diện ứng dụng, `instance` phân biệt bản triển khai, `component` mô tả vai trò, `part-of` nhóm hệ thống và `environment` tách môi trường. Chọn các label mà controller và công cụ thực sự dùng; không nhồi thông tin dài hoặc nhạy cảm vào label.
+The `name` label identifies the application, `instance` distinguishes deployments, `component` describes the role, `part-of` groups the system, and `environment` separates environments. Choose labels that controllers and tools actually use; do not stuff long or sensitive values into labels.
 
-Label selector dùng dữ liệu có cấu trúc để chọn object. Annotation phù hợp cho thông tin bổ sung nhưng không thay thế selector. Nếu cần lọc Service theo nhóm, đặt label trên Service; nếu cần lọc Pod, đặt label trên Pod template.
+Label selectors use structured data to select objects. Annotations are suitable for supplementary information, not as a replacement for selectors. To filter Services by group, place labels on the Service; to filter Pods, place labels on the Pod template.
 
-## 4. Namespace trước, label sau
+## 4. Namespace first, labels second
 
-Ví dụ chỉ tìm Service trong namespace test:
+Example searching only for Services in the test namespace:
 
 ```text
 Namespace: orders-test
@@ -56,49 +56,49 @@ Selector: app.kubernetes.io/part-of=commerce
 Resource: Service
 ```
 
-Trong ứng dụng, namespace cần được cấu hình tường minh theo profile hoặc môi trường. Không để local kubeconfig quyết định namespace production ngầm định. Namespace của Pod cũng cần khớp với nơi đặt ConfigMap, Secret và Service mà client cần đọc.
+In the application, the namespace should be explicitly configured per profile or environment. Do not let a local kubeconfig implicitly decide the production namespace. The Pod's namespace must also match where the ConfigMaps, Secrets, and Services the client needs to read reside.
 
-Đọc nhiều namespace có thể là yêu cầu hợp lệ, nhưng phải khai báo rõ danh sách và cấp quyền tương ứng. Đừng mở `all namespaces` chỉ vì một namespace cụ thể đang trả rỗng; trước hết kiểm tra tên, selector, RBAC và readiness.
+Reading multiple namespaces can be a valid requirement, but you must explicitly declare the list and grant corresponding permissions. Do not enable `all namespaces` simply because a specific namespace is returning empty; check the name, selector, RBAC, and readiness first.
 
-## 5. Selector bằng và selector tập hợp
+## 5. Equality-based and set-based selectors
 
-Selector bằng:
+Equality-based selectors:
 
 ```text
 app.kubernetes.io/name=order-service
 environment=test
 ```
 
-Selector tập hợp:
+Set-based selectors:
 
 ```text
 environment in (test, staging)
 tier notin (batch)
 ```
 
-Selector bằng phù hợp khi muốn một giá trị chính xác. Selector tập hợp hữu ích khi một nhóm môi trường dùng cùng policy, nhưng phạm vi lớn hơn và dễ chọn nhầm nếu label không nhất quán.
+Equality-based selectors fit when you want an exact value. Set-based selectors are useful when a group of environments shares a policy, but they have a wider scope and can select the wrong objects if labels are inconsistent.
 
-Không phải mọi API client hoặc starter nhận selector dưới cùng một property. Một số integration lọc Service bằng label; một số chỉ hỗ trợ namespace, name hoặc annotation theo model riêng. Cần phân biệt selector được Kubernetes API hỗ trợ với bộ lọc mà Spring Cloud Kubernetes implementation thực sự truyền xuống.
+Not every API client or starter accepts selectors under the same property. Some integrations filter Services by label; some only support namespace, name, or annotations under their own model. Distinguish selectors supported by the Kubernetes API from filters that the Spring Cloud Kubernetes implementation actually passes down.
 
-## 6. DiscoveryClient và bộ lọc service
+## 6. DiscoveryClient and service filters
 
-DiscoveryClient có thể cung cấp danh sách ServiceInstance cho ứng dụng. Khi dùng Spring Cloud Kubernetes, cần xác định resource nào được đọc, namespace nào được tìm và label nào lọc service.
+DiscoveryClient can supply a list of ServiceInstances to the application. When using Spring Cloud Kubernetes, determine which resources are read, which namespaces are searched, and which labels filter services.
 
 ```text
 Discovery scope:
   namespace = orders-test
   service label = app.kubernetes.io/part-of=commerce
   environment = test
-  readiness = chỉ nhận endpoint đủ điều kiện
+  readiness = accept only eligible endpoints
 ```
 
-Không suy luận rằng DiscoveryClient luôn đọc Pod trực tiếp. Một implementation có thể dựa trên Service hoặc resource liên quan. Vì vậy, bộ lọc label phải được đặt trên đúng object mà implementation dùng.
+Do not assume DiscoveryClient always reads Pods directly. An implementation may rely on Services or related resources. Therefore, label filters must be placed on the exact object that the implementation uses.
 
-Spring Cloud LoadBalancer chỉ chọn trong danh sách instance discovery cung cấp. Nếu danh sách đã chứa resource sai namespace hoặc sai môi trường, LoadBalancer không tự sửa. Hãy kiểm tra scope trước khi tinh chỉnh chiến lược chọn instance.
+Spring Cloud LoadBalancer only chooses from the instance list supplied by discovery. If the list already includes resources from the wrong namespace or environment, LoadBalancer cannot fix it automatically. Verify scope before tuning instance-selection strategies.
 
-## 7. ConfigMap và Secret: dùng tên khi biết chính xác
+## 7. ConfigMap and Secret: query by name when known
 
-Nếu ứng dụng chỉ cần một ConfigMap cụ thể, đọc theo tên thường hẹp hơn list tất cả ConfigMap rồi lọc trong code:
+If the application only needs one specific ConfigMap, reading by name is usually narrower than listing all ConfigMaps and filtering in code:
 
 ```yaml
 apiVersion: v1
@@ -112,7 +112,7 @@ data:
   orders.max-items: "20"
 ```
 
-Pod cùng namespace có thể tham chiếu ConfigMap theo tên:
+A Pod in the same namespace can reference the ConfigMap by name:
 
 ```yaml
 envFrom:
@@ -120,13 +120,13 @@ envFrom:
       name: order-settings
 ```
 
-Secret cũng cần scope tên và namespace rõ ràng. Không list mọi Secret để tìm key cần dùng. Với dữ liệu nhạy cảm, giảm phạm vi truy vấn cũng giảm khả năng client nhìn thấy dữ liệu không liên quan.
+Secrets also need an explicit name and namespace scope. Do not list all Secrets to search for a needed key. For sensitive data, narrowing query scope also reduces the chance of the client seeing unrelated data.
 
-Nếu Configuration Watcher cần theo dõi nhóm ConfigMap, label selector có thể hữu ích khi implementation hỗ trợ. Nếu chỉ một ConfigMap, watch theo tên hoặc resource cụ thể thường dễ audit hơn watch toàn namespace.
+If Configuration Watcher needs to monitor a group of ConfigMaps, a label selector can be useful when the implementation supports it. If watching only a single ConfigMap, watching by name or specific resource is usually easier to audit than watching the entire namespace.
 
-## 8. RBAC phải khớp với bộ lọc
+## 8. RBAC must match the filter
 
-Label selector không thay thế RBAC. Selector giới hạn kết quả mà client yêu cầu; RBAC quyết định client có được gọi API hay không.
+A label selector does not replace RBAC. The selector narrows the results requested by the client; RBAC decides whether the client is allowed to call the API.
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -141,25 +141,25 @@ rules:
     verbs: ["get"]
 ```
 
-Quyền `resourceNames` phù hợp khi ứng dụng biết chính xác ConfigMap. Nếu implementation cần `list` để lọc theo label, Role phải có quyền list; khi đó cần cân nhắc liệu list toàn namespace có lộ metadata quá rộng hay không.
+`resourceNames` permissions fit when the application knows the exact ConfigMap. If the implementation requires `list` to filter by label, the Role must include list permission; in that case, evaluate whether listing across the entire namespace exposes metadata too broadly.
 
-Không cấp `cluster-admin` để sửa lỗi selector. Không cấp `list` trên Secret nếu ứng dụng chỉ cần `get` một Secret. Bộ lọc và quyền cần được thiết kế cùng nhau.
+Do not grant `cluster-admin` to fix a selector error. Do not grant `list` on Secrets if the application only needs `get` on one Secret. Filters and permissions must be designed together.
 
-## 9. List, get và watch không giống nhau
+## 9. List, get, and watch are not the same
 
-| Thao tác | Mục đích | Rủi ro phạm vi |
+| Operation | Purpose | Scope risk |
 | --- | --- | --- |
-| `get` theo tên | Đọc một resource biết tên | Hẹp nhất |
-| `list` có selector | Lấy nhóm resource | Có thể trả metadata lớn |
-| `list` không selector | Lấy toàn bộ resource trong scope | Rộng, tốn API và quyền |
-| `watch` có selector | Theo dõi thay đổi của nhóm | Kết nối dài và event liên tục |
-| `watch` rộng | Theo dõi nhiều resource | Tăng tải và khó audit |
+| `get` by name | Read a resource with a known name | Narrowest |
+| `list` with selector | Fetch a group of resources | Can return large metadata |
+| `list` without selector | Fetch all resources in scope | Broad, expensive in API calls and permissions |
+| `watch` with selector | Track changes for a group | Long-lived connection and continuous events |
+| Broad `watch` | Track many resources | Increases load and hard to audit |
 
-Chọn thao tác theo yêu cầu. Một watcher cần resync có thể dùng list định kỳ, nhưng khoảng scope phải được giới hạn. Một request khởi động chỉ cần một ConfigMap cụ thể không nên mở watch toàn namespace.
+Choose operations according to requirements. A watcher needing resync may list periodically, yet its scope must be bounded. A startup request needing only a single ConfigMap should not open a namespace-wide watch.
 
-## 10. Bộ lọc và namespace theo profile
+## 10. Filters and namespaces by profile
 
-Profile local, test và cluster nên có scope riêng:
+Local, test, and cluster profiles should each have their own scope:
 
 ```yaml
 # application-test.yml
@@ -177,30 +177,30 @@ app:
     service-selector: app.kubernetes.io/part-of=commerce
 ```
 
-`app.kubernetes.*` trong ví dụ là cấu hình của ứng dụng, không phải tên property mặc định của integration. Property Spring Cloud Kubernetes phải dùng đúng tên được version hỗ trợ.
+`app.kubernetes.*` in the example is application configuration, not default property names of the integration. Spring Cloud Kubernetes properties must use the exact names supported by the version.
 
-Không đặt selector production trong image dùng cho test. Deployment hoặc ConfigMap của môi trường nên cung cấp namespace và selector. Đồng thời cần kiểm tra giá trị hiệu lực khi nhiều nguồn cấu hình cùng có key.
+Do not embed a production selector inside an image used for testing. The environment's Deployment or ConfigMap should provide the namespace and selector. Also verify the effective value when multiple configuration sources define the same key.
 
-## 11. Tránh lọc trong code sau khi list toàn bộ
+## 11. Avoid filtering in code after listing everything
 
-Một anti-pattern là gọi list toàn namespace rồi dùng Java stream lọc `app` hoặc `environment`. Cách này làm client nhận dữ liệu không cần thiết, cần quyền rộng và có thể lộ metadata trước khi lọc.
+An anti-pattern is listing an entire namespace and using a Java stream to filter `app` or `environment`. This causes the client to receive unnecessary data, requires broader permissions, and can expose metadata before filtering.
 
-Đường tốt hơn là đưa selector xuống API nếu client và implementation hỗ trợ:
+A better approach is pushing the selector down to the API if the client and implementation support it:
 
 ```text
 API request:
   namespace = orders-test
   labelSelector = app.kubernetes.io/name=order-service
 
-Ứng dụng nhận:
-  chỉ các resource phù hợp scope
+Application receives:
+  only resources matching the scope
 ```
 
-Nếu starter không hỗ trợ selector cần thiết, cân nhắc đọc resource theo tên, thay đổi label contract hoặc tạo adapter giới hạn dữ liệu. Không coi lọc sau khi nhận dữ liệu là tương đương với giới hạn truy vấn ở server.
+If the starter does not support the required selector, consider reading resources by name, adjusting the label contract, or creating an adapter that restricts the data. Do not treat post-fetch filtering as equivalent to server-side query scoping.
 
-## 12. Annotation không phải selector
+## 12. Annotations are not selectors
 
-Annotation có thể chứa checksum, mã release hoặc chỉ thị cho controller. Service và DiscoveryClient chỉ lọc theo annotation nếu implementation cụ thể hỗ trợ điều đó. Không đặt tiêu chí chọn vào annotation rồi kỳ vọng selector label sẽ đọc được.
+Annotations can hold checksums, release identifiers, or directives for controllers. Services and DiscoveryClient only filter by annotation if a specific implementation supports it. Do not place selection criteria in annotations and expect label selectors to read them.
 
 ```yaml
 metadata:
@@ -210,11 +210,11 @@ metadata:
     app.example.com/release: "2026.11.24.1"
 ```
 
-Trong ví dụ, label dùng để chọn service; annotation chỉ để quan sát hoặc xử lý bởi controller hỗ trợ khóa đó. Dữ liệu nhạy cảm không nên nằm ở label hoặc annotation.
+In this example, labels are used for service selection; annotations are only for observation or processing by controllers that support that key. Sensitive data should never be placed in labels or annotations.
 
-## 13. Bộ lọc cho Service và Pod
+## 13. Filters for Services and Pods
 
-Service selector thường chọn Pod. Discovery có thể đọc Service. Hai lớp này cần label nhất quán nhưng không nhất thiết cùng selector:
+Service selectors typically select Pods. Discovery may read Services. These two layers need consistent labels, though not necessarily identical selectors:
 
 ```yaml
 apiVersion: v1
@@ -231,39 +231,39 @@ spec:
     environment: test
 ```
 
-Pod template phải có các label mà Service selector yêu cầu. Nếu DiscoveryClient lọc Service bằng `part-of=commerce`, Service cũng phải mang label đó. Nếu Service selector lọc Pod bằng `environment=test`, Pod phải có label tương ứng.
+The Pod template must have the labels required by the Service selector. If DiscoveryClient filters Services by `part-of=commerce`, the Service must also carry that label. If the Service selector filters Pods by `environment=test`, Pods must carry the corresponding label.
 
-Thay đổi label nhận diện có thể làm endpoint biến mất hoặc discovery không còn thấy service. Review label change như thay đổi behavior, không chỉ là chỉnh metadata.
+Changing identifying labels can cause endpoints to disappear or discovery to stop seeing a service. Review label changes as behavioral changes, not mere metadata tweaks.
 
-## 14. Bộ lọc và readiness
+## 14. Filters and readiness
 
-Label chỉ nói resource thuộc nhóm nào; readiness nói Pod có sẵn sàng phục vụ không. Discovery hoặc Service cần kết hợp hai khía cạnh theo behavior của implementation:
+Labels only state which group a resource belongs to; readiness states whether a Pod is ready to serve. Discovery or Services need to combine both aspects according to the implementation's behavior:
 
 ```text
-Đúng namespace + đúng label + đúng selector + Pod Ready
-        → endpoint có thể phục vụ
+Right namespace + right labels + right selector + Pod Ready
+        → endpoint eligible to serve
 ```
 
-Pod có label đúng nhưng readiness fail không nên được coi là endpoint tốt. Ngược lại, Pod Ready không sửa được label sai. Khi discovery rỗng, kiểm tra cả scope, selector và trạng thái endpoint.
+A Pod with the right labels that fails readiness should not be considered a healthy endpoint. Conversely, a Ready Pod cannot fix wrong labels. When discovery is empty, inspect scope, selectors, and endpoint status together.
 
-## 15. Configuration Watcher và bộ lọc
+## 15. Configuration Watcher and filters
 
-Watcher cần giới hạn namespace và resource để không nhận mọi thay đổi. Nếu watch theo label, label phải ổn định trong suốt vòng đời resource. Nếu label được thay đổi giữa rollout, watcher có thể ngừng theo dõi resource hoặc nhận resource mới ngoài dự kiến.
+The watcher needs to constrain namespace and resources so it does not receive every change. When watching by label, labels must remain stable throughout the resource's lifecycle. If labels change mid-rollout, the watcher may stop tracking a resource or pick up unexpected resources.
 
-Kiểm thử watcher theo các trường hợp:
+Test the watcher against these cases:
 
-1. Resource đúng namespace và đúng label tạo event.
-2. Resource namespace khác không tạo event cho ứng dụng.
-3. Resource không có label không bị chọn nếu selector yêu cầu label.
-4. Thay đổi data kích hoạt đúng đường refresh.
-5. Reconnect không tạo watcher trùng.
-6. Event không chứa Secret value trong log.
+1. Resources in the right namespace with the right label emit events.
+2. Resources in another namespace do not emit events to the application.
+3. Resources without the label are not selected when the selector requires that label.
+4. Data changes trigger the proper refresh path.
+5. Reconnects do not create duplicate watchers.
+6. Events do not log Secret values.
 
-Không giả định mọi version có cùng property filter. Đọc tài liệu của release đang dùng và kiểm tra behavior trong namespace test.
+Do not assume every version shares the same filter properties. Read the documentation for the release in use and verify behavior in a test namespace.
 
-## 16. Cross-namespace và bộ lọc
+## 16. Cross-namespace and filters
 
-Đọc nhiều namespace có thể hợp lệ cho một nền tảng dùng chung, nhưng phải có danh sách rõ:
+Reading multiple namespaces can be valid for a shared platform, yet requires an explicit list:
 
 ```text
 discovery namespaces = [orders-test, inventory-test]
@@ -271,23 +271,23 @@ config namespace     = orders-test
 secret namespace     = orders-test
 ```
 
-Không dùng `all namespaces` nếu chỉ cần hai namespace. Multi-namespace có thể yêu cầu ClusterRole hoặc nhiều RoleBinding, làm quyền và audit phức tạp hơn.
+Do not use `all namespaces` if only two namespaces are needed. Multi-namespace access may require a ClusterRole or multiple RoleBindings, complicating permissions and auditing.
 
-Cross-namespace gọi Service bằng DNS là một chuyện; cross-namespace list Secret hoặc ConfigMap qua API là chuyện khác. Cả hai cần NetworkPolicy hoặc RBAC phù hợp theo đường đi tương ứng.
+Calling a Service cross-namespace via DNS is one thing; listing Secrets or ConfigMaps cross-namespace via the API is another. Both require appropriate NetworkPolicies or RBAC along their respective paths.
 
-## 17. Quan sát và chẩn đoán
+## 17. Observation and diagnostics
 
-| Hiện tượng | Kiểm tra |
+| Symptom | Check |
 | --- | --- |
-| Discovery thấy quá nhiều service | Namespace, label selector và resource type |
-| Discovery rỗng | Namespace, selector, readiness, RBAC và implementation |
-| ConfigMap không được đọc | Tên, namespace, key và quyền get/list |
-| Watcher nhận event không liên quan | Scope, selector và label resource |
-| `403 Forbidden` sau khi thêm filter | Verb cần cho selector và RoleBinding |
-| API server quá tải | List/watch scope, số Pod và retry |
-| Gọi nhầm môi trường | Profile, DNS đầy đủ và label environment |
+| Discovery sees too many services | Namespace, label selector, and resource type |
+| Empty discovery | Namespace, selector, readiness, RBAC, and implementation |
+| ConfigMap cannot be read | Name, namespace, key, and get/list permissions |
+| Watcher receives unrelated events | Scope, selector, and resource labels |
+| `403 Forbidden` after adding a filter | Verbs needed for selector and RoleBinding |
+| API server overloaded | List/watch scope, Pod count, and retries |
+| Calling wrong environment | Profile, full DNS, and environment label |
 
-Các lệnh chẩn đoán minh họa:
+Illustrative diagnostic commands:
 
 ```text
 kubectl get services -n orders-test -l app.kubernetes.io/part-of=commerce
@@ -296,11 +296,11 @@ kubectl get configmaps -n orders-test -l app.kubernetes.io/name=order-service
 kubectl auth can-i list services --as=system:serviceaccount:orders-test:order-service -n orders-test
 ```
 
-Luôn chỉ rõ namespace và selector khi kiểm tra. Một kết quả từ namespace mặc định không đại diện cho workload test hoặc production.
+Always specify the namespace and selector when checking. A result from the default namespace does not represent test or production workloads.
 
-## 18. Kiểm thử phạm vi truy vấn
+## 18. Testing query scope
 
-Integration test nên dùng namespace riêng và fixture có label rõ:
+Integration tests should use an isolated namespace and fixtures with explicit labels:
 
 ```yaml
 apiVersion: v1
@@ -320,52 +320,51 @@ metadata:
     environment: test
 ```
 
-Test cần chứng minh service đúng label được chọn, service khác label không được chọn và service namespace khác không lọt vào kết quả. Test cũng nên kiểm tra quyền khi selector yêu cầu list thay vì get.
+Tests must prove that services with matching labels are selected, services with different labels are excluded, and services in other namespaces do not leak into results. Tests should also verify permissions when a selector requires list instead of get.
 
-Không chạy test với namespace production hoặc dùng Secret production để chứng minh filter. Cleanup theo namespace test giúp tránh fixture cũ làm sai kết quả.
+Do not run tests against production namespaces or use production Secrets to prove filters. Cleaning up by test namespace prevents stale fixtures from skewing results.
 
-## 19. Giới hạn theo bản phát hành
+## 19. Release-specific limitations
 
-Khả năng truyền label selector, namespace list, resource type và watcher filter có thể thay đổi theo version Spring Cloud Kubernetes và client implementation. Khi nâng version:
+Support for passing label selectors, namespace lists, resource types, and watcher filters can vary by Spring Cloud Kubernetes version and client implementation. When upgrading versions:
 
-1. Đọc configuration reference của version đích.
-2. Xác nhận property filter còn được hỗ trợ.
-3. Kiểm tra selector được gửi xuống API hay lọc sau khi list.
-4. Kiểm tra RBAC cần `get`, `list` hay `watch`.
-5. Chạy test nhiều namespace và label.
-6. Quan sát API request, startup log và discovery result.
+1. Read the target version's configuration reference.
+2. Confirm filter properties are still supported.
+3. Check whether selectors are pushed to the API or filtered after listing.
+4. Check whether RBAC needs `get`, `list`, or `watch`.
+5. Run tests across multiple namespaces and labels.
+6. Observe API requests, startup logs, and discovery results.
 
-Không copy property filter từ blog cũ. Nếu filter không được hỗ trợ, dùng resource name, adapter rõ ràng hoặc thay đổi label contract thay vì mở scope toàn cluster.
+Do not copy filter properties from old blog posts. If a filter is unsupported, use resource names, an explicit adapter, or adjust the label contract rather than opening cluster-wide scope.
 
-## 20. Tự kiểm tra
+## 20. Self-check
 
-### Namespace và label khác nhau thế nào?
+### How do namespaces and labels differ?
 
-Namespace tạo phạm vi logic; label chọn và nhóm resource trong phạm vi đó. Hai cơ chế bổ sung, không thay thế nhau.
+Namespaces establish logical scopes; labels select and group resources within those scopes. The two mechanisms complement rather than replace each other.
 
-### Selector có thay thế RBAC không?
+### Do selectors replace RBAC?
 
-Không. Selector giới hạn kết quả truy vấn; RBAC quyết định client có được gọi API với resource và verb đó không.
+No. Selectors narrow query results; RBAC decides whether the client is allowed to call the API with that resource and verb.
 
-### Vì sao list toàn namespace rồi lọc trong code không tốt?
+### Why is listing an entire namespace and filtering in code bad?
 
-Client đã nhận dữ liệu quá rộng, cần quyền lớn hơn, tốn API và có thể lộ metadata không cần thiết. Lọc ở API hoặc đọc theo tên thường hẹp hơn.
+The client already receives overly broad data, needs broader permissions, wastes API calls, and can expose unnecessary metadata. Filtering at the API or reading by name is usually narrower.
 
-### Có thể dùng annotation để Service chọn Pod không?
+### Can annotations be used for a Service to select Pods?
 
-Service selector dùng label. Annotation chỉ có tác dụng nếu controller hoặc implementation cụ thể hỗ trợ nó.
+Service selectors use labels. Annotations only take effect if a specific controller or implementation supports them.
 
-### Khi nào cần multi-namespace discovery?
+### When is multi-namespace discovery needed?
 
-Khi ứng dụng thật sự cần tìm service ở nhiều namespace. Phải cấu hình danh sách rõ, cấp quyền tương ứng và test tránh lẫn môi trường.
+When the application genuinely needs to find services in multiple namespaces. You must configure an explicit list, grant matching permissions, and test to avoid cross-environment mix-ups.
 
-### Label đúng có bảo đảm endpoint sẵn sàng không?
+### Do matching labels guarantee an endpoint is ready?
 
-Không. Còn phải kiểm tra readiness, Service selector, port và trạng thái endpoint.
+No. You must also check readiness, Service selectors, ports, and endpoint status.
 
-## Kết luận
+## Conclusion
 
-Giảm phạm vi truy vấn bằng namespace, resource type, label selector và tên resource giúp `SPRING_CLOUD_KUBERNETES` giảm tải API, giảm quyền RBAC và tránh đọc nhầm dữ liệu. DiscoveryClient, ConfigMap, Secret và Configuration Watcher cần scope riêng theo chức năng; Spring Cloud LoadBalancer chỉ làm việc trên danh sách instance mà discovery cung cấp.
+Narrowing query scope using namespaces, resource types, label selectors, and resource names helps `SPRING_CLOUD_KUBERNETES` reduce API load, minimize RBAC permissions, and avoid reading the wrong data. DiscoveryClient, ConfigMap, Secret, and Configuration Watcher each need a dedicated scope per feature; Spring Cloud LoadBalancer only operates on the instance list provided by discovery.
 
-Hãy đưa selector xuống API khi implementation hỗ trợ, dùng `get` theo tên khi biết resource, tránh list toàn scope rồi lọc trong code, và kiểm thử label, namespace, readiness cùng RBAC trong namespace riêng. Bộ lọc rõ ràng biến phạm vi truy vấn thành một contract có thể review và vận hành.
-
+Push selectors down to the API when supported by the implementation, use `get` by name when the resource is known, avoid listing an entire scope and filtering in code, and test labels, namespaces, readiness, and RBAC in an isolated namespace. Clear filters turn query scope into a contract that can be reviewed and operated reliably.

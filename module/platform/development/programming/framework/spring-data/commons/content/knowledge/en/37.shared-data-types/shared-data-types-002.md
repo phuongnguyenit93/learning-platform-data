@@ -1,32 +1,32 @@
-# Kết hợp Range với giá trị thời gian, số hoặc điều kiện truy vấn
+# Combining Range with temporal, numeric, or query conditions
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong chương **Kiểu dữ liệu dùng chung** của module **Spring Data Commons**, `Range<T>` biểu diễn một khoảng giá trị bằng biên dưới và biên trên. Mỗi biên có thể bao gồm đầu mút, loại trừ đầu mút hoặc không bị chặn.
+In the **Shared Data Types** chapter of the **Spring Data Commons** module, `Range<T>` represents a range of values using a lower bound and an upper bound. Each bound can be inclusive, exclusive, or unbounded.
 
-Kiểu cần dùng là:
+The type to use is:
 
 ~~~java
 org.springframework.data.domain.Range
 ~~~
 
-Không nhầm với `java.util.stream.IntStream.range`, một range của thư viện khác hoặc kiểu interval riêng của database.
+Do not confuse it with `java.util.stream.IntStream.range`, a range from another library, or a database-specific interval type.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Chọn đúng biên đóng, mở hoặc không bị chặn.
-- Biểu diễn bộ lọc giá, số lượng và thời gian bằng Range.
-- Chuyển một ngày theo múi giờ thành khoảng Instant rõ ràng.
-- Kiểm tra thứ tự và ý nghĩa của các đầu mút.
-- Dịch từng biên thành toán tử truy vấn tương ứng.
-- Phân biệt khả năng biểu diễn của Commons với khả năng thực thi của store.
-- Kiểm tra các giá trị đúng tại đầu mút và độ chính xác khi lưu dữ liệu.
+- Choose the right inclusive, exclusive, or unbounded endpoints.
+- Represent price, quantity, and time filters using Range.
+- Convert a calendar day in a time zone into an explicit Instant range.
+- Validate the ordering and semantics of endpoints.
+- Translate each bound into its corresponding query operator.
+- Distinguish Commons' representation capabilities from a store's execution capabilities.
+- Test boundary values and precision when persisting data.
 
-Ví dụ Java dùng Java 17 trở lên. Ví dụ truy vấn chọn Spring Data JPA với Criteria API Jakarta; đây là một cách áp dụng Range, không phải implementation truy vấn dùng chung cho mọi store.
+The Java examples use Java 17 or later. The query examples choose Spring Data JPA with the Jakarta Criteria API; this is one way to apply Range, not a universal query implementation across all stores.
 
-## 2. Range mô tả khoảng, không tự tạo query
+## 2. Range describes an interval, not a query
 
-Một khoảng giá:
+A price range:
 
 ~~~java
 import java.math.BigDecimal;
@@ -38,18 +38,18 @@ Range<BigDecimal> prices = Range.closed(
         new BigDecimal("500.00"));
 ~~~
 
-biểu diễn các giá trị từ 100.00 đến 500.00, có bao gồm cả hai đầu mút theo phép so sánh tương ứng.
+represents values from 100.00 to 500.00, inclusive of both endpoints under the corresponding comparison.
 
-Nó chưa:
+It does not yet:
 
-- Chọn tên property cần lọc.
-- Chọn đơn vị tiền tệ.
-- Gọi repository.
-- Tạo SQL, truy vấn MongoDB hoặc một ngôn ngữ store khác.
-- Áp dụng phạm vi tenant hoặc quyền truy cập.
-- Đặt giới hạn số kết quả.
+- Choose the property name to filter on.
+- Choose the currency unit.
+- Call a repository.
+- Generate SQL, a MongoDB query, or another store query language.
+- Apply tenant scope or access permissions.
+- Set a limit on the number of results.
 
-Một mô hình lọc có thể giữ Range cùng các thông tin khác:
+A filter model can hold Range alongside other fields:
 
 ~~~java
 import java.math.BigDecimal;
@@ -65,23 +65,23 @@ public record OrderFilter(
 }
 ~~~
 
-Record này chỉ gom dữ liệu đầu vào. Ứng dụng vẫn phải kiểm tra tính hợp lệ và xác định chính sách truy vấn cho từng thành phần.
+This record only groups the input data. The application still has to validate it and define the query policy for each component.
 
-## 3. Biên đóng, biên mở và đầu mút không bị chặn
+## 3. Inclusive bounds, exclusive bounds, and unbounded endpoints
 
-Quy ước toán học:
+Mathematical conventions:
 
-| Ký hiệu | Ý nghĩa |
+| Notation | Meaning |
 | --- | --- |
-| `[a, b]` | Bao gồm a và b |
-| `(a, b)` | Loại a và b |
-| `(a, b]` | Loại a, bao gồm b |
-| `[a, b)` | Bao gồm a, loại b |
-| `[a, +∞)` | Có biên dưới, không có biên trên hữu hạn |
-| `(-∞, b)` | Không có biên dưới hữu hạn, loại b |
-| `(-∞, +∞)` | Không bị chặn ở cả hai phía |
+| `[a, b]` | Includes a and b |
+| `(a, b)` | Excludes a and b |
+| `(a, b]` | Excludes a, includes b |
+| `[a, b)` | Includes a, excludes b |
+| `[a, +∞)` | Has a lower bound, no finite upper bound |
+| `(-∞, b)` | No finite lower bound, excludes b |
+| `(-∞, +∞)` | Unbounded on both sides |
 
-Các factory tương ứng:
+Corresponding factory methods:
 
 ~~~java
 Range<Integer> closed = Range.closed(10, 20);
@@ -101,19 +101,19 @@ Range<Integer> any = Range.unbounded();
 Range<Integer> exactlyTen = Range.just(10);
 ~~~
 
-Đọc tên cẩn thận:
+Read the names carefully:
 
-- `leftOpen` mở phía trái: `(10, 20]`.
-- `rightOpen` mở phía phải: `[10, 20)`.
-- `just(10)` biểu diễn một giá trị theo ngữ nghĩa so sánh của kiểu được dùng.
+- `leftOpen` is open on the left: `(10, 20]`.
+- `rightOpen` is open on the right: `[10, 20)`.
+- `just(10)` represents a single value under the comparison semantics of the type used.
 
-Biên không bị chặn không được biểu diễn bằng một giá trị nghiệp vụ như 0 hoặc một ngày rất xa.
+An unbounded bound must not be represented by a business value such as 0 or a far-future date.
 
-Không dùng `Range.closed(null, end)` để biểu diễn thiếu đầu mút. Dùng `Range.Bound.unbounded()` cho trường hợp không có biên hữu hạn.
+Do not use `Range.closed(null, end)` to represent a missing endpoint. Use `Range.Bound.unbounded()` when there is no finite bound.
 
-## 4. Kiểm tra chứa giá trị và phân biệt các thao tác khác
+## 4. Checking value containment and distinguishing other operations
 
-Với kiểu Comparable phù hợp:
+With a suitable Comparable type:
 
 ~~~java
 Range<Integer> quantities = Range.rightOpen(10, 20);
@@ -123,23 +123,23 @@ boolean includesNineteen = quantities.contains(19); // true
 boolean includesTwenty = quantities.contains(20); // false
 ~~~
 
-`contains` kiểm tra một giá trị trong bộ nhớ. Nó không chứng minh database đã áp dụng cùng quy tắc.
+`contains` checks a value in memory. It does not prove that the database applied the same rule.
 
-Range cũng không tự:
+Range also does not automatically:
 
-- Liệt kê mọi phần tử của khoảng.
-- Xác định bước nhảy.
-- Tính số phần tử cho mọi kiểu T.
-- Tính Duration giữa hai giá trị thời gian.
-- Cung cấp một giới hạn truy vấn tối ưu cho store.
+- Enumerate every element of the interval.
+- Define a step size.
+- Count elements for an arbitrary type T.
+- Compute a Duration between two temporal values.
+- Provide an optimal query limit for the store.
 
-Ví dụ, Range<Instant> có thể có độ phân giải rất nhỏ; việc coi nó như một danh sách thời điểm để lặp là một thiết kế khác hoàn toàn.
+For example, Range<Instant> can have very fine resolution; treating it as a list of timestamps to iterate over is an entirely different design.
 
-Đối với các kiểu không có thứ tự tự nhiên phù hợp, cần một quy tắc so sánh rõ ràng. Không tạo một Range của object tùy ý rồi giả định `contains` sẽ biết thứ tự nghiệp vụ.
+For types without an appropriate natural ordering, an explicit comparison rule is required. Do not create a Range of an arbitrary object and assume `contains` knows the business ordering.
 
-## 5. Áp dụng với số lượng, điểm số và giá tiền
+## 5. Applying Range to quantities, scores, and prices
 
-### 5.1. Số lượng nguyên
+### 5.1. Integer quantities
 
 ~~~java
 Range<Integer> smallOrders = Range.closed(1, 10);
@@ -148,11 +148,11 @@ Range<Long> largeCounts = Range.of(
         Range.Bound.unbounded());
 ~~~
 
-Không dùng số âm làm dấu hiệu “không giới hạn” nếu đó không phải hợp đồng nghiệp vụ thực sự. Dấu hiệu không giới hạn đã có trong Bound.
+Do not use negative numbers as an "unbounded" marker if that is not the actual business contract. The unbounded marker already exists in Bound.
 
-Range<Integer> không tự cấm các giá trị âm. Nếu số lượng phải không âm, đó là validation miền dữ liệu.
+Range<Integer> does not automatically forbid negative values. If quantities must be non-negative, that is domain data validation.
 
-### 5.2. Tiền và BigDecimal
+### 5.2. Money and BigDecimal
 
 ~~~java
 Range<BigDecimal> budget = Range.closed(
@@ -163,23 +163,23 @@ boolean eligible = budget.contains(
         new BigDecimal("100.0"));
 ~~~
 
-Theo so sánh tự nhiên của BigDecimal, 100.00 và 100.0 có giá trị số bằng nhau.
+Under BigDecimal's natural comparison, 100.00 and 100.0 have equal numeric values.
 
-Không thay phép so sánh miền bằng `equals` một cách máy móc: BigDecimal.equals còn xét scale, trong khi compareTo biểu diễn thứ tự số.
+Do not mechanically replace domain comparison with `equals`: BigDecimal.equals also considers scale, while compareTo expresses numeric order.
 
-Khi cần dựng giá trị thập phân chính xác, dùng chuỗi hoặc một quy tắc chuyển đổi đã được kiểm soát. Tránh đưa sai số từ phép tính double vào đầu mút của bộ lọc tiền.
+When constructing exact decimal values, use strings or a controlled conversion rule. Avoid introducing floating-point calculation errors from double into money filter endpoints.
 
-Range<BigDecimal> không giữ currency. Hai đầu mút phải cùng đơn vị và truy vấn phải lọc đúng loại tiền nếu dữ liệu có nhiều currency.
+Range<BigDecimal> does not store currency. Both endpoints must share the same unit, and the query must filter by the right currency if the data contains multiple currencies.
 
-### 5.3. Số thực và giá trị đặc biệt
+### 5.3. Floating-point numbers and special values
 
-Nếu dùng Double hoặc Float, cần quyết định cách xử lý NaN, vô cực và sai số làm tròn. Không mặc định một giá trị mà Comparable sắp xếp được cũng là một đầu mút hợp lệ về nghiệp vụ.
+If using Double or Float, you must decide how to handle NaN, infinities, and rounding errors. Do not assume any value that Comparable can order is also a valid business endpoint.
 
-Ví dụ nhiệt độ có thể cho số âm, còn số lượng tồn kho thì có thể không. Chính sách miền không được suy ra từ tên kiểu Range.
+For example, temperature can allow negative numbers, whereas inventory stock may not. Domain policy cannot be inferred from the Range type name.
 
-## 6. Khoảng thời gian thường nên dùng biên trên loại trừ
+## 6. Time intervals should usually use an exclusive upper bound
 
-Một khoảng sự kiện:
+An event interval:
 
 ~~~java
 import java.time.Instant;
@@ -192,7 +192,7 @@ Instant until = Instant.parse("2026-11-26T00:00:00Z");
 Range<Instant> period = Range.rightOpen(from, until);
 ~~~
 
-có ý nghĩa:
+means:
 
 ~~~text
 createdAt >= from
@@ -200,44 +200,44 @@ AND
 createdAt < until
 ~~~
 
-Đây là khoảng `[from, until)`.
+This is the interval `[from, until)`.
 
-Hai cửa sổ liên tiếp:
+Two consecutive windows:
 
 ~~~text
 [a, b)
 [b, c)
 ~~~
 
-không cùng chứa sự kiện tại đúng thời điểm b. Sự kiện đó thuộc cửa sổ thứ hai.
+do not both include an event occurring at exactly timestamp b. That event belongs to the second window.
 
-Cách này hữu ích cho báo cáo theo ngày, xử lý batch theo cửa sổ và truy vấn lịch sử.
+This pattern is useful for daily reports, windowed batch processing, and historical queries.
 
-### 6.1. Không cần tạo “thời điểm cuối cùng của ngày”
+### 6.1. No need to construct the "last moment of the day"
 
-Tránh một hợp đồng kiểu:
+Avoid a contract like:
 
 ~~~text
-đầu ngày <= createdAt <= 23:59:59.999...
+start of day <= createdAt <= 23:59:59.999...
 ~~~
 
-với số chữ số thập phân được chọn tùy ý.
+with an arbitrarily chosen number of fractional digits.
 
-Database, driver và kiểu dữ liệu có thể có độ chính xác khác nhau. Một mốc “cuối cùng” ở millisecond không bao phủ đúng dữ liệu microsecond hoặc nanosecond nếu chính sách xử lý không tương ứng.
+Databases, drivers, and data types may have different precisions. A "last" timestamp at millisecond precision will not properly cover microsecond or nanosecond data if the handling policy does not match.
 
-Biên trên là đầu ngày kế tiếp và dùng `<` diễn tả ý định rõ ràng hơn.
+Using the start of the next day as the upper bound with `<` expresses the intent more clearly.
 
-Nó vẫn đòi hỏi dữ liệu được chuyển đổi và lưu với quy tắc thời gian nhất quán; Range không tự sửa sự khác biệt precision giữa Java và store.
+It still requires data to be converted and stored with consistent time rules; Range does not automatically fix precision differences between Java and the store.
 
-### 6.2. Khoảng đóng vẫn có chỗ dùng
+### 6.2. Closed intervals still have their place
 
-Nếu nghiệp vụ thật sự yêu cầu bao gồm cả thời điểm kết thúc, dùng `Range.closed` và ánh xạ sang `<=`.
+If the business genuinely requires including the end timestamp, use `Range.closed` and map it to `<=`.
 
-Không chọn khoảng nửa mở chỉ vì đó là một thói quen. Điều quan trọng là ký hiệu, tên tham số và toán tử truy vấn cùng diễn đạt một hợp đồng.
+Do not pick a half-open interval merely out of habit. What matters is that the notation, parameter names, and query operators express one consistent contract.
 
-## 7. Từ ngày theo múi giờ sang Range<Instant>
+## 7. From a time-zoned date to Range<Instant>
 
-Ngày trên giao diện thường là LocalDate theo một múi giờ nghiệp vụ, không phải một ngày UTC mặc định.
+A date on a UI is typically a LocalDate in a business time zone, not a default UTC day.
 
 ~~~java
 import java.time.Instant;
@@ -255,52 +255,52 @@ Instant end = day.plusDays(1).atStartOfDay(zone).toInstant();
 Range<Instant> localDay = Range.rightOpen(start, end);
 ~~~
 
-Hai biên được tính từ hai ngày lịch trong cùng một múi giờ.
+Both bounds are computed from two calendar dates in the same time zone.
 
-Không thay quy tắc đó bằng:
+Do not replace that rule with:
 
 ~~~java
 Instant guessedEnd = start.plusSeconds(24 * 60 * 60);
 ~~~
 
-nếu ý định là “hết ngày lịch tại múi giờ được chọn”. Ở các múi giờ có chuyển đổi giờ theo mùa hoặc quy tắc lịch sử liên quan, một ngày không luôn tương đương đúng 24 giờ trên timeline.
+if the intent is "end of the calendar day in the chosen time zone". In time zones with daylight saving time transitions or relevant historical rule changes, one day does not always equal exactly 24 hours on the timeline.
 
-### 7.1. Chọn kiểu thời gian theo ý nghĩa
+### 7.1. Choosing temporal types by meaning
 
-| Kiểu | Ý nghĩa cần lưu ý |
+| Type | Meaning to note |
 | --- | --- |
-| Instant | Một thời điểm trên timeline |
-| LocalDate | Một ngày lịch, chưa có múi giờ/thời điểm cụ thể |
-| LocalDateTime | Ngày giờ cục bộ, chưa xác định offset hoặc zone |
-| OffsetDateTime | Ngày giờ kèm offset |
-| ZonedDateTime | Ngày giờ kèm zone và quy tắc liên quan |
+| Instant | A point on the timeline |
+| LocalDate | A calendar date, without a specific time zone/instant |
+| LocalDateTime | Local date and time, without an offset or zone |
+| OffsetDateTime | Date and time with an offset |
+| ZonedDateTime | Date and time with a zone and associated rules |
 
-Khi trường database biểu diễn một thời điểm, thường cần chuẩn hóa đầu vào thành Instant hoặc một biểu diễn timeline tương thích trước khi so sánh.
+When a database field represents an instant in time, input typically needs to be normalized to Instant or a compatible timeline representation before comparison.
 
-Không gán một LocalDateTime vào UTC chỉ để làm code chạy nếu đầu vào thực sự được hiểu theo múi giờ người dùng.
+Do not assign a LocalDateTime to UTC just to make the code run if the input is actually interpreted in the user's time zone.
 
-### 7.2. Bộ lọc ngày bao gồm ngày kết thúc
+### 7.2. Date filters inclusive of the end date
 
-Nếu UI cho người dùng chọn từ ngày 01 đến hết ngày 30, có thể chuyển:
+If the UI lets users select from day 01 through the end of day 30, you can convert:
 
 ~~~text
-fromDate -> đầu ngày 01
-throughDate -> đầu ngày 31 làm biên trên loại trừ
+fromDate -> start of day 01
+throughDate -> start of day 31 as the exclusive upper bound
 ~~~
 
-Trong code, tính từ `throughDate.plusDays(1)` theo zone đã chọn.
+In code, compute this from `throughDate.plusDays(1)` in the selected zone.
 
-Đặt tên tham số rõ ràng: `until` hoặc `toExclusive` không có cùng nghĩa với `throughDate` bao gồm cả ngày kết thúc. Không đổi tên mà giữ một ý nghĩa ngầm khác.
+Name parameters clearly: `until` or `toExclusive` does not have the same meaning as `throughDate`, which includes the end date. Do not rename a parameter while keeping a different implicit meaning.
 
-## 8. Kiểm tra đầu mút theo chính sách ứng dụng
+## 8. Validating endpoints against application policy
 
-Range không thay thế validation nghiệp vụ. Không dựa vào việc gọi được factory để kết luận rằng min không lớn hơn max hoặc khoảng đó có ý nghĩa đối với ứng dụng.
+Range does not replace business validation. Do not rely on a factory call succeeding to conclude that min is not greater than max or that the interval makes sense to the application.
 
-Một factory kiểm tra có thể chọn chính sách:
+A validating factory can enforce a policy:
 
-- Không nhận bound null.
-- Nếu có cả hai đầu mút hữu hạn, lower không được lớn hơn upper.
-- Nếu hai đầu mút bằng nhau, chỉ nhận khoảng bao gồm đầu mút ở cả hai phía.
+- Reject null bounds.
+- If both finite endpoints are present, lower must not be greater than upper.
+- If both endpoints are equal, accept only a range that is inclusive on both sides.
 
 ~~~java
 import java.util.Objects;
@@ -329,7 +329,7 @@ public final class CheckedRanges {
 
             if (comparison > 0) {
                 throw new IllegalArgumentException(
-                        "Biên dưới không được lớn hơn biên trên");
+                        "Lower bound must not exceed upper bound");
             }
 
             if (comparison == 0
@@ -337,7 +337,7 @@ public final class CheckedRanges {
                         || !upper.isInclusive())) {
 
                 throw new IllegalArgumentException(
-                        "Khoảng không chứa đầu mút chung");
+                        "Range does not contain a shared endpoint");
             }
         }
 
@@ -346,77 +346,77 @@ public final class CheckedRanges {
 }
 ~~~
 
-Chính sách từ chối khoảng rỗng là lựa chọn của ví dụ. Một ứng dụng khác có thể chấp nhận và trả tập kết quả rỗng, nhưng phải thực hiện nhất quán.
+Rejecting empty ranges is a policy choice in this example. Another application might accept them and return an empty result set, provided it does so consistently.
 
-Hàm trên không phân tích toàn bộ độ rời rạc của miền. Ví dụ `(10, 11)` không chứa số nguyên nào, dù lower nhỏ hơn upper. Nếu cần phát hiện mọi khoảng không có giá trị trong một miền rời rạc, phải bổ sung logic riêng cho miền đó.
+The function above does not analyze full domain discreteness. For instance, `(10, 11)` contains no integers even though lower is less than upper. If you need to detect every valueless range in a discrete domain, add domain-specific logic.
 
-### 8.1. Khoảng bằng nhau
+### 8.1. Equal-endpoint ranges
 
-| Khoảng | Ý nghĩa với một giá trị a |
+| Range | Meaning for a value a |
 | --- | --- |
-| `[a, a]` | Chứa a |
-| `(a, a)` | Không chứa giá trị |
-| `[a, a)` | Không chứa giá trị |
-| `(a, a]` | Không chứa giá trị |
+| `[a, a]` | Contains a |
+| `(a, a)` | Contains no values |
+| `[a, a)` | Contains no values |
+| `(a, a]` | Contains no values |
 
-Không tự đảo hai đầu mút khi người dùng nhập min lớn hơn max nếu hợp đồng chưa cho phép. Việc tự sửa có thể biến lỗi input thành một truy vấn khác ngoài ý định của client.
+Do not automatically swap the two endpoints when the user enters min greater than max unless the contract explicitly permits it. Auto-correcting can turn an input error into a query that differs from the client's intent.
 
-### 8.2. Validation bổ sung
+### 8.2. Additional validation
 
-Đối với giá tiền, có thể cần:
+For monetary prices, you may need:
 
-- Hai đầu mút không âm.
-- Currency xác định.
-- Scale hoặc quy tắc làm tròn phù hợp.
-- Khoảng giá không quá rộng theo chính sách endpoint.
+- Non-negative endpoints.
+- Specified currency.
+- Appropriate scale or rounding rules.
+- Price range not wider than endpoint policy allows.
 
-Đối với thời gian, có thể cần:
+For time intervals, you may need:
 
-- Múi giờ được xác định.
-- Khoảng truy vấn không dài hơn giới hạn cho phép.
-- Không chấp nhận mốc nằm ngoài khả năng biểu diễn/lưu trữ.
-- Chính sách rõ ràng cho khoảng không có một đầu mút.
+- Specified time zone.
+- Query window not longer than the allowed limit.
+- Rejection of timestamps outside representable/storable limits.
+- Clear policy for single-ended unbounded ranges.
 
-Các quy tắc này không được suy ra chỉ từ việc T là Instant hoặc BigDecimal.
+These rules cannot be inferred merely from T being Instant or BigDecimal.
 
-## 9. Dịch từng biên sang toán tử truy vấn
+## 9. Translating each bound into query operators
 
-Quy tắc nền:
+Baseline rules:
 
-| Bound | Điều kiện tương ứng |
+| Bound | Corresponding condition |
 | --- | --- |
 | Lower inclusive a | `value >= a` |
 | Lower exclusive a | `value > a` |
 | Upper inclusive b | `value <= b` |
 | Upper exclusive b | `value < b` |
-| Lower unbounded | Không thêm điều kiện biên dưới |
-| Upper unbounded | Không thêm điều kiện biên trên |
+| Lower unbounded | Add no lower bound condition |
+| Upper unbounded | Add no upper bound condition |
 
-Các điều kiện hữu hạn được kết hợp bằng AND.
+Finite conditions are combined with AND.
 
-Với `Range.rightOpen(from, until)`:
+For `Range.rightOpen(from, until)`:
 
 ~~~sql
 WHERE created_at >= :from
   AND created_at < :until
 ~~~
 
-Với giá tiền đóng hai đầu:
+For a price closed on both ends:
 
 ~~~sql
 WHERE total >= :minimum
   AND total <= :maximum
 ~~~
 
-SQL ở đây minh họa ý nghĩa toán tử, không phải tên bảng/cột bắt buộc cho mọi ứng dụng.
+SQL here illustrates operator semantics, not mandatory table or column names for every application.
 
-Không thay mọi Range bằng `BETWEEN` một cách máy móc. Một phép BETWEEN bao gồm hai đầu mút không giữ được hợp đồng biên trên loại trừ.
+Do not mechanically replace every Range with `BETWEEN`. A BETWEEN predicate inclusive of both endpoints cannot preserve an exclusive upper bound contract.
 
-Không cần tạo ra các đầu mút cực trị giả để viết `OR :parameter IS NULL` nếu một query builder có thể bỏ hẳn điều kiện của bound không bị chặn.
+There is no need to invent dummy extreme endpoints to write `OR :parameter IS NULL` if a query builder can omit the condition for an unbounded bound altogether.
 
-## 10. Ví dụ adapter với JPA Specification
+## 10. Adapter example with JPA Specification
 
-Giả định entity JPA `PurchaseOrder` có các property:
+Suppose the JPA entity `PurchaseOrder` has the properties:
 
 ~~~text
 id        : Long
@@ -437,7 +437,7 @@ public interface PurchaseOrderRepository
 }
 ~~~
 
-Adapter nhận tên property do server lựa chọn và Range:
+Adapter accepting a server-selected property name and a Range:
 
 ~~~java
 import java.util.ArrayList;
@@ -493,11 +493,11 @@ public final class OrderSpecifications {
 }
 ~~~
 
-Khi cả hai bound không bị chặn, adapter không thêm phép so sánh giá trị; conjunction không có điều kiện đóng vai trò đúng trong tổ hợp này.
+When both bounds are unbounded, the adapter adds no value comparisons; an empty conjunction evaluates to true in this composition.
 
-Adapter không tự kiểm tra thứ tự đầu mút. Đầu vào cần được tạo qua chính sách validation đã chọn trước đó.
+The adapter does not validate endpoint order itself. Inputs should be constructed through the validation policy chosen earlier.
 
-### 10.1. Kết hợp nhiều Range và phạm vi bắt buộc
+### 10.1. Combining multiple Ranges and mandatory scopes
 
 ~~~java
 Range<Instant> period = Range.rightOpen(from, until);
@@ -521,39 +521,39 @@ Page<PurchaseOrder> result =
         orders.findAll(specification, pageable);
 ~~~
 
-Snippet giả định `orders`, `pageable`, `from`, `until` và `currentTenantId` đã được xác định trong service, cùng các import Spring Data tương ứng.
+This snippet assumes `orders`, `pageable`, `from`, `until`, and `currentTenantId` are already defined in the service, along with the appropriate Spring Data imports.
 
-`currentTenantId` phải đến từ phạm vi đã được xác thực của ứng dụng. Nó không được thay bằng một đầu vào client chưa được kiểm tra quyền.
+`currentTenantId` must come from the application's authenticated context. It must not be replaced by an unchecked client input.
 
-Kết quả có ý nghĩa:
+The resulting semantics are:
 
 ~~~text
-đúng tenant
-AND nằm trong cửa sổ createdAt
-AND nằm trong khoảng total
+correct tenant
+AND within createdAt window
+AND within total range
 ~~~
 
-Một Range không bị chặn phải bỏ riêng bộ lọc đó, không làm mất tenantScope.
+An unbounded Range must drop only that filter, without dropping tenantScope.
 
-### 10.2. Tên property và kiểu phải do ứng dụng kiểm soát
+### 10.2. Property names and types must be controlled by the application
 
-Trong snippet, `"createdAt"` và `"total"` là các hằng tên được server chọn.
+In the snippet, `"createdAt"` and `"total"` are server-chosen constant names.
 
-Không nhận trực tiếp một tên property bất kỳ từ HTTP rồi đưa vào adapter này. Một hợp đồng lọc động cần allowlist và ánh xạ kiểu tương ứng.
+Do not take an arbitrary property name directly from HTTP and pass it into this adapter. A dynamic filtering contract needs an allowlist and corresponding type mapping.
 
-Criteria API ở trên vẫn dùng tên property dạng chuỗi. Sai tên hoặc dùng Range<BigDecimal> cho property thời gian có thể chỉ được phát hiện khi xây/thực thi query. Có thể dùng metamodel tĩnh hoặc adapter chuyên biệt để tăng kiểm soát kiểu trong dự án.
+The Criteria API above still uses string property names. A wrong name or passing a Range<BigDecimal> for a temporal property might only be detected when building or executing the query. You can use a static metamodel or specialized adapters to strengthen type safety in a project.
 
-### 10.3. Không áp dụng nguyên code JPA cho mọi store
+### 10.3. Do not apply JPA code verbatim to every store
 
-`Specification`, CriteriaBuilder và JpaSpecificationExecutor thuộc tích hợp JPA. MongoDB, Elasticsearch, Cassandra hoặc một store khác cần điểm mở rộng và toán tử riêng mà mô-đun đó hỗ trợ.
+`Specification`, CriteriaBuilder, and JpaSpecificationExecutor belong to the JPA integration. MongoDB, Elasticsearch, Cassandra, or another store requires the extension points and operators supported by that module.
 
-Quy tắc chuyển bound thành phép so sánh có thể tái sử dụng về ý nghĩa, nhưng class API và khả năng thực thi không giống nhau.
+The rule for translating bounds into comparisons is semantically reusable, but the API classes and execution capabilities are not the same.
 
-Một mô-đun có thể hỗ trợ Range trực tiếp ở một số query method hoặc API truy vấn. Cần xác nhận hợp đồng cụ thể của mô-đun và phiên bản, thay vì suy từ việc Commons có lớp Range.
+A module may support Range directly in certain query methods or query APIs. Confirm the exact contract of the specific module and version instead of inferring it from the fact that Commons has the Range class.
 
-## 11. Derived query chỉ phù hợp khi chữ ký giữ đúng ngữ nghĩa
+## 11. Derived queries only fit when the signature preserves semantics
 
-Với khoảng thời gian hữu hạn `[from, until)`, một method JPA có thể được khai báo tường minh:
+For a finite time interval `[from, until)`, a JPA method can be declared explicitly:
 
 ~~~java
 Page<PurchaseOrder>
@@ -564,22 +564,22 @@ Page<PurchaseOrder>
                 Pageable pageable);
 ~~~
 
-Khi dùng chữ ký này, hai đầu mút phải hiện diện và có đúng chính sách inclusive/exclusive tương ứng.
+When using this signature, both endpoints must be present and must have the exact corresponding inclusive/exclusive policy.
 
-Nó không thể tự xử lý mọi kiểu Range chỉ bằng cách truyền hai giá trị:
+It cannot handle every kind of Range simply by passing two values:
 
-- Range có biên mở phía dưới cần `>`, không phải `>=`.
-- Range có biên trên đóng cần `<=`, không phải `<`.
-- Range một phía có thể cần một phương thức hoặc nhánh query khác.
-- Range không bị chặn không có hai đầu mút để lấy.
+- A Range with an exclusive lower bound requires `>`, not `>=`.
+- A Range with an inclusive upper bound requires `<=`, not `<`.
+- A one-sided Range may require a different method or query branch.
+- An unbounded Range has no two endpoints to extract.
 
-Nếu đầu vào hỗ trợ linh hoạt cả bốn loại biên và các trường hợp không bị chặn, adapter query builder thường biểu diễn chính sách rõ hơn một method cố định.
+If inputs flexibly support all four bound combinations and unbounded cases, a query builder adapter usually expresses the policy more clearly than a fixed method.
 
-Không mặc định khai báo `findByCreatedAtBetween(Range<Instant> range)` sẽ hoạt động trên mọi repository. Khả năng nhận Range trong derived query là hợp đồng của mô-đun cụ thể.
+Do not assume declaring `findByCreatedAtBetween(Range<Instant> range)` will work on every repository. Accepting Range in a derived query is a module-specific contract.
 
-## 12. Chuyển đổi Range cần giữ nguyên ý nghĩa
+## 12. Transforming Range must preserve meaning
 
-Một phép biến đổi tăng theo thứ tự có thể thuận tiện:
+An order-preserving transformation can be convenient:
 
 ~~~java
 Range<Integer> original = Range.closed(10, 20);
@@ -588,43 +588,43 @@ Range<Integer> doubled = original.map(
         value -> Math.multiplyExact(value, 2));
 ~~~
 
-Kết quả có các đầu mút tương ứng là 20 và 40, giữ loại bound theo cơ chế map của Range.
+The result has endpoints 20 and 40, keeping the bound types according to Range's map mechanism.
 
-Tuy nhiên, map không phải một bộ chứng minh rằng mọi hàm chuyển đổi đều bảo toàn thứ tự và ngữ nghĩa.
+However, map is not a proof that every transformation function preserves order and semantics.
 
-Ví dụ nhân với một số âm đảo thứ tự giá trị. Làm tròn thời gian hoặc tiền có thể đưa hai đầu mút khác nhau về cùng một giá trị, làm thay đổi ý nghĩa của khoảng mở.
+For example, multiplying by a negative number reverses value order. Rounding time or money can collapse two distinct endpoints into the same value, changing the meaning of an open interval.
 
-Nếu đổi đơn vị, scale, precision hoặc múi giờ, hãy kiểm tra:
+If you change units, scale, precision, or time zone, check:
 
-1. Hàm chuyển đổi có giữ thứ tự không.
-2. Có mất độ chính xác hoặc overflow không.
-3. Có làm hai đầu mút trùng nhau không.
-4. Loại bound còn phù hợp không.
-5. Store so sánh trên biểu diễn nào.
+1. Does the transformation function preserve order?
+2. Is there any precision loss or overflow?
+3. Does it cause the two endpoints to coincide?
+4. Are the bound types still appropriate?
+5. Which representation does the store compare against?
 
-Không dùng map để âm thầm “sửa” một khoảng đầu vào không hợp lệ.
+Do not use map to silently "fix" an invalid input range.
 
-## 13. SQL NULL và bound không bị chặn là hai khái niệm khác nhau
+## 13. SQL NULL and unbounded bounds are different concepts
 
-Bound unbounded biểu diễn việc không đặt một giới hạn ở phía đó.
+An unbounded bound expresses the absence of a limit on that side.
 
-Nó không có nghĩa:
+It does not mean:
 
 ~~~sql
 value IS NULL
 ~~~
 
-Một điều kiện so sánh SQL với đầu mút thường không nhận các dòng có value NULL như một giá trị bình thường trong khoảng.
+An SQL comparison condition against an endpoint typically does not match rows with NULL values as ordinary values inside the range.
 
-Nếu adapter bỏ cả hai phép so sánh của một Range không bị chặn, các dòng có field NULL có thể vẫn nằm trong tập kết quả theo những điều kiện khác của query. Range.unbounded không tự thêm `IS NOT NULL`.
+If an adapter omits both comparisons for an unbounded Range, rows with a NULL field may still appear in the result set under other query conditions. Range.unbounded does not automatically add `IS NOT NULL`.
 
-Khi nghiệp vụ phân biệt “chưa có giá”, “có mọi mức giá” và “giá nằm trong khoảng”, cần một lựa chọn lọc NULL riêng, không dùng null endpoint để biểu diễn tất cả các trường hợp.
+When the business distinguishes "no price yet", "any price", and "price within range", a dedicated NULL filter option is needed rather than using null endpoints to represent every case.
 
-## 14. Kiểm tra đầu mút và truy vấn thực tế
+## 14. Testing endpoints and real queries
 
-### 14.1. Kiểm tra trong bộ nhớ
+### 14.1. In-memory checks
 
-Với giá từ 100 đến dưới 500:
+For prices from 100 to less than 500:
 
 ~~~java
 Range<BigDecimal> prices = Range.rightOpen(
@@ -637,76 +637,76 @@ assertFalse(prices.contains(new BigDecimal("500.00")));
 assertFalse(prices.contains(new BigDecimal("99.99")));
 ~~~
 
-Snippet giả định static import assertion tương ứng. Nó xác minh lựa chọn loại bound, chưa xác minh query của store.
+This snippet assumes the corresponding static assertion imports. It verifies bound type selection, not store query execution.
 
-### 14.2. Kiểm tra khoảng thời gian liên tiếp
+### 14.2. Testing consecutive time intervals
 
-Cho hai cửa sổ `[a, b)` và `[b, c)`, tạo dữ liệu:
+Given two windows `[a, b)` and `[b, c)`, create test data:
 
-| Giá trị createdAt | Cửa sổ thứ nhất | Cửa sổ thứ hai |
+| createdAt value | First window | Second window |
 | --- | --- | --- |
-| Trước a | Không | Không |
-| Đúng a | Có | Không |
-| Giữa a và b | Có | Không |
-| Đúng b | Không | Có |
-| Giữa b và c | Không | Có |
-| Đúng c | Không | Không |
+| Before a | No | No |
+| Exactly a | Yes | No |
+| Between a and b | Yes | No |
+| Exactly b | No | Yes |
+| Between b and c | No | Yes |
+| Exactly c | No | No |
 
-Nếu record tại b xuất hiện trong cả hai truy vấn, cần kiểm tra biên trên có bị chuyển thành `<=` hoặc BETWEEN bao gồm hai đầu không.
+If a record at b appears in both queries, check whether the upper bound was turned into `<=` or an inclusive BETWEEN.
 
-### 14.3. Ma trận kiểm tra bổ sung
+### 14.3. Additional test matrix
 
-| Nhóm | Tình huống cần xác minh |
+| Category | Scenarios to verify |
 | --- | --- |
-| Loại bound | Cả bốn tổ hợp đóng/mở |
-| Thiếu đầu mút | Chỉ lower, chỉ upper, cả hai unbounded |
-| Thứ tự | Lower nhỏ hơn, bằng và lớn hơn upper |
-| Kiểu số | BigDecimal có scale khác nhau, âm theo miền dữ liệu |
-| Thời gian | Ngày lịch theo zone đã chọn, các ngày có chuyển đổi offset nếu hỗ trợ |
-| Precision | Giá trị đọc lại từ store sát đầu mút |
-| NULL | Giá trị NULL được xử lý đúng hợp đồng riêng |
-| Tổ hợp | Hai Range kết hợp bằng AND |
-| Phạm vi | Range unbounded vẫn giữ tenant/quyền truy cập |
-| Hiệu năng | Bộ lọc, chỉ mục, sort và page size phù hợp |
+| Bound types | All four inclusive/exclusive combinations |
+| Missing endpoints | Lower only, upper only, both unbounded |
+| Ordering | Lower less than, equal to, and greater than upper |
+| Numeric types | BigDecimal with different scales, negatives per domain |
+| Temporal | Calendar dates in chosen zone, offset transition days if supported |
+| Precision | Values read back from store near endpoints |
+| NULL | NULL values handled per separate contract |
+| Composition | Two Ranges combined with AND |
+| Scoping | Unbounded Range still preserves tenant/access permissions |
+| Performance | Appropriate filters, indexes, sorting, and page size |
 
-### 14.4. Readback và precision của store
+### 14.4. Readback and store precision
 
-Một Instant ở Java có thể được lưu theo precision khác tùy kiểu cột, driver và cấu hình.
+A Java Instant may be stored at a different precision depending on column type, driver, and configuration.
 
-Trong kiểm tra tích hợp, hãy lưu fixture, đọc lại giá trị thực tế rồi xác minh truy vấn biên theo biểu diễn đã được hỗ trợ. Nếu chỉ dùng object trước khi lưu để suy ra vị trí chính xác của record, bạn có thể bỏ sót việc làm tròn hoặc cắt precision.
+In integration tests, persist fixtures, read back the actual stored values, and verify boundary queries against the supported representation. If you only rely on the pre-save object to infer exact record placement, you may miss rounding or precision truncation.
 
-Tương tự, giá tiền cần được lưu theo scale và kiểu số phù hợp với hợp đồng.
+Similarly, prices must be stored with the scale and numeric type matching the contract.
 
-Range giữ hai đầu mút trong Java; nó không tự đồng bộ quy tắc precision giữa Java và database.
+Range holds two endpoints in Java; it does not synchronize precision rules between Java and the database.
 
-## 15. Lỗi thường gặp
+## 15. Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 | --- | --- | --- |
-| Nhầm leftOpen với rightOpen | Bao gồm/loại sai đầu mút | Viết ký hiệu toán học trước khi chọn factory |
-| Truyền null vào factory hữu hạn | Không biểu diễn được ý định không giới hạn | Dùng Bound.unbounded |
-| Dùng BETWEEN cho mọi Range | Mất biên loại trừ | Dịch từng bound thành toán tử |
-| Không kiểm tra lower/upper | Bộ lọc vô nghĩa hoặc rỗng ngoài ý muốn | Áp dụng validation miền |
-| Dùng double tạo mốc tiền | Đầu mút có sai số ngoài hợp đồng | Dùng BigDecimal theo quy tắc rõ ràng |
-| Cộng đúng 24 giờ cho mọi ngày lịch | Lệch cửa sổ tại một số zone/ngày | Tính đầu hai ngày lịch theo zone |
-| Tạo mốc cuối ngày bằng millisecond | Bỏ sót dữ liệu precision cao hơn | Dùng đầu ngày kế tiếp làm biên loại trừ |
-| Cho rằng Range tạo query tự động | Không có bộ lọc hoặc method không hỗ trợ | Dùng API của mô-đun cụ thể |
-| Bỏ scope khi Range unbounded | Truy vấn rộng hơn phạm vi được phép | Giữ điều kiện bắt buộc độc lập |
-| Coi unbounded là IS NULL | Sai ý nghĩa dữ liệu thiếu | Thiết kế bộ lọc NULL riêng |
-| Map bằng hàm đảo thứ tự | Khoảng sau biến đổi sai | Kiểm tra và xây lại chính sách biên phù hợp |
-| Chỉ test contains | Không phát hiện lỗi adapter/store | Kiểm tra thêm query tích hợp và readback |
+| Confusing leftOpen with rightOpen | Wrong endpoint included/excluded | Write mathematical notation before choosing factory |
+| Passing null to finite factory | Cannot express unbounded intent | Use Bound.unbounded |
+| Using BETWEEN for every Range | Loses exclusive bounds | Translate each bound into an operator |
+| Not checking lower/upper | Meaningless or unintentionally empty filter | Apply domain validation |
+| Using double for money bounds | Endpoints have out-of-contract precision errors | Use BigDecimal with explicit rules |
+| Adding exactly 24 hours for every calendar day | Window drift on some zones/dates | Compute starts of two calendar dates in the zone |
+| Creating end-of-day with milliseconds | Misses higher-precision data | Use start of next day as exclusive bound |
+| Assuming Range generates queries automatically | Missing filter or unsupported method | Use the specific module's API |
+| Dropping scope when Range is unbounded | Query wider than permitted scope | Keep mandatory conditions independent |
+| Treating unbounded as IS NULL | Wrong semantics for missing data | Design a separate NULL filter |
+| Mapping with order-reversing function | Transformed range is wrong | Re-check and build appropriate bound policy |
+| Only testing contains | Misses adapter/store bugs | Also test integration queries and readback |
 
-## 16. Bài thực hành
+## 16. Practice exercises
 
-1. Tạo Range<BigDecimal> cho giá bao gồm hai đầu và cho giá có biên trên loại trừ.
-2. Tạo Range chỉ có biên dưới và giải thích vì sao không dùng một giá trị max giả.
-3. Chuyển một ngày người dùng chọn thành Range<Instant> theo zone nghiệp vụ.
-4. Chọn rõ hành vi khi lower lớn hơn upper hoặc hai đầu bằng nhau.
-5. Viết adapter chuyển từng bound thành toán tử đúng cho store đang dùng.
-6. Kết hợp khoảng thời gian, khoảng giá và phạm vi tenant bằng AND.
-7. Kiểm tra các record đúng tại lower và upper.
-8. Kiểm tra hai cửa sổ thời gian liên tiếp không cùng nhận một record tại biên chung.
-9. Lưu và đọc lại fixture để kiểm tra precision thực tế.
-10. Giải thích giới hạn nào thuộc Range, giới hạn nào thuộc validation và giới hạn nào thuộc mô-đun lưu trữ.
+1. Create Range<BigDecimal> for prices inclusive on both ends and for prices with an exclusive upper bound.
+2. Create a Range with only a lower bound and explain why a dummy max value is not used.
+3. Convert a user-selected calendar date into Range<Instant> in a business time zone.
+4. Explicitly define behavior when lower is greater than upper or both endpoints are equal.
+5. Write an adapter translating each bound into the right operators for the store in use.
+6. Combine a time interval, a price range, and a tenant scope with AND.
+7. Verify records exactly at lower and upper bounds.
+8. Verify that two consecutive time windows do not both match a record at the shared boundary.
+9. Persist and read back fixtures to verify actual precision.
+10. Explain which limitations belong to Range, which belong to validation, and which belong to the storage module.
 
-Bài thực hành đạt yêu cầu khi **kiểu dữ liệu, đầu mút và ký hiệu khoảng có cùng ý nghĩa**, đồng thời truy vấn thực tế giữ đúng **toán tử biên, phạm vi dữ liệu và chính sách precision** đã công bố.
+The exercise is complete when **data types, endpoints, and interval notation share the same meaning**, and actual queries preserve the published **boundary operators, data scope, and precision policy**.

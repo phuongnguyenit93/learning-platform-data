@@ -1,93 +1,93 @@
-# Phân biệt kiến thức trong trọng số với dữ liệu được truy xuất
+# Distinguishing Parametric Knowledge from Retrieved Data
 
-## Vì sao cần phân biệt hai loại kiến thức?
+## Why Distinguish Between the Two Types of Knowledge?
 
-Một mô hình ngôn ngữ có thể trả lời câu hỏi về Java, giải thích một khái niệm quen thuộc hoặc viết một đoạn mã dựa trên những mẫu mà nó đã học trong quá trình huấn luyện. Nhưng khi được hỏi về chính sách nghỉ phép vừa thay đổi của công ty, phiên bản API nội bộ mới phát hành hoặc trạng thái của một đơn hàng, mô hình cần thông tin từ nguồn dữ liệu hiện hành.
+A language model can answer questions about Java, explain a familiar concept, or write a code snippet based on patterns it learned during training. However, when asked about a company's recently updated leave policy, a newly released internal API version, or the status of an order, the model needs information from current data sources.
 
-Hai tình huống này dựa trên hai nguồn tri thức khác nhau:
+These two scenarios rely on two different sources of knowledge:
 
-- **Kiến thức trong trọng số (parametric knowledge)** là những mẫu và mối liên hệ mà mô hình đã học, được mã hóa phân tán trong các tham số của nó.
-- **Dữ liệu được truy xuất (retrieved knowledge)** là nội dung lấy từ nguồn bên ngoài tại thời điểm xử lý câu hỏi, sau đó được đưa vào ngữ cảnh để mô hình sử dụng.
+- **Parametric knowledge** consists of patterns and relationships the model has learned, encoded distributedly across its parameters.
+- **Retrieved knowledge** is content fetched from external sources at query processing time, then injected into the context for the model to use.
 
-Retrieval-Augmented Generation (RAG) kết hợp hai nguồn này. Mô hình ngôn ngữ đảm nhiệm việc hiểu câu hỏi và diễn đạt câu trả lời; hệ thống truy xuất cung cấp bằng chứng phù hợp từ tài liệu hoặc kho dữ liệu mà ứng dụng quản lý.
+Retrieval-Augmented Generation (RAG) combines these two sources. The language model handles understanding the question and phrasing the answer; the retrieval system provides relevant evidence from documents or data stores managed by the application.
 
-## Kiến thức trong trọng số của mô hình
+## The Model's Parametric Knowledge
 
-Trong giai đoạn huấn luyện, mô hình xử lý lượng lớn văn bản và điều chỉnh các tham số để dự đoán token tiếp theo. Qua quá trình đó, mô hình hình thành các biểu diễn về ngôn ngữ, khái niệm, quan hệ và nhiều thông tin đã xuất hiện trong dữ liệu huấn luyện. Những gì mô hình có thể vận dụng từ các tham số này thường được gọi là kiến thức trong trọng số.
+During training, the model processes large volumes of text and adjusts its parameters to predict the next token. Through that process, the model forms representations of language, concepts, relationships, and much information present in the training data. What the model can draw upon from these parameters is commonly called parametric knowledge.
 
-Đặc điểm của nguồn kiến thức này:
+Characteristics of this knowledge source:
 
-- **Được tích lũy trước khi suy luận:** mô hình sử dụng những gì đã học khi được huấn luyện hoặc tinh chỉnh. Một lời nhắc thông thường không làm thay đổi các trọng số đó.
-- **Được lưu trữ phân tán:** kiến thức không nằm trong một bảng dữ liệu có thể truy vấn theo khóa. Một khái niệm có thể được biểu diễn qua nhiều tham số và mối liên hệ.
-- **Khó truy nguyên nguồn:** mô hình thường không thể chỉ ra chính xác tài liệu huấn luyện nào đã tạo nên một câu trả lời.
-- **Không tự cập nhật theo sự kiện mới:** muốn thay đổi kiến thức đã học cần một quy trình cập nhật mô hình phù hợp, chẳng hạn huấn luyện hoặc tinh chỉnh lại. Việc này có chi phí và quy trình kiểm soát riêng.
-- **Có thể tạo câu trả lời nghe hợp lý nhưng sai:** mô hình sinh nội dung dựa trên các mẫu đã học, không thực hiện tra cứu cơ sở dữ liệu cho từng phát biểu.
+- **Accumulated prior to inference:** the model uses what it learned during training or fine-tuning. A standard prompt does not alter those weights.
+- **Stored distributedly:** knowledge does not sit in a data table queryable by key. A single concept may be represented across many parameters and connections.
+- **Hard to trace provenance:** the model typically cannot pinpoint which exact training document produced a given answer.
+- **Does not self-update with new events:** changing learned knowledge requires an appropriate model-update process, such as retraining or fine-tuning. This carries its own costs and governance workflows.
+- **Can produce plausible-sounding yet wrong answers:** the model generates content based on learned patterns rather than executing a database lookup for each claim.
 
-Ví dụ, mô hình có thể giải thích ý nghĩa của HTTP, cách hoạt động của dependency injection hoặc cú pháp Java phổ biến mà không cần ứng dụng gửi kèm tài liệu giải thích ở mỗi lượt hỏi. Tuy nhiên, không nên mặc định rằng mô hình biết chính xác phiên bản thư viện mới nhất hoặc quy định riêng của một tổ chức.
+For example, the model can explain the meaning of HTTP, how dependency injection works, or common Java syntax without the application sending explanatory documents on every turn. However, you should not assume the model knows the exact latest library version or an organization's private rules.
 
-Kiến thức trong trọng số cũng không đồng nghĩa với một bản sao đầy đủ, chính xác của dữ liệu huấn luyện. Mô hình có thể không nhớ một chi tiết đã từng xuất hiện, có thể kết hợp thông tin theo cách không chính xác và không cung cấp được bằng chứng cho từng kết luận.
+Parametric knowledge also does not equate to a complete, exact copy of the training data. The model may forget a detail that appeared in training, combine information inaccurately, and fail to provide evidence for individual conclusions.
 
-## Dữ liệu được truy xuất từ nguồn bên ngoài
+## Retrieved Data from External Sources
 
-Dữ liệu được truy xuất tồn tại ngoài trọng số của mô hình, trong các nguồn do ứng dụng hoặc tổ chức quản lý. Nguồn đó có thể là tài liệu hướng dẫn, quy trình nghiệp vụ, trang wiki, hợp đồng, cơ sở tri thức hoặc bản ghi được lấy từ một hệ thống khác.
+Retrieved data lives outside the model's weights, in sources managed by the application or organization. Those sources can include user guides, business procedures, wiki pages, contracts, knowledge bases, or records fetched from another system.
 
-Trong một hệ thống RAG điển hình, dữ liệu được chuẩn bị trước khi người dùng đặt câu hỏi:
+In a typical RAG system, data is prepared before users ask questions:
 
-1. **Nạp dữ liệu:** đọc tài liệu từ nguồn được cho phép, trích xuất văn bản và metadata như tên tài liệu, phiên bản, bộ phận sở hữu hoặc quyền truy cập.
-2. **Chia nhỏ tài liệu:** tách nội dung thành các đoạn (chunk) có kích thước phù hợp. Mỗi đoạn cần giữ đủ ngữ cảnh để có thể hiểu khi được truy xuất riêng.
-3. **Tạo embedding:** chuyển nội dung mỗi đoạn thành vector biểu diễn ngữ nghĩa bằng mô hình embedding.
-4. **Lưu trữ:** lưu vector cùng nội dung hoặc tham chiếu đến nội dung và metadata trong vector store.
+1. **Data ingestion:** reading documents from authorized sources, extracting text and metadata such as document name, version, owning department, or access permissions.
+2. **Document splitting:** dividing content into chunks of appropriate size. Each chunk must retain enough context to be understandable when retrieved on its own.
+3. **Embedding generation:** converting each chunk's content into a semantic vector representation using an embedding model.
+4. **Storage:** storing the vectors along with the content or a reference to the content and metadata in a vector store.
 
-Khi có câu hỏi, ứng dụng tạo embedding cho câu hỏi, tìm những đoạn có độ tương đồng phù hợp, có thể kết hợp lọc metadata hoặc tìm kiếm từ khóa, rồi đưa các đoạn được chọn vào prompt gửi cho mô hình ngôn ngữ. Mô hình sử dụng ngữ cảnh đó để tạo câu trả lời.
+When a question arrives, the application generates an embedding for the question, searches for chunks with suitable similarity—optionally combining metadata filtering or keyword search—and places the selected chunks into the prompt sent to the language model. The model uses that context to generate an answer.
 
-Vector embedding không phải là bản thân tài liệu và cũng không phải một mô hình ngôn ngữ thu nhỏ. Nó là biểu diễn số phục vụ việc tìm kiếm các nội dung có liên quan về mặt ngữ nghĩa. Muốn kiểm tra bằng chứng, ứng dụng vẫn cần truy cập nội dung gốc hoặc phần văn bản đã được lưu cùng vector.
+A vector embedding is neither the document itself nor a miniature language model. It is a numerical representation used to search for semantically related content. To inspect evidence, the application still needs access to the original content or the text stored alongside the vector.
 
-Vì dữ liệu nằm ngoài trọng số, tổ chức có thể cập nhật tài liệu, nạp lại các phần thay đổi và lập chỉ mục lại mà không cần huấn luyện lại mô hình ngôn ngữ. Cách cập nhật cụ thể phụ thuộc vào nguồn dữ liệu, chiến lược đồng bộ và vector store.
+Because the data resides outside the weights, an organization can update documents, re-ingest changed parts, and re-index without retraining the language model. The exact update mechanism depends on the data source, synchronization strategy, and vector store.
 
-## So sánh hai nguồn tri thức
+## Comparing the Two Knowledge Sources
 
-| Tiêu chí | Kiến thức trong trọng số | Dữ liệu được truy xuất |
+| Criterion | Parametric Knowledge | Retrieved Data |
 |---|---|---|
-| Vị trí lưu trữ | Trong các tham số của mô hình | Trong tài liệu, cơ sở dữ liệu, chỉ mục hoặc hệ thống bên ngoài |
-| Thời điểm có được | Chủ yếu trong huấn luyện và tinh chỉnh | Được nạp trước và truy xuất khi xử lý câu hỏi |
-| Cập nhật | Thường cần cập nhật hoặc thay mô hình | Có thể cập nhật nguồn, đồng bộ và lập chỉ mục lại |
-| Truy nguyên | Khó xác định nguồn cụ thể | Có thể giữ metadata, định danh tài liệu và vị trí đoạn trích |
-| Phạm vi phù hợp | Kiến thức nền, ngôn ngữ, mẫu lập luận đã học | Thông tin nội bộ, chuyên biệt, thay đổi thường xuyên hoặc cần bằng chứng |
-| Giới hạn | Có thể thiếu, lỗi thời hoặc được diễn đạt sai | Có thể không tìm thấy, tìm nhầm, thiếu ngữ cảnh hoặc lấy từ nguồn kém chất lượng |
-| Chi phí vận hành | Chi phí huấn luyện/cập nhật mô hình và suy luận | Chi phí nạp dữ liệu, embedding, lưu trữ, tìm kiếm và suy luận |
+| Storage location | Inside the model's parameters | In documents, databases, indexes, or external systems |
+| When acquired | Primarily during training and fine-tuning | Pre-ingested and retrieved at query processing time |
+| Updating | Typically requires updating or replacing the model | Can update sources, synchronize, and re-index |
+| Provenance | Hard to identify the specific source | Can retain metadata, document IDs, and passage locations |
+| Suitable scope | Background knowledge, language, learned reasoning patterns | Internal, specialized, frequently changing, or evidence-backed information |
+| Limitations | May be incomplete, outdated, or misstated | May be missed, misretrieved, lack context, or come from poor-quality sources |
+| Operating cost | Model training/updating and inference costs | Ingestion, embedding, storage, search, and inference costs |
 
-Hai nguồn này bổ sung cho nhau. Truy xuất tài liệu không thay thế khả năng hiểu ngôn ngữ và tổng hợp của mô hình; kiến thức trong trọng số cũng không thay thế được nguồn dữ liệu nghiệp vụ cần cập nhật và kiểm chứng.
+These two sources complement each other. Document retrieval does not replace the model's language understanding and synthesis capabilities; likewise, parametric knowledge cannot replace business data sources that require updates and verification.
 
-## Hai nguồn tri thức phối hợp trong Spring AI RAG như thế nào?
+## How Do the Two Knowledge Sources Work Together in Spring AI RAG?
 
-Trong ứng dụng Spring AI, có thể xem RAG là một pipeline nằm giữa câu hỏi của người dùng và lời gọi mô hình. Các thành phần thường gặp gồm:
+In a Spring AI application, RAG can be viewed as a pipeline sitting between the user's question and the model call. Common components include:
 
-- **Document và bộ nạp dữ liệu:** biểu diễn nội dung cùng metadata, đồng thời đọc dữ liệu từ các nguồn được hỗ trợ.
-- **Text splitter:** chia tài liệu thành những đoạn có thể truy xuất độc lập.
-- **EmbeddingModel:** tạo vector cho các đoạn tài liệu và câu hỏi.
-- **VectorStore:** lưu trữ vector, nội dung và metadata; thực hiện tìm kiếm tương đồng.
-- **ChatModel hoặc ChatClient:** nhận câu hỏi cùng ngữ cảnh đã truy xuất và sinh câu trả lời.
+- **Document and document readers:** represent content with metadata while reading data from supported sources.
+- **Text splitter:** splits documents into independently retrievable chunks.
+- **EmbeddingModel:** generates vectors for document chunks and questions.
+- **VectorStore:** stores vectors, content, and metadata; performs similarity search.
+- **ChatModel or ChatClient:** receives the question alongside retrieved context and generates an answer.
 
-Luồng xử lý có thể hình dung như sau:
+The processing flow can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A[Kho tài liệu bên ngoài] --> B[Nạp và chuẩn hóa]
-    B --> C[Chia thành các chunk]
+    A[External document repository] --> B[Ingest and normalize]
+    B --> C[Split into chunks]
     C --> D[EmbeddingModel]
     D --> E[(VectorStore)]
-    U[Câu hỏi người dùng] --> Q[Embedding câu hỏi]
+    U[User question] --> Q[Embed question]
     Q --> E
-    E --> R[Chọn đoạn liên quan và metadata]
-    R --> P[Tạo prompt có ngữ cảnh]
+    E --> R[Select relevant chunks and metadata]
+    R --> P[Build prompt with context]
     U --> P
     P --> M[ChatModel]
-    M --> O[Câu trả lời và dẫn nguồn]
+    M --> O[Answer and citations]
 ```
 
-Ở bước suy luận, mô hình vẫn dùng kiến thức trong trọng số để hiểu câu hỏi, kết nối các ý và tạo câu trả lời. Các đoạn được truy xuất bổ sung dữ kiện cụ thể mà ứng dụng muốn mô hình căn cứ vào. Việc đưa đoạn văn vào prompt chỉ bổ sung ngữ cảnh cho lượt gọi hiện tại; nó không ghi nội dung đó vào trọng số mô hình.
+At inference time, the model still uses parametric knowledge to understand the question, connect ideas, and formulate an answer. The retrieved passages supply the specific facts the application wants the model to rely on. Placing passages into the prompt only enriches context for the current call; it does not write that content into the model's weights.
 
-Ví dụ dưới đây minh họa cách yêu cầu `VectorStore` tìm các đoạn liên quan bằng Spring AI. Tên API và tùy chọn có thể thay đổi theo phiên bản Spring AI mà dự án sử dụng.
+The example below illustrates how to query `VectorStore` for relevant chunks using Spring AI. API names and options may vary depending on the Spring AI version your project uses.
 
 ```java
 SearchRequest request = SearchRequest.builder()
@@ -99,52 +99,52 @@ SearchRequest request = SearchRequest.builder()
 List<Document> retrievedDocuments = vectorStore.similaritySearch(request);
 ```
 
-Kết quả `retrievedDocuments` là dữ liệu ứng dụng có thể dùng để xây dựng phần ngữ cảnh cho prompt. Trong một triển khai hoàn chỉnh, ứng dụng cần giữ metadata nguồn, áp dụng bộ lọc quyền truy cập trước khi cung cấp nội dung cho mô hình, giới hạn lượng ngữ cảnh và yêu cầu mô hình phân biệt thông tin có bằng chứng với phần chưa đủ căn cứ.
+The `retrievedDocuments` result provides the data an application can use to construct the context portion of the prompt. In a complete implementation, the application should preserve source metadata, apply access-control filters before exposing content to the model, bound context size, and instruct the model to distinguish evidence-backed facts from unsupported claims.
 
-## Ví dụ: kiến thức Java và quy định nội bộ
+## Example: Java Knowledge and Internal Policy
 
-Giả sử người dùng hỏi: “Dịch vụ thanh toán của công ty yêu cầu thời hạn lưu log giao dịch là bao lâu, và nên cấu hình điều này ở đâu trong Spring Boot?”
+Suppose a user asks: “How long does the company's payment service require transaction logs to be retained, and where should this be configured in Spring Boot?”
 
-Mô hình có thể dùng kiến thức trong trọng số để giải thích cấu hình logging của Spring Boot, các mức log hoặc cách quản lý cấu hình theo môi trường. Nhưng thời hạn lưu log là quy định nội bộ. Nếu ứng dụng không truy xuất được chính sách hiện hành, mô hình không có cơ sở đáng tin cậy để khẳng định con số cụ thể.
+The model can use parametric knowledge to explain Spring Boot logging configuration, log levels, or environment-specific configuration management. However, the log retention period is an internal policy. If the application cannot retrieve the current policy, the model has no reliable basis to assert a specific number.
 
-Một ứng dụng RAG có thể tìm trong chính sách vận hành đã được phê duyệt và lấy đoạn quy định về thời hạn lưu log. Prompt khi đó cung cấp cả câu hỏi lẫn đoạn trích có nguồn. Mô hình kết hợp quy định được truy xuất với kiến thức Spring Boot để giải thích cách cấu hình phù hợp, đồng thời dẫn tên tài liệu hoặc liên kết đến chính sách.
+A RAG application can search approved operational policies and fetch the clause specifying the log retention period. The prompt then supplies both the question and the cited passage. The model combines the retrieved policy with Spring Boot knowledge to explain the proper configuration while citing the document name or linking to the policy.
 
-Nếu tài liệu không có quy định về thời hạn lưu, ứng dụng nên để mô hình nói rõ chưa tìm thấy căn cứ và đề nghị kiểm tra với chủ sở hữu chính sách. Không nên để mô hình tự suy ra một thời hạn có vẻ hợp lý rồi trình bày như quy định của công ty.
+If the documentation does not specify a retention period, the application should let the model clearly state that no evidence was found and recommend checking with the policy owner. The model should never infer a plausible-sounding period and present it as company policy.
 
-## Khi nào nên dùng nguồn nào?
+## When to Rely on Which Source?
 
-Ưu tiên kiến thức trong trọng số khi câu hỏi liên quan đến kiến thức nền tương đối ổn định, cách diễn đạt, giải thích khái niệm hoặc hỗ trợ lập luận tổng quát. Với các câu hỏi này, truy xuất tài liệu không liên quan có thể làm tăng độ trễ và đưa thêm nhiễu vào prompt.
+Favor parametric knowledge when the question involves relatively stable background knowledge, phrasing, conceptual explanations, or general reasoning support. For such questions, retrieving unrelated documents can increase latency and inject noise into the prompt.
 
-Ưu tiên truy xuất khi câu trả lời phụ thuộc vào tài liệu riêng của tổ chức, dữ liệu mới, phiên bản cụ thể, quy trình được phê duyệt hoặc bằng chứng cần kiểm tra. Nếu dữ liệu có cấu trúc và yêu cầu độ chính xác giao dịch, chẳng hạn số dư hoặc trạng thái đơn hàng, nên cân nhắc gọi API hay truy vấn cơ sở dữ liệu phù hợp thay vì dựa hoàn toàn vào tìm kiếm vector.
+Favor retrieval when the answer depends on organization-specific documents, recent data, exact versions, approved procedures, or verifiable evidence. If the data is structured and requires transactional precision—such as account balances or order statuses—consider calling an appropriate API or querying a database instead of relying solely on vector search.
 
-Trong nhiều ứng dụng, một câu hỏi cần cả hai nguồn. Mô hình dùng kiến thức nền để hiểu yêu cầu và diễn giải; RAG cung cấp dữ kiện nội bộ để câu trả lời phù hợp với tình trạng thực tế của hệ thống.
+In many applications, a single question requires both sources. The model uses background knowledge to understand the request and explain clearly; RAG supplies internal facts so the answer aligns with the actual state of the system.
 
-## Những giới hạn cần kiểm soát
+## Limitations to Control
 
-Truy xuất được tài liệu không đồng nghĩa với việc câu trả lời chắc chắn đúng. Chất lượng phụ thuộc vào tài liệu nguồn, cách chia chunk, mô hình embedding, chiến lược tìm kiếm, bộ lọc metadata và cách tạo prompt. Một đoạn có điểm tương đồng cao vẫn có thể không chứa câu trả lời hoặc đã lỗi thời.
+Retrieving a document does not guarantee the answer is correct. Quality depends on source documents, chunking strategy, embedding model, search strategy, metadata filters, and prompt construction. A chunk with a high similarity score may still lack the answer or be outdated.
 
-Khi xây dựng ứng dụng Spring AI RAG, cần chú ý:
+When building a Spring AI RAG application, pay attention to:
 
-- **Chất lượng và phiên bản nguồn:** xác định tài liệu có thẩm quyền, thời điểm hiệu lực và quy trình loại bỏ nội dung hết hạn.
-- **Chất lượng truy xuất:** đánh giá các đoạn tìm được có chứa bằng chứng cần thiết hay không; điều chỉnh chunk, `topK`, ngưỡng tương đồng, tìm kiếm lai hoặc reranking khi phù hợp.
-- **Dẫn nguồn có thể kiểm tra:** giữ định danh tài liệu, tiêu đề, phiên bản và vị trí đoạn trích. Chỉ tạo dẫn nguồn từ dữ liệu thực sự được truy xuất.
-- **Quyền truy cập:** lọc dữ liệu theo người dùng, vai trò hoặc tenant ngay tại tầng truy xuất. Không gửi tài liệu mà người đặt câu hỏi không được phép xem vào prompt.
-- **Bảo vệ prompt:** xem nội dung truy xuất là dữ liệu không đáng tin cậy. Một tài liệu có thể chứa chỉ dẫn độc hại; không để nội dung đó ghi đè chỉ dẫn hệ thống hoặc quyền hạn của ứng dụng.
-- **Đánh giá đầu ra:** kiểm tra riêng độ phù hợp của kết quả truy xuất, độ chính xác của câu trả lời và mức độ mỗi phát biểu được bằng chứng hỗ trợ.
-- **Chi phí và độ trễ:** cân bằng số lượng chunk, kích thước ngữ cảnh, số lần gọi embedding/tìm kiếm và số lần gọi mô hình.
+- **Source quality and versioning:** identify authoritative documents, effective dates, and procedures for retiring expired content.
+- **Retrieval quality:** evaluate whether retrieved chunks contain the necessary evidence; adjust chunking, `topK`, similarity thresholds, hybrid search, or reranking when appropriate.
+- **Verifiable citations:** preserve document IDs, titles, versions, and passage locations. Only generate citations from data actually retrieved.
+- **Access control:** filter data by user, role, or tenant directly at the retrieval layer. Do not send documents the requester is unauthorized to view into the prompt.
+- **Prompt protection:** treat retrieved content as untrusted data. A document may contain malicious instructions; prevent that content from overriding system instructions or application permissions.
+- **Output evaluation:** separately inspect retrieval relevance, answer accuracy, and the degree to which each statement is supported by evidence.
+- **Cost and latency:** balance chunk count, context size, embedding/search call frequency, and model invocations.
 
-Nếu không có đoạn nào đủ liên quan, hệ thống nên có chính sách xử lý rõ ràng: hỏi thêm thông tin, trả lời phần kiến thức nền có thể xác nhận, hoặc thông báo chưa đủ dữ liệu. Không nên coi việc mô hình có thể tạo ra một câu trả lời trôi chảy là bằng chứng rằng truy xuất đã thành công.
+If no chunk is sufficiently relevant, the system should have a clear fallback policy: ask for clarification, answer only the verifiable background knowledge, or report insufficient data. Never treat a model's ability to produce a fluent response as proof that retrieval succeeded.
 
-## Các nhầm lẫn thường gặp
+## Common Misconceptions
 
-**“Đưa tài liệu vào vector store là đã huấn luyện mô hình.”** Không đúng. Vector store giữ dữ liệu phục vụ truy xuất. Mô hình chỉ nhận nội dung được chọn trong ngữ cảnh của lượt gọi.
+**“Putting documents into a vector store trains the model.”** Incorrect. A vector store holds data for retrieval. The model only sees selected content inside the context of a given call.
 
-**“Embedding chứa nguyên văn kiến thức của tài liệu.”** Không đúng. Embedding là vector biểu diễn để tìm kiếm; muốn đọc và trích dẫn nội dung cần có văn bản hoặc tham chiếu đến tài liệu gốc.
+**“Embeddings contain the verbatim knowledge of a document.”** Incorrect. An embedding is a vector representation for search; reading and quoting content requires the underlying text or a reference to the original document.
 
-**“RAG luôn làm câu trả lời chính xác hơn.”** Không đúng. RAG có thể cải thiện câu trả lời khi tìm được bằng chứng phù hợp và đáng tin cậy. Truy xuất sai hoặc prompt chứa quá nhiều nội dung nhiễu có thể làm chất lượng giảm.
+**“RAG always makes answers more accurate.”** Incorrect. RAG can improve answers when relevant and reliable evidence is found. Wrong retrieval or a prompt packed with noisy content can degrade quality.
 
-**“Có dẫn nguồn nghĩa là mọi phát biểu đều đã được xác minh.”** Không đúng. Dẫn nguồn chỉ hữu ích khi nguồn tồn tại, đúng phiên bản, người dùng có quyền truy cập và nội dung thực sự hỗ trợ phát biểu tương ứng.
+**“Having citations means every claim is verified.”** Incorrect. Citations are only helpful when the source exists, matches the right version, the user is authorized to access it, and the content actually supports the corresponding claim.
 
-## Ghi nhớ
+## Key Takeaways
 
-Kiến thức trong trọng số là những gì mô hình đã học và mã hóa trong tham số; dữ liệu được truy xuất là bằng chứng lấy từ nguồn bên ngoài trong quá trình xử lý câu hỏi. Spring AI RAG nối hai nguồn này bằng pipeline nạp tài liệu, chia chunk, embedding, lưu trữ, tìm kiếm và bổ sung ngữ cảnh cho mô hình. Thiết kế tốt cần bảo đảm dữ liệu truy xuất có chất lượng, đúng quyền, có thể truy nguyên và được đánh giá cùng với câu trả lời được sinh ra.
+Parametric knowledge is what the model has learned and encoded in its parameters; retrieved data is evidence fetched from external sources during query processing. Spring AI RAG bridges these two sources through a pipeline of document ingestion, chunking, embedding, storage, search, and context augmentation for the model. Good design ensures retrieved data is high-quality, properly authorized, traceable, and evaluated alongside the generated answer.

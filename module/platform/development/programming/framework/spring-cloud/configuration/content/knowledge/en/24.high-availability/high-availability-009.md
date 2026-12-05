@@ -1,12 +1,12 @@
-# Đặt tiêu chí phục hồi và kiểm chứng bằng thí nghiệm gây lỗi
+# Setting Recovery Criteria and Validating with Fault-Injection Experiments
 
-Spring Cloud Config là một dịch vụ hạ tầng mà nhiều ứng dụng Spring Boot có thể cần trong lúc khởi động hoặc khi làm mới cấu hình. Nếu Config Server, Git backend, Vault, Consul, ZooKeeper hay message broker gặp sự cố, tác động có thể lan tới nhiều dịch vụ cùng lúc. Vì vậy, thiết kế high availability (HA) không chỉ là chạy nhiều instance Config Server. Nhóm cần xác định **mức gián đoạn có thể chấp nhận, lượng thay đổi cấu hình có thể mất hoặc bị cũ, và bằng chứng cho thấy hệ thống phục hồi đúng cam kết**.
+Spring Cloud Config is an infrastructure service that many Spring Boot applications may need during startup or when refreshing configuration. If Config Server, the Git backend, Vault, Consul, ZooKeeper, or the message broker fails, the impact can cascade across many services at once. Therefore, high-availability (HA) design is not merely running multiple Config Server instances. Teams must define **tolerable disruption, how much configuration change can be lost or stale, and evidence proving the system recovers as committed**.
 
-Bài này trình bày cách đặt RTO/RPO và SLO cho hệ thống cấu hình, lập ma trận lỗi, thực hiện fault injection trong môi trường cô lập, đo kết quả và chuyển phát hiện thành runbook. Mục tiêu là kiểm chứng hành vi thực tế của toàn bộ đường đi từ nguồn cấu hình tới Config Client, thay vì chỉ kiểm tra một tiến trình còn chạy.
+This article explains how to set RTO/RPO and SLOs for a configuration system, build a failure matrix, execute fault injection in an isolated environment, measure outcomes, and turn findings into runbooks. The goal is to verify the real behavior of the entire path from configuration source to Config Client, rather than simply checking whether a process is still running.
 
-## 1. Xác định phạm vi phục hồi
+## 1. Defining Recovery Scope
 
-Một yêu cầu cấu hình đi qua nhiều thành phần:
+A configuration request traverses multiple components:
 
 ```mermaid
 flowchart LR
@@ -14,102 +14,102 @@ flowchart LR
     B --> C[Load balancer / service discovery]
     C --> D[Config Client instances]
     D --> E[Spring Environment]
-    E --> F[Beans / ứng dụng]
+    E --> F[Beans / application]
     G[Message broker] -. refresh event .-> D
-    H[Monitoring / alerting] -. quan sát .-> B
-    H -. quan sát .-> D
+    H[Monitoring / alerting] -. observes .-> B
+    H -. observes .-> D
 ```
 
-Một hệ thống có thể có nhiều Config Server nhưng vẫn không sẵn sàng nếu Git remote là điểm lỗi đơn, load balancer không hoạt động hoặc mọi client cùng phụ thuộc vào một DNS resolver. Ngược lại, Config Server có thể tạm thời không liên lạc được với Git nhưng vẫn phục vụ được một phần request từ working copy cục bộ, tùy trạng thái repository và hành vi của phiên bản Spring Cloud Config đang dùng.
+A system can run multiple Config Servers and still be unavailable if the Git remote is a single point of failure, the load balancer goes down, or every client depends on a single DNS resolver. Conversely, Config Server might temporarily lose contact with Git yet still serve part of its requests from a local working copy, depending on repository state and the behavior of your Spring Cloud Config version.
 
-Trước khi đặt mục tiêu, hãy liệt kê các thành phần trong phạm vi:
+Before setting targets, list every component in scope:
 
-- **Config Server:** HTTP endpoint, số instance, health/readiness và cấu hình bảo mật.
-- **Nguồn cấu hình:** Git, Vault, Consul, ZooKeeper, JDBC hoặc composite repository.
-- **Đường truy cập:** DNS, load balancer, service discovery, network policy và TLS.
-- **Config Client:** startup import, retry, refresh và cách xử lý khi server không khả dụng.
-- **Phân phối refresh:** Spring Cloud Bus và broker nếu hệ thống sử dụng.
-- **Lưu trữ phụ trợ:** working copy Git, volume, backup, keystore và secret store.
-- **Quan sát:** log, metric, trace, alert và synthetic configuration request.
+- **Config Server:** HTTP endpoints, instance count, health/readiness, and security configuration.
+- **Configuration sources:** Git, Vault, Consul, ZooKeeper, JDBC, or composite repositories.
+- **Access path:** DNS, load balancer, service discovery, network policies, and TLS.
+- **Config Client:** startup imports, retries, refreshes, and handling when the server is unavailable.
+- **Refresh distribution:** Spring Cloud Bus and broker if used by the system.
+- **Supporting storage:** Git working copies, volumes, backups, keystores, and secret stores.
+- **Observability:** logs, metrics, traces, alerts, and synthetic configuration requests.
 
-## 2. Đặt RTO và RPO cho dịch vụ cấu hình
+## 2. Setting RTO and RPO for the Configuration Service
 
-Hai mục tiêu phục hồi cần được định nghĩa bằng phép đo có thể kiểm chứng.
+Both recovery targets must be defined with verifiable measurements.
 
 ### RTO — Recovery Time Objective
 
-RTO là khoảng thời gian tối đa từ lúc xảy ra sự cố (hoặc được phát hiện theo quy ước đã thống nhất) đến khi dịch vụ phục hồi đạt tiêu chí hoạt động đã định.
+RTO is the maximum duration from when an incident begins (or is detected per an agreed convention) until the service recovers to its defined operational criteria.
 
-Với Config Server, không nên định nghĩa “phục hồi” chỉ là pod đã chạy hoặc cổng HTTP đã mở. Có thể xác định thời điểm kết thúc RTO khi:
+For Config Server, do not define "recovered" merely as a Pod running or an HTTP port open. You can mark RTO completion when:
 
-1. Endpoint cấu hình đại diện trả response thành công.
-2. Response có đúng application, profile, label và revision mục tiêu.
-3. Các property bắt buộc có mặt và có giá trị hợp lệ.
-4. Config Client thử nghiệm có thể nạp cấu hình hoặc refresh theo mục tiêu.
-5. Readiness và cảnh báo trở về trạng thái cho phép nhận tải.
+1. Representative configuration endpoints return successful responses.
+2. Responses match the expected application, profile, label, and target revision.
+3. Mandatory properties are present with valid values.
+4. Test Config Clients can load configuration or refresh as targeted.
+5. Readiness and alerts return to states permitting traffic.
 
-Ví dụ mục tiêu nội bộ (chỉ minh họa, cần điều chỉnh theo nghiệp vụ):
+Illustrative internal targets (examples only; adjust to business requirements):
 
-| Sự cố | RTO mục tiêu minh họa | Điều kiện kết thúc |
+| Incident | Illustrative Target RTO | Completion Criteria |
 | --- | ---: | --- |
-| Mất một Config Server instance | 2 phút | Load balancer chuyển sang instance khỏe; synthetic GET thành công |
-| Mất một node broker | 5 phút | Broker phục hồi; client nhận và xử lý được refresh event mới |
-| Git remote tạm thời không truy cập được | 10 phút | Fetch thành công trở lại và Config Server phục vụ revision đã duyệt |
-| Mất toàn bộ Config Server trong một vùng | 15 phút | Vùng dự phòng phục vụ đúng cấu hình và client kết nối được |
+| Loss of one Config Server instance | 2 minutes | Load balancer routes to healthy instances; synthetic GET succeeds |
+| Loss of one broker node | 5 minutes | Broker recovers; clients receive and process new refresh events |
+| Git remote temporarily unreachable | 10 minutes | Fetch succeeds again and Config Server serves the approved revision |
+| Loss of all Config Servers in one zone | 15 minutes | Backup zone serves correct configuration and clients can connect |
 
-Không dùng các con số trên như cam kết mặc định của Spring Cloud. RTO phải dựa trên mức độ ảnh hưởng, kiến trúc và kết quả diễn tập.
+Do not treat these numbers as default Spring Cloud guarantees. RTO must reflect business impact, architecture, and drill results.
 
 ### RPO — Recovery Point Objective
 
-RPO là mức dữ liệu có thể mất tính theo thời gian hoặc điểm phục hồi. Với hệ thống cấu hình dựa trên Git, nên biểu diễn RPO bằng **revision đã được chấp nhận và có thể khôi phục**, không chỉ bằng timestamp.
+RPO is the amount of data that can be lost, measured by time or recovery point. For Git-backed configuration systems, express RPO in terms of **approved, recoverable revisions**, not only timestamps.
 
-Ví dụ, pipeline đã báo phát hành thành công commit `abc123`, nhưng sau sự cố chỉ còn phục hồi được `9f8e7d`. Nếu `abc123` chứa thay đổi cấu hình đã được duyệt, hệ thống chưa đáp ứng mục tiêu RPO dù Config Server đã hoạt động trở lại.
+For example, if the pipeline reported successfully releasing commit `abc123`, yet after an incident only `9f8e7d` can be recovered, and `abc123` contained approved configuration changes, the system missed its RPO target even after Config Server came back online.
 
-Với nguồn cấu hình khác, xác định điểm phục hồi tương ứng:
+For other configuration sources, define the corresponding recovery point:
 
-- Git: commit/tag đã được push và backup/replica có thể truy xuất.
-- Vault: phiên bản secret hoặc snapshot có thể phục hồi, theo engine và policy đang dùng.
-- Consul/ZooKeeper: snapshot, backup và quy trình khôi phục KV/znode đã được kiểm thử.
-- Database: điểm phục hồi theo transaction log/backup của database.
+- Git: pushed commits/tags and retrievable backups/replicas.
+- Vault: recoverable secret versions or snapshots, per the active engine and policy.
+- Consul/ZooKeeper: tested snapshots, backups, and KV/znode restore procedures.
+- Database: recovery point per database transaction logs/backups.
 
-Với Config Server, còn cần theo dõi **độ cũ của cấu hình (configuration staleness)**: instance đang phục vụ revision cũ hơn revision mục tiêu bao lâu. RPO và staleness có liên quan nhưng không giống nhau: repository có thể không mất commit nào, trong khi một client vẫn chưa nạp commit mới.
+With Config Server, also track **configuration staleness**: how far behind the target revision an instance is serving. RPO and staleness are related but distinct: a repository may lose zero commits while a client still has not loaded the new commit.
 
-## 3. Định nghĩa SLI/SLO cho toàn bộ đường cấu hình
+## 3. Defining SLIs/SLOs for the Entire Configuration Path
 
-Một SLO hữu ích cần đo được từ góc nhìn của client. Chỉ theo dõi CPU, memory hoặc số pod không đủ để biết ứng dụng có lấy được cấu hình đúng hay không.
+A useful SLO must be measurable from the client's perspective. Monitoring only CPU, memory, or Pod counts does not tell you whether applications can retrieve accurate configuration.
 
-| SLI | Cách đo | Câu hỏi trả lời |
+| SLI | How to Measure | Question Answered |
 | --- | --- | --- |
-| Tỷ lệ request cấu hình thành công | Synthetic GET theo application/profile/label | Client có đọc được cấu hình không? |
-| Độ trễ request | p50/p95/p99 của Config API | Cấu hình có được trả đủ nhanh không? |
-| Revision đang phục vụ | `version` hoặc metadata nguồn nếu backend cung cấp | Instance có đọc đúng revision mục tiêu không? |
-| Configuration staleness | Thời gian từ revision được duyệt tới revision client đang dùng | Cấu hình cũ kéo dài bao lâu? |
-| Client startup success | Tỷ lệ client khởi động với cấu hình hợp lệ | Sự cố Config Server có chặn rollout không? |
-| Refresh completion | Số client nhận event, refresh thành công/thất bại | Thay đổi đã tới những instance nào? |
-| Recovery time | Thời gian từ fault injection tới khi đạt điều kiện phục hồi | RTO thực tế là bao nhiêu? |
+| Configuration request success rate | Synthetic GET by application/profile/label | Can clients read configuration? |
+| Request latency | Config API p50/p95/p99 | Is configuration returned quickly enough? |
+| Revision served | `version` or source metadata when provided by backend | Are instances reading the target revision? |
+| Configuration staleness | Time from approved revision to revision active on clients | How long does stale configuration persist? |
+| Client startup success | Rate of clients starting with valid configuration | Do Config Server issues block rollouts? |
+| Refresh completion | Clients receiving events and succeeding/failing refresh | Which instances received the change? |
+| Recovery time | Time from fault injection until recovery criteria are met | What is the actual RTO? |
 
-Ví dụ SLO có thể yêu cầu 99,9% synthetic configuration request thành công trong một cửa sổ 30 ngày và 95% client đạt revision mục tiêu trong vòng 5 phút sau khi phát hành. Đây là ví dụ để bắt đầu thảo luận; không chọn chỉ tiêu trước khi đo baseline và hiểu khả năng phục hồi của từng dependency.
+An example SLO might require 99.9% of synthetic configuration requests to succeed over a 30-day window and 95% of clients to reach the target revision within 5 minutes of release. Use this as a starting point for discussion; never commit to targets before measuring a baseline and understanding each dependency's recovery behavior.
 
-Với hệ thống dùng nhiều label, phải kiểm tra đúng label. Một request trả HTTP 200 cho `main` không chứng minh tag `release-2026` hoặc profile `prod` cũng đọc được.
+For systems using multiple labels, test the exact labels. HTTP 200 for `main` does not prove tag `release-2026` or profile `prod` is also readable.
 
-## 4. Xác định chế độ hoạt động khi một dependency bị lỗi
+## 4. Defining Operating Modes When a Dependency Fails
 
-Trước khi gây lỗi, cần quyết định hệ thống phải làm gì trong từng trường hợp. Không phải mọi lỗi đều nên dẫn tới cùng hành vi.
+Before injecting faults, decide how the system should behave in each scenario. Not every failure should yield the same response.
 
-| Thành phần lỗi | Hành vi có thể chọn | Điều phải đánh đổi |
+| Failed Component | Selectable Behavior | Trade-Off |
 | --- | --- | --- |
-| Một Config Server instance | Load balancer loại instance lỗi và chuyển request sang instance khác | Cần health/readiness chính xác và instance còn lại đủ capacity |
-| Tất cả Config Server | Client đang chạy tiếp tục dùng cấu hình đã nạp; client mới có thể không startup được nếu import bắt buộc | Tính liên tục của workload đang chạy khác với khả năng khởi động workload mới |
-| Git remote | Có thể đọc working copy hiện có trong một số tình huống; fetch mới hoặc clone mới có thể thất bại | Không được mặc định mọi phiên bản đều fallback về cache cũ |
-| Vault/secret store | Từ chối hoặc dùng lease/cache theo chính sách đã thiết kế | Secret hết hạn hoặc bị thu hồi có thể làm client không thể hoạt động an toàn |
-| Broker | Config API vẫn có thể đọc được, nhưng refresh event không lan truyền | Các client có thể tiếp tục dùng revision cũ |
-| DNS/load balancer | Client không tìm được endpoint dù Config Server còn sống | Cần kiểm thử cả service discovery và đường kết nối trực tiếp |
+| One Config Server instance | Load balancer evicts failed instance and routes requests elsewhere | Requires accurate health/readiness and spare capacity on remaining instances |
+| All Config Servers | Running clients keep using loaded configuration; new clients may fail startup if import is mandatory | Continuity of running workloads differs from ability to start new workloads |
+| Git remote | May read existing working copies in some scenarios; new fetches or fresh clones may fail | Never assume every version falls back to stale caches |
+| Vault/secret store | Reject requests or use leases/caches per designed policy | Expired or revoked secrets can prevent clients from operating safely |
+| Broker | Config API stays readable, yet refresh events do not propagate | Clients may continue running on an older revision |
+| DNS/load balancer | Clients cannot locate the endpoint even while Config Server is alive | Must test both service discovery and direct connectivity paths |
 
-Hãy viết rõ trạng thái nào là `degraded` và trạng thái nào là `unavailable`. Ví dụ, Config Server trả được cấu hình từ local clone nhưng không thể xác nhận revision mới nhất có thể được xem là degraded, không phải healthy hoàn toàn.
+Explicitly specify which states are `degraded` versus `unavailable`. For example, a Config Server serving from its local clone while unable to verify the newest revision should be classified as degraded, not fully healthy.
 
-## 5. Thiết kế HA cho Config Server
+## 5. Designing HA for Config Server
 
-Một triển khai thường dùng nhiều Config Server instance sau load balancer hoặc service discovery:
+A typical deployment runs multiple Config Server instances behind a load balancer or service discovery:
 
 ```mermaid
 flowchart TB
@@ -123,23 +123,23 @@ flowchart TB
     S3 --> G
 ```
 
-Các nguyên tắc thiết kế:
+Design principles:
 
-- Triển khai nhiều instance trên failure domain khác nhau, tránh đặt tất cả trên cùng một node hoặc zone.
-- Health/readiness phải kiểm tra khả năng phục vụ theo định nghĩa vận hành; cổng HTTP mở không đủ.
-- Mỗi instance cần capacity dự phòng để chịu tải khi một instance bị loại.
-- Credential, TLS trust và cấu hình backend phải nhất quán giữa các instance.
-- Với Git backend, mỗi instance nên có working copy riêng và được kiểm tra theo revision. Không chia sẻ một `basedir` giữa nhiều tiến trình nếu chưa có cơ chế đồng bộ/khóa được hỗ trợ rõ ràng.
-- Kiểm tra load balancer, DNS và service discovery như những thành phần có thể lỗi độc lập.
-- Có quy trình triển khai rolling để nâng cấp Config Server mà không làm toàn bộ client mất endpoint.
+- Deploy multiple instances across separate failure domains, avoiding placing all on one node or zone.
+- Health/readiness must validate serving capability per operational definitions; an open HTTP port is not enough.
+- Each instance needs spare capacity to absorb load when an instance is removed.
+- Credentials, TLS trust, and backend configuration must be consistent across instances.
+- With a Git backend, each instance should have its own working copy and be verified by revision. Never share one `basedir` across multiple processes without an explicitly supported locking/synchronization mechanism.
+- Treat the load balancer, DNS, and service discovery as components that can fail independently.
+- Maintain a rolling deployment process to upgrade Config Server without taking the endpoint down for all clients.
 
-Nhiều Config Server instance không tự động làm nguồn Git/Vault/Consul có HA. Nếu tất cả server vẫn gọi một Git host hoặc một secret store duy nhất, dependency đó có thể trở thành điểm lỗi đơn.
+Running multiple Config Server instances does not automatically make Git/Vault/Consul HA. If every server still calls a single Git host or single secret store, that dependency becomes the single point of failure.
 
-## 6. Thiết kế client chịu được gián đoạn
+## 6. Designing Clients to Tolerate Disruptions
 
-Config Client thường lấy cấu hình khi startup qua Config Data import. Nếu import bắt buộc, client có thể không khởi động khi Config Server không khả dụng. Nếu import là `optional:`, client có thể tiếp tục với các nguồn local còn lại; chỉ nên dùng khi fallback đã được xác định là an toàn.
+Config Clients usually fetch configuration at startup via Config Data import. If the import is mandatory, clients may fail to start when Config Server is unavailable. If the import uses `optional:`, clients can proceed using remaining local sources; use this only when the fallback has been verified safe.
 
-Ví dụ import bắt buộc:
+Mandatory import example:
 
 ```yaml
 spring:
@@ -147,7 +147,7 @@ spring:
     import: "configserver:https://config-server.internal:8888"
 ```
 
-Ví dụ optional:
+Optional import example:
 
 ```yaml
 spring:
@@ -155,45 +155,45 @@ spring:
     import: "optional:configserver:https://config-server.internal:8888"
 ```
 
-Chọn chính sách theo loại thuộc tính:
+Choose policy based on property type:
 
-- Nếu thiếu endpoint hoặc credential thiết yếu có thể làm ứng dụng gửi dữ liệu sai nơi, ưu tiên fail-fast.
-- Nếu cấu hình remote chỉ bổ sung một banner hoặc giá trị không thiết yếu và local fallback an toàn, optional có thể phù hợp.
-- Retry cần có timeout, backoff và giới hạn; retry vô hạn có thể kéo dài rollout hoặc gây tải đột biến khi server phục hồi.
-- Ứng dụng đang chạy có thể tiếp tục giữ cấu hình đã nạp, nhưng điều đó không bảo đảm bean nào cũng có thể refresh hoặc client mới có thể startup.
+- If missing a critical endpoint or credential could make the application send data to the wrong destination, prefer fail-fast.
+- If remote configuration only supplies a banner or non-essential setting and a local fallback is safe, optional may fit.
+- Retries need timeouts, backoff, and limits; infinite retries can stall rollouts or cause traffic spikes when the server recovers.
+- Running applications can keep using loaded configuration, yet that does not guarantee every bean can refresh or new clients can start.
 
-## 7. Ma trận fault injection cho Spring Cloud Config
+## 7. Fault-Injection Matrix for Spring Cloud Config
 
-Fault injection là chủ động tạo một lỗi có giới hạn để xác minh giả thuyết phục hồi. Bắt đầu bằng các lỗi nhỏ, có thể đảo ngược và có phạm vi ảnh hưởng hẹp.
+Fault injection is the deliberate introduction of a bounded failure to validate a recovery hypothesis. Start with small, reversible faults with narrow blast radii.
 
-| Thí nghiệm | Cách gây lỗi trong staging | Điều cần xác minh |
+| Experiment | How to Inject Fault in Staging | What to Verify |
 | --- | --- | --- |
-| Mất một Config Server pod | Xóa một pod hoặc dừng một instance thử nghiệm | Load balancer chuyển request; request tiếp tục thành công; RTO nằm trong mục tiêu |
-| Mất toàn bộ Config Server | Scale deployment thử nghiệm về 0 trong namespace riêng | Client đang chạy và client mới có hành vi đúng với optional/mandatory policy |
-| Git remote không truy cập được | Chặn egress từ Config Server thử nghiệm tới Git | Working copy đã có và working copy rỗng cho kết quả nào; response có revision đúng không |
-| Git trả revision mới sau phục hồi | Khôi phục kết nối, thêm commit marker và gọi lại endpoint | Server fetch được commit mới; `version`/marker chuyển sang revision mong muốn |
-| Broker bị ngắt | Dừng broker hoặc chặn kết nối của nhóm client thử nghiệm | Config API có còn đọc được; refresh event được xử lý sau khi broker phục hồi không |
-| Một client offline khi Bus event phát | Dừng một client consumer trong lúc phát event | Client có bỏ lỡ event không; cách phát refresh/rollout bù khi client quay lại |
-| DNS hoặc TLS lỗi | Dùng hostname/certificate thử nghiệm không hợp lệ | Alert, lỗi client và recovery sau khi khôi phục DNS/trust chain |
-| Credential backend hết hạn/thu hồi | Dùng credential thử nghiệm đã chuẩn bị cho test | Lỗi được phát hiện, cảnh báo đúng và credential mới được áp dụng |
-| Cấu hình không hợp lệ | Đưa một giá trị sai kiểu hoặc thiếu thuộc tính bắt buộc vào branch thử nghiệm | Validation ngăn rollout; rollback về revision tốt hoạt động |
-| Mất working copy | Dùng `basedir` tạm riêng rồi tạo instance mới khi Git offline | Server có thể clone lại hay không; startup/readiness thể hiện đúng trạng thái |
+| Loss of one Config Server Pod | Delete one Pod or stop a test instance | Load balancer shifts requests; requests keep succeeding; RTO meets target |
+| Loss of all Config Servers | Scale test deployment to 0 in an isolated namespace | Running and new clients behave per optional/mandatory policy |
+| Git remote unreachable | Block egress from test Config Server to Git | Outcome with existing vs. empty working copy; whether response has expected revision |
+| Git serves new revision after recovery | Restore connectivity, add commit marker, and re-call endpoint | Server fetches new commit; `version`/marker advances to target revision |
+| Broker disconnected | Stop broker or block connectivity for test client group | Whether Config API remains readable; whether refresh events process after recovery |
+| One client offline during Bus event | Stop one consumer client while publishing event | Whether client misses the event; how catch-up refresh/rollout works when it returns |
+| DNS or TLS error | Use invalid test hostname/certificate | Alerts, client errors, and recovery after restoring DNS/trust chain |
+| Backend credentials expired/revoked | Use prepared test credentials | Error detected, accurate alerts fired, and new credentials applied |
+| Invalid configuration | Push wrong type or missing required property to test branch | Validation blocks rollout; rollback to good revision works |
+| Lost working copy | Use fresh temporary `basedir` and start instance while Git is offline | Whether server can clone; startup/readiness accurately reflects state |
 
-Không thực hiện các thao tác trên production nếu chưa có kế hoạch change management và phê duyệt phù hợp. Dùng namespace, Git repository, broker, credential và dữ liệu thử nghiệm riêng.
+Never run these operations in production without change management planning and proper approvals. Use dedicated namespaces, Git repositories, brokers, credentials, and test data.
 
-## 8. Chuẩn bị thí nghiệm và ghi baseline
+## 8. Preparing Experiments and Capturing Baselines
 
-Trước khi gây lỗi:
+Before injecting faults:
 
-1. Chọn một môi trường staging cô lập có cấu hình gần production.
-2. Ghi phiên bản Spring Boot, Spring Cloud, Config Server, broker và backend.
-3. Chọn một application/profile/label đại diện, ví dụ `billing-api/prod/ha-test`.
-4. Đặt một marker không nhạy cảm trong cấu hình, chẳng hạn `ha.test.revision: rev-a`.
-5. Ghi Git commit SHA hoặc metadata revision của nguồn cấu hình.
-6. Đo baseline: tỷ lệ request thành công, p95 latency, startup time và số client đang hoạt động.
-7. Xác nhận dashboard, log, alert và lệnh phục hồi đều hoạt động trước khi bắt đầu.
+1. Choose an isolated staging environment closely matching production configuration.
+2. Record versions of Spring Boot, Spring Cloud, Config Server, broker, and backends.
+3. Pick a representative application/profile/label, such as `billing-api/prod/ha-test`.
+4. Place a non-sensitive marker in configuration, such as `ha.test.revision: rev-a`.
+5. Record the Git commit SHA or revision metadata of the configuration source.
+6. Measure baseline: request success rate, p95 latency, startup time, and active client count.
+7. Confirm dashboards, logs, alerts, and recovery commands work before starting.
 
-Ví dụ kiểm tra baseline Config Server:
+Example Config Server baseline check:
 
 ```bash
 curl -sS -o response.json \
@@ -201,206 +201,206 @@ curl -sS -o response.json \
   'https://config-server.staging.example/billing-api/prod/ha-test'
 ```
 
-Kiểm tra response đã loại bỏ secret, ghi lại `name`, `profiles`, `label`, `version` và giá trị marker. Không lưu toàn bộ response chứa password/token vào artifact hoặc log thí nghiệm.
+Inspect the response after stripping secrets, recording `name`, `profiles`, `label`, `version`, and the marker value. Never store full responses containing passwords/tokens in experiment artifacts or logs.
 
-## 9. Quy trình thực hiện một fault injection experiment
+## 9. Procedure for Running a Fault-Injection Experiment
 
-Mỗi thí nghiệm nên có giả thuyết, phạm vi, tín hiệu thành công và điều kiện dừng rõ ràng.
+Every experiment needs an explicit hypothesis, scope, success signals, and stop conditions.
 
-### Bước 1: Viết giả thuyết
+### Step 1: Write the hypothesis
 
-Ví dụ: “Nếu một Config Server instance bị dừng, load balancer sẽ chuyển request sang instance khỏe trong vòng 2 phút, không làm mất revision cấu hình đang phục vụ.”
+Example: "If one Config Server instance stops, the load balancer shifts requests to a healthy instance within 2 minutes without losing the active configuration revision."
 
-Giả thuyết phải có số đo. Tránh mục tiêu mơ hồ như “hệ thống vẫn chạy bình thường”.
+Hypotheses must be measurable. Avoid vague goals such as "the system keeps working fine."
 
-### Bước 2: Giới hạn blast radius
+### Step 2: Limit the blast radius
 
-- Chỉ chọn một instance hoặc một dependency của staging.
-- Dùng credential và dữ liệu không nhạy cảm.
-- Không dùng chung broker, Git repo hoặc namespace với production.
-- Thông báo cho người phụ trách môi trường và xác định người có quyền dừng thí nghiệm.
+- Target only a single staging instance or dependency.
+- Use non-sensitive credentials and test data.
+- Never share brokers, Git repos, or namespaces with production.
+- Notify environment owners and designate who has authority to abort the experiment.
 
-### Bước 3: Bắt đầu đo và tạo lỗi
+### Step 3: Start measuring and inject the fault
 
-Ghi timestamp bắt đầu, request ID, pod/instance bị tác động và cách fault được tạo. Không tạo nhiều lỗi đồng thời trong thí nghiệm đầu tiên vì sẽ khó xác định nguyên nhân.
+Record the start timestamp, request IDs, affected Pod/instance, and how the fault is injected. Do not inject multiple faults simultaneously in initial experiments, as root causes become hard to isolate.
 
-### Bước 4: Quan sát trong cửa sổ thử nghiệm
+### Step 4: Observe during the test window
 
-Đo HTTP status, latency, revision, readiness, client startup, refresh result, broker consumer state và alert. Đối chiếu với RTO/RPO/SLO đã đặt.
+Measure HTTP status codes, latency, revision, readiness, client startups, refresh outcomes, broker consumer state, and alerts. Compare against defined RTO/RPO/SLOs.
 
-### Bước 5: Khôi phục và xác minh
+### Step 5: Restore and verify
 
-Gỡ NetworkPolicy thử nghiệm, khôi phục credential, khởi động backend hoặc scale instance trở lại. Sau đó kiểm tra lại synthetic GET và client startup/refresh. Đảm bảo revision đang phục vụ đúng mục tiêu, không chỉ endpoint trả 200.
+Remove the test `NetworkPolicy`, restore credentials, start the backend, or scale instances back up. Then re-run synthetic GETs and client startups/refreshes. Confirm the active revision matches the target—not just that endpoints return 200.
 
-### Bước 6: Ghi kết quả
+### Step 6: Document results
 
-Lưu giả thuyết, fault, timeline, số đo, revision, kết quả, sai lệch và action item. Một thí nghiệm chỉ có giá trị khi có thể tái hiện và giải thích kết quả.
+Record the hypothesis, fault, timeline, measurements, revisions, outcome, discrepancies, and action items. An experiment is valuable only when its results are reproducible and explainable.
 
-## 10. Ví dụ thí nghiệm: mất một Config Server instance
+## 10. Example Experiment: Loss of One Config Server Instance
 
-**Giả thuyết:** khi một instance bị dừng, load balancer loại instance khỏi pool và các request cấu hình tiếp tục thành công qua instance còn lại.
+**Hypothesis:** when one instance stops, the load balancer removes it from the pool and configuration requests continue succeeding through the remaining instance.
 
-**Chuẩn bị:** staging có hai Config Server instance, health/readiness probe, load balancer và một client thử nghiệm. Cả hai server đọc cùng Git repository và cùng label cố định.
+**Setup:** staging with two Config Server instances, health/readiness probes, a load balancer, and a test client. Both servers read the same Git repository and fixed label.
 
-**Thực hiện:**
+**Execution:**
 
-1. Gửi synthetic GET liên tục tới endpoint cấu hình và ghi p95 latency/status.
-2. Dừng một pod thử nghiệm, ví dụ:
+1. Send continuous synthetic GETs to the configuration endpoint and record p95 latency/status.
+2. Stop one test Pod, for example:
 
    ```bash
    kubectl delete pod <config-server-pod> -n <staging-namespace>
    ```
 
-3. Tiếp tục gửi request qua load balancer trong thời gian phục hồi.
-4. Ghi thời điểm pod bị dừng, thời điểm probe phát hiện lỗi và thời điểm request ổn định trở lại.
-5. Kiểm tra response `version`/label từ instance còn lại và giá trị marker.
-6. Chờ pod được thay thế, xác nhận instance mới sẵn sàng và có thể đọc đúng repository.
+3. Keep sending requests through the load balancer throughout recovery.
+4. Record when the Pod stopped, when the probe detected failure, and when requests stabilized again.
+5. Check `version`/label and marker value in responses from the remaining instance.
+6. Wait for Pod replacement and confirm the new instance becomes ready and reads the right repository.
 
-**Tiêu chí pass:**
+**Pass criteria:**
 
-- Request thành công trở lại trong RTO đã đặt.
-- Không trả cấu hình từ label hoặc revision ngoài dự kiến.
-- Instance còn lại đủ capacity, không vượt error/latency SLO.
-- Alert phát hiện instance lỗi và tự hết sau khi phục hồi.
+- Requests resume succeeding within target RTO.
+- No configuration returned from unexpected labels or revisions.
+- Remaining instance has sufficient capacity without breaching error/latency SLOs.
+- Alerts detect the failed instance and auto-resolve after recovery.
 
-Lệnh trên chỉ dành cho namespace staging đã xác định. Không chạy trên production hoặc namespace dùng chung nếu chưa có change plan và người chịu trách nhiệm.
+The command above is strictly for a designated staging namespace. Never run against production or shared namespaces without an approved change plan and accountable owner.
 
-## 11. Ví dụ thí nghiệm: Git remote mất kết nối
+## 11. Example Experiment: Git Remote Disconnected
 
-Git outage cần ít nhất hai biến thể vì trạng thái working copy làm thay đổi kết quả:
+A Git outage requires at least two variants because working-copy state changes the outcome:
 
-| Biến thể | Trạng thái trước khi ngắt Git | Câu hỏi |
+| Variant | State Before Disconnecting Git | Question |
 | --- | --- | --- |
-| A | Config Server đã clone repository và có revision hợp lệ | Request có thể được phục vụ từ working copy trong lúc remote offline không? |
-| B | Config Server mới, `basedir` trống hoặc chưa clone | Server có thể clone và khởi động khi remote offline không? |
+| A | Config Server already cloned repository and holds a valid revision | Can requests be served from the working copy while remote is offline? |
+| B | New Config Server with empty `basedir` or no clone yet | Can the server clone and start while remote is offline? |
 
-**Thực hiện trong staging:**
+**Staging execution:**
 
-1. Tạo Git repo thử nghiệm có marker `rev-a`; khởi động server và xác nhận đã clone.
-2. Gọi endpoint và lưu `version`/marker.
-3. Chặn egress từ Config Server thử nghiệm tới Git host bằng network policy có phạm vi hẹp.
-4. Gọi lại cùng endpoint ngay trong cửa sổ `refresh-rate` và sau khi refresh đến hạn.
-5. Tạo instance thứ hai với `basedir` mới trong lúc Git vẫn offline, rồi quan sát startup/request.
-6. Khôi phục kết nối Git, push marker `rev-b` và xác nhận server nhìn thấy revision mới.
+1. Create a test Git repo with marker `rev-a`; start the server and confirm cloning succeeded.
+2. Call the endpoint and record `version`/marker.
+3. Block egress from the test Config Server to the Git host using a tightly scoped network policy.
+4. Re-call the same endpoint inside the `refresh-rate` window and after refresh comes due.
+5. Start a second instance with a fresh `basedir` while Git remains offline, observing startup/requests.
+6. Restore Git connectivity, push marker `rev-b`, and confirm the server sees the new revision.
 
-Không kết luận chung rằng Config Server luôn fallback về local clone khi fetch lỗi. Hành vi phụ thuộc phiên bản, loại lỗi và trạng thái repository; kết quả thí nghiệm chính là bằng chứng cho phiên bản triển khai.
+Do not generalize that Config Server always falls back to its local clone when fetch fails. Behavior depends on version, error type, and repository state; experiment results provide the evidence for your deployed version.
 
-## 12. Ví dụ thí nghiệm: broker ngừng hoạt động
+## 12. Example Experiment: Broker Outage
 
-Broker outage không nhất thiết làm Config API ngừng phục vụ. Nó có thể chỉ làm mất khả năng phân phối refresh event trong thời gian broker không khả dụng.
+A broker outage does not necessarily stop the Config API from serving. It may simply halt refresh event distribution while the broker is unavailable.
 
-**Giả thuyết:** client tiếp tục đọc cấu hình trực tiếp từ Config Server, nhưng refresh event phát trong lúc broker offline có thể không tới tất cả client. Sau khi broker phục hồi, hệ thống có quy trình đối chiếu revision và phát refresh bù.
+**Hypothesis:** clients continue reading configuration directly from Config Server, though refresh events published while the broker is offline may miss some clients. After the broker recovers, the system reconciles revisions and sends catch-up refreshes.
 
-Các bước:
+Steps:
 
-1. Ghi revision đang chạy trên ba client thử nghiệm.
-2. Dừng broker hoặc chặn kết nối của nhóm thử nghiệm.
-3. Thay đổi marker ở Git và xác nhận Config Server trả revision mới.
-4. Phát event Bus trong lúc broker offline và ghi nhận phản hồi producer.
-5. Khôi phục broker; kiểm tra consumer log và revision từng client.
-6. Phát refresh bù hoặc restart client theo runbook; xác minh tất cả instance đạt revision mục tiêu.
+1. Record the running revision on three test clients.
+2. Stop the broker or block connectivity for the test group.
+3. Update the marker in Git and confirm Config Server returns the new revision.
+4. Publish a Bus event while the broker is offline and record the producer response.
+5. Restore the broker; inspect consumer logs and each client's revision.
+6. Trigger catch-up refreshes or restart clients per runbook; verify all instances reach the target revision.
 
-Kết quả cần phân biệt: broker đã nhận message, consumer đã nhận event, Config Client đã tải cấu hình và bean đã áp dụng cấu hình là bốn trạng thái khác nhau. Không dùng HTTP 200 từ endpoint phát event làm bằng chứng tất cả client đã cập nhật.
+Distinguish outcomes clearly: broker received the message, consumer received the event, Config Client fetched configuration, and beans applied configuration are four distinct states. Never treat HTTP 200 from the event-publishing endpoint as proof that all clients updated.
 
-## 13. Điều kiện dừng và rollback thí nghiệm
+## 13. Stop Conditions and Experiment Rollback
 
-Một experiment phải có stop condition. Dừng thí nghiệm và khôi phục ngay nếu:
+Every experiment must have stop conditions. Abort the experiment and recover immediately if:
 
-- Fault vượt khỏi namespace hoặc nhóm instance được chọn.
-- Synthetic request thất bại vượt ngưỡng abort đã thống nhất.
-- Client production hoặc hệ thống dùng chung bị ảnh hưởng ngoài dự kiến.
-- Secret, dữ liệu cá nhân hoặc credential thật xuất hiện trong log/artifact.
-- Không thể khôi phục dependency trong cửa sổ thí nghiệm.
-- Người chịu trách nhiệm yêu cầu dừng.
+- The fault escapes the chosen namespace or instance group.
+- Synthetic request failures exceed the agreed abort threshold.
+- Production clients or shared systems experience unexpected impact.
+- Real secrets, personal data, or live credentials appear in logs/artifacts.
+- The dependency cannot be restored within the experiment window.
+- The accountable owner orders a halt.
 
-Trước khi chạy, chuẩn bị hành động khôi phục cụ thể: mở lại network policy, khôi phục replica count, bật broker, cấp credential hợp lệ, phục hồi snapshot hoặc deploy revision cấu hình đã biết. Không bắt đầu thí nghiệm nếu không có quyền và khả năng thực hiện bước phục hồi.
+Before running, prepare concrete recovery actions: remove test network policies, restore replica counts, start the broker, issue valid credentials, restore snapshots, or deploy a known configuration revision. Never start an experiment without the permissions and ability to execute recovery steps.
 
-## 14. Đọc kết quả và xác định RTO/RPO thực tế
+## 14. Reading Results and Determining Actual RTO/RPO
 
-Sau thí nghiệm, tính các số đo từ timeline:
+After the experiment, calculate metrics from the timeline:
 
-- **Detection time:** từ lúc tạo lỗi tới lúc alert/probe phát hiện.
-- **Failover time:** từ lúc phát hiện tới lúc request đi qua instance còn khỏe.
-- **Recovery time:** từ lúc tạo lỗi tới khi toàn bộ điều kiện phục hồi được đáp ứng.
-- **Configuration lag:** chênh lệch thời gian hoặc revision giữa cấu hình mục tiêu và cấu hình client đang dùng.
-- **Data loss:** commit/secret version đã được xác nhận nhưng không thể phục hồi sau sự cố.
+- **Detection time:** from fault injection until alerts/probes detect the issue.
+- **Failover time:** from detection until requests flow through healthy instances.
+- **Recovery time:** from fault injection until all recovery criteria are satisfied.
+- **Configuration lag:** time or revision delta between target configuration and what clients actively use.
+- **Data loss:** confirmed commits/secret versions unrecoverable after the incident.
 
-Ví dụ kết quả:
+Example results:
 
-| Chỉ số | Mục tiêu | Đo được | Kết luận |
+| Metric | Target | Measured | Verdict |
 | --- | ---: | ---: | --- |
-| RTO mất một instance | 120 giây | 38 giây | Đạt |
-| p95 Config API trong failover | 500 ms | 720 ms | Không đạt |
-| Client đạt revision mục tiêu | 300 giây | 410 giây | Không đạt |
-| RPO Git | Không mất commit đã xác nhận | Không mất commit | Đạt |
+| RTO for losing one instance | 120 seconds | 38 seconds | Pass |
+| Config API p95 during failover | 500 ms | 720 ms | Fail |
+| Clients reaching target revision | 300 seconds | 410 seconds | Fail |
+| Git RPO | Zero loss of confirmed commits | Zero commits lost | Pass |
 
-Một experiment có thể đạt RTO nhưng vẫn vi phạm latency SLO hoặc configuration staleness. Không gộp mọi kết quả thành một nhãn “pass” duy nhất; ghi từng tiêu chí và mức độ ảnh hưởng.
+An experiment can meet RTO while still violating latency SLOs or configuration staleness. Do not collapse all results into a single "pass" label; record every criterion and impact level.
 
-## 15. Chuyển phát hiện thành cải tiến kiến trúc
+## 15. Turning Findings into Architectural Improvements
 
-Sau mỗi experiment, nhóm nên phân loại phát hiện:
+After each experiment, categorize findings:
 
-1. **Thiếu redundancy:** thêm instance hoặc phân tán sang failure domain khác.
-2. **Health/readiness không chính xác:** thay probe cổng HTTP bằng synthetic request hoặc kiểm tra dependency theo chính sách.
-3. **Dependency đơn điểm:** bổ sung HA cho Git, Vault, Consul, ZooKeeper, broker, DNS hoặc load balancer.
-4. **Cache không rõ hành vi:** định nghĩa staleness limit, persistence và quy trình phục hồi working copy.
-5. **Client startup mong manh:** điều chỉnh retry, timeout, optional/fail-fast và local fallback.
-6. **Refresh không lan truyền đủ:** thêm đối chiếu revision từng instance, retry có giới hạn hoặc rollout bù.
-7. **Không quan sát được:** thêm metric, alert, correlation ID và synthetic check.
-8. **Runbook thiếu bước:** ghi lệnh, người chịu trách nhiệm, điều kiện rollback và bằng chứng xác nhận phục hồi.
+1. **Insufficient redundancy:** add instances or distribute across failure domains.
+2. **Inaccurate health/readiness:** replace port checks with synthetic requests or policy-driven dependency checks.
+3. **Single-point dependencies:** add HA for Git, Vault, Consul, ZooKeeper, broker, DNS, or load balancers.
+4. **Unclear cache behavior:** define staleness limits, persistence, and working-copy recovery procedures.
+5. **Fragile client startup:** tune retries, timeouts, optional/fail-fast, and local fallbacks.
+6. **Incomplete refresh propagation:** add per-instance revision reconciliation, bounded retries, or catch-up rollouts.
+7. **Lack of observability:** add metrics, alerts, correlation IDs, and synthetic checks.
+8. **Incomplete runbooks:** document commands, owners, rollback conditions, and recovery verification evidence.
 
-Mỗi action item cần owner, mức ưu tiên, hạn hoàn thành và một experiment lặp lại để xác nhận sửa chữa có hiệu quả.
+Every action item needs an owner, priority, due date, and a follow-up experiment to verify the fix works.
 
-## 16. Runbook phục hồi mẫu
+## 16. Sample Recovery Runbook
 
-Khi Config Server không sẵn sàng:
+When Config Server is unavailable:
 
-1. Xác định phạm vi: một instance, toàn bộ service, một zone hay backend nguồn cấu hình.
-2. Kiểm tra load balancer/service discovery và readiness của từng instance.
-3. Kiểm tra Git/Vault/Consul/ZooKeeper, broker, DNS, TLS và credential liên quan.
-4. So sánh `version`, label và marker của response với revision mục tiêu.
-5. Nếu một instance lỗi, loại instance đó khỏi pool và phục hồi/replace theo deployment policy.
-6. Nếu backend lỗi, khôi phục kết nối hoặc chuyển sang backend dự phòng theo runbook; không tự ý dùng cấu hình cũ vô thời hạn.
-7. Nếu client đã bỏ lỡ refresh, đối chiếu từng instance và phát refresh bù hoặc rollout lại.
-8. Xác minh synthetic GET, client startup/refresh, readiness, latency và revision.
-9. Ghi lại timeline, nguyên nhân, dữ liệu bị mất/cũ và action item.
+1. Determine scope: a single instance, an entire service, one zone, or the configuration backend.
+2. Check load balancer/service discovery and readiness of each instance.
+3. Check Git/Vault/Consul/ZooKeeper, broker, DNS, TLS, and relevant credentials.
+4. Compare response `version`, label, and marker against the target revision.
+5. If one instance failed, remove it from the pool and recover/replace per deployment policy.
+6. If the backend failed, restore connectivity or switch to a backup backend per runbook; never leave stale configuration running indefinitely without review.
+7. If clients missed refreshes, reconcile per instance and dispatch catch-up refreshes or roll out again.
+8. Verify synthetic GETs, client startup/refresh, readiness, latency, and revisions.
+9. Record the timeline, root cause, lost/stale data, and action items.
 
-Runbook phải ghi rõ endpoint, dashboard, namespace, tên service, quyền cần thiết và người có quyền thực hiện từng hành động. Không để credential hoặc secret trực tiếp trong tài liệu runbook.
+Runbooks must explicitly specify endpoints, dashboards, namespaces, service names, required permissions, and who is authorized to run each action. Never embed credentials or secrets directly in runbook documents.
 
-## 17. Lịch diễn tập và quản trị thay đổi
+## 17. Drill Cadence and Change Governance
 
-HA không được chứng minh bằng một lần test thành công. Nên có lịch diễn tập phù hợp với mức độ quan trọng của hệ thống:
+HA is not proven by a single passing test. Maintain a drill schedule matching system criticality:
 
-- Sau khi thay đổi topology Config Server, load balancer hoặc service discovery.
-- Sau khi đổi Git backend, Vault, Consul, ZooKeeper hoặc broker.
-- Sau khi nâng cấp Spring Boot/Spring Cloud hoặc thay đổi retry/health configuration.
-- Định kỳ theo quý hoặc theo yêu cầu kiểm soát nội bộ.
-- Sau incident nghiêm trọng để xác nhận biện pháp khắc phục.
+- After topology changes to Config Server, load balancers, or service discovery.
+- After changes to the Git backend, Vault, Consul, ZooKeeper, or broker.
+- After upgrading Spring Boot/Spring Cloud or changing retry/health configurations.
+- Periodically each quarter or per internal control requirements.
+- After severe incidents to verify remediations.
 
-Mỗi lần diễn tập cần có change record, người phụ trách, phạm vi, cửa sổ thời gian, stop condition, kế hoạch rollback và kết quả. Tăng dần độ phức tạp: bắt đầu từ mất một instance, sau đó mới thử backend outage, network partition hoặc đồng thời nhiều lỗi trong môi trường chuyên biệt.
+Every drill needs a change record, owner, scope, time window, stop conditions, rollback plan, and documented results. Increase complexity incrementally: start with single-instance loss before testing backend outages, network partitions, or compound failures in a dedicated environment.
 
-## 18. Checklist đặt tiêu chí phục hồi
+## 18. Recovery Criteria Checklist
 
-- [ ] Liệt kê đầy đủ Config Server, backend, broker, network, client và storage dependencies.
-- [ ] Định nghĩa RTO cho từng loại sự cố, cùng điều kiện bắt đầu/kết thúc phép đo.
-- [ ] Định nghĩa RPO theo revision/secret version có thể phục hồi.
-- [ ] Đặt SLO cho request success, latency, client startup, refresh completion và staleness.
-- [ ] Quy định hành vi degraded mode khi Git/Vault/broker/Config Server không khả dụng.
-- [ ] Xác định local fallback, cache age và điều kiện từ chối cấu hình cũ.
-- [ ] Có ít nhất một Config Server redundancy/failover experiment.
-- [ ] Thử Git outage với working copy có sẵn và working copy trống.
-- [ ] Thử broker outage và xác minh client nào bỏ lỡ refresh event.
-- [ ] Có dashboard, alert, synthetic request và revision tracking.
-- [ ] Đặt blast radius, stop condition và rollback trước mỗi experiment.
-- [ ] Ghi timeline, số đo, kết luận, owner và action item.
-- [ ] Lặp lại experiment sau khi cải tiến để xác nhận RTO/RPO đạt mục tiêu.
+- [ ] Enumerated all Config Server, backend, broker, network, client, and storage dependencies.
+- [ ] Defined RTO per incident class along with measurement start/end conditions.
+- [ ] Defined RPO in terms of recoverable revisions/secret versions.
+- [ ] Set SLOs for request success, latency, client startup, refresh completion, and staleness.
+- [ ] Specified degraded-mode behavior when Git/Vault/broker/Config Server is unavailable.
+- [ ] Defined local fallback, cache age limits, and conditions for rejecting stale configuration.
+- [ ] Executed at least one Config Server redundancy/failover experiment.
+- [ ] Tested Git outages with both populated and empty working copies.
+- [ ] Tested broker outages and verified which clients missed refresh events.
+- [ ] Dashboards, alerts, synthetic requests, and revision tracking are in place.
+- [ ] Defined blast radius, stop conditions, and rollback before every experiment.
+- [ ] Recorded timeline, measurements, verdict, owners, and action items.
+- [ ] Repeated experiments after improvements to confirm RTO/RPO targets are met.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
-- [Spring Cloud Config Reference](https://docs.spring.io/spring-cloud-config/reference/): Config Server, Config Client, Git backend, health indicator và các tùy chọn vận hành.
-- [Spring Boot Actuator](https://docs.spring.io/spring-boot/reference/actuator/index.html): health, readiness, liveness và endpoint quan sát.
-- [Kubernetes — Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/): cách phân biệt trạng thái sống, sẵn sàng và khởi động.
-- [Google SRE Book — Service Level Objectives](https://sre.google/sre-book/service-level-objectives/): cách đặt SLI/SLO và quản trị độ tin cậy.
-- [Principles of Chaos Engineering](https://principlesofchaos.org/): nguyên tắc kiểm thử giả thuyết trong hệ thống phân tán.
+- [Spring Cloud Config Reference](https://docs.spring.io/spring-cloud-config/reference/): Config Server, Config Client, Git backend, health indicators, and operational options.
+- [Spring Boot Actuator](https://docs.spring.io/spring-boot/reference/actuator/index.html): health, readiness, liveness, and observability endpoints.
+- [Kubernetes — Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/): distinguishing liveness, readiness, and startup states.
+- [Google SRE Book — Service Level Objectives](https://sre.google/sre-book/service-level-objectives/): setting SLIs/SLOs and reliability governance.
+- [Principles of Chaos Engineering](https://principlesofchaos.org/): principles for hypothesis testing in distributed systems.
 
-Đặt RTO/RPO và SLO biến mục tiêu HA thành tiêu chí có thể đo. Fault injection cho biết hệ thống thực sự phản ứng thế nào khi một thành phần hỏng, còn readback revision và kiểm tra từng client chứng minh cấu hình đã được phục hồi đúng. Kết hợp thí nghiệm có phạm vi, telemetry, stop condition và runbook giúp nhóm biến các giả định về độ sẵn sàng của Spring Cloud Config thành bằng chứng vận hành có thể lặp lại.
+Setting RTO/RPO and SLOs turns HA goals into measurable criteria. Fault injection reveals how the system actually reacts when a component fails, while revision readbacks and per-client checks prove configuration recovered accurately. Combining scoped experiments, telemetry, stop conditions, and runbooks helps teams turn assumptions about Spring Cloud Config availability into repeatable operational evidence.

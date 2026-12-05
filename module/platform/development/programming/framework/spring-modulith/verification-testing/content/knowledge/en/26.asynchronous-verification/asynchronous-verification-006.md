@@ -1,29 +1,29 @@
-# Không để test kết thúc trước tác vụ nền
+# Never Let Tests Finish Before Background Tasks
 
-> **Chương:** Async verification  
-> **Module học:** `SPRING_MODULITH_VERIFICATION_TESTING`  
-> **Trọng tâm:** Kiểm chứng ứng dụng Spring Modulith có ranh giới module đúng, xử lý event sau commit đúng và **không để JUnit báo PASS trước khi tác vụ nền bắt buộc hoàn tất**. Thực hành `@ApplicationModuleTest`, `PublishedEvents`, `@ApplicationModuleListener`, JPA, Awaitility, Testcontainers và quality gate CI.
+> **Chapter:** Async verification  
+> **Learning Module:** `SPRING_MODULITH_VERIFICATION_TESTING`  
+> **Focus:** Verifying Spring Modulith applications with valid module boundaries, proper post-commit event handling, and **preventing JUnit from reporting PASS before required background tasks complete**. Practices `@ApplicationModuleTest`, `PublishedEvents`, `@ApplicationModuleListener`, JPA, Awaitility, Testcontainers, and CI quality gates.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **test method trả về**, **producer publish event**, **transaction producer commit**, **listener bắt đầu**, **consumer commit** và **workflow hoàn tất**.
-2. Giải thích vì sao `@Test` kết thúc mà không đợi worker có thể tạo **xanh giả (false positive)**.
-3. Chọn **completion barrier** phù hợp: Awaitility trên business state, `Future` thực sự đại diện kết quả, hoặc primitive đồng bộ có kiểm soát.
-4. Viết integration test chạy `@ApplicationModuleListener` thật và chỉ pass khi side effect có thể đọc được sau commit.
-5. Không nhầm `PublishedEvents`, mock verification, log `listener started` hoặc `Thread.sleep(...)` với bằng chứng listener thành công.
-6. Xử lý lifecycle `@AfterEach`, `@DirtiesContext`, async executor, transaction test và Testcontainers để không phá công việc đang chạy.
-7. Phân biệt timeout quan sát, lỗi terminal, retry, duplicate delivery và nhiều nhánh nền phải cùng hoàn thành.
-8. Kết hợp architectural verification `ApplicationModules.verify()` cùng các test chức năng trong quality gate CI.
+1. Distinguish **test method returned**, **producer published event**, **producer transaction committed**, **listener started**, **consumer committed**, and **workflow completed**.
+2. Explain why a `@Test` returning without waiting for workers can create **false positives**.
+3. Choose the right **completion barrier**: Awaitility on business state, a `Future` truly representing the outcome, or a controlled synchronization primitive.
+4. Write integration tests running real `@ApplicationModuleListener`s that pass only when side effects are readable after commit.
+5. Avoid mistaking `PublishedEvents`, mock verifications, `listener started` logs, or `Thread.sleep(...)` for evidence of listener success.
+6. Manage `@AfterEach`, `@DirtiesContext`, async executors, test transactions, and Testcontainers lifecycles so they do not disrupt in-flight work.
+7. Distinguish observation timeouts, terminal failures, retries, duplicate delivery, and multiple background branches that must all complete.
+8. Combine `ApplicationModules.verify()` architectural checks with functional tests in CI quality gates.
 
-**Câu hỏi trọng tâm:** Khi `orders.place(...)` trả về `orderId` nhưng listener `fulfillment` chạy nền, test được phép return ngay không?
+**Central question:** When `orders.place(...)` returns an `orderId` while the `fulfillment` listener runs in the background, is the test allowed to return immediately?
 
-**Không**, nếu điều test tuyên bố kiểm tra là *fulfillment task đã được tạo*. Nó chỉ được return sau khi có bằng chứng **task của đúng order đã commit và có thể quan sát** hoặc một outcome terminal khác được hợp đồng công nhận.
+**No**, if what the test claims to verify is *that the fulfillment task was created*. It may return only after obtaining evidence that **the task for that exact order committed and is observable**, or another terminal outcome recognized by the contract.
 
-## 2. Vì sao test có thể xanh trước khi worker hoàn thành?
+## 2. Why Can a Test Pass Before the Worker Finishes?
 
-Một bài test sai mục tiêu:
+A misguided test:
 
 ~~~java
 @Test
@@ -31,11 +31,11 @@ void creates_order_and_fulfillment() {
     UUID orderId = orders.place("CUS-001");
 
     assertThat(orderId).isNotNull();
-    // JUnit kết thúc, dù background listener có thể chưa chạy.
+    // JUnit finishes, even though the background listener may not have run yet.
 }
 ~~~
 
-Producer có thể publish event trong transaction T1. Spring Modulith `@ApplicationModuleListener` trong cấu hình thông dụng xử lý **sau commit**, **bất đồng bộ** và với **transaction mới**. Nó không nhất thiết chạy xong trước khi test nhận `orderId`.
+The producer can publish the event inside transaction T1. Spring Modulith's `@ApplicationModuleListener` in common setups executes **after commit**, **asynchronously**, and in a **new transaction**. It does not necessarily finish before the test receives `orderId`.
 
 ~~~mermaid
 sequenceDiagram
@@ -47,71 +47,71 @@ sequenceDiagram
     participant D2 as Fulfillment DB
 
     T->>O: place(customerId)
-    O->>D1: INSERT order trong T1
+    O->>D1: INSERT order in T1
     O->>E: publish OrderPlaced
     O->>D1: COMMIT T1
     O-->>T: orderId
     T-->>T: Assert orderId, return, PASS
-    Note over T,L: Worker vẫn có thể đang chờ executor
-    E-->>L: Listener bắt đầu
-    L->>D2: Ghi task trong T2
-    L->>D2: COMMIT hoặc ROLLBACK T2
+    Note over T,L: Worker may still be queued on executor
+    E-->>L: Listener starts
+    L->>D2: Write task in T2
+    L->>D2: COMMIT or ROLLBACK T2
 ~~~
 
-Test đầu có thể xanh dù:
+The first test can pass even if:
 
-- Listener bị bỏ annotation nên không đăng ký.
-- Executor chưa chạy, bị tắc queue hoặc task bị reject.
-- Listener ném exception sau khi test method return.
-- Repository `save` được gọi nhưng T2 rollback.
-- Task được ghi sai `orderId`.
-- Test teardown xóa dữ liệu trước khi listener xử lý.
-- Listener xử lý trùng và gây lỗi retry sau khi task đầu tiên đã có.
+- The listener lost its annotation and is unregistered.
+- The executor has not run yet, has a backed-up queue, or rejected the task.
+- The listener throws an exception after the test method returns.
+- Repository `save` was called, yet T2 rolls back.
+- The task was written with the wrong `orderId`.
+- Test teardown deleted data before the listener processed it.
+- Duplicate handling caused retry errors after the first task existed.
 
-**Ý nghĩa chính xác:** JUnit chỉ kiểm tra exception và assertion thuộc đường thực thi nó quan sát. Không có cơ chế nào mặc định biến mọi tác vụ bất đồng bộ liên quan thành một phần của pass/fail.
+**Exact meaning:** JUnit only checks exceptions and assertions on the execution path it observes. No default mechanism automatically turns every related background task into part of pass/fail.
 
-## 3. Đừng nhầm các mốc hoàn thành
+## 3. Do Not Confuse Completion Milestones
 
-| Mốc | Tín hiệu thường quan sát | Có thể kết luận | Chưa được kết luận |
+| Milestone | Commonly observed signal | Can conclude | Cannot yet conclude |
 | --- | --- | --- | --- |
-| **A — Producer returned** | `orders.place(...)` trả ID | Producer trả kết quả đồng bộ | Consumer đã chạy |
-| **B — Event published** | `PublishedEvents` chứa `OrderPlaced` | Producer công bố tín hiệu | T1 đã commit, T2 đã xong |
-| **C — Listener invoked** | Callback/log/latch tại đầu handler | Consumer bắt đầu xử lý | Side effect đã commit |
-| **D — Consumer commit** | Query mới đọc thấy row/task | T2 có kết quả lưu theo oracle | External job đã xong |
-| **E — Business terminal** | State `READY`, `FAILED` hoặc receipt theo contract | Công đoạn nghiệp vụ đã kết thúc | Các bước ngoài công đoạn |
+| **A — Producer returned** | `orders.place(...)` returns ID | Producer returned synchronously | Consumer has run |
+| **B — Event published** | `PublishedEvents` contains `OrderPlaced` | Producer emitted signal | T1 committed, T2 finished |
+| **C — Listener invoked** | Callback/log/latch at handler start | Consumer started handling | Side effect committed |
+| **D — Consumer commit** | Fresh query reads row/task | T2 persisted result per oracle | External job finished |
+| **E — Business terminal** | State `READY`, `FAILED`, or receipt per contract | Defined business stage finished | Steps outside the stage |
 
-**Điều kiện pass phải tương ứng mốc muốn chứng minh.** Test publisher chỉ kiểm tra B; test tạo task phải quan sát D; test giao kiện ngoài có thể phải đợi E.
+**The pass condition must match the milestone you want to prove.** Publisher tests only check B; task-creation tests must observe D; external delivery tests may have to wait for E.
 
-### Một event có thể kích hoạt nhiều tác vụ
+### One Event Can Trigger Multiple Tasks
 
 ~~~text
 OrderPlaced(orderId)
-  ├── fulfillment: tạo picking task
-  ├── billing: tạo payment reservation
-  └── notifications: gửi email
+  ├── fulfillment: create picking task
+  ├── billing: create payment reservation
+  └── notifications: send email
 ~~~
 
-Nếu contract là “task fulfillment có sẵn”, không nhất thiết chờ billing hay email. Nếu contract là “order ready to ship” và đòi cả picking task lẫn payment reservation, **chỉ một nhánh READY không đủ**.
+If the contract is “fulfillment task available”, waiting for billing or email is unnecessary. If the contract is “order ready to ship” and requires both the picking task and payment reservation, **one branch being READY is not enough**.
 
-## 4. Completion barrier: điểm ngăn test return quá sớm
+## 4. Completion Barrier: Preventing Early Test Return
 
-Một **completion barrier** là điều kiện hoặc synchronization point mà sau đó test có đủ bằng chứng để kết luận tác vụ cần kiểm chứng đã hoàn thành.
+A **completion barrier** is a condition or synchronization point after which the test has enough evidence to conclude the verified task has finished.
 
-| Barrier | Phù hợp khi | Giới hạn |
+| Barrier | Suitable when | Limitations |
 | --- | --- | --- |
-| Awaitility trên public query API | Event-driven consumer có side effect truy vấn được | Phải chọn predicate đúng nghiệp vụ |
-| `Future.get(timeout)` hoặc `CompletionStage` | Test sở hữu future của **toàn bộ** operation | Future chỉ đại diện enqueue thì quá yếu |
-| `CountDownLatch.await` | Test fixture điều khiển mốc code | Latch ở đầu listener chỉ chứng minh started |
-| Spring Modulith `Scenario` | Module test cần chờ event/state theo API phiên bản | Chờ event không mặc định chứng minh side effect |
-| Poll HTTP status/receipt | Kiểm tra hành trình client | Phải phân biệt `202 Accepted` và terminal state |
-| Event Publication Registry | Kiểm tra publication tracking/recovery | Registry completed chưa chắc external job DONE |
-| `Thread.sleep(...)` | Tạo delay có chủ đích trong fake | Không phải completion barrier đáng tin |
+| Awaitility on public query API | Event-driven consumer with queryable side effects | Must choose business-accurate predicate |
+| `Future.get(timeout)` or `CompletionStage` | Test owns a future covering the **entire** operation | A future representing only enqueue is too weak |
+| `CountDownLatch.await` | Test fixture controls a code checkpoint | A latch at listener start only proves started |
+| Spring Modulith `Scenario` | Module test needs to wait for events/state per version API | Waiting for an event does not implicitly prove side effect |
+| Poll HTTP status/receipt | Verifying client journey | Must distinguish `202 Accepted` from terminal state |
+| Event Publication Registry | Testing publication tracking/recovery | Registry completed does not guarantee external job DONE |
+| `Thread.sleep(...)` | Intentional delay inside a fake | Not a trustworthy completion barrier |
 
-**Nguyên tắc:** Chỉ gọi là “complete” khi barrier được đặt **sau side effect bắt buộc** hoặc quan sát trạng thái cuối từ nguồn đáng tin. Gọi `latch.countDown()` ngay khi method listener bắt đầu không đủ.
+**Rule:** Call something “complete” only when the barrier is placed **after mandatory side effects** or observes final state from a trustworthy source. Calling `latch.countDown()` as soon as the listener method begins is insufficient.
 
-## 5. Những phản mẫu khiến test kết thúc sai
+## 5. Anti-Patterns That Let Tests Finish Improperly
 
-### 5.1. Chỉ chờ một khoảng cố định
+### 5.1. Waiting Only for a Fixed Duration
 
 ~~~java
 UUID orderId = orders.place("CUS-SLEEP");
@@ -119,18 +119,18 @@ Thread.sleep(2_000);
 assertThat(fulfillment.hasTask(orderId)).isTrue();
 ~~~
 
-Nếu consumer chạy xong sau 40 ms, test vẫn mất hai giây. Nếu CI có độ trễ 2.300 ms, test fail dù workflow có thể hợp lệ. Nếu consumer lỗi, test chỉ báo row chưa xuất hiện, khó phân biệt nguyên nhân.
+If the consumer finishes in 40 ms, the test still wastes two seconds. If CI experiences 2,300 ms latency, the test fails despite a valid workflow. If the consumer errors out, the test only reports a missing row with poor root-cause visibility.
 
-### 5.2. Verify listener được gọi
+### 5.2. Verifying Listener Invocation
 
 ~~~java
-// Ví dụ mock/spy; chỉ kiểm tra callback invocation.
+// Mock/spy example; verifies callback invocation only.
 verify(listener, timeout(2_000)).on(any(OrderPlaced.class));
 ~~~
 
-Assertion có thể đạt **trước khi transaction T2 commit**. Handler ném exception ở cuối hoặc JPA flush thất bại thì test vẫn có thể xanh. Dùng spy cho chẩn đoán control flow, không làm business oracle.
+The assertion can pass **before transaction T2 commits**. If the handler throws an exception at the end or JPA flush fails, the test can still pass. Use spies to diagnose control flow, not as business oracles.
 
-### 5.3. Chỉ kiểm tra event được publish
+### 5.3. Checking Only Event Publication
 
 ~~~java
 assertThat(events.ofType(OrderPlaced.class))
@@ -138,25 +138,25 @@ assertThat(events.ofType(OrderPlaced.class))
                 assertThat(event.orderId()).isEqualTo(orderId));
 ~~~
 
-`PublishedEvents` kiểm tra producer phát event, không chứng minh consumer tồn tại hoặc đã commit.
+`PublishedEvents` verifies the producer emitted an event, not that a consumer exists or committed.
 
-### 5.4. Chỉ chờ một row bất kỳ
+### 5.4. Waiting Only for Any Row
 
 ~~~java
-// Có thể lấy row từ test chạy trước.
+// May pick up a row from an earlier test.
 await().until(() -> fulfillment.countAllTasks() > 0);
 ~~~
 
-Phải chờ kết quả **đúng `orderId`** của lần thử, không dựa vào database rỗng hay ID cố định.
+Wait for the outcome of **the exact `orderId`** from the current run, never relying on an empty database or fixed IDs.
 
-## 6. Case study: orders → fulfillment trong Spring Modulith
+## 6. Case Study: orders → fulfillment in Spring Modulith
 
-Ví dụ tự chứa có hai application module:
+Self-contained example with two application modules:
 
 ~~~text
 com.example.shop
 ├── ShopApplication.java
-├── orders/                                  # Application module producer
+├── orders/                                  # Producer application module
 │   ├── OrderCommands.java                   # Public API
 │   ├── OrderPlaced.java                     # Public event
 │   └── internal/
@@ -164,9 +164,9 @@ com.example.shop
 │       └── persistence/
 │           ├── OrderEntity.java
 │           └── OrderRepository.java
-└── fulfillment/                             # Application module consumer
+└── fulfillment/                             # Consumer application module
     ├── FulfillmentQueries.java              # Public query API
-    ├── PreparationState.java                # Public trạng thái
+    ├── PreparationState.java                # Public state
     └── internal/
         ├── OrderPlacedListener.java
         ├── FulfillmentQueryService.java
@@ -175,15 +175,15 @@ com.example.shop
             └── FulfillmentTaskRepository.java
 ~~~
 
-Theo quy tắc phát hiện module mặc định, `orders` và `fulfillment` là application module trực tiếp dưới `com.example.shop`. Public API mặc định nằm ở package root; `internal` thuộc implementation riêng.
+By default module detection rules, `orders` and `fulfillment` are direct application modules under `com.example.shop`. Default public APIs live in root packages; `internal` holds private implementation.
 
-**Completion criterion của ví dụ:** Tạo order được chấp nhận khi service trả ID và T1 commit; **chuẩn bị fulfillment hoàn thành** khi module `fulfillment` tạo một task có `orderId` tương ứng, T2 commit và public API trả `READY`.
+**Example completion criterion:** Order creation is accepted when the service returns an ID and T1 commits; **fulfillment preparation completes** when the `fulfillment` module creates a task for that `orderId`, T2 commits, and the public API returns `READY`.
 
-`NOT_OBSERVED` chỉ có nghĩa chưa đọc thấy task tại thời điểm truy vấn. Nó không đủ phân biệt đang xử lý, lỗi hoặc order ID không tồn tại; production nên có workflow state phong phú hơn khi cần.
+`NOT_OBSERVED` only means the task was not seen at query time. It cannot distinguish in-progress, failed, or non-existent order IDs; production systems should provide richer workflow states when needed.
 
-## 7. Code producer: event được phát trong transaction
+## 7. Producer Code: Event Published Inside Transaction
 
-### 7.1. Spring Boot application
+### 7.1. Spring Boot Application
 
 **`src/main/java/com/example/shop/ShopApplication.java`**
 
@@ -204,9 +204,9 @@ public class ShopApplication {
 }
 ~~~
 
-`@EnableAsync` cho phép async processing thông qua executor. Nó không tự cung cấp durable queue, retry policy hoặc exactly-once effect.
+`@EnableAsync` enables async processing via an executor. It does not automatically provide durable queues, retry policies, or exactly-once effects.
 
-### 7.2. Public API orders
+### 7.2. Public API of orders
 
 **`src/main/java/com/example/shop/orders/OrderCommands.java`**
 
@@ -230,9 +230,9 @@ import java.util.UUID;
 public record OrderPlaced(UUID orderId) {}
 ~~~
 
-Event record chứa ID bất biến; không chuyển JPA entity hoặc repository implementation sang module consumer.
+Event records hold immutable IDs; do not pass JPA entities or repository implementations to consumer modules.
 
-### 7.3. Orders persistence
+### 7.3. Orders Persistence
 
 **`src/main/java/com/example/shop/orders/internal/persistence/OrderEntity.java`**
 
@@ -282,9 +282,9 @@ public interface OrderRepository
         extends JpaRepository<OrderEntity, UUID> {}
 ~~~
 
-Ví dụ sử dụng Java 17+, Spring Boot 3.x và JPA hỗ trợ `GenerationType.UUID`. Dự án có thể thay ID strategy phù hợp database thực.
+This example uses Java 17+, Spring Boot 3.x, and JPA supporting `GenerationType.UUID`. Projects may adapt the ID strategy to their real database.
 
-### 7.4. Transactional service và publisher
+### 7.4. Transactional Service and Publisher
 
 **`src/main/java/com/example/shop/orders/internal/OrderApplicationService.java`**
 
@@ -331,11 +331,11 @@ class OrderApplicationService implements OrderCommands {
 }
 ~~~
 
-`publishEvent` được gọi **bên trong T1**, trong khi transaction proxy xử lý commit ở ranh giới phương thức khi không có transaction bao ngoài. Lời gọi `place(...)` hoàn tất **không bảo đảm** listener consumer đã được schedule hoặc T2 đã commit.
+`publishEvent` is called **inside T1**, while the transaction proxy manages commit at the method boundary when no outer transaction exists. Returning from `place(...)` **does not guarantee** the consumer listener was scheduled or T2 committed.
 
-## 8. Code consumer: oracle đọc dữ liệu đã commit
+## 8. Consumer Code: Oracle Reading Committed Data
 
-### 8.1. Public query API
+### 8.1. Public Query API
 
 **`src/main/java/com/example/shop/fulfillment/PreparationState.java`**
 
@@ -360,7 +360,7 @@ public interface FulfillmentQueries {
 }
 ~~~
 
-### 8.2. JPA persistence
+### 8.2. JPA Persistence
 
 **`src/main/java/com/example/shop/fulfillment/internal/persistence/FulfillmentTask.java`**
 
@@ -399,7 +399,7 @@ public interface FulfillmentTaskRepository
         extends JpaRepository<FulfillmentTask, UUID> {}
 ~~~
 
-### 8.3. Consumer listener
+### 8.3. Consumer Listener
 
 **`src/main/java/com/example/shop/fulfillment/internal/OrderPlacedListener.java`**
 
@@ -431,11 +431,11 @@ class OrderPlacedListener {
 }
 ~~~
 
-`@ApplicationModuleListener` thường kết hợp processing **AFTER_COMMIT**, async và transaction mới theo Spring Modulith version/config phù hợp. Khi listener `on(...)` được gọi, nó mới bắt đầu công việc. `save(...)` trả về cũng không phải bằng chứng final commit: T2 có thể rollback lúc flush/commit.
+`@ApplicationModuleListener` typically combines **AFTER_COMMIT**, async processing, and a new transaction per compatible Spring Modulith version/configuration. When `on(...)` is invoked, work is only beginning. Even `save(...)` returning is not proof of final commit: T2 can roll back at flush/commit time.
 
-Code `existsById` rồi `save` minh họa happy path; cần xử lý duplicate concurrent an toàn trong production (xem mục 19).
+`existsById` then `save` illustrates the happy path; concurrent duplicates must be handled safely in production (see section 19).
 
-### 8.4. Query API thuộc consumer
+### 8.4. Consumer Query API
 
 **`src/main/java/com/example/shop/fulfillment/internal/FulfillmentQueryService.java`**
 
@@ -469,11 +469,11 @@ class FulfillmentQueryService implements FulfillmentQueries {
 }
 ~~~
 
-Mỗi lần test gọi `FulfillmentQueries.statusFor(...)` qua Spring bean, nó thực hiện phép đọc mới theo transaction/isolation phù hợp. Test không phải import JPA repository thuộc `fulfillment.internal`.
+Each call to `FulfillmentQueries.statusFor(...)` via the Spring bean performs a fresh read under appropriate transaction/isolation rules. Tests do not need to import JPA repositories from `fulfillment.internal`.
 
-## 9. @ApplicationModuleTest: bảo vệ producer publication
+## 9. @ApplicationModuleTest: Protecting Producer Publication
 
-Test thuộc package `com.example.shop.orders`:
+Test placed in package `com.example.shop.orders`:
 
 **`src/test/java/com/example/shop/orders/OrderPublicationTest.java`**
 
@@ -522,13 +522,13 @@ class OrderPublicationTest {
 }
 ~~~
 
-**Đã chứng minh:** Producer publish event đúng type và order ID; validation rỗng không publish.
+**Proven:** Producer publishes an event with the right type and order ID; blank validation does not publish.
 
-**Chưa chứng minh:** Consumer module được bootstrap, listener xử lý thành công, T2 commit, event sống qua restart hay exactly one publication. `anySatisfy` chỉ đòi có **ít nhất một** event phù hợp.
+**Not proven:** That the consumer module bootstrapped, listener succeeded, T2 committed, event survives restarts, or exactly one publication occurred. `anySatisfy` only requires **at least one** matching event.
 
-Vì vậy producer-only test **không thay thế** consumer integration test. Không yêu cầu `@ApplicationModuleTest` của `orders` chờ consumer nếu context của test không bootstrap consumer.
+Hence a producer-only test **does not replace** a consumer integration test. Do not make an `orders` `@ApplicationModuleTest` wait for a consumer if the test context does not bootstrap that consumer.
 
-## 10. Consumer integration test: bắt buộc chờ side effect
+## 10. Consumer Integration Test: Mandatory Side-Effect Waiting
 
 **`src/test/java/com/example/shop/OrderFulfillmentCompletionTest.java`**
 
@@ -580,26 +580,26 @@ class OrderFulfillmentCompletionTest {
 }
 ~~~
 
-### Vì sao barrier này phù hợp?
+### Why Does This Barrier Fit?
 
-1. Chạy **cả producer và consumer thật** trong Spring context.
-2. Producer T1 được service transaction proxy commit khi test không tạo outer transaction.
-3. Listener `@ApplicationModuleListener` có thể chạy sau commit theo lịch executor.
-4. Assertion quan sát **task của chính order vừa tạo**, không phải task cũ.
-5. Public query của consumer nhìn được dữ liệu sau T2 commit.
-6. Test có **deadline hữu hạn**, không sleep cố định và có thể pass khi task xuất hiện.
+1. Runs **both real producer and consumer** in the Spring context.
+2. Producer T1 is committed by the service transaction proxy because the test opens no outer transaction.
+3. `@ApplicationModuleListener` can execute after commit per executor scheduling.
+4. Assertion observes **the task for the exact newly created order**, not an old task.
+5. Consumer's public query sees committed data after T2 commits.
+6. Test has a **finite deadline**, no fixed sleep, and passes as soon as the task appears.
 
-Nếu listener bị bỏ annotation, ghi sai ID, ném exception hoặc rollback, điều kiện không đạt và test sẽ đỏ. Nếu worker hoàn tất nhanh, test không phải đợi hết 10 giây.
+If the listener loses its annotation, writes the wrong ID, throws an exception, or rolls back, the condition fails and the test turns red. If the worker finishes quickly, the test does not wait the full 10 seconds.
 
-### Giới hạn kết luận
+### Scope Limits
 
-Test này chứng minh **một task READY đã được quan sát**, không chứng minh event xử lý đúng một lần, không có publication pending, hoặc nhãn vận chuyển bên ngoài đã hoàn tất.
+This test proves **a `READY` task was observed**; it does not prove single-processing, zero pending publications, or that an external shipping label finished.
 
-**Timeout** chỉ nói “chưa quan sát thấy READY trong 10 giây”, không tự nói nguyên nhân là lost event. Cần log/registry/transaction diagnostic để điều tra.
+**A timeout** only means “READY was not observed within 10 seconds”, not automatically that an event was lost. Use log/registry/transaction diagnostics to investigate.
 
-## 11. Không bọc test after-commit trong outer @Transactional
+## 11. Never Wrap After-Commit Tests in an Outer @Transactional
 
-Một lỗi phổ biến:
+Common mistake:
 
 ~~~java
 @Transactional
@@ -614,52 +614,52 @@ void incorrectly_waits_for_listener() {
 }
 ~~~
 
-Spring Test thường mở transaction cho test rồi rollback khi test kết thúc. Service `orders.place(...)` với propagation `REQUIRED` có thể tham gia transaction đó; event listener pha `AFTER_COMMIT` không có commit để kích hoạt. Test timeout không phải vì worker “quá chậm”, mà vì test không cho T1 commit.
+Spring Test usually opens a transaction for the test and rolls it back at test end. `orders.place(...)` with `REQUIRED` propagation joins that transaction; the `AFTER_COMMIT` listener has no commit to trigger it. The test times out not because the worker is “too slow”, but because the test prevented T1 from committing.
 
-**Cách sửa:** Với consumer after-commit integration test, tránh outer `@Transactional` trên method test, hoặc điều khiển transaction commit có chủ đích nếu thật sự cần. Dọn dữ liệu qua fixture/namespace riêng thay vì dựa vào rollback của test.
+**Fix:** For consumer after-commit integration tests, omit outer `@Transactional` on the test method, or manage commits intentionally if strictly required. Clean up data via isolated fixtures/namespaces rather than relying on test rollback.
 
-### Rollback là một claim test khác
+### Rollback Is a Distinct Test Claim
 
-Khi muốn kiểm tra transaction rollback **không kích hoạt side effect**, dùng `TransactionTemplate` tạo rollback có chủ đích và một phép xác minh âm đủ mạnh; không nhầm với happy-path integration test đòi READY.
+When testing that transaction rollback **triggers no side effects**, use `TransactionTemplate` for an intentional rollback and a strong negative verification; do not confuse it with happy-path integration tests expecting `READY`.
 
-## 12. Wait theo điều kiện, không theo thời gian ước đoán
+## 12. Wait on Conditions, Not Guessed Durations
 
-Một completion barrier dạng Awaitility cần năm yếu tố:
+An Awaitility completion barrier needs five elements:
 
 - **Oracle:** `statusFor(id) == READY`.
-- **Correlation:** `id` do chính lần thử tạo.
+- **Correlation:** `id` produced by this run.
 - **Deadline:** `atMost(10s)`.
-- **Poll interval:** Ví dụ `100ms`.
-- **Observation boundary:** Query mới có thể đọc state đã commit.
+- **Poll interval:** E.g., `100ms`.
+- **Observation boundary:** Fresh query able to read committed state.
 
 ~~~mermaid
 flowchart TD
     A["Trigger background work"] --> B["Query state by orderId"]
     B --> C{"READY?"}
-    C -- "Có" --> PASS["Test pass"]
-    C -- "Chưa" --> D{"Hết deadline?"}
-    D -- "Có" --> FAIL["Test fail: chưa thấy READY"]
-    D -- "Chưa" --> WAIT["Đợi poll interval"]
+    C -- "Yes" --> PASS["Test passes"]
+    C -- "No" --> D{"Deadline expired?"}
+    D -- "Yes" --> FAIL["Test fails: READY not observed"]
+    D -- "No" --> WAIT["Wait poll interval"]
     WAIT --> B
 ~~~
 
-`Thread.sleep(5_000)` không đảm bảo worker sẽ hoàn tất trước đúng giây thứ năm, nhưng **luôn làm test chậm năm giây** nếu task đã xong từ sớm. Awaitility tránh lãng phí đó.
+`Thread.sleep(5_000)` does not guarantee the worker finishes before second five, yet **always slows the test by five seconds** when the task finishes early. Awaitility avoids that waste.
 
-### Không biến wait thành vòng lặp vô hạn
+### Never Turn Waiting Into an Infinite Loop
 
 ~~~java
-// Không dùng:
+// Do not use:
 while (fulfillment.statusFor(orderId)
         != PreparationState.READY) {
-    // Không có deadline, có thể treo cả CI.
+    // No deadline; can hang CI indefinitely.
 }
 ~~~
 
-Mọi phép chờ test phải có **giới hạn**, failure message và một chính sách đối với state terminal lỗi nếu ứng dụng công bố.
+Every test wait must have a **bound**, a failure message, and a policy for terminal error states if exposed by the application.
 
-## 13. CountDownLatch: listener entered khác listener committed
+## 13. CountDownLatch: Listener Entered Differs from Listener Committed
 
-`CountDownLatch` hữu ích khi cần điều khiển trình tự trong test, nhưng **vị trí đặt latch quyết định ý nghĩa**.
+`CountDownLatch` helps when controlling execution order in tests, yet **latch placement determines what it proves**.
 
 Test-only gateway:
 
@@ -689,20 +689,20 @@ final class ControlledPreparationGate {
 }
 ~~~
 
-Đây là **test fixture**, chưa tự được wire vào listener của mục 8. Để áp dụng, refactor listener gọi một port trước `tasks.save`, rồi cung cấp production implementation no-op và test implementation `ControlledPreparationGate` có ưu tiên injection phù hợp.
+This is a **test fixture**, not automatically wired into section 8's listener. To use it, refactor the listener to call a port before `tasks.save`, providing a no-op production implementation and a `ControlledPreparationGate` test implementation with appropriate injection precedence.
 
-### Kiểm chứng hai mốc khác nhau
+### Verifying Two Distinct Checkpoints
 
 ~~~java
-// Pseudocode: cần listener gọi gate.beforeSave()
-// và test đã inject đúng gate vào listener.
+// Pseudocode: requires listener to call gate.beforeSave()
+// and test to inject this gate into the listener.
 UUID id = orders.place("CUS-CONTROLLED");
 
 try {
     assertThat(gate.entered.await(5, TimeUnit.SECONDS))
             .isTrue();
 
-    // Worker đã tới gateway nhưng chưa ghi side effect.
+    // Worker reached gateway but has not persisted the side effect yet.
     assertThat(fulfillment.statusFor(id))
             .isEqualTo(PreparationState.NOT_OBSERVED);
 } finally {
@@ -716,13 +716,13 @@ await()
                         .isEqualTo(PreparationState.READY));
 ~~~
 
-**Chú ý:** `entered` chứng minh callback đã bắt đầu, còn **Awaitility sau release** mới chứng minh task đã commit. Nếu handler sau gateway ném exception, latch vẫn có thể xanh nhưng business oracle không đạt.
+**Note:** `entered` proves the callback started, while **Awaitility after release** proves the task committed. If the handler throws after the gateway, the latch can still pass while the business oracle fails.
 
-**Luôn release trong `finally`** để test failure không khiến worker kẹt, executor không được giải phóng và suite treo.
+**Always release inside `finally`** so a test failure never strands the worker, starves the executor, and hangs the suite.
 
-## 14. Khi test có quyền sở hữu CompletableFuture
+## 14. When the Test Owns a CompletableFuture
 
-Nếu một API được thiết kế trả `CompletionStage`/`CompletableFuture` **đại diện cho công việc đến cuối**, test có thể chờ future có deadline:
+If an API is designed to return a `CompletionStage`/`CompletableFuture` **representing work through completion**, the test can await that future with a deadline:
 
 ~~~java
 CompletableFuture<PreparationResult> future =
@@ -735,21 +735,21 @@ assertThat(result.status())
         .isEqualTo(PreparationState.READY);
 ~~~
 
-Code này minh họa **API khác** có future đại diện completion, không phải chữ ký `void @ApplicationModuleListener` ở mục 8.
+This illustrates a **different API** where a future represents completion, not the `void @ApplicationModuleListener` signature in section 8.
 
-### Future có thể complete quá sớm
+### A Future Can Complete Too Early
 
 ~~~java
 CompletableFuture<UUID> accepted =
         CompletableFuture.completedFuture(orderId);
 
-// Future này chỉ hoàn tất vì đã có ID,
-// không chứng minh side effect của worker đã commit.
+// This future only completed because an ID exists;
+// it does not prove the worker's side effect committed.
 ~~~
 
-Để `future.get` làm barrier hợp lệ, future phải chỉ hoàn tất **sau công việc bắt buộc**. Nếu future đại diện enqueue/request accepted, test vẫn return quá sớm.
+For `future.get` to serve as a valid barrier, the future must complete only **after mandatory work**. If the future represents enqueue/request accepted, the test still returns too early.
 
-### Nhiều futures
+### Multiple Futures
 
 ~~~java
 CompletableFuture<Void> both = CompletableFuture.allOf(
@@ -760,11 +760,11 @@ CompletableFuture<Void> both = CompletableFuture.allOf(
 both.get(15, TimeUnit.SECONDS);
 ~~~
 
-Dùng khi test thực sự sở hữu các futures và cần cả hai. Không tạo dependency trực tiếp giữa module chỉ để expose future của listener; với event-driven module, public business state thường phù hợp hơn.
+Use this when the test genuinely owns the futures and needs both. Do not introduce direct cross-module dependencies just to expose a listener's future; for event-driven modules, public business state is usually more appropriate.
 
-## 15. Chờ tất cả nhánh bắt buộc, không chỉ nhánh nhanh nhất
+## 15. Wait for All Mandatory Branches, Not Just the Fastest One
 
-Giả sử một order cần cả task fulfillment **và** payment reservation để được gọi là ready-to-ship.
+Suppose an order requires both a fulfillment task **and** a payment reservation before it is ready to ship.
 
 ~~~java
 await()
@@ -779,81 +779,81 @@ await()
         });
 ~~~
 
-`billing.hasReservation(...)` là **public API minh họa** của module thứ ba, chưa có trong source mẫu. Điều kiện pass yêu cầu **cả hai** thay vì chỉ một.
+`billing.hasReservation(...)` is an **illustrative public API** of a third module, not included in the sample source. The pass condition requires **both** rather than just one.
 
-Nếu các state có thể đảo chiều hoặc thay đổi cạnh tranh, đọc hai API rời rạc không đảm bảo một snapshot nguyên tử. Khi business contract cần kết luận terminal thống nhất, nên có một **workflow status resource do module điều phối sở hữu**, cập nhật sau các bước bắt buộc, rồi assert trên status đó.
+If states can flip or race concurrently, reading two separate APIs does not guarantee an atomic snapshot. When the business contract demands a unified terminal conclusion, maintain an **orchestrator-owned workflow status resource** updated after required steps, and assert on that status.
 
-**Không dùng event của nhánh không liên quan** làm completion marker. Email queued hoặc analytics projection có thể hoàn tất sớm hơn fulfillment.
+**Never use an unrelated branch's event** as a completion marker. Email queued or analytics projection can finish sooner than fulfillment.
 
-## 16. @AfterEach có thể phá tác vụ nền chưa xong
+## 16. @AfterEach Can Break Unfinished Background Tasks
 
-JUnit gọi `@AfterEach` sau khi method test return, không phải sau khi mọi executor tasks trong Spring ApplicationContext hoàn thành.
+JUnit runs `@AfterEach` after the test method returns, not after every executor task in the Spring `ApplicationContext` completes.
 
 ~~~java
 @Test
 void bad_test() {
     orders.place("CUS-CLEANUP");
-    // Return ngay.
+    // Returns immediately.
 }
 
 @AfterEach
 void cleanup() {
     fixture.deleteAllOrders();
-    // Worker vẫn có thể cần dữ liệu vừa bị xóa.
+    // Worker may still need the data just deleted.
 }
 ~~~
 
-Một chuỗi lỗi khó chẩn đoán:
+A hard-to-diagnose failure chain:
 
-1. Producer commit và publish.
-2. Test return, JUnit bắt đầu cleanup.
-3. Cleanup xóa source data.
-4. Listener chạy muộn và cần đọc dữ liệu source.
-5. Listener lỗi trên thread khác; test gốc vẫn xanh.
-6. Test tiếp theo bị ảnh hưởng bởi pending publication hoặc dữ liệu không nhất quán.
+1. Producer commits and publishes.
+2. Test returns; JUnit begins cleanup.
+3. Cleanup deletes source data.
+4. Listener runs late and needs to read source data.
+5. Listener fails on another thread; the original test still passed.
+6. The next test is polluted by pending publications or inconsistent data.
 
-### Cách làm đúng
+### Right Approach
 
-- Assert outcome cần thiết **ngay trong test method** trước khi return.
-- Với worker do test kiểm soát trực tiếp, quản lý quiescence/cancel/cleanup có deadline.
-- Dùng correlation ID và fixture riêng, không xóa cả bảng trong môi trường test song song.
-- Không coi teardown exception như business assertion; lỗi nên được gắn với chính test use case.
-- Với test cố ý giữ publication pending để kiểm tra recovery, phải thiết kế storage/lifecycle riêng thay vì cleanup bất chấp.
+- Assert required outcomes **inside the test method** before returning.
+- For workers directly controlled by the test, manage quiescence/cancellation/cleanup with deadlines.
+- Use correlation IDs and isolated fixtures; never wipe whole tables in parallel test environments.
+- Never treat teardown exceptions as business assertions; failures belong on the use-case test itself.
+- For tests intentionally leaving publications pending to test recovery, design separate storage/lifecycle rather than indiscriminate cleanup.
 
-### Tránh chỉ await ở @AfterEach
+### Avoid Waiting Only Inside @AfterEach
 
-Nếu mọi test đều đợi trong teardown, lỗi nghiệp vụ có thể hiện thành “cleanup failure” khó hiểu. Nên chờ kết quả trong **test body**, còn teardown chịu trách nhiệm giải phóng tài nguyên an toàn.
+If every test waits inside teardown, business failures surface as confusing “cleanup failures”. Wait for outcomes in the **test body**, leaving teardown to release resources safely.
 
-## 17. Spring TestContext, @DirtiesContext và shutdown
+## 17. Spring TestContext, @DirtiesContext, and Shutdown
 
-Spring TestContext thường cache application context để tái sử dụng giữa test classes có cấu hình trùng. Không có quy luật “mỗi `@Test` return là Spring context sẽ đóng ngay”. Tuy nhiên, `@DirtiesContext`, kết thúc suite hoặc shutdown khác có thể đóng context/executor khi worker chưa xong.
+Spring TestContext normally caches application contexts across test classes with identical configuration. There is no rule that “every `@Test` return immediately closes the Spring context”. However, `@DirtiesContext`, end-of-suite, or other shutdowns can close the context/executor while workers are still running.
 
 ~~~text
 Test returns
-    → @DirtiesContext hoặc cuối suite
+    → @DirtiesContext or suite end
     → executor/DataSource/EntityManagerFactory shutdown
-    → listener vẫn đang chạy
-    → DB connection hoặc bean không còn hợp lệ
-    → lỗi có thể xuất hiện sau khi test báo PASS
+    → listener still running
+    → DB connection or beans no longer valid
+    → errors may appear after the test reported PASS
 ~~~
 
-**Không dùng `@DirtiesContext` thay completion barrier**. Reset context có thể che một worker bị bỏ dở thay vì kiểm chứng nó.
+**Never use `@DirtiesContext` as a completion barrier.** Resetting the context can mask an abandoned worker instead of verifying it.
 
-### Kiểm tra tài nguyên
+### Resource Checks
 
-- Context có bị đánh dấu dirty không?
-- Async executor có active tasks hoặc queue pending không?
-- DataSource còn sống tới khi worker commit không?
-- Testcontainers có dừng sau class trong khi context vẫn được cache không?
-- H2 in-memory database có vòng đời tương ứng context không?
-- Fixture cleanup có cạnh tranh với listener không?
-- Có outer test transaction rollback làm listener AFTER_COMMIT không chạy không?
+- Is the context marked dirty?
+- Does the async executor have active tasks or queued items?
+- Does the `DataSource` stay alive until the worker commits?
+- Do Testcontainers shut down after a class while the context stays cached?
+- Does the H2 in-memory database match the context lifecycle?
+- Does fixture cleanup race with the listener?
+- Does an outer test transaction roll back and prevent `AFTER_COMMIT` listeners from running?
 
-Giải quyết đúng lifecycle trước khi tăng Awaitility timeout.
+Fix lifecycle issues before raising Awaitility timeouts.
 
-## 18. Exception trên worker thread và trạng thái FAILED
+## 18. Exceptions on Worker Threads and the FAILED State
 
-Async exception có thể xảy ra **sau** khi producer/test thread đã trả về. Với `void @Async`, lỗi có thể đi vào handler/logging theo cấu hình và không tự ném về caller.
+Async exceptions can happen **after** the producer/test thread returned. With `void @Async`, errors may route to a configured handler/logger instead of propagating back to the caller.
 
 ~~~text
 Test thread:
@@ -864,34 +864,34 @@ Test thread:
 Worker thread:
   on(OrderPlaced) -> SQL exception
   T2 rollback
-  error logged / publication state updated (nếu có)
+  error logged / publication state updated (if present)
 ~~~
 
-Để test bảo vệ nghiệp vụ, cần quan sát:
+To protect business behavior, tests must observe:
 
-- **Business outcome:** READY hoặc FAILED theo hợp đồng.
-- **Listener errors:** Log/metrics/exception recording.
-- **Publication state:** Pending, completed, retry khi adapter registry có hỗ trợ.
-- **Correlation ID:** `orderId` của đúng lần thử.
+- **Business outcome:** `READY` or `FAILED` per contract.
+- **Listener errors:** Logs/metrics/exception recording.
+- **Publication state:** Pending, completed, retries when a registry adapter supports it.
+- **Correlation ID:** `orderId` of the specific attempt.
 
-### Terminal state và timeout là hai chuyện
+### Terminal State and Timeout Are Two Separate Things
 
-| Quan sát | Ý nghĩa | Hành động test |
+| Observation | Meaning | Test action |
 | --- | --- | --- |
-| `READY` | Công đoạn đã hoàn thành | Pass |
-| `PROCESSING` | Vẫn đang xử lý | Poll tiếp |
-| `RETRY_WAIT` | Retry có thể xảy ra | Chờ đúng policy |
-| `FAILED` terminal | Thất bại nghiệp vụ đã được xác nhận | Fail sớm |
-| `NOT_OBSERVED` | Chưa có bằng chứng READY | Không suy ra nguyên nhân |
-| Awaitility timeout | Không thấy condition đúng trước deadline | Fail, ghi trạng thái cuối |
+| `READY` | Stage completed | Pass |
+| `PROCESSING` | Still running | Keep polling |
+| `RETRY_WAIT` | Retries may occur | Wait per policy |
+| Terminal `FAILED` | Confirmed business failure | Fail fast |
+| `NOT_OBSERVED` | No evidence of READY yet | Do not infer cause |
+| Awaitility timeout | Condition not met before deadline | Fail, log last state |
 
-Nếu hệ thống chỉ có `NOT_OBSERVED` như ví dụ, test không phân biệt worker chưa start với worker đã lỗi. Production thường nên có workflow state/diagnostic phù hợp khi cần vận hành và fail-fast.
+If the system exposes only `NOT_OBSERVED` as in the minimal example, tests cannot distinguish a not-yet-started worker from a failed worker. Production usually needs proper workflow states/diagnostics for operations and fail-fast checks.
 
-**Không ignore tất cả exception của Awaitility** để biến schema mismatch, security error hoặc JPA failure thành “worker chậm”.
+**Never ignore all Awaitility exceptions** and turn schema mismatches, security errors, or JPA failures into “slow worker”.
 
-## 19. Retry, duplicate và idempotency: chờ task thôi chưa đủ
+## 19. Retries, Duplicates, and Idempotency: Waiting for a Task Alone Is Not Enough
 
-Handler ví dụ dùng:
+The sample handler uses:
 
 ~~~java
 if (!tasks.existsById(event.orderId())) {
@@ -899,7 +899,7 @@ if (!tasks.existsById(event.orderId())) {
 }
 ~~~
 
-Hai event trùng xử lý đồng thời có thể:
+Two concurrent duplicate events can behave as:
 
 ~~~text
 Listener A: existsById(id) = false
@@ -908,72 +908,72 @@ Listener A: INSERT(id) -> commit
 Listener B: INSERT(id) -> unique-constraint violation
 ~~~
 
-Primary key ngăn hai row, nhưng B có thể fail và tiếp tục bị retry. Test Awaitility thấy task tồn tại từ A có thể xanh trong khi vẫn còn lỗi chưa được xử lý.
+The primary key prevents two rows, yet B can fail and keep being retried. An Awaitility test seeing the task from A can pass while unhandled errors remain.
 
-### Hai loại mệnh đề cần test riêng
+### Two Separate Claims to Test
 
-**Completion:** Task cho order đã commit và đọc được.
+**Completion:** The order's task committed and is readable.
 
-**Reliability:** Replay/duplicate/failure không nhân đôi side effect, không retry vô hạn, registry state đạt policy.
+**Reliability:** Replays/duplicates/failures do not multiply side effects, do not retry infinitely, and registry state satisfies policy.
 
-| Kịch bản | Test phù hợp |
+| Scenario | Appropriate test |
 | --- | --- |
-| Event một lần | Integration + Awaitility trên task |
-| Event trùng tuần tự | Consumer idempotency test |
-| Event trùng đồng thời | Concurrency + DB constraint/upsert |
-| Consumer fail lần đầu | Failure injection + retry/recovery |
-| Event sai thứ tự | Event revision/version test |
-| Restart sau failure | Persistent registry/recovery test |
+| Single event | Integration + Awaitility on task |
+| Sequential duplicate events | Consumer idempotency test |
+| Concurrent duplicate events | Concurrency + DB constraint/upsert |
+| Consumer fails on first try | Failure injection + retry/recovery |
+| Out-of-order events | Event revision/version test |
+| Restart after failure | Persistent registry/recovery test |
 
-Không gọi việc có một task là “exactly once delivery”. Để có **exactly-once business effect**, cần idempotent design và assertion cho side effect.
+Never call a single task existing “exactly-once delivery”. To achieve an **exactly-once business effect**, build idempotent designs and assert side effects accordingly.
 
-## 20. Event Publication Registry: listener done khác business done
+## 20. Event Publication Registry: Listener Done Differs from Business Done
 
-Spring Modulith có Event Publication Registry và persistence adapters cho việc theo dõi publications. Khi sử dụng đúng dependency/configuration, một publication có thể được ghi nhận và đánh dấu đã xử lý theo semantics registry.
+Spring Modulith provides an Event Publication Registry and persistence adapters for tracking publications. With proper dependencies/configuration, publications are recorded and marked processed per registry semantics.
 
-Nhưng có ít nhất ba loại outcome:
+Yet there are at least three outcome levels:
 
-| Outcome | Nó xác nhận |
+| Outcome | What it confirms |
 | --- | --- |
-| `PublishedEvents` chứa event | Producer phát event |
-| Registry publication completed | Listener xử lý thành công theo cơ chế registry |
-| Business state terminal | Công đoạn nghiệp vụ được định nghĩa hoàn tất |
+| `PublishedEvents` contains event | Producer emitted event |
+| Registry publication completed | Listener finished per registry mechanism |
+| Terminal business state | Defined business stage completed |
 
-Ví dụ listener gọi external shipping provider:
+For example, a listener calls an external shipping provider:
 
 ~~~text
-Listener nhận OrderPlaced
+Listener receives OrderPlaced
    -> POST create-label
-   -> provider trả 202 Accepted + jobId
-   -> listener lưu jobId và return
-   -> registry có thể đánh dấu publication completed
-   -> external job vẫn đang chạy
-   -> callback LABEL_READY tới sau
-   -> business completion mới đạt
+   -> provider returns 202 Accepted + jobId
+   -> listener saves jobId and returns
+   -> registry may mark publication completed
+   -> external job still running
+   -> LABEL_READY callback arrives later
+   -> business completion is only now reached
 ~~~
 
-Nếu test cần **nhãn vận chuyển đã tạo xong**, đợi listener return hoặc registry completed vẫn là quá sớm. Phải đợi terminal receipt/state.
+If the test needs **the shipping label created**, waiting for the listener to return or the registry to complete is still premature. Wait for the terminal receipt/state.
 
-Không tự giả định registry có retry vô hạn, adapter lưu trữ bền hay event sống qua restart chỉ vì có `@ApplicationModuleListener`. Đó là **những contract khác** cần test phù hợp.
+Never assume the registry has infinite retries, durable storage, or restart survival solely from `@ApplicationModuleListener`. Those are **separate contracts** requiring dedicated tests.
 
-## 21. Không dùng outer @Transactional khi muốn test AFTER_COMMIT
+## 21. Never Use Outer @Transactional When Testing AFTER_COMMIT
 
-Tình huống sai:
+Wrong flow:
 
 ~~~text
-Spring Test mở outer T1
-   orders.place -> tham gia T1
+Spring Test opens outer T1
+   orders.place -> joins T1
    publish OrderPlaced
-   test chờ fulfillment READY
-   nhưng T1 chưa commit
-   listener AFTER_COMMIT chưa chạy
-   test timeout
-   Spring Test rollback T1
+   test waits for fulfillment READY
+   yet T1 has not committed
+   AFTER_COMMIT listener does not run
+   test times out
+   Spring Test rolls back T1
 ~~~
 
-Nếu cần kiểm tra listener sau commit, cho service transaction commit thực; `OrderFulfillmentCompletionTest` ở mục 10 **không** đặt `@Transactional` trên test.
+When testing after-commit listeners, let the service transaction commit for real; `OrderFulfillmentCompletionTest` in section 10 **does not** place `@Transactional` on the test.
 
-### Test rollback cố ý là một bài khác
+### Intentional Rollback Testing Is a Separate Exercise
 
 ~~~java
 @Autowired
@@ -989,17 +989,17 @@ void producer_can_rollback_after_publication() {
 
     assertThat(id).isNotNull();
 
-    // Bổ sung phép đọc dữ liệu orders xác nhận rollback.
+    // Add orders data query confirming rollback.
 }
 ~~~
 
-Đây là **trích đoạn tạo rollback**, không đủ để chứng minh consumer sẽ không bao giờ tạo side effect. Assert `NOT_OBSERVED` một lần ngay sau rollback có thể pass trước một listener cấu hình sai chạy.
+This is a **rollback-triggering snippet**, insufficient to prove the consumer will never create a side effect. Asserting `NOT_OBSERVED` once right after rollback could pass before a misconfigured listener executes.
 
-Negative test mạnh hơn cần kiểm tra **transaction phase**, absence có giới hạn quan sát và/hoặc controlled event dispatch. Không viết `await().until(() -> !hasTask(id))` để tuyên bố bất khả xảy ra, vì predicate có thể true ngay lập tức.
+Stronger negative tests verify **transaction phase**, bounded-window absence, and/or controlled event dispatch. Never write `await().until(() -> !hasTask(id))` to claim impossibility, as that predicate can be true immediately.
 
-## 22. HTTP E2E: accepted không phải completed
+## 22. HTTP E2E: Accepted Is Not Completed
 
-HTTP có thể trả `202 Accepted` trong khi các worker vẫn chạy. Nếu mục tiêu E2E là client nhìn thấy task đã chuẩn bị, phải poll status resource theo ID.
+HTTP may return `202 Accepted` while workers are still running. If the E2E goal is that the client observes the prepared task, poll the status resource by ID.
 
 ~~~mermaid
 sequenceDiagram
@@ -1009,14 +1009,14 @@ sequenceDiagram
 
     C->>A: POST /api/orders
     A-->>C: 202 + orderId
-    loop Cho đến READY hoặc deadline
+    loop Until READY or deadline
         C->>F: GET /api/fulfillments/{id}/preparation
-        F-->>C: PROCESSING hoặc READY
+        F-->>C: PROCESSING or READY
     end
-    Note over C,F: Chỉ READY mới chứng minh completion point
+    Note over C,F: Only READY proves the completion point
 ~~~
 
-Khung E2E sau **giả định REST controllers đã được triển khai** (source ở mục 7–8 mới có Java APIs, chưa có controllers):
+The E2E skeleton below **assumes REST controllers are implemented** (the sources in sections 7–8 cover Java APIs only, not controllers yet):
 
 ~~~java
 package com.example.shop;
@@ -1079,11 +1079,11 @@ class FulfillmentHttpCompletionTest {
 }
 ~~~
 
-**Lưu ý:** Contract HTTP có thể dùng 200/202/404 khác nhau khi pending; production cần phân biệt order không tồn tại với chưa xử lý. Cấu hình HTTP connect/read timeout cho mỗi poll riêng, vì Awaitility không bảo đảm hủy tức thì một network request bị block.
+**Note:** HTTP contracts vary between 200/202/404 while pending; production must distinguish non-existent orders from pending ones. Configure per-poll HTTP connect/read timeouts separately, as Awaitility does not guarantee instant cancellation of blocked network requests.
 
-## 23. Testcontainers: đừng dừng database trước worker
+## 23. Testcontainers: Do Not Stop the Database Before the Worker
 
-H2 dùng trong ví dụ giúp tập trung vào mechanics. Với PostgreSQL production-like và các rủi ro constraint/isolation:
+H2 keeps the examples focused on mechanics. For production-like PostgreSQL and constraint/isolation risks:
 
 ~~~java
 package com.example.shop;
@@ -1105,34 +1105,34 @@ class FulfillmentPostgresTest {
             new PostgreSQLContainer<>("postgres:16-alpine");
 
     // Inject OrderCommands + FulfillmentQueries;
-    // test chờ state READY như mục 10.
+    // await READY state as in section 10.
 }
 ~~~
 
-Đây là **khung cấu hình**, chưa phải test method. Cần Testcontainers Jupiter/PostgreSQL, Spring Boot Testcontainers, JDBC driver và container runtime. `@ServiceConnection` hỗ trợ từ Spring Boot 3.1+, nên kiểm tra version tương thích.
+This is a **configuration skeleton**, not a test method yet. It requires Testcontainers Jupiter/PostgreSQL, Spring Boot Testcontainers, a JDBC driver, and a container runtime. `@ServiceConnection` requires Spring Boot 3.1+; verify compatible versions.
 
-### Vòng đời quan trọng
+### Critical Lifecycles
 
-- Container phải sẵn sàng trước khi app/test dùng connection.
-- Worker cần hoàn tất công việc bắt buộc trước teardown container.
-- Spring TestContext cache và Testcontainers lifecycle **không tự bảo đảm cùng vòng đời**.
-- Test recovery qua restart cần storage persistent sống qua các lần context restart.
-- Flyway/Liquibase production nên được chạy trong những integration tests quan trọng.
+- The container must be ready before the app/test opens connections.
+- Workers must finish mandatory work before container teardown.
+- Spring TestContext cache and Testcontainers lifecycles **do not automatically guarantee identical lifetimes**.
+- Restart-recovery tests need persistent storage surviving context restarts.
+- Production Flyway/Liquibase migrations should run in key integration tests.
 
-**Không tăng Awaitility timeout để sửa container bị đóng, schema sai hoặc datasource trỏ DB đã dừng.** Đó là lỗi setup/lifecycle, không phải độ trễ eventual consistency hợp lệ.
+**Never raise Awaitility timeouts to work around stopped containers, bad schemas, or datasources pointing at terminated DBs.** Those are setup/lifecycle bugs, not valid eventual consistency lag.
 
-## 24. Deadline, JUnit @Timeout và hậu quả khi test fail
+## 24. Deadlines, JUnit @Timeout, and Consequences of Test Failure
 
-Có thể tổ chức nhiều tầng ngân sách:
+You can organize layered budgets:
 
 ~~~text
-Awaitility atMost:     10 giây chờ READY
-JUnit @Timeout:        20 giây giới hạn test method
-HTTP/DB call timeout:  ngắn hơn hoặc phù hợp tổng budget
-CI job timeout:        đủ cho toàn suite và startup
+Awaitility atMost:     10 seconds waiting for READY
+JUnit @Timeout:        20 seconds limiting test method
+HTTP/DB call timeout:  shorter than or fitting total budget
+CI job timeout:        sufficient for full suite and startup
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.concurrent.TimeUnit;
@@ -1142,32 +1142,32 @@ import org.junit.jupiter.api.Timeout;
 @Test
 @Timeout(value = 20, unit = TimeUnit.SECONDS)
 void verifies_async_completion() {
-    // Trigger và Awaitility với atMost thấp hơn 20 giây.
+    // Trigger and Awaitility with atMost under 20 seconds.
 }
 ~~~
 
-Không đặt `@Timeout(5s)` bên ngoài `Awaitility.atMost(10s)` rồi kỳ vọng Awaitility luôn có thời gian đưa diagnostic.
+Never put `@Timeout(5s)` around `Awaitility.atMost(10s)` expecting Awaitility to always have time for diagnostics.
 
-**Deadline test không tự hủy background workflow.** Khi Awaitility timeout, worker có thể vẫn đang chạy và tiếp tục ghi database. Trên failure path cần giữ fixture isolation, quản lý controlled tasks và không vô tình xóa dữ liệu khi worker chưa an toàn để dừng.
+**A test deadline does not automatically cancel background workflows.** When Awaitility times out, the worker may still be running and writing to the database. On failure paths, maintain fixture isolation, manage controlled tasks, and avoid deleting data before workers can safely stop.
 
-Timeout cũng không phải SLO production: `atMost(10s)` ở integration test chỉ chứng minh outcome quan sát được trong môi trường test cụ thể. Latency p95/p99 phải đo riêng dưới tải và môi trường có chủ đích.
+A timeout is also not a production SLO: `atMost(10s)` in an integration test only proves the outcome was observed in that specific test environment. Measure p95/p99 latency separately under purposeful load and environments.
 
-## 25. Architectural verification: event đúng nhưng dependency vẫn có thể sai
+## 25. Architectural Verification: Events Can Work While Dependencies Are Still Wrong
 
-Module `fulfillment` có thể import public event của `orders`:
+The `fulfillment` module may import `orders`'s public event:
 
 ~~~java
 import com.example.shop.orders.OrderPlaced;
 ~~~
 
-Không nên import entity ở package nội bộ:
+It must not import internal-package entities:
 
 ~~~java
-// Vi phạm ranh giới module mặc định.
+// Violates default module boundaries.
 import com.example.shop.orders.internal.persistence.OrderEntity;
 ~~~
 
-Kiểm tra kiến trúc:
+Architecture check:
 
 **`src/test/java/com/example/shop/ModuleArchitectureTest.java`**
 
@@ -1186,9 +1186,9 @@ class ModuleArchitectureTest {
 }
 ~~~
 
-`verify()` kiểm tra các quy tắc Spring Modulith như dependency cycle, truy cập ngoài API module và allowed dependencies nếu cấu hình. Nó **không** chạy business listener hoặc chờ task commit. Vì thế cần cả **architecture test và consumer integration test**.
+`verify()` validates Spring Modulith rules such as dependency cycles, access outside module APIs, and allowed dependencies if configured. It does **not** run business listeners or wait for task commits. Therefore, you need both **architecture tests and consumer integration tests**.
 
-Nếu `fulfillment` chỉ được phụ thuộc `orders`, khai báo có chủ đích trong `fulfillment/package-info.java`:
+If `fulfillment` may only depend on `orders`, declare it explicitly in `fulfillment/package-info.java`:
 
 ~~~java
 @ApplicationModule(allowedDependencies = "orders")
@@ -1197,9 +1197,9 @@ package com.example.shop.fulfillment;
 import org.springframework.modulith.ApplicationModule;
 ~~~
 
-Không thêm mọi module vào whitelist chỉ để `verify()` xanh. Chiều event nghiệp vụ `orders → fulfillment` khác với chiều import Java của event type `fulfillment → orders`.
+Do not add every module to the whitelist just to turn `verify()` green. Business event flow direction `orders → fulfillment` is opposite to the Java type import direction `fulfillment → orders`.
 
-## 26. CI quality gate: báo PASS chỉ khi điều kiện thực sự đạt
+## 26. CI Quality Gates: Report PASS Only When Conditions Truly Hold
 
 ~~~mermaid
 flowchart LR
@@ -1209,149 +1209,149 @@ flowchart LR
     P --> C["Consumer completion tests"]
     C --> R["Retry / idempotency / registry"]
     R --> E["Critical HTTP E2E"]
-    E --> G{"Các gate bắt buộc xanh?"}
-    G -- "Có" --> M["Merge / release"]
-    G -- "Không" --> F["Điều tra và sửa"]
+    E --> G{"Required gates green?"}
+    G -- "Yes" --> M["Merge / release"]
+    G -- "No" --> F["Investigate and fix"]
 ~~~
 
-| Gate | Bằng chứng |
+| Gate | Evidence |
 | --- | --- |
 | Unit/slice | Validation, adapter mapping |
-| `ApplicationModules.verify()` | Ranh giới package/dependency |
-| `@ApplicationModuleTest` + `PublishedEvents` | Producer phát event đúng |
-| Consumer integration + Awaitility | Side effect sau commit được quan sát |
-| Concurrency/recovery | Duplicate, retry, restart, registry state |
-| Testcontainers DB | Constraint/isolation production-like |
-| HTTP E2E | Client thấy terminal outcome theo ID |
+| `ApplicationModules.verify()` | Package/dependency boundaries |
+| `@ApplicationModuleTest` + `PublishedEvents` | Producer emits expected events |
+| Consumer integration + Awaitility | Post-commit side effects observed |
+| Concurrency/recovery | Duplicates, retries, restarts, registry state |
+| Testcontainers DB | Production-like constraints/isolation |
+| HTTP E2E | Client sees terminal outcome by ID |
 
-### Điều kiện triển khai CI ổn định
+### Conditions for Stable CI Execution
 
-- Mỗi test dùng correlation ID riêng, tránh phụ thuộc vào ID cố định.
-- Không để `@AfterEach` cleanup khi worker quan trọng còn chạy.
-- Giới hạn parallelism nếu fixture/database/executor chia sẻ trạng thái.
-- Bắt timeout hữu hạn, ghi last known state và exception.
-- Không ignore mọi exception để biến bug thành timeout.
-- Không loại bỏ consumer integration chỉ vì producer test xanh và nhanh.
-- Không loại bỏ architecture test vì E2E đã đạt READY.
-- Theo dõi time-to-READY, timeout rate và executor queue để phát hiện hồi quy performance.
+- Every test uses its own correlation ID, avoiding fixed IDs.
+- Never let `@AfterEach` clean up while critical workers are still running.
+- Limit parallelism if fixtures/databases/executors share state.
+- Enforce finite timeouts, logging last known state and exceptions.
+- Never ignore all exceptions and turn bugs into timeouts.
+- Never drop consumer integration tests just because producer tests are green and fast.
+- Never drop architecture tests just because E2E reached READY.
+- Track time-to-READY, timeout rates, and executor queues to catch performance regressions.
 
-**Một test chỉ “không ném lỗi tới khi return” không đủ làm quality gate cho luồng async**. CI phải chặn những thay đổi khiến listener quan trọng không hoàn tất.
+**A test that merely “throws no error before returning” is insufficient as a quality gate for async flows.** CI must block changes that prevent critical listeners from completing.
 
-## 27. Troubleshooting khi test xanh nhưng worker thất bại
+## 27. Troubleshooting When Tests Pass Yet Workers Fail
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Test xanh rồi mới thấy listener exception | Method return trước worker | Await business state |
-| `PublishedEvents` xanh, consumer không có task | Chỉ kiểm tra producer | Thêm cross-module integration |
-| Spy listener được gọi, DB rỗng | T2 rollback sau invocation | Query state sau commit |
-| `@AfterEach` làm listener fail | Cleanup trước worker | Await trước teardown, cô lập fixture |
-| `@DirtiesContext` gây DataSource closed | Context đóng khi worker chạy | Review lifecycle và wait |
-| Latch `entered` xanh, task vẫn thiếu | Latch đặt ở đầu handler | Await final side effect |
-| `@Transactional` test timeout | Test rollback, không có AFTER_COMMIT | Cho producer commit thật |
-| Query không thấy task dù DB có | Snapshot/cache cũ hoặc sai ID | Query mới, đúng transaction/UUID |
-| Timeout rồi test sau nhiễm dữ liệu | Worker tiếp tục chạy sau deadline | Quản lý failure cleanup, cô lập |
-| Task tồn tại nhưng registry pending | Duplicate/retry lỗi | Test registry và idempotency |
-| HTTP 202 bị hiểu là completed | Chỉ assert accepted | Poll terminal READY |
-| Testcontainers đóng trước listener | Resource lifecycle sai | Wait và giữ container đúng scope |
-| Integration xanh nhưng architecture đỏ | Import `internal` sai | Giữ `verify()` trong CI |
+| Test passes, then listener exception appears | Method returned before worker | Await business state |
+| `PublishedEvents` green, consumer has no task | Only tested producer | Add cross-module integration |
+| Spy listener called, DB empty | T2 rolled back after invocation | Query post-commit state |
+| `@AfterEach` breaks listener | Cleanup ran before worker | Await before teardown; isolate fixtures |
+| `@DirtiesContext` causes DataSource closed | Context closed while worker active | Review lifecycle and waiting |
+| `entered` latch green, task still missing | Latch placed at handler start | Await final side effect |
+| `@Transactional` test times out | Test rolls back; no AFTER_COMMIT | Let producer commit for real |
+| Query misses task despite DB row | Stale snapshot/cache or wrong ID | Fresh query, right transaction/UUID |
+| Timeout pollutes subsequent test | Worker continues past deadline | Manage failure cleanup, isolation |
+| Task exists yet registry pending | Duplicate/retry failure | Test registry and idempotency |
+| HTTP 202 treated as completed | Asserted accepted only | Poll terminal READY |
+| Testcontainers stops before listener | Wrong resource lifecycle | Wait and scope container properly |
+| Integration green yet architecture red | Illegal `internal` import | Keep `verify()` in CI |
 
-### Trình tự điều tra
+### Investigation Order
 
-1. Producer T1 có commit không?
-2. Event được publish đúng `orderId` không?
-3. Listener đã được bootstrap và đăng ký chưa?
-4. Executor có chạy task không?
-5. Handler có exception hoặc T2 rollback không?
-6. Public query API đọc đúng order/database không?
-7. Test return hoặc cleanup có quá sớm không?
-8. Registry có pending/retry không?
-9. Có **nhiều tác vụ** bắt buộc cần chờ không?
-10. Deadline/test env có phù hợp không?
+1. Did producer T1 commit?
+2. Was the event published with the right `orderId`?
+3. Was the consumer listener bootstrapped and registered?
+4. Did the executor run the task?
+5. Did the handler throw an exception or did T2 roll back?
+6. Does the public query API read the right order/database?
+7. Did the test return or clean up too early?
+8. Does the registry show pending/retries?
+9. Are there **multiple mandatory tasks** to wait for?
+10. Are the deadline and test environment appropriate?
 
-Tăng `Thread.sleep` hay deadline vô hạn không sửa lỗi sai ranh giới hoặc worker không thể hoàn tất.
+Raising `Thread.sleep` or using infinite deadlines will not fix broken boundaries or workers that cannot finish.
 
-## 28. Bài thực hành
+## 28. Practice Exercises
 
-### Bài A — Tạo xanh giả có kiểm soát
+### Exercise A — Create a Controlled False Positive
 
-Viết test chỉ gọi `orders.place(...)`, assert ID và return. Trong nhánh thực hành, tạm bỏ `@ApplicationModuleListener`. Xác nhận test vẫn có thể xanh. Sau đó chạy `OrderFulfillmentCompletionTest`; test này phải đỏ vì task không thể xuất hiện.
+Write a test that only calls `orders.place(...)`, asserts the ID, and returns. In a practice branch, temporarily remove `@ApplicationModuleListener`. Confirm that the test can still pass. Then run `OrderFulfillmentCompletionTest`; this test must fail because the task can never appear.
 
-### Bài B — Thay Thread.sleep bằng Awaitility
+### Exercise B — Replace Thread.sleep with Awaitility
 
-Đổi một test `Thread.sleep(2_000)` rồi assert task thành Awaitility `atMost` + `pollInterval`. Chạy khi listener nhanh và chậm, so sánh thời gian chờ và tính ổn định.
+Convert a test using `Thread.sleep(2_000)` then asserting the task into Awaitility `atMost` + `pollInterval`. Run with fast and slow listeners; compare wait durations and stability.
 
-### Bài C — Callback started khác committed
+### Exercise C — Callback Started Differs from Committed
 
-Dùng controlled gate/latch trước khi `tasks.save`. Assert listener đã vào gateway, task chưa có; giải phóng gateway rồi Awaitility chờ task. Gây exception sau gateway và xem entered latch vẫn có thể xanh trong khi outcome đỏ.
+Use a controlled gate/latch before `tasks.save`. Assert the listener entered the gateway while the task does not exist; release the gate and await the task with Awaitility. Throw an exception after the gate and observe how the `entered` latch can still pass while the outcome fails.
 
-### Bài D — Race giữa @AfterEach và worker
+### Exercise D — Race Between @AfterEach and Worker
 
-Dựng fixture cleanup xóa source order. Tạo test sai return sớm khiến listener đọc order sau cleanup, sau đó sửa bằng completion barrier và dữ liệu test riêng. Không phá hạ tầng dùng chung ngoài môi trường test kiểm soát.
+Build cleanup that deletes source orders. Write a flawed early-returning test so the listener tries reading the order after cleanup, then fix it with a completion barrier and isolated test data. Do not disrupt shared infrastructure outside a controlled test environment.
 
-### Bài E — Nhiều consumer
+### Exercise E — Multiple Consumers
 
-Giả định thêm billing module có `BillingQueries.hasReservation(id)`. Viết test cần **cả fulfillment READY và billing reservation**; bỏ billing listener để chứng minh một nhánh thành công không đủ.
+Assume an added billing module with `BillingQueries.hasReservation(id)`. Write a test requiring **both fulfillment READY and billing reservation**; remove the billing listener to demonstrate one succeeding branch is insufficient.
 
-### Bài F — CompletableFuture hoàn tất quá sớm
+### Exercise F — CompletableFuture Completing Too Early
 
-So sánh một future completed khi enqueue với một future chỉ completed sau output đã commit. Giải thích khi nào `Future.get` là barrier hợp lệ.
+Compare a future completed on enqueue with one completed only after output has committed. Explain when `Future.get` is a valid barrier.
 
-### Bài G — Transaction rollback
+### Exercise G — Transaction Rollback
 
-Dùng `TransactionTemplate` publish event rồi rollback T1. Kiểm chứng dữ liệu producer không commit; giải thích vì sao `await().until(!hasTask(id))` là negative assertion yếu.
+Use `TransactionTemplate` to publish an event and roll back T1. Verify producer data did not commit; explain why `await().until(!hasTask(id))` is a weak negative assertion.
 
-### Bài H — Duplicate/replay
+### Exercise H — Duplicates / Replay
 
-Phát cùng event hai lần, thử đồng thời và kiểm tra handler an toàn trước unique constraint. Nếu dùng persistent registry, inject consumer failure rồi resubmit/restart để kiểm tra completion/recovery.
+Publish the same event twice, try concurrently, and verify the handler is safe against unique constraints. If using a persistent registry, inject a consumer failure and resubmit/restart to check completion/recovery.
 
-### Bài I — Testcontainers và teardown
+### Exercise I — Testcontainers and Teardown
 
-Chuyển consumer integration sang PostgreSQL Testcontainers. Phân biệt container startup với business wait, giữ DB sống cho tới khi test hoàn tất hoặc recovery scenario được dọn đúng.
+Move consumer integration to PostgreSQL Testcontainers. Separate container startup from business waits, keeping the DB alive until tests finish or recovery scenarios are properly cleaned up.
 
-### Bài J — Kiểm chứng kiến trúc và CI
+### Exercise J — Architectural Verification and CI
 
-Chạy `ApplicationModules.verify()`; cố ý import `orders.internal.persistence.OrderEntity` từ fulfillment và xác nhận architecture test đỏ. Đưa cả producer publication test và consumer completion test vào quality gate.
+Run `ApplicationModules.verify()`; intentionally import `orders.internal.persistence.OrderEntity` from `fulfillment` and verify the architecture test fails. Put both producer publication tests and consumer completion tests into the quality gate.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. `@Test` return có bảo đảm `@ApplicationModuleListener` đã chạy xong không?
-2. `PublishedEvents` chứng minh điều gì?
-3. Vì sao `verify(listener, timeout(...))` chưa chứng minh T2 commit?
-4. `CountDownLatch` đặt ở đầu handler đo mốc gì?
-5. Khi nào dùng `Future.get` thay vì Awaitility?
-6. Vì sao `@AfterEach` có thể làm listener lỗi?
-7. Vì sao test after-commit thường không nên gắn outer `@Transactional`?
-8. Một task READY có chứng minh duplicate/retry đều an toàn không?
-9. HTTP `202 Accepted` có nghĩa workflow hoàn tất không?
-10. Timeout Awaitility có hủy worker không?
-11. Tại sao phải có cả architecture verification và consumer integration?
-12. Khi có hai side effect bắt buộc, chờ một nhánh có đủ không?
+1. Does `@Test` returning guarantee `@ApplicationModuleListener` has finished running?
+2. What does `PublishedEvents` prove?
+3. Why does `verify(listener, timeout(...))` not prove T2 committed?
+4. What milestone does a `CountDownLatch` placed at the start of a handler measure?
+5. When should you use `Future.get` instead of Awaitility?
+6. Why can `@AfterEach` cause a listener to fail?
+7. Why should after-commit tests generally omit outer `@Transactional`?
+8. Does one `READY` task prove duplicate/retry handling is completely safe?
+9. Does HTTP `202 Accepted` mean the workflow completed?
+10. Does an Awaitility timeout cancel the worker?
+11. Why are both architectural verification and consumer integration required?
+12. When there are two mandatory side effects, is waiting for one branch enough?
 
-## 29. Checklist trước khi cho test kết thúc
+## 29. Checklist Before Letting a Test Finish
 
-- [ ] Đã định nghĩa rõ công việc nền/bước nghiệp vụ cần hoàn tất.
-- [ ] Completion barrier quan sát **final business state**, không chỉ callback started.
-- [ ] Assertion có đúng `orderId`/correlation ID của lần thử.
-- [ ] Consumer test chạy context có listener và transaction thật.
-- [ ] Producer T1 commit thật, không bị outer test transaction rollback ngoài ý muốn.
-- [ ] Đã dùng timeout hữu hạn với poll interval phù hợp.
-- [ ] Không dùng `Thread.sleep` để đoán thời gian hoàn tất.
-- [ ] `PublishedEvents` chỉ được xem là bằng chứng publication.
-- [ ] Mock/spy invocation không bị nhầm với transaction commit.
-- [ ] Nếu contract có nhiều nhánh bắt buộc, test chờ đủ các nhánh.
-- [ ] `@AfterEach` và fixture cleanup không chạy trước worker cần thiết.
-- [ ] `@DirtiesContext`, executor shutdown và container lifecycle được kiểm soát.
-- [ ] Exception trên worker có đường quan sát qua state/log/registry.
-- [ ] Test phân biệt business FAILED và observation timeout.
-- [ ] CountDownLatch/future test-controlled có cleanup trong `finally` khi cần.
-- [ ] Duplicate, replay và recovery có test riêng nếu là cam kết.
-- [ ] HTTP `202` không bị coi là business completed.
-- [ ] `ApplicationModules.verify()` được chạy trong CI.
-- [ ] Negative control khiến test consumer đỏ nếu bỏ listener.
-- [ ] Quality gate thật sự thực thi test và lưu diagnostic phù hợp.
+- [ ] Clearly defined the background work / business step that must finish.
+- [ ] Completion barrier observes **final business state**, not just callback started.
+- [ ] Assertions use the exact `orderId`/correlation ID of the current run.
+- [ ] Consumer tests run a context with real listeners and real transactions.
+- [ ] Producer T1 commits for real, not unintentionally rolled back by an outer test transaction.
+- [ ] Finite timeouts with sensible poll intervals are used.
+- [ ] No `Thread.sleep` guessing completion durations.
+- [ ] `PublishedEvents` is used strictly as publication evidence.
+- [ ] Mock/spy invocations are not mistaken for transaction commits.
+- [ ] When contracts require multiple branches, the test awaits all required branches.
+- [ ] `@AfterEach` and fixture cleanup never run before required workers finish.
+- [ ] `@DirtiesContext`, executor shutdown, and container lifecycles are controlled.
+- [ ] Worker exceptions have visibility via state/logs/registry.
+- [ ] Tests distinguish business `FAILED` from observation timeouts.
+- [ ] Test-controlled `CountDownLatch`/future helpers clean up in `finally` when needed.
+- [ ] Duplicates, replays, and recovery have dedicated tests if promised.
+- [ ] HTTP `202` is not treated as business completion.
+- [ ] `ApplicationModules.verify()` runs in CI.
+- [ ] Negative controls make consumer tests fail if the listener is removed.
+- [ ] Quality gates actually execute tests and preserve diagnostic logs.
 
-## 30. Ghi nhớ
+## 30. Key Takeaways
 
-**Không để test kết thúc trước tác vụ nền** là đảm bảo JUnit chỉ tuyên bố pass sau khi đã quan sát được **completion criterion** của công việc bắt buộc. Một event được publish, callback được gọi, future enqueue hoàn tất hoặc một khoảng `Thread.sleep` trôi qua đều có thể **đến trước** transaction consumer commit. Với Spring Modulith, `@ApplicationModuleListener` thường chạy bất đồng bộ sau commit; cách đáng tin là chờ dữ liệu/state phía consumer qua public API bằng Awaitility, theo đúng correlation ID.
+**Never letting tests finish before background tasks** means ensuring JUnit reports pass only after observing the **completion criterion** of mandatory work. An event published, callback invoked, enqueue future completed, or `Thread.sleep` elapsed can all **happen before** the consumer transaction commits. With Spring Modulith, `@ApplicationModuleListener` typically runs asynchronously after commit; the reliable approach is awaiting consumer-side data/state through public APIs using Awaitility, keyed by the exact correlation ID.
 
-Đồng thời phải giữ an toàn lifecycle của `@AfterEach`, context/executor shutdown, Testcontainers và failure path. Dùng `@ApplicationModuleTest` + `PublishedEvents` cho producer contract, integration/reliability tests cho consumer outcome, và `ApplicationModules.verify()` cho ranh giới kiến trúc. Kết hợp chúng trong quality gate CI để ngăn **xanh giả** và hồi quy bất đồng bộ.
+At the same time, keep `@AfterEach`, context/executor shutdown, Testcontainers, and failure paths lifecycle-safe. Use `@ApplicationModuleTest` + `PublishedEvents` for producer contracts, integration/reliability tests for consumer outcomes, and `ApplicationModules.verify()` for architectural boundaries. Combine them in CI quality gates to prevent **false positives** and asynchronous regressions.

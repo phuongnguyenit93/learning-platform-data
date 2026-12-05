@@ -1,93 +1,93 @@
-# Chọn mô hình Servlet hoặc reactive theo ứng dụng
+# Choosing Servlet or Reactive Models per Application
 
-Khi bắt đầu một dự án Spring chạy trên Kubernetes, việc chọn Servlet hay reactive ảnh hưởng tới cách ứng dụng xử lý request, gọi dịch vụ, đọc cấu hình, thực hiện health check và sử dụng tài nguyên CPU/memory. Đây là quyết định kiến trúc của ứng dụng, không phải một tùy chọn để đổi sau khi đã thêm vài dependency.
+When starting a Spring project running on Kubernetes, choosing Servlet or reactive affects how the application handles requests, calls services, reads configuration, performs health checks, and consumes CPU/memory. This is an architectural decision for the application, not a toggle to swap after adding a few dependencies.
 
-Bài học thuộc chương **Thiết lập dự án** của module **Spring Cloud Kubernetes** (`SPRING_CLOUD_KUBERNETES`). Module hướng tới việc tích hợp Spring với Kubernetes qua `DiscoveryClient`, ConfigMap, Secret, Spring Cloud LoadBalancer và Configuration Watcher; vì thế mô hình xử lý request phải phù hợp với các client và cách vận hành mà dự án thực sự cần.
+This lesson belongs to the **Project Setup** chapter of the **Spring Cloud Kubernetes** (`SPRING_CLOUD_KUBERNETES`) module. The module integrates Spring with Kubernetes through `DiscoveryClient`, ConfigMap, Secret, Spring Cloud LoadBalancer, and Configuration Watcher; therefore, the request-processing model must align with the clients and operational patterns your project actually needs.
 
-Mục tiêu không phải chứng minh một mô hình luôn nhanh hơn mô hình kia. Mục tiêu là chọn đúng mô hình cho loại tải, cách gọi downstream, thư viện đang dùng, năng lực nhóm và yêu cầu quan sát. Một ứng dụng MVC dùng thread pool hợp lý có thể là lựa chọn tốt hơn một ứng dụng reactive nhưng vẫn gọi blocking ở mọi tầng. Ngược lại, một gateway có nhiều kết nối chờ I/O có thể hưởng lợi rõ ràng từ reactive.
+The goal is not to prove one model is always faster than the other. The goal is to choose the right model for your workload type, downstream calls, libraries in use, team capability, and observability requirements. An MVC application with a properly sized thread pool can be a better choice than a reactive application that still makes blocking calls at every layer. Conversely, a gateway handling many I/O-bound connections can benefit clearly from reactive.
 
-## 1. Hai mô hình xử lý request
+## 1. Two Request-Processing Models
 
-### Servlet/MVC: mỗi request gắn với một luồng trong thời gian xử lý
+### Servlet/MVC: Each Request Binds to a Thread During Processing
 
-Mô hình Servlet truyền thống thường dùng Spring MVC với Tomcat hoặc Jetty. Request đi qua một thread của server, gọi controller, service và repository, rồi trả response. Khi thao tác downstream blocking, thread thường chờ kết quả.
+The traditional Servlet model usually uses Spring MVC with Tomcat or Jetty. A request enters a server thread, invokes the controller, service, and repository, and then returns a response. When a downstream operation blocks, the thread waits for the result.
 
 ```text
 HTTP request
   → servlet thread
   → controller
-  → client/repository blocking
+  → blocking client/repository
   → response
 ```
 
-Mô hình này dễ hiểu, phù hợp với hệ sinh thái JDBC, JPA, thư viện HTTP blocking và phần lớn ứng dụng CRUD. Thread pool, timeout và connection pool vẫn cần thiết; “blocking” không có nghĩa là không thể mở rộng.
+This model is easy to understand and fits the JDBC, JPA, and blocking HTTP client ecosystem as well as most CRUD applications. Thread pools, timeouts, and connection pools are still essential; "blocking" does not mean unscalable.
 
-### Reactive: request đi qua pipeline bất đồng bộ
+### Reactive: Requests Flow Through an Asynchronous Pipeline
 
-Mô hình reactive thường dùng Spring WebFlux với Netty. Controller trả về `Mono<T>` hoặc `Flux<T>`, còn các thao tác I/O reactive đăng ký callback và giải phóng event-loop trong thời gian chờ.
+The reactive model usually uses Spring WebFlux with Netty. Controllers return `Mono<T>` or `Flux<T>`, while reactive I/O operations register callbacks and free the event-loop while waiting.
 
 ```text
 HTTP request
   → event loop
-  → pipeline Mono/Flux
-  → I/O bất đồng bộ
-  → signal hoàn thành/lỗi
+  → Mono/Flux pipeline
+  → asynchronous I/O
+  → completion/error signal
   → response
 ```
 
-Reactive có thể sử dụng ít thread hơn cho nhiều kết nối chờ I/O, nhưng yêu cầu toàn bộ đường đi quan trọng phải tôn trọng mô hình bất đồng bộ. Nếu gọi JDBC blocking, `RestTemplate` blocking hoặc một Kubernetes client blocking ngay trên event-loop, lợi ích sẽ giảm và có thể gây nghẽn các request khác.
+Reactive can use fewer threads for many concurrent I/O-waiting connections, yet requires the entire critical path to respect the non-blocking model. Calling blocking JDBC, blocking `RestTemplate`, or a blocking Kubernetes client directly on the event-loop erodes those benefits and can stall other requests.
 
-## 2. Bảng so sánh để chọn ban đầu
+## 2. Initial Comparison Table
 
-| Tiêu chí | Servlet/MVC | Reactive/WebFlux |
+| Criterion | Servlet/MVC | Reactive/WebFlux |
 |---|---|---|
-| Cách lập trình | Tuần tự, dễ đọc với nhiều nhóm | Pipeline bất đồng bộ, cần quen `Mono`/`Flux` |
-| Thư viện blocking | Tích hợp tự nhiên | Cần cô lập trên scheduler phù hợp hoặc thay bằng client reactive |
-| JDBC/JPA | Hỗ trợ trực tiếp | Không phải đường đi tự nhiên của event-loop |
-| Nhiều kết nối chờ I/O | Cần quản lý thread pool và memory | Có thể hiệu quả với client I/O reactive |
-| CPU nặng | Cần giới hạn thread pool | Vẫn phải tách khỏi event-loop; reactive không làm CPU nhanh hơn |
-| Debug/stack trace | Thường trực quan | Cần hiểu signal, context và trace bất đồng bộ |
-| Tích hợp Kubernetes | Phù hợp với client blocking | Phù hợp khi client và pipeline đều reactive |
-| Lộ trình học | Dễ bắt đầu cho CRUD | Phù hợp khi bài toán có yêu cầu backpressure hoặc streaming |
+| Programming style | Sequential, readable for many teams | Asynchronous pipeline, requires familiarity with `Mono`/`Flux` |
+| Blocking libraries | Natural integration | Must be isolated on an appropriate scheduler or replaced with reactive clients |
+| JDBC/JPA | Direct support | Not a natural fit for the event-loop path |
+| Many I/O-waiting connections | Requires thread pool and memory management | Can be efficient with reactive I/O clients |
+| CPU-heavy work | Needs thread pool limits | Still must be offloaded from the event-loop; reactive does not speed up CPU |
+| Debugging/stack traces | Usually straightforward | Requires understanding signals, context, and async tracing |
+| Kubernetes integration | Fits blocking clients | Fits when both clients and pipelines are reactive |
+| Learning curve | Easy starting point for CRUD | Suits problems requiring backpressure or streaming |
 
-Đừng chọn reactive chỉ vì Kubernetes là bất đồng bộ ở một vài API. Kubernetes không buộc ứng dụng Spring phải dùng WebFlux. Hãy bắt đầu từ đường đi request và các dependency mà dự án sẽ sử dụng.
+Do not choose reactive simply because Kubernetes uses asynchronous behavior in a few APIs. Kubernetes does not force Spring applications to use WebFlux. Start from your request paths and the dependencies the project will use.
 
-## 3. Bốn câu hỏi trước khi tạo project
+## 3. Four Questions Before Creating a Project
 
-Trước khi chọn starter, hãy trả lời:
+Before choosing starters, answer:
 
-1. Ứng dụng chủ yếu làm CRUD với JDBC/JPA hay kết nối tới nhiều dịch vụ qua I/O bất đồng bộ?
-2. Các client cần dùng có blocking, reactive hay cả hai?
-3. Request có cần streaming, Server-Sent Events, WebSocket hoặc truyền dữ liệu lớn theo luồng không?
-4. Nhóm có thể kiểm soát việc không gọi blocking trên event-loop và quan sát latency theo pipeline không?
+1. Does the application mainly perform CRUD with JDBC/JPA, or call many services over asynchronous I/O?
+2. Are the required clients blocking, reactive, or both?
+3. Do requests require streaming, Server-Sent Events, WebSockets, or large streamed payloads?
+4. Can the team enforce non-blocking discipline on the event-loop and observe pipeline latencies?
 
-Nếu câu trả lời chủ yếu là CRUD, JPA và client blocking, Servlet/MVC thường là điểm khởi đầu thực tế. Nếu ứng dụng là gateway, fan-out tới nhiều dịch vụ, có nhiều kết nối chờ I/O hoặc cần streaming, WebFlux đáng được đánh giá.
+If the answers point mostly to CRUD, JPA, and blocking clients, Servlet/MVC is usually the practical starting point. If the application is a gateway, fans out to many services, holds many I/O-waiting connections, or requires streaming, WebFlux is worth evaluating.
 
-## 4. Mô hình ứng dụng Spring Cloud Kubernetes
+## 4. Spring Cloud Kubernetes Application Model
 
-Giả sử `catalog-service` có ba nhiệm vụ:
+Suppose `catalog-service` has three responsibilities:
 
-- đọc `ConfigMap` để lấy kích thước trang và cờ tính năng;
-- đọc `Secret` để xác thực với dịch vụ tồn kho;
-- gọi `inventory-service` rồi trả dữ liệu cho client.
+- read a `ConfigMap` for page size and feature flags;
+- read a `Secret` to authenticate with the inventory service;
+- call `inventory-service` and return data to the client.
 
-Luồng dữ liệu cần xem xét:
+Data flow to consider:
 
 ```mermaid
 flowchart LR
-    R[HTTP request] --> W{Servlet hay WebFlux}
+    R[HTTP request] --> W{Servlet or WebFlux}
     W --> C[Catalog controller]
     C --> CFG[ConfigMap / Secret]
-    C --> D[Discovery hoặc DNS Service]
-    D --> LB[LoadBalancer nếu cần]
+    C --> D[Discovery or DNS Service]
+    D --> LB[LoadBalancer if needed]
     LB --> I[Inventory service]
     I --> C
     C --> R
 ```
 
-Cùng một bài toán nghiệp vụ có thể chạy với hai mô hình. Khác biệt nằm ở cách controller, HTTP client, repository, scheduler và health endpoint phối hợp với nhau.
+The same business problem can run on either model. The difference lies in how controllers, HTTP clients, repositories, schedulers, and health endpoints work together.
 
-### Ứng dụng MVC
+### MVC Application
 
 ```java
 @RestController
@@ -106,9 +106,9 @@ class CatalogController {
 }
 ```
 
-Trong ví dụ này, `InventoryClient` có thể dùng một HTTP client blocking. Cấu trúc tuần tự dễ đọc: lấy inventory, chuyển thành view, trả response. Cần đặt timeout và xử lý lỗi downstream để một dịch vụ chậm không giữ thread vô thời hạn.
+In this example, `InventoryClient` can use a blocking HTTP client. The sequential structure is easy to read: fetch inventory, convert to a view, return response. Set timeouts and downstream error handling so a slow service does not hold threads indefinitely.
 
-### Ứng dụng WebFlux
+### WebFlux Application
 
 ```java
 @RestController
@@ -127,75 +127,75 @@ class ReactiveCatalogController {
 }
 ```
 
-`ReactiveInventoryClient` cần trả về `Mono` hoặc `Flux` và phải dùng client hỗ trợ bất đồng bộ. Chỉ đổi kiểu trả về của controller từ `CatalogView` sang `Mono<CatalogView>` nhưng vẫn gọi thư viện blocking không tạo ra pipeline reactive đúng.
+`ReactiveInventoryClient` must return `Mono` or `Flux` and use a client that supports asynchronous execution. Merely changing the controller return type from `CatalogView` to `Mono<CatalogView>` while still calling blocking libraries does not create a true reactive pipeline.
 
-## 5. Chọn dependency và runtime nhất quán
+## 5. Keeping Dependencies and Runtime Consistent
 
 ### Servlet/MVC
 
-Một project MVC thường có web starter dựa trên Spring MVC và server Servlet. Nếu dùng Spring Cloud Kubernetes, hãy thêm đúng starter cho cấu hình, discovery hoặc load balancing mà bài toán cần. Không thêm cả nhóm starter chỉ để “phòng trường hợp cần”.
+An MVC project typically has a web starter based on Spring MVC and a Servlet server. If using Spring Cloud Kubernetes, add only the starters for configuration, discovery, or load balancing that the problem demands. Do not add an entire group of starters "just in case."
 
-Đường đi khái quát:
+General path:
 
 ```text
 Spring MVC
-  + HTTP client blocking
+  + blocking HTTP client
   + JDBC/JPA
-  + Kubernetes integration blocking nếu cần
+  + blocking Kubernetes integration if needed
   → servlet thread pool
 ```
 
 ### Reactive/WebFlux
 
-Một project reactive dùng WebFlux và runtime reactive phù hợp. HTTP client, repository và phần gọi dịch vụ nên cùng mô hình bất đồng bộ nếu muốn giữ lợi ích của event-loop.
+A reactive project uses WebFlux and an appropriate reactive runtime. HTTP clients, repositories, and service calls should follow the same asynchronous model to preserve event-loop benefits.
 
 ```text
 Spring WebFlux
-  + WebClient hoặc client reactive
-  + driver reactive nếu cần database
-  + Kubernetes integration phù hợp
+  + WebClient or reactive client
+  + reactive driver if database access is needed
+  + suitable Kubernetes integration
   → event loop + pipeline
 ```
 
-Không nên trộn hai web stack chỉ vì một dependency transitively kéo vào starter khác. Hãy kiểm tra runtime thực tế và endpoint được expose. Một ứng dụng cần servlet filter, session hoặc thư viện Servlet đặc thù có thể chọn MVC rõ ràng hơn.
+Do not mix both web stacks just because a transitive dependency pulls in another starter. Check the actual runtime and exposed endpoints. An application requiring servlet filters, sessions, or Servlet-specific libraries is often a clearer fit for MVC.
 
-Tên starter và khả năng tương thích thay đổi theo bộ phiên bản Spring Boot/Spring Cloud/Spring Cloud Kubernetes của dự án. Khi tạo project, phải khóa BOM và kiểm tra ma trận tương thích của bộ phiên bản đang dùng; bài học này tập trung vào cách quyết định, không thay thế việc xác nhận dependency cụ thể.
+Starter names and compatibility vary with the project's Spring Boot/Spring Cloud/Spring Cloud Kubernetes versions. When creating a project, lock down the BOM and check the compatibility matrix for your chosen version set; this lesson focuses on decision-making, not replacing dependency verification.
 
-## 6. ConfigMap và Secret trong hai mô hình
+## 6. ConfigMap and Secret Across Both Models
 
-ConfigMap và Secret là nguồn dữ liệu Kubernetes, còn cách ứng dụng đọc chúng phụ thuộc cấu hình dự án.
+ConfigMaps and Secrets are Kubernetes data sources, while how the application reads them depends on project configuration.
 
-### Nạp lúc khởi động
+### Loading at Startup
 
-Nếu cấu hình chỉ cần khi khởi động, cả MVC và WebFlux có thể dùng ConfigMap/Secret dạng volume hoặc nguồn cấu hình được hỗ trợ:
+If configuration is only needed at startup, both MVC and WebFlux can use ConfigMaps/Secrets as mounted volumes or supported config sources:
 
 ```text
 ConfigMap/Secret
-  → file hoặc Kubernetes API
+  → file or Kubernetes API
   → Spring Environment
-  → bean cấu hình
+  → configuration beans
   → controller/client
 ```
 
-Mô hình xử lý request không tự quyết định cách ConfigMap đi vào `Environment`. Điều cần kiểm tra là nguồn được nạp trước khi bean cần giá trị được tạo, tên thuộc tính đúng, Secret không bị log và Pod có quyền tối thiểu nếu đọc API.
+The request-processing model does not dictate how a ConfigMap enters `Environment`. What must be verified is that the source loads before dependent beans are created, property names match, Secrets are not logged, and the Pod has least-privilege permissions if reading the API.
 
-### Cập nhật lúc ứng dụng đang chạy
+### Updating While the Application Is Running
 
-Nếu ConfigMap đổi sau khi Pod chạy, cần tách ba mốc:
+If a ConfigMap changes after the Pod starts, separate three milestones:
 
-1. Tài nguyên Kubernetes đã có giá trị mới.
-2. Ứng dụng hoặc watcher đã phát hiện giá trị mới.
-3. Bean/client đang phục vụ request đã sử dụng giá trị mới.
+1. The Kubernetes resource has the new value.
+2. The application or watcher detects the new value.
+3. Active beans/clients serving requests use the new value.
 
-Trong MVC, một bean giữ giá trị đã bind trong constructor cũng không tự thay đổi. Trong WebFlux, việc đưa giá trị mới vào `Mono`/`Flux` cũng không tự thay đổi client đã được tạo. Reactive không giải quyết vòng đời cấu hình; vẫn cần refresh, tái tạo bean hoặc rollout theo chiến lược đã chọn.
+In MVC, a bean holding constructor-bound values does not update automatically. In WebFlux, feeding a new value into a `Mono`/`Flux` also does not automatically alter an already-constructed client. Reactive does not solve configuration lifecycle; you still need refresh, bean recreation, or a rollout according to your chosen strategy.
 
-### Secret và client kết nối
+### Secrets and Client Connections
 
-Nếu Secret chứa token cho `inventory-service`, hãy quyết định token được đọc một lần lúc khởi động hay đọc lại khi xoay vòng. Với MVC hay WebFlux, client giữ credential trong memory có thể cần được tạo lại hoặc dùng một provider tra cứu theo request. Không ghi token ra log để kiểm tra việc cập nhật.
+If a Secret stores a token for `inventory-service`, decide whether the token is read once at startup or reloaded upon rotation. In both MVC and WebFlux, a client caching credentials in memory may need recreation or a per-request credential provider. Never log tokens to verify updates.
 
-## 7. DiscoveryClient và LoadBalancer trong MVC hoặc reactive
+## 7. DiscoveryClient and LoadBalancer in MVC or Reactive
 
-`DiscoveryClient` cung cấp thông tin dịch vụ. Spring Cloud LoadBalancer chọn instance theo cơ chế tích hợp. Hai thành phần có thể được dùng trong ứng dụng MVC hoặc reactive, nhưng client bên trên phải khớp mô hình.
+`DiscoveryClient` supplies service metadata. Spring Cloud LoadBalancer picks an instance via its integrated mechanism. Both components work in MVC or reactive applications, but the client sitting above them must match the model.
 
 ```mermaid
 sequenceDiagram
@@ -203,42 +203,42 @@ sequenceDiagram
     participant D as DiscoveryClient
     participant L as LoadBalancer
     participant I as inventory-service
-    A->>D: Lấy danh sách instance
+    A->>D: Get instance list
     D-->>A: ServiceInstance
-    A->>L: Chọn đích
+    A->>L: Select target
     L-->>A: URL/instance
     A->>I: HTTP request
     I-->>A: Response
 ```
 
-Với MVC, một client blocking có thể thực hiện lời gọi theo kiểu tuần tự. Với WebFlux, hãy dùng client reactive và để pipeline tiếp tục khi response đến. Nếu danh sách discovery được lấy blocking trên event-loop, cần cô lập lời gọi bằng scheduler phù hợp hoặc chọn API reactive.
+In MVC, a blocking client can perform calls sequentially. In WebFlux, use a reactive client and let the pipeline resume when responses arrive. If discovery lists are fetched in a blocking manner on the event-loop, isolate the call on an appropriate scheduler or choose a reactive API.
 
-Một điểm cần phân biệt:
+A distinction to keep clear:
 
-| Lựa chọn | Đường tìm dịch vụ | Khi phù hợp |
+| Option | Service Lookup Path | When Appropriate |
 |---|---|---|
-| DNS của Kubernetes | Client gọi tên Service | Chỉ cần một địa chỉ ổn định trong cluster |
-| `DiscoveryClient` | Ứng dụng đọc dữ liệu cluster | Cần danh sách instance hoặc bộ lọc |
-| Discovery + LoadBalancer | Ứng dụng vừa khám phá vừa chọn đích | Cần chọn phía client |
-| Gateway/mesh | Hạ tầng xử lý routing | Quy tắc routing nằm ngoài bean nghiệp vụ |
+| Kubernetes DNS | Client calls Service name | Only a stable in-cluster address is needed |
+| `DiscoveryClient` | App reads cluster data | Instance list or custom filtering is needed |
+| Discovery + LoadBalancer | App both discovers and selects target | Client-side selection is required |
+| Gateway/mesh | Infrastructure handles routing | Routing rules live outside business beans |
 
-Nếu DNS Service đã đáp ứng yêu cầu, không cần thêm discovery chỉ vì ứng dụng dùng WebFlux. Nếu cần discovery, quyền RBAC, cache, timeout và hành vi khi API server tạm thời không truy cập được phải được thiết kế riêng.
+If Service DNS already meets requirements, do not add discovery just because the app uses WebFlux. If discovery is needed, RBAC permissions, caching, timeouts, and behavior when the API server is temporarily unreachable must be explicitly designed.
 
-## 8. Blocking trong ứng dụng reactive là vấn đề ở đâu?
+## 8. Where Is Blocking a Problem in Reactive Applications?
 
-WebFlux sử dụng event-loop cho nhiều công việc điều phối. Event-loop không nên bị giữ bởi thao tác chờ lâu như JDBC blocking, file I/O blocking, gọi HTTP blocking hoặc Kubernetes client blocking.
+WebFlux uses an event-loop for orchestration work. The event-loop must not be held by long waits such as blocking JDBC, blocking file I/O, blocking HTTP calls, or a blocking Kubernetes client.
 
-Ví dụ không phù hợp:
+Unsuitable example:
 
 ```java
 @GetMapping("/catalog/{id}")
 Mono<CatalogView> get(String id) {
-    Inventory result = blockingClient.findByProductId(id); // chặn event-loop
+    Inventory result = blockingClient.findByProductId(id); // blocks the event-loop
     return Mono.just(CatalogView.from(result));
 }
 ```
 
-Nếu chưa thể thay client blocking, có thể cô lập nó trên scheduler phù hợp:
+If a blocking client cannot yet be replaced, isolate it on an appropriate scheduler:
 
 ```java
 @GetMapping("/catalog/{id}")
@@ -249,22 +249,22 @@ Mono<CatalogView> get(String id) {
 }
 ```
 
-Đây là cách giảm tác động lên event-loop, không biến client thành non-blocking. Cần giới hạn concurrency, timeout và theo dõi queue của scheduler. Nếu thao tác blocking là đường đi chính, MVC có thể là lựa chọn đơn giản và dễ dự đoán hơn.
+This reduces impact on the event-loop without making the client non-blocking. Bound concurrency, set timeouts, and monitor scheduler queues. If blocking operations form the primary path, MVC can be a simpler and more predictable choice.
 
-Không gọi `block()` trong controller reactive để biến pipeline thành code tuần tự:
+Do not call `block()` inside a reactive controller to turn a pipeline into sequential code:
 
 ```java
-// Tránh trong request path reactive
+// Avoid in reactive request path
 Inventory inventory = reactiveClient.findByProductId(id).block();
 ```
 
-`block()` có thể làm hỏng lợi ích của mô hình và gây deadlock hoặc thiếu thread tùy ngữ cảnh. Hãy truyền pipeline bằng `flatMap`, `map`, `zip` và các toán tử phù hợp.
+`block()` undermines the model's benefits and can cause deadlocks or thread starvation depending on context. Chain pipelines using `flatMap`, `map`, `zip`, and appropriate operators.
 
-## 9. Backpressure, fan-out và giới hạn tài nguyên
+## 9. Backpressure, Fan-Out, and Resource Limits
 
-Reactive thường được nhắc đến cùng backpressure: downstream có thể báo lượng dữ liệu mà nó xử lý được. Điều này hữu ích khi stream nhiều phần tử, nhưng không tự bảo vệ ứng dụng khỏi việc tạo quá nhiều request downstream.
+Reactive is often discussed alongside backpressure: downstream can signal how much data it can process. This helps when streaming many items, but does not automatically protect the app from generating too many downstream requests.
 
-Ví dụ một request lấy thông tin từ nhiều sản phẩm:
+Example of a request fetching data for multiple products:
 
 ```java
 Flux<Inventory> loadAll(Flux<String> productIds) {
@@ -273,22 +273,22 @@ Flux<Inventory> loadAll(Flux<String> productIds) {
 }
 ```
 
-Giới hạn `16` là ví dụ về concurrency; giá trị thực tế phụ thuộc latency, connection pool, giới hạn của `inventory-service` và SLO. `flatMap` không giới hạn có thể tạo fan-out lớn, làm nghẽn cả client lẫn server.
+The limit `16` is an illustrative concurrency cap; real values depend on latency, connection pools, `inventory-service` limits, and SLOs. Unbounded `flatMap` can trigger massive fan-out, overwhelming both client and server.
 
-Ở MVC, giới hạn tương ứng có thể nằm ở thread pool, queue, semaphore hoặc batch. Hai mô hình đều cần giới hạn:
+In MVC, corresponding limits may reside in thread pools, queues, semaphores, or batches. Both models need bounds on:
 
-- số kết nối tới downstream;
-- số request đồng thời;
-- kích thước response và buffer;
-- thời gian chờ;
-- retry và backoff;
-- mức tải tối đa mỗi Pod.
+- downstream connections;
+- concurrent requests;
+- response and buffer sizes;
+- wait timeouts;
+- retries and backoff;
+- maximum load per Pod.
 
-Reactive giúp biểu đạt và phối hợp I/O tốt hơn trong một số tải, nhưng không thay thế rate limit, circuit breaker, timeout hay capacity planning.
+Reactive improves expressing and coordinating I/O under certain loads, but it does not replace rate limits, circuit breakers, timeouts, or capacity planning.
 
-## 10. Health endpoint và probe
+## 10. Health Endpoints and Probes
 
-Kubernetes cần biết Pod có khởi động xong và sẵn sàng nhận lưu lượng chưa. Cả MVC và WebFlux đều có thể expose health endpoint, nhưng cách kiểm tra endpoint phải khớp runtime và cổng thực tế.
+Kubernetes needs to know whether a Pod has finished starting and is ready to receive traffic. Both MVC and WebFlux can expose health endpoints, yet probe checks must match the actual runtime and port.
 
 ```yaml
 startupProbe:
@@ -309,21 +309,21 @@ livenessProbe:
   periodSeconds: 20
 ```
 
-Đây là manifest minh họa. Endpoint phải được bảo vệ và expose theo chính sách của dự án. Không đưa một dependency chậm vào liveness nếu restart không giải quyết được nguyên nhân. Readiness thường phù hợp hơn khi một dependency tạm thời làm Pod chưa thể phục vụ request.
+This is an illustrative manifest. Endpoints must be secured and exposed according to project policy. Do not include a slow dependency in liveness if restarting will not fix the root cause. Readiness is usually more appropriate when a transient dependency prevents the Pod from serving requests.
 
-Health check cũng phải tôn trọng mô hình xử lý. Một health indicator reactive không nên gọi blocking trên event-loop. Một health check MVC có thể gọi client blocking nhưng vẫn cần timeout ngắn để không giữ thread probe quá lâu.
+Health checks must also respect the processing model. A reactive health indicator must not make blocking calls on the event-loop. An MVC health check may invoke a blocking client, yet still needs short timeouts so probe threads are not held too long.
 
-## 11. Timeout, retry và lỗi downstream
+## 11. Timeouts, Retries, and Downstream Errors
 
-`inventory-service` có thể chậm hoặc tạm thời không sẵn sàng. Cách xử lý cần nhất quán với mô hình:
+`inventory-service` can become slow or temporarily unavailable. Handling must align with your chosen model:
 
-### Trong MVC
+### In MVC
 
-Đặt timeout cho HTTP client blocking và giới hạn thread pool. Nếu retry, cần tránh giữ quá nhiều thread trong thời gian chờ. Có thể dùng circuit breaker để ngắt sớm khi downstream liên tục lỗi.
+Configure timeouts on blocking HTTP clients and bound thread pools. If retrying, avoid holding too many threads while waiting. Use a circuit breaker to fail fast when downstream consistently errors.
 
-### Trong WebFlux
+### In WebFlux
 
-Đặt timeout trên pipeline và dùng toán tử retry có giới hạn:
+Apply timeouts to pipelines and use bounded retry operators:
 
 ```java
 Mono<Inventory> find(String id) {
@@ -336,120 +336,120 @@ Mono<Inventory> find(String id) {
 }
 ```
 
-Đây là ví dụ khung; chỉ retry lỗi có thể phục hồi và cần tính idempotency. Retry có thể khuếch đại tải khi cả cluster đang quá tải. Reactive không có nghĩa là timeout không cần thiết.
+This is a skeleton example; only retry recoverable errors and ensure idempotency. Retries can amplify load when the entire cluster is overloaded. Reactive does not make timeouts unnecessary.
 
-## 12. Chọn mô hình qua các kịch bản
+## 12. Choosing a Model Through Scenarios
 
-### Kịch bản A: CRUD nội bộ với JPA
+### Scenario A: Internal CRUD with JPA
 
-`catalog-service` nhận HTTP request, đọc PostgreSQL bằng JPA và gọi một dịch vụ nhỏ bằng client blocking. Nhóm đã quen Spring MVC và không có nhu cầu streaming.
+`catalog-service` handles HTTP requests, reads PostgreSQL via JPA, and calls one small service with a blocking client. The team knows Spring MVC and has no streaming requirement.
 
-Lựa chọn hợp lý để bắt đầu là Servlet/MVC. Sự đơn giản trong transaction, thread dump, debug và thư viện JPA thường quan trọng hơn việc ép pipeline reactive vào mọi tầng.
+Servlet/MVC is the sensible starting choice. Simplicity in transactions, thread dumps, debugging, and JPA libraries usually outweighs forcing a reactive pipeline across every layer.
 
-### Kịch bản B: API gateway fan-out
+### Scenario B: Fan-Out API Gateway
 
-Gateway nhận nhiều kết nối đồng thời, gọi nhiều dịch vụ qua HTTP, hợp nhất response và thường phải chờ I/O hơn là chạy CPU. Các client đều hỗ trợ reactive.
+A gateway handles many concurrent connections, calls multiple services over HTTP, aggregates responses, and spends more time waiting on I/O than executing CPU work. All clients support reactive.
 
-WebFlux đáng được đánh giá. Cần thiết kế giới hạn fan-out, timeout, backpressure, connection pool và quan sát event-loop. Nếu một downstream chỉ có client blocking, hãy thay client hoặc cô lập có kiểm soát.
+WebFlux is worth evaluating. Design fan-out limits, timeouts, backpressure, connection pools, and event-loop observability. If one downstream only offers a blocking client, replace it or isolate it carefully.
 
-### Kịch bản C: streaming dữ liệu
+### Scenario C: Data Streaming
 
-Ứng dụng trả Server-Sent Events hoặc stream nhiều bản ghi, cần giữ nhiều kết nối mở. Reactive phù hợp hơn khi cả nguồn dữ liệu và response đều có thể stream. Servlet vẫn có thể hỗ trợ một số dạng streaming, nhưng cách quản lý thread và buffer phải được đo đạc.
+The application emits Server-Sent Events or streams many records while keeping many connections open. Reactive fits better when both the data source and response can stream. Servlet can still support certain streaming patterns, though thread and buffer management must be measured.
 
-### Kịch bản D: client Kubernetes blocking là đường chính
+### Scenario D: Blocking Kubernetes Client Is the Main Path
 
-Ứng dụng thường xuyên đọc API Kubernetes bằng client blocking, còn request chủ yếu là CRUD. Chọn WebFlux vẫn có thể làm được, nhưng chi phí cô lập blocking và vận hành pipeline phải được chứng minh. MVC có thể giảm độ phức tạp nếu không có yêu cầu reactive rõ ràng.
+The application frequently reads the Kubernetes API with a blocking client while handling mostly CRUD requests. WebFlux is still possible, yet the cost of isolating blocking calls and operating reactive pipelines must be justified. MVC can reduce complexity when there is no clear reactive requirement.
 
-## 13. Quan sát và kiểm thử theo mô hình
+## 13. Observing and Testing by Model
 
-Không đánh giá Servlet hay reactive chỉ bằng một benchmark đơn lẻ. Hãy đo tải giống thực tế:
+Do not evaluate Servlet or reactive using a single synthetic benchmark. Measure realistic workloads:
 
-| Nhóm quan sát | Servlet/MVC | Reactive/WebFlux |
+| Observation Group | Servlet/MVC | Reactive/WebFlux |
 |---|---|---|
-| Latency p95/p99 | Chờ thread, pool và downstream | Queue event-loop, pipeline và downstream |
-| CPU | Thread context switch và serialization | Event-loop, operator và serialization |
-| Memory | Thread stack, request và buffer | Buffer, queue, context và pipeline |
-| Tắc nghẽn | Thread pool, connection pool | Event-loop, scheduler, connection pool |
-| Lỗi | Thread dump, log request | Signal error, context, trace bất đồng bộ |
-| Kubernetes | Readiness, rollout, resource limit | Thêm kiểm tra event-loop và scheduler |
+| p95/p99 latency | Thread wait, pool wait, and downstream | Event-loop queue, pipeline, and downstream |
+| CPU | Thread context switching and serialization | Event-loop, operators, and serialization |
+| Memory | Thread stacks, requests, and buffers | Buffers, queues, contexts, and pipelines |
+| Bottlenecks | Thread pool, connection pool | Event-loop, scheduler, connection pool |
+| Errors | Thread dumps, request logs | Error signals, context, async traces |
+| Kubernetes | Readiness, rollout, resource limits | Additional event-loop and scheduler checks |
 
-Kiểm thử nên bao gồm:
+Testing should cover:
 
-- downstream trả lời nhanh, chậm và timeout;
-- DNS Service đúng tên, sai namespace và không có endpoint;
-- `targetPort` sai hoặc ứng dụng bind sai interface;
-- ConfigMap đổi trong lúc Pod chạy;
-- Secret xoay vòng;
-- API Kubernetes trả `Forbidden` hoặc tạm thời không truy cập được;
-- readiness chuyển từ ready sang not ready;
-- số replica thay đổi trong rollout.
+- downstream responding fast, slow, and timing out;
+- Service DNS with valid name, wrong namespace, and missing endpoints;
+- wrong `targetPort` or application binding to the wrong interface;
+- ConfigMap changing while the Pod is running;
+- Secret rotation;
+- Kubernetes API returning `Forbidden` or becoming temporarily unreachable;
+- readiness transitioning from ready to not ready;
+- replica count changing during a rollout.
 
-Với WebFlux, kiểm tra event-loop không bị blocking bằng công cụ quan sát phù hợp. Với MVC, quan sát thread pool và thread bị giữ lâu. Cả hai cần trace correlation để nối request ngoài với lời gọi tới `inventory-service`.
+With WebFlux, monitor for event-loop blocking using appropriate observability tools. With MVC, monitor thread pools and long-held threads. Both require trace correlation linking incoming requests to downstream `inventory-service` calls.
 
-## 14. Những lỗi chuyển đổi thường gặp
+## 14. Common Transition Mistakes
 
-### Chỉ đổi starter nhưng giữ client blocking
+### Swapping Only the Starter While Keeping Blocking Clients
 
-Ứng dụng có thể khởi động được dưới WebFlux nhưng vẫn chặn event-loop. Hãy lập danh sách tất cả điểm I/O và xác định client tương ứng.
+The application may start under WebFlux yet still block the event-loop. Inventory all I/O points and verify their corresponding clients.
 
-### Dùng `block()` để né kiểu reactive
+### Calling `block()` to Bypass Reactive Types
 
-Điều này làm pipeline mất ý nghĩa và có thể tạo nghẽn. Nếu nhóm chưa sẵn sàng với reactive, chọn MVC có thể là quyết định rõ ràng hơn.
+This defeats the pipeline and can introduce bottlenecks. If the team is not ready for reactive, choosing MVC is a clearer decision.
 
-### Nghĩ reactive tự cân bằng tải
+### Assuming Reactive Automatically Load-Balances
 
-Reactive là mô hình xử lý bất đồng bộ. Discovery và load balancing vẫn là các tính năng riêng. Có thể dùng WebFlux với DNS Service, hoặc dùng discovery với client phù hợp; hai khái niệm không đồng nhất.
+Reactive is an asynchronous processing model. Discovery and load balancing remain separate capabilities. You can use WebFlux with DNS Services, or use discovery with an appropriate client; the two concepts are distinct.
 
-### Dùng retry không giới hạn
+### Using Unbounded Retries
 
-Retry trong MVC hay WebFlux đều có thể làm một sự cố nhỏ thành bão request. Luôn giới hạn số lần, backoff, timeout và kiểm tra idempotency.
+Retries in either MVC or WebFlux can turn a minor incident into a request storm. Always bound attempts, backoff, timeouts, and check idempotency.
 
-### Cấu hình probe sai cổng
+### Configuring Probes on the Wrong Port
 
-WebFlux có thể chạy trên cổng khác MVC hoặc ứng dụng có thể dùng cổng cấu hình ngoài. Hãy đối chiếu server port, Service `targetPort` và probe trước khi kết luận Pod không khỏe.
+WebFlux may run on a different port than MVC, or an app may use an externally configured port. Cross-check server port, Service `targetPort`, and probes before concluding a Pod is unhealthy.
 
-### Bật quá nhiều Spring Cloud Kubernetes module
+### Enabling Too Many Spring Cloud Kubernetes Modules
 
-Một ứng dụng gọi Service qua DNS không nhất thiết cần DiscoveryClient. Một ứng dụng chỉ đọc ConfigMap mount file không nhất thiết cần API configuration client. Mỗi starter kéo thêm cấu hình, quyền, cache và bề mặt vận hành.
+An application calling a Service via DNS does not necessarily need `DiscoveryClient`. An application only reading mounted ConfigMap files does not necessarily need an API configuration client. Each starter adds configuration, permissions, caches, and operational surface area.
 
-## 15. Quy trình quyết định thực tế
+## 15. Practical Decision Workflow
 
-Có thể dùng quy trình sau khi tạo project:
+You can follow this workflow when creating a project:
 
 ```mermaid
 flowchart TD
-    A[Liệt kê request và downstream] --> B{Có chủ yếu JDBC/JPA hoặc client blocking?}
-    B -->|Có| C[Ưu tiên Servlet/MVC]
-    B -->|Không| D{Có nhiều I/O đồng thời, streaming hoặc fan-out?}
-    D -->|Có| E[Đánh giá WebFlux/reactive]
-    D -->|Không| C
-    E --> F{Tất cả đường I/O quan trọng đã reactive?}
-    F -->|Có| G[Thiết kế pipeline, backpressure và giới hạn]
-    F -->|Không| H[Thay client hoặc cô lập blocking; đo lại]
-    C --> I[Thiết kế thread pool, timeout và connection pool]
-    G --> J[Kiểm thử tải cùng Kubernetes probes]
+    A[List requests and downstreams] --> B{Mostly JDBC/JPA or blocking clients?}
+    B -->|Yes| C[Prefer Servlet/MVC]
+    B -->|No| D{High concurrent I/O, streaming, or fan-out?}
+    D -->|Yes| E[Evaluate WebFlux/reactive]
+    D -->|No| C
+    E --> F{Are all critical I/O paths reactive?}
+    F -->|Yes| G[Design pipeline, backpressure, and limits]
+    F -->|No| H[Replace clients or isolate blocking; re-measure]
+    C --> I[Design thread pool, timeouts, and connection pool]
+    G --> J[Load test with Kubernetes probes]
     H --> J
     I --> J
 ```
 
-Sau khi chọn, ghi lại quyết định trong tài liệu dự án:
+After deciding, document the choices in project documentation:
 
-- web runtime và server;
-- database driver và HTTP client;
-- cách đọc ConfigMap/Secret;
-- DNS hay `DiscoveryClient`;
-- LoadBalancer có được bật không;
-- thao tác blocking được phép ở đâu;
-- timeout, retry, circuit breaker và giới hạn concurrency;
-- readiness/liveness/startup probe;
-- metric cần theo dõi.
+- web runtime and server;
+- database driver and HTTP client;
+- how ConfigMaps/Secrets are read;
+- DNS vs. `DiscoveryClient`;
+- whether LoadBalancer is enabled;
+- where blocking operations are permitted;
+- timeouts, retries, circuit breakers, and concurrency limits;
+- readiness/liveness/startup probes;
+- metrics to monitor.
 
-Quyết định này giúp các dependency mới không âm thầm phá vỡ mô hình đã chọn.
+This record prevents new dependencies from quietly breaking the chosen model.
 
-## 16. Kết luận thực hành
+## 16. Practical Conclusion
 
-Servlet/MVC và reactive đều là lựa chọn hợp lệ cho ứng dụng Spring trên Kubernetes. MVC thường phù hợp với CRUD, JPA và hệ sinh thái blocking quen thuộc. WebFlux đáng cân nhắc cho nhiều kết nối chờ I/O, streaming hoặc fan-out khi toàn bộ đường đi có thể hoạt động bất đồng bộ.
+Both Servlet/MVC and reactive are valid choices for Spring applications on Kubernetes. MVC typically suits CRUD, JPA, and familiar blocking ecosystems. WebFlux is worth considering for high concurrent I/O, streaming, or fan-out when the entire path can operate asynchronously.
 
-Spring Cloud Kubernetes không yêu cầu một mô hình duy nhất. `ConfigMap`, `Secret`, DNS Service, `DiscoveryClient`, Spring Cloud LoadBalancer và Configuration Watcher cần được ghép vào mô hình request theo nhu cầu cụ thể. Điều quyết định chất lượng triển khai là sự nhất quán giữa runtime, client, RBAC, timeout, probe và cách cập nhật bean.
+Spring Cloud Kubernetes does not mandate a single model. `ConfigMap`, `Secret`, Service DNS, `DiscoveryClient`, Spring Cloud LoadBalancer, and Configuration Watcher must be integrated into your request model according to concrete requirements. Deployment quality depends on consistency across runtime, clients, RBAC, timeouts, probes, and bean refresh behavior.
 
-Hãy chọn mô hình mà nhóm có thể giải thích, đo lường và vận hành. Nếu vẫn chưa có yêu cầu reactive rõ ràng, bắt đầu bằng đường đi đơn giản, đặt giới hạn và quan sát tải thực tế. Nếu bài toán vốn là nhiều I/O đồng thời hoặc streaming, hãy đầu tư reactive từ đầu và giữ event-loop không bị blocking.
+Choose the model your team can explain, measure, and operate. If there is no clear reactive requirement yet, start with the simpler path, set bounds, and observe real traffic. If the problem inherently involves heavy concurrent I/O or streaming, invest in reactive from the start and keep the event-loop non-blocking.

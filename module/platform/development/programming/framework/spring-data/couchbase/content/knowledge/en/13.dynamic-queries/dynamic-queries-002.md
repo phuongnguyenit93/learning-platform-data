@@ -1,18 +1,18 @@
-# Kết hợp điều kiện AND, OR và nhóm điều kiện trong Spring Data Couchbase
+# Combining AND, OR, and Condition Groups in Spring Data Couchbase
 
-## 1. Vì sao phải nhóm điều kiện?
+## 1. Why Must Conditions Be Grouped?
 
-Trong một màn hình tìm kiếm đơn hàng, người dùng có thể yêu cầu:
+On an order search screen, a user might request:
 
-> Hiển thị đơn hàng thuộc cửa hàng hiện tại, được **thanh toán hoặc đã giao**, hoặc **đơn mới có mức ưu tiên cao**; chỉ lấy các đơn tạo trong khoảng thời gian được chọn.
+> Show orders belonging to the current store that are **paid or shipped**, or **new orders with high priority**; only return orders created within the selected time range.
 
-Đây không phải một chuỗi so sánh đơn giản. Nó chứa ba lớp điều kiện:
+This is not a simple chain of comparisons. It contains three layers of conditions:
 
-1. **Phạm vi bắt buộc:** đơn hàng thuộc đúng cửa hàng (tenant) được cấp quyền.
-2. **Nhóm nghiệp vụ:** đơn đã thanh toán hoặc đã giao, **hoặc** đơn mới có ưu tiên cao.
-3. **Giới hạn thời gian:** thời điểm tạo nằm trong khoảng yêu cầu.
+1. **Mandatory scope:** orders belong to the authorized store (tenant).
+2. **Business group:** orders that are paid or shipped, **or** new orders with high priority.
+3. **Time boundary:** creation timestamp falls within the requested range.
 
-Viết đúng logic theo SQL++:
+Written accurately in SQL++:
 
 ```sql
 WHERE o.tenantId = $tenantId
@@ -24,66 +24,66 @@ WHERE o.tenantId = $tenantId
   AND o.createdAtEpochMillis < $toExclusive
 ```
 
-Trong chương **Truy vấn động** của **SPRING_DATA_COUCHBASE**, việc kết hợp `AND`, `OR` và dấu ngoặc tạo nền tảng cho tầng truy cập Couchbase bằng **Spring Data**, dùng được với document mapping, repository, `CouchbaseTemplate` và truy vấn SQL++. Bài này tập trung vào cách biểu diễn đúng logic lọc; đồng thời liên hệ với index, dữ liệu JSON, phân trang, tính nhất quán và API reactive khi đưa truy vấn vào vận hành.
+In the **Dynamic Queries** chapter of **SPRING_DATA_COUCHBASE**, combining `AND`, `OR`, and parentheses forms the foundation for a Couchbase data access layer with **Spring Data**, working alongside document mapping, repositories, `CouchbaseTemplate`, and SQL++ queries. This lesson focuses on accurately expressing filtering logic, while connecting it to indexes, JSON data semantics, pagination, consistency, and reactive APIs when taking queries to production.
 
-**Mục tiêu học tập:** đọc đúng biểu thức Boolean; kết hợp `QueryCriteria` bằng `and(...)`/`or(...)`; xử lý nhóm điều kiện tùy chọn; tránh lỗi phạm vi truy cập do thiếu ngoặc; dùng SQL++ tham số hóa khi cần bảo đảm cấu trúc nhóm phức tạp; kiểm chứng kết quả bằng dữ liệu thử và `EXPLAIN`.
+**Learning objectives:** read Boolean expressions accurately; combine `QueryCriteria` using `and(...)`/`or(...)`; handle optional condition groups; avoid access-scope bugs caused by missing parentheses; use parameterized SQL++ when needed to guarantee complex grouping structures; and verify results with test datasets and `EXPLAIN`.
 
-## 2. Nền tảng logic: AND, OR và thứ tự ưu tiên
+## 2. Logical Foundations: AND, OR, and Precedence
 
-Ký hiệu `A`, `B`, `C` là các mệnh đề đúng/sai:
+Let `A`, `B`, and `C` denote true/false propositions:
 
-| Biểu thức | Khi nào trả về đúng? | Ví dụ |
+| Expression | When does it evaluate to true? | Example |
 | --- | --- | --- |
-| `A AND B` | Cả `A` lẫn `B` đều đúng | Thuộc tenant T **và** trạng thái PAID |
-| `A OR B` | Ít nhất một trong hai đúng | Trạng thái PAID **hoặc** SHIPPED |
-| `NOT A` | `A` sai | Không phải đơn CANCELLED |
-| `(A OR B) AND C` | Một trong `A`, `B` đúng **và** `C` đúng | PAID/SHIPPED và còn trong khoảng ngày |
-| `A OR (B AND C)` | `A` đúng, hoặc đồng thời `B` và `C` đúng | PAID bất kể ngày, hoặc SHIPPED trong khoảng ngày |
+| `A AND B` | Both `A` and `B` are true | Belongs to tenant T **and** status is PAID |
+| `A OR B` | At least one of the two is true | Status is PAID **or** SHIPPED |
+| `NOT A` | `A` is false | Not a CANCELLED order |
+| `(A OR B) AND C` | One of `A`, `B` is true **and** `C` is true | PAID/SHIPPED and within the date range |
+| `A OR (B AND C)` | `A` is true, or both `B` and `C` are true | PAID regardless of date, or SHIPPED within the date range |
 
-SQL++ áp dụng quy tắc ưu tiên: **dấu ngoặc trước, `NOT` trước `AND`, `AND` trước `OR`**. Vì vậy:
+SQL++ applies the precedence rules: **parentheses first, `NOT` before `AND`, `AND` before `OR`**. Therefore:
 
 ```sql
--- Được hiểu là A OR (B AND C)
+-- Interpreted as A OR (B AND C)
 WHERE A OR B AND C
 
--- Khác hẳn với (A OR B) AND C
+-- Completely different from (A OR B) AND C
 WHERE (A OR B) AND C
 ```
 
-Cho `A = TRUE`, `B = FALSE`, `C = FALSE`:
+Given `A = TRUE`, `B = FALSE`, `C = FALSE`:
 
-| Biểu thức | Kết quả |
+| Expression | Result |
 | --- | --- |
 | `(A OR B) AND C` | `FALSE` |
 | `A OR (B AND C)` | `TRUE` |
 
-Sự khác biệt này đặc biệt nguy hiểm khi `A` chứa điều kiện truy cập dữ liệu. Ví dụ:
+This difference is especially dangerous when `A` contains a data access-control predicate. For example:
 
 ```sql
--- SAI: các đơn PAID của tenant khác cũng có thể vượt qua nhánh OR.
+-- WRONG: PAID orders from other tenants can also pass through the OR branch.
 WHERE o.status = "PAID"
    OR o.status = "SHIPPED" AND o.tenantId = $tenantId
 
--- ĐÚNG: điều kiện tenant bao trùm cả hai nhánh.
+-- RIGHT: the tenant condition wraps both branches.
 WHERE o.tenantId = $tenantId
   AND (o.status = "PAID" OR o.status = "SHIPPED")
 ```
 
-Một quy tắc thực hành: **vẽ ngoặc theo câu nghiệp vụ trước khi viết code**, đặc biệt với các điều kiện tenant, quyền người dùng, dữ liệu chưa xóa và khoảng thời gian.
+A practical rule of thumb: **sketch out the parentheses from the business statement before writing code**, especially for tenant boundaries, user permissions, soft-delete flags, and time ranges.
 
-## 3. Hai cách diễn đạt logic: `QueryCriteria` và SQL++
+## 3. Two Ways to Express Logic: `QueryCriteria` and SQL++
 
-Spring Data Couchbase cung cấp:
+Spring Data Couchbase provides:
 
-- `QueryCriteria.where("field").is(value)`: tạo một điều kiện trên trường của document.
-- `and("field")` / `or("field")`: nối một điều kiện mới bằng phép `AND` hoặc `OR`.
-- `and(QueryCriteria)` / `or(QueryCriteria)`: kết hợp các tiêu chí đã được tạo riêng.
-- `Query.query(criteria)`: đặt điều kiện vào đối tượng `Query`.
-- `CouchbaseTemplate.findByQuery(Entity.class).matching(query).all()`: thực thi truy vấn và ánh xạ kết quả thành entity.
+- `QueryCriteria.where("field").is(value)`: creates a condition on a document field.
+- `and("field")` / `or("field")`: chains a new condition using `AND` or `OR`.
+- `and(QueryCriteria)` / `or(QueryCriteria)`: combines separately constructed criteria.
+- `Query.query(criteria)`: attaches the criteria to a `Query` object.
+- `CouchbaseTemplate.findByQuery(Entity.class).matching(query).all()`: executes the query and maps results into entities.
 
-Các phương thức trên thuộc `org.springframework.data.couchbase.core.query.QueryCriteria`, không phải `Criteria` của Spring Data MongoDB hay JPA. Dấu ngoặc được diễn dịch từ biểu thức cuối cùng do thư viện dựng; **không nên suy ra rằng mọi chuỗi gọi `and(...)` và `or(...)` tự động có cấu trúc ngoặc như mong muốn**. Với biểu thức hỗn hợp nhiều tầng, phải xác minh SQL++ được tạo ra hoặc chọn SQL++ tường minh có dấu ngoặc.
+These methods belong to `org.springframework.data.couchbase.core.query.QueryCriteria`, not Spring Data MongoDB's `Criteria` or JPA. Parentheses are rendered from the final expression constructed by the library; **do not assume every chain of `and(...)` and `or(...)` calls automatically yields the intended parenthesization**. For multi-level mixed expressions, verify the generated SQL++ or choose explicit SQL++ with explicit parentheses.
 
-### 3.1. Điều kiện AND đơn giản
+### 3.1. Simple AND Conditions
 
 ```java
 import org.springframework.data.couchbase.core.query.Query;
@@ -96,31 +96,31 @@ QueryCriteria criteria = QueryCriteria.where("tenantId").is(tenantId)
 Query query = Query.query(criteria);
 ```
 
-Logic mong đợi:
+Expected logic:
 
 ```sql
 o.tenantId = $tenantId AND o.status = "PAID" AND o.total >= 100000
 ```
 
-Tất cả điều kiện đều phải đúng. Trường `tenantId` là phạm vi bắt buộc do hệ thống xác thực cung cấp, không lấy nguyên xi từ bộ lọc của người dùng.
+Every condition must hold true. The `tenantId` field is a mandatory scope supplied by the authentication context, never taken verbatim from user-supplied filters.
 
-### 3.2. Điều kiện OR đơn giản
+### 3.2. Simple OR Conditions
 
 ```java
 QueryCriteria criteria = QueryCriteria.where("status").is("PAID")
         .or("status").is("SHIPPED");
 ```
 
-Logic mong đợi: `status = "PAID" OR status = "SHIPPED"`. Với các giá trị khác nhau **trên cùng một trường**, cách ngắn gọn hơn là:
+Expected logic: `status = "PAID" OR status = "SHIPPED"`. For different values **on the same field**, a more concise form is:
 
 ```java
 QueryCriteria statuses = QueryCriteria.where("status")
         .in("PAID", "SHIPPED");
 ```
 
-Tương đương về mục đích lọc với `status IN ["PAID", "SHIPPED"]`. `IN` giúp tránh nhiều nhánh `OR` trên một thuộc tính và có thể thuận lợi cho tối ưu chỉ mục; vẫn cần xem kế hoạch thực thi thực tế.
+This is equivalent in filtering intent to `status IN ["PAID", "SHIPPED"]`. `IN` avoids multiple `OR` branches on a single attribute and can be friendlier for index optimization; you should still check the actual execution plan.
 
-### 3.3. Kết hợp các `QueryCriteria` dựng riêng
+### 3.3. Combining Separately Built `QueryCriteria`
 
 ```java
 QueryCriteria activeStatuses = QueryCriteria.where("status")
@@ -134,20 +134,20 @@ QueryCriteria scoped = QueryCriteria.where("tenantId")
 Query query = Query.query(scoped);
 ```
 
-Đây là ví dụ **cú pháp ghép criteria** được API hỗ trợ. Ý định là `tenantId = T AND (status = PAID OR status = SHIPPED)`. Tuy nhiên, khi dựa vào một thư viện để sinh SQL++, phải kiểm tra cách nhóm ngoặc của **phiên bản Spring Data Couchbase đang chạy** trước khi đưa kết quả vào chức năng có phân quyền. Có thể xem biểu thức `scoped.export()` để hỗ trợ chẩn đoán, kết hợp kiểm tra SQL++ cuối cùng do template sinh và kiểm thử tích hợp. `export()` chỉ phục vụ quan sát, không dùng kết quả chuỗi này làm cơ chế bind tham số.
+This is an example of **criteria composition syntax** supported by the API. The intent is `tenantId = T AND (status = PAID OR status = SHIPPED)`. However, whenever you rely on a library to generate SQL++, verify how **your running Spring Data Couchbase version** groups parentheses before using it in authorization-sensitive features. You can inspect `scoped.export()` as a diagnostic aid, together with checking the final SQL++ generated by the template and running integration tests. `export()` is strictly for inspection—never use its string output as a parameter-binding mechanism.
 
-Với yêu cầu chỉ có hai trạng thái, dùng `IN` giảm sự phức tạp:
+When the requirement only involves two statuses, using `IN` reduces complexity:
 
 ```java
 QueryCriteria scoped = QueryCriteria.where("tenantId").is(tenantId)
         .and("status").in("PAID", "SHIPPED");
 ```
 
-Khi nghiệp vụ chứa nhiều nhóm hỗn hợp, cú pháp `and(criteria)` và `or(criteria)` vẫn có ích nhưng **phải kiểm chứng ngoặc**; phần 5 trình bày cách bảo đảm nhóm bằng SQL++ tường minh.
+When business rules require multiple mixed groups, `and(criteria)` and `or(criteria)` remain useful, but **you must verify the parentheses**; Section 5 shows how to guarantee grouping with explicit SQL++.
 
-## 4. Thiết kế nhóm điều kiện từ nghiệp vụ
+## 4. Designing Condition Groups from Business Rules
 
-Giả sử collection `shop.sales.orders` có các trường:
+Suppose the `shop.sales.orders` collection has these fields:
 
 ```json
 {
@@ -161,16 +161,16 @@ Giả sử collection `shop.sales.orders` có các trường:
 }
 ```
 
-Hình dưới minh họa **cây logic**, cho thấy `tenantId` và khoảng thời gian là các điều kiện chung nằm ngoài nhánh `OR`:
+The diagram below illustrates the **logic tree**, showing that `tenantId` and the time range are common conditions placed outside the `OR` branch:
 
 ```mermaid
 flowchart TD
-    ROOT["AND: mọi điều kiện chung"]
-    TENANT["tenantId = tenant đã xác thực"]
-    TIME["createdAtEpochMillis trong [from, to)"]
-    GROUP["OR: một trong hai nhánh"]
+    ROOT["AND: all common conditions"]
+    TENANT["tenantId = authenticated tenant"]
+    TIME["createdAtEpochMillis in [from, to)"]
+    GROUP["OR: either branch"]
     IN["status IN [PAID, SHIPPED]"]
-    BRANCH["AND: ngoại lệ ưu tiên"]
+    BRANCH["AND: priority exception"]
     NEW["status = NEW"]
     PRIORITY["priority = HIGH"]
     ROOT --> TENANT
@@ -182,7 +182,7 @@ flowchart TD
     BRANCH --> PRIORITY
 ```
 
-Biểu thức chính xác:
+Exact expression:
 
 ```text
 AND(
@@ -196,24 +196,24 @@ AND(
 )
 ```
 
-### 4.1. Kiểm tra bằng một tập dữ liệu nhỏ
+### 4.1. Verifying with a Small Dataset
 
-Giả sử `tenantId` đang đăng nhập là `store-01`; mọi đơn trong bảng đều nằm trong khoảng thời gian yêu cầu.
+Suppose the logged-in `tenantId` is `store-01`; all orders in the table fall within the requested time range.
 
-| Mã đơn | Tenant | Status | Priority | Được lấy? | Giải thích |
+| Order Code | Tenant | Status | Priority | Returned? | Explanation |
 | --- | --- | --- | --- | --- | --- |
-| O-01 | store-01 | PAID | LOW | Có | Thuộc nhánh `status IN (...)` |
-| O-02 | store-01 | SHIPPED | NORMAL | Có | Thuộc nhánh `status IN (...)` |
-| O-03 | store-01 | NEW | HIGH | Có | Thỏa đồng thời `NEW AND HIGH` |
-| O-04 | store-01 | NEW | LOW | Không | Không thỏa nhánh nào |
-| O-05 | store-01 | CANCELLED | HIGH | Không | HIGH không tự đủ điều kiện |
-| O-06 | store-02 | PAID | HIGH | Không | Tenant khác, dù thỏa nhóm nghiệp vụ |
+| O-01 | store-01 | PAID | LOW | Yes | Matches the `status IN (...)` branch |
+| O-02 | store-01 | SHIPPED | NORMAL | Yes | Matches the `status IN (...)` branch |
+| O-03 | store-01 | NEW | HIGH | Yes | Satisfies both `NEW AND HIGH` |
+| O-04 | store-01 | NEW | LOW | No | Matches neither branch |
+| O-05 | store-01 | CANCELLED | HIGH | No | HIGH alone does not satisfy a condition |
+| O-06 | store-02 | PAID | HIGH | No | Different tenant, even though it matches the business group |
 
-Nếu O-01 có thời điểm tạo nằm ngoài khoảng thì nó cũng bị loại, dù trạng thái là PAID. Đây là mục đích của việc đặt điều kiện thời gian **bên ngoài** nhóm `OR`.
+If O-01 has a creation timestamp outside the range, it is also excluded, even if its status is PAID. That is the purpose of placing the time condition **outside** the `OR` group.
 
-## 5. Cách bảo đảm ngoặc trong truy vấn phức tạp bằng SQL++ tham số hóa
+## 5. Guaranteeing Parentheses in Complex Queries with Parameterized SQL++
 
-Những biểu thức có cấu trúc như `tenant = T AND (A OR (B AND C)) AND D` cần được viết rõ ràng khi yêu cầu đúng tuyệt đối về grouping. SQL++ hỗ trợ dấu ngoặc và các tham số tên `$param`; sử dụng Couchbase Java SDK khi cần kiểm soát toàn bộ biểu thức.
+Expressions structured like `tenant = T AND (A OR (B AND C)) AND D` should be written explicitly when absolute certainty about grouping is required. SQL++ supports parentheses and named parameters `$param`; use the Couchbase Java SDK when you need full control over the entire expression.
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -237,10 +237,10 @@ public final class OrderSearchSqlService {
             int limit) {
 
         if (trustedTenantId == null || trustedTenantId.isBlank()) {
-            throw new IllegalArgumentException("Thiếu tenantId đã xác thực");
+            throw new IllegalArgumentException("Missing authenticated tenantId");
         }
         if (fromInclusive >= toExclusive || limit < 1 || limit > 100) {
-            throw new IllegalArgumentException("Khoảng thời gian/limit không hợp lệ");
+            throw new IllegalArgumentException("Invalid time range/limit");
         }
 
         String statement = """
@@ -280,28 +280,28 @@ public final class OrderSearchSqlService {
 }
 ```
 
-Điểm cần hiểu:
+Key points to understand:
 
-- `tenantId` truyền từ **ngữ cảnh xác thực**; đặt ở vế chung của `AND`, nên cả hai nhánh `OR` đều bị giới hạn tenant.
-- Các giá trị vào biến `$tenantId`, `$activeStatuses`, `$fromInclusive`... được **bind** làm tham số. Không nối trực tiếp chuỗi từ request vào câu SQL++.
-- Tên bucket, scope, collection và tên trường là **identifier**, không được sử dụng như tham số giá trị. Với nhu cầu chọn collection động, chỉ lấy tên từ cấu hình hoặc danh sách cho phép.
-- Đoạn này dùng trực tiếp `Cluster.query(...)` của Couchbase Java SDK, kết quả là `JsonObject`, **không đi qua entity converter của `CouchbaseTemplate`**. Nếu cần mapping entity Spring Data, hãy giữ cấu trúc trong template khi biểu diễn được và đã xác minh; hoặc chuyển đổi kết quả SDK theo hợp đồng dữ liệu riêng.
-- Các tên `shop.sales.orders`, field và bảng dữ liệu chỉ mang tính minh họa. Trong ứng dụng thật, phải dùng đúng keyspace đã cấu hình, index và quyền Query Service tương ứng.
+- `tenantId` comes from the **authentication context**; placed on the outer `AND` side, both `OR` branches are constrained by the tenant.
+- Values passed to `$tenantId`, `$activeStatuses`, `$fromInclusive`, etc., are **bound** as parameters. Never concatenate strings from a request directly into the SQL++ statement.
+- Bucket, scope, collection, and field names are **identifiers**, which cannot be passed as value parameters. If you need dynamic collection selection, source names exclusively from configuration or an allowlist.
+- This snippet calls Couchbase Java SDK's `Cluster.query(...)` directly, returning `JsonObject` **without going through `CouchbaseTemplate`'s entity converter**. If you need Spring Data entity mapping, keep the structure inside the template when it can be expressed and verified, or map the SDK rows according to a dedicated data contract.
+- Keyspace names such as `shop.sales.orders`, field names, and sample tables are illustrative. In a real application, use your configured keyspace, indexes, and corresponding Query Service permissions.
 
-### 5.1. Khác biệt giữa nhóm logic và phân trang
+### 5.1. Difference Between Logical Grouping and Pagination
 
-`LIMIT`, `OFFSET` và `ORDER BY` không sửa được lỗi đặt ngoặc trong `WHERE`. Trước khi phân trang, phải bảo đảm tập kết quả đã được giới hạn đúng phạm vi. Dùng thứ tự ổn định, ví dụ `createdAtEpochMillis DESC, orderNumber DESC`; với trang sâu, cân nhắc keyset/cursor pagination để tránh chi phí offset lớn và kết quả dao động khi có mutation.
+`LIMIT`, `OFFSET`, and `ORDER BY` cannot fix misplaced parentheses in `WHERE`. Before paginating, ensure the result set is already constrained to the right scope. Use a deterministic sort order such as `createdAtEpochMillis DESC, orderNumber DESC`; for deep pages, consider keyset/cursor pagination to avoid large offset overhead and shifting results under concurrent mutations.
 
-### 5.2. Ghép từng khối điều kiện tùy chọn
+### 5.2. Composing Optional Condition Blocks
 
-Trong truy vấn động, một nhóm `OR` có thể chỉ tồn tại khi người dùng bật lựa chọn tương ứng. Cần phân biệt:
+In dynamic queries, an `OR` group may exist only when the user enables the corresponding option. Distinguish clearly among:
 
-- **Không truyền bộ lọc:** bỏ hẳn nhóm nếu hợp đồng API cho phép.
-- **Truyền tập lựa chọn rỗng:** thỏa thuận trước là bỏ bộ lọc hay trả về rỗng; không mặc định sinh `IN []`.
-- **Bật nhiều nhánh:** đưa từng nhánh vào cùng một nhóm `(... OR ...)`, không rải các nhánh `OR` ở mức `WHERE` ngoài cùng.
-- **Không nhánh nào hợp lệ:** thường nên không tạo nhóm `OR` hoặc trả kết quả rỗng theo chính sách nghiệp vụ; không tự động mở quyền truy cập.
+- **Filter omitted:** omit the entire group if the API contract permits.
+- **Empty selection set passed:** decide up front whether to ignore the filter or return empty results; never implicitly emit `IN []`.
+- **Multiple branches enabled:** place all branches inside a single `(... OR ...)` group rather than scattering top-level `OR` branches across `WHERE`.
+- **No valid branch:** typically omit the `OR` group or return empty results according to business policy; never silently widen access.
 
-Mô hình tư duy cho bộ lọc động:
+Mental model for dynamic filters:
 
 ```text
 common = AND(tenantScope, deletePolicy, ...timeRange)
@@ -309,18 +309,18 @@ branches = [conditionA?, AND(conditionB?, conditionC?), ...]
 if branches are present:
     final = AND(common, OR(branches))
 else:
-    final = common  // Chỉ nếu API cho phép tìm theo điều kiện chung
+    final = common  // Only if the API permits querying by common conditions alone
 ```
 
-Nếu giao diện cho phép nhóm lọc do người dùng tự định nghĩa (`AND`/`OR` lồng nhiều cấp), nên biểu diễn bằng cây `Group(operator, children)` và `Condition(field, operator, value)`. Khi biên dịch cây ra SQL++, luôn thêm dấu ngoặc quanh mỗi `Group`, chỉ dùng field/operator trong whitelist, bind mọi giá trị, đặt giới hạn chiều sâu và số nhánh. Chính sách tenant được gắn ở **gốc**, độc lập với cây người dùng.
+If the UI lets users build custom nested filter groups (`AND`/`OR` across multiple levels), model them as a tree of `Group(operator, children)` and `Condition(field, operator, value)`. When compiling the tree to SQL++, always wrap each `Group` in parentheses, allowlist every field/operator, bind all values, and cap tree depth and branch count. The tenant policy is attached at the **root**, independent of the user-defined tree.
 
-## 6. Những trường hợp dễ nhầm của SQL++ trên document JSON
+## 6. Common SQL++ Edge Cases on JSON Documents
 
-### 6.1. AND/OR với `NULL` hoặc `MISSING`
+### 6.1. AND/OR with `NULL` or `MISSING`
 
-SQL++ làm việc với dữ liệu JSON, nên một biểu thức logic có thể có bốn kết quả: `TRUE`, `FALSE`, `NULL`, `MISSING`. Điều này khác với bảng chân trị chỉ gồm hai giá trị trong các ví dụ đầu.
+SQL++ operates on JSON data, so a logical expression can evaluate to four outcomes: `TRUE`, `FALSE`, `NULL`, or `MISSING`. This differs from the two-valued truth tables in the earlier examples.
 
-| Biểu thức | Kết quả |
+| Expression | Result |
 | --- | --- |
 | `TRUE OR MISSING` | `TRUE` |
 | `FALSE OR MISSING` | `MISSING` |
@@ -329,75 +329,75 @@ SQL++ làm việc với dữ liệu JSON, nên một biểu thức logic có th�
 | `NOT NULL` | `NULL` |
 | `NOT MISSING` | `MISSING` |
 
-Trong `WHERE`, một phép so sánh ra `NULL` hoặc `MISSING` không làm bản ghi vượt qua bộ lọc như `TRUE`. Ví dụ:
+In `WHERE`, a comparison yielding `NULL` or `MISSING` does not pass the filter like `TRUE`. For example:
 
 ```sql
--- Không có trường priority không đồng nghĩa với priority != "LOW".
+-- Lacking the priority field is NOT equivalent to priority != "LOW".
 WHERE o.priority != "LOW"
 
--- Khi nghiệp vụ muốn cả trường không có giá trị và giá trị khác LOW,
--- hãy mô tả từng trường hợp.
+-- When business rules want both unvalued fields and values other than LOW,
+-- describe each case explicitly.
 WHERE o.priority IS NOT VALUED OR o.priority != "LOW"
 ```
 
-`IS NOT VALUED` đúng với trường `NULL` hoặc `MISSING`. Nếu chỉ muốn tìm trường thiếu hẳn, dùng `IS MISSING`; chỉ trường JSON có giá trị null, dùng `IS NULL`. Khi dùng Spring Data, có thể tra cứu các toán tử tương ứng `isNull()`, `isMissing()` và `isNotValued()` của `QueryCriteria`.
+`IS NOT VALUED` matches fields that are either `NULL` or `MISSING`. If you only want fields that are completely absent, use `IS MISSING`; for JSON fields explicitly holding `null`, use `IS NULL`. When using Spring Data, look up the corresponding `isNull()`, `isMissing()`, and `isNotValued()` operators on `QueryCriteria`.
 
-### 6.2. Phân biệt `IN` với `OR`
+### 6.2. Distinguishing `IN` from `OR`
 
 ```sql
--- Hai cách thể hiện tương đương trên cùng một trường:
+-- Two equivalent ways of expressing conditions on the same field:
 WHERE o.status = "PAID" OR o.status = "SHIPPED"
 WHERE o.status IN ["PAID", "SHIPPED"]
 ```
 
-Khi vế `OR` gồm **các trường khác nhau** hoặc các điều kiện `AND` riêng bên trong, không thể máy móc chuyển toàn bộ thành một `IN`:
+When the `OR` branches involve **different fields** or separate internal `AND` conditions, you cannot mechanically collapse the whole expression into a single `IN`:
 
 ```sql
--- Hai nhánh logic khác nhau, cần nhóm:
+-- Two distinct logical branches requiring grouping:
 WHERE o.status = "PAID"
    OR (o.status = "NEW" AND o.priority = "HIGH")
 ```
 
-### 6.3. Điều kiện phủ định
+### 6.3. Negation Conditions
 
-`NOT (A OR B)` tương đương với `NOT A AND NOT B` trong Boolean thông thường, nhưng phải cẩn thận khi `A`/`B` có `NULL` hoặc `MISSING`. Không được xem `!=` hay `NOT` là cách mặc định để bao gồm các document thiếu trường.
+`NOT (A OR B)` is equivalent to `NOT A AND NOT B` in classical Boolean logic, but be careful when `A` or `B` can be `NULL` or `MISSING`. Never assume `!=` or `NOT` automatically includes documents that omit the field.
 
-Nếu cần loại các trạng thái xác định, có thể dùng `NOT IN` cho một trường nhưng vẫn phải xác định cách xử lý khi trường không tồn tại, khác kiểu hoặc có `NULL`.
+If you need to exclude specific statuses, you can use `NOT IN` on a field, while still defining how documents with a missing field, a different type, or `NULL` should be handled.
 
-## 7. Kiểm tra cách nhóm và độ đúng của truy vấn
+## 7. Verifying Grouping and Query Correctness
 
-### 7.1. Kiểm tra ở hai lớp
+### 7.1. Two-Layer Verification
 
-**Lớp 1 — logic nghiệp vụ:** viết biểu thức ở dạng cây hoặc có ngoặc như phần 4, tạo một tập bản ghi nhỏ chứa:
+**Layer 1 — Business logic:** write the expression as a tree or with explicit parentheses as in Section 4, and build a small dataset containing:
 
-- Bản ghi khớp nhánh đầu của `OR`, không khớp nhánh thứ hai.
-- Bản ghi khớp nhánh thứ hai, không khớp nhánh đầu.
-- Bản ghi không khớp nhánh nào, nhưng khớp tất cả điều kiện chung.
-- Bản ghi khớp một nhánh nhưng **sai tenant**.
-- Bản ghi khớp một nhánh nhưng **nằm ngoài khoảng thời gian**.
+- A document matching the first `OR` branch, not the second.
+- A document matching the second `OR` branch, not the first.
+- A document matching neither branch, even though it satisfies all common conditions.
+- A document matching one branch but belonging to the **wrong tenant**.
+- A document matching one branch but **outside the time range**.
 
-**Lớp 2 — thực thi:** kiểm tra SQL++ tạo ra thực sự có dấu ngoặc như thiết kế, tham số không bị gắn sai, `WHERE` không vượt ngoài tenant và kết quả trên Couchbase trùng với bảng mong đợi. Khi dùng `QueryCriteria`, `export()` hỗ trợ xem biểu thức, nhưng kết luận cuối cùng phải dựa trên câu query thực tế và kiểm thử tích hợp, vì template có thể bổ sung tiêu chí nhận diện entity.
+**Layer 2 — Execution:** verify that the generated SQL++ actually has the designed parentheses, parameters are bound properly, `WHERE` never escapes the tenant scope, and Couchbase results match the expected table. When using `QueryCriteria`, `export()` helps inspect the expression, but final verification must rely on the actual executed query and integration tests, because the template may append entity-discriminator criteria.
 
-Ví dụ kiểm tra ý nghĩa nghiệp vụ:
+Example business-intent test matrix:
 
-| Tenant đúng? | Trạng thái | Priority | Trong thời gian? | Kết quả |
+| Correct Tenant? | Status | Priority | Within Time Range? | Result |
 | --- | --- | --- | --- | --- |
-| Có | PAID | LOW | Có | Trả về |
-| Có | SHIPPED | NORMAL | Có | Trả về |
-| Có | NEW | HIGH | Có | Trả về |
-| Có | NEW | LOW | Có | Loại |
-| Có | PAID | LOW | Không | Loại |
-| Không | PAID | HIGH | Có | Loại |
-| Không | NEW | HIGH | Có | Loại |
+| Yes | PAID | LOW | Yes | Returned |
+| Yes | SHIPPED | NORMAL | Yes | Returned |
+| Yes | NEW | HIGH | Yes | Returned |
+| Yes | NEW | LOW | Yes | Excluded |
+| Yes | PAID | LOW | No | Excluded |
+| No | PAID | HIGH | Yes | Excluded |
+| No | NEW | HIGH | Yes | Excluded |
 
-Một kiểm thử chỉ sử dụng dữ liệu cùng tenant sẽ **không phát hiện** được lỗi `tenantId` đặt sai ngoặc. Vì vậy cần đưa dữ liệu thuộc tenant thứ hai vào bộ kiểm thử.
+A test using data from only one tenant **will fail to catch** a misplaced `tenantId` parenthesis bug. Always include data from a second tenant in your test suite.
 
-### 7.2. Đánh giá chi phí truy vấn
+### 7.2. Evaluating Query Cost
 
-Thêm `OR` có thể khiến trình tối ưu phải ghép nhiều đường truy cập dữ liệu. Với các mẫu tìm kiếm phổ biến, cân nhắc chỉ mục theo tiền tố lọc:
+Adding `OR` can cause the optimizer to union or combine multiple data access paths. For common search patterns, consider indexes aligned with the leading filter predicates:
 
 ```sql
--- Chỉ là gợi ý ban đầu, cần EXPLAIN với dữ liệu thật.
+-- Initial suggestions only; verify with EXPLAIN against real data.
 CREATE INDEX ix_orders_tenant_status_created
 ON `shop`.`sales`.`orders`(
     tenantId, status, createdAtEpochMillis, orderNumber
@@ -409,36 +409,36 @@ ON `shop`.`sales`.`orders`(
 );
 ```
 
-Chạy `EXPLAIN` trên câu SQL++ thực tế để quan sát các bước IndexScan, cách xử lý `OR`, Fetch, Sort và việc sử dụng chỉ mục. Tối ưu theo số lượng dữ liệu, tính chọn lọc, nhánh `OR` thường xuất hiện và tỷ lệ cập nhật document. Không đánh đổi việc **sửa sai ngoặc** lấy truy vấn tưởng như chạy nhanh hơn.
+Run `EXPLAIN` on the actual SQL++ statement to inspect IndexScan steps, how `OR` is handled, Fetch, Sort, and index usage. Tune based on data volume, selectivity, frequently hit `OR` branches, and document mutation rates. Never trade away **fixing broken parentheses** for a query that merely appears faster.
 
-Một số cân nhắc vận hành liên quan:
+Related operational considerations:
 
-| Chủ đề | Liên hệ với truy vấn nhóm |
+| Topic | Connection to Grouped Queries |
 | --- | --- |
-| Bucket / scope / collection | Cần xác định đúng keyspace; không cho HTTP request quyết định tên keyspace tùy ý |
-| Chỉ mục | Mỗi nhánh `OR` có thể có đường truy cập khác nhau; dùng `EXPLAIN` để kiểm chứng |
-| TTL | Document hết hạn có thể biến mất giữa hai lần phân trang; không suy luận sự hiện diện vĩnh viễn |
-| CAS | Bảo vệ cập nhật cạnh tranh ở đường ghi; không thay thế logic `WHERE` của tìm kiếm |
-| Giao dịch | Truy vấn trong transaction có ngữ nghĩa riêng; không giả định nhiều lần đọc luôn thấy cùng một snapshot |
-| Scan consistency | Index có thể trễ so với mutation; chọn mức nhất quán theo nghiệp vụ |
-| Reactive | Có thể dùng `ReactiveCouchbaseTemplate` để nhận `Flux`/`Mono`; cấu trúc nhóm lọc vẫn phải đúng |
+| Bucket / scope / collection | Must resolve the right keyspace; never let HTTP requests pick arbitrary keyspace names |
+| Indexes | Each `OR` branch may use a different access path; verify with `EXPLAIN` |
+| TTL | Expired documents may vanish between paginated requests; do not assume permanent presence |
+| CAS | Protects concurrent updates on the write path; does not replace search `WHERE` logic |
+| Transactions | Queries inside transactions have specific semantics; do not assume multiple reads see the same snapshot |
+| Scan consistency | Indexes may lag behind mutations; choose consistency levels according to business needs |
+| Reactive | `ReactiveCouchbaseTemplate` can be used to receive `Flux`/`Mono`; filter grouping must still be exact |
 
-## 8. Checklist áp dụng vào dự án
+## 8. Project Adoption Checklist
 
-Trước khi chấp nhận một truy vấn `AND`/`OR` động:
+Before shipping a dynamic `AND`/`OR` query:
 
-1. **Viết lại câu nghiệp vụ thành một biểu thức có dấu ngoặc**; xác định rõ nhánh nào phải đồng thời đúng và nhánh nào chỉ cần một phần đúng.
-2. **Đặt điều kiện truy cập bắt buộc ở mức ngoài cùng của `AND`**. Không để nhánh `OR` có thể bỏ qua tenant hoặc quyền xem dữ liệu.
-3. **Dùng `IN` khi `OR` chỉ so sánh một trường với nhiều giá trị**, sau khi kiểm tra danh sách rỗng.
-4. **Chỉ thêm điều kiện tùy chọn khi nó thật sự có giá trị**, không nhầm `null` của DTO với `NULL` trong JSON.
-5. **Xác minh câu SQL++ được thực thi**, đặc biệt khi ghép nhiều `QueryCriteria` và các nhánh `OR` lồng nhau.
-6. **Bind giá trị qua API**, kiểm soát tên trường, bucket/scope/collection và giới hạn độ phức tạp nếu cho người dùng tạo cây lọc.
-7. **Kiểm thử cả nhánh đúng lẫn nhánh sai**, bao gồm tenant khác, dữ liệu thiếu trường, các biên thời gian và phân trang.
-8. **Đo `EXPLAIN` với dữ liệu đại diện** trước khi lựa chọn/thay đổi chỉ mục.
+1. **Rewrite the business rule as a parenthesized expression**; identify which branches must hold simultaneously and which are alternatives.
+2. **Place mandatory access conditions at the outermost `AND` level**. Never allow an `OR` branch to bypass tenant or authorization checks.
+3. **Use `IN` when `OR` only compares one field against multiple values**, after checking for an empty list.
+4. **Add optional conditions only when actually supplied**, without confusing DTO `null` with JSON `NULL`.
+5. **Inspect the executed SQL++ statement**, especially when combining multiple `QueryCriteria` and nested `OR` branches.
+6. **Bind values through the API**, control field and bucket/scope/collection names, and cap complexity if users can build filter trees.
+7. **Test both matching and non-matching branches**, including other tenants, missing fields, time boundaries, and pagination.
+8. **Measure `EXPLAIN` with representative data** before choosing or modifying indexes.
 
-## 9. Bài tập tự luyện
+## 9. Practice Exercises
 
-**Bài 1 — Sửa ngoặc:** Cho truy vấn:
+**Exercise 1 — Fix the parentheses:** Given the query:
 
 ```sql
 WHERE tenantId = $tenantId
@@ -447,9 +447,9 @@ WHERE tenantId = $tenantId
   AND priority = "HIGH"
 ```
 
-Hãy viết lại để tất cả đơn đều thuộc đúng tenant; một đơn được chọn khi là `PAID` **hoặc** vừa `SHIPPED` vừa `HIGH`.
+Rewrite it so that every order belongs to the right tenant, and an order is selected when it is `PAID` **or** both `SHIPPED` and `HIGH`.
 
-**Đáp án tham khảo:**
+**Reference answer:**
 
 ```sql
 WHERE tenantId = $tenantId
@@ -459,17 +459,17 @@ WHERE tenantId = $tenantId
       )
 ```
 
-**Bài 2 — Thay OR bằng IN:** Viết `QueryCriteria` cho `tenantId = T AND (status = PAID OR status = SHIPPED OR status = DELIVERED)`. Có thể dùng `where("tenantId").is(T).and("status").in("PAID", "SHIPPED", "DELIVERED")`.
+**Exercise 2 — Replace OR with IN:** Write `QueryCriteria` for `tenantId = T AND (status = PAID OR status = SHIPPED OR status = DELIVERED)`. You can use `where("tenantId").is(T).and("status").in("PAID", "SHIPPED", "DELIVERED")`.
 
-**Bài 3 — Kiểm thử lỗi tenant:** Tạo hai document cùng trạng thái PAID nhưng thuộc hai tenant, thêm một document NEW/HIGH thuộc tenant thứ hai. Chứng minh truy vấn đúng chỉ trả dữ liệu tenant hiện tại.
+**Exercise 3 — Test a tenant leak bug:** Create two documents with status PAID belonging to two different tenants, plus a NEW/HIGH document belonging to the second tenant. Prove that the fixed query returns only the current tenant's data.
 
-**Bài 4 — Tập bộ lọc rỗng:** Một API có tham số `statuses=[]`. Hãy quy định rõ liệu kết quả là tất cả đơn trong tenant hay không đơn nào, rồi hiện thực và viết kiểm thử theo quyết định đó.
+**Exercise 4 — Empty filter set:** An API accepts `statuses=[]`. Explicitly specify whether the result should be all orders in the tenant or no orders at all, then implement and test according to that decision.
 
-## 10. Ghi nhớ và tài liệu tham khảo
+## 10. Key Takeaways and References
 
-Đọc một truy vấn phức tạp như **một cây logic**: `AND` là các ràng buộc phải đồng thời đúng, `OR` là các nhánh lựa chọn, ngoặc xác định phạm vi. Khi dùng Spring Data Couchbase, `QueryCriteria` giúp tổ hợp các điều kiện trong mã Java; khi cấu trúc lồng nhiều tầng khó kiểm chứng, SQL++ tham số hóa với dấu ngoặc tường minh giúp thể hiện đúng nghiệp vụ. Tính chính xác về quyền truy cập luôn phải được kiểm thử cùng với hiệu năng.
+Read a complex query as **a logic tree**: `AND` represents constraints that must all hold, `OR` represents alternative branches, and parentheses define scope. In Spring Data Couchbase, `QueryCriteria` helps assemble conditions in Java code; when multi-level nesting is hard to verify, parameterized SQL++ with explicit parentheses captures the business intent reliably. Access-control correctness must always be tested alongside performance.
 
-Tài liệu chính thức:
+Official documentation:
 
 - [Spring Data Couchbase — `QueryCriteria` API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/query/QueryCriteria.html).
 - [Spring Data Couchbase — `Query` API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/query/Query.html).

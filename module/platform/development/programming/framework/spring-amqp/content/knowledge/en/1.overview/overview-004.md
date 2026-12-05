@@ -1,54 +1,54 @@
-# Quan hệ giữa AMQP, RabbitMQ và Spring AMQP
+# Relationship Between AMQP, RabbitMQ, and Spring AMQP
 
-## 1. Vì sao cần phân biệt ba khái niệm?
+## 1. Why Distinguish These Three Concepts?
 
-Giả sử một hệ thống thương mại điện tử có hai dịch vụ:
+Suppose an e-commerce system has two services:
 
-- **Order Service** tiếp nhận đơn hàng và lưu đơn vào cơ sở dữ liệu.
-- **Notification Service** gửi email hoặc thông báo sau khi đơn hàng được tạo.
+- **Order Service** accepts orders and saves them to the database.
+- **Notification Service** sends an email or notification after an order is created.
 
-Nếu Order Service gọi trực tiếp Notification Service qua HTTP, thời gian phản hồi và khả năng hoạt động của luồng tạo đơn có thể bị ảnh hưởng khi dịch vụ gửi thông báo chậm hoặc tạm thời ngừng hoạt động. Với xử lý bất đồng bộ, Order Service **phát một message** mô tả sự kiện; một dịch vụ khác **nhận và xử lý message** khi có thể.
+If Order Service calls Notification Service directly via HTTP, response time and availability of the order creation flow can suffer when the notification service is slow or temporarily down. With asynchronous processing, Order Service **emits a message** describing the event; another service **receives and processes the message** when ready.
 
-Trong giải pháp sử dụng Spring Boot và RabbitMQ, ba tên gọi thường xuất hiện cùng nhau:
+In a solution using Spring Boot and RabbitMQ, three names frequently appear together:
 
-- **AMQP** quy định cách các bên trao đổi message theo một giao thức.
-- **RabbitMQ** là phần mềm message broker nhận, định tuyến, lưu hàng đợi và chuyển message.
-- **Spring AMQP** là bộ thư viện giúp ứng dụng Java/Spring giao tiếp với RabbitMQ thuận tiện hơn.
+- **AMQP** defines how parties exchange messages according to a protocol.
+- **RabbitMQ** is the message broker software that receives, routes, queues, and forwards messages.
+- **Spring AMQP** is the library suite that helps Java/Spring applications communicate with RabbitMQ more conveniently.
 
-Chúng bổ sung cho nhau nhưng không đồng nghĩa. Hiểu đúng ranh giới này giúp chọn API, thiết kế exchange/queue/binding và xử lý lỗi ở đúng tầng.
+They complement each other, yet are not synonymous. Understanding these boundaries helps you choose APIs, design exchanges/queues/bindings, and handle errors at the right layer.
 
-## 2. AMQP: giao thức trao đổi message
+## 2. AMQP: The Messaging Protocol
 
-**AMQP** là viết tắt của *Advanced Message Queuing Protocol*. Đây là giao thức truyền thông cho các hệ thống nhắn tin, mô tả những thao tác và quy tắc để client và message broker phối hợp với nhau.
+**AMQP** stands for *Advanced Message Queuing Protocol*. It is a messaging communication protocol describing the operations and rules by which clients and message brokers coordinate.
 
-Khi học RabbitMQ với Spring AMQP, giao thức cần chú ý chủ yếu là **AMQP 0-9-1**. Mô hình này có những thành phần sau:
+When learning RabbitMQ with Spring AMQP, the primary protocol to focus on is **AMQP 0-9-1**. This model has the following components:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| **Producer** | Ứng dụng gửi (publish) message. |
-| **Exchange** | Điểm broker tiếp nhận message và quyết định các queue đích. |
-| **Queue** | Hàng đợi chứa message sẵn sàng để consumer nhận. |
-| **Binding** | Quy tắc nối exchange với queue; có thể sử dụng binding key. |
-| **Routing key** | Chuỗi do producer gửi kèm để exchange dùng khi định tuyến, tùy loại exchange. |
-| **Consumer** | Ứng dụng đăng ký nhận message từ queue. |
-| **Acknowledgement (ack)** | Tín hiệu consumer xác nhận đã xử lý delivery để broker có thể loại delivery đó khỏi trạng thái chờ xác nhận. |
+| **Producer** | Application that sends (publishes) messages. |
+| **Exchange** | Broker entry point that receives messages and determines target queues. |
+| **Queue** | Queue holding messages ready to be delivered to consumers. |
+| **Binding** | Rule connecting an exchange to a queue; may use a binding key. |
+| **Routing key** | String sent by the producer for the exchange to use when routing, depending on exchange type. |
+| **Consumer** | Application registered to receive messages from a queue. |
+| **Acknowledgement (ack)** | Signal from the consumer confirming a delivery has been processed so the broker can remove it from awaiting confirmation. |
 
-Một số loại exchange thông dụng:
+Common exchange types:
 
-- **Direct**: so khớp routing key với binding key theo giá trị chính xác.
-- **Topic**: so khớp routing key dạng từ phân tách bởi dấu chấm, dùng mẫu như `orders.*` hoặc `orders.#`.
-- **Fanout**: phân phối bản sao message tới mọi queue được binding với exchange; bỏ qua routing key khi định tuyến.
-- **Headers**: định tuyến dựa trên các header thay vì routing key.
+- **Direct**: matches the routing key against the binding key by exact value.
+- **Topic**: matches dot-delimited word routing keys using patterns such as `orders.*` or `orders.#`.
+- **Fanout**: distributes a copy of the message to every queue bound to the exchange; ignores the routing key during routing.
+- **Headers**: routes based on message headers instead of the routing key.
 
-**Lưu ý về phiên bản:** AMQP 0-9-1 và **AMQP 1.0** là hai giao thức có mô hình và định dạng truyền khác nhau, không thể coi 1.0 chỉ là bản nâng cấp tương thích trực tiếp của 0-9-1. RabbitMQ có thể cung cấp nhiều giao thức tùy phiên bản và cấu hình; các ví dụ `RabbitTemplate` và `@RabbitListener` dưới đây sử dụng mô hình RabbitMQ/AMQP 0-9-1 thông dụng của Spring AMQP.
+**Note on versions:** AMQP 0-9-1 and **AMQP 1.0** are two protocols with different models and wire formats; 1.0 cannot be treated as merely a drop-in compatible upgrade of 0-9-1. RabbitMQ can expose multiple protocols depending on version and configuration; the `RabbitTemplate` and `@RabbitListener` examples below use Spring AMQP's standard RabbitMQ/AMQP 0-9-1 model.
 
-AMQP mô tả **cách giao tiếp**. Bản thân AMQP không phải là một tiến trình server và không tự tạo hàng đợi trên máy của bạn.
+AMQP describes **how to communicate**. AMQP itself is not a server process and does not create queues on your machine.
 
-## 3. RabbitMQ: broker thực thi việc trao đổi message
+## 3. RabbitMQ: The Broker Executing Message Exchange
 
-**RabbitMQ** là phần mềm message broker. Ứng dụng producer thiết lập kết nối đến RabbitMQ để publish; RabbitMQ nhận message tại exchange, áp dụng binding để tìm queue phù hợp, rồi phân phối các message trong queue tới consumer.
+**RabbitMQ** is message broker software. A producer application establishes a connection to RabbitMQ to publish; RabbitMQ receives the message at an exchange, applies bindings to find matching queues, and then distributes messages from queues to consumers.
 
-Ví dụ với direct exchange:
+Example with a direct exchange:
 
 ```text
 Exchange:   orders.events
@@ -60,70 +60,70 @@ Producer publish:
   routingKey = orders.created
   body       = order-123
 
-RabbitMQ đưa message vào orders.created.q
-Consumer nhận message từ orders.created.q
+RabbitMQ places the message into orders.created.q
+Consumer receives the message from orders.created.q
 ```
 
-Luồng dữ liệu có thể hình dung như sau:
+The data flow can be visualized as follows:
 
 ```mermaid
 flowchart LR
     P["Order Service<br/>RabbitTemplate"] -->|"publish: exchange + routing key + payload"| E["RabbitMQ<br/>Direct Exchange"]
-    E -->|"binding khớp routing key"| Q["RabbitMQ<br/>Queue"]
+    E -->|"binding matches routing key"| Q["RabbitMQ<br/>Queue"]
     Q -->|"deliver message"| C["Notification Service<br/>@RabbitListener"]
-    C -.->|"ack khi xử lý thành công"| Q
+    C -.->|"ack after successful processing"| Q
 ```
 
-**Exchange và queue đều nằm phía broker**, trong khi producer và consumer thường là các ứng dụng riêng. Producer không cần biết địa chỉ tiến trình consumer; producer chỉ cần biết cách gửi message đến broker.
+**Both exchanges and queues reside on the broker**, whereas producers and consumers are usually separate applications. A producer does not need to know the address of any consumer process; it only needs to know how to send messages to the broker.
 
-Nếu message không khớp bất kỳ binding nào, RabbitMQ có thể loại bỏ message đó hoặc trả lại cho publisher tùy cờ `mandatory` và cơ chế xử lý tương ứng. Việc publish không có lỗi ở phía client **không tự chứng minh** message đã đến một queue, càng không chứng minh nghiệp vụ đã xử lý thành công.
+If a message matches no bindings, RabbitMQ may discard it or return it to the publisher depending on the `mandatory` flag and corresponding return handling. A client-side publish returning without error **does not by itself prove** the message reached a queue, let alone that business logic succeeded.
 
-Một queue có thể có nhiều consumer cạnh tranh nhận công việc. Nếu cần *mỗi dịch vụ đều nhận một bản sao sự kiện*, các dịch vụ thường dùng **các queue riêng** cùng binding với exchange, thay vì cùng nghe trên một queue.
+One queue can have multiple consumers competing for work. If *every service must receive a copy of an event*, services typically use **separate queues** bound to the exchange rather than listening on a single shared queue.
 
-### RabbitMQ còn làm gì ngoài chuyển tiếp?
+### What Else Does RabbitMQ Do Beyond Forwarding?
 
-Trong giới hạn cấu hình và khả năng của broker, RabbitMQ hỗ trợ:
+Within broker configuration and capabilities, RabbitMQ supports:
 
-- Quản lý connection, channel, virtual host, quyền truy cập và topology (exchange/queue/binding).
-- Queue bền vững, lưu trữ message, phân phối message và xác nhận consumer.
-- Publisher confirms, xử lý message không định tuyến được, retry/requeue và dead-letter.
-- Theo dõi queue depth, tốc độ publish/deliver/ack, consumer và tình trạng kết nối.
+- Managing connections, channels, virtual hosts, permissions, and topology (exchanges/queues/bindings).
+- Durable queues, message storage, message delivery, and consumer acknowledgements.
+- Publisher confirms, unroutable message handling, retries/requeueing, and dead-lettering.
+- Monitoring queue depth, publish/deliver/ack rates, consumers, and connection state.
 
-Các khả năng đó cần **được cấu hình và phối hợp với logic ứng dụng**. Chỉ cài RabbitMQ không tự động bảo đảm không mất message, không trùng message hoặc xử lý đúng một lần.
+These capabilities must **be configured and coordinated with application logic**. Installing RabbitMQ alone does not automatically guarantee zero message loss, zero duplicates, or exactly-once processing.
 
-## 4. Spring AMQP: cầu nối giữa mã Java/Spring và RabbitMQ
+## 4. Spring AMQP: The Bridge Between Java/Spring Code and RabbitMQ
 
-**Spring AMQP** là hệ sinh thái thư viện của Spring để lập trình với AMQP. Khi tích hợp RabbitMQ, thành phần thường dùng là **Spring Rabbit**, xây dựng trên RabbitMQ Java client. Với ứng dụng Spring Boot, dependency `spring-boot-starter-amqp` cung cấp các thành phần cần thiết và hỗ trợ tự cấu hình.
+**Spring AMQP** is Spring's library ecosystem for programming with AMQP. When integrating with RabbitMQ, the commonly used module is **Spring Rabbit**, built on top of the RabbitMQ Java client. For Spring Boot applications, the `spring-boot-starter-amqp` dependency provides the necessary components and auto-configuration support.
 
-Những API quan trọng:
+Key APIs:
 
-| Nhu cầu trong ứng dụng | Spring AMQP/Spring Rabbit | Khái niệm RabbitMQ/AMQP liên quan |
+| Application Need | Spring AMQP / Spring Rabbit | Related RabbitMQ / AMQP Concept |
 | --- | --- | --- |
-| Gửi message | `RabbitTemplate.convertAndSend(...)`, `send(...)` | Publish đến exchange bằng routing key |
-| Nhận và xử lý message | `@RabbitListener`, listener container | Consumer nhận từ queue |
-| Khai báo topology | `Queue`, `DirectExchange`, `TopicExchange`, `Binding`, `BindingBuilder` | Queue, exchange, binding tại broker |
-| Quản lý kết nối | `CachingConnectionFactory` và các abstraction liên quan | TCP connection, AMQP channel |
-| Chuyển đổi payload | `MessageConverter` | Message body, content type, header |
-| Điều khiển tiêu thụ | Cấu hình listener container, acknowledge mode, prefetch | Delivery, consumer ack/nack |
-| Xử lý sự cố | Retry interceptor, error handler, dead-letter topology | Redelivery, reject/nack, dead-letter |
-| Quan sát phía ứng dụng | Logging, metrics/observation khi cấu hình | Publish, delivery, listener processing |
+| Send messages | `RabbitTemplate.convertAndSend(...)`, `send(...)` | Publish to an exchange with a routing key |
+| Receive and process messages | `@RabbitListener`, listener container | Consumer receiving from a queue |
+| Declare topology | `Queue`, `DirectExchange`, `TopicExchange`, `Binding`, `BindingBuilder` | Queue, exchange, binding on the broker |
+| Manage connections | `CachingConnectionFactory` and related abstractions | TCP connection, AMQP channel |
+| Convert payloads | `MessageConverter` | Message body, content type, headers |
+| Control consumption | Listener container config, acknowledge mode, prefetch | Delivery, consumer ack/nack |
+| Handle failures | Retry interceptor, error handler, dead-letter topology | Redelivery, reject/nack, dead-letter |
+| Application-side observability | Logging, metrics/observation when configured | Publish, delivery, listener processing |
 
-Spring AMQP không thay thế RabbitMQ: **`RabbitTemplate` không phải message broker**, và `@RabbitListener` không chứa message khi RabbitMQ ngừng hoạt động. Thư viện này giảm việc lập trình trực tiếp với connection/channel, chuyển đổi message, lắng nghe hàng đợi và xử lý vòng đời listener.
+Spring AMQP does not replace RabbitMQ: **`RabbitTemplate` is not a message broker**, and `@RabbitListener` does not store messages when RabbitMQ is down. The library reduces boilerplate around low-level connections/channels, message conversion, queue listening, and listener lifecycle management.
 
-Một vài điểm phân biệt quan trọng:
+Several important distinctions:
 
-1. `RabbitTemplate` là API phía **producer**; gọi `convertAndSend` để chuyển payload thành message và publish.
-2. `@RabbitListener` đăng ký một **consumer từ queue**, không trực tiếp “nghe exchange”. Exchange định tuyến vào queue trước.
-3. `Queue`, `Exchange` và `Binding` khai báo trong Java là **đối tượng mô tả topology**. Chúng cần được một cơ chế như `RabbitAdmin` thực sự khai báo trên RabbitMQ (Spring Boot thường hỗ trợ tự cấu hình), hoặc được tạo sẵn bằng cách khác.
-4. Spring Boot đơn giản hóa cấu hình và quản lý bean; các quy tắc định tuyến và xác nhận message vẫn do giao thức và broker quyết định.
+1. `RabbitTemplate` is a **producer-side** API; calling `convertAndSend` converts a payload into a message and publishes it.
+2. `@RabbitListener` registers a **consumer on a queue**, not directly "listening to an exchange". The exchange routes into the queue first.
+3. `Queue`, `Exchange`, and `Binding` beans declared in Java are **topology descriptor objects**. They must actually be declared on RabbitMQ via a mechanism like `RabbitAdmin` (typically auto-configured by Spring Boot) or pre-provisioned externally.
+4. Spring Boot simplifies configuration and bean management; routing rules and message acknowledgements are still governed by the protocol and the broker.
 
-## 5. Ví dụ hoàn chỉnh: gửi và nhận sự kiện tạo đơn hàng
+## 5. Complete Example: Sending and Receiving an Order-Created Event
 
-Ví dụ dưới đây sử dụng **Spring Boot + Spring AMQP + RabbitMQ** với payload đơn giản là mã đơn hàng kiểu `String`. Nó minh họa sự phân chia trách nhiệm giữa ứng dụng và broker, chưa nhằm cung cấp giải pháp nghiệp vụ production hoàn chỉnh.
+The example below uses **Spring Boot + Spring AMQP + RabbitMQ** with a simple `String` order ID payload. It demonstrates the separation of responsibilities between the application and the broker rather than aiming to provide a complete production business solution.
 
-### Bước 1 — Thêm dependency và kết nối RabbitMQ
+### Step 1 — Add Dependency and Connect to RabbitMQ
 
-Trong dự án Spring Boot sử dụng Maven:
+In a Spring Boot project using Maven:
 
 ```xml
 <dependency>
@@ -132,7 +132,7 @@ Trong dự án Spring Boot sử dụng Maven:
 </dependency>
 ```
 
-Một cấu hình `application.yml` dùng cho RabbitMQ chạy tại máy phát triển:
+An `application.yml` configuration for RabbitMQ running locally in development:
 
 ```yaml
 spring:
@@ -143,9 +143,9 @@ spring:
     password: guest
 ```
 
-Tài khoản `guest/guest` trong ví dụ chỉ phù hợp môi trường RabbitMQ local được cấu hình cho phép; môi trường thực tế phải sử dụng tài khoản, quyền truy cập và thông tin bí mật riêng. RabbitMQ cần đang chạy và có thể nhận kết nối từ ứng dụng.
+The `guest/guest` account in this example is only suitable for a local RabbitMQ environment configured to allow it; real environments must use dedicated accounts, access controls, and secrets. RabbitMQ must be running and accepting connections from the application.
 
-### Bước 2 — Khai báo exchange, queue và binding
+### Step 2 — Declare the Exchange, Queue, and Binding
 
 ```java
 package com.example.messaging;
@@ -184,11 +184,11 @@ public class OrderMessagingConfig {
 }
 ```
 
-`DirectExchange` được gắn tên `orders.events`; queue tên `orders.created.q` được khai báo durable. Binding bảo RabbitMQ: khi message đến exchange này với routing key `orders.created`, hãy định tuyến nó tới queue trên.
+`DirectExchange` is named `orders.events`; the queue named `orders.created.q` is declared durable. The binding tells RabbitMQ: when a message arrives at this exchange with routing key `orders.created`, route it to the queue above.
 
-Với cấu hình Spring Boot thông thường có `RabbitAdmin`, các bean topology có thể được khai báo tự động tới broker lúc ứng dụng kết nối. Trong môi trường quản trị tập trung, topology cũng có thể được provision trước; ứng dụng vẫn cần sử dụng đúng tên và thuộc tính tương thích.
+With a standard Spring Boot setup featuring `RabbitAdmin`, topology beans can be declared automatically to the broker when the application connects. In centrally managed environments, topology may also be pre-provisioned; the application still needs to use matching names and compatible attributes.
 
-### Bước 3 — Producer publish message bằng RabbitTemplate
+### Step 3 — Producer Publishes a Message via RabbitTemplate
 
 ```java
 package com.example.messaging;
@@ -214,9 +214,9 @@ public class OrderEventPublisher {
 }
 ```
 
-Khi nghiệp vụ gọi `publishOrderCreated("order-123")`, `RabbitTemplate` dùng bộ chuyển đổi message đã cấu hình để gửi payload thông qua kết nối AMQP đến RabbitMQ. Ở đây dùng `String` để không cần cấu hình JSON converter. Với object nghiệp vụ, cần xác định rõ định dạng dữ liệu (ví dụ JSON), message converter và tương thích schema giữa producer và consumer.
+When business code calls `publishOrderCreated("order-123")`, `RabbitTemplate` uses the configured message converter to send the payload over the AMQP connection to RabbitMQ. Here `String` is used so no JSON converter configuration is required. For domain objects, explicitly define the data format (e.g., JSON), message converter, and schema compatibility between producer and consumer.
 
-### Bước 4 — Consumer nhận message bằng @RabbitListener
+### Step 4 — Consumer Receives the Message via @RabbitListener
 
 ```java
 package com.example.messaging;
@@ -230,77 +230,77 @@ public class OrderCreatedListener {
     @RabbitListener(queues = OrderMessagingConfig.QUEUE)
     public void handle(String orderId) {
         System.out.println("Received order-created event: " + orderId);
-        // Thay bằng xử lý nghiệp vụ thực tế, có kiểm soát lỗi.
+        // Replace with actual business processing with proper error handling.
     }
 }
 ```
 
-Spring tạo listener container, quản lý consumer và chuyển payload đến phương thức `handle`. Ở chế độ acknowledge `AUTO` thường được cấu hình mặc định cho listener container, framework xác nhận delivery sau khi phương thức xử lý thành công; khi có lỗi, hành vi reject/requeue phụ thuộc cấu hình container và error handler. **AUTO là tự động xác nhận theo kết quả xử lý, không có nghĩa broker vừa giao message là đã xác nhận.**
+Spring creates the listener container, manages the consumer, and passes the payload to the `handle` method. In the `AUTO` acknowledge mode commonly configured as the default for listener containers, the framework acknowledges the delivery after the handler method succeeds; on error, reject/requeue behavior depends on container and error handler configuration. **AUTO means automatic acknowledgement based on processing outcome, not that the broker acknowledges as soon as it delivers the message.**
 
-### Bước 5 — Đi theo một message từ đầu đến cuối
+### Step 5 — Tracing One Message End to End
 
-| Thứ tự | Điều xảy ra | Thành phần chịu trách nhiệm chính |
+| Step | What Happens | Primary Responsible Component |
 | --- | --- | --- |
-| 1 | Nghiệp vụ gọi `publishOrderCreated("order-123")`. | Mã ứng dụng producer |
-| 2 | `RabbitTemplate` chuyển payload và publish tới exchange `orders.events` với routing key `orders.created`. | Spring AMQP / AMQP client |
-| 3 | Exchange tìm binding khớp, đẩy message vào `orders.created.q`. | RabbitMQ |
-| 4 | Broker giao message từ queue cho consumer đang hoạt động. | RabbitMQ / giao thức AMQP |
-| 5 | Listener container gọi `handle("order-123")`. | Spring AMQP / mã consumer |
-| 6 | Nếu xử lý thành công trong chế độ `AUTO`, container gửi ack. | Spring AMQP / AMQP client |
+| 1 | Business code calls `publishOrderCreated("order-123")`. | Producer application code |
+| 2 | `RabbitTemplate` converts the payload and publishes to exchange `orders.events` with routing key `orders.created`. | Spring AMQP / AMQP client |
+| 3 | Exchange finds a matching binding and pushes the message into `orders.created.q`. | RabbitMQ |
+| 4 | Broker delivers the message from the queue to an active consumer. | RabbitMQ / AMQP protocol |
+| 5 | Listener container invokes `handle("order-123")`. | Spring AMQP / consumer code |
+| 6 | Upon successful execution in `AUTO` mode, the container sends an ack. | Spring AMQP / AMQP client |
 
-Nếu muốn quan sát, mở RabbitMQ Management UI khi plugin quản trị đã được bật (thường truy cập cổng `15672` ở môi trường local). Xem exchange, binding, queue, số message *ready*, *unacknowledged* và số consumer. Những giá trị này giúp phân biệt message đã vào queue, đang giao cho consumer hay đã được ack.
+To inspect this, open the RabbitMQ Management UI when the management plugin is enabled (typically accessible on port `15672` locally). View exchanges, bindings, queues, *ready* messages, *unacknowledged* messages, and consumer counts. These figures help distinguish whether a message has entered the queue, is currently in flight to a consumer, or has already been acked.
 
-## 6. Trách nhiệm về độ tin cậy nằm ở tầng nào?
+## 6. Which Layer Owns Reliability?
 
-Một hệ thống xử lý bất đồng bộ đáng tin cậy cần phối hợp cả ba tầng. Không nên suy từ việc dùng `RabbitTemplate` hoặc queue durable rằng toàn bộ nghiệp vụ đã an toàn.
+A reliable asynchronous processing system requires coordination across all three layers. Do not infer from using `RabbitTemplate` or a durable queue that the entire workflow is safe.
 
-| Vấn đề | Vai trò của giao thức / RabbitMQ | Vai trò của Spring AMQP và ứng dụng |
+| Concern | Role of Protocol / RabbitMQ | Role of Spring AMQP and Application |
 | --- | --- | --- |
-| **Định tuyến** | Exchange áp dụng binding; message có thể không được định tuyến nếu không có queue khớp. | Chọn exchange/routing key đúng; khai báo topology; theo dõi publisher returns khi cần. |
-| **Message tồn tại qua lỗi broker** | Durable queue và cơ chế lưu message hỗ trợ phục hồi theo loại queue/cấu hình. | Chọn delivery mode, mức bền vững, cấu hình publisher confirms; kiểm tra yêu cầu dữ liệu. |
-| **Xác nhận phía publisher** | Publisher confirms cho biết broker đã xác nhận việc nhận/xử lý publish theo cơ chế confirm. | Bật confirm, kiểm tra callback/kết quả, xử lý thất bại và thiết kế phát lại phù hợp. |
-| **Xác nhận phía consumer** | Broker giữ trạng thái delivery chưa ack và có thể giao lại nếu consumer mất kết nối. | Chọn AUTO/MANUAL, ack đúng thời điểm, xử lý ngoại lệ và kiểm soát requeue. |
-| **Xử lý thất bại** | Reject/nack, dead-letter exchange, TTL và các chính sách queue hỗ trợ xử lý lại hoặc tách message. | Đặt retry có giới hạn, phân biệt lỗi tạm thời/vĩnh viễn, thiết kế dead-letter queue để điều tra. |
-| **Đúng dữ liệu nghiệp vụ** | Broker không thể thay thế transaction của cơ sở dữ liệu ứng dụng. | Thiết kế consumer idempotent; cân nhắc transactional outbox để đồng bộ việc lưu DB và phát event. |
-| **Quan sát vận hành** | Broker cung cấp số liệu queue, connection, channel, publish/deliver/ack. | Theo dõi log, metrics, lỗi listener, độ trễ xử lý và cảnh báo backlog. |
+| **Routing** | Exchange applies bindings; messages can go unrouted if no queue matches. | Choose the right exchange/routing key; declare topology; monitor publisher returns when needed. |
+| **Message survival across broker failures** | Durable queues and message persistence mechanisms support recovery depending on queue type/config. | Choose delivery mode, durability level, configure publisher confirms; verify data requirements. |
+| **Publisher-side confirmation** | Publisher confirms indicate the broker has acknowledged receiving/handling the publish per the confirm mechanism. | Enable confirms, inspect callbacks/results, handle failures, and design appropriate replay. |
+| **Consumer-side confirmation** | Broker tracks unacked delivery state and can redeliver if the consumer disconnects. | Choose AUTO/MANUAL, ack at the right time, handle exceptions, and control requeuing. |
+| **Failure handling** | Reject/nack, dead-letter exchanges, TTL, and queue policies support reprocessing or isolating messages. | Configure bounded retries, distinguish transient vs. permanent errors, design dead-letter queues for investigation. |
+| **Business data correctness** | Broker cannot replace the application database's transaction. | Design idempotent consumers; consider transactional outbox to synchronize DB writes and event emission. |
+| **Operational observability** | Broker exposes metrics for queues, connections, channels, and publish/deliver/ack rates. | Track logs, metrics, listener errors, processing latency, and backlog alerts. |
 
-Ba cặp khái niệm rất dễ bị nhầm:
+Three pairs of concepts are frequently confused:
 
-**Publisher confirm khác consumer acknowledgement.** Confirm trả lời câu hỏi “broker đã xác nhận publish chưa?”; consumer ack trả lời “delivery này đã được consumer xác nhận xử lý chưa?”. Có confirm **không** đồng nghĩa event đã được xử lý nghiệp vụ.
+**Publisher confirm vs. consumer acknowledgement.** Confirm answers "did the broker confirm the publish?"; consumer ack answers "did the consumer confirm processing this delivery?". Having a confirm does **not** mean the event has been processed by business logic.
 
-**Publisher return khác publisher confirm.** Return liên quan message không được route tới queue khi publish với `mandatory`; confirm liên quan broker xác nhận publish. Tùy tình huống, publisher có thể nhận confirm thành công nhưng message không có queue đích. Trong Spring Boot, các tùy chọn như `spring.rabbitmq.publisher-confirm-type=correlated`, `spring.rabbitmq.publisher-returns=true` và `spring.rabbitmq.template.mandatory=true` liên quan đến việc quan sát các trường hợp này; ứng dụng còn phải xử lý callback/kết quả tương ứng.
+**Publisher return vs. publisher confirm.** Return concerns unroutable messages when published with `mandatory`; confirm concerns broker acknowledgement of the publish. Depending on the situation, a publisher may receive a successful confirm even though the message had no target queue. In Spring Boot, options such as `spring.rabbitmq.publisher-confirm-type=correlated`, `spring.rabbitmq.publisher-returns=true`, and `spring.rabbitmq.template.mandatory=true` relate to observing these cases; the application still has to handle the corresponding callbacks or results.
 
-**Retry khác dead-letter.** Retry nhằm thử lại khi lỗi có khả năng phục hồi; dead-letter đưa message sang luồng xử lý riêng khi bị reject/nack không requeue, hết TTL, vượt giới hạn hoặc một số điều kiện queue khác. Requeue liên tục không giới hạn có thể tạo vòng lặp lỗi và làm nghẽn hệ thống.
+**Retry vs. dead-letter.** Retry re-attempts recoverable errors; dead-lettering routes a message to a separate handling flow when rejected/nacked without requeue, upon TTL expiration, upon exceeding limits, or under other queue conditions. Unbounded continuous requeuing can create error loops and congest the system.
 
-Giao nhận message trong thực tế thường cần chuẩn bị cho khả năng **at-least-once** (có thể nhận lại). Chẳng hạn consumer đã lưu kết quả vào DB nhưng mất kết nối trước khi ack: broker có thể giao lại message. Vì vậy, consumer nên có khóa nghiệp vụ hoặc cơ chế deduplication/idempotency để tránh ghi trùng hay gửi thông báo trùng. Sự kết hợp transaction DB và publish message cũng không tự động trở thành một giao dịch phân tán chỉ nhờ cấu hình transaction của Spring AMQP.
+Real-world message delivery typically needs to prepare for **at-least-once** semantics (possible redelivery). For instance, a consumer saves a result to the DB but disconnects before acking: the broker may redeliver the message. Therefore, consumers should have a business key or deduplication/idempotency mechanism to avoid duplicate writes or duplicate notifications. Combining a DB transaction and message publishing also does not automatically become a distributed transaction simply by configuring Spring AMQP transactions.
 
-## 7. Các ngộ nhận cần tránh
+## 7. Misconceptions to Avoid
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “AMQP là RabbitMQ.” | AMQP là giao thức; RabbitMQ là một broker triển khai giao tiếp qua AMQP và có thể hỗ trợ giao thức khác. |
-| “Spring AMQP là một server queue.” | Spring AMQP là thư viện phía ứng dụng; message được broker quản lý. |
-| “Gửi message đến tên queue qua mọi exchange đều được.” | Thông thường publish tới **exchange** cùng routing key; exchange quyết định queue đích theo binding. Default exchange là trường hợp đặc biệt định tuyến qua tên queue. |
-| “`@RabbitListener` nghe trực tiếp exchange.” | Listener consume từ **queue**; exchange chỉ định tuyến vào queue. |
-| “Nhiều listener trên cùng queue sẽ nhận mọi message.” | Các consumer trên cùng queue thường chia nhau message. Muốn mỗi bên nhận bản sao, dùng queue riêng phù hợp topology. |
-| “`convertAndSend` trả về nghĩa là nghiệp vụ bên nhận thành công.” | Lệnh gửi chỉ là một giai đoạn; phải phân biệt kết quả publish, routing, delivery và xử lý nghiệp vụ. |
-| “Queue durable nghĩa là mọi message chắc chắn không mất.” | Độ bền còn phụ thuộc thuộc tính message, loại queue, trạng thái broker, xác nhận publish và chính sách vận hành. |
+| "AMQP is RabbitMQ." | AMQP is a protocol; RabbitMQ is a broker implementing AMQP and potentially other protocols. |
+| "Spring AMQP is a queue server." | Spring AMQP is an application-side library; messages are managed by the broker. |
+| "You can send a message directly to a queue name through any exchange." | Normally you publish to an **exchange** with a routing key; the exchange determines the target queue via bindings. The default exchange is a special case that routes by queue name. |
+| "`@RabbitListener` listens directly to an exchange." | Listeners consume from a **queue**; exchanges only route into queues. |
+| "Multiple listeners on the same queue all receive every message." | Consumers on the same queue generally compete for messages. To give each party a copy, use separate queues per topology design. |
+| "`convertAndSend` returning means downstream business processing succeeded." | Sending is only one stage; distinguish publish results, routing, delivery, and business processing. |
+| "A durable queue means no message is ever lost." | Durability also depends on message properties, queue type, broker state, publisher confirms, and operational policies. |
 
-## 8. Từ bản đồ khái niệm đến thiết kế thực tế
+## 8. From Concept Map to Practical Design
 
-Khi thiết kế một luồng bất đồng bộ mới với Spring AMQP, có thể đi theo thứ tự:
+When designing a new asynchronous flow with Spring AMQP, follow this sequence:
 
-1. **Xác định sự kiện và nơi phát sinh:** ví dụ `orders.created` chỉ được phát sau khi nghiệp vụ tạo đơn đạt trạng thái được xác nhận.
-2. **Chọn topology RabbitMQ:** đặt tên exchange, quyết định direct/topic/fanout, tạo queue riêng cho từng nhóm xử lý cần độc lập và binding thích hợp.
-3. **Cài đặt phía Spring:** dùng `RabbitTemplate` để gửi, `@RabbitListener` để nhận, thống nhất message schema và converter.
-4. **Quyết định quy tắc giao nhận:** publisher confirm, xử lý unroutable, ack, retry, dead-letter, giới hạn concurrency/prefetch phù hợp.
-5. **Kiểm tra lỗi và quan sát:** thử consumer tắt, message không có binding, lỗi xử lý và giao lại; theo dõi queue depth, unacked messages, throughput và log ứng dụng.
+1. **Define the event and where it originates:** for example, `orders.created` is emitted only after order creation reaches a confirmed state.
+2. **Choose the RabbitMQ topology:** name the exchange, choose direct/topic/fanout, create separate queues for each group needing independent processing, and define bindings.
+3. **Implement the Spring layer:** use `RabbitTemplate` to send, `@RabbitListener` to receive, and align on message schema and converter.
+4. **Decide delivery rules:** publisher confirms, unroutable handling, acks, retries, dead-lettering, and appropriate concurrency/prefetch limits.
+5. **Test failures and observe:** test consumer shutdown, unrouted messages, processing errors, and redelivery; monitor queue depth, unacked messages, throughput, and application logs.
 
-Ví dụ **đổi Notification Service thành hai dịch vụ Email Service và Analytics Service**: nếu cả hai phải nhận mỗi sự kiện tạo đơn, tạo **hai queue độc lập** binding tới exchange `orders.events` với cùng routing key `orders.created`. RabbitMQ sẽ phân phối một bản sao đến mỗi queue; mỗi ứng dụng dùng `@RabbitListener` trên queue riêng của mình. Đây là cách ghép AMQP (quy tắc routing), RabbitMQ (broker thực hiện routing) và Spring AMQP (API producer/consumer) thành một kiến trúc có thể mở rộng.
+For example, **splitting Notification Service into Email Service and Analytics Service**: if both must receive every order-created event, create **two independent queues** bound to the `orders.events` exchange with the same `orders.created` routing key. RabbitMQ delivers a copy to each queue; each application uses `@RabbitListener` on its own queue. This is how AMQP (routing rules), RabbitMQ (broker executing routing), and Spring AMQP (producer/consumer APIs) combine into a scalable architecture.
 
-**Điểm cần nhớ:** AMQP định nghĩa cách trao đổi; RabbitMQ thực thi việc định tuyến và hàng đợi; Spring AMQP cung cấp các API như `RabbitTemplate` và `@RabbitListener` để mã Spring tham gia vào luồng trao đổi đó. Độ tin cậy cuối cùng phụ thuộc thiết kế message, topology, cấu hình giao nhận và xử lý lỗi của ứng dụng.
+**Key takeaway:** AMQP defines how messages are exchanged; RabbitMQ executes routing and queuing; Spring AMQP provides APIs like `RabbitTemplate` and `@RabbitListener` so Spring code participates in that exchange flow. Final reliability depends on message design, topology, delivery configuration, and application error handling.
 
-### Tài liệu chính thức để đọc tiếp
+### Official Resources for Further Reading
 
 - [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/)
 - [RabbitMQ — AMQP 0-9-1 Model Explained](https://www.rabbitmq.com/tutorials/amqp-concepts)

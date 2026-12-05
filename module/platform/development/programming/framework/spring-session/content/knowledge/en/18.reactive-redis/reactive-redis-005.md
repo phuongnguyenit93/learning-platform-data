@@ -1,53 +1,53 @@
-# ReactiveRedisIndexedSessionRepository và khả năng hỗ trợ theo phiên bản
+# ReactiveRedisIndexedSessionRepository and Version Support
 
-Spring Session hỗ trợ lưu `WebSession` của Spring WebFlux trong Redis theo mô hình reactive. Ở cấu hình cơ bản, ứng dụng khôi phục phiên bằng session ID do client gửi trong cookie hoặc header. Khi cần tìm các phiên theo principal, ví dụ liệt kê phiên đăng nhập của một người dùng, thu hồi mọi phiên hoặc giới hạn phiên đồng thời trên nhiều instance, ứng dụng cần repository có chỉ mục.
+Spring Session supports storing Spring WebFlux's `WebSession` in Redis under a reactive model. In the basic configuration, the application restores sessions using the session ID sent by the client in a cookie or header. When an application needs to look up sessions by principal—such as listing a user's active login sessions, revoking all sessions, or limiting concurrent sessions across multiple instances—it needs an indexed repository.
 
-`ReactiveRedisIndexedSessionRepository` là implementation Redis reactive có khả năng tra cứu theo index. Điểm quan trọng về phiên bản là implementation này cùng interface `ReactiveFindByIndexNameSessionRepository` và annotation `@EnableRedisIndexedWebSession` được bổ sung từ Spring Session **3.3.0**. Ứng dụng dùng Spring Session 3.2.x hoặc cũ hơn vẫn có thể dùng reactive Redis session cơ bản, nhưng không có các API indexed reactive này. Vì vậy, cần kiểm tra phiên bản thư viện và dòng Spring Boot trước khi viết code dựa trên repository indexed.
+`ReactiveRedisIndexedSessionRepository` is the reactive Redis implementation capable of index-based lookups. A critical version detail is that this implementation, along with the `ReactiveFindByIndexNameSessionRepository` interface and the `@EnableRedisIndexedWebSession` annotation, was introduced in Spring Session **3.3.0**. Applications running Spring Session 3.2.x or earlier can still use the basic reactive Redis session support, but they do not have these reactive indexed APIs. Therefore, verify library versions and your Spring Boot line before writing code that depends on the indexed repository.
 
-## 1. Repository reactive cơ bản và repository indexed khác nhau thế nào?
+## 1. How Do the Basic Reactive Repository and the Indexed Repository Differ?
 
-`ReactiveRedisSessionRepository` là repository reactive cơ bản. Nó lưu dữ liệu session trong Redis và tìm phiên bằng session ID. Annotation WebFlux tương ứng là `@EnableRedisWebSession`. API này đã có trước Spring Session 3.3; `@EnableRedisWebSession` được giới thiệu từ 2.0.0 và `ReactiveRedisSessionRepository` từ 2.2.0.
+`ReactiveRedisSessionRepository` is the basic reactive repository. It stores session data in Redis and finds sessions by session ID. Its corresponding WebFlux annotation is `@EnableRedisWebSession`. This API predates Spring Session 3.3; `@EnableRedisWebSession` was introduced in 2.0.0 and `ReactiveRedisSessionRepository` in 2.2.0.
 
-`ReactiveRedisIndexedSessionRepository` bổ sung cấu trúc index cho các phiên. Ngoài `ReactiveSessionRepository`, nó triển khai `ReactiveFindByIndexNameSessionRepository`, cho phép tìm phiên theo cặp index name/index value. Index phổ biến nhất là principal name. Annotation WebFlux tương ứng là `@EnableRedisIndexedWebSession`.
+`ReactiveRedisIndexedSessionRepository` adds an indexing structure for sessions. In addition to `ReactiveSessionRepository`, it implements `ReactiveFindByIndexNameSessionRepository`, enabling lookups by index name/index value pairs. The most common index is the principal name. Its corresponding WebFlux annotation is `@EnableRedisIndexedWebSession`.
 
-| Khả năng | Reactive Redis cơ bản | Reactive Redis indexed |
+| Capability | Basic Reactive Redis | Indexed Reactive Redis |
 |---|---|---|
-| Lưu và khôi phục `WebSession` | Có | Có |
-| Tìm phiên theo session ID | Có | Có |
-| Xóa phiên theo session ID | Có | Có |
-| Tìm phiên theo principal | Không cung cấp reactive principal index | Có, qua `ReactiveFindByIndexNameSessionRepository` |
-| Quản lý danh sách phiên của một người dùng | Cần cơ chế riêng | Có thể truy vấn từ index |
-| Hỗ trợ reactive concurrent session control của Spring Security | Không có index cần thiết | Có thể tích hợp `SpringSessionBackedReactiveSessionRegistry` |
-| Cấu hình WebFlux | `@EnableRedisWebSession` | `@EnableRedisIndexedWebSession` |
+| Save and restore `WebSession` | Yes | Yes |
+| Find session by session ID | Yes | Yes |
+| Delete session by session ID | Yes | Yes |
+| Find sessions by principal | Does not provide a reactive principal index | Yes, via `ReactiveFindByIndexNameSessionRepository` |
+| Manage a user's session list | Requires custom mechanism | Can query from the index |
+| Support Spring Security reactive concurrent session control | Lacks the required index | Can integrate `SpringSessionBackedReactiveSessionRegistry` |
+| WebFlux configuration | `@EnableRedisWebSession` | `@EnableRedisIndexedWebSession` |
 
-Hai repository đều dùng Redis và API WebSession reactive. Khác biệt cốt lõi là indexed repository duy trì thêm dữ liệu ánh xạ từ thuộc tính index đến các session ID. Điều này tạo khả năng truy vấn mới nhưng cũng làm tăng dữ liệu và thao tác cần vận hành.
+Both repositories use Redis and the reactive `WebSession` API. The core difference is that the indexed repository maintains extra mapping data from index attributes to session IDs. That enables new query capabilities, while also adding data and operational overhead.
 
-## 2. Ranh giới phiên bản: tính năng indexed reactive bắt đầu từ 3.3.0
+## 2. Version Boundary: Reactive Indexed Support Starts in 3.3.0
 
-Không được nhầm `RedisIndexedSessionRepository` với `ReactiveRedisIndexedSessionRepository`:
+Do not confuse `RedisIndexedSessionRepository` with `ReactiveRedisIndexedSessionRepository`:
 
-- `RedisIndexedSessionRepository` dùng Spring Data Redis API đồng bộ và phục vụ tích hợp Servlet/`HttpSession`.
-- `ReactiveRedisIndexedSessionRepository` dùng `ReactiveRedisOperations` và phục vụ WebFlux/`WebSession`.
-- `@EnableRedisIndexedHttpSession` cấu hình repository indexed cho Servlet.
-- `@EnableRedisIndexedWebSession` cấu hình repository indexed reactive cho WebFlux.
+- `RedisIndexedSessionRepository` uses synchronous Spring Data Redis APIs and serves Servlet/`HttpSession` integration.
+- `ReactiveRedisIndexedSessionRepository` uses `ReactiveRedisOperations` and serves WebFlux/`WebSession`.
+- `@EnableRedisIndexedHttpSession` configures the indexed repository for Servlet.
+- `@EnableRedisIndexedWebSession` configures the reactive indexed repository for WebFlux.
 
-Mốc hỗ trợ chính:
+Key support milestones:
 
-| Phiên bản Spring Session | Reactive Redis có sẵn | Reactive Redis indexed |
+| Spring Session Version | Basic Reactive Redis Available | Indexed Reactive Redis |
 |---|---|---|
-| Trước 2.2 | Có cấu hình WebFlux Redis từ các phiên bản trước; kiểm tra repository cụ thể theo API version | Chưa có `ReactiveRedisIndexedSessionRepository` |
-| 2.2.x đến 3.2.x | `ReactiveRedisSessionRepository` và `@EnableRedisWebSession` | Chưa có `ReactiveRedisIndexedSessionRepository`, `ReactiveFindByIndexNameSessionRepository` hoặc `@EnableRedisIndexedWebSession` |
-| 3.3.0 trở lên | Có | Có; các API indexed reactive được giới thiệu từ 3.3 |
+| Before 2.2 | WebFlux Redis configuration existed in earlier versions; check specific repository by API version | No `ReactiveRedisIndexedSessionRepository` yet |
+| 2.2.x to 3.2.x | `ReactiveRedisSessionRepository` and `@EnableRedisWebSession` | No `ReactiveRedisIndexedSessionRepository`, `ReactiveFindByIndexNameSessionRepository`, or `@EnableRedisIndexedWebSession` yet |
+| 3.3.0 and later | Yes | Yes; reactive indexed APIs were introduced in 3.3 |
 
-Spring Session 3.3.0 GA công bố rõ `ReactiveRedisIndexedSessionRepository` là tính năng mới. Javadoc đánh dấu class, `ReactiveFindByIndexNameSessionRepository` và `@EnableRedisIndexedWebSession` là `Since: 3.3`. Các dòng tài liệu 3.4, 3.5 và 4.0 tiếp tục có các API này.
+The Spring Session 3.3.0 GA release explicitly announced `ReactiveRedisIndexedSessionRepository` as a new feature. Its Javadoc marks the class, `ReactiveFindByIndexNameSessionRepository`, and `@EnableRedisIndexedWebSession` with `Since: 3.3`. Documentation lines 3.4, 3.5, and 4.0 continue to include these APIs.
 
-Spring Boot 3.3 đưa Spring Session 3.3.0 vào bộ dependency được quản lý. Vì thế, dự án dùng Boot 3.3 trở lên có thể tiếp cận tính năng theo dependency management của dòng Boot tương ứng. Dự án dùng Boot 3.2.x thường được quản lý với Spring Session 3.2.x và không thể biên dịch code tham chiếu các lớp indexed reactive 3.3.
+Spring Boot 3.3 brings Spring Session 3.3.0 into its managed dependency set. Consequently, projects on Boot 3.3 or newer can access this feature via that Boot line's dependency management. Projects on Boot 3.2.x are typically managed with Spring Session 3.2.x and cannot compile code referencing the 3.3 reactive indexed classes.
 
-Không nên chỉ ép riêng `spring-session-data-redis` lên 3.3.x trong dự án Boot cũ rồi bỏ qua tương thích của Spring Framework, Spring Data Redis và các module Spring Session khác. Ưu tiên nâng theo dòng Spring Boot tương thích và để BOM quản lý phiên bản. Nếu chưa thể nâng, tiếp tục dùng repository reactive cơ bản hoặc xây dựng cơ chế quản lý phiên riêng phù hợp với phiên bản đang chạy.
+Do not force only `spring-session-data-redis` up to 3.3.x in an older Boot project while ignoring compatibility with Spring Framework, Spring Data Redis, and other Spring Session modules. Prefer upgrading along a compatible Spring Boot line and letting the BOM manage versions. If you cannot upgrade yet, continue using the basic reactive repository or build a custom session management mechanism suited to the running version.
 
-## 3. Dependency và điều kiện chạy
+## 3. Dependencies and Runtime Requirements
 
-Ứng dụng cần stack WebFlux, Spring Data Redis reactive và module Spring Session Redis. Với Gradle dùng Spring Boot dependency management:
+The application needs the WebFlux stack, reactive Spring Data Redis, and the Spring Session Redis module. With Gradle using Spring Boot dependency management:
 
 ```groovy
 dependencies {
@@ -57,13 +57,13 @@ dependencies {
 }
 ```
 
-Không ghi một phiên bản Spring Session tùy ý nếu dự án đã dùng Spring Boot BOM. Xác nhận phiên bản thực tế của `spring-session-core` và `spring-session-data-redis` giống nhau, đồng thời tương thích với Spring Data Redis đang được quản lý.
+Do not pin an arbitrary Spring Session version if the project already uses the Spring Boot BOM. Confirm that the resolved versions of `spring-session-core` and `spring-session-data-redis` match and are compatible with the managed Spring Data Redis version.
 
-`@EnableRedisIndexedWebSession` cần một `ReactiveRedisConnectionFactory`. Khi dùng Spring Boot và reactive Redis starter, Boot thường có thể tạo connection factory từ cấu hình `spring.data.redis.*`. Nếu tự cấu hình, phải cung cấp đúng một factory reactive phù hợp với Redis deployment.
+`@EnableRedisIndexedWebSession` requires a `ReactiveRedisConnectionFactory`. When using Spring Boot and the reactive Redis starter, Boot can usually create the connection factory from `spring.data.redis.*` properties. If configuring manually, provide exactly one reactive factory appropriate for the Redis deployment.
 
-## 4. Bật ReactiveRedisIndexedSessionRepository
+## 4. Enabling ReactiveRedisIndexedSessionRepository
 
-Trong ứng dụng WebFlux, cách cấu hình tường minh là dùng `@EnableRedisIndexedWebSession`:
+In a WebFlux application, the explicit configuration approach is `@EnableRedisIndexedWebSession`:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -78,22 +78,22 @@ public class ReactiveSessionConfiguration {
 }
 ```
 
-Annotation này đưa `WebSessionManager` vào application context và cấu hình nó dùng Reactive Redis indexed repository. Ví dụ đặt timeout không hoạt động 30 phút và namespace riêng để cô lập dữ liệu session của ứng dụng. Namespace phải giống nhau trên mọi instance cùng chia sẻ phiên.
+This annotation registers a `WebSessionManager` in the application context and configures it to use the Reactive Redis indexed repository. The example sets a 30-minute inactivity timeout and a dedicated namespace to isolate the application's session data. The namespace must match across all instances sharing sessions.
 
-Trong Spring Boot, cấu hình `@EnableRedisIndexedWebSession` là cách chọn rõ indexed reactive repository. Khi dùng annotation này, kiểm tra auto-configuration của Boot đã lùi lại và chỉ có một `WebSessionManager`/repository được dùng cho ứng dụng. Không đồng thời bật `@EnableRedisWebSession` và `@EnableRedisIndexedWebSession` trong cùng một WebFlux application.
+In Spring Boot, configuring `@EnableRedisIndexedWebSession` is how you explicitly select the indexed reactive repository. When using this annotation, verify that Boot's auto-configuration backs off and only one `WebSessionManager`/repository is active for the application. Do not enable both `@EnableRedisWebSession` and `@EnableRedisIndexedWebSession` in the same WebFlux application.
 
-Nếu chỉ cần repository cơ bản, `@EnableRedisWebSession` vẫn là lựa chọn hợp lệ. Việc đổi sang annotation indexed là quyết định về khả năng tra cứu và dữ liệu index, không phải yêu cầu bắt buộc của mọi ứng dụng WebFlux.
+If you only need the basic repository, `@EnableRedisWebSession` remains a valid choice. Switching to the indexed annotation is a decision driven by lookup needs and index storage, not a mandatory requirement for every WebFlux application.
 
-## 5. Các API mà repository indexed cung cấp
+## 5. APIs Provided by the Indexed Repository
 
-`ReactiveRedisIndexedSessionRepository` triển khai hai interface:
+`ReactiveRedisIndexedSessionRepository` implements two interfaces:
 
-- `ReactiveSessionRepository<S>`: tạo, tìm, lưu và xóa session theo ID bằng `Mono`.
-- `ReactiveFindByIndexNameSessionRepository<S>`: tìm một map session theo index name và index value bằng `Mono<Map<String, S>>`.
+- `ReactiveSessionRepository<S>`: creates, finds, saves, and deletes sessions by ID using `Mono`.
+- `ReactiveFindByIndexNameSessionRepository<S>`: finds a map of sessions by index name and index value using `Mono<Map<String, S>>`.
 
-Interface thứ hai có hằng số `PRINCIPAL_NAME_INDEX_NAME` và phương thức tiện ích `findByPrincipalName(principalName)`. Kết quả là publisher chứa map trong đó key là session ID và value là session tương ứng. Nếu không tìm thấy phiên, map trả về rỗng; publisher không cần phát `null`.
+The second interface provides the constant `PRINCIPAL_NAME_INDEX_NAME` and the convenience method `findByPrincipalName(principalName)`. The result is a publisher containing a map where keys are session IDs and values are the corresponding sessions. If no sessions are found, the returned map is empty; the publisher should not emit `null`.
 
-Ví dụ truy vấn phiên của principal:
+Example querying a principal's sessions:
 
 ```java
 @Service
@@ -112,11 +112,11 @@ public class UserSessionsService {
 }
 ```
 
-Phương thức trả nguyên publisher để caller kết hợp với response hoặc service khác. Không gọi `block()` để lấy map trong WebFlux và không tự `subscribe()` trong controller. Giữ thao tác trong reactive chain để lỗi Redis, cancellation và context được xử lý theo request.
+The method returns the publisher directly so callers can compose it with responses or other services. Never call `block()` to extract the map in WebFlux and never manually `subscribe()` in a controller. Keep operations inside the reactive chain so Redis errors, cancellation, and context are handled per request.
 
-## 6. Thu hồi mọi phiên theo principal
+## 6. Revoking All Sessions by Principal
 
-Một ứng dụng có thể cần đăng xuất tất cả thiết bị sau khi người dùng đổi mật khẩu hoặc yêu cầu kết thúc các phiên đang hoạt động. Với indexed repository, có thể tìm các session ID theo principal rồi xóa từng phiên:
+An application may need to log out all devices after a user changes their password or requests terminating active sessions. With the indexed repository, you can find session IDs by principal and delete each session:
 
 ```java
 public Mono<Void> revokeAll(String principalName) {
@@ -127,27 +127,27 @@ public Mono<Void> revokeAll(String principalName) {
 }
 ```
 
-Đây là thao tác reactive: `findByPrincipalName` trả `Mono<Map<...>>`, `flatMapMany` biến các key thành luồng ID, `flatMap` gọi xóa cho từng ID và `then()` hoàn tất khi các thao tác xóa kết thúc. Nếu map rỗng, chuỗi hoàn tất mà không xóa gì.
+This is a reactive operation: `findByPrincipalName` returns `Mono<Map<...>>`, `flatMapMany` turns the keys into a stream of IDs, `flatMap` invokes deletion for each ID, and `then()` completes when all deletions finish. If the map is empty, the chain completes without deleting anything.
 
-Chỉ truyền principal đã được xác thực hoặc principal mà caller có quyền quản lý. Không nhận username tùy ý từ request rồi cho phép người dùng xóa phiên của tài khoản khác. Với chức năng quản trị, kiểm tra quyền quản trị và ghi audit riêng.
+Only pass an authenticated principal or a principal the caller is authorized to manage. Never accept an arbitrary username from a request and let a user delete another account's sessions. For administrative features, enforce admin authorization and write separate audit logs.
 
-Kết quả tra cứu là tập phiên tại thời điểm index được đọc. Một đăng nhập mới có thể tạo phiên ngay sau đó; request đang chạy cũng có thể tiếp tục cho đến khi hoàn tất. Với yêu cầu thu hồi nghiêm ngặt, kết hợp xóa phiên với trạng thái tài khoản, session version hoặc marker thu hồi được kiểm tra ở các request tiếp theo. Index giúp tìm phiên, nhưng không tự tạo một transaction phân tán bao trùm mọi request.
+The lookup result reflects the set of sessions at the moment the index is read. A new login may create a session right afterward; an in-flight request may also continue until it finishes. For strict revocation requirements, combine session deletion with account status, a session version, or a revocation marker checked on subsequent requests. Indexing enables finding sessions, but it does not automatically create a distributed transaction spanning all requests.
 
-## 7. Principal index được tạo như thế nào?
+## 7. How Is the Principal Index Created?
 
-Repository indexed duy trì index bằng `IndexResolver`. Mặc định, Spring Session dùng `PrincipalNameIndexResolver` để tìm thông tin principal từ các thuộc tính session mà nó nhận diện được. Khi session được lưu, repository cập nhật các index tương ứng; khi xóa session, index được dọn theo vòng đời repository.
+The indexed repository maintains indexes via an `IndexResolver`. By default, Spring Session uses `PrincipalNameIndexResolver` to extract principal details from session attributes it recognizes. When a session is saved, the repository updates the corresponding indexes; when a session is deleted, indexes are cleaned up according to the repository lifecycle.
 
-Điều này không có nghĩa mọi cơ chế xác thực tùy chỉnh đều tự động được nhận diện. Nếu ứng dụng lưu principal theo một cấu trúc riêng hoặc dùng authentication mechanism không tích hợp mặc định, nhóm phát triển phải bảo đảm resolver có thể lấy ra principal name ổn định. Interface `ReactiveFindByIndexNameSessionRepository` cũng nêu rõ trách nhiệm của ứng dụng trong việc bảo đảm index principal được điền.
+This does not mean every custom authentication mechanism is automatically recognized. If the application stores the principal in a custom structure or uses an authentication mechanism not integrated by default, the development team must ensure the resolver can extract a stable principal name. The `ReactiveFindByIndexNameSessionRepository` interface also explicitly notes the application's responsibility to ensure the principal index is populated.
 
-Khi cần index tùy chỉnh, có thể cấu hình `IndexResolver` phù hợp thông qua cấu hình nâng cao của `RedisIndexedWebSessionConfiguration` hoặc `ReactiveSessionRepositoryCustomizer` theo API của phiên bản. Không tự thêm một thuộc tính tên `PRINCIPAL_NAME_INDEX_NAME` từ dữ liệu request chưa xác thực. Giá trị index phải xuất phát từ danh tính đã được xác thực và được chuẩn hóa thống nhất trên các instance.
+When custom indexing is needed, configure an appropriate `IndexResolver` through advanced configuration of `RedisIndexedWebSessionConfiguration` or a `ReactiveSessionRepositoryCustomizer` per your version's API. Never add an attribute named `PRINCIPAL_NAME_INDEX_NAME` from unauthenticated request data. Index values must originate from an authenticated identity and be normalized consistently across instances.
 
-Một index không phải cơ chế phân quyền. Việc tìm thấy session của principal chỉ cho biết session được gắn với giá trị index đó; ứng dụng vẫn phải kiểm tra quyền trước khi hiển thị thông tin hoặc thu hồi phiên.
+An index is not an authorization mechanism. Finding a session for a principal only indicates the session is associated with that index value; the application must still verify permissions before displaying details or revoking sessions.
 
-## 8. Tích hợp reactive concurrent session control
+## 8. Integrating Reactive Concurrent Session Control
 
-Spring Session 3.3 cũng bổ sung `SpringSessionBackedReactiveSessionRegistry`, một implementation của Spring Security `ReactiveSessionRegistry`. Registry này lấy thông tin phiên từ Spring Session thay vì giữ một registry cục bộ trong bộ nhớ, nhờ vậy có thể hỗ trợ giới hạn phiên đăng nhập đồng thời trong môi trường nhiều instance.
+Spring Session 3.3 also introduced `SpringSessionBackedReactiveSessionRegistry`, an implementation of Spring Security's `ReactiveSessionRegistry`. This registry reads session information from Spring Session instead of keeping a local in-memory registry, allowing concurrent login session limits across multiple instances.
 
-Ví dụ khai báo bean theo API Spring Session:
+Example bean declaration per the Spring Session API:
 
 ```java
 @Bean
@@ -159,13 +159,13 @@ Ví dụ khai báo bean theo API Spring Session:
 }
 ```
 
-Bean cần cả repository reactive và interface index reactive. Sau đó cấu hình Spring Security WebFlux dùng `ReactiveSessionRegistry` này cho concurrent session control theo DSL của phiên bản Spring Security trong dự án.
+The bean requires both the reactive repository and the reactive index interface. Then configure Spring Security WebFlux to use this `ReactiveSessionRegistry` for concurrent session control using the DSL of your project's Spring Security version.
 
-Giới hạn số phiên vẫn cần kiểm thử với đăng nhập đồng thời. Hai request đăng nhập gần như cùng lúc có thể quan sát trạng thái trước khi phiên còn lại được ghi; index và registry cung cấp khả năng tra cứu dùng chung nhưng không nên được hiểu là mọi quy tắc nghiệp vụ đã trở thành một thao tác nguyên tử duy nhất.
+Session limits still need testing under concurrent logins. Two nearly simultaneous login requests may both observe state before the other session is written; the index and registry provide shared lookup capabilities, but should not be assumed to turn every business rule into a single atomic operation.
 
-## 9. Redis lưu session và index ra sao?
+## 9. How Does Redis Store Sessions and Indexes?
 
-Repository lưu dữ liệu phiên trong Redis Hash. Ngoài key chứa session, indexed repository duy trì các cấu trúc phụ để tìm session theo principal và theo dõi thời điểm hết hạn. Với namespace mặc định, các key minh họa có thể có dạng:
+The repository stores session data in a Redis Hash. Beyond the key holding the session, the indexed repository maintains auxiliary structures to look up sessions by principal and track expiration timestamps. With the default namespace, illustrative keys can look like:
 
 ```text
 spring:session:sessions:<session-id>
@@ -175,15 +175,15 @@ spring:session:sessions:expires:<session-id>
 spring:session:sessions:expirations
 ```
 
-Redis Set principal index chứa các session ID thuộc principal. Một key index phụ theo session giúp repository biết các index nào cần xóa khi session bị xóa hoặc thay đổi. Sorted set expiration theo dõi session ID và thời điểm dự kiến hết hạn để hỗ trợ cleanup.
+A Redis Set for the principal index holds the session IDs belonging to that principal. A per-session index tracking key helps the repository know which indexes to clean up when a session is deleted or modified. An expiration sorted set tracks session IDs and expected expiration times to support cleanup.
 
-Đây là cấu trúc nội bộ phục vụ giải thích và chẩn đoán, không phải schema công khai để ứng dụng tự ghi. Không dùng `DEL`, `SADD`, `SREM` hoặc `ZREM` thủ công để sửa index trong production. Thao tác trực tiếp có thể làm session data và index mất đồng bộ. Dùng API repository hoặc quy trình migration được kiểm thử.
+These are internal structures for explanation and diagnostics, not a public schema for applications to write directly. Never manually run `DEL`, `SADD`, `SREM`, or `ZREM` to edit indexes in production. Direct manipulation can desynchronize session data and indexes. Use the repository API or a tested migration procedure.
 
-## 10. Hết hạn, keyspace events và cleanup
+## 10. Expiration, Keyspace Events, and Cleanup
 
-Reactive indexed repository sử dụng Redis keyspace notifications để nhận biết key hết hạn hoặc bị xóa, từ đó dọn các key session liên quan và phát sự kiện vòng đời. Redis không bảo đảm mọi key hết hạn đều phát event đúng ngay thời điểm TTL chạm 0 nếu key không được truy cập. Vì vậy, repository còn theo dõi thời điểm hết hạn trong sorted set và chạy cleanup task nền để chạm các key có khả năng đã hết hạn.
+The reactive indexed repository uses Redis keyspace notifications to detect expired or deleted keys, clean up related session keys, and publish lifecycle events. Redis does not guarantee that every expired key emits an event at the exact moment its TTL reaches 0 if the key is not accessed. Therefore, the repository also tracks expiration timestamps in a sorted set and runs a background cleanup task to touch keys that are likely expired.
 
-Theo tài liệu Spring Session 3.3, cleanup mặc định kiểm tra tối đa 100 session hết hạn mỗi 60 giây. Có thể tùy chỉnh khoảng cleanup bằng `ReactiveSessionRepositoryCustomizer<ReactiveRedisIndexedSessionRepository>`:
+According to Spring Session 3.3 documentation, default cleanup checks up to 100 expired sessions every 60 seconds. You can customize the cleanup interval via `ReactiveSessionRepositoryCustomizer<ReactiveRedisIndexedSessionRepository>`:
 
 ```java
 @Bean
@@ -193,9 +193,9 @@ ReactiveSessionRepositoryCustomizer<ReactiveRedisIndexedSessionRepository>
 }
 ```
 
-Có thể gọi `disableCleanupTask()` nếu ứng dụng chủ động cung cấp cơ chế cleanup riêng. Chỉ tắt task mặc định khi đã có phương án thay thế được giám sát và kiểm thử; nếu không, key phụ và index có thể tồn tại lâu hơn dự kiến.
+You can call `disableCleanupTask()` if the application actively provides its own cleanup mechanism. Disable the default task only when a monitored, tested replacement is in place; otherwise, auxiliary keys and indexes may linger longer than expected.
 
-Spring Session mặc định thử cấu hình Redis keyspace notifications thông qua `ConfigureReactiveRedisAction`. Trên Redis được bảo vệ chặt, ứng dụng có thể không có quyền thay đổi cấu hình server. Khi đó, quản trị viên cần cấu hình `notify-keyspace-events` bên ngoài và ứng dụng có thể khai báo `ConfigureReactiveRedisAction.NO_OP` để tắt bước tự cấu hình:
+By default, Spring Session attempts to configure Redis keyspace notifications via `ConfigureReactiveRedisAction`. On tightly locked-down Redis instances, the application may lack permission to modify server configuration. In that case, administrators must configure `notify-keyspace-events` externally, and the application can declare `ConfigureReactiveRedisAction.NO_OP` to disable the automatic configuration step:
 
 ```java
 @Bean
@@ -204,52 +204,52 @@ ConfigureReactiveRedisAction configureReactiveRedisAction() {
 }
 ```
 
-Không thêm `NO_OP` rồi bỏ qua cấu hình Redis phía server. Nếu keyspace notifications không được bật đúng, event và cleanup liên quan có thể không hoạt động như mong đợi. Kiểm tra quyền Redis, cấu hình notification, listener và metric cleanup trong môi trường triển khai thật.
+Do not add `NO_OP` and then forget server-side Redis configuration. If keyspace notifications are not enabled properly, related events and cleanup may fail to work as expected. Verify Redis permissions, notification settings, listeners, and cleanup metrics in the real deployment environment.
 
-## 11. Sự kiện session và xử lý phụ trợ
+## 11. Session Events and Auxiliary Processing
 
-Indexed repository hỗ trợ các sự kiện như `SessionCreatedEvent`, `SessionDeletedEvent` và `SessionExpiredEvent` theo cấu hình Redis keyspace/channel. Ứng dụng có thể dùng các sự kiện để cập nhật metric, dọn metadata phụ trợ hoặc kích hoạt công việc bảo mật.
+The indexed repository supports events such as `SessionCreatedEvent`, `SessionDeletedEvent`, and `SessionExpiredEvent` depending on Redis keyspace/channel configuration. Applications can use these events to update metrics, clean up auxiliary metadata, or trigger security workflows.
 
-Event là tín hiệu vòng đời, không phải nguồn sự thật duy nhất về quyền truy cập. Request phải được xác thực bằng repository và trạng thái session hiện tại; không chờ event hết hạn mới từ chối session. Redis listener có thể gián đoạn, event có thể đến trễ và tác vụ phụ có thể cần retry.
+Events are lifecycle signals, not the sole source of truth for access control. Requests must be verified against the repository and current session state; do not wait for an expiration event before rejecting a session. Redis listeners can be interrupted, events can arrive late, and downstream handlers may need retries.
 
-Handler nên idempotent và không ghi session ID, cookie hoặc thuộc tính nhạy cảm vào log. Nếu event kích hoạt gửi thông báo hoặc gọi dịch vụ bên ngoài, dùng khóa nghiệp vụ/outbox khi cần tránh tác dụng phụ lặp lại. Không thực hiện công việc blocking trên reactive event loop.
+Handlers should be idempotent and never log session IDs, cookies, or sensitive attributes. If an event triggers sending notifications or calling external services, use business keys/outbox patterns when needed to avoid duplicate side effects. Never perform blocking work on the reactive event loop.
 
-## 12. Phân biệt WebFlux indexed với Servlet indexed
+## 12. Distinguishing WebFlux Indexed from Servlet Indexed
 
-Hai cấu hình có tên gần nhau nhưng thuộc hai stack khác nhau:
+The two configurations have similar names but belong to two different stacks:
 
-| Mục đích | WebFlux reactive | Servlet đồng bộ |
+| Aspect | WebFlux Reactive | Synchronous Servlet |
 |---|---|---|
 | Repository | `ReactiveRedisIndexedSessionRepository` | `RedisIndexedSessionRepository` |
-| API cơ sở | `ReactiveSessionRepository` | `SessionRepository` |
-| API index | `ReactiveFindByIndexNameSessionRepository` | `FindByIndexNameSessionRepository` |
+| Base API | `ReactiveSessionRepository` | `SessionRepository` |
+| Index API | `ReactiveFindByIndexNameSessionRepository` | `FindByIndexNameSessionRepository` |
 | Annotation | `@EnableRedisIndexedWebSession` | `@EnableRedisIndexedHttpSession` |
 | Session API | `WebSession` | `HttpSession` |
-| Kiểu trả về | `Mono`/`Flux` | Giá trị đồng bộ |
+| Return type | `Mono`/`Flux` | Synchronous values |
 | Redis operations | `ReactiveRedisOperations` | `RedisOperations` |
 
-Không inject `RedisIndexedSessionRepository` đồng bộ vào WebFlux rồi gọi `block()` để giả lập reactive. Cũng không dùng `@EnableRedisIndexedHttpSession` trong ứng dụng WebFlux thuần. Chọn đúng repository và annotation theo application type.
+Do not inject the synchronous `RedisIndexedSessionRepository` into WebFlux and call `block()` to simulate reactive behavior. Also do not use `@EnableRedisIndexedHttpSession` in a pure WebFlux application. Choose the right repository and annotation for the application type.
 
-## 13. Chuyển từ repository reactive cơ bản sang indexed
+## 13. Migrating from the Basic Reactive Repository to Indexed
 
-Đổi từ `@EnableRedisWebSession` sang `@EnableRedisIndexedWebSession` làm thay đổi cách repository duy trì index và event. Không nên triển khai bằng cách chỉ thay annotation rồi giả định tất cả session cũ lập tức có principal index.
+Switching from `@EnableRedisWebSession` to `@EnableRedisIndexedWebSession` changes how the repository maintains indexes and events. Do not deploy by merely swapping the annotation and assuming all existing sessions immediately have a principal index.
 
-Các phiên đã được tạo bởi repository cơ bản có thể còn dữ liệu session trong Redis, nhưng index principal chưa chắc đã tồn tại. Việc tra cứu theo principal có thể không trả đủ các phiên cũ cho đến khi chúng được lưu lại theo cơ chế indexed hoặc được xử lý bằng kế hoạch backfill phù hợp. Cần xác minh hành vi trên đúng phiên bản và dữ liệu thực tế.
+Sessions created by the basic repository may still have session data in Redis, but the principal index likely does not exist yet. Principal lookups may fail to return all older sessions until they are saved again under the indexed mechanism or processed via an appropriate backfill plan. Verify exact behavior on your version and real data.
 
-Quy trình chuyển đổi nên gồm:
+A migration plan should include:
 
-1. Kiểm tra serializer, namespace, timeout và cấu trúc key hiện tại.
-2. Xác nhận classpath có Spring Session 3.3.0 trở lên và annotation/API indexed reactive.
-3. Xác định cách xử lý các phiên cũ chưa có index: backfill có kiểm soát, chờ hết TTL hoặc kết thúc session cũ theo kế hoạch.
-4. Triển khai cùng một repository type và namespace trên mọi instance phục vụ cùng ứng dụng.
-5. Kiểm thử đọc session ID cũ, tìm principal, logout, expiration và cleanup.
-6. Theo dõi số lượng session được index và chênh lệch giữa số phiên tồn tại với kết quả principal lookup.
+1. Review current serializers, namespace, timeouts, and key structure.
+2. Confirm the classpath has Spring Session 3.3.0 or newer and the reactive indexed annotations/APIs.
+3. Decide how to handle older unindexed sessions: controlled backfill, letting TTL expire, or planned termination of old sessions.
+4. Deploy the same repository type and namespace across every instance serving the application.
+5. Test reading old session IDs, principal lookup, logout, expiration, and cleanup.
+6. Monitor indexed session counts and any discrepancy between existing sessions and principal lookup results.
 
-Không chạy một số instance với repository cơ bản và một số instance với indexed trên cùng namespace trong rolling deployment nếu chưa có thiết kế tương thích. Node cơ bản không duy trì index; node indexed có thể thấy index thiếu hoặc cũ khi request đi qua node khác. Có thể dùng một namespace mới và chủ động yêu cầu đăng nhập lại nếu không cần giữ session cũ.
+Do not run some instances with the basic repository and others with the indexed repository on the same namespace during a rolling deployment without a compatibility design. Basic nodes do not maintain indexes; indexed nodes may see missing or stale indexes as requests cross nodes. You can use a new namespace and proactively require re-login if preserving old sessions is not required.
 
-## 14. Kiểm tra phiên bản và repository thực tế
+## 14. Verifying Version and Actual Repository
 
-Khi gặp lỗi `ClassNotFoundException`, `NoClassDefFoundError` hoặc lỗi biên dịch với `ReactiveRedisIndexedSessionRepository`, kiểm tra phiên bản dependency trước khi thay code:
+When encountering `ClassNotFoundException`, `NoClassDefFoundError`, or compilation errors with `ReactiveRedisIndexedSessionRepository`, check dependency versions before changing code:
 
 ```bash
 ./gradlew dependencyInsight \
@@ -257,37 +257,37 @@ Khi gặp lỗi `ClassNotFoundException`, `NoClassDefFoundError` hoặc lỗi bi
   --configuration runtimeClasspath
 ```
 
-Với Maven:
+With Maven:
 
 ```bash
 mvn dependency:tree \
   -Dincludes=org.springframework.session:spring-session-data-redis
 ```
 
-Các lệnh này giúp xác nhận phiên bản thực tế và dependency nào đưa nó vào. Nếu dự án dùng Spring Boot, kiểm tra BOM đang quản lý Spring Session ở dòng 3.2, 3.3, 3.4, 3.5 hoặc 4.0 tương ứng. Không chỉ xem phiên bản khai báo trong build file; dependency mediation có thể chọn một phiên bản khác.
+These commands confirm the resolved version and which dependency pulled it in. If using Spring Boot, check whether the BOM manages Spring Session on the 3.2, 3.3, 3.4, 3.5, or 4.0 line. Do not look only at the version declared in the build file; dependency mediation may select a different version.
 
-Trong application context, xác nhận có `WebSessionManager` và repository reactive được chọn. Nếu nghiệp vụ cần index, xác nhận repository thực hiện `ReactiveFindByIndexNameSessionRepository`; chỉ có `ReactiveSessionRepository` là chưa đủ để gọi API principal lookup.
+In the application context, verify that `WebSessionManager` and the expected reactive repository are active. If business logic requires indexing, confirm the repository implements `ReactiveFindByIndexNameSessionRepository`; having only `ReactiveSessionRepository` is not enough to invoke principal lookup APIs.
 
-## 15. Kiểm thử repository indexed
+## 15. Testing the Indexed Repository
 
-Một bộ integration test cần chứng minh cả lưu phiên, index và hành vi khi nhiều instance:
+An integration test suite should verify session persistence, indexing, and multi-instance behavior:
 
-| Ca kiểm thử | Cách thực hiện | Kết quả cần xác nhận |
+| Test Case | How to Execute | Expected Result |
 |---|---|---|
-| Tạo session | Tạo WebSession qua request WebFlux | Response phát session ID và repository lưu phiên |
-| Khôi phục theo ID | Gửi lại cookie/header đến request sau | WebSession khôi phục đúng thuộc tính |
-| Principal index | Tạo session với principal được nhận diện | `findByPrincipalName` trả session tương ứng |
-| Principal khác | Tìm bằng principal không liên quan | Không trả session của người khác |
-| Thu hồi principal | Tìm và xóa các session của principal | Các session ID đã xóa không còn khôi phục được |
-| Index tùy chỉnh | Dùng authentication mechanism riêng | IndexResolver ánh xạ principal đúng |
-| Hết hạn | Để session quá TTL | `findById` không trả phiên đã hết hạn; cleanup xử lý key phụ |
-| Redis keyspace events | Bật notification trong Redis test | Event được phát theo cấu hình; handler chịu được retry |
-| Cleanup task | Tạo session hết hạn và quan sát cleanup | Sorted-set entry/key phụ được xử lý theo chính sách |
-| Concurrent session control | Đăng nhập cùng principal từ nhiều client | Reactive registry tra cứu được phiên giữa các instance |
-| Nhiều instance | Tạo phiên ở A, tra cứu principal ở B | Index được chia sẻ và đọc được từ B |
-| Chuyển phiên bản | Đọc dữ liệu được tạo bởi phiên bản trước | Tương thích serializer/index được xác nhận |
+| Create session | Create `WebSession` via a WebFlux request | Response issues session ID and repository stores session |
+| Restore by ID | Send cookie/header back on next request | `WebSession` restores exact attributes |
+| Principal index | Create session with recognized principal | `findByPrincipalName` returns corresponding session |
+| Different principal | Query with an unrelated principal | Does not return another user's sessions |
+| Revoke principal | Find and delete principal's sessions | Deleted session IDs can no longer be restored |
+| Custom index | Use custom authentication mechanism | `IndexResolver` maps principal accurately |
+| Expiration | Let session exceed TTL | `findById` does not return expired session; cleanup handles auxiliary keys |
+| Redis keyspace events | Enable notifications in test Redis | Events fire per config; handlers tolerate retries |
+| Cleanup task | Create expiring session and observe cleanup | Sorted-set entries/auxiliary keys are cleaned per policy |
+| Concurrent session control | Log in with same principal from multiple clients | Reactive registry looks up sessions across instances |
+| Multi-instance | Create session on A, look up principal on B | Index is shared and readable from B |
+| Version migration | Read data written by previous version | Serializer/index compatibility verified |
 
-Ví dụ kiểm thử publisher tìm principal:
+Example testing the principal lookup publisher:
 
 ```java
 StepVerifier.create(repository.findByPrincipalName("alice"))
@@ -296,40 +296,40 @@ StepVerifier.create(repository.findByPrincipalName("alice"))
         .verifyComplete();
 ```
 
-Test phải tạo một session thực sự có index cho `alice` trước khi truy vấn. Dùng Redis test tương thích với production và cấu hình keyspace notifications phù hợp. Mock repository không xác nhận index, TTL, event hoặc cleanup thực tế.
+The test must first create a real indexed session for `alice` before querying. Use a test Redis compatible with production and configure keyspace notifications appropriately. Mock repositories do not verify real indexing, TTL, events, or cleanup.
 
-Với WebFlux HTTP lifecycle, dùng `WebTestClient` để tạo session, lấy cookie/header, gọi lại endpoint và kiểm tra logout. Với repository, dùng `StepVerifier` để xác nhận completion/error signal. Không gọi `block()` trong code ứng dụng chỉ để viết test; test có thể dùng công cụ đồng bộ ở biên test nếu cần nhưng phải giữ request path reactive.
+For the WebFlux HTTP lifecycle, use `WebTestClient` to create a session, extract the cookie/header, call endpoints again, and verify logout. For the repository, use `StepVerifier` to assert completion/error signals. Never call `block()` in application code just to write tests; tests may use synchronous assertions at the test boundary if needed, while keeping the request path reactive.
 
-## 16. Lỗi thường gặp
+## 16. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Không biên dịch được `ReactiveRedisIndexedSessionRepository` | Spring Session đang ở 3.2.x hoặc thấp hơn | Nâng theo dòng Boot tương thích lên Spring Session 3.3+ |
-| Không tìm thấy `@EnableRedisIndexedWebSession` | Dùng sai phiên bản hoặc import nhầm package Servlet | Kiểm tra API 3.3+ và package `web.server` |
-| Ứng dụng không có principal lookup | Đang dùng `ReactiveRedisSessionRepository` cơ bản | Cấu hình indexed repository và xác nhận interface bean |
-| `findByPrincipalName` trả map rỗng | Principal chưa được index hoặc resolver không nhận diện authentication | Kiểm tra session attributes, `IndexResolver` và principal name |
-| Chỉ một số session được tìm thấy | Session cũ được tạo trước khi bật index hoặc index chưa được backfill | Lập kế hoạch cho session cũ và kiểm tra index trong Redis |
-| Redis event không tới listener | Keyspace notifications chưa bật hoặc quyền cấu hình Redis bị giới hạn | Cấu hình notification bên ngoài và dùng `ConfigureReactiveRedisAction.NO_OP` nếu phù hợp |
-| Key phụ còn tồn tại lâu | Cleanup task bị tắt hoặc listener/Redis event gián đoạn | Kiểm tra cleanup interval, sorted set và metric |
-| Một instance tìm thấy, instance khác không | Namespace, repository type hoặc Redis endpoint không đồng nhất | Đồng nhất cấu hình và kiểm thử xuyên instance |
-| Concurrent session control không hoạt động | Chưa dùng `SpringSessionBackedReactiveSessionRegistry` hoặc index principal thiếu | Kiểm tra registry và cách populate principal index |
-| Lỗi reactive/blocking | Dùng repository đồng bộ hoặc gọi `block()` trên event loop | Dùng Reactive Redis repository và giữ `Mono`/`Flux` trong pipeline |
+| `ReactiveRedisIndexedSessionRepository` fails to compile | Spring Session is 3.2.x or older | Upgrade along a compatible Boot line to Spring Session 3.3+ |
+| `@EnableRedisIndexedWebSession` not found | Wrong version or imported Servlet package by mistake | Check 3.3+ API and `web.server` package |
+| App lacks principal lookup | Using basic `ReactiveRedisSessionRepository` | Configure indexed repository and verify bean interface |
+| `findByPrincipalName` returns empty map | Principal not indexed or resolver does not recognize auth | Check session attributes, `IndexResolver`, and principal name |
+| Only some sessions are found | Old sessions created before indexing was enabled or unbackfilled | Plan for old sessions and inspect indexes in Redis |
+| Redis events do not reach listeners | Keyspace notifications disabled or Redis config permissions restricted | Configure notifications externally and use `ConfigureReactiveRedisAction.NO_OP` if appropriate |
+| Auxiliary keys linger for long time | Cleanup task disabled or listener/Redis events disrupted | Check cleanup interval, sorted set, and metrics |
+| One instance finds it, another does not | Mismatched namespace, repository type, or Redis endpoint | Align configuration and test across instances |
+| Concurrent session control fails | Not using `SpringSessionBackedReactiveSessionRegistry` or missing principal index | Check registry and how principal index is populated |
+| Reactive/blocking error | Using synchronous repository or calling `block()` on event loop | Use Reactive Redis repository and keep `Mono`/`Flux` in pipeline |
 
-## 17. Checklist triển khai
+## 17. Implementation Checklist
 
-- [ ] Ứng dụng thực sự chạy WebFlux và dùng reactive Redis connection factory.
-- [ ] Spring Session là 3.3.0 trở lên nếu cần indexed reactive API.
-- [ ] Spring Boot, Spring Framework, Spring Data Redis và Spring Session được quản lý theo bộ phiên bản tương thích.
-- [ ] Dùng `@EnableRedisIndexedWebSession`, không nhầm với annotation Servlet.
-- [ ] Chỉ có một cấu hình WebSessionManager/repository được áp dụng.
-- [ ] Principal index được populate từ danh tính đã xác thực.
-- [ ] Namespace giống nhau trên các instance và tách biệt với ứng dụng khác.
-- [ ] Redis keyspace notifications và cleanup task được cấu hình, giám sát.
-- [ ] Session cũ khi chuyển từ repository cơ bản có kế hoạch backfill hoặc kết thúc rõ ràng.
-- [ ] Kiểm thử tìm principal, thu hồi, hết hạn, event và concurrent session control bằng Redis thật.
-- [ ] Không block event loop, không tự subscribe tách rời request và không log session ID.
+- [ ] Application actually runs WebFlux and uses a reactive Redis connection factory.
+- [ ] Spring Session is 3.3.0 or newer if reactive indexed APIs are needed.
+- [ ] Spring Boot, Spring Framework, Spring Data Redis, and Spring Session are managed as a compatible set.
+- [ ] `@EnableRedisIndexedWebSession` is used, not confused with Servlet annotations.
+- [ ] Only one `WebSessionManager`/repository configuration is active.
+- [ ] Principal index is populated from an authenticated identity.
+- [ ] Namespace is identical across instances and isolated from other applications.
+- [ ] Redis keyspace notifications and cleanup task are configured and monitored.
+- [ ] Existing sessions from the basic repository have a clear backfill or termination plan.
+- [ ] Principal lookup, revocation, expiration, events, and concurrent session control are tested against real Redis.
+- [ ] Event loop is never blocked, no detached manual `subscribe()`, and session IDs are never logged.
 
-## 18. Tài liệu phiên bản cần đối chiếu
+## 18. Version References
 
 - [Reactive Redis Indexed Configurations – Spring Session 3.3](https://docs.spring.io/spring-session/reference/3.3/configuration/reactive-redis-indexed.html)
 - [ReactiveRedisIndexedSessionRepository – API 3.3](https://docs.spring.io/spring-session/docs/3.3.x/api/org/springframework/session/data/redis/ReactiveRedisIndexedSessionRepository.html)
@@ -337,4 +337,4 @@ Với WebFlux HTTP lifecycle, dùng `WebTestClient` để tạo session, lấy c
 - [Spring Session 3.3 goes GA](https://spring.io/blog/2024/05/21/spring-session-3-3-goes-ga/)
 - [Spring Boot 3.3 Spring Session documentation](https://docs.spring.io/spring-boot/3.3/reference/web/spring-session.html)
 
-`ReactiveRedisIndexedSessionRepository` là lựa chọn dành cho ứng dụng WebFlux cần tra cứu phiên theo index, đặc biệt là principal. Tính năng này có từ Spring Session 3.3.0; các dự án ở dòng cũ hơn chỉ có reactive repository cơ bản và cần nâng cấp theo bộ phiên bản Spring tương thích trước khi dùng API indexed. Khi cấu hình đúng, index principal, Redis keyspace events và cleanup phối hợp để hỗ trợ quản lý phiên nhiều thiết bị và concurrent session control trên nhiều instance mà vẫn giữ toàn bộ thao tác trong mô hình reactive.
+`ReactiveRedisIndexedSessionRepository` is the choice for WebFlux applications that need index-based session lookups, especially by principal. This capability starts in Spring Session 3.3.0; projects on older lines only have the basic reactive repository and must upgrade along a compatible Spring version set before using the indexed APIs. When properly configured, principal indexing, Redis keyspace events, and cleanup work together to support multi-device session management and concurrent session control across multiple instances while keeping every operation inside the reactive model.

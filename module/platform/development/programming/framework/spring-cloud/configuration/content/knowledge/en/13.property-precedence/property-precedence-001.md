@@ -1,38 +1,38 @@
-# Ưu tiên nguồn cấu hình theo cơ chế Config Data
+# Configuration Source Precedence with Config Data
 
-Spring Boot có thể đọc cấu hình từ nhiều vị trí: tệp `application.yml` nằm trong JAR, tệp bên ngoài thư mục chạy, tệp riêng cho profile, tệp được import, biến môi trường, thuộc tính JVM và tham số dòng lệnh. Khi cùng một khóa xuất hiện ở nhiều nơi, ứng dụng cần một quy tắc xác định giá trị nào có hiệu lực.
+Spring Boot can read configuration from multiple locations: an `application.yml` file inside the JAR, files outside the working directory, profile-specific files, imported files, environment variables, JVM properties, and command-line arguments. When the same key appears in multiple places, the application needs a rule to determine which value takes effect.
 
-Từ Spring Boot 2.4, Config Data là cơ chế chuẩn để nạp cấu hình từ tệp và các nguồn được import. Cơ chế này xác định cách tìm vị trí cấu hình, kết hợp tài liệu theo profile và sắp xếp các nguồn được import. Sau khi Config Data được nạp, nó trở thành một phần của `Environment`; các nguồn có độ ưu tiên cao hơn như biến môi trường, thuộc tính JVM hoặc tham số dòng lệnh vẫn có thể ghi đè giá trị từ tệp.
+Since Spring Boot 2.4, Config Data has been the standard mechanism for loading configuration from files and imported sources. This mechanism defines how configuration locations are discovered, how profile-specific documents are combined, and how imported sources are ordered. Once Config Data is loaded, it becomes part of the `Environment`; higher-precedence sources such as environment variables, JVM properties, or command-line arguments can still override values from files.
 
-Bài học tập trung vào thứ tự ưu tiên của Config Data và cách đọc kết quả khi nhiều nguồn cùng khai báo một khóa. Đây là nền tảng để cấu hình Spring Cloud Config Client, profile và cấu hình ngoài ứng dụng một cách có thể dự đoán.
+This lesson focuses on Config Data precedence and how to interpret the effective result when multiple sources declare the same key. This is the foundation for configuring Spring Cloud Config Client, profiles, and externalized configuration in a predictable way.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích Config Data và vai trò của nó trong quá trình khởi động Spring Boot.
-- Phân biệt cấu hình đóng gói trong classpath với cấu hình bên ngoài ứng dụng.
-- Dự đoán kết quả khi có `application.yml` và tệp theo profile.
-- Hiểu cách `spring.config.import` ảnh hưởng đến thứ tự ưu tiên.
-- Phân biệt `spring.config.location` và `spring.config.additional-location`.
-- Dùng location group để kiểm soát thứ tự xử lý profile-specific files.
-- So sánh Config Data với biến môi trường, thuộc tính JVM và tham số dòng lệnh.
-- Chẩn đoán giá trị bị ghi đè bằng `Environment` và danh sách `PropertySource`.
+- Explain Config Data and its role during Spring Boot startup.
+- Distinguish configuration packaged on the classpath from externalized configuration.
+- Predict the outcome when both `application.yml` and profile-specific files are present.
+- Understand how `spring.config.import` affects precedence order.
+- Distinguish between `spring.config.location` and `spring.config.additional-location`.
+- Use location groups to control the processing order of profile-specific files.
+- Compare Config Data with environment variables, JVM properties, and command-line arguments.
+- Diagnose overridden values using `Environment` and the `PropertySource` list.
 
-## 1. Config Data là gì?
+## 1. What Is Config Data?
 
-Config Data là cơ chế Spring Boot sử dụng để tìm, đọc và kết hợp cấu hình trước khi hoàn tất việc tạo `ApplicationContext`. Nguồn cấu hình thường gặp là:
+Config Data is the mechanism Spring Boot uses to locate, read, and combine configuration before finishing `ApplicationContext` creation. Common configuration sources include:
 
-- `application.properties` hoặc `application.yml`.
-- Tệp theo profile như `application-prod.yml`.
-- Các vị trí classpath hoặc filesystem.
-- Tệp được chỉ định qua `spring.config.import`.
-- Nguồn ngoài được tích hợp qua Config Data, chẳng hạn Spring Cloud Config Server hoặc config tree.
+- `application.properties` or `application.yml`.
+- Profile-specific files such as `application-prod.yml`.
+- Classpath or filesystem locations.
+- Files specified via `spring.config.import`.
+- External sources integrated via Config Data, such as Spring Cloud Config Server or a config tree.
 
-Config Data không phải một cú pháp tệp mới. Nó là quy trình nạp cấu hình có quy tắc về vị trí tìm kiếm, profile, import và precedence. Sau khi được nạp, các giá trị có thể được đọc qua `Environment`, `@Value` hoặc bind vào `@ConfigurationProperties`.
+Config Data is not a new file syntax. It is a configuration loading pipeline with rules for search locations, profiles, imports, and precedence. Once loaded, values can be read via `Environment`, `@Value`, or bound to `@ConfigurationProperties`.
 
 ```text
-Các vị trí Config Data
+Config Data locations
   classpath:/application.yml
   classpath:/config/application.yml
   file:./application.yml
@@ -50,13 +50,13 @@ Các vị trí Config Data
      Bean configuration
 ```
 
-Config Data được xử lý sớm để các thuộc tính quan trọng cho quá trình khởi động có thể được biết trước khi phần lớn bean được tạo. Đây là lý do một số thuộc tính điều khiển việc nạp cấu hình phải được đặt ở nguồn sớm, thay vì trong một bean thông thường.
+Config Data is processed early so that properties critical to startup are known before most beans are created. This is why certain properties that control configuration loading must be placed in an early source rather than inside a regular bean.
 
-## 2. Quy tắc tổng quát: nguồn được xử lý sau có thể ghi đè nguồn trước
+## 2. General Rule: Later-Processed Sources Can Override Earlier Ones
 
-Khi cùng một khóa xuất hiện trong nhiều nguồn cấu hình, nguồn có độ ưu tiên cao hơn sẽ cung cấp giá trị được sử dụng. Trong chuỗi Config Data, các vị trí và tài liệu được xử lý theo thứ tự; nguồn có precedence cao hơn có thể ghi đè giá trị từ nguồn có precedence thấp hơn.
+When the same key appears in multiple configuration sources, the source with higher precedence supplies the value that gets used. In the Config Data chain, locations and documents are processed in order; a source with higher precedence can override a value from a source with lower precedence.
 
-Ví dụ, ứng dụng có cấu hình mặc định:
+For example, the application has a default configuration:
 
 ```yaml
 # application.yml
@@ -66,7 +66,7 @@ catalog:
     timeout: 3s
 ```
 
-Và cấu hình production:
+And a production configuration:
 
 ```yaml
 # application-prod.yml
@@ -75,25 +75,25 @@ catalog:
     base-url: https://search.prod.internal
 ```
 
-Khi profile `prod` hoạt động, `catalog.search.base-url` nhận giá trị production. Khóa `catalog.search.timeout` không được khai báo trong tệp profile nên vẫn dùng giá trị `3s` từ cấu hình chung.
+When the `prod` profile is active, `catalog.search.base-url` receives the production value. The key `catalog.search.timeout` is not declared in the profile file, so it continues to use the value `3s` from the shared configuration.
 
-Spring không hợp nhất chuỗi hoặc cộng các giá trị của cùng một khóa. Nó chọn giá trị từ nguồn ưu tiên cao nhất có khai báo khóa đó. Các khóa không trùng vẫn có thể được lấy từ những nguồn có ưu tiên thấp hơn.
+Spring does not concatenate strings or combine values for the same key. It selects the value from the highest-precedence source that declares that key. Non-overlapping keys can still be picked up from lower-precedence sources.
 
-## 3. Vị trí cấu hình mặc định
+## 3. Default Configuration Locations
 
-Nếu không tùy chỉnh các thuộc tính tìm kiếm, Spring Boot tìm Config Data ở các vị trí mặc định, gồm các vị trí classpath và filesystem. Các vị trí thường gặp được xét theo thứ tự từ thấp đến cao như sau:
+Without customizing search properties, Spring Boot looks for Config Data in default locations across both the classpath and the filesystem. Common locations are evaluated in order from lowest to highest precedence as follows:
 
-| Thứ tự | Vị trí | Ví dụ |
+| Order | Location | Example |
 |---|---|---|
-| 1 | Gốc classpath | `classpath:/application.yml` |
-| 2 | Thư mục `config` trong classpath | `classpath:/config/application.yml` |
-| 3 | Thư mục hiện tại | `file:./application.yml` |
-| 4 | Thư mục `config` bên ngoài | `file:./config/application.yml` |
-| 5 | Các thư mục con trực tiếp của `config` bên ngoài | `file:./config/*/application.yml` |
+| 1 | Classpath root | `classpath:/application.yml` |
+| 2 | `config` directory on the classpath | `classpath:/config/application.yml` |
+| 3 | Current working directory | `file:./application.yml` |
+| 4 | External `config` directory | `file:./config/application.yml` |
+| 5 | Direct subdirectories of the external `config` directory | `file:./config/*/application.yml` |
 
-Các vị trí bên ngoài ứng dụng có thể ghi đè cấu hình đóng gói trong JAR. Đây là cách triển khai phổ biến: build một artifact, sau đó cấp tệp cấu hình riêng cho từng môi trường mà không cần build lại.
+Locations outside the application can override configuration packaged inside the JAR. This is a common deployment pattern: build a single artifact, then provide environment-specific configuration files without rebuilding.
 
-Ví dụ cấu trúc triển khai:
+Example deployment structure:
 
 ```text
 deployment/
@@ -102,15 +102,15 @@ deployment/
     └── application.yml
 ```
 
-Nếu JAR chứa `application.yml` với `catalog.search.timeout: 3s`, còn `./config/application.yml` khai báo `catalog.search.timeout: 5s`, giá trị từ tệp bên ngoài được ưu tiên hơn do vị trí filesystem được xử lý sau trong thứ tự mặc định.
+If the JAR contains `application.yml` with `catalog.search.timeout: 3s`, while `./config/application.yml` declares `catalog.search.timeout: 5s`, the value from the external file takes precedence because filesystem locations are processed later in the default order.
 
-Tệp cấu hình bên ngoài thường phù hợp cho endpoint, timeout, mức log và các giá trị thay đổi theo môi trường. Bí mật như password hoặc token nên được cấp từ secret store hoặc nguồn được bảo vệ, thay vì commit vào thư mục triển khai.
+External configuration files are well suited for endpoints, timeouts, log levels, and values that vary by environment. Secrets such as passwords or tokens should be supplied from a secret store or protected source rather than committed to a deployment directory.
 
-## 4. Cấu hình chung và cấu hình theo profile
+## 4. Shared Configuration and Profile-Specific Configuration
 
-Spring Boot hỗ trợ tên tệp `application-{profile}.properties` và `application-{profile}.yml`. Tệp profile-specific chỉ được nạp khi profile tương ứng hoạt động.
+Spring Boot supports the naming conventions `application-{profile}.properties` and `application-{profile}.yml`. A profile-specific file is only loaded when its corresponding profile is active.
 
-Ví dụ:
+For example:
 
 ```text
 application.yml
@@ -119,7 +119,7 @@ application-test.yml
 application-prod.yml
 ```
 
-Tệp `application.yml` cung cấp giá trị chung. Tệp `application-prod.yml` bổ sung hoặc ghi đè giá trị cho profile `prod`.
+The `application.yml` file provides shared values. The `application-prod.yml` file adds or overrides values for the `prod` profile.
 
 ```yaml
 # application.yml
@@ -138,31 +138,31 @@ catalog:
     timeout: 2s
 ```
 
-Với `SPRING_PROFILES_ACTIVE=prod`, kết quả là:
+With `SPRING_PROFILES_ACTIVE=prod`, the result is:
 
-| Khóa | Giá trị hiệu lực | Nguồn |
+| Key | Effective Value | Source |
 |---|---|---|
 | `catalog.search.base-url` | `https://search.prod.internal` | `application-prod.yml` |
 | `catalog.search.timeout` | `2s` | `application-prod.yml` |
 | `catalog.search.retry-count` | `2` | `application.yml` |
 
-Tài liệu profile-specific có ưu tiên cao hơn tài liệu không gắn profile tương ứng trong cùng quy trình Config Data. Vì vậy, có thể giữ mặc định dùng chung trong một tệp và chỉ khai báo phần khác biệt trong từng profile.
+Profile-specific documents have higher precedence than their corresponding profile-unspecific documents within the same Config Data process. Therefore, you can keep shared defaults in one file and only declare differences per profile.
 
-### Khi nhiều profile cùng hoạt động
+### When Multiple Profiles Are Active Together
 
-Có thể kích hoạt nhiều profile, phân tách bằng dấu phẩy:
+Multiple profiles can be activated as a comma-separated list:
 
 ```bash
 SPRING_PROFILES_ACTIVE=prod,observability java -jar catalog-service.jar
 ```
 
-Khi nhiều profile cùng cung cấp một khóa, profile được xử lý sau có thể ghi đè profile được xử lý trước. Ví dụ, nếu `application-prod.yml` đặt mức log `INFO` và `application-observability.yml` đặt `DEBUG`, profile `observability` đứng sau có thể quyết định giá trị cuối cùng của khóa đó.
+When multiple profiles provide the same key, the profile processed later can override the profile processed earlier. For example, if `application-prod.yml` sets the log level to `INFO` and `application-observability.yml` sets it to `DEBUG`, the `observability` profile listed later can determine the final value of that key.
 
-Thứ tự profile vì thế là một phần của cấu hình triển khai. Hãy tránh để nhiều profile ghi đè cùng khóa nếu không có chủ đích; nếu cần, xác nhận bằng Environment thực tế thay vì suy luận từ tên profile.
+Profile ordering is therefore part of your deployment configuration. Avoid having multiple profiles override the same key unintentionally; when necessary, verify with the actual `Environment` instead of inferring from profile names.
 
-## 5. Nhiều tài liệu trong một YAML
+## 5. Multiple Documents in One YAML File
 
-Một tệp YAML có thể chứa nhiều tài liệu, phân tách bằng `---`. Dùng `spring.config.activate.on-profile` để xác định tài liệu nào được áp dụng:
+A single YAML file can contain multiple documents separated by `---`. Use `spring.config.activate.on-profile` to specify which document applies:
 
 ```yaml
 # application.yml
@@ -182,13 +182,13 @@ catalog:
     timeout: 2s
 ```
 
-Tài liệu đầu tiên không gắn profile và luôn được xét. Tài liệu thứ hai chỉ được áp dụng khi profile `prod` hoạt động. Kết quả tương đương việc đặt cấu hình chung trong `application.yml` và cấu hình riêng trong `application-prod.yml`.
+The first document is not bound to a profile and is always evaluated. The second document only applies when the `prod` profile is active. The result is equivalent to putting shared configuration in `application.yml` and specific configuration in `application-prod.yml`.
 
-Không khai báo `spring.profiles.active`, `spring.profiles.default`, `spring.profiles.include` hoặc `spring.profiles.group` bên trong một tài liệu profile-specific hay tài liệu được kích hoạt bằng `on-profile`. Các thuộc tính này dùng để xác định profile và phải có mặt trong tài liệu không gắn profile.
+Do not declare `spring.profiles.active`, `spring.profiles.default`, `spring.profiles.include`, or `spring.profiles.group` inside a profile-specific document or a document activated via `on-profile`. These properties determine which profiles are active and must reside in a profile-unspecific document.
 
-## 6. Import một nguồn Config Data
+## 6. Importing a Config Data Source
 
-`spring.config.import` cho phép thêm một nguồn cấu hình vào quá trình Config Data. Ví dụ import một tệp properties bên ngoài:
+`spring.config.import` lets you add a configuration source to the Config Data process. For example, importing an external properties file:
 
 ```yaml
 spring:
@@ -196,11 +196,11 @@ spring:
     import: "optional:file:./config/extra.properties"
 ```
 
-Tiền tố `optional:` cho phép ứng dụng tiếp tục nếu nguồn được import không tồn tại hoặc không thể tải theo điều kiện hỗ trợ của loader. Nếu bỏ `optional:`, nguồn được yêu cầu và lỗi tải có thể làm ứng dụng không khởi động.
+The `optional:` prefix allows the application to continue if the imported source does not exist or cannot be loaded according to the loader's supported conditions. If `optional:` is omitted, the source is required and a loading failure can prevent the application from starting.
 
-Một điểm quan trọng về precedence: dữ liệu được import có ưu tiên cao hơn tài liệu khai báo `spring.config.import`. Vì vậy, nếu cả hai cùng khai báo `catalog.search.timeout`, giá trị trong nguồn được import sẽ thắng giá trị ở tài liệu chứa câu lệnh import.
+An important point about precedence: imported data has higher precedence than the document that declares `spring.config.import`. Therefore, if both declare `catalog.search.timeout`, the value in the imported source overrides the value in the document containing the import statement.
 
-Ví dụ:
+For example:
 
 ```yaml
 # application.yml
@@ -220,11 +220,11 @@ catalog:
     timeout: 5s
 ```
 
-Kết quả là `catalog.search.timeout=5s`, vì nguồn `extra.yml` được import có precedence cao hơn tài liệu chứa import.
+The result is `catalog.search.timeout=5s`, because the imported `extra.yml` source has higher precedence than the document declaring the import.
 
-### Nhiều nguồn import
+### Multiple Imported Sources
 
-Một tài liệu có thể import nhiều nguồn:
+A document can import multiple sources:
 
 ```yaml
 spring:
@@ -234,13 +234,13 @@ spring:
       - "optional:file:./config/override.yml"
 ```
 
-Thứ tự import trong tài liệu được giữ khi Config Data xử lý các nguồn. Khi nhiều nguồn import cùng khai báo một khóa, cần xem thứ tự các property source thực tế và kiểm thử giá trị cuối cùng theo phiên bản Spring Boot đang dùng. Không nên dựa vào danh sách import khó hiểu hoặc khai báo lặp cùng một khóa nếu không cần thiết.
+The import order in the document is preserved as Config Data processes the sources. When multiple imported sources declare the same key, check the actual property source order and test the final value for your Spring Boot version. Avoid relying on confusing import lists or repeatedly declaring the same key unless necessary.
 
-Spring Boot chỉ import một nguồn một lần nếu cùng location được khai báo nhiều lần. Nếu nguồn có profile-specific variant, Config Data có thể tìm và nạp biến thể phù hợp với active profiles theo quy tắc của loader.
+Spring Boot only imports a source once if the same location is declared multiple times. If a source has profile-specific variants, Config Data can locate and load variants matching the active profiles according to the loader's rules.
 
-## 7. Import Spring Cloud Config Server
+## 7. Importing Spring Cloud Config Server
 
-Spring Cloud Config Client tích hợp với Config Data bằng location `configserver:`. Ví dụ:
+Spring Cloud Config Client integrates with Config Data using the `configserver:` location. For example:
 
 ```yaml
 spring:
@@ -250,9 +250,9 @@ spring:
     import: "configserver:http://config-server:8888"
 ```
 
-Client yêu cầu cấu hình từ xa theo application name, profile và label. Các nguồn từ Config Server được đưa vào chuỗi Config Data của ứng dụng. Dữ liệu import từ Config Server có precedence cao hơn tài liệu khai báo import theo quy tắc Config Data; các nguồn bên ngoài Config Data như biến môi trường và tham số dòng lệnh vẫn có thể ghi đè chúng theo thứ tự ưu tiên tổng thể của Spring Boot.
+The client requests remote configuration by application name, profile, and label. Sources from Config Server are inserted into the application's Config Data chain. Data imported from Config Server has higher precedence than the document declaring the import per Config Data rules; sources outside Config Data such as environment variables and command-line arguments can still override them according to Spring Boot's overall precedence order.
 
-Nếu Config Server không bắt buộc trong local, có thể dùng:
+If Config Server is not required locally, you can use:
 
 ```yaml
 spring:
@@ -260,88 +260,88 @@ spring:
     import: "optional:configserver:http://localhost:8888"
 ```
 
-Trong production, nếu ứng dụng không thể hoạt động đúng khi thiếu cấu hình từ xa, hãy dùng import bắt buộc và thiết kế readiness/khởi động phù hợp. `optional:` không thay đổi thứ tự ưu tiên; nó thay đổi cách ứng dụng xử lý khi nguồn không thể được tải.
+In production, if the application cannot function properly without remote configuration, use a mandatory import and design appropriate readiness/startup handling. `optional:` does not change precedence order; it changes how the application behaves when the source cannot be loaded.
 
-### Nguồn local và nguồn remote cùng khai báo khóa
+### Local and Remote Sources Declaring the Same Key
 
-Khi Config Server và tệp local cùng có `catalog.search.base-url`, kết quả phụ thuộc cách import và thứ tự Config Data. Với import được khai báo trong `application.yml`, giá trị từ Config Server có thể ghi đè giá trị trong tài liệu đó. Nếu cần một nguồn local khác ghi đè remote, hãy đặt nguồn đó ở vị trí có precedence cao hơn theo cơ chế Config Data hoặc cấp giá trị qua biến môi trường/CLI.
+When both Config Server and a local file contain `catalog.search.base-url`, the result depends on how the import is configured and the Config Data order. With an import declared in `application.yml`, the value from Config Server can override the value in that document. If you need another local source to override the remote one, place that source at a higher-precedence position in Config Data or supply the value via environment variables/CLI.
 
-Không mặc định rằng mọi giá trị từ Config Server luôn thắng mọi nguồn khác. Hãy kiểm tra danh sách `PropertySource` của client để biết thứ tự thực tế, nhất là khi ứng dụng còn dùng tệp ngoài, nhiều import hoặc cơ chế bootstrap cũ.
+Do not assume that every value from Config Server always beats every other source. Inspect the client's `PropertySource` list to see the actual order, especially when the application also uses external files, multiple imports, or legacy bootstrap configuration.
 
-## 8. spring.config.location và spring.config.additional-location
+## 8. spring.config.location and spring.config.additional-location
 
-Hai thuộc tính này điều khiển nơi Spring Boot tìm Config Data:
+These two properties control where Spring Boot looks for Config Data:
 
-| Thuộc tính | Hành vi |
+| Property | Behavior |
 |---|---|
-| `spring.config.location` | Thay thế các vị trí tìm kiếm mặc định bằng vị trí được chỉ định. |
-| `spring.config.additional-location` | Bổ sung vị trí mới bên cạnh các vị trí mặc định. |
+| `spring.config.location` | Replaces the default search locations with the specified locations. |
+| `spring.config.additional-location` | Adds new locations alongside the default locations. |
 
-Ví dụ thay thế vị trí mặc định:
+Example replacing the default locations:
 
 ```bash
 java -jar catalog-service.jar \
   --spring.config.location=file:./deployment-config/
 ```
 
-Ứng dụng tìm cấu hình ở vị trí được chỉ định. Các vị trí mặc định không còn tự động được sử dụng, trừ khi được khai báo lại.
+The application searches for configuration in the specified location. Default locations are no longer used automatically unless explicitly re-declared.
 
-Ví dụ bổ sung vị trí:
+Example adding locations:
 
 ```bash
 java -jar catalog-service.jar \
   --spring.config.additional-location=optional:file:./deployment-config/
 ```
 
-Ứng dụng vẫn tìm các vị trí mặc định và bổ sung thư mục `deployment-config`. Các giá trị trong vị trí bổ sung được xử lý ở mức ưu tiên cao hơn các vị trí mặc định tương ứng, nên có thể ghi đè cấu hình đóng gói.
+The application still searches the default locations and adds the `deployment-config` directory. Values in additional locations are processed with higher precedence than the corresponding default locations, so they can override packaged configuration.
 
-Các thuộc tính này phải được cung cấp đủ sớm để ảnh hưởng đến quá trình Config Data, ví dụ qua biến môi trường, thuộc tính JVM hoặc tham số dòng lệnh. Không khai báo chúng trong chính tệp mà chúng cần quyết định vị trí tìm kiếm.
+These properties must be provided early enough to influence the Config Data process, such as via environment variables, JVM properties, or command-line arguments. Do not declare them inside the very files whose search locations they are meant to determine.
 
-## 9. Location groups: dấu phẩy và dấu chấm phẩy
+## 9. Location Groups: Commas and Semicolons
 
-Khi chỉ định nhiều location, dấu phân cách có ý nghĩa:
+When specifying multiple locations, the separator carries meaning:
 
-- Dấu phẩy `,` tách các location group; các group được xử lý theo thứ tự.
-- Dấu chấm phẩy `;` đặt nhiều location trong cùng một group, tức cùng một mức ưu tiên khi xử lý tài liệu theo profile.
+- A comma `,` separates location groups; groups are processed in order.
+- A semicolon `;` places multiple locations in the same group, giving them the same precedence level when processing profile-specific documents.
 
-Ví dụ:
+For example:
 
 ```bash
 --spring.config.location=classpath:/cfg/,file:./cfg/
 ```
 
-Hai location thuộc hai group riêng. Khi xử lý nhiều profile, profile-specific file của group sau có thể ghi đè profile-specific file của group trước.
+The two locations belong to two separate groups. When processing multiple profiles, a profile-specific file in the later group can override a profile-specific file in the earlier group.
 
-So với:
+Compare with:
 
 ```bash
 --spring.config.location=classpath:/cfg/;file:./cfg/
 ```
 
-Hai location nằm trong cùng một group. Cách nhóm này hữu ích khi muốn các tệp profile-specific ở nhiều vị trí được xét cùng một mức trước khi chuyển sang group tiếp theo.
+The two locations are in the same group. This grouping is useful when you want profile-specific files across multiple locations to be evaluated at the same level before moving on to the next group.
 
-Sự khác nhau trở nên quan trọng khi ứng dụng kích hoạt nhiều profile. Nếu cần thứ tự rõ ràng giữa cấu hình chung, cấu hình theo profile và cấu hình override bên ngoài, hãy dùng location group có chủ đích và kiểm tra kết quả thực tế.
+The difference matters when the application activates multiple profiles. If you need a clear order between shared configuration, profile-specific configuration, and external overrides, use location groups intentionally and verify the actual result.
 
-## 10. Thứ tự Config Data trong tổng thể PropertySource
+## 10. Config Data Order Within the Overall PropertySource Hierarchy
 
-Config Data chỉ là một phần của thứ tự ưu tiên cấu hình tổng thể trong Spring Boot. Một số nguồn phổ biến, xếp từ ưu tiên thấp đến cao, gồm:
+Config Data is only one part of Spring Boot's overall configuration precedence order. Common sources, ordered from lowest to highest precedence, include:
 
-| Mức tương đối | Nguồn | Ví dụ |
+| Relative Level | Source | Example |
 |---|---|---|
-| Thấp | Giá trị mặc định của ứng dụng | `SpringApplication.setDefaultProperties(...)` |
-| | `@PropertySource` | Tệp được khai báo trên lớp cấu hình Spring |
-| | Config Data | `application.yml`, profile-specific file, import và Config Server |
-| | Thuộc tính ngẫu nhiên | `RandomValuePropertySource` |
-| | Biến môi trường hệ điều hành | `CATALOG_SEARCH_TIMEOUT` |
-| | Thuộc tính hệ thống JVM | `-Dcatalog.search.timeout=7s` |
-| | JNDI, ServletContext hoặc ServletConfig | Tham số do container cung cấp trong ứng dụng web |
-| | `SPRING_APPLICATION_JSON` | JSON truyền qua biến môi trường hoặc thuộc tính JVM |
-| Cao | Tham số dòng lệnh Spring Boot | `--catalog.search.timeout=9s` |
-| | Nguồn thuộc tính dành cho test | `@DynamicPropertySource`, `@TestPropertySource`, thuộc tính của `@SpringBootTest` |
+| Low | Application default properties | `SpringApplication.setDefaultProperties(...)` |
+| | `@PropertySource` | Files declared on a Spring configuration class |
+| | Config Data | `application.yml`, profile-specific files, imports, and Config Server |
+| | Random values | `RandomValuePropertySource` |
+| | OS environment variables | `CATALOG_SEARCH_TIMEOUT` |
+| | JVM system properties | `-Dcatalog.search.timeout=7s` |
+| | JNDI, ServletContext, or ServletConfig | Parameters provided by the container in web applications |
+| | `SPRING_APPLICATION_JSON` | JSON passed via an environment variable or JVM property |
+| High | Spring Boot command-line arguments | `--catalog.search.timeout=9s` |
+| | Test property sources | `@DynamicPropertySource`, `@TestPropertySource`, `@SpringBootTest` properties |
 
-Thứ tự đầy đủ có thể có thêm nguồn theo môi trường chạy, test và DevTools. Bảng trên tập trung vào các nguồn thường gặp để minh họa rằng biến môi trường và CLI có thể ghi đè Config Data.
+The full order may include additional sources depending on the runtime environment, tests, and DevTools. The table above focuses on common sources to illustrate that environment variables and CLI arguments can override Config Data.
 
-Ví dụ:
+For example:
 
 ```yaml
 # application.yml
@@ -355,20 +355,20 @@ CATALOG_SEARCH_TIMEOUT=5s java -jar catalog-service.jar \
   --catalog.search.timeout=9s
 ```
 
-Giá trị hiệu lực là `9s` vì tham số dòng lệnh có precedence cao hơn biến môi trường, và cả hai đều cao hơn Config Data. Điều này hữu ích cho override có chủ đích, nhưng cũng có thể gây khó điều tra nếu pipeline vô tình truyền tham số cũ.
+The effective value is `9s` because command-line arguments have higher precedence than environment variables, and both have higher precedence than Config Data. This is useful for intentional overrides, but can also make troubleshooting harder if a pipeline accidentally passes stale arguments.
 
-## 11. Thuộc tính điều khiển profile phải được khai báo đúng chỗ
+## 11. Profile-Control Properties Must Be Declared in the Right Place
 
-Các thuộc tính điều khiển việc chọn profile ảnh hưởng đến chính quá trình nạp Config Data:
+Properties that control profile selection affect the Config Data loading process itself:
 
-- `spring.profiles.active`: profile được kích hoạt.
-- `spring.profiles.default`: profile mặc định khi không có profile active.
-- `spring.profiles.include`: bổ sung profile.
-- `spring.profiles.group`: gom nhiều profile dưới một tên.
+- `spring.profiles.active`: activated profiles.
+- `spring.profiles.default`: default profile when no profile is active.
+- `spring.profiles.include`: additional profiles to include.
+- `spring.profiles.group`: groups multiple profiles under a single name.
 
-Chúng phải được khai báo trong tài liệu không gắn profile. Không đặt `spring.profiles.active` trong `application-prod.yml` hoặc tài liệu `on-profile: prod`, vì Spring cần biết profile nào hoạt động trước khi quyết định nạp tài liệu đó.
+They must be declared in a profile-unspecific document. Do not place `spring.profiles.active` in `application-prod.yml` or an `on-profile: prod` document, because Spring needs to know which profiles are active before deciding to load that document.
 
-Ví dụ:
+For example:
 
 ```yaml
 # application.yml
@@ -380,21 +380,21 @@ spring:
         - observability
 ```
 
-Khi chạy `--spring.profiles.active=production`, Spring kích hoạt group và các profile thành viên. Các tệp `application-prod.yml` và `application-observability.yml` được xét theo quy tắc profile-specific.
+When running `--spring.profiles.active=production`, Spring activates the group and its member profiles. Both `application-prod.yml` and `application-observability.yml` are evaluated according to profile-specific rules.
 
-## 12. Chẩn đoán giá trị bị ghi đè
+## 12. Diagnosing Overridden Values
 
-Khi một bean nhận giá trị khác mong đợi, hãy xác định khóa chính xác rồi kiểm tra theo trình tự:
+When a bean receives an unexpected value, identify the exact key and inspect in sequence:
 
-1. Xác nhận profile thực tế bằng `Environment.getActiveProfiles()`.
-2. Xác nhận vị trí Config Data đã được nạp, gồm classpath, filesystem và import.
-3. Kiểm tra tệp profile-specific có ghi đè tệp chung hay không.
-4. Kiểm tra thứ tự các location group và các import.
-5. Kiểm tra biến môi trường, thuộc tính JVM, `SPRING_APPLICATION_JSON` và tham số dòng lệnh.
-6. Đọc danh sách `PropertySource` theo thứ tự ưu tiên và xác định nguồn đầu tiên có khóa.
-7. Nếu dùng Config Server, kiểm tra application name, profile, label và property sources từ xa.
+1. Confirm the active profiles using `Environment.getActiveProfiles()`.
+2. Confirm which Config Data locations were loaded, including classpath, filesystem, and imports.
+3. Check whether a profile-specific file overrides the shared file.
+4. Check the order of location groups and imports.
+5. Check environment variables, JVM properties, `SPRING_APPLICATION_JSON`, and command-line arguments.
+6. Read the `PropertySource` list in precedence order and identify the first source containing the key.
+7. If using Config Server, verify the application name, profile, label, and remote property sources.
 
-Có thể đọc giá trị cuối cùng qua `Environment`:
+You can read the final value through `Environment`:
 
 ```java
 import org.slf4j.Logger;
@@ -418,36 +418,36 @@ public class SearchConfigurationReporter {
 }
 ```
 
-Ví dụ trên chỉ ghi nhận khóa có được cấu hình hay không để tránh lộ giá trị nhạy cảm. Trong một bài kiểm tra local có dữ liệu không nhạy cảm, có thể đọc trực tiếp giá trị để xác nhận.
+The example above only logs whether the key is configured to avoid exposing sensitive values. In a local test with non-sensitive data, you can read and verify the value directly.
 
-Không ghi toàn bộ nội dung của mỗi nguồn ra log. Chúng có thể chứa password, token, URL nội bộ hoặc khóa mã hóa. Nếu bật Actuator `env` để chẩn đoán, hãy giới hạn quyền truy cập và cấu hình che giấu giá trị nhạy cảm.
+Do not log the entire contents of every source. They may contain passwords, tokens, internal URLs, or encryption keys. If you enable Actuator's `env` endpoint for diagnostics, restrict access and configure sanitization for sensitive values.
 
-## 13. Những lỗi cấu hình thường gặp
+## 13. Common Configuration Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Tệp ngoài không ghi đè tệp trong JAR | Dùng `spring.config.location` sai hoặc đường dẫn không được nạp | Kiểm tra đường dẫn, dấu `/` cuối thư mục và dùng `additional-location` nếu muốn bổ sung. |
-| Profile không áp dụng | Tên profile sai hoặc chưa được kích hoạt | Kiểm tra `SPRING_PROFILES_ACTIVE` và tên `application-{profile}.yml`. |
-| Import không được tải | Thiếu loader, URI sai hoặc nguồn bắt buộc không sẵn sàng | Kiểm tra dependency, scheme và log Config Data. |
-| Giá trị từ import không như mong đợi | Hiểu sai precedence giữa imported document và document khai báo import | Kiểm tra property source và thứ tự import. |
-| CLI không có tác dụng | Đặt đối số sai cú pháp hoặc truyền cho JVM thay vì ứng dụng | Dùng `--key=value` sau `-jar` cho tham số Spring Boot. |
-| Client dùng giá trị khác Config Server | Nguồn local, env hoặc CLI ghi đè remote | Kiểm tra Environment cuối cùng ở client. |
+| External file does not override JAR file | Misconfigured `spring.config.location` or path not loaded | Check the path, trailing `/` on directories, and use `additional-location` if you want to append. |
+| Profile does not apply | Wrong profile name or not activated | Check `SPRING_PROFILES_ACTIVE` and the `application-{profile}.yml` filename. |
+| Import fails to load | Missing loader, invalid URI, or required source unavailable | Check dependencies, URI scheme, and Config Data logs. |
+| Imported value is unexpected | Misunderstood precedence between imported document and importing document | Inspect the property sources and import order. |
+| CLI argument has no effect | Wrong argument syntax or passed to the JVM instead of the application | Use `--key=value` after `-jar` for Spring Boot arguments. |
+| Client uses a different value than Config Server | Local file, env var, or CLI overrides remote | Inspect the final `Environment` on the client. |
 
-Khi sửa lỗi, thay đổi từng yếu tố một. Nếu đồng thời đổi profile, location, import và biến môi trường, sẽ khó xác định yếu tố nào làm thay đổi kết quả.
+When troubleshooting, change one factor at a time. Changing profiles, locations, imports, and environment variables simultaneously makes it hard to tell which change altered the outcome.
 
-## 14. Ví dụ tổng hợp: cùng một JAR cho local và production
+## 14. End-to-End Example: Same JAR for Local and Production
 
-Giả sử JAR chứa cấu hình mặc định:
+Suppose the JAR contains default configuration:
 
 ```yaml
-# application.yml trong JAR
+# application.yml in JAR
 catalog:
   search:
     base-url: http://localhost:9080
     timeout: 3s
 ```
 
-Thư mục triển khai production có:
+The production deployment directory contains:
 
 ```yaml
 # ./config/application-prod.yml
@@ -457,36 +457,36 @@ catalog:
     timeout: 2s
 ```
 
-Khởi động:
+Startup command:
 
 ```bash
 SPRING_PROFILES_ACTIVE=prod java -jar catalog-service.jar
 ```
 
-Spring Boot tìm cấu hình đóng gói và cấu hình bên ngoài, sau đó áp dụng profile `prod`. Tệp bên ngoài và profile-specific ghi đè các giá trị tương ứng trong JAR. Nếu deployment còn truyền:
+Spring Boot discovers packaged and external configuration, then applies the `prod` profile. The external and profile-specific file overrides the corresponding values in the JAR. If the deployment also passes:
 
 ```bash
 --catalog.search.timeout=5s
 ```
 
-thì timeout cuối cùng là `5s`, vì tham số dòng lệnh có độ ưu tiên cao hơn Config Data.
+then the final timeout is `5s`, because command-line arguments have higher precedence than Config Data.
 
-Luồng này cho phép build artifact một lần và triển khai ở nhiều môi trường. Các khác biệt được cấp từ cấu hình bên ngoài và profile; những override tạm thời có thể được truyền qua CLI hoặc biến môi trường, nhưng cần được quản lý để không tạo ra cấu hình khó tái hiện.
+This workflow lets you build an artifact once and deploy it across multiple environments. Environment differences are supplied via external configuration and profiles; temporary overrides can be passed via CLI or environment variables, though they should be managed carefully so they do not produce hard-to-reproduce configurations.
 
-## 15. Những điểm cần ghi nhớ
+## 15. Key Takeaways
 
-- Config Data là cơ chế Spring Boot tìm, đọc và kết hợp cấu hình trước khi hoàn tất tạo ApplicationContext.
-- Tệp bên ngoài có thể ghi đè cấu hình đóng gói trong JAR theo thứ tự vị trí mặc định.
-- Tệp profile-specific ghi đè giá trị tương ứng trong tài liệu không gắn profile.
-- Dữ liệu được import qua `spring.config.import` có ưu tiên cao hơn tài liệu khai báo import.
-- `spring.config.location` thay thế vị trí mặc định; `spring.config.additional-location` bổ sung vị trí.
-- Dấu phẩy tạo location group riêng; dấu chấm phẩy đặt nhiều location trong cùng group.
-- Biến môi trường, thuộc tính JVM và tham số dòng lệnh có thể ghi đè Config Data theo thứ tự PropertySource tổng thể.
-- Kiểm tra active profiles, location, import và property source khi giá trị hiệu lực khác mong đợi.
+- Config Data is the mechanism Spring Boot uses to locate, read, and combine configuration before finishing ApplicationContext creation.
+- External files can override configuration packaged in the JAR according to the default location order.
+- Profile-specific files override corresponding values in profile-unspecific documents.
+- Data imported via `spring.config.import` has higher precedence than the document declaring the import.
+- `spring.config.location` replaces default locations; `spring.config.additional-location` adds locations.
+- Commas create separate location groups; semicolons place multiple locations within the same group.
+- Environment variables, JVM properties, and command-line arguments can override Config Data according to the overall PropertySource order.
+- Inspect active profiles, locations, imports, and property sources whenever an effective value differs from expectations.
 
-Nắm được precedence của Config Data giúp bạn dự đoán giá trị cuối cùng trước khi triển khai. Khi cấu hình được tổ chức theo tệp chung, profile, import và vị trí bên ngoài có chủ đích, cùng một ứng dụng Spring Boot có thể chạy nhất quán trên nhiều môi trường và dễ điều tra khi có giá trị bị ghi đè.
+Understanding Config Data precedence helps you predict final values before deployment. When configuration is intentionally organized across shared files, profiles, imports, and external locations, the same Spring Boot application can run consistently across environments and remain easy to inspect when values are overridden.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot – Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html)
 - [Spring Boot – Profiles](https://docs.spring.io/spring-boot/reference/features/profiles.html)

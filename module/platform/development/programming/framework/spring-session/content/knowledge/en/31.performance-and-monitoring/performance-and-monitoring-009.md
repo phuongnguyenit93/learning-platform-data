@@ -1,41 +1,41 @@
-# Metric, trace và ghi log tương quan mà không công bố định danh thô
+# Metrics, Traces, and Correlated Logging Without Exposing Raw Identifiers
 
-Spring Session lưu trạng thái phiên ở một kho dùng chung như Redis hoặc JDBC để nhiều instance có thể phục vụ cùng một người dùng. Khi sự cố xảy ra, nhóm vận hành cần biết request nào đã đọc hoặc ghi session, repository nào chậm, lỗi phát sinh ở node nào và phiên đã hết hạn hay bị thu hồi. Việc quan sát này phải được thực hiện mà không đưa session ID, cookie, token, user ID hoặc dữ liệu nhận dạng thô vào metric, trace hay log.
+Spring Session stores session state in a shared store such as Redis or JDBC so multiple instances can serve the same user. When an incident happens, operations teams need to know which requests read or wrote a session, which repository was slow, which node threw errors, and whether sessions expired or were revoked. This observability must be achieved without placing raw session IDs, cookies, tokens, user IDs, or identifying data into metrics, traces, or logs.
 
-Session ID là bearer credential: người có ID còn hiệu lực có thể thử tiếp tục phiên. Vì vậy, log nguyên ID để tìm kiếm nhanh tạo ra rủi ro chiếm quyền phiên. Đưa ID vào metric tag còn làm tăng cardinality, khiến hệ thống metrics tốn bộ nhớ và khó tổng hợp. Trace attribute và baggage cũng có thể được sao chép qua nhiều dịch vụ, exporter và hệ thống lưu trữ.
+A session ID is a bearer credential: anyone holding a valid ID can try to hijack the session. Therefore, logging raw IDs for quick search creates a session hijacking risk. Putting IDs into metric tags also blows up cardinality, inflating metrics memory and making aggregation difficult. Trace attributes and baggage can likewise be copied across many services, exporters, and storage backends.
 
-Bài này xây dựng cách quan sát Spring Session bằng ba tín hiệu bổ trợ: metric đo xu hướng và độ trễ, trace theo dõi đường đi của một request, log có cấu trúc ghi ngữ cảnh cần thiết. Trọng tâm là dùng nhãn có cardinality thấp, trace ID/request ID để tương quan, che dữ liệu nhạy cảm, và chỉ dùng định danh giả danh có kiểm soát khi thực sự cần điều tra.
+This lesson builds a Spring Session observability approach using three complementary signals: metrics to measure trends and latency, traces to follow a request's path, and structured logs to capture essential context. The focus is on low-cardinality labels, trace IDs/request IDs for correlation, redacting sensitive data, and using controlled pseudonymized identifiers only when genuinely needed for investigations.
 
-## 1. Ba tín hiệu quan sát có vai trò khác nhau
+## 1. The three observability signals play different roles
 
-Metrics, traces và logs trả lời những câu hỏi khác nhau:
+Metrics, traces, and logs answer different questions:
 
-| Tín hiệu | Câu hỏi chính | Ví dụ trong Spring Session |
+| Signal | Primary question | Spring Session example |
 |---|---|---|
-| Metric | Điều gì đang tăng, giảm hoặc vượt ngưỡng? | Tỷ lệ repository timeout, độ trễ save, số lỗi serialization |
-| Trace | Một request đã đi qua những thành phần nào và chậm ở đâu? | HTTP request → WebSession → Redis GET → handler → Redis write |
-| Log | Điều gì đã xảy ra trong một trường hợp cụ thể? | Repository save thất bại vì timeout ở node phiên bản V2 |
-| Event | Có thay đổi vòng đời nào cần phản ứng? | Session expired, deleted hoặc created |
+| Metric | What is rising, falling, or breaching thresholds? | Repository timeout rate, save latency, serialization error counts |
+| Trace | Which components did a request traverse and where did it slow down? | HTTP request → WebSession → Redis GET → handler → Redis write |
+| Log | What happened in a specific case? | Repository save failed due to timeout on node version V2 |
+| Event | Is there a lifecycle change to react to? | Session expired, deleted, or created |
 
-Không dùng log để thay metric cho một xu hướng dài hạn. Không dùng metric để lưu từng session ID. Không tạo trace span cho mọi thao tác nhỏ nếu chi phí vượt giá trị chẩn đoán.
+Do not use logs as a substitute for metrics on long-term trends. Do not use metrics to store individual session IDs. Do not create trace spans for every tiny step if overhead outweighs diagnostic value.
 
-Một thiết kế tốt dùng metric để phát hiện vấn đề, trace để định vị đoạn chậm, log để giải thích sự kiện đã xảy ra. Cả ba dùng chung trace ID hoặc request ID khi có thể, nhưng không cần chia sẻ session ID.
+A sound design uses metrics to detect problems, traces to pinpoint slow segments, and logs to explain specific events. All three share a trace ID or request ID whenever possible, without ever needing to share a session ID.
 
-## 2. Những định danh không được ghi thô
+## 2. Identifiers that must never be recorded raw
 
-Các trường sau cần được coi là nhạy cảm trong telemetry:
+Treat the following fields as sensitive in telemetry:
 
-- Session ID, cookie value và header mang session ID.
-- Authorization header, access token, refresh token và CSRF token.
-- User ID, email, số điện thoại hoặc username nếu không cần thiết.
-- Principal, SecurityContext và authorities đầy đủ.
-- Nội dung session attributes như cart, hồ sơ, lựa chọn hoặc trạng thái nghiệp vụ.
-- Query string có thể chứa token, mã xác thực hoặc thông tin cá nhân.
-- Payload request/response có dữ liệu đăng nhập hoặc dữ liệu người dùng.
+- Session IDs, cookie values, and headers carrying session IDs.
+- Authorization headers, access tokens, refresh tokens, and CSRF tokens.
+- User IDs, emails, phone numbers, or usernames when unnecessary.
+- Principals, `SecurityContext`, and full authorities.
+- Session attribute contents such as carts, profiles, preferences, or business state.
+- Query strings that may contain tokens, auth codes, or personal data.
+- Request/response payloads containing login credentials or user data.
 
-Đặc biệt, không log nguyên request/response headers khi có Cookie hoặc Authorization. Không ghi nguyên đối tượng HttpServletRequest, ServerWebExchange, WebSession hoặc SecurityContext bằng cách gọi toString() không kiểm soát.
+In particular, never log raw request/response headers when `Cookie` or `Authorization` is present. Never dump whole `HttpServletRequest`, `ServerWebExchange`, `WebSession`, or `SecurityContext` objects via uncontrolled `toString()` calls.
 
-Ví dụ log nguy hiểm:
+Dangerous logging examples:
 
 ~~~java
 log.debug("Session loaded: {}", session);
@@ -43,25 +43,25 @@ log.info("Incoming Cookie header: {}", request.getHeader("Cookie"));
 log.info("Authenticated principal: {}", authentication);
 ~~~
 
-Các dòng trên có thể đưa session ID, thuộc tính, principal hoặc dữ liệu xác thực vào log tùy implementation. Thay vào đó, ghi operation, repository, outcome, duration, application version và request correlation ID.
+These lines can write session IDs, attributes, principals, or authentication data into logs depending on the implementation. Instead, log operation, repository, outcome, duration, application version, and request correlation ID.
 
-## 3. Dùng nhãn metric có cardinality thấp
+## 3. Use low-cardinality metric labels
 
-Metric backend như Prometheus tạo một time series cho mỗi tổ hợp metric name và label values. Nếu thêm session ID, user ID hoặc request ID làm label, mỗi phiên/request có thể tạo một series mới. Số series tăng nhanh và gây áp lực lên memory, CPU, storage và query.
+Metric backends like Prometheus create one time series per combination of metric name and label values. Adding session ID, user ID, or request ID as a label can spawn a new series for every session/request. Series count explodes, putting pressure on memory, CPU, storage, and queries.
 
-Nhãn phù hợp thường là các tập giá trị nhỏ, ổn định:
+Good labels usually come from small, stable value sets:
 
-| Nhãn | Ví dụ giá trị phù hợp |
+| Label | Example valid values |
 |---|---|
 | repository | redis, jdbc |
 | operation | create, find, save, delete |
 | outcome | success, not_found, timeout, unavailable, error, cancelled |
-| application_version | v1, v2 hoặc release cố định |
+| application_version | v1, v2, or a fixed release |
 | region | ap-southeast-1, eu-west-1 |
 | node_pool | web-a, web-b |
 | error_category | timeout, connection, serialization, unknown |
 
-Không dùng làm label:
+Never use as labels:
 
 - sessionId
 - userId
@@ -69,14 +69,14 @@ Không dùng làm label:
 - username
 - requestId
 - traceId
-- raw URL hoặc query string
+- raw URL or query string
 - exception message
-- giá trị attribute
-- IP đầy đủ nếu không có lý do vận hành và chính sách riêng
+- attribute values
+- full IP address without an operational justification and dedicated policy
 
-Tên exception class cũng có thể có cardinality cao nếu ứng dụng có exception động hoặc proxy-generated class. Ưu tiên map về một tập error_category cố định.
+Exception class names can also have high cardinality if an application uses dynamic or proxy-generated classes. Prefer mapping to a fixed `error_category` set.
 
-Ví dụ metric hợp lý:
+Reasonable metric examples:
 
 ~~~text
 spring_session_repository_operations_total{
@@ -93,48 +93,48 @@ spring_session_repository_operation_seconds_bucket{
 }
 ~~~
 
-Ví dụ không an toàn và không mở rộng được:
+Unsafe, unscalable examples:
 
 ~~~text
 spring_session_save_total{session_id="a7f..."}
 http_requests_total{user_id="user-93821"}
 ~~~
 
-Một quy tắc thực tế: nếu label có thể nhận một giá trị mới cho mỗi người dùng hoặc mỗi request, nó không phù hợp với metric dimension.
+A practical rule: if a label can take a new value per user or per request, it is unsuitable as a metric dimension.
 
-## 4. Chọn metric quan trọng cho Spring Session
+## 4. Choosing key metrics for Spring Session
 
-Không cần tạo hàng trăm metric. Hãy bắt đầu từ các thao tác ảnh hưởng trực tiếp tới độ tin cậy và độ trễ:
+You do not need hundreds of metrics. Start with operations that directly impact reliability and latency:
 
-| Metric | Loại | Mục đích |
+| Metric | Type | Purpose |
 |---|---|---|
-| repository operations | Counter hoặc Timer count | Đếm create/find/save/delete |
-| repository operation duration | Timer/Histogram | Theo dõi p50, p95, p99 |
-| repository errors | Counter | Đếm timeout, unavailable, serialization |
-| session expired/deleted | Counter | Quan sát vòng đời và cleanup |
-| session created | Counter | Theo dõi tốc độ tạo phiên |
-| active session estimate | Gauge | Theo dõi quy mô tổng thể nếu có nguồn số liệu hiệu quả |
-| storage connection pool | Gauge | Theo dõi pool cạn hoặc connection chờ |
-| Redis command latency | Timer | Phân biệt chậm ở repository và Redis |
-| JDBC query latency | Timer | Phân biệt chậm ở repository và database |
-| session serialization size | Distribution summary | Phát hiện payload lớn, nếu đo không chứa dữ liệu |
+| repository operations | Counter or Timer count | Count create/find/save/delete |
+| repository operation duration | Timer/Histogram | Track p50, p95, p99 |
+| repository errors | Counter | Count timeout, unavailable, serialization |
+| session expired/deleted | Counter | Observe lifecycle and cleanup |
+| session created | Counter | Track session creation rate |
+| active session estimate | Gauge | Monitor overall scale if an efficient source exists |
+| storage connection pool | Gauge | Monitor pool exhaustion or waiting connections |
+| Redis command latency | Timer | Separate repository slowness from Redis slowness |
+| JDBC query latency | Timer | Separate repository slowness from database slowness |
+| session serialization size | Distribution summary | Detect oversized payloads without recording contents |
 
-Timer thường đã cung cấp count và total time; không cần tạo counter riêng cho cùng một operation trừ khi có mục đích rõ ràng. Histogram bucket và percentile nên được cấu hình theo SLA, không bật mọi bucket cho mọi metric.
+A Timer already provides count and total time; avoid creating a separate counter for the exact same operation unless clearly justified. Configure histogram buckets and percentiles per SLA rather than enabling every bucket on every metric.
 
-### Các phép đo nên tách riêng
+### Measurements to keep separate
 
-- find hit và find miss: miss là kết quả nghiệp vụ bình thường, không nhất thiết là error.
-- save success, save failure và save timeout.
-- delete success và delete not found nếu cần.
-- serialization failure và storage connection failure.
-- session expired event và session deleted event.
-- thời gian chờ connection pool và thời gian thực thi lệnh.
+- `find` hit vs. `find` miss: a miss is a normal business outcome, not necessarily an error.
+- `save` success, `save` failure, and `save` timeout.
+- `delete` success and `delete` not found if needed.
+- Serialization failures vs. storage connection failures.
+- Session expired events vs. session deleted events.
+- Connection pool wait time vs. command execution time.
 
-Không coi not_found là lỗi hệ thống. Tỷ lệ miss tăng bất thường có thể báo hiệu cookie không được gửi, session bị xóa, namespace lệch hoặc TTL quá ngắn, nhưng cần đối chiếu trace và log.
+Do not treat `not_found` as a system error. An unusual spike in miss rate can indicate missing cookies, deleted sessions, namespace mismatch, or overly short TTLs, which should be cross-checked with traces and logs.
 
-## 5. Cấu hình Actuator và Micrometer
+## 5. Configuring Actuator and Micrometer
 
-Spring Boot Actuator tích hợp Micrometer để công bố metrics cho hệ thống quan sát. Dependency và endpoint cụ thể tùy stack; ví dụ cấu hình Prometheus:
+Spring Boot Actuator integrates Micrometer to expose metrics to observability backends. Exact dependencies and endpoints depend on your stack; example Prometheus configuration:
 
 ~~~yaml
 management:
@@ -150,15 +150,15 @@ management:
       application: spring-session-service
 ~~~
 
-Nếu dùng Prometheus registry, thêm dependency registry phù hợp với Spring Boot version của dự án. Không expose endpoint metrics công khai nếu chưa có kiểm soát mạng/xác thực. Endpoint có thể tiết lộ cấu trúc hệ thống, tên pool, phiên bản và trạng thái vận hành.
+If using the Prometheus registry, add the registry dependency matching your project's Spring Boot version. Never expose metrics endpoints publicly without network/authentication controls. Endpoints can reveal system structure, pool names, versions, and operational status.
 
-Micrometer cung cấp MeterRegistry để tạo Counter, Timer, Gauge và DistributionSummary. Đặt tên metric theo convention nhất quán và dùng đơn vị thời gian chuẩn do Micrometer hỗ trợ.
+Micrometer provides `MeterRegistry` for creating `Counter`, `Timer`, `Gauge`, and `DistributionSummary`. Follow consistent naming conventions and standard time units supported by Micrometer.
 
-Không thêm tag động từ request vào management.metrics.tags. Global tags nên là application, environment hoặc region có số giá trị hữu hạn.
+Never inject dynamic per-request tags into `management.metrics.tags`. Global tags should be bounded values like application, environment, or region.
 
-## 6. Đo thời gian thao tác repository đồng bộ
+## 6. Timing synchronous repository operations
 
-Với Servlet SessionRepository đồng bộ, có thể bọc repository bằng decorator để đo operation. Ví dụ dưới đây minh họa cách đo thời gian và phân loại outcome; cần điều chỉnh generic type/import theo phiên bản Spring Session.
+For synchronous Servlet `SessionRepository`, you can wrap the repository with a decorator to measure operations. The example below illustrates timing and outcome classification; adjust generic types/imports for your Spring Session version.
 
 ~~~java
 final class TimedSessionRepository<S extends Session>
@@ -235,24 +235,24 @@ final class TimedSessionRepository<S extends Session>
 }
 ~~~
 
-Đoạn code minh họa cần các import tương ứng như Session, SessionRepository, MeterRegistry, Timer, Supplier và Function. Hàm classifier phải ánh xạ exception của Redis/JDBC về một tập outcome nhỏ, cố định, ví dụ timeout, unavailable, serialization hoặc error. Không dùng exception message hoặc class name động làm tag.
+This illustrative snippet requires the corresponding imports such as `Session`, `SessionRepository`, `MeterRegistry`, `Timer`, `Supplier`, and `Function`. The classifier function should map Redis/JDBC exceptions to a small, fixed set of outcomes—such as `timeout`, `unavailable`, `serialization`, or `error`. Never use exception messages or dynamic class names as tags.
 
-Lưu ý:
+Notes:
 
-- Không đưa id vào record(), tag hoặc log.
-- Không bắt exception rồi trả kết quả giả; decorator phải ném lại lỗi.
-- Không tạo một Timer riêng cho từng session.
-- Đăng ký decorator đúng cách để không tạo vòng lặp delegate trỏ lại chính decorator.
-- Tránh instrument trùng nếu driver hoặc framework đã tự công bố cùng một phép đo.
-- Nếu save được gọi rất thường xuyên, đo cả overhead của instrumentation.
+- Do not pass `id` into `record()`, tags, or logs.
+- Do not catch exceptions and return fake results; the decorator must rethrow errors.
+- Do not create a separate Timer per session.
+- Register the decorator properly so you do not create a cycle where the delegate points back to the decorator itself.
+- Avoid duplicate instrumentation if the driver or framework already emits the same measurement.
+- If `save` is called very frequently, measure instrumentation overhead too.
 
-Với implementation có exception checked, cần điều chỉnh functional interface để giữ đúng chữ ký và không làm mất nguyên nhân.
+For implementations with checked exceptions, adjust the functional interface to preserve signatures without losing the root cause.
 
-## 7. Đo publisher reactive mà không làm mất cancellation
+## 7. Measuring reactive publishers without losing cancellation
 
-Với ReactiveSessionRepository, không đo thời gian bằng cách bắt đầu Timer khi tạo Mono rồi dừng ngay lập tức. I/O chỉ chạy khi publisher được subscribe. Có thể đặt instrumentation trong Mono.defer và kết thúc khi publisher phát complete, error hoặc cancel.
+For `ReactiveSessionRepository`, do not measure duration by starting a Timer when constructing a `Mono` and stopping it immediately. I/O executes only upon subscription. Place instrumentation inside `Mono.defer` and finalize it when the publisher emits complete, error, or cancel.
 
-Ví dụ cho thao tác find:
+Example for a `find` operation:
 
 ~~~java
 Mono<Session> findTimed(String id) {
@@ -285,32 +285,32 @@ Mono<Session> findTimed(String id) {
 }
 ~~~
 
-Ví dụ này giả định các field registry và delegate đã được khai báo. Với Mono<S>, doOnSuccess nhận null khi publisher hoàn tất rỗng; đó là lý do có thể phân loại not_found. Với Mono<Void> của save, giá trị null là kết quả hoàn tất bình thường, không được phân loại thành miss.
+This example assumes fields `registry` and `delegate` are declared. For `Mono<S>`, `doOnSuccess` receives `null` when the publisher completes empty; that is why it can be classified as `not_found`. For `save`'s `Mono<Void>`, `null` is normal completion and must not be classified as a miss.
 
-Cancellation chỉ cho biết subscriber đã hủy publisher. Nó không chứng minh Redis/database chưa ghi. Outcome cancelled là một tín hiệu telemetry, không phải kết luận về trạng thái bền vững.
+Cancellation only indicates the subscriber canceled the publisher. It does not prove Redis/the database did not write. The `cancelled` outcome is a telemetry signal, not a conclusion about durable state.
 
-## 8. Phân biệt miss, expired và lỗi
+## 8. Distinguishing miss, expired, and error
 
-Từ góc độ quan sát, ba trường hợp này nên được phân loại khác nhau:
+From an observability standpoint, classify these three cases differently:
 
-| Outcome | Ý nghĩa | Metric/error policy |
+| Outcome | Meaning | Metric/error policy |
 |---|---|---|
-| success | Repository trả session | Thành công |
-| not_found | ID không có hoặc đã hết hạn | Miss bình thường |
-| expired | Repository xác định session hết hạn | Event/counter riêng nếu có thể phân biệt |
-| timeout | Không nhận kết quả đúng hạn | Lỗi hạ tầng |
-| unavailable | Redis/JDBC không truy cập được | Lỗi hạ tầng |
-| serialization | Không đọc/ghi được payload | Lỗi dữ liệu hoặc tương thích |
-| cancelled | Publisher bị hủy | Ghi nhận cancellation, không kết luận rollback |
-| error | Lỗi khác | Phân tích theo exception category |
+| success | Repository returned a session | Success |
+| not_found | ID absent or already expired | Normal miss |
+| expired | Repository determined the session expired | Separate event/counter if distinguishable |
+| timeout | Result not received in time | Infrastructure error |
+| unavailable | Redis/JDBC unreachable | Infrastructure error |
+| serialization | Failed to read/write payload | Data or compatibility error |
+| cancelled | Publisher canceled | Record cancellation; do not infer rollback |
+| error | Other error | Classify by exception category |
 
-Một repository đơn giản có thể chỉ trả null/empty cho cả session không tồn tại và đã hết hạn. Nếu implementation không cung cấp lý do riêng, đừng suy diễn rằng có thể đo expired chính xác. Có thể dùng event expiration từ backend hoặc metric cleanup, nhưng cần ghi rõ nguồn và giới hạn của số liệu.
+A simple repository may return `null`/empty for both nonexistent and expired sessions. If the implementation provides no separate reason, do not pretend you can accurately measure `expired`. You can use backend expiration events or cleanup metrics, documenting the source and limitations of those numbers.
 
-## 9. Theo dõi session lifecycle event
+## 9. Tracking session lifecycle events
 
-Spring Session có các event như session created, deleted và expired tùy repository và cơ chế phát event. Listener có thể tăng counter hoặc phát log cấu trúc.
+Spring Session provides events such as session created, deleted, and expired depending on the repository and event-publishing mechanism. Listeners can increment counters or emit structured logs.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Component
@@ -346,15 +346,15 @@ class SessionLifecycleMetrics {
 }
 ~~~
 
-Tên event/package và khả năng phát event phụ thuộc Spring Session module/version. Cần kiểm tra event classes thực tế trong dependency. Một số repository cần keyspace notifications, listener container hoặc cấu hình bổ sung để nhận expiration event. JDBC cleanup không nhất thiết phát event giống Redis expiration.
+Event/package names and emission capability depend on the Spring Session module/version. Check the actual event classes in your dependencies. Some repositories require keyspace notifications, a listener container, or extra configuration to receive expiration events. JDBC cleanup does not necessarily emit events identically to Redis expiration.
 
-Event có thể bị phát lặp hoặc mất trong một số tình huống phân tán. Không dùng event stream làm nguồn sự thật duy nhất về session còn tồn tại. Repository lookup và trạng thái lưu trữ mới là cơ sở xác định session hợp lệ.
+Events may be duplicated or dropped in certain distributed scenarios. Never use the event stream as the sole source of truth for whether a session still exists. Repository lookups and persisted store state remain the authority for session validity.
 
-Không ghi event object nguyên vẹn nếu nó chứa session ID hoặc dữ liệu attributes. Listener nên chỉ tăng counter theo loại event, repository và node pool.
+Never log the raw event object if it contains the session ID or attribute data. Listeners should only increment counters by event type, repository, and node pool.
 
-## 10. Tạo trace cho request và repository operation
+## 10. Tracing requests and repository operations
 
-Trace theo dõi một request xuyên qua các thành phần. Một trace có thể gồm:
+Traces follow a single request across components. A trace may look like:
 
 ~~~mermaid
 flowchart TD
@@ -365,37 +365,37 @@ flowchart TD
     E --> F[Redis write / JDBC UPDATE span]
 ~~~
 
-Trace nên giúp trả lời:
+Traces should help answer:
 
-- Request bắt đầu ở node/version nào?
-- Thời gian nằm ở handler, repository hay storage driver?
-- Có retry hoặc timeout không?
-- Save có hoàn tất trước response commit không?
-- Lỗi xảy ra ở thao tác find, serialize, save hay delete?
-- Trace có đi qua gateway hoặc service khác không?
+- Which node/version handled the request?
+- Was time spent in the handler, repository, or storage driver?
+- Were there retries or timeouts?
+- Did save complete before response commit?
+- Did the error happen in find, serialize, save, or delete?
+- Did the trace pass through a gateway or another service?
 
-Dùng Micrometer Observation/Micrometer Tracing hoặc OpenTelemetry instrumentation tương thích với Spring Boot. Khi đã có auto-instrumentation cho HTTP, Redis hoặc JDBC, hãy kiểm tra trace hiện tại trước khi thêm span thủ công. Span trùng nhau gây nhiễu và tăng chi phí.
+Use Micrometer Observation/Micrometer Tracing or OpenTelemetry instrumentation compatible with Spring Boot. When auto-instrumentation already exists for HTTP, Redis, or JDBC, inspect existing traces before adding manual spans. Duplicate spans add noise and overhead.
 
-Span nên mô tả operation và repository type, ví dụ spring.session.find hoặc spring.session.save. Không đặt session ID, user ID, cookie hoặc raw URL làm span attribute.
+Spans should describe the operation and repository type, such as `spring.session.find` or `spring.session.save`. Never place session IDs, user IDs, cookies, or raw URLs in span attributes.
 
-## 11. Trace ID và span ID dùng để tương quan
+## 11. Trace IDs and span IDs for correlation
 
-Trace ID nhận diện một trace; span ID nhận diện một đoạn công việc trong trace. Các giá trị này được tạo cho telemetry và không phải session credential. Chúng có thể xuất hiện trong log để liên kết log với trace backend.
+A trace ID identifies a trace; a span ID identifies one unit of work within that trace. These values are generated for telemetry and are not session credentials. They can appear in logs to link log lines to the trace backend.
 
-Khi request đi qua các service, trace context thường được truyền bằng W3C Trace Context headers như traceparent. Hãy để tracing library quản lý propagation và validate header theo chuẩn.
+As requests traverse services, trace context is typically propagated via W3C Trace Context headers such as `traceparent`. Let the tracing library manage propagation and validate headers per standard.
 
-Không nhầm:
+Do not confuse:
 
-- traceId: định danh một trace quan sát.
-- spanId: định danh một span trong trace.
-- requestId: định danh request trong phạm vi hệ thống hoặc gateway.
-- sessionId: định danh phiên, là credential nhạy cảm.
+- `traceId`: identifies an observability trace.
+- `spanId`: identifies a span within a trace.
+- `requestId`: identifies a request within a system or gateway scope.
+- `sessionId`: identifies a session, which is a sensitive credential.
 
-Trace ID có thể có phạm vi rộng và được lưu trong nhiều hệ thống. Dù không phải credential, vẫn cần hạn chế thông tin nhạy cảm trong trace attributes và baggage. Không đưa session ID vào baggage để dễ tìm trace.
+A trace ID can have wide scope and be persisted in many systems. Even though it is not a credential, still restrict sensitive details inside trace attributes and baggage. Never stuff a session ID into baggage to make traces easier to search.
 
-## 12. Dùng Observation cho thao tác session tùy chỉnh
+## 12. Using Observation for custom session operations
 
-Nếu cần tạo span/observation cho custom repository, có thể dùng Micrometer Observation. Ví dụ cho một thao tác đồng bộ:
+If you need spans/observations for a custom repository, use Micrometer Observation. Example for a synchronous operation:
 
 ~~~java
 Observation observation = Observation
@@ -406,22 +406,22 @@ Observation observation = Observation
 return observation.observe(() -> delegate.findById(id));
 ~~~
 
-Ví dụ không thêm ID vào observation. Các low-cardinality key cần là giá trị hữu hạn. Nếu cần thêm exception category, dùng một tập giá trị đã chuẩn hóa và tránh exception message.
+The example does not add IDs to the observation. Low-cardinality keys must hold bounded values. If adding an exception category, use a normalized value set and avoid exception messages.
 
-Observation có thể được xuất thành metric và trace tùy handler được cấu hình. Vì vậy, tag đưa vào observation cần tuân thủ cùng quy tắc cardinality và privacy như metric/span.
+Observations can be exported as both metrics and traces depending on configured handlers. Therefore, tags attached to an observation must obey the same cardinality and privacy rules as metrics/spans.
 
-Với reactive publisher, không tạo observation rồi kết thúc ngay trước khi publisher thực thi. Hãy dùng reactive observation operator hoặc đặt observation trong Mono.defer và kết thúc nó khi publisher kết thúc. Đảm bảo cancellation cũng được ghi nhận. Không giữ một Observation mở sau khi request đã kết thúc.
+For reactive publishers, never create an observation and close it immediately before the publisher executes. Use a reactive observation operator or place the observation inside `Mono.defer` and close it when the publisher terminates. Ensure cancellation is recorded as well. Never leave an Observation open after a request has ended.
 
-## 13. Log có cấu trúc và trường tương quan
+## 13. Structured logging and correlation fields
 
-Log có cấu trúc giúp truy vấn theo field thay vì phân tích chuỗi tự do. Các field hữu ích:
+Structured logs allow querying by field rather than parsing free-form strings. Useful fields:
 
 - timestamp
 - level
 - service
 - environment
 - applicationVersion
-- instance hoặc nodePool
+- instance or nodePool
 - operation
 - repository
 - outcome
@@ -431,9 +431,9 @@ Log có cấu trúc giúp truy vấn theo field thay vì phân tích chuỗi t�
 - requestId
 - errorCategory
 
-Không ghi session ID, cookie, token, principal hoặc attributes. Không log raw URL có query string chưa được làm sạch.
+Never log session IDs, cookies, tokens, principals, or attributes. Never log raw URLs containing unsanitized query strings.
 
-Ví dụ JSON log an toàn:
+Safe JSON log example:
 
 ~~~json
 {
@@ -453,43 +453,43 @@ Ví dụ JSON log an toàn:
 }
 ~~~
 
-Các giá trị trong ví dụ là giả lập. Không thêm trường sessionId hoặc cookie vào JSON. Nếu requestId do client gửi, validate độ dài/ký tự và không dùng nó để xác thực hoặc phân quyền. Có thể tạo request ID nội bộ mới ở gateway để tránh log injection.
+Values in the example are fictitious. Never add `sessionId` or `cookie` fields to the JSON. If `requestId` is client-supplied, validate its length/characters and never use it for authentication or authorization. Gateways may generate a fresh internal request ID to prevent log injection.
 
-## 14. MDC trong Servlet và Reactor Context trong WebFlux
+## 14. MDC in Servlet and Reactor Context in WebFlux
 
-Trong Servlet MVC, request thường chạy trên một thread trong thời gian xử lý. MDC (Mapped Diagnostic Context) có thể giữ traceId/spanId/requestId để logger tự thêm vào mỗi dòng log. Cần xóa MDC sau request để tránh rò rỉ context khi thread được tái sử dụng.
+In Servlet MVC, a request typically executes on one thread during processing. MDC (Mapped Diagnostic Context) can hold `traceId`/`spanId`/`requestId` so the logger attaches them to every log line. Clear MDC after the request to prevent context leakage when threads are reused.
 
-Trong WebFlux, execution có thể chuyển thread giữa các operator. ThreadLocal/MDC không tự động đi theo reactive chain. Không tự set MDC ở một operator rồi giả định các operator sau luôn thấy giá trị đó.
+In WebFlux, execution can hop threads between operators. `ThreadLocal`/MDC does not automatically follow the reactive chain. Do not set MDC in one operator and assume downstream operators will always see it.
 
-Cách an toàn:
+Safe approaches:
 
-- Dùng Micrometer Tracing/Observation tích hợp context propagation.
-- Dùng Reactor Context cho dữ liệu tương quan trong reactive pipeline.
-- Bật context propagation theo hướng dẫn của Spring Boot/Reactor version đang dùng.
-- Không truyền session ID trong Reactor Context.
-- Kiểm tra log ở cả thread switch, retry và async callback.
-- Tránh tự viết ThreadLocal bridge nếu không hiểu lifecycle cleanup.
+- Use Micrometer Tracing/Observation with built-in context propagation.
+- Use Reactor Context for correlation data inside reactive pipelines.
+- Enable context propagation per the guide for your Spring Boot/Reactor version.
+- Never pass session IDs inside Reactor Context.
+- Test logging across thread switches, retries, and async callbacks.
+- Avoid hand-rolling a `ThreadLocal` bridge without understanding cleanup lifecycles.
 
-Một ví dụ đọc trace context từ Reactor Context cần phụ thuộc API tracing cụ thể; ưu tiên để logging/tracing integration tự bổ sung traceId/spanId. Nếu cần requestId tùy chỉnh, đặt nó trong Reactor Context và dùng cơ chế context propagation tương thích, không dùng static mutable field.
+Reading trace context from Reactor Context depends on specific tracing APIs; prefer letting logging/tracing integrations populate `traceId`/`spanId` automatically. If a custom `requestId` is needed, place it in Reactor Context with compatible context propagation rather than a static mutable field.
 
-## 15. Tương quan request mà không dùng session ID
+## 15. Correlating requests without session IDs
 
-Có thể dùng request ID hoặc trace ID để nối log, trace và metric event:
+You can use request IDs or trace IDs to connect logs, traces, and metric events:
 
-1. Gateway tạo hoặc xác nhận request ID.
-2. Tracing library tạo trace/span context.
-3. Application log ghi requestId, traceId và spanId.
-4. Repository span là child của request span.
-5. Metric tổng hợp theo operation/outcome, không theo request ID.
-6. Khi điều tra, tìm traceId trong trace backend rồi mở log cùng traceId.
+1. Gateway generates or validates a request ID.
+2. Tracing library establishes trace/span context.
+3. Application logs record `requestId`, `traceId`, and `spanId`.
+4. Repository spans are children of the request span.
+5. Metrics aggregate by operation/outcome, never by request ID.
+6. During investigations, locate `traceId` in the trace backend and open logs sharing that `traceId`.
 
-Một request có thể truy cập nhiều session trong các tình huống quản trị hoặc batch; session ID không phải khóa tương quan phù hợp cho mọi log. Request ID mô tả một lần xử lý, còn trace ID mô tả đường đi quan sát.
+A single request may access multiple sessions in admin or batch scenarios; session ID is not an appropriate correlation key for all logs anyway. A request ID describes one execution, while a trace ID describes the observed path.
 
-Nếu cần nối nhiều request thuộc cùng một phiên trong điều tra, không đưa raw session ID vào log. Hãy xem xét fingerprint giả danh có HMAC và thời gian lưu giới hạn, theo phần tiếp theo.
+If an investigation requires linking multiple requests belonging to the same session, do not write raw session IDs into logs. Consider an HMAC-based pseudonymized fingerprint with bounded retention, as described next.
 
-## 16. Pseudonymization bằng HMAC khi thực sự cần
+## 16. Pseudonymization with HMAC when genuinely necessary
 
-Trong một số sự cố, nhóm vận hành cần nhận biết nhiều sự kiện có liên quan tới cùng một session mà không ghi ID gốc. Có thể tạo fingerprint bằng HMAC-SHA-256 với secret key được quản lý riêng:
+In certain incidents, operations teams need to recognize multiple events belonging to the same session without recording the original ID. You can compute a fingerprint using HMAC-SHA-256 with a separately managed secret key:
 
 ~~~java
 byte[] mac(byte[] key, byte[] sessionIdBytes) {
@@ -499,52 +499,52 @@ byte[] mac(byte[] key, byte[] sessionIdBytes) {
 }
 ~~~
 
-Kết quả có thể được rút gọn để hiển thị trong log, nhưng phải cân nhắc:
+The output can be truncated for display in logs, subject to precautions:
 
-- Dùng HMAC có khóa bí mật, không dùng SHA-256(sessionId) đơn thuần.
-- Không lưu hoặc log khóa HMAC.
-- Quản lý rotation key và key version.
-- Giới hạn thời gian lưu fingerprint.
-- Không dùng fingerprint làm metric label.
-- Hạn chế quyền truy cập log có fingerprint.
-- Không ghi fingerprint vào trace baggage.
-- Không xem fingerprint là dữ liệu vô danh; nó vẫn cho phép liên kết sự kiện.
+- Use keyed HMAC, never plain `SHA-256(sessionId)`.
+- Never store or log the HMAC key.
+- Manage key rotation and key versions.
+- Bound retention time for logs containing fingerprints.
+- Never use fingerprints as metric labels.
+- Restrict access to logs containing fingerprints.
+- Never place fingerprints in trace baggage.
+- Never treat fingerprints as anonymous data; they still enable event linkability.
 
-Nếu mục tiêu chỉ là debug một request, traceId/requestId thường đủ. Chỉ tạo session fingerprint khi có use case điều tra được phê duyệt và có chính sách retention/access rõ ràng.
+If the goal is merely debugging a single request, `traceId`/`requestId` is usually enough. Generate session fingerprints only for an approved investigative use case with explicit retention/access policies.
 
-## 17. Redaction phải diễn ra ở mọi lớp
+## 17. Redaction must happen at every layer
 
-Chỉ che log trong application logger là chưa đủ. Session ID có thể bị ghi ở:
+Redacting only in the application logger is insufficient. Session IDs can be captured in:
 
-- Reverse proxy access log.
-- API gateway và WAF.
-- Servlet container access log.
-- Application logger.
-- HTTP client/server wire log.
+- Reverse proxy access logs.
+- API gateways and WAFs.
+- Servlet container access logs.
+- Application loggers.
+- HTTP client/server wire logs.
 - Redis command tracing.
 - JDBC bind parameter logging.
-- APM agent.
-- OpenTelemetry collector/exporter.
-- Error reporting và crash dump.
-- CI test report hoặc screenshot.
+- APM agents.
+- OpenTelemetry collectors/exporters.
+- Error reporting and crash dumps.
+- CI test reports or screenshots.
 
-Thiết kế redaction theo allowlist: chỉ xuất những field đã được phê duyệt. Denylist đơn thuần dễ bỏ sót header hoặc field mới.
+Design redaction with an allowlist: emit only explicitly approved fields. Pure denylists easily miss new headers or fields.
 
-Các trường cần che hoặc loại bỏ:
-- Cookie và Set-Cookie.
-- Authorization.
-- X-Session-Id hoặc header session tùy chỉnh.
-- Query parameter chứa token/credential.
-- Request/response body đăng nhập.
+Fields to mask or strip:
+- `Cookie` and `Set-Cookie`.
+- `Authorization`.
+- `X-Session-Id` or custom session headers.
+- Query parameters containing tokens/credentials.
+- Login request/response bodies.
 - Session attributes.
-- Principal và SecurityContext.
-- Redis key nếu key có chứa session ID.
+- Principal and `SecurityContext`.
+- Redis keys if keys embed the session ID.
 
-Đặc biệt, một số Redis repository dùng session ID trong key name. Không bật command logging/trace capture ở mức ghi nguyên key nếu exporter sẽ lưu key vào backend quan sát.
+In particular, some Redis repositories embed the session ID in key names. Do not enable command logging or trace capture at raw-key granularity if the exporter persists keys to an observability backend.
 
-## 18. Log lỗi mà không làm lộ dữ liệu
+## 18. Logging errors without leaking data
 
-Khi serialization hoặc repository lỗi, log nên ghi error category và operation:
+When serialization or repository errors occur, logs should record error category and operation:
 
 ~~~java
 log.warn(
@@ -557,48 +557,48 @@ log.warn(
 );
 ~~~
 
-Không log:
-- Exception message nếu message có thể chứa key/session ID.
-- Toàn bộ exception object ở mức không kiểm soát nếu stack/driver message chứa query hoặc key nhạy cảm.
-- Session object hoặc attributes.
-- Cookie header.
-- Raw request URL có query string.
+Never log:
+- Exception messages if they may contain keys or session IDs.
+- Whole exception objects unchecked when driver/stack messages include sensitive queries or keys.
+- Session objects or attributes.
+- Cookie headers.
+- Raw request URLs containing query strings.
 
-Stack trace có thể hữu ích nhưng cần đánh giá message của thư viện. Có thể log exception class đã phân loại và stack trace sau khi redaction hoặc trong sink hạn chế truy cập. Không xóa hết thông tin lỗi đến mức không thể chẩn đoán; hãy chuẩn hóa và che phần nhạy cảm.
+Stack traces can be valuable, though library messages must be audited. You may log the classified exception category and redacted stack traces, or send stack traces to an access-restricted sink. Do not strip away so much error detail that diagnosis becomes impossible; normalize and mask only the sensitive parts.
 
-## 19. Alert dựa trên tỷ lệ và độ trễ
+## 19. Rate- and latency-based alerting
 
-Metric cần gắn với SLO. Một số tín hiệu cảnh báo:
+Metrics should tie to SLOs. Useful alert signals:
 
-| Tín hiệu | Điều cần phát hiện |
+| Signal | What to detect |
 |---|---|
-| p95/p99 find latency tăng | Redis/JDBC chậm hoặc pool nghẽn |
-| save timeout rate tăng | Session persistence có nguy cơ thất bại |
-| repository unavailable tăng | Kho session mất kết nối |
-| serialization error tăng | Payload/class/serializer không tương thích |
-| find miss tăng đột biến | Cookie, namespace, TTL hoặc deploy sai |
-| delete/expire event bất thường | Session churn hoặc cleanup lỗi |
-| active session estimate tăng nhanh | TTL hoặc cleanup không đúng |
-| connection pool pending tăng | Thiếu connection hoặc query chậm |
+| p95/p99 `find` latency climbs | Slow Redis/JDBC or congested pools |
+| `save` timeout rate climbs | Session persistence at risk of failing |
+| `repository unavailable` climbs | Session store disconnected |
+| `serialization` errors climb | Incompatible payload/class/serializer |
+| `find` miss rate spikes suddenly | Misconfigured cookies, namespace, TTL, or deployment |
+| Abnormal `delete`/`expire` events | Session churn or broken cleanup |
+| Active session estimate grows rapidly | Incorrect TTL or cleanup |
+| Connection pool pending count climbs | Insufficient connections or slow queries |
 
-Dùng tỷ lệ trên cửa sổ thời gian và baseline thay vì alert chỉ vì một lỗi đơn lẻ. Alert cần có runbook: kiểm tra Redis/JDBC health, connection pool, latency, deployment version, serializer, cookie configuration và error category.
+Alert on rates over time windows and baselines rather than firing on a single isolated error. Alerts need runbooks: inspect Redis/JDBC health, connection pools, latency, deployment version, serializer, cookie configuration, and error categories.
 
-Không gửi session ID vào alert message. Nếu cần một ví dụ request, đính traceId/requestId đã được tạo an toàn.
+Never send session IDs in alert messages. If an example request is needed, attach a safely generated `traceId`/`requestId`.
 
-## 20. Kiểm thử không rò rỉ định danh
+## 20. Testing against identifier leaks
 
-Telemetry cần test như một phần của integration test:
+Telemetry must be tested as part of integration testing:
 
-- Gửi request với session cookie chứa giá trị giả lập.
-- Tạo session mới và cập nhật attributes.
-- Cố tình gây lỗi repository.
-- Thu thập log test appender.
-- Kiểm tra metrics exposition không có session ID/user ID.
-- Kiểm tra span attributes không chứa cookie hoặc ID.
-- Kiểm tra trace baggage không có định danh thô.
-- Kiểm tra proxy/access log và APM config theo môi trường staging.
+- Send requests with a session cookie holding a synthetic marker value.
+- Create new sessions and update attributes.
+- Intentionally trigger repository errors.
+- Capture logs via a test appender.
+- Verify metrics exposition contains no session IDs or user IDs.
+- Verify span attributes contain no cookies or IDs.
+- Verify trace baggage contains no raw identifiers.
+- Verify proxy/access logs and APM configuration in staging.
 
-Ví dụ kiểm tra log output:
+Example log output check:
 
 ~~~java
 String logOutput = testAppender.getLogs();
@@ -608,54 +608,54 @@ assertThat(logOutput).doesNotContain("Cookie:");
 assertThat(logOutput).doesNotContain("Set-Cookie:");
 ~~~
 
-Chuỗi test-session-secret là marker giả lập. Không dùng ID thật. Cần bảo đảm test appender thu thập cả log của filter, security, repository và client driver chứ không chỉ logger của controller.
+The string `test-session-secret` is a synthetic marker. Never use real IDs. Ensure the test appender captures logs from filters, security, repositories, and client drivers—not only controller loggers.
 
-Metric test nên đọc MeterRegistry và kiểm tra danh sách tag keys/values không chứa marker. Trace test nên thu thập spans qua in-memory exporter và duyệt toàn bộ attributes, events, links và baggage.
+Metric tests should inspect `MeterRegistry` and verify tag keys/values contain no marker. Trace tests should collect spans via an in-memory exporter and inspect all attributes, events, links, and baggage.
 
-## 21. Kiểm thử metric cardinality
+## 21. Testing metric cardinality
 
-Để phát hiện metric label sai:
+To catch invalid metric labels:
 
-1. Gửi nhiều request với session ID khác nhau.
-2. Chạy cùng operation/outcome.
-3. Kiểm tra số meter/time series không tăng theo số session.
-4. Xác nhận tag keys chỉ là operation, repository, outcome và version.
-5. Kiểm tra không có requestId, traceId hoặc userId trong labels.
-6. Kiểm tra exception message không được dùng làm tag.
+1. Send many requests with different session IDs.
+2. Execute the same operation/outcome.
+3. Verify meter/time-series counts do not grow with session count.
+4. Confirm tag keys are strictly `operation`, `repository`, `outcome`, and `version`.
+5. Confirm `requestId`, `traceId`, and `userId` do not appear in labels.
+6. Confirm exception messages are never used as tags.
 
-Nếu 10.000 session tạo ra 10.000 series mới, metric design đang sai. Số lượng series nên tăng theo số tổ hợp dimension hữu hạn, không tăng theo traffic volume hoặc số người dùng.
+If 10,000 sessions create 10,000 new series, the metric design is flawed. Series count should scale only with bounded dimension combinations, never with traffic volume or user count.
 
-## 22. Trace sampling và chi phí
+## 22. Trace sampling and cost
 
-Trace toàn bộ request có thể tốn storage và băng thông. Sampling policy nên cân bằng giữa chi phí và khả năng điều tra:
+Tracing every request can consume heavy storage and bandwidth. Sampling policies should balance cost against investigative power:
 
-- Head sampling quyết định sớm ở đầu trace, đơn giản và giảm chi phí.
-- Tail sampling có thể giữ trace lỗi/chậm sau khi đã quan sát, nhưng cần collector hỗ trợ và cấu hình cẩn thận.
-- Giữ tỷ lệ sampling ổn định để so sánh latency.
-- Ưu tiên giữ trace lỗi, timeout hoặc vượt latency threshold nếu chính sách cho phép.
-- Không sampling theo session ID hoặc user ID.
-- Không đặt raw identifier trong sampling attributes.
+- Head sampling decides early at trace start; simple and reduces cost.
+- Tail sampling keeps error/slow traces after observing outcomes, though requires collector support and careful tuning.
+- Keep sampling rates stable to compare latency accurately.
+- Prefer keeping errors, timeouts, or latency-threshold breaches when policy allows.
+- Never sample by session ID or user ID.
+- Never place raw identifiers in sampling attributes.
 
-Khi trace bị sample out, log vẫn có thể có requestId nhưng không có trace backend record. Runbook cần phân biệt “không tìm thấy trace do sampling” với “trace context không được truyền”.
+When a trace is sampled out, logs may still show a `requestId` without a corresponding record in the trace backend. Runbooks should distinguish "trace omitted by sampling" from "trace context failed to propagate."
 
-## 23. Quy tắc bảo vệ dữ liệu trong telemetry
+## 23. Data protection rules in telemetry
 
-Áp dụng nguyên tắc tối thiểu:
+Apply data minimization:
 
-1. Chỉ thu thập dữ liệu cần để chẩn đoán.
-2. Ưu tiên operation/outcome thay cho định danh người dùng.
-3. Dùng traceId/spanId/requestId để liên kết một lần xử lý.
-4. Không đưa session ID, cookie hoặc token vào metric, trace, baggage hay log.
-5. Dùng HMAC fingerprint chỉ khi có use case điều tra cụ thể.
-6. Không đưa định danh giả danh vào metric label.
-7. Redact ở gateway, application, driver instrumentation và exporter.
-8. Giới hạn quyền đọc log/trace và thời gian retention.
-9. Mã hóa telemetry khi truyền và khi lưu theo chính sách tổ chức.
-10. Kiểm thử redaction bằng marker giả lập trước khi release.
+1. Collect only the data needed for diagnosis.
+2. Favor operation/outcome over user identifiers.
+3. Use `traceId`/`spanId`/`requestId` to link a single execution.
+4. Never place session IDs, cookies, or tokens in metrics, traces, baggage, or logs.
+5. Use HMAC fingerprints only for an explicit investigative use case.
+6. Never use pseudonymized identifiers as metric labels.
+7. Redact at the gateway, application, driver instrumentation, and exporter.
+8. Restrict log/trace read permissions and retention windows.
+9. Encrypt telemetry in transit and at rest per organizational policy.
+10. Test redaction with synthetic markers before every release.
 
-Metrics cho biết xu hướng, trace cho biết đường đi của request và log giải thích sự kiện cụ thể. Với Spring Session, hãy đo repository operation bằng các nhãn có cardinality thấp, tạo span cho find/save/delete, rồi ghi log cấu trúc có traceId/spanId/requestId. Không công bố session ID, cookie, token hoặc user identifier thô trong bất kỳ tín hiệu nào. Nếu thực sự cần liên kết nhiều sự kiện của cùng một session, dùng HMAC fingerprint có quản lý khóa và retention chặt chẽ, không dùng nó làm metric label. Redaction cần được kiểm thử xuyên suốt từ proxy tới exporter, vì chỉ che ở ứng dụng không đủ để ngăn rò rỉ.
+Metrics reveal trends, traces reveal request paths, and logs explain specific events. For Spring Session, measure repository operations using low-cardinality labels, create spans for `find`/`save`/`delete`, and emit structured logs with `traceId`/`spanId`/`requestId`. Never expose raw session IDs, cookies, tokens, or user identifiers in any signal. If linking multiple events of the same session is genuinely required, use a tightly key-managed and retention-bounded HMAC fingerprint—never as a metric label. Redaction must be tested end-to-end from proxy to exporter, because redacting only inside the application is not enough to prevent leaks.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot — Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html)
 - [Micrometer — Metrics Concepts](https://docs.micrometer.io/micrometer/reference/concepts.html)
@@ -665,4 +665,3 @@ Metrics cho biết xu hướng, trace cho biết đường đi của request và
 - [Spring Session — Session Events](https://docs.spring.io/spring-session/reference/api.html)
 - [OpenTelemetry — Context Propagation](https://opentelemetry.io/docs/concepts/context-propagation/)
 - [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
-

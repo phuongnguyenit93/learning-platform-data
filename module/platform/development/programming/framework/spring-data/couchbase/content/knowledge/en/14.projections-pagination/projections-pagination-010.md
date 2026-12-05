@@ -1,33 +1,33 @@
-# Phân trang trong luồng phản ứng mà không giả định có Page tự động
+# Pagination in Reactive Streams Without Assuming Automatic Page
 
-Trong **Spring Data Couchbase**, một repository đồng bộ thường có thể trả `Page<T>` để ứng dụng nhận nội dung trang, tổng số phần tử và tổng số trang. Khi chuyển sang **reactive API**, không nên máy móc đổi kiểu trả về thành `Mono<Page<T>>` rồi cho rằng framework sẽ tự phân trang, tự chạy `COUNT` và tự điền đầy đủ metadata.
+In **Spring Data Couchbase**, a synchronous repository can often return `Page<T>` so the application receives page content, total elements, and total pages. When moving to **reactive APIs**, you should not mechanically change the return type to `Mono<Page<T>>` and assume the framework will automatically paginate, run `COUNT`, and populate all metadata.
 
-Reactive thay đổi cách thực thi và tiêu thụ thao tác bất đồng bộ, **không tự sinh ý nghĩa nghiệp vụ của một trang dữ liệu**. Một `Flux<Customer>` có thể được giới hạn bằng `Pageable`, nhưng bản thân `Flux` không nói được tổng số khách hàng đang khớp điều kiện, cũng không tự chứng minh có trang kế tiếp.
+Reactive programming changes how asynchronous operations are executed and consumed; it **does not automatically generate the business semantics of a data page**. A `Flux<Customer>` can be bounded by `Pageable`, yet `Flux` itself does not tell you how many total customers match the criteria, nor does it prove whether a next page exists.
 
-Bài thuộc chương **Chiếu và phân trang** của module **SPRING_DATA_COUCHBASE**. Chúng ta sẽ kết nối Spring Data repository, `ReactiveCouchbaseTemplate`, Couchbase Java SDK reactive, SQL++, index, CAS, TTL và consistency để tạo những API phân trang **đúng hợp đồng**, tránh đánh đồng backpressure với `LIMIT` hoặc nhầm `Pageable` với một `Page` đã được tạo sẵn.
+This lesson belongs to the **Projections and Pagination** chapter of the **SPRING_DATA_COUCHBASE** module. We connect Spring Data repositories, `ReactiveCouchbaseTemplate`, the reactive Couchbase Java SDK, SQL++, indexes, CAS, TTL, and consistency to build **contract-accurate** paginated APIs, avoiding conflating backpressure with `LIMIT` or mistaking `Pageable` for an already-constructed `Page`.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `Pageable` (yêu cầu), `Page<T>`/`Slice<T>` (kết quả), `Flux<T>` và `Mono<T>` (publisher).
-2. Viết phương thức reactive repository dùng `Pageable` mà không giả định nhận được `Page` tự động.
-3. Tạo trang kiểu “Tải thêm” với `LIMIT pageSize + 1`, xác định `hasNext` và trả về một DTO cửa sổ.
-4. Chạy truy vấn đếm `COUNT` **riêng** khi sản phẩm cần `totalElements`/`totalPages`.
-5. Dùng `ReactiveCluster.query(...)` và ánh xạ SQL++ result rows không chặn event-loop.
-6. Phân biệt phân trang bằng `OFFSET` với keyset/cursor trong một reactive pipeline.
-7. Xử lý validation, backpressure, cancellation, lỗi query, consistency và index.
-8. Viết integration test xác minh dữ liệu, số query, thứ tự và hành vi khi có mutation đồng thời.
+1. Distinguish `Pageable` (request), `Page<T>`/`Slice<T>` (results), `Flux<T>`, and `Mono<T>` (publishers).
+2. Write reactive repository methods accepting `Pageable` without assuming an automatic `Page`.
+3. Build "Load more" pages with `LIMIT pageSize + 1`, determine `hasNext`, and return a window DTO.
+4. Run a **separate** `COUNT` query when the product requires `totalElements`/`totalPages`.
+5. Use `ReactiveCluster.query(...)` and map SQL++ result rows without blocking the event loop.
+6. Distinguish `OFFSET`-based pagination from keyset/cursor pagination inside a reactive pipeline.
+7. Handle validation, backpressure, cancellation, query errors, consistency, and indexes.
+8. Write integration tests verifying data, query counts, ordering, and behavior under concurrent mutations.
 
-> **Thông điệp chính:** `Pageable` chỉ diễn đạt yêu cầu lấy một phạm vi; `Flux` chỉ phát các phần tử. Nếu API cần metadata như `hasNext` hoặc tổng số bản ghi, phải xác định nó được tính từ **truy vấn nào** và được **đóng gói ở đâu**.
+> **Key takeaway:** `Pageable` only expresses a request for a range; `Flux` only emits elements. If an API needs metadata such as `hasNext` or a total record count, define **which query** computes it and **where** it is packaged.
 
-## 2. Ví dụ xuyên suốt: danh sách khách hàng
+## 2. Running example: customer list
 
-Giả sử document nằm trong bucket `shop`, scope `crm`, collection `customers`:
+Suppose documents reside in bucket `shop`, scope `crm`, collection `customers`:
 
 ~~~json
 {
-  "fullName": "Trần Minh",
+  "fullName": "Tran Minh",
   "email": "minh@example.test",
   "tenantId": "tenant-01",
   "active": true,
@@ -35,21 +35,21 @@ Giả sử document nằm trong bucket `shop`, scope `crm`, collection `customer
 }
 ~~~
 
-Document key `customer::42` nằm trong Couchbase metadata, không nhất thiết là field của body JSON.
+The document key `customer::42` sits in Couchbase metadata, not necessarily as a field in the JSON body.
 
-Sản phẩm có ba màn hình:
+The product has three screens:
 
-| Màn hình | Cần nội dung? | Cần biết còn trang tiếp? | Cần biết tổng? |
+| Screen | Needs content? | Needs to know if next page exists? | Needs total? |
 | --- | --- | --- | --- |
-| Autocomplete 10 khách hàng | Có | Không | Không |
-| Feed khách hàng, nút “Tải thêm” | Có | Có | Không |
-| Bảng quản trị “Trang 1/250” | Có | Có | Có |
+| Autocomplete 10 customers | Yes | No | No |
+| Customer feed with "Load more" button | Yes | Yes | No |
+| Admin table "Page 1/250" | Yes | Yes | Yes |
 
-Không nên ép cả ba vào một kiểu `Page` và chạy count cho mọi lượt đọc. Trong hệ thống có nhiều yêu cầu đồng thời, mỗi truy vấn tổng không cần thiết đều tạo thêm công việc cho Query/Index Service.
+Do not force all three into a `Page` type and run counts on every read. In systems with high concurrency, every unneeded total query adds extra work for the Query/Index Service.
 
-## 3. Bốn khái niệm dễ bị nhầm
+## 3. Four easily confused concepts
 
-### `Pageable`: tham số của một yêu cầu
+### `Pageable`: parameters of a request
 
 ~~~java
 import org.springframework.data.domain.PageRequest;
@@ -63,42 +63,42 @@ Pageable request = PageRequest.of(
                 Sort.Order.desc("id")));
 ~~~
 
-`PageRequest.of(0, 20, sort)` yêu cầu trang số 0, kích thước 20, có thứ tự. Số trang trong Spring Data bắt đầu từ **0**. `getOffset()` bằng `pageNumber × pageSize` và có kiểu `long`.
+`PageRequest.of(0, 20, sort)` requests page 0, size 20, with ordering. Page numbering in Spring Data starts at **0**. `getOffset()` equals `pageNumber × pageSize` and has type `long`.
 
-### `Flux<T>`: publisher nhiều phần tử
+### `Flux<T>`: multi-element publisher
 
 ~~~java
 Flux<Customer> customers = repository.findByActiveTrue(request);
 ~~~
 
-`Flux<Customer>` phát các customer khi có subscriber. Nó không tự có `getTotalElements()`, `getTotalPages()` hoặc `hasNext()`.
+`Flux<Customer>` emits customers when subscribed. It does not inherently carry `getTotalElements()`, `getTotalPages()`, or `hasNext()`.
 
-### `Mono<T>`: publisher có tối đa một giá trị
+### `Mono<T>`: publisher of at most one value
 
 ~~~java
 Mono<Long> total = countActiveCustomers();
 ~~~
 
-Một `Mono<Long>` có thể chứa kết quả count. Nhưng đặt dữ liệu vào `Mono<Page<Customer>>` chỉ **có nghĩa một publisher phát một Page**; không chứng minh framework đã tự chạy count hay tạo Page.
+A `Mono<Long>` can hold a count result. Putting data into `Mono<Page<Customer>>` merely **means a publisher emitting one Page**; it does not prove the framework automatically ran a count or built a `Page`.
 
-### `Page<T>`/`Slice<T>`: cấu trúc kết quả nghiệp vụ
+### `Page<T>`/`Slice<T>`: business result structures
 
-- `Page<T>` có content và tổng số phần tử/trang.
-- `Slice<T>` có content và `hasNext`, không yêu cầu tổng toàn tập.
-- Đối tượng tương đương có thể tự xây từ data query/COUNT/`pageSize+1` nếu API mong muốn.
+- `Page<T>` holds content plus total elements/pages.
+- `Slice<T>` holds content plus `hasNext`, without needing a dataset-wide total.
+- Equivalent structures can be assembled manually from data query / `COUNT` / `pageSize+1` when desired by the API.
 
-| Khái niệm | Diễn tả | Không tự bảo đảm |
+| Concept | Represents | Does not automatically guarantee |
 | --- | --- | --- |
-| `Pageable` | Trang số, kích thước, sort | Không phải một kết quả |
-| `Flux<T>` | Luồng phần tử bất đồng bộ | Không có total/hasNext mặc định |
-| `Mono<T>` | Publisher một kết quả | Không có ngữ nghĩa Page mặc định |
-| `Page<T>` | Nội dung + total metadata | Không tự đảm bảo snapshot nhiều query |
-| `Slice<T>` | Nội dung + hasNext | Không cung cấp total |
-| Keyset cursor | Vị trí theo giá trị khóa sort | Không phải snapshot |
+| `Pageable` | Page number, size, sort | Not a result |
+| `Flux<T>` | Asynchronous stream of elements | No built-in total/hasNext |
+| `Mono<T>` | Single-result publisher | No built-in Page semantics |
+| `Page<T>` | Content + total metadata | No multi-query snapshot guarantee |
+| `Slice<T>` | Content + hasNext | Does not supply total |
+| Keyset cursor | Position by sort key values | Not a snapshot |
 
-## 4. Reactive repository: truyền `Pageable` nhưng không giả định Page tự động
+## 4. Reactive repository: passing `Pageable` without assuming an automatic Page
 
-Một entity được mapping cho Couchbase:
+An entity mapped for Couchbase:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -119,11 +119,11 @@ public class Customer {
     private boolean active;
     private String createdAt;
 
-    // Constructor/getter/setter theo quy tắc mapping của dự án.
+    // Constructor and getters/setters per project mapping rules.
 }
 ~~~
 
-Repository reactive có thể khai báo phương thức query derivation nhận `Pageable` và phát `Flux`:
+A reactive repository can declare a derived query method taking `Pageable` and returning `Flux`:
 
 ~~~java
 import org.springframework.data.couchbase.repository.ReactiveCouchbaseRepository;
@@ -137,7 +137,7 @@ public interface ReactiveCustomerRepository
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 Pageable request = PageRequest.of(
@@ -146,19 +146,19 @@ Pageable request = PageRequest.of(
 Flux<Customer> rows = repository.findByActiveTrue(request);
 ~~~
 
-Ở đây `Pageable` có thể được Spring Data Couchbase dùng để tạo sort/limit/offset theo đường repository được hỗ trợ. Tuy nhiên:
+Here `Pageable` can be used by Spring Data Couchbase to generate sort/limit/offset on supported repository paths. However:
 
-1. Kiểu trả về của method là `Flux<Customer>`, **không phải `Page<Customer>`**.
-2. Không có `totalElements`, `totalPages` hay `hasNext` tự xuất hiện trên publisher này.
-3. Không nên giả định `Mono<Page<Customer>>` hoặc `Mono<Slice<Customer>>` là query return type được module/phiên bản hiện tại hỗ trợ như `Page` đồng bộ.
-4. Nếu cần metadata, phải **xây dựng rõ logic** hoặc sử dụng một API chính thức mà phiên bản đã được xác nhận hỗ trợ.
-5. Bật log SQL++ hoặc kiểm tra plan để xác nhận thực tế `Pageable` sinh điều kiện nào, nhất là cách Spring Data mapping `@Id` vào sort theo document key.
+1. The method's return type is `Flux<Customer>`, **not `Page<Customer>`**.
+2. Neither `totalElements`, `totalPages`, nor `hasNext` appears on this publisher automatically.
+3. Do not assume `Mono<Page<Customer>>` or `Mono<Slice<Customer>>` is a supported query return type in the current module/version the way synchronous `Page` is.
+4. If metadata is needed, **build the logic explicitly** or use an official API verified to be supported in your version.
+5. Enable SQL++ logging or inspect the plan to confirm what clauses `Pageable` actually emits, especially how Spring Data maps `@Id` into document-key sorting.
 
-**Lưu ý quan trọng:** API repository reactive, tên interface, phương thức query và khả năng return type thay đổi theo thế hệ Spring Data. Không sao chép hợp đồng `Page` từ synchronous repository sang reactive rồi coi đó là bảo đảm chung.
+**Important note:** reactive repository APIs, interface names, query methods, and supported return types change across Spring Data generations. Do not copy a `Page` contract from a synchronous repository to a reactive one and assume it is universally guaranteed.
 
-## 5. Vì sao `collectList()` không tự tạo Page?
+## 5. Why does `collectList()` not automatically build a Page?
 
-Giả sử:
+Suppose:
 
 ~~~java
 Mono<List<Customer>> result = repository
@@ -166,21 +166,21 @@ Mono<List<Customer>> result = repository
         .collectList();
 ~~~
 
-`collectList()` thu toàn bộ những phần tử **mà publisher trên thực tế phát ra** vào một `List`. Nó **không**:
+`collectList()` gathers all elements **actually emitted by the publisher** into a `List`. It **does not**:
 
-- Chạy `COUNT(*)` để tính tổng dataset.
-- Biết các document nào nằm sau trang đã được giới hạn.
-- Tự suy ra `hasNext` từ một trang có đúng 20 phần tử.
-- Chuyển một `Flux` không giới hạn thành truy vấn SQL++ an toàn về tài nguyên.
-- Cố định snapshot giữa các request.
+- Run `COUNT(*)` to compute the dataset total.
+- Know which documents lie beyond the bounded page.
+- Infer `hasNext` from a page containing exactly 20 items.
+- Turn an unbounded `Flux` into a resource-safe SQL++ query.
+- Freeze a snapshot across requests.
 
-Nếu query chỉ lấy tối đa 20 row và nhận đúng 20 row, chưa thể biết có row thứ 21 hay không. Để biết `hasNext`, cần một cơ chế **look-ahead** hoặc truy vấn riêng.
+If a query requests at most 20 rows and receives exactly 20 rows, you cannot tell whether a 21st row exists. To know `hasNext`, you need a **look-ahead** mechanism or a separate query.
 
-**Cẩn trọng về bộ nhớ:** `collectList()` trên một `Flux` không giới hạn có thể gom rất nhiều document vào RAM. Chỉ nên thu danh sách sau khi **có giới hạn ở tầng truy vấn**, không phải chỉ giới hạn kích thước collection ở Java.
+**Memory caution:** calling `collectList()` on an unbounded `Flux` can buffer vast numbers of documents in RAM. Collect into a list only after **bounding at the query layer**, never just sizing collections in Java.
 
-## 6. Thiết kế API reactive không cần total
+## 6. Designing reactive APIs without totals
 
-Với “Tải thêm”, thay vì `Mono<Page<Customer>>`, có thể thiết kế một read model:
+For "Load more," instead of `Mono<Page<Customer>>`, design a read model:
 
 ~~~java
 import java.util.List;
@@ -198,16 +198,16 @@ public record CustomerWindow(
         boolean hasNext) {}
 ~~~
 
-Service trả:
+The service returns:
 
 ~~~java
 Mono<CustomerWindow> findWindow(
         int page, int size, String tenantId);
 ~~~
 
-Một publisher `Mono<CustomerWindow>` thể hiện **một response gồm nhiều item và metadata**. Metadata được tính ở service; không phụ thuộc một giả định “reactive repository sẽ tự tạo Page”.
+A `Mono<CustomerWindow>` publisher represents **one response combining items and metadata**. Metadata is computed in the service without assuming "the reactive repository will construct a Page automatically."
 
-Với trang số, SQL++ có thể là:
+For numbered pages, the SQL++ can be:
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -221,24 +221,24 @@ ORDER BY c.createdAt DESC, META(c).id DESC
 LIMIT $limit OFFSET $offset;
 ~~~
 
-Khi `size=20`, truy vấn lấy `limit=21` và `offset=page × 20`. Nếu có 21 row, chỉ đưa 20 row đầu vào response và đặt `hasNext=true`.
+When `size=20`, the query requests `limit=21` and `offset=page × 20`. If 21 rows arrive, include only the first 20 rows in the response and set `hasNext=true`.
 
-### Cạm bẫy: `PageRequest.of(page, size + 1)` không phải cách look-ahead đúng
+### Pitfall: `PageRequest.of(page, size + 1)` is not the right way to look ahead
 
-Giả sử muốn `page=3`, `size=20`, offset phải là `60`.
+Suppose you want `page=3`, `size=20`—the offset must be `60`.
 
-- `PageRequest.of(3, 20)` có offset `60`.
-- `PageRequest.of(3, 21)` có offset **63**, không còn là ranh giới đúng.
+- `PageRequest.of(3, 20)` gives offset `60`.
+- `PageRequest.of(3, 21)` gives offset **63**, which is no longer the right boundary.
 
-Vì vậy **không** được chỉ tăng page size trong `PageRequest.of(page, size+1)` rồi nghĩ rằng đã lấy thêm một hàng ở cùng offset. Có thể dùng custom SQL++ với `LIMIT = size+1` và `OFFSET = page×size`, hoặc một API query hỗ trợ limit/offset độc lập, hoặc chiến lược khác đã kiểm chứng.
+Therefore **never** bump the page size in `PageRequest.of(page, size+1)` thinking you just fetched one extra row at the same offset. Use custom SQL++ with `LIMIT = size+1` and `OFFSET = page×size`, a query API supporting independent limit/offset, or another verified strategy.
 
-Đây là một trong những lỗi off-by-one dễ bị che khuất khi đổi từ `Page` sang tự dựng `Slice` trong reactive flow.
+This is one of the off-by-one bugs easily masked when moving from `Page` to building `Slice` manually in a reactive flow.
 
-## 7. Ví dụ reactive Java SDK: truy vấn trang có look-ahead
+## 7. Reactive Java SDK example: page query with look-ahead
 
-Couchbase Java SDK cung cấp đối tượng reactive, chẳng hạn qua `cluster.reactive()`. Với SDK 3.x, một query reactive phát `ReactiveQueryResult` rồi có thể giải mã result rows bằng `rowsAsObject()`.
+The Couchbase Java SDK exposes a reactive entry point, e.g. via `cluster.reactive()`. In SDK 3.x, a reactive query emits a `ReactiveQueryResult` whose rows can be decoded via `rowsAsObject()`.
 
-Ví dụ dưới đây minh họa **một method service**, không phải toàn bộ class. Dự án phải có `Cluster`/`ReactiveCluster` được cấu hình, quản lý lifecycle và kết nối tới Couchbase.
+The example below illustrates **a single service method**, not a complete class. Your project must have a configured `Cluster`/`ReactiveCluster` managing lifecycle and Couchbase connections.
 
 ~~~java
 import com.couchbase.client.java.ReactiveCluster;
@@ -313,37 +313,37 @@ public Mono<CustomerWindow> loadCustomerWindow(
 }
 ~~~
 
-**Điểm phải nhận ra:**
+**Points to recognize:**
 
-- `ReactiveCluster.query` khởi tạo một truy vấn SQL++ reactive thay vì dùng `Cluster.query` blocking trên event-loop.
-- `flatMapMany(result -> result.rowsAsObject())` biến một reactive query result thành luồng JSON row.
-- `map(...)` ánh xạ row sang DTO; `META(c).id AS id` cung cấp document key.
-- `collectList()` chỉ gom **tối đa `size+1` hàng** vì server query có `LIMIT` tương ứng.
-- `hasNext` được tính từ hàng dư, không cần `COUNT`.
-- `OFFSET` vẫn có thể đắt ở trang sâu, vì vậy method đặt giới hạn offset **ví dụ**.
-- `Mono.error(...)` cung cấp lỗi trong pipeline thay vì block hoặc throw từ thao tác IO bất đồng bộ.
-- Có thể thêm `queryOptions().scanConsistency(...)` khi hợp đồng nghiệp vụ cần đọc dữ liệu index mới hơn; phải cân nhắc độ trễ.
+- `ReactiveCluster.query` initiates a reactive SQL++ query instead of blocking via `Cluster.query` on the event loop.
+- `flatMapMany(result -> result.rowsAsObject())` turns a reactive query result into a stream of JSON rows.
+- `map(...)` converts rows to DTOs; `META(c).id AS id` supplies the document key.
+- `collectList()` buffers **at most `size+1` rows** because the server query enforces the corresponding `LIMIT`.
+- `hasNext` comes from the look-ahead row without a `COUNT`.
+- `OFFSET` can still be costly on deep pages, so the method enforces an **illustrative** offset cap.
+- `Mono.error(...)` signals validation errors inside the pipeline rather than blocking or throwing from async IO.
+- You can add `queryOptions().scanConsistency(...)` when business rules need fresher index reads; weigh the latency cost.
 
-Các class/package, chữ ký method và tùy chọn `QueryOptions` cần được đối chiếu với bản **Couchbase Java SDK** của dự án. Ví dụ tập trung vào cách xây metadata, không bao gồm logging, tracing, timeout hay tất cả exception handling cần thiết trong production.
+Class/package names, method signatures, and `QueryOptions` should be cross-checked against your project's **Couchbase Java SDK** version. The snippet focuses on metadata construction and omits logging, tracing, timeouts, and full production exception handling.
 
-### Vì sao không gọi `block()`?
+### Why never call `block()`?
 
-Không viết:
+Do not write:
 
 ~~~java
-// Không sử dụng trong luồng xử lý WebFlux/event-loop.
+// Do not use inside a WebFlux/event-loop processing flow.
 List<CustomerSummary> rows = loadReactiveRows()
         .collectList()
         .block();
 ~~~
 
-`block()` chờ bất đồng bộ theo kiểu đồng bộ, có thể chiếm thread, vi phạm kỳ vọng xử lý non-blocking và gây vấn đề hiệu năng hoặc lỗi khi chạy trong event-loop không cho phép block.
+`block()` waits synchronously for asynchronous execution, tying up threads, violating non-blocking expectations, and causing performance problems or errors on event loops that forbid blocking.
 
-Với WebFlux, trả trực tiếp `Mono<CustomerWindow>` cho controller hoặc tiếp tục kết hợp publisher bằng operator Reactor.
+In WebFlux, return `Mono<CustomerWindow>` directly to the controller or compose publishers further using Reactor operators.
 
-## 8. Cung cấp tổng chính xác: một query `COUNT` độc lập
+## 8. Supplying an exact total: an independent `COUNT` query
 
-Nếu UI cần “Trang 3/500”, `hasNext` chưa đủ. Phải xác định tổng số phần tử theo filter:
+If the UI requires "Page 3/500," `hasNext` is not enough. You must compute total matching items under the filter:
 
 ~~~sql
 SELECT COUNT(1) AS total
@@ -352,9 +352,9 @@ WHERE c.active = TRUE
   AND c.tenantId = $tenantId;
 ~~~
 
-Phải giữ **cùng predicate nghiệp vụ** trong query dữ liệu và query count. Không bỏ `tenantId`, discriminator, trạng thái hoặc điều kiện quyền, vì sẽ khiến total sai và có thể tiết lộ số lượng dữ liệu của tenant khác.
+Keep the **exact same business predicates** in both the data query and the count query. Never drop `tenantId`, discriminators, status, or permission predicates, as that yields wrong totals and can leak other tenants' counts.
 
-Ví dụ service method lấy total qua reactive SDK:
+Illustrative service method fetching the total via the reactive SDK:
 
 ~~~java
 import com.couchbase.client.java.ReactiveCluster;
@@ -384,9 +384,9 @@ public Mono<Long> countActiveCustomers(
 }
 ~~~
 
-Trong SQL++, `COUNT(1)` đếm các hàng khớp filter. `COUNT(c.email)` sẽ có ngữ nghĩa khác nếu field `email` thiếu hoặc `NULL`; đừng thay thế tùy tiện.
+In SQL++, `COUNT(1)` counts rows matching the filter. `COUNT(c.email)` has different semantics if `email` is missing or `NULL`; do not substitute it casually.
 
-### Thiết kế response có total
+### Designing a response with totals
 
 ~~~java
 public record CustomerPageResponse(
@@ -397,7 +397,7 @@ public record CustomerPageResponse(
         long totalPages) {}
 ~~~
 
-Có thể ghép hai publisher:
+You can combine both publishers:
 
 ~~~java
 Mono<CustomerWindow> rowsMono =
@@ -422,15 +422,15 @@ Mono<CustomerPageResponse> result = Mono.zip(rowsMono, totalMono)
         });
 ~~~
 
-Ví dụ này nhằm làm rõ **trách nhiệm**: service phải cung cấp `totalMono`; reactive không tự đếm. `totalPages` được tính theo phép chia nguyên làm tròn lên, tránh cast total lớn về `int`.
+This example clarifies **responsibility**: the service must supply `totalMono`; reactive streams do not count automatically. `totalPages` uses ceiling integer division and avoids casting large totals to `int`.
 
-**Cảnh báo nhất quán:** `Mono.zip` có thể khiến data query và count query chạy đồng thời, nhưng chúng vẫn là **hai truy vấn riêng**. Insert/delete/TTL hoặc index consistency có thể khiến `items` và `totalElements` phản ánh trạng thái khác nhau. Nếu nghiệp vụ cần snapshot mạnh, cách ghép hai publisher **không giải quyết** yêu cầu đó.
+**Consistency warning:** `Mono.zip` can run the data query and count query concurrently, yet they remain **two separate queries**. Inserts, deletes, TTL expirations, or index lag can cause `items` and `totalElements` to reflect different states. If business rules require a strict snapshot, zipping two publishers **does not satisfy** that requirement.
 
-**Cảnh báo tài nguyên:** chạy count trên mọi request có thể tăng tải Query/Index Service. Nếu UI chỉ hiển thị “Tải thêm”, ưu tiên cửa sổ có `hasNext` thay vì total.
+**Resource warning:** counting on every request increases Query/Index Service load. If the UI only shows "Load more," prefer a `hasNext` window instead of totals.
 
-## 9. Khi nào nên dùng `PageImpl` hoặc `SliceImpl`?
+## 9. When should you use `PageImpl` or `SliceImpl`?
 
-Nếu một tầng ứng dụng khác đã yêu cầu kiểu Spring Data, bạn có thể **tự dựng** `PageImpl<T>` sau khi đã có content và total:
+If another application layer expects Spring Data types, you can **construct** `PageImpl<T>` manually once content and total are obtained:
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -444,9 +444,9 @@ Page<CustomerSummary> pageResult =
         new PageImpl<>(content, pageable, totalElements);
 ~~~
 
-Đây là việc **tạo đối tượng kết quả**. Nó không tự gọi Couchbase, không tự chạy count, không tạo snapshot và không thay thế việc validate total.
+This is simply **instantiating a result object**. It does not call Couchbase, does not run a count, creates no snapshot, and does not validate totals.
 
-Nếu chỉ cần metadata `hasNext` theo offset, bạn có thể tự dựng `SliceImpl`:
+If you only need offset-based `hasNext` metadata, you can construct `SliceImpl`:
 
 ~~~java
 import org.springframework.data.domain.Slice;
@@ -456,25 +456,25 @@ Slice<CustomerSummary> sliceResult =
         new SliceImpl<>(visibleItems, pageable, hasNext);
 ~~~
 
-Nhưng `SliceImpl.nextPageable()` vẫn diễn tả bước đi dựa trên `Pageable` số trang. Với API **keyset/cursor**, không nên dùng `nextPageable()` làm thay thế cho cursor chứa bộ khóa sort; đó là hai mô hình điều hướng khác nhau.
+However, `SliceImpl.nextPageable()` still expresses advancement via page-numbered `Pageable`. For **keyset/cursor** APIs, do not use `nextPageable()` as a substitute for a cursor holding sort key values; they are two different navigation models.
 
-Một reactive service hoàn toàn có thể trả `Mono<Page<CustomerSummary>>` **do chính service dựng**. Điều không nên giả định là Spring Data Couchbase tự động hỗ trợ mọi kiểu reactive repository return type hoặc tự cấp content/COUNT phù hợp cho bất kỳ truy vấn nào.
+A reactive service can certainly return `Mono<Page<CustomerSummary>>` **constructed by the service itself**. What you must not assume is that Spring Data Couchbase automatically supports every reactive repository return type or supplies matching content/`COUNT` for arbitrary queries.
 
-## 10. Keyset/cursor trong reactive flow
+## 10. Keyset/cursor in reactive flows
 
-Offset có thể tăng sâu:
+Offsets can grow deep:
 
 ~~~sql
 ORDER BY c.createdAt DESC, META(c).id DESC
 LIMIT 21 OFFSET 200000;
 ~~~
 
-Ngay cả khi query reactive, server có thể vẫn phải xử lý nhiều hàng trước khi bỏ qua phần đầu. Reactive **không làm `OFFSET 200000` trở thành thao tác hằng số**.
+Even when the query is reactive, the server may still have to process many rows before skipping the prefix. Reactive execution **does not make `OFFSET 200000` constant-time**.
 
-Nếu UI chỉ cần đọc tiếp, dùng **keyset pagination**:
+If the UI only needs sequential reading, use **keyset pagination**:
 
 ~~~sql
--- Trang đầu: không có cursor.
+-- First page: no cursor.
 SELECT META(c).id AS id,
        c.createdAt AS createdAt,
        c.fullName AS fullName,
@@ -488,7 +488,7 @@ ORDER BY c.createdAt DESC, META(c).id DESC
 LIMIT $limit;
 ~~~
 
-Sau khi hiển thị 20 hàng, tạo cursor từ **hàng thứ 20**:
+After displaying 20 rows, build the cursor from the **20th row**:
 
 ~~~json
 {
@@ -497,7 +497,7 @@ Sau khi hiển thị 20 hàng, tạo cursor từ **hàng thứ 20**:
 }
 ~~~
 
-Query trang sau:
+Next-page query:
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -520,9 +520,9 @@ ORDER BY c.createdAt DESC, META(c).id DESC
 LIMIT $limit;
 ~~~
 
-Với `ORDER BY createdAt DESC, id DESC`, dấu `<` nghĩa là “đứng sau cursor”. Khi sort khác hướng, cần sửa đúng dấu cho từng khóa. Nếu chỉ lưu `createdAt` mà bỏ ID, nhiều document cùng timestamp có thể bị bỏ sót.
+With `ORDER BY createdAt DESC, id DESC`, `<` means "after the cursor." For other sort directions, adjust the comparison operators for each key accordingly. Keeping only `createdAt` and dropping ID risks skipping documents sharing a timestamp.
 
-### DTO kết quả cursor
+### Cursor result DTOs
 
 ~~~java
 public record CustomerCursor(
@@ -535,7 +535,7 @@ public record CustomerCursorWindow(
         CustomerCursor nextCursor) {}
 ~~~
 
-Một pipeline sau khi đã query và map tối đa `size+1` row:
+A pipeline after querying and mapping up to `size+1` rows:
 
 ~~~java
 return queryAndMapRowsReactive(sql, parameters)
@@ -559,13 +559,13 @@ return queryAndMapRowsReactive(sql, parameters)
         });
 ~~~
 
-`queryAndMapRowsReactive(sql, parameters)` là **hàm ứng dụng minh họa**, không phải API sẵn của Spring Data Couchbase. Nó phải trả `Flux<CustomerSummary>` từ query SQL++ đã có `LIMIT size+1`. Nếu `hasNext=true`, `visible` có đúng `size` hàng nên lấy phần tử cuối là an toàn.
+`queryAndMapRowsReactive(sql, parameters)` is an **illustrative application helper**, not a built-in Spring Data Couchbase API. It must return a `Flux<CustomerSummary>` from a SQL++ query that already includes `LIMIT size+1`. When `hasNext=true`, `visible` contains `size` rows, so taking its last element is safe.
 
-**Không được lấy cursor từ hàng thứ `size+1`** chỉ dùng để look-ahead; nếu làm vậy, hàng dư đó sẽ bị bỏ qua vĩnh viễn ở lần truy vấn sau.
+**Never take the cursor from row `size+1`** which exists purely for look-ahead; doing so permanently skips that extra row on the next request.
 
-## 11. Reactor backpressure không tương đương SQL++ pagination
+## 11. Reactor backpressure is not equivalent to SQL++ pagination
 
-Một số cách viết trông hợp lý nhưng chưa đủ:
+Several patterns look plausible yet fall short:
 
 ~~~java
 Flux<Customer> rows = repository.findAll()
@@ -583,88 +583,88 @@ Flux<Customer> rows = repository.findAll()
         .limitRate(20);
 ~~~
 
-Ba operator có ý nghĩa khác nhau:
+The three operators mean different things:
 
-- `take(20)`: downstream chỉ tiêu thụ tối đa 20 phần tử. Nó **không chứng minh** Couchbase SQL++ được tối ưu thành `LIMIT 20` ngay từ đầu; upstream có thể đã lập kế hoạch hoặc thực hiện công việc lớn.
-- `skip(200000)`: bỏ phần tử trong reactive stream. Nếu upstream không được phân trang ở server, hệ thống vẫn phải tạo/phát nhiều phần tử để bỏ qua.
-- `limitRate(20)`: điều tiết nhu cầu/request ở Reactor, **không phải** SQL++ `LIMIT 20` và không xác định có tổng cộng chỉ 20 hàng.
+- `take(20)`: downstream consumes at most 20 elements. It **does not prove** Couchbase SQL++ was optimized to `LIMIT 20` upfront; upstream may still plan or perform heavy work.
+- `skip(200000)`: discards elements in the reactive stream. If upstream is not paginated on the server, the system still generates/emits many items only to throw them away.
+- `limitRate(20)`: regulates Reactor demand/prefetching, **not** SQL++ `LIMIT 20`, and does not cap total emitted rows to 20.
 
-Trong production, hãy **đẩy filter, sort và limit xuống query SQL++** hoặc API repository/template phù hợp. Sau đó dùng Reactor để map, ghép metadata và xử lý lỗi.
+In production, **push filters, sorting, and limits down into the SQL++ query** or appropriate repository/template APIs. Then use Reactor for mapping, metadata assembly, and error handling.
 
-Backpressure giúp quản lý lượng phần tử luân chuyển qua publisher/subscriber trong nhiều trường hợp, nhưng không thay thế việc thiết kế index, query plan hoặc giới hạn kích thước kết quả tại server.
+Backpressure helps manage in-flight items between publishers and subscribers in many cases, but never replaces index design, query planning, or server-side result limits.
 
-### `collectList()` và khả năng giữ bộ nhớ
+### `collectList()` and memory retention
 
 ~~~java
-// Hợp lý khi SQL++ đã LIMIT 21.
+// Reasonable when SQL++ already applies LIMIT 21.
 Mono<List<CustomerSummary>> bounded =
         queryAtMostTwentyOneRows()
                 .collectList();
 ~~~
 
 ~~~java
-// Nguy hiểm nếu query trả cả triệu rows mà không có giới hạn.
+// Dangerous if the query returns millions of rows with no limit.
 Mono<List<CustomerSummary>> unbounded =
         queryEveryCustomer()
                 .collectList();
 ~~~
 
-Không dựa vào giả định “reactive nên tự ít tốn RAM”. `collectList()` vẫn giữ một danh sách phần tử trong bộ nhớ trước khi phát một kết quả.
+Never assume "it's reactive so it uses little RAM." `collectList()` still retains an entire list in memory before emitting a single value.
 
-## 12. Thứ tự dữ liệu: `ORDER BY` và operator Reactor
+## 12. Data ordering: `ORDER BY` and Reactor operators
 
-Phân trang chính xác đòi hỏi thứ tự **toàn phần**:
+Accurate pagination requires **total ordering**:
 
 ~~~sql
 ORDER BY c.createdAt DESC, META(c).id DESC
 ~~~
 
-`createdAt` có thể trùng; `META(c).id` làm khóa phân xử duy nhất trong collection đơn nguồn. Nếu query dùng `JOIN`/`UNNEST` tạo nhiều row từ cùng document, document ID không còn đủ làm khóa phân xử duy nhất cho row kết quả; cần thiết kế lại tổ hợp khóa.
+`createdAt` can collide; `META(c).id` serves as the unique tiebreaker within a single-source collection. If a query uses `JOIN`/`UNNEST` emitting multiple rows from one document, document ID is no longer unique per result row; redesign the tiebreaker key tuple.
 
-Sau khi SQL++ trả các row có thứ tự, toán tử Reactor cũng cần giữ thứ tự nếu các bước map bất đồng bộ:
+Once SQL++ returns ordered rows, Reactor operators must also preserve order if mapping steps are asynchronous:
 
 ~~~java
-// map đồng bộ giữ thứ tự phát phần tử.
+// Synchronous map preserves emission order.
 Flux<CustomerSummary> summaries =
         jsonRows.map(this::toSummary);
 ~~~
 
 ~~~java
-// Nếu mỗi row cần một thao tác async và thứ tự quan trọng:
+// If each row needs an async operation and order matters:
 Flux<CustomerSummary> ordered =
         jsonRows.concatMap(this::enrichAsync);
 ~~~
 
-`concatMap` tuần tự hóa việc ánh xạ bất đồng bộ để giữ thứ tự. `flatMap` có thể đan xen kết quả các tác vụ async, khiến thứ tự phát đầu ra khác thứ tự SQL++, nếu các tác vụ hoàn thành không theo thứ tự. Có thể xem xét `flatMapSequential` khi cần concurrency nhưng phải giữ thứ tự kết quả và kiểm soát bộ đệm.
+`concatMap` serializes async mapping to preserve ordering. `flatMap` can interleave async task completions, scrambling the SQL++ order when tasks finish out of order. Consider `flatMapSequential` when concurrency is needed while preserving output order and bounding buffers.
 
-Ngoài ra, nếu frontend gửi đồng thời yêu cầu trang 1, 2, 3, phản hồi HTTP có thể về không đúng thứ tự. UI phải gắn kết quả với đúng cursor/page request; **không nối các response theo thứ tự đến mạng**.
+Additionally, if the frontend dispatches requests for pages 1, 2, and 3 concurrently, HTTP responses can arrive out of order. The UI must match responses to their exact cursor/page request; **never append responses purely in network arrival order**.
 
-## 13. `NULL`, `MISSING`, schema và cursor
+## 13. `NULL`, `MISSING`, schemas, and cursors
 
-Couchbase là document database nên trường `createdAt` có thể:
+Because Couchbase is a document database, `createdAt` may:
 
-- Có chuỗi timestamp hợp lệ.
-- Có mặt nhưng giá trị `null`.
-- Không tồn tại trong body (`MISSING`).
-- Có kiểu khác như number hoặc chuỗi không chuẩn.
+- Hold a valid timestamp string.
+- Be present with value `null`.
+- Be absent from the body (`MISSING`).
+- Hold another type such as a number or unnormalized string.
 
-Ví dụ keyset ở trên **loại** các document có `NULL`/`MISSING` để điều kiện so sánh range hoạt động trên tập có khóa phù hợp. Điều này chỉ đúng khi hợp đồng nghiệp vụ cho phép loại chúng.
+The keyset example above **excludes** `NULL`/`MISSING` documents so range comparisons run over a well-typed key set. That is valid only when business rules permit excluding them.
 
-Nếu mọi customer phải xuất hiện trong feed, cần thiết kế khóa sort chuẩn hóa hoặc biểu thức phù hợp, cùng quy tắc so sánh trong:
+If every customer must appear in the feed, design a normalized sort key or expression with consistent comparison rules across:
 
-1. `SELECT` giá trị dùng để tạo cursor.
-2. `ORDER BY` xác định thứ tự.
-3. `WHERE` keyset của trang tiếp theo.
-4. Index phục vụ query.
-5. Validation/migration dữ liệu cũ.
+1. `SELECT` projecting cursor values.
+2. `ORDER BY` defining order.
+3. Next-page keyset `WHERE`.
+4. Supporting indexes.
+5. Legacy data validation/migration.
 
-Với chuỗi ngày giờ, định dạng ISO-8601 UTC phải thống nhất precision và timezone để so sánh chuỗi tương ứng thứ tự thời gian. Đối với tên tiếng Việt, thứ tự ký tự SQL++ không mặc nhiên đúng collation ngôn ngữ tự nhiên mà UI mong đợi.
+For datetime strings, ISO-8601 UTC must share uniform precision and timezone so lexicographic order matches chronological order. For Vietnamese names, SQL++ character order does not automatically match the natural linguistic collation a UI expects.
 
-## 14. Index và chi phí của query reactive
+## 14. Indexes and the cost of reactive queries
 
-Lệnh SQL++ reactive vẫn chạy trên Couchbase Query Service, dùng secondary index và thực hiện các operator như trong đường blocking.
+Reactive SQL++ still executes on the Couchbase Query Service, uses secondary indexes, and runs the same operators as blocking calls.
 
-Một index ứng viên:
+A candidate index:
 
 ~~~sql
 CREATE INDEX ix_customer_tenant_active_created
@@ -675,7 +675,7 @@ ON `shop`.`crm`.`customers` (
 );
 ~~~
 
-Kiểm tra query bằng `EXPLAIN`:
+Inspect the query with `EXPLAIN`:
 
 ~~~sql
 EXPLAIN
@@ -690,79 +690,79 @@ ORDER BY c.createdAt DESC, META(c).id DESC
 LIMIT 21;
 ~~~
 
-Khi đọc kế hoạch:
+When reading the plan:
 
-- Index có được dùng cho predicate `tenantId`/`active`/`createdAt` không?
-- Có `Fetch` body vì field `fullName` và `email` không được index cover không?
-- Có bước `Order` tại Query Service không?
-- `LIMIT` có được áp dụng sớm/push down phù hợp không?
-- Thứ tự theo `META(c).id` có thật sự được index hỗ trợ không?
-- `COUNT` (nếu API cần total) có kế hoạch riêng đắt như thế nào?
-- Khi offset sâu, số index entries scanned và latency tăng bao nhiêu?
-- Query có `OR` cho keyset có tạo được range scan hiệu quả không?
+- Is the index used for `tenantId`/`active`/`createdAt` predicates?
+- Is there a body `Fetch` because `fullName` and `email` are not covered by the index?
+- Is there an `Order` step in the Query Service?
+- Is `LIMIT` applied early / pushed down appropriately?
+- Is ordering by `META(c).id` actually supported by the index?
+- How expensive is `COUNT`'s separate plan (if the API needs totals)?
+- On deep offsets, how steeply do scanned index entries and latency climb?
+- Does the keyset `OR` query achieve an efficient range scan?
 
-Index ứng viên trên **không phải lời hứa covering index hay index-order pushdown**. Optimizer còn xét những biểu thức khác, thống kê, điều kiện lọc và phiên bản Couchbase Server. Đo bằng query profiling thực tế, không chỉ nhìn kích thước `Flux`.
+The candidate index above **is not a promise of a covering index or index-order pushdown**. The optimizer also considers other expressions, statistics, predicates, and the Couchbase Server version. Measure with real query profiling rather than looking only at `Flux` size.
 
-### Đừng nhầm “trả 21 hàng” với “quét 21 entries”
+### Do not confuse "returns 21 rows" with "scans 21 entries"
 
-`LIMIT 21` chỉ giới hạn kết quả sau các bước query phù hợp. Truy vấn có thể cần xử lý nhiều entries hơn nếu sort, filter hoặc index không tối ưu. Reactive không thay đổi điều đó.
+`LIMIT 21` caps output only after preceding query stages. Queries may still process many more entries if sorting, filtering, or indexes are suboptimal. Reactive execution does not change that.
 
-## 15. Query scan consistency và dữ liệu động
+## 15. Query scan consistency and dynamic data
 
-Sau mutation, các secondary index có thể phản ánh thay đổi với độ trễ tùy chính sách scan consistency. Trong SDK có các lựa chọn như `NOT_BOUNDED` và `REQUEST_PLUS` ở những đường query được hỗ trợ.
+After a mutation, secondary indexes can reflect changes with lag depending on scan consistency policy. The SDK offers options such as `NOT_BOUNDED` and `REQUEST_PLUS` on supported query paths.
 
 ~~~java
 import com.couchbase.client.java.query.QueryScanConsistency;
 import static com.couchbase.client.java.query.QueryOptions.queryOptions;
 
-// Ví dụ chọn consistency khi nghiệp vụ cần query
-// có thể nhìn thấy các mutation đã hoàn tất gần đây.
+// Example selecting consistency when business rules require queries
+// to see recently completed mutations.
 var options = queryOptions()
         .scanConsistency(QueryScanConsistency.REQUEST_PLUS);
 ~~~
 
-`REQUEST_PLUS` có thể chờ index bắt kịp tới thời điểm request theo semantics của Query Service, nhưng có thể tăng độ trễ.
+`REQUEST_PLUS` can wait for indexes to catch up to request time per Query Service semantics, at the cost of higher latency.
 
-Không nên kết luận:
+Do not conclude:
 
-- “Query reactive luôn thấy dữ liệu mới nhất.”
-- “Có `REQUEST_PLUS` nên hai trang đọc cách nhau một phút là cùng snapshot.”
-- “`Page` hoặc count và data query là nguyên tử nếu dùng `Mono.zip`.”
+- "Reactive queries always see the newest data."
+- "With `REQUEST_PLUS`, two pages read one minute apart share a snapshot."
+- "`Page`, or count and data queries, are atomic when combined with `Mono.zip`."
 
-Mỗi truy vấn là một lần đọc có chính sách riêng. Với dữ liệu thêm/xóa/TTL/update giữa request, page metadata và content vẫn có thể đổi.
+Each query is an independent read with its own policy. When inserts, deletes, TTL expirations, or updates occur between requests, page metadata and content can still shift.
 
-### CAS không giải quyết snapshot phân trang
+### CAS does not solve pagination snapshots
 
-CAS là token phiên bản cho **một document**. Spring Data `@Version`/Couchbase SDK mutation dùng CAS để phát hiện cập nhật cạnh tranh. Nó không phải token thứ tự toàn collection và không thể thay cursor (`createdAt`, `id`).
+CAS is a version token for **a single document**. Spring Data `@Version` and Couchbase SDK mutations use CAS to detect concurrent updates. It is not a collection-wide ordering token and cannot replace the (`createdAt`, `id`) cursor.
 
-Nếu danh sách có nút “Sửa”, nên tách **đường đọc danh sách** (projection/page/cursor) và **đường chỉnh sửa** (đọc đầy đủ/giữ CAS/conditional mutation). Không gọi `save` với một DTO projection thiếu field chỉ vì nó đã được trả từ feed.
+If a list includes an "Edit" button, separate the **list read path** (projection/page/cursor) from the **edit path** (full read / keeping CAS / conditional mutation). Never call `save` with a partial projection DTO merely because it came from a feed.
 
-## 16. TTL, transaction và cách hiểu snapshot
+## 16. TTL, transactions, and snapshot semantics
 
-Một document có TTL có thể hết hạn giữa trang đầu và trang sau; ID/row biến mất khỏi tập query. Một document đổi trạng thái `active` cũng có thể vào/ra tập kết quả. Keyset giảm rủi ro dịch trang do vị trí offset nhưng **không tái tạo document đã xóa** hay đóng băng body đã sửa.
+A document with TTL can expire between page 1 and page 2; its ID/row disappears from the query set. A document changing `active` status can also enter or leave the result set. Keyset reduces positional offset shifts yet **never resurrects deleted documents** or freezes modified bodies.
 
-Giao diện thường có thể chọn semantics **live feed**. Nhưng nếu nghiệp vụ cần export đúng một tập document tại T0:
+UIs can typically use **live feed** semantics. However, if business rules require exporting the exact set of documents at T0:
 
-- Phải xác định rõ tập mục tiêu và giá trị dữ liệu tại mốc T0.
-- Có thể cần vật hóa ID hoặc cả nội dung/version của tập.
-- Nếu chỉ lưu ID, document sau đó bị sửa/xóa thì không tự lấy lại giá trị cũ.
-- Cần checkpoint, retry/idempotency và chiến lược tạo snapshot nhất quán.
-- Transaction nhiều document chỉ phù hợp trong những phạm vi và giới hạn thực tế, không phải mặc định để giữ một transaction sống qua nhiều HTTP request.
+- Define the exact target set and data values as of T0.
+- Consider materializing the IDs or even the contents/versions of the set.
+- If storing only IDs, subsequent edits or deletions prevent recovering old values automatically.
+- Implement checkpoints, retries/idempotency, and a consistent snapshot-creation strategy.
+- Multi-document transactions fit specific scopes and practical limits, not holding a live transaction open across many HTTP requests.
 
-Không đưa ra lời hứa “reactive + keyset = duyệt chính xác mỗi document đúng một lần khi có writer đồng thời”. Đây là một yêu cầu nghiệp vụ phức tạp hơn lựa chọn publisher.
+Never promise "reactive + keyset = visiting every document exactly once with concurrent writers." That is a business requirement far more complex than publisher choice.
 
-## 17. Xử lý lỗi trong pipeline phân trang
+## 17. Error handling in pagination pipelines
 
-Một reactive endpoint cần phân biệt:
+A reactive endpoint must distinguish:
 
-1. **Validation:** `page` âm, `size` bằng 0 hoặc quá lớn, sort ngoài allowlist, cursor sai/hết hạn.
-2. **Query/cấu hình:** SQL++ sai, index chưa tồn tại, mapping field không hợp lệ.
-3. **Timeout/mạng:** Query Service không phản hồi trong giới hạn, SDK timeout hoặc kết nối bị ngắt.
-4. **Dữ liệu:** field thiếu/null/sai kiểu JSON, DTO mapping thất bại.
-5. **Quyền truy cập:** tenant hoặc collection ngoài phạm vi người dùng, không để cursor vượt quyền.
-6. **Concurrent changes:** dữ liệu biến đổi giữa các query; không coi mọi thay đổi của `total` là exception.
+1. **Validation:** negative `page`, zero or oversized `size`, sort outside allowlist, invalid/expired cursor.
+2. **Query/configuration:** invalid SQL++, missing index, invalid field mapping.
+3. **Timeout/network:** Query Service unresponsive within budget, SDK timeouts, dropped connections.
+4. **Data:** missing/`null`/wrongly typed JSON fields, DTO mapping failures.
+5. **Authorization:** out-of-scope tenant or collection; never let cursors bypass access checks.
+6. **Concurrent changes:** data shifting between queries; do not treat every change in `total` as an exception.
 
-Ví dụ ánh xạ lỗi validation ở service:
+Example validation error mapping in a service:
 
 ~~~java
 public Mono<CustomerWindow> listCustomers(
@@ -778,180 +778,180 @@ public Mono<CustomerWindow> listCustomers(
 }
 ~~~
 
-`logQueryFailure(...)` là **hàm ứng dụng minh họa**, không phải method SDK. Khi triển khai, nên cấu hình structured logs, metrics và correlation IDs. Không log toàn bộ token cursor, dữ liệu PII hoặc câu query kèm tham số nhạy cảm nếu không cần thiết.
+`logQueryFailure(...)` is an **illustrative application helper**, not an SDK method. In production, configure structured logging, metrics, and correlation IDs. Avoid logging full cursor tokens, PII, or queries containing sensitive parameters unnecessarily.
 
-Không viết `onErrorResume(error -> Mono.just(emptyPage))` cho mọi lỗi chỉ để “UI không bị crash”: một query thất bại không tương đương với một trang rỗng hợp lệ. Hãy map lỗi sang response phù hợp và giữ tín hiệu monitoring.
+Never write `onErrorResume(error -> Mono.just(emptyPage))` for all errors just so "the UI doesn't crash": a failed query is not equivalent to a valid empty page. Map errors to proper HTTP responses and preserve monitoring signals.
 
-### Retry có chọn lọc
+### Selective retries
 
-Không tự động retry vô hạn mọi query; retry có thể làm tăng tải khi cụm Couchbase đang suy giảm. Với một query đọc, retry có thể hợp lý trong một số lỗi tạm thời, nhưng cần giới hạn số lần, timeout và backoff, đồng thời hiểu rằng **kết quả sau retry có thể thấy dataset mới hơn**.
+Do not blindly retry every query indefinitely; retries amplify load when a Couchbase cluster is degraded. For read queries, retrying transient errors can make sense with bounded attempts, timeouts, and backoff—while recognizing that **a retried query can observe a newer dataset state**.
 
-Nếu query phục vụ một job xử lý có side effect, idempotency phải được thiết kế ở luồng ghi, không dựa vào retry của Flux.
+If a query drives a job with side effects, design idempotency on the write path rather than relying on `Flux` retries.
 
-## 18. Hủy subscription và áp lực tài nguyên
+## 18. Subscription cancellation and resource pressure
 
-Trong WebFlux, client có thể đóng kết nối trong lúc query đang chạy. Cancellation từ subscriber có thể lan ngược qua reactive pipeline, nhưng không nên khẳng định mọi hoạt động đã bắt đầu ở server đều lập tức dừng hoặc hoàn trả toàn bộ tài nguyên.
+In WebFlux, clients can close connections mid-query. Downstream cancellation propagates upstream through the reactive pipeline, yet you should not assume every server-side operation already started halts immediately or releases all resources instantly.
 
-Ứng dụng nên:
+Applications should:
 
-- Cấu hình timeout ở tầng HTTP/service/SDK theo yêu cầu thực tế.
-- Hạn chế page size và số truy vấn song song.
-- Tránh chủ động `subscribe()` bên trong service rồi trả một publisher khác: như vậy lifecycle/cancellation/error không còn nằm trong pipeline do controller trả.
-- Dùng `Mono.zip`/`flatMap`/`concatMap` đúng ngữ nghĩa và tránh tạo các truy vấn nền không cần thiết.
-- Theo dõi số query đang chạy, timeout, cancellation và request chậm.
+- Configure timeouts at HTTP, service, and SDK layers per real requirements.
+- Cap page size and concurrent query counts.
+- Avoid calling `subscribe()` inside a service while returning a different publisher: doing so detaches lifecycle, cancellation, and errors from the controller's pipeline.
+- Use `Mono.zip`/`flatMap`/`concatMap` semantically and avoid spawning unneeded background queries.
+- Monitor active query counts, timeouts, cancellations, and slow requests.
 
-Ví dụ không nên:
+Anti-pattern:
 
 ~~~java
-// Sai hướng thiết kế: subscription bị tách khỏi response HTTP.
+// Poor design direction: subscription is detached from the HTTP response.
 loadCustomerWindow(cluster, tenant, page, size)
         .subscribe(window -> sendSomewhere(window));
 return Mono.just("request accepted");
 ~~~
 
-Trừ khi nghiệp vụ **chủ ý** tạo job độc lập có cơ chế lifecycle riêng, service trả trực tiếp publisher để framework quản lý backpressure và lỗi.
+Unless business rules **intentionally** spawn an independent job with its own lifecycle management, services return publishers directly so the framework manages backpressure and errors.
 
-## 19. Chọn giữa offset, keyset và snapshot
+## 19. Choosing among offset, keyset, and snapshot
 
-| Nhu cầu | Hợp đồng reactive phù hợp | Cần lưu ý |
+| Requirement | Fitting reactive contract | Key notes |
 | --- | --- | --- |
-| Autocomplete tối đa 10 kết quả | `Flux<Summary>` đã có query limit hoặc `Mono<List<Summary>>` | Không cần total |
-| “Tải thêm” 20 hàng | `Mono<Window>` từ `LIMIT 21` | `hasNext` tính từ row dư |
-| Bảng có tổng số trang | `Mono<CustomPage>` và `Mono<Long> COUNT` | Count đắt, hai query không cùng snapshot mặc định |
-| Duyệt trang số nhỏ | `Pageable`/SQL++ `OFFSET` | Kiểm tra sort, độ sâu, mapping |
-| Feed rất dài | `Mono<CursorWindow>` từ keyset | Cursor theo giá trị sort, có index phù hợp |
-| Export hàng triệu hàng | Batch/cursor job, checkpoint | Quản lý bộ nhớ, retry, idempotency, snapshot |
-| Sửa một document từ danh sách | Read model + KV/repository mutation có CAS | Không dùng cursor như version |
-| Tổng hợp trên nhiều document | Aggregation query riêng | Không cần đếm mọi trang để lấy tổng |
+| Autocomplete up to 10 results | Bounded `Flux<Summary>` or `Mono<List<Summary>>` | No total needed |
+| "Load more" 20 rows | `Mono<Window>` from `LIMIT 21` | `hasNext` computed from extra row |
+| Table with total pages | `Mono<CustomPage>` and `Mono<Long> COUNT` | Count is costly; two queries do not share a snapshot |
+| Small numbered-page browsing | `Pageable`/SQL++ `OFFSET` | Verify sort, depth, and mapping |
+| Very long feeds | `Mono<CursorWindow>` from keyset | Cursor from sort values; suitable index needed |
+| Exporting millions of rows | Batch/cursor job with checkpoints | Manage memory, retries, idempotency, snapshot |
+| Editing a document from a list | Read model + CAS-guarded KV/repo mutation | Never use cursor as version |
+| Multi-document aggregation | Dedicated aggregation query | Do not page everything just to sum/count |
 
-Không có một “kiểu reactive Page” có thể thay thế mọi lựa chọn này. Chọn theo **hợp đồng UI**, rồi triển khai câu query và metadata tương ứng.
+No single "reactive Page type" replaces all these choices. Pick based on the **UI contract**, then implement the corresponding queries and metadata.
 
-## 20. Checklist kiểm thử tích hợp
+## 20. Integration testing checklist
 
-### Kiểu trả về và metadata
+### Return types and metadata
 
-1. Repository method nhận `Pageable` trả `Flux<Customer>` hoạt động trên bản Spring Data Couchbase đang dùng.
-2. Không giả định `Mono<Page<T>>` được repository tự sinh; nếu có `Mono<CustomPage>`, xác minh service tự dựng đầy đủ.
-3. Query SQL++ thực sự có `LIMIT`, `OFFSET`, `ORDER BY` phù hợp; không chỉ kiểm tra Java code.
-4. Với `size=3`: dữ liệu 0, 1, 3, 4, 7 hàng cho các trường hợp `hasNext` đúng.
-5. Với `page=2, size=3`: `OFFSET` phải là **6**, kể cả khi query lấy `LIMIT 4` để look-ahead.
-6. Không dùng `PageRequest.of(2, 4)` như thay thế cho `page=2, size=3`.
+1. Repository methods taking `Pageable` and returning `Flux<Customer>` work on the Spring Data Couchbase version in use.
+2. Do not assume `Mono<Page<T>>` is auto-generated by repositories; if using `Mono<CustomPage>`, verify service assembly thoroughly.
+3. Actual SQL++ includes proper `LIMIT`, `OFFSET`, and `ORDER BY`; do not verify Java code alone.
+4. With `size=3`: datasets of 0, 1, 3, 4, and 7 rows yield accurate `hasNext` values.
+5. With `page=2, size=3`: `OFFSET` must be **6**, even when querying `LIMIT 4` for look-ahead.
+6. Never pass `PageRequest.of(2, 4)` as a substitute for `page=2, size=3`.
 
-### Count và consistency
+### Count and consistency
 
-7. API không cần total không phát sinh `COUNT`.
-8. API cần total có count query đúng tenant/filter/discriminator.
-9. Count trả `long` phù hợp dữ liệu lớn; tránh tính `totalPages` bằng cách ép về `int` quá sớm.
-10. Insert/delete/TTL giữa data query và count không khiến ứng dụng ngầm hứa snapshot.
-11. Query ngay sau ghi với scan consistency thực tế; so sánh `NOT_BOUNDED` và `REQUEST_PLUS` nếu hệ thống hỗ trợ.
+7. APIs not needing totals emit zero `COUNT` queries.
+8. APIs needing totals match tenant/filter/discriminator predicates in the count query.
+9. Counts use `long` for large datasets; avoid casting `totalPages` to `int` prematurely.
+10. Inserts/deletes/TTL expirations between data and count queries do not cause the app to imply a snapshot.
+11. Post-write queries under real scan consistency; compare `NOT_BOUNDED` and `REQUEST_PLUS` where supported.
 
-### Dữ liệu động, thứ tự và cursor
+### Dynamic data, ordering, and cursors
 
-12. Nhiều hàng trùng `createdAt` vẫn được phân xử bằng document key.
-13. Trang keyset đầu/tiếp theo dùng cùng filter, sort và dấu so sánh.
-14. Cursor từ hàng cuối hiển thị, không từ hàng look-ahead.
-15. Với document đổi sort key, xác nhận giới hạn của cursor và quy tắc UI.
-16. Kiểm thử `NULL`/`MISSING`/timestamp sai kiểu theo chính sách dữ liệu.
-17. Cursor sai tenant, sai sort, quá hạn hoặc bị chỉnh sửa phải bị từ chối.
+12. Multiple rows sharing `createdAt` break ties deterministically via document key.
+13. First and next keyset pages share identical filters, sort, and comparison operators.
+14. Cursors come from the last displayed row, not the look-ahead row.
+15. When documents edit sort keys, verify cursor limitations and UI rules.
+16. Test `NULL`/`MISSING`/wrongly typed timestamps per data policy.
+17. Cursors with mismatched tenant, mismatched sort, expiration, or tampering are rejected.
 
-### Reactive pipeline và hiệu năng
+### Reactive pipeline and performance
 
-18. Không có `block()` trong đường request WebFlux.
-19. Không gọi `collectList()` trên truy vấn không giới hạn.
-20. Không dùng `Flux.skip(...)` để mô phỏng offset trang sâu ở client.
-21. Các phép map async không làm mất thứ tự hàng SQL++.
-22. Cancellation/timeout/query exception được chuyển đúng vào pipeline và monitoring.
-23. `EXPLAIN`/query profile được xem cho offset sâu, keyset, count và projection.
-24. Benchmark p50/p95 latency, index entries scanned, số `Fetch`, response bytes và số query/request.
+18. Zero `block()` calls on WebFlux request paths.
+19. Zero `collectList()` calls on unbounded queries.
+20. Zero `Flux.skip(...)` simulating deep-page offsets on the client.
+21. Async mapping steps preserve SQL++ row order.
+22. Cancellations, timeouts, and query exceptions propagate cleanly into the pipeline and monitoring.
+23. `EXPLAIN`/query profiles inspected for deep offset, keyset, count, and projections.
+24. Benchmark p50/p95 latency, index entries scanned, `Fetch` counts, response bytes, and queries per request.
 
-### Bảng kỳ vọng với `size = 3`
+### Expected results table with `size = 3`
 
-| Tổng row hiện có, dữ liệu đứng yên | Query `LIMIT 4` nhận | API trả | `hasNext` |
+| Existing rows, stationary data | Query `LIMIT 4` receives | API returns | `hasNext` |
 | ---: | ---: | ---: | --- |
 | 0 | 0 | 0 | false |
 | 1 | 1 | 1 | false |
 | 3 | 3 | 3 | false |
 | 4 | 4 | 3 | true |
-| 7 (trang đầu) | 4 | 3 | true |
-| 7 (trang thứ ba, offset 6) | 1 | 1 | false |
+| 7 (first page) | 4 | 3 | true |
+| 7 (third page, offset 6) | 1 | 1 | false |
 
-Không suy ra `totalElements = 7` từ riêng cửa sổ thứ ba nếu không có một nguồn total đáng tin cậy; data query giới hạn thông thường không tự cung cấp tổng.
+Never infer `totalElements = 7` from the third window alone without a reliable total source; ordinary bounded data queries do not supply totals.
 
-## 21. Bài tập thực hành
+## 21. Hands-on exercise
 
-Xây ba endpoint reactive trên collection `customers`.
+Build three reactive endpoints over the `customers` collection.
 
-**A. Danh sách giới hạn**
+**A. Bounded list**
 
 ~~~http
 GET /customers/suggestions?limit=10
 ~~~
 
-Yêu cầu: query có `LIMIT` tại Couchbase; chỉ trả DTO các field hiển thị. Không gọi `COUNT`. Không query toàn collection rồi dùng `Flux.take(10)` làm lớp giới hạn duy nhất.
+Requirements: query enforces `LIMIT` in Couchbase; return DTO with display fields only. No `COUNT`. Do not query the entire collection and rely on `Flux.take(10)` as the sole bound.
 
-**B. Feed có `hasNext`**
+**B. Feed with `hasNext`**
 
 ~~~http
 GET /customers/feed?page=2&size=20
 ~~~
 
-Yêu cầu:
+Requirements:
 
-- Validate `page >= 0` và `1 <= size <= 100`.
-- Sắp theo `createdAt DESC, META(c).id DESC`.
-- SQL++ `OFFSET = page × size` và `LIMIT = size + 1`.
-- Trả `Mono<CustomerWindow>`.
-- Không chạy `COUNT`.
-- Dùng dữ liệu ít hơn, đúng bằng hoặc nhiều hơn `size` để test `hasNext`.
+- Validate `page >= 0` and `1 <= size <= 100`.
+- Order by `createdAt DESC, META(c).id DESC`.
+- SQL++ `OFFSET = page × size` and `LIMIT = size + 1`.
+- Return `Mono<CustomerWindow>`.
+- Do not run `COUNT`.
+- Test `hasNext` with fewer than, equal to, and more than `size` items.
 
-**C. Bảng có total**
+**C. Table with totals**
 
 ~~~http
 GET /customers/table?page=0&size=20
 ~~~
 
-Yêu cầu:
+Requirements:
 
-- Trả nội dung trang, `totalElements` và `totalPages`.
-- Dùng một reactive data query và một reactive count query **có cùng predicate**.
-- Thử `Mono.zip` và quan sát tổng số query.
-- Chèn/xóa document giữa hai truy vấn để mô tả giới hạn snapshot.
-- Dùng `EXPLAIN` đánh giá chi phí count riêng.
+- Return page content, `totalElements`, and `totalPages`.
+- Use one reactive data query and one reactive count query **sharing identical predicates**.
+- Try `Mono.zip` and observe total executed queries.
+- Insert/delete documents between the two queries to observe snapshot limits.
+- Use `EXPLAIN` to assess count cost separately.
 
-**D. Mở rộng keyset**
+**D. Keyset extension**
 
 ~~~http
 GET /customers/stream?limit=20&cursor=...
 ~~~
 
-Chuyển feed từ offset sang SQL++ keyset trên (`createdAt DESC`, `META(c).id DESC`), trả cursor opaque, không trả `nextPageable` như thể cursor là trang số. Thử token sai/đổi filter, dữ liệu trùng timestamp và cập nhật sort key.
+Convert the feed from offset to SQL++ keyset over (`createdAt DESC`, `META(c).id DESC`), return an opaque cursor, and do not return `nextPageable` as if the cursor were a page number. Test invalid tokens, changed filters, duplicate timestamps, and updated sort keys.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Một `Flux<Customer>` có tự mang `totalElements` hay `totalPages` không?
-2. Vì sao `Mono<Page<Customer>>` do service dựng khác với `Page` do repository tự tạo?
-3. `Pageable` dùng trong reactive repository có thể tạo giới hạn query nhưng không có metadata nào mặc định?
-4. Vì sao `collectList()` không chạy `COUNT`?
-5. Muốn `hasNext` với `size = 20`, tại sao query thường lấy 21 row?
-6. Vì sao `PageRequest.of(3, 21)` sai nếu UI thực sự muốn `page=3, size=20`?
-7. `Flux.take(20)` có bảo đảm SQL++ chỉ scan 20 index entries không?
-8. `limitRate(20)` có đồng nghĩa với SQL++ `LIMIT 20` không?
-9. Vì sao `Mono.zip(data, count)` không tạo một snapshot?
-10. Với `ORDER BY createdAt DESC, id DESC`, điều kiện keyset sau cursor dùng dấu gì?
-11. Vì sao không nên dùng `flatMap` async tùy ý nếu cần giữ thứ tự row?
-12. Khi nào nên dùng cursor thay vì offset, và khi nào cần một snapshot/export riêng?
+1. Does a `Flux<Customer>` automatically carry `totalElements` or `totalPages`?
+2. Why does a service-constructed `Mono<Page<Customer>>` differ from a repository-generated `Page`?
+3. What metadata does `Pageable` in a reactive repository omit by default even when bounding the query?
+4. Why does `collectList()` not execute `COUNT`?
+5. To compute `hasNext` with `size = 20`, why do queries typically fetch 21 rows?
+6. Why is `PageRequest.of(3, 21)` wrong when the UI wants `page=3, size=20`?
+7. Does `Flux.take(20)` guarantee SQL++ scans only 20 index entries?
+8. Is `limitRate(20)` equivalent to SQL++ `LIMIT 20`?
+9. Why does `Mono.zip(data, count)` not create a snapshot?
+10. With `ORDER BY createdAt DESC, id DESC`, what comparison operators appear in the post-cursor keyset condition?
+11. Why should arbitrary async `flatMap` be avoided when row order must be preserved?
+12. When should you choose cursors over offsets, and when is a dedicated snapshot/export needed?
 
-## 22. Tài liệu chính thức và lưu ý theo phiên bản
+## 22. Official documentation and version notes
 
-- [Spring Data Commons — Reactive Repositories](https://docs.spring.io/spring-data/commons/reference/repositories/reactive-repositories.html): kiểu publisher và hợp đồng repository reactive.
-- [Spring Data — Defining Query Methods](https://docs.spring.io/spring-data/couchbase/reference/repositories/query-methods-details.html): `Pageable`, `Sort`, `Page`/`Slice` và chi phí count.
-- [Spring Data — Repository Query Return Types](https://docs.spring.io/spring-data/couchbase/reference/repositories/query-return-types-reference.html): kiểu kết quả được hỗ trợ và các giới hạn.
-- [Spring Data Couchbase — Couchbase Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): repository query, Couchbase mapping, `@Query`, `Pageable`.
-- [Couchbase Java SDK — Reactive APIs](https://docs.couchbase.com/java-sdk/current/howtos/concurrent-async-apis.html): reactive API, threading và Reactor.
-- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): named parameters, query results và consistency.
-- [Couchbase Server — ORDER BY](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/orderby.html), [LIMIT](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/limit.html), [OFFSET](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/offset.html): cú pháp và ngữ nghĩa cắt trang.
-- [Couchbase Server — EXPLAIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/explain.html): phân tích query plan.
+- [Spring Data Commons — Reactive Repositories](https://docs.spring.io/spring-data/commons/reference/repositories/reactive-repositories.html): publisher types and reactive repository contracts.
+- [Spring Data — Defining Query Methods](https://docs.spring.io/spring-data/couchbase/reference/repositories/query-methods-details.html): `Pageable`, `Sort`, `Page`/`Slice`, and count costs.
+- [Spring Data — Repository Query Return Types](https://docs.spring.io/spring-data/couchbase/reference/repositories/query-return-types-reference.html): supported return types and constraints.
+- [Spring Data Couchbase — Couchbase Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): repository queries, Couchbase mapping, `@Query`, and `Pageable`.
+- [Couchbase Java SDK — Reactive APIs](https://docs.couchbase.com/java-sdk/current/howtos/concurrent-async-apis.html): reactive APIs, threading, and Reactor.
+- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): named parameters, query results, and consistency.
+- [Couchbase Server — ORDER BY](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/orderby.html), [LIMIT](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/limit.html), [OFFSET](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/offset.html): pagination syntax and semantics.
+- [Couchbase Server — EXPLAIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/explain.html): query plan analysis.
 
-**Lưu ý:** tài liệu trình bày mô hình thiết kế và ví dụ cho các API phổ biến, nhưng **kiểu trả về reactive repository, converter/template, chữ ký SDK và tối ưu SQL++ cần kiểm chứng với phiên bản Spring Data Couchbase, Java SDK và Couchbase Server được khóa trong dự án**. Đặc biệt không suy luận rằng hỗ trợ `Pageable` ở một phương thức reactive đồng nghĩa tự hỗ trợ mọi biến thể `Mono<Page<T>>`.
+**Note:** this lesson presents design patterns and examples for common APIs, yet **reactive repository return types, converters/templates, SDK signatures, and SQL++ optimizations must be verified against the exact Spring Data Couchbase, Java SDK, and Couchbase Server versions locked in your project**. In particular, do not infer that `Pageable` support on a reactive method automatically implies support for every `Mono<Page<T>>` variant.
 
-> **Ghi nhớ:** Trong reactive data access, **pagination là hợp đồng query và kết quả**, không phải phép biến đổi tự động của `Flux`. Đặt `LIMIT/OFFSET` hoặc seek predicate ở Couchbase; dùng look-ahead để tạo `hasNext`; chạy `COUNT` riêng chỉ khi cần total; bảo toàn thứ tự trong Reactor và kiểm thử trên dữ liệu thực. `Pageable` là yêu cầu đầu vào, còn `Page`/`Slice` hoặc cursor window là kết quả mà ứng dụng phải tạo một cách có chủ đích.
+> **Remember:** In reactive data access, **pagination is a query and result contract**, not an automatic transformation of `Flux`. Put `LIMIT/OFFSET` or seek predicates in Couchbase; use look-ahead for `hasNext`; run a separate `COUNT` only when totals are required; preserve ordering in Reactor; and test against real data. `Pageable` is the input request, whereas `Page`/`Slice` or a cursor window is a result the application must construct intentionally.

@@ -1,64 +1,64 @@
-# Builder cho aggregate và command
+# Builders for Aggregates and Commands
 
-> **Chương:** Test data  
-> **Module học:** `SPRING_MODULITH_VERIFICATION_TESTING` — kiểm chứng ranh giới kiến trúc bằng `ApplicationModules`, kiểm thử module với `@ApplicationModuleTest`, sự kiện, database và tích hợp; duy trì quality gate CI chống phụ thuộc sai và hồi quy.
+> **Chapter:** Test data  
+> **Learning Module:** `SPRING_MODULITH_VERIFICATION_TESTING` — verify architectural boundaries with `ApplicationModules`, test modules with `@ApplicationModuleTest`, events, databases, and integrations; maintain CI quality gates against invalid dependencies and regressions.
 
-## 1. Vì sao cần hai loại builder?
+## 1. Why Are Two Kinds of Builders Needed?
 
-Trong ứng dụng Spring Modulith, một ca kiểm thử đặt hàng thường có **hai đối tượng ở hai phía của một ranh giới**:
+In a Spring Modulith application, an order-placement test case typically involves **two objects on opposite sides of a boundary**:
 
-- **Command** biểu diễn ý định của bên gọi: “Đặt 2 đơn vị SKU-001 cho khách hàng C-001”.
-- **Aggregate** biểu diễn trạng thái và quy tắc nhất quán của module `orders`: đơn hàng tồn tại, có số lượng hợp lệ, đang `DRAFT` hay `PLACED`, thời điểm chuyển trạng thái có đúng không.
+- A **Command** represents the caller's intent: "Place 2 units of SKU-001 for customer C-001".
+- An **Aggregate** represents the state and consistency rules of the `orders` module: whether the order exists, has a valid quantity, is `DRAFT` or `PLACED`, and whether transition timestamps are valid.
 
-Nếu test tạo cả hai bằng một builder chung có hàng chục setter tùy ý, rất dễ trộn lẫn **đầu vào cần kiểm tra** với **trạng thái kết quả**. Ví dụ, test “đặt hàng thành công” lại khởi tạo aggregate đã `PLACED` rồi chỉ xác nhận getter; test vẫn xanh dù application service không bao giờ xử lý command hoặc phát event.
+If tests create both via a single generic builder with dozens of arbitrary setters, it becomes very easy to mix up **the input under test** with **the resulting state**. For instance, a "successful order placement" test might initialize an aggregate already in `PLACED` and merely check a getter; the test stays green even if the application service never handles the command or publishes an event.
 
-Builder tốt giúp tạo dữ liệu ngắn gọn, đọc được và lặp lại, nhưng **không được vượt qua các invariant mà production code đang bảo vệ**.
+Good builders keep test data concise, readable, and repeatable, while **never bypassing the invariants enforced by production code**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt *command test-data builder* và *aggregate state builder*, cả về đối tượng tạo ra lẫn mức validation.
-2. Viết builder với giá trị mặc định hợp lệ, phương thức tùy chỉnh có ý nghĩa và `build()` luôn tạo đối tượng mới.
-3. Dùng command builder để kiểm thử đầu vào hợp lệ, không hợp lệ và các trường hợp biên mà không vô tình sửa state nội bộ.
-4. Dùng aggregate builder tạo các trạng thái hợp lệ thông qua constructor/factory và **domain transitions**.
-5. Đưa builders vào unit test, `@ApplicationModuleTest`, kiểm thử event, database và luồng liên module mà vẫn giữ dependency qua API công bố.
-6. Phát hiện anti-pattern: fixture dùng chung có mutable state, dữ liệu giả vô nghĩa, builder biết repository của module khác và quality gate CI bỏ sót test.
+1. Distinguish a *command test-data builder* from an *aggregate state builder*, both in the objects they produce and their level of validation.
+2. Write builders with valid defaults, meaningful customization methods, and `build()` always returning a new instance.
+3. Use a command builder to test valid inputs, invalid inputs, and boundary cases without accidentally mutating internal state.
+4. Use an aggregate builder to construct valid states through constructors/factories and **domain transitions**.
+5. Integrate builders into unit tests, `@ApplicationModuleTest`, event tests, database tests, and cross-module flows while keeping dependencies strictly on published APIs.
+6. Spot anti-patterns: shared fixtures with mutable state, meaningless fake data, builders coupled to another module's repository, and CI quality gates missing tests.
 
-## 2. Hai builder giải quyết hai câu hỏi khác nhau
+## 2. Two Builders Answering Two Different Questions
 
-| Tiêu chí | Command builder | Aggregate builder |
+| Criterion | Command builder | Aggregate builder |
 | --- | --- | --- |
-| Đối tượng tạo ra | `PlaceOrderCommand`, input DTO/record | `Order`, mô hình trạng thái do `orders` sở hữu |
-| Câu hỏi chính | “Người gọi gửi gì?” | “Module đang ở state hợp lệ nào?” |
-| Giá trị mặc định | Một command hợp lệ, đại diện nghiệp vụ | Một aggregate hợp lệ ở trạng thái xác định |
-| Trường hợp sai | Có thể cần tạo input sai để kiểm validation | Không nên lách invariant để tạo state sai cho happy path |
-| Hành vi khi `build()` | Tạo dữ liệu input mới | Gọi domain factory và transitions để có state đích |
-| Có lưu database? | Không | Không — persistence thuộc test setup/integration |
-| Có phát event? | Không | Không — event phải phát từ hành vi thật của module |
-| Có gọi `inventory.internal`? | Không | Không |
+| Object created | `PlaceOrderCommand`, input DTO/record | `Order`, the state model owned by `orders` |
+| Primary question | "What is the caller sending?" | "What valid state is the module in?" |
+| Default values | A valid, business-representative command | A valid aggregate in a well-defined state |
+| Invalid cases | May need to produce invalid inputs to test validation | Should not bypass invariants to create invalid happy-path states |
+| Behavior on `build()` | Creates new input data | Invokes domain factories and transitions to reach the target state |
+| Persists to database? | No | No — persistence belongs to test setup/integration |
+| Publishes events? | No | No — events must come from real module behavior |
+| Calls `inventory.internal`? | No | No |
 
-**Quy tắc thiết kế:** command builder có thể được cấu hình để tạo một **đầu vào cố ý không hợp lệ**; aggregate builder thông thường chỉ nên tạo **trạng thái hợp lệ**. Nếu cần test dữ liệu lưu trữ bị hỏng, hãy xây một fixture chuyên dụng cho validation/migration thay vì biến aggregate builder chung thành công cụ phá invariant.
+**Design rule:** a command builder may be configured to produce an **intentionally invalid input**; an aggregate builder should normally only produce **valid states**. If you need to test corrupted persisted data, build a dedicated validation/migration fixture instead of turning the general aggregate builder into an invariant-breaking tool.
 
-### Luồng dữ liệu cần bảo vệ
+### Data Flow to Protect
 
 ```mermaid
 flowchart LR
-    CB["Command builder trong test"] --> CMD["PlaceOrderCommand"]
-    CMD --> SVC["OrderPlacementService của orders"]
+    CB["Command builder in test"] --> CMD["PlaceOrderCommand"]
+    CMD --> SVC["OrderPlacementService in orders"]
     SVC --> INV["inventory.StockQuery API"]
-    SVC --> AGG["Order aggregate + invariant"]
-    AGG --> REPO["OrderRepository do orders sở hữu"]
+    SVC --> AGG["Order aggregate + invariants"]
+    AGG --> REPO["OrderRepository owned by orders"]
     SVC --> EVT["OrderPlaced event"]
-    AB["Aggregate builder trong test"] --> AGG2["Order ở state hợp lệ"]
-    AGG2 --> UNIT["Unit test chuyển trạng thái"]
+    AB["Aggregate builder in test"] --> AGG2["Order in valid state"]
+    AGG2 --> UNIT["State-transition unit test"]
 ```
 
-Trong sơ đồ, command builder giúp chuẩn bị **input để gọi service**; aggregate builder giúp chuẩn bị **Given state** khi thử một domain operation. Hai đường kiểm thử bổ sung cho nhau, không cần kết hợp thành một builder khổng lồ.
+In this diagram, the command builder prepares **input to invoke the service**; the aggregate builder prepares the **Given state** when testing a domain operation. The two test paths complement each other without needing to merge into one monolithic builder.
 
-## 3. Mô hình nghiệp vụ mẫu của module `orders`
+## 3. Sample Business Model of the `orders` Module
 
-Bài học dùng ví dụ bán hàng tự chứa. `orders` phụ thuộc vào API công bố `inventory.StockQuery` để biết còn hàng hay không; không trực tiếp sử dụng `inventory.internal.StockJpaRepository`.
+This lesson uses a self-contained retail example. `orders` depends on the published `inventory.StockQuery` API to check availability; it does not directly use `inventory.internal.StockJpaRepository`.
 
 ```text
 src/
@@ -84,11 +84,11 @@ src/
         └── OrderModuleTest.java
 ```
 
-Trong cấu trúc trên, `orders` và `inventory` là hai application module theo cách nhận diện mặc định từ package gốc `com.example.shop`. Các kiểu trong package con `inventory.internal` không tự động là API công bố. Project thật có thể có `@ApplicationModule`, named interface hoặc cách phát hiện module tùy chỉnh; phải kiểm tra quy tắc đang áp dụng trước khi kết luận một phụ thuộc hợp lệ.
+In this layout, `orders` and `inventory` are two application modules under Spring Modulith's default detection from the root package `com.example.shop`. Types inside the `inventory.internal` subpackage are not automatically part of the published API. A real project might use `@ApplicationModule`, named interfaces, or custom module detection; always verify the active rules before concluding a dependency is allowed.
 
-### 3.1. Command là input; chưa phải một đơn hàng đã tồn tại
+### 3.1. A Command Is Input; Not Yet an Existing Order
 
-Ví dụ `src/main/java/com/example/shop/orders/PlaceOrderCommand.java`:
+Example `src/main/java/com/example/shop/orders/PlaceOrderCommand.java`:
 
 ```java
 package com.example.shop.orders;
@@ -103,13 +103,13 @@ public record PlaceOrderCommand(
 ) {}
 ```
 
-Record này cố ý **chưa làm validation trong constructor**. Điều đó cho phép tạo một command với `quantity = 0` hoặc `sku = null` để kiểm tra lớp application/domain có từ chối yêu cầu hay không.
+This record intentionally **does not validate in its constructor**. That allows constructing a command with `quantity = 0` or `sku = null` to verify whether the application/domain layer rejects the request.
 
-**Lưu ý:** trong hệ thống thật, validation có thể nằm ở record constructor, Bean Validation, API adapter hoặc application service. Nếu command **đã** validate ngay khi khởi tạo, negative test phải assert failure tại lúc `build()`/constructor chạy, không cố lách validation. Vị trí kiểm validation là quyết định thiết kế, không có một quy tắc chung bắt buộc cho mọi ứng dụng.
+**Note:** in a real system, validation may reside in the record constructor, Bean Validation, an API adapter, or the application service. If a command **does** validate upon instantiation, negative tests must assert failure during `build()`/construction rather than trying to circumvent validation. Where validation lives is a design decision, not a single universal rule for every application.
 
-### 3.2. Aggregate bảo vệ trạng thái
+### 3.2. The Aggregate Protects State
 
-Trạng thái ví dụ của `Order`:
+Sample state transitions for `Order`:
 
 ```mermaid
 stateDiagram-v2
@@ -118,7 +118,7 @@ stateDiagram-v2
     PLACED --> CANCELLED: cancel(at)
 ```
 
-Ví dụ `src/main/java/com/example/shop/orders/OrderStatus.java`:
+Example `src/main/java/com/example/shop/orders/OrderStatus.java`:
 
 ```java
 package com.example.shop.orders;
@@ -128,7 +128,7 @@ public enum OrderStatus {
 }
 ```
 
-Ví dụ domain aggregate `Order.java`:
+Example domain aggregate `Order.java`:
 
 ```java
 package com.example.shop.orders;
@@ -199,18 +199,18 @@ public final class Order {
 }
 ```
 
-Các invariant quan trọng:
+Key invariants:
 
-- `quantity > 0`, `customerId` và `sku` không rỗng.
-- `DRAFT`: chưa có `placedAt` và `cancelledAt`.
-- `PLACED`: có `placedAt`; chưa có `cancelledAt`.
-- `CANCELLED`: đã có cả hai timestamp, `cancelledAt` không sớm hơn `placedAt`.
+- `quantity > 0`, `customerId` and `sku` are non-blank.
+- `DRAFT`: neither `placedAt` nor `cancelledAt` is set.
+- `PLACED`: `placedAt` is set; `cancelledAt` is not set.
+- `CANCELLED`: both timestamps are set, and `cancelledAt` is not before `placedAt`.
 
-Đây là state machine **giả định của bài học**, không phải một lớp Spring Modulith cung cấp sẵn. Với nghiệp vụ khác, transitions và invariant phải theo domain thật.
+This is an **illustrative state machine for this lesson**, not a built-in Spring Modulith class. For other domains, transitions and invariants must match the real business domain.
 
-## 4. Viết command builder: mặc định đúng, tùy chỉnh rõ
+## 4. Writing a Command Builder: Sensible Defaults, Clear Overrides
 
-Đặt builder tại `src/test/java/com/example/shop/orders/PlaceOrderCommandBuilder.java` để không trở thành API production:
+Place the builder at `src/test/java/com/example/shop/orders/PlaceOrderCommandBuilder.java` so it never becomes production API:
 
 ```java
 package com.example.shop.orders;
@@ -259,7 +259,7 @@ final class PlaceOrderCommandBuilder {
 }
 ```
 
-### 4.1. Dùng trong test
+### 4.1. Using It in Tests
 
 ```java
 PlaceOrderCommand normal =
@@ -276,24 +276,24 @@ PlaceOrderCommand invalidQuantity =
                 .build();
 ```
 
-Builder khởi đầu ở một giá trị **có nghĩa với nghiệp vụ**; mỗi test thay đúng đầu vào mà nó muốn kiểm. `invalidQuantity` được đặt tên rõ là **input không hợp lệ có chủ đích**, không bị trộn với happy-path defaults.
+The builder starts from **business-meaningful defaults**; each test overrides only the input it intends to examine. `invalidQuantity` is explicitly named as an **intentionally invalid input**, rather than being mixed into happy-path defaults.
 
-### 4.2. Điều kiện để command builder không gây nhiễu
+### 4.2. Rules to Keep Command Builders Interference-Free
 
-1. **Mỗi lần gọi `aPlaceOrder()` trả builder mới.** Không dùng một `static final PlaceOrderCommandBuilder` chung cho cả test suite vì các `withX` thay đổi mutable state.
-2. **`build()` trả đối tượng mới.** Record bất biến theo các trường đang dùng, nên có thể truyền vào test mà không có setter.
-3. **Không có side effect.** Command builder không gọi database, broker, Spring context hoặc API của module khác.
-4. **Giá trị mặc định có tên miền rõ.** `SKU-001`, `C-001` và quantity 2 dễ đọc hơn chuỗi/ngẫu nhiên vô nghĩa.
-5. **Không dùng random không kiểm soát.** ID cố định phù hợp unit test; nếu lưu nhiều command vào DB test song song, cần `withOrderId(UUID.randomUUID())` hoặc cơ chế cấp ID riêng, đồng thời ghi ID để có thể tái hiện lỗi.
-6. **Không kiểm tra mọi thứ ngay trong builder nếu mục tiêu là validation test.** Nếu command constructor tự bảo vệ invariant, kiểm thử được thực hiện ngay tại constructor.
+1. **Every call to `aPlaceOrder()` returns a fresh builder.** Never share a `static final PlaceOrderCommandBuilder` across the test suite, because `withX` methods mutate builder state.
+2. **`build()` returns a new object.** Because the record is immutable across its fields, it can be passed into tests without setters.
+3. **No side effects.** A command builder must never call a database, broker, Spring context, or another module's API.
+4. **Clear domain-oriented defaults.** `SKU-001`, `C-001`, and quantity 2 are easier to read than random strings or arbitrary numbers.
+5. **No uncontrolled randomness.** Fixed IDs suit unit tests; when persisting multiple commands into a parallel test DB, use `withOrderId(UUID.randomUUID())` or a dedicated ID generator, and log the ID for reproducibility.
+6. **Do not duplicate every check inside the builder when testing validation.** If the command constructor itself enforces invariants, test validation directly on the constructor.
 
-Builder trong ví dụ là **mutable builder dùng trong từng test**, không phải thread-safe shared factory. Nếu team muốn builder bất biến, mỗi `withX` có thể trả bản copy, đổi lại cần nhiều code hơn; điều quan trọng là không chia sẻ state mutable giữa các test.
+The builder in this example is a **per-test mutable builder**, not a thread-safe shared factory. If a team prefers an immutable builder, each `withX` can return a copy at the cost of a bit more code; what matters is never sharing mutable state across tests.
 
-## 5. Viết aggregate builder: tạo state bằng domain behavior
+## 5. Writing an Aggregate Builder: Creating State via Domain Behavior
 
-Aggregate builder không nên có dạng `withStatus(OrderStatus.CANCELLED)` rồi đặt timestamp tùy ý. Nó phải tạo state bằng **constructor/factory và chuyển trạng thái hợp lệ**.
+An aggregate builder should not look like `withStatus(OrderStatus.CANCELLED)` paired with arbitrary timestamp assignment. It must construct state using **constructors/factories and valid state transitions**.
 
-Đặt tại `src/test/java/com/example/shop/orders/OrderAggregateBuilder.java`:
+Place it at `src/test/java/com/example/shop/orders/OrderAggregateBuilder.java`:
 
 ```java
 package com.example.shop.orders;
@@ -366,7 +366,7 @@ final class OrderAggregateBuilder {
 }
 ```
 
-Một số cách sử dụng:
+Examples of usage:
 
 ```java
 Order draft = OrderAggregateBuilder.anOrder().build();
@@ -380,11 +380,11 @@ Order cancelled = OrderAggregateBuilder.anOrder()
         .build();
 ```
 
-Hành vi `asCancelledAt(...)` có ý nghĩa **tạo một đơn đã đi qua DRAFT → PLACED → CANCELLED**, không phải sửa trực tiếp enum. Nếu `cancelledAt` sớm hơn `placedAt`, `build()` sẽ nhận lỗi domain từ `Order.cancel(...)`. Nếu quantity không hợp lệ, `Order.draft(...)` sẽ từ chối.
+Calling `asCancelledAt(...)` means **constructing an order that walked through DRAFT → PLACED → CANCELLED**, not mutating an enum field directly. If `cancelledAt` precedes `placedAt`, `build()` raises a domain exception from `Order.cancel(...)`. If quantity is invalid, `Order.draft(...)` rejects it.
 
-**Phân biệt trách nhiệm:** builder chọn tình huống test muốn có; **aggregate** là nơi bảo vệ bất biến. Builder không nên chép lại toàn bộ validation của aggregate rồi để hai nơi có thể lệch nhau.
+**Separation of responsibilities:** the builder picks the test scenario; the **aggregate** enforces the invariants. The builder should not copy all of the aggregate's validation logic and risk the two drifting apart.
 
-### 5.1. Test chứng minh aggregate builder tạo state đúng
+### 5.1. Tests Proving the Aggregate Builder Produces Valid State
 
 ```java
 package com.example.shop.orders;
@@ -440,43 +440,43 @@ class OrderDomainTest {
 }
 ```
 
-### 5.2. Một lưu ý về builder có state chuyển tiếp
+### 5.2. A Note on Builders with Intermediate Transitions
 
-`OrderAggregateBuilder` ở đây giữ `target` và timestamps để tạo state cuối. Nếu cần nhiều trạng thái liên tiếp phức tạp, builder có thể có các phương thức `givenPlacedOrder()`, `givenReservedOrder()` theo kịch bản. Tuy nhiên, không nên biến builder thành một workflow engine thứ hai độc lập với domain. Khi số nhánh tăng, có thể tách thành named fixtures nhỏ và dùng domain factory/method đang có.
+`OrderAggregateBuilder` here retains `target` and timestamps to construct the final state. If many consecutive complex states are needed, a builder can expose scenario-named methods like `givenPlacedOrder()` or `givenReservedOrder()`. However, avoid turning a builder into a second workflow engine independent of the domain. When branching grows, split into small named fixtures and reuse existing domain factories/methods.
 
-## 6. Command builder và aggregate builder không thay thế nhau
+## 6. Command Builders and Aggregate Builders Do Not Replace Each Other
 
-Một ca kiểm thử application service có cấu trúc:
+An application service test case has the structure:
 
 ```text
 Given:
-    PlaceOrderCommandBuilder tạo input hợp lệ
-    StockQuery stub cho biết còn hàng
+    PlaceOrderCommandBuilder produces valid input
+    StockQuery stub reports available stock
 When:
-    Gọi OrderPlacementService.place(command)
+    OrderPlacementService.place(command) is invoked
 Then:
-    Service tạo aggregate DRAFT, đưa sang PLACED
-    Repository của orders nhận aggregate hợp lệ
-    OrderPlaced event được publish
+    Service creates a DRAFT aggregate and transitions it to PLACED
+    The orders repository receives a valid aggregate
+    OrderPlaced event is published
 ```
 
-Tại đây **không cần** tự tạo `PLACED` bằng aggregate builder rồi đưa vào service, vì service chính là thứ cần được kiểm tra có tạo trạng thái mới và phát event hay không.
+Here you **do not** construct a `PLACED` order with the aggregate builder and pass it into the service, because the service itself is what must be tested for creating the new state and publishing the event.
 
-Ngược lại, với unit test `Order.cancel(...)`, cần **aggregate builder `asPlacedAt(...)`** để chuẩn bị một đơn đã đặt; không cần đi qua command/application service hoặc khởi tạo Spring context.
+Conversely, for a unit test of `Order.cancel(...)`, you need the **aggregate builder `asPlacedAt(...)`** to prepare a placed order; there is no need to go through a command/application service or boot a Spring context.
 
-| Ca kiểm thử | Builder thích hợp | Vì sao |
+| Test case | Suitable builder | Why |
 | --- | --- | --- |
-| API nhận command thiếu SKU | Command builder, `withSku(null)` | Kiểm input validation |
-| Đặt hàng với quantity 0 | Command builder, `withQuantity(0)` | Kiểm đường từ chối |
-| Service đặt đơn thành công | Command builder mặc định | Kiểm domain state và event do service tạo |
-| Hủy đơn đã đặt | Aggregate builder, `asPlacedAt(...)` | Cần trạng thái đầu vào hợp lệ |
-| Hủy đơn lần hai | Aggregate builder, `asCancelledAt(...)` | Kiểm quy tắc chuyển trạng thái |
-| Repository đọc đơn PLACED | Aggregate builder rồi lưu qua repository, hoặc SQL fixture | Kiểm persistence với state hợp lệ |
-| Consumer nhận OrderPlaced | Event fixture riêng | Kiểm hợp đồng event, không phải service publisher |
+| API receives command missing SKU | Command builder, `withSku(null)` | Tests input validation |
+| Place order with quantity 0 | Command builder, `withQuantity(0)` | Tests rejection path |
+| Service places order successfully | Default command builder | Tests domain state and event created by service |
+| Cancel a placed order | Aggregate builder, `asPlacedAt(...)` | Needs valid starting state |
+| Cancel an order a second time | Aggregate builder, `asCancelledAt(...)` | Tests state-transition rules |
+| Repository reads a PLACED order | Aggregate builder then repository save, or SQL fixture | Tests persistence with valid state |
+| Consumer handles OrderPlaced | Separate event fixture | Tests event contract, not the publisher service |
 
-## 7. Viết application service theo ranh giới Spring Modulith
+## 7. Writing an Application Service Along Spring Modulith Boundaries
 
-Ở module `inventory`, công bố một interface tại package gốc:
+In the `inventory` module, expose an interface in the root package:
 
 ```java
 package com.example.shop.inventory;
@@ -486,7 +486,7 @@ public interface StockQuery {
 }
 ```
 
-Ở `orders`, định nghĩa port persistence của chính module:
+In `orders`, define the module's own persistence port:
 
 ```java
 package com.example.shop.orders;
@@ -496,7 +496,7 @@ interface OrderRepository {
 }
 ```
 
-Ví dụ service minh họa tại `src/main/java/com/example/shop/orders/OrderPlacementService.java`:
+Illustrative service at `src/main/java/com/example/shop/orders/OrderPlacementService.java`:
 
 ```java
 package com.example.shop.orders;
@@ -528,7 +528,7 @@ public class OrderPlacementService {
     public Order place(PlaceOrderCommand command) {
         Objects.requireNonNull(command, "command");
 
-        // Domain factory kiểm invariant của input trước khi gọi inventory.
+        // Domain factory enforces input invariants before calling inventory.
         Order draft = Order.draft(command.orderId(),
                 command.customerId(), command.sku(), command.quantity());
 
@@ -544,7 +544,7 @@ public class OrderPlacementService {
 }
 ```
 
-Sự kiện do module `orders` công bố:
+Event published by the `orders` module:
 
 ```java
 package com.example.shop.orders;
@@ -555,13 +555,13 @@ import java.util.UUID;
 public record OrderPlaced(UUID orderId, Instant placedAt) {}
 ```
 
-**Ranh giới quan trọng:** service phụ thuộc vào `com.example.shop.inventory.StockQuery`, không biết `inventory.internal.StockJpaRepository`. `OrderRepository` thuộc `orders`, không phải repository của module khác.
+**Critical boundary:** the service depends on `com.example.shop.inventory.StockQuery`, with no knowledge of `inventory.internal.StockJpaRepository`. `OrderRepository` belongs to `orders`, not to another module's repository.
 
-**Giới hạn ví dụ:** phần lưu repository và phát event minh họa thứ tự ở mức application service, chưa giải quyết transaction boundary, outbox/event publication registry, idempotency hay lỗi phát event sau khi lưu. Khi cần bảo đảm nguyên tử hoặc phục hồi, phải thiết kế transaction và kiểm thử tích hợp tương ứng; một builder không thể thay thế các cơ chế đó.
+**Scope of the example:** saving to the repository and publishing the event illustrate ordering at the application-service level; they do not yet address transaction boundaries, an outbox/event publication registry, idempotency, or event publication failure after saving. When atomicity or recovery guarantees are needed, design transactions and matching integration tests; a builder cannot replace those mechanisms.
 
-## 8. Unit test với builder: thay một biến, kiểm một quy tắc
+## 8. Unit Testing with Builders: Change One Variable, Verify One Rule
 
-Dùng một repository spy đơn giản, một `StockQuery` fake và `Clock.fixed` cho kết quả xác định:
+Use a simple repository spy, a fake `StockQuery`, and `Clock.fixed` for deterministic results:
 
 ```java
 package com.example.shop.orders;
@@ -660,29 +660,29 @@ class OrderPlacementServiceTest {
 }
 ```
 
-Trong ba test này, command builder chỉ thay đúng điều kiện đang thử. Không cần database hoặc Spring context để chứng minh logic từ chối đầu vào, từ chối hết hàng và phát một event trong cách triển khai mẫu.
+In these three tests, the command builder changes only the condition under test. Neither a database nor a Spring context is needed to prove input rejection, out-of-stock rejection, and publishing one event in this sample implementation.
 
-### 8.1. Vì sao dùng `Clock.fixed`?
+### 8.1. Why Use `Clock.fixed`?
 
-Nếu test để service gọi thời gian hệ thống rồi assert bằng một `Instant.now()` khác, kết quả dễ lệch mili giây hoặc bị ảnh hưởng tốc độ CI. `Clock.fixed` giúp timestamp trong aggregate và event thống nhất, test có thể chạy lặp lại trên local lẫn CI.
+If tests let the service read system time and then assert against another `Instant.now()`, results easily drift by milliseconds or depend on CI machine speed. `Clock.fixed` keeps timestamps consistent across the aggregate and the event, making tests repeatable locally and on CI.
 
-### 8.2. Đừng assert chỉ rằng “`build()` không throw”
+### 8.2. Never Assert Merely That "`build()` Does Not Throw"
 
-Một test tốt không dừng tại:
+A good test does not stop at:
 
 ```java
 assertNotNull(PlaceOrderCommandBuilder.aPlaceOrder().build());
 ```
 
-Test phải kiểm **hành vi của system under test**, ví dụ “quantity 0 bị từ chối trước khi truy vấn tồn kho” hoặc “một command hợp lệ tạo `OrderPlaced` có ID và timestamp tương ứng”. Builder chỉ hỗ trợ Given, không thay thế Then.
+A test must verify **behavior of the system under test**, such as "quantity 0 is rejected before querying inventory" or "a valid command emits `OrderPlaced` with the matching ID and timestamp". Builders support Given, never replacing Then.
 
-## 9. Module test với `@ApplicationModuleTest` và builders
+## 9. Module Testing with `@ApplicationModuleTest` and Builders
 
-Khi muốn kiểm chứng Spring bean wiring và sự kiện trong phạm vi module `orders`, dùng `@ApplicationModuleTest`. Test class nên nằm trong package của module được kiểm thử để Spring Modulith xác định đúng module.
+When verifying Spring bean wiring and events within the `orders` module scope, use `@ApplicationModuleTest`. The test class should reside in the package of the module under test so Spring Modulith identifies the module properly.
 
-### 9.1. Test-only collaborators
+### 9.1. Test-Only Collaborators
 
-Ví dụ `src/test/java/com/example/shop/orders/OrderModuleFixtureConfig.java`:
+Example `src/test/java/com/example/shop/orders/OrderModuleFixtureConfig.java`:
 
 ```java
 package com.example.shop.orders;
@@ -708,7 +708,7 @@ class OrderModuleFixtureConfig {
     @Bean
     @Primary
     OrderRepository orderRepository() {
-        // Ví dụ module test kiểm state trả về và event, chưa kiểm persistence.
+        // Sample module test verifies returned state and events, not persistence.
         return order -> {};
     }
 
@@ -723,9 +723,9 @@ class OrderModuleFixtureConfig {
 }
 ```
 
-Đây là các bean **chỉ dùng trong test**. Ở một project đã có implementation của `StockQuery`, repository hoặc `Clock`, việc sử dụng `@Primary`/`@Import` cần xét bean definitions thực tế; ứng dụng có thể cần mock/replace bean thay vì khai báo trùng. Không đưa cấu hình giả lập này vào production chỉ để một test chạy.
+These are **test-only** beans. In a project that already defines implementations of `StockQuery`, the repository, or `Clock`, using `@Primary`/`@Import` requires considering the actual bean definitions; the application may need mocking/bean replacement rather than duplicate definitions. Never place these stub configurations into production code just to make a test run.
 
-### 9.2. Command builder kích hoạt hành vi; event được quan sát
+### 9.2. Command Builder Triggers Behavior; Events Are Observed
 
 ```java
 package com.example.shop.orders;
@@ -764,13 +764,13 @@ class OrderModuleTest {
 }
 ```
 
-`PublishedEvents` thuộc Spring Modulith test support giúp quan sát sự kiện đã publish trong test. Việc assert event đã phát **không đồng nghĩa** listener bất đồng bộ ở module khác xử lý thành công; muốn kiểm side effect/transaction của consumer phải có integration test phù hợp.
+`PublishedEvents` from Spring Modulith test support observes events published during the test. Asserting that an event was published **does not mean** an asynchronous listener in another module succeeded; verifying consumer side effects/transactions requires an appropriate integration test.
 
-**Điểm quan trọng:** aggregate builder không được dùng để tự tạo trước một `PLACED` rồi khẳng định service đã “đặt hàng”. Module test phải gọi `OrderPlacementService.place(command)` để kiểm hành vi chuyển state và publish event thật.
+**Key point:** the aggregate builder must not be used to pre-construct a `PLACED` order and claim the service "placed the order". The module test must invoke `OrderPlacementService.place(command)` to test actual state transitions and event publication.
 
-## 10. Aggregate builder trong test hành vi chuyển trạng thái
+## 10. Aggregate Builders in State-Transition Tests
 
-Nếu muốn kiểm thử hủy đơn, Given phải là một aggregate đã `PLACED`:
+When testing order cancellation, Given must be a `PLACED` aggregate:
 
 ```java
 package com.example.shop.orders;
@@ -811,19 +811,19 @@ class OrderCancellationTest {
 }
 ```
 
-Nếu hệ thống thật có chính sách hủy idempotent thay vì throw khi hủy lại, builder và assertions cần theo hợp đồng đó. Đừng sao chép nguyên state machine minh họa thành luật chung cho mọi domain.
+If the real system uses an idempotent cancellation policy rather than throwing on repeated cancellation, the builder and assertions must match that contract. Do not copy the illustrative state machine verbatim as a universal rule for every domain.
 
-## 11. Builder và dữ liệu sự kiện: phân biệt producer test với consumer test
+## 11. Builders and Event Data: Distinguishing Producer Tests from Consumer Tests
 
-Khi có `OrderPlaced`, ba bài kiểm thử khác nhau thường cần những dữ liệu khác nhau:
+When `OrderPlaced` exists, three distinct tests typically need different data:
 
-| Mục tiêu | Dữ liệu Given | Điều cần assert |
+| Goal | Given data | What to assert |
 | --- | --- | --- |
-| Service phát event | `PlaceOrderCommandBuilder` tạo command hợp lệ | Gọi service thật; quan sát `OrderPlaced` được publish |
-| Listener đọc event | `OrderPlaced` fixture riêng đúng contract | Consumer xử lý payload đúng, có side effect mong muốn |
-| End-to-end qua broker | Command + DB/broker fixture được thiết lập | Event được giao và xử lý trong điều kiện transaction/retry thực |
+| Service publishes event | `PlaceOrderCommandBuilder` creates valid command | Invoke real service; observe `OrderPlaced` published |
+| Listener consumes event | Dedicated contract-valid `OrderPlaced` fixture | Consumer handles payload properly with expected side effects |
+| End-to-end via broker | Command + configured DB/broker fixtures | Event is delivered and processed under real transaction/retry rules |
 
-Một event fixture riêng có thể là:
+A dedicated event fixture can look like:
 
 ```java
 package com.example.shop.orders;
@@ -844,21 +844,21 @@ final class OrderEventFixtures {
 }
 ```
 
-**Không nên:** tạo event bằng fixture trong một publisher test rồi chỉ assert object tự tạo có đúng field; điều đó không chứng minh `OrderPlacementService` từng publish gì.
+**Avoid:** creating an event from a fixture inside a publisher test and merely asserting on the fields of the object you built; that proves nothing about whether `OrderPlacementService` ever published anything.
 
-Đối với listener bất đồng bộ, đừng dựa vào `Thread.sleep(100)`. Chọn một điều kiện hoàn thành có thể quan sát và cơ chế chờ có timeout hợp lý. Khi xử lý qua message broker, cần suy xét duplicate delivery, thứ tự event, retry và idempotency theo thiết kế thật.
+For asynchronous listeners, never rely on `Thread.sleep(100)`. Choose an observable completion condition and a waiting mechanism with a reasonable timeout. When going through a message broker, account for duplicate delivery, event ordering, retries, and idempotency per the actual design.
 
-## 12. Builder khi gặp database: ai chịu trách nhiệm lưu?
+## 12. Builders Meeting the Database: Who Is Responsible for Saving?
 
-Aggregate builder giúp tạo `Order` hợp lệ ở bộ nhớ. Nhưng **nó không tự chứng minh** JPA mapping, unique constraint, transaction, migration hoặc tính nhất quán của database.
+An aggregate builder produces a valid `Order` in memory. However, **it does not by itself prove** JPA mappings, unique constraints, transactions, migrations, or database consistency.
 
-Một integration test có thể chọn:
+An integration test can choose:
 
-1. **Aggregate builder → repository.save(...):** dùng khi muốn kiểm mapping/persistence trên một aggregate hợp lệ, không yêu cầu đi qua application service.
-2. **Command builder → application service → repository:** dùng khi muốn kiểm trọn luồng nghiệp vụ và persistence với ranh giới đúng.
-3. **`@Sql`/dataset trực tiếp:** dùng khi kiểm query, migration, khôi phục dữ liệu legacy hoặc cố ý tạo trạng thái dữ liệu không hợp lệ để xác minh code từ chối; phải ghi rõ vì SQL có thể bypass validation domain.
+1. **Aggregate builder → `repository.save(...)`:** used to verify mappings/persistence on a valid aggregate without going through the application service.
+2. **Command builder → application service → repository:** used to verify the full business flow and persistence across proper boundaries.
+3. **`@Sql`/direct datasets:** used when testing queries, migrations, legacy data recovery, or intentionally invalid database states to verify code rejects them; document clearly because SQL can bypass domain validation.
 
-Ví dụ bố trí tài nguyên:
+Example resource layout:
 
 ```text
 src/test/
@@ -871,30 +871,30 @@ src/test/
     └── cleanup.sql
 ```
 
-Đối với `OrderPersistenceIT`, nên kiểm rằng aggregate được lưu với `status = PLACED` và `placed_at` đúng, sau đó truy vấn lại bằng repository thực. SQL fixtures chỉ nên biểu diễn các state hợp lệ cho happy path; fixture sai invariant thuộc test validation riêng.
+For `OrderPersistenceIT`, verify that the aggregate is persisted with `status = PLACED` and the expected `placed_at`, then query it back through the real repository. SQL fixtures should only represent valid states for happy paths; invariant-violating fixtures belong in dedicated validation tests.
 
-### 12.1. Độc lập dữ liệu giữa các test
+### 12.1. Data Independence Between Tests
 
-- Tạo builder mới mỗi test; không chia sẻ một `static mutable builder` hoặc aggregate mutable.
-- Khi test ghi DB, dùng UUID khác nhau giữa các ca chạy đồng thời hoặc đảm bảo rollback/cleanup đáng tin.
-- Các test không nên phụ thuộc thứ tự JUnit hoặc bản ghi do test trước để lại.
-- Sử dụng database engine và migration phù hợp với production khi kiểm transaction, locking, constraints.
-- Tài nguyên ngoài test transaction (event bất đồng bộ, external broker) có thể **không** được rollback cùng DB test; cần cơ chế cleanup hoặc idempotency riêng.
+- Create a fresh builder per test; never share a `static mutable builder` or mutable aggregate.
+- When tests write to a DB, use distinct UUIDs across concurrent cases or ensure reliable rollback/cleanup.
+- Tests must not depend on JUnit execution order or rows left behind by an earlier test.
+- Use a database engine and migrations matching production when testing transactions, locking, and constraints.
+- Resources outside the test transaction (asynchronous events, external brokers) may **not** roll back alongside the test DB; provide separate cleanup or idempotency mechanisms.
 
-**Không hardcode dữ liệu cá nhân thật** trong command/aggregate builders. Dùng tên khách hàng, SKU, email, địa chỉ giả hoặc đã được khử nhận dạng theo chính sách tổ chức.
+**Never hardcode real personal data** inside command/aggregate builders. Use synthetic or properly anonymized customer names, SKUs, emails, and addresses per organizational policy.
 
-## 13. Ranh giới module: builder không được làm lộ implementation
+## 13. Module Boundaries: Builders Must Not Expose Implementation
 
-Một anti-pattern thường thấy là đặt `OrderTestBuilder` ở production source hoặc cho builder test của `orders` biết `inventory.internal.StockJpaRepository` chỉ để “đảm bảo còn hàng”.
+A common anti-pattern is placing `OrderTestBuilder` in production sources or letting an `orders` test builder know about `inventory.internal.StockJpaRepository` just to "ensure stock exists".
 
-Theo Spring Modulith, module `inventory` sở hữu internal repository và công bố API như `StockQuery`. Vì thế:
+In Spring Modulith, the `inventory` module owns its internal repositories and publishes APIs like `StockQuery`. Therefore:
 
-- Unit test `orders`: dùng `StockQuery` fake/stub theo public API.
-- `@ApplicationModuleTest` cho `orders`: import test-only bean của `StockQuery` và những collaborator được phép.
-- Integration test nhiều module: thiết lập state của mỗi module qua API/test setup có chủ đích, không biến repository nội bộ thành public API chỉ để test thuận tiện.
-- Architectural test: chạy `ApplicationModules.verify()` để phát hiện quan hệ module trái quy tắc.
+- `orders` unit tests: use a `StockQuery` fake/stub against the public API.
+- `@ApplicationModuleTest` for `orders`: import test-only beans for `StockQuery` and allowed collaborators.
+- Cross-module integration tests: set up each module's state via intentional APIs/test setups rather than making internal repositories public just for test convenience.
+- Architectural tests: run `ApplicationModules.verify()` to detect illegal module relationships.
 
-Tại `src/test/java/com/example/shop/ModuleArchitectureTest.java`:
+At `src/test/java/com/example/shop/ModuleArchitectureTest.java`:
 
 ```java
 package com.example.shop;
@@ -911,169 +911,169 @@ class ModuleArchitectureTest {
 }
 ```
 
-Kiểm thử kiến trúc xác nhận những phụ thuộc tĩnh mà Spring Modulith nhận diện, không kiểm builder tự tạo state hợp lệ. Test nghiệp vụ xác minh invariant và hành vi, không thay thế architectural verification. Cả hai cần có mặt trong chất lượng tổng thể.
+Architectural tests verify static dependencies recognized by Spring Modulith; they do not verify that builders construct valid state. Business tests verify invariants and behavior; they do not replace architectural verification. Both are required for overall quality.
 
-### 13.1. Test-only code phải ở đúng source set
+### 13.1. Test-Only Code Must Live in the Right Source Set
 
-`PlaceOrderCommandBuilder`, `OrderAggregateBuilder`, `OrderEventFixtures` và `OrderModuleFixtureConfig` thuộc `src/test/java`. Nếu nhiều Maven/Gradle build modules dùng chung test helpers, có thể tổ chức Gradle `java-test-fixtures` hoặc Maven test-scoped artifact phù hợp; **production code không được phụ thuộc vào test fixture**.
+`PlaceOrderCommandBuilder`, `OrderAggregateBuilder`, `OrderEventFixtures`, and `OrderModuleFixtureConfig` belong in `src/test/java`. If multiple Maven/Gradle build modules share test helpers, organize them via Gradle `java-test-fixtures` or a Maven test-scoped artifact; **production code must never depend on test fixtures**.
 
-Không nên tạo `com.example.shop.testing` dưới `src/main/java` chỉ để mọi module import được: theo cách phát hiện mặc định, package đó có thể bị nhận diện như application module ngoài ý muốn.
+Do not create `com.example.shop.testing` under `src/main/java` just so all modules can import it: under default module detection, that package could be recognized as an unintended application module.
 
-## 14. Thiết kế ma trận ca test từ builder
+## 14. Designing a Test Matrix from Builders
 
-Thay vì sinh vô hạn dữ liệu, chọn những biến thể **bảo vệ rule thực**:
+Instead of generating unbounded data, choose variants that **protect real rules**:
 
-| Case | Builder | Thay đổi so với mặc định | Kỳ vọng |
+| Case | Builder | Override from defaults | Expectation |
 | --- | --- | --- | --- |
-| C-01 | Command | Không | Đơn được đặt; state `PLACED` và event đúng |
-| C-02 | Command | `withQuantity(0)` | Reject trước khi gọi inventory; không lưu/event |
-| C-03 | Command | `withSku(null)` | Reject do input thiếu SKU |
-| C-04 | Command | `withQuantity(5)`, stock available | Place đúng quantity |
-| C-05 | Command | `withQuantity(6)`, stock available tối đa 5 | Reject vì hết hàng theo stub |
-| A-01 | Aggregate | `asDraft()` | `DRAFT`, hai timestamp `null` |
-| A-02 | Aggregate | `asPlacedAt(t)` | `PLACED`, có `placedAt = t` |
-| A-03 | Aggregate | `asCancelledAt(t2)` | `CANCELLED`, có lịch sử transition |
-| A-04 | Aggregate | `asCancelledAt(tBeforePlacement)` | `build()` bị từ chối vì invariant |
-| I-01 | Command hoặc aggregate | ID mới, state đã đặt | DB lưu/đọc đúng state |
-| E-01 | Command + service | ID/time cố định | Publisher thực phát đúng `OrderPlaced` |
+| C-01 | Command | None | Order placed; `PLACED` state and right event |
+| C-02 | Command | `withQuantity(0)` | Rejected before calling inventory; nothing saved/published |
+| C-03 | Command | `withSku(null)` | Rejected due to missing SKU input |
+| C-04 | Command | `withQuantity(5)`, stock available | Placed with exact quantity |
+| C-05 | Command | `withQuantity(6)`, stock available up to 5 | Rejected as out of stock per stub |
+| A-01 | Aggregate | `asDraft()` | `DRAFT`, both timestamps `null` |
+| A-02 | Aggregate | `asPlacedAt(t)` | `PLACED`, with `placedAt = t` |
+| A-03 | Aggregate | `asCancelledAt(t2)` | `CANCELLED`, with transition history |
+| A-04 | Aggregate | `asCancelledAt(tBeforePlacement)` | `build()` rejected by invariant |
+| I-01 | Command or aggregate | Fresh ID, placed state | DB saves/reads exact state |
+| E-01 | Command + service | Fixed ID/time | Real publisher emits exact `OrderPlaced` |
 
-Trong C-05, stub phải được cấu hình theo **quantity threshold** để khác biệt giữa 5 và 6 có tác dụng; nếu fake luôn trả `true`, case đó không thực sự kiểm quy tắc hết hàng. Trong thực tế, ma trận nên có một số tình huống giá trị biên và negative paths có giá trị, không phải mọi hoán vị ngẫu nhiên.
+In C-05, the stub must enforce a **quantity threshold** so the difference between 5 and 6 actually matters; if the fake always returns `true`, that case does not truly test the out-of-stock rule. In practice, the matrix should focus on meaningful boundary values and negative paths rather than every random permutation.
 
-### 14.1. Builder là một phần của test, nên cũng có thể sai
+### 14.1. Builders Are Part of Tests, So They Can Be Wrong Too
 
-Một builder có defaults lỗi thời có thể khiến hàng chục test fail sau khi nghiệp vụ đổi, hoặc tệ hơn: tất cả test vẫn PASS trong một trạng thái không còn hợp lệ vì builders bypass validation.
+A builder with outdated defaults can break dozens of tests when business rules evolve, or worse: keep all tests PASSING in an obsolete invalid state because builders bypass validation.
 
-Để hạn chế:
+To mitigate this:
 
-- Tập trung giá trị default chuẩn ở một nơi có tên rõ.
-- Giữ builder nhỏ, không tạo phụ thuộc DB/HTTP/event.
-- Dùng constructor/domain methods của production để validate aggregate.
-- Tạo một vài unit tests nhỏ kiểm chính fixture builder, nhất là với các state phức tạp.
-- Khi một invariant thay đổi, sửa builder và **assertions** theo nghiệp vụ, không chỉ đổi defaults để làm test xanh.
+- Centralize standard default values in one clearly named place.
+- Keep builders small, with no DB/HTTP/event dependencies.
+- Use production constructors/domain methods to validate aggregates.
+- Write a few small unit tests verifying the fixture builders themselves, especially for complex states.
+- When an invariant changes, update both builders and **assertions** to reflect the business rule rather than tweaking defaults solely to turn tests green.
 
-## 15. CI quality gate: builder hỗ trợ, không thay phép kiểm
+## 15. CI Quality Gate: Builders Assist, Never Replace Verification
 
-Luồng hợp lý:
+A sound flow:
 
 ```mermaid
 flowchart TD
-    SRC["Commit / Pull request"] --> COMP["Compile production và tests"]
-    COMP --> ARCH["ApplicationModules.verify(): ranh giới module"]
+    SRC["Commit / Pull request"] --> COMP["Compile production and tests"]
+    COMP --> ARCH["ApplicationModules.verify(): module boundaries"]
     ARCH -->|"FAIL"| FAIL["CI FAIL"]
     ARCH -->|"PASS"| UNIT["Unit tests: builders + domain invariants"]
     UNIT --> MOD["@ApplicationModuleTest: command + event"]
     MOD --> INT["Database / integration tests"]
-    INT --> PASS["Required checks đều đạt"]
+    INT --> PASS["All required checks pass"]
     UNIT -->|"FAIL"| FAIL
     MOD -->|"FAIL"| FAIL
     INT -->|"FAIL"| FAIL
 ```
 
-Lệnh thường dùng với Maven:
+Typical commands with Maven:
 
 ```bash
-# Chạy riêng architectural test, rồi toàn bộ lifecycle đã cấu hình.
+# Run architectural test separately, then full configured lifecycle.
 ./mvnw -B -Dtest=ModuleArchitectureTest test
 ./mvnw -B verify
 ```
 
-Hoặc Gradle:
+Or Gradle:
 
 ```bash
 ./gradlew test --tests 'com.example.shop.ModuleArchitectureTest'
 ./gradlew check
 ```
 
-Maven `verify` chỉ chạy Failsafe integration tests khi plugin/lifecycle đã được cấu hình; Gradle `check` chỉ chạy các custom integration tasks khi được nối vào task graph. Trong multi-project build, phải bảo đảm lệnh nhắm đúng project có test.
+Maven `verify` runs Failsafe integration tests only when the plugin/lifecycle is configured; Gradle `check` runs custom integration tasks only when wired into the task graph. In multi-project builds, ensure commands target the right subproject containing the tests.
 
-Đọc Surefire/Gradle reports để xác nhận **`ModuleArchitectureTest`, `OrderDomainTest`, `OrderPlacementServiceTest`, `OrderModuleTest`** và các integration tests cần thiết thật sự được thực thi. Không dùng `-DskipTests`, Gradle `-x test`, `ignoreFailures` hoặc GitHub Actions `continue-on-error` để khiến build xanh giả.
+Read Surefire/Gradle reports to verify that **`ModuleArchitectureTest`, `OrderDomainTest`, `OrderPlacementServiceTest`, `OrderModuleTest`**, and required integration tests actually ran. Never use `-DskipTests`, Gradle `-x test`, `ignoreFailures`, or GitHub Actions `continue-on-error` to fabricate a green build.
 
-### 15.1. Negative gate test để chống hồi quy ranh giới
+### 15.1. Negative Gate Check to Prevent Boundary Regressions
 
-1. Trên một nhánh thử, cho class production của `orders` tham chiếu kiểu `public` trong `inventory.internal`.
-2. Kiểm Java compile có thể PASS; `ApplicationModules.verify()` phải FAIL nếu policy/module detection như dự kiến.
-3. Xác nhận CI job/required check FAIL; không merge vi phạm.
-4. Sửa caller dùng `inventory.StockQuery` hoặc API phù hợp đã được review.
-5. Chạy structural và behavioral suites; xác nhận PASS và builders vẫn phản ánh domain.
+1. On a test branch, make a production class in `orders` reference a `public` type in `inventory.internal`.
+2. Verify Java compilation may PASS; `ApplicationModules.verify()` must FAIL if policy/module detection works as intended.
+3. Confirm the CI job/required check FAILS; never merge the violation.
+4. Fix the caller to use `inventory.StockQuery` or an appropriate reviewed API.
+5. Run structural and behavioral suites; confirm PASS and that builders still reflect the domain.
 
-**Lưu ý:** một số build có thể chưa đủ test dependencies, chưa bật JUnit Jupiter hoặc scope quét module sai; nếu structural test không chạy, cần sửa discovery trước khi tuyên bố kiến trúc hợp lệ.
+**Note:** some builds may lack test dependencies, JUnit Jupiter activation, or correct module scanning scope; if the structural test does not execute, fix discovery before declaring the architecture valid.
 
-## 16. Anti-pattern và cách sửa
+## 16. Anti-Patterns and Fixes
 
-| Anti-pattern | Hệ quả | Cách xử lý |
+| Anti-pattern | Consequence | Fix |
 | --- | --- | --- |
-| Một builder chung có `withStatus`, `withPlacedAt`, `withCancelledAt` tùy ý | Aggregate state không thể tồn tại vẫn được tạo | Dùng domain transitions qua aggregate builder |
-| Dùng aggregate builder để tạo output mong muốn, không gọi service | Không kiểm application behavior | Dùng command builder để gọi service thật |
-| Builder auto-save vào DB | Unit test vô tình phụ thuộc hạ tầng | Tách object builder và persistence setup |
-| Builder gửi event | Publisher test xanh dù service không phát event | Gọi service rồi assert `PublishedEvents` |
-| `static mutable builder` dùng chung | Test order/race gây flakiness | Tạo builder mới mỗi test |
-| Random ID/time không kiểm soát | Khó tái hiện lỗi và assert | Fixed Clock, ID có mục đích hoặc UUID mới được lưu lại |
-| Aggregate builder bỏ qua validation | Test chạy trên state bất khả thi | Luôn gọi domain factory và methods |
-| Chặn input invalid ngay trong builder khi đang test service validation | Không thể tới code cần kiểm | Command builder tạo input invalid có chủ đích, assert tầng validation đúng |
-| Unit test của `orders` import `inventory.internal` | Coupling tới implementation module khác | Stub qua `StockQuery` |
-| Đưa fixture builder vào `src/main/java` | Rò rỉ API/test data vào production | Để `src/test/java` hoặc test fixtures artifact |
-| Test từ 2 builders dùng cùng ID trong DB song song | Đụng unique key/cleanup lẫn nhau | ID riêng, transaction isolation hoặc cleanup |
-| Chỉ chạy structural test, bỏ unit/module/integration | Không thấy hồi quy nghiệp vụ/data | Required CI checks cho cả hai nhóm |
+| A single generic builder with arbitrary `withStatus`, `withPlacedAt`, `withCancelledAt` | Impossible aggregate states get created | Use domain transitions via an aggregate builder |
+| Using aggregate builder to craft expected output without calling the service | Application behavior goes untested | Use a command builder to invoke the real service |
+| Builder auto-saves to DB | Unit tests silently depend on infrastructure | Separate object builders from persistence setup |
+| Builder publishes events | Publisher tests pass even when service emits nothing | Invoke the service and assert via `PublishedEvents` |
+| Shared `static mutable builder` | Test ordering/race conditions cause flakiness | Create a new builder per test |
+| Uncontrolled random IDs/times | Hard to reproduce failures and write assertions | Use a fixed Clock, intentional IDs, or logged fresh UUIDs |
+| Aggregate builder bypasses validation | Tests execute on impossible states | Always invoke domain factories and methods |
+| Blocking invalid inputs in the builder when testing service validation | Code under test is never reached | Command builder creates intentionally invalid input; assert at the right validation layer |
+| `orders` unit test imports `inventory.internal` | Coupling to another module's internals | Stub via `StockQuery` |
+| Placing fixture builders in `src/main/java` | Leaks APIs/test data into production | Keep in `src/test/java` or a test-fixtures artifact |
+| Tests from two builders reuse the same ID in parallel DB runs | Unique key collisions/cross-test cleanup interference | Use distinct IDs, transaction isolation, or cleanup |
+| Running only structural tests, skipping unit/module/integration | Business/data regressions go unnoticed | Require CI checks for both groups |
 
-## 17. Bài thực hành: thiết kế builder bảo vệ cả dữ liệu lẫn module
+## 17. Hands-On Exercise: Designing Builders That Protect Both Data and Modules
 
-**Bối cảnh:** ứng dụng Spring Boot `com.example.shop.ShopApplication` có `orders`, `inventory`. `orders` công bố command/event và sở hữu aggregate; `inventory` công bố `StockQuery`.
+**Context:** Spring Boot application `com.example.shop.ShopApplication` has `orders` and `inventory`. `orders` publishes commands/events and owns its aggregate; `inventory` publishes `StockQuery`.
 
-### Phần A — Thiết kế input builder
+### Part A — Design the Input Builder
 
-1. Tạo `PlaceOrderCommand` với các field order ID, customer ID, SKU, quantity.
-2. Tạo `PlaceOrderCommandBuilder.aPlaceOrder()` với defaults hợp lệ.
-3. Cho phép `withQuantity(...)`, `withSku(...)` và `withOrderId(...)`.
-4. Test command hợp lệ, quantity 0, SKU null; ghi rõ validation xảy ra ở constructor hay service.
-5. Bảo đảm builder không truy cập database hoặc làm thay đổi state của module.
+1. Create `PlaceOrderCommand` with order ID, customer ID, SKU, and quantity fields.
+2. Create `PlaceOrderCommandBuilder.aPlaceOrder()` with valid defaults.
+3. Support `withQuantity(...)`, `withSku(...)`, and `withOrderId(...)`.
+4. Test a valid command, quantity 0, and null SKU; document whether validation occurs in the constructor or service.
+5. Ensure the builder neither accesses a database nor mutates module state.
 
-### Phần B — Thiết kế aggregate builder
+### Part B — Design the Aggregate Builder
 
-1. Tạo state machine DRAFT → PLACED → CANCELLED của ví dụ.
-2. Đặt invariant trong `Order.draft`, `place` và `cancel`.
-3. Tạo `OrderAggregateBuilder.anOrder()`, `asPlacedAt(...)`, `asCancelledAt(...)`.
-4. Viết test kiểm lịch sử timestamp hợp lệ; thử hủy sớm hơn lúc đặt để bảo đảm builder **không bypass invariant**.
-5. Kiểm hai lần build trả hai aggregate object riêng.
+1. Implement the example's DRAFT → PLACED → CANCELLED state machine.
+2. Enforce invariants in `Order.draft`, `place`, and `cancel`.
+3. Create `OrderAggregateBuilder.anOrder()`, `asPlacedAt(...)`, and `asCancelledAt(...)`.
+4. Write tests verifying valid timestamp history; attempt cancelling before placement to confirm the builder **does not bypass invariants**.
+5. Verify two `build()` calls return two distinct aggregate objects.
 
-### Phần C — Kiểm hành vi/module/event
+### Part C — Verify Behavior/Module/Events
 
-1. Tạo `OrderPlacementService` phụ thuộc vào `StockQuery`, `OrderRepository` và `ApplicationEventPublisher`.
-2. Unit test dùng command builder và fake của `StockQuery`/repository để kiểm no-stock, validation, success.
-3. Viết `@ApplicationModuleTest` thuộc package `orders`, import test-only config và truyền command từ builder.
-4. Assert state `PLACED` và `OrderPlaced` do **service thật** phát ra.
-5. Tách event consumer test dùng event fixture riêng nếu hệ thống có listener.
+1. Create `OrderPlacementService` depending on `StockQuery`, `OrderRepository`, and `ApplicationEventPublisher`.
+2. Write unit tests using the command builder and fakes for `StockQuery`/repository to verify out-of-stock, validation, and success cases.
+3. Write an `@ApplicationModuleTest` in the `orders` package, importing test-only config and passing a command from the builder.
+4. Assert `PLACED` state and `OrderPlaced` emitted by the **real service**.
+5. Separate an event consumer test using a dedicated event fixture if the system has listeners.
 
-### Phần D — Kiểm persistence/CI
+### Part D — Verify Persistence/CI
 
-1. Chọn một ca DB test kiểm order state được lưu và truy vấn lại bằng repository thật hoặc `@Sql` phù hợp.
-2. Thiết lập ID/cleanup hoặc transaction isolation cho test chạy song song.
-3. Chạy `ApplicationModules.verify()` và đối chiếu public API của `inventory`.
-4. Dựng một vi phạm dependency vào `inventory.internal` để kiểm CI thật sự FAIL.
-5. Sửa dependency và chạy lại toàn bộ required checks.
+1. Pick a DB test case checking that order state is persisted and queried back using a real repository or appropriate `@Sql`.
+2. Configure IDs/cleanup or transaction isolation for parallel test runs.
+3. Run `ApplicationModules.verify()` and cross-check `inventory`'s public API.
+4. Introduce a temporary dependency violation into `inventory.internal` to confirm CI truly FAILS.
+5. Fix the dependency and re-run all required checks.
 
-### Tiêu chí nghiệm thu
+### Acceptance Criteria
 
-- [ ] Command builder tạo input hợp lệ và negative input **có chủ đích**.
-- [ ] Aggregate builder chỉ tạo state hợp lệ qua domain transitions, trừ khi test đang xác nhận chính validation failure.
-- [ ] Builder mặc định nhỏ, dễ đọc, không gọi repository/event/context.
-- [ ] Có unit test cho success, validation và no-stock với một biến thể input rõ ràng.
-- [ ] `@ApplicationModuleTest` chạy qua service thật và quan sát event đã publish.
-- [ ] DB integration test dùng schema/constraint phù hợp, có isolation và cleanup.
-- [ ] `orders` không phụ thuộc trực tiếp vào `inventory.internal`.
-- [ ] Architectural test `ApplicationModules.verify()` và behavioral tests đều được CI khám phá/chạy.
-- [ ] Lỗi kiến trúc và lỗi hành vi đều có thể làm required check FAIL.
+- [ ] Command builder creates valid inputs and **intentionally** invalid inputs.
+- [ ] Aggregate builder creates only valid states through domain transitions, unless a test is specifically verifying validation failure itself.
+- [ ] Default builder stays small and readable, with no repository/event/context calls.
+- [ ] Unit tests cover success, validation, and out-of-stock with one clear input variation each.
+- [ ] `@ApplicationModuleTest` exercises the real service and observes published events.
+- [ ] DB integration tests use real schemas/constraints with proper isolation and cleanup.
+- [ ] `orders` has no direct dependency on `inventory.internal`.
+- [ ] Both `ApplicationModules.verify()` and behavioral tests are discovered and executed by CI.
+- [ ] Both architectural errors and behavioral errors can fail required checks.
 
-## 18. Câu hỏi tự đánh giá
+## 18. Self-Check Questions
 
-1. Tại sao cần tách builder tạo `PlaceOrderCommand` và builder tạo `Order`?
-2. Vì sao command builder có thể cho phép `quantity = 0` trong một negative test nhưng aggregate builder lại không nên tạo một đơn có quantity 0 cho happy path?
-3. Lợi ích của `OrderAggregateBuilder.asCancelledAt(...)` gọi `place` rồi `cancel` so với setter trực tiếp `status = CANCELLED` là gì?
-4. Trường hợp nào bạn nên dùng command builder, trường hợp nào dùng aggregate builder?
-5. Vì sao một builder có method `saveToDatabase()` hoặc `publishEvent()` làm mờ ranh giới trách nhiệm kiểm thử?
-6. Khi test `OrderPlacementService` từ chối đơn thiếu hàng, bạn sẽ assert điều gì ngoài exception?
-7. Một test dùng event fixture rồi assert field của event có chứng minh service publish event thật không?
-8. `@ApplicationModuleTest` bảo vệ khía cạnh nào, còn `ApplicationModules.verify()` bảo vệ khía cạnh nào?
-9. Vì sao test fixture builder của `orders` không nên import `inventory.internal.StockJpaRepository`?
-10. Nếu CI xanh nhưng không thấy `ModuleArchitectureTest` hay `OrderModuleTest` trong báo cáo, bạn cần kiểm tra gì?
+1. Why do we need separate builders for creating `PlaceOrderCommand` and creating `Order`?
+2. Why might a command builder allow `quantity = 0` in a negative test while an aggregate builder should not construct a quantity-0 order for happy paths?
+3. What is the advantage of `OrderAggregateBuilder.asCancelledAt(...)` calling `place` then `cancel` compared to setting `status = CANCELLED` directly?
+4. When should you use a command builder versus an aggregate builder?
+5. Why does adding `saveToDatabase()` or `publishEvent()` methods to a builder blur test responsibility boundaries?
+6. When testing `OrderPlacementService` rejecting an out-of-stock order, what should you assert besides the exception?
+7. Does a test that uses an event fixture and asserts on the event's fields prove a real service published the event?
+8. What aspect does `@ApplicationModuleTest` protect, and what aspect does `ApplicationModules.verify()` protect?
+9. Why shouldn't an `orders` test fixture builder import `inventory.internal.StockJpaRepository`?
+10. If CI is green but neither `ModuleArchitectureTest` nor `OrderModuleTest` appears in the report, what do you need to check?
 
-**Ghi nhớ:** *Command builder* mô tả **đầu vào cần kiểm**; *aggregate builder* mô tả **trạng thái module hợp lệ** và phải đi qua domain invariants. Để builder trong test scope, dùng defaults ổn định và không tạo side effect. Với Spring Modulith, phối hợp command builder cùng `@ApplicationModuleTest`/event tests, aggregate builder cùng unit/persistence tests, giữ tương tác liên module qua API công bố và luôn chạy `ApplicationModules.verify()` trong CI.
+**Key Takeaway:** A *command builder* describes **the input under test**; an *aggregate builder* describes **valid module state** and must respect domain invariants. Keep builders in test scope, use stable defaults, and avoid side effects. With Spring Modulith, pair command builders with `@ApplicationModuleTest`/event tests, aggregate builders with unit/persistence tests, keep cross-module interaction on published APIs, and always run `ApplicationModules.verify()` in CI.

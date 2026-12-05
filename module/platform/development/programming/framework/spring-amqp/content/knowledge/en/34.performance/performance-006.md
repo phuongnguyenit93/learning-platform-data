@@ -1,16 +1,16 @@
-# Đánh giá batching, nén payload và chi phí chuyển đổi JSON
+# Evaluating Batching, Payload Compression, and JSON Conversion Cost
 
-## 1. Tại sao cần đo cả ba kỹ thuật cùng nhau?
+## 1. Why Evaluate All Three Techniques Together?
 
-Trong hệ thống **Spring AMQP + RabbitMQ**, producer dùng `RabbitTemplate` phát sự kiện tới exchange, broker định tuyến tới queue qua binding và `@RabbitListener` xử lý bất đồng bộ. Khi lưu lượng tăng, ta thường nghe ba đề xuất: **gộp nhiều message (batching)**, **nén body (compression)** hoặc **tối ưu JSON serialization**. Không có kỹ thuật nào mặc nhiên nhanh hơn trong mọi tình huống:
+In a **Spring AMQP + RabbitMQ** system, producers publish events to an exchange via `RabbitTemplate`, the broker routes them to queues via bindings, and `@RabbitListener` processes them asynchronously. As traffic grows, three suggestions routinely come up: **message batching**, **payload compression**, or **optimizing JSON serialization**. None of them is automatically faster in every situation:
 
-- Batching giảm số **AMQP publish/physical deliveries** và overhead trên một sự kiện, nhưng tạo thêm thời gian chờ ở producer và tăng phạm vi lỗi.
-- Nén gzip giảm số byte truyền/lưu nếu dữ liệu đủ lớn, có tính lặp; nó lại tốn CPU và cấp phát bộ nhớ cho nén/giải nén.
-- JSON dễ tích hợp đa ngôn ngữ và linh hoạt schema, nhưng encode/decode, object allocation và ánh xạ kiểu có chi phí; đổi converter có thể chỉ cải thiện một phần nhỏ tổng thời gian xử lý.
+- Batching reduces **AMQP publishes/physical deliveries** and per-event overhead, but adds producer-side waiting time and widens failure blast radius.
+- Gzip compression shrinks transmitted/stored bytes when payloads are large enough and repetitive, yet costs CPU and memory allocations for compression/decompression.
+- JSON offers cross-language integration and schema flexibility, yet encoding/decoding, object allocations, and type mapping have overhead; swapping converters may improve only a small slice of total processing time.
 
-Mục tiêu đúng không phải là “batch lớn nhất” hay “nén mạnh nhất”, mà là **đạt thông lượng và độ trễ mục tiêu trong giới hạn CPU, RAM, mạng, độ tin cậy và chi phí vận hành**.
+The real goal is not "largest batch" or "highest compression", but **meeting target throughput and latency within CPU, RAM, network, reliability, and operational budgets**.
 
-Ví dụ một service vận chuyển nhận sự kiện `shipment.requested`:
+Consider a shipping service consuming `shipment.requested` events:
 
 ~~~text
 Order Service
@@ -37,32 +37,32 @@ RabbitMQ exchange -- binding --> queue
                         Database / business task
 ~~~
 
-**Sau bài học**, bạn có thể:
+**After this lesson**, you will be able to:
 
-1. Phân biệt **producer batching**, **consumer batching** và **batch ACK** trong Spring AMQP.
-2. Giải thích thứ tự **JSON → batching → gzip** và **gunzip → de-batching → JSON**.
-3. Cấu hình `BatchingRabbitTemplate`, `SimpleBatchingStrategy`, `GZipPostProcessor`, `GUnzipPostProcessor` và JSON converter phù hợp phiên bản.
-4. Xây benchmark có đối chứng, warm-up, cỡ mẫu và số đo end-to-end đáng tin cậy.
-5. Đọc kết quả throughput, p95/p99 latency, CPU, GC, heap, network và backlog; xác định điểm hòa vốn của nén.
-6. Quyết định tối ưu mà vẫn giữ publisher confirms, retry, DLQ, idempotency và khả năng phục hồi.
+1. Distinguish **producer batching**, **consumer batching**, and **batch ACK** in Spring AMQP.
+2. Explain the order **JSON → batching → gzip** and **gunzip → de-batching → JSON**.
+3. Configure `BatchingRabbitTemplate`, `SimpleBatchingStrategy`, `GZipPostProcessor`, `GUnzipPostProcessor`, and version-appropriate JSON converters.
+4. Build controlled benchmarks with warm-up, adequate sample sizes, and trustworthy end-to-end measurements.
+5. Interpret throughput, p95/p99 latency, CPU, GC, heap, network, and backlog metrics; find the break-even point for compression.
+6. Make optimization decisions while keeping publisher confirms, retries, DLQ, idempotency, and recovery intact.
 
-> Các con số trong bài chỉ là **đầu vào minh họa để thiết kế thí nghiệm**, không phải benchmark thực đo. Không kết luận “batching tăng x lần” hoặc “gzip tiết kiệm y%” nếu chưa đo trên broker, payload và hạ tầng thật.
+> Any numbers in this lesson are **illustrative inputs for designing experiments**, not measured benchmark results. Never claim "batching speeds up by x" or "gzip saves y%" without measuring on your real broker, payloads, and infrastructure.
 
-## 2. Ba kiểu batching rất dễ bị nhầm
+## 2. Three Types of Batching That Are Easily Confused
 
-### 2.1. Producer batching: nhiều sự kiện thành một delivery
+### 2.1. Producer Batching: Many Events into One Delivery
 
-`BatchingRabbitTemplate` là subclass của `RabbitTemplate`. Nó thu thập message theo `BatchingStrategy` rồi gửi khi đủ lô hoặc hết thời gian chờ. `SimpleBatchingStrategy` dùng các tham số:
+`BatchingRabbitTemplate` subclasses `RabbitTemplate`. It buffers messages per a `BatchingStrategy` and sends when a batch fills or times out. `SimpleBatchingStrategy` takes:
 
-| Tham số | Ý nghĩa | Tác động |
+| Parameter | Meaning | Impact |
 | --- | --- | --- |
-| `batchSize` | Số message logic tối đa trước khi phát lô đầy. | Cao hơn thường giảm số publish vật lý khi tải cao nhưng có thể tăng chờ khi tải thấp. |
-| `bufferLimit` | Giới hạn tổng số byte của lô; có thể phát lô chưa đủ `batchSize` khi thêm nữa sẽ vượt ngưỡng. | Tránh bộ đệm tăng quá lớn; **không phải giới hạn cứng cho một message đơn lẻ**. |
-| `timeout` | Khoảng chờ để nhả partial batch khi không đủ message. | Chặn độ trễ chờ không giới hạn trong thiết kế bình thường; scheduler và lỗi hạ tầng vẫn có thể ảnh hưởng. |
+| `batchSize` | Max logical messages before emitting a full batch. | Higher values usually cut physical publishes under heavy load, but can increase wait time under light load. |
+| `bufferLimit` | Byte limit of the batch; emits a partial batch before adding a message that would exceed it. | Prevents buffers from growing too large; **not a hard cap for a single oversized message**. |
+| `timeout` | Wait interval to release a partial batch when too few messages arrive. | Caps wait latency under normal operation; schedulers and infrastructure faults can still affect it. |
 
-`SimpleBatchingStrategy` hỗ trợ **một cặp exchange/routing key tại một thời điểm**. Không xem đây là cơ chế gom tùy ý các sự kiện đi tới nhiều routing key khác nhau; muốn đa tuyến, cần thiết kế chiến lược/producer riêng và kiểm thử.
+`SimpleBatchingStrategy` supports **one exchange/routing-key pair at a time**. Do not treat it as an arbitrary aggregator for events targeting many different routing keys; multi-destination batching requires a dedicated strategy/producer design and testing.
 
-Batch được đóng gói:
+A batch is packed as:
 
 ~~~text
 Logical event #1 (JSON) -> [4-byte length][JSON bytes #1]
@@ -74,21 +74,21 @@ AMQP physical message body:
 header: springBatchFormat = lengthHeader4
 ~~~
 
-Lúc nhận, Spring container dùng header này để **de-batch**, thường gọi listener một lần cho mỗi event logic. Broker **không biết** ba event logic ở bên trong; RabbitMQ chỉ thấy **một physical delivery**.
+On receipt, the Spring container uses this header to **de-batch**, typically invoking the listener once per logical event. The broker **does not know** three logical events sit inside; RabbitMQ sees only **one physical delivery**.
 
-**Chi phí/đánh đổi:**
+**Costs and trade-offs:**
 
-- Ít publish vật lý hơn nhưng có thêm **4 byte length** trên mỗi fragment, header và chi phí ghép/tách.
-- Lô chờ trong bộ nhớ producer; nếu tiến trình chết **trước khi flush/publish**, các sự kiện chưa gửi có thể mất nếu không có outbox.
-- Nếu một fragment gây lỗi/reject, **toàn bộ physical batch** có thể bị reject/requeue/dead-letter, làm các event hợp lệ bị xử lý lại.
-- Publisher confirm (nếu được bật) tương ứng thao tác publish **physical batch**, không phải confirm độc lập cho mỗi event logic.
-- Metadata của physical message có thể được lấy từ **phần tử đầu trong batch**. Không dựa vào `messageId` hoặc header của từng fragment như một hợp đồng được giữ độc lập; đặt `eventId` vào payload logic hoặc envelope tương ứng.
+- Fewer physical publishes, at the cost of a **4-byte length prefix** per fragment, the batch header, and assembly/splitting overhead.
+- Unflushed batches sit in producer RAM; if the process dies **before flush/publish**, unsent events can be lost without an outbox.
+- If one fragment triggers an error/rejection, **the entire physical batch** may be rejected/requeued/dead-lettered, causing valid events to be reprocessed.
+- Publisher confirms (when enabled) apply to the **physical batch** publish, not independently per logical event.
+- Physical message metadata may be drawn from **the first element in the batch**. Do not rely on each fragment's `messageId` or header surviving as an independent contract; put `eventId` in the logical payload or envelope.
 
-### 2.2. Consumer batching: gom các physical deliveries để xử lý cùng lúc
+### 2.2. Consumer Batching: Grouping Physical Deliveries for Combined Processing
 
-`SimpleMessageListenerContainer` có `consumerBatchEnabled=true`, `batchSize` và `batchReceiveTimeout`/`receiveTimeout` để gom **những message broker đã gửi riêng lẻ** thành một batch ở consumer. Đây là cơ chế khác producer batching.
+`SimpleMessageListenerContainer` offers `consumerBatchEnabled=true`, `batchSize`, and `batchReceiveTimeout`/`receiveTimeout` to group **individually broker-delivered messages** into a consumer-side batch. This differs from producer batching.
 
-Ví dụ:
+Example:
 
 ~~~text
 Producer publish: msg A, msg B, msg C (3 AMQP deliveries)
@@ -96,33 +96,33 @@ Broker stores:     A | B | C
 Consumer batch:    [A, B, C] -> one @RabbitListener(List<...>) call
 ~~~
 
-Consumer batch không làm broker nhận ít publish hơn, nhưng có thể giảm số lần gọi method, số transaction/DB batch hoặc overhead xử lý downstream. Nếu consumer nhận một producer-created batch, nó có thể de-batch thành các event logic rồi đưa vào consumer batch; **số phần tử trong List có thể vượt `batchSize`**, vốn được hiểu theo số physical deliveries thu thập.
+Consumer batching does not reduce publishes received by the broker, yet it can reduce method invocations, transaction counts/DB round-trips, or downstream overhead. When a consumer receives a producer-created batch, it can de-batch into logical events and feed them into a consumer batch; **the List size can exceed `batchSize`**, which counts collected physical deliveries.
 
-### 2.3. Batch ACK khác với batch listener
+### 2.3. Batch ACK Differs from a Batch Listener
 
-`SimpleMessageListenerContainer.setBatchSize(...)` còn ảnh hưởng cách gom ACK/transaction khi dùng `AcknowledgeMode.AUTO` và cấu hình container phù hợp. Đây là một chiều tối ưu khác, không tự biến `@RabbitListener(String payload)` thành `@RabbitListener(List<...>)` và không thay đổi số publish từ producer.
+`SimpleMessageListenerContainer.setBatchSize(...)` also affects how ACKs/transactions are batched when using `AcknowledgeMode.AUTO` and matching container settings. That is a separate optimization axis—it does not automatically turn `@RabbitListener(String payload)` into `@RabbitListener(List<...>)` and does not alter producer publish counts.
 
-| Kỹ thuật | Giảm số publish vật lý? | Giảm lời gọi listener? | Phạm vi ACK/retry |
+| Technique | Cuts Physical Publishes? | Cuts Listener Calls? | ACK/Retry Scope |
 | --- | --- | --- | --- |
-| Producer batching | **Có**, khi lô đủ nhiều event. | Không mặc định: container có thể tách rồi gọi từng event. | Có thể gắn với cả physical batch. |
-| Consumer batching | Không. | Có, chuyển nhiều deliveries vào một lời gọi List. | Theo những delivery đã nhận, tùy container/ACK mode. |
-| Batch ACK/container transaction | Không. | Không nhất thiết. | Dời thời điểm ACK/commit của một nhóm delivery; phải cân nhắc duplicate/redelivery. |
+| Producer batching | **Yes**, when batches accumulate multiple events. | Not by default: the container may unpack and invoke per event. | Can apply to the whole physical batch. |
+| Consumer batching | No. | Yes, passes multiple deliveries into one `List` call. | Applies to collected deliveries per container/ACK mode. |
+| Batch ACK / container transaction | No. | Not necessarily. | Defers ACK/commit across a group of deliveries; must weigh duplicates/redeliveries. |
 
-**Đừng so sánh benchmark “producer batch” với “consumer batch” mà gọi cả hai là cùng một phép tối ưu.**
+**Never compare a "producer batch" benchmark against a "consumer batch" benchmark and call both the same optimization.**
 
-## 3. Compression: gzip chạy ở vị trí nào?
+## 3. Compression: Where Does Gzip Run?
 
-Spring AMQP có `MessagePostProcessor`, trong đó:
+Spring AMQP provides `MessagePostProcessor`, notably:
 
-- `GZipPostProcessor` nén body, thêm/sửa thông tin `contentEncoding` và metadata phù hợp.
-- `GUnzipPostProcessor` giải nén body ở phía nhận.
-- `RabbitTemplate.setBeforePublishPostProcessors(...)` chạy **ngay trước publish**.
-- Listener container có `addAfterReceivePostProcessors(...)` hoặc setter tương ứng để xử lý **sau khi nhận**, trước khi giao cho listener.
+- `GZipPostProcessor` compresses the body and sets/updates `contentEncoding` and related metadata.
+- `GUnzipPostProcessor` decompresses the body on the receiving side.
+- `RabbitTemplate.setBeforePublishPostProcessors(...)` runs **right before publishing**.
+- Listener containers provide `addAfterReceivePostProcessors(...)` or equivalent setters to run **after receiving**, prior to listener invocation.
 
-**Điểm quan trọng:** khi sử dụng `BatchingRabbitTemplate`, `beforePublishPostProcessors` chạy **sau khi batch được ghép**. Bởi vậy:
+**Crucial point:** with `BatchingRabbitTemplate`, `beforePublishPostProcessors` runs **after the batch is assembled**. Therefore:
 
 ~~~text
-Producer batching + gzip (thứ tự phù hợp):
+Producer batching + gzip (proper order):
   DTO1 --> JSON1 --+
   DTO2 --> JSON2 --+--> [len1][JSON1][len2][JSON2] --> gzip --> publish
   DTO3 --> JSON3 --+
@@ -131,39 +131,39 @@ Consumer:
   RabbitMQ delivery --> gunzip --> de-batching --> JSON decode --> listener
 ~~~
 
-Điều này khác với “nén từng JSON rồi mới ghép”. Với một lô có nhiều key JSON trùng nhau, **gzip trên cả batch có thể tận dụng tính lặp xuyên các event** tốt hơn nén riêng từng event. Đổi lại, phải cấp phát/giải nén cả physical batch và một lỗi nén có thể ảnh hưởng toàn lô.
+This differs from "compress each JSON then concatenate". For a batch sharing many identical JSON keys, **gzipping the whole batch exploits cross-event repetition** better than per-event gzip. Conversely, it allocates/decompresses the entire physical batch at once and a compression error affects the whole batch.
 
-**Không dùng `RabbitTemplate.setAfterReceivePostProcessors` để thay thế xử lý của `@RabbitListener` một cách tùy tiện:** setter trên template phục vụ những thao tác nhận **qua chính RabbitTemplate** (polling/receive). Với listener bất đồng bộ, gắn decompressor vào **listener container**.
+**Do not misapply `RabbitTemplate.setAfterReceivePostProcessors` to handle `@RabbitListener` decompression:** the template setter applies to receiving **through `RabbitTemplate` itself** (polling/receive). For asynchronous listeners, attach the decompressor to the **listener container**.
 
-### 3.1. Content encoding là một phần của giao thức giữa producer và consumer
+### 3.1. Content Encoding Is Part of the Producer–Consumer Protocol
 
-Nếu producer nén nhưng consumer không giải nén, JSON converter sẽ nhận dữ liệu gzip binary và báo parse error. Nếu consumer cố giải nén **hai lần**, cũng lỗi. Tất cả producer/consumer trên queue phải đồng ý về:
+If the producer compresses while the consumer skips decompression, the JSON converter receives binary gzip bytes and throws a parse error. If the consumer tries to decompress **twice**, that fails too. Every producer and consumer on a queue must agree on:
 
-- Compression algorithm: gzip hoặc không nén.
-- `contentEncoding`, `contentType`, converter và thứ tự các post-processor.
-- Các phiên bản Spring AMQP có khác nhau về delimiter trong `contentEncoding` khi có nhiều encoding.
-- Giới hạn kích thước message **sau giải nén**, để chống oversized payload và decompression bomb.
+- Compression algorithm: gzip or uncompressed.
+- `contentEncoding`, `contentType`, converter, and post-processor ordering.
+- Spring AMQP version differences in `contentEncoding` delimiters when multiple encodings are chained.
+- Maximum **decompressed** message size limits to guard against oversized payloads and decompression bombs.
 
-Từ Spring AMQP 2.2.12, delimiter mặc định giữa các phần `contentEncoding` là `", "` thay vì `":"` ở các phiên bản 2.2.11 trở về trước. Nếu producer mới giao tiếp với consumer quá cũ, cần cấu hình delimiter tương thích hoặc nâng cấp consumer; không đo benchmark khi pipeline giải nén chưa thật sự đúng.
+Since Spring AMQP 2.2.12, the default delimiter between `contentEncoding` tokens is `", "` rather than `":"` in 2.2.11 and earlier. If a newer producer talks to a very old consumer, configure a compatible delimiter or upgrade the consumer; never benchmark a broken decompression pipeline.
 
-`GZipPostProcessor` mặc định có thể **tái sử dụng và sửa MessageProperties** nhằm giảm chi phí; nếu giữ reference original message để so sánh/correlate, cân nhắc tùy chọn `copyProperties=true` (có từ 2.1.5).
+By default `GZipPostProcessor` may **reuse and mutate `MessageProperties`** to reduce allocation cost; if you keep a reference to the original message for comparison/correlation, consider `copyProperties=true` (available since 2.1.5).
 
-### 3.2. Khi nào gzip thường có ích?
+### 3.2. When Is Gzip Typically Helpful?
 
-| Payload | Khả năng giảm byte | Chi phí/rủi ro |
+| Payload | Potential Byte Savings | Cost / Risk |
 | --- | --- | --- |
-| JSON ngắn 100–300 B | Thường ít lợi ích; header gzip/CPU có thể làm tổng kích thước lớn hơn. | Độ trễ và allocations tăng. |
-| JSON vài KB, lặp tên trường/nội dung | Thường nén tương đối tốt. | Phải đo CPU và p99. |
-| JSON hàng chục KB, text có cấu trúc lặp | Có thể giảm network đáng kể. | RAM/GC/decompress cost, queue/memory limit. |
-| Byte đã nén (JPEG, PNG, ZIP, MP4) | Thường rất ít lợi ích. | Gần như chỉ thêm CPU và overhead. |
-| Ciphertext sau mã hóa AEAD | Thường không nén hiệu quả. | Không tự nén sau encrypt; xem xét rò rỉ kích thước nếu nén trước encrypt. |
-| Dữ liệu ngẫu nhiên/binary có entropy cao | Lợi ích thấp hoặc âm. | Bỏ qua gzip hoặc dùng threshold có đo đạc. |
+| Short JSON 100–300 B | Usually minimal; gzip headers/CPU can make total size larger. | Higher latency and allocations. |
+| Medium JSON a few KB, repeated field names/text | Often compresses reasonably well. | Measure CPU and p99. |
+| Large JSON tens of KB, repetitive structured text | Can reduce network traffic substantially. | RAM/GC/decompression cost, queue/memory limits. |
+| Already compressed bytes (JPEG, PNG, ZIP, MP4) | Usually negligible savings. | Almost pure CPU and framing overhead. |
+| AEAD-encrypted ciphertext | Typically incompressible. | Do not compress after encryption; evaluate size-leakage risks before compressing prior to encryption. |
+| High-entropy random/binary data | Low or negative benefit. | Skip gzip or enforce a measured threshold. |
 
-**Không công bố một ngưỡng “gzip từ 1 KB là luôn tốt”.** Điểm hòa vốn thay đổi theo CPU, payload, băng thông, latency mạng, instance type và cả cách Java cấp phát bộ nhớ.
+**Never proclaim a universal rule like "gzip above 1 KB is always better".** The break-even point shifts with CPU speed, payload shape, bandwidth, network latency, instance type, and Java allocation behavior.
 
-## 4. JSON conversion: đo đúng công việc của converter
+## 4. JSON Conversion: Measuring the Converter's Real Work
 
-Với Spring AMQP, `MessageConverter` biến Java object thành AMQP `Message` và ngược lại. Với JSON thường là:
+In Spring AMQP, `MessageConverter` turns Java objects into AMQP `Message`s and back. For JSON this usually follows:
 
 ~~~text
 Producer Java object
@@ -186,111 +186,111 @@ bytes -> Jackson deserialize -> Java DTO
 @RabbitListener(DTO)
 ~~~
 
-Chi phí có thể gồm: duyệt object graph, codec UTF-8, allocation của byte array/string/collection, annotation/type mapping, cache metadata, kiểm tra schema và GC. Nếu consumer chỉ cần một vài trường trong payload lớn, tạo toàn bộ object graph có thể lãng phí.
+Costs can include: object graph traversal, UTF-8 encoding/decoding, byte array/string/collection allocations, annotation/type mapping, metadata lookups, validation, and GC. If a consumer only needs a couple of fields from a huge payload, materializing the entire object graph can be wasteful.
 
-### 4.1. Lưu ý phiên bản converter
+### 4.1. Converter Version Notes
 
-| Dòng Spring AMQP | Converter JSON thường dùng | Lưu ý |
+| Spring AMQP Line | Common JSON Converter | Notes |
 | --- | --- | --- |
-| **3.2.x** | `Jackson2JsonMessageConverter` (Jackson 2). | Phổ biến với Spring Boot 3.x, cần tin cậy type mapping/inferred type đúng. |
-| **4.x** | `JacksonJsonMessageConverter` (Jackson 3). | `Jackson2JsonMessageConverter` cũ bị deprecated trong 4.0 theo lộ trình migration. |
+| **3.2.x** | `Jackson2JsonMessageConverter` (Jackson 2). | Common with Spring Boot 3.x; ensure trusted type mapping / inferred types. |
+| **4.x** | `JacksonJsonMessageConverter` (Jackson 3). | Legacy `Jackson2JsonMessageConverter` deprecated in 4.0 along the migration path. |
 
-Không so sánh hai converter trên **hai bộ Spring Boot/JVM/broker khác nhau** rồi kết luận thay converter là nguyên nhân duy nhất. Chênh lệch library/runtime cũng tác động tới kết quả.
+Never compare two converters across **two different Spring Boot/JVM/broker stacks** and credit the converter change alone. Library and runtime differences also skew results.
 
-**An toàn:** không bật Java native deserialization từ dữ liệu không tin cậy để “tăng hiệu năng”. Với JSON, quản lý type headers, class mapping và danh sách type được phép; không nhận arbitrary class từ một header do người gửi có thể điều khiển.
+**Security:** never enable Java native deserialization on untrusted data "for performance". For JSON, govern type headers, class mappings, and allowlists; never instantiate arbitrary classes from a sender-controlled header.
 
-### 4.2. Ba mốc nên đo độc lập
+### 4.2. Three Milestones to Measure Independently
 
-1. **Serialize cost:** `DTO -> byte[]` bằng Jackson trong cùng JVM, không truy cập RabbitMQ.
-2. **Deserialize cost:** `byte[] -> DTO` với cấu hình thực của consumer.
-3. **End-to-end message cost:** từ business event được tạo, qua publish, broker, listener, database đến hoàn tất nghiệp vụ.
+1. **Serialize cost:** `DTO -> byte[]` via Jackson inside one JVM, without touching RabbitMQ.
+2. **Deserialize cost:** `byte[] -> DTO` using the consumer's exact configuration.
+3. **End-to-end message cost:** from business event creation through publish, broker, listener, and database completion.
 
-Nếu JSON serialization chỉ chiếm 3% CPU tổng luồng và database mất 40 ms/message, tối ưu JSON 2 lần có thể hầu như không đổi throughput. Dùng **profiling** (JFR, async-profiler, Micrometer tracing) để xác định hotspot thật, không suy ra từ kích thước JSON.
+If JSON serialization accounts for only 3% of total pipeline CPU while the database takes 40 ms/message, making JSON twice as fast will barely move throughput. Use **profiling** (JFR, async-profiler, Micrometer tracing) to locate actual hotspots rather than guessing from JSON size.
 
-## 5. Thiết kế thí nghiệm: đo biến nào, giữ cố định biến nào?
+## 5. Experiment Design: What to Measure and What to Hold Constant
 
-### 5.1. Định nghĩa mục tiêu trước khi benchmark
+### 5.1. Define Targets Before Benchmarking
 
-Một báo cáo hiệu năng có ích nên trả lời:
+A useful performance report should answer:
 
-| Câu hỏi | Metric | Đơn vị |
+| Question | Metric | Unit |
 | --- | --- | --- |
-| Xử lý được bao nhiêu nghiệp vụ? | Logical events processed / giây | events/s |
-| Broker phải nhận bao nhiêu publish? | Physical AMQP publishes / giây | publishes/s |
-| Một event chờ lâu bao nhiêu? | End-to-end p50/p95/p99 | ms |
-| Producer có bị nghẽn không? | Publisher confirm latency, pending confirms, batch waiting time | ms, số lượng |
-| CPU chi vào đâu? | CPU utilization, process CPU, JFR stack samples | %, core-ms/event |
-| Nén có giảm byte không? | Before/after gzip sizes, broker network I/O | bytes/event, bytes/s |
-| Ứng dụng có tạo nhiều rác? | Allocation rate, heap usage, GC pauses | bytes/event, ms |
-| Broker/consumer có theo kịp? | Queue ready/unacked, oldest message age, listener processing time | số lượng, s, ms |
-| Lỗi có bị khuếch đại? | Requeue, DLQ, duplicates, retry attempts | count/rate |
+| How much business work is completed? | Logical events processed / second | events/s |
+| How many publishes must the broker handle? | Physical AMQP publishes / second | publishes/s |
+| How long does one event wait? | End-to-end p50/p95/p99 | ms |
+| Is the producer bottlenecked? | Publisher confirm latency, pending confirms, batch waiting time | ms, count |
+| Where is CPU spent? | CPU utilization, process CPU, JFR stack samples | %, core-ms/event |
+| Does compression cut bytes? | Before/after gzip sizes, broker network I/O | bytes/event, bytes/s |
+| Is the app generating heavy garbage? | Allocation rate, heap usage, GC pauses | bytes/event, ms |
+| Are broker and consumers keeping up? | Queue ready/unacked, oldest message age, listener processing time | count, s, ms |
+| Are failures amplified? | Requeues, DLQ, duplicates, retry attempts | count/rate |
 
-**Throughput** phải dựa trên **logical business events hoàn tất**, không phải số `convertAndSend()` hay số physical deliveries. Một batch 50 event được broker nhận chỉ là **một physical publish** nhưng chứa **50 logical events**.
+**Throughput** must measure **completed logical business events**, not `convertAndSend()` calls or physical deliveries. A 50-event batch received by the broker is **one physical publish** containing **50 logical events**.
 
-Với luồng có database, có ít nhất ba mốc độ trễ:
+In a database-backed pipeline, track at least three latency intervals:
 
 ~~~text
-T0 = business event được tạo trước JSON encode
-T1 = physical publish được phát vào broker (có thể sau batch wait)
-T2 = listener đã hoàn tất và ghi tác vụ nghiệp vụ
-T3 = DB commit/ACK theo hợp đồng xử lý
+T0 = business event created before JSON encoding
+T1 = physical publish sent to broker (possibly after batch wait)
+T2 = listener completes and writes business task
+T3 = DB commit/ACK per processing contract
 
-Producer-side  = T1 - T0
+Producer-side   = T1 - T0
 Broker+consumer = T2 - T1
-Business E2E   = T3 - T0
+Business E2E    = T3 - T0
 ~~~
 
-Trong ví dụ khác process/host, không lấy `System.nanoTime()` của producer trừ `System.nanoTime()` của consumer: hai process có gốc thời gian khác nhau. Dùng clock đồng bộ với sai số được báo cáo hoặc distributed tracing/benchmark controller đo thời gian từ một nguồn tin cậy; khi đo **bên trong một JVM**, `System.nanoTime()` thích hợp cho duration.
+Across separate processes/hosts, never subtract producer `System.nanoTime()` from consumer `System.nanoTime()`: separate JVMs have unrelated monotonic origins. Use synchronized clocks with reported skew, or distributed tracing/a benchmark controller measuring from one trusted clock; inside a **single JVM**, `System.nanoTime()` is right for elapsed durations.
 
-### 5.2. Ma trận 2 × 2 cho batching và gzip
+### 5.2. A 2 × 2 Matrix for Batching and Gzip
 
-Giữ cố định serializer JSON, broker, concurrency, payload và phương thức ACK:
+Keep the JSON serializer, broker, concurrency, payloads, and ACK mode constant:
 
-| Kịch bản | Producer batching | Gzip | Mục đích |
+| Scenario | Producer Batching | Gzip | Purpose |
 | --- | --- | --- | --- |
-| A — baseline | Không | Không | Chi phí gốc JSON + broker + consumer. |
-| B — gzip | Không | Có | Tác động độc lập của nén từng message. |
-| C — batch | Có | Không | Tác động độc lập của batching. |
-| D — batch + gzip | Có | Có | Tác động tương tác giữa batching và nén toàn lô. |
+| A — baseline | No | No | Baseline cost of JSON + broker + consumer. |
+| B — gzip | No | Yes | Isolated effect of per-message compression. |
+| C — batch | Yes | No | Isolated effect of batching. |
+| D — batch + gzip | Yes | Yes | Interaction between batching and whole-batch compression. |
 
-Sau đó giữ một kịch bản ổn định (thường A hoặc C) để **đo riêng biến thể chuyển đổi JSON**: Spring converter Jackson, byte[] JSON đã pre-serialize, streaming parser, hoặc serializer khác khi contract cho phép.
+Then pick one stable baseline (typically A or C) to **measure JSON conversion variants independently**: Spring Jackson converter, pre-serialized JSON `byte[]`, streaming parsers, or alternative serializers when contracts permit.
 
-**Không kết luận “JSON converter nhanh hơn” nếu đổi đồng thời payload schema, compression, queue type và concurrency.** Mỗi thí nghiệm phải thay đổi có chủ đích một biến hoặc dùng một ma trận factorial rõ ràng.
+**Never claim "JSON converter X is faster" if payload schema, compression, queue type, and concurrency changed at the same time.** Each experiment must vary one factor deliberately or use an explicit factorial design.
 
-### 5.3. Bộ dữ liệu đại diện
+### 5.3. Representative Datasets
 
-Tạo payload có sự phân bố gần production, không chỉ dùng một chuỗi ngắn lặp:
+Build payloads approximating production distributions rather than repeating one tiny string:
 
-| Nhóm | Dữ liệu minh họa | Điều kiểm tra |
+| Bucket | Illustrative Data | What It Tests |
 | --- | --- | --- |
-| Nhỏ | ~200 B, các trường id/status/timestamp. | Overhead gzip, batching wait và fixed costs. |
-| Vừa | ~2 KB, JSON có các trường lặp, mô tả. | Điểm hòa vốn network–CPU. |
-| Lớn | ~32 KB, danh sách chi tiết hàng hóa. | Băng thông, heap, GC và queue memory. |
-| Khó nén | Dữ liệu ngẫu nhiên/đã nén biểu diễn trong body. | Trường hợp gzip kém hiệu quả. |
-| Không đều | 90% nhỏ, 9% vừa, 1% lớn (ví dụ giả định). | Tail latency và bufferLimit do outliers. |
+| Small | ~200 B, id/status/timestamp fields. | Gzip overhead, batching wait, and fixed costs. |
+| Medium | ~2 KB, JSON with repeated keys and descriptions. | Network–CPU break-even point. |
+| Large | ~32 KB, detailed line-item arrays. | Bandwidth, heap, GC, and queue memory. |
+| Incompressible | High-entropy random/pre-compressed body bytes. | Worst case where gzip hurts. |
+| Skewed | 90% small, 9% medium, 1% large (hypothetical mix). | Tail latency and `bufferLimit` behavior under outliers. |
 
-Những tỷ lệ ở bảng là **kịch bản giả định để học**, không phải phân bố thực tế. Trên hệ thống của bạn, lấy histogram kích thước từ metric production **không lưu dữ liệu nhạy cảm** rồi tổng hợp dataset test tương ứng.
+These percentages are **hypothetical learning scenarios**, not real-world distributions. In your own system, extract a size histogram from production metrics **without storing sensitive data** and synthesize matching test datasets.
 
-Mỗi event có `eventId` độc lập, timestamp và checksum/expected result để test **không rơi hoặc trùng**. Khi producer batching, đừng đặt ID duy nhất ở AMQP header của physical message rồi kỳ vọng container giữ được nó cho từng fragment; ID nên có trong JSON của event logic.
+Give every event an independent `eventId`, timestamp, and checksum/expected outcome to verify **zero drops or duplicates**. With producer batching, never put a unique ID only in the physical message's AMQP header expecting the container to preserve it per fragment; keep IDs inside each logical event's JSON.
 
-### 5.4. Quy tắc benchmark công bằng
+### 5.4. Rules for Fair Benchmarking
 
-1. **Warm-up JVM** trước khi đo (JIT, class loading, connection creation, consumer startup, JSON metadata caches).
-2. **Cùng phần cứng/broker/network** cho các biến thể. Ghi version Java, Spring Boot, Spring AMQP, RabbitMQ, queue type, CPU/RAM, TLS, topology và giới hạn container.
-3. Chạy **nhiều lần**, thay đổi thứ tự kịch bản ngẫu nhiên hoặc xoay vòng để tránh kết quả lệch do nhiệt độ máy, autoscaling, GC và bộ đệm.
-4. Dùng **thời gian đo đủ dài**, tách warm-up và cooldown; chờ queue drain trước mỗi lượt hoặc tạo queue độc lập.
-5. So sánh cả **open-loop workload** (tốc độ gửi cố định) và **closed-loop workload** (gửi khi có kết quả) nếu mục tiêu là sức chịu tải lẫn độ trễ. Closed-loop có thể che latency khi hệ thống chậm.
-6. Tắt hoặc ghi nhận các nguồn nhiễu: debugger, console logging per message, shared CI load, broker management overhead quá lớn, TCP changes, auto-scaling.
-7. Đảm bảo **không drop dữ liệu**: tổng events gửi, events đã commit, duplicates và DLQ phải khớp theo eventId.
-8. Dùng cùng persistence/ACK/confirm settings; không “tăng tốc” bằng cách tắt durability trong một kịch bản rồi so với baseline durable.
+1. **Warm up the JVM** before recording (JIT, class loading, connection setup, consumer startup, JSON metadata caches).
+2. **Identical hardware/broker/network** across variants. Log Java, Spring Boot, Spring AMQP, RabbitMQ versions, queue type, CPU/RAM, TLS, topology, and container limits.
+3. Run **multiple iterations**, alternating or randomizing scenario order to cancel thermal drift, autoscaling, GC, or cache bias.
+4. Use **sufficient measurement windows**, separating warm-up and cooldown; drain queues before each run or isolate per-run queues.
+5. Compare both **open-loop workloads** (fixed arrival rate) and **closed-loop workloads** (send upon completion) if both capacity and latency matter. Closed-loop hides latency spikes when the system slows down.
+6. Disable or record noise sources: debuggers, per-message console logging, shared CI load, heavy management polling, TCP resets, autoscaling.
+7. Verify **zero data loss**: total sent events, committed events, duplicates, and DLQ counts must reconcile by `eventId`.
+8. Keep persistence/ACK/confirm settings identical; never "speed up" by disabling durability in one variant and comparing it to a durable baseline.
 
-Nếu workload vượt khả năng xử lý, throughput nhất thời có thể cao do queue đang tích backlog. **Thử nghiệm chưa hoàn thành** cho đến khi đo được trạng thái queue drain và toàn bộ nghiệp vụ hoàn tất hoặc được phân loại lỗi.
+If incoming load exceeds processing capacity, apparent ingress throughput can look high while the queue builds backlog. **An experiment is incomplete** until queue drain is measured and every logical event is accounted for as completed or failed.
 
-## 6. Cấu hình Spring AMQP: bốn kịch bản so sánh
+## 6. Spring AMQP Setup: Comparing Four Scenarios
 
-Ví dụ này sử dụng **Java 17**, **Spring Boot 3.x + Spring AMQP 3.2.x** (Jackson 2). Trên Spring AMQP 4.x, thay `Jackson2JsonMessageConverter` bằng `JacksonJsonMessageConverter` (Jackson 3) và kiểm tra dependency/starter phù hợp.
+This example uses **Java 17**, **Spring Boot 3.x + Spring AMQP 3.2.x** (Jackson 2). On Spring AMQP 4.x, replace `Jackson2JsonMessageConverter` with `JacksonJsonMessageConverter` (Jackson 3) and check matching starters/dependencies.
 
-### 6.1. Maven dependencies
+### 6.1. Maven Dependencies
 
 ~~~xml
 <dependencies>
@@ -310,11 +310,11 @@ Ví dụ này sử dụng **Java 17**, **Spring Boot 3.x + Spring AMQP 3.2.x** (
 </dependencies>
 ~~~
 
-Để xuất Prometheus metric, thêm registry Prometheus tương thích và cấu hình bảo vệ actuator endpoint. Với Java Flight Recorder (JFR), có thể dùng JDK hỗ trợ mà không cần một dependency Spring đặc biệt.
+To export Prometheus metrics, add the compatible Prometheus registry and secure actuator endpoints properly. For Java Flight Recorder (JFR), the JDK provides built-in support without extra Spring dependencies.
 
-### 6.2. Topology: bốn queue độc lập
+### 6.2. Topology: Four Isolated Queues
 
-Dùng **direct exchange** để mỗi kịch bản có **một queue riêng**, không để hai listener tranh nhau cùng một message:
+Use a **direct exchange** so each scenario has **its own queue**, preventing listeners from competing for the same messages:
 
 ~~~java
 // PerformanceTopology.java
@@ -357,9 +357,9 @@ public class PerformanceTopology {
 }
 ~~~
 
-Trong production, quản lý topology và queue lifecycle theo chuẩn vận hành. Trong benchmark, mỗi queue phải có trạng thái ban đầu tương đương; nếu thử persistence, quorum/classic queue type phải giống nhau ở bốn kịch bản.
+In production, manage topology and queue lifecycles via standard operational practices. In benchmarks, ensure all four queues start in identical states; if testing persistence, keep quorum/classic queue types identical across scenarios.
 
-### 6.3. Kiểu sự kiện JSON
+### 6.3. JSON Event Type
 
 ~~~java
 // PerfEvent.java
@@ -371,9 +371,9 @@ public record PerfEvent(
 }
 ~~~
 
-`eventId` đóng vai trò event logic ID; `customerGroup` chỉ nên có giá trị thuộc một số nhóm không nhạy cảm, không đem toàn bộ customer ID vào metric tags. Timestamp không đủ để đo độ trễ chính xác giữa host lệch clock; ghi thêm trace nếu cần.
+`eventId` serves as the logical event ID; `customerGroup` should take values from a small non-sensitive set rather than putting raw customer IDs in metric tags. Timestamps alone cannot measure cross-host latency accurately if clocks drift; add tracing if needed.
 
-### 6.4. Cấu hình RabbitTemplate, batching và gzip
+### 6.4. Configuring RabbitTemplate, Batching, and Gzip
 
 ~~~java
 // PerformanceProducerConfig.java
@@ -400,7 +400,7 @@ public class PerformanceProducerConfig {
         ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
         scheduler.setPoolSize(1);
         scheduler.setThreadNamePrefix("perf-batch-");
-        // Spring khởi tạo và đóng scheduler theo vòng đời bean.
+        // Spring initializes and shuts down the scheduler with the bean lifecycle.
         return scheduler;
     }
 
@@ -427,7 +427,7 @@ public class PerformanceProducerConfig {
             Jackson2JsonMessageConverter perfJsonConverter,
             ThreadPoolTaskScheduler perfBatchScheduler) {
         var strategy = new SimpleBatchingStrategy(
-                20,          // tối đa 20 events/physical batch
+                20,          // max 20 events/physical batch
                 128 * 1024,  // 128 KiB bufferLimit
                 50);         // timeout 50 ms
 
@@ -447,20 +447,20 @@ public class PerformanceProducerConfig {
                 connectionFactory, strategy, perfBatchScheduler);
         template.setMessageConverter(perfJsonConverter);
 
-        // Quan trọng: chạy trên PHYSICAL batch sau khi ghép.
+        // Important: runs on the PHYSICAL batch after assembly.
         template.setBeforePublishPostProcessors(new GZipPostProcessor());
         return template;
     }
 }
 ~~~
 
-`batchSize=20`, `bufferLimit=128 KiB` và `timeout=50 ms` là **giá trị khởi đầu thí nghiệm**, không phải khuyến nghị production. Thay đổi từng tham số, đo thêm p95/p99 và mức bộ nhớ producer.
+`batchSize=20`, `bufferLimit=128 KiB`, and `timeout=50 ms` are **initial experimental values**, not production recommendations. Vary each parameter and also track p95/p99 latency and producer memory.
 
-**Lưu ý định tuyến:** mỗi `BatchingRabbitTemplate` ở trên gửi một cặp exchange/routing key duy nhất trong lúc benchmark. Để tránh tranh chấp, **không dùng chung một instance BatchingRabbitTemplate cho nhiều thread vừa đổi routing key liên tục** nếu chưa kiểm tra chiến lược gom và khả năng tuần tự.
+**Routing note:** each `BatchingRabbitTemplate` above targets a single exchange/routing-key pair during the benchmark. To avoid contention and mixups, **do not share one `BatchingRabbitTemplate` across threads constantly changing routing keys** without verifying batching strategy and serialization behavior.
 
-**Lưu ý gửi chưa xong:** `BatchingRabbitTemplate.convertAndSend()` có thể trả về khi event mới được **thêm vào bộ đệm**, chưa phát qua broker. Cuối bài test phải gọi `flush()` cho các template batching, sau đó **chờ tất cả logical events được consumer xử lý** và đối chiếu kết quả.
+**Unfinished send warning:** `BatchingRabbitTemplate.convertAndSend()` may return as soon as the event enters the **in-memory buffer**, before reaching the broker. At the end of each test, call `flush()` on batching templates, then **wait for consumers to process every logical event** and reconcile results.
 
-### 6.5. Publisher chọn kịch bản
+### 6.5. Scenario-Selecting Publisher
 
 ~~~java
 // PerfPublisher.java
@@ -510,11 +510,11 @@ public class PerfPublisher {
 }
 ~~~
 
-Trong benchmark, ứng dụng nên chỉ gửi vào **một scenario tại một thời điểm** hoặc dùng tài nguyên tách biệt/ghi nhận load tổng để không tạo nhiễu. Nếu dùng `flushBatches()` giữa các mẫu đo, nó thay đổi kích thước lô và không còn đo hành vi scheduler bình thường; chỉ flush **khi kết thúc lượt test** hoặc trong kịch bản flush riêng.
+During benchmarks, send to **one scenario at a time** or isolate resources/track total load to prevent cross-interference. Calling `flushBatches()` mid-measurement alters batch sizes and hides normal scheduler behavior; flush **only at the end of a test run** or in dedicated flush tests.
 
-### 6.6. Listener factory: giải nén trước de-batching và JSON decode
+### 6.6. Listener Factory: Decompress Before De-Batching and JSON Decode
 
-Các queue A/C nhận body không nén; B/D nhận body gzip. Ta dùng hai factory khác nhau để **không áp dụng gunzip cho message chưa nén**:
+Queues A/C carry uncompressed bodies; B/D carry gzipped bodies. We use two distinct factories so **uncompressed messages never hit gunzip**:
 
 ~~~java
 // PerformanceConsumerConfig.java
@@ -538,8 +538,8 @@ public class PerformanceConsumerConfig {
         factory.setConnectionFactory(connectionFactory);
         factory.setMessageConverter(perfJsonConverter);
         factory.setConcurrentConsumers(2);
-        // deBatchingEnabled mặc định true:
-        // producer batch -> các PerfEvent được đưa tới listener riêng.
+        // deBatchingEnabled defaults to true:
+        // producer batch -> individual PerfEvents are delivered separately to the listener.
         return factory;
     }
 
@@ -554,8 +554,8 @@ public class PerformanceConsumerConfig {
         factory.setMessageConverter(perfJsonConverter);
         factory.setConcurrentConsumers(2);
 
-        // GUnzip sau khi nhận physical delivery, trước xử lý listener.
-        // Sử dụng API container customizer của Spring AMQP 3.x.
+        // GUnzip after receiving the physical delivery, before listener handling.
+        // Uses Spring AMQP 3.x container customizer API.
         factory.setContainerCustomizer(container ->
                 container.addAfterReceivePostProcessors(
                         new GUnzipPostProcessor()));
@@ -565,11 +565,11 @@ public class PerformanceConsumerConfig {
 }
 ~~~
 
-**Vì sao đặt decompressor trong container?** `@RabbitListener` nhận message từ **listener container**, không phải lời gọi `RabbitTemplate.receive()`. Nếu đặt `setAfterReceivePostProcessors` chỉ ở producer RabbitTemplate, consumer listener không được giải nén.
+**Why attach the decompressor to the container?** `@RabbitListener` receives messages via the **listener container**, not `RabbitTemplate.receive()`. Putting `setAfterReceivePostProcessors` only on the producer `RabbitTemplate` will not decompress listener messages.
 
-Spring AMQP hỗ trợ de-batching thông qua metadata `springBatchFormat=lengthHeader4`. Ở queue D, container xử lý physical delivery được **giải nén** rồi tách logical JSON fragments để converter biến thành `PerfEvent`. Đây là đường xử lý cần kiểm chứng bằng integration test thực, đặc biệt khi chuyển phiên bản Spring AMQP hoặc tùy chỉnh MessagePostProcessor.
+Spring AMQP supports de-batching via `springBatchFormat=lengthHeader4`. On queue D, the container **decompresses** the physical delivery and splits the logical JSON fragments so the converter turns each into a `PerfEvent`. Verify this pipeline with real integration tests, especially when upgrading Spring AMQP or customizing `MessagePostProcessor`s.
 
-### 6.7. Bốn listener đo cùng một loại sự kiện
+### 6.7. Four Listeners Measuring the Same Event Type
 
 ~~~java
 // PerformanceListeners.java
@@ -627,16 +627,16 @@ public class PerformanceListeners {
 }
 ~~~
 
-Trong ví dụ, các method không có database/HTTP để **đo overhead messaging**, chứ không đại diện cho xử lý đơn hàng thật. `perf.logical.listener.invocations` đếm **lượt gọi** method, **không phải số event đã commit**; retry có thể làm một event được đếm nhiều lần. Trong bài test reliability, cần ghi thêm **eventId** vào durable sink/inbox và assert tác dụng phụ nghiệp vụ. Không thêm eventId làm Micrometer tag vì cardinality cao.
+In this example, the methods omit database/HTTP calls to **isolate messaging overhead** rather than representing real order processing. `perf.logical.listener.invocations` counts **method calls**, **not committed events**; retries can count a single event multiple times. In reliability tests, persist `eventId` into a durable sink/inbox and assert business side effects. Never add `eventId` as a Micrometer tag due to high cardinality.
 
-Nếu một scenario không thực hiện cùng khối lượng công việc với scenario khác (ví dụ A ghi DB, D chỉ đếm counter), kết quả throughput không còn so sánh được.
+If one scenario performs different work than another (e.g., A writes to a DB while D only increments a counter), throughput numbers are no longer comparable.
 
-### 6.8. Bật listener batch để đánh giá phần giảm method invocations
+### 6.8. Enabling Batch Listeners to Evaluate Fewer Method Invocations
 
-Phần A–D ở trên chỉ thay đổi **producer batching và gzip**, còn listener vẫn nhận **mỗi `PerfEvent` riêng**. Nếu muốn đánh giá thêm **consumer batching**, chạy một thí nghiệm **độc lập**:
+Scenarios A–D above vary only **producer batching and gzip**, while listeners still receive **one `PerfEvent` at a time**. To evaluate **consumer batching**, run an **independent** experiment:
 
 ~~~java
-// Bên trong @Configuration, dùng một queue benchmark mới.
+// Inside @Configuration, using a new benchmark queue.
 @Bean("perfConsumerBatchFactory")
 SimpleRabbitListenerContainerFactory consumerBatchFactory(
         ConnectionFactory connectionFactory,
@@ -659,33 +659,33 @@ SimpleRabbitListenerContainerFactory consumerBatchFactory(
     containerFactory = "perfConsumerBatchFactory"
 )
 public void onMany(java.util.List<PerfEvent> events) {
-    // Ví dụ: database batch insert một lượt.
-    // Nếu có event lỗi, cần thiết kế partial failure/idempotency rõ ràng.
+    // Example: single database batch insert.
+    // If an event fails, design explicit partial-failure/idempotency handling.
 }
 ~~~
 
-**Điều kiện:** queue `perf.consumer.batch.q` cần được provision trong test trước khi chạy đoạn này; đây là ví dụ **mở rộng**, không thuộc bốn queue A–D. Với Spring AMQP 3.x, `consumerBatchEnabled=true` yêu cầu listener nhận List. Container sẽ điều chỉnh de-batching thích hợp; không ép `setDeBatchingEnabled(false)` trong cấu hình consumer batching vì producer batch cần được tách để tập hợp logical records.
+**Prerequisite:** `perf.consumer.batch.q` must be provisioned in tests before running this snippet; it is an **extension**, separate from queues A–D. In Spring AMQP 3.x, `consumerBatchEnabled=true` requires the listener to accept a `List`. The container manages de-batching accordingly; do not force `setDeBatchingEnabled(false)` in consumer-batch configs because producer batches must be unpacked to assemble logical records.
 
-**Phân biệt:** khi chỉ cần nhận một lô producer-created batch dưới dạng `List`, có thể đặt `batchListener=true` mà **không** bật `consumerBatchEnabled`. Khi bật `consumerBatchEnabled`, container còn gom **nhiều physical deliveries riêng lẻ**. Listener batch không nên dùng trực tiếp cho request–reply với một reply duy nhất thiếu quan hệ rõ ràng tới từng event.
+**Distinction:** to receive a single producer-created batch as a `List`, you can set `batchListener=true` **without** enabling `consumerBatchEnabled`. With `consumerBatchEnabled=true`, the container also aggregates **multiple individual physical deliveries**. Batch listeners should not be used directly for request–reply with a single ambiguous reply lacking per-event correlation.
 
-## 7. Đo riêng chi phí JSON bằng JMH
+## 7. Measuring JSON Cost Separately with JMH
 
-Trong benchmark end-to-end, network và broker có thể che chi phí codec. Dùng **JMH** để đo riêng `DTO -> JSON bytes` và `JSON bytes -> DTO` trong JVM, trên payload có cấu trúc gần thực tế.
+In end-to-end benchmarks, network and broker overhead can mask codec cost. Use **JMH** to measure `DTO -> JSON bytes` and `JSON bytes -> DTO` inside the JVM on realistic payload structures.
 
-### 7.1. Tránh các lỗi microbenchmark cổ điển
+### 7.1. Avoiding Classic Microbenchmark Pitfalls
 
-- Đừng dùng một vòng `for` tự đo `System.nanoTime()` rồi báo nanoseconds/op: JIT có thể tối ưu code không sử dụng kết quả, GC và warm-up làm số liệu nhiễu.
-- Không tạo `ObjectMapper` mới cho mỗi lần serialize nếu production dùng singleton; đó là đo initialization chứ không phải codec thông thường.
-- Không chạy JMH cùng lúc với load test RabbitMQ trên một CPU host bị giới hạn, vì chúng cạnh tranh tài nguyên.
-- Dùng **nhiều JVM forks**, warm-up và measurement iterations; đo **allocation rate** nếu muốn hiểu GC.
-- Thử các DTO khác nhau: record nhỏ, object lồng nhau, danh sách dài, optional/null và payload có nhiều Unicode.
+- Do not write a manual `for` loop with `System.nanoTime()` and report ns/op: JIT dead-code elimination, GC, and warm-up skew numbers.
+- Do not instantiate a new `ObjectMapper` on every serialize if production uses a singleton; that benchmarks initialization rather than steady-state codec speed.
+- Do not run JMH concurrently with RabbitMQ load tests on a CPU-constrained host, as they contend for resources.
+- Use **multiple JVM forks**, warm-up, and measurement iterations; track **allocation rate** to understand GC impact.
+- Test diverse DTOs: flat records, nested objects, long lists, optional/null fields, and Unicode-heavy strings.
 
-### 7.2. Ví dụ JMH
+### 7.2. JMH Example
 
-Khai báo dependency `jmh-core` và annotation processor `jmh-generator-annprocess` (đúng version với nhau) trong **module benchmark riêng**. Trong các build system, cấu hình annotation processing khác nhau; không coi một class JMH đưa vào `src/main/java` là tự động chạy cùng Spring Boot.
+Declare `jmh-core` and annotation processor `jmh-generator-annprocess` (matching versions) in a **dedicated benchmark module**. Annotation processing setup differs across build tools; do not drop a JMH class into `src/main/java` expecting it to run seamlessly inside Spring Boot.
 
 ~~~java
-// JsonCodecBenchmark.java - module JMH riêng, dùng Jackson 2.
+// JsonCodecBenchmark.java - separate JMH module, using Jackson 2.
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.Level;
@@ -709,7 +709,7 @@ public class JsonCodecBenchmark {
 
     @Benchmark
     public byte[] serialize() throws Exception {
-        // Return value được JMH tiêu thụ để tránh dead-code elimination.
+        // Return value is consumed by JMH to prevent dead-code elimination.
         return mapper.writeValueAsBytes(event);
     }
 
@@ -720,35 +720,35 @@ public class JsonCodecBenchmark {
 }
 ~~~
 
-**Lưu ý:** JMH benchmark ở trên đo **Jackson ObjectMapper trực tiếp**, không tự bao gồm chi phí Spring `MessageConverter`, `MessageProperties`, header type mapping hay RabbitTemplate. Muốn đo converter, thêm một benchmark riêng gọi `toMessage(...)` và `fromMessage(...)` với properties/type inference hợp lệ. Không gọi kết quả ObjectMapper là “toàn bộ chi phí Spring converter”.
+**Note:** the JMH benchmark above measures **Jackson `ObjectMapper` directly**, excluding Spring `MessageConverter`, `MessageProperties`, header type mapping, and `RabbitTemplate` overhead. To measure the converter itself, add a benchmark calling `toMessage(...)` and `fromMessage(...)` with realistic properties and type inference. Do not equate raw `ObjectMapper` numbers with "total Spring converter cost".
 
-Đối với JSON parser streaming, hãy kiểm tra bạn có cần tạo **toàn bộ DTO** hay chỉ đọc một trường. Nếu thay bằng tree model hoặc parser thủ công, phải giữ cùng quy tắc validation và schema để benchmark công bằng.
+For streaming JSON parsers, check whether you actually need the **entire DTO** or only a subset of fields. If switching to a tree model or manual streaming parser, preserve identical validation and schema rules for a fair comparison.
 
-### 7.3. Khi nào đổi converter sẽ có lợi?
+### 7.3. When Does Changing Converters Pay Off?
 
-Nếu profiling cho thấy JSON chiếm phần lớn CPU **của producer/consumer**, có thể cân nhắc:
+If profiling reveals JSON consumes a major share of **producer/consumer CPU**, consider:
 
-1. Reuse `ObjectMapper` / `JacksonJsonMessageConverter` như singleton thread-safe sau khi cấu hình xong.
-2. Tránh tạo JSON string trung gian rồi lại gọi `getBytes`; serialize trực tiếp thành UTF-8 bytes khi có thể.
-3. Giảm payload không cần thiết; đo cả wire bytes lẫn CPU.
-4. Dùng DTO/schema gọn, type mapping rõ ràng; hạn chế polymorphism gây ánh xạ kiểu phức tạp.
-5. Tối ưu trường cần giải mã bằng streaming projection **nếu giữ đúng contract dữ liệu**.
-6. Đánh giá format khác (Avro, Protobuf...) **chỉ khi tất cả producer/consumer cùng hỗ trợ**, có đo migration/versioning và chi phí vận hành.
+1. Reusing the configured `ObjectMapper` / `JacksonJsonMessageConverter` as a thread-safe singleton.
+2. Avoiding intermediate JSON `String` creation followed by `getBytes`; serialize directly to UTF-8 bytes when possible.
+3. Trimming redundant fields; measure both wire bytes and CPU.
+4. Keeping DTOs/schemas lean with explicit type mappings; avoid complex polymorphic type resolution.
+5. Extracting only required fields via streaming projection **while keeping data contracts intact**.
+6. Evaluating alternative formats (Avro, Protobuf, etc.) **only when all producers/consumers support them**, factoring in migration/versioning and operational cost.
 
-Đừng tự động bật Afterburner/Blackbird hoặc tùy chọn Jackson đặc biệt chỉ dựa vào lời đồn; tương thích Java/Jackson/module accessibility thay đổi theo phiên bản. Hãy benchmark và kiểm thử đúng DTO thực tế.
+Do not blindly enable Afterburner/Blackbird or exotic Jackson modules based on hearsay; Java/Jackson/module accessibility compatibility varies by version. Benchmark and test with your real DTOs.
 
-## 8. Phân tích số đo: throughput, byte và latency
+## 8. Analyzing Measurements: Throughput, Bytes, and Latency
 
-### 8.1. Đếm logical và physical
+### 8.1. Counting Logical vs. Physical Units
 
-Đặt:
+Let:
 
-- `N` = số **logical events** đã hoàn thành.
-- `P` = số **physical AMQP publishes**.
-- `W` = số byte body đã gửi qua broker trong kỳ đo.
-- `T` = thời gian đo hữu ích (không gồm warm-up, nhưng cần ghi rõ có tính thời gian drain hay không).
+- `N` = completed **logical events**.
+- `P` = **physical AMQP publishes**.
+- `W` = body bytes sent through the broker during measurement.
+- `T` = effective measurement duration (excluding warm-up, explicitly noting whether drain is included).
 
-Các metric:
+Metrics:
 
 \[
 \text{Logical throughput} = \frac{N}{T}
@@ -762,11 +762,11 @@ Các metric:
 \text{AMQP body bytes per logical event} = \frac{W}{N}
 \]
 
-Với batching, `N/P` có thể tới gần `batchSize` khi tải cao, nhưng thấp hơn nếu `timeout` hoặc `bufferLimit` liên tục nhả partial batch. Khi bật retry, cần ghi riêng `publish attempts`, `successful physical batches` và `logical events hoàn tất` để không đánh đồng lượt thử với kết quả.
+With batching, `N/P` approaches `batchSize` under heavy load, but stays lower if `timeout` or `bufferLimit` frequently flushes partial batches. With retries enabled, record `publish attempts`, `successful physical batches`, and `completed logical events` separately so retries are never conflated with completions.
 
-### 8.2. Compression ratio
+### 8.2. Compression Ratio
 
-Với cùng một physical message:
+For a single physical message:
 
 \[
 \text{Compression ratio} = \frac{\text{uncompressed bytes}}
@@ -778,30 +778,30 @@ Với cùng một physical message:
 1-\frac{\text{compressed bytes}}{\text{uncompressed bytes}}
 \]
 
-**Ví dụ minh họa về cấu trúc**, không phải kết quả thực đo: 20 JSON payload, mỗi cái 2 KiB, khi ghép dạng `lengthHeader4` tạo khoảng `20 × 2 KiB + 20 × 4 B` **trước gzip**, chưa tính AMQP frame và metadata. Gzip có thể giảm kích thước đáng kể nếu 20 JSON có nhiều khóa/giá trị lặp; nếu là dữ liệu ngẫu nhiên, kích thước sau gzip có thể lớn hơn.
+**Structural illustration only** (not measured data): 20 JSON payloads of 2 KiB each packed with `lengthHeader4` produce roughly `20 × 2 KiB + 20 × 4 B` **before gzip**, excluding AMQP framing and metadata. Gzip can shrink this substantially if the 20 JSON objects share repeated keys/values; on random bytes, gzipped size can actually grow.
 
-Chú ý `W` chỉ là tổng **body byte** khi đo trước publish. **Network bytes thật** còn gồm AMQP frame headers, heartbeats, confirms, TLS overhead, reconnect và dữ liệu protocol. Không gọi `W` là “bytes on wire” chính xác nếu chưa đo ở tầng kết nối.
+Note `W` counts only **body bytes** measured before publishing. **Real network bytes** include AMQP frame headers, heartbeats, confirms, TLS overhead, reconnects, and protocol traffic. Never label `W` as exact "bytes on the wire" without measuring at the network layer.
 
-### 8.3. Độ trễ do chờ batch
+### 8.3. Batch Wait Latency
 
-Nếu arrival rate thấp, batch chờ đủ `batchSize` có thể kéo dài gần timeout. Ví dụ:
+When arrival rates are low, a batch waiting to hit `batchSize` can stall nearly up to `timeout`. Example:
 
 ~~~text
 batchSize = 20
 timeout   = 50 ms
 
-Message 1 đi vào buffer ---- chờ 50 ms (nếu không đủ batch)
-Message 2, 3 ...           ---- chờ ít hơn
-Batch cuối cùng            ---- phát khi timeout hoặc đủ điều kiện
+Message 1 enters buffer ---- waits 50 ms (if batch stays partial)
+Messages 2, 3 ...       ---- wait less
+Final batch             ---- emits on timeout or full condition
 ~~~
 
-Một message không có lỗi broker vẫn có thể chịu p99 cao hơn chỉ vì **đợi gom lô**. Với workload ổn định và đủ nhanh, batch có thể đầy trước deadline; với traffic có khoảng nghỉ, tail latency có thể bị chi phối bởi `timeout`.
+Even with zero broker delay, a message can suffer higher p99 solely from **waiting in the batch buffer**. Under steady high traffic, batches fill before the deadline; under bursty or sparse traffic, `timeout` often dominates tail latency.
 
-**Đừng tối ưu chỉ theo average latency:** p99 có thể xấu đi rõ rệt dù throughput tăng. SLO nên được biểu diễn bằng “99% business event hoàn tất trong X ms” hoặc tiêu chí đúng với nghiệp vụ.
+**Never optimize on average latency alone:** p99 can degrade sharply even as throughput rises. Express SLOs as "99% of business events complete within X ms" or your domain-appropriate metric.
 
-### 8.4. Điểm hòa vốn của gzip
+### 8.4. Gzip Break-Even Point
 
-Có thể đặt một mô hình gần đúng:
+An approximate mental model:
 
 \[
 T_{\text{saved by network}}\approx
@@ -815,36 +815,36 @@ T_{\text{compress}}+T_{\text{decompress}}+
 T_{\text{additional allocation/GC}}
 \]
 
-Nếu tiết kiệm mạng nhỏ hơn chi phí CPU trong một hệ CPU-bound, gzip có thể làm chậm. Nếu mạng hoặc broker I/O là nút thắt, giảm byte có thể cải thiện throughput dù CPU tăng. Trên pipeline bất đồng bộ, các thời gian **có thể chồng lấp**, nên công thức chỉ là mô hình tư duy — quyết định cuối cùng dựa vào phép đo end-to-end.
+If network savings are smaller than extra CPU time on a CPU-bound system, gzip slows the pipeline down. If network or broker I/O is the choke point, cutting bytes can raise throughput despite higher CPU. Because stages **overlap** in an asynchronous pipeline, treat these formulas as intuition only—base final decisions on end-to-end measurements.
 
-## 9. Biến cần quét khi tuning
+## 9. Variables to Sweep During Tuning
 
 ### 9.1. BatchingStrategy
 
-Đối với một workload có throughput đủ lớn, thử các giá trị theo dải, không chỉ một giá trị tốt nhất trong tài liệu:
+For sufficiently high-throughput workloads, sweep ranges rather than picking a single textbook number:
 
-| Biến | Dải thí nghiệm minh họa | Điều cần quan sát |
+| Variable | Illustrative Sweep Range | What to Watch |
 | --- | --- | --- |
-| `batchSize` | 1, 5, 20, 50, 100 | Physical publishes/s, latency chờ, CPU broker, số fragment bị xử lý lại. |
-| `bufferLimit` | 32 KiB, 128 KiB, 512 KiB | Kích thước lô thực, peak heap, GC, broker frame size. |
-| `timeout` | 5, 20, 50, 100 ms | p95/p99 khi traffic thấp hoặc bursty. |
-| Producer threads | 1, 2, 4, 8 | Contention trên template/strategy, số message đang buffer, tốc độ publish. |
-| Listener consumers | 1, 2, 4, 8 | Khả năng drain queue, thứ tự xử lý, DB contention. |
-| `prefetch` | 10, 50, 200 | Unacked, bộ nhớ client, fairness và tốc độ ACK. |
+| `batchSize` | 1, 5, 20, 50, 100 | Physical publishes/s, wait latency, broker CPU, reprocessed fragments on failure. |
+| `bufferLimit` | 32 KiB, 128 KiB, 512 KiB | Actual batch sizes, peak heap, GC, broker frame sizes. |
+| `timeout` | 5, 20, 50, 100 ms | p95/p99 under low or bursty traffic. |
+| Producer threads | 1, 2, 4, 8 | Template/strategy contention, buffered message counts, publish rate. |
+| Listener consumers | 1, 2, 4, 8 | Queue drain rate, processing order, DB contention. |
+| `prefetch` | 10, 50, 200 | Unacked count, client memory, fairness, ACK speed. |
 
-Các con số là **điểm quét minh họa**, không phải giá trị khuyến nghị mặc định. `prefetch` cao có thể tăng throughput nhưng làm một consumer ôm nhiều unacked messages và tăng duplicate replay sau crash. `batchSize` lớn có thể vượt giới hạn kích thước/policy của broker nếu `bufferLimit` không được thiết kế đúng.
+These values are **illustrative sweep points**, not default recommendations. High `prefetch` can raise throughput yet lets one consumer hoard unacked messages and widens duplicate replay on crash. Large `batchSize` can exceed broker frame/size policies if `bufferLimit` is misconfigured.
 
-**Đặc biệt:** `SimpleBatchingStrategy.bufferLimit` giới hạn byte của **batch chưa nén**, và Javadoc nêu rằng giới hạn này **không áp dụng cho một message đơn lẻ**. Nếu có một payload cực lớn, phải chặn ở producer bằng validation/size limit riêng — không trông chờ bufferLimit bảo vệ hoàn toàn.
+**Note:** `SimpleBatchingStrategy.bufferLimit` caps bytes of the **uncompressed batch**, and the Javadoc states this limit **does not apply to a single standalone message**. Reject or guard oversized single payloads with dedicated producer validation/size caps—do not rely on `bufferLimit` for protection.
 
-### 9.2. Compression threshold
+### 9.2. Compression Threshold
 
-So sánh hai chính sách:
+Compare two policies:
 
-**Chính sách X:** gzip mọi physical message. Đơn giản nhưng có thể tốn CPU với message nhỏ.
+**Policy X:** gzip every physical message. Simple, though potentially CPU-wasteful for tiny messages.
 
-**Chính sách Y:** chỉ gzip nếu physical body trước nén vượt một ngưỡng thử nghiệm (ví dụ 2 KiB, 4 KiB hoặc 8 KiB), có đo tỷ lệ tiết kiệm. Đây là tùy chỉnh ứng dụng, **không phải tự động mặc định của `GZipPostProcessor`**.
+**Policy Y:** gzip only when the uncompressed physical body exceeds a tested threshold (e.g., 2 KiB, 4 KiB, or 8 KiB) with measured byte savings. This requires custom application logic—**it is not built into `GZipPostProcessor` automatically**.
 
-Ý tưởng minh họa một `MessagePostProcessor`:
+Illustrative `MessagePostProcessor`:
 
 ~~~java
 import org.springframework.amqp.core.Message;
@@ -863,36 +863,36 @@ public final class LargeMessageGzipPostProcessor
     @Override
     public Message postProcessMessage(Message message) {
         if (message.getBody().length < minimumBytes) {
-            return message; // Không thay contentEncoding.
+            return message; // Do not alter contentEncoding.
         }
         return compressor.postProcessMessage(message);
     }
 }
 ~~~
 
-**Điểm cần tự hoàn thiện:** nếu cùng queue chứa cả message gzip và không gzip, phía consumer phải **nhận diện contentEncoding** rồi chỉ giải nén khi có gzip. Không cấu hình `GUnzipPostProcessor` vô điều kiện cho dữ liệu hỗn hợp mà chưa kiểm chứng hành vi của phiên bản. Trong kịch bản A–D, mỗi queue đã tách riêng chế độ nén nên tránh được nhánh này.
+**Important detail to finish yourself:** if one queue carries both gzipped and uncompressed messages, the consumer must **inspect `contentEncoding`** and decompress only gzipped messages. Do not attach `GUnzipPostProcessor` unconditionally to mixed traffic without verifying your Spring AMQP version's exact behavior. Scenarios A–D above avoid this branch by separating queues.
 
-Đo số lượng message bị nén, tổng byte trước/sau và CPU. Một số message có thể lớn trước nén nhưng gần như không giảm byte. Nếu cần chính sách tinh vi hơn, đo tỷ lệ nén trên dữ liệu mẫu hoặc phân loại theo event type thay vì tự nén thử nhiều lần rồi bỏ.
+Track how many messages were compressed, total bytes before/after, and CPU. Some payloads are large uncompressed yet shrink very little. If needed, profile compression ratios by event type rather than trial-compressing every message only to discard the compressed result.
 
-### 9.3. JSON converter và kích thước DTO
+### 9.3. JSON Converter and DTO Footprint
 
-Đo theo ba dạng:
+Compare three shapes:
 
-1. **Typed DTO:** `@RabbitListener(PerfEvent)` với Spring JSON converter.
-2. **Raw bytes + ObjectMapper:** `@RabbitListener(org.springframework.amqp.core.Message)` rồi `mapper.readValue(message.getBody(), PerfEvent.class)` trong method.
-3. **Projection/streaming:** chỉ đọc các trường cần thiết, nhưng vẫn cần validation theo schema.
+1. **Typed DTO:** `@RabbitListener(PerfEvent)` via Spring's JSON converter.
+2. **Raw bytes + ObjectMapper:** `@RabbitListener(org.springframework.amqp.core.Message)` calling `mapper.readValue(message.getBody(), PerfEvent.class)` inside the method.
+3. **Projection/streaming:** parsing only needed fields while still enforcing schema validation.
 
-Nếu dùng raw message, chi phí chuyển đổi không biến mất: nó chỉ được chuyển khỏi Spring converter vào code ứng dụng. **Đừng báo “raw bytes nhanh hơn” khi thực tế không parse JSON hoặc bỏ qua validation**. Sử dụng cùng DTO, cùng data validation và cùng business sink cho phép so sánh.
+With raw messages, conversion cost does not vanish—it merely shifts from Spring's converter into application code. **Never claim "raw bytes are faster" if you skipped JSON parsing or dropped validation.** Use identical DTOs, validation, and business sinks for valid comparisons.
 
-Với nhiều event type, nên thiết kế type mapping được kiểm soát; không bật phân giải class tùy ý từ header chỉ để tiết kiệm vài dòng chuyển đổi.
+When handling multiple event types, use controlled type mappings; never allow arbitrary class instantiation from headers just to save a few conversion lines.
 
-## 10. Độ tin cậy: hiệu năng cao không được đổi bằng mất dữ liệu
+## 10. Reliability: High Performance Must Never Mean Lost Data
 
-### 10.1. Unsent batch trong RAM
+### 10.1. Unsent Batches in RAM
 
-Giả sử `batchSize=100` và producer mới nhận 40 sự kiện. Nếu tiến trình bị kill trước scheduler timeout/flush, các event chưa phát **có thể mất** vì batch nằm trong bộ nhớ. Một request HTTP trả 200 chỉ vì `convertAndSend()` trả về **không phải xác nhận message đã vào broker**.
+Suppose `batchSize=100` and the producer has received 40 events so far. If the process is killed before scheduler timeout/flush, buffered events **can be lost** because the batch lives only in RAM. An HTTP 200 returned merely because `convertAndSend()` returned **does not confirm the message reached the broker**.
 
-Thiết kế an toàn cho nghiệp vụ quan trọng:
+Safe design for critical workflows:
 
 ~~~text
 DB transaction:
@@ -904,7 +904,7 @@ DB transaction:
                      |
               JSON conversion
                      |
-        BatchingRabbitTemplate (buffer RAM)
+        BatchingRabbitTemplate (RAM buffer)
                      |
                   publish
                      |
@@ -913,14 +913,14 @@ DB transaction:
              mark outbox success
 ~~~
 
-Nếu dispatcher chết ở bất kỳ bước nào sau DB commit, sự kiện vẫn ở outbox. Sau restart, retry có thể publish trùng nếu kết quả confirm cũ chưa rõ. **Consumer cần idempotency** theo `eventId`. Batch không thay thế outbox.
+If the dispatcher crashes at any point after DB commit, the event remains in the outbox. On restart, retries may publish duplicates if the prior confirm state was unknown. **Consumers need idempotency** keyed on `eventId`. Batching does not replace an outbox.
 
-### 10.2. Confirm ở mức physical batch
+### 10.2. Confirms at the Physical Batch Level
 
-Một physical AMQP message chứa nhiều logical events. Publisher confirm của broker cho biết trạng thái **publish physical batch**:
+One physical AMQP message carries multiple logical events. Broker publisher confirms report the status of the **physical batch publish**:
 
 ~~~text
-Batch physical publish #41
+Physical batch publish #41
   - evt-301
   - evt-302
   - evt-303
@@ -929,92 +929,92 @@ Batch physical publish #41
   publisher confirm ACK / NACK / timeout
 ~~~
 
-**Không** đánh dấu `evt-301`, `evt-302` và `evt-303` đã **xử lý nghiệp vụ** chỉ vì confirm ACK. Với outbox, cần biết chính xác mapping eventId → physical batch và trạng thái publisher confirm; sau khi confirm ACK, các event chỉ được ghi là **broker accepted/published** theo hợp đồng, vẫn cần phía consumer xử lý.
+**Do not** mark `evt-301`, `evt-302`, and `evt-303` as **business-processed** just because a confirm ACK arrived. In an outbox, track exact `eventId → physical batch` mappings and publisher confirm status; upon confirm ACK, events are only **broker accepted/published** per contract and still await consumer execution.
 
-Với `BatchingRabbitTemplate`, hãy xác minh cụ thể semantics của correlation/publisher confirms theo **phiên bản Spring AMQP**: đừng cho rằng mỗi lần gọi `convertAndSend` ban đầu luôn sinh một callback confirm riêng ngay lúc gọi. Mức độ gom lô làm **đơn vị xác nhận vật lý** khác event logic.
+With `BatchingRabbitTemplate`, verify exact correlation/publisher confirm behavior for your **Spring AMQP version**: never assume every initial `convertAndSend` call produces an isolated per-event confirm callback immediately. Batching decouples the **physical confirmation unit** from individual logical events.
 
-### 10.3. Reject một fragment có thể tác động cả batch
+### 10.3. Rejecting One Fragment Can Affect the Entire Batch
 
-Giả sử batch chứa 19 event hợp lệ và 1 payload sai schema. Sau de-batching, listener có thể xử lý nhiều fragment thành công rồi thất bại ở fragment cuối. **Broker chỉ quản lý physical delivery**, nên một NACK/reject cho batch có thể làm cả 20 event bị requeue hoặc dead-letter.
+Suppose a batch holds 19 valid events and 1 schema-invalid payload. After de-batching, the listener might process several fragments successfully before failing on the last one. **The broker only tracks the physical delivery**, so one NACK/reject for the batch can requeue or dead-letter all 20 events.
 
-Khi retry batch:
+When the batch retries:
 
-- Các event đã ghi DB thành công có thể được giao lại.
-- Nếu consumer không idempotent, tạo duplicate task/payment/email.
-- Nếu chọn `defaultRequeueRejected=true`, một poison record có thể làm cả batch bị giao lại liên tục.
-- Nếu chọn không requeue, **toàn physical batch** có thể vào DLQ, kể cả event hợp lệ.
+- Events already committed to the DB may be delivered again.
+- Non-idempotent consumers trigger duplicate tasks, payments, or emails.
+- With `defaultRequeueRejected=true`, a single poison record can trap the whole batch in an infinite requeue loop.
+- Without requeue, **the entire physical batch**—including valid events—can land in the DLQ.
 
-**Chính sách phù hợp tùy nghiệp vụ:**
+**Choose policies suited to your business:**
 
-1. Dùng inbox unique `eventId`, business operation ID hoặc database constraint để xử lý trùng.
-2. Phân loại transient vs permanent errors; retry có giới hạn và backoff.
-3. Khi cần xử lý từng event độc lập, cân nhắc **không producer-batch** hoặc tách lô ra failure store/queue riêng bằng logic có kiểm soát.
-4. Với batch listener, nếu muốn “partial success”, phải thiết kế cách ghi bền vững trạng thái từng event, không nghĩ ACK trong broker có thể xác nhận tùy ý từng fragment của một physical message.
-5. Đo **duplicate amplification factor** sau lỗi: số lượt event logic được xử lý lại trên một lỗi physical batch.
+1. Use an inbox unique `eventId`, business operation ID, or database constraint to absorb duplicates.
+2. Separate transient vs. permanent errors; enforce bounded retries and backoff.
+3. When strict per-event failure isolation is required, consider **skipping producer batching** or routing individual bad records to a dedicated failure store/queue safely.
+4. For batch listeners needing "partial success", persist per-event completion explicitly; do not assume broker ACKs can selectively acknowledge individual fragments of one physical message.
+5. Measure the **duplicate amplification factor** on faults: logical events reprocessed per physical batch failure.
 
-### 10.4. Nén và DLQ
+### 10.4. Compression and the DLQ
 
-DLQ có thể chứa **physical message body đang ở dạng gzip** với metadata batch. Các công cụ redrive và replay phải biết giải nén/de-batch đúng thứ tự trước khi kiểm tra fragment lỗi.
+A DLQ can contain **gzipped physical message bodies** with batch metadata. Redrive and replay tools must decompress and de-batch in the exact right order before inspecting broken fragments.
 
-Nếu script vận hành giải nén rồi gửi lại message nhưng **giữ nguyên contentEncoding=gzip**, consumer có thể thử giải nén lần nữa và lỗi. Nếu thay routing key, xem xét các header/rules tương ứng. Không sửa một phần body/header tùy tiện mà không kiểm thử với consumer thật.
+If an operations script decompresses a message and republishes it **while keeping `contentEncoding=gzip`**, consumers may try to gunzip it again and fail. When changing routing keys, check header/routing rules as well. Never edit bodies or headers ad-hoc without testing against real consumers.
 
-Đặt giới hạn **kích thước sau giải nén** để không cho một payload nén nhỏ bung thành bộ nhớ khổng lồ. Mã hóa payload nhạy cảm và nén là hai vấn đề khác nhau; không nén dữ liệu sau khi đã mã hóa rồi mong gzip có tỷ lệ giảm cao.
+Enforce a **decompressed size cap** so a small compressed payload cannot expand into gigabytes of memory. Encrypting sensitive payloads and compressing are distinct concerns; never compress already-encrypted payloads expecting meaningful savings.
 
-## 11. Quan sát bottleneck và tránh metric đánh lừa
+## 11. Observing Bottlenecks and Avoiding Misleading Metrics
 
-### 11.1. Metric ứng dụng
+### 11.1. Application Metrics
 
-Ví dụ metric tùy chỉnh (tên tự định nghĩa, không phải metric RabbitMQ mặc định):
+Illustrative custom metrics (application-defined names, not built-in RabbitMQ names):
 
-| Metric | Dimension nên có | Điều cần hiểu |
+| Metric | Suggested Dimensions | What to Understand |
 | --- | --- | --- |
-| `perf.logical.events.sent` | scenario, event_type | Số event được yêu cầu gửi, chưa chắc broker accepted. |
-| `perf.physical.batches.published` | scenario | Số physical publish thực sự được thực hiện (cần instrument đúng hook). |
-| `perf.batch.fill_ratio` | scenario | Trung bình số fragment thực tế / batchSize. |
-| `perf.batch.wait.duration` | scenario | Thời gian fragment nằm trong producer buffer. |
-| `perf.gzip.input_bytes`, `output_bytes` | scenario | Tỷ lệ giảm body trước/sau gzip. |
-| `perf.json.serialize.duration` | serializer, payload_size_group | CPU/latency encode JSON. |
-| `perf.json.deserialize.duration` | serializer, payload_size_group | Chi phí decode/allocations. |
-| `perf.logical.events.completed` | scenario | Số event đã hoàn tất công việc theo business contract. |
-| `perf.e2e.latency` | scenario, payload_size_group | p50/p95/p99 từ event tạo đến hoàn thành. |
-| `perf.duplicates.detected` | scenario | Số lần consumer gặp eventId đã xử lý. |
+| `perf.logical.events.sent` | scenario, event_type | Events submitted for sending; not necessarily broker-accepted. |
+| `perf.physical.batches.published` | scenario | Physical publishes actually executed (requires proper hook). |
+| `perf.batch.fill_ratio` | scenario | Mean actual fragments per batch / `batchSize`. |
+| `perf.batch.wait.duration` | scenario | Time a fragment sits in the producer buffer. |
+| `perf.gzip.input_bytes`, `output_bytes` | scenario | Body byte reduction before vs. after gzip. |
+| `perf.json.serialize.duration` | serializer, payload_size_group | CPU/latency of JSON encoding. |
+| `perf.json.deserialize.duration` | serializer, payload_size_group | Decoding and allocation cost. |
+| `perf.logical.events.completed` | scenario | Events completing work per business contract. |
+| `perf.e2e.latency` | scenario, payload_size_group | p50/p95/p99 from event creation to completion. |
+| `perf.duplicates.detected` | scenario | Times consumers encounter an already-processed `eventId`. |
 
-**Tuyệt đối không đặt `eventId`, `orderId`, raw payload hoặc customer ID có cardinality cao vào metric tags.** Các giá trị này thuộc log/tracing hoặc bảng đối soát có quyền truy cập thích hợp.
+**Never put high-cardinality `eventId`, `orderId`, raw payloads, or customer IDs into metric tags.** Those belong in logs/traces or reconciliation tables with proper access controls.
 
-### 11.2. Metric RabbitMQ và host
+### 11.2. RabbitMQ and Host Metrics
 
-Khi producer tăng tốc nhưng queue `messages_ready` liên tục tăng, **throughput đầu vào không đồng nghĩa throughput đầu cuối**. Theo dõi:
+When the producer speeds up while `messages_ready` climbs steadily, **ingress throughput is not end-to-end throughput**. Monitor:
 
-- RabbitMQ publish/deliver/ack rates, physical queue depth và số consumer.
-- `messages_unacknowledged`, prefetch, độ trễ xử lý phía listener.
-- RAM, disk usage, resource alarms, connection blocked/flow control.
-- Network RX/TX, TCP retransmissions, TLS overhead nếu bật.
-- CPU producer/consumer, GC pause, heap allocation, thread contention và DB wait.
+- RabbitMQ publish/deliver/ACK rates, physical queue depth, and consumer count.
+- `messages_unacknowledged`, prefetch, and listener processing latency.
+- RAM, disk usage, resource alarms, and connection blocked / flow control.
+- Network RX/TX, TCP retransmissions, and TLS overhead if enabled.
+- Producer/consumer CPU, GC pauses, heap allocation, thread contention, and DB waits.
 
-Khi batching làm số physical message nhỏ đi, metric `deliver/get` của RabbitMQ có thể **giảm** trong khi số logical events/s **tăng**. Không dùng số deliveries/s một mình để kết luận hệ thống đang làm ít việc hơn.
+Because batching shrinks physical message counts, RabbitMQ's `deliver/get` rate may **drop** even as logical events/s **increase**. Never read deliveries/s alone as proof the system is doing less work.
 
-### 11.3. Cách đọc một số dấu hiệu
+### 11.3. Interpreting Common Signals
 
-| Dấu hiệu quan sát | Giả thuyết | Phép kiểm tra tiếp theo |
+| Observed Signal | Hypothesis | Next Check |
 | --- | --- | --- |
-| Batch tăng throughput nhưng p99 tăng mạnh | Chờ flush/timeout, contention buffer, batch quá lớn. | Đo batch wait theo event; giảm batchSize/timeout. |
-| Gzip giảm network nhưng CPU producer ~100% | Compression CPU-bound. | So sánh payload threshold, giảm mức nén, scale CPU. |
-| Gzip tiết kiệm byte rất ít | Payload nhỏ/entropy cao/đã nén. | Đo histogram theo loại message; tắt gzip cho nhóm đó. |
-| Jackson parse chiếm CPU cao | DTO lớn, converter configuration, allocations. | JFR/JMH, giảm payload, xem inferred type/type mapping. |
-| Queue depth tăng khi tăng batch size | Consumer bị bottleneck hoặc ACK/DB chậm. | Đo consumer service time, prefetch và unacked. |
-| Thỉnh thoảng burst GC dài | Buffer batch, gzip byte arrays, DTO allocations. | Profiling allocation, heap, batch size, GC logs. |
-| Producer “gửi xong” nhưng listener chưa đủ event | Lô chưa flush, timeout scheduler, broker/consumer lag. | Gọi flush cuối lượt, chờ drain và kiểm tra confirms. |
-| Sau một lỗi, số event xử lý tăng đột biến | Requeue cả physical batch, duplicate processing. | Theo eventId, count retries và DLQ. |
+| Batching raises throughput, but p99 spikes | Flush/timeout wait, buffer contention, oversized batches. | Measure per-event batch wait; lower `batchSize`/`timeout`. |
+| Gzip cuts network bytes, but producer CPU hits ~100% | Compression is CPU-bound. | Test payload threshold, lower compression level, scale CPU. |
+| Gzip saves very few bytes | Small/high-entropy/already-compressed payloads. | Measure size histogram by message type; disable gzip for those groups. |
+| Jackson parsing dominates CPU | Huge DTOs, converter config, heavy allocations. | JFR/JMH, trim payload, inspect inferred types/mappings. |
+| Queue depth climbs as batch size increases | Consumer bottlenecked or slow ACKs/DB. | Measure consumer service time, prefetch, and unacked. |
+| Occasional long GC pauses | Batch buffers, gzip byte arrays, DTO allocations. | Allocation profiling, heap, batch size, GC logs. |
+| Producer "finished sending", listener missing events | Unflushed batch, scheduler delay, broker/consumer lag. | Flush at run end, wait for drain, check confirms. |
+| After one error, processed event count jumps sharply | Whole physical batch requeued, duplicate processing. | Track by `eventId`, retry counts, and DLQ. |
 
-Nếu môi trường không có metric phân tách JSON/gzip, **không được suy ra** mọi CPU tăng là do gzip. Dùng profiler hoặc đo đối chứng với cùng tải.
+If your environment lacks separate JSON/gzip instrumentation, **never assume** all CPU growth comes from gzip. Profile or run a controlled comparison under identical load.
 
-## 12. Quy trình benchmark thực hành từ đầu đến cuối
+## 12. End-to-End Practical Benchmark Procedure
 
-**Bối cảnh:** dịch vụ giao hàng nhận event `shipment.requested` thông qua RabbitMQ. SLA minh họa: 99% sự kiện được tiếp nhận và xử lý trong một deadline đã định; không mất và không xử lý nghiệp vụ trùng.
+**Context:** a delivery service consumes `shipment.requested` events via RabbitMQ. Illustrative SLA: 99% of events accepted and processed within a target deadline; zero lost events and zero duplicate business effects.
 
-### Bước 1: Chuẩn hóa môi trường
+### Step 1: Standardize the Environment
 
-Ghi thông tin thí nghiệm:
+Record experiment metadata:
 
 ~~~text
 JDK / JVM flags:
@@ -1032,46 +1032,46 @@ Consumer ACK mode / prefetch / concurrency:
 Retry/DLX policies:
 ~~~
 
-Với benchmark so sánh hiệu năng thật, nên giữ durable queues, persistent messages, ACK và confirms giống production nếu chúng là yêu cầu của hệ thống. Không tạo benchmark “đẹp” bằng cách vô hiệu hóa các cơ chế bảo đảm cần thiết mà không ghi chú.
+For realistic performance comparisons, keep durable queues, persistent messages, ACKs, and confirms aligned with production if required by your system. Never manufacture "pretty" benchmarks by silently disabling required reliability mechanisms.
 
-### Bước 2: Kiểm thử chức năng trước đo tốc độ
+### Step 2: Functional Verification Before Speed Testing
 
-Trước tiên gửi một vài event vào **từng scenario A/B/C/D**:
+First send a handful of events through **each scenario A/B/C/D**:
 
-1. Kiểm tra exchange, binding và bốn queue đúng.
-2. Xác nhận listener nhận **đúng eventId và nội dung**.
-3. Với B/D, kiểm tra `GUnzipPostProcessor` thật sự giải nén và JSON converter decode thành `PerfEvent`.
-4. Với C/D, gửi số event **ít hơn batchSize**, chờ timeout hoặc gọi `flush()` cuối test; bảo đảm không thiếu event.
-5. Gửi một event gần giới hạn `bufferLimit` rồi nhiều event nhỏ; xác minh partial batch có thể được nhả.
-6. Khi cố tình gửi một event lỗi, quan sát chính sách requeue/DLQ và xác minh event khác trong physical batch không tạo side effect trùng.
+1. Verify exchange, bindings, and all four queues.
+2. Confirm listeners receive the **exact `eventId` and content**.
+3. For B/D, verify `GUnzipPostProcessor` actually decompresses and the JSON converter decodes into `PerfEvent`.
+4. For C/D, send **fewer events than `batchSize`**, wait for timeout or call `flush()` at test end; verify zero missing events.
+5. Send an event near `bufferLimit` followed by several small events; verify partial batches flush cleanly.
+6. Intentionally inject one malformed event, observe requeue/DLQ policy, and verify sibling events in the physical batch do not trigger duplicate side effects.
 
-Không bắt đầu load test nếu basic functionality chưa PASS. Nếu queue D bị parse error do thứ tự nén/tách sai, throughput = 0 không phải một kết quả tuning hữu ích.
+Do not start load tests until functional checks PASS. If queue D throws parse errors due to mismatched compression/de-batching order, throughput = 0 teaches nothing about tuning.
 
-### Bước 3: Chạy A/B/C/D với cùng workload
+### Step 3: Run A/B/C/D Under Identical Workloads
 
-Cho từng scenario:
+For each scenario:
 
 ~~~text
-Phase 1: warm-up              30–60 s (chọn theo môi trường)
-Phase 2: measurement          2–5 min hoặc đủ số mẫu
-Phase 3: stop accepting work  ngừng tạo event mới
-Phase 4: flush pending batch  chỉ dùng cho C/D cuối lượt
-Phase 5: wait for drain       so sánh eventIds và trạng thái nghiệp vụ
-Phase 6: cooldown/reset      queue và heap/CPU trở về trạng thái phù hợp
+Phase 1: warm-up              30–60 s (environment-dependent)
+Phase 2: measurement          2–5 min or sufficient samples
+Phase 3: stop accepting work  halt new event generation
+Phase 4: flush pending batch  for C/D only at end of run
+Phase 5: wait for drain       reconcile eventIds and business state
+Phase 6: cooldown/reset       queues and heap/CPU return to baseline
 ~~~
 
-Khoảng thời gian chỉ là **lịch thử nghiệm minh họa**. Muốn tự tin hơn về tail latency và JVM GC, chạy lâu hơn theo SLO/điều kiện tải; warm-up đến khi số liệu ổn định.
+Durations are an **illustrative test schedule**. For stronger confidence on tail latency and JVM GC, run longer per SLO/load conditions; warm up until metrics stabilize.
 
-Chạy ít nhất hai kiểu tải:
+Test at least two load profiles:
 
-- **Low/bursty:** nhiều khoảng trống và burst ngắn; phát hiện latency batch timeout.
-- **Sustained/high:** rate cố định gần công suất mục tiêu; phát hiện giới hạn CPU/network/broker.
+- **Low/bursty:** idle gaps and short bursts; exposes batch timeout latency.
+- **Sustained/high:** steady rate near target capacity; exposes CPU/network/broker limits.
 
-Ở mỗi mức tải, phải giữ **cùng số logical events** và phân bố kích thước như nhau. Thực thi nhiều lần và báo phân tán giữa runs, không chỉ một con số cực đại.
+At each load level, keep **total logical events** and size distributions identical. Run multiple repetitions and report spread across runs rather than cherry-picking a single peak.
 
-### Bước 4: Đối soát kết quả
+### Step 4: Reconcile Outcomes
 
-Một lần chạy chỉ được coi là hoàn thành hợp lệ khi:
+A run is valid and complete only when:
 
 \[
 N_{\mathrm{logical\ sent}} =
@@ -1080,133 +1080,133 @@ N_{\mathrm{terminal\ failed}} +
 N_{\mathrm{pending\ at\ cutoff}}
 \]
 
-Trong đó cần định nghĩa rõ “terminal failed” (ví dụ có DLQ/failure record đã được đối soát) và “pending” (outbox hoặc queue/task đang chờ). **Không đếm retry invocation là logical event mới**. Khi chạy test thông lượng, mục tiêu thường là `pending=0` và `terminal failed=0` sau khi drain, trừ kịch bản lỗi chủ động.
+Define "terminal failed" (e.g., reconciled DLQ/failure records) and "pending" (outbox or queued/in-flight tasks) unambiguously. **Never count retry invocations as new logical events**. For throughput runs, the goal after drain is typically `pending=0` and `terminal failed=0`, unless testing fault injection intentionally.
 
-**Thực hành:** một cơ sở dữ liệu test có unique constraint trên `eventId` hoặc bảng `received_event_ids` giúp biết event logic nào đã hoàn thành. Không dùng một `LongAdder` đơn lẻ để chứng minh “không có duplicate” vì nó không chứa danh sách ID.
+**Practice tip:** a test database with a unique constraint on `eventId` or a `received_event_ids` table verifies exactly which logical events completed. Never rely on a single `LongAdder` alone to prove "no duplicates", since it retains no ID history.
 
-### Bước 5: Lưu kết quả theo bảng, không bịa số
+### Step 5: Record Results in a Table—Never Fabricate Numbers
 
-| Scenario | Logical events/s | p95 (ms) | p99 (ms) | CPU producer (%) | CPU consumer (%) | Body bytes/event | GC alloc/event | Retry/DLQ |
+| Scenario | Logical Events/s | p95 (ms) | p99 (ms) | Producer CPU (%) | Consumer CPU (%) | Body Bytes/Event | GC Alloc/Event | Retry/DLQ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| A — plain | *đo* | *đo* | *đo* | *đo* | *đo* | *đo* | *đo* | *đo* |
-| B — gzip | *đo* | *đo* | *đo* | *đo* | *đo* | *đo* | *đo* | *đo* |
-| C — batch | *đo* | *đo* | *đo* | *đo* | *đo* | *đo* | *đo* | *đo* |
-| D — batch+gzip | *đo* | *đo* | *đo* | *đo* | *đo* | *đo* | *đo* | *đo* |
+| A — plain | *measured* | *measured* | *measured* | *measured* | *measured* | *measured* | *measured* | *measured* |
+| B — gzip | *measured* | *measured* | *measured* | *measured* | *measured* | *measured* | *measured* | *measured* |
+| C — batch | *measured* | *measured* | *measured* | *measured* | *measured* | *measured* | *measured* | *measured* |
+| D — batch+gzip | *measured* | *measured* | *measured* | *measured* | *measured* | *measured* | *measured* | *measured* |
 
-Thêm bảng `batchSize / actualAvgBatchSize / batchWaitP99 / physicalPublishesPerSecond` cho C và D. Nếu chạy nhiều lần, trình bày median và khoảng phân tán (hoặc confidence interval phù hợp), không chọn run nhanh nhất rồi so với run chậm nhất của phương án khác.
+Add columns/tables for `batchSize / actualAvgBatchSize / batchWaitP99 / physicalPublishesPerSecond` on C and D. Across multiple runs, report medians and spread (or appropriate confidence intervals), never comparing the fastest run of one option against the slowest run of another.
 
-### Bước 6: Quyết định theo tiêu chí rõ ràng
+### Step 6: Decide Using Explicit Criteria
 
-**Một ví dụ về thứ tự ưu tiên (không phải thông số chung):**
+**Example priority order (not a universal rule):**
 
-1. **Không mất dữ liệu và không side effect trùng:** outbox/inbox, ACK/retry/DLQ theo yêu cầu.
-2. **p99 nằm dưới SLO** trên workload bursty và sustained.
-3. **Throughput đáp ứng peak load** cùng headroom vận hành.
-4. **CPU/RAM/network hợp lý** trong ngân sách.
-5. **Dễ vận hành và phục hồi:** có metric, logs, runbook, backward compatibility.
+1. **Zero lost data and zero duplicate side effects:** outbox/inbox, ACK/retry/DLQ as required.
+2. **p99 within SLO** across both bursty and sustained workloads.
+3. **Throughput meets peak load** with operational headroom.
+4. **CPU/RAM/network within budget**.
+5. **Operability and recovery:** metrics, logs, runbooks, backward compatibility.
 
-Nếu C tăng throughput nhưng p99 vượt deadline nghiệp vụ, có thể giảm timeout/batchSize hoặc bỏ batching. Nếu D giảm network nhưng CPU producer tăng đến mức dễ mất khả năng xử lý burst, gzip có thể không phải lựa chọn đúng cho môi trường đó.
+If C boosts throughput yet pushes p99 past the business deadline, lower `timeout`/`batchSize` or drop batching. If D saves network traffic yet pushes producer CPU near saturation during bursts, gzip may be the wrong fit for that environment.
 
-## 13. Các sai lầm khiến benchmark cho kết quả sai
+## 13. Mistakes That Invalidate Benchmarks
 
-| Sai lầm | Vì sao kết luận sai | Cách sửa |
+| Mistake | Why Conclusions Are Wrong | How to Fix |
 | --- | --- | --- |
-| Đo `convertAndSend()` trả về như “message delivered”. | Batch có thể vẫn nằm trong RAM. | Flush cuối lượt, chờ confirm/drain và đối soát eventId. |
-| Lấy physical publishes/s so với logical events/s. | Hai đơn vị khác nhau, batching làm chúng tách xa. | Ghi cả hai và actual batch fill ratio. |
-| Chỉ dùng một JSON payload lặp lại. | Gzip hưởng lợi quá mức từ tính lặp, cache/JIT có thể làm kết quả lạc quan. | Nhiều payload/entropy và phân bố thực tế. |
-| Không warm-up JVM. | Class loading/JIT chi phối lần đo đầu. | Warm-up rồi mới đo ổn định. |
-| Dùng `Thread.sleep` để đợi consumer xong. | Sleep ngắn mất kết quả, sleep dài làm test chậm. | Chờ counter/eventIds/DB trạng thái có timeout hữu hạn. |
-| Dùng chung queue cho bốn scenario. | Consumer cạnh tranh, gzip và plain xung đột cấu hình. | Queue/consumer riêng hoặc reset/cấu hình chính xác. |
-| Chỉ đo p50 và throughput. | p99 do batch wait/GC có thể vượt SLA. | Đo p95/p99/p99.9 khi đủ mẫu. |
-| Đổi batchSize và concurrency cùng lúc không ghi nhận. | Không tách được nguyên nhân. | Ma trận biến, ghi đủ parameters. |
-| Benchmark JSON bằng tạo ObjectMapper mỗi lần. | Đo init metadata thay vì use case thực. | Reuse mapper như production, dùng JMH. |
-| Báo “0 lỗi” vì chỉ đếm listener invocation. | Một physical batch lỗi có thể làm replay nhiều event. | EventId, DLQ, retry count và DB assertions. |
-| Không giới hạn payload sau giải nén. | Gzip bomb hoặc batch quá lớn làm cạn heap. | Đặt max size, input validation và memory budget. |
-| Nén payload đã encrypt rồi kỳ vọng tiết kiệm. | Ciphertext thường không có entropy để gzip giảm. | Chỉ cân nhắc nén trước encrypt sau threat modeling. |
-| Test trên broker production đang có traffic. | Nhiễu số liệu và rủi ro tác động nghiệp vụ. | Benchmark trên môi trường test gần production, không gây tải ngoài ý muốn. |
+| Treating `convertAndSend()` return as "delivered". | Batches may still sit in producer RAM. | Flush at run end, await confirms/drain, reconcile `eventId`. |
+| Comparing physical publishes/s against logical events/s. | Different units; batching decouples them. | Report both plus actual batch fill ratio. |
+| Repeating one identical JSON payload. | Gzip over-performs on artificial repetition; caches/JIT look unrealistically fast. | Use varied payloads/entropy and realistic distributions. |
+| Skipping JVM warm-up. | Class loading/JIT skew initial runs. | Warm up before steady-state measurement. |
+| Using `Thread.sleep` to wait for consumers. | Too short loses results, too long slows tests. | Await counters/eventIds/DB state with finite timeouts. |
+| Sharing one queue across all four scenarios. | Consumers compete; gzip and plain configs clash. | Separate queues/consumers or clean resets/configs. |
+| Measuring only p50 and throughput. | p99 from batch wait/GC may still violate SLA. | Measure p95/p99/p99.9 with adequate samples. |
+| Changing `batchSize` and concurrency together untracked. | Cannot isolate root cause. | Use variable matrices and record all parameters. |
+| Benchmarking JSON by creating `ObjectMapper` every iteration. | Measures metadata init instead of real usage. | Reuse mapper as in production; use JMH. |
+| Reporting "0 errors" from listener invocations alone. | One failed physical batch can replay many events. | Track `eventId`, DLQ, retry counts, and DB assertions. |
+| No cap on decompressed payload size. | Gzip bombs or huge batches exhaust heap. | Enforce max size, input validation, and memory budgets. |
+| Compressing encrypted payloads expecting savings. | Ciphertext lacks patterns for gzip to compress. | Only consider compress-before-encrypt after threat modeling. |
+| Testing on a live production broker carrying traffic. | Noisy numbers and risk to business operations. | Benchmark on isolated production-like test environments. |
 
-## 14. Bài thực hành và câu hỏi tự kiểm tra
+## 14. Practice Exercises and Self-Check Questions
 
-**Bài thực hành 1 — Tìm điểm hòa vốn của gzip.** Tạo ba nhóm JSON gần 200 B, 2 KiB và 32 KiB, kèm nhóm JSON khó nén. Đo thời gian encode, gzip, gunzip, decode, bytes trước/sau, p99 end-to-end. Kết luận nhóm nào nên bật gzip theo số liệu thực tế của môi trường.
+**Exercise 1 — Finding Gzip's Break-Even Point.** Create three JSON groups around 200 B, 2 KiB, and 32 KiB, plus an incompressible JSON group. Measure encode, gzip, gunzip, decode times, bytes before/after, and end-to-end p99. Decide which groups justify enabling gzip from your environment's data.
 
-**Bài thực hành 2 — Tối ưu batch cho lưu lượng biến động.** Với cấu hình C, thử `batchSize` 5/20/50 và `timeout` 10/50/100 ms dưới hai kiểu traffic sustained/bursty. Ghi actualAvgBatchSize, batchWaitP99, throughput và duplicate amplification khi tạo một exception.
+**Exercise 2 — Tuning Batching for Variable Traffic.** Using setup C, sweep `batchSize` 5/20/50 and `timeout` 10/50/100 ms under both sustained and bursty traffic. Record `actualAvgBatchSize`, `batchWaitP99`, throughput, and duplicate amplification when an exception is injected.
 
-**Bài thực hành 3 — Đo JSON độc lập.** Dùng JMH đo serialize/deserialize một `PerfEvent` và một DTO có danh sách con; dùng JFR xem CPU/allocations khi chạy broker-backed test. Báo tỷ lệ CPU dành cho JSON so với tổng ứng dụng và liệu tối ưu codec có cải thiện p99 hay không.
+**Exercise 3 — Measuring JSON Independently.** Use JMH to benchmark serialize/deserialize on `PerfEvent` and a DTO with nested lists; use JFR to inspect CPU/allocations during broker-backed runs. Report JSON's share of total application CPU and whether codec tuning improves p99.
 
-**Bài thực hành 4 — Kiểm chứng độ tin cậy.** Thêm outbox/inbox; kill producer trước khi batch flush, kill consumer sau DB commit nhưng trước ACK và tạo một fragment sai schema. Chứng minh event không mất, không side effect trùng và DLQ/failed records được quản lý.
+**Exercise 4 — Verifying Reliability.** Add outbox/inbox; kill the producer before batch flush, kill a consumer after DB commit but before ACK, and inject one schema-invalid fragment. Prove zero lost events, zero duplicate side effects, and proper DLQ/failure tracking.
 
-### Câu hỏi
+### Questions
 
-**Câu 1.** Tại sao 100 lần gọi `BatchingRabbitTemplate.convertAndSend()` chưa chứng minh broker nhận 100 events?
+**Q1.** Why don't 100 calls to `BatchingRabbitTemplate.convertAndSend()` prove the broker received 100 events?
 
-**Đáp án:** Lời gọi có thể chỉ đưa event vào buffer RAM của producer. Phải chờ flush, publish/confirm và consumer xử lý; dùng eventId để đối soát.
+**Answer:** The calls may only buffer events in producer RAM. You must wait for flush, publish/confirm, and consumer execution, reconciling via `eventId`.
 
-**Câu 2.** Vì sao `setBeforePublishPostProcessors(new GZipPostProcessor())` có thể nén hiệu quả hơn khi đặt trên `BatchingRabbitTemplate`?
+**Q2.** Why can `setBeforePublishPostProcessors(new GZipPostProcessor())` compress better on `BatchingRabbitTemplate`?
 
-**Đáp án:** Processor chạy sau khi batch được ghép, giúp gzip khai thác các cấu trúc JSON lặp lại **xuyên nhiều logical events** trong cùng một physical message, đổi lại CPU/latency và phạm vi lỗi lớn hơn.
+**Answer:** The processor runs after the batch is assembled, letting gzip exploit repeated JSON structures **across multiple logical events** inside one physical message—at the trade-off of higher CPU/latency and a larger failure unit.
 
-**Câu 3.** Bật `consumerBatchEnabled` có giảm số publish từ producer không?
+**Q3.** Does enabling `consumerBatchEnabled` reduce producer publish counts?
 
-**Đáp án:** Không. Nó chỉ gom các delivery đã tới container để gọi listener theo List. Producer batching mới giảm số physical publish.
+**Answer:** No. It only groups deliveries already reaching the container to invoke the listener with a `List`. Only producer batching cuts physical publishes.
 
-**Câu 4.** Producer batching chứa 20 event, listener thất bại ở event cuối. ACK/NACK có thể chọn riêng 19 event đầu không?
+**Q4.** A producer batch holds 20 events and the listener fails on the last event. Can ACK/NACK selectively confirm the first 19 events?
 
-**Đáp án:** Broker chỉ quản lý **physical delivery** của batch, không có ACK độc lập cho từng fragment. Cần idempotency/partial-failure handling trong DB hoặc thiết kế không batch nếu cần tách lỗi.
+**Answer:** The broker only tracks the **physical delivery** of the batch, with no independent ACK per fragment. You need idempotency/partial-failure handling in the DB, or avoid batching when per-event isolation is mandatory.
 
-**Câu 5.** Một hệ thống dùng gzip giảm 40% body bytes nhưng throughput không tăng. Có mâu thuẫn không?
+**Q5.** A system uses gzip and cuts body bytes by 40%, yet throughput doesn't increase. Is that contradictory?
 
-**Đáp án:** Không. Bottleneck có thể ở CPU nén/giải nén, JSON, database hoặc business logic chứ không phải bandwidth. Cần đo CPU, GC, broker network và p99 để xác định.
+**Answer:** No. The bottleneck may be compression/decompression CPU, JSON, database, or business logic rather than network bandwidth. Measure CPU, GC, broker network, and p99 to pinpoint it.
 
-**Câu 6.** `Jackson2JsonMessageConverter` của Spring AMQP 3.x và `JacksonJsonMessageConverter` của Spring AMQP 4.x có nên đem so trực tiếp trên hai hệ triển khai khác nhau không?
+**Q6.** Should `Jackson2JsonMessageConverter` in Spring AMQP 3.x and `JacksonJsonMessageConverter` in Spring AMQP 4.x be compared directly across two different deployments?
 
-**Đáp án:** Không. Phải giữ môi trường so sánh tương đương; khác biệt JVM, Spring Boot, Jackson, topology, payload và tài nguyên đều có thể tạo sai lệch.
+**Answer:** No. Keep comparison environments equivalent; differences in JVM, Spring Boot, Jackson, topology, payloads, and hardware all skew measurements.
 
-**Câu 7.** Có thể dùng số message RabbitMQ deliver/s làm throughput nghiệp vụ khi producer batching không?
+**Q7.** Can RabbitMQ's `deliver/s` metric serve as business throughput when producer batching is active?
 
-**Đáp án:** Không trực tiếp. Một physical delivery có thể chứa nhiều logical events. Phải đếm `logical events completed/s` độc lập.
+**Answer:** Not directly. One physical delivery can carry many logical events. Count `logical events completed/s` independently.
 
-**Câu 8.** Vì sao thời gian chờ batch có thể ảnh hưởng p99 nhiều hơn p50 khi traffic thấp?
+**Q8.** Why can batch waiting time hurt p99 much more than p50 under low traffic?
 
-**Đáp án:** Những event tới đầu một partial batch phải chờ đủ số hoặc timeout; các event tới sau đợi ít hơn. Latency phân bố không đều, đặc biệt với traffic bursty.
+**Answer:** Early events entering a partial batch wait for the batch to fill or time out, whereas later events wait less. Latency distributes unevenly, especially under bursty traffic.
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-- [ ] Đã xác nhận bottleneck thật là broker/network/CPU JSON/DB, không chỉ dựa vào trực giác.
-- [ ] Thí nghiệm A/B/C/D giữ **cùng payload, SLA, ACK, confirms, queue type và concurrency**.
-- [ ] Báo cả **logical events/s** và **physical publishes/s**.
-- [ ] Đo p95/p99, GC, CPU, RAM, network, queue ready/unacked, retry/DLQ.
-- [ ] `SimpleBatchingStrategy` có `batchSize`, `bufferLimit`, `timeout` đã được đo dưới traffic cao và thấp.
-- [ ] Hiểu batch chỉ hỗ trợ một exchange/routing key trong SimpleBatchingStrategy.
-- [ ] Có giới hạn payload đơn lẻ; không tưởng `bufferLimit` sẽ chặn mọi oversized event.
-- [ ] Gzip chạy trên đúng physical message; listener giải nén trước de-batching/JSON.
-- [ ] Content encoding và converter tương thích giữa producer/consumer và các phiên bản Spring AMQP.
-- [ ] Nếu dùng gzip có điều kiện, receiver nhận diện đúng message nén/chưa nén.
-- [ ] JSON converter phù hợp dòng Spring/Jackson, type mapping an toàn.
-- [ ] Đã đo JSON bằng JMH/profiling, không dùng microbenchmark vòng lặp sai cách.
-- [ ] Cuối benchmark flush pending batch, chờ queue drain và đối soát event IDs.
-- [ ] Khi producer crash trước flush, có **transactional outbox** hoặc cơ chế bền vững tương đương nếu nghiệp vụ không được mất.
-- [ ] Consumer có **idempotency**, retry giới hạn và DLQ vì physical batch có thể bị requeue nguyên lô.
-- [ ] Kết quả benchmark có nhiều lần chạy, phân bố và điều kiện môi trường tái lập được.
+- [ ] Confirmed the real bottleneck is broker/network/JSON CPU/DB rather than guessing.
+- [ ] Experiments A/B/C/D keep **identical payloads, SLAs, ACKs, confirms, queue types, and concurrency**.
+- [ ] Reporting both **logical events/s** and **physical publishes/s**.
+- [ ] Measuring p95/p99, GC, CPU, RAM, network, queue ready/unacked, and retries/DLQ.
+- [ ] `SimpleBatchingStrategy` `batchSize`, `bufferLimit`, and `timeout` tested under both high and low traffic.
+- [ ] Understood that `SimpleBatchingStrategy` handles one exchange/routing key at a time.
+- [ ] Enforced single-payload limits; never rely on `bufferLimit` to reject oversized individual events.
+- [ ] Gzip runs on the physical message; listeners decompress before de-batching/JSON decoding.
+- [ ] Content encoding and converters match across producers, consumers, and Spring AMQP versions.
+- [ ] If using conditional gzip, receivers properly detect compressed vs. uncompressed messages.
+- [ ] JSON converter fits the Spring/Jackson line with safe type mapping.
+- [ ] Measured JSON via JMH/profiling rather than flawed manual loop microbenchmarks.
+- [ ] Flushed pending batches at benchmark end, awaited queue drain, and reconciled `eventId`s.
+- [ ] Backed critical events with a **transactional outbox** (or equivalent durable store) in case the producer crashes before flush.
+- [ ] Consumers implement **idempotency**, bounded retries, and a DLQ because physical batches can be requeued whole.
+- [ ] Benchmark results report multiple iterations, distributions, and reproducible environment metadata.
 
-## 16. Tổng kết
+## 16. Summary
 
-Trong **Spring AMQP**, tối ưu batching, gzip và JSON là **bài toán đánh đổi tài nguyên**:
+In **Spring AMQP**, tuning batching, gzip, and JSON conversion is a **resource trade-off problem**:
 
-- **Producer batching** bằng `BatchingRabbitTemplate`/`SimpleBatchingStrategy` có thể giảm số publish vật lý, nhưng tăng batch wait, dùng RAM và khuếch đại lỗi ở cấp physical delivery.
-- **Gzip** giúp giảm số byte với payload lớn/có tính lặp, đặc biệt khi nén sau khi đã ghép batch; nó đồng thời tiêu thụ CPU, cấp phát bộ nhớ và đòi hỏi giải nén đúng thứ tự.
-- **JSON conversion** có chi phí serialize/deserialize và allocations; chỉ nên tối ưu sau khi profiling chứng minh đó là bottleneck, không bỏ validation hoặc an toàn type mapping để chạy nhanh hơn.
+- **Producer batching** via `BatchingRabbitTemplate`/`SimpleBatchingStrategy` cuts physical publishes, at the cost of batch wait latency, producer RAM buffering, and physical-delivery-wide failure scope.
+- **Gzip** shrinks bytes on large or repetitive payloads—especially when applied after batch assembly—while spending CPU, allocating memory, and requiring matching decompression order.
+- **JSON conversion** incurs serialization/deserialization and allocation overhead; optimize it only after profiling proves it is a bottleneck, and never weaken validation or type-mapping safety for speed.
 
-Quyết định tối ưu phải dựa vào **benchmark có đối chứng, logical throughput, end-to-end p99, CPU/GC/network và trạng thái nghiệp vụ**. Quan trọng nhất, không đánh đổi **publisher confirms, ACK, retry/DLQ, transaction, outbox và idempotency** để nhận một biểu đồ throughput đẹp nhưng có nguy cơ mất hoặc xử lý trùng dữ liệu.
+Base optimization choices on **controlled benchmarks, logical throughput, end-to-end p99, CPU/GC/network, and reconciled business state**. Most importantly, never trade away **publisher confirms, ACKs, retries/DLQ, transactions, outbox, and idempotency** just to get a pretty throughput chart at the cost of lost or duplicated data.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Spring AMQP – Sending Messages: Batching](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html): `BatchingRabbitTemplate`, `SimpleBatchingStrategy`, `lengthHeader4` và cảnh báo buffer RAM.
-- [Spring AMQP – @RabbitListener with Batching](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/batch.html): `batchListener`, `consumerBatchEnabled`, List payloads và de-batching.
-- [Spring AMQP – Batched Messages](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/de-batching.html): xử lý producer batches, reject nguyên lô, consumer batching.
-- [Spring AMQP – Modifying Messages: Compression and More](https://docs.spring.io/spring-amqp/reference/amqp/post-processing.html): `GZipPostProcessor`, `GUnzipPostProcessor`, content encoding và vị trí post-processor.
-- [Spring AMQP – Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): `JacksonJsonMessageConverter` và khác biệt phiên bản Jackson.
-- [Spring AMQP 3.2 – Sending Messages](https://docs.spring.io/spring-amqp/reference/3.2/amqp/sending-messages.html): API phù hợp ví dụ Spring 3.x.
-- [Spring AMQP – SimpleBatchingStrategy Javadoc 3.2](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/amqp/rabbit/batch/SimpleBatchingStrategy.html): ý nghĩa `bufferLimit`/`batchSize`/`timeout`.
-- [OpenJDK JMH Project](https://github.com/openjdk/jmh): microbenchmark Java chuẩn với warm-up/fork/annotation processing.
-- [RabbitMQ – Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ACK và confirm khác nhau; tác động của redelivery.
-- [RabbitMQ – Memory and Disk Alarms](https://www.rabbitmq.com/docs/alarms): backpressure và tình trạng broker khi thiếu tài nguyên.
+- [Spring AMQP – Sending Messages: Batching](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html): `BatchingRabbitTemplate`, `SimpleBatchingStrategy`, `lengthHeader4`, and RAM buffer warnings.
+- [Spring AMQP – @RabbitListener with Batching](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/batch.html): `batchListener`, `consumerBatchEnabled`, `List` payloads, and de-batching.
+- [Spring AMQP – Batched Messages](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/de-batching.html): handling producer batches, whole-batch rejections, consumer batching.
+- [Spring AMQP – Modifying Messages: Compression and More](https://docs.spring.io/spring-amqp/reference/amqp/post-processing.html): `GZipPostProcessor`, `GUnzipPostProcessor`, content encoding, and post-processor placement.
+- [Spring AMQP – Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): `JacksonJsonMessageConverter` and Jackson version differences.
+- [Spring AMQP 3.2 – Sending Messages](https://docs.spring.io/spring-amqp/reference/3.2/amqp/sending-messages.html): API matching Spring 3.x examples.
+- [Spring AMQP – SimpleBatchingStrategy Javadoc 3.2](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/amqp/rabbit/batch/SimpleBatchingStrategy.html): `bufferLimit`/`batchSize`/`timeout` semantics.
+- [OpenJDK JMH Project](https://github.com/openjdk/jmh): standard Java microbenchmarking with warm-up/forks/annotation processing.
+- [RabbitMQ – Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): how ACKs and confirms differ; impact of redeliveries.
+- [RabbitMQ – Memory and Disk Alarms](https://www.rabbitmq.com/docs/alarms): backpressure and broker behavior under resource exhaustion.

@@ -1,18 +1,18 @@
-# KeyValueMappingContext, PersistentEntity và PersistentProperty
+# KeyValueMappingContext, PersistentEntity, and PersistentProperty
 
-Spring Data KeyValue cần biết cấu trúc entity trước khi có thể lưu, đọc hoặc truy vấn dữ liệu. Thông tin đó được mô tả bằng mapping metadata của Spring Data Commons. Ba abstraction quan trọng là **MappingContext**, **PersistentEntity** và **PersistentProperty**:
+Spring Data KeyValue needs to know an entity's structure before it can store, read, or query data. That information is described using Spring Data Commons mapping metadata. Three key abstractions are **MappingContext**, **PersistentEntity**, and **PersistentProperty**:
 
-- **MappingContext** quản lý metadata của các kiểu entity mà ứng dụng sử dụng.
-- **PersistentEntity** mô tả một kiểu entity, gồm các property được ánh xạ, thuộc tính định danh và metadata keyspace.
-- **PersistentProperty** mô tả một property cụ thể, gồm tên, kiểu dữ liệu và vai trò của nó trong entity.
+- **MappingContext** manages metadata for the entity types used by the application.
+- **PersistentEntity** describes a single entity type, including its mapped properties, identifier property, and keyspace metadata.
+- **PersistentProperty** describes a specific property, including its name, data type, and role within the entity.
 
-Trong Spring Data KeyValue, triển khai chuyên biệt là `KeyValueMappingContext`, `KeyValuePersistentEntity` và `KeyValuePersistentProperty`. Chúng cung cấp metadata cho `KeyValueTemplate`, repository infrastructure, converter và query engine.
+In Spring Data KeyValue, the specialized implementations are `KeyValueMappingContext`, `KeyValuePersistentEntity`, and `KeyValuePersistentProperty`. They supply metadata to `KeyValueTemplate`, repository infrastructure, converters, and the query engine.
 
-Các abstraction này không lưu dữ liệu nghiệp vụ. Chúng mô tả cách Spring Data hiểu entity. Adapter như `MapKeyValueAdapter` mới chịu trách nhiệm lưu trữ thực tế; backend và adapter quyết định dữ liệu nằm trong Map của JVM hay một hệ thống lưu trữ khác.
+These abstractions do not store business data. They describe how Spring Data understands an entity. Adapters such as `MapKeyValueAdapter` are responsible for actual storage; the backend and adapter determine whether data lives in an in-JVM Map or another storage system.
 
-## 1. Vai trò của ba abstraction
+## 1. Roles of the Three Abstractions
 
-Có thể xem ba thành phần theo mối quan hệ sau:
+The three components relate to one another as follows:
 
 ```mermaid
 flowchart TD
@@ -21,9 +21,9 @@ flowchart TD
     C["KeyValuePersistentEntity<Customer>"]
     D["KeyValuePersistentProperty"]
     E["KeyValueTemplate / Repository"]
-    F["Mapping và query infrastructure"]
+    F["Mapping and query infrastructure"]
     G["KeyValueAdapter"]
-    H["Map hoặc backend lưu trữ"]
+    H["Map or storage backend"]
 
     A --> B
     B --> C
@@ -35,17 +35,17 @@ flowchart TD
     G --> H
 ```
 
-| Thành phần | Câu hỏi mà nó trả lời | Ví dụ |
+| Component | Question It Answers | Example |
 |---|---|---|
-| `KeyValueMappingContext` | Spring Data quản lý metadata cho những entity nào? | Metadata của Customer, Order |
-| `KeyValuePersistentEntity` | Entity này có keyspace và định danh ra sao? | Customer thuộc keyspace customers, ID là id |
-| `KeyValuePersistentProperty` | Property này có tên, kiểu và vai trò gì? | email là String, id là property định danh |
+| `KeyValueMappingContext` | Which entities does Spring Data manage metadata for? | Metadata for Customer, Order |
+| `KeyValuePersistentEntity` | What keyspace and identifier does this entity have? | Customer belongs to keyspace customers, ID is id |
+| `KeyValuePersistentProperty` | What name, type, and role does this property have? | email is String, id is the identifier property |
 
-MappingContext quản lý và tra cứu metadata theo kiểu entity. PersistentEntity là mô tả metadata ở cấp lớp. PersistentProperty là mô tả metadata ở cấp thuộc tính. Tách riêng ba trách nhiệm giúp Spring Data có thể dùng cùng một mô hình mapping cho nhiều thao tác và nhiều adapter.
+MappingContext manages and looks up metadata by entity type. PersistentEntity is class-level metadata description. PersistentProperty is property-level metadata description. Separating these three responsibilities lets Spring Data reuse the same mapping model across many operations and adapters.
 
-## 2. Entity cung cấp metadata đầu vào
+## 2. Entities Provide Input Metadata
 
-Giả sử ứng dụng có entity Customer:
+Suppose the application has a Customer entity:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -83,23 +83,23 @@ public class Customer {
 }
 ```
 
-Các annotation cung cấp metadata:
+Annotations provide metadata:
 
-- `@KeySpace("customers")` khai báo keyspace logic cho entity.
-- `@Id` đánh dấu property định danh.
-- Các property còn lại mô tả dữ liệu của entity theo quy tắc mapping của Spring Data.
+- `@KeySpace("customers")` declares the logical keyspace for the entity.
+- `@Id` marks the identifier property.
+- Remaining properties describe entity data according to Spring Data mapping rules.
 
-Trong mô hình này, cặp keyspace và ID tạo thành định danh logic của một bản ghi. Ví dụ `("customers", "cus-001")`. Keyspace cho biết nhóm dữ liệu; ID phân biệt entity bên trong nhóm đó.
+In this model, the pair of keyspace and ID forms the logical identifier of a record, for example `("customers", "cus-001")`. Keyspace identifies the data group; ID distinguishes entities within that group.
 
-`@Id` ở đây là annotation của Spring Data Commons (`org.springframework.data.annotation.Id`). Không nhầm nó với annotation `jakarta.persistence.Id` của JPA khi đang dùng Spring Data KeyValue.
+`@Id` here is the Spring Data Commons annotation (`org.springframework.data.annotation.Id`). Do not confuse it with JPA's `jakarta.persistence.Id` annotation when using Spring Data KeyValue.
 
-## 3. KeyValueMappingContext quản lý metadata entity
+## 3. KeyValueMappingContext Manages Entity Metadata
 
-`KeyValueMappingContext` là triển khai MappingContext dành cho Spring Data KeyValue. Nó quản lý metadata cho các kiểu entity theo mô hình KeyValue, bao gồm keyspace và các property của entity.
+`KeyValueMappingContext` is the MappingContext implementation for Spring Data KeyValue. It manages metadata for entity types under the KeyValue model, including keyspaces and entity properties.
 
-Khi một thành phần yêu cầu metadata cho một kiểu, MappingContext có thể tạo hoặc trả về metadata tương ứng. Metadata được quản lý để các thành phần mapping khác dùng chung thay vì mỗi service tự phân tích annotation.
+When a component requests metadata for a type, MappingContext can create or return the corresponding metadata. Metadata is managed centrally so other mapping components share it instead of each service parsing annotations on its own.
 
-Ví dụ tạo context và yêu cầu metadata:
+Example creating a context and requesting metadata:
 
 ```java
 import org.springframework.data.keyvalue.core.mapping.KeyValueMappingContext;
@@ -112,24 +112,24 @@ KeyValuePersistentEntity<?> entity =
         mappingContext.getRequiredPersistentEntity(Customer.class);
 ```
 
-`getRequiredPersistentEntity(Customer.class)` yêu cầu metadata của Customer và trả về persistent entity. Nếu kiểu không thể được quản lý theo mapping context, phương thức required sẽ báo lỗi thay vì âm thầm trả về một metadata không tồn tại.
+`getRequiredPersistentEntity(Customer.class)` requests metadata for Customer and returns the persistent entity. If the type cannot be managed by the mapping context, the required method throws an error instead of silently returning missing metadata.
 
-Trong ứng dụng Spring, MappingContext thường được quản lý như một bean trong hạ tầng Spring Data. Nếu bật Map repositories bằng cấu hình chuyên biệt, repository infrastructure sẽ thiết lập các thành phần mapping cần thiết. Không nên tạo thêm một MappingContext độc lập trong từng service nếu mục tiêu chỉ là đọc metadata, vì các context khác nhau có thể giữ trạng thái metadata và cấu hình mapping riêng.
+In a Spring application, MappingContext is typically managed as a bean in the Spring Data infrastructure. If Map repositories are enabled via the dedicated configuration, the repository infrastructure sets up the needed mapping components. You should not create an independent MappingContext inside individual services when the goal is simply to read metadata, as separate contexts can hold distinct metadata states and mapping configurations.
 
-## 4. PersistentEntity mô tả entity ở cấp lớp
+## 4. PersistentEntity Describes an Entity at the Class Level
 
-`KeyValuePersistentEntity` là metadata chuyên biệt cho entity của Spring Data KeyValue. Nó kế thừa mô hình persistent entity chung của Spring Data và bổ sung thông tin cần thiết cho key-value storage, nổi bật là keyspace.
+`KeyValuePersistentEntity` is the specialized entity metadata for Spring Data KeyValue. It extends Spring Data's general persistent entity model and adds information needed for key-value storage, notably the keyspace.
 
-Từ persistent entity, ứng dụng hoặc hạ tầng có thể tra cứu:
+From a persistent entity, the application or infrastructure can look up:
 
-- Kiểu Java được mô tả.
-- Keyspace của entity.
-- Property định danh.
-- Các persistent property.
-- Property theo tên.
-- Metadata phiên bản hoặc các metadata mapping khác nếu kiểu entity hỗ trợ.
+- The Java type being described.
+- The entity's keyspace.
+- The identifier property.
+- The persistent properties.
+- A property by name.
+- Version metadata or other mapping metadata if the entity type supports them.
 
-Ví dụ đọc kiểu entity, keyspace và ID property:
+Example reading the entity type, keyspace, and ID property:
 
 ```java
 import org.springframework.data.mapping.PersistentProperty;
@@ -148,32 +148,32 @@ String idPropertyName =
         idProperty == null ? null : idProperty.getName();
 ```
 
-Kết quả mong đợi về mặt ý nghĩa:
+Expected semantic results:
 
-| Giá trị | Kết quả |
+| Value | Result |
 |---|---|
-| typeName | Tên đầy đủ của lớp Customer |
+| typeName | Fully qualified name of the Customer class |
 | keyspace | customers |
 | idPropertyName | id |
 
-Ví dụ dùng `getKeySpace()` để đọc keyspace từ metadata. Nếu dự án sử dụng phiên bản Spring Data có chữ ký API khác, hãy đối chiếu Javadoc đúng phiên bản mà BOM đang quản lý.
+The example uses `getKeySpace()` to read the keyspace from metadata. If the project uses a Spring Data version with a different API signature, consult the Javadoc for the exact version managed by the BOM.
 
-PersistentEntity mô tả cách entity được ánh xạ; nó không phải một bản ghi Customer và không chứa giá trị name hay email của một khách hàng cụ thể.
+PersistentEntity describes how the entity is mapped; it is not a Customer record and does not contain the name or email values of a specific customer.
 
-## 5. PersistentProperty mô tả property ở cấp thuộc tính
+## 5. PersistentProperty Describes a Property at the Attribute Level
 
-`KeyValuePersistentProperty` là abstraction chuyên biệt của KeyValue cho metadata property. Nó dựa trên mô hình `PersistentProperty` chung của Spring Data.
+`KeyValuePersistentProperty` is KeyValue's specialized abstraction for property metadata. It is based on Spring Data's general `PersistentProperty` model.
 
-Metadata property có thể cho biết:
+Property metadata can tell you:
 
-- Tên property trong mô hình Java.
-- Kiểu property.
-- Property có phải ID hay không.
-- Property có bị loại khỏi mapping hay không.
-- Property có phải property của entity liên quan hay không.
-- Annotation và thông tin truy cập mà mapping infrastructure cần.
+- The property name in the Java model.
+- The property type.
+- Whether the property is the ID.
+- Whether the property is excluded from mapping.
+- Whether the property belongs to an associated entity.
+- Annotations and accessor information needed by the mapping infrastructure.
 
-Ví dụ đọc metadata của property:
+Example reading property metadata:
 
 ```java
 import org.springframework.data.mapping.PersistentProperty;
@@ -188,15 +188,15 @@ if (emailProperty != null) {
 }
 ```
 
-Trong ví dụ, `emailProperty` mô tả property email của Customer. Ta có thể dùng metadata này để xây dựng công cụ kiểm tra entity hoặc tạo thông tin chẩn đoán.
+In this example, `emailProperty` describes Customer's email property. You can use this metadata to build entity inspection tools or generate diagnostic details.
 
-Đọc property metadata khác với đọc giá trị property trên một object. `emailProperty.getType()` trả về kiểu Java của property, không trả về email của một Customer cụ thể. Muốn đọc giá trị trên object, cần dùng accessor/converter hoặc API mapping phù hợp.
+Reading property metadata is different from reading a property's value on an object. `emailProperty.getType()` returns the Java type of the property, not the email of a particular Customer. To read a value from an object, use an appropriate accessor/converter or mapping API.
 
-## 6. Duyệt các persistent property
+## 6. Iterating Over Persistent Properties
 
-PersistentEntity cung cấp API để duyệt các property mà Spring Data nhận diện trong entity. Có thể dùng `doWithProperties(...)` để thực hiện một hành động trên từng property.
+PersistentEntity provides an API to iterate over the properties recognized by Spring Data on the entity. You can use `doWithProperties(...)` to perform an action for each property.
 
-Ví dụ:
+Example:
 
 ```java
 entity.doWithProperties(property -> {
@@ -206,25 +206,25 @@ entity.doWithProperties(property -> {
 });
 ```
 
-Với Customer, kết quả có thể liệt kê các property persistent như id, name và email, tùy cấu hình mapping và annotation trên entity.
+For Customer, the output can list persistent properties such as id, name, and email, depending on mapping configuration and annotations on the entity.
 
-Không nên giả định mọi field Java đều trở thành persistent property. Spring Data áp dụng quy tắc mapping, loại trừ property transient và các kiểu đơn giản theo metadata của nó. Do đó, kết quả từ PersistentEntity phản ánh mô hình mapping của Spring Data, không nhất thiết trùng với danh sách field trả về từ Java Reflection.
+Do not assume every Java field becomes a persistent property. Spring Data applies mapping rules, excluding transient properties and simple types according to its metadata. Therefore, results from PersistentEntity reflect Spring Data's mapping model, not necessarily the field list returned by Java Reflection.
 
-Nếu cần tìm một property cụ thể, có thể dùng `getPersistentProperty("email")`. Nếu kết quả có thể không tồn tại, hãy kiểm tra null trước khi đọc metadata.
+If you need to look up a specific property, you can use `getPersistentProperty("email")`. If it might not exist, check for null before reading metadata.
 
-## 7. Annotation ảnh hưởng đến metadata
+## 7. Annotations That Affect Metadata
 
-Các annotation Spring Data cung cấp tín hiệu để MappingContext xây dựng persistent entity và property metadata.
+Spring Data annotations provide signals for MappingContext to build persistent entity and property metadata.
 
-| Annotation | Phạm vi | Tác dụng chính |
+| Annotation | Scope | Main Effect |
 |---|---|---|
-| `@KeySpace` | Type | Khai báo keyspace cho entity |
-| `@Id` | Property | Đánh dấu property định danh |
-| `@Transient` | Property | Loại property khỏi persistent mapping |
-| `@Persistent` | Type / meta-annotation | Đánh dấu metadata persistent chung |
-| `@TypeAlias` | Type | Cung cấp alias cho kiểu khi mapping/conversion cần lưu thông tin type |
+| `@KeySpace` | Type | Declares the keyspace for the entity |
+| `@Id` | Property | Marks the identifier property |
+| `@Transient` | Property | Excludes the property from persistent mapping |
+| `@Persistent` | Type / meta-annotation | Marks general persistent metadata |
+| `@TypeAlias` | Type | Supplies an alias for the type when mapping/conversion needs to store type information |
 
-Ví dụ property chỉ dùng trong ứng dụng và không cần đưa vào persistent mapping:
+Example of a property used only inside the application and not meant to be included in persistent mapping:
 
 ```java
 import org.springframework.data.annotation.Transient;
@@ -233,13 +233,13 @@ import org.springframework.data.annotation.Transient;
 private String temporaryDisplayLabel;
 ```
 
-`@Transient` của Spring Data khác với `transient` keyword của Java ở mục đích metadata mapping. Khi cần Spring Data bỏ qua một property, hãy dùng annotation phù hợp trong mô hình Spring Data và kiểm tra metadata sau khi MappingContext đã phân tích entity.
+Spring Data's `@Transient` differs from Java's `transient` keyword in its mapping metadata purpose. When you need Spring Data to ignore a property, use the appropriate annotation in the Spring Data model and inspect metadata after MappingContext has analyzed the entity.
 
-`@TypeAlias` chỉ hữu ích khi cơ chế mapping/conversion có lưu hoặc đọc thông tin kiểu. Nó không thay thế keyspace và cũng không phải ID của entity.
+`@TypeAlias` is only useful when the mapping/conversion mechanism stores or reads type information. It does not replace the keyspace and is not the entity's ID.
 
-## 8. Metadata được sử dụng bởi Template và Repository
+## 8. Metadata Used by Template and Repository
 
-Khi service gọi repository hoặc KeyValueTemplate, mapping metadata được dùng để hiểu kiểu entity, keyspace và property định danh. Một luồng đọc/ghi khái quát:
+When a service calls a repository or KeyValueTemplate, mapping metadata is used to understand the entity type, keyspace, and identifier property. A conceptual read/write flow:
 
 ```mermaid
 sequenceDiagram
@@ -250,18 +250,18 @@ sequenceDiagram
     participant B as Backend
 
     S->>T: save / findById
-    T->>M: lấy metadata của Customer
+    T->>M: get Customer metadata
     M-->>T: keyspace, ID property, property metadata
-    T->>A: thao tác theo keyspace + ID
-    A->>B: lưu hoặc đọc dữ liệu
-    B-->>A: kết quả
-    A-->>T: entity/dữ liệu
-    T-->>S: kết quả thao tác
+    T->>A: operate by keyspace + ID
+    A->>B: store or read data
+    B-->>A: result
+    A-->>T: entity/data
+    T-->>S: operation result
 ```
 
-Repository cung cấp API theo entity. KeyValueTemplate thực hiện thao tác ở mức template. Cả hai sử dụng mapping infrastructure để xác định metadata và làm việc với adapter.
+Repository provides an entity-level API. KeyValueTemplate executes operations at the template level. Both use the mapping infrastructure to resolve metadata and work with the adapter.
 
-Ví dụ repository:
+Repository example:
 
 ```java
 import org.springframework.data.keyvalue.repository.KeyValueRepository;
@@ -271,61 +271,61 @@ public interface CustomerRepository
 }
 ```
 
-Ví dụ thao tác đọc bằng template:
+Template read operation example:
 
 ```java
 Customer customer =
         operations.findById("cus-001", Customer.class);
 ```
 
-Template nhận kiểu entity để có thể tra cứu metadata. Repository đã biết entity và kiểu ID từ generic, nên người gọi không cần truyền class ở mỗi thao tác.
+The template takes the entity type so it can look up metadata. The repository already knows the entity and ID type from its generics, so the caller does not have to pass the class on every operation.
 
-## 9. MappingContext không phải adapter hay database
+## 9. MappingContext Is Neither an Adapter Nor a Database
 
-Cần giữ ranh giới giữa metadata và lưu trữ:
+Keep the boundary between metadata and storage clear:
 
-| Thành phần | Chứa metadata? | Lưu dữ liệu nghiệp vụ? | Vai trò |
+| Component | Holds Metadata? | Stores Business Data? | Role |
 |---|---:|---:|---|
-| KeyValueMappingContext | Có | Không | Quản lý mapping metadata |
-| KeyValuePersistentEntity | Có | Không | Mô tả một entity |
-| KeyValuePersistentProperty | Có | Không | Mô tả một property |
-| KeyValueTemplate | Sử dụng metadata | Không trực tiếp | Điều phối thao tác |
-| KeyValueAdapter | Không phải mapping context | Có, thông qua backend | Thực hiện thao tác lưu trữ |
-| MapKeyValueAdapter | Dùng metadata qua hạ tầng | Có, trong Map JVM | Adapter lưu trong bộ nhớ |
-| Database key-value | Không phải mapping metadata Spring | Có | Hệ thống lưu trữ thực tế |
+| KeyValueMappingContext | Yes | No | Manages mapping metadata |
+| KeyValuePersistentEntity | Yes | No | Describes an entity |
+| KeyValuePersistentProperty | Yes | No | Describes a property |
+| KeyValueTemplate | Uses metadata | Not directly | Coordinates operations |
+| KeyValueAdapter | Not a mapping context | Yes, via backend | Performs storage operations |
+| MapKeyValueAdapter | Uses metadata via infrastructure | Yes, in JVM Map | In-memory adapter |
+| Key-value database | Not Spring mapping metadata | Yes | Actual storage system |
 
-Khi dùng `MapKeyValueAdapter`, dữ liệu nằm trong bộ nhớ của JVM và mất khi tiến trình kết thúc. MappingContext vẫn có thể mô tả Customer sau khi Map đã rỗng; metadata entity không biến mất chỉ vì dữ liệu nghiệp vụ không còn trong adapter.
+When using `MapKeyValueAdapter`, data resides in JVM memory and is lost when the process terminates. MappingContext can still describe Customer after the Map is empty; entity metadata does not vanish just because business data is no longer in the adapter.
 
-Nếu thay adapter bằng một backend có độ bền, metadata mapping vẫn mô tả entity, còn backend quyết định cách lưu vật lý và chính sách phục hồi. Không nên suy luận độ bền dữ liệu từ việc ứng dụng có MappingContext hoặc PersistentEntity.
+If you replace the adapter with a durable backend, mapping metadata still describes the entity while the backend determines physical storage and recovery policies. Do not infer data durability from the fact that the application has MappingContext or PersistentEntity.
 
-## 10. Vòng đời và hiệu năng của metadata
+## 10. Metadata Lifecycle and Performance
 
-MappingContext thường được quản lý theo vòng đời ApplicationContext. Khi Spring tạo và sử dụng metadata, nó có thể giữ metadata để tái sử dụng cho những thao tác sau. Vì vậy, không nên tạo MappingContext mới cho từng request.
+MappingContext is usually managed along the ApplicationContext lifecycle. Once Spring builds and uses metadata, it can retain that metadata for reuse in subsequent operations. Therefore, you should not create a new MappingContext per request.
 
-Một số nguyên tắc:
+A few guidelines:
 
-- Dùng bean MappingContext được repository/template infrastructure quản lý nếu có.
-- Nếu cần truy cập metadata trong thành phần riêng, inject MappingContext hiện có.
-- Không thay đổi cấu trúc entity hoặc annotation khi ứng dụng đang chạy.
-- Tránh quét metadata lặp lại bằng reflection ở mỗi lần đọc/ghi.
-- Chỉ thêm entity vào cấu hình khởi tạo trước nếu phiên bản và cấu hình module hỗ trợ cơ chế đó.
-- Đo thời gian khởi tạo khi ứng dụng có số lượng entity rất lớn.
+- Use the MappingContext bean managed by the repository/template infrastructure when available.
+- If a custom component needs access to metadata, inject the existing MappingContext.
+- Do not alter entity structures or annotations while the application is running.
+- Avoid repeated metadata scanning via reflection on every read/write.
+- Only pre-register entities in startup configuration if the module version and setup support that mechanism.
+- Measure startup time when an application has a very large number of entities.
 
-Metadata được tái sử dụng giúp giảm công việc phân tích kiểu và annotation. Tuy nhiên, MappingContext không thay thế cache entity hoặc cache kết quả truy vấn.
+Reused metadata reduces type and annotation analysis overhead. However, MappingContext is not a substitute for entity caching or query result caching.
 
-## 11. Mở rộng MappingContext có kiểm soát
+## 11. Controlled Extension of MappingContext
 
-Thông thường, ứng dụng không cần kế thừa MappingContext. Hãy dùng API metadata công khai trước khi nghĩ đến việc thay đổi hạ tầng mapping.
+Normally, an application does not need to subclass MappingContext. Use the public metadata API before considering changes to the mapping infrastructure.
 
-Một số tình huống có thể cần mở rộng:
+Some scenarios may call for extensions:
 
-- Công cụ kiểm tra entity để phát hiện thiếu ID hoặc keyspace.
-- Sinh tài liệu metadata cho các entity trong ứng dụng.
-- Tạo validation quy ước tên keyspace và property.
-- Tích hợp converter hoặc mapping behavior đặc thù.
-- Hỗ trợ adapter mới cần đọc metadata của entity.
+- Entity validation tools to detect missing IDs or keyspaces.
+- Generating metadata documentation for entities in the application.
+- Enforcing naming conventions for keyspaces and properties.
+- Integrating specialized converters or mapping behaviors.
+- Supporting a new adapter that needs to read entity metadata.
 
-Ví dụ một component kiểm tra entity:
+Example of an entity inspection component:
 
 ```java
 import org.springframework.data.keyvalue.core.mapping.KeyValueMappingContext;
@@ -361,15 +361,15 @@ public class EntityMetadataValidator {
 }
 ```
 
-Đây là ví dụ về validation quy ước ở tầng ứng dụng. Không phải mọi store hoặc phiên bản đều yêu cầu keyspace phải khai báo tường minh theo cách này; nếu dự án có resolver mặc định thì validator cần phản ánh đúng quy tắc đó. Hãy tránh áp đặt quy ước riêng lên toàn bộ entity nếu backend có cơ chế hợp lệ khác.
+This is an example of application-level convention validation. Not every store or version requires the keyspace to be declared explicitly in this manner; if the project has a default resolver, the validator should reflect that rule. Avoid forcing custom conventions onto all entities if the backend has another valid mechanism.
 
-Không nên sửa trực tiếp PersistentEntity hoặc PersistentProperty để ép metadata thay đổi sau khi context đã xây dựng. Nếu cần quy tắc mapping khác, hãy xem xét annotation, converter, custom resolver hoặc extension point được phiên bản Spring Data hỗ trợ.
+You should not directly mutate PersistentEntity or PersistentProperty to force metadata changes after the context has been built. If different mapping rules are needed, consider annotations, converters, custom resolvers, or extension points supported by your Spring Data version.
 
-## 12. Kiểm thử metadata
+## 12. Testing Metadata
 
-Metadata có thể được kiểm thử độc lập với adapter. Điều này giúp phát hiện lỗi annotation và cấu trúc entity trước khi chạy test lưu trữ.
+Metadata can be tested independently of the adapter. This helps catch annotation and entity structure errors before running storage tests.
 
-Ví dụ:
+Example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -413,36 +413,36 @@ class CustomerMappingMetadataTest {
 }
 ```
 
-Các test này kiểm tra metadata keyspace, ID property và property email. Chúng không xác nhận adapter lưu dữ liệu thành công. Cần có integration test riêng để xác minh repository hoặc template dùng metadata đó khi ghi và đọc entity.
+These tests verify keyspace metadata, the ID property, and the email property. They do not confirm that the adapter stores data successfully. Separate integration tests are needed to verify that the repository or template uses that metadata when writing and reading entities.
 
-Nếu context được cấu hình với converter, custom type holder hoặc resolver riêng, test nên khởi tạo context với cùng cấu hình đó để kết quả phản ánh ứng dụng thực tế.
+If the context is configured with a custom converter, custom type holder, or custom resolver, tests should initialize the context with the same configuration so results reflect the real application.
 
-## 13. Lỗi thường gặp khi đọc metadata
+## 13. Common Errors When Reading Metadata
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | How to Handle |
 |---|---|---|
-| Không lấy được PersistentEntity | Kiểu chưa được MappingContext nhận diện hoặc không phải persistent entity | Kiểm tra class, annotation và cấu hình mapping |
-| Keyspace rỗng hoặc khác dự kiến | Thiếu @KeySpace, resolver khác hoặc metadata annotation không được nhận diện | Kiểm tra keyspace metadata và resolver của context |
-| Không tìm thấy ID property | Thiếu @Id hoặc dùng nhầm annotation JPA | Dùng org.springframework.data.annotation.Id |
-| Property không xuất hiện | Property bị loại khỏi mapping hoặc kiểu/visibility không được nhận diện như dự kiến | Kiểm tra @Transient, accessor và quy tắc mapping |
-| Giá trị property không đọc được | Nhầm metadata với giá trị trên object | Dùng accessor/converter để đọc dữ liệu entity |
-| Tạo nhiều MappingContext | Tự khởi tạo context ở nhiều service | Inject bean hạ tầng hiện có |
-| Metadata khác giữa test và runtime | Test tạo context với cấu hình khác ứng dụng | Dùng cùng mapping configuration |
-| Metadata đúng nhưng dữ liệu không lưu | Lỗi thuộc adapter/backend hoặc converter | Kiểm tra adapter, query và conversion riêng |
+| Cannot retrieve PersistentEntity | Type not yet recognized by MappingContext or not a persistent entity | Check class, annotations, and mapping configuration |
+| Keyspace is empty or unexpected | Missing `@KeySpace`, different resolver, or unrecognized metadata annotation | Check keyspace metadata and the context's resolver |
+| ID property not found | Missing `@Id` or wrong JPA annotation used | Use `org.springframework.data.annotation.Id` |
+| Property does not appear | Property excluded from mapping or type/visibility not recognized as expected | Check `@Transient`, accessors, and mapping rules |
+| Property value cannot be read | Confusing metadata with values on an object | Use an accessor/converter to read entity data |
+| Multiple MappingContexts created | Manually instantiating contexts across services | Inject the existing infrastructure bean |
+| Metadata differs between tests and runtime | Tests construct context with different config from application | Use the same mapping configuration |
+| Metadata is right but data is not saved | Fault in adapter/backend or converter | Inspect adapter, query, and conversion separately |
 
-Khi debug, hãy xác định lỗi xảy ra ở tầng metadata, conversion hay adapter. Metadata đúng không bảo đảm backend ghi thành công; ngược lại, adapter có thể lưu dữ liệu nhưng query vẫn sai nếu metadata keyspace hoặc ID không đúng.
+When debugging, identify whether the failure occurs at the metadata, conversion, or adapter layer. Correct metadata does not guarantee the backend writes successfully; conversely, the adapter may store data yet queries still fail if keyspace or ID metadata is wrong.
 
-## 14. Quy trình kiểm tra một entity trong Spring Data KeyValue
+## 14. Process for Inspecting an Entity in Spring Data KeyValue
 
-1. Xác định entity class và annotation Spring Data đang dùng.
-2. Lấy KeyValueMappingContext do ứng dụng quản lý.
-3. Yêu cầu KeyValuePersistentEntity cho kiểu entity.
-4. Kiểm tra keyspace và ID property.
-5. Duyệt các PersistentProperty để xác nhận property cần lưu được nhận diện.
-6. Kiểm tra property transient và các kiểu dữ liệu đặc biệt.
-7. Xác minh repository hoặc template sử dụng cùng mapping infrastructure.
-8. Chạy test metadata độc lập.
-9. Chạy integration test với adapter thực tế.
-10. Đánh giá riêng vòng đời và độ bền của backend.
+1. Identify the entity class and Spring Data annotations in use.
+2. Obtain the application-managed KeyValueMappingContext.
+3. Request the KeyValuePersistentEntity for the entity type.
+4. Check the keyspace and ID property.
+5. Iterate through PersistentProperties to confirm persisted properties are recognized.
+6. Check transient properties and special data types.
+7. Verify that the repository or template uses the same mapping infrastructure.
+8. Run standalone metadata tests.
+9. Run integration tests with the actual adapter.
+10. Evaluate backend lifecycle and durability separately.
 
-KeyValueMappingContext quản lý metadata, PersistentEntity mô tả entity và PersistentProperty mô tả từng thuộc tính. Khi hiểu ranh giới này, ta có thể kiểm tra mapping, xây dựng công cụ hỗ trợ và mở rộng Spring Data KeyValue mà không trộn metadata với dữ liệu nghiệp vụ hoặc chi tiết lưu trữ của adapter.
+KeyValueMappingContext manages metadata, PersistentEntity describes the entity, and PersistentProperty describes each property. Understanding this boundary lets you inspect mappings, build tooling, and extend Spring Data KeyValue without mixing metadata with business data or adapter storage details.

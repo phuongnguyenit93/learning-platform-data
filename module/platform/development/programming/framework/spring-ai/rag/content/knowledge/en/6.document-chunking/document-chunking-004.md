@@ -1,228 +1,228 @@
-# Chọn kích thước đoạn theo cấu trúc nội dung và nhu cầu truy xuất
+# Choosing Chunk Size Based on Content Structure and Retrieval Needs
 
-Trong ứng dụng Retrieval-Augmented Generation (RAG), kích thước chunk ảnh hưởng trực tiếp đến việc hệ thống tìm được bằng chứng nào và mô hình ngôn ngữ nhận được bao nhiêu thông tin để trả lời. Chunk quá lớn thường chứa nhiều nội dung không liên quan; chunk quá nhỏ có thể làm mất định nghĩa, điều kiện hoặc mối liên hệ giữa các ý. Vì vậy, không nên chọn kích thước chỉ dựa trên một con số cố định.
+In a Retrieval-Augmented Generation (RAG) application, chunk size directly determines which evidence the system finds and how much information the language model receives to answer. Chunks that are too large often contain irrelevant content; chunks that are too small can lose definitions, conditions, or relationships between ideas. Therefore, you should not choose chunk size based solely on a single fixed number.
 
-Trong module **SPRING_AI_RAG**, việc chia nhỏ tài liệu cần được thiết kế cùng với cấu trúc nguồn dữ liệu, mô hình embedding, cách truy xuất và ngân sách context. Mục tiêu là tạo ra những đơn vị đủ độc lập để tìm kiếm, đồng thời giữ nguyên ý nghĩa cần thiết để mô hình có thể sử dụng bằng chứng một cách chính xác.
+In the **SPRING_AI_RAG** module, document splitting must be designed alongside source data structure, the embedding model, retrieval strategy, and context budget. The goal is to produce units independent enough for search while preserving the meaning needed for the model to use the evidence accurately.
 
-## 1. Kích thước chunk quyết định điều gì?
+## 1. What Does Chunk Size Determine?
 
-Chunk là đơn vị nội dung được đưa vào bước embedding và lập chỉ mục. Khi người dùng đặt câu hỏi, retriever tìm các chunk có liên quan rồi chuyển nội dung của chúng vào context. Kích thước chunk tác động đến cả hai giai đoạn.
+A chunk is the unit of content passed into embedding and indexing. When a user asks a question, the retriever finds relevant chunks and places their content into the context. Chunk size impacts both stages:
 
-- **Khả năng tìm kiếm:** chunk càng tập trung vào một chủ đề thì embedding càng có cơ hội biểu diễn đúng chủ đề đó. Chunk chứa nhiều chủ đề có thể tạo ra vector kém đặc trưng cho câu hỏi cụ thể.
-- **Mức độ đầy đủ của bằng chứng:** một chunk cần giữ đủ câu giải thích, điều kiện, ngoại lệ và tham chiếu để người đọc hiểu nội dung.
-- **Số lượng kết quả:** với cùng một tài liệu, chunk nhỏ tạo ra nhiều đơn vị tìm kiếm hơn; chunk lớn tạo ra ít đơn vị hơn.
-- **Độ dài context:** mỗi chunk được đưa vào prompt chiếm một phần ngân sách token. Kích thước và số lượng kết quả cùng quyết định lượng thông tin mô hình phải xử lý.
-- **Chi phí và độ trễ:** nhiều chunk làm tăng số embedding cần tạo, số vector cần lưu và khối lượng tìm kiếm; chunk lớn có thể làm tăng token đưa vào mô hình sinh.
+- **Searchability:** the more focused a chunk is on a single topic, the better chance the embedding has of representing that topic accurately. Chunks containing multiple topics can produce vectors that are not distinctive enough for specific questions.
+- **Evidence completeness:** a chunk needs to preserve enough explanatory sentences, conditions, exceptions, and references for a reader to understand the content.
+- **Result count:** for the same document, smaller chunks create more searchable units; larger chunks create fewer units.
+- **Context length:** each chunk placed into the prompt consumes part of the token budget. Chunk size and result count together determine how much text the model must process.
+- **Cost and latency:** more chunks increase the number of embeddings to generate, vectors to store, and search workload; larger chunks increase input tokens sent to the generative model.
 
-Có thể hình dung sự đánh đổi:
+You can picture the trade-off as follows:
 
 ~~~text
-CHUNK NHỎ
-+ Nội dung tập trung, truy xuất chi tiết
-+ Dễ bỏ qua phần không liên quan
-- Dễ tách rời định nghĩa, điều kiện hoặc ngoại lệ
-- Tăng số chunk, vector và metadata
+SMALL CHUNKS
++ Focused content, granular retrieval
++ Easy to filter out irrelevant parts
+- Easy to separate definitions, conditions, or exceptions
+- Increases chunk, vector, and metadata counts
 
-CHUNK LỚN
-+ Giữ được nhiều ngữ cảnh liền mạch
-+ Giảm số đơn vị cần lập chỉ mục
-- Dễ chứa nhiều chủ đề không liên quan
-- Tốn token context và có thể làm mờ bằng chứng
+LARGE CHUNKS
++ Preserves contiguous surrounding context
++ Reduces the number of units to index
+- Likely to contain multiple unrelated topics
+- Consumes context tokens and can dilute evidence
 ~~~
 
-Không có kích thước tối ưu cho mọi tài liệu. Một hướng dẫn thao tác, một hợp đồng, một bảng giá và một kho mã nguồn có cấu trúc khác nhau. Cùng một kích thước có thể phù hợp với hướng dẫn dạng đoạn văn nhưng làm hỏng quan hệ giữa các dòng trong bảng hoặc giữa một hàm và phần khai báo của nó.
+There is no single optimal size for all documents. An operational guide, a contract, a pricing table, and a source code repository all have different structures. The same size may work well for paragraph-based prose while breaking relationships between table rows or between a function and its declaration.
 
-## 2. Chọn đơn vị theo cấu trúc trước khi chọn số token
+## 2. Choose Structural Units Before Choosing Token Counts
 
-Điểm bắt đầu tốt là xác định đơn vị thông tin tự nhiên của tài liệu. Cấu trúc này thường thể hiện qua tiêu đề, mục, đoạn văn, bước quy trình, điều khoản, hàng bảng hoặc khối mã.
+A good starting point is identifying the natural units of information in the document. This structure typically appears through headings, sections, paragraphs, workflow steps, clauses, table rows, or code blocks.
 
-| Loại nội dung | Đơn vị nên ưu tiên | Điều cần giữ cùng nhau |
+| Content Type | Preferred Unit | What Must Stay Together |
 |---|---|---|
-| Hướng dẫn và bài viết | Tiêu đề, mục và các đoạn văn liên quan | Chủ đề, giải thích, ví dụ và lưu ý |
-| Quy trình thao tác | Một bước hoặc một nhóm bước phụ thuộc nhau | Điều kiện bắt đầu, hành động và kết quả |
-| Chính sách và hợp đồng | Một điều khoản hoặc nhóm điều khoản có quan hệ | Định nghĩa, điều kiện, ngoại lệ và dẫn chiếu |
-| Hỏi đáp | Một câu hỏi cùng câu trả lời đầy đủ | Câu hỏi, câu trả lời và điều kiện áp dụng |
-| Bảng dữ liệu | Một hàng hoặc nhóm hàng có chung tiêu đề cột | Tên cột, đơn vị, giá trị và chú thích |
-| Mã nguồn | Một lớp, phương thức hoặc khối logic có thể hiểu độc lập | Tên lớp, chữ ký, phần thân, kiểu dữ liệu và chú thích liên quan |
-| Tài liệu kỹ thuật API | Một endpoint hoặc một thao tác API | HTTP method, đường dẫn, tham số, schema và phản hồi |
+| Guides and articles | Headings, sections, and related paragraphs | Topic, explanation, examples, and notes |
+| Operational procedures | One step or a group of dependent steps | Entry conditions, actions, and outcomes |
+| Policies and contracts | One clause or group of related clauses | Definitions, conditions, exceptions, and cross-references |
+| Q&A / FAQ | One question with its complete answer | Question, answer, and applicability conditions |
+| Data tables | One row or group of rows sharing column headers | Column names, units, values, and footnotes |
+| Source code | One class, method, or self-contained logic block | Class name, signature, body, data types, and related comments |
+| API technical docs | One endpoint or API operation | HTTP method, path, parameters, schema, and responses |
 
-Ví dụ, tài liệu có cấu trúc:
-
-~~~text
-3. Quy trình phê duyệt chi phí
-   3.1. Điều kiện
-        Chỉ yêu cầu hợp lệ mới được gửi phê duyệt.
-   3.2. Các bước
-        Bước 1: Nhân viên tạo yêu cầu.
-        Bước 2: Quản lý kiểm tra.
-        Bước 3: Bộ phận tài chính xác nhận.
-   3.3. Ngoại lệ
-        Khoản chi vượt hạn mức cần cấp có thẩm quyền phê duyệt.
-~~~
-
-Nếu cắt đúng theo giới hạn ký tự mà không quan tâm cấu trúc, hệ thống có thể tạo một chunk chỉ chứa câu “Khoản chi vượt hạn mức cần cấp có thẩm quyền phê duyệt” mà không biết hạn mức hoặc quy trình nào đang được nói đến. Chia theo mục giúp giữ tiêu đề và nội dung liên quan cùng nhau.
-
-### Cấu trúc là ranh giới ưu tiên, kích thước là giới hạn kiểm soát
-
-Nên tách theo ranh giới ngữ nghĩa trước, sau đó mới dùng giới hạn token để tránh chunk quá dài. Nếu một mục nhỏ hơn giới hạn, có thể giữ nguyên mục. Nếu mục quá dài, tiếp tục chia theo đoạn văn, danh sách hoặc câu. Nếu một đoạn vẫn quá dài, mới dùng cơ chế chia theo token hoặc ký tự có kiểm soát.
-
-Một chiến lược phân cấp thường hiệu quả:
-
-1. Tách tài liệu theo chương hoặc tiêu đề cấp cao.
-2. Trong mỗi mục, tách theo đoạn văn, danh sách hoặc đơn vị nghiệp vụ.
-3. Nếu một đơn vị vượt giới hạn, chia tiếp theo câu hoặc token.
-4. Giữ tiêu đề, đường dẫn mục và metadata nguồn cho từng chunk.
-5. Kiểm tra các chunk ở ranh giới để chắc chắn không mất điều kiện hoặc ý nghĩa.
-
-Không nên tách tiêu đề thành một chunk rời nếu tiêu đề là thông tin cần để hiểu các chunk con. Có thể lặp lại tiêu đề hoặc đường dẫn mục trong nội dung chunk, hoặc lưu nó trong metadata để khi truy xuất có thể dựng lại ngữ cảnh.
-
-## 3. Đo kích thước bằng token và hiểu các giới hạn
-
-Token là đơn vị mà mô hình xử lý văn bản. Số token không tương đương cố định với số từ hoặc số ký tự. Văn bản tiếng Việt, mã nguồn, URL, bảng và chuỗi định danh có thể được tách token khác nhau.
-
-Vì vậy, khi cấu hình chunk size, cần phân biệt:
-
-- **Số ký tự:** dễ tính và có thể dùng trong một số bộ chia, nhưng chỉ là ước lượng thô về độ dài đầu vào của mô hình.
-- **Số token:** phản ánh gần hơn lượng văn bản mà mô hình embedding hoặc mô hình sinh phải xử lý.
-- **Độ dài ngữ nghĩa:** lượng thông tin cần thiết để hiểu trọn một ý. Đây là yếu tố cấu trúc, không thể thay thế hoàn toàn bằng một con số token.
-
-Hai giới hạn token cũng cần được phân biệt. Mô hình embedding có giới hạn đầu vào riêng; mô hình sinh có giới hạn context riêng. Một chunk hợp lệ với mô hình embedding vẫn có thể chiếm quá nhiều context khi retriever lấy nhiều chunk cùng lúc.
-
-Ngân sách prompt có thể được xem xét theo công thức khái niệm:
+For example, consider a structured document:
 
 ~~~text
-Token context khả dụng
-  = Giới hạn đầu vào của mô hình sinh
-  - Token chỉ dẫn hệ thống
-  - Token câu hỏi và lịch sử hội thoại
-  - Token dành cho câu trả lời
-  - Phần dự phòng cho định dạng và nội dung phát sinh
+3. Expense Approval Procedure
+   3.1. Conditions
+        Only valid requests may be submitted for approval.
+   3.2. Steps
+        Step 1: Employee creates the request.
+        Step 2: Manager reviews.
+        Step 3: Finance department confirms.
+   3.3. Exceptions
+        Expenses exceeding the limit require approval from an authorized executive.
 ~~~
 
-### Ví dụ tính ngân sách
+If you slice strictly by a character limit without respecting structure, the system could produce a chunk containing only the sentence "Expenses exceeding the limit require approval from an authorized executive" without knowing which limit or procedure is being discussed. Splitting by section keeps headings and related content together.
 
-Giả sử giới hạn đầu vào của mô hình sinh là 16.000 token. Prompt hệ thống và lịch sử hội thoại chiếm 2.000 token, câu hỏi chiếm 300 token, dự phòng cho câu trả lời là 2.000 token và dành 700 token cho định dạng cùng phần đệm. Khi đó, ngân sách còn lại cho nội dung truy xuất là:
+### Structure Is the Primary Boundary, Size Is the Guardrail
+
+Split by semantic boundaries first, then apply token limits to prevent overly long chunks. If a section is smaller than the limit, keep the section intact. If the section is too long, split further by paragraphs, lists, or sentences. Only if a single paragraph is still too long should you fall back to controlled token or character splitting.
+
+A hierarchical strategy is often effective:
+
+1. Split the document by chapters or top-level headings.
+2. Within each section, split by paragraphs, lists, or business units.
+3. If a unit exceeds the limit, split further by sentences or tokens.
+4. Retain the heading, section path, and source metadata on every chunk.
+5. Inspect boundary chunks to verify that no conditions or meanings were lost.
+
+Do not isolate a heading into a separate chunk if the heading is needed to understand its child chunks. You can repeat the heading or section path inside the chunk content, or store it in metadata so context can be reconstructed at retrieval time.
+
+## 3. Measuring Size in Tokens and Understanding Limits
+
+A token is the unit a model uses to process text. Token counts do not map at a fixed ratio to word counts or character counts. Vietnamese text, source code, URLs, tables, and identifier strings can all tokenize differently.
+
+Therefore, when configuring chunk size, distinguish between:
+
+- **Character count:** easy to compute and used by some splitters, but only a rough approximation of model input length.
+- **Token count:** more accurately reflects the amount of text an embedding or generative model has to process.
+- **Semantic length:** the amount of information required to understand a complete idea. This is a structural factor that cannot be replaced entirely by a token number.
+
+Two token limits must also be distinguished. The embedding model has its own input limit; the generative model has its own context limit. A chunk valid for the embedding model can still occupy too much context when the retriever fetches multiple chunks at once.
+
+The prompt budget can be expressed conceptually as:
+
+~~~text
+Available context tokens
+  = Generative model input limit
+  - System instruction tokens
+  - Question and conversation history tokens
+  - Answer reservation tokens
+  - Buffer for formatting and overhead
+~~~
+
+### Budget Calculation Example
+
+Suppose the generative model's input limit is 16,000 tokens. The system prompt and conversation history use 2,000 tokens, the question uses 300 tokens, 2,000 tokens are reserved for the answer, and 700 tokens are reserved for formatting and padding. The remaining budget for retrieved content is:
 
 \[
-16.000 - 2.000 - 300 - 2.000 - 700 = 11.000 \text{ token}
+16,000 - 2,000 - 300 - 2,000 - 700 = 11,000 \text{ tokens}
 \]
 
-Nếu retriever lấy 5 chunk có độ dài trung bình 1.500 token, tổng nội dung truy xuất khoảng 7.500 token và nằm trong ngân sách giả định. Nếu lấy 10 chunk cùng độ dài, tổng là 15.000 token và vượt ngân sách. Đây chỉ là ví dụ minh họa; khi triển khai cần đo token thực tế bằng tokenizer tương ứng với mô hình đang dùng.
+If the retriever fetches 5 chunks averaging 1,500 tokens each, the total retrieved content is roughly 7,500 tokens and fits within the assumed budget. If it fetches 10 chunks of the same length, the total reaches 15,000 tokens and exceeds the budget. This is only an illustrative example; in production, measure actual tokens with the tokenizer matching the active model.
 
-## 4. Kích thước, overlap và tính liên tục của ý nghĩa
+## 4. Size, Overlap, and Continuity of Meaning
 
-**Overlap** là phần nội dung được lặp lại giữa hai chunk liền kề. Mục đích là giảm nguy cơ một thông tin quan trọng bị chia đúng tại ranh giới, khiến cả hai chunk đều thiếu phần cần thiết.
+**Overlap** is content repeated between two adjacent chunks. Its purpose is to reduce the risk of key information being split right at a boundary, leaving both chunks missing essential pieces.
 
-Ví dụ, một đoạn có ba câu:
+For example, consider a three-sentence passage:
 
 ~~~text
 Chunk A:
-Nhân viên tạo yêu cầu trên cổng nội bộ.
-Quản lý trực tiếp kiểm tra thông tin và ngân sách.
+The employee creates a request on the internal portal.
+The direct manager reviews the details and budget.
 
 Chunk B:
-Quản lý trực tiếp kiểm tra thông tin và ngân sách.
-Bộ phận tài chính xác nhận với các khoản vượt hạn mức.
+The direct manager reviews the details and budget.
+The finance department confirms amounts exceeding the limit.
 ~~~
 
-Câu thứ hai được lặp lại để giữ liên hệ giữa bước kiểm tra và bước xác nhận. Tuy nhiên, overlap quá lớn làm tăng số token lặp lại, số vector, dung lượng lưu trữ và khả năng retriever trả về nhiều đoạn gần như giống nhau.
+The second sentence is repeated to preserve the link between the review step and the confirmation step. However, excessive overlap inflates repeated tokens, vector counts, storage size, and the chance of the retriever returning near-duplicate passages.
 
-Nên xác định overlap dựa trên cách tài liệu bị chia:
+Determine overlap based on how the document is split:
 
-- Với văn bản có ranh giới đoạn rõ, ưu tiên giữ nguyên đoạn hoặc mục; overlap có thể thấp hoặc không cần nếu các đơn vị đã độc lập.
-- Với nội dung dài bị chia giữa các câu, có thể lặp một số câu hoặc một phần token để giữ mạch diễn giải.
-- Với bảng và mã nguồn, cần giữ tiêu đề cột, chữ ký hàm hoặc phần khai báo liên quan; overlap theo số token đơn thuần có thể không đủ.
-- Với các chunk theo điều khoản, nên ưu tiên sao chép tiêu đề và định nghĩa cần thiết thay vì lặp một đoạn văn tùy ý.
+- For text with clear paragraph boundaries, prioritize keeping paragraphs or sections whole; overlap can be low or unnecessary if units are already self-contained.
+- For long content split across sentences, repeat a few sentences or a portion of tokens to preserve the line of reasoning.
+- For tables and source code, preserve column headers, function signatures, or relevant declarations; pure token overlap is often insufficient.
+- For clause-based chunks, prioritize copying required headings and definitions rather than repeating arbitrary prose.
 
-Overlap không sửa được một chiến lược chia sai cấu trúc. Nếu một ngoại lệ phải áp dụng cho nhiều điều khoản, việc lặp vài token ở ranh giới không đủ; cần giữ quan hệ tham chiếu hoặc đưa phần định nghĩa liên quan vào chunk.
+Overlap cannot fix a structurally flawed splitting strategy. If an exception applies across multiple clauses, repeating a few boundary tokens is not enough; preserve reference links or include the relevant definition in the chunk.
 
-## 5. Điều chỉnh kích thước theo kiểu câu hỏi và nhu cầu truy xuất
+## 5. Tuning Size by Question Type and Retrieval Needs
 
-Câu hỏi của người dùng quyết định hệ thống cần tìm đơn vị thông tin nào. Nên xem xét các kiểu truy vấn thực tế thay vì chỉ dùng ví dụ tổng quát.
+User queries determine which units of information the system needs to find. Examine real query patterns rather than relying solely on generic examples.
 
-| Kiểu câu hỏi | Nhu cầu truy xuất | Hướng chọn chunk |
+| Question Type | Retrieval Need | Chunking Guidance |
 |---|---|---|
-| Hỏi một dữ kiện cụ thể | Tìm câu hoặc đoạn chứa dữ kiện | Chunk tương đối nhỏ, có tiêu đề và nguồn |
-| Hỏi giải thích một khái niệm | Cần định nghĩa cùng phần giải thích | Giữ trọn mục hoặc nhóm đoạn liên quan |
-| Hỏi quy trình nhiều bước | Cần thứ tự và quan hệ giữa các bước | Giữ cả quy trình hoặc một nhóm bước phụ thuộc |
-| Hỏi so sánh | Cần các đối tượng cùng tiêu chí | Giữ các mục so sánh và tiêu đề tiêu chí |
-| Hỏi điều kiện và ngoại lệ | Cần quy tắc cùng phần giới hạn áp dụng | Giữ điều khoản, định nghĩa và ngoại lệ liên quan |
-| Hỏi tổng hợp nhiều nguồn | Cần nhiều bằng chứng ở các vị trí khác nhau | Chunk có thể nhỏ hơn, kết hợp truy xuất nhiều lần và tổng hợp |
+| Factoid lookup | Locate the sentence or passage containing the fact | Relatively small chunks with heading and source |
+| Concept explanation | Need the definition plus its explanation | Keep the full section or related paragraph group intact |
+| Multi-step procedure | Need sequence and relationships between steps | Keep the entire procedure or a group of dependent steps |
+| Comparison | Need compared items alongside criteria | Keep comparison sections and criteria headings together |
+| Conditions and exceptions | Need the rule together with applicability limits | Keep clauses, definitions, and related exceptions together |
+| Multi-source synthesis | Need multiple pieces of evidence from different locations | Chunks can be smaller, combined with multi-hit retrieval and synthesis |
 
-Ví dụ, câu hỏi “Hạn mức phê duyệt của trưởng phòng là bao nhiêu?” có thể cần một đoạn ngắn chứa đúng mức tiền và vai trò. Câu hỏi “Hãy mô tả toàn bộ quy trình phê duyệt chi phí và các trường hợp ngoại lệ” cần nhiều đoạn liên kết. Nếu mọi chunk đều rất nhỏ, retriever có thể lấy được một con số nhưng bỏ mất điều kiện áp dụng. Nếu mọi chunk đều rất lớn, kết quả tìm kiếm có thể chứa nhiều phần không cần thiết.
+For example, the question "What is a department head's approval limit?" might only need a short passage containing the exact amount and role. The question "Describe the entire expense approval workflow and its exceptions" requires multiple connected passages. If all chunks are tiny, the retriever may grab a number while missing its applicability condition. If all chunks are huge, search results will contain lots of extraneous text.
 
-Với truy vấn tổng hợp, không nhất thiết tăng kích thước chunk để nhồi toàn bộ chủ đề vào một đơn vị. Có thể truy xuất nhiều chunk nhỏ có liên hệ, sau đó sắp xếp và ghép context. Điều quan trọng là giữ metadata để nhận biết các chunk thuộc cùng tài liệu, mục hoặc phiên bản.
+For synthesis queries, you do not necessarily have to enlarge chunks to cram an entire topic into one unit. You can retrieve multiple related smaller chunks, then sort and merge the context. The key is retaining metadata that identifies chunks belonging to the same document, section, or version.
 
-## 6. Chọn kích thước theo từng loại tài liệu
+## 6. Choosing Size by Document Type
 
-### Hướng dẫn và bài viết
+### Guides and Articles
 
-Ưu tiên chia theo tiêu đề và đoạn văn. Một chunk thường nên chứa một ý chính cùng phần giải thích hoặc ví dụ cần thiết. Nếu một mục có nhiều chủ đề độc lập, tách theo tiểu mục. Nếu mục ngắn nhưng phụ thuộc vào định nghĩa ở phần trước, có thể thêm đường dẫn tiêu đề hoặc phần định nghĩa vào nội dung chunk.
+Prefer splitting by headings and paragraphs. Each chunk should generally hold one main idea along with its necessary explanation or example. If a section covers multiple independent topics, split by subsections. If a section is short yet depends on an earlier definition, include the heading path or definition in the chunk content.
 
-### Chính sách, quy định và hợp đồng
+### Policies, Regulations, and Contracts
 
-Ưu tiên điều khoản và tiểu khoản. Giữ số điều, tiêu đề, định nghĩa và các ngoại lệ đi cùng nhau. Khi điều khoản dẫn chiếu đến phần khác, giữ metadata tham chiếu hoặc bổ sung đoạn liên quan khi xây dựng context. Không chia tách một câu có điều kiện và ngoại lệ thành hai chunk khiến kết quả chỉ còn một nửa quy tắc.
+Prioritize clauses and sub-clauses. Keep article numbers, titles, definitions, and exceptions together. When a clause cross-references another section, retain reference metadata or fetch the linked passage during context assembly. Never split a sentence containing a condition and an exception into two chunks such that retrieval returns only half the rule.
 
-### Bảng và dữ liệu có cấu trúc
+### Tables and Structured Data
 
-Một hàng bảng không có tiêu đề cột thường khó hiểu khi đứng riêng. Khi chia bảng, hãy lặp lại tiêu đề cột và giữ đơn vị đo, bộ lọc hoặc chú thích áp dụng cho các hàng. Nếu một hàng chứa nhiều cột mô tả quan hệ, không tách tùy tiện từng ô thành các chunk độc lập.
+A table row without column headers is hard to interpret on its own. When splitting tables, repeat column headers and retain units of measurement, filters, or footnotes applying to the rows. If a row spans multiple columns describing a relationship, do not arbitrarily split individual cells into independent chunks.
 
-Ví dụ:
-
-~~~text
-Bảng: Hạn mức phê duyệt theo vai trò
-Đơn vị: triệu đồng
-
-| Vai trò | Hạn mức tối đa | Cấp phê duyệt tiếp theo |
-| Trưởng nhóm | 20 | Trưởng phòng |
-| Trưởng phòng | 100 | Giám đốc |
-~~~
-
-Chunk chứa hàng “Trưởng phòng | 100 | Giám đốc” cần giữ tên bảng và đơn vị triệu đồng. Nếu thiếu hai thông tin đó, con số 100 có thể bị diễn giải sai.
-
-### Mã nguồn và tài liệu API
-
-Ưu tiên chia theo lớp, phương thức hoặc endpoint. Giữ phần khai báo cùng phần thân cần thiết, tên package hoặc lớp cha nếu chúng giúp hiểu ý nghĩa. Với API, một đơn vị nên chứa method, path, tham số, schema và phản hồi liên quan. Không chia một phương thức ở giữa chữ ký và phần thân nếu có thể tránh.
-
-### Câu hỏi và câu trả lời
-
-Giữ câu hỏi cùng câu trả lời, điều kiện áp dụng và nguồn. Nếu một câu trả lời quá dài, chia theo các phần của câu trả lời nhưng lặp lại câu hỏi hoặc tiêu đề để mỗi chunk vẫn có thể được hiểu độc lập.
-
-## 7. Kết hợp cấu trúc và giới hạn token trong pipeline Spring AI
-
-Spring AI cung cấp các thành phần xử lý Document và splitter để chuẩn bị dữ liệu trước khi lưu vào VectorStore. Tùy phiên bản và loại splitter, cách cấu hình có thể khác nhau. Một bộ chia theo token có thể giúp giới hạn độ dài, trong khi bộ tiền xử lý theo cấu trúc tài liệu giúp giữ tiêu đề, đoạn văn hoặc điều khoản.
-
-Nên xem pipeline chia nhỏ là một chuỗi bước có trách nhiệm riêng:
+Example:
 
 ~~~text
-Nguồn tài liệu
-     |
-     v
-Đọc và chuẩn hóa nội dung
-     |
-     v
-Nhận diện cấu trúc
-(tiêu đề, đoạn, bảng, điều khoản, mã)
-     |
-     v
-Chia theo đơn vị ngữ nghĩa
-     |
-     v
-Kiểm tra giới hạn token
-     |
-     +---- Nếu quá dài: chia tiếp có kiểm soát
-     |
-     v
-Gắn tiêu đề và metadata nguồn
-     |
-     v
-Kiểm tra chất lượng chunk
-     |
-     v
-Embedding và lưu VectorStore
+Table: Approval Limits by Role
+Unit: million VND
+
+| Role | Max Limit | Next Approval Level |
+| Team Lead | 20 | Department Head |
+| Department Head | 100 | Director |
 ~~~
 
-Ví dụ cấu hình dưới đây chỉ minh họa các quyết định mà ứng dụng cần quản lý. Đây không phải tên thuộc tính hay API cấu hình chuẩn của Spring AI:
+A chunk containing the row `Department Head | 100 | Director` must retain the table name and the unit "million VND." Without those two pieces of context, the number 100 can be misinterpreted.
+
+### Source Code and API Docs
+
+Prefer splitting by class, method, or endpoint. Keep declarations together with the required body, package name, or parent class if needed to understand meaning. For APIs, one unit should contain the method, path, parameters, schema, and corresponding responses. Avoid splitting a method between its signature and body whenever possible.
+
+### Questions and Answers
+
+Keep the question together with its answer, applicability conditions, and source. If an answer is very long, split along logical parts of the answer while repeating the question or heading so every chunk remains self-explanatory.
+
+## 7. Combining Structure and Token Limits in a Spring AI Pipeline
+
+Spring AI provides Document processing components and splitters to prepare data before storing it in a `VectorStore`. Depending on the version and splitter type, configuration details can vary. A token-based splitter helps cap length, while a structure-aware preprocessor preserves headings, paragraphs, or clauses.
+
+Treat the splitting pipeline as a sequence of steps with distinct responsibilities:
+
+~~~text
+Document Source
+     |
+     v
+Read and normalize content
+     |
+     v
+Detect structure
+(headings, paragraphs, tables, clauses, code)
+     |
+     v
+Split by semantic units
+     |
+     v
+Check token limits
+     |
+     +---- If too long: split further in a controlled way
+     |
+     v
+Attach headings and source metadata
+     |
+     v
+Validate chunk quality
+     |
+     v
+Embed and save to VectorStore
+~~~
+
+The configuration example below merely illustrates decisions the application needs to manage. These are not official Spring AI property names or standard configuration APIs:
 
 ~~~yaml
 chunking:
@@ -236,12 +236,12 @@ chunking:
   attach_source_metadata: true
 ~~~
 
-Các con số trong ví dụ không phải giá trị mặc định hay khuyến nghị chung. Cần điều chỉnh chúng theo tokenizer, mô hình embedding, tài liệu nguồn, kiểu truy vấn và kết quả đánh giá. Với tài liệu có đơn vị ngữ nghĩa ngắn, bộ chia có thể tạo chunk ngắn hơn target. Với mục quá dài, nó cần chia tiếp để không vượt giới hạn tối đa.
+The numbers in this example are neither defaults nor universal recommendations. Tune them according to your tokenizer, embedding model, source documents, query types, and evaluation results. For documents with short semantic units, the splitter can produce chunks shorter than the target. For overly long sections, it must split further so the maximum limit is not exceeded.
 
-Một quy trình xử lý có thể biểu diễn bằng mã giả Java:
+A processing workflow can be expressed in Java pseudocode:
 
 ~~~java
-// Mã giả mô tả thứ tự xử lý, không phải API Spring AI cụ thể.
+// Pseudocode describing processing order, not a specific Spring AI API.
 List<Document> documents = documentReader.read();
 
 List<Document> normalized = normalizeAndPreserveSource(documents);
@@ -270,121 +270,121 @@ validateChunks(chunks);
 vectorStore.add(chunks);
 ~~~
 
-Trong triển khai thực tế, cần kiểm tra cách splitter giữ metadata, cách xử lý nội dung rỗng, bảng, ký tự đặc biệt và tài liệu vượt giới hạn. Nếu splitter trả về Document mới, hãy xác minh các trường nguồn và quyền truy cập vẫn được giữ. Việc kiểm tra này đặc biệt quan trọng khi metadata dùng để giới hạn truy xuất theo tenant hoặc nhóm quyền.
+In real implementations, verify how the splitter preserves metadata and handles empty content, tables, special characters, and oversized documents. If the splitter returns new `Document` instances, confirm that source and access-control fields remain intact. This check is especially critical when metadata restricts retrieval by tenant or permission group.
 
-## 8. Đánh giá kích thước bằng dữ liệu truy vấn thực tế
+## 8. Evaluating Chunk Size With Real Query Data
 
-Không nên quyết định chunk size chỉ bằng cảm nhận khi đọc vài ví dụ. Hãy chuẩn bị một tập câu hỏi đại diện cho cách người dùng thực sự tìm kiếm, kèm các đoạn nguồn được xem là bằng chứng đúng. Tập đánh giá nên có câu hỏi tìm dữ kiện, giải thích, quy trình, điều kiện, ngoại lệ, so sánh và câu hỏi không có câu trả lời trong kho tri thức.
+Do not settle on a chunk size based on gut feeling from reading a few examples. Prepare a representative question set reflecting how users actually search, paired with source passages marked as valid evidence. The evaluation set should cover fact lookups, explanations, procedures, conditions, exceptions, comparisons, and unanswerable questions outside the knowledge base.
 
-Có thể so sánh nhiều cấu hình trên cùng một tập dữ liệu:
+You can compare multiple configurations on the same dataset:
 
-| Cấu hình thử nghiệm | Kích thước mục tiêu | Overlap | Mục đích |
+| Test Configuration | Target Size | Overlap | Purpose |
 |---|---:|---:|---|
-| A | 350 token | 0 | Kiểm tra truy xuất chi tiết |
-| B | 700 token | 70 token | Kiểm tra cân bằng giữa chi tiết và ngữ cảnh |
-| C | 1.000 token | 100 token | Kiểm tra khả năng giữ nội dung dài |
-| D | Theo cấu trúc, giới hạn tối đa 900 token | Theo ranh giới | Đánh giá chiến lược ưu tiên ngữ nghĩa |
+| A | 350 tokens | 0 | Test fine-grained retrieval |
+| B | 700 tokens | 70 tokens | Test balance between detail and context |
+| C | 1,000 tokens | 100 tokens | Test long-context retention |
+| D | Structure-based, max 900 tokens | At boundaries | Evaluate semantics-first strategy |
 
-Đây là các cấu hình thử nghiệm minh họa, không phải kết luận rằng một cấu hình sẽ tốt hơn cấu hình khác. Cần giữ nguyên mô hình embedding, vector store, tham số truy xuất, mô hình sinh và tập câu hỏi trong mỗi lượt so sánh để kết quả phản ánh thay đổi của chiến lược chia nhỏ.
+These are illustrative test configurations, not a conclusion that one config outperforms another. Keep the embedding model, vector store, retrieval parameters, generative model, and question set identical across comparison runs so results reflect changes in the splitting strategy.
 
-### Các chỉ số cần theo dõi
+### Metrics to Track
 
-- **Recall@K:** trong K kết quả đầu tiên, hệ thống có tìm được các chunk chứa bằng chứng cần thiết hay không.
-- **Precision@K:** tỷ lệ kết quả đầu tiên thực sự liên quan đến câu hỏi.
-- **MRR hoặc nDCG:** đánh giá vị trí của kết quả phù hợp trong danh sách được xếp hạng.
-- **Context precision:** tỷ lệ nội dung trong context có ích cho câu hỏi.
-- **Context recall:** mức độ context bao phủ các bằng chứng cần thiết để trả lời.
-- **Faithfulness:** câu trả lời có bám vào bằng chứng được cung cấp hay đưa ra thông tin không có căn cứ.
-- **Citation correctness:** trích dẫn có trỏ đến đúng nguồn và đúng đoạn hỗ trợ phát biểu hay không.
-- **Latency và cost:** thời gian truy xuất, số token prompt, token đầu ra và chi phí embedding hoặc sinh.
+- **Recall@K:** whether chunks containing required evidence appear within the top K results.
+- **Precision@K:** proportion of the top K results that are genuinely relevant to the question.
+- **MRR or nDCG:** evaluates the ranking position of relevant results.
+- **Context precision:** proportion of content in the context that is useful for the question.
+- **Context recall:** extent to which the context covers all evidence needed to answer.
+- **Faithfulness:** whether the answer stays grounded in provided evidence or introduces unsupported claims.
+- **Citation correctness:** whether citations point to the right source and passage supporting the statement.
+- **Latency and cost:** retrieval time, prompt tokens, output tokens, and embedding or generation costs.
 
-Không nên chỉ tối ưu một chỉ số. Chunk nhỏ có thể cải thiện khả năng tìm một câu cụ thể nhưng làm giảm tính đầy đủ của context. Chunk lớn có thể tăng context recall nhưng kéo theo nhiều nội dung thừa. Cần xem xét đồng thời chất lượng truy xuất, chất lượng câu trả lời và chi phí.
+Do not optimize a single metric in isolation. Small chunks can improve locating a specific sentence while hurting context completeness. Large chunks can boost context recall while dragging in extraneous content. Evaluate retrieval quality, answer quality, and cost together.
 
-### Đọc kết quả để điều chỉnh
+### Reading Results to Tune
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng điều chỉnh |
+| Symptom | Possible Cause | Adjustment |
 |---|---|---|
-| Tìm thấy đúng chủ đề nhưng thiếu điều kiện | Chunk bị cắt quá sát câu hoặc mục | Tăng đơn vị ngữ nghĩa, giữ điều kiện và ngoại lệ |
-| Kết quả chứa nhiều phần không liên quan | Chunk chứa nhiều chủ đề | Chia theo tiêu đề hoặc đoạn nhỏ hơn |
-| Chỉ tìm thấy một phần của quy trình | Quy trình bị chia thành các bước rời | Giữ nhóm bước phụ thuộc hoặc truy xuất nhiều chunk cùng mục |
-| Bảng trả về con số nhưng mất đơn vị | Chunk thiếu tiêu đề hoặc chú thích | Lặp tiêu đề cột, tên bảng và đơn vị |
-| Kết quả trùng lặp nhiều | Overlap lớn hoặc các chunk gần giống nhau | Giảm overlap, loại trùng hoặc gom kết quả theo nguồn |
-| Context vượt ngân sách | Chunk dài hoặc lấy quá nhiều kết quả | Giới hạn tổng token, giảm K hoặc rerank và chọn lọc |
-| Câu trả lời thiếu nguồn | Metadata nguồn bị mất khi chia nhỏ | Giữ ID tài liệu, trang, mục và đường dẫn nguồn |
+| Found the right topic, missing conditions | Chunks sliced too tightly to sentences or sub-items | Expand semantic unit; keep conditions and exceptions together |
+| Results contain lots of irrelevant text | Chunks span multiple topics | Split by headings or smaller paragraphs |
+| Found only part of a procedure | Procedure split into isolated steps | Keep dependent step groups together or fetch multiple chunks from the same section |
+| Table returns numbers without units | Chunks lack headers or footnotes | Repeat column headers, table titles, and units |
+| Heavy duplicate results | Large overlap or near-identical chunks | Reduce overlap, deduplicate, or group results by source |
+| Context exceeds budget | Long chunks or retrieving too many hits | Cap total tokens, lower K, or rerank and filter |
+| Answers lack citations | Source metadata lost during splitting | Preserve document ID, page, section, and source path |
 
-## 9. Tối ưu chi phí và hiệu năng
+## 9. Optimizing Cost and Performance
 
-Số lượng chunk ảnh hưởng tới chi phí lập chỉ mục. Với một tài liệu cố định, giảm kích thước chunk thường làm tăng số chunk, số lần tạo embedding và số vector lưu trữ. Overlap cũng làm tăng lượng nội dung lặp. Tuy nhiên, chunk quá lớn có thể làm tăng token context ở mỗi truy vấn và làm giảm chất lượng câu trả lời, dẫn đến phải truy vấn lại hoặc gọi mô hình nhiều lần.
+Chunk count affects indexing cost. For a fixed document, shrinking chunk size usually increases chunk count, embedding calls, and stored vectors. Overlap also increases repeated content. Conversely, overly large chunks inflate context tokens per query and degrade answer quality, leading to retries or extra model calls.
 
-Các yếu tố chính gồm:
+Key factors include:
 
-- **Chi phí embedding:** số lượng chunk mới và số lần phải tạo lại embedding khi tài liệu thay đổi.
-- **Dung lượng vector store:** số vector, kích thước vector, metadata và nội dung được lưu.
-- **Chi phí truy xuất:** số lượng ứng viên, số bộ lọc, thao tác hợp nhất và reranking.
-- **Chi phí mô hình sinh:** tổng token context và token đầu ra.
-- **Độ trễ:** thời gian đọc, chia, embedding, truy xuất, reranking và sinh câu trả lời.
+- **Embedding cost:** number of new chunks and how often embeddings must be regenerated when documents change.
+- **Vector store capacity:** vector count, vector dimensions, metadata, and stored text.
+- **Retrieval cost:** candidate count, filter evaluations, merging, and reranking.
+- **Generative model cost:** total context tokens and output tokens.
+- **Latency:** time spent reading, splitting, embedding, retrieving, reranking, and generating answers.
 
-Nên tối ưu theo vòng đời tài liệu. Khi một mục nhỏ thay đổi, hệ thống có thể chỉ cập nhật các chunk thuộc mục đó nếu có định danh và cơ chế đồng bộ phù hợp. Nếu mỗi lần thay đổi đều chia lại và embedding toàn bộ kho, chi phí có thể tăng đáng kể. Ngược lại, cập nhật một chunk mà không loại bỏ vector cũ có thể tạo kết quả trùng hoặc dùng phiên bản lỗi thời.
+Optimize around the document lifecycle. When a minor section changes, the system can update only the chunks belonging to that section if proper identifiers and sync mechanisms exist. Re-splitting and re-embedding the entire repository on every minor edit drives costs up dramatically. Conversely, updating a chunk without removing its stale vector creates duplicates or serves outdated versions.
 
-Có thể giảm chi phí bằng cách:
+You can reduce costs by:
 
-1. Chỉ lập chỉ mục nội dung có giá trị truy xuất, loại bỏ header/footer lặp và phần rỗng.
-2. Chia theo cấu trúc để tránh tạo nhiều chunk nhỏ vô nghĩa.
-3. Chọn overlap vừa đủ cho kiểu tài liệu.
-4. Dùng hash hoặc phiên bản để phát hiện nội dung không thay đổi và tránh embedding lại không cần thiết.
-5. Giới hạn tổng token context thay vì chỉ giới hạn số chunk.
-6. Dùng reranking trên tập ứng viên vừa phải, sau khi đã áp dụng bộ lọc quyền.
-7. Theo dõi chi phí trên mỗi câu hỏi thành công, không chỉ chi phí trên mỗi lần gọi mô hình.
+1. Indexing only content with retrieval value, stripping repeated headers/footers and empty sections.
+2. Splitting by structure to avoid creating meaningless tiny chunks.
+3. Picking just enough overlap for the document type.
+4. Using hashes or versions to detect unchanged content and skip unnecessary re-embedding.
+5. Capping total context tokens rather than capping chunk count alone.
+6. Applying reranking on a moderate candidate pool after enforcing permission filters.
+7. Tracking cost per successful answer, not just cost per model call.
 
-Không nên giảm kích thước hoặc số lượng chunk chỉ để giảm chi phí nếu điều đó khiến bằng chứng cần thiết bị bỏ sót. Một câu trả lời sai trong nghiệp vụ có thể gây chi phí xử lý lớn hơn phần tiết kiệm token.
+Never shrink chunk size or count purely to cut costs if it drops essential evidence. A wrong business answer can cost far more in remediation than the tokens saved.
 
-## 10. Các lỗi chia nhỏ thường gặp
+## 10. Common Splitting Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng một kích thước cho mọi loại tài liệu | Bảng, hợp đồng và mã nguồn bị cắt sai cấu trúc | Chọn chiến lược theo loại nội dung |
-| Chia theo ký tự mà không kiểm tra token | Chunk có thể vượt giới hạn mô hình hoặc quá ngắn | Đo bằng tokenizer tương ứng khi có thể |
-| Cắt giữa điều kiện và ngoại lệ | Mô hình nhận bằng chứng không đầy đủ | Giữ điều khoản và ngoại lệ trong cùng đơn vị |
-| Bỏ tiêu đề khi chia mục | Chunk mất chủ đề và khó truy xuất | Lặp tiêu đề hoặc lưu đường dẫn tiêu đề |
-| Overlap quá lớn | Tăng vector, token và kết quả trùng | Đánh giá overlap bằng tập truy vấn |
-| Không giữ metadata nguồn | Không thể dẫn nguồn hoặc cập nhật đúng chunk | Kế thừa ID tài liệu, phiên bản, trang và mục |
-| Không giữ metadata quyền | Có nguy cơ truy xuất dữ liệu ngoài phạm vi | Kiểm tra tenant và ACL trên từng chunk |
-| Chỉ đánh giá câu trả lời cuối | Không xác định được lỗi nằm ở chunk hay retriever | Lưu và đánh giá riêng các chunk được truy xuất |
+| Using one size for all document types | Tables, contracts, and source code get cut across structural boundaries | Choose strategies per content type |
+| Splitting by characters without checking tokens | Chunks may exceed model limits or be too short | Measure with the corresponding tokenizer whenever possible |
+| Cutting between conditions and exceptions | Model receives incomplete evidence | Keep clauses and exceptions in the same unit |
+| Dropping headings when splitting sections | Chunks lose topic context and are harder to retrieve | Repeat headings or store heading paths |
+| Excessive overlap | Inflates vectors, tokens, and duplicate hits | Evaluate overlap using a query set |
+| Losing source metadata | Unable to cite sources or update exact chunks | Inherit document ID, version, page, and section |
+| Losing permission metadata | Risk of retrieving out-of-scope data | Enforce tenant and ACL checks on every chunk |
+| Evaluating only the final answer | Cannot tell whether an error lies in chunking or retrieval | Save and evaluate retrieved chunks separately |
 
-Một chunk tốt cần đủ ngữ cảnh để hiểu, đủ tập trung để tìm kiếm và đủ thông tin nguồn để kiểm chứng. Kích thước chỉ là một phần của chất lượng; cách chia, metadata, mô hình embedding và chiến lược truy xuất cũng quyết định kết quả.
+A good chunk has enough context to be understood, enough focus to be searchable, and enough provenance to be verifiable. Size is only part of quality; splitting logic, metadata, the embedding model, and retrieval strategy all shape the final result.
 
-## 11. Quy trình chọn chunk size cho một nguồn dữ liệu mới
+## 11. Workflow for Choosing Chunk Size on a New Data Source
 
-Khi đưa một loại tài liệu mới vào RAG, có thể thực hiện theo trình tự sau:
+When onboarding a new document type into RAG, follow this sequence:
 
-1. **Khảo sát nguồn:** xác định định dạng, ngôn ngữ, cấu trúc, độ dài, bảng, hình ảnh và các phần lặp.
-2. **Xác định đơn vị ngữ nghĩa:** chọn tiêu đề, đoạn, điều khoản, hàng bảng, phương thức hoặc endpoint làm ranh giới ban đầu.
-3. **Xác định giới hạn mô hình:** kiểm tra giới hạn đầu vào của mô hình embedding và ngân sách context của mô hình sinh.
-4. **Tạo một số cấu hình thử:** thay đổi kích thước mục tiêu, giới hạn tối đa và overlap có kiểm soát.
-5. **Kiểm tra chunk thủ công:** xem các chunk ngắn nhất, dài nhất, chunk ở ranh giới và chunk chứa điều kiện hoặc bảng.
-6. **Đánh giá truy xuất:** chạy bộ câu hỏi mẫu, kiểm tra bằng chứng trong top K và các chỉ số liên quan.
-7. **Đánh giá câu trả lời và chi phí:** kiểm tra độ bám nguồn, citation, latency, token và chi phí.
-8. **Chọn cấu hình theo từng loại nguồn:** ghi lại cấu hình, phiên bản splitter và mô hình embedding để có thể tái tạo.
-9. **Theo dõi sau triển khai:** quan sát truy vấn thất bại, thay đổi dữ liệu và phản hồi người dùng để điều chỉnh.
+1. **Survey the source:** identify formats, languages, structure, lengths, tables, images, and repeated sections.
+2. **Identify semantic units:** choose headings, paragraphs, clauses, table rows, methods, or endpoints as initial boundaries.
+3. **Check model limits:** verify the embedding model's input limit and the generative model's context budget.
+4. **Create candidate configurations:** vary target size, max limit, and controlled overlap.
+5. **Inspect chunks manually:** check the shortest chunks, longest chunks, boundary chunks, and chunks with conditions or tables.
+6. **Evaluate retrieval:** run the sample question set and inspect evidence in top K along with relevant metrics.
+7. **Evaluate answers and cost:** check groundedness, citations, latency, tokens, and cost.
+8. **Finalize config per source type:** record the configuration, splitter version, and embedding model for reproducibility.
+9. **Monitor post-deployment:** watch failed queries, data drift, and user feedback to tune further.
 
-Nên lưu các thông tin như **chunk_id**, **document_id**, **document_version**, **chunk_index**, đường dẫn tiêu đề, số token ước tính, phiên bản splitter và mô hình embedding. Các trường này giúp so sánh kết quả giữa những lần thay đổi cấu hình và truy nguyên một câu trả lời về đúng phần tài liệu nguồn.
+Persist fields such as **chunk_id**, **document_id**, **document_version**, **chunk_index**, heading path, estimated token count, splitter version, and embedding model. These fields allow comparing results across configuration changes and tracing any answer back to the exact source passage.
 
-## 12. Ví dụ lựa chọn cho bộ quy định phê duyệt chi phí
+## 12. Example Selection for an Expense Approval Policy
 
-Giả sử doanh nghiệp có bộ quy định phê duyệt chi phí gồm các phần: định nghĩa, hạn mức theo vai trò, quy trình xử lý, ngoại lệ và biểu mẫu. Người dùng thường hỏi ba nhóm câu hỏi: mức hạn mức cụ thể, cách thực hiện quy trình và trường hợp ngoại lệ.
+Suppose an enterprise has an expense approval policy containing definitions, role-based limits, processing steps, exceptions, and forms. Users commonly ask three groups of questions: specific limits, how to execute the workflow, and exception handling.
 
-Có thể lựa chọn như sau:
+You might structure splitting as follows:
 
-| Phần tài liệu | Cách chia | Lý do |
+| Document Section | Splitting Approach | Rationale |
 |---|---|---|
-| Định nghĩa | Một định nghĩa hoặc nhóm định nghĩa liên quan | Giữ thuật ngữ đủ rõ để diễn giải |
-| Hạn mức theo vai trò | Một hàng cùng tiêu đề bảng và đơn vị | Truy xuất đúng vai trò và con số |
-| Quy trình | Một nhóm bước có quan hệ, chia tiếp nếu quá dài | Giữ thứ tự và trách nhiệm |
-| Ngoại lệ | Một điều kiện cùng hậu quả và cấp phê duyệt | Tránh tách ngoại lệ khỏi quy tắc |
-| Biểu mẫu | Một nhóm trường cùng mô tả và quy tắc bắt buộc | Giữ quan hệ giữa trường dữ liệu |
+| Definitions | One definition or group of related definitions | Keeps terminology clear for interpretation |
+| Role-based limits | One row with table title and unit | Accurately retrieves role and figure |
+| Workflow | A group of related steps, split further if too long | Preserves sequence and responsibilities |
+| Exceptions | A condition with its outcome and approval level | Avoids separating exceptions from rules |
+| Forms | A group of fields with descriptions and required rules | Preserves relationships between data fields |
 
-Sau khi lập chỉ mục, thử câu hỏi “Trưởng phòng được phê duyệt khoản chi tối đa bao nhiêu?” và kiểm tra chunk trả về có tên bảng, vai trò, số tiền và đơn vị. Tiếp theo, thử câu hỏi “Khoản chi vượt hạn mức xử lý thế nào?” và kiểm tra context có cả điều kiện vượt hạn mức lẫn cấp phê duyệt tiếp theo. Cuối cùng, thử câu hỏi tổng hợp về toàn bộ quy trình và xác minh retriever có thể lấy đủ các bước cần thiết mà không đưa quá nhiều nội dung không liên quan.
+After indexing, test the question "What is the maximum expense a department head can approve?" and verify that the returned chunk includes the table title, role, amount, and unit. Next, test "How are expenses exceeding the limit handled?" and confirm the context contains both the over-limit condition and the next approval tier. Finally, test a synthesis question about the entire workflow and verify the retriever gathers all necessary steps without pulling in excessive noise.
 
-Nếu câu hỏi về hạn mức thường xuyên trả về một đoạn dài gồm nhiều quy định, hãy chia bảng thành các đơn vị nhỏ hơn nhưng giữ tiêu đề và đơn vị. Nếu câu hỏi về ngoại lệ thiếu điều kiện áp dụng, hãy mở rộng đơn vị chunk để giữ điều kiện cùng hậu quả. Nếu câu hỏi tổng hợp cần nhiều chunk, điều chỉnh chiến lược truy xuất và ngân sách context thay vì tăng kích thước tất cả chunk.
+If limit questions repeatedly return a long passage mixing multiple policies, split the table into smaller units while retaining titles and units. If exception questions lack applicability conditions, expand the chunk unit to keep conditions and outcomes together. If synthesis questions require multiple chunks, adjust the retrieval strategy and context budget rather than enlarging every chunk globally.
 
-Việc chọn chunk size là một quyết định dựa trên cấu trúc nguồn và bằng chứng cần tìm. Khi ưu tiên đơn vị ngữ nghĩa, kiểm soát giới hạn token và đánh giá bằng câu hỏi thực tế, pipeline Spring AI RAG có thể tạo ra các chunk dễ truy xuất, giữ đủ ngữ cảnh và sử dụng ngân sách embedding cũng như context hiệu quả hơn.
+Choosing chunk size is a decision grounded in source structure and required evidence. When you prioritize semantic units, enforce token limits, and evaluate with real questions, a Spring AI RAG pipeline produces chunks that are easier to retrieve, retain sufficient context, and use both embedding and context budgets more effectively.

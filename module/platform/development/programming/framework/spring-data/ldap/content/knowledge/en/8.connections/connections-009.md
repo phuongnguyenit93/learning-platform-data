@@ -1,27 +1,27 @@
-# Kiểm tra khả năng chia sẻ Template và giới hạn chia sẻ context giữa các luồng
+# Checking Template Shareability and Context Sharing Limits Across Threads
 
-Trong ứng dụng Spring Data LDAP, **LdapTemplate** thường là một Spring bean dùng chung cho nhiều request. Khi lưu lượng tăng, nhiều thread có thể cùng gọi repository hoặc các method như **search**, **lookup** và **modifyAttributes**. Cần phân biệt hai câu hỏi: có thể chia sẻ Template không, và có thể chia sẻ **DirContext** không?
+In a Spring Data LDAP application, **LdapTemplate** is typically a shared Spring bean across many requests. As traffic grows, multiple threads may concurrently call repositories or methods such as **search**, **lookup**, and **modifyAttributes**. Two questions must be separated: can the Template be shared, and can a **DirContext** be shared?
 
-**LdapTemplate** giữ cấu hình và ủy thác việc lấy/đóng context cho **ContextSource**; nó phù hợp làm bean dùng chung sau khi cấu hình hoàn tất. **DirContext/LdapContext** là phiên làm việc JNDI cụ thể với directory, không được đảm bảo an toàn khi nhiều thread thao tác đồng thời. Mỗi thao tác độc lập cần context có vòng đời riêng.
+**LdapTemplate** holds configuration and delegates acquiring/closing contexts to **ContextSource**; it is suitable as a shared bean once configuration is complete. **DirContext/LdapContext** is a specific JNDI working session with the directory and is not guaranteed to be safe when multiple threads operate on it concurrently. Each independent operation needs a context with its own lifecycle.
 
-Bài thuộc chương **Kết nối** của module **SPRING_DATA_LDAP**. Nội dung trình bày thread-safety của Template, ContextSource, DirContext, NamingEnumeration, connection pool, SingleContextSource, transaction-aware context, thread-local state, asynchronous execution và cách kiểm thử cạnh tranh giữa các luồng.
+This lesson belongs to the **Connections** chapter of the **SPRING_DATA_LDAP** module. It covers thread safety of Template, ContextSource, DirContext, NamingEnumeration, connection pools, SingleContextSource, transaction-aware contexts, thread-local state, asynchronous execution, and testing thread contention.
 
-> **Quy tắc thực hành:** Chia sẻ LdapTemplate và ContextSource đã cấu hình; không giữ DirContext, LdapContext, NamingEnumeration hoặc mutable DirContextOperations trong field singleton để nhiều thread dùng chung.
+> **Rule of thumb:** Share configured `LdapTemplate` and `ContextSource` beans; never store `DirContext`, `LdapContext`, `NamingEnumeration`, or mutable `DirContextOperations` in singleton fields for multiple threads to share.
 
-## 1. Phân biệt Template, ContextSource và DirContext
+## 1. Distinguishing Template, ContextSource, and DirContext
 
-| Thành phần | Trách nhiệm | Cách sử dụng đa luồng |
+| Component | Responsibility | Multi-threaded Usage |
 | --- | --- | --- |
-| **LdapTemplate** | API search, lookup, bind, modify, rename, unbind; quản lý vòng đời context/enumeration | Bean singleton dùng chung sau cấu hình |
-| **ContextSource** | Tạo hoặc cấp read-only/read-write/authenticated DirContext | Bean dùng chung; cấu hình pool và authentication cẩn thận |
-| **DirContext / LdapContext** | Thực hiện thao tác JNDI trên một context/session cụ thể | Giữ trong phạm vi thao tác/callback; không chia sẻ đồng thời |
-| **NamingEnumeration** | Duyệt kết quả do Context tạo ra | Duyệt và đóng trong cùng phạm vi sở hữu context |
-| **DirContextOperations** | Giữ DN, attributes và modification đang chuẩn bị | Không chia sẻ một instance mutable giữa request/thread |
+| **LdapTemplate** | Search, lookup, bind, modify, rename, unbind APIs; manages context/enumeration lifecycle | Shared singleton bean once configured |
+| **ContextSource** | Creates or supplies read-only/read-write/authenticated `DirContext` instances | Shared bean; configure pooling and authentication carefully |
+| **DirContext / LdapContext** | Executes JNDI operations on a specific context/session | Keep within an operation/callback scope; never share concurrently |
+| **NamingEnumeration** | Iterates results produced by a Context | Iterate and close within the same context ownership scope |
+| **DirContextOperations** | Holds DN, attributes, and pending modifications | Never share a mutable instance across requests/threads |
 
 ~~~mermaid
 flowchart TD
-    A["Thread HTTP 1"] --> T["Singleton LdapTemplate"]
-    B["Thread HTTP 2"] --> T
+    A["HTTP Thread 1"] --> T["Singleton LdapTemplate"]
+    B["HTTP Thread 2"] --> T
     C["Worker thread 3"] --> T
     T --> S["ContextSource"]
     S --> P["Pool / Context factory"]
@@ -33,13 +33,13 @@ flowchart TD
     C3 --> L
 ~~~
 
-Các thread có thể gọi cùng Template; ContextSource cấp context phù hợp cho từng lần thao tác. Khi operation kết thúc, Template đóng context hoặc trả context về pool qua wrapper.
+Threads can invoke the same Template; `ContextSource` supplies an appropriate context for each operation. When an operation finishes, the Template closes the context or returns it to the pool via its wrapper.
 
-## 2. Vì sao LdapTemplate có thể dùng chung?
+## 2. Why Can LdapTemplate Be Shared?
 
-**LdapTemplate** gom các bước lấy context, chạy LDAP operation, duyệt NamingEnumeration, dịch NamingException và đóng resource. API giúp ứng dụng không phải tự mở một context rồi tự đóng sau mỗi method search/lookup/modify.
+**LdapTemplate** encapsulates acquiring a context, running the LDAP operation, iterating `NamingEnumeration`, translating `NamingException`, and closing resources. The API saves the application from opening and closing a context around every search/lookup/modify call.
 
-Ví dụ cấu hình bean:
+Example bean configuration:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -66,11 +66,11 @@ class LdapConfiguration {
 }
 ~~~
 
-Spring quản lý một bean LdapTemplate và có thể inject vào nhiều service/repository. Sau khi application context khởi tạo xong, các thread gọi method Template độc lập.
+Spring manages a single `LdapTemplate` bean that can be injected into multiple services/repositories. Once the application context finishes initializing, threads invoke Template methods independently.
 
-**Điều kiện quan trọng:** Không sửa cấu hình dùng chung sau khi bean bắt đầu phục vụ request. Tránh thay đổi ContextSource, URL, base DN, credentials, exception flags hoặc converter giữa các thao tác. Nếu cần đổi endpoint/credentials, dùng lifecycle/configuration rõ ràng thay vì mutate bean đang được nhiều thread sử dụng.
+**Crucial condition:** Do not mutate shared configuration after the bean begins serving requests. Avoid altering `ContextSource`, URLs, base DN, credentials, exception flags, or converters between operations. If endpoints/credentials must change, use a proper lifecycle/configuration refresh rather than mutating a bean actively used by multiple threads.
 
-### 2.1. Ví dụ service stateless
+### 2.1. Stateless Service Example
 
 ~~~java
 import java.util.List;
@@ -97,12 +97,12 @@ public class DirectoryLookupService {
 }
 ~~~
 
-Service không lưu context, enumeration hoặc kết quả mutable làm state dùng chung. Mỗi lời gọi tạo query riêng và trả danh sách riêng.
+The service stores no context, enumeration, or mutable results as shared state. Each invocation creates its own query and returns its own list.
 
-### 2.2. Không giữ context trong singleton
+### 2.2. Do Not Store a Context in a Singleton
 
 ~~~java
-// Không dùng: một DirContext duy nhất được chia sẻ giữa request.
+// Do not use: a single DirContext shared across requests.
 @Service
 class UnsafeDirectoryService {
     private final DirContext sharedContext;
@@ -113,13 +113,13 @@ class UnsafeDirectoryService {
 }
 ~~~
 
-Nếu cần truy cập context trực tiếp, lấy context theo một operation scope và đóng/return đúng cách.
+If direct context access is required, acquire a context scoped to a single operation and close/return it properly.
 
-## 3. DirContext không được đảm bảo thread-safe
+## 3. DirContext Is Not Guaranteed Thread-Safe
 
-JNDI Context/DirContext API không đảm bảo một instance được đồng bộ khi nhiều thread truy cập đồng thời. Java SE API nêu rõ các thread dùng chung một Context instance phải tự đồng bộ; các thread thao tác trên những Context instance khác nhau thì không cần khóa chung theo hợp đồng đó.
+The JNDI `Context`/`DirContext` API does not guarantee synchronization across concurrent access by multiple threads. The Java SE API explicitly states that threads sharing a single `Context` instance must synchronize externally, whereas threads operating on separate `Context` instances need not lock against one another under that contract.
 
-JDK LDAP provider cũng được tối ưu cho truy cập đơn luồng trên cùng context. Một context có thể giữ trạng thái xác thực, environment, referral, controls hoặc kết quả operation. Nếu hai thread dùng cùng instance, chúng có thể xen kẽ thao tác, thay đổi request controls hoặc đóng context khi thread kia vẫn đang sử dụng.
+The JDK LDAP provider is also optimized for single-threaded access on a given context. A context may hold authentication state, environment properties, referrals, controls, or operation results. If two threads use the same instance, they can interleave operations, overwrite request controls, or close the context while the other thread is still using it.
 
 ~~~java
 DirContext context = contextSource.getReadOnlyContext();
@@ -128,45 +128,45 @@ DirContext context = contextSource.getReadOnlyContext();
 NamingEnumeration<SearchResult> resultsA =
     context.search("ou=people", "(uid=linh)", controls);
 
-// Thread B dùng cùng context trước khi A duyệt xong
+// Thread B uses the same context before A finishes iterating
 NamingEnumeration<SearchResult> resultsB =
     context.search("ou=groups", "(cn=developers)", controls);
 ~~~
 
-Đây là ví dụ lỗi sở hữu context, không phải code production. Kết quả có thể phụ thuộc provider và timing: NamingException, enumeration sai trạng thái, context bị đóng sớm hoặc lỗi khó tái hiện.
+This is an example of broken context ownership, not production code. Outcomes depend on provider and timing: `NamingException`, corrupted enumeration state, prematurely closed contexts, or hard-to-reproduce bugs.
 
-### 3.1. Khác context không nhất thiết là khác TCP connection
+### 3.1. Separate Contexts Do Not Necessarily Mean Separate TCP Connections
 
-Hai thread dùng hai DirContext riêng có thể được provider/pool triển khai trên connection vật lý riêng, hoặc nhiều context có thể chia sẻ một số tài nguyên bên dưới theo implementation. Điều cần bảo đảm ở tầng ứng dụng là mỗi thread sở hữu context instance riêng.
+Two threads using two distinct `DirContext` instances may be backed by separate physical connections via the provider/pool, or multiple contexts may share certain underlying resources depending on the implementation. What must be guaranteed at the application layer is that each thread owns its own context instance.
 
-Không cần tự khóa toàn bộ LDAP access chỉ vì các thread cùng kết nối một server. Khóa toàn cục thường làm giảm throughput; hãy để Template/ContextSource cấp context riêng và dùng pool nếu cần tái sử dụng connection.
+There is no need to globally lock all LDAP access simply because threads talk to the same server. A global lock typically hurts throughput; let Template/`ContextSource` issue separate contexts and use pooling if connection reuse is needed.
 
-### 3.2. Context operation chưa kết thúc khi enumeration còn mở
+### 3.2. Context Operations Are Not Finished While an Enumeration Remains Open
 
-JNDI xác định một operation trả về NamingEnumeration chưa được xem là hoàn tất cho tới khi enumeration được sử dụng xong; việc theo referral phát sinh từ operation cũng nằm trong phạm vi đó. Do vậy:
+JNDI specifies that an operation returning a `NamingEnumeration` is not considered complete until the enumeration has been consumed/closed; following referrals generated by that operation also falls within that scope. Therefore:
 
-- Không đóng context sau khi lấy enumeration nhưng trước khi duyệt hết.
-- Không trả enumeration ra khỏi callback rồi để thread khác duyệt.
-- Đóng enumeration trong finally hoặc try-with-resources nếu kiểu cụ thể hỗ trợ AutoCloseable.
-- Để LdapTemplate.search quản lý enumeration khi dùng API search thông thường.
+- Do not close the context after obtaining the enumeration before finishing iteration.
+- Do not return the enumeration out of a callback for another thread to iterate.
+- Close the enumeration in `finally` or `try-with-resources` if the concrete type implements `AutoCloseable`.
+- Let `LdapTemplate.search` manage enumerations when using standard search APIs.
 
-## 4. ContextSource cấp context theo từng nhu cầu
+## 4. ContextSource Supplies Contexts by Need
 
-**ContextSource** chịu trách nhiệm cấu hình và tạo/cấp DirContext. API cốt lõi gồm:
+**ContextSource** is responsible for configuring and creating/supplying `DirContext` instances. Core APIs include:
 
-| Method | Mục đích |
+| Method | Purpose |
 | --- | --- |
-| **getReadOnlyContext()** | Lấy context cho thao tác đọc |
-| **getReadWriteContext()** | Lấy context cho thao tác ghi |
-| **getContext(principal, credentials)** | Tạo context xác thực bằng principal/credentials cụ thể |
+| **getReadOnlyContext()** | Acquire a context for read operations |
+| **getReadWriteContext()** | Acquire a context for write operations |
+| **getContext(principal, credentials)** | Create a context authenticated with a specific principal/credentials |
 
-Template thường gọi method phù hợp rồi quản lý việc đóng context. Khi dùng trực tiếp ContextSource, code ứng dụng chịu trách nhiệm đóng context trong mọi đường đi, kể cả khi exception xảy ra.
+The Template normally invokes the appropriate method and manages closing the context. When using `ContextSource` directly, application code is responsible for closing the context on all paths, including when exceptions occur.
 
-Các implementation ContextSource chuẩn của Spring LDAP được thiết kế để phục vụ nhiều lần lấy context. Nếu tự viết ContextSource, không lưu một DirContext duy nhất trong field rồi trả lại cho mọi caller; implementation phải tạo/cấp context theo vòng đời độc lập và xử lý đóng/return đúng cách.
+Standard `ContextSource` implementations in Spring LDAP are designed to serve repeated context requests. If you implement a custom `ContextSource`, never cache a single `DirContext` in a field and hand it back to every caller; the implementation must create/supply contexts with independent lifecycles and handle closing/returning properly.
 
-### 4.1. Dùng executeReadOnly/executeReadWrite khi cần JNDI API
+### 4.1. Using executeReadOnly/executeReadWrite When JNDI APIs Are Needed
 
-Nếu LdapTemplate chưa có method phù hợp và cần thao tác trực tiếp trên DirContext, có thể dùng callback:
+If `LdapTemplate` lacks a matching method and direct `DirContext` access is required, use callbacks:
 
 ~~~java
 import javax.naming.directory.Attributes;
@@ -181,9 +181,9 @@ public Attributes readAttributes(
 }
 ~~~
 
-Template lấy context read-only, chạy callback, dịch exception và đóng/return context sau khi callback kết thúc. Callback không được trả về chính DirContext, NamingEnumeration hoặc object còn phụ thuộc vào context để dùng ở thread khác.
+The Template acquires a read-only context, runs the callback, translates exceptions, and closes/returns the context after the callback finishes. The callback must never return the `DirContext` itself, a `NamingEnumeration`, or objects tied to the context for use on another thread.
 
-Ví dụ ghi:
+Write example:
 
 ~~~java
 import javax.naming.directory.BasicAttribute;
@@ -207,14 +207,14 @@ public void updateDescription(
 }
 ~~~
 
-**executeReadOnly** và **executeReadWrite** phù hợp với trường hợp đặc biệt; Javadoc không xem executeReadOnly là API thay thế cho search. Với search, ưu tiên method search của Template để Template tự quản lý enumeration.
+**executeReadOnly** and **executeReadWrite** suit special cases; the Javadoc does not treat `executeReadOnly` as a replacement for `search`. For searches, prefer the Template's `search` methods so the Template manages the enumeration automatically.
 
-## 5. NamingEnumeration và object trả về từ callback
+## 5. NamingEnumeration and Objects Returned from Callbacks
 
-**NamingEnumeration** là resource có thể còn phụ thuộc context và network. Không lưu nó trong field, cache hoặc đưa vào CompletableFuture để một thread khác duyệt sau khi callback đã kết thúc.
+**NamingEnumeration** is a resource that can remain tied to the context and network. Never store it in fields, caches, or pass it into a `CompletableFuture` for another thread to iterate after the callback completes.
 
 ~~~java
-// Không làm:
+// Do not do this:
 NamingEnumeration<SearchResult> findLater() {
     return ldapTemplate.executeReadOnly(
         ctx -> ctx.search("ou=people", "(objectClass=person)")
@@ -222,9 +222,9 @@ NamingEnumeration<SearchResult> findLater() {
 }
 ~~~
 
-Callback kết thúc khiến Template có thể đóng context; enumeration trả ra ngoài khi đó không còn hợp lệ.
+When the callback finishes, the Template may close the context; the returned enumeration is then invalid.
 
-Thay vào đó, materialize dữ liệu trong callback và trả về object Java độc lập:
+Instead, materialize data inside the callback and return an independent Java object:
 
 ~~~java
 import java.util.ArrayList;
@@ -257,11 +257,11 @@ List<String> readCnValues(LdapTemplate ldapTemplate) {
 }
 ~~~
 
-Ví dụ đóng enumeration bằng finally để tương thích với các provider JNDI khác nhau. Kết quả List<String> không còn phụ thuộc context sau khi callback kết thúc.
+This example closes the enumeration in `finally` for compatibility across different JNDI providers. The resulting `List<String>` no longer depends on the context once the callback exits.
 
-## 6. DirContextOperations cũng có thể là mutable state
+## 6. DirContextOperations Can Also Hold Mutable State
 
-**DirContextOperations/DirContextAdapter** giữ DN, attributes và các thay đổi đang chờ gửi. Đây là đối tượng mutable: gọi setAttributeValue, addAttributeValue hoặc removeAttributeValue có thể thay đổi state bên trong.
+**DirContextOperations/DirContextAdapter** holds the DN, attributes, and pending changes. It is a mutable object: calling `setAttributeValue`, `addAttributeValue`, or `removeAttributeValue` mutates internal state.
 
 ~~~java
 DirContextOperations entry =
@@ -270,30 +270,30 @@ entry.setAttributeValue("description", "Updated by request A");
 ldapTemplate.modifyAttributes(entry);
 ~~~
 
-Không đưa entry vào field singleton rồi cho request A và request B sửa cùng một instance. Cả hai có thể ghi đè giá trị hoặc tập modification của nhau. Tạo instance mới bằng lookupContext trong từng operation, sửa và gửi trong cùng luồng nghiệp vụ.
+Never put an entry into a singleton field and let request A and request B edit the same instance. Both can overwrite each other's values or modification sets. Fetch a fresh instance with `lookupContext` per operation, update, and submit within the same business flow.
 
-### 6.1. Không chia sẻ entity đang được sửa
+### 6.1. Do Not Share an Entity Being Modified
 
-Một entity ODM như DirectoryPerson cũng có thể là mutable. Nếu hai thread cùng nhận một Java object rồi sửa field mail/description, lỗi data race thuộc ứng dụng Java, trước khi LDAP operation diễn ra. Dùng object riêng cho từng request, immutable DTO hoặc cơ chế đồng bộ rõ ràng.
+An ODM entity like `DirectoryPerson` can also be mutable. If two threads share one Java object and edit `mail`/`description` fields, a Java data race occurs before any LDAP operation runs. Use separate objects per request, immutable DTOs, or explicit synchronization.
 
-### 6.2. Tránh giữ reference của Attributes từ context lâu dài
+### 6.2. Avoid Retaining References to Context-Backed Attributes Long-Term
 
-Khi lấy Attributes hoặc Attribute từ JNDI, hãy chuyển dữ liệu cần thiết sang DTO/collection của ứng dụng trong scope hiện tại. Không giả định mọi implementation trả object snapshot hoàn toàn độc lập hoặc thread-safe.
+When reading `Attributes` or `Attribute` from JNDI, copy needed data into application DTOs/collections within the current scope. Do not assume every implementation returns fully detached or thread-safe snapshot objects.
 
-## 7. Chia sẻ ContextSource và connection pooling
+## 7. Sharing ContextSource and Connection Pooling
 
-Khi số lượng LDAP operation lớn, tạo kết nối mới cho mỗi lần có thể tốn chi phí. Spring LDAP cung cấp pool theo từng ContextSource, cho phép tái sử dụng DirContext và cấu hình validation.
+Under heavy LDAP traffic, opening a new connection per operation can be costly. Spring LDAP provides per-`ContextSource` pooling to reuse `DirContext` instances and configure validation.
 
-Các điểm quan trọng:
+Key points:
 
-- Pool có thể quản lý read-only và read-write context riêng.
-- **max-active** giới hạn số context active theo loại.
-- **max-total** giới hạn tổng context active theo pool.
-- **max-idle** và **min-idle** điều khiển số context idle.
-- Validation có thể kiểm tra context khi borrow/return hoặc khi idle.
-- Context được mượn phải được đóng đúng cách để wrapper trả nó về pool.
+- The pool can manage read-only and read-write contexts separately.
+- **max-active** limits active contexts per type.
+- **max-total** limits total active contexts in the pool.
+- **max-idle** and **min-idle** control idle context counts.
+- Validation can check contexts on borrow/return or while idle.
+- Borrowed contexts must be closed properly so the wrapper returns them to the pool.
 
-Ví dụ XML cấu hình pool (cú pháp theo Spring LDAP XML namespace):
+Example XML pool configuration (Spring LDAP XML namespace syntax):
 
 ~~~xml
 <ldap:context-source
@@ -311,62 +311,62 @@ Ví dụ XML cấu hình pool (cú pháp theo Spring LDAP XML namespace):
 </ldap:context-source>
 ~~~
 
-Đây là ví dụ cấu hình minh họa; cần thêm namespace/schema phù hợp và dependency pool tương thích với phiên bản Spring LDAP đang dùng. Trong Spring LDAP mới, package pool và Commons Pool generation có thể khác phiên bản cũ; hãy dùng API tương ứng version BOM của dự án.
+This is an illustrative configuration example; add the appropriate namespace/schema and pool dependency compatible with your Spring LDAP version. In newer Spring LDAP releases, pool packages and Commons Pool generations may differ from older versions; use the API matching your project's BOM version.
 
-### 7.1. Pool không có nghĩa một context được dùng đồng thời
+### 7.1. Pooling Does Not Mean One Context Is Used Concurrently
 
-Pool cấp một context cho một caller tại một thời điểm. Sau khi operation hoàn tất và context được đóng qua wrapper, context mới có thể được cấp cho caller khác. Không giữ reference tới context đã đóng/trả pool, vì pool có thể giao chính instance đó cho thread khác.
+The pool hands a context to one caller at a time. After the operation completes and the context is closed through the wrapper, the context can be issued to another caller. Never retain a reference to a closed/returned context, because the pool may hand that exact instance to another thread.
 
-### 7.2. Pool và custom AuthenticationSource
+### 7.2. Pooling and Custom AuthenticationSource
 
-Spring LDAP ghi rõ một giới hạn quan trọng: **PoolingContextSource** giả định các context lấy qua getReadOnlyContext có cùng environment với nhau, và tương tự cho getReadWriteContext. Nếu gắn AuthenticationSource cung cấp credential theo từng thread/người dùng vào pool, pool có thể được tạo bằng credential của user đầu tiên; các yêu cầu sau có thể nhận context mang credential đó thay vì credential của thread yêu cầu.
+Spring LDAP documents an important limitation: **PoolingContextSource** assumes contexts obtained via `getReadOnlyContext` share identical environments with each other, and similarly for `getReadWriteContext`. If you attach an `AuthenticationSource` supplying per-thread/per-user credentials to a pool, the pool may be initialized with the first user's credentials; subsequent requests may receive contexts carrying those credentials instead of the requesting thread's credentials.
 
-Vì vậy **không dùng một pool chung kiểu service account để giả lập pool theo user identity**. Với xác thực theo credential người dùng, dùng luồng tạo context xác thực riêng được hỗ trợ (ví dụ getContext(principal, credentials)), kiểm tra hành vi của version cụ thể và không đưa context cá nhân vào pool dùng chung.
+Therefore, **never use a shared service-account style pool to simulate a per-user-identity pool**. For user-credential authentication, use a dedicated supported authenticated-context flow (e.g., `getContext(principal, credentials)`), verify your specific version's behavior, and keep personal contexts out of shared pools.
 
-## 8. Connection pool, số thread và áp lực lên LDAP server
+## 8. Connection Pool, Thread Count, and Pressure on the LDAP Server
 
-Thread pool của ứng dụng và LDAP connection pool là hai tài nguyên độc lập:
+The application's thread pool and the LDAP connection pool are two independent resources:
 
 ~~~text
 HTTP executor: 100 worker threads
 LDAP pool:      16 read-only + 8 read-write contexts
-LDAP server:    giới hạn connection và search concurrency riêng
+LDAP server:    its own connection and search concurrency limits
 ~~~
 
-Khi 100 request cùng gọi LDAP, chỉ một phần có thể lấy context từ pool tại cùng thời điểm. Các request còn lại phải chờ, timeout hoặc bị từ chối tùy cấu hình pool. Tăng số worker thread không tự làm LDAP nhanh hơn; nó có thể chỉ làm số waiter và memory tăng.
+When 100 requests call LDAP simultaneously, only a subset can borrow contexts from the pool at the same time. Remaining requests must wait, time out, or get rejected depending on pool configuration. Increasing worker threads alone does not make LDAP faster; it may only increase waiters and memory usage.
 
-### 8.1. Chọn pool size theo thời gian giữ context
+### 8.1. Sizing the Pool by Context Hold Time
 
-Một phép ước lượng ban đầu theo Little's Law:
+An initial estimate via Little's Law:
 
 ~~~text
 Concurrent LDAP operations ≈ arrival rate × average context hold time
 
-Ví dụ:
+Example:
   40 LDAP operations/second × 0.10 second
-  ≈ 4 context đang bận trung bình
+  ≈ 4 busy contexts on average
 ~~~
 
-Đây chỉ là ước lượng tải trung bình. Cần tính burst, percentile latency, retry, paged search, server capacity và số instance ứng dụng. Không đặt max-active bằng tổng HTTP worker một cách máy móc.
+This estimates only average load. Account for bursts, tail latency percentiles, retries, paged searches, server capacity, and application instance count. Never mechanically set `max-active` equal to total HTTP workers.
 
-### 8.2. Quan sát pool
+### 8.2. Pool Observability
 
-Theo dõi ít nhất:
+Monitor at least:
 
-- Số context active/idle theo read-only và read-write.
-- Thời gian chờ borrow và số waiter.
-- Thời gian giữ context và thời gian LDAP operation.
-- Tỷ lệ context bị invalidated/validation failure.
-- CommunicationException, timeout và server unavailable.
-- Số LDAP connection thực tế trên từng node server.
+- Active/idle context counts for read-only and read-write pools.
+- Borrow wait time and waiter count.
+- Context hold duration and LDAP operation duration.
+- Rate of invalidated contexts / validation failures.
+- `CommunicationException`, timeouts, and server unavailable errors.
+- Actual open LDAP connections on each server node.
 
-Nếu pool cạn, xác định context bị giữ quá lâu, enumeration chưa đóng, callback block hoặc connection không được trả. Không chỉ tăng max-total trước khi tìm nguyên nhân.
+If the pool runs out, identify contexts held too long, unclosed enumerations, blocking callbacks, or unreturned connections. Never just raise `max-total` before finding the root cause.
 
-## 9. SingleContextSource: giữ cùng connection trong một callback
+## 9. SingleContextSource: Keeping the Same Connection Inside a Callback
 
-Có những protocol flow cần dùng **cùng một LDAP context/connection qua nhiều operation liên tiếp**. Ví dụ điển hình là **paged results control**: response của trang trước trả một cookie; client gửi cookie đó trong request tiếp theo để lấy trang sau. Cookie thường gắn với cùng LDAP session/context mà server đã dùng để tạo nó.
+Some protocol flows require **the same LDAP context/connection across multiple consecutive operations**. A classic example is the **paged results control**: the previous page's response returns a cookie; the client sends that cookie in the next request to fetch the next page. The cookie is often bound to the exact LDAP session/context the server used to issue it.
 
-Spring LDAP cung cấp **SingleContextSource.doWithSingleContext(...)** để thực hiện một callback bằng cùng một context được tạo từ ContextSource. Khi callback kết thúc, wrapper được dispose đúng vòng đời.
+Spring LDAP provides **SingleContextSource.doWithSingleContext(...)** to execute a callback using one context acquired from `ContextSource`. When the callback finishes, the wrapper is disposed properly.
 
 ~~~java
 import java.util.LinkedList;
@@ -406,21 +406,21 @@ List<String> readSeveralPages(ContextSource contextSource) {
 }
 ~~~
 
-Ví dụ dùng đúng một processor cho một chuỗi paging và giữ tất cả request trang trong cùng callback. Cần kiểm tra server hỗ trợ paged results control; một số server có thể giới hạn page size hoặc không hỗ trợ control. Trong ứng dụng thật, mapper và SearchControls nên là biến cục bộ cho mỗi lần gọi.
+This example uses one processor for one paging sequence and keeps all page requests within the same callback. Confirm the server supports the paged results control; some servers cap page size or do not support the control. In real applications, `mapper` and `SearchControls` should be local to each invocation.
 
-### 9.1. Không biến SingleContextSource thành singleton context dùng chung
+### 9.1. Do Not Turn SingleContextSource into a Shared Singleton Context
 
-SingleContextSource phục vụ một luồng công việc cần giữ context trong một scope. Không tạo một instance toàn cục rồi chia sẻ context underlying giữa các request. Hai request paging độc lập cần hai scope riêng; không trộn cookie, processor hoặc result state giữa chúng.
+`SingleContextSource` serves a single workflow that needs to retain a context within one scope. Never create a global instance and share the underlying context across requests. Two independent paging requests need two separate scopes; never mix cookies, processors, or result state between them.
 
-Không trả **LdapOperations**/context wrapper hoặc processor còn gắn với context ra khỏi callback. Trả dữ liệu đã materialize như List, DTO hoặc kết quả immutable.
+Never return **LdapOperations**/context wrappers or a processor still attached to the context out of the callback. Return materialized data such as a `List`, DTO, or immutable result.
 
-### 9.2. Processor có state cũng cần scope riêng
+### 9.2. Stateful Processors Also Need Their Own Scope
 
-**PagedResultsControlExchangeDirContextProcessor** giữ cookie và trạng thái trang. Tạo processor mới cho mỗi chuỗi paging. Không dùng một processor mutable trong field singleton cho nhiều thread; cookie của request A có thể bị request B ghi đè.
+**PagedResultsControlExchangeDirContextProcessor** holds the cookie and page state. Create a new processor for each paging sequence. Never keep a mutable processor in a singleton field across threads; request A's cookie could be overwritten by request B.
 
-## 10. Request controls và trạng thái gắn với LdapContext
+## 10. Request Controls and State Attached to LdapContext
 
-Một số LDAP operation cần controls, ví dụ paged results, server-side sort, password policy hoặc assertion control. Với Spring LDAP, **DirContextProcessor** cho phép pre-process và post-process context quanh một search. Processor có thể đọc response control hoặc giữ trạng thái cần cho trang tiếp theo.
+Certain LDAP operations use controls, such as paged results, server-side sorting, password policy, or assertion controls. With Spring LDAP, **DirContextProcessor** enables pre-processing and post-processing a context around a search. A processor can read response controls or retain state needed for the next page.
 
 ~~~java
 public interface DirContextProcessor {
@@ -429,34 +429,34 @@ public interface DirContextProcessor {
 }
 ~~~
 
-Khi dùng processor:
+When using a processor:
 
-- Tạo processor riêng cho mỗi operation/chuỗi paging nếu processor có state.
-- Không chia sẻ một LdapContext đang giữ request controls giữa các thread.
-- Không để response cookie của request này được dùng cho request khác.
-- Luôn thực hiện post-process và đóng resource theo API Template.
-- Xác nhận server hỗ trợ control tương ứng; không giả định mọi LDAP server có cùng extension.
+- Instantiate a separate processor per operation/paging sequence if the processor is stateful.
+- Never share an `LdapContext` holding request controls across threads.
+- Never let one request's response cookie be reused by another request.
+- Always run post-processing and close resources per the Template API.
+- Verify the server supports the control; do not assume all LDAP servers implement the same extensions.
 
-**LdapContext** có API quản lý request controls. Những controls gắn với context có thể ảnh hưởng operation tiếp theo trên cùng context. Đây là một lý do nữa để tránh dùng context toàn cục hoặc tự giữ context sau khi operation kết thúc.
+**LdapContext** has an API managing request controls. Controls attached to a context can affect subsequent operations on that same context. This is another reason to avoid global contexts or holding onto a context after an operation finishes.
 
-## 11. Transaction và context gắn với thread
+## 11. Transactions and Thread-Bound Contexts
 
-LDAP protocol cơ bản không định nghĩa transaction tương đương transaction SQL; LDAP server không cung cấp transaction tổng quát cho một chuỗi operation theo mô hình relational database. Spring LDAP có hỗ trợ **client-side compensating transactions** qua **ContextSourceTransactionManager**.
+The core LDAP protocol does not define SQL-equivalent transactions; LDAP servers do not provide general multi-operation transactions like relational databases. Spring LDAP supports **client-side compensating transactions** via **ContextSourceTransactionManager**.
 
-Trong transaction được cấu hình đúng, Spring LDAP:
+In a properly configured transaction, Spring LDAP:
 
-- Ghi nhận trạng thái cần thiết trước các thao tác thay đổi.
-- Giữ cùng một DirContext trong phạm vi transaction.
-- Khi rollback, thực hiện các thao tác bù để cố gắng khôi phục trạng thái trước đó.
-- Khi commit, kết thúc transaction scope và giải phóng context.
+- Records necessary prior state before mutating operations.
+- Keeps the same `DirContext` within the transaction scope.
+- On rollback, executes compensating operations attempting to restore prior state.
+- On commit, ends the transaction scope and releases the context.
 
-Đây là **compensation phía client**, không phải server-side atomic transaction. Rollback bù có thể thất bại nếu directory thay đổi đồng thời, server không còn kết nối hoặc thao tác phục hồi không còn hợp lệ.
+This is **client-side compensation**, not a server-side atomic transaction. Compensating rollback can fail if the directory changes concurrently, the server disconnects, or the undo operation is no longer valid.
 
-### 11.1. Transaction-aware ContextSource
+### 11.1. Transaction-Aware ContextSource
 
-Template được cấu hình để dùng **TransactionAwareContextSourceProxy**, còn **ContextSourceTransactionManager** nhận ContextSource đích thực tế. Proxy làm cho DirContext được trả về nhận biết transaction: không đóng context giữa transaction và ghi lại các modification để có thể thực hiện compensation khi rollback.
+The Template is configured to use **TransactionAwareContextSourceProxy**, while **ContextSourceTransactionManager** receives the actual target `ContextSource`. The proxy makes returned `DirContext` instances transaction-aware: avoiding closing the context mid-transaction and recording modifications so compensation can run on rollback.
 
-Ví dụ wiring ở mức cấu hình:
+Configuration-level wiring example:
 
 ~~~java
 @Bean
@@ -479,9 +479,9 @@ LdapTemplate ldapTemplate(
 }
 ~~~
 
-Đây là ví dụ wiring, cần import các type Spring LDAP transaction và Spring transaction tương ứng. Bean ContextSource đích phải được cấu hình trước; Template dùng proxy, còn transaction manager dùng ContextSource gốc. Nếu Template dùng ContextSource gốc thay vì proxy, các operation có thể không được transaction-aware như mong đợi.
+This is a wiring example requiring the corresponding Spring LDAP transaction and Spring transaction imports. The target `ContextSource` bean must be configured first; the Template uses the proxy, whereas the transaction manager uses the underlying `ContextSource`. If the Template uses the raw `ContextSource` instead of the proxy, operations may not participate in transactions as expected.
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ~~~mermaid
 sequenceDiagram
@@ -492,19 +492,19 @@ sequenceDiagram
     participant L as LDAP server
     T->>M: begin transaction
     M->>P: bind transaction resource
-    P->>D: lấy context cho transaction
+    P->>D: acquire context for transaction
     T->>D: bind / modify / rename
     D->>L: LDAP operations
-    T->>M: commit hoặc rollback
-    M->>D: hoàn tất hoặc chạy compensation
-    M->>P: giải phóng transaction resource
+    T->>M: commit or rollback
+    M->>D: finalize or run compensation
+    M->>P: release transaction resource
 ~~~
 
-### 11.2. Transaction context không tự truyền sang thread khác
+### 11.2. Transaction Context Does Not Automatically Propagate to Other Threads
 
-Transaction resource của Spring LDAP được gắn với thread thực thi transaction (qua transaction synchronization/resource holder). Nếu code bên trong transaction gọi **@Async**, **CompletableFuture.runAsync(...)** hoặc submit sang Executor, worker thread không tự động nhận transaction context của thread gọi.
+Spring LDAP's transaction resource is bound to the thread executing the transaction (via transaction synchronization/resource holder). If code inside a transaction invokes **`@Async`**, **`CompletableFuture.runAsync(...)`**, or submits to an `Executor`, the worker thread does not automatically inherit the caller thread's transaction context.
 
-Ví dụ không an toàn về ranh giới transaction:
+Unsafe transaction-boundary example:
 
 ~~~java
 @Transactional("ldapTransactionManager")
@@ -512,37 +512,37 @@ public void updateDirectory() {
     ldapTemplate.modifyAttributes(...);
 
     CompletableFuture.runAsync(() -> {
-        // Đây là thread khác; không mặc định thuộc transaction trên.
+        // This is a different thread; not part of the transaction above by default.
         ldapTemplate.modifyAttributes(...);
     });
 }
 ~~~
 
-Operation bất đồng bộ có thể chạy sau khi transaction ngoài đã commit/rollback. Nó cũng có thể mượn một context khác và không được compensation cùng transaction. Nếu cần tính nhất quán, thiết kế một workflow riêng: transaction scope đồng bộ, outbox/job hoặc compensation rõ ràng; không kỳ vọng ThreadLocal tự lan sang executor.
+The async operation may run after the outer transaction commits or rolls back. It may also borrow a different context and not be compensated with the transaction. When consistency is needed, design an explicit workflow: synchronous transaction scope, outbox/job, or explicit compensation; never expect `ThreadLocal` to propagate automatically into executors.
 
-### 11.3. Transaction không phải mutex cho mọi thread
+### 11.3. A Transaction Is Not a Mutex Across All Threads
 
-Một transaction giữ context của nó trong một luồng công việc; nó không khóa directory cho các transaction khác hoặc các client khác. LDAP server vẫn có thể nhận thay đổi từ ứng dụng khác trong lúc compensation transaction đang chạy. Thiết kế phải tính tới concurrent update và khả năng rollback bù không khôi phục được chính xác snapshot cũ.
+A transaction holds its context for one execution flow; it does not lock the directory against other transactions or other clients. The LDAP server can still accept updates from other applications while a compensating transaction runs. Design must account for concurrent updates and the possibility that compensating rollback cannot restore an exact prior snapshot.
 
-## 12. ThreadLocal, SecurityContext và thông tin request
+## 12. ThreadLocal, SecurityContext, and Request State
 
-Một số framework lưu thông tin theo thread:
+Several frameworks store state per thread:
 
-| State | Phạm vi phổ biến | Tự chuyển sang thread khác? |
+| State | Typical Scope | Automatically Propagates to Other Threads? |
 | --- | --- | --- |
-| Spring transaction resource | Thread hiện tại | Không |
-| Spring SecurityContext | Theo SecurityContextHolder strategy | Không mặc định với executor tùy ý; cần wrapper/strategy phù hợp |
-| MDC/logging context | Thread hiện tại | Không mặc định |
-| Request attributes | Request thread | Không mặc định |
-| LDAP DirContext | Context instance cụ thể | Không chia sẻ đồng thời |
+| Spring transaction resource | Current thread | No |
+| Spring SecurityContext | Per `SecurityContextHolder` strategy | Not by default across arbitrary executors; requires proper wrapper/strategy |
+| MDC / logging context | Current thread | Not by default |
+| Request attributes | Request thread | Not by default |
+| LDAP `DirContext` | Specific context instance | Never share concurrently |
 
-Không dùng ThreadLocal để giữ một DirContext vô thời hạn. Thread pool tái sử dụng worker thread cho request khác; nếu context/credential không được dọn đúng, request sau có thể vô tình chạy dưới identity trước đó hoặc dùng state cũ.
+Never use `ThreadLocal` to hold a `DirContext` indefinitely. Thread pools reuse worker threads across different requests; if context/credentials are not cleaned up properly, a later request could inadvertently run under an earlier identity or stale state.
 
-Nếu cần truyền SecurityContext hoặc trace context sang worker, dùng cơ chế propagation được framework hỗ trợ. Chỉ truyền identity/authorization information cần thiết và để worker lấy context LDAP mới qua Template/ContextSource. Không truyền trực tiếp DirContext hoặc NamingEnumeration qua queue.
+If you need to pass `SecurityContext` or trace context to workers, use framework-supported propagation mechanisms. Pass only necessary identity/authorization info and let the worker acquire a fresh LDAP context via Template/`ContextSource`. Never pass `DirContext` or `NamingEnumeration` directly through a queue.
 
-## 13. Asynchronous execution và parallel stream
+## 13. Asynchronous Execution and Parallel Streams
 
-Mỗi task async nên nhận dữ liệu bất biến (DN đã xác minh, query parameters, correlation ID) và tự gọi LdapTemplate. Không đóng gói context trong lambda.
+Each async task should receive immutable inputs (validated DN, query parameters, correlation ID) and invoke `LdapTemplate` itself. Never capture a context inside a lambda.
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -566,20 +566,20 @@ CompletableFuture<PersonDto> loadPersonAsync(
 }
 ~~~
 
-Mỗi lần lookup được Template quản lý context riêng. DTO được trả về không giữ JNDI resource. Ví dụ giả định **PersonDto** là immutable record/class có constructor tương ứng.
+Each lookup has its own context managed by the Template. The returned DTO holds no JNDI resources. The example assumes **PersonDto** is an immutable record/class with a matching constructor.
 
-### 13.1. Parallel stream không tự làm LDAP an toàn hơn
+### 13.1. Parallel Streams Do Not Make LDAP Safer Automatically
 
 ~~~java
-// Không chia sẻ một context giữa các phần tử của parallel stream.
+// Do not share a single context across elements of a parallel stream.
 names.parallelStream().forEach(name -> {
     ldapTemplate.lookup(name, mapper);
 });
 ~~~
 
-Mẫu này không chia sẻ context trực tiếp nếu mapper stateless và mỗi lookup đi qua Template, nhưng nó có thể tạo nhiều LDAP operation đồng thời ngoài dự kiến. Số thread của parallel stream thường không được thiết kế theo giới hạn pool LDAP/server. Ưu tiên Executor có giới hạn concurrency rõ ràng và theo dõi pool waiters.
+This pattern does not directly share a context if the mapper is stateless and each lookup goes through the Template, yet it can unleash unexpected numbers of concurrent LDAP operations. Parallel stream thread counts are not tuned to LDAP pool/server limits. Prefer an `Executor` with explicit concurrency bounds and monitor pool waiters.
 
-### 13.2. Giới hạn concurrency trước khi chạm LDAP
+### 13.2. Bounding Concurrency Before Hitting LDAP
 
 ~~~java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -595,30 +595,30 @@ ExecutorService ldapExecutor = new ThreadPoolExecutor(
 );
 ~~~
 
-Ví dụ này giới hạn số task đồng thời và kích thước queue; giá trị 4/8/100 chỉ là minh họa. Cần tính cùng max-active của LDAP pool, số application replicas, server connection limits, latency và yêu cầu response time. Đóng executor khi application shutdown.
+This example caps concurrent tasks and queue size; 4/8/100 are illustrative numbers only. Factor in the LDAP pool's `max-active`, application replica count, server connection limits, latency, and response-time targets. Shut down the executor on application shutdown.
 
-## 14. Thread-safe không có nghĩa nghiệp vụ không có race condition
+## 14. Thread-Safe Does Not Mean Business Logic Is Free of Race Conditions
 
-Ngay cả khi mỗi thread có context riêng và dùng chung Template đúng cách, hai operation vẫn có thể cạnh tranh trên cùng một LDAP entry. Thread-safety của client không tạo transaction cho toàn bộ chuỗi nghiệp vụ.
+Even when every thread has its own context and shares the Template properly, two operations can still race on the same LDAP entry. Client thread safety does not create a transaction over an entire multi-step business sequence.
 
-Ví dụ read-modify-write:
+Read-modify-write example:
 
 ~~~text
-Entry ban đầu: description = "A"
+Initial entry: description = "A"
 
-Thread 1 đọc "A"
-Thread 2 đọc "A"
-Thread 1 ghi "B"
-Thread 2 ghi "C"
+Thread 1 reads "A"
+Thread 2 reads "A"
+Thread 1 writes "B"
+Thread 2 writes "C"
 
-Kết quả cuối: "C"
+Final result: "C"
 ~~~
 
-Không có lỗi chia sẻ object Java ở ví dụ này; đây là **lost update** ở cấp nghiệp vụ. Context riêng chỉ đảm bảo các request không dùng chung một phiên JNDI. Nó không ngăn một request ghi đè kết quả của request khác.
+There is no Java object-sharing bug in this example; this is a business-level **lost update**. Separate contexts only ensure requests do not share a JNDI session. They do not stop one request from overwriting another request's changes.
 
-### 14.1. Một LDAP ModifyRequest và nhiều request là hai phạm vi khác nhau
+### 14.1. One LDAP ModifyRequest vs. Multiple Requests Are Different Scopes
 
-LDAP server xử lý các modification trong **một ModifyRequest** như một operation trên một entry. Nhưng chuỗi gồm Search, kiểm tra business rule, rồi Modify là nhiều operation; một client khác có thể thay đổi entry giữa các bước đó.
+The LDAP server processes modifications within **a single ModifyRequest** as one operation on one entry. However, a sequence of Search, business-rule evaluation, and then Modify spans multiple operations; another client can alter the entry between steps.
 
 ~~~text
 Search entry
@@ -626,59 +626,59 @@ Search entry
   -> Modify entry
 ~~~
 
-Đừng xem chuỗi trên là transaction nguyên tử. Nếu nghiệp vụ cần kiểm tra trạng thái trước khi ghi, cân nhắc **assertion control** nếu server hỗ trợ, version attribute, lock nghiệp vụ hoặc thiết kế operation idempotent. Phải kiểm tra capability server và result code khi assertion không còn đúng.
+Never treat that sequence as an atomic transaction. If business rules require pre-write state checks, consider an **assertion control** if supported by the server, a version attribute, business locking, or idempotent operations. Verify server capability and result codes when the assertion no longer holds.
 
-### 14.2. Add cùng một DN đồng thời
+### 14.2. Concurrent Add of the Same DN
 
-Hai thread có thể cùng kiểm tra DN chưa tồn tại rồi cùng gọi Add. Một request thành công; request còn lại thường nhận **entryAlreadyExists (68)**. Đây là kết quả cạnh tranh bình thường ở directory, không phải lý do để dùng chung context hoặc khóa toàn bộ ứng dụng.
+Two threads may both observe a DN does not exist and both call Add. One request succeeds; the other typically receives **`entryAlreadyExists` (68)**. This is normal directory contention, not a reason to share a context or lock the whole application.
 
-Ứng dụng cần xử lý duplicate theo semantics nghiệp vụ: đọc lại entry, xác minh nội dung có đúng đối tượng mong đợi hay không, rồi trả kết quả phù hợp. Không nuốt mọi lỗi 68 và báo thành công khi chưa xác minh.
+The application must handle duplicates according to business semantics: re-read the entry, verify whether its content matches the expected object, and return an appropriate result. Never swallow all code-68 errors and report success without verification.
 
-### 14.3. Connection pool không phải khóa entry
+### 14.3. A Connection Pool Is Not an Entry Lock
 
-Pool giới hạn số context/connection đồng thời và tái sử dụng resource. Nó không đảm bảo hai thread không sửa cùng một DN. Nếu cần tránh lost update, dùng cơ chế kiểm soát cạnh tranh của directory hoặc thiết kế domain phù hợp; tăng/giảm pool size không giải quyết tính nguyên tử nghiệp vụ.
+A pool caps concurrent contexts/connections and reuses resources. It does not prevent two threads from editing the same DN. To prevent lost updates, use directory concurrency controls or suitable domain design; growing or shrinking the pool size does not solve business-level atomicity.
 
-## 15. Phân tách context theo identity và quyền truy cập
+## 15. Separating Contexts by Identity and Access Permissions
 
-Trong nhiều hệ thống, ứng dụng dùng một **service account** cho các thao tác repository. Trong một số luồng, ứng dụng lại bind bằng credential của chính người dùng để xác thực hoặc thực hiện thao tác dưới quyền của họ. Hai trường hợp này không nên bị trộn trong cùng một context dùng chung.
+In many systems, the application uses a **service account** for repository operations. In certain flows, it binds with a user's own credentials to authenticate or perform operations under their permissions. These two cases must not be mixed inside a single shared context.
 
-| Trường hợp | Context phù hợp | Lưu ý |
+| Case | Suitable Context | Notes |
 | --- | --- | --- |
-| Repository/service account | Read-only hoặc read-write context từ ContextSource cấu hình sẵn | Có thể pool theo từng loại context nếu environment/credential đồng nhất |
-| Xác thực user | Context được tạo theo principal/password của user | Không cache hoặc chia sẻ context xác thực giữa user |
-| Password change/user operation | Context/extended operation theo API và policy server | Dùng TLS/SASL protection và đúng quyền |
-| Admin reset | Context với delegated admin identity tối thiểu | Không dùng context user hiện tại để reset người khác |
+| Repository / service account | Read-only or read-write context from a preconfigured `ContextSource` | Can be pooled per context type if environment/credentials are uniform |
+| User authentication | Context created with user's principal/password | Never cache or share authentication contexts across users |
+| Password change / user operation | Context/extended operation per API and server policy | Use TLS/SASL protection and proper permissions |
+| Admin reset | Context with minimal delegated admin identity | Never use the current user's context to reset someone else |
 
-### 15.1. Không để credential người dùng rò qua pool
+### 15.1. Do Not Leak User Credentials Through the Pool
 
-Pool thông thường giả định cùng loại context có cùng environment và credential. Nếu mỗi request dùng một principal/password khác nhau, không thể mặc định lấy context từ pool rồi thay credential bằng cách sửa environment trên context đang mượn. Hành vi này có thể gây nhầm identity hoặc trả context về pool với state không mong đợi.
+Standard pools assume contexts of the same kind share the same environment and credentials. If each request uses a different principal/password, you cannot safely borrow a pooled context and swap credentials by mutating environment properties on the borrowed context. Doing so risks identity mix-ups or returning a context to the pool in an unexpected state.
 
-Với per-user authentication, dùng API tạo context theo credential cụ thể, xử lý/đóng ngay sau xác thực và không lưu password hoặc context trong singleton. Kiểm tra kỹ giới hạn pooling được tài liệu hóa cho phiên bản Spring LDAP đang chạy.
+For per-user authentication, use the credential-specific context API, process/close immediately after authentication, and never store passwords or contexts in singletons. Carefully check documented pooling limitations for your Spring LDAP version.
 
-### 15.2. Không dựa vào ThreadLocal để chọn LDAP user
+### 15.2. Do Not Rely on ThreadLocal to Select the LDAP User
 
-Nếu một AuthenticationSource đọc principal từ ThreadLocal, cần bảo đảm nó được thiết lập và dọn trong cùng request thread. Khi chạy async, worker thread có thể không có principal đó; nếu pool vẫn được dùng, context có thể không mang identity mà code mong đợi. Ưu tiên truyền identity đã xác minh một cách tường minh tới service tạo context phù hợp.
+If an `AuthenticationSource` reads the principal from a `ThreadLocal`, ensure it is set and cleared on the same request thread. When running asynchronously, worker threads may lack that principal; if pooling is still active, a context may not carry the identity the code expects. Prefer passing the verified identity explicitly to a service that acquires an appropriate context.
 
-## 16. Anti-pattern thường gặp
+## 16. Common Anti-Patterns
 
-| Anti-pattern | Rủi ro | Cách sửa |
+| Anti-pattern | Risk | Fix |
 | --- | --- | --- |
-| Giữ một DirContext trong field singleton | Concurrent access, close sớm, lẫn controls | Dùng LdapTemplate hoặc context riêng theo callback |
-| Giữ NamingEnumeration sau khi callback kết thúc | Enumeration phụ thuộc context đã đóng | Duyệt hết trong scope và materialize kết quả |
-| Trả DirContext từ executeReadOnly | Template đóng/return context sau callback | Trả DTO/list, không trả context |
-| Dùng một DirContextOperations mutable cho nhiều request | Modification state bị trộn | Lookup instance mới cho từng operation |
-| Dùng một paging processor cho mọi request | Cookie/state trang bị ghi đè | Tạo processor mới theo chuỗi paging |
-| SingleContextSource singleton giữ một context chung | Nhiều request chia sẻ underlying context | Dùng doWithSingleContext cho từng callback |
-| Pool context theo credential user nhưng không phân biệt identity | Request có thể dùng credential của user khác | Context xác thực riêng; không pool per-user theo cấu hình đồng nhất |
-| Chạy async và mong transaction tự truyền | Worker không thuộc transaction gốc | Thiết kế transaction scope đồng bộ hoặc workflow riêng |
-| Tăng HTTP thread pool để chữa pool cạn | Tăng waiter và áp lực lên LDAP server | Đo context hold time, giới hạn concurrency |
-| Nghĩ thread-safe đồng nghĩa không lost update | Ghi đè dữ liệu nghiệp vụ | Dùng assertion/version/idempotency phù hợp |
+| Keeping a `DirContext` in a singleton field | Concurrent access, premature close, mixed controls | Use `LdapTemplate` or per-callback contexts |
+| Keeping `NamingEnumeration` after callback finishes | Enumeration depends on a closed context | Consume and close within scope, materializing results |
+| Returning `DirContext` from `executeReadOnly` | Template closes/returns context after callback | Return DTO/list, never the context |
+| Sharing one mutable `DirContextOperations` across requests | Modification state gets mixed | Look up a fresh instance per operation |
+| Sharing one paging processor across all requests | Page cookie/state gets overwritten | Create a fresh processor per paging sequence |
+| Singleton `SingleContextSource` holding a shared context | Multiple requests share the underlying context | Use `doWithSingleContext` per callback |
+| Pooling user-credential contexts without isolating identities | Requests may use another user's credentials | Dedicated auth contexts; do not pool per-user under uniform pool config |
+| Running async expecting transaction propagation | Worker does not belong to original transaction | Design synchronous transaction scope or separate workflow |
+| Increasing HTTP thread pool to cure pool exhaustion | Increases waiters and LDAP server pressure | Measure context hold time, bound concurrency |
+| Assuming thread-safe means no lost updates | Business data overwrites | Use assertion/version/idempotency appropriately |
 
-## 17. Kiểm thử đồng thời với directory thật
+## 17. Concurrency Testing Against a Real Directory
 
-Unit test mock LdapTemplate có thể xác minh service gọi đúng method, nhưng không chứng minh được context pooling, JNDI concurrency, controls hoặc LDAP server behavior. Cần integration test với directory riêng (ví dụ OpenLDAP/UnboundID test server phù hợp với stack) và fixture có thể reset.
+Unit tests mocking `LdapTemplate` can verify that a service calls the right methods, yet cannot prove context pooling, JNDI concurrency, controls, or LDAP server behavior. You need integration tests with a dedicated directory (e.g., OpenLDAP/UnboundID test server matching your stack) and resettable fixtures.
 
-### 17.1. Test nhiều thread dùng chung LdapTemplate
+### 17.1. Testing Multiple Threads Sharing LdapTemplate
 
 ~~~java
 import java.util.List;
@@ -723,143 +723,143 @@ class LdapTemplateConcurrencyIT {
 }
 ~~~
 
-Đây là mẫu integration test; cần fixture DN đã tồn tại, Spring Boot LDAP config và JUnit dependency. Test dùng cùng singleton Template nhưng mỗi lời gọi Template tự quản lý context của operation. Nếu project dùng Java trước 16, thay **Stream.toList()** bằng **Collectors.toList()**.
+This is an integration test template; it requires an existing DN fixture, Spring Boot LDAP configuration, and JUnit dependencies. The test uses the same singleton Template while each Template call manages its operation's context. If the project targets Java earlier than 16, replace **`Stream.toList()`** with **`Collectors.toList()`**.
 
-### 17.2. Test giới hạn pool
+### 17.2. Testing Pool Limits
 
-Thiết lập pool có max-active nhỏ trong môi trường test, sau đó tạo nhiều task đồng thời. Đo:
+Configure a pool with a small `max-active` in the test environment, then launch many concurrent tasks. Measure:
 
-- Thời gian borrow context.
-- Số task chờ.
-- Số operation đang chạy.
-- Kết quả khi pool cạn hoặc timeout.
-- Context có được trả về sau exception hay không.
+- Context borrow duration.
+- Number of waiting tasks.
+- Active operation count.
+- Outcome when the pool exhausts or times out.
+- Whether contexts are returned after exceptions.
 
-Không khẳng định một con số latency cố định; test nên xác minh hành vi và không rò context sau khi mọi task hoàn tất.
+Do not assert a fixed latency number; tests should verify behavior and zero context leaks once all tasks complete.
 
-### 17.3. Test xác nhận context không bị chia sẻ
+### 17.3. Testing That Contexts Are Not Shared
 
-Nếu có code callback cần lấy context trực tiếp, có thể instrument ContextSource trong test để ghi nhận identity của context theo operation. Xác minh các callback đồng thời không thao tác trên cùng một context instance. Không chỉ so sánh TCP connection ID vì provider/pool có thể tái sử dụng tài nguyên vật lý dưới nhiều context instance.
+If callback code acquires contexts directly, you can instrument `ContextSource` in tests to record context identity per operation. Assert that concurrent callbacks never operate on the same context instance. Do not compare only TCP connection IDs, since providers/pools may reuse physical resources beneath distinct context instances.
 
-### 17.4. Test paging dùng cùng context
+### 17.4. Testing Paging with the Same Context
 
-Chuẩn bị đủ dữ liệu vượt page size và gọi paging qua **SingleContextSource.doWithSingleContext**. Xác minh:
+Seed enough entries to exceed page size and execute paging via **`SingleContextSource.doWithSingleContext`**. Verify:
 
-- Tổng số entry nhận được đúng fixture.
-- Không có trang bị lặp hoặc bỏ sót.
-- Processor/cookie được tạo mới cho từng lần gọi.
-- Hai request paging đồng thời không dùng chung processor/cookie.
+- Total entries match the fixture.
+- No pages are duplicated or skipped.
+- A fresh processor/cookie is created per call.
+- Two concurrent paging requests do not share processor/cookie state.
 
-### 17.5. Test transaction không lan sang async
+### 17.5. Testing That Transactions Do Not Propagate to Async
 
-Tạo integration test chứng minh operation trong transaction chính được compensation theo cấu hình, trong khi task async là operation độc lập và không được xem là một phần của transaction đó. Không viết test dựa vào timing ngẫu nhiên; dùng CountDownLatch/barrier để điều khiển thứ tự.
+Write an integration test proving operations inside the main transaction are compensated per configuration, whereas an async task runs as an independent operation and is not treated as part of that transaction. Never write tests relying on random timing; use `CountDownLatch`/barriers to control ordering.
 
-## 18. Troubleshooting theo triệu chứng
+## 18. Troubleshooting by Symptom
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| ConcurrentModification/LDAP exception ngẫu nhiên | Dùng chung DirContext hoặc mutable object | Tìm field singleton chứa context/adapter/enumeration |
-| Enumeration lỗi sau callback | Enumeration bị trả ra ngoài scope | Duyệt và đóng trong callback |
-| Pool cạn dù request ít | Context không được đóng/return, enumeration bị giữ | Đo active/idle, xem exception path và callback block |
-| Request sau dùng sai identity | Pool ghép với AuthenticationSource theo user | Kiểm tra context credential và cấu hình pool |
-| Paging lặp trang hoặc invalid cookie | Mỗi trang dùng context khác hoặc processor bị chia sẻ | Giữ cùng SingleContextSource scope; processor riêng |
-| Async operation không rollback | Transaction resource gắn với thread gốc | Không giả định transaction truyền qua Executor |
-| Hai request ghi đè description | Lost update ở cấp nghiệp vụ | Kiểm tra read-modify-write; dùng assertion/version nếu server hỗ trợ |
-| Add cùng DN có lúc báo 68 | Hai request cùng Add | Đọc lại và xác minh entry sau duplicate |
-| Tăng worker làm latency tăng | Pool/server không theo kịp concurrency | Giới hạn executor, đo borrow wait và LDAP latency |
-| Context lỗi sau khi trả pool | Connection stale hoặc state không được reset | Bật validation, invalidation và kiểm tra wrapper/version |
+| Intermittent `ConcurrentModification`/LDAP exceptions | Shared `DirContext` or mutable object | Search singleton fields holding contexts/adapters/enumerations |
+| Enumeration errors after callback | Enumeration leaked outside scope | Consume and close inside the callback |
+| Pool exhausted despite low request rate | Context unclosed/unreturned, enumeration held | Check active/idle metrics, exception paths, and blocking callbacks |
+| Subsequent requests use wrong identity | Pool paired with per-user `AuthenticationSource` | Inspect context credentials and pool config |
+| Paging repeats pages or gets invalid cookie | Different context per page or shared processor | Keep within one `SingleContextSource` scope; dedicated processor |
+| Async operation does not roll back | Transaction resource bound to original thread | Do not assume transactions propagate across `Executor` |
+| Two requests overwrite `description` | Business-level lost update | Check read-modify-write; use assertion/version if server supports it |
+| Adding same DN sometimes returns 68 | Two requests called Add concurrently | Re-read and verify entry after duplicate error |
+| Adding workers increases latency | Pool/server cannot sustain concurrency | Bound executor, measure borrow wait and LDAP latency |
+| Context fails after returning to pool | Stale connection or unreset state | Enable validation, invalidation, and check wrapper/version |
 
-### 18.1. Quy trình chẩn đoán
+### 18.1. Diagnostic Flowchart
 
 ~~~mermaid
 flowchart TD
-    A["Lỗi khi nhiều thread gọi LDAP"] --> B{"Có chia sẻ DirContext?"}
-    B -->|Có| C["Tách context theo operation/callback"]
-    B -->|Không| D{"Có giữ enumeration hoặc processor?"}
-    D -->|Có| E["Giới hạn resource trong một scope"]
-    D -->|Không| F{"Pool có cạn hoặc credential lẫn?"}
-    F -->|Có| G["Kiểm tra pool metrics và AuthenticationSource"]
-    F -->|Không| H{"Có race ở read-modify-write?"}
-    H -->|Có| I["Thêm assertion/version hoặc xử lý conflict"]
-    H -->|Không| J["Kiểm tra server limits, timeout và logs"]
-    C --> K["Integration test concurrency"]
+    A["Error when multiple threads call LDAP"] --> B{"Is DirContext shared?"}
+    B -->|Yes| C["Isolate context per operation/callback"]
+    B -->|No| D{"Is enumeration or processor retained?"}
+    D -->|Yes| E["Scope resources within one block"]
+    D -->|No| F{"Pool exhausted or credentials mixed?"}
+    F -->|Yes| G["Check pool metrics and AuthenticationSource"]
+    F -->|No| H{"Race on read-modify-write?"}
+    H -->|Yes| I["Add assertion/version or conflict handling"]
+    H -->|No| J["Check server limits, timeouts, and logs"]
+    C --> K["Concurrency integration test"]
     E --> K
     G --> K
     I --> K
     J --> K
 ~~~
 
-## 19. Checklist trước khi triển khai đa luồng
+## 19. Pre-Deployment Multi-Threading Checklist
 
 ~~~text
-[ ] LdapTemplate được cấu hình xong trước khi phục vụ request
-[ ] ContextSource không bị mutate khi đang dùng
-[ ] Không giữ DirContext/LdapContext trong singleton field
-[ ] Mỗi callback trực tiếp có context scope rõ ràng
-[ ] NamingEnumeration được duyệt và đóng trước khi callback kết thúc
-[ ] DirContextOperations/entity mutable không chia sẻ giữa request
-[ ] Pool read-only/read-write được cấu hình theo server capacity
-[ ] Không pool credential theo user nếu environment không đồng nhất
-[ ] Paged-results processor/cookie được tạo riêng theo request
-[ ] SingleContextSource chỉ bao quanh một workflow/callback
-[ ] Transaction-aware ContextSource được wiring đúng
-[ ] Không mong transaction/SecurityContext tự truyền qua Executor
-[ ] Business-level lost update được xử lý riêng
-[ ] Executor concurrency phù hợp với LDAP pool và server
-[ ] Integration test bao gồm concurrency, pool exhaustion và paging
-[ ] Logs/metrics không lộ password hoặc credential
+[ ] LdapTemplate is fully configured before serving requests
+[ ] ContextSource is not mutated while in use
+[ ] No DirContext/LdapContext stored in singleton fields
+[ ] Every direct callback has an explicit context scope
+[ ] NamingEnumeration is consumed and closed before callback exits
+[ ] Mutable DirContextOperations/entities are not shared across requests
+[ ] Read-only/read-write pools are sized to server capacity
+[ ] User credentials are not pooled if environments are non-uniform
+[ ] Paged-results processor/cookie is created separately per request
+[ ] SingleContextSource wraps only a single workflow/callback
+[ ] Transaction-aware ContextSource is wired properly
+[ ] Transaction/SecurityContext is not expected to propagate across Executors automatically
+[ ] Business-level lost updates are handled explicitly
+[ ] Executor concurrency aligns with LDAP pool and server capacity
+[ ] Integration tests cover concurrency, pool exhaustion, and paging
+[ ] Logs/metrics never expose passwords or credentials
 ~~~
 
-## 20. Bài thực hành, câu hỏi ôn tập và ghi nhớ
+## 20. Hands-on Exercises, Review Questions, and Key Takeaways
 
-### 20.1. Bài thực hành
+### 20.1. Hands-on Exercises
 
-1. Khai báo một singleton LdapTemplate và gọi lookup đồng thời từ 8 thread.
-2. Viết một service sai có field DirContext dùng chung; giải thích vì sao JNDI không bảo đảm thread safety cho instance đó.
-3. Chuyển service sang executeReadOnly/executeReadWrite callback và bảo đảm context không thoát khỏi callback.
-4. Viết một search trả List DTO; đóng NamingEnumeration trong finally.
-5. Tạo pool có max-active nhỏ và quan sát borrow wait khi nhiều task cùng gọi LDAP.
-6. Dùng AuthenticationSource theo user trong môi trường lab, sau đó kiểm tra giới hạn khi kết hợp với PoolingContextSource.
-7. Viết paged search qua SingleContextSource.doWithSingleContext; tạo processor riêng cho mỗi request.
-8. Cấu hình ContextSourceTransactionManager và TransactionAwareContextSourceProxy; thử rollback bù trong lab.
-9. Gọi một operation bằng Executor bên trong transaction và chứng minh worker không tự thuộc transaction gốc.
-10. Tạo hai request cùng đọc/sửa một attribute; quan sát lost update và đề xuất cơ chế assertion/version nếu server hỗ trợ.
-11. Viết integration test với CountDownLatch để điều khiển hai operation chạy đồng thời.
-12. Ghi lại metrics active/idle/waiter và xác định pool size phù hợp với tải test.
+1. Declare a singleton `LdapTemplate` and invoke `lookup` concurrently from 8 threads.
+2. Write an intentionally flawed service with a shared `DirContext` field; explain why JNDI does not guarantee thread safety for that instance.
+3. Refactor the service to `executeReadOnly`/`executeReadWrite` callbacks and ensure the context never escapes the callback.
+4. Write a search returning a `List` of DTOs; close `NamingEnumeration` in `finally`.
+5. Configure a pool with a small `max-active` and observe borrow wait when multiple tasks call LDAP concurrently.
+6. Use a per-user `AuthenticationSource` in a lab environment, then test the limitation when combined with `PoolingContextSource`.
+7. Write a paged search using `SingleContextSource.doWithSingleContext`; instantiate a separate processor per request.
+8. Configure `ContextSourceTransactionManager` and `TransactionAwareContextSourceProxy`; test compensating rollback in the lab.
+9. Invoke an operation via an `Executor` inside a transaction and prove the worker does not automatically join the original transaction.
+10. Have two requests concurrently read/update an attribute; observe the lost update and propose an assertion/version mechanism if supported by the server.
+11. Write an integration test using `CountDownLatch` to coordinate two concurrent operations.
+12. Record active/idle/waiter metrics and determine an appropriate pool size for the test workload.
 
-### 20.2. Câu hỏi ôn tập
+### 20.2. Review Questions
 
-1. Vì sao một LdapTemplate singleton có thể được gọi từ nhiều thread trong khi một DirContext không nên được chia sẻ đồng thời?
-2. ContextSource tạo/cấp những loại context nào?
-3. JNDI định nghĩa thế nào về concurrent access trên cùng Context instance?
-4. Vì sao NamingEnumeration còn mở có nghĩa operation chưa kết thúc?
-5. Tại sao không trả DirContext hoặc NamingEnumeration ra khỏi executeReadOnly callback?
-6. DirContextOperations có thể gây data race như thế nào?
-7. Pool read-only và read-write context có vai trò gì?
-8. Vì sao PoolingContextSource có giới hạn khi dùng AuthenticationSource theo user?
-9. SingleContextSource giải quyết vấn đề gì khi dùng paged results control?
-10. Vì sao mỗi request paging cần processor/cookie riêng?
-11. Spring LDAP transaction là server-side transaction hay client-side compensation?
-12. Vì sao transaction resource không tự truyền sang thread của CompletableFuture?
-13. Thread-safe ở client có ngăn lost update trên LDAP entry không?
-14. Khi pool cạn, nên đo những chỉ số nào trước khi tăng max-active?
-15. Làm thế nào kiểm thử rằng một Template dùng chung an toàn trong tải đồng thời?
+1. Why can a singleton `LdapTemplate` be called from multiple threads while a `DirContext` should not be shared concurrently?
+2. Which kinds of contexts does `ContextSource` create/supply?
+3. How does JNDI define concurrent access on the same `Context` instance?
+4. Why does an open `NamingEnumeration` mean the operation has not finished?
+5. Why must `DirContext` or `NamingEnumeration` never be returned from an `executeReadOnly` callback?
+6. How can `DirContextOperations` cause data races?
+7. What are the roles of read-only and read-write context pools?
+8. Why does `PoolingContextSource` have limitations when used with a per-user `AuthenticationSource`?
+9. What problem does `SingleContextSource` solve when using the paged results control?
+10. Why does each paging request need its own processor/cookie?
+11. Are Spring LDAP transactions server-side transactions or client-side compensation?
+12. Why does the transaction resource not propagate automatically to a `CompletableFuture` thread?
+13. Does client-side thread safety prevent lost updates on LDAP entries?
+14. When a pool runs out, which metrics should you inspect before increasing `max-active`?
+15. How do you test that a shared Template is safe under concurrent load?
 
-### 20.3. Ghi nhớ
+### 20.3. Key Takeaways
 
-**LdapTemplate và ContextSource** thường là bean dùng chung sau khi cấu hình hoàn tất. Template tự quản lý việc lấy context, thao tác LDAP, duyệt enumeration và đóng resource. **DirContext/LdapContext** không được JNDI bảo đảm đồng bộ khi nhiều thread truy cập cùng một instance; mỗi operation cần context scope riêng. **NamingEnumeration**, **DirContextOperations**, processor có state và request controls cũng phải được giữ trong đúng phạm vi sở hữu.
+**LdapTemplate and ContextSource** are normally shared beans once configured. The Template automatically manages acquiring contexts, running LDAP operations, iterating enumerations, and closing resources. **DirContext/LdapContext** is not guaranteed by JNDI to be synchronized when multiple threads access the same instance; each operation needs its own context scope. **NamingEnumeration**, **DirContextOperations**, stateful processors, and request controls must likewise stay within their proper ownership scope.
 
-Connection pool tái sử dụng context sau khi caller trả resource; pool không biến context thành object chia sẻ đồng thời và cũng không phải khóa entry. **SingleContextSource** giữ cùng context trong một callback khi protocol flow như paging yêu cầu; **TransactionAwareContextSourceProxy** và **ContextSourceTransactionManager** hỗ trợ client-side compensating transaction gắn với thread. Async task là luồng công việc riêng; truyền DTO/identity cần thiết và để worker lấy context mới. Cuối cùng, thread safety không thay thế xử lý lost update hoặc concurrency rule ở cấp nghiệp vụ.
+Connection pools reuse contexts after callers return resources; pooling does not turn a context into a concurrently shareable object and is not an entry lock. **SingleContextSource** holds the same context across a callback when protocol flows like paging require it; **TransactionAwareContextSourceProxy** and **ContextSourceTransactionManager** support thread-bound client-side compensating transactions. Async tasks are separate execution flows; pass immutable DTOs/identities and let workers acquire fresh contexts. Finally, thread safety does not replace handling lost updates or business-level concurrency rules.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): quản lý context, search, executeReadOnly và executeReadWrite.
-- [Spring LDAP — ContextSource API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/ContextSource.html): tạo/cấp read-only, read-write và authenticated context.
-- [Spring LDAP — Pooling Support](https://docs.spring.io/spring-ldap/reference/pooling.html): pool, validation, read-only/read-write pool và giới hạn AuthenticationSource.
-- [Spring LDAP — SingleContextSource API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/SingleContextSource.html): giữ một context trong callback.
-- [Spring LDAP — Processing the DirContext](https://docs.spring.io/spring-ldap/reference/processing-the-dircontext.html): DirContextProcessor, request controls và paged results.
-- [Spring LDAP — Transaction Support](https://docs.spring.io/spring-ldap/reference/transaction-support.html): ContextSourceTransactionManager và compensating transaction.
-- [Spring LDAP — TransactionAwareContextSourceProxy API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/transaction/compensating/manager/TransactionAwareContextSourceProxy.html): context gắn với transaction.
-- [Oracle Java SE — Context, Concurrent Access](https://docs.oracle.com/en/java/javase/24/docs/api/java.naming/javax/naming/Context.html): quy tắc concurrent access và NamingEnumeration lifecycle.
-- [Oracle JNDI FAQ — LDAP Contexts](https://docs.oracle.com/javase/tutorial/jndi/ldap/faq.html): JDK LDAP provider và chia sẻ context đa luồng.
-- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): executor và asynchronous task execution.
+- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): context management, search, `executeReadOnly`, and `executeReadWrite`.
+- [Spring LDAP — ContextSource API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/ContextSource.html): creating/supplying read-only, read-write, and authenticated contexts.
+- [Spring LDAP — Pooling Support](https://docs.spring.io/spring-ldap/reference/pooling.html): pooling, validation, read-only/read-write pools, and `AuthenticationSource` limitations.
+- [Spring LDAP — SingleContextSource API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/SingleContextSource.html): holding a single context across a callback.
+- [Spring LDAP — Processing the DirContext](https://docs.spring.io/spring-ldap/reference/processing-the-dircontext.html): `DirContextProcessor`, request controls, and paged results.
+- [Spring LDAP — Transaction Support](https://docs.spring.io/spring-ldap/reference/transaction-support.html): `ContextSourceTransactionManager` and compensating transactions.
+- [Spring LDAP — TransactionAwareContextSourceProxy API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/transaction/compensating/manager/TransactionAwareContextSourceProxy.html): transaction-bound contexts.
+- [Oracle Java SE — Context, Concurrent Access](https://docs.oracle.com/en/java/javase/24/docs/api/java.naming/javax/naming/Context.html): concurrent access rules and `NamingEnumeration` lifecycle.
+- [Oracle JNDI FAQ — LDAP Contexts](https://docs.oracle.com/javase/tutorial/jndi/ldap/faq.html): JDK LDAP provider and multi-threaded context sharing.
+- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): executors and asynchronous task execution.

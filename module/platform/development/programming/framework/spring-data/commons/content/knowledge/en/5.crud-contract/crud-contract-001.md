@@ -1,20 +1,20 @@
-# `save` và ý nghĩa kiểu trả về `<S extends T>`
+# `save` and the Meaning of Return Type `<S extends T>`
 
-Trong Spring Data, một lời gọi `repository.save(entity)` nhìn giống thao tác CRUD đơn giản. Tuy nhiên, chữ ký của nó chứa một quyết định quan trọng về kiểu dữ liệu:
+In Spring Data, a `repository.save(entity)` call looks like a simple CRUD operation. However, its signature carries an important type-system decision:
 
 ```java
 <S extends T> S save(S entity);
 ```
 
-Phương thức không chỉ nhận và trả lại kiểu miền `T` của repository. Nó khai báo một tham số kiểu riêng `S`, giới hạn `S` nằm trong họ kiểu của `T`, rồi liên kết kiểu đầu vào với kiểu kết quả. Hiểu liên kết này giúp đọc API chính xác, tránh ép kiểu không cần thiết và sử dụng đúng đối tượng sau khi lưu.
+The method does not simply accept and return the repository's domain type `T`. It declares its own type parameter `S`, constrains `S` within the type hierarchy of `T`, and binds the input type to the result type. Understanding this binding helps you read the API accurately, avoid unnecessary casts, and use the right object after saving.
 
-Bài này thuộc chương **Hợp đồng CRUD** của Spring Data Commons (`SPRING_DATA_COMMONS`). Ta sẽ phân biệt ba vấn đề thường bị trộn lẫn: **kiểu tĩnh của kết quả, instance thực tế được trả về và cơ chế lưu của từng module**. Các abstraction Commons thống nhất nhiều phần của hợp đồng, nhưng việc nhận diện đối tượng mới, mapping, auditing, kiểm soát phiên bản và giao dịch vẫn phụ thuộc khả năng cùng cấu hình của store.
+This lesson belongs to the **CRUD Contract** chapter of Spring Data Commons (`SPRING_DATA_COMMONS`). We will distinguish three issues that are often conflated: **the static type of the result, the actual instance returned, and the save mechanism of each module**. Commons abstractions unify many parts of the contract, but new-entity detection, mapping, auditing, version control, and transactions still depend on the store's capabilities and configuration.
 
-Các đoạn mã về generics là ví dụ đọc kiểu Java, không phải một ứng dụng persistence hoàn chỉnh. Khi thực thi, vẫn cần module Spring Data, mô hình được mapping hợp lệ, dependency tương thích và môi trường lưu trữ phù hợp.
+The code snippets about generics are Java type-reading examples, not a complete persistence application. At runtime, you still need a Spring Data module, a validly mapped model, compatible dependencies, and an appropriate storage environment.
 
-## 1. Đọc chữ ký từ ngoài vào trong
+## 1. Reading the Signature from the Outside In
 
-Một phần hợp đồng repository có hình dạng:
+Part of the repository contract has the shape:
 
 ```java
 public interface CrudRepository<T, ID> extends Repository<T, ID> {
@@ -22,52 +22,52 @@ public interface CrudRepository<T, ID> extends Repository<T, ID> {
 }
 ```
 
-Đây là đoạn trích để đọc chữ ký, không phải toàn bộ mã nguồn của interface.
+This is an excerpt for reading the signature, not the full source code of the interface.
 
-| Thành phần | Phạm vi | Ý nghĩa |
+| Element | Scope | Meaning |
 | --- | --- | --- |
-| `T` | Tham số kiểu của repository | Kiểu miền mà repository quản lý. |
-| `ID` | Tham số kiểu của repository | Kiểu định danh dùng trong các thao tác như `findById`. |
-| `<S extends T>` | Tham số kiểu của phương thức `save` | Mỗi lời gọi chọn một kiểu `S` phù hợp với giới hạn trên `T`. |
-| `S entity` | Tham số của phương thức | Đầu vào phải có kiểu phù hợp với `S`. |
-| `S` trước tên `save` | Kiểu trả về | Kết quả có cùng tham số kiểu `S` được xác định cho lời gọi. |
+| `T` | Repository type parameter | The domain type managed by the repository. |
+| `ID` | Repository type parameter | The identifier type used in operations such as `findById`. |
+| `<S extends T>` | Type parameter of the `save` method | Each call selects a type `S` conforming to the upper bound `T`. |
+| `S entity` | Method parameter | The input must have a type compatible with `S`. |
+| `S` before the name `save` | Return type | The result has the same type parameter `S` resolved for the call. |
 
-Nếu khai báo:
+If you declare:
 
 ```java
 interface DocumentRepository extends CrudRepository<Document, Long> {
 }
 ```
 
-thì `T` đã là `Document`, `ID` đã là `Long`. Chữ ký tương ứng của thao tác lưu có thể được đọc là:
+then `T` is already `Document`, and `ID` is already `Long`. The corresponding signature of the save operation can be read as:
 
 ```java
 <S extends Document> S save(S entity);
 ```
 
-`S` không phải một field của entity và không liên quan trực tiếp đến ID. Nó là tên tham số kiểu Java; tên có thể khác mà ý nghĩa vẫn giữ nguyên.
+`S` is not a field of the entity and is not directly tied to the ID. It is a Java type parameter name; the name could be different while the meaning remains the same.
 
-### 1.1. `extends` ở đây là giới hạn trên
+### 1.1. `extends` Here Is an Upper Bound
 
-`S extends T` cho phép `S` là chính `T` hoặc một kiểu con hợp lệ của `T`. Không nên đọc thành “chỉ nhận lớp con, không nhận `T`”.
+`S extends T` allows `S` to be `T` itself or a valid subtype of `T`. Do not read it as "accepts subclasses only, not `T`."
 
-Trong khai báo giới hạn của generics, `extends` cũng được dùng khi giới hạn là interface. Nó không có nghĩa mọi trường hợp đều là quan hệ kế thừa giữa hai lớp cụ thể.
+In generic bound declarations, `extends` is also used when the bound is an interface. It does not mean every case is an inheritance relationship between two concrete classes.
 
-### 1.2. Kiểu được chọn theo từng lời gọi
+### 1.2. The Type Is Chosen per Call
 
-Một repository quản lý `Document` có thể được dùng ở nhiều lời gọi với những kiểu `S` khác nhau, nếu mô hình thực tế và module cho phép lưu chúng:
+A repository managing `Document` can be used across multiple calls with different types `S`, provided the actual model and module allow saving them:
 
 ```text
-Lời gọi 1: S = Invoice
-Lời gọi 2: S = Report
-Lời gọi 3: S = Document
+Call 1: S = Invoice
+Call 2: S = Report
+Call 3: S = Document
 ```
 
-Điều này không thay đổi kiểu `T` đã khai báo trên repository. Repository vẫn quản lý `Document`; phương thức bảo toàn thông tin kiểu thích hợp tại từng điểm gọi.
+This does not change the type `T` declared on the repository. The repository still manages `Document`; the method preserves the appropriate type information at each call site.
 
-## 2. Vì sao không chỉ viết `T save(T entity)`?
+## 2. Why Not Just Write `T save(T entity)`?
 
-Giả sử có mô hình tối giản để đọc generics:
+Suppose we have a minimal model for reading generics:
 
 ```java
 class Document {
@@ -80,40 +80,40 @@ class Report extends Document {
 }
 ```
 
-Những lớp rỗng này chỉ minh họa quan hệ kiểu. Chúng chưa có định danh hay mapping để chạy với một store.
+These empty classes only illustrate type relationships. They do not yet have an identifier or mapping to run against a store.
 
-Nếu phương thức có chữ ký `T save(T entity)` trên repository của `Document`, kiểu trả về chỉ được mô tả là `Document`:
+If the method had the signature `T save(T entity)` on the `Document` repository, the return type would only be described as `Document`:
 
 ```java
-// Giả sử API này chỉ khai báo: Document save(Document entity).
+// Suppose this API only declared: Document save(Document entity).
 Document saved = simplifiedRepository.save(new Invoice());
 ```
 
-Dù truyền một `Invoice`, hợp đồng này không giữ kiểu `Invoice` ở kết quả. Muốn gán kết quả cho biến `Invoice`, người gọi có thể phải ép kiểu hoặc thiết kế lại API.
+Even when passing an `Invoice`, this contract does not preserve the `Invoice` type on the result. To assign the result to an `Invoice` variable, the caller might have to cast or redesign the API.
 
-Với chữ ký của `CrudRepository`:
+With `CrudRepository`'s signature:
 
 ```java
 Invoice input = new Invoice();
 Invoice saved = documents.save(input);
 ```
 
-Java có thể suy luận `S` là `Invoice`. Vì tham số và kết quả cùng dùng `S`, không cần một cast để lấy kiểu trả về mong muốn.
+Java can infer `S` as `Invoice`. Because both the parameter and the result use `S`, no cast is needed to obtain the desired return type.
 
-Có thể hình dung:
+You can picture it as:
 
 ```text
 T = Document
     └── S = Invoice
-          ├── tham số: Invoice
-          └── kết quả: Invoice
+          ├── parameter: Invoice
+          └── result:    Invoice
 ```
 
-Đây là lợi ích của một **generic method**. Nó không phải bằng chứng rằng repository đã đổi thành `CrudRepository<Invoice, Long>`.
+This is the benefit of a **generic method**. It is not evidence that the repository has changed into `CrudRepository<Invoice, Long>`.
 
-### 2.1. `S = T` vẫn là trường hợp bình thường
+### 2.1. `S = T` Is Still the Normal Case
 
-Nếu repository quản lý trực tiếp một loại `LearningTask`, không có phân cấp lớp cần quan tâm:
+If a repository directly manages one type `LearningTask`, with no class hierarchy to worry about:
 
 ```java
 interface TaskRepository extends CrudRepository<LearningTask, Long> {
@@ -122,22 +122,22 @@ interface TaskRepository extends CrudRepository<LearningTask, Long> {
 LearningTask saved = tasks.save(task);
 ```
 
-Ở lời gọi này, `S` có thể là `LearningTask`, bằng với `T`. Không cần tạo một lớp con chỉ để “sử dụng đúng” chữ ký generic.
+At this call, `S` can be `LearningTask`, equal to `T`. You do not need to create a subclass just to "properly use" the generic signature.
 
-### 2.2. Kiểu không thuộc họ `T` vẫn bị loại
+### 2.2. Types Outside the `T` Family Are Still Rejected
 
-Với repository quản lý `Document`, lời gọi sau không hợp lệ về kiểu:
+With a repository managing `Document`, the following call is invalid by type:
 
 ```java
-// Không hợp lệ: String không thuộc họ Document.
-documents.save("Nội dung bất kỳ");
+// Invalid: String is not part of the Document hierarchy.
+documents.save("Arbitrary content");
 ```
 
-`<S extends T>` mở khả năng bảo toàn kiểu con, không biến repository thành nơi lưu mọi đối tượng Java.
+`<S extends T>` enables subtype preservation; it does not turn the repository into a place to save any Java object.
 
-## 3. Kiểu tĩnh quyết định thông tin nào được bảo toàn
+## 3. Static Type Determines Which Information Is Preserved
 
-Điểm dễ nhầm là Java suy luận từ các kiểu tại vị trí gọi, không tự khôi phục mọi thông tin kiểu đã bị làm rộng trước đó.
+An easy point of confusion is that Java infers from the types at the call site; it does not automatically recover any type information that was widened earlier.
 
 ```java
 Invoice invoice = new Invoice();
@@ -147,61 +147,61 @@ Document widened = invoice;
 Document second = documents.save(widened);
 ```
 
-`widened` đang tham chiếu đến một `Invoice`, nhưng kiểu khai báo của biến là `Document`. Tại lời gọi thứ hai, hợp đồng có thể được sử dụng với `S` là `Document`.
+`widened` currently refers to an `Invoice`, but the declared type of the variable is `Document`. At the second call, the contract can be used with `S` as `Document`.
 
-Không thể chỉ dựa vào đối tượng runtime để viết:
+You cannot rely solely on the runtime object to write:
 
 ```java
 Document widened = new Invoice();
 
-// Không hợp lệ: tham số có kiểu Document, không đủ để bảo đảm kết quả Invoice.
+// Invalid: the argument has type Document, which is not enough to guarantee an Invoice result.
 Invoice saved = documents.save(widened);
 ```
 
-Compiler không chấp nhận việc suy luận rằng mọi `Document` truyền vào đều là `Invoice`.
+The compiler will not accept an inference that every `Document` passed in is an `Invoice`.
 
-### 3.1. `var` không lấy lại kiểu đã bị làm rộng
+### 3.1. `var` Does Not Recover a Widened Type
 
 ```java
 Invoice invoice = new Invoice();
 var first = documents.save(invoice);
-// first có kiểu tĩnh Invoice.
+// first has static type Invoice.
 
 Document document = invoice;
 var second = documents.save(document);
-// second có kiểu tĩnh Document.
+// second has static type Document.
 ```
 
-`var` yêu cầu compiler suy luận kiểu biến từ biểu thức. Nó không biến việc suy luận đó thành một phép kiểm tra lớp runtime.
+`var` asks the compiler to infer the variable type from the expression. It does not turn that inference into a runtime class check.
 
-### 3.2. Có thể chỉ định tham số kiểu, nhưng không chữa được đầu vào sai kiểu
+### 3.2. You Can Specify the Type Argument Explicitly, but That Cannot Fix an Incompatible Input Type
 
-Cú pháp Java cho phép:
+Java syntax allows:
 
 ```java
 Invoice saved = documents.<Invoice>save(invoice);
 ```
 
-Thường không cần viết rõ vì compiler đã suy luận được. Nếu đầu vào chỉ có kiểu `Document`, chỉ định `<Invoice>` không làm nó tự trở thành `Invoice`:
+Usually you do not need to write it explicitly because the compiler can infer it. If the input only has type `Document`, specifying `<Invoice>` does not make it become an `Invoice`:
 
 ```java
 Document document = new Invoice();
 
-// Không hợp lệ: document không có kiểu tĩnh phù hợp với tham số Invoice.
+// Invalid: document does not have a static type compatible with parameter Invoice.
 Invoice saved = documents.<Invoice>save(document);
 ```
 
-Cách giải quyết thông thường là giữ kiểu thích hợp ở biên API khi thật sự cần nó, thay vì thêm cast chỉ để che một thiết kế đã làm mất thông tin kiểu.
+The usual solution is to keep the appropriate type at the API boundary when it is genuinely needed, rather than adding casts just to hide a design that already lost type information.
 
-### 3.3. Generics của repository không tự có covariance
+### 3.3. Repository Generics Do Not Automatically Have Covariance
 
-Trong Java, `CrudRepository<Invoice, Long>` không tự là kiểu con của `CrudRepository<Document, Long>` chỉ vì `Invoice` kế thừa `Document`.
+In Java, `CrudRepository<Invoice, Long>` is not automatically a subtype of `CrudRepository<Document, Long>` just because `Invoice` extends `Document`.
 
-Khả năng nhận `Invoice` và trả `Invoice` của `save` đến từ tham số kiểu cấp phương thức `<S extends T>`. Không nên dùng nó để suy ra quy tắc thay thế giữa mọi kiểu repository đã tham số hóa.
+`save`'s ability to accept `Invoice` and return `Invoice` comes from the method-level type parameter `<S extends T>`. Do not use it to infer substitution rules across all parameterized repository types.
 
-## 4. Giữ liên kết kiểu khi viết phương thức trung gian
+## 4. Preserving the Type Binding When Writing Intermediate Methods
 
-Một phương thức bọc có thể vô tình làm mất lợi ích mà API gốc cung cấp:
+A wrapper method can accidentally lose the benefit provided by the original API:
 
 ```java
 static Document saveDocument(
@@ -211,9 +211,9 @@ static Document saveDocument(
 }
 ```
 
-Với chữ ký này, người gọi chỉ nhận `Document`, dù truyền `Invoice`. Framework không làm mất kiểu; chính hợp đồng của phương thức trung gian đã làm rộng đầu vào và đầu ra.
+With this signature, the caller only receives `Document`, even when passing `Invoice`. The framework did not lose the type; the contract of the intermediate method widened both input and output.
 
-Nếu mục tiêu của helper là giữ kiểu con trong họ `Document`, có thể viết:
+If the helper's goal is to preserve subtypes within the `Document` family, you can write:
 
 ```java
 static <S extends Document> S saveDocument(
@@ -223,383 +223,383 @@ static <S extends Document> S saveDocument(
 }
 ```
 
-Khi đó:
+Then:
 
 ```java
 Invoice saved = saveDocument(documents, new Invoice());
 ```
 
-Không cần tạo helper như vậy chỉ để bọc một lời gọi. Ví dụ này cho thấy cần bảo toàn liên kết kiểu khi có lý do thật để xây dựng một lớp API trung gian.
+There is no need to create such a helper just to wrap a single call. This example shows why you should preserve the type binding when there is a real reason to build an intermediate API layer.
 
-Một service nghiệp vụ cũng có thể chủ đích trả về DTO thay vì entity. Điều đó hoàn toàn khác với việc vô tình làm mất kiểu: service đang định nghĩa hợp đồng kết quả riêng theo nhu cầu của ca sử dụng.
+A business service can also intentionally return a DTO instead of an entity. That is completely different from accidentally losing a type: the service is defining its own result contract according to the needs of the use case.
 
-## 5. Kiểu trả về không đồng nghĩa cùng instance
+## 5. Return Type Does Not Mean Same Instance
 
-Sau khi hiểu `S`, cần tách câu hỏi về kiểu khỏi câu hỏi về danh tính đối tượng Java.
+Once `S` is understood, separate the question of type from the question of Java object identity.
 
 ```java
-LearningTask input = new LearningTask("Học hợp đồng CRUD");
+LearningTask input = new LearningTask("Learn CRUD contracts");
 LearningTask saved = tasks.save(input);
 ```
 
-Hợp đồng cho biết `saved` có kiểu phù hợp với lời gọi. Nó không cho phép mặc định:
+The contract states that `saved` has a type compatible with the call. It does not let you assume:
 
 ```java
 saved == input
 ```
 
-luôn là `true`.
+is always `true`.
 
-`==` so sánh hai tham chiếu có trỏ đến cùng một đối tượng Java hay không. Một store có thể cập nhật đối tượng truyền vào; một store hoặc mô hình khác có thể trả về một instance khác thể hiện trạng thái sau lưu.
+`==` compares whether two references point to the same Java object. One store may update the passed-in object; another store or model may return a different instance representing the post-save state.
 
-Ví dụ trạng thái cần sử dụng sau khi lưu có thể gồm:
+Examples of state needed after saving may include:
 
-- ID được cấp hoặc được xử lý theo chiến lược của store.
-- Giá trị phiên bản khi cơ chế kiểm soát đồng thời được hỗ trợ và bật đúng.
-- Dữ liệu auditing được gán trong vòng đời lưu phù hợp.
-- Trạng thái đã đi qua cơ chế mapping hoặc callback của module.
+- An ID assigned or processed according to the store's strategy.
+- A version value when concurrency control is supported and properly enabled.
+- Auditing data assigned during the appropriate save lifecycle.
+- State that has passed through the module's mapping or callback mechanisms.
 
-Những khả năng này phụ thuộc mô hình, module và cấu hình. Không phải mọi lời gọi `save` đều tự phát sinh tất cả các giá trị trên.
+These possibilities depend on the model, module, and configuration. Not every `save` call automatically generates all of the values above.
 
-### 5.1. Quy tắc sử dụng: tiếp tục với kết quả trả về
+### 5.1. Usage Rule: Continue with the Returned Result
 
-Cách viết rõ ràng:
+Clear style:
 
 ```java
 LearningTask saved = tasks.save(input);
 Long id = saved.getId();
 ```
 
-Cách dễ phụ thuộc vào hành vi riêng của triển khai:
+Style that easily depends on implementation-specific behavior:
 
 ```java
 tasks.save(input);
 Long id = input.getId();
 ```
 
-Cách thứ hai có thể hoạt động trong một cấu hình, nhưng không nên được coi là hệ quả của chữ ký Commons. Khi cần dữ liệu sau lưu, sử dụng kết quả trả về giúp mã không phụ thuộc vào việc instance đầu vào có được thay đổi trực tiếp hay không.
+The second approach may work in one configuration, but it should not be treated as a consequence of the Commons signature. When post-save data is needed, using the returned result keeps your code independent of whether the input instance is mutated in place.
 
-Nếu cần xác nhận trạng thái đã thực sự được lưu đúng, một phép đọc lại trong bối cảnh kiểm thử thích hợp còn cung cấp bằng chứng khác với chỉ quan sát đối tượng trả về.
+If you need to confirm that the state was actually saved correctly, a re-read in an appropriate test context also provides different evidence from merely inspecting the returned object.
 
-### 5.2. Mô hình bất biến làm khác biệt này dễ thấy hơn
+### 5.2. Immutable Models Make This Difference Easier to See
 
-Với mô hình bất biến, đối tượng không nhất thiết có setter để thay ID hoặc version tại chỗ. Module có thể cần dựng instance mới mang trạng thái sau lưu nếu hỗ trợ kiểu mô hình đó.
+With an immutable model, the object does not necessarily have setters to change ID or version in place. The module may need to construct a new instance carrying the post-save state if it supports that kind of model.
 
 ```text
-Trước lưu: instance A, id chưa có
-Sau lưu:   instance B, id đã được cấp
+Before save: instance A, id not yet set
+After save:  instance B, id assigned
 
-Kiểu tĩnh của cả hai có thể giống nhau.
-A và B không bắt buộc là cùng một tham chiếu.
+The static type of both can be the same.
+A and B are not required to be the same reference.
 ```
 
-`<S extends T>` không cản việc trả instance mới. Nó yêu cầu kết quả phù hợp với kiểu `S` của lời gọi, không yêu cầu địa chỉ đối tượng Java giữ nguyên.
+`<S extends T>` does not prevent returning a new instance. It requires the result to conform to the call's type `S`, not that the Java object identity remain unchanged.
 
-## 6. JPA minh họa vì sao kết quả `save` quan trọng
+## 6. JPA Illustrates Why the `save` Result Matters
 
-Spring Data JPA thường chọn đường `persist` cho entity được nhận diện là mới và đường `merge` cho entity không được nhận diện là mới. Đây là cơ chế của module JPA, không phải định nghĩa nội bộ bắt buộc của mọi repository Commons.
+Spring Data JPA typically chooses the `persist` path for an entity detected as new and the `merge` path for an entity not detected as new. That is a mechanism of the JPA module, not a mandatory internal definition for every Commons repository.
 
-Đặc biệt, JPA `merge` đưa trạng thái vào một entity được quản lý và trả về tham chiếu đến entity được quản lý tương ứng. Đối tượng đầu vào đang detached không tự trở thành managed chỉ vì được truyền vào `merge`.
+In particular, JPA `merge` copies state into a managed entity and returns a reference to that managed entity. A detached input object does not automatically become managed just by being passed into `merge`.
 
 ```java
 Order detached = obtainDetachedOrder();
 Order saved = orders.save(detached);
 ```
 
-Trong trường hợp đó, dùng `saved` có ý nghĩa khác với tiếp tục mặc định `detached` là instance đang được persistence context quản lý.
+In that case, using `saved` means something different from continuing to assume `detached` is the instance managed by the persistence context.
 
-Cần thêm một giới hạn quan trọng: entity được quản lý trong một persistence context không có nghĩa nó tiếp tục được quản lý sau mọi ranh giới giao dịch hoặc khi context đã đóng. Giá trị trả về của `save` không cấp một trạng thái “managed vĩnh viễn”.
+An important boundary should be added: an entity being managed in a persistence context does not mean it remains managed across every transaction boundary or after the context closes. The return value of `save` does not grant a "permanently managed" status.
 
-Trong một giao dịch JPA bao ngoài, entity đang managed có thể được đồng bộ bằng dirty checking. Nhưng một repository ở store khác không mặc định có cơ chế tương đương. Khi học hợp đồng Commons, hãy giữ riêng:
+Within an enclosing JPA transaction, a managed entity can be synchronized via dirty checking. However, a repository in another store does not by default have an equivalent mechanism. When learning the Commons contract, keep these separate:
 
 ```text
-Kiểu trả về:             Java generics và hợp đồng phương thức
-Instance trả về:         kết quả thực tế sau thao tác lưu
-Trạng thái persistence:  cơ chế và vòng đời của module/store
+Return type:       Java generics and method contract
+Returned instance: actual result after the save operation
+Persistence state: module/store mechanism and lifecycle
 ```
 
-## 7. Generics không quyết định `INSERT`, `UPDATE` hay trạng thái mới
+## 7. Generics Do Not Decide `INSERT`, `UPDATE`, or New Status
 
-`S` là kiểu Java, không phải cờ cho biết entity đã tồn tại trong database hay chưa. Cùng một kiểu `LearningTask` có thể được truyền vào khi tạo mới hoặc khi lưu một thay đổi.
+`S` is a Java type, not a flag indicating whether an entity already exists in the database. The same type `LearningTask` can be passed when creating a new record or saving a change.
 
 ```java
 LearningTask created = tasks.save(newTask);
 LearningTask updated = tasks.save(changedTask);
 ```
 
-Cả hai lời gọi đều có thể dùng `S = LearningTask`, trong khi module xử lý trạng thái persistence khác nhau.
+Both calls can use `S = LearningTask`, while the module handles persistence state differently.
 
-### 7.1. Nhận diện đối tượng mới là một cơ chế khác
+### 7.1. New-Entity Detection Is a Separate Mechanism
 
-Module có thể xem xét ID, thuộc tính phiên bản hoặc cơ chế như `Persistable.isNew()` để quyết định đường lưu. Quy tắc cụ thể cần được hiểu theo module và phiên bản đang sử dụng.
+A module may inspect the ID, a version property, or a mechanism such as `Persistable.isNew()` to decide the save path. The exact rules need to be understood according to the module and version in use.
 
-Không dùng hai suy luận tuyệt đối sau:
+Avoid the following two absolute assumptions:
 
 ```text
-ID khác null  => chắc chắn đối tượng đã có trong database.
-ID bằng null => mọi store đều có thể tự sinh ID phù hợp.
+Non-null ID => the object definitely already exists in the database.
+Null ID     => every store can automatically generate an appropriate ID.
 ```
 
-Đối tượng mới có thể đã được ứng dụng cấp ID trước. Ngược lại, một mô hình có ID rỗng có thể không có chiến lược tự cấp ID hợp lệ với store. Kiểu `ID` trên repository chỉ mô tả kiểu dữ liệu định danh, không tự cấu hình cơ chế cấp định danh.
+A new object may have been assigned an ID by the application beforehand. Conversely, a model with an empty ID may not have a valid auto-generation strategy for the store. The `ID` type on the repository only describes the identifier data type; it does not configure the identifier generation mechanism.
 
-Nếu dùng `Persistable`, giá trị `isNew()` trở thành một phần trách nhiệm của mô hình và vòng đời lưu theo cơ chế hỗ trợ. Không trả về `true` mãi chỉ để buộc lưu được một lần rồi bỏ qua hệ quả ở các lần lưu tiếp theo.
+If using `Persistable`, the value of `isNew()` becomes part of the model's responsibility and the save lifecycle under the supported mechanism. Do not return `true` forever just to force a single save while ignoring the consequences for subsequent saves.
 
-### 7.2. `save` không phải cách diễn đạt một phép PATCH phổ quát
+### 7.2. `save` Is Not a Way to Express a Universal PATCH
 
-Một lỗi thiết kế là tạo đối tượng chỉ có ID và một thuộc tính rồi gọi `save`, với giả định mọi thuộc tính còn lại sẽ được giữ nguyên:
+A design mistake is creating an object with only an ID and one property and calling `save`, assuming all remaining properties will be preserved:
 
 ```java
-// Ý định: chỉ đổi title.
-// Rủi ro: đối tượng này có thể thiếu trạng thái cần thiết cho đường lưu.
+// Intent: only change title.
+// Risk: this object may lack state required by the save path.
 LearningTask partial = createPartialTask(id, newTitle);
 tasks.save(partial);
 ```
 
-Commons không định nghĩa `save` là “bỏ qua mọi giá trị null rồi cập nhật các trường còn lại”. Hành vi lưu, merge, thay thế trạng thái và xử lý thuộc tính tùy store và mapping.
+Commons does not define `save` as "ignore every null value and update the remaining fields." Save, merge, state replacement, and property handling behavior depend on the store and mapping.
 
-Đường cập nhật thường rõ ràng hơn khi đọc đối tượng, áp dụng hành vi được phép rồi lưu kết quả:
+The update path is usually clearer when you read the object, apply the permitted behavior, and save the result:
 
 ```java
 LearningTask task = tasks.findById(id)
-    .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy công việc"));
+    .orElseThrow(() -> new IllegalArgumentException("Task not found"));
 task.rename(newTitle);
 LearningTask saved = tasks.save(task);
 ```
 
-Đây là đoạn điều phối minh họa; `rename` cần được mô hình hiện thực. Trong ứng dụng thật, ranh giới giao dịch và kiểm soát đồng thời phải được chọn phù hợp. Chuỗi đọc rồi lưu tự nó chưa loại được các cuộc đua cập nhật.
+This is an illustrative orchestration snippet; `rename` needs to be implemented by the model. In a real application, transaction boundaries and concurrency control must be chosen appropriately. A read-then-save sequence by itself does not eliminate update races.
 
-Nếu cần một phép cập nhật có điều kiện hoặc cập nhật một phần ở mức database, dùng khả năng tương ứng của module hay triển khai tùy biến, rồi kiểm tra tác động tới callback, version và auditing.
+If you need a conditional update or a partial database-level update, use the corresponding capability of the module or a custom implementation, and check the impact on callbacks, versions, and auditing.
 
-### 7.3. Chữ ký không xác định chính sách tạo mới hay upsert
+### 7.3. The Signature Does Not Define Creation or Upsert Policy
 
-Tên `save` và kiểu trả về không cho biết mọi store luôn thực hiện cùng một chính sách “chưa có thì thêm, có rồi thì sửa”. Chẳng hạn một module có thể đi qua cơ chế persistence của JPA, một module document có thể có cách lưu khác.
+The name `save` and its return type do not tell you that every store always executes the same "insert if absent, update if present" policy. For example, one module may go through JPA's persistence mechanism, while a document module may have a different way of saving.
 
-Nếu nghiệp vụ yêu cầu “chỉ tạo khi chưa tồn tại” hoặc “chỉ cập nhật đúng phiên bản hiện tại”, hãy thể hiện và bảo vệ điều kiện ấy bằng khả năng thích hợp. Không suy ra điều kiện từ tên `save`.
+If business logic requires "create only when not yet present" or "update only for the current version," express and enforce that condition with the appropriate capability. Do not infer the condition from the name `save`.
 
-Một lần `existsById` trước `save` cũng không tự làm chuỗi thao tác trở thành nguyên tử: trạng thái có thể đổi giữa hai lần truy cập.
+An `existsById` call before `save` also does not automatically make the sequence atomic: state can change between the two accesses.
 
-## 8. Kiểu con được Java chấp nhận vẫn cần mapping hợp lệ
+## 8. A Subtype Accepted by Java Still Needs Valid Mapping
 
-Ví dụ generic cho phép:
+The generics example allows:
 
 ```java
 Invoice saved = documents.save(new Invoice());
 ```
 
-Nhưng việc compiler chấp nhận chỉ xác nhận quan hệ kiểu Java. Để lưu được, còn cần module biết cách xử lý `Invoice`:
+However, compiler acceptance only confirms the Java type relationship. To save it, the module also needs to know how to handle `Invoice`:
 
-- Có mapping cho kiểu miền hoặc chiến lược phân cấp phù hợp không?
-- ID và cách cấp ID có hợp lệ không?
-- Store biểu diễn dữ liệu của kiểu con như thế nào?
-- Khi đọc lại qua repository của kiểu gốc, dữ liệu được dựng thành kiểu nào?
-- Những converter hoặc callback có phù hợp với mô hình này không?
+- Is there mapping for the domain type or an appropriate hierarchy strategy?
+- Are the ID and ID-generation strategy valid?
+- How does the store represent the subtype's data?
+- When reading back through the base-type repository, what type is constructed from the data?
+- Are converters or callbacks compatible with this model?
 
-JPA có các cơ chế mapping kế thừa riêng. Module document có cách nhận diện kiểu và dựng đối tượng của nó. Không nên mang cấu hình của một bên sang bên kia chỉ vì cả hai dùng `CrudRepository`.
+JPA has its own inheritance mapping mechanisms. Document modules have their own ways of identifying types and constructing objects. You should not carry configuration from one side to the other just because both use `CrudRepository`.
 
-### 8.1. Kiểu `S` không phải lời hứa về `getClass()`
+### 8.1. Type `S` Is Not a Promise About `getClass()`
 
-Kiểu trả về phù hợp với `S` không đòi hỏi kết quả luôn có đúng một lớp runtime cụ thể giống hệt đầu vào. Persistence provider có thể dùng proxy hoặc một dạng đối tượng được hỗ trợ bởi mô hình.
+A return type conforming to `S` does not require the result to always have the exact same concrete runtime class as the input. A persistence provider may use a proxy or another object representation supported by the model.
 
-Do đó, khi kiểm tra kết quả, ưu tiên các thuộc tính và hành vi thuộc hợp đồng thay vì khẳng định:
+Therefore, when checking the result, prefer properties and behavior belonging to the contract rather than asserting:
 
 ```java
 saved.getClass() == input.getClass()
 ```
 
-luôn phải đúng với mọi store và cấu hình.
+must always hold across every store and configuration.
 
-Nếu gọi bằng một biến có kiểu tĩnh `Document`, `S` có thể là `Document`; chữ ký đó không tự cung cấp một bảo đảm đặc biệt rằng người gọi có thể ép kết quả thành một kiểu con bất kỳ.
+If called with a variable of static type `Document`, `S` may be `Document`; that signature does not provide any special guarantee that the caller can cast the result to an arbitrary subtype.
 
-## 9. Đối tượng trả về không đồng nghĩa đã commit
+## 9. A Returned Object Does Not Mean Committed
 
-Một lời gọi `save` trả về bình thường chưa đủ để khẳng định dữ liệu đã được commit và bền vững ở mọi bối cảnh.
+A `save` call returning normally is not enough to assert that data has been committed and made durable in every context.
 
-Cần tách các thời điểm:
+Keep these points in time separate:
 
-| Thời điểm | Ý nghĩa |
+| Point in time | Meaning |
 | --- | --- |
-| Lời gọi `save` trả về | Người gọi có kết quả của thao tác theo hợp đồng và triển khai hiện tại. |
-| Đồng bộ thay đổi xuống database | Có thể liên quan đến flush trong JPA hoặc cơ chế ghi của module khác. |
-| Kết thúc giao dịch thành công | Thay đổi được commit theo giao dịch và khả năng store đang dùng. |
-| Đọc lại ở một bối cảnh khác | Kiểm tra được trạng thái có thể quan sát trong bối cảnh đó, theo mức cô lập và cấu hình liên quan. |
+| `save` call returns | The caller has the operation's result according to the current contract and implementation. |
+| Changes synchronized to the database | May involve flush in JPA or the write mechanism of another module. |
+| Transaction finishes successfully | Changes are committed according to the transaction and store capabilities in use. |
+| Re-read in another context | Verifies the observable state in that context, subject to isolation level and related configuration. |
 
-Các thời điểm có thể gần nhau hoặc nằm ở những ranh giới khác nhau. Với JPA trong giao dịch bao ngoài, SQL hoặc lỗi ràng buộc có thể xuất hiện muộn hơn lời gọi `save`.
+These points may be close together or lie at different boundaries. With JPA inside an enclosing transaction, SQL execution or constraint errors can appear later than the `save` call.
 
-Ví dụ service:
+Service example:
 
 ```java
 @Transactional
 public Order confirm(Long id) {
     Order order = orders.findById(id)
-        .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đơn"));
+        .orElseThrow(() -> new IllegalArgumentException("Order not found"));
     order.confirm();
     return orders.save(order);
 }
 ```
 
-Giả sử service được gọi qua cơ chế giao dịch Spring phù hợp, việc kết thúc giao dịch được điều phối ở ranh giới proxy. Lệnh `return` trong thân phương thức không làm cho `save` trở thành một cam kết commit độc lập ngay tại dòng đó; lỗi vẫn có thể xuất hiện khi giao dịch được hoàn tất trước khi kết quả được trả tới bên gọi ngoài.
+Assuming the service is invoked through an appropriate Spring transaction mechanism, transaction completion is coordinated at the proxy boundary. The `return` statement inside the method body does not make `save` an independent commit right on that line; errors can still occur when the transaction completes before the result is returned to the outer caller.
 
-Vì vậy, một khối bắt lỗi chỉ bao quanh `save` bên trong service không chắc bao phủ mọi lỗi xảy ra lúc kết thúc giao dịch.
+Therefore, a catch block wrapping only `save` inside the service is not guaranteed to cover every error occurring at transaction completion.
 
-`CrudRepository` cũng không khai báo một lời hứa chung về flush. Các phương thức như `saveAndFlush` thuộc API chuyên biệt, chẳng hạn module JPA; flush vẫn không đồng nghĩa commit.
+`CrudRepository` also does not declare a general promise about flushing. Methods like `saveAndFlush` belong to specialized APIs, such as the JPA module; flush still does not mean commit.
 
-## 10. Lỗi đầu vào, xung đột và trách nhiệm của người gọi
+## 10. Input Errors, Conflicts, and Caller Responsibility
 
-### 10.1. Không dùng `null` để biểu diễn không có entity
+### 10.1. Do Not Use `null` to Represent the Absence of an Entity
 
-Tham số của `save` phải là entity hợp lệ, không được null. Không viết:
+The parameter to `save` must be a valid non-null entity. Do not write:
 
 ```java
-// Không hợp lệ theo hợp đồng đầu vào.
+// Invalid according to the input contract.
 tasks.save(null);
 ```
 
-Nếu không có đối tượng để lưu, hãy xử lý tình huống ấy trước khi gọi repository. `save` không phải phương thức nhận một `Optional` rồi tự quyết định bỏ qua.
+If there is no object to save, handle that situation before calling the repository. `save` is not a method that accepts an `Optional` and decides on its own to skip.
 
-Kết quả thành công của `save` là đối tượng đã lưu, không phải `Optional<S>`. Ngược lại, `findById` dùng `Optional<T>` vì tìm theo định danh có thể không có kết quả.
+The successful result of `save` is the saved object, not `Optional<S>`. Conversely, `findById` uses `Optional<T>` because looking up by identifier may yield no result.
 
-Hai chữ ký trả lời hai câu hỏi khác nhau:
+The two signatures answer two different questions:
 
 ```java
-<S extends T> S save(S entity);  // lưu một đối tượng đã cung cấp
-Optional<T> findById(ID id);    // tìm một đối tượng có thể không tồn tại
+<S extends T> S save(S entity);  // saves a provided object
+Optional<T> findById(ID id);    // looks up an object that may not exist
 ```
 
-### 10.2. Kiểu Java đúng chưa đủ bảo đảm dữ liệu hợp lệ
+### 10.2. Correct Java Type Is Not Enough to Guarantee Valid Data
 
-Một entity có kiểu phù hợp vẫn có thể vi phạm ràng buộc database, mapping, quy tắc nghiệp vụ hoặc giới hạn kiểu dữ liệu.
+An entity with a compatible type can still violate database constraints, mapping, business rules, or data-type limits.
 
-| Tình huống | Hướng xử lý |
+| Situation | How to handle |
 | --- | --- |
-| Tham số null | Kiểm soát đầu vào trước repository. |
-| Thiếu mapping hoặc converter | Sửa mô hình và cấu hình module tương ứng. |
-| Vi phạm khóa duy nhất hoặc ràng buộc khác | Xác định quy tắc dữ liệu và xử lý lỗi theo ngữ cảnh nghiệp vụ. |
-| Version không còn khớp | Xử lý xung đột đồng thời theo chính sách ứng dụng và khả năng store. |
-| Lỗi khi flush hoặc commit | Xem cả ranh giới giao dịch, không chỉ dòng `save`. |
+| Null argument | Validate input before the repository. |
+| Missing mapping or converter | Fix the model and corresponding module configuration. |
+| Unique key or other constraint violation | Clarify data rules and handle errors according to business context. |
+| Version mismatch | Handle concurrency conflicts per application policy and store capability. |
+| Error during flush or commit | Inspect the full transaction boundary, not just the `save` line. |
 
-Không có một danh sách ngoại lệ duy nhất bao phủ mọi đường lưu của tất cả module. Commons cung cấp những hợp đồng và hệ thống ngoại lệ liên quan, còn lỗi cụ thể có thể phát sinh từ module, driver hoặc cơ chế persistence.
+There is no single exception list covering every save path across all modules. Commons provides related contracts and exception hierarchies, while specific errors can originate from the module, driver, or persistence mechanism.
 
-### 10.3. Optimistic locking cần hỗ trợ thật
+### 10.3. Optimistic Locking Requires Real Support
 
-Khi store hỗ trợ optimistic locking và mô hình được cấu hình đúng, version có thể tham gia điều kiện cập nhật. Nếu trạng thái không còn khớp, thao tác có thể thất bại bằng lỗi như `OptimisticLockingFailureException` hoặc kiểu lỗi tương ứng trong đường thực thi.
+When a store supports optimistic locking and the model is properly configured, the version can participate in the update condition. If the state no longer matches, the operation can fail with an error such as `OptimisticLockingFailureException` or a corresponding exception in the execution path.
 
-Việc `S` giữ nguyên kiểu không có nghĩa save luôn thành công trước xung đột. Không bắt mọi lỗi version rồi lặp lại cùng entity cũ một cách mù quáng. Có thể cần đọc lại trạng thái, tính lại quyết định nghiệp vụ hoặc thông báo xung đột theo yêu cầu cụ thể.
+The fact that `S` preserves the type does not mean `save` always succeeds in the face of conflicts. Do not catch every version error and blindly retry with the same stale entity. You may need to re-read state, recompute the business decision, or report the conflict according to specific requirements.
 
-Auditing ghi nhận người hoặc thời điểm thao tác cũng không tự thay thế optimistic locking. Metadata lịch sử và kiểm soát cập nhật đồng thời có trách nhiệm khác nhau.
+Auditing that records who performed an action or when also does not replace optimistic locking. Historical metadata and concurrent update control have different responsibilities.
 
-## 11. Liên hệ với `saveAll` và các kiểu repository khác
+## 11. Relation to `saveAll` and Other Repository Types
 
-Hợp đồng của `CrudRepository` mở rộng ý tưởng giữ kiểu sang tập phần tử:
+`CrudRepository`'s contract extends the type-preservation idea to a collection of elements:
 
 ```java
 <S extends T> Iterable<S> saveAll(Iterable<S> entities);
 ```
 
-Nếu đầu vào được khai báo là tập `Invoice`, kết quả có thể giữ kiểu phần tử tương ứng:
+If the input is declared as a collection of `Invoice`, the result can preserve the corresponding element type:
 
 ```java
 List<Invoice> input = List.of(new Invoice(), new Invoice());
 Iterable<Invoice> saved = documents.saveAll(input);
 ```
 
-Nếu đầu vào đã được làm rộng thành tập `Document` chứa nhiều loại:
+If the input has been widened to a `Document` collection containing multiple kinds:
 
 ```java
 List<Document> mixed = List.of(new Invoice(), new Report());
 Iterable<Document> saved = documents.saveAll(mixed);
 ```
 
-Hợp đồng không cung cấp một kiểu tĩnh khác nhau cho từng vị trí trong một collection Java đồng nhất về kiểu phần tử khai báo.
+The contract does not provide a separate static type for each position in a Java collection whose declared element type is uniform.
 
-### 11.1. Không nhầm `Iterable` với `List`
+### 11.1. Do Not Confuse `Iterable` with `List`
 
-Với `CrudRepository`, không gán trực tiếp kết quả `saveAll` cho `List<S>` chỉ vì một triển khai cụ thể có thể trả về một đối tượng implement `List`:
+With `CrudRepository`, do not assign the result of `saveAll` directly to `List<S>` just because a concrete implementation might return an object implementing `List`:
 
 ```java
-// Không dựa vào giả định này khi hợp đồng trả Iterable<Invoice>.
+// Do not rely on this assumption when the contract returns Iterable<Invoice>.
 // List<Invoice> saved = documents.saveAll(input);
 ```
 
-`ListCrudRepository` là biến thể cung cấp `List` ở các thao tác tập hợp tương ứng. Kiểu container của kết quả và kiểu phần tử `S` là hai vấn đề riêng.
+`ListCrudRepository` is the variant that provides `List` on the corresponding collection operations. The container type of the result and the element type `S` are two separate concerns.
 
-Không sửa bằng cast từ `Iterable` sang `List` để phụ thuộc vào chi tiết triển khai. Chọn hợp đồng phù hợp hoặc chuyển kết quả sang collection mong muốn một cách rõ ràng.
+Do not fix this by casting `Iterable` to `List` and depending on implementation details. Choose the appropriate contract or explicitly convert the result into the desired collection.
 
-### 11.2. `saveAll` không tự là bulk operation nguyên tử
+### 11.2. `saveAll` Is Not Automatically an Atomic Bulk Operation
 
-Hợp đồng lưu nhiều phần tử không tự bảo đảm:
+The multi-element save contract does not automatically guarantee:
 
-- Chỉ có một câu SQL hoặc một yêu cầu mạng.
-- JDBC batching được bật.
-- Mọi store đều lưu cả tập trong một giao dịch duy nhất.
-- Callback hoặc auditing có cùng hành vi với một API bulk đặc thù khác.
+- Only a single SQL statement or a single network request.
+- JDBC batching is enabled.
+- Every store saves the entire collection in a single transaction.
+- Callbacks or auditing behave the same way as a specialized bulk API.
 
-Khi cần ghép kết quả với đầu vào, không mặc định hợp đồng dùng chung đã bảo đảm mọi chi tiết về thứ tự mà ứng dụng muốn dựa vào. Đối chiếu tài liệu của module hoặc dùng định danh phù hợp để liên kết khi cần.
+When you need to correlate results with inputs, do not assume the shared contract guarantees every ordering detail the application wants to rely on. Check the module's documentation or use appropriate identifiers to correlate when needed.
 
-### 11.3. Reactive repository có thêm lớp kết quả
+### 11.3. Reactive Repositories Add a Result Wrapper Layer
 
-Một hợp đồng reactive tương ứng có thể có hình dạng:
+A corresponding reactive contract can have the shape:
 
 ```java
 <S extends T> Mono<S> save(S entity);
 ```
 
-Liên kết kiểu `S` vẫn hiện diện, nhưng kết quả nằm trong publisher. Nhận được `Mono` chưa đồng nghĩa thao tác đã được thực thi và hoàn tất; cần hiểu subscription cùng vòng đời reactive của module.
+The type binding `S` is still present, but the result sits inside a publisher. Receiving a `Mono` does not mean the operation has already executed and completed; you need to understand subscription and the module's reactive lifecycle.
 
-Không biến một lời gọi repository đồng bộ thành truy cập không chặn chỉ bằng cách bọc kết quả trong `Mono`. Chọn module và driver reactive có hỗ trợ khi dùng hợp đồng reactive.
+Do not turn a blocking repository call into non-blocking access simply by wrapping the result in `Mono`. Choose a module and driver with reactive support when using a reactive contract.
 
-## 12. Quan sát đúng khi thực hành và kiểm thử
+## 12. Observing Properly During Practice and Testing
 
-Để kiểm tra một đường lưu cụ thể, cần chọn store thực thi được mô hình và đặt kỳ vọng theo hợp đồng phù hợp.
+To test a specific save path, choose a store that can execute the model and set expectations according to the appropriate contract.
 
-### 12.1. Kiểm tra điều gì có giá trị?
+### 12.1. What Is Worth Checking?
 
-- Lấy đối tượng từ kết quả `save` và kiểm tra những thuộc tính sau lưu mà mô hình thực sự yêu cầu.
-- Đọc lại để kiểm tra dữ liệu đã được mapping đúng, thay vì chỉ nhìn instance đầu vào.
-- Với mô hình bất biến được store hỗ trợ, xác nhận dữ liệu sau lưu có trên kết quả trả về.
-- Với version hoặc auditing, bật cấu hình cần thiết và kiểm tra bằng nguồn dữ liệu xác định.
-- Với giao dịch, quan sát trạng thái sau commit hoặc rollback ở ranh giới thích hợp.
+- Take the object from the `save` result and check the post-save properties that the model actually requires.
+- Re-read to verify the data was mapped properly, instead of only looking at the input instance.
+- With an immutable model supported by the store, confirm the post-save data is present on the returned result.
+- With versioning or auditing, enable the required configuration and test with a deterministic data source.
+- With transactions, observe state after commit or rollback at the appropriate boundary.
 
-Một test chỉ gọi `save` trên mock rồi so sánh với giá trị mock đã trả sẵn không chứng minh được cơ chế cấp ID, mapping hoặc nhận diện entity mới của store.
+A test that only calls `save` on a mock and compares against a stubbed return value proves nothing about the store's ID generation, mapping, or new-entity detection.
 
-### 12.2. Tránh kiểm tra nhầm instance thay vì persistence
+### 12.2. Avoid Mistakenly Testing the Instance Instead of Persistence
 
-Trong JPA, persistence context có thể giữ entity vừa tạo hoặc sửa. Khi mục tiêu là kiểm tra trạng thái đã đi qua database, cần thiết kế phép đọc lại phù hợp, chẳng hạn đồng bộ và tách entity khỏi context trước khi đọc trong một test được cấu hình đúng.
+In JPA, the persistence context can hold newly created or modified entities. When the goal is to verify that state has gone through the database, design an appropriate re-read—for instance, flushing and detaching the entity from the context before reading in a properly configured test.
 
-Điều đó không biến `flush` thành commit. Nếu mục tiêu là xác nhận giao dịch service, không dùng một giao dịch test bao ngoài để vô tình cung cấp ranh giới mà mã service đang thiếu.
+That still does not turn `flush` into commit. If the goal is to verify a service's transaction, do not use an enclosing test transaction that accidentally provides the boundary the service code is missing.
 
-Các kỹ thuật này phụ thuộc JPA. Với MongoDB, JDBC hoặc store khác, chọn cách xác minh theo cơ chế tương ứng thay vì sao chép thao tác với `EntityManager`.
+These techniques depend on JPA. With MongoDB, JDBC, or another store, choose verification methods suited to its mechanism instead of copying `EntityManager` operations.
 
-### 12.3. Phân biệt bốn câu hỏi trong kết quả kiểm tra
+### 12.3. Distinguish Four Questions in Test Results
 
-| Câu hỏi | Bằng chứng phù hợp |
+| Question | Appropriate evidence |
 | --- | --- |
-| Compiler có giữ kiểu `Invoice` không? | Chữ ký và mã Java sử dụng đúng generics. |
-| `save` trả về dữ liệu sau lưu nào? | Quan sát kết quả thật của module với mô hình và cấu hình đã chọn. |
-| Dữ liệu có được ghi đúng không? | Đọc lại qua đường lưu trữ phù hợp, tránh chỉ nhìn trạng thái bộ nhớ. |
-| Ca sử dụng có commit hoặc rollback đúng không? | Kiểm tra ranh giới giao dịch và trạng thái có thể quan sát sau ranh giới ấy. |
+| Does the compiler preserve type `Invoice`? | Signature and Java code using generics correctly. |
+| What post-save data does `save` return? | Observing the module's real result with the chosen model and configuration. |
+| Was the data written correctly? | Re-reading via the appropriate storage path, avoiding inspecting only in-memory state. |
+| Did the use case commit or roll back properly? | Checking the transaction boundary and observable state beyond that boundary. |
 
-Không dùng một bằng chứng ở hàng đầu để kết luận thay cho cả ba hàng còn lại.
+Do not use evidence from the top row to draw conclusions for the remaining three rows.
 
-## 13. Những lỗi thường gặp khi đọc và sử dụng `save`
+## 13. Common Mistakes When Reading and Using `save`
 
-| Cách hiểu hoặc cách viết | Vấn đề | Cách sửa |
+| Misconception or code pattern | Problem | Fix |
 | --- | --- | --- |
-| `<S extends T>` chỉ nhận lớp con của `T` | Bỏ qua trường hợp `S` chính là `T`. | Đọc đây là giới hạn trên. |
-| Kiểu runtime là `Invoice` nên mọi biến đều lấy lại được kiểu đó | Bỏ qua kiểu tĩnh đã khai báo. | Giữ kiểu phù hợp tại biên API hoặc chấp nhận hợp đồng rộng hơn. |
-| Gọi `save` rồi luôn dùng instance cũ | Phụ thuộc việc triển khai thay đổi đầu vào tại chỗ. | Dùng đối tượng trả về khi cần trạng thái sau lưu. |
-| `saved == input` phải luôn đúng | Nhầm kiểu trả về với danh tính tham chiếu. | Kiểm tra dữ liệu và hành vi cần thiết, không giả định cùng instance. |
-| ID khác null nghĩa là entity chắc chắn tồn tại | Nhầm định danh đã cấp với trạng thái persistence. | Hiểu cơ chế nhận diện mới của module và mô hình. |
-| Compiler nhận kiểu con thì store chắc chắn lưu được | Nhầm kiểm tra kiểu với hỗ trợ mapping. | Cấu hình và kiểm tra khả năng của store. |
-| `save` tương đương cập nhật các trường khác null | Gán cho API một ngữ nghĩa PATCH không có trong hợp đồng chung. | Thiết kế luồng cập nhật hoặc dùng thao tác chuyên biệt phù hợp. |
-| `save` trả về là đã commit | Nhầm thời điểm lời gọi kết thúc với giao dịch hoàn tất. | Xác định ranh giới giao dịch, flush và commit. |
-| Cast kết quả để chữa mất kiểu | Có thể che hợp đồng trung gian không phù hợp. | Xem lại chữ ký helper hoặc service trước. |
-| Dùng raw `CrudRepository` cho tiện | Làm suy yếu kiểm tra kiểu và phát sinh unchecked warning. | Giữ đầy đủ tham số kiểu repository. |
+| `<S extends T>` only accepts subclasses of `T` | Ignores the case where `S` is `T` itself. | Read this as an upper bound. |
+| Runtime type is `Invoice`, so every variable can get that type back | Ignores the declared static type. | Keep the appropriate type at the API boundary or accept the wider contract. |
+| Call `save` and always keep using the old instance | Depends on the implementation mutating the input in place. | Use the returned object when post-save state is needed. |
+| `saved == input` must always be true | Confuses return type with reference identity. | Check required data and behavior without assuming the same instance. |
+| Non-null ID means the entity definitely exists | Confuses an assigned identifier with persistence state. | Understand the module and model's new-entity detection mechanism. |
+| If the compiler accepts a subtype, the store can definitely save it | Confuses type checking with mapping support. | Configure and verify the store's capabilities. |
+| `save` equals updating non-null fields | Assigns the API a PATCH semantics not in the common contract. | Design the update flow or use a suitable specialized operation. |
+| Returning from `save` means already committed | Confuses call completion with transaction completion. | Identify transaction boundaries, flush, and commit. |
+| Cast the result to fix lost type information | May hide an unsuitable intermediate contract. | Review the helper or service signature first. |
+| Use raw `CrudRepository` for convenience | Weakens type checking and produces unchecked warnings. | Keep full repository type parameters. |
 
-## 14. Bài tập đọc hợp đồng
+## 14. Contract-Reading Exercises
 
-### Bài 1: suy luận kiểu ở từng lời gọi
+### Exercise 1: Inferring Type at Each Call
 
-Giả sử `Invoice` và `Report` đều kế thừa `Document`, còn `documents` có kiểu `CrudRepository<Document, Long>`:
+Suppose both `Invoice` and `Report` extend `Document`, and `documents` has type `CrudRepository<Document, Long>`:
 
 ```java
 Invoice invoice = new Invoice();
@@ -610,30 +610,30 @@ var b = documents.save(document);
 Report c = documents.save(new Report());
 ```
 
-**Gợi ý:** `a` có kiểu tĩnh `Invoice`, `b` có kiểu tĩnh `Document`, còn `c` phù hợp với lời gọi dùng `S = Report`. Việc `document` đang tham chiếu đến một `Invoice` không đổi kiểu tĩnh của nó.
+**Hint:** `a` has static type `Invoice`, `b` has static type `Document`, and `c` matches a call using `S = Report`. The fact that `document` currently refers to an `Invoice` does not change its static type.
 
-### Bài 2: tìm giả định về instance
+### Exercise 2: Spotting an Instance Assumption
 
-Một đoạn mã gọi `notes.save(note)` rồi trả `note.getId()` mà không dùng kết quả `save`. Rủi ro nằm ở đâu?
+A snippet calls `notes.save(note)` and then returns `note.getId()` without using the result of `save`. Where is the risk?
 
-**Gợi ý:** Mã giả định ID đã được cập nhật trực tiếp trên đầu vào. Dùng kết quả trả về và kiểm tra chiến lược cấp ID của mô hình/store.
+**Hint:** The code assumes the ID was updated directly on the input. Use the returned result and check the model/store's ID-generation strategy.
 
-### Bài 3: kiểu đúng nhưng lưu thất bại
+### Exercise 3: Right Type, Failed Save
 
-`Invoice saved = documents.save(invoice)` biên dịch thành công nhưng module báo kiểu chưa được mapping. Có mâu thuẫn với `<S extends T>` không?
+`Invoice saved = documents.save(invoice)` compiles successfully, but the module reports that the type is not mapped. Does this contradict `<S extends T>`?
 
-**Gợi ý:** Không. Generics xác nhận quan hệ kiểu Java; mapping và khả năng persistence là điều kiện khác.
+**Hint:** No. Generics verify Java type relationships; mapping and persistence capability are separate requirements.
 
-### Bài 4: test dùng `save` đã đủ chưa?
+### Exercise 4: Is a Test Using `save` Enough?
 
-Một test lưu entity trong giao dịch đang mở và thấy ID không null. Có thể kết luận giao dịch đã commit thành công không?
+A test saves an entity inside an open transaction and sees a non-null ID. Can you conclude the transaction committed successfully?
 
-**Gợi ý:** Chưa. ID có thể được cấp trước commit. Cần kiểm tra mục tiêu giao dịch ở ranh giới thích hợp và xử lý khả năng lỗi lúc hoàn tất.
+**Hint:** Not yet. The ID can be assigned before commit. Verify the transaction goal at the appropriate boundary and account for possible errors upon completion.
 
-### Bài 5: bảo toàn kiểu qua helper
+### Exercise 5: Preserving Type Through a Helper
 
-Một helper nhận và trả `Document`, nhưng người gọi muốn truyền `Invoice` rồi nhận kết quả có kiểu `Invoice`. Nên bắt đầu sửa ở đâu?
+A helper accepts and returns `Document`, but callers want to pass `Invoice` and receive a result of type `Invoice`. Where should you start fixing this?
 
-**Gợi ý:** Xem helper có thật sự cần bảo toàn kiểu con không. Nếu có, liên kết đầu vào và đầu ra bằng tham số kiểu cấp phương thức thay vì thêm cast ở mọi nơi gọi.
+**Hint:** Check whether the helper genuinely needs to preserve subtypes. If so, bind input and output using a method-level type parameter instead of adding casts at every call site.
 
-Khi đọc `save`, hãy giữ ba ý đi cùng nhau: **`S` liên kết kiểu đầu vào với kết quả; kết quả trả về là đối tượng cần dùng cho trạng thái sau lưu; cơ chế lưu và bảo đảm giao dịch phải được hiểu theo module thực thi**. Phân biệt được ba tầng này giúp dùng hợp đồng CRUD của Commons chính xác và mở rộng sang những store khác mà không mang theo các giả định ngầm của một triển khai duy nhất.
+When reading `save`, keep three ideas together: **`S` binds the input type to the result; the returned result is the object to use for post-save state; and save mechanisms and transaction guarantees must be understood according to the executing module**. Separating these three layers helps you use the Commons CRUD contract accurately and extend to other stores without carrying over implicit assumptions from a single implementation.

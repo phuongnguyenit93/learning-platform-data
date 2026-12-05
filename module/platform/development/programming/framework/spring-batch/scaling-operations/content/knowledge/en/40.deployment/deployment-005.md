@@ -1,47 +1,47 @@
-# Service discovery cho remote worker
+# Service Discovery for Remote Workers
 
-## 1. Vấn đề triển khai: worker thay IP sau mỗi lần scale
+## 1. Deployment problem: workers change IPs on every scale event
 
-Một job Spring Batch chạy ban đêm, quản lý 32 logical partitions và gửi việc cho tám worker trên Kubernetes. Khi lưu lượng tăng, số worker được nâng lên 16; một node gặp sự cố, các Pod khác được tạo lại với IP mới. Manager vẫn giữ danh sách `10.42.1.10, 10.42.1.11...` từ ngày hôm trước nên tiếp tục gửi request tới địa chỉ không còn tồn tại. Job không hoàn tất, mặc dù trong cluster đã có những worker khỏe mạnh.
+A nightly Spring Batch job manages 32 logical partitions and dispatches work to eight workers on Kubernetes. When traffic spikes, workers scale up to 16; one node fails, and replacement Pods start with new IPs. The manager still holds yesterday's list `10.42.1.10, 10.42.1.11...` and keeps sending requests to dead addresses. The job never completes, even though healthy workers exist in the cluster.
 
-Lỗi gốc không phải do `Partitioner`: đây là lỗi **định vị dịch vụ/worker khi deployment thay đổi**.
+The root cause is not `Partitioner`: it is **worker/service discovery failing when the deployment topology changes**.
 
-**Service discovery** giúp một thành phần tìm endpoint phù hợp của **dịch vụ logic**, thay vì phụ thuộc địa chỉ IP của một Pod hoặc host cụ thể. Nhưng khi triển khai **Spring Batch remote chunking/remote partitioning qua broker**, cần phân biệt rõ hai trường hợp:
+**Service discovery** lets one component locate the right endpoint for a **logical service** instead of depending on a specific Pod or host IP. However, when deploying **Spring Batch remote chunking/remote partitioning over a broker**, you must distinguish two cases:
 
-1. **Broker-mediated (phổ biến):** manager publish yêu cầu tới broker; worker chủ động kết nối broker và nhận việc. Manager **không phải** tra cứu IP từng worker. Discovery chủ yếu dùng để tìm **broker, JobRepository, source/sink và các endpoint phụ trợ**.
-2. **Direct worker RPC (kiến trúc tùy biến):** manager gọi trực tiếp HTTP/gRPC tới worker. Lúc đó manager cần **Service discovery/LoadBalancer/registry** cho worker, và phải có giao thức ownership, retry, fencing, idempotency riêng.
+1. **Broker-mediated (common):** the manager publishes requests to the broker; workers actively connect to the broker and consume work. The manager does **not** look up individual worker IPs. Discovery is used mainly to locate **the broker, `JobRepository`, source/sink stores, and supporting endpoints**.
+2. **Direct worker RPC (custom architecture):** the manager calls HTTP/gRPC directly on workers. Here the manager needs **Service discovery/LoadBalancer/registry** for workers, plus custom ownership, retry, fencing, and idempotency protocols.
 
-Bài **“Service discovery cho remote worker”** thuộc chương **Triển khai** của module **SPRING_BATCH_SCALING_OPERATIONS**. Mục tiêu module là mở rộng Spring Batch cho workload dữ liệu lớn qua multi-threaded step, parallel steps, partitioning và các mô hình phân tán, đồng thời đo nút thắt, bảo đảm thread safety, retry/restart và vận hành job theo tài nguyên thực tế.
+**"Service Discovery for Remote Workers"** belongs to the **Deployment** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. The module's goal is scaling Spring Batch for large data workloads using multi-threaded steps, parallel steps, partitioning, and distributed models while measuring bottlenecks, ensuring thread safety, handling retry/restart, and operating within real resource limits.
 
-> **Nguyên tắc:** *discovery giải quyết “gọi dịch vụ ở đâu”, không tự giải quyết “ai được quyền xử lý logical partition, đã commit chưa, có thể retry hay không”.* Với giao tiếp qua broker, hãy để worker **pull/consume** từ điểm trung gian ổn định; đừng tạo danh sách IP worker trên manager khi giao thức không cần.
+> **Principle:** *discovery solves "where to call a service," not "who owns a logical partition, whether it committed, or whether it can be retried."* For broker-based communication, let workers **pull/consume** from a stable intermediary; never maintain a worker IP list on the manager when the protocol doesn't require it.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **service discovery**, **routing**, **load balancing**, **work scheduling**, **lease/fencing** và **restartability**.
-2. Vẽ được topology discovery của remote chunking, remote partitioning và direct RPC.
-3. Thiết kế DNS/Service/EndpointSlice trên Kubernetes đúng với **worker outbound consumer**.
-4. Hiểu lúc nào dùng `ClusterIP`, `headless Service`, `Spring Cloud DiscoveryClient`, Eureka/Consul hoặc broker cluster endpoints.
-5. Triển khai worker Pods không hardcode IP, có probes, graceful shutdown và secret/network policy phù hợp.
-6. Kiểm soát DNS cache, connection recovery, broker advertised endpoints, readiness và autoscaling.
-7. Kiểm thử rolling update, scale-out, node failure, mất broker và khôi phục không trùng/mất business records.
-8. Thiết lập metrics/runbook chứng minh worker được phát hiện đúng, thực thi đúng partition và đạt SLA.
+1. Distinguish **service discovery**, **routing**, **load balancing**, **work scheduling**, **lease/fencing**, and **restartability**.
+2. Diagram the discovery topology for remote chunking, remote partitioning, and direct RPC.
+3. Design Kubernetes DNS/Service/EndpointSlice configurations matching **outbound worker consumers**.
+4. Know when to use `ClusterIP`, `headless Service`, `Spring Cloud DiscoveryClient`, Eureka/Consul, or broker cluster endpoints.
+5. Deploy worker Pods with no hardcoded IPs, proper probes, graceful shutdown, and secrets/network policies.
+6. Control DNS caching, connection recovery, broker advertised endpoints, readiness, and autoscaling.
+7. Test rolling updates, scale-out, node failures, broker outages, and recovery without duplicate or lost business records.
+8. Establish metrics/runbooks proving workers are discovered properly, execute the right partitions, and meet SLA.
 
-## 2. Sáu khái niệm không được đánh đồng
+## 2. Six concepts not to conflate
 
-| Khái niệm | Câu hỏi trả lời | Không tự bảo đảm |
+| Concept | Question it answers | What it does NOT guarantee |
 | --- | --- | --- |
-| **Service discovery** | Endpoint nào đại diện dịch vụ logic? | Worker có rảnh hay job được xử lý |
-| **Name resolution** | Tên DNS trả IP/record gì? | TCP còn sống hoặc dịch vụ healthy |
-| **Load balancing** | Kết nối/request tới instance nào? | Một partition chỉ được thực thi một lần |
-| **Work scheduling/dispatch** | Partition/chunk nào giao cho ai, khi nào? | Sink đã commit |
-| **Ownership/lease/fencing** | Worker generation nào được quyền ghi? | Source manifest bất biến nếu không quản lý |
-| **Checkpoint/idempotency** | Có thể resume/replay không làm sai kết quả? | Tự tìm endpoint mới khi node bị xóa |
+| **Service discovery** | Which endpoint represents the logical service? | Whether a worker is idle or the job gets processed |
+| **Name resolution** | What IPs/records does a DNS name return? | Whether TCP is alive or the service is healthy |
+| **Load balancing** | Which instance receives a connection/request? | Whether a partition executes only once |
+| **Work scheduling/dispatch** | Which partition/chunk goes to whom, and when? | Whether the sink committed |
+| **Ownership/lease/fencing** | Which worker generation is allowed to write? | Source manifest immutability if unmanaged |
+| **Checkpoint/idempotency** | Can resume/replay happen without corrupting results? | Finding a new endpoint when a node is removed |
 
-Ví dụ: DNS `batch-worker.svc.cluster.local` trả một IP Service ổn định, nhưng **worker chưa subscribe queue** thì không ai xử lý chunk. Ngược lại, có 20 consumer khỏe mạnh trong broker mà **không có Service cho worker Pods**, job vẫn có thể chạy tốt nếu broker có endpoint hợp lệ.
+For example: DNS `batch-worker.svc.cluster.local` resolves to a stable Service IP, yet if **workers haven't subscribed to the queue**, nobody processes chunks. Conversely, with 20 healthy consumers connected to the broker and **no Service for worker Pods**, the job still runs fine as long as the broker endpoint is valid.
 
-### 2.1. Hai loại identity
+### 2.1. Two kinds of identity
 
 ```text
 Service identity:
@@ -52,22 +52,22 @@ Process/worker identity:
 
 Business work identity:
   (jobInstanceId, partitionName, manifestId)
-  hoặc (businessBatchId, chunkId/eventId)
+  or (businessBatchId, chunkId/eventId)
 ```
 
-Service identity ổn định khi Pods thay đổi. **Worker identity không ổn định** sau restart. **Business work identity phải ổn định qua retry/restart** nếu muốn checkpoint/idempotency đúng. Đừng dùng Pod IP hoặc container ID làm partition ID nghiệp vụ.
+Service identity stays stable as Pods churn. **Worker identity is unstable** across restarts. **Business work identity must stay stable across retries/restarts** for checkpoints and idempotency to hold. Never use Pod IPs or container IDs as business partition IDs.
 
-### 2.2. Discovery không phải health check
+### 2.2. Discovery is not a health check
 
-Một instance nằm trong registry **có thể vừa chết**, một DNS record **có thể còn cache**, và một Pod `Ready` **có thể không xử lý được business work** vì broker credentials sai hoặc connection pool bị bão hòa. Hãy đánh giá ba lớp:
+An instance listed in a registry **may have just died**, a DNS record **may still be cached**, and a `Ready` Pod **may be unable to process business work** due to bad broker credentials or an exhausted connection pool. Evaluate three layers:
 
-- **Known:** endpoint hiện có trong DNS/registry.
-- **Reachable/ready:** client có thể tạo đường truyền và thành phần nhận việc hoạt động.
-- **Productive:** worker thực sự hoàn tất transaction, gửi kết quả và tăng unique committed throughput.
+- **Known:** endpoint currently exists in DNS/registry.
+- **Reachable/ready:** client can establish transport and the work-receiving component is active.
+- **Productive:** worker actually completes transactions, emits results, and drives unique committed throughput.
 
-Một hệ thống có 12 Pods `Running` nhưng `consumerCount=0` không thể coi là 12 remote workers đang hoạt động.
+A system with 12 `Running` Pods where `consumerCount=0` cannot be considered 12 active remote workers.
 
-## 3. Kiến trúc mặc định: discovery thông qua broker
+## 3. Default architecture: discovery through the broker
 
 ### 3.1. Remote chunking
 
@@ -100,15 +100,15 @@ flowchart LR
     M --> JR
 ```
 
-Trong Spring Batch **remote chunking**, manager sở hữu `ItemReader`, đóng gói item thành các chunk requests, gửi qua middleware; các worker nhận chunk, xử lý và ghi dữ liệu, rồi trả reply. Tài liệu Spring Batch mô tả worker như **message listeners**, không phải một nhóm HTTP servers mà manager bắt buộc gọi trực tiếp.
+In Spring Batch **remote chunking**, the manager owns `ItemReader`, batches items into chunk requests, and dispatches them over middleware; workers consume chunks, process and write data, and send replies. Spring Batch docs describe workers as **message listeners**, not a fleet of HTTP servers the manager must invoke directly.
 
-Nếu dùng broker queue kiểu competing consumers:
+When using a competing-consumers broker queue:
 
-- Worker mới chỉ cần **kết nối broker và subscribe đúng queue**.
-- Worker cũ chết/được scale-in: broker/client recovery và redelivery chịu trách nhiệm về transport theo protocol.
-- Manager không phải cập nhật danh sách Pod IP.
-- Load distribution phụ thuộc consumer concurrency, prefetch, worker speed và broker behavior; **không** chỉ phụ thuộc Kubernetes Service.
-- Durable queue và ACK/reply semantics là hợp đồng riêng; discovery không thay thế chúng.
+- A new worker only needs to **connect to the broker and subscribe to the right queue**.
+- When an old worker dies or scales in, broker/client connection recovery and redelivery handle transport recovery per protocol.
+- The manager never maintains a Pod IP list.
+- Load distribution depends on consumer concurrency, prefetch, worker speed, and broker behavior—**not** just Kubernetes Services.
+- Durable queues and ACK/reply semantics form a separate contract; discovery does not replace them.
 
 ### 3.2. Remote partitioning
 
@@ -133,59 +133,59 @@ flowchart LR
     W2 --> S
     W1 --> D
     W2 --> D
-    W1 -->|"Reply nếu dùng"| B
-    W2 -->|"Reply nếu dùng"| B
-    B -->|"Replies hoặc manager poll JR"| M
+    W1 -->|"Reply if used"| B
+    W2 -->|"Reply if used"| B
+    B -->|"Replies or manager polls JR"| M
     M <--> JR
 ```
 
-Trong **remote partitioning**, manager tạo logical partitions và `StepExecutions`, còn worker chạy step đầy đủ (reader/processor/writer). Tùy cấu hình Spring Batch Integration, manager dùng **reply aggregation** hoặc **poll JobRepository** để tổng hợp kết quả. Worker thường cần khả năng truy cập **cùng JobRepository/JobExplorer** với manager, ngoài broker và business source/sink.
+In **remote partitioning**, the manager creates logical partitions and `StepExecution` records, while workers run the full step (reader/processor/writer). Depending on Spring Batch Integration setup, the manager uses **reply aggregation** or **`JobRepository` polling** to collect outcomes. Workers typically need access to **the same `JobRepository`/`JobExplorer`** as the manager, in addition to the broker and business source/sink.
 
 | Remote chunking | Remote partitioning |
 | --- | --- |
-| Manager đọc item và gửi payload chunks | Manager tạo partition contexts, worker tự đọc |
-| Worker nhận item data qua broker | Worker nhận StepExecution request/context |
-| Manager cần reply correlation cho chunk result | Manager theo dõi worker StepExecution, có thể dùng replies hoặc polling |
-| Broker có thể chứa dữ liệu nghiệp vụ nhạy cảm | Broker/context cũng có thể chứa input references nhạy cảm |
-| Discovery tìm broker và sink | Discovery tìm broker, shared JobRepository, source và sink |
-| Không cần manager gọi HTTP tới từng Pod | Cũng không cần nếu dispatch qua broker |
+| Manager reads items and sends chunk payloads | Manager creates partition contexts; workers read directly |
+| Workers receive item data via broker | Workers receive `StepExecution` requests/contexts |
+| Manager needs reply correlation for chunk results | Manager tracks worker `StepExecution` via replies or polling |
+| Broker may carry sensitive business payloads | Broker/context may also carry sensitive input references |
+| Discovery locates broker and sink | Discovery locates broker, shared `JobRepository`, source, and sink |
+| Manager doesn't call HTTP on each Pod | Also unnecessary when dispatching via broker |
 
-**Đừng nhầm remote partitioning với một REST API chọn Pod trực tiếp**. Một custom `PartitionHandler` dùng HTTP có thể làm như vậy, nhưng đó là thiết kế tự xây; không phải yêu cầu mặc định của Spring Batch.
+**Do not confuse remote partitioning with a REST API directly picking Pods.** A custom HTTP-based `PartitionHandler` can do that, but that is a bespoke design—not a default Spring Batch requirement.
 
-### 3.3. Local partitioning và parallel steps
+### 3.3. Local partitioning and parallel steps
 
-Local `TaskExecutorPartitionHandler` dùng threads trong cùng JVM nên **không cần service discovery giữa manager và worker**. Nhưng DB, NFS, object storage và external API vẫn là dịch vụ qua mạng. Parallel steps cũng tương tự. Chỉ có worker remote/distributed mới cần giải quyết endpoint/tín hiệu sức khỏe giữa các tiến trình.
+Local `TaskExecutorPartitionHandler` uses threads within one JVM and **needs no service discovery between manager and workers**. However, the DB, NFS, object storage, and external APIs remain networked services. The same applies to parallel steps. Only remote/distributed workers need inter-process endpoint discovery and health signaling.
 
-## 4. Bắt đầu bằng bảng endpoint, không bắt đầu bằng một registry
+## 4. Start with an endpoint table, not a registry
 
-Trước khi lựa chọn Consul/Eureka/Kubernetes Service, lập danh sách những nơi mỗi process cần kết nối:
+Before picking Consul/Eureka/Kubernetes Services, list where each process must connect:
 
-| Thành phần | Manager cần | Worker cần | Cơ chế discovery hợp lý |
+| Component | Manager needs | Worker needs | Sensible discovery mechanism |
 | --- | --- | --- | --- |
-| Broker request/reply | Có | Có | Kubernetes Service DNS hoặc broker/client endpoints |
-| JobRepository DB | Có | Remote partitioning thường có; remote chunking tùy topology | Stable DB hostname/proxy/service, credentials riêng |
-| Source DB/file/object | Manager trong chunking; worker trong partitioning | Theo vai trò | Stable source endpoint/version |
-| Business sink DB/API | Tùy topology | Thường có | Service DNS/API gateway + TLS |
-| Metrics/OTel collector | Có | Có | Stable telemetry Service |
-| Worker API HTTP/gRPC | Chỉ **custom direct RPC** | Chạy server nếu có | Service DNS + load balancer hoặc discovery client |
-| Kubernetes API | Không cần cho broker-mediated discovery | Không cần nếu dùng Service DNS | Chỉ dùng khi có API-based watcher/controller |
-| Scheduler/lease store | Nếu multi-manager/ownership | Nếu có lease/fencing | Stable registry/DB + transaction |
+| Broker request/reply | Yes | Yes | Kubernetes Service DNS or broker/client endpoints |
+| JobRepository DB | Yes | Usually yes in remote partitioning; topology-dependent in chunking | Stable DB hostname/proxy/service, dedicated credentials |
+| Source DB/file/object | Manager in chunking; worker in partitioning | By role | Stable source endpoint/version |
+| Business sink DB/API | Topology-dependent | Usually yes | Service DNS/API gateway + TLS |
+| Metrics/OTel collector | Yes | Yes | Stable telemetry Service |
+| Worker HTTP/gRPC API | Only **custom direct RPC** | Runs server if present | Service DNS + load balancer or discovery client |
+| Kubernetes API | Not needed for broker-mediated discovery | Not needed when using Service DNS | Only if running an API-based watcher/controller |
+| Scheduler/lease store | If multi-manager/ownership | If using leases/fencing | Stable registry/DB + transactions |
 
-**Một URL ổn định cho broker thường giá trị hơn một “worker registry” do ứng dụng tự duy trì**. Khi dùng Kubernetes, DNS Service đã giải quyết phần lớn nhu cầu tìm service endpoints.
+**One stable URL for the broker is usually worth more than an application-maintained "worker registry."** On Kubernetes, Service DNS covers most endpoint lookup needs.
 
-### 4.1. Phân biệt control plane và data plane
+### 4.1. Separating control plane and data plane
 
 - **Control plane:** Kubernetes API/EndpointSlices, Service Registry, scheduler, scaling controller, lease/leader election.
 - **Data plane:** AMQP/JMS/Kafka/TCP connections, DB transactions, HTTP calls, business replies.
-- **Application state:** JobRepository, partition manifest, business idempotency ledger.
+- **Application state:** `JobRepository`, partition manifest, business idempotency ledger.
 
-Nếu Kubernetes API tạm không truy cập được nhưng DNS và broker connections cũ còn hoạt động, workers **có thể vẫn xử lý**. Nếu DNS trả tên đúng nhưng broker thực sự ngừng nhận kết nối, discovery **không đảm bảo productivity**. Nếu broker khỏe nhưng JobRepository mất kết nối, partition workers có thể không checkpoint/complete đúng.
+If the Kubernetes API is briefly unreachable while DNS and existing broker connections stay alive, workers **can still process work**. If DNS resolves fine while the broker refuses connections, discovery **does not guarantee productivity**. If the broker is healthy while `JobRepository` drops, partition workers cannot checkpoint or complete properly.
 
-## 5. Kubernetes Service discovery: DNS, ClusterIP và headless
+## 5. Kubernetes Service discovery: DNS, ClusterIP, and headless
 
 ### 5.1. ClusterIP Service
 
-Kubernetes `Service` kiểu `ClusterIP` có tên DNS ổn định trong cluster, ví dụ:
+A Kubernetes `ClusterIP` `Service` provides a stable in-cluster DNS name, for example:
 
 ```text
 rabbitmq-client.batch-platform.svc.cluster.local
@@ -193,24 +193,24 @@ metrics-collector.observability.svc.cluster.local
 business-db-proxy.data.svc.cluster.local
 ```
 
-Đây là **ví dụ tên**, không phải tài nguyên đã tồn tại. `cluster.local` là cluster domain thường gặp; cluster thật có thể cấu hình miền khác.
+These are **illustrative names**, not pre-existing resources. `cluster.local` is the common default cluster domain; real clusters may configure another domain.
 
 ```text
-Pod worker            Service DNS                Pod/backend
+Worker Pod            Service DNS                Pod/backend
   AMQP client  ---> rabbitmq-client.batch-platform.svc.cluster.local
        |                 (ClusterIP)  --------> RabbitMQ node/endpoints
 ```
 
-Client không cần biết IP RabbitMQ node từng giờ. Tuy nhiên:
+Clients do not need to track hourly RabbitMQ node IPs. However:
 
-- DNS resolve tên Service thường trả **ClusterIP**, không trả danh sách consumer Pods.
-- Một TCP connection đang mở **không tự chuyển sang backend khác** khi endpoint thay đổi. Client cần phát hiện lỗi và reconnect.
-- Service load balancing chọn endpoint cho traffic/kết nối theo cơ chế dataplane; không điều phối logical partitions.
-- Readiness của backend ảnh hưởng endpoint eligibility, nhưng **không chứng minh business delivery đã hoàn tất**.
+- Resolving the Service DNS name usually returns a **ClusterIP**, not a list of consumer Pods.
+- An already-open TCP connection **does not automatically fail over to another backend** when endpoints change. The client must detect failure and reconnect.
+- Service load balancing selects endpoints for traffic/connections at the data plane; it does not schedule logical partitions.
+- Backend readiness governs endpoint eligibility, yet **never proves business delivery completed**.
 
 ### 5.2. Headless Service
 
-Khi `clusterIP: None`, DNS có thể trả **các Pod endpoint IPs** thay vì một ClusterIP ảo. Điều này hữu ích cho StatefulSet peer discovery, một số cluster-aware protocols hoặc **custom direct routing**.
+With `clusterIP: None`, DNS can return **individual Pod endpoint IPs** instead of a virtual ClusterIP. This helps StatefulSet peer discovery, cluster-aware protocols, or **custom direct routing**.
 
 ```yaml
 apiVersion: v1
@@ -228,35 +228,35 @@ spec:
       targetPort: 8080
 ```
 
-**Chỉ sử dụng ví dụ này khi worker thực sự mở HTTP port 8080 và direct-discovery protocol cần Pod addresses.** Trong mô hình **remote chunking qua broker**, tạo headless worker Service không khiến Spring Batch tự phân phối chunks tới các Pod. Mỗi worker vẫn phải subscribe request queue.
+**Use this example only when workers genuinely expose HTTP port 8080 and a direct-discovery protocol needs Pod addresses.** In **broker-based remote chunking**, creating a headless worker Service will not make Spring Batch auto-distribute chunks to Pods. Each worker must still subscribe to the request queue.
 
-Với headless Service, việc client chọn Pod, TTL, health, retry, session affinity và routing policy **không được Kubernetes proxy làm thay** như Service ClusterIP. Nếu cần identity ổn định của broker node trong StatefulSet, tách **headless peer discovery Service** và **client-facing Service** theo cách vận hành broker, không bắt client batch gọi bừa địa chỉ peer nội bộ.
+With a headless Service, Pod selection, TTL, health checks, retries, session affinity, and routing policy **are not handled by Kubernetes proxying** as with a ClusterIP Service. If broker nodes in a StatefulSet need stable peer identities, separate the **headless peer-discovery Service** from the **client-facing Service** per broker operations—never point batch clients arbitrarily at internal peer addresses.
 
-### 5.3. EndpointSlices và readiness
+### 5.3. EndpointSlices and readiness
 
-Kubernetes dùng `EndpointSlice` để quản lý tập endpoints gắn với Service. Các conditions gồm `ready`, `serving`, `terminating`. Trong đa số trường hợp, Service routing bỏ qua Pod chưa ready hoặc đang terminating; có ngoại lệ tùy cơ chế proxy và cấu hình, đặc biệt khi tất cả endpoints đều terminating.
+Kubernetes uses `EndpointSlice` to track endpoints attached to a Service, with conditions `ready`, `serving`, and `terminating`. Normally Service routing skips non-ready or terminating Pods; exceptions depend on proxy implementation and settings, particularly when every endpoint is terminating.
 
-**Không tự sửa EndpointSlice do controller quản lý** để “làm worker available”. Đối với direct HTTP Service, kiểm tra selector, Pod readiness và EndpointSlices giúp chẩn đoán tại sao không có endpoint. Đối với broker-mediated consumer, **worker Pod readiness không quyết định broker có giao message hay không** nếu listener vẫn active và outbound connection vẫn chạy.
+**Never manually edit controller-managed EndpointSlices** to "force a worker available." For direct HTTP Services, inspecting selectors, Pod readiness, and EndpointSlices helps diagnose missing endpoints. For broker-mediated consumers, **worker Pod readiness does not stop the broker from delivering messages** as long as the listener stays active and its outbound connection remains open.
 
-### 5.4. Không dùng Pod IP làm danh tính dài hạn
+### 5.4. Never use Pod IPs as long-lived identities
 
 ```text
-Không nên:
+Avoid:
 WORKER_A_URL=http://10.244.1.37:8080
 WORKER_B_URL=http://10.244.2.91:8080
 
-Nên cho direct RPC:
+Prefer for direct RPC:
 WORKER_SERVICE_URL=http://batch-worker-api.batch-platform.svc.cluster.local:8080
 
-Nên cho broker-mediated:
+Prefer for broker-mediated:
 BROKER_HOST=rabbitmq-client.batch-platform.svc.cluster.local
 ```
 
-Pod IP là đặc tính **runtime ephemeral**. Một Pod bị thay mới sẽ có UID/IP mới; hardcode trong `JobParameters`, `ExecutionContext` hoặc manager config làm lỗi restart/rollout.
+Pod IPs are **ephemeral runtime attributes**. Replaced Pods receive new UIDs/IPs; hardcoding them in `JobParameters`, `ExecutionContext`, or manager configs breaks restarts and rollouts.
 
-## 6. Deployment mẫu: worker chủ động kết nối broker
+## 6. Sample deployment: workers actively connecting to the broker
 
-Ví dụ **Kubernetes Deployment** cho một worker Spring Boot sử dụng RabbitMQ qua AMQP, có HTTP Actuator ở port riêng để kubelet probe. Đây là mẫu **minh họa cấu hình**; giả định namespace `batch-platform`, Service `rabbitmq-client` có AMQPS/TLS trên port 5671, repository DB có hostname riêng và các Secrets đã được tạo an toàn.
+Example **Kubernetes Deployment** for a Spring Boot worker using RabbitMQ over AMQP, exposing HTTP Actuator on a separate port for kubelet probes. This is an **illustrative config**; it assumes namespace `batch-platform`, Service `rabbitmq-client` offering AMQPS/TLS on port 5671, a repository DB hostname, and pre-provisioned Secrets.
 
 ```yaml
 apiVersion: apps/v1
@@ -348,61 +348,61 @@ spec:
               memory: 2Gi
 ```
 
-### 6.1. Những điều mẫu **không** tự làm
+### 6.1. What this sample does NOT do automatically
 
-1. **Không có worker Service:** vì worker chỉ là AMQP consumer, manager không cần HTTP gọi worker. Cổng management dành cho probe, chưa phải business dispatch API.
-2. **Không tự đăng ký queue:** ứng dụng phải cấu hình RabbitMQ listener, message converter, request/reply channels và Spring Batch Integration tương thích.
-3. **Không tạo Secrets:** `worker-broker-auth` và `worker-job-repository-auth` phải được provision theo chính sách. Tránh commit credentials vào manifest.
-4. **Không cấu hình trust chain đầy đủ:** AMQPS cần broker có TLS và certificate phù hợp tên DNS, truststore/CA trên JVM. `ssl.enabled=true` một mình chưa chứng minh chain/hostname verification đã đúng.
-5. **Không cấu hình business DataSource:** `SPRING_DATASOURCE_URL` là ví dụ metadata repository. Reader/writer có thể cần source/sink DataSources riêng với pool/resource budget riêng.
-6. **Không tự giới hạn tải toàn cluster:** có bốn Pods không có nghĩa DB cho phép bốn nhân concurrency của mọi Pod.
-7. **Không tự drain broker consumer:** `terminationGracePeriodSeconds` chỉ cho thời gian trước khi Pod bị kill; app phải xử lý SIGTERM và listener shutdown đúng protocol.
-8. **Không tự bảo vệ dữ liệu trùng:** consumer redelivery có thể xảy ra khi Pod chết, mất reply hoặc network partition.
+1. **No worker Service:** because workers are pure AMQP consumers, the manager needs no HTTP call to workers. The management port is for probes, not a business dispatch API.
+2. **Does not auto-declare queues:** the app must configure RabbitMQ listeners, message converters, request/reply channels, and compatible Spring Batch Integration wiring.
+3. **Does not create Secrets:** `worker-broker-auth` and `worker-job-repository-auth` must be provisioned per security policy. Never commit credentials to manifests.
+4. **Does not configure the full trust chain:** AMQPS requires broker TLS with certificates matching the DNS name and JVM truststore/CA configuration. `ssl.enabled=true` alone does not verify chain/hostname validation.
+5. **Does not configure the business DataSource:** `SPRING_DATASOURCE_URL` here points to the metadata repository. Readers/writers may require separate source/sink DataSources with distinct pools/budgets.
+6. **Does not cap cluster-wide load:** having four Pods does not mean the DB can sustain four times each Pod's concurrency.
+7. **Does not auto-drain broker consumers:** `terminationGracePeriodSeconds` only buys time before Pod kill; the app must handle `SIGTERM` and cleanly shut down listeners per protocol.
+8. **Does not auto-prevent duplicate data:** consumer redelivery can occur on Pod death, lost replies, or network partitions.
 
-Mẫu giả định worker có **web server + Spring Boot Actuator** cho HTTP probes. Nếu app chạy `spring.main.web-application-type=none`, không thể dùng các HTTP probes ở trên nếu không cung cấp endpoint khác; có thể dùng `exec`/gRPC probe hoặc đổi cấu hình. Không được triển khai một probe không tồn tại rồi để Pod restart liên tục.
+The sample assumes the worker runs a **web server + Spring Boot Actuator** for HTTP probes. If running `spring.main.web-application-type=none`, those HTTP probes cannot work without another endpoint; use `exec`/gRPC probes or adjust configuration. Never deploy a probe targeting a non-existent endpoint and cause endless Pod restarts.
 
-### 6.2. Có cần khai báo Service cho worker không?
+### 6.2. Do you need a Service for workers?
 
-- **Không cần** để worker consume broker queue theo hướng outbound.
-- **Có thể cần** cho custom worker HTTP/gRPC API hoặc monitoring scrape nếu stack yêu cầu Service.
-- **Không đủ** nếu manager vẫn cần xác nhận partition ownership và business completion.
-- Nếu đặt Service chỉ để scrape metrics, phải kiểm soát network/RBAC và **không** vô tình expose endpoint quản trị thành public LoadBalancer.
+- **Unnecessary** for workers consuming broker queues via outbound connections.
+- **Potentially needed** for custom worker HTTP/gRPC APIs or metrics scraping if your monitoring stack requires a Service.
+- **Insufficient** if the manager still needs to confirm partition ownership and business completion.
+- If creating a Service purely for metrics scraping, enforce network/RBAC rules and **never** accidentally expose management endpoints as a public LoadBalancer.
 
-## 7. Spring Boot readiness/liveness: biết Pod khỏe chưa đủ
+## 7. Spring Boot readiness/liveness: knowing a Pod is alive is not enough
 
-Spring Boot Actuator hỗ trợ health groups `/actuator/health/liveness` và `/actuator/health/readiness`. Khi chạy trên Kubernetes, chúng phản ánh `ApplicationAvailability` theo cấu hình. Nhưng **readiness của HTTP service** và **readiness làm AMQP consumer** không tự giống nhau.
+Spring Boot Actuator exposes `/actuator/health/liveness` and `/actuator/health/readiness` health groups. On Kubernetes, these reflect `ApplicationAvailability` as configured. However, **HTTP service readiness** and **AMQP consumer readiness** are not automatically identical.
 
-### 7.1. Ba trạng thái worker cần tách
+### 7.1. Three worker states to separate
 
 ```text
-Process alive?             -> JVM/HTTP health đang chạy
-Transport connected?       -> RabbitMQ client + listener containers đang subscribe
-Accept new business work?  -> chưa draining, còn capacity, business dependencies ổn
+Process alive?             -> JVM/HTTP health is responding
+Transport connected?       -> RabbitMQ client + listener containers are subscribed
+Accept new business work?  -> not draining, has capacity, business dependencies healthy
 ```
 
-Một Pod `Ready=true` trong Kubernetes có thể chưa có listener đã subscribe; một Pod `Ready=false` có thể **vẫn tiếp tục consume message** vì broker không dùng EndpointSlice để route deliveries.
+A Kubernetes Pod with `Ready=true` may not yet have subscribed listeners; a Pod with `Ready=false` may **still keep consuming messages** because the broker does not route deliveries via EndpointSlice.
 
-**Vì vậy:** nếu chính sách là “unready = không nhận work”, phải **kết nối readiness lifecycle với start/stop/pause các broker listener containers** hoặc cơ chế admission riêng. Chỉ đổi Kubernetes Pod condition không thực thi điều đó.
+**Therefore:** if the policy is "unready = accept no work," you must **couple the readiness lifecycle to starting/stopping/pausing broker listener containers** or an explicit admission gate. Changing the Kubernetes Pod condition alone does not enforce it.
 
-### 7.2. Liveness không nên phụ thuộc mù quáng DB/broker
+### 7.2. Liveness should not blindly depend on DB/broker
 
-Nếu broker outage, làm **liveness fail ở mọi worker** có thể gây rolling restart storm và tăng recovery time. Spring Boot khuyến cáo không đưa health của external shared dependencies vào liveness theo cách tạo cascading failures.
+During a broker outage, failing **liveness on every worker** triggers rolling restart storms and prolongs recovery. Spring Boot explicitly advises against wiring external shared dependencies into liveness in ways that cause cascading failures.
 
-Phân biệt:
+Distinguish clearly:
 
-- **Liveness:** process có rơi vào trạng thái không thể phục hồi nội bộ không?
-- **Readiness:** instance có nên nhận **lưu lượng theo cơ chế áp dụng** ở thời điểm hiện tại không?
-- **Consumer health:** listener connected, count, unacked/prefetch, processing throughput.
-- **Business readiness:** source/sink/job repository có phù hợp để xử lý item không?
-- **Drain state:** instance đã ngừng nhận việc mới nhưng đang hoàn tất in-flight work.
+- **Liveness:** has the process hit an unrecoverable internal state?
+- **Readiness:** should this instance receive **traffic via its transport mechanism** right now?
+- **Consumer health:** listener connected, active count, unacked/prefetch, processing throughput.
+- **Business readiness:** are source/sink/job repository able to process items?
+- **Drain state:** instance stopped accepting new work while finishing in-flight tasks.
 
-Probe trên management port riêng cũng có thể pass trong khi business listener lỗi. Cần metric/health custom cho listener nếu muốn phản ánh đúng năng lực tiêu thụ, nhưng tránh đưa mọi temporary broker outage vào liveness.
+A probe on a separate management port can still pass while the business listener is broken. Expose custom listener metrics/health to reflect true consumption capability, without turning every transient broker hiccup into a liveness failure.
 
-### 7.3. Startup probe và cold start
+### 7.3. Startup probe and cold starts
 
-Worker Java có thể cần tải class, khởi tạo connection pool, kiểm tra schema và subscribe queue. `startupProbe` cho khoảng khởi động để liveness không kill quá sớm. Tuy nhiên **kubelet thấy startup completed không nghĩa consumer ready** nếu probe chỉ kiểm tra HTTP.
+A Java worker must load classes, initialize connection pools, validate schemas, and subscribe to queues. `startupProbe` grants initialization headroom so liveness doesn't kill it prematurely. Still, **kubelet seeing startup complete does not prove the consumer is ready** if the probe only checks HTTP.
 
-Nên log/metric các mốc:
+Log/meter these milestones:
 
 ```text
 t_application_started
@@ -413,11 +413,11 @@ t_first_request_received
 t_first_business_commit
 ```
 
-Từ đó đo **time-to-ready-consume** chứ không chỉ thời điểm Pod báo Running.
+This measures true **time-to-ready-consume** rather than just Pod Running time.
 
-## 8. Spring AMQP/RabbitMQ: broker discovery khác worker discovery
+## 8. Spring AMQP/RabbitMQ: broker discovery vs. worker discovery
 
-### 8.1. Đường kết nối ổn định
+### 8.1. Stable connection path
 
 ```text
 Manager/Worker:
@@ -427,77 +427,77 @@ RabbitMQ operator/cluster:
   node addresses, quorum replicas, inter-node communication
 ```
 
-Broker cluster có thể có Service cho **client traffic**, trong khi các node dùng headless Service để **peer discovery**. Đừng nhầm địa chỉ inter-node Erlang distribution hoặc headless peer endpoint với endpoint dành cho Spring Batch AMQP client.
+A broker cluster may expose a Service for **client traffic** while nodes use a headless Service for **peer discovery**. Never confuse Erlang inter-node distribution or headless peer endpoints with the endpoint meant for Spring Batch AMQP clients.
 
-RabbitMQ clients thường gắn với **một broker node cho mỗi connection**. Khi node chết, cần cơ chế **connection recovery/reconnect sang node khác** theo Spring AMQP/client configuration và network routing. Một Service DNS ổn định **không cứu** một TCP connection đã chết nếu client không reconnect.
+RabbitMQ clients typically bind **each connection to one broker node**. When a node dies, you need **connection recovery/reconnect to another node** per Spring AMQP/client config and network routing. A stable Service DNS **cannot rescue** a dead TCP connection if the client never reconnects.
 
-### 8.2. Heartbeat và reconnection
+### 8.2. Heartbeats and reconnection
 
-RabbitMQ heartbeat giúp phát hiện một số half-open TCP connections nhanh hơn TCP keepalive mặc định. Quá thấp có thể tạo false positives lúc GC pauses hoặc network jitter; quá cao làm redelivery/recovery trễ. Chọn theo latency SLO, proxy idle timeouts và benchmark thực.
+RabbitMQ heartbeats detect certain half-open TCP connections faster than default TCP keepalives. Too low a value triggers false positives during GC pauses or network jitter; too high delays redelivery/recovery. Tune against latency SLOs, proxy idle timeouts, and real benchmarks.
 
-Khi reconnect cần xác minh:
+On reconnect, verify:
 
-1. Client resolve endpoint theo chính sách hiện tại.
-2. TLS handshake/hostname/certificates hợp lệ.
-3. Authentication/vhost/permissions đúng.
-4. Queue, exchange, binding tồn tại hoặc được khôi phục.
-5. Consumer thật sự **resubscribe**; không chỉ connection báo OPEN.
-6. Messages chưa ACK được xử lý theo broker redelivery semantics.
-7. Manager reply consumers/correlation cũng được khôi phục.
+1. Client re-resolves the endpoint per current policy.
+2. TLS handshake/hostname/certificates validate cleanly.
+3. Authentication/vhost/permissions succeed.
+4. Queues, exchanges, and bindings exist or recover cleanly.
+5. Consumers actually **resubscribe**—not merely an OPEN connection.
+6. UnACKed messages follow broker redelivery semantics.
+7. Manager reply consumers/correlation also recover.
 
-### 8.3. Quorum/durability là bài toán khác
+### 8.3. Quorum/durability is a separate problem
 
-Worker tìm được broker Service không có nghĩa broker còn **quorum** hoặc durable queue đang writable. Service discovery không thay được thiết kế HA, durability, publisher confirm, consumer ACK và retention.
+Resolving the broker Service does not guarantee the broker retains **quorum** or that durable queues are writable. Service discovery never replaces HA design, durability, publisher confirms, consumer ACKs, and retention.
 
-Đừng gọi một message `ACKed` là đã được DB commit trừ khi ứng dụng định nghĩa điểm ACK đúng và đã kiểm thử. Khi lost reply sau commit, phải có idempotent writer.
+Never label a message `ACKed` as committed to the DB unless the application defines and tests the exact ACK boundary. When replies are lost after commit, an idempotent writer is mandatory.
 
-## 9. Kafka: bootstrap DNS chưa đủ nếu advertised listeners sai
+## 9. Kafka: bootstrap DNS is not enough if advertised listeners are wrong
 
-Trong một topology dùng Kafka, client bắt đầu từ `bootstrap.servers`, rồi nhận **metadata về broker endpoints** và kết nối tới các địa chỉ broker đã quảng bá.
+In Kafka topologies, clients connect to `bootstrap.servers`, fetch **metadata listing broker endpoints**, and then open connections to those advertised broker addresses.
 
 ```text
 BOOTSTRAP DNS:
   kafka-bootstrap.batch-platform.svc.cluster.local:9093
 
-Metadata broker endpoints (ví dụ):
+Metadata broker endpoints (example):
   broker-0.kafka-headless.batch-platform.svc.cluster.local:9093
   broker-1.kafka-headless.batch-platform.svc.cluster.local:9093
   broker-2.kafka-headless.batch-platform.svc.cluster.local:9093
 ```
 
-Các tên là **minh họa**, yêu cầu Kafka deployment được cấu hình đúng `advertised.listeners` và TLS. Nếu bootstrap hợp lệ nhưng metadata quảng bá `localhost`, IP node không routable hoặc hostname external-only, worker sẽ **không truy cập được brokers**.
+These names are **illustrative**, assuming a Kafka deployment properly configured with `advertised.listeners` and TLS. If bootstrap succeeds yet metadata advertises `localhost`, unroutable node IPs, or external-only hostnames, workers **cannot reach the brokers**.
 
-Cần kiểm tra:
+Verify:
 
-- `bootstrap.servers` là seed endpoints hợp lệ, không phải danh sách worker.
-- `advertised.listeners` của từng broker reachable từ **namespace/network zone của worker**.
-- Port/`security.protocol`, SASL/TLS trust/hostname verification khớp.
-- Worker consumer group membership và partition assignment thay đổi khi scale.
-- Khi rebalance, records có thể replay nếu offset/DB commit không atomic.
-- Kafka offset giữ thứ tự **trong một topic-partition**, không bảo đảm thứ tự business giữa nhiều partitions.
+- `bootstrap.servers` lists valid seed endpoints, not a worker list.
+- Every broker's `advertised.listeners` is reachable from **the worker's namespace/network zone**.
+- Ports/`security.protocol`, SASL/TLS trust, and hostname verification align.
+- Worker consumer group membership and partition assignments shift during scaling.
+- Rebalances can replay records if offset and DB commits are not atomic.
+- Kafka offsets preserve order **within one topic-partition**, not business ordering across multiple partitions.
 
-**Đừng coi “discovery báo có N workers” là “có thể xử lý N partitions Kafka cùng lúc”**. Số active consumer tasks hữu ích còn bị giới hạn bởi partition assignment và downstream throughput.
+**Never equate "discovery sees N workers" with "N Kafka partitions can process concurrently."** Useful active consumer tasks remain bounded by partition assignment and downstream throughput.
 
-## 10. Khi nào cần discovery trực tiếp tới worker?
+## 10. When is direct worker discovery needed?
 
-Có các lý do thực tế để một hệ thống **tự xây** worker RPC:
+Valid reasons exist for a system to **build custom** worker RPC:
 
-- Worker cung cấp HTTP/gRPC operation mà manager cần gọi trực tiếp.
-- Mỗi worker sở hữu một resource/partition cố định và cần được định vị theo owner.
-- Có stateful worker/shard affinity, hoặc phối hợp từ service mesh.
-- Hệ thống legacy không dùng broker, đã có coordinator/dispatcher riêng.
-- Một control-plane endpoint cần lệnh drain/health/diagnostics có phân quyền.
+- Workers expose an HTTP/gRPC operation the manager must invoke directly.
+- Each worker owns a pinned resource/partition and must be located by owner.
+- Stateful worker/shard affinity or service-mesh coordination is used.
+- A legacy brokerless system already relies on a custom coordinator/dispatcher.
+- A control-plane endpoint needs authenticated drain/health/diagnostics commands.
 
-Trong trường hợp này, service discovery mới là **tuyến chính manager → worker**. Nhưng phải tự giải quyết:
+In these cases, service discovery becomes the **primary manager → worker path**. You must handle yourself:
 
-- Chọn instance từ danh sách có thể cũ.
-- Claim logical partition nguyên tử.
-- Giới hạn in-flight work, retry/backoff và timeout.
-- Xử lý outcome mơ hồ khi worker commit rồi HTTP response mất.
-- Fence stale worker generation khi Pod bị thay.
-- Không dựa vào routing ngẫu nhiên của Kubernetes Service để giữ affinity per partition.
+- Picking an instance from a potentially stale list.
+- Atomically claiming a logical partition.
+- Bounding in-flight work, retries/backoff, and timeouts.
+- Resolving ambiguous outcomes when a worker commits before the HTTP response is lost.
+- Fencing stale worker generations when Pods are replaced.
+- Never relying on random Kubernetes Service routing to maintain per-partition affinity.
 
-### 10.1. ClusterIP cho stateless HTTP RPC
+### 10.1. ClusterIP for stateless HTTP RPC
 
 ```mermaid
 flowchart LR
@@ -514,13 +514,13 @@ flowchart LR
     W2 --> DB
 ```
 
-Service sẽ chuyển traffic tới endpoints phù hợp, **không tự biết worker nào đã claim partition**. Nếu RPC retry sang Pod khác, có thể hai workers cùng chạy một logical work; phải dùng DB claim/lease/fencing và idempotency.
+The Service routes traffic to eligible endpoints, **without knowing which worker already claimed a partition**. If an RPC retries onto another Pod, two workers can run the same logical work; enforce DB claims/leases/fencing and idempotency.
 
-### 10.2. DiscoveryClient với Spring Cloud
+### 10.2. DiscoveryClient with Spring Cloud
 
-Spring Cloud Commons có `DiscoveryClient` và nhiều backend như Eureka/Consul; với Kubernetes có thể dùng DNS/Service mà **không cần** triển khai một registry thứ hai.
+Spring Cloud Commons offers `DiscoveryClient` with backends like Eureka/Consul; on Kubernetes, Service DNS works **without** deploying a second registry.
 
-Ví dụ mã chỉ làm **tra cứu candidate URIs**, không dispatch:
+Example code that only **looks up candidate URIs** without dispatching:
 
 ```java
 import java.net.URI;
@@ -548,276 +548,276 @@ public final class WorkerEndpointDirectory {
 }
 ```
 
-Cần implementation `DiscoveryClient` tương thích trên classpath và registry/k8s discovery setup. Mã trên **không**:
+Requires a matching `DiscoveryClient` implementation on the classpath and registry/k8s discovery setup. This code does **not**:
 
-- Tự lọc đúng business-ready/healthy instance ở mọi registry.
-- Đặt timeout, circuit breaker, auth/TLS hay client retries.
-- Chọn leader/owner của partition.
-- Persist việc đã dispatch.
-- Bảo đảm request idempotent.
-- Thực hiện network call.
+- Filter for business-ready/healthy instances across every registry.
+- Apply timeouts, circuit breakers, auth/TLS, or client retries.
+- Elect a partition leader/owner.
+- Persist dispatch state.
+- Guarantee request idempotency.
+- Execute the network call.
 
-Khi chỉ có Kubernetes Service DNS, một `RestClient`/HTTP client trỏ tới **logical service URL** có thể đơn giản hơn. Không vì có `DiscoveryClient` mà buộc mọi worker register trực tiếp nếu messaging topology không cần.
+When Kubernetes Service DNS suffices, a `RestClient`/HTTP client targeting the **logical service URL** is simpler. Do not force every worker into a discovery registry just because `DiscoveryClient` is available if your messaging topology doesn't need it.
 
-### 10.3. Khi nào dùng Eureka/Consul?
+### 10.3. When to use Eureka/Consul?
 
-| Môi trường | Lựa chọn thường phù hợp | Cân nhắc |
+| Environment | Typically suitable choice | Considerations |
 | --- | --- | --- |
-| Kubernetes, worker consume broker | K8s Service DNS cho broker/DB, không worker registry | Ít thành phần vận hành |
-| Kubernetes, HTTP/gRPC worker service | K8s Service/EndpointSlice, gateway/service mesh nếu có | Readiness/connection reuse |
-| Nhiều VM/on-prem, direct RPC | Consul/Eureka/registry hiện có | Health TTL, registration/deregistration |
-| Cross-region/multi-cluster | DNS/Gateway/registry có topology-aware routing | Network partition, latency, DR và auth |
-| Stateful shard worker | Registry + explicit shard ownership/fencing | Discovery không thay consensus/lease |
-| JMS/AMQP broker-mediated | Broker endpoints/durable queues | Không cần Pod listing |
+| Kubernetes, broker-consuming workers | K8s Service DNS for broker/DB, no worker registry | Fewer operational components |
+| Kubernetes, HTTP/gRPC worker service | K8s Service/EndpointSlice, gateway/service mesh if present | Readiness/connection reuse |
+| Multiple VMs/on-prem, direct RPC | Existing Consul/Eureka/registry | Health TTL, registration/deregistration |
+| Cross-region/multi-cluster | DNS/Gateway/registry with topology-aware routing | Network partitions, latency, DR, and auth |
+| Stateful shard workers | Registry + explicit shard ownership/fencing | Discovery never replaces consensus/leases |
+| JMS/AMQP broker-mediated | Broker endpoints/durable queues | No Pod listing needed |
 
-Một registry có thể trả **stale instances** do TTL hoặc propagation delay. Thiết kế client phải chịu được `connection refused`, `404 owner moved`, timeout và instance thay đổi giữa lúc lookup và call. **Không lưu registry response thành một danh sách IP lâu dài**.
+Any registry can return **stale instances** due to TTL or propagation lag. Clients must handle `connection refused`, `404 owner moved`, timeouts, and instances vanishing between lookup and call. **Never persist registry responses as a long-lived IP list.**
 
-## 11. Ownership, lease và fencing: tầng mà DNS không thể thay
+## 11. Ownership, leases, and fencing: the layer DNS cannot replace
 
-Đây là phần quan trọng nhất nếu **direct RPC** hoặc một remote worker có thể bị tách mạng sau khi đã claim partition.
+This matters most when **direct RPC** or a remote worker can get network-partitioned after claiming a partition.
 
-### 11.1. Tình huống stale worker
+### 11.1. Stale worker scenario
 
 ```text
-t0: Worker A claim partition-001, lease đến t=60
-t1: A bị network partition, vẫn đang tính toán và giữ process
-t2: Coordinator không thấy A, lease hết hạn
-t3: Worker B claim partition-001 và bắt đầu ghi
-t4: Mạng A hồi; A tiếp tục ghi vì tưởng vẫn là owner
+t0: Worker A claims partition-001, lease until t=60
+t1: A suffers a network partition, still computing in its process
+t2: Coordinator misses A, lease expires
+t3: Worker B claims partition-001 and begins writing
+t4: A's network recovers; A keeps writing assuming it still owns the partition
 ```
 
-**Discovery “A không còn Ready” không dừng được A**. Ngay cả lease timeout cũng không ngăn A phát lệnh ghi sau khi hết lease. Muốn bảo đảm ownership, có thể cần **fencing token** tăng đơn điệu được **sink/commit boundary kiểm tra**.
+**Discovering "A is no longer Ready" cannot stop A.** Even lease expiration cannot stop A from issuing writes after its lease expires. Enforcing ownership requires a monotonically increasing **fencing token** checked at the **sink/commit boundary**.
 
-### 11.2. Mẫu claim/lease (thiết kế)
+### 11.2. Claim/lease pattern (design)
 
 ```text
 logical_work_key = (jobInstanceId, partitionName, manifestId)
 
 Atomic CLAIM:
-  nếu work chưa owned hoặc lease cũ hết hạn hợp lệ:
+  if work is unowned or old lease validly expired:
     increment fencingToken
     set ownerGeneration, leaseUntil, status=CLAIMED
-    trả fencingToken mới cho worker
+    return new fencingToken to worker
 
 WRITE:
-  worker gửi fencingToken cùng logical work key
-  sink/side-effect authority từ chối token cũ
-  business operation ID vẫn idempotent
+  worker passes fencingToken with logical work key
+  sink/side-effect authority rejects stale tokens
+  business operation ID stays idempotent
 
 COMPLETE:
-  chỉ owner token hợp lệ được commit logical completion
-  đối soát StepExecution + business sink + request result
+  only valid owner token commits logical completion
+  reconcile StepExecution + business sink + request result
 ```
 
-Đây là **pseudocode protocol cho một custom dispatcher**, không phải API Spring Batch mặc định. Triển khai phải có atomicity, clock/time handling, quyền truy cập và failure tests. Fencing tại lease store **chưa đủ** nếu sink không kiểm tra token và vẫn nhận write cũ.
+This is **custom dispatcher pseudocode**, not a built-in Spring Batch API. Implementation requires atomicity, clock/time handling, authorization, and failure testing. Fencing at the lease store alone **is insufficient** if the sink never validates the token and still accepts stale writes.
 
-### 11.3. JobRepository và partition identity
+### 11.3. JobRepository and partition identity
 
-Với remote partitioning Spring Batch:
+In Spring Batch remote partitioning:
 
-- `JobInstance` dựa trên job name + identifying parameters.
-- `StepExecution` và `ExecutionContext` mô tả work partition.
-- `partitionName → frozen input mapping` phải ổn định qua restart.
-- Worker generation/Pod IP không được dùng làm identifying parameter để “phân biệt lần chạy”.
-- Metadata framework hữu ích cho restart, nhưng không tự tạo atomic transaction với mọi DB/API/broker.
-- Các completed partitions thường không được chạy lại khi restart theo cấu hình mặc định; vẫn cần đối soát external effects.
+- `JobInstance` derives from job name + identifying parameters.
+- `StepExecution` and `ExecutionContext` describe the work partition.
+- `partitionName → frozen input mapping` must stay stable across restarts.
+- Worker generation/Pod IP must never be used as an identifying parameter to "distinguish runs."
+- Framework metadata helps restarts, yet never creates an atomic transaction spanning every DB/API/broker.
+- Completed partitions are normally skipped on restart under default config; external side effects still need reconciliation.
 
-**Không đổi `gridSize`/ranges/names của JobInstance đang restart** chỉ vì có thêm Pod sau autoscale. Thay đổi số worker **capacity** có thể hợp lệ; đổi **logical work mapping** là một thay đổi khác.
+**Never alter `gridSize`/ranges/names for a restarting `JobInstance`** simply because autoscaling added Pods. Changing worker **capacity** is fine; changing **logical work mapping** is a breaking change.
 
-## 12. Rolling update: lúc worker biến mất phải làm gì?
+## 12. Rolling updates: what to do when workers vanish
 
-Kubernetes Deployment tạo và xóa Pods khi rollout hoặc scale-in. Các mốc có thể là:
+A Kubernetes Deployment creates and deletes Pods during rollouts or scale-ins. Typical milestones:
 
 ```text
-1. Có quyết định terminate Pod
-2. EndpointSlice đánh dấu terminating; inbound Service traffic giảm/đổi
-3. Kubelet thực hiện preStop nếu có, rồi gửi SIGTERM
-4. Ứng dụng ngừng nhận work mới theo protocol
-5. In-flight chunk/StepExecution hoàn tất hoặc dừng/rollback an toàn
-6. ACK/reply/checkpoint/sink state được reconcile
-7. Pod thoát trước khi grace period hết, hoặc bị SIGKILL
+1. Decision to terminate Pod
+2. EndpointSlice marks terminating; inbound Service traffic shifts away
+3. Kubelet runs preStop if defined, then sends SIGTERM
+4. Application stops admitting new work per protocol
+5. In-flight chunks/StepExecutions finish or halt/roll back safely
+6. ACKs/replies/checkpoints/sink state reconcile
+7. Pod exits before grace period expires, or receives SIGKILL
 ```
 
-Trình tự cụ thể có thể bị thay đổi bởi sự cố node, probe, network partition và graceful shutdown behavior của runtime. **Không bảo đảm mọi Pod đều kịp chạy preStop/SIGTERM**, ví dụ node chết đột ngột.
+Exact ordering can shift due to node failures, probes, network partitions, and runtime graceful-shutdown behavior. **Not every Pod is guaranteed to execute `preStop`/`SIGTERM`**, such as during abrupt node death.
 
-### 12.1. Readiness false không có nghĩa broker ngừng delivery
+### 12.1. Readiness false does not stop broker deliveries
 
-Với worker AMQP consumer, Kubernetes **không** tự đóng broker listener khi Pod unready. Quy trình drain ứng dụng cần:
+For AMQP consumer workers, Kubernetes **does not** automatically close broker listeners when a Pod turns unready. Application draining must:
 
-1. Đánh dấu instance đang **draining**, không nhận thêm work theo policy.
-2. Ngừng/pause listener container hoặc giới hạn intake; xác minh broker không tiếp tục giao requests mới.
-3. Chờ in-flight chunks/partitions hoàn tất trong timeout hữu hạn.
-4. Flush required replies/checkpoint; nếu chưa xong, bảo đảm retry/redelivery an toàn.
-5. Đóng broker/DB connections và thoát.
-6. Nếu vượt timeout, chấp nhận worker có thể bị kill; restart/idempotency sẽ bảo vệ correctness.
+1. Mark the instance **draining**, refusing new work per policy.
+2. Stop/pause listener containers or throttle intake; confirm the broker stops delivering new requests.
+3. Wait for in-flight chunks/partitions to finish within a bounded timeout.
+4. Flush required replies/checkpoints; if unfinished, ensure safe retry/redelivery.
+5. Close broker/DB connections and exit.
+6. If timeout expires, accept the worker may be killed; restart/idempotency protects correctness.
 
-**Đừng ACK message trước khi business commit chỉ để rollout “mượt”.** Nếu worker đã commit nhưng reply mất, retry/reconciliation vẫn cần thiết.
+**Never ACK a message prior to business commit just for a "smooth" rollout.** If a worker commits and loses its reply, retry/reconciliation is still mandatory.
 
-### 12.2. Vai trò của terminationGracePeriodSeconds
+### 12.2. Role of terminationGracePeriodSeconds
 
-`terminationGracePeriodSeconds: 120` chỉ đặt budget thời gian cho shutdown ở Kubernetes; nó **không cấu hình JVM/AMQP listener tự chờ đúng 120 giây**. Cần đo:
+`terminationGracePeriodSeconds: 120` only sets Kubernetes' shutdown time budget; it **does not automatically tell the JVM/AMQP listener to wait 120 seconds**. Measure:
 
 ```text
 P99 chunk processing + DB commit
 + reply/ACK/network flush budget
 + JVM close / metrics flush
-<= termination grace period (có headroom)
+<= termination grace period (with headroom)
 ```
 
-Nếu một partition chạy 20 phút và không hỗ trợ checkpoint giữa chừng, 120 giây không đủ để hoàn tất; cần quy trình stop/restart an toàn, hoặc chọn kiến trúc work unit nhỏ hơn.
+If a partition runs for 20 minutes without mid-run checkpoints, 120 seconds cannot let it finish; design safe stop/restart procedures or choose smaller work units.
 
-### 12.3. RollingUpdate và tương thích message schema
+### 12.3. RollingUpdate and message schema compatibility
 
-Trong rollout, worker version `v1` và `v2` có thể **cùng consume một queue**. Nếu `v2` gửi schema message mới mà `v1` không đọc được, hoặc writer thay đổi semantics, có thể dẫn tới poison messages, retry storm và data corruption.
+During a rollout, worker versions `v1` and `v2` may **consume from the same queue concurrently**. If `v2` emits a new message schema `v1` cannot parse, or writers alter semantics, poison messages, retry storms, and data corruption can follow.
 
-Kiểm tra **backward/forward compatibility** của request/reply DTO, serializers, database migrations và JobRepository schema. Khi không thể hỗ trợ hỗn hợp versions, dùng versioned queues/workflows, quiescence hoặc deploy theo giai đoạn; không dựa vào `maxUnavailable=0` để khắc phục incompatibility.
+Validate **backward/forward compatibility** for request/reply DTOs, serializers, database migrations, and `JobRepository` schemas. When mixed versions cannot coexist, use versioned queues/workflows, quiescence, or staged rollouts; never rely on `maxUnavailable=0` to solve incompatibility.
 
-## 13. Autoscaling: worker count tăng nhưng ai nhận việc?
+## 13. Autoscaling: worker count rises, but who claims the work?
 
-Scaling một consumer Deployment từ 4 lên 12 Pods:
+Scaling a consumer Deployment from 4 to 12 Pods:
 
 ```text
-HPA/KEDA -> Kubernetes tạo Pods
+HPA/KEDA -> Kubernetes creates Pods
           -> JVM startup + broker connect
-          -> listener subscribe
-          -> broker có thêm consumers
-          -> work được phân phối theo queue/consumer policy
+          -> listener subscribes
+          -> broker gains consumers
+          -> work distributes per queue/consumer policy
 ```
 
-Manager **không phải refresh danh sách worker IP** trong broker-mediated topology. Nhưng scale-out chỉ giúp nếu:
+The manager **does not need to refresh a worker IP list** in a broker-mediated topology. Still, scale-out only helps when:
 
-- Có enough pending work và consumer subscription đúng.
-- Broker/DB/API vẫn có headroom.
-- Per-worker prefetch/chunk concurrency không vượt limits.
-- Queue topology và worker permissions không chặn subscription.
-- Network/service discovery/connectivity hoạt động.
-- Worker startup không chậm hơn tuổi backlog/SLA.
+- Enough pending work exists and consumer subscriptions are active.
+- Broker/DB/APIs retain headroom.
+- Per-worker prefetch/chunk concurrency stays within limits.
+- Queue topology and worker permissions allow subscriptions.
+- Networking/service discovery/connectivity works.
+- Worker startup does not lag behind backlog age/SLA.
 
-### 13.1. HPA, KEDA và queue metrics
+### 13.1. HPA, KEDA, and queue metrics
 
-HPA có thể dựa trên CPU/custom metrics; **KEDA RabbitMQ scaler** có thể scale theo queue length/message rate tùy phiên bản/configuration.
+HPA can scale on CPU/custom metrics; **KEDA's RabbitMQ scaler** can scale on queue length/message rate depending on version/configuration.
 
-Tuy nhiên:
+However:
 
-| Tín hiệu | Điều nó biết | Điều không biết |
+| Signal | What it knows | What it misses |
 | --- | --- | --- |
-| `queue_depth` | Số messages ready/pending theo backend | Work đang unacked hoặc DB commit |
-| `oldest_message_age` | Thời gian chờ lâu nhất | Partition cost nếu một message là file khổng lồ |
-| `consumer_count` | Số consumers được broker biết | Mỗi consumer thực sự hữu ích/không stalled |
-| `pod_ready_count` | Số Pods được Kubernetes báo ready | Broker subscriptions đang active |
-| `completed_items/s` | Output thành công | Cost/loss nếu nghiệp vụ còn bước publish khác |
-| `db_pool_pending` | Áp lực lấy DB connection | Source lag và skew |
-| `retry/redelivery rate` | Lỗi transport/process | Không đồng nghĩa unique throughput |
+| `queue_depth` | Ready/pending messages per backend | Unacked work or DB commit status |
+| `oldest_message_age` | Longest wait time | Partition cost if one message points to a huge file |
+| `consumer_count` | Consumers registered at broker | Whether each consumer is actually productive/unstalled |
+| `pod_ready_count` | Pods reported Ready by Kubernetes | Active broker subscriptions |
+| `completed_items/s` | Successful output | Downstream publish cost or loss |
+| `db_pool_pending` | DB connection acquisition pressure | Source lag and skew |
+| `retry/redelivery rate` | Transport/processing errors | Does not equal unique throughput |
 
-**Không scale theo queue length duy nhất** khi business sink đã bão hòa. Càng nhiều consumers có thể tạo nhiều DB connections, locks, timeout và retry hơn.
+**Never scale purely on queue length** when the business sink is already saturated. More consumers only drive more DB connections, locks, timeouts, and retries.
 
-### 13.2. Scale-to-zero phải được thiết kế
+### 13.2. Scale-to-zero must be explicitly designed
 
-Nếu không có consumers:
+When zero consumers exist:
 
-- Request queue phải **durable** và có retention phù hợp.
-- Manager reply/timeout contract phải chịu được cold start delay.
-- KEDA/Autoscaler phải có access tới queue metrics để scale từ 0.
-- Sau scale-up, worker phải subscribe đúng queue, không coi Pod Running là ready.
-- Message TTL không được hết trước khi worker sẵn sàng.
-- External work identity vẫn giữ nguyên qua worker generations.
+- Request queues must be **durable** with appropriate retention.
+- Manager reply/timeout contracts must tolerate cold-start delays.
+- KEDA/Autoscaler must have access to queue metrics to scale from 0.
+- After scale-up, workers must subscribe to the right queue—never confuse Pod Running with ready.
+- Message TTLs must not expire before workers spin up.
+- External work identities must persist across worker generations.
 
-Nếu worker có nhiệm vụ **poll JobRepository** thay vì consume queue hoặc cần giữ lease, scale-to-zero có thể làm job không được phục hồi nếu không có controller nào đánh thức workers. Không áp cùng quy tắc cho mọi remote model.
+If workers **poll `JobRepository`** instead of consuming queues, or must maintain leases, scale-to-zero can strand jobs unless a controller wakes workers. Do not apply one rule blindly across all remote models.
 
-## 14. Broker discovery trong nhiều AZ/region
+## 14. Broker discovery across multiple AZs/regions
 
-### 14.1. Connection endpoint list so với một Service
+### 14.1. Connection endpoint list vs. single Service
 
-Hai cách thường gặp:
+Two common patterns:
 
-1. **Client Service DNS**: một endpoint logic, kết nối TCP được load balance tới broker nodes theo topology.
-2. **Danh sách broker hostnames**: client library lựa chọn/reconnect tới node khác theo config.
+1. **Client Service DNS**: one logical endpoint; TCP connections load-balance to broker nodes per topology.
+2. **List of broker hostnames**: the client library selects/reconnects to another node per config.
 
-Chọn theo broker operator, protocol và network topology thực tế. Một `rabbitmq-client` ClusterIP **không tự đảm bảo** broker quorum/queue availability; ngược lại, một danh sách hostnames có thể cần DNS TTL handling và TLS SANs từng node.
+Choose based on your broker operator, protocol, and real network topology. A `rabbitmq-client` ClusterIP **does not guarantee** broker quorum/queue availability; conversely, a hostname list may require DNS TTL handling and per-node TLS SANs.
 
-### 14.2. DNS cache
+### 14.2. DNS caching
 
-DNS trả địa chỉ tại **thời điểm resolve**. JVM, OS, DNS library, client connection pool có thể cache kết quả theo chính sách khác nhau. Khi broker IP thay đổi:
+DNS returns addresses at **resolution time**. The JVM, OS, DNS libraries, and client connection pools cache results differently. When a broker IP changes:
 
-- Client đang giữ TCP connection cũ sẽ không tự reconnect chỉ vì DNS đã đổi.
-- DNS TTL thấp không giải quyết connection half-open nếu không có heartbeat/timeout.
-- DNS negative caching có thể làm lỗi resolve kéo dài thêm sau khi record được khôi phục.
-- Tránh hardcode JVM DNS TTL một cách tùy tiện; kiểm tra JDK/security policy và library behavior.
-- Test việc failover **sau reconnect thật**, không chỉ `nslookup` thấy bản ghi mới.
+- Clients holding open TCP connections do not automatically reconnect just because DNS changed.
+- Low DNS TTLs do not clear half-open connections without heartbeats/timeouts.
+- Negative DNS caching can prolong resolution failures even after records recover.
+- Avoid arbitrarily hardcoding JVM DNS TTLs; verify JDK/security policies and library behavior.
+- Test failover **through actual reconnects**, not just seeing new records in `nslookup`.
 
-### 14.3. Cross-namespace và cross-cluster
+### 14.3. Cross-namespace and cross-cluster
 
-`Service` DNS có namespace. Tên ngắn `rabbitmq-client` chỉ resolve hợp lý khi client cùng namespace/search path phù hợp; dùng FQDN rõ trong triển khai đa namespace. **Kubernetes cluster DNS không mặc định khám phá dịch vụ ở cluster khác**; multi-cluster cần gateway, mesh hoặc global discovery được thiết kế, với auth và timeout riêng.
+`Service` DNS is namespace-scoped. Short names like `rabbitmq-client` only resolve when clients share the namespace/search path; always use FQDNs across namespaces. **Kubernetes cluster DNS does not discover services in other clusters by default**; multi-cluster setups require designed gateways, meshes, or global discovery with dedicated auth and timeouts.
 
-Đừng đưa JobRepository cùng một database qua multi-region replica **không nhất quán** rồi kỳ vọng StepExecution checkpoint chính xác chỉ nhờ discovery. Shared metadata cần một nguồn sự thật nhất quán theo yêu cầu framework.
+Never span a single `JobRepository` across **inconsistent** multi-region database replicas and expect accurate `StepExecution` checkpoints from discovery alone. Shared metadata requires a consistent source of truth per framework requirements.
 
-## 15. Bảo mật service discovery và worker routing
+## 15. Securing service discovery and worker routing
 
-### 15.1. DNS không phải authentication
+### 15.1. DNS is not authentication
 
-Resolve `rabbitmq-client.batch-platform.svc.cluster.local` được một IP không chứng minh endpoint đáng tin. Broker/client cần:
+Resolving `rabbitmq-client.batch-platform.svc.cluster.local` to an IP does not prove the endpoint is trustworthy. Broker/clients need:
 
-- TLS/mTLS hoặc cơ chế auth tương đương theo kiến trúc.
-- Chứng chỉ khớp hostname/SAN, trust chain hợp lệ.
-- Credential từ secret store/Workload Identity, không hardcode vào JobParameters, manifests hoặc logs.
-- Phân quyền broker **vhost/queue/exchange/topic** theo manager/worker roles.
-- ACL/NetworkPolicy egress chỉ cho phép các đích cần thiết.
-- Rotation/expiry của credentials không làm worker mất hết kết nối mà không có recovery path.
+- TLS/mTLS or equivalent transport authentication.
+- Certificates matching hostnames/SANs with valid trust chains.
+- Credentials from secret stores/Workload Identity—never hardcoded in `JobParameters`, manifests, or logs.
+- Broker permissions per **vhost/queue/exchange/topic** separated by manager/worker roles.
+- ACLs/NetworkPolicy egress permitting only required destinations.
+- Credential rotation/expiry handling that avoids stranding workers without recovery paths.
 
-### 15.2. RBAC cho Kubernetes discovery
+### 15.2. RBAC for Kubernetes discovery
 
-Nếu ứng dụng chỉ dùng **Service DNS**, không cần cho Pod service account quyền `list/watch pods`, `endpointslices` hoặc `secrets`.
+If the application only uses **Service DNS**, Pod service accounts do not need `list/watch pods`, `endpointslices`, or `secrets` permissions.
 
-Nếu custom discovery controller dùng Kubernetes API, cấp **Role** nhỏ nhất chỉ trong namespace cần thiết, với resources/verbs phù hợp; không cấp `cluster-admin` chỉ để tra worker addresses.
+If a custom discovery controller uses the Kubernetes API, grant a minimal namespaced **Role** with only necessary resources/verbs; never grant `cluster-admin` just to look up worker addresses.
 
-### 15.3. NetworkPolicy phải theo data flow thật
+### 15.3. NetworkPolicy must follow real data flows
 
-Worker dùng broker-mediated transport thường cần **egress** đến broker/JobRepository/source/sink/collector/DNS; không cần mở inbound port business từ mọi namespace.
+Broker-mediated workers typically need **egress** to the broker, `JobRepository`, source/sink, telemetry collector, and DNS; they do not need inbound business ports opened from every namespace.
 
-| Luồng | Ví dụ port | Nguyên tắc |
+| Flow | Example port | Principle |
 | --- | --- | --- |
-| Worker → RabbitMQ TLS | TCP 5671 | Cho phép đúng namespace/Service backend theo CNI |
-| Worker → JobRepository | TCP 5432 hoặc proxy port | DB credentials tối thiểu, TLS |
-| Worker → Source/Sink API | TCP 443 | Allowlist host/network policy khả thi |
-| Worker → Cluster DNS | UDP/TCP 53 | Không vô tình chặn DNS |
-| Kubelet → health port | HTTP/TCP 8081 | Kiểm tra probe trong NetworkPolicy/CNI |
-| Collector scrape/traces | Theo exporter | Chỉ các destinations đã phê duyệt |
+| Worker → RabbitMQ TLS | TCP 5671 | Allow exact backend namespace/Service per CNI |
+| Worker → JobRepository | TCP 5432 or proxy port | Least-privilege DB credentials, TLS |
+| Worker → Source/Sink API | TCP 443 | Host/network policy allowlist where supported |
+| Worker → Cluster DNS | UDP/TCP 53 | Never accidentally block DNS |
+| Kubelet → health port | HTTP/TCP 8081 | Permit probe traffic in NetworkPolicy/CNI |
+| Collector scrape/traces | Per exporter | Only approved destinations |
 
-Đừng copy một `NetworkPolicy` chỉ mở TCP 5671 rồi ngạc nhiên vì worker không resolve DNS hoặc không checkpoint được. Với một số CNI, NetworkPolicy hoạt động theo Pod labels/IP/CIDR; chọn Service DNS không có nghĩa có thể viết rule theo FQDN trong core Kubernetes NetworkPolicy.
+Do not copy a `NetworkPolicy` opening only TCP 5671 and wonder why workers fail DNS resolution or checkpoints. On many CNIs, `NetworkPolicy` operates on Pod labels/IPs/CIDRs; choosing Service DNS does not imply core Kubernetes `NetworkPolicy` supports FQDN rules.
 
-### 15.4. Không đưa business ID vào Service name
+### 15.4. Never embed business IDs in Service names
 
-`batch-worker-customer-08765` hoặc `worker-tenant-bankA` có thể làm lộ thông tin qua DNS/metrics/logs và tạo nhiều Services/EndpointSlices. Ưu tiên service identity theo **role và môi trường**, còn business work ID ở manifest/registry có phân quyền. Bảo đảm multi-tenant isolation bằng auth/ownership, không bằng tên Service khó đoán.
+Names like `batch-worker-customer-08765` or `worker-tenant-bankA` leak metadata through DNS/metrics/logs and proliferate Services/EndpointSlices. Name service identities by **role and environment**, keeping business work IDs inside authorized manifests/registries. Enforce multi-tenant isolation via auth and ownership, not obscure Service names.
 
-## 16. Discovery thành công nhưng worker vẫn có thể xử lý trùng
+## 16. Discovery succeeds, yet workers can still duplicate work
 
-Một ví dụ:
+Example timeline:
 
 ```text
-t0  manager tạo StepExecution partition-0009
-t1  broker giao request tới worker A
-t2  A commit database rows
-t3  A mất mạng trước ACK/reply
-t4  broker redeliver hoặc manager re-drive
-t5  worker B nhận cùng logical work
-t6  B tìm thấy idempotency ledger, no-op duplicate
-t7  manager reconcile và hoàn tất
+t0  manager creates StepExecution partition-0009
+t1  broker delivers request to worker A
+t2  A commits database rows
+t3  A loses network before ACK/reply
+t4  broker redelivers or manager re-drives
+t5  worker B receives the same logical work
+t6  B hits idempotency ledger, no-op duplicate
+t7  manager reconciles and completes
 ```
 
-Service discovery có thể luôn hoạt động đúng trong cả quá trình. **Duplicate vẫn xảy ra** do transaction boundaries. Vì vậy phải có:
+Service discovery can work flawlessly throughout. **Duplicates still happen** due to transaction boundaries. Therefore you need:
 
-- Immutable `manifestId`/`snapshotId` và `partitionName` qua restart.
+- Immutable `manifestId`/`snapshotId` and `partitionName` across restarts.
 - Stable business event/record IDs.
-- Unique constraint/ledger/idempotent UPSERT theo business contract.
-- Retry/backoff bounded, không sinh JobInstance mới mỗi network attempt.
-- Reconciliation source vs sink, kể cả external API side effects.
-- Worker fencing nếu stale generations có thể cùng ghi.
+- Unique constraints/ledgers/idempotent UPSERTs per business contract.
+- Bounded retries/backoff without creating a new `JobInstance` per network attempt.
+- Source-vs-sink reconciliation, including external API side effects.
+- Worker fencing if stale generations could write concurrently.
 
-**Không đặt Pod IP, Kubernetes Pod UID hoặc consumer tag làm business idempotency key**. Các giá trị đó đổi qua retry, vô hiệu hóa dedup.
+**Never use Pod IP, Kubernetes Pod UID, or consumer tag as a business idempotency key.** All of those change on retry, defeating deduplication.
 
-## 17. Java: phân biệt discovery metadata với business dispatch
+## 17. Java: separating discovery metadata from business dispatch
 
-Ở các ứng dụng custom direct worker API, `DiscoveryClient` chỉ cung cấp instance list. Một dispatcher có thể dùng quy trình sau:
+In custom direct worker API apps, `DiscoveryClient` only provides instance lists. A dispatcher might follow this flow:
 
 ```text
 dispatch(manifestId, partitionName):
@@ -832,65 +832,65 @@ dispatch(manifestId, partitionName):
     9. Reconcile StepExecution + business sink before success.
 ```
 
-**Đây là pseudocode ứng dụng tùy biến**, không phải `PartitionHandler` built-in. Nếu không có yêu cầu HTTP/gRPC cụ thể, sử dụng **broker-mediated remote partitioning** thường giảm công sức duy trì registry/ownership trực tiếp.
+**This is custom application pseudocode**, not a built-in `PartitionHandler`. Without strict HTTP/gRPC requirements, **broker-mediated remote partitioning** avoids building and maintaining custom registries/ownership.
 
-### 17.1. Handler phải giữ stable identity
+### 17.1. Handlers must preserve stable identity
 
-Một `StepExecutionRequest` trong remote partitioning thường mang định danh job/step thực thi và tên worker step. Đừng replace chúng bằng IP hoặc HTTP session ID; worker cần dùng đúng step metadata của JobRepository.
+A `StepExecutionRequest` in remote partitioning carries job/step execution identifiers and the worker step name. Never replace them with IPs or HTTP session IDs; workers need the exact `JobRepository` step metadata.
 
-Khi một worker nhận lại request đã xử lý do transport retry, nó phải đối chiếu repository/ledger và chính sách concurrency thay vì khởi tạo một `JobInstance` mới. Message handling phải có error channel và timeout policy, không nuốt exception rồi trả success giả.
+When a worker receives a redelivered request due to transport retry, it must check the repository/ledger and concurrency policy rather than spawning a new `JobInstance`. Message handling needs an error channel and timeout policy—never swallow exceptions and return fake success.
 
-### 17.2. Discovery cache cần TTL và invalidation policy
+### 17.2. Discovery caches need TTL and invalidation policies
 
-Nếu tự cache `DiscoveryClient.getInstances()`:
+If caching `DiscoveryClient.getInstances()` yourself:
 
-- Chỉ giữ **candidates** trong TTL hữu hạn hoặc có push-based refresh.
-- Evict instance trên failure theo policy, nhưng không remove vĩnh viễn vì network partition tạm.
-- Tránh stampede: nhiều managers cùng reload registry khi lỗi.
-- Tránh stale clients: HTTP keep-alive/connection pools có lifecycle riêng.
-- Validate identity/certificate sau reconnect.
-- Không dùng một kết quả registry rỗng để xóa JobRepository logical partitions.
+- Hold **candidates** only for a bounded TTL or use push-based refreshes.
+- Evict instances on failure per policy, without permanently blacklisting them after transient network blips.
+- Avoid stampedes: multiple managers refreshing the registry simultaneously on failure.
+- Avoid stale clients: HTTP keep-alive/connection pools have independent lifecycles.
+- Re-validate identity/certificates after reconnect.
+- Never wipe `JobRepository` logical partitions because a registry query returned empty.
 
-## 18. Readiness, consumer subscriptions và telemetry kiểm chứng
+## 18. Readiness, consumer subscriptions, and verification telemetry
 
-### 18.1. Ba đếm số lượng khác nhau
+### 18.1. Three distinct counts
 
 ```text
 Kubernetes ready replicas:          12
 RabbitMQ active consumers:          10
 Workers completing useful business:  7
 
-=> Không thể báo "12 active workers" chỉ từ Deployment status.
+=> You cannot report "12 active workers" from Deployment status alone.
 ```
 
-Ba số khác nhau do startup delay, listener lỗi, broker permissions, unacked chunks chậm, partition skew hoặc sink DB saturation.
+These three counts diverge due to startup lag, listener errors, broker permissions, slow unacked chunks, partition skew, or sink DB saturation.
 
-### 18.2. Metric đề xuất
+### 18.2. Recommended metrics
 
-| Metric đề xuất | Ý nghĩa |
+| Recommended metric | Meaning |
 | --- | --- |
-| `worker_pods_desired` / `worker_pods_ready` | Deployment desired/readiness |
+| `worker_pods_desired` / `worker_pods_ready` | Deployment desired/readiness counts |
 | `broker_connected_clients` | Transport connectivity |
-| `worker_listener_subscriptions` | Consumers thực sự subscribe |
+| `worker_listener_subscriptions` | Actively subscribed consumers |
 | `consumer_unacked_messages` | In-flight deliveries |
 | `queue_depth` / `queue_oldest_age_seconds` | Backlog & SLA |
-| `partition_requests_dispatched_total` | Manager gửi logical work |
-| `partition_step_completed_total` | Hoàn thành worker StepExecutions |
-| `chunk_replies_missing_total` | Reply/correlation lỗi |
-| `business_committed_records_per_second` | Throughput nghiệp vụ thực |
-| `worker_reconnect_total` | Frequency reconnect |
+| `partition_requests_dispatched_total` | Manager logical work dispatched |
+| `partition_step_completed_total` | Completed worker `StepExecution`s |
+| `chunk_replies_missing_total` | Reply/correlation failures |
+| `business_committed_records_per_second` | True business throughput |
+| `worker_reconnect_total` | Reconnect frequency |
 | `dns_resolution_failures_total` | Discovery/name resolution issues |
-| `worker_drain_duration_seconds` | Graceful shutdown |
-| `stale_worker_fencing_reject_total` | Token cũ bị ngăn |
-| `job_repository_update_errors_total` | Metadata errors |
-| `reconciliation_mismatch_total` | Sai dữ liệu/corruption |
-| `time_to_first_commit_after_scale_out` | Khả năng mở rộng thực |
+| `worker_drain_duration_seconds` | Graceful shutdown duration |
+| `stale_worker_fencing_reject_total` | Rejected stale tokens |
+| `job_repository_update_errors_total` | Metadata update errors |
+| `reconciliation_mismatch_total` | Data discrepancies/corruption |
+| `time_to_first_commit_after_scale_out` | Real scaling responsiveness |
 
-**Tên metrics là đề xuất**, không nhất thiết mặc định Spring Batch/Micrometer/Kubernetes/RabbitMQ đã có đúng tên. Gắn tags có cardinality thấp (`environment, job_type, worker_role, outcome`), không dùng `recordId`, `customerId` hoặc `Pod UID` theo từng item làm metric labels.
+**Metric names are suggestions**, not necessarily exact defaults built into Spring Batch/Micrometer/Kubernetes/RabbitMQ. Use low-cardinality tags (`environment, job_type, worker_role, outcome`); never attach per-item `recordId`, `customerId`, or `Pod UID` as metric labels.
 
-### 18.3. Traces và logs phục vụ điều tra
+### 18.3. Traces and logs for investigation
 
-Một structured log an toàn:
+A safe structured log entry:
 
 ```json
 {
@@ -905,119 +905,119 @@ Một structured log an toàn:
 }
 ```
 
-Không log broker password, payload chunk, full `ExecutionContext`, raw tenant/customer ID hoặc SQL bind values. Với một request cụ thể, trace/correlation ID nên là tham chiếu cho audit có quyền, **không** thay thế business operation ID.
+Never log broker passwords, chunk payloads, full `ExecutionContext`, raw tenant/customer IDs, or SQL bind values. For specific requests, trace/correlation IDs should support authorized audits rather than replacing business operation IDs.
 
-## 19. Checklist debug: “manager không tìm thấy remote worker”
+## 19. Debugging checklist: "manager cannot find remote workers"
 
-Trước tiên xác định manager có **thực sự gọi worker** hay đang publish broker.
+First confirm whether the manager is **calling workers directly** or publishing to a broker.
 
-### 19.1. Nếu remote chunking/partitioning qua broker
+### 19.1. If using broker-mediated remote chunking/partitioning
 
 ```text
-1. Manager có kết nối được broker endpoint không?
-2. Broker có request queue/exchange/bindings đúng không?
-3. Request publish được confirm/persist theo contract không?
-4. Worker Pods có khởi động và resolve broker hostname không?
-5. Worker có TLS/auth/vhost/queue permissions đúng không?
-6. Broker hiển thị consumer count > 0 không?
-7. Worker subscribed đúng queue và message converter/version chứ?
-8. Delivery có tăng? Unacked có bị giữ lâu không?
-9. Worker có kết nối JobRepository/source/sink cần thiết không?
-10. Replies/correlation được đưa về đúng manager không?
-11. JobRepository có worker StepExecutions/attempts/status gì?
-12. Business sink đã commit thực tế bao nhiêu records?
+1. Can the manager reach the broker endpoint?
+2. Does the broker have the right request queue/exchange/bindings?
+3. Are published requests confirmed/persisted per contract?
+4. Do worker Pods start and resolve the broker hostname?
+5. Do workers have valid TLS/auth/vhost/queue permissions?
+6. Does the broker show consumer count > 0?
+7. Are workers subscribed to the exact queue with matching converter/version?
+8. Are deliveries rising? Are unacked messages stuck too long?
+9. Can workers reach JobRepository/source/sink?
+10. Are replies/correlations returning to the right manager?
+11. What worker StepExecutions/attempts/statuses appear in JobRepository?
+12. How many records actually committed to the business sink?
 ```
 
-**Nếu consumer count = 0**, tăng `gridSize` hoặc thêm partitions không giúp. **Nếu consumer count đủ nhưng throughput bằng 0**, cần xem listener errors, DB pool/transactions, input locks, retry storm hoặc broker unacked saturation.
+**If consumer count = 0**, raising `gridSize` or adding partitions will not help. **If consumer count is healthy yet throughput is 0**, inspect listener errors, DB pools/transactions, input locks, retry storms, or broker unacked saturation.
 
-### 19.2. Lệnh Kubernetes chỉ đọc, dùng có chọn lọc
+### 19.2. Read-only Kubernetes commands, used selectively
 
 ```bash
-# Chỉ ví dụ chẩn đoán ở namespace đã được phép.
+# Diagnostic examples only in an authorized namespace.
 kubectl -n batch-platform get deployments batch-worker
 kubectl -n batch-platform get pods -l app=batch-worker -o wide
 kubectl -n batch-platform get svc rabbitmq-client
 kubectl -n batch-platform get endpointslices \
   -l kubernetes.io/service-name=rabbitmq-client
 
-# Kiểm tra DNS từ một test/debug Pod được phép (nếu có).
-# Không mặc định mọi worker image đều có nslookup hoặc shell.
+# Test DNS from an authorized debug/test Pod (if available).
+# Do not assume every worker image ships nslookup or a shell.
 nslookup rabbitmq-client.batch-platform.svc.cluster.local
 
-# Quan sát rollout và logs đã sanitize:
+# Inspect rollout and sanitized logs:
 kubectl -n batch-platform rollout status deployment/batch-worker
 kubectl -n batch-platform logs deployment/batch-worker \
   --all-containers=true --tail=100
 ```
 
-Đây là những lệnh **chẩn đoán**, không phải bằng chứng broker đã commit. Không copy `kubectl exec` vào một production namespace không được phép; kiểm tra RBAC và đừng in env/Secrets khi cần debug DNS.
+These are **diagnostic** commands, not proof of broker commits. Never run `kubectl exec` in an unauthorized production namespace; check RBAC and avoid printing env/Secrets when debugging DNS.
 
-### 19.3. Nếu direct RPC
+### 19.3. If using direct RPC
 
-Kiểm tra:
+Check:
 
-1. Service selector có đúng labels của worker Pods?
-2. HTTP/gRPC port và `targetPort` có khớp?
-3. EndpointSlices có Ready endpoints hay đang terminating?
-4. Pods có thật sự cung cấp HTTP/gRPC API và health check?
-5. DNS resolution, TLS SAN, network policy và mTLS mesh có đúng?
-6. Manager có cache IP/connection quá lâu?
-7. Retry có stable idempotency key, request timeout có ambiguous outcome?
-8. Ownership/fencing có ngăn đồng thời hai workers cùng partition?
-9. Registry watcher có cập nhật theo scale-out/in?
-10. Business result có được đối soát sau lost response?
+1. Does the Service selector match worker Pod labels?
+2. Do HTTP/gRPC ports and `targetPort` match?
+3. Do EndpointSlices show Ready endpoints or terminating ones?
+4. Do Pods actually serve the HTTP/gRPC API and health checks?
+5. Are DNS resolution, TLS SANs, network policies, and mTLS mesh properly configured?
+6. Is the manager caching IPs/connections too long?
+7. Do retries carry stable idempotency keys, and do timeouts treat outcomes as ambiguous?
+8. Does ownership/fencing prevent two workers from running the same partition concurrently?
+9. Do registry watchers refresh on scale-out/in?
+10. Are business results reconciled after lost responses?
 
-## 20. Failure matrix cho service discovery
+## 20. Failure matrix for service discovery
 
-| ID | Kịch bản | Quan sát kỳ vọng | Điều cần bảo vệ |
+| ID | Scenario | Expected observation | What must be protected |
 | --- | --- | --- | --- |
-| D01 | Worker Pod chết và được tạo IP mới | Broker consumer count hồi lại, workload tiếp tục | Redelivery/idempotency |
-| D02 | Scale-out 2→8 workers | Subscriptions tăng; throughput chỉ tăng nếu có headroom | DB quota/backpressure |
-| D03 | Scale-in khi chunk đang commit | Drain/ACK đúng hoặc retry no-op | Không double side effect |
-| D04 | CoreDNS tạm lỗi | Existing TCP có thể chạy, new connection bị ảnh hưởng | Bounded reconnect |
-| D05 | DNS record thay đổi | Client reconnect và resolve lại | Không giữ stale Pod IP vô hạn |
-| D06 | RabbitMQ client Service sai selector | Kết nối lỗi, alert rõ | Không fake worker success |
-| D07 | Worker subscribe sai queue | Pods Ready nhưng consumerCount=0 ở queue đúng | Readiness/consumer telemetry |
-| D08 | Credentials/vhost sai | Auth/permission errors rõ ràng | Không log secrets |
-| D09 | TLS hostname/SAN mismatch | Connection fail-closed | Không tắt certificate checks |
-| D10 | Một broker node chết | Client recovery sang endpoint hợp lệ | Durable requests/replies |
-| D11 | Broker mất quorum | Broker endpoint có thể resolve nhưng writes không tiến | Alert/safe pause |
-| D12 | JobRepository unreachable | Worker không checkpoint đúng | Safe restart |
-| D13 | Reply path bị chặn sau DB commit | Manager timeout; sink vẫn đúng | Reconcile/idempotency |
-| D14 | Worker cũ sống lại sau lease expiry | Token cũ bị fence | Không concurrent writes |
-| D15 | RollingUpdate có v1/v2 worker | Messages được xử lý theo schema contract | Không poison/double process |
-| D16 | Kubernetes API unreachable | Broker-mediated workers có thể vẫn dùng existing links | Không phụ thuộc registry không cần thiết |
-| D17 | Direct RPC Service trả Pod chưa sẵn sàng | Request timeout/5xx nhưng retry bounded | Ownership và no duplicate |
-| D18 | Headless DNS trả nhiều IPs | Client cập nhật endpoints đúng | Không chọn stale pod |
-| D19 | NetworkPolicy chặn DNS egress | Resolve failure rõ, không retry storm | Config/test isolation |
-| D20 | NetworkPolicy chặn DB nhưng không chặn broker | Consumers nhận việc rồi fail write | Backpressure/idempotency |
-| D21 | KEDA scale-to-zero | Queue durable, restore trước TTL | Không mất work |
-| D22 | Kafka bootstrap OK nhưng advertised unreachable | Metadata connect lỗi rõ | Đúng broker names |
-| D23 | Manager crash/restart | Cùng JobInstance/manifest | Không nhân công việc |
-| D24 | Remote partitioning worker crash | StepExecutions/restart đúng mapping | Không sửa repository bừa |
-| D25 | Multi-cluster DNS failover | Bounded failover và auth | Không đọc stale metadata |
-| D26 | Metrics collector network outage | Business processing có thể vẫn tiến | Không suy “no metrics = no work” |
+| D01 | Worker Pod dies and gets a new IP | Broker consumer count recovers, work resumes | Redelivery/idempotency |
+| D02 | Scale-out 2→8 workers | Subscriptions rise; throughput grows only with headroom | DB quotas/backpressure |
+| D03 | Scale-in while chunk commits | Clean drain/ACK or no-op retry | No double side effects |
+| D04 | Brief CoreDNS outage | Existing TCP may survive; new connections affected | Bounded reconnect |
+| D05 | DNS record changes | Client reconnects and re-resolves | Never hold stale Pod IPs forever |
+| D06 | RabbitMQ client Service selector wrong | Connection fails, clear alert | Never fake worker success |
+| D07 | Worker subscribes to wrong queue | Pods Ready yet consumerCount=0 on target queue | Readiness/consumer telemetry |
+| D08 | Wrong credentials/vhost | Clear auth/permission errors | Never log secrets |
+| D09 | TLS hostname/SAN mismatch | Connection fails closed | Never disable certificate checks |
+| D10 | One broker node dies | Client recovers to healthy endpoint | Durable requests/replies |
+| D11 | Broker loses quorum | Broker endpoint may resolve while writes stall | Alerts/safe pause |
+| D12 | JobRepository unreachable | Workers fail to checkpoint cleanly | Safe restart |
+| D13 | Reply path blocked after DB commit | Manager times out; sink stays accurate | Reconciliation/idempotency |
+| D14 | Old worker revives after lease expiry | Stale token fenced | No concurrent writes |
+| D15 | RollingUpdate mixes v1/v2 workers | Messages processed per schema contract | No poison pills/double processing |
+| D16 | Kubernetes API unreachable | Broker-mediated workers continue on existing links | No unnecessary registry dependency |
+| D17 | Direct RPC Service returns unready Pod | Timeout/5xx with bounded retry | Ownership and zero duplicates |
+| D18 | Headless DNS returns multiple IPs | Client refreshes endpoints accurately | Never pick stale Pods |
+| D19 | NetworkPolicy blocks DNS egress | Clear resolution failure, no retry storm | Config/test isolation |
+| D20 | NetworkPolicy blocks DB but allows broker | Consumers pull work then fail writes | Backpressure/idempotency |
+| D21 | KEDA scale-to-zero | Durable queue restores before TTL | Zero lost work |
+| D22 | Kafka bootstrap OK, advertised unreachable | Explicit metadata connect failure | Valid broker advertised names |
+| D23 | Manager crashes/restarts | Same `JobInstance`/manifest | No duplicated work |
+| D24 | Remote partitioning worker crashes | `StepExecution`s/restart preserve mapping | Never mutate repository manually |
+| D25 | Multi-cluster DNS failover | Bounded failover and auth | Never read stale metadata |
+| D26 | Metrics collector network outage | Business processing keeps running | Never infer "no metrics = no work" |
 
-### 20.1. Tại sao phải tiêm lỗi ở cả DNS và connection?
+### 20.1. Why inject faults at both DNS and connection layers?
 
-Nếu bạn sửa DNS rồi quan sát worker vẫn xử lý, có thể đó chỉ là **TCP connection cũ còn sống**. Test phải bao gồm:
+If you alter DNS and see workers keep processing, it may just be **an old TCP connection staying open**. Tests must cover:
 
-- Tạo connection mới sau DNS change.
-- Kill broker node/worker Pod để bắt buộc reconnect.
-- Kiểm tra resolver caching behavior và TLS verification sau reconnect.
-- Xác minh queue subscriptions phục hồi.
-- Đối soát DB outcome, không chỉ connection status.
+- Opening new connections after DNS changes.
+- Killing broker nodes/worker Pods to force reconnects.
+- Verifying resolver caching behavior and TLS checks after reconnect.
+- Confirming queue subscriptions re-establish.
+- Reconciling DB outcomes, not just connection status.
 
-**Không dùng mỗi `nslookup` để kết luận client Java sẽ tự reconnect đúng**.
+**Never rely on `nslookup` alone to prove Java clients will reconnect properly.**
 
-## 21. Integration test theo mô hình có broker
+## 21. Broker-based integration test pattern
 
-Một test staging tối thiểu:
+A minimal staging test:
 
 ```text
 Arrange:
   manifest = immutable-fixture-v1
-  expected business IDs = 100.000
+  expected business IDs = 100,000
   workers = 2
   request/reply queues = dedicated test queues
   JobRepository + business sink = dedicated test DB/schema
@@ -1043,13 +1043,13 @@ Assert:
   no credential/payload leak in logs
 ```
 
-**Đây là test contract**, không phải test đã chạy. Phải dùng controlled event barriers/hook khi muốn chắc chắn fault xảy ra **sau DB commit trước ACK/reply**; `Thread.sleep` đoán thời điểm là flaky.
+**This is a test contract**, not an executed test. Use controlled event barriers/hooks to ensure faults trigger **after DB commit and before ACK/reply**; timing with `Thread.sleep` is flaky.
 
-### 21.1. Đừng xóa JobRepository để “reset” test restart
+### 21.1. Never wipe `JobRepository` to "reset" restart tests
 
-Nếu trước restart bạn xóa `BATCH_STEP_EXECUTION` hoặc cấp identifying `run.id` mới, bạn không còn kiểm chứng restart của cùng JobInstance. Giữ metadata để framework biết partitions nào đã `COMPLETED` và partitions nào cần retry. Dùng data fixture/namespace riêng cho mỗi test suite để tránh đụng job thật.
+If you delete `BATCH_STEP_EXECUTION` rows or assign a new identifying `run.id` before restarting, you are no longer testing restart of the same `JobInstance`. Retain metadata so the framework knows which partitions are `COMPLETED` and which need retry. Use isolated data fixtures/namespaces per test suite to avoid colliding with real jobs.
 
-### 21.2. Coverage theo manifest
+### 21.2. Manifest-based coverage
 
 ```text
 expectedPartitions = set(manifest.partitionNames)
@@ -1058,251 +1058,251 @@ completedPartitions = set(successful worker StepExecutions
 coverage = intersection(expectedPartitions, completedPartitions)
 ```
 
-Nếu worker Pod chết, vẫn phải có coverage đầy đủ sau restart. Đếm messages acknowledged hoặc số Pods Ready không thay được expected-vs-completed partition coverage và **business sink reconciliation**.
+If a worker Pod dies, full coverage must still hold after restart. Counting acknowledged messages or Ready Pods never substitutes for expected-vs-completed partition coverage and **business sink reconciliation**.
 
-## 22. Benchmark discovery và recovery dưới tải lớn
+## 22. Benchmarking discovery and recovery under heavy load
 
-Một dashboard đẹp khi idle không chứng minh hệ thống phục hồi tốt dưới burst.
+A pretty idle dashboard proves nothing about recovery under burst load.
 
-| Chỉ số | Định nghĩa đúng |
+| Metric | Accurate definition |
 | --- | --- |
-| **Discovery latency** | Từ khi endpoint mới xuất hiện đến khi client biết/route được |
-| **Time-to-consume** | Từ Pod start đến khi broker listener có thể xử lý work |
-| **Time-to-first-commit** | Từ scale-out tới business commit đầu tiên |
-| **Reconnect latency** | Từ transport failure tới connection/subscription khỏe |
-| **Recovery RTO** | Từ mốc lỗi/restore đã định nghĩa tới service đạt trạng thái mục tiêu |
-| **Backlog drain time** | Đến khi queue/snapshot work được xử lý xong và reconcile |
-| **Committed throughput** | Unique business records/s, không phải messages published |
+| **Discovery latency** | Time from new endpoint appearance until clients know/route to it |
+| **Time-to-consume** | Time from Pod start until broker listener can process work |
+| **Time-to-first-commit** | Time from scale-out to first business commit |
+| **Reconnect latency** | Time from transport failure to healthy connection/subscription |
+| **Recovery RTO** | Time from defined fault/restore point to target service state |
+| **Backlog drain time** | Time until queued/snapshot work finishes and reconciles |
+| **Committed throughput** | Unique business records/s, not published messages |
 | **Retry amplification** | Attempt count / unique work count |
-| **Completion skew** | Max/median partition duration với nhóm so sánh được |
-| **Stale-owner rejection** | Số lệnh ghi từ worker token cũ bị từ chối |
+| **Completion skew** | Max/median partition duration across comparable cohorts |
+| **Stale-owner rejection** | Write attempts rejected for stale worker tokens |
 
-### 22.1. Benchmark minh họa
+### 22.1. Illustrative benchmark
 
-Giả định 20 triệu records, immutable manifest 80 partitions, broker khỏe:
+Assuming 20 million records, an immutable 80-partition manifest, and a healthy broker:
 
-| Workers | Time-to-consume sau scale | Job runtime | Nhận xét |
+| Workers | Time-to-consume after scale | Job runtime | Notes |
 | ---: | ---: | ---: | --- |
-| 2 | 12 s | 140 phút | Thiếu capacity |
-| 4 | 14 s | 76 phút | Còn headroom |
-| 8 | 18 s | 43 phút | Hiệu quả |
-| 16 | 31 s | 36 phút | DB gần bão hòa |
-| 32 | 48 s | 40 phút | Connection contention |
-| 8 sau broker reconnect | 21 s | 48 phút | Có retry/backlog recovery |
+| 2 | 12 s | 140 min | Insufficient capacity |
+| 4 | 14 s | 76 min | Headroom remains |
+| 8 | 18 s | 43 min | Efficient |
+| 16 | 31 s | 36 min | DB near saturation |
+| 32 | 48 s | 40 min | Connection contention |
+| 8 after broker reconnect | 21 s | 48 min | Includes retry/backlog recovery |
 
-**Tất cả số liệu là giả định để đọc xu hướng**, không phải benchmark của Spring Batch. Tăng worker từ 16→32 làm runtime xấu đi có thể do DB locks/pool, network, JobRepository hoặc broker overhead; không kết luận service discovery lỗi nếu connections ổn.
+**All figures are hypothetical to illustrate trends**, not official Spring Batch benchmarks. Runtime worsening from 16→32 workers can stem from DB locks/pool, network, `JobRepository`, or broker overhead; never blame service discovery if connections are healthy.
 
-### 22.2. Vì sao P95 connect latency khác Job SLA?
+### 22.2. Why P95 connect latency differs from Job SLA
 
-Worker có thể connect tới broker trong 30 ms nhưng chờ 10 phút mới nhận partition vì queue fair scheduling, DB quota, hot key hoặc manager không publish. Bổ sung **dispatch-to-worker-start, worker-duration, reply-latency và makespan** để tìm nút thắt thật.
+A worker can connect to the broker in 30 ms yet wait 10 minutes for a partition due to fair queue scheduling, DB quotas, hot keys, or delayed manager publishing. Track **dispatch-to-worker-start, worker-duration, reply-latency, and makespan** to locate the true bottleneck.
 
-## 23. Case study: Kubernetes scale-out và “worker lost”
+## 23. Case study: Kubernetes scale-out and "worker lost"
 
-Một công ty logistics xử lý 60 triệu events qua remote partitioning trong 64 logical partitions, Kubernetes manager và workers dùng RabbitMQ, shared PostgreSQL JobRepository.
+A logistics company processes 60 million events via remote partitioning across 64 logical partitions, with a Kubernetes manager and workers using RabbitMQ and a shared PostgreSQL `JobRepository`.
 
-### 23.1. Thiết kế ban đầu
+### 23.1. Initial design
 
-- Manager giữ danh sách Pod IP trong một ConfigMap, chọn worker theo round-robin.
-- K8s Deployment thay worker Pod khi rolling update, danh sách cũ không được làm mới.
-- Worker log `READY` khi HTTP server đã mở nhưng RabbitMQ listener chưa subscribe.
-- Partition name chứa `tenantId` và bị thay đổi khi worker scale.
-- Khi request timeout, manager tạo JobInstance mới thay vì restart cùng instance.
-- Worker cũ nhận lại mạng, tiếp tục ghi khi partition đã được giao worker khác.
-- Output được đối soát theo tổng row count nhưng không kiểm tra duplicate external side effects.
+- Manager stored a Pod IP list in a ConfigMap and picked workers round-robin.
+- K8s Deployment replaced worker Pods during rolling updates; the stale list was never refreshed.
+- Workers logged `READY` as soon as the HTTP server opened, before the RabbitMQ listener subscribed.
+- Partition names embedded `tenantId` and changed when workers scaled.
+- On request timeouts, the manager spawned a new `JobInstance` instead of restarting the same instance.
+- An old worker regained connectivity and kept writing after its partition was reassigned.
+- Output was checked by total row count without verifying duplicate external side effects.
 
-### 23.2. Thiết kế cải thiện
+### 23.2. Improved design
 
-1. Bỏ direct Pod IP trong manager nếu không có lý do RPC.
-2. Manager publish `StepExecutionRequest` tới **request queue broker**; workers chủ động subscribe.
-3. Cấu hình stable broker Service DNS và client recovery/heartbeat.
-4. Worker Pods dùng Deployment với startup/readiness/liveness được kiểm thử; **consumer readiness được giám sát riêng**.
-5. Input manifest bất biến; partition name và bounds ổn định qua restart.
-6. Giữ cùng JobRepository cho remote partitioning, đúng DB permissions và transaction policy.
-7. Dùng unique business keys/idempotent writer và worker fencing khi topology yêu cầu.
-8. Rolling deploy bảo đảm drain listener và message schema compatibility v1/v2.
-9. Autoscaling theo queue age/lag cùng DB headroom, không chỉ số Pods.
-10. Sau mỗi restart, đối soát expected logical partitions và business output.
-11. Dùng logs theo trace IDs/step IDs an toàn, không in credential/raw payload.
-12. Chạy fault tests: Pod IP đổi, broker reconnect, reply lost và worker generation stale.
+1. Remove direct Pod IPs from the manager unless RPC is genuinely required.
+2. Have the manager publish `StepExecutionRequest`s to the **broker request queue**; workers subscribe actively.
+3. Configure stable broker Service DNS with client recovery/heartbeats.
+4. Deploy worker Pods with tested startup/readiness/liveness probes; **monitor consumer readiness separately**.
+5. Keep input manifests immutable; keep partition names and bounds stable across restarts.
+6. Share one `JobRepository` for remote partitioning with proper DB permissions and transaction policies.
+7. Use unique business keys/idempotent writers and worker fencing where topology requires.
+8. Ensure rolling deploys drain listeners and maintain v1/v2 message schema compatibility.
+9. Autoscale on queue age/lag alongside DB headroom, never Pod count alone.
+10. Reconcile expected logical partitions and business outputs after every restart.
+11. Log safely with trace/step IDs, avoiding credentials or raw payloads.
+12. Run fault tests: Pod IP churn, broker reconnects, lost replies, and stale worker generations.
 
-### 23.3. Thế nào mới là cải thiện?
+### 23.3. What actually counts as improvement?
 
-- Manager không còn phụ thuộc IP worker Pods.
-- Worker mới tự subscribe được queue và tạo **committed throughput** sau scale.
-- Broker delivery/replies/JobRepository tương thích qua Pod replacement.
-- Không có missing hoặc unexpected duplicate business effects.
-- Không thay logical partition mapping khi chỉ muốn tăng capacity.
-- RTO và backlog drain đạt SLA trong các lần rolling update, node failure và outage.
-- Không tăng worker vô hạn khi DB/JobRepository đã bão hòa.
+- Manager no longer depends on worker Pod IPs.
+- New workers auto-subscribe to queues and produce **committed throughput** after scaling.
+- Broker deliveries/replies/`JobRepository` stay consistent across Pod replacements.
+- Zero missing or unexpected duplicate business effects.
+- Logical partition mappings never change just to add capacity.
+- RTO and backlog drain meet SLA across rolling updates, node failures, and outages.
+- Workers stop scaling once DB/`JobRepository` saturates.
 
-## 24. Runbook triển khai và khắc phục sự cố
+## 24. Deployment and troubleshooting runbook
 
-### Bước 1 — Xác nhận transport
+### Step 1 — Confirm transport model
 
-Hệ thống là **broker-mediated** hay **direct HTTP/gRPC**? Nếu broker-mediated, đừng đi tìm Worker Service trước; tập trung vào broker endpoints, request/reply queues và consumer subscriptions.
+Is the system **broker-mediated** or **direct HTTP/gRPC**? If broker-mediated, don't hunt for a Worker Service first; inspect broker endpoints, request/reply queues, and consumer subscriptions.
 
-### Bước 2 — Kiểm tra namespace/DNS
+### Step 2 — Inspect namespace/DNS
 
-Resolve tên broker từ **worker network context**, xác nhận port, selector, endpoints và TLS SAN. Xác minh app không còn hardcode Pod IP hoặc cấu hình môi trường cũ.
+Resolve broker names from the **worker's network context**, checking ports, selectors, endpoints, and TLS SANs. Confirm the app no longer hardcodes Pod IPs or stale environment configs.
 
-### Bước 3 — Xác minh credentials và listener
+### Step 3 — Verify credentials and listeners
 
-Broker auth/vhost/permissions, consumer count, queue bindings và message converter có đúng không? Worker Pods Ready nhưng consumerCount=0 là dấu hiệu cần xử lý.
+Are broker auth/vhost/permissions, consumer counts, queue bindings, and message converters right? Ready worker Pods with `consumerCount=0` is an immediate red flag.
 
-### Bước 4 — Đối chiếu DB/source/sink
+### Step 4 — Check DB/source/sink
 
-Worker remote partitioning cần JobRepository/JobExplorer phù hợp. Source/sink endpoints có reachable, tài nguyên còn capacity và database checkpoint hoạt động không?
+Remote partitioning workers need proper `JobRepository`/`JobExplorer` access. Are source/sink endpoints reachable, within capacity, and able to commit checkpoints?
 
-### Bước 5 — Kiểm tra graceful shutdown
+### Step 5 — Verify graceful shutdown
 
-Trong rollout, listener có dừng intake và hoàn tất/dừng in-flight có kiểm soát không? `terminationGracePeriodSeconds` đủ không? Broker redelivery xảy ra bao nhiêu lần?
+During rollouts, do listeners pause intake and cleanly finish or halt in-flight work? Is `terminationGracePeriodSeconds` sufficient? How often does broker redelivery fire?
 
-### Bước 6 — Xác minh ownership
+### Step 6 — Verify ownership
 
-Logical partition IDs/manifest có bất biến không? Có stale worker cũ cùng ghi với worker mới không? Fencing/ledger có chặn sai trạng thái không?
+Are logical partition IDs/manifests immutable? Can a stale worker write concurrently with a new worker? Do fencing/ledgers reject invalid state?
 
-### Bước 7 — Khôi phục đúng JobInstance
+### Step 7 — Recover the right JobInstance
 
-Dùng procedure được hỗ trợ cho trạng thái JobExecution/StepExecution thất bại/stale, không sửa `BATCH_*` tùy tiện và không tăng `run.id` để giả restart.
+Use supported procedures for failed/stale `JobExecution`/`StepExecution` states; never ad-hoc edit `BATCH_*` tables or increment `run.id` to simulate a restart.
 
-### Bước 8 — Đối soát kết quả
+### Step 8 — Reconcile results
 
-Expected manifest IDs, completed logical partitions, unique sink records/totals, external side effects và publish marker phải khớp. Queue empty hoặc Pods Ready **không đủ** để báo thành công.
+Expected manifest IDs, completed logical partitions, unique sink records/totals, external side effects, and publish markers must all match. Empty queues or Ready Pods are **not enough** to declare success.
 
-### Bước 9 — Đo và cập nhật SLO
+### Step 9 — Measure and update SLOs
 
-Ghi reconnect latency, time-to-consume, backlog drain, reply timeout, failed attempts, worker desired/ready/active và DB saturation. Điều chỉnh pool/timeout/alerts từ benchmark.
+Record reconnect latency, time-to-consume, backlog drain, reply timeouts, failed attempts, desired/ready/active workers, and DB saturation. Tune pools, timeouts, and alerts from benchmarks.
 
-## 25. Những hiểu lầm thường gặp
+## 25. Common misconceptions
 
-| Nhận định | Thực tế |
+| Claim | Reality |
 | --- | --- |
-| “Remote worker luôn phải expose HTTP Service.” | Broker consumers có thể chỉ cần kết nối outbound. |
-| “Manager cần danh sách IP từng worker để partition.” | Không trong broker-mediated Spring Batch Integration. |
-| “DiscoveryClient tự phân phối partition đúng.” | Nó chỉ cho endpoints; cần scheduling/ownership. |
-| “Pod Ready nghĩa đã subscribe broker.” | Readiness HTTP và consumer health khác nhau. |
-| “Pod unready sẽ ngừng consume RabbitMQ.” | Kubernetes readiness không tự stop outbound listener. |
-| “ClusterIP Service giữ nguyên TCP khi backend chết.” | Client phải phát hiện lỗi và reconnect. |
-| “Headless Service tự load balance mọi HTTP calls.” | Client chọn Pod endpoints; không có Service proxy LB. |
-| “EndpointSlice cho biết worker đã commit.” | EndpointSlice mô tả endpoint/conditions, không biết DB transaction. |
-| “Kubernetes API bắt buộc cho service discovery.” | DNS Service thường đủ; không cần app list/watch Pods. |
-| “Eureka/Consul bắt buộc cho mọi Kubernetes worker.” | Không nếu đã có DNS và broker-mediated routing. |
-| “Broker hostname đúng là queue luôn available.” | Quorum/durability/permissions là các vấn đề riêng. |
-| “Kafka bootstrap OK là chắc metadata broker routable.” | Phải đúng `advertised.listeners`. |
-| “Heartbeat thấp nhất luôn tốt.” | Quá thấp có thể gây false positives/reconnect storm. |
-| “Scale-out là thêm Pod, throughput chắc chắn tăng.” | Cần subscription, work độc lập và downstream headroom. |
-| “Service discovery bảo đảm exactly-once.” | Retry/redelivery và external commits vẫn có thể duplicate. |
-| “Lease timeout tự chặn worker cũ ghi dữ liệu.” | Cần fencing enforced tại sink/authority. |
-| “Pod IP nên là partition name để dễ debug.” | IP thay đổi, phá stable logical identity. |
-| “Tăng `gridSize` tự tạo thêm workers.” | `gridSize` là hint cho partitioning, không phải autoscaler. |
-| “Khi restart có thể chia lại ranges vì IP đã đổi.” | Checkpoint gắn với partition identity/input; phải giữ manifest. |
-| “Một liveness probe thất bại khi broker down là tốt.” | Có thể gây restart storm và cascading failure. |
-| “Một management port khỏe chứng minh business listener khỏe.” | Có thể app đang không consume. |
-| “maxUnavailable=0 bảo đảm không mất message.” | Rollout availability khác delivery/commit durability. |
-| “Scale-to-zero không ảnh hưởng reply timeout.” | Cold-start time có thể vượt SLA/TTL. |
-| “DNS TTL thấp tự làm client dùng IP mới ngay.” | Existing TCP/pool/cache còn tác động. |
-| “Queue rỗng nghĩa job đã xong.” | Có thể còn unacked, lost reply, unfinished partitions. |
-| “Đã thêm worker Service nên không cần retry.” | Network/DB/Pod failures vẫn xảy ra. |
+| "Remote workers always need an HTTP Service." | Broker consumers can work with outbound connections only. |
+| "The manager needs every worker's IP to partition." | Not in broker-mediated Spring Batch Integration. |
+| "`DiscoveryClient` distributes partitions properly on its own." | It only lists endpoints; scheduling and ownership are separate. |
+| "Pod Ready means subscribed to the broker." | HTTP readiness and consumer health differ. |
+| "An unready Pod stops consuming RabbitMQ." | Kubernetes readiness does not automatically stop outbound listeners. |
+| "ClusterIP Services preserve TCP when a backend dies." | Clients must detect errors and reconnect. |
+| "Headless Services auto-load-balance HTTP calls." | Clients pick Pod endpoints directly; there is no Service proxy LB. |
+| "EndpointSlice tells you a worker committed." | EndpointSlice tracks endpoint conditions, not DB transactions. |
+| "The Kubernetes API is mandatory for service discovery." | Service DNS usually suffices; apps rarely need to list/watch Pods. |
+| "Eureka/Consul is mandatory for every Kubernetes worker." | Not when DNS and broker-mediated routing are already in place. |
+| "A valid broker hostname means queues are available." | Quorum, durability, and permissions are separate concerns. |
+| "Kafka bootstrap OK guarantees brokers are routable." | `advertised.listeners` must also be reachable. |
+| "The lowest heartbeat is always best." | Too low causes false positives and reconnect storms. |
+| "Scale-out means adding Pods always raises throughput." | Requires active subscriptions, independent work, and downstream headroom. |
+| "Service discovery guarantees exactly-once." | Retries, redeliveries, and external commits can still duplicate. |
+| "Lease timeouts automatically block stale workers from writing." | Requires fencing enforced at the sink/authority. |
+| "Pod IPs make good partition names for debugging." | IPs change, breaking stable logical identity. |
+| "Increasing `gridSize` spawns more workers." | `gridSize` hints partitioning, not autoscaling. |
+| "On restart you can re-split ranges because IPs changed." | Checkpoints bind to partition identity/inputs; preserve the manifest. |
+| "Failing liveness on broker outages is good." | Triggers restart storms and cascading failures. |
+| "A healthy management port proves business listeners work." | The app might not be consuming at all. |
+| "`maxUnavailable=0` guarantees zero lost messages." | Rollout availability differs from delivery/commit durability. |
+| "Scale-to-zero never affects reply timeouts." | Cold-start delays can exceed SLAs/TTLs. |
+| "Low DNS TTL forces clients onto new IPs immediately." | Existing TCP sockets, pools, and caches still linger. |
+| "An empty queue means the job is done." | Unacked items, lost replies, or unfinished partitions may remain. |
+| "Adding a worker Service eliminates the need for retries." | Network, DB, and Pod failures still happen. |
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-check questions
 
-**Câu 1.** Spring Batch remote chunking dùng RabbitMQ competing consumers. Manager có cần biết địa chỉ IP của từng worker Pod không?
+**Q1.** Spring Batch remote chunking uses RabbitMQ competing consumers. Does the manager need each worker Pod's IP address?
 
-*Gợi ý:* Không. Manager publish tới broker, workers consume từ queue; discovery cần cho broker và các dependency endpoints.
+*Hint:* No. The manager publishes to the broker and workers consume from the queue; discovery is needed for the broker and dependency endpoints.
 
-**Câu 2.** Worker Pod báo `Ready=true` nhưng broker queue có `consumerCount=0`. Có nên scale thêm partitions ngay?
+**Q2.** A worker Pod reports `Ready=true`, yet the broker queue shows `consumerCount=0`. Should you scale more partitions right away?
 
-*Gợi ý:* Không. Phải kiểm tra listener subscriptions, auth, bindings, transport và message converter trước.
+*Hint:* No. Inspect listener subscriptions, auth, bindings, transport, and message converters first.
 
-**Câu 3.** K8s Service trả ClusterIP ổn định. Vì sao worker vẫn cần reconnect khi RabbitMQ node chết?
+**Q3.** A K8s Service returns a stable ClusterIP. Why must workers still reconnect when a RabbitMQ node dies?
 
-*Gợi ý:* Một TCP connection cũ không tự chuyển backend; heartbeat/connection recovery phải tạo lại connection hợp lệ.
+*Hint:* Existing TCP connections do not migrate backends automatically; heartbeats/connection recovery must rebuild a valid connection.
 
-**Câu 4.** Khi nào worker cần một `ClusterIP` hoặc headless Service riêng?
+**Q4.** When does a worker truly need its own `ClusterIP` or headless Service?
 
-*Gợi ý:* Khi có inbound API/peer discovery/metrics requirement thực sự. Không cần chỉ để outbound consume broker.
+*Hint:* When there is a real inbound API, peer discovery, or metrics scraping requirement—not merely for outbound broker consumption.
 
-**Câu 5.** Một worker cũ bị network partition, lease hết hạn, worker mới claim lại partition. Vì sao cần fencing token?
+**Q5.** An old worker hits a network partition, its lease expires, and a new worker reclaims the partition. Why is a fencing token needed?
 
-*Gợi ý:* Worker cũ có thể sống lại và tiếp tục ghi; sink phải từ chối token cũ, lease registry một mình không đủ.
+*Hint:* The old worker can revive and keep writing; the sink must reject stale tokens because a lease registry alone cannot stop it.
 
-**Câu 6.** Kafka `bootstrap.servers` resolve thành công nhưng consumer báo không kết nối được broker khác. Nên kiểm tra gì?
+**Q6.** Kafka `bootstrap.servers` resolves cleanly, yet consumers fail to reach other brokers. What should you inspect?
 
-*Gợi ý:* `advertised.listeners` của từng broker, DNS/ports/network policy và TLS/SASL.
+*Hint:* Each broker's `advertised.listeners`, DNS/ports/network policies, and TLS/SASL settings.
 
-**Câu 7.** Scale worker 4→16 Pods, queue depth không giảm và DB pending connections tăng. Discovery có phải chắc chắn sai?
+**Q7.** Scaling workers 4→16 Pods leaves queue depth unchanged while pending DB connections surge. Is discovery definitely broken?
 
-*Gợi ý:* Không. Có thể DB bão hòa; đo unique committed throughput, consumer count và downstream latency.
+*Hint:* No. The DB may be saturated; measure unique committed throughput, consumer counts, and downstream latency.
 
-**Câu 8.** Sau rollout, worker bị kill sau DB COMMIT nhưng trước ACK. Broker giao lại request. Cơ chế nào bảo vệ?
+**Q8.** After a rollout, a worker is killed after DB `COMMIT` but before `ACK`. The broker redelivers the request. What protects correctness?
 
-*Gợi ý:* Stable business ID, ledger/idempotent writer, reconciliation và đúng restart/fencing policy.
+*Hint:* Stable business IDs, idempotency ledgers/writers, reconciliation, and proper restart/fencing policies.
 
-**Câu 9.** Trong remote partitioning, đổi `partition-0003` từ file A sang file B khi restart có hợp lệ không?
+**Q9.** In remote partitioning, is switching `partition-0003` from file A to file B during a restart valid?
 
-*Gợi ý:* Không. Cùng JobInstance/partition mapping phải giữ input bất biến; tăng worker capacity khác chia lại dữ liệu.
+*Hint:* No. The same `JobInstance`/partition mapping must preserve immutable inputs; scaling worker capacity is separate from re-splitting data.
 
-**Câu 10.** Lệnh `kubectl get endpointslices` thấy Pod ready. Có đủ để tuyên bố business output đã publish đúng không?
+**Q10.** `kubectl get endpointslices` shows Ready Pods. Is that enough to declare business output safely published?
 
-*Gợi ý:* Không. Cần StepExecution/JobRepository, business sink reconciliation và publish marker.
+*Hint:* No. You need `StepExecution`/`JobRepository` confirmation, business sink reconciliation, and publish markers.
 
-## 27. Checklist production
+## 27. Production checklist
 
-- [ ] Đã phân biệt broker-mediated và direct worker RPC trước khi chọn discovery.
-- [ ] Có sơ đồ manager, worker, broker, JobRepository, source, sink và reply channels.
-- [ ] Broker/client endpoint là service hostname ổn định; không hardcode Pod IP.
-- [ ] Không tạo worker HTTP Service chỉ vì remote chunking/partitioning qua queue.
-- [ ] Nếu direct RPC, có Service/DiscoveryClient thực sự cần thiết và timeout/ownership policy.
-- [ ] Kiểm tra namespace/FQDN/cluster domain và DNS cache behavior.
-- [ ] ClusterIP/headless Service được chọn đúng theo broker/client/peer requirements.
-- [ ] Service selectors, EndpointSlices, ports và Pod readiness đã được kiểm tra.
-- [ ] Không coi readiness HTTP là consumer subscribed; có telemetry listener riêng.
-- [ ] Worker broker subscriptions được xác minh khi startup, reconnect, rollout và scale.
-- [ ] Readiness lifecycle kết hợp pause/stop listener nếu cần chặn intake.
-- [ ] Liveness không phụ thuộc mù quáng external broker/DB outage.
-- [ ] Graceful termination có drain, timeout, ACK/reply và checkpoint policy.
-- [ ] Có strategy cho node crash/kill -9 khi graceful cleanup không chạy.
-- [ ] RollingUpdate version compatibility cho message DTO, DB schema và JobRepository.
-- [ ] RabbitMQ heartbeat/connection recovery/topology recovery được test.
-- [ ] Kafka bootstrap và mọi advertised broker endpoints reachable nếu dùng Kafka.
-- [ ] TLS/hostname/certificate/credentials/vhost được quản lý đúng và không log secret.
-- [ ] NetworkPolicy cho DNS, broker, JobRepository, source/sink và telemetry đầy đủ.
-- [ ] Kubernetes ServiceAccount không có quyền list/watch Pods/Secrets khi không cần.
-- [ ] Autoscaling dựa backlog/lag **cùng downstream headroom**, không chỉ Pod count.
-- [ ] Scale-to-zero có durable work và cold-start/TTL/reply SLA phù hợp nếu bật.
-- [ ] Source snapshot, partition names và mapping ổn định qua restart.
-- [ ] Business idempotency keys độc lập worker IP/Pod UID/attempt number.
-- [ ] Custom direct dispatcher có atomic claim, durable outcome và fencing enforced.
-- [ ] Manager high availability không tạo hai JobInstances xử lý cùng snapshot ngoài policy.
-- [ ] Đã test lost reply sau commit, worker replacement, stale generation và duplicate delivery.
-- [ ] Đã test DNS failures/records thay đổi, broker node outage và reconnect mới.
-- [ ] Có metrics desired/ready Pods, consumer count, unacked, queue age, committed throughput.
-- [ ] Dashboard tách “discovered” khỏi “productive” workers.
-- [ ] Có runbook stale `STARTED` và supported restart; không sửa trực tiếp `BATCH_*`.
-- [ ] Business manifest coverage và sink unique records/totals phải được đối soát trước publish.
-- [ ] Benchmark scale-out dưới cùng snapshot và có kiểm tra regression/failure rate.
+- [ ] Distinguished broker-mediated vs. direct worker RPC before choosing discovery.
+- [ ] Diagrammed manager, worker, broker, `JobRepository`, source, sink, and reply channels.
+- [ ] Broker/client endpoints use stable service hostnames; no hardcoded Pod IPs.
+- [ ] No worker HTTP Service created solely for queue-based remote chunking/partitioning.
+- [ ] If using direct RPC, truly needed Service/`DiscoveryClient`, timeouts, and ownership policies exist.
+- [ ] Verified namespaces/FQDNs/cluster domains and DNS caching behavior.
+- [ ] Chose `ClusterIP` vs. headless Service accurately for broker/client/peer requirements.
+- [ ] Verified Service selectors, EndpointSlices, ports, and Pod readiness.
+- [ ] Did not equate HTTP readiness with active consumer subscriptions; separate listener telemetry exists.
+- [ ] Verified worker broker subscriptions across startup, reconnects, rollouts, and scaling.
+- [ ] Coupled readiness lifecycle to pausing/stopping listeners where intake must halt.
+- [ ] Liveness does not blindly fail on external broker/DB outages.
+- [ ] Graceful termination enforces draining, timeouts, ACK/reply handling, and checkpoint policies.
+- [ ] Recovery strategy exists for node crashes/`kill -9` when graceful cleanup cannot run.
+- [ ] RollingUpdate version compatibility verified across message DTOs, DB schemas, and `JobRepository`.
+- [ ] Tested RabbitMQ heartbeats, connection recovery, and topology recovery.
+- [ ] Verified Kafka bootstrap and all advertised broker endpoints are reachable if using Kafka.
+- [ ] Properly managed TLS/hostnames/certificates/credentials/vhosts without logging secrets.
+- [ ] Complete `NetworkPolicy` coverage for DNS, broker, `JobRepository`, source/sink, and telemetry.
+- [ ] Kubernetes ServiceAccount lacks unnecessary permissions to list/watch Pods or Secrets.
+- [ ] Autoscaling evaluates backlog/lag **alongside downstream headroom**, not Pod count alone.
+- [ ] If scale-to-zero is enabled, durable work queues and compatible cold-start/TTL/reply SLAs exist.
+- [ ] Source snapshots, partition names, and mappings remain stable across restarts.
+- [ ] Business idempotency keys are independent of worker IPs, Pod UIDs, and attempt numbers.
+- [ ] Custom direct dispatchers enforce atomic claims, durable outcomes, and fencing.
+- [ ] Manager HA never spawns two `JobInstance`s over the same snapshot outside policy.
+- [ ] Tested lost replies after commit, worker replacement, stale generations, and duplicate deliveries.
+- [ ] Tested DNS failures/record changes, broker node outages, and fresh reconnects.
+- [ ] Metrics track desired/ready Pods, consumer counts, unacked counts, queue age, and committed throughput.
+- [ ] Dashboards separate "discovered" from "productive" workers.
+- [ ] Runbooks exist for stale `STARTED` states and supported restarts; no ad-hoc `BATCH_*` edits.
+- [ ] Business manifest coverage and unique sink records/totals are reconciled before publishing.
+- [ ] Benchmarked scale-out on the same snapshot with regression and failure-rate checks.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): remote chunking, partitioning, `PartitionHandler` và worker responsibilities.
-- [Spring Batch Integration — Externalizing Execution](https://docs.spring.io/spring-batch/reference/spring-batch-integration/externalizing-execution.html): manager/worker channels, request/reply, remote partitioning reply aggregation và JobRepository polling.
-- [Spring Batch 6.0 — Scaling and Remote Step](https://docs.spring.io/spring-batch/reference/6.0/scalability.html): các hình thức scaling và remote step execution.
-- [Spring Batch — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoint/`ExecutionContext` và restart.
+- [Spring Batch — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): remote chunking, partitioning, `PartitionHandler`, and worker responsibilities.
+- [Spring Batch Integration — Externalizing Execution](https://docs.spring.io/spring-batch/reference/spring-batch-integration/externalizing-execution.html): manager/worker channels, request/reply, remote partitioning reply aggregation, and `JobRepository` polling.
+- [Spring Batch 6.0 — Scaling and Remote Step](https://docs.spring.io/spring-batch/reference/6.0/scalability.html): scaling patterns and remote step execution.
+- [Spring Batch — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoints/`ExecutionContext` and restarts.
 - [Spring Batch — Domain Language of Batch](https://docs.spring.io/spring-batch/reference/domain.html): `JobInstance`, `JobExecution`, `StepExecution`.
-- [Kubernetes — Service](https://kubernetes.io/docs/concepts/services-networking/service/): ClusterIP, headless, DNS và Service discovery.
-- [Kubernetes — DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/): FQDN, A/AAAA/SRV records và Pod DNS.
-- [Kubernetes — EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/): `ready`, `serving` và `terminating` conditions.
-- [Kubernetes — Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/): readiness, Pod termination và grace period.
-- [Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/): rolling updates, `maxSurge` và `maxUnavailable`.
+- [Kubernetes — Service](https://kubernetes.io/docs/concepts/services-networking/service/): ClusterIP, headless, DNS, and Service discovery.
+- [Kubernetes — DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/): FQDN, A/AAAA/SRV records, and Pod DNS.
+- [Kubernetes — EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/): `ready`, `serving`, and `terminating` conditions.
+- [Kubernetes — Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/): readiness, Pod termination, and grace periods.
+- [Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/): rolling updates, `maxSurge`, and `maxUnavailable`.
 - [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): ingress/egress controls.
-- [Spring Boot — Actuator Endpoints/Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): readiness/liveness, `ApplicationAvailability`, caveats của external dependencies.
-- [Spring Cloud Commons — DiscoveryClient](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/common-abstractions.html): `DiscoveryClient`, `ServiceInstance` và registration.
+- [Spring Boot — Actuator Endpoints/Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): readiness/liveness, `ApplicationAvailability`, and external dependency caveats.
+- [Spring Cloud Commons — DiscoveryClient](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/common-abstractions.html): `DiscoveryClient`, `ServiceInstance`, and registration.
 - [RabbitMQ — Networking](https://www.rabbitmq.com/docs/networking): DNS/TCP client connectivity.
-- [RabbitMQ — Heartbeats](https://www.rabbitmq.com/docs/heartbeats): heartbeat negotiation và dead TCP detection.
-- [RabbitMQ — Clustering](https://www.rabbitmq.com/docs/clustering): endpoints/failover và cluster connection considerations.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): transport ACK/confirm và data safety.
-- [Apache Kafka — Broker Configuration](https://kafka.apache.org/documentation/#brokerconfigs): `advertised.listeners` và client connectivity.
-- [Apache Kafka — Consumer Configuration](https://kafka.apache.org/documentation/#consumerconfigs): consumer group assignment/rebalance.
-- [KEDA — RabbitMQ Queue Scaler](https://keda.sh/docs/latest/scalers/rabbitmq-queue/): queue-based worker autoscaling, version-specific modes.
+- [RabbitMQ — Heartbeats](https://www.rabbitmq.com/docs/heartbeats): heartbeat negotiation and dead TCP detection.
+- [RabbitMQ — Clustering](https://www.rabbitmq.com/docs/clustering): endpoints/failover and cluster connection considerations.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): transport ACKs/confirms and data safety.
+- [Apache Kafka — Broker Configuration](https://kafka.apache.org/documentation/#brokerconfigs): `advertised.listeners` and client connectivity.
+- [Apache Kafka — Consumer Configuration](https://kafka.apache.org/documentation/#consumerconfigs): consumer group assignment/rebalancing.
+- [KEDA — RabbitMQ Queue Scaler](https://keda.sh/docs/latest/scalers/rabbitmq-queue/): queue-based worker autoscaling and version-specific modes.
 
-**Điểm cần nhớ:** **Service discovery cho remote worker không đồng nghĩa bắt manager luôn biết địa chỉ từng worker**. Trong Spring Batch dùng **remote chunking/remote partitioning qua broker**, worker chủ động consume từ middleware và manager chỉ cần các endpoint dịch vụ ổn định. Kubernetes DNS/Service, broker discovery, readiness và reconnect xử lý **vị trí/kết nối**; **JobRepository, manifest bất biến, lease/fencing khi cần, idempotent writer và business reconciliation** xử lý **quyền sở hữu, retry/restart và tính đúng dữ liệu**. Một deployment chỉ được xem là sẵn sàng khi worker mới thật sự subscribe, hoàn thành business work và phục hồi an toàn sau scale/rollout/outage.
+**Key takeaway:** **Service discovery for remote workers does not mean forcing the manager to track every worker's IP.** In **broker-mediated Spring Batch remote chunking/remote partitioning**, workers actively consume from middleware while the manager only needs stable service endpoints. Kubernetes DNS/Services, broker discovery, readiness, and reconnects handle **location/connectivity**; **`JobRepository`, immutable manifests, leases/fencing where needed, idempotent writers, and business reconciliation** handle **ownership, retry/restart, and data correctness**. A deployment is only truly ready when new workers actively subscribe, complete business work, and recover safely across scaling, rollouts, and outages.

@@ -1,28 +1,28 @@
-# Upsert an toàn
+# Safe upserts
 
-Trong hệ thống xử lý application events, cùng một event có thể được giao lại khi listener timeout, process khởi động lại hoặc consumer chưa xác nhận offset. Vì vậy, projection và read model phải chịu được việc một event được xử lý nhiều lần. **Upsert** giúp tạo mới hoặc cập nhật một bản ghi theo khóa xác định, nhưng bản thân câu lệnh upsert không tự bảo đảm idempotency. Muốn an toàn, cần kết hợp khóa duy nhất, event identity, transaction và quy tắc version phù hợp với ý nghĩa dữ liệu.
+In an application-event processing system, the same event can be redelivered when a listener times out, a process restarts, or a consumer has not yet committed its offset. Therefore, projections and read models must tolerate an event being processed multiple times. An **upsert** creates or updates a record by a given key, yet an upsert statement by itself does not guarantee idempotency. To make it safe, you must combine unique keys, event identity, transactions, and version rules that match the semantics of the data.
 
-Bài này tập trung vào cách dùng upsert để cập nhật projection từ event mà không tạo bản ghi trùng, không nhân đôi phép cộng dồn và không để event cũ ghi đè trạng thái mới.
+This article focuses on using upserts to update projections from events without creating duplicate rows, double-counting accumulations, or letting older events overwrite newer state.
 
-## 1. Upsert và idempotency
+## 1. Upserts and idempotency
 
-Upsert là thao tác kết hợp insert và update: nếu bản ghi theo khóa chưa tồn tại thì tạo mới; nếu đã tồn tại thì cập nhật theo quy tắc được chỉ định.
+An upsert is an operation combining insert and update: if a record for the key does not exist, insert it; if it already exists, update it according to specified rules.
 
-Một thao tác được xem là idempotent khi thực hiện một lần hay nhiều lần với cùng đầu vào đều dẫn tới cùng kết quả quan sát được. Ví dụ, đặt trạng thái đơn hàng thành PAID là phép gán trạng thái; thực hiện lại thường vẫn cho kết quả PAID. Ngược lại, tăng số lượng đã bán thêm 1 là phép cộng dồn; chạy lại sẽ tăng thêm lần nữa.
+An operation is idempotent when executing it once or multiple times with the same input produces the same observable result. For example, setting an order's status to `PAID` is a state assignment; running it again still yields `PAID`. Conversely, incrementing units sold by 1 is a cumulative addition; running it again adds 1 more.
 
-| Thao tác | Chạy lại cùng event | Idempotent tự nhiên? |
+| Operation | Re-running the same event | Naturally idempotent? |
 |---|---|---|
-| Đặt trạng thái thành PAID | Trạng thái vẫn là PAID | Thường có, nếu không ghi đè trạng thái mới hơn |
-| Ghi địa chỉ giao hàng theo giá trị event | Cùng địa chỉ được ghi lại | Thường có |
-| Tăng counter thêm 1 | Counter tăng thêm lần nữa | Không |
-| Cộng amount vào tổng doanh thu | Tổng tăng lặp | Không |
-| Ghi một dòng lịch sử mới | Tạo thêm dòng | Không, trừ khi có khóa duy nhất theo event |
+| Set status to PAID | Status remains PAID | Usually yes, if newer state is not overwritten |
+| Write shipping address from event value | Same address is written | Usually yes |
+| Increment counter by 1 | Counter increments again | No |
+| Add amount to total revenue | Total increases repeatedly | No |
+| Append a new history row | Creates an extra row | No, unless keyed uniquely by event |
 
-Do đó, cần xác định semantics của projection trước khi chọn câu lệnh upsert. Với dữ liệu trạng thái hiện tại, upsert theo aggregate key và version thường phù hợp. Với phép cộng dồn, cần deduplicate event trước khi áp dụng hiệu ứng.
+Therefore, define the semantics of the projection before choosing an upsert statement. For current-state data, an upsert keyed by aggregate key and guarded by version is usually appropriate. For cumulative updates, events must be deduplicated before applying the effect.
 
-## 2. Chọn đúng khóa duy nhất
+## 2. Choosing the right unique key
 
-Khóa duy nhất xác định một bản ghi projection đại diện cho thực thể nào. Ví dụ, bảng trạng thái đơn hàng thường có một dòng cho mỗi order ID:
+The unique key determines which entity a projection row represents. For example, an order status table typically has one row per order ID:
 
 ~~~sql
 CREATE TABLE order_projection (
@@ -34,7 +34,7 @@ CREATE TABLE order_projection (
 );
 ~~~
 
-Trong ví dụ này, order ID là khóa nghiệp vụ của read model. Nếu projection có phạm vi theo tenant, khóa có thể là cặp tenant ID và order ID:
+In this example, the order ID is the business key of the read model. If the projection is tenant-scoped, the key can be the pair of tenant ID and order ID:
 
 ~~~sql
 CREATE TABLE tenant_order_projection (
@@ -46,20 +46,20 @@ CREATE TABLE tenant_order_projection (
 );
 ~~~
 
-Chọn khóa dựa trên identity nghiệp vụ, không dựa vào dữ liệu có thể thay đổi như tên, email hoặc trạng thái. Nếu cùng một order ID có thể tồn tại ở nhiều tenant, chỉ dùng order ID sẽ gây xung đột giữa các tenant.
+Choose keys based on business identity rather than mutable attributes such as name, email, or status. If the same order ID can exist across multiple tenants, keying solely by order ID will cause cross-tenant collisions.
 
-Cần phân biệt hai loại khóa:
+Distinguish two kinds of keys:
 
-- **Aggregate/business key** xác định dòng projection cần tạo hoặc cập nhật, ví dụ order ID.
-- **Event identity** xác định một lần thay đổi nghiệp vụ, ví dụ event ID. Khóa này dùng để nhận biết cùng event đã được xử lý hay chưa.
+- **Aggregate/business key** identifies which projection row to create or update, such as order ID.
+- **Event identity** identifies a single business state change, such as event ID. This key determines whether the same event has already been processed.
 
-Không dùng một loại khóa thay cho loại còn lại. Một order có nhiều event khác nhau trong suốt vòng đời; vì vậy order ID không thể dùng để deduplicate mọi event của order đó.
+Do not substitute one key type for the other. An order has many different events throughout its lifecycle; hence order ID cannot be used to deduplicate all events for that order.
 
-## 3. Upsert trạng thái với version guard
+## 3. State upserts with a version guard
 
-Giả sử mỗi event mang aggregate version tăng đơn điệu. Projection lưu version mới nhất đã áp dụng. Khi event tới, chỉ cập nhật nếu version của event lớn hơn version đang có.
+Suppose each event carries a monotonically increasing aggregate version. The projection stores the latest applied version. When an event arrives, update only if the event's version is greater than the currently stored version.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 INSERT INTO order_projection (
@@ -85,24 +85,24 @@ SET
 WHERE order_projection.version < EXCLUDED.version;
 ~~~
 
-Câu lệnh này có các đặc tính:
+This statement has the following properties:
 
-- Nếu order chưa có projection, tạo bản ghi với version của event.
-- Nếu projection đã tồn tại và event mới hơn, cập nhật trạng thái.
-- Nếu event có version bằng hoặc thấp hơn, không ghi đè dữ liệu hiện tại.
-- Ràng buộc PRIMARY KEY khiến việc cạnh tranh insert trên cùng order ID được database xử lý theo cơ chế xung đột duy nhất.
+- If no projection exists for the order yet, it inserts a row with the event's version.
+- If a projection already exists and the event is newer, it updates the state.
+- If the event has an equal or lower version, it does not overwrite current data.
+- The `PRIMARY KEY` constraint ensures competing inserts on the same order ID are resolved by the database via unique conflict handling.
 
-Điều kiện version guard ngăn event cũ tới muộn ghi đè trạng thái mới. Đây là điều kiện quan trọng khi listener bất đồng bộ, nhiều instance xử lý song song hoặc message được replay.
+The version guard condition prevents late-arriving older events from overwriting newer state. This condition is critical when listeners run asynchronously, multiple instances process concurrently, or messages are replayed.
 
-Câu lệnh trên là cú pháp PostgreSQL. Các database khác có cú pháp upsert và semantics khóa khác nhau; hãy dùng cú pháp tương ứng và kiểm tra hành vi cạnh tranh trên database thực tế. Không giả định một câu SQL portable cho mọi hệ quản trị.
+The statement above uses PostgreSQL syntax. Other databases have different upsert syntax and locking semantics; use the corresponding syntax and verify concurrent behavior on your actual database. Do not assume a single SQL statement is portable across all database engines.
 
-Nếu event không có aggregate version hoặc sequence đáng tin cậy, không nên tự tạo version bằng timestamp rồi coi nó là thứ tự tuyệt đối. Đồng hồ giữa các instance có thể lệch và nhiều event có thể có cùng timestamp. Hãy bổ sung sequence từ nguồn có thẩm quyền hoặc xác định một quy tắc xử lý khác.
+If events lack a reliable aggregate version or sequence, do not fabricate a version from timestamps and treat it as a strict total order. Clocks across instances can drift and multiple events can share the same timestamp. Add an authoritative sequence from the source or define a different handling rule.
 
-## 4. Xử lý cùng version nhưng payload khác nhau
+## 4. Handling identical versions with different payloads
 
-Version guard thường bỏ qua event có version bằng version hiện tại. Tuy nhiên, nếu cùng một aggregate version lại mang payload khác nhau, đó có thể là lỗi contract hoặc lỗi phát event. Bỏ qua âm thầm có thể che giấu dữ liệu bất thường.
+A version guard typically skips events whose version equals the current version. However, if the same aggregate version arrives with a different payload, that may indicate a contract bug or an emission bug. Silently ignoring it can hide data anomalies.
 
-Có thể lưu hash của nội dung projection hoặc event để phát hiện trường hợp này:
+You can store a hash of the projection content or event to detect this case:
 
 ~~~sql
 ALTER TABLE order_projection
@@ -110,18 +110,18 @@ ADD COLUMN source_event_id UUID,
 ADD COLUMN payload_hash VARCHAR(64);
 ~~~
 
-Khi nhận event:
+When an event arrives:
 
-1. Nếu event version thấp hơn version hiện tại, bỏ qua như event cũ theo policy.
-2. Nếu version cao hơn, áp dụng update và lưu event ID/hash.
-3. Nếu version bằng và event ID/hash giống nhau, coi là redelivery của cùng thay đổi.
-4. Nếu version bằng nhưng payload hash khác, ghi nhận conflict và chuyển sang điều tra.
+1. If the event version is lower than the current version, ignore it as a stale event per policy.
+2. If the version is higher, apply the update and store the event ID/hash.
+3. If the version is equal and the event ID/hash matches, treat it as a redelivery of the same change.
+4. If the version is equal yet the payload hash differs, record a conflict and route for investigation.
 
-Hash phải được tạo từ biểu diễn canonical đã thống nhất. Nếu thứ tự field JSON, định dạng timestamp hoặc decimal thay đổi, hash byte thô có thể khác dù dữ liệu có cùng ý nghĩa. Có thể hash các trường nghiệp vụ đã chuẩn hóa thay vì JSON tùy ý.
+The hash must be computed from an agreed canonical representation. If JSON field order, timestamp formatting, or decimal formatting changes, raw byte hashes can differ even when the data means the same thing. Hash canonicalized business fields rather than arbitrary JSON.
 
-## 5. Deduplicate event trước khi áp dụng hiệu ứng
+## 5. Deduplicate events before applying effects
 
-Upsert theo order ID bảo vệ số lượng dòng projection, nhưng không tự ngăn phép cộng dồn chạy hai lần. Để xử lý event lặp, tạo inbox table với khóa duy nhất gồm consumer và event ID:
+Upserting by order ID protects projection row counts, yet does not prevent cumulative additions from executing twice. To handle repeated events, create an inbox table with a unique key over consumer and event ID:
 
 ~~~sql
 CREATE TABLE processed_events (
@@ -132,9 +132,9 @@ CREATE TABLE processed_events (
 );
 ~~~
 
-Khi xử lý event, thử insert event ID trước. Nếu insert thành công, event chưa được consumer này xử lý; tiếp tục cập nhật projection. Nếu insert bị xung đột, event đã được ghi nhận và có thể bỏ qua lần giao lại.
+When handling an event, attempt to insert the event ID first. If the insert succeeds, this consumer has not processed the event yet; proceed to update the projection. If the insert hits a conflict, the event has already been recorded and the redelivery can be skipped.
 
-Với PostgreSQL, có thể dùng:
+With PostgreSQL, you can use:
 
 ~~~sql
 INSERT INTO processed_events (
@@ -150,9 +150,9 @@ VALUES (
 ON CONFLICT (consumer_name, event_id) DO NOTHING;
 ~~~
 
-Ứng dụng kiểm tra số dòng bị ảnh hưởng. Nếu là 1, insert mới thành công và có thể tiếp tục xử lý. Nếu là 0, khóa đã tồn tại và event là duplicate đối với consumer đó.
+The application inspects the affected row count. If it is 1, the new insert succeeded and processing can proceed. If it is 0, the key already exists and the event is a duplicate for that consumer.
 
-Không dùng mẫu kiểm tra trước rồi mới insert như sau:
+Do not use a check-first-then-insert pattern like this:
 
 ~~~java
 if (!repository.existsByEventId(event.eventId())) {
@@ -161,13 +161,13 @@ if (!repository.existsByEventId(event.eventId())) {
 }
 ~~~
 
-Hai instance có thể cùng kiểm tra và đều thấy event chưa tồn tại trước khi một instance kịp insert. Đây là race condition kiểu check-then-act. Ràng buộc unique ở database mới là điểm phân xử cuối cùng; thao tác insert phải nguyên tử và code cần xử lý kết quả duplicate.
+Two instances can both check and see that the event does not exist yet before either inserts. This is a check-then-act race condition. The database unique constraint is the final arbiter; the insert operation must be atomic and code must handle the duplicate result.
 
-## 6. Đặt inbox và projection update trong cùng transaction
+## 6. Putting inbox and projection updates in the same transaction
 
-Để tránh trạng thái một phần, việc ghi event ID vào inbox và cập nhật projection cần thuộc cùng transaction database khi chúng dùng chung database.
+To avoid partial state, recording the event ID in the inbox and updating the projection should belong to the same database transaction when they share a database.
 
-Luồng xử lý:
+Processing flow:
 
 ~~~text
 Begin database transaction
@@ -184,9 +184,9 @@ Apply projection upsert
 Commit transaction
 ~~~
 
-Nếu projection update thất bại, transaction phải rollback cả inbox insert. Khi event được giao lại, consumer có thể thử lại từ đầu. Nếu transaction commit, cả inbox và projection cùng được ghi; lần redelivery tiếp theo sẽ gặp khóa đã tồn tại và không áp dụng hiệu ứng lần nữa.
+If the projection update fails, the transaction must roll back the inbox insert as well. When the event is redelivered, the consumer can retry from the start. If the transaction commits, both the inbox and projection are persisted; the next redelivery encounters the existing key and does not reapply the effect.
 
-Ví dụ service dùng Spring:
+Spring service example:
 
 ~~~java
 @Service
@@ -238,7 +238,7 @@ class OrderProjectionUpdater {
 }
 ~~~
 
-Ví dụ dùng PostgreSQL và JdbcTemplate; tên event, schema và repository là minh họa. Listener có thể gọi service này:
+This example uses PostgreSQL and `JdbcTemplate`; event names, schemas, and repositories are illustrative. A listener can invoke this service:
 
 ~~~java
 @Component
@@ -257,11 +257,11 @@ class OrderPaidListener {
 }
 ~~~
 
-Transaction manager phải quản lý cùng DataSource mà JdbcTemplate sử dụng. Nếu inbox và projection nằm ở hai database khác nhau, một local transaction không thể bảo đảm atomicity cho cả hai; cần thiết kế khác như outbox, workflow bù trừ hoặc một cơ chế phối hợp giao dịch phù hợp.
+The transaction manager must manage the same `DataSource` used by `JdbcTemplate`. If the inbox and projection reside in two different databases, a single local transaction cannot guarantee atomicity across both; a different design such as an outbox, compensating workflow, or appropriate transaction coordination mechanism is needed.
 
-## 7. Upsert phép cộng dồn cần deduplication
+## 7. Cumulative upserts require deduplication
 
-Một projection tổng hợp có thể lưu số đơn hoặc tổng doanh thu. Câu lệnh cộng dồn:
+An aggregate projection may track order counts or total revenue. An accumulation statement:
 
 ~~~sql
 INSERT INTO daily_sales (
@@ -279,24 +279,24 @@ SET total_amount =
     daily_sales.total_amount + EXCLUDED.total_amount;
 ~~~
 
-Câu lệnh này xử lý cạnh tranh update một dòng tốt hơn mẫu đọc giá trị rồi ghi lại trong ứng dụng, nhưng nó không idempotent. Nếu cùng event được gửi lại, amount vẫn được cộng lần nữa.
+This statement handles concurrent updates to a single row better than an application-side read-modify-write pattern, yet it is not idempotent. If the same event is redelivered, `amount` will still be added again.
 
-Để an toàn, phải đặt phép cộng dồn sau bước inbox deduplication trong cùng transaction. Unique key của inbox ngăn event ID đó tác động lần thứ hai. Có thể thiết kế một bảng ledger có event ID là khóa duy nhất rồi tính tổng từ ledger; cách này tăng khả năng audit nhưng cần cân nhắc chi phí lưu trữ và truy vấn.
+To make it safe, place the accumulation after the inbox deduplication step within the same transaction. The inbox unique key prevents that event ID from taking effect a second time. Alternatively, design a ledger table with `event_id` as a unique key and compute totals from the ledger; this improves auditability while requiring consideration of storage and query costs.
 
-Đừng nhầm atomicity của upsert với idempotency. Atomic update ngăn mất cập nhật do hai transaction ghi đồng thời, còn deduplication ngăn cùng một event tạo hiệu ứng lặp. Hai yêu cầu khác nhau.
+Do not confuse upsert atomicity with idempotency. An atomic update prevents lost updates when two transactions write concurrently, whereas deduplication prevents the same event from producing repeated effects. These are two distinct requirements.
 
-## 8. Cập nhật từng phần và tránh ghi đè null
+## 8. Partial updates and avoiding null overwrites
 
-Một số event chỉ mang các trường thay đổi, ví dụ event chỉ cập nhật địa chỉ giao hàng. Nếu upsert gán mọi trường từ payload, các trường không có trong event có thể bị ghi thành null và làm mất dữ liệu.
+Some events carry only changed fields, such as an event that updates only the shipping address. If an upsert overwrites every column from the payload, fields omitted from the event may be overwritten with `null` and cause data loss.
 
-Có thể chọn một trong các cách:
+You can choose one of these approaches:
 
-- Event mang đầy đủ snapshot trạng thái và version; upsert thay thế toàn bộ projection theo snapshot.
-- Event mang delta; câu lệnh chỉ cập nhật các trường có trong event.
-- Dùng DTO riêng biểu diễn rõ trường được cung cấp và trường có chủ ý xóa.
-- Dùng patch semantics có quy ước phân biệt “không gửi trường” với “gửi null để xóa”.
+- Events carry a full state snapshot and version; the upsert replaces the entire projection from the snapshot.
+- Events carry deltas; the statement updates only fields present in the event.
+- Use dedicated DTOs that explicitly distinguish provided fields from intentionally cleared fields.
+- Use patch semantics with a convention distinguishing "field omitted" from "explicitly sent `null` to clear."
 
-Ví dụ cập nhật một trường có chủ đích:
+Example of an intentional single-field update:
 
 ~~~sql
 UPDATE customer_projection
@@ -306,93 +306,92 @@ WHERE customer_id = :customer_id
   AND version < :event_version;
 ~~~
 
-Nếu event cần vừa tạo vừa cập nhật, có thể dùng upsert nhưng phải xác định rõ các trường thuộc snapshot hay delta. Không dùng biểu thức COALESCE một cách máy móc nếu null là giá trị hợp lệ để xóa trường.
+If an event must both create and update, an upsert can be used, provided snapshot versus delta fields are clearly defined. Do not apply `COALESCE` mechanically if `null` is a valid value meant to clear a field.
 
-## 9. Xử lý đồng thời và isolation
+## 9. Concurrency and isolation
 
-Khi nhiều event của cùng aggregate được xử lý song song, có thể xảy ra:
+When multiple events for the same aggregate are processed concurrently, several hazards can arise:
 
-- Hai transaction cùng insert một dòng chưa tồn tại.
-- Hai event version khác nhau cùng cập nhật một dòng.
-- Một transaction đọc version cũ rồi ghi đè kết quả của transaction khác.
-- Inbox insert và projection update tranh chấp trên cùng khóa.
+- Two transactions concurrently insert a row that does not yet exist.
+- Two events with different versions update the same row concurrently.
+- One transaction reads an old version and overwrites another transaction's result.
+- Inbox inserts and projection updates contend on the same keys.
 
-Ràng buộc unique và upsert nguyên tử giúp database phân xử cạnh tranh insert. Version guard ngăn event cũ ghi đè event mới. Với logic phức tạp hơn, có thể cần optimistic locking, row-level lock hoặc isolation level phù hợp.
+Unique constraints and atomic upserts let the database arbitrate insert contention. Version guards prevent older events from overwriting newer ones. For more complex logic, optimistic locking, row-level locks, or an appropriate isolation level may be necessary.
 
-Không giữ transaction mở trong lúc gọi HTTP hoặc chờ một dịch vụ ngoài. Giao dịch dài làm tăng thời gian giữ lock và có thể gây nghẽn. Nếu cần side effect bên ngoài, ghi ý định gửi vào outbox trong cùng transaction rồi worker riêng gửi đi; downstream nên hỗ trợ idempotency key.
+Do not keep a database transaction open while making HTTP calls or waiting on an external service. Long transactions increase lock hold times and can cause bottlenecks. If an external side effect is required, record the intent in an outbox within the same transaction and let a separate worker dispatch it; downstream services should support idempotency keys.
 
-Cũng cần xác định hành vi khi version bị nhảy cóc. Nếu projection đang ở version 5 nhưng nhận version 7, chỉ cập nhật snapshot version 7 có thể hợp lệ nếu event chứa trạng thái đầy đủ. Nếu event là delta cần áp dụng lần lượt, version 6 đang thiếu và phải chờ, retry hoặc đọc lại nguồn. Không áp dụng một policy chung cho snapshot event và delta event.
+Also define behavior when versions jump ahead. If the projection is at version 5 and receives version 7, applying snapshot version 7 directly can be valid if the event carries complete state. If events are deltas that must be applied sequentially, version 6 is missing and the handler must wait, retry, or reread the source. Do not apply a single policy uniformly to both snapshot events and delta events.
 
-## 10. Giữ inbox và dữ liệu deduplication trong thời gian phù hợp
+## 10. Retaining inbox and deduplication data for an appropriate window
 
-Inbox table có thể tăng liên tục. Chính sách lưu giữ phải phù hợp với thời gian tối đa event có thể được replay hoặc redeliver.
+An inbox table can grow continuously. Retention policies must match the maximum duration over which events can be replayed or redelivered.
 
-Nếu xóa event ID quá sớm, một lần replay cũ có thể được xem như event mới và tạo hiệu ứng nghiệp vụ lặp. Nếu giữ vô hạn, bảng sẽ tăng kích thước và index tốn dung lượng.
+If event IDs are deleted too early, an old replay may be treated as a new event and produce duplicate business effects. If retained forever, tables grow and indexes consume storage.
 
-Một số cách quản lý:
+Management strategies include:
 
-- Giữ inbox theo thời hạn dài hơn retention và replay window của nguồn event.
-- Partition bảng theo thời gian nếu database hỗ trợ và lượng dữ liệu lớn.
-- Lưu checkpoint hoặc watermark theo consumer khi có thể chứng minh event cũ không còn được replay.
-- Giữ ledger nghiệp vụ lâu dài với event ID unique nếu cần audit tài chính.
-- Chỉ xóa dữ liệu deduplication sau khi có chính sách phục hồi và kiểm tra replay rõ ràng.
+- Retain inbox records longer than the event source's retention and replay window.
+- Partition tables by time if the database supports it and data volume is large.
+- Store per-consumer checkpoints or watermarks when you can prove older events will never be replayed.
+- Maintain a long-term business ledger with unique event IDs if financial auditing is required.
+- Delete deduplication records only after clear recovery policies and replay verification are in place.
 
-Không chỉ dựa vào timestamp để quyết định xóa nếu nguồn có thể phát lại event cũ ngoài dự kiến. Cần phối hợp retention của Kafka, event store, backup và quy trình vận hành.
+Do not decide deletion solely by timestamp if the source can emit old events unexpectedly. Coordinate retention across Kafka, event stores, backups, and operational procedures.
 
-## 11. Kiểm thử upsert an toàn
+## 11. Testing safe upserts
 
-Kiểm thử cần xác minh kết quả dữ liệu sau nhiều lần xử lý và trong điều kiện cạnh tranh:
+Tests must verify data outcomes after repeated deliveries and under concurrent contention:
 
-1. Event đầu tiên tạo projection nếu chưa có dòng.
-2. Gửi lại cùng event không tạo dòng mới hoặc lặp side effect.
-3. Event version mới cập nhật projection.
-4. Event version cũ tới sau không ghi đè projection mới.
-5. Cùng version và cùng event ID được coi là redelivery.
-6. Cùng version nhưng payload khác được phát hiện như conflict.
-7. Hai event khác nhau của cùng aggregate cập nhật theo đúng thứ tự hoặc version policy.
-8. Hai instance đồng thời xử lý cùng event chỉ tạo một hiệu ứng nghiệp vụ.
-9. Projection update thất bại làm inbox insert rollback trong cùng transaction.
-10. Event delta bị thiếu version trước được xử lý theo policy gap, không âm thầm nhảy qua.
-11. Event có null hoặc patch field được xử lý đúng semantics.
-12. Replay trong thời hạn lưu giữ inbox không tạo side effect lặp.
+1. The first event creates the projection if no row exists yet.
+2. Resending the same event creates no new rows and repeats no side effects.
+3. A newer-version event updates the projection.
+4. An older-version event arriving later does not overwrite a newer projection.
+5. Same version and same event ID is treated as a redelivery.
+6. Same version with a different payload is detected as a conflict.
+7. Two distinct events for the same aggregate update according to ordering or version policy.
+8. Two instances concurrently processing the same event produce only one business effect.
+9. A failed projection update rolls back the inbox insert in the same transaction.
+10. A delta event missing a prior version is handled according to the gap policy rather than silently skipped.
+11. Events with `null` or patch fields are handled with the right semantics.
+12. Replays within the inbox retention window do not produce duplicate side effects.
 
-Dùng database integration test với đúng hệ quản trị được triển khai để kiểm tra cú pháp upsert, unique constraint, lock và isolation. Mock repository không thể chứng minh hành vi cạnh tranh của database. Với phép cộng dồn, kiểm tra tổng sau nhiều lần gửi cùng event phải bằng kết quả sau một lần gửi.
+Use database integration tests against the actual database engine deployed in production to verify upsert syntax, unique constraints, locks, and isolation. Mocking repositories cannot prove database concurrency behavior. For cumulative operations, assert that the sum after multiple deliveries of the same event equals the sum after a single delivery.
 
-## 12. Quan sát và vận hành
+## 12. Observability and operations
 
-Nên theo dõi:
+Track the following:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Duplicate event count | Số lần event đã xử lý được giao lại |
-| Upsert insert/update/no-op count | Tỷ lệ tạo mới, cập nhật và bỏ qua do version |
-| Version conflict count | Số event cùng version nhưng nội dung không khớp |
-| Out-of-order/gap count | Event đến sai thứ tự hoặc thiếu version |
-| Inbox table size | Tốc độ tăng của dữ liệu deduplication |
-| Transaction rollback count | Lỗi khi áp dụng projection |
-| Projection lag | Độ trễ từ event tới trạng thái read model |
-| Repair/replay count | Số lần phục hồi hoặc phát lại dữ liệu |
+| Duplicate event count | Number of times already-processed events were redelivered |
+| Upsert insert/update/no-op count | Ratio of new inserts, updates, and version-skipped no-ops |
+| Version conflict count | Number of events with identical version yet mismatching content |
+| Out-of-order/gap count | Events arriving out of order or missing versions |
+| Inbox table size | Growth rate of deduplication data |
+| Transaction rollback count | Failures while applying projections |
+| Projection lag | Latency from event to read-model state |
+| Repair/replay count | Number of data recoveries or replays |
 
-Log nên có consumer name, event ID, aggregate ID, aggregate version, action (insert/update/no-op), transaction outcome và correlation ID. Không ghi payload nhạy cảm hoặc thông tin xác thực. Khi gặp duplicate, thường chỉ cần ghi ở mức debug hoặc tăng metric; tránh tạo log error cho một redelivery hợp lệ.
+Logs should include consumer name, event ID, aggregate ID, aggregate version, action (insert/update/no-op), transaction outcome, and correlation ID. Do not log sensitive payloads or credentials. When encountering a duplicate, debug-level logging or incrementing a metric is usually sufficient; avoid logging errors for normal, valid redeliveries.
 
-Khi version conflict hoặc gap tăng bất thường, cảnh báo cần dẫn tới kiểm tra partition key, producer ordering, consumer concurrency và event contract. Nếu upsert no-op tăng cao nhưng nguồn event không có replay dự kiến, có thể listener đang nhận nhiều event cũ hoặc retry loop.
+When version conflicts or gaps spike abnormally, alerts should prompt inspection of partition keys, producer ordering, consumer concurrency, and event contracts. If upsert no-ops surge when no replay is expected from the event source, listeners may be receiving stale events or stuck in a retry loop.
 
-## 13. Checklist thiết kế
+## 13. Design checklist
 
-Trước khi triển khai upsert cho projection, xác nhận:
+Before implementing projection upserts, confirm:
 
-- Khóa nghiệp vụ xác định duy nhất dòng projection.
-- Event ID ổn định qua retry, redelivery và replay.
-- Inbox có unique constraint theo consumer và event ID.
-- Inbox insert và projection update nằm trong cùng transaction khi cùng database.
-- Snapshot và delta event có semantics cập nhật rõ ràng.
-- Aggregate version hoặc sequence có nguồn đáng tin cậy.
-- Upsert có điều kiện để event cũ không ghi đè trạng thái mới.
-- Phép cộng dồn được bảo vệ bởi deduplication hoặc ledger.
-- Null, patch field, rounding và decimal được định nghĩa rõ.
-- Retention inbox dài hơn replay window cần hỗ trợ.
-- Có kiểm thử database thực tế cho concurrency và rollback.
-- Metric, log và quy trình xử lý conflict được xác định.
+- The business key uniquely identifies each projection row.
+- Event IDs remain stable across retries, redeliveries, and replays.
+- The inbox has a unique constraint on consumer and event ID.
+- Inbox inserts and projection updates run in the same transaction when sharing a database.
+- Snapshot and delta events have clear update semantics.
+- Aggregate versions or sequences come from a trustworthy source.
+- Upserts include conditions so older events cannot overwrite newer state.
+- Cumulative operations are protected by deduplication or a ledger.
+- Nulls, patch fields, rounding, and decimals are explicitly defined.
+- Inbox retention exceeds the supported replay window.
+- Real database tests cover concurrency and rollbacks.
+- Metrics, logs, and conflict-handling procedures are defined.
 
-Upsert an toàn không chỉ là chọn cú pháp insert-or-update. Nó là sự kết hợp giữa identity của aggregate, identity của event, ràng buộc duy nhất, version guard và transaction. Khi những phần này được thiết kế cùng nhau, projection trong ứng dụng Spring Modulith có thể chịu được redelivery và retry mà không tạo dữ liệu trùng, nhân đôi hiệu ứng hoặc làm trạng thái lùi về phiên bản cũ.
-
+Safe upserts are more than picking an insert-or-update syntax. They combine aggregate identity, event identity, unique constraints, version guards, and transactions. When these pieces are designed together, projections in a Spring Modulith application can tolerate redeliveries and retries without creating duplicate rows, double-counting effects, or regressing state to older versions.

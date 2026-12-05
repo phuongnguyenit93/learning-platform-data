@@ -1,96 +1,96 @@
-# Rút gọn dữ liệu lớn và che giá trị nhạy cảm
+# Truncating Large Payloads and Masking Sensitive Values
 
-Một pipeline Spring AI xử lý một request có thể tạo ra prompt dài hàng chục nghìn ký tự, hàng chục retrieved chunks, nhiều tool arguments, response streaming và stack trace từ provider. Nếu log toàn bộ object để tiện debug, một event có thể lớn hơn cả request metadata cần thiết; đồng thời nó có thể chứa access token, email, account number, nội dung hội thoại hoặc tài liệu nội bộ.
+A Spring AI pipeline handling a single request can produce prompts tens of thousands of characters long, dozens of retrieved chunks, multiple tool arguments, streaming responses, and provider stack traces. If entire objects are logged for debugging convenience, a single event can end up larger than the request metadata actually needed, while simultaneously exposing access tokens, emails, account numbers, conversation contents, or internal documents.
 
-Log quá lớn làm tăng chi phí truyền tải, indexing và lưu trữ; khiến truy vấn chậm; tạo noise cho người trực vận hành; và làm tăng phạm vi ảnh hưởng khi dữ liệu nhạy cảm bị truy cập sai quyền. Cắt chuỗi theo số ký tự cũng không giải quyết được vấn đề bảo mật: secret có thể nằm ở đầu chuỗi, giữa chuỗi hoặc trong field lồng nhau.
+Oversized logs drive up transport, indexing, and storage costs; slow down queries; create noise for on-call operators; and widen the blast radius when sensitive data is accessed improperly. Truncating strings by character count does not solve security either: secrets can sit at the beginning, middle, or inside nested fields.
 
-Một logging design tốt cần thực hiện hai việc có thứ tự rõ ràng: **giảm dữ liệu xuống đúng metadata cần thiết và che/loại bỏ giá trị nhạy cảm trước khi serialize**. Với dữ liệu có cấu trúc, xử lý theo field và schema. Với nội dung tự do, dùng detector như lớp bổ sung và giới hạn việc ghi ngay từ đầu. Khi cần giữ prompt, response hoặc context để đánh giá, lưu chúng qua evidence service có policy riêng; log chỉ giữ metadata và opaque reference.
+A sound logging design performs two steps in clear order: **reducing data down to the exact required metadata and masking/removing sensitive values prior to serialization**. For structured data, handle by field and schema. For free-form text, use detectors as a secondary layer and restrict logging at the source. When prompts, responses, or context must be kept for evaluation, store them via a policy-governed evidence service; logs retain only metadata and opaque references.
 
-Bài học thuộc module **SPRING_AI_EVALUATION_OBSERVABILITY**. Nội dung tập trung vào log size budgets, field allowlist, structured summarization, recursive redaction, masking, pseudonymization, SLF4J/Logback, Java/Jackson, kiểm thử sentinel và điều tra sự cố. Mục tiêu là giữ log đủ hữu ích để theo dõi chất lượng, latency, chi phí và lỗi của Spring AI mà không lưu payload lớn hoặc secrets ngoài phạm vi cho phép.
+This lesson belongs to the **SPRING_AI_EVALUATION_OBSERVABILITY** module. It focuses on log size budgets, field allowlists, structured summarization, recursive redaction, masking, pseudonymization, SLF4J/Logback, Java/Jackson, sentinel testing, and incident response. The goal is to keep logs useful enough to monitor Spring AI quality, latency, cost, and errors without storing large payloads or secrets outside authorized boundaries.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao log lớn gây chi phí và rủi ro bảo mật.
-2. Phân biệt drop, aggregate, summarize, truncate, sample và reference.
-3. Thiết kế size budget theo event, field, string, array và nesting depth.
-4. Dùng allowlist để chỉ ghi metadata cần thiết.
-5. Nhận diện secrets, credentials, PII và content trong nested JSON.
-6. Áp dụng field-aware redaction trước khi serialize.
-7. Phân biệt redaction, masking và pseudonymization.
-8. Dùng regex/content detectors như lớp phòng thủ bổ sung và hiểu giới hạn của chúng.
-9. Tạo structured logs an toàn bằng SLF4J/Logback.
-10. Dùng Java/Jackson để giới hạn object fields, array items, string length và event bytes.
-11. Ghi error metadata mà không dump exception/request body.
-12. Kiểm thử redaction, truncation và secret leakage bằng JUnit.
-13. Xây quy trình ứng phó khi log đã chứa dữ liệu nhạy cảm.
+1. Explain why oversized logs increase cost and security risk.
+2. Distinguish drop, aggregate, summarize, truncate, sample, and reference.
+3. Design size budgets across event, field, string, array, and nesting depth levels.
+4. Use allowlists to log only necessary metadata.
+5. Identify secrets, credentials, PII, and content inside nested JSON.
+6. Apply field-aware redaction before serialization.
+7. Distinguish redaction, masking, and pseudonymization.
+8. Use regex/content detectors as a secondary defense layer and understand their limits.
+9. Produce safe structured logs using SLF4J/Logback.
+10. Use Java/Jackson to bound object fields, array items, string length, and event bytes.
+11. Log error metadata without dumping exceptions or request bodies.
+12. Test redaction, truncation, and secret leakage with JUnit.
+13. Build an incident response workflow when logs already contain sensitive data.
 
-## 2. Vì sao log lớn là vấn đề
+## 2. Why Oversized Logs Are a Problem
 
-Một model call có thể chứa:
+A single model call can involve:
 
-- Prompt với system/developer/user messages.
-- Conversation history và memory.
-- Retrieved chunks từ nhiều tài liệu.
-- Tool definitions, arguments và results.
-- Model response hoặc JSON output.
-- Provider error body và stack trace.
-- Multimodal metadata hoặc payload references.
+- Prompts with system/developer/user messages.
+- Conversation history and memory.
+- Retrieved chunks from multiple documents.
+- Tool definitions, arguments, and results.
+- Model responses or JSON outputs.
+- Provider error bodies and stack traces.
+- Multimodal metadata or payload references.
 
-Nếu mỗi stage log toàn bộ object, một request có thể tạo nhiều bản sao của cùng content. Log collector phải nhận và index dữ liệu đó; dashboard và search query phải xử lý các field rất lớn; retention và backup cũng tốn thêm tài nguyên.
+If every stage logs full objects, one request can generate multiple copies of the same content. Log collectors must ingest and index that data; dashboards and search queries must process huge fields; retention and backups consume extra resources.
 
-| Vấn đề | Hệ quả |
+| Problem | Consequence |
 | --- | --- |
-| Event quá lớn | Collector reject, truncate hoặc chậm |
-| Nhiều bản sao payload | Network, storage và indexing cost tăng |
-| Raw prompt/response | PII, secrets hoặc tài liệu nội bộ bị lộ |
-| Nested objects không giới hạn | Event khó đọc và khó kiểm soát size |
-| Stack trace lặp lại | Log noise và alert fatigue |
-| Free-text không chuẩn hóa | Khó group, aggregate và tìm root cause |
-| Log volume không có budget | Sự cố burst có thể làm nghẽn logging pipeline |
+| Oversized events | Collector rejects, truncates, or slows down |
+| Multiple payload copies | Network, storage, and indexing costs rise |
+| Raw prompts/responses | PII, secrets, or internal documents exposed |
+| Unbounded nested objects | Events hard to read and size hard to control |
+| Repeated stack traces | Log noise and alert fatigue |
+| Unstandardized free text | Hard to group, aggregate, and find root cause |
+| Unbudgeted log volume | Burst incidents can saturate the logging pipeline |
 
-### 2.1. Log phải trả lời câu hỏi vận hành
+### 2.1. Logs Must Answer Operational Questions
 
-Trước khi thêm một field, hỏi nó phục vụ quyết định nào:
+Before adding a field, ask which decision it supports:
 
-- Model/provider nào được gọi?
-- Prompt version và pipeline version nào?
-- Có bao nhiêu retrieved/selected chunks?
-- Input/output token usage là bao nhiêu?
-- Stage mất bao lâu?
-- Tool authorization/execution có thành công không?
-- Error code và retry disposition là gì?
-- Evidence artifact nào có thể mở theo quyền?
+- Which model/provider was called?
+- Which prompt version and pipeline version ran?
+- How many retrieved/selected chunks were used?
+- What was the input/output token usage?
+- How long did the stage take?
+- Did tool authorization/execution succeed?
+- What are the error code and retry disposition?
+- Which evidence artifact can be opened under authorization?
 
-Nếu câu trả lời không giúp tìm, phân loại hoặc xử lý sự cố, field đó có thể không cần nằm trong operational log.
+If the answer does not help locate, classify, or resolve incidents, that field likely does not belong in operational logs.
 
-### 2.2. Không lấy log làm bản sao của request
+### 2.2. Do Not Treat Logs as a Request Archive
 
-Log không phải request archive, prompt debugger hay evidence store. Giữ bản gốc ở nơi phù hợp với mục đích và quyền truy cập. Operational log nên mô tả hoạt động và trỏ tới evidence nếu policy cho phép.
+Logs are not a request archive, prompt debugger, or evidence store. Keep originals in a store suited to their purpose and access controls. Operational logs should describe activity and point to evidence if policy permits.
 
-## 3. Sáu cách giảm dữ liệu và khi nào dùng
+## 3. Six Ways to Reduce Data and When to Use Them
 
-| Kỹ thuật | Hành động | Ví dụ | Lưu ý |
+| Technique | Action | Example | Note |
 | --- | --- | --- | --- |
-| Drop | Bỏ field không cần | Không ghi raw prompt | Cách an toàn nhất khi field không cần |
-| Aggregate | Gộp thành số liệu | result count, error count | Không giữ từng item |
-| Summarize | Ghi metadata tóm tắt | token count, status, duration | Không dùng LLM summary làm metadata mặc định |
-| Truncate | Giới hạn kích thước | stack frames tối đa 10 | Chỉ sau redaction; đánh dấu bị cắt |
-| Sample | Chọn một phần event | sample success events | Không sample mất audit/security events |
-| Reference | Lưu opaque ID | evidence.ref | Artifact cần ACL/retention riêng |
+| Drop | Omit unneeded fields | Do not log raw prompts | Safest option when a field is unneeded |
+| Aggregate | Combine into metrics | result count, error count | Do not retain individual items |
+| Summarize | Record summary metadata | token count, status, duration | Do not use LLM summaries as default metadata |
+| Truncate | Bound size | max 10 stack frames | Only after redaction; mark as truncated |
+| Sample | Keep a fraction of events | sample success events | Never sample away audit/security events |
+| Reference | Store opaque IDs | evidence.ref | Artifacts need separate ACLs/retention |
 
 ### 3.1. Drop
 
-Nếu prompt body không cần trong log, bỏ hẳn field. Đừng thay prompt bằng một đoạn preview; preview vẫn là content.
+If prompt bodies are not needed in logs, drop the field entirely. Never replace a prompt with a preview snippet; a preview is still content.
 
 ### 3.2. Aggregate
 
-Thay danh sách chunks bằng result count, selected count, min/max score, top rank hoặc distribution. Thay danh sách lỗi lặp bằng error count theo code/stage. Aggregate cần giữ semantics rõ ràng: số liệu thuộc attempt, case hay run.
+Replace chunk lists with result count, selected count, min/max score, top rank, or distribution. Replace repeated error lists with error counts by code/stage. Aggregates must maintain clear semantics: whether numbers apply to an attempt, case, or run.
 
-### 3.3. Summarize bằng metadata
+### 3.3. Summarize with Metadata
 
-Ví dụ một retrieval event:
+Example of a retrieval event:
 
 ~~~json
 {
@@ -108,19 +108,19 @@ Ví dụ một retrieval event:
 }
 ~~~
 
-Không cần nhúng 8 chunks vào log. Nếu cần review nội dung, dùng evidence reference.
+There is no need to embed 8 chunks in the log. If content review is required, use an evidence reference.
 
 ### 3.4. Truncate
 
-Truncate giới hạn kích thước field. Phải đánh dấu field đã bị cắt để người đọc không nhầm phần còn lại là toàn bộ giá trị. Với prompt/response, mặc định không truncate để log; không có lý do để lưu một phần raw content trong operational logs.
+Truncation bounds field size. Fields must be marked as truncated so readers do not mistake the remainder for the complete value. For prompts/responses, do not truncate for logging by default; there is no reason to keep partial raw content in operational logs.
 
 ### 3.5. Sample
 
-Sampling có thể giảm success logs có volume cao. Nhưng error, security decision, audit event, release decision hoặc event cần durability phải theo policy riêng. Sampling không phải redaction.
+Sampling can reduce high-volume success logs. However, errors, security decisions, audit events, release decisions, or events requiring durability must follow dedicated policies. Sampling is not redaction.
 
 ### 3.6. Reference
 
-Một opaque evidence ID giữ khả năng drill-down mà không sao chép payload:
+An opaque evidence ID preserves drill-down capability without copying payloads:
 
 ~~~json
 {
@@ -130,34 +130,34 @@ Một opaque evidence ID giữ khả năng drill-down mà không sao chép paylo
 }
 ~~~
 
-Không ghi signed URL hoặc bearer token vào log.
+Never write signed URLs or bearer tokens into logs.
 
-## 4. Thiết kế size budget
+## 4. Designing Size Budgets
 
-Một event cần giới hạn ở nhiều cấp. Chỉ đặt giới hạn tổng event mà không giới hạn field/array/nesting có thể khiến sanitizer phải xử lý object rất lớn trước khi cắt.
+An event requires bounds at multiple levels. Setting only a total event limit without bounding fields/arrays/nesting can force the sanitizer to process massive objects before truncating.
 
-Một budget minh họa:
+An illustrative budget:
 
-| Cấp | Giới hạn mẫu | Mục đích |
+| Level | Sample Limit | Purpose |
 | --- | ---: | --- |
-| Event JSON | 16 KiB | Giới hạn record |
-| String metadata | 512 ký tự | Không để field text tăng vô hạn |
-| Object fields | 40 fields | Chặn map lớn |
-| Array items | 20 items | Chặn danh sách dài |
-| Nesting depth | 5 levels | Chặn object lồng sâu |
-| Error stack frames | 10 frames | Giảm stack noise |
-| Message | 160 ký tự | Message dễ đọc |
-| Event rate | Theo service budget | Kiểm soát volume theo thời gian |
+| Event JSON | 16 KiB | Bound total record size |
+| String metadata | 512 chars | Prevent unbounded text fields |
+| Object fields | 40 fields | Block giant maps |
+| Array items | 20 items | Block long lists |
+| Nesting depth | 5 levels | Block deeply nested objects |
+| Error stack frames | 10 frames | Reduce stack noise |
+| Message | 160 chars | Keep messages readable |
+| Event rate | Per service budget | Control volume over time |
 
-Đây là giá trị minh họa, không phải mặc định bắt buộc. Chọn budget dựa trên log backend, event schema, workload và chi phí. Đặt giới hạn theo byte khi hệ thống đo size thực; ký tự Unicode không tương đương byte UTF-8.
+These are illustrative values, not mandatory defaults. Choose budgets based on your log backend, event schema, workload, and cost. Specify byte limits where systems measure physical size; Unicode characters do not equal UTF-8 bytes.
 
-### 4.1. Giới hạn từng field trước giới hạn toàn event
+### 4.1. Bound Each Field Before Bounding the Whole Event
 
-Một object có 100 field, mỗi field 100 KB, không nên được serialize nguyên khối rồi mới phát hiện event quá lớn. Hãy giới hạn object fields, arrays, depth và string values trong quá trình sanitize.
+An object with 100 fields of 100 KB each should not be serialized whole only to discover the event is too large. Bound object fields, arrays, depth, and string values during sanitization.
 
-### 4.2. Có marker cho dữ liệu bị cắt
+### 4.2. Include Markers for Truncated Data
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -167,40 +167,40 @@ Ví dụ:
 }
 ~~~
 
-Marker giúp consumer biết log không đầy đủ. Không dùng chuỗi rỗng để thay cho truncation vì sẽ không phân biệt được empty value và bị cắt.
+Markers inform consumers that the log is incomplete. Never use an empty string to represent truncation, as it becomes indistinguishable from an empty value.
 
-### 4.3. Event vượt byte budget
+### 4.3. Events Exceeding the Byte Budget
 
-Nếu sau khi allowlist, redact và bound fields mà JSON vẫn vượt max bytes, có thể bỏ payload chi tiết và phát một overflow summary event gồm event name, correlation IDs, payload byte count và reason code. Không fallback sang serialize raw object.
+If JSON still exceeds max bytes after allowlisting, redacting, and bounding fields, drop detailed payloads and emit an overflow summary event containing event name, correlation IDs, payload byte count, and reason code. Never fall back to serializing the raw object.
 
-### 4.4. Đừng cắt JSON bằng substring
+### 4.4. Do Not Cut JSON via Substring
 
-Cắt JSON string ở byte/character bất kỳ có thể tạo JSON không hợp lệ hoặc cắt mất phần đóng quote/brace. Sanitize object trước, serialize JSON hợp lệ sau; nếu vượt budget, tạo một event summary JSON hợp lệ.
+Slicing a JSON string at an arbitrary byte/character boundary can produce invalid JSON or cut off closing quotes/braces. Sanitize the object first, serialize valid JSON next; if it exceeds budget, construct a valid summary JSON event.
 
-## 5. Phân loại field nhạy cảm
+## 5. Classifying Sensitive Fields
 
-Sensitive values thường xuất hiện trong nhiều tên field khác nhau.
+Sensitive values often appear under many different field names.
 
-| Nhóm | Field/path ví dụ | Xử lý |
+| Category | Example Field/Path | Handling |
 | --- | --- | --- |
-| Credentials | password, clientSecret, apiKey | Redact hoàn toàn |
-| Tokens | accessToken, refreshToken, bearer | Redact hoàn toàn |
-| Headers | Authorization, Cookie, Set-Cookie | Redact hoàn toàn |
-| Personal data | email, phone, address, national ID | Drop/redact/pseudonymize theo policy |
-| Payment/account | card number, bank account | Redact hoặc tokenization |
-| AI content | prompt, messages, completion, responseBody | Không log mặc định |
-| RAG content | query, chunks, document text | Không log mặc định |
-| Tool payload | arguments, result body | Không log mặc định |
-| Internal identifiers | tenant ID, document ID, user ID | Pseudonymize hoặc opaque reference |
-| Operational metadata | provider, model, duration, token counts | Log nếu policy cho phép |
+| Credentials | password, clientSecret, apiKey | Redact completely |
+| Tokens | accessToken, refreshToken, bearer | Redact completely |
+| Headers | Authorization, Cookie, Set-Cookie | Redact completely |
+| Personal data | email, phone, address, national ID | Drop/redact/pseudonymize per policy |
+| Payment/account | card number, bank account | Redact or tokenize |
+| AI content | prompt, messages, completion, responseBody | Do not log by default |
+| RAG content | query, chunks, document text | Do not log by default |
+| Tool payload | arguments, result body | Do not log by default |
+| Internal identifiers | tenant ID, document ID, user ID | Pseudonymize or opaque reference |
+| Operational metadata | provider, model, duration, token counts | Log if policy permits |
 
-### 5.1. Tên field không phải bằng chứng duy nhất
+### 5.1. Field Name Is Not the Only Signal
 
-Một secret có thể nằm trong field tên message, detail, error, url hoặc debug. Một field có tên token có thể là token count chứ không phải credential. Dùng typed schema và field path allowlist thay vì chỉ tìm từ khóa toàn cục.
+A secret may sit inside a field named message, detail, error, url, or debug. A field named token might be a token count rather than a credential. Use typed schemas and field path allowlists instead of relying solely on global keyword matching.
 
 ### 5.2. Nested JSON
 
-Sensitive value có thể nằm sâu trong:
+Sensitive values can sit deep inside structures:
 
 ~~~json
 {
@@ -218,71 +218,71 @@ Sensitive value có thể nằm sâu trong:
 }
 ~~~
 
-Redaction phải xử lý recursive object và array. Nếu không cần payload, tốt nhất bỏ cả request object khỏi log event.
+Redaction must recursively handle objects and arrays. If the payload is unneeded, it is best to drop the entire request object from the log event.
 
-### 5.3. Free-text và exception
+### 5.3. Free Text and Exceptions
 
-Exception message có thể chứa URL, query string, response body hoặc input. Free-text detectors giúp phát hiện một số pattern phổ biến nhưng không bảo đảm tìm hết secrets/PII. Ưu tiên safe error codes và allowlisted fields.
+Exception messages can contain URLs, query strings, response bodies, or inputs. Free-text detectors catch common patterns but cannot guarantee finding all secrets/PII. Prefer safe error codes and allowlisted fields.
 
-## 6. Redaction, masking và pseudonymization
+## 6. Redaction, Masking, and Pseudonymization
 
-Ba cách xử lý có mục đích khác nhau:
+These three techniques serve different purposes:
 
-- **Redaction:** loại bỏ giá trị, thay bằng marker như [REDACTED].
-- **Masking:** giữ một phần để nhận diện định dạng, ví dụ ****4321.
-- **Pseudonymization:** thay giá trị bằng alias ổn định được quản lý, ví dụ user_7F2A.
+- **Redaction:** removes the value, replacing it with a marker like [REDACTED].
+- **Masking:** preserves a portion to recognize format, such as ****4321.
+- **Pseudonymization:** replaces the value with a managed, consistent alias, such as user_7F2A.
 
-| Dữ liệu | Redaction | Masking | Pseudonymization |
+| Data | Redaction | Masking | Pseudonymization |
 | --- | --- | --- | --- |
 | Email | [REDACTED] | j***@example.com | user_7F2A |
 | Account | [REDACTED] | ****4321 | acct_A91C |
-| API key | [REDACTED] | Không giữ prefix nếu không cần | Không tạo alias tự chế |
-| Tenant ID | [REDACTED] | Không phù hợp | tenant_3C81 |
-| Prompt body | Không capture | Preview vẫn là content | Hash không làm prompt vô hại |
+| API key | [REDACTED] | Do not keep prefixes unnecessarily | Do not create homemade aliases |
+| Tenant ID | [REDACTED] | Not appropriate | tenant_3C81 |
+| Prompt body | Not captured | Previews are still content | Hashing does not make prompts harmless |
 
-### 6.1. Redaction là lựa chọn mặc định cho secrets
+### 6.1. Redaction Is the Default Choice for Secrets
 
-Không giữ một phần API key hoặc bearer token chỉ để tiện nhận diện. Nếu cần biết credential nào được dùng, log secret reference/version do secret manager quản lý, không log secret value.
+Do not retain part of an API key or bearer token merely for convenience. If you need to know which credential was used, log the secret reference/version managed by the secret manager, never the secret value.
 
-### 6.2. Masking có thể vẫn tiết lộ
+### 6.2. Masking Can Still Disclose Information
 
-Bốn chữ số cuối account/card có thể đủ để liên kết một người hoặc giao dịch. Masking phải được phê duyệt theo mục đích và classification. Đừng giả định masked value là anonymous.
+The last four digits of an account/card may suffice to link a person or transaction. Masking must be approved by purpose and classification. Never assume masked values are anonymous.
 
-### 6.3. Pseudonymization cần key/mapping được quản lý
+### 6.3. Pseudonymization Needs Managed Keys/Mappings
 
-Hash email trực tiếp có thể bị dò bằng dictionary. Nếu cần liên kết ổn định, dùng keyed HMAC hoặc tokenization service với key rotation, access control và mapping store riêng. Không ghi key/mapping vào log.
+Directly hashing emails is vulnerable to dictionary attacks. If stable linkage is needed, use keyed HMAC or a tokenization service with key rotation, access control, and a separate mapping store. Never log keys or mapping tables.
 
-### 6.4. Không thay đổi dữ liệu nghiệp vụ gốc
+### 6.4. Do Not Mutate Original Business Data
 
-Sanitizer chỉ tạo bản sao dành cho logging. Không sửa prompt, response, tool arguments, domain event hoặc evidence artifact gốc. Redaction cho log và redaction cho evidence là hai policy khác nhau.
+Sanitizers must produce a copy solely for logging. Never alter the original prompt, response, tool arguments, domain events, or evidence artifacts. Redaction for logs and redaction for evidence are two distinct policies.
 
-## 7. Thứ tự xử lý an toàn
+## 7. Safe Processing Order
 
-Một pipeline logging nên thực hiện theo thứ tự:
+A logging pipeline should execute in this order:
 
-1. Chọn event type và mục đích.
-2. Tạo event DTO chỉ có field được allowlist.
-3. Loại bỏ content không cần log.
-4. Redact field nhạy cảm theo schema/path.
-5. Chạy free-text detectors như lớp bổ sung.
-6. Giới hạn string, array, object fields và nesting depth.
+1. Select event type and purpose.
+2. Construct the event DTO with allowlisted fields only.
+3. Drop content not needed in logs.
+4. Redact sensitive fields by schema/path.
+5. Run free-text detectors as a secondary layer.
+6. Bound strings, arrays, object fields, and nesting depth.
 7. Serialize JSON.
-8. Kiểm tra max event bytes.
-9. Gửi tới sink được phê duyệt.
+8. Check max event bytes.
+9. Send to an approved sink.
 
-Không serialize raw object trước rồi trông chờ collector xóa field. Collector có thể nhận bản gốc trước khi redaction downstream diễn ra.
+Never serialize a raw object first and hope a downstream collector strips fields. Collectors may receive the raw copy before downstream redaction occurs.
 
-### 7.1. Vì sao redaction trước truncation?
+### 7.1. Why Redact Before Truncating?
 
-Nếu cắt chuỗi trước, secret có thể nằm trong phần đầu còn lại hoặc detector không còn đủ context để nhận diện. Redact trước, sau đó mới bound giá trị an toàn. Với content không được phép log, drop toàn bộ thay vì redaction rồi truncate.
+If a string is truncated first, a secret may remain in the kept prefix or detectors may lose enough context to recognize it. Redact first, then bound safe values. For content forbidden from logs, drop it entirely rather than redacting and truncating.
 
-### 7.2. Fail closed
+### 7.2. Fail Closed
 
-Nếu sanitizer hoặc policy engine lỗi, không fallback sang raw payload. Có thể bỏ field/event chi tiết, phát safe failure code hoặc dừng workflow nếu evidence là điều kiện bắt buộc. Hành vi phải được định nghĩa theo mức độ quan trọng của event.
+If the sanitizer or policy engine fails, never fall back to raw payloads. You may omit detailed fields/events, emit a safe failure code, or halt the workflow if evidence is mandatory. Behavior must be defined according to event criticality.
 
-## 8. Rút gọn dữ liệu cho từng thành phần Spring AI
+## 8. Data Reduction per Spring AI Component
 
-| Component | Dữ liệu lớn/nhạy cảm | Metadata thay thế |
+| Component | Large/Sensitive Data | Replacement Metadata |
 | --- | --- | --- |
 | Prompt assembly | rendered messages, history | template version, role counts, token estimate |
 | Retrieval | query, chunks, documents | corpus/index version, top-k, counts, latency |
@@ -293,33 +293,33 @@ Nếu sanitizer hoặc policy engine lỗi, không fallback sang raw payload. C�
 | Streaming | token chunks | TTFT, chunk count, output tokens, completion status |
 | Multimodal | base64/audio/image bytes | media type, byte size, processing status, opaque ref |
 
-### 8.1. Prompt assembly
+### 8.1. Prompt Assembly
 
-Ghi template version, digest nếu policy cho phép, message count, role counts và token estimate. Không ghi preview hoặc first N characters.
+Record template version, digest if policy allows, message count, role counts, and token estimate. Do not log previews or the first N characters.
 
 ### 8.2. Retrieval
 
-Ghi retrieved count, selected count, context token estimate, truncation flag, filter/reranker version và duration. Không log chunks hoặc query text. Nếu cần review, log retrieval evidence reference.
+Record retrieved count, selected count, context token estimate, truncation flag, filter/reranker version, and duration. Do not log chunks or query text. If review is needed, log the retrieval evidence reference.
 
-### 8.3. Model calls
+### 8.3. Model Calls
 
-Ghi provider/model, safe generation parameters, input/output token usage, finish reason, duration, retry count và outcome. Không serialize ChatRequest/ChatResponse.
+Record provider/model, safe generation parameters, input/output token usage, finish reason, duration, retry count, and outcome. Do not serialize ChatRequest/ChatResponse.
 
-### 8.4. Tool calling
+### 8.4. Tool Calling
 
-Ghi tool name, schema version, validation/authorization result, operation status, duration và idempotency reference đã được bảo vệ. Không log arguments/result nguyên trạng.
+Record tool name, schema version, validation/authorization results, operation status, duration, and protected idempotency reference. Do not log raw arguments/results.
 
 ### 8.5. Evaluator
 
-Ghi metric name/status/score, judge model/version, rubric version và evidence refs. Không log full answer, reference facts hoặc free-form feedback mặc định.
+Record metric name/status/score, judge model/version, rubric version, and evidence refs. Do not log full answers, reference facts, or free-form feedback by default.
 
-### 8.6. Streaming và multimodal
+### 8.6. Streaming and Multimodal
 
-Đối với streaming, ghi time to first token, chunk count và tổng duration. Với image/audio/video, ghi media type, byte count, processing status và artifact ref. Không ghi base64, transcript hoặc raw chunks.
+For streaming, record time to first token, chunk count, and total duration. For images/audio/video, record media type, byte count, processing status, and artifact ref. Do not log base64, transcripts, or raw chunks.
 
-## 9. Ví dụ event đã được rút gọn
+## 9. Examples of Reduced Events
 
-Một retrieval event có thể giữ đủ metadata để phân tích:
+A retrieval event can preserve enough metadata for analysis:
 
 ~~~json
 {
@@ -340,7 +340,7 @@ Một retrieval event có thể giữ đủ metadata để phân tích:
 }
 ~~~
 
-Một model failure event có thể giữ error metadata:
+A model failure event can hold error metadata:
 
 ~~~json
 {
@@ -359,19 +359,19 @@ Một model failure event có thể giữ error metadata:
 }
 ~~~
 
-Hai event không cần prompt, retrieved chunks, request body hoặc exception message nguyên bản.
+Neither event needs prompts, retrieved chunks, request bodies, or verbatim exception messages.
 
-## 10. Java/Jackson: sanitizer đệ quy cho JSON
+## 10. Java/Jackson: Recursive Sanitizer for JSON
 
-Một sanitizer tổng quát có thể là lớp phòng thủ bổ sung khi nhận một JSON-like object. Trong production, ưu tiên event DTO allowlist. Không truyền ChatRequest, ChatResponse hoặc tool arguments trực tiếp vào sanitizer với suy nghĩ nó sẽ nhận diện mọi nội dung.
+A generic sanitizer can serve as a secondary defense when accepting JSON-like objects. In production, prefer allowlisted event DTOs. Never pass ChatRequest, ChatResponse, or tool arguments directly into a sanitizer assuming it will catch everything.
 
-Ví dụ dưới đây minh họa:
+The example below demonstrates:
 
-- Redact các key nhạy cảm đã biết ở mọi cấp.
-- Redact bearer token và email trong free text.
-- Giới hạn string length, object fields, array items và nesting depth.
-- Kiểm tra event JSON byte budget sau serialize.
-- Trả overflow summary JSON nếu vượt budget.
+- Redacting known sensitive keys at every level.
+- Redacting bearer tokens and emails in free text.
+- Bounding string length, object fields, array items, and nesting depth.
+- Checking the event JSON byte budget after serialization.
+- Returning an overflow summary JSON if the budget is exceeded.
 
 ~~~java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -585,27 +585,27 @@ public final class SafeJsonLogSanitizer {
 }
 ~~~
 
-Đây là ví dụ học tập cần review và harden trước production. Nó xử lý một số key/pattern phổ biến; không phát hiện mọi PII, secret hoặc nội dung tự do. Key normalization cũng cần được kiểm tra với schema thực tế. Allowlist event DTO vẫn là lớp bảo vệ chính.
+This is an educational example that must be reviewed and hardened before production. It handles several common keys/patterns; it does not detect all PII, secrets, or free-form content. Key normalization should also be checked against actual schemas. Allowlisted event DTOs remain the primary line of defense.
 
-### 10.1. Thứ tự gọi sanitizer
+### 10.1. Sanitizer Invocation Order
 
-Chỉ truyền event metadata đã được chọn vào sanitizer. Không truyền raw prompt/response rồi hy vọng danh sách key nhạy cảm bắt được mọi biến thể. Các field content nên bị drop trước khi tạo DTO.
+Pass only selected event metadata into the sanitizer. Never pass raw prompts/responses hoping a sensitive-key list catches every variant. Content fields should be dropped before creating the DTO.
 
-### 10.2. Event byte limit là giới hạn cuối
+### 10.2. Event Byte Limit Is the Final Guard
 
-Ví dụ trả overflow summary khi JSON sau sanitize vượt max bytes. Summary giữ event marker và giới hạn, không giữ payload lớn. Trong hệ thống thật, thêm correlation IDs đã allowlist vào overflow event để có thể tìm lại attempt.
+The example returns an overflow summary when sanitized JSON exceeds max bytes. The summary preserves the event marker and limit without keeping the large payload. In a real system, include allowlisted correlation IDs in the overflow event so the attempt can still be found.
 
-### 10.3. String truncation và Unicode
+### 10.3. String Truncation and Unicode
 
-Ví dụ dùng substring theo UTF-16 code units nên có thể cắt giữa surrogate pair trong một số trường hợp hiếm. Implementation production nên cắt theo Unicode code points hoặc theo byte budget sau khi encode UTF-8, đồng thời vẫn giữ JSON hợp lệ.
+The example uses substring on UTF-16 code units, which can split a surrogate pair in rare cases. A production implementation should truncate by Unicode code points or UTF-8 byte budget while preserving valid JSON.
 
-### 10.4. Sensitive key policy cần mở rộng theo domain
+### 10.4. Sensitive Key Policy Must Expand by Domain
 
-Các key trong ví dụ chưa bao gồm mọi tên như nationalId, taxNumber, bankAccount, phoneNumber hoặc customerAddress. Bổ sung theo data inventory của tổ chức. Không thêm field mới vào allowlist mà chưa review classification.
+The keys in the example do not cover every domain field like nationalId, taxNumber, bankAccount, phoneNumber, or customerAddress. Extend them based on your organization's data inventory. Never add a new field to an allowlist without reviewing its classification.
 
-## 11. Java: log metadata thay vì object lớn
+## 11. Java: Logging Metadata Instead of Large Objects
 
-Ví dụ ghi retrieval metadata bằng SLF4J 2.x fluent API:
+Example logging retrieval metadata using the SLF4J 2.x fluent API:
 
 ~~~java
 import org.slf4j.Logger;
@@ -648,11 +648,11 @@ public final class RetrievalEventLogger {
 }
 ~~~
 
-Logger chỉ nhận metadata primitive/bounded values. Không truyền List<Document>, query text hoặc chunk content.
+The logger accepts only primitive/bounded metadata values. Never pass List<Document>, query text, or chunk content.
 
-### 11.1. Không log collection.toString()
+### 11.1. Do Not Log collection.toString()
 
-Tránh:
+Avoid:
 
 ~~~java
 log.debug("Retrieved documents: {}", documents);
@@ -660,44 +660,44 @@ log.debug("Tool arguments: {}", arguments);
 log.debug("Model response: {}", response);
 ~~~
 
-Những object này có thể chứa nội dung lớn hoặc nhạy cảm. Trích xuất count, status, schema version, duration và opaque refs.
+These objects can contain large or sensitive content. Extract counts, statuses, schema versions, durations, and opaque refs.
 
-### 11.2. Ghi message ngắn, fields có cấu trúc
+### 11.2. Short Messages, Structured Fields
 
-Message giúp người đọc lướt log; fields mới là contract để query. Không đưa dữ liệu động vào message nếu field riêng đã có.
+Messages help humans scan logs; structured fields form the query contract. Do not put dynamic data into the message if dedicated fields already exist.
 
-## 12. Rút gọn exception và stack trace
+## 12. Truncating Exceptions and Stack Traces
 
-Exception có thể chứa raw response body, request URL, headers hoặc prompt fragments. Không nên ghi nguyên exception message ở mọi boundary.
+Exceptions can hold raw response bodies, request URLs, headers, or prompt fragments. Do not log verbatim exception messages at every boundary.
 
-Một error event vận hành thường cần:
+An operational error event typically needs:
 
-- error.code ổn định.
+- stable error.code.
 - exception.type.
 - stage/provider/model.
-- HTTP status hoặc SDK code nếu an toàn.
+- HTTP status or SDK code if safe.
 - retry disposition.
-- attempt number và budget.
+- attempt number and budget.
 - trace ID/span ID.
-- safe message đã sanitize.
+- sanitized safe message.
 
-### 12.1. Stack trace có giới hạn
+### 12.1. Bounded Stack Traces
 
-Nếu stack trace cần cho debugging, cân nhắc ghi tối đa N frames vào sink nội bộ có access control. Không lặp stack trace ở mỗi tầng; chỉ boundary chịu trách nhiệm quyết định retry/fail nên ghi error event chính.
+If stack traces are needed for debugging, consider logging at most N frames to an internal, access-controlled sink. Do not repeat stack traces at every layer; only the boundary deciding retry/fail should emit the primary error event.
 
-### 12.2. Không serialize exception object
+### 12.2. Do Not Serialize Exception Objects
 
-Tránh chuyển exception thành JSON bằng serializer tổng quát. Getter hoặc toString() có thể đưa message/cause/response body vào output. Tạo safe error DTO từ các field đã được kiểm soát.
+Avoid converting exceptions to JSON via generic serializers. Getters or toString() can dump messages/causes/response bodies into output. Build a safe error DTO from vetted fields.
 
-### 12.3. Error message không thay error code
+### 12.3. Error Messages Do Not Replace Error Codes
 
-Message có thể dài, chứa dữ liệu động và thay đổi theo SDK version. Dùng error code/category/retry disposition để query và alert; message chỉ là mô tả ngắn.
+Messages can be long, contain dynamic data, and change across SDK versions. Use error code/category/retry disposition for querying and alerting; the message is just a brief description.
 
-## 13. Logback và structured output
+## 13. Logback and Structured Output
 
-Logback pattern encoder và JSON encoder có hành vi khác nhau. Với structured logs, dùng JSON encoder được hỗ trợ và kiểm thử để fields được xuất thành JSON fields đúng kiểu.
+Logback pattern encoders and JSON encoders behave differently. For structured logs, use a supported, tested JSON encoder so fields are emitted as properly typed JSON fields.
 
-Ví dụ cấu hình minh họa với Logstash Logback Encoder:
+Illustrative configuration using Logstash Logback Encoder:
 
 ~~~xml
 <configuration>
@@ -714,35 +714,35 @@ Ví dụ cấu hình minh họa với Logstash Logback Encoder:
 </configuration>
 ~~~
 
-Thêm encoder dependency theo dependency management của dự án. JSON encoding không tự redaction; event DTO và sanitizer phải làm việc đó trước khi log.
+Add the encoder dependency per your project's dependency management. JSON encoding does not perform redaction automatically; event DTOs and sanitizers must do that before logging.
 
-### 13.1. Kiểm tra kiểu dữ liệu
+### 13.1. Verify Data Types
 
-Xác nhận duration/token counts là JSON numbers, booleans vẫn là boolean, event name là field riêng và null/unknown có semantics rõ. Đừng nối tất cả thành chuỗi để dễ đọc.
+Verify that durations/token counts are JSON numbers, booleans remain booleans, event name is a separate field, and null/unknown have clear semantics. Never concatenate everything into strings for readability.
 
-### 13.2. Kiểm tra duplicate appenders
+### 13.2. Check Duplicate Appenders
 
-Logger con có thể propagate event lên root. Kiểm additivity và appender routing để tránh duplicate records hoặc gửi event tới sink không phù hợp.
+Child loggers can propagate events to root. Check additivity and appender routing to avoid duplicate records or sending events to inappropriate sinks.
 
-### 13.3. Collector limits
+### 13.3. Collector Limits
 
-Mỗi collector/backend có giới hạn record size và field size riêng. Kiểm tra giới hạn thực tế; application max event bytes nên thấp hơn mức backend từ chối để có khoảng đệm cho metadata do encoder thêm vào.
+Every collector/backend has its own record size and field size limits. Verify actual limits; the application max event bytes should sit below the backend's rejection threshold to leave headroom for metadata added by encoders.
 
-## 14. Sampling, rate limiting và aggregation
+## 14. Sampling, Rate Limiting, and Aggregation
 
-Giới hạn event size chưa kiểm soát event rate. Một retry storm có thể tạo hàng triệu event nhỏ.
+Bounding event size does not control event rate. A retry storm can generate millions of small events.
 
-### 14.1. Sampling success events
+### 14.1. Sampling Success Events
 
-Có thể sample model-call success metadata khi traffic rất lớn, nhưng phải đảm bảo metric counters/histograms vẫn ghi đầy đủ. Sampling log không được làm sai denominator của evaluation report.
+Model-call success metadata can be sampled under very high traffic, provided metric counters/histograms still record every event. Log sampling must never skew evaluation report denominators.
 
-### 14.2. Giữ error và audit theo policy
+### 14.2. Keep Errors and Audits per Policy
 
-Không sample mất security denials, config changes, release decisions hoặc audit events nếu policy yêu cầu đầy đủ. Có thể rate-limit chi tiết lặp lại nhưng vẫn ghi counter/summary và first/recovery event.
+Do not sample away security denials, config changes, release decisions, or audit events when policy requires complete capture. Repeated details may be rate-limited while still recording counters/summaries and first/recovery events.
 
-### 14.3. Aggregate repeated errors
+### 14.3. Aggregate Repeated Errors
 
-Ví dụ thay vì in cùng stack trace 10.000 lần, ghi summary theo cửa sổ:
+For example, instead of printing the same stack trace 10,000 times, log a windowed summary:
 
 ~~~json
 {
@@ -758,61 +758,61 @@ Ví dụ thay vì in cùng stack trace 10.000 lần, ghi summary theo cửa sổ
 }
 ~~~
 
-Không gộp các error code khác nhau hoặc các environment/tenant scope khác nhau nếu điều đó làm mất ý nghĩa điều tra.
+Do not merge distinct error codes or distinct environment/tenant scopes if doing so obscures investigation.
 
-### 14.4. Không dùng log sampling để giảm dữ liệu nhạy cảm
+### 14.4. Do Not Use Log Sampling to Mitigate Sensitive Data
 
-Nếu một event chứa secret, sampling 99% không giải quyết vấn đề. Loại bỏ/redact secret ở source trước khi áp dụng sampling.
+If an event contains a secret, 99% sampling does not solve the problem. Remove/redact secrets at the source before applying sampling.
 
-## 15. Truncation, aggregation và evidence phải có semantics
+## 15. Truncation, Aggregation, and Evidence Need Clear Semantics
 
-Consumer cần biết event là đầy đủ hay đã bị rút gọn.
+Consumers need to know whether an event is complete or reduced.
 
-Các marker hữu ích:
+Useful markers:
 
-| Field | Ví dụ | Ý nghĩa |
+| Field | Example | Meaning |
 | --- | --- | --- |
-| logging.truncated | true | Có field/item bị cắt |
-| logging.truncation.reason | FIELD_LENGTH_LIMIT | Lý do cắt |
-| logging.original_item_count | 250 | Số item ban đầu nếu an toàn |
-| logging.logged_item_count | 20 | Số item được giữ |
-| content.capture.status | NOT_CAPTURED | Không lưu content |
-| evidence.status | AVAILABLE | Có evidence theo quyền |
-| evidence.status | EXPIRED | Artifact đã hết hạn |
-| redaction.profile | pii-v3 | Profile đã áp dụng |
+| logging.truncated | true | A field/item was truncated |
+| logging.truncation.reason | FIELD_LENGTH_LIMIT | Truncation reason |
+| logging.original_item_count | 250 | Original item count if safe |
+| logging.logged_item_count | 20 | Retained item count |
+| content.capture.status | NOT_CAPTURED | Content was not stored |
+| evidence.status | AVAILABLE | Evidence available per permissions |
+| evidence.status | EXPIRED | Artifact has expired |
+| redaction.profile | pii-v3 | Applied profile |
 
-Không ghi original content length nếu độ dài tự nó nhạy cảm trong workload cụ thể. Chọn metadata theo data classification.
+Do not log original content length if length itself is sensitive in a specific workload. Select metadata according to data classification.
 
-### 15.1. Không suy từ missing field
+### 15.1. Do Not Infer from Missing Fields
 
-Field vắng mặt có thể là không áp dụng, chưa được cung cấp, bị redacted hoặc bị loại do size budget. Nếu consumer cần phân biệt, ghi status enum riêng.
+An absent field could mean not applicable, not provided, redacted, or dropped due to size budget. If consumers need to distinguish these cases, record an explicit status enum.
 
-### 15.2. Evidence status không phải verdict
+### 15.2. Evidence Status Is Not a Verdict
 
-STORED/REDACTED/NOT_CAPTURED mô tả trạng thái capture. PASS/FAIL/NOT_EVALUATED mô tả chất lượng. Không trộn hai nhóm.
+STORED/REDACTED/NOT_CAPTURED describe capture status. PASS/FAIL/NOT_EVALUATED describe quality. Never mix the two categories.
 
-### 15.3. Digest sau redaction
+### 15.3. Digest After Redaction
 
-Nếu lưu redacted artifact, digest cần tính trên bytes redacted và canonicalization version tương ứng. Nếu cần đối chiếu raw source, quản lý digest raw trong secure manifest theo policy; không tự đưa raw digest vào log rộng.
+When storing redacted artifacts, compute digests over the redacted bytes and corresponding canonicalization version. If reconciliation against the raw source is needed, manage raw digests in a secure manifest per policy; do not place raw digests into broad logs.
 
-## 16. Kiểm thử redaction và size budget
+## 16. Testing Redaction and Size Budgets
 
-Unit test cần kiểm các trường hợp:
+Unit tests should cover:
 
-- Sensitive keys ở root và nested object.
-- Sensitive fields trong array.
-- Bearer token và email trong free text.
-- String dài bị truncate có marker.
-- Object fields/array items vượt giới hạn.
-- Nesting depth vượt giới hạn.
-- Event vượt byte budget trả overflow summary hợp lệ.
-- Sanitizer không mutate input object.
-- JSON output vẫn parse được.
-- Unknown usage không bị đổi thành zero.
+- Sensitive keys in root and nested objects.
+- Sensitive fields inside arrays.
+- Bearer tokens and emails in free text.
+- Long strings truncated with markers.
+- Object fields/array items exceeding limits.
+- Nesting depth exceeding limits.
+- Events exceeding byte budget returning a valid overflow summary.
+- Sanitizer not mutating the input object.
+- JSON output remaining parseable.
+- Unknown usage not being converted to zero.
 
-### 16.1. Sentinel tests
+### 16.1. Sentinel Tests
 
-Dùng giá trị giả duy nhất, không dùng secret thật:
+Use unique fake values, never real secrets:
 
 ~~~text
 RAW_API_KEY_SENTINEL_7A91
@@ -821,19 +821,19 @@ PERSONAL_EMAIL_SENTINEL@example.test
 RAW_TOOL_RESULT_SENTINEL_3D10
 ~~~
 
-Serialize event sau sanitize rồi assert không chứa sentinel. Chạy integration test qua logger backend và collector test sink; unit test sanitizer riêng không chứng minh toàn pipeline an toàn.
+Serialize events after sanitization and assert no sentinels appear. Run integration tests through the logger backend and a collector test sink; unit testing the sanitizer alone does not prove the entire pipeline is safe.
 
-### 16.2. False positives và false negatives
+### 16.2. False Positives and False Negatives
 
-Detector email có thể che một chuỗi không phải email; detector token có thể bỏ sót định dạng mới. Ghi metric về sanitizer failures/overflow, review mẫu synthetic và cập nhật policy. Không tuyên bố regex bảo vệ toàn diện.
+An email detector may mask a non-email string; a token detector may miss a new format. Track metrics on sanitizer failures/overflows, review synthetic samples, and update policies. Never claim regex provides complete protection.
 
-### 16.3. Property-based/fuzz testing
+### 16.3. Property-Based/Fuzz Testing
 
-Có thể tạo input lồng sâu, key casing khác nhau, Unicode, newline, control characters và payload rất lớn. Mục tiêu là xác nhận sanitizer không crash, không tạo JSON invalid và luôn tuân size limits. Không đưa dữ liệu thật vào fuzz corpus.
+Generate deeply nested inputs, varied key casings, Unicode, newlines, control characters, and huge payloads. The goal is to confirm the sanitizer never crashes, never produces invalid JSON, and always respects size limits. Never put real data into a fuzz corpus.
 
-## 17. JUnit: kiểm sanitizer
+## 17. JUnit: Testing the Sanitizer
 
-Ví dụ test với Jackson và JUnit 5:
+Example test with Jackson and JUnit 5:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -938,221 +938,221 @@ class SafeJsonLogSanitizerTest {
 }
 ~~~
 
-Test dùng Java text blocks, yêu cầu Java 15+; ví dụ cũng giả định Jackson databind và JUnit 5 đã có trong project. Đây là bài kiểm tra học tập, cần điều chỉnh theo Jackson/JDK version đang dùng.
+The test uses Java text blocks, requiring Java 15+; the example also assumes Jackson databind and JUnit 5 are present in the project. This is an educational test and should be adapted to your Jackson/JDK versions.
 
-### 17.1. Những test bổ sung nên có
+### 17.1. Additional Tests Worth Having
 
-- Key names khác casing hoặc dấu phân cách: api_key, apiKey, API-KEY.
-- Nested arrays và object sâu.
-- Unicode surrogate boundary khi truncate.
+- Key names with varied casing or separators: api_key, apiKey, API-KEY.
+- Deeply nested arrays and objects.
+- Unicode surrogate boundaries during truncation.
 - Null/unknown fields.
-- Event có nhiều field metadata và correlation IDs.
-- Input object không bị mutate sau sanitize.
-- Redactor lỗi phải fail closed.
-- Structured encoder không tự thêm raw exception message.
+- Events with many metadata fields and correlation IDs.
+- Input objects remaining unmutated after sanitization.
+- Redactor failures failing closed.
+- Structured encoders not injecting raw exception messages.
 
-## 18. Kiểm soát log size trong Spring AI pipeline
+## 18. Controlling Log Size in a Spring AI Pipeline
 
-Một policy thực tế có thể dùng các giới hạn khác nhau theo event type:
+A practical policy may apply different limits by event type:
 
-| Event | Chính sách size gợi ý |
+| Event | Suggested Size Policy |
 | --- | --- |
-| Model call completed | Chỉ metadata, giới hạn event nhỏ |
-| Retrieval completed | Counts, top-k, duration; không chunks |
-| Tool call completed | Tool/schema/status; không arguments/result |
-| Evaluation completed | Verdict/rubric/evidence refs; không answer |
+| Model call completed | Metadata only, small event limit |
+| Retrieval completed | Counts, top-k, duration; no chunks |
+| Tool call completed | Tool/schema/status; no arguments/results |
+| Evaluation completed | Verdict/rubric/evidence refs; no answer |
 | Error event | Safe error code/type/message bounded |
-| Run summary | Aggregate counts và report ref |
-| Content capture event | Artifact metadata only; raw content ở evidence store |
+| Run summary | Aggregate counts and report ref |
+| Content capture event | Artifact metadata only; raw content in evidence store |
 
-### 18.1. Run summary thay hàng nghìn case events
+### 18.1. Run Summaries Instead of Thousands of Case Events
 
-Một run có thể có nhiều case. Giữ case-level event nếu cần audit/traceability theo policy; bổ sung run summary aggregate để dashboard không phải đọc toàn bộ case logs. Không đưa danh sách case IDs khổng lồ vào một event.
+A run can contain many cases. Keep case-level events when needed for audit/traceability per policy; supplement with aggregate run summaries so dashboards do not have to read all case logs. Do not stuff massive lists of case IDs into a single event.
 
-### 18.2. Trace events và span attributes
+### 18.2. Trace Events and Span Attributes
 
-Không đưa raw prompt/response vào span attributes. Giới hạn số attributes/events theo tracing backend. Trace IDs và span IDs dùng correlation; content cần evidence store.
+Do not place raw prompts/responses into span attributes. Limit attribute/event counts per tracing backend rules. Trace IDs and span IDs handle correlation; content belongs in the evidence store.
 
-### 18.3. Metrics cho log pipeline
+### 18.3. Metrics for the Log Pipeline
 
-Theo dõi:
+Monitor:
 
 - log event count.
 - dropped/sampled event count.
 - oversized event count.
 - sanitizer failure count.
-- redaction count theo rule/category.
-- collector rejection/backpressure.
+- redaction count by rule/category.
+- collector rejections/backpressure.
 - average/p95 event bytes.
 - bytes exported per service/environment.
 
-Không dùng raw secret values làm metric labels. Dùng bounded reason codes.
+Never use raw secret values as metric labels. Use bounded reason codes.
 
-## 19. Xử lý lỗi sanitizer và overflow
+## 19. Handling Sanitizer Failures and Overflows
 
-Sanitizer là một phần của logging pipeline và cũng có thể gặp lỗi.
+The sanitizer is part of the logging pipeline and can itself fail.
 
-### 19.1. Sanitizer exception
+### 19.1. Sanitizer Exceptions
 
-Nếu sanitizer lỗi, không gọi logger với object ban đầu. Có thể ghi một fallback event tối giản gồm event type, correlation IDs đã allowlist và sanitizer error code. Nếu event là audit-critical, dùng durable audit mechanism thay vì nuốt lỗi.
+If the sanitizer throws, never call the logger with the original object. Emit a minimal fallback event containing event type, allowlisted correlation IDs, and a sanitizer error code. If the event is audit-critical, use a durable audit mechanism instead of swallowing the error.
 
-### 19.2. Event quá lớn
+### 19.2. Oversized Events
 
-Nếu event vượt budget sau sanitize, ghi overflow summary và metric. Nếu event cần thiết cho business workflow, persist business event theo schema/broker policy riêng; không cố ép toàn bộ payload vào operational log.
+If an event exceeds the budget after sanitization, log an overflow summary and metric. If the event is essential for business workflows, persist the business event under a separate schema/broker policy; do not cram full payloads into operational logs.
 
-### 19.3. Collector unavailable
+### 19.3. Collector Unavailable
 
-Application logging thường best-effort; không để collector outage làm hỏng request thông thường. Nhưng audit-critical events hoặc evaluation evidence cần durability phải dùng store/outbox tương ứng. Phân biệt rõ hai đường dữ liệu.
+Application logging is typically best-effort; do not let a collector outage break normal requests. However, audit-critical events or evaluation evidence requiring durability must use appropriate stores/outboxes. Keep the two data paths distinct.
 
-### 19.4. Redaction policy không tải được
+### 19.4. Redaction Policy Load Failure
 
-Fail closed với content. Không tự dùng policy cũ hoặc permissive fallback nếu không được định nghĩa. Ghi policy failure code và dừng content capture; business execution có thể tiếp tục hoặc dừng theo yêu cầu evidence.
+Fail closed on content. Never fall back to an old policy or a permissive default unless explicitly defined. Emit a policy failure code and halt content capture; business execution may continue or stop depending on evidence requirements.
 
-## 20. Ứng phó khi phát hiện log đã chứa secret hoặc PII
+## 20. Responding When Logs Already Contain Secrets or PII
 
-Nếu phát hiện raw data trong log:
+If raw data is discovered in logs:
 
-1. Xác định logger/component và source event.
-2. Tắt hoặc sửa nguồn phát content ở application/SDK/HTTP client.
-3. Giới hạn quyền truy cập index, exports và dashboards liên quan.
-4. Xác định thời gian, environment, tenant và loại dữ liệu.
-5. Kiểm tra collector, search index, archive, backup và downstream sinks.
-6. Rotate/revoke credentials nếu token/secret có thể đã bị ghi.
-7. Áp dụng deletion/retention hold theo incident policy.
-8. Không copy raw value vào ticket hoặc chat để mô tả incident.
-9. Thêm sentinel test và config guard ngăn tái diễn.
-10. Ghi closure event bằng metadata và reference được phép.
+1. Identify the logger/component and source event.
+2. Disable or fix the content-emitting source in the application/SDK/HTTP client.
+3. Restrict access to affected indexes, exports, and dashboards.
+4. Determine timeframe, environment, tenant, and data types exposed.
+5. Inspect collectors, search indexes, archives, backups, and downstream sinks.
+6. Rotate/revoke credentials if tokens/secrets may have been logged.
+7. Apply deletion/retention holds per incident policy.
+8. Never paste raw values into tickets or chat to describe the incident.
+9. Add sentinel tests and config guards to prevent recurrence.
+10. Record a closure event using permitted metadata and references.
 
-Không tự xóa dữ liệu tùy tiện nếu incident policy yêu cầu giữ forensic evidence. Việc containment, deletion và legal hold phải theo quy trình tổ chức.
+Never delete data ad hoc if incident policy requires preserving forensic evidence. Containment, deletion, and legal holds must follow organizational procedures.
 
-## 21. Anti-pattern thường gặp
+## 21. Common Anti-Patterns
 
-**Log toàn bộ request/response rồi truncate.** Secret có thể vẫn nằm trong phần còn lại; payload đã được serialize và gửi vào pipeline.
+**Logging full requests/responses then truncating.** Secrets may remain in the kept portion; the payload has already been serialized and pushed into the pipeline.
 
-**Truncate trước redaction.** Detector có thể mất context và secret vẫn lọt vào phần giữ lại.
+**Truncating before redacting.** Detectors may lose context and secrets can leak into the retained portion.
 
-**Chỉ dùng regex.** Không phát hiện mọi secret/PII và có false positives.
+**Using regex alone.** Fails to detect all secrets/PII and produces false positives.
 
-**Dùng masking cho API keys.** Prefix/suffix vẫn có thể giúp nhận diện hoặc khai thác credential.
+**Masking API keys.** Prefixes/suffixes can still aid recognition or credential abuse.
 
-**Log prompt preview.** Preview vẫn là raw content.
+**Logging prompt previews.** Previews are still raw content.
 
-**Serialize List<Document> hoặc ChatResponse.** Object có thể rất lớn và chứa content.
+**Serializing List<Document> or ChatResponse.** Objects can be huge and contain content.
 
-**Giới hạn mỗi string nhưng không giới hạn array/depth.** Event vẫn có thể phình to.
+**Bounding individual strings without bounding arrays/depth.** Events can still balloon in size.
 
-**Cắt JSON bằng substring.** Tạo JSON invalid và mất semantics.
+**Slicing JSON with substring.** Produces invalid JSON and loses semantics.
 
-**Dùng LLM summary làm metadata mặc định.** Summary vẫn có thể chứa dữ liệu nhạy cảm.
+**Using LLM summaries as default metadata.** Summaries can still carry sensitive data.
 
-**Sampling để giảm rò rỉ.** Event còn lại vẫn có thể chứa secret.
+**Sampling to reduce leaks.** Remaining events can still contain secrets.
 
-**Nuốt sanitizer error rồi log raw fallback.** Biến lỗi bảo vệ thành rò rỉ dữ liệu.
+**Swallowing sanitizer errors and logging raw fallbacks.** Turns protection failures into data leaks.
 
-**Không ghi truncation marker.** Người đọc hiểu nhầm dữ liệu một phần là đầy đủ.
+**Omitting truncation markers.** Readers mistake partial data for complete records.
 
-**Đưa IDs có cardinality cao vào metrics labels.** Tăng chi phí và khó vận hành.
+**Putting high-cardinality IDs in metric labels.** Drives up cost and hurts operations.
 
-**Dùng operational log làm evidence archive.** Không có ACL, audit và retention phù hợp cho content.
+**Using operational logs as an evidence archive.** Lacks ACLs, auditing, and retention suited for content.
 
-## 22. Bài thực hành: rút gọn và che dữ liệu trong logging pipeline
+## 22. Lab: Truncating and Masking Data in a Logging Pipeline
 
-**Bối cảnh:** chatbot Spring AI dùng RAG và tool getOrderStatus. Một case tạo prompt dài, 20 retrieved chunks, tool arguments có account number và provider trả exception chứa response body. Log backend giới hạn event 16 KiB.
+**Scenario:** A Spring AI chatbot uses RAG and the getOrderStatus tool. One case generates a long prompt, 20 retrieved chunks, tool arguments containing an account number, and a provider exception containing a response body. The log backend caps events at 16 KiB.
 
-### Phần A — Data inventory
+### Part A — Data Inventory
 
-Liệt kê field của prompt, retrieval, model, tool, evaluator và exception. Đánh dấu metadata, content, PII, secret và field không cần log.
+List fields across prompt, retrieval, model, tool, evaluator, and exceptions. Mark metadata, content, PII, secrets, and fields unneeded in logs.
 
-**Đầu ra:** classification matrix và allowlist event schema.
+**Output:** A classification matrix and allowlisted event schemas.
 
-### Phần B — Size budget
+### Part B — Size Budget
 
-Đặt max event bytes, max string chars, object fields, array items, nesting depth và stack frames. Xác định behavior khi vượt từng giới hạn.
+Set max event bytes, max string chars, object fields, array items, nesting depth, and stack frames. Define behavior when each limit is exceeded.
 
-**Đầu ra:** logging size budget.
+**Output:** A logging size budget.
 
-### Phần C — Sanitizer
+### Part C — Sanitizer
 
-Implement recursive sanitizer cho JSON-like objects. Redact secret keys, bound arrays/strings/depth, detect bearer/email patterns và tạo overflow summary JSON hợp lệ.
+Implement a recursive sanitizer for JSON-like objects. Redact secret keys, bound arrays/strings/depth, detect bearer/email patterns, and emit valid overflow summary JSON.
 
-**Đầu ra:** Java sanitizer và unit tests.
+**Output:** A Java sanitizer and unit tests.
 
-### Phần D — Spring AI event DTOs
+### Part D — Spring AI Event DTOs
 
-Tạo metadata DTO cho retrieval/model/tool/evaluator. Không nhận raw ChatRequest, ChatResponse, List<Document> hoặc tool arguments. Log counts, status, duration và evidence refs.
+Create metadata DTOs for retrieval/model/tool/evaluator. Reject raw ChatRequest, ChatResponse, List<Document>, or tool arguments. Log counts, statuses, durations, and evidence refs.
 
-**Đầu ra:** structured log event examples.
+**Output:** Structured log event examples.
 
-### Phần E — Integration tests
+### Part E — Integration Tests
 
-Chạy sentinel values qua SLF4J/Logback, provider SDK stub, HTTP mock và tracing exporter. Quét output để bảo đảm sentinel không xuất hiện trong operational logs. Kiểm JSON byte budget.
+Run sentinel values through SLF4J/Logback, a provider SDK stub, an HTTP mock, and a tracing exporter. Scan outputs to verify sentinels never appear in operational logs. Verify the JSON byte budget.
 
-**Đầu ra:** test report và sample safe events.
+**Output:** A test report and sample safe events.
 
-### Phần F — Incident drill
+### Part F — Incident Drill
 
-Mô phỏng secret bị log trong exception message. Xác định source, tắt logger/SDK wire logging, giới hạn sink access, rotate secret, xử lý retention/deletion và thêm regression test.
+Simulate a secret logged inside an exception message. Identify the source, disable logger/SDK wire logging, restrict sink access, rotate the secret, handle retention/deletion, and add a regression test.
 
-**Đầu ra:** incident runbook và containment evidence.
+**Output:** An incident runbook and containment evidence.
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Event schema chỉ chứa metadata được allowlist.
-- [ ] Prompt/response/context/tool payload không log mặc định.
-- [ ] Có size budget cho event và từng cấu trúc lồng.
-- [ ] Object fields, array items và nesting depth được giới hạn.
-- [ ] String truncation có marker.
-- [ ] Redaction chạy trước truncation.
-- [ ] Sensitive keys được xử lý ở mọi cấp.
-- [ ] Free-text detectors chỉ là lớp bổ sung.
-- [ ] Secrets được redact hoàn toàn.
-- [ ] Pseudonymization dùng key/tokenization được quản lý.
-- [ ] Sanitizer không mutate dữ liệu nghiệp vụ gốc.
-- [ ] JSON output vẫn hợp lệ sau sanitize/overflow.
-- [ ] Event byte limit được kiểm sau serialize.
-- [ ] Overflow summary không chứa raw payload.
-- [ ] Exception message/cause chain được sanitize.
-- [ ] Sampling không loại audit-critical events.
-- [ ] Run summaries dùng aggregate counts.
-- [ ] Evidence refs opaque và có ACL riêng.
-- [ ] JUnit tests dùng sentinel giả, không dùng secret thật.
-- [ ] Integration tests kiểm log backend/SDK/HTTP/tracing.
-- [ ] Incident runbook có containment, rotation và deletion workflow.
+- [ ] Event schemas contain only allowlisted metadata.
+- [ ] Prompts/responses/context/tool payloads are not logged by default.
+- [ ] Size budgets cover events and nested structures.
+- [ ] Object fields, array items, and nesting depth are bounded.
+- [ ] String truncation includes markers.
+- [ ] Redaction runs before truncation.
+- [ ] Sensitive keys are handled at every level.
+- [ ] Free-text detectors serve only as a secondary layer.
+- [ ] Secrets are completely redacted.
+- [ ] Pseudonymization uses managed keys/tokenization.
+- [ ] Sanitizers do not mutate original business data.
+- [ ] JSON output remains valid after sanitization/overflow.
+- [ ] Event byte limits are checked after serialization.
+- [ ] Overflow summaries contain no raw payloads.
+- [ ] Exception messages/cause chains are sanitized.
+- [ ] Sampling does not drop audit-critical events.
+- [ ] Run summaries use aggregate counts.
+- [ ] Evidence refs are opaque with separate ACLs.
+- [ ] JUnit tests use fake sentinels, never real secrets.
+- [ ] Integration tests verify log backend/SDK/HTTP/tracing.
+- [ ] Incident runbook covers containment, rotation, and deletion workflows.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao log lớn gây chi phí và rủi ro bảo mật?
-2. Drop khác truncate như thế nào?
-3. Khi nào nên aggregate thay vì ghi danh sách item?
-4. Vì sao preview của prompt vẫn là content?
-5. Vì sao redaction phải chạy trước truncation?
-6. Tại sao không nên cắt JSON bằng substring?
-7. Size budget cần giới hạn những cấp nào?
-8. Vì sao metadata cũng có thể nhạy cảm?
-9. Redaction khác masking và pseudonymization ra sao?
-10. Vì sao hash email trực tiếp không đủ an toàn?
-11. Regex detector có những false positives/negatives nào?
-12. Nested JSON cần được sanitize như thế nào?
-13. Vì sao allowlist event DTO tốt hơn serialize object lớn?
-14. Khi sanitizer lỗi, vì sao không được fallback raw?
-15. Event vượt byte budget nên được xử lý thế nào?
-16. Khi nào sampling có thể làm sai evaluation denominator?
-17. Vì sao stack trace cần giới hạn và kiểm tra exception message?
-18. Làm sao chứng minh log không chứa sentinel?
-19. Evidence reference khác raw payload ra sao?
-20. Khi secret đã vào log, cần containment những sink nào?
+1. Why do oversized logs create cost and security risks?
+2. How does drop differ from truncate?
+3. When should you aggregate instead of logging an item list?
+4. Why is a prompt preview still content?
+5. Why must redaction run before truncation?
+6. Why should JSON never be sliced using substring?
+7. Which levels must a size budget constrain?
+8. Why can metadata also be sensitive?
+9. How does redaction differ from masking and pseudonymization?
+10. Why is hashing an email directly not secure enough?
+11. What false positives/negatives do regex detectors have?
+12. How must nested JSON be sanitized?
+13. Why are allowlisted event DTOs better than serializing large objects?
+14. When a sanitizer fails, why must it never fall back to raw data?
+15. How should events exceeding the byte budget be handled?
+16. When can sampling distort evaluation denominators?
+17. Why do stack traces need bounds and exception message checks?
+18. How do you prove logs contain no sentinels?
+19. How do evidence references differ from raw payloads?
+20. When a secret enters logs, which sinks require containment?
 
-## 23. Tổng kết
+## 23. Summary
 
-Rút gọn log và che giá trị nhạy cảm là hai nhiệm vụ liên quan nhưng khác nhau. Rút gọn kiểm soát volume và kích thước; redaction bảo vệ dữ liệu. Truncate không thay redaction, sampling không thay privacy policy và hash không biến content thành dữ liệu vô hại.
+Truncating logs and masking sensitive values are related yet distinct responsibilities. Truncation controls volume and size; redaction protects data. Truncation does not replace redaction, sampling does not replace privacy policies, and hashing does not turn content into harmless data.
 
-Một pipeline an toàn bắt đầu bằng event DTO allowlist, loại bỏ prompt/response/context/tool payload không cần thiết, redact field nhạy cảm theo schema, chạy detector bổ sung cho free text, giới hạn string/array/object/depth, serialize JSON và kiểm max event bytes. Event vượt budget cần overflow summary hợp lệ; không cắt JSON bằng substring hoặc fallback sang raw object.
+A safe pipeline starts with allowlisted event DTOs, drops unnecessary prompt/response/context/tool payloads, redacts sensitive fields by schema, runs secondary detectors on free text, bounds strings/arrays/objects/depth, serializes JSON, and enforces max event bytes. Oversized events need valid overflow summaries; never slice JSON via substring or fall back to raw objects.
 
-Với Spring AI, hãy thay danh sách chunks bằng counts/rank summaries, thay ChatRequest/ChatResponse bằng model metadata, thay tool arguments bằng validation/authorization/status và thay evaluator content bằng verdict/rubric/evidence refs. Dùng SLF4J/Logback cho structured events; kiểm thử sentinel qua logger, SDK, HTTP client và tracing exporter. Khi sanitizer hoặc policy lỗi, fail closed với content.
+With Spring AI, replace chunk lists with counts/rank summaries, replace ChatRequest/ChatResponse with model metadata, replace tool arguments with validation/authorization/status, and replace evaluator content with verdicts/rubrics/evidence refs. Use SLF4J/Logback for structured events; test sentinels through loggers, SDKs, HTTP clients, and tracing exporters. When sanitizers or policies fail, fail closed on content.
 
-Kết hợp size budgets, allowlists, redaction, aggregation, sampling có kiểm soát và evidence references giúp log vẫn hữu ích để điều tra quality, latency, token usage và provider failures mà không biến operational log thành kho lưu trữ payload nhạy cảm.
+Combining size budgets, allowlists, redaction, aggregation, controlled sampling, and evidence references keeps logs useful for investigating quality, latency, token usage, and provider failures without turning operational logs into a store of sensitive payloads.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Boot — Logging](https://docs.spring.io/spring-boot/reference/features/logging.html)
 - [Spring Boot — Structured Logging](https://docs.spring.io/spring-boot/reference/features/logging.html#features.logging.structured)

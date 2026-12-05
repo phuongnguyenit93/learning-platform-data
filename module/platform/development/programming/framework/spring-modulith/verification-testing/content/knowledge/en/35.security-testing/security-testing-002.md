@@ -1,41 +1,41 @@
-# Kiểm tra authorization khi gọi public module API
+# Verifying Authorization When Calling Public Module APIs
 
-## 1. Public module API là điểm kiểm soát quyền, không phải quyền truy cập mặc định
+## 1. Principle: public module APIs are access control points, not default permissions
 
-Trong Spring Modulith, một kiểu Java nằm tại package gốc của application module thường được coi là **API mà module khác có thể phụ thuộc**. Nhưng **public trong kiến trúc không đồng nghĩa caller được phép thực hiện mọi nghiệp vụ**.
+In Spring Modulith, a Java type located in an application module's root package is generally considered an **API that other modules can depend on**. However, **being architecturally public does not mean the caller is authorized to perform every business operation**.
 
-Ví dụ module `orders` công bố `OrderCommands.cancel(orderId)`. Module `support` có thể tham chiếu interface này mà vẫn tuân thủ ranh giới dependency. Điều đó **không** cho phép một nhân viên bất kỳ hủy đơn hàng của người khác.
+For example, the `orders` module exposes `OrderCommands.cancel(orderId)`. The `support` module may reference this interface while still respecting dependency boundaries. That **does not** allow any arbitrary user or employee to cancel someone else's order.
 
-Bài **“Kiểm tra authorization khi gọi public module API”** thuộc chương **Security testing** của học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Mục tiêu là kiểm chứng ranh giới kiến trúc với `ApplicationModules.verify()` và các luật phụ thuộc, kết hợp `@ApplicationModuleTest`, kiểm thử sự kiện, database, tích hợp và quality gate CI. Riêng bài này tập trung vào cách **chứng minh** các quy tắc cấp quyền ở **ranh giới Java API giữa module**, không chỉ chứng minh endpoint HTTP đã được khóa.
+The lesson **"Verifying Authorization When Calling Public Module APIs"** belongs to the **Security testing** chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` module. The goal is to verify architectural boundaries with `ApplicationModules.verify()` and dependency rules, combined with `@ApplicationModuleTest`, event testing, database testing, integration testing, and CI quality gates. This lesson specifically focuses on how to **prove** authorization rules at **the Java API boundary between modules**, not just proving that HTTP endpoints are locked down.
 
-Sau bài, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Phân biệt **public API theo Spring Modulith**, **public HTTP endpoint** và **authorization policy**.
-- Test `@PreAuthorize`/method security **qua Spring proxy thật** bằng `@ApplicationModuleTest`.
-- Viết ma trận **allow/deny** cho authority, owner, tài nguyên không tồn tại và anonymous.
-- Chống **IDOR/BOLA**: user hợp lệ nhưng truy cập `orderId` không thuộc quyền.
-- Nhận diện bypass do **self-invocation**, gọi trực tiếp class, event listener hoặc async worker.
-- Đảm bảo business mutation được bảo vệ **trong transaction** khi có concurrency.
-- Phân biệt `@WithMockUser` với kiểm tra JWT validation/claim mapping qua HTTP.
-- Kết hợp test quyền với architecture gate và CI required checks.
+- Distinguish **Spring Modulith public APIs**, **public HTTP endpoints**, and **authorization policies**.
+- Test `@PreAuthorize`/method security **through a real Spring proxy** using `@ApplicationModuleTest`.
+- Write an **allow/deny** matrix for authorities, owners, nonexistent resources, and anonymous callers.
+- Prevent **IDOR/BOLA**: a valid user accessing an `orderId` they do not own.
+- Identify bypasses caused by **self-invocation**, direct class instantiation, event listeners, or async workers.
+- Ensure business mutations are protected **within a transaction** under concurrency.
+- Distinguish `@WithMockUser` from HTTP-level JWT validation and claim mapping tests.
+- Combine authorization tests with architecture gates and CI required checks.
 
-**Bất biến xuyên suốt:** một lời gọi API công khai chỉ tạo tác động hủy đơn khi **danh tính, quyền và quan hệ với đúng đối tượng** đều cho phép. Kiểm thử phải chứng minh cả trường hợp bị từ chối **không tạo side effect**.
+**Core invariant:** a public API call only causes an order cancellation side effect when **identity, authority, and relationship to the exact target object** are all permitted. Tests must also prove that denied calls **produce zero side effects**.
 
-## 2. Ba ranh giới không được đồng nhất
+## 2. Three boundaries that must not be conflated
 
-| Ranh giới | Câu hỏi | Cơ chế | Nếu đạt thì **chưa chứng minh** |
+| Boundary | Question | Mechanism | Passing it does **not prove** |
 | --- | --- | --- | --- |
-| **Kiến trúc** | Module khác có được import kiểu này không? | Public package/named interface, `ApplicationModules.verify()` | Người gọi đủ quyền |
-| **HTTP** | Request có token/route/role được phép? | Spring Security filter chain, route rules | Lời gọi Java nội bộ không bypass |
-| **Java method/API** | Principal hiện tại có được thực hiện thao tác này trên **đúng đối tượng**? | `@EnableMethodSecurity`, `@PreAuthorize`, domain policy | Token signature, network security hoặc DB mutation atomic |
+| **Architecture** | Can another module import this type? | Public package/named interface, `ApplicationModules.verify()` | Caller has permission |
+| **HTTP** | Does the request have an allowed token/route/role? | Spring Security filter chain, route rules | Internal Java calls cannot bypass it |
+| **Java method/API** | Is the current principal allowed to perform this action on **this exact object**? | `@EnableMethodSecurity`, `@PreAuthorize`, domain policy | Token signature, network security, or atomic DB mutation |
 
-Đừng dùng mỗi `ApplicationModules.verify()` để kết luận “API đã được bảo vệ”. Nó phát hiện vi phạm cấu trúc, chứ không thực thi `SecurityContext` hay SpEL authorization.
+Do not rely solely on `ApplicationModules.verify()` to conclude "the API is protected." It detects structural violations, not `SecurityContext` or SpEL authorization enforcement.
 
-Đừng chỉ bảo vệ `POST /orders/{id}/cancel` tại controller rồi coi mọi đường đều an toàn. Module khác có thể gọi `OrderCommands.cancel(id)` trực tiếp bằng dependency injection, không đi qua HTTP filter chain. Nếu policy quan trọng chỉ nằm trên controller, **internal caller có thể vượt qua**.
+Do not protect only `POST /orders/{id}/cancel` at the controller and assume all paths are safe. Another module can call `OrderCommands.cancel(id)` directly via dependency injection without passing through the HTTP filter chain. If critical policy lives only on the controller, **internal callers can bypass it**.
 
-### Cách đọc đúng từ “public”
+### Reading the word "public" correctly
 
-Trong ví dụ:
+In the example:
 
 ```text
 com.example.shop
@@ -51,41 +51,41 @@ com.example.shop
         └── SupportWorkflow.java
 ```
 
-`support` phụ thuộc `orders.OrderCommands` là hợp lệ nếu luật dependency cho phép. Không được import `orders.internal.OrderCommandService` hoặc repository nội bộ chỉ để né một method authorization check.
+`support` depending on `orders.OrderCommands` is valid if dependency rules permit it. It must not import `orders.internal.OrderCommandService` or internal repositories just to evade a method authorization check.
 
-## 3. Chọn chính xác yêu cầu cấp quyền cần test
+## 3. Pinpoint the exact authorization requirements to test
 
-Giả sử hành vi `cancel(orderId)` chỉ hợp lệ khi:
+Suppose `cancel(orderId)` is valid only when:
 
-1. Caller có danh tính đã xác thực.
-2. Caller có authority **`orders:cancel`**.
-3. Caller là **owner** của đơn cần hủy.
-4. Đơn đang ở trạng thái có thể hủy.
-5. Khi mutation diễn ra, dữ liệu tại database vẫn thỏa quyền và trạng thái đã kiểm tra.
+1. The caller has an authenticated identity.
+2. The caller has the **`orders:cancel`** authority.
+3. The caller is the **owner** of the order being cancelled.
+4. The order is in a cancellable state.
+5. When the mutation occurs, the database record still satisfies the checked ownership and state.
 
-Đây là **policy cụ thể của ví dụ**, không phải chính sách mặc định Spring Modulith.
+This is a **concrete policy for this example**, not a Spring Modulith default policy.
 
 ```mermaid
 flowchart TD
     CALL["Caller → orders.OrderCommands.cancel(orderId)"]
     CALL --> AUTH{"Authenticated?"}
-    AUTH -->|"Không"| DENY["Deny / AccessDeniedException"]
-    AUTH -->|"Có"| SCOPE{"Có orders:cancel?"}
-    SCOPE -->|"Không"| DENY
-    SCOPE -->|"Có"| OWN{"Đúng owner và trạng thái?"}
-    OWN -->|"Không"| DENY
-    OWN -->|"Có"| DB{"Conditional mutation hợp lệ?"}
-    DB -->|"Không"| DENY
-    DB -->|"Có"| OK["Commit một lần hủy hợp lệ"]
+    AUTH -->|"No"| DENY["Deny / AccessDeniedException"]
+    AUTH -->|"Yes"| SCOPE{"Has orders:cancel?"}
+    SCOPE -->|"No"| DENY
+    SCOPE -->|"Yes"| OWN{"Correct owner and status?"}
+    OWN -->|"No"| DENY
+    OWN -->|"Yes"| DB{"Conditional mutation valid?"}
+    DB -->|"No"| DENY
+    DB -->|"Yes"| OK["Commit a single valid cancellation"]
 ```
 
-Điểm cần bảo vệ không chỉ là “đúng role” mà còn là **object-level authorization**. Một user có `orders:cancel` nhưng sở hữu đơn A **không được** hủy đơn B.
+What needs protection is not just "the right role" but also **object-level authorization**. A user with `orders:cancel` who owns order A **must not** cancel order B.
 
-Đối với ứng dụng nhiều tenant, `ownerId` có thể chưa đủ; phải ràng buộc cả `tenantId` và scope của principal. Policy cần được cụ thể hóa bằng dữ liệu thử nghiệm cho từng tenant.
+For multi-tenant applications, `ownerId` alone may not be enough; both `tenantId` and principal scope must be enforced. Policies must be concretized with test data per tenant.
 
-## 4. Định nghĩa public module API tối giản
+## 4. Define a minimal public module API
 
-Interface ở package gốc `orders`:
+Interface in the `orders` root package:
 
 ```java
 // src/main/java/com/example/shop/orders/OrderCommands.java
@@ -99,7 +99,7 @@ public interface OrderCommands {
 }
 ```
 
-Một module khác chỉ nên tham chiếu contract này:
+Another module should reference only this contract:
 
 ```java
 // src/main/java/com/example/shop/support/internal/
@@ -125,13 +125,13 @@ class SupportWorkflow {
 }
 ```
 
-**Lưu ý:** `SupportWorkflow` nhận `OrderCommands` từ Spring container; nó **không tự được cấp quyền** chỉ vì là Java bean đáng tin cậy. Phải có `Authentication` phù hợp trong context hiện tại, hoặc một cơ chế machine/service identity được thiết kế rõ.
+**Note:** `SupportWorkflow` receives `OrderCommands` from the Spring container; it **is not automatically authorized** merely because it is a trusted Java bean. There must be an appropriate `Authentication` in the current context, or a clearly designed machine/service identity mechanism.
 
-Nếu method được gọi từ request HTTP của Alice, ví dụ có thể đọc danh tính Alice từ Spring Security context. Nếu một background worker gọi khi **không có user request**, cần chính sách quyền riêng cho automation; không nên tự bật “ADMIN” hoặc bỏ authorization để tránh exception.
+If the method is invoked from Alice's HTTP request, the example can read Alice's identity from the Spring Security context. If a background worker calls it when **there is no user request**, a dedicated authorization policy for automation is required; do not auto-enable "ADMIN" or strip authorization to avoid exceptions.
 
-## 5. Tách permission và mutation ra khỏi public interface
+## 5. Separate permissions and mutations from the public interface
 
-Repository/persistence port thuộc implementation module:
+Persistence port/repository inside the module implementation:
 
 ```java
 // src/main/java/com/example/shop/orders/internal/OrderStore.java
@@ -148,15 +148,15 @@ interface OrderStore {
 }
 ```
 
-Giả định về contract:
+Contract assumptions:
 
-- `ownerOf(orderId)` trả về user ID sở hữu đơn, hoặc `Optional.empty()` khi không thấy.
-- `cancelOwnedBy(orderId, ownerId)` thực hiện **mutation có điều kiện** và trả số dòng được cập nhật.
-- Một implementation JDBC/JPA thật phải kiểm tra **owner, trạng thái có thể hủy** (và tenant nếu có) trong cùng thao tác có kiểm soát transaction/concurrency.
+- `ownerOf(orderId)` returns the user ID owning the order, or `Optional.empty()` when not found.
+- `cancelOwnedBy(orderId, ownerId)` performs a **conditional mutation** and returns the number of updated rows.
+- A real JDBC/JPA implementation must check **owner, cancellable status** (and tenant if applicable) in the same transactionally/concurrency-controlled operation.
 
-**Không dùng `SELECT owner` trong policy rồi `UPDATE orders WHERE id=?` mà bỏ owner/status khỏi điều kiện update**. Giữa kiểm tra và ghi dữ liệu có thể có thay đổi concurrent, gây lỗi **time-of-check/time-of-use (TOCTOU)**.
+**Do not run `SELECT owner` in the policy and then `UPDATE orders WHERE id=?` without owner/status in the update predicate.** Concurrent changes can occur between the check and the write, causing a **time-of-check/time-of-use (TOCTOU)** vulnerability.
 
-Một adapter JDBC tương ứng có thể dùng:
+A corresponding JDBC adapter might use:
 
 ```sql
 UPDATE orders
@@ -166,13 +166,13 @@ WHERE id = :order_id
   AND status = 'CONFIRMED';
 ```
 
-SQL này là minh họa, cần bind parameters qua JDBC/JPA và quản lý transaction. Nếu multi-tenant, bổ sung `tenant_id=:authenticated_tenant`. **Không** nối trực tiếp input người dùng vào SQL string.
+This SQL is illustrative; parameters must be bound via JDBC/JPA with transaction management. If multi-tenant, add `tenant_id=:authenticated_tenant`. **Never** concatenate user input directly into SQL strings.
 
-Tại sao cần hai tầng? `@PreAuthorize` giúp từ chối sớm và thể hiện policy tại API; conditional update bảo vệ invariant **tại điểm ghi**, kể cả khi có race.
+Why two layers? `@PreAuthorize` rejects early and expresses the policy at the API; conditional update protects the invariant **at the point of write**, even under race conditions.
 
-## 6. Policy component xử lý object-level permission
+## 6. Policy component handling object-level permission
 
-Một policy bean nội bộ:
+An internal policy bean:
 
 ```java
 // src/main/java/com/example/shop/orders/internal/OrderPermission.java
@@ -213,19 +213,19 @@ public final class OrderPermission {
 }
 ```
 
-`@Component("orderPermission")` cung cấp bean name rõ ràng cho SpEL. Class `public` nằm trong package `orders.internal` vẫn **không trở thành public module API** theo quy ước mặc định của Spring Modulith; điều này cho phép truy cập phương thức policy qua SpEL mà không đưa implementation ra package gốc. Đây là policy cơ bản về owner, không phải toàn bộ quyết định nghiệp vụ. Khi triển khai thật, nên thêm:
+`@Component("orderPermission")` gives SpEL an explicit bean name. A `public` class in `orders.internal` still **does not become a public module API** under Spring Modulith's default conventions; this lets SpEL invoke the policy method without exposing the implementation in the root package. This is a basic ownership policy, not the complete business decision. In a real implementation, you should add:
 
-- Điều kiện trạng thái `CONFIRMED`/chưa giao hàng.
-- Tenant boundary lấy từ **trusted authentication claims/context**, không lấy một `tenantId` do caller tùy ý truyền vào.
-- Kiểm tra quyền đặc biệt của nhân viên hỗ trợ theo policy riêng (nếu business cho phép).
-- Quy tắc không tiết lộ sự tồn tại của object không thuộc quyền.
-- Cơ chế cache policy (nếu có) với invalidation đúng, không dùng cache cũ cho mutation quan trọng.
+- Status checks such as `CONFIRMED` / not yet shipped.
+- Tenant boundary derived from **trusted authentication claims/context**, never an arbitrary `tenantId` passed by the caller.
+- Special support-staff privilege checks per explicit policy (if business rules allow).
+- Rules that avoid disclosing the existence of unauthorized objects.
+- Policy caching (if any) with proper invalidation, never using stale cache for sensitive mutations.
 
-**Test quyền sở hữu phải dùng ít nhất hai object khác nhau**: một object thuộc Alice, một object thuộc Bob. Một test chỉ dùng `orderId` của Alice không thể phát hiện lỗi IDOR.
+**Ownership tests must use at least two distinct objects**: one belonging to Alice and one belonging to Bob. A test using only Alice's `orderId` cannot detect IDOR bugs.
 
-## 7. Kích hoạt method security và bảo vệ public method thật
+## 7. Enable method security and protect the real public method
 
-Method security **không tự được kích hoạt chỉ vì có dependency Spring Security**. Ứng dụng cần `@EnableMethodSecurity` hoặc cấu hình tương đương cho phiên bản đang dùng:
+Method security **is not automatically enabled just by having the Spring Security dependency**. The application needs `@EnableMethodSecurity` or the equivalent configuration for the version in use:
 
 ```java
 // src/main/java/com/example/shop/orders/internal/
@@ -242,7 +242,7 @@ class OrderMethodSecurityConfiguration {
 }
 ```
 
-Service triển khai public API:
+Service implementing the public API:
 
 ```java
 // src/main/java/com/example/shop/orders/internal/
@@ -288,50 +288,50 @@ class OrderCommandService implements OrderCommands {
 }
 ```
 
-**Tại sao code có ý nghĩa kiểm thử?**
+**Why is this code meaningful for testing?**
 
-- `@PreAuthorize` kiểm tra quyền **trước khi body được gọi** trên Spring proxy.
-- `hasAuthority('orders:cancel')` yêu cầu authority chính xác.
-- `@orderPermission.canCancel(authentication, #orderId)` kiểm tra quyền trên **đúng orderId**.
-- `@P("orderId")` đặt tên tham số rõ ràng cho SpEL, tránh phụ thuộc vào cách Java compiler giữ parameter names.
-- `@Transactional` quản lý transaction cho mutation.
-- `cancelOwnedBy(...)` bảo vệ race ở database. Nếu không cập nhật được hàng hợp lệ, service từ chối thay vì trả success giả.
+- `@PreAuthorize` checks permissions **before the method body is invoked** on the Spring proxy.
+- `hasAuthority('orders:cancel')` requires the exact authority.
+- `@orderPermission.canCancel(authentication, #orderId)` checks permission on **the exact orderId**.
+- `@P("orderId")` explicitly names the parameter for SpEL, avoiding reliance on Java compiler parameter name retention.
+- `@Transactional` manages the transaction for the mutation.
+- `cancelOwnedBy(...)` guards against database races. If no valid row is updated, the service rejects instead of returning a false success.
 
-**Giới hạn:** phần source chưa cung cấp implementation `OrderStore` và schema SQL đầy đủ. Trong một ứng dụng thật, adapter JPA/JDBC cần implement contract, được Spring đăng ký bean và được DB integration test kiểm tra. Test module bên dưới thay port bằng mock để cô lập authorization.
+**Limitation:** the source snippet does not provide a full `OrderStore` implementation and SQL schema. In a real application, a JPA/JDBC adapter must implement the contract, be registered as a Spring bean, and be verified by DB integration tests. The module tests below mock the port to isolate authorization.
 
-### Vì sao policy cần fail-closed?
+### Why must policies fail-closed?
 
-Nếu không có `Authentication` phù hợp, thiếu quyền, không thấy object hoặc không khớp owner, API không được tiếp tục mutation. Đừng viết policy kiểu:
+If there is no suitable `Authentication`, authority is missing, the object is not found, or the owner does not match, the API must not proceed with the mutation. Never write a policy like:
 
 ```java
 return owner == null || owner.equals(authentication.getName());
 ```
 
-Vì cách đó vô tình **cho phép** khi không xác định được owner. Với thao tác nhạy cảm, thất bại tra cứu hoặc thiếu context thường phải từ chối, không suy đoán user có quyền.
+Because that accidentally **grants access** when an owner cannot be determined. For sensitive operations, lookup failures or missing context must deny, not assume the user is authorized.
 
-## 8. Test đúng đối tượng: Spring bean proxy, không `new OrderCommandService`
+## 8. Test the right target: the Spring bean proxy, not `new OrderCommandService`
 
-Có hai lời gọi trông tương tự nhưng không cùng ý nghĩa:
+Two calls look similar but have very different meanings:
 
 ```java
-// ĐÚNG cho method security integration:
+// RIGHT for method security integration:
 @Autowired OrderCommands api;  // Spring bean/proxy
 api.cancel(orderId);
 ```
 
 ```java
-// KHÔNG phải phép kiểm @PreAuthorize:
+// NOT a test of @PreAuthorize:
 var service = new OrderCommandService(store);
 service.cancel(orderId);
 ```
 
-Lời gọi `new` là Java object thuần, không có method-security interceptor hoặc transaction proxy. Nếu test tự tạo service rồi gọi trực tiếp, `@PreAuthorize` **không được Spring thi hành**. Nó có thể chạy body dù không đủ quyền, hoặc fail vì một nguyên nhân khác; **không kết luận authorization hoạt động** từ test ấy.
+Using `new` creates a plain Java object with no method-security interceptor or transaction proxy. If a test instantiates the service and calls it directly, `@PreAuthorize` **is not enforced by Spring**. It may execute the body without sufficient authority, or fail for an unrelated reason; **do not conclude authorization works** from such a test.
 
-`@ApplicationModuleTest` cho phép dùng Spring bean thật trong phạm vi module, cô lập port dữ liệu bằng mock. Đó là tầng kiểm thử phù hợp nhất để chứng minh method-level policy của public module API đã được wiring.
+`@ApplicationModuleTest` lets you use real Spring beans within the module scope while isolating data ports with mocks. It is the best layer to prove that method-level policy on a public module API is wired properly.
 
-## 9. Khung `@ApplicationModuleTest` dùng `@MockitoBean`
+## 9. `@ApplicationModuleTest` skeleton with `@MockitoBean`
 
-Đặt test ở cùng package nội bộ để có thể mock `OrderStore` package-private, nhưng **API được gọi vẫn là public interface `OrderCommands`**:
+Place the test in the internal package so it can mock the package-private `OrderStore`, while **the API invoked remains the public interface `OrderCommands`**:
 
 ```java
 // src/test/java/com/example/shop/orders/internal/
@@ -355,24 +355,24 @@ class OrderCommandsAuthorizationTests {
     @MockitoBean
     OrderStore store;
 
-    // Các @Test cho allow/deny matrix nằm ở phần tiếp theo.
+    // @Test methods for the allow/deny matrix follow in the next sections.
 }
 ```
 
-**Các giả định thực thi:**
+**Execution assumptions:**
 
-- Ứng dụng có `@SpringBootApplication` trong `com.example.shop` và module `orders` được Spring Modulith nhận diện.
-- Module có bean `OrderCommandService` và `OrderPermission`; `@Import` giúp đảm bảo method security config hiện diện trong test context, đặc biệt nếu global config nằm ngoài phạm vi module.
-- `@MockitoBean` của Spring Framework 6.2+ thay hoặc tạo mock repository port trong test. Với Spring Boot đời cũ, dùng cơ chế mock bean tương ứng.
-- Ở production, `OrderStore` phải có một adapter được Spring cung cấp; việc thiếu implementation ở đoạn học liệu là chủ ý chỉ tập trung authorization.
-- Test được thực thi bằng JUnit Jupiter/Spring Test và `spring-security-test`.
-- Không sử dụng real user/password/JWT token để tạo `SecurityContext`.
+- The application has `@SpringBootApplication` in `com.example.shop` and the `orders` module is recognized by Spring Modulith.
+- The module contains `OrderCommandService` and `OrderPermission` beans; `@Import` ensures method security configuration is present in the test context, especially if global config resides outside the module's scope.
+- `@MockitoBean` from Spring Framework 6.2+ replaces or creates the mock repository port in tests. For older Spring Boot versions, use the corresponding mock bean mechanism.
+- In production, `OrderStore` must have a Spring-provided adapter; omitting the implementation in this instructional snippet is intentional to focus on authorization.
+- Tests execute with JUnit Jupiter/Spring Test and `spring-security-test`.
+- No real users, passwords, or JWT tokens are used to construct `SecurityContext`.
 
-**Đừng chỉ assert context khởi động.** Một context không có `@EnableMethodSecurity` vẫn có thể khởi động thành công trong khi `@PreAuthorize` bị bỏ qua. Các phép thử *deny* mới là bằng chứng quan trọng.
+**Do not merely assert that the context starts.** A context without `@EnableMethodSecurity` can still start successfully while silently ignoring `@PreAuthorize`. The *deny* tests are the crucial proof.
 
-## 10. Positive test: đúng authority và đúng owner
+## 10. Positive test: valid authority and valid owner
 
-Test kích hoạt policy qua Spring bean proxy:
+Test triggering the policy through the Spring bean proxy:
 
 ```java
 import static org.mockito.Mockito.verify;
@@ -401,19 +401,19 @@ void ownerWithPermissionCanCancelOwnOrder() {
 }
 ```
 
-Bài test kiểm tra cùng lúc:
+This test verifies simultaneously:
 
-1. `@WithMockUser` tạo `Authentication` với name `alice` và authority `orders:cancel`.
-2. `OrderCommands` được inject qua Spring, nên security interceptor có cơ hội xử lý `@PreAuthorize`.
-3. Policy kiểm tra **chính xác orderId** của test.
-4. Service thực hiện mutation qua port với **actor identity**, không lấy owner tùy tiện từ request body.
-5. Port trả đúng một row được cập nhật, service hoàn thành.
+1. `@WithMockUser` creates an `Authentication` with name `alice` and authority `orders:cancel`.
+2. `OrderCommands` is injected by Spring, so the security interceptor handles `@PreAuthorize`.
+3. The policy checks **the exact orderId** of the test.
+4. The service performs the mutation via the port using the **actor identity**, not an arbitrary owner from a request body.
+5. The port returns one updated row and the service completes.
 
-**Giới hạn:** `OrderStore` bị mock nên test **chưa chứng minh SQL transaction hoặc database row thực sự cập nhật đúng**. Phép kiểm DB integration sẽ tiếp tục kiểm tra conditional update khi chạy đồng thời.
+**Limitation:** `OrderStore` is mocked, so the test **does not prove the SQL transaction or database row actually updates properly**. DB integration tests will verify conditional updates under concurrent execution.
 
-## 11. Deny test: có quyền thao tác nhưng **không sở hữu đối tượng**
+## 11. Deny test: has action authority but **does not own the object**
 
-Đây là ca kiểm tra IDOR/BOLA cốt lõi:
+This is the core IDOR/BOLA test case:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -446,15 +446,15 @@ void userCannotCancelAnotherUsersOrder() {
 }
 ```
 
-**Bất biến cần thấy:** Bob được xác thực và có `orders:cancel`, nhưng không phải owner; Spring method-security proxy từ chối trước mutation.
+**Invariant to observe:** Bob is authenticated and has `orders:cancel`, but is not the owner; the Spring method-security proxy denies the call before mutation.
 
-Một implementation sai chỉ kiểm tra `hasAuthority('orders:cancel')` sẽ **làm test đỏ** (hoặc có thể đi vào body dẫn tới mutation); đó là một phép kiểm có khả năng phát hiện lỗi thực.
+A buggy implementation that checks only `hasAuthority('orders:cancel')` will **make this test fail** (or enter the body and trigger mutation); this check can catch real bugs.
 
-**Không dựa vào mã HTTP 403 ở tầng này.** Đây là **Java module API test**: kết quả trực tiếp là `AccessDeniedException`. Mapping ngoại lệ thành HTTP status thuộc test controller/security filter chain riêng.
+**Do not rely on HTTP 403 at this layer.** This is a **Java module API test**: the direct outcome is `AccessDeniedException`. Mapping exceptions to HTTP status codes belongs to controller/security filter chain tests.
 
-## 12. Deny test: đúng owner nhưng **thiếu authority**
+## 12. Deny test: valid owner but **missing authority**
 
-Một người sở hữu đơn chưa chắc có quyền thực hiện thao tác cancel:
+Owning an order does not automatically grant permission to perform the cancel action:
 
 ```java
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -477,15 +477,15 @@ void ownerWithoutCancelAuthorityIsRejected() {
 }
 ```
 
-Ở đây expression `hasAuthority('orders:cancel') and ...` có điều kiện trái sai, nên phần policy đọc owner không cần chạy. Nếu framework expression được thay đổi trong production, assertion `verifyNoInteractions` có thể cần xem lại, nhưng **mutation không được xảy ra** là invariant cốt lõi.
+Here the expression `hasAuthority('orders:cancel') and ...` fails on its left-hand condition, so the owner-lookup policy does not even run. If the expression order is changed in production, the `verifyNoInteractions` assertion might need review, but **no mutation occurring** remains the core invariant.
 
-### `hasRole` khác `hasAuthority` như thế nào?
+### How does `hasRole` differ from `hasAuthority`?
 
-- `hasAuthority('orders:cancel')` so sánh **đúng chuỗi authority**.
-- `hasRole('ADMIN')` theo cấu hình prefix mặc định kiểm tra `ROLE_ADMIN`.
-- `@WithMockUser(roles = "ADMIN")` tạo authority `ROLE_ADMIN`, **không tự tạo** `orders:cancel`.
+- `hasAuthority('orders:cancel')` compares **the exact authority string**.
+- `hasRole('ADMIN')` with the default prefix checks `ROLE_ADMIN`.
+- `@WithMockUser(roles = "ADMIN")` creates authority `ROLE_ADMIN`, **not** `orders:cancel`.
 
-Một test role-lệch có giá trị:
+A valuable role-mismatch test:
 
 ```java
 @Test
@@ -502,11 +502,11 @@ void adminRoleAloneDoesNotImplicitlyGrantCancelAuthority() {
 }
 ```
 
-Nếu nghiệp vụ **muốn** ADMIN có quyền hủy mọi đơn, hãy nêu chính sách đó rõ, tạo policy branch có kiểm soát và test riêng. Không vô tình cho phép chỉ vì role có tên “ADMIN”.
+If business rules **require** ADMIN to be able to cancel any order, state that policy explicitly, add a controlled policy branch, and test it separately. Never grant access accidentally just because a role is named "ADMIN".
 
-## 13. Deny test: anonymous hoặc không có principal phù hợp
+## 13. Deny test: anonymous or missing suitable principal
 
-Một test dùng danh tính anonymous rõ ràng:
+A test using an explicit anonymous identity:
 
 ```java
 import org.springframework.security.test.context.support.WithAnonymousUser;
@@ -525,23 +525,23 @@ void anonymousCallerCannotCancelOrder() {
 }
 ```
 
-Trong Spring Security Test, `@WithAnonymousUser` thiết lập anonymous authentication với authority anonymous, không có `orders:cancel`. Bài test tránh phụ thuộc vào việc context trống hẳn, vốn có thể dẫn tới loại exception khác ở các cấu hình method-security khác nhau.
+In Spring Security Test, `@WithAnonymousUser` sets up an anonymous authentication with anonymous authority, without `orders:cancel`. This test avoids relying on a completely empty context, which can produce different exception types under different method-security configurations.
 
-Với các trường hợp thiếu `SecurityContext` hoàn toàn, test cần xác định contract mong muốn và không gắn cứng mọi cấu hình vào một exception class duy nhất. **Bất biến vẫn là không thực hiện mutation** khi không có identity đủ tin cậy.
+For cases where `SecurityContext` is completely absent, tests should define the expected contract without hardcoding every configuration to a single exception class. **The invariant remains: no mutation occurs** without a sufficiently trusted identity.
 
-**Không viết đường bypass** như:
+**Never write a bypass path** like:
 
 ```java
 if (SecurityContextHolder.getContext().getAuthentication() == null) {
-    store.cancel(orderId);  // Anti-pattern: không có auth lại được phép.
+    store.cancel(orderId);  // Anti-pattern: missing auth ends up allowed.
 }
 ```
 
-Một tác vụ background được phép hủy đơn cần **service identity/use case riêng với scope cụ thể**, không dựa vào `null` như một quyền đặc biệt.
+A background job authorized to cancel orders needs a **dedicated service identity/use case with specific scope**, not treating `null` as a special privilege.
 
-## 14. Deny test: tài nguyên không tồn tại và tránh rò rỉ thông tin
+## 14. Deny test: nonexistent resource and avoiding information disclosure
 
-Khi `orderId` không tồn tại, policy nên từ chối mà không để caller suy ra quá nhiều chi tiết về đối tượng khác.
+When `orderId` does not exist, the policy should deny without letting callers infer excessive details about other objects.
 
 ```java
 @Test
@@ -566,29 +566,29 @@ void nonexistentOrderIsNotCancellable() {
 }
 ```
 
-Trong API HTTP, chính sách có thể chọn 403 hoặc 404 cho tài nguyên không được phép xem, tùy yêu cầu chống enumeration. **Đừng tùy tiện công bố** “đơn có tồn tại nhưng thuộc Bob” trong exception, response body hoặc log client-visible.
+In HTTP APIs, policies may choose 403 or 404 for unauthorized resources depending on anti-enumeration requirements. **Do not carelessly disclose** "order exists but belongs to Bob" in exceptions, response bodies, or client-visible logs.
 
-Tại Java API boundary, ý nghĩa test là:
+At the Java API boundary, the test's meaning is:
 
-- Caller không được mutate object không được phép.
-- Exception không chứa owner ID/PII không cần thiết.
-- Với `orderId` vô hiệu hoặc không tồn tại, không có tác động ghi dữ liệu.
+- The caller cannot mutate an unauthorized object.
+- The exception contains no unnecessary owner ID/PII.
+- For invalid or nonexistent `orderId`, no write side effect occurs.
 
-**Một check chỉ xác nhận exception mà bỏ qua `verify(..., never())` có thể bỏ sót mutation xảy ra trước khi ném lỗi.**
+**A check that only asserts an exception and omits `verify(..., never())` can miss mutations executed before throwing.**
 
-## 15. Tại sao cần kiểm tra proxy/wiring, không chỉ annotation?
+## 15. Why verify the proxy/wiring, not just annotations?
 
-Method security của Spring thường được thực thi bởi AOP interceptor. Những lỗi thường gặp:
+Spring method security is typically enforced by an AOP interceptor. Common pitfalls:
 
-1. Thiếu `@EnableMethodSecurity` trong Spring context.
-2. Test gọi `new OrderCommandService(...)`, bỏ qua proxy.
-3. Method security annotation đặt trên một code path **không được gọi qua proxy**.
-4. Test context load thiếu cấu hình security do module scope.
-5. Gọi self-invocation `this.cancel(...)`, bỏ qua interceptor với proxy-based AOP.
-6. Dùng private/final method hoặc class/proxy strategy không tương thích.
-7. Method được gọi từ async/event processing khi security context đã biến mất.
+1. Missing `@EnableMethodSecurity` in the Spring context.
+2. Tests calling `new OrderCommandService(...)`, bypassing the proxy.
+3. Method security annotations placed on a code path **not invoked through the proxy**.
+4. Test context missing security configuration due to module scoping.
+5. Self-invocation `this.cancel(...)`, bypassing interceptors in proxy-based AOP.
+6. Using private/final methods or incompatible class/proxy strategies.
+7. Methods invoked from async/event processing after the security context has disappeared.
 
-Có thể quan sát đối tượng có phải Spring AOP proxy:
+You can check whether the object is a Spring AOP proxy:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -600,48 +600,48 @@ void publicApiIsInjectedAsSpringProxy() {
 }
 ```
 
-**Nhưng:** một bean có thể được proxy vì `@Transactional` hoặc advice khác, **không phải vì `@PreAuthorize`**. Vì vậy, chỉ test `AopUtils.isAopProxy` là **không đủ**. Cặp test *deny* thiếu authority và khác owner mới giúp chứng minh policy thực sự có hiệu lực.
+**However:** a bean can be proxied for `@Transactional` or other advice, **not for `@PreAuthorize`**. Therefore, testing `AopUtils.isAopProxy` alone is **insufficient**. The *deny* test pair for missing authority and wrong owner proves the policy is actually enforced.
 
-### Regression test nên cố tình làm policy lỗi
+### Regression testing should deliberately break the policy
 
-Trong nhánh thử nghiệm, bỏ `@PreAuthorize` khỏi method hoặc không nạp `@EnableMethodSecurity`. Các test deny phải thất bại, thay vì xanh vì mock repository đã tự ném exception. Sau khi xác nhận, hoàn nguyên thay đổi.
+On an experimental branch, remove `@PreAuthorize` from the method or omit `@EnableMethodSecurity`. The deny tests must fail, rather than passing because a mock repository threw an exception on its own. Once confirmed, revert the change.
 
-Điều này phát hiện trường hợp “annotation có trong source nhưng test thực tế không kiểm tra enforcement”.
+This catches cases where "the annotation is in the source, yet the test isn't actually verifying enforcement."
 
-## 16. Self-invocation: điểm bypass cần có thiết kế riêng
+## 16. Self-invocation: a bypass point requiring explicit design
 
-Ví dụ một class có:
+Example of a class with:
 
 ```java
 @Service
 class WrongOrderService {
 
     void runBatch(UUID orderId) {
-        this.cancel(orderId); // Gọi nội bộ, không qua Spring proxy.
+        this.cancel(orderId); // Internal call, bypasses the Spring proxy.
     }
 
     @PreAuthorize("hasAuthority('orders:cancel')")
     public void cancel(UUID orderId) {
-        // Một mutation cần được bảo vệ.
+        // A mutation that needs protection.
     }
 }
 ```
 
-Với Spring AOP proxy thông dụng, `this.cancel(...)` là self-invocation, nên **không đi qua interceptor của Spring proxy**. Đặt annotation trên `cancel` không bảo vệ tự động mọi lời gọi nội bộ.
+With standard Spring AOP proxies, `this.cancel(...)` is self-invocation, so it **does not pass through the Spring proxy interceptor**. Putting an annotation on `cancel` does not automatically protect internal calls.
 
-Các phương án đúng hơn:
+Better approaches:
 
-- Đảm bảo thao tác nhạy cảm được gọi **qua Spring bean/proxy riêng**.
-- Tách `BatchOrderWorkflow` và `OrderCommands` thành hai bean; workflow gọi `OrderCommands` qua injection, không `this`.
-- Nếu background automation có quyền riêng, thiết kế **đường use case riêng** với một identity/policy được kiểm chứng, không “bỏ qua” annotation.
-- Đưa bất biến nhạy cảm vào DB mutation/persistence policy để giảm thiểu tác động nếu AOP bị bypass.
-- Với trường hợp thật sự cần bảo vệ ở tầng sâu, xem xét phương án AOP weaving/authorization domain phù hợp, nhưng phải kiểm thử cơ chế đó rõ ràng.
+- Ensure sensitive operations are called **through a separate Spring bean/proxy**.
+- Split `BatchOrderWorkflow` and `OrderCommands` into two beans; the workflow calls `OrderCommands` via injection, not `this`.
+- If background automation has separate permissions, design a **dedicated use-case path** with a verified identity/policy rather than "skipping" annotations.
+- Enforce sensitive invariants in DB mutation/persistence policy to limit impact if AOP is bypassed.
+- Where deep-layer protection is truly needed, consider appropriate AOP weaving or domain authorization patterns, and test that mechanism explicitly.
 
-**Kiểm thử:** viết một case gọi entrypoint công khai của workflow (không gọi trực tiếp private helper) bằng principal thiếu quyền và assert **không có mutation**. Nếu workflow gọi self-invocation và bypass, test sẽ cho thấy thiết kế không đáp ứng bất biến.
+**Testing:** write a case calling the workflow's public entrypoint (not directly calling a private helper) with an unauthorized principal and assert **no mutation**. If the workflow uses self-invocation and bypasses security, the test exposes that the design violates the invariant.
 
-## 17. Quyền trên đối tượng phải được kiểm lại tại điểm ghi
+## 17. Object permissions must be re-checked at the point of write
 
-`@PreAuthorize` có thể xác nhận Alice là owner ở thời điểm \(t_1\), nhưng ownership/status có thể đổi trước khi `cancel` ghi dữ liệu ở thời điểm \(t_2\).
+`@PreAuthorize` may confirm Alice is the owner at time \(t_1\), yet ownership or status can change before `cancel` writes data at time \(t_2\).
 
 ```mermaid
 sequenceDiagram
@@ -654,10 +654,10 @@ sequenceDiagram
     DB-->>P: True
     B->>DB: Update owner/status
     A->>DB: UPDATE without owner predicate
-    Note over A,DB: Rủi ro TOCTOU: mutation sai nếu UPDATE không kiểm điều kiện
+    Note over A,DB: TOCTOU risk: wrong mutation if UPDATE lacks conditional predicate
 ```
 
-Do đó `OrderStore.cancelOwnedBy(...)` phải thực hiện conditional update hoặc dùng locking/version tương ứng. Đối với nghiệp vụ multi-tenant:
+Therefore `OrderStore.cancelOwnedBy(...)` must perform a conditional update or use appropriate locking/versioning. For multi-tenant business rules:
 
 ```sql
 UPDATE orders
@@ -668,18 +668,18 @@ WHERE id = :order_id
   AND status = 'CONFIRMED';
 ```
 
-Kiểm thử database integration nên xác nhận:
+Database integration tests should verify:
 
-- Alice cập nhật được đúng một row hợp lệ.
-- Bob cập nhật **0 row** đối với đơn của Alice.
-- Cập nhật lại một đơn đã hủy trả **0 row** hoặc business result theo contract.
-- Hai transaction cạnh tranh không thể hủy sai trạng thái.
-- Thay ownership/tenant đồng thời không làm query thiếu predicate cập nhật sai.
-- `@Transactional` ở service được Spring áp dụng thông qua bean/proxy và không tạo partial commit.
+- Alice updates exactly one valid row.
+- Bob updates **0 rows** for Alice's order.
+- Re-updating an already cancelled order updates **0 rows** or returns the contract's business result.
+- Two competing transactions cannot cancel an invalid state.
+- Concurrent ownership/tenant changes do not cause a query lacking predicates to update the wrong row.
+- `@Transactional` on the service is applied by Spring via the bean/proxy and does not leave partial commits.
 
-**Module test với `@MockitoBean OrderStore` không thể chứng minh SQL ở trên đúng.** Cần DB integration test với adapter thật và cơ chế transaction giống production ở mức cần thiết.
+**A module test with `@MockitoBean OrderStore` cannot prove the SQL above is correct.** You need DB integration tests with the real adapter and production-like transaction semantics as needed.
 
-## 18. Không tin input actor/tenant do caller tự gửi
+## 18. Never trust actor/tenant inputs supplied by the caller
 
 Anti-pattern:
 
@@ -691,26 +691,26 @@ public void cancel(UUID orderId, String claimedOwnerId) {
 }
 ```
 
-Ở đây caller có thể **tự khai** `claimedOwnerId=alice` để hủy đơn của Alice. Tương tự, một `tenantId` lấy từ request body không phải bằng chứng user được phép truy cập tenant đó.
+Here the caller can **self-declare** `claimedOwnerId=alice` to cancel Alice's order. Similarly, a `tenantId` taken from a request body is not proof that the user is allowed to access that tenant.
 
-Trong code có `SecurityContextHolder` ở mục 7, actor được lấy từ **authentication đã được hệ thống xác minh**. Với kiến trúc nhiều tenant, tenant ID phải gắn với một nguồn tin cậy (JWT claims đã được verify, session context đáng tin hoặc policy lookup) và được kiểm tra membership/entitlements.
+In the `SecurityContextHolder` code from section 7, the actor comes from **system-verified authentication**. In multi-tenant architectures, the tenant ID must be bound to a trusted source (verified JWT claims, trusted session context, or policy lookup) and checked for membership/entitlements.
 
-Cần test tối thiểu:
+Minimum cases to test:
 
-| Tình huống | Principal | Input cố tình gửi | Kết quả |
+| Scenario | Principal | Deliberately sent input | Result |
 | --- | --- | --- | --- |
-| Đúng owner | Alice | Order của Alice | Allow nếu đủ authority |
-| IDOR | Bob | UUID đơn Alice | Deny |
-| Spoof owner | Bob | Header/body `ownerId=alice` | Deny |
-| Cross-tenant | Alice thuộc tenant X | UUID đơn tenant Y | Deny |
-| Thiếu tenant claim | User không có trusted tenant | UUID tenant Y | Deny hoặc policy đã định |
-| Nhân viên hỗ trợ có quyền riêng | Support principal | Order cần can thiệp | Chỉ allow theo policy support explicit |
+| Valid owner | Alice | Alice's order | Allow if authority suffices |
+| IDOR | Bob | Alice's order UUID | Deny |
+| Spoofed owner | Bob | Header/body `ownerId=alice` | Deny |
+| Cross-tenant | Alice in tenant X | Tenant Y order UUID | Deny |
+| Missing tenant claim | User without trusted tenant | Tenant Y UUID | Deny or per defined policy |
+| Support staff with special permission | Support principal | Order needing intervention | Allow only per explicit support policy |
 
-**Kết luận test:** server-side authorization không thể dựa vào object ID “khó đoán” hoặc trust request fields. UUID không phải permission.
+**Testing takeaway:** server-side authorization cannot rely on "hard-to-guess" object IDs or trusting request fields. A UUID is not a permission.
 
-## 19. Cross-module caller: đúng dependency chưa chắc đúng authorization
+## 19. Cross-module callers: valid dependency does not mean valid authorization
 
-Một integration test có thể kiểm tra `support.internal.SupportWorkflow` gọi API công khai `orders.OrderCommands`.
+An integration test can verify `support.internal.SupportWorkflow` calling the public API `orders.OrderCommands`.
 
 ```mermaid
 flowchart TD
@@ -720,46 +720,46 @@ flowchart TD
     AUTH --> POLICY["OrderPermission"]
     POLICY --> STORE["OrderStore"]
     VERIFY["ApplicationModules.verify()"]
-    VERIFY -.->|"Kiểm soát dependency"| SUPPORT
-    VERIFY -.->|"Không kiểm tra identity"| AUTH
+    VERIFY -.->|"Controls dependencies"| SUPPORT
+    VERIFY -.->|"Does not check identity"| AUTH
 ```
 
-Các kiểm tra bổ sung:
+Additional checks:
 
-1. `ApplicationModules.verify()` xác nhận `support` chỉ phụ thuộc API của `orders`, không gọi `orders.internal`.
-2. API authorization test xác nhận principal thiếu quyền bị chặn.
-3. Cross-module integration test (nếu cần) xác nhận workflow gọi **Spring bean `OrderCommands`**, không new implementation.
-4. Test business effect xác nhận không có mutation trên object bị cấm.
-5. Nếu support có cơ chế đặc quyền, test authority/scope riêng thay vì dựa vào package name hoặc “module nội bộ”.
+1. `ApplicationModules.verify()` confirms `support` depends only on `orders`'s API and does not call `orders.internal`.
+2. API authorization tests confirm an unauthorized principal is blocked.
+3. Cross-module integration tests (if needed) confirm the workflow calls the **Spring bean `OrderCommands`**, not a `new` implementation.
+4. Business effect tests confirm no mutations occur on forbidden objects.
+5. If support has a privileged mechanism, test its dedicated authority/scope rather than relying on package name or "internal module."
 
-**Không có “trusted by default” chỉ vì caller cùng process.** Trust boundary và authorization policy phải thể hiện ở API hoặc tầng domain và được kiểm chứng. Một module có thể có quyền kiến trúc để gọi interface nhưng không có quyền nghiệp vụ để tác động lên một đơn hàng nhất định.
+**There is no "trusted by default" just because the caller is in the same process.** Trust boundaries and authorization policies must be expressed at the API or domain layer and tested. A module may have architectural permission to call an interface yet lack business permission to modify a specific order.
 
-## 20. `@WithMockUser` kiểm tra method policy, không kiểm tra JWT mapping
+## 20. `@WithMockUser` tests method policy, not JWT mapping
 
-`@WithMockUser(username="alice", authorities="orders:cancel")` tạo `SecurityContext` thử nghiệm. Đây là cách hữu ích để kiểm chứng **method authorization**, nhưng nó bỏ qua:
+`@WithMockUser(username="alice", authorities="orders:cancel")` creates a test `SecurityContext`. This is useful for verifying **method authorization**, but it skips:
 
 - JWT signature verification.
-- Expiration, issuer, audience validation.
+- Expiration, issuer, and audience validation.
 - JWT claim → Spring `GrantedAuthority` mapping.
-- HTTP filter chain, CSRF/CORS/session policy.
-- Xử lý missing/invalid bearer token ở endpoint.
+- HTTP filter chain, CSRF/CORS/session policies.
+- Handling missing/invalid bearer tokens at endpoints.
 
-Ví dụ token thật có `scope="orders.cancel"` nhưng `JwtAuthenticationConverter` của ứng dụng map thành `SCOPE_orders.cancel`, không phải `orders:cancel`. Test `@WithMockUser` vẫn qua, còn request HTTP thật có thể bị từ chối.
+For example, a real token has `scope="orders.cancel"` while the application's `JwtAuthenticationConverter` maps it to `SCOPE_orders.cancel`, not `orders:cancel`. `@WithMockUser` tests still pass, whereas real HTTP requests can get rejected.
 
-Cần tách ít nhất hai lớp:
+At least two layers should be separated:
 
-| Lớp | Input | Điều chứng minh |
+| Layer | Input | What it proves |
 | --- | --- | --- |
-| Method API test | `@WithMockUser`, Java method call | `@PreAuthorize` và resource policy hoạt động |
-| HTTP security integration | Request MockMvc/WebTestClient với security filter chain | Endpoint security, authority mapping, status 401/403 |
-| JWT cryptography test | Token ký bằng khóa test, decoder/JWKS local | Validation chữ ký/issuer/audience/expiry |
-| Production identity integration | IdP phù hợp, môi trường được phép | End-to-end authn riêng, không thuộc module test thường |
+| Method API test | `@WithMockUser`, Java method call | `@PreAuthorize` and resource policy work |
+| HTTP security integration | MockMvc/WebTestClient request with security filter chain | Endpoint security, authority mapping, 401/403 status |
+| JWT cryptography test | Token signed with test key, local decoder/JWKS | Signature/issuer/audience/expiry validation |
+| Production identity integration | Appropriate IdP, authorized environment | Separate end-to-end authn, not part of regular module tests |
 
-Không nạp **JWT signing key production** vào module test. Dùng `@WithMockUser` cho policy hoặc khóa ephemeral/test JWKS khi thật sự kiểm tra decoder.
+Do not load **production JWT signing keys** into module tests. Use `@WithMockUser` for policy or ephemeral keys/test JWKS when actually testing the decoder.
 
-## 21. Ví dụ HTTP-level verification không thay method test
+## 21. HTTP-level verification example does not replace method tests
 
-Giả sử hệ thống có controller `POST /api/orders/{id}/cancel` gọi `OrderCommands.cancel`. Một test MockMvc có thể mô phỏng JWT authentication:
+Suppose the system has a controller `POST /api/orders/{id}/cancel` calling `OrderCommands.cancel`. A MockMvc test can simulate JWT authentication:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -770,8 +770,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 
-// Bên trong class @SpringBootTest + @AutoConfigureMockMvc
-// với controller/filter chain và repository fixture phù hợp:
+// Inside a @SpringBootTest + @AutoConfigureMockMvc class
+// with suitable controller/filter chain and repository fixtures:
 mockMvc.perform(
         post("/api/orders/{id}/cancel", orderId)
                 .with(jwt().jwt(token ->
@@ -785,53 +785,53 @@ mockMvc.perform(
 ).andExpect(status().isForbidden());
 ```
 
-**Đây là phần thân test**, giả định controller tồn tại và policy đã cấu hình để Bob không sở hữu đơn. Dùng `csrf()` khi endpoint/filter chain yêu cầu CSRF; với stateless bearer API có thể chính sách khác.
+**This is a test body snippet**, assuming the controller exists and policy is configured so Bob does not own the order. Include `csrf()` when the endpoint/filter chain requires CSRF; stateless bearer APIs may have a different policy.
 
-Quan trọng:
+Important:
 
-- `jwt()` của Spring Security Test **bỏ qua việc ký và xác minh token thật**; nó dùng test authentication để kiểm HTTP/authorization wiring.
-- Đoạn test dùng `authorities(...)` chỉ định thẳng quyền, **không kiểm tra mapping claims thật** của `JwtAuthenticationConverter`. Muốn test mapping, cần test converter hoặc tích hợp một decoder/test token phù hợp.
-- 403 là kết quả hợp lý khi caller đã xác thực nhưng không đủ quyền, theo exception translation được cấu hình. Nếu thiếu auth, HTTP thường trả 401; chính xác phụ thuộc filter chain/auth entry point.
-- HTTP test **không chứng minh module API tự được bảo vệ khi gọi từ Java** nếu chỉ đặt authorization ở controller.
+- Spring Security Test's `jwt()` **skips real token signing and verification**; it injects a test authentication to verify HTTP/authorization wiring.
+- Calling `authorities(...)` directly assigns authorities and **does not test real claim mapping** of `JwtAuthenticationConverter`. To test mapping, test the converter or integrate a decoder/test token.
+- 403 is the expected result when a caller is authenticated but lacks permission, per configured exception translation. When authentication is missing, HTTP usually returns 401; the exact status depends on the filter chain and auth entry point.
+- An HTTP test **does not prove the module API itself is protected against Java callers** if authorization lives only on the controller.
 
-## 22. Async, event listener và consumer: đừng mặc định có SecurityContext
+## 22. Async, event listeners, and consumers: do not assume SecurityContext exists
 
-Một `@EventListener` chạy đồng bộ trong cùng thread có thể nhìn thấy security context hiện tại. Nhưng với `@Async`, scheduler, Kafka listener, RabbitMQ consumer hoặc transaction callback, **caller HTTP context không tự được bảo đảm**.
+A synchronous `@EventListener` running on the same thread may see the current security context. However, with `@Async`, schedulers, Kafka listeners, RabbitMQ consumers, or transaction callbacks, **the caller's HTTP context is not automatically guaranteed**.
 
-`SecurityContextHolder` mặc định thường dùng ThreadLocal strategy. Vì vậy:
+`SecurityContextHolder` defaults to a ThreadLocal strategy. Therefore:
 
-- Không viết business event handler mà âm thầm dựa vào danh tính của HTTP request trước đó khi consumer chạy ở thread khác.
-- Không biến trường `actorId` trong message chưa được xác minh thành “principal đã authenticated”.
-- Nếu cần propagate security context trong một tác vụ async nội process, cân nhắc cơ chế Spring Security `DelegatingSecurityContext...` phù hợp và **test propagation**.
-- Với broker boundary, message được xử lý trong **trust model khác**: service identity, signature/trusted envelope hoặc policy domain rõ; không copy bearer token người dùng vào event tùy tiện.
-- Một public API bắt buộc user permission có thể **không phù hợp để background worker gọi trực tiếp**. Thiết kế một command/use case cho automation với quyền giới hạn và audit thay vì disable security toàn module.
+- Do not write business event handlers that silently depend on the prior HTTP request's identity when the consumer runs on another thread.
+- Do not treat an unverified `actorId` field in a message as an "authenticated principal."
+- If propagating security context across an in-process async task is required, consider the appropriate Spring Security `DelegatingSecurityContext...` mechanism and **test propagation**.
+- Across a broker boundary, messages are processed under a **different trust model**: service identity, signatures/trusted envelopes, or explicit domain policies; never copy a user's bearer token into events arbitrarily.
+- A public API requiring user permission may be **unsuitable for a background worker to call directly**. Design an automation command/use case with restricted permissions and auditing rather than disabling security across the module.
 
-Ví dụ test tránh hiểu sai:
+Illustrative contrast to avoid misunderstandings:
 
 ```text
-HTTP request của Alice:
-  Authentication = Alice trên request thread
-  OrderCommands.cancel(orderId) → method security kiểm Alice
+Alice's HTTP request:
+  Authentication = Alice on request thread
+  OrderCommands.cancel(orderId) → method security checks Alice
 
 Kafka listener:
-  Một worker thread riêng, không có Alice SecurityContext mặc định
-  Lời gọi OrderCommands.cancel(orderId) có thể bị từ chối
-  Cần policy dành cho message-processing identity / use case riêng
+  Separate worker thread, no Alice SecurityContext by default
+  Calling OrderCommands.cancel(orderId) may be denied
+  Needs a policy for message-processing identity / dedicated use case
 ```
 
-**Đừng sửa lỗi bằng `SecurityContextHolder.setContext(adminContext)` toàn cục** rồi quên clear, đặc biệt trên thread pool; điều đó có thể làm rò rỉ principal giữa các tác vụ.
+**Never fix this by globally calling `SecurityContextHolder.setContext(adminContext)`** and forgetting to clear it, especially on thread pools; that can leak principals between tasks.
 
-## 23. Kiểm thử side effect phủ định: “deny” phải thật sự deny
+## 23. Testing negative side effects: "deny" must truly deny
 
-Một test quyền thiếu role mà chỉ assert exception **có thể xanh vì collaborator ném lỗi khác** hoặc body đã thực hiện mutation trước khi ném. Cần kiểm tra cả:
+An authorization test for a missing role that only asserts an exception **can pass falsely because a collaborator threw a different error** or the body executed a mutation before throwing. You must also check:
 
-- Loại exception đúng ở Java API: thường `AccessDeniedException`.
-- Không gọi mutation method khi bị chặn ở `@PreAuthorize`.
-- Không có bản ghi thay đổi tại DB khi test integration.
-- Không phát integration event hay gửi broker message sau khi bị deny.
-- Không làm lộ dữ liệu nhạy cảm trong error response/log.
+- The right exception type at the Java API: typically `AccessDeniedException`.
+- No call to the mutation method when blocked by `@PreAuthorize`.
+- No modified rows in the database in integration tests.
+- No integration event published or broker message sent after denial.
+- No sensitive data leaked in error responses or logs.
 
-Ví dụ:
+Example:
 
 ```java
 assertThrows(
@@ -845,32 +845,32 @@ verify(store, never())
         );
 ```
 
-Đây là assert bên trong test đã cấu hình Spring context/Mockito imports. Ở DB integration, nên kiểm tra state trước/sau của chính `orderId`, không chỉ `repository.count()`.
+This assertion sits inside a test configured with the Spring context and Mockito imports. In DB integration tests, inspect the before/after state of the specific `orderId`, not just `repository.count()`.
 
-**Một invariant bảo mật phải có bằng chứng âm tính**: “truy cập bị từ chối” và “side effect không tồn tại”.
+**A security invariant requires negative proof**: "access is denied" and "no side effect occurred."
 
-## 24. Test matrix chính xác cho public module API
+## 24. Exact test matrix for a public module API
 
 | Case | Authentication | Authority | Object | Expected | Side effect |
 | --- | --- | --- | --- | --- | --- |
-| C1 – allow | Alice | `orders:cancel` | Order của Alice | Call success | Một conditional update |
-| C2 – thiếu scope | Alice | `orders:read` | Order của Alice | Deny | Không ghi |
-| C3 – sai owner/IDOR | Bob | `orders:cancel` | Order Alice | Deny | Không ghi |
-| C4 – anonymous | Anonymous | Không có cancel | Order Alice | Deny | Không ghi |
-| C5 – không thấy resource | Alice | `orders:cancel` | UUID lạ | Deny | Không ghi |
-| C6 – admin role không được policy cấp quyền | Alice | `ROLE_ADMIN` | Order Alice | Deny | Không ghi |
-| C7 – cross-tenant | Alice tenant X | `orders:cancel` | Order tenant Y | Deny | Không ghi |
-| C8 – trạng thái không cho phép | Alice | `orders:cancel` | Order đã giao/hủy | Deny | Không ghi |
-| C9 – race | Alice | `orders:cancel` | Ownership thay sau precheck | Fail conditional update | Không ghi sai |
-| C10 – caller từ module khác | Support workflow | Theo identity thực | Public API | Đúng policy như mọi caller | Có/không theo quyền |
-| C11 – self-invocation | Internal workflow | Thiếu quyền | Order bất kỳ | Không được bypass | Không ghi |
-| C12 – HTTP JWT | Request authenticated | Mapping claims | Order theo quyền | 401/403/2xx theo policy | Đồng nhất với method API |
+| C1 – allow | Alice | `orders:cancel` | Alice's order | Call succeeds | One conditional update |
+| C2 – missing scope | Alice | `orders:read` | Alice's order | Deny | No write |
+| C3 – wrong owner/IDOR | Bob | `orders:cancel` | Alice's order | Deny | No write |
+| C4 – anonymous | Anonymous | No cancel | Alice's order | Deny | No write |
+| C5 – resource not found | Alice | `orders:cancel` | Unknown UUID | Deny | No write |
+| C6 – admin role not granted by policy | Alice | `ROLE_ADMIN` | Alice's order | Deny | No write |
+| C7 – cross-tenant | Alice tenant X | `orders:cancel` | Tenant Y order | Deny | No write |
+| C8 – disallowed status | Alice | `orders:cancel` | Shipped/cancelled order | Deny | No write |
+| C9 – race | Alice | `orders:cancel` | Ownership changes after precheck | Conditional update fails | No wrong write |
+| C10 – cross-module caller | Support workflow | Actual identity | Public API | Same policy as any caller | Allowed/denied by permission |
+| C11 – self-invocation | Internal workflow | Missing permission | Any order | Must not bypass | No write |
+| C12 – HTTP JWT | Authenticated request | Claim mapping | Order per permission | 401/403/2xx per policy | Consistent with method API |
 
-**Không phải mọi case cần Kafka/DB thật**. Unit policy test và module-level proxy test bảo vệ nhiều case nhanh; DB integration test cho race/tenant, HTTP test cho filter/claims, còn architecture test bảo vệ package references.
+**Not every case needs live Kafka or a real DB**. Policy unit tests and module-level proxy tests cover many cases quickly; DB integration tests cover races and tenants; HTTP tests cover filters and claims; and architecture tests protect package references.
 
-## 25. Database integration: proof mạnh hơn mock
+## 25. Database integration: stronger proof than mocks
 
-Để xác nhận conditional update `cancelOwnedBy` hoạt động, dùng DB test với implementation thật. Ví dụ thiết kế kịch bản:
+To confirm the conditional update `cancelOwnedBy` works, use a DB test with the real implementation. Example scenario design:
 
 ```text
 Fixture:
@@ -878,55 +878,55 @@ Fixture:
   Order B: owner=bob,   tenant=X, status=CONFIRMED
   Order C: owner=alice, tenant=Y, status=CONFIRMED
 
-Test với Alice tenant X:
+Test with Alice tenant X:
   A → allowed, status becomes CANCELLED
   B → denied, status remains CONFIRMED
   C → denied, status remains CONFIRMED
 
 Race test:
-  Thread 1 policy check A at time t1
+  Thread 1 policy checks A at time t1
   Thread 2 changes owner/status at time t2
-  Thread 1 conditional UPDATE at time t3 affects 0 row
+  Thread 1 conditional UPDATE at time t3 affects 0 rows
   API must not return false success or update forbidden order
 ```
 
-Bài test thực tế cần:
+The actual test needs:
 
-1. PostgreSQL Testcontainers hoặc DB hỗ trợ transaction/concurrency gần production.
-2. Schema/constraints/fixture cô lập theo test.
-3. Service thật với `@Transactional` và repository adapter thật.
-4. Xác lập principal bằng Spring Security Test.
-5. Concurrency được điều khiển bằng latch/barrier/failpoint, không `Thread.sleep(...)` đoán thời điểm.
-6. Đọc state đã commit bằng transaction phù hợp; assert owner/tenant/status.
-7. Dọn dữ liệu và đóng executor.
+1. PostgreSQL Testcontainers or a DB with production-like transaction and concurrency behavior.
+2. Per-test isolated schema, constraints, and fixtures.
+3. Real service with `@Transactional` and real repository adapter.
+4. Principal set up via Spring Security Test.
+5. Concurrency controlled with latches/barriers/failpoints, not `Thread.sleep(...)` guessing timing.
+6. Committed state read in an appropriate transaction; assert owner/tenant/status.
+7. Data cleanup and executor shutdown.
 
-**Không coi mock `OrderStore.cancelOwnedBy(...)` trả 0 là bằng chứng SQL predicate đúng.** Mock chỉ kiểm service phản ứng khi store báo cập nhật thất bại.
+**Do not treat a mocked `OrderStore.cancelOwnedBy(...)` returning 0 as proof that the SQL predicate is right.** A mock only tests how the service reacts when the store reports an update failure.
 
-## 26. Authorization trước event publishing và integration side effects
+## 26. Authorization before event publishing and integration side effects
 
-Một use case hủy đơn có thể sau khi cập nhật database phát `OrderCancelled` hoặc externalize sang Kafka. Với caller bị từ chối:
+An order-cancellation use case may publish `OrderCancelled` or externalize to Kafka after updating the database. For denied callers:
 
 ```mermaid
 flowchart LR
     API["OrderCommands.cancel"] --> AUTH{"Policy"}
-    AUTH -->|"Deny"| END["Throw, không mutation"]
+    AUTH -->|"Deny"| END["Throw, no mutation"]
     AUTH -->|"Allow"| DB["Conditional UPDATE"]
     DB --> EVT["OrderCancelled event"]
     EVT --> BROKER[("Optional broker")]
 ```
 
-Nếu event được phát **trước** authorization hoặc **trước** transaction hợp lệ, hệ thống có thể gửi thông tin trái phép tới module khác dù method cuối cùng ném exception.
+If an event is published **before** authorization or **before** a valid transaction, the system can leak unauthorized notifications to other modules even if the method ultimately throws an exception.
 
-Một bộ test cần xác nhận:
+A test suite should confirm:
 
-- Denied call **không** phát `OrderCancelled`.
-- Cho phép thành công chỉ phát event theo contract khi mutation thực sự thành công.
-- Transaction rollback không để lại publication sai; với externalization/outbox, kiểm tra policy publication/recovery.
-- Event không chứa token hoặc dữ liệu người dùng không được phép công bố.
+- Denied calls **never** publish `OrderCancelled`.
+- Allowed calls publish events per contract only when the mutation actually succeeds.
+- Transaction rollbacks leave no false publications; with externalization/outbox, verify publication and recovery policies.
+- Events contain no tokens or user data not permitted for publication.
 
-`@ApplicationModuleTest` và `Scenario` có thể kiểm tra event trong module. Broker integration test chỉ cần khi contract thực sự đi qua Kafka/RabbitMQ. **Security policy vẫn phải được kiểm tra trên Java API path**; event test thuần không bảo vệ controller hoặc method security.
+`@ApplicationModuleTest` and `Scenario` can verify intra-module events. Broker integration tests are only needed when contracts actually go through Kafka/RabbitMQ. **Security policy must still be tested on the Java API path**; pure event tests do not protect controllers or method security.
 
-## 27. Kiểm chứng kiến trúc bằng `ApplicationModules.verify()` là gate riêng
+## 27. Architectural verification with `ApplicationModules.verify()` is a separate gate
 
 Architecture test:
 
@@ -946,62 +946,62 @@ class ModuleArchitectureTests {
 }
 ```
 
-Nó giúp phát hiện:
+It helps detect:
 
-- Module `support` import `orders.internal.OrderStore` hoặc `OrderCommandService`.
-- Vòng phụ thuộc giữa các module.
-- Vi phạm named interface/`allowedDependencies` đã khai báo.
+- The `support` module importing `orders.internal.OrderStore` or `OrderCommandService`.
+- Dependency cycles between modules.
+- Violations of declared named interfaces or `allowedDependencies`.
 
-**Nó không tự kiểm tra:**
+**It does not automatically verify:**
 
-- `@EnableMethodSecurity` có được bật hay không.
-- `@PreAuthorize` đúng quyền hay không.
-- Caller Alice/Bob/anonymous được cho phép hoặc từ chối.
-- Owner/tenant race trong database.
-- Request JWT được xác minh hoặc claims được map thành authorities đúng.
+- Whether `@EnableMethodSecurity` is enabled.
+- Whether `@PreAuthorize` checks the right permissions.
+- Whether callers Alice, Bob, or anonymous are allowed or denied.
+- Owner/tenant races in the database.
+- Whether HTTP JWTs are verified or claims map to the right authorities.
 
-Một public module API có thể **hợp lệ về cấu trúc nhưng không có authorization**. Ngược lại, một method được bảo vệ đúng vẫn có thể thuộc module đang import implementation detail sai ranh giới. Do đó, cả architecture và security tests đều phải nằm trong CI.
+A public module API can be **structurally valid yet completely unprotected**. Conversely, a properly secured method can still belong to a module importing internal implementation details across boundaries. Therefore, both architecture and security tests must run in CI.
 
-## 28. Anti-pattern thường khiến test bảo mật xanh giả
+## 28. Anti-patterns that commonly make security tests pass falsely
 
-| Anti-pattern | Vì sao sai | Phép kiểm/cách sửa |
+| Anti-pattern | Why it is wrong | Check / fix |
 | --- | --- | --- |
-| Gọi `new OrderCommandService` để test `@PreAuthorize` | Bỏ qua AOP proxy | Inject `OrderCommands` từ Spring context |
-| Chỉ assert `AopUtils.isAopProxy` | Proxy có thể do transaction, không phải security | Deny cases phải ném `AccessDeniedException` |
-| Chỉ test user được allow | Không phát hiện policy bị bỏ/disable | Test thiếu authority, cross-owner, anonymous |
-| Chỉ check role | Không bảo vệ IDOR/BOLA | Resource ownership/tenant policy |
-| Dùng `@WithMockUser(roles="ADMIN")` để test `hasAuthority('orders:cancel')` | Authority strings khác nhau | Dùng authorities đúng, test prefix mismatch |
-| Bảo vệ chỉ controller | Internal module caller bypass HTTP chain | Method security trên public module API |
-| `this.cancel(...)` trong cùng bean | Proxy-based advice không được intercept | Tách bean entrypoint hoặc policy sâu hơn |
-| Lấy owner/tenant từ request body | Caller có thể mạo danh | Trusted authentication + server-side lookup |
-| DB `UPDATE ... WHERE id=?` sau check owner | TOCTOU race | Conditional update owner/tenant/status |
-| Test deny chỉ assert exception | Có thể đã xảy ra side effect | Verify no mutation/event, DB unchanged |
-| Dùng mock store để kết luận SQL atomic | Mock không thực thi DB | Testcontainers DB integration |
-| Dùng `@WithMockUser` để khẳng định JWT thật an toàn | Không verify signature/converter | Security filter/JwtDecoder test riêng |
-| Listener async trông chờ HTTP user context | Không có context đảm bảo | Thiết kế service identity/context propagation |
-| Cho background task bypass nếu không có auth | Fail-open | Separate audited automation policy |
-| Vô hiệu hóa method security để module test chạy | Test không còn bảo vệ chính sách | Nạp `@EnableMethodSecurity` trong test |
+| Calling `new OrderCommandService` to test `@PreAuthorize` | Bypasses the AOP proxy | Inject `OrderCommands` from the Spring context |
+| Asserting only `AopUtils.isAopProxy` | Proxy may exist for transactions, not security | Deny cases must throw `AccessDeniedException` |
+| Testing only allowed users | Misses omitted or disabled policies | Test missing authority, cross-owner, anonymous |
+| Checking roles only | Does not prevent IDOR/BOLA | Resource ownership/tenant policy |
+| Using `@WithMockUser(roles="ADMIN")` to test `hasAuthority('orders:cancel')` | Authority strings differ | Use exact authorities, test prefix mismatches |
+| Protecting only the controller | Internal module callers bypass HTTP chain | Method security on the public module API |
+| `this.cancel(...)` inside the same bean | Proxy-based advice is not intercepted | Separate entrypoint bean or deeper policy |
+| Reading owner/tenant from request body | Caller can spoof identity | Trusted authentication + server-side lookup |
+| DB `UPDATE ... WHERE id=?` after ownership check | TOCTOU race | Conditional update with owner/tenant/status |
+| Deny tests asserting only the exception | Side effects may already have happened | Verify no mutation/event, DB unchanged |
+| Using mock store to claim SQL atomicity | Mock does not execute DB queries | Testcontainers DB integration |
+| Using `@WithMockUser` to claim real JWT safety | Does not verify signatures or converters | Separate security filter/JwtDecoder tests |
+| Async listeners expecting HTTP user context | No context guaranteed | Design service identity/context propagation |
+| Letting background tasks bypass when auth is null | Fail-open | Separate audited automation policy |
+| Disabling method security to get module tests passing | Tests no longer enforce policy | Include `@EnableMethodSecurity` in tests |
 
-Một test tốt phải thất bại khi reviewer **cố tình bỏ annotation**, đổi quyền hoặc bỏ điều kiện owner. Nếu mọi test vẫn xanh, chúng chưa bảo vệ public API authorization đúng nghĩa.
+A good test must fail when a reviewer **intentionally removes the annotation**, alters permissions, or drops the owner check. If every test still passes, they do not truly protect public API authorization.
 
-## 29. Quality gate CI tập trung đúng tầng authorization
+## 29. CI quality gates targeting the right authorization layers
 
 ```mermaid
 flowchart TD
     PR["Pull request"] --> ARCH["ApplicationModules.verify()"]
-    ARCH -->|"Fail"| BLOCK["Required check đỏ"]
+    ARCH -->|"Fail"| BLOCK["Required check fails"]
     ARCH -->|"Pass"| POLICY["Policy unit tests"]
     POLICY -->|"Fail"| BLOCK
-    POLICY -->|"Pass"| MODULE["@ApplicationModuleTest: allow/deny qua Spring proxy"]
+    POLICY -->|"Pass"| MODULE["@ApplicationModuleTest: allow/deny via Spring proxy"]
     MODULE -->|"Fail"| BLOCK
     MODULE -->|"Pass"| DB["DB ownership/tenant/concurrency tests"]
     DB -->|"Fail"| BLOCK
-    DB -->|"Pass"| HTTP["HTTP/JWT integration khi API có endpoint"]
+    DB -->|"Pass"| HTTP["HTTP/JWT integration when API has endpoints"]
     HTTP -->|"Fail"| BLOCK
-    HTTP -->|"Pass"| DONE["Required checks đạt"]
+    HTTP -->|"Pass"| DONE["Required checks pass"]
 ```
 
-Ví dụ lệnh build thường gặp:
+Common build commands:
 
 ```bash
 ./mvnw test
@@ -1011,107 +1011,107 @@ Ví dụ lệnh build thường gặp:
 ./gradlew check
 ```
 
-Nhưng test chỉ có tác dụng khi build runner **thực sự khám phá và chạy** chúng. Nếu đặt DB/HTTP test dưới hậu tố `*IT`, Maven có thể cần Failsafe hoặc một Gradle integrationTest task được cấu hình. Kiểm tra JUnit report và required checks trong CI.
+However, tests only help when the build runner **actually discovers and runs** them. If DB/HTTP tests use an `*IT` suffix, Maven may require Failsafe or a configured Gradle integrationTest task. Inspect JUnit reports and CI required checks.
 
-Những quy tắc không nên bỏ:
+Non-negotiable rules:
 
-- Không gắn `@Disabled` cho deny test “vì flaky”.
-- Không tắt `@EnableMethodSecurity` trong module test để context dễ khởi động hơn.
-- Không dùng `continue-on-error: true` cho security checks bắt buộc.
-- Không chỉ đo coverage line; đo **policy branches và negative cases**.
-- Không đưa credential hoặc dữ liệu user production vào fixture.
-- Tách test DB/concurrency để có observable rõ và timeout có kiểm soát.
-- Cấu hình required checks ngăn merge khi test quyền thất bại.
+- Never put `@Disabled` on a deny test "because it's flaky."
+- Never turn off `@EnableMethodSecurity` in module tests to make context startup easier.
+- Never use `continue-on-error: true` on mandatory security checks.
+- Do not measure line coverage alone; measure **policy branches and negative cases**.
+- Never put production credentials or real user data into fixtures.
+- Isolate DB/concurrency tests with clear observability and controlled timeouts.
+- Configure required checks to block merges when authorization tests fail.
 
-Một cách xác nhận gate hữu hiệu: trên nhánh thử nghiệm, bỏ điều kiện `@orderPermission.canCancel(...)`; **cross-owner test phải đỏ**. Bỏ `hasAuthority(...)`; **missing-authority test phải đỏ**. Hoàn nguyên sau kiểm chứng.
+A way to verify gate effectiveness: on a test branch, remove `@orderPermission.canCancel(...)`; **the cross-owner test must fail**. Remove `hasAuthority(...)`; **the missing-authority test must fail**. Revert after verification.
 
-## 30. Chẩn đoán khi test authorization không phản ánh production
+## 30. Diagnosing when authorization tests do not reflect production
 
-Giả sử production cho Bob hủy đơn của Alice nhưng `@ApplicationModuleTest` vẫn xanh. Kiểm tra theo thứ tự:
+Suppose production allows Bob to cancel Alice's order even though `@ApplicationModuleTest` is green. Check in order:
 
-1. Test có thật sự gọi **Spring-injected `OrderCommands`** hay tạo service bằng `new`?
-2. `@EnableMethodSecurity` có trong **test context và production context** không?
-3. Bean được inject có phải đúng implementation/proxy đang được sử dụng không?
-4. `@PreAuthorize` có đặt trên method thực tế bị gọi không?
-5. Có self-invocation hoặc call path bỏ qua Spring proxy không?
-6. Principal từ `SecurityContext` có cùng semantics trong test và runtime không?
-7. `hasAuthority` có so sánh đúng chuỗi (và `ROLE_` prefix) không?
-8. SpEL `#orderId` có bind đúng tham số? Có cần `@P` không?
-9. Policy có tra **owner và tenant của đúng orderId** không?
-10. Request có thể spoof ownerId/tenantId bằng body/header không?
-11. SQL update có điều kiện owner/tenant/status để tránh TOCTOU không?
-12. Có async listener/scheduler gọi API mà mất hoặc dùng nhầm identity không?
-13. Test có assert không có mutation/event khi bị deny không?
-14. HTTP JWT converter có tạo authorities như test `@WithMockUser` giả định không?
-15. CI có thực sự chạy deny tests và fail khi annotation bị xóa không?
+1. Does the test actually call **Spring-injected `OrderCommands`** or instantiate the service with `new`?
+2. Is `@EnableMethodSecurity` present in both **test context and production context**?
+3. Is the injected bean the exact implementation/proxy used at runtime?
+4. Is `@PreAuthorize` placed on the actual method being called?
+5. Is there self-invocation or a call path bypassing the Spring proxy?
+6. Does the principal from `SecurityContext` have the same semantics in tests and runtime?
+7. Does `hasAuthority` match the exact string (and `ROLE_` prefix)?
+8. Does SpEL `#orderId` bind the right parameter? Is `@P` needed?
+9. Does the policy look up **the owner and tenant of the exact orderId**?
+10. Can requests spoof `ownerId`/`tenantId` via body or headers?
+11. Does the SQL update include owner/tenant/status predicates to prevent TOCTOU?
+12. Is an async listener or scheduler calling the API with a missing or wrong identity?
+13. Does the test assert zero mutations/events on denial?
+14. Does the HTTP JWT converter produce the authorities assumed by `@WithMockUser` tests?
+15. Does CI actually execute the deny tests and fail when annotations are removed?
 
-Nếu user thiếu quyền nhưng test không ném `AccessDeniedException`, **đừng thêm logic chặn trực tiếp trong controller chỉ để làm test pass**. Hãy tìm ranh giới mà Java caller có thể vượt qua và bảo vệ ở đó.
+If an unauthorized user passes without `AccessDeniedException`, **do not add an ad-hoc check only in the controller to make the test pass**. Find the boundary a Java caller can bypass and enforce protection there.
 
-## 31. Bài tập tự kiểm tra
+## 31. Self-check exercises
 
-**Câu 1.** `ApplicationModules.verify()` đạt khi `support` import `orders.OrderCommands`. Bob có tự động được phép cancel đơn Alice không?
+**Question 1.** `ApplicationModules.verify()` passes when `support` imports `orders.OrderCommands`. Is Bob automatically allowed to cancel Alice's order?
 
-**Đáp án:** Không. Kiến trúc cho phép phụ thuộc kiểu nhưng không quyết định authorization theo principal/object.
+**Answer:** No. Architecture permits the type dependency but does not decide principal/object authorization.
 
-**Câu 2.** `@PreAuthorize` có trên method, nhưng test dùng `new OrderCommandService(store)`. Có kiểm chứng method security không?
+**Question 2.** `@PreAuthorize` is on the method, yet the test uses `new OrderCommandService(store)`. Does that verify method security?
 
-**Đáp án:** Không. Phải gọi Spring bean/proxy qua injection để advice chạy.
+**Answer:** No. You must invoke the Spring bean/proxy via injection so advice runs.
 
-**Câu 3.** `@WithMockUser(roles="ADMIN")` có luôn thỏa `hasAuthority('orders:cancel')` không?
+**Question 3.** Does `@WithMockUser(roles="ADMIN")` always satisfy `hasAuthority('orders:cancel')`?
 
-**Đáp án:** Không. Vai trò mặc định tạo authority có prefix `ROLE_`, không tự sinh `orders:cancel`.
+**Answer:** No. Roles generate authorities with a `ROLE_` prefix by default and do not grant `orders:cancel`.
 
-**Câu 4.** Alice có authority `orders:cancel`, nhưng cố hủy đơn Bob. Policy chỉ kiểm authority sẽ bị lỗi gì?
+**Question 4.** Alice has authority `orders:cancel` but tries to cancel Bob's order. What vulnerability occurs if the policy checks only the authority?
 
-**Đáp án:** IDOR/BOLA: có quyền thao tác loại chức năng nhưng không có quyền với đối tượng cụ thể. Cần owner/tenant check.
+**Answer:** IDOR/BOLA: permission to perform the operation type without permission on the specific object. Ownership/tenant checks are required.
 
-**Câu 5.** API lấy `ownerId` từ request body để quyết định cho hủy. Có an toàn không?
+**Question 5.** An API takes `ownerId` from the request body to decide whether cancellation is allowed. Is that safe?
 
-**Đáp án:** Không. Caller có thể mạo danh; lấy identity đáng tin từ authentication và đối chiếu với dữ liệu server-side.
+**Answer:** No. Callers can spoof it; derive trusted identity from authentication and verify against server-side data.
 
-**Câu 6.** Test khẳng định deny ném `AccessDeniedException`, nhưng service update row trước rồi ném. Còn thiếu gì?
+**Question 6.** A deny test asserts `AccessDeniedException`, yet the service updates the row before throwing. What is missing?
 
-**Đáp án:** Assert không có side effect: `verify(..., never())` hoặc DB state bất biến, kèm kiểm event không được phát.
+**Answer:** Assertions for zero side effects: `verify(..., never())` or unchanged DB state, plus checking no events were published.
 
-**Câu 7.** Sau khi `OrderPermission` đọc owner=Alice, transaction khác đổi owner thành Bob; API vẫn cập nhật theo orderId. Giải pháp?
+**Question 7.** After `OrderPermission` reads owner=Alice, another transaction changes owner to Bob; the API still updates by orderId. What is the fix?
 
-**Đáp án:** Conditional mutation ở DB với owner/tenant/status và transaction/locking phù hợp, không chỉ precheck.
+**Answer:** Conditional DB mutation including owner/tenant/status and appropriate transactions/locking, not just a precheck.
 
-**Câu 8.** `@WithMockUser` test xanh nhưng JWT thực thiếu mapped authority. Test nào cần bổ sung?
+**Question 8.** `@WithMockUser` tests pass, yet real JWTs lack the mapped authority. What test needs to be added?
 
-**Đáp án:** HTTP filter/`JwtAuthenticationConverter` hoặc decoder integration test, vì `@WithMockUser` không xác minh token/claim mapping thật.
+**Answer:** HTTP filter/`JwtAuthenticationConverter` or decoder integration tests, because `@WithMockUser` does not verify real tokens or claim mapping.
 
-**Câu 9.** Một `@Async` listener gọi `OrderCommands.cancel(...)` không có `SecurityContext`. Có nên gán ADMIN toàn cục?
+**Question 9.** An `@Async` listener calls `OrderCommands.cancel(...)` with no `SecurityContext`. Should you set a global ADMIN context?
 
-**Đáp án:** Không. Thiết kế automation identity/use case có policy hạn chế, hoặc propagate context phù hợp với trust boundary và test riêng.
+**Answer:** No. Design a restricted automation identity/use case policy, or propagate context across an explicit trust boundary and test it separately.
 
-**Câu 10.** Trong Spring AOP, `this.cancel(...)` có chắc chạy `@PreAuthorize` không?
+**Question 10.** In Spring AOP, does `this.cancel(...)` reliably run `@PreAuthorize`?
 
-**Đáp án:** Không với proxy-based self-invocation thông thường. Phải gọi qua proxy hoặc bảo vệ ở boundary sâu phù hợp.
+**Answer:** No, not with standard proxy-based self-invocation. Call through a proxy or enforce protection at an appropriate deeper boundary.
 
-**Câu 11.** Vì sao `AopUtils.isAopProxy(api) == true` chưa đủ?
+**Question 11.** Why is `AopUtils.isAopProxy(api) == true` not enough?
 
-**Đáp án:** Bean có thể được proxy vì transaction hoặc advice khác. Cần test deny chứng minh authorization thực sự hoạt động.
+**Answer:** The bean may be proxied for transactions or other advice. Deny tests are needed to prove authorization is actually enforced.
 
-**Câu 12.** Một suite chỉ test principal được phép. Thay đổi nào có thể làm toàn bộ security biến mất mà suite vẫn xanh?
+**Question 12.** A suite only tests authorized principals. What change could strip all security while keeping the suite green?
 
-**Đáp án:** Bỏ `@EnableMethodSecurity` hoặc `@PreAuthorize`. Negative tests và mutation kiểm tra khả năng phát hiện regression.
+**Answer:** Removing `@EnableMethodSecurity` or `@PreAuthorize`. Negative tests and mutation checks verify regression detection.
 
-## 32. Checklist trước khi merge
+## 32. Pre-merge checklist
 
-- **Public API:** module khác chỉ inject public interface `OrderCommands`, không import `orders.internal`.
-- **Policy:** danh tính, authority, owner, tenant, resource state được định nghĩa rõ.
-- **Method security:** `@EnableMethodSecurity` có trong test và production; `@PreAuthorize` nằm trên method được gọi.
-- **Spring proxy:** test gọi bean được inject, không dùng `new` cho annotation enforcement.
-- **Positive case:** đúng owner/authority cập nhật được đối tượng đúng.
-- **Negative cases:** missing scope, IDOR, anonymous, missing resource, tenant mismatch đều từ chối.
-- **No side effects:** denied call không ghi DB, không phát event/broker message.
-- **Trusted identity:** owner/tenant dùng authentication đã verify, không tin request payload.
-- **DB guard:** mutation có điều kiện owner/tenant/status, concurrency được test riêng.
-- **No bypass:** self-invocation, helper, scheduled và async paths không vượt qua policy.
-- **HTTP/JWT:** authn/claim mapping được test riêng; `@WithMockUser` không bị hiểu là signature verification.
-- **Architecture:** `ApplicationModules.verify()` bảo vệ package/API và `allowedDependencies`.
-- **CI:** deny tests, module tests, DB/HTTP integration và required checks chạy thật.
-- **Regression:** xóa annotation/điều kiện owner trong nhánh thử phải khiến đúng test đỏ.
+- **Public API:** other modules inject only the public interface `OrderCommands`, never importing `orders.internal`.
+- **Policy:** identity, authority, owner, tenant, and resource state are clearly defined.
+- **Method security:** `@EnableMethodSecurity` is active in tests and production; `@PreAuthorize` is on the invoked method.
+- **Spring proxy:** tests invoke the injected bean, never `new`, when verifying annotation enforcement.
+- **Positive case:** valid owner/authority updates the intended object.
+- **Negative cases:** missing scope, IDOR, anonymous, missing resource, and tenant mismatch are all denied.
+- **No side effects:** denied calls write nothing to the DB and publish no events or broker messages.
+- **Trusted identity:** owner/tenant use verified authentication, never trusting request payloads.
+- **DB guard:** mutations enforce owner/tenant/status conditions, and concurrency is tested separately.
+- **No bypass:** self-invocation, helpers, schedulers, and async paths cannot evade the policy.
+- **HTTP/JWT:** authn/claim mapping are tested separately; `@WithMockUser` is not mistaken for signature verification.
+- **Architecture:** `ApplicationModules.verify()` protects package/API boundaries and `allowedDependencies`.
+- **CI:** deny tests, module tests, DB/HTTP integration, and required checks actually run.
+- **Regression:** removing annotations or owner predicates in an experimental branch causes the expected tests to fail.
 
-**Ghi nhớ:** Public API trong Spring Modulith xác định **module nào được phép phụ thuộc vào kiểu Java**, không cấp quyền nghiệp vụ cho người gọi. Kiểm chứng authorization bằng cách gọi **public module API qua Spring-managed proxy**, dùng principal test rõ ràng và ma trận allow/deny, kiểm tra **không có side effect** khi từ chối. Kết hợp method security với **conditional database mutation**, rồi kiểm riêng JWT/HTTP và async boundaries. `ApplicationModules.verify()`, `@ApplicationModuleTest` và quality gate CI phải cùng tồn tại vì mỗi tầng bảo vệ một loại ranh giới khác nhau.
+**Key takeaway:** Public APIs in Spring Modulith define **which modules may depend on which Java types**, not which callers have business permission. Verify authorization by invoking **public module APIs through Spring-managed proxies**, using explicit test principals and an allow/deny matrix, and verifying **zero side effects** upon denial. Combine method security with **conditional database mutations**, and test JWT/HTTP and async boundaries separately. `ApplicationModules.verify()`, `@ApplicationModuleTest`, and CI quality gates must coexist because each layer protects a different kind of boundary.

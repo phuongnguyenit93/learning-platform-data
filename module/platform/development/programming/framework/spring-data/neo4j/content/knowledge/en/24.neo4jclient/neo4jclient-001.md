@@ -1,35 +1,35 @@
-# Khởi tạo hoặc dùng Neo4jClient do Spring Boot cung cấp
+# Creating or Using the Spring Boot-Provided Neo4jClient
 
-`Neo4jClient` là API truy vấn imperative của Spring Data Neo4j (SDN), được xây dựng trên Neo4j Java Driver. Nó cho phép gửi Cypher, bind tham số và ánh xạ record trả về thành kiểu Java mà ứng dụng cần. Trong ứng dụng Spring Boot dùng starter Spring Data Neo4j, bạn thường không cần tự tạo client: hãy inject bean `Neo4jClient` do cấu hình tự động cung cấp.
+`Neo4jClient` is the imperative query API of Spring Data Neo4j (SDN), built on top of the Neo4j Java Driver. It allows you to send Cypher queries, bind parameters, and map returned records to the Java types your application needs. In a Spring Boot application using the Spring Data Neo4j starter, you usually do not need to create the client manually: inject the `Neo4jClient` bean provided by auto-configuration.
 
-Hiểu cách khởi tạo và vòng đời của client giúp tránh tạo nhiều driver không cần thiết, cấu hình kết nối trùng lặp và truy vấn sai tầng. Repository phù hợp với thao tác entity theo hợp đồng miền; `Neo4jClient` phù hợp khi cần Cypher tùy chỉnh, kết quả tổng hợp hoặc projection do ứng dụng tự ánh xạ.
+Understanding how the client is initialized and managed across its lifecycle helps avoid creating unnecessary drivers, duplicating connection configuration, and placing queries in the wrong layer. Repositories fit entity operations defined by domain contracts; `Neo4jClient` fits when you need custom Cypher, aggregated results, or application-mapped projections.
 
-## 1. Neo4jClient nằm ở đâu trong ứng dụng?
+## 1. Where Does Neo4jClient Sit in the Application?
 
-`Neo4jClient` nằm ở tầng truy cập dữ liệu và làm việc trên Neo4j Java Driver. Nó cung cấp API fluent để tạo query, truyền tham số và đọc kết quả. Client không thay thế Neo4j Server, không tự tạo schema và cũng không phải một connection pool độc lập.
+`Neo4jClient` sits in the data access layer and operates on top of the Neo4j Java Driver. It provides a fluent API to build queries, pass parameters, and read results. The client does not replace Neo4j Server, does not create schemas automatically, and is not an independent connection pool.
 
 ~~~mermaid
 flowchart TD
-    A[Controller hoặc API] --> B[Service]
+    A[Controller or API] --> B[Service]
     B --> C[Repository / Neo4jTemplate]
-    B --> D[Custom data access dùng Neo4jClient]
+    B --> D[Custom data access using Neo4jClient]
     C --> E[Neo4j Java Driver]
     D --> E
     E --> F[(Neo4j Database)]
 ~~~
 
-Các thành phần có vai trò riêng:
+Each component has its own role:
 
-- `Neo4jRepository`: thao tác entity, CRUD và derived query theo tên phương thức.
-- `Neo4jTemplate`: thao tác entity ở mức template, sử dụng metadata mapping của SDN.
-- `Neo4jClient`: thực thi Cypher và cho phép ánh xạ record theo nhu cầu.
-- Neo4j Java Driver: quản lý giao tiếp, session và transaction với Neo4j Server.
+- `Neo4jRepository`: entity operations, CRUD, and derived queries by method name.
+- `Neo4jTemplate`: template-level entity operations using SDN's mapping metadata.
+- `Neo4jClient`: executes Cypher and allows custom record mapping as needed.
+- Neo4j Java Driver: manages communication, sessions, and transactions with Neo4j Server.
 
-Bạn có thể inject `Neo4jClient` vào một repository tùy chỉnh hoặc service chuyên truy vấn. Không nên để controller trực tiếp quản lý driver hoặc viết truy vấn cơ sở dữ liệu.
+You can inject `Neo4jClient` into a custom repository or a dedicated query service. Do not let controllers directly manage the driver or write database queries.
 
-## 2. Thêm dependency và cấu hình kết nối
+## 2. Adding Dependencies and Configuring the Connection
 
-Với Spring Boot, dependency thường dùng là starter:
+With Spring Boot, the typical dependency is the starter:
 
 ~~~gradle
 dependencies {
@@ -37,7 +37,7 @@ dependencies {
 }
 ~~~
 
-Khai báo kết nối trong `application.yml`:
+Declare the connection in `application.yml`:
 
 ~~~yaml
 spring:
@@ -49,20 +49,20 @@ spring:
     database: neo4j
 ~~~
 
-Các thuộc tính có ý nghĩa:
+The meaning of each property:
 
-- `spring.neo4j.uri`: địa chỉ Neo4j, thường dùng scheme `bolt://` hoặc `neo4j://` tùy topology và cách kết nối.
-- `spring.neo4j.authentication.username`: tài khoản kết nối.
-- `spring.neo4j.authentication.password`: mật khẩu, nên lấy từ biến môi trường hoặc secret store.
-- `spring.neo4j.database`: database đích nếu ứng dụng cần chọn database cụ thể.
+- `spring.neo4j.uri`: the Neo4j address, typically using the `bolt://` or `neo4j://` scheme depending on topology and connection mode.
+- `spring.neo4j.authentication.username`: the connection username.
+- `spring.neo4j.authentication.password`: the password, which should come from an environment variable or secret store.
+- `spring.neo4j.database`: the target database if the application needs to select a specific database.
 
-Khi starter và cấu hình hợp lệ, Spring Boot tự cấu hình Neo4j Java Driver cùng các thành phần truy cập dữ liệu của SDN, trong đó có `Neo4jClient`. Các bean tùy chỉnh do ứng dụng cung cấp có thể khiến một phần auto-configuration lùi lại theo cơ chế điều kiện của Spring Boot.
+When the starter and configuration are valid, Spring Boot automatically configures the Neo4j Java Driver along with SDN's data access components, including `Neo4jClient`. Custom beans provided by the application may cause part of the auto-configuration to back off according to Spring Boot's conditional mechanism.
 
-Không đưa mật khẩu thật vào source control. Ở môi trường triển khai, dùng secret manager hoặc cơ chế cấu hình bảo mật tương ứng.
+Do not commit real passwords into source control. In deployment environments, use a secret manager or the appropriate secure configuration mechanism.
 
-## 3. Inject Neo4jClient do Spring Boot cung cấp
+## 3. Injecting the Spring Boot-Provided Neo4jClient
 
-Đây là cách dùng thông thường trong ứng dụng Spring Boot:
+This is the standard usage in a Spring Boot application:
 
 ~~~java
 import org.springframework.data.neo4j.core.Neo4jClient;
@@ -79,16 +79,16 @@ public class PersonQueryRepository {
 }
 ~~~
 
-Spring quản lý vòng đời bean và inject client vào constructor. Bạn không cần gọi `new Neo4jClient(...)` trong từng repository hoặc tạo một driver mới cho mỗi request.
+Spring manages the bean lifecycle and injects the client into the constructor. You do not need to call `new Neo4jClient(...)` in every repository or create a new driver for each request.
 
-Constructor injection có một số lợi ích:
+Constructor injection offers several benefits:
 
-- Phụ thuộc được thể hiện rõ trong constructor.
-- Object có thể giữ tham chiếu `final`.
-- Dễ thay thế bean bằng cấu hình kiểm thử.
-- Không để lớp truy cập dữ liệu tự quản lý kết nối ngoài cấu hình chung của ứng dụng.
+- Dependencies are explicitly stated in the constructor.
+- The object can hold `final` references.
+- Beans are easy to replace in test configurations.
+- The data access layer does not manage connections outside the application's shared configuration.
 
-Nếu ứng dụng không dùng Spring Boot, hoặc bạn đang tự cấu hình SDN ngoài auto-configuration, có thể tạo client từ một `Driver` đã được quản lý:
+If your application does not use Spring Boot, or you are configuring SDN manually outside auto-configuration, you can create the client from an already managed `Driver`:
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -106,11 +106,11 @@ public class Neo4jClientConfiguration {
 }
 ~~~
 
-Chỉ khai báo bean thủ công khi cấu hình hiện tại chưa cung cấp `Neo4jClient` hoặc khi bạn có chủ đích thay đổi cách tạo client. Nếu auto-configuration đã tạo bean, việc khai báo thêm một bean cùng kiểu có thể gây xung đột hoặc làm thay đổi hành vi cấu hình.
+Only declare this bean manually when the current configuration does not already provide `Neo4jClient` or when you intentionally want to customize how the client is created. If auto-configuration already creates the bean, declaring another bean of the same type can cause conflicts or alter configuration behavior.
 
-## 4. Khi cần tạo Driver thủ công
+## 4. When You Need to Create the Driver Manually
 
-Trong ứng dụng Spring Boot thông thường, hãy ưu tiên dùng `Driver` đã được Boot cấu hình. Nếu bạn cần tự cấu hình kết nối trong một ứng dụng Spring không dùng auto-configuration, hãy tạo một bean `Driver` dùng chung:
+In a typical Spring Boot application, prefer using the `Driver` already configured by Boot. If you need to configure the connection yourself in a Spring application without auto-configuration, create a shared `Driver` bean:
 
 ~~~java
 import org.neo4j.driver.AuthTokens;
@@ -137,15 +137,15 @@ public class Neo4jDriverConfiguration {
 }
 ~~~
 
-Ví dụ này dùng các thuộc tính riêng `app.neo4j.*` vì ứng dụng đang tự quản lý cấu hình. `destroyMethod = "close"` yêu cầu Spring đóng driver khi application context dừng.
+This example uses custom `app.neo4j.*` properties because the application is managing the configuration itself. `destroyMethod = "close"` instructs Spring to close the driver when the application context shuts down.
 
-`Driver` là đối tượng dùng chung trong suốt vòng đời ứng dụng và được thiết kế để tái sử dụng giữa các request. Không tạo `GraphDatabase.driver(...)` trong từng method truy vấn. Việc tạo driver mới liên tục làm tăng chi phí kết nối và gây khó khăn khi quản lý tài nguyên.
+`Driver` is a shared object throughout the application lifecycle and is designed to be reused across requests. Do not call `GraphDatabase.driver(...)` inside individual query methods. Repeatedly creating new drivers increases connection overhead and makes resource management difficult.
 
-Sau khi có `Driver`, có thể tạo `Neo4jClient` bằng `Neo4jClient.create(driver)` như ví dụ phần trước. Driver cần được đóng đúng một lần khi ứng dụng kết thúc; không đóng driver sau mỗi query.
+Once you have a `Driver`, you can create `Neo4jClient` with `Neo4jClient.create(driver)` as shown in the previous section. The driver should be closed exactly once when the application shuts down; do not close the driver after each query.
 
-## 5. Thực thi truy vấn và bind tham số
+## 5. Executing Queries and Binding Parameters
 
-Ví dụ tìm tên một người theo email:
+Example of finding a person's name by email:
 
 ~~~java
 import java.util.Optional;
@@ -176,24 +176,24 @@ public class PersonQueryRepository {
 }
 ~~~
 
-Luồng thực hiện:
+Execution flow:
 
-1. `query(...)` nhận câu Cypher.
-2. `bind(email).to("email")` gắn giá trị Java vào tham số `$email`.
-3. `fetchAs(String.class)` khai báo kiểu kết quả mà caller mong muốn.
-4. `mappedBy(...)` chuyển record thành chuỗi từ cột `name`.
-5. `one()` trả về `Optional<String>` cho trường hợp không có hoặc có một kết quả.
+1. `query(...)` accepts the Cypher query.
+2. `bind(email).to("email")` binds the Java value to the `$email` parameter.
+3. `fetchAs(String.class)` declares the result type expected by the caller.
+4. `mappedBy(...)` converts the record into a string from the `name` column.
+5. `one()` returns `Optional<String>` for the zero-or-one result case.
 
-Dùng tham số thay vì nối chuỗi đầu vào vào Cypher. Điều này tách dữ liệu khỏi cú pháp truy vấn, xử lý đúng các ký tự đặc biệt và giảm nguy cơ Cypher injection.
+Use parameters instead of concatenating input strings into Cypher. This separates data from query syntax, properly handles special characters, and reduces the risk of Cypher injection.
 
-`one()` phù hợp khi điều kiện truy vấn bảo đảm tối đa một record, chẳng hạn email có uniqueness constraint. Nếu query có thể trả về nhiều record, dùng `all()` hoặc giới hạn kết quả có chủ đích; không dùng `one()` để ngầm chọn một record tùy ý.
+`one()` is suitable when the query condition guarantees at most one record, such as an email with a uniqueness constraint. If a query can return multiple records, use `all()` or explicitly limit the results; do not use `one()` to implicitly pick an arbitrary record.
 
-## 6. Các cách đọc kết quả phổ biến
+## 6. Common Ways to Read Results
 
-`Neo4jClient` hỗ trợ nhiều cách lấy kết quả tùy theo số lượng và kiểu dữ liệu:
+`Neo4jClient` supports several ways to retrieve results depending on the count and data type:
 
 ~~~java
-// Tất cả record dưới dạng map
+// All records as maps
 Collection<Map<String, Object>> rows = neo4jClient.query("""
         MATCH (p:Person)
         RETURN p.name AS name, p.email AS email
@@ -203,7 +203,7 @@ Collection<Map<String, Object>> rows = neo4jClient.query("""
 ~~~
 
 ~~~java
-// Một giá trị đã ánh xạ
+// A single mapped value
 Optional<Long> total = neo4jClient.query("""
         MATCH (p:Person)
         RETURN count(p) AS total
@@ -213,20 +213,20 @@ Optional<Long> total = neo4jClient.query("""
     .one();
 ~~~
 
-Các phương thức thường gặp:
+Common methods:
 
-| API | Kết quả | Khi dùng |
+| API | Result | When to use |
 |---|---|---|
-| `fetch().all()` | Collection record dưới dạng map | Cần nhiều cột và muốn xử lý dữ liệu tổng quát |
-| `fetchAs(T.class).mappedBy(...).all()` | Collection kiểu `T` | Cần ánh xạ nhiều record thành DTO hoặc kiểu cụ thể |
-| `fetchAs(T.class).mappedBy(...).one()` | `Optional<T>` | Query có tối đa một record |
-| `fetchAs(T.class).mappedBy(...).first()` | `Optional<T>` đầu tiên | Cần lấy record đầu theo thứ tự query đã xác định |
+| `fetch().all()` | Collection of records as maps | Need multiple columns and want generic data handling |
+| `fetchAs(T.class).mappedBy(...).all()` | Collection of type `T` | Need to map multiple records into DTOs or specific types |
+| `fetchAs(T.class).mappedBy(...).one()` | `Optional<T>` | Query returns at most one record |
+| `fetchAs(T.class).mappedBy(...).first()` | First `Optional<T>` | Need the first record according to a defined query order |
 
-Nếu dùng `first()`, hãy đặt `ORDER BY` trong Cypher khi thứ tự có ý nghĩa. Nếu không có thứ tự, “đầu tiên” không phải một lựa chọn ổn định theo nghiệp vụ.
+If you use `first()`, include `ORDER BY` in Cypher whenever ordering matters. Without an explicit order, "first" is not a stable business choice.
 
-## 7. Bind nhiều tham số
+## 7. Binding Multiple Parameters
 
-Khi query có nhiều tham số, có thể bind từng tham số:
+When a query has multiple parameters, you can bind each one individually:
 
 ~~~java
 return neo4jClient.query("""
@@ -243,7 +243,7 @@ return neo4jClient.query("""
     .all();
 ~~~
 
-Hoặc truyền một map tham số:
+Or pass a parameter map:
 
 ~~~java
 Map<String, Object> parameters = Map.of(
@@ -263,11 +263,11 @@ return neo4jClient.query("""
     .all();
 ~~~
 
-Tên key trong map phải trùng với tên placeholder Cypher nhưng không có dấu `$`. Không truyền map có key thừa hoặc thiếu so với query mà không kiểm tra; quản lý query và tham số cùng một nơi giúp tránh lỗi khi thêm hoặc đổi điều kiện.
+Key names in the map must match the Cypher placeholder names without the `$` prefix. Do not pass a map with extra or missing keys relative to the query without checking; keeping the query and its parameters managed together helps avoid errors when adding or changing conditions.
 
-## 8. Dùng Neo4jClient trong service
+## 8. Using Neo4jClient in a Service
 
-Lớp truy vấn dữ liệu nên trả về kiểu phù hợp với use case. Service phối hợp kết quả với nghiệp vụ:
+The data access layer should return types tailored to the use case. The service coordinates those results with business logic:
 
 ~~~java
 import java.util.Optional;
@@ -290,11 +290,11 @@ public class PersonService {
 }
 ~~~
 
-Ví dụ này giữ chi tiết Cypher trong lớp truy cập dữ liệu và để service quyết định cách xử lý trường hợp không tìm thấy. Với ứng dụng lớn, nên trả về DTO thay vì để service phụ thuộc vào `Map<String, Object>` hoặc kiểu `Record` của driver.
+This example keeps Cypher details inside the data access layer and lets the service decide how to handle a not-found case. In larger applications, return DTOs instead of letting services depend on `Map<String, Object>` or driver `Record` types.
 
-## 9. Transaction và vòng đời tài nguyên
+## 9. Transactions and Resource Lifecycle
 
-`Neo4jClient` sử dụng driver và tham gia cơ chế transaction của Spring Data Neo4j khi được cấu hình trong application context. Với nghiệp vụ gồm nhiều thao tác đọc/ghi cần tính nguyên tử, đặt ranh giới ở tầng service bằng `@Transactional`:
+`Neo4jClient` uses the driver and participates in Spring Data Neo4j's transaction mechanism when configured in the application context. For business logic involving multiple read/write operations that require atomicity, set the boundary at the service layer with `@Transactional`:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -311,49 +311,49 @@ public class PersonCommandService {
 
     @Transactional
     public void updatePersonGraph() {
-        // Gọi các thao tác SDN/Neo4jClient thuộc cùng use case.
+        // Call SDN/Neo4jClient operations belonging to the same use case.
     }
 }
 ~~~
 
-Đảm bảo các thao tác dùng cùng transaction manager và cùng cơ chế quản lý transaction. Nếu tự mở session hoặc transaction trực tiếp từ driver, không giả định chúng tự tham gia transaction Spring đang hoạt động; cần dùng cơ chế tích hợp phù hợp hoặc quản lý transaction driver tường minh.
+Make sure operations use the same transaction manager and transaction management mechanism. If you open sessions or transactions directly from the driver, do not assume they automatically join an active Spring transaction; use the proper integration mechanism or manage driver transactions explicitly.
 
-Với các truy vấn thông thường qua `Neo4jClient`, không cần tự mở một driver `Session` cho mỗi query. Client quản lý việc thực thi qua driver. Khi dùng Java Driver trực tiếp ngoài client, phải quản lý vòng đời `Session` và `Result` theo API driver, đồng thời đóng session sau khi hoàn tất.
+For normal queries through `Neo4jClient`, there is no need to manually open a driver `Session` per query. The client manages execution through the driver. When using the Java Driver directly outside the client, you must manage the `Session` and `Result` lifecycle according to the driver API and close the session when finished.
 
-## 10. Khi nào dùng Neo4jClient thay cho Repository?
+## 10. When to Use Neo4jClient Instead of a Repository?
 
-| Nhu cầu | API nên chọn | Lý do |
+| Need | Recommended API | Reason |
 |---|---|---|
-| CRUD entity theo ID | `Neo4jRepository` | Hợp đồng rõ và ít mã |
-| Tìm entity theo property | Derived query hoặc `@Query` | SDN ánh xạ kết quả thành entity |
-| Truy vấn tổng hợp như `count`, `sum` | `Neo4jClient` | Ánh xạ trực tiếp scalar hoặc DTO |
-| Cypher tùy chỉnh trả về nhiều cột | `Neo4jClient` | Kiểm soát record và kiểu kết quả |
-| Thao tác entity theo API template | `Neo4jTemplate` | Tận dụng mapping metadata của SDN |
-| Tích hợp đặc thù cần API thấp của driver | Neo4j Java Driver | Kiểm soát trực tiếp session và transaction |
+| Entity CRUD by ID | `Neo4jRepository` | Clear contract and minimal boilerplate |
+| Find entities by property | Derived query or `@Query` | SDN maps results to entities |
+| Aggregation queries such as `count`, `sum` | `Neo4jClient` | Maps directly to scalars or DTOs |
+| Custom Cypher returning multiple columns | `Neo4jClient` | Full control over records and result types |
+| Template-style entity operations | `Neo4jTemplate` | Leverages SDN mapping metadata |
+| Specialized integration needing low-level driver API | Neo4j Java Driver | Direct control over sessions and transactions |
 
-Không cần dùng `Neo4jClient` cho mọi truy vấn. Nếu một derived query hoặc repository method thể hiện nghiệp vụ rõ ràng, hãy ưu tiên nó. Chọn client khi bạn cần sự linh hoạt của Cypher hoặc kết quả không phải entity đầy đủ.
+You do not need to use `Neo4jClient` for every query. If a derived query or repository method expresses the business intent clearly, prefer it. Choose the client when you need Cypher flexibility or results that are not full entities.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Tạo `Driver` hoặc `Neo4jClient` trong mỗi request | Tăng chi phí khởi tạo và khó quản lý tài nguyên | Inject bean singleton do Spring quản lý |
-| Tự khai báo client trong khi Boot đã tạo bean | Có thể gây xung đột hoặc thay đổi auto-configuration | Inject bean có sẵn; chỉ tùy chỉnh khi có lý do |
-| Ghi mật khẩu trực tiếp trong source | Lộ thông tin đăng nhập | Dùng biến môi trường hoặc secret store |
-| Nối giá trị người dùng vào Cypher | Có nguy cơ Cypher injection và lỗi escape | Bind bằng `.bind(...).to(...)` hoặc `.bindAll(...)` |
-| Gọi `one()` cho query có thể trả nhiều record | Phát sinh lỗi kích thước kết quả | Dùng `all()` hoặc giới hạn và sắp xếp rõ ràng |
-| Gọi `first()` mà không có `ORDER BY` | Kết quả đầu không ổn định | Xác định thứ tự trong Cypher |
-| Mở driver session thủ công rồi quên đóng | Rò rỉ tài nguyên | Dùng try-with-resources và quản lý transaction phù hợp |
-| Cho rằng client tự tạo schema | Node/constraint/index không tự xuất hiện | Quản lý schema bằng migration hoặc Cypher riêng |
+| Creating `Driver` or `Neo4jClient` per request | Increases initialization overhead and complicates resource management | Inject the Spring-managed singleton bean |
+| Declaring a manual client when Boot already creates the bean | Can cause conflicts or alter auto-configuration | Inject the existing bean; customize only with good reason |
+| Hardcoding passwords in source code | Exposes credentials | Use environment variables or a secret store |
+| Concatenating user values into Cypher | Risk of Cypher injection and escaping bugs | Bind via `.bind(...).to(...)` or `.bindAll(...)` |
+| Calling `one()` on a query that can return multiple records | Causes result size errors | Use `all()` or apply explicit limits and ordering |
+| Calling `first()` without `ORDER BY` | Unstable first result | Define ordering in Cypher |
+| Opening a driver session manually and forgetting to close it | Resource leak | Use try-with-resources and proper transaction management |
+| Assuming the client creates schemas automatically | Nodes/constraints/indexes do not appear on their own | Manage schemas via migrations or separate Cypher scripts |
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. Khi dùng `spring-boot-starter-data-neo4j`, vì sao thường không cần tự tạo `Neo4jClient`?
-2. `Neo4jClient` khác `Neo4jRepository` ở mục đích sử dụng nào?
-3. Vì sao `Driver` nên được dùng chung trong vòng đời ứng dụng?
-4. `.bind(value).to("name")` liên kết với placeholder nào trong Cypher?
-5. Khác biệt giữa `one()`, `first()` và `all()` là gì?
-6. Khi nào nên tạo bean `Neo4jClient` thủ công?
-7. Vì sao không nên tự mở driver session cho từng query khi đã dùng `Neo4jClient`?
+1. When using `spring-boot-starter-data-neo4j`, why do you usually not need to create `Neo4jClient` manually?
+2. How does `Neo4jClient` differ from `Neo4jRepository` in intended use?
+3. Why should `Driver` be shared across the application lifecycle?
+4. Which Cypher placeholder does `.bind(value).to("name")` bind to?
+5. What is the difference between `one()`, `first()`, and `all()`?
+6. When should you create a `Neo4jClient` bean manually?
+7. Why should you avoid opening a driver session per query when using `Neo4jClient`?
 
-Trong ứng dụng Spring Boot, hãy để cấu hình tự động cung cấp `Neo4jClient` và inject nó qua constructor. Chỉ tự tạo client khi bạn đang quản lý cấu hình driver thủ công hoặc cần một cấu hình riêng có chủ đích. Luôn bind giá trị, chọn kiểu fetch phù hợp và đặt transaction ở ranh giới nghiệp vụ.
+In a Spring Boot application, let auto-configuration provide `Neo4jClient` and inject it via constructor. Only create the client manually when managing driver configuration yourself or when you intentionally need a custom setup. Always bind parameter values, choose the appropriate fetch method, and place transactions at business boundaries.

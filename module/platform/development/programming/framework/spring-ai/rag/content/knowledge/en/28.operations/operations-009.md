@@ -1,73 +1,73 @@
-# Tài liệu hóa quyền truy cập, vòng đời dữ liệu và quy trình xử lý sự cố
+# Documenting Access Controls, Data Lifecycle, and Incident Response Procedures
 
-Một ứng dụng Retrieval-Augmented Generation (RAG) không chỉ vận hành một chat model và một vector store. Nó tiếp nhận tài liệu từ nhiều nguồn, biến đổi nội dung thành chunk và embedding, lưu metadata, truy xuất theo câu hỏi, đưa bằng chứng vào prompt, rồi trả lời cho một người dùng có phạm vi quyền cụ thể. Nếu quyền truy cập chỉ được kiểm tra ở giao diện hoặc chỉ áp dụng lúc nạp tài liệu, hệ thống có thể đưa dữ liệu sai tenant vào context. Nếu tài liệu bị thu hồi nhưng vector, cache hoặc bản sao vẫn còn, nội dung đó có thể tiếp tục xuất hiện trong câu trả lời. Khi xảy ra rò rỉ hoặc dữ liệu bị hỏng, nhóm vận hành cần một quy trình có thể thực hiện ngay.
+A Retrieval-Augmented Generation (RAG) application does not merely operate a chat model and a vector store. It ingests documents from multiple sources, transforms content into chunks and embeddings, persists metadata, retrieves per query, injects evidence into prompts, and responds to users with specific permission scopes. If access controls are checked only at the UI or applied only during ingestion, the system can place wrong-tenant data into context. If a document is revoked while vectors, caches, or copies remain, that content can continue appearing in answers. When a leak or data corruption occurs, operations teams need procedures they can execute immediately.
 
-Trong **SPRING_AI_RAG**, tài liệu vận hành cần mô tả rõ ai được đọc, nạp, sửa, xóa và quản trị tài liệu; dữ liệu đi qua những hệ thống nào; trạng thái nào cho phép truy xuất; cách thu hồi quyền và xóa dữ liệu; cách ghi audit; và ai phải làm gì khi có sự cố. Spring AI cung cấp các abstraction như **Document**, **VectorStore**, **SearchRequest**, **ChatClient** và các thành phần retrieval. Ứng dụng vẫn phải thiết kế authorization policy, data lifecycle, retention, audit trail, incident response và quy trình khôi phục phù hợp với dữ liệu cùng trách nhiệm của tổ chức.
+In **SPRING_AI_RAG**, operational documentation must clearly describe who may read, ingest, edit, delete, and administer documents; which systems data traverses; which states permit retrieval; how access is revoked and data is deleted; how audits are recorded; and who does what during an incident. Spring AI provides abstractions such as **Document**, **VectorStore**, **SearchRequest**, **ChatClient**, and retrieval components. The application must still design authorization policies, data lifecycles, retention, audit trails, incident response, and recovery procedures tailored to the organization's data and responsibilities.
 
-## 1. Phạm vi tài liệu vận hành RAG
+## 1. Scope of RAG Operational Documentation
 
-Tài liệu vận hành cần bao phủ toàn bộ vòng đời dữ liệu và request:
+Operational documentation must cover the entire data and request lifecycle:
 
-1. Nguồn dữ liệu và chủ sở hữu nội dung.
-2. Phân loại dữ liệu và mục đích được phép sử dụng.
-3. Danh tính người dùng, service account và quyền quản trị.
-4. Ingestion, parsing, chunking, embedding và indexing.
-5. Authorization trước retrieval và trước khi hiển thị citation.
-6. Lưu trữ prompt, history, cache, trace và evaluation artifacts.
-7. Retention, archive, revoke, delete và legal hold.
-8. Audit, giám sát, cảnh báo và xử lý sự cố.
-9. Backup, restore, kiểm tra tính toàn vẹn và diễn tập.
+1. Data sources and content owners.
+2. Data classification and permitted purposes of use.
+3. User identities, service accounts, and administrative privileges.
+4. Ingestion, parsing, chunking, embedding, and indexing.
+5. Authorization prior to retrieval and prior to displaying citations.
+6. Storage of prompts, histories, caches, traces, and evaluation artifacts.
+7. Retention, archiving, revocation, deletion, and legal holds.
+8. Auditing, monitoring, alerting, and incident handling.
+9. Backup, restoration, integrity checks, and drills.
 
-Tài liệu phải xác định owner, người thực hiện, người phê duyệt, hệ thống liên quan, điều kiện bắt đầu, kết quả mong đợi và bằng chứng cần lưu cho mỗi quy trình. Một danh sách nguyên tắc chung không đủ để trực ca thực hiện khi có sự cố.
+Documentation must identify the owner, operator, approver, involved systems, entry conditions, expected outcomes, and required evidence for every procedure. A list of general principles is not enough for an on-call responder to act during an incident.
 
-## 2. Phân loại dữ liệu trước khi cấp quyền
+## 2. Classifying Data Before Granting Access
 
-Không phải tài liệu nào trong corpus cũng có cùng mức độ nhạy cảm. Nên định nghĩa các lớp dữ liệu và quy tắc xử lý tương ứng. Ví dụ:
+Not every document in the corpus carries the same sensitivity. Define data classes and corresponding handling rules. For example:
 
-| Lớp dữ liệu | Ví dụ | Quy tắc truy cập và vận hành |
+| Data class | Examples | Access and operational rules |
 |---|---|---|
-| Public | Tài liệu đã công bố công khai | Có thể truy cập rộng theo điều kiện sử dụng |
-| Internal | Hướng dẫn nội bộ không nhạy cảm | Chỉ người dùng nội bộ đã xác thực |
-| Confidential | Hợp đồng, chính sách chưa công bố, dữ liệu khách hàng | Cần nhóm/tenant/thuộc tính quyền phù hợp |
-| Restricted | Hồ sơ cá nhân nhạy cảm, bí mật kinh doanh, dữ liệu có giới hạn đặc biệt | Quyền tối thiểu, phê duyệt bổ sung, audit chi tiết và retention nghiêm ngặt |
+| Public | Publicly published documentation | Broadly accessible under terms of use |
+| Internal | Non-sensitive internal guides | Authenticated internal users only |
+| Confidential | Contracts, unpublished policies, customer data | Requires matching groups/tenant/permission attributes |
+| Restricted | Sensitive personal records, trade secrets, specially restricted data | Least privilege, additional approvals, detailed auditing, and strict retention |
 
-Tên lớp và cách phân loại cần khớp chính sách dữ liệu của tổ chức. Không dùng nhãn “internal” thay cho việc xác định quyền cụ thể. Hai tài liệu cùng lớp Confidential vẫn có thể thuộc hai tenant hoặc hai nhóm người dùng không được phép xem chéo.
+Class names and taxonomy must match organizational data policies. Do not use an "internal" label as a substitute for explicit access definitions. Two documents in the same Confidential class may still belong to different tenants or user groups prohibited from viewing each other's data.
 
-Mỗi tài liệu nên có metadata tối thiểu:
+Every document should carry minimum metadata:
 
-- **document_id** ổn định.
-- **source_id** hoặc hệ thống nguồn.
-- **tenant_id** hoặc phạm vi tổ chức nếu có.
+- Stable **document_id**.
+- **source_id** or source system.
+- **tenant_id** or organizational scope if applicable.
 - **classification**.
-- **owner** hoặc nhóm chịu trách nhiệm nội dung.
-- **allowed_groups**/**access_policy_ref** theo thiết kế.
-- **status** và **effective_from**/**effective_to**.
-- **document_version** và **content_hash**.
-- **ingestion_run_id** cùng thời điểm ingest.
+- **owner** or group accountable for the content.
+- **allowed_groups**/**access_policy_ref** per design.
+- **status** and **effective_from**/**effective_to**.
+- **document_version** and **content_hash**.
+- **ingestion_run_id** along with ingestion timestamp.
 
-Metadata chỉ là dữ liệu đầu vào cho policy. Việc có allowed_groups trong document không tự bảo đảm truy xuất an toàn nếu query filter bị bỏ qua hoặc metadata bị ghi sai.
+Metadata is merely input to policy. Having allowed_groups on a document does not guarantee safe retrieval if query filters are skipped or metadata was written wrongly.
 
-## 3. Xác định chủ thể, vai trò và trách nhiệm
+## 3. Defining Principals, Roles, and Responsibilities
 
-Nên tách quyền của người dùng cuối khỏi quyền của các service vận hành pipeline.
+Separate end-user permissions from the permissions of services operating the pipeline.
 
-| Chủ thể | Trách nhiệm | Quyền tối thiểu |
+| Principal | Responsibility | Minimum privileges |
 |---|---|---|
-| End user | Đặt câu hỏi và xem câu trả lời/evidence được phép | Truy vấn trong phạm vi đã cấp |
-| Content owner | Xác nhận nguồn, hiệu lực và quyền của tài liệu | Đề nghị publish, sửa, revoke |
-| Ingestion service | Đọc nguồn, tạo document/chunk và cập nhật index | Đọc nguồn được chỉ định, ghi collection tương ứng |
-| RAG runtime service | Truy xuất và tạo câu trả lời | Search theo policy; không tự quản trị nguồn |
-| Reviewer/auditor | Điều tra, đánh giá và kiểm tra bằng chứng | Read-only theo phạm vi được phê duyệt |
-| Platform operator | Vận hành hạ tầng, backup, restore và sự cố | Quyền quản trị kỹ thuật có kiểm soát |
-| Security/privacy owner | Phê duyệt policy, điều tra sự cố dữ liệu | Quyền audit và điều phối theo trách nhiệm |
+| End user | Ask questions and view permitted answers/evidence | Query within granted scope |
+| Content owner | Confirm source, validity, and document permissions | Request publish, edit, revoke |
+| Ingestion service | Read sources, create documents/chunks, update indexes | Read designated sources, write corresponding collections |
+| RAG runtime service | Retrieve and generate answers | Search per policy; cannot self-administer sources |
+| Reviewer/auditor | Investigate, evaluate, and inspect evidence | Read-only within approved scope |
+| Platform operator | Operate infrastructure, backups, restores, and incidents | Controlled technical administrative privileges |
+| Security/privacy owner | Approve policies, investigate data incidents | Audit privileges and coordinate per accountability |
 
-Không dùng một service account toàn quyền cho ingestion, retrieval, delete và backup nếu có thể tách thành các identity riêng. Quyền xóa index hoặc thay đổi ACL nên giới hạn cho service/role được phê duyệt và phải có audit.
+Never share one over-privileged service account across ingestion, retrieval, deletion, and backup when separate identities can be used. Privileges to delete indexes or alter ACLs must be restricted to approved services/roles and audited.
 
-## 4. Thiết kế authorization theo RBAC và ABAC
+## 4. Designing Authorization with RBAC and ABAC
 
-RBAC (Role-Based Access Control) gán quyền theo vai trò như nhân viên, quản lý, reviewer hoặc administrator. ABAC (Attribute-Based Access Control) quyết định dựa trên thuộc tính của principal, tài liệu và môi trường, ví dụ tenant, department, classification, project, thời gian hiệu lực hoặc trạng thái tài liệu.
+RBAC (Role-Based Access Control) assigns permissions by roles such as employee, manager, reviewer, or administrator. ABAC (Attribute-Based Access Control) decides based on attributes of the principal, document, and environment, such as tenant, department, classification, project, effective dates, or document status.
 
-Trong RAG, một quyết định truy cập thường cần kết hợp:
+In RAG, an access decision typically combines:
 
 \[
 Allow = PrincipalPermission
@@ -77,31 +77,31 @@ Allow = PrincipalPermission
 \land PurposeAllowed
 \]
 
-Đây là mô hình logic minh họa. Policy thực tế có thể phức tạp hơn và cần xử lý deny override, delegation, emergency access hoặc quan hệ theo dự án.
+This is an illustrative logical model. Production policies may be more complex and handle deny overrides, delegation, emergency access, or project-based relationships.
 
-Ví dụ: người dùng thuộc tenant A có role SUPPORT_AGENT, được phép đọc tài liệu hướng dẫn hỗ trợ của tenant A ở trạng thái PUBLISHED. Người đó không được đọc hợp đồng Restricted của tenant A chỉ vì cùng tenant; cần kiểm tra thêm classification và nhóm quyền.
+Example: a user in tenant A with role SUPPORT_AGENT is permitted to read tenant A's support guides in PUBLISHED status. That user may not read tenant A's Restricted contracts merely by sharing the tenant; classification and permission groups must also be checked.
 
-Không để LLM quyết định người dùng có quyền đọc tài liệu. Model có thể hỗ trợ phân loại hoặc đề xuất, nhưng authorization phải được thực thi bởi code/policy service đáng tin cậy.
+Never let the LLM decide whether a user has permission to read a document. The model may assist with classification or suggestions, but authorization must be enforced by trusted code/policy services.
 
-## 5. Kiểm tra quyền ở nhiều ranh giới
+## 5. Checking Permissions Across Multiple Boundaries
 
-Một kiểm tra ở đầu request không đủ nếu dữ liệu có thể thay đổi hoặc có nhiều đường truy cập. Cần kiểm soát ở các ranh giới chính:
+A single check at the start of a request is insufficient if data can change or multiple access paths exist. Enforce controls at key boundaries:
 
-1. **API boundary:** xác thực token/session và xác định principal.
-2. **Conversation boundary:** xác minh người dùng được phép đọc history/session.
-3. **Retrieval boundary:** tạo metadata filter từ security context và áp dụng policy cho từng nguồn.
-4. **Post-retrieval boundary:** kiểm tra lại document status, tenant, classification và ACL trước khi tạo context.
-5. **Citation boundary:** xác minh người dùng còn quyền mở nguồn tại thời điểm trả citation.
-6. **Cache boundary:** phân vùng cache theo tenant, policy và phạm vi quyền.
-7. **Operations boundary:** kiểm soát ai được xem trace, prompt, document snapshot và backup.
+1. **API boundary:** authenticate tokens/sessions and resolve the principal.
+2. **Conversation boundary:** verify the user is allowed to read the history/session.
+3. **Retrieval boundary:** build metadata filters from the security context and apply policy per source.
+4. **Post-retrieval boundary:** recheck document status, tenant, classification, and ACLs before building context.
+5. **Citation boundary:** verify the user still has permission to open the source when returning citations.
+6. **Cache boundary:** partition caches by tenant, policy, and permission scope.
+7. **Operations boundary:** control who may view traces, prompts, document snapshots, and backups.
 
-Kiểm tra lại sau retrieval có ích để phòng lỗi filter hoặc dữ liệu cũ, nhưng không thay thế filter phía backend. Nếu backend trả về tài liệu ngoài quyền, không được đưa tài liệu đó vào prompt dù bước sau có ý định loại bỏ; nội dung đã có thể bị ghi log, cache hoặc xử lý ở tầng khác.
+Post-retrieval checks are valuable as a safeguard against filter bugs or stale data, yet never replace backend filtering. If the backend returns an unauthorized document, never feed it into the prompt even if a later step intends to filter it out; the content might already be logged, cached, or processed at another layer.
 
-## 6. Tạo metadata filter từ security context
+## 6. Building Metadata Filters from the Security Context
 
-Với Spring AI, **VectorStore** và **SearchRequest** cho phép truyền điều kiện tìm kiếm/metadata filter theo khả năng của adapter. Filter phải được tạo từ principal đã xác thực ở server.
+In Spring AI, **VectorStore** and **SearchRequest** allow passing search criteria/metadata filters per adapter capabilities. Filters must be constructed from the server-authenticated principal.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
@@ -116,30 +116,30 @@ List<Document> candidates =
     vectorStore.similaritySearch(request);
 ~~~
 
-Ví dụ dùng chuỗi filter minh họa và cần thay bằng cách dựng filter an toàn của backend. Không nối trực tiếp tenant hoặc group do client gửi vào expression; phải lấy chúng từ principal/policy đã xác thực và escape/parameterize theo cú pháp adapter. Không phải mọi vector store hỗ trợ cùng toán tử hoặc cùng kiểu metadata.
+This example uses an illustrative filter string and should be replaced with your backend's safe filter construction. Never concatenate client-supplied tenant or group values directly into expressions; derive them from the authenticated principal/policy and escape/parameterize per adapter syntax. Not every vector store supports identical operators or metadata types.
 
-Nếu truy vấn nhiều nguồn, mỗi retriever phải nhận cùng security scope hoặc policy tương đương. Một nguồn SQL an toàn không làm cho nguồn vector tự động an toàn.
+When querying multiple sources, every retriever must receive the same security scope or equivalent policy. One secure SQL source does not automatically make a vector source secure.
 
-## 7. Quy trình cấp, thay đổi và thu hồi quyền
+## 7. Granting, Modifying, and Revoking Access Procedures
 
-Quyền truy cập thay đổi khi nhân viên chuyển nhóm, khách hàng đổi tenant, dự án kết thúc hoặc tài liệu chuyển classification.
+Access permissions change when employees switch teams, customers change tenants, projects end, or documents are reclassified.
 
-Một quy trình chuẩn:
+A standard workflow:
 
-1. Yêu cầu cấp/thay đổi/thu hồi quyền có người yêu cầu và lý do.
-2. Chủ sở hữu dữ liệu hoặc người phê duyệt xác nhận phạm vi.
-3. IAM/identity service cập nhật group, role hoặc attribute.
-4. Policy service cập nhật quyết định truy cập.
-5. Cache quyền và retrieval cache được invalidation theo chính sách.
-6. Các session đang mở được xử lý theo yêu cầu: kiểm tra lại quyền ở mỗi request hoặc revoke session.
-7. Audit ghi actor, subject, quyền cũ/mới, thời điểm và approval reference.
-8. Kiểm tra truy cập sau thay đổi bằng test account hoặc policy simulation.
+1. Access grant/change/revocation request includes requester and rationale.
+2. Data owner or approver confirms scope.
+3. IAM/identity service updates groups, roles, or attributes.
+4. Policy service updates access decisions.
+5. Permission caches and retrieval caches are invalidated per policy.
+6. Active sessions are handled per requirement: recheck permissions per request or revoke sessions.
+7. Audit logs record actor, subject, old/new permissions, timestamp, and approval reference.
+8. Verify access post-change using test accounts or policy simulation.
 
-Thu hồi quyền cần có hiệu lực trong khoảng thời gian xác định. Không chờ đến lần rebuild vector index tiếp theo mới chặn người dùng. ACL nên được áp dụng ở runtime dựa trên trạng thái quyền mới nhất; metadata index có thể cần đồng bộ để tăng hiệu năng nhưng không nên là nguồn duy nhất quyết định quyền.
+Permission revocations must take effect within a bounded timeframe. Never wait until the next vector index rebuild to block a user. ACLs must be enforced at runtime against the latest permission state; index metadata may be synced for performance yet must never be the sole source deciding permissions.
 
-## 8. Vòng đời dữ liệu từ nguồn đến câu trả lời
+## 8. Data Lifecycle from Source to Answer
 
-Một tài liệu có thể đi qua các trạng thái:
+A document may pass through these states:
 
 ~~~mermaid
 stateDiagram-v2
@@ -160,378 +160,378 @@ stateDiagram-v2
     DELETED --> [*]
 ~~~
 
-Tên trạng thái là ví dụ cho state machine của ứng dụng. Mỗi chuyển trạng thái cần điều kiện, actor được phép, thời điểm, lý do và audit event. Không nên cho phép bất kỳ người dùng nào tự đổi status metadata trong vector store.
+State names are examples for an application state machine. Every transition needs preconditions, permitted actors, timestamps, rationale, and an audit event. Never allow arbitrary users to alter status metadata directly in the vector store.
 
-| Trạng thái | Ý nghĩa | Có được retrieval không? |
+| State | Meaning | Retrievable? |
 |---|---|---|
-| DISCOVERED | Đã phát hiện nguồn, chưa ingest | Không |
-| INGESTING | Đang đọc/chuyển đổi/embedding | Không |
-| VALIDATING | Đang kiểm tra metadata, ACL, nội dung và index | Không |
-| PUBLISHED | Đã kiểm tra và được phép sử dụng | Có, nếu principal đủ quyền |
-| QUARANTINED | Có lỗi hoặc nghi vấn cần điều tra | Không |
-| SUPERSEDED | Có phiên bản mới thay thế | Không, trừ nhu cầu lịch sử được phê duyệt |
-| REVOKED | Bị thu hồi do quyền, nội dung hoặc sự cố | Không |
-| EXPIRED | Hết thời hạn hiệu lực | Không |
-| ARCHIVED | Lưu theo retention, không phục vụ truy xuất thông thường | Không |
-| DELETED | Đã xóa theo quy trình và xác minh | Không |
+| DISCOVERED | Source detected, not yet ingested | No |
+| INGESTING | Reading/transforming/embedding in progress | No |
+| VALIDATING | Validating metadata, ACLs, content, and index | No |
+| PUBLISHED | Verified and approved for use | Yes, if principal has permission |
+| QUARANTINED | Error or anomaly requiring investigation | No |
+| SUPERSEDED | Replaced by a newer version | No, except approved historical needs |
+| REVOKED | Revoked due to permissions, content, or incident | No |
+| EXPIRED | Effective period ended | No |
+| ARCHIVED | Retained per retention policy, not served for normal retrieval | No |
+| DELETED | Deleted per workflow and verified | No |
 
-## 9. Ingestion và publish an toàn
+## 9. Safe Ingestion and Publishing
 
-Một document chỉ nên được publish sau khi vượt qua các bước kiểm tra:
+A document should be published only after passing verification steps:
 
-- Nguồn và content owner được xác định.
-- Quyền đọc nguồn của ingestion service hợp lệ.
-- Classification và ACL metadata được gán từ nguồn tin cậy.
-- Parser không báo lỗi nghiêm trọng hoặc nội dung bị cắt ngoài dự kiến.
-- Document version, source ID và content hash được tạo.
-- Chunking giữ cấu trúc cần thiết và metadata được kế thừa đúng.
-- Embedding model/index dimension tương thích.
-- Index write hoàn tất và số lượng document/chunk được kiểm tra.
-- Retrieval smoke test xác minh filter và source provenance.
-- Trạng thái được chuyển sang PUBLISHED sau khi validation thành công.
+- Source and content owner are identified.
+- Ingestion service's source read permissions are valid.
+- Classification and ACL metadata are assigned from trusted sources.
+- Parser reported no critical errors or unexpected truncation.
+- Document version, source ID, and content hash are generated.
+- Chunking preserves necessary structure and inherits metadata accurately.
+- Embedding model/index dimensions are compatible.
+- Index writes complete and document/chunk counts are verified.
+- Retrieval smoke tests verify filters and source provenance.
+- Status transitions to PUBLISHED after validation succeeds.
 
-Nếu validation thất bại, chuyển document sang QUARANTINED, ghi lỗi và không cho retrieval sử dụng. Không publish một phần index chỉ vì một số chunk đã được ghi thành công.
+If validation fails, transition the document to QUARANTINED, record the error, and exclude it from retrieval. Never publish a partial index merely because some chunks wrote successfully.
 
-Với update, nên ingest phiên bản mới vào generation hoặc namespace riêng, kiểm tra rồi promote. Khi promote thành công, đánh dấu phiên bản cũ SUPERSEDED; nếu có lỗi, giữ bản đang phục vụ và rollback.
+For updates, ingest the new version into a separate generation or namespace, validate, and then promote. Upon successful promotion, mark the old version SUPERSEDED; on failure, keep the serving version and roll back.
 
-## 10. Retention, archive và legal hold
+## 10. Retention, Archiving, and Legal Hold
 
-Retention xác định dữ liệu được giữ trong bao lâu và khi nào phải xóa. Chính sách phải áp dụng cho cả tài liệu gốc và dữ liệu phát sinh:
+Retention defines how long data is kept and when it must be deleted. Policies must apply to both original documents and derived data:
 
-- File nguồn và bản sao tải về.
-- Text đã parse, OCR output và metadata.
-- Chunks và embeddings trong vector store.
-- Search result cache và query embedding cache.
-- Conversation history, summaries và memory.
-- Prompt/completion logs, traces và evaluation records.
-- Backup, snapshot và bản sao phục hồi.
+- Source files and downloaded copies.
+- Parsed text, OCR outputs, and metadata.
+- Chunks and embeddings in the vector store.
+- Search result caches and query embedding caches.
+- Conversation histories, summaries, and memory.
+- Prompt/completion logs, traces, and evaluation records.
+- Backups, snapshots, and recovery copies.
 
-Retention period phụ thuộc loại dữ liệu, mục đích xử lý, hợp đồng và quy định áp dụng. Tài liệu này không đặt một thời hạn chung cho mọi corpus. Data owner và privacy/legal owner phải xác định lịch lưu cùng căn cứ phù hợp.
+Retention periods depend on data type, processing purpose, contracts, and applicable regulations. This document does not prescribe a single duration for every corpus. Data owners and privacy/legal owners must set retention schedules with appropriate justification.
 
-Legal hold là trạng thái tạm dừng xóa theo yêu cầu pháp lý/điều tra đã được phê duyệt. Khi có legal hold, hệ thống cần ghi phạm vi, người phê duyệt, ngày bắt đầu, điều kiện kết thúc và nơi lưu. Không tự xóa dữ liệu đang thuộc phạm vi hold; đồng thời vẫn cần giới hạn quyền truy cập và mục đích sử dụng.
+A legal hold is a suspension of deletion under an approved legal/investigative mandate. Under a legal hold, the system must record scope, approver, start date, release conditions, and storage location. Never automatically delete data under hold; meanwhile, continue restricting access and permitted usage.
 
-## 11. Thu hồi tài liệu và xóa dữ liệu xuyên suốt pipeline
+## 11. Document Revocation and End-to-End Pipeline Deletion
 
-Xóa file nguồn không đồng nghĩa dữ liệu đã biến mất khỏi RAG. Nội dung có thể còn trong vector store, cache, history, trace, index replica hoặc backup.
+Deleting a source file does not mean data has disappeared from RAG. Content may remain in the vector store, caches, histories, traces, index replicas, or backups.
 
-Một quy trình revoke/delete:
+A revoke/delete workflow:
 
-1. Nhận yêu cầu từ content owner, privacy/security hoặc hệ thống nguồn.
-2. Xác minh document ID, tenant, version và phạm vi xóa.
-3. Kiểm tra legal hold và yêu cầu retention.
-4. Đánh dấu document là REVOKED hoặc DELETION_PENDING để chặn retrieval ngay.
-5. Invalidate retrieval cache, context cache và answer cache liên quan.
-6. Xóa document/chunk/embedding khỏi active index và các replica theo khả năng backend.
-7. Xóa hoặc xử lý bản text parse, OCR và file staging theo retention policy.
-8. Xử lý summaries, conversation artifacts hoặc evaluation samples có chứa nội dung bị xóa theo policy.
-9. Ghi tombstone/deletion event để ngăn ingestion job cũ đưa dữ liệu trở lại.
-10. Xác minh bằng truy vấn theo ID/hash và kiểm tra các nguồn lưu trữ liên quan.
-11. Ghi kết quả, phần chưa thể xóa ngay và lịch xử lý backup expiry.
+1. Receive request from content owner, privacy/security, or source system.
+2. Verify document ID, tenant, version, and deletion scope.
+3. Check legal holds and retention obligations.
+4. Mark the document REVOKED or DELETION_PENDING to block retrieval immediately.
+5. Invalidate related retrieval caches, context caches, and answer caches.
+6. Delete documents/chunks/embeddings from the active index and replicas per backend capabilities.
+7. Delete or handle parsed text, OCR artifacts, and staging files per retention policy.
+8. Handle summaries, conversation artifacts, or evaluation samples containing deleted content per policy.
+9. Record a tombstone/deletion event so older ingestion jobs cannot reintroduce the data.
+10. Verify via ID/hash queries and check related storage systems.
+11. Log outcomes, any portions not immediately deletable, and backup expiry schedules.
 
-Với backup bất biến, có thể không xóa riêng từng bản ghi ngay lập tức. Khi đó cần cô lập backup, hạn chế restore, áp dụng deletion ledger sau khi phục hồi và để dữ liệu hết hạn theo lịch backup đã phê duyệt. Không tuyên bố xóa hoàn toàn nếu bản sao còn tồn tại.
+For immutable backups, individual records may not be immediately deletable. In that case, isolate backups, restrict restores, reapply the deletion ledger upon restoration, and let data expire on the approved backup schedule. Never claim complete deletion while copies still exist.
 
-## 12. Audit trail cho truy cập và thay đổi dữ liệu
+## 12. Audit Trails for Data Access and Mutations
 
-Audit trail giúp trả lời ai đã làm gì, trên đối tượng nào, khi nào và theo lý do nào. Các sự kiện quan trọng:
+Audit trails answer who did what, to which object, when, and for what reason. Key events include:
 
-- Đọc hoặc export tài liệu nhạy cảm.
-- Thay đổi ACL, classification hoặc owner.
-- Ingest, publish, update, supersede, revoke và delete.
-- Thay đổi index alias, collection hoặc generation.
-- Truy cập trace, prompt, conversation memory và backup.
-- Thay đổi model/prompt/pipeline có ảnh hưởng tới xử lý dữ liệu.
-- Thực hiện emergency access hoặc break-glass.
-- Xử lý incident và phê duyệt khôi phục.
+- Reading or exporting sensitive documents.
+- Modifying ACLs, classifications, or owners.
+- Ingesting, publishing, updating, superseding, revoking, and deleting.
+- Changing index aliases, collections, or generations.
+- Accessing traces, prompts, conversation memory, and backups.
+- Changing models/prompts/pipelines affecting data processing.
+- Executing emergency or break-glass access.
+- Incident handling and recovery approvals.
 
-Một audit event nên có:
+An audit event should include:
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
-| event_id | ID duy nhất |
-| timestamp | Thời điểm UTC |
-| actor_id/actor_type | Người hoặc service thực hiện |
-| action | Hành động |
-| object_type/object_id | Đối tượng chịu tác động |
-| tenant/scope | Phạm vi phù hợp, có thể giả danh |
+| event_id | Unique ID |
+| timestamp | UTC timestamp |
+| actor_id/actor_type | Person or service performing the action |
+| action | Action performed |
+| object_type/object_id | Target object affected |
+| tenant/scope | Appropriate scope, pseudonymized if needed |
 | result | Success/denied/failure |
-| reason/ticket | Lý do hoặc mã yêu cầu |
-| trace/request_id | Liên kết request nếu có |
-| before/after reference | Tham chiếu thay đổi, tránh lưu nội dung nhạy cảm không cần thiết |
+| reason/ticket | Rationale or ticket ID |
+| trace/request_id | Request correlation if applicable |
+| before/after reference | Change references, avoiding unnecessary sensitive content |
 
-Audit log cần chống sửa đổi trái phép, có quyền đọc riêng và retention rõ ràng. Không ghi credential, full prompt hoặc toàn bộ document body vào audit chỉ để có thêm chi tiết. Với hành động bị từ chối, vẫn ghi event đủ để phát hiện probing hoặc truy cập bất thường.
+Audit logs must be tamper-resistant, have separate read permissions, and have clear retention. Never log credentials, full prompts, or full document bodies into audit logs merely for extra detail. For denied actions, still record enough event details to detect probing or anomalous access.
 
-## 13. Phân biệt audit log, application log, trace và metric
+## 13. Distinguishing Audit Logs, Application Logs, Traces, and Metrics
 
-Các loại telemetry có mục đích khác nhau:
+Telemetry types serve distinct purposes:
 
-| Loại | Dùng để | Nội dung phù hợp |
+| Type | Used for | Appropriate content |
 |---|---|---|
-| Audit log | Chứng minh hành động và thay đổi | Actor, action, object, result, approval |
-| Application log | Điều tra lỗi runtime | Error code, stage, exception đã lọc dữ liệu |
-| Trace | Theo dõi một request qua nhiều service | Span, duration, stage, request/manifest references |
-| Metric | Theo dõi xu hướng và SLO | Count, duration, error rate, queue size |
+| Audit log | Proving actions and changes | Actor, action, object, result, approval |
+| Application log | Investigating runtime errors | Error codes, stage, sanitized exceptions |
+| Trace | Following a request across services | Spans, durations, stages, request/manifest references |
+| Metric | Monitoring trends and SLOs | Counts, durations, error rates, queue sizes |
 
-Không dùng metric tag có cardinality cao như raw query, user ID, document ID hoặc conversation ID. Không dùng application log thay audit log vì log có thể bị rotate, sampling hoặc thiếu bảo đảm toàn vẹn.
+Never use high-cardinality metric tags such as raw queries, user IDs, document IDs, or conversation IDs. Never use application logs as a substitute for audit logs because logs can be rotated, sampled, or lack integrity guarantees.
 
-Trace có thể chứa ID giúp liên kết tới audit event nhưng không nên chứa tài liệu nhạy cảm theo mặc định. Khi điều tra, người vận hành mở evidence thông qua service kiểm tra ACL, không truy cập thẳng object store bằng quyền rộng.
+Traces may carry IDs linking to audit events but should not contain sensitive documents by default. During investigations, operators view evidence through ACL-enforced services rather than accessing object stores directly with broad privileges.
 
-## 14. Mô hình xử lý sự cố
+## 14. Incident Handling Model
 
-Incident response cần có người chỉ huy, người điều tra kỹ thuật, người phụ trách dữ liệu và người liên lạc với stakeholder. Tổ chức có thể dùng các mức severity khác nhau; ví dụ:
+Incident response requires an incident commander, technical investigators, a data owner, and stakeholder communications. Organizations may define severity tiers; for example:
 
-| Mức | Ví dụ | Phản ứng |
+| Level | Examples | Response |
 |---|---|---|
-| SEV-1 Critical | Rò rỉ dữ liệu chéo tenant, lộ Restricted data, credential bị chiếm quyền có phạm vi rộng | Kích hoạt incident command, containment ngay, thông báo theo policy |
-| SEV-2 High | ACL/filter sai trên một nhóm tài liệu, index bị poisoning, deletion không được áp dụng | Dừng nhánh ảnh hưởng, khoanh vùng, điều tra ưu tiên |
-| SEV-3 Medium | Retrieval sai nguồn, index thiếu dữ liệu, latency/error tăng nhưng chưa có dấu hiệu lộ dữ liệu | Giảm tác động, khôi phục service và theo dõi |
-| SEV-4 Low | Lỗi tài liệu đơn lẻ hoặc cảnh báo chưa gây ảnh hưởng người dùng | Xử lý theo ticket/runbook thông thường |
+| SEV-1 Critical | Cross-tenant data leak, Restricted data exposure, broad credential compromise | Activate incident command, immediate containment, notify per policy |
+| SEV-2 High | Wrong ACL/filter on a document group, index poisoning, unapplied deletions | Halt affected branch, isolate, priority investigation |
+| SEV-3 Medium | Retrieval pulling wrong sources, index missing data, rising latency/errors without exposure | Mitigate impact, restore service, and monitor |
+| SEV-4 Low | Single-document error or alert with no user impact | Handle through standard tickets/runbooks |
 
-Severity phải dựa trên phạm vi, độ nhạy cảm, khả năng khai thác và tác động. Một sự cố nhỏ về số lượng vẫn có thể là SEV-1 nếu liên quan dữ liệu đặc biệt nhạy cảm.
+Severity must reflect scope, sensitivity, exploitability, and impact. A small incident by volume can still be SEV-1 if it involves highly sensitive data.
 
-## 15. Quy trình phản ứng sự cố chung
+## 15. General Incident Response Workflow
 
-Một quy trình chuẩn có thể gồm sáu giai đoạn:
+A standard workflow can comprise six phases:
 
-1. **Detect:** nhận alert, báo cáo người dùng, audit anomaly hoặc kiểm tra phát hiện lỗi.
-2. **Triage:** xác định loại sự cố, thời điểm bắt đầu, phạm vi, tenant, tài liệu và severity.
-3. **Contain:** chặn truy cập, revoke credential, tắt route/index/feature hoặc cô lập nguồn bị ảnh hưởng.
-4. **Eradicate:** loại bỏ nguyên nhân, tài liệu độc hại, cấu hình sai hoặc quyền thừa.
-5. **Recover:** khôi phục từ index/corpus đã xác minh, kiểm tra quyền và chất lượng trước khi mở lại.
-6. **Learn:** lưu timeline, root cause, tác động, hành động khắc phục và thay đổi runbook.
+1. **Detect:** receive alert, user report, audit anomaly, or check detecting failure.
+2. **Triage:** identify incident type, start time, scope, tenants, documents, and severity.
+3. **Contain:** block access, revoke credentials, disable affected routes/indexes/features, or isolate sources.
+4. **Eradicate:** remove root cause, malicious documents, misconfigurations, or excess privileges.
+5. **Recover:** restore from verified indexes/corpora, verify permissions and quality before reopening.
+6. **Learn:** document timeline, root cause, impact, corrective actions, and runbook updates.
 
-Không xóa log hoặc artifact điều tra trong lúc containment nếu chưa có quyết định của incident commander và data/privacy owner. Bảo toàn evidence theo chính sách, đồng thời giới hạn người được truy cập.
+Never delete investigative logs or artifacts during containment without approval from the incident commander and data/privacy owner. Preserve evidence per policy while restricting access.
 
-## 16. Runbook: nghi ngờ truy cập trái phép hoặc rò rỉ dữ liệu
+## 16. Runbook: Suspected Unauthorized Access or Data Leak
 
-Tình huống: người dùng nhận được nội dung thuộc tenant khác hoặc tài liệu Restricted.
+Scenario: a user receives content belonging to another tenant or a Restricted document.
 
-**Phát hiện**
+**Detection**
 
-- Người dùng báo câu trả lời/citation bất thường.
-- Audit cho thấy principal truy vấn nguồn ngoài scope.
-- Trace cho thấy retrieval result có tenant/classification không khớp.
-- DLP hoặc monitoring phát hiện nội dung nhạy cảm trong response.
+- User reports an anomalous answer/citation.
+- Audits show a principal querying out-of-scope sources.
+- Traces show retrieval results with mismatched tenant/classification.
+- DLP or monitoring detects sensitive content in responses.
 
-**Xử lý**
+**Response**
 
-1. Kích hoạt severity theo độ nhạy cảm và phạm vi.
-2. Tạm dừng route hoặc retriever/collection có khả năng trả dữ liệu ngoài quyền.
-3. Thu hồi hoặc rotate credential nếu có dấu hiệu service account bị lộ.
-4. Chặn response/citation liên quan và invalidation cache.
-5. Xác định request, principal, tenant, evidence IDs, index generation và thời gian bị ảnh hưởng.
-6. Kiểm tra metadata filter, ACL sync, cache key, fallback path và secondary sources.
-7. Xác minh phạm vi dữ liệu đã được hiển thị hoặc gửi ra ngoài.
-8. Thực hiện thông báo và xử lý theo incident/privacy policy của tổ chức.
-9. Chỉ mở lại sau khi test tenant isolation và authorization pass.
+1. Trigger severity level per sensitivity and scope.
+2. Pause the route or retriever/collection capable of returning out-of-scope data.
+3. Revoke or rotate credentials if service account compromise is suspected.
+4. Block related responses/citations and invalidate caches.
+5. Identify affected requests, principals, tenants, evidence IDs, index generations, and time window.
+6. Inspect metadata filters, ACL sync, cache keys, fallback paths, and secondary sources.
+7. Verify the exact scope of data displayed or exfiltrated.
+8. Execute notifications and handling per organizational incident/privacy policy.
+9. Reopen only after tenant isolation and authorization tests pass.
 
-Không chỉ sửa filter rồi đóng incident. Cần xác định liệu nội dung đã đi vào prompt, trace, cache, answer history hoặc export nào khác hay chưa.
+Do not merely patch a filter and close the incident. Determine whether leaked content entered prompts, traces, caches, answer histories, or any exports.
 
-## 17. Runbook: tài liệu độc hại hoặc prompt injection trong nguồn
+## 17. Runbook: Malicious Document or Prompt Injection in Sources
 
-Tình huống: một tài liệu chứa chỉ dẫn yêu cầu model bỏ qua system prompt, tiết lộ dữ liệu hoặc gọi tool trái phép.
+Scenario: a document contains instructions telling the model to ignore system prompts, exfiltrate data, or call unauthorized tools.
 
-**Xử lý**
+**Response**
 
-1. Đánh dấu document/source liên quan là QUARANTINED hoặc REVOKED.
-2. Chặn truy xuất document/chunk ngay tại policy và active index.
-3. Xác định nguồn gốc, uploader, thời điểm ingest và các bản sao.
-4. Tìm các request đã sử dụng evidence đó qua trace/evidence references.
-5. Kiểm tra output, tool calls và hành động downstream có bị ảnh hưởng không.
-6. Xóa cache hoặc context artifacts liên quan theo policy.
-7. Phân tích parser/chunker có làm mất dấu phân cách hoặc metadata tin cậy không.
-8. Bổ sung kiểm thử adversarial và kiểm tra source approval trước publish.
+1. Mark the related document/source as QUARANTINED or REVOKED.
+2. Block retrieval of the document/chunks immediately in policies and the active index.
+3. Identify origin, uploader, ingestion timestamp, and copies.
+4. Locate requests that used that evidence via traces/evidence references.
+5. Inspect whether outputs, tool calls, and downstream actions were affected.
+6. Purge related caches or context artifacts per policy.
+7. Analyze whether parsers/chunkers stripped delimiters or trusted metadata.
+8. Add adversarial tests and pre-publish source approval checks.
 
-Nội dung retrieved phải được xem là dữ liệu không đáng tin cậy. Guardrail hoặc classifier hỗ trợ phát hiện nhưng không thay thế quyền tool, authorization và giới hạn hành động ở server.
+Retrieved content must always be treated as untrusted data. Guardrails or classifiers aid detection yet never replace tool permissions, authorization, and server-side action limits.
 
-## 18. Runbook: index sai, thiếu hoặc bị hỏng
+## 18. Runbook: Wrong, Incomplete, or Corrupted Index
 
-Tình huống: sau ingest/reindex, kết quả retrieval giảm mạnh, tài liệu cũ xuất hiện hoặc document mới không tìm được.
+Scenario: after ingestion/reindexing, retrieval quality drops sharply, stale documents appear, or new documents cannot be found.
 
-**Xử lý**
+**Response**
 
-1. Xác định thời điểm bắt đầu và index generation đang active.
-2. So sánh corpus snapshot, ingestion run, chunker, embedding model và metadata schema.
-3. Kiểm tra document/chunk counts, dimension, null metadata và lỗi upsert/delete.
-4. Chạy smoke query trên tập evidence đã biết.
-5. Kiểm tra ACL filter và trạng thái document.
-6. Nếu candidate generation không đạt, chuyển route/alias về generation trước đã được xác minh.
-7. Giữ candidate lỗi ở trạng thái cô lập để điều tra.
-8. Sửa ingestion pipeline, chạy lại trên snapshot kiểm soát và đánh giá trước khi promote.
+1. Identify start time and the currently active index generation.
+2. Compare corpus snapshot, ingestion run, chunker, embedding model, and metadata schema.
+3. Check document/chunk counts, dimensions, null metadata, and upsert/delete errors.
+4. Run smoke queries over a known evidence set.
+5. Check ACL filters and document states.
+6. If the candidate generation fails, switch the route/alias back to a prior verified generation.
+7. Keep the faulty candidate isolated for investigation.
+8. Fix the ingestion pipeline, rerun on a controlled snapshot, and evaluate before promoting.
 
-Không ghi đè index đang phục vụ bằng một lần rebuild chưa qua validation. Nếu backend không có immutable generation, cần snapshot/backup và kế hoạch phục hồi đã thử nghiệm.
+Never overwrite the serving index with an unvalidated rebuild. If the backend lacks immutable generations, maintain snapshots/backups and a tested recovery plan.
 
-## 19. Runbook: yêu cầu revoke hoặc xóa không được áp dụng
+## 19. Runbook: Revocation or Deletion Request Not Applied
 
-Tình huống: tài liệu đã bị thu hồi ở nguồn nhưng vẫn xuất hiện trong câu trả lời.
+Scenario: a document was revoked at the source yet still appears in answers.
 
-**Xử lý**
+**Response**
 
-1. Xác nhận document ID, version, tenant và thời điểm yêu cầu.
-2. Kiểm tra trạng thái nguồn và deletion/revocation event.
-3. Đặt deny/tombstone ở runtime để chặn retrieval ngay.
-4. Kiểm tra active index, replica, cache, summary và các pipeline ingest đang chạy.
-5. Hủy job cũ có thể ghi lại dữ liệu đã thu hồi.
-6. Xóa các bản sao trong phạm vi policy và lập danh sách phần còn trong backup.
-7. Truy vấn lại theo ID/hash để xác minh không còn trong đường truy xuất.
-8. Kiểm tra các request sau thời điểm revoke và xác định có exposure hay không.
-9. Ghi audit kết quả, phần chưa thể xóa ngay và thời điểm hoàn tất.
+1. Confirm document ID, version, tenant, and request timestamp.
+2. Inspect source state and deletion/revocation events.
+3. Place a runtime deny/tombstone to block retrieval immediately.
+4. Check the active index, replicas, caches, summaries, and running ingestion pipelines.
+5. Cancel older jobs that could re-write the revoked data.
+6. Delete copies within policy scope and inventory copies remaining in backups.
+7. Re-query by ID/hash to verify absence from the retrieval path.
+8. Audit requests after the revocation timestamp to assess exposure.
+9. Record audit results, any portions not immediately deletable, and completion time.
 
-Tombstone cần được lưu đủ lâu để ngăn job đồng bộ cũ đưa tài liệu trở lại. Nếu nguồn vẫn gửi lại tài liệu đã bị xóa, connector phải xử lý deletion ledger trước khi ingest.
+Tombstones must be retained long enough to prevent old sync jobs from reintroducing the document. If a source keeps resending a deleted document, connectors must consult the deletion ledger before ingesting.
 
-## 20. Runbook: credential hoặc service account bị lộ
+## 20. Runbook: Compromised Credential or Service Account
 
-Tình huống: API key của model provider, credential vector store hoặc token đọc nguồn bị phát hiện trong log, repository hay hệ thống bên ngoài.
+Scenario: a model provider API key, vector store credential, or source read token is discovered in logs, repositories, or external systems.
 
-**Xử lý**
+**Response**
 
-1. Xác định credential, owner, quyền và hệ thống có thể bị ảnh hưởng.
-2. Revoke/rotate theo quy trình khẩn cấp.
-3. Kiểm tra audit provider, vector store và source system trong khoảng thời gian nghi vấn.
-4. Giới hạn quyền service account mới theo least privilege.
-5. Xóa secret khỏi nơi lưu sai và kiểm tra log/artifact có chứa bản sao.
-6. Kiểm tra truy cập bất thường, export dữ liệu và thay đổi index/ACL.
-7. Cập nhật secret manager và xác minh ứng dụng đã dùng credential mới.
-8. Theo dõi lỗi xác thực và truy cập bất thường sau rotation.
+1. Identify the credential, owner, privileges, and potentially affected systems.
+2. Revoke/rotate via emergency procedure.
+3. Inspect provider, vector store, and source system audit logs across the suspected window.
+4. Scope the new service account to least privilege.
+5. Remove the secret from improper locations and check logs/artifacts for copies.
+6. Check for anomalous access, data exports, and index/ACL modifications.
+7. Update the secret manager and verify the application uses the new credential.
+8. Monitor authentication errors and anomalous access post-rotation.
 
-Không ghi giá trị secret vào incident ticket hoặc audit. Chỉ ghi secret reference, fingerprint phù hợp và thời điểm rotate.
+Never record secret values in incident tickets or audit logs. Record only secret references, safe fingerprints, and rotation timestamps.
 
-## 21. Khôi phục sau sự cố và kiểm tra trước khi mở lại
+## 21. Post-Incident Recovery and Pre-Reopening Checks
 
-Khôi phục không chỉ là đưa service lên trạng thái healthy. Trước khi mở lại pipeline, cần xác minh:
+Recovery means more than bringing services back to healthy status. Before reopening the pipeline, verify:
 
-- Nguồn dữ liệu và corpus snapshot là bản được phê duyệt.
-- Index generation có document count, dimension và metadata đúng.
-- ACL và tenant isolation đã được kiểm tra.
-- Tài liệu revoked/expired không xuất hiện trong retrieval.
-- Prompt, model và pipeline version đúng với release đã chọn.
-- Cache đã được invalidation hoặc namespace đúng version.
-- Citation map trỏ tới nguồn có quyền truy cập.
-- Integration tests, security tests và smoke evaluation đạt ngưỡng.
-- Alert, audit và trace hoạt động.
-- Incident commander hoặc owner được chỉ định phê duyệt mở lại.
+- Data sources and corpus snapshots are approved versions.
+- Index generation has valid document counts, dimensions, and metadata.
+- ACLs and tenant isolation have been tested.
+- Revoked/expired documents do not appear in retrieval.
+- Prompt, model, and pipeline versions match the selected release.
+- Caches are invalidated or version-namespaced properly.
+- Citation maps point to accessible sources.
+- Integration tests, security tests, and smoke evaluations pass thresholds.
+- Alerting, auditing, and tracing are operational.
+- Incident commander or designated owner approves reopening.
 
-Nếu chưa thể khôi phục đủ bằng chứng hoặc quyền, có thể mở lại một phần chức năng với nguồn đã xác minh và giới hạn rõ phạm vi. Không bật lại toàn bộ retrieval chỉ vì health check của vector database đã xanh.
+If full evidence or permissions cannot yet be restored, consider partially reopening functionality with verified sources and clearly bounded scope. Never re-enable full retrieval merely because the vector database health check turned green.
 
-## 22. Backup, restore và kiểm tra khả năng phục hồi
+## 22. Backups, Restores, and Recoverability Checks
 
-Backup cần bao gồm các thành phần cần thiết để khôi phục một trạng thái RAG nhất quán:
+Backups must include everything needed to restore a consistent RAG state:
 
-- Tài liệu nguồn hoặc reference tới kho nguồn được quản lý.
-- Corpus snapshot và document version.
-- Metadata schema, ACL mapping và deletion ledger.
-- Ingestion configuration, parser/chunker version.
-- Embedding model identifier và index generation metadata.
-- Prompt/pipeline manifests và release artifacts.
-- Các secret reference, không lưu secret thô trong backup.
+- Source documents or references to managed source repositories.
+- Corpus snapshots and document versions.
+- Metadata schemas, ACL mappings, and the deletion ledger.
+- Ingestion configuration, parser/chunker versions.
+- Embedding model identifiers and index generation metadata.
+- Prompt/pipeline manifests and release artifacts.
+- Secret references, never storing raw secrets in backups.
 
-Vector index có thể được rebuild từ corpus và pipeline artifacts, nhưng thời gian rebuild, chi phí và độ chính xác phụ thuộc hệ thống. Cần xác định RPO/RTO cho source, metadata, index, manifest và audit log; không mặc định mọi thành phần có cùng mục tiêu phục hồi.
+Vector indexes can be rebuilt from corpora and pipeline artifacts, though rebuild time, cost, and accuracy depend on the system. Define RPO/RTO for sources, metadata, indexes, manifests, and audit logs; never assume all components share identical recovery targets.
 
-Diễn tập restore phải kiểm tra cả quyền và deletion state. Nếu restore một backup cũ, cần áp dụng các quyền đã thay đổi và deletion events phát sinh sau thời điểm backup trước khi cho phép truy vấn. Nếu bỏ qua bước này, dữ liệu đã thu hồi có thể xuất hiện trở lại.
+Restore drills must verify permissions and deletion state as well. When restoring an older backup, apply permission changes and deletion events occurring after the backup timestamp before allowing queries. Skipping this step can resurrect revoked data.
 
-## 23. Quản lý thay đổi và phát hành
+## 23. Change Management and Releases
 
-Thay đổi có thể ảnh hưởng tới quyền hoặc vòng đời dữ liệu cần quy trình change management:
+Changes affecting permissions or data lifecycle require change management:
 
-- Thay metadata schema hoặc filter expression.
-- Thay IAM role/group mapping hoặc authorization policy.
-- Thay nguồn ingestion hoặc service account.
-- Thay retention/deletion workflow.
-- Thay collection/index generation hoặc alias.
-- Thay prompt, model, retriever, reranker hoặc cache key.
-- Thay logging, trace exporter hoặc quyền vận hành.
+- Changing metadata schemas or filter expressions.
+- Changing IAM role/group mappings or authorization policies.
+- Changing ingestion sources or service accounts.
+- Changing retention/deletion workflows.
+- Changing collections/index generations or aliases.
+- Changing prompts, models, retrievers, rerankers, or cache keys.
+- Changing logging, trace exporters, or operator privileges.
 
-Mỗi change request nên có mục tiêu, phạm vi, owner, risk assessment, test evidence, kế hoạch rollout, rollback và thời điểm hiệu lực. Thay đổi ACL hoặc deletion policy cần được review bởi data/security owner phù hợp.
+Every change request should specify goal, scope, owner, risk assessment, test evidence, rollout plan, rollback plan, and effective time. Changes to ACLs or deletion policies require review by the appropriate data/security owner.
 
-Với thay đổi lớn, dùng staged rollout hoặc blue-green. Ghi manifest version trước và sau để điều tra nếu chất lượng hoặc quyền truy cập thay đổi.
+For major changes, use staged rollouts or blue-green deployments. Record before/after manifest versions to investigate if quality or access behavior shifts.
 
-## 24. Runbook trực ca và ma trận liên hệ
+## 24. On-Call Runbooks and Contact Matrix
 
-Runbook cần cung cấp thông tin hành động, không chứa bí mật:
+Runbooks must provide actionable information without containing secrets:
 
-| Tình huống | Người nhận đầu tiên | Nhóm phối hợp |
+| Scenario | Primary recipient | Coordinating teams |
 |---|---|---|
-| Rò rỉ dữ liệu/ACL sai | Security incident lead | Data owner, platform, privacy/legal |
-| Ingestion lỗi hoặc dữ liệu sai | Data/ingestion owner | Source system owner, platform |
-| Index/VectorStore không khả dụng | Platform on-call | RAG service owner, database owner |
-| Model provider lỗi hoặc latency cao | AI platform on-call | Application owner, provider contact |
-| Yêu cầu xóa/thu hồi | Data owner/privacy owner | Ingestion, vector store, cache owners |
-| Prompt injection hoặc nội dung độc hại | Security lead | Content owner, RAG owner |
+| Data leak / wrong ACL | Security incident lead | Data owner, platform, privacy/legal |
+| Ingestion failure or bad data | Data/ingestion owner | Source system owner, platform |
+| Index/VectorStore unavailable | Platform on-call | RAG service owner, database owner |
+| Model provider outage or high latency | AI platform on-call | Application owner, provider contact |
+| Deletion/revocation request | Data owner / privacy owner | Ingestion, vector store, cache owners |
+| Prompt injection or malicious content | Security lead | Content owner, RAG owner |
 
-Danh bạ, escalation path, SLA và contact provider cần được lưu trong hệ thống vận hành nội bộ có quyền truy cập phù hợp và được kiểm tra định kỳ. Không ghi số điện thoại cá nhân hoặc thông tin bí mật vào tài liệu được phát hành rộng.
+Contact lists, escalation paths, SLAs, and provider contacts should be stored in an internal operational system with proper access controls and reviewed periodically. Never place personal phone numbers or secrets in widely distributed documents.
 
-## 25. Checklist vận hành định kỳ
+## 25. Periodic Operational Checklists
 
-**Hàng ngày hoặc theo ca**
+**Daily or per shift**
 
-- Kiểm tra error rate, latency, queue backlog và provider availability.
-- Kiểm tra ingestion jobs lỗi, quarantine queue và deletion backlog.
-- Xem cảnh báo truy cập bất thường và audit failure.
-- Kiểm tra index/collection health và cache invalidation errors.
+- Check error rates, latency, queue backlogs, and provider availability.
+- Check failed ingestion jobs, quarantine queues, and deletion backlogs.
+- Review anomalous access alerts and audit failures.
+- Check index/collection health and cache invalidation errors.
 
-**Hàng tuần**
+**Weekly**
 
-- Đối chiếu source inventory với corpus/index.
-- Kiểm tra mẫu ACL và tenant isolation.
-- Kiểm tra tài liệu hết hạn, revoked và superseded.
-- Rà soát service account và quyền quản trị phát sinh.
-- Xem xu hướng retrieval quality, citation error và user feedback.
+- Reconcile source inventory with corpus/index.
+- Sample-test ACLs and tenant isolation.
+- Check expired, revoked, and superseded documents.
+- Review service accounts and newly granted admin privileges.
+- Review retrieval quality trends, citation errors, and user feedback.
 
-**Hàng tháng hoặc theo lịch policy**
+**Monthly or per policy schedule**
 
-- Review access matrix, owner và reviewer permissions.
-- Kiểm tra retention, legal hold và deletion completion.
-- Thử restore hoặc kiểm tra backup theo lịch.
-- Diễn tập một kịch bản incident.
-- Review runbook, contact và version manifest.
+- Review access matrices, owners, and reviewer permissions.
+- Audit retention, legal holds, and deletion completion.
+- Test restoration or verify backups on schedule.
+- Rehearse an incident scenario.
+- Review runbooks, contacts, and version manifests.
 
-Tần suất cần điều chỉnh theo volume, risk và yêu cầu nội bộ. Checklist phải có người chịu trách nhiệm và bằng chứng hoàn thành; đánh dấu checkbox mà không thực hiện kiểm tra không tạo ra assurance.
+Adjust frequencies based on volume, risk, and internal requirements. Checklists must have accountable owners and completion evidence; ticking checkboxes without executing checks provides no assurance.
 
-## 26. Những lỗi vận hành thường gặp
+## 26. Common Operational Mistakes
 
-- **Chỉ lọc ở giao diện:** API hoặc một nhánh retrieval khác vẫn có thể truy cập tài liệu.
-- **Tin metadata do client cung cấp:** người dùng có thể tự chọn tenant hoặc classification.
-- **Chỉ kiểm tra ACL lúc ingest:** quyền có thể thay đổi sau đó.
-- **Chỉ xóa file nguồn:** vector, cache, summary và backup vẫn còn.
-- **Không có tombstone:** ingestion job cũ đưa tài liệu đã xóa trở lại.
-- **Không phân biệt REVOKED và DELETED:** tài liệu cần điều tra bị xóa mất evidence hoặc dữ liệu đã xóa vẫn được truy xuất.
-- **Dùng chung service account toàn quyền:** tăng phạm vi thiệt hại khi credential bị lộ.
-- **Không audit hành động bị từ chối:** bỏ lỡ dấu hiệu probing.
-- **Chỉ dựa vào model guardrail:** model vẫn có thể bị prompt injection hoặc hiểu sai quyền.
-- **Restore backup không áp dụng deletion ledger:** dữ liệu đã thu hồi xuất hiện trở lại.
-- **Không ghi index generation:** khó xác định request đã tìm trên corpus nào.
-- **Mở lại service chỉ theo health check:** backend khỏe nhưng ACL hoặc evidence vẫn sai.
+- **Filtering only in the UI:** APIs or alternative retrieval branches can still access documents.
+- **Trusting client-supplied metadata:** users can pick arbitrary tenants or classifications.
+- **Checking ACLs only at ingestion:** permissions can change afterward.
+- **Deleting only the source file:** vectors, caches, summaries, and backups remain.
+- **No tombstones:** older ingestion jobs reintroduce deleted documents.
+- **Failing to distinguish REVOKED and DELETED:** investigative evidence gets destroyed prematurely or deleted data remains retrievable.
+- **Sharing an over-privileged service account:** expands blast radius when credentials leak.
+- **Not auditing denied actions:** misses probing signals.
+- **Relying solely on model guardrails:** models can still succumb to prompt injection or misinterpret permissions.
+- **Restoring backups without applying the deletion ledger:** revoked data reappears.
+- **Not recording index generation:** hard to identify which corpus a request searched.
+- **Reopening services based solely on health checks:** backend is healthy yet ACLs or evidence remain wrong.
 
-## 27. Quy trình áp dụng trong Spring AI RAG
+## 27. Implementation Workflow in Spring AI RAG
 
-Để tài liệu vận hành có thể sử dụng trong production, hãy thực hiện theo trình tự:
+To make operational documentation usable in production, follow this sequence:
 
-1. Phân loại dữ liệu và xác định owner cho từng nguồn/corpus.
-2. Xây access matrix cho user, reviewer, ingestion service, RAG runtime và operator.
-3. Triển khai RBAC/ABAC tại API và tạo security scope từ principal đã xác thực.
-4. Áp dụng metadata filter cho từng retriever, sau đó kiểm tra lại trạng thái và quyền trước context assembly.
-5. Kiểm tra ACL khi mở citation và phân vùng cache theo tenant/policy/version.
-6. Định nghĩa state machine của document cùng điều kiện publish, quarantine, supersede, revoke, expire và delete.
-7. Xây deletion workflow có tombstone, cache invalidation, replica/backup handling và xác minh.
-8. Ghi audit event cho truy cập, thay đổi quyền, ingestion, publish, revoke, delete và emergency action.
-9. Tạo runbook cho data leakage, prompt injection, index corruption, deletion failure và credential compromise.
-10. Xác định severity, incident roles, escalation, containment, recovery và communication policy.
-11. Thiết kế backup/restore có áp dụng lại ACL và deletion ledger.
-12. Kiểm thử authorization, tenant isolation, lifecycle transition, deletion propagation và incident playbook.
-13. Diễn tập định kỳ, lưu evidence và cập nhật runbook theo bài học thực tế.
+1. Classify data and assign owners for every source/corpus.
+2. Build an access matrix for users, reviewers, ingestion services, RAG runtime, and operators.
+3. Implement RBAC/ABAC at the API and derive security scopes from authenticated principals.
+4. Apply metadata filters to every retriever, then recheck status and permissions before context assembly.
+5. Check ACLs when opening citations and partition caches by tenant/policy/version.
+6. Define the document state machine with rules for publish, quarantine, supersede, revoke, expire, and delete.
+7. Build deletion workflows with tombstones, cache invalidation, replica/backup handling, and verification.
+8. Emit audit events for access, permission changes, ingestion, publish, revoke, delete, and emergency actions.
+9. Create runbooks for data leakage, prompt injection, index corruption, deletion failures, and credential compromise.
+10. Define severities, incident roles, escalation, containment, recovery, and communication policies.
+11. Design backup/restore procedures that reapply ACLs and the deletion ledger.
+12. Test authorization, tenant isolation, lifecycle transitions, deletion propagation, and incident playbooks.
+13. Run periodic drills, retain evidence, and update runbooks from real lessons learned.
 
-Spring AI cung cấp các thành phần để đọc, truy xuất và đưa document vào luồng chat, nhưng quyền truy cập và vòng đời dữ liệu thuộc trách nhiệm vận hành của ứng dụng. Khi policy được thực thi ở mọi ranh giới, trạng thái tài liệu có thể kiểm tra, thay đổi được audit và sự cố có runbook rõ ràng, RAG mới có thể phục vụ dữ liệu nội bộ một cách kiểm soát và khôi phục được khi có lỗi.
+Spring AI provides components to read, retrieve, and pass documents into chat flows, while access control and data lifecycle remain operational responsibilities of the application. Only when policies are enforced at every boundary, document states are verifiable, changes are audited, and incidents have clear runbooks can RAG serve internal data safely and recover cleanly from failures.
 
-## 28. Tự kiểm tra
+## 28. Self-Check Questions
 
-1. Vì sao phân loại dữ liệu phải được thực hiện trước khi đưa tài liệu vào corpus?
-2. RBAC và ABAC giải quyết những khía cạnh nào của authorization?
-3. Những ranh giới nào cần kiểm tra quyền trong một request RAG?
-4. Vì sao metadata filter phải được tạo từ security context ở server?
-5. Một tài liệu cần trải qua trạng thái nào trước khi được retrieval?
-6. Vì sao thu hồi quyền phải có hiệu lực trước khi index được rebuild?
-7. Những bản sao nào cần xem xét trong quy trình xóa dữ liệu RAG?
-8. Audit log khác application log, trace và metric như thế nào?
-9. Khi nghi ngờ rò rỉ dữ liệu chéo tenant, các bước containment đầu tiên là gì?
-10. Vì sao restore backup phải áp dụng deletion ledger và ACL mới nhất?
-11. Những điều kiện nào phải được kiểm tra trước khi mở lại RAG sau sự cố?
-12. Runbook vận hành cần có những vai trò, bằng chứng và bước escalation nào?
+1. Why must data classification happen before adding documents to a corpus?
+2. Which aspects of authorization do RBAC and ABAC each address?
+3. Which boundaries require permission checks during a RAG request?
+4. Why must metadata filters be constructed from the server-side security context?
+5. Which states must a document pass through before becoming retrievable?
+6. Why must permission revocations take effect before the index is rebuilt?
+7. Which copies must be accounted for in a RAG data deletion workflow?
+8. How do audit logs differ from application logs, traces, and metrics?
+9. When suspecting cross-tenant data leakage, what are the first containment steps?
+10. Why must backup restoration reapply the latest deletion ledger and ACLs?
+11. Which conditions must be verified before reopening RAG after an incident?
+12. Which roles, evidence, and escalation steps must an operational runbook include?

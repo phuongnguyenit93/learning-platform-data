@@ -1,35 +1,35 @@
-# Thiết kế endpoint graph cho vận hành
+# Designing a Graph Endpoint for Operations
 
-## 1. Mục tiêu: từ sơ đồ mô-đun tới một giao diện có thể dùng khi hệ thống chạy
+## 1. Goal: From Module Diagram to an Interface Usable at Runtime
 
-Spring Modulith giúp một ứng dụng Spring Boot tổ chức thành các **application module** với API và quan hệ phụ thuộc được kiểm soát. Khi kiểm tra kiến trúc, ta muốn biết `orders` được phép gọi `payments` hay không; khi vận hành, ta còn cần biết các sự kiện từ `orders` đến `notifications` có đang chậm, thất bại hoặc tồn đọng không.
+Spring Modulith helps structure a Spring Boot application into **application modules** with controlled APIs and dependencies. During architectural checks, we want to know whether `orders` is permitted to call `payments`; during operations, we also need to know whether events from `orders` to `notifications` are slowing down, failing, or backing up.
 
-Một sơ đồ module được sinh khi build giải đáp câu hỏi **“ứng dụng được thiết kế như thế nào?”**. Metrics, traces và Event Publication Registry phản ánh **“các đường tương tác đã hoạt động như thế nào trong một khoảng thời gian?”**. Một **endpoint graph cho vận hành** là hợp đồng API đọc được bằng máy để cung cấp *cấu trúc các module và các quan hệ của chúng*, có thể kết hợp với dữ liệu vận hành để hiển thị graph và điều tra sự cố.
+A module diagram generated at build time answers **"how was the application designed?"**. Metrics, traces, and the Event Publication Registry reflect **"how did interaction paths behave over a given time window?"**. A **graph endpoint for operations** is a machine-readable API contract exposing *module structure and relationships*, ready to combine with runtime data to visualize the graph and investigate incidents.
 
-Trong chương **Thiết kế thực tế**, thuộc module **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**, chúng ta thiết kế endpoint này theo hướng contract rõ ràng, có version, có kiểm soát truy cập, dễ tích hợp với Actuator/Prometheus/tracing mà không làm thay đổi ranh giới giữa các application module.
+In the **Practical Design** chapter of module **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**, we design this endpoint with an explicit, versioned, access-controlled contract that integrates cleanly with Actuator/Prometheus/tracing without altering boundaries between application modules.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Xác định các đỉnh/cạnh nào đến từ mô hình Spring Modulith, các số đo nào đến từ runtime.
-2. Thiết kế JSON contract cho graph; hiểu ý nghĩa `generatedAt`, `buildId`, `kind`, `source` và `window`.
-3. Sinh graph tại build hoặc lúc khởi động, expose qua một **Actuator endpoint tùy chỉnh** chỉ đọc.
-4. Kết hợp graph với event metrics, HTTP metrics, traces và context propagation để vận hành.
-5. Giới hạn security, dữ liệu nhạy cảm, cardinality và mức tải từ endpoint graph.
-6. Kiểm tra cả tính đúng đắn của graph, quyền truy cập, tính mới của dữ liệu và hành vi suy giảm khi telemetry không sẵn sàng.
+1. Distinguish which nodes/edges come from the Spring Modulith model and which measurements come from runtime.
+2. Design a JSON contract for the graph; understand the roles of `generatedAt`, `buildId`, `kind`, `source`, and `window`.
+3. Generate the graph at build or startup time and expose it via a read-only **custom Actuator endpoint**.
+4. Combine the graph with event metrics, HTTP metrics, traces, and context propagation for operations.
+5. Constrain security, sensitive data, cardinality, and load impact from the graph endpoint.
+6. Test graph correctness, access permissions, data freshness, and degraded behavior when telemetry is unavailable.
 
-### 1.1. Bài toán thực tế
+### 1.1. Practical Scenario
 
-Ứng dụng `order-platform` gồm ba application module:
+The `order-platform` application consists of three application modules:
 
-- `orders`: quản lý đơn hàng; phát `OrderPaid` sau khi giao dịch thanh toán được ghi nhận.
-- `payments`: cung cấp API nghiệp vụ xác thực/truy vấn thanh toán.
-- `notifications`: nhận sự kiện `OrderPaid` để gửi thông báo cho khách hàng.
+- `orders`: manages orders; publishes `OrderPaid` after a payment transaction is recorded.
+- `payments`: provides business APIs to verify/query payments.
+- `notifications`: receives `OrderPaid` events to notify customers.
 
-Một lập trình viên có thể đọc package/module graph để hiểu dependency. Người vận hành cần xem thêm: listener của `notifications` có đang xử lý được các publication hay không, tỉ lệ lỗi trong 5 phút gần đây, và khoảng thời gian của trace giữa publisher và listener.
+A developer can read the package/module graph to understand dependencies. Operators also need to see whether `notifications` listeners are keeping up with publications, the error rate over the last 5 minutes, and trace durations between publisher and listener.
 
 ```mermaid
 flowchart LR
-    subgraph app["order-platform: graph kiến trúc"]
+    subgraph app["order-platform: architecture graph"]
         orders["orders"]
         payments["payments"]
         notifications["notifications"]
@@ -37,62 +37,62 @@ flowchart LR
         orders -.->|"OrderPaid event contract"| notifications
     end
     notifications -->|"HTTP outbound"| provider["Notification provider"]
-    runtime["Metrics / traces / event registry"] -.->|"Lớp trạng thái runtime"| orders
+    runtime["Metrics / traces / event registry"] -.->|"Runtime state layer"| orders
     runtime -.-> notifications
-    graph["GET /actuator/modulegraph"] -.->|"Cấu trúc phiên bản build"| app
+    graph["GET /actuator/modulegraph"] -.->|"Build version structure"| app
     dashboard["Operations UI"] --> graph
     dashboard --> prometheus["Prometheus"]
     dashboard --> tracing["Tracing backend"]
 ```
 
-Các cạnh trên là **ví dụ theo giả định của hệ thống**, không khẳng định Spring Modulith tự động nhận ra một publisher–subscriber edge chỉ vì event được gửi bằng `ApplicationEventPublisher`. Đường `orders → payments` có thể được suy ra từ dependency module tĩnh; đường `orders → notifications` qua event phải được suy ra bằng nguồn thông tin phù hợp (metadata/hợp đồng event, registry hoặc instrumentation đã thiết kế). Không gán một cạnh là “đã quan sát trong 5 phút” chỉ từ đồ thị tĩnh.
+The edges above are **illustrative assumptions for this system**; do not claim Spring Modulith automatically discovers a publisher–subscriber edge merely because an event is sent via `ApplicationEventPublisher`. The `orders → payments` edge can be derived from static module dependencies; the `orders → notifications` event edge must be derived from an appropriate source (event metadata/catalog, registry, or explicit instrumentation). Never mark an edge as "observed in the last 5 minutes" based solely on the static graph.
 
-## 2. Phân biệt graph tĩnh và graph vận hành
+## 2. Distinguish the Static Graph from the Operational Graph
 
-### 2.1. Đỉnh, cạnh và nguồn gốc dữ liệu
+### 2.1. Nodes, Edges, and Data Provenance
 
-| Thành phần | Định nghĩa | Nguồn phù hợp | Điều không thể kết luận |
+| Element | Definition | Appropriate Source | What Cannot Be Concluded |
 | --- | --- | --- | --- |
-| `module node` | Một application module có ID ổn định | Spring Modulith `ApplicationModules` | Module đang “healthy” chỉ vì tồn tại trong model |
-| `dependency edge` | A có dependency mã nguồn được framework phân tích tới B | Module model / build verification | Tương tác giữa A và B đang thực thi ở runtime |
-| `event edge` | A công bố event có consumer là B | Hợp đồng event hoặc instrumentation rõ ràng | Mỗi sự kiện đã được xử lý thành công |
-| `observed interaction` | Một giao tiếp thực được đo trong cửa sổ thời gian | Micrometer counters/timers hoặc spans | Mọi giao tiếp đều được quan sát nếu sampling/filter đang bật |
-| `publication backlog` | Publication chưa hoàn tất với listener cụ thể | Event Publication Registry có lưu bền vững | Tồn đọng bằng 0 chỉ từ số event đã publish |
-| `health/status` | Suy luận vận hành từ bộ tín hiệu và ngưỡng đã định nghĩa | SLO, metrics, backlog, health checks | Ngữ nghĩa tương đương `/actuator/health` mặc định |
+| `module node` | An application module with a stable ID | Spring Modulith `ApplicationModules` | That the module is "healthy" merely because it exists in the model |
+| `dependency edge` | A has a framework-analyzed source dependency on B | Module model / build verification | That interactions between A and B are actively running at runtime |
+| `event edge` | A publishes an event consumed by B | Explicit event contract or instrumentation | That every event was processed successfully |
+| `observed interaction` | An actual interaction measured within a time window | Micrometer counters/timers or spans | That all interactions were observed if sampling/filtering is active |
+| `publication backlog` | Incomplete publications for a specific listener | Event Publication Registry with durable storage | That backlog is 0 solely from published-event counts |
+| `health/status` | Operational inference from defined signals and thresholds | SLOs, metrics, backlog, health checks | Exact equivalence to default `/actuator/health` semantics |
 
-**ID module là key quan trọng:** dùng `orders`, `payments`, `notifications` nhất quán trong artifact build, metrics tags và giao diện. Không dùng tên hiển thị tùy ý như “Đơn hàng” làm key, vì việc đổi ngôn ngữ UI sẽ phá liên kết với các metrics đã ghi.
+**Module ID is the primary key:** use `orders`, `payments`, and `notifications` consistently across build artifacts, metric tags, and the UI. Never use arbitrary display labels like "Orders Department" as keys, because UI localization changes would break linkage to recorded metrics.
 
-Spring Modulith phân tích application modules theo package structure và cấu hình mô-đun. Một số loại liên kết, chẳng hạn việc hai module cùng phụ thuộc một thư viện bên ngoài, **không nhất thiết là một cạnh giữa hai application modules**. Không tạo cạnh suy đoán từ tên package hay HTTP URL.
+Spring Modulith analyzes application modules by package structure and module configuration. Certain relationships—such as two modules depending on the same external library—**are not necessarily an edge between two application modules**. Do not fabricate edges by guessing from package names or HTTP URLs.
 
-### 2.2. Hai lớp và ba trạng thái
+### 2.2. Two Layers and Three Freshness States
 
-Một thiết kế hữu ích giữ hai lớp độc lập:
+A practical design keeps two layers independent:
 
-1. **Architecture snapshot**: được sinh cùng version build, xác định module nodes và dependency edges. Thường thay đổi khi deploy.
-2. **Runtime overlay**: đo cửa sổ gần đây, ví dụ 5 phút; chứa request count, error rate, latency, số publication tồn đọng và thời điểm thu thập. Thường thay đổi liên tục.
+1. **Architecture snapshot**: generated alongside the build version, defining module nodes and dependency edges. Usually changes only on deploy.
+2. **Runtime overlay**: measures a recent window (e.g., 5 minutes); contains request count, error rate, latency, pending publications, and collection timestamp. Changes continuously.
 
-Thêm **metadata trạng thái dữ liệu**: `observed` (đã có mẫu đo), `no_data` (chưa có dữ liệu), `stale` (dữ liệu cũ), `unsupported` (chưa instrument). Đừng gán tất cả trường hợp không có mẫu là `healthy` hoặc giá trị `0`. Chẳng hạn 0 lỗi trên 0 request trong 5 phút **không chứng minh** hệ thống khỏe.
+Include **data-state metadata**: `observed` (measurements present), `no_data` (no data yet), `stale` (outdated data), `unsupported` (not instrumented). Do not label all sample-less cases as `healthy` or `0`. For example, 0 errors across 0 requests in 5 minutes **does not prove** the system is healthy.
 
-Graph tĩnh nên có một đường tải độc lập: nếu Prometheus đang mất kết nối, người vận hành vẫn xem được các module và dependency dự kiến. Runtime overlay có thể vắng mặt nhưng cần thông báo rõ lý do.
+The static graph should have an independent loading path: if Prometheus loses connectivity, operators can still view expected modules and dependencies. The runtime overlay may be absent, but should clearly state why.
 
-### 2.3. Chọn nơi expose graph
+### 2.3. Choose Where to Expose the Graph
 
-| Phương án | Ưu điểm | Hạn chế | Khi dùng |
+| Option | Pros | Limitations | When to Use |
 | --- | --- | --- | --- |
-| **Build artifact** `module-graph.json` | Bất biến theo build, kiểm thử được trong CI | Cần đưa artifact vào bản deploy; không tự có trạng thái runtime | Nguồn sự thật về kiến trúc |
-| **Custom Actuator endpoint** `/actuator/modulegraph` | Đi chung management port, đọc bởi ops tooling | Phải tự viết endpoint, security và kiểm soát exposure | Ứng dụng muốn tự cung cấp graph |
-| **Protected internal REST endpoint** `/internal/ops/module-graph` | Chủ động version URL, content negotiation, caching | Phải vận hành thêm route và security | Cần hợp đồng API riêng ngoài Actuator |
-| **Graph UI độc lập** | Kết hợp architecture + metrics + traces trực quan | Phụ thuộc backend và refresh chính sách | Dashboard đa ứng dụng/môi trường |
+| **Build artifact** `module-graph.json` | Immutable per build, testable in CI | Must package artifact in deploy; no runtime state on its own | Source of truth for architecture |
+| **Custom Actuator endpoint** `/actuator/modulegraph` | Shares management port, readable by ops tooling | Must implement endpoint, security, and exposure controls | App wants to self-serve its graph |
+| **Protected internal REST endpoint** `/internal/ops/module-graph` | Explicit URL versioning, content negotiation, caching | Extra route and security to operate | Need a separate API contract outside Actuator |
+| **Standalone Graph UI** | Visually combines architecture + metrics + traces | Depends on backends and refresh policy | Multi-app / multi-environment dashboards |
 
-Một số phiên bản/tổ hợp dependency của Spring Modulith có tích hợp Actuator để công bố metadata application modules. **Kiểm tra endpoint thực tế của phiên bản đang dùng trước khi tự xây endpoint khác**. Ví dụ sau dùng **custom endpoint với ID `modulegraph`**; đây là tên do bài thực hành đặt, **không phải cam kết có sẵn từ Spring Modulith**.
+Some Spring Modulith versions and dependency combinations include Actuator integration to expose application module metadata. **Check the actual endpoint provided by your version before building a custom one.** The example below uses a **custom endpoint with ID `modulegraph`**; this name is chosen by this exercise, **not guaranteed built-in by Spring Modulith**.
 
-Không cấp mỗi application module một cổng HTTP mới. Graph là một API điều hành ở ranh giới ứng dụng, không phải thay thế dependency injection hoặc sự kiện nội bộ bằng các network calls.
+Do not assign every application module a separate HTTP port. The graph is an operational API at the application boundary, not a replacement for dependency injection or in-process events with network calls.
 
-## 3. Thiết kế hợp đồng JSON của endpoint graph
+## 3. Design the Graph Endpoint JSON Contract
 
-### 3.1. Contract cho snapshot kiến trúc
+### 3.1. Contract for the Architecture Snapshot
 
-Định nghĩa một tài liệu JSON có version để client không phải scrape PlantUML hoặc đoán tên package:
+Define a versioned JSON document so clients do not have to scrape PlantUML or guess package names:
 
 ```json
 {
@@ -135,30 +135,30 @@ Không cấp mỗi application module một cổng HTTP mới. Graph là một A
 }
 ```
 
-Đây là **JSON ví dụ minh họa cho ứng dụng giả định**. Cạnh `event_contract` được khai báo từ catalog event do nhóm duy trì; **không phải kết quả tự suy ra từ `ApplicationModules`**. Nếu chưa có catalog đáng tin cậy, chỉ xuất các `static_dependency` đã xác minh, sau đó hiển thị event interactions như một lớp runtime riêng.
+This is an **illustrative JSON example for a hypothetical app**. The `event_contract` edge is declared from a team-maintained event catalog; **it is not automatically inferred from `ApplicationModules`**. If no reliable catalog exists yet, emit only verified `static_dependency` edges and show event interactions as a separate runtime layer.
 
-Ý nghĩa những field quan trọng:
+Meaning of key fields:
 
-| Field | Quy tắc | Vì sao cần |
+| Field | Rule | Why Needed |
 | --- | --- | --- |
-| `schemaVersion` | Bump major khi thay kiểu/ngữ nghĩa breaking | UI/automation biết cách parse |
-| `application` | ID ứng dụng ổn định | Gộp nhiều service mà không nhầm module trùng tên |
-| `buildId` | Digest hoặc release version | So graph với image thực đang chạy |
-| `generatedAt` | ISO-8601 UTC | Biết snapshot được sinh lúc nào |
-| `nodes[].id` | Duy nhất trong ứng dụng, ổn định theo build | Khóa để nối edges/metrics |
-| `nodes[].packageName` | Thông tin nội bộ, chỉ cung cấp cho người có quyền | Debug source/module mapping |
-| `edges[].from/to` | Luôn tham chiếu node hiện hữu | Không hiển thị “cạnh mồ côi” |
-| `edges[].kind` | Vocabulary hữu hạn (`static_dependency`, `event_contract`…) | Không trộn loại quan hệ |
-| `edges[].source` | Nguồn kiểm chứng quan hệ | Phân biệt derived dependency và catalog thủ công |
-| `edges[].eventType` | Chỉ có cho event contract nếu được xác minh | Truy tìm producer/consumer |
+| `schemaVersion` | Bump major on breaking structural/semantic changes | UI/automation knows how to parse |
+| `application` | Stable application ID | Merge multiple services without module-name collisions |
+| `buildId` | Digest or release version | Match graph against the running image |
+| `generatedAt` | ISO-8601 UTC | Shows when snapshot was generated |
+| `nodes[].id` | Unique within app, stable across builds | Key to join edges/metrics |
+| `nodes[].packageName` | Internal info, authorized viewers only | Debug source/module mapping |
+| `edges[].from/to` | Always reference existing nodes | Avoids "orphan edges" |
+| `edges[].kind` | Bounded vocabulary (`static_dependency`, `event_contract`…) | Avoids mixing relationship types |
+| `edges[].source` | Provenance of the relationship | Separates derived dependencies from manual catalog entries |
+| `edges[].eventType` | Present for event contracts when verified | Trace producer/consumer |
 
-**Không đưa vào graph:** credential, environment variables, nội dung sự kiện có dữ liệu khách hàng, private endpoint URL, database DSN hoặc bí mật CI. Tên package hay quan hệ giữa module có thể là thông tin kiến trúc nội bộ, vì vậy dù không có secret, endpoint vẫn cần phân quyền.
+**Never include in the graph:** credentials, environment variables, event payloads with customer data, private endpoint URLs, database DSNs, or CI secrets. Package names and inter-module relationships are internal architectural details, so even without secrets, the endpoint still requires access control.
 
-Khi ứng dụng nâng version và thay module name, cân nhắc `aliases`/migration mapping ở lớp UI để so sánh graph của các release; tránh đổi ID tùy tiện. Không dùng UUID ngẫu nhiên sinh theo mỗi lần request làm node ID.
+When upgrading versions and renaming a module, consider `aliases`/migration mapping in the UI layer to compare graphs across releases; avoid arbitrary ID changes. Never use a per-request random UUID as a node ID.
 
-### 3.2. Contract cho overlay vận hành
+### 3.2. Contract for the Operational Overlay
 
-Overlay không bắt buộc nằm trong chính API graph; thường nên được lấy từ Prometheus và backend trace. Nếu cần một dịch vụ tổng hợp có kiểm soát, dùng contract tách biệt như:
+The overlay does not have to live inside the graph API itself; it is usually fetched from Prometheus and trace backends. If a controlled aggregation service is needed, use a separate contract such as:
 
 ```json
 {
@@ -197,28 +197,28 @@ Overlay không bắt buộc nằm trong chính API graph; thường nên đượ
 }
 ```
 
-**Đây là dữ liệu giả để minh họa**, không phải JSON do Spring Modulith tự cung cấp. Client phải phân biệt rõ runtime edges với static edges. Trong tình huống thực, `p95DurationMs` chỉ có thể tính khi **Histogram/SLO buckets hoặc một nguồn phân vị phù hợp đã được bật**; không thể lấy p95 từ trung bình `sum / count`. Nếu chỉ có Timer count/sum, hiển thị `meanDurationMs` hoặc trạng thái `unsupported` cho p95.
+**This is synthetic sample data for illustration**, not JSON produced automatically by Spring Modulith. Clients must clearly distinguish runtime edges from static edges. In real systems, `p95DurationMs` can only be computed when **histograms/SLO buckets or an appropriate quantile source are enabled**; you cannot derive p95 from average `sum / count`. If only Timer count/sum exist, display `meanDurationMs` or an `unsupported` status for p95.
 
-Các trường của overlay nên có chất lượng dữ liệu (`state`), nguồn (`source`), cửa sổ (`from/to`) và build/environment để tránh ghép metrics prod của version cũ với graph staging của version mới. `invocations=240` có nghĩa 240 **lần gọi listener** nếu instrumentation đã định nghĩa như vậy; không tự coi là 240 đơn hàng duy nhất hoặc 240 event được publish.
+Overlay fields should include data quality (`state`), provenance (`source`), window (`from/to`), and build/environment so prod metrics from an old version are never merged onto a staging graph from a new version. `invocations=240` means 240 **listener invocations** if instrumentation defines it that way; do not assume 240 unique orders or 240 published events.
 
-### 3.3. Khả năng thay đổi và tính tương thích
+### 3.3. Evolution and Compatibility
 
-Trong mọi bản release, kiểm tra rằng:
+On every release, verify that:
 
-- Không có `node.id` trùng.
-- Mọi `edge.from`/`edge.to` tham chiếu node tồn tại.
-- `kind` và `source` thuộc các tập giá trị cho phép.
-- `buildId` tương ứng artifact đang chạy; `generatedAt` có định dạng hợp lệ.
-- Không đưa timestamp hiện tại vào snapshot tĩnh mỗi lần gọi API làm cache và diff liên tục thay đổi.
-- Nguồn dữ liệu runtime phải khai báo lúc nào được đo, không tự bịa `0` khi timeout.
+- There are no duplicate `node.id` values.
+- Every `edge.from`/`edge.to` references an existing node.
+- `kind` and `source` belong to allowed value sets.
+- `buildId` matches the running artifact; `generatedAt` is validly formatted.
+- The current wall-clock timestamp is not injected into the static snapshot on every API call, which would churn caches and diffs.
+- Runtime data sources declare when they were measured instead of fabricating `0` on timeout.
 
-Nên công bố JSON schema hoặc một contract test cho version `1.x`, kể cả khi UI ban đầu chỉ vẽ ba module. Một API schema ổn định giúp scripting, diff giữa deployment và kiểm tra kiến trúc.
+Publish a JSON schema or a contract test for version `1.x`, even if the UI initially draws only three modules. A stable API schema supports scripting, cross-deployment diffs, and architectural checks.
 
-## 4. Sinh graph và xác minh ranh giới bằng Spring Modulith
+## 4. Generate the Graph and Verify Boundaries with Spring Modulith
 
-### 4.1. Nguồn sự thật là mô hình application modules
+### 4.1. Source of Truth Is the Application Modules Model
 
-Trong pipeline build/test, dùng Spring Modulith để kiểm tra cấu trúc code:
+In your build/test pipeline, use Spring Modulith to verify code structure:
 
 ```java
 package com.example;
@@ -236,9 +236,9 @@ class ArchitectureVerificationTest {
 }
 ```
 
-`verify()` kiểm tra các quy tắc dependency mà framework hỗ trợ trên model module của ứng dụng. Khi test fail, sửa cấu trúc package/API/allowed dependencies theo thiết kế, thay vì sửa JSON graph để che vi phạm.
+`verify()` checks framework-supported dependency rules against the application's module model. When the test fails, fix package/API/allowed-dependency structure per design rather than editing the JSON graph to hide violations.
 
-Có thể sinh tài liệu tĩnh từ `ApplicationModules` trong test hoặc build bằng gói documentation của Spring Modulith, ví dụ theo API của các phiên bản có `Documenter`:
+Static documentation can be generated from `ApplicationModules` in tests or builds using Spring Modulith's documentation module, e.g., on versions providing `Documenter`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -258,35 +258,35 @@ class ModuleDocumentationTest {
 }
 ```
 
-Dependency `org.springframework.modulith:spring-modulith-docs` thường chỉ cần trong phạm vi test/tooling; vị trí output và tên các phương thức trong `Documenter` cần đối chiếu API phiên bản Spring Modulith đã khóa bằng BOM. **PlantUML diagram là tài liệu để con người đọc**, không nên được parse bằng regex làm nguồn duy nhất cho JSON endpoint.
+The `org.springframework.modulith:spring-modulith-docs` dependency is usually needed only in test/tooling scope; verify output locations and `Documenter` method names against the Spring Modulith version locked in your BOM. **PlantUML diagrams are human-readable documentation**, not something to regex-parse as the sole source for a JSON endpoint.
 
-### 4.2. Tạo snapshot JSON theo quy trình có thể lặp lại
+### 4.2. Produce the JSON Snapshot Repeatably
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. `ApplicationModules.of(...).verify()` chạy thành công trong CI.
-2. Một **build-time exporter** dựa trên API model chính thức của đúng version đã chọn liệt kê module IDs và các dependencies; bổ sung `event_contract` từ catalog đã review nếu có.
-3. Ghi `module-graph.json` theo schema `1.0` vào resource/artifact deployment, kèm `buildId` từ build metadata và `generatedAt` cố định.
-4. Chạy schema/consistency test so artifacts với modules hiện tại, chặn graph stale.
-5. Đóng gói **cùng image** với ứng dụng. Endpoint runtime chỉ đọc snapshot này, không phải quét toàn bộ classpath ở mỗi request.
+1. `ApplicationModules.of(...).verify()` passes in CI.
+2. A **build-time exporter** built against the official model API of your exact chosen version lists module IDs and dependencies; appends reviewed `event_contract` entries if available.
+3. Write `module-graph.json` following schema `1.0` into deployment resources/artifacts, with `buildId` from build metadata and a fixed `generatedAt`.
+4. Run a schema/consistency test comparing the artifact against current modules to block stale graphs.
+5. Package it in the **same image** as the application. The runtime endpoint merely reads this snapshot instead of scanning the entire classpath on every request.
 
-Bước 2 cố ý nêu **adapter/exporter cần hiện thực theo phiên bản Spring Modulith của dự án**. API chi tiết để duyệt module và dependency có thể thay đổi; không gắn một snippet dùng phương thức suy đoán rồi giả định copy-paste sẽ chạy trên mọi bản. Nếu sản phẩm đã dùng một Actuator endpoint chính thức có metadata đúng mục đích, có thể dùng nó làm source đã chuẩn hóa thay vì xây exporter thứ hai.
+Step 2 deliberately specifies **implementing the adapter/exporter for your project's Spring Modulith version**. Detailed APIs for traversing modules and dependencies can vary; do not ship a snippet using guessed methods assuming copy-paste works across all versions. If your product already uses an official Actuator endpoint providing the metadata you need, use that standardized source rather than building a second exporter.
 
-### 4.3. Tại sao không lấy graph từ traces?
+### 4.3. Why Not Derive the Graph from Traces?
 
-Traces phản ánh những đường *đã được lấy mẫu* trong một khoảng thời gian. Một dependency hiếm gặp hoặc code path chưa chạy có thể vắng mặt. Tail sampling, exporter failure và retention cũng làm thiếu cạnh. Vì vậy **không dùng tracing để chứng minh không tồn tại dependency**. Tracing thích hợp để tô đậm cạnh được quan sát, phân tích latency và lỗi.
+Traces reflect paths *that were sampled* during a time interval. A rare dependency or unexecuted code path may be absent. Tail sampling, exporter failures, and retention also drop edges. Therefore, **never use tracing to prove a dependency does not exist**. Tracing is meant for highlighting observed edges and analyzing latency and errors.
 
-Ngược lại, một static dependency edge không cho biết endpoint đối tác đã hoạt động hay chưa; cần metrics, health checks và các traces thực tế để xác định. Graph vận hành hữu ích chính vì liên kết hai góc nhìn này mà vẫn giữ nguồn gốc của từng dữ liệu.
+Conversely, a static dependency edge does not tell you whether a partner endpoint is working; metrics, health checks, and real traces are needed to establish that. An operational graph is valuable precisely because it links both views while preserving the provenance of each datum.
 
-## 5. Xây dựng Actuator endpoint chỉ đọc cho graph
+## 5. Build a Read-Only Actuator Endpoint for the Graph
 
-### 5.1. Phạm vi của endpoint
+### 5.1. Endpoint Scope
 
-Ta sẽ expose **snapshot đã được sinh và kiểm tra tại build** qua `GET /actuator/modulegraph`. Việc đọc chỉ cần truy cập classpath resource; không truy vấn database và không lấy metrics trực tiếp từ endpoint. Vì vậy graph vẫn trả lời được ngay cả khi Prometheus hoặc collector gặp lỗi.
+We will expose the **build-generated, build-verified snapshot** at `GET /actuator/modulegraph`. Reading only accesses a classpath resource; it does not query a database or fetch metrics directly from the endpoint. Thus the graph still responds even if Prometheus or a collector fails.
 
-Ví dụ tài liệu JSON ở phần 3 được đóng gói vào `src/main/resources/ops/module-graph.json` bằng quy trình build (hoặc được một bước build tạo trong resources đầu ra). Không đặt access token hoặc endpoint nội bộ nhạy cảm trong tệp này.
+For example, the JSON document from Section 3 is packaged into `src/main/resources/ops/module-graph.json` by the build process (or generated into build output resources). Never place access tokens or sensitive internal endpoints in this file.
 
-Spring Boot Actuator cho phép khai báo endpoint tùy chỉnh bằng `@Endpoint` và `@ReadOperation`:
+Spring Boot Actuator lets you declare custom endpoints with `@Endpoint` and `@ReadOperation`:
 
 ```java
 package com.example.ops;
@@ -335,7 +335,7 @@ public class ModuleGraphEndpoint {
             @Value("classpath:ops/module-graph.json") Resource resource)
             throws IOException {
 
-        // Đọc một lần khi khởi động; thất bại sớm nếu thiếu file.
+        // Read once at startup; fail fast if the file is missing.
         try (InputStream input = resource.getInputStream()) {
             this.snapshot = mapper.readValue(input, Snapshot.class);
         }
@@ -348,13 +348,13 @@ public class ModuleGraphEndpoint {
 }
 ```
 
-Ví dụ dùng Jackson `ObjectMapper` được Spring Boot cấu hình và Java record (Java 17 trở lên). Nếu resource có field thừa do schema version mới, ứng dụng cần có chính sách tương thích rõ ràng; không nên âm thầm đọc một graph sai. Đây là **endpoint tùy chỉnh**, không gọi API nội bộ của Spring Modulith để đọc dependency ở thời gian thực. Việc tạo `module-graph.json` thuộc build/exporter ở phần 4.
+The example uses Spring Boot's configured Jackson `ObjectMapper` and Java records (Java 17+). If the resource contains extra fields from a newer schema version, the app needs an explicit compatibility policy rather than silently reading a mismatched graph. This is a **custom endpoint**; it does not call Spring Modulith internal APIs to compute dependencies on the fly. Generating `module-graph.json` belongs to the build/exporter step in Section 4.
 
-Lưu ý: node `Edge.eventType` có thể là `null` cho `static_dependency` trong record Java; có thể cấu hình Jackson bỏ null khi serialize hoặc giữ null như một giá trị được định nghĩa trong schema. Nên chốt một cách và kiểm thử hợp đồng; không để frontend suy luận “không có” khác “null” tùy ý.
+Note: `Edge.eventType` can be `null` for `static_dependency` in the Java record; you can configure Jackson to omit nulls when serializing or keep `null` as a schema-defined value. Lock down one convention and contract-test it instead of letting the frontend guess between "absent" and "null."
 
-### 5.2. Bật exposure có kiểm soát
+### 5.2. Enable Controlled Exposure
 
-Ví dụ `application-prod.yml`:
+Example `application-prod.yml`:
 
 ```yaml
 management:
@@ -371,53 +371,53 @@ management:
       show-details: never
 ```
 
-Với các giá trị này, endpoint được truy cập tại `/actuator/modulegraph` **nếu bean được đăng ký và security cho phép**. Nếu ứng dụng dùng `management.endpoints.web.base-path` khác, URL phải tính theo base path thực tế. Port `8081` là ví dụ; khi chạy trong Kubernetes cần cấu hình đúng Service, readiness probe, Prometheus target và network policy.
+With these settings, the endpoint is reachable at `/actuator/modulegraph` **if the bean is registered and security permits it**. If the app uses a different `management.endpoints.web.base-path`, compute the URL using the actual base path. Port `8081` is an example; in Kubernetes, configure the Service, readiness probes, Prometheus targets, and network policies accordingly.
 
-**Exposure không đồng nghĩa authorization.** Endpoint chứa topology/package của ứng dụng, vì vậy chỉ client vận hành được cấp quyền mới được đọc. Dùng Spring Security/ingress policy theo tổ chức, ví dụ quyền `ops.graph.read`, mTLS hoặc workload identity; quy tắc cho health và Prometheus scraper nên tách riêng. Không tắt security hoặc expose `modulegraph` công khai chỉ để dashboard dễ truy cập.
+**Exposure is not authorization.** The endpoint reveals application topology/packages, so only authorized operations clients may read it. Enforce Spring Security or ingress policies per organization standards—such as an `ops.graph.read` scope, mTLS, or workload identity—and keep rules for health probes and Prometheus scrapers separate. Never disable security or expose `modulegraph` publicly just for dashboard convenience.
 
-Ví dụ kiểm tra từ mạng điều hành đã được xác thực:
+Example check from an authenticated operations network:
 
 ```bash
-# URL/port là ví dụ. Lệnh có thể trả 401/403 nếu thiếu quyền.
+# URL/port are examples. Command may return 401/403 if unauthorized.
 curl -i https://ops.example.internal/actuator/modulegraph
 ```
 
-Khi nhận `404`, kiểm tra endpoint bean, ID `modulegraph`, cấu hình exposure, base path và route proxy. Khi nhận `401/403`, xác minh danh tính client thay vì “sửa” bằng cách mở quyền. Khi nhận `500` lúc khởi động, kiểm tra artifact snapshot có được đóng gói đúng classpath và có parse được không.
+If you receive `404`, check the endpoint bean, ID `modulegraph`, exposure config, base path, and proxy routing. If you receive `401/403`, verify client identity rather than "fixing" it by opening permissions. If startup fails with `500`, verify the snapshot artifact was packaged on the classpath and parses cleanly.
 
-### 5.3. Kích thước và tính mới của phản hồi
+### 5.3. Response Size and Freshness
 
-Graph thường thay đổi theo release, không cần tái tính liên tục. Các nguyên tắc:
+The graph generally changes only per release and does not need continuous recomputation. Principles:
 
-- Tạo snapshot **một lần trong build**, tải một lần khi app khởi động; kết quả cố định trong vòng đời release.
-- Giữ JSON gọn, sắp xếp `nodes`/`edges` ổn định khi xuất file để diff giữa hai build có ý nghĩa.
-- Client có thể cache theo `buildId` hoặc sử dụng `ETag`/`Cache-Control` tại gateway nếu được triển khai; mọi bản update graph cần đổi build/digest.
-- Giới hạn kích thước document và số node/edge. Khi hệ thống lớn, phân trang hoặc cấp graph theo nhóm module đã được phép xem, nhưng **không** tùy tiện loại cạnh làm sai bản đồ phụ thuộc.
-- Đặt thời gian đọc graph ngắn; endpoint không nên đồng bộ gọi Prometheus, collector hay database đối tác cho mỗi request.
+- Generate the snapshot **once at build time** and load it once at app startup; the result is immutable over the release's lifetime.
+- Keep JSON compact and sort `nodes`/`edges` deterministically on export so diffs between two builds remain meaningful.
+- Clients can cache by `buildId`, or gateways can use `ETag`/`Cache-Control` if configured; any graph update must change the build/digest.
+- Bound document size and node/edge counts. In large systems, paginate or serve graphs scoped to authorized module groups, but **never** drop edges arbitrarily in ways that distort the dependency map.
+- Keep graph read latency minimal; the endpoint should never synchronously call Prometheus, collectors, or downstream databases per request.
 
-**Không thêm trạng thái realtime vào phản hồi snapshot tĩnh** nếu không gắn timestamp riêng và cache policy riêng. Một field `status=healthy` được cache trong 10 phút có thể gây nhầm lẫn nghiêm trọng khi on-call.
+**Never embed real-time status into a static snapshot response** without separate timestamps and cache policies. A `status=healthy` field cached for 10 minutes can severely mislead on-call responders.
 
-## 6. Thiết kế overlay metrics cho các cạnh vận hành
+## 6. Design Overlay Metrics for Operational Edges
 
-### 6.1. Đo đúng đại lượng
+### 6.1. Measure the Right Quantity
 
-Với đường sự kiện `orders → notifications`, cần quyết định **khi nào tăng metric**: lúc publish event, khi listener bắt đầu, khi listener kết thúc, hay khi publication được đánh dấu hoàn tất. Những điểm này có thể khác nhau do async dispatch, retry và replay.
+For the `orders → notifications` event path, decide **when to increment metrics**: when publishing the event, when the listener starts, when the listener finishes, or when the publication is marked completed. These moments can differ due to async dispatch, retries, and replays.
 
-Định nghĩa tham khảo:
+Reference definitions:
 
-| Meter | Đơn vị đo | Điểm tăng/ghi | Lưu ý |
+| Meter | Unit Measured | Increment/Record Point | Notes |
 | --- | --- | --- | --- |
-| `app.module.event.published` | Domain event publish | Publisher phát event | Không chứng minh listener đã xử lý |
-| `app.module.event.invocations` | Lần listener kết thúc | Listener success/error | Replay có thể làm tăng > số event duy nhất |
-| `app.module.event.duration` | Thời gian một invocation | Listener kết thúc | Bao gồm backoff nếu retry bên trong |
-| `app.module.event.attempts` | Lần gọi downstream | Mỗi HTTP attempt | Retry có thể làm count cao hơn invocations |
-| `app.module.event.outstanding` | Publication chưa completed | Query/gauge từ event publication registry | Gauge trạng thái, không suy ra từ counter |
-| `app.module.http.requests` | Lời gọi HTTP thực | Client adapter | Khác với dependency tĩnh giữa module |
+| `app.module.event.published` | Domain event publish | Publisher emits event | Does not prove listener handled it |
+| `app.module.event.invocations` | Completed listener execution | Listener success/error | Replays can raise count above unique events |
+| `app.module.event.duration` | Duration of one invocation | Listener finishes | Includes backoff if retried internally |
+| `app.module.event.attempts` | Downstream call attempt | Each HTTP attempt | Retries can raise count above invocations |
+| `app.module.event.outstanding` | Uncompleted publications | Query/gauge from event publication registry | State gauge; cannot be derived from counters |
+| `app.module.http.requests` | Actual HTTP calls | Client adapter | Distinct from static module dependencies |
 
-Đây là **các metric tùy chỉnh được đề xuất**, không phải tất cả tên/ý nghĩa do Spring Modulith tự phát hành. Dự án cũng có thể dùng metrics của Spring Boot HTTP client, tracing bridge hoặc observability instrumentation hiện có; tránh ghi hai lần một cùng loại request.
+These are **suggested custom metrics**, not all names/meanings emitted automatically by Spring Modulith. A project may also leverage Spring Boot HTTP client metrics, tracing bridges, or existing observability instrumentation; avoid double-recording the exact same call.
 
-### 6.2. Ví dụ instrument listener với tag module ổn định
+### 6.2. Example: Instrumenting a Listener with Stable Module Tags
 
-Một lớp triển khai tối giản, minh họa riêng việc đếm invocation và thời gian xử lý:
+A minimal class illustrating invocation counting and duration measurement:
 
 ```java
 package com.example.notifications;
@@ -450,7 +450,7 @@ public class PaymentNotificationListener {
             delivery.send(event);
         } catch (RuntimeException exception) {
             result = "error";
-            // Cho event publication registry nhận ra listener thất bại.
+            // Let the event publication registry recognize listener failure.
             throw exception;
         } finally {
             meters.counter(
@@ -468,23 +468,23 @@ public class PaymentNotificationListener {
 }
 ```
 
-Ví dụ giả định `OrderPaid` là event contract nằm ở API được phép của module `orders` và `NotificationDelivery` là dịch vụ của `notifications`. Counter chỉ tăng khi **listener invocation kết thúc** (thành công hoặc thất bại). Nếu publication được replay, invocation mới tạo thêm mẫu; không đồng nghĩa sự kiện nghiệp vụ mới.
+The example assumes `OrderPaid` is an event contract in an allowed API of `orders` and `NotificationDelivery` is a service in `notifications`. The counter increments only when **a listener invocation finishes** (success or failure). If a publication is replayed, the new invocation adds another sample; it does not represent a new business event.
 
-`@ApplicationModuleListener` thường kết hợp giao dịch và async listener theo Spring Modulith, nhưng khả năng ghi publication bền vững và cơ chế replay phụ thuộc repository/phiên bản/cấu hình. Nếu listener bắt exception rồi return bình thường sau khi side effect đã thất bại, meter có thể báo success và framework có thể đánh dấu publication completed; đó là **lỗi semantics trong code**, không phải lỗi dashboard.
+`@ApplicationModuleListener` typically combines transactional and async listener behavior in Spring Modulith, while durable publication persistence and replay depend on repository/version/configuration. If a listener catches an exception and returns normally after a side effect failed, the meter reports success and the framework may mark the publication completed—that is a **semantic bug in code**, not a dashboard bug.
 
-### 6.3. Truy vấn theo từng cạnh từ Prometheus
+### 6.3. Query Per-Edge Metrics from Prometheus
 
-Trong hệ thống dùng Micrometer Prometheus registry, counter `app.module.event.invocations` thường được chuẩn hóa thành `app_module_event_invocations_total`. Cần kiểm tra tên thực ở `/actuator/prometheus` trước khi đưa vào dashboard.
+With Micrometer's Prometheus registry, the `app.module.event.invocations` counter is typically normalized to `app_module_event_invocations_total`. Verify the exact name on `/actuator/prometheus` before adding it to dashboards.
 
 ```promql
-# Số lần listener kết thúc mỗi giây, phân biệt các cặp module
+# Listener completions per second, grouped by module pair
 sum by (from, to) (
   rate(app_module_event_invocations_total{
     environment="prod"
   }[5m])
 )
 
-# Tỷ lệ invocation kết thúc bằng lỗi trong 5 phút
+# Invocation error ratio over 5 minutes
 sum by (from, to) (
   rate(app_module_event_invocations_total{
     environment="prod",
@@ -502,9 +502,9 @@ clamp_min(
 )
 ```
 
-Cần chú ý khi mẫu rất ít hoặc không có traffic. Biểu đồ tỉ lệ bằng `0` khi cả tử và mẫu thiếu dữ liệu là **không đúng về mặt chứng cứ**; lớp UI nên phân biệt `no_data` với tỉ lệ lỗi bằng 0 khi có traffic thực. Đưa thêm cửa sổ thời gian và số mẫu vào tooltip.
+Be careful when samples are sparse or traffic is zero. Plotting an error ratio of `0` when both numerator and denominator lack data is **evidentially misleading**; the UI layer should distinguish `no_data` from a true 0% error rate under real traffic. Include the time window and sample count in tooltips.
 
-Đối với p95 duration, Timer phải có histogram buckets:
+For p95 duration, the Timer must emit histogram buckets:
 
 ```java
 Timer.builder("app.module.event.duration")
@@ -514,7 +514,7 @@ Timer.builder("app.module.event.duration")
         .register(meters);
 ```
 
-Cấu hình histogram có chi phí time series. Nếu bật histogram cho meter này, cần bảo đảm mã listener **dùng đúng timer đã đăng ký với cùng tags** và không thêm label biến thiên. Truy vấn PromQL tương ứng:
+Enabling histograms adds time-series cost. If you enable histograms on this meter, ensure listener code **uses the exact same registered timer with identical tags** and adds no variable labels. Corresponding PromQL query:
 
 ```promql
 histogram_quantile(
@@ -527,27 +527,27 @@ histogram_quantile(
 )
 ```
 
-Kết quả từ `histogram_quantile` là **giây** nếu Timer xuất `_seconds_bucket`; đổi sang mili giây ở dashboard nếu muốn. Nếu chưa bật histogram hoặc dữ liệu trong cửa sổ quá thưa, không hiển thị p95 như một số được bảo đảm chính xác.
+The output of `histogram_quantile` is in **seconds** if the Timer exports `_seconds_bucket`; convert to milliseconds in the dashboard if desired. If histograms are not enabled or samples in the window are too sparse, do not present p95 as an accurate guaranteed metric.
 
-### 6.4. Kiểm soát cardinality và ý nghĩa cạnh
+### 6.4. Control Cardinality and Edge Semantics
 
-`from`, `to`, `result`, `kind` và `environment` nên thuộc tập giá trị **có giới hạn, đã được định nghĩa**. Không thêm `orderId`, `eventId`, email, exception message, full URL hoặc ID của mỗi invocation vào label; Prometheus có thể sinh vô số time series.
+`from`, `to`, `result`, `kind`, and `environment` should come from **bounded, predefined value sets**. Never put `orderId`, `eventId`, emails, exception messages, full URLs, or per-invocation IDs into labels; Prometheus can spawn unbounded time series.
 
-Giả sử có 12 module, tối đa 30 cặp tương tác, 3 kết quả và 4 môi trường: chỉ riêng tổ hợp `pair × result × environment` đã có thể tạo 360 chuỗi cho một meter, chưa tính instance và histogram buckets. Với `eventId` hàng triệu giá trị, biểu đồ sẽ trở nên quá tốn tài nguyên.
+Suppose there are 12 modules, at most 30 interaction pairs, 3 outcomes, and 4 environments: `pair × result × environment` alone can generate 360 series for a single meter, before multiplying by instances and histogram buckets. With millions of `eventId` values, charts become prohibitively expensive.
 
-Cần xác định logic ghép cạnh runtime:
+Define explicit rules for joining runtime edges:
 
-- Chỉ metric có cặp `from/to` đã chuẩn hóa mới được gắn lên graph.
-- Nếu có tương tác runtime không nằm trong catalog tĩnh, hiển thị như **observed-unmapped edge** để điều tra, không tự coi đó là dependency được phép.
-- Nếu static edge không có traffic, hiển thị **no_data** trong cửa sổ, không tự kết luận edge đã chết hoặc có lỗi.
-- Một số cạnh như HTTP từ module sang đối tác bên ngoài cần **external node/edge type** riêng, không gán một đối tác thành application module Spring Modulith.
-- Đo backlog theo listener/publication đang xử lý và trạng thái thực; counters tích lũy không tự giảm khi publication hoàn tất.
+- Only metrics with normalized `from/to` pairs attach to the graph.
+- If a runtime interaction is missing from the static catalog, display it as an **observed-unmapped edge** for investigation rather than treating it as an approved dependency.
+- If a static edge has zero traffic, display **`no_data`** for the window rather than concluding the edge is dead or broken.
+- External calls—such as HTTP from a module to an outside partner—need a distinct **external node/edge type**; never label an external partner as a Spring Modulith application module.
+- Measure backlog from active listener/publication persistence state; cumulative counters never decrease when publications complete.
 
-## 7. Tracing và context propagation để điều tra từng cạnh
+## 7. Tracing and Context Propagation to Investigate Individual Edges
 
-Graph metrics trả lời **cạnh nào đang có nhiều lời gọi/lỗi/latency**; tracing giúp lần theo **một lần xử lý cụ thể**. Với event bất đồng bộ, trace span không luôn giữ quan hệ parent-child với request ban đầu, đặc biệt sau restart và replay.
+Graph metrics answer **which edge has high traffic, errors, or latency**; tracing lets you follow **a single specific execution**. With asynchronous events, trace spans do not always maintain a parent-child link back to the original request, especially across restarts and replays.
 
-Một đường trace mong đợi khi context được truyền trong process:
+An expected trace path when context propagates in-process:
 
 ```mermaid
 sequenceDiagram
@@ -565,7 +565,7 @@ sequenceDiagram
     O-->>U: HTTP response
 ```
 
-Với Spring Framework hỗ trợ `ContextPropagatingTaskDecorator`, có thể trang trí executor dùng bởi `@Async` để mang Micrometer observation/tracing context giữa threads. Tuy nhiên phải kiểm chứng executor thực sự được listener dùng; chỉ tạo một bean executor mới không đảm bảo mọi task sẽ dùng bean đó.
+On Spring Framework versions supporting `ContextPropagatingTaskDecorator`, you can decorate the executor used by `@Async` to carry Micrometer observation/tracing context across threads. However, verify that the listener actually uses that executor; merely defining a new executor bean does not guarantee every task uses it.
 
 ```java
 package com.example.config;
@@ -595,22 +595,22 @@ class EventExecutorConfig implements AsyncConfigurer {
 }
 ```
 
-Context propagation còn phụ thuộc observation/tracing bridge, exporter và sampling của ứng dụng. Khi một publication được replay sau restart, thread context ban đầu không còn: cần giữ `eventId`/`correlationId` ổn định trong event payload hoặc metadata. Định danh này có thể dùng ở **logs hoặc trace attributes theo chính sách dữ liệu**, nhưng không đưa vào metric label có cardinality cao.
+Context propagation also depends on your observation/tracing bridge, exporter, and sampling settings. When a publication is replayed after a restart, the original thread context is gone: keep a stable `eventId`/`correlationId` in the event payload or metadata. That identifier can be used in **logs or trace attributes per data policy**, never in high-cardinality metric labels.
 
-**Không lấy số spans làm số lời gọi chính xác:** head/tail sampling, filter và retention có thể khiến một phần tương tác vắng mặt. Số lượng invocations/attempts cần dựa trên bộ đếm được instrument đúng; traces dùng để khám phá nguyên nhân chậm/lỗi của ví dụ cụ thể.
+**Do not treat span counts as exact invocation counts:** head/tail sampling, filters, and retention can omit interactions. Invocation/attempt counts must come from properly instrumented meters; traces are for diagnosing root causes of slowness or failures in concrete examples.
 
-## 8. Kiến trúc dashboard: ghép graph với dữ liệu vận hành
+## 8. Dashboard Architecture: Joining the Graph with Operational Data
 
-### 8.1. Ai nên truy vấn backend telemetry?
+### 8.1. Who Should Query Telemetry Backends?
 
-Để hiển thị graph ở bảng điều khiển, nên tách trách nhiệm:
+To render the graph in an operations console, separate responsibilities:
 
-1. **Ứng dụng Spring Boot** cung cấp snapshot graph từ `/actuator/modulegraph` (hoặc artifact/endpoint chính thức đã chọn).
-2. **Prometheus** lưu metrics có tags chuẩn hóa; tracing backend lưu sampled spans; registry của ứng dụng giữ publication trạng thái nếu có persistence.
-3. **Operations service/UI** lấy graph, truy vấn metrics/traces bằng identity của mình, rồi ghép kết quả theo `application + environment + module IDs + buildId`.
-4. UI vẽ các cạnh tĩnh và tô thêm thông tin runtime có timestamp, trạng thái `observed/no_data/stale/unsupported` rõ ràng.
+1. **The Spring Boot application** serves the graph snapshot from `/actuator/modulegraph` (or the chosen official artifact/endpoint).
+2. **Prometheus** stores metrics with normalized tags; the tracing backend stores sampled spans; the application's registry holds publication states if persisted.
+3. **The operations service/UI** fetches the graph, queries metrics/traces under its own identity, and joins results by `application + environment + module IDs + buildId`.
+4. The UI renders static edges and overlays runtime metrics with explicit timestamps and `observed/no_data/stale/unsupported` states.
 
-Không khuyến khích endpoint graph trong chính ứng dụng đồng bộ gọi Prometheus hoặc tracing backend cho **mỗi** request. Nếu backend chậm hoặc hết quota, một endpoint kiến trúc vốn đơn giản có thể trở nên chậm/không dùng được, đồng thời làm tăng tải cho hệ thống đang gặp sự cố.
+Do not have the application's graph endpoint synchronously call Prometheus or the tracing backend on **every** request. If a telemetry backend slows down or hits quota limits, a simple architectural endpoint becomes slow or unavailable while adding load to a struggling system.
 
 ```mermaid
 flowchart TD
@@ -627,86 +627,86 @@ flowchart TD
     UI --> J["Graph view + linked investigation"]
 ```
 
-Nếu application module graph được lấy từ **một artifact của release khác** với instance đang được truy vấn metrics, UI phải cảnh báo mismatch thay vì ghép các nodes một cách im lặng. Trong rolling deployment, có thể có hai `buildId` cùng lúc; giao diện nên hỗ trợ chọn một version hoặc biểu diễn các phiên bản khác nhau.
+If an application module graph comes from **a different release artifact** than the instances whose metrics are queried, the UI must warn about the mismatch instead of silently merging nodes. During rolling deployments, two `buildId`s may run simultaneously; the UI should let operators select a version or render distinct versions.
 
-### 8.2. Dữ liệu nào hiển thị lên node/cạnh?
+### 8.2. What Data Should Appear on Nodes and Edges?
 
-Một giao diện vận hành có thể hiển thị:
+An operations UI can display:
 
-| Đối tượng graph | Thông tin hiển thị | Quy tắc |
+| Graph Element | Displayed Information | Rule |
 | --- | --- | --- |
-| Node `orders` | Module ID, build, owner, số invocations, health dữ liệu | Owner do catalog được duyệt cung cấp; health có ngữ nghĩa riêng |
-| Dependency `orders → payments` | `static_dependency`, có/không observed traffic | Static edge tồn tại ngay khi 0 traffic |
-| Event `orders → notifications` | Throughput, invocation error ratio, p95 nếu đủ mẫu | Tách event publish, listener invocation và downstream retry |
-| External API edge | DNS/service alias, timeout/error ratio | Redact URL/token, không tự coi đối tác là application module |
-| Runtime overlay | `window=5m`, `lastCollectedAt`, source, state | Không gán `healthy` khi thiếu dữ liệu |
-| Trace drill-down | Liên kết truy vấn đã lọc `service.name`/thời gian | Không gắn `eventId` vào metric labels |
+| Node `orders` | Module ID, build, owner, invocation count, data health | Owner supplied by approved catalog; health has explicit semantics |
+| Dependency `orders → payments` | `static_dependency`, presence/absence of observed traffic | Static edge exists even at 0 traffic |
+| Event `orders → notifications` | Throughput, invocation error ratio, p95 if enough samples | Separate event publish, listener invocation, and downstream retry |
+| External API edge | DNS/service alias, timeout/error ratio | Redact URLs/tokens; never treat external partners as application modules |
+| Runtime overlay | `window=5m`, `lastCollectedAt`, source, state | Never mark `healthy` when data is missing |
+| Trace drill-down | Query link filtered by `service.name`/time | Never attach `eventId` to metric labels |
 
-Giao diện **không suy ra hướng dependency từ hướng span HTTP** nếu mô hình thực tế là một sự kiện async hoặc callback. Kiểu cạnh phải là dữ liệu rõ ràng. Nếu có observed edge không nằm trong graph, hiển thị riêng như *unmapped interaction* để nhóm phát triển kiểm tra instrumentation hoặc kiến trúc.
+The UI **must not infer dependency direction from HTTP span direction** when the real mechanism is an async event or callback. Edge kinds must be explicit data. If an observed edge is absent from the graph, render it separately as an *unmapped interaction* so developers can audit instrumentation or architecture.
 
-### 8.3. Mẫu chính sách refresh và stale data
+### 8.3. Sample Refresh and Stale-Data Policy
 
-Các ngưỡng dưới đây **chỉ là lựa chọn minh họa**, cần điều chỉnh theo SLO và chi phí:
+The thresholds below are **illustrative choices only** and should be tuned to your SLOs and costs:
 
-| Nguồn | Refresh gợi ý | Dùng khi |
+| Source | Suggested Refresh | When Used |
 | --- | --- | --- |
-| Static graph | Một lần khi mở, sau deploy hoặc `buildId` đổi | Kiến trúc không đổi trong vòng đời release |
-| Runtime counters | 30–60 giây với cửa sổ 5 phút | Theo dõi throughput/error rate |
-| Publication backlog | 30–60 giây hoặc theo policy của registry | Nhìn công việc còn dang dở |
-| Trace links | Theo yêu cầu người vận hành | Điều tra một đường tương tác |
-| Alert status | Theo tần suất đánh giá rule | Phân biệt cảnh báo mới/đã giải quyết |
+| Static graph | Once on load, after deploy, or when `buildId` changes | Architecture is constant within a release |
+| Runtime counters | Every 30–60 seconds with a 5-minute window | Tracking throughput/error rate |
+| Publication backlog | Every 30–60 seconds or per registry policy | Inspecting unfinished work |
+| Trace links | On operator demand | Investigating an interaction path |
+| Alert status | Per rule evaluation frequency | Distinguishing active vs. resolved alerts |
 
-Nếu lần thu thập cuối của overlay quá cũ, ví dụ **hơn 90 giây** so với ngưỡng do ứng dụng đặt, hiển thị `stale` và thời điểm cuối cùng. Đừng giữ màu xanh từ mẫu 10 phút trước. Nếu một service chưa instrument `p95`, hiển thị `unsupported`, không hiển thị 0 ms.
+If the overlay's last collection time is too old—for example, **over 90 seconds** past an application-defined threshold—display `stale` and the last timestamp. Never keep a green status from a 10-minute-old sample. If a service has not instrumented `p95`, show `unsupported`, not `0 ms`.
 
-## 9. Bảo mật và độ tin cậy của graph endpoint
+## 9. Security and Reliability of the Graph Endpoint
 
-Endpoint graph là API vận hành, do đó phải đặt cùng quy trình kiểm soát như Actuator và hệ thống quan sát.
+The graph endpoint is an operational API and must follow the same controls as Actuator and observability systems.
 
-### 9.1. Quyền truy cập và phân vùng môi trường
+### 9.1. Access Control and Environment Isolation
 
-- Chỉ bật `modulegraph` cho mạng điều hành, hoặc qua proxy/gateway có authentication/authorization phù hợp.
-- Bảo vệ management port bằng network policy và TLS/mTLS khi đi qua mạng; không chỉ dựa vào `management.server.port=8081`.
-- Tách identity và quyền giữa **graph viewer**, **Prometheus scraper** và **trace viewer**; không cần cấp cho graph viewer quyền xem secrets.
-- Phân biệt `dev`, `staging`, `prod` tại cả endpoint access và query backend. Không đưa dữ liệu topology của prod vào một dashboard dev công khai.
-- Ghi audit về quyền truy cập khi có yêu cầu quản trị, nhưng không log bearer token hoặc raw query có dữ liệu nhạy cảm.
-- Chỉ trả metadata đủ phục vụ vận hành; có thể bỏ `packageName` ở cấp quyền thấp hoặc xuất một biến thể JSON được redacted.
+- Expose `modulegraph` only on the operations network, or behind a proxy/gateway enforcing authentication and authorization.
+- Protect the management port with network policies and TLS/mTLS across networks; do not rely solely on `management.server.port=8081`.
+- Separate identities and permissions among **graph viewers**, **Prometheus scrapers**, and **trace viewers**; graph viewers do not need access to secrets.
+- Isolate `dev`, `staging`, and `prod` at both endpoint access and backend queries. Never leak prod topology into a public dev dashboard.
+- Audit administrative access requests, but never log bearer tokens or raw queries containing sensitive data.
+- Return only metadata needed for operations; omit `packageName` at lower privilege tiers or emit a redacted JSON variant.
 
-Việc `/actuator/health` trả `UP` không đồng nghĩa người dùng đã được phép xem module graph, và `/actuator/modulegraph` trả `200` không chứng minh Prometheus/collector đang hoạt động.
+`/actuator/health` returning `UP` does not mean a user is authorized to view the module graph, and `/actuator/modulegraph` returning `200` does not prove Prometheus or collectors are working.
 
-### 9.2. Hạn chế sai lệch và rủi ro tải
+### 9.2. Mitigating Drift and Load Risks
 
-Graph endpoint là API **read-only**, không cung cấp thao tác “retry event”, “restart module”, “edit dependency” hoặc “clear registry” trong cùng route. Các hành động vận hành có tác động trạng thái cần cơ chế phê duyệt và quyền riêng.
+The graph endpoint is a **read-only** API; do not place actions like "retry event," "restart module," "edit dependency," or "clear registry" on the same route. State-mutating operational actions require separate approvals and permissions.
 
-Cần kiểm soát:
+Control the following:
 
-- **Thời gian phản hồi:** đọc snapshot bộ nhớ; không scan classpath, render Graphviz hoặc truy vấn database trên mỗi request.
-- **Giới hạn kích thước:** chặn document bất thường hoặc vòng lặp exporter tạo quá nhiều nodes/edges; giữ định dạng node/edge gọn.
-- **Stale graph:** đóng gói snapshot cùng image; kiểm tra `buildId` trong pipeline và lúc deploy.
-- **Cache:** version theo build và kiểm soát `ETag` hoặc TTL nếu dùng HTTP cache; không cache runtime state như static graph.
-- **Bảo mật dữ liệu:** chỉ xuất tên mô-đun/relationship được phê duyệt; không xuất keys, connection strings, raw stack traces.
-- **Quyền truy cập backend:** nếu aggregator query Prometheus hoặc tracing, dùng service identity scope tối thiểu, timeout và rate limit; không truyền credential này qua browser.
+- **Response latency:** read an in-memory snapshot; never scan the classpath, render Graphviz, or query databases per request.
+- **Size limits:** reject malformed documents or exporter loops generating excessive nodes/edges; keep node/edge formats lean.
+- **Stale graphs:** bundle the snapshot inside the image; verify `buildId` in CI and at deploy time.
+- **Caching:** version by build and manage `ETag` or TTL if HTTP caching is used; never cache runtime state like a static graph.
+- **Data security:** export only approved module/relationship names; never export keys, connection strings, or raw stack traces.
+- **Backend access:** if an aggregator queries Prometheus or tracing, use a least-privilege service identity, timeouts, and rate limits; never pass backend credentials through the browser.
 
-Không thêm tag `buildId` cho toàn bộ metrics nếu số lần build/replica tạo cardinality không cần thiết. Với hệ thống cần phân tích trong rolling deployment, dùng một nhãn version hữu hạn trong cửa sổ retention và quản lý số series; các joins vẫn cần được kiểm chứng.
+Do not add a `buildId` tag to every metric if build/replica churn creates unnecessary cardinality. When analyzing rolling deployments, use a bounded version label within retention limits and manage series count; joins still need verification.
 
-### 9.3. Khi một thành phần không sẵn sàng
+### 9.3. When a Component Is Unavailable
 
-| Sự cố | Hành vi endpoint/graph mong muốn | Cần điều tra |
+| Incident | Expected Endpoint/Graph Behavior | What to Investigate |
 | --- | --- | --- |
-| Prometheus mất scrape | Static graph vẫn trả được; overlay `stale` hoặc `no_data` | Target, credentials, `/actuator/prometheus` |
-| Collector tracing lỗi | Graph và metrics vẫn có; trace drill-down báo thiếu dữ liệu | OTLP endpoint, TLS, token, ingest |
-| Event registry không truy vấn được | Không kết luận backlog bằng 0; hiển thị `unavailable` | DataSource, transaction/repository |
-| Snapshot JSON thiếu ở classpath | Startup hoặc contract test thất bại rõ ràng | Quy trình build/package |
-| UI ghép nhầm `buildId` | Cảnh báo graph/metrics version mismatch | Rolling deploy, cache/CDN |
-| Actuator trả 403 | Client không có quyền; không mở route cho mọi người | RBAC, proxy, network policy |
-| Metric thiếu `from/to` | Không thể ánh xạ cạnh runtime | Instrumentation và tag conventions |
+| Prometheus loses scrape | Static graph still responds; overlay shows `stale` or `no_data` | Target, credentials, `/actuator/prometheus` |
+| Tracing collector fails | Graph and metrics remain available; trace drill-down reports missing data | OTLP endpoint, TLS, token, ingest |
+| Event registry unqueryable | Do not conclude backlog is 0; display `unavailable` | DataSource, transaction/repository |
+| JSON snapshot missing on classpath | Startup or contract test fails fast clearly | Build/packaging pipeline |
+| UI joins wrong `buildId` | Warn of graph/metrics version mismatch | Rolling deploy, cache/CDN |
+| Actuator returns 403 | Client lacks permission; do not open route to everyone | RBAC, proxy, network policy |
+| Metric missing `from/to` | Cannot map runtime edge | Instrumentation and tag conventions |
 
-## 10. Kiểm thử thiết kế trước khi triển khai
+## 10. Test the Design Before Deployment
 
-### 10.1. Test kiến trúc và hợp đồng snapshot
+### 10.1. Architecture and Snapshot Contract Tests
 
-Ngoài `ApplicationModules.of(...).verify()` trong phần 4, kiểm tra resource graph có nodes hợp lệ, các edges chỉ tham chiếu module tồn tại, ID ổn định và schema version được hỗ trợ.
+Beyond `ApplicationModules.of(...).verify()` in Section 4, verify the graph resource has valid nodes, edges reference only existing modules, IDs are stable, and the schema version is supported.
 
-Ví dụ JUnit 5 + Jackson:
+JUnit 5 + Jackson example:
 
 ```java
 package com.example.ops;
@@ -756,100 +756,99 @@ class ModuleGraphContractTest {
 }
 ```
 
-Đây là test **độ nhất quán nội tại** của JSON; để phát hiện graph stale, pipeline còn phải so sánh snapshot với model `ApplicationModules` được xây từ source của cùng commit, hoặc bảo đảm exporter chính thức chạy lại trước khi đóng gói. Một test chỉ kiểm tra JSON hợp lệ **không chứng minh** graph đang đúng với source code.
+This tests **internal consistency** of the JSON; to catch stale graphs, the pipeline must also compare the snapshot against the `ApplicationModules` model built from the same commit's source, or ensure the official exporter runs before packaging. A test checking only valid JSON **does not prove** the graph matches source code.
 
-Nếu graph có event contract edges, cần contract tests tương ứng kiểm tra producer/consumer hoặc metadata được duyệt. Không vì một publisher có tên `OrderPaid` mà tự động coi mọi module import cùng kiểu event là consumer đang hoạt động.
+If the graph includes event contract edges, add matching contract tests verifying producers/consumers or approved metadata. Do not assume that because a publisher emits `OrderPaid`, every module importing that event type is an active consumer.
 
-### 10.2. Test endpoint và phân quyền
+### 10.2. Endpoint and Authorization Tests
 
-Bộ integration tests tối thiểu:
+Minimum integration test suite:
 
-| Trường hợp | Thiết lập | Kết quả kỳ vọng |
+| Case | Setup | Expected Result |
 | --- | --- | --- |
-| Client có quyền đọc graph | Boot context có Actuator, endpoint exposed, identity ops hợp lệ | `200`, JSON schema version/buildId đúng |
-| Client không có quyền | Không cấp scope/role xem graph | `401` hoặc `403` theo policy |
-| URL sai/path sai | Gọi cổng business hoặc path không exposed | Hành vi lỗi phù hợp và được chẩn đoán rõ |
-| Snapshot bị thiếu | Khởi động với artifact test giả thiếu resource | Fail-fast hoặc lỗi tường minh trước deploy |
-| Có 2 deployment khác build | Mỗi image chứa snapshot build của chính nó | Graph `buildId` khớp release mỗi instance |
-| Backend telemetry ngừng | Không cho query Prometheus/collector | Static endpoint vẫn trả snapshot |
-| Không có runtime samples | UI query với cửa sổ không có request | `no_data`, không vẽ “0% error” sai nghĩa |
+| Authorized client reads graph | Boot context with Actuator, endpoint exposed, valid ops identity | `200`, matching JSON schema version/`buildId` |
+| Unauthorized client | Missing graph-viewer scope/role | `401` or `403` per policy |
+| Wrong URL/path | Hit business port or unexposed path | Expected failure behavior, clearly diagnosable |
+| Missing snapshot | Boot with test artifact omitting resource | Fail-fast or explicit error before deploy |
+| Two deployments with different builds | Each image carries its own build snapshot | Graph `buildId` matches each instance's release |
+| Telemetry backend down | Deny queries to Prometheus/collector | Static endpoint still serves snapshot |
+| Zero runtime samples | UI queries window with no requests | `no_data`, never renders misleading "0% error" |
 
-Với management port riêng trong Spring Boot, test HTTP cần lấy **cổng management thực** (ví dụ `local.management.port` khi port ngẫu nhiên theo version được hỗ trợ), không nhầm với `@LocalServerPort` của business server.
+With a separate management port in Spring Boot, HTTP tests must bind the **actual management port** (e.g., `local.management.port` when random management ports are supported by your version), not confuse it with the business server's `@LocalServerPort`.
 
-### 10.3. Test event metrics và context propagation
+### 10.3. Event Metrics and Context Propagation Tests
 
-Dùng `SimpleMeterRegistry` để kiểm tra một listener invocation thành công tăng `result=success` một lần, lỗi tăng `result=error` và vẫn ném exception. Nếu một event bị replay, metric `invocations` tăng thêm; **domain event unique count không được suy ra từ số invocations**. Với event publication repository được cấu hình bền vững, cần integration test fault/replay và backlog thật.
+Use `SimpleMeterRegistry` to verify a successful listener invocation increments `result=success` once, while a failure increments `result=error` and still rethrows the exception. If an event is replayed, the `invocations` metric increments again; **unique domain event counts must not be inferred from invocation counts**. When durable event publication persistence is configured, write integration tests for faults/replays and real backlogs.
 
-Trong Spring Boot context, phát một event bên trong transaction và commit. Chờ listener bằng một điều kiện có timeout để tránh race của `@Async`; không gọi trực tiếp listener rồi kết luận event dispatcher/registry hoạt động. Nếu bật tracing, xác minh observation context đi qua executor được cấu hình, đồng thời thử replay sau restart với correlation ID bền vững.
+Inside a Spring Boot context, publish an event within a transaction and commit. Await the listener using a bounded timeout condition to avoid `@Async` race conditions; do not invoke the listener directly and assume the event dispatcher/registry works. When tracing is enabled, verify observation context crosses the configured executor, and test replay after restart with a durable correlation ID.
 
-Để kiểm tra overlay p95, tạo đủ samples và xác minh có histogram buckets trước khi tính `histogram_quantile`. Nếu thiếu buckets, test UI phải kiểm tra trạng thái `unsupported` thay vì p95 giả.
+To test p95 overlays, generate enough samples and verify histogram buckets exist before computing `histogram_quantile`. When buckets are missing, UI tests must assert the `unsupported` status rather than a fabricated p95.
 
-### 10.4. Smoke test qua các môi trường
+### 10.4. Smoke Tests Across Environments
 
-Một chuỗi xác minh có thể lặp lại:
+A repeatable verification sequence:
 
-1. **CI:** verify module boundaries, xuất graph cùng buildId và kiểm tra JSON contract.
-2. **Dev:** đọc `/actuator/modulegraph` bằng identity hợp lệ, kiểm tra node/edge, đồng thời xác nhận client không quyền bị từ chối.
-3. **Staging:** phát `OrderPaid` bằng dữ liệu thử; kiểm tra listener hoàn tất, metrics từ `/actuator/prometheus`, Prometheus scrape và trace theo sampling.
-4. **Dashboard:** ghép overlay theo ID module; kiểm tra cạnh nào có data, cạnh nào `no_data`, và khả năng drill-down sang traces.
-5. **Production canary:** so snapshot buildId với image thật, kiểm tra quyền đọc, metric labels environment và khả năng xem trace hợp lệ; không phát side effect thật chỉ để test dashboard.
-6. **Sau rollout:** khi nhiều version cùng chạy, xác nhận không ghép graph bản cũ và dữ liệu runtime bản mới; cập nhật cache/UI.
+1. **CI:** verify module boundaries, export graph with `buildId`, and run JSON contract checks.
+2. **Dev:** read `/actuator/modulegraph` with an authorized identity, verify nodes/edges, and confirm unauthorized clients are rejected.
+3. **Staging:** emit `OrderPaid` with synthetic data; verify listener completion, `/actuator/prometheus` metrics, Prometheus scraping, and sampled traces.
+4. **Dashboard:** join overlay by module ID; check which edges have data, which show `no_data`, and drill-down links to traces.
+5. **Production canary:** compare snapshot `buildId` against the running image, verify read permissions, environment metric labels, and valid trace visibility; never trigger real side effects just to test dashboards.
+6. **Post-rollout:** while multiple versions run side by side, confirm old-version graphs are not joined with new-version runtime data; refresh caches/UI.
 
-Không cần mở endpoint graph trên Internet để thử; dùng đường truy cập quản trị được phép hoặc test qua môi trường đã cách ly.
+Never expose the graph endpoint to the public internet to test it; use authorized administrative paths or isolated test environments.
 
-## 11. Tình huống thực hành tổng hợp
+## 11. End-to-End Practical Scenario
 
-**Bối cảnh:** Release `2026.11.27-7f31d2a` của `order-platform` có các module `orders`, `payments` và `notifications`. Snapshot graph hợp lệ:
+**Context:** Release `2026.11.27-7f31d2a` of `order-platform` has modules `orders`, `payments`, and `notifications`. Valid graph snapshot:
 
 - `orders → payments`: `static_dependency`.
-- `orders → notifications`: `event_contract` cho `OrderPaid` từ catalog đã duyệt.
-- Runtime observability đo số lần listener notification kết thúc, lỗi, duration và backlog incomplete publications.
+- `orders → notifications`: `event_contract` for `OrderPaid` from an approved catalog.
+- Runtime observability tracks notification listener completions, errors, duration, and incomplete publication backlog.
 
-Trong 5 phút gần đây, đo được:
+Over the last 5 minutes, measurements show:
 
-| Cạnh | Invocations | Errors | P95 duration | Backlog | Trạng thái |
+| Edge | Invocations | Errors | P95 Duration | Backlog | State |
 | --- | ---: | ---: | ---: | ---: | --- |
 | `orders → notifications` | 200 | 20 | 320 ms | 8 | `observed` |
-| `orders → payments` | Không có instrumentation | Không biết | Không biết | Không áp dụng | `unsupported` |
-| Một tương tác khác không trong catalog | 5 | 0 | Không bật histogram | Không áp dụng | `observed-unmapped` |
+| `orders → payments` | Not instrumented | Unknown | Unknown | N/A | `unsupported` |
+| Another interaction outside catalog | 5 | 0 | Histograms disabled | N/A | `observed-unmapped` |
 
-Các số liệu là ví dụ. Nếu tỉ lệ lỗi listener là `20 / 200 = 10%`, dashboard có thể tô chú ý cạnh `orders → notifications`, nhưng **không khẳng định 20 domain events đã mất** vì listener có thể được replay và hoàn tất sau đó. Backlog 8 là số publication chưa hoàn tất ở thời điểm đo, không được cộng tùy ý với 20 errors.
+These figures are examples. With a listener error ratio of `20 / 200 = 10%`, the dashboard can highlight the `orders → notifications` edge, but **must not claim 20 domain events were lost** because listeners may replay and complete later. A backlog of 8 is the count of incomplete publications at measurement time and must not be added arbitrarily to the 20 errors.
 
-Đột nhiên Prometheus không scrape được trong 3 phút, trong khi ứng dụng vẫn hoạt động. UI cần xử lý:
+Suddenly Prometheus fails to scrape for 3 minutes while the app stays healthy. The UI must handle it as follows:
 
-- **Graph kiến trúc** vẫn hiển thị 3 nodes và 2 edges từ release artifact.
-- **Overlay** ghi thời điểm lấy dữ liệu cuối và chuyển `stale` cho các cạnh không có mẫu mới.
-- **Alerts** không coi `errors=0` vì không có dữ liệu; người vận hành cần kiểm tra scrape target và management endpoint.
-- **Traces** có thể vẫn phục vụ drill-down nếu collector còn hoạt động; nhưng không suy ra tỷ lệ lỗi chính xác từ một mẫu traces.
-- Sau khi backend phục hồi, overlay được làm mới, kiểm tra `buildId` và môi trường trước khi cập nhật trạng thái.
+- **Architecture graph** still renders 3 nodes and 2 edges from the release artifact.
+- **Overlay** displays the last collection timestamp and switches edges lacking fresh samples to `stale`.
+- **Alerts** do not assume `errors=0` due to missing data; operators inspect scrape targets and management endpoints.
+- **Traces** can still support drill-down if the collector remains up, though exact error rates cannot be derived from sampled traces.
+- Once the backend recovers, refresh the overlay and check `buildId` and environment before updating displayed states.
 
-### Các bước tự thực hiện
+### Hands-On Steps
 
-1. Vẽ module graph từ source bằng Spring Modulith và kiểm tra `ApplicationModules.verify()`.
-2. Chốt JSON schema `1.0` và nguồn gốc từng cạnh; phân biệt dependency tĩnh với event contract.
-3. Tạo artifact `ops/module-graph.json` cùng buildId, thêm test đảm bảo edges trỏ tới nodes có thật.
-4. Tạo custom `@Endpoint(id="modulegraph")`, chỉ đọc resource snapshot, expose trên management path với quyền ops.
-5. Instrument listener metrics với tags `from`, `to`, `result` có cardinality thấp; bật histogram nếu thực sự cần p95.
-6. Tạo PromQL throughput/error ratio và xác minh nhãn trong `/actuator/prometheus`.
-7. Ghép graph với overlay có time window, last updated, data state; không chuyển `no_data` thành 0.
-8. Kiểm tra traces qua async executor và thiết kế correlation khi replay sau restart.
-9. Diễn tập mất Prometheus, collector và thiếu snapshot; xác định fallback của graph và các lỗi phải báo rõ.
-10. Viết quy trình bàn giao cho đội vận hành: ai sở hữu graph exporter, Actuator security, backend metrics/traces và bộ test hợp đồng.
+1. Generate the module graph from source using Spring Modulith and verify `ApplicationModules.verify()`.
+2. Lock down JSON schema `1.0` and provenance for each edge; separate static dependencies from event contracts.
+3. Produce `ops/module-graph.json` with `buildId`, and add tests guaranteeing edges point to existing nodes.
+4. Implement a custom `@Endpoint(id="modulegraph")` serving only the snapshot resource on the management path with ops permissions.
+5. Instrument listener metrics with low-cardinality tags `from`, `to`, `result`; enable histograms only if p95 is genuinely required.
+6. Build PromQL throughput/error-ratio queries and verify exact tag names in `/actuator/prometheus`.
+7. Join the graph with an overlay carrying time window, last updated timestamp, and data state; never convert `no_data` to `0`.
+8. Test traces across async executors and design correlation for post-restart replays.
+9. Simulate losing Prometheus, the collector, and a missing snapshot; verify graph fallbacks and explicit error reporting.
+10. Document operational handoff: ownership of the graph exporter, Actuator security, metrics/trace backends, and contract tests.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao static `ApplicationModules` graph không thể dùng để kết luận 100% các cạnh đang có traffic?
-2. Vì sao không nên suy ra mọi cạnh từ traces đã sampled, nhất là khi có các code path hiếm?
-3. Cần metadata nào để dashboard không ghép graph của một release với metrics của release khác?
-4. Nếu endpoint Actuator graph trả 200 nhưng Prometheus không scrape được, thành phần nào vẫn có giá trị và thành phần nào cần báo stale?
-5. Tại sao phải phân biệt `static_dependency`, `event_contract`, `event_delivery` và external HTTP edge?
-6. Khi có 0 requests trong cửa sổ 5 phút, có được báo 0% lỗi và “healthy” không?
-7. Tại sao histogram buckets cần thiết khi tính p95 từ Prometheus?
-8. Nếu listener xử lý thất bại, nuốt exception rồi return, graph runtime sẽ bị sai theo cách nào?
-9. Vì sao `eventId` hữu ích để tra log/trace nhưng không nên làm metric tag?
-10. Test nào chứng minh snapshot JSON nhất quán; test nào mới chứng minh endpoint có quyền truy cập đúng và graph khớp code?
-11. Làm sao diễn giải một `observed-unmapped edge` mà không tự kết luận rằng static module graph thiếu cạnh?
-12. Khi replay event sau restart, vì sao trace parent cũ không được khôi phục chỉ bằng `TaskDecorator`?
+1. Why can't the static `ApplicationModules` graph prove 100% of edges are carrying live traffic?
+2. Why shouldn't you infer all edges from sampled traces, especially for rare code paths?
+3. What metadata prevents a dashboard from merging one release's graph with another release's metrics?
+4. If the Actuator graph endpoint returns 200 while Prometheus fails to scrape, which components remain valid and which must report `stale`?
+5. Why separate `static_dependency`, `event_contract`, `event_delivery`, and external HTTP edges?
+6. When there are 0 requests in a 5-minute window, is it valid to report 0% errors and "healthy"?
+7. Why are histogram buckets required when computing p95 in Prometheus?
+8. If a listener fails, swallows the exception, and returns normally, how does the runtime graph become misleading?
+9. Why is `eventId` useful for log/trace lookup yet unsafe as a metric tag?
+10. Which test proves JSON snapshot consistency, and which tests prove proper endpoint access control and alignment with code?
+11. How do you interpret an `observed-unmapped edge` without jumping to the conclusion that the static module graph missed a dependency?
+12. When an event is replayed after restart, why can't `TaskDecorator` alone restore the old parent trace?
 
-**Kết quả mong đợi:** Một endpoint graph vận hành hữu ích phải cung cấp **cấu trúc module đáng tin cậy theo release**, phân biệt rõ **dữ liệu runtime theo cửa sổ thời gian**, và bảo đảm **bảo mật, tính mới, nguồn gốc dữ liệu và khả năng kiểm thử**. Khi được kết hợp đúng với Spring Modulith documentation, Actuator, Micrometer event metrics, tracing và context propagation, graph giúp đội phát triển và vận hành nhận diện tương tác, chẩn đoán sự cố và kiểm chứng ranh giới kiến trúc của ứng dụng Spring Boot.
-
+**Expected outcome:** A useful operational graph endpoint provides **reliable per-release module structure**, clearly separates **time-windowed runtime data**, and guarantees **security, freshness, provenance, and testability**. Combined properly with Spring Modulith documentation, Actuator, Micrometer event metrics, tracing, and context propagation, the graph helps development and operations teams identify interactions, diagnose incidents, and verify Spring Boot architectural boundaries.

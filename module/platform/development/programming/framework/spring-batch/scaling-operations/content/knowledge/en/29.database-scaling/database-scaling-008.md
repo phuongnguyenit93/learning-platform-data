@@ -1,49 +1,49 @@
-# Isolation level cho workload song song trong Spring Batch
+# Isolation Levels for Parallel Workloads in Spring Batch
 
-> **Chương:** Database scaling
+> **Chapter:** Database scaling
 >
-> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và mô hình xử lý phân tán. Bài học phân tích mức cô lập giao dịch khi nhiều worker cùng đọc/ghi database, cách cân bằng **tính đúng, contention, throughput, retry/restart và vận hành** theo tài nguyên thực tế.
+> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Scaling Spring Batch for large data workloads using multi-threaded steps, parallel steps, partitioning, and distributed processing models. This lesson analyzes database transaction isolation when multiple workers read and write concurrently, balancing **correctness, contention, throughput, retries/restarts, and operations** within real resource constraints.
 
-Khi chuyển từ một step tuần tự sang 8–32 worker chạy đồng thời, lỗi không chỉ đến từ Java thread safety. Nhiều transaction database có thể cùng quan sát và thay đổi bản ghi: item bị đọc hai lần, kết quả đếm không nhất quán, một worker ghi đè worker khác, hoặc job chậm hẳn vì lock. **Isolation level** là một phần quan trọng của giải pháp, nhưng **không có một mức cô lập nào tự thay thế partition plan, ranh giới transaction, unique constraint, checkpoint và idempotency**.
+When scaling from one sequential step to 8–32 concurrent workers, bugs do not come solely from Java thread safety. Multiple database transactions can concurrently observe and mutate records: items get read twice, counts drift, one worker overwrites another, or the job stalls behind locks. **Isolation levels** are a vital piece of the puzzle, yet **no single isolation level replaces a sound partition plan, transaction boundaries, unique constraints, checkpoints, and idempotency**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Hoàn thành bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích `READ_UNCOMMITTED`, `READ_COMMITTED`, `REPEATABLE_READ` và `SERIALIZABLE` theo các hiện tượng dirty read, non-repeatable read, phantom và các bất thường cập nhật.
-2. Phân biệt **isolation của transaction chunk** với **isolation của JobRepository khi tạo JobExecution** và với **snapshot toàn bộ input job**.
-3. Nhận ra lost update, write skew, duplicate claim và input drift trong multi-threaded step, parallel steps, local/remote partitioning.
-4. Áp dụng optimistic locking, unique business key, row claim và `FOR UPDATE SKIP LOCKED` đúng bối cảnh; hiểu giới hạn của chúng.
-5. Cấu hình mức cô lập cho Spring Batch step, xây kế hoạch đọc snapshot/partition ổn định và thiết kế retry khi transaction bị deadlock hoặc serialization failure.
-6. Đo throughput, lock wait, connection pool, rollback và kiểm thử cạnh tranh trên database thật trước khi tăng số worker.
+1. Explain `READ_UNCOMMITTED`, `READ_COMMITTED`, `REPEATABLE_READ`, and `SERIALIZABLE` in terms of dirty reads, non-repeatable reads, phantoms, and update anomalies.
+2. Distinguish **chunk transaction isolation** from **`JobRepository` isolation when creating `JobExecution`s** and from a **job-wide input snapshot**.
+3. Recognize lost updates, write skew, duplicate claims, and input drift across multi-threaded steps, parallel steps, and local/remote partitioning.
+4. Apply optimistic locking, unique business keys, row claims, and `FOR UPDATE SKIP LOCKED` in the right contexts, understanding their limits.
+5. Configure isolation levels on Spring Batch steps, establish stable snapshot/partition reading plans, and design retries for deadlocks and serialization failures.
+6. Measure throughput, lock waits, connection pools, and rollbacks, and test concurrency against real databases before scaling worker counts.
 
-## 1. Vì sao tăng số worker làm vấn đề isolation xuất hiện?
+## 1. Why Adding Workers Exposes Isolation Bugs
 
-Giả sử bảng `orders` có bốn triệu đơn hàng. Job đọc dữ liệu, tính phí và ghi kết quả:
+Suppose an `orders` table contains four million orders. A job reads rows, computes fees, and writes outputs:
 
 ~~~text
-Trước: 1 worker
-  đọc 1..4.000.000 -> xử lý -> ghi
+Before: 1 worker
+  read 1..4,000,000 -> process -> write
 
-Sau: 8 worker
-  W0 đọc [1, 500001)
-  W1 đọc [500001, 1000001)
+After: 8 workers
+  W0 reads [1, 500001)
+  W1 reads [500001, 1000001)
   ...
-  W7 đọc [3500001, 4000001)
+  W7 reads [3500001, 4000001)
 
-Đồng thời, API vận hành vẫn thêm/sửa orders
-và một job khác cập nhật trạng thái thanh toán.
+Meanwhile, operational APIs keep inserting/updating orders
+and another job updates payment statuses.
 ~~~
 
-Vấn đề không dừng ở việc chia range không overlap. Trong lúc W0 đang đọc:
+The challenge extends beyond splitting non-overlapping ranges. While W0 reads:
 
-- Transaction khác đổi `status` từ `NEW` sang `CANCELLED`.
-- Một worker khác cùng claim `order_id` do query sai hoặc message được giao lại.
-- Một chunk `COMMIT` trước, chunk khác `ROLLBACK` rồi retry.
-- Trang truy vấn tiếp theo nhìn thấy dữ liệu mới nếu nguồn không cố định.
-- Writer và `JobRepository` dùng hai datasource hoặc transaction manager khác nhau.
+- Another transaction flips `status` from `NEW` to `CANCELLED`.
+- Another worker claims the same `order_id` due to a flawed query or message redelivery.
+- One chunk `COMMIT`s while another `ROLLBACK`s and retries.
+- The next page query observes newly mutated data if the source isn't frozen.
+- The writer and `JobRepository` use separate datasources or transaction managers.
 
-Tăng `gridSize`/thread pool có thể làm **nhiều transaction cạnh tranh cùng các hàng/index**, khiến throughput giảm hoặc kết quả sai dù mã Java không có race trên biến bộ nhớ.
+Increasing `gridSize` or thread pools can force **many transactions to contend over the same rows/indexes**, hurting throughput or corrupting results even when Java code has zero in-memory data races.
 
 ~~~mermaid
 flowchart TB
@@ -54,82 +54,82 @@ flowchart TB
     B --> DB
     C --> DB
     API["API/OLTP transactions"] --> DB
-    DB --> J["Tính nhất quán nhìn thấy<br/>và contention cần kiểm soát"]
+    DB --> J["Visible consistency<br/>and contention to control"]
 ~~~
 
-**Phân biệt:** DB isolation kiểm soát **tương tác giữa các transaction**. Nó không tự sửa lỗi partitioner chia trùng range, reader không thread-safe hay writer gửi HTTP không có idempotency.
+**Distinction:** DB isolation governs **interactions between transactions**. It cannot fix overlapping partition ranges, non-thread-safe readers, or writers firing non-idempotent HTTP requests.
 
-## 2. Isolation level là hợp đồng giữa các transaction
+## 2. Isolation Levels Are Contracts Between Transactions
 
-Một transaction T1 có thể đọc cùng hàng nhiều lần, đồng thời T2 cập nhật bảng. **Isolation level** quyết định T1 được nhìn thấy thay đổi của T2 như thế nào và những xung đột nào database phải ngăn hoặc phát hiện.
+Transaction T1 may read the same row multiple times while T2 updates the table concurrently. **Isolation levels** govern what changes from T2 become visible to T1 and which conflicts the database must prevent or detect.
 
-Các tên mức cô lập trong JDBC/Spring:
+Isolation names in JDBC/Spring:
 
-| SQL / JDBC | Ý tưởng chính | Đánh đổi thường gặp |
+| SQL / JDBC | Core idea | Typical trade-off |
 | --- | --- | --- |
-| `READ_UNCOMMITTED` | Cho phép mức cô lập rất thấp; theo chuẩn có thể thấy thay đổi chưa commit | Rủi ro dirty read; **không phải DB nào cũng hỗ trợ đúng nghĩa** |
-| `READ_COMMITTED` | Chỉ đọc dữ liệu đã commit; một câu SELECT mới có thể thấy snapshot mới | Throughput thường tốt; không bảo đảm snapshot ổn định qua nhiều lệnh |
-| `REPEATABLE_READ` | Trong transaction, đọc lại một hàng ổn định theo bảo đảm của DB | Có thể giữ snapshot/locks lâu; anomalies còn lại tùy engine |
-| `SERIALIZABLE` | Kết quả các transaction tương đương một thứ tự tuần tự hợp lệ | Nhiều xung đột phải chờ hoặc abort/retry; chi phí cao hơn ở workload tranh chấp |
+| `READ_UNCOMMITTED` | Lowest isolation; per SQL standard may see uncommitted changes | Dirty-read risk; **not all engines actually implement it literally** |
+| `READ_COMMITTED` | Reads only committed data; each `SELECT` may see a fresher snapshot | Good throughput; no snapshot stability across statements |
+| `REPEATABLE_READ` | Re-reading a row within a transaction stays stable per DB semantics | May hold snapshots/locks longer; remaining anomalies vary by engine |
+| `SERIALIZABLE` | Concurrent outcomes match some valid serial order | More conflicts wait or abort/retry; higher cost under contention |
 
-**Tên mức cô lập giống nhau không bảo đảm implementation giống nhau giữa các database.** Ví dụ PostgreSQL dùng MVCC và coi yêu cầu `READ_UNCOMMITTED` như `READ_COMMITTED`; PostgreSQL `REPEATABLE_READ` có snapshot ổn định trong transaction và ngăn nhiều phantom theo mô hình của nó. MySQL InnoDB kết hợp MVCC và locking/next-key locks; SQL Server có tùy chọn row-versioning như `READ_COMMITTED_SNAPSHOT`. Cần kiểm tra **database/version/configuration thật** thay vì suy luận từ tên JDBC.
+**Identical isolation names do not guarantee identical implementations across databases.** For instance, PostgreSQL uses MVCC and treats `READ_UNCOMMITTED` as `READ_COMMITTED`; PostgreSQL `REPEATABLE_READ` maintains a transaction-wide snapshot and prevents phantoms under its snapshot rules. MySQL InnoDB combines MVCC with locking/next-key locks; SQL Server offers row-versioning options like `READ_COMMITTED_SNAPSHOT`. Always verify **your actual database, version, and configuration** rather than guessing from JDBC constant names.
 
-### Các hiện tượng cần biết
+### Key Phenomena to Know
 
-| Hiện tượng | Mô tả | Ví dụ ảnh hưởng Batch |
+| Phenomenon | Description | Batch impact example |
 | --- | --- | --- |
-| **Dirty read** | T1 đọc thay đổi của T2 trước khi T2 commit | Ghi kết quả từ order sau đó bị rollback |
-| **Non-repeatable read** | T1 đọc lại cùng hàng và thấy giá trị khác đã commit | Validator và writer đánh giá hai phiên bản khác nhau |
-| **Phantom** | T1 chạy lại cùng predicate, thấy tập hàng khác | Đếm `NEW` orders ở đầu và cuối transaction không khớp |
-| **Lost update** | Hai luồng cập nhật dựa trên cùng giá trị cũ và một kết quả bị ghi đè | Hai worker cộng dồn total bằng read–modify–write không có guard |
-| **Write skew** | Hai transaction đọc cùng điều kiện tổng hợp rồi cập nhật hai hàng khác nhau, làm vỡ invariant | Hai worker cùng thấy “chưa có ai trực” và cùng đổi người trực thành nghỉ |
-| **Serialization failure** | DB từ chối commit một transaction để giữ tính serializable | Chunk phải rollback và retry an toàn |
+| **Dirty read** | T1 reads T2's uncommitted changes before T2 commits | Writing outputs derived from an order later rolled back |
+| **Non-repeatable read** | T1 re-reads the same row and sees a newer committed value | Validator and writer evaluate two different versions |
+| **Phantom** | T1 re-runs the same predicate and sees a different set of rows | Count of `NEW` orders differs between start and end of transaction |
+| **Lost update** | Two flows update from the same stale value and one overwrites the other | Two workers accumulate a total via unguarded read–modify–write |
+| **Write skew** | Two transactions read the same aggregate condition then update disjoint rows, breaking an invariant | Both workers see "someone else is on call" and both take their doctor off call |
+| **Serialization failure** | DB rejects a commit to preserve serializability | Chunk must roll back and retry safely |
 
-Chú ý: Bảng các “phenomena” theo chuẩn SQL **không mô tả đầy đủ** lost update, write skew và mọi khác biệt MVCC/locking giữa nhà cung cấp. Không mặc định `REPEATABLE_READ` loại bỏ mọi race nghiệp vụ.
+Note: The SQL standard's phenomena table **does not fully capture** lost updates, write skew, or vendor-specific MVCC/locking behavior. Never assume `REPEATABLE_READ` eliminates every business race condition.
 
-## 3. Ví dụ READ COMMITTED: cùng transaction nhìn hai phiên bản
+## 3. `READ_COMMITTED` Example: One Transaction Sees Two Versions
 
-Giả sử sử dụng PostgreSQL `READ COMMITTED`; transaction A đang kiểm tra đơn hàng `42`, còn transaction B cập nhật nó:
+Using PostgreSQL `READ COMMITTED`, Transaction A checks order `42` while Transaction B updates it:
 
 ~~~sql
 -- Session A
 BEGIN TRANSACTION ISOLATION LEVEL READ COMMITTED;
 SELECT status FROM orders WHERE id = 42;
--- Kết quả: NEW
+-- Result: NEW
 
--- Session B, chạy đồng thời
+-- Session B, running concurrently
 BEGIN;
 UPDATE orders SET status = 'CANCELLED' WHERE id = 42;
 COMMIT;
 
 -- Session A
 SELECT status FROM orders WHERE id = 42;
--- Bây giờ có thể thấy CANCELLED
+-- Now may observe CANCELLED
 COMMIT;
 ~~~
 
-Đây là **non-repeatable read**. Không có dirty read: Session A không thấy thay đổi **chưa commit** của B. Nhưng việc đọc đã commit không đồng nghĩa đọc **một snapshot cố định** cho toàn transaction.
+This is a **non-repeatable read**. There is no dirty read: Session A never saw B's **uncommitted** change. Yet reading committed data does not mean reading **a single frozen snapshot** across the entire transaction.
 
-### Trong Spring Batch còn có ranh giới chunk
+### Spring Batch Also Has Chunk Boundaries
 
-Với `chunk(200, transactionManager)`:
+With `chunk(200, transactionManager)`:
 
 ~~~text
-Chunk 1 transaction: read/process/write 200 item -> COMMIT
-Chunk 2 transaction: read/process/write 200 item -> COMMIT
-Chunk 3 transaction: read/process/write 200 item -> COMMIT
+Chunk 1 transaction: read/process/write 200 items -> COMMIT
+Chunk 2 transaction: read/process/write 200 items -> COMMIT
+Chunk 3 transaction: read/process/write 200 items -> COMMIT
 ...
 ~~~
 
-Ngay cả khi đặt mức `REPEATABLE_READ` cho **mỗi transaction chunk**, chunk 2 và chunk 3 vẫn là **các transaction mới**, có thể thấy các dữ liệu khác với chunk 1. Vì vậy:
+Even if you configure `REPEATABLE_READ` on **each chunk transaction**, Chunk 2 and Chunk 3 still start **brand-new transactions** and can observe newer data than Chunk 1. Therefore:
 
-> **Isolation ổn định trong một chunk không đồng nghĩa snapshot ổn định của toàn job.**
+> **Stable isolation inside a single chunk does not give you a stable snapshot across the entire job.**
 
-Nếu đầu vào thay đổi giữa các chunk/partition, phải dùng input snapshot bất biến, manifest, watermark hoặc business versioning. Tăng isolation của từng chunk đơn lẻ **không tạo transaction kéo dài qua toàn bộ job**.
+If inputs mutate between chunks or partitions, you need an immutable input snapshot, manifest, watermark, or business versioning. Raising per-chunk isolation **never creates one giant job-long transaction**.
 
-## 4. Lost update: isolation không thay thế optimistic locking
+## 4. Lost Updates: Isolation Does Not Replace Optimistic Locking
 
-Giả sử hai worker cùng đọc `processed_count=100` rồi đều cộng 1 trong Java:
+Suppose two workers both read `processed_count=100` and each adds 1 in Java:
 
 ~~~text
 Worker A: SELECT processed_count -> 100
@@ -137,12 +137,12 @@ Worker B: SELECT processed_count -> 100
 Worker A: UPDATE ... SET processed_count=101
 Worker B: UPDATE ... SET processed_count=101
 
-Kết quả 101, nhưng đã có hai sự kiện thành công.
+Result is 101, even though two events succeeded.
 ~~~
 
-Đừng coi `READ_COMMITTED` tự bảo vệ được mẫu **read → compute in memory → UPDATE giá trị tuyệt đối**.
+Never expect `READ_COMMITTED` to protect **read → compute in memory → `UPDATE` absolute value**.
 
-### Cách 1: atomic SQL update
+### Approach 1: Atomic SQL Update
 
 ~~~sql
 UPDATE batch_metrics
@@ -150,9 +150,9 @@ SET processed_count = processed_count + 1
 WHERE metric_id = :id;
 ~~~
 
-Một câu SQL cập nhật theo giá trị hiện tại trên hàng được lock phù hợp có thể tránh lost update do hai transaction cùng ghi `101`. Nhưng **nếu cùng message/operation được xử lý lại**, câu UPDATE vẫn có thể tăng **hai lần**: atomicity không thay thế idempotency theo business event.
+An expression update against the current row value under proper locking prevents lost updates between two concurrent writers both writing `101`. However, **if the same message or operation is replayed**, the `UPDATE` still increments **twice**: atomicity does not replace business-event idempotency.
 
-### Cách 2: optimistic version check
+### Approach 2: Optimistic Version Check
 
 ~~~sql
 UPDATE orders
@@ -163,16 +163,16 @@ WHERE id = :orderId
   AND version = :expectedVersion;
 ~~~
 
-Ứng dụng phải kiểm tra **số hàng update**:
+The application must inspect the **updated row count**:
 
-- `1`: đã claim/chuyển trạng thái theo version dự kiến.
-- `0`: row đã bị thay đổi, không tồn tại hoặc không còn `NEW`; **đọc lại và phân loại**, không tự coi là thành công.
+- `1`: claimed/transitioned at the expected version.
+- `0`: row was modified, missing, or no longer `NEW`; **re-read and classify**—never assume success.
 
-Optimistic locking hợp với workload có xung đột thấp. Khi contention cao, retry lặp nhiều có thể làm giảm throughput; cần đo conflict rate. Khi operation gây side effect ngoài DB, không retry với key mới mà không reconcile.
+Optimistic locking shines under low contention. Under heavy contention, frequent retries hurt throughput; measure conflict rates. When operations trigger external non-DB side effects, never retry with a new key without reconciling first.
 
-### Cách 3: unique business operation key
+### Approach 3: Unique Business Operation Key
 
-Nếu job xử lý giao dịch tài chính, unique constraint trên `(tenant_id, operation_id)` có thể bảo vệ khỏi **duplicate commit** dù retry/restart hoặc hai workers cùng đọc:
+When processing financial transactions, a unique constraint on `(tenant_id, operation_id)` guards against **duplicate commits** across retries, restarts, or two workers reading the same item:
 
 ~~~sql
 CREATE TABLE operation_result (
@@ -184,69 +184,69 @@ CREATE TABLE operation_result (
 );
 ~~~
 
-Khi nhận key đã tồn tại, phải kiểm tra payload và trạng thái; không `ON CONFLICT DO NOTHING` mù nếu cùng key có amount khác. Unique key là hàng rào **nghiệp vụ**, khác với mức cô lập transaction.
+When encountering an existing key, validate the payload and status; never run `ON CONFLICT DO NOTHING` blindly if the same key arrives with a different amount. A unique key is a **business** safeguard, distinct from transaction isolation.
 
-## 5. Write skew: snapshot không luôn bảo vệ invariant tổng hợp
+## 5. Write Skew: Snapshots Do Not Always Protect Aggregate Invariants
 
-Tình huống có hai bác sĩ A và B đang trực, chính sách yêu cầu **ít nhất một người trực**. Hai transaction cùng nhìn thấy A và B đang trực; mỗi transaction cho một người nghỉ.
+Consider two doctors A and B on call under a policy requiring **at least one doctor on call**. Both transactions observe A and B on call and take one doctor off duty:
 
 ~~~text
-T1 (worker 1): SELECT COUNT(on_call)=2 → đổi A thành OFF
-T2 (worker 2): SELECT COUNT(on_call)=2 → đổi B thành OFF
+T1 (worker 1): SELECT COUNT(on_call)=2 → sets A to OFF
+T2 (worker 2): SELECT COUNT(on_call)=2 → sets B to OFF
 
-T1 và T2 cập nhật hai rows khác nhau,
-nhưng sau cùng số bác sĩ trực có thể bằng 0.
+T1 and T2 update two different rows,
+yet the final on-call doctor count drops to 0.
 ~~~
 
-Đây là ví dụ điển hình của **write skew** dưới một số dạng snapshot isolation. Chỉ lock hàng mình sắp sửa chưa chắc đã bảo vệ điều kiện tổng hợp.
+This is classic **write skew** under snapshot isolation variants. Locking only the row you intend to modify does not protect an aggregate predicate.
 
-Trong Batch, bất biến tương tự có thể là:
+In Batch workloads, similar invariants include:
 
-- Tổng số đơn đang claim của một account không vượt quota.
-- Một invoice không được tạo nhiều khoản capture xung đột.
-- Một tenant phải có đúng một active batch owner cho cùng kỳ xử lý.
-- Số lượng tồn kho luôn đủ khi nhiều worker cùng trừ kho.
+- Total claimed orders for an account must not exceed a quota.
+- An invoice must not spawn conflicting capture amounts.
+- A tenant must have at most one active batch owner per processing period.
+- Inventory stock remains non-negative as concurrent workers decrement it.
 
-Giải pháp tùy nghiệp vụ:
+Remedies depend on business rules:
 
-1. **`SERIALIZABLE`** cho transaction cập nhật bất biến, với retry serialization failure có kiểm soát.
-2. **Lock một hàng đại diện cho invariant** hoặc claim/lease có atomic guard.
-3. **Constraint tại DB** khi bất biến có thể biểu diễn bằng unique/check/exclusion constraint.
-4. **Optimistic versioning** trên một aggregate root mà mọi worker cùng phải cập nhật.
+1. **`SERIALIZABLE`** on transactions enforcing the invariant, paired with bounded serialization-failure retries.
+2. **Locking a parent/representative row** for the invariant or using an atomic claim/lease guard.
+3. **Database constraints** whenever the invariant maps to unique, check, or exclusion constraints.
+4. **Optimistic versioning** on a shared aggregate root every worker must touch.
 
-Không dùng `SELECT COUNT(*)` rồi kiểm tra trong Java như bằng chứng an toàn chỉ vì đang dùng `REPEATABLE_READ`.
+Never treat a Java `SELECT COUNT(*)` check as thread/concurrency-safe merely because you enabled `REPEATABLE_READ`.
 
-## 6. SERIALIZABLE không có nghĩa “không bao giờ lỗi”
+## 6. `SERIALIZABLE` Does Not Mean "Never Fails"
 
-`SERIALIZABLE` buộc kết quả tương đương một thứ tự tuần tự hợp lệ cho các transaction, nhưng database có thể thực hiện điều đó bằng **abort/retry** chứ không phải bằng cách xếp hàng chờ tất cả operations.
+`SERIALIZABLE` guarantees outcomes match some valid serial transaction schedule, yet databases often enforce this by **aborting/retrying transactions** rather than queuing every operation up front.
 
-Ví dụ PostgreSQL có thể trả `SQLSTATE 40001` cho serialization failure. Transaction phải được **rollback toàn bộ**, rồi thử lại thao tác/đơn vị công việc phù hợp từ dữ liệu đầu vào và trạng thái nhất quán.
+For instance, PostgreSQL raises `SQLSTATE 40001` on serialization failures. The transaction must **roll back completely** and re-execute the unit of work from clean inputs and state.
 
-### Những hiểu lầm thường gặp
+### Common Misconceptions
 
-| Hiểu lầm | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| `SERIALIZABLE` sẽ luôn nhanh và đúng nên dùng cho toàn job | Có thể tăng conflict, lock wait và abort; throughput có thể giảm |
-| Bật serializable rồi khỏi cần unique business key | Retry sau crash/JobExecution mới vẫn có thể ghi operation trùng nếu business key không bảo vệ |
-| Serializable trên mỗi chunk tạo một snapshot toàn job | Không; các chunk là các transaction khác nhau |
-| Serialization failure là lỗi dữ liệu cần skip | Không; đó là tín hiệu transaction phải retry/fail, **không loại item hợp lệ** |
-| Serializable bảo vệ HTTP/API ngoài DB | Không; HTTP side effect không nằm trong transaction DB |
-| Retry serialization failure lúc nào cũng an toàn | Chỉ khi thao tác transaction và mọi side effects đi kèm có thể replay/idempotent |
+| `SERIALIZABLE` is always fast and safe, so use it everywhere | Can raise conflicts, lock waits, and aborts; throughput often drops |
+| Enabling serializable removes the need for unique business keys | Retries after crashes or new `JobExecution`s can still duplicate writes without business keys |
+| Serializable per chunk gives a job-wide snapshot | No; separate chunks are separate transactions |
+| Serialization failure is bad data to skip | No; it signals the transaction must retry/fail—**never skip valid items** |
+| Serializable protects external HTTP/API calls | No; HTTP side effects live outside the DB transaction |
+| Retrying serialization failures is always safe | Only when the transaction and all accompanying side effects are replayable/idempotent |
 
-**Nguyên tắc vận hành:** Dùng mức cô lập cao khi **bất biến cụ thể cần nó**, rồi benchmark dưới concurrency thực. Nếu xung đột là do nhiều worker cùng một hot key, giảm concurrency/phân vùng theo key đôi khi hiệu quả hơn tăng isolation toàn bộ.
+**Operational principle:** Apply stricter isolation only where a **specific invariant requires it**, then benchmark under real concurrency. When conflicts stem from workers hitting one hot key, throttling concurrency or partitioning by key often beats raising global isolation.
 
-## 7. Isolation của JobRepository khác isolation của dữ liệu nghiệp vụ
+## 7. `JobRepository` Isolation Differs from Business Data Isolation
 
-Spring Batch có hai lớp dữ liệu thường bị nhầm:
+Spring Batch separates two data tiers that are often confused:
 
-| Lớp | Vai trò | Transaction nào cần xem? |
+| Tier | Role | Which transaction matters? |
 | --- | --- | --- |
-| **JobRepository metadata** | Tạo/tra `JobInstance` và `JobExecution`, lưu `StepExecution`, counters và `ExecutionContext` | Repository transaction, đặc biệt ở thao tác tạo execution/instance |
-| **Business reader/writer** | Đọc input, biến đổi và ghi business output | Chunk/tasklet transaction do step cấu hình |
+| **`JobRepository` metadata** | Creates/queries `JobInstance` & `JobExecution`, stores `StepExecution`, counters, and `ExecutionContext` | Repository transaction, especially during execution/instance creation |
+| **Business reader/writer** | Reads inputs, transforms data, and writes business outputs | Chunk/tasklet transaction configured on the step |
 
-Spring Batch thường sử dụng isolation chặt cho **thao tác tạo JobExecution/JobInstance** (trong cấu hình tham khảo truyền thống là `SERIALIZABLE` cho create) để tránh hai tiến trình cùng khởi tạo một job instance không hợp lệ. Nhưng điều đó **không** có nghĩa các câu `SELECT` và `UPDATE` của worker tự chạy ở `SERIALIZABLE`.
+Spring Batch defaults to strict isolation for **creating `JobExecution`/`JobInstance` records** (traditionally `SERIALIZABLE` for create in reference defaults) so concurrent processes do not initialize invalid duplicate instances. However, that **does not** make worker `SELECT` and `UPDATE` statements run at `SERIALIZABLE`.
 
-### Hai datasource có thể khác nhau
+### Two Separate `DataSource`s May Exist
 
 ~~~mermaid
 flowchart TB
@@ -258,24 +258,24 @@ flowchart TB
     N["Other OLTP transactions"] --> B
 ~~~
 
-Nếu `JobRepository` và business data dùng **hai database/transaction managers độc lập**, metadata checkpoint và business write **không mặc nhiên atomic**. Khi một bên commit còn bên kia lỗi, restart có thể đọc lại item đã ghi hoặc bỏ sót item nếu checkpoint bị cập nhật sai.
+If `JobRepository` and business data use **two independent databases or transaction managers**, metadata checkpoints and business writes are **not atomic by default**. When one commits and the other fails, restarts can replay already-written items or miss items if checkpoints drift.
 
-Giải pháp còn cần reader restartable, business idempotency, outbox/reconciliation khi có external effects. Đừng tăng isolation của repository với hy vọng sửa mọi race ở business database.
+Robustness still requires restartable readers, business idempotency, and outboxes/reconciliation for external effects. Never raise repository isolation hoping to cure races in the business database.
 
-### Thay isolation cho create không phải bước tối ưu đầu tiên
+### Changing Create-Isolation Is Not the First Optimization Step
 
-Khi có lock contention ở JobRepository, trước hết xác định:
+When facing lock contention on `JobRepository`, first determine:
 
-- Contention xảy ra ở **tạo JobExecution** hay ở **cập nhật StepExecution/context**?
-- Có quá nhiều worker cùng cập nhật metadata trên cùng DB/pool không?
-- Job có bị khởi chạy trùng với identifying `JobParameters` không?
-- Backend DB và transaction manager đang dùng đúng cấu hình framework không?
+- Does contention hit **`JobExecution` creation** or **`StepExecution`/context updates**?
+- Are too many workers hammering metadata on the same DB/pool?
+- Are duplicate jobs launching concurrently with identical identifying `JobParameters`?
+- Are the DB backend and transaction manager configured per framework guidelines?
 
-Chỉ cân nhắc thay `isolation-level-for-create` của repository sau khi hiểu cơ chế bảo vệ uniqueness/launch concurrency và kiểm thử trên phiên bản Spring Batch đang dùng. Nó là **thiết lập riêng**, không thay đổi isolation của tất cả business transactions.
+Consider tuning the repository's `isolation-level-for-create` only after understanding uniqueness/launch-concurrency guarantees and testing on your Spring Batch version. It is an **isolated setting**—it never changes business transaction isolation.
 
-## 8. Cấu hình isolation cho chunk step Spring Batch 5.x
+## 8. Configuring Chunk Step Isolation in Spring Batch 5.x
 
-Với `TaskletStep`/chunk-oriented step, có thể đặt `TransactionAttribute` trên builder. Ví dụ chọn `READ_COMMITTED` cho transaction chunk, sau khi đã bảo vệ business effect bằng unique key và input partition ổn định:
+On a `TaskletStep`/chunk-oriented step, pass a `TransactionAttribute` to the builder. Example choosing `READ_COMMITTED` for chunk transactions after protecting business effects with unique keys and stable partitions:
 
 ~~~java
 import org.springframework.batch.core.Step;
@@ -308,56 +308,56 @@ Step ordersWorkerStep(
 }
 ~~~
 
-`OrderRow` và các bean reader/writer là thành phần ứng dụng. Đây là ví dụ hướng tới Spring Batch **5.x** và Spring Framework tương thích; cấu hình worker thật còn cần `Job`, `Partitioner` và `PlatformTransactionManager` đúng datasource. Code chưa bao gồm các bean hay `@Configuration` để chạy độc lập.
+`OrderRow` and the reader/writer beans come from your application. This targets Spring Batch **5.x** and compatible Spring Framework; production workers also need a `Job`, `Partitioner`, and a datasource-matched `PlatformTransactionManager`. The snippet omits `@Configuration` and supporting beans to focus on step setup.
 
-### Điểm phải kiểm tra
+### Points to Verify
 
-1. `transactionAttribute(tx)` điều khiển **transaction do step tạo cho chunk/tasklet**, không ép mọi method JDBC trong ứng dụng bỏ qua các transaction khác.
-2. Nếu code mở một transaction riêng bằng `REQUIRES_NEW` hoặc gọi service có `@Transactional` qua Spring proxy, cần xem **transaction nào thực sự bao bọc SQL**.
-3. Nếu sử dụng JPA, connection pooling hoặc transaction manager tùy biến, mức isolation được hỗ trợ và cách set phải được xác nhận bằng driver/DB; không suy ra database chắc chắn áp dụng chỉ vì giá trị được gán trong Java.
-4. Nếu resource đọc qua cursor hoặc connection ngoài transaction chunk, câu SQL reader có thể chạy dưới **isolation của connection/transaction khác**. Đừng tự kết luận toàn bộ reader chịu cùng snapshot của writer.
-5. Không đặt `SERIALIZABLE` trên toàn bộ job bằng một transaction dài; Spring Batch chunking được thiết kế cho checkpoint/commit từng chunk phù hợp, không giữ lock hàng giờ.
+1. `transactionAttribute(tx)` governs **the transaction created by the step for chunks/tasklets**—it does not override separate JDBC transactions elsewhere in the app.
+2. If application code opens a separate transaction via `REQUIRES_NEW` or calls `@Transactional` services through a Spring proxy, verify **which transaction actually wraps the SQL**.
+3. With JPA, connection pooling, or custom transaction managers, verify supported isolation levels and application behavior at the driver/DB layer; never assume Java constants guarantee DB enforcement.
+4. If a resource reads via a cursor or connection outside the chunk transaction, reader SQL may run under **a different connection/transaction's isolation**. Never assume the reader automatically shares the writer's snapshot.
+5. Never wrap an entire job in one massive `SERIALIZABLE` transaction; Spring Batch chunking is designed for incremental checkpoints and commits, not holding locks for hours.
 
-### @Transactional ở service helper có thay chunk transaction không?
+### Does `@Transactional` on a Service Helper Upgrade the Chunk Transaction?
 
 ~~~java
 @Transactional(isolation = Isolation.SERIALIZABLE)
 public void applyBusinessRule(...) {
-    // SQL nghiệp vụ
+    // Business SQL
 }
 ~~~
 
-Đoạn trên thuộc Spring Framework và được áp dụng khi gọi qua transaction proxy. Nếu method **tham gia transaction hiện có** với propagation mặc định `REQUIRED`, không thể giả định nó nâng isolation của transaction chunk đã bắt đầu; thiết lập isolation chủ yếu có hiệu lực khi tạo transaction mới, tùy cấu hình quản lý transaction và validateExistingTransactions.
+This Spring Framework annotation applies when invoked through a transaction proxy. If the method **joins an existing transaction** under default `REQUIRED` propagation, you cannot assume it upgrades the isolation level of an already started chunk transaction; isolation settings primarily take effect when starting a new transaction, subject to transaction manager config and `validateExistingTransactions`.
 
-Vì vậy, xác định rõ **transaction boundary ở cấp step** hoặc tạo một transaction độc lập thực sự có chủ đích; không rải `@Transactional(isolation = SERIALIZABLE)` trên các helper rồi tin rằng DB sẽ tự nâng mức cô lập của mọi chunk.
+Therefore, define **transaction boundaries explicitly at the step level** or intentionally open an independent transaction; never sprinkle `@Transactional(isolation = SERIALIZABLE)` on helper methods expecting the DB to silently upgrade every chunk.
 
-## 9. Đọc snapshot nhất quán khi job kéo dài nhiều giờ
+## 9. Reading a Consistent Snapshot in Multi-Hour Jobs
 
-Giả sử worker dùng `JdbcPagingItemReader` để đọc bảng `orders` trong khi OLTP tiếp tục thêm/sửa orders. Mỗi page query có thể thấy một trạng thái dữ liệu khác, đặc biệt nếu chạy ở `READ_COMMITTED` và reader không có snapshot toàn job.
+Suppose workers use `JdbcPagingItemReader` on an `orders` table while OLTP workloads continuously insert/update orders. Each page query may see a different database state, especially under `READ_COMMITTED` without a job-wide snapshot.
 
-### Vấn đề với OFFSET pagination trên dữ liệu biến động
+### Problems with `OFFSET` Pagination on Mutating Data
 
 ~~~text
 SELECT ... ORDER BY id LIMIT 100 OFFSET 0
 SELECT ... ORDER BY id LIMIT 100 OFFSET 100
 ~~~
 
-Nếu dữ liệu bị chèn/xóa giữa hai lần SELECT, offset có thể trỏ vào vùng đã thay đổi, gây **đọc lặp hoặc bỏ sót item**. Dùng sort key ổn định và keyset/cursor có thể giảm một số sai lệch, nhưng **không tự biến nguồn biến động thành snapshot bất biến**.
+If rows are inserted or deleted between `SELECT`s, offsets shift over mutated regions, causing **duplicate reads or skipped items**. Stable sort keys and keyset/cursor reading reduce some drift, yet **do not turn a live mutating source into an immutable snapshot**.
 
-### Ba chiến lược thường dùng
+### Three Common Strategies
 
-| Chiến lược | Cách làm | Lưu ý |
+| Strategy | How it works | Notes |
 | --- | --- | --- |
-| **Materialized input manifest** | Chốt tập primary keys/phiên bản cần xử lý ở đầu job, rồi worker đọc theo manifest | Nếu bản thân giá trị row có thể đổi, cần capture version/payload hoặc kiểm tra snapshot |
-| **Watermark + stable key** | Chỉ đọc `id <= maxId` tại thời điểm xác định; sort unique | Chặn item mới có ID lớn, nhưng **không** chặn update/delete hay insert cũ |
-| **Nguồn bất biến / snapshot export** | Đọc từ bảng snapshot, bản sao file hoặc dữ liệu versioned | Thường dễ đối soát nhất; tốn dung lượng/công chuẩn bị |
+| **Materialized input manifest** | Lock eligible primary keys/versions at job start; workers read via manifest | If row columns themselves mutate, capture payload/versions or validate snapshots |
+| **Watermark + stable key** | Read only `id <= maxId` captured at start; sort uniquely | Blocks newer high IDs, yet does **not** block updates/deletes or low-ID backfills |
+| **Immutable source / snapshot export** | Read from a snapshot table, file export, or versioned dataset | Easiest to reconcile; costs extra storage and preparation |
 
-Một **long-lived REPEATABLE_READ transaction** giữ qua toàn bộ job có thể cung cấp snapshot ổn định trong một số DB, nhưng thường không thích hợp cho pipeline kéo dài hàng giờ: connection/transaction giữ lâu, MVCC history có thể phình to, lock/maintenance bị ảnh hưởng. Ưu tiên snapshot/manifest bền vững rồi xử lý nhiều chunk độc lập.
+A **long-lived `REPEATABLE_READ` transaction** spanning an entire job can provide a frozen snapshot in some DBs, yet it is rarely viable for multi-hour pipelines: connections stay pinned, MVCC version history bloats, and locks/maintenance suffer. Prefer durable snapshots or manifests processed across independent chunks.
 
-### Ví dụ manifest
+### Example Manifest
 
 ~~~sql
--- PostgreSQL, schema ví dụ
+-- PostgreSQL, example schema
 CREATE TABLE batch_input_manifest (
     snapshot_id VARCHAR(120) NOT NULL,
     tenant_id VARCHAR(80) NOT NULL,
@@ -367,26 +367,26 @@ CREATE TABLE batch_input_manifest (
 );
 ~~~
 
-Manifest chỉ lưu `order_id`/`source_version` thì tập identity ổn định, **không bảo đảm nội dung row giữ nguyên**. Khi đọc nghiệp vụ, có thể:
+Storing only `order_id`/`source_version` freezes identity, **not row contents**. When reading business attributes, either:
 
-- Copy những trường input cần thiết vào staging snapshot;
-- Dùng bảng temporal/versioned để lấy đúng `source_version`;
-- Hoặc từ chối xử lý nếu version thay đổi, ghi conflict để reconcile.
+- Copy needed input columns into staging snapshots;
+- Query temporal/versioned tables for the exact `source_version`;
+- Or reject rows whose version shifted and log conflicts for reconciliation.
 
-Không dùng manifest key cũ để đọc tùy ý nội dung `orders` mới mà vẫn gọi đó là snapshot nhất quán.
+Never read arbitrary live `orders` rows via a stale manifest key and call it a consistent snapshot.
 
-## 10. Partitioning: isolation không sửa overlap range
+## 10. Partitioning: Isolation Does Not Fix Overlapping Ranges
 
-Một `Partitioner` có thể tạo các `ExecutionContext` với `minId` và `maxIdExclusive`:
+A `Partitioner` creates `ExecutionContext` entries with `minId` and `maxIdExclusive`:
 
-| Partition | minId | maxIdExclusive |
+| Partition | `minId` | `maxIdExclusive` |
 | --- | ---: | ---: |
 | `range-0000` | 1 | 250001 |
 | `range-0001` | 250001 | 500001 |
 | `range-0002` | 500001 | 750001 |
 | `range-0003` | 750001 | 1000001 |
 
-Reader phải áp dụng **cùng predicate nửa mở**:
+The reader must enforce the **exact same half-open predicate**:
 
 ~~~sql
 SELECT id, tenant_id, status
@@ -396,45 +396,45 @@ WHERE id >= :minId
 ORDER BY id;
 ~~~
 
-Nếu hai workers dùng overlapping predicates, `SERIALIZABLE` vẫn không biến hai lần **đọc** cùng item thành một tác vụ duy nhất; nó có thể bảo vệ một số xung đột ghi nhưng không tự hiểu business semantics của duplicate processing.
+If two workers run overlapping predicates, `SERIALIZABLE` will not magically merge two **reads** of the same item into one logical task; it may flag certain write conflicts, yet it does not understand business deduplication semantics.
 
-### Yêu cầu đối với partition plan
+### Partition Plan Requirements
 
-1. Mọi khoảng phải **không giao nhau**, bao phủ đúng snapshot theo yêu cầu.
-2. Partition key → range/input version ổn định trên restart cùng `JobInstance`.
-3. Sort/paging key là **unique, deterministic**; nếu sort theo `created_at` không unique, thêm `id` làm tie-breaker.
-4. Worker `@StepScope` nhận đúng context riêng, không dùng singleton mutable `currentMinId`.
-5. Writer chịu được replay theo **business operation key**, không dựa vào `StepExecutionId`.
-6. Không đổi `gridSize` rồi gán lại cùng partition key cho phạm vi mới khi còn checkpoint cũ.
+1. Slices must be **disjoint** and cover the required snapshot completely.
+2. Partition key → range/input version remains fixed across restarts of the same `JobInstance`.
+3. Sort/paging keys are **unique and deterministic**; if sorting by non-unique `created_at`, append `id` as a tie-breaker.
+4. `@StepScope` workers receive isolated contexts; never use a mutable singleton `currentMinId`.
+5. Writers tolerate replays via **business operation keys**, not `StepExecutionId`.
+6. Never change `gridSize` and reassign an existing partition key to a different slice while old checkpoints exist.
 
-### @StepScope không phải transaction isolation
+### `@StepScope` Is Not Transaction Isolation
 
-`@StepScope` cách ly target bean theo `StepExecution` trong Spring Batch, nhưng **không** thay đổi database isolation level; nhiều worker vẫn dùng chung bảng/index và có thể cạnh tranh rows. Với multi-threaded chunks **trong cùng một StepExecution**, scoped target còn có thể bị nhiều threads sử dụng đồng thời; stateful reader/writer phải được đánh giá riêng.
+`@StepScope` isolates target beans per `StepExecution` in Spring Batch, yet it **does not** alter database isolation levels; workers still hit shared tables/indexes and can contend on rows. In multi-threaded chunks **within one `StepExecution`**, multiple threads can still hit the same scoped target concurrently; evaluate stateful readers/writers separately.
 
-## 11. Hai kiểu chia công việc: range tĩnh và dynamic claim queue
+## 11. Two Work-Splitting Models: Static Ranges vs. Dynamic Claim Queues
 
-### Range tĩnh
+### Static Ranges
 
-Nếu `Partitioner` chia dữ liệu bất biến thành các phạm vi không overlap, mỗi worker có thể đọc theo range với `READ_COMMITTED` kết hợp stable snapshot, unique key và checkpoint đúng. Cách này thường giảm việc tranh nhau claim cùng hàng.
+When a `Partitioner` splits immutable data into disjoint slices, each worker can read its range under `READ_COMMITTED` combined with a stable snapshot, unique keys, and solid checkpoints—minimizing row-claim contention.
 
-### Dynamic claim queue
+### Dynamic Claim Queues
 
-Nếu nhiều worker cần lấy việc chưa xử lý từ **một bảng chung**, mẫu nguy hiểm là:
+When multiple workers pull unclaimed items from **a single shared table**, a dangerous anti-pattern is:
 
 ~~~text
 Worker A: SELECT id FROM work_queue WHERE state='PENDING' LIMIT 100
 Worker B: SELECT id FROM work_queue WHERE state='PENDING' LIMIT 100
-Worker A và B đều thấy cùng 100 rows -> xử lý trùng
+Both Worker A and B see the same 100 rows -> duplicate processing
 ~~~
 
-`READ_COMMITTED` không tự ngăn hai SELECT này đọc cùng tập. Cần **atomic claim** hoặc cơ chế lock phù hợp.
+`READ_COMMITTED` does not stop two `SELECT`s from reading identical rows. You need an **atomic claim** or appropriate locking mechanism.
 
-## 12. PostgreSQL FOR UPDATE SKIP LOCKED để claim công việc
+## 12. PostgreSQL `FOR UPDATE SKIP LOCKED` for Claiming Work
 
-Trong một queue table, PostgreSQL hỗ trợ `FOR UPDATE SKIP LOCKED` cho phép nhiều consumer lấy những rows chưa bị transaction khác lock. Ví dụ:
+On a queue table, PostgreSQL `FOR UPDATE SKIP LOCKED` lets concurrent consumers claim unlocked rows without waiting:
 
 ~~~sql
--- PostgreSQL: thực thi trong transaction claim NGẮN.
+-- PostgreSQL: execute inside a SHORT claim transaction.
 WITH picked AS (
     SELECT id
     FROM batch_work_queue
@@ -452,31 +452,31 @@ WHERE q.id = picked.id
 RETURNING q.id;
 ~~~
 
-**Giả định schema** có `id` là khóa duy nhất, `state`, `worker_id` và `claimed_at`. `:batchSize` và `:workerId` là parameter placeholder thuộc tầng ứng dụng; cú pháp tham số và SQL bên trên là **PostgreSQL-specific**. Không sao chép nguyên sang Oracle/MySQL/SQL Server nếu chưa tra đúng cơ chế tương ứng.
+This **assumes a schema** with unique `id`, `state`, `worker_id`, and `claimed_at`. `:batchSize` and `:workerId` are application-layer placeholders; the SQL and syntax above are **PostgreSQL-specific**. Do not copy verbatim to Oracle, MySQL, or SQL Server without checking their equivalent clauses.
 
-### Vì sao phải giữ transaction claim ngắn?
+### Why Claim Transactions Must Stay Short
 
-- Row locks giữ đến khi **transaction claim commit/rollback**.
-- Khi commit claim, rows mang `CLAIMED` và worker khác sẽ không lấy chúng qua predicate `state='PENDING'`.
-- Nếu worker chết **sau khi claim commit, trước khi xử lý**, rows có thể mắc ở `CLAIMED` mãi. Cần **lease/claim expiry, heartbeat, requeue** hoặc cơ chế phục hồi khác.
-- Không giữ DB transaction và row locks suốt một HTTP request kéo dài nhiều phút chỉ để đảm bảo worker không chạy lại.
+- Row locks persist until the **claim transaction commits or rolls back**.
+- Once committed, rows switch to `CLAIMED`, hiding them from other workers querying `state='PENDING'`.
+- If a worker dies **after committing the claim but before finishing**, rows stay stuck in `CLAIMED` unless you build **lease/claim expiration, heartbeats, and requeue recovery**.
+- Never hold a DB transaction and row locks across a multi-minute HTTP call just to prevent another worker from picking up the row.
 
-### SKIP LOCKED không phải giải pháp tổng quát
+### `SKIP LOCKED` Is Not a Universal Solution
 
-| Rủi ro | Giới hạn |
+| Risk | Limitation |
 | --- | --- |
-| Row bị worker giữ lock lâu | Worker khác bỏ qua row đó, có thể gây starvation |
-| Query `ORDER BY` + locks | Thứ tự tuyệt đối không luôn được bảo đảm như queue tuần tự duy nhất |
-| Lease hết hạn trong lúc worker cũ còn xử lý | Hai workers có thể chạy cùng công việc |
-| Worker ghi external API | DB row lock không rollback request API đã gửi |
-| Một message cùng operation được giao lại | Cần idempotency ở đích, không chỉ row claim |
-| Queue rất lớn và hot state index | Lock contention/index writes có thể giảm throughput |
+| Row locked long by a slow worker | Other workers skip it; can cause item starvation |
+| `ORDER BY` + locks | Strict global ordering is not guaranteed as in a single sequential queue |
+| Lease expires while old worker is still alive | Two workers can execute the same work concurrently |
+| Worker calls external APIs | DB row locks cannot roll back already-sent API requests |
+| Same operation message redelivered | Requires destination idempotency, not just row claiming |
+| Huge queue with hot status index | Lock/index write contention can cap throughput |
 
-Khi cần single active owner mạnh, dùng **fencing token hoặc version generation** mà nơi ghi kết quả kiểm tra; cùng với business idempotency để xử lý request trùng ngoài transaction.
+When strict single-active-owner guarantees are needed, enforce **fencing tokens or version generations** checked at the write sink, paired with destination idempotency for external calls.
 
-## 13. READ COMMITTED + claim + unique key: một kiến trúc thực dụng
+## 13. `READ_COMMITTED` + Claim + Unique Key: A Pragmatic Architecture
 
-Với queue công việc chuyển dữ liệu:
+For a work-queue processing pipeline:
 
 ~~~mermaid
 flowchart LR
@@ -488,23 +488,23 @@ flowchart LR
     A --> R[("JobRepository<br/>StepExecution/checkpoint")]
 ~~~
 
-Luồng logic này chỉ an toàn khi các chuyển trạng thái được thiết kế nhất quán. Nếu `business output` và `queue DONE` nằm **cùng DB transaction**, có thể commit cả hai. Nếu ở hai DB khác nhau, cần durable intent/reconciliation và writer idempotent.
+This flow stays safe only when state transitions are consistent. If `business output` and `queue DONE` live in the **same DB transaction**, commit both together. Across separate DBs, use durable intent records, reconciliation, and idempotent writers.
 
-### Luật trạng thái tối thiểu
+### Minimum State Machine
 
 ~~~text
 PENDING -> CLAIMED -> DONE
                |
-               +--> RETRYABLE / PENDING khi lease hết và đã xác minh
-               +--> FAILED_FINAL / QUARANTINED khi lỗi nghiệp vụ rõ
-               +--> UNKNOWN khi side effect ngoài DB chưa xác nhận
+               +--> RETRYABLE / PENDING when lease expires and verified
+               +--> FAILED_FINAL / QUARANTINED on clear business error
+               +--> UNKNOWN when external non-DB side effect is unconfirmed
 ~~~
 
-Một row bị lock không có nghĩa đã thực thi nghiệp vụ. Một row `DONE` phải có bằng chứng đã commit output; nếu API ngoài chưa xác nhận, không tự chuyển `DONE`.
+Locking a row does not mean business work succeeded. A `DONE` state requires proof that outputs committed; if an external API did not confirm, do not blindly mark `DONE`.
 
-### Khóa và version
+### Locks and Version Guards
 
-Ví dụ cập nhật trạng thái có owner token:
+Example status transition guarded by owner token:
 
 ~~~sql
 UPDATE batch_work_queue
@@ -516,111 +516,111 @@ WHERE id = :workId
   AND claim_version = :claimVersion;
 ~~~
 
-Chỉ khi update count = `1` thì worker được quyền hoàn tất row trong phiên claim đó. Nếu `0`, owner đã đổi hoặc row không còn ở trạng thái dự kiến; không ghi đè bừa. Để chống worker cũ **tiếp tục external side effect**, vẫn cần provider idempotency/fencing ở đích.
+Only when update count equals `1` may the worker complete that claim. If `0`, ownership moved or state changed; never overwrite blindly. To stop a zombie worker from **continuing external side effects**, you still need provider-side idempotency or fencing at the target.
 
-## 14. Retry deadlock và serialization failure
+## 14. Retrying Deadlocks and Serialization Failures
 
-Khi tăng concurrency, một transaction có thể không commit vì **deadlock**, **serialization failure** hoặc lock timeout. Đây là **lỗi cạnh tranh/transaction**, không phải item hỏng cần skip.
+Under concurrency, transactions can fail to commit due to **deadlocks**, **serialization failures**, or lock timeouts. These are **concurrency/transaction errors**, not corrupt items to skip.
 
-### Phân biệt các loại lỗi
+### Distinguishing Error Types
 
-| Lỗi | Nguyên nhân có thể | Hành động phù hợp |
+| Error | Likely cause | Appropriate action |
 | --- | --- | --- |
-| Deadlock victim | Hai hoặc nhiều transactions giữ locks theo thứ tự xung đột | Rollback và retry transaction với backoff nếu an toàn |
-| Serialization failure | DB không thể giữ lịch biểu serializable cho các transactions | Retry toàn transaction/đơn vị công việc |
-| Lock timeout | Chờ lock vượt ngưỡng | Phân tích hot rows/queries, giới hạn concurrency, retry có budget |
-| Connection pool exhaustion | Quá nhiều workers/transactions cần connection | Giảm concurrency, pool sizing, kiểm tra transaction dài |
-| Unique key violation | Duplicate replay hợp lệ hoặc conflict payload | Kiểm tra operation key + payload; không skip cả nhóm |
-| SQL/schema error permanent | Câu query/migration sai | Fail fast và sửa code/schema |
+| Deadlock victim | Two or more transactions acquire locks in conflicting order | Roll back and retry transaction with backoff if safe |
+| Serialization failure | DB cannot maintain a serializable schedule | Retry the entire transaction/unit of work |
+| Lock timeout | Lock wait exceeded threshold | Inspect hot rows/queries, cap concurrency, run budgeted retries |
+| Connection pool exhaustion | Too many workers/transactions requesting connections | Lower concurrency, size pools, eliminate long transactions |
+| Unique key violation | Valid duplicate replay or payload conflict | Inspect operation key + payload; never skip whole batches |
+| Permanent SQL/schema error | Broken query or migration | Fail fast and fix code/schema |
 
-### Retry phải bao phủ transaction hợp lý
+### Retries Must Cover the Proper Transaction Scope
 
-Sau serialization failure, không được chỉ retry **một câu UPDATE cuối cùng** trong transaction đã bị đánh dấu rollback. Thường phải:
+After a serialization failure, you cannot retry only **the final `UPDATE` statement** inside a transaction already flagged for rollback. You must:
 
-1. Rollback transaction thất bại.
-2. Mở transaction mới.
-3. Đọc lại dữ liệu/condition cần thiết dưới snapshot mới.
-4. Thực hiện lại toàn bộ quyết định và ghi trong transaction mới.
-5. Giữ business operation ID ổn định và bảo vệ external side effects.
+1. Roll back the failed transaction.
+2. Open a fresh transaction.
+3. Re-read required data/conditions under the new snapshot.
+4. Re-run the decision logic and writes in the new transaction.
+5. Keep business operation IDs fixed and guard external side effects.
 
-Với Spring Batch fault-tolerant step, đánh giá exception translation và semantics của retry với read/process/write/rollback. Cần test **số attempts và state thực tế**; không suy ra mọi lỗi được framework retry ở đúng nơi mong muốn.
+With Spring Batch fault-tolerant steps, check exception translation and retry behavior across read/process/write/rollback. Test **actual retry attempts and state** rather than assuming the framework retries every error at the intended boundary.
 
-### Đặt giới hạn rõ
+### Set Clear Retry Caps
 
 ~~~java
-// Mẫu khai báo tùy thuộc exception cụ thể mà DB/driver dịch ra.
+// Declaration pattern depending on the exact exception translated by DB/driver.
 .faultTolerant()
 .retry(ConcurrencyFailureException.class)
 .retryLimit(3)
 ~~~
 
-`ConcurrencyFailureException` là loại trong Spring DAO dùng cho nhiều tình huống lỗi concurrency. Đây là **mảnh cấu hình minh họa**, không thể thay cho việc kiểm tra exception thực tế của JDBC/JPA. Nếu cùng operation còn gọi API ngoài transaction, retry phải đi kèm idempotency/reconciliation hoặc dừng an toàn.
+`ConcurrencyFailureException` is Spring DAO's parent type covering various concurrency errors. This is an **illustrative snippet**, not a substitute for verifying real exceptions emitted by your JDBC/JPA stack. If the same operation calls external APIs outside the transaction, pair retries with idempotency/reconciliation or fail safely.
 
-Đừng dùng `skip(ConcurrencyFailureException.class)` chỉ để job vượt qua deadlock: item có thể hoàn toàn hợp lệ, và việc skip làm thiếu output.
+Never configure `skip(ConcurrencyFailureException.class)` merely to push past deadlocks: the item may be completely valid, and skipping drops output silently.
 
-## 15. Isolation và hiệu năng: mức cao hơn không luôn nhanh hơn
+## 15. Isolation vs. Performance: Higher Is Not Always Better
 
-Giả sử 16 workers cùng ghi một bảng `orders_output`:
+Suppose 16 workers write concurrently to `orders_output`:
 
-- `READ_COMMITTED` thường giảm thời gian giữ snapshot/lock tương đối so với giao dịch đọc kéo dài, nhưng vẫn có row/index contention.
-- `REPEATABLE_READ` giữ một góc nhìn nhất quán hơn **trong transaction**, có thể làm xung đột update/lock theo semantics riêng DB.
-- `SERIALIZABLE` có thể tăng rollback do serialization conflicts; throughput thực tế có thể **giảm khi worker count tăng**.
-- Mức isolation không xóa giới hạn CPU, I/O, WAL/redo log, connection pool hoặc kích thước index.
+- `READ_COMMITTED` generally shortens snapshot/lock lifetimes compared to long consistent reads, though row and index contention still apply.
+- `REPEATABLE_READ` keeps a steadier **in-transaction** view, which can trigger engine-specific update/lock conflicts.
+- `SERIALIZABLE` increases aborts from serialization conflicts; net throughput can actually **drop as worker count grows**.
+- Isolation levels do not remove CPU, I/O, WAL/redo, connection pool, or index limits.
 
-### Thử nghiệm trước khi chọn isolation
+### Experiments Before Locking In an Isolation Level
 
-| Thử nghiệm | Biến thay đổi | Đo gì? |
+| Experiment | Variable changed | What to measure |
 | --- | --- | --- |
-| Baseline | 1 worker, `READ_COMMITTED` | Throughput, latency, dữ liệu đúng |
-| Scale dần | 4, 8, 16 workers | Throughput tăng hay lock waits tăng? |
-| Isolation khác | READ COMMITTED / REPEATABLE READ / SERIALIZABLE | Abort/retry/deadlock và correctness |
-| Chunk size | 50, 200, 500 item | Commit overhead vs rework/lock time |
-| Hot-key mix | Phần lớn workers cập nhật cùng tenant/aggregate | Conflict rate và fairness |
-| Outage / restart | DB failover, kill worker | Checkpoint, idempotency và số effect thực |
-| Pool constraint | Pool nhỏ/đủ/oversubscribed | Queue wait và transaction duration |
+| Baseline | 1 worker, `READ_COMMITTED` | Throughput, latency, data accuracy |
+| Gradual scaling | 4, 8, 16 workers | Does throughput rise or do lock waits dominate? |
+| Isolation sweep | `READ_COMMITTED` / `REPEATABLE_READ` / `SERIALIZABLE` | Aborts/retries/deadlocks and correctness |
+| Chunk size | 50, 200, 500 items | Commit overhead vs. rework/lock hold time |
+| Hot-key mix | Majority of workers hit one tenant/aggregate | Conflict rates and fairness |
+| Outage / restart | DB failover, worker kill | Checkpoints, idempotency, exact committed effects |
+| Pool constraint | Small / sized / oversubscribed pool | Queue waits and transaction duration |
 
-### Các metric quan trọng
+### Key Metrics
 
-- Items/s, chunks/s và P95/P99 thời gian commit.
-- Số active DB connections, pool wait/timeouts.
-- Lock waits, deadlocks, serialization failures, retry attempts và rollback rate.
-- Buffer cache hit, I/O, CPU, WAL/redo throughput, index contention.
-- `StepExecution.readCount`, `writeCount`, `rollbackCount`, `commitCount` theo worker.
-- Số business operation IDs **duy nhất** đã commit, duplicate prevented và source/output mismatches.
+- Items/sec, chunks/sec, and p95/p99 commit latency.
+- Active DB connections, pool waits, and timeouts.
+- Lock waits, deadlocks, serialization failures, retry counts, and rollback rates.
+- Buffer cache hits, I/O, CPU, WAL/redo throughput, and index contention.
+- Per-worker `StepExecution.readCount`, `writeCount`, `rollbackCount`, `commitCount`.
+- **Distinct** committed business operation IDs, prevented duplicates, and source/output mismatches.
 
-**Đừng chỉ tối ưu items/s.** Job chạy nhanh nhưng bỏ sót item hoặc phát lại charge hai lần là thất bại về tính đúng. Cần đo cả **throughput lẫn correctness dưới lỗi thực**.
+**Never optimize items/sec in isolation.** A fast job that drops items or double-charges customers fails correctness. Measure both **throughput and correctness under realistic faults**.
 
-## 16. Connection pool và giới hạn tài nguyên
+## 16. Connection Pools and Resource Limits
 
-Mỗi worker không nhất thiết giữ đúng một connection duy nhất suốt job. Reader, writer, transaction, metadata repository và HTTP client có thể dùng những pool/resource khác nhau.
+A worker does not necessarily hold one single connection for the entire job. Readers, writers, transactions, metadata repositories, and HTTP clients can draw from different pools and resources.
 
 ~~~text
-12 worker threads đang ghi business DB
-  + connection của manager/OLTP
+12 worker threads writing to business DB
+  + manager/OLTP connections
   + job repository transactions
   + admin/monitoring connections
 
-Nếu tổng nhu cầu > DB/pool capacity:
-  -> pool wait -> timeout -> retry storm -> throughput giảm
+If total demand > DB/pool capacity:
+  -> pool wait -> timeouts -> retry storm -> throughput drops
 ~~~
 
-Không đặt pool size bằng `gridSize` một cách máy móc. Hãy quan sát:
+Never blindly equate pool size to `gridSize`. Account for:
 
-1. Mức song song thực tế của chunks và partition workers.
-2. Số datasource và transaction managers độc lập.
-3. Reader có giữ cursor/connection ngoài chunk không.
-4. Transaction duration và khả năng trả connection đúng hạn.
-5. Headroom cho OLTP và các dịch vụ dùng chung DB.
+1. Actual chunk and partition-worker concurrency.
+2. Independent datasources and transaction managers.
+3. Whether readers hold cursors/connections outside chunks.
+4. Transaction duration and timely connection return.
+5. Headroom for OLTP traffic and shared services on the same DB.
 
-Một concurrency limit ở `TaskExecutor`, `PartitionHandler` hoặc worker consumer nên đi cùng **pool size, backpressure và database capacity**, tránh làm OLTP suy giảm khi Batch scale.
+Concurrency caps on `TaskExecutor`, `PartitionHandler`, or worker consumers must align with **pool sizing, backpressure, and DB capacity** so batch scaling never starves OLTP workloads.
 
-## 17. Kiểm thử isolation trên database thật
+## 17. Testing Isolation Against Real Databases
 
-Unit test một repository mock không chứng minh isolation. Các hiện tượng transaction cần **ít nhất hai connection và hai transaction độc lập**, tốt nhất trên database engine/phiên bản giống production.
+Mocked repository unit tests prove nothing about isolation. Transaction anomalies require **at least two independent connections and transactions**, ideally on the production DB engine and version.
 
-### 17.1. Test READ COMMITTED nhìn bản ghi mới giữa hai SELECT
+### 17.1. Testing `READ_COMMITTED` Visibility Between Two `SELECT`s
 
-Với PostgreSQL Testcontainers hoặc DB test thật:
+Using PostgreSQL Testcontainers or a real test DB:
 
 ~~~text
 T1: BEGIN READ COMMITTED
@@ -634,135 +634,135 @@ T1: SELECT status WHERE id=42 -> CANCELLED
 T1: COMMIT
 ~~~
 
-Test cần điều phối hai transactions bằng latch/barrier để bảo đảm **T2 commit nằm giữa hai SELECT của T1**. Với `REPEATABLE_READ` trên PostgreSQL, hai SELECT trong cùng T1 thường thấy snapshot cũ nếu transaction không tự update row đó. Với Oracle/MySQL/SQL Server, hãy xác minh semantics của cấu hình cụ thể.
+Coordinate both transactions with latches/barriers so **T2 commits strictly between T1's two `SELECT`s**. Under PostgreSQL `REPEATABLE_READ`, both `SELECT`s in T1 see the older snapshot unless T1 updates that row itself. On Oracle/MySQL/SQL Server, verify exact engine behavior.
 
-### 17.2. Test optimistic locking
+### 17.2. Testing Optimistic Locking
 
-Hai worker đọc cùng `version=4`:
+Two workers read `version=4`:
 
 ~~~text
 Worker A: UPDATE ... WHERE version=4 -> updateCount=1
 Worker B: UPDATE ... WHERE version=4 -> updateCount=0
 ~~~
 
-Kết quả mong đợi:
+Expected assertions:
 
-- Không lost update.
-- Worker B **không** coi `updateCount=0` là thành công.
-- Worker B đọc lại record và quyết định retry/skip/fail theo business rule.
-- Nếu có operation event replay, unique business key không bị thay đổi.
+- Zero lost updates.
+- Worker B **does not** treat `updateCount=0` as success.
+- Worker B re-reads the record and decides retry/skip/fail per business rules.
+- If an operation event replays, unique business keys remain intact.
 
-### 17.3. Test serializable/write skew
+### 17.3. Testing Serializable / Write Skew
 
-Hai connection/transaction cùng:
+Have two connections/transactions concurrently:
 
-1. Đọc cùng invariant tổng hợp.
-2. Cập nhật hai rows khác nhau để tạo write skew nếu chạy dưới snapshot isolation thích hợp.
-3. Thử ở isolation tương ứng với DB engine.
-4. Khi dùng `SERIALIZABLE`, xác minh invariant cuối cùng giữ đúng và transaction có thể bị abort/retry.
+1. Read the same aggregate invariant.
+2. Update two disjoint rows that violate the invariant under snapshot isolation.
+3. Run at the target DB's isolation levels.
+4. Under `SERIALIZABLE`, assert the invariant holds at the end and at least one transaction aborts/retries cleanly.
 
-**Không viết test chấp nhận cả hai transactions commit** rồi khẳng định serializable đang hoạt động. Kiểm tra kết quả business invariant và exception thực tế.
+**Never write a test expecting both conflicting transactions to commit** and claim serializable worked. Assert both the business invariant and expected concurrency exception.
 
-### 17.4. Test SKIP LOCKED có hai consumers
+### 17.4. Testing `SKIP LOCKED` with Two Consumers
 
-Chuẩn bị 100 `PENDING` work rows, chạy hai transactions song song claim tối đa 40 rows mỗi transaction:
+Seed 100 `PENDING` queue rows and run two concurrent transactions claiming up to 40 rows each:
 
-- Tập rows trả cho worker A và B **không giao nhau** trong cùng lượt claim.
-- Sau commit, số `CLAIMED` phù hợp với số rows đã claim.
-- Khi một claim transaction rollback, rows của nó vẫn có thể được worker khác claim.
-- Worker crash sau claim commit được xử lý bằng lease recovery, không mắc `CLAIMED` vĩnh viễn.
-- Thử hot rows/low pool capacity và đo lock waits thực tế.
+- Returned sets for Worker A and B are **disjoint** in the same claim round.
+- After commits, `CLAIMED` count matches claimed rows.
+- When one claim transaction rolls back, its rows remain claimable by the other worker.
+- A worker crashing post-claim is recovered via lease expiration, never stuck `CLAIMED` forever.
+- Exercise hot rows and constrained pools to measure real lock waits.
 
-### 17.5. Test Spring Batch chunk/restart
+### 17.5. Testing Spring Batch Chunks and Restarts
 
-Giả sử reader lấy manifest snapshot bất biến, chunk size 200 và worker writer dùng unique operation key:
+With a reader using an immutable manifest snapshot, chunk size 200, and a writer guarded by unique operation keys:
 
-1. Chạy job cho một vài chunks commit.
-2. Gây lỗi DB ở chunk tiếp theo, xác minh worker `FAILED`/metadata khi repository vẫn hoạt động.
-3. Khôi phục DB, **restart cùng JobInstance** với partition key → range không đổi.
-4. Kiểm tra mọi source key expected có outcome hợp lệ.
-5. Kiểm tra số business effects unique, không bị nhân đôi khi replay.
-6. Đối chiếu `readCount/writeCount/rollbackCount` nhưng không lấy counters thay cho business ledger.
+1. Run until several chunks commit.
+2. Inject a DB failure on the next chunk; verify worker `FAILED` metadata when the repository remains reachable.
+3. Restore DB, **restart the exact same `JobInstance`** with identical partition key → range mappings.
+4. Verify every expected source key has a valid outcome.
+5. Verify unique business effects with zero duplicates after replay.
+6. Check `readCount`/`writeCount`/`rollbackCount`, without substituting counters for business-ledger reconciliation.
 
-Nếu outage xảy ra ở **JobRepository DB**, framework có thể không ghi được trạng thái cuối ngay lúc lỗi; test recovery và vận hành phải xử lý riêng tình huống metadata chưa nhất quán, không sửa thủ công để ép restart.
+If an outage hits the **`JobRepository` DB itself**, the framework may fail to persist final status at crash time; test recovery and operational procedures for stale metadata without manually editing DB rows to force restarts.
 
-### 17.6. Ma trận test lỗi và cạnh tranh
+### 17.6. Concurrency and Failure Test Matrix
 
-| Kịch bản | Điều cần chứng minh |
+| Scenario | What to prove |
 | --- | --- |
-| Hai workers cập nhật cùng version | Không lost update, `updateCount`/conflict được xử lý |
-| Hai workers claim một work row | Không cùng owner hợp lệ sau atomic claim |
-| Worker chết sau claim commit | Lease/recovery không bỏ quên row |
-| Worker cũ chạy sau lease expiry | Fencing/idempotency ngăn stale effect |
-| Transaction `SERIALIZABLE` bị abort | Retry toàn transaction an toàn, không skip item |
-| DB deadlock | Rollback/retry có giới hạn, không tạo write duplicate |
-| Chunk commit rồi manager mất reply | Replay không tạo thêm business operation |
-| Job restart với input đang thay đổi | Phát hiện snapshot/version drift thay vì bỏ sót |
-| Partition ranges overlap | Test phát hiện trùng source keys dù isolation cao |
-| Mỗi chunk dùng `REPEATABLE_READ` | Test chứng minh **không** tạo snapshot toàn job |
-| Hai datasource business/repository | Kiểm tra crash window và idempotency khi commit không atomic |
-| 16 workers với pool nhỏ | Thấy backpressure/timeout thay vì retry vô hạn |
-| SQL update count bằng 0 | Không coi đó là business success |
-| HTTP side effect và DB rollback | Same-key retry/reconciliation không nhân đôi external effect |
+| Two workers updating same version | Zero lost updates; `updateCount`/conflict handled properly |
+| Two workers claiming same queue row | Never two valid owners after atomic claim |
+| Worker dies post-claim commit | Lease/recovery prevents orphaned rows |
+| Zombie worker runs past lease expiry | Fencing/idempotency blocks stale effects |
+| `SERIALIZABLE` transaction aborted | Safe whole-transaction retry, zero skipped items |
+| DB deadlock | Bounded rollback/retry, zero duplicate writes |
+| Chunk commits then manager loses reply | Replay creates zero extra business operations |
+| Restart while inputs mutate | Snapshot/version drift detected rather than silently skipped |
+| Overlapping partition ranges | Test flags duplicate source keys even at strict isolation |
+| `REPEATABLE_READ` per chunk | Test proves it does **not** create a job-wide snapshot |
+| Dual business/repository datasources | Tests crash window and idempotency when commits aren't atomic |
+| 16 workers on a small pool | Observes backpressure/timeouts instead of infinite retries |
+| SQL update count = 0 | Never treated as silent business success |
+| HTTP side effect + DB rollback | Same-key retry/reconciliation never doubles external effects |
 
-## 18. Runbook khi workload song song xuất hiện lock/duplicate/missing
+## 18. Runbook When Parallel Workloads Hit Locks, Duplicates, or Missing Data
 
-Khi tăng worker mà job chậm hẳn hoặc dữ liệu sai:
+When adding workers slows a job down or corrupts outputs:
 
-1. **Đóng băng input identity:** JobInstance, identifying parameters, input snapshot, partition keys và source ranges.
-2. **Xác minh transaction:** Business DB/JobRepository có chung hay khác datasource? Isolation thực tế được driver áp dụng là gì? Có transaction dài không?
-3. **Đọc lỗi DB:** Deadlock, serialization failure, lock timeout, pool timeout hay schema error? Không đánh đồng chúng thành bad record.
-4. **Kiểm tra query:** Stable sort key, range nửa mở, predicate tenant, indexes và snapshot/watermark có đúng?
-5. **Kiểm tra claim:** Nếu dùng work queue, claim có atomic không, `SKIP LOCKED` có starving rows, lease có được requeue?
-6. **Kiểm tra writer:** Unique operation key, optimistic lock/version, constraint conflict handling và idempotent external effects.
-7. **Xem metadata:** `JobExecution`/`StepExecution` statuses, rollback/commit counts, checkpoint và retry history.
-8. **Đo bottleneck:** Active connections, lock waits, transaction duration, DB CPU/I/O, pool queues và throughput theo worker count.
-9. **Giảm concurrency có kiểm soát:** Không tăng `gridSize` khi DB đã bão hòa; đặt backpressure rồi thử lại với workload nhỏ.
-10. **Khôi phục đúng đường:** Restart cùng JobInstance khi phù hợp, giữ partition plan ổn định, reconcile các effects chưa rõ, không tự sửa JobRepository schema/counters.
-11. **Đối soát trước publish:** Manifest source keys, business output unique keys, skip/filter/quarantine, pending/unknown và amounts/checksum cần khớp invariant.
-12. **Lưu bài học vận hành:** Ghi cấu hình isolation/DB version, retry policy, benchmark và fault-injection case để ngăn lặp sự cố.
+1. **Freeze input identity:** capture `JobInstance`, identifying parameters, input snapshot, partition keys, and source ranges.
+2. **Verify transactions:** do business DB and `JobRepository` share a datasource or differ? What isolation does the driver actually apply? Are long transactions present?
+3. **Read DB errors accurately:** deadlock, serialization failure, lock timeout, pool timeout, or schema error? Never lump these into bad records.
+4. **Audit queries:** verify unique deterministic sort keys, half-open ranges, tenant predicates, indexes, and snapshots/watermarks.
+5. **Audit claims:** if using work queues, verify atomic claims, check for `SKIP LOCKED` starvation, and confirm lease requeuing.
+6. **Audit writers:** verify unique operation keys, optimistic locks/versions, constraint handling, and idempotent external effects.
+7. **Inspect metadata:** review `JobExecution`/`StepExecution` statuses, rollback/commit counts, checkpoints, and retry history.
+8. **Measure bottlenecks:** track active connections, lock waits, transaction duration, DB CPU/I/O, pool queues, and throughput across worker counts.
+9. **Throttle concurrency safely:** never raise `gridSize` when the DB is saturated; apply backpressure and test smaller concurrency.
+10. **Recover cleanly:** restart the same `JobInstance` when appropriate, keep the partition plan fixed, reconcile ambiguous effects, and never edit `JobRepository` schema/counters manually.
+11. **Reconcile before publishing:** manifest source keys, unique business output keys, skips/filters/quarantines, pending/unknown items, and amounts/checksums must match invariants.
+12. **Persist operational learnings:** document DB version/isolation config, retry policies, benchmarks, and fault-injection cases to prevent recurrence.
 
-### Khi nào nên chọn isolation cao hơn?
+### When to Choose Higher Isolation
 
-Chỉ tăng isolation sau khi xác định một **invariant không được bảo vệ** bởi constraint/version/atomic claim hoặc khi workload thật sự cần snapshot ổn định **trong một transaction cụ thể**. Nếu vấn đề là input biến động qua nhiều chunks, giải pháp thường là **manifest/snapshot** chứ không phải bật `SERIALIZABLE` cho mọi chunk.
+Raise isolation only after identifying an **unprotected invariant** not covered by constraints, versioning, or atomic claims—or when a workload genuinely needs a consistent snapshot **inside one specific transaction**. If the problem is inputs mutating across chunks, the cure is usually **a manifest or snapshot**, not slapping `SERIALIZABLE` on every chunk.
 
-### Khi nào nên giảm worker thay vì tăng isolation?
+### When to Reduce Workers Instead of Raising Isolation
 
-Nếu lock wait, serialization abort, pool wait hoặc WAL/redo I/O tăng nhanh trong khi items/s không tăng tương ứng, bottleneck đã ở database. Giảm concurrency, phân vùng theo hot key, tối ưu index/query, giảm thời gian giữ transaction hoặc thiết kế staging/merge có thể hiệu quả hơn.
+If lock waits, serialization aborts, pool waits, or WAL/redo I/O climb sharply while items/sec stalls, the bottleneck is already in the database. Lowering concurrency, partitioning by hot keys, tuning indexes/queries, shortening transactions, or switching to staging/merge pipelines will help far more.
 
-## 19. Bài tập tình huống
+## 19. Case Study Exercise
 
-Một job nhập **3 triệu transactions** chia thành 12 partitions. Mỗi worker `chunk(500)` và đọc `orders WHERE status='NEW'` qua paging, trong khi OLTP liên tục đổi `NEW → PAID`. Nhóm vận hành thấy:
+A job ingests **3 million transactions** split across 12 partitions. Each worker uses `chunk(500)` and pages `orders WHERE status='NEW'`, while OLTP continuously flips `NEW → PAID`. Operations observes:
 
-- Một số order không xuất hiện trong output, dù `readCount` của toàn job khá cao.
-- Hai workers cùng update `account_balance` dựa trên giá trị đã SELECT, dẫn tới lost update.
-- Cấu hình `SERIALIZABLE` cho mọi chunk làm tăng serialization failures và giảm throughput.
-- Một worker restart sau khi database đích đã commit nhưng JobRepository chưa có checkpoint mới.
-- Manager đang dùng `isolation-level-for-create=SERIALIZABLE` nên nhóm cho rằng mọi worker đã ở serializable.
+- Several orders are missing from output even though job-wide `readCount` looks high.
+- Two workers both update `account_balance` from previously `SELECT`ed values, causing lost updates.
+- Setting `SERIALIZABLE` on all chunks triggers heavy serialization failures and drops throughput.
+- A worker restarts after the target DB committed, before `JobRepository` saved the latest checkpoint.
+- Because the manager uses `isolation-level-for-create=SERIALIZABLE`, the team assumes all workers already run at serializable.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao `READ_COMMITTED` cùng paging trên bảng OLTP biến động có thể làm tập input thay đổi?
-2. `REPEATABLE_READ` trên mỗi chunk có tạo một snapshot ổn định cho cả 3 triệu rows không?
-3. Nên thay query/đầu vào thế nào để mọi worker xử lý một tập dữ liệu cố định?
-4. Làm sao chặn lost update mà không đặt mọi operation ở `SERIALIZABLE`?
-5. Vì sao mức isolation cho `JobRepository` khi tạo JobExecution không xác định isolation của business writer?
-6. Khi một chunk đã commit nhưng checkpoint chưa lưu, điều gì bảo vệ khỏi side effect trùng?
-7. Bạn sẽ đo và kiểm thử gì để chọn số workers, chunk size và isolation phù hợp?
+1. Why does `READ_COMMITTED` with paging on a live mutating OLTP table shift the input set?
+2. Does `REPEATABLE_READ` on each chunk create one consistent snapshot across all 3 million rows?
+3. How should queries and inputs change so every worker processes a fixed dataset?
+4. How do you stop lost updates without running every operation at `SERIALIZABLE`?
+5. Why doesn't `JobRepository`'s create-isolation setting govern the business writer's isolation?
+6. When a chunk commits before the checkpoint saves, what prevents duplicate side effects?
+7. What metrics and tests would you run to pick worker count, chunk size, and isolation levels?
 
-**Định hướng trả lời:** Paging trên nguồn đang thay đổi không đảm bảo tập dữ liệu bất biến; cần materialized manifest/staging snapshot hoặc watermark cộng quy tắc version rõ ràng. `REPEATABLE_READ` chỉ duy trì góc nhìn trong **transaction hiện tại**, không nối các chunks. Dùng `UPDATE ... WHERE version=:expected`, atomic SQL update và unique business operation key để bảo vệ ghi; khi cần invariant tổng hợp, cân nhắc serializable transaction **hẹp** có retry. Cấu hình create-isolation của repository là thiết lập metadata riêng. Worker replay cần idempotent writer và reconciliation. Đo lock wait, rollback/serialization failures, pool wait, throughput, missing/duplicate business IDs và kiểm thử crash windows.
+**Answer guidelines:** Paging over mutating rows never guarantees an immutable set; use a materialized manifest/staging snapshot or a watermark with explicit version rules. `REPEATABLE_READ` only freezes visibility within the **current transaction**, never across chunks. Prevent lost updates with `UPDATE ... WHERE version = :expected`, atomic SQL updates, and unique business operation keys; for multi-row invariants, consider a **narrow** `SERIALIZABLE` transaction with retries. Repository create-isolation is a separate metadata setting. Worker replays require idempotent writers and reconciliation. Measure lock waits, rollbacks/serialization failures, pool waits, throughput, missing/duplicate business IDs, and test crash windows.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference — Chunk-Oriented Processing](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing.html): transaction boundary và commit chunk.
-- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoint và `ItemStream`.
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded step, parallel steps, partitioning.
-- [Spring Batch Reference — JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): cấu hình repository, isolation khi tạo execution.
-- [Spring Batch Reference — Metadata Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): bảng `BATCH_STEP_EXECUTION` và các metadata.
-- [Spring Framework Reference — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): `@Transactional`, propagation, isolation và transaction managers.
-- [Spring Framework API — TransactionDefinition](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/TransactionDefinition.html): các isolation constants trong Spring.
-- [PostgreSQL Documentation — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): READ COMMITTED, REPEATABLE READ và SERIALIZABLE theo PostgreSQL.
-- [PostgreSQL Documentation — SELECT / Locking Clause](https://www.postgresql.org/docs/current/sql-select.html): `FOR UPDATE SKIP LOCKED` và giới hạn.
-- [MySQL InnoDB — Transaction Isolation Levels](https://dev.mysql.com/doc/refman/8.4/en/innodb-transaction-isolation-levels.html): khác biệt MVCC và locking của InnoDB.
+- [Spring Batch Reference — Chunk-Oriented Processing](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing.html): transaction boundaries and chunk commits.
+- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoints and `ItemStream`.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, parallel steps, partitioning.
+- [Spring Batch Reference — JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): repository configuration and isolation on creation.
+- [Spring Batch Reference — Metadata Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): `BATCH_STEP_EXECUTION` and metadata tables.
+- [Spring Framework Reference — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): `@Transactional`, propagation, isolation, and transaction managers.
+- [Spring Framework API — TransactionDefinition](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/TransactionDefinition.html): Spring isolation constants.
+- [PostgreSQL Documentation — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): `READ COMMITTED`, `REPEATABLE READ`, and `SERIALIZABLE` in PostgreSQL.
+- [PostgreSQL Documentation — SELECT / Locking Clause](https://www.postgresql.org/docs/current/sql-select.html): `FOR UPDATE SKIP LOCKED` and limitations.
+- [MySQL InnoDB — Transaction Isolation Levels](https://dev.mysql.com/doc/refman/8.4/en/innodb-transaction-isolation-levels.html): InnoDB MVCC and locking differences.
 
-> **Ghi nhớ:** **Isolation level là công cụ kiểm soát transaction, không phải nút “bật an toàn cho cả job”.** Trong Spring Batch song song, hãy xác định ranh giới chunk/repository, giữ input snapshot và partition plan ổn định, dùng atomic claim/optimistic locking/unique business key cho các invariant cần thiết, retry transaction bị xung đột có giới hạn và đo database contention thực tế. Không hy sinh tính đúng khi tăng throughput, và không coi `SERIALIZABLE` ở một transaction là bảo đảm exactly-once cho mọi side effect phân tán.
+> **Remember:** **Isolation levels control transaction behavior—they are not a "make the whole job safe" toggle.** In parallel Spring Batch jobs, define clear chunk and repository boundaries, keep input snapshots and partition plans stable, apply atomic claims, optimistic locking, and unique business keys for required invariants, bound retries on conflicted transactions, and measure real database contention. Never trade away correctness for throughput, and never assume `SERIALIZABLE` on one DB transaction guarantees exactly-once across distributed side effects.

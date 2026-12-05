@@ -1,31 +1,31 @@
-# Kiểm tra thay đổi JSON module graph
+# Checking Changes to the Module Graph JSON
 
-Trong **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**, Spring Modulith giúp sinh tài liệu về ranh giới application module và quan sát tương tác giữa các phần của ứng dụng Spring Boot bằng module graph, Actuator, event metrics, tracing và context propagation. Khi nâng cấp phiên bản thư viện hoặc thay đổi mã nguồn, **JSON module graph** có thể thay đổi do cách phát hiện module, cách phân loại dependency hoặc cách xuất metadata.
+Within **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**, Spring Modulith helps generate documentation for application module boundaries and observe interactions across a Spring Boot application via the module graph, Actuator, event metrics, tracing, and context propagation. When upgrading library versions or modifying source code, the **module graph JSON** can change due to module detection behavior, dependency classification, or metadata serialization.
 
-Ở chương **Phiên bản**, mục tiêu của bài **“Kiểm tra thay đổi JSON module graph”** là xây dựng quy trình chụp, chuẩn hóa, so sánh và phân loại thay đổi của dữ liệu module graph trước/sau nâng cấp. Kết quả cần trả lời câu hỏi quan trọng: **kiến trúc module thật sự đổi, hay chỉ định dạng JSON và môi trường xuất dữ liệu thay đổi?**
+In the **Versions** chapter, the goal of **"Checking Changes to the Module Graph JSON"** is to build a workflow to capture, normalize, compare, and classify changes in module graph data before and after an upgrade. The result must answer a critical question: **did the module architecture genuinely change, or did only the JSON representation and output environment change?**
 
-## 1. JSON module graph đại diện cho điều gì?
+## 1. What Does the Module Graph JSON Represent?
 
-`ApplicationModules` phân tích cấu trúc ứng dụng dựa trên các package, public API, tham chiếu Java, Spring components, event listeners và cấu hình phát hiện module. Spring Modulith có thể công bố mô hình đó ở **Spring Boot Actuator** dưới dạng JSON qua endpoint `/actuator/modulith`.
+`ApplicationModules` analyzes application structure based on packages, public APIs, Java references, Spring components, event listeners, and module detection configuration. Spring Modulith can expose that model in **Spring Boot Actuator** as JSON via the `/actuator/modulith` endpoint.
 
 ```mermaid
 flowchart LR
-    A["Mã nguồn + cấu hình module detection"] --> B["ApplicationModules"]
+    A["Source code + module detection config"] --> B["ApplicationModules"]
     B --> C["Actuator: /actuator/modulith"]
-    B --> D["Documenter: sơ đồ/C4/PlantUML"]
+    B --> D["Documenter: diagrams/C4/PlantUML"]
     C --> E["JSON snapshot"]
-    E --> F["Chuẩn hóa và so sánh"]
-    F --> G["Phân loại thay đổi kiến trúc"]
-    G --> H["Duyệt / chặn / chấp nhận thay đổi"]
+    E --> F["Normalize and compare"]
+    F --> G["Classify architectural changes"]
+    G --> H["Approve / block / accept change"]
 ```
 
-Đây là **mô hình quan hệ kiến trúc được suy ra từ code**, không phải thống kê cuộc gọi runtime. Ví dụ, module `billing` nhận sự kiện kiểu `OrderCompleted` do `order` định nghĩa có thể tạo cạnh dependency **billing → order**, trong khi luồng sự kiện thực tế chạy theo hướng **order phát → billing nhận**. Tracing, event metrics và context propagation giúp xác minh hành vi thực tế, nhưng không tự sinh ra tất cả cạnh cho mô hình tĩnh.
+This is an **architectural relationship model inferred from code**, not runtime call statistics. For example, a `billing` module listening to an `OrderCompleted` event type defined by `order` creates a dependency edge **billing → order**, while the runtime event flow runs **order publishes → billing receives**. Tracing, event metrics, and context propagation help verify live behavior, though they do not generate every edge in the static model.
 
-Một lần chụp JSON không chứng minh một listener đã xử lý thành công, một event đã được phát hay một span đã được truyền xuyên luồng. Để đánh giá đầy đủ, so sánh module graph với test kiến trúc và telemetry tương ứng.
+A single JSON snapshot does not prove a listener succeeded, an event was emitted, or a span propagated across threads. For a complete evaluation, cross-check the module graph against architecture tests and corresponding telemetry.
 
-## 2. Đọc đúng cấu trúc JSON của Actuator
+## 2. Reading the Actuator JSON Structure Correctly
 
-Ví dụ phản hồi tối giản của `GET /actuator/modulith`:
+Minimal example of a `GET /actuator/modulith` response:
 
 ```json
 {
@@ -57,62 +57,62 @@ Ví dụ phản hồi tối giản của `GET /actuator/modulith`:
 }
 ```
 
-Ý nghĩa của các trường:
+Meaning of the fields:
 
-| JSONPath | Ý nghĩa | Cách đánh giá khi khác trước |
+| JSONPath | Meaning | How to evaluate when changed |
 |---|---|---|
-| `$.{moduleName}` | Key là **technical identifier** của module | Module được thêm, xóa hoặc đổi tên; kiểm tra package và chiến lược phát hiện |
-| `$.{moduleName}.displayName` | Tên hiển thị cho con người | Có thể chỉ đổi nhãn tài liệu |
-| `$.{moduleName}.basePackage` | Java package gốc của module | Thường là thay đổi cấu trúc/package cần rà soát |
-| `$.{moduleName}.dependencies[]` | Các dependency **đi ra** từ module hiện tại | Mỗi item chỉ ra module đích mà module nguồn phụ thuộc |
-| `dependencies[].target` | Technical identifier của module đích | Thêm/bớt/đổi hướng cạnh kiến trúc |
-| `dependencies[].types[]` | Loại dependency được nhận diện | Kiểm tra nguyên nhân thay đổi phân loại |
-| `$.{moduleName}.parent` | Tên module cha, nếu có nested module | Cần xác định thay đổi hierarchy hay khác biệt schema |
-| `$.{moduleName}.nested` | Danh sách nested module, nếu có | Cần kiểm tra cách bố trí module lồng nhau |
+| `$.{moduleName}` | Key is the module's **technical identifier** | Module added, removed, or renamed; inspect packages and detection strategy |
+| `$.{moduleName}.displayName` | Human-readable display name | May simply be a documentation label change |
+| `$.{moduleName}.basePackage` | Root Java package of the module | Usually a structural/package change requiring review |
+| `$.{moduleName}.dependencies[]` | Outgoing dependencies **from** the current module | Each entry indicates a target module the source depends on |
+| `dependencies[].target` | Technical identifier of the target module | Architectural edge added, removed, or re-directed |
+| `dependencies[].types[]` | Detected dependency types | Check the cause of the classification change |
+| `$.{moduleName}.parent` | Parent module name, if nested | Determine whether hierarchy changed or schema differs |
+| `$.{moduleName}.nested` | List of nested modules, if any | Verify nested module arrangement |
 
-Các dependency type được mô tả chính thức gồm:
+Officially documented dependency types include:
 
-- `DEFAULT`: dependency dựa trên tham chiếu type thông thường.
-- `USES_COMPONENT`: module sử dụng Spring bean/component của module khác.
-- `EVENT_LISTENER`: dependency phát sinh từ việc nghe event do module khác cung cấp.
+- `DEFAULT`: dependency based on ordinary type references.
+- `USES_COMPONENT`: module uses a Spring bean/component from another module.
+- `EVENT_LISTENER`: dependency arising from listening to an event provided by another module.
 
-Một target có thể chứa **nhiều type**. Ví dụ `["EVENT_LISTENER", "USES_COMPONENT"]` nghĩa là giữa hai module có các dạng quan hệ đó. Không tạo hai cạnh nghiệp vụ khác nhau chỉ vì mảng `types` có hai phần tử.
+A single target may contain **multiple types**. For example, `["EVENT_LISTENER", "USES_COMPONENT"]` means both relationship types exist between those two modules. Do not treat them as two separate business edges merely because the `types` array has two elements.
 
-Dữ liệu này **không phải OpenAPI schema** và cũng không được tự suy là hợp đồng public API dài hạn của sản phẩm. Khi so sánh qua các bản Spring Modulith, cần xác nhận hành vi thực tế của từng phiên bản và biết trường nào là quan trọng với đội kiến trúc.
+This payload is **not an OpenAPI schema** and should not be assumed to be a long-term stable public API contract. When comparing across Spring Modulith releases, verify each version's actual behavior and know which fields matter to the architecture team.
 
-## 3. Sự khác nhau giữa các dòng phiên bản
+## 3. Differences Across Release Lines
 
-Các tài liệu chính thức cho thấy cần đặc biệt chú ý lịch sử tên endpoint và những trường metadata được công bố:
+Official documentation highlights important history regarding endpoint names and published metadata fields:
 
-| Dòng tài liệu | Điều cần ghi nhớ |
+| Documentation line | What to remember |
 |---|---|
-| Spring Modulith **0.2.x** | Tài liệu cũ mô tả `/actuator/applicationmodules`; không mặc định dùng URL hiện tại khi kiểm tra bản rất cũ |
-| Spring Modulith **1.0.x – 1.3.x** | Tài liệu mô tả `/actuator/modulith` và các trường lõi: module name, displayName, basePackage, dependencies, target, types |
-| Spring Modulith **1.4.x** | Bảng JSON chính thức còn mô tả `parent` và `nested`; lưu ý đây là thay đổi trong **bảng tài liệu** so với 1.3, không đủ để khẳng định chính xác phiên bản runtime đầu tiên thêm trường |
-| Spring Modulith **2.x** | Tài liệu hiện hành tiếp tục mô tả `parent`, `nested` và những dependency type nêu trên; vẫn phải xác minh payload của bản đang chạy |
+| Spring Modulith **0.2.x** | Legacy docs describe `/actuator/applicationmodules`; do not assume the modern URL when checking very old releases |
+| Spring Modulith **1.0.x – 1.3.x** | Docs describe `/actuator/modulith` and core fields: module name, `displayName`, `basePackage`, `dependencies`, `target`, `types` |
+| Spring Modulith **1.4.x** | The official JSON table also documents `parent` and `nested`; note this reflects a change in the **documentation table** versus 1.3, not proof of the exact runtime version that first added those fields |
+| Spring Modulith **2.x** | Current docs continue describing `parent`, `nested`, and the dependency types above; always verify the payload of the running build |
 
-Không suy ra từ bảng rằng tất cả bản 1.3 đều chắc chắn **không có** `parent`/`nested`: nested modules được hỗ trợ từ 1.3, trong khi tài liệu của các phiên bản được công bố khác nhau. Hãy xem JSON thật hoặc release notes/changelog của bản mục tiêu để xác minh chi tiết chuyển đổi.
+Do not infer from the table that all 1.3 releases definitely **lack** `parent`/`nested`: nested modules were supported starting in 1.3, whereas published documentation across versions varies. Check the live JSON or release notes/changelog of the target release to verify transition details.
 
-`/actuator` là **endpoint discovery** trả về các `_links`; `/actuator/modulith` mới trả về module map. Không lấy JSON của `/actuator` làm baseline module graph. Nếu ứng dụng dùng custom management base path, URL có thể khác; lấy URL từ cấu hình Actuator hoặc discovery response.
+`/actuator` is the **discovery endpoint** returning `_links`; `/actuator/modulith` is what returns the module map. Do not capture `/actuator` JSON as a module graph baseline. If the application uses a custom management base path, the URL differs; obtain it from Actuator config or the discovery response.
 
-Để nâng cấp thư viện, kiểm tra **compatibility matrix** giữa Spring Boot và Spring Modulith, đồng thời sử dụng BOM cùng dòng phiên bản. Không chỉ nâng `spring-modulith-actuator` mà để `spring-modulith-core`, docs và observability ở các bản không tương thích.
+To upgrade the library, check the **compatibility matrix** between Spring Boot and Spring Modulith and use a BOM from the same release line. Do not upgrade only `spring-modulith-actuator` while leaving `spring-modulith-core`, docs, and observability on incompatible versions.
 
-## 4. Chuẩn bị môi trường lấy hai snapshot có thể so sánh
+## 4. Preparing Environments for Two Comparable Snapshots
 
-Để so sánh đáng tin, cần phân biệt thay đổi do **upgrade** với thay đổi do **cấu hình hoặc mã nguồn**. Mỗi snapshot cần ghi lại:
+For reliable comparisons, separate changes caused by the **upgrade** from changes caused by **configuration or source code**. Each snapshot should record:
 
-| Thông tin | Ví dụ | Vì sao cần? |
+| Field | Example | Why it is needed |
 |---|---|---|
-| `gitCommit` | `8ac7d31` | Xác định chính xác mã nguồn |
-| `springBootVersion` | Giá trị của bản build | Kiểm soát khác biệt Actuator và module discovery |
-| `springModulithVersion` | Giá trị của dependency resolved | Đối chiếu đúng tài liệu dòng phiên bản |
-| `applicationProfile` | `architecture-test` | Profile khác có thể làm ứng dụng khởi động trong ngữ cảnh khác |
-| `moduleDetection` | `direct-subpackages` hoặc `explicitly-annotated` | Có thể thay đổi số module và package được nhận diện |
-| `endpointPath` | `/actuator/modulith` | Kiểm soát đổi URL hoặc base path |
-| `captureTime` | UTC ISO-8601 | Dùng để truy vết artifact chụp |
-| `artifactHash` | SHA-256 của JAR/image | Tránh so sánh nhầm image cũ với build mới |
+| `gitCommit` | `8ac7d31` | Pinpoints exact source code |
+| `springBootVersion` | Build value | Controls for Actuator and module discovery differences |
+| `springModulithVersion` | Resolved dependency value | Cross-checks the exact release line documentation |
+| `applicationProfile` | `architecture-test` | Different profiles can start the app in different contexts |
+| `moduleDetection` | `direct-subpackages` or `explicitly-annotated` | Can change recognized module count and packages |
+| `endpointPath` | `/actuator/modulith` | Tracks URL or base path changes |
+| `captureTime` | UTC ISO-8601 | Enables auditing captured artifacts |
+| `artifactHash` | SHA-256 of JAR/image | Prevents comparing a stale image against a new build |
 
-Ví dụ cấu hình để truy cập `modulith` ở môi trường kiểm chứng:
+Example configuration to access `modulith` in a verification environment:
 
 ```yaml
 management:
@@ -122,41 +122,41 @@ management:
         include: health,info,modulith
 ```
 
-Với Gradle, có thể dùng Spring Modulith starter insight nếu ứng dụng cũng cần observability, hoặc chỉ actuator support khi chỉ muốn đọc JSON:
+In Gradle, you can use the Spring Modulith insight starter if the app also needs observability, or just actuator support when only reading the JSON:
 
 ```groovy
 dependencies {
-    // BOM Spring Modulith và Spring Boot được cấu hình ở build của dự án.
+    // Spring Modulith and Spring Boot BOMs are configured in the project build.
     runtimeOnly("org.springframework.modulith:spring-modulith-actuator")
     runtimeOnly("org.springframework.boot:spring-boot-starter-actuator")
 }
 ```
 
-Nếu đã dùng `spring-modulith-starter-insight` thì không cần khai báo lại actuator support riêng chỉ vì muốn xem graph. Môi trường chạy cần có đúng dependency và cấu hình expose endpoint; endpoint ở production phải được bảo vệ qua mạng quản trị và cơ chế xác thực phù hợp vì graph tiết lộ cấu trúc nội bộ.
+If `spring-modulith-starter-insight` is already present, there is no need to re-declare standalone actuator support just to view the graph. The runtime environment needs the right dependencies and endpoint exposure configuration; in production, protect the endpoint behind a management network and proper authentication because the graph reveals internal structure.
 
-Chụp trên các môi trường được kiểm soát bằng cùng quy trình, ví dụ khi kết nối tới ứng dụng local:
+Capture snapshots in controlled environments using the same procedure, for example against a local application:
 
 ```bash
-# Chạy một lần với bản trước khi nâng cấp.
+# Run once against the pre-upgrade version.
 curl --fail --silent --show-error \
   --header 'Accept: application/json' \
   --output baseline.json \
   http://localhost:8080/actuator/modulith
 
-# Chạy sau khi deploy bản nâng cấp vào môi trường kiểm thử tương đương.
+# Run after deploying the upgraded build into an equivalent test environment.
 curl --fail --silent --show-error \
   --header 'Accept: application/json' \
   --output candidate.json \
   http://localhost:8080/actuator/modulith
 ```
 
-Mỗi lần chạy cần giữ artifact và metadata build tương ứng. Lưu trong CI artifacts có kiểm soát quyền truy cập; tránh đưa trực tiếp topology/package nội bộ vào kho công khai. Đừng nhúng token vào script hay commit credential. Lệnh `curl --fail` phải trả mã thành công và file phản hồi phải là JSON module map hợp lệ trước khi dùng làm baseline.
+Preserve the artifact and corresponding build metadata for each run. Store outputs in access-controlled CI artifacts; avoid committing internal topology/packages directly to public repositories. Never embed tokens in scripts or commit credentials. `curl --fail` must exit cleanly and the response file must be a valid JSON module map before using it as a baseline.
 
-## 5. Ví dụ thay đổi: nhìn raw JSON rất dễ nhầm
+## 5. Change Example: Raw JSON Is Easy to Misread
 
-Giả sử trong bản trước nâng cấp có hai module `order` và `billing`:
+Suppose before upgrading there are two modules, `order` and `billing`:
 
-**Snapshot trước:**
+**Before snapshot:**
 
 ```json
 {
@@ -175,7 +175,7 @@ Giả sử trong bản trước nâng cấp có hai module `order` và `billing`
 }
 ```
 
-**Snapshot sau:**
+**After snapshot:**
 
 ```json
 {
@@ -196,36 +196,36 @@ Giả sử trong bản trước nâng cấp có hai module `order` và `billing`
 }
 ```
 
-`git diff` trên hai file có thể báo nhiều dòng khác nhau: thứ tự key bị đảo, thứ tự type thay đổi, thêm `nested: []`, các property được sắp lại. Tuy nhiên, **hai snapshot có cùng module identifiers, package, display name và tập dependency**. Nếu chính sách dự án xem `nested` vắng mặt và mảng rỗng là tương đương, đây là **không có thay đổi kiến trúc**.
+`git diff` across these two files reports numerous changed lines: inverted key order, reordered `types`, added `nested: []`, reordered properties. Yet **both snapshots share identical module identifiers, packages, display names, and dependency sets**. If project policy treats absent `nested` and an empty array as equivalent, this represents **no architectural change**.
 
-Ngược lại, nếu bản sau đổi `billing.dependencies` thành `[]`, cạnh `billing → order` đã biến mất. Đây là thay đổi cần kiểm tra code và quy tắc thiết kế, dù ứng dụng vẫn build hoặc `ApplicationModules.verify()` vẫn PASS.
+Conversely, if the new snapshot changes `billing.dependencies` to `[]`, the `billing → order` edge has vanished. That is a change requiring code and design review, even if the application builds and `ApplicationModules.verify()` still passes.
 
-## 6. Chuẩn hóa để so sánh theo ngữ nghĩa
+## 6. Normalizing for Semantic Comparison
 
-Khi làm regression test cho module graph, nên có **hai lớp kiểm tra**:
+When writing regression checks for the module graph, include **two verification layers**:
 
-1. **Kiểm tra schema**: dữ liệu đầu vào là map các module, mỗi module có basePackage và dependencies đúng kiểu, mỗi dependency có target và mảng types hợp lệ. Nếu thiếu trường bắt buộc, dừng ngay; không âm thầm biến thành mảng rỗng.
-2. **Kiểm tra kiến trúc**: chuẩn hóa thứ tự key/module/dependency/type; so sánh identifier, basePackage, parent/nested và các cạnh có gắn types.
+1. **Schema check**: input is a map of modules, each module has properly typed `basePackage` and `dependencies`, and each dependency has a valid `target` and `types` array. If a required field is missing, fail immediately rather than silently defaulting to an empty array.
+2. **Architecture check**: normalize key/module/dependency/type ordering; compare identifiers, `basePackage`, `parent`/`nested`, and typed edges.
 
-Quy tắc chuẩn hóa gợi ý:
+Recommended normalization rules:
 
-| Thuộc tính | Cách chuẩn hóa | Tại sao |
+| Property | Normalization approach | Why |
 |---|---|---|
-| Các module object keys | Sắp xếp theo identifier | Thứ tự trong JSON object không mang ý nghĩa kiến trúc |
-| `dependencies[]` | Sắp xếp theo `target` | Thứ tự duyệt module khác nhau không được xem là thay đổi |
-| `types[]` | Sắp xếp, phát hiện type trùng nếu có | `["DEFAULT","EVENT_LISTENER"]` và thứ tự đảo có cùng nghĩa |
-| `nested[]` | Sắp xếp tên con; cân nhắc `undefined` ≈ `[]` | Chỉ áp dụng khi đã thống nhất không có nested là giá trị rỗng |
-| `parent` | Quy đổi vắng mặt thành `null` nếu semantic tương đương | Tránh diff giả khi một dòng không xuất trường optional |
-| `displayName` | So sánh riêng nhóm metadata | Đổi nhãn khác mức rủi ro đổi dependency |
-| Trường JSON không nhận diện | Ghi cảnh báo schema evolution | Không được bỏ qua hoàn toàn khi nâng phiên bản |
+| Module object keys | Sort by identifier | Key ordering in a JSON object carries no architectural meaning |
+| `dependencies[]` | Sort by `target` | Different module traversal orders must not count as changes |
+| `types[]` | Sort and detect duplicates if any | `["DEFAULT","EVENT_LISTENER"]` and its reverse mean the same thing |
+| `nested[]` | Sort child names; consider `undefined` ≈ `[]` | Apply only once agreed that no nested modules equals empty |
+| `parent` | Normalize absent to `null` if semantically equivalent | Avoid false diffs when a release omits an optional field |
+| `displayName` | Compare in a separate metadata group | Label changes carry different risk than dependency changes |
+| Unrecognized JSON fields | Emit a schema evolution warning | Should not be silently ignored during version upgrades |
 
-Không nên chuẩn hóa `module identifier` hoặc `basePackage` thành một chuỗi không phân biệt chữ hoa/thường. Tên module và package có ý nghĩa cho các tham chiếu. Cũng không nên gộp tất cả dependency types thành boolean “có cạnh”: nếu `EVENT_LISTENER` biến thành `USES_COMPONENT`, mô hình phụ thuộc đã thay đổi về bản chất dù target giữ nguyên.
+Do not normalize `module identifier` or `basePackage` case-insensitively. Module names and packages are significant for references. Likewise, do not collapse all dependency types into a boolean "edge exists": if `EVENT_LISTENER` becomes `USES_COMPONENT`, the coupling model fundamentally changed even though the target stayed the same.
 
-## 7. Công cụ so sánh JSON có kiểm tra cấu trúc
+## 7. A JSON Comparison Tool with Structural Validation
 
-Ví dụ script Node.js sau đủ để chạy độc lập trên hai file snapshot. Nó chuẩn hóa thứ tự, so sánh module/package/hierarchy/edge/type, phát hiện schema sai và trả exit code để CI sử dụng. Đây là **công cụ minh họa do dự án tự xây**, không phải command chính thức của Spring Modulith.
+The Node.js script below can run standalone on two snapshot files. It normalizes ordering, compares modules/packages/hierarchy/edges/types, catches invalid schemas, and returns exit codes for CI. This is an **illustrative project-built tool**, not an official Spring Modulith command.
 
-Lưu script thành `compare-modulith-graph.mjs` trong dự án của bạn:
+Save the script as `compare-modulith-graph.mjs` in your project:
 
 ```javascript
 import { readFileSync } from "node:fs";
@@ -298,7 +298,7 @@ function normalize(json, fileName) {
       )
     });
 
-    // Khi schema xuất hiện field mới, người review cần kiểm tra ý nghĩa.
+    // When a new field appears in the schema, reviewers should inspect its meaning.
     const known = new Set([
       "basePackage", "displayName", "parent", "nested", "dependencies"
     ]);
@@ -381,87 +381,87 @@ try {
   const findings = compare(before, after);
   if (findings.length) {
     console.log(findings.join("\n"));
-    process.exitCode = 2; // Có thay đổi cần được review.
+    process.exitCode = 2; // Changes detected that require review.
   } else {
     console.log("No normalized module graph changes.");
   }
 } catch (error) {
   console.error("Invalid module graph: " + error.message);
-  process.exitCode = 1; // Lỗi input/schema/cú pháp JSON.
+  process.exitCode = 1; // Input/schema/JSON syntax error.
 }
 ```
 
-Cách chạy khi đã lưu hai file chụp:
+How to run once both snapshot files are saved:
 
 ```bash
 node compare-modulith-graph.mjs baseline.json candidate.json
 ```
 
-Quy ước exit code: **0** = không thay đổi theo các trường được kiểm tra; **1** = lỗi nhập liệu/schema; **2** = có thay đổi cần review. Pipeline có thể chặn các kết quả 1 hoặc 2, sau đó người duyệt xác nhận sự khác biệt là chủ đích. Script có thể được mở rộng để **fail khi xuất hiện field mới** thay vì chỉ cảnh báo, phù hợp dự án yêu cầu kiểm tra schema nghiêm ngặt.
+Exit code convention: **0** = no changes across checked fields; **1** = input/schema error; **2** = changes detected requiring review. The pipeline can block exit codes 1 or 2, requiring a reviewer to confirm intentional differences. The script can be extended to **fail on new fields** instead of only warning, suited for projects enforcing strict schema checks.
 
-**Giới hạn minh họa:** script này yêu cầu `target` phải có trong module map; nếu hệ thống có representation khác (ví dụ snapshot được lọc một phần hoặc cách biểu diễn nested module đặc thù), hãy viết adapter theo đúng dữ liệu thực tế thay vì tắt validation. Trong ví dụ, `displayName` vắng mặt được mặc định bằng identifier; khi một phiên bản chuyển từ không có displayName sang có nhãn khác identifier, đây sẽ là thay đổi metadata đáng xem. Nếu muốn phân biệt tuyệt đối “vắng trường” với “có trường”, thay default bằng giá trị marker riêng.
+**Illustrative limitations:** this script requires `target` to exist in the module map; if your system uses a different representation (such as a filtered snapshot or custom nested module representation), write an adapter matching your real data rather than disabling validation. In this example, an absent `displayName` defaults to the identifier; when a release switches from omitting `displayName` to emitting a label differing from the identifier, that surfaces as a metadata change worth reviewing. To strictly distinguish "absent field" from "present field," replace the default with a distinct sentinel value.
 
-## 8. Phân loại thay đổi trước/sau nâng cấp
+## 8. Classifying Pre/Post-Upgrade Changes
 
-Không phải diff nào cũng nghiêm trọng như nhau. Một bảng review giúp đội phát triển quyết định:
+Not all diffs carry the same severity. A review table helps the development team decide:
 
-| Loại | Ví dụ | Mức xem xét đề xuất |
+| Category | Example | Recommended review level |
 |---|---|---|
-| **Formatting-only** | Đảo thứ tự module, đổi thứ tự `types` | Bỏ qua sau chuẩn hóa |
-| **Optional field/schema** | Thêm `nested: []` hoặc trường metadata mới | Xem compatibility với parser và API consumer |
-| **Display metadata** | `displayName` đổi | Rà soát tên hiển thị trong docs/dashboard |
-| **Module added/removed** | Thêm `shipping`, xóa `legacyReports` | Rà soát ownership, API, migration |
-| **Module identity/package** | Đổi technical key hoặc `basePackage` | Rà soát reference, detection, boundary |
-| **Edge added** | `billing → inventory` mới | Rà soát coupling, quy tắc kiến trúc |
-| **Edge removed** | `billing → order` biến mất | Kiểm tra refactor chủ đích hay lỗi detection |
-| **Edge type changed** | `EVENT_LISTENER` chuyển thành `USES_COMPONENT` | Rà soát chuyển từ event sang direct bean call, thay đổi coupling |
-| **Hierarchy changed** | Module chuyển vào/ra `parent`, `nested` | Rà soát nested module visibility và quyền truy cập |
-| **Endpoint unavailable** | 404/401/403 hoặc response HTML | Đây là vấn đề HTTP/config/auth, **không phải** JSON graph rỗng |
+| **Formatting-only** | Reordered modules, reordered `types` | Ignore after normalization |
+| **Optional field/schema** | Added `nested: []` or new metadata field | Check parser and API consumer compatibility |
+| **Display metadata** | `displayName` changed | Review display labels in docs/dashboards |
+| **Module added/removed** | Added `shipping`, removed `legacyReports` | Review ownership, APIs, migration |
+| **Module identity/package** | Technical key or `basePackage` changed | Review references, detection, boundaries |
+| **Edge added** | New `billing → inventory` | Review coupling and architecture rules |
+| **Edge removed** | `billing → order` vanished | Verify intentional refactor vs. detection issue |
+| **Edge type changed** | `EVENT_LISTENER` became `USES_COMPONENT` | Review switch from event to direct bean call and coupling change |
+| **Hierarchy changed** | Module moved into/out of `parent`, `nested` | Review nested module visibility and access |
+| **Endpoint unavailable** | 404/401/403 or HTML response | This is an HTTP/config/auth issue, **not** an empty JSON graph |
 
-Một thay đổi **edge removed** không tự động là lỗi: nó có thể là kết quả tốt của việc giảm coupling. Điều quan trọng là có bằng chứng refactor có chủ đích, test kiến trúc được cập nhật, và không làm mất tương tác nghiệp vụ.
+An **edge removed** change is not automatically a bug: it can be the positive outcome of reducing coupling. What matters is evidence of an intentional refactor, updated architecture tests, and preserved business interactions.
 
-### Ví dụ báo cáo có thể review
+### Example Reviewable Report
 
 ```text
-Build trước:  commit a1b2c3, Spring Modulith 1.x, profile architecture-test
-Build sau:    commit d4e5f6, Spring Modulith 2.x, profile architecture-test
+Before build: commit a1b2c3, Spring Modulith 1.x, profile architecture-test
+After build:  commit d4e5f6, Spring Modulith 2.x, profile architecture-test
 
 NO CHANGE:    billing -> order, EVENT_LISTENER
 NEW MODULE:   notifications
 ADDED EDGE:   notifications -> order, EVENT_LISTENER
 REMOVED EDGE: billing -> inventory, USES_COMPONENT
 METADATA:     order.displayName "Orders" -> "Order Management"
-SCHEMA:       order.nested [] xuất hiện ở payload mới
+SCHEMA:       order.nested [] appeared in new payload
 
-Kết luận kỹ thuật:
-- Cần review 2 thay đổi dependency và việc thêm module;
-- Kiểm tra displayName trong docs;
-- nested [] có thể là thay đổi biểu diễn, không phải thêm nested module.
+Technical conclusion:
+- Review 2 dependency changes and module addition;
+- Verify displayName in docs;
+- nested [] is likely a representation change rather than adding nested modules.
 ```
 
-Đây chỉ là **mẫu báo cáo giả định**, không phải kết quả kiểm tra của module đang học.
+This is solely an **illustrative mock report**, not test output from the module under study.
 
-## 9. Tách lỗi schema khỏi thay đổi kiến trúc
+## 9. Separating Schema Errors from Architectural Changes
 
-Trong CI, cần có hai bài kiểm tra riêng để dễ tìm nguyên nhân:
+In CI, separate two distinct checks to isolate root causes quickly:
 
-**Nhóm A — schema compatibility:**
+**Group A — schema compatibility:**
 
-- Endpoint trả `2xx` và `Content-Type` phù hợp; dữ liệu parse được thành JSON object.
-- Có top-level module map; không phải error page, danh sách `_links` hay payload log.
-- Mỗi module có `basePackage` và `dependencies[]` đúng kiểu (theo cấu trúc bản đang dùng).
-- Mỗi `dependencies[].target` là tên module hợp lệ theo phạm vi snapshot; mỗi `types[]` là mảng string.
-- Trường mới hoặc dependency type mới phải được báo cáo, không âm thầm bỏ qua.
+- Endpoint returns `2xx` and an appropriate `Content-Type`; payload parses as a JSON object.
+- Top-level module map is present—not an error page, `_links` list, or log payload.
+- Every module has properly typed `basePackage` and `dependencies[]` (matching the active release structure).
+- Every `dependencies[].target` is a valid module name within the snapshot; every `types[]` is a string array.
+- New fields or new dependency types are reported rather than silently ignored.
 
-**Nhóm B — architecture assertions:**
+**Group B — architecture assertions:**
 
-- Các module cốt lõi (ví dụ `order`, `billing`) có tồn tại với đúng identifier.
-- Không có cycle hoặc vi phạm ranh giới module không được phép.
-- Các cạnh bắt buộc do đội kiến trúc thống nhất vẫn tồn tại.
-- Các cạnh mới nhạy cảm (ví dụ domain module trực tiếp phụ thuộc adapter của module khác) phải được duyệt.
-- Trước/sau sử dụng cùng chiến lược phát hiện module để tránh false positive.
+- Core modules (e.g. `order`, `billing`) exist with expected identifiers.
+- No cycles or unauthorized module boundary violations exist.
+- Mandatory edges agreed upon by the architecture team remain present.
+- Sensitive new edges (e.g. a domain module directly depending on another module's adapter) require approval.
+- Before/after snapshots use the same module detection strategy to avoid false positives.
 
-Ví dụ kiểm thử kiến trúc bằng JUnit:
+Example architecture test in JUnit:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -491,94 +491,94 @@ class ModuleArchitectureTests {
 }
 ```
 
-`verify()` giúp phát hiện cycle/vi phạm ranh giới **đối với dependency hiện có**; riêng nó không khẳng định mọi cạnh kỳ vọng đều tồn tại. Assertion thứ hai kiểm tra cụ thể một dependency **trực tiếp** đã được đội phát triển quyết định giữ lại. Không thêm assertion này nếu quan hệ thực sự qua message broker hoặc adapter động mà không có Java type dependency tĩnh.
+`verify()` detects cycles and boundary violations **across existing dependencies**; by itself it does not guarantee every expected edge still exists. The second assertion explicitly guards a **direct** dependency the team decided to retain. Omit that assertion if the real integration happens dynamically over a message broker or adapter without a static Java type dependency.
 
-## 10. Chẩn đoán các trường hợp diff bất thường
+## 10. Diagnosing Unusual Diffs
 
-### 10.1. Toàn bộ module biến mất sau nâng cấp
+### 10.1. All Modules Disappear After Upgrade
 
-Kiểm tra lớp root truyền vào `ApplicationModules.of(...)`, cấu trúc package, `spring.modulith.detection-strategy`, `@Modulithic(additionalPackages = ...)`, và classpath của bản mới. Nếu dùng custom `ApplicationModuleDetectionStrategy`, code và cấu hình đăng ký đặt ở `src/test` có thể chỉ ảnh hưởng tài liệu sinh trong test, còn Actuator tại runtime dùng strategy mặc định. Cấu hình dùng cho runtime cần hiện diện trong production sources.
+Check the root class passed to `ApplicationModules.of(...)`, package layout, `spring.modulith.detection-strategy`, `@Modulithic(additionalPackages = ...)`, and the new build's classpath. With a custom `ApplicationModuleDetectionStrategy`, placing its code and registration in `src/test` may affect only test-generated docs while runtime Actuator falls back to the default strategy. Runtime configuration must reside in production sources.
 
-### 10.2. Chỉ đổi các type của cạnh
+### 10.2. Only Edge Types Changed
 
-Nếu `billing → order` còn tồn tại nhưng `EVENT_LISTENER` biến mất, đối chiếu chữ ký `@EventListener`/`@ApplicationModuleListener`, ownership của event type, cách inject Spring bean và các biến thể API khi chuyển phiên bản. Đừng tự kết luận event ngừng chạy chỉ từ một diff tĩnh; xác minh bằng integration test và tracing.
+If `billing → order` remains present yet `EVENT_LISTENER` disappears, check `@EventListener`/`@ApplicationModuleListener` signatures, event type ownership, Spring bean injection patterns, and API changes across versions. Never conclude events stopped running solely from a static diff; verify with integration tests and tracing.
 
-### 10.3. JSON cùng code khác nhau giữa test và production
+### 10.3. Same Code Produces Different JSON in Test vs. Production
 
-Đối chiếu Git commit, dependency resolved, image digest, profile, auto-configuration và module detection. Test `ApplicationModules` có thể lấy thông tin từ source khác so với endpoint runtime. Không lấy JSON từ staging cũ rồi so với bản main hiện tại và quy nguyên nhân cho Spring Modulith.
+Compare Git commits, resolved dependencies, image digests, profiles, auto-configuration, and module detection. `ApplicationModules` tests may scan different sources than the runtime endpoint. Do not pull JSON from an old staging environment, compare it against current `main`, and blame Spring Modulith.
 
-### 10.4. Endpoint trả 404, 401 hoặc 403
+### 10.4. Endpoint Returns 404, 401, or 403
 
-404: kiểm tra dependency `spring-modulith-actuator`, endpoint exposure, management base path và phiên bản cũ có dùng `applicationmodules` không. 401/403: kiểm tra xác thực và phân quyền. Với Spring Boot Actuator, exposure HTTP phải khai báo rõ, và production nên chỉ cho các hệ thống quản trị có quyền truy cập.
+404: check `spring-modulith-actuator`, endpoint exposure, management base path, and whether an older release used `applicationmodules`. 401/403: check authentication and authorization. With Spring Boot Actuator, HTTP exposure must be explicitly enabled, and production should restrict access to authorized management networks.
 
-### 10.5. Diagram thay đổi, JSON đã chuẩn hóa không đổi
+### 10.5. Diagram Changed While Normalized JSON Is Unchanged
 
-`Documenter` có tùy chọn kiểu sơ đồ, độ sâu dependency, bộ lọc loại dependency và cách hiển thị; renderer có thể thay đổi bố cục. Khi JSON semantic diff bằng 0 mà hình C4/PlantUML khác, kiểm tra `DiagramOptions`, PlantUML/Mermaid renderer, phiên bản docs và các template trước khi sửa kiến trúc.
+`Documenter` offers options for diagram style, dependency depth, dependency type filters, and rendering; renderers may adjust layout. When semantic JSON diff is zero yet C4/PlantUML visuals differ, inspect `DiagramOptions`, PlantUML/Mermaid renderers, docs versions, and templates before altering architecture.
 
-### 10.6. JSON không đổi nhưng runtime xuất hiện tương tác mới
+### 10.6. JSON Unchanged While New Runtime Interactions Appear
 
-Module graph là mô hình tĩnh. Một luồng event được route động qua broker hoặc HTTP, một call phản chiếu, hoặc một adapter mới không tạo Java type dependency rõ ràng có thể không làm graph đổi. Hãy xem metrics, traces, test tích hợp và schema message; nếu cần, bổ sung sơ đồ integration bên cạnh module graph.
+The module graph is a static model. Events routed dynamically via a broker or HTTP, reflective calls, or new adapters without explicit Java type dependencies may leave the graph unchanged. Inspect metrics, traces, integration tests, and message schemas; add integration diagrams alongside the module graph if needed.
 
-## 11. Chiến lược CI và version migration
+## 11. CI Strategy and Version Migration
 
-Một pipeline kiểm tra trước nâng cấp có thể đi theo thứ tự:
+A pre-upgrade verification pipeline can follow this sequence:
 
 ```mermaid
 flowchart TD
-    A["Chốt baseline từ phiên bản cũ"] --> B["Ghi commit, dependencies, config"]
-    B --> C["Lấy JSON candidate của bản mới"]
-    C --> D{"Endpoint + JSON schema hợp lệ?"}
-    D -->|"Không"| E["FAIL: phân tích lỗi exposure/schema"]
-    D -->|"Có"| F["Chuẩn hóa module, edges, types"]
-    F --> G{"Có semantic diff?"}
-    G -->|"Không"| H["PASS cấu trúc, tiếp tục runtime tests"]
-    G -->|"Có"| I["Review module/edge/type/hierarchy"]
-    I --> J{"Được chấp nhận?"}
-    J -->|"Không"| K["Sửa code/config, so sánh lại"]
-    J -->|"Có"| L["Cập nhật baseline + regression tests"]
+    A["Lock baseline from old version"] --> B["Record commit, dependencies, config"]
+    B --> C["Capture candidate JSON from new build"]
+    C --> D{"Endpoint + JSON schema valid?"}
+    D -->|"No"| E["FAIL: analyze exposure/schema error"]
+    D -->|"Yes"| F["Normalize modules, edges, types"]
+    F --> G{"Semantic diff present?"}
+    G -->|"No"| H["PASS structure, proceed to runtime tests"]
+    G -->|"Yes"| I["Review modules/edges/types/hierarchy"]
+    I --> J{"Accepted?"}
+    J -->|"No"| K["Fix code/config, re-compare"]
+    J -->|"Yes"| L["Update baseline + regression tests"]
     L --> H
 ```
 
-Đề xuất bố trí thành các gate:
+Suggested gate layout:
 
-1. **Build compatibility gate:** Spring Boot và Spring Modulith cùng dòng được hỗ trợ; dependency tree không trộn bản core/actuator/observability.
-2. **Schema gate:** endpoint trả dữ liệu hợp lệ, parser nhận diện schema chính; thêm field mới được rà soát.
-3. **Architecture gate:** `modules.verify()` và các assertion về module/edge quan trọng; semantic diff được review.
-4. **Runtime gate:** kiểm thử HTTP, event listener, publication registry, tracing/context propagation; JSON graph không thể thay thế các kiểm thử này.
-5. **Documentation gate:** sinh lại diagram/module canvas, cập nhật release notes và baseline khi thay đổi được chấp nhận.
+1. **Build compatibility gate:** Spring Boot and Spring Modulith belong to a supported matching line; dependency tree does not mix core/actuator/observability versions.
+2. **Schema gate:** endpoint returns valid data, parser recognizes core schema; new fields are reviewed.
+3. **Architecture gate:** `modules.verify()` and critical module/edge assertions pass; semantic diffs are reviewed.
+4. **Runtime gate:** HTTP, event listener, publication registry, and tracing/context propagation tests pass; the JSON graph cannot replace these checks.
+5. **Documentation gate:** regenerate diagrams/module canvas and update release notes and baseline once changes are accepted.
 
-**Quản lý baseline:** không tự động ghi đè `baseline.json` bằng `candidate.json` khi CI thấy diff. Người phụ trách kiến trúc duyệt thay đổi trước; lưu artifact baseline cũ cùng version/commit để có thể đối chiếu và rollback. Với module graph lớn, báo cáo ngắn các cạnh thay đổi, rồi đính kèm normalized snapshots để reviewer có thể truy vết.
+**Baseline management:** never automatically overwrite `baseline.json` with `candidate.json` when CI detects a diff. Architecture owners review changes first; archive old baseline artifacts with their version/commit for comparison and rollback. For large module graphs, summarize changed edges alongside attached normalized snapshots so reviewers can trace details.
 
-## 12. Bài thực hành kiểm chứng thay đổi qua phiên bản
+## 12. Hands-On Exercise Across Versions
 
-Bạn có thể tự xây hai module `ordering` và `notification` trong một ứng dụng mẫu rồi thực hiện:
+You can create two modules, `ordering` and `notification`, in a sample application and walk through:
 
-1. Tạo `OrderPlaced` trong `ordering`; module `notification` có `@EventListener` nhận event này. Chạy test `ApplicationModules.of(...)` để xác nhận dependency `notification → ordering`.
-2. Chụp `baseline.json` từ `/actuator/modulith` và lưu metadata của build. Kiểm tra số module, identifier và dependency types thực tế.
-3. Trên bản candidate có cùng source, chỉ sắp lại thứ tự key JSON và `types[]` (trong bản sao dùng cho demo); script chuẩn hóa phải báo **No normalized module graph changes**.
-4. Thêm một dependency thật bằng constructor injection sang module khác, rebuild và lấy snapshot mới; script phải báo **ADDED EDGE** hoặc **CHANGED EDGE TYPES** tùy quan hệ đã có.
-5. Thay `@EventListener` bằng một bridge động không tham chiếu event type (chỉ trong bài demo), lấy snapshot và kiểm tra sự khác nhau giữa graph tĩnh với hành vi runtime.
-6. Bật hoặc thay detection strategy trong một bản thử nghiệm; xác định vì sao module identifiers và cạnh thay đổi. Khôi phục cấu hình phù hợp trước khi kết luận.
-7. Thử payload sai schema (`dependencies` bị xóa, JSON không hợp lệ) trong bản sao dữ liệu; script phải trả exit code **1**, không in “không có thay đổi”.
-8. Cập nhật assertion kiến trúc khi đã xác nhận một thay đổi là chủ đích và sinh lại đồ thị/documentation.
+1. Create `OrderPlaced` in `ordering`; give `notification` an `@EventListener` handling that event. Run `ApplicationModules.of(...)` tests to confirm the `notification → ordering` dependency.
+2. Capture `baseline.json` from `/actuator/modulith` and save build metadata. Verify actual module count, identifiers, and dependency types.
+3. On a candidate with identical source, reorder only JSON keys and `types[]` (in a copy used for the demo); the normalization script must report **No normalized module graph changes**.
+4. Add a real constructor-injected dependency to another module, rebuild, and capture a new snapshot; the script must report **ADDED EDGE** or **CHANGED EDGE TYPES** depending on prior edges.
+5. Replace `@EventListener` with a dynamic bridge that does not reference the event type (for demo purposes only), capture a snapshot, and compare the static graph against runtime behavior.
+6. Enable or switch the detection strategy in an experimental build; identify why module identifiers and edges change. Restore the proper configuration before concluding.
+7. Test an invalid schema payload (`dependencies` removed, invalid JSON) in a data copy; the script must return exit code **1** rather than printing "no changes."
+8. Update architecture assertions once an intentional change is confirmed and regenerate the graph/documentation.
 
-**Tiêu chí hoàn thành:** phân biệt được diff giả do thứ tự/schema optional với thay đổi module/edge thực; phân tích được nguyên nhân trước khi sửa; biết cách dùng Actuator, `ApplicationModules`, Documenter, metrics và tracing đúng vai trò của từng công cụ.
+**Completion criteria:** distinguish false diffs caused by ordering or optional schema fields from real module/edge changes; diagnose root causes before fixing; use Actuator, `ApplicationModules`, `Documenter`, metrics, and tracing according to each tool's role.
 
-## 13. Checklist trước khi xác nhận nâng cấp
+## 13. Pre-Approval Upgrade Checklist
 
-- [ ] Đã xác nhận Spring Boot/Spring Modulith version, BOM, artifact hash, root package và detection strategy.
-- [ ] Đã dùng đúng endpoint theo version: `applicationmodules` ở các bản cũ cần đối chiếu; `modulith` ở các bản mới.
-- [ ] Snapshot là JSON module map hợp lệ; không nhầm response `/actuator`, trang lỗi hoặc response từ build khác.
-- [ ] Đã chuẩn hóa thứ tự key, `dependencies[]` và `types[]`.
-- [ ] Đã định nghĩa rõ cách xử lý `parent`/`nested` vắng mặt, rỗng hoặc khác giá trị.
-- [ ] Đã ghi nhận thay đổi metadata/schema riêng với thay đổi module identifiers và dependencies.
-- [ ] Các module được thêm/xóa/đổi package và cạnh thêm/bớt/đổi type đều được đánh giá có chủ đích.
-- [ ] Có test `ApplicationModules.verify()` cùng assertion cho ràng buộc bắt buộc.
-- [ ] Đã kiểm tra module canvas/diagram và runtime tracing/metrics cho các thay đổi liên quan hành vi.
-- [ ] Baseline được cập nhật qua review, có thể truy vết commit, version và lý do chấp nhận.
-- [ ] Endpoint công bố kiến trúc nội bộ được bảo vệ và không bị đưa ra mạng công khai ngoài chủ đích.
+- [ ] Verified Spring Boot/Spring Modulith versions, BOM, artifact hash, root package, and detection strategy.
+- [ ] Used the correct endpoint for each version: `applicationmodules` when comparing legacy versions; `modulith` for modern releases.
+- [ ] Confirmed snapshot is a valid JSON module map—not `/actuator`, an error page, or output from a different build.
+- [ ] Normalized key order, `dependencies[]`, and `types[]`.
+- [ ] Defined clear handling for absent, empty, or differing `parent`/`nested` values.
+- [ ] Tracked metadata/schema changes separately from module identifier and dependency changes.
+- [ ] Confirmed all added/removed/repackaged modules and added/removed/retyped edges are intentional.
+- [ ] Kept `ApplicationModules.verify()` tests alongside assertions for mandatory constraints.
+- [ ] Verified module canvas/diagrams and runtime tracing/metrics for behavior-related changes.
+- [ ] Updated baseline through review, traceable to commit, version, and approval rationale.
+- [ ] Secured the internal architecture endpoint against unintended public network exposure.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Spring Modulith 2.2 — Production-ready Features: Application Module Actuator](https://docs.spring.io/spring-modulith/reference/production-ready.html)
 - [Spring Modulith 1.4 — JSON structure in Production-ready Features](https://docs.spring.io/spring-modulith/reference/1.4/production-ready.html)

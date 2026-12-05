@@ -1,81 +1,81 @@
-# Tài liệu hóa khóa cấu hình và trách nhiệm bảo trì
+# Documenting Configuration Keys and Maintenance Responsibilities
 
-Một kho cấu hình Git có thể chứa hàng trăm khóa được nhiều ứng dụng Spring Boot sử dụng. Khi một giá trị thay đổi, nhóm cần biết khóa đó có ý nghĩa gì, ứng dụng nào đọc nó, môi trường nào bị ảnh hưởng, ai có quyền sửa và cách kiểm tra kết quả. Nếu chỉ nhìn tên khóa hoặc đọc mã nguồn của từng dịch vụ, việc bảo trì dễ phụ thuộc vào kiến thức cá nhân và có thể dẫn đến thay đổi sai phạm vi.
+A Git configuration repository can hold hundreds of keys consumed by multiple Spring Boot applications. When a value changes, teams need to know what that key means, which applications read it, which environments are affected, who has permission to edit it, and how to verify the result. If maintenance relies solely on reading key names or inspecting each service's source code, it quickly becomes dependent on tribal knowledge and can lead to out-of-scope edits.
 
-Vì vậy, thiết kế kho cấu hình Spring Cloud Config cần đi kèm tài liệu mô tả khóa và quy định trách nhiệm bảo trì. Config Server cung cấp các property source theo ứng dụng, profile và label; tài liệu của nhóm bổ sung ngữ cảnh mà bản thân các tệp YAML không thể hiện đầy đủ, như mục đích nghiệp vụ-kỹ thuật, chủ sở hữu, mức độ nhạy cảm, quy trình thay đổi và phương án quay lui.
+Therefore, designing a Spring Cloud Config repository must be paired with key documentation and defined maintenance responsibilities. Config Server serves property sources by application, profile, and label; team documentation supplies the context that YAML files alone cannot fully express—such as business/technical purpose, owner, sensitivity level, change workflow, and rollback plan.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao cần tài liệu hóa khóa cấu hình trong repository dùng chung.
-- Xác định các thông tin cần ghi cho mỗi khóa: mục đích, kiểu dữ liệu, đơn vị, giá trị mặc định, phạm vi, profile, nguồn, độ nhạy cảm và tác động khi thay đổi.
-- Thiết kế quy ước đặt tên và cấu trúc tài liệu sao cho người bảo trì tìm được khóa và hiểu cách sử dụng.
-- Phân biệt chủ sở hữu nghiệp vụ, chủ sở hữu ứng dụng, nhóm nền tảng và người quản lý bí mật.
-- Thiết lập quy trình review, kiểm tra, phát hành, refresh, quay lui và ngừng sử dụng khóa.
-- Giữ tài liệu đồng bộ với mã nguồn và phiên bản cấu hình đang được triển khai.
+- Explain why configuration keys need documentation in a shared repository.
+- Identify the fields to record for each key: purpose, data type, unit, default value, scope, profile, source, sensitivity, and change impact.
+- Design naming conventions and documentation structure so maintainers can locate keys and understand how to use them.
+- Distinguish business owners, application owners, the platform team, and secret administrators.
+- Establish workflows for reviewing, validating, releasing, refreshing, rolling back, and deprecating keys.
+- Keep documentation synchronized with source code and deployed configuration versions.
 
-## 2. Vì sao phải tài liệu hóa khóa cấu hình?
+## 2. Why Document Configuration Keys?
 
-Tên khóa như `payment.gateway.timeout` có thể gợi ý mục đích, nhưng không cho biết timeout được tính bằng mili giây hay giây, giá trị nào được chấp nhận, dịch vụ nào sử dụng hoặc ai có quyền thay đổi. Một khóa có tên rõ vẫn có thể bị sử dụng sai nếu thiếu thông tin về ngữ cảnh.
+A key name like `payment.gateway.timeout` may suggest its purpose, yet it does not tell you whether the timeout is measured in milliseconds or seconds, which values are valid, which services consume it, or who is authorized to change it. Even a well-named key can be misused without contextual information.
 
-Tài liệu tốt giúp nhóm:
+Good documentation helps teams:
 
-- **Hiểu nhanh:** người mới biết khóa dùng để làm gì và cấu hình ở đâu.
-- **Thay đổi đúng phạm vi:** người sửa biết ứng dụng, profile và môi trường chịu ảnh hưởng.
-- **Giảm xung đột:** các nhóm biết ai sở hữu khóa và ai cần tham gia review.
-- **Vận hành có thể dự đoán:** người trực hệ thống hiểu giá trị hợp lệ, tác động khi refresh và cách quay lui.
-- **Kiểm soát bí mật:** tài liệu cho biết khóa có nhạy cảm hay không và cách lấy giá trị mà không tiết lộ secret.
-- **Hỗ trợ kiểm toán:** có thể liên kết khóa với commit, ticket, người phê duyệt và lịch sử thay đổi.
+- **Onboard quickly:** newcomers know what a key controls and where it is configured.
+- **Edit within the right scope:** authors see which applications, profiles, and environments are impacted.
+- **Reduce contention:** teams know who owns a key and who must review changes.
+- **Operate predictably:** on-call engineers understand valid ranges, refresh impact, and rollback steps.
+- **Control secrets:** documentation states whether a key is sensitive and how to obtain its value without exposing the secret.
+- **Support auditing:** keys can be traced to commits, tickets, approvers, and change history.
 
-Spring Cloud Config không tự sinh một danh mục đầy đủ về ý nghĩa và chủ sở hữu của mọi khóa. Config Server cung cấp cấu hình; nhóm dự án phải xây dựng và duy trì tài liệu cũng như quy trình quản trị tương ứng.
+Spring Cloud Config does not automatically generate a complete catalog of every key's meaning and owner. Config Server delivers configuration; project teams must build and maintain the accompanying documentation and governance workflow.
 
-## 3. Những thông tin nên có trong tài liệu của một khóa
+## 3. Information to Include in Key Documentation
 
-Mỗi khóa quan trọng nên được mô tả bằng một bộ thông tin nhất quán. Không phải khóa nào cũng cần một trang riêng; có thể dùng bảng danh mục, README theo ứng dụng hoặc tài liệu sinh tự động từ metadata. Điều quan trọng là các trường cần thiết có thể tìm thấy và được cập nhật cùng thay đổi cấu hình.
+Each critical key should be described using a consistent set of fields. Not every key needs its own page; you can use a catalog table, per-application READMEs, or documentation auto-generated from metadata. What matters is that required fields are discoverable and updated alongside configuration changes.
 
-| Trường tài liệu | Nội dung cần ghi | Ví dụ minh họa |
+| Documentation Field | What to Record | Illustrative Example |
 | --- | --- | --- |
-| Tên khóa | Tên đầy đủ theo dạng phân cấp | `platform.http.read-timeout` |
-| Mục đích | Khóa điều khiển hành vi nào | Thời gian chờ đọc khi gọi HTTP nội bộ |
-| Ứng dụng sử dụng | Tên client đọc khóa | `order-service`, `payment-service` |
-| Phạm vi | Dùng chung, riêng ứng dụng hay theo môi trường | Mặc định chung, có thể override theo dịch vụ |
-| Kiểu dữ liệu | Kiểu mà ứng dụng bind và mong đợi | `Duration` |
-| Đơn vị/định dạng | Cách biểu diễn giá trị | `2s`, `500ms` |
-| Giá trị mặc định | Giá trị mặc định trong repository hoặc trong mã | `5s` trong `application.yml` |
-| Bắt buộc | Ứng dụng có thể chạy khi thiếu khóa không | Có, phải cung cấp ở môi trường sản xuất |
-| Miền giá trị | Giới hạn và giá trị được chấp nhận | Lớn hơn `0`, tối đa `30s` |
-| Profile/label | Nguồn hoặc phiên bản áp dụng | `application.yml`, `order-service-prod.yml`, label phát hành |
-| Nguồn cung cấp | Git, biến môi trường, secret manager hoặc nền tảng triển khai | Git cho giá trị thường; secret manager cho token |
-| Độ nhạy cảm | Công khai nội bộ, hạn chế hay bí mật | Không nhạy cảm |
-| Chủ sở hữu | Nhóm chịu trách nhiệm về ngữ nghĩa và thay đổi | Nhóm nền tảng |
-| Người review | Nhóm cần phê duyệt thay đổi | Chủ sở hữu `order-service` |
-| Tác động | Hành vi có thể thay đổi khi cập nhật | Tăng thời gian chờ và thời gian xử lý request |
-| Cách áp dụng | Chỉ lúc khởi động hay có thể refresh | Có thể refresh nếu thành phần sử dụng hỗ trợ |
-| Kiểm tra | Cách xác minh giá trị hợp lệ | Validation `Duration` và kiểm thử HTTP client |
-| Trạng thái vòng đời | Đang dùng, deprecated hay đã loại bỏ | Đang dùng |
+| Key name | Full hierarchical key name | `platform.http.read-timeout` |
+| Purpose | Which behavior the key controls | Read timeout for internal HTTP calls |
+| Consuming applications | Client names that read the key | `order-service`, `payment-service` |
+| Scope | Shared, application-specific, or environment-specific | Shared default, overridable per service |
+| Data type | Type bound and expected by the application | `Duration` |
+| Unit / format | How the value is formatted | `2s`, `500ms` |
+| Default value | Default in repository or in code | `5s` in `application.yml` |
+| Required | Whether the application can run without the key | Yes, must be supplied in production |
+| Valid range | Bounds and accepted values | Greater than `0`, at most `30s` |
+| Profile / label | Applicable source or version | `application.yml`, `order-service-prod.yml`, release label |
+| Provisioning source | Git, environment variable, secret manager, or deployment platform | Git for ordinary values; secret manager for tokens |
+| Sensitivity | General internal, restricted, or secret | Non-sensitive |
+| Owner | Team responsible for semantics and changes | Platform team |
+| Reviewers | Group required to approve changes | `order-service` owners |
+| Impact | Behavior that changes upon update | Increases wait time and request processing duration |
+| Application mode | Startup-only or refreshable | Refreshable if consuming component supports it |
+| Verification | How to validate a proper value | `Duration` validation and HTTP client tests |
+| Lifecycle status | Active, deprecated, or removed | Active |
 
-Với khóa đơn giản, một hàng trong bảng có thể chứa đủ thông tin. Với khóa nhạy cảm hoặc ảnh hưởng lớn, cần mô tả chi tiết hơn về cách cấp giá trị, quyền truy cập, kế hoạch triển khai và quay lui.
+For simple keys, a single table row may hold enough information. For sensitive or high-impact keys, provide fuller details on provisioning, access control, rollout plans, and rollback.
 
-### Giá trị mặc định và giá trị hiệu lực
+### Default Value vs. Effective Value
 
-Tài liệu cần phân biệt:
+Documentation should distinguish:
 
-- **Giá trị mặc định trong repository:** giá trị được khai báo trong `application.yml` hoặc tệp cấu hình khác.
-- **Giá trị mặc định trong mã:** giá trị dự phòng do ứng dụng đặt khi thuộc tính không được cung cấp.
-- **Giá trị hiệu lực:** kết quả sau khi Spring Boot hợp nhất các property source, gồm cấu hình từ xa, file cục bộ, biến môi trường và các nguồn khác theo thứ tự ưu tiên thực tế.
+- **Repository default value:** the value declared in `application.yml` or another configuration file.
+- **In-code default value:** the fallback value set by the application when the property is not provided.
+- **Effective value:** the result after Spring Boot merges all property sources—including remote configuration, local files, environment variables, and other sources in actual precedence order.
 
-Ba giá trị này có thể khác nhau. Nếu tài liệu ghi một giá trị duy nhất mà không nói rõ đó là loại nào, người vận hành có thể hiểu nhầm giá trị đang chạy. Với khóa quan trọng, ghi rõ nguồn và cách xác định giá trị hiệu lực.
+These three values can differ. If documentation states a single value without specifying which kind it is, operators may misread what is actually running. For critical keys, document both the source and how to inspect the effective value.
 
-## 4. Quy ước đặt tên khóa
+## 4. Key Naming Conventions
 
-Tên khóa nên mô tả cấu trúc và ngữ nghĩa thay vì chỉ phản ánh tên biến trong một lớp Java. Một quy ước thường dùng là các phần chữ thường phân tách bằng dấu chấm:
+Key names should express structure and semantics rather than merely mirroring variable names inside one Java class. A common convention is lowercase segments separated by dots:
 
 ```text
 <domain>.<component>.<property>
 ```
 
-Ví dụ:
+Example:
 
 ```yaml
 platform:
@@ -93,20 +93,20 @@ order:
     max-connections: 20
 ```
 
-Quy ước nên thống nhất các điểm sau:
+Conventions should standardize the following points:
 
-- Dùng tên nhóm có ý nghĩa như `platform`, `payment`, `order` hoặc tên miền tương ứng.
-- Dùng tên thuộc tính thể hiện mục đích, ví dụ `read-timeout` thay vì `timeout2`.
-- Dùng hậu tố đơn vị nếu điều đó giúp tránh nhầm lẫn, hoặc quy định một kiểu dữ liệu có đơn vị rõ như `Duration`.
-- Không mã hóa môi trường vào tên khóa nếu profile đã là chiều phân tách, ví dụ tránh tạo `payment.prod.base-url` song song với `payment.gateway.base-url` mà không có lý do.
-- Không tái sử dụng cùng một tên khóa cho hai ý nghĩa khác nhau ở các ứng dụng.
-- Giữ tên ổn định; nếu cần đổi tên, xem đó là thay đổi hợp đồng cấu hình và có kế hoạch chuyển tiếp.
+- Use meaningful group names such as `platform`, `payment`, `order`, or the corresponding domain name.
+- Use property names that convey purpose, such as `read-timeout` rather than `timeout2`.
+- Add unit suffixes when helpful to prevent confusion, or standardize on a unit-aware type such as `Duration`.
+- Do not encode environments into key names when profiles already serve as the separation dimension—for instance, avoid creating `payment.prod.base-url` alongside `payment.gateway.base-url` without a clear reason.
+- Never reuse the same key name for two different meanings across applications.
+- Keep names stable; if a rename is necessary, treat it as a configuration contract change with a migration plan.
 
-Spring Boot hỗ trợ relaxed binding khi ánh xạ thuộc tính vào cấu hình có kiểu. Dù vậy, repository nên giữ một dạng viết nhất quán, thường là kebab-case trong YAML, để việc tìm kiếm và review dễ dàng.
+Spring Boot supports relaxed binding when mapping properties to typed configuration. Even so, the repository should keep a single consistent style—usually kebab-case in YAML—so searching and reviewing stay straightforward.
 
-## 5. Gắn khóa với cấu trúc repository
+## 5. Linking Keys to the Repository Structure
 
-Tài liệu cần chỉ rõ khóa được khai báo ở đâu và vì sao nằm ở phạm vi đó. Ví dụ cấu trúc repository:
+Documentation should make clear where a key is declared and why it belongs in that scope. Example repository structure:
 
 ```text
 config-repo/
@@ -119,112 +119,112 @@ config-repo/
 └── payment-service-prod.yml
 ```
 
-Quy ước tham khảo:
+Reference convention:
 
-- `application.yml`: mặc định kỹ thuật thực sự dùng chung.
-- `application-{profile}.yml`: giá trị chung cho các ứng dụng trong một profile.
-- `{application}.yml`: cấu hình riêng của một ứng dụng, dùng cho mọi profile nếu không bị override.
-- `{application}-{profile}.yml`: cấu hình riêng của ứng dụng trong profile cụ thể.
+- `application.yml`: technical defaults that are genuinely shared.
+- `application-{profile}.yml`: shared values across applications for a given profile.
+- `{application}.yml`: configuration specific to one application, applied across profiles unless overridden.
+- `{application}-{profile}.yml`: application-specific configuration in a specific profile.
 
-Trong tài liệu của khóa, nên ghi đường dẫn file tương ứng, profile và ứng dụng nhận giá trị. Nếu cùng một khóa xuất hiện ở nhiều file, giải thích rõ ý đồ override. Đừng chỉ ghi “cấu hình trong Git” vì điều đó chưa giúp người bảo trì xác định nguồn cụ thể.
+In key documentation, record the corresponding file path, profile, and consuming application. If the same key appears in multiple files, explain the override intent clearly. Never merely write “configured in Git,” because that does not help maintainers locate the exact source.
 
-Ví dụ danh mục rút gọn:
+Example compact catalog:
 
-| Khóa | File nguồn | Profile/phạm vi | Ghi chú |
+| Key | Source File | Profile / Scope | Notes |
 | --- | --- | --- | --- |
-| `platform.http.read-timeout` | `application.yml` | Dùng chung | Mặc định kỹ thuật |
-| `order.inventory.max-connections` | `order-service.yml` | `order-service`, mọi profile | Có thể override nếu môi trường cần giới hạn khác |
-| `payment.gateway.base-url` | `payment-service-dev.yml`, `payment-service-prod.yml` | Theo profile | Endpoint sandbox và production |
+| `platform.http.read-timeout` | `application.yml` | Shared | Technical default |
+| `order.inventory.max-connections` | `order-service.yml` | `order-service`, all profiles | Can be overridden if an environment needs different limits |
+| `payment.gateway.base-url` | `payment-service-dev.yml`, `payment-service-prod.yml` | Profile-specific | Sandbox and production endpoints |
 
-Config Server trả về property source theo tên ứng dụng, profile và label. Label chọn phiên bản repository; tài liệu phát hành nên ghi label hoặc commit được dùng trong môi trường để có thể tái tạo trạng thái cấu hình.
+Config Server returns property sources by application name, profile, and label. Labels select the repository version; release documentation should record the label or commit used in an environment so configuration state can be reproduced.
 
-## 6. Tài liệu hóa thứ tự ưu tiên và ghi đè
+## 6. Documenting Precedence Order and Overrides
 
-Một khóa có thể được khai báo trong nhiều nguồn. Tài liệu cần cho biết nơi nào là nguồn chuẩn, nơi nào được phép override và ai có quyền thực hiện thay đổi.
+A key may be declared in multiple sources. Documentation should specify which location is the authoritative baseline, where overrides are permitted, and who has authority to make changes.
 
-Hãy mô tả ít nhất:
+Document at least:
 
-1. Giá trị chuẩn được đặt ở file nào.
-2. Ứng dụng/profile nào được phép khai báo giá trị khác.
-3. Nguồn nào được phép override nguồn nào theo cấu hình client hiện tại.
-4. Cách kiểm tra property source và giá trị hiệu lực.
-5. Ai phê duyệt thay đổi có phạm vi ảnh hưởng rộng.
+1. Which file holds the baseline value.
+2. Which applications/profiles are allowed to declare a different value.
+3. Which sources are allowed to override which under the current client configuration.
+4. How to inspect property sources and the effective value.
+5. Who approves changes with a broad blast radius.
 
-Ví dụ, `platform.http.read-timeout` có mặc định `5s` trong `application.yml`; `order-service.yml` có thể đặt `3s` vì đặc điểm gọi inventory. Nếu một profile production cần `8s`, tài liệu phải chỉ rõ override đó có chủ đích, ai sở hữu và kiểm thử nào chứng minh giá trị phù hợp.
+For example, `platform.http.read-timeout` defaults to `5s` in `application.yml`; `order-service.yml` might set `3s` due to how it calls inventory. If a production profile requires `8s`, documentation must state that the override is intentional, who owns it, and which tests justify the value.
 
-Không nên mô tả một thứ tự ưu tiên chung như quy luật bất biến cho mọi ứng dụng. Thứ tự property source phụ thuộc vào phản hồi của Config Server, phiên bản Spring Boot/Spring Cloud và chính sách override của Config Client. Khi có xung đột, kiểm tra endpoint Config Server và nguồn trong `Environment` của client bằng công cụ chẩn đoán đã được bảo vệ.
+Do not describe one universal precedence order as an immutable law across every application. Property source order depends on Config Server's response, the Spring Boot/Spring Cloud version, and the Config Client's override policy. When conflicts arise, inspect the Config Server endpoint and the sources inside the client's `Environment` using secured diagnostic tools.
 
-## 7. Phân loại độ nhạy cảm và tài liệu hóa secret
+## 7. Sensitivity Classification and Documenting Secrets
 
-Tài liệu cần cho người vận hành biết một khóa có chứa dữ liệu nhạy cảm hay không. Có thể thống nhất ba mức:
+Documentation must tell operators whether a key holds sensitive data. Teams can standardize on three levels:
 
-| Mức | Ý nghĩa | Cách xử lý |
+| Level | Meaning | Handling |
 | --- | --- | --- |
-| Nội bộ thông thường | Giá trị kỹ thuật không phải bí mật | Lưu trong Git theo quyền truy cập repository |
-| Hạn chế | Giá trị có thể tiết lộ kiến trúc hoặc thông tin vận hành | Giới hạn người đọc, tránh đưa vào log hoặc tài liệu công khai |
-| Bí mật | Mật khẩu, token, private key, credential | Lưu trong secret manager hoặc cơ chế bí mật được phê duyệt; không ghi giá trị thật vào tài liệu/Git |
+| General internal | Non-secret technical values | Store in Git under repository access permissions |
+| Restricted | Values that may reveal architecture or operational details | Limit readership; avoid printing in logs or public docs |
+| Secret | Passwords, tokens, private keys, credentials | Store in a secret manager or approved secret mechanism; never write real values in docs or Git |
 
-Với khóa bí mật, tài liệu chỉ nên ghi:
+For secret keys, documentation should record only:
 
-- Tên tham chiếu hoặc tên secret, không ghi giá trị.
-- Hệ thống quản lý bí mật đang cung cấp giá trị.
-- Ứng dụng hoặc danh tính được phép đọc.
-- Người/nhóm sở hữu và quy trình yêu cầu quyền.
-- Chu kỳ xoay vòng và cách xử lý khi secret bị lộ hoặc hết hạn.
-- Cách ứng dụng nhận giá trị, ví dụ placeholder được phân giải từ môi trường hoặc tích hợp với secret manager.
+- The reference name or secret name—never the actual value.
+- Which secret management system supplies the value.
+- Which applications or identities are allowed to read it.
+- The owner/team and the access request workflow.
+- The rotation cadence and how to respond when a secret is exposed or expires.
+- How the application receives the value, such as an environment-resolved placeholder or secret manager integration.
 
-Ví dụ tài liệu an toàn:
+Safe documentation example:
 
-| Khóa cấu hình | Tham chiếu | Nguồn | Quyền đọc |
+| Configuration Key | Reference | Source | Read Access |
 | --- | --- | --- | --- |
-| `spring.datasource.password` | `secret/orders/database-password` | Secret manager của nền tảng | Danh tính `order-service` |
-| `payment.gateway.api-key` | `secret/payments/gateway-api-key` | Secret manager của nền tảng | Danh tính `payment-service` |
+| `spring.datasource.password` | `secret/orders/database-password` | Platform secret manager | `order-service` identity |
+| `payment.gateway.api-key` | `secret/payments/gateway-api-key` | Platform secret manager | `payment-service` identity |
 
-Không đưa giá trị bí mật vào ví dụ, ảnh chụp màn hình, log build, ticket hoặc nội dung review. Việc một khóa được đánh dấu “secret” trong tài liệu không tự bảo vệ giá trị; quyền truy cập và cách phân phối phải được cấu hình ở hệ thống thực tế.
+Never put real secret values in examples, screenshots, build logs, tickets, or review comments. Marking a key as “secret” in documentation does not by itself protect the value; access controls and distribution mechanisms must be enforced in the live systems.
 
-## 8. Xác định chủ sở hữu và trách nhiệm bảo trì
+## 8. Defining Owners and Maintenance Responsibilities
 
-Mỗi khóa quan trọng cần có một chủ sở hữu chịu trách nhiệm về ý nghĩa và tính đúng đắn của giá trị. Có thể phân chia trách nhiệm như sau:
+Every critical key needs an owner responsible for its meaning and value correctness. Responsibilities can be divided as follows:
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary Responsibilities |
 | --- | --- |
-| Chủ sở hữu ứng dụng | Xác định ứng dụng cần khóa nào, miền giá trị hợp lệ và tác động đến hành vi ứng dụng |
-| Nhóm nền tảng/SRE | Duy trì Config Server, Git integration, quy ước repository, quyền truy cập và khả năng phân phối |
-| Chủ sở hữu nghiệp vụ | Phê duyệt các giá trị phản ánh chính sách hoặc giới hạn nghiệp vụ |
-| Nhóm bảo mật | Định nghĩa cách phân loại, cấp quyền, xoay vòng và ứng phó sự cố secret |
-| Người bảo trì repository | Giữ tài liệu, cấu trúc file, lịch sử thay đổi và quy trình review nhất quán |
-| Người phê duyệt thay đổi | Đánh giá rủi ro, phạm vi ảnh hưởng và bằng chứng kiểm thử trước khi merge |
+| Application owner | Defines which keys the application needs, valid value ranges, and impact on application behavior |
+| Platform / SRE team | Maintains Config Server, Git integration, repository conventions, access permissions, and distribution reliability |
+| Business owner | Approves values reflecting business policies or quotas |
+| Security team | Defines classification rules, access grants, rotation, and secret incident response |
+| Repository maintainer | Keeps documentation, file structure, change history, and review workflows consistent |
+| Change approver | Evaluates risk, impact scope, and test evidence before merging |
 
-Một người có thể đảm nhiệm nhiều vai trò trong nhóm nhỏ, nhưng trách nhiệm cần được ghi rõ. Không nên để một khóa dùng chung quan trọng ở trạng thái “không rõ chủ sở hữu”, vì khi có sự cố sẽ không biết ai xác nhận giá trị và tác động.
+One person may wear multiple hats in a small team, yet responsibilities must be explicitly assigned. Never leave a critical shared key in an “unowned” state, because during an incident nobody will know who can confirm its intended value and impact.
 
-### Ví dụ ma trận trách nhiệm
+### Example Responsibility Matrix
 
-| Hoạt động | Chủ sở hữu ứng dụng | Nền tảng/SRE | Bảo mật | Chủ sở hữu nghiệp vụ |
+| Activity | Application Owner | Platform / SRE | Security | Business Owner |
 | --- | --- | --- | --- | --- |
-| Định nghĩa khóa timeout của ứng dụng | Chịu trách nhiệm | Tham vấn | — | — |
-| Đổi cấu hình dùng chung cho nhiều dịch vụ | Tham vấn | Chịu trách nhiệm | — | Có thể tham vấn |
-| Thay đổi secret truy cập | Tham vấn | Phối hợp phân phối | Chịu trách nhiệm chính sách | — |
-| Thay đổi giới hạn nghiệp vụ | Phối hợp kiểm thử | Hỗ trợ phân phối | — | Chịu trách nhiệm phê duyệt |
-| Cập nhật tài liệu sau khi đổi khóa | Chịu trách nhiệm phần ứng dụng | Chịu trách nhiệm phần repository | Cập nhật phần secret | Cập nhật ý nghĩa nghiệp vụ |
+| Define application timeout key | Accountable / Responsible | Consulted | — | — |
+| Change shared config across multiple services | Consulted | Accountable / Responsible | — | May be consulted |
+| Change access secret | Consulted | Coordinates distribution | Policy owner | — |
+| Change business quota/limit | Coordinates testing | Supports distribution | — | Approval owner |
+| Update docs after changing a key | Owns application section | Owns repository section | Updates secret section | Updates business meaning |
 
-Ma trận là mẫu tham khảo. Nhóm cần điều chỉnh theo mô hình tổ chức và ghi rõ người phê duyệt cuối cùng trong repository hoặc quy trình quản lý thay đổi.
+This matrix is a reference template. Teams should tailor it to their organization and clearly designate final approvers in the repository or change management workflow.
 
-## 9. Tài liệu hóa kiểu dữ liệu, đơn vị và ràng buộc
+## 9. Documenting Data Types, Units, and Constraints
 
-Tên khóa và ví dụ giá trị chưa đủ để xác định cách ứng dụng sử dụng thuộc tính. Tài liệu phải ghi kiểu dữ liệu và đơn vị, nhất là với số đo, thời gian, dung lượng, tỷ lệ và giới hạn.
+A key name and an example value are not enough to specify how an application uses a property. Documentation must state the data type and unit—especially for measurements, durations, capacities, ratios, and limits.
 
-Ví dụ:
+Example:
 
-| Khóa | Kiểu | Đơn vị | Ràng buộc ví dụ |
+| Key | Type | Unit | Example Constraint |
 | --- | --- | --- | --- |
-| `platform.http.read-timeout` | `Duration` | giây hoặc mili giây | Lớn hơn `0`, không quá `30s` |
-| `order.inventory.max-connections` | `Integer` | số kết nối | Từ `1` đến `200` |
-| `payment.gateway.retry-count` | `Integer` | số lần thử lại | Từ `0` đến `5` |
-| `platform.feature.new-checkout-enabled` | `Boolean` | không có | `true` hoặc `false` |
+| `platform.http.read-timeout` | `Duration` | seconds or milliseconds | Greater than `0`, at most `30s` |
+| `order.inventory.max-connections` | `Integer` | connection count | Between `1` and `200` |
+| `payment.gateway.retry-count` | `Integer` | retry attempts | Between `0` and `5` |
+| `platform.feature.new-checkout-enabled` | `Boolean` | none | `true` or `false` |
 
-Nếu tài liệu nói `timeout=5000` nhưng không nêu đơn vị, một người có thể hiểu là 5 giây trong khi thành phần khác lại coi là 5 mili giây. Nên ưu tiên kiểu có đơn vị như `Duration` và biểu diễn rõ trong YAML, ví dụ `5s` hoặc `500ms`.
+If documentation states `timeout=5000` without specifying a unit, one reader may assume 5 seconds while another component treats it as 5 milliseconds. Prefer unit-aware types such as `Duration` and express values clearly in YAML, such as `5s` or `500ms`.
 
-Với cấu hình có kiểu, nhóm có thể dùng `@ConfigurationProperties` và validation để kiểm tra dữ liệu lúc ứng dụng khởi động:
+With typed configuration, teams can use `@ConfigurationProperties` and validation to verify data at application startup:
 
 ```java
 import java.time.Duration;
@@ -246,75 +246,75 @@ public record HttpProperties(
 }
 ```
 
-Ví dụ dùng compact constructor để kiểm tra trực tiếp `Duration` lớn hơn 0. Nếu dùng Jakarta Bean Validation, cần tạo constraint validator phù hợp cho `Duration`; không áp dụng `@Positive` trực tiếp vì constraint đó dành cho các kiểu số được hỗ trợ, không phải `Duration`. Giới hạn thực tế phải phù hợp với ứng dụng và được kiểm thử.
+The example uses a compact constructor to check directly that `Duration` is greater than 0. If using Jakarta Bean Validation, write an appropriate constraint validator for `Duration`; do not apply `@Positive` directly because that constraint targets supported numeric types rather than `Duration`. Actual bounds must fit the application and be tested.
 
-Tài liệu nên liên kết khóa với lớp cấu hình hoặc component tiêu thụ nếu điều đó giúp người bảo trì xác định nơi giá trị được bind và áp dụng. Khi tên khóa đổi, cần cập nhật cả repository, lớp cấu hình, kiểm thử và tài liệu.
+Documentation should link each key to its configuration class or consuming component if that helps maintainers locate where the value is bound and applied. Whenever a key is renamed, update the repository, configuration class, tests, and documentation together.
 
-## 10. Ghi rõ tác động và cách áp dụng thay đổi
+## 10. Specifying Impact and How Changes Take Effect
 
-Không phải mọi khóa đều có cùng tác động khi thay đổi. Tài liệu cần cho biết:
+Not every key has the same impact when changed. Documentation should clarify:
 
-- Ứng dụng và instance nào đọc khóa.
-- Giá trị mới có ảnh hưởng đến kết nối đang mở, pool, cache hay request đang xử lý không.
-- Ứng dụng có thể nhận giá trị mới qua refresh hay cần khởi động lại.
-- Có thể triển khai thay đổi theo nhóm instance hay phải đồng bộ toàn bộ hệ thống.
-- Metric, log hoặc hành vi nghiệp vụ nào cần theo dõi sau thay đổi.
-- Phiên bản cấu hình nào là điểm quay lui.
+- Which applications and instances read the key.
+- Whether the new value affects open connections, pools, caches, or in-flight requests.
+- Whether the application can pick up the new value via refresh or requires a restart.
+- Whether the change can roll out incrementally across instance groups or requires system-wide synchronization.
+- Which metrics, logs, or business behaviors to monitor after the change.
+- Which configuration version serves as the rollback point.
 
-Ví dụ, đổi `platform.logging.level` có thể có tác động khác đổi `spring.datasource.url`. Một số bean có thể đọc giá trị mới sau refresh; các kết nối database hiện hữu có thể cần tái tạo hoặc khởi động lại ứng dụng. Không nên ghi chung rằng “mọi khóa đều refresh được”. Hãy xác nhận cách thành phần tiêu thụ thuộc tính được triển khai.
+For example, changing `platform.logging.level` can have a very different impact from changing `spring.datasource.url`. Some beans pick up new values after a refresh; existing database connections may require pool recreation or an application restart. Never state generically that “every key is refreshable.” Verify how the consuming component is implemented.
 
-Với Spring Cloud Bus, một sự kiện refresh có thể được phát đến nhiều client. Tài liệu cần chỉ rõ nhóm ứng dụng nhận sự kiện, điều kiện để bean cập nhật giá trị và endpoint quản trị được phép gọi. Refresh không thay thế review hoặc phê duyệt cấu hình.
+With Spring Cloud Bus, a refresh event can be broadcast to many clients. Documentation should specify which group of applications receives the event, what conditions beans require to update values, and which management endpoints may be invoked. Refreshing does not replace configuration review or approval.
 
-## 11. Quy trình thay đổi một khóa
+## 11. Workflow for Changing a Key
 
-Một thay đổi cấu hình nên đi qua các bước có thể truy vết:
+A configuration change should pass through traceable steps:
 
-1. **Tạo yêu cầu:** ghi khóa, giá trị hiện tại và giá trị dự kiến, lý do, ứng dụng/profile bị ảnh hưởng, thời điểm mong muốn và người yêu cầu.
-2. **Xác định chủ sở hữu:** tìm người chịu trách nhiệm về ngữ nghĩa khóa và người có quyền phê duyệt thay đổi.
-3. **Đánh giá tác động:** xác định client sử dụng khóa, nguồn property source, mức độ nhạy cảm, khả năng refresh và rủi ro khi giá trị không hợp lệ.
-4. **Cập nhật cấu hình và tài liệu cùng nhau:** thay đổi đúng file, cập nhật bảng khóa, miền giá trị, chủ sở hữu, profile và hướng dẫn vận hành.
-5. **Review và kiểm tra:** kiểm tra YAML, schema hoặc validation, kiểm thử ứng dụng, kiểm tra secret scanning và review phạm vi ảnh hưởng.
-6. **Phát hành có kiểm soát:** merge theo quy trình, chọn label/commit, áp dụng ở môi trường thử nghiệm trước rồi mở rộng theo kế hoạch.
-7. **Xác minh sau thay đổi:** kiểm tra giá trị hiệu lực, log, metric, health và hành vi nghiệp vụ; xác nhận các instance đã nhận phiên bản dự kiến.
-8. **Ghi nhận kết quả:** cập nhật commit, ticket, người phê duyệt, thời điểm refresh và kết quả kiểm tra.
+1. **Create a request:** record the key, current and proposed values, rationale, affected applications/profiles, target timing, and requester.
+2. **Identify owners:** locate the person responsible for key semantics and the authorized approver.
+3. **Assess impact:** identify consuming clients, property source origin, sensitivity level, refresh capability, and failure risk if the value is invalid.
+4. **Update configuration and documentation together:** edit the right files and update the key catalog, valid ranges, owner, profiles, and operational guidance.
+5. **Review and validate:** run YAML checks, schema or validation checks, application tests, secret scanning, and impact-scope review.
+6. **Release in a controlled way:** merge per workflow, select a label/commit, apply in a test environment first, then expand according to plan.
+7. **Verify post-change:** inspect effective values, logs, metrics, health, and business behavior; confirm instances received the expected version.
+8. **Record outcome:** log the commit, ticket, approver, refresh timestamp, and verification results.
 
-Với thay đổi có phạm vi rộng trong `application.yml`, cần xác định tất cả ứng dụng có thể nhận giá trị đó. Một giá trị dùng chung có thể tạo ra tác động ngoài dự kiến ở dịch vụ vốn không được người thay đổi nghĩ đến.
+For broad changes in `application.yml`, identify all applications that could receive that value. A shared value can cause unintended side effects in a service the author did not originally have in mind.
 
-## 12. Quản lý vòng đời khóa: thêm, đổi tên, ngừng dùng
+## 12. Managing Key Lifecycle: Adding, Renaming, and Deprecating
 
-Khóa cấu hình cũng có vòng đời. Nếu không quản lý, repository có thể tích lũy khóa cũ, tên gần giống nhau hoặc thuộc tính không còn được ứng dụng đọc.
+Configuration keys also have a lifecycle. Without lifecycle management, repositories accumulate stale keys, near-duplicate names, or properties that applications no longer read.
 
-### Thêm khóa mới
+### Adding a New Key
 
-- Xác định mục đích, kiểu dữ liệu, đơn vị, phạm vi và chủ sở hữu.
-- Chọn giá trị mặc định an toàn hoặc xác định rõ khóa bắt buộc.
-- Cập nhật lớp `@ConfigurationProperties`, validation và kiểm thử nếu cần.
-- Bổ sung tài liệu và ví dụ không chứa bí mật.
-- Kiểm tra hành vi khi khóa thiếu hoặc sai kiểu.
+- Define purpose, data type, unit, scope, and owner.
+- Choose a safe default value or explicitly mark the key as required.
+- Update `@ConfigurationProperties` classes, validation, and tests as needed.
+- Add documentation and non-secret examples.
+- Test behavior when the key is missing or has an invalid type.
 
-### Thay đổi giá trị hoặc ý nghĩa
+### Changing a Value or Meaning
 
-Nếu chỉ thay giá trị trong miền hợp lệ, vẫn cần đánh giá tác động và cập nhật thông tin vận hành. Nếu ý nghĩa hoặc đơn vị thay đổi, xem đó là thay đổi hợp đồng: tạo khóa mới hoặc có kế hoạch chuyển tiếp thay vì âm thầm đổi cách diễn giải của khóa cũ.
+If only changing a value within its valid range, still assess impact and update operational notes. If the meaning or unit changes, treat it as a breaking contract change: introduce a new key or follow a transition plan instead of silently changing how the old key is interpreted.
 
-### Đổi tên khóa
+### Renaming a Key
 
-Đổi tên có thể làm ứng dụng cũ không còn đọc được cấu hình. Một cách chuyển tiếp an toàn là:
+Renaming can prevent older applications from reading configuration. A safe transition approach is:
 
-1. Thêm khóa mới và cho ứng dụng hỗ trợ cả tên cũ lẫn tên mới trong một giai đoạn.
-2. Cập nhật repository để cung cấp khóa mới, đồng thời giữ khóa cũ nếu các phiên bản ứng dụng còn cần.
-3. Triển khai ứng dụng đọc khóa mới và theo dõi việc sử dụng khóa cũ.
-4. Xác nhận mọi client đã chuyển sang khóa mới.
-5. Đánh dấu khóa cũ deprecated, thông báo mốc loại bỏ và xóa sau khi hết thời gian chuyển tiếp.
+1. Add the new key and have the application support both old and new names during a transition phase.
+2. Update the repository to supply the new key while keeping the old key as long as older application versions need it.
+3. Deploy the application version reading the new key and monitor usage of the old key.
+4. Confirm all clients have migrated to the new key.
+5. Mark the old key deprecated, announce a removal milestone, and remove it after the transition period ends.
 
-Không nên xóa khóa cũ ngay khi vừa sửa mã nguồn nếu vẫn còn instance hoặc phiên bản ứng dụng cũ đang chạy.
+Do not delete the old key immediately upon editing source code if older application instances or versions are still running.
 
-### Ngừng sử dụng và xóa khóa
+### Deprecating and Removing a Key
 
-Tài liệu cần ghi trạng thái `deprecated`, lý do, chủ sở hữu, phiên bản thay thế và thời hạn dự kiến loại bỏ. Trước khi xóa, kiểm tra mã nguồn, kiểm thử, dashboard, pipeline, script vận hành và các ứng dụng khác có thể đang đọc khóa. Sau khi loại bỏ, xóa cả khai báo cấu hình, binding, validation, ví dụ và tài liệu liên quan.
+Documentation should record the `deprecated` status, reason, owner, replacement key/version, and target removal date. Before removing it, check source code, tests, dashboards, pipelines, operational scripts, and other applications that may still read the key. Once removed, clean up configuration declarations, bindings, validation, examples, and related documentation.
 
-## 13. Giữ tài liệu đồng bộ với Git
+## 13. Keeping Documentation Synchronized with Git
 
-Tài liệu cấu hình nên được đặt gần repository cấu hình hoặc trong nơi có liên kết rõ ràng với phiên bản repository. Có thể tổ chức như sau:
+Configuration documentation should live close to the configuration repository or in a place clearly linked to repository versions. It can be organized like this:
 
 ```text
 config-repo/
@@ -328,73 +328,73 @@ config-repo/
 └── payment-service.yml
 ```
 
-Đây là cấu trúc gợi ý; nhóm có thể dùng một tài liệu duy nhất hoặc hệ thống tài liệu nội bộ. Dù chọn cách nào, cần liên kết tài liệu với commit hoặc label cấu hình tương ứng để người vận hành biết họ đang đọc hướng dẫn cho phiên bản nào.
+This is a suggested layout; teams can use a single document or an internal documentation system. Either way, link documentation to the corresponding configuration commit or label so operators know which version's guide they are reading.
 
-Một số thực hành giúp tài liệu không bị lỗi thời:
+Practices that prevent documentation from going stale:
 
-- Thay đổi khóa và thay đổi tài liệu trong cùng pull request.
-- Dùng CODEOWNERS hoặc cơ chế tương đương để yêu cầu đúng nhóm review file quan trọng.
-- Dùng checklist hoặc mẫu pull request yêu cầu ghi lý do, phạm vi, secret classification, kiểm thử và rollback.
-- Tự động kiểm tra khóa được khai báo có tài liệu hay không nếu repository có thể trích xuất metadata.
-- Định kỳ tìm khóa không còn được tham chiếu và xác nhận với chủ sở hữu trước khi xóa.
-- Ghi ngày hoặc commit cập nhật gần nhất cho danh mục có yêu cầu kiểm toán.
+- Update keys and documentation in the same pull request.
+- Use `CODEOWNERS` or an equivalent mechanism to require the right team to review critical files.
+- Use a checklist or pull request template requiring reason, scope, secret classification, testing, and rollback notes.
+- Automatically check whether declared keys are documented if the repository can extract metadata.
+- Periodically scan for unreferenced keys and confirm with owners before deleting them.
+- Record the last updated date or commit for catalogs subject to audit requirements.
 
-Không nên duy trì hai danh mục thủ công mâu thuẫn nhau. Nếu metadata được lưu ở một nguồn có cấu trúc và tài liệu được sinh tự động, hãy xác định rõ nguồn nào là chuẩn và kiểm tra kết quả sinh ra trong CI.
+Avoid maintaining two conflicting manual catalogs. If metadata lives in a structured source and documentation is generated automatically, clearly designate the source of truth and verify generated output in CI.
 
-## 14. Mẫu tài liệu cho một khóa
+## 14. Key Documentation Template
 
-Mẫu sau có thể dùng trong `configuration-catalog.md` hoặc trong pull request:
+The following template can be used in `configuration-catalog.md` or inside a pull request:
 
 ```markdown
 ### `payment.gateway.retry-count`
 
-- **Mục đích:** Số lần thử lại khi cổng thanh toán trả về lỗi tạm thời có thể retry.
-- **Ứng dụng:** `payment-service`.
-- **Phạm vi:** Riêng ứng dụng; có thể khác nhau theo profile.
-- **Nguồn:** `payment-service.yml`, có thể override trong `payment-service-prod.yml`.
-- **Kiểu:** Integer.
-- **Đơn vị:** Số lần thử lại sau lần gọi đầu tiên.
-- **Giá trị mặc định:** `2`.
-- **Bắt buộc:** Không; dùng mặc định nếu không khai báo.
-- **Ràng buộc:** Từ `0` đến `5`.
-- **Độ nhạy cảm:** Nội bộ thông thường.
-- **Chủ sở hữu:** Nhóm Payment.
-- **Review:** Chủ sở hữu Payment và nhóm vận hành khi thay đổi ở production.
-- **Tác động:** Giá trị cao hơn có thể tăng độ trễ và số request gửi đến cổng thanh toán.
-- **Áp dụng:** Kiểm tra khả năng cập nhật của thành phần retry; nếu không hỗ trợ refresh, triển khai lại instance.
-- **Kiểm thử:** Kiểm tra số lần retry, backoff và trường hợp lỗi không được retry.
-- **Quay lui:** Trở lại label/commit cấu hình đã được xác minh.
-- **Trạng thái:** Đang sử dụng.
+- **Purpose:** Number of retry attempts when the payment gateway returns a transient retryable error.
+- **Applications:** `payment-service`.
+- **Scope:** Application-specific; may vary by profile.
+- **Source:** `payment-service.yml`, overridable in `payment-service-prod.yml`.
+- **Type:** Integer.
+- **Unit:** Number of retries after the initial attempt.
+- **Default value:** `2`.
+- **Required:** No; uses default if omitted.
+- **Constraints:** From `0` to `5`.
+- **Sensitivity:** General internal.
+- **Owner:** Payment team.
+- **Review:** Payment owner and operations team for production changes.
+- **Impact:** Higher values can increase latency and request volume sent to the payment gateway.
+- **Application mode:** Check refresh support on the retry component; if refresh is unsupported, redeploy instances.
+- **Verification:** Test retry count, backoff, and non-retryable error cases.
+- **Rollback:** Revert to a verified configuration label/commit.
+- **Status:** Active.
 ```
 
-Ví dụ này chỉ là dữ liệu minh họa. Giá trị mặc định, miền hợp lệ và hành vi retry phải được xác nhận từ implementation thực tế của ứng dụng trước khi dùng làm tài liệu chính thức.
+This example uses illustrative data only. Default values, valid ranges, and retry behavior must be verified against the application's actual implementation before being used as official documentation.
 
-## 15. Tình huống vận hành: thay đổi timeout dùng chung
+## 15. Operational Scenario: Changing a Shared Timeout
 
-Giả sử nhóm nền tảng muốn đổi `platform.http.read-timeout` từ `5s` thành `8s` trong `application.yml`. Danh mục khóa cho biết `order-service`, `payment-service` và `inventory-service` đang dùng giá trị chung, trong khi `order-service` có override `3s`.
+Suppose the platform team wants to change `platform.http.read-timeout` from `5s` to `8s` in `application.yml`. The key catalog shows that `order-service`, `payment-service`, and `inventory-service` inherit the shared value, while `order-service` overrides it to `3s`.
 
-Trước khi merge, nhóm cần:
+Before merging, the team must:
 
-1. Xác nhận danh sách ứng dụng nhận giá trị chung và các override hiện có.
-2. Hỏi chủ sở hữu từng ứng dụng về tác động của timeout dài hơn, nhất là thời gian giữ request và tài nguyên kết nối.
-3. Kiểm tra giới hạn hợp lệ trong `@ConfigurationProperties` và các kiểm thử tích hợp.
-4. Xác định ứng dụng nào nhận giá trị qua refresh, ứng dụng nào cần restart hoặc rollout.
-5. Thử trên môi trường staging, theo dõi độ trễ, tỷ lệ timeout và số request đang chờ.
-6. Ghi nhận label/commit mới và giữ phiên bản trước để quay lui.
+1. Confirm the list of applications inheriting the shared value and existing overrides.
+2. Check with each application owner regarding the impact of a longer timeout—especially request retention time and connection resources.
+3. Verify valid bounds in `@ConfigurationProperties` and integration tests.
+4. Determine which applications pick up the value via refresh and which require a restart or rollout.
+5. Test in staging while monitoring latency, timeout rates, and queued/active requests.
+6. Record the new label/commit and retain the previous version for rollback.
 
-Nếu một dịch vụ có nhu cầu khác biệt, chủ sở hữu dịch vụ có thể duy trì override có tài liệu giải thích. Không nên thay đổi override chỉ để buộc tất cả dịch vụ dùng một giá trị chung.
+If a service has distinct needs, the service owner can maintain a documented override. Do not remove overrides merely to force all services onto one shared value.
 
-## 16. Checklist review tài liệu và thay đổi cấu hình
+## 16. Documentation and Configuration Change Review Checklist
 
-- [ ] Mỗi khóa quan trọng có mục đích, kiểu dữ liệu và đơn vị rõ ràng.
-- [ ] Đã ghi giá trị mặc định và phân biệt với giá trị hiệu lực.
-- [ ] Đã chỉ ra file nguồn, ứng dụng, profile và label/phạm vi liên quan.
-- [ ] Đã ghi miền giá trị, điều kiện bắt buộc và cách validation.
-- [ ] Đã phân loại độ nhạy cảm; tài liệu không chứa secret thật.
-- [ ] Đã chỉ định chủ sở hữu và người review phù hợp.
-- [ ] Đã đánh giá tác động, cách refresh/restart và phương án quay lui.
-- [ ] Đã cập nhật tài liệu trong cùng thay đổi với repository hoặc mã ứng dụng.
-- [ ] Đã có bằng chứng kiểm tra sau khi phát hành và ghi lại commit/label.
-- [ ] Nếu khóa bị thay thế, đã có kế hoạch chuyển tiếp và mốc loại bỏ khóa cũ.
+- [ ] Every critical key has a clear purpose, data type, and unit.
+- [ ] Default value is documented and distinguished from effective value.
+- [ ] Source file, application, profile, and relevant label/scope are specified.
+- [ ] Valid range, required status, and validation rules are documented.
+- [ ] Sensitivity is classified; documentation contains no real secrets.
+- [ ] Appropriate owner and reviewers are assigned.
+- [ ] Impact, refresh/restart behavior, and rollback plan are evaluated.
+- [ ] Documentation is updated in the same change as the repository or application code.
+- [ ] Post-release verification evidence and commit/label are recorded.
+- [ ] If a key is being replaced, a transition plan and removal milestone for the old key are defined.
 
-Tài liệu hóa khóa và trách nhiệm bảo trì biến repository cấu hình thành một hợp đồng có thể hiểu và kiểm soát giữa các nhóm. Khi mỗi khóa có ý nghĩa, nguồn, phạm vi, chủ sở hữu và quy trình thay đổi rõ ràng, Spring Cloud Config có thể phân phối cấu hình nhất quán hơn, còn nhóm vận hành có đủ thông tin để đánh giá tác động và xử lý sự cố.
+Documenting keys and maintenance responsibilities turns a configuration repository into an understandable, controllable contract across teams. When every key has a clear meaning, source, scope, owner, and change workflow, Spring Cloud Config can distribute configuration more consistently while giving operations teams the information they need to assess impact and resolve incidents.

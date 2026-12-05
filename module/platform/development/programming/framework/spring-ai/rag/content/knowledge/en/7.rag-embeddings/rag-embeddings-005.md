@@ -1,113 +1,113 @@
-# Giới hạn độ dài đầu vào, batch và điều tiết tốc độ tạo embedding
+# Input Length Limits, Batching, and Rate Throttling for Embedding Generation
 
-Trong pipeline Retrieval-Augmented Generation (RAG), tạo embedding cho từng chunk là một bước có thể tiêu tốn thời gian và chi phí đáng kể. Khi nạp hàng nghìn hoặc hàng triệu chunk, ứng dụng phải xử lý giới hạn độ dài đầu vào của embedding model, giới hạn số lượng nội dung trong một request và hạn mức tốc độ của nhà cung cấp. Gửi từng chunk một làm tăng overhead; gửi một batch quá lớn có thể bị từ chối, timeout hoặc vượt quota.
+In a Retrieval-Augmented Generation (RAG) pipeline, generating embeddings for every chunk is a step that can consume substantial time and cost. When ingesting thousands or millions of chunks, the application must handle the embedding model's input length limit, the limit on the number of items per request, and the provider's rate limits. Sending chunks one by one increases overhead; sending an overly large batch can result in rejections, timeouts, or quota exhaustion.
 
-Vì vậy, ứng dụng Spring AI cần kiểm soát đồng thời ba cấp độ: **kích thước từng input**, **kích thước mỗi batch** và **tốc độ gửi request**. Các giới hạn cụ thể phụ thuộc model, provider, tài khoản, region và cấu hình triển khai. Cần đọc tài liệu của model đang dùng, đo token theo tokenizer phù hợp và thiết kế cơ chế backpressure, retry cùng khả năng tiếp tục ingest sau lỗi.
+Therefore, a Spring AI application needs to control three levels simultaneously: **per-input size**, **per-batch size**, and **request rate**. Exact limits depend on the model, provider, account, region, and deployment configuration. You should read the documentation for the model in use, count tokens with the appropriate tokenizer, and design backpressure, retry mechanisms, and resumable ingestion after failures.
 
-Bài học thuộc chương **Embedding cho RAG** của module **SPRING_AI_RAG**. Module hướng dẫn xây dựng ứng dụng Retrieval-Augmented Generation bằng Spring AI, kết hợp nạp và chia nhỏ tài liệu, embedding, vector store, truy xuất và bổ sung ngữ cảnh cho mô hình ngôn ngữ. Nội dung chú trọng đánh giá chất lượng câu trả lời, dẫn nguồn, bảo vệ dữ liệu, quan sát pipeline và tối ưu chi phí.
+This lesson belongs to the **Embeddings for RAG** chapter of the **SPRING_AI_RAG** module. The module teaches how to build Retrieval-Augmented Generation applications with Spring AI, combining document loading and splitting, embeddings, vector stores, retrieval, and context augmentation for language models. The content emphasizes answer quality evaluation, source citation, data protection, pipeline observability, and cost optimization.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt giới hạn token cho mỗi input với giới hạn số input và tổng token trong một request.
-- Xây dựng batch có giới hạn theo số lượng phần tử và ngân sách token.
-- Điều tiết request rate, token rate và số request đồng thời.
-- Xử lý input quá dài, lỗi rate limit, timeout và retry an toàn.
-- Tích hợp chiến lược batch với `EmbeddingModel` hoặc luồng `VectorStore` của Spring AI.
-- Theo dõi throughput, độ trễ, token, chi phí và tỷ lệ lỗi để điều chỉnh cấu hình.
+- Distinguish per-input token limits from per-request item count and total token limits.
+- Build batches bounded by both item count and token budget.
+- Throttle request rate, token rate, and concurrent requests.
+- Safely handle oversized inputs, rate limit errors, timeouts, and retries.
+- Integrate batching strategies with Spring AI's `EmbeddingModel` or `VectorStore` flows.
+- Monitor throughput, latency, tokens, cost, and error rates to tune configuration.
 
-## 1. Ba nhóm giới hạn cần quản lý
+## 1. Three Groups of Limits to Manage
 
-Một embedding API có thể áp dụng nhiều loại giới hạn. Không nên gộp tất cả thành một con số “batch size”.
+An embedding API may enforce multiple types of limits. Do not collapse all of them into a single “batch size” number.
 
-| Giới hạn | Phạm vi | Ví dụ tình huống | Cách kiểm soát |
+| Limit | Scope | Example Scenario | How to Control |
 |---|---|---|---|
-| Độ dài mỗi input | Một văn bản được gửi để tạo một vector | Một chunk vượt số token tối đa của model | Đếm token theo tokenizer của model; chia lại chunk quá dài |
-| Số input mỗi request | Số văn bản trong một lần gọi API | Request có quá nhiều phần tử | Giới hạn số phần tử trong batch |
-| Tổng token mỗi request | Tổng token của tất cả input trong một request, nếu provider áp dụng | Mỗi input riêng lẻ hợp lệ nhưng tổng batch quá lớn | Dùng ngân sách token cho batch và chừa biên an toàn |
-| Kích thước request | Kích thước payload hoặc giới hạn body | Metadata và nội dung khiến request quá lớn | Giới hạn payload, metadata và số phần tử |
-| Request rate | Số request trong một khoảng thời gian | Gửi quá nhiều request trong một phút | Rate limiter theo request |
-| Token rate | Số token được xử lý trong một khoảng thời gian | Một vài batch lớn làm vượt quota token | Rate limiter theo token hoặc ngân sách token |
-| Concurrency | Số request đang xử lý cùng lúc | Nhiều worker đồng thời gây quá tải | Semaphore hoặc giới hạn worker |
-| Quota theo kỳ | Tổng mức sử dụng theo ngày, tháng hoặc ngân sách tài khoản | Job ingest kéo dài làm hết quota | Theo dõi usage, đặt budget và lịch chạy |
+| Per-input length | One text sent to generate one vector | A chunk exceeds the model's max tokens | Count tokens with the model's tokenizer; re-split oversized chunks |
+| Inputs per request | Number of texts in a single API call | A request has too many items | Limit item count per batch |
+| Total tokens per request | Sum of tokens across all inputs in one request, if enforced by the provider | Each individual input is valid, but batch total is too large | Use a batch token budget and leave a safety margin |
+| Request size | Payload size or body limit | Metadata and content make the request too large | Limit payload size, metadata, and item count |
+| Request rate | Number of requests over a time window | Sending too many requests per minute | Request-based rate limiter |
+| Token rate | Number of tokens processed over a time window | A few large batches exceed the token quota | Token-based rate limiter or token budget |
+| Concurrency | Number of in-flight requests simultaneously | Multiple concurrent workers cause overload | Semaphore or worker limit |
+| Periodic quota | Total usage per day, month, or account budget | Long-running ingestion job exhausts quota | Monitor usage, set budgets, and schedule runs |
 
-Giới hạn có thể được tính theo model, project, organization, API key, region hoặc tài khoản. Một ứng dụng có nhiều instance cần phối hợp hạn mức ở phạm vi thực tế mà provider áp dụng; rate limiter cục bộ trên mỗi instance có thể khiến tổng tốc độ vượt quota.
+Limits may be scoped per model, project, organization, API key, region, or account. An application running multiple instances needs to coordinate limits at the actual scope enforced by the provider; a local rate limiter on each instance can cause the combined rate to exceed quota.
 
-**Lưu ý:** Giới hạn context của chat model không phải giới hạn input của embedding model. Hai model có thể có tokenizer, giới hạn token và quota khác nhau. Hãy tra thông số đúng embedding model và endpoint đang gọi.
+**Note:** A chat model's context limit is not the embedding model's input limit. The two models may have different tokenizers, token limits, and quotas. Look up the exact specifications of the embedding model and endpoint being called.
 
-## 2. Đếm token thay vì ước lượng bằng ký tự
+## 2. Count Tokens Instead of Estimating by Characters
 
-Giới hạn đầu vào của model thường được tính bằng token. Token không tương đương một ký tự, một từ hoặc một byte. Một từ tiếng Việt có dấu, một URL, một đoạn mã và một chuỗi ký hiệu có thể được tách thành số token rất khác nhau.
+Model input limits are typically measured in tokens. A token is not equivalent to a character, a word, or a byte. A Vietnamese word with diacritics, a URL, a code snippet, and a string of symbols can be split into very different numbers of tokens.
 
-Ví dụ, hai đoạn văn có cùng độ dài ký tự nhưng có thể có số token khác nhau:
+For example, two passages with the exact same character length can have different token counts:
 
 ```text
-"Tài liệu hướng dẫn sử dụng hệ thống."
-"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+"System user guide documentation."
+"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 ```
 
-Do đó, quy tắc như “mỗi chunk tối đa 4.000 ký tự” không bảo đảm chunk nằm trong giới hạn token. Đếm token theo tokenizer tương ứng với model là cách đáng tin cậy hơn. Nếu provider cung cấp endpoint hoặc thư viện đếm token chính thức, hãy ưu tiên cách đó. Nếu không, dùng tokenizer tương thích và đặt giới hạn thấp hơn mức tối đa để có khoảng dự phòng.
+Consequently, a rule like “at most 4,000 characters per chunk” does not guarantee the chunk stays within the token limit. Counting tokens with a tokenizer matching the model is much more reliable. If the provider offers an official token-counting endpoint or library, prefer that. Otherwise, use a compatible tokenizer and set a limit below the maximum to leave headroom.
 
-Khi đếm token, cần xác định chính xác phần nội dung được gửi đến API. Nếu adapter thêm instruction, prefix, task marker hoặc nội dung khác, token thực tế có thể nhiều hơn số token của `Document.getText()`.
+When counting tokens, determine the exact content being sent to the API. If an adapter adds instructions, prefixes, task markers, or other content, the actual token count may be higher than the token count of `Document.getText()`.
 
-### 2.1. Giới hạn trên mỗi input
+### 2.1. Per-Input Limit
 
-Giả sử embedding model cho phép tối đa `Tmax` token cho mỗi input. Mỗi chunk phải thỏa:
+Suppose the embedding model allows at most `Tmax` tokens per input. Each chunk must satisfy:
 
 \[
 \operatorname{tokens}(chunk_i) \leq T_{max} - margin
 \]
 
-Trong đó `margin` là phần dự phòng cho khác biệt tokenizer, prefix hoặc cách provider tính token. Không đặt `margin` bằng 0 nếu bộ đếm token của ứng dụng chỉ là ước lượng.
+Here, `margin` is the buffer for tokenizer differences, prefixes, or how the provider counts tokens. Do not set `margin` to 0 if the application's token counter is only an estimate.
 
-Nếu chunk vượt giới hạn:
+If a chunk exceeds the limit:
 
-1. Chia lại theo heading, đoạn văn, câu hoặc ranh giới ngữ nghĩa.
-2. Giữ metadata nguồn và vị trí cho các chunk con.
-3. Kiểm tra lại token count của từng chunk con.
-4. Nếu một đơn vị không thể chia hợp lý, đưa vào hàng chờ xử lý thủ công hoặc chính sách ngoại lệ đã định nghĩa.
+1. Re-split along headings, paragraphs, sentences, or semantic boundaries.
+2. Preserve source metadata and positional info for the sub-chunks.
+3. Re-check the token count of each sub-chunk.
+4. If a unit cannot be reasonably split, route it to a manual review queue or a defined exception policy.
 
-Không nên cắt chuỗi tại một vị trí ký tự cố định hoặc âm thầm truncate phần cuối. Cách đó có thể làm mất điều kiện, ngoại lệ hoặc phần kết luận quan trọng trong tài liệu.
+Do not cut strings at a fixed character index or silently truncate the tail. Doing so can remove important conditions, exceptions, or conclusions from the document.
 
-### 2.2. Giới hạn tổng token trong batch
+### 2.2. Total Token Limit in a Batch
 
-Nếu provider giới hạn tổng token của một request, một batch cần thỏa đồng thời:
+If the provider caps total tokens per request, a batch must simultaneously satisfy:
 
 \[
 \sum_{i=1}^{n} \operatorname{tokens}(chunk_i) \leq T_{batch}
 \]
 
-và:
+and:
 
 \[
 n \leq N_{batch}
 \]
 
-Trong đó `Tbatch` là ngân sách token nội bộ cho mỗi request và `Nbatch` là số input tối đa trong một batch. Ngay cả khi provider chỉ công bố giới hạn số input, ứng dụng vẫn có thể đặt `Tbatch` thấp hơn để kiểm soát payload, độ trễ và chi phí.
+Here, `Tbatch` is the internal token budget per request and `Nbatch` is the maximum number of inputs in a batch. Even if a provider only publishes an input count limit, the application can still set a lower `Tbatch` to control payload size, latency, and cost.
 
-## 3. Batch là gì và vì sao nên dùng?
+## 3. What Is Batching and Why Use It?
 
-Batch gom nhiều input vào một request embedding. Thay vì gọi API một lần cho mỗi chunk, ứng dụng gửi một nhóm chunk cùng lúc. Điều này thường giảm overhead mạng và tận dụng tốt hơn khả năng xử lý theo lô của provider.
+Batching groups multiple inputs into a single embedding request. Instead of making one API call per chunk, the application sends a group of chunks together. This typically reduces network overhead and makes better use of the provider's batch processing capability.
 
-Batch quá nhỏ có thể làm tăng số request và overhead. Batch quá lớn có thể vượt giới hạn request, tăng độ trễ, tăng bộ nhớ tạm và khiến một lỗi ảnh hưởng đến nhiều chunk hơn. Mục tiêu là chọn batch đủ lớn để có throughput tốt nhưng vẫn nằm trong giới hạn và có thể retry, ghi nhận tiến độ dễ dàng.
+Batches that are too small can increase request count and overhead. Batches that are too large can exceed request limits, increase latency, consume excessive buffer memory, and cause a single failure to impact more chunks. The goal is to choose batches large enough for good throughput while staying within limits and keeping retries and progress tracking straightforward.
 
-Batch cần được giới hạn theo ít nhất hai chiều:
+Batches must be bounded along at least two dimensions:
 
-- **Số lượng input:** ví dụ tối đa `Nbatch` văn bản trong một request.
-- **Tổng token ước tính:** ví dụ tối đa `Tbatch` token cho tất cả văn bản trong request.
+- **Input count:** e.g., at most `Nbatch` texts in one request.
+- **Estimated total tokens:** e.g., at most `Tbatch` tokens across all texts in the request.
 
-Kích thước byte của payload cũng có thể là một giới hạn riêng. Nếu metadata lớn hoặc nội dung chứa nhiều ký tự đa byte, số byte không thể suy ra chính xác từ số token.
+Payload byte size can also be a separate constraint. If metadata is large or content contains many multi-byte characters, byte count cannot be accurately inferred from token count.
 
-## 4. Xây dựng batch theo số input và token
+## 4. Building Batches by Input Count and Tokens
 
-Giả sử pipeline đã có danh sách `Chunk` với ID, text và metadata. Batcher sẽ thêm chunk vào batch hiện tại cho đến khi thêm phần tử tiếp theo làm vượt một trong hai ngưỡng.
+Suppose the pipeline already has a list of `Chunk` items with ID, text, and metadata. The batcher appends chunks to the current batch until adding the next item would exceed either threshold.
 
-Ví dụ mô hình dữ liệu:
+Example data model:
 
 ```java
 record Chunk(String id, String text, Map<String, Object> metadata) {}
 ```
 
-Ví dụ batcher đơn giản:
+Example simple batcher:
 
 ```java
 static List<List<Chunk>> createBatches(
@@ -125,7 +125,7 @@ static List<List<Chunk>> createBatches(
 
         if (tokens > maxTokens) {
             throw new IllegalArgumentException(
-                "Chunk vượt ngân sách batch: " + chunk.id());
+                "Chunk exceeds batch budget: " + chunk.id());
         }
 
         boolean itemLimitReached = current.size() >= maxItems;
@@ -149,11 +149,11 @@ static List<List<Chunk>> createBatches(
 }
 ```
 
-`tokenCounter` phải sử dụng tokenizer phù hợp với embedding model. `maxTokens` trong ví dụ là ngân sách batch do ứng dụng đặt; trong hệ thống thực tế cần bảo đảm từng chunk cũng thỏa giới hạn input riêng của model. Batcher cũng cần kiểm tra `maxItems` và `maxTokens` là số dương, đồng thời xử lý chunk rỗng theo chính sách ingest.
+`tokenCounter` must use a tokenizer compatible with the embedding model. `maxTokens` in the example is the application-defined batch budget; in a real system, ensure each individual chunk also satisfies the model's per-input limit. The batcher should also validate that `maxItems` and `maxTokens` are positive and handle empty chunks according to the ingestion policy.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Chunk | Token ước tính | Batch |
+| Chunk | Estimated Tokens | Batch |
 |---|---:|---|
 | A | 300 | 1 |
 | B | 450 | 1 |
@@ -161,20 +161,20 @@ Ví dụ minh họa:
 | D | 500 | 2 |
 | E | 350 | 2 |
 
-Nếu `maxTokens=1.000` và `maxItems=3`, batch 1 chứa A, B, C với tổng 950 token; batch 2 chứa D, E với tổng 850 token. Các số chỉ dùng để minh họa cách đóng batch.
+If `maxTokens=1,000` and `maxItems=3`, batch 1 holds A, B, C totaling 950 tokens; batch 2 holds D, E totaling 850 tokens. These numbers are only meant to illustrate how batches are packed.
 
-Một batcher production có thể bổ sung giới hạn byte, thời gian chờ gom batch, ưu tiên job và khả năng tách batch khi provider trả lỗi do kích thước. Nếu một chunk đơn lẻ đã vượt `maxTokens`, cần xử lý chunk đó trước khi đưa vào batch.
+A production batcher may add byte limits, batch-assembly wait timeouts, job priorities, and batch splitting when the provider returns size-related errors. If a single chunk already exceeds `maxTokens`, handle that chunk before placing it into a batch.
 
-## 5. Tích hợp batch với Spring AI
+## 5. Integrating Batching with Spring AI
 
-Spring AI cung cấp abstraction `EmbeddingModel` để ứng dụng tạo embedding và `VectorStore` để lưu, tìm kiếm các `Document`. Cần phân biệt hai cách sử dụng:
+Spring AI provides the `EmbeddingModel` abstraction for applications to generate embeddings and `VectorStore` to store and search `Document` objects. Distinguish between two usage patterns:
 
-1. Gọi `EmbeddingModel` trực tiếp khi ứng dụng muốn điều khiển rõ batch input, nhận vector và điều phối bước lưu trữ của riêng mình.
-2. Gọi `VectorStore.add(List<Document>)` khi vector store được cấu hình để tự tạo embedding cho các document. Khi đó việc batching có thể nằm trong vector store hoặc embedding provider adapter; không nên giả định một lần gọi `add` tương ứng chính xác một request API.
+1. Calling `EmbeddingModel` directly when the application wants explicit control over input batches, receiving vectors, and orchestrating its own storage step.
+2. Calling `VectorStore.add(List<Document>)` when the vector store is configured to generate embeddings for documents automatically. In that case, batching may live inside the vector store or embedding provider adapter; do not assume one `add` call maps one-to-one to a single API request.
 
-### 5.1. Gọi `EmbeddingModel` với danh sách input
+### 5.1. Calling `EmbeddingModel` with a List of Inputs
 
-API của Spring AI cho phép tạo embedding cho văn bản; các overload cụ thể có thể thay đổi theo release. Với phiên bản cung cấp overload danh sách, một batch có thể được gửi như sau:
+Spring AI's API supports generating embeddings for text; exact overloads may vary by release. In versions providing a list overload, a batch can be sent as follows:
 
 ```java
 List<String> texts = batch.stream()
@@ -184,95 +184,95 @@ List<String> texts = batch.stream()
 List<float[]> vectors = embeddingModel.embed(texts);
 
 if (vectors.size() != batch.size()) {
-    throw new IllegalStateException("Số vector không khớp số input");
+    throw new IllegalStateException("Vector count does not match input count");
 }
 ```
 
-Sau khi nhận vector, ứng dụng cần ghép mỗi vector với đúng chunk ID, kiểm tra chiều vector và ghi vào kho lưu trữ hỗ trợ lưu vector đã tính sẵn. Nếu provider trả kết quả có chỉ số input, hãy dùng chỉ số đó để ghép thay vì dựa vào giả định thứ tự khi API không bảo đảm.
+After receiving vectors, the application must match each vector with the right chunk ID, verify vector dimensions, and write to a storage backend that supports storing precomputed vectors. If the provider returns results with input indexes, use those indexes for matching rather than assuming order when the API does not guarantee it.
 
-Không gọi `embeddingModel.embed(...)` rồi đưa lại các `Document` nguyên bản vào `VectorStore.add(...)` nếu adapter của vector store sẽ tự tạo embedding lần nữa. Làm vậy có thể tạo embedding trùng và phát sinh chi phí gấp đôi. Hãy chọn một đường đi: vector store tự embed, hoặc ứng dụng tự embed và dùng cơ chế lưu vector đã có sẵn mà hạ tầng hỗ trợ.
+Do not call `embeddingModel.embed(...)` and then pass the raw `Document` objects into `VectorStore.add(...)` if the vector store adapter will generate embeddings again. Doing so can duplicate embeddings and double costs. Choose one path: either the vector store embeds automatically, or the application embeds manually and uses a precomputed-vector storage mechanism supported by the infrastructure.
 
-### 5.2. Để `VectorStore` quản lý embedding
+### 5.2. Letting `VectorStore` Manage Embeddings
 
-Với luồng đơn giản, ứng dụng có thể tạo batch `Document` rồi gọi:
+For a simpler flow, the application can construct a batch of `Document` objects and call:
 
 ```java
 vectorStore.add(batchDocuments);
 ```
 
-Phương thức này thường nhận các `Document` và vector store sử dụng embedding model được cấu hình để tạo vector trước khi lưu. Cần xem tài liệu của implementation cụ thể để biết giới hạn batch, cơ chế chia request, retry và hỗ trợ metadata filter. Nếu muốn kiểm soát chặt rate limit hoặc batch size, có thể đặt một service ingest bao quanh lời gọi này hoặc dùng luồng embedding trực tiếp.
+This method typically accepts `Document` objects, and the vector store uses its configured embedding model to generate vectors before saving. Check the documentation of your specific implementation for batch limits, request splitting, retries, and metadata filter support. If you want tighter control over rate limits or batch size, wrap this call in an ingestion service or use the direct embedding flow.
 
-Không phải mọi vector store hoặc provider adapter đều có cùng cách xử lý batch. Kiểm tra phiên bản Spring AI, implementation được chọn và cấu hình provider trước khi dựa vào hành vi nội bộ.
+Not every vector store or provider adapter handles batching the same way. Check your Spring AI version, chosen implementation, and provider configuration before relying on internal behavior.
 
-## 6. Điều tiết tốc độ: request rate, token rate và concurrency
+## 6. Rate Throttling: Request Rate, Token Rate, and Concurrency
 
-Batching kiểm soát lượng dữ liệu trong một request. Rate limiting kiểm soát tốc độ gửi request theo thời gian. Hai cơ chế bổ sung cho nhau.
+Batching controls how much data goes into one request. Rate limiting controls how fast requests are sent over time. The two mechanisms complement each other.
 
-Ví dụ provider có thể áp dụng:
+For example, a provider may enforce:
 
-- tối đa `R` request trong một phút;
-- tối đa `T` token trong một phút;
-- tối đa `C` request đang chạy đồng thời.
+- at most `R` requests per minute;
+- at most `T` tokens per minute;
+- at most `C` concurrent in-flight requests.
 
-Một worker gửi batch 500 token có thể tuân thủ request rate nhưng vẫn tiêu thụ token rate nhanh nếu batch được gửi liên tục. Ngược lại, batch rất nhỏ có thể không vượt token rate nhưng vượt request rate do số lần gọi quá nhiều.
+A worker sending 500-token batches might stay within the request rate yet burn through the token rate quickly if batches are sent continuously. Conversely, tiny batches might stay below the token rate yet breach the request rate due to excessive call frequency.
 
-### 6.1. Token bucket
+### 6.1. Token Bucket
 
-Token bucket là thuật toán phổ biến để giới hạn tốc độ. Một bucket có dung lượng tối đa và được nạp lại theo tốc độ xác định. Mỗi request tiêu thụ một số token quota tương ứng; nếu bucket không đủ, request phải chờ hoặc bị từ chối.
+Token bucket is a common algorithm for rate limiting. A bucket has a maximum capacity and refills at a defined rate. Each request consumes a corresponding amount of quota tokens; if the bucket lacks sufficient tokens, the request must wait or be rejected.
 
-Có thể sử dụng hai bộ giới hạn độc lập:
+Two independent limiters can be used:
 
-- Một bucket tính theo số request.
-- Một bucket tính theo số token ước tính của batch.
+- One bucket counting requests.
+- One bucket counting estimated tokens in the batch.
 
-Trước khi gửi batch, ứng dụng xin quyền từ cả hai limiter. Chỉ khi cả hai cho phép mới gửi request. Với nhiều instance, limiter nên được chia sẻ hoặc phối hợp qua một hệ thống phân tán để tổng tốc độ của tất cả instance không vượt quota chung.
+Before sending a batch, the application requests permission from both limiters. Only when both allow it is the request sent. With multiple instances, limiters should be shared or coordinated via a distributed system so the combined rate across all instances does not exceed the shared quota.
 
-### 6.2. Giới hạn concurrency
+### 6.2. Concurrency Limits
 
-Rate limiter không tự giới hạn số request đang chờ phản hồi. Nếu request có độ trễ cao, nhiều worker có thể đồng thời giữ payload và bộ nhớ tạm. Dùng semaphore, bounded executor hoặc giới hạn số worker để kiểm soát concurrency.
+A rate limiter does not automatically cap the number of requests waiting for a response. If requests have high latency, many workers can simultaneously hold payloads and buffer memory. Use a semaphore, bounded executor, or worker cap to control concurrency.
 
-Khi hàng đợi đầy, hệ thống cần backpressure: tạm dừng nhận thêm công việc, ghi trạng thái chờ hoặc giảm tốc độ producer. Tránh dùng hàng đợi không giới hạn khiến ứng dụng hết bộ nhớ khi provider chậm.
+When queues fill up, the system needs backpressure: pause accepting new work, record a waiting status, or slow down the producer. Avoid unbounded queues that cause out-of-memory failures when the provider slows down.
 
-### 6.3. Cấu hình theo hạn mức thực tế
+### 6.3. Configuring Against Real Limits
 
-Không đặt limiter bằng đúng quota công bố mà không có dự phòng. Các job khác, retry, người dùng online hoặc instance khác có thể cùng sử dụng quota. Bắt đầu với mức thấp hơn, quan sát 429, độ trễ và throughput, sau đó tăng dần khi có số liệu.
+Do not set limiters right at the published quota without headroom. Other jobs, retries, online users, or other instances may share the same quota. Start at a conservative level, observe 429s, latency, and throughput, and then scale up gradually with metrics.
 
-Nếu provider áp dụng quota theo model, mỗi model có thể cần limiter riêng. Nếu quota áp dụng theo project hoặc organization, các model dùng chung quota phải được tính vào một limiter chung theo đúng phạm vi.
+If the provider enforces quotas per model, each model may need its own limiter. If quotas apply per project or organization, models sharing a quota must draw from a single shared limiter at that exact scope.
 
-## 7. Retry khi gặp rate limit và lỗi tạm thời
+## 7. Retrying on Rate Limits and Transient Errors
 
-Provider có thể trả lỗi `429 Too Many Requests` khi vượt rate limit hoặc quota tạm thời. Một số lỗi `5xx`, timeout hoặc lỗi kết nối cũng có thể tạm thời. Không nên retry mọi lỗi theo cùng một cách.
+Providers may return `429 Too Many Requests` when rate limits or temporary quotas are exceeded. Some `5xx` errors, timeouts, or connection errors may also be transient. Do not retry every error the same way.
 
-| Loại lỗi | Cách xử lý gợi ý |
+| Error Type | Recommended Handling |
 |---|---|
-| HTTP 429 | Đọc `Retry-After` nếu có; chờ và giảm tốc độ hoặc giảm concurrency |
-| HTTP 5xx | Retry có giới hạn với exponential backoff và jitter |
-| Timeout hoặc lỗi mạng | Retry có giới hạn; kiểm tra request có thể đã được provider xử lý hay chưa |
-| Input vượt giới hạn | Chia lại chunk hoặc đưa vào hàng chờ xử lý; không retry nguyên request |
-| Request sai cấu trúc hoặc tham số không hợp lệ | Sửa dữ liệu hoặc cấu hình; retry nguyên trạng thường không có ích |
-| Authentication hoặc permission error | Kiểm tra credential và quyền; không lặp request liên tục |
-| Quota hết theo kỳ | Tạm dừng job, cảnh báo hoặc chờ kỳ quota tiếp theo; backoff ngắn không giải quyết được |
+| HTTP 429 | Read `Retry-After` if present; wait and reduce rate or concurrency |
+| HTTP 5xx | Bounded retries with exponential backoff and jitter |
+| Timeout or network error | Bounded retries; check whether the provider may have already processed the request |
+| Oversized input | Re-split the chunk or route to review queue; do not retry the same request |
+| Malformed request or invalid parameters | Fix data or configuration; retrying verbatim rarely helps |
+| Authentication or permission error | Check credentials and permissions; do not loop requests repeatedly |
+| Periodic quota exhausted | Pause job, alert, or wait for next quota window; short backoff will not resolve it |
 
-Exponential backoff tăng thời gian chờ sau mỗi lần thất bại. Jitter thêm độ ngẫu nhiên để nhiều worker không đồng loạt gửi lại cùng lúc.
+Exponential backoff increases the wait time after each failure. Jitter adds randomness so multiple workers do not retry simultaneously in lockstep.
 
 ```text
 delay = min(maxDelay, baseDelay * 2^attempt)
 wait  = random(0, delay)
 ```
 
-Nếu response có `Retry-After`, hãy tôn trọng giá trị đó theo hợp đồng của provider và kết hợp giới hạn retry nội bộ. Đặt số lần retry tối đa, tổng thời gian retry tối đa và trạng thái lỗi cuối cùng. Không giữ một thread HTTP của người dùng trong thời gian chờ retry dài; ingest nên chạy dưới dạng job nền có thể tiếp tục.
+If the response includes `Retry-After`, honor that value per the provider's contract while combining it with internal retry limits. Set a maximum retry count, a maximum total retry duration, and a terminal failure state. Do not block a user-facing HTTP thread during long retry waits; ingestion should run as a resumable background job.
 
-### 7.1. Không retry lỗi dữ liệu
+### 7.1. Do Not Retry Data Errors
 
-Input quá dài, chuỗi không hợp lệ, model không hỗ trợ hoặc request sai cấu trúc là lỗi cần sửa đầu vào hoặc cấu hình. Retry cùng payload không giải quyết được vấn đề và còn tiêu tốn quota.
+Oversized inputs, invalid strings, unsupported models, or malformed requests are errors that require fixing inputs or configuration. Retrying the exact same payload will not solve the problem and wastes quota.
 
-### 7.2. Xử lý timeout và kết quả không chắc chắn
+### 7.2. Handling Timeouts and Uncertain Outcomes
 
-Nếu client timeout sau khi gửi request, không phải lúc nào cũng biết provider đã xử lý request hay chưa. Tạo embedding thường không làm thay đổi trạng thái nghiệp vụ của provider, nhưng bước lưu vector của ứng dụng có thể bị lặp. Dùng ID chunk ổn định và thao tác upsert hoặc ghi idempotent để retry không tạo bản ghi trùng.
+If the client times out after sending a request, you do not always know whether the provider processed the request. Generating embeddings typically does not mutate business state on the provider side, but the application's vector storage step could be repeated. Use stable chunk IDs and upsert or idempotent writes so retries never create duplicate records.
 
-## 8. Chia nhỏ batch khi request thất bại
+## 8. Splitting Batches When a Request Fails
 
-Nếu batch bị từ chối do vượt giới hạn kích thước, có thể chia batch thành hai phần và thử lại từng phần, nhưng chỉ khi lỗi xác định là do batch size hoặc payload. Không dùng chiến lược chia đôi cho lỗi authentication hoặc quota hết theo kỳ.
+If a batch is rejected for exceeding size limits, you can split the batch into two halves and retry each part, but only when the error is confirmed to be caused by batch size or payload size. Do not use a split-in-half strategy for authentication errors or periodic quota exhaustion.
 
 ```text
 process(batch):
@@ -287,140 +287,140 @@ process(batch):
             process(right)
 ```
 
-Với một input đơn lẻ vượt giới hạn, cần chia nội dung thành chunk con theo cấu trúc. Chia batch chỉ giải quyết số lượng hoặc tổng payload; nó không làm một input quá dài trở nên hợp lệ.
+For a single item exceeding the limit, split the content into structural sub-chunks. Splitting batches only resolves item count or total payload size; it cannot make an overly long single input valid.
 
-Khi chia batch, giữ ID và metadata của từng chunk để có thể ghép vector đúng nguồn. Ghi nhận batch cha, batch con, số lần thử và nguyên nhân chia để điều tra các tài liệu thường xuyên gây lỗi.
+When splitting a batch, preserve each chunk's ID and metadata so vectors match back to the right source. Log the parent batch, child batches, attempt count, and split reason to investigate documents that repeatedly cause errors.
 
-## 9. Xử lý lỗi từng phần và lưu tiến độ ingest
+## 9. Handling Partial Failures and Persisting Ingestion Progress
 
-Một batch có thể thất bại toàn bộ, hoặc API có thể trả kết quả từng phần tùy provider. Ứng dụng cần hiểu rõ hợp đồng response và không giả định mọi phần tử luôn thành công cùng lúc.
+A batch may fail completely, or the API may return partial results depending on the provider. The application must clearly understand the response contract and never assume every item always succeeds together.
 
-Quy trình an toàn:
+Safe procedure:
 
-1. Gán ID ổn định cho từng chunk dựa trên tài liệu, phiên bản và vị trí.
-2. Ghi trạng thái chờ embedding cho các chunk.
-3. Gửi batch và kiểm tra số vector, thứ tự hoặc index của từng kết quả.
-4. Chỉ đánh dấu chunk thành công sau khi vector đã được ghi bền vững vào vector store.
-5. Ghi riêng chunk thất bại cùng mã lỗi và số lần thử.
-6. Khi job chạy lại, chỉ xử lý chunk chưa hoàn thành hoặc cần tái tạo.
+1. Assign a stable ID to each chunk based on document, version, and position.
+2. Record a pending-embedding status for the chunks.
+3. Send the batch and verify vector count, ordering, or index of each result.
+4. Mark a chunk as succeeded only after its vector is durably written to the vector store.
+5. Separately record failed chunks along with error code and attempt count.
+6. When the job resumes, process only unfinished chunks or chunks needing regeneration.
 
-Nếu ghi vector thành công nhưng cập nhật trạng thái job thất bại, lần chạy lại có thể ghi trùng. Dùng ID ổn định và upsert theo ID nếu vector store hỗ trợ; nếu không, cần cơ chế đối soát trước khi insert.
+If vector writes succeed but updating the job status fails, a subsequent rerun could write duplicates. Use stable IDs and upsert by ID if the vector store supports it; otherwise, use a reconciliation check before inserting.
 
-Không đánh dấu toàn bộ tài liệu là hoàn thành chỉ vì một batch đầu tiên thành công. Trạng thái tài liệu cần phản ánh tất cả chunk bắt buộc đã được xử lý, kiểm tra và lưu thành công.
+Do not mark an entire document as complete simply because its first batch succeeded. Document status must reflect that every required chunk has been processed, verified, and saved successfully.
 
-## 10. Chọn batch size và throughput
+## 10. Choosing Batch Size and Tuning Throughput
 
-Batch size tối ưu phụ thuộc độ dài trung bình của chunk, giới hạn provider, độ trễ mạng, concurrency, kích thước payload và khả năng của vector store.
+Optimal batch size depends on average chunk length, provider limits, network latency, concurrency, payload size, and vector store capacity.
 
-Một quy trình điều chỉnh thực tế:
+A practical tuning process:
 
-1. Bắt đầu với batch nhỏ và concurrency thấp.
-2. Đo thời gian xử lý mỗi batch, token sử dụng, số input thành công và số lỗi.
-3. Tăng số input hoặc token budget từng bước, giữ trong giới hạn được công bố.
-4. Quan sát tỷ lệ 429, timeout, 5xx và độ trễ p95/p99.
-5. Điều chỉnh concurrency để tăng throughput mà không làm hàng đợi hoặc bộ nhớ tăng mất kiểm soát.
-6. Chạy thử trên dữ liệu đại diện gồm chunk ngắn, chunk dài, tiếng Việt, bảng và nội dung có cấu trúc.
+1. Start with small batches and low concurrency.
+2. Measure processing time per batch, tokens consumed, successful input count, and error count.
+3. Incrementally raise item count or token budget while staying within published limits.
+4. Observe 429 rates, timeouts, 5xx errors, and p95/p99 latency.
+5. Tune concurrency to boost throughput without letting queues or memory grow out of control.
+6. Test on representative data containing short chunks, long chunks, Vietnamese text, tables, and structured content.
 
-Một số chỉ số hữu ích:
+Useful metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Chunks per second | Số chunk hoàn tất mỗi giây |
-| Tokens per second / minute | Tốc độ xử lý token thực tế |
-| Requests per minute | Số request gửi đến provider |
-| Batch utilization | Mức sử dụng trung bình so với giới hạn batch |
-| p50 / p95 / p99 latency | Phân bố độ trễ của request hoặc batch |
-| 429 rate | Tỷ lệ request bị rate limit |
-| Retry rate | Tỷ lệ request phải gửi lại |
-| Failure rate | Tỷ lệ chunk không được embedding thành công |
-| Cost per 1,000 chunks | Chi phí tương đối để xử lý một lượng chunk |
-| Queue depth and age | Số job chờ và thời gian chờ lâu nhất |
+| Chunks per second | Number of chunks completed per second |
+| Tokens per second / minute | Actual token processing throughput |
+| Requests per minute | Number of requests sent to the provider |
+| Batch utilization | Average utilization relative to batch limits |
+| p50 / p95 / p99 latency | Latency distribution per request or batch |
+| 429 rate | Percentage of requests hit by rate limiting |
+| Retry rate | Percentage of requests requiring retries |
+| Failure rate | Percentage of chunks failing to embed successfully |
+| Cost per 1,000 chunks | Relative cost to process a unit volume of chunks |
+| Queue depth and age | Pending job count and oldest wait duration |
 
-Throughput cao nhưng 429 tăng liên tục không phải cấu hình ổn định. Cần tối ưu thông lượng hoàn tất thành công, độ trễ và chi phí trong điều kiện quota thực tế.
+High throughput accompanied by rising 429s is not a stable configuration. Optimize successful completion throughput, latency, and cost under real quota constraints.
 
-## 11. Ví dụ điều phối batch trong một job ingest
+## 11. Example Batch Orchestration in an Ingestion Job
 
-Giả sử ứng dụng nhận 20.000 chunk từ một đợt cập nhật tài liệu. Job có thể hoạt động theo luồng:
+Suppose an application receives 20,000 chunks from a document update batch. The job can operate along this flow:
 
 ```mermaid
 flowchart TD
-    A[Danh sách chunk chờ xử lý] --> B[Đếm token từng chunk]
-    B --> C{Chunk có vượt giới hạn input?}
-    C -->|Có| D[Chia chunk theo cấu trúc]
+    A[Pending chunk list] --> B[Count tokens per chunk]
+    B --> C{Chunk exceeds input limit?}
+    C -->|Yes| D[Split chunk structurally]
     D --> B
-    C -->|Không| E[Đưa vào batch theo item và token budget]
-    E --> F[Rate limiter request và token]
-    F --> G[Giới hạn concurrency]
+    C -->|No| E[Pack into batches by item and token budget]
+    E --> F[Request and token rate limiters]
+    F --> G[Concurrency cap]
     G --> H[Embedding provider]
-    H --> I{Kết quả}
-    I -->|Thành công| J[Kiểm tra vector và lưu theo ID]
-    I -->|429 hoặc lỗi tạm thời| K[Backoff, jitter, retry có giới hạn]
+    H --> I{Result}
+    I -->|Success| J[Validate vectors and save by ID]
+    I -->|429 or transient error| K[Backoff, jitter, bounded retry]
     K --> F
-    I -->|Lỗi input| L[Đánh dấu lỗi dữ liệu]
-    J --> M[Cập nhật tiến độ ingest]
+    I -->|Input error| L[Mark data error]
+    J --> M[Update ingestion progress]
     L --> M
 ```
 
-Một job thực tế nên lưu trạng thái ở nơi bền vững thay vì chỉ giữ trong bộ nhớ. Nếu ứng dụng restart, job có thể tiếp tục từ các chunk chưa hoàn tất. Trạng thái cần phân biệt `PENDING`, `IN_PROGRESS`, `SUCCEEDED`, `RETRY_WAIT` và `FAILED_PERMANENT` hoặc các trạng thái tương đương của hệ thống.
+A production job should persist state durably rather than keeping it only in memory. If the application restarts, the job can resume from unfinished chunks. States should distinguish `PENDING`, `IN_PROGRESS`, `SUCCEEDED`, `RETRY_WAIT`, and `FAILED_PERMANENT`, or equivalent system states.
 
-## 12. Tối ưu chi phí và tránh tạo embedding lặp
+## 12. Optimizing Cost and Avoiding Duplicate Embedding
 
-Chi phí embedding thường liên quan đến tổng token được gửi và số lần xử lý. Một số chiến lược giúp giảm chi phí:
+Embedding cost generally correlates with total tokens sent and processing count. Several strategies help lower costs:
 
-- Chỉ tạo embedding cho tài liệu mới hoặc phần nội dung thay đổi.
-- Dùng hash nội dung đã chuẩn hóa cùng ID tài liệu, phiên bản, chunker và embedding model để nhận diện chunk không đổi.
-- Cache embedding theo khóa gồm model/version, cấu hình embedding, normalization và nội dung; không dùng cache chung giữa model có vector space khác nhau.
-- Loại nội dung rỗng, header/footer lặp và bản sao trùng lặp trước khi tạo embedding.
-- Chọn chunk size phù hợp để tránh tạo quá nhiều chunk rất nhỏ hoặc chunk dài bị từ chối.
-- Gom batch để giảm overhead request nhưng vẫn tuân thủ token budget.
-- Theo dõi chi phí theo tenant, nguồn tài liệu và job để nhận biết bất thường.
+- Only generate embeddings for new documents or changed content sections.
+- Use a normalized content hash combined with document ID, version, chunker, and embedding model to detect unchanged chunks.
+- Cache embeddings under keys containing model/version, embedding config, normalization, and content; never share caches across models with different vector spaces.
+- Strip empty content, repeated headers/footers, and duplicate copies before embedding.
+- Choose suitable chunk sizes to avoid creating excessive tiny chunks or rejected oversized chunks.
+- Group into batches to reduce request overhead while respecting token budgets.
+- Track costs by tenant, document source, and job to detect anomalies.
 
-Không tái sử dụng embedding chỉ dựa trên text nếu model hoặc cấu hình embedding đã thay đổi. Vector từ hai model khác nhau thường không nằm trong cùng không gian biểu diễn. Nếu đổi embedding model hoặc dimension, cần lập kế hoạch re-embedding và re-index, thường trong một collection hoặc namespace riêng rồi chuyển truy xuất sau khi kiểm tra.
+Do not reuse embeddings based on text alone if the embedding model or configuration has changed. Vectors from two different models usually do not inhabit the same representation space. When changing embedding models or dimensions, plan a re-embedding and re-indexing rollout, typically into a separate collection or namespace, then switch retrieval after validation.
 
-## 13. Quan sát pipeline và bảo vệ dữ liệu
+## 13. Pipeline Observability and Data Protection
 
-Để điều tra vấn đề batch và quota, mỗi job nên có `ingestionJobId`, `batchId`, model identifier, số input, tổng token ước tính, thời điểm bắt đầu/kết thúc, attempt và kết quả. Có thể gắn trace ID xuyên suốt bước parse, chunk, embedding và ghi vector.
+To troubleshoot batching and quota issues, each job should carry an `ingestionJobId`, `batchId`, model identifier, input count, estimated total tokens, start/end timestamps, attempt count, and outcome. A trace ID can be propagated across parsing, chunking, embedding, and vector writing steps.
 
-Các thông tin nên quan sát:
+Metrics and details worth observing:
 
-- Token count lớn nhất, trung bình và phân vị của từng chunk.
-- Kích thước batch theo số input, token và byte.
-- Số request chờ limiter, thời gian chờ quota và concurrency hiện tại.
-- Mã lỗi provider, retry-after, số lần retry và thời gian backoff.
-- Số chunk đã embed, đã lưu, đang chờ và thất bại.
-- Thời gian và chi phí theo model, tenant hoặc loại nguồn.
+- Maximum, average, and percentile token counts across individual chunks.
+- Batch size in input count, tokens, and bytes.
+- Requests waiting on limiters, quota wait time, and current concurrency.
+- Provider error codes, retry-after values, retry counts, and backoff duration.
+- Counts of chunks embedded, saved, pending, and failed.
+- Duration and cost broken down by model, tenant, or source type.
 
-Không cần ghi toàn bộ văn bản tài liệu vào log để theo dõi batch. Dùng ID, kích thước, hash và metadata vận hành cần thiết. Nội dung tài liệu có thể chứa dữ liệu cá nhân hoặc bí mật; log và trace cần có chính sách truy cập, thời hạn lưu và che giấu phù hợp.
+Do not log full document text just to monitor batches. Use IDs, sizes, hashes, and required operational metadata. Document content may contain personal or confidential data; logs and traces must enforce appropriate access policies, retention periods, and masking.
 
-Nếu nhiều tenant dùng chung quota, cần phân bổ ngân sách công bằng để một job ingest lớn không chiếm hết tài nguyên của các yêu cầu trực tuyến. Có thể dùng queue theo tenant, weighted fair scheduling hoặc quota riêng theo workload. Tách traffic ingest và query cũng giúp kiểm soát độ trễ của ứng dụng khi có đợt nạp dữ liệu lớn.
+If multiple tenants share a quota, allocate budgets fairly so one massive ingestion job does not starve online requests. You can use per-tenant queues, weighted fair scheduling, or workload-specific quotas. Isolating ingestion traffic from query traffic also helps keep application latency under control during large ingestion runs.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 |---|---|
-| Chunk dưới một số ký tự cố định luôn hợp lệ | Giới hạn model tính theo token; cần tokenizer phù hợp và khoảng dự phòng |
-| Batch càng lớn càng nhanh | Batch lớn có thể vượt giới hạn, tăng độ trễ và làm retry tốn kém |
-| Giới hạn input và batch là một | Một input có thể quá dài dù batch chỉ có một phần tử; batch có thể quá lớn dù từng input đều hợp lệ |
-| Chỉ cần giới hạn số request mỗi phút | Provider có thể giới hạn đồng thời request rate, token rate, concurrency và quota theo kỳ |
-| Mọi lỗi đều có thể retry | Lỗi input, auth hoặc cấu hình cần sửa nguyên nhân; retry chỉ phù hợp với lỗi tạm thời |
-| `VectorStore.add` luôn gửi một request embedding duy nhất | Cách batch phụ thuộc vector store và provider adapter; cần kiểm tra implementation cụ thể |
-| Có thể embed thủ công rồi gọi `VectorStore.add` như bình thường | Vector store có thể embed lại; cần chọn đường lưu vector đã tính sẵn nếu muốn tự embed |
-| Đổi embedding model chỉ cần cập nhật cấu hình | Cần xem xét dimension và không gian vector; thường phải re-embed và re-index dữ liệu |
+| Chunks under a fixed character count are always valid | Model limits are measured in tokens; use the right tokenizer and a safety margin |
+| Larger batches are always faster | Oversized batches can hit limits, raise latency, and make retries expensive |
+| Input limits and batch limits are the same thing | One input can be too long even in a single-item batch; a batch can be too large even if every input is valid |
+| Limiting requests per minute is sufficient | Providers can enforce request rate, token rate, concurrency, and periodic quotas simultaneously |
+| Every error can be retried | Input, auth, or configuration errors require fixing the root cause; retries only suit transient faults |
+| `VectorStore.add` always sends a single embedding request | Batching behavior depends on the vector store and provider adapter; inspect the exact implementation |
+| You can manually embed and then call `VectorStore.add` normally | The vector store may embed again; pick a path for storing precomputed vectors if embedding manually |
+| Changing the embedding model only requires updating config | Dimensions and vector space must be considered; re-embedding and re-indexing data is usually required |
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-- [ ] Đã xác định giới hạn token trên mỗi input của embedding model.
-- [ ] Đã xác định giới hạn số input, tổng token và kích thước payload mỗi request.
-- [ ] Đã xác định request rate, token rate, concurrency và quota theo kỳ.
-- [ ] Đã dùng tokenizer phù hợp để đếm token; có margin an toàn.
-- [ ] Batcher giới hạn đồng thời số input và tổng token.
-- [ ] Chunk quá dài được chia theo cấu trúc và giữ metadata nguồn.
-- [ ] Có rate limiter, bounded concurrency và backpressure.
-- [ ] Retry có giới hạn, exponential backoff, jitter và tôn trọng `Retry-After`.
-- [ ] Lỗi input và lỗi cấu hình không bị retry vô hạn.
-- [ ] ID chunk ổn định và bước ghi vector có thể chạy lại an toàn.
-- [ ] Đã kiểm tra cách batch thực tế của Spring AI provider adapter hoặc `VectorStore` đang dùng.
-- [ ] Đã theo dõi throughput, latency, 429, retry, token và chi phí.
-- [ ] Log và trace không làm lộ nội dung tài liệu nhạy cảm.
+- [ ] Per-input token limit of the embedding model has been identified.
+- [ ] Per-request input count, total token, and payload size limits have been identified.
+- [ ] Request rate, token rate, concurrency, and periodic quotas have been identified.
+- [ ] A matching tokenizer is used to count tokens, with a safety margin.
+- [ ] Batcher limits both input count and total tokens simultaneously.
+- [ ] Oversized chunks are split structurally while preserving source metadata.
+- [ ] Rate limiters, bounded concurrency, and backpressure are in place.
+- [ ] Retries are bounded with exponential backoff, jitter, and respect `Retry-After`.
+- [ ] Input and configuration errors are not retried indefinitely.
+- [ ] Chunk IDs are stable and vector writes can be safely rerun.
+- [ ] Actual batching behavior of the Spring AI provider adapter or `VectorStore` in use has been verified.
+- [ ] Throughput, latency, 429s, retries, tokens, and cost are monitored.
+- [ ] Logs and traces do not expose sensitive document content.
 
-Giới hạn input, batch và tốc độ là ba lớp kiểm soát khác nhau trong pipeline embedding. Với Spring AI, hãy xác định rõ đang để `EmbeddingModel` hay `VectorStore` quản lý việc tạo vector, sau đó đặt giới hạn token và số input, điều tiết request cùng concurrency, và lưu tiến độ theo ID ổn định. Cấu hình tốt giúp ingest có throughput ổn định, kiểm soát chi phí và có thể phục hồi khi provider giới hạn tốc độ hoặc gặp lỗi tạm thời.
+Input limits, batching, and rate throttling form three distinct control layers in an embedding pipeline. With Spring AI, decide clearly whether `EmbeddingModel` or `VectorStore` manages vector generation, enforce token and item count limits, throttle requests and concurrency, and persist progress with stable IDs. Sound configuration yields steady ingestion throughput, controlled costs, and reliable recovery when providers throttle requests or encounter transient faults.

@@ -1,95 +1,95 @@
-# Phân biệt wildcard được chủ ý dùng với dữ liệu đầu vào thông thường trong Repository Query
+# Distinguishing Intentional Wildcards from Regular User Input in Repository Queries
 
-## 1. Vấn đề: cùng dấu `*`, hai ý nghĩa hoàn toàn khác nhau
+## 1. The Problem: One `*` Symbol, Two Completely Different Meanings
 
-Trong **Spring Data LDAP**, repository tạo truy vấn trên LDAP directory từ tên phương thức hoặc từ `@Query`; `LdapTemplate` cũng cho phép xây dựng filter bằng `LdapQueryBuilder`. Dữ liệu directory được lưu dưới dạng entry, có **DN** (Distinguished Name), `objectClass` và các thuộc tính theo schema như `uid`, `cn`, `sn`, `mail`. Tìm kiếm theo thuộc tính phải tuân thủ cú pháp filter LDAP, chứ không phải cú pháp `LIKE` của SQL.
+In **Spring Data LDAP**, repositories generate LDAP directory queries from method names or from `@Query`; `LdapTemplate` also lets you build filters with `LdapQueryBuilder`. Directory data is stored as entries, each having a **DN** (Distinguished Name), `objectClass`, and schema-defined attributes such as `uid`, `cn`, `sn`, and `mail`. Searching by attributes must follow LDAP filter syntax rather than SQL `LIKE` syntax.
 
-Hãy xét hai yêu cầu:
+Consider two requirements:
 
-1. Người dùng nhập **`A*B`** như một tên hiển thị và muốn tìm **chính xác** entry có `cn` bằng ba ký tự `A`, `*`, `B`.
-2. Người dùng chọn chức năng **tìm tên bắt đầu bằng `A` và kết thúc bằng `B`**, nên ứng dụng **chủ ý** tạo filter có wildcard nằm giữa.
+1. A user enters **`A*B`** as a display name and wants to find **exact** entries whose `cn` equals the three characters `A`, `*`, `B`.
+2. A user chooses the **find names starting with `A` and ending with `B`** feature, so the application **intentionally** builds a filter with a wildcard in the middle.
 
-Cả hai có thể nhìn giống nhau nếu ai đó viết filter `(cn=A*B)`, nhưng chúng **không tương đương**. Trong filter LDAP:
+Both might look similar if someone writes the filter `(cn=A*B)`, yet they are **not equivalent**. In an LDAP filter:
 
-- `*` không escape ở vị trí thích hợp mang ý nghĩa **wildcard** của substring filter.
-- `\2a` biểu diễn ký tự `*` **theo nghĩa dữ liệu thông thường** trong một assertion value.
+- An unescaped `*` in the appropriate position acts as a **wildcard** for a substring filter.
+- `\2a` represents the `*` character **as ordinary data** inside an assertion value.
 
-Do đó:
+Therefore:
 
 ~~~text
-(cn=A*B)       => chuỗi bắt đầu bằng A, kết thúc bằng B
-(cn=A\2aB)     => giá trị chứa dấu * thật: A*B (equality assertion)
-(cn=*\2a*)     => chuỗi chứa ký tự * thật ở một vị trí nào đó
-(cn=*)         => thuộc tính cn hiện diện, KHÔNG phải cn chứa ký tự *
+(cn=A*B)       => string starting with A and ending with B
+(cn=A\2aB)     => value containing a literal * character: A*B (equality assertion)
+(cn=*\2a*)     => string containing a literal * character somewhere
+(cn=*)         => attribute cn is present, NOT cn containing a * character
 ~~~
 
-**Mục tiêu bài học:** tách rạch ròi **cú pháp truy vấn do ứng dụng kiểm soát** khỏi **giá trị dữ liệu người dùng**, chọn đúng API của Spring Data LDAP/Spring LDAP, hiểu khi nào `Like`, `Containing` và `@LdapEncode` cho phép wildcard, và viết kiểm thử ngăn LDAP injection.
+**Lesson goal:** cleanly separate **application-controlled query syntax** from **user data values**, choose the right Spring Data LDAP / Spring LDAP APIs, understand when `Like`, `Containing`, and `@LdapEncode` permit wildcards, and write tests that prevent LDAP injection.
 
-> **Quy tắc nền tảng:** Ký tự `*` chỉ được giữ làm wildcard khi **nghiệp vụ cố ý cho phép vị trí đó là cú pháp tìm kiếm**. Ký tự `*` đi vào như một phần của **giá trị chưa tin cậy** phải được mã hóa như dữ liệu, trừ khi có một chính sách riêng cho phép pattern, được thực thi rõ ràng và kiểm thử.
+> **Foundational rule:** A `*` character may remain a wildcard only when **business logic intentionally designates that position as search syntax**. Any `*` entering as part of an **untrusted value** must be encoded as data, unless an explicit pattern policy allows it and is strictly enforced and tested.
 
-## 2. Ôn tập cú pháp LDAP filter theo RFC 4515
+## 2. Reviewing LDAP Filter Syntax Under RFC 4515
 
-Một số dạng filter thường dùng:
+Common filter forms:
 
-| Filter | Diễn giải |
+| Filter | Interpretation |
 | --- | --- |
-| `(uid=alice)` | Equality: giá trị `uid` khớp `alice` theo matching rule của schema |
-| `(cn=Alice*)` | Substring: `cn` bắt đầu bằng `Alice` |
-| `(cn=*Nguyen)` | Substring: `cn` kết thúc bằng `Nguyen` |
-| `(cn=*Ali*)` | Substring: `cn` chứa `Ali` |
-| `(cn=A*B)` | Substring: bắt đầu `A`, kết thúc `B` |
-| `(cn=*)` | Presence: thuộc tính `cn` hiện diện |
-| `(cn=\2a)` | Equality với một dấu `*` **literal** |
-| `(cn=*\2a*)` | Substring chứa dấu `*` **literal** |
-| `(&(objectClass=inetOrgPerson)(uid=alice))` | AND: đúng lớp người dùng và đúng `uid` |
-| `(|(uid=alice)(uid=bob))` | OR: `uid` khớp Alice hoặc Bob |
-| `(!(mail=*))` | Không có thuộc tính `mail` trong ngữ nghĩa filter/ACL của server |
+| `(uid=alice)` | Equality: `uid` matches `alice` per the schema's matching rule |
+| `(cn=Alice*)` | Substring: `cn` starts with `Alice` |
+| `(cn=*Nguyen)` | Substring: `cn` ends with `Nguyen` |
+| `(cn=*Ali*)` | Substring: `cn` contains `Ali` |
+| `(cn=A*B)` | Substring: starts with `A`, ends with `B` |
+| `(cn=*)` | Presence: the `cn` attribute exists |
+| `(cn=\2a)` | Equality with a **literal** `*` character |
+| `(cn=*\2a*)` | Substring containing a **literal** `*` character |
+| `(&(objectClass=inetOrgPerson)(uid=alice))` | AND: matching person class and matching `uid` |
+| `(|(uid=alice)(uid=bob))` | OR: `uid` matches Alice or Bob |
+| `(!(mail=*))` | Absence of the `mail` attribute per server filter/ACL semantics |
 
-Dấu `*` trong LDAP không phải toán tử SQL `%`; LDAP filter không có ý nghĩa SQL `?` hay `_` làm wildcard mặc định. Các phép equality/substring thực tế phụ thuộc **equality matching rule / substring matching rule** của schema. Không tự giả định so khớp luôn phân biệt hoặc luôn không phân biệt hoa/thường.
+`*` in LDAP is not the SQL `%` operator; LDAP filters do not treat SQL `?` or `_` as default wildcards. Actual equality/substring matching depends on the schema's **equality matching rule / substring matching rule**. Do not assume matching is always case-sensitive or always case-insensitive.
 
-### 2.1. Các ký tự bắt buộc escape trong giá trị filter
+### 2.1. Characters Requiring Escaping in Filter Values
 
-Theo RFC 4515, khi một ký tự đặc biệt xuất hiện dưới vai trò **dữ liệu** của assertion value, phải biểu diễn bằng dấu gạch chéo ngược rồi đến **hai chữ số hex**:
+Under RFC 4515, when a special character appears as **data** inside an assertion value, it must be represented as a backslash followed by **two hex digits**:
 
-| Ký tự dữ liệu | Biểu diễn trong filter | Vì sao quan trọng? |
+| Data Character | Filter Representation | Why It Matters |
 | --- | --- | --- |
-| `*` | `\2a` | Không bị hiểu thành wildcard hoặc presence |
-| `(` | `\28` | Không mở một thành phần filter |
-| `)` | `\29` | Không kết thúc thành phần filter |
-| `\` | `\5c` | Không bị hiểu là phần mở đầu escape sequence |
-| NUL (`0x00`) | `\00` | Không phá chuỗi/cú pháp filter |
+| `*` | `\2a` | Not interpreted as a wildcard or presence check |
+| `(` | `\28` | Does not open a filter component |
+| `)` | `\29` | Does not close a filter component |
+| `\` | `\5c` | Not interpreted as the start of an escape sequence |
+| NUL (`0x00`) | `\00` | Does not break the filter string or syntax |
 
-Ví dụ đầu vào `A*(B)` cần được đối xử như **một giá trị**. Trong filter equality, phần giá trị được mã hóa sẽ tương tự `A\2a\28B\29`; dấu ngoặc và dấu sao không còn cấu trúc điều khiển.
+For example, input `A*(B)` must be treated as **one single value**. In an equality filter, the encoded value looks like `A\2a\28B\29`; parentheses and asterisks lose their control meaning.
 
-Cú pháp filter LDAP khác **escape DN**. Đối với DN lấy từ input, dùng `LdapName` hoặc `LdapNameBuilder`; đối với assertion value trong filter, dùng query builder/binder/filter encoder của Spring LDAP. Không dùng một cơ chế escape DN để thay cho escape LDAP filter.
+LDAP filter syntax differs from **DN escaping**. For user-supplied DNs, use `LdapName` or `LdapNameBuilder`; for assertion values in filters, use Spring LDAP's query builder, parameter binding, or filter encoders. Never substitute DN escaping for LDAP filter escaping.
 
-### 2.2. Wildcard là cú pháp, không phải dữ liệu
+### 2.2. Wildcards Are Syntax, Not Data
 
-Nếu một lập trình viên chủ ý xây dựng pattern:
+If a developer intentionally builds a pattern:
 
 ~~~text
 (cn=Al*)
 ~~~
 
-thì dấu `*` ở cuối là **cú pháp truy vấn** do ứng dụng xác định. Nhưng khi API nhận `name = "Al*"`, nghiệp vụ tìm **chính xác** `Al*`, filter đúng phải tương đương:
+then the trailing `*` is **query syntax** defined by the application. But when an API receives `name = "Al*"` and the business logic searches for the **exact** string `Al*`, the proper filter is equivalent to:
 
 ~~~text
 (cn=Al\2a)
 ~~~
 
-Một trường tìm kiếm có nhãn “Tên chứa” nên đặt hai dấu sao **ngoài** dữ liệu đã encode:
+A search field labeled "Name contains" should place two asterisks **outside** the encoded data:
 
 ~~~text
-Ứng dụng cung cấp:  (cn=* [đầu vào đã encode] *)
-Người dùng nhập:    Al*
-Filter kết quả:     (cn=*Al\2a*)
+Application provides:  (cn=* [encoded input] *)
+User enters:           Al*
+Resulting filter:      (cn=*Al\2a*)
 ~~~
 
-Hai dấu `*` ngoài cùng là wildcard được cho phép; `\2a` giữa là dấu sao do người dùng nhập và được xử lý như dữ liệu. Đó là sự phân biệt trọng tâm của toàn bài.
+The two outer `*` characters are permitted wildcards; `\2a` in the middle is the asterisk entered by the user and treated as data. That distinction is the core of this entire lesson.
 
-## 3. Mô hình dữ liệu và repository ví dụ
+## 3. Data Model and Sample Repository
 
-Giả sử `LdapContextSource` của ứng dụng có base DN `dc=example,dc=org`, còn các entry người dùng nằm dưới `ou=people`. Ví dụ dữ liệu:
+Suppose the application's `LdapContextSource` has base DN `dc=example,dc=org`, and user entries live under `ou=people`. Sample data:
 
 ~~~text
 uid=alice,ou=people,dc=example,dc=org
@@ -108,7 +108,7 @@ uid=ops,ou=people,dc=example,dc=org
   cn: Ops (Test)
 ~~~
 
-Định nghĩa entity Spring LDAP ODM:
+Spring LDAP ODM entity definition:
 
 ~~~java
 import javax.naming.Name;
@@ -156,13 +156,13 @@ public class PersonEntry {
 }
 ~~~
 
-Ở đây Java property là `commonName`, nhưng LDAP attribute là `cn` nhờ `@Attribute(name = "cn")`. Các method query dẫn xuất sẽ tham chiếu **tên property Java** (`CommonName`), không phải tùy tiện dùng tên `Cn` khi class không có property đó.
+Here the Java property is `commonName`, while the LDAP attribute is `cn` via `@Attribute(name = "cn")`. Derived query methods must reference the **Java property name** (`CommonName`), not arbitrarily use `Cn` when the class has no such property.
 
-Chú ý import `@Id` từ `org.springframework.ldap.odm.annotations.Id`, không phải `jakarta.persistence.Id`. ID repository là `javax.naming.Name` biểu diễn **DN**, không phải một string UID.
+Note the `@Id` import is `org.springframework.ldap.odm.annotations.Id`, not `jakarta.persistence.Id`. The repository ID is `javax.naming.Name` representing the **DN**, not a UID string.
 
-## 4. Query dẫn xuất: chọn rõ equality hay substring
+## 4. Derived Queries: Choosing Clearly Between Equality and Substring
 
-Spring Data LDAP hỗ trợ tạo filter từ tên phương thức repository. Một khai báo cơ bản:
+Spring Data LDAP supports generating filters from repository method names. A basic declaration:
 
 ~~~java
 import java.util.List;
@@ -170,60 +170,60 @@ import org.springframework.data.ldap.repository.LdapRepository;
 
 public interface PersonRepository extends LdapRepository<PersonEntry> {
 
-    // Tìm giá trị thuộc tính theo equality, KHÔNG có wildcard chủ ý.
+    // Searches attribute value by equality, NO intentional wildcard.
     List<PersonEntry> findByCommonName(String commonName);
 
-    // Nghiệp vụ chọn kiểu tìm kiếm prefix.
+    // Business requirement chooses prefix search.
     List<PersonEntry> findByCommonNameStartingWith(String prefix);
 
-    // Nghiệp vụ chọn kiểu tìm kiếm suffix.
+    // Business requirement chooses suffix search.
     List<PersonEntry> findByCommonNameEndingWith(String suffix);
 
-    // Nghiệp vụ chọn kiểu tìm kiếm substring.
+    // Business requirement chooses substring search.
     List<PersonEntry> findByCommonNameContaining(String fragment);
 }
 ~~~
 
-Định hướng ý nghĩa:
+Intended semantics:
 
-| Phương thức | Ý đồ | Hình dạng filter |
+| Method | Intent | Filter Shape |
 | --- | --- | --- |
-| `findByCommonName("Alice Nguyen")` | Tìm equality | `(cn=Alice Nguyen)` |
-| `findByCommonNameStartingWith("Ali")` | Bắt đầu bằng | `(cn=Ali*)` |
-| `findByCommonNameEndingWith("Nguyen")` | Kết thúc bằng | `(cn=*Nguyen)` |
-| `findByCommonNameContaining("ice")` | Chứa đoạn ký tự | `(cn=*ice*)` |
+| `findByCommonName("Alice Nguyen")` | Equality search | `(cn=Alice Nguyen)` |
+| `findByCommonNameStartingWith("Ali")` | Starts with | `(cn=Ali*)` |
+| `findByCommonNameEndingWith("Nguyen")` | Ends with | `(cn=*Nguyen)` |
+| `findByCommonNameContaining("ice")` | Contains substring | `(cn=*ice*)` |
 
-*Hình dạng filter mang tính minh họa*: Spring Data LDAP có thể bổ sung điều kiện `objectClass`, base DN và các ràng buộc từ `@Entry`. Các keyword `StartingWith`, `EndingWith`, `Containing` được định nghĩa cho **ý định substring**, trong khi tên method không có keyword biểu đạt equality.
+*Filter shapes are illustrative*: Spring Data LDAP may add `objectClass`, base DN, and constraints from `@Entry`. The keywords `StartingWith`, `EndingWith`, and `Containing` represent **substring intent**, whereas a method name with no keyword expresses equality.
 
-**Phân biệt hai tầng:** keyword `Containing` có thể quyết định wildcard nằm **trước/sau giá trị**, nhưng điều đó **không cho phép** tự động coi dấu sao *bên trong input người dùng* là wildcard. Khi yêu cầu “tìm literal `*`” mang tính bảo mật hoặc nghiệp vụ quan trọng, cần kiểm tra filter thực tế và kết quả trong **phiên bản Spring Data LDAP đang dùng**, hoặc sử dụng `@Query` với wildcard cố định và parameter binding mặc định như phần tiếp theo.
+**Distinguishing the two layers:** keywords like `Containing` may place wildcards **before/after the value**, yet that **does not allow** treating asterisks *inside user input* as wildcards automatically. When "search for literal `*`" is security- or business-critical, verify the actual generated filter and results in your **Spring Data LDAP version**, or use `@Query` with fixed wildcards and default parameter binding as shown next.
 
-`Like` là keyword khác với `Containing`/`StartingWith`/`EndingWith`. Đừng tự suy đoán `findByCommonNameLike(...)` luôn có hành vi như SQL `LIKE '%...%'`: ý nghĩa và cách encode mẫu cần đối chiếu tài liệu/version. Với nguồn input chưa tin cậy, ưu tiên phương thức có ngữ nghĩa rõ và kiểm thử ký tự đặc biệt.
+`Like` is a different keyword from `Containing`/`StartingWith`/`EndingWith`. Never assume `findByCommonNameLike(...)` always behaves like SQL `LIKE '%...%'`: check its exact semantics and pattern encoding in the docs for your version. For untrusted inputs, prefer methods with unambiguous semantics and test special characters.
 
-### 4.1. Giá trị là chuỗi, không phải filter
+### 4.1. Values Are Strings, Not Filters
 
-Một API controller có thể nhận:
+An API controller might receive:
 
 ~~~text
 GET /people?name=A*B&mode=exact
 ~~~
 
-Dù HTTP query có ký tự `*`, nếu `mode=exact`, service phải gọi:
+Even though the HTTP query contains `*`, if `mode=exact`, the service must call:
 
 ~~~java
 repository.findByCommonName("A*B");
 ~~~
 
-với mục đích **tìm giá trị literal `A*B`**, không tự chuyển sang `Like`.
+intending to **find the literal value `A*B`**, rather than switching to `Like`.
 
-Nếu `mode=startsWith`, service có thể chọn `findByCommonNameStartingWith(...)` nhưng vẫn phải áp dụng quy tắc đầu vào và giới hạn phạm vi. **Chế độ tìm kiếm** do chức năng nghiệp vụ quy định, không được tự nhận dạng wildcard từ sự xuất hiện của `*` trong chuỗi input.
+If `mode=startsWith`, the service may call `findByCommonNameStartingWith(...)` while still enforcing input rules and scope limits. The **search mode** is dictated by the business feature, never inferred from the presence of `*` in the input string.
 
-## 5. `@Query`: wildcard cố định trong filter, giá trị được bind an toàn
+## 5. `@Query`: Fixed Wildcards in Filters, Safely Bound Values
 
-Với truy vấn phức tạp không dễ suy ra từ method name, Spring Data LDAP hỗ trợ `org.springframework.data.ldap.repository.Query`.
+For complex queries not easily derived from method names, Spring Data LDAP supports `org.springframework.data.ldap.repository.Query`.
 
-### 5.1. Cú pháp wildcard thuộc mã nguồn
+### 5.1. Wildcard Syntax Owned by Source Code
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.List;
@@ -234,79 +234,79 @@ import org.springframework.data.ldap.repository.Query;
 public interface AdvancedPersonRepository
         extends LdapRepository<PersonEntry> {
 
-    // Equality: mặc định encode ký tự đặc biệt của ?0.
+    // Equality: escapes special characters in ?0 by default.
     @Query("(&(objectClass=inetOrgPerson)(cn=?0))")
     List<PersonEntry> findExactName(String literalName);
 
-    // "Chứa": 2 wildcard nằm trong annotation, không lấy từ user.
+    // "Contains": 2 wildcards live inside the annotation, not from user input.
     @Query("(&(objectClass=inetOrgPerson)(cn=*?0*))")
     List<PersonEntry> findNameContainingLiteral(String fragment);
 
-    // "Bắt đầu bằng": wildcard chỉ do ứng dụng đặt ở cuối.
+    // "Starts with": wildcard placed only at the end by the application.
     @Query("(&(objectClass=inetOrgPerson)(cn=?0*))")
     List<PersonEntry> findNameStartingWithLiteral(String prefix);
 
-    // Presence: dấu * ở đây biểu đạt tồn tại thuộc tính.
+    // Presence: * here checks attribute existence.
     @Query("(&(objectClass=inetOrgPerson)(mail=*))")
     List<PersonEntry> findPeopleWithMail();
 }
 ~~~
 
-Theo tài liệu Spring Data LDAP, **tham số String được bind trực tiếp** vào truy vấn `@Query` được mã hóa mặc định (tài liệu mô tả theo RFC 2254; cú pháp filter LDAP hiện đại được chuẩn hóa trong RFC 4515). Bởi vậy, trong ví dụ:
+According to Spring Data LDAP documentation, **String parameters bound directly** to `@Query` queries are encoded by default (the docs cite RFC 2254; modern LDAP filter syntax is standardized in RFC 4515). Thus, in the example:
 
-- Gọi `findExactName("A*B")` cần có ý nghĩa **literal** `(cn=A\2aB)`.
-- Gọi `findNameContainingLiteral("A*B")` cần có ý nghĩa **chứa literal** `(cn=*A\2aB*)`.
-- Gọi `findNameStartingWithLiteral("A*")` cần có ý nghĩa **prefix có literal sao** `(cn=A\2a*)`.
-- `findPeopleWithMail()` dùng `(mail=*)` **cố định** để kiểm tra thuộc tính có tồn tại, không có input để escape.
+- Calling `findExactName("A*B")` means **literal** `(cn=A\2aB)`.
+- Calling `findNameContainingLiteral("A*B")` means **contains literal** `(cn=*A\2aB*)`.
+- Calling `findNameStartingWithLiteral("A*")` means **prefix containing literal asterisk** `(cn=A\2a*)`.
+- `findPeopleWithMail()` uses a **fixed** `(mail=*)` to check attribute existence, with no input to escape.
 
-Cả tên attribute, `objectClass` và vị trí wildcard trong annotation đều **do lập trình viên định nghĩa**, còn `?0` biểu thị một **giá trị dữ liệu**.
+Attribute names, `objectClass`, and wildcard positions inside the annotation are **defined by the developer**, while `?0` represents a **data value**.
 
-`@Query` cũng hỗ trợ tham số đặt tên, ví dụ `:name` (khi cấu hình/annotation tham số đúng); chỉ mục `?0` trong ví dụ làm rõ ranh giới cú pháp và dữ liệu mà không phụ thuộc tên tham số biên dịch.
+`@Query` also supports named parameters, such as `:name` (with matching parameter configuration/annotations); positional `?0` in the example clarifies the boundary between syntax and data regardless of parameter compilation names.
 
-### 5.2. Đừng thay bind parameter bằng nối chuỗi
+### 5.2. Never Replace Bind Parameters with String Concatenation
 
-**Sai** khi dựng filter thẳng từ input:
+**Wrong** to build filters directly from input:
 
 ~~~java
-// KHÔNG DÙNG trong ứng dụng nhận input chưa tin cậy.
+// DO NOT USE in applications accepting untrusted input.
 String unsafeFilter =
     "(&(objectClass=inetOrgPerson)(cn=*" + userText + "*))";
 ~~~
 
-Nếu `userText="*"`, filter trở thành `(cn=***)`, có thể mở rộng phạm vi thành **rất nhiều entry** thay vì tìm tên chứa dấu sao thật. Nếu chứa dấu ngoặc hoặc cú pháp filter khác, việc nối chuỗi có thể làm hỏng cú pháp hoặc dẫn đến **LDAP injection**.
+If `userText="*"`, the filter becomes `(cn=***)`, potentially expanding the match scope to **huge numbers of entries** instead of names containing a literal asterisk. If it contains parentheses or other filter syntax, string concatenation can corrupt syntax or cause **LDAP injection**.
 
-**Đúng:** dùng placeholder bind được encoder xử lý:
+**Right:** use bound placeholders handled by the encoder:
 
 ~~~java
 @Query("(&(objectClass=inetOrgPerson)(cn=*?0*))")
 List<PersonEntry> findNameContainingLiteral(String userText);
 ~~~
 
-Không tự gọi một hàm escape rồi chuyển tiếp vào API đã tự encode mà không hiểu cơ chế, vì có thể gây **double escaping** và biến dấu gạch chéo thành dữ liệu literal ngoài ý muốn. Phải phân công **một nơi chịu trách nhiệm mã hóa** và kiểm thử filter tạo ra.
+Do not manually call an escape helper and then pass the result into an API that already auto-encodes, unless you understand the mechanism—doing so can cause **double escaping** and turn backslashes into unintended literal characters. Assign **one single layer responsible for encoding** and verify the generated filter in tests.
 
-### 5.3. SpEL và property placeholder có ngoại lệ nguy hiểm
+### 5.3. SpEL and Property Placeholders Have Dangerous Exceptions
 
-Tài liệu Spring Data LDAP nêu rõ: **giá trị lấy từ SpEL expressions hoặc property placeholders trong `@Query` không được tự động escape như tham số bind trực tiếp**.
+The Spring Data LDAP documentation explicitly states: **values resolved from SpEL expressions or property placeholders in `@Query` are not automatically escaped like directly bound parameters**.
 
 ~~~java
-// Không nên dùng kiểu này với input chưa tin cậy:
+// Avoid using this pattern with untrusted input:
 @Query("(cn=?#{[0]})")
 List<PersonEntry> unsafeSpel(String name);
 
-// Nên dùng direct binding:
+// Prefer direct binding:
 @Query("(cn=?0)")
 List<PersonEntry> safeBinding(String name);
 ~~~
 
-Biểu thức SpEL không phải tương đương về tính an toàn với `?0`. Nếu thực sự cần SpEL, phải đảm bảo **giá trị kết quả đã được mã hóa đúng cho LDAP filter** và kiểm thử. Tương tự, property placeholder chỉ phù hợp với cấu hình được kiểm soát và cần xem xét escaping riêng; không đưa input HTTP trực tiếp vào một filter template.
+A SpEL expression is not equivalent in safety to `?0`. If you genuinely need SpEL, ensure **the resulting value is properly LDAP-filter encoded** and test it. Similarly, property placeholders are only suitable for controlled configuration and require separate escaping review; never feed HTTP input straight into a filter template.
 
-## 6. `@LdapEncode`: khi nào được phép giữ dấu `*`?
+## 6. `@LdapEncode`: When Is Keeping `*` Allowed?
 
-Trong các phiên bản Spring Data LDAP hỗ trợ `@LdapEncode`, một tham số `@Query` có thể chỉ định encoder riêng.
+In Spring Data LDAP versions supporting `@LdapEncode`, a `@Query` parameter can specify a custom encoder.
 
-**Mặc định** là mã hóa các ký tự đặc biệt, bao gồm `*`, để dùng giá trị như dữ liệu. Nhưng `LdapEncoder.LikeEncoder` có chủ đích **giữ dấu `*` trong input** để chúng trở thành wildcard.
+The **default** escapes special characters, including `*`, so the value is treated as data. However, `LdapEncoder.LikeEncoder` intentionally **preserves `*` characters in the input** so they act as wildcards.
 
-Ví dụ về chế độ dành cho **pattern đã được chính ứng dụng tin cậy xây dựng**:
+Example for a mode restricted to **patterns constructed by trusted application logic**:
 
 ~~~java
 import java.util.List;
@@ -326,32 +326,32 @@ public interface TrustedPatternRepository
 }
 ~~~
 
-Ví dụ gọi:
+Example call:
 
 ~~~java
-// Pattern nội bộ đã được duyệt: wildcard cuối có ý nghĩa prefix.
+// Approved internal pattern: trailing wildcard gives prefix semantics.
 repository.findByApprovedPattern("Alice*");
 ~~~
 
-Khi dùng `LikeEncoder`, ký tự `*` trong tham số được giữ lại. Đây là **quyền mở rộng ngữ nghĩa truy vấn**. Nếu nhận trực tiếp `request.getParameter("name")` rồi gọi `findByApprovedPattern`, người dùng có thể thay đổi phạm vi khớp bằng cách nhập `*` ở bất kỳ vị trí nào.
+When using `LikeEncoder`, `*` characters in the parameter are preserved. This grants **query-semantics expansion power**. If you take `request.getParameter("name")` straight into `findByApprovedPattern`, users can alter match scope by typing `*` anywhere.
 
-**Không dùng `LikeEncoder` như lựa chọn mặc định cho người dùng cuối.** Chỉ sử dụng nó khi một luồng nghiệp vụ có hợp đồng pattern cụ thể, giới hạn rõ các vị trí wildcard, độ dài, số lượng wildcard và quyền truy vấn.
+**Never use `LikeEncoder` as the default for end-user input.** Use it only when a business workflow has a strict pattern contract limiting wildcard positions, length, wildcard count, and query permissions.
 
-Một chính sách pattern có thể quy định:
+A pattern policy might specify:
 
-- Người dùng chỉ chọn một trong ba chế độ: `EXACT`, `PREFIX`, `CONTAINS`; **không được tự gửi raw LDAP filter**.
-- Ở chế độ `PREFIX`, hệ thống nhận đoạn prefix như **dữ liệu literal**, sau đó tự thêm đúng một wildcard ở cuối.
-- Nếu nghiệp vụ thật sự cần người dùng viết pattern, phải có parser/validator tách các đoạn literal và wildcard được phép, không cho phép tạo cấu trúc LDAP filter tự do.
-- Các tên attribute được tìm phải thuộc **allowlist** do ứng dụng định nghĩa.
-- Search phải có giới hạn base, scope, thời gian và số entry.
+- Users can only pick one of three modes: `EXACT`, `PREFIX`, `CONTAINS`; **they cannot submit raw LDAP filters**.
+- In `PREFIX` mode, the system receives the prefix as **literal data**, then appends exactly one trailing wildcard itself.
+- If a feature truly requires user-authored patterns, a parser/validator must separate literal segments from allowed wildcards without permitting arbitrary LDAP filter syntax.
+- Searchable attribute names must come from an application-defined **allowlist**.
+- Searches must enforce base, scope, time, and entry count limits.
 
-`@LdapEncode` chỉ áp dụng cho **tham số được bind trực tiếp trong truy vấn `@Query`**, không áp dụng cho derived query hoặc các value expression như SpEL/property placeholders. Đừng cho rằng chỉ cần gắn annotation này ở mọi nơi là mọi biểu thức đã được xử lý an toàn.
+`@LdapEncode` applies only to **directly bound parameters in `@Query` queries**, not to derived queries or value expressions like SpEL/property placeholders. Do not assume simply placing this annotation everywhere safely handles all expressions.
 
-## 7. `LdapTemplate` và các lớp filter: `is` khác `like`
+## 7. `LdapTemplate` and Filter Classes: `is` vs. `like`
 
-Khi cần query động hoặc tự quản lý base DN, search scope, attribute selection và count/time limit, `LdapTemplate` với `LdapQueryBuilder` cung cấp một cách tiếp cận khác.
+When you need dynamic queries or direct control over base DN, search scope, attribute selection, and count/time limits, `LdapTemplate` with `LdapQueryBuilder` provides an alternative approach.
 
-### 7.1. Equality an toàn với `.is(...)`
+### 7.1. Safe Equality with `.is(...)`
 
 ~~~java
 import java.util.List;
@@ -388,13 +388,13 @@ public class PeopleSearchService {
 }
 ~~~
 
-Với `literalName="A*B"`, `.is(...)` xem giá trị như dữ liệu equality và áp dụng escaping phù hợp. `objectClass` và `cn` là **tên thuộc tính tĩnh** trong mã nguồn, không phải tham số tự do do người dùng chọn.
+With `literalName="A*B"`, `.is(...)` treats the value as equality data and applies proper escaping. `objectClass` and `cn` are **static attribute names** in source code, not user-chosen freeform parameters.
 
-Giới hạn `countLimit` và `timeLimit` giúp kiểm soát truy vấn; server vẫn có giới hạn riêng. Một query thành công không có nghĩa ứng dụng có thể đọc toàn bộ directory hoặc vượt qua ACL.
+`countLimit` and `timeLimit` help bound queries; the server still enforces its own limits. A successful query does not mean the application can read the entire directory or bypass ACLs.
 
-### 7.2. `.like(...)` dành cho mẫu có wildcard được chủ ý
+### 7.2. `.like(...)` Is for Intentional Wildcard Patterns
 
-Spring LDAP hỗ trợ:
+Spring LDAP supports:
 
 ~~~java
 LdapQuery patternQuery = query()
@@ -402,13 +402,13 @@ LdapQuery patternQuery = query()
     .where("cn").like("A*B");
 ~~~
 
-Theo tài liệu Spring LDAP, `.like("A*B")` cố ý tạo substring filter tương tự `(cn=A*B)`. Dấu `*` trong chuỗi cung cấp cho `.like(...)` **không bị escape theo cách của equality**. Vì vậy, `.like(userInput)` **không phải** cách triển khai an toàn cho trường tìm kiếm literal tùy ý.
+According to Spring LDAP documentation, `.like("A*B")` intentionally generates a substring filter equivalent to `(cn=A*B)`. The `*` in the string passed to `.like(...)` is **not escaped as in equality**. Therefore, `.like(userInput)` is **not** a safe implementation for an arbitrary literal search field.
 
-API `.whitespaceWildcardsLike(...)` còn cố tình biến khoảng trắng thành wildcard khi xây dựng filter. Đây cũng là **một thay đổi ngữ nghĩa có chủ ý**, không thích hợp nếu người dùng mong so khớp nguyên văn cả dấu cách.
+The `.whitespaceWildcardsLike(...)` API even deliberately turns whitespace into wildcards when building the filter. That is also an **intentional semantic transformation**, unsuitable if the user expects exact matching including spaces.
 
-### 7.3. `EqualsFilter` và `LikeFilter`
+### 7.3. `EqualsFilter` and `LikeFilter`
 
-Hai lớp filter minh họa rõ khác biệt:
+Two filter classes clearly illustrate the difference:
 
 ~~~java
 import org.springframework.ldap.filter.EqualsFilter;
@@ -416,32 +416,32 @@ import org.springframework.ldap.filter.LikeFilter;
 
 String literal = "A*B";
 
-// Dữ liệu literal: dấu * được escape.
+// Literal data: * is escaped.
 String exact = new EqualsFilter("cn", literal).encode();
 
-// Pattern có chủ ý: dấu * giữ lại ý nghĩa wildcard.
+// Intentional pattern: * keeps wildcard semantics.
 String pattern = new LikeFilter("cn", "A*B").encode();
 ~~~
 
-Kết quả filter có ý nghĩa:
+Resulting filter semantics:
 
 ~~~text
 exact   = (cn=A\2aB)
 pattern = (cn=A*B)
 ~~~
 
-Theo JavaDoc Spring LDAP, `LikeFilter` cho phép chỉ định wildcard bằng cách **không escape dấu `*`**. Vì vậy, đừng dùng `LikeFilter("cn", requestValue)` nếu request được hiểu là dữ liệu bình thường. Khi cần toán tử substring, hãy chọn cách đặt wildcard do ứng dụng kiểm soát và mã hóa phần literal còn lại.
+According to Spring LDAP Javadoc, `LikeFilter` permits specifying wildcards by **not escaping `*`**. Therefore, never use `LikeFilter("cn", requestValue)` when the request is meant as plain data. When you need substring operators, place wildcards under application control and encode the literal parts.
 
-### 7.4. Dùng `filter(format, params)` khi cần wildcard tĩnh
+### 7.4. Using `filter(format, params)` When Static Wildcards Are Needed
 
-Một cách tránh nhầm lẫn là cố định wildcard trong **filter template** còn giá trị được truyền như parameter:
+One way to avoid confusion is fixing wildcards in a **filter template** while passing values as parameters:
 
 ~~~java
 import org.springframework.ldap.query.LdapQuery;
 
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
 
-// Cú pháp {0} thuộc template của Spring LDAP, không phải raw filter user.
+// {0} syntax belongs to Spring LDAP templates, not raw user filters.
 LdapQuery containsLiteral = query()
     .base("ou=people")
     .attributes("uid", "cn")
@@ -453,13 +453,13 @@ LdapQuery containsLiteral = query()
     );
 ~~~
 
-Theo tài liệu Spring LDAP, overload `filter(String filterFormat, String... params)` thực hiện mã hóa tham số trước khi chèn vào filter template. Với `userFragment="*"`, kết quả mong muốn là tìm **literal sao** trong `cn`, không biến đoạn input này thành wildcard. Cần kiểm thử đúng phiên bản thư viện.
+According to Spring LDAP documentation, the `filter(String filterFormat, String... params)` overload encodes parameters before substituting them into the filter template. With `userFragment="*"`, the intended result searches for a **literal asterisk** inside `cn` without turning that input into a wildcard. Verify against your exact library version.
 
-**Cẩn thận overload:** `filter(String hardcodedFilter)` nhận **một chuỗi filter thô**, không thay đổi nó, và **không phù hợp** để dựng filter bằng cách nối dữ liệu người dùng. Builder cũng không cho phép tùy ý trộn nhánh `.filter(...)` với `.where(...)` trên cùng query; chọn một kiểu xây dựng filter và dùng nhất quán.
+**Watch out for overloads:** `filter(String hardcodedFilter)` accepts a **raw filter string**, leaves it unaltered, and is **unsuitable** for building filters by concatenating user input. The builder also does not allow freely mixing `.filter(...)` with `.where(...)` on the same query; pick one filter-building style and use it consistently.
 
-## 8. Thiết kế API phân biệt ba chế độ tìm kiếm
+## 8. Designing an API That Separates Three Search Modes
 
-Thay vì để người dùng nhập filter LDAP, API có thể nhận một **mode** rõ ràng:
+Instead of letting users enter LDAP filters, an API can accept an explicit **mode**:
 
 ~~~text
 GET /directory/people?mode=EXACT&q=A%2AB
@@ -467,9 +467,9 @@ GET /directory/people?mode=PREFIX&q=Ali
 GET /directory/people?mode=CONTAINS&q=ice
 ~~~
 
-`%2A` là cách biểu diễn dấu `*` ở **tầng URL**, không phải LDAP filter escape `\2a`. Phần xử lý HTTP sẽ decode query parameter, rồi dịch vụ Java **mới thực hiện encode LDAP filter**. Hai tầng mã hóa hoàn toàn khác nhau.
+`%2A` is the **URL-layer** encoding for `*`, not LDAP filter escaping `\2a`. The HTTP layer decodes the query parameter first, and only then does the Java service **perform LDAP filter encoding**. The two encoding layers are completely separate.
 
-Ví dụ một service chỉ cung cấp ba chế độ, không nhận raw filter:
+Example of a service offering only three modes and accepting no raw filters:
 
 ~~~java
 import java.util.List;
@@ -488,13 +488,13 @@ public class SafePersonSearch {
 
     public List<PersonEntry> search(SearchMode mode, String rawInput) {
         if (mode == null || rawInput == null) {
-            throw new IllegalArgumentException("Thiếu chế độ/từ khóa");
+            throw new IllegalArgumentException("Missing mode or search term");
         }
 
         String term = rawInput.strip();
 
         if (term.isBlank() || term.length() > 80) {
-            throw new IllegalArgumentException("Từ khóa không hợp lệ");
+            throw new IllegalArgumentException("Invalid search term");
         }
 
         return switch (mode) {
@@ -506,58 +506,58 @@ public class SafePersonSearch {
 }
 ~~~
 
-**Đây là giới hạn nghiệp vụ**, không phải thao tác escape: `.strip()` thay đổi dữ liệu đầu vào. Nếu hệ thống cho phép tên chứa khoảng trắng có ý nghĩa ở đầu/cuối, đừng `.strip()` một cách tự động ở chế độ `EXACT`; phải định nghĩa hợp đồng canonicalization phù hợp. Ngoài ra, giới hạn 80 ký tự là ví dụ, không thay thế chính sách thực tế.
+**This is a business rule**, not an escaping step: `.strip()` alters the input data. If your system allows meaningful leading/trailing spaces in names, do not automatically call `.strip()` in `EXACT` mode; define an appropriate canonicalization contract instead. Furthermore, the 80-character limit is illustrative and does not replace real policy.
 
-Những điểm an toàn:
+Security highlights:
 
-1. Enum `SearchMode` chỉ cho phép các chức năng đã thiết kế; **không nhận cả filter/attribute name** từ caller.
-2. Input được truyền vào **tham số bind thông thường**, không dùng `LikeEncoder` hay SpEL chưa encode.
-3. Dấu `*`, `(`, `)` người dùng nhập vẫn là **dữ liệu** trong cả ba chế độ.
-4. `PREFIX` và `CONTAINS` là **ngữ nghĩa do ứng dụng chọn**, không phải tự động “nâng quyền” khi user nhập wildcard.
-5. Phân quyền LDAP server, giới hạn count/time, base DN và rate limiting vẫn cần cho các search rộng.
+1. The `SearchMode` enum allows only designed operations; **no filter syntax or attribute name** is accepted from the caller.
+2. Input is passed via **standard bound parameters**, without `LikeEncoder` or unencoded SpEL.
+3. User-supplied `*`, `(`, `)` characters remain **data** in all three modes.
+4. `PREFIX` and `CONTAINS` are **application-chosen semantics**, never an automatic "privilege escalation" triggered when a user enters a wildcard.
+5. LDAP server authorization, count/time limits, base DN, and rate limiting are still necessary for broad searches.
 
-### 8.1. Rủi ro truy vấn rộng dù escaping đã đúng
+### 8.1. Broad-Query Risks Even When Escaping Is Correct
 
-Escaping chống LDAP injection không tự ngăn một truy vấn **hợp lệ nhưng quá rộng**. Ví dụ `CONTAINS` với một ký tự như `"a"` có thể trả rất nhiều entry. Chuỗi trống trong template `(cn=*{0}*)` có thể tạo `(cn=**)`, khiến filter mang ý nghĩa gần như không ràng buộc.
+Escaping against LDAP injection does not automatically prevent a **valid yet overly broad** query. For example, `CONTAINS` with a single letter like `"a"` can return huge numbers of entries. An empty string in `(cn=*{0}*)` can produce `(cn=**)`, leaving the filter practically unconstrained.
 
-Vì vậy cần:
+Therefore, you should:
 
-- Từ chối input rỗng/độ dài quá ngắn ở chế độ substring nếu nghiệp vụ không cho phép.
-- Giới hạn phạm vi nhánh `ou=people` thay vì `dc=example,dc=org` khi không cần toàn directory.
-- Giới hạn số kết quả, timeout và số request mỗi người dùng.
-- Chỉ lấy `uid`, `cn` khi danh sách không cần `jpegPhoto` hoặc thuộc tính nhạy cảm.
-- Ghi nhận kết quả bị cắt/giới hạn rõ ràng; không trình bày một tập kết quả một phần như toàn bộ dữ liệu.
-- Dùng Paged Results Control khi cần xử lý dữ liệu lớn và server hỗ trợ, nhưng không xem paging là biện pháp bảo mật thay cho ACL.
+- Reject empty or overly short inputs in substring modes unless business logic requires them.
+- Scope searches to `ou=people` rather than `dc=example,dc=org` when the whole directory is unnecessary.
+- Limit result counts, timeouts, and per-user request rates.
+- Fetch only `uid` and `cn` when list views do not need `jpegPhoto` or sensitive attributes.
+- Surface truncated/limited results clearly; never present a partial result set as complete data.
+- Use the Paged Results Control when processing large datasets on supporting servers, without treating pagination as a security substitute for ACLs.
 
-## 9. Ma trận ví dụ: literal input so với wildcard có chủ ý
+## 9. Example Matrix: Literal Input vs. Intentional Wildcard
 
-Giả sử dữ liệu có hai entry:
+Suppose the data contains two entries:
 
 ~~~text
 cn: A*B
 cn: AxxB
 ~~~
 
-| Mong muốn | Tham số đầu vào | Filter hợp lệ về ý nghĩa | Entry dự kiến khớp |
+| Goal | Input Parameter | Semantically Valid Filter | Expected Matching Entries |
 | --- | --- | --- | --- |
-| Tìm tên đúng `A*B` | Literal `A*B` | `(cn=A\2aB)` | `A*B` |
-| Tìm tên có dạng A ... B | Pattern được ứng dụng cho phép `A*B` | `(cn=A*B)` | `A*B`, `AxxB` |
-| Tìm tên chứa dấu `*` | Literal `*` trong chế độ CONTAINS | `(cn=*\2a*)` | `A*B` |
-| Tìm `cn` có tồn tại | Không có tham số | `(cn=*)` | Cả hai |
-| Tìm prefix literal `A*` | Literal `A*` trong chế độ PREFIX | `(cn=A\2a*)` | `A*B` |
-| Tìm prefix `A` | Literal `A` trong chế độ PREFIX | `(cn=A*)` | Cả hai |
-| Tìm tên chứa dấu ngoặc | Literal `(Test)` | `(cn=*\28Test\29*)` | Tên chứa `(Test)` |
-| Tìm một dấu `\` literal | Literal backslash | `(cn=*\5c*)` | Tên chứa dấu backslash |
+| Find exact name `A*B` | Literal `A*B` | `(cn=A\2aB)` | `A*B` |
+| Find names matching A ... B | Application-approved pattern `A*B` | `(cn=A*B)` | `A*B`, `AxxB` |
+| Find names containing `*` | Literal `*` in CONTAINS mode | `(cn=*\2a*)` | `A*B` |
+| Find entries where `cn` exists | No parameter | `(cn=*)` | Both |
+| Find literal prefix `A*` | Literal `A*` in PREFIX mode | `(cn=A\2a*)` | `A*B` |
+| Find prefix `A` | Literal `A` in PREFIX mode | `(cn=A*)` | Both |
+| Find names containing parentheses | Literal `(Test)` | `(cn=*\28Test\29*)` | Names containing `(Test)` |
+| Find a literal `\` | Literal backslash | `(cn=*\5c*)` | Names containing backslash |
 
-Đây là **ngữ nghĩa filter**, không phải cam kết số lượng record chính xác trên mọi server. LDAP matching rules, normalization, ACL và các entry khác có thể ảnh hưởng kết quả thật; bảng sử dụng cây ví dụ đơn giản để làm nổi bật escaping.
+These represent **filter semantics**, not a guarantee of exact record counts across every server. LDAP matching rules, normalization, ACLs, and other entries can affect real results; the table uses a simple tree to highlight escaping.
 
-## 10. Kiểm thử hồi quy để chống wildcard injection
+## 10. Regression Testing Against Wildcard Injection
 
-Chỉ unit test “method đã được gọi” không chứng minh được filter LDAP đã được encode chính xác. Nên có **integration test với LDAP server nhúng hoặc container**, dữ liệu fixture và schema tương ứng.
+A unit test asserting only that "the method was called" does not prove LDAP filters were encoded properly. You need **integration tests against an embedded or containerized LDAP server** with matching fixtures and schemas.
 
-### 10.1. Fixture kiểm thử
+### 10.1. Test Fixtures
 
-Ví dụ LDIF (trong môi trường test cô lập):
+Example LDIF (in an isolated test environment):
 
 ~~~ldif
 dn: uid=literal-star,ou=people,dc=example,dc=org
@@ -588,9 +588,9 @@ cn: Ops (Test)
 sn: Test
 ~~~
 
-Giả sử `dc=example,dc=org` và `ou=people` đã tồn tại. LDIF ở trên chỉ gồm **các entry con**, tránh import trùng root và OU nếu server/bootstrap đã tạo sẵn.
+Assume `dc=example,dc=org` and `ou=people` already exist. The LDIF above includes only **child entries**, avoiding duplicate-root/OU import failures if the server/bootstrap already created them.
 
-### 10.2. Test repository dùng đúng parameter binding
+### 10.2. Repository Tests Using Proper Parameter Binding
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -645,109 +645,109 @@ class WildcardRepositoryIT {
 }
 ~~~
 
-Để test chạy được, phải cấu hình profile `ldap-test` với `ContextSource`, schema, data fixture và repository scanning. Các assert dùng `containsExactlyInAnyOrder`, vì thứ tự LDAP Search **không được đảm bảo** nếu không có cơ chế sort rõ ràng.
+For tests to run, the `ldap-test` profile must configure `ContextSource`, schema, fixture data, and repository scanning. Assertions use `containsExactlyInAnyOrder` because LDAP search order is **not guaranteed** without explicit sorting.
 
-Nếu test trả thêm `substring-test` khi đầu vào exact là `A*B` hoặc khi tìm tên chứa literal `*`, có khả năng filter đang giữ dấu sao của user làm wildcard. Đây là dấu hiệu phải xem lại cách bind/encoder, không nên chỉ sửa assert để test xanh.
+If a test unexpectedly returns `substring-test` for exact input `A*B` or when searching for a literal `*`, the filter is likely treating the user's asterisk as a wildcard. That signals you must fix the binding/encoder setup rather than relaxing assertions to make tests pass.
 
-### 10.3. Các ca tấn công và input bất thường
+### 10.3. Attack Cases and Unusual Inputs
 
-Một bộ test tốt cần phân loại:
+A solid test suite should categorize cases:
 
-| Input | Chế độ | Kỳ vọng an toàn |
+| Input | Mode | Safe Expectation |
 | --- | --- | --- |
-| `*` | EXACT | Chỉ khớp giá trị đúng một dấu sao, không biến thành presence |
-| `*` | CONTAINS | Tìm thuộc tính có **ký tự sao thật** |
-| `A*B` | EXACT | Chỉ đúng literal `A*B`, không khớp `AxxB` |
-| `A*` | PREFIX | Prefix chứa dấu sao literal, rồi mới đến wildcard của ứng dụng |
-| `(` và `)` | EXACT/CONTAINS | Là nội dung ký tự, không tạo cấu trúc filter |
-| Dấu `\` | EXACT | Escape `\5c`, không cho input tự tạo `\2a` |
-| Chuỗi chứa NUL | EXACT | Được encode đúng hoặc bị từ chối bởi chính sách input |
-| Chuỗi rỗng | CONTAINS | Bị từ chối theo quy tắc nghiệp vụ, không tạo truy vấn toàn thư mục |
-| Chuỗi rất dài | Mọi mode | Bị giới hạn trước truy vấn để bảo vệ server |
-| Input mô phỏng filter `*)(|(uid=*))` | EXACT | Không thay cấu trúc filter hoặc mở rộng kết quả |
+| `*` | EXACT | Matches only a single literal asterisk, does not become presence |
+| `*` | CONTAINS | Finds attributes containing a **literal asterisk** |
+| `A*B` | EXACT | Matches only literal `A*B`, not `AxxB` |
+| `A*` | PREFIX | Prefix with literal asterisk, followed by application wildcard |
+| `(` and `)` | EXACT/CONTAINS | Treated as character content, does not alter filter structure |
+| `\` | EXACT | Escaped as `\5c`, does not let input forge `\2a` |
+| String with NUL | EXACT | Properly encoded or rejected by input policy |
+| Empty string | CONTAINS | Rejected by business rules, does not run directory-wide query |
+| Very long string | All modes | Bounded prior to querying to protect the server |
+| Filter-shaped input `*)(|(uid=*))` | EXACT | Does not alter filter structure or broaden results |
 
-Ngoài việc assert số lượng entry, với LDAP integration test nên so sánh kết quả **bằng DN/UID** và dùng dữ liệu đủ phân biệt literal/substring. Kiểm thử riêng một tên không chứa ký tự đặc biệt không phát hiện được lỗi escaping.
+Beyond asserting entry counts, LDAP integration tests should verify results **by DN/UID** using data that distinguishes literal matches from substrings. Testing only plain names without special characters will miss escaping bugs.
 
-Nếu kiểm tra log/debug filter, không đưa dữ liệu người dùng hoặc toàn bộ danh sách DN lên nơi công khai; chỉ ghi metadata an toàn và có chính sách giữ log. Không dùng tài khoản quản trị để chạy search production.
+When inspecting filter logs/debug output, never expose user data or full DN lists publicly; log only safe metadata under a proper retention policy. Never use admin accounts to execute production searches.
 
-## 11. Những sai lầm dễ gặp
+## 11. Common Mistakes
 
-| Sai lầm | Hậu quả | Hướng thay thế |
+| Mistake | Consequence | Alternative |
 | --- | --- | --- |
-| Gọi `.like(input)` cho trường tìm nguyên văn | Dấu `*` của người dùng được hiểu là wildcard | Dùng `.is(input)` hoặc bind parameter mặc định |
-| Ghép `"(cn=*" + input + "*)"` | LDAP injection, filter sai hoặc mở rộng kết quả | `@Query` wildcard tĩnh + `?0`/`:name` được bind |
-| Dùng `LikeFilter` cho mọi giá trị | Không escape ký tự `*` theo nghĩa dữ liệu | Dùng `EqualsFilter` cho equality |
-| Dùng `@LdapEncode(LikeEncoder.class)` với input HTTP | Input `*` điều khiển phạm vi khớp | Chỉ áp dụng cho pattern đã được kiểm soát/được duyệt |
-| Nghĩ `Like` là SQL `LIKE` | Sai cú pháp và mong đợi wildcard | Đọc keyword của LDAP và kiểm thử filter thực tế |
-| Dùng SpEL `?#{[0]}` thay `?0` | Giá trị SpEL không tự được escape | Prefer direct bound parameters |
-| Nhầm URL-encoding `%2A` với LDAP escaping `\2a` | Ký tự được giải mã ở tầng sai | Xử lý URL và LDAP filter ở hai tầng riêng |
-| Tự escape trước rồi dùng binder | Double escaping, tìm không ra literal mong muốn | Một tầng encoder duy nhất và integration test |
-| Cho caller chọn tên LDAP attribute tùy ý | Truy vấn thuộc tính không được dự kiến/cho phép | Allowlist thuộc tính ở code |
-| Dùng `(cn=*)` để tìm literal `*` | Trả mọi entry có thuộc tính `cn` | Dùng `(cn=\2a)` hoặc `(cn=*\2a*)` |
-| Dùng DN escape cho filter value | Sai ngữ nghĩa escaping | DN dùng `LdapNameBuilder`; filter dùng binder/filter encoder |
-| Search `CONTAINS` quá rộng không giới hạn | Quá tải directory và có thể lộ nhiều dữ liệu | Base hẹp, ACL, count/time limits, rate limit và kiểm thử |
+| Calling `.like(input)` for literal search fields | User `*` is treated as a wildcard | Use `.is(input)` or default parameter binding |
+| Concatenating `"(cn=*" + input + "*)"` | LDAP injection, broken filter, or broadened results | Static wildcards in `@Query` + bound `?0`/`:name` |
+| Using `LikeFilter` for all values | Fails to escape `*` as literal data | Use `EqualsFilter` for equality |
+| Using `@LdapEncode(LikeEncoder.class)` with HTTP input | Input `*` controls matching scope | Apply only to controlled/approved patterns |
+| Assuming `Like` equals SQL `LIKE` | Wrong syntax and wildcard expectations | Read LDAP keywords and test actual filters |
+| Using SpEL `?#{[0]}` instead of `?0` | SpEL values are not auto-escaped | Prefer direct bound parameters |
+| Confusing URL encoding `%2A` with LDAP escaping `\2a` | Characters decoded at the wrong layer | Handle URL and LDAP filter layers separately |
+| Pre-escaping manually before calling a binder | Double escaping, literal searches fail to match | Use a single encoding layer and integration tests |
+| Letting callers pick arbitrary LDAP attributes | Queries unintended or restricted attributes | Allowlist attributes in code |
+| Using `(cn=*)` to search for literal `*` | Returns every entry having `cn` | Use `(cn=\2a)` or `(cn=*\2a*)` |
+| Using DN escaping for filter values | Wrong escaping semantics | Use `LdapNameBuilder` for DNs; binder/filter encoders for filters |
+| Unbounded broad `CONTAINS` searches | Overloads directory and risks exposing excessive data | Narrow base, ACLs, count/time limits, rate limits, and testing |
 
-## 12. Quy trình triển khai một chức năng tìm kiếm an toàn
+## 12. Workflow for Implementing Safe Search
 
 ~~~mermaid
 flowchart TD
-    A["Nhận request q + chế độ tìm kiếm"] --> B{"Mode hợp lệ?"}
-    B -->|Không| C["Từ chối request"]
-    B -->|Có| D["Kiểm tra độ dài, rỗng, quyền nghiệp vụ"]
+    A["Receive request q + search mode"] --> B{"Valid mode?"}
+    B -->|No| C["Reject request"]
+    B -->|Yes| D["Check length, blank, business permissions"]
     D --> E{"EXACT / PREFIX / CONTAINS"}
     E -->|EXACT| F["Equality + bind literal"]
-    E -->|PREFIX| G["Wildcard ứng dụng ở cuối + bind literal"]
-    E -->|CONTAINS| H["Wildcard ứng dụng ở hai đầu + bind literal"]
-    F --> I["Thực hiện query trong base/ACL/limits"]
+    E -->|PREFIX| G["Application trailing wildcard + bind literal"]
+    E -->|CONTAINS| H["Application outer wildcards + bind literal"]
+    F --> I["Execute query within base/ACL/limits"]
     G --> I
     H --> I
-    I --> J["Nhận và xác minh kết quả"]
-    J --> K["Log metadata an toàn, không log filter nhạy cảm"]
+    I --> J["Receive and verify results"]
+    J --> K["Log safe metadata, do not log sensitive filters"]
 ~~~
 
-Checklist triển khai:
+Implementation checklist:
 
-1. Xác nhận **input thuộc loại literal hay pattern**; văn bản người dùng thông thường mặc định là literal.
-2. Định nghĩa **mode bằng API/enum**, không suy diễn từ dấu `*` nhập vào.
-3. Chọn repository query derivation hoặc `@Query` với placeholder bind trực tiếp.
-4. Đặt wildcard và tên attribute trong **cú pháp tĩnh do ứng dụng kiểm soát**.
-5. Tránh `.like(...)`, `LikeFilter` và `LikeEncoder` với raw user input trừ khi đã có hợp đồng pattern rõ ràng.
-6. Tránh đưa input chưa encode vào SpEL, property placeholder, `filter(String)` hoặc nối chuỗi.
-7. Giới hạn base DN, scope, số kết quả, timeout và quyền đọc.
-8. Kiểm thử `*`, `(`, `)`, `\`, NUL, chuỗi rỗng, chuỗi dài và input giống một filter khác.
-9. Kiểm chứng với directory thực/embedded có schema và matching rules tương đương.
-10. Khi cần DN động, xử lý DN bằng `LdapName`/`LdapNameBuilder` riêng khỏi filter.
+1. Determine whether **input is literal or a pattern**; ordinary user text defaults to literal.
+2. Define **search modes via API/enum**, never infer from an input `*`.
+3. Choose repository query derivation or `@Query` with directly bound placeholders.
+4. Place wildcards and attribute names in **static syntax controlled by the application**.
+5. Avoid `.like(...)`, `LikeFilter`, and `LikeEncoder` on raw user input unless an explicit pattern contract exists.
+6. Avoid passing unencoded input into SpEL, property placeholders, `filter(String)`, or string concatenation.
+7. Restrict base DN, scope, result count, timeout, and read permissions.
+8. Test `*`, `(`, `)`, `\`, NUL, empty strings, long strings, and filter-shaped payloads.
+9. Verify against a real/embedded directory with equivalent schema and matching rules.
+10. When dynamic DNs are needed, build DNs with `LdapName`/`LdapNameBuilder` separately from filters.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Tại sao `(cn=*)` không phải filter tìm một dấu sao literal?
-2. Người dùng nhập `A*B` ở chế độ EXACT. Filter có ý nghĩa đúng phải là `(cn=A*B)` hay `(cn=A\2aB)`? Vì sao?
-3. Trong `@Query("(cn=*?0*)")`, dấu sao nào thuộc cú pháp do ứng dụng quyết định, và phần nào là dữ liệu được encode?
-4. `findByCommonNameContaining(...)` khác `findByCommonName(...)` ở **ý nghĩa truy vấn** như thế nào?
-5. Vì sao không nên tự gọi `String.replace("*", ...)` rồi nối vào một filter LDAP?
-6. `@LdapEncode(LdapEncoder.LikeEncoder.class)` giải quyết nhu cầu gì? Điều gì xảy ra nếu truyền thẳng input người dùng vào đó?
-7. Vì sao SpEL value expression không tương đương về escaping với `?0` trực tiếp?
-8. Hãy giải thích vì sao dấu `*` trong `@Query("(mail=*)")` được cho phép nhưng dấu `*` trong HTTP input phải coi là dữ liệu.
-9. Khi người dùng nhập `\2a` như bốn ký tự thực, filter phải làm gì với dấu `\` để không biến input thành dấu sao ngoài ý muốn?
-10. Dù escaping đã đúng, vì sao `CONTAINS` với `"a"` vẫn có thể gây vấn đề hiệu năng?
-11. Viết một test chứng minh tìm literal `*` không trả entry `AxxB`, nhưng tìm pattern `A*B` có thể trả cả `A*B` và `AxxB`.
-12. Tại sao kết quả query có thể khác nhau giữa hai directory dù filter giống nhau, khi schema định nghĩa matching rule khác?
-13. DN `uid=a*b,ou=people` được tạo an toàn bằng công cụ nào, và vì sao không dùng filter escaping để xây DN?
-14. Khi có nhu cầu cho phép một bộ phận quản trị nhập pattern, cần giới hạn gì ngoài việc chỉ chọn một encoder giữ dấu sao?
+1. Why is `(cn=*)` not a filter that searches for a literal asterisk?
+2. A user enters `A*B` in EXACT mode. Should the semantically right filter be `(cn=A*B)` or `(cn=A\2aB)`? Why?
+3. In `@Query("(cn=*?0*)")`, which asterisks belong to application-defined syntax, and which part is encoded data?
+4. How does `findByCommonNameContaining(...)` differ from `findByCommonName(...)` in **query semantics**?
+5. Why should you not call `String.replace("*", ...)` manually and concatenate into an LDAP filter?
+6. What need does `@LdapEncode(LdapEncoder.LikeEncoder.class)` address? What happens if raw user input is passed directly to it?
+7. Why is a SpEL value expression not equivalent in escaping safety to direct `?0` binding?
+8. Explain why `*` in `@Query("(mail=*)")` is acceptable whereas `*` in HTTP input must be treated as data.
+9. When a user enters `\2a` as four literal characters, what must the filter do with `\` so the input does not unintentionally become an asterisk?
+10. Even with proper escaping, why can `CONTAINS` with `"a"` still cause performance problems?
+11. Write a test proving that searching for a literal `*` does not return `AxxB`, while searching the pattern `A*B` can return both `A*B` and `AxxB`.
+12. Why can query results differ between two directories for the exact same filter when schemas define different matching rules?
+13. Which tool safely constructs the DN `uid=a*b,ou=people`, and why should filter escaping not be used to build DNs?
+14. When an admin feature genuinely needs users to enter patterns, what safeguards are required beyond merely picking an encoder that preserves asterisks?
 
-## 14. Kết luận
+## 14. Conclusion
 
-Trong Spring Data LDAP, **wildcard là cú pháp của LDAP filter**, trong khi **dữ liệu người dùng phải được mã hóa như assertion value**. Một dấu sao `*` trong source code/`@Query` có thể mang ý nghĩa substring hoặc presence được **chủ ý thiết kế**; cùng ký tự đó, khi xuất hiện trong input thông thường, phải được biểu diễn theo nghĩa literal (`\2a`).
+In Spring Data LDAP, **wildcards are LDAP filter syntax**, while **user data must be encoded as assertion values**. An asterisk `*` in source code or `@Query` can represent an **intentionally designed** substring or presence check; that same character, when appearing in ordinary input, must be represented as a literal (`\2a`).
 
-Đối với repository, ưu tiên **phương thức tìm chính xác hoặc query có wildcard tĩnh với tham số `@Query` được bind trực tiếp**. Dùng `StartingWith`/`EndingWith`/`Containing` khi nghiệp vụ thật sự muốn substring, nhưng vẫn kiểm thử sự khác biệt giữa wildcard do ứng dụng tạo và dấu sao trong input. Với `LdapTemplate`, `.is(...)` và `EqualsFilter` dành cho dữ liệu literal, còn `.like(...)`/`LikeFilter` hoặc `LikeEncoder` chỉ dành cho mẫu có wildcard được kiểm soát.
+For repositories, prefer **exact-match methods or static-wildcard `@Query` methods with directly bound parameters**. Use `StartingWith`/`EndingWith`/`Containing` when business logic genuinely calls for substring search, while still testing the distinction between application-generated wildcards and user-supplied asterisks. With `LdapTemplate`, `.is(...)` and `EqualsFilter` are for literal data, whereas `.like(...)`/`LikeFilter` or `LikeEncoder` are strictly for controlled wildcard patterns.
 
-Một hệ thống tìm kiếm tốt không chỉ chống LDAP injection: nó còn giới hạn phạm vi, tài nguyên, phân quyền và có integration test kiểm chứng ký tự đặc biệt trên directory thật. **Ranh giới giữa cú pháp và dữ liệu** chính là yếu tố giúp query đúng cả về chức năng lẫn bảo mật.
+A solid search implementation does more than block LDAP injection: it bounds scope, resources, and permissions, and verifies special characters via integration tests against a real directory. **The boundary between syntax and data** is what keeps queries both functionally accurate and secure.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 4515 — LDAP String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515).
 - [RFC 4511 — LDAPv3 Search and Controls](https://www.rfc-editor.org/rfc/rfc4511).
-- [Spring Data LDAP — Query Methods và Parameter Encoding](https://docs.spring.io/spring-data/ldap/reference/ldap/query-methods.html).
+- [Spring Data LDAP — Query Methods and Parameter Encoding](https://docs.spring.io/spring-data/ldap/reference/ldap/query-methods.html).
 - [Spring Data LDAP — Query Methods Details](https://docs.spring.io/spring-data/ldap/reference/repositories/query-methods-details.html).
 - [Spring Data LDAP API — `@LdapEncode`](https://docs.spring.io/spring-data/ldap/docs/current/api/org/springframework/data/ldap/repository/LdapEncode.html).
 - [Spring Data LDAP API — `LdapEncoder.LikeEncoder`](https://docs.spring.io/spring-data/ldap/docs/current/api/org/springframework/data/ldap/repository/LdapEncoder.LikeEncoder.html).

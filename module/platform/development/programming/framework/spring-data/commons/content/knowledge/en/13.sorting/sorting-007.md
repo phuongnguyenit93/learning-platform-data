@@ -1,12 +1,12 @@
-# Thứ tự ổn định khi nhiều bản ghi cùng giá trị
+# Stable Ordering When Multiple Records Share the Same Value
 
-Một danh sách đơn hàng được sắp theo `createdAt DESC` có thể vẫn thay đổi thứ tự giữa những đơn có cùng thời điểm tạo. Khi thêm phân trang hoặc giới hạn kết quả, sự mơ hồ đó có thể làm caller thấy một bản ghi hai lần hoặc bỏ qua một bản ghi, ngay cả khi không có yêu cầu nghiệp vụ nào thay đổi thứ tự.
+An order list sorted by `createdAt DESC` can still change order among orders with the same creation timestamp. When adding pagination or result limits, that ambiguity can cause a caller to see a record twice or skip a record, even when no business rule changed the order.
 
-Trong chương **Sắp xếp** của **SPRING_DATA_COMMONS**, bài này giải thích cách tạo thứ tự được xác định đầy đủ bằng nhiều khóa, triển khai bằng `Sort` và tên phương thức suy diễn, rồi kiểm tra hành vi khi các giá trị chính trùng nhau. Cần phân biệt mục tiêu này với việc tạo snapshot nhất quán khi dữ liệu đang thay đổi.
+In the **Sorting** chapter of **SPRING_DATA_COMMONS**, this lesson explains how to create a fully deterministic order using multiple keys, implement it with `Sort` and derived method names, and verify behavior when primary values collide. Distinguish this goal from creating a consistent snapshot while data is changing.
 
-## 1. Sort theo một thuộc tính chưa chắc xác định toàn bộ thứ tự
+## 1. Sorting by one property may not determine the full order
 
-Giả sử ba đơn hàng có cùng thời điểm tạo:
+Suppose three orders have the same creation timestamp:
 
 | id | createdAt |
 | --- | --- |
@@ -14,15 +14,15 @@ Giả sử ba đơn hàng có cùng thời điểm tạo:
 | `42` | `2026-11-25T10:00:00Z` |
 | `43` | `2026-11-25T10:00:00Z` |
 
-Yêu cầu:
+The requirement:
 
 ```text
 ORDER BY createdAt DESC
 ```
 
-chỉ nói rằng các đơn có thời điểm lớn hơn phải đứng trước những đơn có thời điểm nhỏ hơn. Nó chưa nói `41`, `42`, `43` phải có thứ tự tương đối ra sao.
+only states that orders with later timestamps must appear before orders with earlier timestamps. It does not say what relative order `41`, `42`, `43` must have.
 
-Các kết quả sau đều không mâu thuẫn với yêu cầu đó:
+All of the following results are consistent with that requirement:
 
 ```text
 41, 42, 43
@@ -30,71 +30,71 @@ Các kết quả sau đều không mâu thuẫn với yêu cầu đó:
 42, 43, 41
 ```
 
-Không nên dựa vào thứ tự insert, cấu trúc chỉ mục hiện tại hoặc kết quả quan sát được vài lần để suy ra một hợp đồng chưa được khai báo. Thay đổi execution plan, cách đọc dữ liệu hoặc trạng thái store có thể làm thứ tự của nhóm bằng nhau thay đổi.
+Do not rely on insertion order, current index structure, or results observed a few times to infer an undeclared contract. Changes to the execution plan, data access path, or store state can change the order within the tied group.
 
-### “Ổn định” trong bài có nghĩa gì?
+### What does "stable" mean in this lesson?
 
-Ở đây, mục tiêu là **thứ tự xác định trên cùng một tập dữ liệu và cùng quy tắc so sánh**: mỗi cặp bản ghi khác nhau có thể được phân định bởi bộ khóa sắp xếp đã chọn.
+Here, the goal is **deterministic ordering on the same dataset and comparison rules**: every pair of distinct records can be distinguished by the chosen sort key set.
 
-Khái niệm này khác với “stable sort” của một thuật toán trong bộ nhớ. Một thuật toán stable giữ thứ tự đầu vào của các phần tử bằng nhau. Nếu thứ tự đầu vào từ store vốn không có hợp đồng, giữ nguyên thứ tự đó không tự tạo ra một thứ tự nghiệp vụ xác định.
+This concept differs from a "stable sort" of an in-memory algorithm. A stable algorithm preserves the input order of equal elements. If the input order from the store has no contract, preserving that order does not create a deterministic business order.
 
-## 2. Thêm khóa phụ để phân định các giá trị bằng nhau
+## 2. Adding a secondary key to distinguish equal values
 
-Một cách phổ biến là thêm định danh duy nhất vào cuối bộ khóa:
+A common approach is appending a unique identifier at the end of the key set:
 
 ```text
 createdAt DESC, id DESC
 ```
 
-Cách đọc:
+How to read it:
 
-1. So sánh `createdAt`, thời điểm lớn hơn đứng trước.
-2. Nếu `createdAt` bằng nhau, so sánh `id`, định danh lớn hơn đứng trước.
+1. Compare `createdAt`; larger timestamp comes first.
+2. If `createdAt` is equal, compare `id`; larger identifier comes first.
 
-Với bảng ở phần trước, kết quả được xác định là:
+With the table from the previous section, the determined result is:
 
 ```text
 43, 42, 41
 ```
 
-Khóa phụ không thay thế khóa chính. Nó chỉ được dùng khi các khóa đứng trước chưa phân định được hai bản ghi.
+The secondary key does not replace the primary key. It is only used when preceding keys have not distinguished two records.
 
-### Điều kiện để bộ khóa đủ phân định
+### Conditions for the key set to be sufficiently deterministic
 
-Giả sử kết quả đang xét là các entity riêng biệt và `id`:
+Suppose the results under consideration are distinct entities and `id` is:
 
-- Không null ở các entity đã được lưu.
-- Duy nhất trong phạm vi kết quả.
-- Có thể được store sắp xếp theo kiểu và mapping tương ứng.
+- Non-null on persisted entities.
+- Unique within the result scope.
+- Sortable by the store under its type and mapping.
 
-Khi đó, thêm `id` làm khóa cuối giúp tránh hai entity khác nhau bằng nhau trên toàn bộ bộ khóa.
+Then, appending `id` as the final key avoids two distinct entities comparing equal across the entire key set.
 
-Không bắt buộc khóa cuối phải mang tên `id`. Nó có thể là một khóa nghiệp vụ hoặc một bộ thuộc tính tạo tính duy nhất, miễn đáp ứng đúng phạm vi và quy tắc so sánh.
+The final key does not have to be named `id`. It can be a business key or a set of properties establishing uniqueness, as long as it matches the scope and comparison rules.
 
-### Chiều của khóa phụ là một lựa chọn hợp đồng
+### Secondary key direction is a contract choice
 
-Cả hai thứ tự dưới đây đều có thể phân định nhóm trùng thời điểm:
+Both orders below can break ties within a timestamp group:
 
 ```text
 createdAt DESC, id DESC
 createdAt DESC, id ASC
 ```
 
-Chúng chọn thứ tự khác nhau trong nhóm bằng nhau. Không có quy tắc rằng khóa phụ luôn phải cùng chiều với khóa chính. Điều cần thiết là ứng dụng chọn rõ một quy ước và giữ nguyên khi phân trang hoặc tiếp tục cùng lượt duyệt.
+They choose different orders within the equal group. There is no rule that the secondary key must always share the same direction as the primary key. What is necessary is that the application picks one convention clearly and keeps it across pages or throughout the same traversal.
 
-Một id lớn hơn cũng không tự chứng minh entity được commit muộn hơn hoặc quan trọng hơn. Trong ví dụ, id chỉ giúp phân định các đơn có cùng `createdAt`.
+A larger id also does not by itself prove an entity was committed later or is more important. In the example, id simply distinguishes orders sharing the same `createdAt`.
 
-## 3. Mô hình ví dụ và tập dữ liệu
+## 3. Example model and dataset
 
-Giả sử `PurchaseOrder` có các thuộc tính Java:
+Suppose `PurchaseOrder` has the Java properties:
 
-| Thuộc tính | Kiểu | Vai trò |
+| Property | Type | Role |
 | --- | --- | --- |
-| `id` | `Long` | Định danh duy nhất |
-| `tenantId` | `String` | Phạm vi tổ chức |
-| `status` | `OrderStatus` | Trạng thái đơn |
-| `createdAt` | `Instant` | Thời điểm tạo, giả định không null |
-| `total` | `BigDecimal` | Tổng tiền |
+| `id` | `Long` | Unique identifier |
+| `tenantId` | `String` | Organization scope |
+| `status` | `OrderStatus` | Order status |
+| `createdAt` | `Instant` | Creation timestamp, assumed non-null |
+| `total` | `BigDecimal` | Total amount |
 
 ```java
 public enum OrderStatus {
@@ -102,9 +102,9 @@ public enum OrderStatus {
 }
 ```
 
-Các ví dụ đồng bộ chính dùng **Spring Data JPA** với entity và hạ tầng đã được ánh xạ phù hợp. `Sort`, `Pageable` và metadata phương thức là các abstraction dùng chung; cách thực thi vẫn thuộc module và store cụ thể.
+The main synchronous examples use **Spring Data JPA** with appropriately mapped entities and infrastructure. `Sort`, `Pageable`, and method metadata are shared abstractions; execution still belongs to the specific module and store.
 
-Sau khi lọc đúng một tenant và trạng thái `PAID`, có dữ liệu:
+After filtering for one tenant and status `PAID`, we have the data:
 
 | id | createdAt |
 | --- | --- |
@@ -115,25 +115,25 @@ Sau khi lọc đúng một tenant và trạng thái `PAID`, có dữ liệu:
 | `45` | `2026-11-25T09:50:00Z` |
 | `46` | `2026-11-25T09:45:00Z` |
 
-Thứ tự `createdAt DESC, id DESC` cho kết quả:
+The order `createdAt DESC, id DESC` produces:
 
 ```text
 43, 42, 41, 45, 44, 46
 ```
 
-Với kích thước trang bằng `2`, trên dữ liệu không đổi:
+With a page size of `2`, on unchanging data:
 
-| Trang, chỉ số từ 0 | Nội dung id |
+| Page, zero-based index | id contents |
 | --- | --- |
 | `0` | `43, 42` |
 | `1` | `41, 45` |
 | `2` | `44, 46` |
 
-Đây là một hợp đồng có thể kiểm chứng cụ thể, thay vì chỉ nói “kết quả đã được sort”.
+This is a concrete verifiable contract, rather than merely saying "results are sorted."
 
-## 4. Ghép Sort theo đúng thứ tự ưu tiên
+## 4. Combining Sort in the right priority order
 
-### 4.1. Một Sort có nhiều Order
+### 4.1. One Sort with multiple Orders
 
 ```java
 import org.springframework.data.domain.Sort;
@@ -143,47 +143,47 @@ Sort order = Sort.by(
         Sort.Order.desc("id"));
 ```
 
-Hoặc ghép bằng `and`:
+Or combining with `and`:
 
 ```java
 Sort order = Sort.by(Sort.Direction.DESC, "createdAt")
         .and(Sort.by(Sort.Direction.DESC, "id"));
 ```
 
-Thứ tự các `Order` trong object là thứ tự ưu tiên. Đặt `id` đầu tiên sẽ tạo một yêu cầu khác:
+The order of `Order` entries in the object is the priority order. Putting `id` first creates a different request:
 
 ```java
 Sort order = Sort.by(Sort.Direction.DESC, "id")
         .and(Sort.by(Sort.Direction.DESC, "createdAt"));
 ```
 
-Vì id đã duy nhất, khóa `createdAt` phía sau gần như không còn vai trò phân định giữa các entity khác nhau. Đó không còn là yêu cầu ưu tiên thời điểm tạo.
+Because id is already unique, the trailing `createdAt` key virtually loses any tie-breaking role among distinct entities. That is no longer a request prioritizing creation timestamp.
 
-### 4.2. Sort được ghép bằng giá trị trả về
+### 4.2. Sort is combined via the return value
 
-Mẫu sau không giữ khóa phụ như người viết có thể tưởng:
+The following pattern does not retain the secondary key as the author might think:
 
 ```java
 Sort order = Sort.by(Sort.Direction.DESC, "createdAt");
 order.and(Sort.by(Sort.Direction.DESC, "id"));
 ```
 
-Cần dùng object được trả về từ phép ghép:
+You must use the object returned from the combination:
 
 ```java
 order = order.and(Sort.by(Sort.Direction.DESC, "id"));
 ```
 
-Tương tự, hai lần gán độc lập không tự ghép sort:
+Similarly, two independent assignments do not combine sorts:
 
 ```java
 Sort order = Sort.by(Sort.Direction.DESC, "createdAt");
 order = Sort.by(Sort.Direction.DESC, "id");
 ```
 
-Sau đoạn này, biến chỉ giữ sort theo id. Khóa thời gian đã bị thay thế.
+After this snippet, the variable only holds sort by id. The timestamp key was replaced.
 
-### 4.3. Khi các hướng khác nhau, hãy viết tường minh
+### 4.3. When directions differ, write them explicitly
 
 ```java
 Sort order = Sort.by(
@@ -191,11 +191,11 @@ Sort order = Sort.by(
         Sort.Order.asc("id"));
 ```
 
-Cách viết này giúp người đọc không phải suy đoán việc một phép đổi chiều sau cùng có áp dụng cho cả bộ khóa hay không. Thứ tự hỗn hợp hoàn toàn có thể hợp lệ, nhưng mọi điểm tạo sort và tiếp tục truy vấn phải hiểu cùng quy ước.
+This style saves readers from guessing whether a trailing direction change applies to the whole key set. Mixed directions are completely valid, provided every sort construction point and downstream query step follows the same convention.
 
-## 5. Áp dụng vào repository và Pageable
+## 5. Applying to repositories and Pageable
 
-Ví dụ repository:
+Repository example:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -212,7 +212,7 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Caller truyền toàn bộ bộ khóa qua `Pageable`:
+The caller passes the full key set via `Pageable`:
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -227,15 +227,15 @@ Page<PurchaseOrder> page = repository.findByTenantIdAndStatus(
         PageRequest.of(0, 2, order));
 ```
 
-`Pageable` đã chứa sort. Không thiết kế một method đồng thời nhận `Pageable` và một tham số `Sort` riêng để cùng điều khiển thứ tự truy vấn theo các cơ chế chuẩn tương ứng.
+`Pageable` already contains sort. Do not design a method accepting both `Pageable` and a separate `Sort` parameter to jointly control query ordering under standard mechanisms.
 
-Những trang tiếp theo phải giữ nguyên bộ lọc và sort. Nếu trang đầu dùng `createdAt DESC, id DESC` nhưng trang sau chỉ dùng `createdAt DESC`, lượt duyệt không còn dựa trên cùng một hợp đồng thứ tự.
+Subsequent pages must preserve the same filters and sort. If the first page uses `createdAt DESC, id DESC` while the next page uses only `createdAt DESC`, the traversal no longer relies on the same ordering contract.
 
-Các tên `createdAt`, `id`, `tenantId` ở đây là thuộc tính Java theo mapping. Không tự thay bằng tên cột vật lý như `created_at` trong `Sort` của một truy vấn entity JPA thông thường.
+Names like `createdAt`, `id`, and `tenantId` here are mapped Java properties. Do not swap them for physical column names like `created_at` in the `Sort` of a standard JPA entity query.
 
-## 6. Thứ tự tĩnh trong tên phương thức
+## 6. Static ordering in method names
 
-Nếu truy vấn luôn dùng cùng một thứ tự, có thể diễn đạt trực tiếp trong derived query:
+If a query always uses the same order, it can be expressed directly in a derived query:
 
 ```java
 List<PurchaseOrder> findTop5ByTenantIdAndStatusOrderByCreatedAtDescIdDesc(
@@ -243,151 +243,151 @@ List<PurchaseOrder> findTop5ByTenantIdAndStatusOrderByCreatedAtDescIdDesc(
         OrderStatus status);
 ```
 
-Tên được đọc thành:
+The name reads as:
 
 ```text
-Lọc tenantId và status
-    -> ưu tiên createdAt lớn hơn
-    -> khi bằng thời điểm, ưu tiên id lớn hơn
-    -> lấy tối đa 5 entity
+Filter tenantId and status
+    -> prioritize larger createdAt
+    -> on equal timestamp, prioritize larger id
+    -> take at most 5 entities
 ```
 
-`Top5` chỉ là giới hạn. Chính `OrderByCreatedAtDescIdDesc` xác định nhóm năm entity nào được ưu tiên.
+`Top5` is only the limit. `OrderByCreatedAtDescIdDesc` is what determines which group of five entities is prioritized.
 
-Nếu chỉ có `findTop5By...` mà không có thứ tự phù hợp, không mặc định kết quả là năm đơn mới nhất. Nếu chỉ có `OrderByCreatedAtDesc` mà thiếu khóa phụ, vị trí trong nhóm trùng thời điểm vẫn chưa được mô tả đầy đủ.
+If there is only `findTop5By...` without appropriate ordering, do not assume the results are the five newest orders. If there is only `OrderByCreatedAtDesc` without a secondary key, positions within a timestamp-tie group remain underspecified.
 
-### Thứ tự tĩnh và động có thể kết hợp
+### Static and dynamic ordering can combine
 
-Với derived query Spring Data JPA, sort tĩnh có thể đứng trước sort động khi hai nguồn được kết hợp. Vì vậy, không nên khai báo tĩnh `OrderByIdDesc` rồi kỳ vọng một `Sort` động theo `createdAt` sẽ biến thời gian thành ưu tiên chính.
+With Spring Data JPA derived queries, static sort can precede dynamic sort when both sources are combined. Therefore, do not statically declare `OrderByIdDesc` and expect a dynamic `Sort` on `createdAt` to make timestamp the primary priority.
 
-Nếu caller cần quyết định toàn bộ thứ tự, phương thức không có `OrderBy` tĩnh thường dễ quản lý hơn. Nếu cố ý kết hợp, cần xác nhận rõ thứ tự ưu tiên và trường hợp thuộc tính bị lặp ở hai nguồn.
+If the caller needs to decide the entire order, a method without a static `OrderBy` is usually easier to manage. If intentionally combining them, clearly verify priority order and the case where a property appears in both sources.
 
-Đây là chi tiết cần xem theo module; Commons không biến mọi nguồn khai báo truy vấn thành một quy tắc override duy nhất.
+This is a detail to verify per module; Commons does not force every query declaration source into a single override rule.
 
-## 7. Vì sao thiếu khóa phụ có thể làm phân trang sai?
+## 7. Why missing a secondary key can break pagination
 
-Giả sử dữ liệu không đổi, nhưng truy vấn chỉ xếp theo `createdAt DESC`.
+Suppose data does not change, yet the query only sorts by `createdAt DESC`.
 
-Một lần lấy trang đầu có thể quan sát thứ tự hợp lệ:
+One fetch of the first page might observe a valid order:
 
 ```text
 41, 42, 43, 44, 45, 46
 ```
 
-Trang `0`, kích thước `2`, trả `41, 42`.
+Page `0`, size `2`, returns `41, 42`.
 
-Một lần lấy trang sau có thể quan sát một thứ tự khác nhưng vẫn hợp lệ với cùng khóa chính:
+A subsequent fetch of the next page might observe a different order that is still valid for the same primary key:
 
 ```text
 42, 43, 41, 45, 44, 46
 ```
 
-Trang `1` bỏ qua hai vị trí đầu và trả `41, 45`. Caller đã thấy lại `41`.
+Page `1` skips the first two positions and returns `41, 45`. The caller has seen `41` again.
 
-Vấn đề không nhất thiết đến từ dữ liệu mới được chèn. Hai truy vấn độc lập chưa hề được yêu cầu thống nhất thứ tự trong nhóm bằng nhau.
+The problem does not have to come from newly inserted data. Two independent queries were never instructed to agree on ordering within the tied group.
 
-Nếu sort đầy đủ là `createdAt DESC, id DESC`, cùng một tập dữ liệu và quy tắc so sánh sẽ cho cùng thứ tự logic. Đây là lý do khóa phụ quan trọng ngay cả với dữ liệu tĩnh.
+If the full sort is `createdAt DESC, id DESC`, the same dataset and comparison rules will yield the same logical order. This is why a secondary key matters even on static data.
 
-Cùng vấn đề cũng ảnh hưởng giới hạn `First`/`Top`, chọn entity đại diện, hiển thị bảng và export theo từng phần. Chỉ kiểm tra tổng số entity phù hợp không phát hiện được việc một lượt duyệt bị lặp hoặc bỏ sót.
+The same issue also affects `First`/`Top` limits, picking representative entities, table rendering, and chunked exports. Checking only the total count of matching entities will not catch a traversal that repeats or misses items.
 
-## 8. Thứ tự xác định không tạo snapshot khi dữ liệu thay đổi
+## 8. Deterministic ordering does not create a snapshot when data changes
 
-Tiếp tục dùng bộ khóa đầy đủ `createdAt DESC, id DESC`:
+Continuing with the full key set `createdAt DESC, id DESC`:
 
 ```text
 43, 42, 41, 45, 44, 46
 ```
 
-Caller lấy trang đầu `43, 42`. Sau đó một đơn `47` được thêm với cùng thời điểm tạo như `43`:
+The caller reads the first page `43, 42`. Then an order `47` is inserted with the same creation timestamp as `43`:
 
 ```text
 47, 43, 42, 41, 45, 44, 46
 ```
 
-Trang tiếp theo bằng offset `2` trả `42, 41`. Entity `42` xuất hiện lại dù mỗi truy vấn đều có thứ tự đầy đủ.
+The next page at offset `2` returns `42, 41`. Entity `42` reappears even though each query had a complete ordering.
 
-Cần phân biệt ba bài toán:
+Three problems must be distinguished:
 
-| Bài toán | Cơ chế cần xem xét |
+| Problem | Mechanism to consider |
 | --- | --- |
-| Phân định các entity bằng nhau trên khóa chính | Khóa phụ hoặc bộ khóa duy nhất |
-| Tiếp tục từ một mốc thay vì số vị trí đã bỏ qua | Seek/keyset/scrolling nếu module hỗ trợ |
-| Cùng nhìn một phiên bản dữ liệu qua nhiều lần đọc | Transaction, snapshot, mốc chốt hoặc cơ chế nhất quán phù hợp store |
+| Distinguishing entities equal on the primary key | Secondary key or unique key set |
+| Resuming from a cursor instead of skipped position count | Seek/keyset/scrolling if supported by the module |
+| Seeing a single version of data across multiple reads | Transactions, snapshots, cutoff markers, or store-appropriate consistency mechanisms |
 
-Thêm id giải quyết bài toán đầu. Nó không tự giải quyết đầy đủ hai bài toán sau.
+Adding id solves the first problem. It does not by itself fully solve the latter two.
 
-### Khóa có thể thay đổi cần được đánh giá riêng
+### Mutable keys must be evaluated separately
 
-Nếu đang duyệt theo `updatedAt`, mỗi lần cập nhật entity có thể làm nó chuyển vị trí. Ngay cả keyset cũng cần đánh giá trường hợp entity đi qua mốc đã đọc.
+If traversing by `updatedAt`, every entity update can shift its position. Even keyset pagination must evaluate cases where an entity crosses the already-read boundary.
 
-`createdAt` thường thuận tiện nếu thực sự không đổi theo hợp đồng domain, nhưng không được coi tính bất biến đó là mặc định của mọi mapping. Hạ tầng auditing có thể cung cấp timestamp; nó không tự làm timestamp duy nhất hoặc tạo snapshot.
+`createdAt` is often convenient if truly immutable under the domain contract, though that immutability must not be assumed by default for every mapping. Auditing infrastructure can supply timestamps; it does not automatically make timestamps unique or create snapshots.
 
-Tăng độ chính xác timestamp cũng không thay thế khóa phụ: nhiều thao tác có thể cùng giá trị và store có thể lưu với độ chính xác thấp hơn object Java ban đầu.
+Increasing timestamp precision also does not replace a secondary key: multiple operations can share the same value, and the store may persist with lower precision than the initial Java object.
 
-## 9. Bộ khóa đầy đủ là nền tảng cho keyset
+## 9. A complete key set is the foundation for keyset scrolling
 
-Nếu module và loại truy vấn hỗ trợ keyset scrolling, vị trí tiếp tục cần phù hợp toàn bộ bộ khóa.
+If the module and query type support keyset scrolling, the continuation position must match the entire key set.
 
-Ví dụ sort giảm dần:
+Example descending sort:
 
 ```text
 createdAt DESC, id DESC
 ```
 
-Sau mốc `(lastCreatedAt, lastId)`, điều kiện tiếp tục về mặt logic là:
+After the marker `(lastCreatedAt, lastId)`, the logical continuation condition is:
 
 ```sql
 createdAt < :lastCreatedAt
 or (createdAt = :lastCreatedAt and id < :lastId)
 ```
 
-Điều kiện tenant và trạng thái vẫn phải được kết hợp đúng bên ngoài nhóm này. Đây là mô hình để hiểu so sánh bộ khóa, không phải một câu SQL phải chép nguyên vào mọi store.
+Tenant and status predicates must still be combined properly outside this group. This is a conceptual model for understanding key-tuple comparison, not a SQL statement to copy verbatim into every store.
 
-Nếu thứ tự đổi thành `createdAt DESC, id ASC`, phần so sánh id trong cùng nhóm thời gian cũng phải đổi tương ứng. Không tái sử dụng cursor được tạo theo một thứ tự khác.
+If the order changes to `createdAt DESC, id ASC`, the id comparison within the equal-timestamp group must change accordingly. Do not reuse a cursor created under a different order.
 
-### Cursor phải giữ đủ thông tin
+### The cursor must retain sufficient information
 
-Một cursor chỉ có id không tự đại diện cho bộ khóa `(createdAt, id)`. Module phải trích xuất được những giá trị cần thiết để tiếp tục đúng.
+A cursor containing only id cannot represent the `(createdAt, id)` key set on its own. The module must be able to extract the values needed to continue accurately.
 
-Nếu dùng projection trực tiếp, cần bảo đảm các khóa phục vụ keyset có trong kết quả theo yêu cầu module. Đối với keyset JPA, điều kiện non-null của các thuộc tính sort cũng cần được thỏa mãn.
+If using projections directly, ensure the keys serving keyset scrolling are present in the result as required by the module. For JPA keyset scrolling, non-null conditions on sort properties must also be satisfied.
 
-Keyset không tự là snapshot. Nếu entity đã đọc bị sửa khóa để chuyển về phía sau mốc, hoặc entity chưa đọc chuyển lên phía trước mốc, một lượt duyệt vẫn có thể bị ảnh hưởng. Cần chọn mức nhất quán phù hợp với feed, export hoặc tác vụ xử lý cụ thể.
+Keyset is not itself a snapshot. If an already-read entity has its key edited to move behind the marker, or an unread entity moves ahead of the marker, a traversal can still be affected. Choose a consistency level suited to the specific feed, export, or processing job.
 
-## 10. Chọn khóa phụ theo phạm vi và đơn vị kết quả
+## 10. Choosing the secondary key by scope and result unit
 
-### 10.1. Duy nhất trong một tenant khác với duy nhất toàn tập
+### 10.1. Unique within a tenant vs. globally unique
 
-Giả sử `localNumber` chỉ duy nhất trong một tenant. Khi truy vấn cố định một tenant, nó có thể là khóa cuối phù hợp nếu các điều kiện khác được thỏa mãn.
+Suppose `localNumber` is only unique within one tenant. When a query fixes a single tenant, it can be a suitable final key if other conditions are met.
 
-Nếu truy vấn trả nhiều tenant, `localNumber` riêng lẻ có thể trùng. Cần một bộ khóa đủ phân định, chẳng hạn gồm cả `tenantId` và `localNumber`, hoặc dùng định danh toàn cục phù hợp.
+If a query returns multiple tenants, `localNumber` alone can collide. You need a sufficiently distinct key set, such as combining `tenantId` and `localNumber`, or using an appropriate global identifier.
 
-Với composite id, tên đường dẫn sort phải theo mapping thực tế, ví dụ các thuộc tính bên trong embedded id. Không tự giả định mọi module chấp nhận cùng một cú pháp đường dẫn.
+With composite ids, sort path names must follow the actual mapping, such as properties inside an embedded id. Do not assume every module accepts the same path syntax.
 
-### 10.2. Định danh entity gốc chưa chắc duy nhất cho dòng join
+### 10.2. Root entity identifier may not be unique for joined rows
 
-Một đơn hàng có nhiều dòng chi tiết. Nếu truy vấn trả từng dòng join, nhiều kết quả có cùng `order.id`.
+One order has multiple line items. If a query returns joined rows, multiple results share the same `order.id`.
 
-Khi đó thêm `order.id` không đủ phân định mọi dòng. Cần xác định đơn vị mà API đang trả:
+In that case adding `order.id` is not enough to distinguish every row. Determine the unit the API is returning:
 
-- Nếu trả từng đơn hàng, cần thiết kế truy vấn và việc loại trùng/phân trang phù hợp với đơn vị entity gốc.
-- Nếu trả từng dòng chi tiết, khóa cuối có thể cần định danh dòng chi tiết hoặc một bộ khóa tương đương.
-- Nếu trả nhóm tổng hợp, cần bộ khóa phân định các nhóm kết quả.
+- If returning individual orders, design the query and deduplication/pagination around the root entity unit.
+- If returning individual line items, the final key may need the line-item identifier or an equivalent key set.
+- If returning aggregated groups, you need a key set distinguishing result groups.
 
-Không thêm `distinct` như một cách sửa mọi vấn đề mà chưa xác định entity, dòng hay nhóm nào đang được sắp và đếm.
+Do not add `distinct` as a universal fix without first identifying which entity, row, or group is being sorted and counted.
 
-### 10.3. Khóa phải thực sự sắp xếp được ở store
+### 10.3. The key must actually be sortable in the store
 
-Một khóa duy nhất trong mô hình không tự bảo đảm mọi backend hoặc loại truy vấn đều cho sort theo khóa đó. Cần xác nhận kiểu dữ liệu, mapping, chỉ mục và khả năng của module.
+A unique key in the domain model does not guarantee every backend or query type allows sorting by that key. Verify data types, mappings, indexes, and module capabilities.
 
-Đặc biệt, một cursor backend hoặc một field điểm số của hệ tìm kiếm không tự trở thành thuộc tính sort Commons có cùng ngữ nghĩa trên mọi store. Hợp đồng thứ tự phải phù hợp API thực tế được sử dụng.
+In particular, a backend cursor or a search engine score field does not automatically become a Commons sort property with identical semantics across all stores. The ordering contract must fit the actual API in use.
 
-## 11. Null, collation và cách so sánh
+## 11. Nulls, collation, and comparison rules
 
-### 11.1. Null ordering phải được hiểu rõ
+### 11.1. Null ordering must be understood clearly
 
-Nếu khóa chính cho phép null, cần quyết định null đứng trước hay sau trong hợp đồng hiển thị và kiểm tra store có thực thi được yêu cầu đó không.
+If the primary key allows nulls, decide whether nulls come first or last in the display contract and verify the store can enforce that requirement.
 
-Commons có cách biểu đạt gợi ý như:
+Commons provides a way to express hints such as:
 
 ```java
 Sort order = Sort.by(
@@ -395,23 +395,23 @@ Sort order = Sort.by(
         Sort.Order.desc("id"));
 ```
 
-Gợi ý null handling không phải một cam kết mọi module, provider hoặc truy vấn native đều hỗ trợ giống nhau. Ví dụ chính của bài giả định `createdAt` không null để tập trung vào tie-breaker.
+A null-handling hint is not a promise that every module, provider, or native query supports it identically. The main example in this lesson assumes `createdAt` is non-null to focus on tie-breaking.
 
-Một khóa id duy nhất có thể phân định các entity trong cùng nhóm giá trị null nếu store có thứ tự và mapping phù hợp. Nhưng điều đó không loại bỏ các hạn chế non-null của một cơ chế keyset cụ thể.
+A unique id key can distinguish entities within the null-value group if the store has suitable ordering and mapping. Yet that does not remove non-null constraints of a specific keyset mechanism.
 
-### 11.2. Các giá trị khác nhau có thể được so là bằng nhau
+### 11.2. Distinct values can still compare equal
 
-Khi sort chuỗi, collation có thể coi hai cách viết hoa/thường hoặc dấu khác nhau là tương đương ở một mức so sánh nào đó. Vì vậy không chỉ nhìn giá trị source khác nhau rồi kết luận nó đủ phân định theo comparator của store.
+When sorting strings, collation may treat differing letter cases or diacritics as equivalent at some comparison level. Therefore, do not look at distinct source values alone and conclude they are distinct enough under the store's comparator.
 
-Ví dụ, sort theo tên không phân biệt hoa thường vẫn cần khóa phụ để phân định hai khách hàng được coi là bằng nhau theo tên. Một định danh số duy nhất thường giúp ví dụ dễ hiểu, nhưng khả năng cụ thể vẫn phụ thuộc store.
+For example, case-insensitive name sorting still needs a secondary key to break ties between two customers considered equal by name. A unique numeric identifier usually keeps examples clear, though specific capabilities still depend on the store.
 
-Nếu một backend và Java dùng quy tắc so sánh khác nhau, sort lại phần nội dung trong Java có thể tạo một thứ tự khác. Không nên dựa vào hai comparator khác nhau cho hai phần của cùng một lượt phân trang mà không có thiết kế rõ ràng.
+If a backend and Java use different comparison rules, re-sorting contents in Java can produce a different order. Do not rely on two different comparators for two parts of the same pagination pass without an explicit design.
 
-## 12. Chuẩn hóa sort ở một ranh giới chung
+## 12. Normalizing sort at a common boundary
 
-Nếu nhiều endpoint cho chọn sort, có thể tập trung chính sách bổ sung khóa phụ để giảm việc mỗi caller tự ghép khác nhau.
+If multiple endpoints allow choosing sort, you can centralize the secondary-key policy to reduce callers combining keys inconsistently.
 
-Ví dụ hàm Java minh họa, nhận một `Sort` đã được tầng ứng dụng kiểm tra thuộc tính và hướng hợp lệ:
+Illustrative Java function, receiving a `Sort` whose properties and directions were already validated by the application layer:
 
 ```java
 static Sort withIdTieBreaker(Sort requested) {
@@ -429,49 +429,49 @@ static Sort withIdTieBreaker(Sort requested) {
 }
 ```
 
-Hàm này dựa trên giả định id là duy nhất trong đơn vị kết quả. Nếu caller đã yêu cầu sort theo id ở một vị trí, bộ khóa đã có khả năng phân định các entity, nên ví dụ không thêm lại id với hướng khác.
+This function relies on assuming id is unique within the result unit. If the caller already requested sorting by id at some position, the key set can already distinguish entities, so the example does not re-add id in another direction.
 
-Đây không phải một bộ chuẩn hóa dùng được nguyên vẹn cho mọi domain. Với composite key, join hoặc nhóm tổng hợp, chính sách phải khác. Nếu một API chỉ hỗ trợ vài thứ tự nghiệp vụ, có thể ánh xạ trực tiếp:
+This is not a normalizer usable unchanged for every domain. With composite keys, joins, or aggregated groups, the policy must differ. If an API only supports a few business orders, you can map directly:
 
-| Lựa chọn API | Bộ khóa nội bộ |
+| API choice | Internal key set |
 | --- | --- |
-| Mới nhất | `createdAt DESC, id DESC` |
-| Cũ nhất | `createdAt ASC, id ASC` |
-| Giá trị cao nhất | `total DESC, id DESC` |
+| Newest | `createdAt DESC, id DESC` |
+| Oldest | `createdAt ASC, id ASC` |
+| Highest amount | `total DESC, id DESC` |
 
-Điều quan trọng là cùng một lựa chọn luôn tạo cùng toàn bộ bộ khóa, và lần truy vấn tiếp theo không làm mất phần khóa phụ.
+What matters is that the same choice always generates the exact same complete key set, and subsequent queries do not drop the secondary key.
 
-## 13. Chỉ mục và chi phí thực thi
+## 13. Indexes and execution cost
 
-Thêm khóa phụ làm hợp đồng rõ ràng, nhưng cũng thay đổi yêu cầu sắp xếp của truy vấn. Chỉ mục chỉ hỗ trợ một phần bộ lọc hoặc bộ khóa có thể khiến store cần thêm công việc sort.
+Adding a secondary key clarifies the contract, yet also changes the query's sorting requirements. An index that supports only part of the filters or key set may force the store to perform extra sort work.
 
-Với mẫu lọc `tenantId`, `status` rồi sort `createdAt`, `id`, cần đánh giá chỉ mục theo toàn bộ hình dạng truy vấn trên hệ quản trị thực tế. Hướng khóa, phân bố dữ liệu và khả năng tận dụng thứ tự của chỉ mục khác nhau theo backend.
+With a pattern filtering `tenantId`, `status` then sorting `createdAt`, `id`, evaluate indexes against the entire query shape on the actual DBMS. Key directions, data distribution, and index-order utilization vary by backend.
 
-Không coi đây là lý do bỏ khóa phụ để có một kế hoạch có vẻ nhanh hơn trên dữ liệu nhỏ. Trước hết cần giữ đúng hợp đồng kết quả, sau đó đánh giá execution plan và thiết kế truy cập phù hợp.
+Do not treat this as a reason to drop the secondary key just to get a seemingly faster plan on small data. First keep the result contract accurate, then evaluate the execution plan and design appropriate access paths.
 
-Tương tự, `Top5` hoặc kích thước trang nhỏ không bảo đảm store chỉ phải đọc đúng năm dòng. Nó có thể cần lọc/sort một tập lớn hoặc xử lý join trước khi tạo nội dung cuối.
+Similarly, `Top5` or a small page size does not guarantee the store only reads five rows. It may need to filter/sort a large set or process joins before producing final contents.
 
-Không có index hint hay annotation Commons chung nào tự chứng minh truy vấn đã được tối ưu chỉ vì bộ khóa đủ phân định.
+No generic Commons index hint or annotation automatically proves a query is optimized simply because the key set is sufficiently deterministic.
 
-## 14. Kiểm thử thứ tự khi có giá trị trùng
+## 14. Testing ordering when duplicate values exist
 
-### 14.1. Fixture phải thật sự tạo tie
+### 14.1. Fixtures must actually create ties
 
-Một test chỉ có các thời điểm khác nhau không kiểm tra được vai trò của id. Cần tạo nhiều entity có cùng giá trị khóa chính, với số lượng đủ để nhóm bằng nhau đi qua ranh giới trang hoặc giới hạn.
+A test containing only distinct timestamps cannot verify the role of id. Create multiple entities with the same primary key value, in large enough numbers for the tied group to cross page or limit boundaries.
 
-Những giá trị thời gian được kỳ vọng bằng nhau nên bằng nhau sau khi lưu và đọc theo độ chính xác của store. Không chỉ dựa vào khác biệt nanosecond trên object Java nếu database sẽ làm tròn hoặc cắt độ chính xác.
+Timestamp values expected to be equal should remain equal after saving and reading at the store's precision. Do not rely solely on nanosecond differences on Java objects if the database rounds or truncates precision.
 
-### 14.2. Kiểm tra cả thứ tự, không chỉ tập id
+### 14.2. Verify ordering, not just the set of ids
 
-Với dữ liệu minh họa, truy vấn đầy đủ kỳ vọng:
+With the illustrative data, the full query expects:
 
 ```text
 43, 42, 41, 45, 44, 46
 ```
 
-Một assertion chỉ so sánh `Set` của các id có thể pass dù thứ tự hoàn toàn khác. Cần kiểm tra chuỗi có thứ tự hoặc các thuộc tính thứ tự theo hợp đồng.
+An assertion that only compares a `Set` of ids will pass even if the order is completely wrong. Verify the ordered sequence or ordering properties per the contract.
 
-Ví dụ assertion JUnit minh họa sau khi đã lấy kết quả từ fixture có id như bảng:
+Illustrative JUnit assertion after fetching results from a fixture with the table's ids:
 
 ```java
 List<Long> actualIds = result.stream()
@@ -481,86 +481,86 @@ List<Long> actualIds = result.stream()
 assertEquals(List.of(43L, 42L, 41L, 45L, 44L, 46L), actualIds);
 ```
 
-Nếu id được store sinh tự động, không ép giá trị cố định như bảng. Hãy xây fixture và expected result từ các định danh thật đã lưu, đồng thời giữ rõ những nhóm nào phải bằng nhau ở khóa chính.
+If ids are auto-generated by the store, do not hardcode fixed values like the table. Build fixtures and expected results from the actual persisted identifiers, while keeping clear which groups must tie on the primary key.
 
-### 14.3. Kiểm tra ranh giới trang
+### 14.3. Verify page boundaries
 
-Trên dữ liệu không đổi, lấy lần lượt các trang và xác nhận:
+On unchanging data, fetch pages sequentially and confirm:
 
-- Nội dung từng trang khớp bộ khóa đã chọn.
-- Nhóm có cùng thời điểm được chia qua trang đúng theo id.
-- Ghép nội dung các trang không lặp và không thiếu entity phù hợp.
-- Entity ngoài tenant/trạng thái không xuất hiện.
-- Sort trong yêu cầu tiếp theo vẫn có khóa phụ.
+- Each page's contents match the chosen key set.
+- Groups sharing the same timestamp split across pages properly by id.
+- Concatenating page contents neither duplicates nor omits matching entities.
+- Entities outside the tenant/status do not appear.
+- Sort in subsequent requests still includes the secondary key.
 
-Nếu query trả `Page`, tổng số vẫn cần được kiểm tra đúng bộ lọc; một tổng đúng không tự chứng minh thứ tự đúng.
+If the query returns a `Page`, total count must still be checked against filters; a correct total does not by itself prove correct ordering.
 
-### 14.4. Không trông chờ truy vấn thiếu khóa phụ luôn biểu hiện lỗi
+### 14.4. Do not expect queries missing a secondary key to always fail visibly
 
-Một database có thể tình cờ trả cùng thứ tự của nhóm bằng nhau trong nhiều lần chạy. Vì vậy test không nên yêu cầu truy vấn thiếu id “chắc chắn phải đảo thứ tự” để chứng minh vấn đề.
+A database may happen to return the same order for a tied group across many runs. Therefore, tests should not require a query missing id to "definitely reorder" in order to prove the issue.
 
-Mục tiêu của test là xác nhận hợp đồng có khóa phụ cho kết quả đúng với fixture tạo tie. Việc một truy vấn thiếu hợp đồng chưa biểu hiện lỗi trong môi trường thử không biến nó thành một thứ tự được bảo đảm.
+The goal of the test is to verify that the contract with a secondary key produces the right result on a tie-inducing fixture. The fact that an under-specified query has not manifested a bug in a test environment does not make it a guaranteed order.
 
-Nếu ứng dụng có yêu cầu với insert/update đồng thời, cần thêm kịch bản riêng để kiểm tra mô hình nhất quán đã chọn. Không dùng kết quả trên fixture tĩnh để tuyên bố phân trang luôn không lặp trong mọi điều kiện.
+If the application has requirements around concurrent inserts/updates, add dedicated scenarios to test the chosen consistency model. Do not use results on static fixtures to claim pagination is always duplicate-free under all conditions.
 
-## 15. Lỗi thường gặp và cách chỉnh
+## 15. Common mistakes and how to fix them
 
-| Biểu hiện | Nguyên nhân có thể có | Hướng xử lý |
+| Symptom | Possible cause | Fix direction |
 | --- | --- | --- |
-| Các đơn trùng thời điểm đổi vị trí | Chỉ sort theo `createdAt` | Thêm khóa đủ phân định, giữ đúng ưu tiên |
-| Đã gọi `and` nhưng query vẫn thiếu id | Bỏ qua object Sort trả về | Ghép và gán/return toàn bộ Sort |
-| Đơn mới nhất không đứng đầu | Id vô tình trở thành khóa đầu | Đặt khóa nghiệp vụ trước, khóa phụ sau |
-| Phân trang lặp dù có id | Dữ liệu thay đổi giữa các lần đọc hoặc sort không được giữ nguyên | Tách vấn đề snapshot, offset và tie-breaker |
-| TopN chọn khác nhau trong nhóm bằng nhau | Thiếu sort đầy đủ trước giới hạn | Bổ sung OrderBy hoặc Sort phù hợp |
-| Id không phân định được mọi dòng | Query trả dòng join hoặc id chỉ duy nhất cục bộ | Xác định đơn vị kết quả và bộ khóa đúng phạm vi |
-| Cursor không tiếp tục đúng | Thiếu khóa, đổi sort hoặc khóa đã biến đổi | Đối chiếu bộ khóa và cơ chế scrolling của module |
-| Null ordering không như yêu cầu | Store không hỗ trợ gợi ý theo cách dự kiến | Xác nhận khả năng module/provider và hợp đồng null |
-| Test pass nhưng không kiểm chứng tie | Fixture chỉ có giá trị khóa chính khác nhau | Thêm dữ liệu trùng và ranh giới trang phù hợp |
-| Chỉ so sánh Set của id | Assertion bỏ qua thứ tự | Assert một sequence có thứ tự |
+| Orders with identical timestamps swap places | Sorting only by `createdAt` | Add a sufficiently distinct key, keeping priority right |
+| Called `and` yet query still lacks id | Discarded returned Sort object | Combine and assign/return the complete Sort |
+| Newest order is not first | Id accidentally became the first key | Place business keys first, secondary key after |
+| Pagination duplicates despite id | Data changed between reads or sort was not preserved | Separate snapshot, offset, and tie-breaker concerns |
+| TopN picks differently within tied group | Missing full sort before limit | Add appropriate OrderBy or Sort |
+| Id cannot distinguish all rows | Query returns joined rows or id is only locally unique | Identify result unit and properly scoped key set |
+| Cursor fails to resume properly | Missing key, sort changed, or key mutated | Align key tuple with the module's scrolling mechanism |
+| Null ordering not as requested | Store does not support hint as expected | Verify module/provider capability and null contract |
+| Test passes yet does not verify ties | Fixture only has distinct primary key values | Add colliding data and suitable page boundaries |
+| Only comparing a Set of ids | Assertion ignores ordering | Assert an ordered sequence |
 
-## 16. Bài tập phân tích
+## 16. Analytical exercises
 
-### Bài 1: Hoàn thiện sort mới nhất
+### Exercise 1: Completing newest-first sort
 
-Một method đang nhận:
+A method currently accepts:
 
 ```java
 Sort.by(Sort.Direction.DESC, "createdAt")
 ```
 
-Trong domain, nhiều entity có cùng `createdAt`, id là số duy nhất và không null sau khi lưu. Hãy công bố một quy ước phân định rõ ràng.
+In the domain, multiple entities share the same `createdAt`, and id is numeric, unique, and non-null after persistence. State a clear tie-breaking convention.
 
-**Gợi ý:** ghép `id DESC` để có `createdAt DESC, id DESC`, hoặc chọn một hướng id khác nếu hợp đồng ứng dụng yêu cầu. Điều cần xác nhận là toàn bộ bộ khóa được giữ trong mọi lần gọi.
+**Hint:** append `id DESC` to get `createdAt DESC, id DESC`, or choose another id direction if required by the application contract. What must be verified is that the entire key set is preserved on every call.
 
-### Bài 2: Hai trang trên dữ liệu đang đổi
+### Exercise 2: Two pages on changing data
 
-Caller đọc `43, 42`, sau đó entity `47` được chèn vào trước chúng. Trang offset tiếp theo trả lại `42`.
+The caller reads `43, 42`, then entity `47` is inserted ahead of them. The next offset page returns `42` again.
 
-**Phân tích:** khóa phụ vẫn có thể đúng; đây là sự dịch chuyển vị trí do dữ liệu thay đổi. Cần đánh giá offset, keyset và yêu cầu snapshot, không xóa khóa phụ hoặc đảo hướng sort ngẫu nhiên.
+**Analysis:** the secondary key can still be correct; this is a positional shift caused by changing data. Evaluate offset, keyset, and snapshot requirements rather than removing the secondary key or randomly flipping sort directions.
 
-### Bài 3: Một khóa chỉ duy nhất trong tenant
+### Exercise 3: A key only unique within a tenant
 
-Mỗi tenant có `localNumber` bắt đầu từ cùng một dải số. Một báo cáo trả dữ liệu nhiều tenant, sort theo `createdAt DESC, localNumber DESC`.
+Each tenant has `localNumber` starting from the same numeric range. A report returns data across multiple tenants, sorted by `createdAt DESC, localNumber DESC`.
 
-**Phân tích:** hai entity ở hai tenant có thể cùng thời điểm và localNumber. Cần thêm khóa đủ phân định trong toàn bộ kết quả, chẳng hạn tenantId cùng localNumber ở vị trí phù hợp, hoặc một id toàn cục.
+**Analysis:** two entities in two different tenants can share the same timestamp and localNumber. Add keys sufficiently distinct across the entire result, such as tenantId alongside localNumber in the right positions, or a global id.
 
-### Bài 4: Root id trên kết quả join
+### Exercise 4: Root id on joined results
 
-Một đơn có ba dòng chi tiết. Query trả ba dòng nhưng đều có cùng `orderId`; người viết thêm `orderId` làm khóa cuối.
+One order has three line items. The query returns three rows, all having the same `orderId`; the author appends `orderId` as the final key.
 
-**Phân tích:** orderId không duy nhất cho đơn vị kết quả là dòng chi tiết. Cần khóa của dòng, hoặc thay đổi query để thực sự trả một kết quả trên mỗi đơn theo yêu cầu sản phẩm.
+**Analysis:** orderId is not unique for a line-item result unit. Either include the line-item key, or change the query so it truly returns one result per order as the product requires.
 
-### Bài 5: Test đúng phần cần chứng minh
+### Exercise 5: Testing the right claim
 
-Một kiểm tra so sánh tập id trên dữ liệu chỉ có timestamp khác nhau, rồi kết luận tie-breaker đã đúng.
+A check compares a set of ids on data that only has distinct timestamps, then concludes the tie-breaker works properly.
 
-**Phân tích:** test chưa có tie và cũng bỏ qua thứ tự. Cần fixture có nhiều giá trị chính bằng nhau, rồi assert thứ tự và ranh giới trang theo bộ khóa đầy đủ.
+**Analysis:** the test has no ties and also ignores ordering. Create a fixture with multiple equal primary values, then assert sequence order and page boundaries against the complete key set.
 
-## 17. Các điểm cần nhớ
+## 17. Key points to remember
 
-- Một khóa sort có thể chỉ xác định thứ tự giữa các nhóm, chưa xác định thứ tự bên trong nhóm bằng nhau.
-- Khóa phụ duy nhất trong đúng phạm vi và đúng đơn vị kết quả giúp bộ khóa phân định đầy đủ trên dữ liệu không đổi.
-- Thứ tự các `Sort.Order` là thứ tự ưu tiên; phép ghép cần giữ giá trị trả về và không làm mất khóa nghiệp vụ ban đầu.
-- Tên derived query, Sort động và Pageable phải cùng thể hiện hợp đồng thứ tự nhất quán.
-- Thứ tự xác định, keyset và snapshot là các bài toán liên quan nhưng khác nhau; thêm id không tự giải quyết mọi thay đổi đồng thời.
-- Null, collation, projection, join, chỉ mục và khả năng của store đều có thể ảnh hưởng việc thực thi và kiểm chứng bộ khóa.
+- A single sort key may only establish order between groups, without defining order within tied groups.
+- A secondary key unique within the proper scope and result unit makes the key set fully deterministic on unchanging data.
+- The order of `Sort.Order` instances is the priority order; combination operations must retain the return value and avoid displacing initial business keys.
+- Derived query names, dynamic Sort, and Pageable must express a consistent ordering contract together.
+- Deterministic ordering, keyset scrolling, and snapshots are related but distinct problems; adding id does not automatically resolve all concurrent modifications.
+- Nulls, collation, projections, joins, indexes, and store capabilities can all affect execution and verification of the key set.

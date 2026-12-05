@@ -1,30 +1,30 @@
-# Sắp xếp bằng OrderBy hoặc Sort trong giới hạn Cassandra
+# Sorting with OrderBy or Sort Within Cassandra's Limits
 
-## 1. Vì sao sắp xếp trong repository Cassandra khác cơ sở dữ liệu quan hệ?
+## 1. Why Sorting in a Cassandra Repository Differs from Relational Databases
 
-Trong **Spring Data Cassandra**, ta có thể viết phương thức repository theo tên như `findBy...OrderBy...` hoặc truyền đối tượng `Sort` để biểu đạt yêu cầu sắp xếp. Về mặt Java, cách viết khá giống Spring Data JPA. Nhưng **Apache Cassandra không cho phép sắp xếp tùy ý theo mọi cột**: khả năng `ORDER BY` gắn chặt với **partition key**, **clustering columns** và thứ tự đã khai báo trong bảng.
+In **Spring Data Cassandra**, you can write repository method names like `findBy...OrderBy...` or pass a `Sort` object to express ordering requirements. In Java, the syntax looks quite similar to Spring Data JPA. However, **Apache Cassandra does not allow arbitrary sorting by any column**: `ORDER BY` capability is tightly bound to the **partition key**, **clustering columns**, and the ordering declared in the table schema.
 
-Giả sử giao diện cần hai cách xem lịch sử sự kiện của một tenant:
+Suppose a UI needs two ways to view a tenant's event history:
 
-- Xem **20 sự kiện mới nhất** trong một ngày.
-- Xem **20 sự kiện cũ nhất** trong ngày đó.
+- View the **20 newest events** on a given day.
+- View the **20 oldest events** on that day.
 
-Nếu bảng được thiết kế theo các truy vấn trên, ứng dụng có thể khai thác thứ tự clustering để trả kết quả mà không phải sắp xếp toàn bộ dữ liệu. Ngược lại, yêu cầu “sắp xếp theo `category` hoặc `payload` trên tất cả tenant” không trở thành truy vấn hợp lệ chỉ vì Java có `Sort.by("category")`.
+If the table is designed around those queries, the application can leverage clustering order to return results without sorting the entire dataset. Conversely, a requirement to "sort by `category` or `payload` across all tenants" does not become a valid query just because Java has `Sort.by("category")`.
 
-Đây là bài học thuộc chương **Truy vấn dẫn xuất** của module **SPRING_DATA_CASSANDRA**. Phạm vi là dùng `OrderBy` trong **derived query method** và đối tượng `Sort` theo đúng giới hạn của Cassandra; sau đó kết nối với entity mapping, repository, `CassandraTemplate`, CQL, paging và hiệu năng phân tán.
+This lesson belongs to the **Derived Queries** chapter of the **SPRING_DATA_CASSANDRA** module. Its scope covers using `OrderBy` in **derived query methods** and `Sort` parameters within Cassandra's limits, connecting them to entity mapping, repositories, `CassandraTemplate`, CQL, paging, and distributed performance.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-1. Phân biệt **thứ tự clustering của bảng** với `ORDER BY` trong CQL và `Sort` ở Java.
-2. Biết vì sao các truy vấn sắp xếp thông thường cần **xác định đầy đủ partition key**.
-3. Hiểu **thứ tự khai báo** các clustering columns và quy tắc dùng hướng sắp xếp **như schema hoặc đảo ngược toàn bộ**.
-4. Viết derived query `OrderBy` và sử dụng `Sort` có kiểm soát, kèm phương án `@Query` tường minh.
-5. Tránh các anti-pattern: sort trên cột thường, sort xuyên partition, đổi tùy ý `ASC/DESC`, lấy hết kết quả rồi sort, `ALLOW FILTERING`.
-6. Kiểm chứng câu CQL được sinh ra bằng test tích hợp, xác nhận kết quả rỗng, tie-break, `LIMIT`, paging state và các điều kiện lỗi.
+1. Distinguish **table clustering order** from `ORDER BY` in CQL and `Sort` in Java.
+2. Understand why standard sorted queries must **specify the full partition key**.
+3. Understand the **declared order** of clustering columns and the rule of using **the schema order or its exact full reversal**.
+4. Write `OrderBy` derived queries and controlled `Sort` usage, alongside explicit `@Query` alternatives.
+5. Avoid anti-patterns: sorting regular columns, sorting across partitions, arbitrarily mixing `ASC/DESC`, fetching all rows to sort in memory, and `ALLOW FILTERING`.
+6. Verify generated CQL via integration tests, checking empty results, tie-breakers, `LIMIT`, paging state, and error conditions.
 
-## 2. Schema mẫu quyết định khả năng sắp xếp
+## 2. Sample Schema Determining Sort Capabilities
 
-Để đọc sự kiện theo tenant và ngày, ta tạo một bảng:
+To read events by tenant and day, we create a table:
 
 ~~~sql
 CREATE TABLE events_by_tenant_day (
@@ -38,33 +38,33 @@ CREATE TABLE events_by_tenant_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ~~~
 
-| Cột | Vai trò | Ý nghĩa khi sắp xếp |
+| Column | Role | Meaning for Sorting |
 | --- | --- | --- |
-| `tenant_id` | Thành phần thứ nhất của **partition key tổng hợp** | Giới hạn tập sự kiện của tenant |
-| `event_day` | Thành phần thứ hai của partition key | Giới hạn sự kiện trong đúng một ngày |
-| `occurred_at` | **Clustering column 1** | Thứ tự mặc định **DESC**: mới nhất trước |
-| `event_id` | **Clustering column 2** | Thứ tự mặc định **ASC** giữa các sự kiện trùng thời điểm |
-| `category` | Cột thường | **Không** tự cho phép `ORDER BY category` |
-| `summary` | Cột thường | **Không** tự cho phép `ORDER BY summary` |
+| `tenant_id` | First component of **composite partition key** | Scopes events to the tenant |
+| `event_day` | Second component of partition key | Scopes events to a single day |
+| `occurred_at` | **Clustering column 1** | Default order **DESC**: newest first |
+| `event_id` | **Clustering column 2** | Default order **ASC** among events with identical timestamps |
+| `category` | Regular column | Does **not** automatically allow `ORDER BY category` |
+| `summary` | Regular column | Does **not** automatically allow `ORDER BY summary` |
 
-Cassandra tính token từ **toàn bộ** `(tenant_id, event_day)` và phân bố partition lên các replica theo cấu hình keyspace. Bên trong partition, các hàng được sắp theo thứ tự clustering của `(occurred_at, event_id)`. Vì vậy **cùng một tenant ở hai ngày khác nhau có hai partition logic**, và `ORDER BY` theo primary key không tạo thứ tự toàn cục giữa các partition.
+Cassandra computes tokens from the **entire** `(tenant_id, event_day)` pair and distributes partitions across replicas per keyspace configuration. Inside a partition, rows are stored in clustering order of `(occurred_at, event_id)`. Therefore, **the same tenant on two different days has two logical partitions**, and primary-key `ORDER BY` creates no global order across partitions.
 
 ~~~mermaid
 flowchart TD
-    A[Repository: tenantId + eventDay + yêu cầu sort] --> B[Định vị partition từ tenant_id, event_day]
-    B --> C[Đọc các row theo clustering key]
-    C --> D[occurred_at DESC và event_id ASC]
-    D --> E[Giới hạn LIMIT hoặc xử lý paging]
-    E --> F[Danh sách sự kiện trả về Java]
+    A[Repository: tenantId + eventDay + sort request] --> B[Locate partition from tenant_id, event_day]
+    B --> C[Read rows by clustering key]
+    C --> D[occurred_at DESC and event_id ASC]
+    D --> E[Apply LIMIT or paging]
+    E --> F[Event list returned to Java]
 ~~~
 
-**Chú ý:** thứ tự clustering được khai báo trong **DDL**, không phải do tên phương thức `findBy...OrderBy...` quyết định. Repository chỉ thể hiện cách ứng dụng muốn đọc dữ liệu đã được tổ chức trong Cassandra.
+**Note:** clustering order is declared in **DDL**, not decided by a `findBy...OrderBy...` method name. The repository merely expresses how the application wants to read data already organized in Cassandra.
 
-## 3. Quy tắc nền tảng của ORDER BY trong Cassandra
+## 3. Core Rules of ORDER BY in Cassandra
 
-### 3.1. Phải giới hạn partition đúng cách
+### 3.1. Restricting the Partition Properly
 
-Với bảng mẫu, truy vấn hợp lý là:
+With the sample table, a sensible query is:
 
 ~~~sql
 SELECT occurred_at, event_id, category
@@ -74,77 +74,77 @@ ORDER BY occurred_at DESC, event_id ASC
 LIMIT 20;
 ~~~
 
-Điều kiện `WHERE` cung cấp đủ **hai phần của partition key**. Server có thể duyệt các hàng trong một partition theo clustering order rồi lấy tối đa 20 hàng.
+The `WHERE` clause provides **both parts of the partition key**. The server can walk rows inside one partition in clustering order and return at most 20 rows.
 
-Ngược lại, các câu sau **không có đường đọc primary-key thông thường phù hợp** với bảng này:
+Conversely, the following statements **lack a valid standard primary-key read path** on this table:
 
 ~~~sql
--- Sai cho access pattern này: thiếu event_day.
+-- Wrong for this access pattern: missing event_day.
 SELECT * FROM events_by_tenant_day
 WHERE tenant_id = ?
 ORDER BY occurred_at DESC;
 
--- Sai cho access pattern này: không có partition key.
+-- Wrong for this access pattern: no partition key.
 SELECT * FROM events_by_tenant_day
 ORDER BY occurred_at DESC;
 
--- Sai cho access pattern này: chỉ định ngày nhưng không có tenant_id.
+-- Wrong for this access pattern: specifies day without tenant_id.
 SELECT * FROM events_by_tenant_day
 WHERE event_day = ?
 ORDER BY occurred_at DESC;
 ~~~
 
-Không nên thêm `ALLOW FILTERING` để làm các truy vấn trên “chạy được”. Lọc sau khi phải đọc một tập partition rộng **không tương đương** đọc theo khóa đúng và có thể tốn tài nguyên lớn. Một số phiên bản hoặc index có đường truy cập bổ sung, nhưng bài này nói về **truy vấn trực tiếp trên primary key**.
+Do not add `ALLOW FILTERING` to make those queries "work". Filtering after reading a wide set of partitions is **not equivalent** to a proper key lookup and can consume massive resources. Some versions or indexes provide extra access paths, but this lesson covers **direct primary-key queries**.
 
-### 3.2. ORDER BY chỉ dựa trên clustering columns
+### 3.2. ORDER BY Relies Exclusively on Clustering Columns
 
-Trong đường truy vấn khóa chuẩn của bảng:
+On the table's standard key read path:
 
 ~~~sql
--- Phù hợp: đúng thứ tự clustering đã khai báo.
+-- Valid: matches declared clustering order.
 SELECT event_id, occurred_at
 FROM events_by_tenant_day
 WHERE tenant_id = ? AND event_day = ?
 ORDER BY occurred_at DESC, event_id ASC;
 ~~~
 
-Các ví dụ không phù hợp:
+Invalid examples:
 
 ~~~sql
--- category là cột thường, không phải clustering.
+-- category is a regular column, not clustering.
 SELECT * FROM events_by_tenant_day
 WHERE tenant_id = ? AND event_day = ?
 ORDER BY category ASC;
 
--- Bỏ qua clustering column đứng trước.
+-- Skips the preceding clustering column.
 SELECT * FROM events_by_tenant_day
 WHERE tenant_id = ? AND event_day = ?
 ORDER BY event_id ASC;
 ~~~
 
-Cassandra không thực hiện global sort tùy ý như lệnh `ORDER BY arbitrary_column` trong nhiều RDBMS. Dùng `Sort.by("category")` từ Java không tạo ra một chỉ mục hoặc thao tác sắp xếp hợp lệ ở server.
+Cassandra does not perform arbitrary global sorts like `ORDER BY arbitrary_column` in many RDBMSs. Passing `Sort.by("category")` from Java does not create a valid server-side index or sort operation.
 
-### 3.3. Thứ tự mặc định và hướng đảo ngược toàn bộ
+### 3.3. Default Order and Full Reversal
 
-Trong ví dụ, schema có **mixed clustering order**:
+In our example, the schema defines a **mixed clustering order**:
 
 ~~~sql
 WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC)
 ~~~
 
-Hai thứ tự đầy đủ thường được phép khi truy vấn đúng partition:
+Two complete sort orders are typically allowed when querying a single partition:
 
-| Mong muốn | ORDER BY | Đánh giá |
+| Goal | ORDER BY | Assessment |
 | --- | --- | --- |
-| Mới nhất trước, tie-break ID tăng | `occurred_at DESC, event_id ASC` | **Khớp schema** |
-| Cũ nhất trước, tie-break ID giảm | `occurred_at ASC, event_id DESC` | **Đảo ngược toàn bộ schema** |
-| Cũ nhất trước, ID vẫn tăng | `occurred_at ASC, event_id ASC` | **Không phải phép đảo toàn bộ hợp lệ** |
-| ID giảm, bỏ qua thời gian | `event_id DESC` | **Không theo tiền tố clustering** |
-| Sắp theo category | `category ASC` | **Không phải clustering column** |
+| Newest first, ascending ID tie-break | `occurred_at DESC, event_id ASC` | **Matches schema** |
+| Oldest first, descending ID tie-break | `occurred_at ASC, event_id DESC` | **Full reversal of schema** |
+| Oldest first, ascending ID | `occurred_at ASC, event_id ASC` | **Not a valid full reversal** |
+| Descending ID, skipping timestamp | `event_id DESC` | **Does not follow clustering prefix** |
+| Sort by category | `category ASC` | **Not a clustering column** |
 
-Các ràng buộc chi tiết về `ORDER BY`, số clustering columns có thể nêu và cú pháp phụ thuộc phiên bản Cassandra; với ví dụ có **hai clustering columns**, nên kiểm chứng câu `ORDER BY` đầy đủ khớp schema hoặc đảo ngược toàn bộ. Không nên để client tùy ý quyết định hướng của từng cột.
+Detailed `ORDER BY` restrictions, allowable clustering column counts, and exact syntax depend on Cassandra version; for this **two-clustering-column** example, verify a full `ORDER BY` matching the schema or its full reversal. Never let clients arbitrarily choose directions per column.
 
-Một câu CQL đọc **cũ nhất trước**:
+A CQL query reading **oldest first**:
 
 ~~~sql
 SELECT event_id, occurred_at, category
@@ -154,9 +154,9 @@ ORDER BY occurred_at ASC, event_id DESC
 LIMIT 20;
 ~~~
 
-### 3.4. Có cần ORDER BY khi chỉ muốn thứ tự mặc định?
+### 3.4. Is ORDER BY Needed for Default Order?
 
-Không nhất thiết. Vì bảng đã định nghĩa clustering order, đọc một partition theo truy vấn hợp lệ **không có `ORDER BY` tường minh** sẽ sử dụng thứ tự clustering mặc định của bảng:
+Not necessarily. Because the table already defines a clustering order, reading one partition with a valid query and **no explicit `ORDER BY`** uses the table's default clustering order:
 
 ~~~sql
 SELECT occurred_at, event_id
@@ -165,13 +165,13 @@ WHERE tenant_id = ? AND event_day = ?
 LIMIT 20;
 ~~~
 
-Đây là lý do quan trọng để **thiết kế thứ tự clustering theo truy vấn thường gặp nhất**. Nếu 95% request cần “sự kiện mới nhất”, đặt `occurred_at DESC` trong DDL khiến cả code và hành vi đọc mặc định đơn giản. `ORDER BY` tường minh vẫn hữu ích khi muốn biểu đạt hợp đồng đọc rõ ràng hoặc cần chiều đảo ngược.
+This is a major reason to **design clustering order around the most frequent query**. If 95% of requests want "newest events", setting `occurred_at DESC` in DDL keeps both code and default reads simple. Explicit `ORDER BY` remains useful to state a clear read contract or request the reversed direction.
 
-## 4. Truy vấn dẫn xuất hoạt động như thế nào?
+## 4. How Do Derived Queries Work?
 
-**Derived query** của Spring Data là phương thức repository mà framework phân tích tên để tạo truy vấn. Những cụm như `findBy`, `And`, `OrderBy` và `Asc/Desc` biểu diễn điều kiện và thứ tự mong muốn.
+A Spring Data **derived query** is a repository method whose name the framework parses to build a query. Segments like `findBy`, `And`, `OrderBy`, and `Asc/Desc` express desired conditions and ordering.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<EventRow>
@@ -180,25 +180,25 @@ findByKeyTenantIdAndKeyEventDayOrderByKeyOccurredAtDesc(
 );
 ~~~
 
-Tên dài phản ánh đường đi của thuộc tính trong **entity Java**:
+The long name reflects the property paths inside the **Java entity**:
 
-- `key.tenantId`: thành phần partition key thứ nhất.
-- `key.eventDay`: thành phần partition key thứ hai.
-- `key.occurredAt`: clustering column đầu tiên cần sắp xếp `DESC`.
+- `key.tenantId`: first partition key component.
+- `key.eventDay`: second partition key component.
+- `key.occurredAt`: first clustering column to sort `DESC`.
 
-Nhưng cần phân biệt **ba cấp độ hợp lệ**:
+However, distinguish **three levels of validity**:
 
-1. **Java compile được:** method name là một định danh Java hợp lệ.
-2. **Spring Data parse được:** framework tìm đúng property path và xây được truy vấn.
-3. **Cassandra chấp nhận và thực thi hiệu quả:** CQL sinh ra thỏa partition key và clustering-order rules.
+1. **Java compiles:** the method name is a valid Java identifier.
+2. **Spring Data parses it:** the framework resolves the property paths and builds a query.
+3. **Cassandra accepts and runs it efficiently:** generated CQL satisfies partition key and clustering-order rules.
 
-Chỉ khi cả ba điều kiện cùng đạt, phương thức mới đáp ứng được yêu cầu. Một tên method đẹp **không thay đổi schema Cassandra**.
+Only when all three hold does the method satisfy the requirement. A clean method name **does not change the Cassandra schema**.
 
-Trong ví dụ, ta sẽ dùng `@PrimaryKeyClass` để mô tả khóa và minh họa hai cách: **sắp xếp cố định bằng `OrderBy`** và **sắp xếp động bằng `Sort`**. Hỗ trợ chính xác của các query keywords, nested-property path và dynamic sort có thể khác theo phiên bản Spring Data Cassandra; cần test trên đúng bộ Spring Boot/Spring Data/driver của dự án.
+In the examples, we use `@PrimaryKeyClass` to model the key and illustrate two approaches: **static sorting with `OrderBy`** and **dynamic sorting with `Sort`**. Exact support for query keywords, nested property paths, and dynamic sorting can vary by Spring Data Cassandra version; test against your project's exact Spring Boot/Spring Data/driver stack.
 
-## 5. Mapping khóa tổng hợp và entity
+## 5. Mapping the Composite Key and Entity
 
-Một entity khớp bảng `events_by_tenant_day`:
+An entity matching `events_by_tenant_day`:
 
 ~~~java
 import java.io.Serializable;
@@ -261,7 +261,7 @@ public class EventKey implements Serializable {
 }
 ~~~
 
-Đối tượng khóa cần **giữ nguyên giá trị sau khi gán vào entity**. Ví dụ không cung cấp setter công khai; nếu ứng dụng cần đổi một thành phần primary key, phải tạo khóa mới và quản lý thao tác chuyển/xóa hàng tương ứng, không kỳ vọng Cassandra cập nhật khóa tại chỗ.
+The key object should **remain immutable once attached to an entity**. The example exposes no public setters; if the application must change a primary key component, it must create a new key and manage moving/deleting the old row rather than expecting Cassandra to update a key in place.
 
 Entity:
 
@@ -295,15 +295,15 @@ public class EventRow {
 }
 ~~~
 
-`@PrimaryKeyColumn` mô tả thành phần **partitioned/clustering** và thứ tự `ordinal`. Thứ tự `DESC/ASC` trong CQL phải được kiểm tra ở schema thực tế; một Java method `OrderBy...Desc` không tự sửa `CLUSTERING ORDER BY` của bảng đã được triển khai.
+`@PrimaryKeyColumn` describes the **partitioned/clustering** role and `ordinal` order. CQL `DESC/ASC` ordering must be verified in the actual schema; a Java `OrderBy...Desc` method does not alter `CLUSTERING ORDER BY` on a deployed table.
 
-Với kiểu `timestamp`, Java `Instant` có thể mang nano giây nhưng Cassandra lưu đến mili giây. Khi dùng thời gian trong primary key, nên chuẩn hóa tới mili giây trước khi lưu/so sánh để tránh sai khác round-trip.
+For `timestamp` fields, Java `Instant` can carry nanoseconds whereas Cassandra stores millisecond precision. When using timestamps in a primary key, normalize to milliseconds before storing/comparing to avoid round-trip discrepancies.
 
-## 6. OrderBy trong tên phương thức repository
+## 6. OrderBy in Repository Method Names
 
-### 6.1. Sắp xếp cố định theo thời gian
+### 6.1. Static Sorting by Time
 
-Repository minh họa:
+Illustrative repository:
 
 ~~~java
 import java.time.LocalDate;
@@ -314,14 +314,14 @@ import org.springframework.data.cassandra.repository.CassandraRepository;
 public interface EventRepository
         extends CassandraRepository<EventRow, EventKey> {
 
-    // Minh họa derived query dựa trên property path của khóa tổng hợp.
+    // Illustrates derived query using composite key property paths.
     List<EventRow> findByKeyTenantIdAndKeyEventDayOrderByKeyOccurredAtDesc(
         UUID tenantId, LocalDate eventDay
     );
 }
 ~~~
 
-Hậu tố `OrderByKeyOccurredAtDesc` có ý định sắp xếp theo `key.occurredAt` giảm dần, sau điều kiện bằng trên `key.tenantId` và `key.eventDay`. Về ý tưởng, CQL phải tương đương:
+The `OrderByKeyOccurredAtDesc` suffix intends to sort descending by `key.occurredAt` after equality conditions on `key.tenantId` and `key.eventDay`. Conceptually, the CQL should match:
 
 ~~~sql
 SELECT *
@@ -330,19 +330,19 @@ WHERE tenant_id = ? AND event_day = ?
 ORDER BY occurred_at DESC;
 ~~~
 
-**Quan trọng:** method name ở ví dụ là cách biểu đạt **ý định truy vấn dẫn xuất**. Cần xác minh trên phiên bản Spring Data Cassandra đang dùng xem property path lồng `key.*`, từ khóa `OrderBy` và tổ hợp cột clustering được hỗ trợ như mong muốn hay không. Với bảng có clustering order hỗn hợp `DESC/ASC`, cách chắc chắn hơn là **khai báo đầy đủ thứ tự đúng schema bằng `@Query`** như ở phần 8.
+**Important:** the method name above expresses **derived query intent**. Verify on your active Spring Data Cassandra version whether nested `key.*` paths, `OrderBy`, and clustering column combinations are supported as expected. For tables with mixed `DESC/ASC` clustering order, a safer approach is **declaring the exact schema-aligned order via `@Query`** as shown in Section 8.
 
-Không nên đọc `Desc` là lời yêu cầu Spring Data tải toàn bộ bản ghi rồi gọi `Collections.sort(...)`: repository sinh truy vấn CQL; Cassandra mới là tầng quyết định giới hạn sắp xếp hợp lệ.
+Do not read `Desc` as asking Spring Data to load every record and call `Collections.sort(...)`: the repository generates CQL, and Cassandra enforces what sorting is valid.
 
-### 6.2. Muốn ổn định khi có các sự kiện trùng thời điểm
+### 6.2. Deterministic Ordering When Events Share Timestamps
 
-Nếu chỉ nhìn vào `occurred_at`, hai sự kiện có cùng timestamp vẫn cần một **tie-breaker** để pagination và kết quả được xác định nhất quán. Trong bảng mẫu, `event_id` là clustering column thứ hai. Dạng kỳ vọng cho truy vấn mới nhất:
+Looking only at `occurred_at`, two events sharing the same timestamp still need a **tie-breaker** so pagination and results remain deterministic. In our sample table, `event_id` is the second clustering column. Expected form for newest-first queries:
 
 ~~~sql
 ORDER BY occurred_at DESC, event_id ASC
 ~~~
 
-Về tên derived method, có thể biểu diễn ý định:
+For a derived method name, you could express the intent as:
 
 ~~~java
 List<EventRow>
@@ -351,36 +351,36 @@ findByKeyTenantIdAndKeyEventDayOrderByKeyOccurredAtDescKeyEventIdAsc(
 );
 ~~~
 
-Phương thức trên cần **kiểm tra khả năng parse property path và CQL phát sinh** trong phiên bản thư viện của dự án. Nếu không được hỗ trợ hoặc CQL phát sinh không khớp schema, dùng phương thức `@Query` tường minh để kiểm soát cả hai clustering columns. Việc có tie-breaker trong schema và khi phân trang quan trọng hơn việc cố dùng cú pháp tên method rất dài.
+This method requires **verifying property path parsing and generated CQL** in your project's library version. If unsupported or if generated CQL diverges from the schema, use an explicit `@Query` method to control both clustering columns. Having a tie-breaker in both the schema and pagination matters far more than forcing an overly long method name.
 
-### 6.3. LIMIT với derived query
+### 6.3. LIMIT with Derived Queries
 
-Một số thế hệ Spring Data cung cấp từ khóa giới hạn như `Top`/`First`; với Cassandra, việc hỗ trợ và cách chuyển thành `LIMIT` phải được xác minh:
+Some Spring Data generations support limiting keywords like `Top`/`First`; with Cassandra, support and translation to `LIMIT` must be verified:
 
 ~~~java
-// Ví dụ về ý định, không thay thế test tương thích Spring Data Cassandra:
+// Illustrates intent; does not replace Spring Data Cassandra compatibility tests:
 List<EventRow>
 findTop20ByKeyTenantIdAndKeyEventDayOrderByKeyOccurredAtDesc(
     UUID tenantId, LocalDate eventDay
 );
 ~~~
 
-Nếu dự án/phiên bản chưa hỗ trợ đúng tổ hợp từ khóa, **không lấy toàn bộ danh sách về rồi `subList(0, 20)`**. Hãy viết `@Query` có `LIMIT 20` hoặc API truy vấn hỗ trợ limit thực sự. Đặt giới hạn trên **Cassandra**, không chỉ giới hạn trong bộ nhớ JVM.
+If your project/version does not support that keyword combination properly, **never fetch the entire list and call `subList(0, 20)`**. Write an `@Query` with `LIMIT 20` or use a query API that supports real server limits. Apply limits on **Cassandra**, not merely in JVM memory.
 
-## 7. Dynamic Sort: linh hoạt ở Java nhưng bị giới hạn ở CQL
+## 7. Dynamic Sort: Flexible in Java, Constrained in CQL
 
-Spring Data định nghĩa `org.springframework.data.domain.Sort` để mô tả một hay nhiều tiêu chí sắp xếp. Một phương thức repository có thể nhận `Sort` nếu loại repository, query method và phiên bản Spring Data Cassandra hỗ trợ:
+Spring Data defines `org.springframework.data.domain.Sort` to describe one or more sort criteria. A repository method can accept `Sort` if the repository type, query method, and Spring Data Cassandra version support it:
 
 ~~~java
 import org.springframework.data.domain.Sort;
 
-// Trong EventRepository:
+// Inside EventRepository:
 List<EventRow> findByKeyTenantIdAndKeyEventDay(
     UUID tenantId, LocalDate eventDay, Sort sort
 );
 ~~~
 
-Caller muốn thứ tự mới nhất trước:
+Caller wanting newest first:
 
 ~~~java
 Sort newest = Sort.by(
@@ -392,29 +392,29 @@ List<EventRow> rows =
     repository.findByKeyTenantIdAndKeyEventDay(tenantId, eventDay, newest);
 ~~~
 
-Tên thuộc tính `key.occurredAt` và `key.eventId` là **đường thuộc tính Java**, không phải tên cột CQL. Framework phải ánh xạ sang `occurred_at` và `event_id`. Đây là ví dụ minh họa; **khả năng kết hợp Sort với nested composite-key property và câu query cụ thể phải được kiểm tra ở phiên bản thư viện đang chạy**.
+`key.occurredAt` and `key.eventId` are **Java property paths**, not CQL column names. The framework maps them to `occurred_at` and `event_id`. This is an illustrative snippet; **combining `Sort` with nested composite-key properties and specific queries must be tested on your running library version**.
 
-**Điều quan trọng:** `Sort` **không mang đến khả năng sắp xếp mới cho Cassandra**. Nếu Sort được framework chuyển thành:
+**Key point:** `Sort` **does not grant Cassandra new sorting capabilities**. If `Sort` translates into:
 
 ~~~sql
 ORDER BY category ASC
 ~~~
 
-thì query vẫn không phù hợp với bảng vì `category` không phải clustering column.
+the query remains invalid for this table because `category` is not a clustering column.
 
-### 7.1. Whitelist sort choices thay vì nhận bất kỳ tên field
+### 7.1. Whitelist Sort Choices Instead of Accepting Arbitrary Field Names
 
-Một HTTP API không nên chuyển trực tiếp mọi chuỗi `?sort=...` từ client vào `Sort.by(userField)`. Với bảng mẫu, chỉ cho phép hai ý định:
+An HTTP API should never pass raw `?sort=...` strings from clients directly into `Sort.by(userField)`. With our sample table, only two intents should be permitted:
 
-| Tham số API | Ý định | CQL được phép |
+| API Parameter | Intent | Permitted CQL |
 | --- | --- | --- |
-| `newest` | Mới nhất trước | `occurred_at DESC, event_id ASC` |
-| `oldest` | Cũ nhất trước | `occurred_at ASC, event_id DESC` |
-| `category` | Sắp theo loại sự kiện | **Không hỗ trợ trên bảng này** |
-| `summary` | Sắp theo mô tả | **Không hỗ trợ trên bảng này** |
-| `mixed` | `occurred_at ASC, event_id ASC` | **Không khớp schema hoặc đảo toàn bộ** |
+| `newest` | Newest first | `occurred_at DESC, event_id ASC` |
+| `oldest` | Oldest first | `occurred_at ASC, event_id DESC` |
+| `category` | Sort by event category | **Not supported on this table** |
+| `summary` | Sort by summary | **Not supported on this table** |
+| `mixed` | `occurred_at ASC, event_id ASC` | **Neither schema order nor full reversal** |
 
-Một cách diễn đạt ý định nghiệp vụ:
+One clean way to represent business intent:
 
 ~~~java
 public enum TimelineOrder {
@@ -423,25 +423,25 @@ public enum TimelineOrder {
 }
 ~~~
 
-Thay vì cung cấp thuộc tính và direction bất kỳ cho client, service nhận `TimelineOrder` và chọn **một trong hai câu CQL đã kiểm chứng**. Nếu dùng `Sort`, chỉ xây dựng nó từ enum đã whitelist, không đọc raw tên property từ JSON hoặc URL để ghép thẳng.
+Rather than letting clients supply arbitrary properties and directions, the service accepts `TimelineOrder` and selects **one of two verified CQL statements**. If using `Sort`, construct it solely from the whitelisted enum—never read raw property names from JSON or URLs directly.
 
-### 7.2. Sort.unsorted() không có nghĩa là ngẫu nhiên
+### 7.2. Sort.unsorted() Does Not Mean Random
 
-`Sort.unsorted()` chỉ thể hiện client không yêu cầu một mệnh đề sắp xếp bổ sung. Với truy vấn **một partition** và bảng đã khai báo clustering order, Cassandra vẫn đọc theo thứ tự clustering mặc định. Tuy nhiên **đừng áp dụng kết luận này cho query đa partition** rồi hứa sẽ có một thứ tự toàn cục.
+`Sort.unsorted()` only signals that the client requested no extra sort clause. On a **single-partition** query against a table with declared clustering order, Cassandra still reads in the default clustering order. However, **never apply that assumption to multi-partition queries** and promise global ordering.
 
-### 7.3. Lỗi runtime không phải kết quả danh sách rỗng
+### 7.3. Runtime Errors Are Not Empty Lists
 
-Nếu request Sort không phù hợp:
+If a `Sort` request is invalid:
 
-- Spring Data có thể từ chối tạo/phân tích truy vấn theo khả năng của phiên bản.
-- Cassandra có thể từ chối CQL với `ORDER BY` không hợp lệ.
-- Query bị thiếu partition key hoặc dùng tên field không ánh xạ được có thể gây lỗi riêng.
+- Spring Data may reject creating/parsing the query depending on version capabilities.
+- Cassandra may reject the CQL with an invalid `ORDER BY` error.
+- Queries missing a partition key or referencing unmapped field names can fail distinctly.
 
-**Không được bắt mọi exception rồi trả `List.of()`**. Danh sách rỗng có nghĩa **truy vấn thành công nhưng không có hàng**; query không hợp lệ là lỗi lập trình/configuration, cần được phát hiện và sửa.
+**Never catch every exception and return `List.of()`**. An empty list means **the query succeeded and found no rows**; an invalid query is a programming or configuration bug that must be surfaced and fixed.
 
-## 8. Phương án đáng tin cậy: @Query với ORDER BY và LIMIT rõ ràng
+## 8. Reliable Alternative: @Query with Explicit ORDER BY and LIMIT
 
-Khi truy vấn có thứ tự cố định rất quan trọng, cách đơn giản để đối chiếu với schema là viết CQL tường minh. Repository có thể khai báo:
+When fixed ordering is critical, the cleanest way to align with the schema is writing explicit CQL. A repository can declare:
 
 ~~~java
 import java.time.LocalDate;
@@ -465,17 +465,17 @@ public interface EventTimelineRepository
 }
 ~~~
 
-Ở đây:
+Here:
 
-- Điều kiện `tenant_id = ?0 AND event_day = ?1` cung cấp **đủ partition key**.
-- `ORDER BY` có **đúng hai thứ tự hợp lệ** của schema minh họa.
-- `LIMIT 20` chạy trên server; mỗi query trả **không quá 20 hàng**.
-- `@Query` và tham số `?0`/`?1` cho phép bind giá trị thay vì nối chuỗi từ client.
-- Entity phải được mapping đúng table/keyspace. Nếu có nhiều keyspace, cần kiểm soát session/template và có thể dùng `keyspace.table` đầy đủ.
+- `tenant_id = ?0 AND event_day = ?1` supplies the **full partition key**.
+- `ORDER BY` uses **the exact two valid orders** for the sample schema.
+- `LIMIT 20` runs server-side; each query returns **at most 20 rows**.
+- `@Query` with `?0`/`?1` binds parameters safely instead of concatenating client strings.
+- The entity must map to the right table/keyspace. With multiple keyspaces, manage the session/template or qualify `keyspace.table` explicitly.
 
-Đây là **phương án bổ sung**, không mâu thuẫn với bài học derived queries: khi độ phức tạp hoặc giới hạn Cassandra khiến tên method khó đọc/khó kiểm chứng, `@Query` giúp biểu đạt **CQL chính xác**. Cũng có thể dùng `CassandraTemplate`/`CqlTemplate` hoặc driver nếu cần thêm execution options.
+This is a **complementary approach**, not a contradiction to derived queries: whenever complexity or Cassandra constraints make method names hard to read or verify, `@Query` expresses **exact CQL**. You can also use `CassandraTemplate`/`CqlTemplate` or the driver when extra execution options are required.
 
-### 8.1. Service chỉ chọn hai thứ tự đã được phép
+### 8.1. Service Selecting Only the Two Permitted Orders
 
 ~~~java
 import java.time.LocalDate;
@@ -506,20 +506,20 @@ public class EventTimelineService {
 }
 ~~~
 
-Service không tạo `ORDER BY` từ chuỗi tùy ý, không tải tất cả sự kiện rồi sort trong Java, và không dùng `ALLOW FILTERING`. Khi không có sự kiện phù hợp, repository trả danh sách rỗng theo hợp đồng truy vấn nhiều hàng. Các lỗi CQL, kết nối, timeout phải được xử lý riêng ở tầng ứng dụng.
+The service never builds `ORDER BY` from arbitrary strings, never loads all events to sort in Java, and never uses `ALLOW FILTERING`. When no matching events exist, the repository returns an empty list per the multi-row query contract. CQL, connection, and timeout errors must be handled separately at the application layer.
 
-## 9. Sort theo cột thường: cần một bảng cho access pattern khác
+## 9. Sorting by a Regular Column: Needs a Table for a Different Access Pattern
 
-Giả sử sản phẩm yêu cầu “liệt kê sự kiện một tenant trong một ngày, **theo mức ưu tiên cao nhất**”. Nếu `priority` chỉ là cột thường của bảng timeline, câu:
+Suppose the product asks to "list a tenant's events for a day, **by highest priority first**". If `priority` is merely a regular column on the timeline table, the query:
 
 ~~~sql
--- Không hợp lệ theo clustering order của bảng timeline.
+-- Invalid against the timeline table's clustering order.
 SELECT * FROM events_by_tenant_day
 WHERE tenant_id = ? AND event_day = ?
 ORDER BY priority DESC;
 ~~~
 
-không được giải quyết bằng `Sort.by(DESC, "priority")`. Thay vào đó, nếu đây là access pattern quan trọng, thiết kế thêm bảng phục vụ nó:
+cannot be solved with `Sort.by(DESC, "priority")`. Instead, if this is a key access pattern, design an additional table to serve it:
 
 ~~~sql
 CREATE TABLE events_by_tenant_day_priority (
@@ -543,7 +543,7 @@ CREATE TABLE events_by_tenant_day_priority (
 );
 ~~~
 
-Lúc này CQL có thể đọc **mức ưu tiên cao trước** trong một partition:
+Now CQL can read **highest priority first** within a single partition:
 
 ~~~sql
 SELECT priority, event_id, occurred_at
@@ -553,32 +553,32 @@ ORDER BY priority DESC, occurred_at DESC, event_id ASC
 LIMIT 20;
 ~~~
 
-**Đánh đổi của việc thêm bảng:**
+**Trade-offs of adding a table:**
 
-1. Mỗi sự kiện có thể được **ghi vào hai bảng** phục vụ hai đường đọc khác nhau.
-2. Khi `priority` thay đổi, đây là một phần **clustering key** của bảng ưu tiên; cần ghi hàng với khóa mới và loại bỏ hàng cũ, không chỉ `UPDATE SET priority` tại chỗ.
-3. Cần quy trình đồng bộ, retry/idempotency và đối soát dữ liệu khi cập nhật nhiều bảng; **không mặc định có giao dịch ACID xuyên partition**.
-4. Partition theo ngày vẫn có thể quá lớn/hot nếu một tenant ghi nhiều sự kiện; phải đo khối lượng và cân nhắc bucket.
+1. Each event may be **written to two tables** serving two distinct read paths.
+2. When `priority` changes, it is part of the priority table's **clustering key**; you must insert the row under the new key and delete the old row rather than doing an in-place `UPDATE SET priority`.
+3. Multi-table updates require synchronization workflows, retries/idempotency, and data reconciliation; **cross-partition ACID transactions are not provided by default**.
+4. Daily partitions can still become huge/hot if a tenant emits many events; measure volume and consider bucketing.
 
-**Nguyên tắc:** với Cassandra, **đường truy vấn quyết định cấu trúc bảng**, không phải một bảng trung tâm rồi yêu cầu framework tự tối ưu mọi phép sắp xếp.
+**Rule:** in Cassandra, **read paths dictate table structure**, rather than keeping one central table and asking the framework to optimize every sort.
 
-## 10. Truy vấn nhiều partition có sắp xếp toàn cục không?
+## 10. Do Multi-Partition Queries Sort Globally?
 
-Giả sử API muốn “100 sự kiện mới nhất của một tenant **trong 30 ngày**”. Bảng `events_by_tenant_day` được chia partition theo ngày. Sắp xếp clustering chỉ có ý nghĩa **bên trong mỗi partition**.
+Suppose an API wants "the 100 newest events for a tenant **across 30 days**". `events_by_tenant_day` is partitioned by day. Clustering order only applies **inside each partition**.
 
-Ngay cả khi ứng dụng đọc 30 partition (bằng nhiều query hoặc một cú pháp `IN` được hỗ trợ trong trường hợp cụ thể), đừng mặc định Cassandra cung cấp **global ORDER BY** với đúng semantics, giới hạn và hiệu năng như RDBMS:
+Even if the application reads 30 partitions (via multiple queries or a supported `IN` syntax in specific cases), never assume Cassandra gives a **global ORDER BY** with RDBMS semantics, bounds, and performance:
 
-- Query từng ngày trả một luồng đã có thứ tự nội bộ, không tự gộp thành một timeline duy nhất.
-- Phải kiểm soát fan-out, tải coordinator, timeout và số ngày được phép truy vấn.
-- Nếu ứng dụng gộp dữ liệu, cần một thuật toán merge có giới hạn và tie-break rõ ràng.
-- Với access pattern liên ngày thường xuyên, cân nhắc thêm một bảng **bucket theo khoảng phù hợp** để hạn chế số partition phải đọc.
-- Điều kiện `IN` và `ORDER BY` có những giới hạn riêng theo phiên bản Cassandra; không xem `IN` là lối tắt để sort trên toàn cluster.
+- Each daily query returns an internally ordered stream, not automatically merged into one global timeline.
+- You must control fan-out, coordinator load, timeouts, and maximum allowed days.
+- If the application merges data, it needs a bounded merge algorithm with an explicit tie-breaker.
+- For frequent multi-day access patterns, consider adding a table **bucketed over a broader interval** to reduce partition count read.
+- `IN` and `ORDER BY` carry version-specific Cassandra restrictions; never treat `IN` as a shortcut for cluster-wide sorting.
 
-**Không nên** nhận một `Sort` từ controller và hy vọng Spring Data “sort sau” một cách an toàn. Nếu sắp xếp ở Java, phải **chủ động lấy tập ứng viên hữu hạn** và chấp nhận rằng sắp xếp một trang dữ liệu đã tải về không bảo đảm chọn được **top N toàn cục** trong toàn bộ dataset.
+**Never** accept a `Sort` from a controller and hope Spring Data "sorts afterward" safely. If sorting in Java, you must **intentionally fetch a bounded candidate set** and recognize that sorting a single fetched page does not guarantee selecting the **global top N** across the entire dataset.
 
-## 11. ORDER BY kết hợp điều kiện clustering range
+## 11. Combining ORDER BY with Clustering Range Conditions
 
-Khi cần chỉ xem những sự kiện trong một giờ, điều kiện hợp lệ vẫn phải có **đủ partition key** và khoảng ở **clustering column đầu tiên**:
+When you only want events within a single hour, valid conditions still require the **full partition key** and a range on the **first clustering column**:
 
 ~~~sql
 SELECT event_id, occurred_at, category
@@ -590,90 +590,90 @@ ORDER BY occurred_at DESC, event_id ASC
 LIMIT 20;
 ~~~
 
-Ở đây `occurred_at` là clustering column đầu tiên, nên Cassandra có thể duyệt một khoảng trong một partition theo thứ tự khóa. Hai đầu mút thường nên theo quy tắc **nửa mở** `[fromInclusive, toExclusive)` để ghép các khoảng liên tiếp không trùng ranh giới.
+Here `occurred_at` is the first clustering column, so Cassandra can scan a range within one partition in key order. Endpoints should generally follow the **half-open** rule `[fromInclusive, toExclusive)` so consecutive windows never overlap on boundaries.
 
 ~~~java
 Instant fromInclusive = Instant.parse("2026-11-25T09:00:00Z");
 Instant toExclusive = Instant.parse("2026-11-25T10:00:00Z");
 ~~~
 
-CQL `timestamp` có độ chính xác **mili giây**; cần thống nhất việc chuẩn hóa `Instant` trước khi ghi và so sánh. `event_day` cũng phải được tính theo một quy ước ngày/timezone nhất quán giữa lúc ghi và lúc đọc.
+CQL `timestamp` has **millisecond** precision; standardize `Instant` normalization before writing and comparing. `event_day` must also be computed using a consistent date/timezone convention across both writers and readers.
 
-**Lưu ý về clustering prefix:** nếu đã dùng range trên `occurred_at`, không được tự suy ra rằng có thể kết hợp tùy ý điều kiện equality trên `event_id` hoặc `ORDER BY event_id` độc lập. Những hạn chế của điều kiện `WHERE` và `ORDER BY` là hai khía cạnh liên quan của cùng cấu trúc khóa.
+**Clustering prefix note:** once `occurred_at` uses a range condition, do not assume you can arbitrarily add an equality predicate on `event_id` or an independent `ORDER BY event_id`. Constraints on `WHERE` and `ORDER BY` are two connected sides of the same key structure.
 
-## 12. LIMIT, Sort và paging không phải một khái niệm
+## 12. LIMIT, Sort, and Paging Are Not the Same Concept
 
-### 12.1. Giới hạn số hàng để tránh tải không kiểm soát
+### 12.1. Capping Row Counts to Prevent Uncontrolled Loads
 
-Một repository method trả `List<EventRow>` có thể materialize toàn bộ các hàng được query. Với partition nhiều sự kiện, việc đọc danh sách không có giới hạn gây tốn mạng, heap và CPU mapper.
+A repository method returning `List<EventRow>` can materialize every row returned by the query. For event-heavy partitions, reading an unbounded list wastes network bandwidth, heap memory, and mapper CPU.
 
-Trong ví dụ, `LIMIT 20` đảm bảo query chỉ trả tối đa 20 hàng. Nhưng nếu người dùng cần xem các trang tiếp theo, không thể giữ `LIMIT 20` và tự tưởng tượng Java đã có một tập kết quả lớn đang được giữ chờ.
+In our example, `LIMIT 20` ensures the query returns at most 20 rows. Yet if users need subsequent pages, you cannot keep `LIMIT 20` and imagine Java holds a large buffered result set waiting.
 
-| Cơ chế | Ý nghĩa | Có tự cho biết trang tiếp không? |
+| Mechanism | Meaning | Provides Next Page? |
 | --- | --- | --- |
-| `ORDER BY` | Thứ tự các hàng được duyệt trong một partition | **Không** |
-| `LIMIT 20` | Tối đa 20 hàng của **toàn truy vấn** | **Không** |
-| `Sort` | Yêu cầu sắp xếp do tầng Spring Data biểu đạt | **Không**, vẫn bị giới hạn bởi CQL |
-| `Page size` của driver | Số hàng được fetch theo từng đợt | Có thể phối hợp với paging state |
-| `Paging state` | Trạng thái tiếp tục truy vấn | **Có**, khi API và ngữ cảnh cho phép |
+| `ORDER BY` | Row traversal order inside one partition | **No** |
+| `LIMIT 20` | At most 20 rows for the **entire query** | **No** |
+| `Sort` | Ordering request expressed at the Spring Data layer | **No**, still bounded by CQL |
+| Driver `Page size` | Rows fetched per network round-trip | Can pair with paging state |
+| `Paging state` | Continuation state to resume query | **Yes**, when API and context permit |
 
-### 12.2. Không dùng tư duy OFFSET như SQL quan hệ
+### 12.2. Do Not Think in Terms of Relational SQL OFFSET
 
-Cassandra không hỗ trợ kiểu phân trang ngẫu nhiên với `OFFSET n` theo cách quen thuộc trong RDBMS. Driver dùng **paging state**. Token tiếp tục cần gắn với cùng query shape, bind values, sort order và bối cảnh dữ liệu phù hợp; không dùng token của `newest` cho request `oldest`.
+Cassandra does not support random-access pagination via `OFFSET n` the way RDBMSs do. The driver uses **paging state**. A continuation token must stay paired with the exact same query shape, bind values, sort order, and data context; never pass a `newest` token to an `oldest` request.
 
-`Page<T>` có total count có thể đòi hỏi thao tác đếm tốn kém. Với danh sách lớn, `Slice<T>` hoặc cursor theo paging state (nếu API phiên bản Spring Data hỗ trợ) thường phù hợp hơn. Nếu muốn một trang tiếp theo theo khóa cuối cùng (keyset pagination), phải xử lý **cả `occurred_at` và `event_id`**, cùng thứ tự hỗn hợp trong DDL; dùng đơn thuần `occurred_at < lastTimestamp` có thể bỏ sót sự kiện trùng timestamp.
+`Page<T>` with a total count can trigger expensive counting operations. For large lists, `Slice<T>` or paging-state cursors (if supported by your Spring Data version) are usually more suitable. If you want a next-page keyset pagination query, you must handle **both `occurred_at` and `event_id`** plus the mixed DDL order; using `occurred_at < lastTimestamp` alone can drop events sharing the same timestamp.
 
-**Không được đảo sort direction khi đang tiếp tục một paging state cũ.** Đó là một truy vấn khác, có trạng thái tiếp tục khác.
+**Never flip sort direction while continuing an old paging state.** That is a different query with a different continuation state.
 
-### 12.3. Danh sách rỗng khác lỗi Cassandra
+### 12.3. Empty Lists Differ from Cassandra Errors
 
-Một ngày chưa có sự kiện → repository có thể trả `List.of()` hoặc một collection rỗng. Đây là kết quả hợp lệ. Ngược lại, request `Sort.by("category")` dẫn tới câu `ORDER BY` không hợp lệ hoặc một lần đọc bị `ReadTimeout` phải được phân loại thành lỗi, **không bắt exception rồi trả `[]`**.
+A day with no events yet → the repository can return `List.of()` or an empty collection. That is a valid outcome. By contrast, a `Sort.by("category")` request producing an invalid `ORDER BY` or a read hitting `ReadTimeout` must be classified as an error—**never swallow the exception and return `[]`**.
 
-## 13. Consistency, concurrent writes và độ ổn định của thứ tự
+## 13. Consistency, Concurrent Writes, and Ordering Stability
 
-Trong Cassandra, **thứ tự clustering** giúp đọc kết quả có thứ tự trong một partition theo dữ liệu quan sát được, nhưng **không cung cấp snapshot bất biến** của mọi thao tác trong quá trình người dùng đọc nhiều trang.
+In Cassandra, **clustering order** reads rows in order within a partition over observed data, yet **it does not provide an immutable snapshot** across multiple pages as a user paginates.
 
-Ví dụ người dùng đọc 20 sự kiện mới nhất, ngay sau đó hệ thống ghi thêm một sự kiện có timestamp gần nhất:
+For example, a user reads the 20 newest events, and immediately afterward the system writes a new event with the latest timestamp:
 
-- Lượt đọc sau có thể trả một tập sự kiện khác do dữ liệu mới được thêm.
-- Khi dùng paging qua nhiều request, các mutation concurrent có thể thay đổi tập dữ liệu quan sát; cần thiết kế kỳ vọng UI (refresh, deduplication theo ID, eventual consistency).
-- Với một truy vấn lấy top N, **tie-breaker `event_id`** giúp xác định thứ tự giữa những sự kiện cùng `occurred_at`, nhưng không ngăn dữ liệu thay đổi.
-- Consistency level như `LOCAL_QUORUM` xác định số replica phản hồi theo keyspace/topology, **không tạo ORDER BY tùy ý** và không làm một bảng sai partition key trở nên tối ưu.
+- A subsequent read can return a shifted set of events due to newly inserted data.
+- When paging across multiple requests, concurrent mutations can shift the observed dataset; set UI expectations accordingly (refresh, ID-based deduplication, eventual consistency).
+- On a top-N query, the **tie-breaker `event_id`** keeps ordering deterministic among events sharing `occurred_at`, though it does not freeze data against writes.
+- A consistency level like `LOCAL_QUORUM` governs replica acknowledgments per keyspace/topology; **it does not enable arbitrary `ORDER BY`** and cannot make a poorly partitioned table optimal.
 
-Mỗi lần truy vấn vẫn có thể gặp timeout, unavailable hoặc lỗi schema. Việc chọn `Sort` hoặc `OrderBy` chỉ điều khiển thứ tự CQL được yêu cầu, không quyết định chính sách retry/idempotency.
+Every query can still hit timeouts, unavailable nodes, or schema errors. Choosing `Sort` or `OrderBy` controls only the requested CQL order, not retry or idempotency policies.
 
-## 14. Kiểm thử đúng cú pháp lẫn semantics trên Cassandra
+## 14. Testing Both Syntax and Semantics on Cassandra
 
-### 14.1. Bộ dữ liệu để kiểm tra
+### 14.1. Dataset for Verification
 
-Tạo bảng như phần 2 trong một keyspace thử nghiệm có replication phù hợp. Ghi dữ liệu cho:
+Create the table from Section 2 in a test keyspace with appropriate replication. Seed data for:
 
-- Tenant **A**, ngày **2026-11-25**: 25 sự kiện, có ít nhất hai sự kiện cùng `occurred_at` nhưng khác `event_id`.
-- Tenant **A**, ngày **2026-11-24**: một số sự kiện.
-- Tenant **B**, ngày **2026-11-25**: một số sự kiện khác.
+- Tenant **A**, day **2026-11-25**: 25 events, with at least two sharing `occurred_at` but differing in `event_id`.
+- Tenant **A**, day **2026-11-24**: several events.
+- Tenant **B**, day **2026-11-25**: several other events.
 
-Sử dụng `UUID` và `Instant` với giá trị cố định/chuẩn hóa mili giây để kiểm thử có thể lặp lại, thay vì phụ thuộc hoàn toàn vào thời gian hệ thống.
+Use deterministic `UUID` and millisecond-normalized `Instant` values so tests are repeatable instead of relying completely on wall-clock system time.
 
-### 14.2. Các trường hợp test thiết yếu
+### 14.2. Essential Test Cases
 
-| Kiểm tra | Hành động | Kỳ vọng |
+| Check | Action | Expectation |
 | --- | --- | --- |
-| Mặc định | Query đủ tenant/ngày, không `ORDER BY` | Thứ tự tương ứng clustering `DESC/ASC` |
-| OrderBy | Gọi derived method `OrderBy...Desc` | Parser/CQL hỗ trợ; kết quả đúng thứ tự |
-| Tie-break | Hai sự kiện cùng timestamp, khác ID | Thứ tự theo `event_id` của schema |
-| Sort đúng | Truyền Sort mới nhất/cũ nhất đã whitelist | CQL hợp lệ và thứ tự đúng |
-| Sort sai | Yêu cầu sort theo `category` | Bị từ chối hoặc validation ở service; không coi là danh sách rỗng |
-| Thứ tự trộn sai | `occurred_at ASC, event_id ASC` | Không phải hướng đảo toàn bộ của schema |
-| Thiếu partition | Chỉ cung cấp tenant | Không có truy vấn ORDER BY hiệu quả theo bảng này |
-| LIMIT | 25 hàng nhưng query `LIMIT 20` | Không quá 20 hàng, đúng thứ tự |
-| Rỗng | Tenant/ngày hợp lệ chưa có row | Collection rỗng, không phải timeout |
-| Reverse | CQL `ASC/DESC` đảo hoàn toàn | Cũ nhất trước và tie-break đúng |
-| Paging | Tiếp tục query đúng sort/bind values | Không tái sử dụng state cho sort/partition khác |
-| Thêm row đồng thời | Ghi sự kiện khi đang đọc trang | Quan sát hành vi thay đổi và chiến lược ứng dụng |
+| Default | Query full tenant/day, no `ORDER BY` | Order matches clustering `DESC/ASC` |
+| OrderBy | Call derived method `OrderBy...Desc` | Supported by parser/CQL; results in right order |
+| Tie-break | Two events same timestamp, different IDs | Ordered by schema `event_id` order |
+| Valid Sort | Pass whitelisted newest/oldest Sort | Valid CQL and correct ordering |
+| Invalid Sort | Request sort by `category` | Rejected or validated by service; not treated as empty list |
+| Bad mixed order | `occurred_at ASC, event_id ASC` | Not a full reversal of the schema |
+| Missing partition | Supply tenant only | No efficient primary-key ORDER BY on this table |
+| LIMIT | 25 rows, query `LIMIT 20` | At most 20 rows, properly ordered |
+| Empty | Valid tenant/day with no rows | Empty collection, not a timeout |
+| Reverse | Fully reversed CQL `ASC/DESC` | Oldest first with proper tie-breaking |
+| Paging | Continue query with same sort/bind values | Never reuse state across different sorts/partitions |
+| Concurrent insert | Insert event while paging | Observe shifting behavior and verify app strategy |
 
-### 14.3. Test tích hợp cho phương thức CQL tường minh
+### 14.3. Integration Test for Explicit CQL Methods
 
-Ví dụ JUnit 5 rút gọn; `repository` được inject từ Spring context, bảng/keyspace đã tạo và test tự chuẩn bị fixture:
+Abbreviated JUnit 5 example; `repository` is injected from the Spring context, table/keyspace exist, and the test prepares its own fixtures:
 
 ~~~java
 @Test
@@ -693,75 +693,75 @@ void newestAndOldestUseOppositeClusteringOrders() {
 }
 ~~~
 
-Đoạn test minh họa logic, cần import `List`/`Instant`, JUnit, khai báo `repository`/`tenantId`/`day` và dữ liệu fixture. **Để test thứ tự thật sự**, nên duyệt **toàn bộ các cặp phần tử liên tiếp**, và kiểm tra thứ tự tie-break khi timestamp bằng nhau. Chỉ test phần tử đầu/cuối như ví dụ **chưa đủ** để chứng minh toàn bộ danh sách đã sort đúng.
+This snippet illustrates the logic; add `List`/`Instant` imports, JUnit imports, declarations for `repository`/`tenantId`/`day`, and fixture setup. **To genuinely verify ordering**, iterate over **all consecutive pairs** and verify tie-breaker ordering when timestamps match. Checking only first/last elements as shown is **not enough** to prove the entire list is sorted properly.
 
-### 14.4. Kiểm chứng CQL sinh ra thay vì chỉ nhìn tên method
+### 14.4. Verifying Generated CQL Instead of Only Reading Method Names
 
-Với derived method hoặc `Sort`, cần kiểm tra:
+For derived methods or `Sort`, verify:
 
-1. Spring có phân tích đúng `key.tenantId`, `key.eventDay`, `key.occurredAt` và `key.eventId` hay không.
-2. Query có ràng buộc **đầy đủ partition key** bằng điều kiện phù hợp không.
-3. Các trường `ORDER BY` có ánh xạ thành **tên cột CQL đúng** không.
-4. Hướng sort có khớp **schema hoặc phép đảo toàn bộ** không.
-5. Đã thực sự có `LIMIT`/paging tại **server**, hay client chỉ giới hạn sau khi tải kết quả.
-6. Khi trả danh sách rỗng, có thật là query thành công và không có row, hay lỗi bị nuốt.
+1. Whether Spring resolves `key.tenantId`, `key.eventDay`, `key.occurredAt`, and `key.eventId` accurately.
+2. Whether the query constrains the **full partition key** with appropriate conditions.
+3. Whether `ORDER BY` fields map to the **exact CQL column names**.
+4. Whether sort directions match the **schema or its exact full reversal**.
+5. Whether `LIMIT`/paging actually executes on the **server**, rather than the client slicing after fetching everything.
+6. When an empty list returns, whether the query genuinely succeeded with zero rows rather than swallowing an error.
 
-Một unit test với mock repository chỉ chứng minh logic service gọi đúng method; nó **không chứng minh CQL được Cassandra chấp nhận**. Do đó phải có test tích hợp, ít nhất cho những sort choices mà API cho phép.
+A unit test with a mocked repository only proves service logic called a method; it **does not prove Cassandra accepts the CQL**. Integration tests are therefore essential, at least for every sort option exposed by the API.
 
-## 15. Bài thực hành: từ tên method đến truy vấn hợp lệ
+## 15. Hands-On Exercise: From Method Name to Valid Query
 
-**Đề bài:** triển khai API `GET /tenants/{tenantId}/events?day=2026-11-25&order=newest`, có hai giá trị `newest` và `oldest`.
+**Prompt:** implement `GET /tenants/{tenantId}/events?day=2026-11-25&order=newest`, supporting `newest` and `oldest`.
 
-**Các bước:**
+**Steps:**
 
-1. Tạo bảng `events_by_tenant_day` với `PRIMARY KEY ((tenant_id, event_day), occurred_at, event_id)` và `CLUSTERING ORDER BY (occurred_at DESC, event_id ASC)`.
-2. Ánh xạ `EventKey` và `EventRow`; kiểm tra tên cột và thứ tự khóa.
-3. Viết derived repository method với `OrderByKeyOccurredAtDesc`; chạy test để xác minh parser và CQL phát sinh.
-4. Thử method có đầy đủ hai sort columns. Nếu framework/phiên bản không hỗ trợ đúng tổ hợp, chuyển sang `@Query` với `ORDER BY` rõ ràng.
-5. Viết lựa chọn dynamic `Sort` cho `newest`/`oldest` nhưng **chỉ** cho hai kiểu sắp xếp hợp lệ.
-6. Viết `EventTimelineRepository` với hai phương thức `@Query` có `LIMIT 20` để có phương án minh bạch, không phụ thuộc một cú pháp tên method quá dài.
-7. Trong service, map tham số API sang enum `TimelineOrder`; từ chối `order=category` thay vì truyền raw tên field vào repository.
-8. Test 25 sự kiện trong cùng partition; xác minh query trả 20 hàng đúng thứ tự. Ghi thêm một ngày/tenant khác để kiểm tra phạm vi partition.
-9. Thử câu `ORDER BY category ASC` và `ORDER BY occurred_at ASC, event_id ASC` trong CQL lab để hiểu giới hạn.
-10. Xác định hợp đồng phân trang sau 20 hàng; phân biệt **`LIMIT`, page size và paging state**, không dựa vào `OFFSET`.
-11. Ghi lại ảnh hưởng của một sự kiện mới được chèn khi người dùng đang đọc trang và cách API xử lý refresh/deduplication.
+1. Create table `events_by_tenant_day` with `PRIMARY KEY ((tenant_id, event_day), occurred_at, event_id)` and `CLUSTERING ORDER BY (occurred_at DESC, event_id ASC)`.
+2. Map `EventKey` and `EventRow`; check column names and key ordering.
+3. Write a derived repository method with `OrderByKeyOccurredAtDesc`; run tests to verify the parser and generated CQL.
+4. Try a method specifying both sort columns. If your framework/version does not support that combination cleanly, switch to `@Query` with explicit `ORDER BY`.
+5. Implement dynamic `Sort` for `newest`/`oldest`, restricted **strictly** to the two valid sort patterns.
+6. Implement `EventTimelineRepository` with two `@Query` methods including `LIMIT 20` for a transparent option independent of overly long method-name syntax.
+7. In the service, map the API parameter to `TimelineOrder`; reject `order=category` instead of passing raw field names to the repository.
+8. Seed 25 events in one partition; confirm the query returns 20 ordered rows. Seed another day/tenant to verify partition isolation.
+9. Try `ORDER BY category ASC` and `ORDER BY occurred_at ASC, event_id ASC` in your CQL lab to observe the limits directly.
+10. Define the pagination contract beyond 20 rows; distinguish **`LIMIT`, page size, and paging state**, avoiding `OFFSET`.
+11. Document what happens if a new event is inserted while a user paginates and how the API handles refresh/deduplication.
 
-**Tiêu chí hoàn thành:** người học giải thích được rằng `OrderBy`/`Sort` chỉ là **cách khai báo ý định ở Java**. Hiệu lực thực sự xuất phát từ schema Cassandra, partition key đầy đủ, clustering order hợp lệ và việc giới hạn/paging dữ liệu có kiểm soát.
+**Completion criteria:** the learner can explain that `OrderBy`/`Sort` are merely **Java-side declarations of intent**. Real validity comes from the Cassandra schema, complete partition key, valid clustering order, and controlled limiting/paging.
 
-## 16. Những hiểu nhầm phổ biến
+## 16. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Spring Data có Sort nên Cassandra sort được mọi field.” | Sort phải chuyển thành CQL hợp lệ; Cassandra không ORDER BY cột tùy ý |
-| “OrderBy...Desc sẽ tự đổi CLUSTERING ORDER BY của bảng.” | DDL quyết định clustering order; method chỉ yêu cầu cách đọc |
-| “Chỉ biết tenant_id đủ để sort trên composite partition key.” | Cần ràng buộc event_day hoặc đổi access pattern |
-| “Có thể đổi ASC/DESC độc lập trên từng cột clustering.” | Với mixed order, tuân thủ schema hoặc phép đảo ngược toàn bộ |
-| “ORDER BY event_id là hợp lệ vì event_id cũng là clustering.” | Thứ tự clustering là một **dãy có tiền tố**, không phải các index độc lập |
-| “Sort rỗng nghĩa là kết quả không có thứ tự.” | Trong một partition, mặc định vẫn theo clustering order |
-| “LIMIT 20 nghĩa là Java giữ sẵn trang thứ hai.” | LIMIT giới hạn tổng kết quả của query, paging là cơ chế khác |
-| “Lấy toàn bộ list rồi sort trong Java cũng như sort ở Cassandra.” | Có thể tải khổng lồ và trả sai top N toàn cục |
-| “ALLOW FILTERING cho phép ORDER BY tùy ý.” | Filtering không bổ sung clustering order hay biến scan thành truy vấn tốt |
-| “ORDER BY trong một partition cũng sắp xếp tất cả partition.” | Không có global sort tùy ý khi đọc phân tán |
-| “Mock test thành công nghĩa là query OrderBy hợp lệ.” | Phải test tích hợp với CQL/schema thực tế |
-| “Sort là một cách đảm bảo consistency.” | Thứ tự đọc và mức nhất quán replica là hai khái niệm riêng |
+| "Spring Data has `Sort`, so Cassandra can sort any field." | `Sort` must translate to valid CQL; Cassandra cannot `ORDER BY` arbitrary columns |
+| "`OrderBy...Desc` changes the table's `CLUSTERING ORDER BY`." | DDL determines clustering order; methods only request read order |
+| "Knowing `tenant_id` alone suffices to sort with a composite partition key." | You must constrain `event_day` or redesign the access pattern |
+| "You can flip `ASC/DESC` independently on each clustering column." | With mixed order, follow the schema order or its exact full reversal |
+| "`ORDER BY event_id` is valid because `event_id` is a clustering column." | Clustering order is a **prefix sequence**, not independent indexes |
+| "An empty `Sort` means unordered results." | Inside one partition, reads still follow default clustering order |
+| "`LIMIT 20` means Java buffers page two automatically." | `LIMIT` caps total query results; paging is a separate mechanism |
+| "Fetching the whole list and sorting in Java equals Cassandra sorting." | Can load huge data and compute the wrong global top N |
+| "`ALLOW FILTERING` enables arbitrary `ORDER BY`." | Filtering does not add clustering order or make scans cheap |
+| "`ORDER BY` in one partition sorts all partitions." | No arbitrary global sort exists across distributed reads |
+| "Passing mock tests proves `OrderBy` queries are valid." | Must run integration tests against real CQL and schema |
+| "`Sort` guarantees consistency." | Read ordering and replica consistency levels are separate concepts |
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vì sao derived method `OrderBy` vẫn có thể thất bại khi chạy trên Cassandra dù compile được?
-2. Với `PRIMARY KEY ((tenant_id, event_day), occurred_at, event_id)`, cần ràng buộc những cột nào để sắp xếp một partition?
-3. `CLUSTERING ORDER BY (occurred_at DESC, event_id ASC)` có ý nghĩa gì khi truy vấn không nêu `ORDER BY`?
-4. Hai thứ tự đầy đủ hợp lệ khi đọc theo clustering schema mẫu là gì?
-5. Vì sao `ORDER BY occurred_at ASC, event_id ASC` không phải phép đảo toàn bộ?
-6. Tại sao `Sort.by("category")` không tự tạo truy vấn sắp xếp hợp lệ?
-7. Khác biệt giữa `OrderBy` trong tên method và tham số động `Sort` là gì?
-8. Khi lớp khóa tổng hợp là `key`, vì sao derived query có thể cần property path như `KeyTenantId` hoặc `key.occurredAt`?
-9. `@Query` tường minh có lợi thế gì khi derived query hoặc Sort phức tạp?
-10. Vì sao cần tie-breaker `event_id` nếu nhiều sự kiện có cùng `occurred_at`?
-11. Dùng `LIMIT 20` và paging state khác nhau ở đâu?
-12. Có thể tái sử dụng paging token giữa `newest` và `oldest` không?
-13. Tại sao sắp xếp danh sách sau khi tải một page có thể không trả đúng top N của toàn bộ dữ liệu?
-14. Nếu sản phẩm bắt buộc sort theo `priority`, schema và chi phí cập nhật cần thay đổi thế nào?
-15. Một kết quả sắp xếp đúng theo clustering có đồng nghĩa người dùng thấy snapshot bất biến khi đang có ghi mới không?
-16. Vì sao unit test mock chưa đủ để chứng minh CQL `ORDER BY` hợp lệ và hiệu quả?
+1. Why can an `OrderBy` derived method still fail at runtime on Cassandra even when it compiles?
+2. With `PRIMARY KEY ((tenant_id, event_day), occurred_at, event_id)`, which columns must be constrained to sort a single partition?
+3. What does `CLUSTERING ORDER BY (occurred_at DESC, event_id ASC)` mean when a query omits `ORDER BY`?
+4. What are the two complete valid sort orders when reading along the sample schema's clustering?
+5. Why is `ORDER BY occurred_at ASC, event_id ASC` not a full reversal?
+6. Why does `Sort.by("category")` fail to generate a valid sorted query?
+7. What is the difference between `OrderBy` in a method name and a dynamic `Sort` parameter?
+8. When the composite key class is `key`, why might a derived query need property paths like `KeyTenantId` or `key.occurredAt`?
+9. What advantage does explicit `@Query` offer when derived queries or `Sort` get complex?
+10. Why is the tie-breaker `event_id` needed if multiple events share `occurred_at`?
+11. How do `LIMIT 20` and paging state differ?
+12. Can you reuse a paging token between `newest` and `oldest`?
+13. Why might sorting a single fetched page in Java fail to return the global top N across the dataset?
+14. If the product requires sorting by `priority`, how must the schema and update costs change?
+15. Does a result properly sorted by clustering guarantee users see an immutable snapshot during concurrent writes?
+16. Why are mocked unit tests insufficient to prove CQL `ORDER BY` is valid and efficient?
 
-**Ghi nhớ:** **`OrderBy` và `Sort` trong Spring Data Cassandra là các cách mô tả thứ tự mong muốn; Cassandra chỉ thực hiện được những thứ tự phù hợp partition key và clustering order của bảng**. Hãy thiết kế bảng theo đường truy vấn, whitelist các lựa chọn sort, dùng `LIMIT`/paging có chủ đích, và kiểm chứng CQL bằng test tích hợp. Đó là cách kết hợp sự tiện lợi của repository với giới hạn thực tế của mô hình dữ liệu phân tán.
+**Key takeaway:** **`OrderBy` and `Sort` in Spring Data Cassandra describe desired ordering; Cassandra can only execute orderings compatible with the partition key and the table's clustering order**. Design tables around query paths, whitelist sort choices, apply `LIMIT`/paging intentionally, and verify CQL with integration tests. That combines repository convenience with the real-world constraints of a distributed data model.

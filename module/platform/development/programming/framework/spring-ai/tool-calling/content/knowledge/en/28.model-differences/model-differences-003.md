@@ -1,78 +1,78 @@
-# Chế độ tự chọn, bắt buộc hoặc chỉ định công cụ khi API hỗ trợ
+# Auto, Required, or Forced Named Tool Modes When Supported by the API
 
-Trong **SPRING_AI_TOOL_CALLING**, ứng dụng cung cấp các công cụ nghiệp vụ cho mô hình ngôn ngữ thông qua `@Tool`, `ToolCallback` và schema tham số. Tuy nhiên, **có công cụ để gọi** và **yêu cầu mô hình chọn công cụ theo một chế độ cụ thể** là hai quyết định khác nhau. Bài học này tập trung vào quyết định thứ hai, đặc biệt khi chuyển giữa OpenAI, Anthropic, Google GenAI và các mô hình không có cùng khả năng cấu hình.
+In **SPRING_AI_TOOL_CALLING**, the application exposes business tools to a language model via `@Tool`, `ToolCallback`, and parameter schemas. However, **having tools available to call** and **requiring the model to select a tool under a specific mode** are two different decisions. This lesson focuses on the second decision, especially when switching between OpenAI, Anthropic, Google GenAI, and models without identical configuration capabilities.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `auto`, `required`/`any`, ép gọi một công cụ có tên và `none`.
-- Cấu hình đúng kiểu `ChatOptions` của provider trong **Spring AI 2.1**, tránh coi `toolChoice` là một tùy chọn chung cho mọi mô hình.
-- Chọn chiến lược theo từng **lượt suy luận**, đồng thời quản lý vòng thực thi, quyền truy cập và kiểm thử ở phía ứng dụng.
+- Distinguish `auto`, `required`/`any`, forcing a specific named tool, and `none`.
+- Configure the right provider-specific `ChatOptions` type in **Spring AI 2.1**, avoiding treating `toolChoice` as a universal option across all models.
+- Choose a strategy per **reasoning turn**, while managing execution loops, access permissions, and testing on the application side.
 
-## 1. Tool choice điều khiển điều gì?
+## 1. What Does Tool Choice Control?
 
-Giả sử trợ lý hỗ trợ đơn hàng với ba công cụ:
+Suppose an order support assistant has three tools:
 
-| Công cụ | Ý nghĩa | Mức tác động |
+| Tool | Meaning | Impact level |
 | --- | --- | --- |
-| `getOrderStatus(orderId)` | Xem trạng thái đơn | Chỉ đọc |
-| `estimateShipping(orderId)` | Tính phí giao dự kiến | Chỉ đọc |
-| `cancelOrder(orderId)` | Yêu cầu hủy đơn | Thay đổi trạng thái |
+| `getOrderStatus(orderId)` | View order status | Read-only |
+| `estimateShipping(orderId)` | Calculate estimated shipping fee | Read-only |
+| `cancelOrder(orderId)` | Request order cancellation | State-mutating |
 
-Khi người dùng hỏi “Đơn DH-102 đang ở đâu?”, mô hình có thể cần `getOrderStatus`. Khi người dùng hỏi “Bạn làm được gì?”, mô hình có thể trả lời trực tiếp. Chế độ chọn công cụ điều chỉnh quyết định này, với điều kiện **provider, endpoint và model cụ thể** đều hỗ trợ.
+When a user asks “Where is order DH-102?”, the model may need `getOrderStatus`. When a user asks “What can you do?”, the model can answer directly. Tool selection mode governs this decision, provided the **provider, endpoint, and specific model** all support it.
 
-| Chế độ logic | Kỳ vọng ở **một lượt gọi mô hình** | Trường hợp phù hợp |
+| Logical mode | Expectation on **a single model call turn** | Suitable scenario |
 | --- | --- | --- |
-| **Tự chọn** (`auto`) | Mô hình có thể trả lời bằng văn bản hoặc tạo 0, 1 hay nhiều yêu cầu gọi công cụ | Hội thoại hỗn hợp, cần tra cứu khi thực sự cần |
-| **Bắt buộc** (`required` ở OpenAI, `any` ở Anthropic/Gemini) | Mô hình phải yêu cầu ít nhất một công cụ được cung cấp, theo khả năng API | Bước bắt buộc truy xuất dữ kiện trước khi trả lời |
-| **Chỉ định công cụ** (forced/named tool) | Yêu cầu mô hình gọi một công cụ đích theo cú pháp riêng của provider | Luồng đã xác định chính xác nghiệp vụ cần gọi |
-| **Không dùng công cụ** (`none`) | Không tạo yêu cầu gọi function tool ở lượt đó | Bước chỉ tóm tắt, giải thích hoặc hiển thị kết quả |
+| **Auto** (`auto`) | The model may respond with text or generate 0, 1, or multiple tool call requests | Mixed conversations, looking up data only when genuinely needed |
+| **Required** (`required` on OpenAI, `any` on Anthropic/Gemini) | The model must request at least one provided tool, per API capability | A mandatory step to retrieve facts before answering |
+| **Forced named tool** | Instructs the model to call a specific target tool using provider-specific syntax | Flows where the exact business operation to invoke is already determined |
+| **No tools** (`none`) | Do not generate function tool call requests on that turn | Steps dedicated to summarizing, explaining, or presenting results |
 
-Điểm dễ nhầm:
+Common misconceptions:
 
-1. `required` **không chỉ định công cụ nào**. Nếu có ba công cụ, mô hình vẫn phải chọn trong số chúng. Muốn một công cụ cụ thể, dùng chế độ chỉ định tên hoặc chỉ cung cấp đúng công cụ phù hợp.
-2. “Bắt buộc” là ràng buộc **lượt model request**, không phải lời cam kết rằng tác vụ nghiệp vụ đã chạy thành công. API có thể từ chối request, trả lỗi, hoặc tạo đối số cần kiểm tra.
-3. `auto` không bảo đảm mô hình sẽ tra cứu thông tin mới; nó có thể trả lời luôn. Với dữ kiện nghiệp vụ bắt buộc lấy từ hệ thống, ứng dụng cần có quy trình kiểm soát riêng.
-4. `none` giới hạn việc **mô hình phát ra tool call** trong request; nó không thu hồi quyền truy cập ở lớp service và không thay thế quy tắc phân quyền.
+1. `required` **does not specify which tool**. If three tools are provided, the model still picks among them. To target a specific tool, use named tool mode or provide only the single relevant tool.
+2. “Required” constrains **a model request turn**, not a guarantee that the business action executed successfully. The API may reject the request, return an error, or produce arguments that require validation.
+3. `auto` does not guarantee the model will fetch fresh data; it might answer immediately. For business facts that must come from the system, the application needs its own control flow.
+4. `none` restricts **the model from emitting tool calls** in the request; it does not revoke permissions at the service layer and does not replace authorization rules.
 
-### Ba lớp cần tách biệt
+### Three Layers to Keep Separate
 
 ```text
-Danh sách tool được phép  ->  Chế độ mô hình chọn tool  ->  Ứng dụng quyết định thực thi
-     (allowlist)                (tool choice)                (authz, schema, quota)
+Allowed tool list      ->  Model tool selection mode  ->  Application execution decision
+   (allowlist)                  (tool choice)              (authz, schema, quota)
 ```
 
-`tools(...)` hoặc `toolCallbacks(...)` định nghĩa **công cụ được đưa vào request**. `toolChoice` định nghĩa **mô hình được/phải chọn theo cách nào**. `ToolCallingAdvisor` hoặc bộ điều phối của ứng dụng mới xử lý phần thực thi. Không có bước nào thay thế được xác thực danh tính, kiểm tra quyền theo tài nguyên và kiểm soát tác dụng phụ.
+`tools(...)` or `toolCallbacks(...)` defines **which tools are included in the request**. `toolChoice` defines **how the model may/must choose**. `ToolCallingAdvisor` or the application's orchestrator handles execution. No step replaces identity authentication, per-resource permission checks, and side-effect controls.
 
-## 2. Spring AI 2.1: điểm cấu hình chung và điểm phụ thuộc provider
+## 2. Spring AI 2.1: Common Configuration vs. Provider-Dependent Options
 
-Trong Spring AI 2.1, `ChatClient` là lựa chọn thông dụng cho ứng dụng hội thoại. `ToolCallingAdvisor` được tự động đăng ký khi sử dụng công cụ và có thể điều phối nhiều lượt gọi mô hình, thực thi tool rồi đưa kết quả lại vào hội thoại. Ngược lại, gọi trực tiếp `ChatModel.call(new Prompt(...))` sẽ **trả về yêu cầu tool call mà không tự thực thi**; phía gọi phải điều phối vòng lặp nếu cần. Đây là thay đổi quan trọng so với hành vi tự thực thi bên trong `ChatModel` ở Spring AI 1.x.
+In Spring AI 2.1, `ChatClient` is the standard choice for conversational applications. `ToolCallingAdvisor` is registered automatically when tools are used and can orchestrate multiple model turns, execute tools, and feed results back into the conversation. Conversely, calling `ChatModel.call(new Prompt(...))` directly **returns the tool call request without executing it**; the caller must orchestrate the loop if needed. This is a major change from the built-in loop inside `ChatModel` in Spring AI 1.x.
 
-Có hai thành phần cấu hình với mức độ di động khác nhau:
+Two configuration parts have different levels of portability:
 
-- **Cung cấp công cụ**: `@Tool`, `ToolCallback`, `ToolCallbacks.from(...)`, `ChatClient.prompt().tools(...)` được Spring AI chuẩn hóa ở mức API.
-- **Chọn công cụ**: các biểu diễn `toolChoice` có thể là chuỗi, object từ SDK của provider hoặc class tùy chọn riêng. Không có một enum `ToolChoice` dùng chung mà cứ áp dụng cho mọi provider trong Spring AI 2.1.
+- **Providing tools**: `@Tool`, `ToolCallback`, `ToolCallbacks.from(...)`, `ChatClient.prompt().tools(...)` are standardized by Spring AI at the API level.
+- **Choosing tools**: `toolChoice` representations may be strings, provider SDK objects, or dedicated option classes. There is no single shared `ToolChoice` enum that applies across every provider in Spring AI 2.1.
 
-Khi dùng `ChatModel` trực tiếp, hãy tạo `OpenAiChatOptions` cho `OpenAiChatModel`, `AnthropicChatOptions` cho `AnthropicChatModel`, `GoogleGenAiChatOptions` cho `GoogleGenAiChatModel`. Đừng kỳ vọng một cấu hình dành cho OpenAI được tất cả model khác hiểu theo cùng nghĩa.
+When using `ChatModel` directly, create `OpenAiChatOptions` for `OpenAiChatModel`, `AnthropicChatOptions` for `AnthropicChatModel`, and `GoogleGenAiChatOptions` for `GoogleGenAiChatModel`. Do not expect an OpenAI-oriented configuration to carry the exact same meaning across other models.
 
-### Bảng đối chiếu hành vi
+### Behavior Comparison Table
 
-| Provider / endpoint trong Spring AI 2.1 | Tự chọn | Bắt buộc một hoặc nhiều tool | Chỉ định tool | Tắt function call |
+| Provider / endpoint in Spring AI 2.1 | Auto | Require one or more tools | Force specific tool | Disable function calls |
 | --- | --- | --- | --- | --- |
-| **OpenAI Chat Completions** (`OpenAiChatOptions`) | `"auto"` | `"required"` | Cấu trúc function chứa tên tool | `"none"` |
-| **OpenAI Responses API** (`OpenAiResponsesChatOptions`) | `"auto"` | `"required"` | Cấu trúc function chứa tên tool, **khác hình dạng JSON** so với Chat Completions | `"none"` |
+| **OpenAI Chat Completions** (`OpenAiChatOptions`) | `"auto"` | `"required"` | Function structure containing tool name | `"none"` |
+| **OpenAI Responses API** (`OpenAiResponsesChatOptions`) | `"auto"` | `"required"` | Function structure containing tool name, **different JSON shape** from Chat Completions | `"none"` |
 | **Anthropic** (`AnthropicChatOptions`) | `ToolChoiceAuto` | `ToolChoiceAny` | `ToolChoiceTool(name)` | `ToolChoiceNone` |
-| **Google GenAI** (`GoogleGenAiChatOptions`) | `AUTO` | `ANY` | `ANY` + `allowedFunctionNames` chỉ có tên cần gọi | `NONE` |
-| **Ollama / OpenAI-compatible / provider khác** | Tùy endpoint và model | Không mặc định có hỗ trợ tương đương | Phải xác minh theo từng triển khai | Phải xác minh theo từng triển khai |
+| **Google GenAI** (`GoogleGenAiChatOptions`) | `AUTO` | `ANY` | `ANY` + `allowedFunctionNames` containing only the target name | `NONE` |
+| **Ollama / OpenAI-compatible / other providers** | Depends on endpoint and model | Equivalent support not guaranteed by default | Must verify per deployment | Must verify per deployment |
 
-Google GenAI còn có `VALIDATED`: mô hình **có thể gọi function hoặc trả văn bản**, đồng thời áp dụng danh sách tên được phép nếu có; vì vậy không được đánh đồng `VALIDATED` với `ANY`. `allowedFunctionNames` chỉ có hiệu lực với `ANY` hoặc `VALIDATED`, bị bỏ qua ở `AUTO` và `NONE`.
+Google GenAI also has `VALIDATED`: the model **may call a function or return text**, while enforcing the allowed name list if provided; therefore, do not equate `VALIDATED` with `ANY`. `allowedFunctionNames` only takes effect with `ANY` or `VALIDATED` and is ignored under `AUTO` and `NONE`.
 
-Các tên trong bảng mô tả **function calling do ứng dụng thực thi**. Các công cụ được chạy ngay trên server của provider (ví dụ web search tích hợp sẵn ở OpenAI Responses hoặc Google GenAI) có mô hình quyền, cấu hình và khả năng quan sát riêng. Không xem mọi loại “tool” là một `@Tool` Java.
+The names in the table describe **application-executed function calling**. Tools executed directly on the provider's server (such as built-in web search in OpenAI Responses or Google GenAI) have their own permission model, configuration, and observability. Do not treat every kind of “tool” as a Java `@Tool`.
 
-> **Quy tắc phiên bản:** Ví dụ trong bài theo **Spring AI 2.1.0**. Tên builder, enum, thuộc tính và khả năng hỗ trợ phụ thuộc đúng phiên bản Spring AI, SDK bên dưới, API endpoint và tên model. Đừng copy cấu hình `toolChoice` giữa các provider mà không thử một request thực tế.
+> **Version rule:** Examples in this lesson target **Spring AI 2.1.0**. Builder names, enums, properties, and support depend on the exact Spring AI version, underlying SDK, API endpoint, and model name. Never copy `toolChoice` configuration across providers without testing a real request.
 
-## 3. Ví dụ Java: cho phép model tự quyết định
+## 3. Java Example: Letting the Model Decide (`auto`)
 
-Ví dụ sau dùng một công cụ mô phỏng dữ liệu để thấy rõ ranh giới giữa khai báo, chọn và thực thi:
+The following example uses a mocked data tool to highlight the boundary between declaration, selection, and execution:
 
 ```java
 import org.springframework.ai.tool.annotation.Tool;
@@ -81,37 +81,37 @@ import org.springframework.ai.tool.annotation.ToolParam;
 public class DemoOrderTools {
 
     @Tool(name = "getOrderStatus",
-          description = "Lấy trạng thái hiện tại của đơn hàng theo mã đơn")
+          description = "Get the current status of an order by order ID")
     public String getOrderStatus(
-            @ToolParam(description = "Mã đơn hàng cần tra cứu") String orderId) {
-        return "Đơn " + orderId + ": đang giao"; // Dữ liệu giả lập cho bài học
+            @ToolParam(description = "Order ID to look up") String orderId) {
+        return "Order " + orderId + ": in transit"; // Mock data for lesson
     }
 }
 ```
 
-Đưa tool vào một lần gọi `ChatClient`:
+Pass the tool into a `ChatClient` call:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
 
-// chatModel là bean ChatModel đã cấu hình kết nối và API key.
+// chatModel is a ChatModel bean configured with connection settings and API key.
 ChatClient client = ChatClient.create(chatModel);
 
-String answer = client.prompt("Đơn DH-102 đang ở trạng thái nào?")
+String answer = client.prompt("What is the status of order DH-102?")
     .tools(new DemoOrderTools())
     .call()
     .content();
 ```
 
-Ở đây `.tools(...)` cho phép dùng `getOrderStatus`, còn chế độ chọn mặc định của provider thường là `auto` khi có function tools. Nếu model yêu cầu gọi tool, `ToolCallingAdvisor` của `ChatClient` sẽ xử lý vòng gọi. Thực tế cần thay dữ liệu giả bằng service có quyền truy cập phù hợp, kiểm soát lỗi và hạn mức.
+Here `.tools(...)` exposes `getOrderStatus`, while the provider's default selection mode is typically `auto` when function tools are present. If the model requests a tool call, `ChatClient`'s `ToolCallingAdvisor` handles the call loop. In production, replace mock data with a service that enforces proper access control, error handling, and rate limits.
 
-**Lưu ý về tập công cụ:** `ChatClient.Builder.defaultTools(...)` công bố công cụ cho mọi request của client; `prompt().tools(...)` **bổ sung** vào tập mặc định. Với công cụ có tác dụng phụ, nên cấp quyền theo từng request. Ở mức `ChatModel` trực tiếp, options của request thay thế default options, bao gồm cả danh sách tool; không tự động gộp hai danh sách.
+**Note on tool sets:** `ChatClient.Builder.defaultTools(...)` registers tools for every request on that client; `prompt().tools(...)` **appends** to the default set. For tools with side effects, grant access per request. At the direct `ChatModel` level, request options replace default options, including the tool list; the two lists are not merged automatically.
 
-## 4. OpenAI: `auto`, `required` và chỉ định tên
+## 4. OpenAI: `auto`, `required`, and Naming a Tool
 
-### 4.1. `auto` hoặc `required` trong Java
+### 4.1. `auto` or `required` in Java
 
-Với `OpenAiChatModel` sử dụng Chat Completions, cấu hình bằng `OpenAiChatOptions.builder().toolChoice(...)`:
+With `OpenAiChatModel` using Chat Completions, configure via `OpenAiChatOptions.builder().toolChoice(...)`:
 
 ```java
 import org.springframework.ai.chat.model.ChatModel;
@@ -120,7 +120,7 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.tool.ToolCallbacks;
 
-// chatModel là một OpenAiChatModel đã cấu hình.
+// chatModel is a configured OpenAiChatModel.
 OpenAiChatOptions firstRound = OpenAiChatOptions.builder()
     .model("gpt-4o-mini")
     .toolCallbacks(ToolCallbacks.from(new DemoOrderTools()))
@@ -129,23 +129,23 @@ OpenAiChatOptions firstRound = OpenAiChatOptions.builder()
     .build();
 
 ChatResponse response = chatModel.call(
-    new Prompt("Tra cứu trạng thái đơn DH-102", firstRound));
+    new Prompt("Look up status of order DH-102", firstRound));
 
 boolean requestedTool = response.hasToolCalls();
-// ChatModel chỉ trả yêu cầu; ứng dụng chưa thực thi getOrderStatus().
+// ChatModel only returns the request; the application has not executed getOrderStatus().
 ```
 
-- Đổi thành `.toolChoice("auto")` nếu cho phép mô hình trả lời không gọi công cụ.
-- Đổi thành `.toolChoice("none")` nếu lượt này chỉ được trả văn bản.
-- `.parallelToolCalls(false)` giới hạn khả năng yêu cầu nhiều tool song song ở API/model hỗ trợ; nó là **tùy chọn khác** với `toolChoice`.
+- Switch to `.toolChoice("auto")` to allow the model to answer without calling a tool.
+- Switch to `.toolChoice("none")` if this turn may only return text.
+- `.parallelToolCalls(false)` restricts requesting multiple tools in parallel on supported APIs/models; it is a **separate option** from `toolChoice`.
 
-Ví dụ cố ý dùng `ChatModel` để quan sát được yêu cầu ở vòng đầu. Để thực thi thực tế, hoặc sử dụng `ChatClient` với advisor, hoặc xây vòng điều phối có `ToolCallingManager`, bổ sung kết quả tool và gọi lại model. Không được kết luận tool đã chạy chỉ vì `response.hasToolCalls()` là `true`.
+This example intentionally uses `ChatModel` to observe the first-round request. For real execution, either use `ChatClient` with its advisor, or build an orchestration loop with `ToolCallingManager`, append tool results, and call the model again. Never conclude a tool ran merely because `response.hasToolCalls()` is `true`.
 
-### 4.2. Chỉ định tool ở mức request
+### 4.2. Forcing a Specific Tool per Request
 
-API OpenAI có biểu diễn ép tên tool. Hai endpoint **khác nhau ở cấu trúc JSON**, nên không nên sao chép nguyên một object giữa chúng:
+OpenAI APIs support forcing a named tool. The two endpoints **differ in JSON structure**, so do not copy a raw object directly between them:
 
-**Chat Completions — hình dạng `tool_choice`:**
+**Chat Completions — `tool_choice` shape:**
 
 ```json
 {
@@ -156,7 +156,7 @@ API OpenAI có biểu diễn ép tên tool. Hai endpoint **khác nhau ở cấu 
 }
 ```
 
-**Responses API — hình dạng `tool_choice`:**
+**Responses API — `tool_choice` shape:**
 
 ```json
 {
@@ -167,13 +167,13 @@ API OpenAI có biểu diễn ép tên tool. Hai endpoint **khác nhau ở cấu 
 }
 ```
 
-Hai khối JSON trên là **trích cấu trúc cấu hình**, không phải request HTTP đầy đủ. `OpenAiChatOptions.toolChoice(Object)` nhận kiểu được bộ chuyển đổi của Spring AI và SDK OpenAI hỗ trợ; khi ép tên hãy tạo đúng cấu trúc/kiểu tương ứng và xác minh bằng integration test. `OpenAiResponsesChatOptions` là lớp options **riêng** cho Responses, có thuộc tính `toolChoice` tương ứng. Trong cấu hình Spring Boot, Responses có thuộc tính `spring.ai.openai.responses.tool-choice`; Chat Completions dùng `spring.ai.openai.chat.tool-choice`.
+The two JSON blocks above are **configuration shape excerpts**, not complete HTTP requests. `OpenAiChatOptions.toolChoice(Object)` accepts types supported by Spring AI's converter and the OpenAI SDK; when forcing a name, construct the matching structure/type and verify with an integration test. `OpenAiResponsesChatOptions` is a **separate** options class for Responses with its own `toolChoice` property. In Spring Boot configuration, Responses uses `spring.ai.openai.responses.tool-choice`, while Chat Completions uses `spring.ai.openai.chat.tool-choice`.
 
-Với OpenAI, `required` nghĩa là cần **ít nhất một** function call; nó không bảo đảm đúng `getOrderStatus` khi có nhiều tool. Chỉ định tên thì buộc model nhắm vào tool đã nêu, nhưng ứng dụng vẫn phải bảo đảm tên nằm trong danh sách cấp phát cho request, schema hợp lệ và quyền thực thi còn hiệu lực.
+With OpenAI, `required` means **at least one** function call is needed; it does not guarantee `getOrderStatus` specifically when multiple tools exist. Specifying a name steers the model to that tool, but the application must still verify the name is in the request's allowlist, the schema is valid, and execution permissions still hold.
 
-## 5. Anthropic: dùng kiểu `ToolChoice` của SDK
+## 5. Anthropic: Using the SDK's `ToolChoice` Types
 
-Spring AI 2.1 tích hợp Anthropic Java SDK; `AnthropicChatOptions` nhận đối tượng `toolChoice` thay vì sao chép chuỗi OpenAI. Ví dụ từ API Anthropic:
+Spring AI 2.1 integrates the Anthropic Java SDK; `AnthropicChatOptions` takes `toolChoice` objects rather than copying OpenAI strings. Example using Anthropic's API:
 
 ```java
 import com.anthropic.models.messages.ToolChoiceAny;
@@ -184,30 +184,30 @@ import org.springframework.ai.tool.ToolCallbacks;
 
 var callbacks = ToolCallbacks.from(new DemoOrderTools());
 
-// Ít nhất một tool được chọn.
+// At least one tool is chosen.
 var any = AnthropicChatOptions.builder()
     .toolCallbacks(callbacks)
     .toolChoice(ToolChoiceAny.builder().build())
     .build();
 
-// Chỉ định getOrderStatus.
+// Force getOrderStatus.
 var named = AnthropicChatOptions.builder()
     .toolCallbacks(callbacks)
     .toolChoice(ToolChoiceTool.builder().name("getOrderStatus").build())
     .build();
 
-// Không tạo tool call trong lượt này.
+// Do not generate tool calls in this turn.
 var noTools = AnthropicChatOptions.builder()
     .toolCallbacks(callbacks)
     .toolChoice(ToolChoiceNone.builder().build())
     .build();
 ```
 
-`AUTO` là mặc định của Anthropic; nếu muốn ghi tường minh có thể dùng `ToolChoiceAuto`. Tùy chọn `disableParallelToolUse` là một cấu hình độc lập: khi bật, model có tối đa một tool call trong mỗi phản hồi. Chế độ bắt buộc hoặc ép tên không cấp thêm quyền cho model hay bypass xác thực của service.
+`AUTO` is Anthropic's default; to state it explicitly, you can use `ToolChoiceAuto`. The `disableParallelToolUse` option is an independent setting: when enabled, the model emits at most one tool call per response. Required or named modes neither grant extra privileges to the model nor bypass service authentication.
 
-## 6. Google GenAI: `ANY` và `allowedFunctionNames`
+## 6. Google GenAI: `ANY` and `allowedFunctionNames`
 
-Google GenAI ánh xạ `GoogleGenAiChatOptions.ToolChoice` sang `FunctionCallingConfig`. Ví dụ ép mô hình chọn công cụ `getOrderStatus` trong danh sách được phép:
+Google GenAI maps `GoogleGenAiChatOptions.ToolChoice` to `FunctionCallingConfig`. Example forcing the model to pick `getOrderStatus` from an allowed list:
 
 ```java
 import java.util.List;
@@ -220,7 +220,7 @@ var options = GoogleGenAiChatOptions.builder()
     .build();
 ```
 
-Trong một `Prompt` thực tế, cần cung cấp `getOrderStatus` qua `toolCallbacks(...)` hoặc đường đi `ChatClient.tools(...)` tương ứng; tên trong `allowedFunctionNames` **không tự đăng ký tool**. Có thể cấu hình qua `application.yml`:
+In a real `Prompt`, you must still supply `getOrderStatus` via `toolCallbacks(...)` or the corresponding `ChatClient.tools(...)` path; names in `allowedFunctionNames` **do not register tools automatically**. You can also configure it via `application.yml`:
 
 ```yaml
 spring:
@@ -234,107 +234,107 @@ spring:
               - getOrderStatus
 ```
 
-| Chế độ Google | Được trả văn bản luôn? | Có áp dụng `allowedFunctionNames`? |
+| Google mode | Allowed to return text immediately? | Applies `allowedFunctionNames`? |
 | --- | --- | --- |
-| `AUTO` | Có | Không |
-| `ANY` | Không, kỳ vọng function call | Có |
-| `VALIDATED` | Có | Có |
-| `NONE` | Có, không gọi function | Không |
+| `AUTO` | Yes | No |
+| `ANY` | No, expects a function call | Yes |
+| `VALIDATED` | Yes | Yes |
+| `NONE` | Yes, no function calls | No |
 
-Nếu chỉ có `getOrderStatus` trong danh sách tên cho `ANY`, kết quả thực tế tương đương **ép chọn trong tập một phần tử**. Tuy nhiên đây là cơ chế whitelist của Gemini, không phải cùng kiểu “named function” của Anthropic hay OpenAI.
+If only `getOrderStatus` is listed for `ANY`, the practical effect is equivalent to **forcing selection from a single-element set**. However, this is Gemini's allowlist mechanism rather than the exact same “named function” construct used by Anthropic or OpenAI.
 
-## 7. Vì sao không thể bật `required` cho cả vòng lặp?
+## 7. Why You Cannot Leave `required` Enabled for the Entire Loop
 
-Tool choice được gửi **mỗi lần gọi mô hình**. Một yêu cầu nghiệp vụ có thể trải qua nhiều lượt model request:
+Tool choice is sent **on every model invocation**. A single business request can span multiple model request turns:
 
 ```mermaid
 flowchart TD
-    A[Người dùng cần trạng thái đơn] --> B[App xác thực và giới hạn tool đọc]
-    B --> C[Model lượt 1: required hoặc ép getOrderStatus]
-    C --> D[Model trả yêu cầu tool call]
-    D --> E[App kiểm tra quyền, tham số và thực thi]
-    E --> F[Đưa kết quả tool vào lịch sử]
-    F --> G[Model lượt 2: auto hoặc không công bố tool]
-    G --> H[Trả lời người dùng]
+    A[User needs order status] --> B[App authenticates and restricts read tools]
+    B --> C[Model turn 1: required or forced getOrderStatus]
+    C --> D[Model returns tool call request]
+    D --> E[App checks permissions, arguments, and executes]
+    E --> F[Add tool result to history]
+    F --> G[Model turn 2: auto or expose no tools]
+    G --> H[Respond to user]
 ```
 
-Nếu tất cả vòng đều giữ `required`, mô hình có thể **tiếp tục yêu cầu gọi công cụ** cả khi đã nhận kết quả, khiến số vòng tăng đến giới hạn. `ToolCallingAdvisor` không thể tự suy ra rằng ý định kinh doanh đã hoàn tất từ cấu hình bắt buộc đó. Vì vậy:
+If every round keeps `required`, the model may **keep requesting tool calls** even after receiving the result, driving iterations up to the limit. `ToolCallingAdvisor` cannot automatically infer that the business intent is complete from that forced configuration. Therefore:
 
-1. Chỉ ép gọi công cụ ở **giai đoạn cần lấy dữ kiện**; sau khi tool trả dữ liệu, chuyển lượt sinh câu trả lời sang `auto` hoặc `none` tùy quy trình.
-2. Nếu mỗi giai đoạn có nghĩa vụ rõ ràng, tách thành hai `Prompt`/bước điều phối hoặc dùng `ChatModel` cùng `ToolCallingManager` để kiểm soát chuyển trạng thái.
-3. Đặt số vòng tối đa, hạn mức gọi tool, deadline, bảo vệ idempotency và điều kiện dừng; xử lý riêng kết quả lỗi, từ chối quyền, thiếu tham số.
+1. Force tool calling only in the **fact-gathering phase**; once the tool returns data, switch the answer-generation turn to `auto` or `none` depending on the workflow.
+2. If each stage has distinct responsibilities, split them into two `Prompt`/orchestration steps or use `ChatModel` with `ToolCallingManager` to control state transitions.
+3. Set maximum turns, tool call budgets, deadlines, idempotency guards, and stop conditions; handle error results, permission denials, and missing parameters explicitly.
 
-Ví dụ: yêu cầu “Đọc đơn DH-102 rồi giải thích tình trạng giao hàng”. Bước tra cứu được ép `getOrderStatus`; bước giải thích không được ép gọi lại. Ngược lại, nếu yêu cầu “Hủy đơn”, việc ép `cancelOrder` ngay từ đầu là lựa chọn nguy hiểm: trước hết phải xác thực, kiểm tra trạng thái đơn và yêu cầu xác nhận phù hợp từ người dùng.
+Example: request “Read order DH-102 and explain the delivery status.” The lookup step forces `getOrderStatus`; the explanation step must not force calling it again. Conversely, for “Cancel order,” forcing `cancelOrder` upfront is dangerous: you must first authenticate, inspect order state, and require appropriate user confirmation.
 
-## 8. Dùng chế độ lựa chọn như một phần của chính sách nghiệp vụ
+## 8. Using Selection Modes as Part of Business Policy
 
-Một hệ thống đặt hàng nên quyết định chế độ ở phía server theo mục tiêu của request:
+An ordering system should decide the mode server-side based on the request's objective:
 
-| Tình huống | Tool được cấp | Chế độ gợi ý | Lý do |
+| Scenario | Exposed tools | Suggested mode | Reason |
 | --- | --- | --- | --- |
-| Hỏi kiến thức chung về vận chuyển | Không cần tool hoặc chỉ tool tra cứu công khai | `auto` / `none` | Không nhất thiết cần dữ liệu đơn thật |
-| Hỏi trạng thái đơn sở hữu bởi người dùng | `getOrderStatus` | Bắt buộc hoặc ép tool ở bước tra cứu | Tránh suy đoán trạng thái đơn |
-| Tính phí giao hàng cho một đơn đã xác thực | `estimateShipping` | Ép tool ở bước tính phí | Phải lấy giá từ nghiệp vụ |
-| Đề nghị hủy đơn | Ban đầu chỉ tool đọc | Quy trình nhiều bước; cấp `cancelOrder` sau kiểm tra và xác nhận | Có thay đổi trạng thái |
-| Viết lại kết quả đã tra cứu cho dễ hiểu | Không công bố tool thay đổi dữ liệu | `none` | Ngăn việc phát sinh yêu cầu hành động mới |
+| General shipping policy question | No tools or public lookup tool only | `auto` / `none` | Real order data is not necessarily needed |
+| Query status of a user-owned order | `getOrderStatus` | Required or forced tool in lookup step | Avoid guessing order status |
+| Estimate shipping fee for an authenticated order | `estimateShipping` | Forced tool in calculation step | Rate must come from business logic |
+| Request to cancel an order | Read tools only initially | Multi-step workflow; grant `cancelOrder` after checks and confirmation | Mutates state |
+| Rewrite retrieved result for readability | Do not expose state-mutating tools | `none` | Prevents generating new action requests |
 
-**Ba ranh giới an toàn luôn được giữ:**
+**Three safety boundaries must always hold:**
 
-- **Danh tính và phân quyền:** `orderId` do mô hình đưa ra chỉ là tham số không tin cậy. Ứng dụng phải dùng danh tính do cơ chế xác thực cấp, kiểm tra người gọi có quyền trên **đúng đơn hàng** trước khi truy vấn hay thay đổi. Có thể dùng `ToolContext` để chuyển thông tin ngữ cảnh tin cậy mà không cho mô hình tự khai báo người dùng.
-- **Xác thực và lỗi:** Đối số tool phải đi qua schema và validation nghiệp vụ; từ chối request có mã đơn sai, thiếu quyền hoặc đã hết hạn. `required` không biến dữ liệu model sinh ra thành dữ liệu đáng tin.
-- **Giới hạn thực thi:** Timeout, số lượt gọi, retry có kiểm soát, khóa chống gọi trùng hành động và ghi log/audit cần được quyết định tại ứng dụng. Không nhầm `tool_choice` với cơ chế đảm bảo kết quả, xác nhận giao dịch hay chống lặp.
+- **Identity and authorization:** an `orderId` provided by the model is an untrusted parameter. The application must use the identity issued by authentication and verify the caller has permission on that **exact order** before querying or mutating. Use `ToolContext` to pass trusted context without letting the model self-declare the user.
+- **Validation and errors:** tool arguments must pass schema and business validation; reject requests with malformed order IDs, insufficient permissions, or expired states. `required` does not make model-generated data trustworthy.
+- **Execution limits:** timeouts, turn limits, controlled retries, duplicate-action locks, and audit logging belong in the application. Never confuse `tool_choice` with result guarantees, transaction confirmation, or deduplication.
 
-### Khi provider không hỗ trợ ép công cụ
+### When the Provider Does Not Support Forced Tools
 
-Đừng cố gán `toolChoice("required")` cho mọi `ChatOptions` rồi hy vọng SDK tự chuyển nghĩa. Với model/endpoint không xác nhận hỗ trợ:
+Do not blindly set `toolChoice("required")` on every `ChatOptions` and hope the SDK translates it. For unverified models/endpoints:
 
-1. Nếu biết trước chức năng phải chạy, ứng dụng **gọi service Java trực tiếp**, dùng LLM để giải thích kết quả nếu cần.
-2. Hoặc chỉ công bố đúng tool hợp lệ trong request và để model ở `auto`; xử lý trường hợp không có tool call như nhánh hợp lệ của thuật toán, không coi đó là bắt buộc.
-3. Nếu nghiệp vụ yêu cầu đảm bảo gọi tool, kiểm tra `response.hasToolCalls()` và tên/đối số sau phản hồi. Khi không đạt, dừng hoặc chuyển sang logic ứng dụng, thay vì gọi retry vô hạn với một câu nhắc “hãy bắt buộc gọi công cụ”.
+1. If you already know which operation must run, have the application **call the Java service directly** and use the LLM to explain the result if needed.
+2. Or expose only the valid tool in the request and leave the model in `auto`; treat the no-tool-call case as a valid branch in your algorithm rather than assuming it is mandatory.
+3. If the business workflow strictly requires a tool call, inspect `response.hasToolCalls()` and tool name/arguments after the response. If missing, stop or fall back to application logic instead of retrying endlessly with a prompt saying “you must call the tool.”
 
-Câu nhắc hệ thống “luôn gọi công cụ” **không tương đương** ràng buộc `required` của provider. Ngay cả khi API cho phép ép, quyết định cuối cùng cho phép **thực thi** phải thuộc ứng dụng.
+A system prompt saying “always call the tool” is **not equivalent** to a provider `required` constraint. Even when the API permits forcing, the final decision to **execute** must rest with the application.
 
-## 9. Kiểm thử hành vi giữa các provider
+## 9. Testing Behavior Across Providers
 
-Các ca kiểm thử nên thực hiện trên **đúng Spring AI 2.1.x, model và endpoint được triển khai**. Dùng callback giả ghi nhận số lần thực thi; không cần tác động đến đơn thật.
+Run test cases against the **exact Spring AI 2.1.x version, model, and deployed endpoint**. Use mock callbacks that count executions without touching real orders.
 
-| Ca | Cấu hình | Kết quả cần kiểm tra |
+| Case | Configuration | What to verify |
 | --- | --- | --- |
-| Câu hỏi chung | `auto`, một tool đọc | Có thể không có tool call; phản hồi hoàn chỉnh |
-| Yêu cầu tra cứu | `required`/`ANY`, một tool đọc | Lượt model đầu có tool call khi API hỗ trợ; tool được chạy đúng một lần theo điều phối |
-| Ép tên | Forced `getOrderStatus` | Tên công cụ yêu cầu đúng tên đã khai báo; đối số được validate |
-| Tắt tool | `none`/`NONE` | Không có tool call ở lượt mô hình tương ứng |
-| Hai công cụ cùng được phép | `required` | Có thể chọn bất kỳ công cụ phù hợp; không tự suy ra tên cố định |
-| Sau khi nhận kết quả | Chuyển từ `required` sang `auto`/`none` | Sinh được câu trả lời cuối, không lặp tool vô hạn |
-| Tài nguyên không thuộc quyền | Bất kỳ chế độ | Service từ chối; không lộ nội dung đơn |
-| Model không hỗ trợ chế độ | `required` hoặc forced | Lỗi được phát hiện và xử lý rõ ràng, không lặng lẽ coi là thành công |
+| General question | `auto`, one read tool | May produce zero tool calls; complete response |
+| Lookup request | `required`/`ANY`, one read tool | First model turn includes a tool call when API supports it; tool runs once per orchestration |
+| Forced name | Forced `getOrderStatus` | Requested tool name matches declaration; arguments validated |
+| Tools disabled | `none`/`NONE` | No tool calls in the corresponding model turn |
+| Two tools allowed | `required` | May pick any suitable tool; do not assume a fixed name |
+| After receiving result | Switch from `required` to `auto`/`none` | Produces final answer without infinite tool loops |
+| Unauthorized resource | Any mode | Service rejects; no order details leaked |
+| Model unsupported mode | `required` or forced | Error is detected and handled cleanly, never silently treated as success |
 
-Ngoài kết quả, nên quan sát tên tool model yêu cầu, số lượt model request, số lần callback thực thi, thời gian, trạng thái lỗi và lý do dừng; tránh log toàn bộ đối số/kết quả nhạy cảm. Kiểm thử riêng trường hợp model trả **nhiều tool call trong cùng một phản hồi** và trường hợp không trả tool call khi ở `auto`.
+Beyond outcomes, observe requested tool names, model request turns, callback execution counts, latency, error status, and stop reasons; avoid logging full sensitive arguments/results. Separately test cases where the model returns **multiple tool calls in one response** and where it returns zero tool calls under `auto`.
 
-## 10. Những lỗi nhầm lẫn thường gặp
+## 10. Common Pitfalls and Misconceptions
 
-**“Đã gọi `.tools(...)` nên công cụ bắt buộc chạy.”** Không đúng: `.tools(...)` công bố công cụ; với `auto` model vẫn có thể trả văn bản.
+**“Calling `.tools(...)` forces the tool to run.”** False: `.tools(...)` declares tools; under `auto` the model can still respond with text.
 
-**“`required` nghĩa là gọi một công cụ cụ thể.”** Không đúng: đó là yêu cầu ít nhất một tool call trong tập được cung cấp. Dùng forced named tool hoặc ràng buộc tập tên khi API hỗ trợ.
+**“`required` means calling one specific tool.”** False: it requires at least one tool call from the supplied set. Use a forced named tool or restrict the allowed name set when supported by the API.
 
-**“`ToolChoiceAny` của Anthropic có thể gán thẳng cho OpenAI.”** Không đúng: kiểu SDK và cấu trúc request khác nhau. Viết adapter theo provider nếu hệ thống cần một abstraction riêng.
+**“Anthropic's `ToolChoiceAny` can be passed straight to OpenAI.”** False: SDK types and request structures differ. Write provider-specific adapters if your system needs an abstraction.
 
-**“Đặt `required` ở default options cho mọi request là an toàn.”** Không đúng với trợ lý nhiều vòng: các request chỉ cần giải thích có thể bị buộc gọi tool lại. Tốt hơn là đặt theo bước và giới hạn vòng lặp.
+**“Putting `required` in default options for every request is safe.”** False for multi-turn assistants: explanation-only turns may be forced to call tools again. Set it per step and cap loop turns instead.
 
-**“Model đã chọn `cancelOrder` thì được phép hủy.”** Không đúng: quyền truy cập, xác nhận thao tác và điều kiện nghiệp vụ được kiểm soát trong ứng dụng, không từ lựa chọn của model.
+**“The model chose `cancelOrder`, so cancellation is authorized.”** False: access control, action confirmation, and business preconditions are enforced in the application, never inferred from model selection.
 
-**“Dùng `ChatModel.call()` là tool đã chạy.”** Không đúng trong Spring AI 2.1: chỉ nhận kết quả từ model; phải dùng `ChatClient`/`ToolCallingAdvisor` hoặc tự điều phối.
+**“Calling `ChatModel.call()` already executes the tool.”** False in Spring AI 2.1: it only returns the model's output; use `ChatClient`/`ToolCallingAdvisor` or orchestrate manually.
 
-## 11. Tổng kết ứng dụng
+## 11. Practical Summary
 
-Chọn `auto` cho trợ lý có thể trả lời hoặc tra cứu; chọn `required`/`ANY` khi **một bước** không được bỏ qua việc yêu cầu tool; ép một công cụ có tên khi nghiệp vụ đã xác định chính xác thao tác cần thiết; chọn `none` cho bước chỉ trả lời. Mỗi chế độ gắn với một request, một tập tool hợp lệ và khả năng cụ thể của provider. Trong Spring AI 2.1, cú pháp cho OpenAI, Anthropic và Google GenAI khác nhau; `ChatClient` và `ToolCallingAdvisor` xử lý vòng gọi, còn ứng dụng luôn chịu trách nhiệm quyền, validation, lỗi và giới hạn.
+Choose `auto` for assistants that can answer or look up data; choose `required`/`ANY` when **a single step** must not skip requesting a tool; force a named tool when business logic already knows the exact action required; choose `none` for answer-only steps. Every mode is scoped to a single request, a valid tool set, and specific provider capabilities. In Spring AI 2.1, syntax differs across OpenAI, Anthropic, and Google GenAI; `ChatClient` and `ToolCallingAdvisor` handle the call loop, while the application always owns authorization, validation, error handling, and limits.
 
-### Tài liệu đối chiếu
+### Reference Documentation
 
-- [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): cách khai báo/cấp công cụ và vòng thực thi qua `ChatClient`.
-- [Spring AI 2.1 — OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html): `spring.ai.openai.chat.tool-choice`, `parallel-tool-calls` và đặc điểm Chat Completions.
-- [Spring AI 2.1 — OpenAI Responses API](https://docs.spring.io/spring-ai/reference/api/chat/openai-responses-chat.html): endpoint riêng, `OpenAiResponsesChatOptions` và `spring.ai.openai.responses.tool-choice`.
+- [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): declaring/supplying tools and execution loops via `ChatClient`.
+- [Spring AI 2.1 — OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html): `spring.ai.openai.chat.tool-choice`, `parallel-tool-calls`, and Chat Completions specifics.
+- [Spring AI 2.1 — OpenAI Responses API](https://docs.spring.io/spring-ai/reference/api/chat/openai-responses-chat.html): dedicated endpoint, `OpenAiResponsesChatOptions`, and `spring.ai.openai.responses.tool-choice`.
 - [Spring AI 2.1 — Anthropic Chat](https://docs.spring.io/spring-ai/reference/api/chat/anthropic-chat.html): `ToolChoiceAuto`, `ToolChoiceAny`, `ToolChoiceTool`, `ToolChoiceNone`.
-- [Spring AI 2.1 — Google GenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/google-genai-chat.html): `AUTO`/`ANY`/`VALIDATED`/`NONE` và `allowedFunctionNames`.
-- [Spring AI — Upgrading to 2.0](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): thay đổi vòng thực thi `ChatModel` so với 1.x, áp dụng cho 2.1.
-- [OpenAI API — Function calling](https://developers.openai.com/api/docs/guides/function-calling): ngữ nghĩa các chế độ `tool_choice` và số tool call.
+- [Spring AI 2.1 — Google GenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/google-genai-chat.html): `AUTO`/`ANY`/`VALIDATED`/`NONE` and `allowedFunctionNames`.
+- [Spring AI — Upgrading to 2.0](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): `ChatModel` execution loop changes from 1.x, applicable to 2.1.
+- [OpenAI API — Function calling](https://developers.openai.com/api/docs/guides/function-calling): semantics of `tool_choice` modes and tool call counts.

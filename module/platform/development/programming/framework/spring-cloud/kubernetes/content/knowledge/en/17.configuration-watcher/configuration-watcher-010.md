@@ -1,74 +1,74 @@
-# Phân quyền watcher và bảo vệ kênh thông báo
+# Watcher Authorization and Securing the Notification Channel
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Trong chương **Configuration Watcher** của module **SPRING_CLOUD_KUBERNETES**, Watcher là thành phần có khả năng đọc trạng thái cấu hình và yêu cầu ứng dụng làm mới trạng thái chạy. Phân quyền cho nó cần xét cả dữ liệu Kubernetes lẫn tác động của thông báo đến ứng dụng Spring.
+In the **Configuration Watcher** chapter of the **SPRING_CLOUD_KUBERNETES** module, the Watcher is a component capable of reading configuration state and asking applications to refresh their runtime state. Authorizing it requires evaluating both Kubernetes data access and the impact of notifications on Spring applications.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Tách quyền đọc Kubernetes API khỏi quyền gọi HTTP hoặc gửi thông báo qua broker.
-- Tạo ServiceAccount và RBAC có phạm vi namespace phù hợp với tính năng đã bật.
-- Đánh giá rủi ro của quyền `list/watch` Secret, quyền sửa workload và metadata điều khiển thông báo.
-- Bảo vệ đường callback bằng kiểm soát mạng, danh tính, TLS và phân quyền endpoint.
-- Kiểm tra cả thao tác được phép và thao tác phải bị từ chối mà không in thông tin bí mật.
+- Separate Kubernetes API read permissions from permissions to call HTTP endpoints or publish via a broker.
+- Create a dedicated ServiceAccount and namespace-scoped RBAC aligned with enabled features.
+- Evaluate the risks of `list/watch` permissions on Secrets, workload modification privileges, and notification-routing metadata.
+- Protect the callback path with network controls, identity, TLS, and endpoint authorization.
+- Test both allowed operations and operations that must be denied without printing secret values.
 
-Ví dụ dùng một Watcher trong namespace `watcher-system` theo dõi ConfigMap của `pricing-service` trong namespace `shop-apps`. Ứng dụng đọc cấu hình qua volume; endpoint refresh ở `8081/manage/refresh`. Ban đầu không bật theo dõi Secret và không bật HA. Những lựa chọn này là phạm vi của ví dụ, không phải yêu cầu mọi hệ thống phải dùng cùng kiến trúc.
+The example uses a Watcher in namespace `watcher-system` monitoring ConfigMaps of `pricing-service` in namespace `shop-apps`. The application reads configuration via a volume; the refresh endpoint is at `8081/manage/refresh`. Initially, Secret watching and HA are disabled. These choices define the example's scope, not a requirement that every system adopt the exact same architecture.
 
-## 1. Có nhiều ranh giới quyền trong cùng một luồng cập nhật
+## 1. Multiple Permission Boundaries Exist in a Single Update Flow
 
 ```mermaid
 flowchart LR
-    U[Người hoặc pipeline sửa cấu hình] --> K[Kubernetes API]
-    W[Configuration Watcher] -->|Danh tính ServiceAccount và RBAC| K
-    K -->|Nguồn và thông tin discovery| W
-    W -->|Mạng, TLS và quyền HTTP| A[Endpoint refresh của ứng dụng]
-    A --> R[Nạp nguồn và thay đổi bean đủ điều kiện]
-    W -.->|Danh tính và ACL broker nếu dùng Bus| B[Message broker]
+    U[Human or pipeline edits config] --> K[Kubernetes API]
+    W[Configuration Watcher] -->|ServiceAccount identity and RBAC| K
+    K -->|Sources and discovery data| W
+    W -->|Network, TLS, and HTTP permissions| A[Application refresh endpoint]
+    A --> R[Reload sources and update eligible beans]
+    W -.->|Broker identity and ACLs if using Bus| B[Message broker]
     B -.-> A
 ```
 
-Ba nhóm quyền chính cần được thiết kế riêng:
+Three main permission groups must be designed separately:
 
-| Nhóm quyền | Nơi quyết định | Ví dụ |
+| Permission Group | Where It Is Enforced | Example |
 | --- | --- | --- |
-| Đọc hoặc ghi tài nguyên cụm | Kubernetes authorization, thường là RBAC | Watcher được `watch configmaps` trong `shop-apps` |
-| Truy cập đường mạng | NetworkPolicy, firewall, proxy hoặc service mesh | Chỉ workload Watcher được tới cổng management |
-| Thực hiện thao tác quản trị | Spring Security, proxy danh tính hoặc ACL broker | Chỉ danh tính được cấp quyền mới được yêu cầu refresh |
+| Reading or writing cluster resources | Kubernetes authorization, typically RBAC | Watcher can `watch configmaps` in `shop-apps` |
+| Network path reachability | NetworkPolicy, firewall, proxy, or service mesh | Only the Watcher workload can reach the management port |
+| Executing management actions | Spring Security, identity proxy, or broker ACLs | Only authorized identities may request a refresh |
 
-ServiceAccount đọc được ConfigMap không đồng nghĩa ứng dụng chấp nhận request HTTP của nó. NetworkPolicy cho đi qua không đồng nghĩa request đã được xác thực. Một chứng thư hợp lệ cũng chưa quyết định caller được gọi endpoint nào.
+A ServiceAccount able to read ConfigMaps does not mean the application accepts its HTTP requests. A NetworkPolicy allowing traffic through does not mean requests are authenticated. A valid certificate likewise does not decide which endpoints a caller may invoke.
 
-Watcher không cần quyền sửa ConfigMap chỉ để phát hiện thay đổi. Nó không cần quyền sửa Deployment chỉ để gửi HTTP refresh. Nếu lựa chọn kiến trúc khác có thao tác bổ sung, phải bổ sung quyền cho đúng thao tác, không cấp trước quyền quản trị rộng cho mọi tình huống có thể phát sinh.
+The Watcher does not need permission to edit ConfigMaps merely to detect changes. It does not need permission to edit Deployments merely to send HTTP refreshes. If another architectural choice performs extra operations, grant permissions strictly for those operations rather than pre-granting broad admin rights for hypothetical cases.
 
-## 2. Chốt tính năng trước khi viết Role
+## 2. Lock Down Features Before Writing a Role
 
-Configuration Watcher có thể dùng HTTP hoặc Spring Cloud Bus để phát tín hiệu. Phạm vi theo dõi, discovery, Secret và HA ảnh hưởng đến quyền cần dùng. Các thuộc tính phải được đối chiếu với phiên bản Spring Cloud Kubernetes và client được triển khai. Xem [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+Configuration Watcher can emit signals via HTTP or Spring Cloud Bus. Watch scope, discovery, Secrets, and HA all affect required permissions. Properties must be checked against the deployed Spring Cloud Kubernetes version and client. See [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Lập một bảng thiết kế trước khi chọn quyền:
+Build a design table before choosing permissions:
 
-| Câu hỏi | Lựa chọn của ví dụ | Hệ quả |
+| Question | Example Choice | Consequence |
 | --- | --- | --- |
-| Watcher chạy ở đâu? | `watcher-system` | ServiceAccount có namespace này |
-| Tài nguyên đích ở đâu? | Chỉ `shop-apps` | Role/RoleBinding nằm trong `shop-apps` |
-| Theo dõi nguồn gì? | ConfigMap | Không cấp quyền Secret cho chức năng chưa dùng |
-| Discovery dùng gì? | Client đọc trực tiếp API, cấu hình EndpointSlice | Cần đúng API group và resource của discovery |
-| Client có đọc Pod không? | Có trong profile minh họa | Có quyền đọc Pod; bỏ nếu implementation thực tế không cần |
-| Phát tín hiệu bằng gì? | HTTP tới management port | Cần đường mạng và quyền endpoint riêng |
-| Có HA không? | Chưa bật | Không cấp quyền Lease cho profile ban đầu |
-| Ứng dụng nhận có gọi API không? | Không, chỉ đọc volume | Không dùng chung quyền API của Watcher với ứng dụng |
+| Where does the Watcher run? | `watcher-system` | ServiceAccount lives in this namespace |
+| Where are target resources? | Only `shop-apps` | Role/RoleBinding resides in `shop-apps` |
+| Which sources are watched? | ConfigMaps | Grant no Secret permissions for an unused feature |
+| How does discovery work? | Client calls API directly, configured for EndpointSlices | Needs exact discovery API group and resource |
+| Does the client read Pods? | Yes in the illustrative profile | Grants Pod read access; omit if actual implementation doesn't need it |
+| How are signals delivered? | HTTP to management port | Needs dedicated network path and endpoint authorization |
+| Is HA enabled? | Not yet enabled | Grant no Lease permissions for the initial profile |
+| Does the receiving app call the API? | No, volume-only reading | Do not share the Watcher's API permissions with the application |
 
-Đây là profile minh họa để giải thích cách suy ra quyền. Không có một Role tối thiểu đúng cho tất cả image, tất cả client và mọi chế độ discovery. Khi triển khai, cần kiểm chứng những request mà phiên bản thực tế thực hiện.
+This is an illustrative profile showing how to derive permissions. There is no single minimal Role valid for every image, client, and discovery mode. During deployment, verify the exact requests made by the running version.
 
-### Hai phạm vi phải khớp nhau
+### Both Scopes Must Align
 
-Phạm vi đọc nguồn và phạm vi discovery là hai cấu hình khác nhau. Watcher có thể theo dõi ConfigMap trong `shop-apps` nhưng discovery vẫn tìm instance ở namespace mặc định của Pod Watcher nếu chưa cấu hình đúng.
+Source reading scope and discovery scope are two separate settings. The Watcher might watch ConfigMaps in `shop-apps` while discovery still searches instances in the Watcher Pod's default namespace if misconfigured.
 
-Ngược lại, bật discovery toàn cụm có thể khiến client thực hiện request vượt quá Role theo namespace. Không sửa lỗi này bằng cách cấp ClusterRoleBinding ngay; trước hết đối chiếu nhu cầu và thu hẹp phạm vi client. Các lựa chọn namespace và EndpointSlice được mô tả tại [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+Conversely, enabling cluster-wide discovery can cause the client to issue requests beyond a namespace-scoped Role. Do not fix that error by immediately granting a `ClusterRoleBinding`; first check requirements and narrow the client's scope. Namespace and EndpointSlice options are described in [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-## 3. ServiceAccount riêng và RoleBinding đúng namespace
+## 3. Dedicated ServiceAccount and Properly Scoped RoleBinding
 
-### 3.1. Danh tính của Watcher
+### 3.1. The Watcher's Identity
 
-Giả định hai namespace đã tồn tại. ServiceAccount của Watcher:
+Assume both namespaces already exist. Watcher's ServiceAccount:
 
 ```yaml
 apiVersion: v1
@@ -79,17 +79,17 @@ metadata:
 automountServiceAccountToken: true
 ```
 
-Danh tính Kubernetes tương ứng:
+Corresponding Kubernetes identity:
 
 ```text
 system:serviceaccount:watcher-system:config-watcher
 ```
 
-Ví dụ chọn tự động cấp token vì client trong Watcher cần gọi Kubernetes API. Điều này không có nghĩa mọi container và mọi ứng dụng phải nhận token. Khi dùng token projection tùy biến, cần kiểm tra vị trí tệp, CA, audience và khả năng client đọc lại token sau khi xoay vòng.
+The example enables automatic token mounting because the Watcher's client needs to call the Kubernetes API. That does not mean every container and every application should receive tokens. When using custom token projection, check file location, CA, audience, and the client's ability to reload rotated tokens.
 
-### 3.2. Role đọc tài nguyên trong namespace ứng dụng
+### 3.2. Role to Read Resources in the Application Namespace
 
-Role cho profile ConfigMap, Pod và Service cùng EndpointSlice:
+Role for the ConfigMap, Pod, Service, and EndpointSlice profile:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -106,17 +106,17 @@ rules:
     verbs: ["get", "list", "watch"]
 ```
 
-Điểm cần đọc đúng:
+Key details to read accurately:
 
-- `apiGroups: [""]` chỉ core API group, không phải mọi API group.
-- `endpointslices` thuộc `discovery.k8s.io`, không thuộc core group.
-- Không có quyền `create`, `update`, `patch` hoặc `delete` đối với nguồn và workload.
-- Không có `secrets`, `roles`, `rolebindings`, `pods/exec` hoặc wildcard.
-- Quyền Pod phản ánh profile được chọn; nếu client không sử dụng dữ liệu Pod, loại nó khỏi thiết kế quyền sau khi kiểm chứng.
+- `apiGroups: [""]` specifies only the core API group, not all API groups.
+- `endpointslices` belongs to `discovery.k8s.io`, not the core group.
+- No `create`, `update`, `patch`, or `delete` permissions on sources or workloads.
+- No `secrets`, `roles`, `rolebindings`, `pods/exec`, or wildcards.
+- Pod permissions reflect the chosen profile; if your client does not read Pod data, drop it from the permission design after verification.
 
-Nếu client dùng `Endpoints`, phải thiết kế quyền cho core resource `endpoints` và cấu hình client tương ứng. Không cấp cả hai loại theo thói quen nếu chỉ dùng một loại. Nếu phiên bản/client vẫn thực hiện thêm request vì một tính năng khác, xác định tính năng đó trước khi thay Role.
+If the client uses `Endpoints`, grant permissions for the core `endpoints` resource and configure the client accordingly. Do not grant both out of habit when only one is used. If your version/client issues extra requests for another feature, identify that feature before altering the Role.
 
-### 3.3. Binding tài nguyên và danh tính ở hai namespace khác nhau
+### 3.3. Binding Resources and Identity Across Two Namespaces
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -134,15 +134,15 @@ roleRef:
   name: config-watcher-reader
 ```
 
-RoleBinding nằm ở `shop-apps`, nơi quyền được cấp. Subject chỉ rõ ServiceAccount ở `watcher-system`. Role được tham chiếu nằm cùng namespace với RoleBinding.
+The RoleBinding lives in `shop-apps`, where permissions are granted. The subject explicitly identifies the ServiceAccount in `watcher-system`. The referenced Role resides in the same namespace as the RoleBinding.
 
-Đặt RoleBinding chỉ ở namespace Watcher không tự cấp quyền với tài nguyên `shop-apps`. Cũng không được bỏ namespace của subject rồi mặc định nó sẽ trỏ đến danh tính mong muốn.
+Creating a RoleBinding only in the Watcher's namespace does not grant permissions on `shop-apps` resources. Nor can you omit the subject's namespace expecting it to point to the intended identity.
 
-Khi cần lặp cùng tập quyền ở vài namespace, có thể dùng ClusterRole tái sử dụng và RoleBinding tại từng namespace. ClusterRole không đồng nghĩa phải gắn ClusterRoleBinding. Chỉ dùng phạm vi toàn cụm khi yêu cầu thực tế cần đến nó. Cấu trúc Role và binding được mô tả tại [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+When repeating the same permission set across several namespaces, you can use a reusable `ClusterRole` bound via a `RoleBinding` in each namespace. A `ClusterRole` does not mandate a `ClusterRoleBinding`. Only use cluster-wide scope when actual requirements demand it. Role and binding structures are documented in [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-## 4. Cấu hình Watcher phải phản ánh đúng profile quyền
+## 4. Watcher Configuration Must Match the Permission Profile
 
-Phần trích Pod template sau minh họa danh tính và phạm vi; không phải một Deployment hoàn chỉnh:
+The following Pod template snippet illustrates identity and scope; it is not a complete Deployment:
 
 ```yaml
 spec:
@@ -167,15 +167,15 @@ spec:
               value: "false"
 ```
 
-Deployment chứa phần này chạy trong `watcher-system`; `serviceAccountName` được tra trong namespace của Pod. Image phải được chọn theo phiên bản đã xác định, không dùng một tag thay đổi tùy ý làm cơ sở cho giả định về quyền.
+The Deployment containing this snippet runs in `watcher-system`; `serviceAccountName` is resolved within the Pod's namespace. Pick the image by pinned version rather than using an arbitrary mutable tag as the basis for permission assumptions.
 
-Phạm vi `reload.namespaces` và `discovery.namespaces` được cấu hình riêng. Nếu dùng DiscoveryServer qua HTTP thay cho client đọc API trực tiếp, phạm vi và quyền cần được xem xét ở thành phần server tương ứng, không chỉ ở Watcher.
+`reload.namespaces` and `discovery.namespaces` are configured separately. If using DiscoveryServer over HTTP instead of direct API reads, evaluate scope and permissions on that server component as well, not solely on the Watcher.
 
-Không tắt token mount cho Watcher rồi cấp thêm RBAC để chữa lỗi thiếu credential. Ngược lại, token hợp lệ nhưng bị `Forbidden` là vấn đề authorization hoặc sai phạm vi, không phải lý do tạo một token có quyền quản trị rộng hơn.
+Do not disable token mounting on the Watcher and then add broader RBAC to fix missing-credential errors. Conversely, a valid token receiving `Forbidden` is an authorization or scope problem—not a reason to create a token with broader admin privileges.
 
-### Ứng dụng nhận dùng danh tính khác
+### Receiving Applications Use a Different Identity
 
-Ví dụ ServiceAccount của `pricing-service` chỉ đọc volume:
+Example ServiceAccount for `pricing-service` reading volumes only:
 
 ```yaml
 apiVersion: v1
@@ -186,15 +186,15 @@ metadata:
 automountServiceAccountToken: false
 ```
 
-Pod ứng dụng phải thực sự dùng `serviceAccountName: pricing-runtime`; một Pod specification có thể ghi đè thiết lập token mount nên cần đối chiếu cấu hình cuối cùng. Không gắn Role của Watcher cho ứng dụng chỉ vì ứng dụng nhận refresh.
+Application Pods must actually specify `serviceAccountName: pricing-runtime`; a Pod specification can override token-mounting defaults, so inspect the final resolved configuration. Do not attach the Watcher's Role to the application merely because it receives refreshes.
 
-Kubelet cấp ConfigMap/Secret volume theo Pod specification. Quyền của tiến trình đọc tệp được mount và quyền của ServiceAccount đọc API là hai đường khác nhau. Nếu sau này bật DiscoveryClient hoặc API PropertySource trong ứng dụng, đánh giá bổ sung quyền cho tính năng đó.
+Kubelet projects ConfigMap/Secret volumes per the Pod specification. A process's permission to read mounted files and a ServiceAccount's permission to call the API are two separate paths. If you later enable DiscoveryClient or an API PropertySource inside the application, separately evaluate permissions for that feature.
 
-## 5. Giới hạn của label selector và `resourceNames`
+## 5. Limits of Label Selectors and `resourceNames`
 
-### Nhãn chọn đối tượng không phải ranh giới authorization
+### Object Selection Labels Are Not an Authorization Boundary
 
-Một nhãn như:
+A label such as:
 
 ```yaml
 metadata:
@@ -202,48 +202,48 @@ metadata:
     spring.cloud.kubernetes.config: "true"
 ```
 
-có thể giúp Watcher quyết định xử lý nguồn nào. Nó không tự làm cho RBAC chỉ cho phép đọc đúng các đối tượng mang nhãn đó. Nếu Role cho `list/watch configmaps` trong namespace, quyền API không được thu hẹp chỉ bằng một label selector trong cấu hình ứng dụng.
+helps the Watcher decide which sources to process. It does not make RBAC allow reading solely objects carrying that label. If a Role grants `list/watch configmaps` in a namespace, API permissions are not narrowed by a label selector in application config.
 
-Trong ví dụ, Role đọc được ConfigMap trong `shop-apps`, không chỉ một ConfigMap được gắn nhãn. Nếu namespace chứa dữ liệu mà Watcher không được phép đọc, cần thiết kế lại ranh giới hoặc một giải pháp hỗ trợ giới hạn phù hợp, thay vì coi nhãn là cơ chế bảo vệ dữ liệu.
+In the example, the Role can read ConfigMaps across `shop-apps`, not just one labeled ConfigMap. If a namespace holds data the Watcher must not read, redesign the namespace boundary or a supported isolation solution rather than treating labels as a data-protection control.
 
-### `resourceNames` cần tương thích với request của client
+### `resourceNames` Must Be Compatible With Client Requests
 
-Có thể giới hạn tên cho một số thao tác bằng `resourceNames`. Tuy nhiên, với `list/watch` bị giới hạn theo tên, client cần gửi field selector `metadata.name` phù hợp để request được authorize. Informer chỉ gửi label selector hoặc list toàn namespace có thể không đáp ứng điều kiện đó.
+You can restrict names on certain operations with `resourceNames`. However, for `list/watch` restricted by name, the client must send a matching `metadata.name` field selector for the request to be authorized. An informer sending only a label selector or listing the whole namespace may not satisfy that condition.
 
-Không viết Role có `resourceNames: ["pricing-policy"]` rồi kết luận Watcher chắc chắn chỉ đọc được nguồn này và vẫn hoạt động. Phải kiểm tra implementation và request thực tế. Một `kubectl get` thành công theo tên cũng không chứng minh đường `list/watch` của client sẽ thành công.
+Do not write a Role with `resourceNames: ["pricing-policy"]` and conclude the Watcher is guaranteed to read only that source and keep working. Verify the implementation and actual requests. A successful `kubectl get` by name does not prove the client's `list/watch` path will succeed.
 
-RBAC không cung cấp cách giới hạn top-level `create` theo `resourceNames` như thao tác đọc một đối tượng đã có tên. Những giới hạn này được giải thích tại [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+RBAC does not support restricting top-level `create` by `resourceNames` the way reading an existing named object works. These limits are explained in [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-## 6. Secret làm thay đổi đáng kể mức độ nhạy cảm của quyền
+## 6. Secrets Significantly Raise Permission Sensitivity
 
-`get` Secret đọc được dữ liệu; `list` và `watch` cũng có thể cung cấp nội dung Secret, không chỉ tên hoặc sự kiện rỗng. Quyền theo dõi Secret phải được đánh giá như quyền đọc thông tin xác thực trong phạm vi được cấp. Xem [Good practices for Kubernetes Secrets](https://kubernetes.io/docs/concepts/security/secrets-good-practices/).
+`get` on a Secret reads its data; `list` and `watch` can also expose Secret contents, not merely names or empty events. Secret watching permissions must be evaluated as permission to read credentials across the granted scope. See [Good practices for Kubernetes Secrets](https://kubernetes.io/docs/concepts/security/secrets-good-practices/).
 
-Nếu không cần cập nhật bí mật lúc chạy, giữ theo dõi Secret ở trạng thái tắt và không cấp quyền tương ứng. Một ứng dụng được mount Secret không khiến Watcher mặc nhiên phải có quyền đọc Secret đó.
+If runtime secret updates are unnecessary, keep Secret watching disabled and grant no Secret permissions. Mounting a Secret into an application does not mean the Watcher automatically needs permission to read that Secret.
 
-Nếu thực sự cần theo dõi Secret:
+If Secret watching is genuinely required:
 
-1. Xác định chức năng cần thông báo khi Secret đổi và thành phần nào phải đọc nội dung.
-2. Chọn phạm vi namespace và tập Secret được phép tiếp cận theo khả năng client.
-3. Đánh giá token của Watcher sẽ cho phép lộ dữ liệu nào nếu bị mất.
-4. Bổ sung quyền đúng loại, không cấp `edit` hoặc `cluster-admin` thay cho quyền đọc cần thiết.
-5. Kiểm tra log, trace và response không in Secret hoặc header xác thực.
-6. Kiểm tra client ứng dụng thực sự chuyển sang thông tin mới trước khi thu hồi giá trị cũ ở nơi cấp.
+1. Identify which feature needs notifications when a Secret changes and which component must read its contents.
+2. Restrict namespaces and accessible Secrets according to client capabilities.
+3. Assess what data the Watcher's token would expose if compromised.
+4. Add only the exact required permissions, never granting `edit` or `cluster-admin` in place of read access.
+5. Verify logs, traces, and responses do not print Secrets or auth headers.
+6. Verify application clients actually switch to new credentials before revoking old ones at the issuer.
 
-Mã hóa khi lưu, TLS và kiểm soát truy cập có vai trò khác nhau. Dữ liệu được mã hóa trong etcd vẫn có thể được trả ở dạng đọc được cho caller đã có quyền API. Không dùng trạng thái “đã mã hóa khi lưu” để biện minh cho quyền đọc Secret rộng.
+Encryption at rest, TLS, and access control serve different roles. Data encrypted in etcd can still be returned in readable form to any caller holding API permissions. Never use "encrypted at rest" to justify broad Secret read permissions.
 
-## 7. Kiểm soát cả người sửa nguồn và metadata thông báo
+## 7. Control Both Source Editors and Notification Metadata
 
-Watcher có thể đọc nguồn và dùng thông tin định tuyến để yêu cầu một ứng dụng khác refresh. Vì thế, người sửa được nguồn hoặc metadata liên quan có thể gây tác động gián tiếp qua Watcher.
+The Watcher can read sources and use routing metadata to instruct another application to refresh. Consequently, anyone able to edit sources or related metadata can cause indirect effects through the Watcher.
 
-| Thành phần có thể bị sửa | Tác động cần xét |
+| Editable Element | Impact to Consider |
 | --- | --- |
-| Dữ liệu ConfigMap | Đổi hành vi hoặc đưa cấu hình không hợp lệ vào ứng dụng |
-| Nhãn theo dõi | Đưa nguồn mới vào hoặc loại nguồn khỏi phạm vi xử lý |
-| Annotation chọn ứng dụng đích | Mở rộng hoặc chuyển tập ứng dụng bị yêu cầu refresh |
-| Service selector và địa chỉ discovery | Thay đổi tập instance mà client tìm thấy |
-| Metadata management port/path | Ảnh hưởng URL callback mà Watcher xây dựng |
-| Deployment hoặc Pod Watcher | Chạy mã khác với token, volume và danh tính của Watcher |
+| ConfigMap data | Changes behavior or injects invalid configuration into apps |
+| Watch labels | Adds new sources into or drops sources from processing scope |
+| Target app annotation | Expands or redirects the set of apps asked to refresh |
+| Service selector and discovery addresses | Alters the instance set discovered by the client |
+| Management port/path metadata | Affects the callback URL built by the Watcher |
+| Watcher Deployment or Pod | Executes different code with the Watcher's token, volumes, and identity |
 
-Đây là lý do cần kiểm soát tính toàn vẹn của nguồn và quyền triển khai, không chỉ quyền đọc. Có thể dùng quy trình review, quyền pipeline riêng và cơ chế admission phù hợp để ràng buộc các trường được thay đổi. Nhãn hoặc annotation chưa được kiểm soát không nên trở thành đường mở rộng tùy ý phạm vi tác động của một controller có quyền cao hơn.
+This is why source integrity and deployment permissions must be governed alongside read permissions. Use review workflows, separate pipeline identities, and appropriate admission controls to constrain editable fields. Uncontrolled labels or annotations must not become an arbitrary blast-radius expander for a higher-privileged controller.
 
-Người được tạo hoặc sửa workload có thể tạo đường truy cập Secret qua volume hoặc chạy workload dưới một ServiceAccount có quyền hơn trong cùng namespace, tùy các cơ chế kiểm soát khác của cụm. Vì vậy, quyền triển khai, exec và quyền thay danh tính workload cũng phải được xem xét. Xem [Kubernetes RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).
+Users allowed to create or modify workloads can gain access to Secrets via volumes or run workloads under a higher-privileged ServiceAccount in the same namespace, depending on other cluster controls. Therefore, deployment rights, `exec`, and workload-identity mutation rights must also be reviewed. See [Kubernetes RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).

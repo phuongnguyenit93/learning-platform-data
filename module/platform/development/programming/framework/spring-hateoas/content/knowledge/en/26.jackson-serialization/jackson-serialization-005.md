@@ -1,12 +1,12 @@
-# Serialize embedded
+# Serializing embedded resources
 
-Trong HAL, embedded resource là representation của một tài nguyên liên quan được đặt ngay bên trong response hiện tại, dưới khóa `_embedded`. Cách biểu diễn này giúp client đọc dữ liệu liên quan trong cùng một request, đồng thời vẫn có thể điều hướng tới tài nguyên gốc qua link trong `_links`.
+In HAL, an embedded resource is the representation of a related resource placed directly inside the current response under the `_embedded` key. This representation allows clients to read related data in the same request while still being able to navigate to the original resource via links in `_links`.
 
-Spring HATEOAS tích hợp Jackson để tuần tự hóa `EntityModel`, `CollectionModel` và các representation model thành HAL JSON. Với collection ở cấp cao nhất, `CollectionModel` được chuyển thành `_embedded` theo relation của kiểu phần tử. Với tài nguyên lồng nhau, `HalModelBuilder` cung cấp API chuyên biệt để tạo embedded document, preview gắn với link và collection embedded. Vì vậy, thông thường không cần tự dựng object `_embedded` hoặc viết Jackson serializer riêng.
+Spring HATEOAS integrates Jackson to serialize `EntityModel`, `CollectionModel`, and representation models into HAL JSON. For top-level collections, `CollectionModel` is converted into `_embedded` according to the element type's relation. For nested resources, `HalModelBuilder` provides a dedicated API to build embedded documents, link-bound previews, and embedded collections. Therefore, it is normally unnecessary to manually construct an `_embedded` object or write a custom Jackson serializer.
 
-## Embedded resource trong HAL là gì?
+## What is an embedded resource in HAL?
 
-Giả sử một đơn hàng có khách hàng và nhiều dòng hàng. Response chỉ có link tới tài nguyên liên quan:
+Suppose an order has a customer and multiple order items. A response with only links to related resources:
 
 ```json
 {
@@ -20,7 +20,7 @@ Giả sử một đơn hàng có khách hàng và nhiều dòng hàng. Response 
 }
 ```
 
-Client phải gửi request riêng để tải khách hàng và dòng hàng. Nếu client thường xuyên cần một phần thông tin khách hàng cùng danh sách dòng hàng để hiển thị đơn hàng, server có thể nhúng các representation đó:
+The client must send separate requests to fetch the customer and the items. If the client frequently needs part of the customer details along with the item list to display the order, the server can embed those representations:
 
 ```json
 {
@@ -55,20 +55,20 @@ Client phải gửi request riêng để tải khách hàng và dòng hàng. N�
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `_links.customer` và `_links.items` cho biết nơi truy cập tài nguyên đầy đủ.
-- `_embedded.customer` chứa preview thông tin khách hàng.
-- `_embedded.items` chứa các dòng hàng liên quan ngay trong response.
-- Mỗi embedded resource có thể tự chứa `_links` để client tiếp tục điều hướng.
+- `_links.customer` and `_links.items` indicate where to access the full resources.
+- `_embedded.customer` contains a preview of customer information.
+- `_embedded.items` contains the related line items directly in the response.
+- Each embedded resource may itself contain `_links` so the client can continue navigating.
 
-Embedded resource là một phần của representation hiện tại. Nó không nhất thiết là bản sao đầy đủ của tài nguyên đích; có thể là DTO rút gọn, snapshot hoặc representation có link riêng.
+An embedded resource is part of the current representation. It does not have to be a full copy of the target resource; it can be a condensed DTO, a snapshot, or a representation with its own links.
 
-## Jackson và Spring HATEOAS serialize embedded như thế nào?
+## How do Jackson and Spring HATEOAS serialize embedded resources?
 
-Jackson thông thường biết cách serialize object và collection thành JSON, nhưng không tự hiểu quy ước HAL như `_links`, `_embedded` và relation. Spring HATEOAS cung cấp HAL Jackson module cùng các mixin/serializer để chuyển representation model thành cấu trúc HAL.
+Plain Jackson knows how to serialize objects and collections into JSON, but does not inherently understand HAL conventions such as `_links`, `_embedded`, and relations. Spring HATEOAS provides the HAL Jackson module along with mixins/serializers to turn representation models into the HAL structure.
 
-Khi hypermedia support được kích hoạt, Spring HATEOAS đăng ký các Jackson module cần thiết cho `EntityModel` và `CollectionModel`. Trong Spring Boot, cấu hình tự động thường đảm nhiệm việc này khi dependency Spring HATEOAS có mặt. Với cấu hình Spring MVC tự quản lý, có thể bật HAL bằng `@EnableHypermediaSupport`:
+When hypermedia support is enabled, Spring HATEOAS registers the required Jackson modules for `EntityModel` and `CollectionModel`. In Spring Boot, auto-configuration usually handles this when the Spring HATEOAS dependency is present. With manually managed Spring MVC configuration, HAL can be enabled using `@EnableHypermediaSupport`:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -81,11 +81,11 @@ public class HypermediaConfiguration {
 }
 ```
 
-Khi controller trả về representation model và client yêu cầu `application/hal+json`, converter hypermedia sử dụng HAL Jackson module để serialize. Không nên tự tạo `new ObjectMapper()` trong controller để chuyển model thành chuỗi JSON, vì mapper tự tạo có thể thiếu cấu hình hypermedia của ứng dụng.
+When a controller returns a representation model and the client requests `application/hal+json`, the hypermedia converter uses the HAL Jackson module for serialization. Do not manually instantiate `new ObjectMapper()` inside a controller to convert a model to a JSON string, because a manually created mapper may lack the application's hypermedia configuration.
 
-## Đặt tên relation cho embedded resource
+## Naming relations for embedded resources
 
-Tên khóa trong `_embedded` được xác định từ relation của kiểu resource hoặc relation được chỉ định rõ. Spring HATEOAS dùng `LinkRelationProvider`; có thể cấu hình tên bằng annotation `@Relation` trên kiểu representation:
+The key name in `_embedded` is determined from the resource type's relation or an explicitly specified relation. Spring HATEOAS uses `LinkRelationProvider`; names can be configured using the `@Relation` annotation on the representation type:
 
 ```java
 import java.util.UUID;
@@ -100,15 +100,15 @@ public record OrderItemSummary(
 ) {}
 ```
 
-`collectionRelation = "items"` xác định relation dùng cho collection. `itemRelation = "orderItem"` xác định relation cho một phần tử đơn lẻ. Với kiểu representation không có `@Relation`, relation provider có thể suy ra tên từ tên lớp; tên suy ra có thể không khớp thuật ngữ nghiệp vụ mà API muốn công bố.
+`collectionRelation = "items"` specifies the relation used for collections. `itemRelation = "orderItem"` specifies the relation for a single item. For representation types without `@Relation`, the relation provider may infer a name from the class name; the inferred name might not match the business terminology the API wants to expose.
 
-Nếu relation là một phần ổn định của hợp đồng client, hãy khai báo rõ thay vì dựa vào quy tắc suy tên. Relation cần được giữ nhất quán giữa các endpoint và giữa các phiên bản API.
+If a relation is a stable part of the client contract, declare it explicitly rather than relying on naming inference rules. Relations should remain consistent across endpoints and across API versions.
 
-## Serialize collection ở cấp cao nhất bằng CollectionModel
+## Serializing top-level collections with CollectionModel
 
-`CollectionModel<T>` là representation model dành cho một tập hợp. Khi serialize theo HAL, content của collection được đặt dưới `_embedded` với relation do `LinkRelationProvider` xác định.
+`CollectionModel<T>` is the representation model for a collection. When serialized as HAL, the collection content is placed under `_embedded` with the relation determined by `LinkRelationProvider`.
 
-Ví dụ model:
+Model example:
 
 ```java
 import java.util.UUID;
@@ -134,7 +134,7 @@ CollectionModel<EntityModel<OrderItemSummary>> model =
         CollectionModel.of(items);
 ```
 
-Khi trả model từ controller với `Accept: application/hal+json`, HAL serializer đặt các item dưới relation collection `items`:
+When returning the model from a controller with `Accept: application/hal+json`, the HAL serializer places the items under the `items` collection relation:
 
 ```json
 {
@@ -150,11 +150,11 @@ Khi trả model từ controller với `Accept: application/hal+json`, HAL serial
 }
 ```
 
-Nếu mỗi phần tử là `EntityModel`, nó có thể mang link riêng và các link đó cũng được serialize trong embedded item. Nếu chỉ cần DTO không có link, có thể dùng `CollectionModel<OrderItemSummary>`.
+If each element is an `EntityModel`, it can carry its own links and those links are also serialized inside the embedded item. If only DTOs without links are needed, `CollectionModel<OrderItemSummary>` can be used.
 
-### Collection rỗng và thông tin kiểu
+### Empty collections and type information
 
-Collection rỗng tạo ra một vấn đề do Java type erasure: runtime không thể suy ra kiểu phần tử từ một collection không có phần tử. Nếu cần bảo đảm relation collection vẫn xuất hiện với mảng rỗng, cung cấp kiểu dự phòng:
+An empty collection creates a problem due to Java type erasure: the runtime cannot infer the element type from a collection with no elements. If you need to ensure the collection relation still appears with an empty array, provide a fallback type:
 
 ```java
 CollectionModel<OrderItemSummary> emptyItems =
@@ -162,7 +162,7 @@ CollectionModel<OrderItemSummary> emptyItems =
                 .withFallbackType(OrderItemSummary.class);
 ```
 
-HAL serializer có thể dùng kiểu này để xác định relation và tạo:
+The HAL serializer can use this type to determine the relation and produce:
 
 ```json
 {
@@ -172,13 +172,13 @@ HAL serializer có thể dùng kiểu này để xác định relation và tạo
 }
 ```
 
-Nếu hợp đồng API coi collection rỗng là một collection đã biết và hợp lệ, nên giữ relation cùng mảng rỗng. Nếu không có `_embedded.items`, client có thể không phân biệt được collection rỗng với việc server không công bố relation đó.
+If the API contract treats an empty collection as a known and valid collection, preserve the relation along with an empty array. Without `_embedded.items`, clients may not be able to distinguish an empty collection from the server not exposing that relation.
 
-## Nhúng tài nguyên lồng nhau bằng HalModelBuilder
+## Embedding nested resources with HalModelBuilder
 
-Khi một representation cần có nhiều embedded resource hoặc preview gắn với link, `HalModelBuilder` là API HAL-idiomatic được Spring HATEOAS cung cấp. Builder cho phép xác định payload chính, embedded document, preview và link trong cùng một cấu trúc.
+When a representation needs multiple embedded resources or link-bound previews, `HalModelBuilder` is the HAL-idiomatic API provided by Spring HATEOAS. The builder lets you define the primary payload, embedded documents, previews, and links within a single structure.
 
-Ví dụ, đơn hàng có preview khách hàng và nhúng các dòng hàng:
+For example, an order with a customer preview and embedded line items:
 
 ```java
 import java.util.List;
@@ -224,26 +224,26 @@ var representation = HalModelBuilder.halModelOf(summary)
         .build();
 ```
 
-Trong ví dụ:
+In this example:
 
-- `halModelOf(...)` đặt `OrderSummary` làm payload chính của representation.
-- `preview(customer)` khai báo dữ liệu preview cho tài nguyên khách hàng.
-- `forLink(customerLink)` hoàn tất preview: Spring HATEOAS thêm link `customer` vào `_links` và dùng cùng relation làm khóa trong `_embedded`.
-- `embed(items, LinkRelation.of("items"))` thêm collection dòng hàng vào `_embedded.items`.
-- `link(self)` thêm link `self` ở cấp representation chính.
-- `build()` tạo representation model để Spring serialize theo HAL.
+- `halModelOf(...)` sets `OrderSummary` as the primary payload of the representation.
+- `preview(customer)` declares preview data for the customer resource.
+- `forLink(customerLink)` completes the preview: Spring HATEOAS adds the `customer` link to `_links` and uses the same relation as the key in `_embedded`.
+- `embed(items, LinkRelation.of("items"))` adds the line item collection into `_embedded.items`.
+- `link(self)` adds the `self` link at the main representation level.
+- `build()` produces the representation model for Spring to serialize as HAL.
 
-`CustomerSummary`, `OrderSummary` và `OrderItemSummary` là DTO của ứng dụng. Trong ứng dụng thực tế, nên lấy dữ liệu cần nhúng qua service hoặc projection phù hợp, tránh để builder kích hoạt nhiều lazy-loading query trong lúc tạo response.
+`CustomerSummary`, `OrderSummary`, and `OrderItemSummary` are application DTOs. In a real application, fetch the data to be embedded via an appropriate service or projection, avoiding letting the builder trigger multiple lazy-loading queries while assembling the response.
 
-### Preview khác với embed độc lập
+### Preview vs. standalone embed
 
-`preview(...).forLink(...)` biểu diễn một preview gắn với một link. Spring HATEOAS tạo cả `_links[rel]` và `_embedded[rel]` cho cùng relation. Đây là cách phù hợp khi muốn client có dữ liệu tóm tắt ngay lập tức nhưng vẫn cung cấp link tới tài nguyên đầy đủ.
+`preview(...).forLink(...)` represents a preview attached to a link. Spring HATEOAS generates both `_links[rel]` and `_embedded[rel]` for the same relation. This is the right approach when you want the client to have summary data immediately while still providing a link to the full resource.
 
-`embed(...)` thêm embedded resource độc lập. Nó không tự tạo link tới tài nguyên đó. Nếu client cũng cần đường dẫn tới tài nguyên, hãy thêm link tương ứng bằng `link(...)` hoặc dùng `preview(...).forLink(...)` khi embedded là preview của link.
+`embed(...)` adds a standalone embedded resource. It does not automatically create a link to that resource. If the client also needs a path to the resource, add the corresponding link using `link(...)` or use `preview(...).forLink(...)` when the embedded resource is a preview for a link.
 
-## Nhúng collection rỗng bằng HalModelBuilder
+## Embedding empty collections with HalModelBuilder
 
-Khi gọi `embed(collection)` với collection rỗng, builder không thể suy ra relation từ phần tử nên không thêm entry vào `_embedded`. Nếu muốn công bố mảng rỗng, truyền kiểu phần tử hoặc relation tường minh:
+When calling `embed(collection)` with an empty collection, the builder cannot infer the relation from any element, so it does not add an entry to `_embedded`. If you want to expose an empty array, pass the element type or an explicit relation:
 
 ```java
 import java.util.List;
@@ -260,7 +260,7 @@ var model = HalModelBuilder.emptyHalModel()
         .build();
 ```
 
-Hoặc truyền relation:
+Or pass the relation:
 
 ```java
 var model = HalModelBuilder.emptyHalModel()
@@ -269,25 +269,25 @@ var model = HalModelBuilder.emptyHalModel()
         .build();
 ```
 
-Hai overload này cho phép serializer biết tên relation ngay cả khi không có phần tử để suy luận. Dùng kiểu phần tử khi muốn relation theo `LinkRelationProvider`; dùng `LinkRelation` khi hợp đồng yêu cầu tên relation được chỉ định trực tiếp.
+These two overloads let the serializer know the relation name even when there are no elements to infer from. Use the element type when you want the relation derived via `LinkRelationProvider`; use `LinkRelation` when the contract requires a directly specified relation name.
 
-## Chọn giữa link, preview và embedded
+## Choosing between link, preview, and embedded
 
-Ba cách biểu diễn giải quyết ba nhu cầu khác nhau:
+These three forms address three different needs:
 
-| Cách | HAL output | Khi phù hợp |
+| Approach | HAL output | When appropriate |
 |---|---|---|
-| Link | Chỉ có `_links.customer.href` | Client chỉ cần biết nơi tải tài nguyên liên quan |
-| Preview | Có `_links.customer` và `_embedded.customer` | Client thường cần summary ngay, đồng thời cần link tới tài nguyên đầy đủ |
-| Embed độc lập | Có `_embedded.items`, không tự có link tương ứng | Dữ liệu liên quan cần đi cùng response và không cần điều hướng độc lập qua relation đó |
+| Link | Only `_links.customer.href` | Client only needs to know where to fetch the related resource |
+| Preview | Both `_links.customer` and `_embedded.customer` | Client commonly needs an immediate summary as well as a link to the full resource |
+| Standalone embed | `_embedded.items`, no automatic corresponding link | Related data needs to travel with the response and does not need independent navigation via that relation |
 
-Không nên nhúng mọi quan hệ của domain object. Embedded payload lớn có thể làm response chậm, tăng bộ nhớ và khiến dữ liệu liên quan bị lặp ở nhiều response. Hãy nhúng phần dữ liệu client thực sự cần cho màn hình hoặc workflow cụ thể; dùng link cho phần dữ liệu có thể tải riêng, có phân quyền riêng hoặc thay đổi thường xuyên.
+Do not embed every relationship of a domain object. Large embedded payloads can slow down responses, increase memory usage, and cause related data to be duplicated across many responses. Embed only the data clients genuinely need for a specific screen or workflow; use links for data that can be fetched separately, has separate authorization, or changes frequently.
 
-## Tránh vòng lặp và lồng quá sâu
+## Avoiding cycles and excessive nesting
 
-Một đồ thị domain có thể có quan hệ hai chiều: `Order` tham chiếu `Customer`, còn `Customer` lại có danh sách `Orders`. Nếu nhúng toàn bộ hai chiều, response có thể lặp vô hạn hoặc phình to.
+A domain graph may have bidirectional relationships: `Order` references `Customer`, and `Customer` has a list of `Orders`. If both directions are fully embedded, the response can loop infinitely or bloat.
 
-Hãy kiểm soát độ sâu representation bằng DTO tóm tắt:
+Control representation depth using summary DTOs:
 
 ```java
 import java.math.BigDecimal;
@@ -298,21 +298,21 @@ public record CustomerSummary(UUID id, String displayName) {}
 public record OrderSummary(UUID id, String status, BigDecimal total) {}
 ```
 
-Trong response đơn hàng, nhúng `CustomerSummary` thay vì nhúng một representation khách hàng có toàn bộ danh sách đơn hàng. Nếu client cần danh sách đơn hàng của khách hàng, cung cấp link `orders` để tải collection riêng.
+In the order response, embed `CustomerSummary` rather than embedding a customer representation containing the entire order list. If the client needs the customer's list of orders, provide an `orders` link to fetch that collection separately.
 
-Không serialize trực tiếp entity JPA có quan hệ hai chiều. Việc đó có thể gây vòng lặp Jackson, kích hoạt lazy loading ngoài ý muốn hoặc tạo N+1 query. Tạo DTO/projection cho embedded data và kiểm soát truy vấn ở tầng service.
+Do not serialize JPA entities with bidirectional relationships directly. Doing so can cause Jackson cycles, trigger unintended lazy loading, or create N+1 queries. Create DTOs/projections for embedded data and control queries in the service layer.
 
-## Bảo mật và tính nhất quán của embedded data
+## Security and consistency of embedded data
 
-Embedded resource được trả cùng response của tài nguyên cha, vì vậy quyền truy cập cần được đánh giá theo người dùng và ngữ cảnh request hiện tại. Không nhúng trường nhạy cảm chỉ vì object nguồn có trường đó. DTO preview nên chỉ chứa thông tin client được phép xem.
+Embedded resources are returned alongside the parent resource's response, so access permissions must be evaluated for the current user and request context. Do not embed sensitive fields just because the source object contains them. Preview DTOs should only contain information the client is authorized to view.
 
-Nếu tài nguyên liên quan có quyền truy cập khác với tài nguyên cha, cần cân nhắc chỉ cung cấp link hoặc nhúng một summary đã lọc. Link không thay thế authorization ở endpoint đích; client có thể gọi URI trực tiếp và quyền có thể thay đổi sau thời điểm response được tạo.
+If a related resource has different access permissions from the parent resource, consider providing only a link or embedding a filtered summary. Links do not replace authorization at the target endpoint; clients can call URIs directly, and permissions may change after the response is created.
 
-Embedded data cũng là snapshot tại thời điểm response. Nếu dữ liệu liên quan thay đổi độc lập hoặc cần độ mới cao, client có thể theo link tới tài nguyên gốc để tải phiên bản mới nhất.
+Embedded data is also a snapshot at the time of the response. If related data changes independently or requires high freshness, clients can follow the link to the source resource to fetch the latest version.
 
-## Kiểm thử serialization embedded bằng MockMvc
+## Testing embedded serialization with MockMvc
 
-Kiểm thử tích hợp nên xác nhận cả relation, cấu trúc `_embedded` và link đi kèm. Ví dụ:
+Integration tests should verify the relation, `_embedded` structure, and accompanying links. Example:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -332,7 +332,7 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
     .andExpect(jsonPath("$._links.self.href").exists());
 ```
 
-Kiểm thử collection rỗng để bảo đảm relation vẫn xuất hiện nếu hợp đồng yêu cầu mảng rỗng:
+Test empty collections to ensure the relation still appears if the contract requires an empty array:
 
 ```java
 mockMvc.perform(get("/api/orders/{id}/items", orderId)
@@ -342,42 +342,42 @@ mockMvc.perform(get("/api/orders/{id}/items", orderId)
     .andExpect(jsonPath("$._embedded.items.length()").value(0));
 ```
 
-Nếu dùng `HalModelBuilder.embed(emptyCollection, Item.class)` hoặc `CollectionModel.withFallbackType(Item.class)`, test này bảo vệ việc giữ relation khi collection không có phần tử.
+If using `HalModelBuilder.embed(emptyCollection, Item.class)` or `CollectionModel.withFallbackType(Item.class)`, this test protects relation preservation when the collection has no elements.
 
-Ngoài kiểm tra JSONPath, nên kiểm tra trường hợp relation tùy chọn không xuất hiện, preview và link dùng cùng relation, cũng như dữ liệu nhúng không chứa trường nội bộ. Nếu embedded item có link riêng, kiểm tra các link đó ở đúng cấp trong `_embedded`.
+Beyond JSONPath checks, test cases where optional relations are absent, previews and links sharing the same relation, and embedded data excluding internal fields. If embedded items carry their own links, verify those links at the proper level inside `_embedded`.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Tự dựng `_embedded` bằng map JSON | Dễ lệch relation và cấu trúc HAL | Dùng `HalModelBuilder`, `CollectionModel` và HAL Jackson support |
-| Nghĩ `EntityModel` tự nhúng mọi association | Association có thể chỉ được serialize như content hoặc không theo relation mong muốn | Dùng `HalModelBuilder` để định nghĩa embed rõ ràng |
-| Không khai báo relation ổn định | Tên `_embedded` phụ thuộc tên lớp hoặc provider | Dùng `@Relation` hoặc `LinkRelation` tường minh |
-| Dùng `embed(emptyCollection)` không có kiểu | Không suy ra được relation, entry có thể biến mất | Truyền `Class` hoặc `LinkRelation` |
-| Dùng embed thay cho link | Client không có đường dẫn tới tài nguyên gốc | Kết hợp link hoặc preview khi cần điều hướng |
-| Nhúng toàn bộ đồ thị entity | Vòng lặp, payload lớn và N+1 query | Dùng DTO summary, giới hạn độ sâu và truy vấn theo lô |
-| Dùng ObjectMapper tự tạo | Thiếu HAL Jackson module | Trả representation model qua converter đã cấu hình |
-| Chỉ kiểm tra content cha | Không phát hiện lỗi relation hoặc nested link | Kiểm tra `_embedded` và `_links` bằng MockMvc |
+| Manually building `_embedded` with a JSON map | Easy to drift from relations and HAL structure | Use `HalModelBuilder`, `CollectionModel`, and HAL Jackson support |
+| Thinking `EntityModel` automatically embeds all associations | Associations may only serialize as content or with unintended relations | Use `HalModelBuilder` to define embeds explicitly |
+| Not declaring stable relations | `_embedded` names depend on class names or providers | Use `@Relation` or explicit `LinkRelation` |
+| Calling `embed(emptyCollection)` without a type | Cannot infer the relation; entry may disappear | Pass a `Class` or `LinkRelation` |
+| Using embed instead of a link | Client has no path to the original resource | Combine with links or previews when navigation is needed |
+| Embedding the entire entity graph | Cycles, large payloads, and N+1 queries | Use summary DTOs, limit depth, and batch queries |
+| Using a manually created `ObjectMapper` | Missing HAL Jackson module | Return representation models through the configured converter |
+| Checking only parent content | Fails to catch relation or nested link errors | Assert `_embedded` and `_links` with MockMvc |
 
-## Quy trình serialize embedded
+## Workflow for serializing embedded resources
 
-1. Xác định dữ liệu liên quan nào client cần ngay trong response.
-2. Tạo DTO/representation summary cho embedded resource, tránh serialize trực tiếp entity persistence.
-3. Chọn relation ổn định bằng `@Relation`, `LinkRelationProvider` hoặc `LinkRelation` tường minh.
-4. Dùng `CollectionModel` cho collection ở cấp cao nhất.
-5. Dùng `HalModelBuilder.preview(...).forLink(...)` khi embedded data là preview của một link.
-6. Dùng `HalModelBuilder.embed(...)` cho embedded document độc lập.
-7. Cung cấp kiểu hoặc relation tường minh cho collection rỗng nếu cần giữ mảng rỗng.
-8. Bật HAL Jackson support và trả representation model qua Spring MVC converter.
-9. Kiểm thử relation, cấu trúc `_embedded`, link tương ứng, collection rỗng và dữ liệu được phép công bố.
+1. Determine which related data the client needs immediately in the response.
+2. Create summary DTOs/representations for embedded resources, avoiding direct serialization of persistence entities.
+3. Choose stable relations using `@Relation`, `LinkRelationProvider`, or an explicit `LinkRelation`.
+4. Use `CollectionModel` for top-level collections.
+5. Use `HalModelBuilder.preview(...).forLink(...)` when embedded data serves as a link preview.
+6. Use `HalModelBuilder.embed(...)` for standalone embedded documents.
+7. Provide a type or explicit relation for empty collections if empty arrays must be preserved.
+8. Enable HAL Jackson support and return representation models via the Spring MVC converter.
+9. Test relations, `_embedded` structure, corresponding links, empty collections, and authorized data exposure.
 
-## Kết luận
+## Conclusion
 
-Serialize embedded trong Spring HATEOAS là quá trình chuyển các representation liên quan thành `_embedded` theo relation trong HAL JSON. `CollectionModel` phù hợp cho collection ở cấp cao nhất; `@Relation` và `LinkRelationProvider` kiểm soát tên relation; `HalModelBuilder` tạo embedded document, preview gắn với link và collection lồng nhau. HAL Jackson module đảm nhiệm serialization khi hypermedia support được cấu hình. Khi chọn đúng dữ liệu cần nhúng, giữ relation ổn định, xử lý collection rỗng và kiểm soát vòng lặp, quyền truy cập cùng truy vấn dữ liệu, response HAL sẽ hữu ích cho client mà vẫn dễ bảo trì.
+Serializing embedded resources in Spring HATEOAS is the process of transforming related representations into `_embedded` keyed by relation in HAL JSON. `CollectionModel` fits top-level collections; `@Relation` and `LinkRelationProvider` control relation names; `HalModelBuilder` builds embedded documents, link-bound previews, and nested collections. The HAL Jackson module handles serialization when hypermedia support is configured. By choosing the right data to embed, keeping relations stable, handling empty collections, and controlling cycles, authorization, and data queries, HAL responses remain helpful to clients while staying maintainable.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring HATEOAS Reference – HAL representation models](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal): `HalModelBuilder`, preview, embedded documents và collection rỗng.
-- [HalModelBuilder API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/mediatype/hal/HalModelBuilder.html): các phương thức `preview`, `forLink`, `embed`, `link` và `build`.
-- [Relation API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/core/Relation.html): cấu hình `itemRelation` và `collectionRelation`.
-- [EmbeddedWrappers API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/core/EmbeddedWrappers.html): wrapper cho embedded values và empty collections.
+- [Spring HATEOAS Reference – HAL representation models](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal): `HalModelBuilder`, previews, embedded documents, and empty collections.
+- [HalModelBuilder API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/mediatype/hal/HalModelBuilder.html): `preview`, `forLink`, `embed`, `link`, and `build` methods.
+- [Relation API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/core/Relation.html): `itemRelation` and `collectionRelation` configuration.
+- [EmbeddedWrappers API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/core/EmbeddedWrappers.html): wrappers for embedded values and empty collections.

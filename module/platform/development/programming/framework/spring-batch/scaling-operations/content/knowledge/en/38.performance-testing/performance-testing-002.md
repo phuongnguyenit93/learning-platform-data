@@ -1,107 +1,107 @@
-# Stress test số worker trong Spring Batch
+# Worker Count Stress Testing in Spring Batch
 
-Một job Spring Batch xử lý dữ liệu lớn thường được tăng tốc bằng cách chạy nhiều worker song song. Tuy nhiên, **tăng số worker không đồng nghĩa với tăng thông lượng mãi mãi**. Khi CPU, database, JDBC connection pool, disk I/O, mạng hoặc dịch vụ bên ngoài đạt giới hạn, thêm worker có thể làm job chậm hơn, tăng lock contention và làm lỗi retry nhiều hơn.
+A Spring Batch job that processes large datasets is often accelerated by running multiple workers in parallel. However, **increasing the worker count does not increase throughput forever**. Once CPU, database, JDBC connection pool, disk I/O, network, or external services hit their limits, adding workers can actually slow the job down, increase lock contention, and trigger more retry failures.
 
-Trong phần **Performance testing** của module `SPRING_BATCH_SCALING_OPERATIONS`, bài này hướng dẫn **stress test số worker** để chọn mức song song có cơ sở đo đạc cho multi-threaded step, local partitioning và remote partitioning. Mục tiêu không phải tìm con số worker “chuẩn” áp dụng cho mọi môi trường, mà xác định **điểm bão hòa**, **điểm suy giảm**, mức tài nguyên dự phòng, khả năng hoàn thành đúng dữ liệu và restart/retry an toàn khi tải tăng.
+In the **Performance testing** section of the `SPRING_BATCH_SCALING_OPERATIONS` module, this lesson guides you through **worker count stress testing** to choose a measurement-backed concurrency level for multi-threaded steps, local partitioning, and remote partitioning. The goal is not to find a single "magic" worker number for every environment, but to identify the **saturation point**, **degradation point**, resource headroom, data correctness under load, and safe restart/retry behavior.
 
-## 1. Stress test số worker là gì?
+## 1. What Is Worker Count Stress Testing?
 
-Stress test số worker là thí nghiệm **tăng mức đồng thời có kiểm soát** (ví dụ `1 → 2 → 4 → 8 → 12 → 16` worker), giữ các yếu tố khác ổn định, để quan sát:
+Worker count stress testing is a **controlled concurrency escalation** experiment (for example, `1 → 2 → 4 → 8 → 12 → 16` workers) with other factors held constant, to observe:
 
-- Job hoàn thành nhanh tới đâu và throughput có còn tăng không?
-- Worker bắt đầu chờ tài nguyên nào: CPU, pool kết nối, lock, I/O hay remote API?
-- Điểm nào thời gian xử lý ngừng cải thiện, biến động mạnh hoặc job thất bại?
-- Khi có timeout, retry, crash và restart, dữ liệu có được xử lý đủ và không phát sinh side effect trùng không?
+- How fast the job completes and whether throughput still increases?
+- Which resource workers start waiting on: CPU, connection pool, locks, I/O, or remote APIs?
+- At what point processing time stops improving, becomes erratic, or fails?
+- When timeouts, retries, crashes, and restarts happen, is all data processed completely without duplicate side effects?
 
-Phân biệt ba hoạt động thường cùng xuất hiện:
+Distinguish three activities that often appear together:
 
-| Loại thử nghiệm | Câu hỏi chính | Ví dụ |
+| Test Type | Primary Question | Example |
 | --- | --- | --- |
-| Baseline | Một cấu hình hiện tại xử lý nhanh và đúng tới đâu? | `worker=1`, 1,2 triệu dòng |
-| Load/scalability test | Tăng worker khi workload cố định đem lại speedup bao nhiêu? | `worker=1,2,4,8` |
-| Stress test | Hệ thống chịu được đến ngưỡng nào, lỗi và hồi phục ra sao? | `worker=12,16,24`, có kiểm soát quá tải |
+| Baseline | How fast and accurately does the current configuration run? | `worker=1`, 1.2 million rows |
+| Load/scalability test | How much speedup does adding workers yield on a fixed workload? | `worker=1,2,4,8` |
+| Stress test | Up to what threshold does the system hold, and how does it fail and recover? | `worker=12,16,24`, controlled overload |
 
-**Tăng worker là biến thử nghiệm; throughput, thời gian và áp lực tài nguyên là kết quả.** Cần đo cả mức tải bình thường lẫn vùng quá tải để tránh chọn cấu hình chỉ tốt trong một lần chạy lý tưởng.
+**Worker count is the independent test variable; throughput, duration, and resource pressure are the outputs.** Measure both normal load and the overload zone to avoid choosing a configuration that only looks good in one idealized run.
 
-## 2. Xác định “số worker” trong từng mô hình
+## 2. Identifying "Worker Count" in Each Model
 
-Không nên đánh đồng `gridSize`, số partition, số thread và số process. Mỗi mô hình có điểm điều khiển concurrency khác nhau.
+Do not equate `gridSize`, partition count, thread count, and process count. Each model controls concurrency at a different point.
 
-| Kiến trúc | Biến giới hạn đồng thời cần stress test | Phân biệt với |
+| Architecture | Concurrency Variable to Stress Test | Distinguish From |
 | --- | --- | --- |
-| Multi-threaded step | Số thread executor thực sự chạy chunk đồng thời | Chunk size, reader/writer thread safety |
-| Parallel steps | Số nhánh step có thể chạy song song trong flow | Số step được khai báo và phụ thuộc luồng |
-| Local partitioning | Số thread trong `TaskExecutor` của `PartitionHandler` | `gridSize`/số partition logic |
-| Remote partitioning | Tổng worker consumer/process có thể xử lý đồng thời, cùng cấu hình prefetch/concurrency | Số message được gửi, số partition, số máy |
+| Multi-threaded step | Number of executor threads concurrently executing chunks | Chunk size, reader/writer thread safety |
+| Parallel steps | Number of step branches able to run concurrently in a flow | Total declared steps and flow dependencies |
+| Local partitioning | Number of threads in `PartitionHandler`'s `TaskExecutor` | `gridSize`/logical partition count |
+| Remote partitioning | Total worker consumers/processes able to run concurrently, plus prefetch/concurrency settings | Dispatched message count, partition count, machine count |
 
-Ví dụ trong **local partitioning**:
+For example, in **local partitioning**:
 
-- `P = 64` partition logic, mỗi partition có `ExecutionContext` và `StepExecution` riêng.
-- Executor có tối đa `W = 8` thread thực thi đồng thời.
-- Tối đa khoảng `min(P, W) = 8` partition có thể chạy cùng lúc, nếu chúng sẵn sàng và không bị giới hạn bởi handler hoặc tài nguyên khác.
+- `P = 64` logical partitions, each with its own `ExecutionContext` and `StepExecution`.
+- The executor has at most `W = 8` concurrently executing threads.
+- Up to roughly `min(P, W) = 8` partitions can run simultaneously, provided they are ready and not constrained by handlers or other resources.
 
-`gridSize(64)` chỉ là kích thước lưới yêu cầu truyền cho `Partitioner`; **không đảm bảo** `Partitioner` luôn tạo đúng 64 partition. `TaskExecutor` mới là một giới hạn thực tế của local concurrency. Trong remote partitioning, còn cần xét số consumer, queue, prefetch, số partition chưa hoàn tất và giới hạn DB.
+`gridSize(64)` is only a hint passed to the `Partitioner`; it **does not guarantee** the `Partitioner` always creates exactly 64 partitions. `TaskExecutor` is an actual local concurrency limit. In remote partitioning, you must also consider consumer count, queues, prefetch, pending partitions, and DB limits.
 
 ```mermaid
 flowchart LR
-    A["Job: 1,2 triệu bản ghi"] --> M["Manager step"]
-    M --> P["64 partition logic"]
-    P --> Q["Hàng đợi các partition"]
+    A["Job: 1.2M records"] --> M["Manager step"]
+    M --> P["64 logical partitions"]
+    P --> Q["Partition queue"]
     Q --> W1["Worker thread 1"]
     Q --> W2["Worker thread 2"]
     Q --> WN["Worker thread W"]
-    W1 --> DB[("Database / tài nguyên chung")]
+    W1 --> DB[("Database / shared resources")]
     W2 --> DB
     WN --> DB
-    DB --> O["Thời gian, throughput, lỗi, độ chờ"]
+    DB --> O["Duration, throughput, errors, wait time"]
 ```
 
-Để đo tác động của `W`, hãy **giữ nguyên cách chia dữ liệu và số partition logic `P`** giữa các lần chạy. Nếu thay cả `P` lẫn `W`, khó phân biệt hiệu năng thay đổi do cân bằng tải hay do số worker.
+To measure the impact of `W`, **keep the data split and logical partition count `P` constant** across runs. Changing both `P` and `W` makes it hard to tell whether performance shifted due to load balance or worker count.
 
-## 3. Thiết kế bài thử có thể lặp lại
+## 3. Designing a Repeatable Test
 
-Giả sử cần xử lý `1.200.000` bản ghi hóa đơn, chia thành **64 partition ổn định** theo dải primary key. Một cấu hình ví dụ:
+Suppose we need to process `1,200,000` invoice records, split into **64 stable partitions** by primary key range. An example setup:
 
-| Thành phần | Giá trị trong thí nghiệm minh họa |
+| Component | Value in Illustrative Experiment |
 | --- | --- |
-| Workload | 1.200.000 bản ghi hợp lệ giống nhau qua các lượt |
-| Partition logic | 64 dải ID không chồng nhau |
-| Chunk size | 500 item/chunk |
-| Các mức worker | 1, 2, 4, 8, 12, 16 |
-| Reader/writer | Cùng SQL, index, batch size, transaction và logic xử lý |
-| Hạ tầng | Cùng máy ứng dụng, cấu hình JVM, DB instance, storage và network |
-| JDBC pool | Giữ cố định trong sweep chính, theo dõi connection wait |
-| Số lần lặp | Ít nhất 3 lượt/mức, cân nhắc 5–7 lượt nếu kết quả nhiễu |
-| Đầu ra | Job duration, rows/s, speedup, CPU, memory/GC, DB wait, retry và tính đúng dữ liệu |
+| Workload | Same 1,200,000 valid records across all iterations |
+| Logical partitions | 64 non-overlapping ID ranges |
+| Chunk size | 500 items/chunk |
+| Worker levels | 1, 2, 4, 8, 12, 16 |
+| Reader/writer | Identical SQL, indexes, batch size, transactions, and processing logic |
+| Infrastructure | Same app host, JVM settings, DB instance, storage, and network |
+| JDBC pool | Held constant in the main sweep; monitor connection wait |
+| Repetitions | At least 3 runs/level; consider 5–7 runs if noisy |
+| Outputs | Job duration, rows/s, speedup, CPU, memory/GC, DB waits, retries, and data correctness |
 
-**Những điều phải chốt trước khi chạy:**
+**Items to lock down before running:**
 
-1. **Tập dữ liệu và trạng thái đầu vào giống nhau.** Dùng snapshot/restore hoặc một bộ dữ liệu test được chuẩn bị lại đúng cách; nếu job đã đánh dấu bản ghi `processed=true`, lần chạy sau phải phục hồi trạng thái ban đầu.
-2. **Dữ liệu phản ánh production.** Không chỉ tạo ID tuần tự đẹp: giữ tỷ lệ bản ghi nhỏ/lớn, độ lệch partition, tỷ lệ lỗi và tình huống join/ghi thực tế.
-3. **Job độc lập giữa các lần đo.** Dùng identifying `JobParameters` khác nhau cho mỗi lượt benchmark, nhưng không đổi business cutoff và logic đọc; khi đo *restart*, cố tình dùng lại cùng `JobInstance`.
-4. **Cố định các biến ngoài worker count.** Giữ nguyên chunk size, `gridSize`, query plan/index, connection pool, JVM options và giới hạn remote API. Thay từng nhóm tham số trong thí nghiệm riêng.
-5. **Không có tải nền khó kiểm soát.** Nếu chia sẻ DB với dịch vụ khác, ghi nhận mức tải nền và tránh kết luận cứng từ các lượt có biến động bất thường.
-6. **Có giới hạn dừng và dữ liệu test cô lập.** Stress test có thể khiến DB hết connection hoặc trì hoãn ứng dụng khác; chạy ở môi trường test đủ giống production với giới hạn tài nguyên, thời gian và phương án phục hồi.
+1. **Identical dataset and initial input state.** Use snapshot/restore or a properly reset test dataset; if the job marks records `processed=true`, subsequent runs must restore the initial state.
+2. **Data reflects production.** Do not generate only neat sequential IDs: preserve small/large record ratios, partition skew, error rates, and realistic join/write patterns.
+3. **Independent jobs across benchmark runs.** Use distinct identifying `JobParameters` for each benchmark run without changing the business cutoff or read logic; when testing *restart*, intentionally reuse the same `JobInstance`.
+4. **Hold variables other than worker count constant.** Keep chunk size, `gridSize`, query plans/indexes, connection pool, JVM options, and remote API limits unchanged. Change each parameter group in its own separate experiment.
+5. **No uncontrolled background load.** If sharing a DB with other services, record background load levels and avoid firm conclusions from runs with abnormal fluctuations.
+6. **Stop limits and isolated test data.** Stress tests can exhaust DB connections or delay other apps; run in a sufficiently production-like test environment with resource caps, time limits, and a recovery plan.
 
-Một lượt benchmark gồm chuẩn bị/reset dữ liệu, warm-up JVM/pool khi cần, bắt đầu đo, chạy đến trạng thái cuối của job, thu metrics, kiểm tra tính đúng và lưu kết quả. **Không tính thời gian reset** vào thời gian xử lý job; ngược lại, phải tính startup/dispatch vào *end-to-end duration* nếu đó là tiêu chí SLA.
+A single benchmark run consists of preparing/resetting data, warming up the JVM/pool when appropriate, starting timing, running to a terminal job state, collecting metrics, verifying correctness, and saving results. **Do not include reset time** in job processing time; conversely, include startup/dispatch in *end-to-end duration* if that is part of the SLA.
 
-## 4. Các chỉ số bắt buộc và công thức
+## 4. Mandatory Metrics and Formulas
 
-Không chỉ đo `COMPLETED` hay xem log “8 threads đang chạy”. Với mỗi cấu hình worker, thu thập tối thiểu:
+Do not merely check `COMPLETED` or read a log saying "8 threads running". For each worker configuration, collect at minimum:
 
-| Nhóm | Chỉ số | Ý nghĩa |
+| Category | Metric | Meaning |
 | --- | --- | --- |
-| Kết quả end-to-end | Job duration, job status | Có đạt deadline và hoàn tất thật không? |
-| Thông lượng | Số bản ghi nghiệp vụ hoàn tất hợp lệ / giây | Tốc độ có tăng khi thêm worker? |
-| Khả năng mở rộng | Speedup, efficiency | Thêm tài nguyên có còn hiệu quả? |
-| Độ lệch partition | Duration, processed count từng `StepExecution` | Có worker bị “đuôi dài” kéo chậm cả job? |
-| Ứng dụng | CPU, heap, allocation, GC pause, thread states | Nghẽn CPU/GC hay thread đang chờ? |
-| Database | CPU, I/O, slow query, lock wait, deadlock, active connections | DB đã trở thành nút thắt chưa? |
-| Connection pool | Active/idle/pending, connection acquire time | Worker có đợi lấy connection? |
-| Reliability | Retry, rollback, timeout, failed partition, restart outcome | Khả năng hoàn thành đúng dưới áp lực |
-| Remote (nếu có) | Queue depth, message age, consumer utilization, re-delivery | Nghẽn tại broker hoặc worker? |
+| End-to-end result | Job duration, job status | Does it meet the deadline and truly finish? |
+| Throughput | Valid business records completed / second | Does speed increase as workers are added? |
+| Scalability | Speedup, efficiency | Are additional resources still paying off? |
+| Partition skew | Duration, processed count per `StepExecution` | Is a "long tail" worker dragging down the whole job? |
+| Application | CPU, heap, allocation, GC pauses, thread states | CPU/GC bottleneck or blocked threads? |
+| Database | CPU, I/O, slow queries, lock waits, deadlocks, active connections | Has the DB become the bottleneck? |
+| Connection pool | Active/idle/pending, connection acquire time | Are workers waiting for connections? |
+| Reliability | Retries, rollbacks, timeouts, failed partitions, restart outcome | Ability to complete accurately under pressure |
+| Remote (if any) | Queue depth, message age, consumer utilization, redelivery | Bottleneck at broker or workers? |
 
-Với `N` bản ghi hợp lệ thực sự đã được xử lý và `T_W` giây khi chạy `W` worker:
+Given `N` genuinely valid records processed and `T_W` seconds when running with `W` workers:
 
 ```text
 Throughput(W)    = N / T_W                      (rows/second)
@@ -110,17 +110,17 @@ Efficiency(W)    = Speedup(W) / W
 TotalDuration(W) = time(job_end) - time(job_start)
 ```
 
-Trong phép đo này, `T_1` là thời gian baseline **cùng dữ liệu, cùng 64 partition**, chỉ khác số worker. `Efficiency` có ý nghĩa so sánh khi lấy 1 worker làm baseline và giữ phần còn lại tương đương.
+In this measurement, `T_1` is the baseline duration on **the same data and same 64 partitions**, differing only in worker count. `Efficiency` is meaningful for comparison when 1 worker is the baseline and everything else remains equivalent.
 
-Nếu các lần chạy có số bản ghi hoàn tất khác nhau, không thể so sánh speedup chỉ bằng thời gian. Hãy khắc phục nguyên nhân lệch workload trước; throughput phải đếm **đối tượng nghiệp vụ được xử lý thành công và duy nhất**, không lấy số attempt hoặc số lần retry làm kết quả.
+If runs complete different numbers of records, you cannot compare speedup by duration alone. Fix the workload discrepancy first; throughput must count **successfully and uniquely processed business entities**, not attempt or retry counts.
 
-**Phân biệt latency:** *job duration* là thời gian hoàn tất toàn job; *partition duration* là thời gian từng worker step; *DB connection acquisition latency* là thời gian chờ lấy kết nối. Chỉ số p95/p99 của partition hoặc connection wait có thể phát hiện nghẽn dù job duration trung bình chưa xấu rõ.
+**Distinguish latency levels:** *job duration* is time to finish the whole job; *partition duration* is time per worker step; *DB connection acquisition latency* is wait time to borrow a connection. p95/p99 of partition duration or connection wait can expose contention even before average job duration degrades visibly.
 
-## 5. Cấu hình Spring Batch 5.x để thay đổi số worker
+## 5. Spring Batch 5.x Configuration to Vary Worker Count
 
-Trong local partitioning, tạo `ThreadPoolTaskExecutor` và truyền nó vào manager. Để stress worker count độc lập với số partition, cố định `gridSize=64` và để `Partitioner` luôn trả về 64 khóa với phạm vi dữ liệu nhất quán.
+In local partitioning, create a `ThreadPoolTaskExecutor` and pass it to the manager. To stress-test worker count independently of partition count, fix `gridSize=64` and ensure the `Partitioner` always returns 64 keys with consistent data ranges.
 
-Đây là **đoạn cấu hình tập trung vào concurrency**; giả sử dự án đã có `invoicePartitioner`, `invoiceWorker`, `JobRepository` và các bean nghiệp vụ. Code tương thích với kiểu builder của Spring Batch 5.x.
+This is a **concurrency-focused configuration snippet**; it assumes the project already defines `invoicePartitioner`, `invoiceWorker`, `JobRepository`, and business beans. The code aligns with Spring Batch 5.x builder style.
 
 ```java
 import org.springframework.batch.core.Step;
@@ -141,7 +141,7 @@ public class WorkerCountBenchmarkConfig {
     public ThreadPoolTaskExecutor benchmarkPartitionExecutor(
             @Value("${bench.worker-count:4}") int workerCount) {
         if (workerCount < 1) {
-            throw new IllegalArgumentException("worker-count phải >= 1");
+            throw new IllegalArgumentException("worker-count must be >= 1");
         }
 
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
@@ -168,7 +168,7 @@ public class WorkerCountBenchmarkConfig {
 }
 ```
 
-Ví dụ chạy ứng dụng Spring Boot với số worker chọn từ dòng lệnh:
+Example running the Spring Boot application with worker count passed via CLI:
 
 ```text
 java -jar app.jar --bench.worker-count=1
@@ -177,99 +177,99 @@ java -jar app.jar --bench.worker-count=8
 java -jar app.jar --bench.worker-count=16
 ```
 
-Các lệnh trên **chỉ minh họa cách cấp thuộc tính cấu hình**. Harness benchmark hoặc `JobLauncher` của ứng dụng phải tạo job execution với bộ `JobParameters` phù hợp và thu kết quả; việc tự chạy job lúc khởi động phụ thuộc cấu hình Spring Boot.
+These commands **only illustrate supplying the configuration property**. A benchmark harness or the application's `JobLauncher` must launch a job execution with appropriate `JobParameters` and collect results; whether a job runs automatically at startup depends on your Spring Boot configuration.
 
-Trong ví dụ, `corePoolSize = maxPoolSize = workerCount` làm số thread hoạt động có giới hạn rõ, còn hàng đợi chứa partition chờ đến lượt. `ThreadPoolTaskExecutor` không tự biến `gridSize` thành giới hạn worker. Với remote partitioning, phải đặt knob tương đương ở cấu hình consumer/deployment và **đo tổng concurrency của cả cụm**, chứ không chỉ thread count của manager.
+In the example, `corePoolSize = maxPoolSize = workerCount` sets an explicit cap on active threads while the queue holds partitions waiting for their turn. `ThreadPoolTaskExecutor` does not turn `gridSize` into a worker cap on its own. With remote partitioning, set the equivalent knob on consumer/deployment configuration and **measure total cluster concurrency**, not only the manager's thread count.
 
-**Điều kiện đúng về thread safety:** nếu dùng stateful reader như `JdbcPagingItemReader` hoặc `FlatFileItemReader` ở từng partition, nên dùng `@StepScope` để mỗi `StepExecution` có instance và `ExecutionContext` riêng. Không chia sẻ reader mutable giữa các worker. Dù logic được parallelize đúng, kết quả benchmark không có giá trị nếu phát sinh lost update, double-processing hoặc checkpoint sai.
+**Thread-safety prerequisite:** if using stateful readers such as `JdbcPagingItemReader` or `FlatFileItemReader` per partition, use `@StepScope` so each `StepExecution` gets its own instance and `ExecutionContext`. Never share mutable readers across workers. Even if logic is properly parallelized, benchmark results are invalid if lost updates, double-processing, or corrupted checkpoints occur.
 
-## 6. Quy trình tăng worker có kiểm soát
+## 6. Controlled Worker Escalation Procedure
 
-Có thể thực hiện hai lượt khảo sát. Lượt thứ nhất tìm vùng có speedup tốt; lượt thứ hai cố ý thử vượt vùng đó để quan sát failure mode.
+You can run two survey passes. The first pass finds the region with good speedup; the second intentionally pushes past it to observe failure modes.
 
 ```mermaid
 flowchart TD
-    A["Chuẩn bị snapshot dữ liệu"] --> B["Baseline W=1"]
-    B --> C["Tăng W: 2, 4, 8, 12, 16"]
-    C --> D["Đo duration + throughput + tài nguyên"]
-    D --> E{"Đúng dữ liệu và trong giới hạn an toàn?"}
-    E -- Không --> F["Dừng tăng; ghi lại điểm lỗi"]
-    E -- Có --> G{"Speedup còn đáng kể?"}
-    G -- Có --> C
-    G -- Không --> H["Kiểm tra bottleneck; chọn W thấp hơn"]
-    F --> I["Kiểm thử retry/restart tại W ứng viên"]
+    A["Prepare data snapshot"] --> B["Baseline W=1"]
+    B --> C["Increase W: 2, 4, 8, 12, 16"]
+    C --> D["Measure duration + throughput + resources"]
+    D --> E{"Data accurate and within safe limits?"}
+    E -- No --> F["Stop escalating; log failure point"]
+    E -- Yes --> G{"Speedup still significant?"}
+    G -- Yes --> C
+    G -- No --> H["Check bottleneck; pick lower W"]
+    F --> I["Test retry/restart at candidate W"]
     H --> I
-    I --> J["Chọn W theo SLA và headroom"]
+    I --> J["Select W per SLA and headroom"]
 ```
 
-**Mỗi mức worker thực hiện cùng một quy trình:**
+**Follow the same procedure at every worker level:**
 
-1. Khôi phục dữ liệu hoặc tạo bộ dữ liệu tương đương, xác nhận số bản ghi đầu vào.
-2. Khởi động ứng dụng cùng phiên bản và cấu hình, chỉ thay `bench.worker-count`; thực hiện warm-up nhất quán nếu có.
-3. Ghi lại thời điểm `JobExecution` bắt đầu/kết thúc, số bản ghi thành công, số partition, tổng lỗi/retry và metrics ứng dụng/DB.
-4. Đọc lại trạng thái nghiệp vụ để phát hiện bỏ sót/trùng tác dụng, không chỉ dựa vào `READ_COUNT` và `WRITE_COUNT` trong metadata.
-5. Lặp lại nhiều lần, tính median duration và khoảng dao động/p95; ghi rõ các trường hợp timeout và thất bại.
-6. Chỉ tăng mức tiếp theo khi hệ thống đã phục hồi về trạng thái ổn định. Giữ nhật ký tài nguyên và đầu vào để có thể giải thích kết quả.
+1. Restore data or generate an equivalent dataset; confirm input record count.
+2. Start the application with the exact same version and configuration, changing only `bench.worker-count`; perform consistent warm-up if applicable.
+3. Record `JobExecution` start/end timestamps, successful record count, partition count, total errors/retries, and application/DB metrics.
+4. Read back business state to catch omissions or duplicate side effects, rather than relying solely on `READ_COUNT` and `WRITE_COUNT` in metadata.
+5. Repeat multiple times, computing median duration and spread/p95; explicitly record timeouts and failures.
+6. Only advance to the next level once the system has returned to a steady state. Retain resource logs and inputs so results remain explainable.
 
-Nếu số liệu nhiễu do JVM warm-up, DB buffer cache hoặc load nền, có thể xáo trộn thứ tự các mức `W` giữa những vòng lặp (ví dụ không luôn chạy `1` trước `16`) và tách riêng cold run với warm run. Không bỏ các lần chạy lỗi để báo một tốc độ “đẹp”; tỷ lệ thất bại cũng là một kết quả của stress test.
+If measurements suffer from JVM warm-up, DB buffer cache, or background noise, randomize the order of `W` levels across iterations (e.g., do not always run `1` before `16`) and separate cold runs from warm runs. Never discard failed runs to report a "clean" speed number; failure rate is itself a stress-test finding.
 
-## 7. Đọc bảng kết quả và xác định điểm bão hòa
+## 7. Reading Result Tables and Identifying the Saturation Point
 
-Bảng sau là **số liệu giả định để thực hành phân tích**, không phải kết quả benchmark của hệ thống thật. Giả sử mỗi cấu hình đều hoàn tất đúng `1.200.000` bản ghi với cùng 64 partition; thời gian là median qua các lượt chạy.
+The table below uses **hypothetical numbers for analysis practice**, not benchmarks from a real system. Assume every configuration completes exactly `1,200,000` records across the same 64 partitions; durations are medians across runs.
 
-| Worker (W) | Duration (giây) | Throughput (rows/s) | Speedup so với W=1 | Efficiency | DB CPU trung bình | p95 chờ JDBC connection |
+| Workers (W) | Duration (sec) | Throughput (rows/s) | Speedup vs. W=1 | Efficiency | Avg DB CPU | p95 JDBC Connection Wait |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 610 | 1.967 | 1,00× | 100% | 21% | 1 ms |
-| 2 | 338 | 3.550 | 1,80× | 90% | 39% | 1 ms |
-| 4 | 198 | 6.061 | 3,08× | 77% | 66% | 4 ms |
-| 8 | 141 | 8.511 | 4,33× | 54% | 85% | 16 ms |
-| 12 | 148 | 8.108 | 4,12× | 34% | 94% | 83 ms |
-| 16 | 176 | 6.818 | 3,47× | 22% | 98% | 210 ms |
+| 1 | 610 | 1,967 | 1.00× | 100% | 21% | 1 ms |
+| 2 | 338 | 3,550 | 1.80× | 90% | 39% | 1 ms |
+| 4 | 198 | 6,061 | 3.08× | 77% | 66% | 4 ms |
+| 8 | 141 | 8,511 | 4.33× | 54% | 85% | 16 ms |
+| 12 | 148 | 8,108 | 4.12× | 34% | 94% | 83 ms |
+| 16 | 176 | 6,818 | 3.47× | 22% | 98% | 210 ms |
 
-Ví dụ tính cho `W=8`:
+Example calculation for `W=8`:
 
 ```text
-Throughput(8) = 1.200.000 / 141 ≈ 8.511 rows/s
-Speedup(8)    = 610 / 141 ≈ 4,33x
-Efficiency(8) = 4,33 / 8 ≈ 54%
+Throughput(8) = 1,200,000 / 141 ≈ 8,511 rows/s
+Speedup(8)    = 610 / 141 ≈ 4.33x
+Efficiency(8) = 4.33 / 8 ≈ 54%
 ```
 
-**Diễn giải đúng bảng:**
+**Correct interpretation:**
 
-- Từ `W=1` đến `W=8`, job chạy nhanh hơn nhưng efficiency giảm dần: thêm worker bắt đầu gặp giới hạn tài nguyên chung.
-- Từ `W=8` sang `W=12`, thời gian lại tăng và p95 chờ kết nối cao hơn. Đây là dấu hiệu điểm bão hòa đã xuất hiện, cần kiểm tra DB CPU, số connection, lock và I/O thay vì tiếp tục tăng worker.
-- `W=16` giảm throughput dù nhiều thread hơn: **stress test đã bộc lộ vùng quá tải**.
-- Nếu yêu cầu xử lý xong trong **180 giây** và tài nguyên DB được phép sử dụng như trong thí nghiệm, `W=8` là một ứng viên; nếu deadline **220 giây** và DB cần thêm headroom cho dịch vụ khác, `W=4` có thể hợp lý hơn. Cả hai đều cần kiểm thử tải nền đồng thời và khả năng phục hồi trước khi chốt.
+- From `W=1` to `W=8`, the job gets faster while efficiency declines: extra workers begin contending on shared resources.
+- From `W=8` to `W=12`, duration rises again and p95 connection wait jumps. This signals the saturation point has been reached; inspect DB CPU, connection counts, locks, and I/O instead of adding more workers.
+- `W=16` loses throughput despite having more threads: **the stress test has exposed the overload region**.
+- If the SLA requires finishing within **180 seconds** and DB usage in this test is acceptable, `W=8` is a candidate; if the deadline is **220 seconds** and the DB needs headroom for other services, `W=4` may be wiser. Both still need concurrent background-load and recovery testing before finalizing.
 
-Đừng chọn `W=8` chỉ vì đó là điểm nhanh nhất của bảng mẫu. Trong hệ thống thật, cấu hình có thể thay đổi khi kích thước dữ liệu tăng, DB thay đổi index, nhiều job chạy đồng thời hoặc tăng số máy remote worker.
+Do not pick `W=8` solely because it is the fastest row in the sample table. In production, the sweet spot shifts as data volume grows, DB indexes change, multiple jobs overlap, or remote worker hosts scale.
 
-## 8. Khi nào tăng worker khiến hệ thống chậm hơn?
+## 8. When Adding Workers Makes the System Slower
 
-### 8.1. JDBC pool cạn
+### 8.1. JDBC Pool Exhaustion
 
-Nếu 16 worker đồng thời cần database connection nhưng pool chỉ có 10 kết nối, nhiều worker sẽ chờ. Quan sát connection acquire latency, số pending requests và timeout; chưa chắc tăng pool sẽ giải quyết được nếu DB server đã quá tải.
+If 16 workers concurrently need database connections while the pool holds only 10, workers block waiting. Watch connection acquire latency, pending requests, and timeouts; enlarging the pool may not help if the DB server itself is already saturated.
 
-Kiểm tra **tổng số connection ở mọi instance ứng dụng**. Với remote partitioning, 8 worker process có pool 10 kết nối có thể tạo áp lực lớn hơn rất nhiều so với một JVM chạy 8 thread dùng chung pool.
+Check **total connections across all application instances**. With remote partitioning, 8 worker processes each holding a 10-connection pool exert far greater pressure than a single JVM running 8 threads sharing one pool.
 
-### 8.2. CPU hoặc GC bão hòa
+### 8.2. CPU or GC Saturation
 
-Nếu processor là CPU-bound, số worker vượt xa CPU core hiệu dụng có thể gây context switching, cache miss, allocation/GC và giảm throughput. Dùng CPU utilization theo core, Java Flight Recorder/JFR, GC logs và thread dump để phân biệt RUNNABLE làm việc thật với thread đang block.
+If the processor is CPU-bound, running far more workers than effective CPU cores triggers context switching, cache misses, allocation/GC pressure, and lower throughput. Use per-core CPU utilization, Java Flight Recorder (JFR), GC logs, and thread dumps to distinguish actively working `RUNNABLE` threads from blocked ones.
 
-### 8.3. Database lock và I/O tranh chấp
+### 8.3. Database Lock and I/O Contention
 
-Nhiều partition đọc dải ID khác nhau vẫn có thể cùng cập nhật index, bảng audit, trigger hay một bản ghi tổng hợp. Khi đó, quan sát deadlock, lock wait, transaction duration, disk latency và actual query plan. Partition không overlap chỉ loại bỏ **một** nguồn tranh chấp; nó không chứng minh rằng cả transaction độc lập hoàn toàn.
+Partitions reading disjoint ID ranges can still contend while updating shared indexes, audit tables, triggers, or summary rows. Look for deadlocks, lock waits, transaction duration, disk latency, and actual query plans. Non-overlapping partitions eliminate only **one** source of contention; they do not prove transactions are completely independent.
 
-### 8.4. Partition lệch tải, worker rảnh chờ worker cuối
+### 8.4. Skewed Partitions Leaving Workers Idle Waiting for the Last One
 
-Giả sử 63 partition hoàn tất nhanh nhưng một partition xử lý dữ liệu nặng gấp 20 lần. Dù `W=16`, job vẫn đợi partition chậm cuối cùng. Phân tích per-partition duration và số dòng thực, cân nhắc chia nhỏ range hoặc cân bằng theo row count/chi phí xử lý.
+Suppose 63 partitions finish quickly while one partition holds 20× heavier data. Even with `W=16`, the job waits on that final slow partition. Analyze per-partition duration and actual row counts, and consider splitting heavy ranges or balancing by row count/processing cost.
 
-### 8.5. Chi phí điều phối và hệ thống phân tán
+### 8.5. Coordination and Distributed Overhead
 
-Tạo quá nhiều partition làm tăng số `StepExecution`, checkpoint, giao dịch metadata, message broker và log. Trong remote partitioning, queue lag, prefetch chưa phù hợp, redelivery và startup worker cũng tác động lên throughput. Đo cả phần **dispatch/coordination overhead** khi tăng số partition trong một thí nghiệm riêng.
+Creating too many partitions increases `StepExecution` rows, checkpoints, metadata transactions, broker messages, and logs. In remote partitioning, queue lag, misconfigured prefetch, redelivery, and worker startup also affect throughput. Measure **dispatch/coordination overhead** separately as partition count increases in an isolated test.
 
-## 9. Đo từ JobRepository và hệ thống giám sát
+## 9. Measuring from JobRepository and Monitoring Systems
 
-`JobRepository` cung cấp trạng thái của từng worker. Một truy vấn SQL chung để khảo sát partition của một `JobExecution`:
+`JobRepository` stores per-worker execution state. A general SQL query to inspect partitions of a `JobExecution`:
 
 ```sql
 SELECT STEP_NAME,
@@ -285,91 +285,91 @@ WHERE JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY STEP_NAME;
 ```
 
-Tên worker partition thường có dạng `invoiceWorker:p000`, `invoiceWorker:p001`, ... khi manager dùng `SimpleStepExecutionSplitter`. Dữ liệu `START_TIME`/`END_TIME` giúp tìm partition “đuôi dài”; `READ_COUNT`/`WRITE_COUNT` hữu ích để so sánh sự phân phối tải nhưng **không được coi là bằng chứng duy nhất** rằng side effect đã chính xác, đặc biệt khi có retry, skip hoặc ghi ngoài transaction.
+Worker partition names typically look like `invoiceWorker:p000`, `invoiceWorker:p001`, ... when the manager uses `SimpleStepExecutionSplitter`. `START_TIME`/`END_TIME` reveal "long-tail" partitions; `READ_COUNT`/`WRITE_COUNT` help compare load distribution, but **must not be treated as sole proof** that side effects are accurate, especially when retries, skips, or non-transactional writes occur.
 
-Có thể dùng Micrometer/Spring Boot Actuator để ghi:
+You can use Micrometer/Spring Boot Actuator to capture:
 
-- Timer cho thời gian job và step.
-- Counter cho các sự kiện batch hoàn tất/thất bại, retry và lỗi kết nối.
-- Gauge/metric của `ThreadPoolTaskExecutor`, HikariCP (nếu dùng), JVM CPU/heap/GC và bộ đo DBMS.
-- Dashboard biểu diễn worker count, throughput và thời gian chờ kết nối trên cùng timeline.
+- Timers for job and step durations.
+- Counters for batch completion/failure events, retries, and connection errors.
+- Gauges/metrics from `ThreadPoolTaskExecutor`, HikariCP (if used), JVM CPU/heap/GC, and DBMS instrumentation.
+- Dashboards plotting worker count, throughput, and connection wait on the same timeline.
 
-**Lưu ý cardinality:** không đưa `jobExecutionId`, `stepExecutionId` hoặc từng partition key động thành tag metric dài hạn trong hệ thống nhiều job, vì sẽ tạo quá nhiều time series. Dùng chúng trong log/tracing có lưu trữ giới hạn; metric tổng hợp theo job, loại worker hoặc nhóm workload. Đồng bộ timestamp giữa ứng dụng, DB và broker để đọc timeline nhất quán.
+**Cardinality warning:** do not attach `jobExecutionId`, `stepExecutionId`, or dynamic partition keys as long-lived metric tags in multi-job systems, or you will explode time-series cardinality. Keep them in bounded-retention logs/tracing; aggregate metrics by job, worker type, or workload group. Synchronize timestamps across app, DB, and broker to read timelines accurately.
 
-Để giám sát remote partitioning, cần bổ sung queue depth, consumer count, message age, in-flight messages và redelivery; throughput của broker **không** đồng nghĩa với số dòng nghiệp vụ đã commit.
+To monitor remote partitioning, also track queue depth, consumer count, message age, in-flight messages, and redeliveries; broker throughput **does not** equal committed business rows.
 
-## 10. Không bỏ qua kiểm thử tính đúng đắn và khả năng phục hồi
+## 10. Never Skip Correctness and Recovery Testing
 
-Một cấu hình hoàn tất nhanh nhưng làm mất hoặc trùng dữ liệu **không đạt** stress test. Nên kiểm tra:
+A configuration that finishes quickly while dropping or duplicating data **fails** the stress test. Verify:
 
-| Bất biến cần kiểm | Cách kiểm chứng |
+| Invariant to Check | How to Verify |
 | --- | --- |
-| Bao phủ đủ đầu vào | Đối chiếu số ID thuộc snapshot với tập ID hoàn tất nghiệp vụ |
-| Không xử lý trùng side effect | Dùng business key/idempotency key, unique constraint hoặc audit/outbox để kiểm |
-| Không có vùng partition overlap | So sánh ranh giới hoặc danh sách khóa do `Partitioner` tạo |
-| Writer và reader an toàn theo thread | `@StepScope` cho component stateful; không dùng shared mutable state |
-| Job outcome phản ánh thực tế | So trạng thái `JobExecution` với kết quả DB và dịch vụ đích |
-| Restart đáng tin cậy | Giữ cùng `JobInstance`, key partition, cutoff và `ExecutionContext` khi chạy lại |
+| Full input coverage | Reconcile snapshot IDs against business-completed IDs |
+| No duplicate side effects | Check via business/idempotency keys, unique constraints, or audit/outbox |
+| Non-overlapping partitions | Compare boundaries or key lists generated by `Partitioner` |
+| Thread-safe reader and writer | `@StepScope` on stateful components; no shared mutable state |
+| Job outcome matches reality | Compare `JobExecution` status with DB state and target services |
+| Reliable restart | Preserve `JobInstance`, partition keys, cutoff, and `ExecutionContext` on rerun |
 
-Sau khi tìm được worker count ứng viên, thực hiện một lượt **failure-injection** có kiểm soát ở môi trường test: ngắt một worker sau khi một số chunk đã commit, tạo lỗi transaction có thể retry, giả lập kết nối DB chậm, rồi restart cùng `JobInstance`. Đối chiếu đầu ra, số bản ghi hoàn tất và side effect sau mỗi lượt.
+Once a candidate worker count is found, run a controlled **failure-injection** pass in the test environment: kill a worker after several chunks commit, trigger a retryable transaction error, simulate slow DB connections, and restart the same `JobInstance`. Reconcile outputs, completed counts, and side effects after each pass.
 
-Với **chunk-oriented step**, transaction thường bao trùm một chunk; khi worker chết sau commit nhưng trước khi mọi hệ thống kịp xác nhận trạng thái, việc chạy lại có thể gặp dữ liệu đã xử lý. Vì vậy, cần idempotent writer/transactional outbox hoặc thiết kế tương đương cho side effect ngoài DB. Không chọn worker count tối đa nếu tại mức đó retry gây retry storm, timeout dây chuyền hoặc recovery vượt deadline.
+With a **chunk-oriented step**, a transaction typically spans one chunk; if a worker crashes after committing but before every external system confirms state, rerunning may encounter already-processed items. Therefore, use an idempotent writer, transactional outbox, or equivalent design for external side effects. Never pick maximum worker count if retries at that level trigger retry storms, cascading timeouts, or recovery exceeding the SLA deadline.
 
-## 11. Ra quyết định cấu hình dựa trên phép đo
+## 11. Making Measurement-Based Configuration Decisions
 
-Chọn số worker ở mức đáp ứng **SLA, độ đúng dữ liệu và khả năng chịu lỗi** trong khi giữ tài nguyên dự phòng. Có thể ghi kết quả quyết định theo mẫu:
+Choose the worker count that meets **SLA, data correctness, and fault tolerance** while retaining resource headroom. Document the decision using a template like:
 
 ```text
-Workload:             1.200.000 invoices / 64 partitions
-Phiên bản ứng dụng:   <commit hoặc build-id>
-Môi trường:           <CPU / RAM / DB / pool / topology>
-Ứng viên:             W=4, W=8
-SLA job:              <= 180 s (ví dụ)
-Kết quả tham khảo:    W=8 median 141 s, W=12 median 148 s
-Nút thắt quan sát:    DB CPU và JDBC connection wait tăng mạnh
-Chọn sơ bộ:           W=8, kiểm chứng thêm tải nền và restart
-Điều kiện xem xét lại: kích thước dữ liệu, DB, pool, logic hoặc SLA thay đổi
+Workload:             1,200,000 invoices / 64 partitions
+Application version:  <commit or build-id>
+Environment:          <CPU / RAM / DB / pool / topology>
+Candidates:           W=4, W=8
+Job SLA:              <= 180 s (example)
+Reference results:    W=8 median 141 s, W=12 median 148 s
+Observed bottleneck:  DB CPU and JDBC connection wait spiked sharply
+Preliminary choice:   W=8, pending background-load and restart validation
+Re-evaluation triggers: changes to data size, DB, pool, logic, or SLA
 ```
 
-Đây là mẫu diễn giải, **không phải khuyến nghị đặt 8 worker cho mọi job**. Nếu workload chạy cùng những job khác, nên kiểm tra tổng số worker đồng thời ở cấp lịch vận hành. Khi giới hạn DB nghiêm ngặt, cần queue job hoặc cấp quota concurrency cho từng loại job thay vì để mọi job tự tăng pool.
+This is an interpretation template, **not a recommendation to set 8 workers for every job**. If the workload runs alongside other jobs, check total concurrent workers at the operational schedule level. When DB limits are tight, queue jobs or assign per-job-type concurrency quotas rather than letting every job enlarge its pool unchecked.
 
-### Những sai lầm thường gặp
+### Common Mistakes
 
-| Sai lầm | Hệ quả | Cách làm đúng |
+| Mistake | Consequence | Correct Practice |
 | --- | --- | --- |
-| Tăng `gridSize` và gọi đó là tăng số worker | Không biết concurrency thực tế | Đo active threads/processes và handler concurrency |
-| Benchmark trên tập dữ liệu đã xử lý từ lượt trước | Job sau “nhanh hơn” vì ít việc | Restore trạng thái đầu vào hoặc dataset snapshot |
-| Chỉ đo duration | Bỏ qua DB overload, retry, dữ liệu lỗi | Đo correctness, contention và resource metrics |
-| Thay chunk size, SQL, pool cùng lúc với worker count | Không xác định nguyên nhân biến động | Thay một nhóm biến mỗi vòng test |
-| Lấy một lượt nhanh nhất làm chuẩn | Dễ chọn cấu hình không ổn định | Nhiều lượt, median, phân tán và failure rate |
-| Đo tổng `READ_COUNT` khi có retry làm tổng nghiệp vụ | Có thể đếm attempt hoặc đọc lại | Kiểm chứng bằng dữ liệu business đã commit |
-| Tăng worker vượt DB capacity | Timeout, lock, GC, throughput giảm | Tìm điểm bão hòa và giữ headroom |
-| Chỉ chạy happy path | Restart thất bại khi worker chết | Failure-injection và kiểm tra idempotency |
+| Increasing `gridSize` and calling it "more workers" | Unknown actual concurrency | Measure active threads/processes and handler concurrency |
+| Benchmarking on data already processed in a prior run | Later job looks "faster" due to less work | Restore initial input state or dataset snapshot |
+| Measuring only duration | Misses DB overload, retries, corrupt data | Verify correctness, contention, and resource metrics |
+| Changing chunk size, SQL, pool, and worker count together | Cannot isolate cause of variance | Vary one parameter group per test round |
+| Picking the single fastest run | Risks choosing an unstable configuration | Run multiple iterations; track median, spread, and failure rate |
+| Treating total `READ_COUNT` during retries as business volume | May count retry attempts or re-reads | Verify against committed business data |
+| Scaling workers past DB capacity | Timeouts, locks, GC, throughput drops | Find saturation point and preserve headroom |
+| Testing only the happy path | Restart fails when a worker crashes | Run failure-injection and verify idempotency |
 
-## 12. Bài tập thực hành
+## 12. Hands-On Exercises
 
-**Bài 1 — Tính speedup.** Job dùng 1 worker mất 480 giây, dùng 4 worker mất 150 giây. Tính speedup và efficiency.
+**Exercise 1 — Calculate speedup.** A job takes 480 seconds with 1 worker and 150 seconds with 4 workers. Compute speedup and efficiency.
 
-**Đáp án:** `speedup = 480 / 150 = 3,2×`; `efficiency = 3,2 / 4 = 80%`.
+**Answer:** `speedup = 480 / 150 = 3.2×`; `efficiency = 3.2 / 4 = 80%`.
 
-**Bài 2 — Đọc dấu hiệu bão hòa.** Dùng 8 worker mất 140 giây, 16 worker mất 175 giây; DB CPU tăng từ 82% lên 98%, p95 connection wait tăng 10 lần. Kết luận và bước kiểm tra tiếp theo?
+**Exercise 2 — Spot saturation signals.** With 8 workers the job takes 140 seconds; with 16 workers it takes 175 seconds; DB CPU rises from 82% to 98%, and p95 connection wait jumps 10×. What is your conclusion and next step?
 
-**Gợi ý:** 16 worker nằm trong vùng suy giảm throughput. Kiểm tra pool/DB connection, slow queries, lock và I/O; so sánh 6–10 worker và chạy thêm tải nền để xác định mức tối ưu ổn định.
+**Hint:** 16 workers is in the throughput-degradation zone. Inspect pool/DB connections, slow queries, locks, and I/O; compare 6–10 workers and test with background load to determine a stable optimum.
 
-**Bài 3 — Phân biệt partition và worker.** `Partitioner` tạo 40 partition, executor có 5 thread. Có thể kết luận 40 partition đang chạy đồng thời không?
+**Exercise 3 — Distinguish partitions and workers.** `Partitioner` creates 40 partitions and the executor has 5 threads. Can you conclude 40 partitions run concurrently?
 
-**Đáp án:** Không. Với local partitioning và executor cố định, tối đa khoảng 5 partition được chạy đồng thời (chưa kể giới hạn khác); 40 là lượng việc logic được chia.
+**Answer:** No. With local partitioning and a fixed executor, at most about 5 partitions run simultaneously (aside from other limits); 40 is the number of logical work units.
 
-**Bài 4 — Kiểm tra tính đúng.** Kết quả JobRepository có `WRITE_COUNT=1.200.000` nhưng bảng kết quả chỉ có `1.199.950` dòng hợp lệ. Stress test có đạt không?
+**Exercise 4 — Verify correctness.** JobRepository reports `WRITE_COUNT=1,200,000` while the target table contains only `1,199,950` valid rows. Did the stress test pass?
 
-**Đáp án:** Không. Cần tìm 50 bản ghi sai/lỗi (skip, rollback, duplicate key, logic ghi, side effect ngoài transaction, v.v.) rồi kiểm tra tính đúng trước khi so sánh hiệu năng.
+**Answer:** No. Track down the 50 missing/erroneous records (skips, rollbacks, duplicate keys, write logic, external side effects, etc.) and fix correctness before comparing performance.
 
-## 13. Tài liệu đối chiếu
+## 13. References
 
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): giới hạn và mô hình multi-threaded step, parallel steps, partitioning.
-- [Spring Batch Reference — Partitioning](https://docs.spring.io/spring-batch/reference/scalability.html#partitioning): cấu hình `Partitioner`, `PartitionHandler`, `gridSize` và restart.
-- [Spring Batch Reference — Monitoring and Metrics](https://docs.spring.io/spring-batch/reference/monitoring-and-metrics.html): cách Spring Batch tích hợp đo lường trong runtime.
-- [Spring Batch API — TaskExecutorPartitionHandler](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/partition/support/TaskExecutorPartitionHandler.html): thực thi partition bằng `TaskExecutor`.
-- [Spring Framework — ThreadPoolTaskExecutor](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): executor, thread pool và hàng đợi.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): limits and models for multi-threaded steps, parallel steps, and partitioning.
+- [Spring Batch Reference — Partitioning](https://docs.spring.io/spring-batch/reference/scalability.html#partitioning): configuring `Partitioner`, `PartitionHandler`, `gridSize`, and restarts.
+- [Spring Batch Reference — Monitoring and Metrics](https://docs.spring.io/spring-batch/reference/monitoring-and-metrics.html): how Spring Batch integrates runtime observability.
+- [Spring Batch API — TaskExecutorPartitionHandler](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/partition/support/TaskExecutorPartitionHandler.html): executing partitions via `TaskExecutor`.
+- [Spring Framework — ThreadPoolTaskExecutor](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): executors, thread pools, and queues.
 
-**Ghi nhớ:** stress test số worker không kết thúc khi tìm được cấu hình nhanh nhất của một lượt chạy. Cần xác định **worker count đáp ứng deadline với hiệu năng ổn định, dữ liệu đúng, retry/restart an toàn và tài nguyên còn dư**. Khi throughput ngừng tăng, hãy tìm nút thắt chung trước khi nâng concurrency.
+**Key takeaway:** worker count stress testing does not end when you find the fastest configuration for a single run. You need the **worker count that meets the deadline with stable performance, accurate data, safe retry/restart behavior, and spare resource headroom**. Once throughput stops scaling, locate the shared bottleneck before raising concurrency further.

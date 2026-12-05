@@ -1,40 +1,40 @@
-# Thiết kế định danh ổn định cho tài liệu gốc và từng đoạn
+# Designing Stable Identifiers for Source Documents and Individual Chunks
 
-Trong hệ thống tìm kiếm ngữ nghĩa, một tài liệu nguồn thường được tách thành nhiều đoạn nhỏ (chunk) trước khi tạo embeddings và lưu vào vector store. Khi tài liệu được nhập lại, cập nhật hoặc xóa, ứng dụng cần biết chính xác những bản ghi nào thuộc tài liệu đó. Nếu mỗi lần xử lý lại sinh một ID ngẫu nhiên mới, vector store có thể tích lũy các bản sao cũ, trả về nội dung lỗi thời và làm tăng chi phí lưu trữ.
+In a semantic search system, a source document is typically split into many smaller pieces (chunks) before generating embeddings and storing them in a vector store. When a document is re-ingested, updated, or deleted, the application needs to know exactly which records belong to that document. If a new random ID is generated on every processing run, the vector store can accumulate stale copies, return outdated content, and increase storage costs.
 
-Vì vậy, cần thiết kế định danh ổn định cho cả tài liệu gốc và từng chunk. Định danh ổn định giúp nhận diện cùng một thực thể qua nhiều lần đồng bộ, hỗ trợ cập nhật có kiểm soát, xóa đúng phạm vi, chống ghi trùng và truy nguồn kết quả tìm kiếm.
+Therefore, stable identifiers must be designed for both the source document and each individual chunk. Stable identifiers allow recognizing the same entity across multiple synchronization runs, supporting controlled updates, scoped deletions, duplicate prevention, and source traceability for search results.
 
-Trong Spring AI, **Document** mang ID, nội dung và metadata. **VectorStore** dùng các Document để thêm, tìm kiếm và xóa dữ liệu. Ứng dụng nên chủ động tạo ID có ý nghĩa kỹ thuật và có quy tắc nhất quán trước khi gọi vector store, thay vì phụ thuộc vào ID tự sinh mỗi lần nạp dữ liệu.
+In Spring AI, **Document** carries an ID, content, and metadata. **VectorStore** uses Documents to add, search, and delete data. Applications should proactively generate technically meaningful IDs using consistent rules before calling the vector store, rather than relying on auto-generated IDs on every data load.
 
-## 1. Vì sao cần định danh ổn định?
+## 1. Why Are Stable Identifiers Needed?
 
-Giả sử hệ thống nhập tài liệu hướng dẫn có mã nguồn là DOC-42 và chia thành 20 chunk. Lần nhập đầu tiên tạo 20 vector. Một ngày sau, tác vụ đồng bộ chạy lại vì lịch định kỳ. Nếu mỗi chunk nhận UUID mới, vector store có thể chứa 40 bản ghi cho cùng một phiên bản nội dung. Kết quả tìm kiếm có thể trả về cả đoạn mới và đoạn cũ, còn hệ thống phải tốn thêm dung lượng và chi phí embedding.
+Suppose a system ingests a guide document with source code DOC-42 and splits it into 20 chunks. The first ingestion creates 20 vectors. One day later, the sync job runs again on its scheduled interval. If each chunk receives a new UUID, the vector store may end up holding 40 records for the exact same version of content. Search results may return both new and old segments, while the system pays extra for storage and embedding costs.
 
-Nếu ID được xác định nhất quán từ danh tính tài liệu và khóa của chunk, lần nhập lại có thể nhận diện những chunk đã tồn tại. Ứng dụng có thể so sánh nội dung, cập nhật phần thay đổi và xóa những chunk không còn thuộc tài liệu hiện tại.
+If IDs are deterministically derived from the document identity and chunk key, subsequent runs can recognize existing chunks. The application can compare content, update what changed, and delete chunks that no longer belong to the current document.
 
-Định danh ổn định hỗ trợ các mục tiêu sau:
+Stable identifiers support the following goals:
 
-- **Chống nhập trùng:** cùng một tài liệu và cùng một chunk được nhận diện qua nhiều lần chạy pipeline.
-- **Cập nhật có mục tiêu:** ứng dụng biết chunk nào thay đổi để tạo lại embedding hoặc cập nhật metadata.
-- **Xóa đúng phạm vi:** khi tài liệu bị xóa hoặc thu hồi, ứng dụng tìm được toàn bộ chunk liên quan.
-- **Truy nguồn:** kết quả truy xuất có thể dẫn về tài liệu gốc, phiên bản và vị trí nội dung.
-- **Theo dõi vận hành:** có thể ghi nhận trạng thái xử lý, lỗi, số lần thử và thời điểm đồng bộ theo ID.
-- **Phân tách dữ liệu:** namespace ID theo tenant và nguồn giúp tránh va chạm giữa các hệ thống hoặc khách hàng.
+- **Duplicate prevention:** the same document and the same chunk are recognized across multiple pipeline runs.
+- **Targeted updates:** the application knows which chunk changed so it only regenerates embeddings or updates metadata for that chunk.
+- **Scoped deletion:** when a document is deleted or revoked, the application can locate all associated chunks.
+- **Traceability:** retrieval results can be traced back to the original document, version, and content location.
+- **Operational monitoring:** processing status, errors, retry counts, and sync timestamps can be tracked by ID.
+- **Data isolation:** namespacing IDs by tenant and source prevents collisions across systems or customers.
 
-ID là khóa nhận diện bản ghi. Nó không phải nội dung tài liệu, không thể hiện mức độ liên quan và cũng không thay thế metadata hoặc cơ chế phân quyền.
+An ID is a record lookup key. It is not document content, does not represent relevance, and does not replace metadata or authorization mechanisms.
 
-## 2. Phân biệt định danh tài liệu gốc và định danh chunk
+## 2. Distinguishing Source Document IDs and Chunk IDs
 
-Một tài liệu nguồn có thể là file PDF, trang web, bản ghi trong CMS, bài viết trong wiki hoặc đối tượng từ hệ thống nghiệp vụ. Tài liệu đó có một định danh ở cấp nguồn. Sau khi chia nội dung, mỗi chunk cần một định danh riêng để vector store có thể quản lý từng đoạn độc lập.
+A source document might be a PDF file, web page, CMS record, wiki article, or business system entity. That document has an identifier at the source level. After splitting the content, each chunk needs its own identifier so the vector store can manage each segment independently.
 
 ~~~mermaid
 flowchart TD
-    A["Nguồn dữ liệu"] --> B["Định danh tài liệu gốc"]
-    B --> C["Trích xuất và chia chunk"]
+    A["Data Source"] --> B["Source Document ID"]
+    B --> C["Extraction and Chunking"]
     C --> D["Chunk 0"]
     C --> E["Chunk 1"]
     C --> F["Chunk 2"]
-    B --> G["Manifest tài liệu"]
+    B --> G["Document Manifest"]
     D --> H["Chunk ID 0"]
     E --> I["Chunk ID 1"]
     F --> J["Chunk ID 2"]
@@ -43,136 +43,136 @@ flowchart TD
     J --> K
 ~~~
 
-### 2.1. Định danh tài liệu gốc
+### 2.1. Source Document Identifier
 
-ID tài liệu gốc nhận diện một đối tượng trong hệ thống nguồn. Nên ưu tiên khóa ổn định do hệ thống nguồn cấp, chẳng hạn:
+The source document ID identifies an object in the source system. Prefer stable keys provided by the source system, such as:
 
-- ID bài viết trong CMS.
-- ID tài liệu trong hệ thống quản lý hồ sơ.
-- Khóa bản ghi trong cơ sở dữ liệu nghiệp vụ.
-- ID đối tượng do kho lưu trữ file cấp.
-- ID tài nguyên ổn định từ API bên ngoài.
+- Article ID in a CMS.
+- Document ID in a records management system.
+- Record key in a business database.
+- Object ID issued by a file storage service.
+- Stable resource ID from an external API.
 
-Không nên dùng tiêu đề hoặc tên file làm ID chính. Tiêu đề có thể đổi, file có thể được đổi tên, còn hai tài liệu khác nhau có thể có cùng tên. URL cũng cần được cân nhắc vì đường dẫn có thể thay đổi khi hệ thống nguồn tổ chức lại nội dung.
+Do not use titles or file names as the primary ID. Titles can change, files can be renamed, and two different documents can share the same name. URLs also require caution because paths may change when the source system reorganizes content.
 
-Nếu nguồn không có khóa ổn định, ứng dụng có thể tạo một UUID khi tiếp nhận tài liệu lần đầu rồi lưu UUID đó trong cơ sở dữ liệu quản lý ingestion. Những lần đồng bộ sau phải tra cứu và tái sử dụng ID đã lưu, không tạo UUID mới cho cùng một tài liệu.
+If the source has no stable key, the application can generate a UUID when first ingesting the document and persist that UUID in an ingestion management database. Subsequent syncs must look up and reuse the stored ID rather than generating a new UUID for the same document.
 
-### 2.2. Định danh từng chunk
+### 2.2. Individual Chunk Identifier
 
-Chunk ID nhận diện một đoạn nội dung cụ thể thuộc tài liệu gốc. ID này cần duy nhất trong phạm vi vector store hoặc namespace được sử dụng.
+A chunk ID identifies a specific content segment belonging to the source document. This ID must be unique within the vector store or namespace being used.
 
-Một khóa chunk có thể được xây dựng từ:
+A chunk key can be constructed from:
 
-- ID tài liệu gốc.
-- Khóa vị trí hoặc cấu trúc của đoạn trong tài liệu.
-- Phiên bản thuật toán chia chunk.
-- Namespace như tenant và hệ thống nguồn.
+- Source document ID.
+- Positional or structural key of the segment within the document.
+- Chunking algorithm version.
+- Namespace such as tenant and source system.
 
-Ví dụ, tài liệu DOC-42 có các chunk gắn với những mục nội dung:
+For example, document DOC-42 has chunks tied to content sections:
 
-| Tài liệu gốc | Khóa chunk | Ý nghĩa |
+| Source Document | Chunk Key | Meaning |
 |---|---|---|
-| DOC-42 | section-1-paragraph-1 | Đoạn đầu trong mục 1 |
-| DOC-42 | section-1-paragraph-2 | Đoạn thứ hai trong mục 1 |
-| DOC-42 | section-2-paragraph-1 | Đoạn đầu trong mục 2 |
+| DOC-42 | section-1-paragraph-1 | First paragraph in section 1 |
+| DOC-42 | section-1-paragraph-2 | Second paragraph in section 1 |
+| DOC-42 | section-2-paragraph-1 | First paragraph in section 2 |
 
-Khóa vị trí phải được xác định theo quy tắc ổn định. Nếu chỉ dùng số thứ tự chunk, việc thêm một đoạn ở đầu tài liệu có thể làm thay đổi ID của tất cả chunk phía sau. Với tài liệu có cấu trúc, khóa dựa trên ID phần tử nguồn, đường dẫn heading hoặc anchor ổn định thường ít biến động hơn.
+The positional key must be determined by a stable rule. Using only a chunk sequence number means inserting a paragraph at the beginning of a document can shift the IDs of every subsequent chunk. For structured documents, keys based on source element IDs, heading paths, or stable anchors tend to fluctuate much less.
 
-## 3. Chọn chiến lược tạo chunk ID
+## 3. Choosing a Chunk ID Generation Strategy
 
-Không có một chiến lược duy nhất phù hợp với mọi loại tài liệu. Cần chọn theo khả năng của nguồn dữ liệu và cách ứng dụng cập nhật nội dung.
+No single strategy fits all document types. Choose based on the capabilities of the data source and how the application updates content.
 
-| Chiến lược | Cách tạo | Ưu điểm | Hạn chế |
+| Strategy | How It Is Generated | Advantages | Limitations |
 |---|---|---|---|
-| ID theo vị trí | Document ID + số thứ tự chunk | Đơn giản, dễ triển khai | Chèn hoặc xóa đoạn có thể làm đổi ID của nhiều chunk |
-| ID theo cấu trúc | Document ID + section/paragraph anchor | Bền hơn khi nội dung ở phần khác thay đổi | Cần nguồn có cấu trúc hoặc quy tắc tạo anchor |
-| ID theo nội dung | Hash của văn bản chunk | Cùng nội dung tạo cùng hash | Nội dung đổi sẽ có ID mới; đoạn trùng nhau cần thêm ngữ cảnh |
-| ID lai | Document ID + khóa cấu trúc; lưu hash nội dung riêng | Giữ danh tính logic và phát hiện thay đổi | Cần quản lý khóa cấu trúc và manifest |
+| Position-based ID | Document ID + chunk sequence number | Simple, easy to implement | Inserting or deleting paragraphs can shift IDs of many chunks |
+| Structure-based ID | Document ID + section/paragraph anchor | More resilient when content elsewhere changes | Requires a structured source or anchor generation rules |
+| Content-hash ID | Hash of the chunk text | Identical content yields the same hash | Changing content produces a new ID; identical segments need extra context |
+| Hybrid ID | Document ID + structural key; store content hash separately | Preserves logical identity and detects changes | Requires managing structural keys and a manifest |
 
-### 3.1. ID theo vị trí
+### 3.1. Position-Based ID
 
-Một cách đơn giản là tạo ID từ tài liệu gốc và chỉ số chunk:
+A straightforward approach is to construct the ID from the source document and chunk index:
 
 **chunkId = documentId + chunkIndex**
 
-Cách này phù hợp khi thuật toán chia chunk luôn tạo ra cùng ranh giới và thứ tự. Tuy nhiên, nếu nội dung ở đầu tài liệu thay đổi, các chunk sau có thể bị dịch vị trí. Ứng dụng sẽ tưởng rằng nhiều chunk đã thay đổi dù nội dung của chúng vẫn giống trước.
+This works well when the chunking algorithm always produces identical boundaries and ordering. However, if content at the start of the document changes, later chunks may shift positions. The application will think many chunks changed even though their content remained the same.
 
-Nếu dùng chiến lược này, nên gắn thêm phiên bản chunker và so sánh hash nội dung trước khi cập nhật vector. Không nên chỉ dựa vào số thứ tự để kết luận nội dung đã thay đổi.
+If using this strategy, attach the chunker version and compare content hashes before updating vectors. Do not rely on sequence numbers alone to conclude that content changed.
 
-### 3.2. ID theo cấu trúc
+### 3.2. Structure-Based ID
 
-Với HTML, Markdown, tài liệu có heading hoặc hệ thống nguồn có ID cho từng block, có thể tạo khóa từ đường dẫn cấu trúc:
+For HTML, Markdown, documents with headings, or source systems with per-block IDs, keys can be derived from the structural path:
 
 **chunkKey = sectionAnchor + paragraphAnchor**
 
-Ví dụ, một đoạn trong mục “Cấu hình kết nối” có thể giữ khóa theo ID block của CMS. Khi nội dung trong mục khác thay đổi, ID của đoạn này vẫn giữ nguyên.
+For example, a paragraph in the “Connection Configuration” section can keep a key tied to the CMS block ID. When content in another section changes, this paragraph's ID remains intact.
 
-Anchor cần ổn định và duy nhất trong phạm vi tài liệu. Không nên chỉ dùng tiêu đề hiển thị nếu tiêu đề có thể trùng hoặc được biên tập thường xuyên. Có thể kết hợp ID block của nguồn với đường dẫn cấu trúc để tăng khả năng truy vết.
+Anchors must be stable and unique within the document. Do not rely solely on display headings if headings can repeat or are frequently edited. Combining the source block ID with the structural path improves traceability.
 
-### 3.3. ID theo hash nội dung
+### 3.3. Content-Hash ID
 
-Hash nội dung giúp nhận diện văn bản giống hệt nhau sau khi chuẩn hóa. Ví dụ, SHA-256 tạo ra dấu vân tay có độ dài cố định từ nội dung đầu vào.
+Content hashing identifies identical text after normalization. For example, SHA-256 produces a fixed-length fingerprint from the input content.
 
-Chiến lược này hữu ích để phát hiện nội dung trùng hoặc xác định chunk đã thay đổi. Tuy nhiên, nếu nội dung chỉ thay một ký tự, hash sẽ thay đổi hoàn toàn. Khi đó ID dựa trên hash sẽ không còn giữ danh tính logic của đoạn qua các lần biên tập.
+This strategy is useful for detecting duplicate content or determining whether a chunk changed. However, changing even a single character alters the hash completely. When that happens, hash-based IDs no longer preserve the logical identity of a segment across edits.
 
-Ngoài ra, hai đoạn giống hệt nhau có thể xuất hiện ở hai vị trí khác nhau trong cùng tài liệu. Nếu chỉ hash văn bản, chúng có cùng ID. Nếu cần quản lý hai lần xuất hiện riêng, phải đưa document ID và khóa vị trí/cấu trúc vào đầu vào hash.
+In addition, two identical paragraphs can appear in two different places within the same document. Hashing only the text gives them the same ID. If both occurrences must be managed separately, include the document ID and positional/structural key in the hash input.
 
-### 3.4. Khuyến nghị: dùng ID lai
+### 3.4. Recommendation: Use a Hybrid ID
 
-Với nhiều pipeline tài liệu, cách thực tế là dùng ID ổn định từ tài liệu gốc và khóa chunk, còn hash nội dung được lưu riêng để phát hiện thay đổi.
+For many document pipelines, a practical approach is to build a stable ID from the source document and chunk key while storing the content hash separately to detect changes.
 
-- **Chunk ID:** nhận diện danh tính logic của đoạn.
-- **Content hash:** nhận diện phiên bản nội dung hiện tại.
-- **Source version:** cho biết phiên bản tài liệu nguồn.
-- **Chunker version:** cho biết quy tắc tạo ranh giới chunk.
-- **Embedding profile:** cho biết model và cấu hình tạo vector.
+- **Chunk ID:** identifies the logical identity of the segment.
+- **Content hash:** identifies the current content version.
+- **Source version:** indicates the source document version.
+- **Chunker version:** indicates the rules used to create chunk boundaries.
+- **Embedding profile:** indicates the model and vector generation configuration.
 
-Tách các khái niệm này giúp ứng dụng biết một chunk còn là cùng một thực thể logic nhưng nội dung đã đổi, hoặc cách chia chunk đã thay đổi dù tài liệu nguồn không đổi.
+Separating these concepts lets the application tell whether a chunk is still the same logical entity with modified content, or whether chunking rules changed even though the source document did not.
 
-## 4. Quy tắc thiết kế ID ổn định
+## 4. Rules for Designing Stable IDs
 
-Một ID tốt cần đáp ứng một số thuộc tính:
+A well-designed ID should satisfy several properties:
 
-1. **Duy nhất trong namespace:** không va chạm giữa tenant, nguồn dữ liệu và tài liệu khác nhau.
-2. **Tái tạo được:** cùng một khóa logic và cùng quy tắc tạo ID phải cho cùng kết quả.
-3. **Không phụ thuộc nội dung có thể thay đổi:** tiêu đề, đường dẫn hiển thị hoặc ngày cập nhật không nên làm đổi ID logic nếu danh tính tài liệu không đổi.
-4. **Không chứa bí mật:** tránh đưa email, số điện thoại, access token hoặc thông tin cá nhân vào ID.
-5. **Được chuẩn hóa:** các thành phần đầu vào cần có quy tắc encoding và chuẩn hóa nhất quán.
-6. **Có phiên bản chiến lược:** thay đổi quy tắc tạo ID cần có kế hoạch chuyển đổi dữ liệu.
+1. **Unique within a namespace:** no collisions across different tenants, data sources, and documents.
+2. **Reproducible:** the same logical key and ID generation rules must produce the same result.
+3. **Independent of mutable fields:** display titles, display paths, or update dates should not alter the logical ID if the document identity has not changed.
+4. **Free of secrets:** avoid putting emails, phone numbers, access tokens, or personal data into IDs.
+5. **Normalized:** input components must follow consistent encoding and normalization rules.
+6. **Versioned strategy:** changing ID generation rules requires a data migration plan.
 
-### 4.1. Namespace để tránh va chạm
+### 4.1. Namespacing to Prevent Collisions
 
-ID nguồn như 12345 có thể xuất hiện trong nhiều hệ thống khác nhau. Một tài liệu có ID 12345 trong CMS A không nhất thiết là tài liệu có ID 12345 trong CMS B. Vì vậy, khóa logic nên bao gồm tenant và nguồn:
+A source ID like 12345 can appear across multiple systems. A document with ID 12345 in CMS A is not necessarily the document with ID 12345 in CMS B. Therefore, the logical key should include tenant and source:
 
 **sourceKey = tenantId + sourceSystem + externalDocumentId**
 
-Chunk ID tiếp tục mở rộng khóa này bằng chunker version và chunk key:
+The chunk ID extends this key with the chunker version and chunk key:
 
 **chunkKey = tenantId + sourceSystem + externalDocumentId + chunkerVersion + chunkAnchor**
 
-Các trường cần được ghép theo cách không nhập nhằng. Nếu nối chuỗi bằng dấu phân cách, phải escape dấu phân cách trong dữ liệu hoặc dùng cách tuần tự hóa có ranh giới rõ ràng như length-prefix.
+Fields must be joined unambiguously. If concatenating strings with a delimiter, escape the delimiter inside values or use boundary-safe serialization such as length-prefixing.
 
-### 4.2. Hash để tạo ID ngắn và ổn định
+### 4.2. Hashing for Short, Stable IDs
 
-Có thể dùng SHA-256 trên biểu diễn chuẩn của các thành phần khóa. Hash giúp ID có độ dài cố định và không để lộ trực tiếp giá trị nguồn trong chuỗi ID.
+SHA-256 can be applied over a canonical representation of the key components. Hashing gives the ID a fixed length and avoids exposing raw source values directly in the ID string.
 
-Hash không phải cơ chế mã hóa hay ẩn danh. Dữ liệu đầu vào có ít khả năng kết hợp vẫn có thể bị đoán bằng cách thử hash. Không đưa thông tin nhạy cảm vào khóa; nếu cần bảo vệ liên kết, dùng ID opaque do hệ thống quản lý hoặc cơ chế keyed hash phù hợp.
+Hashing is not encryption or anonymization. Inputs with low entropy can still be guessed by brute-forcing hashes. Do not put sensitive information into keys; if links must be protected, use system-managed opaque IDs or an appropriate keyed hash mechanism.
 
-### 4.3. Không đưa mọi phiên bản vào ID
+### 4.3. Do Not Include Every Version in the ID
 
-Không phải trường metadata nào cũng nên trở thành một phần của ID. Nếu đưa ngày cập nhật hoặc hash nội dung vào ID, mỗi lần biên tập sẽ tạo ID mới. Điều đó có thể hữu ích với kho lưu trữ bất biến theo phiên bản, nhưng làm phức tạp việc cập nhật một chunk logic trong vector store.
+Not every metadata field belongs in the ID. Putting update timestamps or content hashes into the ID produces a new ID on every edit. That can be useful for immutable versioned archives, but complicates updating a logical chunk in a vector store.
 
-Thông thường:
+Typically:
 
-- Đưa tenant, source system, external document ID, chunker version và chunk anchor vào ID.
-- Lưu source version, content hash, embedding model và thời điểm xử lý trong metadata.
-- Khi cần lưu nhiều thế hệ embeddings đồng thời, tách theo collection/index generation hoặc namespace tương ứng.
+- Include tenant, source system, external document ID, chunker version, and chunk anchor in the ID.
+- Store source version, content hash, embedding model, and processing timestamp in metadata.
+- When multiple embedding generations must coexist, separate them by collection/index generation or corresponding namespace.
 
-Chunker version có thể nằm trong ID vì thay đổi thuật toán chia đoạn có thể làm thay đổi ý nghĩa của khóa chunk. Embedding model version thường nên được theo dõi riêng; việc có đưa nó vào ID hay không phụ thuộc chiến lược lưu nhiều thế hệ vector và khả năng thay thế bản ghi của backend.
+Chunker version can belong in the ID because changing the chunking algorithm can change the meaning of a chunk key. Embedding model version is usually tracked separately; whether to include it in the ID depends on your multi-generation vector storage strategy and the backend's record replacement capabilities.
 
-## 5. Tạo định danh ổn định trong Java
+## 5. Generating Stable Identifiers in Java
 
-Ví dụ sau tạo ID dạng hash từ các thành phần đã chuẩn hóa. Hàm cập nhật digest dùng length-prefix để ranh giới các trường không bị nhập nhằng khi ghép chuỗi.
+The following example generates hashed IDs from normalized components. The digest update helper uses length-prefixing so field boundaries cannot collide during concatenation.
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -236,15 +236,15 @@ public final class StableIds {
 }
 ~~~
 
-Trước khi gọi hàm, ứng dụng cần kiểm tra đầu vào không null, không rỗng và chuẩn hóa theo quy tắc của nguồn. Với các giá trị Unicode, nên thống nhất NFC nếu chúng được dùng như một phần của khóa logic. Không tự ý chuyển chữ hoa thành chữ thường nếu hệ thống nguồn phân biệt hoa thường.
+Before calling these methods, the application must validate that inputs are non-null, non-empty, and normalized according to the source's rules. For Unicode values, standardize on NFC if they are used as part of a logical key. Do not arbitrarily lowercase strings if the source system is case-sensitive.
 
-Hàm trên tạo cùng ID khi tất cả trường đầu vào giống nhau theo cùng encoding. Nếu source ID hoặc chunk key thay đổi, ID cũng thay đổi. Vì thế, chất lượng của định danh phụ thuộc vào việc chọn đúng khóa logic, không chỉ vào thuật toán hash.
+The methods above produce the same ID when all input fields match under the same encoding. If the source ID or chunk key changes, the ID changes too. Thus, identifier quality depends on choosing the right logical key, not just the hash algorithm.
 
-## 6. Gắn ID và metadata vào Document của Spring AI
+## 6. Attaching IDs and Metadata to Spring AI Documents
 
-**Document** trong Spring AI biểu diễn một đơn vị nội dung có ID, văn bản và metadata. Với chunk, nên cấp ID rõ ràng khi tạo Document để có thể quản lý vòng đời bản ghi trong vector store.
+**Document** in Spring AI represents a unit of content with an ID, text, and metadata. For chunks, provide an explicit ID when creating the Document so record lifecycles can be managed in the vector store.
 
-Ví dụ sau giả định pipeline đã có source ID, chunk key, nội dung và các thông tin phiên bản:
+The following example assumes the pipeline already has the source ID, chunk key, content, and version details:
 
 ~~~java
 import java.util.List;
@@ -300,154 +300,154 @@ record ChunkInput(
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- ID của Document là định danh ổn định của chunk.
-- **sourceId** liên kết chunk với tài liệu gốc.
-- **sourceVersion** ghi nhận phiên bản nguồn đã được xử lý.
-- **chunkKey** và **chunkerVersion** cho biết cách xác định đoạn.
-- **contentHash** giúp phát hiện nội dung đã thay đổi.
-- **tenantId** hỗ trợ lọc phạm vi dữ liệu theo tenant.
+- The Document ID is the stable identifier of the chunk.
+- **sourceId** links the chunk to the source document.
+- **sourceVersion** records the processed source version.
+- **chunkKey** and **chunkerVersion** identify how the segment was defined.
+- **contentHash** helps detect content changes.
+- **tenantId** supports tenant-scoped data filtering.
 
-Tên metadata và kiểu dữ liệu cần thống nhất với adapter vector store. Nếu dùng metadata filter, cần kiểm tra khả năng hỗ trợ kiểu dữ liệu và cú pháp biểu thức của backend. Filter theo tenant phải được tạo từ ngữ cảnh xác thực ở phía máy chủ, không nhận giá trị tùy ý từ người dùng.
+Metadata names and data types must align with the vector store adapter. If using metadata filters, verify backend support for data types and filter expression syntax. Tenant filters must be constructed from server-side authentication context rather than accepting arbitrary values from users.
 
-## 7. Đồng bộ tài liệu: thêm, cập nhật và xóa chunk
+## 7. Document Synchronization: Adding, Updating, and Deleting Chunks
 
-Định danh ổn định chỉ phát huy tác dụng khi pipeline quản lý được tập ID hiện tại của mỗi tài liệu. Một cách làm là lưu manifest ingestion trong cơ sở dữ liệu nghiệp vụ.
+Stable identifiers only pay off when the pipeline tracks the current set of IDs for each document. One approach is to store an ingestion manifest in the business database.
 
-Manifest có thể lưu:
+The manifest can store:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| sourceId | ID tài liệu gốc |
-| sourceVersion | Phiên bản hoặc ETag của nguồn |
-| chunkerVersion | Phiên bản thuật toán chia chunk |
-| chunkId | ID của từng chunk đã tạo |
-| contentHash | Hash nội dung chunk |
-| embeddingProfile | Model và cấu hình tạo embeddings |
-| status | Trạng thái xử lý |
-| processedAt | Thời điểm xử lý thành công |
+| sourceId | Source document ID |
+| sourceVersion | Source version or ETag |
+| chunkerVersion | Chunking algorithm version |
+| chunkId | ID of each generated chunk |
+| contentHash | Hash of the chunk content |
+| embeddingProfile | Model and embedding generation configuration |
+| status | Processing status |
+| processedAt | Timestamp of successful processing |
 
-### 7.1. Tạo mới tài liệu
+### 7.1. Creating a New Document
 
-Khi một tài liệu xuất hiện lần đầu, pipeline tạo source ID, chia nội dung thành chunk, tạo chunk ID, tạo embeddings và lưu Document. Sau khi ghi thành công, ứng dụng cập nhật manifest để biết tài liệu đang có những chunk nào.
+When a document appears for the first time, the pipeline generates the source ID, splits content into chunks, builds chunk IDs, generates embeddings, and saves the Documents. After writing succeeds, the application updates the manifest so it knows which chunks currently belong to the document.
 
-Nên lưu manifest sau khi xác nhận thao tác ghi vector thành công hoặc dùng quy trình đồng bộ có thể phục hồi nếu một trong hai hệ thống gặp lỗi. Nếu cập nhật manifest trước khi vector store ghi thành công, hệ thống có thể tin rằng chunk đã tồn tại dù dữ liệu thực tế chưa được lưu.
+Persist the manifest after confirming the vector write succeeded, or use a recoverable synchronization workflow in case one of the two systems fails. Updating the manifest before the vector store write succeeds can trick the system into believing chunks exist even though the data was never actually stored.
 
-### 7.2. Nhập lại tài liệu không đổi
+### 7.2. Re-ingesting an Unchanged Document
 
-Khi nguồn được quét lại, ứng dụng tạo lại danh sách chunk ID và content hash rồi so sánh với manifest:
+When the source is rescanned, the application regenerates the list of chunk IDs and content hashes and compares them against the manifest:
 
-- ID và hash không đổi: chunk không cần tạo lại embedding.
-- ID giữ nguyên nhưng hash đổi: cùng chunk logic đã thay đổi nội dung; cần cập nhật vector và metadata.
-- ID mới: chunk mới được thêm.
-- ID cũ không còn trong danh sách mới: chunk đã bị loại bỏ và cần xóa khỏi vector store.
+- Unchanged ID and hash: the chunk does not need re-embedding.
+- Same ID with changed hash: the same logical chunk changed content; update its vector and metadata.
+- New ID: a new chunk was added.
+- Old ID missing from the new list: the chunk was removed and must be deleted from the vector store.
 
-Nếu nguồn có version hoặc ETag đáng tin cậy, ứng dụng có thể bỏ qua bước tải và xử lý nội dung khi version chưa thay đổi. Đây là cách giảm chi phí trích xuất, chunking và embedding.
+If the source provides a reliable version or ETag, the application can skip fetching and processing content when the version has not changed. This reduces extraction, chunking, and embedding costs.
 
-### 7.3. Cập nhật chunk đã tồn tại
+### 7.3. Updating Existing Chunks
 
-Khi ID giữ nguyên nhưng nội dung thay đổi, ứng dụng cần cập nhật bản ghi tương ứng. Không nên giả định **VectorStore.add(...)** luôn có semantics upsert giống nhau ở mọi adapter. Một số backend có thể ghi đè theo ID, trong khi backend khác có thể báo trùng hoặc có hành vi riêng.
+When the ID stays the same but content changes, the application must update the corresponding record. Never assume **VectorStore.add(...)** always has identical upsert semantics across every adapter. Some backends overwrite by ID, whereas others may throw duplicate errors or behave differently.
 
-Hãy kiểm tra adapter đang dùng:
+Check the adapter in use:
 
-- Nếu có thao tác upsert được hỗ trợ, dùng thao tác đó để thay nội dung, metadata và vector.
-- Nếu chỉ có add và delete, có thể xóa ID cũ rồi thêm Document mới theo ID đó, nhưng cần tính đến khoảng thời gian bản ghi chưa tồn tại và lỗi giữa hai thao tác.
-- Với yêu cầu sẵn sàng cao, cân nhắc ghi sang một generation/index mới rồi chuyển alias hoặc tuyến truy vấn sau khi hoàn tất, nếu backend hỗ trợ.
+- If a supported upsert operation exists, use it to replace content, metadata, and vector.
+- If only add and delete are available, delete the old ID and add the new Document under that ID, accounting for the window when the record is absent and potential failures between the two calls.
+- For high-availability requirements, consider writing to a new generation/index and switching an alias or query route once complete, if supported by the backend.
 
-Khi thay đổi model embeddings, cần xử lý tương thích không gian vector. Nếu model mới không tương thích với vector cũ, không ghi đè từng phần vào cùng index đang phục vụ truy vấn nếu điều đó làm trộn hai không gian vector. Có thể xây dựng index mới, tái tạo embeddings toàn bộ phạm vi rồi chuyển truy vấn sang index mới.
+When changing embedding models, address vector space compatibility. If the new model is incompatible with old vectors, do not partially overwrite records in an index actively serving queries if doing so mixes two vector spaces. Build a new index, regenerate embeddings for the full scope, and then switch queries to the new index.
 
-### 7.4. Xóa chunk không còn tồn tại
+### 7.4. Deleting Chunks That No Longer Exist
 
-Sau khi tạo danh sách chunk mới, ứng dụng so sánh với manifest cũ. Các ID cũ không còn xuất hiện phải được xóa khỏi vector store và manifest. Nếu chỉ thêm chunk mới mà không xóa chunk cũ, kết quả tìm kiếm sẽ tiếp tục chứa nội dung đã bị loại khỏi nguồn.
+After generating the new chunk list, compare it against the old manifest. Old IDs that no longer appear must be deleted from both the vector store and the manifest. Only adding new chunks without deleting obsolete ones causes search results to keep returning content already removed from the source.
 
-Spring AI cung cấp thao tác xóa theo danh sách ID ở abstraction **VectorStore**. Cách gọi phổ biến là:
+Spring AI provides ID-based deletion on the **VectorStore** abstraction. A common call is:
 
 ~~~java
 vectorStore.delete(List.of(chunkId));
 ~~~
 
-Khả năng và giới hạn xóa theo ID cần được kiểm tra với adapter cụ thể. Với tài liệu có nhiều chunk, ứng dụng nên xóa theo batch phù hợp với giới hạn backend.
+ID-based deletion capabilities and limits must be verified for the specific adapter. For documents with many chunks, delete in batches sized to the backend's limits.
 
-### 7.5. Xóa toàn bộ tài liệu gốc
+### 7.5. Deleting an Entire Source Document
 
-Khi một tài liệu bị xóa hoặc thu hồi, ứng dụng tra manifest theo source ID để lấy tất cả chunk ID, sau đó xóa các vector tương ứng. Việc xóa cần bao gồm cả những phiên bản hoặc generation còn được lưu nếu chính sách yêu cầu loại bỏ hoàn toàn dữ liệu.
+When a document is deleted or revoked, query the manifest by source ID to obtain all chunk IDs, then delete the corresponding vectors. Deletion must cover any retained versions or generations if policy requires complete data removal.
 
-Không nên xây dựng ID chunk bằng cách đoán lại thuật toán tại thời điểm xóa. Manifest lưu danh sách ID đã ghi là nguồn đối chiếu đáng tin cậy hơn, nhất là khi thuật toán chunking đã được nâng cấp.
+Do not reconstruct chunk IDs by re-running the algorithm at deletion time. A manifest storing the list of written IDs is a far more reliable source of truth, especially if the chunking algorithm has been upgraded.
 
-## 8. Tính nhất quán và khả năng chạy lại pipeline
+## 8. Consistency and Pipeline Re-runnability
 
-Vector store và cơ sở dữ liệu manifest thường là hai hệ thống lưu trữ riêng. Một thao tác ghi có thể thành công ở vector store nhưng thất bại khi cập nhật manifest, hoặc ngược lại. Do đó, ingestion cần có trạng thái và khả năng phục hồi.
+The vector store and manifest database are usually two separate storage systems. A write may succeed in the vector store while failing to update the manifest, or vice versa. Therefore, ingestion needs state tracking and recoverability.
 
-Một quy trình thực tế có thể dùng các trạng thái:
+A practical workflow can use these states:
 
 **DISCOVERED → PROCESSING → VECTOR_WRITTEN → MANIFEST_COMMITTED**
 
-Nếu tác vụ lỗi giữa chừng, worker có thể đọc trạng thái để tiếp tục hoặc chạy lại. ID ổn định giúp lần chạy lại nhận diện các bản ghi đích. Tuy nhiên, tính idempotent còn phụ thuộc semantics ghi của adapter và cách ứng dụng điều phối update/delete.
+If a job fails midway, a worker can read the state to resume or retry. Stable IDs allow retries to identify the target records. However, idempotency still depends on the adapter's write semantics and how the application orchestrates updates/deletes.
 
-Các nguyên tắc hữu ích:
+Useful principles:
 
-- Lưu trạng thái xử lý và version nguồn.
-- Dùng retry có giới hạn và backoff cho lỗi tạm thời.
-- Lưu danh sách ID dự kiến ghi và ID đã ghi để phục hồi.
-- Chỉ đánh dấu hoàn tất sau khi vector store và manifest đạt trạng thái nhất quán theo quy trình.
-- Dùng outbox hoặc hàng đợi sự kiện nếu cần bảo đảm cập nhật giữa nhiều hệ thống.
-- Có tác vụ reconciliation định kỳ để phát hiện chunk mồ côi hoặc manifest thiếu dữ liệu.
+- Store processing state and source version.
+- Use bounded retries with backoff for transient errors.
+- Record the list of expected IDs and written IDs for recovery.
+- Mark completion only after both the vector store and manifest reach a consistent state in the workflow.
+- Use an outbox or event queue when cross-system updates must be guaranteed.
+- Run periodic reconciliation jobs to detect orphaned chunks or missing manifest entries.
 
-Với tài liệu lớn, nên xử lý theo batch và lưu tiến độ. Nếu một batch thất bại, ứng dụng có thể tiếp tục từ phần chưa hoàn tất mà không tạo ra nhiều bản sao.
+For large documents, process in batches and checkpoint progress. If one batch fails, the application can resume from the incomplete portion without creating duplicates.
 
-## 9. Kiểm thử định danh và vòng đời chunk
+## 9. Testing Identifiers and Chunk Lifecycle
 
-Định danh ổn định nên được kiểm tra bằng các tình huống cụ thể:
+Stable identifiers should be tested with concrete scenarios:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Nạp lại cùng tài liệu, cùng phiên bản | Tạo lại cùng source ID và chunk ID |
-| Chạy pipeline hai lần | Không phát sinh bản ghi trùng |
-| Sửa nội dung trong một chunk | ID logic được giữ theo chiến lược đã chọn; content hash thay đổi |
-| Thêm một chunk mới | Chỉ thêm ID mới |
-| Xóa một đoạn khỏi nguồn | Xóa đúng chunk ID cũ không còn được tham chiếu |
-| Đổi tenant hoặc nguồn hệ thống | ID thuộc namespace khác |
-| Thay chunker version | Có thể nhận diện generation chunk mới và dọn generation cũ |
-| Thay model embeddings | Tạo lại vector và giữ index/model tương thích |
-| Xóa tài liệu nguồn | Tất cả chunk thuộc tài liệu được xóa theo manifest |
-| Chạy lại sau lỗi giữa chừng | Quy trình tiếp tục mà không tạo dữ liệu trùng |
+| Re-ingest same document, same version | Produces identical source ID and chunk IDs |
+| Run pipeline twice | Produces no duplicate records |
+| Edit content inside one chunk | Logical ID is preserved per chosen strategy; content hash changes |
+| Add a new chunk | Only the new ID is added |
+| Delete a paragraph from source | Deletes the exact obsolete chunk ID no longer referenced |
+| Change tenant or source system | IDs belong to a different namespace |
+| Change chunker version | Can recognize the new chunk generation and clean up the old generation |
+| Change embedding model | Regenerates vectors and maintains index/model compatibility |
+| Delete source document | All chunks belonging to the document are deleted per the manifest |
+| Retry after mid-run failure | Workflow resumes without creating duplicate data |
 
-Ngoài kiểm thử logic tạo ID, cần kiểm tra hành vi thực tế của adapter khi thêm cùng một ID hai lần, xóa ID không tồn tại, cập nhật metadata và xóa theo batch. Đây là những khác biệt có thể ảnh hưởng trực tiếp đến tính idempotent.
+Beyond testing ID generation logic, verify the adapter's actual behavior when adding the same ID twice, deleting nonexistent IDs, updating metadata, and batch deleting. These differences directly impact idempotency.
 
-## 10. Các lỗi thường gặp
+## 10. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Vector bị nhân đôi sau mỗi lần import | Tạo UUID mới cho mọi lần chạy | Tạo ID xác định từ source key và chunk key |
-| Sửa một đoạn nhưng nhiều chunk bị thay ID | ID chỉ dựa trên vị trí hoặc thứ tự | Dùng anchor cấu trúc và lưu content hash riêng |
-| Hai chunk khác nhau có cùng ID | Hash chỉ dựa trên nội dung | Thêm document ID và khóa vị trí/cấu trúc |
-| Không xóa được dữ liệu cũ | Không lưu manifest chunk ID hoặc manifest đã lệch | Duy trì danh sách ID đã ghi và reconciliation |
-| Add cùng ID gây lỗi trùng khóa | Adapter không hỗ trợ upsert theo cách giả định | Kiểm tra semantics adapter và dùng quy trình update phù hợp |
-| Tìm kiếm trả về nội dung đã xóa | Pipeline chỉ thêm dữ liệu mới mà không xóa chunk cũ | So sánh tập ID cũ/mới và xóa ID lỗi thời |
-| ID thay đổi sau khi đổi tiêu đề | Dùng tiêu đề làm khóa chính | Dùng external ID ổn định của nguồn |
-| Lộ thông tin trong ID | Đưa email, tên hoặc mã nhạy cảm vào ID | Dùng opaque ID và không coi hash là mã hóa |
-| Vector mới không tương thích vector cũ | Trộn model hoặc số chiều khác nhau trong cùng index | Quản lý embedding profile và generation index |
+| Vectors multiply on every import | Generating new UUIDs on every run | Generate deterministic IDs from source key and chunk key |
+| Editing one paragraph changes many chunk IDs | IDs rely only on position or sequence | Use structural anchors and store content hash separately |
+| Two different chunks share the same ID | Hashing based solely on content | Include document ID and positional/structural key |
+| Unable to delete old data | No chunk ID manifest stored or manifest drifted | Maintain a written ID list and reconciliation |
+| Adding the same ID causes duplicate key errors | Adapter does not support upsert as assumed | Check adapter semantics and use an appropriate update flow |
+| Search returns deleted content | Pipeline only adds new data without removing old chunks | Diff old/new ID sets and delete obsolete IDs |
+| ID changes after title edit | Using title as primary key | Use the source's stable external ID |
+| Information leakage in IDs | Putting email, name, or sensitive code in IDs | Use opaque IDs and do not treat hashing as encryption |
+| New vectors incompatible with old vectors | Mixing models or dimensions in the same index | Manage embedding profiles and index generations |
 
-## 11. Nguyên tắc triển khai
+## 11. Implementation Principles
 
-Khi thiết kế định danh cho tài liệu và chunk trong ứng dụng Spring AI, nên:
+When designing identifiers for documents and chunks in a Spring AI application, you should:
 
-- Lấy ID tài liệu từ khóa ổn định của hệ thống nguồn hoặc lưu UUID được cấp một lần.
-- Namespace ID theo tenant và hệ thống nguồn.
-- Tạo chunk ID từ document ID cùng khóa cấu trúc ổn định và phiên bản chunker.
-- Lưu content hash riêng để nhận diện thay đổi nội dung.
-- Lưu source version, chunker version và embedding profile trong manifest hoặc metadata.
-- Cấp ID tường minh cho Document trước khi thêm vào VectorStore.
-- Không giả định add là upsert; kiểm tra hành vi của adapter cụ thể.
-- Duy trì manifest để cập nhật, xóa và phục hồi ingestion.
-- Kiểm thử chạy lại, thay đổi nội dung, xóa nguồn và thay model.
-- Không đưa thông tin bí mật hoặc dữ liệu cá nhân vào ID.
+- Derive document IDs from a stable source-system key or persist a once-issued UUID.
+- Namespace IDs by tenant and source system.
+- Derive chunk IDs from document ID, a stable structural key, and chunker version.
+- Store the content hash separately to detect content changes.
+- Store source version, chunker version, and embedding profile in the manifest or metadata.
+- Provide explicit IDs on Documents before adding them to VectorStore.
+- Never assume add means upsert; verify the specific adapter's behavior.
+- Maintain a manifest for updates, deletions, and ingestion recovery.
+- Test re-runs, content edits, source deletions, and model changes.
+- Never put secrets or personal data inside IDs.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Định danh ổn định là nền tảng để quản lý vòng đời dữ liệu trong hệ thống embeddings và vector store. Tài liệu gốc cần một ID dựa trên danh tính ổn định của nguồn; mỗi chunk cần một ID riêng dựa trên tài liệu gốc và khóa cấu trúc hoặc vị trí được kiểm soát.
+Stable identifiers are the foundation for managing data lifecycles in embedding and vector store systems. Source documents need an ID rooted in a stable source identity; each chunk needs its own ID based on the source document and a controlled structural or positional key.
 
-Chiến lược ID lai thường hữu ích: giữ chunk ID theo danh tính logic, lưu content hash để phát hiện thay đổi, và theo dõi source version, chunker version cùng embedding profile. Trong Spring AI, ứng dụng gắn ID và metadata vào **Document**, sau đó dùng **VectorStore** để thêm, tìm kiếm và xóa theo ID.
+A hybrid ID strategy is often effective: keep chunk IDs aligned with logical identity, store content hashes to detect changes, and track source version, chunker version, and embedding profile. In Spring AI, applications attach IDs and metadata to **Document**, then use **VectorStore** to add, search, and delete by ID.
 
-Khi kết hợp định danh ổn định với manifest, cơ chế đồng bộ có thể chạy lại và quy trình xóa/cập nhật rõ ràng, hệ thống tránh được bản ghi trùng, hạn chế nội dung lỗi thời và kiểm soát chi phí embedding tốt hơn.
+Combining stable identifiers with a manifest, re-runnable synchronization, and clear delete/update workflows prevents duplicate records, limits stale content, and keeps embedding costs under control.

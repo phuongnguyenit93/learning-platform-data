@@ -1,16 +1,16 @@
-# SecurityMockServerConfigurers.csrf cho request WebFlux được bảo vệ
+# SecurityMockServerConfigurers.csrf for Protected WebFlux Requests
 
-> **Chương:** OAuth2 Reactive  
+> **Chapter:** Reactive OAuth2  
 > **Module:** `SPRING_SECURITY_TESTING`  
-> **Mục tiêu:** Kiểm chứng request WebFlux có thay đổi trạng thái được bảo vệ bằng CSRF khi ứng dụng dùng OAuth2/OIDC login hoặc cơ chế xác thực khác. Người học dùng `spring-security-test`, `WebTestClient` và `SecurityMockServerConfigurers.csrf()` để tách lỗi thiếu CSRF khỏi lỗi xác thực/phân quyền; đồng thời hiểu phạm vi của test dùng principal giả và những điều phải kiểm tra qua HTTP thực.
+> **Goal:** Verify that state-changing WebFlux requests are protected by CSRF when the application uses OAuth2/OIDC login or another authentication mechanism. Learners use `spring-security-test`, `WebTestClient`, and `SecurityMockServerConfigurers.csrf()` to separate missing-CSRF errors from authentication/authorization errors, while understanding the scope of tests using mock principals and what must be verified over real HTTP.
 
-## 1. Vì sao đăng nhập OAuth2 thành công mà POST vẫn bị từ chối?
+## 1. Why Does a Successful OAuth2 Login Still Get POST Rejected?
 
-Trong ứng dụng WebFlux, một người dùng đã hoàn tất OAuth2/OIDC login thường được nhận diện qua phiên web và cookie. Trình duyệt tự gửi cookie phiên đến website khi phát request phù hợp, kể cả trong một số tình huống bị website khác dẫn dụ gửi request. Nếu ứng dụng nhận một thao tác thay đổi dữ liệu chỉ dựa vào cookie đăng nhập, kẻ tấn công có thể tìm cách lợi dụng trạng thái đăng nhập của nạn nhân để thực hiện **Cross-Site Request Forgery (CSRF)**.
+In a WebFlux application, a user who has completed OAuth2/OIDC login is typically recognized via a web session and cookie. Browsers automatically send session cookies to a site on matching requests, including scenarios tricked by another website into issuing requests. If an application accepts a state-changing action based solely on the login cookie, an attacker could exploit the victim's logged-in state to perform **Cross-Site Request Forgery (CSRF)**.
 
-Vì thế, khi Spring Security WebFlux bật CSRF, request như `POST`, `PUT`, `PATCH` và `DELETE` phải thỏa điều kiện CSRF **ngoài** điều kiện đăng nhập và phân quyền. Trong test, một principal OAuth2 được giả lập đã đăng nhập bằng `mockOAuth2Login()` có thể đáp ứng authentication, nhưng request POST vẫn nhận `403 Forbidden` nếu thiếu CSRF token.
+Therefore, when Spring Security WebFlux enables CSRF, requests such as `POST`, `PUT`, `PATCH`, and `DELETE` must satisfy CSRF checks **in addition to** login and authorization checks. In tests, an OAuth2 principal simulated as logged in with `mockOAuth2Login()` satisfies authentication, yet a POST request still receives `403 Forbidden` if a CSRF token is missing.
 
-Giải pháp cho **bài test nhánh thành công** là dùng đúng test helper:
+The solution for **the happy-path test** is using the right test helper:
 
 ```java
 client.mutateWith(SecurityMockServerConfigurers.mockOAuth2Login())
@@ -21,56 +21,56 @@ client.mutateWith(SecurityMockServerConfigurers.mockOAuth2Login())
     .expectStatus().isNoContent();
 ```
 
-Đoạn này giả định endpoint tồn tại, principal có đủ quyền và các phụ thuộc nghiệp vụ được chuẩn bị để trả `204 No Content`. `csrf()` chỉ bổ sung CSRF token hợp lệ **cho request kiểm thử được cấu hình theo Spring Security Test**, không tự chứng minh rằng trình duyệt thực đã nhận và gửi token đúng quy trình.
+This snippet assumes the endpoint exists, the principal holds sufficient permissions, and business dependencies are set up to return `204 No Content`. `csrf()` only adds a valid CSRF token **for a test request configured via Spring Security Test**; it does not prove that a real browser received and submitted the token properly.
 
-### 1.1. Ba điều kiện độc lập cần kiểm chứng
+### 1.1. Three Independent Conditions to Verify
 
-| Câu hỏi | Cơ chế Spring Security | Minh chứng trong test |
+| Question | Spring Security Mechanism | Evidence in Tests |
 | --- | --- | --- |
-| **Ai đang gửi request?** | Authentication, `SecurityContext`, OAuth2/OIDC login | `mockOAuth2Login()`, `mockOidcLogin()` hoặc login HTTP thật |
-| **Người đó được làm gì?** | Authorization trong `SecurityWebFilterChain`, có thể thêm reactive method security | Đủ role/scope → cho phép; thiếu role/scope → `403` |
-| **Request thay đổi trạng thái có đến từ nguồn hợp lệ theo cơ chế CSRF?** | `CsrfWebFilter` cùng `ServerCsrfTokenRepository` | Thiếu/sai token → `403`; token hợp lệ → đi tiếp đến bước phân quyền/nghiệp vụ |
+| **Who is sending the request?** | Authentication, `SecurityContext`, OAuth2/OIDC login | `mockOAuth2Login()`, `mockOidcLogin()`, or real HTTP login |
+| **What are they allowed to do?** | Authorization in `SecurityWebFilterChain`, plus optional reactive method security | Sufficient role/scope → allowed; missing role/scope → `403` |
+| **Did the state-changing request come from a CSRF-valid source?** | `CsrfWebFilter` with `ServerCsrfTokenRepository` | Missing/invalid token → `403`; valid token → proceeds to authorization/business logic |
 
-Một kết quả `403` đơn lẻ chưa cho biết request bị chặn bởi CSRF hay authorization. Cần điều khiển các biến kiểm thử để biết chính xác hàng rào nào hoạt động.
+A single `403` result alone does not tell whether the request was blocked by CSRF or authorization. Control the test variables so you know which barrier actually triggered.
 
-### 1.2. Luồng xử lý minh họa
+### 1.2. Illustrative Processing Flow
 
 ```mermaid
 flowchart TD
-    A["WebTestClient POST /api/documents/doc-7"] --> B["WebFilterChain với Spring Security"]
-    B --> C{"CSRF token hợp lệ<br/>theo cấu hình?"}
-    C -->|Không| D["403 Forbidden<br/>không gọi controller"]
-    C -->|Có| E{"Authentication có sẵn<br/>và hợp lệ?"}
-    E -->|Không| F["Entry point<br/>401 hoặc 302 tùy cơ chế"]
-    E -->|Có| G{"Có ROLE_EDITOR?"}
-    G -->|Không| H["403 Forbidden"]
-    G -->|Có| I["Controller gọi DocumentGateway"]
+    A["WebTestClient POST /api/documents/doc-7"] --> B["WebFilterChain with Spring Security"]
+    B --> C{"CSRF token valid<br/>per configuration?"}
+    C -->|No| D["403 Forbidden<br/>controller not called"]
+    C -->|Yes| E{"Authentication present<br/>and valid?"}
+    E -->|No| F["Entry point<br/>401 or 302 depending on mechanism"]
+    E -->|Yes| G{"Has ROLE_EDITOR?"}
+    G -->|No| H["403 Forbidden"]
+    G -->|Yes| I["Controller calls DocumentGateway"]
     I --> J["204 No Content"]
 ```
 
-Sơ đồ là mô hình suy luận cho endpoint ví dụ. Thứ tự thực thi các WebFilter, exception handler và kết quả request cụ thể phụ thuộc cấu hình; chẳng hạn POST thiếu CSRF có thể bị `403` trước khi kiểm tra danh tính. Vì vậy muốn test authorization của POST, **hãy cấp CSRF hợp lệ** trước rồi cố ý thay đổi role.
+The diagram is a mental model for the sample endpoint. Exact WebFilter execution order, exception handlers, and concrete request outcomes depend on configuration; for example, a POST missing CSRF may get `403` before identity is checked. Thus, when testing POST authorization, **supply a valid CSRF token first**, then intentionally vary the role.
 
-## 2. CSRF trong WebFlux và OAuth2/OIDC liên quan như thế nào?
+## 2. How Do CSRF in WebFlux and OAuth2/OIDC Relate?
 
-Spring Security WebFlux áp dụng bảo vệ CSRF mặc định cho các phương thức HTTP không được coi là an toàn. Thông thường, `GET`, `HEAD`, `OPTIONS` và `TRACE` không bị CSRF matcher mặc định yêu cầu token; `POST`, `PUT`, `PATCH`, `DELETE` thì có. Đây là quy tắc mặc định, có thể được tùy chỉnh qua `ServerHttpSecurity.csrf(...)`.
+Spring Security WebFlux enables CSRF protection by default for HTTP methods not considered safe. Normally, `GET`, `HEAD`, `OPTIONS`, and `TRACE` are not required by the default CSRF matcher to carry a token; `POST`, `PUT`, `PATCH`, and `DELETE` are. This is the default rule and can be customized via `ServerHttpSecurity.csrf(...)`.
 
-| Tình huống | CSRF thường có ý nghĩa gì? | Cần kiểm tra |
+| Scenario | What Does CSRF Usually Mean? | What to Verify |
 | --- | --- | --- |
-| OAuth2/OIDC login dùng session cookie và form | Trình duyệt có ambient credentials, nên request thay đổi trạng thái cần chống CSRF | CSRF token repository, header/parameter, cookie/session và HTTP status |
-| API dùng cookie/session sau OAuth2 login | Có nguy cơ CSRF tương tự web app | Không tắt CSRF chỉ để test xanh |
-| Resource Server chỉ chấp nhận Bearer token trong `Authorization` header, không dùng cookie để xác thực | Không có cùng cơ chế tự gửi credential của trình duyệt trong nhiều thiết kế | Có thể có chính sách CSRF khác; phải phân tích kiến trúc thực |
-| API chấp nhận cả cookie phiên lẫn Bearer JWT | Cookie vẫn có thể tạo bề mặt CSRF | Kiểm tra riêng từng SecurityWebFilterChain và authentication mechanism |
-| OAuth2 authorization-code callback từ IdP | Có kiểm tra `state`, và OIDC có thể kiểm tra `nonce` | Không đánh đồng `state/nonce` với Spring CSRF token cho POST |
+| OAuth2/OIDC login using session cookies and forms | Browser holds ambient credentials, so state-changing requests need CSRF protection | CSRF token repository, header/parameter, cookie/session, and HTTP status |
+| API using cookies/sessions after OAuth2 login | Carries similar CSRF risk to web apps | Do not disable CSRF just to make tests pass |
+| Resource Server accepting only Bearer tokens in `Authorization` header, no cookie auth | Lacks browser automatic credential submission in many designs | May have a different CSRF policy; analyze the actual architecture |
+| API accepting both session cookies and Bearer JWTs | Cookies can still create a CSRF surface | Test each `SecurityWebFilterChain` and authentication mechanism separately |
+| OAuth2 authorization-code callback from IdP | Checks `state`, and OIDC may check `nonce` | Do not equate `state`/`nonce` with Spring's POST CSRF token |
 
-**CSRF token, OAuth2 `state` và OIDC `nonce` là những giá trị khác nhau.** `state` giúp ràng buộc authorization response với request đăng nhập ban đầu; `nonce` giúp ràng buộc ID Token trong OIDC theo flow tương ứng; CSRF token của `CsrfWebFilter` kiểm soát request HTTP thay đổi trạng thái của ứng dụng. Gọi `csrf()` trong WebTestClient không kiểm thử việc tạo/kiểm tra OAuth2 `state`, PKCE, callback hay xác minh chữ ký ID Token.
+**CSRF tokens, OAuth2 `state`, and OIDC `nonce` are different values.** `state` binds the authorization response to the initial login request; `nonce` binds the OIDC ID Token in its flow; `CsrfWebFilter`'s CSRF token guards state-changing HTTP requests to the application. Calling `csrf()` in `WebTestClient` does not test generating/checking OAuth2 `state`, PKCE, callbacks, or ID Token signature verification.
 
-Vì callback OAuth2 thường là `GET /login/oauth2/code/{registrationId}`, nó không được kiểm tra theo mặc định giống một POST nghiệp vụ; Spring Security có các cơ chế kiểm tra tính nhất quán của OAuth2/OIDC riêng. Không nên tự dùng kết quả test `csrf()` để kết luận login callback an toàn.
+Because the OAuth2 callback is usually `GET /login/oauth2/code/{registrationId}`, it is not checked by default like a business POST; Spring Security provides dedicated OAuth2/OIDC consistency checks. Never use `csrf()` test results to conclude a login callback is secure.
 
-## 3. Cấu hình WebFlux để kiểm tra CSRF thật
+## 3. Configuring WebFlux to Test Real CSRF
 
-### 3.1. Dependency
+### 3.1. Dependencies
 
-Ví dụ Gradle cho ứng dụng Spring Boot 3.x / Spring Security 6.x:
+Gradle example for Spring Boot 3.x / Spring Security 6.x applications:
 
 ```groovy
 dependencies {
@@ -84,9 +84,9 @@ dependencies {
 }
 ```
 
-Nếu sử dụng `@MockitoBean` trong các ví dụ bên dưới, cần Spring Framework 6.2+ (thường đi cùng Spring Boot 3.4+); với dự án cũ hơn dùng `@MockBean` tương ứng. Sử dụng phiên bản dependency do Spring Boot quản lý để tránh lệch API test giữa các module.
+If using `@MockitoBean` in the examples below, you need Spring Framework 6.2+ (typically paired with Spring Boot 3.4+); on older projects, use `@MockBean` accordingly. Use dependency versions managed by Spring Boot to avoid test API mismatches across modules.
 
-### 3.2. SecurityWebFilterChain dùng OAuth2 Login và giữ CSRF
+### 3.2. SecurityWebFilterChain Using OAuth2 Login and Keeping CSRF
 
 ```java
 @Configuration
@@ -108,9 +108,9 @@ class ReactiveSecurityConfiguration {
 }
 ```
 
-Trong cấu hình này, CSRF được bật; khai báo `csrf(Customizer.withDefaults())` nhằm nêu rõ ý đồ. Ứng dụng dùng `oauth2Login()` phải có cấu hình `ReactiveClientRegistrationRepository` hợp lệ. Với request thực, người dùng chưa đăng nhập có thể được chuyển hướng về trang đăng nhập hoặc authorization endpoint; không mặc định `401` như một Resource Server chỉ dùng Bearer token.
+In this configuration, CSRF is enabled; declaring `csrf(Customizer.withDefaults())` states the intent explicitly. An application using `oauth2Login()` must have a valid `ReactiveClientRegistrationRepository` configured. For real requests, unauthenticated users may be redirected to the login page or authorization endpoint; do not assume `401` like a Bearer-only Resource Server.
 
-Ví dụ registration tối thiểu phục vụ cấu hình test; endpoint IdP dùng tên miền giả, không được gọi trong các test có `mockOAuth2Login()`:
+Minimal registration example for test setup; the IdP endpoints use dummy domains and are not called in tests using `mockOAuth2Login()`:
 
 ```java
 @TestConfiguration(proxyBeanMethods = false)
@@ -140,11 +140,11 @@ class OAuth2TestClients {
 }
 ```
 
-Đây là registration OAuth2 dùng cho test, không phải OIDC discovery thực. Nếu ứng dụng đã có một `ReactiveClientRegistrationRepository` được cấu hình, không tạo bean cạnh tranh; chỉ thay endpoint/registration bằng cấu hình test phù hợp. Các thông số client ID/secret trong ví dụ chỉ là dữ liệu giả.
+This is an OAuth2 registration for tests, not real OIDC discovery. If the application already configures a `ReactiveClientRegistrationRepository`, do not create a competing bean; swap endpoints/registrations via appropriate test configuration. Client ID/secret values in this example are dummy data only.
 
-### 3.3. Controller và dependency nghiệp vụ
+### 3.3. Controller and Business Dependency
 
-Ví dụ API cập nhật tài liệu trong WebFlux. Chúng ta muốn chứng minh request bị chặn **trước** khi lưu:
+Example document-update API in WebFlux. We want to prove the request is blocked **before** saving:
 
 ```java
 public record UpdateDocumentRequest(String content) {}
@@ -180,15 +180,15 @@ class DocumentController {
 }
 ```
 
-Ứng dụng thật cần một implementation của `DocumentGateway`. Trong integration test, mock đúng bean này và giữ controller, WebFlux handler mapping, `SecurityWebFilterChain` và `CsrfWebFilter` thật. Nếu cố ý tắt filter hoặc chỉ gọi thẳng phương thức `update(...)`, bài test không chứng minh được CSRF.
+A real application requires an implementation of `DocumentGateway`. In integration tests, mock just this bean while keeping the real controller, WebFlux handler mapping, `SecurityWebFilterChain`, and `CsrfWebFilter`. Disabling filters or calling `update(...)` directly proves nothing about CSRF.
 
-## 4. Cấu hình WebTestClient với Spring Security Test
+## 4. Configuring WebTestClient with Spring Security Test
 
-Với client bind vào application context, phải áp dụng Spring Security test configurer:
+For a client bound to the application context, apply the Spring Security test configurer:
 
 ```java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
-@Import(OAuth2TestClients.class) // Chỉ khi cần test registration riêng.
+@Import(OAuth2TestClients.class) // Only when needing a dedicated test registration.
 class ReactiveOAuth2CsrfIT {
 
     @Autowired ApplicationContext applicationContext;
@@ -208,9 +208,9 @@ class ReactiveOAuth2CsrfIT {
 }
 ```
 
-Cấu trúc ví dụ đặt `ReactiveSecurityConfiguration` và `DocumentController` trong ứng dụng được `@SpringBootTest` nạp. Các phương thức test ở phần sau nằm trong cùng lớp `ReactiveOAuth2CsrfIT` này. Nếu ứng dụng đã có registration thật thì không cần `@Import(OAuth2TestClients.class)`; bản demo dùng nó để giữ test không phụ thuộc nhà cung cấp OAuth2 bên ngoài.
+This example assumes `ReactiveSecurityConfiguration` and `DocumentController` are loaded in the `@SpringBootTest` application. The test methods below live inside this same `ReactiveOAuth2CsrfIT` class. If the app already defines a real registration, `@Import(OAuth2TestClients.class)` is unnecessary; the demo uses it to keep tests independent of external OAuth2 providers.
 
-`springSecurity()` kết nối Spring Security WebFilters và các test mutator với WebTestClient; `csrf()` là mutator giúp thiết lập token phù hợp cho request. Hai API có nhiệm vụ khác nhau:
+`springSecurity()` connects Spring Security WebFilters and test mutators to `WebTestClient`; `csrf()` is the mutator that attaches an appropriate token to the request. The two APIs have distinct responsibilities:
 
 ```java
 WebTestClient securedClient = WebTestClient
@@ -223,9 +223,9 @@ WebTestClient csrfEnabledClient =
     securedClient.mutateWith(SecurityMockServerConfigurers.csrf());
 ```
 
-Không cần dùng thêm `csrf()` với request GET chỉ để làm test pass. Cũng không nên gọi `mutateWith(csrf())` trên một client dùng chung toàn bộ test nếu còn muốn có test kiểm tra **thiếu CSRF**; mỗi nhánh nên cấu hình request/client theo ý định.
+Do not add `csrf()` to GET requests just to make tests pass. Likewise, do not call `mutateWith(csrf())` on a shared client across all tests if you still want tests checking **missing CSRF**; configure each request/client according to its intent.
 
-### 4.1. Các static import giúp ví dụ ngắn hơn
+### 4.1. Static Imports for Shorter Examples
 
 ```java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.springSecurity;
@@ -234,22 +234,22 @@ import static org.springframework.security.test.web.reactive.server.SecurityMock
 import static org.mockito.Mockito.*;
 ```
 
-Các class còn lại gồm `ApplicationContext`, `WebTestClient`, `MediaType`, `SimpleGrantedAuthority`, `Mono`, các annotation Spring Boot Test và JUnit Jupiter. Tên import cụ thể có thể khác theo phiên bản Spring Security; hãy dùng bộ dependency test đồng nhất với ứng dụng.
+Remaining classes include `ApplicationContext`, `WebTestClient`, `MediaType`, `SimpleGrantedAuthority`, `Mono`, Spring Boot Test annotations, and JUnit Jupiter. Exact import names may differ by Spring Security version; keep test dependencies consistent with the application.
 
-## 5. Ma trận bốn ca POST: CSRF và role tách biệt
+## 5. Four-Case POST Matrix: Separating CSRF and Roles
 
-Giả sử người dùng vừa đăng nhập OAuth2, resource `POST /api/documents/doc-7` yêu cầu `ROLE_EDITOR` và CSRF token. Trong test, `mockOAuth2Login()` thiết lập authentication đã đăng nhập và có thể chỉ định authorities.
+Suppose a user has just logged in via OAuth2, and `POST /api/documents/doc-7` requires `ROLE_EDITOR` plus a CSRF token. In tests, `mockOAuth2Login()` establishes logged-in authentication and can assign authorities.
 
-| Danh tính OAuth2 giả lập | CSRF token | Kết quả | `DocumentGateway.update(...)` |
+| Mock OAuth2 Identity | CSRF Token | Outcome | `DocumentGateway.update(...)` |
 | --- | --- | --- | --- |
-| Có `ROLE_EDITOR` | Thiếu | `403` | Không được gọi |
-| Có `ROLE_VIEWER`, thiếu `ROLE_EDITOR` | Hợp lệ | `403` | Không được gọi |
-| Có `ROLE_EDITOR` | Hợp lệ | `204` | Gọi đúng một lần |
-| Chưa đăng nhập | Hợp lệ | Bị từ chối hoặc redirect theo entry point | Không được gọi |
+| Has `ROLE_EDITOR` | Missing | `403` | Not called |
+| Has `ROLE_VIEWER`, lacks `ROLE_EDITOR` | Valid | `403` | Not called |
+| Has `ROLE_EDITOR` | Valid | `204` | Called exactly once |
+| Not logged in | Valid | Rejected or redirected per entry point | Not called |
 
-Để giữ test rõ ràng, các phương thức dưới đây dùng body cố định và mock dependency nghiệp vụ. Gắn `@MockitoBean DocumentGateway gateway` vào lớp test như mục 4.
+To keep tests crisp, the methods below use a fixed body and mock the business dependency. Add `@MockitoBean DocumentGateway gateway` to the test class as in section 4.
 
-### 5.1. Đã đăng nhập và đủ role nhưng thiếu CSRF: 403
+### 5.1. Logged In with Required Role, Missing CSRF: 403
 
 ```java
 @Test
@@ -267,9 +267,9 @@ void editorWithoutCsrfIsForbidden() {
 }
 ```
 
-Test này giữ authentication và authorization đúng, cố ý bỏ CSRF. Assertion `verifyNoInteractions(gateway)` giúp phát hiện tình huống controller vô tình thực thi side effect dù response trả `403`. Không cần mock CSRF filter; phải để filter thật từ application context xử lý.
+This test keeps authentication and authorization valid while intentionally omitting CSRF. `verifyNoInteractions(gateway)` catches cases where the controller accidentally executes side effects despite returning `403`. Never mock the CSRF filter; let the real filter from the application context run.
 
-### 5.2. CSRF đúng nhưng thiếu quyền: 403
+### 5.2. Valid CSRF, Insufficient Role: 403
 
 ```java
 @Test
@@ -288,9 +288,9 @@ void viewerWithCsrfIsForbiddenByAuthorization() {
 }
 ```
 
-Ở đây token CSRF hợp lệ nên có thể quy kết việc bị chặn cho chính sách thiếu `ROLE_EDITOR`, miễn là các điều kiện test khác đúng. Nếu bỏ `mutateWith(csrf())`, test vẫn có thể trả `403` nhưng sẽ không thực sự chứng minh được authorization.
+Here the CSRF token is valid, so the block can be attributed to lacking `ROLE_EDITOR`, provided all other test conditions hold. If you remove `mutateWith(csrf())`, the test still returns `403`, yet fails to prove authorization works.
 
-### 5.3. Đủ role và CSRF hợp lệ: 204
+### 5.3. Required Role and Valid CSRF: 204
 
 ```java
 @Test
@@ -312,9 +312,9 @@ void editorWithCsrfCanUpdateDocument() {
 }
 ```
 
-Đây là **đường thành công bắt buộc** trong ma trận. Nếu chỉ có các test âm tính, ứng dụng chặn tất cả request vẫn có thể cho kết quả xanh. Ca thành công chứng minh principal, CSRF, role matcher và handler có thể phối hợp để thực thi nghiệp vụ.
+This is the **mandatory happy path** in the matrix. With only negative tests, an application that blocks every request would still pass. The happy path proves principal, CSRF, role matcher, and handler cooperate to run business logic.
 
-### 5.4. Chưa đăng nhập nhưng có CSRF hợp lệ
+### 5.4. Not Logged In, Valid CSRF
 
 ```java
 @Test
@@ -331,11 +331,11 @@ void anonymousCannotUpdateEvenWithCsrf() {
 }
 ```
 
-Với cấu hình OAuth2 Login dành cho ứng dụng web, entry point có thể chuyển hướng (thường `302`) tới trang đăng nhập hoặc authorization endpoint. Nếu cấu hình thực có nhiều client registrations, API entry point riêng hoặc custom exception handler, kết quả có thể khác. Hãy thay assertion theo hợp đồng thực tế; điều quan trọng là người chưa xác thực **không được cập nhật tài liệu**. Khi muốn test authentication failure của Bearer Resource Server, dùng chain riêng và kỳ vọng `401` theo cơ chế Bearer.
+With an OAuth2 Login configuration meant for web apps, the entry point may redirect (typically `302`) to the login page or authorization endpoint. If the real configuration has multiple client registrations, a custom API entry point, or a custom exception handler, outcomes may vary. Assert per the actual contract; what matters is that an unauthenticated user **cannot update the document**. To test Bearer Resource Server authentication failure, use a separate chain and expect `401` per the Bearer mechanism.
 
-## 6. Kiểm chứng GET và các phương thức HTTP khác
+## 6. Verifying GET and Other HTTP Methods
 
-`GET` được thiết kế cho thao tác đọc không có side effect và không thuộc tập phương thức bị yêu cầu CSRF token mặc định. Do đó, test quyền đọc không cần `csrf()`:
+`GET` is designed for read-only operations with no side effects and is excluded from the methods requiring a CSRF token by default. Thus, read-permission tests do not need `csrf()`:
 
 ```java
 @Test
@@ -361,24 +361,24 @@ void viewerCannotReadDocumentDespiteSafeHttpMethod() {
 }
 ```
 
-Điểm cần hiểu: **không yêu cầu CSRF không có nghĩa bỏ qua authentication và authorization**. Một GET có thể được miễn CSRF theo phương thức nhưng vẫn đòi `ROLE_READER`. Ngược lại, dù là GET, ứng dụng không nên dùng nó để thay đổi dữ liệu; thiết kế sai HTTP semantics làm suy yếu giả định bảo vệ CSRF.
+Key insight: **not requiring CSRF does not mean bypassing authentication and authorization**. A GET may be exempt from CSRF by method yet still require `ROLE_READER`. Conversely, even for GET, an application should never use it to mutate state; violating HTTP semantics undermines CSRF protection assumptions.
 
-Với `PUT`, `PATCH`, `DELETE`, thêm test tương ứng khi ứng dụng cho phép các method này. Chúng thường cần CSRF theo matcher mặc định; test phải cung cấp token cho nhánh được phép và cố ý bỏ token cho nhánh bảo vệ. Các ngoại lệ như HTTP OPTIONS preflight cần được kiểm tra theo cấu hình CORS và security thực.
+For `PUT`, `PATCH`, and `DELETE`, add corresponding tests when the app allows those methods. They usually require CSRF under the default matcher; tests must supply a token for the allowed branch and omit it for the protection branch. Exceptions like HTTP OPTIONS preflight should be verified against actual CORS and security configuration.
 
-## 7. Kết hợp @WithMockUser, mockOidcLogin và mockJwt
+## 7. Combining @WithMockUser, mockOidcLogin, and mockJwt
 
-`csrf()` không phụ thuộc principal nhất thiết phải là OAuth2. Nó mô phỏng một phần riêng của bảo vệ HTTP; có thể kết hợp với các công cụ mô phỏng danh tính khác của `spring-security-test`.
+`csrf()` does not require the principal to be OAuth2. It simulates a separate slice of HTTP protection and combines cleanly with other `spring-security-test` identity helpers.
 
-| Công cụ | Danh tính được đặt vào test | Khi nào thích hợp | Giới hạn |
+| Tool | Identity Placed in Test | When Appropriate | Limitation |
 | --- | --- | --- | --- |
-| `@WithMockUser(roles = "EDITOR")` | `Authentication` kiểu user chuẩn của Spring Security | Chỉ cần xác minh role và CSRF | Không chạy OAuth2/OIDC login, không tạo OAuth2 principal |
-| `mockUser("lan").roles("EDITOR")` | User giả theo WebTestClient | Cần đổi user theo request | Không kiểm chứng credential |
-| `mockOAuth2Login()` | OAuth2 login principal giả lập | Endpoint đọc OAuth2 attributes hoặc authority từ login | Không chạy authorization-code callback/token exchange |
-| `mockOidcLogin()` | OIDC principal, ID Token/UserInfo giả lập | Endpoint cần `OidcUser` và claims OIDC | Không xác minh chữ ký ID Token hoặc nonce thật |
-| `mockJwt()` | Principal/authorities dạng JWT cho resource server | Test quyền theo JWT claims hoặc `SCOPE_...` | Không parse Bearer header hoặc xác minh JWT ký thật |
-| `csrf()` | CSRF token hợp lệ cho request test | POST/PUT/PATCH/DELETE có CSRF enabled | Không chứng minh trình duyệt lấy/gửi CSRF token đúng |
+| `@WithMockUser(roles = "EDITOR")` | Standard Spring Security user `Authentication` | Only verifying roles and CSRF | Does not run OAuth2/OIDC login, does not create an OAuth2 principal |
+| `mockUser("lan").roles("EDITOR")` | WebTestClient mock user | Need to switch users per request | Does not verify credentials |
+| `mockOAuth2Login()` | Mock OAuth2 login principal | Endpoints reading OAuth2 attributes or login authorities | Does not run authorization-code callback/token exchange |
+| `mockOidcLogin()` | Mock OIDC principal, ID Token/UserInfo | Endpoints needing `OidcUser` and OIDC claims | Does not verify real ID Token signature or nonce |
+| `mockJwt()` | JWT-style principal/authorities for resource server | Testing permissions by JWT claims or `SCOPE_...` | Does not parse Bearer header or verify a real signed JWT |
+| `csrf()` | Valid CSRF token for test request | POST/PUT/PATCH/DELETE with CSRF enabled | Does not prove the browser properly fetches/sends CSRF tokens |
 
-### 7.1. Dùng @WithMockUser khi chỉ quan tâm HTTP policy
+### 7.1. Using @WithMockUser When Only HTTP Policy Matters
 
 ```java
 @Test
@@ -399,11 +399,11 @@ void mockUserCanUpdateWhenCsrfIsPresent() {
 }
 ```
 
-Test này giả định Spring TestContext có Spring Security Test listener và hỗ trợ Reactor Context. Ưu điểm là ngắn; hạn chế là principal mặc định không phải `OAuth2User`/`OidcUser`. Nếu controller cần `@AuthenticationPrincipal OidcUser` hoặc ép kiểu custom principal, hãy chọn `mockOidcLogin()` thay vì `@WithMockUser`.
+This test assumes Spring TestContext has the Spring Security Test listener and Reactor Context support. Its advantage is brevity; its limitation is that the default principal is not `OAuth2User`/`OidcUser`. If a controller requires `@AuthenticationPrincipal OidcUser` or casts to a custom principal, choose `mockOidcLogin()` instead of `@WithMockUser`.
 
-### 7.2. Khi controller cần OidcUser
+### 7.2. When the Controller Requires OidcUser
 
-Ví dụ một test OIDC có thể dùng:
+An OIDC test can use:
 
 ```java
 client.mutateWith(
@@ -418,11 +418,11 @@ client.mutateWith(
     .expectStatus().isNoContent();
 ```
 
-Ví dụ này giả định gateway được mock để trả `Mono.empty()`. `mockOidcLogin()` chuẩn bị danh tính OIDC cho kiểm thử authorization; nó không đi qua redirect, không kiểm tra `state` hay `nonce` trong callback và không tự gọi UserInfo endpoint.
+This example assumes the gateway is mocked to return `Mono.empty()`. `mockOidcLogin()` prepares an OIDC identity for authorization testing; it does not follow redirects, validate `state` or `nonce` in callbacks, or call the UserInfo endpoint.
 
-### 7.3. Nếu endpoint nhận Bearer JWT thì sao?
+### 7.3. What If the Endpoint Accepts a Bearer JWT?
 
-Trong một Resource Server Reactive, có thể dùng:
+In a Reactive Resource Server, you can use:
 
 ```java
 client.mutateWith(
@@ -434,47 +434,47 @@ client.mutateWith(
     .exchange();
 ```
 
-Đây chỉ là mảnh minh họa hai mutator; để assert status cần cấu hình resource server matcher cho `SCOPE_docs:write` và body/handler phù hợp. Một **API chỉ dùng Bearer token** thường có lựa chọn CSRF khác với ứng dụng OAuth2 login dựa vào cookie; nếu CSRF đã bị tắt trong chain API, `csrf()` không còn là điều kiện cần. Nhưng nếu cùng endpoint cũng chấp nhận session cookie, không nên suy ra rằng cứ có Bearer token là bỏ CSRF cho tất cả trường hợp.
+This snippet only illustrates combining the two mutators; to assert statuses, configure a resource server matcher for `SCOPE_docs:write` along with a fitting body/handler. A **Bearer-token-only API** typically makes a different CSRF choice than a cookie-based OAuth2 login app; if CSRF is disabled on the API chain, `csrf()` is no longer required. However, if the same endpoint also accepts session cookies, do not assume the presence of Bearer tokens removes CSRF across all cases.
 
-Muốn xác minh JWT thực, gửi header `Authorization: Bearer` với token ký thật và dùng `ReactiveJwtDecoder` phù hợp; `mockJwt()` chỉ giúp test authorization sau khi đã có danh tính giả lập.
+To verify real JWTs, send an `Authorization: Bearer` header with a real signed token using a matching `ReactiveJwtDecoder`; `mockJwt()` only tests authorization once a mock identity exists.
 
-## 8. Test helper csrf() thực sự kiểm chứng điều gì?
+## 8. What Does the csrf() Test Helper Actually Verify?
 
-`SecurityMockServerConfigurers.csrf()` được thiết kế để request của `WebTestClient` có CSRF token hợp lệ trong môi trường Spring Security Test. Nó giúp test đi qua `CsrfWebFilter` khi filter yêu cầu token, từ đó kiểm thử controller/authorization ở cấp WebFlux mà không phải tự quản lý chi tiết cookie và token repository trong mỗi bài.
+`SecurityMockServerConfigurers.csrf()` is designed to give a `WebTestClient` request a valid CSRF token inside the Spring Security Test environment. It lets tests pass through `CsrfWebFilter` when the filter requires a token, allowing WebFlux controller/authorization tests without manually managing cookies and token repositories in every test.
 
-Nó chứng minh:
+It proves:
 
-1. Với CSRF được cấu hình, nhánh request có token hợp lệ có thể vượt qua kiểm tra này.
-2. Khi cố ý không cung cấp token, request thay đổi trạng thái bị chặn nếu CSRF matcher áp dụng.
-3. Các kiểm tra khác (role, authentication và nghiệp vụ) vẫn có thể được kiểm chứng khi đã bổ sung CSRF hợp lệ.
+1. With CSRF configured, requests carrying a valid token pass this check.
+2. When no token is supplied, state-changing requests are blocked if the CSRF matcher applies.
+3. Other checks (roles, authentication, and business logic) can still be verified once valid CSRF is supplied.
 
-Nó **chưa** chứng minh:
+It **does not** prove:
 
-- Token được tạo và expose đúng cách cho trình duyệt, ví dụ cookie CSRF hoặc render trang chứa token.
-- Trình duyệt giữ session, đọc token, gắn header/parameter và gửi lại đúng trong nhiều HTTP request.
-- Token sai, bị thay đổi, thuộc phiên khác hoặc bị replay trong các ngữ cảnh đặc biệt sẽ bị xử lý theo hợp đồng tùy chỉnh.
-- OAuth2 `state`, PKCE, OIDC `nonce` và authorization-code callback hoạt động đúng.
-- JWT được ký/giải mã thật hoặc IdP bên ngoài đã xác thực người dùng.
+- That tokens are generated and exposed properly to the browser, e.g., CSRF cookies or tokens rendered in pages.
+- That the browser preserves the session, reads the token, sets the header/parameter, and resends it across multiple HTTP requests.
+- That invalid, tampered, cross-session, or replayed tokens in special contexts are handled per a custom contract.
+- That OAuth2 `state`, PKCE, OIDC `nonce`, and authorization-code callbacks work properly.
+- That real JWTs are signed/decoded or an external IdP authenticated the user.
 
-Nếu những hành vi trên là yêu cầu của sản phẩm, phải thêm integration test cấp HTTP/session tương ứng. Với CSRF token tùy chỉnh, nên kiểm tra chính `ServerCsrfTokenRepository` và cách giao diện gửi token.
+If those behaviors are product requirements, add corresponding HTTP/session-level integration tests. With custom CSRF tokens, test `ServerCsrfTokenRepository` directly and verify how the UI sends the token.
 
-### 8.1. Test một CSRF token sai
+### 8.1. Testing an Invalid CSRF Token
 
-Test âm tính cơ bản chỉ cần bỏ token. Để kiểm chứng token **không hợp lệ**, có thể tạo một phiên và token server-side thực theo `ServerCsrfTokenRepository` của ứng dụng, sau đó gửi header/parameter với giá trị bị thay đổi trong cùng phiên:
+A basic negative test just omits the token. To verify an **invalid** token, establish a real server-side session and token via the app's `ServerCsrfTokenRepository`, then send a header/parameter with a modified value in that same session:
 
 ```text
-1. Gửi GET để ứng dụng phát sinh/đưa CSRF token theo contract test.
-2. Giữ cookie/phiên cần thiết trong WebTestClient.
-3. Gửi POST kèm CSRF token đã bị chỉnh sửa một ký tự.
-4. Kỳ vọng 403 và xác nhận service không bị gọi.
-5. Gửi lại với token hợp lệ để có đường thành công đối chiếu.
+1. Send GET so the app generates/exposes a CSRF token per test contract.
+2. Preserve the required cookie/session in WebTestClient.
+3. Send POST with the CSRF token altered by one character.
+4. Expect 403 and verify the service is not invoked.
+5. Resend with the valid token as a passing control case.
 ```
 
-Chi tiết bước 1 phụ thuộc nơi ứng dụng expose `Mono<CsrfToken>` và repository dùng (ví dụ WebSession hay cookie-based). **Không tự tạo giá trị giả rồi khẳng định đó là token sai** nếu test chưa dựng trạng thái CSRF server-side tương ứng. Một số phiên bản/thiết lập dùng cơ chế che giấu hoặc trao đổi token qua cookie/header, nên phải kiểm tra đúng hợp đồng đang triển khai.
+Details of step 1 depend on where the app exposes `Mono<CsrfToken>` and which repository it uses (e.g., WebSession vs. cookie-based). **Do not invent a fake string and claim it tests a wrong token** if the test never created the corresponding server-side CSRF state. Some versions/setups use token masking or cookie/header exchange, so verify against the implemented contract.
 
-## 9. Đừng để test authorization bị CSRF che mất
+## 9. Do Not Let CSRF Mask Authorization Tests
 
-Giả sử endpoint yêu cầu `ROLE_EDITOR`. Một developer viết:
+Suppose an endpoint requires `ROLE_EDITOR`. A developer writes:
 
 ```java
 client.mutateWith(mockOAuth2Login()
@@ -485,27 +485,27 @@ client.mutateWith(mockOAuth2Login()
     .expectStatus().isForbidden();
 ```
 
-Test này có thể xanh **chỉ vì thiếu CSRF**, không hề chứng minh `ROLE_VIEWER` bị authorization chặn. Để test role, hãy cung cấp CSRF hợp lệ trước; và để test CSRF, hãy giữ role hợp lệ rồi bỏ CSRF. Cặp test cần đi cùng ca cho phép.
+This test can pass **purely because CSRF is missing**, proving nothing about authorization blocking `ROLE_VIEWER`. To test roles, supply valid CSRF first; to test CSRF, keep a valid role and omit CSRF. Pair negative tests with an allowed case.
 
-Tương tự, nếu test chỉ dùng `@WithMockUser` nhưng production bảo vệ endpoint bằng custom OAuth2 authorities converter, nó chưa kiểm chứng converter. Muốn test mapping thực tế, phải chạy mapper hoặc luồng login có kiểm soát riêng; `csrf()` không giúp xác thực mapping đó.
+Similarly, if a test uses only `@WithMockUser` while production protects the endpoint with a custom OAuth2 authorities converter, it has not verified the converter. To test real mapping, run the mapper or a controlled login flow separately; `csrf()` does not validate that mapping.
 
-Có thể bổ sung kiểm tra side effect bằng Mockito:
+You can add side-effect assertions with Mockito:
 
 ```java
-// Đường bị từ chối
+// Denied path
 verifyNoInteractions(gateway);
 
-// Đường được phép
+// Allowed path
 verify(gateway).update("doc-7", "updated");
 ```
 
-Đây là bằng chứng quan trọng khi endpoint có ghi dữ liệu, thanh toán hoặc gọi dịch vụ bên ngoài; một HTTP status đúng nhưng tác vụ đã thực hiện trước khi bị chặn vẫn có thể là lỗi bảo mật.
+This is vital evidence when an endpoint writes data, processes payments, or calls external services; returning the right HTTP status after side effects already executed would still be a security bug.
 
-## 10. Kịch bản logout, session và OAuth2 callback
+## 10. Logout, Session, and OAuth2 Callback Scenarios
 
-### 10.1. POST logout
+### 10.1. POST Logout
 
-Trong ứng dụng có session login và CSRF mặc định, endpoint logout thường yêu cầu POST có CSRF token hợp lệ. Test có thể kiểm tra:
+In an app with session login and default CSRF, the logout endpoint usually requires a POST with a valid CSRF token. Tests can check:
 
 ```java
 client.mutateWith(mockOAuth2Login())
@@ -515,51 +515,51 @@ client.mutateWith(mockOAuth2Login())
     .expectStatus().isForbidden();
 ```
 
-Đoạn này giả định ứng dụng bật logout ở `/logout`, CSRF filter hoạt động với POST và không có custom logout matcher. Khi thêm `mutateWith(csrf())`, request có thể chuyển sang xử lý logout và redirect theo cấu hình. Để chứng minh session thực sự bị hủy, cần test chuỗi request với session/cookie và trạng thái sau logout; mock login chỉ xác nhận một phần của behavior.
+This snippet assumes the app enables logout at `/logout`, the CSRF filter applies to POST, and there is no custom logout matcher. Adding `mutateWith(csrf())` lets the request proceed to logout handling and redirect per configuration. To prove the session is actually invalidated, test a sequence of requests with session/cookies and post-logout state; mock login verifies only part of the behavior.
 
-### 10.2. OAuth2 callback
+### 10.2. OAuth2 Callback
 
-Một test muốn kiểm tra callback `/login/oauth2/code/{registrationId}` phải dùng transaction đăng nhập OAuth2 thật với mock IdP và xác nhận `state`, token endpoint, đăng ký client và session. Không phải cứ thêm `csrf()` vào request callback là đã kiểm chứng chống CSRF của authorization code flow. Trong OIDC cần xem thêm `nonce`, ID Token validation và mapping authorities/claims theo chính sách.
+A test aiming to verify `/login/oauth2/code/{registrationId}` must execute a real OAuth2 login transaction against a mock IdP and verify `state`, token endpoint, client registration, and session. Adding `csrf()` to a callback request does not test CSRF protection of the authorization code flow. In OIDC, also inspect `nonce`, ID Token validation, and authority/claim mapping policies.
 
-### 10.3. Multi-chain và CSRF theo path
+### 10.3. Multi-Chain and Path-Based CSRF
 
-Một ứng dụng có thể dành một `SecurityWebFilterChain` cho session-based UI và chain khác cho stateless Bearer API. Trong trường hợp đó, kiểm thử cần dựa theo **chain được chọn bởi path/matcher**. Không thể thấy POST `/api/**` không cần CSRF rồi suy ra `/admin/**` cũng vậy.
+An application may dedicate one `SecurityWebFilterChain` to a session-based UI and another chain to a stateless Bearer API. In that setup, tests must follow **the chain selected by path/matcher**. You cannot see POST `/api/**` skipping CSRF and assume `/admin/**` behaves the same way.
 
-Nên kiểm tra ít nhất một POST hợp lệ và một POST thiếu CSRF trên vùng dùng session; đồng thời kiểm tra Bearer API bằng header/token thực nếu policy của vùng đó khác. Nếu CSRF được bỏ qua có điều kiện, test phải bao phủ cả vùng bị yêu cầu và vùng được miễn để phát hiện matcher quá rộng.
+Write at least one valid POST and one missing-CSRF POST on the session-protected area; also test the Bearer API with real headers/tokens if that zone has a different policy. When CSRF is conditionally ignored, test both required and exempt zones to catch overly broad matchers.
 
-## 11. Những lỗi thường gặp khi chạy WebTestClient
+## 11. Common Errors When Running WebTestClient
 
-| Dấu hiệu | Nguyên nhân có thể | Cách phân tích |
+| Symptom | Possible Cause | Analysis |
 | --- | --- | --- |
-| Đủ role nhưng POST luôn `403` | Thiếu CSRF token | Thêm `mutateWith(csrf())` cho nhánh được phép |
-| Test sai role trả `403` nhưng thực tế vẫn có lỗ hổng authorization | POST bị chặn trước bởi CSRF | Gửi token CSRF hợp lệ rồi kiểm tra thiếu role |
-| Thêm `csrf()` vẫn `403` | Quyền không đủ, matchers sai, body lỗi hoặc CSRF repository/custom matcher đặc biệt | Kiểm tra quyền thực, filter chain, token repository, endpoint; không tắt filter |
-| Anonymous POST trả `403` thay vì `302` hoặc `401` | CSRF chặn trước entry point | Cấp CSRF hợp lệ để kiểm tra cơ chế xác thực |
-| Test POST trả `200/204` cả khi thiếu CSRF | Test dùng `bindToController` hoặc chain không nạp; CSRF bị tắt; matcher miễn trừ | Kiểm tra `springSecurity()`, `SecurityWebFilterChain` và `csrf` policy |
-| `mockOAuth2Login()` không tạo đúng principal custom | Helper chỉ tạo principal mặc định | Cung cấp custom OAuth2 user hoặc dùng integration test mapper |
-| Test xanh nhưng website thực không gửi CSRF token | `csrf()` đã tạo token hợp lệ trong test | Thêm bài test browser/session với CSRF token thật |
-| GET bị `403` dù không cần CSRF | Thiếu role hoặc custom rule | Kiểm tra authorization độc lập với CSRF |
-| `@WithMockUser` hoạt động trong test nhưng không qua server thật | Reactor/TestContext không truyền identity qua network | Dùng HTTP login/cookie/Bearer token khi `bindToServer()` |
-| Test OAuth2 callback xanh bằng `mockOAuth2Login()` | Chưa chạy authorization-code flow | Thêm IdP stub, state/token exchange integration test |
-| Bài test ảnh hưởng nhau | Dùng WebTestClient mutated, session hoặc mock state chia sẻ | Dựng client/test state rõ ràng và reset Mockito theo lifecycle |
+| Has required role yet POST always returns `403` | Missing CSRF token | Add `mutateWith(csrf())` for the allowed branch |
+| Wrong-role test returns `403` yet an authorization bug exists | POST blocked early by CSRF | Send a valid CSRF token, then verify missing role |
+| Still returns `403` even with `csrf()` | Insufficient role, wrong matchers, invalid body, or custom CSRF repository/matcher | Check actual permissions, filter chain, token repository, endpoint; do not disable filters |
+| Anonymous POST returns `403` instead of `302` or `401` | CSRF blocks before entry point | Supply valid CSRF to test the authentication mechanism |
+| POST test returns `200/204` even without CSRF | Test used `bindToController` or chain not loaded; CSRF disabled; matcher exempts it | Check `springSecurity()`, `SecurityWebFilterChain`, and `csrf` policy |
+| `mockOAuth2Login()` does not produce expected custom principal | Helper builds default principal | Supply custom OAuth2 user or run mapper integration tests |
+| Tests pass yet live website fails to send CSRF token | `csrf()` injected valid token in test | Add browser/session tests using real CSRF tokens |
+| GET returns `403` despite needing no CSRF | Missing role or custom rule | Test authorization independently from CSRF |
+| `@WithMockUser` works in tests yet fails against live server | Reactor/TestContext does not transmit identity over network | Use HTTP login/cookies/Bearer tokens with `bindToServer()` |
+| OAuth2 callback test passes via `mockOAuth2Login()` | Authorization-code flow never ran | Add IdP stub and state/token exchange integration tests |
+| Tests interfere with one another | Shared mutated `WebTestClient`, session, or mock state | Build clean client/test state and reset Mockito per lifecycle |
 
-Để quan sát quyết định từ chối trong môi trường test, có thể bật mức DEBUG cho `org.springframework.security`; không log raw access token, session cookie hoặc secret. Đừng dùng `permitAll()` hoặc `csrf().disable()` trong cấu hình test chỉ để “sửa” một bài test đáng lẽ phải gửi CSRF token.
+To observe denial decisions during tests, enable DEBUG logging for `org.springframework.security`; never log raw access tokens, session cookies, or secrets. Never add `permitAll()` or `csrf().disable()` in test configuration just to "fix" a test that ought to send a CSRF token.
 
-## 12. Bài thực hành
+## 12. Hands-On Exercise
 
-Tạo ứng dụng Spring WebFlux có OAuth2 Login, một tài khoản `ROLE_READER`, một tài khoản `ROLE_EDITOR` và hai endpoint `GET/POST /api/documents/{id}`. Giữ CSRF mặc định, dùng `WebTestClient.bindToApplicationContext(...).apply(springSecurity())` và mock `DocumentGateway`.
+Create a Spring WebFlux app with OAuth2 Login, a `ROLE_READER` account, a `ROLE_EDITOR` account, and two endpoints `GET/POST /api/documents/{id}`. Keep default CSRF enabled, use `WebTestClient.bindToApplicationContext(...).apply(springSecurity())`, and mock `DocumentGateway`.
 
-Viết các ca sau:
+Write the following cases:
 
-1. `GET` bằng `ROLE_READER`, **không** kèm CSRF → `200`.
-2. `POST` bằng `ROLE_EDITOR`, **không** kèm CSRF → `403`, không gọi gateway.
-3. `POST` bằng `ROLE_VIEWER`, **có** `csrf()` → `403`, không gọi gateway.
-4. `POST` bằng `ROLE_EDITOR`, **có** `csrf()` → `204` và gateway được gọi đúng một lần.
-5. `POST` anonymous, **có** CSRF → bị từ chối hoặc redirect theo entry point cấu hình, không gọi gateway.
-6. Thay một test bằng `@WithMockUser` và một test bằng `mockOidcLogin()`; giải thích sự khác biệt của principal và phạm vi kiểm chứng.
-7. Thêm kiểm thử token bị sửa trong cùng session và xác nhận `403`. Nếu app có custom CSRF repository, kiểm tra cách nó expose/token lookup.
-8. Tạo một test riêng cho OAuth2 authorization-code callback với IdP HTTP stub, không dùng `csrf()` để thay thế bước xác minh `state`.
+1. `GET` as `ROLE_READER`, **without** CSRF → `200`.
+2. `POST` as `ROLE_EDITOR`, **without** CSRF → `403`, gateway not invoked.
+3. `POST` as `ROLE_VIEWER`, **with** `csrf()` → `403`, gateway not invoked.
+4. `POST` as `ROLE_EDITOR`, **with** `csrf()` → `204` and gateway invoked exactly once.
+5. `POST` anonymous, **with** CSRF → denied or redirected per configured entry point, gateway not invoked.
+6. Replace one test with `@WithMockUser` and one with `mockOidcLogin()`; explain the difference in principals and verification scope.
+7. Add a test with a tampered token in the same session and confirm `403`. If the app uses a custom CSRF repository, verify how it exposes/looks up tokens.
+8. Create a separate test for the OAuth2 authorization-code callback using an IdP HTTP stub, without using `csrf()` as a stand-in for verifying `state`.
 
-**Tiêu chí hoàn thành:** Người học chứng minh được cả hai tuyến `403` (thiếu CSRF và thiếu quyền) bằng cách kiểm soát đúng từng điều kiện, có một tuyến thành công, xác nhận không phát sinh side effect khi bị chặn, hiểu khi nào CSRF áp dụng cho session-based OAuth2/OIDC và phân biệt CSRF token với OAuth2 `state`/OIDC `nonce`.
+**Completion Criteria:** Learners demonstrate both `403` paths (missing CSRF and missing permission) by controlling each condition accurately, include a passing path, confirm no side effects execute when blocked, understand when CSRF applies to session-based OAuth2/OIDC, and distinguish CSRF tokens from OAuth2 `state`/OIDC `nonce`.
 
-**Ghi nhớ:** `SecurityMockServerConfigurers.csrf()` là công cụ kiểm thử **bảo vệ CSRF của request WebFlux**, đặc biệt hữu ích khi kết hợp `mockOAuth2Login()` hoặc `mockOidcLogin()` để test endpoint có session và quyền. Nó không đăng nhập giúp người dùng, không cấp quyền thay role, không kiểm chứng login callback và không xác minh JWT/OIDC token thật. Hãy giữ `SecurityWebFilterChain` của ứng dụng và viết riêng các ca **thiếu token**, **thiếu quyền** và **đủ cả hai** để mỗi kết quả đều có ý nghĩa.
+**Key Takeaway:** `SecurityMockServerConfigurers.csrf()` is a tool for testing **CSRF protection on WebFlux requests**, especially helpful alongside `mockOAuth2Login()` or `mockOidcLogin()` when testing endpoints with sessions and permissions. It does not log users in, grant permissions in place of roles, verify login callbacks, or validate real JWT/OIDC tokens. Keep the application's `SecurityWebFilterChain` intact and write separate **missing-token**, **missing-permission**, and **both-present** cases so every result carries real meaning.

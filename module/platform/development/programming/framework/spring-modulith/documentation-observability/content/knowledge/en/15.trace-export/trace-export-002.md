@@ -1,28 +1,28 @@
-# Endpoint OTLP HTTP và gRPC
+# OTLP HTTP and gRPC Endpoints
 
-Trong ứng dụng Spring Boot dùng **Spring Modulith**, các module như `order`, `inventory` và `payment` có thể tạo observations/spans để mô tả một luồng nghiệp vụ. Để xem trace trên Jaeger, Grafana Tempo hoặc tracing backend khác, ứng dụng phải **export spans tới OpenTelemetry Collector hoặc một OTLP receiver**.
+In a Spring Boot application using **Spring Modulith**, modules such as `order`, `inventory`, and `payment` can create observations/spans to describe a business flow. To inspect traces in Jaeger, Grafana Tempo, or another tracing backend, the application must **export spans to an OpenTelemetry Collector or an OTLP receiver**.
 
-OTLP (OpenTelemetry Protocol) có hai kiểu truyền thường gặp: **OTLP/HTTP** và **OTLP/gRPC**. Cả hai truyền cùng mô hình dữ liệu telemetry của OpenTelemetry, nhưng khác cách gửi, endpoint, cổng mặc định và yêu cầu mạng. Chọn nhầm transport hoặc ghép sai endpoint là nguyên nhân phổ biến khiến ứng dụng tạo được span nhưng backend không nhận trace.
+OTLP (OpenTelemetry Protocol) has two common transport modes: **OTLP/HTTP** and **OTLP/gRPC**. Both transmit the same OpenTelemetry telemetry data model, but differ in how data is sent, their endpoints, default ports, and network requirements. Choosing the wrong transport or pairing it with the wrong endpoint is a common reason why an application creates spans yet the backend receives no traces.
 
-Bài thuộc chương **Export traces** của học phần `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`. Học phần dùng Spring Modulith để sinh tài liệu ranh giới application module và quan sát tương tác giữa các phần trong ứng dụng Spring Boot qua module graph, Actuator, event metrics, tracing và context propagation. Trọng tâm bài này là cấu hình đúng **endpoint OTLP HTTP và gRPC**, kiểm tra đầu nhận và xác minh dữ liệu đi hết đường từ ứng dụng tới backend.
+This lesson belongs to the **Export traces** chapter of the `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY` module. The module uses Spring Modulith to generate application module boundary documentation and observe interactions across parts of a Spring Boot application via the module graph, Actuator, event metrics, tracing, and context propagation. This lesson focuses on configuring **OTLP HTTP and gRPC endpoints** properly, checking the receiver, and verifying that data completes the full path from application to backend.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt OTLP/HTTP và OTLP/gRPC ở cấp giao thức.
-- Nhận diện cổng mặc định `4318` cho HTTP và `4317` cho gRPC.
-- Cấu hình Spring Boot 3.5 bằng `management.otlp.tracing.transport` và `management.otlp.tracing.endpoint`.
-- Biết endpoint HTTP cho traces phải có đường dẫn `/v1/traces`, trong khi endpoint gRPC là địa chỉ dịch vụ host/port.
-- Cấu hình OpenTelemetry Collector nhận cả hai giao thức.
-- Kiểm tra sampling, kết nối, TLS, xác thực, pipeline và backend khi trace không xuất hiện.
-- Hiểu rằng export protocol không quyết định cách tạo span, module graph hay context propagation.
+- Distinguish OTLP/HTTP from OTLP/gRPC at the protocol level.
+- Identify the default ports `4318` for HTTP and `4317` for gRPC.
+- Configure Spring Boot 3.5 using `management.otlp.tracing.transport` and `management.otlp.tracing.endpoint`.
+- Know that the HTTP traces endpoint must include the `/v1/traces` path, whereas the gRPC endpoint is a host/port service address.
+- Configure OpenTelemetry Collector to accept both protocols.
+- Check sampling, connectivity, TLS, authentication, pipeline, and backend when traces do not appear.
+- Understand that the export protocol does not govern span creation, the module graph, or context propagation.
 
-> **Phạm vi phiên bản:** ví dụ dùng Spring Boot **3.5.x** với Micrometer Tracing bridge OpenTelemetry và OpenTelemetry OTLP exporter. Spring Boot hỗ trợ cấu hình transport OTLP bằng property từ dòng **3.4**; Boot 3.5 mặc định dùng HTTP/protobuf và cho phép chọn gRPC bằng `management.otlp.tracing.transport=grpc`. Nếu dùng Boot 3.3 hoặc cũ hơn, không mặc định property transport này có sẵn; hãy đối chiếu tài liệu và API của dòng đang dùng.
+> **Version scope:** Examples use Spring Boot **3.5.x** with the Micrometer Tracing OpenTelemetry bridge and OpenTelemetry OTLP exporter. Spring Boot has supported configuring the OTLP transport via property since the **3.4** line; Boot 3.5 defaults to HTTP/protobuf and lets you select gRPC via `management.otlp.tracing.transport=grpc`. If you use Boot 3.3 or earlier, do not assume this transport property exists; check the documentation and APIs for the release line you are using.
 
-## 1. OTLP là gì và trace đi qua đâu?
+## 1. What Is OTLP and Where Do Traces Travel?
 
-**OTLP** là giao thức chuẩn để truyền telemetry giữa SDK/exporter và một OTLP receiver, thường là OpenTelemetry Collector. Với trace, payload mang các span, resource attributes, instrumentation scope và các thuộc tính liên quan.
+**OTLP** is the standard protocol for transmitting telemetry between an SDK/exporter and an OTLP receiver, typically OpenTelemetry Collector. For traces, the payload carries spans, resource attributes, instrumentation scope, and related attributes.
 
-Một luồng tổng quát:
+An overview of the flow:
 
 ```mermaid
 flowchart LR
@@ -34,73 +34,73 @@ flowchart LR
     BACK["Jaeger / Tempo / Trace backend"]
 
     APP --> OBS --> BRIDGE --> EXP
-    EXP -->|"OTLP HTTP hoặc gRPC"| COL
+    EXP -->|"OTLP HTTP or gRPC"| COL
     COL --> BACK
 ```
 
-Các lớp có trách nhiệm khác nhau:
+The layers have distinct responsibilities:
 
-| Lớp | Nhiệm vụ | Ví dụ thành phần |
+| Layer | Responsibility | Example Components |
 | --- | --- | --- |
-| Instrumentation | Tạo observation/span khi có thao tác được theo dõi | Spring Boot, Spring Modulith, Micrometer Observation |
-| Tracing bridge | Chuyển Observation thành span của tracer | `micrometer-tracing-bridge-otel` |
-| Exporter | Đóng gói và gửi spans theo OTLP | `opentelemetry-exporter-otlp` |
-| Receiver | Nhận dữ liệu OTLP từ ứng dụng | OpenTelemetry Collector |
-| Processor | Batch, lọc, thêm resource attributes hoặc xử lý telemetry | Collector `batch`, processors khác |
-| Backend/exporter đích | Lưu trữ và cho phép tìm kiếm trace | Jaeger, Tempo, vendor backend |
+| Instrumentation | Creates observations/spans when tracked operations execute | Spring Boot, Spring Modulith, Micrometer Observation |
+| Tracing bridge | Converts Observations into tracer spans | `micrometer-tracing-bridge-otel` |
+| Exporter | Packages and sends spans over OTLP | `opentelemetry-exporter-otlp` |
+| Receiver | Accepts OTLP data from applications | OpenTelemetry Collector |
+| Processor | Batches, filters, enriches resource attributes, or processes telemetry | Collector `batch`, other processors |
+| Destination backend/exporter | Stores and indexes traces for querying | Jaeger, Tempo, vendor backend |
 
-**HTTP và gRPC chỉ khác nhau ở chặng truyền từ exporter đến receiver.** Nếu span không được tạo do thiếu instrumentation hoặc không được chọn bởi sampling, thay cổng 4318 sang 4317 không giải quyết được vấn đề. Tương tự, nếu Collector nhận được spans nhưng không có pipeline/exporter đẩy tiếp, backend vẫn không hiển thị trace.
+**HTTP and gRPC differ only on the leg from the exporter to the receiver.** If spans are not created due to missing instrumentation or are dropped by sampling, switching port 4318 to 4317 will not solve the problem. Likewise, if the Collector receives spans but has no pipeline/exporter forwarding them, the backend will still display no traces.
 
-## 2. So sánh OTLP/HTTP và OTLP/gRPC
+## 2. Comparing OTLP/HTTP and OTLP/gRPC
 
-| Đặc điểm | OTLP/HTTP | OTLP/gRPC |
+| Characteristic | OTLP/HTTP | OTLP/gRPC |
 | --- | --- | --- |
-| Kiểu truyền | HTTP POST với payload Protobuf | RPC gRPC với Protobuf |
-| HTTP version | Có thể dùng HTTP/1.1 hoặc HTTP/2 | Dùng HTTP/2 |
-| Cổng mặc định | `4318` | `4317` |
-| Đường dẫn trace | `/v1/traces` | Không thêm `/v1/traces` vào endpoint |
-| Endpoint ví dụ | `http://otel-collector:4318/v1/traces` | `http://otel-collector:4317` |
-| Transport property Spring Boot | `http` | `grpc` |
-| Qua HTTP reverse proxy | Thường dễ tích hợp với proxy HTTP thông thường | Proxy phải hỗ trợ gRPC/HTTP2 đúng cách |
-| Payload mặc định trong Boot 3.5 | HTTP/protobuf | Protobuf qua gRPC |
+| Transmission mode | HTTP POST with Protobuf payload | gRPC RPC with Protobuf |
+| HTTP version | Can use HTTP/1.1 or HTTP/2 | Uses HTTP/2 |
+| Default port | `4318` | `4317` |
+| Trace path | `/v1/traces` | Do not append `/v1/traces` to the endpoint |
+| Example endpoint | `http://otel-collector:4318/v1/traces` | `http://otel-collector:4317` |
+| Spring Boot transport property | `http` | `grpc` |
+| Through HTTP reverse proxy | Often easier to integrate with standard HTTP proxies | Proxy must properly support gRPC/HTTP2 |
+| Default payload in Boot 3.5 | HTTP/protobuf | Protobuf over gRPC |
 
-Hai giao thức sử dụng chung mô hình dữ liệu OpenTelemetry, nhưng **không hoán đổi endpoint**. Gửi HTTP POST tới cổng gRPC hoặc gửi gRPC tới cổng HTTP thường dẫn tới lỗi protocol, connection reset hoặc HTTP status không như mong đợi.
+Both protocols share the same OpenTelemetry data model, yet **endpoints are not interchangeable**. Sending HTTP POST to a gRPC port or sending gRPC to an HTTP port typically results in protocol errors, connection resets, or unexpected HTTP statuses.
 
-### Đường dẫn theo signal trong OTLP/HTTP
+### Signal-Specific Paths in OTLP/HTTP
 
-OTLP/HTTP dùng các đường dẫn riêng theo loại tín hiệu:
+OTLP/HTTP uses separate paths per signal type:
 
-| Signal | Đường dẫn mặc định |
+| Signal | Default Path |
 | --- | --- |
 | Traces | `/v1/traces` |
 | Metrics | `/v1/metrics` |
 | Logs | `/v1/logs` |
 
-Bài này chỉ cấu hình **trace export**. Đừng dùng `/v1/metrics` hoặc `/v1/logs` cho property `management.otlp.tracing.endpoint`.
+This lesson configures **trace export** only. Do not use `/v1/metrics` or `/v1/logs` for the `management.otlp.tracing.endpoint` property.
 
-### HTTP/protobuf không đồng nghĩa HTTP/JSON
+### HTTP/protobuf Is Not the Same as HTTP/JSON
 
-OTLP specification định nghĩa HTTP payload có thể dùng Protobuf nhị phân hoặc JSON mapping. Tuy nhiên Spring Boot 3.5 sử dụng OpenTelemetry Java SDK exporter và auto-configuration hỗ trợ **HTTP/protobuf** hoặc **gRPC/protobuf**; không nên giả định có thể đổi sang HTTP/JSON chỉ bằng cách thay Content-Type hay URL. Nếu backend/proxy yêu cầu HTTP/JSON, phải kiểm tra khả năng tương thích của exporter cụ thể hoặc dùng một thành phần chuyển đổi phù hợp.
+The OTLP specification defines that HTTP payloads can use binary Protobuf or JSON mapping. However, Spring Boot 3.5 uses the OpenTelemetry Java SDK exporter and auto-configuration supporting **HTTP/protobuf** or **gRPC/protobuf**; do not assume you can switch to HTTP/JSON simply by changing the Content-Type or URL. If a backend/proxy requires HTTP/JSON, verify the specific exporter's capabilities or use an appropriate converter component.
 
-## 3. Cấu hình dependency cho Spring Boot
+## 3. Configuring Dependencies for Spring Boot
 
-Để Spring Boot ghi nhận observations và gửi traces qua OpenTelemetry OTLP, cần các dependency chính:
+For Spring Boot to record observations and send traces via OpenTelemetry OTLP, the main dependencies are:
 
 ```xml
 <dependencies>
-    <!-- Actuator và auto-configuration tracing của Spring Boot. -->
+    <!-- Spring Boot Actuator and tracing auto-configuration. -->
     <dependency>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-actuator</artifactId>
     </dependency>
 
-    <!-- Bridge Observation API sang OpenTelemetry. -->
+    <!-- Bridges the Observation API to OpenTelemetry. -->
     <dependency>
         <groupId>io.micrometer</groupId>
         <artifactId>micrometer-tracing-bridge-otel</artifactId>
     </dependency>
 
-    <!-- OTLP exporter hỗ trợ HTTP/protobuf và gRPC/protobuf. -->
+    <!-- OTLP exporter supporting HTTP/protobuf and gRPC/protobuf. -->
     <dependency>
         <groupId>io.opentelemetry</groupId>
         <artifactId>opentelemetry-exporter-otlp</artifactId>
@@ -108,29 +108,29 @@ OTLP specification định nghĩa HTTP payload có thể dùng Protobuf nhị ph
 </dependencies>
 ```
 
-Các version nên được quản lý bởi Spring Boot dependency management/BOM. Tránh tự ép một version OpenTelemetry exporter không tương thích với Micrometer Tracing mà Spring Boot đang quản lý.
+Versions should be managed by the Spring Boot dependency management/BOM. Avoid forcing an OpenTelemetry exporter version that is incompatible with the Micrometer Tracing version managed by Spring Boot.
 
-Với ứng dụng muốn có instrumentation ở ranh giới application module của Spring Modulith, bổ sung starter/observability artifact phù hợp với dòng Spring Modulith đang dùng, ví dụ `spring-modulith-starter-insight` khi phiên bản đó cung cấp tích hợp tương ứng. **Dependency tạo module observations là một phần khác với dependency export OTLP**: exporter không tự instrument mọi lời gọi giữa module.
+For applications wanting instrumentation at Spring Modulith application module boundaries, add the starter/observability artifact matching your Spring Modulith version line, such as `spring-modulith-starter-insight` when that version provides the corresponding integration. **Dependencies that create module observations are separate from OTLP export dependencies**: the exporter does not automatically instrument cross-module calls.
 
-Nếu chỉ có Actuator và bridge nhưng thiếu exporter OTLP, ứng dụng có thể tạo spans nhưng không có exporter phù hợp để gửi chúng đến Collector. Ngược lại, chỉ có exporter mà không có tracer/bridge cũng không tự sinh span nghiệp vụ.
+If you only have Actuator and the bridge without the OTLP exporter, the application may create spans without a suitable exporter to send them to the Collector. Conversely, having only the exporter without a tracer/bridge will not generate business spans on its own.
 
-## 4. Endpoint OTLP/HTTP: host, port và path
+## 4. OTLP/HTTP Endpoint: Host, Port, and Path
 
-OTLP/HTTP gửi dữ liệu traces bằng HTTP POST. Đường dẫn chuẩn mặc định cho trace là `/v1/traces`, và cổng mặc định là `4318`.
+OTLP/HTTP sends trace data using HTTP POST. The standard default path for traces is `/v1/traces`, and the default port is `4318`.
 
-Ví dụ ứng dụng chạy cùng mạng Docker Compose với Collector:
+Example when the application runs on the same Docker Compose network as the Collector:
 
 ```text
 http://otel-collector:4318/v1/traces
 ```
 
-Ví dụ chạy Collector trên máy phát triển và ứng dụng chạy trực tiếp trên máy:
+Example when running the Collector on your development machine and the application directly on the host:
 
 ```text
 http://localhost:4318/v1/traces
 ```
 
-Cấu hình Spring Boot 3.5:
+Spring Boot 3.5 configuration:
 
 ```yaml
 spring:
@@ -140,7 +140,7 @@ spring:
 management:
   tracing:
     sampling:
-      probability: 1.0 # Chỉ phù hợp local/test có lưu lượng thấp
+      probability: 1.0 # Suitable only for low-traffic local/test environments
   otlp:
     tracing:
       transport: http
@@ -149,35 +149,35 @@ management:
       timeout: 10s
 ```
 
-Giải thích:
+Explanation:
 
-- `transport: http` chọn OTLP/HTTP; đây cũng là transport mặc định trong Spring Boot 3.5.
-- `endpoint` là URL HTTP API của Collector cho traces, vì vậy cần path `/v1/traces`.
-- `connect-timeout` giới hạn thời gian thiết lập kết nối.
-- `timeout` giới hạn thời gian cho một lần export theo cấu hình exporter.
-- `sampling.probability: 1.0` lấy mẫu 100% để dễ thử nghiệm; không mặc định dùng mức này trong production.
+- `transport: http` selects OTLP/HTTP; this is also the default transport in Spring Boot 3.5.
+- `endpoint` is the Collector's HTTP API URL for traces, so it requires the `/v1/traces` path.
+- `connect-timeout` bounds the time allowed to establish a connection.
+- `timeout` bounds the duration of a single export operation per exporter configuration.
+- `sampling.probability: 1.0` samples 100% for easy testing; do not default to this level in production.
 
-Với transport HTTP, Spring Boot có thể cấu hình HTTP headers qua nhóm property `management.otlp.tracing.headers.*` khi Collector yêu cầu thông tin xác thực. Giá trị header cần lấy từ secret/config runtime và phải kiểm tra cách backend xác thực. Với gRPC metadata, mTLS hoặc custom trust material, hãy dùng exporter builder customizer phù hợp với transport. Không ghi token thật vào file YAML được commit.
+With the HTTP transport, Spring Boot can configure HTTP headers via `management.otlp.tracing.headers.*` when the Collector requires authentication credentials. Header values must come from runtime secrets/config and match how the backend authenticates. For gRPC metadata, mTLS, or custom trust material, use an exporter builder customizer suited to the transport. Never store real tokens in committed YAML files.
 
-### Endpoint HTTP có prefix tùy chỉnh
+### HTTP Endpoints with Custom Prefixes
 
-Nếu reverse proxy hoặc gateway đặt Collector sau một prefix, URL signal-specific phải trỏ tới **đường dẫn thực tế mà receiver/gateway nhận**. Ví dụ:
+If a reverse proxy or gateway places the Collector behind a prefix, the signal-specific URL must point to the **actual path accepted by the receiver/gateway**. For example:
 
 ```text
 https://telemetry.example.internal/otel/v1/traces
 ```
 
-Điều này chỉ hoạt động khi proxy đã được cấu hình route prefix đó tới OTLP HTTP receiver. Không tự thêm `/otel` hoặc `/api` nếu hạ tầng không có route tương ứng.
+This only works when the proxy is configured to route that prefix to the OTLP HTTP receiver. Do not invent `/otel` or `/api` prefixes if the infrastructure has no matching route.
 
-## 5. Endpoint OTLP/gRPC: host và port, không có path HTTP trace
+## 5. OTLP/gRPC Endpoint: Host and Port, Without HTTP Trace Path
 
-OTLP/gRPC gọi RPC trên dịch vụ Collector bằng HTTP/2. Cổng mặc định của OTLP/gRPC là `4317`. Endpoint là địa chỉ dịch vụ, ví dụ:
+OTLP/gRPC invokes an RPC on the Collector service over HTTP/2. The default OTLP/gRPC port is `4317`. The endpoint is the service address, for example:
 
 ```text
 http://otel-collector:4317
 ```
 
-Cấu hình Spring Boot 3.5:
+Spring Boot 3.5 configuration:
 
 ```yaml
 spring:
@@ -187,7 +187,7 @@ spring:
 management:
   tracing:
     sampling:
-      probability: 1.0 # Chỉ dùng cho local/test
+      probability: 1.0 # For local/test only
   otlp:
     tracing:
       transport: grpc
@@ -196,26 +196,26 @@ management:
       timeout: 10s
 ```
 
-Trong cấu hình gRPC:
+In the gRPC configuration:
 
-- `transport: grpc` chọn exporter gRPC.
-- `endpoint` chỉ định địa chỉ server gRPC, thường gồm scheme, host và port.
-- **Không** nối `/v1/traces` vào endpoint gRPC.
-- Kết nối gRPC cần HTTP/2; proxy/load balancer ở giữa phải hỗ trợ gRPC end-to-end.
+- `transport: grpc` selects the gRPC exporter.
+- `endpoint` specifies the gRPC server address, typically including scheme, host, and port.
+- **Do not** append `/v1/traces` to the gRPC endpoint.
+- gRPC connections require HTTP/2; intermediate proxies/load balancers must support gRPC end-to-end.
 
-Nếu dùng TLS, endpoint thường dùng scheme `https` và Collector phải có cấu hình TLS/certificate phù hợp. Không dùng `http` hoặc cấu hình bỏ xác thực TLS cho môi trường production nếu hạ tầng yêu cầu mã hóa.
+When using TLS, the endpoint typically uses the `https` scheme and the Collector must have valid TLS/certificate configuration. Do not use `http` or disable TLS verification in production if the infrastructure requires encryption.
 
-### Vì sao cùng một dependency có thể dùng cả hai transport?
+### Why Can One Dependency Support Both Transports?
 
-Artifact `opentelemetry-exporter-otlp` của OpenTelemetry Java cung cấp exporter cho OTLP HTTP và gRPC. Spring Boot 3.5 auto-config chọn exporter theo property `management.otlp.tracing.transport`. Vì vậy, trong cấu hình thông thường, bạn không phải đổi dependency chỉ để đổi giữa HTTP và gRPC.
+The OpenTelemetry Java `opentelemetry-exporter-otlp` artifact provides exporters for both OTLP HTTP and gRPC. Spring Boot 3.5 auto-configuration selects the exporter based on `management.otlp.tracing.transport`. Thus, in typical setups, you do not need to change dependencies just to switch between HTTP and gRPC.
 
-Nếu ứng dụng tự khai báo bean `OtlpHttpSpanExporter` hoặc `OtlpGrpcSpanExporter`, auto-configuration của Spring Boot có thể **back off**. Khi đó bạn chịu trách nhiệm cấu hình exporter, SDK và vòng đời bean tương ứng. Chỉ nên tự tạo exporter khi cần tùy chỉnh nâng cao và đã hiểu tác động tới auto-configuration.
+If your application manually declares an `OtlpHttpSpanExporter` or `OtlpGrpcSpanExporter` bean, Spring Boot auto-configuration may **back off**. In that case, you take responsibility for configuring the exporter, SDK, and bean lifecycle. Only define custom exporter beans when advanced customization is needed and you understand the impact on auto-configuration.
 
-## 6. Cấu hình OpenTelemetry Collector nhận cả HTTP và gRPC
+## 6. Configuring OpenTelemetry Collector for Both HTTP and gRPC
 
-Collector có thể mở đồng thời receiver OTLP HTTP và gRPC. Điều này giúp nhiều ứng dụng hoặc nhiều nhóm chọn transport khác nhau nhưng vẫn gửi về cùng một Collector.
+The Collector can expose OTLP HTTP and gRPC receivers simultaneously. This lets different applications or teams choose different transports while still sending to the same Collector.
 
-Ví dụ cấu hình tối giản để học tập, với receiver lắng nghe trên tất cả interface trong container và exporter debug ghi dữ liệu ra log Collector:
+Minimal learning configuration example, with receivers listening on all interfaces inside a container and a debug exporter writing data to Collector logs:
 
 ```yaml
 receivers:
@@ -241,51 +241,51 @@ service:
       exporters: [debug]
 ```
 
-Giải thích:
+Explanation:
 
-- `receivers.otlp.protocols.grpc` mở cổng gRPC `4317`.
-- `receivers.otlp.protocols.http` mở cổng HTTP `4318`.
-- `processors.batch` gom spans thành batch trước khi chuyển tiếp.
-- `exporters.debug` in thông tin telemetry ra log để kiểm tra Collector có nhận spans.
-- `service.pipelines.traces` nối receiver, processor và exporter thành pipeline cho trace signal.
+- `receivers.otlp.protocols.grpc` opens gRPC port `4317`.
+- `receivers.otlp.protocols.http` opens HTTP port `4318`.
+- `processors.batch` batches spans before forwarding.
+- `exporters.debug` prints telemetry details to logs so you can verify the Collector receives spans.
+- `service.pipelines.traces` connects the receiver, processor, and exporter into a pipeline for the trace signal.
 
-Đây là cấu hình **phục vụ local/test**. Exporter debug không phải nơi lưu trữ trace lâu dài. Khi chạy production, thay exporter debug bằng exporter phù hợp với backend/Collector distribution đang sử dụng, cấu hình TLS/xác thực và giới hạn quyền truy cập receiver. Tên và cấu hình exporter đích có thể thay đổi giữa các bản OpenTelemetry Collector core/contrib; hãy dùng component có trong distribution của bạn.
+This is a **local/test configuration**. The debug exporter is not long-term trace storage. In production, replace the debug exporter with an exporter matching your backend/Collector distribution, configure TLS/authentication, and restrict receiver access. Destination exporter names and configurations may differ between OpenTelemetry Collector core/contrib releases; use components included in your distribution.
 
-### Địa chỉ bind và địa chỉ client không giống nhau
+### Bind Address and Client Address Are Different
 
-Trong container, receiver thường cần bind vào interface mà các container khác có thể truy cập, ví dụ `0.0.0.0:4318`. Client lại dùng hostname dịch vụ trên network, ví dụ `otel-collector:4318`. Không cấu hình client gọi `0.0.0.0`; đó là địa chỉ bind phía server, không phải địa chỉ đích để client kết nối.
+In containers, receivers often need to bind to an interface reachable by other containers, such as `0.0.0.0:4318`. Clients, however, use the service hostname on the network, such as `otel-collector:4318`. Never configure a client to call `0.0.0.0`; that is a server-side bind address, not a client destination address.
 
-Nếu ứng dụng chạy trong container, `localhost` là chính container ứng dụng. Khi Collector ở container khác, dùng tên service/DNS nội bộ của Collector. Nếu ứng dụng chạy trực tiếp trên máy host, dùng hostname/port đã được publish ra host.
+If the application runs in a container, `localhost` refers to the application container itself. When the Collector is in another container, use the Collector's internal service/DNS name. If the application runs directly on the host machine, use the hostname/port published to the host.
 
-## 7. Chọn HTTP hay gRPC?
+## 7. Choosing HTTP or gRPC?
 
-Không có giao thức nào luôn tốt hơn trong mọi hạ tầng. Hãy chọn theo khả năng tương thích, yêu cầu mạng và cách vận hành.
+Neither protocol is universally better across all infrastructures. Choose based on compatibility, network requirements, and operations.
 
-| Tiêu chí lựa chọn | Nên cân nhắc HTTP khi | Nên cân nhắc gRPC khi |
+| Selection Criterion | Consider HTTP when | Consider gRPC when |
 | --- | --- | --- |
-| Proxy/ingress | Hạ tầng đã hỗ trợ HTTP route và POST | Proxy hỗ trợ gRPC/HTTP2 rõ ràng |
-| Kết nối qua gateway | Muốn route theo path `/v1/traces` | Muốn route theo service/port gRPC |
-| Firewall/network policy | Chỉ mở HTTP receiver port 4318 | Có thể mở cổng gRPC 4317 và HTTP/2 |
-| Debug network | Công cụ HTTP thông dụng giúp quan sát request/response | Đội vận hành quen kiểm tra gRPC/HTTP2 |
-| Hạ tầng telemetry hiện có | Collector đã bật OTLP HTTP | Collector và backend đã chuẩn hóa gRPC |
+| Proxy/ingress | Infrastructure already supports HTTP routes and POST | Proxies explicitly support gRPC/HTTP2 |
+| Gateway routing | You want path-based routing on `/v1/traces` | You want service/port-based gRPC routing |
+| Firewall/network policy | Only HTTP receiver port 4318 is open | gRPC port 4317 and HTTP/2 can be opened |
+| Network debugging | Standard HTTP tools can inspect requests/responses | Operations team is comfortable inspecting gRPC/HTTP2 |
+| Existing telemetry infra | Collector already exposes OTLP HTTP | Collector and backend standardize on gRPC |
 
-HTTP thường dễ tích hợp qua HTTP ingress, nhưng không có nghĩa mọi proxy sẽ tự động chuyển đúng payload OTLP. gRPC có lợi khi hạ tầng đã hỗ trợ HTTP/2 và các dịch vụ RPC, nhưng cần cấu hình proxy/load balancer đúng chuẩn.
+HTTP is often easier to integrate through HTTP ingress, though not every proxy passes OTLP payloads cleanly by default. gRPC shines when infrastructure already supports HTTP/2 and RPC services, provided proxies/load balancers are configured properly.
 
-**Không chọn giao thức dựa trên suy đoán hiệu năng.** Hãy đo lưu lượng, kích thước batch, retry, latency, queue và tải Collector trong môi trường gần production. Ứng dụng có thể dùng HTTP trong local và gRPC trong production, nhưng cần test lại cấu hình thật trước khi phát hành.
+**Do not choose a protocol based on guessed performance.** Measure throughput, batch size, retries, latency, queuing, and Collector load in a production-like environment. An application can use HTTP locally and gRPC in production, as long as the real configuration is tested before release.
 
-## 8. Những điểm không thay đổi khi đổi transport
+## 8. What Does Not Change When Switching Transports
 
-Chuyển từ HTTP sang gRPC **không đổi**:
+Switching from HTTP to gRPC **does not change**:
 
-- Cách Spring Boot tạo Observation hoặc cách Spring Modulith instrument module calls.
-- Trace ID, span ID, parent-child relationship đã được tạo trong ứng dụng.
-- Cách context propagation hoạt động giữa thread/reactive pipeline.
-- Sampling policy, trừ khi bạn thay đổi cấu hình sampling riêng.
-- Semantics của resource attributes, span attributes và events.
+- How Spring Boot creates Observations or how Spring Modulith instruments module calls.
+- Trace IDs, span IDs, or parent-child relationships already created inside the application.
+- How context propagation works across threads/reactive pipelines.
+- Sampling policy, unless you explicitly change sampling configuration.
+- Semantics of resource attributes, span attributes, and events.
 
-Thay đổi transport chỉ đổi cách exporter chuyển dữ liệu ra ngoài. Nếu trace bị mất context giữa `order` và `inventory`, đổi HTTP sang gRPC không tự sửa được. Nếu không có span vì thiếu instrumentation ở ranh giới module, exporter cũng không thể tự tạo span đó.
+Changing the transport only changes how the exporter ships data outward. If a trace loses context between `order` and `inventory`, switching from HTTP to gRPC will not fix it. If no span exists because module boundary instrumentation is missing, the exporter cannot manufacture that span either.
 
-Một trace có thể đi qua các module trong cùng JVM:
+A single trace can span multiple modules within the same JVM:
 
 ```text
 Trace T1
@@ -295,114 +295,114 @@ Trace T1
         └── payment.capture
 ```
 
-Khi spans được tạo và được chọn bởi sampling, exporter gửi chúng theo giao thức đã chọn. Collector nhận dữ liệu rồi chuyển tới backend. Để kiểm chứng kiến trúc, kết hợp trace runtime với module graph và kiểm tra cấu trúc của Spring Modulith.
+Once spans are created and selected by sampling, the exporter sends them over the configured protocol. The Collector receives the data and forwards it to the backend. To validate architecture, combine runtime traces with Spring Modulith's module graph and structural verification.
 
-## 9. Kiểm tra end-to-end từ ứng dụng tới Collector
+## 9. End-to-End Verification from Application to Collector
 
-Một endpoint OTLP không phải REST API thông thường để gọi bằng `curl` với JSON tùy ý. OTLP/HTTP dùng payload Protobuf theo schema; OTLP/gRPC dùng RPC. Vì vậy, kiểm tra hợp lệ nhất là **tạo trace thật từ ứng dụng** rồi xác nhận Collector nhận được.
+An OTLP endpoint is not a plain REST API to invoke with `curl` and arbitrary JSON. OTLP/HTTP uses schema-defined Protobuf payloads; OTLP/gRPC uses RPC. Therefore, the most valid test is to **generate real traces from the application** and verify that the Collector receives them.
 
-### Bước 1 — Khởi động Collector
+### Step 1 — Start the Collector
 
-Dùng cấu hình Collector ở phần 6. Xác nhận process khởi động và receiver HTTP/gRPC lắng nghe đúng port. Kiểm tra log Collector có báo lỗi cấu hình hoặc port đã được sử dụng không.
+Use the Collector configuration from section 6. Confirm the process starts and the HTTP/gRPC receivers listen on the right ports. Check Collector logs for configuration errors or port-in-use messages.
 
-### Bước 2 — Chọn đúng transport
+### Step 2 — Select the matching transport
 
-Với HTTP, ứng dụng trỏ tới `http://localhost:4318/v1/traces` và `transport: http`. Với gRPC, ứng dụng trỏ tới `http://localhost:4317` và `transport: grpc`. Không đổi một phía mà quên đổi phía còn lại.
+For HTTP, point the application to `http://localhost:4318/v1/traces` with `transport: http`. For gRPC, point the application to `http://localhost:4317` with `transport: grpc`. Never change one side and forget the other.
 
-### Bước 3 — Tạo request nghiệp vụ
+### Step 3 — Trigger a business request
 
-Khởi động ứng dụng với `spring.application.name=shop-modulith`. Gửi một request HTTP đi qua luồng đặt hàng hoặc gọi một operation đã được instrument. Ở local có thể đặt sampling probability bằng `1.0` để tránh trace thử nghiệm bị loại bởi head sampling.
+Start the application with `spring.application.name=shop-modulith`. Send an HTTP request through the order flow or invoke an instrumented operation. Locally, you can set sampling probability to `1.0` to avoid test traces being dropped by head sampling.
 
-### Bước 4 — Xác nhận Collector nhận spans
+### Step 4 — Verify the Collector receives spans
 
-Với exporter debug, log Collector phải thể hiện ResourceSpans/ScopeSpans/Spans hoặc dữ liệu tương đương. Kiểm tra:
+With the debug exporter, Collector logs should show ResourceSpans/ScopeSpans/Spans or equivalent output. Check:
 
-- Resource có `service.name` đúng như tên ứng dụng.
-- Span có tên operation dự kiến.
-- Trace ID và Span ID có giá trị hợp lệ.
-- Span cha/con thể hiện luồng đã instrument.
-- Timestamp và duration hợp lý.
+- The resource has `service.name` matching the application name.
+- Spans have the expected operation names.
+- Trace ID and Span ID have valid values.
+- Parent/child spans reflect the instrumented flow.
+- Timestamps and durations look reasonable.
 
-### Bước 5 — Xác nhận backend nhận trace
+### Step 5 — Verify the backend receives traces
 
-Khi Collector đã chuyển tiếp tới backend, tìm theo `service.name`, operation name hoặc trace ID. Nếu Collector nhận được nhưng backend không có trace, kiểm tra pipeline/exporter đích, quyền xác thực, TLS, network và log lỗi phía Collector.
+Once the Collector forwards to a backend, search by `service.name`, operation name, or trace ID. If the Collector receives spans but the backend shows no traces, check the destination pipeline/exporter, authentication, TLS, networking, and Collector error logs.
 
-### Bước 6 — Kiểm tra cả hai giao thức
+### Step 6 — Test both protocols
 
-Thử lần lượt HTTP và gRPC trên local/staging. Mỗi lần chỉ dùng đúng cấu hình endpoint/transport tương ứng, ghi lại kết quả và log Collector. Khi cả hai đều hoạt động, quyết định giao thức sẽ dựa trên yêu cầu hạ tầng chứ không dựa trên một lần thử ngẫu nhiên.
+Test HTTP and gRPC sequentially in local/staging. Each time, use the matching endpoint/transport pair and record the results and Collector logs. Once both work, choose the production protocol based on infrastructure requirements rather than a one-off guess.
 
-## 10. Bảo mật endpoint OTLP
+## 10. Securing OTLP Endpoints
 
-Trace có thể chứa URL, tên phương thức, lỗi, resource attributes, correlation data hoặc các thuộc tính nghiệp vụ do ứng dụng thêm vào. Endpoint Collector cần được bảo vệ như một cổng nhận dữ liệu nội bộ.
+Traces can contain URLs, method names, errors, resource attributes, correlation data, or business attributes added by the application. Collector endpoints must be protected like internal ingestion ports.
 
-Các nguyên tắc:
+Principles:
 
-1. Không mở cổng `4317` hoặc `4318` trực tiếp ra Internet nếu không có thiết kế bảo mật phù hợp.
-2. Dùng TLS khi dữ liệu đi qua mạng không tin cậy; với gRPC, proxy phải hỗ trợ HTTP/2 và TLS đúng cách.
-3. Dùng authentication phù hợp với Collector/gateway; chỉ cấp quyền gửi telemetry cho workload cần thiết.
-4. Cấp token qua secret manager hoặc biến môi trường được quản lý, không commit vào repository.
-5. Hạn chế attributes chứa email, token, dữ liệu thanh toán hoặc mã định danh nhạy cảm.
-6. Giới hạn network access bằng firewall, security group hoặc Kubernetes NetworkPolicy.
-7. Theo dõi tỷ lệ request bị từ chối, lỗi TLS, lỗi xác thực và lượng telemetry nhận vào.
+1. Never expose ports `4317` or `4318` directly to the Internet without proper security design.
+2. Use TLS when data traverses untrusted networks; for gRPC, proxies must properly support HTTP/2 and TLS.
+3. Enforce appropriate authentication on the Collector/gateway; grant telemetry submission permissions only to authorized workloads.
+4. Provide tokens via a secret manager or managed environment variables—never commit them to a repository.
+5. Avoid attributes containing emails, tokens, payment data, or sensitive identifiers.
+6. Restrict network access with firewalls, security groups, or Kubernetes NetworkPolicies.
+7. Monitor rejected request rates, TLS errors, authentication failures, and ingested telemetry volume.
 
-Spring Boot 3.5 cung cấp nhóm property `management.otlp.tracing.headers.*` cho headers theo cấu hình exporter. Với yêu cầu mTLS, custom trust material hoặc advanced gRPC credentials, có thể cần các exporter builder customizer `OtlpHttpSpanExporterBuilderCustomizer` hoặc `OtlpGrpcSpanExporterBuilderCustomizer`. Hãy đối chiếu API đúng version và cấu hình chứng thư/secret tại runtime; không tắt xác thực certificate chỉ để làm cho kết nối thử nghiệm chạy được.
+Spring Boot 3.5 provides `management.otlp.tracing.headers.*` for exporter header configuration. For mTLS, custom trust material, or advanced gRPC credentials, you may need `OtlpHttpSpanExporterBuilderCustomizer` or `OtlpGrpcSpanExporterBuilderCustomizer`. Check the API for your exact version and configure certificates/secrets at runtime; never disable certificate validation just to make a test connection succeed.
 
-## 11. Lỗi thường gặp khi chọn sai endpoint
+## 11. Common Mistakes When Choosing Endpoints
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| HTTP trả 404 | Thiếu path `/v1/traces` hoặc proxy route sai | Kiểm tra endpoint signal-specific và route |
-| HTTP trả 415 | Content-Type/payload không đúng OTLP | Dùng exporter OTLP chính thức; không gửi JSON tùy ý |
-| Kết nối tới 4317 bị reset | Đang gửi HTTP tới gRPC receiver hoặc receiver chưa bật | Kiểm tra `transport` và Collector protocols |
-| Kết nối tới 4318 bị reset | Đang dùng gRPC tới HTTP receiver hoặc sai port | Kiểm tra `transport` và endpoint |
-| gRPC báo lỗi HTTP/2 | Proxy/load balancer không hỗ trợ gRPC đúng cách | Kiểm tra HTTP/2 end-to-end và cấu hình proxy |
-| Ứng dụng báo connection refused | Collector chưa chạy, port chưa publish hoặc sai hostname | Kiểm tra listener, container network và port mapping |
-| Trong container gọi localhost nhưng không được | `localhost` trỏ vào container ứng dụng | Dùng DNS/service name của Collector |
-| Collector nhận trace nhưng backend không có | Pipeline không có exporter đích hoặc exporter lỗi | Kiểm tra `service.pipelines.traces` và Collector logs |
-| Có span ở Collector nhưng trace thiếu một phần | Instrumentation/sampling/context propagation chưa đủ hoặc batch chưa flush | Kiểm tra sampling, module instrumentation, context và shutdown |
-| Không có trace dù cấu hình đúng | Boot mặc định lấy mẫu khoảng 10%, hoặc observation chưa được tạo | Thử sampling 1.0 ở local, tạo request có instrument |
-| Đổi sang gRPC nhưng property không có hiệu lực | Spring Boot cũ hơn dòng hỗ trợ `management.otlp.tracing.transport` hoặc config bị override | Kiểm tra Boot version, effective config và auto-configuration |
-| Tự khai báo exporter bean khiến property không tác dụng | Auto-configuration đã back off | Kiểm tra bean exporter và cấu hình thủ công |
+| HTTP returns 404 | Missing `/v1/traces` path or wrong proxy route | Check the signal-specific endpoint and route |
+| HTTP returns 415 | Incorrect Content-Type/payload for OTLP | Use the official OTLP exporter; do not send arbitrary JSON |
+| Connection to 4317 resets | Sending HTTP to gRPC receiver or receiver not enabled | Check `transport` and Collector protocols |
+| Connection to 4318 resets | Using gRPC against HTTP receiver or wrong port | Check `transport` and endpoint |
+| gRPC reports HTTP/2 error | Proxy/load balancer does not properly support gRPC | Verify end-to-end HTTP/2 and proxy config |
+| Application reports connection refused | Collector not running, port unpublished, or wrong hostname | Check listeners, container network, and port mappings |
+| Calling localhost inside container fails | `localhost` resolves to the application container | Use the Collector's DNS/service name |
+| Collector receives traces but backend is empty | Pipeline lacks destination exporter or exporter fails | Check `service.pipelines.traces` and Collector logs |
+| Collector shows spans but trace is partial | Insufficient instrumentation/sampling/context propagation or unflushed batch | Check sampling, module instrumentation, context, and shutdown |
+| No traces despite valid configuration | Boot defaults to ~10% sampling, or observation not created | Test with 1.0 sampling locally, trigger an instrumented request |
+| Switching to gRPC has no effect | Spring Boot older than the line supporting `management.otlp.tracing.transport` or config overridden | Check Boot version, effective config, and auto-configuration |
+| Custom exporter bean disables properties | Auto-configuration backed off | Inspect custom exporter bean and manual configuration |
 
-### Chẩn đoán theo thứ tự
+### Troubleshooting in Order
 
 ```mermaid
 flowchart TD
-    A["Không thấy trace ở backend"] --> B{"Ứng dụng có tạo span?"}
-    B -->|Không| C["Kiểm tra instrumentation, Observation và sampling"]
-    B -->|Có| D{"Collector có nhận span?"}
-    D -->|Không| E["Kiểm tra transport, endpoint, port, TLS, auth và network"]
-    D -->|Có| F{"Collector pipeline có export?"}
-    F -->|Không| G["Kiểm tra service.pipelines.traces và exporter đích"]
-    F -->|Có| H["Kiểm tra backend, tenant, index và truy vấn"]
+    A["No traces visible in backend"] --> B{"Is the application creating spans?"}
+    B -->|No| C["Check instrumentation, Observation, and sampling"]
+    B -->|Yes| D{"Is the Collector receiving spans?"}
+    D -->|No| E["Check transport, endpoint, port, TLS, auth, and network"]
+    D -->|Yes| F{"Is the Collector pipeline exporting?"}
+    F -->|No| G["Check service.pipelines.traces and destination exporter"]
+    F -->|Yes| H["Check backend, tenant, index, and query"]
 ```
 
-Quy trình này giúp tách lỗi ở **ứng dụng**, **kết nối OTLP**, **Collector pipeline** và **backend**. Không nên đổi qua lại cổng/transport khi chưa biết dữ liệu dừng ở tầng nào.
+This workflow isolates failures across the **application**, **OTLP connection**, **Collector pipeline**, and **backend**. Avoid flipping ports/transports back and forth before knowing which layer drops the data.
 
-## 12. Bài thực hành: so sánh OTLP HTTP và gRPC
+## 12. Hands-On Exercise: Comparing OTLP HTTP and gRPC
 
-**Bối cảnh:** ứng dụng Spring Boot có Spring Modulith gồm các module `order`, `inventory` và `payment`. Bạn muốn gửi trace của luồng đặt hàng đến OpenTelemetry Collector đang chạy local.
+**Scenario:** a Spring Boot application with Spring Modulith containing modules `order`, `inventory`, and `payment`. You want to send traces of the order-placement flow to a locally running OpenTelemetry Collector.
 
-1. Thêm Actuator, Micrometer Tracing bridge OpenTelemetry và OTLP exporter; kiểm tra dependency được quản lý bởi Spring Boot BOM.
-2. Cấu hình Collector mở đồng thời receiver HTTP ở `4318` và gRPC ở `4317`, tạo traces pipeline dùng exporter debug.
-3. Cấu hình ứng dụng `transport: http` với endpoint `http://localhost:4318/v1/traces`.
-4. Đặt sampling `1.0` trong local, chạy ứng dụng và gửi một request tạo đơn hàng.
-5. Kiểm tra log Collector có nhận span của HTTP request và các module calls đã được instrument không.
-6. Đổi sang `transport: grpc` và endpoint `http://localhost:4317`. Chạy lại ứng dụng và xác nhận Collector nhận trace.
-7. Cố ý cấu hình sai bằng cách dùng HTTP transport với port gRPC hoặc thêm `/v1/traces` vào endpoint gRPC. Ghi lại triệu chứng và giải thích lỗi giao thức.
-8. Thay debug exporter bằng exporter phù hợp với backend thử nghiệm; xác nhận trace có thể tìm được ở backend.
-9. Kiểm tra resource attribute `service.name`, trace ID, span ID, quan hệ cha-con và sampling.
-10. Viết hướng dẫn ngắn cho đội vận hành: transport nào được dùng, endpoint/port, nơi quản lý secret, cách xem Collector logs và quy trình rollback.
+1. Add Actuator, the Micrometer Tracing OpenTelemetry bridge, and the OTLP exporter; verify dependencies are managed by the Spring Boot BOM.
+2. Configure the Collector to expose both the HTTP receiver on `4318` and gRPC receiver on `4317`, creating a traces pipeline with the debug exporter.
+3. Configure the application with `transport: http` and endpoint `http://localhost:4318/v1/traces`.
+4. Set sampling to `1.0` locally, start the application, and send an order creation request.
+5. Check Collector logs to confirm spans are received for the HTTP request and instrumented module calls.
+6. Switch to `transport: grpc` and endpoint `http://localhost:4317`. Restart the application and verify the Collector receives traces.
+7. Intentionally misconfigure the app by pairing HTTP transport with the gRPC port or adding `/v1/traces` to the gRPC endpoint. Record the symptoms and explain the protocol error.
+8. Replace the debug exporter with an exporter for your test backend; verify traces can be queried in the backend.
+9. Inspect the `service.name` resource attribute, trace ID, span ID, parent-child relationships, and sampling.
+10. Write a short runbook for operations: which transport is used, endpoint/port, where secrets are managed, how to check Collector logs, and the rollback procedure.
 
-**Kết quả mong đợi:** cấu hình được cả OTLP HTTP và gRPC; giải thích được vì sao HTTP dùng path `/v1/traces` còn gRPC dùng host/port; biết cách kiểm tra receiver/pipeline/backend; và không nhầm lỗi export với lỗi instrumentation hoặc context propagation.
+**Expected outcome:** ability to configure both OTLP HTTP and gRPC; explain why HTTP uses `/v1/traces` while gRPC uses host/port; know how to verify receiver/pipeline/backend; and avoid confusing export failures with instrumentation or context propagation issues.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot 3.5 — Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html): dependency Micrometer Tracing/OpenTelemetry, OTLP exporter và cấu hình `management.otlp.tracing.*`.
-- [Spring Boot 3.5 — Common Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html): `management.otlp.tracing.endpoint`, `transport`, `headers`, `timeout` và `connect-timeout`.
-- [Spring Boot 3.5 — OtlpTracingAutoConfiguration API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/actuate/autoconfigure/tracing/otlp/OtlpTracingAutoConfiguration.html): mặc định HTTP/protobuf và cách chọn gRPC bằng property transport.
-- [OpenTelemetry — OTLP Specification](https://opentelemetry.io/docs/specs/otlp/): cấu trúc OTLP/gRPC, OTLP/HTTP, path và cổng mặc định.
-- [OpenTelemetry Collector — Configuration](https://opentelemetry.io/docs/collector/configuration/): receivers, processors, exporters và service pipelines.
-- [OpenTelemetry Collector — OTLP Receiver](https://github.com/open-telemetry/opentelemetry-collector/tree/main/receiver/otlpreceiver): cấu hình receiver OTLP cho HTTP/gRPC.
+- [Spring Boot 3.5 — Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html): Micrometer Tracing/OpenTelemetry dependencies, OTLP exporter, and `management.otlp.tracing.*` configuration.
+- [Spring Boot 3.5 — Common Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html): `management.otlp.tracing.endpoint`, `transport`, `headers`, `timeout`, and `connect-timeout`.
+- [Spring Boot 3.5 — OtlpTracingAutoConfiguration API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/actuate/autoconfigure/tracing/otlp/OtlpTracingAutoConfiguration.html): HTTP/protobuf default and how to select gRPC via the transport property.
+- [OpenTelemetry — OTLP Specification](https://opentelemetry.io/docs/specs/otlp/): OTLP/gRPC, OTLP/HTTP structure, paths, and default ports.
+- [OpenTelemetry Collector — Configuration](https://opentelemetry.io/docs/collector/configuration/): receivers, processors, exporters, and service pipelines.
+- [OpenTelemetry Collector — OTLP Receiver](https://github.com/open-telemetry/opentelemetry-collector/tree/main/receiver/otlpreceiver): OTLP receiver configuration for HTTP/gRPC.
 
-**Ghi nhớ:** OTLP/HTTP gửi trace qua HTTP POST tới đường dẫn `/v1/traces` (mặc định port 4318); OTLP/gRPC gửi RPC qua gRPC/HTTP2 tới endpoint host/port (mặc định port 4317). Spring Boot 3.5 chọn transport bằng `management.otlp.tracing.transport`. Luôn kiểm tra đúng cả **transport, endpoint, receiver và pipeline** trước khi kết luận trace export đã hoạt động.
+**Key takeaway:** OTLP/HTTP sends traces via HTTP POST to `/v1/traces` (default port 4318); OTLP/gRPC sends RPCs over gRPC/HTTP2 to a host/port endpoint (default port 4317). Spring Boot 3.5 selects the transport via `management.otlp.tracing.transport`. Always verify **transport, endpoint, receiver, and pipeline** together before concluding trace export works.

@@ -1,17 +1,17 @@
-# Không đủ quyền và máy chủ từ chối thực hiện thao tác
+# Insufficient Permissions and Server Refusal to Perform Operation
 
-Trong chương **Xử lý lỗi** của **SPRING_DATA_LDAP**, không phải mọi yêu cầu LDAP thất bại đều do sai mật khẩu, sai DN hoặc directory bị ngắt kết nối. Một tài khoản ứng dụng có thể **Bind thành công**, tìm thấy entry nhân viên, nhưng **không được phép sửa** thuộc tính `mail`. Ở tình huống khác, tài khoản có quyền ghi phù hợp nhưng server vẫn **từ chối đổi tên/move entry** vì một quy tắc quản trị. Hai lỗi quan trọng cần phân biệt là:
+In the **Error Handling** chapter of **SPRING_DATA_LDAP**, not every failed LDAP request is caused by a wrong password, an incorrect DN, or a disconnected directory. An application account may **Bind successfully**, locate an employee entry, yet **not be permitted to modify** the `mail` attribute. In another situation, an account has valid write permissions, yet the server **refuses to rename/move an entry** because of an administrative rule. Two important errors to distinguish are:
 
-- **LDAP result code 50 — `insufficientAccessRights`:** client không có đủ quyền truy cập để hoàn tất thao tác theo chính sách directory.
-- **LDAP result code 53 — `unwillingToPerform`:** server từ chối thực hiện thao tác vì một điều kiện hoặc chính sách; **không thể kết luận chắc chắn chỉ từ mã 53 rằng nguyên nhân là thiếu ACL**.
+- **LDAP result code 50 — `insufficientAccessRights`:** the client does not have sufficient access rights to complete the operation under directory policy.
+- **LDAP result code 53 — `unwillingToPerform`:** the server refuses to perform the operation due to a condition or policy; **you cannot conclude with certainty from code 53 alone that the cause is a missing ACL**.
 
-Trong Spring Data LDAP, người học dùng `LdapRepository` để tìm/lưu entry ánh xạ bằng `@Entry`, `@Id`, `@Attribute`; với Spring LDAP, `LdapTemplate` hỗ trợ Search, Add, Modify, Delete và Modify DN. Dù API Java có đơn giản đến đâu, **LDAP server là nơi cuối cùng kiểm tra quyền, schema, ranh giới DN và quy tắc vận hành**.
+In Spring Data LDAP, developers use `LdapRepository` to find/save entries mapped via `@Entry`, `@Id`, and `@Attribute`; with Spring LDAP, `LdapTemplate` supports Search, Add, Modify, Delete, and Modify DN. No matter how simple the Java API looks, **the LDAP server is the final authority checking permissions, schema, DN boundaries, and operational rules**.
 
-**Mục tiêu:** giải thích sự khác biệt giữa lỗi 50 và 53, phân loại với các mã dễ nhầm, xác định danh tính Bind và quyền cần có theo từng thao tác, chuyển ngoại lệ thành lỗi nghiệp vụ an toàn, tránh retry nguy hiểm, quan sát và kiểm thử trên directory thật.
+**Goal:** explain the difference between errors 50 and 53, distinguish them from easily confused codes, identify the Bind identity and required permissions per operation, safely translate exceptions into business errors, avoid dangerous retries, and observe and test against a real directory.
 
-## 1. Từ yêu cầu ứng dụng đến quyết định của LDAP server
+## 1. From Application Request to LDAP Server Decision
 
-Giả sử có entry nhân viên:
+Suppose there is an employee entry:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -25,12 +25,12 @@ sn: Nguyen
 mail: lan@example.org
 ```
 
-Ứng dụng cần thực hiện hai use case:
+The application needs to perform two use cases:
 
-1. **Tra cứu:** tìm nhân viên theo `uid=lan` và hiển thị `cn`, `mail`.
-2. **Cập nhật:** thay `mail` hoặc di chuyển entry sang `ou=active`.
+1. **Lookup:** find the employee by `uid=lan` and display `cn` and `mail`.
+2. **Update:** change `mail` or move the entry to `ou=active`.
 
-Hai use case có thể dùng cùng một LDAP endpoint nhưng **quyền truy cập khác nhau**:
+Both use cases may target the same LDAP endpoint yet require **different access permissions**:
 
 ```mermaid
 sequenceDiagram
@@ -40,151 +40,151 @@ sequenceDiagram
     participant DIR as LDAP Server
     API->>AD: findByUid("lan")
     AD->>DIR: Bind service-reader + Search
-    DIR-->>AD: success (0), trả entry nhìn thấy được
+    DIR-->>AD: success (0), return visible entry
     AD-->>API: PersonSummary
     API->>AD: changeMail("lan", ...)
     AD->>DIR: Bind service-reader + Modify
     DIR-->>AD: insufficientAccessRights (50)
-    AD-->>API: Lỗi cập nhật directory, không phải user không tồn tại
+    AD-->>API: Directory update error, not user-does-not-exist
 ```
 
-Ví dụ có hai lần gọi để minh họa quyền; trong một ứng dụng có connection/context pooling, Bind có thể xảy ra khi tạo context thay vì trước **mỗi** LDAP operation. Thành công của Search **không** đồng nghĩa service Bind DN có quyền Modify.
+The example shows two calls to illustrate permissions; in an application using connection/context pooling, Bind may happen when creating the context rather than before **each** LDAP operation. A successful Search does **not** mean the service Bind DN has permission to Modify.
 
-LDAP quyền truy cập thường được kiểm tra dựa trên **danh tính đã xác thực** (Bind identity), **DN và thuộc tính mục tiêu**, **loại thao tác** và **chính sách của server**. Những điều kiện đó không nằm trong giá trị trả về của entity Java.
+LDAP access control is typically evaluated based on the **authenticated identity** (Bind identity), the **target DN and attributes**, the **operation type**, and **server policy**. Those conditions do not appear in the return value of a Java entity.
 
-## 2. Hiểu đúng mã 50: insufficientAccessRights
+## 2. Understanding Code 50: insufficientAccessRights
 
-LDAP result code **50** có tên chuẩn `insufficientAccessRights`. Server đã nhận và đánh giá một yêu cầu nhưng xác định quyền truy cập của client **không đủ để thực hiện thao tác**. Tùy server, chính sách và phạm vi quyền, tình huống có thể xảy ra khi:
+LDAP result code **50** has the standard name `insufficientAccessRights`. The server received and evaluated a request and determined that the client's access rights are **insufficient to perform the operation**. Depending on the server, policy, and permission scope, this can occur during:
 
-| Thao tác | Tình huống có thể dẫn tới mã 50 | Điều cần đối chiếu |
+| Operation | Situation Leading to Code 50 | What to Cross-Check |
 | --- | --- | --- |
-| **Search** | Không được phép đọc entry/thuộc tính hoặc thực hiện kiểu tìm kiếm cụ thể | Bind DN, ACL tại base DN, thuộc tính, filter, scope |
-| **Add** | Không được phép tạo entry dưới DN cha đích | Quyền ở parent OU, objectClass, account thực hiện Add |
-| **Modify** | Được đọc entry nhưng không được sửa `mail`, `memberUid` hoặc thuộc tính nhạy cảm | Quyền ghi theo **thuộc tính**, DN entry và loại thay đổi |
-| **Delete** | Không được xóa entry hoặc xóa khỏi nhánh do policy quản lý | Quyền xóa, quyền ở parent và giới hạn subtree |
-| **Modify DN** | Không được rename entry, thay RDN hoặc chuyển sang OU khác | Quyền tại DN cũ, DN cha cũ, DN đích và các điều kiện server |
-| **Đọc group membership** | Không thấy `member`/`memberUid` hoặc không được truy vấn nhóm | ACL đọc thuộc tính nhóm, account được dùng cho lookup |
+| **Search** | Not permitted to read the entry/attribute or execute a specific search type | Bind DN, ACL at base DN, attributes, filter, scope |
+| **Add** | Not permitted to create an entry under the target parent DN | Permissions on parent OU, objectClass, account performing Add |
+| **Modify** | Allowed to read the entry, but not to modify `mail`, `memberUid`, or sensitive attributes | Write permission per **attribute**, entry DN, and modification type |
+| **Delete** | Not permitted to delete the entry or delete from a policy-managed branch | Delete permission, parent permission, and subtree restrictions |
+| **Modify DN** | Not permitted to rename entry, change RDN, or move to another OU | Permissions on old DN, old parent DN, target DN, and server conditions |
+| **Read group membership** | Cannot see `member`/`memberUid` or not permitted to query the group | Read ACL on group attributes, account used for lookup |
 
-**Không có một ma trận ACL chung áp dụng cho mọi server.** OpenLDAP, Active Directory và các directory khác có tên quyền, mô hình inheritance và kiểm tra parent/child khác nhau. Ví dụ “được phép sửa `mail`” không đồng nghĩa “được phép sửa `userPassword` hoặc `memberUid`”; “được phép tạo user” cũng không có nghĩa “được phép xóa user”.
+**There is no universal ACL matrix that applies to every server.** OpenLDAP, Active Directory, and other directories differ in permission names, inheritance models, and parent/child checks. For example, "permitted to modify `mail`" does not mean "permitted to modify `userPassword` or `memberUid`"; "permitted to create users" also does not mean "permitted to delete users."
 
-### 2.1. Bind thành công vẫn có thể thiếu quyền
+### 2.1. A Successful Bind Can Still Lack Permissions
 
-Trường hợp dễ nhầm nhất:
+The most easily confused case:
 
 ```text
 LDAP endpoint:      ldaps://directory.example.org:636
 Bind principal:     uid=directory-reader,ou=services,dc=example,dc=org
-Search uid=lan:     success, có kết quả
-Modify mail Lan:   LDAP result code 50
+Search uid=lan:     success, results returned
+Modify Lan's mail:  LDAP result code 50
 ```
 
-Server đã xác thực được `directory-reader`, nhưng account này chỉ có quyền đọc. **Không sửa bằng cách dùng tài khoản quản trị toàn directory** để mọi lỗi biến mất. Cách đúng là xác định tác vụ cần được phép, chọn service account phù hợp và cấp **quyền tối thiểu** trong OU/thuộc tính cần thiết theo quy trình kiểm soát thay đổi.
+The server authenticated `directory-reader`, but that account only has read access. **Do not fix this by switching to a directory-wide admin account** just to make all errors disappear. The right fix is to identify which task must be permitted, choose an appropriate service account, and grant **least-privilege permissions** on the needed OU/attributes through change control.
 
-### 2.2. Có thể không thấy entry dù nó tồn tại
+### 2.2. An Entry May Be Invisible Even If It Exists
 
-Một số server có thể **ẩn sự tồn tại của entry** khi account không đủ quyền. Vì vậy Search không có kết quả hoặc lỗi `noSuchObject (32)` chưa chứng minh tuyệt đối rằng entry không tồn tại trong toàn directory.
+Some servers **hide the existence of an entry** when the account lacks permissions. Thus, a Search returning no results or `noSuchObject (32)` does not conclusively prove the entry does not exist anywhere in the directory.
 
-Nếu một account tra cứu `uid=lan` không thấy kết quả, hãy phân biệt:
+If an account searching for `uid=lan` sees no results, distinguish:
 
-1. **DN/base/scope/filter sai** nên không có entry khớp.
-2. **Entry có thật nhưng ACL không cho thấy** toàn bộ entry hoặc thuộc tính phục vụ filter.
-3. **Truy vấn chưa hoàn tất** do referral/size/time limit.
-4. **Server thực sự trả mã 50** cho thao tác bị cấm.
+1. **Wrong DN/base/scope/filter** so no entry matches.
+2. **Entry exists, but ACLs hide** the whole entry or attributes used in the filter.
+3. **Query did not complete** due to referral/size/time limits.
+4. **Server explicitly returned code 50** for the forbidden operation.
 
-Quyết định thực tế phụ thuộc server. Không thiết kế ứng dụng dựa trên giả định mọi trường hợp thiếu quyền đều trả đúng mã 50.
+Actual behavior depends on the server. Do not design the application around the assumption that every permission shortage returns code 50.
 
-## 3. Hiểu đúng mã 53: unwillingToPerform
+## 3. Understanding Code 53: unwillingToPerform
 
-LDAP result code **53**, `unwillingToPerform`, biểu thị server **từ chối thực hiện thao tác theo chính sách hoặc điều kiện vận hành hiện tại**, kể cả khi request có thể hợp lệ về mặt cú pháp.
+LDAP result code **53**, `unwillingToPerform`, indicates that the server **refuses to perform the operation due to policy or current operational conditions**, even though the request may be syntactically valid.
 
-Một số ví dụ *có thể* dẫn tới mã 53, tùy directory:
+Some examples that *may* lead to code 53, depending on the directory:
 
-- Chính sách ngăn một loại thay đổi đối với **entry hệ thống** hoặc tài nguyên đặc biệt.
-- Server được cấu hình **read-only**, hoặc thao tác phải đi qua node/đường ghi phù hợp.
-- Một thao tác rename/move, Modify hoặc Delete bị hạn chế theo quy tắc directory.
-- Server yêu cầu điều kiện quản trị hoặc trạng thái hoạt động cụ thể trước khi cho phép thay đổi.
-- Chính sách mật khẩu, xác thực, bảo vệ kênh hoặc quy tắc riêng của server từ chối yêu cầu; một server khác có thể trả **mã chuyên biệt hơn** cho cùng tình huống.
+- Policy prevents a certain modification against **system entries** or protected resources.
+- The server is configured as **read-only**, or the write must go through a designated writable node/path.
+- A rename/move, Modify, or Delete operation is restricted by directory rules.
+- The server requires a specific administrative condition or operational state before allowing changes.
+- Password, authentication, channel-protection, or server-specific policies reject the request; another server might return a **more specific code** for the same situation.
 
-**Mã 53 không chỉ ra duy nhất nguyên nhân.** Nó cũng không tự đồng nghĩa “server đang down”, “thiếu ACL” hoặc “input vi phạm schema”. Cần đối chiếu loại thao tác, DN, chính sách directory, server log/audit và **diagnostic message đã được xử lý an toàn**, không suy diễn từ tên exception Java.
+**Code 53 does not pinpoint a single cause.** Nor does it automatically mean "server is down", "missing ACL", or "input violates schema". You must cross-check the operation type, DN, directory policy, server logs/audits, and **safely handled diagnostic messages**, rather than guessing from Java exception names.
 
-### 3.1. Ví dụ: Modify DN bị server từ chối
+### 3.1. Example: Modify DN Refused by Server
 
-Giả sử yêu cầu di chuyển:
+Suppose a move is requested:
 
 ```text
-DN cũ: uid=lan,ou=people,dc=example,dc=org
-DN mới: uid=lan,ou=active,dc=example,dc=org
+Old DN: uid=lan,ou=people,dc=example,dc=org
+New DN: uid=lan,ou=active,dc=example,dc=org
 ```
 
-Một server có thể không cho phép di chuyển qua ranh giới quản lý hoặc không chấp nhận thao tác trên loại entry cụ thể, và trả mã 53. Một server khác có thể trả 50, 32, 64 hoặc mã khác tùy nguyên nhân. **Đừng viết logic cứng “Modify DN => 53 là thiếu quyền”**.
+A server may forbid moving across administrative boundaries or reject the operation on a specific entry type and return code 53. Another server might return 50, 32, 64, or another code depending on the cause. **Do not hardcode logic like "Modify DN => 53 means missing permissions"**.
 
-Nếu request Modify DN bị timeout sau khi đã gửi, kết quả lại khác: client có thể **không nhận được mã LDAP nào**, dù server đã hoàn tất rename. Trước khi retry phải đọc lại DN cũ và DN mới hoặc đối chiếu định danh ổn định của entry.
+If a Modify DN request times out after being sent, the situation differs again: the client may **receive no LDAP code at all**, even though the server finished the rename. Before retrying, you must re-read both the old and new DNs or check a stable identifier of the entry.
 
-### 3.2. 53 khác busy và unavailable
+### 3.2. 53 Differs from busy and unavailable
 
-| Mã | Tên | Ý nghĩa chính |
+| Code | Name | Core Meaning |
 | ---: | --- | --- |
-| **51** | `busy` | Server báo đang bận xử lý |
-| **52** | `unavailable` | Server báo dịch vụ hiện không khả dụng |
-| **53** | `unwillingToPerform` | Server từ chối theo điều kiện/chính sách, không khẳng định chỉ là quá tải |
+| **51** | `busy` | Server reports it is currently busy processing |
+| **52** | `unavailable` | Server reports the service is currently unavailable |
+| **53** | `unwillingToPerform` | Server refuses due to a condition/policy, not necessarily overload |
 
-Lỗi `53` thường cần **điều tra nguyên nhân** hơn là retry liên tiếp. Retry hàng trăm lần một yêu cầu bị từ chối theo policy có thể tăng tải mà không cải thiện kết quả.
+Error `53` usually calls for **investigating the root cause** rather than retrying repeatedly. Retrying a policy-rejected request hundreds of times adds load without improving the outcome.
 
-## 4. Bảng phân biệt mã LDAP thường gặp
+## 4. Comparison Table of Common LDAP Codes
 
-Trong thực tế, nhiều lỗi xuất hiện với cùng triệu chứng “không sửa được user”. Việc phân loại mã đúng sẽ quyết định bước xử lý tiếp theo:
+In practice, many failures present the same symptom: "cannot update user." Correctly classifying the code determines the next troubleshooting step:
 
-| Mã | Tên chuẩn | Dấu hiệu thường gặp | Câu hỏi chẩn đoán |
+| Code | Standard Name | Common Symptom | Diagnostic Question |
 | ---: | --- | --- | --- |
-| **0** | `success` | Server hoàn tất thao tác | Có đúng dữ liệu cần thiết không? |
-| **8** | `strongerAuthRequired` | Cần mức xác thực mạnh hơn | Có phải đổi cơ chế authentication? |
-| **13** | `confidentialityRequired` | Cần bảo vệ tính bí mật của kết nối | TLS/StartTLS đã được thiết lập và xác minh chưa? |
-| **16** | `noSuchAttribute` | Modify nhắm tới giá trị/thuộc tính không có | Đang xóa giá trị nào, dữ liệu đã thay đổi chưa? |
-| **19** | `constraintViolation` | Giá trị vi phạm ràng buộc | Policy/schema/giới hạn giá trị nào áp dụng? |
-| **21** | `invalidAttributeSyntax` | Giá trị sai cú pháp thuộc tính | Kiểu dữ liệu `uidNumber`, DN, thời gian đã hợp lệ chưa? |
-| **32** | `noSuchObject` | DN mục tiêu/base không tồn tại hoặc không nhìn thấy được | Base DN, OU, ACL và cây directory đúng chưa? |
-| **34** | `invalidDNSyntax` | DN sai cú pháp | Có tự nối chuỗi DN từ input không? |
-| **49** | `invalidCredentials` | Bind không thành công | Credential, Bind DN, trạng thái account hoặc chính sách xác thực? |
-| **50** | `insufficientAccessRights` | Không đủ quyền trên một thao tác | Ai đã Bind? Quyền cụ thể nào còn thiếu? |
-| **51** | `busy` | Server đang bận | Tải, giới hạn đồng thời, retry/backoff? |
-| **52** | `unavailable` | Dịch vụ LDAP được báo không khả dụng | Node, backend, failover, health? |
-| **53** | `unwillingToPerform` | Server từ chối theo điều kiện/policy | Thao tác, trạng thái server và quy tắc nào đang áp dụng? |
-| **64** | `namingViolation` | RDN/DN vi phạm quy tắc đặt tên | Có thể dùng loại RDN đó tại OU đích không? |
-| **65** | `objectClassViolation` | Entry không phù hợp `objectClass`/schema | Có thiếu `cn`, `sn`, `objectClass` hoặc thuộc tính MUST không? |
-| **66** | `notAllowedOnNonLeaf` | Không cho xóa entry còn con | Entry là lá hay cả subtree? |
-| **67** | `notAllowedOnRDN` | Thay đổi thuộc tính đang dùng đặt RDN sai cách | Có dùng Modify thay vì Modify DN không? |
-| **68** | `entryAlreadyExists` | DN đích đã bị chiếm | Đang Add/rename tới một DN đã tồn tại? |
-| **80** | `other` | Lỗi server chưa được mô tả cụ thể | Cần kiểm tra audit/server log đã giới hạn truy cập |
+| **0** | `success` | Server completed the operation | Did it include all needed data? |
+| **8** | `strongerAuthRequired` | Stronger authentication level required | Does the authentication mechanism need to change? |
+| **13** | `confidentialityRequired` | Connection confidentiality protection required | Is TLS/StartTLS established and verified? |
+| **16** | `noSuchAttribute` | Modify targets a non-existent value/attribute | Which value is being deleted, and has data already changed? |
+| **19** | `constraintViolation` | Value violates a constraint | Which policy/schema/value limit applies? |
+| **21** | `invalidAttributeSyntax` | Value violates attribute syntax | Are types like `uidNumber`, DN, or timestamps valid? |
+| **32** | `noSuchObject` | Target/base DN does not exist or is hidden | Are base DN, OU, ACLs, and directory tree correct? |
+| **34** | `invalidDNSyntax` | Malformed DN syntax | Was a DN concatenated manually from input? |
+| **49** | `invalidCredentials` | Bind failed | Credentials, Bind DN, account state, or auth policy? |
+| **50** | `insufficientAccessRights` | Insufficient permissions for an operation | Who bound? Which specific permission is missing? |
+| **51** | `busy` | Server is busy | Load, concurrency limits, retry/backoff? |
+| **52** | `unavailable` | LDAP service reported unavailable | Node, backend, failover, health? |
+| **53** | `unwillingToPerform` | Server refuses based on condition/policy | Which operation, server state, and rule apply? |
+| **64** | `namingViolation` | RDN/DN violates naming rules | Is that RDN type permitted in the target OU? |
+| **65** | `objectClassViolation` | Entry does not match `objectClass`/schema | Are `cn`, `sn`, `objectClass`, or MUST attributes missing? |
+| **66** | `notAllowedOnNonLeaf` | Cannot delete entry that still has children | Is the entry a leaf or a subtree? |
+| **67** | `notAllowedOnRDN` | Incorrectly changing an attribute used in the RDN | Was Modify used instead of Modify DN? |
+| **68** | `entryAlreadyExists` | Target DN is already taken | Adding/renaming to an already existing DN? |
+| **80** | `other` | Unspecified server error | Inspect restricted server audit/logs |
 
-**Đặc biệt:** `49` là lỗi xác thực (thường ở **Bind**), trong khi `50` là lỗi quyền sau khi một danh tính đã được xác lập. Một dịch vụ có thể dùng account Bind hợp lệ nhưng không được phép Modify. Đồng thời, không kết luận rằng mọi `53` đều là lỗi authorization: server có thể đang thực thi các ràng buộc khác.
+**Specifically:** `49` is an authentication error (typically at **Bind**), whereas `50` is an authorization error after an identity has been established. A service can use a valid Bind account yet still lack permission to Modify. At the same time, do not conclude every `53` is an authorization error: the server may be enforcing other constraints.
 
-### 4.1. Mã LDAP và lỗi client-side không phải một thứ
+### 4.1. LDAP Codes and Client-Side Errors Are Not the Same Thing
 
-LDAP result code tồn tại khi **server gửi một response có mã**. Những lỗi như DNS failure, connection refused, socket read timeout hoặc TLS handshake failure có thể xảy ra **trước khi nhận được LDAP result code**.
+An LDAP result code exists only when **the server sends a response containing a code**. Failures such as DNS failure, connection refused, socket read timeout, or TLS handshake failure can occur **before any LDAP result code is received**.
 
 ```text
 operation=modify
 ldap_result_code=50
 error_family=authorization
-// Server thực sự đã trả 50
+// Server actually returned 50
 
 operation=modify
 ldap_result_code=unavailable
 error_family=transport_timeout
-// Client không nhận được phản hồi LDAP xác thực
+// Client did not receive a confirmed LDAP response
 ```
 
-Không “đoán” mã 52 cho mọi timeout, hoặc đoán 53 cho mọi exception không rõ nguyên nhân. Nếu Spring LDAP exception không cung cấp được số mã đáng tin cậy, sử dụng `ldap_result_code=unknown` và phân loại dựa trên loại ngoại lệ/nguồn audit phù hợp.
+Do not "guess" code 52 for every timeout, or guess 53 for every unexplained exception. If the Spring LDAP exception does not supply a reliable numeric code, record `ldap_result_code=unknown` and classify based on the exception type or verified audit source.
 
-## 5. Thao tác LDAP nào đòi quyền gì?
+## 5. Which Permissions Does Each LDAP Operation Require?
 
-**Quyền phải được đánh giá theo từng operation**, không chỉ theo “được quyền truy cập LDAP hay không”.
+**Permissions must be evaluated per operation**, not merely as "allowed to access LDAP or not."
 
-### 5.1. Search và Lookup
+### 5.1. Search and Lookup
 
-Để Search ra entry, account Bind có thể cần quyền đọc thuộc tính được dùng trong filter và/hoặc thuộc tính trả về theo ACL của server. Quy tắc cụ thể phụ thuộc directory: một số server phân biệt quyền **search**, **compare**, **read** hoặc hạn chế theo OU.
+To return an entry via Search, the Bind account may need read permission on attributes used in the filter and/or attributes returned, depending on the server's ACLs. Exact rules depend on the directory: some servers distinguish **search**, **compare**, and **read** permissions, or scope them by OU.
 
-Ví dụ:
+Example:
 
 ```text
 Base:   ou=people,dc=example,dc=org
@@ -193,45 +193,45 @@ Filter: (&(objectClass=inetOrgPerson)(uid=lan))
 Attrs:  uid,cn,mail
 ```
 
-Nếu người dùng tồn tại nhưng trả về thiếu `mail`, có thể do dữ liệu không có, projection thiếu `mail` hoặc ACL không cho đọc thuộc tính này. Không tự đánh dấu “LDAP server lỗi 50” nếu Search đã trả thành công với tập thuộc tính bị hạn chế.
+If a user exists but `mail` is omitted from results, it may be because the attribute has no value, the projection omits `mail`, or ACLs hide that attribute. Do not flag "LDAP error 50" if Search succeeded with a restricted attribute set.
 
-### 5.2. Add entry
+### 5.2. Add Entry
 
-Tạo `uid=lan,ou=people,dc=example,dc=org` có thể cần quyền tạo child dưới `ou=people`, đồng thời entry phải đáp ứng `objectClass` và schema. Nếu Add lỗi:
+Creating `uid=lan,ou=people,dc=example,dc=org` may require permission to create children under `ou=people`, while the entry must satisfy `objectClass` and schema rules. If Add fails:
 
-- **50:** kiểm tra quyền của account đang Bind tại nhánh cha và entry đích.
-- **65:** kiểm tra `objectClass`/thuộc tính bắt buộc.
-- **68:** DN đã tồn tại.
-- **64:** tên entry không hợp lệ theo quy tắc naming.
+- **50:** check permissions of the bound account on the parent branch and target entry.
+- **65:** check `objectClass`/required attributes.
+- **68:** DN already exists.
+- **64:** entry name is invalid under naming rules.
 
-Không dùng biện pháp “thêm mọi objectClass có thể có” để vượt schema. Hãy thiết kế entry đúng loại trước khi cấp quyền ghi.
+Do not "add every possible objectClass" as a workaround to bypass the schema. Design the entry with the right class before granting write permissions.
 
-### 5.3. Modify một thuộc tính
+### 5.3. Modify an Attribute
 
-Một account có thể được phép sửa `mail` nhưng không được sửa `uid`, `memberUid`, `userPassword` hoặc `objectClass`. LDAP ACL thường phân quyền theo thuộc tính, entry/OU, hoặc nhóm danh tính.
+An account may be permitted to edit `mail` while forbidden from editing `uid`, `memberUid`, `userPassword`, or `objectClass`. LDAP ACLs often control access by attribute, entry/OU, or identity group.
 
-Đặc biệt, thay giá trị đang tham gia RDN (ví dụ `uid=lan`) bằng Modify thông thường có thể trả lỗi `notAllowedOnRDN (67)`. **Đổi tên entry cần thao tác Modify DN**; đó không phải vấn đề chỉ giải quyết bằng tăng ACL ghi trên `uid`.
+In particular, changing a value participating in the RDN (such as `uid=lan`) with a regular Modify may return `notAllowedOnRDN (67)`. **Renaming an entry requires a Modify DN operation**; that is not something solved by granting write ACLs on `uid`.
 
-### 5.4. Delete và Modify DN
+### 5.4. Delete and Modify DN
 
-Xóa một entry còn entry con có thể thất bại với mã `66`, ngay cả khi account có quyền Delete nhất định. Move entry giữa các OU có thể đòi quyền tại nguồn và đích, đồng thời chịu quy tắc naming context của server. Phân biệt:
+Deleting an entry that still has child entries can fail with code `66`, even if the account has certain Delete rights. Moving entries across OUs may require permissions at both source and destination, subject to the server's naming context rules. Distinguish:
 
 ```text
-50 -> có thể thiếu quyền trên thao tác
-53 -> server từ chối theo policy/trạng thái
-64 -> naming rule không phù hợp
-66 -> không được xóa non-leaf
-68 -> DN đích đã tồn tại
+50 -> likely lacking permission for the operation
+53 -> server refused due to policy/state
+64 -> inappropriate naming rule
+66 -> cannot delete non-leaf
+68 -> target DN already exists
 ```
 
-Không nên chuyển sang phương án **copy entry rồi xóa bản gốc** nếu Modify DN thất bại mà chưa có thiết kế rõ ràng cho ACL, thuộc tính operational, tham chiếu nhóm và xử lý lỗi.
+Do not switch to a **copy entry then delete original** approach when Modify DN fails without a clear design for ACLs, operational attributes, group references, and failure recovery.
 
-## 6. Xác định Bind identity nào đang thực thi thao tác
+## 6. Identifying Which Bind Identity Executes the Operation
 
-Trong ứng dụng Spring Data LDAP, danh tính gửi Search/Modify thường là tài khoản được cấu hình ở `ContextSource`. Ví dụ:
+In a Spring Data LDAP application, the identity sending Search/Modify is usually the account configured on `ContextSource`. For example:
 
 ```yaml
-# application.yml: minh họa kết nối an toàn qua LDAPS
+# application.yml: illustrates a secure connection over LDAPS
 spring:
   ldap:
     urls: ldaps://directory.example.org:636
@@ -240,52 +240,52 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ```
 
-Các thuộc tính có vai trò khác nhau:
+Each property has a distinct role:
 
-| Cấu hình | Vai trò |
+| Property | Role |
 | --- | --- |
-| `spring.ldap.urls` | Endpoint LDAP; không xác định ACL |
-| `spring.ldap.base` | Base DN dùng chung của `ContextSource` |
-| `spring.ldap.username` | **Bind principal** dùng cho connection của ứng dụng nếu cấu hình như trên |
-| `spring.ldap.password` | Bí mật của Bind principal; không log và không viết cứng trong mã |
+| `spring.ldap.urls` | LDAP endpoint; does not determine ACLs |
+| `spring.ldap.base` | Shared base DN of `ContextSource` |
+| `spring.ldap.username` | **Bind principal** used by the application's connection when configured this way |
+| `spring.ldap.password` | Secret of the Bind principal; never log or hardcode in source |
 
-Nếu `@Entry(base = "ou=people")` hoặc query `.base("ou=people")` dùng DN tương đối, server thực tế thấy đường dẫn dưới `ou=people,dc=example,dc=org`. Đừng thêm lặp suffix `dc=example,dc=org` vào API đã có base.
+If `@Entry(base = "ou=people")` or query `.base("ou=people")` uses a relative DN, the server actually sees paths under `ou=people,dc=example,dc=org`. Do not duplicate the `dc=example,dc=org` suffix in APIs that already prepend the base.
 
-**Spring Security LDAP có thể dùng Bind identity khác.** Một luồng đăng nhập có thể Bind bằng credential của người dùng để xác thực, còn `LdapTemplate` của ứng dụng dùng service account để đọc/ghi directory. Khi debug lỗi 50, phải tìm **account thực sự thực hiện request bị từ chối**, không chỉ danh tính người dùng đang đăng nhập trang web.
+**Spring Security LDAP may use a different Bind identity.** A login flow can Bind with the end user's credentials to authenticate them, while the application's `LdapTemplate` uses a service account to read/write the directory. When debugging error 50, locate **the account actually executing the rejected request**, not just the web user's login identity.
 
-### 6.1. Kiểm tra danh tính bằng ldapwhoami
+### 6.1. Verifying Identity with ldapwhoami
 
-Với OpenLDAP client trong môi trường thử nghiệm đã có chứng chỉ CA tin cậy:
+Using the OpenLDAP client in a test environment with a trusted CA certificate:
 
 ```bash
 ldapwhoami -x -H ldaps://directory.example.org:636 \
   -D "uid=directory-reader,ou=services,dc=example,dc=org" -W
 ```
 
-Lệnh dùng `-W` để nhập mật khẩu an toàn hơn việc đưa mật khẩu vào tham số dòng lệnh. Nó kiểm chứng thao tác Bind/Who Am I và danh tính được server nhận diện theo khả năng hỗ trợ; **không chứng minh account có quyền Modify**.
+Using `-W` to enter the password interactively is safer than passing the password as a command-line argument. It verifies the Bind/Who Am I operation and the identity recognized by the server when supported; **it does not prove the account has Modify permission**.
 
-Nếu Bind thất bại, cần xử lý vấn đề xác thực/TLS trước khi tìm ACL của Modify. Không cấp quyền ghi rộng chỉ vì không đọc được thông tin identity.
+If Bind fails, resolve authentication/TLS issues before hunting for Modify ACLs. Do not grant broad write permissions simply because you could not inspect the identity details.
 
-### 6.2. Quyền ứng dụng khác với quyền LDAP server
+### 6.2. Application Permissions Differ from LDAP Server Permissions
 
-Một API HTTP có thể yêu cầu role `HR_EDITOR` trước khi cho sửa `mail`. Nhưng:
+An HTTP API may require the `HR_EDITOR` role before allowing `mail` updates. Yet:
 
 ```text
-Application authorization: User HR được phép gọi use case
-LDAP authorization:       Service account được phép sửa mail entry này?
+Application authorization: Is the HR user allowed to invoke the use case?
+LDAP authorization:        Is the service account allowed to edit this entry's mail?
 ```
 
-**Cả hai phải đúng.** LDAP mã 50 không tự chứng minh người dùng HTTP thiếu role; có thể HR đã được phép nhưng service account thiếu ACL do deployment/configuration. Nếu API trả HTTP 403 cho người dùng chỉ vì service account bị LDAP từ chối, có thể gây hiểu lầm rằng họ cần xin thêm quyền cá nhân.
+**Both must pass.** LDAP code 50 does not prove the HTTP user lacks a role; HR may already be authorized while the service account lacks ACLs due to deployment/configuration. If the API returns HTTP 403 to the user just because LDAP denied the service account, it misleads users into thinking they need to request personal permissions.
 
-## 7. Spring LDAP exception translation và lỗi miền nghiệp vụ
+## 7. Spring LDAP Exception Translation and Business Domain Errors
 
-Spring LDAP chuyển các ngoại lệ JNDI từ thao tác LDAP thành nhóm exception của Spring LDAP. Ví dụ, JNDI có `javax.naming.NoPermissionException`, trong khi Spring LDAP có `org.springframework.ldap.NoPermissionException`. Tuy nhiên, **không bảo đảm mọi server/JNDI provider luôn chuyển mã 50 hoặc 53 thành đúng một loại exception duy nhất**. Kết quả phụ thuộc request, loại response, provider và cơ chế exception translation.
+Spring LDAP translates JNDI exceptions from LDAP operations into Spring LDAP's exception hierarchy. For example, JNDI has `javax.naming.NoPermissionException`, while Spring LDAP has `org.springframework.ldap.NoPermissionException`. However, **there is no guarantee every server/JNDI provider always maps code 50 or 53 to a single specific exception class**. Results depend on the request, response type, provider, and exception translation mechanism.
 
-**Quy tắc thiết kế:** dùng loại exception để phân loại có kiểm soát, nhưng chỉ ghi **LDAP result code số nguyên khi có nguồn response thực tế**. Không parse `getMessage()` thành “mã chuẩn” rồi dùng làm cơ sở duy nhất cho logic nghiệp vụ.
+**Design rule:** use exception types for controlled classification, but only record an **integer LDAP result code when backed by an actual response source**. Do not parse `getMessage()` into a "canonical code" and rely on it as the sole basis for business logic.
 
-### 7.1. Ví dụ LdapTemplate sửa thuộc tính với xử lý lỗi rõ ràng
+### 7.1. LdapTemplate Attribute Modification Example with Explicit Error Handling
 
-Giả sử một use case đã xác minh người gọi có quyền nghiệp vụ sửa email, username được kiểm tra và mô hình DN thực tế là `uid=...,ou=people`. Adapter có thể thực hiện:
+Suppose a use case has already verified that the caller has business permission to edit email, the username is validated, and the actual DN model is `uid=...,ou=people`. The adapter can perform:
 
 ```java
 import javax.naming.Name;
@@ -319,7 +319,7 @@ public final class EmployeeMailWriter {
             ldapTemplate.modifyAttributes(
                 relativeDn, new ModificationItem[]{replace});
         } catch (NoPermissionException ex) {
-            // Không công bố DN, credential hay raw diagnostic ra HTTP API.
+            // Do not expose DN, credentials, or raw diagnostics to the HTTP API.
             throw new DirectoryWriteRejectedException(
                 "Directory denied the requested update", ex);
         } catch (org.springframework.ldap.NamingException ex) {
@@ -342,20 +342,20 @@ class DirectoryOperationFailedException extends RuntimeException {
 }
 ```
 
-Điểm quan trọng:
+Important points:
 
-1. `LdapNameBuilder` xây DN theo quy tắc escaping DN, không nối chuỗi thô từ input.
-2. `replaceMail` là **Modify thuộc tính**, khác với đổi DN/RDN của entry.
-3. Chỉ tên `validatedUid` và `validatedMail` không tự bảo đảm dữ liệu đã được kiểm tra: lớp service vẫn phải thực hiện validation/authorization thật, giới hạn OU và schema; với entry có thể move, nên **tra DN hiện tại** từ directory thay vì đoán từ username.
-4. `NoPermissionException` cho phép nhánh xử lý thiếu quyền rõ ràng **khi** Spring LDAP thực sự ném loại exception này.
-5. Các lỗi khác từ LDAP phải được giữ là lỗi phụ thuộc directory, không chuyển thành `Collections.emptyList()` hay `false` rồi giả vờ mọi thao tác bình thường.
-6. Code không tự gắn số `50` cho bất kỳ exception nào. Muốn metric theo mã, cần nguồn LDAP response/audit có kiểm chứng.
+1. `LdapNameBuilder` constructs DNs according to DN escaping rules rather than raw string concatenation from input.
+2. `replaceMail` is an **attribute Modify**, distinct from changing the entry's DN/RDN.
+3. Parameter names `validatedUid` and `validatedMail` alone do not guarantee validation: the service layer must still enforce real validation/authorization, OU boundaries, and schema checks; for entries that can move, **look up the current DN** from the directory instead of guessing from username.
+4. `NoPermissionException` enables a clear insufficient-permissions branch **when** Spring LDAP actually throws that exception type.
+5. Other LDAP errors must remain directory-dependency errors rather than being turned into `Collections.emptyList()` or `false` to pretend everything succeeded.
+6. The code does not hardcode number `50` onto any exception. To collect metrics by code, you need a verified LDAP response/audit source.
 
-**Lưu ý về phiên bản:** tên class và cơ chế chuyển đổi ngoại lệ có thể khác theo đường đi và phiên bản Spring LDAP/JNDI. Bài minh họa một ranh giới adapter; không được coi một loại exception là bằng chứng tuyệt đối về numeric result code trên mọi provider.
+**Version note:** exception class names and translation behavior can vary by execution path and Spring LDAP/JNDI version. This illustrates an adapter boundary; do not treat a single exception class as definitive proof of a numeric result code across all providers.
 
-### 7.2. Repository cũng có thể gặp lỗi quyền
+### 7.2. Repositories Can Also Encounter Permission Errors
 
-Một repository cho entity nhân viên:
+A repository for an employee entity:
 
 ```java
 import java.util.List;
@@ -391,74 +391,74 @@ interface PersonRepository extends LdapRepository<PersonEntry> {
 }
 ```
 
-`findByUid(...)` có thể được server cho phép, còn `save(...)` hoặc `delete(...)` có thể bị từ chối. `LdapRepository` không thay thế LDAP ACL; `@Entry` chỉ mô tả ánh xạ objectClass/base DN, **không phải cơ chế cấp quyền**.
+`findByUid(...)` may be permitted by the server while `save(...)` or `delete(...)` is rejected. `LdapRepository` does not replace LDAP ACLs; `@Entry` only describes objectClass/base DN mapping, **not an authorization grant**.
 
-Khi cần Modify chọn lọc, rename/move hoặc kiểm soát chính xác giá trị thuộc tính đa trị, một adapter dùng `LdapTemplate` giúp ý định thao tác rõ ràng hơn việc sửa toàn bộ entity rồi `save`. Nhưng cả hai cùng chịu chính sách server.
+When you need selective Modify, rename/move, or precise control over multi-valued attributes, an adapter using `LdapTemplate` makes the intended operation clearer than mutating the whole entity and calling `save`. Both remain subject to server policy.
 
-## 8. Mapping lỗi LDAP sang API: tránh 403 sai ý nghĩa
+## 8. Mapping LDAP Errors to APIs: Avoiding Misleading 403s
 
-HTTP status phản ánh **hợp đồng API**, không phải phép sao chép trực tiếp LDAP result code:
+HTTP status codes reflect the **API contract**, not a direct copy of LDAP result codes:
 
-| Tình huống | Xử lý ở tầng API | Ghi chú |
+| Scenario | API-Layer Handling | Notes |
 | --- | --- | --- |
-| Caller không có quyền nghiệp vụ `HR_EDITOR` | **HTTP 403** theo policy ứng dụng | Đây là authorization của chính ứng dụng |
-| Bind tài khoản dịch vụ sai mật khẩu (`49`) | Lỗi dependency/configuration, có giám sát nội bộ | Đừng nói người dùng HTTP “sai mật khẩu” khi credential dịch vụ lỗi |
-| Service account bị LDAP từ chối Modify (`50`) | Lỗi dependency/permission cấu hình, ví dụ HTTP 500/502 theo hợp đồng | Không mặc định HTTP 403 cho caller đã được app authorize |
-| Server từ chối theo policy (`53`) | Xử lý theo nguyên nhân đã phân loại; báo lỗi ổn định | Có thể là policy dữ liệu, operation không hỗ trợ hoặc trạng thái server |
-| Người dùng nhập DN không hợp lệ (`34`) | Có thể trả HTTP 400 **nếu** lỗi thuộc input được phép nhập | Không trả raw DN/server message ra client |
-| Entry không tồn tại (`32`) | Có thể HTTP 404 khi nghiệp vụ thực sự không tìm thấy | ACL có thể che entry; không lộ tồn tại ngoài quyền |
-| Directory quá tải/không khả dụng (`51`/`52`) | HTTP 503 hoặc status dependency phù hợp | Retry-After có thể được dùng khi đã định nghĩa chính sách |
-| Schema sai (`19`/`65`) | Tùy nguồn lỗi: input hợp lệ? bug/contract? | Không biến mọi schema error thành 400 mà không xét nguyên nhân |
+| Caller lacks business role `HR_EDITOR` | **HTTP 403** per application policy | This is the application's own authorization |
+| Service account bind has wrong password (`49`) | Dependency/configuration error with internal monitoring | Do not tell the HTTP user "wrong password" when service credentials failed |
+| Service account Modify denied by LDAP (`50`) | Dependency/permission configuration error, e.g., HTTP 500/502 per contract | Do not default to HTTP 403 for a caller already authorized by the app |
+| Server refuses per policy (`53`) | Handle by classified cause; return stable error | Could be data policy, unsupported operation, or server state |
+| User inputs invalid DN (`34`) | May return HTTP 400 **if** caused by user-editable input | Do not return raw DN/server messages to the client |
+| Entry does not exist (`32`) | May return HTTP 404 when genuinely not found | ACLs may hide entries; do not leak existence beyond permissions |
+| Directory overloaded/unavailable (`51`/`52`) | HTTP 503 or appropriate dependency status | Retry-After may be used where policy defines it |
+| Invalid schema (`19`/`65`) | Depends on source: invalid input or bug/contract mismatch? | Do not turn every schema error into 400 without checking cause |
 
-Một API có thể dùng HTTP 409 cho xung đột DN `68` nếu điều đó phù hợp contract nghiệp vụ. Không nên lộ LDAP error code, DN, user Bind hoặc nguyên văn diagnostic message vào response công khai; nếu cần mã ứng dụng, dùng các mã ổn định như `DIRECTORY_WRITE_DENIED` và `DIRECTORY_POLICY_REJECTED`.
+An API may use HTTP 409 for DN conflict `68` if that matches the business contract. Do not expose LDAP error codes, DNs, Bind users, or verbatim diagnostic messages in public responses; if application error codes are needed, use stable codes such as `DIRECTORY_WRITE_DENIED` and `DIRECTORY_POLICY_REJECTED`.
 
-### 8.1. Không dùng lỗi LDAP để suy ra vai trò người dùng
+### 8.1. Do Not Infer User Roles from LDAP Errors
 
-Một người gọi có role `HR_EDITOR` nhưng service account thiếu ACL không có nghĩa phải tự cấp thêm role cho người gọi. Ngược lại, một service account có quyền ghi LDAP **không** cho phép mọi người dùng HTTP gọi API sửa dữ liệu. Hãy kiểm tra authorization **trước khi** gọi LDAP và giữ LDAP ACL là hàng rào độc lập.
+A caller holding `HR_EDITOR` while the service account lacks ACLs does not mean you should grant extra roles to the caller. Conversely, a service account with LDAP write access does **not** allow arbitrary HTTP users to call data-modification APIs. Enforce authorization **before** calling LDAP, and keep LDAP ACLs as an independent defense boundary.
 
-## 9. Không retry mù lỗi 50 và 53
+## 9. Do Not Blindly Retry 50 and 53 Errors
 
-Retry chỉ có ích nếu nguyên nhân có khả năng **tạm thời**. Với các lỗi quyền/chính sách:
+Retries only help when the cause is likely **transient**. For permission/policy errors:
 
-| Lỗi | Chính sách retry gợi ý | Lý do |
+| Error | Recommended Retry Policy | Reason |
 | --- | --- | --- |
-| `50 insufficientAccessRights` | **Không retry tự động cùng request/credential** | Quyền không tự đổi sau vài mili giây |
-| `53 unwillingToPerform` | **Không retry mù**, điều tra điều kiện server trước | Có thể là chính sách cố định, không phải quá tải |
-| `49 invalidCredentials` | Không retry liên tiếp cùng mật khẩu | Có thể gây account lockout và tăng rủi ro bảo mật |
-| `65 objectClassViolation` | Không retry nguyên payload | Phải sửa schema/mô hình entry |
-| `68 entryAlreadyExists` | Kiểm tra xung đột/idempotency | Add/rename lặp có thể sai nghiệp vụ |
-| `51 busy` / `52 unavailable` | Có thể retry hữu hạn với backoff/jitter | Chỉ khi operation an toàn, còn deadline và server có khả năng phục hồi |
-| Connect/read timeout | Phân biệt trước/sau khi request đã gửi | Modify/Delete/Modify DN có thể **đã thành công** dù client mất phản hồi |
+| `50 insufficientAccessRights` | **Do not auto-retry the same request/credentials** | Permissions do not fix themselves in a few milliseconds |
+| `53 unwillingToPerform` | **Do not blindly retry**; investigate server conditions first | May be a static policy rather than overload |
+| `49 invalidCredentials` | Do not retry repeatedly with the same password | Can trigger account lockout and increase security risk |
+| `65 objectClassViolation` | Do not retry the identical payload | Must fix schema/entry model |
+| `68 entryAlreadyExists` | Check conflict/idempotency | Repeated Add/rename can be wrong for business logic |
+| `51 busy` / `52 unavailable` | Finite retry with backoff/jitter may apply | Only when the operation is safe, within deadline, and server can recover |
+| Connect/read timeout | Distinguish before vs. after request transmission | Modify/Delete/Modify DN may have **succeeded** despite lost response |
 
-Nếu tác vụ ghi bị lỗi kết nối sau khi request đã gửi, phải đối soát entry ở DN cũ/mới, thuộc tính hoặc định danh ổn định trước khi retry. Với một lỗi **đã nhận response 50/53**, server cho biết request tương ứng không được chấp nhận theo kết quả trả về; nhưng các thao tác đã thành công **trước đó** trong một workflow nhiều bước không tự được rollback.
+If a write operation fails with a connection error after the request was sent, reconcile the entry at old/new DNs, attributes, or stable identifiers before retrying. When a **response 50/53 has been received**, the server indicates that particular request was not accepted per the returned result; however, operations that already succeeded **earlier** in a multi-step workflow do not roll back automatically.
 
-### 9.1. Cấp quyền chỉ thông qua quy trình quản trị
+### 9.1. Grant Permissions Only Through Administrative Change Control
 
-Khi xác minh rằng service account thiếu quyền:
+Once you confirm the service account lacks permissions:
 
-1. Xác định **use case cần thực hiện** và loại operation/thuộc tính/OU.
-2. Kiểm tra policy nghiệp vụ: thao tác đó **có được phép** hay không.
-3. Yêu cầu quản trị viên directory cấp quyền **tối thiểu** cho **đúng service principal** và nhánh được quản lý.
-4. Kiểm thử bằng một account/entry thử nghiệm theo quy trình phê duyệt.
-5. Ghi audit thay đổi ACL, đo lại lỗi và xác nhận không mở quyền đọc/ghi ngoài dự kiến.
+1. Identify the **required use case** and the exact operation/attributes/OU.
+2. Check business policy: whether that operation **is allowed**.
+3. Request directory administrators to grant **least-privilege** rights to the **exact service principal** and managed branch.
+4. Test with a test account/entry following approval procedures.
+5. Audit the ACL change, re-measure errors, and confirm no unintended read/write access was opened.
 
-Không tự đổi sang tài khoản admin toàn cục, vô hiệu hóa ACL, bỏ TLS hoặc dùng anonymous Bind để “vượt lỗi 50/53”. Những cách đó vừa không giải quyết đúng căn nguyên vừa làm tăng phạm vi ảnh hưởng nếu ứng dụng bị khai thác.
+Never switch to a global admin account, disable ACLs, turn off TLS, or use anonymous Bind to "get past error 50/53." Those shortcuts neither solve the root cause nor contain blast radius if the application is compromised.
 
-## 10. Chẩn đoán thực tế với LDAP client
+## 10. Practical Diagnostics with an LDAP Client
 
-Trình tự chẩn đoán nên đi từ **danh tính**, **đích thao tác**, **điều kiện server** đến **phản hồi và log**:
+Diagnostic order should progress from **identity**, **operation target**, and **server conditions** to **responses and logs**:
 
 ```mermaid
 flowchart TD
-    A["LDAP operation lỗi"] --> B{"Có LDAP result code thực?"}
-    B -->|Không| C["Kiểm tra DNS/TCP/TLS/timeout/connection"]
-    B -->|Có| D{"Mã nào?"}
-    D -->|50| E["Bind principal, ACL của entry/attribute/parent"]
-    D -->|53| F["Server policy, mode, log/audit, operation cụ thể"]
-    D -->|49| G["Credential/Bind, policy xác thực"]
-    D -->|19/32/65/68| H["DN, schema, dữ liệu, xung đột"]
-    D -->|51/52| I["Server busy/unavailable; retry hữu hạn nếu an toàn"]
-    E --> J["Đối soát đúng account và phạm vi được phê duyệt"]
+    A["LDAP operation failed"] --> B{"Actual LDAP result code present?"}
+    B -->|No| C["Check DNS/TCP/TLS/timeout/connection"]
+    B -->|Yes| D{"Which code?"}
+    D -->|50| E["Bind principal, ACL on entry/attribute/parent"]
+    D -->|53| F["Server policy, mode, logs/audit, specific operation"]
+    D -->|49| G["Credentials/Bind, auth policy"]
+    D -->|19/32/65/68| H["DN, schema, data, conflict"]
+    D -->|51/52| I["Server busy/unavailable; bounded retry if safe"]
+    E --> J["Verify exact account and approved scope"]
     F --> J
     G --> J
     H --> J
@@ -466,7 +466,7 @@ flowchart TD
     C --> J
 ```
 
-### 10.1. Kiểm tra Search bằng tài khoản đang được ứng dụng sử dụng
+### 10.1. Testing Search with the Application's Account
 
 ```bash
 ldapsearch -x -H ldaps://directory.example.org:636 \
@@ -476,11 +476,11 @@ ldapsearch -x -H ldaps://directory.example.org:636 \
   dn uid cn mail
 ```
 
-So sánh account Bind, base DN, scope và filter với cấu hình thật của `ContextSource`. Một lệnh chạy thành công bằng **admin DN** không chứng minh account dịch vụ có quyền tương ứng. Nếu Search không trả `mail`, kiểm tra projection, dữ liệu và ACL riêng cho thuộc tính.
+Compare the Bind account, base DN, scope, and filter against the actual `ContextSource` configuration. A command succeeding as an **admin DN** does not prove the service account has the same permissions. If Search omits `mail`, check projections, stored data, and attribute-level ACLs.
 
-### 10.2. Dùng LDIF thử Modify trong môi trường được phép
+### 10.2. Using LDIF to Test Modify in an Authorized Environment
 
-Ví dụ LDIF change record để sửa một email:
+Sample LDIF change record to update an email:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -489,7 +489,7 @@ replace: mail
 mail: lan.new@example.org
 ```
 
-Trên **test directory** hoặc môi trường được phê duyệt, lưu đoạn LDIF đó vào `update-mail.ldif` rồi dùng:
+In a **test directory** or approved environment, save that LDIF snippet to `update-mail.ldif` and run:
 
 ```bash
 ldapmodify -x -H ldaps://directory.example.org:636 \
@@ -497,35 +497,35 @@ ldapmodify -x -H ldaps://directory.example.org:636 \
   -f update-mail.ldif
 ```
 
-Lệnh **thực sự thực hiện thao tác ghi**: không chạy với dữ liệu thật nếu chưa có ủy quyền và kế hoạch khôi phục. Ví dụ nhằm so sánh kết quả khi Bind bằng **account chỉ đọc** và **account ghi được phê duyệt** trên cùng entry/thuộc tính, từ đó xác minh ACL. Chú ý rằng quyền ghi ở một OU không tự suy ra quyền ở OU khác.
+This command **actually performs a write operation**: do not run it against real data without authorization and a rollback plan. The example is meant to compare outcomes when binding as a **read-only account** versus an **approved writer account** on the same entry/attribute to verify ACLs. Note that write permissions in one OU do not imply write permissions in another OU.
 
-### 10.3. Diagnostic message không phải API ổn định
+### 10.3. Diagnostic Messages Are Not a Stable API
 
-Server có thể gửi thêm `diagnosticMessage` hoặc mã phụ theo nhà cung cấp. Thông tin này hữu ích khi đối chiếu audit/server log, nhưng:
+The server may include an additional `diagnosticMessage` or vendor-specific subcode. This is useful when correlating server audits/logs, but:
 
-- Không được coi mọi thông điệp có cùng cấu trúc trên mọi directory.
-- Có thể chứa DN, tên account, policy nội bộ hoặc dữ liệu nhạy cảm.
-- Không được parse làm logic quyết định duy nhất của ứng dụng nếu không có contract được kiểm chứng.
-- Nên ghi vào **kênh log bảo mật có giới hạn truy cập**, sau redaction và với mục đích điều tra rõ ràng.
+- Do not assume every directory formats messages identically.
+- Messages can contain DNs, account names, internal policies, or sensitive data.
+- Do not parse them as the sole decision logic in the application without a verified contract.
+- Write them only to a **secured log channel with restricted access**, after redaction and for a clear investigative purpose.
 
-Khi LDAP server không công bố chi tiết nguyên nhân `53` cho client, cần phối hợp quản trị viên xem server audit/log thay vì suy diễn hoặc thử cấp quyền rộng dần đến khi request thành công.
+When the LDAP server does not reveal the detailed reason for `53` to the client, coordinate with administrators to inspect server audits/logs rather than guessing or broadening permissions until the request succeeds.
 
-## 11. Logging, metric và tracing đúng ngữ nghĩa
+## 11. Semantically Accurate Logging, Metrics, and Tracing
 
-Với các thao tác `search`, `add`, `modify`, `modify_dn`, `delete`, ứng dụng nên ghi:
+For `search`, `add`, `modify`, `modify_dn`, and `delete` operations, the application should record:
 
-| Trường | Ví dụ | Quy tắc |
+| Field | Example | Rule |
 | --- | --- | --- |
-| `operation` | `modify` | Hữu hạn, do code chọn; không lấy từ user input tùy ý |
-| `resource_kind` | `person` | Mô tả loại entry, không phải DN đầy đủ |
-| `endpoint_id` | `directory-primary` | Bí danh endpoint được cấu hình |
-| `outcome` | `error` | `success`/`error`/`partial` theo hợp đồng |
-| `ldap_result_code` | `50` hoặc `unknown` | Chỉ ghi số khi **thật sự biết từ response/audit** |
-| `error_family` | `authorization` hoặc `server_policy` | Nhóm phân loại của ứng dụng |
-| `duration_ms` | `37` | Thời gian theo ranh giới đo đã định nghĩa |
-| `trace_id` | `c35f...` | Dùng trong log/tracing, không làm metric label |
+| `operation` | `modify` | Bounded value chosen by code; never from arbitrary user input |
+| `resource_kind` | `person` | Describes entry kind, not the full DN |
+| `endpoint_id` | `directory-primary` | Configured endpoint alias |
+| `outcome` | `error` | `success`/`error`/`partial` per contract |
+| `ldap_result_code` | `50` or `unknown` | Record numeric code only when **truly known from response/audit** |
+| `error_family` | `authorization` or `server_policy` | Application-level classification group |
+| `duration_ms` | `37` | Duration across defined measurement boundaries |
+| `trace_id` | `c35f...` | Used in logs/tracing, not as a metric label |
 
-Ví dụ sự kiện khi server thực sự trả 53:
+Example event when the server actually returns 53:
 
 ```json
 {
@@ -541,24 +541,24 @@ Ví dụ sự kiện khi server thực sự trả 53:
 }
 ```
 
-Sự kiện này **không chứng minh** client thiếu quyền, không chứng minh directory unavailable, và không chứa raw DN hoặc thông tin Bind. Nếu tầng Spring chỉ quan sát được exception chung mà không có mã response, log phải dùng `unknown` thay vì giả định 53.
+This event **does not claim** the client lacked permissions, does not claim the directory is unavailable, and contains no raw DN or Bind details. If the Spring layer only observes a generic exception without a response code, the log must use `unknown` rather than assuming 53.
 
-### 11.1. Cảnh báo phải tách lỗi quyền khỏi lỗi sẵn sàng
+### 11.1. Alerts Must Separate Permission Errors from Availability Errors
 
-| Tín hiệu | Diễn giải có thể | Hướng xử lý |
+| Signal | Possible Interpretation | Next Step |
 | --- | --- | --- |
-| Tỉ lệ `modify/50` tăng sau release | Service account/ACL không khớp chức năng mới | Đối chiếu identity, scope, thay đổi quyền |
-| `modify_dn/53` tăng sau thay cấu hình directory | Policy rename/move hoặc server mode thay đổi | Xem log server, quy tắc naming/topology |
-| `bind/49` tăng | Secret rotation/account policy | Kiểm tra secret và xác thực |
-| `search/32` tăng | Base DN hoặc OU thay đổi | Xác minh naming context và ACL |
-| `search/3`/`4` tăng | Chạm time/size limit | Tối ưu Search/filter/index/paging |
-| `51`/`52` tăng trên nhiều operation | Khả năng quá tải hoặc outage | Kiểm tra capacity, failover, backoff |
+| `modify/50` rate spikes after a release | Service account/ACL does not match new feature | Check identity, scope, permission changes |
+| `modify_dn/53` increases after directory config change | Rename/move policy or server mode changed | Check server logs, naming/topology rules |
+| `bind/49` increases | Secret rotation / account policy | Check secret and authentication |
+| `search/32` increases | Base DN or OU changed | Verify naming context and ACLs |
+| `search/3`/`4` increases | Hit time/size limits | Optimize Search/filter/indexes/paging |
+| `51`/`52` increase across multiple operations | Possible overload or outage | Check capacity, failover, backoff |
 
-Không đưa `uid`, DN, full LDAP filter, mail, mật khẩu hay raw diagnostic vào metric tag vì có thể làm lộ dữ liệu và gây cardinality cao. Khi có yêu cầu audit chi tiết thao tác ghi, lưu bản ghi nhạy cảm trong hệ thống riêng có quyền truy cập/retention phù hợp.
+Do not put `uid`, DNs, full LDAP filters, email addresses, passwords, or raw diagnostics into metric tags, as doing so leaks data and causes high cardinality. When detailed write auditing is required, store sensitive records in a dedicated system with appropriate access controls and retention.
 
-## 12. Kiểm thử quyền và chính sách bằng directory thật
+## 12. Testing Permissions and Policies Against a Real Directory
 
-Nên có một môi trường LDAP test với:
+Maintain a test LDAP environment with:
 
 ```text
 dc=example,dc=org
@@ -571,79 +571,79 @@ dc=example,dc=org
     └── uid=directory-writer
 ```
 
-Thiết lập ACL ở test directory sao cho `directory-reader` được phép Search/đọc một số thuộc tính nhưng không Modify, còn `directory-writer` chỉ được sửa `mail` trong OU đã chỉ định. Đừng dùng tài khoản quản trị LDAP làm đại diện cho service account của production.
+Configure ACLs in the test directory so that `directory-reader` can Search/read selected attributes but not Modify, while `directory-writer` can only edit `mail` within the designated OU. Do not use an LDAP admin account to stand in for a production service account.
 
-| Ca thử | Thao tác | Kết quả cần xác minh |
+| Test Case | Operation | What to Verify |
 | --- | --- | --- |
-| Bind reader hợp lệ | Đăng nhập bằng service reader | Bind success; không suy ra quyền ghi |
-| Reader Search person | Tìm `uid=lan` | Có dữ liệu theo ACL; ghi rõ thuộc tính nào được trả |
-| Reader Modify mail | Replace `mail` của Lan | Server từ chối theo chính sách test; 50 **nếu server thực sự trả 50** |
-| Writer Modify mail được phép | Thay `mail` của Lan | Success; đọc lại dữ liệu và kiểm tra audit |
-| Writer Modify thuộc tính không được phép | Thay `userPassword`/thuộc tính test bị cấm | Không thành công; không tăng quyền rộng để vượt test |
-| Writer Modify ngoài OU cho phép | Thử entry ở OU khác | Server từ chối; chứng minh phạm vi ACL |
-| Server policy từ chối Modify DN | Bật chính sách test phù hợp hoặc dùng entry bị hạn chế | Quan sát `53` **nếu** server trả; không gán cứng mọi server đều 53 |
-| Bind sai mật khẩu | Credential test không hợp lệ | Xử lý `49`/authentication failure, không báo “thiếu quyền ghi” |
-| Add sai schema | Thiếu thuộc tính bắt buộc | Phân biệt `65` với `50` |
-| DN đích trùng | Add hoặc rename sang DN đã có | Phân biệt `68` với `53` |
-| Không có quyền đọc thuộc tính | Reader chỉ thấy `uid`/`cn`, không thấy `mail` | Không giả định entry không tồn tại hoặc luôn nhận 50 |
-| Transport/TLS lỗi | Chặn endpoint hoặc dùng CA test không tin cậy | Không gán mã 50/53 khi không có LDAP response |
-| API caller thiếu quyền nghiệp vụ | Người dùng không có role sửa email | 403 từ ứng dụng **trước** LDAP Modify |
-| API caller có quyền, service thiếu ACL | HR_EDITOR gọi với service reader | Lỗi dependency phù hợp, không trả ngộ nhận “user thiếu role” |
-| Retry hành vi bị từ chối | Cố lặp Modify đã nhận mã 50/53 | Không retry vô hạn, không phát sinh nhiều thao tác ghi |
+| Valid reader bind | Log in as service reader | Bind succeeds; does not imply write permission |
+| Reader searches person | Search `uid=lan` | Data returned per ACLs; note which attributes are visible |
+| Reader modifies mail | Replace Lan's `mail` | Server rejects per test policy; 50 **if server actually returns 50** |
+| Writer modifies allowed mail | Change Lan's `mail` | Succeeds; read back data and check audit |
+| Writer modifies disallowed attribute | Change `userPassword`/forbidden test attribute | Fails; do not broaden permissions to make the test pass |
+| Writer modifies outside allowed OU | Attempt entry in another OU | Server rejects; proves ACL scope |
+| Server policy refuses Modify DN | Enable matching test policy or use restricted entry | Observe `53` **if** server returns it; do not assume all servers return 53 |
+| Bind with wrong password | Invalid test credentials | Handled as `49`/auth failure, not "missing write permission" |
+| Add violates schema | Missing required attribute | Distinguish `65` from `50` |
+| Duplicate target DN | Add or rename to an existing DN | Distinguish `68` from `53` |
+| No read access to attribute | Reader sees `uid`/`cn` only, not `mail` | Do not assume entry is missing or that 50 is always returned |
+| Transport/TLS error | Block endpoint or use untrusted test CA | Do not assign code 50/53 when no LDAP response arrived |
+| API caller lacks business permission | User lacks email-edit role | 403 from app **before** LDAP Modify |
+| API caller authorized, service lacks ACL | HR_EDITOR calls via service reader | Appropriate dependency error; do not mislead with "user lacks role" |
+| Retry behavior on refusal | Attempt to repeat Modify after 50/53 | No infinite retries, no multiple writes generated |
 
-**Unit test** có thể kiểm chứng adapter chuyển `NoPermissionException` thành lỗi miền nghiệp vụ, service không bỏ qua exception và API không lộ dữ liệu nội bộ. Nhưng unit test mock `LdapTemplate` không chứng minh server thực sự trả mã LDAP 50 hay 53. Điều đó cần **integration test có ACL/policy tương ứng**, với log/audit hoặc nguồn response đáng tin cậy.
+**Unit tests** can verify that the adapter maps `NoPermissionException` to a business domain exception, that the service does not swallow exceptions, and that the API does not leak internal details. However, unit tests mocking `LdapTemplate` do not prove the server actually returns LDAP code 50 or 53. That requires **integration tests with real ACLs/policies** and a reliable response or audit source.
 
-### 12.1. Không thay kết quả lỗi bằng “không tìm thấy”
+### 12.1. Do Not Replace Error Outcomes with "Not Found"
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
 try {
     repository.deleteById(dn);
     return true;
 } catch (RuntimeException ex) {
-    return false; // Sai: có thể là 50, 53, network timeout, schema...
+    return false; // Wrong: could be 50, 53, network timeout, schema...
 }
 ```
 
-Không phải mọi trường hợp `deleteById` thất bại đều nghĩa entry đã bị xóa hoặc không tồn tại. Trả `false` chung có thể khiến job đồng bộ nghĩ đã hoàn tất. Nếu thao tác có tác động đến tài khoản hoặc group, hãy giữ trạng thái lỗi có phân loại, log an toàn và cơ chế đối soát khi kết quả không rõ.
+Not every `deleteById` failure means the entry was already deleted or does not exist. Returning a blanket `false` can trick a sync job into thinking cleanup finished. When an operation affects accounts or groups, preserve classified error states, safe logging, and reconciliation mechanisms when outcomes are uncertain.
 
-## 13. Quy trình xử lý sự cố thực tế
+## 13. Practical Incident Troubleshooting Workflow
 
-Khi thấy `insufficientAccessRights` hoặc `unwillingToPerform`, thực hiện theo thứ tự:
+When you see `insufficientAccessRights` or `unwillingToPerform`, proceed in order:
 
-1. **Xác định operation thực:** Search, Add, Modify, Delete hay Modify DN; có thể một use case gọi nhiều LDAP operation.
-2. **Xác minh response:** server có trả mã `50`/`53` thật không, hay client chỉ nhận exception không chứa mã?
-3. **Xác định Bind principal:** service account nào đang được `ContextSource` dùng? Có khác danh tính người dùng đang đăng nhập qua Spring Security LDAP không?
-4. **Đối chiếu DN và phạm vi:** base tương đối, suffix, OU nguồn/đích, entry có tồn tại và account được phép thấy nó không?
-5. **Đối chiếu schema và policy:** `objectClass`, thuộc tính bắt buộc, quyền ghi từng field, quy tắc naming, trạng thái read-only và chính sách server.
-6. **Kiểm tra TLS/kết nối:** không nhầm lỗi chứng chỉ, timeout hoặc DNS thành thiếu ACL.
-7. **Tái hiện có kiểm soát:** dùng tài khoản test quyền tương đương qua LDAPS/StartTLS, không thử với admin để khẳng định nguyên nhân.
-8. **Tra audit/log server:** chỉ tại nơi được phép, lọc thông tin nhạy cảm và đối chiếu request ID/thời điểm/operation.
-9. **Khắc phục nhỏ nhất:** sửa code/ACL/configuration đúng phạm vi; không cấp quyền rộng hoặc tắt kiểm soát.
-10. **Kiểm thử lại và theo dõi:** cả đường thành công lẫn đường bị từ chối; không retry mù hoặc che lỗi trong adapter.
+1. **Identify the actual operation:** Search, Add, Modify, Delete, or Modify DN; one use case may invoke multiple LDAP operations.
+2. **Verify the response:** did the server actually return code `50`/`53`, or did the client only receive an exception without a code?
+3. **Identify the Bind principal:** which service account is `ContextSource` using? Does it differ from the end user logging in via Spring Security LDAP?
+4. **Verify DN and scope:** relative base, suffix, source/target OUs, whether the entry exists, and whether the account is allowed to see it.
+5. **Verify schema and policy:** `objectClass`, required attributes, per-field write permissions, naming rules, read-only mode, and server policies.
+6. **Check TLS/connectivity:** do not mistake certificate errors, timeouts, or DNS issues for missing ACLs.
+7. **Reproduce safely:** use a test account with equivalent privileges over LDAPS/StartTLS; do not test as admin and assume the same root cause.
+8. **Inspect server audits/logs:** only where authorized, redact sensitive info, and match request ID/timestamp/operation.
+9. **Apply minimal fix:** adjust code/ACL/configuration within scope; do not grant broad permissions or disable controls.
+10. **Re-test and monitor:** test both permitted and denied paths; do not blindly retry or swallow errors in the adapter.
 
-### 13.1. Ba kịch bản kết hợp
+### 13.1. Three Combined Scenarios
 
-**Kịch bản A — Tra cứu được Lan nhưng không sửa được email:** repository `findByUid` trả một entry; `LdapTemplate.modifyAttributes` báo 50. Kiểm tra Bind account đang dùng, ACL trên `mail`, nhánh `ou=people` và quyền nghiệp vụ trước khi cập nhật. Không sửa bằng cách thay `@Entry` hay đổi search filter vì chúng không cấp quyền.
+**Scenario A — Can look up Lan, cannot update email:** `repository.findByUid` returns an entry; `LdapTemplate.modifyAttributes` fails with 50. Check the active Bind account, ACLs on `mail`, the `ou=people` branch, and business permissions before updating. Do not try to fix it by changing `@Entry` or search filters, because those do not grant permissions.
 
-**Kịch bản B — Không di chuyển được user sang OU khác:** `modify_dn` trả 53. Kiểm tra policy chuyển OU, trạng thái server, ranh giới naming context, quyền trên nguồn/đích và log server. Cần phân biệt 53 với 50, 64, 68; không tự copy–delete entry.
+**Scenario B — Cannot move user to another OU:** `modify_dn` returns 53. Check OU move policies, server mode, naming context boundaries, source/target permissions, and server logs. Distinguish 53 from 50, 64, and 68; do not manually copy–delete entries.
 
-**Kịch bản C — Đổi mật khẩu tài khoản Bind xong mọi thao tác hỏng:** Bind trả 49 hoặc lỗi xác thực tương ứng, nên không có căn cứ nói Search/Modify đã bị ACL từ chối. Kiểm tra nguồn secret, account lock và cơ chế tạo connection; tránh gửi lại mật khẩu sai liên tục.
+**Scenario C — Everything breaks after changing Bind account password:** Bind returns 49 or a corresponding authentication error, so there is no basis to say Search/Modify was blocked by ACLs. Check the secret source, account lock state, and connection creation; avoid repeatedly sending the wrong password.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. **LDAP result code 50 nói điều gì?** Server báo quyền truy cập hiện có không đủ cho thao tác tương ứng.
-2. **LDAP result code 53 có luôn nghĩa thiếu quyền không?** Không. Server từ chối thao tác theo điều kiện/chính sách; cần kiểm tra nguyên nhân cụ thể.
-3. **Vì sao Bind thành công vẫn có thể Modify thất bại?** Xác thực và quyền sửa entry/attribute là hai kiểm tra khác nhau.
-4. **49 và 50 khác nhau thế nào?** 49 thường là thông tin xác thực không hợp lệ ở Bind; 50 là thiếu quyền cho operation.
-5. **Đọc được `cn` có chắc đọc được `mail` không?** Không. ACL có thể khác nhau giữa các thuộc tính.
-6. **Spring Data LDAP repository có cấp quyền LDAP từ annotation `@Entry` không?** Không. Annotation chỉ mô tả ánh xạ entity/schema/base.
-7. **Khi server trả 53 có nên retry liên tiếp không?** Không nên retry mù; cần điều tra policy và trạng thái operation.
-8. **Vì sao HTTP 403 không phải mapping mặc định của LDAP 50?** Vì 50 có thể là lỗi quyền của service account, dù caller HTTP đã được ứng dụng authorize.
-9. **Vì sao không parse `exception.getMessage()` để lấy result code?** Message tùy server/provider, có thể nhạy cảm, không phải nguồn mã chuẩn ổn định.
-10. **Nếu Modify DN timeout sau khi gửi request, có chắc entry chưa đổi DN?** Không. Phải đọc lại trạng thái trước khi retry.
-11. **Cách khắc phục đúng khi service account thiếu ACL là gì?** Xác minh use case, yêu cầu cấp quyền tối thiểu trên OU/thuộc tính đúng quy trình, không dùng admin chung.
-12. **Unit test mock repository có chứng minh LDAP server trả 50/53 không?** Không. Cần integration test với ACL/policy thực tế và nguồn response đáng tin cậy.
+1. **What does LDAP result code 50 mean?** The server reports that current access rights are insufficient for the requested operation.
+2. **Does LDAP result code 53 always mean insufficient permissions?** No. The server refuses the operation due to a condition/policy; investigate the specific cause.
+3. **Why can Bind succeed while Modify fails?** Authentication and permission to modify an entry/attribute are two separate checks.
+4. **How do 49 and 50 differ?** 49 typically indicates invalid authentication credentials at Bind; 50 indicates insufficient permissions for an operation.
+5. **Does ability to read `cn` guarantee ability to read `mail`?** No. ACLs can differ per attribute.
+6. **Does a Spring Data LDAP repository grant LDAP permissions via `@Entry`?** No. Annotations only describe entity/schema/base mapping.
+7. **Should you retry repeatedly when the server returns 53?** Do not blindly retry; investigate the policy and operation state.
+8. **Why is HTTP 403 not the default mapping for LDAP 50?** Because 50 may be a service-account permission failure even when the HTTP caller is already authorized by the application.
+9. **Why not parse `exception.getMessage()` to extract the result code?** Messages vary by server/provider, can contain sensitive data, and are not a stable code API.
+10. **If Modify DN times out after sending the request, is the entry guaranteed not to have moved?** No. You must re-read state before retrying.
+11. **What is the right fix when a service account lacks ACLs?** Verify the use case, request least-privilege permissions on the OU/attributes through proper change control, and avoid using a shared admin account.
+12. **Do unit tests mocking the repository prove the LDAP server returns 50/53?** No. Integration tests with real ACLs/policies and a reliable response source are required.
 
-**Ghi nhớ:** **Mã 50 (`insufficientAccessRights`)** phản ánh quyền thực hiện thao tác không đủ; **mã 53 (`unwillingToPerform`)** cho biết server từ chối nhưng **không tự xác định được nguyên nhân**. Khi làm việc với Spring Data LDAP và `LdapTemplate`, hãy kiểm tra đúng Bind identity, DN/base/scope, ACL, schema và chính sách directory; giữ ngoại lệ có phân loại, không gán mã tùy tiện, không retry mù hoặc cấp quyền quá rộng. Chỉ khi xác định được operation, nguồn lỗi và phạm vi quyền, ứng dụng mới có thể phản hồi an toàn và khắc phục đúng nguyên nhân.
+**Key takeaway:** **Code 50 (`insufficientAccessRights`)** reflects insufficient permissions to perform an operation; **code 53 (`unwillingToPerform`)** indicates server refusal without **automatically identifying the cause**. When working with Spring Data LDAP and `LdapTemplate`, verify the Bind identity, DN/base/scope, ACLs, schema, and directory policies; preserve classified exceptions, never assign error codes arbitrarily, and avoid blind retries or over-broad permissions. Only after identifying the exact operation, error source, and permission scope can the application respond safely and fix the true cause.

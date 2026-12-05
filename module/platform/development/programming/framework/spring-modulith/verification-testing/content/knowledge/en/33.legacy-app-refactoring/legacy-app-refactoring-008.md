@@ -1,13 +1,13 @@
-# Tách test fixture khỏi implementation package
+# Separating Test Fixtures from Implementation Packages
 
-> **Chương:** Refactoring an existing app  
-> **Module đào tạo:** `SPRING_MODULITH_VERIFICATION_TESTING`  
-> **Vấn đề:** Khi refactor ứng dụng Spring legacy thành các application modules, test fixture thường nằm chung `*.internal` với entity/repository/service. Test cross-module tái sử dụng fixture ấy sẽ vô tình tạo một **đường phụ thuộc vào implementation**, khiến việc đổi persistence hoặc siết API module làm hàng loạt test hỏng.  
-> **Kết quả mong đợi:** Tổ chức lại fixture theo **mục tiêu kiểm chứng**: fixture hợp đồng dùng public module API; fixture white-box chỉ phục vụ unit test cùng module; fixture database/clock/gateway chuyên biệt nằm trong **test source** với lifecycle và quyền truy cập rõ. Kết hợp `@ApplicationModuleTest`, `PublishedEvents`, integration database và architecture gate để xác nhận thay đổi không làm suy yếu bằng chứng.
+> **Chapter:** Refactoring an existing app  
+> **Training module:** `SPRING_MODULITH_VERIFICATION_TESTING`  
+> **Problem:** When refactoring a legacy Spring application into application modules, test fixtures often live inside `*.internal` alongside entities, repositories, and services. Cross-module tests reusing those fixtures accidentally create a **dependency on implementation details**, causing persistence changes or tighter module APIs to break suites en masse.  
+> **Expected outcome:** Reorganize fixtures by **verification purpose**: contract fixtures use public module APIs; white-box fixtures serve only unit tests within the same module; specialized database/clock/gateway fixtures live in **test sources** with clear lifecycles and access rules. Combine `@ApplicationModuleTest`, `PublishedEvents`, database integration tests, and architecture gates to confirm changes do not weaken evidence.
 
-## 1. Nhận diện coupling ẩn trong test fixture của ứng dụng legacy
+## 1. Identify hidden coupling in legacy application test fixtures
 
-Giả sử source code có module `orders` và `invoicing`. Bài test tạo order bằng helper cũ:
+Suppose the codebase has `orders` and `invoicing` modules. Tests create orders using an old helper:
 
 ~~~text
 src/
@@ -28,7 +28,7 @@ src/
     └── invoicing/InvoiceFlowIT.java
 ~~~
 
-Helper cũ dùng implementation trực tiếp:
+The old helper calls the implementation directly:
 
 ~~~java
 // src/test/java/com/example/shop/orders/internal/LegacyOrderFixture.java
@@ -52,47 +52,47 @@ final class LegacyOrderFixture {
 }
 ~~~
 
-Vấn đề **không** phải tất cả test trong `orders.internal` đều sai. Một unit test của repository, entity mapping hoặc domain implementation **có lý do** truy cập package-private class. Lỗi xuất hiện khi integration/contract tests của module khác dùng helper đó làm cách **chuẩn** để dựng dữ liệu:
+The issue is **not** that all tests inside `orders.internal` are wrong. A unit test of repository behavior, entity mapping, or domain internals **has good reason** to touch package-private classes. The bug arises when other modules' integration/contract tests adopt that helper as their **standard** way to seed data:
 
-- `invoicing` test phụ thuộc vào `orders.internal.OrderRepository` hoặc một fixture wrapper của repository.
-- Dữ liệu được insert trực tiếp, **bỏ qua** validation, domain event và transaction boundary của `OrderCommands.place(...)`.
-- Khi refactor JPA entity sang aggregate khác, fixture hỏng dù public contract của orders không đổi.
-- Test có thể xanh khi `OrderPlaced` không bao giờ được publish, vì helper đã “tạo order” không đi qua application service.
-- Nếu fixture bị đưa vào `src/main/java` chỉ để module khác import, **test convenience** trở thành public production surface.
-- Nếu helper giữ entity/ID mutable trong static fields, tests chạy parallel dễ chia sẻ sai trạng thái.
+- `invoicing` tests depend on `orders.internal.OrderRepository` or a fixture wrapping that repository.
+- Data is inserted directly, **bypassing** `OrderCommands.place(...)` validation, domain events, and transaction boundaries.
+- Refactoring JPA entities into a different aggregate breaks the fixture even when `orders`'s public contract did not change.
+- Tests can pass even if `OrderPlaced` is never published, because the helper "created an order" outside the application service.
+- Moving the fixture into `src/main/java` just so other modules can import it turns **test convenience** into public production surface.
+- Keeping mutable entities or IDs in static fields makes parallel tests share corrupted state.
 
-### Chẩn đoán từ một lần thay implementation
+### Diagnosing from a single implementation change
 
 ~~~text
-Đổi OrderEntity / OrderRepository
+Change OrderEntity / OrderRepository
         |
-        +--> Public OrderCommands vẫn giữ nguyên
+        +--> Public OrderCommands stays intact
         |
-        +--> LegacyOrderFixture compile fail
-        +--> InvoicingFlowIT compile fail
-        +--> Event/transaction test không được thực thi
+        +--> LegacyOrderFixture fails to compile
+        +--> InvoicingFlowIT fails to compile
+        +--> Event/transaction tests never execute
 ~~~
 
-Đây là **hồi quy do test implementation coupling**, không tự chứng minh sản phẩm hỏng. Ngược lại, nếu sau khi bỏ fixture nội bộ mà một integration test **không còn thấy event**, đó có thể là bằng chứng thực rằng scenario trước đây chưa đi qua public workflow.
+This is a **regression caused by test implementation coupling**, not proof that the product is broken. Conversely, if removing internal fixtures makes an integration test **stop seeing events**, that can be real proof the scenario never went through the public workflow before.
 
-### Bảng nhận diện mức phụ thuộc
+### Dependency smell identification table
 
-| Dấu hiệu trong fixture | Rủi ro | Hướng xử lý |
+| Fixture symptom | Risk | Remedy |
 | --- | --- | --- |
-| Import `orders.internal.OrderEntity` | White-box coupling | Chỉ giữ cho unit test sở hữu module |
-| Inject `OrderRepository` để seed integration | Bỏ qua public command/event | Dùng `OrderCommands` cho normal business state |
-| Constructor trả entity JPA mutable | Lộ persistence model | Trả business ID/immutable test handle |
-| Gắn `@Component` lên helper trong `src/main` | Rò fixture vào production runtime | Chuyển sang `src/test/java`, plain Java |
-| Cùng static UUID/code giữa tests | Cross-test collision | Per-test UUID/correlation |
-| Helper tự `deleteAll()` sau test | Race với async listener/retry | Fixture isolation và cleanup theo ownership |
-| Có outer `@Transactional` ở test | Có thể ngăn `AFTER_COMMIT` | Tách test commit thật khỏi test rollback |
-| Fixture mock event publisher khi integration | Che event dispatch | Dùng real Spring events khi test cross-module |
+| Imports `orders.internal.OrderEntity` | White-box coupling | Restrict to unit tests owned by the module |
+| Injects `OrderRepository` to seed integration | Bypasses public command/event | Use `OrderCommands` for normal business state |
+| Constructor returns mutable JPA entity | Leaks persistence model | Return business ID / immutable test handle |
+| Annotates helper with `@Component` in `src/main` | Leaks fixture into production runtime | Move to `src/test/java`, plain Java |
+| Shares static UUID/code across tests | Cross-test collisions | Per-test UUID/correlation |
+| Helper runs `deleteAll()` after tests | Races with async listeners/retries | Isolate fixtures and clean up by ownership |
+| Test carries outer `@Transactional` | Can suppress `AFTER_COMMIT` | Separate real-commit tests from rollback tests |
+| Fixture mocks event publisher in integration | Masks event dispatch | Use real Spring events in cross-module tests |
 
-**Tiêu chí:** Nếu bài test muốn chứng minh *người dùng module khác có thể sử dụng API orders*, fixture đó **không nên cần biết** `OrderEntity`, `OrderRepository` hoặc package `orders.internal`.
+**Criterion:** If a test aims to prove *consumers in another module can use the orders API*, its fixture **must not need to know** `OrderEntity`, `OrderRepository`, or package `orders.internal`.
 
-## 2. Chọn nơi đặt fixture theo loại bằng chứng cần thu
+## 2. Place fixtures according to the type of evidence collected
 
-Một đích tổ chức phù hợp với monolith dùng Spring Modulith:
+A clean target layout for a Spring Modulith monolith:
 
 ~~~text
 src/
@@ -102,7 +102,7 @@ src/
 │   │   ├── OrderCommands.java
 │   │   ├── OrderQueries.java
 │   │   ├── OrderPlaced.java
-│   │   └── internal/...                 # Chỉ production implementation
+│   │   └── internal/...                 # Production implementation only
 │   └── invoicing/
 │       ├── InvoiceQueries.java
 │       └── internal/...
@@ -115,37 +115,37 @@ src/
         │   └── OrderModuleContractTest.java
         ├── orders/internal/
         │   └── OrderEntityMappingTest.java
-        │       # White-box unit/slice, có chủ sở hữu
+        │       # White-box unit/slice, clearly owned
         └── InvoiceFlowIT.java          # Cross-module test
 ~~~
 
-`com.example.shoptest.fixtures` là **test helper package nằm ngoài** application base package `com.example.shop`; cách đặt này cũng tránh việc bộ quét module nhìn thấy một direct subpackage `testing` trên test classpath và vô tình coi nó là application module. Fixture chỉ là plain Java thuộc `src/test/java`, không phải runtime component; không gắn `@Component` để được scan, hãy tạo bằng `new` trong test. Cần bảo đảm test source set/classpath chứa helper này khi biên dịch các test sử dụng nó.
+`com.example.shoptest.fixtures` is a **test helper package outside** the application base package `com.example.shop`; this placement also prevents module detection from seeing a direct `testing` sub-package on the test classpath and accidentally treating it as an application module. Fixtures are plain Java in `src/test/java`, not runtime components; do not annotate them with `@Component` for scanning—instantiate them with `new` in tests. Ensure the test source set/classpath includes these helpers when compiling tests that use them.
 
-### Phân loại fixture theo ranh giới
+### Classify fixtures by boundary
 
-| Loại test | Nơi đặt helper | Được phép phụ thuộc | Không nên phụ thuộc |
+| Test type | Helper location | Allowed dependencies | Must not depend on |
 | --- | --- | --- | --- |
-| Unit test `OrderEntity` | `orders.internal` trong test sources | Domain implementation đang được test | Module khác |
-| Repository slice `@DataJpaTest` | `orders.internal` hoặc test support riêng của module | Entity/repository/DB mappings của chính module | Consumer module behavior |
-| Producer contract `@ApplicationModuleTest` | `orders` test + `shoptest.fixtures` helpers | `OrderCommands`, `OrderQueries`, `OrderPlaced` | `OrderRepository` để giả đường đi production |
-| Cross-module `@SpringBootTest` | Root integration test + `shoptest.fixtures` | Public APIs/event, test-controlled ports | `orders.internal`, `invoicing.internal` |
-| DB migration/legacy corrupt-state test | Test DB adapter riêng có phạm vi | SQL/test schema, container | Seed helper làm giả business flow |
-| External API failure simulation | Test-specific gateway fake/wiring | Stable outbound port, structured failures | Mở implementation package cho mọi tests |
-| Reusable fixtures giữa Gradle subprojects | Dedicated `testFixtures` source set/test-support artifact | Chỉ test APIs được cấp phép | Đóng gói vào production runtime |
+| `OrderEntity` unit test | `orders.internal` in test sources | Domain implementation under test | Other modules |
+| `@DataJpaTest` repository slice | `orders.internal` or module-specific test support | Own module entities/repositories/DB mappings | Consumer module behavior |
+| Producer contract `@ApplicationModuleTest` | `orders` test + `shoptest.fixtures` helpers | `OrderCommands`, `OrderQueries`, `OrderPlaced` | `OrderRepository` to fake production paths |
+| Cross-module `@SpringBootTest` | Root integration test + `shoptest.fixtures` | Public APIs/events, test-controlled ports | `orders.internal`, `invoicing.internal` |
+| DB migration/legacy corrupt-state test | Scoped test DB adapter | SQL/test schema, container | Seed helpers faking business flows |
+| External API failure simulation | Test-specific gateway fake/wiring | Stable outbound ports, structured failures | Opening implementation packages to all tests |
+| Reusable fixtures across Gradle subprojects | Dedicated `testFixtures` source set / test-support artifact | Permitted test APIs only | Packaging into production runtime |
 
-**Đừng hiểu “tách fixture khỏi implementation package” là cấm mọi white-box test.** Mục tiêu là **đúng loại test ở đúng ranh giới**. Test repository vẫn có thể đặt trong `orders.internal` để kiểm tra ORM mapping; nhưng consumer integration không nên import helper nội bộ ấy.
+**Do not misinterpret "separating fixtures from implementation packages" as banning all white-box tests.** The goal is **the right test type at the right boundary**. Repository tests can still sit in `orders.internal` to verify ORM mappings, while consumer integration tests must not import that internal helper.
 
-### Phân biệt source set và package boundary
+### Distinguish source sets from package boundaries
 
-- `src/test/java` giữ fixture khỏi main artifact khi build convention đúng, nhưng **không tự ngăn** test khác import class package `internal`.
-- Đặt helper ở `shoptest.fixtures` mà vẫn import `orders.internal` chỉ là **đổi tên package**, chưa tách dependency.
-- Đưa fixture vào `src/main/java` để chia sẻ dễ hơn là rủi ro lớn: test helper có thể thành API/runtime dependency ngoài ý muốn.
-- Với multi-project Gradle, `java-test-fixtures` tạo variant test fixture riêng; Maven có thể dùng test-jar/test-support module. Chỉ áp dụng khi thực sự cần cross-project sharing, kiểm tra dependency scope để production artifacts không kéo fixture vào runtime.
-- Spring Modulith kiểm chứng **application modules ở production code**; chính sách test fixture phải có gate riêng nếu muốn chặn test-only phụ thuộc implementation.
+- `src/test/java` keeps fixtures out of the main artifact under proper build conventions, yet **does not automatically stop** other tests from importing `internal` classes.
+- Moving a helper to `shoptest.fixtures` while still importing `orders.internal` is just **package renaming**, not dependency separation.
+- Putting fixtures into `src/main/java` for convenience is risky: test helpers can become unintended APIs or runtime dependencies.
+- In multi-project Gradle builds, `java-test-fixtures` creates a separate test fixture variant; Maven can use test-jar/test-support modules. Apply this only when cross-project sharing is genuinely needed, and check dependency scopes so production artifacts never pull fixtures into runtime.
+- Spring Modulith verifies **application modules in production code**; enforce test-fixture policies with a dedicated gate if you want to block test-only implementation dependencies.
 
-## 3. Định nghĩa contract production mà fixture phải đi qua
+## 3. Define the production contract that fixtures must go through
 
-Để fixture không phụ thuộc JPA, trước hết thiết lập đường **public** mà scenario nghiệp vụ thực sự sử dụng. Ví dụ này minh họa Java 17+, Spring Boot 3.x và Spring Modulith tương thích; các snippets tạo một model nhất quán nhưng vẫn cần dependencies/test DB và migration phù hợp.
+To free fixtures from JPA, first establish the **public path** that business scenarios actually follow. This example illustrates Java 17+, Spring Boot 3.x, and compatible Spring Modulith; the snippets form a consistent model while still needing matching dependencies, test DB, and migrations.
 
 **`src/main/java/com/example/shop/ShopApplication.java`**
 
@@ -166,7 +166,7 @@ public class ShopApplication {
 }
 ~~~
 
-`@EnableAsync` minh họa hạ tầng async được dùng bởi listener Spring Modulith trong ví dụ; dự án có thể cấu hình executor/async theo convention khác. Không cần đưa `AcceptedOrderFixture` vào component scan của ứng dụng.
+`@EnableAsync` illustrates async infrastructure used by Spring Modulith listeners in the example; projects may configure executors/async by other conventions. There is no need to pull `AcceptedOrderFixture` into application component scanning.
 
 **`src/main/java/com/example/shop/orders/OrderCommands.java`**
 
@@ -215,7 +215,7 @@ import java.util.UUID;
 public record OrderPlaced(UUID orderId) {}
 ~~~
 
-Implementation vẫn được giấu bên trong module:
+The implementation remains hidden inside the module:
 
 **`src/main/java/com/example/shop/orders/internal/OrderEntity.java`**
 
@@ -324,26 +324,26 @@ class OrderApplicationService
 }
 ~~~
 
-**Đường business thật:** `OrderCommands.place` thực thi validation, persistence, publish event và transaction interceptor. Fixture tốt **không bypass** đường này bằng cách tạo `OrderEntity` và gọi repository trực tiếp.
+**The real business path:** `OrderCommands.place` runs validation, persistence, event publication, and the transaction interceptor. A good fixture **never bypasses** this path by constructing `OrderEntity` and calling the repository directly.
 
-### Vì sao ID được trả từ command?
+### Why does the command return the ID?
 
-`orders.place` tự phát sinh UUID và trả về ID, giúp fixture giữ **correlation ID thật** mà không cần biết entity lifecycle. Nếu API legacy phát sinh ID từ DB sequence hoặc ULID, giữ production behavior; fixture chỉ nhận về public ID, không đòi sửa API để chạm vào `@Id` của entity.
+`orders.place` generates the UUID and returns the ID, letting fixtures keep a **real correlation ID** without knowing entity lifecycles. If a legacy API generates IDs via a DB sequence or ULID, preserve production behavior; fixtures simply receive the public ID without demanding API changes to touch entity `@Id`s.
 
-### Phân biệt public API và test API
+### Distinguish public APIs from test APIs
 
-**Không thêm method `OrderCommands.createTestOrderWithoutValidation(...)` vào production chỉ vì fixture muốn nhanh hơn.** Nếu fixture không thể thiết lập một trạng thái hợp lệ qua public command, cần hỏi trạng thái đó thuộc:
+**Never add `OrderCommands.createTestOrderWithoutValidation(...)` to production just to make fixtures faster.** If a fixture cannot establish a valid state through a public command, determine what category that state falls into:
 
-- **Business state hợp lệ:** Nên đi qua public command/use case có thật.
-- **Trạng thái lỗi/migration bất thường:** Dùng test-specific DB seam trong bài migration/invariant test, không làm public API mơ hồ.
-- **Giả lập external dependency:** Đổi adapter ở test context, không đổi domain entities trực tiếp.
-- **Unit edge case của implementation:** Test trong internal package với quyền sở hữu rõ.
+- **Valid business state:** Must pass through a real public command/use case.
+- **Invalid/abnormal migration state:** Use a test-specific DB seam inside migration/invariant tests instead of muddying public APIs.
+- **Simulating external dependencies:** Swap adapters in test configuration rather than mutating domain entities directly.
+- **Implementation unit edge cases:** Test inside the `internal` package with explicit ownership.
 
-### Cách nhận diện fixture đã tách đúng
+### How to verify a fixture is cleanly separated
 
-Một test từ `com.example.shoptest.fixtures` phải compile được chỉ với `com.example.shop.orders.OrderCommands` / `OrderQueries`, không import bất cứ `orders.internal.*` nào. Nếu thay JPA repository sang JDBC adapter mà test contract vẫn dùng API trên, fixture có thể tiếp tục hoạt động **không cần thay source test**.
+A test in `com.example.shoptest.fixtures` must compile using only `com.example.shop.orders.OrderCommands` / `OrderQueries`, with zero imports of `orders.internal.*`. If you replace the JPA repository with a JDBC adapter while keeping that public API, contract fixtures continue working **without changing test sources**.
 
-## 4. Viết fixture reusable dưới test package bằng public module API
+## 4. Write reusable fixtures in a test package using public module APIs
 
 **`src/test/java/com/example/shoptest/fixtures/AcceptedOrderFixture.java`**
 
@@ -397,29 +397,29 @@ public final class AcceptedOrderFixture {
 }
 ~~~
 
-Fixture không hề import entity, repository hoặc consumer implementation. Nó tạo một **accepted order qua use case thật** và trả **immutable handle** gồm order ID và customer code. UUID làm customer code là data test-specific, giảm khả năng đụng nhau khi chạy song song.
+The fixture imports zero entities, repositories, or consumer implementations. It creates an **accepted order through the real use case** and returns an **immutable handle** containing the order ID and customer code. Using a UUID in the customer code keeps data test-specific and reduces parallel test collisions.
 
-### Vì sao không assert quá nhiều trong fixture?
+### Why avoid asserting too much inside a fixture?
 
-Không nên để `create()` mặc định chờ invoice, email hoặc external workflow. Khi đó mọi test gọi fixture sẽ phải khởi động consumer và chờ async, tăng thời gian suite và làm mất phạm vi.
+Never make `create()` wait for invoices, emails, or external workflows by default. Doing so forces every caller of the fixture to boot consumers and await async execution, slowing down suites and blurring scope.
 
 ~~~java
-// Không nên giấu việc chờ T2 trong factory tạo order:
+// Do not hide waiting for T2 inside the order creation factory:
 CreatedOrder create() {
     UUID id = orders.place(...);
-    await().until(() -> invoicing.invoiceExists(id)); // Sai scope.
+    await().until(() -> invoicing.invoiceExists(id)); // Wrong scope.
     return ...;
 }
 ~~~
 
 **Separation of responsibilities:**
 
-- `AcceptedOrderFixture.create`: thực thi public producer command và trả handle.
-- Producer module test: kiểm tra event `OrderPlaced` được publish.
-- Consumer integration test: dùng public API của `invoicing` để chờ outcome sau commit.
-- Data migration test: có fixture SQL riêng nếu cần kiểm chứng schema state hiếm.
+- `AcceptedOrderFixture.create`: executes the public producer command and returns a handle.
+- Producer module test: verifies `OrderPlaced` was published.
+- Consumer integration test: uses `invoicing`'s public API to await post-commit outcomes.
+- Data migration test: uses its own SQL fixture if rare schema states must be tested.
 
-### Unit test fixture tự thân, không cần Spring context
+### Self-contained fixture unit test without Spring context
 
 **`src/test/java/com/example/shoptest/fixtures/AcceptedOrderFixtureTest.java`**
 
@@ -470,25 +470,25 @@ class AcceptedOrderFixtureTest {
 }
 ~~~
 
-**Đã chứng minh:** Fixture gọi đúng public command, dữ liệu được truyền qua đúng hợp đồng, không tự viết repository. **Chưa chứng minh:** Transaction đã commit hoặc event listener hoàn tất, vì các mocks chỉ là unit test của helper.
+**Proven:** The fixture calls the right public command, forwards data per contract, and does not write directly to repositories. **Not proven:** Whether transactions committed or event listeners finished, since mocks test only the helper itself.
 
-### Determinism và lifecycle
+### Determinism and lifecycle
 
-| Nguy cơ | Cách tránh |
+| Risk | Avoidance |
 | --- | --- |
-| Test parallel dùng một customer code | Dùng UUID/unique test run key |
-| Fixture static giữ `List<OrderEntity>` | Không giữ mutable global entity |
-| Test giả fixed clock làm dữ liệu trùng | Truyền `Clock`/`Supplier` test-scoped khi logic thời gian cần thiết |
-| Fixture cleanup tự xóa tất cả orders | Chỉ cleanup data thuộc test, sau khi async consumer đã quiescent |
-| Helper tự tạo Spring context/DB container | Để test bootstrap sở hữu lifecycle; helper chỉ gọi API |
-| Fixture tự `Thread.sleep` để “đợi email” | Test consumer dùng Awaitility với public business oracle |
-| Test muốn order ở trạng thái invalid | Không bypass validation; test adapter/SQL chuyên biệt cho migration |
+| Parallel tests share one customer code | Use UUID / unique test-run keys |
+| Static fixture holds `List<OrderEntity>` | Never hold mutable global entities |
+| Fixed-clock tests collide on timestamps | Pass test-scoped `Clock`/`Supplier` when time logic matters |
+| Fixture cleanup deletes all orders | Clean up only test-owned data after async consumers go quiescent |
+| Helper spins up Spring context or DB containers | Let test bootstrap own lifecycle; helpers just call APIs |
+| Fixture calls `Thread.sleep` to "wait for email" | Consumer tests use Awaitility with public business oracles |
+| Test needs an order in an invalid state | Never bypass validation; use dedicated SQL/adapter in migration tests |
 
-**Đây là refactor test architecture, không phải yêu cầu làm public JPA entity.** Production code tiếp tục giữ `internal` package; helper chỉ biết stable contract.
+**This is a test architecture refactoring, not a demand to make JPA entities public.** Production code keeps its `internal` packages; helpers know only stable contracts.
 
-## 5. Chuyển producer module test sang fixture theo public contract
+## 5. Migrate producer module tests to public-contract fixtures
 
-**Trước migration**, một test có thể seed `OrderEntity` thẳng qua `OrderRepository` rồi assert entity tồn tại. Điều đó không kiểm tra path `OrderCommands.place(...)` hoặc `OrderPlaced` event. Sau migration, test phải gọi **producer command thật** và chỉ dùng fixture để giảm lặp phần setup.
+**Before migration**, a test might seed `OrderEntity` straight through `OrderRepository` and assert entity persistence. That exercises neither `OrderCommands.place(...)` nor the `OrderPlaced` event. After migration, tests invoke the **real producer command** and use fixtures solely to trim repetitive setup.
 
 **`src/test/java/com/example/shop/orders/OrderModuleContractTest.java`**
 
@@ -552,13 +552,13 @@ class OrderModuleContractTest {
 }
 ~~~
 
-### Vì sao hai assertions khác nhau có giá trị?
+### Why are two different assertions valuable?
 
-- `queries.find(id)`: Order được nhìn thấy qua **public query**, không cần biết `OrderEntity` hay bảng dữ liệu. Khi service `place(...)` được gọi qua Spring proxy, không có outer transaction, đây thường là committed state.
-- `events.ofType(OrderPlaced.class)`: Producer publish đúng event ID. Đây là **event contract**, không đồng nghĩa listener consumer đã chạy.
-- `invalid_input_does_not_publish_event`: Bảo vệ việc fixture không tạo event cho input bị từ chối. Nhưng vì fixture tự validate rỗng, test hiện tại chứng minh **fixture fail-fast**, không nhất thiết chứng minh validation producer. Nếu mục tiêu kiểm tra *production rule*, nên viết thêm test gọi trực tiếp `commands.place(" ")` để xác minh service không publish. Đừng để helper tự kiểm tra input làm che bug validation trong production.
+- `queries.find(id)`: Orders are observed through the **public query**, without knowing `OrderEntity` or table names. When `place(...)` runs through a Spring proxy with no outer transaction, this normally reflects committed state.
+- `events.ofType(OrderPlaced.class)`: The producer published the right event ID. This is the **event contract**, not proof consumer listeners ran.
+- `invalid_input_does_not_publish_event`: Ensures the fixture emits no event for rejected input. Note that because the fixture itself validates blank strings, this test currently proves **fixture fail-fast behavior**, not necessarily producer validation. To verify the *production rule*, also write a test calling `commands.place(" ")` directly so helper validation never hides a production validation bug.
 
-Ví dụ test bảo vệ **validation thật**:
+Example test guarding **real validation**:
 
 ~~~java
 @Test
@@ -573,32 +573,32 @@ void production_command_rejects_blank_customer(
 }
 ~~~
 
-### `@ApplicationModuleTest` kiểm tra cái gì?
+### What does `@ApplicationModuleTest` verify?
 
-Spring Modulith module slice có thể bootstrap module `orders` và các dependency cần thiết theo cấu hình. **Không** dùng producer slice để khẳng định listener `invoicing` đã tạo invoice draft; nó có thể không nằm trong module test context. Nếu producer test xanh nhưng consumer integration đỏ, bằng chứng này giúp **khoanh vùng** sang event subscription, transaction T2, DB hoặc read path.
+A Spring Modulith module slice bootstraps `orders` and its required dependencies as configured. **Never** use a producer slice to claim `invoicing` listeners created an invoice draft; those listeners may not even exist in the module test context. If producer tests pass while consumer integration fails, this evidence **narrows the issue** down to event subscription, T2 transaction, DB, or the read path.
 
-Trong test có outer `@Transactional` (do dự án tự thêm) thì `PublishedEvents` vẫn có thể thấy publication **trước commit**; listener `AFTER_COMMIT` chưa được phép chạy. Bài kiểm chứng consumer ở mục 6 không dùng outer test transaction.
+In a test carrying an outer `@Transactional` (added by the project), `PublishedEvents` still sees publications **before commit**, whereas `AFTER_COMMIT` listeners have not run yet. Consumer verification in section 6 uses no outer test transaction.
 
-### Không ép mọi contract test trả về entity nội bộ
+### Do not force contract tests to return internal entities
 
-Phản mẫu:
+Anti-pattern:
 
 ~~~java
-// Phản mẫu trong module test dùng từ fixture:
+// Anti-pattern in module test using a fixture:
 OrderEntity order = fixture.insertedEntity();
 
 assertThat(order.getPersistenceState()).isEqualTo(...);
 ~~~
 
-Thay bằng public `OrderSnapshot`/`OrderQueries`. Nếu chính mapping của `OrderEntity` phải được test, dùng một `@DataJpaTest` sở hữu module bên dưới `orders.internal` như mục 7, không làm public DTO chứa persistence internals.
+Use public `OrderSnapshot`/`OrderQueries` instead. If `OrderEntity`'s mapping itself needs testing, write a module-owned `@DataJpaTest` under `orders.internal` as shown in section 7 rather than stuffing persistence internals into public DTOs.
 
-### Tối ưu chi phí test
+### Keep test costs low
 
-`AcceptedOrderFixture` là plain Java helper, không tạo Spring context hay Testcontainers cho mỗi `create()`. Nó không chờ email/invoicing. Chỉ test cần producer module bootstrap mới dùng `@ApplicationModuleTest`; test chỉ cần kiểm tra fixture routing dùng Mockito ở mục 4.
+`AcceptedOrderFixture` is a plain Java helper—it does not spin up Spring contexts or Testcontainers per `create()`. It never waits for emails or invoicing. Only tests needing the producer module bootstrap use `@ApplicationModuleTest`; tests checking only fixture routing use Mockito as in section 4.
 
-## 6. Cross-module integration: fixture độc lập với implementation nhưng outcome vẫn đúng
+## 6. Cross-module integration: fixtures stay implementation-agnostic while outcomes hold
 
-Giả sử module `invoicing` duy trì một **draft read model** theo `OrderPlaced`. Draft không phải legal invoice đã phát hành; nghiệp vụ cho phép eventual consistency. Consumer chỉ import public `orders.OrderPlaced`.
+Suppose `invoicing` maintains a **draft read model** from `OrderPlaced`. A draft is not an issued legal invoice; business rules allow eventual consistency. The consumer imports only public `orders.OrderPlaced`.
 
 **`src/main/java/com/example/shop/invoicing/InvoiceState.java`**
 
@@ -721,7 +721,7 @@ class InvoiceQueryService implements InvoiceQueries {
 }
 ~~~
 
-**Schema PostgreSQL minh họa** (đưa vào một migration phù hợp version của dự án; không tự ghi đè migration legacy):
+**Illustrative PostgreSQL schema** (add in a version-appropriate project migration; never overwrite legacy migrations):
 
 ~~~sql
 CREATE TABLE customer_orders (
@@ -736,9 +736,9 @@ CREATE TABLE invoice_drafts (
 );
 ~~~
 
-`ON CONFLICT` cần PostgreSQL hoặc cách upsert tương ứng theo DB. `@ApplicationModuleListener` ở Spring Modulith các version phù hợp thường chạy sau producer T1 commit, async và trong transaction mới; **kết thúc method body chưa chắc T2 commit xong**. `InvoiceQueries.stateOf` là outcome oracle công khai, tách test khỏi repository/entity nội bộ.
+`ON CONFLICT` requires PostgreSQL or the matching DB-specific upsert syntax. In compatible Spring Modulith versions, `@ApplicationModuleListener` executes asynchronously after producer T1 commits in a new transaction; **returning from the method body does not guarantee T2 has committed**. `InvoiceQueries.stateOf` acts as the public outcome oracle, decoupling tests from internal repositories/entities.
 
-### Integration test không biết implementation của cả hai module
+### Integration test blind to both modules' implementations
 
 **`src/test/java/com/example/shop/InvoiceFlowIT.java`**
 
@@ -784,11 +784,11 @@ class InvoiceFlowIT {
         var fixture = new AcceptedOrderFixture(commands);
         var created = fixture.create();
 
-        // Contract producer: authoritative order committed.
+        // Producer contract: authoritative order committed.
         assertThat(orderQueries.find(created.orderId()))
                 .isPresent();
 
-        // Contract consumer: T2 eventually creates visible draft.
+        // Consumer contract: T2 eventually creates visible draft.
         await()
                 .alias("invoice draft for " + created.orderId())
                 .atMost(Duration.ofSeconds(8))
@@ -802,29 +802,29 @@ class InvoiceFlowIT {
 }
 ~~~
 
-**Điểm kiến trúc:** Test không import `orders.internal.*` hay `invoicing.internal.*`. Nếu `OrderRepository` bị thay, hoặc consumer đổi từ JDBC sang JPA, test vẫn tập trung vào công khai **command → event → committed read model**.
+**Architectural point:** This test imports neither `orders.internal.*` nor `invoicing.internal.*`. If `OrderRepository` is swapped or the consumer switches from JDBC to JPA, the test remains focused on the public **command → event → committed read model** flow.
 
-### Những tiền điều kiện phải nêu rõ
+### Preconditions to state explicitly
 
-- Java 17+, JUnit 5, Spring Boot 3.1+ cho `@ServiceConnection`, Spring Modulith/JPA/JDBC/Awaitility/Testcontainers phiên bản tương thích.
-- PostgreSQL container cần Docker/container runtime; migration hoặc test schema phải tạo hai bảng như trên. `spring.jpa.hibernate.ddl-auto=validate` yêu cầu schema có sẵn, không tự tạo bảng.
-- `InvoiceFlowIT` là integration test của **hai modules**, không tự dùng `@ApplicationModuleTest` mặc định của producer để nhận consumer.
-- Không thêm `@Transactional` lên JUnit test method: transaction bao ngoài có thể khiến producer chưa commit, listener `AFTER_COMMIT` chưa chạy.
-- Không giữ query snapshot ngoài Awaitility; mỗi poll phải gọi `invoiceQueries.stateOf(...)` mới.
-- Spring TestContext cache và class-scoped Testcontainers lifecycle cần phối hợp: đừng reuse cached datasource trỏ tới một container đã stop.
-- Không dùng `@AfterEach deleteAll()` lúc listener có thể vẫn đang retry; dùng UUID riêng và test-owned fixture lifecycle.
-- `InvoiceState.DRAFT_READY` chỉ là read model draft, không hứa phát hành invoice pháp lý hoàn tất.
+- Java 17+, JUnit 5, Spring Boot 3.1+ for `@ServiceConnection`, and compatible Spring Modulith/JPA/JDBC/Awaitility/Testcontainers versions.
+- PostgreSQL container requires Docker/container runtime; migrations or test schemas must create the two tables above. `spring.jpa.hibernate.ddl-auto=validate` expects existing schemas and does not create tables.
+- `InvoiceFlowIT` is a **two-module** integration test; never rely on a producer's default `@ApplicationModuleTest` to bootstrap the consumer.
+- Never put `@Transactional` on the JUnit test method: an outer transaction keeps the producer uncommitted so `AFTER_COMMIT` listeners never run.
+- Do not capture query snapshots outside Awaitility; every poll must call `invoiceQueries.stateOf(...)` afresh.
+- Align Spring TestContext caching with class-scoped Testcontainers lifecycles: avoid reusing a cached datasource pointing at a stopped container.
+- Never call `@AfterEach deleteAll()` while listeners may still be retrying; use unique UUIDs and test-owned fixture lifecycles.
+- `InvoiceState.DRAFT_READY` is only a read-model draft and does not promise a finalized legal invoice.
 
-### So sánh cách seed cũ và mới
+### Comparing old and new seeding approaches
 
 ~~~text
-CŨ:
+OLD:
 InvoicingFlowIT
   -> LegacyOrderFixture
   -> OrderRepository.save(OrderEntity)       [private implementation]
-  -> test directly calls InvoicingListener   [bypass event/transaction]
+  -> test directly calls InvoicingListener   [bypasses event/transaction]
 
-MỚI:
+NEW:
 InvoiceFlowIT
   -> AcceptedOrderFixture
   -> OrderCommands.place                     [public API + real T1]
@@ -833,27 +833,27 @@ InvoiceFlowIT
   -> InvoiceQueries.stateOf                  [public committed view]
 ~~~
 
-Sự thay đổi không chỉ làm code test “sạch” hơn: nó bổ sung **bằng chứng kiến trúc** mà cách seed trực tiếp trước đây đã bỏ qua.
+This shift does not merely make test code "cleaner"—it adds **architectural evidence** that direct seeding previously skipped.
 
-## 7. Đừng biến mọi fixture thành black-box: giữ test nội bộ có mục đích
+## 7. Do not force every fixture to be black-box: keep internal tests purposeful
 
-Đôi khi một scenario thực sự cần entity chưa hoàn chỉnh, row legacy với dữ liệu sai, optimistic locking conflict hoặc DB constraint. Một public command có validation đúng sẽ **không cho tạo** trạng thái bất thường đó. **Không thêm backdoor vào public production API** chỉ để test dễ viết.
+Sometimes a scenario genuinely needs an incomplete entity, a legacy row with malformed data, an optimistic locking conflict, or a DB constraint failure. A properly validated public command **refuses to create** such abnormal states. **Never add backdoors to public production APIs** just to make tests easier to write.
 
-### Phân tách rõ hai cấp fixture
+### Separate two fixture tiers clearly
 
-**Cấp A — Contract fixture (`com.example.shoptest.fixtures`):**
+**Tier A — Contract fixtures (`com.example.shoptest.fixtures`):**
 
-- Tạo trạng thái **business hợp lệ** qua `OrderCommands.place`.
-- Không biết JPA mappings, repository package hoặc SQL table names.
-- Dùng trong module test producer và integration tests consumer.
+- Create **business-valid** state via `OrderCommands.place`.
+- Know nothing of JPA mappings, repository packages, or SQL table names.
+- Used in producer module tests and consumer integration tests.
 
-**Cấp B — Implementation fixture (`orders.internal` trong test sources):**
+**Tier B — Implementation fixtures (`orders.internal` in test sources):**
 
-- Chỉ hỗ trợ unit/slice/migration test của **orders**.
-- Có thể tạo `OrderEntity`, trigger `@Version` conflict, query native SQL hoặc cố ý seed row legacy invalid.
-- Không được import từ `invoicing` hay `shoptest.fixtures` shared helpers.
+- Support only unit/slice/migration tests belonging to **orders**.
+- May instantiate `OrderEntity`, trigger `@Version` conflicts, run native SQL, or intentionally seed invalid legacy rows.
+- Must never be imported by `invoicing` or shared helpers in `shoptest.fixtures`.
 
-### Unit test mapping nội bộ là trường hợp hợp lệ
+### Internal mapping unit tests are completely legitimate
 
 **`src/test/java/com/example/shop/orders/internal/OrderEntityMappingTest.java`**
 
@@ -889,11 +889,11 @@ class OrderEntityMappingTest {
 }
 ~~~
 
-Ở đây test **cố ý kiểm tra mapping**, nên import repository/entity là hợp lý. Đây không phải fixture chia sẻ để tạo dữ liệu cho test consumer. `@DataJpaTest` có thể dùng embedded database theo default auto-configuration; nếu rủi ro là PostgreSQL constraint/locking, thay bằng Testcontainers production-like database và cấu hình `@AutoConfigureTestDatabase(replace = NONE)` khi cần để không bị thay datasource ngoài ý muốn.
+Here the test **deliberately verifies persistence mapping**, so importing the repository and entity makes sense. It is not a shared fixture for seeding consumer tests. `@DataJpaTest` may use an embedded database under default auto-configuration; when PostgreSQL constraints or locking are at risk, substitute a production-like Testcontainers database and configure `@AutoConfigureTestDatabase(replace = NONE)` when needed to avoid unintended datasource replacement.
 
-### Khi fixture có việc thiết lập trạng thái qua SQL
+### When a fixture needs to set up state via SQL
 
-Đối với test database migration riêng:
+For dedicated database migration tests:
 
 ~~~java
 // src/test/java/com/example/shop/orders/internal/LegacyOrderRowSeed.java
@@ -925,11 +925,11 @@ final class LegacyOrderRowSeed {
 }
 ~~~
 
-**Không tái sử dụng `LegacyOrderRowSeed` từ `InvoiceFlowIT`**. Lý do tồn tại của nó là thử SQL schema/legacy migration của **orders**, không phải mô phỏng một order đã được chấp nhận và publish event. Với validation constraint, seeding row sai có thể bị DB từ chối; test cần chỉ rõ migration phase và schema state.
+**Never reuse `LegacyOrderRowSeed` from `InvoiceFlowIT`.** Its sole reason to exist is testing **orders** SQL schemas/legacy migrations, not simulating an accepted order with a published event. When validation constraints apply, seeding invalid rows may be rejected by the DB; tests must specify the migration phase and schema state.
 
-### Test doubles và thời gian
+### Test doubles and time
 
-Khi integration cần clock cố định, không buộc `OrderEntity` có setter test-only:
+When an integration test needs a fixed clock, never add test-only setters to `OrderEntity`:
 
 ~~~java
 @TestConfiguration(proxyBeanMethods = false)
@@ -945,66 +945,66 @@ class FixedTimeConfig {
 }
 ~~~
 
-Đây là **khung @TestConfiguration**; phải có imports `Clock`, `Instant`, `ZoneOffset`, `Bean`, `Primary`, `TestConfiguration` và import config vào đúng test context. Nó chỉ có tác dụng nếu production service/adapter **thực sự inject `Clock`** thay vì gọi `Instant.now()` trực tiếp. Với provider error, dùng fake gateway qua port stable ở **test-owned configuration**. Đừng làm public entity hoặc expose setter nội bộ để tiện fake clock.
+This is a **`@TestConfiguration` skeleton**; include imports for `Clock`, `Instant`, `ZoneOffset`, `Bean`, `Primary`, and `TestConfiguration`, and import the config into the target test context. It only works if production services/adapters **actually inject `Clock`** instead of calling `Instant.now()` directly. For provider failures, use a fake gateway behind a stable port in **test-owned configuration**. Never expose entities or add internal setters solely to fake time.
 
-### Transaction/cleanup ownership
+### Transaction and cleanup ownership
 
-- Internal JPA test có thể rollback transaction mặc định theo `@DataJpaTest`.
-- Cross-module event test cần **T1 commit thật** để kích hoạt `AFTER_COMMIT`; không dùng outer rollback test transaction như một cleanup trick.
-- Dữ liệu ở module test và cross-module IT phải được cô lập theo `orderId`/schema và cleanup có chủ đích.
-- Fixture không được tự đóng Spring-managed executor, stop container hoặc reset static registry từ `@AfterEach`.
+- Internal JPA tests can roll back transactions by default under `@DataJpaTest`.
+- Cross-module event tests require **real T1 commits** to trigger `AFTER_COMMIT`; never use an outer rolling-back test transaction as a cleanup shortcut.
+- Data in module tests and cross-module ITs must be isolated by `orderId`/schema and cleaned up intentionally.
+- Fixtures must never shut down Spring-managed executors, stop containers, or reset static registries in `@AfterEach`.
 
-**Bảo vệ đúng hai tầng:** Internal tests kiểm tra implementation đúng; contract/integration tests kiểm tra **module boundary và hành vi liên module**, không mang implementation dependency vào shared fixture.
+**Protect both layers properly:** Internal tests verify implementation correctness; contract/integration tests verify **module boundaries and inter-module behavior**, without smuggling implementation dependencies into shared fixtures.
 
-## 8. Chuyển fixture legacy theo từng lớp, không di chuyển package một cách cơ học
+## 8. Migrate legacy fixtures layer by layer rather than mechanically moving packages
 
-Một cuộc refactor an toàn cần **thay luồng setup của test**, không chỉ đổi `package com.example.shop.orders.internal` thành `package com.example.shoptest.fixtures`. Nếu sau khi đổi package helper vẫn inject `OrderRepository`, dependency implementation vẫn tồn tại và thậm chí có thể khiến đội ngũ làm class nội bộ thành `public` chỉ để tránh compiler error.
+A safe refactoring changes **how tests set up state**, not merely changing `package com.example.shop.orders.internal` to `package com.example.shoptest.fixtures`. If the helper still injects `OrderRepository` after moving packages, implementation coupling persists—and teams may even end up making internal classes `public` just to resolve compiler errors.
 
-### Trình tự migration có thể đảo ngược
+### Reversible migration sequence
 
 ~~~mermaid
 flowchart TD
-    A["Liệt kê các điểm dùng LegacyOrderFixture"] --> B["Phân loại mục đích từng test"]
-    B --> C{"Test cần business scenario hợp lệ?"}
-    C -- "Có" --> D["Tạo AcceptedOrderFixture từ public OrderCommands"]
-    C -- "Không, internal mapping/migration" --> E["Giữ fixture module-private trong test source"]
-    D --> F["Đổi test gọi public command + public query"]
-    E --> G["Đổi tên fixture thể hiện mục đích hẹp"]
+    A["List all usages of LegacyOrderFixture"] --> B["Classify purpose of each test"]
+    B --> C{"Does test need a valid business scenario?"}
+    C -- "Yes" --> D["Create AcceptedOrderFixture using public OrderCommands"]
+    C -- "No, internal mapping/migration" --> E["Keep fixture module-private in test sources"]
+    D --> F["Update tests to call public commands + public queries"]
+    E --> G["Rename fixture to reflect narrow purpose"]
     F --> H["Producer event + cross-module outcome tests"]
     G --> H
-    H --> I["ArchUnit chặn reusable fixture import internal"]
-    I --> J["Xóa unused legacy helper và import sai"]
+    H --> I["ArchUnit blocks shared fixtures from importing internal"]
+    I --> J["Delete unused legacy helpers and bad imports"]
 ~~~
 
-**Đừng bắt đầu bằng sửa visibility từ package-private thành public** cho `OrderEntity`, `OrderRepository` hoặc các constructors chỉ để test package `shoptest.fixtures` compile.
+**Never start by widening visibility from package-private to `public`** on `OrderEntity`, `OrderRepository`, or constructors just to let `shoptest.fixtures` compile.
 
-### Bản đồ chuyển đổi helper
+### Helper conversion map
 
-| Legacy helper | Hành động | Điều kiện kiểm chứng |
+| Legacy helper | Action | Verification condition |
 | --- | --- | --- |
-| `LegacyOrderFixture.insertOrder()` gọi repository | Thay bằng `AcceptedOrderFixture.create()` qua command | Event được phát, order đọc được qua public query |
-| `LegacyOrderFixture.newOrderEntity()` dùng cho JPA unit | Giữ riêng dưới `orders.internal` test | Mapping tests chạy, không export sang consumer |
-| `LegacyOrderFixture.withInvalidStatus()` | Chuyển thành `LegacyOrderRowSeed` cho migration/DB test | Không tạo backdoor public command |
-| `LegacyOrderFixture.setClock(...)` | Inject `Clock` qua test-only configuration ở test cần thời gian | Production service thật sử dụng injected clock |
-| `LegacyOrderFixture.mockGateway(...)` | Dùng test-specific fake port/config | Không làm global mock thay hạ tầng trong integration test khác |
-| `LegacyOrderFixture.deleteAll()` | Bỏ auto destructive cleanup, cô lập theo ID | Không xóa dữ liệu khi listener còn retry |
-| `LegacyOrderFixture.waitForEverything()` | Chuyển hoàn toàn vào assertion của test outcome | Helper tạo state không tự chờ consumer |
+| `LegacyOrderFixture.insertOrder()` calling repository | Replace with `AcceptedOrderFixture.create()` via command | Event published, order readable via public query |
+| `LegacyOrderFixture.newOrderEntity()` for JPA unit tests | Keep isolated under `orders.internal` tests | Mapping tests run, never exported to consumers |
+| `LegacyOrderFixture.withInvalidStatus()` | Convert to `LegacyOrderRowSeed` for migration/DB tests | No public command backdoors added |
+| `LegacyOrderFixture.setClock(...)` | Inject `Clock` via test-only configuration where needed | Production service uses injected clock |
+| `LegacyOrderFixture.mockGateway(...)` | Use test-specific fake port/config | Avoid global mocks replacing infrastructure in unrelated ITs |
+| `LegacyOrderFixture.deleteAll()` | Drop destructive cleanup, isolate by ID | Never wipe data while listeners are still retrying |
+| `LegacyOrderFixture.waitForEverything()` | Move entirely into test outcome assertions | State-setup helpers do not wait for consumers |
 
-### Chuyển một test theo hướng “strangler” từng bước
+### Migrate one test using a strangler approach
 
-**Trước:**
+**Before:**
 
 ~~~java
-// Phản mẫu thuộc test invoicing:
+// Anti-pattern in invoicing test:
 var raw = orderFixture.persistEntity("CUS-42");
 invoiceListener.on(new OrderPlaced(raw.id()));
 assertThat(invoiceRepository.findByOrderId(raw.id()))
         .isPresent();
 ~~~
 
-Ở đây test gọi listener trực tiếp và query repository, nên **không chứng minh Spring event wiring/transaction hậu commit**.
+Here the test invokes the listener directly and queries the repository, **proving neither Spring event wiring nor post-commit transactions**.
 
-**Sau:**
+**After:**
 
 ~~~java
 var accepted = new AcceptedOrderFixture(commands)
@@ -1018,36 +1018,36 @@ await()
                         .isEqualTo(InvoiceState.DRAFT_READY));
 ~~~
 
-Với test trong `InvoiceFlowIT` thực tế, command/queries được `@Autowired` như mục 6. Lưu ý phương thức `createFor(...)` là instance method, nên test nhận một helper mới mỗi method hoặc tạo từ dependency stable; không sử dụng singleton fixture có mutable lifecycle.
+In the real `InvoiceFlowIT`, commands and queries are `@Autowired` as in section 6. Note that `createFor(...)` is an instance method, so each test method gets a fresh helper or builds one from stable dependencies; never use singleton fixtures with mutable lifecycles.
 
-### Kiểm soát thay đổi test oracle
+### Watch for shifting test oracles
 
-Khi bỏ repository seed trực tiếp, một test legacy có thể bắt đầu **thấy nhiều behavior thật hơn**:
+Once you remove direct repository seeding, legacy tests may begin **observing more real behavior**:
 
-- Validation từ `OrderCommands` có thể từ chối dữ liệu trước đây fixture tạo tùy ý.
-- Transaction T1 giờ commit thật, nên constraint có thể xuất hiện ở commit.
-- `OrderPlaced` giờ được publish, consumer có thể tạo thêm read model.
-- Retry và duplicate delivery khiến cleanup cần correlation ID.
+- Validation in `OrderCommands` may reject arbitrary inputs that old fixtures previously forced in.
+- T1 transactions now genuinely commit, surfacing constraints at commit time.
+- `OrderPlaced` is now emitted, causing consumers to generate read models.
+- Retries and duplicate deliveries require correlation-ID-based cleanup.
 
-Nếu test đỏ sau refactor, đừng tự kết luận fixture mới sai. Phân loại: **state không hợp lệ theo business**, **implementation mapping test bị chuyển nhầm**, **event-handling defect**, **test transaction/context configuration**, hoặc **hạ tầng DB**. Chỉ sửa đúng tầng đã có bằng chứng.
+If a test turns red after refactoring, do not assume the new fixture is wrong. Classify the cause: **business-invalid state**, **misplaced implementation mapping test**, **event-handling defect**, **test transaction/context misconfiguration**, or **DB infrastructure**. Fix only the layer backed by evidence.
 
-### Chia sẻ fixture giữa modules hay subprojects
+### Sharing fixtures across modules vs. subprojects
 
-Trong một Spring Boot codebase đơn, `src/test/java/com/example/shoptest/fixtures` đủ cho các test cùng source set. Nếu `orders`, `invoicing` được tách thành các Gradle subprojects:
+Inside a single Spring Boot codebase, `src/test/java/com/example/shoptest/fixtures` works for all tests in the same source set. If `orders` and `invoicing` live in separate Gradle subprojects:
 
-- Sử dụng Gradle `java-test-fixtures` hoặc một dedicated `test-support` artifact **test scope** khi cần.
-- Export **public contract fixture** dựa trên DTO/API ổn định, không package-private JPA implementation.
-- Kiểm tra build dependency graph để không có `testFixtures` được kéo vào production `implementation/runtimeOnly`.
-- Không biến test fixture thành shared domain module mới chỉ vì nhiều test muốn gọi lại một helper.
-- Maven test-jar/test-support tương ứng cũng phải kiểm soát scope; không giả định Maven/Gradle tự kiểm tra module ownership.
+- Use Gradle `java-test-fixtures` or a dedicated **test-scoped** `test-support` artifact when needed.
+- Export **public contract fixtures** built on stable DTOs/APIs, not package-private JPA internals.
+- Inspect the build dependency graph so `testFixtures` is never pulled into production `implementation`/`runtimeOnly`.
+- Never turn test fixtures into a new shared domain module merely because multiple tests reuse a helper.
+- Maven test-jar/test-support artifacts likewise require scope discipline; never assume Maven/Gradle enforces module ownership automatically.
 
-Đường lối quan trọng: **fixture là consumer của public API**, không phải “bạn thân” có quyền truy cập mọi package của production.
+Key principle: **fixtures are consumers of public APIs**, not privileged insiders allowed to reach into every production package.
 
-## 9. Kiểm chứng kiến trúc fixture bằng ArchUnit, kết hợp ApplicationModules.verify()
+## 9. Verify fixture architecture with ArchUnit alongside `ApplicationModules.verify()`
 
-Chỉ gọi `ApplicationModules.verify()` là chưa đủ để chứng minh test fixture được tách. Spring Modulith architecture verification chủ yếu kiểm tra **application module structure trong production sources**; một fixture đặt trong `src/test/java` có thể tiếp tục import internal package mà production architecture gate vẫn xanh.
+Calling `ApplicationModules.verify()` alone is not enough to prove test fixtures are decoupled. Spring Modulith's architecture verification primarily inspects **application module structure in production sources**; a fixture in `src/test/java` can keep importing internal packages while production architecture gates pass.
 
-Cần **hai phép kiểm độc lập**.
+You need **two independent checks**.
 
 ### Gate A — Spring Modulith production boundaries
 
@@ -1068,9 +1068,9 @@ class ModuleArchitectureTest {
 }
 ~~~
 
-`verify()` giúp kiểm tra vòng phụ thuộc, truy cập ngoài public module API và allowed dependencies theo metadata module được khai báo. Nó **không** chứng minh test sources không có imports tới `orders.internal`.
+`verify()` checks dependency cycles, accesses outside public module APIs, and declared `allowedDependencies` per module metadata. It **does not** prove test sources lack imports into `orders.internal`.
 
-### Gate B — Test fixture package không phụ thuộc vào implementation modules
+### Gate B — Shared test fixture package cannot depend on implementation modules
 
 **`src/test/java/com/example/shop/ReusableFixtureArchitectureTest.java`**
 
@@ -1104,21 +1104,21 @@ class ReusableFixtureArchitectureTest {
 }
 ~~~
 
-ArchUnit được khai báo ở **test dependencies**. Import từ `com.example.shop` trong test runtime giúp rule phân tích cả classes của fixtures; nếu test runner/build profile không đưa test classes lên classpath, cần điều chỉnh import đến đúng test output. Đây là **quy tắc tĩnh**, không phát hiện reflection theo string, direct SQL tạo dữ liệu sai hoặc một fixture gọi public API nhưng mock event publisher ở integration.
+ArchUnit is declared in **test dependencies**. Importing `com.example.shop` in the test runtime lets the rule analyze fixture classes alongside production packages; if a runner or build profile omits test classes from the classpath, adjust the import to point at test output directories. This is a **static rule**—it will not catch string-based reflection, direct SQL seeding invalid rows, or fixtures that call public APIs while mocking the event publisher in integration tests.
 
-### Vì sao không chặn toàn bộ tests import internal?
+### Why not forbid all tests from importing `internal`?
 
-Một rule quá rộng:
+An overly broad rule:
 
 ~~~text
 no test class may import *.internal.*
 ~~~
 
-sẽ loại bỏ `OrderEntityMappingTest` có mục đích hợp lệ. Do đó rule trên chỉ kiểm tra **reusable shared fixture package**. Có thể mở rộng gate để bảo vệ `invoicing` integration tests không import `orders.internal`, nhưng scope rule phải phân biệt **unit tests sở hữu module** với **contract tests sử dụng module**.
+would block legitimate tests like `OrderEntityMappingTest`. Hence the rule above targets only the **reusable shared fixture package**. You can extend the gate to keep `invoicing` integration tests from importing `orders.internal`, provided the rule scope distinguishes **module-owned unit tests** from **module-consuming contract tests**.
 
-### Ví dụ rule bổ sung cho cross-module test package
+### Example supplementary rule for a cross-module test package
 
-Nếu team đặt tất cả integration tests bên dưới `com.example.shop.it`, có thể thêm:
+If the team places all integration tests under `com.example.shop.it`, you can add:
 
 ~~~java
 noClasses()
@@ -1132,22 +1132,22 @@ noClasses()
         .check(classes);
 ~~~
 
-Chỉ dùng snippet này khi `com.example.shop.it` **thật sự tồn tại** và chứa các contract/integration tests; tránh tuyên bố một test package convention chưa thiết lập.
+Use this snippet only when `com.example.shop.it` **actually exists** and holds contract/integration tests; avoid asserting a test package convention that has not been established.
 
-### Mutations để biết gate có sức chặn
+### Mutations confirming gate effectiveness
 
-| Đột biến trong nhánh thực hành | Gate phải đỏ | Vì sao |
+| Mutation on a practice branch | Gate that must turn red | Why |
 | --- | --- | --- |
-| Fixture `AcceptedOrderFixture` import `OrderRepository` | Fixture ArchUnit | Phụ thuộc implementation trở lại |
-| Fixture trả `OrderEntity` ra ngoài | Fixture ArchUnit | Rò persistence model |
-| Consumer `invoicing` import `orders.internal` | `ApplicationModules.verify()` hoặc rule bổ sung | Vi phạm ranh giới module production |
-| Xóa `events.publishEvent` khỏi service | Producer `PublishedEvents` | Fixture vẫn tạo order nhưng business event thiếu |
-| Bỏ `@ApplicationModuleListener` | Cross-module integration | Producer test có thể vẫn xanh |
-| Consumer T2 rollback | Public outcome integration | Listener body return không đủ |
-| Test `InvoiceFlowIT` chuyển seed về repository | Fixture test/CI review, thêm rule IT nếu áp dụng | Bỏ qua public flow |
-| Trùng UUID/fixture static state giữa tests | Parallel/isolation tests | Rò dữ liệu test |
+| `AcceptedOrderFixture` imports `OrderRepository` | Fixture ArchUnit | Implementation coupling returned |
+| Fixture returns `OrderEntity` externally | Fixture ArchUnit | Persistence model leaked |
+| Production `invoicing` consumer imports `orders.internal` | `ApplicationModules.verify()` or extra rule | Production module boundary violated |
+| Delete `events.publishEvent` from service | Producer `PublishedEvents` | Fixture creates order yet business event is missing |
+| Remove `@ApplicationModuleListener` | Cross-module integration | Producer test may stay green |
+| Consumer T2 rolls back | Public outcome integration | Listener method return is insufficient |
+| `InvoiceFlowIT` reverts to repository seeding | Fixture review / IT ArchUnit rule if applied | Public flow bypassed |
+| Duplicate UUIDs or static state across tests | Parallel/isolation tests | Test data leakage |
 
-### CI quality gate theo tầng
+### Layered CI quality gates
 
 ~~~mermaid
 flowchart LR
@@ -1157,85 +1157,84 @@ flowchart LR
     A --> PUB["Producer @ApplicationModuleTest"]
     PUB --> S["Module-local JPA slice"]
     S --> IT["Cross-module PostgreSQL IT"]
-    IT --> G{"Bằng chứng bắt buộc đạt?"}
-    G -- "Có" --> OK["Merge/release policy"]
-    G -- "Không" --> FIX["Sửa boundary hoặc behavior"]
+    IT --> G{"Required evidence passes?"}
+    G -- "Yes" --> OK["Merge/release policy"]
+    G -- "No" --> FIX["Fix boundary or behavior"]
 ~~~
 
-**Kết luận về hai gate:** `ApplicationModules.verify()` xác nhận production API/dependencies; ArchUnit xác nhận test helpers shared **không lén nhập internal dependencies**; integration xác nhận module giao tiếp đúng khi đi qua public API. Không gate nào thay hoàn toàn gate khác.
+**Summary of the two gates:** `ApplicationModules.verify()` checks production APIs/dependencies; ArchUnit verifies shared test helpers **do not sneak in internal dependencies**; integration tests verify modules collaborate properly via public APIs. No gate fully replaces any other.
 
-## 10. Bài thực hành, checklist và tiêu chí hoàn tất refactor
+## 10. Practice tasks, checklist, and refactoring completion criteria
 
-### Các bài thực hành theo bằng chứng
+### Evidence-driven practice tasks
 
-**Bài A — Phân loại fixture legacy.** Cho danh sách helper: `insertOrderEntity()`, `acceptedOrder()`, `seedInvalidLegacyRow()`, `mockExternalInvoiceService()`, `waitUntilInvoiced()`. Quyết định helper nào thuộc public contract fixture, implementation test fixture, test configuration hoặc assertion của consumer. Giải thích vì sao không gom tất cả vào `BaseIntegrationTest`.
+**Task A — Classify legacy fixtures.** Given `insertOrderEntity()`, `acceptedOrder()`, `seedInvalidLegacyRow()`, `mockExternalInvoiceService()`, and `waitUntilInvoiced()`, assign each to public contract fixtures, implementation test fixtures, test configuration, or consumer assertions. Explain why dumping them all into `BaseIntegrationTest` fails.
 
-**Bài B — Tách một fixture đang chọc vào repository.** Chuyển từ `LegacyOrderFixture.insertedOrder` gọi `OrderRepository` sang `AcceptedOrderFixture.create()` gọi `OrderCommands.place`. Bảo đảm public record `CreatedOrder` không chứa JPA entity.
+**Task B — Decouple a repository-touching fixture.** Migrate from `LegacyOrderFixture.insertedOrder` calling `OrderRepository` to `AcceptedOrderFixture.create()` calling `OrderCommands.place`. Ensure public record `CreatedOrder` contains no JPA entities.
 
-**Bài C — Fixture unit test.** Mock `OrderCommands`, assert fixture truyền đúng customerCode, trả đúng ID và không gọi command khi input invalid. Không bootstrap Spring chỉ để test một helper.
+**Task C — Fixture unit test.** Mock `OrderCommands`, assert the fixture passes the right customerCode, returns the expected ID, and skips the command on invalid input. Do not boot Spring just to unit-test a helper.
 
-**Bài D — Producer module contract.** Chạy `OrderModuleContractTest` với `PublishedEvents`, assert event có `orderId` vừa tạo. Tạm bỏ `publishEvent`: test phải đỏ dù `OrderQueries.find` còn thấy order.
+**Task D — Producer module contract.** Run `OrderModuleContractTest` with `PublishedEvents`, asserting the event contains the created `orderId`. Temporarily remove `publishEvent`: the test must fail even though `OrderQueries.find` still sees the order.
 
-**Bài E — Consumer integration.** Trên PostgreSQL Testcontainers, tạo order qua fixture public, chờ `InvoiceState.DRAFT_READY` bằng Awaitility, không import repository nội bộ. Tạm bỏ listener: producer module test có thể xanh nhưng consumer test phải đỏ.
+**Task E — Consumer integration.** On PostgreSQL Testcontainers, create an order via the public fixture and await `InvoiceState.DRAFT_READY` with Awaitility, without importing internal repositories. Temporarily disable the listener: the producer module test may stay green while the consumer test must turn red.
 
-**Bài F — White-box mapping hợp lệ.** Viết `@DataJpaTest` trong `orders.internal` kiểm tra mapping/constraint của `OrderEntity`. Không xuất fixture đó sang `com.example.shoptest.fixtures`.
+**Task F — Legitimate white-box mapping.** Write `@DataJpaTest` inside `orders.internal` verifying `OrderEntity` mappings and constraints. Do not export that fixture to `com.example.shoptest.fixtures`.
 
-**Bài G — Legacy migration state.** Dùng `LegacyOrderRowSeed` trong test migration sở hữu module để seed row mà public command không cho phép. Nêu rõ SQL/schema test-only và không dùng helper này làm chuẩn tạo order cho consumer.
+**Task G — Legacy migration state.** Use `LegacyOrderRowSeed` in module-owned migration tests to seed rows disallowed by public commands. Document that the SQL/schema setup is test-only and never use it as the default order builder for consumers.
 
-**Bài H — Fake thời gian và external API.** Inject `Clock` hoặc fake gateway bằng `@TestConfiguration` chỉ trong test cần nó. Kiểm tra production service thực sự nhận injected bean; không thêm setter `setNowForTest` vào JPA entity.
+**Task H — Fake time and external APIs.** Inject `Clock` or a fake gateway via `@TestConfiguration` only in tests requiring them. Verify the production service genuinely uses the injected bean; never add `setNowForTest` setters to JPA entities.
 
-**Bài I — Architecture negative controls.** Cho `AcceptedOrderFixture` import `orders.internal.OrderEntity`: `ReusableFixtureArchitectureTest` phải đỏ. Khôi phục API. Tạo dependency từ production consumer tới `orders.internal`: `ApplicationModules.verify()` phải đỏ theo rules mặc định, trừ khi đã cố ý expose named interface phù hợp và được policy cho phép.
+**Task I — Architecture negative controls.** Have `AcceptedOrderFixture` import `orders.internal.OrderEntity`: `ReusableFixtureArchitectureTest` must fail. Restore the API. Add a dependency from a production consumer to `orders.internal`: `ApplicationModules.verify()` must fail under default rules unless an explicit named interface was intentionally exposed and permitted.
 
-**Bài J — Cleanup/parallel.** Chạy integration tests song song với UUID riêng. Không để một test xóa bảng khi callback của test khác vẫn đang retry. Ghi nhận transaction T1/T2 và điều kiện completion trước cleanup.
+**Task J — Cleanup and parallelism.** Run integration tests in parallel with distinct UUIDs. Never let one test truncate tables while another test's callbacks may still be retrying. Document T1/T2 transactions and completion conditions before cleanup.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-1. Vì sao chuyển file fixture sang package `shoptest.fixtures` nhưng vẫn import `orders.internal` chưa thực sự tách dependency?
-2. Khi nào fixture được phép truy cập JPA entity/repository nội bộ?
-3. Vì sao test consumer seed order qua repository có thể bỏ sót `OrderPlaced`?
-4. Vì sao không nên làm `OrderEntity` public chỉ để fixture compile?
-5. `AcceptedOrderFixture` được phép chờ consumer async không? Khi nào?
-6. `PublishedEvents` chứng minh gì và chưa chứng minh gì?
-7. Cross-module test cần public oracle nào để xác nhận consumer T2 đã commit?
-8. Vì sao `@Transactional` trên JUnit integration test có thể gây timeout?
-9. Khi nào dùng `@DataJpaTest` thay vì `@ApplicationModuleTest`?
-10. Vì sao giữ một helper SQL migration riêng không mâu thuẫn với public fixture?
-11. Spring Modulith `ApplicationModules.verify()` có tự kiểm soát test-source imports không?
-12. ArchUnit rule nào chỉ nhắm vào **shared fixtures** mà không cấm internal unit tests?
-13. Tại sao fixture không tự stop Spring executor hoặc Testcontainers?
-14. Đưa `testFixtures` artifact vào production runtime có vấn đề gì?
-15. Nếu fixture đổi nhưng public test đỏ, cần điều tra producer validation/event, consumer wiring hay fixture sai trước?
+1. Why does moving a fixture file to `shoptest.fixtures` while still importing `orders.internal` fail to truly separate dependencies?
+2. When is a fixture allowed to access internal JPA entities or repositories?
+3. Why can seeding consumer tests via a repository miss `OrderPlaced` bugs?
+4. Why should you never make `OrderEntity` `public` just so a fixture compiles?
+5. Should `AcceptedOrderFixture` await async consumers? Why or why not?
+6. What does `PublishedEvents` prove, and what does it leave unproven?
+7. Which public oracle does a cross-module test need to confirm consumer T2 committed?
+8. Why can `@Transactional` on a JUnit integration test cause false timeouts?
+9. When should you use `@DataJpaTest` instead of `@ApplicationModuleTest`?
+10. Why does keeping a dedicated SQL migration helper not conflict with public contract fixtures?
+11. Does Spring Modulith's `ApplicationModules.verify()` automatically police test-source imports?
+12. Which ArchUnit rule targets only **shared fixtures** without banning internal unit tests?
+13. Why must fixtures never shut down Spring executors or Testcontainers themselves?
+14. What breaks if a `testFixtures` artifact leaks into production runtime?
+15. If a fixture changes and public tests fail, should you investigate producer validation/events, consumer wiring, or the fixture first?
 
-### Checklist trước khi chấp nhận PR
+### Pre-approval PR checklist
 
-- [ ] Đã liệt kê các fixture cũ và chủ sở hữu thực sự của chúng.
-- [ ] Phân biệt fixture **business scenario hợp lệ** và fixture **white-box implementation**.
-- [ ] Shared fixture nằm trong `src/test/java`/test-support scope, không vào runtime production.
-- [ ] Shared fixture không import `orders.internal`/`invoicing.internal` hoặc các entity/repository nội bộ.
-- [ ] Fixture dùng public `OrderCommands` và trả immutable `CreatedOrder`/business ID.
-- [ ] Fixture không làm public constructor/entity hay thêm business backdoor chỉ cho test.
-- [ ] Fixture không tự tạo Spring context, DataSource hoặc Testcontainers.
-- [ ] Fixture không giấu Awaitility/Thread.sleep để chờ consumer ngoài scope.
-- [ ] Customer/test identifiers unique theo test; không chia sẻ static mutable state.
-- [ ] Test dữ liệu invalid/migration dùng seam nội bộ có phạm vi, không lan sang consumer.
-- [ ] Producer module test `@ApplicationModuleTest` + `PublishedEvents` kiểm tra event ID/payload.
-- [ ] Producer validation được kiểm tra **trực tiếp**, không chỉ qua validation của fixture.
-- [ ] Cross-module integration chạy through real Spring event wiring và commit T1/T2.
-- [ ] Consumer outcome được đọc qua public `InvoiceQueries`, không qua private repository.
-- [ ] PostgreSQL/Testcontainers khi isolation/upsert/constraint là một phần mệnh đề.
-- [ ] Không có outer test transaction vô tình ngăn `AFTER_COMMIT`.
-- [ ] Không dùng cached snapshot/fixed sleep thay fresh Awaitility query.
-- [ ] Test-owned fixture cleanup không đụng dữ liệu khi async worker còn chạy.
-- [ ] Test clock/fake gateway được inject ở đúng test context, không rò giữa suites.
-- [ ] `ApplicationModules.verify()` vẫn bảo vệ production module boundaries.
-- [ ] ArchUnit kiểm tra shared fixture package không phụ thuộc implementation.
-- [ ] Không cấm white-box test chính đáng trong `orders.internal`.
-- [ ] CI giữ unit fixture, producer module, JPA slice và cross-module integration tests.
-- [ ] Mutation tests chứng minh mỗi gate bắt đúng loại lỗi.
-- [ ] Sau thay repository/JPA adapter, fixture contract không cần sửa chỉ vì đổi implementation.
-- [ ] Báo cáo migration cho thấy giảm coupling thực tế, không chỉ đổi tên package.
+- [ ] Cataloged legacy fixtures and their rightful owners.
+- [ ] Distinguished **valid business scenario** fixtures from **white-box implementation** fixtures.
+- [ ] Shared fixtures live in `src/test/java` or test-support scope, never production runtime.
+- [ ] Shared fixtures do not import `orders.internal`/`invoicing.internal` or internal entities/repositories.
+- [ ] Fixtures call public `OrderCommands` and return immutable `CreatedOrder`/business IDs.
+- [ ] Fixtures do not force constructors/entities `public` or add test-only business backdoors.
+- [ ] Fixtures do not instantiate Spring contexts, DataSources, or Testcontainers themselves.
+- [ ] Fixtures do not hide Awaitility/`Thread.sleep` waits for out-of-scope consumers.
+- [ ] Customer/test identifiers are unique per test; zero shared static mutable state.
+- [ ] Invalid/migration data tests use narrowly scoped internal seams without leaking to consumers.
+- [ ] Producer `@ApplicationModuleTest` + `PublishedEvents` verify event ID and payload.
+- [ ] Producer validation is tested **directly**, not masked by fixture-level checks alone.
+- [ ] Cross-module integration executes real Spring event wiring and real T1/T2 commits.
+- [ ] Consumer outcomes are read through public `InvoiceQueries`, never private repositories.
+- [ ] PostgreSQL/Testcontainers used when isolation, upserts, or constraints are part of the claim.
+- [ ] No accidental outer test transactions blocking `AFTER_COMMIT`.
+- [ ] Fresh Awaitility queries used rather than cached snapshots or fixed sleeps.
+- [ ] Test-owned fixture cleanup avoids touching data while async workers remain active.
+- [ ] Test clocks/fake gateways injected in explicit test contexts without leaking across suites.
+- [ ] `ApplicationModules.verify()` continues guarding production module boundaries.
+- [ ] ArchUnit checks shared fixture packages depend on zero implementation internals.
+- [ ] Legitimate white-box tests inside `orders.internal` remain permitted.
+- [ ] CI enforces unit fixture, producer module, JPA slice, and cross-module integration tests.
+- [ ] Mutation checks verify each gate catches its intended failure class.
+- [ ] Changing repositories/JPA adapters requires zero changes to contract fixtures.
+- [ ] Migration summary shows genuine coupling reduction, not merely package renames.
 
-**Ghi nhớ:** “Tách test fixture khỏi implementation package” nghĩa là thay **phụ thuộc của test** từ implementation details sang **public module contract**, không chỉ chuyển file sang thư mục mới. Shared fixture chỉ tạo business state qua `OrderCommands` và trả business handle; internal unit/slice tests vẫn có quyền sở hữu repository/entity khi mệnh đề thật sự cần. Kết hợp `@ApplicationModuleTest` + `PublishedEvents`, integration outcome qua `InvoiceQueries`, `ApplicationModules.verify()` và ArchUnit để đảm bảo việc refactor legacy app **giảm coupling mà không làm mất bằng chứng về event, transaction và boundary**.
-
+**Key takeaway:** "Separating test fixtures from implementation packages" means switching **test dependencies** from implementation details to **public module contracts**, not just moving files into a new directory. Shared fixtures create valid business state solely via `OrderCommands` and return business handles; internal unit/slice tests retain ownership of entities/repositories where claims genuinely require them. Combine `@ApplicationModuleTest` + `PublishedEvents`, integration outcomes via `InvoiceQueries`, `ApplicationModules.verify()`, and ArchUnit so refactoring a legacy app **cuts coupling without losing event, transaction, or boundary evidence**.
 
 

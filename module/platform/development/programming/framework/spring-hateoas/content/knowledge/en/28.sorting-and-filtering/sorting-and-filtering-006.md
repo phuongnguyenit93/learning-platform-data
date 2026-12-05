@@ -1,49 +1,49 @@
-# Bộ lọc bắt buộc
+# Required Filters
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể thiết kế endpoint collection yêu cầu client cung cấp các tiêu chí lọc bắt buộc, phân biệt tham số bị thiếu với giá trị rỗng hoặc không hợp lệ, ánh xạ query parameters thành filter object, kết hợp bộ lọc với `Pageable`, tạo response HAL có link điều hướng và kiểm thử hợp đồng bằng MockMvc.
+After this lesson, you will be able to design collection endpoints that require clients to supply mandatory filter criteria, distinguish missing parameters from empty or invalid values, bind query parameters into a filter object, combine filters with `Pageable`, generate HAL responses with navigation links, and test the contract using MockMvc.
 
-## 1. Bộ lọc bắt buộc là gì?
+## 1. What Are Required Filters?
 
-Một endpoint collection có thể yêu cầu một hoặc nhiều tiêu chí trước khi truy vấn dữ liệu. Ví dụ, API tìm đơn hàng có thể bắt buộc client chỉ định trạng thái và khoảng thời gian:
+A collection endpoint may require one or more criteria before executing a query. For example, an order search API might require the client to specify a status and a date range:
 
 ```http
 GET /orders?status=PENDING&from=2026-10-01&to=2026-10-31&page=0&size=20
 Accept: application/hal+json
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `status` giới hạn kết quả theo trạng thái đơn hàng.
-- `from` và `to` xác định khoảng ngày cần tìm.
-- `page` và `size` xác định phần dữ liệu cần lấy.
-- `sort` có thể bổ sung thứ tự sắp xếp.
+- `status` restricts results by order status.
+- `from` and `to` define the target date range.
+- `page` and `size` determine the slice of data to retrieve.
+- `sort` can optionally specify a sort order.
 
-Bộ lọc được gọi là bắt buộc khi server không chấp nhận truy vấn nếu thiếu tiêu chí đó. Chẳng hạn, API báo cáo chỉ cho phép tìm theo khoảng thời gian, hoặc API tra cứu đơn hàng yêu cầu trạng thái để giới hạn tập kết quả.
+A filter is required when the server rejects a query if that criterion is missing. For example, a reporting API may only permit querying within a date range, or an order lookup API may require a status to bound the result set.
 
-Ví dụ hợp đồng:
+Contract example:
 
-| Tham số | Bắt buộc | Ý nghĩa |
+| Parameter | Required | Meaning |
 |---|---|---|
-| `status` | Có | Trạng thái đơn hàng |
-| `from` | Có | Ngày bắt đầu, tính cả ngày này |
-| `to` | Có | Ngày kết thúc, tính cả ngày này |
-| `page` | Không | Mặc định là trang đầu |
-| `size` | Không | Dùng kích thước mặc định của endpoint |
-| `sort` | Không | Dùng thứ tự mặc định nếu client không truyền |
+| `status` | Yes | Order status |
+| `from` | Yes | Start date, inclusive |
+| `to` | Yes | End date, inclusive |
+| `page` | No | Defaults to the first page |
+| `size` | No | Uses the endpoint's default page size |
+| `sort` | No | Uses the default order if omitted by the client |
 
-Bắt buộc hay tùy chọn là một phần của hợp đồng API. Client cần biết tham số nào phải gửi để request hợp lệ và server cần trả lỗi nhất quán khi điều kiện đó không được đáp ứng.
+Whether a filter is required or optional is part of the API contract. Clients need to know which parameters must be sent for a valid request, and the server must return consistent errors when those requirements are not met.
 
-## 2. Phân biệt thiếu, rỗng và không hợp lệ
+## 2. Distinguishing Missing, Empty, and Invalid Values
 
-Ba trường hợp này không giống nhau:
+These three cases are not the same:
 
-1. **Thiếu tham số:** request không có `status`.
-2. **Giá trị rỗng:** request có `status=` nhưng không cung cấp nội dung.
-3. **Giá trị không hợp lệ:** request có `status=UNKNOWN`, trong khi API chỉ chấp nhận các trạng thái đã định nghĩa.
+1. **Missing parameter:** the request does not contain `status`.
+2. **Empty value:** the request contains `status=` with no content.
+3. **Invalid value:** the request contains `status=UNKNOWN`, whereas the API only accepts defined statuses.
 
-Với Spring MVC, `@RequestParam` mặc định có `required = true`. Nếu tham số không xuất hiện, framework thường trả lỗi 400 trước khi gọi phương thức controller:
+In Spring MVC, `@RequestParam` defaults to `required = true`. If the parameter is absent, the framework typically returns a 400 error before invoking the controller method:
 
 ```java
 @GetMapping("/orders")
@@ -53,22 +53,22 @@ public List<OrderView> search(
 }
 ```
 
-Request thiếu `status` sẽ không được bind thành công. Tuy nhiên, giá trị rỗng và giá trị không thể chuyển đổi cần được kiểm tra rõ ràng theo kiểu tham số và converter đang dùng. Đừng giả định rằng `required = true` đồng nghĩa mọi giá trị đều hợp lệ.
+A request missing `status` will fail to bind. However, empty values and unconvertible values must be checked explicitly depending on the parameter type and converter in use. Never assume `required = true` means every non-null input is valid.
 
-Với tham số kiểu enum, chuỗi không khớp hằng enum sẽ gây lỗi chuyển đổi và thường được ánh xạ thành 400. Với chuỗi tự do, cần kiểm tra chuỗi rỗng hoặc chỉ chứa khoảng trắng. Với ngày tháng, cần kiểm tra định dạng và quan hệ giữa hai mốc ngày.
+For enum parameters, a string that does not match an enum constant triggers a conversion failure and is usually mapped to 400. For free-text strings, check for empty or whitespace-only values. For dates, check both format and the relationship between the two date bounds.
 
-Một endpoint có hợp đồng tốt cần trả lỗi dễ hiểu cho cả ba trường hợp, ví dụ:
+An endpoint with a well-defined contract should return clear errors for all three cases, such as:
 
-- Thiếu `status`: báo tham số bắt buộc chưa được cung cấp.
-- `status=`: báo giá trị không được để trống.
-- `status=UNKNOWN`: báo trạng thái không được hỗ trợ.
-- `from` lớn hơn `to`: báo khoảng thời gian không hợp lệ.
+- Missing `status`: report that a required parameter was not provided.
+- `status=`: report that the value must not be blank.
+- `status=UNKNOWN`: report an unsupported status.
+- `from` after `to`: report an invalid date range.
 
-## 3. Gom các filter vào một request model
+## 3. Grouping Filters into a Request Model
 
-Khi endpoint có nhiều bộ lọc, dùng `@ModelAttribute` để bind query parameters vào một đối tượng criteria giúp chữ ký controller gọn và dễ mở rộng.
+When an endpoint has multiple filters, using `@ModelAttribute` to bind query parameters into a criteria object keeps the controller signature concise and easy to extend.
 
-Ví dụ record chứa tiêu chí tìm kiếm:
+Example record holding search criteria:
 
 ```java
 import java.time.LocalDate;
@@ -91,13 +91,13 @@ public record OrderSearchCriteria(
 }
 ```
 
-Các annotation có ý nghĩa:
+Meaning of the annotations:
 
-- `@NotNull` yêu cầu trường phải có giá trị sau khi bind.
-- `@DateTimeFormat` quy định ngày được truyền theo định dạng ISO `yyyy-MM-dd`.
-- `OrderStatus` giới hạn trạng thái vào các giá trị enum mà ứng dụng hỗ trợ.
+- `@NotNull` requires the field to have a value after binding.
+- `@DateTimeFormat` specifies that dates are passed in ISO `yyyy-MM-dd` format.
+- `OrderStatus` restricts the status to enum values supported by the application.
 
-Controller nhận model và bật validation:
+The controller accepts the model and enables validation:
 
 ```java
 @GetMapping("/orders")
@@ -115,9 +115,9 @@ public PagedModel<EntityModel<OrderView>> searchOrders(
 }
 ```
 
-Trong ứng dụng Spring MVC có Jakarta Bean Validation, `@Valid` yêu cầu kiểm tra các constraint trên model attribute. Khi validation thất bại, request thường kết thúc bằng 400. Quy tắc liên trường như `from` phải trước hoặc bằng `to` cần được kiểm tra bổ sung trong service, controller hoặc một class-level validator.
+In a Spring MVC application with Jakarta Bean Validation, `@Valid` triggers constraint checking on the model attribute. When validation fails, the request typically results in a 400 response. Cross-field rules such as `from` being on or before `to` should be checked additionally in the service, controller, or a class-level validator.
 
-Ví dụ kiểm tra khoảng ngày:
+Example date range check:
 
 ```java
 private void validateDateRange(OrderSearchCriteria criteria) {
@@ -130,11 +130,11 @@ private void validateDateRange(OrderSearchCriteria criteria) {
 }
 ```
 
-Nếu dự án dùng Spring Framework hoặc cấu hình validation khác, hãy kiểm tra cơ chế kích hoạt method/model validation tương ứng. Đừng dựa vào annotation nếu Bean Validation provider chưa có trong ứng dụng.
+If your project uses a different Spring Framework or validation configuration, verify the corresponding mechanism that activates method/model validation. Do not rely on annotations if a Bean Validation provider is not present in the application.
 
-## 4. Khai báo tham số bắt buộc trực tiếp bằng @RequestParam
+## 4. Declaring Required Parameters Directly with @RequestParam
 
-Với endpoint nhỏ chỉ có một hoặc hai bộ lọc, khai báo trực tiếp có thể dễ đọc hơn request model:
+For small endpoints with only one or two filters, declaring parameters directly can be more readable than a request model:
 
 ```java
 @GetMapping("/orders")
@@ -161,19 +161,19 @@ public PagedModel<EntityModel<OrderView>> searchOrders(
 }
 ```
 
-Vì `required` mặc định là `true`, cả ba tham số đều bắt buộc. Có thể ghi rõ `required = true` để hợp đồng dễ nhận biết khi đọc code:
+Because `required` defaults to `true`, all three parameters are mandatory. You can write `required = true` explicitly to make the contract obvious when reading the code:
 
 ```java
 @RequestParam(name = "status", required = true) OrderStatus status
 ```
 
-Dùng request model khi filter tăng lên hoặc cần validation tổng thể. Dùng `@RequestParam` trực tiếp khi số tham số nhỏ và từng tham số độc lập. Cả hai cách đều cần quy tắc xử lý rõ cho giá trị rỗng, không chuyển đổi được và điều kiện liên trường.
+Use a request model when filters grow or holistic validation is needed. Use `@RequestParam` directly when the parameter count is small and parameters are independent. Both approaches require clear rules for empty values, unconvertible values, and cross-field constraints.
 
-## 5. Áp dụng filter ở tầng truy vấn
+## 5. Applying Filters in the Query Layer
 
-Không nên nhận filter rồi bỏ qua khi gọi repository. Bộ lọc bắt buộc phải tham gia vào câu truy vấn thực tế để server chỉ trả những bản ghi thỏa tiêu chí.
+Never accept filters and then ignore them when calling the repository. Required filters must participate in the actual query so the server returns only matching records.
 
-Với Spring Data JPA, repository có thể mở rộng `JpaSpecificationExecutor`:
+With Spring Data JPA, the repository can extend `JpaSpecificationExecutor`:
 
 ```java
 public interface OrderRepository
@@ -182,7 +182,7 @@ public interface OrderRepository
 }
 ```
 
-Service xây dựng một specification từ các tiêu chí bắt buộc:
+The service builds a specification from the required criteria:
 
 ```java
 @Service
@@ -215,15 +215,15 @@ public class OrderService {
 }
 ```
 
-Khoảng ngày được chuyển thành khoảng thời gian nửa mở: từ đầu ngày `from` (bao gồm) đến đầu ngày sau `to` (không bao gồm). Cách này bao gồm toàn bộ ngày kết thúc mà không cần đoán độ chính xác phần mili giây hoặc nano giây của cột thời gian.
+The date range is converted into a half-open interval: from the start of `from` (inclusive) to the start of the day after `to` (exclusive). This covers the entire end date without guessing millisecond or nanosecond precision on the timestamp column.
 
-Nếu trường database là `LocalDate` thay vì `LocalDateTime`, hãy dùng phép so sánh ngày trực tiếp. Nếu dữ liệu lưu UTC hoặc có múi giờ, cần xác định múi giờ nghiệp vụ trước khi chuyển ngày thành thời điểm.
+If the database column is `LocalDate` instead of `LocalDateTime`, compare dates directly. If data is stored in UTC or with timezones, determine the business timezone before converting dates into timestamps.
 
-Bộ lọc bắt buộc nên được kết hợp bằng điều kiện AND nếu hợp đồng yêu cầu tất cả tiêu chí cùng thỏa mãn. Nếu API có bộ lọc tùy chọn, chỉ thêm predicate khi tham số tương ứng được cung cấp.
+Required filters should be combined with AND when the contract requires all criteria to match. If the API also has optional filters, add predicates only when the corresponding parameters are supplied.
 
-## 6. Kết hợp filter với Pageable và HAL
+## 6. Combining Filters with Pageable and HAL
 
-Bộ lọc xác định tập kết quả; `Pageable` xác định phần nào của tập kết quả đó được trả về. Hai khái niệm cần phối hợp trong cùng truy vấn:
+Filters determine the result set; `Pageable` determines which slice of that set is returned. Both concepts work together in the same query:
 
 ```java
 @GetMapping(value = "/orders", produces = MediaTypes.HAL_JSON_VALUE)
@@ -241,7 +241,7 @@ public PagedModel<EntityModel<OrderView>> searchOrders(
 }
 ```
 
-Response HAL có thể có dạng:
+A HAL response might look like:
 
 ```json
 {
@@ -275,15 +275,15 @@ Response HAL có thể có dạng:
 }
 ```
 
-Các link phân trang phải tiếp tục đại diện cho cùng tập kết quả. Khi client theo `next`, các filter bắt buộc như `status`, `from` và `to` cần được giữ lại. Nếu link mất một filter, request tiếp theo có thể trả một tập dữ liệu khác hoặc bị từ chối vì thiếu tham số.
+Pagination links must continue representing the same result set. When a client follows `next`, required filters such as `status`, `from`, and `to` must be retained. If a link drops a filter, the next request may return a different dataset or fail due to a missing parameter.
 
-`PagedResourcesAssembler` tạo `PagedModel` và link điều hướng dựa trên request cùng pageable resolver. Hãy xác nhận response thực tế giữ các query parameters của filter, đặc biệt khi ứng dụng dùng custom resolver, filter object hoặc cơ chế tạo link riêng.
+`PagedResourcesAssembler` creates the `PagedModel` and navigation links based on the request and pageable resolver. Verify that the actual response preserves filter query parameters, especially when the application uses custom resolvers, filter objects, or custom link builders.
 
-## 7. Công bố cách tìm kiếm cho client
+## 7. Advertising Search Capabilities to Clients
 
-Nếu endpoint yêu cầu nhiều filter, client cần biết những trường nào phải gửi trước khi gọi. Có thể tài liệu hóa query parameters trong OpenAPI, hoặc công bố một link tìm kiếm có URI template.
+If an endpoint requires multiple filters, clients need to know which fields must be sent before calling it. You can document query parameters in OpenAPI, or publish a search link with a URI template.
 
-Ví dụ link HAL templated:
+Example templated HAL link:
 
 ```json
 {
@@ -296,9 +296,9 @@ Ví dụ link HAL templated:
 }
 ```
 
-URI template cho biết các biến truy vấn mà client có thể mở rộng. Tuy nhiên, cú pháp template tự nó không thể hiện đầy đủ trường nào bắt buộc và quy tắc validation nào áp dụng. Cần tài liệu hóa required fields hoặc công bố template có metadata đầu vào.
+The URI template shows the query variables clients can expand. However, template syntax alone does not fully express which fields are required or what validation rules apply. Document required fields or publish templates with input metadata.
 
-Nếu client cần một biểu mẫu có thể khám phá, HAL-FORMS có thể mô tả template tìm kiếm với các property bắt buộc:
+If clients need a discoverable form, HAL-FORMS can describe the search template with required properties:
 
 ```java
 Link search = linkTo(methodOn(OrderController.class)
@@ -313,18 +313,18 @@ Link searchForm = Affordances.of(search)
         .toLink();
 ```
 
-Ví dụ minh họa cách gắn input type vào affordance tìm kiếm; chữ ký phương thức và đối số placeholder cần điều chỉnh theo controller thực tế. Để template mô tả chính xác các trường bắt buộc, DTO input cần có metadata validation như `@NotNull` hoặc `@NotBlank`, và endpoint phải hỗ trợ HAL-FORMS trong content negotiation.
+This example shows how to attach an input type to a search affordance; adjust the method signature and placeholder arguments to match your actual controller. For the template to accurately describe required fields, the input DTO needs validation metadata such as `@NotNull` or `@NotBlank`, and the endpoint must support HAL-FORMS in content negotiation.
 
-HAL-FORMS giúp client khám phá các property của template, nhưng server vẫn phải validate request khi nhận. Metadata chỉ hướng dẫn client tạo request đúng; nó không thay thế ràng buộc ở controller và service.
+HAL-FORMS helps clients discover template properties, but the server must still validate incoming requests. Metadata only guides clients to build valid requests; it does not replace controller and service constraints.
 
-## 8. Phân biệt filter nghiệp vụ với phân quyền
+## 8. Distinguishing Business Filters from Authorization
 
-Một filter bắt buộc không tự tạo ra ranh giới bảo mật. Ví dụ, yêu cầu `customerId` hoặc `tenantId` trong query string không có nghĩa client được phép xem dữ liệu thuộc khách hàng hoặc tenant đó.
+A required filter does not create a security boundary on its own. For example, requiring `customerId` or `tenantId` in the query string does not mean the client is authorized to view data belonging to that customer or tenant.
 
-Không nên dựa vào filter do client gửi để quyết định quyền truy cập:
+Do not rely on client-supplied filters to make authorization decisions:
 
 ```java
-// Không dùng query parameter như một bằng chứng phân quyền.
+// Do not use a query parameter as proof of authorization.
 @GetMapping("/orders")
 public Page<Order> getOrders(
         @RequestParam UUID tenantId,
@@ -333,7 +333,7 @@ public Page<Order> getOrders(
 }
 ```
 
-Nếu dữ liệu được phân vùng theo người dùng hoặc tenant, hãy lấy phạm vi được phép từ principal hoặc security context, rồi kết hợp nó vào truy vấn:
+If data is partitioned by user or tenant, obtain the allowed scope from the principal or security context, then include it in the query:
 
 ```java
 UUID tenantId = currentUser.requireTenantId();
@@ -345,18 +345,18 @@ return repository.findByTenantIdAndStatus(
 );
 ```
 
-Trong ví dụ, `currentUser` là thành phần ứng dụng lấy tenant đã xác thực. Client có thể gửi filter nghiệp vụ như trạng thái hoặc khoảng ngày, nhưng server tự xác định tenant mà người dùng được phép truy cập.
+In this example, `currentUser` is an application component retrieving the authenticated tenant. Clients may send business filters such as status or date range, while the server independently determines which tenant the user is permitted to access.
 
-Nguyên tắc:
+Principles:
 
-- Filter xác định dữ liệu client muốn tìm trong phạm vi được phép.
-- Authorization xác định client được phép truy cập phạm vi dữ liệu nào.
-- Server phải kiểm tra quyền ở mọi request, kể cả khi client theo một link đã nhận trước đó.
-- Không công bố dữ liệu hoặc embedded resource vượt quá quyền của principal hiện tại.
+- Filters specify what data the client wants within its permitted scope.
+- Authorization determines which data scope the client is allowed to access.
+- The server must verify permissions on every request, even when the client follows a previously issued link.
+- Never expose data or embedded resources beyond the current principal's permissions.
 
-## 9. Kiểm soát sort và kích thước trang
+## 9. Controlling Sort and Page Size
 
-Khi kết hợp filter bắt buộc với phân trang, vẫn cần giới hạn các tham số điều khiển truy vấn:
+When combining required filters with pagination, still restrict query control parameters:
 
 ```yaml
 spring:
@@ -367,7 +367,7 @@ spring:
         max-page-size: 100
 ```
 
-Giới hạn kích thước trang giúp tránh client yêu cầu hàng chục nghìn bản ghi trong một response. Với sort, chỉ cho phép các thuộc tính được API công bố. Ví dụ:
+Capping page size prevents clients from requesting tens of thousands of records in one response. For sorting, allow only properties advertised by the API. Example:
 
 ```java
 private static final Set<String> ALLOWED_SORTS =
@@ -386,15 +386,15 @@ private void validateSort(Pageable pageable) {
 }
 ```
 
-Gọi `validateSort(pageable)` trước khi truy vấn. Không nối trực tiếp chuỗi `sort` từ request vào SQL. Spring Data nhận `Sort` có cấu trúc, nhưng API vẫn nên giới hạn thuộc tính mà client được phép sắp xếp.
+Call `validateSort(pageable)` before querying. Never concatenate raw `sort` strings from requests into SQL. Spring Data receives a structured `Sort`, yet the API should still restrict which properties clients are allowed to sort by.
 
-Với filter có chi phí cao, cân nhắc giới hạn khoảng thời gian tối đa hoặc yêu cầu thêm tiêu chí phân vùng nghiệp vụ. Các giới hạn đó cần được mô tả rõ trong hợp đồng để client biết cách tạo request hợp lệ.
+For expensive filters, consider capping the maximum date range or requiring an additional business partitioning criterion. Those limits must be clearly documented in the contract so clients know how to form valid requests.
 
-## 10. Kiểm thử bộ lọc bắt buộc bằng MockMvc
+## 10. Testing Required Filters with MockMvc
 
-Kiểm thử cần xác nhận request hợp lệ trả dữ liệu đúng, còn request thiếu hoặc sai filter bị từ chối.
+Tests should verify that valid requests return the expected data, while requests with missing or invalid filters are rejected.
 
-Ví dụ request hợp lệ:
+Valid request example:
 
 ```java
 mockMvc.perform(get("/orders")
@@ -413,9 +413,9 @@ mockMvc.perform(get("/orders")
     .andExpect(jsonPath("$._links.next.href").exists());
 ```
 
-Test này giả định có đủ dữ liệu để tồn tại trang tiếp theo. Nếu chỉ có một trang, không nên yêu cầu relation `next`.
+This test assumes enough data exists for a next page. If there is only one page, do not require a `next` relation.
 
-Kiểm tra thiếu filter bắt buộc:
+Testing a missing required filter:
 
 ```java
 mockMvc.perform(get("/orders")
@@ -425,7 +425,7 @@ mockMvc.perform(get("/orders")
     .andExpect(status().isBadRequest());
 ```
 
-Kiểm tra khoảng ngày không hợp lệ:
+Testing an invalid date range:
 
 ```java
 mockMvc.perform(get("/orders")
@@ -436,7 +436,7 @@ mockMvc.perform(get("/orders")
     .andExpect(status().isBadRequest());
 ```
 
-Kiểm tra giá trị enum không hợp lệ:
+Testing an invalid enum value:
 
 ```java
 mockMvc.perform(get("/orders")
@@ -447,55 +447,54 @@ mockMvc.perform(get("/orders")
     .andExpect(status().isBadRequest());
 ```
 
-Nên bổ sung kiểm thử:
+Additional tests to include:
 
-1. Giá trị rỗng hoặc chỉ chứa khoảng trắng bị từ chối.
-2. Ngày sai định dạng bị trả lỗi 400.
-3. Filter thực sự được áp dụng trong kết quả repository, không chỉ xuất hiện trong link.
-4. Link `self` và `next` giữ nguyên toàn bộ filter bắt buộc.
-5. Sort không nằm trong allowlist bị từ chối.
-6. Kích thước trang vượt giới hạn được xử lý theo cấu hình.
-7. Người dùng không có quyền không thể đọc dữ liệu ngoài phạm vi được cấp, kể cả khi tự sửa filter.
+1. Empty or whitespace-only values are rejected.
+2. Malformed dates return 400.
+3. Filters actually constrain repository results, not just link strings.
+4. `self` and `next` links retain all required filters.
+5. Sort properties outside the allowlist are rejected.
+6. Page sizes exceeding the limit are handled as configured.
+7. Unauthorized users cannot read out-of-scope data, even by modifying filters.
 
-## 11. Những lỗi thường gặp
+## 11. Common Pitfalls
 
-**Dùng `required = false` cho filter mà nghiệp vụ yêu cầu.** Endpoint có thể chạy truy vấn rộng khi client bỏ qua tiêu chí. Đặt tham số bắt buộc hoặc validate request model.
+**Using `required = false` for a business-required filter.** The endpoint may run overly broad queries when clients omit the criterion. Make the parameter required or validate the request model.
 
-**Cho rằng required đồng nghĩa non-empty.** Tham số có thể hiện diện nhưng rỗng. Dùng enum, constraint hoặc validation tường minh cho giá trị.
+**Assuming required means non-empty.** A parameter can be present yet empty. Use enums, constraints, or explicit validation on values.
 
-**Chỉ kiểm tra filter ở controller nhưng không đưa vào truy vấn.** Response có thể chứa dữ liệu không phù hợp. Đảm bảo mọi filter bắt buộc tham gia specification hoặc repository query.
+**Validating filters in the controller without applying them in the query.** Responses may include non-matching records. Ensure every required filter participates in the specification or repository query.
 
-**Tự ghép link phân trang.** Link tiếp theo có thể mất filter, sort hoặc context path. Dùng `PagedResourcesAssembler` và kiểm thử href thực tế.
+**Concatenating pagination links manually.** Next links can drop filters, sorting, or context paths. Use `PagedResourcesAssembler` and test generated hrefs.
 
-**Nhầm filter với authorization.** Client có thể sửa `tenantId` hoặc `customerId`. Lấy phạm vi quyền từ principal và áp dụng ở server.
+**Confusing filters with authorization.** Clients can alter `tenantId` or `customerId`. Derive permission scopes from the principal and enforce them on the server.
 
-**Không kiểm tra quan hệ giữa các filter.** Từng giá trị có thể hợp lệ riêng nhưng kết hợp lại không hợp lệ, ví dụ `from` sau `to`. Thêm validation liên trường.
+**Failing to validate relationships between filters.** Individual values may be valid on their own yet invalid together, such as `from` after `to`. Add cross-field validation.
 
-**Không giới hạn sort và size.** Client có thể yêu cầu truy vấn tốn kém hoặc sắp xếp theo thuộc tính nội bộ. Whitelist sort và cấu hình max page size.
+**Not capping sort and page size.** Clients could trigger expensive queries or sort by internal properties. Whitelist sort fields and configure max page size.
 
-**Công bố URI template nhưng không nói trường nào bắt buộc.** Template liệt kê biến URI, không tự định nghĩa đầy đủ validation. Dùng tài liệu API hoặc HAL-FORMS metadata để công bố yêu cầu.
+**Publishing a URI template without indicating which fields are required.** A template lists URI variables; it does not fully express validation rules. Use API documentation or HAL-FORMS metadata to advertise requirements.
 
-## 12. Nguyên tắc thiết kế
+## 12. Design Principles
 
-- Xác định rõ filter nào bắt buộc và filter nào tùy chọn.
-- Phân biệt tham số thiếu, rỗng, sai định dạng và không thỏa điều kiện nghiệp vụ.
-- Dùng `@RequestParam` cho endpoint nhỏ hoặc `@ModelAttribute` với DTO khi có nhiều tiêu chí.
-- Dùng Bean Validation cho giá trị bắt buộc và kiểm tra liên trường trong service hoặc validator.
-- Áp dụng filter thật sự trong truy vấn repository.
-- Kết hợp filter với `Pageable` và `PagedResourcesAssembler` để tạo HAL có link điều hướng.
-- Bảo đảm link phân trang giữ nguyên filter, sort và các tiêu chí tìm kiếm.
-- Tách filter nghiệp vụ khỏi authorization; lấy tenant/phạm vi truy cập từ security context.
-- Giới hạn kích thước trang và whitelist thuộc tính sort.
-- Kiểm thử request hợp lệ, thiếu filter, giá trị sai và link HAL qua MockMvc.
+- Define clearly which filters are required and which are optional.
+- Distinguish missing, empty, malformed, and business-invalid parameters.
+- Use `@RequestParam` for small endpoints or `@ModelAttribute` with a DTO when criteria grow.
+- Use Bean Validation for required values and check cross-field rules in the service or validator.
+- Apply filters in the actual repository query.
+- Combine filters with `Pageable` and `PagedResourcesAssembler` to build HAL with navigation links.
+- Ensure pagination links preserve filters, sorting, and search criteria.
+- Separate business filters from authorization; obtain tenant/access scope from the security context.
+- Cap page sizes and whitelist sort properties.
+- Test valid requests, missing filters, invalid values, and HAL links with MockMvc.
 
-## Kết luận
+## Conclusion
 
-Bộ lọc bắt buộc xác định những điều kiện client phải cung cấp trước khi server thực hiện truy vấn collection. Spring MVC hỗ trợ kiểm tra sự hiện diện bằng `@RequestParam` và bind nhiều tiêu chí qua `@ModelAttribute`; Bean Validation cùng service xử lý giá trị rỗng, sai định dạng và quy tắc liên trường. Khi kết hợp với `Pageable` và `PagedResourcesAssembler`, response HAL cần giữ filter trong các link điều hướng để client tiếp tục duyệt cùng tập kết quả. Hãy luôn áp dụng filter trong truy vấn, tách nó khỏi authorization và kiểm thử các trường hợp lỗi như một phần hợp đồng API.
+Required filters define the conditions clients must provide before the server executes a collection query. Spring MVC supports presence checks with `@RequestParam` and multi-criteria binding with `@ModelAttribute`; Bean Validation and services handle empty values, malformed inputs, and cross-field rules. When combined with `Pageable` and `PagedResourcesAssembler`, HAL responses must retain filters in navigation links so clients keep browsing the same result set. Always apply filters in queries, keep them separate from authorization, and test error cases as part of the API contract.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Framework Reference – Request Parameters and Model Attributes](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/requestparam.html)
 - [Spring Data Commons Reference – Web Support](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions.html#core.web)
 - [Spring HATEOAS Reference – Pagination](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.paged-resources)
 - [Jakarta Bean Validation Specification](https://jakarta.ee/specifications/bean-validation/)
-

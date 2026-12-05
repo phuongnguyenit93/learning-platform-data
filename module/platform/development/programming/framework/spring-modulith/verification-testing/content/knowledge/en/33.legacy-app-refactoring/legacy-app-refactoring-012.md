@@ -1,30 +1,30 @@
-# Đo lợi ích của verification sau refactor
+# Measuring the Benefits of Verification After Refactoring
 
-Trong chương **Refactoring an existing app** của **SPRING_MODULITH_VERIFICATION_TESTING**, câu hỏi cần trả lời sau khi tách một ứng dụng cũ thành các application module là: **việc verification tạo ra bằng chứng cải thiện nào, và cái giá để có bằng chứng ấy là bao nhiêu?** “Build xanh” chỉ là một quan sát tại một thời điểm. Muốn kết luận refactor có hiệu quả, cần so sánh cấu trúc phụ thuộc, khả năng phát hiện hồi quy, mức bảo toàn hành vi, thời gian phản hồi CI và rủi ro lọt lỗi trên cùng một chuẩn đo.
+In the **Refactoring an existing app** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**, the question to answer after splitting a legacy application into application modules is: **what evidence of improvement does verification provide, and what does that evidence cost?** A "green build" is only a single point-in-time observation. To conclude that refactoring succeeded, compare dependency structure, regression detection capability, behavioral preservation, CI feedback speed, and escaped-defect risk against a consistent baseline.
 
-Bài thực hành dùng Spring Modulith để kiểm chứng ranh giới với `ApplicationModules.verify()`, dùng `@ApplicationModuleTest` để bảo vệ hợp đồng module, kiểm thử event/database/tích hợp theo rủi ro và đặt quality gate CI. Trọng tâm là **thiết kế phép đo trước/sau đáng tin cậy**; đây không phải bài giới thiệu lại các annotation hay cách viết test cơ bản.
+This practice uses Spring Modulith to verify boundaries with `ApplicationModules.verify()`, `@ApplicationModuleTest` to protect module contracts, risk-based event/database/integration tests, and CI quality gates. The focus is on **designing trustworthy before/after measurements**; this is not a re-introduction to annotations or basic test writing.
 
-## 1. Chuyển mục tiêu refactor thành giả thuyết kiểm chứng được
+## 1. Turn refactoring goals into testable hypotheses
 
-Giả sử ứng dụng bán hàng cũ có module `orders` gọi trực tiếp repository nội bộ của `inventory`, phụ thuộc vòng giữa các package và test tích hợp phải dựng gần như toàn bộ ứng dụng. Nhóm thay thế quan hệ này bằng API công khai của `inventory` và event giữa các module.
+Suppose a legacy retail app had `orders` calling `inventory`'s internal repository directly, cyclic package dependencies, and integration tests forced to boot nearly the entire app. The team replaces these links with `inventory`'s public API and inter-module events.
 
-Trước khi sửa code, ghi rõ giả thuyết và dấu hiệu xác nhận:
+Before editing code, write down explicit hypotheses and confirmation signals:
 
-| Giả thuyết | Bằng chứng trước/sau | Tiêu chí đánh giá |
+| Hypothesis | Before/after evidence | Evaluation criterion |
 | --- | --- | --- |
-| H1: Giảm phụ thuộc sai ranh giới | Số vị trí tham chiếu API nội bộ, số chu kỳ dependency, kết quả `verify()` | Không còn vi phạm theo cùng bộ quy tắc |
-| H2: Giữ nguyên hành vi có chủ đích | Cùng tập input, output, event, dữ liệu cuối và exception của các kịch bản chuẩn | Không có chênh lệch ngoài những thay đổi nghiệp vụ được duyệt |
-| H3: Dễ phát hiện lỗi mới | Tỷ lệ lỗi cố ý cấy vào được test/gate chặn | Gate kiến trúc và regression test phát hiện đúng loại lỗi được giao |
-| H4: Phản hồi kỹ thuật hữu ích hơn | Thời gian đến lỗi có thể hành động, độ ổn định test, chi phí vận hành | Phát hiện sớm hơn ở mức chi phí CI chấp nhận được |
-| H5: Thay đổi ít lan rộng hơn | Số module và file phải sửa cho một yêu cầu tương đương | Xu hướng giảm trên các thay đổi cùng độ khó |
+| H1: Reduce boundary-violating dependencies | Count of internal API reference sites, dependency cycles, `verify()` outcome | Zero violations under the same ruleset |
+| H2: Preserve intended behavior | Same inputs, outputs, events, final DB state, and exceptions across canonical scenarios | Zero deltas beyond approved business changes |
+| H3: Catch new faults more reliably | Share of intentionally seeded faults caught by tests/gates | Architecture gate and regression tests catch their assigned fault classes |
+| H4: Deliver more actionable technical feedback | Time to actionable failure, test stability, operational cost | Earlier detection at acceptable CI cost |
+| H5: Shrink change blast radius | Modules and files modified for an equivalent requirement | Downward trend across comparable changes |
 
-Một sự kiện `ApplicationModules.verify()` chuyển từ **fail** sang **pass** là bằng chứng trực tiếp cho H1, nhưng chưa chứng minh H2–H5. Tương tự, tăng line coverage chỉ chứng minh nhiều mã được thực thi hơn; không chứng minh module boundary tốt hơn.
+`ApplicationModules.verify()` flipping from **fail** to **pass** is direct evidence for H1, yet it proves neither H2–H5. Likewise, higher line coverage only proves more code executed; it does not prove cleaner module boundaries.
 
-**Định nghĩa “lợi ích”** nên gắn với mục tiêu của refactor: giảm coupling nguy hiểm, tăng khả năng thay đổi độc lập và giảm xác suất hồi quy thoát ra production. Không phải mọi chỉ số đều cần tốt lên ngay: CI có thể chạy lâu hơn khi bổ sung test DB thật, đổi lại phát hiện lỗi sớm hơn.
+**Define "benefit"** around the refactoring's goals: cutting dangerous coupling, enabling independent changes, and reducing the odds of regressions reaching production. Not every metric needs to improve immediately: CI may take slightly longer once real DB tests are added in exchange for catching faults earlier.
 
-## 2. Chốt baseline trước khi chạm vào mã cũ
+## 2. Lock the baseline before touching legacy code
 
-So sánh trước/sau chỉ có nghĩa khi **mẫu đo và định nghĩa không đổi**. Lưu lại hai mốc revision bất biến, ví dụ:
+Before/after comparisons are meaningful only when **measurement samples and definitions stay constant**. Record two immutable revision checkpoints, for example:
 
 ~~~text
 baseline_revision: <commit-before-refactor>
@@ -37,19 +37,19 @@ architecture_rules: same-ruleset-v1
 database_seed: same-fixture-and-migration-state
 ~~~
 
-Các giá trị trong bảng là **mẫu metadata**, phải thay bằng số liệu thực của repository. Để so sánh công bằng:
+Values above are **metadata placeholders**—replace them with real repository values. For a fair comparison:
 
-1. Giữ cùng JDK, phiên bản Spring Modulith/ArchUnit, Gradle và cấu hình CI nếu mục tiêu là so **hai trạng thái của code**. Nếu cần nâng dependency trong refactor, phải ghi nhận đó là biến gây nhiễu và chạy thêm phép đo tách biệt khi có thể.
-2. Đóng băng tập scenario chấp nhận: mã scenario, input, kết quả, dữ liệu sau commit và event mong đợi. Chỉ bổ sung scenario khi yêu cầu nghiệp vụ thật thay đổi, đồng thời phân biệt **scenario cũ** với **scenario mới** trong báo cáo.
-3. Chốt cách tính “vi phạm”: số cạnh phụ thuộc cấm, số lớp tham chiếu tới internal package, số vòng phụ thuộc, hay số rule đang fail; đây là những đơn vị khác nhau.
-4. Thực thi các gate mới trên bản **before** bằng cùng cấu hình kiểm chứng để có baseline đáng so sánh; test kiến trúc có thể fail là kết quả có ý nghĩa, không phải lý do bỏ ghi nhận.
-5. Đo thời gian CI nhiều lần, lưu phân phối thay vì lấy một lần nhanh nhất; tách thời gian tải dependency, build, test, khởi động database và tải artifact.
+1. Keep the same JDK, Spring Modulith/ArchUnit versions, Gradle, and CI settings when comparing **two code states**. If dependencies must be upgraded during refactoring, record that as a confounding variable and run isolated measurements when possible.
+2. Freeze the acceptance scenario set: scenario IDs, inputs, outputs, post-commit data, and expected events. Add scenarios only when business requirements genuinely change, and separate **legacy scenarios** from **new scenarios** in reports.
+3. Define how "violations" are counted: forbidden dependency edges, classes referencing internal packages, dependency cycles, or failing rules; these are different units.
+4. Execute the new gates against the **before** revision using the same verification config for a comparable baseline; a failing architecture test is meaningful baseline data, not a reason to skip recording.
+5. Measure CI duration across multiple runs and store distributions rather than the single fastest run; separate dependency downloads, build, tests, database startup, and artifact uploads.
 
-**Bẫy phổ biến:** trước refactor không có architecture test, sau refactor thêm một test và kết luận “số lỗi từ 0 xuống 0”. “Chưa đo” phải ghi là **không có dữ liệu**, không được mã hóa thành zero.
+**Common trap:** having zero architecture tests before refactoring, adding one afterward, and reporting "errors went from 0 to 0." "Unmeasured" must be recorded as **no data**, never encoded as zero.
 
-## 3. Đo mức giảm phụ thuộc sai bằng ApplicationModules
+## 3. Measure reduction in invalid dependencies with `ApplicationModules`
 
-Đặt một test kiến trúc trong package gốc của ứng dụng. Ví dụ `ShopApplication` nằm ở `com.example.shop`, còn `orders` và `inventory` là các package module trực tiếp dưới package ấy:
+Place an architecture test in the application's root package. For instance, `ShopApplication` sits in `com.example.shop`, while `orders` and `inventory` are direct module packages underneath it:
 
 ~~~java
 // src/test/java/com/example/shop/ModuleArchitectureTests.java
@@ -69,9 +69,9 @@ class ModuleArchitectureTests {
 }
 ~~~
 
-`verify()` kiểm chứng những quy tắc cấu trúc của Spring Modulith, trong đó có việc truy cập API module hợp lệ và vòng phụ thuộc, cùng các ràng buộc đã khai báo trong mô hình module. Nếu code sau refactor vẫn truy cập trực tiếp package nội bộ, test phải fail và quality gate phải chặn.
+`verify()` validates Spring Modulith structural rules, including valid module API access, absence of dependency cycles, and constraints declared in the module model. If post-refactoring code still touches internal packages directly, the test must fail and the quality gate must block.
 
-Ví dụ về một phụ thuộc cũ có thể biên dịch Java nhưng vi phạm ranh giới:
+Example of a legacy dependency that compiles in Java yet violates boundaries:
 
 ~~~java
 // BEFORE: com.example.shop.orders.CheckoutService
@@ -91,7 +91,7 @@ public class CheckoutService {
 }
 ~~~
 
-Ví dụ **giả định `StockJpaRepository` là kiểu public** trong package `inventory.internal` để Java cho phép import; các thành phần repository cụ thể không phải nội dung cần triển khai ở đây. Sau refactor, orders chỉ phụ thuộc một hợp đồng công khai:
+This example **assumes `StockJpaRepository` is `public`** inside `inventory.internal` so Java allows the import; concrete repository members are not needed here. After refactoring, `orders` depends solely on a public contract:
 
 ~~~java
 // com/example/shop/inventory/StockAvailability.java
@@ -128,7 +128,7 @@ public class CheckoutService {
 }
 ~~~
 
-Một implementation bean của `StockAvailability` sẽ nằm trong `inventory` hoặc `inventory.internal`, còn orders không biết loại persistence được dùng. Nếu quy định orders **chỉ** được phụ thuộc inventory, có thể bổ sung ở `com/example/shop/orders/package-info.java`:
+A bean implementing `StockAvailability` lives in `inventory` or `inventory.internal`, while `orders` knows nothing about persistence details. To restrict `orders` to depend **only** on `inventory`, add `com/example/shop/orders/package-info.java`:
 
 ~~~java
 @ApplicationModule(allowedDependencies = "inventory")
@@ -137,43 +137,43 @@ package com.example.shop.orders;
 import org.springframework.modulith.ApplicationModule;
 ~~~
 
-**Cách báo cáo đúng:** `verify()` là kiểm chứng **pass/fail**, không phải API đếm sẵn “7 lỗi kiến trúc”. Để có số vi phạm, phải dùng cùng một phương pháp thống kê có định nghĩa rõ (ví dụ xuất danh sách cặp source→target từ phép phân tích dependency hoặc đếm rule violations từ báo cáo công cụ chuyên dụng), khử trùng lặp đúng quy ước. Không suy ra số lượng từ một exception hay số dòng của log.
+**Proper reporting:** `verify()` is a **pass/fail** check, not a pre-packaged counter reporting "7 architecture errors." To track violation counts, apply one consistently defined counting method (such as exporting source→target edge pairs from dependency analysis or counting distinct rule violations from structured reports) with consistent deduplication. Never infer counts from an exception message or log line count.
 
-## 4. Chứng minh gate thật sự bắt được vi phạm bằng negative control
+## 4. Prove gates genuinely catch violations with negative controls
 
-Một gate luôn xanh có thể do cấu hình bỏ qua test, chọn sai root package, vô tình đặt loại phụ thuộc cấm ngoài tập module hoặc không chạy đúng task. Đo **khả năng phát hiện** bằng các lỗi kiểm soát được trên branch thử nghiệm:
+An always-green gate can result from skipped tests, wrong root package, forbidden types accidentally sitting outside module scope, or misconfigured tasks. Measure **detection capability** via controlled faults on a test branch:
 
-| Lỗi cố ý cấy | Kỳ vọng | Bằng chứng |
+| Seeded fault | Expected outcome | Evidence |
 | --- | --- | --- |
-| orders giữ một field kiểu public của `inventory.internal` | `ModuleArchitectureTests` fail | JUnit failure nêu phụ thuộc không hợp lệ |
-| Tạo dependency vòng orders ↔ inventory qua các loại public | Kiểm chứng kiến trúc fail | Báo cáo/stack trace về vòng phụ thuộc |
-| Gọi API của module ngoài `allowedDependencies` | Verification fail | Rule dependency hạn chế bị kích hoạt |
-| Đổi payload event công khai hoặc bỏ event | Contract/event test fail | Assertion sai payload hoặc thiếu event |
-| Bỏ rollback hoặc giải phóng reservation | DB/integration test fail | Trạng thái lưu hoặc side effect sai |
+| `orders` holds a field of a public type in `inventory.internal` | `ModuleArchitectureTests` fails | JUnit failure naming the illegal dependency |
+| Create `orders ↔ inventory` cycle via public types | Architecture check fails | Report/stack trace showing dependency cycle |
+| Call API of module outside `allowedDependencies` | Verification fails | Allowed-dependency rule triggers |
+| Alter public event payload or drop event | Contract/event test fails | Payload mismatch or missing event assertion |
+| Drop rollback or reservation release | DB/integration test fails | Wrong persisted state or side effect |
 
-Với lỗi số một, **phải tạo một tham chiếu thật trong bytecode**, chẳng hạn field hoặc lời gọi đến kiểu nội bộ. Một dòng `import` không sử dụng có thể bị compiler loại bỏ và không còn làm bằng chứng phụ thuộc. Tạo lỗi trong branch tạm, chạy gate, lưu kết quả rồi **loại bỏ lỗi trước khi tích hợp code**.
+For the first fault, **create an actual bytecode reference**, such as a field or call to the internal type. An unused `import` line can be stripped by the compiler and is unreliable dependency evidence. Inject faults on a temporary branch, run the gate, record results, and **remove the faults before integrating code**.
 
-Định nghĩa tỷ lệ phát hiện của negative control:
+Define the negative-control detection rate:
 
 ~~~text
 detected_seeded_faults / total_seeded_faults
 ~~~
 
-Nếu cấy 5 lỗi độc lập và gate phát hiện 4, tỷ lệ là `4/5 = 80%` cho **bộ lỗi đã cấy**, không phải xác suất hệ thống bắt được 80% lỗi tương lai. Đánh giá riêng **false positive**: một thay đổi hợp lệ bị chặn vì rule cấu hình quá chặt cũng làm giảm hiệu quả verification.
+If 5 independent faults are seeded and gates catch 4, the rate is `4/5 = 80%` on **the seeded fault set**, not a guarantee of catching 80% of all future bugs. Evaluate **false positives** separately: legitimate changes blocked by overly tight rules also degrade verification effectiveness.
 
-## 5. Đo bảo toàn hành vi bằng golden scenarios và @ApplicationModuleTest
+## 5. Measure behavioral preservation with golden scenarios and `@ApplicationModuleTest`
 
-Refactor kiến trúc tốt phải giữ những hợp đồng nghiệp vụ được yêu cầu giữ nguyên. Trước khi thay đổi dependency, tạo **golden scenarios** từ luồng cũ: đầu vào, kết quả trả về, exception, event, dữ liệu sau commit, trạng thái của module liên quan. Ví dụ:
+Sound architectural refactoring must preserve every business contract meant to stay intact. Before altering dependencies, build **golden scenarios** from legacy flows: inputs, return values, exceptions, events, post-commit data, and related module state. For example:
 
-| Mã scenario | Hành vi phải giữ | Điểm so sánh before/after |
+| Scenario ID | Behavior to preserve | Before/after comparison point |
 | --- | --- | --- |
-| `O-01` | Hàng đủ, đơn hợp lệ | Kết quả tạo đơn; một reservation hợp lệ |
-| `O-02` | Hàng thiếu | Trả lỗi/loại từ chối đúng contract; không tạo đơn xác nhận |
-| `O-03` | Hủy sau khi giữ hàng | Trạng thái hủy; trả hàng một lần |
-| `O-04` | Giao dịch thất bại giữa chừng | Rollback/compensation đúng, không phát event thành công sai |
-| `O-05` | Sự kiện lặp | Kết quả idempotent theo hợp đồng đã thống nhất |
+| `O-01` | Sufficient stock, valid order | Order creation result; one valid reservation |
+| `O-02` | Insufficient stock | Error/rejection matches contract; no confirmed order created |
+| `O-03` | Cancel after reserving stock | Cancelled status; stock returned once |
+| `O-04` | Mid-transaction failure | Proper rollback/compensation; no false success event emitted |
+| `O-05` | Duplicate event | Idempotent result per agreed contract |
 
-Sau khi dựng module boundary, có thể kiểm tra contract tại cấp **module** bằng test trong package của module đó. Ví dụ tối giản về event publication mà module orders hứa cung cấp:
+Once module boundaries exist, test contracts at the **module** level via tests inside that module's package. Minimal example of an event publication promised by `orders`:
 
 ~~~java
 // src/main/java/com/example/shop/orders/OrderConfirmed.java
@@ -259,55 +259,55 @@ class OrderConfirmationModuleTests {
 }
 ~~~
 
-Đây là bằng chứng **publication trong test context**, không chứng minh listener xử lý sau commit, trạng thái DB hay bảo đảm exactly-once qua hạ tầng gửi nhận. Để đo scenario `O-03`–`O-05`, cần test tích hợp với DB/transaction thật, consumer phù hợp và thời điểm commit có thể quan sát. Với `@TransactionalEventListener(phase = AFTER_COMMIT)`, test tự rollback không tạo ra bằng chứng cho listener sau commit.
+This provides evidence of **publication inside the test context**; it does not prove post-commit listener execution, DB state, or exactly-once delivery across messaging infrastructure. To measure scenarios `O-03`–`O-05`, run integration tests with a real DB/transactions, actual consumers, and observable commit points. With `@TransactionalEventListener(phase = AFTER_COMMIT)`, auto-rolling-back tests produce no evidence of post-commit listeners.
 
-**Phân tích kết quả:** đánh dấu từng scenario `PASS_BEFORE`, `PASS_AFTER` và `PARITY`. Nếu yêu cầu được thay đổi có chủ đích, đánh dấu `APPROVED_CHANGE` và so với hợp đồng mới, không tính đó là hồi quy. Coverage dòng code không thay thế danh sách scenario chấp nhận.
+**Result analysis:** mark each scenario `PASS_BEFORE`, `PASS_AFTER`, and `PARITY`. If a requirement changed intentionally, mark it `APPROVED_CHANGE` and compare against the new contract rather than counting it as a regression. Line coverage never replaces an acceptance scenario list.
 
-## 6. Đo hiệu quả bảo vệ ranh giới qua thay đổi có thật
+## 6. Measure boundary protection effectiveness across real changes
 
-Sau refactor, quan sát các pull request có phạm vi tương đương để đánh giá độ lan tỏa của thay đổi:
+Post-refactoring, observe pull requests of comparable scope to evaluate change blast radius:
 
-- **Modules touched per change:** số application module có code production bị sửa cho một feature/bug fix; nên tách changeset thuần format/rename.
-- **Cross-module files touched:** số file trong module ngoài module sở hữu tính năng bị thay đổi vì dependency chi tiết.
-- **Public contract changes:** số thay đổi API công khai gây điều chỉnh caller; phân biệt thay đổi có versioning/compatibility với phá hợp đồng.
-- **Boundary-violation recurrence:** số PR bị gate bắt tham chiếu internal hoặc dependency vòng, đo cùng với số PR có liên quan.
-- **Review/rework effort:** số vòng sửa sau khi gate báo lỗi, thời gian từ push đầu đến khi tác giả nhận được thông báo cụ thể.
+- **Modules touched per change:** count of application modules whose production code changed for a feature/bug fix; separate pure formatting/rename changesets.
+- **Cross-module files touched:** count of files outside the feature-owning module modified due to implementation coupling.
+- **Public contract changes:** count of public API changes requiring caller updates; distinguish versioned/compatible evolution from breaking changes.
+- **Boundary-violation recurrence:** count of PRs caught by gates for internal accesses or cycles, relative to relevant PRs.
+- **Review/rework effort:** revision rounds after gate failures and time from initial push to clear actionable diagnostics.
 
-Ví dụ “thêm cách lưu trữ tồn kho” trước refactor cần sửa `inventory` và hai service trong `orders`, sau refactor chỉ cần sửa implementation bên trong `inventory`. Đó là bằng chứng **giảm phạm vi thay đổi** cho đúng loại yêu cầu này. Nhưng so sánh một PR sửa typo với một PR thay đổi transaction là không công bằng: nên phân nhóm theo độ khó, độ lớn diff và loại chức năng.
+For example, "add another stock storage mechanism" previously required editing `inventory` and two services in `orders`, whereas post-refactoring it touches only `inventory`'s internal implementation. That is concrete evidence of **reduced blast radius** for that category of change. Still, comparing a typo fix PR against a transaction change PR is unfair—group PRs by complexity, diff size, and feature type.
 
-Đừng tối ưu chỉ số “số module bị sửa” bằng mọi giá. Một yêu cầu thay đổi hợp đồng giữa hai bounded context có thể hợp lệ khi phải chỉnh cả hai module; chất lượng nằm ở chỗ mối quan hệ được công bố và được kiểm thử, không phải số tuyệt đối nhỏ nhất.
+Never optimize "modules touched" at all costs. A change updating a contract between two bounded contexts legitimately edits both modules; quality lies in explicit, tested contracts rather than minimizing absolute counts.
 
-## 7. Đo thời gian phản hồi và chi phí của verification trong CI
+## 7. Measure CI feedback latency and verification cost
 
-Bổ sung module test, architecture check, database và event integration test có thể làm tăng thời gian chạy pipeline. Phải đo **thời gian đến phản hồi hữu ích**, không chỉ tổng thời lượng:
+Adding module tests, architecture checks, database tests, and event integration tests can lengthen pipeline duration. Measure **time to useful feedback**, not just total wall-clock duration:
 
-| Chỉ số | Cách đo | Ý nghĩa |
+| Metric | How to measure | Meaning |
 | --- | --- | --- |
-| Architecture gate duration | Thời gian task chứa `ModuleArchitectureTests` | Chi phí phát hiện phụ thuộc sai |
-| First actionable feedback | Từ push đến lỗi đủ thông tin để tác giả sửa | Khả năng phản hồi sớm |
-| Test p50/p95 | Trung vị/phân vị 95 trên nhiều CI run cùng lớp môi trường | Độ ổn định thời gian thực thi |
-| Flake rate | Tỷ lệ rerun làm đổi kết quả khi code và môi trường không đổi | Chi phí nhiễu cảnh báo |
-| Failure diagnosis time | Từ phát hiện fail đến xác định nguyên nhân | Giá trị của thông báo lỗi và báo cáo |
-| CI cost per change | Compute time hoặc chi phí runner theo mỗi PR | Giá phải trả để bảo vệ thay đổi |
+| Architecture gate duration | Duration of task running `ModuleArchitectureTests` | Cost of catching bad dependencies |
+| First actionable feedback | Push to failure message detailed enough for author to fix | Early-feedback responsiveness |
+| Test p50/p95 | Median and 95th percentile across multiple CI runs on same runner class | Execution time stability |
+| Flake rate | Share of reruns flipping outcome with identical code and environment | Alert-noise cost |
+| Failure diagnosis time | Failure detection to root-cause identification | Clarity of error messages and reports |
+| CI cost per change | Compute time or runner cost per PR | Price paid to protect changes |
 
-Có thể sắp xếp **test kiến trúc nhanh** và unit/module tests chạy sớm, còn DB/test tích hợp chạy ở stage tiếp theo. So sánh median/p95 trước sau khi thay đổi pipeline, đồng thời ghi rõ staging và cache để không nhầm cải thiện do cache với lợi ích kiến trúc.
+You can schedule **fast architecture tests** and unit/module tests early, running DB/integration tests in a subsequent stage. Compare before/after median/p95 across pipeline changes while documenting staging and caches so cache hits are not mistaken for architectural gains.
 
-**Ví dụ minh họa** (số giả định, không phải kết quả từ dự án):
+**Illustrative example** (hypothetical numbers, not real project measurements):
 
-| Đơn vị đo | Trước | Sau | Cách diễn giải |
+| Measurement unit | Before | After | Interpretation |
 | --- | ---: | ---: | --- |
-| Illegal inter-module references | 7 | 0 | Chấm cùng rule và snapshot; đã loại bỏ vi phạm đã biết |
-| Dependency cycles | 2 | 0 | Chấm cùng mô hình module |
-| Golden scenarios đạt yêu cầu | 18/20 | 20/20 | Hai scenario được sửa hoặc bổ sung bảo vệ |
-| Thời gian đến lỗi có thể xử lý (p50) | 35 phút | 12 phút | Pipeline phản hồi sớm hơn |
-| Tổng thời gian pipeline (p50) | 9 phút | 14 phút | Đổi lại tốn thời gian chạy hơn |
-| Lỗi liên module lọt ra production/4 tuần | 3 | 1 | Tín hiệu theo dõi, chưa đủ để kết luận quan hệ nhân quả |
+| Illegal inter-module references | 7 | 0 | Scored with same rules and snapshot; known violations removed |
+| Dependency cycles | 2 | 0 | Scored with same module model |
+| Golden scenarios passing | 18/20 | 20/20 | Two scenarios fixed or newly protected |
+| Time to actionable error (p50) | 35 min | 12 min | Pipeline gives faster feedback |
+| Total pipeline duration (p50) | 9 min | 14 min | Trade-off: longer total runtime |
+| Cross-module bugs escaping to prod / 4 weeks | 3 | 1 | Tracking signal, insufficient alone for causal claims |
 
-Giảm thời gian đến phản hồi trong khi tổng pipeline chậm hơn **không mâu thuẫn**: gate nhanh có thể chạy ngay lúc tác giả đẩy code và chặn lỗi sớm, trong khi những test tích hợp chạy sau. Đây là cơ sở để lựa chọn cách tổ chức CI theo mức rủi ro.
+Faster time-to-feedback alongside a slower total pipeline is **not contradictory**: fast gates run immediately on push to catch bugs early while heavy integration tests run afterward. This informs how you stage CI by risk.
 
-## 8. Tạo quality gate có bằng chứng, không chỉ có nhãn xanh
+## 8. Build evidence-backed quality gates, not just green badges
 
-Đảm bảo task `test` chứa `ModuleArchitectureTests` và các test module liên quan. Với dự án Gradle dùng plugin Java và JaCoCo, cấu hình mẫu:
+Ensure the `test` task executes `ModuleArchitectureTests` and relevant module tests. For a Gradle project using Java and JaCoCo plugins, sample configuration:
 
 ~~~groovy
 plugins {
@@ -345,22 +345,22 @@ tasks.named('check') {
 }
 ~~~
 
-Stage CI có thể chạy:
+A CI stage can run:
 
 ~~~yaml
 - name: Verify architecture, module behavior and coverage
   run: ./gradlew clean check jacocoTestReport
 ~~~
 
-Gate này có hiệu lực **khi test thực sự được phát hiện và chạy**; ví dụ, nếu integration tests nằm ở một task riêng `integrationTest`, phải nối task đó vào CI và xử lý JaCoCo execution data tương ứng. Ngưỡng line coverage `0.80` là ngưỡng minh họa **toàn bundle**, không có nghĩa từng module đạt 80% và không bảo đảm hành vi đúng.
+This gate has teeth **only when tests are genuinely discovered and executed**; for instance, if integration tests sit in a separate `integrationTest` task, wire that task into CI and merge JaCoCo execution data accordingly. The `0.80` line coverage threshold is an illustrative **bundle-wide** target—it guarantees neither 80% per module nor behavioral correctness.
 
-Với mỗi CI run, lưu ít nhất: commit SHA, phiên bản JDK/công cụ, danh sách test đã chạy, kết quả test kiến trúc, JUnit XML, JaCoCo XML/HTML, kết quả scenario và duration của các stage. Cách lưu này cho phép phát hiện trường hợp gate “xanh” vì test quan trọng bị loại khỏi cấu hình.
+For every CI run, archive at least: commit SHA, JDK/tool versions, executed test list, architecture test outcome, JUnit XML, JaCoCo XML/HTML, scenario results, and stage durations. Such records expose cases where a gate stayed "green" because critical tests dropped out of configuration.
 
-Định nghĩa tiêu chí chặn merge đủ rõ để người review thực thi được: **không có violation thuộc rule bắt buộc**, **không có golden scenario quan trọng thất bại**, **không có test tích hợp bắt buộc bị bỏ qua**, và **coverage không thấp hơn ngưỡng đã phê duyệt**. Các quyết định miễn trừ phải có owner, lý do và hạn xử lý; không sửa rule để làm build xanh mà không review kiến trúc.
+Define merge-blocking criteria crisp enough for reviewers to enforce: **zero violations of mandatory rules**, **zero failing critical golden scenarios**, **zero skipped mandatory integration tests**, and **coverage meeting approved thresholds**. Any waivers require an owner, reason, and expiration date; never tweak rules to turn a build green without architecture review.
 
-## 9. Chuyển dữ liệu đo thành kết luận có điều kiện
+## 9. Turn measurements into qualified conclusions
 
-Tính thay đổi cho cùng một đơn vị và mẫu số:
+Compute deltas using consistent units and denominators:
 
 ~~~text
 absolute_reduction = violations_before - violations_after
@@ -369,55 +369,55 @@ scenario_pass_rate = passed_required_scenarios / total_required_scenarios
 seeded_fault_detection = detected_seeded_faults / total_seeded_faults
 ~~~
 
-Chỉ tính tỷ lệ giảm tương đối khi `violations_before > 0`. Nếu không có dữ liệu baseline, để trống thay vì đặt zero; nếu `violations_before = 0`, có thể ghi “duy trì 0 lỗi” nhưng không nói “giảm 100%”.
+Compute relative reduction only when `violations_before > 0`. If baseline data is missing, leave it blank instead of entering zero; if `violations_before = 0`, state "maintained 0 errors," never "100% reduction."
 
-Trong ví dụ mục 7, số tham chiếu liên module sai giảm từ 7 xuống 0, tương ứng giảm tuyệt đối 7 và giảm tương đối 100% **trên tập quy tắc đã đo**. Tuy nhiên, nếu đồng thời đổi cách chia module hoặc nới `allowedDependencies`, con số ấy không còn chứng minh được rằng phụ thuộc thực chất đã giảm. Báo cáo phải có diff của rule/configuration và tên các boundary đã thay đổi.
+In section 7's example, illegal inter-module references fell from 7 to 0—an absolute drop of 7 and a 100% relative reduction **under the measured ruleset**. However, if module boundaries or `allowedDependencies` also loosened simultaneously, that number no longer proves real coupling dropped. Reports must include rule/configuration diffs and the names of modified boundaries.
 
-Các metric mang ý nghĩa khác nhau:
+Different metrics mean different things:
 
-- **Kiến trúc:** chứng minh mô hình ranh giới được thực thi, nhưng không xác nhận nghiệp vụ đúng.
-- **Scenario/parity:** chứng minh những hành vi có tiêu chí kiểm tra đã được giữ, nhưng không bao phủ mọi trường hợp tương lai.
-- **Tốc độ phản hồi:** chứng minh developer nhận tín hiệu sớm hay muộn, nhưng không trực tiếp đo số lỗi sản phẩm.
-- **Escaped defects:** phản ánh kết quả thực tế, nhưng bị ảnh hưởng bởi số người dùng, số release, số thay đổi và quy trình quan sát lỗi.
+- **Architecture:** proves the boundary model is enforced, not that business logic is right.
+- **Scenarios/parity:** proves checked behaviors held, not every future edge case.
+- **Feedback speed:** shows how early developers get signals, not directly how many production bugs exist.
+- **Escaped defects:** reflects real outcomes, yet is influenced by traffic, release frequency, change volume, and defect reporting processes.
 
-Khi dùng escaped defects, so theo cùng kỳ thời gian hoặc số lượng release/PR tương đương, đồng thời kèm số lượng thay đổi và mức nghiêm trọng của lỗi. Một tháng không có lỗi được báo cáo chưa đủ để chứng minh refactor đã ngăn mọi hồi quy.
+When comparing escaped defects, compare across equal time windows or comparable release/PR counts, accompanied by change volume and defect severity. One quiet month with zero reported bugs is not enough to prove refactoring prevented all regressions.
 
-## 10. Nhận diện phản ví dụ và rủi ro làm méo phép đo
+## 10. Spot counterexamples and measurement distortion risks
 
-| Tình huống | Vì sao số liệu có thể đánh lừa | Cách khắc phục |
+| Situation | Why numbers can mislead | Remedy |
 | --- | --- | --- |
-| Xóa hoặc mở rộng rule để `verify()` pass | Số lỗi giảm do đổi tiêu chuẩn | Versioning ruleset; review riêng diff của rule |
-| Chia thêm module nhưng không khai báo đúng vị trí | Một số dependency không còn được tool nhận diện | Kiểm tra mô hình application module và package roots |
-| Tăng coverage vì thêm getter/test không có assertion | Code được chạy nhưng không bảo vệ hành vi | Gắn test vào scenario và invariant có thể kiểm tra |
-| Golden scenarios “pass” do mock mọi dependency | Không thấy lỗi DB, event sau commit hay tương tác liên module | Có test tích hợp chọn lọc với DB/transaction thật |
-| Nhiều test không ổn định | Gate lúc xanh lúc đỏ, developer bỏ qua cảnh báo | Theo dõi flakiness, xử lý nguyên nhân gốc |
-| PR sau refactor nhỏ hơn và đơn giản hơn | So sánh tốc độ/độ lan tỏa thiếu công bằng | Phân nhóm PR theo loại công việc và quy mô |
-| Tỷ lệ lỗi production giảm trong mùa ít traffic | Tín hiệu không thể quy nguyên nhân cho verification | Chuẩn hóa theo số release, traffic hoặc số thay đổi |
+| Deleting or loosening rules so `verify()` passes | Violations drop due to moved goalposts | Version rulesets; review rule diffs separately |
+| Splitting extra modules without placing packages right | Some dependencies fall outside tool detection | Inspect application module model and package roots |
+| Raising coverage via getters or assertion-free tests | Code runs without protecting behavior | Tie tests to verifiable scenarios and invariants |
+| Golden scenarios "pass" by mocking all dependencies | Misses DB errors, after-commit events, cross-module wiring | Maintain selective integration tests with real DB/transactions |
+| High test flakiness | Gate flips green/red; developers ignore alerts | Track flakiness and fix root causes |
+| Post-refactoring PRs are smaller and simpler | Unfair speed/blast-radius comparison | Bucket PRs by work type and scale |
+| Production defect rate dips during low-traffic season | Signal cannot be attributed to verification | Normalize by releases, traffic, or change count |
 
-Đặc biệt với Spring Modulith, “không còn import internal” **chưa chắc** đồng nghĩa ranh giới mạnh nếu nhóm chuyển mọi kiểu sang package API một cách thiếu kiểm soát. Hãy review cả độ rộng API công khai, ownership dữ liệu và sự phụ thuộc ngầm qua bảng DB/event. Verification cấu trúc phát hiện những quan hệ **biểu diễn được trong rule**, không tự biết một business contract có bị thay đổi sai hay không.
+Specifically in Spring Modulith, "zero `internal` imports" **does not automatically** mean strong boundaries if teams indiscriminately dump types into API packages. Review public API breadth, data ownership, and implicit coupling via DB tables/events. Structural verification catches relationships **expressible in rules**; it cannot automatically tell whether a business contract changed wrongly.
 
-## 11. Checklist nghiệm thu và bài tập đo lợi ích
+## 11. Acceptance checklist and benefit-measurement exercise
 
-Dùng checklist sau tại buổi review sau refactor:
+Use this checklist at the post-refactoring review:
 
-- [ ] Có revision **before/after**, versions công cụ và cùng bộ architecture rules để đối chiếu.
-- [ ] Có danh sách module boundary đã xác định và giải thích mỗi ngoại lệ `allowedDependencies`/named interface.
-- [ ] Test `ApplicationModules.of(...).verify()` chạy trong CI; có bằng chứng gate bắt được lỗi cấy thử.
-- [ ] Số lỗi kiến trúc được đo bằng **định nghĩa đơn vị** nhất quán, tách khỏi kết quả pass/fail.
-- [ ] Golden scenarios quan trọng có input, output, event và kết quả DB/transaction tương ứng.
-- [ ] Test `@ApplicationModuleTest` bảo vệ contract nội bộ; test tích hợp bảo vệ đường đi liên module, listener và commit khi cần.
-- [ ] Kiểm tra không có test quan trọng bị skip/quarantine mà không có quyết định review.
-- [ ] Có thống kê time-to-feedback, p50/p95 duration và flake rate từ nhiều lần chạy.
-- [ ] Theo dõi chi phí CI và tác động lan rộng của các thay đổi thực tế trong vài vòng release.
-- [ ] Không trộn việc thay đổi ruleset, dependency version hoặc acceptance criteria vào một bảng “trước/sau” mà thiếu giải thích.
-- [ ] Báo cáo nêu rõ kết luận **đã được chứng minh**, dấu hiệu **chưa đủ dữ liệu** và khoản đầu tư test kế tiếp.
+- [ ] Captured **before/after** revisions, tool versions, and identical architecture rulesets for comparison.
+- [ ] Listed defined module boundaries and documented justification for every `allowedDependencies`/named-interface exception.
+- [ ] `ApplicationModules.of(...).verify()` runs in CI with evidence the gate catches seeded faults.
+- [ ] Architectural error counts use a consistent **unit definition**, separate from pass/fail results.
+- [ ] Critical golden scenarios record inputs, outputs, events, and matching DB/transaction outcomes.
+- [ ] `@ApplicationModuleTest` guards internal contracts; integration tests guard cross-module paths, listeners, and commits where needed.
+- [ ] Verified no critical tests are skipped or quarantined without an explicit review decision.
+- [ ] Collected time-to-feedback, p50/p95 duration, and flake rates across multiple runs.
+- [ ] Tracked CI cost and blast radius of real changes across several release cycles.
+- [ ] Avoided mixing ruleset edits, dependency upgrades, or acceptance-criteria changes into one "before/after" table without explanation.
+- [ ] Report clearly separates **proven conclusions**, **insufficient-data signals**, and next test investments.
 
-**Bài tập có hướng dẫn:** Với hệ thống ví dụ, giả sử trước refactor có 6 tham chiếu nội bộ sai, 1 dependency cycle, 16/18 golden scenarios đạt; sau refactor là 0 tham chiếu sai, 0 cycle, 18/18 scenario đạt. CI p50 tăng từ 8 lên 12 phút, thời gian đến lỗi kiến trúc hữu ích giảm từ 25 xuống 7 phút. Hãy:
+**Guided exercise:** On the sample system, suppose pre-refactoring has 6 illegal internal references, 1 dependency cycle, and 16/18 golden scenarios passing; post-refactoring has 0 illegal references, 0 cycles, and 18/18 scenarios passing. CI p50 rises from 8 to 12 minutes, while time to actionable architectural errors drops from 25 to 7 minutes. Do the following:
 
-1. Tính mức giảm tuyệt đối/tương đối của vi phạm ranh giới và tỷ lệ scenario trước/sau; ghi rõ rằng các số này **giả định**.
-2. Thêm `ModuleArchitectureTests` và một test `@ApplicationModuleTest` cho hợp đồng event như ví dụ; giải thích chúng kiểm tra những gì và **không** kiểm tra những gì.
-3. Trên branch thử nghiệm, tạo một field dùng kiểu public trong `inventory.internal`; chứng minh verification fail; khôi phục field rồi xác minh test pass.
-4. Ghi lại duration ít nhất vài CI run với cùng runner, so sánh p50/p95 thay vì một thời điểm đơn lẻ; phân tích vì sao tổng CI chậm hơn nhưng phản hồi kiến trúc nhanh hơn.
-5. Kết luận có điều kiện: kiến trúc sạch hơn và kịch bản đã chọn được bảo toàn, nhưng vẫn cần bằng chứng DB/event sau commit và theo dõi escaped defects theo thời gian.
+1. Compute absolute/relative reductions in boundary violations and before/after scenario rates; state explicitly that these numbers are **hypothetical**.
+2. Add `ModuleArchitectureTests` and an `@ApplicationModuleTest` for the event contract as shown; explain what they verify and what they do **not** verify.
+3. On a test branch, add a field referencing a public type in `inventory.internal`; prove verification fails; remove the field and verify tests pass.
+4. Record durations across at least several CI runs on the same runner, comparing p50/p95 rather than a single run; analyze why total CI got slower while architectural feedback got faster.
+5. Write a qualified conclusion: architecture is cleaner and selected scenarios are preserved, while post-commit DB/event evidence and long-term escaped-defect tracking are still required.
 
-**Tiêu chí hoàn thành:** người học thiết kế được baseline so sánh có kiểm soát, sử dụng verification để chứng minh module boundary sau refactor, bảo vệ hành vi bằng module/integration tests, tính toán được chỉ số lợi ích và đánh đổi chi phí CI, đồng thời không suy diễn “build xanh” thành chứng nhận toàn bộ chất lượng ứng dụng.
+**Completion criteria:** learners can design a controlled comparison baseline, use verification to prove post-refactoring module boundaries, protect behavior with module/integration tests, calculate benefit metrics and CI cost trade-offs, and avoid equating a "green build" with full application quality certification.

@@ -1,38 +1,38 @@
-# Gọi HTTP API với timeout và cách báo lỗi phù hợp CLI
+# Calling HTTP APIs with Timeouts and CLI-Appropriate Error Reporting
 
-Ứng dụng Spring Shell thường gọi API bên ngoài để tra cứu dữ liệu, đồng bộ trạng thái hoặc thực hiện một thao tác từ command. Một request không nên chờ vô hạn, và lỗi từ hệ thống từ xa cần được chuyển thành thông báo mà người dùng CLI có thể hiểu và xử lý.
+Spring Shell applications often call external APIs to look up data, synchronize status, or perform an operation from a command. A request must not wait indefinitely, and errors from remote systems need to be translated into messages that CLI users can understand and act on.
 
-Bài học dùng `RestClient` của Spring Framework 6.1+ (Spring Boot 3.2+) cùng API command annotation legacy của Spring Shell 3.3.x. `RestClient` là client đồng bộ, phù hợp với command xử lý tuần tự. Nếu ứng dụng đã xây dựng theo WebFlux và cần I/O reactive, `WebClient` là lựa chọn tương ứng.
+This lesson uses Spring Framework 6.1+'s `RestClient` (Spring Boot 3.2+) along with Spring Shell 3.3.x's legacy command annotation API. `RestClient` is a synchronous client well suited for sequentially executed commands. If your application is already built on WebFlux and needs reactive I/O, `WebClient` is the corresponding choice.
 
-## 1. Tách command, service và HTTP client
+## 1. Separating command, service, and HTTP client
 
-Không nên đặt toàn bộ request HTTP, phân tích status code và định dạng thông báo trong command method. Hãy chia trách nhiệm thành ba lớp:
+Do not put the entire HTTP request, status code analysis, and message formatting inside a command method. Split responsibilities across three layers:
 
-1. **Command:** nhận option/argument, gọi service và trình bày kết quả cho terminal.
-2. **Service hoặc API client:** gửi HTTP request, chuyển response thành kiểu dữ liệu và phân loại lỗi từ xa.
-3. **Cấu hình:** giữ base URL, timeout và thông tin kết nối ở cấu hình ứng dụng.
+1. **Command:** accept options/arguments, call the service, and present results to the terminal.
+2. **Service or API client:** send HTTP requests, deserialize responses into data types, and classify remote errors.
+3. **Configuration:** hold base URLs, timeouts, and connection settings in application configuration.
 
-Ví dụ, command `catalog show 42` có thể gọi `CatalogApiClient.findById("42")`. Client chịu trách nhiệm giao tiếp HTTP; command chỉ cần nhận một `CatalogItem` hoặc một exception nghiệp vụ đã được phân loại.
+For example, `catalog show 42` can call `CatalogApiClient.findById("42")`. The client handles HTTP communication; the command only needs to receive a `CatalogItem` or a classified business exception.
 
-Cách chia lớp này giúp thay đổi HTTP engine, base URL hoặc quy tắc timeout mà không phải sửa command. Đồng thời, logic ánh xạ lỗi có thể được kiểm thử độc lập với giao diện terminal.
+This layering lets you swap HTTP engines, base URLs, or timeout policies without modifying commands. At the same time, error-mapping logic can be tested independently of the terminal interface.
 
-## 2. Chọn RestClient cho command đồng bộ
+## 2. Choosing RestClient for synchronous commands
 
-Spring Framework cung cấp một số lựa chọn HTTP client:
+Spring Framework offers several HTTP client choices:
 
-| Client | Mô hình | Khi phù hợp |
+| Client | Model | When appropriate |
 |---|---|---|
-| `RestClient` | Đồng bộ, fluent API | Command gọi API rồi chờ kết quả |
-| `WebClient` | Non-blocking, reactive | Ứng dụng đã dùng Reactor/WebFlux |
-| `RestTemplate` | Đồng bộ, template API | Hệ thống cũ cần duy trì hoặc chưa thể chuyển đổi |
+| `RestClient` | Synchronous, fluent API | Commands that call an API and wait for the result |
+| `WebClient` | Non-blocking, reactive | Applications already using Reactor/WebFlux |
+| `RestTemplate` | Synchronous, template API | Legacy systems maintained as-is or not yet migrated |
 
-`RestClient` hỗ trợ cấu hình base URL, header mặc định, request factory, interceptor và chuyển đổi JSON thành Java object. Trong Spring Boot, có thể inject `RestClient.Builder` đã được cấu hình sẵn để tạo client riêng cho từng API.
+`RestClient` supports configuring base URLs, default headers, request factories, interceptors, and JSON-to-Java object conversion. In Spring Boot, you can inject a pre-configured `RestClient.Builder` to create dedicated clients for each API.
 
-Với một CLI thực hiện mỗi command theo kiểu gọi request rồi hiển thị kết quả, API đồng bộ giúp luồng xử lý dễ theo dõi. Không cần gọi `block()` như khi dùng WebClient.
+For a CLI executing each command in a request-then-display style, a synchronous API makes the control flow easy to follow. There is no need to call `block()` as with WebClient.
 
-## 3. Dependency và cấu hình endpoint
+## 3. Dependencies and endpoint configuration
 
-Nếu dự án Spring Boot chưa có Spring Web, thêm starter:
+If your Spring Boot project does not yet include Spring Web, add the starter:
 
 ```xml
 <dependency>
@@ -41,9 +41,9 @@ Nếu dự án Spring Boot chưa có Spring Web, thêm starter:
 </dependency>
 ```
 
-Dự án đã có Spring Shell giữ nguyên dependency starter của Spring Shell. Phiên bản Spring Boot nên được quản lý bằng parent hoặc BOM của dự án; không tự ghim một phiên bản Spring Framework riêng lẻ.
+Projects already using Spring Shell keep their Spring Shell starter dependency. Manage the Spring Boot version via the project parent or BOM; do not pin a standalone Spring Framework version independently.
 
-Đặt endpoint và timeout trong cấu hình:
+Put endpoints and timeouts in configuration:
 
 ```yaml
 catalog:
@@ -56,10 +56,10 @@ spring:
     web-application-type: none
 ```
 
-Giá trị `https://api.example.test` chỉ là endpoint minh họa. Khi triển khai, truyền URL thật qua biến môi trường hoặc cấu hình theo môi trường.
-Vì `spring-boot-starter-web` cũng mang theo web server, đặt `web-application-type: none` để ứng dụng CLI không khởi động server HTTP khi chỉ cần dùng `RestClient`.
+The value `https://api.example.test` is only an illustrative endpoint. In deployment, pass the real URL via environment variables or environment-specific configuration.
+Because `spring-boot-starter-web` also pulls in a web server, set `web-application-type: none` so the CLI application does not start an HTTP server when it only needs `RestClient`.
 
-Có thể bind cấu hình vào record:
+Configuration can be bound to a record:
 
 ```java
 import java.net.URI;
@@ -76,7 +76,7 @@ public record CatalogApiProperties(
 }
 ```
 
-Khai báo properties và tạo `RestClient`:
+Register properties and build the `RestClient`:
 
 ```java
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -114,29 +114,29 @@ public class CatalogHttpConfiguration {
 }
 ```
 
-Spring Boot cung cấp `RestClient.Builder` đã được cấu hình với message converters và request factory phù hợp. Ví dụ thay request factory bằng `SimpleClientHttpRequestFactory` để đặt timeout rõ ràng cho client Catalog.
+Spring Boot provides a `RestClient.Builder` pre-configured with suitable message converters and a request factory. This example replaces the request factory with `SimpleClientHttpRequestFactory` to configure explicit timeouts for the Catalog client.
 
-Không nên dùng chung một client với timeout và chính sách xác thực khác nhau cho tất cả API nếu chúng có yêu cầu khác nhau. Tạo bean riêng như `catalogRestClient` giúp cấu hình của từng hệ thống từ xa được kiểm soát độc lập.
+Do not share one client across all APIs if they have different timeout and authentication policies. Creating dedicated beans like `catalogRestClient` lets each remote system's configuration be controlled independently.
 
-## 4. Phân biệt connect timeout và read timeout
+## 4. Distinguishing connect timeout and read timeout
 
-Timeout cần được đặt rõ ràng. Nếu để mặc định của HTTP engine, thời gian chờ có thể phụ thuộc vào cấu hình hệ điều hành hoặc thư viện đang chạy.
+Timeouts must be set explicitly. Leaving them at the HTTP engine's defaults may cause wait times to depend on OS or library defaults.
 
-| Loại timeout | Giới hạn điều gì? | Ví dụ |
+| Timeout type | What it bounds | Example |
 |---|---|---|
-| Connect timeout | Thời gian thiết lập kết nối tới máy chủ | Không kết nối được trong 2 giây |
-| Read timeout | Thời gian chờ dữ liệu đọc từ kết nối | Máy chủ không gửi dữ liệu tiếp trong 5 giây |
-| Request/deadline timeout | Ngân sách thời gian tổng cho một request | Toàn bộ thao tác phải hoàn tất trong 7 giây |
+| Connect timeout | Time to establish a connection to the server | Unable to connect within 2 seconds |
+| Read timeout | Time waiting to read data from an established connection | Server sends no further data for 5 seconds |
+| Request/deadline timeout | Total time budget for a request | Entire operation must finish within 7 seconds |
 
-`SimpleClientHttpRequestFactory` dùng cơ chế JDK `HttpURLConnection` và cung cấp `setConnectTimeout(Duration)` cùng `setReadTimeout(Duration)`. Giá trị `Duration.ZERO` tương ứng không giới hạn thời gian chờ; vì vậy, ứng dụng CLI nên cấu hình giá trị dương, hữu hạn.
+`SimpleClientHttpRequestFactory` uses JDK `HttpURLConnection` and provides `setConnectTimeout(Duration)` and `setReadTimeout(Duration)`. `Duration.ZERO` corresponds to an unlimited wait; therefore, CLI applications should configure positive, finite values.
 
-Cần phân biệt read timeout với deadline tổng. Read timeout giới hạn thời gian chờ ở thao tác đọc dữ liệu; nó không phải cam kết rằng toàn bộ request, bao gồm mọi lần đọc, xử lý redirect, upload và các bước khác, sẽ kết thúc trong đúng khoảng thời gian đó. Nếu nghiệp vụ cần deadline tổng nghiêm ngặt, hãy chọn HTTP engine có hỗ trợ request timeout phù hợp và kiểm tra hành vi của engine đó.
+Distinguish read timeout from an overall deadline. A read timeout limits how long a read operation waits; it does not guarantee that the entire request—including all reads, redirects, uploads, and other steps—completes within that exact span. If business requirements demand a strict overall deadline, choose an HTTP engine supporting request timeouts and verify its behavior.
 
-Timeout ví dụ `connect-timeout: 2s` và `read-timeout: 5s` chỉ là điểm bắt đầu. Hãy chọn dựa trên độ trễ thực tế, SLA của API và thời gian tối đa mà người dùng CLI có thể chấp nhận.
+Example timeouts `connect-timeout: 2s` and `read-timeout: 5s` are just starting points. Choose values based on real latency, the API's SLA, and the maximum delay a CLI user will tolerate.
 
-## 5. Gọi API và chuyển JSON thành object
+## 5. Calling an API and deserializing JSON into an object
 
-Giả sử API trả về dữ liệu:
+Suppose the API returns:
 
 ```json
 {
@@ -146,7 +146,7 @@ Giả sử API trả về dữ liệu:
 }
 ```
 
-Khai báo DTO:
+Declare a DTO:
 
 ```java
 public record CatalogItem(
@@ -157,7 +157,7 @@ public record CatalogItem(
 }
 ```
 
-Client gửi GET request:
+Client sending a GET request:
 
 ```java
 import org.springframework.http.MediaType;
@@ -183,44 +183,44 @@ public class CatalogApiClient {
 }
 ```
 
-`uri("/items/{id}", id)` dùng URI variable để truyền ID vào path. Cách này giúp URI builder xử lý encoding giá trị thay vì nối chuỗi thủ công.
+`uri("/items/{id}", id)` uses a URI variable to insert the ID into the path. This lets the URI builder encode the value rather than relying on manual string concatenation.
 
-Chuỗi gọi có các bước:
+The call chain consists of:
 
-1. `get()` chọn HTTP method.
-2. `uri(...)` xác định endpoint.
-3. `accept(...)` khai báo kiểu response mong muốn.
-4. `retrieve()` thực hiện request và chuẩn bị đọc response.
-5. `body(CatalogItem.class)` chuyển JSON thành DTO.
+1. `get()` selects the HTTP method.
+2. `uri(...)` specifies the endpoint.
+3. `accept(...)` declares the expected response media type.
+4. `retrieve()` prepares to execute the request and read the response.
+5. `body(CatalogItem.class)` converts JSON into the DTO.
 
-`retrieve()` riêng lẻ chưa thực hiện request; cần gọi một thao tác kết thúc như `body(...)` hoặc `toBodilessEntity()` để gửi request và tiêu thụ response.
+Calling `retrieve()` alone does not execute the request; a terminal operation such as `body(...)` or `toBodilessEntity()` must be called to send the request and consume the response.
 
-Nếu API có thể trả body rỗng trong trường hợp đáng lẽ phải có dữ liệu, hãy kiểm tra kết quả `null` và chuyển thành lỗi giao thức dễ hiểu. Đừng để command vô tình gọi `item.name()` trên một giá trị null.
+If an API might return an empty body when data is expected, check for `null` and translate it into a clear protocol error. Do not let commands accidentally invoke `item.name()` on a null value.
 
-## 6. Các nhóm lỗi khi gọi HTTP API
+## 6. Error categories when calling HTTP APIs
 
-Lỗi HTTP và lỗi kết nối có ý nghĩa khác nhau. CLI nên phân loại để người dùng biết nên sửa input, kiểm tra quyền truy cập hay thử lại sau.
+HTTP errors and connection errors mean different things. The CLI should classify them so users know whether to fix input, check credentials, or retry later.
 
-| Nhóm lỗi | Ví dụ | Cách báo cho người dùng |
+| Error category | Example | How to report to the user |
 |---|---|---|
-| Input không hợp lệ | HTTP 400 hoặc 422 | Kiểm tra lại giá trị truyền vào |
-| Không có tài nguyên | HTTP 404 | Không tìm thấy mã tài nguyên |
-| Xác thực hoặc quyền | HTTP 401 hoặc 403 | Kiểm tra credential và quyền truy cập |
-| Bị giới hạn tốc độ | HTTP 429 | Thử lại sau; tôn trọng `Retry-After` nếu có |
-| Lỗi máy chủ từ xa | HTTP 5xx | Dịch vụ đang gặp sự cố |
-| Timeout | Connect/read timeout | API phản hồi quá thời gian cho phép |
-| Không kết nối được | DNS, connection refused, TLS hoặc I/O | Kiểm tra mạng và endpoint |
-| Response không hợp lệ | JSON sai định dạng hoặc body rỗng | API trả về dữ liệu không đọc được |
+| Invalid input | HTTP 400 or 422 | Verify the supplied arguments |
+| Resource missing | HTTP 404 | Resource ID not found |
+| Authentication or authorization | HTTP 401 or 403 | Check credentials and permissions |
+| Rate limited | HTTP 429 | Retry later; honor `Retry-After` if present |
+| Remote server error | HTTP 5xx | Service is experiencing issues |
+| Timeout | Connect/read timeout | API did not respond within the allowed time |
+| Unable to connect | DNS, connection refused, TLS, or I/O | Check network and endpoint |
+| Invalid response | Malformed JSON or empty body | API returned unreadable data |
 
-Với `RestClient`, response có status 4xx hoặc 5xx mặc định được chuyển thành một subclass của `RestClientException`. Có thể tùy chỉnh việc xử lý status bằng `onStatus(...)`. Lỗi I/O được biểu diễn bằng `ResourceAccessException`, một subclass của `RestClientException`.
+With `RestClient`, responses with 4xx or 5xx status are converted by default into a subclass of `RestClientException`. Status handling can be customized via `onStatus(...)`. I/O errors are represented by `ResourceAccessException`, a subclass of `RestClientException`.
 
-Không nên gộp tất cả lỗi thành một thông báo “Không thể gọi API”. Một HTTP 404 có thể là mã người dùng nhập sai; timeout lại có thể cần thử lại. Phân loại đúng giúp hướng dẫn khắc phục cụ thể hơn.
+Do not collapse every failure into a generic “Unable to call API” message. An HTTP 404 may simply be a mistyped ID; a timeout may warrant retrying. Accurate classification enables actionable troubleshooting guidance.
 
-## 7. Chuyển lỗi HTTP thành exception của ứng dụng
+## 7. Translating HTTP errors into application exceptions
 
-Không nên để command phụ thuộc trực tiếp vào các exception chi tiết của HTTP engine. Client có thể chuyển chúng thành một loại exception của ứng dụng, giữ nguyên nguyên nhân gốc để log hoặc chẩn đoán.
+Do not let commands depend directly on low-level HTTP engine exceptions. The client can translate them into an application exception type while preserving the root cause for logging or diagnostics.
 
-Ví dụ một exception có mã thoát riêng:
+Example exception carrying its own exit code:
 
 ```java
 public class CatalogApiException extends RuntimeException {
@@ -241,19 +241,19 @@ public class CatalogApiException extends RuntimeException {
 
     public static final class NotFound extends CatalogApiException {
         public NotFound(String id, Throwable cause) {
-            super("Không tìm thấy mục có mã " + id + ".", 3, cause);
+            super("Item not found with ID " + id + ".", 3, cause);
         }
     }
 
     public static final class Timeout extends CatalogApiException {
         public Timeout(Throwable cause) {
-            super("Catalog API không phản hồi trong thời gian cho phép.", 4, cause);
+            super("Catalog API did not respond within the allowed time.", 4, cause);
         }
     }
 
     public static final class Unavailable extends CatalogApiException {
         public Unavailable(Throwable cause) {
-            super("Không thể kết nối tới Catalog API.", 5, cause);
+            super("Unable to connect to Catalog API.", 5, cause);
         }
     }
 
@@ -265,26 +265,26 @@ public class CatalogApiException extends RuntimeException {
         private static String messageFor(int statusCode) {
             return switch (statusCode) {
                 case 400, 422 ->
-                    "Catalog API từ chối dữ liệu. Hãy kiểm tra lại tham số.";
+                    "Catalog API rejected the request. Check the parameters.";
                 case 401, 403 ->
-                    "Không được phép truy cập Catalog API. Kiểm tra credential và quyền.";
+                    "Access to Catalog API is denied. Check credentials and permissions.";
                 case 429 ->
-                    "Catalog API đang giới hạn yêu cầu. Hãy thử lại sau.";
+                    "Catalog API is rate-limiting requests. Try again later.";
                 default ->
-                    "Catalog API trả về HTTP " + statusCode + ".";
+                    "Catalog API returned HTTP " + statusCode + ".";
             };
         }
     }
 
     public static final class InvalidResponse extends CatalogApiException {
         public InvalidResponse(Throwable cause) {
-            super("Catalog API trả về dữ liệu không hợp lệ.", 7, cause);
+            super("Catalog API returned invalid data.", 7, cause);
         }
     }
 }
 ```
 
-Client bắt các exception theo thứ tự từ cụ thể tới tổng quát:
+The client catches exceptions in order from most specific to most general:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -338,24 +338,24 @@ public class CatalogApiClient {
 }
 ```
 
-Thứ tự catch có ý nghĩa:
+Catch order matters:
 
-- Bắt `HttpClientErrorException.NotFound` trước lớp exception response tổng quát để nhận diện 404.
-- Bắt `ResourceAccessException` trước `RestClientException` vì đây là lỗi I/O, có thể chứa nguyên nhân timeout.
-- Bắt `RestClientResponseException` để lấy status code của response lỗi.
-- Cuối cùng bắt `RestClientException` cho lỗi client khác, chẳng hạn không chuyển đổi được response.
+- Catch `HttpClientErrorException.NotFound` before the general response exception class to identify 404.
+- Catch `ResourceAccessException` before `RestClientException` because it represents I/O errors that may contain a timeout cause.
+- Catch `RestClientResponseException` to obtain the error response's status code.
+- Finally catch `RestClientException` for other client failures, such as response deserialization failures.
 
-Trong ví dụ dùng `SimpleClientHttpRequestFactory`, timeout đọc từ `HttpURLConnection` thường xuất hiện dưới dạng `SocketTimeoutException` nằm trong cause chain. `contains(...)` kiểm tra exception lồng bên trong. Nếu thay request factory hoặc HTTP engine, hãy kiểm tra loại exception thực tế và điều chỉnh bộ phân loại.
+When using `SimpleClientHttpRequestFactory`, read timeouts from `HttpURLConnection` typically surface as a `SocketTimeoutException` in the cause chain. `contains(...)` checks nested exceptions. If you change the request factory or HTTP engine, inspect the actual exception types and adjust the classifier accordingly.
 
-Thông điệp hiển thị không chứa response body thô. Response body có thể chứa dữ liệu cá nhân, thông tin nội bộ hoặc chi tiết xác thực. Giữ exception gốc làm cause để log có kiểm soát ở tầng phù hợp.
+Displayed messages omit the raw response body. Response bodies can contain personal data, internal details, or authentication info. Keep the original exception as the cause for controlled logging at the appropriate layer.
 
-## 8. Ánh xạ exception thành thông báo và exit code của Spring Shell
+## 8. Mapping exceptions to Spring Shell messages and exit codes
 
-Trong Spring Shell 3.3.x, có thể dùng `@ExceptionResolver` để chuyển exception nghiệp vụ thành `CommandHandlingResult`.
+In Spring Shell 3.3.x, `@ExceptionResolver` can convert business exceptions into a `CommandHandlingResult`.
 
-`CommandHandlingResult` chứa thông điệp và exit code. Mã thoát đặc biệt hữu ích khi command chạy non-interactive, ví dụ trong script hoặc CI/CD.
+`CommandHandlingResult` carries both a message and an exit code. Exit codes are especially useful when commands run non-interactively, such as in scripts or CI/CD pipelines.
 
-Ví dụ command:
+Example command:
 
 ```java
 import org.springframework.shell.command.CommandHandlingResult;
@@ -374,7 +374,7 @@ public class CatalogCommands {
 
     @ShellMethod(
         key = "catalog show",
-        value = "Hiển thị một mục trong Catalog API"
+        value = "Display an item from Catalog API"
     )
     public String show(String id) {
         CatalogItem item = catalogApiClient.findById(id);
@@ -397,30 +397,30 @@ public class CatalogCommands {
 }
 ```
 
-Resolver bắt exception thuộc `CatalogApiException` và trả thông điệp phù hợp. Command không cần biết chi tiết `HttpClientErrorException`, `ResourceAccessException` hoặc cách đọc cause chain.
+The resolver catches `CatalogApiException` instances and returns the appropriate message. The command needs no knowledge of `HttpClientErrorException`, `ResourceAccessException`, or cause chain inspection.
 
-Có thể công bố bảng exit code của ứng dụng:
+You can document the application's exit code table:
 
-| Exit code | Ý nghĩa |
+| Exit code | Meaning |
 |---:|---|
-| 0 | Thành công |
-| 1 | Lỗi không dự kiến |
-| 2 | Đầu vào command không hợp lệ |
-| 3 | Không tìm thấy tài nguyên |
+| 0 | Success |
+| 1 | Unexpected error |
+| 2 | Invalid command input |
+| 3 | Resource not found |
 | 4 | API timeout |
-| 5 | Không kết nối được API |
-| 6 | API trả HTTP error khác |
-| 7 | Response không hợp lệ |
+| 5 | Unable to connect to API |
+| 6 | API returned another HTTP error |
+| 7 | Invalid response |
 
-Đây là quy ước do ứng dụng định nghĩa. Hãy giữ mã ổn định nếu script bên ngoài dựa vào chúng.
+This is an application-defined convention. Keep codes stable if external scripts rely on them.
 
-Mã thoát của Spring Shell có ý nghĩa đối với chế độ non-interactive. Trong phiên REPL, người dùng thường vẫn tiếp tục nhập command sau khi một command lỗi. Nếu chuyển ứng dụng sang Spring Shell 4.x, cần chuyển từ resolver legacy sang `ExitStatusExceptionMapper` và API `ExitStatus` tương ứng; phần HTTP client và timeout có thể giữ độc lập với thay đổi đó.
+Spring Shell exit codes matter for non-interactive mode. In a REPL session, users generally continue entering commands after a command fails. If migrating to Spring Shell 4.x, switch from the legacy resolver to `ExitStatusExceptionMapper` and the corresponding `ExitStatus` API; the HTTP client and timeout setup remain independent of that change.
 
-## 9. Khi nào dùng onStatus?
+## 9. When to use onStatus?
 
-Nếu muốn chuyển đổi status code ngay tại điểm gửi request, `RestClient.ResponseSpec.onStatus(...)` cho phép đăng ký handler theo điều kiện.
+If you want to translate status codes directly at the request site, `RestClient.ResponseSpec.onStatus(...)` lets you register conditional handlers.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.http.HttpStatusCode;
@@ -443,46 +443,46 @@ CatalogItem item = restClient.get()
     .body(CatalogItem.class);
 ```
 
-Cách này hữu ích khi muốn quy tắc status được gắn trực tiếp với request. Với nhiều endpoint dùng chung quy tắc, có thể cấu hình handler mặc định ở `RestClient.Builder`.
+This is useful when status rules are tied directly to a specific request. When multiple endpoints share the same rules, configure a default handler on `RestClient.Builder`.
 
-Chọn một nơi làm chủ việc ánh xạ status để tránh xử lý trùng lặp. Nếu đã ánh xạ 4xx/5xx trong `onStatus`, service không nên tiếp tục xử lý cùng status như thể đó vẫn là exception mặc định.
+Choose one place to own status mapping to avoid duplicate handling. If 4xx/5xx responses are already mapped inside `onStatus`, the service should not keep handling the same status as if it were still a default exception.
 
-## 10. Retry có giới hạn và có điều kiện
+## 10. Bounded and conditional retries
 
-Timeout không đồng nghĩa request luôn nên được gửi lại. Retry cần dựa trên loại thao tác và khả năng phục hồi của API.
+A timeout does not mean a request should always be resent. Retries must depend on operation semantics and API idempotency/recoverability.
 
-| Tình huống | Có nên retry? | Lưu ý |
+| Situation | Should retry? | Notes |
 |---|---|---|
-| GET bị timeout tạm thời | Có thể | Giới hạn số lần và tổng thời gian |
-| HTTP 429 | Có thể | Tôn trọng `Retry-After` |
-| HTTP 503 | Có thể | Backoff và giới hạn retry |
-| HTTP 400 hoặc 422 | Không | Người dùng cần sửa input |
-| HTTP 401 hoặc 403 | Không tự động | Sửa credential hoặc quyền |
-| POST tạo tài nguyên bị timeout | Cẩn trọng | Server có thể đã xử lý dù client chưa nhận response |
+| GET temporarily timed out | Possibly | Cap attempt count and total duration |
+| HTTP 429 | Possibly | Honor `Retry-After` |
+| HTTP 503 | Possibly | Backoff and capped retries |
+| HTTP 400 or 422 | No | User needs to fix input |
+| HTTP 401 or 403 | Not automatically | Fix credentials or permissions |
+| POST creating a resource timed out | With caution | Server may have already processed it even though client missed response |
 
-Một chính sách retry an toàn thường có:
+A safe retry policy typically includes:
 
-- Số lần thử lại nhỏ và cố định.
-- Exponential backoff, có thể thêm jitter.
-- Tổng thời gian retry không vượt quá ngân sách command.
-- Chỉ retry lỗi được xem là tạm thời.
-- Dùng idempotency key khi API hỗ trợ thao tác ghi có thể bị gửi lặp.
+- A small, fixed maximum number of retries.
+- Exponential backoff, optionally with jitter.
+- Total retry time staying within the command's time budget.
+- Retrying only transient errors.
+- Using an idempotency key when the API supports repeatable write operations.
 
-Không retry vô hạn. Với command CLI, người dùng cần biết thao tác đã thất bại và có thể chủ động quyết định bước tiếp theo.
+Never retry indefinitely. With CLI commands, users need to know an operation failed and decide the next step themselves.
 
-## 11. Bảo vệ credential và thông tin lỗi
+## 11. Protecting credentials and error details
 
-Khi gọi API, thông tin xác thực và response có thể chứa dữ liệu nhạy cảm. Hãy:
+When calling APIs, authentication data and responses may contain sensitive information. Ensure you:
 
-- Đọc token từ biến môi trường, secret store hoặc cơ chế cấu hình bảo mật.
-- Không ghi token, cookie hoặc authorization header vào log.
-- Không ghép token vào URL query string.
-- Không hiển thị nguyên response body cho người dùng terminal.
-- Không in stack trace ở output thông thường.
-- Log cause ở mức phù hợp, có request ID hoặc correlation ID nếu API cung cấp.
-- Không ghi dữ liệu bí mật vào thông báo exception.
+- Read tokens from environment variables, secret stores, or secure configuration mechanisms.
+- Never log tokens, cookies, or authorization headers.
+- Never append tokens to URL query strings.
+- Never print raw response bodies to terminal users.
+- Never print stack traces in normal CLI output.
+- Log causes at an appropriate level, including request IDs or correlation IDs if supplied by the API.
+- Never include secret data in exception messages.
 
-Ví dụ thêm bearer token từ cấu hình:
+Example adding a bearer token from configuration:
 
 ```java
 return builder
@@ -495,82 +495,81 @@ return builder
     .build();
 ```
 
-Ví dụ trên chỉ minh họa vị trí cấu hình header. Trong ứng dụng thực tế, `accessToken` phải đến từ nguồn bí mật phù hợp và không được đưa vào file cấu hình được commit vào source control.
+This example only illustrates where to configure the header. In real applications, `accessToken` must come from an appropriate secret source and must not be placed in configuration files committed to source control.
 
-## 12. Kiểm thử timeout và cách báo lỗi
+## 12. Testing timeouts and error reporting
 
-Nên kiểm thử riêng từng tầng:
+Each layer should be tested separately:
 
-| Tầng | Cách kiểm thử | Điều cần xác minh |
+| Layer | How to test | What to verify |
 |---|---|---|
-| HTTP client | Mock response 404, 401, 500 | Status được phân loại đúng |
-| Exception mapping | Gọi service với lỗi giả lập | Đúng loại exception, message và exit code |
-| Command | Gọi command với service mock | Output dễ hiểu, không lộ stack trace |
-| Timeout tích hợp | HTTP server giả lập phản hồi chậm | Request kết thúc trong timeout cấu hình |
-| CI/non-interactive | Chạy command một lần | Process nhận exit code theo hợp đồng |
+| HTTP client | Mock 404, 401, 500 responses | Status codes are classified properly |
+| Exception mapping | Call service with simulated errors | Correct exception type, message, and exit code |
+| Command | Invoke command with mocked service | Clear output, no leaked stack traces |
+| Timeout integration | Mock HTTP server delaying response | Request terminates within configured timeout |
+| CI/non-interactive | Run command once | Process exits with the contracted exit code |
 
-`MockRestServiceServer` phù hợp để giả lập status, header và response body mà không cần gọi dịch vụ thật. Với timeout ở tầng socket, dùng một HTTP server thử nghiệm có khả năng trì hoãn response để kiểm tra request factory thật; mock response tức thời không chứng minh timeout mạng hoạt động.
+`MockRestServiceServer` is well suited for simulating statuses, headers, and response bodies without hitting a live service. For socket-level timeouts, use a test HTTP server capable of delaying responses to exercise the real request factory; instant mock responses do not prove network timeouts work.
 
-Các ca kiểm thử tối thiểu:
+Minimum test cases:
 
-- API trả 200 và JSON hợp lệ.
-- API trả 200 nhưng body rỗng.
-- API trả 404.
-- API trả 401 hoặc 403.
-- API trả 429 hoặc 5xx.
-- Kết nối bị từ chối.
-- Server trì hoãn response vượt read timeout.
-- Response JSON sai định dạng.
-- Lỗi hiển thị không chứa token hoặc response body nhạy cảm.
-- Command non-interactive trả đúng exit code đã công bố.
+- API returns 200 with valid JSON.
+- API returns 200 with an empty body.
+- API returns 404.
+- API returns 401 or 403.
+- API returns 429 or 5xx.
+- Connection refused.
+- Server delays response beyond read timeout.
+- Malformed JSON response.
+- Displayed errors contain no tokens or sensitive response bodies.
+- Non-interactive command returns the documented exit code.
 
-Đối với timeout, nên kiểm tra khoảng thời gian với biên độ hợp lý thay vì assert chính xác tới mili giây. Thời gian thực tế có thể dao động do scheduler, hệ điều hành và môi trường CI.
+For timeout tests, assert duration within a reasonable tolerance rather than exact milliseconds. Actual timings fluctuate due to schedulers, OS behavior, and CI environments.
 
-## 13. Các lỗi thường gặp
+## 13. Common mistakes
 
-**Không cấu hình timeout.** Request có thể chờ quá lâu so với trải nghiệm CLI. Đặt connect timeout và read timeout hữu hạn.
+**Not configuring timeouts.** Requests can hang far longer than acceptable for CLI UX. Set finite connect and read timeouts.
 
-**Nhầm read timeout với deadline tổng.** Hai khái niệm có phạm vi khác nhau. Nếu cần giới hạn toàn bộ thao tác, chọn HTTP engine hỗ trợ request timeout hoặc deadline tổng.
+**Confusing read timeout with overall deadline.** The two concepts have different scopes. If you must bound the entire operation, pick an HTTP engine supporting request timeouts or overall deadlines.
 
-**Bắt mọi lỗi rồi trả một thông báo chung.** Người dùng không phân biệt được 404, timeout, lỗi xác thực hay server error. Phân loại theo status và I/O exception.
+**Catching all errors and returning one generic message.** Users cannot distinguish 404, timeout, auth failures, or server errors. Classify by status and I/O exception.
 
-**Chỉ bắt `RestClientException` mà không phân loại.** `ResourceAccessException` là subclass của `RestClientException`; cần xử lý riêng để nhận diện lỗi kết nối và timeout.
+**Catching only `RestClientException` without classifying.** `ResourceAccessException` is a subclass of `RestClientException`; handle it specifically to detect connection and timeout failures.
 
-**Đọc response body lỗi rồi in thẳng ra terminal.** Body có thể chứa dữ liệu nhạy cảm hoặc chi tiết nội bộ. Chỉ trích xuất thông tin đã được kiểm duyệt nếu thực sự cần.
+**Reading an error response body and printing it straight to the terminal.** Bodies may contain sensitive data or internal details. Extract only vetted fields if truly needed.
 
-**Retry mọi request.** POST có thể đã được server xử lý dù client timeout. Chỉ retry thao tác an toàn hoặc có idempotency key.
+**Retrying every request.** A POST may have succeeded on the server even when the client timed out. Only retry safe operations or those with idempotency keys.
 
-**Đặt token trong URL.** URL thường xuất hiện trong log, proxy và lịch sử. Dùng header xác thực.
+**Putting tokens in URLs.** URLs frequently end up in logs, proxies, and shell history. Use authorization headers.
 
-**Để command phụ thuộc vào HTTP exception.** Command nên làm việc với kết quả hoặc exception nghiệp vụ, còn HTTP client chịu trách nhiệm phân loại lỗi giao thức.
+**Making commands depend on HTTP exceptions.** Commands should work with business results or business exceptions, while the HTTP client classifies protocol errors.
 
-**Cho rằng exit code luôn kết thúc phiên REPL.** Exit code chủ yếu phục vụ non-interactive execution. Trong REPL, shell tiếp tục nhận command theo cấu hình.
+**Assuming exit codes always exit a REPL session.** Exit codes primarily serve non-interactive execution. In a REPL, the shell continues accepting commands per its configuration.
 
-## 14. Checklist triển khai
+## 14. Implementation checklist
 
-- [ ] Chọn `RestClient` cho command đồng bộ hoặc `WebClient` cho luồng reactive.
-- [ ] Dùng `RestClient.Builder` được Spring Boot cấu hình.
-- [ ] Đặt base URL theo môi trường, không hardcode endpoint triển khai.
-- [ ] Cấu hình connect timeout và read timeout hữu hạn.
-- [ ] Hiểu giới hạn giữa timeout kết nối, timeout đọc và deadline tổng.
-- [ ] Truyền path variable qua `uri(...)` để URI builder xử lý encoding.
-- [ ] Phân loại 4xx, 5xx, timeout và lỗi I/O.
-- [ ] Chuyển exception HTTP thành exception nghiệp vụ.
-- [ ] Ánh xạ exception thành thông điệp dễ hiểu và exit code ổn định.
-- [ ] Giữ response body và credential nhạy cảm khỏi output/log.
-- [ ] Chỉ retry lỗi tạm thời với số lần và tổng thời gian giới hạn.
-- [ ] Kiểm thử status mapping, timeout thật và command non-interactive.
-- [ ] Kiểm tra dependency và API tương thích với phiên bản Spring Boot/Spring Shell.
+- [ ] Choose `RestClient` for synchronous commands or `WebClient` for reactive flows.
+- [ ] Use Spring Boot's configured `RestClient.Builder`.
+- [ ] Configure base URLs per environment; never hardcode deployment endpoints.
+- [ ] Configure finite connect and read timeouts.
+- [ ] Understand the boundary between connect timeout, read timeout, and overall deadline.
+- [ ] Pass path variables through `uri(...)` so URI builder handles encoding.
+- [ ] Classify 4xx, 5xx, timeouts, and I/O failures.
+- [ ] Translate HTTP exceptions into business exceptions.
+- [ ] Map exceptions to clear messages and stable exit codes.
+- [ ] Keep sensitive response bodies and credentials out of outputs and logs.
+- [ ] Retry only transient errors with bounded attempts and total duration.
+- [ ] Test status mapping, real timeouts, and non-interactive commands.
+- [ ] Verify dependencies and APIs match your Spring Boot and Spring Shell versions.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official references
 
-- [Spring Boot 3.2 — Calling REST Services](https://docs.spring.io/spring-boot/docs/3.2.x/reference/htmlsingle/#io.rest-client): chọn `RestClient` cho API đồng bộ, inject `RestClient.Builder` và cấu hình client.
-- [Spring Framework — REST Clients](https://docs.spring.io/spring-framework/reference/integration/rest-clients.html): tạo request, chuyển đổi response, `onStatus` và xử lý lỗi.
-- [Spring Framework 6.1 — SimpleClientHttpRequestFactory API](https://docs.spring.io/spring-framework/docs/6.1.x/javadoc-api/org/springframework/http/client/SimpleClientHttpRequestFactory.html): `setConnectTimeout` và `setReadTimeout`.
-- [Spring Framework 6.1 — ResourceAccessException API](https://docs.spring.io/spring-framework/docs/6.1.18/javadoc-api/org/springframework/web/client/ResourceAccessException.html): exception đại diện cho lỗi I/O.
-- [Spring Framework 6.1 — RestClient.ResponseSpec API](https://docs.spring.io/spring-framework/docs/6.1.x/javadoc-api/org/springframework/web/client/RestClient.ResponseSpec.html): `body`, `toEntity` và lỗi response mặc định.
-- [Spring Shell 3.3.4 — Exception Handling](https://docs.spring.io/spring-shell/reference/3.3/commands/exceptionhandling/index.html): xử lý exception và exit code trong non-interactive mode.
-- [Spring Shell 3.3.0 — CommandHandlingResult API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/command/CommandHandlingResult.html): trả message và exit code từ resolver.
+- [Spring Boot 3.2 — Calling REST Services](https://docs.spring.io/spring-boot/docs/3.2.x/reference/htmlsingle/#io.rest-client): choosing `RestClient` for synchronous APIs, injecting `RestClient.Builder`, and configuring clients.
+- [Spring Framework — REST Clients](https://docs.spring.io/spring-framework/reference/integration/rest-clients.html): building requests, converting responses, `onStatus`, and error handling.
+- [Spring Framework 6.1 — SimpleClientHttpRequestFactory API](https://docs.spring.io/spring-framework/docs/6.1.x/javadoc-api/org/springframework/http/client/SimpleClientHttpRequestFactory.html): `setConnectTimeout` and `setReadTimeout`.
+- [Spring Framework 6.1 — ResourceAccessException API](https://docs.spring.io/spring-framework/docs/6.1.18/javadoc-api/org/springframework/web/client/ResourceAccessException.html): exception representing I/O errors.
+- [Spring Framework 6.1 — RestClient.ResponseSpec API](https://docs.spring.io/spring-framework/docs/6.1.x/javadoc-api/org/springframework/web/client/RestClient.ResponseSpec.html): `body`, `toEntity`, and default response error handling.
+- [Spring Shell 3.3.4 — Exception Handling](https://docs.spring.io/spring-shell/reference/3.3/commands/exceptionhandling/index.html): exception handling and exit codes in non-interactive mode.
+- [Spring Shell 3.3.0 — CommandHandlingResult API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/command/CommandHandlingResult.html): returning messages and exit codes from resolvers.
 
-Một command CLI tốt cần kết thúc request trong thời gian có thể dự đoán, phân biệt lỗi từ xa và đưa ra hướng xử lý cụ thể. Giữ HTTP timeout trong cấu hình client, chuyển lỗi giao thức thành exception nghiệp vụ và ánh xạ lỗi tại biên Spring Shell để người dùng terminal lẫn script nhận được kết quả nhất quán.
-
+A well-designed CLI command finishes requests within a predictable timeframe, distinguishes remote failure modes, and provides actionable next steps. Keep HTTP timeouts in client configuration, translate protocol failures into business exceptions, and map errors at the Spring Shell boundary so both interactive terminal users and scripts receive consistent results.

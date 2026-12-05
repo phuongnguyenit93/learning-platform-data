@@ -1,37 +1,37 @@
-# Phân biệt cấu hình WebFlux với SessionRepositoryFilter của Servlet
+# Distinguishing WebFlux Configuration from Servlet SessionRepositoryFilter
 
-Spring Session hỗ trợ lưu phiên cho hai mô hình web khác nhau của Spring: Servlet và reactive WebFlux. Cả hai đều có thể dùng kho dữ liệu chia sẻ như Redis, nhưng cách tích hợp vào request pipeline không giống nhau. Ứng dụng Servlet dùng `HttpSession` và `SessionRepositoryFilter`; ứng dụng WebFlux dùng `WebSession`, `WebSessionManager` và repository reactive. Chọn nhầm cơ chế có thể khiến filter không chạy, session không được lưu, request bị blocking hoặc trạng thái đăng nhập không được khôi phục.
+Spring Session supports session persistence for two distinct Spring web models: Servlet and reactive WebFlux. Both can use a shared data store such as Redis, but how they integrate into the request pipeline differs. Servlet applications use `HttpSession` and `SessionRepositoryFilter`; WebFlux applications use `WebSession`, `WebSessionManager`, and a reactive repository. Choosing the wrong mechanism can keep filters from running, prevent sessions from being saved, block requests, or fail to restore login state.
 
-Điều đầu tiên cần xác định là ứng dụng thực sự chạy web stack nào. Việc thêm `spring-boot-starter-webflux` vào build không tự động biến một ứng dụng Spring MVC thành reactive. Nếu cả starter Servlet và WebFlux cùng có mặt, Spring Boot thường chọn Spring MVC theo mặc định. Khi đó, `SessionRepositoryFilter` vẫn là thành phần tích hợp session phù hợp. Cần hiểu rõ runtime application type trước khi chọn annotation, repository, filter và security configuration.
+The first step is determining which web stack the application actually runs. Adding `spring-boot-starter-webflux` to a build does not automatically turn a Spring MVC application into a reactive one. If both Servlet and WebFlux starters are present, Spring Boot normally selects Spring MVC by default. In that case, `SessionRepositoryFilter` remains the right session integration component. Understand the runtime application type before choosing annotations, repositories, filters, and security configuration.
 
-## 1. Hai cách tích hợp Spring Session
+## 1. Two ways to integrate Spring Session
 
-Spring Session thay thế nơi lưu trữ phiên mặc định bằng một repository có thể chia sẻ giữa các instance. Phần API mà ứng dụng nhìn thấy phụ thuộc web stack:
+Spring Session replaces default session storage with a repository shareable across instances. The API surface the application sees depends on the web stack:
 
-| Thành phần | Servlet | WebFlux |
+| Component | Servlet | WebFlux |
 | --- | --- | --- |
-| API phiên | `HttpSession` | `WebSession` |
+| Session API | `HttpSession` | `WebSession` |
 | Request context | `HttpServletRequest` / `HttpServletResponse` | `ServerWebExchange` |
-| Thành phần tích hợp chính | `SessionRepositoryFilter` | `WebSessionManager` và `WebSessionStore` |
+| Primary integration component | `SessionRepositoryFilter` | `WebSessionManager` and `WebSessionStore` |
 | Repository contract | `SessionRepository` | `ReactiveSessionRepository` |
-| Kiểu thao tác | Blocking/đồng bộ | Reactive, trả `Mono`/`Flux` |
-| Filter chain | Servlet `Filter` và `FilterChain` | `WebFilter` và `WebFilterChain` |
+| Operation model | Blocking/synchronous | Reactive, returning `Mono`/`Flux` |
+| Filter chain | Servlet `Filter` and `FilterChain` | `WebFilter` and `WebFilterChain` |
 | Spring Security | `SecurityFilterChain` | `SecurityWebFilterChain` |
-| Cookie/session ID | `HttpSessionIdResolver` và cookie serializer của Spring Session | `WebSessionIdResolver`, thường là `CookieWebSessionIdResolver` |
-| Kiểm thử HTTP | `MockMvc` và Servlet container | `WebTestClient` và reactive server |
+| Cookie/session ID | Spring Session's `HttpSessionIdResolver` and cookie serializer | `WebSessionIdResolver`, typically `CookieWebSessionIdResolver` |
+| HTTP testing | `MockMvc` and Servlet container | `WebTestClient` and reactive server |
 
-Hai cách tích hợp không phải hai tên gọi cho cùng một filter. `SessionRepositoryFilter` chỉ tham gia Servlet filter chain và bọc `HttpServletRequest`/`HttpServletResponse`. Trong WebFlux, session được lấy từ `ServerWebExchange` và quản lý bằng các thành phần reactive; không có Servlet filter chain để `SessionRepositoryFilter` can thiệp.
+The two integrations are not two names for the same filter. `SessionRepositoryFilter` only participates in the Servlet filter chain and wraps `HttpServletRequest`/`HttpServletResponse`. In WebFlux, sessions are retrieved from `ServerWebExchange` and managed by reactive components; there is no Servlet filter chain for `SessionRepositoryFilter` to intercept.
 
-## 2. Spring Boot chọn web stack nào?
+## 2. Which web stack does Spring Boot choose?
 
-Spring Boot quyết định loại web application từ các dependency và cấu hình runtime. Các trường hợp thường gặp:
+Spring Boot determines the web application type from dependencies and runtime configuration. Common cases:
 
-- Chỉ có Servlet web starter: ứng dụng thường chạy Spring MVC trên Servlet container.
-- Chỉ có WebFlux starter và reactive server phù hợp: ứng dụng thường chạy WebFlux.
-- Có cả `spring-boot-starter-web` và `spring-boot-starter-webflux`: Boot thường ưu tiên Spring MVC. WebFlux dependency có thể được thêm chỉ để dùng `WebClient`.
-- Muốn ép ứng dụng chạy reactive khi có nhiều dependency: có thể cấu hình `spring.main.web-application-type=reactive`, nhưng cần bảo đảm các thành phần và server thực sự tương thích với reactive stack.
+- Only Servlet web starter present: the application normally runs Spring MVC on a Servlet container.
+- Only WebFlux starter and an appropriate reactive server present: the application normally runs WebFlux.
+- Both `spring-boot-starter-web` and `spring-boot-starter-webflux` present: Boot typically prioritizes Spring MVC. The WebFlux dependency may have been added solely to use `WebClient`.
+- Wanting to force reactive execution when multiple dependencies are present: you can set `spring.main.web-application-type=reactive`, but ensure components and the server are actually compatible with the reactive stack.
 
-Ví dụ cấu hình application type:
+Example application type configuration:
 
 ```yaml
 spring:
@@ -39,38 +39,38 @@ spring:
     web-application-type: reactive
 ```
 
-Chỉ đặt giá trị `reactive` khi mục tiêu triển khai là WebFlux. Nếu ứng dụng cần Spring MVC, không ép reactive chỉ vì một service sử dụng `Mono` hoặc `WebClient`. Một ứng dụng MVC có thể gọi WebClient mà vẫn chạy trên Servlet stack; kiểu trả về của một service không tự quyết định loại server.
+Only set `reactive` when the deployment target is WebFlux. If the application needs Spring MVC, do not force reactive just because a service uses `Mono` or `WebClient`. An MVC application can call `WebClient` while still running on the Servlet stack; a service's return type does not by itself dictate the server type.
 
-Khi kiểm tra runtime, xem startup log, loại server được khởi tạo, các bean request/handler tương ứng và filter chain thực tế. Không chỉ nhìn vào dependency trong `pom.xml` hoặc `build.gradle` để kết luận ứng dụng là reactive.
+When checking at runtime, inspect startup logs, the server type initialized, the corresponding request/handler beans, and the active filter chain. Do not look only at dependencies in `pom.xml` or `build.gradle` to conclude an application is reactive.
 
-## 3. SessionRepositoryFilter thuộc Servlet stack
+## 3. SessionRepositoryFilter belongs to the Servlet stack
 
-Trong ứng dụng Servlet, `SessionRepositoryFilter` là Servlet `Filter`. Filter đọc session ID từ request thông qua resolver, tìm phiên trong `SessionRepository`, rồi bọc request và response để các thành phần phía sau sử dụng `HttpSession` như bình thường. Khi response hoàn tất, Spring Session lưu các thay đổi theo cấu hình repository.
+In a Servlet application, `SessionRepositoryFilter` is a Servlet `Filter`. The filter reads the session ID from the request via the resolver, looks up the session in `SessionRepository`, and wraps the request and response so downstream components use `HttpSession` as usual. When the response completes, Spring Session saves changes according to repository configuration.
 
-Luồng đơn giản:
+Simplified flow:
 
 ```mermaid
 flowchart TD
     A[HTTP request] --> B[Servlet container]
     B --> C[SessionRepositoryFilter]
-    C --> D[Đọc session ID và gọi SessionRepository]
-    D --> E[Redis hoặc JDBC]
+    C --> D[Read session ID and call SessionRepository]
+    D --> E[Redis or JDBC]
     E --> D
     D --> F[HttpServletRequest wrapper]
     F --> G[Spring Security FilterChainProxy]
     G --> H[DispatcherServlet / Spring MVC]
-    H --> I[Controller dùng HttpSession]
+    H --> I[Controller using HttpSession]
 ```
 
-Filter này cần chạy trước Spring Security và mọi filter khác có thể gọi `request.getSession()`. Nếu một filter đứng trước gọi `getSession()` khi request chưa được Spring Session bọc, nó có thể tạo hoặc sử dụng phiên của Servlet container thay vì phiên trong repository dùng chung.
+This filter must run before Spring Security and any other filter that may call `request.getSession()`. If an earlier filter calls `getSession()` before Spring Session wraps the request, it may create or use the Servlet container's session instead of the session in the shared repository.
 
-Spring Boot và Spring Session có thể tự đăng ký filter khi dependency và cấu hình phù hợp. Không tự tạo thêm `SessionRepositoryFilter` nếu auto-configuration đã tạo một filter. Hai filter quản lý cùng request có thể gây wrapper chồng nhau, session ID không nhất quán hoặc trạng thái phiên khó chẩn đoán.
+Spring Boot and Spring Session can auto-register the filter when appropriate dependencies and configuration are present. Do not register an extra `SessionRepositoryFilter` if auto-configuration already creates one. Two filters managing the same request can cause layered wrappers, inconsistent session IDs, or hard-to-diagnose session state.
 
-## 4. WebFlux dùng WebSessionManager và WebSessionStore
+## 4. WebFlux uses WebSessionManager and WebSessionStore
 
-Trong WebFlux, `ServerWebExchange` cung cấp `getSession()` trả về `Mono<WebSession>`. `WebSessionManager` chịu trách nhiệm lấy hoặc tạo phiên cho exchange. `WebSessionStore` là abstraction lưu trữ phiên; Spring Session kết nối nó với `ReactiveSessionRepository` để dữ liệu được lưu trong kho chia sẻ.
+In WebFlux, `ServerWebExchange` provides `getSession()` returning `Mono<WebSession>`. `WebSessionManager` is responsible for retrieving or creating a session for the exchange. `WebSessionStore` is the session storage abstraction; Spring Session connects it to `ReactiveSessionRepository` so data is stored in a shared store.
 
-Luồng đơn giản:
+Simplified flow:
 
 ```mermaid
 flowchart TD
@@ -87,20 +87,20 @@ flowchart TD
     I --> J[WebFlux handler / controller]
 ```
 
-Thành phần reactive không bọc Servlet request và cũng không tạo `HttpSession`. Controller truy cập phiên qua `exchange.getSession()` hoặc cơ chế argument resolution tương ứng. Các thao tác như đổi ID và invalidate trả publisher, nên phải được kết hợp vào reactive pipeline.
+Reactive components do not wrap Servlet requests and never create an `HttpSession`. Controllers access the session via `exchange.getSession()` or the corresponding argument resolution mechanism. Operations such as rotating IDs and invalidation return publishers, so they must be composed into the reactive pipeline.
 
-Không đăng ký `SessionRepositoryFilter` cho WebFlux. Không thêm `OncePerRequestFilter` Servlet để đọc `WebSession`. Nếu cần logic trước controller, dùng `WebFilter` và thao tác với `ServerWebExchange`.
+Do not register `SessionRepositoryFilter` for WebFlux. Do not add a Servlet `OncePerRequestFilter` to read `WebSession`. If you need logic before controllers, use a `WebFilter` and work with `ServerWebExchange`.
 
-## 5. Chọn annotation và repository đúng web stack
+## 5. Choosing annotations and repositories matching the web stack
 
-Spring Session Data Redis cung cấp cấu hình cho cả Servlet và WebFlux. Các annotation thường gặp có tên gần giống nhau nhưng phục vụ hai mô hình khác nhau:
+Spring Session Data Redis provides configuration for both Servlet and WebFlux. Common annotations have similar names yet serve two different models:
 
-| Cấu hình | Dùng cho | Repository/API tương ứng |
+| Configuration | Used for | Corresponding repository/API |
 | --- | --- | --- |
-| `@EnableRedisHttpSession` | Servlet | Repository Redis blocking cho `HttpSession` |
-| `@EnableRedisWebSession` | WebFlux | Repository Redis reactive cho `WebSession` |
+| `@EnableRedisHttpSession` | Servlet | Blocking Redis repository for `HttpSession` |
+| `@EnableRedisWebSession` | WebFlux | Reactive Redis repository for `WebSession` |
 
-Ví dụ cấu hình Servlet:
+Servlet configuration example:
 
 ```java
 @Configuration
@@ -109,7 +109,7 @@ class ServletSessionConfiguration {
 }
 ```
 
-Ví dụ cấu hình WebFlux:
+WebFlux configuration example:
 
 ```java
 @Configuration
@@ -118,15 +118,15 @@ class ReactiveSessionConfiguration {
 }
 ```
 
-Hai ví dụ là các lựa chọn thay thế theo web stack, không phải hai annotation nên bật cùng lúc trong một ứng dụng. Nếu cùng khai báo, ứng dụng có thể tạo các repository, manager hoặc filter không tương thích với loại request đang chạy.
+These two examples are stack-specific alternatives, not two annotations to enable together in the same application. Declaring both can cause the application to instantiate repositories, managers, or filters incompatible with the active request model.
 
-Với Spring Boot, auto-configuration có thể tự chọn cơ chế dựa trên web application type và dependency. Trước khi thêm annotation thủ công, kiểm tra xem Boot đã cấu hình repository và integration bean chưa. Nếu cần tự cấu hình, hãy dùng đúng annotation cho stack và tránh tạo thêm bean trùng.
+With Spring Boot, auto-configuration can automatically pick the mechanism based on web application type and dependencies. Before adding manual annotations, check whether Boot already configured the repository and integration beans. If manual configuration is needed, use the right annotation for the stack and avoid creating duplicate beans.
 
-## 6. Cấu hình Redis dùng chung nhưng connection/repository khác nhau
+## 6. Shared Redis configuration but different connections/repositories
 
-Hai stack có thể dùng cùng một Redis server, nhưng client API mà repository yêu cầu khác nhau. Servlet repository truyền thống dùng kết nối Redis theo kiểu blocking; WebFlux repository cần reactive Redis connection factory và thao tác reactive.
+Both stacks can share the same Redis server, yet the client API required by each repository differs. The traditional Servlet repository uses Redis connections synchronously/blockingly; the WebFlux repository requires a reactive Redis connection factory and reactive operations.
 
-Ví dụ cấu hình endpoint Redis trong Spring Boot 3:
+Example Redis endpoint configuration in Spring Boot 3:
 
 ```yaml
 spring:
@@ -143,33 +143,33 @@ spring:
       namespace: portal:sessions
 ```
 
-Property prefix và khả năng auto-configuration phụ thuộc phiên bản Spring Boot. Trong một ứng dụng WebFlux, cần xác nhận reactive Redis client/connection factory được tạo. Trong Servlet application, repository phải nhận connection factory tương thích với implementation blocking. Không giả định một `RedisConnectionFactory` bất kỳ có thể thay thế cho reactive factory.
+Property prefixes and auto-configuration capabilities depend on the Spring Boot version. In a WebFlux application, verify that a reactive Redis client/connection factory is created. In a Servlet application, the repository must receive a connection factory compatible with the blocking implementation. Never assume an arbitrary `RedisConnectionFactory` substitutes for a reactive factory.
 
-Tất cả instance của cùng một ứng dụng phải thống nhất Redis endpoint, namespace, serializer và session timeout. Nếu ứng dụng Servlet và WebFlux độc lập dùng chung Redis, nên đặt namespace riêng trừ khi có thiết kế chia sẻ phiên tương thích rõ ràng. Không chia sẻ cùng keyspace chỉ vì cả hai đều gọi dữ liệu là “session”; cấu trúc session và serialization có thể khác nhau.
+All instances of the same application must align on the Redis endpoint, namespace, serializer, and session timeout. If independent Servlet and WebFlux applications share a Redis server, use separate namespaces unless an explicitly compatible session-sharing design exists. Do not share the same keyspace merely because both call their data "session"; session structures and serialization may differ.
 
-## 7. Khác biệt giữa Servlet JDBC repository và WebFlux
+## 7. Differences between Servlet JDBC repository and WebFlux
 
-Spring Session JDBC truyền thống triển khai repository blocking cho Servlet session. JDBC driver thực hiện I/O đồng bộ; một truy vấn thường giữ thread cho tới khi database trả kết quả. Đây là mô hình phù hợp với Servlet request thread nhưng không phải reactive repository.
+Traditional Spring Session JDBC implements a blocking repository for Servlet sessions. JDBC drivers perform synchronous I/O; a query typically holds a thread until the database returns results. This fits Servlet request threads, but is not a reactive repository.
 
-WebFlux yêu cầu repository reactive cho session store để không chặn event loop. Việc gọi JDBC blocking trong controller reactive có thể làm giảm throughput và gây nghẽn event loop. Bọc lời gọi trong `Mono.just(...)` không biến nó thành non-blocking vì method blocking đã chạy trước khi publisher được tạo.
+WebFlux requires a reactive repository for the session store so the event loop is not blocked. Calling blocking JDBC in a reactive controller can reduce throughput and stall the event loop. Wrapping the call in `Mono.just(...)` does not make it non-blocking because the blocking method already ran before the publisher was constructed.
 
-Nếu ứng dụng WebFlux cần đọc một hệ thống legacy blocking, có thể cô lập lời gọi trên scheduler phù hợp, ví dụ `Schedulers.boundedElastic()`, nhưng điều đó chỉ chuyển việc chờ sang thread pool. Nó không biến Spring Session JDBC thành WebFlux session repository. Đối với session cốt lõi, ưu tiên repository reactive được hỗ trợ bởi Spring Session.
+If a WebFlux application must read from a legacy blocking system, you can isolate the call on an appropriate scheduler such as `Schedulers.boundedElastic()`, yet that merely shifts waiting to a thread pool. It does not turn Spring Session JDBC into a WebFlux session repository. For core sessions, prefer a reactive repository supported by Spring Session.
 
-## 8. Spring Security cũng phải theo đúng stack
+## 8. Spring Security must also follow the right stack
 
-Servlet và WebFlux có security filter chain riêng:
+Servlet and WebFlux have their own security filter chains:
 
 | Servlet | WebFlux |
 | --- | --- |
 | `SecurityFilterChain` | `SecurityWebFilterChain` |
-| `FilterChainProxy` | `WebFilterChainProxy` và `WebFilter` |
+| `FilterChainProxy` | `WebFilterChainProxy` and `WebFilter` |
 | `SecurityContextRepository` | `ServerSecurityContextRepository` |
 | `HttpSessionSecurityContextRepository` | `WebSessionServerSecurityContextRepository` |
 | `HttpSession` | `WebSession` |
 
-Trong Servlet, Spring Security có thể lưu `SecurityContext` vào `HttpSession`. Trong WebFlux, `WebSessionServerSecurityContextRepository` có thể lưu context vào `WebSession`. Một cấu hình bảo mật của Servlet không tự chuyển thành cấu hình reactive bằng cách đổi controller sang trả `Mono`.
+In Servlet, Spring Security can store `SecurityContext` in `HttpSession`. In WebFlux, `WebSessionServerSecurityContextRepository` can store the context in `WebSession`. A Servlet security configuration does not automatically become a reactive configuration just by changing controllers to return `Mono`.
 
-Ví dụ WebFlux security:
+WebFlux security example:
 
 ```java
 @Bean
@@ -183,71 +183,71 @@ SecurityWebFilterChain webFluxSecurity(ServerHttpSecurity http) {
 }
 ```
 
-Ví dụ Servlet security có dạng `SecurityFilterChain` nhận `HttpSecurity`. Không khai báo hai kiểu chain rồi mong chúng quản lý cùng một request pipeline. Hãy xác định loại application context và chọn đúng security DSL.
+Servlet security uses `SecurityFilterChain` accepting `HttpSecurity`. Do not declare both chain types and expect them to manage the same request pipeline. Identify the application context type and choose the right security DSL.
 
-## 9. Cookie và resolver phụ thuộc stack
+## 9. Cookies and resolvers depend on the stack
 
-Servlet Spring Session thường dùng `HttpSessionIdResolver` và `CookieSerializer` để đọc/ghi session ID. WebFlux dùng `WebSessionIdResolver`, thường là `CookieWebSessionIdResolver`. Hai resolver có API và cách cấu hình khác nhau.
+Servlet Spring Session typically uses `HttpSessionIdResolver` and `CookieSerializer` to read/write session IDs. WebFlux uses `WebSessionIdResolver`, typically `CookieWebSessionIdResolver`. The two resolvers have different APIs and configuration styles.
 
-Trong cả hai trường hợp, cookie session nên được bảo vệ bằng `HttpOnly`, `Secure` và `SameSite` phù hợp. Nếu TLS kết thúc ở reverse proxy, ứng dụng cần nhận biết đúng scheme hoặc cấu hình cookie secure tường minh. Chỉ tin forwarded headers do proxy tin cậy ghi lại; không cho client tùy ý điều khiển scheme hoặc host mà backend sử dụng.
+In both cases, session cookies should be protected with appropriate `HttpOnly`, `Secure`, and `SameSite` settings. If TLS terminates at a reverse proxy, the application must recognize the right scheme or explicitly configure secure cookies. Only trust forwarded headers rewritten by trusted proxies; do not let arbitrary clients dictate the scheme or host used by the backend.
 
-Không dùng session ID trong URL hoặc log. Cookie chỉ mang định danh; dữ liệu phiên được lưu ở repository. Nếu trình duyệt không gửi lại cookie, kiểm tra domain, path, `Secure`, `SameSite`, HTTPS và proxy trước khi kết luận repository mất dữ liệu.
+Do not put session IDs in URLs or logs. Cookies carry only the identifier; session data lives in the repository. If the browser does not send the cookie back, check domain, path, `Secure`, `SameSite`, HTTPS, and proxies before concluding the repository lost data.
 
-## 10. Cách nhận biết cấu hình nhầm
+## 10. How to spot misconfiguration
 
-Các dấu hiệu sau thường chỉ ra ứng dụng đang trộn hai stack:
+The following symptoms typically indicate an application is mixing the two stacks:
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| `SessionRepositoryFilter` không xuất hiện trong ứng dụng WebFlux | Đang mong đợi Servlet filter trong reactive pipeline | Kiểm tra application type và dùng WebSession integration |
-| Controller WebFlux không có `HttpServletRequest` | Đang dùng API Servlet trong reactive controller | Dùng `ServerWebExchange` và `WebSession` |
-| `HttpSession` lưu được ở node A nhưng node B không đọc được | Filter/repository hoặc namespace không thống nhất | Kiểm tra đúng Servlet repository, filter order và Redis namespace |
-| WebFlux event loop bị chặn | Gọi JDBC/Redis blocking hoặc `.block()` | Dùng reactive repository/client và trả publisher |
-| Security context mất ở request tiếp theo | Dùng sai security chain/repository | Kiểm tra `SecurityContextRepository` hay `ServerSecurityContextRepository` |
-| Cookie được phát nhưng request sau không gửi lại | Resolver/cookie policy không phù hợp | Kiểm tra `HttpSessionIdResolver` hoặc `WebSessionIdResolver`, path/domain/SameSite/Secure |
-| Cả hai loại session config cùng được khởi tạo | Annotation hoặc auto-configuration bị chồng | Kiểm tra bean repository, manager và filter thực tế |
+| `SessionRepositoryFilter` does not appear in a WebFlux app | Expecting a Servlet filter in a reactive pipeline | Check application type and use `WebSession` integration |
+| WebFlux controller lacks `HttpServletRequest` | Using Servlet APIs in a reactive controller | Use `ServerWebExchange` and `WebSession` |
+| `HttpSession` saves on node A but node B cannot read it | Mismatched filter/repository or namespace | Check the right Servlet repository, filter order, and Redis namespace |
+| WebFlux event loop is blocked | Calling blocking JDBC/Redis or `.block()` | Use a reactive repository/client and return publishers |
+| Security context lost on next request | Wrong security chain/repository used | Check `SecurityContextRepository` vs. `ServerSecurityContextRepository` |
+| Cookie is issued but next request does not send it back | Mismatched resolver/cookie policy | Inspect `HttpSessionIdResolver` or `WebSessionIdResolver`, path/domain/`SameSite`/`Secure` |
+| Both types of session config initialize together | Overlapping annotations or auto-configuration | Inspect actual repository, manager, and filter beans |
 
-Một lỗi thường gặp là thêm WebFlux dependency vào ứng dụng MVC chỉ để dùng `WebClient`, rồi bật `@EnableRedisWebSession`. Nếu Boot vẫn chạy MVC, request thật vẫn đi qua Servlet stack và cấu hình reactive session không thay thế `SessionRepositoryFilter`. Ngược lại, khi ứng dụng chạy WebFlux, bật `@EnableRedisHttpSession` không tạo ra WebSession reactive.
+A common mistake is adding a WebFlux dependency to an MVC application solely to use `WebClient`, and then enabling `@EnableRedisWebSession`. If Boot still runs MVC, real requests keep flowing through the Servlet stack and reactive session configuration does not replace `SessionRepositoryFilter`. Conversely, when an application runs WebFlux, enabling `@EnableRedisHttpSession` does not produce a reactive `WebSession`.
 
-## 11. Kiểm thử theo đúng runtime
+## 11. Testing for the right runtime
 
-Không dùng một bộ kiểm thử để suy ra cả hai integration. Kiểm thử cần chạy trong đúng loại server và xác minh cả session ID, dữ liệu lưu trữ lẫn request kế tiếp.
+Do not use a single test suite to extrapolate both integrations. Tests must run against the right server type and verify session IDs, stored data, and follow-up requests.
 
-| Mục kiểm thử | Servlet | WebFlux |
+| Test item | Servlet | WebFlux |
 | --- | --- | --- |
-| Công cụ HTTP | `MockMvc` hoặc embedded Servlet container | `WebTestClient` hoặc reactive server |
+| HTTP tool | `MockMvc` or embedded Servlet container | `WebTestClient` or reactive server |
 | Session API | `HttpSession` | `WebSession` |
-| Kiểm tra filter/chain | `SessionRepositoryFilter` và `SecurityFilterChain` | `WebSessionManager`/store và `SecurityWebFilterChain` |
-| Repository | `SessionRepository` blocking | `ReactiveSessionRepository` |
-| Kiểm tra nhiều instance | Cookie từ node A gửi tới node B | Cookie từ node A gửi tới node B |
-| Logout | Invalidate `HttpSession` và xóa cookie | Reactive `WebSession.invalidate()` và resolver xử lý ID |
+| Filter/chain verification | `SessionRepositoryFilter` and `SecurityFilterChain` | `WebSessionManager`/store and `SecurityWebFilterChain` |
+| Repository | Blocking `SessionRepository` | `ReactiveSessionRepository` |
+| Multi-instance test | Cookie from node A sent to node B | Cookie from node A sent to node B |
+| Logout | Invalidate `HttpSession` and clear cookie | Reactive `WebSession.invalidate()` and resolver clears ID |
 
-Các tình huống cần có:
+Scenarios to cover:
 
-1. Request đầu không có cookie và chưa cần tạo session.
-2. Ghi thuộc tính phiên, nhận cookie session ID và gửi cookie ở request kế tiếp.
-3. Đăng nhập và xác minh security context được khôi phục ở request sau.
-4. Đổi session ID sau xác thực, xác minh ID cũ không còn dùng cho phiên đã xác thực.
-5. Logout và gửi lại cookie cũ để xác nhận server đã thu hồi phiên.
-6. Gửi request tới instance khác dùng cùng Redis repository/namespace.
-7. Kiểm tra timeout và lỗi kết nối repository.
-8. Với WebFlux, xác minh không có blocking I/O trên event loop.
+1. Initial request has no cookie and does not yet need to create a session.
+2. Writing a session attribute, receiving the session ID cookie, and sending it on the next request.
+3. Logging in and verifying the security context is restored on subsequent requests.
+4. Rotating the session ID after authentication and verifying the old ID no longer works for the authenticated session.
+5. Logging out and resending the old cookie to confirm the server revoked the session.
+6. Sending requests to another instance sharing the same Redis repository/namespace.
+7. Testing timeouts and repository connection errors.
+8. For WebFlux, verifying there is no blocking I/O on the event loop.
 
-Trong kiểm thử tích hợp, dùng Redis thật hoặc Testcontainers để xác minh serialization, TTL và chia sẻ phiên. Mock repository hữu ích cho service unit test nhưng không chứng minh filter, cookie resolver hoặc runtime web stack được cấu hình đúng.
+In integration tests, use a real Redis instance or Testcontainers to verify serialization, TTL, and session sharing. Mock repositories help with service unit tests, but do not prove filters, cookie resolvers, or the runtime web stack are configured properly.
 
-## 12. Quy trình chọn cấu hình đúng
+## 12. Workflow for choosing the right configuration
 
-1. Xác định ứng dụng thực sự chạy Servlet hay WebFlux qua dependency, Boot application type và server được khởi tạo.
-2. Nếu là Servlet, dùng `HttpSession`, `SessionRepositoryFilter`, repository blocking và `@EnableRedisHttpSession` hoặc auto-configuration tương ứng.
-3. Nếu là WebFlux, dùng `WebSession`, `WebSessionManager`/`WebSessionStore`, repository reactive và `@EnableRedisWebSession` hoặc auto-configuration tương ứng.
-4. Chọn đúng Redis connection factory/client và cấu hình namespace, timeout, serializer đồng nhất trên các instance.
-5. Cấu hình security chain và security context repository đúng web stack.
-6. Cấu hình cookie/session ID resolver tương ứng, kiểm tra HTTPS và reverse proxy.
-7. Tránh khai báo đồng thời Servlet filter và WebFlux session manager cho cùng runtime; không tạo bean repository trùng.
-8. Kiểm thử login, persistence, đổi ID, logout, timeout và nhiều instance bằng công cụ đúng stack.
+1. Determine whether the application actually runs Servlet or WebFlux via dependencies, Boot application type, and the initialized server.
+2. If Servlet, use `HttpSession`, `SessionRepositoryFilter`, a blocking repository, and `@EnableRedisHttpSession` or the corresponding auto-configuration.
+3. If WebFlux, use `WebSession`, `WebSessionManager`/`WebSessionStore`, a reactive repository, and `@EnableRedisWebSession` or the corresponding auto-configuration.
+4. Choose the right Redis connection factory/client and align namespace, timeout, and serializer across all instances.
+5. Configure the security chain and security context repository matching the web stack.
+6. Configure the corresponding cookie/session ID resolver and verify HTTPS and reverse proxies.
+7. Avoid simultaneously declaring a Servlet filter and a WebFlux session manager for the same runtime; avoid duplicate repository beans.
+8. Test login, persistence, ID rotation, logout, timeout, and multiple instances using stack-appropriate tools.
 
-## 13. Kết luận kiến trúc
+## 13. Architectural conclusion
 
-`SessionRepositoryFilter` là cầu nối của Spring Session với Servlet `HttpSession`; nó không phải thành phần chung cho mọi ứng dụng Spring. WebFlux quản lý `WebSession` qua `WebSessionManager`, `WebSessionStore` và repository reactive. Redis có thể là kho dữ liệu dùng chung cho cả hai mô hình, nhưng client API, repository, cookie resolver, security chain và cách xử lý request phải tương thích với web stack.
+`SessionRepositoryFilter` is Spring Session's bridge to Servlet `HttpSession`; it is not a universal component for every Spring application. WebFlux manages `WebSession` through `WebSessionManager`, `WebSessionStore`, and reactive repositories. Redis can serve as a shared data store for both models, but client APIs, repositories, cookie resolvers, security chains, and request handling must align with the web stack.
 
-Khi phân biệt rõ runtime Servlet và WebFlux, ứng dụng tránh được lỗi cấu hình chồng chéo, session không được chia sẻ và blocking event loop. Với Spring Session, chọn đúng cơ chế tích hợp từ đầu là điều kiện để dữ liệu phiên, cookie và trạng thái xác thực hoạt động nhất quán giữa nhiều instance.
+By clearly distinguishing Servlet and WebFlux runtimes, applications avoid overlapping configuration errors, unshared sessions, and event-loop blocking. With Spring Session, choosing the right integration mechanism from the start is essential for session data, cookies, and authentication state to behave consistently across multiple instances.

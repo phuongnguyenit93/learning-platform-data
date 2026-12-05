@@ -1,157 +1,157 @@
-# Điều chỉnh queue capacity khi mở rộng Spring Batch
+# Tuning Queue Capacity When Scaling Spring Batch
 
-## 1. Queue capacity ảnh hưởng đến batch job như thế nào?
+## 1. How does queue capacity affect a batch job?
 
-Trong module **SPRING_BATCH_SCALING_OPERATIONS**, chúng ta mở rộng Spring Batch cho workload lớn bằng multi-threaded step, parallel steps, partitioning và các mô hình phân tán. Khi tăng số tác vụ xử lý đồng thời, một quyết định quan trọng là **bao nhiêu công việc được phép chờ trong hàng đợi** trước khi hệ thống phải giảm tốc độ nhận việc hoặc từ chối tác vụ.
+In the **SPRING_BATCH_SCALING_OPERATIONS** module, we scale Spring Batch for large workloads using multi-threaded steps, parallel steps, partitioning, and distributed models. As concurrent task execution grows, a critical decision is **how much work is allowed to wait in a queue** before the system must slow down intake or reject tasks.
 
-**Queue capacity** là giới hạn số **task đang chờ** bên trong một executor có hàng đợi. Nó khác với số thread đang thực thi, số partition được tạo, số item trong chunk và số message tồn đọng ở broker. Nếu queue quá lớn, hệ thống có thể nhận nhiều việc hơn khả năng hoàn thành, làm thời gian chờ và bộ nhớ tăng. Nếu queue quá nhỏ, những đợt tải đột biến có thể tạo ra nhiều lần từ chối task, dù chỉ cần thêm một lượng đệm hợp lý.
+**Queue capacity** limits the number of **waiting tasks** inside a queue-backed executor. It differs from active executing threads, created partitions, items in a chunk, and queued broker messages. If the queue is too large, the system accepts more work than it can finish, increasing wait time and memory usage. If the queue is too small, short load bursts trigger frequent task rejections even when a modest buffer would have sufficed.
 
-Mục tiêu của bài học:
+Lesson objectives:
 
-- Hiểu mối quan hệ giữa **core pool size**, **max pool size**, **queue capacity** và chính sách khi executor đầy.
-- Chọn queue capacity phù hợp với mức đồng thời thực tế, RAM, JDBC connection pool và hệ thống phía sau.
-- Phân biệt queue của executor với queue của message broker hoặc số partition trong Spring Batch.
-- Quan sát độ sâu hàng đợi, thời gian chờ, throughput và tín hiệu bão hòa để điều chỉnh có cơ sở.
-- Kiểm thử backpressure, lỗi quá tải và restart mà vẫn bảo đảm tính đúng đắn của dữ liệu.
+- Understand the relationship among **core pool size**, **max pool size**, **queue capacity**, and full-executor policies.
+- Choose a queue capacity aligned with real concurrency, RAM, the JDBC connection pool, and downstream systems.
+- Distinguish executor queues from message broker queues and partition counts in Spring Batch.
+- Observe queue depth, wait times, throughput, and saturation signals to tune on solid evidence.
+- Test backpressure, overload failures, and restarts while guaranteeing data correctness.
 
-## 2. Cơ chế queue trong ThreadPoolTaskExecutor
+## 2. Queue mechanics in ThreadPoolTaskExecutor
 
-Một lựa chọn phổ biến cho Spring Batch là **ThreadPoolTaskExecutor** của Spring Framework. Executor này sử dụng cơ chế quản lý thread của Java. Khi có task mới được gửi đến, cách xử lý cơ bản của thread pool là:
+A common choice in Spring Batch is Spring Framework's **ThreadPoolTaskExecutor**. This executor relies on Java's thread pool mechanics. When a new task arrives, the basic thread pool dispatch order is:
 
-1. Nếu số worker hiện có ít hơn **corePoolSize**, tạo worker mới để chạy task.
-2. Khi đã đủ core worker, thử đưa task vào queue.
-3. Nếu queue đầy, thử tạo worker bổ sung cho đến **maxPoolSize**.
-4. Nếu không còn khả năng tạo worker và queue cũng đầy, áp dụng **RejectedExecutionHandler**.
+1. If current workers are fewer than **corePoolSize**, spawn a new worker to run the task.
+2. Once core workers are full, attempt to enqueue the task.
+3. If the queue is full, attempt to spawn additional workers up to **maxPoolSize**.
+4. If no more workers can be spawned and the queue is also full, invoke **RejectedExecutionHandler**.
 
-Đây là thứ tự quan trọng: **queue còn chỗ thường được ưu tiên trước khi executor tăng từ corePoolSize lên maxPoolSize**. Vì vậy cấu hình maxPoolSize lớn không bảo đảm executor sẽ chủ động dùng nhiều thread. Queue càng lớn, việc tăng thread vượt mức core càng có thể xảy ra muộn.
+This order is crucial: **available queue space is usually filled before the executor scales from `corePoolSize` up to `maxPoolSize`**. Consequently, setting a large `maxPoolSize` does not guarantee the executor will eagerly spawn more threads. The larger the queue, the later scaling beyond core occurs.
 
 ~~~mermaid
 flowchart TD
-    A[Task mới] --> B{Worker ít hơn core?}
-    B -->|Có| C[Tạo worker, chạy task]
-    B -->|Không| D{Queue còn chỗ?}
-    D -->|Có| E[Đưa task vào queue]
-    D -->|Không| F{Worker ít hơn max?}
-    F -->|Có| G[Tạo worker bổ sung]
-    F -->|Không| H[Áp dụng rejection policy]
+    A[New task] --> B{Workers < core?}
+    B -->|Yes| C[Spawn worker, run task]
+    B -->|No| D{Queue has space?}
+    D -->|Yes| E[Enqueue task]
+    D -->|No| F{Workers < max?}
+    F -->|Yes| G[Spawn extra worker]
+    F -->|No| H[Apply rejection policy]
 ~~~
 
-### 2.1. Ví dụ thứ tự sử dụng tài nguyên
+### 2.1. Resource usage order example
 
-Giả sử executor có **corePoolSize = 4**, **maxPoolSize = 8** và **queueCapacity = 16**. Nếu 25 task được gửi gần như cùng lúc và chưa có task nào hoàn thành:
+Suppose an executor has **corePoolSize = 4**, **maxPoolSize = 8**, and **queueCapacity = 16**. If 25 tasks arrive nearly simultaneously before any finishes:
 
-| Nhóm task | Executor xử lý ra sao? |
+| Task batch | How the executor handles it |
 |---|---|
-| 1–4 | Tạo bốn core worker để chạy |
-| 5–20 | Đưa 16 task vào hàng đợi |
-| 21–24 | Tạo thêm bốn worker vì queue đã đầy |
-| 25 | Áp dụng chính sách rejection vì cả pool và queue đã chạm giới hạn |
+| 1–4 | Spawns four core workers to execute them |
+| 5–20 | Places 16 tasks into the queue |
+| 21–24 | Spawns four additional workers because the queue is full |
+| 25 | Applies the rejection policy because both pool and queue hit capacity |
 
-Đây là ví dụ lý tưởng hóa để hiểu quy tắc; trong thực tế task có thể hoàn thành ngay trong lúc các task khác được gửi vào, nên các con số quan sát tại một thời điểm có thể khác.
+This is an idealized illustration to clarify the rule; in practice tasks finish while others arrive, so instantaneous observations can differ.
 
-### 2.2. Queue capacity bằng 0, dương hoặc rất lớn
+### 2.2. Queue capacity of zero, positive, or very large
 
-Với ThreadPoolTaskExecutor, queueCapacity dương tạo hàng đợi **LinkedBlockingQueue** có sức chứa hữu hạn. Giá trị **0** tạo cơ chế **SynchronousQueue**, nghĩa là không giữ task chờ trong queue; task phải được bàn giao trực tiếp cho worker hoặc executor tạo worker mới nếu còn khả năng. Nên dùng giá trị 0 một cách có chủ đích, không coi đó là cách tăng throughput mặc định.
+In `ThreadPoolTaskExecutor`, a positive `queueCapacity` creates a bounded **LinkedBlockingQueue**. A value of **0** uses a **SynchronousQueue**, meaning zero waiting tasks are buffered; each task must hand off directly to an idle worker or trigger spawning a new worker if capacity remains. Use 0 deliberately rather than treating it as a default throughput booster.
 
-| Cấu hình | Hành vi chủ yếu | Đánh đổi |
+| Configuration | Primary behavior | Trade-off |
 |---|---|---|
-| queueCapacity = 0 | Không đệm task trong queue; có thể tăng worker từ core lên max sớm hơn | Dễ chạm max và rejection khi task đến theo đợt |
-| Queue nhỏ, có giới hạn | Hấp thụ một phần burst; mở thêm worker khi queue đầy | Cần điều chỉnh theo tốc độ xử lý và tài nguyên phía sau |
-| Queue lớn | Nhận nhiều task chờ, giảm rejection trong ngắn hạn | Tăng thời gian chờ, bộ nhớ và nguy cơ che giấu quá tải |
-| Queue không giới hạn hoặc quá lớn so với tải | Task có thể tích lũy kéo dài | maxPoolSize gần như không phát huy tác dụng trước khi backlog rất lớn |
+| queueCapacity = 0 | No task buffering in queue; scales workers from core to max sooner | Easily hits max and rejections on bursty arrivals |
+| Small bounded queue | Absorbs moderate bursts; spawns extra workers when full | Must be tuned to processing speed and downstream limits |
+| Large queue | Accepts many queued tasks, cutting short-term rejections | Inflates wait times, memory, and risk of hiding overload |
+| Unbounded or oversized queue vs. load | Tasks accumulate indefinitely | `maxPoolSize` rarely activates until backlog is huge |
 
-**Không nhầm capacity với lượng dữ liệu.** Queue capacity = 16 nghĩa là giữ tối đa 16 **Runnable/task** chờ trong executor đó. Một task có thể tham chiếu nhiều object, dữ liệu đệm hoặc trạng thái xử lý. Số item thực tế nằm trong bộ nhớ phụ thuộc cách reader, processor, writer và cơ chế lên lịch task hoạt động.
+**Do not confuse capacity with data volume.** `queueCapacity = 16` means holding at most 16 waiting **Runnables/tasks** in that executor. Each task can reference multiple objects, buffers, or processing state. Actual items resident in memory depend on how readers, processors, writers, and task scheduling operate.
 
-## 3. Queue trong từng kiến trúc Spring Batch
+## 3. Queues across Spring Batch scaling architectures
 
-Tùy kiểu scaling, queue có thể nằm ở nhiều vị trí và mỗi vị trí có giới hạn riêng:
+Depending on the scaling model, queues sit in different places with separate limits:
 
-| Kiến trúc | Queue cần quan sát | Điều cần phân biệt |
+| Architecture | Queue to observe | Key distinction |
 |---|---|---|
-| **Multi-threaded step** | Queue của TaskExecutor nhận các tác vụ xử lý chunk/repeat | Số thread đang xử lý thực tế có thể còn bị giới hạn bởi cấu hình Step, version Spring Batch và khả năng reader/writer |
-| **Parallel steps** | Queue của executor dùng để chạy các flow/step đồng thời | Mỗi step có thể lại sở hữu pool riêng; phải tính tổng số task và connection |
-| **Local partitioning** | Queue của executor dùng cho worker StepExecution | gridSize là số partition được chia, không đồng nghĩa bằng số partition đang chạy |
-| **Remote partitioning** | Queue hoặc broker giữa manager và worker, cùng executor ở mỗi worker | Cần theo dõi consumer concurrency, prefetch, in-flight và tổng connection trên nhiều JVM |
-| **Remote chunking** | Broker backlog, số message đang xử lý, worker concurrency | Queue capacity của executor cục bộ không trực tiếp giới hạn lượng message broker có thể tích lũy |
+| **Multi-threaded step** | Queue of `TaskExecutor` receiving chunk/repeat tasks | Actual concurrent threads may still be bounded by Step settings, Spring Batch version, and reader/writer capability |
+| **Parallel steps** | Queue of executor running concurrent flows/steps | Each step may own a separate pool; sum total tasks and connections |
+| **Local partitioning** | Queue of executor running worker `StepExecution`s | `gridSize` is the partition split count, not active running partitions |
+| **Remote partitioning** | Broker/queue between manager and workers, plus each worker's executor | Monitor consumer concurrency, prefetch, in-flight work, and total connections across JVMs |
+| **Remote chunking** | Broker backlog, in-flight messages, worker concurrency | Local executor `queueCapacity` does not directly cap broker message accumulation |
 
-Ví dụ, manager tạo 100 partition và một executor có 8 worker, queue capacity 16. Điều này không có nghĩa tất cả 100 partition chạy đồng thời. Khả năng nộp task, việc xếp hàng và chính sách từ chối có thể phụ thuộc vào cách manager triển khai partition handler. Hãy đo **active worker**, **số task queued** và **trạng thái StepExecution**, không chỉ đếm partition.
+For instance, a manager creates 100 partitions with an 8-worker executor and queue capacity 16. That does not mean all 100 partitions run simultaneously. Task submission, queuing, and rejection behavior depend on the manager's partition handler implementation. Measure **active workers**, **queued task count**, and **`StepExecution` states**, not merely partition counts.
 
-Một số phiên bản Spring Batch có cơ chế giới hạn concurrency ở tầng Step, bên cạnh giới hạn của TaskExecutor; API điều tiết này cũng thay đổi giữa các phiên bản. Trước khi giải thích vì sao 8 thread được cấu hình mà chỉ 4 thread hoạt động, cần kiểm tra chính xác **phiên bản Spring Batch đang chạy** và cơ chế nộp công việc của Step.
+Some Spring Batch versions enforce step-level concurrency throttling alongside `TaskExecutor` limits; throttling APIs also vary across releases. Before explaining why 8 configured threads only keep 4 busy, inspect the exact **Spring Batch version** and the Step's task-submission mechanics.
 
-## 4. Queue không tạo thêm năng lực xử lý
+## 4. Queues do not create extra processing capacity
 
-Queue chỉ **dịch chuyển công việc sang thời gian chờ**. Khi tốc độ task đến cao hơn tốc độ xử lý duy trì được, backlog sẽ tăng cho đến khi công việc giảm, worker mạnh hơn hoặc cơ chế giới hạn đầu vào tác động.
+A queue merely **shifts excess work into wait time**. Whenever arrival rate exceeds sustainable completion rate, backlog grows until arrivals slow, workers get faster, or admission control intervenes.
 
-Gọi:
+Let:
 
-- **λ (lambda):** số task được gửi đến mỗi giây.
-- **μ (mu):** số task có thể được xử lý xong mỗi giây trong điều kiện hệ thống hiện tại.
-- **Q:** giới hạn số task chờ trong queue.
-- **Wq:** thời gian task phải đợi trong queue.
+- **λ (lambda):** tasks submitted per second.
+- **μ (mu):** tasks completed per second under current system conditions.
+- **Q:** maximum waiting tasks in the queue.
+- **Wq:** time a task waits in the queue.
 
-Khi tải tạm thời giữ ở mức λ lớn hơn μ, backlog có thể tăng gần đúng:
+During a temporary burst where λ exceeds μ, backlog grows roughly as:
 
 ~~~text
-Backlog tăng thêm ≈ (λ - μ) × thời gian burst
+Additional backlog ≈ (λ - μ) × burst duration
 
-Queue capacity cần cho burst
-    ≈ max(0, (λ - μ) × thời gian burst)
-       + biên dự phòng hợp lý
+Queue capacity needed for burst
+    ≈ max(0, (λ - μ) × burst duration)
+       + reasonable safety margin
 ~~~
 
-Chẳng hạn hệ thống xử lý bền vững 20 task/giây nhưng trong 2 giây có 35 task/giây gửi đến. Nếu không thay đổi năng lực worker, lượng việc phát sinh thêm là khoảng **30 task**. Queue capacity 32 có thể đệm được phần lớn burst đó trong mô hình đơn giản. Tuy nhiên, executor có thể mở thêm worker sau khi queue đầy và một số task có độ dài khác nhau; vì vậy phép tính chỉ dùng để chọn các giá trị cần benchmark.
+For example, the system sustains 20 tasks/second while a 2-second burst submits 35 tasks/second. Without changing worker throughput, excess work generated is roughly **30 tasks**. A queue capacity of 32 buffers most of that burst in this simple model. However, the executor may spawn extra workers once the queue fills and task durations vary, so this math only narrows down values to benchmark.
 
-Trong trạng thái ổn định, định luật Little biểu diễn quan hệ trung bình giữa số task chờ và thời gian chờ:
+In steady state, Little's law expresses the average relationship between waiting tasks and wait time:
 
 ~~~text
-Lq = λ hiệu dụng × Wq
+Lq = effective λ × Wq
 
-Lq: số task chờ trung bình
-λ hiệu dụng: throughput task rời hàng đợi trong hệ ổn định
-Wq: thời gian chờ trung bình của task
+Lq: average queued tasks
+effective λ: throughput of tasks leaving the queue in steady state
+Wq: average queue wait time per task
 ~~~
 
-Nếu backlog trung bình 40 task và throughput thực tế 20 task/giây, thời gian chờ trung bình có thể xấp xỉ 2 giây khi các giả định ổn định phù hợp. Queue capacity lớn hơn không làm 2 giây ấy tự biến mất; nó có thể chỉ cho phép nhiều task tiếp tục chờ lâu hơn.
+If average backlog is 40 tasks and actual throughput is 20 tasks/second, average wait time is roughly 2 seconds when steady-state assumptions hold. A larger queue capacity will not make those 2 seconds vanish; it simply allows even more tasks to wait longer.
 
-### 4.1. Bộ nhớ và độ trễ
+### 4.1. Memory and latency
 
-Ước lượng tác động đến heap:
+Estimating heap impact:
 
 ~~~text
-RAM dùng bởi queue ≈ số task đang chờ × lượng bộ nhớ giữ bởi một task
-                      + overhead của cấu trúc queue
+RAM used by queue ≈ waiting tasks × memory retained per task
+                     + queue data-structure overhead
 ~~~
 
-Không thể thay thế lượng bộ nhớ giữ bởi một task bằng chunkSize × itemSize trong mọi triển khai. Có trường hợp task chưa đọc item, cũng có trường hợp task giữ sẵn dữ liệu hoặc closure tham chiếu đến object lớn. Dùng heap profile/GC metric và đo số task chờ thực tế để xác định.
+You cannot substitute `chunkSize × itemSize` for memory retained per task in every implementation. Sometimes a task has not read items yet; other times it holds pre-loaded data or closures referencing large objects. Use heap profiles/GC metrics and live queued task counts to measure.
 
-Queue lớn còn có thể tạo độ trễ “ẩn”: request nộp task thành công tức thời nhưng task bắt đầu chạy rất muộn. Nếu timeout chỉ tính từ khi task bắt đầu chạy, các metric thông thường có thể bỏ sót thời gian nằm trong queue. Nên đo cả **queue wait time** và **execution time**.
+Large queues also hide "silent" latency: task submission succeeds immediately while execution starts much later. If timeouts only measure from execution start, standard metrics miss queue wait time. Measure both **queue wait time** and **execution time**.
 
-## 5. Chọn giá trị theo nút thắt thực tế
+## 5. Choosing values from the real bottleneck
 
-Trước khi tăng queue capacity, xác định tốc độ tiêu thụ bị giới hạn bởi đâu:
+Before growing queue capacity, determine what limits consumption rate:
 
-| Nút thắt | Dấu hiệu | Cách tiếp cận |
+| Bottleneck | Symptoms | Approach |
 |---|---|---|
-| CPU | CPU cao kéo dài, runnable threads nhiều, thêm worker không tăng throughput | Giới hạn worker phù hợp CPU quota; queue chỉ đệm burst ngắn |
-| Heap/GC | Queue tăng cùng heap, GC pause tăng, có nguy cơ OOM | Giảm queue, giảm dữ liệu giữ mỗi task/chunk và kiểm tra object retention |
-| JDBC pool | active connections sát max, pending/timeout tăng | Giới hạn giao dịch đồng thời, giảm thời gian giữ connection, xem DB trước khi tăng pool |
-| Database | DB CPU/IO/lock wait cao, rollback tăng | Tối ưu câu lệnh/transaction và giảm áp lực ghi; queue lớn không khắc phục database chậm |
-| API/broker | Request 429/timeout, lag và retry tăng | Giới hạn rate, backoff có kiểm soát, consumer concurrency/prefetch phù hợp |
-| I/O file | Disk latency, I/O wait và số handle cao | Điều chỉnh tốc độ đọc/ghi, batch size, tài nguyên I/O và cách đóng tài nguyên |
+| CPU | Sustained high CPU, many runnable threads, adding workers yields no throughput gain | Cap workers to CPU quota; size queue only for brief bursts |
+| Heap/GC | Queue grows alongside heap, GC pauses climb, OOM risk | Shrink queue, cut per-task/chunk retention, check object retention |
+| JDBC pool | Active connections near max, pending/timeouts climb | Cap concurrent transactions, shorten connection hold time, check DB before growing pool |
+| Database | High DB CPU/IO/lock waits, rising rollbacks | Tune SQL/transactions and lower write pressure; big queues cannot fix a slow DB |
+| API/broker | HTTP 429/timeouts, growing lag and retries | Apply rate limits, controlled backoff, right-sized consumer concurrency/prefetch |
+| File I/O | High disk latency, I/O wait, and open handles | Adjust read/write pacing, batch sizes, I/O resources, and handle cleanup |
 
-Một executor dùng cùng datasource với JobRepository cần chừa connection cho metadata và các hoạt động quản trị job. Với nhiều instance, năng lực database phải chịu **tổng** connection và tổng concurrency, không chỉ một executor. Nếu một writer gây transaction dài, tăng maxPoolSize từ 8 lên 32 và queue capacity từ 16 lên 1000 có thể tạo thêm chờ, lock và retry, khiến batch chậm hơn.
+An executor sharing a datasource with `JobRepository` must leave connection headroom for metadata and job control. Across multiple instances, database capacity must handle the **sum** of connections and concurrency, not just one executor. If a writer causes long transactions, raising `maxPoolSize` from 8 to 32 and queue capacity from 16 to 1000 adds waiting, locks, and retries, slowing the batch job down.
 
-### Quy tắc chọn giá trị ban đầu
+### Initial sizing steps
 
-1. Xác định throughput mục tiêu, tốc độ task đến trong khoảng tăng đột biến và mức concurrency thực tế mà downstream chịu được.
-2. Đặt corePoolSize và maxPoolSize phù hợp CPU, database, heap và workload; đừng đặt max tùy ý rồi kỳ vọng queue điều tiết mọi thứ.
-3. Chọn vài mức queue hữu hạn đủ nhỏ để đo được thời gian chờ và đủ đệm cho burst thông thường.
-4. Chốt chính sách khi queue đầy: chậm lại, từ chối, retry có giới hạn hoặc điều tiết producer.
-5. Chạy benchmark cùng dữ liệu và hạ tầng; chọn mức đạt cả throughput **lẫn** độ trễ, bộ nhớ và khả năng restart.
+1. Define target throughput, burst arrival rates, and real downstream concurrency tolerance.
+2. Set `corePoolSize` and `maxPoolSize` for CPU, database, heap, and workload; never pick arbitrary maxes expecting the queue to regulate everything.
+3. Test a few bounded queue sizes small enough to keep wait times measurable while buffering normal bursts.
+4. Decide the full-queue policy: slow down, reject, bounded retry, or throttle producers.
+5. Benchmark on representative data and infrastructure; pick the size meeting throughput **as well as** latency, memory, and restartability.
 
-## 6. Ví dụ cấu hình Spring Batch
+## 6. Spring Batch configuration example
 
-Ví dụ sau sử dụng **ThreadPoolTaskExecutor** có core 4, tối đa 8 worker và tối đa 16 task chờ. Step dùng chunk-oriented processing theo phong cách cấu hình Spring Batch 5.x. Reader và writer trong ví dụ phải được triển khai sao cho an toàn khi nhiều thread gọi đồng thời.
+The example uses **`ThreadPoolTaskExecutor`** with 4 core workers, max 8 workers, and max 16 queued tasks. The Step uses chunk-oriented processing in Spring Batch 5.x style. Reader and writer in this example must be implemented safely for concurrent multi-threaded calls.
 
 ~~~java
 import java.util.concurrent.ThreadPoolExecutor;
@@ -180,8 +180,8 @@ class BatchQueueTuningConfig {
         executor.setKeepAliveSeconds(30);
         executor.setThreadNamePrefix("batch-chunk-");
 
-        // Tạo backpressure ở bên nộp task khi pool và queue đã đầy.
-        // Đánh giá kỹ ảnh hưởng đến Step và hành vi khi shutdown.
+        // Apply backpressure on the submitting thread when pool and queue are full.
+        // Carefully evaluate impact on Step and shutdown behavior.
         executor.setRejectedExecutionHandler(
             new ThreadPoolExecutor.CallerRunsPolicy()
         );
@@ -209,29 +209,29 @@ class BatchQueueTuningConfig {
 }
 ~~~
 
-**Vì sao chọn CallerRunsPolicy?** Khi pool và queue đầy, policy này có thể buộc thread nộp task tự chạy task, khiến tốc độ gửi việc giảm xuống. Nó là một phương án backpressure **cục bộ**; không tự kiểm soát tổng tốc độ message từ broker hoặc tất cả instance. Trong trạng thái executor đã shutdown, chính sách này có thể không thực thi task bị từ chối. Cần thử chính xác hành vi dừng job và restart ở phiên bản framework đang dùng.
+**Why `CallerRunsPolicy`?** When both pool and queue are full, this policy forces the submitting thread to execute the task itself, slowing submission rate. It provides **local** backpressure; it does not globally throttle message rates from brokers or across multiple instances. When the executor is shut down, this policy may skip running rejected tasks. Test exact job stop and restart behavior on your framework version.
 
-Nếu cần phát hiện quá tải bằng lỗi rõ ràng để hệ thống điều phối quyết định retry, có thể cân nhắc **AbortPolicy** (ném RejectedExecutionException) cùng cơ chế xử lý lỗi ở tầng phù hợp. Tuy nhiên, trong một Spring Batch Step, rejection có thể khiến Step **FAILED**; không nên đổi policy một cách tùy tiện trên production. Cả hai chính sách đều phải được kiểm thử đầy đủ.
+If overload must surface as an explicit error so an orchestrator can retry, consider **`AbortPolicy`** (throws `RejectedExecutionException`) paired with error handling at the right layer. However, inside a Spring Batch `Step`, rejections can mark the Step **`FAILED`**; never flip policies casually in production. Both policies require thorough testing.
 
-**Đặc biệt với ItemReader:** một số reader có trạng thái cursor và không thread-safe. Việc đặt @StepScope không mặc nhiên tạo một reader riêng cho mỗi thread trong cùng một StepExecution. Sử dụng reader có hỗ trợ concurrency, đồng bộ hóa theo nhu cầu hoặc chia dữ liệu bằng partition với StepExecution/reader độc lập. Đối với writer, cần xác minh transaction, thứ tự ghi và idempotency trước khi tăng concurrency.
+**Special note on `ItemReader`:** cursor-based stateful readers are not thread-safe. Adding `@StepScope` does not create a separate reader per thread within the same `StepExecution`. Use a concurrency-safe reader, synchronize where appropriate, or partition data into independent `StepExecution`s/readers. For writers, verify transactions, write ordering, and idempotency before raising concurrency.
 
-### 6.1. Những điều queue capacity không điều khiển
+### 6.1. What queue capacity does NOT control
 
-- **Chunk size:** chunk(200) là số item xử lý cho mỗi chunk/transaction theo cấu hình này; queueCapacity(16) đếm task chờ, không phải 16 × 200 item.
-- **Grid size:** số partition cần tạo không được suy ra từ queue capacity.
-- **Số worker chạy thực tế:** ngoài core/max, còn chịu ảnh hưởng của cơ chế điều phối Step và việc các task có được gửi đủ nhanh hay không.
-- **JDBC connection pool:** executor không biết giới hạn connection của datasource; phải tự tính dự phòng cho database.
-- **Broker backlog:** queue cục bộ không giới hạn hàng đợi message bên ngoài hoặc số lượng job được khởi chạy bởi scheduler.
+- **Chunk size:** `chunk(200)` sets items processed per chunk/transaction here; `queueCapacity(16)` counts waiting tasks, not 16 × 200 items.
+- **Grid size:** partition count cannot be inferred from queue capacity.
+- **Actual running workers:** beyond core/max, this depends on Step scheduling mechanics and whether tasks arrive fast enough.
+- **JDBC connection pool:** the executor has no awareness of datasource connection limits; budget database capacity separately.
+- **Broker backlog:** a local queue does not cap external message queues or how many jobs a scheduler launches.
 
-## 7. Đo queue trước và sau khi điều chỉnh
+## 7. Measuring queues before and after tuning
 
-Nên xuất metric ở cùng một trục thời gian để thấy nguyên nhân và hệ quả. Với ThreadPoolTaskExecutor đã khởi tạo, có thể đọc các số liệu cơ bản từ ThreadPoolExecutor bên dưới:
+Export metrics on the same timeline to connect cause and effect. On an initialized `ThreadPoolTaskExecutor`, basic metrics can be read from its underlying `ThreadPoolExecutor`:
 
 ~~~java
 import java.util.concurrent.ThreadPoolExecutor;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
-// Gọi khi Spring bean đã được khởi tạo.
+// Invoke once the Spring bean has been initialized.
 ThreadPoolExecutor pool = batchChunkExecutor.getThreadPoolExecutor();
 int active = pool.getActiveCount();
 int poolSize = pool.getPoolSize();
@@ -240,123 +240,123 @@ int remaining = pool.getQueue().remainingCapacity();
 long completed = pool.getCompletedTaskCount();
 ~~~
 
-Đoạn code này dùng để **quan sát**, không nên đặt vào vòng lặp nóng mỗi item. Có thể xuất số liệu qua Micrometer/Actuator hoặc hệ thống metrics đang có. Ngoài các gauge của pool, hãy đo:
+This snippet is for **observation**—never put it in a per-item hot loop. Export metrics via Micrometer/Actuator or your existing metrics stack. Alongside pool gauges, measure:
 
-| Metric | Câu hỏi cần trả lời |
+| Metric | Question to answer |
 |---|---|
-| Executor active / pool size / max | Worker có đang hoạt động hết công suất không? |
-| Queue depth / capacity / remaining | Backlog có tăng liên tục hay được xả sau mỗi burst? |
-| Queue wait p50/p95/p99 | Task mất bao lâu từ khi được nộp đến khi bắt đầu chạy? |
-| Task execution duration | Task chậm vì xử lý hay chỉ vì đứng chờ? |
-| Rejection hoặc CallerRuns count | Có bao nhiêu lần chạm giới hạn? Producer có bị kéo chậm không? |
-| Item throughput, chunk duration, commit/rollback | Batch hoàn tất dữ liệu nhanh và đúng đến mức nào? |
-| Heap/GC, CPU, JDBC active/pending, DB lock/IO | Nút thắt nằm ở executor hay hệ thống phụ thuộc? |
+| Executor active / pool size / max | Are workers running at full capacity? |
+| Queue depth / capacity / remaining | Is backlog climbing steadily or draining after each burst? |
+| Queue wait p50/p95/p99 | How long does a task wait from submission to execution start? |
+| Task execution duration | Are tasks slow from processing or just from waiting? |
+| Rejections or `CallerRuns` count | How often are limits hit? Is the producer being throttled? |
+| Item throughput, chunk duration, commits/rollbacks | How fast and accurately does the batch complete data? |
+| Heap/GC, CPU, JDBC active/pending, DB locks/IO | Does the bottleneck sit in the executor or downstream? |
 
-**Lưu ý:** queue wait và số lần CallerRuns/rejection thường cần instrumentation bổ sung ở điểm nộp/chạy task. Chúng không tự động có trong mọi phiên bản Actuator hoặc metric của Spring Batch. completedTaskCount cũng không tương đương số item thành công hoặc số chunk commit.
+**Note:** queue wait and `CallerRuns`/rejection counts often need extra instrumentation at submission/execution sites. They are not automatically exposed in every Actuator or Spring Batch version. `completedTaskCount` is also not equivalent to successful items or committed chunks.
 
-Đọc chuỗi metric cùng nhau:
+Correlating metric series together:
 
-- Queue tăng, pool chỉ ở **core**, CPU/DB còn dư, max chưa đạt: queue có thể quá lớn và đang trì hoãn việc tạo worker.
-- Queue đầy, active gần **max**, DB pending/lock wait tăng: downstream đang quá tải; tăng queue thường chỉ kéo dài thời gian chờ.
-- Queue gần rỗng, active thấp, throughput vẫn kém: có thể cần kiểm tra cách Step nộp task, reader, query hoặc thời gian I/O; tăng capacity không giúp.
-- Queue đầy trong burst ngắn, sau đó nhanh chóng trở về 0 và không có lỗi dữ liệu: một buffer hữu hạn có thể phù hợp.
-- Queue và heap đều tăng lâu dài, p99 xấu dần: kiểm tra object retention và thời gian chờ trước khi tăng concurrency.
+- Queue grows while pool stays at **core**, CPU/DB have spare headroom, max not reached: queue may be too big and delaying worker scaling.
+- Queue full, active near **max**, DB pending/lock waits climbing: downstream is overloaded; growing the queue only lengthens wait times.
+- Queue nearly empty, active low, yet throughput is poor: inspect how the Step submits tasks, reader, queries, or I/O times; raising capacity will not help.
+- Queue fills briefly during bursts, then drains cleanly back to 0 with zero data errors: a small bounded buffer may fit well.
+- Queue and heap climb steadily over time while p99 worsens: inspect object retention and wait times before raising concurrency.
 
-## 8. Ma trận benchmark queue capacity
+## 8. Queue capacity benchmark matrix
 
-Một thí nghiệm có ý nghĩa nên giữ cùng **dataset**, workload, số job đồng thời, chunk size, JDBC pool và tài nguyên CPU/RAM/DB. Chỉ thay queue capacity của **đúng executor đang dùng** rồi so sánh:
+A meaningful experiment holds **dataset**, workload, concurrent job count, chunk size, JDBC pool, and CPU/RAM/DB resources fixed. Vary only the queue capacity of **the exact target executor**, then compare:
 
-| Lần thử | core / max | queue capacity | Điều cần chú ý |
+| Trial | core / max | queue capacity | What to watch |
 |---|---|---:|---|
-| A | 4 / 8 | 0 | Thread tăng nhanh khi có burst; rejection đến sớm hơn |
-| B | 4 / 8 | 8 | Một lượng đệm nhỏ, có thể mở thêm worker sớm |
-| C | 4 / 8 | 16 | Cân bằng đệm burst và số task chờ, cần xác minh bằng metric |
-| D | 4 / 8 | 64 | Có thể giảm rejection nhưng kéo dài queue wait, chậm tạo worker bổ sung |
+| A | 4 / 8 | 0 | Threads scale rapidly on bursts; rejections trigger earlier |
+| B | 4 / 8 | 8 | Modest buffer; can still spawn extra workers early |
+| C | 4 / 8 | 16 | Balances burst buffering and waiting tasks; verify with metrics |
+| D | 4 / 8 | 64 | May cut rejections while inflating queue wait and delaying extra workers |
 
-Đây là **các giá trị thử nghiệm**, không phải benchmark kết quả hay khuyến nghị chung. Mỗi cấu hình nên được đo qua các pha:
+These are **test values**, not benchmark results or blanket recommendations. Evaluate each configuration across five phases:
 
-1. **Baseline:** tải ổn định, lấy throughput và queue wait sau giai đoạn warm-up.
-2. **Ramp:** tăng số job/partition hoặc tốc độ nộp task theo các mức có kiểm soát.
-3. **Spike:** tạo một burst đủ ngắn để xem queue hấp thụ và xả tồn đọng ra sao.
-4. **Soak:** duy trì tải lâu để phát hiện backlog không xả, heap tăng, leak connection hoặc GC kéo dài.
-5. **Recovery:** giảm tải hoặc phục hồi dependency, xác nhận queue trở về mức nền và job xử lý lại đúng dữ liệu.
+1. **Baseline:** steady load, capturing throughput and queue wait after warm-up.
+2. **Ramp:** increase job/partition counts or submission rate in controlled steps.
+3. **Spike:** inject a brief burst to watch how the queue absorbs and drains backlog.
+4. **Soak:** sustain load over time to catch non-draining backlogs, heap growth, connection leaks, or prolonged GC.
+5. **Recovery:** reduce load or restore dependencies; confirm the queue returns to baseline and jobs resume accurate processing.
 
-Số liệu bên dưới **hoàn toàn giả định**, dùng để luyện phân tích. Cùng một workload và hạ tầng, kết quả thực tế có thể khác:
+Figures below are **purely hypothetical** for analytical practice. On real workloads and hardware, outcomes can differ:
 
-| Queue | Throughput (item/s) | p95 queue wait | Lần bị quá tải | Heap sau GC |
+| Queue | Throughput (item/s) | p95 queue wait | Overload events | Heap after GC |
 |---:|---:|---:|---:|---:|
-| 0 | 3.100 | 5 ms | 50 | 420 MiB |
-| 8 | 3.700 | 80 ms | 8 | 450 MiB |
-| 16 | 3.750 | 140 ms | 2 | 470 MiB |
-| 64 | 3.500 | 700 ms | 0 | 620 MiB |
+| 0 | 3,100 | 5 ms | 50 | 420 MiB |
+| 8 | 3,700 | 80 ms | 8 | 450 MiB |
+| 16 | 3,750 | 140 ms | 2 | 470 MiB |
+| 64 | 3,500 | 700 ms | 0 | 620 MiB |
 
-Ở ví dụ này, queue = 64 không có rejection nhưng latency và heap xấu hơn. Queue = 8 hoặc 16 có thể là ứng viên phù hợp nếu mục tiêu throughput, latency, lỗi và chính sách backpressure đều chấp nhận được. Phải đo thêm **CPU, active thread, JDBC pending, DB latency và dữ liệu đầu ra** trước khi kết luận.
+In this example, queue = 64 has zero rejections yet worse latency and heap. Queue = 8 or 16 may be strong candidates if throughput, latency, error, and backpressure goals are met. You must also inspect **CPU, active threads, JDBC pending, DB latency, and output data** before deciding.
 
-### 8.1. Xây dựng ngưỡng PASS/FAIL
+### 8.1. Defining PASS/FAIL thresholds
 
-Đặt tiêu chí dựa trên mục tiêu của hệ thống, chẳng hạn:
+Base criteria on system goals, such as:
 
-- Ở tải thiết kế, throughput đạt ngưỡng mục tiêu và p95 queue wait không vượt SLO.
-- Queue có thể tăng trong burst nhưng **xả hết backlog trong thời gian quy định** sau khi tải giảm.
-- Heap sau GC, active connection và open file handle không tăng liên tục trong soak test.
-- Khi quá tải, queue được giới hạn và lỗi/backpressure rõ ràng; không xuất hiện retry vô hạn hay backlog không thể phục hồi.
-- Các bản ghi đích được đối soát, restart hoàn tất mà không mất hoặc ghi trùng side effect nghiệp vụ.
+- At design load, throughput meets target and p95 queue wait stays within SLO.
+- Queue can grow during bursts yet **drains completely within the defined window** once load subsides.
+- Post-GC heap, active connections, and open file handles do not trend upward in soak tests.
+- Under overload, the queue stays bounded with explicit errors/backpressure; zero infinite retries or unrecoverable backlogs.
+- Target records reconcile cleanly, and restarts finish without dropping or duplicating business side effects.
 
-Không dùng một con số queue depth đơn lẻ làm tiêu chí đạt. Queue depth 0 có thể nghĩa là hệ thống thoải mái, nhưng cũng có thể vì producer đã bị chặn hoặc không thể nộp thêm công việc.
+Never judge success from a single queue-depth number. Queue depth 0 can mean the system is comfortable—or that producers are blocked and unable to submit work.
 
-## 9. Khi queue đầy: backpressure, retry và restart
+## 9. When the queue fills: backpressure, retry, and restart
 
-Queue đầy là tín hiệu hệ thống đang nhận việc nhanh hơn khả năng xử lý tại thời điểm đó. Cách ứng xử cần được thiết kế chủ động:
+A full queue signals work is arriving faster than current completion capacity. Behavior must be designed intentionally:
 
-**Backpressure:** Giới hạn tốc độ tạo việc hoặc để producer chờ khi downstream bão hòa. CallerRunsPolicy có thể giúp ở một executor trong một JVM; với workload phân tán, cần thêm giới hạn ở scheduler, gateway, broker consumer, prefetch hoặc số partition thực thi.
+**Backpressure:** Cap work generation rate or slow producers when downstream saturates. `CallerRunsPolicy` can help within one executor in one JVM; distributed workloads also need limits at schedulers, gateways, broker consumers, prefetch, or active partitions.
 
-**Rejection:** Nếu chọn policy từ chối, theo dõi số lần từ chối và xác định tầng nào sẽ chịu trách nhiệm retry. Từ chối liên tục kèm retry ngay lập tức có thể tạo vòng lặp làm quá tải nặng hơn.
+**Rejection:** If using a rejection policy, track rejection counts and clarify which layer handles retries. Immediate tight-loop retries on rejections amplify overload.
 
-**Retry/backoff:** Chỉ retry lỗi tạm thời, đặt max attempts, backoff và jitter phù hợp. Cạn JDBC connection do DB chậm thường không được khắc phục bằng hàng nghìn request retry đồng thời.
+**Retry/backoff:** Retry only transient errors with bounded attempts, backoff, and jitter. JDBC connection exhaustion caused by a slow DB is rarely cured by thousands of concurrent retry requests.
 
-**Restart:** Queue trong bộ nhớ **không phải kho tác vụ bền vững**. Nếu JVM dừng đột ngột, task trong queue có thể biến mất. Đừng dùng queue của executor như một cơ chế bảo đảm delivery. Spring Batch sử dụng JobRepository, StepExecution, ExecutionContext và transaction/checkpoint để hỗ trợ restart theo semantics của từng reader/writer; tính đúng đắn cuối cùng còn phụ thuộc khả năng idempotent của thao tác ghi và khả năng xác định tiến độ đã commit.
+**Restart:** An in-memory queue is **not durable task storage**. If the JVM crashes, queued tasks vanish. Never rely on executor queues for delivery guarantees. Spring Batch uses `JobRepository`, `StepExecution`, `ExecutionContext`, and transactions/checkpoints to support restarts per reader/writer semantics; final correctness still depends on idempotent writes and tracking committed progress.
 
-Trong phép thử lỗi, hãy gây quá tải hoặc ngắt dependency trên môi trường cô lập, sau đó:
+During failure testing, trigger overload or sever dependencies in an isolated environment, then:
 
-1. Thu thập trạng thái Job/Step, lỗi, số commit/rollback và backlog trước khi khôi phục.
-2. Khôi phục tài nguyên, restart **đúng JobInstance** theo cơ chế thích hợp.
-3. Đối chiếu khóa duy nhất, tổng số bản ghi và side effect với kết quả dự kiến.
-4. Xác minh executor queue, connection và heap trở về mức ổn định sau khi kết thúc.
+1. Capture Job/Step statuses, errors, commit/rollback counts, and backlogs before recovery.
+2. Restore resources and restart the **exact `JobInstance`** via the proper mechanism.
+3. Reconcile unique keys, total record counts, and side effects against expectations.
+4. Confirm executor queues, connections, and heap return to steady baseline afterward.
 
-Nếu dùng scheduler tự động khởi chạy lại toàn bộ job với JobParameters khác, bạn có thể vô tình tạo JobInstance mới thay vì restart job lỗi; điều đó làm kết quả kiểm thử sai lệch và tăng nguy cơ xử lý trùng.
+If a scheduler automatically relaunches the whole job with fresh `JobParameters`, you may accidentally spawn a new `JobInstance` instead of restarting the failed one—skewing test results and raising duplicate-processing risk.
 
-## 10. Sai lầm phổ biến
+## 10. Common mistakes
 
-| Sai lầm | Hệ quả | Cách điều chỉnh |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Đặt queue rất lớn để “không bao giờ reject” | Task đợi lâu, memory tăng, phát hiện quá tải muộn | Đặt queue hữu hạn theo burst và đo queue wait |
-| Tăng maxPoolSize nhưng giữ queue quá lớn | Worker có thể chỉ hoạt động ở mức core trong thời gian dài | Kiểm tra trình tự core → queue → max và thử queue nhỏ hơn |
-| Cho rằng queue capacity là số item có thể xử lý | Ước lượng sai heap và concurrency | Phân biệt Runnable, chunk, item, partition và broker message |
-| Tăng queue khi database đã đầy connection | Chuyển nghẽn thành thời gian chờ và timeout dài hơn | Điều tiết số transaction đồng thời, tối ưu DB/connection |
-| Chỉ đo throughput cuối job | Không thấy p95/p99 queue wait, GC hoặc backlog trong burst | Đo chuỗi metric theo thời gian ở cả ứng dụng và downstream |
-| Coi queue là lưu trữ bền vững | Mất task chờ khi tiến trình sập, restart có thể sai | Dựa vào checkpoint, JobRepository, idempotency và broker khi cần |
-| Giả định TaskExecutor nào cũng có queueCapacity | Đặt cấu hình sai lớp executor hoặc không có hiệu lực | Kiểm tra đúng implementation; SimpleAsyncTaskExecutor có cơ chế concurrency riêng |
+| Setting a huge queue to "never reject" | Long task waits, rising memory, delayed overload detection | Size bounded queues for bursts and measure queue wait |
+| Raising `maxPoolSize` while keeping an oversized queue | Workers stay stuck at core count for long periods | Remember core → queue → max order and test smaller queues |
+| Assuming queue capacity equals processable item count | Misjudged heap and concurrency | Distinguish Runnables, chunks, items, partitions, and broker messages |
+| Growing the queue when the DB is out of connections | Turns congestion into longer waits and timeouts | Throttle concurrent transactions; tune DB/connections |
+| Measuring only final job throughput | Misses p95/p99 queue waits, GC, and burst backlogs | Track time-series metrics in both app and downstream |
+| Treating executor queues as durable storage | Lost queued tasks on process crash, broken restarts | Rely on checkpoints, `JobRepository`, idempotency, and brokers where needed |
+| Assuming every `TaskExecutor` has `queueCapacity` | Misconfigured executor class or silent no-op | Check actual implementation; `SimpleAsyncTaskExecutor` has separate concurrency rules |
 
-## 11. Bài thực hành
+## 11. Practice exercise
 
-**Tình huống:** Một job import 5 triệu bản ghi được chia thành các partition. Hệ thống có 8 vCPU, JDBC pool tối đa 12 connection và một số connection dành cho JobRepository cùng tác vụ khác. Executor hiện được đặt corePoolSize 4, maxPoolSize 12, queueCapacity 1.000. Dashboard cho thấy queue dài hàng trăm task nhưng số active thread thường chỉ quanh 4; p95 thời gian bắt đầu xử lý tăng dù CPU chưa bão hòa.
+**Scenario:** A 5-million-record import job is split into partitions. The system has 8 vCPUs, a max 12-connection JDBC pool with several connections needed for `JobRepository` and auxiliary tasks. The executor is currently set to `corePoolSize` 4, `maxPoolSize` 12, `queueCapacity` 1,000. Dashboards show hundreds of queued tasks while active threads hover around 4; p95 processing start delay climbs even though CPU is not saturated.
 
-Hãy thực hiện theo thứ tự:
+Execute in order:
 
-1. Nêu giả thuyết vì sao maxPoolSize 12 chưa phát huy hiệu lực. Xác minh giả thuyết bằng pool size, active count, queue depth và số worker/partition thực chạy.
-2. Thử queue capacity lần lượt 0, 8, 16 và 64, trong khi cố định workload, chunk size và tài nguyên hệ thống.
-3. Với mỗi lần thử, ghi throughput, p95/p99 queue wait, executor rejection/CallerRuns, heap/GC, JDBC pending và thời gian hoàn tất job.
-4. Tạo một burst ngắn có giới hạn; kiểm tra queue có được xả sau khi tải giảm không và tác động đến p95.
-5. Chọn queue capacity có đủ dự phòng cho burst nhưng không làm che giấu nghẽn database. Kiểm tra restart, dữ liệu đầu ra và số bản ghi trùng sau một lỗi có kiểm soát.
+1. State a hypothesis for why `maxPoolSize` 12 has not kicked in. Verify using pool size, active count, queue depth, and active running workers/partitions.
+2. Test `queueCapacity` values of 0, 8, 16, and 64 while holding workload, chunk size, and system resources fixed.
+3. For each run, record throughput, p95/p99 queue wait, executor rejections/`CallerRuns`, heap/GC, JDBC pending waits, and total job duration.
+4. Inject a brief bounded burst; verify whether the queue drains after load drops and inspect p95 impact.
+5. Select a queue capacity with enough burst headroom without masking DB bottlenecks. Verify restarts, output data, and duplicate counts after a controlled failure.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-- Vì sao maxPoolSize = 12 chưa chắc dẫn đến 12 worker hoạt động khi queueCapacity = 1.000?
-- Khi nào nên thử queueCapacity = 0, và rủi ro của nó với workload burst là gì?
-- Vì sao queue depth tăng đồng thời với JDBC pending là dấu hiệu phải kiểm tra database trước khi tăng queue?
-- Khác biệt giữa queue capacity của manager executor và backlog message tại broker trong remote partitioning là gì?
-- Nếu throughput cao hơn 5% nhưng p99 queue wait tăng gấp 10 lần, bạn cần thêm số liệu nào để ra quyết định?
+- Why does `maxPoolSize = 12` not guarantee 12 active workers when `queueCapacity = 1,000`?
+- When should you test `queueCapacity = 0`, and what risk does it pose for bursty workloads?
+- Why is rising queue depth alongside rising JDBC pending waits a sign to inspect the database before growing the queue?
+- What is the difference between the manager executor's queue capacity and broker message backlogs in remote partitioning?
+- If throughput improves by 5% while p99 queue wait jumps 10x, what additional metrics do you need to make a decision?
 
-## 12. Ghi nhớ
+## 12. Key takeaways
 
-Queue capacity kiểm soát **khối lượng công việc được phép chờ**, còn throughput bền vững phụ thuộc năng lực thật của worker và các hệ thống phía sau. Trong ThreadPoolTaskExecutor, việc **queue trước rồi mới tăng từ core đến max** khiến queue capacity ảnh hưởng trực tiếp đến số thread được tạo và độ trễ. Điều chỉnh queue phải đi cùng giám sát active worker, queue wait, heap/GC, JDBC connection, database và các cơ chế retry/restart. Một giá trị tốt là giá trị hấp thụ được burst cần thiết, làm quá tải xuất hiện rõ ràng và vẫn hoàn thành dữ liệu đúng trong giới hạn tài nguyên thực tế.
+Queue capacity controls **how much work is permitted to wait**, while sustainable throughput depends on real worker and downstream capacity. In `ThreadPoolTaskExecutor`, **queuing before scaling from core to max** makes queue capacity directly affect both thread creation and latency. Tuning queues must go hand in hand with monitoring active workers, queue wait, heap/GC, JDBC connections, databases, and retry/restart mechanics. A good setting absorbs required bursts, surfaces overload explicitly, and finishes accurate data within real resource boundaries.

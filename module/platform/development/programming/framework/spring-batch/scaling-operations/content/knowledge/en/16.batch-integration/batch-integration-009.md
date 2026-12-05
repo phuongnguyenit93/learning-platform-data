@@ -1,36 +1,36 @@
-# Retry message delivery trong Spring Batch Integration
+# Retrying message delivery in Spring Batch Integration
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Khi Spring Batch chạy **remote chunking** hoặc **remote partitioning** qua Spring Integration, manager và worker trao đổi thông điệp qua middleware. Mạng có thể ngắt, broker có thể khởi động lại, worker có thể chết giữa giao dịch, reply có thể đến trễ và một message có thể được giao cho consumer nhiều lần. Không thể thiết kế scaling an toàn nếu chỉ xét đường đi thành công của một message.
+When Spring Batch runs **remote chunking** or **remote partitioning** through Spring Integration, the manager and workers exchange messages over middleware. Networks can drop, brokers can restart, workers can die mid-transaction, replies can arrive late, and a single message can be delivered to consumers multiple times. You cannot design safe scaling by examining only the happy path of a message.
 
-**Retry message delivery** là cơ chế thử lại việc **đưa thông điệp đến đúng nơi và xử lý những trường hợp giao nhận thất bại**. Nó khác với **retry nghiệp vụ trong một chunk** và cũng khác với **restart một JobExecution**. Nếu trộn các tầng retry mà không xác định rõ ranh giới commit, hệ thống có thể xử lý cùng dữ liệu nhiều lần, tạo retry storm hoặc tuyên bố job hoàn thành dù một số phần việc chưa có kết quả chắc chắn.
+**Retrying message delivery** is the mechanism for re-attempting **message transport to the right place and handling delivery failures**. It differs from **business retries within a chunk** and also differs from **restarting a `JobExecution`**. Mixing these retry layers without clearly defining commit boundaries can cause the system to process the same data multiple times, trigger retry storms, or declare a job finished even though some work units lack confirmed outcomes.
 
-Bài thuộc chương **Spring Batch Integration** của module **SPRING_BATCH_SCALING_OPERATIONS**. Mục tiêu là mở rộng Spring Batch với multi-threaded step, parallel steps, partitioning và xử lý phân tán, đồng thời đo bottleneck, bảo đảm thread safety, retry/restart và lựa chọn kiến trúc theo tài nguyên thực tế.
+This lesson belongs to the **Spring Batch Integration** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. The goal is to scale Spring Batch using multi-threaded steps, parallel steps, partitioning, and distributed processing while measuring bottlenecks, ensuring thread safety, handling retries/restarts, and choosing architectures based on real resources.
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-- Phân biệt **publish retry**, **consumer retry**, **broker redelivery**, **request timeout** và **Spring Batch retry/restart**.
-- Hiểu vì sao delivery thường phải được thiết kế để chịu **at-least-once** thay vì mặc định exactly-once.
-- Xác định điểm an toàn để ACK/reject một message khi worker có giao dịch dữ liệu.
-- Áp dụng backoff, giới hạn số lần retry, phân loại lỗi và dead-letter queue (DLQ).
-- Giải thích khác biệt cơ bản giữa RabbitMQ/AMQP và Kafka trong xử lý giao lại.
-- Sử dụng Spring Integration retry advice/error handling có chủ đích và không retry sai ranh giới bất đồng bộ.
-- Thiết kế writer idempotent, correlation ID và cách đối soát khi worker đã commit nhưng reply bị mất.
-- Thử kill worker, mất kết nối, duplicate delivery, poison message và restart để kiểm chứng tính đúng.
+- Distinguish **publish retry**, **consumer retry**, **broker redelivery**, **request timeout**, and **Spring Batch retry/restart**.
+- Understand why delivery generally must be designed to tolerate **at-least-once** rather than assuming exactly-once.
+- Identify the safe point to ACK/reject a message when a worker performs data transactions.
+- Apply backoff, retry caps, error classification, and dead-letter queues (DLQs).
+- Explain core differences between RabbitMQ/AMQP and Kafka when handling redeliveries.
+- Use Spring Integration retry advice/error handling intentionally without retrying across the wrong asynchronous boundaries.
+- Design idempotent writers, correlation IDs, and reconciliation when a worker commits but its reply is lost.
+- Test killing workers, disconnects, duplicate deliveries, poison messages, and restarts to verify correctness.
 
-## 1. Bối cảnh: message trong một hệ thống batch phân tán
+## 1. Context: messages in a distributed batch system
 
-Trong **remote chunking**, manager thường đọc item, tạo chunk và gửi phần việc qua middleware đến worker để process/write; worker trả kết quả theo giao thức Spring Batch Integration.
+In **remote chunking**, the manager typically reads items, builds chunks, and sends work units through middleware to workers for processing/writing; workers return results according to the Spring Batch Integration protocol.
 
 ~~~mermaid
 flowchart LR
-    SRC[("Nguồn")] --> M["Manager JVM<br/>read + tạo chunk"]
+    SRC[("Source")] --> M["Manager JVM<br/>read + build chunks"]
     M --> OUT["Outbound messaging"]
     OUT --> Q[["Request broker"]]
     Q --> W1["Worker 1"]
     Q --> W2["Worker 2"]
-    W1 --> D[("Dữ liệu đích")]
+    W1 --> D[("Target data")]
     W2 --> D
     W1 --> REP[["Reply broker"]]
     W2 --> REP
@@ -38,7 +38,7 @@ flowchart LR
     IN --> M
 ~~~
 
-Trong **remote partitioning**, manager tạo các worker StepExecution cùng ExecutionContext, gửi yêu cầu thực thi phần việc; worker tự đọc phần dữ liệu được phân công và cập nhật metadata qua cơ chế Spring Batch.
+In **remote partitioning**, the manager creates worker `StepExecution`s along with their `ExecutionContext`s and sends requests to execute those work units; workers read their assigned data slice themselves and update metadata through Spring Batch mechanisms.
 
 ~~~mermaid
 flowchart TB
@@ -48,51 +48,51 @@ flowchart TB
     A --> J[("JobRepository")]
     B --> J
     M --> J
-    A --> DB[("Nguồn / đích")]
+    A --> DB[("Source / target")]
     B --> DB
 ~~~
 
-Hai mô hình đều phải xử lý mất message, retry và worker crash, nhưng **đơn vị phần việc khác nhau**:
+Both models must handle lost messages, retries, and worker crashes, yet **the unit of work differs**:
 
-| Tiêu chí | Remote chunking | Remote partitioning |
+| Criterion | Remote chunking | Remote partitioning |
 | --- | --- | --- |
-| Request đại diện | Chunk item do manager đọc | Yêu cầu chạy một worker StepExecution |
-| Worker tự đọc dữ liệu nguồn | Thông thường không | Có, theo ExecutionContext |
-| Trạng thái liên quan | Manager step và giao thức chunk request/reply | Worker StepExecution, ExecutionContext và JobRepository |
-| Khi request lặp | Có thể lặp xử lý/ghi chunk | Có nguy cơ hai worker cố thực thi cùng phần việc |
-| Bảo vệ quan trọng | Idempotency dữ liệu, chunk status và correlation | Metadata/ownership StepExecution, input ổn định, writer idempotent |
-| Retry transport | Theo broker/adapter/handler | Theo broker/adapter/handler |
+| What the request represents | Chunk of items read by the manager | Request to execute a worker `StepExecution` |
+| Worker reads source data itself | Normally no | Yes, per `ExecutionContext` |
+| Relevant state | Manager step and chunk request/reply protocol | Worker `StepExecution`, `ExecutionContext`, and `JobRepository` |
+| When a request repeats | May re-process/re-write the chunk | Risk of two workers attempting the same work unit |
+| Key safeguards | Data idempotency, chunk status, and correlation | `StepExecution` metadata/ownership, stable input, idempotent writer |
+| Transport retry | Per broker/adapter/handler | Per broker/adapter/handler |
 
-Không thể dùng một cơ chế ACK của broker thay cho mọi loại trạng thái trong Spring Batch. Cần xác định tầng nào đang quản lý **work completion** và tầng nào chỉ quản lý **message transfer**.
+A broker ACK mechanism cannot stand in for every type of state in Spring Batch. You must determine which layer manages **work completion** and which layer only manages **message transfer**.
 
-## 2. Retry là từ chung cho nhiều hành vi khác nhau
+## 2. “Retry” is an umbrella term for very different behaviors
 
-Một request có thể được “thử lại” ở nhiều tầng.
+A request can be “retried” at several layers:
 
-| Tầng | Điều được thử lại | Ví dụ | Rủi ro |
+| Layer | What is retried | Example | Risk |
 | --- | --- | --- | --- |
-| **Producer publish** | Gửi message từ manager đến broker | Kết nối bị mất trước khi có publish confirm | Broker có thể đã nhận message dù producer tưởng thất bại |
-| **Broker redelivery** | Giao lại message chưa ACK/offset chưa commit | Worker crash sau khi nhận | Một request có thể được xử lý hai lần |
-| **Consumer/handler retry** | Gọi lại logic xử lý khi handler throw exception | DB timeout lúc worker thực thi | Có thể lặp side effect đã xảy ra trước lỗi |
-| **Spring Batch item retry** | Gọi lại reader/processor/writer theo chính sách fault tolerant | Một item gây lỗi tạm thời | Chunk có thể rollback và xử lý lại |
-| **Request–reply timeout/retry** | Manager chưa thấy phản hồi nên kiểm tra hoặc gửi lại | Reply bị mất sau worker commit | Work thực có thể xong nhưng không được xác nhận |
-| **Job restart** | Phục hồi job/step bị thất bại | Chạy lại cùng JobInstance | Input và checkpoint phải ổn định |
+| **Producer publish** | Sending a message from manager to broker | Connection drops before publish confirm | Broker may have received the message even though producer thought it failed |
+| **Broker redelivery** | Re-delivering an unACKed message or uncommitted offset | Worker crashes after receiving | One request can be processed twice |
+| **Consumer/handler retry** | Re-invoking processing logic when handler throws an exception | DB timeout during worker execution | May repeat side effects that occurred before the failure |
+| **Spring Batch item retry** | Re-invoking reader/processor/writer per fault-tolerant policy | One item throws a transient error | Chunk may roll back and reprocess |
+| **Request–reply timeout/retry** | Manager sees no reply yet and checks or re-dispatches | Reply lost after worker commit | Real work may be done without confirmation |
+| **Job restart** | Recovering a failed job/step | Re-running the same `JobInstance` | Input and checkpoints must remain stable |
 
-Các tầng có thể **lồng nhau**. Nếu producer retry ba lần, broker redeliver hai lần, handler retry bốn lần, số lượt gọi logic nghiệp vụ có thể vượt xa mong đợi. Không lấy tích các giới hạn làm số chắc chắn, nhưng phải phân tích **worst-case amplification** để tránh lũ request khi hệ thống đang lỗi.
+Layers can **nest**. If the producer retries three times, the broker redelivers twice, and the handler retries four times, business logic invocations can far exceed expectations. Do not treat the product of limits as an exact guarantee, yet always analyze **worst-case amplification** to prevent request floods during outages.
 
-**Câu hỏi quan trọng:** retry này lặp lại **lệnh gửi**, **toàn message**, **giao dịch chunk**, hay **phần việc logic sau restart**?
+**Key question:** does this retry repeat the **send operation**, the **entire message**, the **chunk transaction**, or the **logical work unit after a restart**?
 
-## 3. Delivery semantics: at-most-once, at-least-once và exactly-once
+## 3. Delivery semantics: at-most-once, at-least-once, and exactly-once
 
-Có ba khái niệm thường dùng:
+Three common concepts:
 
-**At-most-once delivery**: cố gắng không giao message lặp lại, nhưng có thể mất message khi lỗi. Ví dụ ACK sớm trước khi xử lý rồi worker chết.
+**At-most-once delivery**: attempts not to deliver messages more than once, at the cost of potentially dropping messages on failures—for example, ACKing early before processing and then crashing.
 
-**At-least-once delivery**: message được giao lại khi chưa xác nhận thành công; tăng khả năng hoàn thành nhưng có thể phát sinh duplicate. Consumer phải xử lý được việc nhận lại.
+**At-least-once delivery**: messages are redelivered when not confirmed as processed; increases completion likelihood while allowing duplicates. Consumers must handle redelivery safely.
 
-**Exactly-once effect**: side effect nghiệp vụ được áp dụng đúng một lần theo định nghĩa. Đây **không tự xuất hiện** chỉ vì broker hoặc SDK có một tính năng mang tên “exactly once”.
+**Exactly-once effect**: business side effects are applied once according to business definition. This **does not appear automatically** simply because a broker or SDK advertises a feature called “exactly once.”
 
-Giả sử message được worker nhận một lần, nhưng worker commit DB rồi reply bị mất. Manager không biết chắc kết quả, nên việc giao lại có thể xảy ra. Khi ấy *delivery* có thể lặp nhưng *business effect* vẫn cần lặp lại an toàn.
+Suppose a worker receives a message once, commits to the DB, and then the reply is lost. The manager cannot be sure of the outcome, so redelivery may happen. In that case, *delivery* may repeat while the *business effect* must remain safe to repeat.
 
 ~~~mermaid
 sequenceDiagram
@@ -102,157 +102,157 @@ sequenceDiagram
     participant M as Manager
 
     M->>B: Chunk request R42
-    B->>W: Giao R42
+    B->>W: Deliver R42
     W->>D: COMMIT chunk R42
-    D-->>W: Thành công
-    W--xM: Reply bị mất
-    B-->>W: Có thể redeliver R42 theo ack policy
-    W->>D: Kiểm tra và ghi lặp an toàn
+    D-->>W: Success
+    W--xM: Reply lost
+    B-->>W: May redeliver R42 per ack policy
+    W->>D: Check and write idempotently
 ~~~
 
-**Định hướng thực dụng:** thiết kế phần việc sao cho **có thể nhận/giao lại** và side effect không sai, sau đó cấu hình giao nhận có xác nhận, backoff và theo dõi phù hợp. Đừng cam kết exactly-once qua DB, broker và HTTP khi chưa có giao dịch hoặc chiến lược idempotency trên toàn hệ thống.
+**Pragmatic direction:** design work units so they **can be received/redelivered** without corrupting side effects, then configure acknowledged delivery, backoff, and appropriate observability. Never promise exactly-once across DB, broker, and HTTP without a system-wide transactional or idempotency strategy.
 
-## 4. Các cửa sổ lỗi phải được phân tích riêng
+## 4. Failure windows must be analyzed individually
 
-Một request đi qua nhiều điểm có thể thất bại:
+A request passes through multiple points where failure can strike:
 
 ~~~text
-T0  Manager tạo request
-T1  Producer gửi tới broker
-T2  Broker nhận và lưu theo cấu hình
-T3  Worker nhận message
-T4  Worker bắt đầu transaction
-T5  Worker commit dữ liệu nghiệp vụ
-T6  Worker phát reply
-T7  Manager nhận reply và đối chiếu trạng thái
+T0  Manager creates request
+T1  Producer sends to broker
+T2  Broker receives and persists per config
+T3  Worker receives message
+T4  Worker begins transaction
+T5  Worker commits business data
+T6  Worker emits reply
+T7  Manager receives reply and reconciles state
 ~~~
 
-| Vị trí lỗi | Trạng thái có thể xảy ra | Hành động cần cân nhắc |
+| Failure point | Possible state | Action to consider |
 | --- | --- | --- |
-| Trước T1 | Chưa chắc đã gửi | Retry publish có giới hạn |
-| T1–T2 | Producer không biết broker có nhận chưa | Dùng confirm, message identity, chịu duplicate |
-| T2–T3 | Broker có request nhưng consumer chưa lấy | Quan sát backlog/retention; giao theo broker |
-| T3–T4 | Message đã tới worker, chưa xử lý | Nếu chưa ACK, broker có thể redeliver |
-| T4–T5 | Transaction chưa commit | Rollback; retry theo loại lỗi và context |
-| Sau T5 trước T6 | Business DB đã commit nhưng chưa reply | Idempotency và đối chiếu kết quả |
-| T6–T7 | Reply có thể tới trễ hoặc mất | Correlation, timeout, reconciliation |
-| Sau T7 | Reply trùng/đến thêm | Không cộng kết quả hoàn thành hai lần |
+| Before T1 | Uncertain if ever sent | Bounded publish retries |
+| T1–T2 | Producer unsure if broker persisted it | Use confirms, message identity, tolerate duplicates |
+| T2–T3 | Broker holds request, consumer hasn't pulled it | Monitor backlog/retention; deliver per broker |
+| T3–T4 | Message reached worker, not yet processed | If unACKed, broker can redeliver |
+| T4–T5 | Transaction not committed | Rollback; retry depending on error type and context |
+| After T5 before T6 | Business DB committed, reply not yet sent | Idempotency and outcome reconciliation |
+| T6–T7 | Reply may arrive late or be lost | Correlation, timeouts, reconciliation |
+| After T7 | Duplicate/extra reply arrives | Never count completion twice |
 
-**Không thể suy ra dữ liệu chưa commit chỉ từ việc manager chưa nhận reply.** Đây là nguyên nhân phổ biến của duplicate write và cần được đưa thành tình huống thử nghiệm bắt buộc.
+**You cannot conclude data is uncommitted solely because the manager has not received a reply.** This is a classic cause of duplicate writes and must be a mandatory test scenario.
 
-## 5. Broker ACK khác với transaction commit
+## 5. Broker ACK is not the same as transaction commit
 
-ACK là sự xác nhận ở **tầng transport/consumer**; commit của writer là sự xác nhận ở **tầng dữ liệu nghiệp vụ**. Hai thao tác không mặc nhiên là một transaction nguyên tử.
+An ACK confirms at the **transport/consumer layer**; a writer commit confirms at the **business data layer**. The two operations do not automatically form one atomic transaction.
 
-### ACK quá sớm
-
-~~~text
-Worker nhận R42
-  → ACK broker
-  → bắt đầu ghi DB
-  → JVM chết trước commit
-~~~
-
-Broker có thể coi request đã hoàn tất và **không redeliver** theo cơ chế ACK thông thường, dù DB chưa ghi dữ liệu.
-
-### ACK sau khi xử lý
+### ACKing too early
 
 ~~~text
-Worker nhận R42
-  → xử lý chunk / commit DB
+Worker receives R42
+  → ACK broker
+  → begins DB write
+  → JVM dies before commit
+~~~
+
+The broker may consider the request complete and **never redeliver** under standard ACK semantics, even though the DB never persisted the data.
+
+### ACKing after processing
+
+~~~text
+Worker receives R42
+  → processes chunk / commits DB
   → ACK broker
 ~~~
 
-Nếu JVM chết **sau commit, trước ACK**, broker có thể giao lại R42. Đây là cửa sổ duplicate thường phải chấp nhận để không mất work.
+If the JVM dies **after commit, before ACK**, the broker can redeliver `R42`. This is the duplicate window you usually must accept in order not to lose work.
 
-**Lưu ý:** một inbound adapter, gateway hoặc listener container cụ thể có thể tự điều khiển ACK khi handler return hoặc dựa vào transaction/ack mode. Không được giả định ACK xảy ra ở thời điểm nào chỉ từ tên Spring Integration channel. Phải đọc và kiểm thử cấu hình thực tế của adapter/consumer.
+**Note:** a specific inbound adapter, gateway, or listener container may manage ACKs when the handler returns or rely on transaction/ack modes. Never guess when ACK occurs from a Spring Integration channel name alone. Read and test the actual adapter/consumer configuration.
 
-### Bốn câu hỏi cần trả lời
+### Four questions to answer
 
-1. ACK được gửi lúc **nhận**, **handler return**, **DB commit** hay ở một callback khác?
-2. Nếu handler throw exception, container sẽ retry tại chỗ, reject, requeue hay chuyển DLQ?
-3. Nếu worker process thành công nhưng **publish reply thất bại**, ACK của request ra sao?
-4. Nếu message bị redeliver, worker sẽ xác định trạng thái nghiệp vụ đã commit bằng cách nào?
+1. Is ACK sent on **receipt**, **handler return**, **DB commit**, or another callback?
+2. If the handler throws an exception, will the container retry in-place, reject, requeue, or route to a DLQ?
+3. If the worker processes successfully yet **reply publication fails**, what happens to the request's ACK?
+4. If a message is redelivered, how will the worker detect already-committed business state?
 
-Khi không thể có transaction chung giữa broker và business DB, **idempotency** hoặc một inbox/outbox bền vững thường đóng vai trò bảo vệ cuối cùng.
+When a shared atomic transaction between the broker and business DB is not feasible, **idempotency** or a durable inbox/outbox normally serves as the final safeguard.
 
-## 6. RabbitMQ/AMQP: ACK, requeue và dead-letter
+## 6. RabbitMQ/AMQP: ACKs, requeue, and dead-lettering
 
-Với RabbitMQ, các khái niệm thường gặp là **consumer acknowledgement**, **publisher confirm**, **basic.reject/basic.nack**, **requeue** và **dead-letter exchange (DLX)**. Chúng không thay thế nhau.
+With RabbitMQ, common concepts are **consumer acknowledgements**, **publisher confirms**, **basic.reject/basic.nack**, **requeue**, and **dead-letter exchanges (DLX)**. They do not substitute for one another.
 
-- **Publisher confirm** hỗ trợ producer biết broker đã xác nhận publish theo cấu hình. Nó không chứng minh worker đã xử lý hay DB đã commit.
-- **Consumer ACK** cho broker biết message đã được xử lý ở mức mà listener/container coi là thành công.
-- **Reject/NACK + requeue** có thể khiến request được giao lại.
-- **Reject/NACK không requeue** có thể đưa request sang DLX nếu queue được cấu hình dead-letter phù hợp; nếu không, message có thể bị loại bỏ.
-- **TTL + dead-letter routing** có thể tạo delayed retry queue, nhưng phải có giới hạn số lần và chống vòng lặp vô hạn.
+- **Publisher confirms** tell the producer the broker confirmed publishing per config. They do not prove a worker processed it or the DB committed.
+- **Consumer ACKs** tell the broker the message was processed to the extent the listener/container considers successful.
+- **Reject/NACK + requeue** can cause the request to be redelivered.
+- **Reject/NACK without requeue** can route the request to a DLX if the queue has dead-lettering configured; otherwise, the message may be dropped.
+- **TTL + dead-letter routing** can build delayed retry queues, but must enforce retry caps to prevent infinite loops.
 
 ~~~mermaid
 flowchart TD
     Q[["Request queue"]] --> W["Worker consumer"]
-    W --> O{"Kết quả xử lý"}
-    O -->|Thành công| ACK["ACK theo adapter policy"]
-    O -->|Lỗi tạm thời| RETRY[["Retry / delay queue"]]
-    O -->|Lỗi không phục hồi| DLQ[["Dead-letter queue"]]
+    W --> O{"Processing outcome"}
+    O -->|Success| ACK["ACK per adapter policy"]
+    O -->|Transient error| RETRY[["Retry / delay queue"]]
+    O -->|Non-recoverable error| DLQ[["Dead-letter queue"]]
     RETRY --> Q
 ~~~
 
-### Requeue tức thì có thể tạo vòng lặp nóng
+### Immediate requeue can create a hot loop
 
-Nếu DB đang không truy cập được, worker nhận message rồi lập tức NACK requeue. Broker có thể giao lại gần như ngay lập tức, khiến consumer chiếm CPU, flood log và làm DB càng quá tải.
+If the DB is unreachable, a worker receives a message and immediately NACK-requeues it. The broker can redeliver almost instantly, pinning consumer CPUs, flooding logs, and hammering the struggling DB further.
 
-**Biện pháp:** bounded retry, backoff/delay, circuit breaker hoặc pause consumer ở mức phù hợp. Nếu cần giữ thứ tự theo key, việc đưa một message lỗi sang queue trễ còn có thể khiến message sau vượt lên; phải thiết kế ordering riêng.
+**Countermeasures:** bounded retries, backoff/delays, circuit breakers, or pausing consumers appropriately. If ordering by key matters, routing a failed message to a delayed queue can also let later messages overtake it; design ordering separately if needed.
 
-### Cần kiểm tra theo adapter cụ thể
+### Verify per specific adapter
 
-Trong Spring Integration AMQP, hành vi có thể khác giữa inbound channel adapter, inbound gateway và cấu hình listener container. Một số adapter hỗ trợ error channel, listener retry hoặc ACK mode tùy chọn; **không lấy ví dụ của adapter này làm bảo đảm cho adapter khác**.
+In Spring Integration AMQP, behavior can differ across inbound channel adapters, inbound gateways, and listener container configs. Some adapters support error channels, listener retries, or custom ACK modes; **do not assume one adapter's example guarantees the behavior of another**.
 
-## 7. Kafka: offset commit, retry topic và ordering
+## 7. Kafka: offset commits, retry topics, and ordering
 
-Trong Kafka, consumer đọc record từ topic partition và **commit offset** để thể hiện vị trí tiêu thụ. Offset commit không mặc nhiên nằm trong cùng transaction với DB writer của Spring Batch.
+In Kafka, a consumer reads records from a topic partition and **commits offsets** to mark consumption progress. Offset commits do not automatically share the same transaction as Spring Batch's DB writer.
 
-Tình huống:
+Scenario:
 
 ~~~text
-Consumer đọc offset=150
-Worker commit dữ liệu
-JVM chết trước khi offset=151 được commit
-Consumer mới đọc lại offset=150
+Consumer reads offset=150
+Worker commits data
+JVM dies before offset=151 is committed
+New consumer re-reads offset=150
 ~~~
 
-Record có thể được xử lý lại. Nếu commit offset quá sớm rồi worker chết trước khi ghi, record có nguy cơ bị bỏ qua ở lần tiêu thụ tiếp theo theo vị trí đã commit.
+The record can be reprocessed. Conversely, committing the offset too early before writing risks skipping records if the worker dies mid-write.
 
-### Hai cách xử lý lỗi thường gặp
+### Two common error-handling patterns
 
-**Seek/retry trong partition:** tạm giữ việc xử lý record lỗi và retry theo chính sách, giúp duy trì một số dạng thứ tự nhưng có thể gây head-of-line blocking.
+**In-partition seek/retry:** pauses progress on the failing record and retries per policy, preserving certain ordering guarantees at the risk of head-of-line blocking.
 
-**Retry topic:** chuyển record lỗi sang topic xử lý lại sau backoff; main consumer có thể tiếp tục, tăng throughput nhưng record sau **có thể vượt record trước**. Với event/state machine cần thứ tự theo business key, phải có sequence guard hoặc cơ chế chặn thích hợp.
+**Retry topic:** routes failing records to a delayed retry topic after backoff; the main consumer keeps moving, boosting throughput while allowing later records **to overtake earlier ones**. For stateful business-key workflows requiring strict order, add sequence guards or blocking mechanisms.
 
-Kafka có thứ tự log **trong mỗi topic partition**, không có thứ tự commit nghiệp vụ toàn cục khi nhiều consumer/handler xử lý bất đồng bộ. Kafka key để định tuyến partition **không phải** correlation ID request–reply hoặc idempotency key.
+Kafka maintains log order **within each topic partition**, not global business commit order when multiple consumers/handlers process asynchronously. A Kafka key for partition routing is **not** a request–reply correlation ID or an idempotency key.
 
-### Thận trọng với lời hứa exactly-once
+### Caution with “exactly-once” promises
 
-Một cơ chế transaction/offset của Kafka có thể bảo đảm các thao tác cụ thể trong hệ sinh thái Kafka theo điều kiện riêng, nhưng **không tự đưa business DB/HTTP side effect vào cùng atomic transaction**. Cần idempotency hoặc thiết kế giao dịch phù hợp khi worker ghi ra hệ thống ngoài Kafka.
+Kafka transactions/offset semantics can guarantee specific operations inside the Kafka ecosystem under strict conditions, yet **they do not bring external business DB/HTTP side effects into the same atomic transaction**. You still need idempotency or coordinated transaction patterns when writing outside Kafka.
 
-## 8. So sánh transport để chọn chính sách retry
+## 8. Comparing transports to choose a retry policy
 
-| Khía cạnh | RabbitMQ/AMQP | Kafka |
+| Aspect | RabbitMQ/AMQP | Kafka |
 | --- | --- | --- |
-| Đơn vị giao nhận | Message trong queue/consumer | Record trong topic partition |
-| Vị trí xác nhận | Consumer ACK/NACK theo chế độ và adapter | Offset commit/transaction theo consumer framework |
-| Giao lại | Requeue/redelivery, queue/DLX policy | Re-consume sau seek/rebalance, retry topic hoặc cơ chế ứng dụng |
-| Bản chất thứ tự | Phụ thuộc queue, consumer, prefetch, requeue | Thứ tự log trong một partition |
-| Delay/backoff | Retry queue, TTL/DLX, delayed scheduling hoặc advice/container | Backoff trong consumer, retry topic và scheduling |
-| Dead letter | DLX/DLQ theo binding | DLT/topic lỗi theo producer và consumer policy |
-| Request–reply | Reply-to, correlation property hoặc gateway | Cần reply topic, correlation và quy tắc định tuyến |
-| Điểm kiểm tra | ACK mode, requeue default, publisher confirms, redelivery | Offset commit, retry policy, ordering và topic retention |
+| Delivery unit | Message in a queue/consumer | Record in a topic partition |
+| Confirmation point | Consumer ACK/NACK per mode and adapter | Offset commit/transaction per consumer framework |
+| Redelivery | Requeue/redelivery, queue/DLX policies | Re-consumption on seek/rebalance, retry topics, or app logic |
+| Ordering nature | Depends on queue, consumers, prefetch, requeue | Log order within a partition |
+| Delay/backoff | Retry queues, TTL/DLX, delayed scheduling, or advice/container | Consumer backoff, retry topics, and scheduling |
+| Dead lettering | DLX/DLQ per bindings | DLT/error topic per producer and consumer policies |
+| Request–reply | Reply-to, correlation properties, or gateways | Requires reply topics, correlation, and routing rules |
+| Checkpoints to verify | ACK mode, default requeue, publisher confirms, redelivery | Offset commits, retry policy, ordering, and topic retention |
 
-Không có một câu trả lời “broker nào retry tốt hơn” cho mọi hệ thống. Quan trọng là **hợp đồng thực thi của adapter + yêu cầu tính đúng nghiệp vụ + năng lực vận hành**.
+There is no universal answer to “which broker retries better” for every system. What matters is **the adapter's execution contract + business correctness requirements + operational capability**.
 
-## 9. Spring Integration: retry advice hoạt động ở đâu?
+## 9. Spring Integration: where does retry advice operate?
 
-Spring Integration có các cơ chế xử lý lỗi như **error channel**, **service activator**, **RequestHandlerRetryAdvice** và tích hợp với **Spring Retry**. Chúng hữu ích nhưng phạm vi phải được hiểu chính xác.
+Spring Integration offers error-handling mechanisms such as **error channels**, **service activators**, **`RequestHandlerRetryAdvice`**, and integration with **Spring Retry**. They are useful, provided their scope is understood accurately.
 
-**RequestHandlerRetryAdvice** thường bao quanh việc gọi **một MessageHandler** và retry khi handler báo lỗi qua exception. Nó không tự theo dõi mọi công việc bất đồng bộ phát sinh sau khi handler return.
+**`RequestHandlerRetryAdvice`** typically wraps calling **a single `MessageHandler`** and retries when that handler throws an exception. It does not track asynchronous work spawned after the handler returns.
 
 ~~~mermaid
 flowchart LR
@@ -263,23 +263,23 @@ flowchart LR
     H --> OUT["Output/reply"]
 ~~~
 
-Nếu handler chuyển công việc vào một executor rồi trả về thành công, retry advice ở handler ấy có thể **không thấy lỗi phát sinh trên thread bất đồng bộ**. Muốn retry đúng, phải đặt cơ chế ở nơi có thể quan sát lỗi và ranh giới commit thật.
+If the handler hands work off to an executor and returns immediately, retry advice on that handler **will not see exceptions thrown on the async thread**. To retry accurately, place the mechanism where errors and real commit boundaries are observable.
 
-### Chọn đúng vị trí đặt retry
+### Choosing the right place for retries
 
-| Nơi áp dụng | Phù hợp khi | Rủi ro |
+| Where applied | Suitable when | Risk |
 | --- | --- | --- |
-| Retry quanh synchronous handler | Lỗi tạm thời xảy ra trước khi handler return | Gọi lại side effect nếu không idempotent |
-| Listener/container retry | Cần kiểm soát ACK/requeue sau nhiều lần thử | Có thể lặp toàn message thay vì một item |
-| Broker redelivery | Consumer không xác nhận thành công | Không biết side effect trước khi crash đã commit chưa |
-| Fault-tolerant Spring Batch step | Item/chunk có lỗi retryable được framework quản lý | Không thay thế retry publish/reply của middleware |
-| Job restart | Phục hồi execution thất bại bằng metadata | Không tự điều khiển retry message đang inflight |
+| Retry around synchronous handler | Transient errors happen before handler returns | Repeats side effects if not idempotent |
+| Listener/container retry | Need to govern ACK/requeue after multiple attempts | May replay the entire message rather than one item |
+| Broker redelivery | Consumer fails to confirm completion | Unknown whether pre-crash side effects already committed |
+| Fault-tolerant Spring Batch step | Retryable item/chunk errors managed by the framework | Does not replace middleware publish/reply retries |
+| Job restart | Recovering failed executions via metadata | Does not manage in-flight messaging retries automatically |
 
-**Không chồng nhiều lớp retry chỉ vì mỗi thư viện đều có annotation `@Retryable` hoặc một thuộc tính `retryLimit`.** Mỗi lớp cần có mục đích và giới hạn độc lập.
+**Do not stack multiple retry layers just because every library offers a `@Retryable` annotation or a `retryLimit` property.** Each layer needs an independent purpose and cap.
 
-## 10. Ví dụ Java: retry advice cho MessageHandler đồng bộ
+## 10. Java example: retry advice for a synchronous MessageHandler
 
-Ví dụ sau minh họa cấu hình **Spring Integration + Spring Retry** cho một handler đồng bộ, với số lần thử hữu hạn và exponential backoff. Đây là ví dụ cấu trúc để học; trong remote chunking thật, phải xác định handler/adapter nào do Spring Batch Integration sở hữu trước khi gắn advice.
+The example below shows **Spring Integration + Spring Retry** configuration for a synchronous handler with bounded attempts and exponential backoff. This is a structural learning example; in real remote chunking, check which handlers/adapters are owned by Spring Batch Integration before attaching advice.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -292,7 +292,7 @@ import org.springframework.retry.support.RetryTemplate;
 public RequestHandlerRetryAdvice transientHandlerRetryAdvice() {
     RetryTemplate retryTemplate = new RetryTemplate();
 
-    // maxAttempts bao gồm lần thử đầu tiên.
+    // maxAttempts includes the initial attempt.
     SimpleRetryPolicy retryPolicy = new SimpleRetryPolicy();
     retryPolicy.setMaxAttempts(3);
     retryTemplate.setRetryPolicy(retryPolicy);
@@ -311,193 +311,193 @@ public RequestHandlerRetryAdvice transientHandlerRetryAdvice() {
 }
 ~~~
 
-**Lưu ý quan trọng về ví dụ:**
+**Important caveats about this example:**
 
-- `SimpleRetryPolicy` như trên tập trung minh họa số lần thử; **chưa phân loại đầy đủ exception retryable và non-retryable**. Production nên định nghĩa policy theo loại lỗi cụ thể.
-- Backoff trên handler đồng bộ giữ thread đang xử lý trong thời gian chờ; nếu có nhiều message lỗi, các consumer threads có thể bị chiếm hết.
-- `RequestHandlerRetryAdvice` không tự ACK broker hay gửi request vào DLQ; việc đó phụ thuộc adapter, error flow và recovery logic.
-- Nếu một lần gọi handler đã commit external side effect trước khi exception, advice có thể gọi lại toàn handler. Chỉ dùng khi thao tác được bảo vệ bằng transaction hoặc idempotency phù hợp.
-- Đoạn mã dành cho API thường gặp trong Spring Integration/Spring Retry tương ứng; phải đối chiếu phiên bản dự án trước khi áp dụng.
+- `SimpleRetryPolicy` above illustrates attempt counts only; it **does not yet classify retryable vs. non-retryable exceptions**. Production policies should match specific error classes.
+- Backoff inside a synchronous handler holds the processing thread during sleep; with many failing messages, all consumer threads can become tied up.
+- `RequestHandlerRetryAdvice` does not ACK the broker or move requests to a DLQ; that depends on the adapter, error flow, and recovery logic.
+- If a handler invocation committed an external side effect before throwing an exception, the advice will re-invoke the whole handler. Use only when operations are protected by transactions or idempotency.
+- The snippet reflects standard Spring Integration/Spring Retry APIs; verify against your project's versions before applying.
 
-### Vì sao cần phân loại exception?
+### Why classify exceptions?
 
-Nếu payload thiếu `stepExecutionId` hoặc business key sai kiểu, retry ba lần không giúp dữ liệu hợp lệ hơn. Ngược lại, DB connection timeout tạm thời có thể phục hồi sau vài giây.
+If a payload lacks `stepExecutionId` or has a wrong business-key type, retrying three times will not make invalid data valid. Conversely, a transient DB connection timeout may clear after a few seconds.
 
-**Retry chỉ nên áp dụng khi nguyên nhân có khả năng biến mất mà không cần thay dữ liệu hoặc mã.**
+**Retries should apply only when the root cause can resolve without changing data or code.**
 
-## 11. Error channel và recovery phải có đích xử lý rõ
+## 11. Error channels and recovery must have explicit destinations
 
-Spring Integration có thể chuyển lỗi đến **error channel** dưới dạng message chứa exception và metadata liên quan. Nhưng “có error channel” **không đồng nghĩa** message đã được retry hoặc đưa sang DLQ.
+Spring Integration can route errors to an **error channel** as messages carrying the exception and metadata. However, “having an error channel” **does not mean** messages are automatically retried or sent to a DLQ.
 
-Một chiến lược recovery nên xác định:
+A recovery strategy should specify:
 
-1. Lỗi thuộc loại tạm thời hay cố định?
-2. Message còn được retry tại chỗ không?
-3. Khi hết retry, adapter sẽ throw, reject/NACK, publish DLQ hay đánh dấu FAILED?
-4. Nếu đã có DB commit, trạng thái đó được kiểm tra thế nào?
-5. Nếu cần trả reply lỗi, protocol manager có nhận và xử lý được không?
-6. Nếu lưu ở DLQ, ai chịu trách nhiệm reprocess và đối soát?
+1. Is the error transient or permanent?
+2. Can the message still be retried in place?
+3. Once retries are exhausted, does the adapter throw, reject/NACK, publish to a DLQ, or mark `FAILED`?
+4. If a DB commit may have occurred, how is that state checked?
+5. If an error reply is needed, can the manager protocol receive and handle it?
+6. If parked in a DLQ, who owns reprocessing and reconciliation?
 
 ~~~mermaid
 flowchart TB
-    I["Worker xử lý request"] --> D{"Lỗi?"}
-    D -->|Không| OK["Commit / reply theo hợp đồng"]
-    D -->|Có| C{"Retryable?"}
-    C -->|Có| R["Bounded retry + backoff"]
-    R --> X{"Thành công?"}
-    X -->|Có| OK
-    X -->|Không| F["Fail request + recovery policy"]
-    C -->|Không| F
+    I["Worker processes request"] --> D{"Error?"}
+    D -->|No| OK["Commit / reply per contract"]
+    D -->|Yes| C{"Retryable?"}
+    C -->|Yes| R["Bounded retry + backoff"]
+    R --> X{"Succeeded?"}
+    X -->|Yes| OK
+    X -->|No| F["Fail request + recovery policy"]
+    C -->|No| F
     F --> Q[["DLQ / alert / reconciliation"]]
 ~~~
 
-Sơ đồ mang tính khái niệm: **không** hàm ý Spring Batch Integration tự tạo những channel này. Đặc biệt, một worker đã trả reply thành công cho manager nhưng sau đó error flow mới xảy ra là thiết kế cần xem lại nếu job yêu cầu side effect hoàn tất trước khi báo thành công.
+This diagram is conceptual: it does **not** imply Spring Batch Integration automatically creates these channels. In particular, having a worker send a successful reply to the manager and only later enter an error flow must be revisited if the job requires side effects to finish before reporting success.
 
-### Không nuốt exception tùy tiện
+### Do not swallow exceptions carelessly
 
-Một error handler chỉ log lỗi rồi return “thành công” có thể khiến inbound listener ACK message. Khi ấy manager có thể không biết một phần việc đã thất bại.
+An error handler that merely logs an error and returns “normally” can cause the inbound listener to ACK the message. The manager may then never learn that part of the work failed.
 
-Cần quyết định rõ khi nào một lỗi được **xử lý và hoàn tất**, khi nào phải **propagate** để listener áp dụng retry/rejection policy phù hợp.
+Decide explicitly when an error is **handled and finalized**, versus when it must **propagate** so the listener applies its retry/rejection policy.
 
-## 12. Phân loại lỗi: retryable và non-retryable
+## 12. Classifying errors: retryable vs. non-retryable
 
-| Loại lỗi | Ví dụ | Hành động khuyến nghị |
+| Error type | Examples | Recommended action |
 | --- | --- | --- |
-| Network tạm thời | TCP reset, broker disconnect, timeout ngắn | Retry có giới hạn, backoff và quan sát |
-| DB quá tải ngắn hạn | Connection timeout, deadlock có thể retry | Retry có giới hạn; giảm concurrency nếu lặp |
-| Quota/rate limit | HTTP 429 có Retry-After | Tôn trọng thời gian được yêu cầu, giới hạn lưu lượng |
-| HTTP server lỗi tạm | 502/503/504 trong điều kiện phù hợp | Retry an toàn nếu idempotent hoặc có key |
-| Payload sai schema | Thiếu trường, sai kiểu, không deserialize | Thường fail fast, DLQ/quarantine |
-| Vi phạm nghiệp vụ | Trạng thái không hợp lệ, key không tồn tại | Fail hoặc xử lý theo chính sách nghiệp vụ, không retry vô hạn |
-| Authentication/authorization | 401/403 do credentials/config | Sửa cấu hình/quyền; retry liên tục hiếm khi có ích |
-| Unique conflict | Dữ liệu trùng hoặc cạnh tranh | Phân biệt duplicate hợp lệ với conflict thực |
-| Worker JVM bị kill | Không có exception xử lý ở worker cũ | Broker redelivery/manager reconciliation và restart |
-| Reply thất lạc | Business work có thể đã xong | Đối chiếu trạng thái, không vội chạy lại |
+| Transient network | TCP reset, broker disconnect, brief timeout | Bounded retry, backoff, and monitoring |
+| Short-term DB overload | Connection timeout, retryable deadlock | Bounded retry; reduce concurrency if recurring |
+| Quota/rate limit | HTTP 429 with `Retry-After` | Honor requested wait duration; throttle rate |
+| Transient HTTP server errors | 502/503/504 under appropriate conditions | Safe retry if idempotent or keyed |
+| Malformed payload schema | Missing fields, wrong type, deserialization error | Usually fail fast, DLQ/quarantine |
+| Business violation | Invalid state, non-existent key | Fail or handle per business policy; never retry infinitely |
+| Authentication/authorization | 401/403 due to credentials/config | Fix config/permissions; continuous retries rarely help |
+| Unique conflict | Duplicate data or contention | Distinguish benign duplicates from real conflicts |
+| Worker JVM killed | No handler exception logged on the dead worker | Broker redelivery/manager reconciliation and restart |
+| Lost reply | Business work may already be done | Reconcile state before blindly re-running |
 
-Không chỉ dựa vào **tên exception**; một `TimeoutException` có thể xuất hiện sau khi dịch vụ đích đã nhận lệnh và commit. Với tác dụng không idempotent, retry tự động có thể nguy hiểm dù nguyên nhân trông tạm thời.
+Do not rely solely on **exception class names**; a `TimeoutException` can occur after the target service already accepted the command and committed. For non-idempotent actions, automatic retries can be dangerous even when the error looks transient.
 
-### Retry theo ngữ nghĩa HTTP
+### Retrying according to HTTP semantics
 
-- GET không có side effect có thể dễ thử lại hơn, nhưng vẫn phải giới hạn tải.
-- POST thanh toán/tạo tài nguyên thường cần **idempotency key** do API hỗ trợ.
-- 429 có thể mang thông tin `Retry-After`; không dùng backoff ngắn hơn quota cho phép.
-- Nếu API trả về kết quả không rõ (timeout sau gửi), ưu tiên **tra cứu trạng thái theo business operation ID** trước khi lặp thao tác.
+- Side-effect-free `GET` requests are safer to retry, though load must still be bounded.
+- Payment/resource-creation `POST` requests normally require API-supported **idempotency keys**.
+- `429` responses may carry `Retry-After`; never use a backoff shorter than the quota allows.
+- If an API returns an uncertain result (timeout after sending), prefer **querying status by business operation ID** before repeating the call.
 
-## 13. Exponential backoff, jitter và retry budget
+## 13. Exponential backoff, jitter, and retry budgets
 
-Một công thức backoff đơn giản:
+A simple backoff formula:
 
 \[
 d_n = \min(d_{\max}, d_0 \times \alpha^{n-1})
 \]
 
-Trong đó `d_0` là delay ban đầu, `\alpha` là hệ số tăng, `d_max` là trần. Ví dụ `d_0=200ms`, hệ số `2`, trần `2s`:
+Where `d_0` is initial delay, `\alpha` is the multiplier, and `d_max` is the cap. Example `d_0=200ms`, multiplier `2`, cap `2s`:
 
-| Lượt thử lại | Delay trước lượt retry |
+| Retry attempt | Delay before retry |
 | ---: | ---: |
 | 1 | 200 ms |
 | 2 | 400 ms |
 | 3 | 800 ms |
-| 4 | 1.600 ms |
-| 5 | 2.000 ms (đạt trần) |
+| 4 | 1,600 ms |
+| 5 | 2,000 ms (capped) |
 
-Đây là bảng minh họa chính sách có **năm lần retry sau lần gửi/ xử lý đầu**; cần phân biệt `maxAttempts` thường **bao gồm** lần đầu trong nhiều API retry, còn tên biến `maxRetries` có thể chỉ đếm các lượt bổ sung.
+This table illustrates a policy with **five retries after the initial send/execution attempt**; note that `maxAttempts` normally **includes** the initial attempt in many retry APIs, whereas a variable named `maxRetries` may count only additional tries.
 
-### Jitter để tránh retry storm
+### Jitter to prevent retry storms
 
-Nếu 1.000 worker đều gặp DB outage cùng lúc, cùng backoff cố định có thể khiến chúng retry đồng loạt sau đúng 1 giây, làm DB vừa phục hồi bị quá tải trở lại.
+If 1,000 workers hit a DB outage simultaneously, identical fixed backoff causes all of them to retry together after exactly 1 second, knocking over the recovering DB again.
 
-Thêm một khoảng **jitter** ngẫu nhiên trong giới hạn, ví dụ full jitter cho delay cap, giúp phân tán thời điểm retry. Thiết kế cần:
+Adding randomized **jitter** within bounds—such as full jitter up to the delay cap—spreads out retry timing. Design for:
 
-- Trần delay.
-- Tổng thời gian retry tối đa (*retry budget/deadline*).
-- Số attempts hữu hạn.
-- Cơ chế dừng hoặc pause khi downstream đang quá tải.
-- Khả năng hủy công việc khi job đã thất bại/đã bị stop.
-- Metric cho số lượt thử, thời gian chờ và số request đang inflight.
+- A delay ceiling.
+- Maximum total retry duration (*retry budget/deadline*).
+- Finite attempts.
+- Mechanisms to stop or pause when downstream is overloaded.
+- Ability to cancel work once a job has failed or been stopped.
+- Metrics for attempts, wait times, and in-flight requests.
 
-**Không phải mọi thao tác cần retry ngay ở cùng thread.** Với chờ dài, delayed queue/scheduler có thể tiết kiệm worker threads hơn, nhưng tăng độ phức tạp ordering, state và recovery.
+**Not every operation needs immediate in-thread retries.** For longer waits, delayed queues/schedulers save worker threads, at the cost of greater ordering, state, and recovery complexity.
 
-## 14. Cấu hình retry budget để không bùng nổ công việc
+## 14. Configuring a retry budget to prevent work explosions
 
-Giả sử một worker JVM có 16 consumer, mỗi message được xử lý tối đa bốn attempts và manager cũng có thể gửi lại cùng request do timeout. Nếu DB đang lỗi, toàn cluster có thể tạo nhiều transaction thất bại trong thời gian ngắn.
+Suppose one worker JVM runs 16 consumers, each message gets up to four attempts, and the manager can also re-dispatch requests on timeout. During a DB outage, the cluster can generate floods of failed transactions in seconds.
 
-Hãy định nghĩa một **ngân sách retry toàn tuyến**:
+Define an **end-to-end retry budget**:
 
-| Giới hạn | Ví dụ chính sách | Mục đích |
+| Limit | Policy example | Purpose |
 | --- | --- | --- |
-| Handler attempts | Tối đa 3 lần tính cả lần đầu | Không lặp mãi trên worker |
-| Message redelivery | Tối đa 3 lần theo retry count bền vững | Giới hạn lặp qua broker |
-| Retry deadline | Không quá 2 phút cho lỗi tạm | Chặn request hết ý nghĩa |
-| Concurrency | Tối đa 4 request/worker JVM | Giới hạn tải DB |
-| Manager outstanding | Giới hạn N chunk chưa rõ kết quả | Tạo backpressure |
-| Circuit breaker | Tạm ngừng khi DB/API lỗi rộng | Tránh lũ retry đồng bộ |
-| DLQ threshold | Vượt budget → quarantine/alert | Cho phép điều tra thủ công |
+| Handler attempts | Max 3 tries including initial attempt | Prevent endless loops on a worker |
+| Message redeliveries | Max 3 tries using durable retry count | Cap repeats via the broker |
+| Retry deadline | No more than 2 minutes for transient errors | Drop stale/expired requests |
+| Concurrency | Max 4 requests/worker JVM | Bound DB load |
+| Manager outstanding | Cap at N unresolved chunks | Create backpressure |
+| Circuit breaker | Pause during widespread DB/API outages | Avoid synchronized retry storms |
+| DLQ threshold | Budget exceeded → quarantine/alert | Enable manual investigation |
 
-Các con số là **minh họa**, không phải mặc định tốt nhất. Quan trọng là budget các tầng **không vô tình nhân lên vô hạn** và đủ thời gian cho SLA/restart.
+These numbers are **illustrative**, not universal defaults. What matters is that per-layer budgets **do not accidentally multiply out of control** and fit within SLA/restart windows.
 
-### Đếm retry thế nào?
+### How to count retries?
 
-Nếu custom header `attempt` được tăng khi ứng dụng gửi lại, **broker redelivery có thể không tăng header ấy**. Nếu muốn giới hạn redelivery dựa trên dữ liệu bền vững, phải chọn cơ chế đúng broker/adapter và lưu attempt state khi cần.
+If an application increments a custom `attempt` header when re-sending, **broker redeliveries may not increment that header**. To enforce redelivery caps durably, use native broker/adapter mechanisms and persist attempt state where needed.
 
-Không tin vào một bộ đếm trong bộ nhớ của worker JVM để giới hạn tổng retry sau khi JVM chết; nó có thể reset về 0 khi process khởi động lại.
+Never trust an in-memory counter inside a worker JVM to cap total retries across crashes; it resets to 0 when the process restarts.
 
-## 15. Dead-letter queue: giữ bằng chứng, không phải “xử lý xong”
+## 15. Dead-letter queues: preserving evidence, not “done”
 
-Một **dead-letter queue (DLQ)** hoặc dead-letter topic lưu các message không thể xử lý theo chính sách hiện tại. Đây là khu vực cách ly và điều tra, **không mặc nhiên là nơi công việc đã hoàn thành**.
+A **dead-letter queue (DLQ)** or dead-letter topic holds messages that cannot be processed under current policies. It is a quarantine and investigation area—**never automatically “work completed.”**
 
-DLQ cần có:
+A DLQ should preserve:
 
-- Payload gốc ở định dạng có thể truy xuất an toàn.
-- Lý do lỗi và loại exception được chuẩn hóa.
-- Correlation/request ID, job/step execution ID khi có.
-- Số attempts hoặc dấu hiệu redelivery đáng tin cậy.
-- Timestamp nhận và thời điểm lỗi.
-- Version của application và message schema.
-- Quy định retention, ACL và bảo vệ dữ liệu nhạy cảm.
-- Runbook quyết định sửa payload, replay, bỏ qua có phê duyệt hoặc fail job.
+- Original payload in a safely inspectable format.
+- Standardized error reason and exception type.
+- Correlation/request ID and job/step execution IDs when present.
+- Attempt count or reliable redelivery indicators.
+- Receipt and failure timestamps.
+- Application and message schema versions.
+- Retention rules, ACLs, and sensitive-data protection.
+- A runbook deciding between fixing payloads, replaying, approved skipping, or failing the job.
 
-### Cẩn trọng khi replay
+### Caution when replaying
 
-Nếu message DLQ được gửi lại sau khi một phần side effect đã commit, writer cần chống lặp. Nếu manager đã kết thúc JobExecution FAILED và JobInstance được restart, việc tự replay DLQ **song song** có thể tạo hai cơ chế phục hồi tranh cùng dữ liệu.
+If a DLQ message is replayed after partial side effects already committed, writers must prevent duplicates. If the manager already ended the `JobExecution` as `FAILED` and the `JobInstance` gets restarted, replaying the DLQ **in parallel** can create two recovery mechanisms racing over the same data.
 
-**Một nguồn điều phối phục hồi phải có quyền sở hữu rõ ràng.** Replay DLQ không được tách khỏi trạng thái Spring Batch khi nó có thể gây xử lý lại cùng phần việc.
+**A single recovery orchestrator must have clear ownership.** DLQ replays must never be decoupled from Spring Batch state if they can reprocess the same unit of work.
 
-### Không coi mọi DLQ event là skip hợp lệ
+### Do not treat every DLQ event as a valid skip
 
-Spring Batch có chính sách skip cho item lỗi tùy nghiệp vụ, nhưng đưa một **chunk request/partition request** sang DLQ rồi coi step thành công không tương đương với skip hợp lệ từng item. Manager cần biết liệu work unit đã bị bỏ qua, đã fail hay còn đợi xử lý.
+Spring Batch supports item-level skip policies per business rules, but shunting an entire **chunk request/partition request** to a DLQ and marking the step successful is not equivalent to valid item skipping. The manager must know whether a work unit was skipped, failed, or remains unresolved.
 
-## 16. Poison message và lỗi không thể khôi phục bằng chờ đợi
+## 16. Poison messages and errors that waiting cannot fix
 
-**Poison message** là thông điệp luôn thất bại với code/cấu hình và dữ liệu hiện tại, chẳng hạn schema không hợp lệ, step name sai hoặc business rule vĩnh viễn không thỏa.
+A **poison message** is one that always fails under current code/config and data—for example, an invalid schema, nonexistent step name, or permanently violated business rule.
 
-Nếu không giới hạn retry, một poison message có thể:
+Without retry caps, a poison message can:
 
-- Giữ consumer bận vô thời hạn.
-- Làm queue không tiến triển.
-- Tạo hàng triệu log lỗi giống nhau.
-- Chặn các message sau nếu strict order.
-- Làm manager timeout rồi tự gửi lại thêm bản sao.
-- Phát sinh nhiều DLQ/redelivery loops không có điểm dừng.
+- Keep consumers busy indefinitely.
+- Stall queue progress.
+- Flood logs with millions of identical stack traces.
+- Block subsequent messages under strict ordering.
+- Trigger manager timeouts and duplicate dispatches.
+- Spawn endless DLQ/redelivery loops.
 
-### Hướng xử lý
+### How to handle
 
-1. Validate schema và các field bắt buộc ngay khi nhận.
-2. Phân loại lỗi không thể phục hồi và không retry lặp.
-3. Gửi tới quarantine/DLQ nếu hợp đồng và hạ tầng cho phép.
-4. Báo cho manager/workflow biết phần việc đã thất bại.
-5. Bảo toàn thông tin đối soát.
-6. Có quy trình sửa dữ liệu và replay có kiểm soát.
+1. Validate schemas and required fields immediately on receipt.
+2. Classify unrecoverable errors and stop retrying them repeatedly.
+3. Route to quarantine/DLQ when contract and infrastructure support it.
+4. Notify the manager/workflow that the work unit failed.
+5. Preserve reconciliation metadata.
+6. Maintain a controlled data-fix and replay procedure.
 
-Không nên **ACK thành công** một request chỉ để queue thông thoáng trong khi nghiệp vụ chưa được xử lý. Nếu deliberately skip theo chính sách, phải ghi rõ skip là hợp lệ và ảnh hưởng tới kết quả cuối.
+Never **ACK a request as successful** just to drain a queue while business work remains unprocessed. If deliberately skipping per policy, record the skip explicitly and reflect it in final outcomes.
 
-## 17. Idempotency ở cấp item và business operation
+## 17. Idempotency at the item and business-operation level
 
-Khi delivery có thể lặp, writer nên được thiết kế để cùng business operation được gọi lại không làm sai kết quả.
+When deliveries can repeat, writers should be designed so re-invoking the same business operation does not corrupt results.
 
-### Upsert cho bản ghi snapshot
+### Upsert for snapshot records
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 INSERT INTO normalized_transaction (
@@ -513,13 +513,13 @@ WHERE normalized_transaction.source_version
       <= EXCLUDED.source_version;
 ~~~
 
-Mẫu chỉ thích hợp khi bản ghi nguồn là **snapshot hoặc phép ghi đè theo version** và có ràng buộc `UNIQUE` trên `transaction_id`. Trong tình huống hai bản ghi cùng version nhưng payload khác nhau, cần thêm kiểm tra conflict; `<=` có thể chấp nhận ghi đè cùng version nếu nghiệp vụ cho phép, nhưng không tự phân biệt payload không nhất quán.
+This pattern fits when source records represent **snapshots or versioned overwrites** with a `UNIQUE` constraint on `transaction_id`. If two records can share a version with differing payloads, add conflict detection; `<=` permits overwriting at the same version if business rules allow, yet does not distinguish inconsistent payloads on its own.
 
-### Ledger cho side effect dạng cộng dồn
+### Ledger for additive side effects
 
-Giả sử event chứa delta cần cộng vào balance **một lần**. Không dùng một `UPDATE balance = balance + delta` đơn lẻ khi request có thể đến lại.
+Suppose an event carries a delta to add to a balance **exactly once**. Never use a bare `UPDATE balance = balance + delta` when requests can repeat.
 
-Schema minh họa:
+Illustrative schema:
 
 ~~~sql
 CREATE TABLE applied_transaction (
@@ -530,38 +530,38 @@ CREATE TABLE applied_transaction (
 );
 ~~~
 
-Trong một transaction DB:
+Within one DB transaction:
 
-1. Cố xác lập ownership của `transaction_id` qua unique constraint.
-2. Nếu đã có, đối chiếu payload hash; đúng duplicate thì không cập nhật lại, sai hash thì fail.
-3. Nếu chưa có, cập nhật balance theo quy tắc nghiệp vụ.
-4. Commit **ledger và business update cùng nhau**.
-5. Nếu rollback, cả hai phải được hoàn tác theo transaction manager/resource.
+1. Claim ownership of `transaction_id` via the unique constraint.
+2. If already present, verify payload hash matches; if identical duplicate, skip re-applying; if hash differs, fail.
+3. If absent, update the balance per business rules.
+4. Commit **the ledger and business update together**.
+5. On rollback, both revert together under the transaction manager/resource.
 
-Phải thiết kế concurrency/locking hợp lý; chỉ `SELECT` kiểm tra trước rồi `INSERT` sau **không đủ** vì hai worker có thể cùng thấy chưa tồn tại. Ràng buộc unique ở DB là một lớp bảo vệ quan trọng.
+Design concurrency/locking properly; a `SELECT` check followed by `INSERT` is **not enough** because two workers can both see no row. A DB unique constraint is an essential safeguard.
 
-**Đặc biệt:** ledger này bảo vệ DB nằm trong transaction. Gửi email, gọi thanh toán hoặc đẩy message ra broker khác cần thêm idempotency key, outbox hoặc quy trình đối soát riêng.
+**Important:** this ledger protects the database inside the transaction. Sending emails, calling payment gateways, or publishing to other brokers requires additional idempotency keys, outboxes, or dedicated reconciliation jobs.
 
-## 18. Idempotency của chunk không giống idempotency của message ID
+## 18. Chunk idempotency is not message ID idempotency
 
-Một chunk có thể chứa 500 item; sau rollback/restart, ranh giới chunk có thể thay đổi vì filter, skip hoặc đầu vào thay đổi. Do đó:
+A chunk may hold 500 items; after a rollback/restart, chunk boundaries can shift due to filtering, skipping, or altered inputs. Therefore:
 
-- `MessageHeaders.ID`: thường định danh envelope.
-- `correlationId`: giúp ghép request–reply.
-- `chunkSequence`: định danh thứ tự chunk theo giao thức/luồng chạy nếu có.
-- `business event ID`: định danh bản ghi/side effect cần chống lặp.
+- `MessageHeaders.ID`: typically identifies an envelope.
+- `correlationId`: pairs requests and replies.
+- `chunkSequence`: identifies chunk order per protocol/run if defined.
+- `business event ID`: identifies the record/side effect to deduplicate.
 
-**Không mặc định rằng chunk 42 của lần restart chứa đúng cùng 500 item với chunk 42 của lần chạy trước.** Dedupe xuyên restart theo `chunkSequence` có thể bỏ sót hoặc làm sai dữ liệu.
+**Never assume chunk 42 after a restart holds the exact same 500 items as chunk 42 in the previous run.** Deduplicating across restarts by `chunkSequence` risks skipping or corrupting data.
 
-Một thiết kế an toàn thường **đối soát và idempotent ở cấp business key/event ID**, đồng thời tôn trọng checkpoint và protocol state của Spring Batch Integration.
+Safe designs **reconcile and enforce idempotency at the business key/event ID level**, while respecting Spring Batch Integration checkpoints and protocol state.
 
 ### Message redelivery ≠ chunk rollback
 
-Message cũ có thể được giao lại dù chunk lần đầu đã commit. Ngược lại, một chunk có thể rollback khi worker còn sống mà broker chưa redeliver. Hai cơ chế cần được test riêng.
+An old message can be redelivered even though the first chunk already committed. Conversely, a chunk can roll back while the worker stays alive without any broker redelivery. Both paths must be tested independently.
 
-## 19. Reply bị mất: một trường hợp cần reconciliation hơn là retry mù
+## 19. Lost replies: a case needing reconciliation more than blind retries
 
-Giả sử remote chunking manager gửi request `C42`. Worker ghi thành công, nhưng kết nối reply broker lỗi.
+Suppose a remote chunking manager sends request `C42`. The worker writes successfully, then the reply broker connection fails.
 
 ~~~text
 Manager: SENT C42
@@ -570,39 +570,39 @@ Reply:   LOST / NOT OBSERVED
 Manager: TIMEOUT C42
 ~~~
 
-Timeout chỉ cho biết manager **chưa quan sát được reply hợp lệ**, không xác nhận worker đã dừng hay chưa commit.
+A timeout only indicates the manager **has not observed a valid reply**—not that the worker stopped or failed to commit.
 
-Có thể cần:
+You may need:
 
-- Correlation ID gắn với request/chunk theo giao thức.
-- Job/Step execution metadata hoặc trạng thái ứng dụng để đối chiếu.
-- Ledger/idempotency theo business key để biết side effect đã xảy ra.
-- Một chính sách retry và timeout không cho hai worker cùng chạy thiếu kiểm soát.
-- Khả năng xử lý reply muộn hoặc duplicate reply.
+- Correlation IDs tied to requests/chunks per protocol.
+- Job/Step execution metadata or application state for reconciliation.
+- Business-key ledgers/idempotency to detect already-committed side effects.
+- Retry and timeout policies preventing two workers from running unchecked concurrently.
+- Handling for late or duplicate replies.
 
-### Tình huống ba reply
+### Three-reply scenario
 
 ~~~text
-Request A, B, C gửi theo thứ tự A→B→C
-Reply B đến trước, C đến tiếp, A đến cuối
+Requests A, B, C sent in order A→B→C
+Reply B arrives first, C next, A last
 ~~~
 
-Manager phải ghép **B với B, C với C, A với A**. Retry hoặc redelivery có thể làm cùng correlation xuất hiện hơn một lần; không được tăng completed count hai lần.
+The manager must match **B with B, C with C, A with A**. Retries or redeliveries can make the same correlation appear more than once; never increment completion counts twice.
 
-**Correlation trả lời “thuộc request nào”; idempotency trả lời “đã tạo side effect chưa”.** Cả hai đều cần thiết, nhưng không thay thế nhau.
+**Correlation answers “which request”; idempotency answers “was the side effect already applied.”** Both are required, and neither replaces the other.
 
-## 20. Remote partitioning: không chạy cùng StepExecution thiếu kiểm soát
+## 20. Remote partitioning: do not re-run the same StepExecution unchecked
 
-Với remote partitioning, worker nhận yêu cầu thực thi một **StepExecution đã tồn tại**. Nếu worker A nhận request và đang xử lý, nhưng manager timeout rồi giao lại cho worker B, có nguy cơ **cả hai cùng thực thi một StepExecution**.
+With remote partitioning, a worker receives a request to execute an **existing `StepExecution`**. If Worker A receives the request and is actively running, and the manager times out and re-dispatches to Worker B, **both risk executing the same `StepExecution` concurrently**.
 
-Điều cần làm:
+What to do:
 
-- Xác minh StepExecution status và trạng thái worker cũ.
-- Tuân theo cách quản lý dispatch/restart của `PartitionHandler` và framework đang dùng.
-- Không tự tạo StepExecution mới chỉ bằng cách copy request ID.
-- Không tự quyết định “retry ở worker khác” khi chưa chắc worker cũ đã ngừng.
-- Giữ partition name và ExecutionContext input ổn định qua restart.
-- Có ràng buộc business key/idempotency chống ghi trùng ngay cả khi gặp trường hợp bất thường.
+- Verify `StepExecution` status and whether the prior worker is still running.
+- Follow the dispatch/restart management rules of your `PartitionHandler` and framework version.
+- Never fabricate a new `StepExecution` merely by copying a request ID.
+- Never blindly “retry on another worker” without confirming the old worker has stopped.
+- Keep partition names and `ExecutionContext` inputs stable across restarts.
+- Enforce business keys/idempotency to prevent duplicate writes even in edge cases.
 
 ~~~mermaid
 sequenceDiagram
@@ -612,20 +612,20 @@ sequenceDiagram
     participant B as Worker B
 
     M->>A: StepExecutionRequest P7
-    A->>J: Bắt đầu StepExecution P7
-    M--xA: Mất kết nối / không thấy reply
-    Note over M: Không có nghĩa Worker A đã dừng
-    M->>J: Kiểm tra trạng thái P7
-    M->>B: Chỉ giao lại theo recovery policy an toàn
+    A->>J: Start StepExecution P7
+    M--xA: Disconnect / no reply seen
+    Note over M: Does not mean Worker A stopped
+    M->>J: Inspect P7 status
+    M->>B: Re-dispatch only per safe recovery policy
 ~~~
 
-Sơ đồ nhấn mạnh **reconciliation trước khi thực thi lại**. Cách chính xác để phát hiện stale execution hoặc dọn trạng thái phụ thuộc phiên bản Spring Batch, repository và kiến trúc giám sát worker; không có một thao tác broker ACK duy nhất giải quyết được.
+The diagram emphasizes **reconciliation before re-execution**. Exact mechanisms for detecting stale executions or cleaning up state depend on Spring Batch version, repository, and worker supervision architecture; no single broker ACK setting solves it alone.
 
-## 21. Retry message và Spring Batch fault tolerance khác nhau
+## 21. Message retries vs. Spring Batch fault tolerance
 
-Spring Batch hỗ trợ cấu hình **retry/skip** cho chunk-oriented step theo chính sách item/chunk. Spring Integration và broker lại có retry ở cấp message.
+Spring Batch supports **retry/skip** policies on chunk-oriented steps at the item/chunk level. Spring Integration and brokers have retries at the message level.
 
-Ví dụ cấu hình fault-tolerant worker step:
+Example fault-tolerant worker step configuration:
 
 ~~~java
 @Bean
@@ -648,29 +648,29 @@ public Step retryableWorkerStep(
 }
 ~~~
 
-Đây là mã minh họa API thường gặp ở **Spring Batch 5.x**, giả định các import, DTO và bean hạ tầng đã được khai báo. `TransientDataAccessException` thuộc Spring DAO; trong dự án thật phải chọn đúng exception có thể retry và kiểm thử transaction.
+This illustrates common **Spring Batch 5.x** APIs, assuming imports, DTOs, and infrastructure beans are declared. `TransientDataAccessException` comes from Spring DAO; in real projects, select the exact retryable exceptions and test transaction boundaries.
 
-**Không suy ra** rằng `.retryLimit(3)` ở worker step đồng nghĩa broker sẽ chỉ giao request tối đa ba lần. Đây là chính sách **của Spring Batch step**, còn broker redelivery phụ thuộc lớp messaging.
+**Do not infer** that `.retryLimit(3)` on a worker step means the broker will deliver the request at most three times. That limit belongs to the **Spring Batch step**, whereas broker redelivery is governed by the messaging layer.
 
-### Tổng số lượt thử
+### Total attempt count
 
-Nếu step retry ba lần ở một transaction, nhưng message bị giao lại hai lần, cùng business operation có thể được gọi nhiều lần. Với HTTP side effect không idempotent, vấn đề có thể phát sinh trước khi code chạm tới DB.
+If a step retries three times in one transaction while a message is redelivered twice, the same business operation can execute many times. With non-idempotent HTTP side effects, damage can occur before code even reaches the DB.
 
-Cần một bảng cấu hình có chủ đích ghi rõ **tầng retry nào là chủ sở hữu chính** cho mỗi loại lỗi.
+Maintain an intentional configuration matrix stating **which retry layer is the primary owner** for each failure category.
 
-## 22. Concurrency, ordering và backpressure khi retry
+## 22. Concurrency, ordering, and backpressure during retries
 
-Retry tăng tải lên hệ thống đang gặp sự cố. Nếu manager tạo 10.000 chunk requests nhưng worker chỉ xử lý được 2.000, queue backlog và latency sẽ tăng.
+Retries add load to an already degraded system. If the manager produces 10,000 chunk requests while workers clear only 2,000, queue backlog and latency rise.
 
-Đặc biệt, **message lỗi có thể bị đưa lại phía sau queue**, khiến request mới vượt qua request cũ. Với nghiệp vụ yêu cầu thứ tự theo account/order, phải bảo vệ bằng sequence guard hoặc routing theo key, không tin rằng retry queue giữ đúng thứ tự commit.
+Notably, **failed messages may be placed back at the tail of a queue**, allowing newer requests to overtake older ones. Where business rules require ordering per account/order, enforce sequence guards or key-based routing rather than assuming retry queues preserve commit order.
 
-### Ba giới hạn nên phối hợp
+### Three limits to coordinate
 
-1. **Manager outstanding chunks/partitions:** không cấp việc vô hạn khi worker chưa hoàn tất.
-2. **Worker consumer concurrency:** số request thực thi đồng thời tương ứng CPU và connection budget.
-3. **Downstream capacity:** DB, HTTP quota, broker throughput, transaction log và index lock.
+1. **Manager outstanding chunks/partitions:** do not dispatch unbounded work while workers fall behind.
+2. **Worker consumer concurrency:** concurrent executions sized to CPU and connection budgets.
+3. **Downstream capacity:** DB, HTTP quotas, broker throughput, transaction logs, and index locks.
 
-Một mô hình đơn giản:
+A simple model:
 
 \[
 R_{\mathrm{job}}
@@ -678,48 +678,48 @@ R_{\mathrm{job}}
          R_{\mathrm{write}},R_{\mathrm{transport}})
 \]
 
-Các tốc độ phải quy đổi về cùng đơn vị item; nếu processor filter, phải tính tỷ lệ đầu vào/đầu ra. Retry làm lượng **work attempted** tăng nhưng không tương đương lượng **business work committed**.
+All rates must be expressed in the same item units; if processors filter items, adjust for input/output ratios. Retries increase **work attempted** without increasing **business work committed**.
 
-### Queue dài không có nghĩa throughput tăng
+### A longer queue does not mean higher throughput
 
-Nếu producer gửi 3.000 chunk/s và worker chỉ hoàn thành 2.500 chunk/s, backlog có thể tăng xấp xỉ 500 chunk/s khi tải ổn định. Retry thêm 300 chunk/s có thể làm tình trạng tệ hơn. Cần backpressure, giảm concurrency hoặc pause khi downstream quá tải.
+If producers push 3,000 chunks/s while workers complete 2,500 chunks/s, backlog grows by roughly 500 chunks/s at steady load. Retrying another 300 chunks/s makes things worse. Apply backpressure, lower concurrency, or pause when downstream saturates.
 
-## 23. Test retry với fault injection thực tế
+## 23. Testing retries with realistic fault injection
 
-Một test happy path chỉ chứng minh message đi đúng đường. Muốn xác nhận recovery, phải tạo lỗi **trước và sau commit**.
+Happy-path tests only prove messages take the right route. To verify recovery, inject failures **before and after commits**.
 
-| Thử nghiệm | Điều cần chứng minh |
+| Experiment | What to prove |
 | --- | --- |
-| Kill worker trước DB commit | Chunk/partition chưa commit được xử lý lại an toàn |
-| Kill worker sau commit trước ACK | Redelivery không nhân đôi business effect |
-| Broker disconnect lúc producer publish | Không mất phần việc, duplicate được nhận diện |
-| Broker disconnect lúc worker gửi reply | Manager reconcile, không gửi lại mù |
-| DB timeout trong worker | Retry có giới hạn/backoff; không tạo retry storm |
-| Invalid schema/step name | Fail fast, DLQ/error flow phù hợp |
-| Một poison message | Không chặn queue mãi; không ACK thành công giả |
-| Duplicate request | Không có hai side effect cho cùng business key |
-| Duplicate reply | Manager không đánh dấu hoàn thành hai lần |
-| Reply B về trước A | Correlation đúng; không ghép nhầm |
-| Retry qua delayed queue | Không phá ordering nghiệp vụ ngoài policy |
-| Restart JobInstance | Reader checkpoint và writer idempotent bảo đảm đúng dữ liệu |
-| Worker cũ còn chạy khi manager timeout | Không khởi thêm cùng StepExecution thiếu kiểm soát |
-| DLQ replay | Không chạy song song với một cơ chế restart tranh cùng work |
+| Kill worker before DB commit | Uncommitted chunk/partition reprocesses safely |
+| Kill worker after commit before ACK | Redelivery does not duplicate business effects |
+| Broker disconnects during producer publish | No lost work; duplicates recognized |
+| Broker disconnects while worker sends reply | Manager reconciles instead of re-sending blindly |
+| DB timeout inside worker | Bounded retries/backoff; no retry storm |
+| Invalid schema/step name | Fails fast; routes cleanly to DLQ/error flow |
+| Single poison message | Does not stall queue forever; never falsely ACKed |
+| Duplicate request | No two side effects for the same business key |
+| Duplicate reply | Manager never marks completion twice |
+| Reply B arrives before A | Correlation matches accurately; no mix-ups |
+| Retry via delayed queue | Does not violate business ordering rules |
+| Restart `JobInstance` | Reader checkpoints and idempotent writers preserve exact data |
+| Old worker still running when manager times out | Same `StepExecution` is not launched concurrently unchecked |
+| DLQ replay | Does not run alongside a conflicting restart |
 
-### Trình tự test đề xuất
+### Suggested test sequence
 
-1. Tạo snapshot/dataset nhỏ có business key rõ và expected output.
-2. Chạy một worker với broker thật hoặc containerized broker có cùng loại với production.
-3. Bật log/correlation ID để quan sát request/reply.
-4. Thêm worker, thay đổi độ trễ nhằm tạo hoàn thành đảo thứ tự.
-5. Inject lỗi ở từng mốc publish, receive, commit, ACK và reply.
-6. Tạo duplicate message, non-retryable exception và timeout.
-7. Kiểm tra broker state, JobRepository và ledger business.
-8. Đối soát đầu ra với baseline tuần tự đã được chấp nhận.
-9. Kiểm tra không rò connection/thread và retry đã dừng đúng budget.
+1. Build a small snapshot/dataset with clear business keys and expected outputs.
+2. Run a single worker with a real or containerized broker matching production.
+3. Enable logs/correlation IDs to trace requests and replies.
+4. Add workers and inject varied delays to force out-of-order completions.
+5. Inject failures at publish, receive, commit, ACK, and reply boundaries.
+6. Trigger duplicate messages, non-retryable exceptions, and timeouts.
+7. Inspect broker state, `JobRepository`, and business ledgers.
+8. Reconcile outputs against an accepted sequential baseline.
+9. Verify no connection/thread leaks and that retries stop within budget.
 
-## 24. Ví dụ integration-test mô phỏng duplicate delivery
+## 24. Integration-test example simulating duplicate delivery
 
-Mã dưới đây là ví dụ **mức dịch vụ** để chứng minh idempotency khi cùng event được gọi nhiều lần. Nó không thay thế test RabbitMQ/Kafka hay Spring Batch JobRepository.
+The code below is a **service-level** example demonstrating idempotency when the same event arrives multiple times. It does not replace testing RabbitMQ/Kafka or Spring Batch `JobRepository`.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -748,39 +748,39 @@ class IdempotentEventServiceTest {
 }
 ~~~
 
-Các lớp `FakeLedgerAndBalanceStore` và `IdempotentEventService` là **kiểu giả định**, không phải thư viện Spring Batch. Để kiểm tra concurrency thật, dùng DB có unique constraint và cho hai consumer gọi cùng event đồng thời; một fake store trong bộ nhớ không phát hiện đầy đủ race/transaction isolation.
+`FakeLedgerAndBalanceStore` and `IdempotentEventService` are **hypothetical classes**, not Spring Batch library types. To test real concurrency, use a database with unique constraints and have two consumers process the same event simultaneously; an in-memory fake store cannot expose real race conditions or transaction isolation bugs.
 
-### Biến thể test bắt buộc
+### Mandatory test variants
 
-- Gửi cùng eventId nhưng payload khác: phải báo conflict.
-- Đưa hai event cùng account vào worker song song: xác minh atomicity/order theo yêu cầu nghiệp vụ.
-- Dùng API ngoài với idempotency key và timeout sau khi API đã nhận yêu cầu.
-- Kill JVM giữa việc ghi ledger và business update: nếu hai thao tác cùng transaction, không có trạng thái nửa vời.
-- Chạy lại cùng business operation ở JobExecution khác: kết quả vẫn đúng.
+- Send the same `eventId` with a different payload: must raise a conflict.
+- Send two events for the same account concurrently: verify atomicity/ordering per business rules.
+- Call an external API with an idempotency key and inject a timeout after the API accepted the request.
+- Kill the JVM between writing the ledger and updating business state: when sharing one transaction, no half-applied state appears.
+- Re-run the same business operation in a new `JobExecution`: outcome remains accurate.
 
-## 25. Observability: metric nào chứng minh retry an toàn?
+## 25. Observability: which metrics prove retries are safe?
 
-Khi vận hành phân tán, không chỉ đếm tổng số message. Cần phân biệt **số lượt xử lý** và **số công việc nghiệp vụ hoàn tất**.
+In distributed operations, do not count total messages alone. Distinguish **processing attempts** from **completed business work**.
 
-| Metric/log | Ý nghĩa |
+| Metric/log | Meaning |
 | --- | --- |
-| `message_publish_attempts_total` | Producer đã cố gửi bao nhiêu lần |
-| `message_publish_confirm_failures_total` | Publish confirm gặp vấn đề |
-| `message_redeliveries_total` | Broker/consumer quan sát message giao lại |
-| `handler_retry_attempts_total` | Số lượt gọi handler do retry |
-| `retry_exhausted_total` | Số request hết retry budget |
-| `dead_letter_messages_total` | Số message đưa vào DLQ/DLT |
-| `dead_letter_oldest_age` | Work lỗi bị tồn đọng bao lâu |
-| `duplicate_business_events_total` | Số duplicate được writer chặn |
-| `message_request_timeout_total` | Manager/gateway quá hạn chờ |
-| `late_reply_total` | Số reply đến sau timeout |
-| `inflight_request_count` | Số request chưa có kết quả cuối |
-| `queue_age` | Broker backlog thực |
-| `worker_chunk_duration` | Latency xử lý và commit worker |
-| `db_lock_wait` / `connection_wait` | Có nghẽn DB do retry/concurrency không |
-| `reconciliation_failures_total` | Kết quả dữ liệu sai, thiếu hoặc trùng |
+| `message_publish_attempts_total` | Total publish attempts by the producer |
+| `message_publish_confirm_failures_total` | Failed publish confirmations |
+| `message_redeliveries_total` | Redeliveries observed by broker/consumer |
+| `handler_retry_attempts_total` | Handler invocations due to retries |
+| `retry_exhausted_total` | Requests exhausting their retry budget |
+| `dead_letter_messages_total` | Messages routed to DLQ/DLT |
+| `dead_letter_oldest_age` | How long failed work has sat unresolved |
+| `duplicate_business_events_total` | Duplicates blocked by writers |
+| `message_request_timeout_total` | Manager/gateway wait timeouts |
+| `late_reply_total` | Replies arriving after timeout |
+| `inflight_request_count` | Requests awaiting a final outcome |
+| `queue_age` | Real broker backlog age |
+| `worker_chunk_duration` | Worker processing and commit latency |
+| `db_lock_wait` / `connection_wait` | DB contention caused by retries/concurrency |
+| `reconciliation_failures_total` | Wrong, missing, or duplicate output records |
 
-### Correlation log minh họa
+### Illustrative correlation log
 
 ~~~text
 jobExecutionId=19001
@@ -795,193 +795,193 @@ businessCommitStatus=UNKNOWN
 recoveryAction=RECONCILE
 ~~~
 
-Đây là ví dụ định danh của ứng dụng; **không** phải định dạng header tiêu chuẩn bắt buộc của Spring Batch Integration. Nên thống nhất field naming qua manager, broker và worker.
+This is an application logging example; it is **not** a mandatory header format from Spring Batch Integration. Standardize field names across manager, broker, and workers.
 
-**Cardinality:** các ID động thuộc logs/traces; đừng dùng mỗi correlationId, eventId hay StepExecutionId làm label của metric vì có thể tạo hàng triệu time series.
+**Cardinality:** dynamic IDs belong in logs/traces; never put per-message `correlationId`, `eventId`, or `StepExecutionId` values into metric labels, as they can spawn millions of time series.
 
-### Đo hiệu quả retry
+### Measuring retry effectiveness
 
-Một hệ thống báo “100.000 message processed/s” nhưng 30% là duplicate hoặc retry có thể chỉ hoàn thành ít công việc hơn nhiều. Nên đo:
+A system reporting “100,000 messages processed/s” where 30% are duplicates or retries achieves far less real work. Measure:
 
 \[
 R_{\mathrm{useful}} =
-\frac{\text{số business item được commit hợp lệ}}
+\frac{\text{validly committed business items}}
 {\text{elapsed time}}
 \]
 
-Khi có item filtered/skip, cần định nghĩa rõ `business item` để so sánh nhất quán. Tăng retry attempts mà không tăng `R_useful` là tín hiệu cần tối ưu, không phải thành công về throughput.
+When items are filtered or skipped, define `business item` explicitly for consistent comparisons. Rising retry attempts without higher `R_useful` signal a tuning problem, not a throughput success.
 
-## 26. Tình huống minh họa: 15 triệu bản ghi và DB timeout
+## 26. Illustrative scenario: 15 million records and DB timeouts
 
-Một hệ thống nhập **15.000.000 giao dịch** trong cửa sổ **30 phút**. Manager gửi chunk 500 item qua broker cho worker; writer lưu vào database với khóa `transaction_id` duy nhất.
+A system ingests **15,000,000 transactions** within a **30-minute** window. The manager sends 500-item chunks over a broker to workers; writers persist to a database keyed by unique `transaction_id`.
 
-Mức thông lượng input tối thiểu theo phép chia lý tưởng:
+Minimum input rate under ideal division:
 
 \[
 R_{\mathrm{required}} =
-\frac{15.000.000}{30\times60}
-\approx 8.333\ \mathrm{items/s}
+\frac{15,000,000}{30\times60}
+\approx 8,333\ \mathrm{items/s}
 \]
 
-Giả định khi không có lỗi, 8 worker đạt 10.500 item/s đầu ra. Nhưng trong thời điểm cao tải, DB xuất hiện connection timeout và worker bắt đầu retry.
+Suppose without errors, 8 workers sustain 10,500 output items/s. Under peak load, DB connection timeouts begin and workers start retrying.
 
-### Phiên bản A — retry tức thì vô hạn
+### Version A — immediate infinite retries
 
-- Broker requeue ngay khi handler fail.
-- Worker có nhiều consumer liên tục nhận lại message cũ.
-- Manager cũng timeout và gửi yêu cầu mới.
-- DB chưa phục hồi đã phải nhận thêm kết nối và giao dịch.
-- Queue age tăng, CPU worker dùng nhiều cho lỗi, số item commit giảm.
+- Broker immediately requeues whenever a handler fails.
+- Multiple worker consumers continuously re-pull old failing messages.
+- Manager also times out and dispatches fresh requests.
+- The struggling DB receives even more connections and transactions.
+- Queue age climbs, worker CPUs burn on errors, and committed items drop.
 
-Giả sử throughput hữu ích giảm xuống **4.800 item/s**. Đây là số **giả định** để giải thích retry amplification, không phải tính chất mặc định của Spring Batch.
+Suppose useful throughput drops to **4,800 items/s**. This is a **hypothetical** figure to explain retry amplification, not a default property of Spring Batch.
 
-### Phiên bản B — retry có ngân sách và idempotency
+### Version B — budgeted retries and idempotency
 
-Thiết kế lại:
+Redesign:
 
-1. Bounded handler retry cho lỗi DB ngắn.
-2. Backoff có jitter hoặc delayed retry phù hợp.
-3. Consumer concurrency giới hạn theo connection pool.
-4. Không retry lỗi schema/validation.
-5. DLQ/alert khi vượt budget, không âm thầm coi job hoàn thành.
-6. Writer idempotent theo `transaction_id` và source version.
-7. Manager đối chiếu timeout/reply trễ; không chạy lại mù.
-8. Có đối soát business key sau restart.
+1. Bounded handler retries for brief DB errors.
+2. Backoff with jitter or appropriate delayed retries.
+3. Consumer concurrency capped to match the connection pool.
+4. No retries on schema/validation errors.
+5. DLQ/alerts when budget is exceeded; never silently mark the job complete.
+6. Idempotent writers keyed by `transaction_id` and source version.
+7. Manager reconciles timeouts/late replies rather than blindly re-dispatching.
+8. Post-restart reconciliation by business key.
 
-Bảng benchmark giả định:
+Hypothetical benchmark table:
 
-| Cấu hình | Worker | Retry behavior | Throughput hữu ích | Kết quả |
+| Configuration | Workers | Retry behavior | Useful throughput | Result |
 | --- | ---: | --- | ---: | --- |
-| Không lỗi, baseline | 8 | Ít retry | 10.500 item/s | PASS |
-| DB timeout + requeue nóng | 8 | Vòng lặp tức thì | 4.800 item/s | Chậm, nhiều tải thừa |
-| Bounded retry + backoff | 8 | Có giới hạn | 8.900 item/s | PASS sau thử lỗi |
-| Bounded retry + tăng worker | 16 | Có giới hạn nhưng DB wait cao | 8.600 item/s | Không tăng ích lợi |
-| Bounded retry + 6 worker | 6 | Ít contention hơn | 8.700 item/s | Có thể đủ SLA |
+| No errors, baseline | 8 | Minimal retries | 10,500 items/s | PASS |
+| DB timeout + hot requeue | 8 | Immediate loop | 4,800 items/s | Slow, heavy wasted load |
+| Bounded retry + backoff | 8 | Capped | 8,900 items/s | PASS after fault injection |
+| Bounded retry + more workers | 16 | Capped, but high DB wait | 8,600 items/s | No net gain |
+| Bounded retry + 6 workers | 6 | Lower contention | 8,700 items/s | May fit SLA |
 
-**Diễn giải:** với 15 triệu item, 8.700 item/s cho thời gian lý tưởng `15.000.000/8.700 ≈ 28,7 phút`. Thời gian này **chưa** bao gồm khởi tạo, nghỉ backoff, bước cuối và dự phòng restart. Vì vậy nếu SLA đúng 30 phút, chỉ dựa vào thông lượng trung bình là chưa đủ; phải đo toàn job trong tình huống lỗi thực tế.
+**Interpretation:** for 15 million items, 8,700 items/s gives an ideal time of `15,000,000 / 8,700 ≈ 28.7 minutes`. That excludes startup, backoff pauses, finalization, and restart headroom. With a strict 30-minute SLA, relying on average throughput alone is risky; benchmark the entire job under realistic fault injection.
 
-### Kế hoạch xác nhận
+### Verification plan
 
-- Ghi đủ request/reply correlation và timeline ACK/commit.
-- Tắt DB trong một khoảng ngắn, xem retry có tràn queue không.
-- Kill worker ngay sau commit một chunk.
-- Khởi động lại và đối soát mọi transaction_id.
-- Kiểm tra đúng số bản ghi được commit và không có side effect trùng.
-- Kiểm tra DLQ không chứa phần việc bị bỏ quên ngoài chính sách.
-- Chọn số worker theo SLA **và** connection/CPU/DB budget.
+- Log full request/reply correlation and ACK/commit timelines.
+- Briefly take the DB offline and observe whether retries flood the queue.
+- Kill a worker right after committing a chunk.
+- Restart and reconcile every `transaction_id`.
+- Verify exact committed row counts and zero duplicate side effects.
+- Confirm the DLQ holds no forgotten work units outside policy.
+- Size workers according to SLA **and** connection/CPU/DB budgets.
 
-Bài học là **retry tốt phải giúp hoàn thành công việc đúng, không làm downstream quá tải thêm**.
+The lesson is that **good retries help finish accurate work, rather than piling extra load onto a failing downstream**.
 
-## 27. Khi nào cần circuit breaker hoặc tạm dừng tiêu thụ?
+## 27. When do you need a circuit breaker or consumer pause?
 
-Retry từng message có thể hợp lý khi một vài request lỗi. Nhưng nếu toàn bộ database, HTTP API hoặc broker downstream đang outage, việc 20 JVM cùng retry sẽ tốn tài nguyên mà không tăng xác suất thành công đáng kể.
+Per-message retries make sense when isolated requests fail. However, if an entire database, HTTP API, or downstream broker is in an outage, 20 JVMs retrying together burn resources with near-zero chance of success.
 
-Có thể cân nhắc:
+Consider:
 
-- **Circuit breaker:** mở khi tỷ lệ lỗi cao, thử lại theo nhịp thăm dò.
-- **Pause/resume consumer:** tạm dừng lấy thêm message khi DB không sẵn sàng.
-- **Backpressure:** giới hạn request mới do manager gửi.
-- **Bulkhead:** cô lập những loại phần việc gây lỗi để phần việc khác vẫn tiến triển.
-- **Rate limiter:** bảo vệ quota của API/DB đích.
-- **Admission control:** từ chối hoặc trì hoãn phần việc mới khi capacity đang cạn.
+- **Circuit breaker:** opens when error rates spike, probing periodically for recovery.
+- **Pause/resume consumer:** pauses pulling new messages while the DB is unavailable.
+- **Backpressure:** throttles new requests emitted by the manager.
+- **Bulkhead:** isolates failing work categories so healthy work keeps progressing.
+- **Rate limiter:** protects target API/DB quotas.
+- **Admission control:** rejects or defers new work when capacity is exhausted.
 
-Những cơ chế này phải được phối hợp với **JobExecution status, stop/restart và SLA**. Pause consumer không có nghĩa message đã hoàn thành; job cần biết đang chờ, thất bại hay được phép phục hồi sau.
+These controls must coordinate with **`JobExecution` status, stop/restart, and SLAs**. Pausing consumers does not mean messages finished; the job must know whether it is waiting, failing, or safely resumable later.
 
-**Không nên cắt bỏ cơ chế retry/restart của Spring Batch bằng một circuit breaker tự viết mà không hiểu metadata của framework.** Thiết kế phải giữ được quyền sở hữu phần việc và khả năng đối soát.
+**Never bypass Spring Batch's retry/restart mechanisms with a homegrown circuit breaker ignorant of framework metadata.** Design must preserve work ownership and reconciliation.
 
-## 28. Những nhầm lẫn thường gặp
+## 28. Common misconceptions
 
-| Nhận định | Cách hiểu chính xác |
+| Claim | Accurate understanding |
 | --- | --- |
-| “Retry message có nghĩa Spring Batch tự retry item.” | Broker/handler và fault-tolerant step là các tầng khác nhau. |
-| “ACK broker là DB đã commit.” | ACK không mặc nhiên atomic với transaction nghiệp vụ. |
-| “At-least-once nghĩa là exactly-once.” | At-least-once cho phép duplicate; writer phải lặp lại an toàn. |
-| “Publisher confirm nghĩa là worker đã xử lý.” | Confirm là sự kiện ở phía broker/producer theo policy, không phải business completion. |
-| “Timeout manager nghĩa là worker đã dừng.” | Worker có thể vẫn chạy hoặc đã commit. |
-| “Requeue ngay là retry nhanh nhất và tốt nhất.” | Có thể tạo hot loop và retry storm. |
-| “Có error channel là tự động đưa lỗi vào DLQ.” | Error handling cần recovery flow/adapter policy cụ thể. |
-| “DLQ nghĩa là work đã được xử lý.” | DLQ là quarantine; cần xử lý/replay/đối soát. |
-| “RetryLimit(3) của worker step giới hạn broker redelivery.” | Hai cấu hình không tự đồng bộ. |
-| “Chỉ retry timeout luôn an toàn.” | Timeout có thể xảy ra sau khi side effect đã commit. |
-| “Message ID là idempotency key tốt nhất.” | Envelope có thể thay đổi khi phát lại; cần business key bền vững. |
-| “Retry topic không ảnh hưởng thứ tự.” | Event đến sau có thể vượt event đang retry. |
-| “Nhiều worker giảm latency trong outage.” | Có thể tăng lock wait, queue và số lỗi. |
-| “COMPLETED nghĩa là không có duplicate side effect.” | Cần đối soát business key và resource ngoài DB. |
-| “Thêm retry là thay thế được restart.” | Restart cần JobRepository/checkpoint và input ổn định. |
+| “Retrying a message means Spring Batch retries items automatically.” | Broker/handlers and fault-tolerant steps are separate layers. |
+| “Broker ACK means the DB committed.” | ACKs are not automatically atomic with business transactions. |
+| “At-least-once means exactly-once.” | At-least-once permits duplicates; writers must repeat safely. |
+| “Publisher confirm means a worker processed it.” | Confirm is a broker/producer event per policy, not business completion. |
+| “A manager timeout means the worker stopped.” | The worker may still be running or already committed. |
+| “Immediate requeue is the fastest and best retry.” | It can trigger hot loops and retry storms. |
+| “Having an error channel automatically sends failures to a DLQ.” | Error handling requires explicit recovery flows/adapter policies. |
+| “DLQ means the work has been handled.” | A DLQ is quarantine; it still requires triage, replay, and reconciliation. |
+| “Worker step `retryLimit(3)` caps broker redeliveries.” | The two configurations do not synchronize automatically. |
+| “Retrying timeouts is always safe.” | Timeouts can happen after side effects already committed. |
+| “Message ID is the best idempotency key.” | Envelopes can change on redelivery; use durable business keys. |
+| “Retry topics do not affect ordering.” | Newer events can overtake retrying ones. |
+| “More workers reduce latency during an outage.” | They can worsen lock waits, queues, and error rates. |
+| “`COMPLETED` guarantees zero duplicate side effects.” | Reconcile business keys and non-DB resources. |
+| “Adding retries replaces restarts.” | Restarts need `JobRepository`/checkpoints and stable inputs. |
 
-## 29. Checklist thiết kế retry message delivery
+## 29. Message delivery retry design checklist
 
-- [ ] Đã xác định đơn vị retry: publish, message, handler, chunk hay JobExecution.
-- [ ] Có timeline rõ cho send → broker → receive → DB commit → ACK → reply.
-- [ ] Biết ACK/offset commit chính xác xảy ra ở đâu theo adapter/container.
-- [ ] Producer có publish confirm/exception handling và cơ chế chịu duplicate.
-- [ ] Có correlation ID request–reply không bị nhầm khi reply đảo thứ tự.
-- [ ] Không dùng correlation/message ID thay business idempotency key.
-- [ ] Writer xử lý lại an toàn; với DB có unique constraint/ledger khi cần.
-- [ ] Có phân loại lỗi retryable và non-retryable, không retry schema lỗi vô hạn.
-- [ ] Mỗi tầng retry có max attempts, backoff, deadline và quan sát rõ.
-- [ ] Có jitter/circuit breaker/backpressure để tránh retry storm.
-- [ ] Có chính sách DLQ/DLT, retention, ACL, alert và runbook replay.
-- [ ] DLQ không được coi như business completion nếu hợp đồng không cho phép.
-- [ ] Manager xử lý timeout, late reply và duplicate reply đúng protocol.
-- [ ] Remote partitioning không giao lại cùng StepExecution thiếu kiểm soát.
-- [ ] Restart giữ input/checkpoint ổn định và xử lý lại side effect an toàn.
-- [ ] Kiểm tra nguồn/đích vẫn chịu được tổng concurrency/connection pool.
-- [ ] Nếu yêu cầu thứ tự, retry topic/requeue không làm sai sequence nghiệp vụ.
-- [ ] Có fault injection kill worker trước/sau commit và mất reply.
-- [ ] Có metric retry attempts, redelivery, DLQ age, inflight, hữu ích throughput.
-- [ ] Đã đối soát dữ liệu và tính chi phí retry trong SLA trước khi tăng worker.
+- [ ] Identified the retry unit: publish, message, handler, chunk, or `JobExecution`.
+- [ ] Clear timeline across send → broker → receive → DB commit → ACK → reply.
+- [ ] Know exact point where ACK/offset commit occurs per adapter/container.
+- [ ] Producer handles publish confirms/exceptions and tolerates duplicates.
+- [ ] Request–reply correlation IDs cannot mismatch when replies arrive out of order.
+- [ ] Correlation/message IDs are never substituted for business idempotency keys.
+- [ ] Writers re-execute safely; DB uses unique constraints/ledgers where needed.
+- [ ] Retryable vs. non-retryable errors classified; malformed schemas never retry forever.
+- [ ] Every retry layer has explicit max attempts, backoff, deadline, and observability.
+- [ ] Jitter, circuit breakers, or backpressure protect against retry storms.
+- [ ] Explicit DLQ/DLT policy covering retention, ACLs, alerts, and replay runbooks.
+- [ ] DLQ is never treated as business completion unless contractually allowed.
+- [ ] Manager handles timeouts, late replies, and duplicate replies per protocol.
+- [ ] Remote partitioning never re-dispatches the same `StepExecution` unchecked.
+- [ ] Restarts preserve stable inputs/checkpoints and replay side effects safely.
+- [ ] Verified source/destination withstand total concurrency and connection pools.
+- [ ] Where ordering matters, retry topics/requeues do not break business sequence.
+- [ ] Fault injection tests kill workers before/after commit and drop replies.
+- [ ] Metrics track retry attempts, redeliveries, DLQ age, in-flight count, and useful throughput.
+- [ ] Data reconciled and retry cost budgeted inside SLA before scaling workers.
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-check questions
 
-**1. Worker commit DB xong nhưng chưa ACK broker thì JVM chết. Điều gì có thể xảy ra?**
+**1. A worker commits to the DB, then the JVM crashes before ACKing the broker. What can happen?**
 
-Broker có thể giao lại message vì chưa nhận ACK. Nếu writer không idempotent, dữ liệu đã commit có thể bị ghi thêm một lần nữa. Cần bảo vệ side effect bằng khóa nghiệp vụ/transaction hoặc idempotency thích hợp.
+The broker may redeliver the message because it never received an ACK. If the writer is not idempotent, already-committed data may be written again. Protect side effects with business keys/transactions or proper idempotency.
 
-**2. Phân biệt retry item của Spring Batch với broker redelivery.**
+**2. Distinguish Spring Batch item retry from broker redelivery.**
 
-Retry item/chunk được cấu hình trong step để xử lý lỗi nghiệp vụ hoặc giao dịch theo policy của Spring Batch. Broker redelivery giao lại message chưa xác nhận, có thể khiến toàn request/chunk/partition được xử lý lại. Chúng không dùng chung một giới hạn attempts mặc định.
+Item/chunk retry is configured in the step to handle business or transactional errors per Spring Batch policy. Broker redelivery re-sends unacknowledged messages, potentially reprocessing an entire request/chunk/partition. They do not share a single default attempt limit.
 
-**3. Vì sao `maxAttempts=3` không nhất thiết nghĩa ba lần retry?**
+**3. Why does `maxAttempts=3` not necessarily mean three retries?**
 
-Trong nhiều RetryPolicy, con số này bao gồm **lần thử đầu tiên**, nên tối đa hai lượt thử bổ sung. Phải đọc hợp đồng của API đang dùng.
+In many `RetryPolicy` implementations, this count includes **the initial attempt**, leaving at most two additional retries. Always check the API contract you are using.
 
-**4. Vì sao cần backoff có jitter?**
+**4. Why is jitter needed with backoff?**
 
-Khi nhiều worker cùng lỗi do downstream outage, jitter phân tán thời điểm retry, tránh việc tất cả retry đồng loạt tạo quá tải mới.
+When many workers fail together due to a downstream outage, jitter spreads out retry timing, preventing synchronized retry waves from overloading the target again.
 
-**5. RabbitMQ publish confirm có chứng minh writer đã commit không?**
+**5. Does a RabbitMQ publisher confirm prove the writer committed?**
 
-Không. Confirm chỉ nói producer/broker đã xác nhận publish theo cơ chế cấu hình; việc worker nhận, xử lý và commit dữ liệu là bước khác.
+No. Confirms only tell the producer/broker that publishing was acknowledged per policy; worker receipt, processing, and DB commit happen separately.
 
-**6. Kafka offset đã commit có tương đương side effect ở DB đã commit không?**
+**6. Is a committed Kafka offset equivalent to committed DB side effects?**
 
-Không mặc nhiên. Nếu offset commit trước DB, có thể mất work; nếu DB commit trước offset, có thể xử lý lại. Cần idempotency hoặc cơ chế giao dịch phối hợp phù hợp.
+Not by default. Committing offsets before DB writes risks losing work; committing DB before offsets risks reprocessing. Coordinate via idempotency or matching transaction designs.
 
-**7. Khi nào message nên tới DLQ?**
+**7. When should a message go to a DLQ?**
 
-Khi lỗi không thể retry bằng cách chờ hoặc đã vượt retry budget theo chính sách. DLQ cần cảnh báo, giữ dữ liệu điều tra và quy trình replay an toàn; không mặc nhiên có nghĩa phần việc được hoàn thành.
+When the error cannot be resolved by waiting or the configured retry budget is exhausted. A DLQ requires alerts, forensic data retention, and a safe replay runbook; it does not automatically mean work is done.
 
-**8. Manager timeout một partition, có nên gửi cùng StepExecution cho worker khác ngay?**
+**8. A manager times out on a partition; should it immediately send the same `StepExecution` to another worker?**
 
-Không nên nếu chưa chắc worker cũ đã dừng. Cần xác minh StepExecution/ownership, chính sách recovery của PartitionHandler và tính an toàn của writer.
+Not until confirming the old worker has stopped. Verify `StepExecution` status/ownership, `PartitionHandler` recovery rules, and writer safety.
 
-**9. Vì sao messageId/correlationId chưa đủ cho idempotency xuyên restart?**
+**9. Why are `messageId`/`correlationId` insufficient for idempotency across restarts?**
 
-Chúng thường định danh envelope hoặc hội thoại. Sau restart, cùng business operation có thể nằm trong message/chunk khác; idempotency cần khóa nghiệp vụ ổn định qua các lần thực thi.
+They typically identify an envelope or conversation. Across a restart, the same business operation can appear in a different message/chunk; idempotency needs a stable business key across executions.
 
-**10. Spring Integration error channel có tự bảo đảm request được retry tối đa ba lần không?**
+**10. Does a Spring Integration error channel automatically retry requests up to three times?**
 
-Không. Error channel là một đường xử lý lỗi; phải cấu hình retry advice/container/recovery rõ ràng và kiểm chứng hành vi của adapter.
+No. An error channel is a routing path for errors; you must explicitly configure retry advice, container retries, or recovery logic and test adapter behavior.
 
-**11. Khi DB quá tải, vì sao tăng worker có thể khiến job chậm hơn?**
+**11. When the DB is overloaded, why can adding workers make a job slower?**
 
-Nhiều worker tạo thêm transaction, lock wait, connection wait và retry. Throughput hữu ích có thể giảm dù số lượt xử lý thử tăng.
+More workers create more transactions, lock waits, connection waits, and retries. Useful throughput can drop even as attempted processing counts rise.
 
-**12. Để kiểm chứng hệ thống at-least-once an toàn, cần thử lỗi nào quan trọng nhất?**
+**12. To verify an at-least-once system is safe, which failure test is most critical?**
 
-Tối thiểu kill worker **sau DB commit nhưng trước ACK/reply**, rồi để message được giao lại và xác nhận không có side effect trùng, metadata đúng và job có thể phục hồi.
+At minimum, kill a worker **after DB commit but before ACK/reply**, allow redelivery, and confirm zero duplicate side effects, accurate metadata, and clean job recovery.
 
 ---
 
-**Ghi nhớ:** **Retry message delivery là bài toán giao nhận có trạng thái không chắc chắn**, không chỉ là gọi lại một hàm khi có exception. Trong Spring Batch Integration, phải phân biệt retry ở producer, broker, handler, chunk và JobRepository/restart; xác định đúng điểm ACK/commit và xử lý tình huống worker đã ghi dữ liệu nhưng manager chưa biết. Phương án bền vững kết hợp **bounded retry, backoff có jitter, phân loại lỗi, DLQ, correlation, idempotency và reconciliation**, sau đó đo throughput hữu ích và kiểm thử lỗi thật trước khi tăng worker. Mục tiêu là **hoàn thành đúng dữ liệu trong SLA**, chứ không phải gửi lại message càng nhiều càng tốt.
+**Takeaway:** **Retrying message delivery is an uncertain-state delivery problem**, not merely re-calling a function on an exception. In Spring Batch Integration, distinguish retries across producers, brokers, handlers, chunks, and `JobRepository`/restarts; pinpoint exact ACK/commit boundaries and handle cases where workers committed data unbeknownst to the manager. Resilient designs combine **bounded retries, jittered backoff, error classification, DLQs, correlation, idempotency, and reconciliation**, then measure useful throughput and inject real failures before scaling workers. The goal is **completing accurate data within SLA**, not re-sending messages as aggressively as possible.

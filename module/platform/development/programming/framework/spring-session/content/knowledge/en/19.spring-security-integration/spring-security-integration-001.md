@@ -1,101 +1,101 @@
-﻿# Phiên lưu trạng thái và cơ chế xác thực có những trách nhiệm riêng
+﻿# Stateful Sessions and Authentication Have Distinct Responsibilities
 
-Trong ứng dụng Spring Servlet, HTTP session và xác thực là hai cơ chế phối hợp với nhau nhưng giải quyết hai vấn đề khác nhau. Session giữ trạng thái tương tác giữa nhiều request; xác thực xác định principal nào đang thực hiện request và những thông tin quyền hạn nào đã được xác minh. Spring Session thay đổi nơi lưu HttpSession, còn Spring Security quản lý quá trình xác thực, lưu SecurityContext và kiểm tra quyền truy cập.
+In a Spring Servlet application, HTTP session and authentication are two mechanisms that work together but solve two different problems. A session holds interaction state across multiple requests; authentication determines which principal is making the request and what authority information has been verified. Spring Session changes where `HttpSession` is stored, while Spring Security manages the authentication process, stores the `SecurityContext`, and checks access permissions.
 
-Phân biệt hai trách nhiệm này giúp tránh những lỗi như coi mọi session đều đã đăng nhập, lưu toàn bộ trạng thái nghiệp vụ vào SecurityContext, hoặc nghĩ rằng chuyển session sang Redis tự động làm cho việc xác thực trở nên an toàn hơn. Spring Session có thể giúp nhiều instance cùng khôi phục session; Spring Security vẫn phải xác minh Authentication và authorization theo từng request.
+Distinguishing these two responsibilities helps avoid mistakes such as treating every session as logged in, storing all business state inside `SecurityContext`, or thinking that moving sessions to Redis automatically makes authentication more secure. Spring Session can help multiple instances restore a session together; Spring Security still has to verify `Authentication` and authorization on every request.
 
-Bài học tập trung vào ứng dụng Servlet dùng Spring Session với Redis hoặc JDBC và tích hợp Spring Security theo mô hình stateful. WebFlux dùng WebSession và các API reactive riêng, không dùng trực tiếp các cấu hình HttpSession trong bài này.
+This lesson focuses on Servlet applications using Spring Session with Redis or JDBC and integrating Spring Security in a stateful model. WebFlux uses `WebSession` and separate reactive APIs, and does not directly use the `HttpSession` configurations in this lesson.
 
-## 1. Hai câu hỏi khác nhau: trạng thái phiên và danh tính đã xác thực
+## 1. Two Different Questions: Session State and Authenticated Identity
 
-Một ứng dụng web có thể cần nhớ nhiều loại thông tin giữa các request:
+A web application may need to remember many kinds of information across requests:
 
-- Giỏ hàng tạm thời của khách truy cập.
-- Ngôn ngữ hoặc tùy chọn giao diện.
-- Tiến độ của một quy trình nhiều bước.
-- Thông tin đăng nhập đã được xác minh.
-- Trạng thái CSRF hoặc các dữ liệu hỗ trợ bảo mật khác.
+- A visitor's temporary shopping cart.
+- Language or UI preferences.
+- Progress of a multi-step workflow.
+- Verified login information.
+- CSRF state or other security-supporting data.
 
-Những dữ liệu đó không cùng một loại. Session là vùng lưu trạng thái gắn với một phiên HTTP. Authentication là đối tượng mô tả danh tính đã được xác thực và các quyền được cấp. SecurityContext là nơi Spring Security giữ Authentication hiện tại cho quá trình xử lý request.
+Those pieces of data are not of the same kind. A session is a state storage area tied to an HTTP session. `Authentication` is an object describing the authenticated identity and granted authorities. `SecurityContext` is where Spring Security holds the current `Authentication` during request processing.
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Question Answered | Example |
 |---|---|---|
-| HttpSession | Ứng dụng cần nhớ trạng thái nào giữa các request của client này? | Giỏ hàng, locale, trạng thái wizard |
-| Authentication | Request hiện tại đại diện cho ai và có authorities nào? | Principal alice với ROLE_USER |
-| SecurityContext | Spring Security đặt Authentication hiện tại ở đâu trong quá trình xử lý? | SecurityContext chứa Authentication |
-| SecurityContextRepository | Làm thế nào để khôi phục/lưu SecurityContext giữa các request? | HttpSessionSecurityContextRepository |
-| SessionRepository của Spring Session | Lưu và tải dữ liệu HttpSession từ kho nào? | Redis hoặc JDBC |
+| HttpSession | What state does the application need to remember across this client's requests? | Shopping cart, locale, wizard state |
+| Authentication | Who does the current request represent and what authorities does it have? | Principal alice with ROLE_USER |
+| SecurityContext | Where does Spring Security place the current Authentication during processing? | SecurityContext containing Authentication |
+| SecurityContextRepository | How is SecurityContext restored/saved across requests? | HttpSessionSecurityContextRepository |
+| Spring Session's SessionRepository | From which store is HttpSession data saved and loaded? | Redis or JDBC |
 
-Một session có thể tồn tại mà không có Authentication đã xác thực. Ví dụ, người dùng chưa đăng nhập thêm hàng vào giỏ hàng; ứng dụng tạo session để lưu giỏ hàng. Ngược lại, một ứng dụng có thể xác thực từng request bằng bearer token và không dùng HttpSession để lưu trạng thái đăng nhập.
+A session can exist without an authenticated `Authentication`. For example, an unauthenticated user adds items to a shopping cart; the application creates a session to store the cart. Conversely, an application can authenticate each request using a bearer token and not use `HttpSession` to store login state.
 
-Vì vậy, không được suy ra rằng có session ID là người dùng đã đăng nhập, hoặc rằng không có session thì request chắc chắn chưa được xác thực. Phải kiểm tra Authentication theo cơ chế Spring Security đang cấu hình.
+Therefore, you must not infer that having a session ID means the user is logged in, or that without a session the request is definitely unauthenticated. You must check `Authentication` according to the Spring Security mechanism configured.
 
-## 2. Vai trò của Spring Session
+## 2. Role of Spring Session
 
-Spring Session quản lý vòng đời và dữ liệu HttpSession. Trong Servlet integration, SessionRepositoryFilter bọc request và response để lời gọi Servlet API như request.getSession() làm việc với session do Spring Session quản lý.
+Spring Session manages the lifecycle and data of `HttpSession`. In Servlet integration, `SessionRepositoryFilter` wraps the request and response so that Servlet API calls such as `request.getSession()` work with the session managed by Spring Session.
 
-Với Redis hoặc JDBC, repository lưu dữ liệu phiên ở kho dùng chung. Khi request tiếp theo mang session ID hợp lệ, repository tải lại dữ liệu để instance hiện tại tiếp tục xử lý.
+With Redis or JDBC, the repository stores session data in a shared store. When a subsequent request carries a valid session ID, the repository reloads the data so the current instance can continue processing.
 
-Spring Session chịu trách nhiệm cho các vấn đề như:
+Spring Session is responsible for concerns such as:
 
-- Tạo, tìm, cập nhật và xóa phiên.
-- Lưu các thuộc tính HttpSession trong Redis hoặc JDBC.
-- Quản lý thời hạn không hoạt động theo cấu hình repository.
-- Trao đổi session ID qua cookie hoặc resolver được cấu hình.
-- Hỗ trợ chia sẻ session giữa nhiều instance.
-- Phát các sự kiện vòng đời theo khả năng của repository.
+- Creating, finding, updating, and deleting sessions.
+- Storing `HttpSession` attributes in Redis or JDBC.
+- Managing inactivity expiration according to repository configuration.
+- Exchanging the session ID via cookie or configured resolver.
+- Supporting session sharing across multiple instances.
+- Publishing lifecycle events according to repository capabilities.
 
-Spring Session không tự xác minh mật khẩu, không quyết định người dùng có vai trò quản trị hay không và không thay thế AuthenticationManager hoặc authorization rules của Spring Security.
+Spring Session does not verify passwords on its own, does not decide whether a user has an admin role, and does not replace Spring Security's `AuthenticationManager` or authorization rules.
 
-## 3. Vai trò của Spring Security
+## 3. Role of Spring Security
 
-Spring Security xử lý xác thực và phân quyền. Khi người dùng gửi thông tin xác thực, một authentication mechanism chuyển thông tin đó tới AuthenticationManager hoặc thành phần xác thực tương ứng. Nếu thành công, ứng dụng nhận được Authentication có principal và authorities.
+Spring Security handles authentication and authorization. When a user submits credentials, an authentication mechanism passes those credentials to `AuthenticationManager` or the corresponding authentication component. If successful, the application receives an `Authentication` containing a principal and authorities.
 
-Các thành phần chính:
+Main components:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| AuthenticationManager | Điều phối quá trình xác thực |
-| AuthenticationProvider | Kiểm tra thông tin xác thực theo cơ chế cụ thể |
-| Authentication | Đại diện danh tính đã xác thực hoặc yêu cầu xác thực |
-| SecurityContext | Chứa Authentication hiện tại |
-| SecurityContextHolder | Cung cấp SecurityContext cho code xử lý request |
-| SecurityContextRepository | Khôi phục và lưu SecurityContext giữa các request |
-| AuthorizationFilter / authorization manager | Kiểm tra quyền truy cập tài nguyên |
+| AuthenticationManager | Coordinates the authentication process |
+| AuthenticationProvider | Checks credentials according to a specific mechanism |
+| Authentication | Represents the authenticated identity or authentication request |
+| SecurityContext | Holds the current Authentication |
+| SecurityContextHolder | Provides SecurityContext to request-handling code |
+| SecurityContextRepository | Restores and saves SecurityContext across requests |
+| AuthorizationFilter / authorization manager | Checks resource access permissions |
 
-Spring Security đặt SecurityContext vào SecurityContextHolder trong phạm vi request. Với cấu hình stateful, SecurityContextRepository có thể lưu context vào HttpSession để request sau khôi phục Authentication.
+Spring Security places `SecurityContext` into `SecurityContextHolder` within the request scope. With a stateful configuration, `SecurityContextRepository` can save the context into `HttpSession` so subsequent requests restore `Authentication`.
 
-Spring Security còn đảm nhiệm các chính sách liên quan như bảo vệ session fixation, quản lý logout, CSRF, kiểm soát số phiên đồng thời và authorization. Các chức năng này hoạt động trên session khi được cấu hình phù hợp, nhưng không phải do Spring Session tự cung cấp.
+Spring Security also handles related policies such as session fixation protection, logout management, CSRF, concurrent session control, and authorization. These features operate on the session when properly configured, but are not provided by Spring Session itself.
 
-## 4. SecurityContext được lưu trong HttpSession như thế nào?
+## 4. How Is SecurityContext Stored in HttpSession?
 
-Trong cấu hình Servlet stateful thông thường, Spring Security sử dụng HttpSessionSecurityContextRepository như một phần của SecurityContextRepository. Ở các cấu hình hiện đại, repository mặc định có thể là DelegatingSecurityContextRepository kết hợp RequestAttributeSecurityContextRepository và HttpSessionSecurityContextRepository.
+In a typical stateful Servlet configuration, Spring Security uses `HttpSessionSecurityContextRepository` as part of `SecurityContextRepository`. In modern configurations, the default repository may be `DelegatingSecurityContextRepository` combining `RequestAttributeSecurityContextRepository` and `HttpSessionSecurityContextRepository`.
 
-Luồng tổng quát:
+General flow:
 
-    Request có session ID
+    Request with session ID
              |
              v
     SessionRepositoryFilter
              |
-             | Khôi phục HttpSession từ Redis/JDBC
+             | Restores HttpSession from Redis/JDBC
              v
     Spring Security filter chain
              |
-             | SecurityContextRepository đọc context
+             | SecurityContextRepository reads context
              v
     SecurityContextHolder
              |
-             | Authentication được khôi phục
+             | Authentication is restored
              v
-    Authorization kiểm tra quyền
+    Authorization checks permissions
              |
              v
-    Controller / Service xử lý nghiệp vụ
+    Controller / Service handles business logic
 
-Khi xác thực thành công, authentication mechanism tạo hoặc cập nhật SecurityContext. Context được lưu thông qua SecurityContextRepository theo chính sách save của cấu hình Spring Security. Với mô hình dùng HttpSession, HttpSessionSecurityContextRepository đặt SecurityContext vào session.
+When authentication succeeds, the authentication mechanism creates or updates `SecurityContext`. The context is saved through `SecurityContextRepository` according to the save policy of the Spring Security configuration. With a model using `HttpSession`, `HttpSessionSecurityContextRepository` places `SecurityContext` into the session.
 
-Ví dụ cấu hình khái niệm:
+Conceptual configuration example:
 
 ~~~java
 @Bean
@@ -111,24 +111,24 @@ SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Khi cấu hình stateful mặc định phù hợp, Spring Security có thể lưu SecurityContext vào HttpSession. Spring Session thay cơ chế lưu HttpSession phía container bằng repository của nó. Controller không cần tự serialize Authentication vào Redis hoặc JDBC.
+When appropriate default stateful configuration is in place, Spring Security can store `SecurityContext` in `HttpSession`. Spring Session replaces the container's `HttpSession` storage mechanism with its repository. Controllers do not need to manually serialize `Authentication` to Redis or JDBC.
 
-Không nên tự viết code lưu mật khẩu, token gốc hoặc Authentication tùy ý vào session. Hãy để authentication mechanism và SecurityContextRepository quản lý context theo cấu hình Spring Security.
+You should not write custom code to store passwords, raw tokens, or arbitrary `Authentication` objects into the session. Let the authentication mechanism and `SecurityContextRepository` manage the context according to Spring Security configuration.
 
-## 5. Phân biệt SecurityContextHolder với nơi lưu lâu dài
+## 5. Distinguishing SecurityContextHolder from Persistent Storage
 
-SecurityContextHolder là nơi truy cập context trong quá trình xử lý request. Nó không phải kho dữ liệu lâu dài. Trong mô hình Servlet truyền thống, context thường được gắn với thread đang xử lý request và được dọn khi request kết thúc.
+`SecurityContextHolder` is the place to access the context during request processing. It is not a persistent data store. In the traditional Servlet model, the context is typically bound to the thread handling the request and cleared when the request ends.
 
-SecurityContextRepository mới là thành phần quyết định context được khôi phục hoặc lưu ở đâu. Ví dụ:
+`SecurityContextRepository` is the component that decides where the context is restored from or saved to. For example:
 
-- HttpSessionSecurityContextRepository lưu SecurityContext vào HttpSession.
-- RequestAttributeSecurityContextRepository giữ context trong phạm vi request và có thể chia sẻ giữa các dispatch.
-- NullSecurityContextRepository không lưu context vào session.
-- DelegatingSecurityContextRepository kết hợp nhiều repository theo cấu hình.
+- `HttpSessionSecurityContextRepository` stores `SecurityContext` in `HttpSession`.
+- `RequestAttributeSecurityContextRepository` keeps the context within request scope and can share it across dispatches.
+- `NullSecurityContextRepository` does not save the context into the session.
+- `DelegatingSecurityContextRepository` combines multiple repositories according to configuration.
 
-Trong Spring Security hiện đại, cơ chế lưu SecurityContext có thể yêu cầu save tường minh. Điều này giúp ứng dụng kiểm soát rõ khi nào context được lưu. Các authentication mechanism tích hợp sẵn thường thực hiện việc lưu phù hợp; nếu tự viết filter xác thực, cần kiểm tra cấu hình requireExplicitSave và gọi SecurityContextRepository.saveContext(...) khi cần.
+In modern Spring Security, the `SecurityContext` saving mechanism can require an explicit save. This gives the application clear control over when the context is persisted. Built-in authentication mechanisms generally perform the appropriate save; if you write a custom authentication filter, you need to check the `requireExplicitSave` configuration and call `SecurityContextRepository.saveContext(...)` when needed.
 
-Ví dụ minh họa việc lưu context tường minh:
+Example illustrating explicit context saving:
 
 ~~~java
 SecurityContext context = SecurityContextHolder.createEmptyContext();
@@ -138,13 +138,13 @@ SecurityContextHolder.setContext(context);
 securityContextRepository.saveContext(context, request, response);
 ~~~
 
-Đây là ví dụ cho custom authentication flow. Không cần thêm thao tác save này vào mọi controller; hãy dùng cơ chế xác thực chuẩn của Spring Security nếu có thể. Sau khi request kết thúc, SecurityContextHolder được dọn theo filter lifecycle; dữ liệu muốn tồn tại ở request tiếp theo phải được lưu qua repository phù hợp.
+This is an example for a custom authentication flow. You do not need to add this save operation to every controller; use Spring Security's standard authentication mechanisms whenever possible. After the request completes, `SecurityContextHolder` is cleared according to the filter lifecycle; data meant to survive into the next request must be saved via an appropriate repository.
 
-## 6. Cấu hình Spring Session và Spring Security cùng hoạt động
+## 6. Configuring Spring Session and Spring Security to Work Together
 
-Với Spring Boot Servlet application dùng Redis, dependency thường gồm starter web, Spring Security, Spring Session Redis và starter Redis. Với JDBC, dùng module Spring Session JDBC cùng starter JDBC và driver database.
+For a Spring Boot Servlet application using Redis, dependencies typically include starter web, Spring Security, Spring Session Redis, and starter Redis. For JDBC, use the Spring Session JDBC module along with starter JDBC and the database driver.
 
-Ví dụ cấu hình Redis:
+Redis configuration example:
 
 ~~~yaml
 spring:
@@ -159,7 +159,7 @@ spring:
       port: 6379
 ~~~
 
-Ví dụ cấu hình JDBC:
+JDBC configuration example:
 
 ~~~yaml
 spring:
@@ -172,38 +172,38 @@ spring:
     password: ${SESSION_DB_PASSWORD}
 ~~~
 
-Tên property kết nối Redis có thể khác giữa các dòng Spring Boot. Cần dùng metadata cấu hình của phiên bản dự án. Với JDBC, schema Spring Session phải được tạo và migration trước khi ứng dụng ghi phiên.
+Redis connection property names may vary across Spring Boot releases. Use the configuration metadata for the project's version. For JDBC, the Spring Session schema must be created and migrated before the application writes sessions.
 
-Trong cả hai trường hợp, Spring Security vẫn làm việc với HttpSession và SecurityContextRepository. Spring Session đảm nhiệm phần lưu trữ HttpSession ở Redis/JDBC. Không cần viết một AuthenticationProvider riêng chỉ vì đổi session store.
+In both cases, Spring Security still works with `HttpSession` and `SecurityContextRepository`. Spring Session handles storing `HttpSession` in Redis/JDBC. You do not need to write a separate `AuthenticationProvider` just because you changed the session store.
 
-## 7. Thứ tự filter: điều kiện để Security dùng đúng session
+## 7. Filter Order: The Condition for Security to Use the Right Session
 
-SessionRepositoryFilter phải chạy trước những filter cần truy cập HttpSession, bao gồm Spring Security filter chain. Nhờ đó, khi Spring Security đọc hoặc tạo HttpSession, nó làm việc với wrapper của Spring Session.
+`SessionRepositoryFilter` must run before filters that need access to `HttpSession`, including the Spring Security filter chain. As a result, when Spring Security reads or creates `HttpSession`, it works with Spring Session's wrapper.
 
-Nếu một filter chạy trước SessionRepositoryFilter tạo session qua container gốc, ứng dụng có thể vô tình tạo hai ngữ cảnh session: một session cục bộ của container và một session được Spring Session quản lý. Hậu quả có thể là SecurityContext được lưu ở nơi không chia sẻ, hoặc request chuyển sang instance khác không khôi phục được trạng thái xác thực.
+If a filter running before `SessionRepositoryFilter` creates a session via the underlying container, the application may inadvertently create two session contexts: a container-local session and a session managed by Spring Session. The consequence can be that `SecurityContext` is stored in a non-shared location, or requests routed to another instance fail to restore authentication state.
 
-Khi dùng Spring Boot auto-configuration, thứ tự filter thường được cấu hình phù hợp. Nếu tự đăng ký filter hoặc thay đổi FilterRegistrationBean, cần xác minh thứ tự cuối cùng:
+When using Spring Boot auto-configuration, filter order is usually configured appropriately. If you register filters manually or modify `FilterRegistrationBean`, verify the final order:
 
-1. SessionRepositoryFilter áp dụng trước.
-2. Spring Security FilterChainProxy xử lý sau.
-3. Các filter tùy chỉnh đọc HttpSession/SecurityContext nằm ở vị trí phù hợp.
-4. Không đăng ký SessionRepositoryFilter hai lần.
-5. Không tạo HttpSession trong filter chạy trước Spring Session.
+1. `SessionRepositoryFilter` applies first.
+2. Spring Security `FilterChainProxy` processes afterward.
+3. Custom filters reading `HttpSession`/`SecurityContext` are placed in appropriate positions.
+4. Do not register `SessionRepositoryFilter` twice.
+5. Do not create `HttpSession` in a filter running before Spring Session.
 
-Kiểm thử qua nhiều instance là cách tốt để phát hiện filter order sai: đăng nhập ở instance A rồi gửi request đã xác thực đến instance B.
+Testing across multiple instances is a good way to detect wrong filter order: log in on instance A and then send an authenticated request to instance B.
 
-## 8. SessionCreationPolicy quyết định Spring Security có dùng session không
+## 8. SessionCreationPolicy Decides Whether Spring Security Uses a Session
 
-Spring Security cung cấp SessionCreationPolicy để điều khiển việc tạo và sử dụng HttpSession trong quá trình bảo mật.
+Spring Security provides `SessionCreationPolicy` to control creating and using `HttpSession` during security processing.
 
-| Chính sách | Hành vi |
+| Policy | Behavior |
 |---|---|
-| ALWAYS | Luôn tạo HttpSession nếu cần cho security |
-| IF_REQUIRED | Chỉ tạo HttpSession khi cần |
-| NEVER | Không chủ động tạo HttpSession, nhưng có thể sử dụng session đã tồn tại |
-| STATELESS | Không tạo và không dùng HttpSession để lấy SecurityContext |
+| ALWAYS | Always create an HttpSession if needed for security |
+| IF_REQUIRED | Create an HttpSession only when required |
+| NEVER | Do not actively create an HttpSession, but may use an existing session |
+| STATELESS | Do not create and do not use an HttpSession to obtain SecurityContext |
 
-Ví dụ cấu hình stateful:
+Stateful configuration example:
 
 ~~~java
 http.sessionManagement(session -> session
@@ -211,9 +211,9 @@ http.sessionManagement(session -> session
 );
 ~~~
 
-IF_REQUIRED thường phù hợp với form login hoặc ứng dụng web cần duy trì đăng nhập qua session. Khi xác thực thành công, SecurityContext có thể được lưu trong session.
+`IF_REQUIRED` is typically suitable for form login or web applications that need to maintain login across sessions. When authentication succeeds, `SecurityContext` can be stored in the session.
 
-Ví dụ cấu hình stateless:
+Stateless configuration example:
 
 ~~~java
 http.sessionManagement(session -> session
@@ -221,13 +221,13 @@ http.sessionManagement(session -> session
 );
 ~~~
 
-STATELESS phù hợp với API xác thực từng request bằng bearer token hoặc cơ chế không dựa vào HttpSession. Trong chính sách này, Spring Security không dùng HttpSession để khôi phục SecurityContext. Spring Session vẫn có thể được dùng cho một nhu cầu trạng thái khác của ứng dụng, nhưng session đó không tự trở thành nơi lưu Authentication của SecurityFilterChain stateless.
+`STATELESS` is suitable for APIs that authenticate each request with a bearer token or a mechanism not relying on `HttpSession`. Under this policy, Spring Security does not use `HttpSession` to restore `SecurityContext`. Spring Session can still be used for another stateful need of the application, but that session does not automatically become the storage for `Authentication` of a stateless `SecurityFilterChain`.
 
-Cần phân biệt chính sách session của Spring Security với việc Spring Session có được bật hay không. Hai cấu hình điều khiển hai tầng khác nhau.
+Distinguish Spring Security's session policy from whether Spring Session is enabled. The two configurations control two different layers.
 
-## 9. Có session không có nghĩa là đã xác thực
+## 9. Having a Session Does Not Mean Authenticated
 
-Ứng dụng có thể tạo session cho người dùng chưa đăng nhập. Ví dụ:
+An application can create a session for an unauthenticated user. For example:
 
 ~~~java
 @GetMapping("/cart")
@@ -239,11 +239,11 @@ public CartView cart(HttpServletRequest request) {
 }
 ~~~
 
-Endpoint này có thể tạo session để lưu giỏ hàng ẩn danh. Session tồn tại không có nghĩa Authentication đã được xác thực.
+This endpoint can create a session to store an anonymous shopping cart. The existence of a session does not mean `Authentication` is authenticated.
 
-Khi bảo vệ endpoint, dùng authorization rules hoặc kiểm tra Authentication theo cách Spring Security cung cấp. Không viết logic kiểu "nếu cookie SESSION tồn tại thì cho truy cập".
+When protecting endpoints, use authorization rules or check `Authentication` in the way Spring Security provides. Do not write logic like "if the SESSION cookie exists, grant access".
 
-Ví dụ bảo vệ endpoint:
+Endpoint protection example:
 
 ~~~java
 http.authorizeHttpRequests(auth -> auth
@@ -253,53 +253,53 @@ http.authorizeHttpRequests(auth -> auth
 );
 ~~~
 
-Spring Security khôi phục Authentication từ SecurityContextRepository nếu có context hợp lệ. Sau đó authorization kiểm tra yêu cầu của endpoint. Session chỉ cung cấp ngữ cảnh lưu trữ; quyền truy cập vẫn được quyết định bởi security configuration.
+Spring Security restores `Authentication` from `SecurityContextRepository` if a valid context exists. Authorization then checks the endpoint's requirements. The session only provides the storage context; access permissions are still decided by the security configuration.
 
-## 10. Có Authentication không nhất thiết phải dùng HttpSession
+## 10. Having Authentication Does Not Necessarily Require HttpSession
 
-Một ứng dụng REST có thể dùng bearer token ở mỗi request. Spring Security xác minh token, tạo Authentication cho request hiện tại rồi xử lý authorization. Nếu cấu hình STATELESS, SecurityContext không được lưu trong HttpSession.
+A REST application can use a bearer token on every request. Spring Security verifies the token, creates `Authentication` for the current request, and then processes authorization. If configured as `STATELESS`, `SecurityContext` is not stored in `HttpSession`.
 
-Điều này thường phù hợp khi:
+This is typically appropriate when:
 
-- API client gửi bearer token trong Authorization header.
-- Mỗi request tự mang credential và được xác minh độc lập.
-- Backend không cần giữ trạng thái đăng nhập trong HttpSession.
-- Các instance không cần chia sẻ SecurityContext qua session store.
+- API clients send a bearer token in the `Authorization` header.
+- Each request carries its own credentials and is verified independently.
+- The backend does not need to keep login state in `HttpSession`.
+- Instances do not need to share `SecurityContext` through a session store.
 
-Ngược lại, form login truyền thống thường dùng session để duy trì trạng thái đăng nhập giữa các request. Không nên bật STATELESS cho luồng form login mà vẫn mong SecurityContext được khôi phục từ HttpSession.
+Conversely, traditional form login typically uses a session to maintain login state across requests. Do not enable `STATELESS` for a form login flow and still expect `SecurityContext` to be restored from `HttpSession`.
 
-Cũng không nên nhầm session ID với access token. Session ID là khóa tra cứu dữ liệu trạng thái ở server. JWT hoặc access token có định dạng, chữ ký, claims và quy trình xác minh riêng.
+Also do not confuse a session ID with an access token. A session ID is a lookup key for state data on the server. A JWT or access token has its own format, signature, claims, and verification workflow.
 
-## 11. Session fixation và thay đổi session ID sau đăng nhập
+## 11. Session Fixation and Changing the Session ID After Login
 
-Nếu kẻ tấn công biết trước session ID của nạn nhân và nạn nhân đăng nhập bằng ID đó, kẻ tấn công có thể tìm cách tiếp tục sử dụng phiên. Đây là rủi ro session fixation.
+If an attacker knows the victim's session ID beforehand and the victim logs in using that ID, the attacker can attempt to continue using the session. This is the session fixation risk.
 
-Spring Security cung cấp session fixation protection. Tùy Servlet container và cấu hình, chiến lược có thể thay đổi session ID hiện tại hoặc tạo session mới và chuyển các thuộc tính hợp lệ.
+Spring Security provides session fixation protection. Depending on the Servlet container and configuration, the strategy may change the current session ID or create a new session and migrate valid attributes.
 
-Với Spring Session, thao tác đổi ID được phản ánh trong repository và resolver gửi ID mới về client. Nếu dùng cookie, response cập nhật cookie; nếu dùng header resolver, response header chứa ID mới theo cơ chế resolver.
+With Spring Session, the ID change operation is reflected in the repository and the resolver sends the new ID back to the client. If using a cookie, the response updates the cookie; if using a header resolver, the response header contains the new ID according to the resolver mechanism.
 
-Một số điểm cần xác minh:
+Several points to verify:
 
-- Chiến lược session fixation đang dùng.
-- ID có được đổi sau khi xác thực thành công không.
-- Client có nhận và gửi lại ID mới không.
-- Thuộc tính phiên cần giữ có được migrate đúng không.
-- ID cũ không còn được dùng để khôi phục phiên.
-- Hành vi có giống nhau khi request được xử lý ở instance khác không.
+- Which session fixation strategy is being used.
+- Whether the ID is changed after successful authentication.
+- Whether the client receives and sends back the new ID.
+- Whether session attributes that need to be preserved are migrated properly.
+- Whether the old ID can no longer be used to restore the session.
+- Whether behavior is the same when requests are handled on another instance.
 
-Không tự tạo session ID trong controller hoặc JavaScript. Việc xoay vòng phải do Spring Security/Spring Session thực hiện qua API hỗ trợ.
+Do not generate session IDs yourself in controllers or JavaScript. Rotation must be performed by Spring Security/Spring Session through supported APIs.
 
-## 12. Logout phải xử lý cả Authentication và session
+## 12. Logout Must Handle Both Authentication and Session
 
-Đăng xuất là quá trình thu hồi trạng thái xác thực và phiên theo chính sách ứng dụng. Spring Security logout flow có thể:
+Logging out is the process of revoking authentication state and the session according to application policy. A Spring Security logout flow can:
 
-- Xóa Authentication khỏi SecurityContext.
-- Xóa SecurityContext khỏi repository.
-- Invalidate HttpSession.
-- Xóa cookie hoặc thông báo resolver loại bỏ session ID.
-- Gọi logout handlers để thực hiện nghiệp vụ bổ sung.
+- Clear `Authentication` from `SecurityContext`.
+- Remove `SecurityContext` from the repository.
+- Invalidate `HttpSession`.
+- Delete the cookie or instruct the resolver to discard the session ID.
+- Invoke logout handlers to perform additional business logic.
 
-Ví dụ cấu hình logout:
+Logout configuration example:
 
 ~~~java
 http.logout(logout -> logout
@@ -310,35 +310,35 @@ http.logout(logout -> logout
 );
 ~~~
 
-Tên cookie cần khớp với resolver thực tế. Với cấu hình mặc định Spring Session, cookie thường là SESSION; nếu đã đổi tên, cần cập nhật cấu hình tương ứng. Nếu dùng header resolver, việc xóa cookie không áp dụng; client cần xử lý header hết hạn.
+The cookie name must match the actual resolver. With Spring Session's default configuration, the cookie is typically `SESSION`; if renamed, update the configuration accordingly. If using a header resolver, deleting cookies does not apply; the client needs to handle the expired header.
 
-Không chỉ xóa cookie ở trình duyệt mà bỏ phiên ở repository. Nếu session ID bị lộ, bản ghi phía server vẫn có thể bị sử dụng cho đến khi hết hạn hoặc bị thu hồi. Ngược lại, nếu chỉ invalidate server mà client không nhận response, client có thể tiếp tục gửi ID cũ nhưng server phải từ chối phiên đã xóa.
+Do not merely delete the cookie in the browser while leaving the session in the repository. If the session ID was leaked, the server-side record can still be used until it expires or is revoked. Conversely, if you only invalidate on the server while the client does not receive the response, the client may keep sending the old ID, but the server must reject the deleted session.
 
-Nếu ứng dụng cần đăng xuất mọi thiết bị, logout phiên hiện tại là chưa đủ. Cần tìm và thu hồi các session khác thuộc principal theo repository/index hỗ trợ, đồng thời xử lý trường hợp phiên mới được tạo trong lúc thu hồi đang chạy.
+If the application needs to log out all devices, logging out the current session is not enough. You need to find and revoke other sessions belonging to the principal according to repository/index support, while also handling cases where a new session is created while revocation is running.
 
-## 13. CSRF trong ứng dụng xác thực bằng session
+## 13. CSRF in Session-Authenticated Applications
 
-Khi trình duyệt tự động gửi cookie session, request có thể mang credential mà người dùng không chủ động gắn vào từng thao tác. Một trang độc hại có thể tìm cách khiến trình duyệt gửi request thay mặt người dùng. Đây là cơ sở của Cross-Site Request Forgery (CSRF).
+When browsers automatically send session cookies, requests can carry credentials without the user explicitly attaching them to each action. A malicious page can attempt to cause the browser to send requests on the user's behalf. This is the basis of Cross-Site Request Forgery (CSRF).
 
-Spring Security bật bảo vệ CSRF cho các cấu hình phù hợp và có thể lưu CSRF token trong HttpSession. Spring Session lưu session đó ở Redis/JDBC, nhưng không thay thế cơ chế tạo, xác minh hoặc phân phối CSRF token.
+Spring Security enables CSRF protection for appropriate configurations and can store the CSRF token in `HttpSession`. Spring Session stores that session in Redis/JDBC, but does not replace the mechanism for generating, verifying, or distributing CSRF tokens.
 
-Các nguyên tắc:
+Principles:
 
-- Không tắt CSRF chỉ vì session được lưu trong Redis hoặc JDBC.
-- Với form, đưa CSRF token vào request theo cơ chế Spring Security.
-- Với SPA, cấu hình cách lấy và gửi token phù hợp.
-- SameSite cookie là lớp phòng vệ bổ sung, không phải thay thế toàn bộ CSRF protection.
-- Xác định rõ endpoint nào dùng cookie/session và endpoint nào dùng bearer token stateless.
+- Do not disable CSRF just because sessions are stored in Redis or JDBC.
+- For forms, include the CSRF token in requests according to Spring Security's mechanism.
+- For SPAs, configure an appropriate way to obtain and send the token.
+- `SameSite` cookies are an additional defense layer, not a replacement for full CSRF protection.
+- Clearly distinguish which endpoints use cookies/sessions and which endpoints use stateless bearer tokens.
 
-Nếu ứng dụng dùng header resolver, custom header có thể thay đổi khả năng gửi credential từ cross-site form, nhưng không tự động loại bỏ CSRF. XSS và cấu hình CORS quá rộng vẫn có thể khiến credential bị lạm dụng.
+If the application uses a header resolver, custom headers can change the ability to send credentials from cross-site forms, but do not automatically eliminate CSRF. XSS and overly permissive CORS configurations can still allow credentials to be abused.
 
-## 14. Quản lý nhiều phiên và trạng thái tài khoản
+## 14. Managing Multiple Sessions and Account State
 
-Một principal có thể đăng nhập trên nhiều thiết bị. Mỗi thiết bị thường có session ID riêng, dù Authentication bên trong các session đại diện cùng một principal.
+A principal may log in across multiple devices. Each device typically has its own session ID, even though the `Authentication` inside those sessions represents the same principal.
 
-Spring Security có thể cấu hình giới hạn số phiên đồng thời. Spring Session cung cấp tích hợp session registry cho một số repository và use case; ví dụ SpringSessionBackedSessionRegistry dùng khả năng tìm phiên của repository. Khả năng và cấu hình cụ thể phụ thuộc repository, index support và phiên bản.
+Spring Security can configure a limit on concurrent sessions. Spring Session provides session registry integration for certain repositories and use cases; for example, `SpringSessionBackedSessionRegistry` uses the repository's session lookup capability. Specific capabilities and configuration depend on the repository, index support, and version.
 
-Ví dụ cấu hình giới hạn phiên ở mức khái niệm:
+Conceptual session limit configuration example:
 
 ~~~java
 http.sessionManagement(session -> session
@@ -346,32 +346,32 @@ http.sessionManagement(session -> session
 );
 ~~~
 
-Để cấu hình hoạt động đúng, cần đăng ký SessionRegistry phù hợp và xác minh repository có hỗ trợ truy vấn phiên theo principal. Không giả định mọi SessionRepository đều hỗ trợ các thao tác quản lý phiên đồng thời như nhau.
+For the configuration to work properly, you need to register an appropriate `SessionRegistry` and verify that the repository supports querying sessions by principal. Do not assume every `SessionRepository` supports concurrent session management operations identically.
 
-Cũng cần có chính sách khi tài khoản bị khóa, mật khẩu bị đổi hoặc quyền bị thu hồi. Authentication được lưu trong session là một snapshot tại thời điểm xác thực; nếu quyền hoặc trạng thái tài khoản thay đổi, ứng dụng cần cơ chế làm mới hoặc thu hồi session để tránh tiếp tục dùng thông tin cũ quá lâu.
+You also need a policy for when an account is locked, a password is changed, or permissions are revoked. `Authentication` stored in the session is a snapshot at authentication time; if permissions or account state change, the application needs a mechanism to refresh or revoke sessions to avoid continuing to use stale information for too long.
 
-## 15. Dữ liệu nào nên lưu trong session?
+## 15. What Data Should Be Stored in a Session?
 
-Session là vùng trạng thái ngắn hạn. Chỉ lưu dữ liệu cần thiết để tiếp tục tương tác giữa các request.
+A session is a short-lived state area. Only store data necessary to continue interactions across requests.
 
-| Dữ liệu | Nơi lưu thường phù hợp |
+| Data | Typically Appropriate Storage |
 |---|---|
-| SecurityContext trong stateful authentication | Spring Security SecurityContextRepository, thường dùng HttpSession |
-| Giỏ hàng tạm thời của khách vãng lai | HttpSession hoặc cart service tùy yêu cầu |
-| Locale, theme, trạng thái wizard | Session nếu dữ liệu nhỏ và ngắn hạn |
-| Hồ sơ người dùng, vai trò gốc, trạng thái tài khoản | Database/domain service; không coi session là nguồn chuẩn |
-| Đơn hàng, thanh toán, tồn kho | Database nghiệp vụ với transaction phù hợp |
-| Password, private key, refresh token dài hạn | Không lưu tùy tiện trong session; dùng cơ chế bảo mật chuyên biệt |
+| SecurityContext in stateful authentication | Spring Security SecurityContextRepository, typically using HttpSession |
+| Temporary guest shopping cart | HttpSession or cart service depending on requirements |
+| Locale, theme, wizard state | Session if data is small and short-lived |
+| User profile, source roles, account status | Database/domain service; do not treat session as the source of truth |
+| Orders, payments, inventory | Business database with appropriate transactions |
+| Passwords, private keys, long-lived refresh tokens | Do not store arbitrarily in session; use dedicated security mechanisms |
 
-Không lưu entity lớn, connection, servlet request/response, service bean hoặc object graph phụ thuộc framework vào session. Dữ liệu session cần serialize được nếu repository lưu ngoài JVM; với nhiều instance, các phiên bản ứng dụng cũng cần hiểu cùng format.
+Do not store large entities, connections, servlet request/response objects, service beans, or framework-dependent object graphs in the session. Session data must be serializable if the repository stores outside the JVM; across multiple instances, application versions must also understand the same format.
 
-Đặc biệt, không dùng thuộc tính session như nguồn chuẩn duy nhất cho quyền nghiệp vụ lâu dài. Authorization cần dựa trên chính sách và dữ liệu có thẩm quyền, hoặc có cơ chế refresh/revocation phù hợp.
+In particular, do not use session attributes as the sole source of truth for long-lived business permissions. Authorization must rely on authoritative policies and data, or have an appropriate refresh/revocation mechanism.
 
-## 16. Vận hành nhiều instance: Spring Session chia sẻ state, Spring Security áp dụng policy
+## 16. Multi-Instance Operation: Spring Session Shares State, Spring Security Enforces Policy
 
-Trong hệ thống nhiều instance, load balancer có thể gửi request đầu tiên đến instance A và request tiếp theo đến instance B. Spring Session cho phép B khôi phục HttpSession từ Redis/JDBC. Spring Security sau đó đọc SecurityContext từ session và áp dụng authorization rules.
+In a multi-instance system, a load balancer may send the first request to instance A and the next request to instance B. Spring Session enables B to restore `HttpSession` from Redis/JDBC. Spring Security then reads `SecurityContext` from the session and enforces authorization rules.
 
-Luồng:
+Flow:
 
     Client
       |
@@ -395,79 +395,79 @@ Luồng:
                Redis/JDBC
                   |
                   v
-           Khôi phục cùng session
+           Restores the same session
                   |
                   v
            Spring Security authorization
 
-Để vận hành ổn định:
+For stable operation:
 
-- Tất cả instance dùng chung session repository và namespace.
-- Cùng cấu hình cookie/resolver, timeout và serializer tương thích.
-- Spring Session filter chạy trước Spring Security filter chain.
-- Các instance dùng cấu hình SecurityContextRepository nhất quán.
-- Các class được serialize trong session tương thích giữa các phiên bản.
-- Logout và ID rotation được kiểm thử qua nhiều instance.
-- Không dựa vào sticky session để thay thế kho session dùng chung.
+- All instances share the same session repository and namespace.
+- Same cookie/resolver configuration, timeout, and compatible serializer.
+- Spring Session filter runs before the Spring Security filter chain.
+- Instances use consistent `SecurityContextRepository` configuration.
+- Classes serialized in the session are compatible across versions.
+- Logout and ID rotation are tested across multiple instances.
+- Do not rely on sticky sessions to replace a shared session store.
 
-Spring Session giúp chia sẻ trạng thái phiên, nhưng không đồng bộ tự động mọi dữ liệu bảo mật bên ngoài session. Ví dụ, thay đổi quyền trong database hoặc thu hồi token ở dịch vụ khác cần cơ chế riêng.
+Spring Session helps share session state, but does not automatically synchronize all security data outside the session. For example, permission changes in the database or token revocation in another service require separate mechanisms.
 
-## 17. Chẩn đoán các lỗi tích hợp thường gặp
+## 17. Diagnosing Common Integration Errors
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Investigation Direction |
 |---|---|---|
-| Session tồn tại nhưng endpoint vẫn trả 401 | Không có SecurityContext hợp lệ hoặc context không được lưu | Kiểm tra Authentication flow và SecurityContextRepository |
-| Cookie có nhưng người dùng bị xem là anonymous | Session chưa đăng nhập, ID hết hạn hoặc context không khôi phục | Kiểm tra repository, cookie và SecurityContext |
-| Đăng nhập thành công nhưng request sau mất xác thực | Context không được save, session ID không được gửi lại hoặc filter order sai | Kiểm tra explicit save, response cookie và thứ tự filter |
-| Request qua instance B mất đăng nhập | Instance không dùng cùng repository/namespace hoặc serializer không tương thích | Kiểm tra cấu hình node và session store |
-| Logout xong ID cũ vẫn dùng được | Chỉ xóa cookie, chưa invalidate session phía server | Kiểm tra logout handlers và repository |
-| Đổi mật khẩu nhưng phiên cũ còn quyền | Authentication snapshot vẫn tồn tại trong session | Thu hồi phiên hoặc làm mới xác thực theo chính sách |
-| Session được tạo cho endpoint công khai | Endpoint gọi getSession() hoặc cấu hình security tạo session | Kiểm tra SessionCreationPolicy và code truy cập session |
-| API bearer token vô tình tạo HttpSession | Cấu hình stateful hoặc code nghiệp vụ tạo session | Kiểm tra STATELESS và các filter/controller |
-| CSRF lỗi sau khi chuyển Redis | Token repository hoặc frontend flow chưa được cấu hình phù hợp | Kiểm tra CSRF token lifecycle, cookie và request header |
+| Session exists but endpoint still returns 401 | No valid SecurityContext or context was not saved | Check Authentication flow and SecurityContextRepository |
+| Cookie is present but user is treated as anonymous | Session not logged in, ID expired, or context not restored | Check repository, cookie, and SecurityContext |
+| Login succeeds but next request loses authentication | Context was not saved, session ID not returned, or wrong filter order | Check explicit save, response cookie, and filter order |
+| Request routed to instance B loses login | Instances do not use the same repository/namespace or serializer is incompatible | Check node configuration and session store |
+| After logout, old ID still works | Only cookie was deleted, session was not invalidated on server | Check logout handlers and repository |
+| Password changed but old session still has permissions | Authentication snapshot still exists in session | Revoke sessions or refresh authentication per policy |
+| Session created for public endpoint | Endpoint calls getSession() or security config creates session | Check SessionCreationPolicy and session-accessing code |
+| Bearer token API accidentally creates HttpSession | Stateful configuration or business code creates session | Check STATELESS and filters/controllers |
+| CSRF fails after switching to Redis | Token repository or frontend flow not configured properly | Check CSRF token lifecycle, cookie, and request header |
 
-Khi điều tra, phân chia vấn đề thành bốn lớp: client có gửi session ID không; Spring Session có khôi phục HttpSession không; Spring Security có khôi phục Authentication không; authorization có cho phép endpoint không. Không kết luận Redis/JDBC lỗi chỉ vì request nhận 401.
+When investigating, divide the problem into four layers: is the client sending the session ID; is Spring Session restoring `HttpSession`; is Spring Security restoring `Authentication`; and is authorization allowing the endpoint. Do not conclude Redis/JDBC is broken just because a request receives 401.
 
-## 18. Kiểm thử tích hợp theo vòng đời xác thực
+## 18. Integration Testing Across the Authentication Lifecycle
 
-Một bài kiểm thử chỉ kiểm tra endpoint login trả 200 chưa đủ. Cần xác minh session và Authentication được duy trì đúng giữa các request.
+A test that only checks that the login endpoint returns 200 is not enough. You need to verify that the session and `Authentication` are properly maintained across requests.
 
-Các trường hợp nên kiểm thử:
+Cases to test:
 
-1. Request chưa đăng nhập truy cập endpoint công khai thành công.
-2. Request chưa đăng nhập truy cập endpoint yêu cầu xác thực bị từ chối hoặc redirect theo cấu hình.
-3. Endpoint công khai tạo session ẩn danh; xác nhận session đó không được xem là đã xác thực.
-4. Đăng nhập thành công; xác nhận response gửi session ID.
-5. Gửi request tiếp theo bằng cookie/header và xác nhận principal được khôi phục.
-6. Xác nhận endpoint có role yêu cầu chỉ được truy cập khi authorities phù hợp.
-7. Kiểm tra session ID thay đổi sau xác thực theo chiến lược session fixation.
-8. Logout; xác nhận session bị invalidate và ID cũ không khôi phục được Authentication.
-9. Đổi mật khẩu/khóa tài khoản; xác nhận chính sách thu hồi session hoạt động.
-10. Gửi request đến instance khác và xác nhận SecurityContext được khôi phục.
-11. Chạy hai request đồng thời cùng session và kiểm tra cập nhật SecurityContext/session không bị ghi đè ngoài dự kiến.
-12. Với STATELESS, xác nhận SecurityContext không được lưu/đọc từ HttpSession.
-13. Kiểm tra CSRF token với các request thay đổi trạng thái.
-14. Kiểm tra log không chứa session ID, cookie hoặc thông tin xác thực nhạy cảm.
+1. Unauthenticated request accesses a public endpoint successfully.
+2. Unauthenticated request accesses a protected endpoint and is rejected or redirected as configured.
+3. Public endpoint creates an anonymous session; confirm that session is not treated as authenticated.
+4. Successful login; confirm the response sends the session ID.
+5. Send a subsequent request with the cookie/header and confirm the principal is restored.
+6. Confirm an endpoint requiring a role is only accessible when authorities match.
+7. Verify the session ID changes after authentication per the session fixation strategy.
+8. Logout; confirm the session is invalidated and the old ID cannot restore `Authentication`.
+9. Password change/account lock; confirm the session revocation policy works.
+10. Send a request to another instance and confirm `SecurityContext` is restored.
+11. Run two concurrent requests on the same session and check that `SecurityContext`/session updates are not unexpectedly overwritten.
+12. With `STATELESS`, confirm `SecurityContext` is not saved to or read from `HttpSession`.
+13. Test CSRF tokens with state-changing requests.
+14. Check that logs do not contain session IDs, cookies, or sensitive credentials.
 
-Dùng MockMvc cho kiểm thử Servlet security chain; với Redis/JDBC, nên có integration test sử dụng repository thực hoặc môi trường kiểm thử tương thích. Để xác nhận nhiều instance, chạy hai instance hoặc test environment có thể định tuyến request qua cả hai node.
+Use `MockMvc` for Servlet security chain tests; with Redis/JDBC, include integration tests using a real repository or compatible test environment. To verify multiple instances, run two instances or a test environment capable of routing requests through both nodes.
 
-## 19. Quy trình thiết kế và cấu hình
+## 19. Design and Configuration Process
 
-Khi tích hợp Spring Session với Spring Security, thực hiện theo thứ tự:
+When integrating Spring Session with Spring Security, follow this order:
 
-1. Xác định ứng dụng là Servlet hay WebFlux.
-2. Chọn repository Spring Session phù hợp, ví dụ Redis hoặc JDBC.
-3. Xác định ứng dụng cần stateful session authentication hay stateless bearer authentication.
-4. Với stateful, cấu hình SecurityContextRepository sử dụng HttpSession theo chính sách mong muốn.
-5. Chọn SessionCreationPolicy phù hợp; không dùng STATELESS nếu muốn khôi phục Authentication từ HttpSession.
-6. Xác nhận SessionRepositoryFilter chạy trước Spring Security.
-7. Cấu hình cookie, timeout, CSRF và session fixation protection.
-8. Xác định logout chỉ cho phiên hiện tại hay mọi phiên của tài khoản.
-9. Kiểm thử login, request xác thực, role, logout, hết hạn và nhiều instance.
-10. Theo dõi số session, lỗi khôi phục SecurityContext, lỗi repository và hoạt động thu hồi.
+1. Identify whether the application is Servlet or WebFlux.
+2. Choose an appropriate Spring Session repository, such as Redis or JDBC.
+3. Determine whether the application needs stateful session authentication or stateless bearer authentication.
+4. For stateful, configure `SecurityContextRepository` using `HttpSession` according to the desired policy.
+5. Choose an appropriate `SessionCreationPolicy`; do not use `STATELESS` if you want to restore `Authentication` from `HttpSession`.
+6. Verify `SessionRepositoryFilter` runs before Spring Security.
+7. Configure cookies, timeout, CSRF, and session fixation protection.
+8. Decide whether logout applies only to the current session or all sessions of the account.
+9. Test login, authenticated requests, roles, logout, expiration, and multiple instances.
+10. Monitor session counts, `SecurityContext` restoration errors, repository errors, and revocation activity.
 
-Nếu ứng dụng có nhiều loại client, có thể tách security filter chain theo endpoint hoặc loại xác thực. Ví dụ, trang web dùng session/cookie trong khi API machine-to-machine dùng bearer token stateless. Hãy làm rõ đường đi của mỗi request để không vô tình dùng session policy sai.
+If the application has multiple client types, you can split security filter chains by endpoint or authentication type. For example, web pages use session/cookie while machine-to-machine APIs use stateless bearer tokens. Make the path of each request clear so you do not accidentally apply the wrong session policy.
 
-## Kết luận
+## Conclusion
 
-Spring Session và Spring Security có hai trách nhiệm riêng nhưng phối hợp trong mô hình xác thực stateful. Spring Session quản lý HttpSession và lưu trạng thái vào Redis/JDBC; Spring Security xác thực principal, lưu/khôi phục Authentication qua SecurityContextRepository và kiểm tra quyền truy cập. Session có thể tồn tại khi chưa đăng nhập, còn xác thực stateless có thể hoạt động mà không cần HttpSession. Khi triển khai, hãy chọn SessionCreationPolicy rõ ràng, bảo đảm filter order, dùng SecurityContextRepository phù hợp, bảo vệ session fixation/CSRF, invalidate phiên khi logout và kiểm thử luồng qua nhiều instance.
+Spring Session and Spring Security have two distinct responsibilities that collaborate in a stateful authentication model. Spring Session manages `HttpSession` and stores state in Redis/JDBC; Spring Security authenticates the principal, saves/restores `Authentication` via `SecurityContextRepository`, and checks access permissions. A session can exist when unauthenticated, and stateless authentication can work without `HttpSession`. When implementing, choose a clear `SessionCreationPolicy`, ensure filter order, use an appropriate `SecurityContextRepository`, protect against session fixation/CSRF, invalidate sessions on logout, and test flows across multiple instances.

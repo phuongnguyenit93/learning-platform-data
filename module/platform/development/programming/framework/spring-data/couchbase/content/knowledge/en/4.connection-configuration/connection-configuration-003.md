@@ -1,25 +1,25 @@
-# Phân biệt nhóm thuộc tính `spring.couchbase` và `spring.data.couchbase`
+# Distinguishing `spring.couchbase` and `spring.data.couchbase` Property Groups
 
-## 1. Vì sao phải phân biệt hai nhóm thuộc tính?
+## 1. Why Distinguish the Two Property Groups?
 
-Khi sử dụng **Spring Data Couchbase** trong một ứng dụng Spring Boot, developer thường thấy hai nhánh cấu hình có tên gần giống nhau:
+When using **Spring Data Couchbase** in a Spring Boot application, developers often encounter two configuration branches with similar names:
 
 - `spring.couchbase.*`
 - `spring.data.couchbase.*`
 
-Cả hai cùng phục vụ truy cập Couchbase, nhưng chúng trả lời **hai loại câu hỏi khác nhau**. Nhầm vị trí thuộc tính có thể làm ứng dụng dùng cluster hoặc bucket không đúng, hoặc khiến giá trị cấu hình không được bind như mong đợi.
+Both serve Couchbase access, yet they answer **two different kinds of questions**. Putting a property in the wrong place can make the application use the wrong cluster or bucket, or prevent the configuration value from binding as expected.
 
-Trong module **SPRING_DATA_COUCHBASE**, tầng truy cập dữ liệu gồm Couchbase SDK, document mapping, repository, `CouchbaseTemplate` và truy vấn SQL++. Việc chia đúng cấu hình là bước nền tảng trước khi học bucket/scope/collection, index, TTL, CAS, giao dịch hoặc API reactive.
+In the **SPRING_DATA_COUCHBASE** module, the data access layer consists of the Couchbase SDK, document mapping, repositories, `CouchbaseTemplate`, and SQL++ queries. Splitting the configuration properly is foundational before studying buckets/scopes/collections, indexes, TTL, CAS, transactions, or reactive APIs.
 
-Sau bài này, bạn có thể xác định property thuộc nhóm nào, giải thích đường đi của cấu hình tới các bean, đọc được file YAML hỗn hợp, phát hiện sai vị trí property và chẩn đoán lỗi tại đúng lớp.
+After this lesson, you can identify which group a property belongs to, explain how configuration flows to beans, read mixed YAML files, detect misplaced properties, and diagnose errors at the right layer.
 
-> **Ý chính:** `spring.couchbase.*` mô tả **kết nối đến cluster qua Couchbase SDK**; `spring.data.couchbase.*` mô tả **cách tầng Spring Data Couchbase sử dụng kết nối đó**, nổi bật là bucket mặc định.
+> **Key point:** `spring.couchbase.*` describes **connecting to the cluster via the Couchbase SDK**; `spring.data.couchbase.*` describes **how the Spring Data Couchbase layer uses that connection**, most notably the default bucket.
 
-Các ví dụ tập trung vào Spring Boot **3.x**, với phiên bản Spring Data Couchbase/Couchbase Java SDK do Spring Boot quản lý. Những property nâng cao có thể khác giữa các dòng phiên bản; luôn đối chiếu configuration metadata của phiên bản đang dùng.
+The examples focus on Spring Boot **3.x**, with Spring Data Couchbase / Couchbase Java SDK versions managed by Spring Boot. Advanced properties may differ across major versions; always consult the configuration metadata of the exact version in use.
 
-## 2. Ranh giới SDK và Spring Data
+## 2. The SDK and Spring Data Boundary
 
-Couchbase có cấu trúc tài nguyên theo thứ bậc:
+Couchbase organizes resources hierarchically:
 
 ~~~text
 Couchbase Cluster
@@ -33,41 +33,41 @@ Couchbase Cluster
     └── ...
 ~~~
 
-Một ứng dụng có hai nhiệm vụ riêng:
+An application has two distinct responsibilities:
 
-1. **Kết nối cluster.** SDK cần biết địa chỉ bootstrap, username/password, giao thức/TLS và các tùy chọn mạng/timeout. Đây là trách nhiệm của `spring.couchbase.*`.
-2. **Thực hiện ánh xạ và truy cập document.** Spring Data cần biết bucket mặc định để xây dựng tầng truy cập dữ liệu; repository và template dùng mapping để đi tiếp tới scope/collection. Đây là trách nhiệm chủ yếu của `spring.data.couchbase.*` kết hợp với các annotation hoặc cấu hình Spring Data.
+1. **Cluster connection.** The SDK needs the bootstrap address, username/password, protocol/TLS, and network/timeout options. This is the responsibility of `spring.couchbase.*`.
+2. **Document mapping and access.** Spring Data needs the default bucket to build the data access layer; repositories and templates use mapping to target scopes/collections. This is primarily the responsibility of `spring.data.couchbase.*` combined with Spring Data annotations or configuration.
 
 ~~~mermaid
 flowchart TD
-    C["spring.couchbase.*"] --> SDK["Couchbase SDK<br/>Cluster / môi trường kết nối"]
-    D["spring.data.couchbase.*"] --> DATA["Spring Data Couchbase<br/>Bucket mặc định / mapping"]
+    C["spring.couchbase.*"] --> SDK["Couchbase SDK<br/>Cluster / connection environment"]
+    D["spring.data.couchbase.*"] --> DATA["Spring Data Couchbase<br/>Default bucket / mapping"]
     SDK --> DATA
     E["@Document, @Scope, @Collection"] --> DATA
     DATA --> API["CouchbaseRepository<br/>CouchbaseTemplate"]
     API --> KEYSPACE["Bucket → Scope → Collection"]
 ~~~
 
-**Chú ý:** Spring Boot cung cấp auto-configuration cho các thành phần này khi starter phù hợp xuất hiện trên classpath và không có cấu hình thủ công thay thế. Việc khai báo properties **không tạo ra** cluster, bucket, scope, collection, chỉ mục hoặc user trên Couchbase Server.
+**Note:** Spring Boot provides auto-configuration for these components when the appropriate starter is on the classpath and no manual configuration overrides it. Declaring properties **does not create** clusters, buckets, scopes, collections, indexes, or users on Couchbase Server.
 
-## 3. Bảng so sánh trực diện
+## 3. Side-by-Side Comparison Table
 
-| Tiêu chí | `spring.couchbase.*` | `spring.data.couchbase.*` |
+| Criterion | `spring.couchbase.*` | `spring.data.couchbase.*` |
 | --- | --- | --- |
-| Tầng chính | Kết nối/thiết lập Couchbase Java SDK | Hạ tầng Spring Data Couchbase |
-| Câu hỏi | “Kết nối tới **cluster nào**, bằng danh tính nào?” | “Spring Data sử dụng **bucket nào** và quản lý truy cập dữ liệu ra sao?” |
-| Thuộc tính tiêu biểu | `connection-string`, `username`, `password` | `bucket-name` |
-| Tác động chính | Bootstrap, xác thực, TLS, timeout và môi trường client | Bucket được chọn bởi client factory/template/repository mặc định |
-| Quan hệ với entity | Chưa quyết định document thuộc collection nào | Bucket mặc định kết hợp với mapping của entity |
-| Loại lỗi thường gặp | DNS, kết nối, TLS, xác thực, timeout | Sai bucket, thiếu quyền bucket hoặc chọn sai keyspace |
-| Khi ứng dụng chuyển cluster | Thường phải cập nhật | Chỉ cập nhật nếu tên bucket trên cluster mới thay đổi |
-| Khi chỉ đổi bucket trên cùng cluster | Có thể giữ nguyên | Thay đổi `bucket-name` và kiểm tra quyền |
+| Primary layer | Couchbase Java SDK connection/setup | Spring Data Couchbase infrastructure |
+| Question | "Which **cluster** to connect to, with which identity?" | "Which **bucket** does Spring Data use and how does it manage data access?" |
+| Typical properties | `connection-string`, `username`, `password` | `bucket-name` |
+| Main impact | Bootstrap, authentication, TLS, timeouts, and client environment | Bucket selected by the default client factory/template/repository |
+| Relationship to entities | Does not yet decide which collection a document belongs to | Default bucket combined with entity mapping |
+| Common error types | DNS, connectivity, TLS, authentication, timeouts | Wrong bucket, missing bucket permissions, or wrong keyspace selected |
+| When the app moves clusters | Usually must be updated | Only updated if the bucket name on the new cluster changes |
+| When only changing buckets on the same cluster | Can remain unchanged | Change `bucket-name` and verify permissions |
 
-Không nên suy luận rằng mọi thứ có chữ “Couchbase” đều đặt dưới cùng một prefix. **Tên property đầy đủ là một phần của hợp đồng cấu hình**; ví dụ `spring.couchbase.bucket-name` và `spring.data.couchbase.connection-string` không phải hai cách viết tương đương của các thuộc tính hợp lệ.
+Do not assume everything containing "Couchbase" belongs under the same prefix. **The full property name is part of the configuration contract**; for example, `spring.couchbase.bucket-name` and `spring.data.couchbase.connection-string` are not valid equivalent ways to write those properties.
 
-## 4. Nhóm `spring.couchbase.*`: cấu hình SDK kết nối cluster
+## 4. The `spring.couchbase.*` Group: Configuring the SDK Cluster Connection
 
-### 4.1. Các thuộc tính cốt lõi
+### 4.1. Core Properties
 
 ~~~yaml
 spring:
@@ -77,37 +77,37 @@ spring:
     password: "${CB_PASSWORD}"
 ~~~
 
-| Thuộc tính | Ý nghĩa | Ví dụ / lưu ý |
+| Property | Meaning | Examples / Notes |
 | --- | --- | --- |
-| `spring.couchbase.connection-string` | Seed address để Couchbase SDK bootstrap cluster | `couchbase://127.0.0.1`, `couchbases://cb.example.internal` |
-| `spring.couchbase.username` | Username để xác thực với Couchbase | Tài khoản ứng dụng được cấp RBAC |
-| `spring.couchbase.password` | Password đi kèm username | Lấy từ biến môi trường hoặc secret manager |
-| `spring.couchbase.env.*` | Một số tùy chọn môi trường SDK mà Spring Boot hỗ trợ | Timeout và các điều chỉnh kết nối phụ thuộc phiên bản |
+| `spring.couchbase.connection-string` | Seed addresses for the Couchbase SDK to bootstrap the cluster | `couchbase://127.0.0.1`, `couchbases://cb.example.internal` |
+| `spring.couchbase.username` | Username for authenticating with Couchbase | Application account granted RBAC permissions |
+| `spring.couchbase.password` | Password accompanying the username | Retrieved from environment variables or a secret manager |
+| `spring.couchbase.env.*` | SDK environment options supported by Spring Boot | Timeouts and connection adjustments depending on version |
 
-Trong ví dụ, tên `CB_CONNECTION_STRING`, `CB_USERNAME`, `CB_PASSWORD` là **biến môi trường do ứng dụng đặt ra**, được chèn bằng cú pháp placeholder của Spring. Chúng không phải tên property được định nghĩa sẵn của Spring Boot.
+In the example, `CB_CONNECTION_STRING`, `CB_USERNAME`, and `CB_PASSWORD` are **application-defined environment variables**, substituted via Spring placeholder syntax. They are not predefined Spring Boot property names.
 
-**Connection string không chứa tên bucket theo dạng path.** Tên bucket thuộc tầng Spring Data và phải được khai báo riêng.
+**The connection string does not contain the bucket name as a path.** The bucket name belongs to the Spring Data layer and must be declared separately.
 
-### 4.2. Giao thức kết nối và TLS
+### 4.2. Connection Protocol and TLS
 
 ~~~text
-# Cluster phát triển nội bộ, không dùng TLS
+# Local development cluster, without TLS
 couchbase://127.0.0.1
 
-# Một số seed node trong mạng private
+# Multiple seed nodes in a private network
 couchbase://cb-1.internal,cb-2.internal
 
 # TLS
 couchbases://cb.example.internal
 ~~~
 
-`couchbase://` và `couchbases://` biểu diễn hai cách bootstrap có yêu cầu bảo mật khác nhau. Khi kết nối cluster có TLS, ngoài prefix đúng, phải bảo đảm hostname, chứng chỉ tin cậy và chính sách mạng cho phép kết nối. Với cluster quản lý như Couchbase Capella, sử dụng connection string và hướng dẫn về mạng, chứng chỉ được cung cấp cho cluster cụ thể.
+`couchbase://` and `couchbases://` represent two bootstrap modes with different security requirements. When connecting to a TLS-enabled cluster, besides the right prefix, ensure the hostname, trusted certificates, and network policies allow the connection. For managed clusters such as Couchbase Capella, use the connection string and the networking/certificate guidance provided for that specific cluster.
 
-SDK có thể lấy topology sau khi kết nối seed node; một seed reachable **chưa chắc** toàn bộ các node/dịch vụ mà SDK cần đều reachable. Những lỗi dạng bootstrap timeout, DNS hoặc TLS nên được kiểm tra ở tầng kết nối, trước khi thay đổi entity, repository hay index SQL++.
+The SDK fetches topology after connecting to a seed node; one reachable seed **does not guarantee** all nodes/services needed by the SDK are reachable. Errors such as bootstrap timeouts, DNS failures, or TLS errors should be investigated at the connection layer before modifying entities, repositories, or SQL++ indexes.
 
-### 4.3. Thuộc tính timeout là cấu hình kết nối, không phải cấu hình mapping
+### 4.3. Timeout Properties Are Connection Configuration, Not Mapping Configuration
 
-Trong các phiên bản Boot 3.x hỗ trợ, có thể cấu hình timeout của client theo nhóm môi trường, ví dụ:
+In supporting Boot 3.x versions, client timeouts can be configured under the environment group, for example:
 
 ~~~yaml
 spring:
@@ -118,25 +118,25 @@ spring:
         query: 20s
 ~~~
 
-Cú pháp `10s` và `20s` là các giá trị thời gian được bind sang `Duration`. Đây chỉ là ví dụ để nhận diện **nhóm thuộc tính**; cần kiểm tra tên thuộc tính và giá trị mặc định theo phiên bản Boot thực tế. Không nên tăng timeout vô điều kiện để che lỗi mạng, thiếu secondary index hoặc truy vấn không tối ưu.
+The `10s` and `20s` syntax represents duration values bound to `Duration`. This only illustrates **the property group**; verify exact property names and defaults in the Boot version actually used. Do not unconditionally raise timeouts to mask network errors, missing secondary indexes, or unoptimized queries.
 
-### 4.4. Thứ mà nhóm này không quyết định
+### 4.4. What This Group Does Not Determine
 
-Dù kết nối và xác thực thành công, các property trong `spring.couchbase.*` tự chúng **không xác định**:
+Even when connection and authentication succeed, properties under `spring.couchbase.*` by themselves **do not determine**:
 
-- Bucket mặc định cho Spring Data repository.
-- Scope/collection dùng cho từng entity.
-- Primary/secondary index cho SQL++.
-- TTL hay CAS policy của từng document.
-- Quy tắc lựa chọn đồng bộ hoặc reactive ở lớp service.
+- The default bucket for Spring Data repositories.
+- The scope/collection used for each entity.
+- Primary/secondary indexes for SQL++.
+- Per-document TTL or CAS policies.
+- Synchronous or reactive choices at the service layer.
 
-Những vấn đề này được giải quyết bằng nhóm cấu hình khác, annotation, API và thiết kế dữ liệu thích hợp.
+Those concerns are addressed by the other configuration group, annotations, APIs, and appropriate data design.
 
-## 5. Nhóm `spring.data.couchbase.*`: cấu hình tầng dữ liệu
+## 5. The `spring.data.couchbase.*` Group: Data Layer Configuration
 
-### 5.1. Chọn bucket mặc định
+### 5.1. Selecting the Default Bucket
 
-Thuộc tính thường gặp và quan trọng nhất:
+The most common and important property:
 
 ~~~yaml
 spring:
@@ -145,13 +145,13 @@ spring:
       bucket-name: inventory
 ~~~
 
-`spring.data.couchbase.bucket-name` nói với hạ tầng Spring Data rằng các thao tác mặc định sẽ sử dụng bucket `inventory` trên cluster mà SDK đã kết nối.
+`spring.data.couchbase.bucket-name` tells the Spring Data infrastructure that default operations will use the `inventory` bucket on the cluster to which the SDK has connected.
 
-Nó **không tự tạo bucket**; Couchbase Server phải có sẵn bucket với tên đó và tài khoản cần quyền phù hợp. Bucket name có thể giống nhau giữa các cluster khác nhau, nhưng vẫn tham chiếu đến hai tập dữ liệu khác nhau. Vì vậy khi chuyển môi trường, phải kiểm tra cả **địa chỉ cluster** lẫn **bucket**.
+It **does not auto-create the bucket**; Couchbase Server must already have a bucket with that name, and the account needs appropriate permissions. A bucket name can be identical across different clusters while still referring to two distinct datasets. Therefore, when switching environments, check both the **cluster address** and the **bucket**.
 
-### 5.2. Scope và collection không nằm trong `bucket-name`
+### 5.2. Scope and Collection Are Not in `bucket-name`
 
-Giả sử trong bucket `inventory` có scope `catalog` và collection `products`. Có thể ánh xạ entity:
+Suppose bucket `inventory` has scope `catalog` and collection `products`. An entity can be mapped as:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -181,21 +181,21 @@ public class ProductDocument {
 }
 ~~~
 
-Khi một `CouchbaseRepository<ProductDocument, String>` lưu đối tượng, ba lớp xác định nơi ghi là:
+When a `CouchbaseRepository<ProductDocument, String>` saves an object, three layers determine the write destination:
 
-| Lớp | Nguồn cấu hình | Kết quả |
+| Layer | Configuration Source | Result |
 | --- | --- | --- |
-| Cluster | `spring.couchbase.connection-string` | Cluster đang kết nối |
+| Cluster | `spring.couchbase.connection-string` | Connected cluster |
 | Bucket | `spring.data.couchbase.bucket-name` | `inventory` |
 | Scope + Collection | `@Scope` + `@Collection` | `catalog.products` |
 
-Do đó keyspace đầy đủ là `inventory.catalog.products`. Nếu không khai báo scope/collection, cần hiểu cơ chế mặc định của Spring Data và các collection `_default` tương ứng trong Couchbase.
+Thus the full keyspace is `inventory.catalog.products`. If scope/collection are omitted, understand Spring Data's default mechanism and the corresponding `_default` collections in Couchbase.
 
-**Đừng tạo property giả định** như `spring.data.couchbase.collection-name` rồi kỳ vọng toàn bộ entity tự đi vào collection đó. Collection thường được chọn qua annotation mapping hoặc API/config chuyên biệt; kiểm tra property metadata chính thức trước khi thêm các tên mới vào YAML.
+**Do not invent hypothetical properties** like `spring.data.couchbase.collection-name` expecting all entities to route to that collection automatically. Collections are usually selected via mapping annotations or specialized APIs/configs; check official property metadata before adding new names to YAML.
 
-### 5.3. Hai nhóm property không thay thế cho logic dữ liệu
+### 5.3. Two Property Groups Do Not Replace Data Logic
 
-Với repository:
+With a repository:
 
 ~~~java
 import org.springframework.data.couchbase.repository.CouchbaseRepository;
@@ -205,39 +205,39 @@ public interface ProductRepository
 }
 ~~~
 
-Các thao tác theo ID như `findById` thường dùng Key-Value API. Khi thêm query theo thuộc tính và sử dụng SQL++, ứng dụng cần Query service, quyền và index phù hợp trên collection. Việc đặt `bucket-name` không tạo index.
+Operations by ID such as `findById` generally use the Key-Value API. When adding property-based queries that use SQL++, the application needs the Query service, permissions, and suitable indexes on the collection. Setting `bucket-name` does not create indexes.
 
-Ví dụ, nếu thiết kế truy vấn dựa trên trường `name`, index mẫu phải đặt trên **đúng keyspace**:
+For example, if you design a query based on the `name` field, the sample index must be placed on the **exact keyspace**:
 
 ~~~sql
 CREATE INDEX ix_products_name
 ON `inventory`.`catalog`.`products`(`name`);
 ~~~
 
-Các yêu cầu TTL, CAS/optimistic locking, giao dịch và scan consistency nằm ở lựa chọn API, annotation, cấu hình Spring Data/SDK hoặc cách triển khai nghiệp vụ; không thể giải quyết bằng cách đổi nhóm prefix của property kết nối.
+Requirements for TTL, CAS/optimistic locking, transactions, and scan consistency belong to API choices, annotations, Spring Data/SDK configuration, or business implementation; they cannot be solved by changing the prefix group of connection properties.
 
-## 6. Ghép hai nhóm vào một file cấu hình hoàn chỉnh
+## 6. Combining Both Groups in a Complete Configuration File
 
-Một ví dụ `application.yml` cho ứng dụng quản lý sản phẩm:
+An example `application.yml` for a product management application:
 
 ~~~yaml
 spring:
   application:
     name: inventory-service
 
-  # Nhánh A: kết nối tới cluster bằng Couchbase SDK
+  # Branch A: connect to the cluster using the Couchbase SDK
   couchbase:
     connection-string: "${CB_CONNECTION_STRING:couchbase://127.0.0.1}"
     username: "${CB_USERNAME}"
     password: "${CB_PASSWORD}"
 
-  # Nhánh B: bucket mặc định ở tầng Spring Data
+  # Branch B: default bucket at the Spring Data layer
   data:
     couchbase:
       bucket-name: "${CB_BUCKET:inventory}"
 ~~~
 
-Đường đi khi khởi động và truy cập:
+Startup and access flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -249,16 +249,16 @@ sequenceDiagram
     APP->>SDK: Bind spring.couchbase.*
     SDK->>DB: Bootstrap / authentication
     APP->>DATA: Bind spring.data.couchbase.*
-    DATA->>DATA: Cấu hình bucket và entity mapping
+    DATA->>DATA: Configure bucket and entity mapping
     APP->>DATA: Repository / CouchbaseTemplate
-    DATA->>DB: KV hoặc SQL++ tới đúng keyspace
+    DATA->>DB: KV or SQL++ to target keyspace
 ~~~
 
-Sơ đồ là trình tự trách nhiệm logic, không hàm ý rằng ứng dụng luôn mở kết nối đầy đủ hoặc xác minh mọi bucket ngay trong giai đoạn khởi tạo bean. Một số lỗi chỉ xuất hiện lúc có thao tác I/O thực tế.
+The diagram shows the logical sequence of responsibilities; it does not imply the application always opens full connections or validates every bucket during bean initialization. Some errors only appear during actual I/O operations.
 
-### Mẫu Gradle/Maven liên quan
+### Related Gradle/Maven Patterns
 
-Để auto-configuration có các bean cần thiết, ứng dụng Spring Boot đồng bộ thường dùng dependency:
+For auto-configuration to provide the required beans, synchronous Spring Boot applications usually use the dependency:
 
 ~~~kotlin
 dependencies {
@@ -266,16 +266,16 @@ dependencies {
 }
 ~~~
 
-Mô hình reactive có thể dùng `spring-boot-starter-data-couchbase-reactive`. **Lựa chọn starter quyết định kiểu API/repository mà ứng dụng sử dụng**; nhóm property kết nối cốt lõi vẫn phân chia như trên. Tránh cấu hình thủ công các bean lõi nếu không có nhu cầu đặc biệt, vì bean tùy chỉnh có thể ảnh hưởng điều kiện auto-configuration.
+The reactive model can use `spring-boot-starter-data-couchbase-reactive`. **The choice of starter determines the API/repository type the application uses**; the core connection property groups still split as shown above. Avoid manually configuring core beans unless specifically needed, since custom beans can alter auto-configuration conditions.
 
-## 7. Các lỗi đặt nhầm prefix và cách sửa
+## 7. Prefix Misplacement Mistakes and How to Fix Them
 
-Những đoạn YAML dưới đây minh họa lỗi hay gặp.
+The YAML snippets below illustrate common mistakes.
 
-### Lỗi A: đặt `bucket-name` trong nhóm kết nối cluster
+### Mistake A: Placing `bucket-name` Under the Cluster Connection Group
 
 ~~~yaml
-# SAI
+# WRONG
 spring:
   couchbase:
     connection-string: couchbase://127.0.0.1
@@ -284,7 +284,7 @@ spring:
     bucket-name: inventory
 ~~~
 
-**Sửa:**
+**Fix:**
 
 ~~~yaml
 spring:
@@ -297,12 +297,12 @@ spring:
       bucket-name: inventory
 ~~~
 
-Nếu cấu hình sai được binder bỏ qua, ứng dụng có thể không báo rõ “unknown property” mà thất bại về sau do không có bucket đúng. Không lấy việc YAML parse thành công làm bằng chứng property đã có hiệu lực.
+If the misplaced setting is ignored by the binder, the application might not clearly report "unknown property" and instead fail later due to missing the right bucket. Do not treat successful YAML parsing as proof that a property took effect.
 
-### Lỗi B: đặt `connection-string` vào nhánh Spring Data
+### Mistake B: Placing `connection-string` Under the Spring Data Branch
 
 ~~~yaml
-# SAI
+# WRONG
 spring:
   data:
     couchbase:
@@ -310,16 +310,16 @@ spring:
       bucket-name: inventory
 ~~~
 
-`connection-string` cần ở `spring.couchbase.connection-string`. Khi thiếu hoặc đặt sai property cluster, ứng dụng có thể dùng một cấu hình mặc định khác hoặc thất bại khởi tạo, tùy phiên bản và các nguồn cấu hình còn lại. Vì vậy phải xác minh **giá trị hiệu lực** chứ không suy luận từ vị trí của một dòng YAML.
+`connection-string` belongs at `spring.couchbase.connection-string`. When the cluster property is missing or misplaced, the application may fall back to another default configuration or fail initialization, depending on the version and remaining configuration sources. Therefore, always verify **effective values** rather than inferring from the placement of a single YAML line.
 
-### Lỗi C: xem bucket là database trong URL
+### Mistake C: Treating the Bucket as a Database in the URL
 
 ~~~text
-# Không dùng để chọn bucket trong Spring Data Couchbase
+# Not used to select a bucket in Spring Data Couchbase
 couchbase://cb.example.internal/inventory
 ~~~
 
-Sử dụng:
+Use:
 
 ~~~yaml
 spring:
@@ -330,17 +330,17 @@ spring:
       bucket-name: inventory
 ~~~
 
-### Lỗi D: đổi cluster nhưng quên kiểm tra bucket
+### Mistake D: Switching Clusters but Forgetting to Check the Bucket
 
-Ứng dụng local trỏ `couchbase://127.0.0.1` với bucket `inventory`. Khi chuyển sang cluster production, developer chỉ thay connection string nhưng không xác minh bucket cũng tồn tại ở cluster mới. Kết quả là có thể bootstrap được cluster nhưng lệnh KV thất bại vì bucket thiếu, permission sai hoặc scope/collection chưa được provision.
+A local application points to `couchbase://127.0.0.1` with bucket `inventory`. When moving to a production cluster, a developer updates only the connection string without verifying that the bucket exists on the new cluster. As a result, cluster bootstrap may succeed, yet KV commands fail because the bucket is missing, permissions are wrong, or the scope/collection has not been provisioned.
 
-Những lỗi này không được sửa bằng cách thêm `@Document`, thay index hay tăng timeout. Hãy kiểm tra từng lớp theo thứ tự.
+These errors are not fixed by adding `@Document`, changing indexes, or increasing timeouts. Check each layer in order.
 
-## 8. Biến môi trường và Spring profiles: cùng một hợp đồng property
+## 8. Environment Variables and Spring Profiles: The Same Property Contract
 
-Đôi khi local, staging và production dùng cùng một codebase nhưng khác cluster/bucket. Khi đó cấu trúc hai nhóm property vẫn giữ nguyên.
+Often local, staging, and production share the same codebase but use different clusters/buckets. The two-group property structure remains unchanged.
 
-`application.yml` lưu phần chung:
+`application.yml` stores shared settings:
 
 ~~~yaml
 spring:
@@ -371,60 +371,60 @@ spring:
       bucket-name: "${CB_PROD_BUCKET}"
 ~~~
 
-Với profile `prod`, Spring Boot dùng nhánh cluster cho kết nối tới cluster production và nhánh data cho bucket production. Username/password đến từ secret/biến môi trường theo chính sách triển khai.
+With the `prod` profile, Spring Boot uses the cluster branch to connect to the production cluster and the data branch for the production bucket. Username/password come from secrets/environment variables per deployment policy.
 
-**Hai lớp cấu hình độc lập nhưng phải tương thích:** có thể dùng cùng connection string nhưng chọn hai bucket khác nhau nếu tài khoản có quyền; cũng có thể giữ cùng tên bucket nhưng chuyển sang cluster khác. Không thể suy ra đúng bucket chỉ từ địa chỉ cluster, hoặc đúng cluster chỉ từ bucket name.
+**The two configuration layers are independent yet must be compatible:** you can use the same connection string while choosing two different buckets if the account has permissions; you can also keep the same bucket name while moving to a different cluster. You cannot infer the right bucket solely from the cluster address, nor the right cluster solely from the bucket name.
 
-### Thứ tự ưu tiên và relaxed binding
+### Precedence Order and Relaxed Binding
 
-Spring Boot có nhiều property sources (file YAML, environment, command-line, v.v.) với thứ tự ưu tiên riêng. Vì thế giá trị cuối cùng có thể khác ví dụ trong file, đặc biệt khi production truyền biến môi trường override.
+Spring Boot has multiple property sources (YAML files, environment variables, command-line args, etc.) with a defined precedence order. Hence the final value can differ from the example in the file, especially when production supplies overriding environment variables.
 
-Khi dùng biến môi trường **thông qua placeholder** như `"${CB_BUCKET}"`, Spring sẽ lấy đúng tên biến được chỉ định. Nếu dùng **biến môi trường để bind trực tiếp property**, cần tuân theo quy tắc ánh xạ tên của Spring Boot (chuyển dấu chấm sang gạch dưới, bỏ dấu nối, viết hoa). Ví dụ dạng chuẩn hóa trực tiếp:
+When using environment variables **via placeholders** like `"${CB_BUCKET}"`, Spring reads the exact variable name specified. If using **environment variables to bind properties directly**, follow Spring Boot's name-mapping rules (replace dots with underscores, remove hyphens, uppercase). Direct normalized example:
 
 ~~~text
 SPRING_COUCHBASE_CONNECTIONSTRING=couchbases://cb.example.internal
 SPRING_COUCHBASE_USERNAME=app_reader
-SPRING_COUCHBASE_PASSWORD=<secret từ runtime>
+SPRING_COUCHBASE_PASSWORD=<secret from runtime>
 SPRING_DATA_COUCHBASE_BUCKETNAME=inventory
 ~~~
 
-Không tự động giả định biến `SPRING_DATA_COUCHBASE_BUCKET_NAME` sẽ tương đương `SPRING_DATA_COUCHBASE_BUCKETNAME` ở mọi cơ chế bind/version; nếu muốn dùng một tên biến tùy ý, tham chiếu minh bạch bằng placeholder. Kiểm tra cấu hình có hiệu lực mà **không in mật khẩu** vào log.
+Do not automatically assume `SPRING_DATA_COUCHBASE_BUCKET_NAME` is equivalent to `SPRING_DATA_COUCHBASE_BUCKETNAME` across every binding mechanism/version; if you want an arbitrary variable name, reference it explicitly via a placeholder. Inspect effective configuration **without printing passwords** to logs.
 
-## 9. Phương pháp chẩn đoán theo tầng
+## 9. Layered Diagnostic Approach
 
-Khi gặp sự cố, bắt đầu từ triệu chứng và gắn với nhóm property liên quan:
+When troubleshooting, start from the symptom and tie it to the relevant property group:
 
-| Triệu chứng | Nhóm cần kiểm tra đầu tiên | Kiểm tra cụ thể |
+| Symptom | Group to Check First | Specific Checks |
 | --- | --- | --- |
-| Không phân giải hostname | `spring.couchbase.*` | Connection string, DNS trong runtime |
-| Bootstrap/connect timeout | `spring.couchbase.*` | Seed nodes, topology, mạng, TLS, timeout |
-| Authentication failed | `spring.couchbase.*` | Username/password và secret được inject |
-| Kết nối cluster được nhưng mở bucket không được | `spring.data.couchbase.*` rồi RBAC | `bucket-name`, bucket tồn tại, quyền tài khoản |
-| Đọc ID không lỗi nhưng dữ liệu nằm nhầm collection | Mapping entity | `@Scope`, `@Collection` và bucket đang chọn |
-| `findById` được, query tìm kiếm lỗi | Query/Index và quyền | SQL++, index trên đúng collection, dịch vụ Query |
-| Repository không được tạo | Starter/auto-configuration/scan | Dependency, package scan, custom bean overrides |
-| Staging trỏ vào dữ liệu local | Cả hai nhóm và nguồn cấu hình | Profile active, env overrides, giá trị effective |
-| Đọc sau ghi bằng SQL++ chưa thấy dữ liệu mới | Query consistency | Chọn scan consistency phù hợp, phân biệt KV và Query |
+| Cannot resolve hostname | `spring.couchbase.*` | Connection string, DNS in runtime |
+| Bootstrap/connect timeout | `spring.couchbase.*` | Seed nodes, topology, network, TLS, timeouts |
+| Authentication failed | `spring.couchbase.*` | Username/password and injected secrets |
+| Cluster connects, cannot open bucket | `spring.data.couchbase.*` then RBAC | `bucket-name`, bucket existence, account permissions |
+| ID read succeeds, data in wrong collection | Entity mapping | `@Scope`, `@Collection`, and selected bucket |
+| `findById` works, search query fails | Query/Index and permissions | SQL++, index on right collection, Query service |
+| Repository not created | Starter/auto-configuration/scan | Dependencies, package scan, custom bean overrides |
+| Staging points to local data | Both groups and configuration sources | Active profile, env overrides, effective values |
+| SQL++ read-after-write misses new data | Query consistency | Choose appropriate scan consistency, distinguish KV and Query |
 
-Một trình tự smoke test hiệu quả:
+An effective smoke test sequence:
 
-1. **Xác nhận property có hiệu lực:** môi trường/profile, connection string (đã ẩn thông tin nhạy cảm), username và bucket name.
-2. **Kiểm tra cluster:** DNS, mạng, TLS và xác thực dùng đúng tài khoản.
-3. **Kiểm tra keyspace:** bucket/scope/collection đã tồn tại; tài khoản có quyền đọc/ghi cần thiết.
-4. **Thử thao tác KV theo ID:** dùng repository `findById` trên entity ánh xạ đúng collection. Nếu trả về `Optional.empty()` mà không exception, đường đọc KV đến collection đã hoạt động.
-5. **Thử truy vấn SQL++:** chỉ sau bước KV, kiểm tra Query service, index và quyền truy vấn trên đúng keyspace.
-6. **Kiểm tra khía cạnh vận hành:** độ trễ, timeout, chỉ số lỗi, phân quyền tối thiểu và secrets không bị lộ.
+1. **Verify effective properties:** environment/profile, connection string (with sensitive details masked), username, and bucket name.
+2. **Verify the cluster:** DNS, networking, TLS, and authentication using the right account.
+3. **Verify the keyspace:** bucket/scope/collection exist; the account has required read/write permissions.
+4. **Test a KV operation by ID:** use repository `findById` on an entity mapped to the target collection. If it returns `Optional.empty()` without an exception, the KV read path to the collection is working.
+5. **Test SQL++ queries:** only after the KV step, verify the Query service, indexes, and query permissions on the right keyspace.
+6. **Check operational aspects:** latency, timeouts, error metrics, least-privilege permissions, and ensure secrets are not exposed.
 
-Một lớp tự động cấu hình thành công chưa bảo đảm lớp dưới đã hoạt động hoàn toàn. Tùy cách khởi tạo, một số lỗi kết nối hoặc quyền bucket chỉ xuất hiện tại I/O đầu tiên.
+One layer's auto-configuration succeeding does not guarantee the underlying layer works completely. Depending on initialization behavior, some connection or bucket permission errors only surface on the first I/O.
 
-## 10. Bài tập vận dụng: hai dịch vụ trên cùng cluster
+## 10. Practice Exercise: Two Services on the Same Cluster
 
-Một tổ chức có cluster `couchbases://cb.example.internal` chứa hai bucket:
+An organization has a cluster `couchbases://cb.example.internal` containing two buckets:
 
-- `inventory` dành cho quản lý sản phẩm.
-- `orders` dành cho đơn hàng.
+- `inventory` for product management.
+- `orders` for orders.
 
-Hai ứng dụng dùng cùng địa chỉ cluster nhưng tài khoản có thể khác để giới hạn quyền.
+Both applications use the same cluster address, though their accounts may differ to restrict permissions.
 
 **Inventory service:**
 
@@ -452,22 +452,21 @@ spring:
       bucket-name: orders
 ~~~
 
-Hãy tự trả lời:
+Answer for yourself:
 
-1. Vì sao hai ứng dụng có thể dùng cùng `spring.couchbase.connection-string` nhưng khác `spring.data.couchbase.bucket-name`?
-2. Nếu chuyển bucket `orders` sang cluster khác, cần kiểm tra lại những giá trị nào?
-3. Vì sao một lỗi index trong `orders.commerce.order_items` không nhất thiết là lỗi cluster connection?
-4. Điều gì xảy ra nếu developer nhầm `spring.couchbase.bucket-name: orders` thành cấu hình bucket hợp lệ?
+1. Why can two applications share the same `spring.couchbase.connection-string` while having different `spring.data.couchbase.bucket-name` values?
+2. If the `orders` bucket moves to a different cluster, which values must be re-checked?
+3. Why is an index error in `orders.commerce.order_items` not necessarily a cluster connection error?
+4. What happens if a developer mistakenly treats `spring.couchbase.bucket-name: orders` as a valid bucket configuration?
 
-**Đáp án định hướng:** hai nhóm cấu hình thuộc hai tầng; connection string xác định cluster, bucket name xác định bucket mặc định trong cluster đó. Khi di chuyển bucket, cần xác nhận cluster mới, tên bucket, quyền, scope/collection, index và cấu hình bảo mật. Lỗi Query service/index thuộc bước truy vấn, còn property bucket đặt sai prefix có thể không được Spring Boot bind như dự kiến.
+**Guided answer:** the two configuration groups belong to two layers; the connection string identifies the cluster, while the bucket name identifies the default bucket inside that cluster. When moving a bucket, you must verify the new cluster, bucket name, permissions, scope/collection, indexes, and security configuration. Query service/index errors belong to the query stage, whereas a bucket property placed under the wrong prefix may not be bound by Spring Boot as intended.
 
-## 11. Ghi nhớ để triển khai đúng
+## 11. Takeaways for Correct Implementation
 
-Khi xem một YAML Spring Boot tích hợp Couchbase, hãy đọc theo thứ tự:
+When reading a Spring Boot YAML integrating Couchbase, read it in order:
 
-- **`spring.couchbase.*`:** cluster ở đâu, đăng nhập bằng ai, kết nối qua mạng/TLS thế nào?
-- **`spring.data.couchbase.*`:** bucket mặc định là gì?
-- **Mapping và API:** entity nằm ở scope/collection nào, repository/`CouchbaseTemplate` truy cập bằng KV hay SQL++ và cần index/consistency gì?
+- **`spring.couchbase.*`:** where is the cluster, who is logging in, how does it connect over network/TLS?
+- **`spring.data.couchbase.*`:** what is the default bucket?
+- **Mapping and API:** which scope/collection does the entity belong to, does the repository/`CouchbaseTemplate` access via KV or SQL++, and what indexes/consistency are needed?
 
-Phân biệt đúng hai nhóm thuộc tính giúp tầng Spring Data Couchbase vận hành rõ ràng hơn và tránh nhầm lỗi cấu hình với lỗi document mapping, TTL, CAS, giao dịch hoặc reactive API. Từ đó có thể kiểm chứng và tối ưu từng lớp mà không thay đổi nhầm thành phần.
-
+Clearly distinguishing these two property groups keeps the Spring Data Couchbase layer predictable and prevents confusing configuration issues with document mapping, TTL, CAS, transactions, or reactive API issues. From there, you can verify and optimize each layer without changing the wrong component.

@@ -1,69 +1,69 @@
-# Lỗi ánh xạ, lỗi chuyển đổi và dữ liệu không hợp lệ trong Spring Data Couchbase
+# Mapping Errors, Conversion Errors, and Invalid Data in Spring Data Couchbase
 
-> **Mục tiêu:** Phân biệt lỗi giải mã JSON, lỗi ánh xạ document vào entity, lỗi chuyển đổi kiểu và lỗi validation; xác định nơi phát sinh lỗi khi dùng Spring Data Couchbase Repository, `CouchbaseTemplate`, SQL++ hoặc SDK trực tiếp; thiết kế entity, custom converter, cơ chế version hóa schema, quy trình xử lý document lỗi, logging và kiểm thử mà không che giấu dữ liệu hỏng hoặc ghi đè document ngoài ý muốn.
+> **Goal:** Distinguish JSON decoding errors, document-to-entity mapping errors, type conversion errors, and validation errors; pinpoint where failures arise when using Spring Data Couchbase Repositories, `CouchbaseTemplate`, SQL++, or the direct SDK; and design entities, custom converters, schema versioning, corrupt-document workflows, logging, and tests without hiding broken data or unintentionally overwriting documents.
 
-Trong module **SPRING_DATA_COUCHBASE**, tầng truy cập dữ liệu ánh xạ document Couchbase vào Java bằng **document mapping**, Repository, `CouchbaseTemplate` và truy vấn **SQL++** (tên cũ: N1QL). Dữ liệu được tổ chức theo **bucket/scope/collection**, có ID, CAS và TTL. Khi mở rộng schema, triển khai enum mới hoặc chuyển đổi kiểu dữ liệu, lỗi có thể xuất hiện **sau khi Couchbase Server đã trả document thành công**. Chúng không nhất thiết là lỗi kết nối, thiếu index, document không tồn tại hay xung đột phiên bản.
+In the **SPRING_DATA_COUCHBASE** module, the data access layer maps Couchbase documents to Java via **document mapping**, Repositories, `CouchbaseTemplate`, and **SQL++** (formerly N1QL) queries. Data is organized by **bucket/scope/collection**, with ID, CAS, and TTL. When evolving schemas, introducing new enums, or changing data types, errors can occur **after Couchbase Server has already returned the document successfully**. These are not necessarily connectivity failures, missing indexes, missing documents, or version conflicts.
 
-Một lỗi “Không đọc được Product” có thể đến từ các tình huống khác nhau:
+An error like "Unable to read Product" can stem from distinct situations:
 
-- Couchbase trả về **body không phải JSON** hoặc JSON không giải mã được theo định dạng mà SDK đang mong đợi.
-- JSON hợp lệ, nhưng một field như `price` chứa chuỗi `"không-rõ"` trong khi entity yêu cầu `Long`.
-- JSON hợp lệ, kiểu field đúng, nhưng **constructor** Java/`record` không chấp nhận giá trị `null` hoặc thiếu tham số bắt buộc.
-- Dữ liệu ánh xạ thành Java **không lỗi kỹ thuật**, nhưng vi phạm invariant: `price < 0`, `stock < 0`, `tenantId` không đúng.
-- SQL++ trả **phép chiếu không đủ metadata** để dựng full entity có `@Id`/`@Version`.
-- Document được tạo bởi SDK/Workbench dùng type discriminator (`_class` hoặc tên cấu hình khác) **không tương thích** với mapper Spring Data.
+- Couchbase returned a **non-JSON body** or JSON that cannot be decoded in the format the SDK expects.
+- The JSON is valid, yet a field like `price` holds the string `"unknown"` while the entity expects a `Long`.
+- The JSON is valid and field types match, yet the Java constructor/`record` rejects `null` or misses a required argument.
+- Data maps into Java **without technical errors**, yet violates business invariants: `price < 0`, `stock < 0`, or invalid `tenantId`.
+- SQL++ returned a **projection lacking sufficient metadata** to hydrate a full entity with `@Id`/`@Version`.
+- A document created via SDK/Workbench carries a type discriminator (`_class` or another configured field) that is **incompatible** with the Spring Data mapper.
 
-**Nguyên tắc chính:** **“JSON đọc được” không đồng nghĩa “entity tạo được”; “entity tạo được” không đồng nghĩa “dữ liệu hợp lệ để xử lý nghiệp vụ”**. Mỗi ranh giới cần một cách chẩn đoán và phục hồi khác nhau.
+**Core principle:** **"Readable JSON" does not mean "constructible entity"; "constructible entity" does not mean "business-valid data"**. Each boundary needs its own diagnostic and recovery strategy.
 
-## 1. Sơ đồ các bước đọc/ghi document
+## 1. Diagram of Document Read/Write Stages
 
 ```mermaid
 flowchart TD
-    A["KV get hoặc SQL++ Query"] --> B["SDK nhận document bytes / query row"]
-    B --> C{"Giải mã JSON / transcoder thành công?"}
-    C -->|Không| C1["Lỗi serialization / decoding / payload"]
-    C -->|Có| D["JsonObject / CouchbaseDocument"]
-    D --> E{"MappingCouchbaseConverter dựng entity?"}
-    E -->|Không| E1["Lỗi constructor / property / conversion / type alias"]
-    E -->|Có| F["Java Product"]
-    F --> G{"Validation / invariant / quyền hợp lệ?"}
-    G -->|Không| G1["Lỗi validation / domain"]
-    G -->|Có| H["Service xử lý dữ liệu an toàn"]
+    A["KV get or SQL++ Query"] --> B["SDK receives document bytes / query row"]
+    B --> C{"JSON / transcoder decode succeeded?"}
+    C -->|No| C1["Serialization / decoding / payload error"]
+    C -->|Yes| D["JsonObject / CouchbaseDocument"]
+    D --> E{"MappingCouchbaseConverter builds entity?"}
+    E -->|No| E1["Constructor / property / conversion / type alias error"]
+    E -->|Yes| F["Java Product"]
+    F --> G{"Validation / invariants / permissions valid?"}
+    G -->|No| G1["Validation / domain error"]
+    G -->|Yes| H["Service processes data safely"]
 ```
 
-Ở chiều ghi, luồng đi ngược lại:
+On the write path, the flow reverses:
 
 ```text
 Java entity
-   → validation/callback theo cấu hình
+   → configured validation/callbacks
    → MappingCouchbaseConverter / custom writing converters
    → JSON/transcoder
    → Couchbase SDK
    → bucket.scope.collection
 ```
 
-Chiều đọc có thể thành công nhưng chiều ghi thất bại, hoặc ngược lại. Ví dụ một custom `@ReadingConverter` xử lý chuỗi legacy đặc biệt nhưng không có converter đối xứng để ghi lại kiểu dữ liệu mới.
+Reads may succeed while writes fail, or vice versa. For instance, a custom `@ReadingConverter` might handle a special legacy string while lacking a symmetric converter to write back the new type.
 
-| Giai đoạn | Tác vụ | Dạng lỗi cần xét |
+| Stage | Task | Failure modes to consider |
 | --- | --- | --- |
-| Chọn nguồn | Bucket/scope/collection, ID hoặc SQL++ `FROM` | Sai keyspace, quyền, document thiếu |
-| SDK decode | Bytes → JSON/`JsonObject`/POJO | Dữ liệu không phải JSON, serializer/transcoder sai |
-| Mapping Spring Data | JSON + metadata → entity | Sai tên field, type alias, constructor, kiểu field |
-| Chuyển đổi giá trị | JSON value → Java type | `String`/`Number`/`Enum`/`UUID`/value object không tương thích |
-| Validation | Entity/DTO → business rules | Field bắt buộc thiếu, số âm, ràng buộc chéo |
-| Viết document | Entity → JSON bytes | Converter ghi không hợp lệ, giá trị không thể serialize |
-| SQL++ projection | Query row → DTO/entity | Alias, thiếu ID/CAS, result shape khác kỳ vọng |
+| Source selection | Bucket/scope/collection, ID, or SQL++ `FROM` | Wrong keyspace, permissions, missing document |
+| SDK decode | Bytes → JSON/`JsonObject`/POJO | Non-JSON payload, wrong serializer/transcoder |
+| Spring Data mapping | JSON + metadata → entity | Wrong field name, type alias, constructor, field type |
+| Value conversion | JSON value → Java type | Incompatible `String`/`Number`/`Enum`/`UUID`/value object |
+| Validation | Entity/DTO → business rules | Missing required fields, negative numbers, cross-field rules |
+| Document write | Entity → JSON bytes | Failing writing converter, unserializable value |
+| SQL++ projection | Query row → DTO/entity | Aliases, missing ID/CAS, unexpected result shape |
 
-## 2. Bộ dữ liệu mẫu dùng xuyên suốt bài
+## 2. Sample Dataset Used Throughout This Guide
 
-Giả sử ứng dụng bán sản phẩm có bucket `catalog`, scope `commerce`, collection `products`. **Document chuẩn** của ID `product::KB-101`:
+Suppose an application sells products with bucket `catalog`, scope `commerce`, and collection `products`. **Standard document** for ID `product::KB-101`:
 
 ```json
 {
   "_class": "catalog-product",
   "schemaVersion": 2,
   "sku": "KB-101",
-  "name": "Bàn phím cơ TKL",
+  "name": "TKL Mechanical Keyboard",
   "priceMinor": 1450000,
   "stock": 12,
   "active": true,
@@ -76,16 +76,16 @@ Giả sử ứng dụng bán sản phẩm có bucket `catalog`, scope `commerce`
 }
 ```
 
-Giả sử hệ thống có thêm các document legacy hoặc bị lỗi:
+Suppose the system also holds legacy or broken documents:
 
-**ID `product::KB-OLD` — field cũ `price` dưới dạng chuỗi:**
+**ID `product::KB-OLD` — legacy `price` field stored as a string:**
 
 ```json
 {
   "_class": "catalog-product",
   "schemaVersion": 1,
   "sku": "KB-OLD",
-  "name": "Bàn phím cũ",
+  "name": "Old keyboard",
   "price": "850000",
   "stock": 6,
   "active": true,
@@ -93,29 +93,29 @@ Giả sử hệ thống có thêm các document legacy hoặc bị lỗi:
 }
 ```
 
-**ID `product::MS-BAD` — lỗi kiểu dữ liệu:**
+**ID `product::MS-BAD` — data type errors:**
 
 ```json
 {
   "_class": "catalog-product",
   "schemaVersion": 2,
   "sku": "MS-BAD",
-  "name": "Chuột lỗi nhập liệu",
-  "priceMinor": "không-rõ",
-  "stock": "rất-nhiều",
+  "name": "Input-error mouse",
+  "priceMinor": "unknown",
+  "stock": "many",
   "active": true,
   "tenantId": "shop-a"
 }
 ```
 
-**ID `product::HS-INVALID` — JSON hợp lệ, vi phạm nghiệp vụ:**
+**ID `product::HS-INVALID` — valid JSON, business violation:**
 
 ```json
 {
   "_class": "catalog-product",
   "schemaVersion": 2,
   "sku": "HS-INVALID",
-  "name": "Tai nghe thử nghiệm",
+  "name": "Test headset",
   "priceMinor": -50000,
   "stock": -1,
   "active": true,
@@ -123,9 +123,9 @@ Giả sử hệ thống có thêm các document legacy hoặc bị lỗi:
 }
 ```
 
-Các ví dụ là dữ liệu giả. Trường `_class` ở đây minh họa discriminator do Spring Data có thể lưu theo `@TypeAlias`; tên type key, alias và cách ánh xạ thực tế phải được xác nhận theo **converter/phiên bản** của dự án. Khi document được chèn bằng SDK/Workbench, nó **không tự đi qua** mapping callback và validation của Spring Data.
+These examples use synthetic data. Here `_class` illustrates the discriminator Spring Data may store via `@TypeAlias`; actual type keys, aliases, and mapping behavior must be verified against your project's **converter/version**. When a document is inserted via SDK/Workbench, it **does not automatically run through** Spring Data's mapping callbacks or validation.
 
-### Entity tương ứng với schema hiện tại
+### Entity matching the current schema
 
 ```java
 import java.util.List;
@@ -167,18 +167,18 @@ public class Product {
     public Long getPriceInMinorUnits() { return priceInMinorUnits; }
     public Integer getStock() { return stock; }
     public String getTenantId() { return tenantId; }
-    // Bổ sung getter/setter hoặc constructor theo convention dự án.
+    // Add getters/setters or constructors per project conventions.
 }
 
 public class ProductSpecs {
     private String connection;
     private String layout;
     public ProductSpecs() {}
-    // Getter/setter.
+    // Getters/setters.
 }
 ```
 
-**Lưu ý về đoạn Java:** `Product` và `ProductSpecs` là hai top-level `public class` riêng, nên trong dự án thực chúng phải nằm ở **hai file Java** hoặc một class nested `static` phù hợp. `@Field("priceMinor")` ánh xạ **tên JSON** sang property `priceInMinorUnits` — nó không làm phép chuyển `"850000"` từ trường `price` cũ thành số trong `priceMinor`.
+**Note on the Java snippet:** `Product` and `ProductSpecs` are two separate top-level `public class` declarations, so in a real project they must live in **two Java files** or one should be a suitable `static` nested class. `@Field("priceMinor")` maps the **JSON field name** to property `priceInMinorUnits`—it does not convert `"850000"` from the legacy `price` field into a number in `priceMinor`.
 
 Repository:
 
@@ -190,13 +190,13 @@ public interface ProductRepository
 }
 ```
 
-**Mục tiêu của schema mới:** `priceMinor` là số nguyên đơn vị nhỏ nhất để tránh mơ hồ tiền tệ. Khi dự án dùng tiền tệ với phần thập phân, phải quy định quy đổi, rounding và range rõ ràng; không tự dùng `double` làm nguồn chuẩn cho tiền chính xác.
+**Goal of the new schema:** `priceMinor` is an integer in the smallest currency unit to avoid currency ambiguity. When dealing with fractional currency units, define conversion, rounding, and range rules explicitly; never use `double` as the source of truth for exact money.
 
-## 3. Lỗi SDK giải mã JSON khác lỗi Spring Data mapping
+## 3. SDK JSON Decoding Errors Differ from Spring Data Mapping Errors
 
-Couchbase Server lưu document theo key. SDK Java có thể đọc body bằng `JsonObject` hoặc serializer/transcoder khác. Spring Data thêm một tầng ánh xạ để dựng Java entity.
+Couchbase Server stores documents by key. The Java SDK can read the body as a `JsonObject` or via another serializer/transcoder. Spring Data adds a mapping layer to construct Java entities.
 
-### Đọc raw JSON với Couchbase Java SDK
+### Reading raw JSON with the Couchbase Java SDK
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -215,41 +215,41 @@ System.out.println(raw.get("priceMinor"));
 System.out.println(raw.get("stock"));
 ```
 
-Nếu body thực sự là JSON object, `contentAsObject()` có thể đọc dữ liệu **dù giá trị có kiểu không phù hợp với `Product`**. Ở ví dụ, SDK có thể trả raw `"không-rõ"` và `"rất-nhiều"` như chuỗi; nó chưa buộc chuyển chúng thành `Long`/`Integer`. Nếu ứng dụng gọi `raw.getLong("priceMinor")` hoặc `getInt("stock")`, kiểu không tương thích có thể gây lỗi tại chính getter SDK.
+If the body is indeed a JSON object, `contentAsObject()` can read it **even when field values have types incompatible with `Product`**. In this example, the SDK returns raw strings `"unknown"` and `"many"`; it has not yet attempted to coerce them into `Long`/`Integer`. If the application calls `raw.getLong("priceMinor")` or `getInt("stock")`, the type mismatch fails inside the SDK getter itself.
 
-### Khi body không phải JSON object
+### When the body is not a JSON object
 
-Nếu collection có dữ liệu được lưu dưới dạng **binary/non-JSON** hoặc body JSON là array/scalar thay vì object, `contentAsObject()` có thể thất bại vì **hợp đồng transcoder/shape** không phù hợp. Đó không phải lỗi SQL++ syntax hay lỗi `@Version`. Kiểm tra đúng loại nội dung và codec, không cố “đổi @Field” để chữa dữ liệu không thể giải mã.
+If the collection holds **binary/non-JSON** data or a JSON array/scalar instead of an object, `contentAsObject()` can fail due to a **transcoder/shape contract mismatch**. That is neither a SQL++ syntax error nor a `@Version` error. Inspect the content type and codec rather than trying to "tweak `@Field`" to cure undecodable payloads.
 
-### SDK đọc được nhưng Repository thất bại
+### SDK succeeds while Repository fails
 
 ```java
-// SDK kiểm tra raw document.
+// SDK inspects the raw document.
 JsonObject raw = products.get("product::MS-BAD")
     .contentAsObject();
 
-// Spring Data cố tạo Product từ chính document này.
+// Spring Data attempts to build a Product from the same document.
 Product mapped = productRepository.findById("product::MS-BAD")
     .orElseThrow();
 ```
 
-Nếu converter không hỗ trợ chuyển `"không-rõ"` thành `Long`, bước Repository có thể ném exception liên quan chuyển đổi hoặc ánh xạ; **không bảo đảm một class duy nhất** cho mọi phiên bản. Ngược lại, với `product::HS-INVALID`, mapper vẫn có thể tạo `Product` vì `-50000` là một số Java hợp lệ, dù nghiệp vụ không cho phép giá âm.
+If no converter supports converting `"unknown"` into `Long`, the Repository step throws a conversion or mapping exception; **no single exception class is guaranteed** across all versions. Conversely, for `product::HS-INVALID`, the mapper can still build a `Product` because `-50000` is a valid Java number, even though business rules forbid negative prices.
 
-### Tập hợp các nguyên nhân theo tầng
+### Summary of causes by layer
 
-| Tình huống | SDK `contentAsObject` | Repository `findById` | Validation nghiệp vụ |
+| Scenario | SDK `contentAsObject` | Repository `findById` | Business validation |
 | --- | --- | --- | --- |
-| JSON chuẩn `KB-101` | Thường thành công | Thường thành công | Thành công |
-| Giá chuỗi sai `MS-BAD` | Có thể đọc raw string | Có thể lỗi converter hoặc mapping | Chưa tới bước validation |
-| `priceMinor = -50000` | Thành công | Có thể ánh xạ thành `Long` | Phải báo lỗi domain |
-| Document không còn tồn tại | SDK `DocumentNotFoundException` khi `get` | `Optional.empty()` thông thường | Không có object |
-| Body không phải JSON object | Có thể lỗi decode/shape | Thường không thể dựng entity mong muốn | Không có object |
+| Standard JSON `KB-101` | Normally succeeds | Normally succeeds | Succeeds |
+| Invalid string price `MS-BAD` | Can read raw string | May fail conversion or mapping | Never reaches validation |
+| `priceMinor = -50000` | Succeeds | May map to `Long` | Must raise domain error |
+| Document no longer exists | SDK `DocumentNotFoundException` on `get` | Normally `Optional.empty()` | No object |
+| Body is not a JSON object | May fail decode/shape | Typically cannot construct target entity | No object |
 
-**Cẩn trọng:** dữ liệu “không hợp lệ về domain” nhưng không được validation tự động có thể đi xuyên qua Repository và gây lỗi muộn hơn ở service. Một hệ thống an toàn cần xác định chính xác nơi chạy validation thay vì hy vọng converter tự hiểu mọi invariant nghiệp vụ.
+**Caution:** "domain-invalid" data without automated validation can pass straight through the Repository and fail later inside a service. A safe system specifies explicitly where validation runs rather than expecting the converter to know every business invariant.
 
-## 4. `MappingCouchbaseConverter` và cơ chế dựng entity
+## 4. `MappingCouchbaseConverter` and Entity Construction Mechanics
 
-Spring Data Couchbase sử dụng `MappingCouchbaseConverter`, mapping metadata và các converter đăng ký để biến document thành domain object. Quá trình đọc không chỉ là chuyển một JSON string thành POJO theo tên field một cách tùy ý.
+Spring Data Couchbase uses `MappingCouchbaseConverter`, mapping metadata, and registered converters to turn documents into domain objects. Reading is more than arbitrarily copying a JSON string into a POJO by field name.
 
 ```text
 Document key, CAS, expiry metadata
@@ -259,76 +259,76 @@ Document key, CAS, expiry metadata
       CouchbaseMappingContext
                   │
       MappingCouchbaseConverter
-           ├─ xác định entity/type alias
-           ├─ chọn constructor/factory
-           ├─ lấy property từ field JSON
-           ├─ chuyển kiểu dữ liệu
-           └─ gán ID/CAS và thuộc tính
+           ├─ resolve entity/type alias
+           ├─ select constructor/factory
+           ├─ read properties from JSON fields
+           ├─ convert data types
+           └─ populate ID/CAS and properties
                   │
                Product
 ```
 
-Các bước chính:
+Key steps:
 
-1. **Chọn kiểu domain:** type information trong JSON và lớp mục tiêu (`Product.class`) được mapper sử dụng theo cấu hình.
-2. **Tạo instance:** dùng constructor, factory method hoặc cơ chế property mapping mà Spring Data Commons hỗ trợ.
-3. **Đọc thuộc tính:** tìm field tương ứng, có xét `@Field` và mapping metadata.
-4. **Chuyển giá trị:** từ các kiểu JSON sang `String`, `Long`, enum, collection, nested object hoặc value object.
-5. **Hoàn thiện metadata:** document ID và CAS khi ánh xạ entity có `@Id`/`@Version`.
+1. **Resolve domain type:** type info in JSON and the target class (`Product.class`) are evaluated by the mapper per configuration.
+2. **Instantiate:** uses constructors, factory methods, or property population supported by Spring Data Commons.
+3. **Read properties:** locates matching fields, honoring `@Field` and mapping metadata.
+4. **Convert values:** transforms JSON types into `String`, `Long`, enums, collections, nested objects, or value objects.
+5. **Finalize metadata:** populates document ID and CAS when mapping entities with `@Id`/`@Version`.
 
-Khi có lỗi, call stack có thể chứa `MappingCouchbaseConverter`/Spring Data mapping classes dù nguyên nhân sâu nhất chỉ là **một giá trị JSON không tương thích**.
+On failure, the stack trace may show `MappingCouchbaseConverter`/Spring Data mapping classes even when the root cause is simply **one incompatible JSON value**.
 
-### Phân biệt lỗi mapping với lỗi kết nối
+### Distinguishing mapping errors from connectivity errors
 
-| Tín hiệu | Hướng điều tra |
+| Signal | Where to investigate |
 | --- | --- |
-| SDK `get` thành công, `contentAsObject` thành công, Repository đọc lỗi | Entity mapping, constructor, type conversion, discriminator |
-| SDK `get` không tìm thấy | ID, keyspace, TTL, race với delete |
-| SDK báo timeout/endpoint unavailable | Mạng, cluster, deadline, retry |
-| SQL++ `@Query` trả rỗng | Điều kiện `WHERE`, type filter, index freshness, keyspace |
-| SQL++ trả row, nhưng mapping DTO/entity lỗi | Projection shape, alias, metadata hoặc conversion |
-| `save` entity lỗi trước khi gửi SDK | Writing converter, validation/callback hoặc mã Java |
+| SDK `get` and `contentAsObject` succeed, Repository read fails | Entity mapping, constructors, type conversions, discriminator |
+| SDK `get` reports not found | ID, keyspace, TTL, race with delete |
+| SDK reports timeout/endpoint unavailable | Network, cluster, deadlines, retries |
+| SQL++ `@Query` returns empty | `WHERE` predicates, type filter, index freshness, keyspace |
+| SQL++ returns rows, DTO/entity mapping fails | Projection shape, aliases, metadata, or conversion |
+| Entity `save` fails before touching SDK | Writing converter, validation/callbacks, or Java code |
 
-Không xử lý mọi lỗi đọc bằng một nhánh “document không tồn tại”. Ví dụ một converter thất bại không có nghĩa document đã bị xóa; việc trả HTTP `404` sẽ làm che lỗi dữ liệu và gây nguy cơ khi API khác tiếp tục tạo document cùng key.
+Never handle every read error with a single "document not found" branch. A converter failure does not mean the document was deleted; returning HTTP `404` hides broken data and invites another API call to overwrite the same key.
 
-## 5. `@Field`: tên field JSON không trùng tên property Java
+## 5. `@Field`: When the JSON Field Name Differs from the Java Property Name
 
-Một nhầm lẫn phổ biến là đổi tên property Java và kỳ vọng dữ liệu cũ tự đổi tên:
+A common mistake is renaming a Java property and expecting old documents to rename themselves:
 
 ```java
 @Field("priceMinor")
 private Long priceInMinorUnits;
 ```
 
-Annotation này nói rằng **property `priceInMinorUnits` đọc/ghi field JSON `priceMinor`**. Nó không tìm field cũ `price` và cũng không đổi `"850000"` thành `850000L` nếu chưa có cơ chế chuyển đổi tương ứng.
+This annotation states that **property `priceInMinorUnits` reads/writes JSON field `priceMinor`**. It does not look up the legacy `price` field, nor does it convert `"850000"` into `850000L` without explicit conversion logic.
 
-### Bài toán nâng schema
+### Schema upgrade challenge
 
-| Đời document | JSON thực tế | Property Java hiện tại |
+| Document generation | Actual JSON | Current Java property |
 | --- | --- | --- |
-| v1 | `"price": "850000"` | `priceInMinorUnits` mong `priceMinor` |
+| v1 | `"price": "850000"` | `priceInMinorUnits` expects `priceMinor` |
 | v2 | `"priceMinor": 1450000` | `@Field("priceMinor")` |
-| v2 lỗi | `"priceMinor": "không-rõ"` | Không có giá hợp lệ để chuyển |
+| Broken v2 | `"priceMinor": "unknown"` | No valid price to convert |
 
-Nếu Spring Data đọc v1, `priceInMinorUnits` có thể không được gán do **field `priceMinor` thiếu** và trở thành `null` đối với `Long`. Đây là “silent data loss” ở tầng object: converter không nhất thiết báo lỗi chỉ vì property không có trong JSON. Nếu service lại dùng giá trị mặc định `0` và `save` toàn entity, nó có thể vô tình thay schema cũ.
+If Spring Data reads v1, `priceInMinorUnits` may stay unassigned because **`priceMinor` is missing**, resulting in `null` for `Long`. That is "silent data loss" at the object layer: the converter does not necessarily fail merely because a property is absent in JSON. If the service then substitutes a default `0` and `save`s the entire entity, it can accidentally corrupt the legacy schema.
 
-### Không tự suy luận field alias từ tên property
+### Do not assume field aliases are inferred from property names
 
-Nếu entity khai báo:
+If an entity declares:
 
 ```java
 private Long price;
 ```
 
-nhưng document chứa `unitPrice`, Spring Data không có nghĩa vụ tự đoán `price == unitPrice`. Cần:
+while the document stores `unitPrice`, Spring Data will not guess `price == unitPrice`. You must:
 
-- dùng `@Field("unitPrice")` nếu muốn property Java mang tên khác nhưng vẫn đọc đúng field đang lưu;
-- migration document khi thực sự đổi schema;
-- custom converter có **hợp đồng chuyển đổi được kiểm chứng** khi cần hỗ trợ schema legacy.
+- use `@Field("unitPrice")` if the Java property keeps a different name while reading the stored field;
+- migrate documents when genuinely changing schemas;
+- use a custom converter with a **verified conversion contract** when supporting legacy schemas.
 
-### Kiểu nested object
+### Nested object types
 
-Với field `specs`:
+For the `specs` field:
 
 ```json
 {
@@ -339,9 +339,9 @@ Với field `specs`:
 }
 ```
 
-Mapper cần dựng `ProductSpecs`. Nếu `specs` đột nhiên là chuỗi `"wireless"` hoặc array, kiểu cấu trúc khác với Java object. Tùy converter, lỗi có thể xuất hiện ở nested mapping, không phải ở `Product` constructor trực tiếp.
+The mapper needs to instantiate `ProductSpecs`. If `specs` suddenly holds a string `"wireless"` or an array, the structural shape mismatches the Java object. Depending on the converter, the failure surfaces in nested mapping rather than directly in the `Product` constructor.
 
-Một biến thể thiết kế DTO ở biên có thể giúp kiểm soát schema trước khi tạo domain object:
+Using a boundary DTO variant can help validate structure before constructing domain objects:
 
 ```java
 public record ProductSpecsDto(
@@ -350,11 +350,11 @@ public record ProductSpecsDto(
 ) {}
 ```
 
-**Không tự tin rằng dùng Java record luôn sửa được lỗi mapping.** Record có canonical constructor và các field immutable; nếu dữ liệu thiếu/null/sai kiểu, vẫn cần quy tắc compatibility/validation.
+**Do not assume Java records automatically solve mapping errors.** Records have canonical constructors and immutable fields; if values are missing/null/wrongly typed, you still need compatibility/validation rules.
 
-## 6. Type discriminator `_class` và `@TypeAlias`
+## 6. Type Discriminator `_class` and `@TypeAlias`
 
-Khi một collection chứa nhiều loại domain object, Spring Data Couchbase có thể ghi field type discriminator, mặc định thường là `_class`, hoặc tên khác do cấu hình. Entity có thể dùng:
+When a collection stores multiple domain types, Spring Data Couchbase may write a type discriminator field—commonly `_class` by default, or another configured name. Entities can use:
 
 ```java
 @Document
@@ -362,7 +362,7 @@ Khi một collection chứa nhiều loại domain object, Spring Data Couchbase 
 @Scope("commerce")
 @Collection("products")
 public class Product {
-    // Các field của Product.
+    // Product fields.
 }
 ```
 
@@ -376,26 +376,26 @@ Document:
 }
 ```
 
-### Các tình huống dẫn tới lỗi hoặc kết quả rỗng
+### Scenarios leading to errors or empty results
 
-- Document nhập qua SDK không có `_class`; `@Query` với `#{#n1ql.filter}` có thể **không chọn document**.
-- Document dùng alias legacy khác với alias hiện tại; mapper có thể không nhận diện kiểu tương thích.
-- Type key của converter được cấu hình thành tên khác, ví dụ `documentType`; query hardcode `_class` không còn đúng.
-- JSON có type information trỏ tới một kiểu không thuộc mapping dự kiến; converter có thể từ chối hoặc ánh xạ sai.
+- Documents inserted via the SDK lack `_class`; `@Query` with `#{#n1ql.filter}` may **fail to match them**.
+- Documents use a legacy alias differing from the current alias; the mapper may not recognize a compatible type.
+- The converter's type key was configured to a different name, such as `documentType`; queries hardcoding `_class` break.
+- JSON carries type info pointing to an unexpected class; the converter may reject it or map the wrong type.
 
-**Không sửa bằng cách bỏ `#{#n1ql.filter}` một cách vô điều kiện.** Khi collection có `Product` và `Promotion` dùng chung các field `sku`, `category`, bỏ discriminator có thể khiến Repository cố ánh xạ một document khác loại thành `Product`.
+**Never "fix" this by blindly dropping `#{#n1ql.filter}`.** When a collection holds both `Product` and `Promotion` sharing fields like `sku` and `category`, removing the discriminator can make the Repository attempt to map another document type as `Product`.
 
-### Không dùng type key như authorization
+### Do not treat the type key as authorization
 
-Type discriminator giúp Spring Data phân biệt kiểu entity, **không chứng minh** người gọi được đọc dữ liệu. Một Product của tenant `shop-b` vẫn là Product. Các truy vấn theo tenant cần điều kiện riêng và service phải xác thực quyền, kể cả khi mọi document đều có `_class` đúng.
+The type discriminator lets Spring Data distinguish entity types; it **does not prove** the caller is allowed to read the data. A `Product` belonging to tenant `shop-b` is still a `Product`. Tenant queries require explicit tenant predicates and service-level authorization checks, even when every document carries a valid `_class`.
 
-### Cảnh báo về type information không tin cậy
+### Warning about untrusted type information
 
-Trong môi trường nhận JSON từ nhiều nguồn, không cho phép external caller tự quyết định lớp Java được instantiate thông qua một field type key tùy ý. Sử dụng mapping/alias đã được ứng dụng cho phép, quyền ghi hạn chế và validate trước khi xử lý. Với document legacy hoặc type name lạ, cần một quy trình migration có kiểm soát thay vì cố “nạp mọi class name” từ body.
+In environments ingesting JSON from multiple sources, never allow external callers to dictate which Java class gets instantiated via an arbitrary type key field. Restrict mapping to application-approved aliases, lock down write permissions, and validate before processing. For legacy documents or unfamiliar type names, run controlled migrations instead of trying to "load any class name" from the body.
 
-## 7. `@Id`, `@Version` và metadata không phải body JSON
+## 7. `@Id`, `@Version`, and Non-Body JSON Metadata
 
-Một Product có:
+A `Product` has:
 
 ```java
 @Id
@@ -405,9 +405,9 @@ private String id;
 private long version;
 ```
 
-`@Id` đại diện document key, còn `@Version` thường ánh xạ Couchbase **CAS** phục vụ optimistic locking. Chúng không nhất thiết được lưu dưới các field JSON `id` và `version`.
+`@Id` represents the document key, while `@Version` typically maps Couchbase **CAS** for optimistic locking. Neither has to be stored as JSON fields named `id` and `version`.
 
-### Tại sao SDK thấy JSON nhưng Repository entity bị thiếu ID?
+### Why does the SDK see JSON while the Repository entity misses its ID?
 
 SDK:
 
@@ -417,9 +417,9 @@ long cas = current.cas();
 JsonObject body = current.contentAsObject();
 ```
 
-Body có thể không chứa `id` nhưng SDK biết ID từ tham số `get` và CAS từ `GetResult`.
+The body may not contain `id`, yet the SDK knows the ID from the `get` argument and CAS from `GetResult`.
 
-Khi dùng Spring Data Repository `findById`, mapper nhận metadata từ đường KV phù hợp. Nhưng nếu tự viết:
+When using Spring Data Repository `findById`, the mapper obtains metadata via the KV path. But if you manually write:
 
 ```sql
 SELECT p.sku, p.priceMinor
@@ -427,16 +427,16 @@ FROM `catalog`.`commerce`.`products` AS p
 WHERE p.category = "keyboard";
 ```
 
-và cố ánh xạ thành `List<Product>` đầy đủ, query có thể thiếu phép chiếu ID/CAS hoặc alias mà Spring Data cần.
+and attempt to map it into a full `List<Product>`, the query lacks the ID/CAS projection or aliases Spring Data expects.
 
-### Ưu tiên `#{#n1ql.selectEntity}` khi trả full entity
+### Prefer `#{#n1ql.selectEntity}` when returning full entities
 
 ```java
 import java.util.List;
 import org.springframework.data.couchbase.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-// Khai báo bên trong ProductRepository.
+// Declared inside ProductRepository.
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
      + "AND category = $category")
 List<Product> findByCategory(
@@ -444,21 +444,21 @@ List<Product> findByCategory(
 );
 ```
 
-`#{#n1ql.selectEntity}` tạo `SELECT/FROM` cùng phép chiếu thích hợp cho entity; `#{#n1ql.filter}` hỗ trợ điều kiện type. `$category` là binding giá trị, **khác SpEL `#{...}`**.
+`#{#n1ql.selectEntity}` generates `SELECT/FROM` with the entity's required projection; `#{#n1ql.filter}` supplies the type predicate. `$category` is a value parameter binding, **distinct from SpEL `#{...}`**.
 
-Nếu API chỉ cần SKU/giá, dùng DTO/projection tương ứng thay vì dựa vào full entity thiếu metadata. Cũng không tự coi kết quả từ `SELECT *` của SQL++ có cùng shape mà `MappingCouchbaseConverter` mong muốn.
+If an API only needs SKU/price, use an appropriate DTO/projection rather than relying on a full entity missing metadata. Also do not assume `SELECT *` in SQL++ yields the exact shape expected by `MappingCouchbaseConverter`.
 
-### Rủi ro khi lưu lại entity thiếu ID/CAS
+### Risk of re-saving an entity missing ID/CAS
 
-Nếu một DTO thiếu ID hoặc CAS bị đưa ngược vào `save` như một Product, thao tác có thể bị hiểu thành document mới hoặc bỏ qua một điều kiện optimistic locking cần thiết, tùy mapping/new-state detection. Không coi “đọc được vài field” là đủ để dùng một object làm entity cập nhật.
+If a partial DTO missing ID or CAS is passed back into `save` as a `Product`, it may be treated as a new document or bypass a required optimistic locking check depending on mapping/new-state detection. Never treat "successfully read a few fields" as sufficient to use an object for updates.
 
-**CAS là opaque token**, không phải số lần sửa, timestamp hay mã version có thể tự tăng. Khi cần lưu lại document dựa trên bản đã đọc, dùng API/mapping có CAS rõ ràng, và xử lý `OptimisticLockingFailureException`/SDK `CasMismatchException` riêng với lỗi conversion.
+**CAS is an opaque token**, not an edit count, timestamp, or manually incrementable version number. When saving a document based on a prior read, use an API/mapping that preserves CAS explicitly, and handle `OptimisticLockingFailureException`/SDK `CasMismatchException` separately from conversion errors.
 
-## 8. Constructor, immutable entity và `@PersistenceCreator`
+## 8. Constructors, Immutable Entities, and `@PersistenceCreator`
 
-Spring Data Commons có quy tắc chọn **persistence constructor/factory method** để dựng entity. Một trong các vấn đề phổ biến là đổi từ class mutable có constructor không tham số sang immutable class/Java `record` nhưng **không bảo đảm mapping đọc đúng tên/thứ tự tham số**.
+Spring Data Commons follows rules to pick a **persistence constructor/factory method** when instantiating entities. A frequent pitfall when migrating from a mutable no-arg class to an immutable class or Java `record` is **failing to align parameter names and order**.
 
-### Entity mutable đơn giản
+### Simple mutable entity
 
 ```java
 public class ProductDraft {
@@ -476,9 +476,9 @@ public class ProductDraft {
 }
 ```
 
-Đối với kiểu mutable thông thường, mapper có thể tạo instance rồi gán field. Tuy nhiên, khi dữ liệu thiếu `priceMinor`, `Long` có thể trở thành `null`; class vẫn được tạo thành công. **Không được hiểu thành công khi instantiation là thành công về validation**.
+For ordinary mutable classes, the mapper can instantiate the object and populate fields afterward. However, when `priceMinor` is absent, `Long` becomes `null` while instantiation still succeeds. **Never equate successful instantiation with successful validation.**
 
-### Java record dùng canonical constructor
+### Java record using its canonical constructor
 
 ```java
 public record ProductSummary(
@@ -498,11 +498,11 @@ public record ProductSummary(
 }
 ```
 
-Khi một mapping path dùng record và constructor tương ứng, record có thể **chủ động chặn dữ liệu invalid**. Nhưng khi constructor ném `IllegalArgumentException`, Spring Data có thể bọc nó trong exception liên quan instantiation/mapping; **đừng bắt đúng duy nhất một lớp Java mà chưa kiểm tra cause chain**.
+When a mapping path uses a record and its constructor, the record can **actively reject invalid data**. However, when a constructor throws `IllegalArgumentException`, Spring Data may wrap it inside an instantiation/mapping exception; **do not catch only one fixed Java class without inspecting the cause chain**.
 
-Một record dùng làm DTO chưa chắc thay thế được entity có `@Id`/`@Version` hoặc lifecycle callback. Chọn mô hình theo hợp đồng truy cập, không chỉ để có ít getter/setter.
+A record suited as a DTO may not replace an entity requiring `@Id`/`@Version` or lifecycle callbacks. Choose the model based on access contracts rather than simply minimizing getters/setters.
 
-### Nhiều constructor và `@PersistenceCreator`
+### Multiple constructors and `@PersistenceCreator`
 
 ```java
 import org.springframework.data.annotation.PersistenceCreator;
@@ -526,22 +526,22 @@ public class ProductSnapshot {
 }
 ```
 
-Annotation giúp Spring Data lựa chọn constructor dành cho persistence khi có nhiều ứng viên. Constructor parameters phải được nhận diện đúng theo property; cấu hình build Java như `-parameters`, `@ConstructorProperties`, mapping metadata và tên property có thể ảnh hưởng cách gán.
+This annotation tells Spring Data which constructor to use for persistence when multiple candidates exist. Constructor parameters must match properties reliably; Java build flags like `-parameters`, `@ConstructorProperties`, mapping metadata, and property names all affect parameter resolution.
 
-**Các lỗi thường gặp:**
+**Common pitfalls:**
 
-- Constructor được Spring Data chọn không nhận được tên tham số.
-- Tên tham số Java và tên property không tương ứng.
-- Constructor cần `Long` không null nhưng document legacy thiếu field.
-- Non-static inner class cần outer instance, không thể được dựng đơn giản như POJO độc lập.
-- Immutable field không được cung cấp qua persistence constructor, mapper không có cách gán phù hợp.
-- Constructor business có side effect hoặc gọi remote service gây lỗi khi đọc document.
+- The constructor chosen by Spring Data lacks parameter name metadata.
+- Java parameter names do not match property names.
+- Constructor requires non-null `Long` while legacy documents lack the field.
+- Non-static inner classes require an outer instance and cannot be instantiated like standalone POJOs.
+- Immutable fields are omitted from the persistence constructor, leaving the mapper no way to populate them.
+- Business constructors trigger side effects or remote calls, failing during document reads.
 
-**Khuyến nghị:** persistence constructor nên chủ yếu dựng một object hợp lệ từ dữ liệu đã quy định; tránh query mạng, publish sự kiện hoặc thao tác ghi bên trong constructor, vì một lần đọc có thể kích hoạt side effect ngoài ý muốn.
+**Recommendation:** persistence constructors should focus on constructing a valid object from provided data; avoid network queries, event publishing, or writes inside constructors so reads never trigger unexpected side effects.
 
-## 9. `NULL`, `MISSING` và Java `null`
+## 9. `NULL`, `MISSING`, and Java `null`
 
-Couchbase JSON phân biệt **field không tồn tại** và **field tồn tại với giá trị `null`**:
+Couchbase JSON distinguishes between **a missing field** and **a field present with value `null`**:
 
 ```json
 {
@@ -550,7 +550,7 @@ Couchbase JSON phân biệt **field không tồn tại** và **field tồn tại
 }
 ```
 
-Khác với:
+vs.
 
 ```json
 {
@@ -558,9 +558,9 @@ Khác với:
 }
 ```
 
-Trong document thứ nhất, `discount` tồn tại nhưng là JSON `null`; trong document thứ hai, field `discount` **MISSING**. Khi ánh xạ sang property Java kiểu tham chiếu, cả hai trường hợp **có thể cho `null`** tùy converter/default, làm mất thông tin về sự khác biệt ngay trong object.
+In the first document, `discount` exists as JSON `null`; in the second, `discount` is **MISSING**. When mapped to a Java reference property, both cases **may yield Java `null`** depending on converter/defaults, erasing the distinction inside the object.
 
-### So sánh SQL++ chuẩn
+### Standard SQL++ comparisons
 
 ```sql
 SELECT META(p).id AS id, p.sku
@@ -580,44 +580,44 @@ FROM `catalog`.`commerce`.`products` AS p
 WHERE p.discount IS VALUED;
 ```
 
-`IS VALUED` nhắm đến giá trị không `NULL/MISSING`. Không dùng `discount = NULL` như phép kiểm tra `IS NULL`; logic SQL++ với unknown/null/missing không tương đương so sánh số/chuỗi thông thường.
+`IS VALUED` targets values that are neither `NULL` nor `MISSING`. Never write `discount = NULL` to check `IS NULL`; SQL++ three-valued logic for unknown/null/missing does not behave like ordinary number/string equality.
 
-### Java primitive có rủi ro default value
+### Java primitives carry default-value risks
 
-| Java type | Khi field vắng mặt | Rủi ro |
+| Java type | When field is absent | Risk |
 | --- | --- | --- |
-| `Long` | Có thể `null` | Cần kiểm tra trước phép tính |
-| `long` | Có thể giữ mặc định `0` hoặc lỗi khi constructor cần giá trị | Nhầm “thiếu giá” thành “giá 0” |
-| `Boolean` | Có thể `null` | Phân biệt chưa biết với `false` |
-| `boolean` | Có thể mặc định `false` | Nhầm trạng thái legacy thiếu thành tắt |
-| `Integer` | Có thể `null` | Không được tự tính stock = 0 nếu dữ liệu chưa xác định |
-| `int` | Có thể mặc định `0` | Có thể che dữ liệu không hợp lệ |
+| `Long` | May be `null` | Must check before arithmetic |
+| `long` | May default to `0` or fail when constructor requires a value | Confuses "missing price" with "price 0" |
+| `Boolean` | May be `null` | Distinguishes unknown from `false` |
+| `boolean` | May default to `false` | Confuses missing legacy flag with disabled |
+| `Integer` | May be `null` | Avoid assuming `stock = 0` when data is undefined |
+| `int` | May default to `0` | Can silently mask invalid data |
 
-Các giá trị cụ thể tùy constructor/mapping; **không khẳng định tất cả kiểu primitive luôn không lỗi**. Với field cần phân biệt *missing/unknown* và giá trị hợp lệ `0/false`, dùng wrapper hoặc domain type rõ ràng, validation tường minh và schema migration.
+Exact behavior depends on constructors/mapping; **do not assume primitives never throw errors**. For fields that must distinguish *missing/unknown* from legitimate `0/false`, use wrapper or explicit domain types, explicit validation, and schema migrations.
 
-### Khi nào dùng `Optional<T>` cho field?
+### When to use `Optional<T>` on fields?
 
-`Optional` hợp lý ở ranh giới **kết quả tìm kiếm** (`repository.findById`). Nhưng không mặc định rằng mọi entity property nên là `Optional<T>` hoặc các converter đều hỗ trợ giống nhau. Với JSON schema lâu dài, thường nên dùng field nullable có hợp đồng rõ hoặc value object, rồi chuyển thành DTO có ý nghĩa không-giá-trị ở service.
+`Optional` fits **search result** boundaries (`repository.findById`). Do not assume every entity property should be `Optional<T>` or that all converters handle it uniformly. For long-lived JSON schemas, prefer nullable fields with explicit contracts or value objects, converting to DTOs with explicit absence semantics in the service layer.
 
-## 10. Sai kiểu Number/String/Boolean và overflow
+## 10. Number/String/Boolean Type Mismatches and Overflow
 
-Couchbase lưu số dưới dạng JSON number; Java có nhiều kiểu số với các giới hạn khác nhau. Một số chuỗi có thể được converter hỗ trợ chuyển sang số, nhưng không nên **trông chờ** điều đó như schema chuẩn.
+Couchbase stores numbers as JSON numbers; Java has multiple numeric types with distinct bounds. Some converters may coerce numeric strings into numbers, yet you should not **rely** on that as a canonical schema.
 
-| JSON value | Java target | Nguy cơ |
+| JSON value | Java target | Risk |
 | --- | --- | --- |
-| `1450000` | `Long` | Thông thường phù hợp trong khoảng cho phép |
-| `"1450000"` | `Long` | Có thể được converter chuyển, nhưng schema không nhất quán |
-| `"không-rõ"` | `Long` | Lỗi chuyển đổi |
-| `1.75` | `Integer` | Mất phần thập phân, bị từ chối hoặc quy tắc conversion khác mong muốn |
-| Số quá lớn | `Integer`/`Long` | Overflow/lỗi range |
-| `true` | `Boolean` | Phù hợp |
-| `"true"` | `Boolean` | Không nên coi là schema chuẩn |
-| `[]` | `String` | Lỗi cấu trúc/kiểu |
-| `{"amount":100}` | `Long` | Không thể giả định là số đơn |
+| `1450000` | `Long` | Usually works within range |
+| `"1450000"` | `Long` | Converter may coerce, but schema is inconsistent |
+| `"unknown"` | `Long` | Conversion error |
+| `1.75` | `Integer` | Truncation, rejection, or unexpected conversion rules |
+| Oversized number | `Integer`/`Long` | Overflow / range error |
+| `true` | `Boolean` | Works |
+| `"true"` | `Boolean` | Should not be relied on as canonical schema |
+| `[]` | `String` | Structure/type error |
+| `{"amount":100}` | `Long` | Cannot coerce an object into a scalar number |
 
-### Validation ở ranh giới API
+### Validation at the API boundary
 
-Nếu HTTP client gửi `priceMinor`:
+If an HTTP client sends `priceMinor`:
 
 ```java
 public record CreateProductRequest(
@@ -627,7 +627,7 @@ public record CreateProductRequest(
 ) {}
 ```
 
-Chuyển JSON HTTP thành DTO là trách nhiệm của web serializer. Sau đó service cần kiểm tra:
+Deserializing HTTP JSON into the DTO is the web serializer's responsibility. Then the service validates invariants:
 
 ```java
 public static void validateCreateProduct(CreateProductRequest request) {
@@ -643,20 +643,20 @@ public static void validateCreateProduct(CreateProductRequest request) {
 }
 ```
 
-**Không truyền trực tiếp HTTP DTO vào Repository để tin rằng Couchbase sẽ từ chối giá âm.** Couchbase document store không tự biết invariant của domain Product. Với dữ liệu nhận từ queue/import, phải dùng một ranh giới validation tương tự.
+**Never pass HTTP DTOs straight to the Repository assuming Couchbase will reject negative prices.** Couchbase as a document store has no built-in knowledge of `Product` domain invariants. Apply an equivalent validation boundary to messages consumed from queues or batch imports.
 
-### Không dùng `double` cho giá tiền chính xác
+### Never use `double` for exact money
 
-`double` là số chấm động nhị phân, có sai số biểu diễn thập phân. Với tiền, ưu tiên một trong:
+`double` is binary floating point and introduces decimal representation errors. For money, prefer one of:
 
-1. Lưu **số nguyên đơn vị nhỏ nhất** (ví dụ VND theo quy ước ứng dụng) dưới JSON number trong khoảng `Long` cho phép.
-2. Lưu decimal dưới biểu diễn chuỗi có schema rõ hoặc kiểu được hệ thống hỗ trợ, sử dụng `BigDecimal` và converter được kiểm chứng; quy định rounding/scale.
+1. Store **integer minor units** (e.g., VND per application convention) as a JSON number within `Long` range.
+2. Store decimals using an explicit string schema or supported representation backed by `BigDecimal` and a verified converter, with defined rounding/scale rules.
 
-Nếu vừa lưu `price` dạng `"850000"` ở v1 và `priceMinor` dạng number ở v2, phải thực hiện migration **theo schemaVersion**, không tự suy rằng một converter toàn cục có thể xử lý mọi định dạng của mọi entity.
+If v1 stored `price` as `"850000"` and v2 stores `priceMinor` as a number, execute a **`schemaVersion`-driven migration** rather than assuming a global converter can guess formats across every entity.
 
-## 11. Enum không còn hợp lệ trong dữ liệu legacy
+## 11. Stale Enums in Legacy Data
 
-Giả sử schema Java có:
+Suppose the Java schema defines:
 
 ```java
 public enum ProductStatus {
@@ -666,7 +666,7 @@ public enum ProductStatus {
 }
 ```
 
-JSON mới lưu:
+New JSON stores:
 
 ```json
 {
@@ -674,30 +674,30 @@ JSON mới lưu:
 }
 ```
 
-Nhưng JSON cũ lưu `"PUBLISHED"`, giá trị không còn trong enum. Nếu conversion theo tên enum không nhận biết giá trị cũ, quá trình map có thể thất bại (ví dụ `IllegalArgumentException`/conversion exception trong cause chain).
+Yet legacy JSON stored `"PUBLISHED"`, a value no longer in the enum. If name-based enum conversion does not recognize the old value, mapping can fail (for example with `IllegalArgumentException`/a conversion exception in the cause chain).
 
-### Không đổi mọi giá trị lạ thành `ACTIVE`
+### Never map all unknown values to `ACTIVE`
 
 ```java
-// Cách dễ làm sai ý nghĩa: mọi chuỗi lạ đều thành ACTIVE.
+// Easy way to break business semantics: every unknown string becomes ACTIVE.
 ProductStatus value = ProductStatus.ACTIVE;
 ```
 
-Nếu trạng thái legacy không được hiểu rõ, việc mặc định active có thể khiến sản phẩm không được phép bán lại xuất hiện trên website. Cần chọn một chính sách có bằng chứng:
+If legacy statuses are not well understood, defaulting to active can put discontinued products back on sale on the storefront. Choose an evidence-based policy:
 
-- Migrate `PUBLISHED` → `ACTIVE` nếu thật sự tương đương về domain.
-- Migrate `DISCONTINUED` → `ARCHIVED` nếu hợp đồng mới quy định.
-- Với giá trị không nhận diện được, từ chối có kiểm soát/đưa vào hàng chờ xử lý thay vì tự chuyển sang trạng thái “cho phép” nhất.
+- Migrate `PUBLISHED` → `ACTIVE` if genuinely domain-equivalent.
+- Migrate `DISCONTINUED` → `ARCHIVED` if specified by the new contract.
+- For unrecognized values, reject cleanly or route to a quarantine queue instead of defaulting to the most permissive state.
 
-### Khi enum là input API
+### When an enum comes from API input
 
-Nếu client gửi status không thuộc enum, trả lỗi validation (`400`) với danh sách giá trị public được chấp nhận. Nếu dữ liệu **đã được lưu trong database** có enum không nhận diện, đây là **sự cố data quality/internal schema**, không tự chuyển thành `400` của HTTP caller đang đọc Product.
+If a client submits an unrecognized status, return a validation error (`400`) listing valid public values. If data **already stored in the database** holds an unrecognized enum, that is an **internal schema/data-quality incident**, not a `400` error to blame on a caller reading the Product.
 
-## 12. Ngày giờ và timezone trong converter
+## 12. Dates, Times, and Timezones in Converters
 
-Các dự án có thể lưu `createdAt` dưới dạng epoch milliseconds, chuỗi ISO 8601 hoặc một representation do converter quy định. Nếu Java property chuyển thành `Instant`/`LocalDateTime`, phải biết dữ liệu cũ mang timezone nào.
+Projects may store `createdAt` as epoch milliseconds, ISO 8601 strings, or converter-defined formats. If a Java property changes to `Instant`/`LocalDateTime`, verify which timezone legacy records carry.
 
-Ví dụ:
+For example:
 
 ```json
 {
@@ -705,7 +705,7 @@ Ví dụ:
 }
 ```
 
-so với:
+compared with:
 
 ```json
 {
@@ -713,32 +713,32 @@ so với:
 }
 ```
 
-Chuỗi thứ nhất có timezone UTC rõ ràng, chuỗi thứ hai là local datetime **không có offset**. Dùng một converter tự ngầm lấy `ZoneId.systemDefault()` có thể biến cùng một JSON thành các thời điểm khác nhau khi deploy ở container/máy chủ có timezone khác nhau.
+The first string has an explicit UTC offset, while the second is a local datetime **without an offset**. Using a converter that implicitly falls back to `ZoneId.systemDefault()` can turn identical JSON into different instants across containers/hosts running in different timezones.
 
-### Khuyến nghị
+### Recommendations
 
-- Chuẩn hóa thời điểm thành **UTC `Instant`** hoặc epoch unit rõ ràng và nhất quán.
-- Phân biệt **thời điểm tuyệt đối** với **giờ địa phương nghiệp vụ** (ví dụ cửa hàng mở lúc 08:00 ở một timezone).
-- Chọn converter tương ứng với biểu diễn đã lưu; test ở nhiều timezone.
-- Khi đổi schema thời gian, thiết kế migration thay vì cài converter “đoán” chuỗi cũ theo ngày hiện tại.
+- Standardize timestamps as **UTC `Instant`** or an explicit, consistent epoch unit.
+- Distinguish **absolute instants** from **business local wall-clock times** (e.g., a store opens at 08:00 in its local timezone).
+- Pick converters matching the stored representation and test across multiple timezones.
+- When changing time schemas, write a migration instead of configuring a converter to "guess" legacy strings against today's date.
 
-**Lưu ý:** thư viện Spring Data cung cấp một số converter thời gian mặc định; không bảo đảm tất cả kiểu Java time cùng định dạng nếu dự án đã override converter hoặc dùng custom serializer SDK. Kiểm tra đúng phiên bản và cấu hình runtime.
+**Note:** Spring Data provides default time converters; do not assume all Java time types serialize identically if your project overrides converters or uses a custom SDK serializer. Verify against your exact runtime version and configuration.
 
-## 13. Custom converter: dùng đúng chỗ, không che dữ liệu hỏng
+## 13. Custom Converters: Use in the Right Place, Never Hide Broken Data
 
-Spring Data hỗ trợ custom conversions để ánh xạ giữa **kiểu domain** và **kiểu lưu trữ**. Với Spring Data Couchbase, `CouchbaseCustomConversions` là cấu trúc đăng ký converters; các annotation `@ReadingConverter` và `@WritingConverter` giúp chỉ rõ **hướng chuyển đổi**.
+Spring Data supports custom conversions to map between **domain types** and **storage types**. In Spring Data Couchbase, `CouchbaseCustomConversions` registers converters, and `@ReadingConverter` / `@WritingConverter` clarify **conversion direction**.
 
-Một converter nên có:
+A well-designed converter has:
 
-1. **Kiểu nguồn và đích cụ thể**, tránh bắt toàn bộ kiểu String/Number của ứng dụng.
-2. **Quy tắc chuyển đổi deterministic**; không gọi HTTP service hoặc dựa vào trạng thái ngoài DB.
-3. **Kiểm tra giá trị không hợp lệ** và ném lỗi rõ ở domain/conversion boundary.
-4. **Tính đảo chiều phù hợp** nếu cần đọc rồi ghi lại cùng kiểu dữ liệu.
-5. **Tests cho dữ liệu legacy**, null/missing, sai định dạng, overflow và Unicode.
+1. **Specific source and target types**, avoiding broad capture of every `String`/`Number` in the application.
+2. **Deterministic conversion rules**; never make HTTP calls or depend on external state.
+3. **Validation of invalid values**, failing clearly at the domain/conversion boundary.
+4. **Appropriate round-trip symmetry** when reading and re-writing the same type.
+5. **Tests covering legacy data**, null/missing, malformed inputs, overflow, and Unicode.
 
-### Ví dụ: value object `ProductCode`
+### Example: `ProductCode` value object
 
-Giả sử Product SKU được lưu thành JSON string, nhưng domain dùng một value object:
+Suppose Product SKU is stored as a JSON string while the domain uses a value object:
 
 ```java
 public record ProductCode(String value) {
@@ -752,7 +752,7 @@ public record ProductCode(String value) {
 }
 ```
 
-Converter hướng đọc:
+Reading converter:
 
 ```java
 import org.springframework.core.convert.converter.Converter;
@@ -769,7 +769,7 @@ public final class ProductCodeReadConverter
 }
 ```
 
-Converter hướng ghi:
+Writing converter:
 
 ```java
 import org.springframework.core.convert.converter.Converter;
@@ -786,11 +786,11 @@ public final class ProductCodeWriteConverter
 }
 ```
 
-Nếu class entity khai báo property kiểu `ProductCode`, converter đã đăng ký có thể đọc/ghi representation JSON string theo cách Spring Data hỗ trợ. Những nguồn dữ liệu `sku` là number/array hoặc chuỗi không hợp lệ sẽ cần xử lý rõ, không tự ép thành SKU hợp lệ.
+If an entity declares a `ProductCode` property, the registered converters read and write the JSON string representation as supported by Spring Data. Inputs where `sku` is a number/array or invalid string require explicit handling rather than silently coercing into a valid SKU.
 
-### Đăng ký converter với Couchbase
+### Registering converters with Couchbase
 
-Theo API Spring Data Couchbase hiện đại, có thể tạo tập custom conversions:
+In modern Spring Data Couchbase APIs, you can construct custom conversions like this:
 
 ```java
 import java.util.List;
@@ -810,16 +810,16 @@ public final class ProductConversionFactory {
 }
 ```
 
-**Chú ý:** khởi tạo đối tượng `CouchbaseCustomConversions` là bước **tạo danh sách converter**, chưa tự cài nó vào mapping pipeline. Cần đăng ký qua **hook cấu hình Spring Data Couchbase phù hợp với phiên bản** (`AbstractCouchbaseConfiguration` hoặc cơ chế auto-configuration được dự án sử dụng), không chỉ tạo một instance rời hoặc gắn `@Component` rồi kỳ vọng được auto-discover.
+**Note:** instantiating `CouchbaseCustomConversions` only **builds the converter list**; it does not automatically wire it into the mapping pipeline. Register it via the **Spring Data Couchbase configuration hook appropriate for your version** (`AbstractCouchbaseConfiguration` or your project's auto-configuration mechanism), rather than creating an orphan instance or slapping `@Component` on converters expecting automatic discovery.
 
-Ở một số phiên bản, signature của method cấu hình `customConversions()` có thể dùng type `CustomConversions` kế thừa `CouchbaseCustomConversions` hoặc các adapter khác. Hãy kiểm tra source/API của đúng version; không ghi đè bean/cấu hình mặc định của Spring Data một cách tùy tiện.
+In some versions, the `customConversions()` configuration hook may return `CustomConversions` (superclass of `CouchbaseCustomConversions`) or use another adapter. Check the exact version's source/API and avoid unintentionally overriding Spring Data's default beans/settings.
 
-### Vì sao không viết `Converter<String, Long>` toàn cục để đọc giá legacy?
+### Why never register a global `Converter<String, Long>` to read legacy prices?
 
-Ví dụ nguy hiểm về mặt thiết kế:
+A risky design example:
 
 ```java
-// Cảnh báo: không đăng ký toàn cục khi chưa phân tích phạm vi.
+// Warning: do not register globally without scoping analysis.
 class EverythingStringToLong
         implements Converter<String, Long> {
     @Override
@@ -829,32 +829,32 @@ class EverythingStringToLong
 }
 ```
 
-Converter này quá **tổng quát**, có thể được dùng ở những property String→Long không liên quan `price`, dẫn đến thay đổi cách mapping cả ứng dụng và che dữ liệu nguồn lệch schema.
+This converter is far too **broad** and can apply to unrelated `String→Long` properties, altering mapping behavior application-wide and masking schema-drifted source data.
 
-Giải pháp tốt hơn cho đổi `price` cũ sang `priceMinor` mới:
+Better solutions for migrating legacy `price` to `priceMinor`:
 
-- Migration theo **`schemaVersion`** ngoài luồng request.
-- Một adapter xử lý riêng **document v1** và chuyển rõ field cũ `price` sang số đúng unit, có kiểm tra range.
-- Giữ mapping entity v2 đơn giản, type-safe và rõ ràng.
-- Chỉ dùng custom converter toàn entity/field khi phạm vi và semantics của Spring Data version đã được kiểm chứng.
+- Out-of-band migration keyed by **`schemaVersion`**.
+- A dedicated adapter handling **v1 documents** that explicitly converts `price` into minor units with range checks.
+- Keep the v2 entity mapping simple, type-safe, and explicit.
+- Only use global entity/field custom converters after verifying their scope and semantics in your Spring Data version.
 
-### Converter đọc được không chứng minh converter ghi đúng
+### A working read converter does not prove the write converter is right
 
-Một value object có thể đọc thành công từ chuỗi `"KB-101"`, nhưng nếu writing converter vô tình ghi object `{"value":"KB-101"}` thay cho chuỗi, các truy vấn SQL++ cũ `WHERE sku = "KB-101"` sẽ không còn khớp.
+A value object might read cleanly from `"KB-101"`, yet if the writing converter accidentally serializes `{"value":"KB-101"}` instead of a string, existing SQL++ queries like `WHERE sku = "KB-101"` will stop matching.
 
-Đối với converter mới, test cả hai chiều:
+For new converters, test both directions:
 
 ```text
-JSON canonical
+Canonical JSON
     └─ read → Java value object
-                   └─ write → JSON canonical
+                   └─ write → Canonical JSON
 ```
 
-Round-trip cần giữ **ngữ nghĩa domain**, không nhất thiết giữ từng byte JSON, nhưng field name/type/version phải đúng contract.
+Round-tripping must preserve **domain semantics**, not necessarily byte-for-byte JSON, while keeping field names, types, and versions aligned with the contract.
 
-## 14. Validation: đầu vào API, entity và dữ liệu đã lưu
+## 14. Validation: API Inputs, Entities, and Stored Data
 
-Bean Validation có thể được dùng ở ranh giới HTTP:
+Bean Validation can guard the HTTP boundary:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -869,7 +869,7 @@ public record CreateProductRequest(
 ) {}
 ```
 
-Controller Spring MVC:
+Spring MVC controller:
 
 ```java
 import jakarta.validation.Valid;
@@ -893,35 +893,35 @@ public class ProductController {
 }
 ```
 
-`ProductService` và `ProductResponse` là type do ứng dụng định nghĩa; controller trên minh họa **nơi đặt validation**. Với Spring Boot, cần dependency/configuration Bean Validation tương ứng; chỉ viết `@NotBlank` mà không có validator hoặc không bật validation tại điểm gọi thì không tự tạo hàng rào hoàn chỉnh.
+`ProductService` and `ProductResponse` are application-defined types; this controller illustrates **where validation sits**. In Spring Boot, ensure the corresponding Bean Validation dependency/configuration is present; placing `@NotBlank` without a validator or activation at the call site creates no real barrier.
 
-### Những điều Bean Validation không tự bảo đảm
+### What Bean Validation does NOT automatically guarantee
 
-- Không tự chạy khi dùng SDK `collection.upsert(id, JsonObject)`.
-- Không bảo đảm mọi document legacy được đọc qua Repository sẽ **tự động chạy constraint validation**, trừ khi dự án đã cấu hình callback/validation rõ ràng.
-- Không tự bảo đảm tính duy nhất của SKU giữa các document cạnh tranh.
-- Không thay thế kiểm tra **authorization/tenant**.
-- Không bảo đảm field có type an toàn nếu Jackson/HTTP converter đã thất bại trước khi gọi validator.
-- Không tự chặn SQL++ DML trực tiếp cập nhật JSON thành giá trị sai nếu câu query không kiểm tra bất biến.
+- Does not run when calling SDK `collection.upsert(id, JsonObject)`.
+- Does not guarantee legacy documents read through a Repository will **automatically trigger constraint validation**, unless explicit callbacks/validators are configured.
+- Does not enforce SKU uniqueness across concurrent documents.
+- Does not replace **authorization/tenant** checks.
+- Does not protect against type errors if Jackson/HTTP deserialization fails before the validator runs.
+- Does not block direct SQL++ DML updates from writing invalid values unless queries check invariants.
 
-### Phân biệt lỗi input của client với dữ liệu lưu trữ hỏng
+### Distinguish client input errors from corrupt stored data
 
-| Nơi phát hiện | Ví dụ | Cách trả lỗi thường hợp lý |
+| Where detected | Example | Usually appropriate error response |
 | --- | --- | --- |
-| HTTP JSON parser | `priceMinor: "abc"` khi DTO cần `Long` | `400 Bad Request` |
-| Bean Validation tại HTTP | `priceMinor: -1` | `400` với field public |
-| Service authorization | Client không thuộc tenant | `403` hoặc chính sách không tiết lộ |
-| Spring Data converter khi đọc DB | DB có `"priceMinor":"không-rõ"` | Sự cố dữ liệu nội bộ, không gán lỗi cho HTTP caller |
-| Domain validation sau đọc DB | `stock = -1` do dữ liệu legacy | Data quality / domain invariant; cần sửa nguồn |
-| SDK timeout/cluster unavailable | Không truy cập được DB | `5xx` theo chính sách hạ tầng |
+| HTTP JSON parser | `priceMinor: "abc"` when DTO expects `Long` | `400 Bad Request` |
+| Bean Validation at HTTP | `priceMinor: -1` | `400` naming valid public fields |
+| Service authorization | Client belongs to another tenant | `403` or non-disclosure policy |
+| Spring Data converter on DB read | DB contains `"priceMinor":"unknown"` | Internal data incident; do not blame HTTP caller |
+| Domain validation after DB read | `stock = -1` from legacy data | Data quality / domain invariant; fix at source |
+| SDK timeout/cluster unavailable | DB unreachable | `5xx` per infrastructure policy |
 
-Không trả `400` cho một request GET hoàn toàn hợp lệ chỉ vì **document đang lưu trong DB có giá trị sai**. Đó là lỗi server-side/data quality, cần xử lý nội bộ, đồng thời không lộ raw document cho người dùng.
+Never return `400` for a completely valid `GET` request simply because **the stored DB document holds a malformed value**. That is a server-side/data-quality bug requiring internal remediation without exposing raw documents to the user.
 
-### Đừng bọc mọi lỗi thành `IllegalArgumentException`
+### Do not wrap everything in `IllegalArgumentException`
 
-Nếu một converter đọc document cũ ném `IllegalArgumentException`, nó có thể được Spring Data bọc thành mapping exception. Ở tầng API, đừng đơn giản catch mọi `IllegalArgumentException` rồi trả `400` mà không xét nguồn gốc: lỗi phát sinh từ **dữ liệu nội bộ** khác lỗi validation trên DTO của client.
+If a converter throws `IllegalArgumentException` while reading an old document, Spring Data may wrap it inside a mapping exception. At the API layer, never blindly catch `IllegalArgumentException` and return `400` without inspecting origin: an error from **internal stored data** differs fundamentally from validation failures on a client DTO.
 
-Một thiết kế rõ ràng nên chuyển lỗi ở adapter:
+A clean design separates errors in adapters:
 
 ```text
 HTTP input invalid → InvalidProductRequest
@@ -930,11 +930,11 @@ Mapping configuration invalid → ProductMappingFailure
 Infrastructure unavailable → ProductStorageUnavailable
 ```
 
-Đây là tên **nhóm lỗi domain/application tự định nghĩa**, không phải tên class mặc định của Spring Data.
+These are **application/domain error categories**, not default Spring Data class names.
 
-## 15. Schema version và migration: xử lý legacy đúng cách
+## 15. Schema Versioning and Migration: Handling Legacy Properly
 
-MongoDB/Couchbase-style document không bảo đảm mọi document có cùng cấu trúc. Một ứng dụng phát triển lâu năm thường có nhiều phiên bản schema cùng tồn tại.
+Document stores like Couchbase do not enforce one uniform schema across every document. Long-lived applications frequently have multiple schema versions coexisting.
 
 ```text
 v1: price       = "850000" (String)
@@ -942,18 +942,18 @@ v2: priceMinor  = 850000   (Number)
 v3: priceMinor  = 850000, currency = "VND"
 ```
 
-Một quy trình migration tốt có các bước:
+A solid migration workflow includes:
 
-1. **Inventory dữ liệu:** số lượng document theo `schemaVersion`/type/keyspace, cả những record thiếu version.
-2. **Định nghĩa mapping nguồn/đích:** `price` chuỗi ở v1 có unit gì, có dấu phân cách hàng nghìn hoặc ký hiệu tiền tệ không?
-3. **Validate trước khi chuyển:** từ chối chuỗi trống, overflow, số âm không hợp lệ hoặc định dạng không chuẩn.
-4. **Viết migration idempotent:** nếu gặp document đã là v2, không convert lần nữa.
-5. **Kiểm soát concurrent write:** dùng CAS/transaction hoặc chiến lược dual-write có kiểm chứng.
-6. **Quản lý TTL/expiry:** không vô tình làm thay đổi thời hạn sống document.
-7. **Đối chiếu sau migration:** số lượng, checksum/aggregate, sampling và test đọc bằng Repository.
-8. **Có rollback/reconciliation:** xác định sửa lỗi cho record không chuyển được.
+1. **Data inventory:** count documents by `schemaVersion`/type/keyspace, including records missing a version.
+2. **Define source/target mapping:** what currency unit does v1 `price` use; are there thousands separators or currency symbols?
+3. **Validate before transforming:** reject blank strings, overflows, invalid negatives, or non-standard formats.
+4. **Make migrations idempotent:** if a document is already v2, do not convert it again.
+5. **Handle concurrent writes:** use CAS/transactions or verified dual-write strategies.
+6. **Preserve TTL/expiry:** avoid inadvertently altering document lifetimes.
+7. **Reconcile post-migration:** counts, checksums/aggregates, sampling, and Repository read tests.
+8. **Plan rollback/reconciliation:** decide how to repair records that fail conversion.
 
-### Ví dụ logic chuyển v1 → v2 ở mức JSON
+### Example v1 → v2 JSON transformation logic
 
 ```java
 import com.couchbase.client.java.json.JsonObject;
@@ -964,7 +964,7 @@ public final class ProductSchemaMigration {
     public static JsonObject upgradeV1(JsonObject raw) {
         Integer version = raw.getInt("schemaVersion");
         if (version != null && version >= 2) {
-            return raw; // Không chuyển lặp đối với bản mới.
+            return raw; // Do not re-convert newer documents.
         }
 
         String oldPrice = raw.getString("price");
@@ -983,36 +983,36 @@ public final class ProductSchemaMigration {
 }
 ```
 
-Ví dụ giả định v1 lưu giá đã ở **đơn vị nhỏ nhất** dưới dạng chuỗi số không âm. Nếu v1 là tiền đơn vị khác, phải tính quy đổi và rounding rõ; không tự cộng/bớt số 0. Hàm nhận `JsonObject` và **sửa bản object được truyền vào**, do đó khi dùng thực tế nên copy body hoặc chú thích hợp đồng mutability để tránh thay đổi giá trị gốc trước khi hoàn thành kiểm tra.
+This example assumes v1 stored prices already in **minor units** as non-negative numeric strings. If v1 used major units or another currency, apply explicit scaling and rounding—never blindly append/strip zeros. Note that the method accepts a `JsonObject` and **mutates the passed instance**, so in production either copy the body or document mutability clearly to avoid altering original values before checks finish.
 
-**Không trực tiếp lưu kết quả bằng `upsert` vô điều kiện** trên document có thể được writer khác cập nhật. Với mỗi record migration, đọc CAS, tạo body mới, thực hiện `replace(...cas(expected))` hoặc API transaction phù hợp; khi CAS stale, đọc lại và đánh giá còn cần migration hay không.
+**Never persist migration outputs via unconditional `upsert`** on documents that other writers may update concurrently. For each record, read CAS, build the upgraded body, and run `replace(...cas(expected))` or an appropriate transaction API; on stale CAS, re-read and check whether migration is still needed.
 
-### Record không thể migrate
+### Unmigratable records
 
-Đối với `product::MS-BAD`, `priceMinor = "không-rõ"` không có cách chuyển hợp lệ sang giá số. Đừng đổi nó thành `0` vì giá 0 có ý nghĩa nghiệp vụ thật. Ghi lại **mã lỗi, document ID đã mask/hashed và schemaVersion** ở hàng chờ điều tra, không phát body nhạy cảm vào log.
+For `product::MS-BAD`, `priceMinor = "unknown"` cannot be validly converted to a number. Never turn it into `0` because a zero price carries real business impact. Record the **error code, masked/hashed document ID, and schemaVersion** into an investigation queue without emitting sensitive bodies to logs.
 
-Nếu dữ liệu đến từ import/queue, có thể đưa thông điệp không hợp lệ vào **dead-letter queue/quarantine collection** với quyền và TTL riêng. Không đồng nghĩa phải xóa document nguồn trước khi xử lý xong.
+When records arrive via imports/queues, route invalid payloads to a **dead-letter queue/quarantine collection** with separate access controls and retention/TTL. Do not delete the source document before remediation finishes.
 
-## 16. Những lớp ngoại lệ có thể gặp khi mapping/conversion
+## 16. Exception Classes Encountered During Mapping/Conversion
 
-Lớp exception cụ thể phụ thuộc **đường API**, phiên bản Spring Data/Spring Framework/Couchbase SDK và cách mapper bọc `cause`. Bảng dưới đây là **hướng phân loại**, không phải khẳng định một JSON sai luôn sinh một exception duy nhất.
+Exact exception classes depend on the **API path**, Spring Data/Spring Framework/Couchbase SDK versions, and how the mapper wraps `cause`. The table below serves as a **classification guide**, not a claim that malformed JSON always yields one exact exception.
 
-| Tên ngoại lệ/họ lỗi | Thuộc tầng | Ngữ cảnh điển hình |
+| Exception / family | Layer | Typical context |
 | --- | --- | --- |
-| `MappingInstantiationException` | Spring Data Commons `org.springframework.data.mapping.model` | Không thể khởi tạo entity bằng constructor/factory đã chọn |
-| `MappingException` | Spring Data mapping | Metadata/property mapping không hợp lệ hoặc không nhất quán |
-| `ConversionFailedException` | Spring Framework `org.springframework.core.convert` | Có converter nhưng việc chuyển giá trị thất bại |
-| `ConverterNotFoundException` | Spring Framework `org.springframework.core.convert` | Không tìm thấy converter cho cặp kiểu cần chuyển |
-| `IllegalArgumentException` | Java/domain hoặc nguyên nhân sâu trong converter | Value object/enum/validator từ chối giá trị |
-| `DataAccessException` | Spring data access abstraction | Một số lỗi được Spring Data dịch theo cơ chế tương ứng |
-| SDK `CouchbaseException` hoặc serialization error | Couchbase Java SDK | Lỗi đọc/ghi/transcode JSON hoặc request KV/Query |
-| `MethodArgumentNotValidException` | Spring Web MVC | DTO request được `@Valid` kiểm tra không đạt |
-| `HttpMessageNotReadableException` | Spring Web MVC | HTTP body không parse được sang DTO |
-| `ConstraintViolationException` | Bean Validation | Một ràng buộc được kích hoạt không đạt |
+| `MappingInstantiationException` | Spring Data Commons `org.springframework.data.mapping.model` | Cannot instantiate entity via selected constructor/factory |
+| `MappingException` | Spring Data mapping | Invalid or inconsistent metadata/property mapping |
+| `ConversionFailedException` | Spring Framework `org.springframework.core.convert` | Converter found, yet value conversion failed |
+| `ConverterNotFoundException` | Spring Framework `org.springframework.core.convert` | No converter registered for the source/target type pair |
+| `IllegalArgumentException` | Java/domain or root cause inside converter | Value object/enum/validator rejected a value |
+| `DataAccessException` | Spring data access abstraction | Certain errors translated by Spring Data |
+| SDK `CouchbaseException` or serialization error | Couchbase Java SDK | JSON decode/encode/transcode or KV/Query failure |
+| `MethodArgumentNotValidException` | Spring Web MVC | `@Valid` request DTO check failed |
+| `HttpMessageNotReadableException` | Spring Web MVC | HTTP body could not be parsed into DTO |
+| `ConstraintViolationException` | Bean Validation | Triggered constraint check failed |
 
-**Không đồng nhất `org.springframework.dao.DataAccessException` với mọi `RuntimeException` trong mapper.** Có đường conversion lỗi trực tiếp, có đường bị bọc qua Repository/Template. Phải giữ `cause` và biết điểm catch đang xử lý lớp nào.
+**Do not equate `org.springframework.dao.DataAccessException` with every `RuntimeException` thrown in the mapper.** Some conversion paths fail directly, while others are wrapped by Repository/Template. Preserve `cause` and verify what class each catch block handles.
 
-### Ví dụ lỗi constructor
+### Constructor failure example
 
 ```java
 import org.springframework.data.mapping.model.MappingInstantiationException;
@@ -1020,16 +1020,16 @@ import org.springframework.data.mapping.model.MappingInstantiationException;
 try {
     Product product = repository.findById(id).orElseThrow();
 } catch (MappingInstantiationException ex) {
-    // Kiểm tra entity type, constructor và cause chain trong log nội bộ.
+    // Log entity type, constructor, and cause chain internally.
     throw new CorruptProductDocumentException(
         "Cannot materialize stored Product", ex
     );
 }
 ```
 
-Nếu exception đã bị một lớp data-access khác bọc bên ngoài, catch trực tiếp `MappingInstantiationException` có thể không bắt được nhánh đó. Ở adapter thực tế cần inspect cause chain **an toàn**, không phân tích message bằng `contains("cannot create")` hoặc hardcode thứ tự wrapper.
+If an outer data-access layer wrapped the exception, catching `MappingInstantiationException` directly may miss that branch. Real adapters should **safely** inspect the cause chain rather than scanning message strings like `contains("cannot create")` or hardcoding wrapper order.
 
-### Ví dụ conversion thất bại
+### Conversion failure example
 
 ```java
 import org.springframework.core.convert.ConversionFailedException;
@@ -1037,33 +1037,33 @@ import org.springframework.core.convert.ConversionFailedException;
 try {
     Product product = repository.findById(id).orElseThrow();
 } catch (ConversionFailedException ex) {
-    // Có thể xuất phát từ value type, enum, số, thời gian...
+    // May originate from value types, enums, numbers, dates/times...
     throw new CorruptProductDocumentException(
         "Stored Product has incompatible value", ex
     );
 }
 ```
 
-Đây là mẫu minh họa một nhánh cụ thể, không phải bộ catch hoàn chỉnh. **Không gọi tất cả `IllegalArgumentException` là dữ liệu DB hỏng**, vì caller cũng có thể truyền tham số sai hoặc lập trình viên đặt một điều kiện không hợp lệ.
+This snippet illustrates one specific branch, not an exhaustive catch block. **Do not label every `IllegalArgumentException` as corrupt DB data**, because callers can also pass bad arguments or code can assert an invalid condition.
 
-### Nên phân loại theo ngữ cảnh thao tác
+### Classify by operation context
 
-Một adapter có thể biết:
+An adapter knows its own context:
 
-- Nó đang **đọc stored Product**, nên lỗi converter bên trong body không phải lỗi input mới của HTTP client.
-- Nó đang **nhận CreateProductRequest**, nên lỗi parse/Bean Validation thuộc hợp đồng input.
-- Nó đang **đọc SQL++ projection**, nên shape result/alias cần được kiểm tra trước khi sửa entity.
-- Nó đang **ghi document qua SDK trực tiếp**, nên serialization/transcoder không được giả định sẽ kích hoạt Spring Data entity callbacks.
+- It is **reading a stored Product**, so an internal body converter error is not a new HTTP client input error.
+- It is **receiving a `CreateProductRequest`**, so parse/Bean Validation errors belong to the input contract.
+- It is **reading a SQL++ projection**, so result shape/aliases must be checked before modifying entities.
+- It is **writing directly via SDK**, so serialization/transcoding cannot be assumed to trigger Spring Data entity callbacks.
 
-Do đó, một exception class không đủ để xác định HTTP status hoặc retry policy nếu tách khỏi ngữ cảnh.
+Consequently, an exception class alone cannot dictate HTTP status or retry policy without context.
 
-## 17. Lỗi khi ghi: converter, callback và dữ liệu không thể serialize
+## 17. Write-Path Errors: Converters, Callbacks, and Unserializable Data
 
-Trong đường Spring Data Repository/Template, trước khi gửi document vào Couchbase, entity có thể đi qua các callback và mapping converter.
+In Spring Data Repository/Template paths, entities may pass through callbacks and mapping converters before reaching Couchbase.
 
-### Callback trước chuyển đổi
+### Pre-conversion callbacks
 
-Spring Data Couchbase có `BeforeConvertCallback<T>` được gọi trước khi domain object chuyển thành dạng lưu trữ:
+Spring Data Couchbase offers `BeforeConvertCallback<T>`, invoked before converting a domain object into its stored representation:
 
 ```java
 import org.springframework.data.couchbase.core.mapping.event.BeforeConvertCallback;
@@ -1077,7 +1077,7 @@ public class ProductBeforeConvertCallback
     public Product onBeforeConvert(
             Product product, String collection) {
 
-        // Minh họa: kiểm tra những field không thể lưu sai.
+        // Illustration: verify fields that must not be saved invalid.
         if (product.getPriceInMinorUnits() == null
                 || product.getPriceInMinorUnits() < 0) {
             throw new InvalidProductStateException(
@@ -1089,55 +1089,55 @@ public class ProductBeforeConvertCallback
 }
 ```
 
-`InvalidProductStateException` là class ứng dụng tự định nghĩa. Callback có thể được dùng để bảo vệ một số invariant ở **đường Spring Data**; nó **không tự chặn** SDK `collection.upsert(...)`, SQL++ `UPDATE` hoặc các writer ngoài Spring Data.
+`InvalidProductStateException` is an application-defined class. Callbacks can guard invariants along **Spring Data paths**; they **do not block** SDK `collection.upsert(...)`, SQL++ `UPDATE`, or external writers outside Spring Data.
 
-**Chú ý:** callback có thể chạy nhiều lần theo retry/flow lưu, vì vậy không nên gửi email/thanh toán hoặc làm tác vụ ngoài DB không idempotent trong `onBeforeConvert`. Những logic dựa vào tenant/authorization vẫn phải được kiểm tra ở service; callback không có ngữ cảnh bảo mật đầy đủ chỉ vì được gọi trong mapping pipeline.
+**Caution:** callbacks may run multiple times across save flows or retries, so never send emails, charge payments, or perform non-idempotent external work inside `onBeforeConvert`. Tenant/authorization checks must still run in the service; callbacks do not gain full security context merely from running in the mapping pipeline.
 
-### Writing converter cũng có thể thất bại
+### Writing converters can also fail
 
-Giả sử `ProductCodeWriteConverter` chỉ hỗ trợ `ProductCode` hợp lệ. Nếu `ProductCode` được dựng bằng một lối đi bypass constructor validation hoặc một converter gọi ngoại lệ khi mã không đúng format, `repository.save` có thể thất bại **trước khi SDK gửi mutation**.
+Suppose `ProductCodeWriteConverter` only accepts valid `ProductCode` instances. If a `ProductCode` was constructed via a path bypassing validation or a converter rejects an invalid format, `repository.save` can fail **before the SDK dispatches any mutation**.
 
-Không phải mọi lỗi `save` đều đã thay đổi document; nhưng cũng **không tự khẳng định điều này khi có SDK ambiguous timeout**. Phải phân biệt lỗi pre-serialization thuần local với lỗi network/mutation sau dispatch.
+Not every `save` failure modified the document, yet **never assume no write occurred when hitting an SDK ambiguous timeout**. Separate purely local pre-serialization errors from post-dispatch network/mutation errors.
 
-### SDK ghi trực tiếp không đi qua Spring Data converter
+### Direct SDK writes bypass Spring Data converters
 
 ```java
 import com.couchbase.client.java.json.JsonObject;
 
 JsonObject invalid = JsonObject.create()
     .put("sku", "MS-BAD")
-    .put("priceMinor", "không-rõ")
-    .put("stock", "rất-nhiều");
+    .put("priceMinor", "unknown")
+    .put("stock", "many");
 
 products.upsert("product::MS-BAD", invalid);
 ```
 
-Đây là ví dụ **dữ liệu xấu có thể được ghi nếu ứng dụng không validate**, không phải khuyến nghị chạy vào production. SDK thao tác JSON không tự biết `Product.priceInMinorUnits` phải là `Long`. Nếu hệ thống có nhiều writer (batch, import, microservice), phải đặt **contract schema/validation chung** cho mọi writer hoặc một lớp gateway thống nhất.
+This demonstrates how **bad data can be persisted if applications skip validation**—not something to run in production. SDK JSON operations do not enforce that `Product.priceInMinorUnits` is a `Long`. If multiple writers exist (batches, imports, microservices), enforce a **shared schema/validation contract** across all writers or route writes through a unified gateway.
 
-### TTL, CAS và callback không được trộn lẫn
+### Never conflate TTL, CAS, and callbacks
 
-Một callback xác thực giá chỉ trả lời “giá có hợp lệ không”; nó không:
+A price-validation callback only answers "is the price valid?"; it does not:
 
-- giữ TTL/expiry theo chính sách document;
-- bảo vệ cập nhật đồng thời bằng CAS nếu đường ghi không dùng version;
-- bảo đảm dữ liệu đã có được sửa đúng schema khi service khác dùng SQL++;
-- tạo transaction cho cập nhật nhiều document;
-- ngăn chèn JSON sai từ SDK của một ứng dụng khác.
+- preserve TTL/expiry per document policy;
+- guard concurrent updates with CAS when the write path omits `@Version`;
+- prevent other services using SQL++ from breaking schema invariants;
+- provide multi-document transactions;
+- stop another application's SDK code from inserting malformed JSON.
 
-Validation, concurrency, expiry và transaction là **các mối quan tâm độc lập** cần kiểm tra theo từng đường ghi.
+Validation, concurrency, expiry, and transactions are **independent concerns** that must be verified on every write path.
 
-## 18. Lỗi JSON từ SDK và lỗi serialization tùy biến
+## 18. SDK JSON Errors and Custom Serialization Errors
 
-Couchbase Java SDK hỗ trợ JSON transcoding/serialization, trong đó có cách đọc/ghi `JsonObject`/`JsonArray` và có thể cấu hình serializer/transcoder riêng.
+The Couchbase Java SDK supports JSON transcoding/serialization, including reading/writing `JsonObject`/`JsonArray` and configuring custom serializers/transcoders.
 
-### Ví dụ khác biệt về shape
+### Shape mismatch example
 
 ```java
 GetResult read = products.get(id);
 JsonObject object = read.contentAsObject();
 ```
 
-Lời gọi này kỳ vọng nội dung là **JSON object**. Nếu dữ liệu thực là một JSON array:
+This call expects the payload to be a **JSON object**. If the stored document is actually a JSON array:
 
 ```json
 [
@@ -1146,36 +1146,36 @@ Lời gọi này kỳ vọng nội dung là **JSON object**. Nếu dữ liệu t
 ]
 ```
 
-thì cần một API/decoder thích hợp với **JSON array**; không biến kết quả thành một Product duy nhất chỉ bằng cách ép kiểu.
+use an API/decoder suited for **JSON arrays**; do not try to force-cast it into a single `Product`.
 
-### `contentAs` với POJO
+### `contentAs` with POJOs
 
-SDK có các cơ chế đọc body thành class bằng serializer:
+The SDK supports decoding bodies into classes via its serializer:
 
 ```java
 GetResult read = products.get(id);
 ProductPayload payload = read.contentAs(ProductPayload.class);
 ```
 
-`ProductPayload` phải tương thích với **SDK serializer**. Việc `contentAs(ProductPayload.class)` thành công hay thất bại không chứng minh Spring Data `MappingCouchbaseConverter` cũng hoạt động giống hệt: đây là **hai pipeline khác nhau**, có annotation/constructor/type handling và configuration riêng.
+`ProductPayload` must be compatible with the **SDK serializer**. Whether `contentAs(ProductPayload.class)` succeeds or fails does not prove Spring Data's `MappingCouchbaseConverter` behaves identically: they are **two separate pipelines** with distinct annotations, constructor rules, type handling, and settings.
 
-Nếu dùng Jackson `@JsonProperty` trong SDK POJO nhưng Spring Data dùng `@Field` cho entity, một field có thể được ánh xạ đúng ở đường này và sai ở đường kia. Không coi hai annotation là hoàn toàn thay thế nhau.
+If SDK POJOs use Jackson `@JsonProperty` while Spring Data entities use `@Field`, one field can map cleanly in one path and fail in the other. Never treat those annotations as interchangeable.
 
-### Binary document
+### Binary documents
 
-Nếu ứng dụng lưu binary value bằng một transcoder riêng, không yêu cầu `JsonObject` hoặc Spring Data entity mapping trên cùng payload trừ khi đã có quy tắc decode/chuyển đổi tương ứng. Document store có thể chứa nhiều loại payload, nhưng **entity mapping theo JSON không tự đọc được mọi payload**.
+If an application writes binary payloads with a custom transcoder, do not read them via `JsonObject` or Spring Data entity mapping unless explicit decoding/conversion rules exist. A document store can hold varied payload formats, yet **JSON entity mapping cannot decode arbitrary non-JSON payloads**.
 
-### Kế hoạch xử lý khi decode lỗi
+### Plan for handling decode errors
 
-1. Xác nhận keyspace, document ID và loại payload.
-2. Kiểm tra transcoder/serializer đang dùng ở đường đọc.
-3. Dùng một công cụ được cấp quyền để kiểm tra shape/metadata; không đẩy raw content lên log hoặc ticket.
-4. Phân biệt document JSON bị hỏng với document binary hợp lệ của workflow khác.
-5. Sửa consumer hoặc migrate source có kiểm soát; không “try/catch rồi trả Product rỗng”.
+1. Verify the keyspace, document ID, and payload type.
+2. Inspect the transcoder/serializer configured on the read path.
+3. Use an authorized tool to inspect shape/metadata; avoid dumping raw payloads into logs or tickets.
+4. Distinguish corrupted JSON documents from valid binary documents belonging to another workflow.
+5. Fix the consumer or migrate the source safely; never "try/catch and return an empty Product".
 
-## 19. Error handling ở service và HTTP API
+## 19. Error Handling in Services and HTTP APIs
 
-Đối với **dữ liệu đã lưu bị hỏng**, nên ánh xạ thành **mã lỗi nội bộ có nghĩa** chứ không trả SDK/converter stack trace cho caller:
+For **corrupt stored data**, map failures to **meaningful internal error codes** instead of leaking SDK/converter stack traces to callers:
 
 ```java
 public class CorruptProductDocumentException
@@ -1196,26 +1196,26 @@ public class InvalidProductStateException
 }
 ```
 
-Đây là hai **exception do dự án tạo**, nên đặt ở file Java riêng trong dự án. Chúng phân biệt:
+These are two **project-defined exceptions** that belong in separate Java files. They distinguish:
 
-- `CorruptProductDocumentException`: dữ liệu hiện hữu **không thể ánh xạ tin cậy** (mapping/conversion).
-- `InvalidProductStateException`: dữ liệu/đối tượng **đã có dạng Java** nhưng vi phạm quy tắc domain.
+- `CorruptProductDocumentException`: existing stored data **cannot be reliably mapped** (mapping/conversion failure).
+- `InvalidProductStateException`: data/object **is already in Java form** yet violates domain rules.
 
-### HTTP `400` hay `500`?
+### HTTP `400` or `500`?
 
-| Nguồn lỗi | Ví dụ | Cách xử lý biên thường hợp lý |
+| Error source | Example | Usually appropriate boundary handling |
 | --- | --- | --- |
-| Input request không parse được | `priceMinor = "abc"` | `400` |
-| Input request vi phạm validation | `priceMinor = -1` | `400` |
-| Document trong DB sai kiểu | `priceMinor = "không-rõ"` | `500` hoặc lỗi nội bộ theo policy, gắn trace ID |
-| Schema mismatch sau deploy | Constructor/alias mới không đọc legacy | `500` + kế hoạch migration/rollback |
-| Query Service/index unavailable | Query không thể chạy | `5xx` theo loại hạ tầng |
-| Document không tồn tại | KV `findById` trả empty | `404` nếu contract yêu cầu |
-| Version conflict khi lưu | CAS stale/`@Version` | `409`/`412` theo HTTP contract |
+| Unparseable request input | `priceMinor = "abc"` | `400` |
+| Request input violates validation | `priceMinor = -1` | `400` |
+| Stored DB document has wrong type | `priceMinor = "unknown"` | `500` or internal error per policy, with trace ID |
+| Post-deploy schema mismatch | New constructor/alias rejects legacy | `500` + migration/rollback plan |
+| Query Service/index unavailable | Query cannot execute | `5xx` per infrastructure category |
+| Document does not exist | KV `findById` returns empty | `404` if contract requires |
+| Version conflict on save | Stale CAS/`@Version` | `409`/`412` per HTTP contract |
 
-Không chuyển mọi dữ liệu lỗi thành `404`/`400`: người dùng không thể sửa một document DB sai schema chỉ bằng thay query parameter.
+Never turn all data errors into `404`/`400`: users cannot fix a schema-broken DB document by changing query parameters.
 
-### `ProblemDetail` an toàn
+### Safe `ProblemDetail`
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -1239,22 +1239,22 @@ public class ProductDataErrorHandler {
 }
 ```
 
-**Không** viết `problem.setDetail(ex.getMessage())` đối với lỗi converter/SDK: message/cause có thể chứa document ID, field value, query, class name và chi tiết backend. Một request error handler đầy đủ còn xử lý validation của HTTP, lỗi không tìm thấy, conflict, timeout và sự cố chưa biết outcome.
+**Never** write `problem.setDetail(ex.getMessage())` for converter/SDK errors: messages/causes can leak document IDs, field values, queries, class names, and backend internals. A complete error handler also handles HTTP validation, not-found, conflicts, timeouts, and unknown-outcome failures.
 
-### Retry có giúp gì khi dữ liệu đã hỏng?
+### Does retrying help when data is already corrupt?
 
-Hầu hết lỗi **schema/field conversion deterministic** không tự hết chỉ bằng retry cùng request: đọc lại document `priceMinor = "không-rõ"` sẽ vẫn lỗi cho tới khi dữ liệu/schema được sửa.
+Most **deterministic schema/field conversion errors** never resolve by retrying the same request: re-reading `"priceMinor": "unknown"` will keep failing until the document or schema is fixed.
 
-Không retry vô hạn vì thấy lỗi là `RuntimeException` hoặc `DataAccessException`. Retry chỉ khi có **bằng chứng lỗi tạm thời** và thao tác an toàn; với dữ liệu corrupt, hướng xử lý là quarantine, migration hoặc sửa nguồn.
+Never retry infinitely just because an exception is a `RuntimeException` or `DataAccessException`. Retry only when there is **evidence of a transient failure** and the operation is safe; for corrupt data, the remedy is quarantine, migration, or source repair.
 
-## 20. Reactive Repository: mapping lỗi là error signal
+## 20. Reactive Repositories: Mapping Failures Are Error Signals
 
-Với `ReactiveCouchbaseRepository` hoặc `ReactiveCouchbaseTemplate`, quá trình đọc/ghi entity thực thi theo mô hình Reactor. **Không tìm thấy document** và **không dựng được entity** là hai kết quả khác nhau:
+With `ReactiveCouchbaseRepository` or `ReactiveCouchbaseTemplate`, reads and writes execute in Reactor pipelines. **Document not found** and **entity construction failed** produce different outcomes:
 
-- Không có document theo ID → Publisher có thể kết thúc **empty**.
-- Document tồn tại nhưng converter thất bại → Publisher có thể phát **error signal**.
+- No document for ID → Publisher completes **empty**.
+- Document exists yet converter fails → Publisher emits an **error signal**.
 
-### Reactive Repository ví dụ
+### Reactive Repository example
 
 ```java
 import reactor.core.publisher.Mono;
@@ -1274,19 +1274,19 @@ public Mono<Product> requireProduct(String id) {
 }
 ```
 
-`ProductNotFoundException` là exception domain đã định nghĩa hoặc có thể được tạo trong ứng dụng; không phải class tự động của Reactor.
+`ProductNotFoundException` is a domain exception defined in the application; Reactor does not provide it automatically.
 
-### Phản diện: nuốt mọi lỗi thành empty
+### Anti-pattern: swallowing all errors as empty
 
 ```java
-// KHÔNG khuyến nghị: che lỗi mapping thành "không có document".
+// NOT recommended: disguises mapping errors as "document missing".
 return reactiveProductRepository.findById(id)
     .onErrorResume(ex -> Mono.empty());
 ```
 
-Nếu `product::MS-BAD` có JSON hợp lệ nhưng `priceMinor` không chuyển được, pipeline trên sẽ trả **empty** và khiến API kết luận document không tồn tại. Đây là sai về mặt dữ liệu và chẩn đoán.
+If `product::MS-BAD` has valid JSON whose `priceMinor` fails conversion, this pipeline returns **empty**, tricking the API into reporting the document does not exist. That corrupts both data semantics and diagnostics.
 
-### Ghi nhận lỗi và giữ error signal
+### Record errors while preserving the error signal
 
 ```java
 import reactor.core.publisher.Mono;
@@ -1303,43 +1303,43 @@ public Mono<Product> loadWithDiagnostics(String id) {
 }
 ```
 
-`logger` là logger ứng dụng. `doOnError` ghi nhận side effect quan sát nhưng **không chữa lỗi**. Không ghi raw body, access token, toàn bộ query parameters hoặc giá trị nhạy cảm vào log.
+`logger` is the application logger. `doOnError` records an observational side effect without **recovering from the error**. Never log raw bodies, access tokens, full query parameters, or sensitive values.
 
-### Đọc một stream nhiều document
+### Reading a stream of multiple documents
 
-Khi `Flux<Product>` nhận nhiều row, một row không ánh xạ được có thể làm **cả stream chấm dứt bằng onError**. Không mặc định có một chiến lược “bỏ qua row hỏng” an toàn bằng `onErrorContinue`; cách operator xử lý khác nhau và có thể phá thứ tự/dữ liệu của pipeline.
+When `Flux<Product>` receives many rows, a single unmappable row can **terminate the whole stream with onError**. Do not assume `onErrorContinue` offers a universally safe "skip bad rows" strategy; operator behavior varies and can break pipeline ordering or state.
 
-Với các hệ thống batch muốn quarantine từng record, thường nên:
+For batch systems needing per-record quarantine, prefer:
 
-1. Đọc **raw JSON/DTO trung gian theo lô** với ID và version.
-2. Validate/convert từng record trong một bước được kiểm soát.
-3. Thành công → đưa vào pipeline nghiệp vụ.
-4. Thất bại → ghi mã lỗi và thông tin nhận diện đã mask vào DLQ/quarantine.
-5. Giữ checkpoint và idempotency để xử lý lặp không tạo duplicate.
+1. Read **intermediate raw JSON/DTOs in batches** with ID and version.
+2. Validate/convert each record inside a controlled step.
+3. On success → forward into the business pipeline.
+4. On failure → record error code and masked identifier to DLQ/quarantine.
+5. Maintain checkpoints and idempotency so replays do not duplicate work.
 
-Đừng gọi `block()` bên trong request loop WebFlux vì có thể chặn event loop, làm tăng latency và timeout.
+Never call `block()` inside a WebFlux request loop, as blocking the event loop raises latency and causes cascading timeouts.
 
-### Reactive SDK khác Spring Data reactive
+### Reactive SDK differs from reactive Spring Data
 
-SDK reactive đọc raw JSON và Spring Data reactive ánh xạ entity là **hai pipeline khác**. Cùng document `MS-BAD` có thể đọc được dưới dạng `JsonObject` từ reactive SDK nhưng lại gây mapping error khi đi qua Reactive Repository. Không giả định những lỗi ấy luôn có cùng exception class.
+Reading raw JSON via the reactive SDK and mapping entities via reactive Spring Data are **two separate pipelines**. The same `MS-BAD` document can decode as a `JsonObject` in the reactive SDK while failing mapping inside a Reactive Repository. Never assume both raise the same exception class.
 
-## 21. Dữ liệu sai schema trong batch, import và event-driven pipeline
+## 21. Schema Errors in Batches, Imports, and Event-Driven Pipelines
 
-Các lỗi dữ liệu thường xuất hiện ở **record rải rác**, không phải toàn bộ batch. Một batch có 10.000 record nhưng chỉ 7 record `stock = "unknown"` không nên bắt buộc phải làm mất cả 9.993 record hợp lệ.
+Data errors often affect **isolated records** rather than whole batches. A batch of 10,000 records with 7 records having `stock = "unknown"` should not force discarding all 9,993 valid records.
 
-### Phân loại theo mức độ phục hồi
+### Classify by recoverability
 
-| Loại record | Ví dụ | Quy trình |
+| Record category | Example | Workflow |
 | --- | --- | --- |
-| Hợp lệ và đúng schema | `priceMinor = 1450000` | Xử lý bình thường |
-| Legacy có quy tắc xác định | `price = "850000"` v1, đã xác nhận unit | Migrate idempotent |
-| Thiếu trường optional | Không có `tags` | Dùng default có chủ đích |
-| Thiếu trường bắt buộc | Không có `sku` | Quarantine hoặc từ chối |
-| Sai kiểu không thể suy ra | `priceMinor = "không-rõ"` | Quarantine và sửa nguồn |
-| Domain invalid | `stock = -1` | Từ chối, audit và điều tra |
-| Bản ghi từ tenant không được phép | `tenantId` trái authorization | Security incident/reject, không tự sửa tenant |
+| Valid and conforms to schema | `priceMinor = 1450000` | Process normally |
+| Legacy with deterministic rule | `price = "850000"` v1, unit verified | Migrate idempotently |
+| Missing optional field | Absent `tags` | Apply intentional default |
+| Missing required field | Absent `sku` | Quarantine or reject |
+| Uninferable type mismatch | `priceMinor = "unknown"` | Quarantine and fix at source |
+| Domain invalid | `stock = -1` | Reject, audit, investigate |
+| Record from unauthorized tenant | `tenantId` violates authorization | Security incident/reject; never auto-reassign tenant |
 
-### Khung xử lý mỗi record
+### Per-record processing frame
 
 ```java
 public enum ImportStatus {
@@ -1355,7 +1355,7 @@ public record ImportOutcome(
 ) {}
 ```
 
-Một converter/migration function chỉ trả success khi dữ liệu đã được **kiểm tra**; không âm thầm thay `null` bằng `0` nếu 0 là giá trị nghiệp vụ hợp lệ.
+A converter/migration function returns success only after **validating** the data; never silently replace `null` with `0` when `0` is a meaningful business value.
 
 ```text
 read raw record
@@ -1369,31 +1369,31 @@ read raw record
     +-- authorization mismatch -> reject + security audit
 ```
 
-### DLQ/quarantine phải được bảo vệ
+### DLQ/quarantine must be secured
 
-DLQ có thể lưu payload chứa dữ liệu khách hàng. Cần tách quyền truy cập, TTL/retention và chính sách mask phù hợp. Không đưa raw document vào log/ticket không giới hạn hoặc để một người dùng đầu cuối có thể đọc qua mã lỗi.
+A DLQ may store payloads containing customer data. Enforce separate access controls, TTL/retention, and masking policies. Never dump raw documents into unrestricted logs/tickets or let end users inspect them through error codes.
 
-Một record bị từ chối không nên tự động bị xóa khỏi nguồn khi chưa có bằng chứng xử lý an toàn. Với import queue, phải xác định semantics ack/retry để record corrupt không làm vòng lặp retry vô hạn.
+Rejected records should not be deleted automatically from the source before safe handling is confirmed. On import queues, define ack/retry semantics so corrupt records never spin in infinite retry loops.
 
-## 22. Quan sát và chẩn đoán dữ liệu lỗi trong production
+## 22. Observing and Diagnosing Broken Data in Production
 
-### Metrics nên có
+### Recommended metrics
 
-| Metric đề xuất | Ý nghĩa |
+| Suggested metric | Meaning |
 | --- | --- |
-| `document_decode_error_total` | SDK/serializer không thể giải mã payload |
-| `document_mapping_error_total` | Converter/constructor/property mapping thất bại |
-| `document_validation_error_total` | Domain validation thất bại |
-| `document_schema_version_count` | Phân bố document theo schemaVersion |
-| `migration_failure_total` | Số record không thể nâng schema |
-| `quarantine_backlog` | Số record chờ xử lý |
-| `document_repair_success_total` | Số record sửa thành công có kiểm chứng |
-| `query_projection_error_total` | Kết quả SQL++ không khớp DTO/entity contract |
-| `custom_converter_failure_total` | Lỗi converter tùy biến |
+| `document_decode_error_total` | SDK/serializer failed to decode payload |
+| `document_mapping_error_total` | Converter/constructor/property mapping failed |
+| `document_validation_error_total` | Domain validation failed |
+| `document_schema_version_count` | Document distribution by schemaVersion |
+| `migration_failure_total` | Records that failed schema upgrade |
+| `quarantine_backlog` | Records awaiting remediation |
+| `document_repair_success_total` | Records verified and successfully repaired |
+| `query_projection_error_total` | SQL++ result mismatched DTO/entity contract |
+| `custom_converter_failure_total` | Custom converter failure |
 
-Đây là **tên metric đề xuất**, không phải metric có sẵn mặc định trong Couchbase SDK/Spring Boot. Không dùng raw document ID, SKU, tenantId hoặc full exception message làm **label** vì cardinality và nguy cơ dữ liệu nhạy cảm.
+These are **suggested metric names**, not defaults built into the Couchbase SDK/Spring Boot. Never put raw document IDs, SKUs, `tenantId`s, or full exception messages in **labels** due to cardinality and sensitive-data risks.
 
-### Log chẩn đoán tối thiểu
+### Minimum diagnostic log
 
 ```text
 traceId       = 85c0...
@@ -1406,40 +1406,40 @@ documentRef   = hash-or-redacted-id
 status        = investigation_required
 ```
 
-Một exception có thể chứa field value trong message; không mặc định log `ex.getMessage()` hoặc toàn bộ `ErrorContext` ở production. Ghi **loại lỗi**, tên field/path công khai, schemaVersion, trace ID và reference đã mask/hashed để tra ngược qua quy trình được cấp quyền.
+An exception message can embed field values; never blindly log `ex.getMessage()` or full `ErrorContext` in production. Record **error category**, public field/path name, `schemaVersion`, trace ID, and a masked/hashed reference traceable via authorized tooling.
 
-### Giữ `cause` nhưng kiểm soát quyền đọc
+### Preserve `cause` while restricting read access
 
 ```java
 try {
     return productRepository.findById(id).orElseThrow();
 } catch (RuntimeException ex) {
-    // Chỉ minh họa một adapter đã nhận diện đây là lỗi mapping.
+    // Illustrates only an adapter that already identified a mapping failure.
     throw new CorruptProductDocumentException(
         "Stored Product mapping failed", ex
     );
 }
 ```
 
-**Đừng dùng catch rộng này nguyên vẹn trong ứng dụng**: `findById` có thể ném timeout, auth error hoặc những lỗi lập trình khác, không phải tất cả đều là corrupt document. Trước khi bọc, cần phân loại exception/cause chain và xác định ngữ cảnh. `cause` chỉ nên được log ở kênh nội bộ có kiểm soát; response HTTP dùng message public.
+**Never copy this broad catch verbatim into an application**: `findById` can throw timeouts, auth errors, or programming bugs—not all of which are corrupt documents. Classify the exception/cause chain and context before wrapping. `cause` belongs only in controlled internal logs; HTTP responses use public messages.
 
-### Quy trình phân loại 7 bước
+### 7-step triage workflow
 
-1. **Nguồn:** ID, bucket/scope/collection nào? Raw document còn tồn tại không?
-2. **Decode:** SDK có đọc được `JsonObject` hay payload không phải JSON?
-3. **Schema:** `schemaVersion`, type key, `@Field` và alias có đúng không?
-4. **Mapping:** constructor, property, generic collection và custom converter có phù hợp không?
-5. **Domain:** entity đã tạo có hợp lệ về tiền, stock, status, tenant không?
-6. **Projection:** nếu qua SQL++, query có trả ID/CAS/alias và type filter đúng không?
-7. **Biện pháp:** sửa nguồn, migration, quarantine, rollback deployment hay thay converter — có test/metric theo dõi chưa?
+1. **Source:** which ID, bucket/scope/collection? Does the raw document still exist?
+2. **Decode:** can the SDK read a `JsonObject`, or is the payload non-JSON?
+3. **Schema:** are `schemaVersion`, type key, `@Field`, and aliases right?
+4. **Mapping:** do constructors, properties, generic collections, and custom converters match?
+5. **Domain:** is the constructed entity valid on price, stock, status, and tenant?
+6. **Projection:** if via SQL++, does the query return ID/CAS/aliases and the right type filter?
+7. **Action:** source repair, migration, quarantine, deployment rollback, or converter fix—with tests and monitoring in place?
 
-Nếu SDK đọc raw OK, không cần tăng timeout hoặc tạo index chỉ để sửa lỗi constructor. Nếu Repository trả danh sách rỗng vì type discriminator không khớp, cũng không thể chứng minh conversion không hoạt động bằng một stack trace không tồn tại.
+If SDK raw reads work fine, raising timeouts or adding indexes will not fix a constructor bug. If the Repository returns an empty list because the type discriminator mismatches, you will not see a conversion stack trace either.
 
-## 23. Kiểm thử converter, schema và data quality
+## 23. Testing Converters, Schemas, and Data Quality
 
-Nên kết hợp **unit tests cho logic conversion/validation** và **integration tests thật với mapping Spring Data Couchbase**, vì mocking không chứng minh Spring Data đã đăng ký converter đúng vào pipeline.
+Combine **unit tests for conversion/validation logic** with **real Spring Data Couchbase mapping integration tests**, because mocking does not verify that Spring Data registered your converters into the pipeline.
 
-### Unit test cho value object
+### Unit test for a value object
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1462,7 +1462,7 @@ class ProductCodeTest {
 }
 ```
 
-### Unit test cho hai hướng converter
+### Bidirectional converter unit test
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1495,7 +1495,7 @@ class ProductCodeConverterTest {
 }
 ```
 
-### Unit test schema migration
+### Schema migration unit test
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1536,58 +1536,58 @@ class ProductMigrationTest {
 }
 ```
 
-### Integration tests với Couchbase
+### Integration tests with Couchbase
 
-1. Ghi Product v2 bằng Repository, đọc lại, đối chiếu field name, type alias, ID/CAS.
-2. Ghi raw JSON legacy v1 vào **collection test**, đọc bằng SDK, thử mapping Repository; xác minh hành vi được thiết kế.
-3. Chạy migration v1→v2 với CAS, đọc lại bằng Repository; xác minh cả số và schemaVersion.
-4. Thử `priceMinor = "không-rõ"` và kiểm tra lỗi không bị biến thành `Optional.empty()` hoặc HTTP `404`.
-5. Thử `priceMinor = -1` và kiểm tra validation domain được kích hoạt ở đúng ranh giới.
-6. Kiểm tra `@Field("priceMinor")` tương ứng JSON field; kiểm tra v1 không tự đổi tên.
-7. Thử JSON thiếu `tags`, thiếu `priceMinor`, `priceMinor:null` và nested `specs` sai kiểu.
-8. Thử unknown enum, unknown `_class` và dữ liệu không có discriminator theo policy đã thống nhất.
-9. Test `@Query` có `#{#n1ql.selectEntity}` so với DTO projection chỉ có `sku`.
-10. Test ngày giờ trên hai môi trường timezone khác nhau nếu có custom time conversion.
-11. Đảm bảo raw SDK writer không bypass validation ngoài ý muốn tại ingress.
-12. Test rollback sau lỗi converter để không bị ghi đè document cũ; kiểm chứng TTL/CAS sau migration.
+1. Write a v2 Product via Repository, read it back, verify field names, type alias, and ID/CAS.
+2. Write raw legacy v1 JSON into a **test collection**, read via SDK, attempt Repository mapping, and verify designed behavior.
+3. Run v1→v2 migration with CAS, read back via Repository, verify both numeric values and `schemaVersion`.
+4. Test `priceMinor = "unknown"` and confirm the error is not turned into `Optional.empty()` or HTTP `404`.
+5. Test `priceMinor = -1` and confirm domain validation fires at the right boundary.
+6. Verify `@Field("priceMinor")` matches the JSON field and confirm v1 does not rename itself.
+7. Test JSON missing `tags`, missing `priceMinor`, `priceMinor: null`, and wrongly typed nested `specs`.
+8. Test unknown enums, unknown `_class`, and documents lacking a discriminator per agreed policy.
+9. Test `@Query` with `#{#n1ql.selectEntity}` against DTO projections selecting only `sku`.
+10. Test timestamps across two distinct timezone environments if custom time conversion is used.
+11. Confirm raw SDK writers cannot inadvertently bypass ingress validation.
+12. Test rollback after converter errors so old documents are not overwritten; verify TTL/CAS after migration.
 
-**Đây là danh sách bài thực hành đề xuất, không phải kết quả kiểm thử đã chạy trong bước viết nội dung.**
+**This is a suggested practice checklist, not test results executed while writing this guide.**
 
-## 24. Bài thực hành có đáp án
+## 24. Hands-On Exercises with Answers
 
-Các bài dùng dữ liệu mẫu `KB-101`, `KB-OLD`, `MS-BAD` và `HS-INVALID` từ phần 2. Khi phải chạy các ví dụ ghi dữ liệu, hãy dùng **collection lab riêng**. Kết quả trong đáp án là suy luận từ dữ liệu được mô tả, không phải kết quả thử trên Couchbase production.
+Exercises use sample records `KB-101`, `KB-OLD`, `MS-BAD`, and `HS-INVALID` from section 2. When running write exercises, use an **isolated lab collection**. Outcomes in the answers are deduced from the described data, not executed against production Couchbase.
 
-### Bài 1 — Phân loại lỗi trong ba document
+### Exercise 1 — Classify errors across three documents
 
-**Yêu cầu:** Phân loại `KB-OLD`, `MS-BAD` và `HS-INVALID` theo schema/type/domain.
+**Requirement:** Classify `KB-OLD`, `MS-BAD`, and `HS-INVALID` by schema/type/domain.
 
-**Đáp án:**
+**Answer:**
 
-| Document | Vấn đề chính | Hành động |
+| Document | Primary issue | Action |
 | --- | --- | --- |
-| `KB-OLD` | Legacy schema v1, tên field và kiểu lưu khác v2 | Migration khi đã xác nhận unit |
-| `MS-BAD` | Field `priceMinor`/`stock` có chuỗi không thể chuyển thành số hợp lệ | Quarantine/repair; không tự gán 0 |
-| `HS-INVALID` | JSON number hợp lệ nhưng giá và tồn kho âm | Domain validation, sửa nguồn |
+| `KB-OLD` | Legacy schema v1; field name and stored type differ from v2 | Migrate after confirming currency unit |
+| `MS-BAD` | `priceMinor`/`stock` contain strings unconvertible to valid numbers | Quarantine/repair; never default to 0 |
+| `HS-INVALID` | Valid JSON numbers, yet price and stock are negative | Domain validation; fix at source |
 
-`HS-INVALID` không bắt buộc phải ném conversion exception: `-50000L` ánh xạ được thành `Long` nhưng vẫn vi phạm invariant.
+`HS-INVALID` does not necessarily throw a conversion exception: `-50000L` maps cleanly to `Long` yet still violates invariants.
 
-### Bài 2 — `@Field` có phải migration không?
+### Exercise 2 — Is `@Field` a migration?
 
-**Đầu bài:** Entity đổi property `price` thành `priceInMinorUnits` và đặt `@Field("priceMinor")`. Document cũ vẫn có `"price": "850000"`.
+**Prompt:** An entity renames `price` to `priceInMinorUnits` with `@Field("priceMinor")`. Old documents still have `"price": "850000"`.
 
-**Đáp án:** `@Field("priceMinor")` chỉ đổi **tên field JSON mà property hiện tại trỏ tới**, không chuyển đổi field v1. Cần migration hoặc adapter đọc v1 có kiểm chứng. Nếu property kiểu `Long` nhận `null` do field mới missing, không được mặc định giá 0 và lưu lại như dữ liệu đúng.
+**Answer:** `@Field("priceMinor")` only changes **which JSON field the Java property targets**; it does not convert the v1 field. You need a migration or a verified v1 adapter. If a `Long` property becomes `null` because the new field is missing, never default it to 0 and save it back as valid data.
 
-### Bài 3 — SDK đọc được nhưng Repository thất bại
+### Exercise 3 — SDK reads cleanly while Repository fails
 
-**Đầu bài:** `products.get("product::MS-BAD").contentAsObject()` thành công, nhưng `repository.findById("product::MS-BAD")` lỗi.
+**Prompt:** `products.get("product::MS-BAD").contentAsObject()` succeeds, yet `repository.findById("product::MS-BAD")` fails.
 
-**Đáp án:** SDK mới giải mã JSON object; Repository phải map `priceMinor` sang `Long` và `stock` sang `Integer`. Các giá trị chuỗi `"không-rõ"` và `"rất-nhiều"` có thể khiến converter thất bại. Cần phân loại **lỗi mapping/conversion**, không báo key không tồn tại hoặc lỗi Query Service nếu không có bằng chứng.
+**Answer:** The SDK only decoded the JSON object; the Repository must map `priceMinor` to `Long` and `stock` to `Integer`. String values `"unknown"` and `"many"` cause converter failures. Classify this as a **mapping/conversion error**, not key-not-found or a Query Service error without evidence.
 
-### Bài 4 — JSON `NULL` khác `MISSING`
+### Exercise 4 — JSON `NULL` vs. `MISSING`
 
-**Yêu cầu:** Tìm các Product có field `discount` là JSON null và các Product không có field `discount` bằng SQL++.
+**Requirement:** Find Products where `discount` is JSON null and Products lacking the `discount` field using SQL++.
 
-**Đáp án:**
+**Answer:**
 
 ```sql
 SELECT META(p).id AS documentId
@@ -1601,53 +1601,53 @@ FROM `catalog`.`commerce`.`products` AS p
 WHERE p.discount IS MISSING;
 ```
 
-Hai phép kiểm tra có tập kết quả khác nhau. Trong Java, một property `Long` có thể đều là `null` nên không bảo tồn khác biệt ấy nếu mapper không có cơ chế bổ sung.
+The two predicates return different result sets. In Java, a `Long` property may receive `null` in both cases, losing the distinction unless the mapper adds extra tracking.
 
-### Bài 5 — Tại sao primitive `long` gây hiểu nhầm?
+### Exercise 5 — Why is primitive `long` misleading?
 
-**Đầu bài:** Entity định nghĩa `private long priceMinor`. Document v1 không có field mới này. Tại sao nguy hiểm?
+**Prompt:** An entity declares `private long priceMinor`. v1 documents lack this new field. Why is this dangerous?
 
-**Đáp án:** Một đường mapping có thể để primitive ở mặc định `0` hoặc constructor không nhận được giá trị như mong muốn; tùy cách instantiation có thể còn lỗi. Trong mọi trường hợp, không được cho rằng `0` là giá thật. Với schema cần phân biệt “chưa biết” và “miễn phí”, dùng kiểu có khả năng biểu đạt missing như `Long`, sau đó validation/migration rõ ràng.
+**Answer:** One mapping path may leave the primitive at default `0` or fail constructor binding depending on instantiation mechanics. Either way, `0` must never be treated as a real price. For schemas needing to separate "unknown" from "free", use a missing-capable type like `Long` paired with explicit validation/migration.
 
-### Bài 6 — Dữ liệu legacy enum
+### Exercise 6 — Legacy enum values
 
-**Đầu bài:** Java enum mới có `DRAFT/ACTIVE/ARCHIVED` nhưng document cũ ghi `"PUBLISHED"`.
+**Prompt:** The new Java enum has `DRAFT/ACTIVE/ARCHIVED`, while old documents store `"PUBLISHED"`.
 
-**Đáp án:** Nếu business xác nhận `PUBLISHED` tương đương `ACTIVE`, migrate giá trị có kiểm soát. Nếu chưa chắc, quarantine/tham khảo owner domain. Không mặc định mọi enum lạ thành ACTIVE vì có thể đưa sản phẩm không được phép bán trở lại trang web.
+**Answer:** If business confirms `PUBLISHED` equals `ACTIVE`, migrate values in a controlled rollout. If uncertain, quarantine or consult the domain owner. Never default every unfamiliar enum to `ACTIVE`, which could re-list unsellable products on the storefront.
 
-### Bài 7 — Chọn converter có phạm vi hợp lý
+### Exercise 7 — Scoping converters properly
 
-**Yêu cầu:** Ứng dụng cần ánh xạ `sku` từ JSON string thành `ProductCode`. Có nên tạo `Converter<String, Long>` toàn cục để đồng thời sửa field `price` cũ?
+**Requirement:** The application needs to map `sku` from JSON string to `ProductCode`. Should we add a global `Converter<String, Long>` to fix legacy `price` simultaneously?
 
-**Đáp án:** Không. Tạo cặp `Converter<String, ProductCode>` và `Converter<ProductCode, String>` có `@ReadingConverter`/`@WritingConverter`, đăng ký với `CouchbaseCustomConversions` theo hook phiên bản. Với giá legacy, dùng migration theo schemaVersion để tránh ảnh hưởng những field String→Long không liên quan.
+**Answer:** No. Create a dedicated `Converter<String, ProductCode>` and `Converter<ProductCode, String>` pair with `@ReadingConverter`/`@WritingConverter`, registered via `CouchbaseCustomConversions` using your version's hook. For legacy prices, run a `schemaVersion`-driven migration so unrelated `String→Long` fields remain unaffected.
 
-### Bài 8 — Constructor bắt lỗi từ dữ liệu DB
+### Exercise 8 — Constructor catching errors from DB data
 
-**Đầu bài:** Record `ProductSummary` ném `IllegalArgumentException` khi `priceMinor < 0`. Controller GET nhận `MappingInstantiationException` sau khi đọc dữ liệu `HS-INVALID`.
+**Prompt:** Record `ProductSummary` throws `IllegalArgumentException` when `priceMinor < 0`. A GET controller receives `MappingInstantiationException` after reading `HS-INVALID`.
 
-**Đáp án:** Lỗi phát sinh khi Spring Data dựng object từ **document đã lưu**, không phải vì request GET gửi giá âm. Phân loại lỗi đọc dữ liệu/constructor, giữ cause nội bộ và trả lỗi API an toàn; không chuyển thành `400` của người đang GET.
+**Answer:** The error arose while Spring Data materialized an object from a **stored document**, not because the GET request sent a negative price. Classify it as a stored-data/constructor error, keep `cause` internal, and return a safe API error—never a `400` against the GET caller.
 
-### Bài 9 — Vấn đề khi `SELECT *` map thành entity
+### Exercise 9 — Problem when mapping `SELECT *` to entities
 
-**Đầu bài:** `@Query("SELECT p.sku, p.priceMinor FROM ...")` trả `List<Product>`, sau đó gọi `save` trên một Product thiếu `@Id`/CAS.
+**Prompt:** `@Query("SELECT p.sku, p.priceMinor FROM ...")` returns `List<Product>`, and `save` is later called on a `Product` missing `@Id`/CAS.
 
-**Đáp án:** Phép chiếu chưa đủ metadata cho full entity. Dùng `#{#n1ql.selectEntity}` với `#{#n1ql.filter}` khi muốn ánh xạ entity, hoặc DTO/projection chỉ chứa những field UI cần. Không đem partial DTO trở lại `save` như một entity đầy đủ.
+**Answer:** The projection lacks metadata required for a full entity. Use `#{#n1ql.selectEntity}` with `#{#n1ql.filter}` when mapping full entities, or use a DTO/projection with only the fields the UI needs. Never pass a partial DTO back into `save` as a full entity.
 
-### Bài 10 — Type discriminator không khớp
+### Exercise 10 — Type discriminator mismatch
 
-**Đầu bài:** Workbench `SELECT` thấy document, nhưng `@Query` với `#{#n1ql.filter}` không trả hàng.
+**Prompt:** Workbench `SELECT` sees the document, yet `@Query` with `#{#n1ql.filter}` returns no rows.
 
-**Đáp án:** Kiểm tra `_class`/type key theo converter, `@TypeAlias`, dữ liệu được tạo bằng SDK, keyspace và scan consistency. Đây có thể là **filter không khớp**, không phải converter crash. Không bỏ discriminator nếu collection có nhiều entity.
+**Answer:** Inspect `_class`/configured type key, `@TypeAlias`, documents inserted via SDK, keyspace, and scan consistency. This is likely a **filter mismatch**, not a converter crash. Do not drop the discriminator if multiple entity types share the collection.
 
-### Bài 11 — Validation ở đâu?
+### Exercise 11 — Where should validation live?
 
-**Đầu bài:** Controller dùng `@Valid` trên `CreateProductRequest`, nhưng một batch job dùng SDK vẫn ghi `priceMinor = -50000` vào collection.
+**Prompt:** The controller places `@Valid` on `CreateProductRequest`, yet a batch job using the SDK still writes `priceMinor = -50000` into the collection.
 
-**Đáp án:** `@Valid` ở controller không tự bảo vệ SDK writer. Cần validator chung cho các nguồn, schema contract, gateway hoặc check tại worker import. Nếu batch thực hiện SQL++ DML, nó cũng phải giữ invariant và tenant/quyền tương ứng.
+**Answer:** Controller `@Valid` does not protect SDK writers. Establish shared validators, schema contracts, gateways, or import-worker checks across all writers. If batches run SQL++ DML, enforce invariants and tenant/permission checks there as well.
 
-### Bài 12 — Không âm thầm thay giá lỗi bằng 0
+### Exercise 12 — Never silently replace broken prices with 0
 
-**Đầu bài:** Migration gặp `"priceMinor":"không-rõ"` và lập trình viên đề xuất:
+**Prompt:** A migration hits `"priceMinor":"unknown"` and a developer proposes:
 
 ```java
 try {
@@ -1657,81 +1657,81 @@ try {
 }
 ```
 
-**Đáp án:** Cách đó **không an toàn về domain**: giá 0 có thể được hiểu là miễn phí, gây sai doanh thu. Nên từ chối có kiểm soát, ghi mã lỗi/record ref đã mask và chuyển sang quy trình repair. Chỉ chấp nhận fallback nếu business có quy tắc chính thức và có test.
+**Answer:** That is **domain-unsafe**: a price of 0 means free, causing revenue loss. Reject in a controlled way, log an error code and masked record reference, and route to a repair workflow. Allow fallbacks only under explicit, tested business rules.
 
-### Bài 13 — Thứ tự migration và CAS
+### Exercise 13 — Migration ordering and CAS
 
-**Yêu cầu:** Đang migrate `KB-OLD` từ v1 sang v2, đồng thời một nhân viên sửa document. Làm sao tránh ghi đè bản mới?
+**Prompt:** While migrating `KB-OLD` from v1 to v2, an employee edits the document concurrently. How do you avoid overwriting the newer edit?
 
-**Đáp án:** Đọc document cùng CAS, kiểm tra `schemaVersion`, tạo body v2 có đủ field, rồi replace bằng expected CAS. Nếu gặp `CasMismatchException`, đọc lại và đánh giá record đã migrate chưa, không upsert body v1 đã sửa sẵn. Giữ TTL theo chính sách và ghi nhận kết quả migration.
+**Answer:** Read the document with its CAS, verify `schemaVersion`, build the complete v2 body, and `replace` using expected CAS. On `CasMismatchException`, re-read and check if migration is still needed—never unconditionally upsert a prebuilt v1 body. Preserve TTL per policy and record migration outcomes.
 
-### Bài 14 — Timezone của createdAt
+### Exercise 14 — Timezone of `createdAt`
 
-**Đầu bài:** JSON `"2026-11-25T08:00:00"` không có offset, nhưng converter coi là giờ địa phương trên mỗi server.
+**Prompt:** JSON `"2026-11-25T08:00:00"` lacks an offset, and the converter interprets it as local time on each server.
 
-**Đáp án:** Cùng chuỗi có thể biểu diễn instant khác nhau tùy timezone hệ thống. Cần chuẩn hóa UTC `Instant`/ISO 8601 có `Z` hoặc epoch timestamp, tách lịch hẹn giờ địa phương nếu có. Test converter khi JVM chạy ở ít nhất hai timezone.
+**Answer:** The same string can represent different instants depending on host timezone. Standardize on UTC `Instant`/ISO 8601 with `Z` or epoch timestamps, keeping local wall-clock schedules separate where needed. Test the converter with the JVM running in at least two timezones.
 
-### Bài 15 — Reactive pipeline làm mất lỗi dữ liệu
+### Exercise 15 — Reactive pipeline dropping data errors
 
-**Đầu bài:**
+**Prompt:**
 
 ```java
 return reactiveProductRepository.findById(id)
     .onErrorResume(ex -> Mono.empty());
 ```
 
-**Đáp án:** Code nuốt cả conversion failure thành empty. Phải phân biệt **`Mono.empty()` là không có document** và **`Mono.error(...)` là lỗi đọc/mapping**. Dùng `switchIfEmpty` cho not found, `doOnError`/`onErrorMap` cho các nhóm lỗi xác định; không coi mọi lỗi là absent.
+**Answer:** The code swallows conversion failures as empty. Distinguish **`Mono.empty()` (document absent)** from **`Mono.error(...)` (read/mapping failure)**. Use `switchIfEmpty` for not found and `doOnError`/`onErrorMap` for defined error groups; never convert arbitrary errors into empty.
 
-### Bài 16 — Phân loại HTTP status
+### Exercise 16 — Classifying HTTP statuses
 
-**Đầu bài:** Cùng API `GET /products/{id}`, một request ID không có, một request document có nhưng `priceMinor = "không-rõ"`.
+**Prompt:** On `GET /products/{id}`, one request supplies a missing ID, while another hits an existing document with `"priceMinor": "unknown"`.
 
-**Đáp án:** ID thiếu có thể trả `404` theo contract. Document tồn tại nhưng converter không đọc được là **lỗi dữ liệu nội bộ**, thường trả `5xx` với mã lỗi/trace ID an toàn, không phải `404` hoặc `400` do caller không cung cấp dữ liệu sai.
+**Answer:** Missing ID returns `404` per contract. An existing document that fails conversion is an **internal data error**, typically returning `5xx` with a safe error code/trace ID—not `404` or `400`, since the caller supplied valid parameters.
 
-### Bài 17 — Test double khác integration test
+### Exercise 17 — Test doubles vs. integration tests
 
-**Đầu bài:** Mockito test làm `ProductCodeReadConverter.convert("KB-101")` thành công. Nhóm kết luận Repository đã map đúng field `sku`.
+**Prompt:** A Mockito test verifies `ProductCodeReadConverter.convert("KB-101")` succeeds. The team concludes the Repository now maps `sku` properly.
 
-**Đáp án:** Chưa đủ. Unit test chỉ kiểm tra hàm converter, không xác nhận nó đã được đăng ký vào `MappingCouchbaseConverter`, được gọi ở field tương ứng hoặc query trả đúng shape. Cần integration test với entity và JSON body thật trong collection test.
+**Answer:** Insufficient. That unit test only exercises the converter method; it does not prove registration in `MappingCouchbaseConverter`, field binding, or query result shapes. Add an integration test using real entities and JSON bodies in a test collection.
 
-### Bài 18 — Có nên tự sửa JSON trong GET?
+### Exercise 18 — Should GET auto-repair JSON?
 
-**Đầu bài:** GET một Product v1, service nhận ra `price` cũ rồi tự gọi `upsert` body v2, không dùng CAS.
+**Prompt:** On `GET` of a v1 Product, the service spots legacy `price` and calls `upsert` with a v2 body without CAS.
 
-**Đáp án:** Có thể ghi đè thay đổi concurrent, làm đổi TTL hoặc gây side effect bất ngờ trong đường đọc. Nếu cần lazy migration, phải có policy rõ, CAS/expiry hợp lệ, observability và idempotency; thường batch migration riêng dễ kiểm soát hơn. Đường GET không nên âm thầm ghi.
+**Answer:** This can overwrite concurrent updates, alter TTL, or introduce unexpected side effects on a read path. If lazy migration is ever required, govern it with explicit policy, valid CAS/expiry preservation, observability, and idempotency; dedicated batch migrations are usually far easier to control. `GET` should not silently mutate data.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-1. **SDK đọc `JsonObject` được có chứng minh `Product` mapper thành công không?** Không.
-2. **JSON field âm `-1` có luôn gây conversion failure với `Long` không?** Không; có thể map được nhưng sai domain.
-3. **`@Field("priceMinor")` có đọc trường `price` cũ không?** Không tự động.
-4. **`@TypeAlias` dùng để làm gì?** Cung cấp alias type cho mapping discriminator theo cấu hình Spring Data.
-5. **Discriminator có thay authorization tenant không?** Không.
-6. **`@Id` có phải field JSON `id` không?** Không nhất thiết; nó ánh xạ document key.
-7. **`@Version` đại diện gì trong Couchbase?** Metadata CAS cho optimistic locking.
-8. **Vì sao `SELECT p.sku` không đủ để dựng full entity?** Có thể thiếu metadata ID/CAS và field cần thiết.
-9. **`MappingInstantiationException` thường liên quan điều gì?** Không thể tạo entity bằng constructor/factory đã chọn.
-10. **`ConversionFailedException` chứng minh dữ liệu HTTP sai không?** Không; cần biết nó xuất phát từ API ingress hay stored DB.
-11. **Vì sao nên phân biệt `NULL` và `MISSING`?** Một field tồn tại-null khác field không có; logic domain/SQL++ có thể khác.
-12. **Dùng `long` thay `Long` có rủi ro gì?** Có thể che missing thành giá trị mặc định 0 hoặc gây constructor error.
-13. **String `"850000"` có luôn tự chuyển đúng thành số tiền không?** Không; còn schema, unit và converter.
-14. **Tại sao enum lạ không nên mặc định ACTIVE?** Có thể mở quyền bán hàng trái business rules.
-15. **`@ReadingConverter` và `@WritingConverter` giải quyết gì?** Chỉ rõ hướng chuyển đổi trong hệ thống custom conversions.
-16. **Định nghĩa converter class có tự đăng ký vào Spring Data không?** Không; cần cấu hình custom conversions.
-17. **Bean Validation ở HTTP có tự áp dụng cho SDK writer không?** Không.
-18. **Quy trình migration nên dùng CAS khi nào?** Khi có thể có writer khác thay document trong lúc migration.
-19. **Retry cùng query có sửa được document hỏng deterministic không?** Không, trừ khi source được sửa.
-20. **Dùng `onErrorResume(... Mono.empty())` cho mọi lỗi reactive có đúng không?** Không.
-21. **Cùng JSON có thể được Jackson SDK và Spring Data mapper hiểu khác nhau không?** Có.
-22. **Tại sao không log raw field value khi converter lỗi?** Có thể chứa dữ liệu nhạy cảm và làm lộ thông tin.
-23. **Đổi `@Field`/constructor có tự migrate document không?** Không.
-24. **SQL++ `UPDATE` có tự chạy Spring Data BeforeConvertCallback không?** Không.
+1. **Does SDK reading a `JsonObject` prove `Product` mapping will succeed?** No.
+2. **Does a negative JSON number `-1` always fail `Long` conversion?** No; it may map cleanly yet violate domain rules.
+3. **Does `@Field("priceMinor")` read a legacy `price` field?** Not automatically.
+4. **What is `@TypeAlias` used for?** Providing a type alias for the discriminator per Spring Data configuration.
+5. **Does the discriminator replace tenant authorization?** No.
+6. **Is `@Id` stored as a JSON `id` field?** Not necessarily; it maps to the document key.
+7. **What does `@Version` represent in Couchbase?** CAS metadata for optimistic locking.
+8. **Why is `SELECT p.sku` insufficient to hydrate a full entity?** It may lack ID/CAS metadata and required fields.
+9. **What does `MappingInstantiationException` typically indicate?** Failure to construct an entity via the selected constructor/factory.
+10. **Does `ConversionFailedException` prove HTTP input was bad?** No; check whether it occurred on API ingress or stored DB reads.
+11. **Why distinguish `NULL` from `MISSING`?** A field present with `null` differs from an absent field; domain and SQL++ logic can diverge.
+12. **What risk comes from using `long` instead of `Long`?** It can mask missing fields as default `0` or cause constructor errors.
+13. **Will string `"850000"` always convert reliably into money?** No; schema, currency units, and converters matter.
+14. **Why not default unknown enums to `ACTIVE`?** It may reactivate unsellable products against business rules.
+15. **What do `@ReadingConverter` and `@WritingConverter` clarify?** Conversion direction in the custom conversions system.
+16. **Does defining a converter class automatically register it with Spring Data?** No; configure it in custom conversions.
+17. **Does HTTP Bean Validation protect raw SDK writers?** No.
+18. **When should a migration use CAS?** Whenever other writers might modify documents during migration.
+19. **Will retrying the same query fix a deterministically corrupt document?** No, unless the source data is repaired.
+20. **Is `onErrorResume(... Mono.empty())` safe for all reactive errors?** No.
+21. **Can the Jackson SDK serializer and Spring Data mapper interpret the same JSON differently?** Yes.
+22. **Why avoid logging raw field values on converter errors?** They may contain sensitive data and leak information.
+23. **Does changing `@Field`/constructors migrate existing documents?** No.
+24. **Does SQL++ `UPDATE` trigger Spring Data `BeforeConvertCallback`?** No.
 
-## 26. Ca lỗi tổng hợp: đổi tên field giá làm dữ liệu legacy thành “miễn phí”
+## 26. Comprehensive Case Study: Renaming a Price Field Turned Legacy Products "Free"
 
-### Trước khi thay schema
+### Before the schema change
 
-Phiên bản v1 lưu Product:
+Version v1 stored Products as:
 
 ```json
 {
@@ -1743,89 +1743,89 @@ Phiên bản v1 lưu Product:
 }
 ```
 
-Phiên bản v2 đổi property Java từ `String price` sang:
+Version v2 changed the Java property from `String price` to:
 
 ```java
 @Field("priceMinor")
 private Long priceInMinorUnits;
 ```
 
-Nhóm phát triển giả định Spring Data tự chuyển chuỗi giá legacy, nhưng thực tế JSON v1 **không có field `priceMinor`**. Mapper có thể gán property mới `null`. Service lại có code:
+The team assumed Spring Data would automatically convert the legacy price string, yet v1 JSON **lacked `priceMinor`**. The mapper left the new property `null`. Meanwhile, the service contained:
 
 ```java
-// Mẫu phản diện: che missing bằng giá miễn phí.
+// Anti-pattern: masking missing data with a free price.
 long amount = product.getPriceInMinorUnits() == null
     ? 0L
     : product.getPriceInMinorUnits();
 ```
 
-API hiển thị sản phẩm cũ với giá 0 đồng. Nếu một quy trình `save` entity sau khi cập nhật tên, body mới còn có nguy cơ ghi lại field `priceMinor` sai và bỏ mất biểu diễn legacy theo converter, làm dữ liệu càng khó khôi phục.
+The API listed legacy products at 0 VND. Worse, if a workflow later called `save` after editing the product name, the new body risked persisting an invalid `priceMinor` while dropping the legacy representation per converter behavior, making recovery even harder.
 
-### Nguyên nhân gốc
+### Root causes
 
-| Nhận định sai | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| `@Field` là công cụ đổi schema | Nó đổi mapping tên field, không di chuyển/convert data |
-| `null` nghĩa là giá 0 | `null` có thể nghĩa là field thiếu hoặc unknown |
-| Đọc được entity nghĩa là dữ liệu hợp lệ | Validation không tự chạy ở mọi đường đọc |
-| Retry sẽ chữa lỗi | Schema mismatch vẫn lặp khi đọc cùng document |
-| `upsert` giúp sửa nhanh | Có thể ghi đè body/TTL và mất dữ liệu legacy |
+| `@Field` is a schema migration tool | It remaps field names; it does not move or convert data |
+| `null` means price 0 | `null` can mean missing or unknown |
+| Entity read succeeded means data is valid | Validation does not run automatically on every read path |
+| Retries will fix it | Schema mismatches repeat on every read of the same document |
+| `upsert` offers a quick fix | It can overwrite bodies/TTL and destroy legacy data |
 
-### Cách xử lý đúng
+### Proper remediation
 
-1. **Dừng hiển thị giá 0 theo fallback thiếu cơ sở**, nếu giá là field bắt buộc.
-2. **Phân loại schemaVersion**: document v1 đọc bằng adapter/migration đã định nghĩa, v2 đọc qua entity mới.
-3. Xác minh unit của field `price` v1, quy tắc parse và overflow/rounding.
-4. Migrate v1→v2 với **CAS**, không ghi đè writer concurrent; bảo toàn TTL theo chính sách.
-5. Từ chối hoặc quarantine những giá trị như `"không-rõ"`, không tự sửa thành 0.
-6. Test bằng cả KV SDK, Spring Data Repository, `@Query` full entity và DTO.
-7. Monitor phân bố `schemaVersion`, mapping errors, conversion errors và backlog migration.
-8. Khi số document legacy về 0, mới cân nhắc xóa compatibility code theo kế hoạch rollout.
+1. **Stop displaying 0 via an unfounded fallback** when price is a required business field.
+2. **Branch on `schemaVersion`**: read v1 documents with an explicit adapter/migration, and v2 with the new entity.
+3. Verify the unit, parsing rules, and overflow/rounding rules for v1 `price`.
+4. Migrate v1→v2 using **CAS** to avoid overwriting concurrent writers, preserving TTL per policy.
+5. Reject or quarantine values like `"unknown"` instead of coercing them to 0.
+6. Test across KV SDK, Spring Data Repository, full-entity `@Query`, and DTO projections.
+7. Monitor `schemaVersion` distribution, mapping errors, conversion errors, and migration backlogs.
+8. Only remove compatibility code per rollout plan once legacy document counts reach 0.
 
-### Bất biến cần bảo vệ
+### Invariants to uphold
 
-- Giá sản phẩm không được âm hoặc không xác định tại nơi nghiệp vụ yêu cầu một giá chính xác.
-- Cập nhật schema không làm mất CAS/ID/tenant/type discriminator.
-- Không biến dữ liệu corrupt thành record hợp lệ giả tạo.
-- Không cho người dùng khác tenant truy cập giá trị chỉ vì type alias đúng.
-- Không chấp nhận migration “thành công” khi chỉ sửa được vài field mà vẫn thiếu giá trị bắt buộc.
+- Product price must never be negative or undefined where business logic requires a concrete price.
+- Schema updates must preserve CAS/ID/tenant/type discriminator.
+- Never coerce corrupt data into bogus valid records.
+- Never allow cross-tenant access merely because a type alias matches.
+- Never mark a migration "successful" when required fields remain missing.
 
-## 27. Checklist trước khi phát hành schema/converter mới
+## 27. Checklist Before Releasing a New Schema or Converter
 
-- [ ] Đã xác định **source of truth** của JSON field name/type và `schemaVersion`.
-- [ ] `@Field` mapping đúng tên JSON, không dựa vào tên Java suy đoán.
-- [ ] `@Id`/`@Version` được bảo toàn và có test CAS.
-- [ ] Type key/`@TypeAlias` của document legacy và v2 được kiểm tra.
-- [ ] Constructor/factory/record dùng được khi field optional thiếu/null.
-- [ ] Không dùng primitive default `0/false` để che field bắt buộc missing.
-- [ ] Enum legacy có bảng tương thích rõ hoặc bị quarantine.
-- [ ] Số tiền và timestamp có unit/zone được quy định cụ thể.
-- [ ] `@ReadingConverter`/`@WritingConverter` có tests hai chiều và được đăng ký thực tế.
-- [ ] Không đưa converter quá rộng như `String → Long` vào toàn bộ application mà chưa kiểm chứng.
-- [ ] Validation chạy ở HTTP, message consumer, batch và đường ghi cần thiết.
-- [ ] Raw SDK/SQL++ writer không bypass contract dữ liệu.
-- [ ] `@Query` full entity dùng phép chiếu ID/CAS đúng, DTO được map đúng result shape.
-- [ ] Có migration CAS, idempotency, TTL policy và rollback/reconciliation.
-- [ ] Có chiến lược xử lý document corrupt: reject/quarantine/repair, không ghi đè giá trị giả.
-- [ ] Reactive không biến mọi mapping error thành `Mono.empty()`.
-- [ ] HTTP trả mã lỗi công khai có ý nghĩa, không lộ stack/body/`ErrorContext`.
-- [ ] Metrics/log phân biệt decode, mapping, conversion và validation.
-- [ ] Unit tests và integration tests chạy trên đúng phiên bản Spring Data/Couchbase SDK được dùng.
+- [ ] Identify the **source of truth** for JSON field names/types and `schemaVersion`.
+- [ ] Verify `@Field` matches actual JSON names rather than guessing from Java names.
+- [ ] Preserve `@Id`/`@Version` and test CAS behavior.
+- [ ] Verify type keys/`@TypeAlias` across legacy and v2 documents.
+- [ ] Confirm constructors/factories/records handle missing or null optional fields.
+- [ ] Never use primitive defaults (`0`/`false`) to mask missing required fields.
+- [ ] Provide explicit compatibility tables or quarantine for legacy enums.
+- [ ] Standardize currency units and timestamp timezones.
+- [ ] Write bidirectional tests for `@ReadingConverter`/`@WritingConverter` and verify real registration.
+- [ ] Never register overly broad converters like `String → Long` globally without verification.
+- [ ] Run validation across HTTP, message consumers, batches, and write paths.
+- [ ] Ensure raw SDK/SQL++ writers cannot bypass data contracts.
+- [ ] Ensure `@Query` full-entity queries project ID/CAS properly and DTOs match result shapes.
+- [ ] Implement migrations with CAS, idempotency, TTL policies, and rollback/reconciliation.
+- [ ] Define handling for corrupt documents: reject/quarantine/repair, never overwrite with fake values.
+- [ ] Ensure reactive pipelines do not convert mapping errors into `Mono.empty()`.
+- [ ] Ensure HTTP returns meaningful public error codes without leaking stacks/bodies/`ErrorContext`.
+- [ ] Ensure metrics/logs separate decode, mapping, conversion, and validation failures.
+- [ ] Run unit tests and integration tests against the exact Spring Data/Couchbase SDK versions deployed.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Spring Data Couchbase — MappingCouchbaseConverter API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/convert/MappingCouchbaseConverter.html): đọc/ghi entity, type key, metadata mapping.
-- [Spring Data Couchbase — @Field API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/mapping/Field.html): ánh xạ tên JSON field khác tên property.
-- [Spring Data Couchbase — CouchbaseCustomConversions API](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/convert/CouchbaseCustomConversions.html): đăng ký converter kiểu domain.
+- [Spring Data Couchbase — MappingCouchbaseConverter API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/convert/MappingCouchbaseConverter.html): reading/writing entities, type keys, metadata mapping.
+- [Spring Data Couchbase — @Field API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/mapping/Field.html): mapping JSON field names that differ from property names.
+- [Spring Data Couchbase — CouchbaseCustomConversions API](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/convert/CouchbaseCustomConversions.html): registering domain type converters.
 - [Spring Data Commons — Custom Conversions](https://docs.spring.io/spring-data/couchbase/reference/data-commons/custom-conversions.html): `@ReadingConverter`, `@WritingConverter`, converter registration.
-- [Spring Data Commons — Object Mapping Fundamentals](https://docs.spring.io/spring-data/commons/reference/object-mapping.html): constructor, `@PersistenceCreator`, property population, Java records.
-- [Spring Data Commons — MappingInstantiationException API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/model/MappingInstantiationException.html): lỗi dựng entity.
-- [Spring Framework — ConverterNotFoundException API](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/core/convert/ConverterNotFoundException.html): lỗi không tìm thấy converter.
-- [Spring Data Couchbase — BeforeConvertCallback API](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/mapping/event/BeforeConvertCallback.html): callback trước khi chuyển entity để lưu.
-- [Couchbase Java SDK — KV Data Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): JsonObject/JsonArray, contentAs, get/replace và CAS.
-- [Couchbase Java SDK — Client Settings](https://docs.couchbase.com/java-sdk/current/ref/client-settings.html): serializer/transcoder và cấu hình SDK.
-- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html): query rows, parameters và consistency.
+- [Spring Data Commons — Object Mapping Fundamentals](https://docs.spring.io/spring-data/commons/reference/object-mapping.html): constructors, `@PersistenceCreator`, property population, Java records.
+- [Spring Data Commons — MappingInstantiationException API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/model/MappingInstantiationException.html): entity instantiation errors.
+- [Spring Framework — ConverterNotFoundException API](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/core/convert/ConverterNotFoundException.html): missing converter errors.
+- [Spring Data Couchbase — BeforeConvertCallback API](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/mapping/event/BeforeConvertCallback.html): callback before converting an entity for storage.
+- [Couchbase Java SDK — KV Data Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `JsonObject`/`JsonArray`, `contentAs`, `get`/`replace`, and CAS.
+- [Couchbase Java SDK — Client Settings](https://docs.couchbase.com/java-sdk/current/ref/client-settings.html): serializers/transcoders and SDK settings.
+- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html): query rows, parameters, and consistency.
 - [Project Reactor — Error Handling](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html): `Mono.empty`, `onError`, `onErrorResume`, `doOnError`.
-- [Spring Framework — Error Responses](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-rest-exceptions.html): `ProblemDetail` ở HTTP boundary.
+- [Spring Framework — Error Responses](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-rest-exceptions.html): `ProblemDetail` at the HTTP boundary.
 
-**Ghi nhớ:** Với Spring Data Couchbase, **một document có thể tồn tại và giải mã JSON thành công nhưng không ánh xạ được entity**, hoặc ánh xạ thành công nhưng vi phạm dữ liệu nghiệp vụ. `@Field` và `@TypeAlias` là metadata mapping, **không tự migration dữ liệu**. `MappingCouchbaseConverter`, custom converters và persistence constructors cần schema có kiểm chứng; `@Valid` ở HTTP không bảo vệ mọi SDK/SQL++ writer. Khi đọc document legacy hoặc corrupt, **phân loại đúng lỗi, giữ cause nội bộ, không gán giá trị mặc định sai, không nuốt reactive error thành empty**. Đổi schema bằng migration có kiểm soát CAS/TTL/idempotency và kiểm thử trọn đường KV, Repository, SQL++, reactive trước khi phát hành.
+**Key takeaway:** With Spring Data Couchbase, **a document can exist and decode as JSON cleanly yet still fail entity mapping**, or map cleanly yet violate business rules. `@Field` and `@TypeAlias` are mapping metadata, **not automatic data migrations**. `MappingCouchbaseConverter`, custom converters, and persistence constructors need verified schemas; HTTP `@Valid` does not guard raw SDK/SQL++ writers. When reading legacy or corrupt documents, **classify errors accurately, preserve `cause` internally, never substitute misleading defaults, and never swallow reactive errors into empty**. Evolve schemas through CAS/TTL/idempotency-controlled migrations and test end-to-end across KV, Repository, SQL++, and reactive paths before release.

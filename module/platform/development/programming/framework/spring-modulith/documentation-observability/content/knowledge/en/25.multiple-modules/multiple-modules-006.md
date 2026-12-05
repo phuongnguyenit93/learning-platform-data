@@ -1,35 +1,35 @@
-# Xử lý module mở và API package
+# Handling Open Modules and API Packages
 
-## 1. Vấn đề khi một ứng dụng có nhiều application module
+## 1. The Challenge When an Application Has Multiple Application Modules
 
-Trong một modular monolith, các nghiệp vụ dùng chung tiến trình Spring Boot nhưng được tổ chức thành những **application module** với ranh giới rõ ràng. Spring Modulith giúp phát hiện các module theo cấu trúc package, kiểm chứng phụ thuộc và tạo tài liệu về module graph. Khi hệ thống phát triển, một câu hỏi khó xuất hiện: **kiểu nào là API để module khác sử dụng, kiểu nào phải nằm sau ranh giới?**
+In a modular monolith, business capabilities share a Spring Boot process while being organized into **application modules** with explicit boundaries. Spring Modulith helps detect modules from package structure, verify dependencies, and generate module graph documentation. As the system grows, a difficult question arises: **which types belong in the API for other modules to use, and which types must stay behind the boundary?**
 
-Xét hệ thống bán hàng:
+Consider an e-commerce system:
 
-- `inventory` quản lý tồn kho và công bố truy vấn khả dụng.
-- `checkout` xử lý thanh toán đơn, cần kiểm tra tồn kho.
-- `notification` lắng nghe sự kiện nghiệp vụ.
-- `legacybilling` chứa mã thanh toán cũ đang được nhiều nơi gọi trực tiếp.
+- `inventory` manages stock and exposes availability queries.
+- `checkout` handles order checkout and needs to check stock availability.
+- `notification` listens to business events.
+- `legacybilling` holds old billing code currently called directly from many places.
 
-Nếu `checkout` import `inventory.internal.StockRepository` thì Java vẫn có thể biên dịch khi lớp là `public`, nhưng thiết kế đó khiến module đặt hàng phụ thuộc trực tiếp vào cách lưu dữ liệu của module tồn kho. Ngược lại, nếu dùng một interface nghiệp vụ công khai, implementation có thể thay đổi mà không buộc các consumer sửa theo.
+If `checkout` imports `inventory.internal.StockRepository`, Java may still compile when the class is `public`, yet that design couples the ordering module directly to the inventory module's persistence details. Conversely, using a public business interface lets the implementation evolve without forcing consumers to change.
 
-Bài này giải thích ba công cụ chính của Spring Modulith:
+This lesson explains three core Spring Modulith tools:
 
-1. **Module đóng (closed)**: mặc định chỉ các phần API đã công bố mới được module khác tham chiếu.
-2. **API package / named interface**: công bố có chủ đích các kiểu trong một subpackage bằng `@NamedInterface`.
-3. **Module mở (open)**: nới ràng buộc truy cập vào các phần nội bộ của một application module trong những tình huống có lý do, đặc biệt khi đang chuyển đổi ứng dụng cũ.
+1. **Closed modules**: by default, only explicitly exposed API parts may be referenced by other modules.
+2. **API packages / named interfaces**: intentionally exposing types inside a subpackage with `@NamedInterface`.
+3. **Open modules**: relaxing access constraints into an application module's internals when justified, especially during legacy application migration.
 
-Với phạm vi `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`, mục tiêu không dừng ở việc tổ chức mã. Ta còn cần dùng module graph, tài liệu, Actuator, event metrics, tracing và context propagation để kiểm chứng cấu trúc dự kiến so với hoạt động thực tế.
+Within `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`, the goal goes beyond organizing code. We also need module graphs, documentation, Actuator, event metrics, tracing, and context propagation to verify the intended structure against actual runtime behavior.
 
-## 2. Package và ranh giới module
+## 2. Packages and Module Boundaries
 
-Trong cách phát hiện module thông dụng, package chứa lớp `@SpringBootApplication` là gốc, còn những subpackage trực tiếp đại diện cho các application module.
+In the standard module detection model, the package containing the `@SpringBootApplication` class is the root, while its direct subpackages represent application modules.
 
 ~~~text
 com.acme.shop
 ├── ShopApplication.java
 ├── inventory                          [module]
-│   ├── AvailabilityQuery.java        [API mặc định]
+│   ├── AvailabilityQuery.java        [default API]
 │   ├── package-info.java
 │   ├── events
 │   │   ├── package-info.java         [named interface]
@@ -48,29 +48,29 @@ com.acme.shop
         └── LegacyChargeService.java
 ~~~
 
-`inventory`, `checkout`, `notification` và `legacybilling` là những module ngang cấp. `events` và `internal` là subpackage **bên trong** module `inventory`; theo cách phát hiện mặc định, chúng không tự trở thành application module độc lập.
+`inventory`, `checkout`, `notification`, and `legacybilling` are peer modules. `events` and `internal` are subpackages **inside** the `inventory` module; under default detection, they do not automatically become independent application modules.
 
-Cách phát hiện module có thể được tùy biến ở cấp ứng dụng. Vì vậy trước khi thiết kế API, cần xác nhận Spring Modulith thực sự phát hiện những module nào, đặc biệt với dự án có nhiều tầng package, nhiều source set hoặc chiến lược phát hiện riêng.
+Module detection can be customized at the application level. Therefore, before designing APIs, confirm which modules Spring Modulith actually detects—especially in projects with deep package hierarchies, multiple source sets, or custom detection strategies.
 
-**Application module của Spring Modulith khác JPMS.** Nó là mô hình kiến trúc ứng dụng, không buộc dự án phải khai báo `module-info.java`. Quy tắc API của Spring Modulith cũng không đồng nghĩa với kiểm soát visibility tại Java compiler.
+**Spring Modulith application modules differ from JPMS.** They are an application architecture model and do not require `module-info.java`. Nor do Spring Modulith's API rules equate to visibility enforcement by the Java compiler.
 
-## 3. API mặc định của module đóng
+## 3. Default API of a Closed Module
 
-Với một module thông thường, Spring Modulith coi các kiểu thuộc **package gốc của module** là API mặc định. Các subpackage không được công bố được xem là phần nội bộ khi kiểm tra phụ thuộc giữa module.
+For an ordinary module, Spring Modulith treats types in the **module's root package** as the default API. Unexposed subpackages are treated as internal when verifying inter-module dependencies.
 
-Ví dụ:
+Example:
 
 ~~~text
 com.acme.shop.inventory
-├── AvailabilityQuery.java       được công bố qua API mặc định
+├── AvailabilityQuery.java       exposed via default API
 ├── events
-│   └── StockLow.java            chưa công bố nếu thiếu @NamedInterface
+│   └── StockLow.java            not exposed without @NamedInterface
 └── internal
-    ├── InventoryService.java    triển khai nội bộ
-    └── StockRepository.java     triển khai nội bộ
+    ├── InventoryService.java    internal implementation
+    └── StockRepository.java     internal implementation
 ~~~
 
-API truy vấn có thể là:
+A query API can look like this:
 
 ~~~java
 // com/acme/shop/inventory/AvailabilityQuery.java
@@ -81,7 +81,7 @@ public interface AvailabilityQuery {
 }
 ~~~
 
-Implementation nằm phía trong:
+The implementation resides inside:
 
 ~~~java
 // com/acme/shop/inventory/internal/InventoryService.java
@@ -106,7 +106,7 @@ class InventoryService implements AvailabilityQuery {
 }
 ~~~
 
-Đây là ví dụ minh họa; `StockRepository` là abstraction dữ liệu nội bộ cần được dự án định nghĩa. Consumer nhận interface qua Spring DI:
+This is an illustrative example; `StockRepository` is an internal data abstraction to be defined by the project. The consumer receives the interface via Spring DI:
 
 ~~~java
 // com/acme/shop/checkout/CheckoutService.java
@@ -132,23 +132,23 @@ public class CheckoutService {
 }
 ~~~
 
-Đường phụ thuộc `checkout → inventory.AvailabilityQuery` sử dụng hợp đồng công khai. Consumer không biết `StockRepository`, transaction, SQL, JPA hay cách tính số lượng tồn. Nhờ vậy, phần triển khai có thể đổi mà không làm lan thay đổi sang `checkout`.
+The dependency path `checkout → inventory.AvailabilityQuery` uses the public contract. The consumer knows nothing about `StockRepository`, transactions, SQL, JPA, or how stock quantities are computed. Thus, the implementation can change without rippling changes into `checkout`.
 
-### Ba khái niệm dễ bị nhầm
+### Three Easily Confused Concepts
 
-| Khái niệm | Được quyết định bởi | Ý nghĩa |
+| Concept | Governed by | Meaning |
 | --- | --- | --- |
-| Java `public` | Ngôn ngữ Java và accessibility rules | Kiểu có thể được tham chiếu theo quy tắc Java |
-| Modulith API | Package gốc, named interface và kiểu module | Kiểu được phép trở thành dependency giữa application modules |
-| Runtime endpoint / Bean | Spring MVC, messaging, Spring DI, v.v. | Cách thành phần được gọi hoặc inject khi chạy |
+| Java `public` | Java language and accessibility rules | A type can be referenced under Java rules |
+| Modulith API | Root package, named interfaces, and module type | Types permitted to become dependencies across application modules |
+| Runtime endpoint / Bean | Spring MVC, messaging, Spring DI, etc. | How a component is invoked or injected at runtime |
 
-Một lớp `public` nằm trong `inventory.internal` **không tự trở thành Modulith API**. Ngược lại, interface đúng API vẫn phải có khả năng được sử dụng hợp lệ ở cấp Java.
+A `public` class in `inventory.internal` **does not automatically become a Modulith API**. Conversely, a proper API interface must still be legally usable at the Java language level.
 
-## 4. Tổ chức API package bằng named interface
+## 4. Organizing API Packages with Named Interfaces
 
-Khi module lớn lên, package gốc có thể chứa quá nhiều interface, DTO và event. Spring Modulith cho phép công bố một **named interface**, thường đặt trên subpackage mang ý nghĩa cụ thể, ví dụ `events`, `spi` hoặc `api`.
+As a module grows, its root package can accumulate too many interfaces, DTOs, and events. Spring Modulith lets you expose a **named interface**, typically placed on a meaningful subpackage such as `events`, `spi`, or `api`.
 
-Giả sử `inventory.events` chứa kiểu sự kiện mà `notification` và `checkout` cần tham chiếu. Trong `inventory/events/package-info.java`:
+Suppose `inventory.events` holds an event type that `notification` and `checkout` need to reference. In `inventory/events/package-info.java`:
 
 ~~~java
 @NamedInterface("events")
@@ -157,7 +157,7 @@ package com.acme.shop.inventory.events;
 import org.springframework.modulith.NamedInterface;
 ~~~
 
-Định nghĩa dữ liệu sự kiện:
+Event payload definition:
 
 ~~~java
 // com/acme/shop/inventory/events/StockLow.java
@@ -167,39 +167,39 @@ public record StockLow(String sku, long availableUnits) {
 }
 ~~~
 
-Spring Modulith hiểu `inventory::events` là một giao diện công bố có tên `events` của module `inventory`. Các consumer được khai báo cho phép dùng giao diện đó có thể phụ thuộc vào `StockLow` mà không có quyền tùy ý sử dụng mọi loại trong `inventory.internal`.
+Spring Modulith interprets `inventory::events` as an exposed interface named `events` belonging to the `inventory` module. Consumers allowed to use that interface can depend on `StockLow` without gaining blanket permission to use types in `inventory.internal`.
 
-**Tên thư mục không đủ để xuất API.** Chỉ đặt kiểu trong `inventory.api` hoặc `inventory.events` mà không có `@NamedInterface` thì subpackage đó vẫn được xem là nội bộ với một module đóng. Annotation đặt ở đúng `package-info.java` mô tả ý định kiến trúc.
+**A folder name is not enough to expose an API.** Simply placing types in `inventory.api` or `inventory.events` without `@NamedInterface` leaves that subpackage internal in a closed module. The annotation on the right `package-info.java` documents the architectural intent.
 
-Có thể dùng nhiều named interface cho một module:
+Multiple named interfaces can be used for one module:
 
 ~~~text
 inventory
-├── AvailabilityQuery.java    API mặc định
+├── AvailabilityQuery.java    default API
 ├── events
 │   └── package-info.java     @NamedInterface("events")
 ├── spi
 │   └── package-info.java     @NamedInterface("spi")
 └── internal
-    └── ...                   nội bộ
+    └── ...                   internal
 ~~~
 
-Trong trường hợp này, `inventory::events` và `inventory::spi` có mục đích khác nhau. Hãy tạo giao diện được đặt tên theo **khả năng thực sự dành cho consumer**, tránh công bố một gói chứa hàng chục kiểu chỉ vì tên gói là `api`.
+In this case, `inventory::events` and `inventory::spi` serve different purposes. Create named interfaces around **concrete capabilities meant for consumers**, avoiding exposing a package of dozens of types merely because the package is named `api`.
 
-### Nên công bố những kiểu nào?
+### Which Types Should Be Exposed?
 
-| Nên công bố khi cần thiết | Nên giữ nội bộ |
+| Expose when necessary | Keep internal |
 | --- | --- |
-| Interface truy vấn/command theo ngữ nghĩa nghiệp vụ | Repository và persistence adapter |
-| DTO, value object ổn định cho consumer | JPA entity, lazy proxy và kiểu phụ thuộc schema database |
-| Domain event cần được module khác nhận | Event handler và cơ chế retry nội bộ |
-| SPI rõ ràng để tích hợp hoặc mở rộng | Các helper, mapper, utility chỉ phục vụ implementation |
-| Exception/result có hợp đồng ổn định | Exception hạ tầng và framework-specific detail |
+| Business-semantic query/command interfaces | Repositories and persistence adapters |
+| Stable DTOs and value objects for consumers | JPA entities, lazy proxies, and DB-schema-coupled types |
+| Domain events meant for other modules to consume | Event handlers and internal retry mechanics |
+| Explicit SPIs for integration or extension | Implementation-only helpers, mappers, and utilities |
+| Exceptions/results with stable contracts | Infrastructure exceptions and framework-specific details |
 
-Ngay cả khi Spring Modulith chấp nhận một API package, thiết kế vẫn có thể kém nếu chữ ký của interface làm lộ kiểu nội bộ:
+Even when Spring Modulith accepts an API package, the design can still be flawed if an interface signature leaks internal types:
 
 ~~~java
-// Ví dụ thiết kế không nên dùng
+// Design anti-pattern example
 package com.acme.shop.inventory;
 
 public interface AvailabilityQuery {
@@ -207,13 +207,13 @@ public interface AvailabilityQuery {
 }
 ~~~
 
-Ở đây, consumer vẫn phải biết `StockEntity`. Nên trả về dữ liệu nghiệp vụ công khai như `Availability` hoặc kết quả nguyên thủy phù hợp, tránh rò rỉ database entity ra ngoài module.
+Here, the consumer still has to know `StockEntity`. Return public business data such as an `Availability` view or suitable primitives instead, keeping database entities hidden inside the module.
 
-## 5. Giới hạn dependency bằng `allowedDependencies`
+## 5. Restricting Dependencies with `allowedDependencies`
 
-Công bố API trả lời câu hỏi **provider mở những gì**. `allowedDependencies` trả lời câu hỏi **consumer được khai báo phụ thuộc vào module hoặc named interface nào**.
+Exposing an API answers **what the provider opens up**. `allowedDependencies` answers **which modules or named interfaces a consumer is declared to depend on**.
 
-Ví dụ `checkout/package-info.java`:
+Example `checkout/package-info.java`:
 
 ~~~java
 @ApplicationModule(
@@ -227,30 +227,30 @@ package com.acme.shop.checkout;
 import org.springframework.modulith.ApplicationModule;
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `inventory` chỉ phần API mặc định của module tồn kho, chứa `AvailabilityQuery`.
-- `inventory::events` chỉ named interface công bố `StockLow`.
-- `checkout` không được xem là có quyền tùy ý truy cập `inventory.internal`.
+- `inventory` refers to the inventory module's default API, containing `AvailabilityQuery`.
+- `inventory::events` refers to the named interface exposing `StockLow`.
+- `checkout` is not granted arbitrary access to `inventory.internal`.
 
-Tên logical module trong cấu hình cần khớp tên được Spring Modulith phát hiện. Nếu dự án thay đổi tên module hoặc cấu hình module detection, phải đối chiếu với metadata thực tế.
+Logical module names in this configuration must match the names detected by Spring Modulith. If a project renames modules or changes module detection settings, cross-check against actual metadata.
 
-### Vì sao phải dùng cả API và dependency allowlist?
+### Why Use Both APIs and a Dependency Allowlist?
 
-| Tình huống | Kiểm tra kiến trúc mong muốn |
+| Scenario | Expected architecture check outcome |
 | --- | --- |
-| `checkout` gọi `inventory.AvailabilityQuery` và được phép phụ thuộc `inventory` | Hợp lệ |
-| `checkout` gọi `inventory.events.StockLow` khi giao diện đã khai báo, và consumer cho phép `inventory::events` | Hợp lệ |
-| `checkout` gọi `inventory.internal.StockRepository` khi `inventory` đóng | Vi phạm ranh giới API |
-| `checkout` gọi module `payment` không được liệt kê trong allowlist | Vi phạm ràng buộc dependency được khai báo |
+| `checkout` calls `inventory.AvailabilityQuery` and is allowed to depend on `inventory` | Valid |
+| `checkout` references `inventory.events.StockLow` when the interface is declared and the consumer allows `inventory::events` | Valid |
+| `checkout` calls `inventory.internal.StockRepository` while `inventory` is closed | API boundary violation |
+| `checkout` calls the `payment` module, which is not listed in its allowlist | Declared dependency constraint violation |
 
-`allowedDependencies` **không tự làm một subpackage của provider thành API**. Nó cũng không phải biện pháp kiểm soát truy cập ở runtime: Spring DI hay Java compiler không ngăn một Bean tồn tại chỉ vì khai báo kiến trúc. Cần đưa `ApplicationModules.verify()` vào test/CI để quy tắc có tác dụng thực tế.
+`allowedDependencies` **does not turn a provider's subpackage into an API**. Nor is it a runtime access control check: Spring DI and the Java compiler do not stop a bean from existing merely because of architectural metadata. Put `ApplicationModules.verify()` in tests/CI so the rules take real effect.
 
-## 6. Module mở (`Type.OPEN`) là gì?
+## 6. What Is an Open Module (`Type.OPEN`)?
 
-Một hệ thống lâu năm thường có những dependency chưa thể sửa ngay. Ví dụ `reporting` và `settlement` đang import nhiều lớp ở `legacybilling.internal`. Nếu đóng module ngay, kiểm tra kiến trúc có thể báo hàng loạt vi phạm; viết lại tất cả cùng lúc tạo rủi ro lớn.
+Long-lived systems often contain dependencies that cannot be fixed overnight. For instance, `reporting` and `settlement` may import many classes in `legacybilling.internal`. Closing the module immediately would trigger dozens of architecture failures, while rewriting everything at once carries high risk.
 
-Spring Modulith cho phép đánh dấu module là **OPEN** trong `legacybilling/package-info.java`:
+Spring Modulith lets you mark a module as **OPEN** in `legacybilling/package-info.java`:
 
 ~~~java
 @ApplicationModule(type = Type.OPEN)
@@ -260,39 +260,39 @@ import org.springframework.modulith.ApplicationModule;
 import org.springframework.modulith.ApplicationModule.Type;
 ~~~
 
-Module mở vẫn được nhận diện là application module, nhưng quy tắc truy cập API từ bên ngoài được **nới lỏng**: các kiểu nội bộ có thể bị consumer tham chiếu mà không phải chịu cùng giới hạn như module đóng. Đây là cách diễn tả một trạng thái chuyển tiếp, không có nghĩa mọi kiểu tự trở thành Java `public`.
+An open module is still recognized as an application module, yet external API access rules are **relaxed**: internal types can be referenced by consumers without incurring the same restrictions as a closed module. This expresses a transitional state; it does not mean every type automatically becomes Java `public`.
 
-| Tiêu chí | Module đóng | Module mở |
+| Criterion | Closed module | Open module |
 | --- | --- | --- |
-| API mặc định tại package gốc | Có | Vẫn nên duy trì |
-| Named interface | Dùng để công bố subpackage | Vẫn hữu ích làm hợp đồng mục tiêu |
-| Truy cập vào subpackage nội bộ từ module khác | Bị kiểm tra như vi phạm nếu không được công bố | Được nới quy tắc truy cập API đối với module đó |
-| Module graph | Vẫn phát hiện module và phụ thuộc | Vẫn phát hiện module và phụ thuộc |
-| Java visibility và Spring DI | Không thay đổi | Không thay đổi |
-| Mức kiểm soát coupling | Chặt chẽ hơn | Ít chặt chẽ hơn, cần lộ trình giảm dần |
+| Default API in root package | Yes | Still worth maintaining |
+| Named interfaces | Used to expose subpackages | Still useful as target contracts |
+| Access to internal subpackages from other modules | Flagged as a violation unless exposed | API access rules relaxed for that module |
+| Module graph | Still detects module and dependencies | Still detects module and dependencies |
+| Java visibility and Spring DI | Unchanged | Unchanged |
+| Coupling control | Stricter | Looser; needs a phased reduction roadmap |
 
-Không nên kết luận rằng `Type.OPEN` vô hiệu hóa toàn bộ `verify()` hoặc mọi quy tắc phụ thuộc khác. Cơ chế mở tập trung vào **khả năng truy cập giao diện của module**, còn các ràng buộc khác trong mô hình ứng dụng phải được xem xét theo cấu hình thực tế.
+Do not conclude that `Type.OPEN` disables all of `verify()` or all other dependency constraints. Opening focuses on **access to the module's interface**, while other application model constraints must still be evaluated under your actual configuration.
 
-### Khi nào nên mở?
+### When Should a Module Be Open?
 
-- Tách dần một khối legacy nhiều phụ thuộc trực tiếp mà chưa thể chuyển đổi tất cả consumer.
-- Cần ghi nhận module trong graph trước khi thiết kế lại hợp đồng.
-- Có kế hoạch đóng lại, chủ sở hữu rõ ràng và danh sách dependency cần loại bỏ.
+- Gradually carving out a legacy area with many direct dependencies before all consumers can be migrated.
+- Registering the module in the graph before redesigning its contracts.
+- When there is a plan to close it, clear ownership, and an inventory of dependencies to eliminate.
 
-### Khi nào không nên mở?
+### When Should a Module Not Be Open?
 
-- Chỉ để một kiến trúc test hết báo lỗi sau khi thêm import sai.
-- Vì không muốn thiết kế một facade hoặc event rõ ràng.
-- Vì tưởng module mở sẽ có hiệu năng tốt hơn hoặc tự cải thiện tracing.
-- Để cho toàn bộ consumer sử dụng repository/entity nội bộ không giới hạn thời gian.
+- Merely to make a failing architecture test pass after adding a bad import.
+- To avoid designing an explicit facade or event.
+- Under the misconception that an open module performs better or improves tracing.
+- To let all consumers use internal repositories/entities indefinitely.
 
-### OPEN khác với `open module` của Java
+### OPEN Differs from Java's `open module`
 
-Cú pháp `open module` trong JPMS liên quan đến reflection ở mức JVM. `@ApplicationModule(type = Type.OPEN)` là metadata về kiến trúc Spring Modulith. Hai khái niệm không thay thế cho nhau; annotation này không cấp thêm khả năng reflective access trong JPMS.
+The `open module` syntax in JPMS governs JVM-level reflection. `@ApplicationModule(type = Type.OPEN)` is Spring Modulith architectural metadata. The two concepts are not interchangeable; this annotation grants no extra JPMS reflective access.
 
-## 7. Minh họa dependency trước và sau thiết kế API
+## 7. Visualizing Dependencies Before and After API Design
 
-Trạng thái đang gặp ở ứng dụng cũ:
+State found in the legacy application:
 
 ~~~mermaid
 flowchart LR
@@ -300,9 +300,9 @@ flowchart LR
     R["reporting"] --> BL["legacybilling.internal.LegacyChargeService"]
 ~~~
 
-Cạnh đầu truy cập phần nội bộ của module đóng; cạnh thứ hai là sự phụ thuộc legacy có thể được tạm chấp nhận khi `legacybilling` mở. Cả hai đều gây coupling lớn.
+The first edge breaches a closed module's internals; the second is a legacy dependency temporarily tolerated while `legacybilling` is open. Both create heavy coupling.
 
-Mục tiêu sau refactor:
+Target after refactoring:
 
 ~~~mermaid
 flowchart LR
@@ -312,33 +312,33 @@ flowchart LR
     BF --> BL["legacybilling.internal.LegacyChargeService"]
 ~~~
 
-Bên ngoài chỉ biết hợp đồng nghiệp vụ; triển khai vẫn ở bên trong module. Khi thay database hoặc cổng thanh toán, phần cần sửa chủ yếu nằm trong module chịu trách nhiệm.
+External callers only know the business contract; implementations remain inside the module. When swapping databases or payment gateways, changes stay mostly confined to the owning module.
 
-Trong dự án thật, hãy phân biệt ba loại cạnh:
+In real projects, distinguish three kinds of edges:
 
-1. **Dependency tĩnh:** class reference, kiểu method, annotation, import hoặc cấu trúc được phát hiện từ code.
-2. **Tương tác khi chạy:** method call, event publication, HTTP request, message, listener.
-3. **Dependency được thiết kế cho phép:** thỏa API và allowlist của module.
+1. **Static dependencies:** class references, method types, annotations, imports, or structure detected from code.
+2. **Runtime interactions:** method calls, event publications, HTTP requests, messages, listeners.
+3. **Intended allowed dependencies:** satisfying module APIs and allowlists.
 
-Một lời gọi xuất hiện trong trace có thể là bằng chứng rằng module khác đang phụ thuộc vào một phần nội bộ, nhưng trace không tự cho biết cạnh ấy đúng hay sai về mặt kiến trúc.
+A call appearing in a trace can be evidence that one module is calling into an internal part of another, yet the trace itself does not tell you whether that edge is architecturally valid or invalid.
 
-## 8. Refactor một module legacy đang mở
+## 8. Refactoring an Open Legacy Module
 
-Giả sử hiện tại `reporting.ReportService` gọi `legacybilling.internal.LegacyChargeService`. Có thể chuyển đổi từng bước mà vẫn quan sát được tiến độ.
+Suppose `reporting.ReportService` currently calls `legacybilling.internal.LegacyChargeService`. You can migrate incrementally while tracking progress.
 
-### Bước 1 — Giữ lại trạng thái hiện tại có kiểm soát
+### Step 1 — Hold the Current State Under Control
 
-Đánh dấu `legacybilling` là `Type.OPEN`; ghi lại những consumer và kiểu nội bộ đang bị gọi trực tiếp. Lưu module graph làm baseline. Ví dụ sổ theo dõi:
+Mark `legacybilling` as `Type.OPEN`; inventory the consumers and internal types being called directly. Save the module graph as a baseline. Example tracking ledger:
 
-| Consumer | Kiểu nội bộ đang dùng | Hợp đồng thay thế dự kiến |
+| Consumer | Internal type currently used | Planned replacement contract |
 | --- | --- | --- |
 | `reporting` | `LegacyChargeService` | `BillingQuery` |
 | `settlement` | `LegacyChargeService` | `BillingFacade` |
 | `notification` | `BillingEntity` | `BillingCompleted` event |
 
-Tránh giả định cùng một interface sẽ phù hợp cho tất cả; phân biệt truy vấn, thay đổi trạng thái và sự kiện.
+Avoid assuming one interface fits everyone; separate queries, state-changing commands, and events.
 
-### Bước 2 — Công bố facade tại package gốc
+### Step 2 — Expose a Facade in the Root Package
 
 ~~~java
 // com/acme/shop/legacybilling/BillingFacade.java
@@ -349,17 +349,17 @@ public interface BillingFacade {
 }
 ~~~
 
-`ChargeResult` là kiểu hợp đồng minh họa phải được định nghĩa trong API của module hoặc một named interface phù hợp. Không nên trả trực tiếp `legacybilling.internal.BillingEntity`.
+`ChargeResult` is an illustrative contract type that must be defined in the module's API or an appropriate named interface. Never return `legacybilling.internal.BillingEntity` directly.
 
-Implementation `legacybilling.internal` có thể triển khai `BillingFacade` và gọi hệ thống thanh toán cũ. Consumer chỉ inject interface. Kiểm thử cần xác nhận cả kết quả, transaction, idempotency và các lỗi nghiệp vụ.
+An implementation in `legacybilling.internal` can implement `BillingFacade` and delegate to the legacy billing system. Consumers inject only the interface. Tests should verify outcomes, transactions, idempotency, and business errors.
 
-### Bước 3 — Di chuyển consumer theo nhóm
+### Step 3 — Migrate Consumers in Batches
 
-Sửa từng consumer dùng facade/query/event phù hợp, cập nhật `allowedDependencies` ở các module có allowlist, chạy lại kiểm thử nghiệp vụ. Nếu chuyển method call sang event, phải kiểm tra độ trễ, eventual consistency, retry và transaction boundary; event không phải phương án thay thế đồng nghĩa cho lời gọi đồng bộ.
+Update each consumer to use the appropriate facade/query/event, update `allowedDependencies` in allowlisted modules, and re-run business tests. If replacing a method call with an event, check latency, eventual consistency, retries, and transaction boundaries; events are not drop-in equivalents for synchronous calls.
 
-### Bước 4 — Đóng lại module
+### Step 4 — Close the Module
 
-Khi không còn consumer import các kiểu nội bộ trái quy tắc, có thể đổi `legacybilling/package-info.java`:
+Once no consumer imports internal types against the rules, update `legacybilling/package-info.java`:
 
 ~~~java
 @ApplicationModule
@@ -368,15 +368,15 @@ package com.acme.shop.legacybilling;
 import org.springframework.modulith.ApplicationModule;
 ~~~
 
-Hoặc bỏ annotation nếu không cần metadata khác và cấu hình phát hiện mặc định đã đủ. Chạy lại kiểm tra kiến trúc và kiểm thử tích hợp. Nếu còn lỗi, xác định dependency nào chưa chuyển; không mở lại toàn bộ module như một giải pháp vĩnh viễn.
+Or remove the annotation if no extra metadata is needed and default detection suffices. Re-run architecture verification and integration tests. If violations remain, locate the unmigrated dependencies rather than reopening the whole module permanently.
 
-### Bước 5 — Theo dõi sau triển khai
+### Step 5 — Monitor After Deployment
 
-Đối chiếu trace và event metrics với baseline để phát hiện hành vi thay đổi: thời gian xử lý, lỗi listener, retry, transaction và propagation của correlation context. Một module đóng về mặt cấu trúc vẫn có thể có lỗi runtime, vì vậy hai nhóm kiểm tra phải bổ sung cho nhau.
+Compare traces and event metrics against the baseline to catch behavioral shifts: processing duration, listener failures, retries, transactions, and correlation context propagation. A structurally closed module can still experience runtime bugs, so both verification layers complement each other.
 
-## 9. Kiểm chứng tự động bằng `ApplicationModules.verify()`
+## 9. Automated Verification with `ApplicationModules.verify()`
 
-Tạo test kiến trúc:
+Create an architecture test:
 
 ~~~java
 import com.acme.shop.ShopApplication;
@@ -392,9 +392,9 @@ class ModuleArchitectureTest {
 }
 ~~~
 
-Test này dùng mô hình module do Spring Modulith phát hiện để kiểm tra những ràng buộc kiến trúc mà framework hỗ trợ, trong đó có dependency qua API của module đóng và `allowedDependencies` đã cấu hình.
+This test uses the module model detected by Spring Modulith to check framework-supported architectural rules, including dependencies through closed module APIs and configured `allowedDependencies`.
 
-Ví dụ lỗi cần xử lý:
+Example failure to fix:
 
 ~~~text
 checkout.CheckoutService
@@ -402,13 +402,13 @@ checkout.CheckoutService
        └─ inventory is a closed application module
 ~~~
 
-Cách sửa thường là chuyển logic sang `inventory`, bổ sung phương thức nghiệp vụ trên `AvailabilityQuery` hoặc thêm một named interface **nếu thực sự muốn công bố nhóm API ấy**. Đừng giải quyết bằng cách đưa repository ra package gốc chỉ để test đạt.
+The proper fix is usually moving logic into `inventory`, adding a business method to `AvailabilityQuery`, or adding a named interface **if you genuinely intend to expose that API group**. Never fix it by moving the repository into the root package just to make the test pass.
 
-**Giới hạn:** `verify()` không tự xác minh kết quả nghiệp vụ, transaction, tính đúng đắn của truy vấn SQL, security hay context propagation. Với module mở, cần thêm review và phép đo dependency trực tiếp vì một số tương tác với phần nội bộ được nới lỏng.
+**Limitations:** `verify()` does not verify business outcomes, transactions, SQL correctness, security, or context propagation. With open modules, add direct dependency reviews and measurements because some internal access is relaxed.
 
-## 10. Tạo tài liệu module graph
+## 10. Generating Module Graph Documentation
 
-Thành phần tài liệu của Spring Modulith có thể chuyển mô hình module thành tài liệu và sơ đồ giúp nhóm đánh giá các phụ thuộc. Ví dụ test tạo tài liệu, với module tài liệu Spring Modulith tương thích có mặt trong test classpath:
+Spring Modulith's documentation module turns the module model into documentation and diagrams to help teams evaluate dependencies. Example documentation test with the compatible Spring Modulith docs module on the test classpath:
 
 ~~~java
 import com.acme.shop.ShopApplication;
@@ -428,128 +428,128 @@ class ModuleDocsTest {
 }
 ~~~
 
-Đường dẫn và định dạng được sinh ra phụ thuộc phiên bản/cấu hình Spring Modulith. Khi review kết quả, cần trả lời:
+Generated paths and formats depend on your Spring Modulith version and configuration. When reviewing the output, answer:
 
-- Module nào có quá nhiều consumer?
-- Module nào đang bị tham chiếu vào phần nội bộ?
-- `inventory::events` có phản ánh đúng phạm vi event public không?
-- Có phụ thuộc vòng nào cần giải quyết không?
-- Đặt `legacybilling` là OPEN có khiến graph ghi nhận thêm những dependency cần loại bỏ không?
-- Sau mỗi lần refactor, các cạnh từ consumer đến API ổn định có thay thế các cạnh trực tiếp đến implementation chưa?
+- Which module has too many consumers?
+- Which module's internals are being referenced?
+- Does `inventory::events` reflect the intended scope of public events?
+- Are there any dependency cycles to resolve?
+- Did marking `legacybilling` as OPEN reveal additional dependencies that need cleanup?
+- After each refactoring, have edges from consumers to stable APIs replaced direct edges to implementations?
 
-Dùng graph như bản đồ thảo luận thiết kế và `verify()` làm cổng tự động trong CI. Việc sinh được sơ đồ chưa đủ chứng minh một module đã có API phù hợp.
+Use the graph as a design-discussion map and `verify()` as the automated CI gate. Generating a diagram alone does not prove a module has a well-designed API.
 
-## 11. Liên hệ Actuator, event metrics và tracing
+## 11. Connecting Actuator, Event Metrics, and Tracing
 
-Mục đích của Spring Modulith Documentation & Observability là kết nối **mô hình tĩnh** với **sự tương tác khi ứng dụng vận hành**.
+The purpose of Spring Modulith Documentation & Observability is to bridge the **static model** with **runtime interactions**.
 
-### 11.1. Actuator và metadata module
+### 11.1. Actuator and Module Metadata
 
-Khi dự án tích hợp thành phần Actuator của Spring Modulith và cấu hình exposure phù hợp, metadata về cấu trúc module có thể được cung cấp qua endpoint vận hành dành cho Modulith. Điều này giúp đối chiếu kiến trúc mà ứng dụng triển khai đang nhận diện với tài liệu của build.
+When the project includes Spring Modulith's Actuator component and configures exposure properly, module structure metadata can be served via the Modulith management endpoint. This lets you compare the architecture recognized by the deployed app against build-time docs.
 
-Endpoint có thể chứa cấu trúc nội bộ; cần kiểm soát quyền truy cập theo chính sách bảo mật. Dependency, endpoint path, exposure và dữ liệu trả về phải kiểm tra theo phiên bản Spring Boot/Modulith đang dùng; annotation `@NamedInterface` không tự động công bố endpoint ra mạng.
+The endpoint can expose internal structure; restrict access according to security policy. Dependencies, endpoint paths, exposure settings, and response payloads must be checked against your Spring Boot/Modulith versions; `@NamedInterface` does not expose any network endpoint by itself.
 
-### 11.2. Event metrics
+### 11.2. Event Metrics
 
-Ví dụ `inventory` phát `StockLow` và `notification` nhận sự kiện. `@NamedInterface("events")` giúp diễn tả **hợp đồng kiểu sự kiện** mà consumer được tham chiếu. Việc sự kiện có được phát, nhận, hoàn tất hay retry là trách nhiệm của cơ chế event publication/listener và hệ quan sát runtime.
+Suppose `inventory` publishes `StockLow` and `notification` receives it. `@NamedInterface("events")` defines the **event type contract** consumers may reference. Whether events are published, received, completed, or retried is governed by event publication/listener mechanics and runtime observability.
 
-Các chỉ số nên quan sát gồm số event xuất bản, thời gian xử lý, tỷ lệ lỗi, retries, trạng thái công bố và kết quả nghiệp vụ. Không mặc định mọi metric xuất hiện chỉ vì đã thêm named interface; khả năng instrumentation và tên metric phụ thuộc cấu hình, phiên bản và thư viện quan sát.
+Signals worth watching include events published, processing duration, error rates, retries, publication status, and business outcome. Do not assume metrics appear merely because you added a named interface; instrumentation and metric names depend on configuration, version, and observability libraries.
 
-### 11.3. Trace và context propagation
+### 11.3. Traces and Context Propagation
 
-Một request có thể đi qua:
+A request may flow like this:
 
 ~~~text
 POST /checkout
   checkout.CheckoutService
     inventory.AvailabilityQuery
     publish StockLow
-      notification.StockLowListener (có thể bất đồng bộ)
+      notification.StockLowListener (possibly asynchronous)
 ~~~
 
-Khi listener chuyển sang executor/thread khác, trace hoặc observation context có thể cần cơ chế propagation phù hợp với Spring Boot, Micrometer và thư viện tích hợp đang dùng. Một trace bị mất tương quan có thể do cấu hình propagation, không nhất thiết do sự kiện không được xử lý.
+When a listener switches to another executor/thread, trace or observation context may need propagation configured for your Spring Boot, Micrometer, and integration libraries. A trace losing correlation may stem from propagation configuration rather than the event failing to run.
 
-Bản thân module mở/đóng không quyết định việc context được mang sang thread mới. Cần kiểm tra riêng hành vi này bằng integration test và telemetry thực tế.
+Being an open or closed module does not control whether context carries across to a new thread. Test that behavior separately with integration tests and live telemetry.
 
-### 11.4. Mỗi công cụ trả lời câu hỏi khác nhau
+### 11.4. Different Tools Answer Different Questions
 
-| Công cụ | Câu hỏi giải quyết tốt | Không thể tự kết luận |
+| Tool | Question it answers well | What it cannot conclude alone |
 | --- | --- | --- |
-| `ApplicationModules.verify()` | Dependency tĩnh có tuân thủ ranh giới và allowlist không? | Mọi luồng nghiệp vụ chạy đúng |
-| Module graph / `Documenter` | Các module phụ thuộc nhau như thế nào? | Tần suất và độ trễ lời gọi thực tế |
-| Metadata qua Actuator | Ứng dụng triển khai nhận diện cấu trúc module ra sao? | Event đã được xử lý thành công |
-| Event metrics, publication state | Event đã được phát/nhận/xử lý theo kết quả nào? | API package đã thiết kế đúng |
-| Tracing | Request/event đi qua các thành phần nào? | Mọi dependency tĩnh chưa chạy trong trace đều hợp lệ |
+| `ApplicationModules.verify()` | Do static dependencies obey boundaries and allowlists? | That every business flow runs correctly |
+| Module graph / `Documenter` | How do modules depend on one another? | Actual call frequency and latency |
+| Metadata via Actuator | How does the deployed app recognize module structure? | That events were processed successfully |
+| Event metrics, publication state | How were events published/received/processed and with what outcome? | That API packages are well designed |
+| Tracing | Which components did a request/event traverse? | That static dependencies not seen in the trace are valid |
 
-Đối chiếu các nguồn trên giúp phát hiện chênh lệch giữa **kiến trúc dự định** và **cách module đang tương tác**.
+Cross-checking these sources reveals gaps between the **intended architecture** and **how modules actually interact**.
 
-## 12. Các lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-### Chỉ đặt tên package là `api`
+### Naming a Package `api` Alone
 
 ~~~text
 inventory/api/AvailabilityQuery.java
 ~~~
 
-Chỉ tên `api` không tự xuất giao diện. Cần đặt contract tại package gốc của module hoặc công bố subpackage qua `@NamedInterface`.
+The name `api` alone does not expose an interface. Place contracts in the module's root package or expose a subpackage via `@NamedInterface`.
 
-### Đổi mọi module thành `Type.OPEN`
+### Turning Every Module into `Type.OPEN`
 
-Kiểm tra kiến trúc sẽ mất nhiều khả năng phát hiện consumer sử dụng chi tiết triển khai. Nếu chỉ một API còn thiếu, hãy thiết kế API đó và để module ở trạng thái đóng. Với mã cũ, ghi rõ lý do mở và lộ trình đóng lại.
+Architecture checks lose much of their ability to catch consumers touching implementation details. If only one API is missing, design that API and keep the module closed. For legacy code, document the reason for opening and a roadmap to close it.
 
-### Tưởng `allowedDependencies` xuất API của provider
+### Thinking `allowedDependencies` Exposes Provider APIs
 
-Allowlist thuộc phía consumer; nó không làm `inventory.internal` trở thành public API theo Spring Modulith. Phải xét quy tắc công bố của provider và ràng buộc ở consumer cùng lúc.
+Allowlists belong to the consumer side; they do not turn `inventory.internal` into a public API in Spring Modulith. Provider exposure rules and consumer allowlists must both be satisfied.
 
-### Đặt DTO bên ngoài nhưng để entity nội bộ trong chữ ký
+### Putting DTOs Outside While Keeping Internal Entities in Signatures
 
-Kiểu trả về, tham số, generic type, exception và annotation có thể vô tình kéo đối tượng nội bộ sang module khác. Rà soát cả hợp đồng Java, không chỉ vị trí file.
+Return types, parameters, generic types, exceptions, and annotations can accidentally leak internal objects into other modules. Audit full Java contracts, not just file locations.
 
-### Nhầm OPEN với cơ chế JVM/Spring runtime
+### Confusing OPEN with JVM/Spring Runtime Mechanisms
 
-`OPEN` không tự tăng khả năng inject Bean, không mở JPMS reflection, không tạo REST endpoint, không tự sinh metrics và không giải quyết vòng phụ thuộc nghiệp vụ.
+`OPEN` does not enable extra bean injection, open JPMS reflection, create REST endpoints, generate metrics, or break business dependency cycles.
 
-### Cho rằng trace thành công là ranh giới hợp lệ
+### Assuming a Successful Trace Means Valid Boundaries
 
-Trace cho biết đường đi thực tế. Để biết đường đó có phù hợp kiến trúc hay không, vẫn phải đối chiếu module API, named interface, allowlist và kết quả `verify()`.
+Traces show the actual runtime path. To verify whether that path respects architecture, cross-check module APIs, named interfaces, allowlists, and `verify()` results.
 
-### Công bố event rồi coi như đã bảo đảm delivery
+### Exposing an Event and Assuming Delivery Is Guaranteed
 
-Named interface chỉ làm rõ loại event được dùng. Cần xem riêng transaction, listener, replay/retry, idempotency, bảo mật và context propagation trong các đường xử lý bất đồng bộ.
+A named interface only clarifies which event type is shared. Transactions, listeners, replays/retries, idempotency, security, and async context propagation must all be addressed separately.
 
-## 13. Bài thực hành với hai module
+## 13. Two-Module Practice Exercise
 
-**Đề bài:** một ứng dụng `com.example.store` có `catalog` và `ordering`.
+**Assignment:** an application `com.example.store` has `catalog` and `ordering`.
 
-1. Trong `catalog`, khai báo `ProductLookup` ở package gốc, `JpaProductRepository` ở `catalog.internal`.
-2. Tạo `catalog.events.ProductDiscontinued` và `catalog/events/package-info.java` với `@NamedInterface("events")`.
-3. Trong `ordering/package-info.java`, khai báo `allowedDependencies = {"catalog", "catalog::events"}`.
-4. Viết `OrderingService` gọi `ProductLookup` và listener tiêu thụ `ProductDiscontinued`. Xác định behavior của listener khi xử lý lỗi hoặc bất đồng bộ.
-5. Cố ý cho `OrderingService` tham chiếu `catalog.internal.JpaProductRepository`, chạy `ApplicationModules.verify()` và ghi nhận vi phạm. Thay tham chiếu bằng API đúng.
-6. Tại một nhánh thực hành, đánh dấu `catalog` là `Type.OPEN`, xem khác biệt khi kiểm chứng; sau đó trở lại module đóng.
-7. Tạo module graph bằng `Documenter` và đối chiếu với import trong code.
-8. Nếu đã tích hợp observability, tạo một request làm phát event, kiểm tra metrics/trace và xem context có được nối qua listener không.
+1. In `catalog`, declare `ProductLookup` in the root package and `JpaProductRepository` in `catalog.internal`.
+2. Create `catalog.events.ProductDiscontinued` and `catalog/events/package-info.java` with `@NamedInterface("events")`.
+3. In `ordering/package-info.java`, declare `allowedDependencies = {"catalog", "catalog::events"}`.
+4. Implement `OrderingService` calling `ProductLookup` and a listener consuming `ProductDiscontinued`. Define listener behavior under errors or async execution.
+5. Intentionally make `OrderingService` reference `catalog.internal.JpaProductRepository`, run `ApplicationModules.verify()`, and observe the failure. Replace it with the proper API reference.
+6. On a practice branch, mark `catalog` as `Type.OPEN`, observe the verification difference, then return it to a closed module.
+7. Generate a module graph with `Documenter` and compare it against code imports.
+8. If observability is integrated, trigger a request that publishes the event, inspect metrics/traces, and verify whether context propagates into the listener.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-- Vì sao class `public` trong `catalog.internal` không mặc nhiên thuộc API của module đóng?
-- Khi nào nên đặt API tại package gốc, khi nào nên tạo `@NamedInterface`?
-- Hai chuỗi `catalog` và `catalog::events` trong allowlist có ý nghĩa gì?
-- `Type.OPEN` nới lỏng điều gì và không thay đổi điều gì?
-- Tại sao module graph và trace cần được đối chiếu thay vì thay thế cho nhau?
+- Why is a `public` class in `catalog.internal` not automatically part of a closed module's API?
+- When should an API live in the root package vs. a `@NamedInterface` subpackage?
+- What do the two strings `catalog` and `catalog::events` in the allowlist mean?
+- What does `Type.OPEN` relax, and what does it leave unchanged?
+- Why must module graphs and traces be cross-checked rather than used as substitutes for each other?
 
-## 14. Checklist khi review một ứng dụng nhiều module
+## 14. Review Checklist for a Multi-Module Application
 
-| Việc cần xác nhận | Bằng chứng |
+| Item to verify | Evidence |
 | --- | --- |
-| Module được phát hiện đúng theo package và cấu hình | Danh sách `ApplicationModules` |
-| Mỗi module có API mặc định nhỏ, hợp lý | Các interface/DTO ở package gốc |
-| API subpackage được công bố chủ đích | `package-info.java` có `@NamedInterface` |
-| Consumer chỉ phụ thuộc vào giao diện cần thiết | Import code và `allowedDependencies` |
-| Module OPEN có mục tiêu rõ | Danh sách dependency legacy, chủ sở hữu và điều kiện đóng |
-| Không có vi phạm ranh giới chưa được xử lý | Test `ApplicationModules.verify()` trong CI |
-| Graph thể hiện cấu trúc mong đợi | Tài liệu `Documenter` được review |
-| Tương tác runtime quan trọng được kiểm chứng | Actuator, event metrics, tracing và test context propagation |
-| Chuyển module OPEN sang closed không gây hồi quy | Kiểm thử kiến trúc, module và tích hợp đạt |
+| Modules are detected accurately per packages and config | `ApplicationModules` listing |
+| Each module has a small, focused default API | Interfaces/DTOs in the root package |
+| Subpackage APIs are exposed intentionally | `package-info.java` with `@NamedInterface` |
+| Consumers depend only on necessary interfaces | Code imports and `allowedDependencies` |
+| Open modules have clear purpose | List of legacy dependencies, owners, and closing criteria |
+| No unresolved boundary violations | `ApplicationModules.verify()` test in CI |
+| Graph reflects the intended structure | Reviewed `Documenter` documentation |
+| Key runtime interactions are verified | Actuator, event metrics, tracing, and context propagation tests |
+| Moving an OPEN module to closed causes no regression | Architecture, module, and integration tests pass |
 
-**Nguyên tắc:** ưu tiên **module đóng** với hợp đồng rõ ràng. Dùng **package gốc** cho API mặc định, **`@NamedInterface`** để công bố một subpackage có mục đích cụ thể và **`Type.OPEN`** để quản lý có kiểm soát các phụ thuộc legacy. Module graph cho thấy cấu trúc; Actuator, event metrics và trace cho thấy hoạt động thực tế; kiểm thử kiến trúc giữ cho hai góc nhìn không trôi xa thiết kế.
+**Rule of thumb:** prefer **closed modules** with explicit contracts. Use the **root package** for the default API, **`@NamedInterface`** to expose purpose-specific subpackages, and **`Type.OPEN`** for controlled management of legacy dependencies. The module graph shows structure; Actuator, event metrics, and traces show runtime behavior; architecture tests keep both views aligned with the design.

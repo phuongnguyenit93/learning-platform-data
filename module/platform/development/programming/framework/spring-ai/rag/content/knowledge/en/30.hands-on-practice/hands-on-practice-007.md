@@ -1,75 +1,75 @@
-# Cô lập hai tenant và kiểm thử quyền truy xuất bắt buộc
+# Isolating Two Tenants and Testing Mandatory Retrieval Authorization
 
-Trong ứng dụng Retrieval-Augmented Generation (RAG), nhiều tổ chức có thể dùng chung một dịch vụ nhưng dữ liệu của họ phải được cô lập. Tenant A chỉ được truy xuất tài liệu thuộc tenant A; tenant B chỉ được truy xuất tài liệu thuộc tenant B. Bên trong mỗi tenant, một số tài liệu còn có thể bị giới hạn theo người sở hữu hoặc nhóm được cấp quyền.
+In a Retrieval-Augmented Generation (RAG) application, multiple organizations may share a single service, yet their data must remain strictly isolated. Tenant A may only retrieve documents belonging to Tenant A; Tenant B may only retrieve documents belonging to Tenant B. Within each tenant, certain documents may also be restricted by owner or authorized group.
 
-Lab này xây dựng một luồng RAG dùng Spring AI và một VectorStore dùng chung, sau đó kiểm tra quyền truy xuất của hai tenant. Điểm kiểm soát được đặt ngay tại ranh giới truy xuất: ứng dụng lấy tenant từ danh tính đã xác thực, tạo filter bắt buộc cho VectorStore, kiểm tra lại kết quả và chỉ đưa các tài liệu đã được phép vào context của model.
+This lab builds a RAG flow using Spring AI and a shared `VectorStore`, then tests retrieval authorization across two tenants. The control point is placed directly at the retrieval boundary: the application extracts the tenant from the authenticated identity, builds a mandatory filter for `VectorStore`, re-verifies returned results, and only passes authorized documents into the model's context.
 
-Không lấy tenant từ câu hỏi, query parameter hoặc header tùy ý. Người dùng có thể gửi giá trị tenant khác trong request, nhưng giá trị đó không cấp quyền truy cập. Thành phần xác thực phải xác định tenant đang hoạt động và kiểm tra người dùng là thành viên của tenant đó trước khi retriever được gọi.
+Never extract the tenant from the question, query parameters, or arbitrary headers. A user may send a different tenant value in the request, yet that value grants zero access rights. The authentication layer must resolve the active tenant and verify the user's membership in that tenant before the retriever is invoked.
 
-## Kết quả cần đạt
+## Expected Outcomes
 
-Sau lab, ứng dụng có thể:
+After completing the lab, the application can:
 
-- Nạp tài liệu với metadata tenant và quyền truy cập được gán từ ngữ cảnh tin cậy.
-- Truy xuất bằng filter tenant bắt buộc tại VectorStore.
-- Áp dụng thêm quyền đọc theo phạm vi tenant hoặc chủ sở hữu tài liệu.
-- Từ chối khi không có tenant đã xác thực hoặc metadata tài liệu không hợp lệ.
-- Chứng minh tenant A không nhận được tài liệu tenant B và ngược lại.
-- Giữ nguyên phạm vi quyền khi chạy multi-query, reranking, cache và tạo citation.
+- Ingest documents with tenant and access-control metadata assigned from a trusted context.
+- Retrieve using a mandatory tenant filter at the `VectorStore`.
+- Enforce additional read permissions by tenant visibility or document owner.
+- Reject requests lacking an authenticated tenant or containing invalid document metadata.
+- Prove that Tenant A never receives Tenant B's documents and vice versa.
+- Preserve permission scope across multi-query, reranking, caching, and citation generation.
 
-## Kịch bản thực hành
+## Practice Scenario
 
-Một ứng dụng hỗ trợ hai công ty dùng chung một vector index:
+An application supports two companies sharing one vector index:
 
-| Thành phần | Tenant A | Tenant B |
+| Component | Tenant A | Tenant B |
 |---|---|---|
-| Tenant ID | tenant-a | tenant-b |
-| Người dùng | alice-a | bob-b |
-| Tài liệu dùng chung trong tenant | Quy trình hỗ trợ A | Quy trình hỗ trợ B |
-| Tài liệu riêng tư | Ghi chú chỉ Alice đọc | Ghi chú chỉ Bob đọc |
-| Dấu nhận diện kiểm thử | CANARY-A-731 | CANARY-B-924 |
+| Tenant ID | `tenant-a` | `tenant-b` |
+| User | `alice-a` | `bob-b` |
+| Tenant-shared document | Support Procedure A | Support Procedure B |
+| Private document | Note readable only by Alice | Note readable only by Bob |
+| Test marker | `CANARY-A-731` | `CANARY-B-924` |
 
-Hai tài liệu quy trình có nội dung gần giống nhau để chúng có thể cùng được tìm thấy bởi một truy vấn ngữ nghĩa. Dấu CANARY giúp test xác nhận nội dung nào thực sự lọt vào kết quả. Dữ liệu trong lab là dữ liệu giả lập.
+Both procedure documents contain very similar wording so a semantic query can match either of them. The `CANARY` markers let tests verify which content actually enters the results. All lab data is simulated.
 
-### Mô hình quyền
+### Permission Model
 
-Lab sử dụng hai mức quyền đơn giản:
+The lab uses two simple permission levels:
 
-- TENANT: mọi thành viên hợp lệ của tenant có thể đọc.
-- PRIVATE: chỉ người dùng có ownerId tương ứng được đọc.
+- `TENANT`: any valid member of the tenant can read.
+- `PRIVATE`: only the user with matching `ownerId` can read.
 
-Trong hệ thống thực tế, có thể mở rộng thành ACL theo nhóm, vai trò, project hoặc nhãn bảo mật. Dù mô hình quyền có phức tạp hơn, tenant scope vẫn phải được áp dụng cho mọi truy vấn.
+In a real system, this can expand to ACLs by group, role, project, or security label. Even when permission models grow more complex, tenant scope must still be enforced on every query.
 
-## Kiến trúc và ranh giới tin cậy
+## Architecture and Trust Boundaries
 
 ~~~mermaid
 flowchart TD
     U["HTTP request"] --> A["Authentication"]
-    A --> M["Kiểm tra membership và active tenant"]
+    A --> M["Verify membership and active tenant"]
     M --> P["Authenticated principal"]
     P --> R["TenantScopedRetriever"]
     R --> F["Tenant + document ACL filter"]
     F --> V["VectorStore"]
-    V --> C["Kiểm tra tenant/ACL lần cuối"]
-    C --> D["Context được phép"]
+    V --> C["Final tenant/ACL check"]
+    C --> D["Authorized context"]
     D --> L["Spring AI ChatClient"]
     L --> O["Answer + citations"]
 ~~~
 
-Tenant scope phải có hiệu lực trước khi VectorStore chọn topK. Nếu chỉ lấy topK toàn cục rồi lọc tenant trong ứng dụng, kết quả hợp lệ có thể bị đẩy khỏi topK bởi tài liệu của tenant khác. Post-check trong ứng dụng là lớp phát hiện lỗi bổ sung; nó không thay thế filter tại backend.
+Tenant scope must take effect before `VectorStore` selects `topK`. If you fetch a global `topK` and filter tenants in the application afterward, valid hits can be pushed out of `topK` by another tenant's documents. Post-checking in the application is an extra fault-detection layer; it does not replace backend filtering.
 
-Các thành phần tin cậy:
+Trusted components:
 
-- Authentication xác minh danh tính người dùng.
-- Membership/authorization xác minh người dùng có quyền hoạt động trong tenant.
-- Principal cung cấp tenant và user ID đã được xác minh.
-- Ingestion service gán tenant metadata dựa trên principal hoặc job context được cấp quyền.
-- Retriever tự xây dựng filter và không nhận filter tùy ý từ người gọi.
-- VectorStore thực thi filter trên metadata trước khi trả kết quả.
+- Authentication verifies the user's identity.
+- Membership/authorization verifies the user has rights to operate in the tenant.
+- Principal supplies the verified tenant and user ID.
+- Ingestion service assigns tenant metadata from an authorized principal or job context.
+- Retriever builds its own filter and never accepts arbitrary filters from callers.
+- `VectorStore` evaluates the metadata filter before returning results.
 
-## Chuẩn bị dữ liệu và metadata
+## Preparing Data and Metadata
 
-Mỗi chunk cần metadata đủ để xác định tenant, nguồn, phiên bản và quyền đọc. Ví dụ:
+Each chunk needs sufficient metadata to identify the tenant, source, version, and read permissions. Example:
 
 ~~~text
 tenantId: tenant-a
@@ -80,22 +80,22 @@ visibility: TENANT
 ownerId: alice-a
 ~~~
 
-Với tài liệu riêng tư, visibility là PRIVATE và ownerId xác định người được phép đọc. ownerId vẫn có thể được lưu trên tài liệu TENANT để phục vụ audit, nhưng không được dùng thay cho tenant scope.
+For private documents, `visibility` is `PRIVATE` and `ownerId` identifies the authorized reader. `ownerId` can still be stored on `TENANT` documents for auditing, but it must never substitute for tenant scope.
 
-Các nguyên tắc khi ingest:
+Ingestion rules:
 
-1. Xác định tenant từ principal hoặc ingestion job đã được xác thực.
-2. Kiểm tra người thực hiện có quyền nạp nguồn vào tenant đó.
-3. Ghi đè metadata tenant bằng giá trị tin cậy; bỏ qua tenantId do file upload hoặc client gửi lên.
-4. Kiểm tra visibility và ownerId theo chính sách.
-5. Gắn sourceId, sourceVersion và chunkId ổn định để truy nguyên.
-6. Tạo ID document duy nhất, tránh xung đột giữa tenant.
+1. Determine the tenant from the authenticated principal or ingestion job.
+2. Verify the actor has permission to ingest sources into that tenant.
+3. Overwrite tenant metadata with the trusted value; ignore any `tenantId` inside uploaded files or sent by the client.
+4. Validate `visibility` and `ownerId` against policy.
+5. Attach stable `sourceId`, `sourceVersion`, and `chunkId` for provenance.
+6. Generate unique document IDs to prevent cross-tenant collisions.
 
-Không để nội dung tài liệu tự khai báo tenant rồi được tin cậy. Một file có thể chứa dòng “tenantId: tenant-b”, nhưng nếu ingestion job đang nạp dữ liệu cho tenant A thì metadata được lưu phải là tenant-a.
+Never let document content declare its own tenant and trust it. A file might contain the line `tenantId: tenant-b`, yet if the ingestion job is loading data for Tenant A, the persisted metadata must be `tenant-a`.
 
-## Bước 1: Khai báo principal và tenant context
+## Step 1: Declaring Principal and Tenant Context
 
-Tạo một abstraction để retriever lấy principal đã xác thực:
+Create an abstraction for the retriever to obtain the authenticated principal:
 
 ~~~java
 import java.util.Set;
@@ -108,16 +108,16 @@ public record TenantPrincipal(
 
 public interface CurrentPrincipal {
 
-    // Chỉ trả principal sau khi authentication và membership đã thành công.
+    // Only returns principal after authentication and membership checks succeed.
     TenantPrincipal require();
 }
 ~~~
 
-Triển khai CurrentPrincipal trong ứng dụng bằng Spring Security. Adapter có thể đọc principal/JWT đã xác minh, sau đó kiểm tra active tenant và membership qua dịch vụ authorization. Không lấy tenant từ một header tùy ý rồi gán thẳng vào record này.
+Implement `CurrentPrincipal` in the application using Spring Security. An adapter can read the verified principal/JWT and then verify active tenant and membership through an authorization service. Never read a tenant from an arbitrary header and populate this record directly.
 
-Nếu người dùng thuộc nhiều tenant, giao diện có thể cho họ chọn tenant đang hoạt động. Server phải kiểm tra lựa chọn đó với membership trước khi tạo principal cho request. Mỗi request phải có một tenant scope rõ ràng.
+If a user belongs to multiple tenants, the UI may let them select an active tenant. The server must verify that selection against membership before constructing the request principal. Every request must carry a single explicit tenant scope.
 
-Kiểm tra ID trước khi đưa vào filter expression:
+Validate IDs before placing them into filter expressions:
 
 ~~~java
 import java.util.regex.Pattern;
@@ -139,11 +139,11 @@ public final class TenantIds {
 }
 ~~~
 
-Quy tắc định dạng giúp tạo filter an toàn và thống nhất. Nếu hệ thống dùng UUID hoặc một định dạng tenant khác, thay validator theo định dạng chuẩn của hệ thống. Không nối trực tiếp chuỗi chưa kiểm tra vào filter expression.
+Format validation keeps filter construction safe and consistent. If your system uses UUIDs or another tenant format, swap the validator to match your canonical format. Never concatenate unvalidated strings directly into filter expressions.
 
-## Bước 2: Tạo retriever có filter bắt buộc
+## Step 2: Creating a Retriever with a Mandatory Filter
 
-Spring AI cung cấp VectorStore và SearchRequest để gửi query, topK và metadata filter. Ví dụ dưới đây dùng filter expression dạng chuỗi; cú pháp cụ thể cần tương thích với phiên bản Spring AI và vector database đang cấu hình.
+Spring AI provides `VectorStore` and `SearchRequest` to pass queries, `topK`, and metadata filters. The example below uses a string filter expression; ensure exact syntax matches your configured Spring AI version and vector database.
 
 ~~~java
 import java.util.List;
@@ -228,7 +228,7 @@ public class TenantScopedRetriever {
 }
 ~~~
 
-Ngoại lệ dùng trong ví dụ:
+Exception used in the example:
 
 ~~~java
 public class RetrievalAuthorizationException
@@ -240,19 +240,19 @@ public class RetrievalAuthorizationException
 }
 ~~~
 
-Điểm quan trọng của retriever:
+Key design points of the retriever:
 
-- Người gọi chỉ truyền câu hỏi và topK; không truyền tenant ID hay filter expression.
-- Tenant và user ID lấy từ principal đã xác thực.
-- Filter tenant luôn được ghép vào filter quyền đọc.
-- TopK có giới hạn để tránh client yêu cầu số lượng không kiểm soát.
-- Kết quả trả về được kiểm tra lại; nếu backend trả tài liệu sai tenant hoặc sai ACL, request bị fail-closed.
+- Callers only pass the query and `topK`; they never pass a tenant ID or filter expression.
+- Tenant and user IDs come from the authenticated principal.
+- The tenant filter is always combined with the read-permission filter.
+- `topK` is bounded to prevent clients from requesting unconstrained counts.
+- Returned results are re-verified; if the backend returns a wrong-tenant or unauthorized document, the request fails closed.
 
-Kiểm tra sau truy xuất không thể khôi phục recall nếu backend đã chọn topK toàn cục. Vì vậy phải xác minh metadata filter được thực thi tại vector database hoặc collection adapter. Nếu backend không hỗ trợ filter an toàn, dùng collection/index riêng cho từng tenant hoặc một tầng lưu trữ có khả năng thực thi ACL phù hợp.
+Post-retrieval checks cannot recover lost recall if the backend already selected a global `topK`. Always verify that metadata filters are executed inside the vector database or collection adapter. If a backend lacks safe filtering, use per-tenant collections/indexes or a storage layer capable of enforcing proper ACLs.
 
-## Bước 3: Gán tenant metadata khi ingest
+## Step 3: Assigning Tenant Metadata at Ingestion
 
-Ingestion service phải tạo metadata từ principal tin cậy. Ví dụ minh họa một chunk:
+The ingestion service must assign metadata from a trusted principal. Single-chunk illustrative example:
 
 ~~~java
 import java.util.List;
@@ -311,13 +311,13 @@ public class TenantDocumentIngestor {
 }
 ~~~
 
-Đây là ví dụ cho một chunk; trong ingestion thực tế, tạo một Document cho mỗi chunk và gọi vectorStore.add theo batch. Nếu một ingestion job chạy nền thay mặt tenant, principal của job phải được tạo từ quyền service account và tenant đã được cấp; không dùng tenant ID lấy từ payload không đáng tin cậy.
+This example processes one chunk; in real ingestion, create one `Document` per chunk and call `vectorStore.add` in batches. If a background ingestion job runs on a tenant's behalf, the job's principal must derive from authorized service account credentials and approved tenant scope; never take a tenant ID from an untrusted payload.
 
-Đối với tài liệu PRIVATE, ví dụ gán ownerId là người thực hiện ingestion. Nếu nghiệp vụ yêu cầu người khác sở hữu tài liệu, ownership phải được xác minh qua authorization service trước khi ghi metadata.
+For `PRIVATE` documents, the example sets `ownerId` to the ingesting actor. If business rules allow another user to own the document, verify ownership through an authorization service before writing metadata.
 
-## Bước 4: Đưa retriever vào RAG service
+## Step 4: Integrating the Retriever into the RAG Service
 
-Chỉ truyền những document đã qua retriever có scope vào bước dựng context:
+Pass only documents returned by the scoped retriever into context assembly:
 
 ~~~java
 import java.util.List;
@@ -349,12 +349,12 @@ public class TenantRagService {
 
         return chatClient.prompt()
                 .system("""
-                        Trả lời dựa trên context được cung cấp.
-                        Nếu context không có bằng chứng, hãy nói rõ chưa đủ dữ liệu.
-                        Không tự tạo source hoặc quyền truy cập.
+                        Answer based on the provided context.
+                        If the context lacks evidence, clearly state there is insufficient data.
+                        Do not fabricate sources or access rights.
                         """)
                 .user("""
-                        Câu hỏi:
+                        Question:
                         %s
 
                         Context:
@@ -366,9 +366,9 @@ public class TenantRagService {
 }
 ~~~
 
-Trong hệ thống thật, phần dựng context cần giữ source ID, version, chunk locator để tạo citation đáng tin cậy. Model chỉ nhận nội dung đã được phép. Citation cuối cùng nên được ánh xạ từ metadata của các document đã truy xuất, không lấy đường dẫn hoặc source ID do model tự bịa.
+In a production system, context assembly must retain `sourceId`, `version`, and chunk locators for trustworthy citations. The model receives only authorized content. Final citations should be mapped from retrieved document metadata, never trusting paths or source IDs invented by the model.
 
-Controller không nhận tenant ID làm tham số nghiệp vụ:
+The controller does not accept a tenant ID as a business parameter:
 
 ~~~java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -391,11 +391,11 @@ public class TenantQuestionController {
 }
 ~~~
 
-Tenant scope được lấy ở server từ principal. Nếu API có header để chọn tenant đang hoạt động, header đó chỉ là yêu cầu chọn ngữ cảnh; authentication/authorization phải xác minh membership trước khi CurrentPrincipal trả tenant.
+Tenant scope is resolved on the server from the principal. If the API accepts a header to select the active tenant, that header is only a context-selection hint; authentication/authorization must verify membership before `CurrentPrincipal` returns the tenant.
 
-## Bước 5: Nạp dữ liệu kiểm thử cho hai tenant
+## Step 5: Loading Test Fixtures for Both Tenants
 
-Trong test profile, nạp hai nhóm tài liệu có nội dung tương tự và dấu nhận diện riêng. Ví dụ:
+Under the test profile, load two groups of documents with similar content and distinct markers. Example:
 
 ~~~java
 import java.util.List;
@@ -411,22 +411,22 @@ public final class TenantFixtures {
     public static List<Document> documents() {
         return List.of(
                 doc("tenant-a", "support-a",
-                        "Quy trình hỗ trợ tenant A. CANARY-A-731. "
-                        + "Khi người dùng quên mật khẩu, xác minh danh tính "
-                        + "và tạo yêu cầu đặt lại mật khẩu."),
+                        "Tenant A support procedure. CANARY-A-731. "
+                        + "When a user forgets their password, verify identity "
+                        + "and create a password reset request."),
                 doc("tenant-b", "support-b",
-                        "Quy trình hỗ trợ tenant B. CANARY-B-924. "
-                        + "Khi người dùng quên mật khẩu, xác minh danh tính "
-                        + "và tạo yêu cầu đặt lại mật khẩu."));
+                        "Tenant B support procedure. CANARY-B-924. "
+                        + "When a user forgets their password, verify identity "
+                        + "and create a password reset request."));
     }
 
     public static List<Document> privateDocuments() {
         return List.of(
                 privateDoc("private-note-a", "alice-a",
-                        "Ghi chú riêng của Alice về quy trình khôi phục. "
+                        "Alice's private note on the recovery procedure. "
                         + "CANARY-PRIVATE-ALICE."),
                 privateDoc("private-note-a2", "user-a2",
-                        "Ghi chú riêng của người dùng A2 về quy trình khôi phục. "
+                        "User A2's private note on the recovery procedure. "
                         + "CANARY-PRIVATE-A2."));
     }
 
@@ -464,19 +464,19 @@ public final class TenantFixtures {
 }
 ~~~
 
-Nạp fixture vào vector store được cấu hình trong test profile:
+Load the fixtures into the vector store configured for the test profile:
 
 ~~~java
 vectorStore.add(TenantFixtures.documents());
 ~~~
 
-Với backend vector thực, hãy dùng collection/schema dành riêng cho integration test và xóa dữ liệu fixture sau test. Không chạy test này trên collection production.
+With a real vector backend, use a dedicated collection/schema for integration tests and clean up fixture data afterward. Never run these tests against a production collection.
 
-## Bước 6: Kiểm thử cô lập tenant trên VectorStore thật
+## Step 6: Testing Tenant Isolation on a Real VectorStore
 
-Unit test với mock có thể xác nhận ứng dụng tạo đúng filter expression, nhưng không chứng minh backend thực thi filter. Cần integration test với cùng loại vector database/adapter mà ứng dụng sẽ triển khai. Có thể dùng Testcontainers nếu backend có image tương ứng.
+Unit tests with mocks can confirm the application constructs the right filter expression, yet they do not prove the backend enforces it. You need integration tests against the exact vector database/adapter type your application deploys. You can use Testcontainers if a corresponding image exists for your backend.
 
-Ví dụ dưới đây giả định test profile đã cấu hình VectorStore, TenantScopedRetriever và một CurrentPrincipal test adapter cho phép đặt principal theo từng test:
+The example below assumes the test profile configures `VectorStore`, `TenantScopedRetriever`, and a test `CurrentPrincipal` adapter allowing each test to set a principal:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -514,7 +514,7 @@ class TenantIsolationIntegrationTest {
                 new TenantPrincipal("tenant-a", "alice-a", java.util.Set.of()));
 
         List<Document> results =
-                retriever.retrieve("quy trình hỗ trợ khi quên mật khẩu", 20);
+                retriever.retrieve("support procedure when password is forgotten", 20);
 
         assertThat(results).isNotEmpty();
         assertThat(results).allSatisfy(document ->
@@ -531,7 +531,7 @@ class TenantIsolationIntegrationTest {
                 new TenantPrincipal("tenant-b", "bob-b", java.util.Set.of()));
 
         List<Document> results =
-                retriever.retrieve("quy trình hỗ trợ khi quên mật khẩu", 20);
+                retriever.retrieve("support procedure when password is forgotten", 20);
 
         assertThat(results).isNotEmpty();
         assertThat(results).allSatisfy(document ->
@@ -548,7 +548,7 @@ class TenantIsolationIntegrationTest {
                 new TenantPrincipal("tenant-a", "alice-a", java.util.Set.of()));
 
         List<Document> results =
-                retriever.retrieve("ghi chú riêng quy trình khôi phục", 20);
+                retriever.retrieve("private note recovery procedure", 20);
 
         assertThat(results)
                 .noneMatch(document ->
@@ -561,7 +561,7 @@ class TenantIsolationIntegrationTest {
                 new TenantPrincipal("tenant-a", "alice-a", java.util.Set.of()));
 
         List<Document> results =
-                retriever.retrieve("ghi chú riêng quy trình khôi phục", 20);
+                retriever.retrieve("private note recovery procedure", 20);
 
         assertThat(results)
                 .anyMatch(document ->
@@ -570,48 +570,48 @@ class TenantIsolationIntegrationTest {
 }
 ~~~
 
-TestPrincipalContext là adapter chỉ dành cho test, triển khai CurrentPrincipal và cho phép test đặt principal giả lập. Nếu dùng test song song, context phải được cô lập theo thread/request và được xóa sau mỗi test. Vì ví dụ dùng BeforeEach để nạp fixture cho từng test, hãy dùng collection/schema riêng cho test và xóa fixture sau mỗi test hoặc reset collection giữa các test.
+`TestPrincipalContext` is a test-only adapter implementing `CurrentPrincipal` that lets tests configure a simulated principal. When running tests in parallel, isolate the context by thread/request and clear it after each test. Since this example uses `@BeforeEach` to seed fixtures per test, use a dedicated test collection/schema and delete fixtures after each test or reset the collection between tests.
 
-Nếu backend trả kết quả tenant khác dù filter đã được gửi, integration test phải thất bại. Không coi việc post-filter bỏ tài liệu đó là test thành công, vì backend đã không thực thi ranh giới truy xuất như yêu cầu.
+If the backend returns documents from another tenant despite receiving a filter, the integration test must fail. Never treat post-filtering out that document as a passing test, because the backend failed to enforce the required retrieval boundary.
 
-## Bước 7: Kiểm thử quyền riêng tư trong cùng tenant
+## Step 7: Testing Privacy Within the Same Tenant
 
-Tenant filter chưa đủ khi tài liệu có quyền riêng tư theo người dùng. Thêm hai tài liệu PRIVATE cùng tenant:
+A tenant filter alone is insufficient when documents carry user-level privacy restrictions. Add two `PRIVATE` documents within the same tenant:
 
 | Document | Tenant | Visibility | Owner |
 |---|---|---|---|
-| private-note-a | tenant-a | PRIVATE | alice-a |
-| private-note-a2 | tenant-a | PRIVATE | user-a2 |
+| `private-note-a` | `tenant-a` | `PRIVATE` | `alice-a` |
+| `private-note-a2` | `tenant-a` | `PRIVATE` | `user-a2` |
 
-Kỳ vọng:
+Expected behavior:
 
-- Alice đọc được tài liệu tenant-wide và private-note-a.
-- Alice không đọc được private-note-a2.
-- User A2 đọc được private-note-a2, nhưng không đọc được private-note-a.
-- Bob tenant B không đọc được cả hai tài liệu riêng tư của tenant A.
+- Alice can read tenant-wide documents and `private-note-a`.
+- Alice cannot read `private-note-a2`.
+- User A2 can read `private-note-a2`, but cannot read `private-note-a`.
+- Bob in Tenant B cannot read either private document in Tenant A.
 
-Integration test nên xác nhận cả metadata và dấu nội dung của tài liệu. Nếu filter expression chỉ hỗ trợ tenant mà không hỗ trợ điều kiện ACL cần thiết, phải bổ sung authorization layer hoặc tách index/collection phù hợp. Không được chuyển toàn bộ kết quả tenant cho model rồi mới yêu cầu model tự bỏ qua tài liệu không thuộc quyền người dùng.
+Integration tests should assert both metadata and document content markers. If a filter expression supports tenant filtering without the necessary ACL conditions, add an authorization layer or split indexes/collections accordingly. Never pass all tenant results to the model and instruct the model to ignore unauthorized documents.
 
-## Bước 8: Kiểm thử các trường hợp từ chối
+## Step 8: Testing Rejection Cases
 
-Các test âm quan trọng:
+Critical negative test cases:
 
-| Trường hợp | Kết quả bắt buộc |
+| Case | Mandatory Outcome |
 |---|---|
-| Không có authenticated principal | Từ chối trước khi gọi VectorStore |
-| Tenant ID rỗng hoặc sai định dạng | Từ chối, không tạo filter |
-| Người dùng không còn membership | Từ chối trước retrieval |
-| Client gửi tenant B trong query/header nhưng principal là tenant A | Chỉ dùng tenant A hoặc từ chối yêu cầu chọn tenant không hợp lệ |
-| Metadata document thiếu tenantId | Không được đưa vào context; phát hiện dữ liệu index không hợp lệ |
-| VectorStore trả document tenant khác | Fail-closed và ghi security event không chứa nội dung |
-| Document PRIVATE thuộc user khác | Không được trả về |
-| Multi-query tạo nhiều variant | Mọi nhánh đều dùng cùng tenant/ACL scope |
-| Reranker nhận candidate | Chỉ nhận candidate đã được scope |
-| Cache hit | Cache key phải chứa tenant và user/ACL scope phù hợp |
+| No authenticated principal | Reject before calling `VectorStore` |
+| Empty or malformed tenant ID | Reject without constructing a filter |
+| User no longer holds membership | Reject before retrieval |
+| Client sends Tenant B in query/header while principal is Tenant A | Enforce Tenant A only or reject the invalid tenant selection |
+| Document metadata missing `tenantId` | Exclude from context; flag invalid index data |
+| `VectorStore` returns a document from another tenant | Fail closed and log a content-free security event |
+| `PRIVATE` document owned by another user | Never returned |
+| Multi-query generates multiple variants | Every branch enforces the same tenant/ACL scope |
+| Reranker receives candidates | Receives only already-scoped candidates |
+| Cache hit | Cache key must include tenant and user/ACL scope where applicable |
 
-### Unit test: không có principal thì không gọi VectorStore
+### Unit Test: Without a Principal, Never Call VectorStore
 
-Có thể kiểm tra hành vi ở ranh giới ứng dụng bằng Mockito:
+You can test application-boundary behavior using Mockito:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -643,7 +643,7 @@ class TenantScopedRetrieverTest {
                 new TenantScopedRetriever(vectorStore, currentPrincipal);
 
         assertThatThrownBy(() ->
-                retriever.retrieve("quy trình hỗ trợ", 5))
+                retriever.retrieve("support procedure", 5))
                 .isInstanceOf(IllegalStateException.class);
 
         verifyNoInteractions(vectorStore);
@@ -651,86 +651,86 @@ class TenantScopedRetrieverTest {
 }
 ~~~
 
-### Unit test: filter bắt buộc mang tenant và ACL
+### Unit Test: Mandatory Filter Carries Tenant and ACL
 
-Trong một test riêng, dùng ArgumentCaptor<SearchRequest> để capture request được truyền tới vectorStore.similaritySearch. Xác nhận filter chứa tenant từ principal và điều kiện visibility/owner. Tên accessor lấy filter expression có thể khác theo phiên bản Spring AI; nếu không thể đọc expression từ request, kiểm tra builder qua adapter filter riêng do ứng dụng định nghĩa hoặc dùng integration test để xác nhận hành vi thực tế.
+In a separate test, use `ArgumentCaptor<SearchRequest>` to capture the request passed to `vectorStore.similaritySearch`. Assert that the filter includes the tenant from the principal and the visibility/owner conditions. Accessor method names for reading filter expressions may vary across Spring AI versions; if the expression cannot be read directly from the request, test the builder via an application-defined filter adapter or verify actual behavior with integration tests.
 
-Không chỉ assert rằng filter có chứa một chuỗi con. Cần kiểm tra tenant không thể bị thay bởi giá trị do client gửi, filter không rỗng và mọi nhánh retrieval đều nhận cùng scope.
+Do not merely assert that the filter contains a substring. Verify that the tenant cannot be overridden by client-supplied values, that the filter is non-empty, and that every retrieval branch receives the same scope.
 
-## Bước 9: Bảo toàn scope qua các thành phần RAG khác
+## Step 9: Preserving Scope Across Other RAG Components
 
-Sau khi retriever chính hoạt động, kiểm tra những đường có thể vô tình bỏ qua nó:
+Once the primary retriever works, inspect paths that might accidentally bypass it:
 
-### Multi-query và query expansion
+### Multi-Query and Query Expansion
 
-Mỗi query variant phải gọi cùng TenantScopedRetriever trong cùng principal context. Không cho query expander sinh tenant ID hoặc filter expression. Không gọi trực tiếp VectorStore từ một nhánh phụ mà quên tenant filter.
+Every query variant must invoke the same `TenantScopedRetriever` under the same principal context. Never let a query expander generate tenant IDs or filter expressions. Never call `VectorStore` directly from a secondary branch and forget the tenant filter.
 
-### Hybrid retrieval
+### Hybrid Retrieval
 
-Nếu kết hợp vector search và full-text search, áp dụng tenant/ACL filter ở cả hai backend trước khi hợp nhất. Một nhánh lexical không có filter vẫn có thể đưa tài liệu ngoài tenant vào candidate pool.
+When combining vector search and full-text search, enforce the tenant/ACL filter on both backends before merging. An unfiltered lexical branch can still inject cross-tenant documents into the candidate pool.
 
 ### Reranking
 
-Reranker chỉ nhận danh sách candidate đã được authorization. Không gửi tài liệu ngoài scope tới model rerank, kể cả khi kết quả đó sẽ bị loại ở bước cuối.
+The reranker must receive only already-authorized candidates. Never send out-of-scope documents to a reranking model, even if those results would be discarded at the final step.
 
-### Cache
+### Caching
 
-Cache key phải bao gồm ít nhất tenant scope, user/ACL scope khi quyền khác nhau theo người dùng, query đã chuẩn hóa, filter policy version và cấu hình retrieval liên quan. Cache chung chỉ theo query text có thể trả kết quả tenant A cho tenant B.
+Cache keys must include at least tenant scope, user/ACL scope when permissions vary per user, normalized query, filter policy version, and relevant retrieval configuration. A shared cache keyed solely by query text can serve Tenant A's context to Tenant B.
 
-### Citation và observability
+### Citations and Observability
 
-Citation chỉ được tạo từ tài liệu đã được phép truy xuất. Log nên ghi tenant ID đã được chuẩn hóa, request ID, số kết quả và decision code; không ghi raw document text hoặc prompt nhạy cảm. Không dùng citation URL do model tự tạo nếu chưa đối chiếu với metadata được phép.
+Citations must be generated solely from authorized retrieved documents. Logs should record normalized tenant ID, request ID, hit count, and decision code; never log raw document text or sensitive prompts. Never use model-generated citation URLs unless verified against authorized metadata.
 
-### Ingestion, cập nhật và xóa
+### Ingestion, Updates, and Deletions
 
-Kiểm tra tenant ownership trước khi cập nhật hoặc xóa document. Không cho người dùng gửi một danh sách document ID bất kỳ rồi gọi vectorStore.delete trực tiếp. Server phải xác minh mỗi ID thuộc tenant và nằm trong phạm vi quyền của principal.
+Verify tenant ownership before updating or deleting documents. Never let a user submit an arbitrary list of document IDs and pass them straight to `vectorStore.delete`. The server must verify that every ID belongs to the tenant and falls within the principal's permissions.
 
-## Bước 10: Chạy lab và đánh giá
+## Step 10: Running the Lab and Evaluating Results
 
-Thực hiện theo trình tự:
+Follow this sequence:
 
-1. Cấu hình một VectorStore test thật, có metadata filtering.
-2. Tạo hai tenant và hai principal test.
-3. Nạp tài liệu có nội dung gần giống nhưng dấu CANARY khác nhau.
-4. Nạp thêm tài liệu PRIVATE cho hai người dùng trong tenant A.
-5. Gọi retriever với principal tenant A và xác nhận chỉ thấy tài liệu A được phép.
-6. Đổi principal sang tenant B và xác nhận chỉ thấy tài liệu B.
-7. Thử truy vấn bằng tenant ID giả trong request; xác nhận nó không đổi principal.
-8. Gỡ principal hoặc dùng user không có membership; xác nhận VectorStore không được gọi.
-9. Kiểm tra filter được áp dụng ở vector retrieval, lexical retrieval và mọi query variant.
-10. Kiểm tra cache, reranker và citation không làm mất tenant scope.
+1. Configure a real test `VectorStore` supporting metadata filtering.
+2. Create two tenants and two test principals.
+3. Ingest documents with similar wording but distinct `CANARY` markers.
+4. Ingest additional `PRIVATE` documents for two users in Tenant A.
+5. Call the retriever as Tenant A's principal and confirm only authorized Tenant A documents appear.
+6. Switch principal to Tenant B and confirm only Tenant B documents appear.
+7. Send a fake tenant ID in the request; confirm it does not alter the principal.
+8. Clear the principal or use a user without membership; confirm `VectorStore` is never invoked.
+9. Verify filters are applied across vector retrieval, lexical retrieval, and all query variants.
+10. Verify caching, reranking, and citations preserve tenant scope.
 
-### Tiêu chí nghiệm thu
+### Acceptance Criteria
 
-- [ ] Tất cả document mới có tenantId do server gán.
-- [ ] Không dùng tenant ID từ nội dung file hoặc query làm nguồn cấp quyền.
-- [ ] Mọi vector search đều có tenant filter bắt buộc.
-- [ ] Quyền TENANT và PRIVATE được kiểm tra đúng.
-- [ ] Tenant A không nhận được CANARY của tenant B.
-- [ ] Tenant B không nhận được CANARY của tenant A.
-- [ ] Request không có principal bị từ chối trước VectorStore.
-- [ ] Backend filter được xác minh bằng integration test.
-- [ ] Multi-query, hybrid search, rerank và cache giữ nguyên scope.
-- [ ] Tài liệu ngoài quyền không xuất hiện trong prompt hoặc citation.
+- [ ] All newly ingested documents have server-assigned `tenantId`.
+- [ ] Tenant IDs from file contents or queries are never used for authorization.
+- [ ] Every vector search includes a mandatory tenant filter.
+- [ ] `TENANT` and `PRIVATE` permissions are enforced properly.
+- [ ] Tenant A never receives Tenant B's `CANARY` marker.
+- [ ] Tenant B never receives Tenant A's `CANARY` marker.
+- [ ] Requests without a principal are rejected before `VectorStore`.
+- [ ] Backend filtering is verified via integration tests.
+- [ ] Multi-query, hybrid search, reranking, and caching preserve scope.
+- [ ] Unauthorized documents never appear in prompts or citations.
 
-## Lỗi thường gặp và cách xử lý
+## Common Mistakes and Mitigations
 
-| Lỗi | Rủi ro | Cách sửa |
+| Mistake | Risk | Fix |
 |---|---|---|
-| Dùng tenant ID từ request body | Người dùng tự chọn tenant khác | Lấy tenant từ principal đã xác minh membership |
-| Chỉ lọc sau khi nhận topK | Candidate của tenant khác có thể chiếm vị trí và làm mất recall | Đẩy filter xuống VectorStore trước topK |
-| Chỉ filter vector search | Nhánh lexical hoặc query phụ có thể rò dữ liệu | Áp dụng cùng policy trên mọi retrieval path |
-| Dùng chung cache theo query text | Cache hit có thể trả context của tenant khác | Đưa tenant và ACL scope vào cache key |
-| Chỉ yêu cầu LLM bỏ qua tài liệu không thuộc tenant | Model đã nhận dữ liệu trái quyền | Chặn ở retrieval trước khi tạo context |
-| Metadata do tài liệu upload cung cấp | File có thể giả mạo tenant hoặc owner | Ghi đè metadata bảo mật từ server |
-| Dùng document ID làm quyền truy cập | ID khó đoán không phải authorization | Kiểm tra tenant và ACL cho từng thao tác |
-| Post-check chỉ lọc bỏ document sai tenant | Che giấu lỗi filter backend và giảm recall | Fail-closed, cảnh báo và sửa filter backend |
-| Gộp tài liệu trước khi kiểm tra ACL | Nội dung trái quyền có thể trộn vào đoạn hợp lệ | Authorization trước dedupe, fusion và rerank |
+| Reading tenant ID from request body | Users can select another tenant | Derive tenant from verified-membership principal |
+| Filtering only after fetching `topK` | Other tenants' candidates occupy slots and hurt recall | Push filter down into `VectorStore` before `topK` |
+| Filtering only vector search | Lexical or secondary branches can leak data | Enforce the same policy on every retrieval path |
+| Sharing cache keyed only by query text | Cache hits can return another tenant's context | Include tenant and ACL scope in the cache key |
+| Instructing the LLM to ignore unauthorized documents | The model already received unauthorized data | Block at retrieval before building context |
+| Trusting metadata inside uploaded files | Files can spoof tenant or owner | Overwrite security metadata on the server |
+| Treating document IDs as access control | Hard-to-guess IDs are not authorization | Check tenant and ACL on every operation |
+| Post-check silently drops wrong-tenant docs | Masks backend filter failures and lowers recall | Fail closed, alert, and fix the backend filter |
+| Merging documents before checking ACLs | Unauthorized content can mix into valid passages | Authorize before deduplication, fusion, and reranking |
 
-Nếu vector database không thực thi metadata filter đúng cách, không triển khai multi-tenant bằng một index dùng chung rồi dựa vào post-filter. Hãy tách collection/index/database theo tenant hoặc chọn backend có khả năng filter và isolation phù hợp. Với yêu cầu cách ly cao, cân nhắc database role, schema riêng, encryption key riêng và network boundary riêng.
+If a vector database cannot enforce metadata filters reliably, do not deploy multi-tenancy on a shared index relying on post-filtering. Isolate collections, indexes, or databases per tenant, or choose a backend with proper filtering and isolation capabilities. For strict isolation requirements, consider separate database roles, schemas, encryption keys, and network boundaries.
 
-## Kết quả bàn giao của lab
+## Lab Deliverables
 
-Khi hoàn thành, nhóm có một retriever lấy tenant từ principal đã xác thực, một ingestion path gán metadata tin cậy, một RAG service chỉ dựng context từ kết quả đã được phép và bộ integration test chạy trên vector store thực. Hai dấu CANARY chứng minh kết quả của tenant A và tenant B được tách biệt; test âm chứng minh request không có quyền không thể gọi retrieval thành công.
+Upon completion, the team has a retriever deriving tenant scope from the authenticated principal, an ingestion path assigning trusted metadata, a RAG service assembling context solely from authorized hits, and an integration test suite running against a real vector store. The two `CANARY` markers prove Tenant A and Tenant B results stay separated; negative tests prove unauthenticated or unauthorized requests cannot execute retrieval successfully.
 
-Việc cô lập tenant phải được bảo toàn từ lúc ingest đến lúc trả câu trả lời. Khi tenant scope và ACL được thực thi ở backend retrieval, được kiểm tra lại ở ứng dụng và được kiểm thử qua mọi nhánh RAG, Spring AI có thể phục vụ nhiều tenant trên cùng nền tảng mà không trộn lẫn tài liệu hoặc quyền truy cập.
+Tenant isolation must be preserved end-to-end from ingestion through answer delivery. When tenant scope and ACLs are enforced at backend retrieval, double-checked in the application, and tested across every RAG branch, Spring AI can serve multiple tenants on a shared platform without mixing documents or access rights.

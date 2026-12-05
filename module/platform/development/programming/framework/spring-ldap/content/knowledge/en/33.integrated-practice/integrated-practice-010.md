@@ -1,66 +1,66 @@
-# Hồ sơ hoàn chỉnh: mô hình DIT, truy vấn, bảo mật, kiểm thử và vận hành với Spring LDAP
+# Complete Profile: DIT Modeling, Queries, Security, Testing, and Operations with Spring LDAP
 
-Một ứng dụng kết nối được LDAP và tìm thấy một tài khoản chưa có nghĩa là hệ thống đã sẵn sàng vận hành. Để xây dựng giải pháp thực tế, chúng ta phải thiết kế **Directory Information Tree (DIT)**, chọn schema và định danh, viết truy vấn an toàn, kiểm soát quyền truy cập, bảo vệ mật khẩu và kết nối, kiểm thử lỗi, rồi chuẩn bị giám sát và quy trình khôi phục.
+An application that can connect to LDAP and find one account is not yet ready for production. To build a real-world solution, we must design the **Directory Information Tree (DIT)**, choose schemas and identifiers, write safe queries, enforce access controls, protect passwords and transport connections, test failure modes, and prepare observability and recovery procedures.
 
-Bài thực hành tổng hợp này đưa các kiến thức của module **SPRING_LDAP** vào một hồ sơ triển khai xuyên suốt. Tình huống là xây dựng **dịch vụ danh bạ nhân viên** bằng Spring Boot và Spring LDAP: backend tìm nhân viên theo `uid`, hiển thị thông tin cần thiết, xác thực đăng nhập qua LDAP khi được yêu cầu, tra nhóm để hỗ trợ phân quyền, và có khả năng cập nhật một số thuộc tính theo chính sách.
+This capstone integrated practice lab weaves the concepts of the **SPRING_LDAP** module into an end-to-end deployment profile. The scenario is building an **employee directory service** with Spring Boot and Spring LDAP: the backend looks up employees by `uid`, displays permitted fields, verifies logins via LDAP when required, resolves group memberships for authorization, and supports policy-governed attribute updates.
 
-Đây là **môi trường giả định dùng cho học tập**, không phải cấu hình áp dụng nguyên xi cho mọi LDAP server. Những phần phụ thuộc OpenLDAP, Active Directory, ACL, schema, StartTLS, transaction và connection pooling đều phải được xác minh trên sản phẩm và phiên bản thực tế.
+This is a **hypothetical learning environment**, not a drop-in configuration for every LDAP server. Details depending on OpenLDAP, Active Directory, ACLs, schemas, StartTLS, transactions, and connection pooling must be verified against your target product and version.
 
-## 1. Mục tiêu và tiêu chí hoàn thành
+## 1. Objectives and Completion Criteria
 
-Sau khi học xong, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Đề xuất một DIT có phân vùng người dùng, nhóm và tài khoản kỹ thuật; giải thích cách chọn base DN, RDN và search scope.
-2. Thiết kế ánh xạ giữa entry LDAP và domain object Java mà không làm lộ các thuộc tính nhạy cảm.
-3. Sử dụng `LdapQueryBuilder`, `LdapTemplate` và `ContextMapper` để truy vấn, đọc và cập nhật entry trong phạm vi cho phép.
-4. Phân biệt service bind, user bind, authentication và authorization; kiểm soát quyền bằng LDAP ACL và ở tầng Spring Security.
-5. Cấu hình LDAPS hoặc StartTLS với kiểm tra CA, certificate chain và hostname; quản lý secrets, timeout và pooling.
-6. Viết kế hoạch unit test, integration test, security test và failure test để kiểm chứng cả hành vi bình thường và trường hợp lỗi.
-7. Xây dựng runbook triển khai, giám sát, thay đổi chứng chỉ, xử lý sự cố, backup/restore và rollback.
+1. Propose a DIT partitioning users, groups, and technical accounts, and explain how base DNs, RDNs, and search scopes are chosen.
+2. Design mappings between LDAP entries and Java domain objects without exposing sensitive attributes.
+3. Use `LdapQueryBuilder`, `LdapTemplate`, and `ContextMapper` to query, read, and update entries within authorized boundaries.
+4. Distinguish service bind, user bind, authentication, and authorization; enforce permissions with both LDAP ACLs and Spring Security.
+5. Configure LDAPS or StartTLS with CA, certificate chain, and hostname verification; manage secrets, timeouts, and pooling.
+6. Author a test plan covering unit tests, integration tests, security tests, and failure tests to verify both normal and error paths.
+7. Establish a runbook for deployment, monitoring, certificate rotation, incident response, backup/restore, and rollback.
 
-**Tiêu chí đạt:** một bản thiết kế DIT/schema có lý do; các truy vấn chỉ lấy dữ liệu cần thiết; không cho LDAP filter injection; account có quyền tối thiểu; mật khẩu không đi trên kênh plaintext; có kiểm thử phát hiện trùng định danh và lỗi TLS/ACL; có kế hoạch vận hành khi LDAP không khả dụng.
+**Passing criteria:** a justified DIT/schema design; queries returning only required attributes; zero LDAP filter injection; least-privilege accounts; no plaintext password transport; tests catching duplicate identifiers and TLS/ACL failures; and an operational plan when LDAP is unavailable.
 
-## 2. Bối cảnh hệ thống và kiến trúc tham chiếu
+## 2. System Context and Reference Architecture
 
-Nhân viên đăng nhập qua cổng nội bộ. Các chức năng:
+Employees sign in through an internal portal. Capabilities:
 
-- **Tra cứu:** tìm nhân viên theo `uid` hoặc email, xem tên và một số thông tin danh bạ đã được phép công bố.
-- **Xác thực:** kiểm tra mật khẩu người dùng bằng LDAP user bind, không đọc password hash về backend.
-- **Phân quyền:** chỉ người có authority `DIRECTORY_READ` mới gọi API tra cứu; thao tác cập nhật cần quyền riêng và quy tắc nghiệp vụ.
-- **Quản lý hồ sơ:** nhóm vận hành được cấp phép có thể cập nhật `telephoneNumber` hoặc `description` cho entry được phê duyệt.
-- **Vận hành:** khi LDAP chậm, TLS lỗi, account bị khóa hoặc server failover, ứng dụng cần có log, metric, cảnh báo và hành vi an toàn.
+- **Lookup:** search employees by `uid` or email, viewing names and approved directory fields.
+- **Authentication:** verify user passwords via LDAP user bind without fetching password hashes to the backend.
+- **Authorization:** only callers with the `DIRECTORY_READ` authority may call the lookup API; updates require separate permissions and business rules.
+- **Profile management:** authorized operators may update `telephoneNumber` or `description` on approved entries.
+- **Operations:** when LDAP is slow, TLS fails, an account is locked, or servers fail over, the application produces logs, metrics, alerts, and safe fallback behavior.
 
-### 2.1. Luồng thành phần
+### 2.1. Component Flow
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] -->|"HTTPS"| API["Spring Security + REST API"]
+    U["User"] -->|"HTTPS"| API["Spring Security + REST API"]
     API --> SVC["Directory Service"]
-    SVC --> REPO["Repository dùng LdapTemplate"]
+    SVC --> REPO["Repository using LdapTemplate"]
     REPO -->|"LDAPS / StartTLS"| LDAP["LDAP server / cluster"]
     API --> AUTH["LDAP Authentication Provider"]
-    AUTH -->|"User bind qua TLS"| LDAP
+    AUTH -->|"User bind over TLS"| LDAP
     LDAP --> DIT["DIT: people / groups / system"]
-    SVC --> OBS["Log, metrics, tracing"]
+    SVC --> OBS["Logs, metrics, tracing"]
     AUTH --> OBS
 ~~~
 
-**Phân chia trách nhiệm:**
+**Separation of responsibilities:**
 
-| Lớp | Nhiệm vụ | Không nên làm |
+| Layer | Responsibility | Must Not Do |
 |---|---|---|
-| Controller/API | Validate input, trả DTO, xử lý HTTP status | Ghép filter LDAP từ request; đưa thẳng LDAP context ra response |
-| Spring Security | Xác thực request và kiểm tra authority/quyền tài nguyên | Coi chỉ cần tìm thấy DN là đã đăng nhập |
-| Directory service | Quy tắc nghiệp vụ, uniqueness, dữ liệu được hiển thị/cập nhật | Bỏ qua kiểm tra quyền vì service account đọc được LDAP |
-| Spring LDAP repository | Dựng query, map entry, thao tác LDAP có phạm vi | Tự cấp quyền HTTP hoặc quản lý session |
-| LDAP server | Lưu DIT/schema, thực thi bind, ACL, search và thay đổi entry | Hiểu các chính sách nghiệp vụ của toàn bộ ứng dụng |
-| Vận hành/PKI | TLS, secret, backup, alert, capacity và incident | Tắt certificate validation để xử lý sự cố |
+| Controller/API | Validate inputs, return DTOs, map HTTP statuses | Concatenate LDAP filters from requests; return raw LDAP contexts |
+| Spring Security | Authenticate requests and verify authorities/resource permissions | Treat merely finding a DN as being logged in |
+| Directory service | Business rules, uniqueness, visible/editable field rules | Skip permission checks just because the service account can read LDAP |
+| Spring LDAP repository | Build queries, map entries, execute scoped LDAP operations | Grant HTTP permissions or manage web sessions |
+| LDAP server | Store DIT/schema, execute binds, ACLs, searches, and entry modifications | Encode full application-wide business policies |
+| Operations/PKI | TLS, secrets, backups, alerts, capacity, and incident response | Disable certificate validation to troubleshoot incidents |
 
-## 3. Thiết kế Directory Information Tree (DIT)
+## 3. Designing the Directory Information Tree (DIT)
 
-DIT là cây các entry; mỗi entry có **Distinguished Name (DN)** duy nhất trong cây. Một DN gồm các thành phần Relative Distinguished Name (RDN), chẳng hạn `uid=lan`, `ou=people` và `dc=example`.
+A DIT is a tree of entries; each entry has a unique **Distinguished Name (DN)** within the tree. A DN consists of Relative Distinguished Name (RDN) components, such as `uid=lan`, `ou=people`, and `dc=example`.
 
-### 3.1. DIT đề xuất
+### 3.1. Proposed DIT
 
 ~~~text
 dc=example,dc=org
@@ -77,7 +77,7 @@ dc=example,dc=org
     └── cn=svc-directory-write
 ~~~
 
-Ví dụ DN đầy đủ:
+Example full DNs:
 
 ~~~text
 uid=lan,ou=people,dc=example,dc=org
@@ -86,44 +86,44 @@ cn=directory-readers,ou=groups,dc=example,dc=org
 cn=svc-directory-read,ou=system,dc=example,dc=org
 ~~~
 
-Lý do tách các nhánh:
+Rationale for splitting branches:
 
-| Nhánh | Mục đích | Quyền đề xuất |
+| Branch | Purpose | Recommended Permissions |
 |---|---|---|
-| `ou=people` | Entry nhân viên và hợp đồng | Service read chỉ tìm/đọc attribute cần thiết |
-| `ou=groups` | Nhóm dùng để cấp quyền ứng dụng | Group lookup chỉ đọc membership phù hợp |
-| `ou=system` | Account kỹ thuật, cấu hình riêng | Không cho người dùng thường xem credential hoặc quản lý |
-| `ou=contractors,ou=people` | Phân vùng người dùng hợp đồng | Có thể áp ACL/search scope riêng theo chính sách |
+| `ou=people` | Employee and contractor entries | Read service searches/reads only required attributes |
+| `ou=groups` | Groups used for application authorization | Group lookup reads only relevant memberships |
+| `ou=system` | Technical accounts, internal config | Never expose credentials or management to regular users |
+| `ou=contractors,ou=people` | Partition for contractor users | Can apply separate ACLs/search scopes per policy |
 
-**Base DN không phải bind DN.** `dc=example,dc=org` là gốc truy vấn; `cn=svc-directory-read,ou=system,dc=example,dc=org` là danh tính kết nối. Đổi base DN không có nghĩa tự đổi account hoặc quyền.
+**Base DN is not bind DN.** `dc=example,dc=org` is the query root; `cn=svc-directory-read,ou=system,dc=example,dc=org` is the connection identity. Changing the base DN does not switch the account or its permissions.
 
-### 3.2. Chọn định danh ổn định
+### 3.2. Choosing a Stable Identifier
 
-Ví dụ dùng `uid` làm RDN vì thuận tiện học tập, nhưng trong production cần xác định:
+The example uses `uid` as the RDN for learning convenience, but in production you must determine:
 
-- `uid` có duy nhất trong vùng người dùng không, kể cả OU con?
-- Username có thể đổi khi nhân viên đổi tên hoặc hợp nhất tài khoản không?
-- Nếu một entry chuyển OU, DN đổi; ứng dụng có phụ thuộc DN như khóa dữ liệu dài hạn không?
-- Có thuộc tính ID bất biến do directory quản lý phù hợp hơn (ví dụ `entryUUID` trong một số triển khai hoặc `objectGUID` của Active Directory) không?
-- Với LDAP nhiều domain hoặc AD, `userPrincipalName`/`sAMAccountName` có quy tắc duy nhất và tìm kiếm khác nhau.
+- Is `uid` unique across the entire people subtree, including nested OUs?
+- Can usernames change when an employee changes names or merges accounts?
+- If an entry moves to another OU, its DN changes; does the application rely on the DN as a long-lived data key?
+- Is a directory-managed immutable ID attribute more appropriate (such as `entryUUID` in some implementations or `objectGUID` in Active Directory)?
+- Across multi-domain LDAP or AD, `userPrincipalName`/`sAMAccountName` have distinct uniqueness and search rules.
 
-**Không mặc định DN là khóa bất biến.** DN phụ thuộc vị trí entry và có thể thay đổi khi rename/move. Với dữ liệu nghiệp vụ cần tham chiếu ổn định, hãy chọn identifier bền vững do hệ thống thực tế cung cấp và quản lý cách đồng bộ sau thay đổi.
+**Do not assume DN is an immutable key.** A DN depends on entry placement and changes on rename/move. For business data needing stable references, pick a durable identifier provided by the target system and manage synchronization across changes.
 
-### 3.3. Schema và thuộc tính
+### 3.3. Schema and Attributes
 
-Ví dụ hồ sơ nhân viên với schema `inetOrgPerson`:
+Example employee profile under the `inetOrgPerson` schema:
 
-| Attribute | Ý nghĩa | Yêu cầu của domain | Ghi chú bảo mật |
+| Attribute | Meaning | Domain Requirement | Security Note |
 |---|---|---|---|
-| `uid` | Tên tài khoản | Bắt buộc cho lookup | Chỉ dùng như identifier sau khi kiểm tra tính duy nhất |
-| `cn` | Tên hiển thị | Bắt buộc | Có thể chứa Unicode |
-| `sn` | Họ | Bắt buộc theo schema `person` kế thừa | Không đồng nhất với full name |
-| `mail` | Email | Tùy chọn | Có thể đa giá trị và không duy nhất |
-| `telephoneNumber` | Điện thoại | Tùy chọn | Có thể là dữ liệu cá nhân; cân nhắc quyền đọc |
-| `description` | Ghi chú nghiệp vụ | Tùy chọn | Không chứa secret/password |
-| `userPassword` | Thuộc tính credential trong một số schema | Không lấy về domain | Không cấp quyền đọc để phục vụ lookup thông thường |
+| `uid` | Account name | Required for lookup | Use as an identifier only after checking uniqueness |
+| `cn` | Display name | Required | May contain Unicode |
+| `sn` | Surname | Required by inherited `person` schema | Do not equate with full name |
+| `mail` | Email | Optional | May be multi-valued and non-unique |
+| `telephoneNumber` | Phone number | Optional | May be personal data; evaluate read permissions |
+| `description` | Business notes | Optional | Must not contain secrets/passwords |
+| `userPassword` | Credential attribute in some schemas | Never pull into domain object | Do not grant read access for normal lookups |
 
-LDIF mẫu dùng trong phòng lab:
+Sample LDIF for the lab:
 
 ~~~ldif
 dn: ou=people,dc=example,dc=org
@@ -152,11 +152,11 @@ cn: Minh Le
 sn: Le
 ~~~
 
-LDIF này chỉ là **mẫu dữ liệu tối thiểu**. Người học phải tạo sẵn các OU gốc, nhóm, account và dữ liệu bằng công cụ quản trị có quyền trong môi trường test; không sao chép từ production. Nếu schema/ACL của directory không hỗ trợ một attribute, cần điều chỉnh dữ liệu theo chính sách server thay vì vô hiệu hóa schema checking.
+This LDIF is a **minimal sample dataset**. Learners must pre-create root OUs, groups, accounts, and fixtures using authorized admin tools in the test environment—never copy from production. If your directory schema or ACLs do not support an attribute, adjust the data to match server policy instead of disabling schema checking.
 
-### 3.4. Nhóm và membership
+### 3.4. Groups and Membership
 
-Nhóm ví dụ dùng `groupOfNames` với `member` chứa DN của thành viên:
+The sample group uses `groupOfNames` with `member` holding member DNs:
 
 ~~~ldif
 dn: ou=groups,dc=example,dc=org
@@ -171,11 +171,11 @@ cn: directory-readers
 member: uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-`groupOfNames` yêu cầu ít nhất một `member` theo schema tiêu chuẩn, vì vậy ví dụ có thành viên cụ thể. Các directory khác có thể sử dụng `groupOfUniqueNames`/`uniqueMember`, `memberOf` hoặc nhóm lồng nhau; không tự áp dụng cấu trúc này cho mọi server.
+`groupOfNames` requires at least one `member` under the standard schema, so the example includes a concrete member. Other directories may use `groupOfUniqueNames`/`uniqueMember`, `memberOf`, or nested groups; never assume this structure fits every server.
 
-## 4. Hợp đồng dữ liệu Java và quy tắc mapping
+## 4. Java Data Contracts and Mapping Rules
 
-Định nghĩa domain object bất biến theo dữ liệu thực sự cần:
+Define an immutable domain object covering only the data actually needed:
 
 ~~~java
 // DirectoryUser.java — Java 17+
@@ -188,9 +188,9 @@ public record DirectoryUser(
 ) {}
 ~~~
 
-`relativeDn` là DN ở ngữ cảnh `ContextSource`; ứng dụng không nên gửi nó ra API công khai nếu không có lý do nghiệp vụ. Domain object này phục vụ tra cứu, **không tự động là entity có thể lưu ngược**.
+`relativeDn` is the DN within the `ContextSource` context; the application should not expose it on public APIs without a business reason. This domain object serves lookups and is **not automatically a writable entity**.
 
-DTO cho HTTP API:
+DTO for HTTP APIs:
 
 ~~~java
 // DirectoryUserView.java
@@ -206,19 +206,19 @@ public record DirectoryUserView(
 }
 ~~~
 
-Để tránh lộ dữ liệu:
+To prevent data leakage:
 
-- Chỉ đọc attribute ứng dụng sử dụng.
-- Ánh xạ thiếu `mail` hoặc `telephoneNumber` sang `null`/optional theo hợp đồng, không tự tạo giá trị giả.
-- Với attribute đa giá trị, định nghĩa kiểu danh sách và quy tắc chọn cụ thể thay vì lấy ngẫu nhiên giá trị đầu.
-- Không đưa `userPassword`, binary attribute hoặc metadata nội bộ không cần thiết vào DTO.
-- Ràng buộc dữ liệu không được phép tự động trở thành authority/role chỉ vì có một thuộc tính tên giống role.
+- Read only the attributes the application uses.
+- Map missing `mail` or `telephoneNumber` to `null`/optional per contract; never invent placeholder values.
+- For multi-valued attributes, define collection types and explicit selection rules instead of arbitrarily taking the first value.
+- Exclude `userPassword`, binary attributes, or unnecessary internal metadata from DTOs.
+- Validate data so an attribute that happens to look like a role name never automatically grants an authority/role.
 
-## 5. Kết nối Spring LDAP và bảo vệ đường truyền
+## 5. Spring LDAP Connectivity and Transport Protection
 
-### 5.1. Dependencies và cấu hình
+### 5.1. Dependencies and Configuration
 
-Ví dụ Maven trên dự án Spring Boot:
+Maven example for a Spring Boot project:
 
 ~~~xml
 <dependencies>
@@ -242,10 +242,10 @@ Ví dụ Maven trên dự án Spring Boot:
 </dependencies>
 ~~~
 
-Chọn các phiên bản tương thích qua cơ chế dependency management của Spring Boot. Ví dụ chỉ nêu dependency theo nhiệm vụ; các ứng dụng REST thực tế còn cần Web starter và thư viện kiểm thử security tương ứng.
+Select compatible versions through Spring Boot dependency management. The snippet lists only task-specific dependencies; real REST applications also need the Web starter and appropriate security test libraries.
 
 ~~~yaml
-# application.yml — giá trị runtime lấy từ môi trường/secret manager
+# application.yml — runtime values loaded from environment/secret manager
 spring:
   ldap:
     urls: ${LDAP_URL:ldaps://ldap.lab.example.org:636}
@@ -254,26 +254,26 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-Các biến môi trường cho môi trường lab:
+Environment variables for the lab environment:
 
 ~~~text
 LDAP_URL=ldaps://ldap.lab.example.org:636
 LDAP_BIND_DN=cn=svc-directory-read,ou=system,dc=example,dc=org
-LDAP_BIND_PASSWORD=(secret do secret manager cấp)
+LDAP_BIND_PASSWORD=(secret supplied by secret manager)
 ~~~
 
-Spring Boot có thể tạo `LdapContextSource` và `LdapTemplate` từ các thuộc tính `spring.ldap` khi dependency và auto-configuration phù hợp. Nếu ứng dụng khai báo `ContextSource` riêng, phải bảo đảm cùng URL, base, TLS, timeout và quyền bind mong muốn.
+Spring Boot can create `LdapContextSource` and `LdapTemplate` from `spring.ldap` properties when dependencies and auto-configuration apply. If the application declares its own `ContextSource`, ensure it configures the same URL, base, TLS, timeouts, and intended bind identity.
 
-### 5.2. LDAPS, StartTLS, truststore
+### 5.2. LDAPS, StartTLS, and Truststore
 
-Hai phương án:
+Two options:
 
-| Phương án | Hình thức | Điều kiện an toàn |
+| Option | Form | Security Requirement |
 |---|---|---|
-| **LDAPS** | `ldaps://...:636` | Bắt tay TLS, xác minh CA/hostname rồi mới bind |
-| **StartTLS** | `ldap://...:389`, sau đó StartTLS | Nâng cấp và xác minh TLS **trước khi truyền credential** |
+| **LDAPS** | `ldaps://...:636` | TLS handshake and CA/hostname verification before binding |
+| **StartTLS** | `ldap://...:389`, then StartTLS | TLS upgrade and verification **before transmitting credentials** |
 
-Đối với LDAPS, JVM sử dụng truststore/cấu hình JSSE được cấp phép. Ví dụ chạy trên lab:
+For LDAPS, the JVM uses an approved truststore/JSSE configuration. Lab launch example:
 
 ~~~bash
 java \
@@ -282,24 +282,24 @@ java \
   -jar directory-app.jar
 ~~~
 
-Truststore phải chứa CA được quản trị PKI cung cấp và chứng chỉ server phải có SAN hợp lệ cho hostname ứng dụng kết nối. Không dùng trust manager “accept all”, không tắt hostname verification và không chuyển sang plaintext nếu TLS lỗi. Với StartTLS, cần cấu hình `ContextSource`/JNDI để yêu cầu nâng cấp bắt buộc; đặt `ldap://` đơn thuần không bật TLS.
+The truststore must contain the CA supplied by PKI administration, and the server certificate must include a valid SAN for the hostname the app connects to. Never use an "accept-all" trust manager, never disable hostname verification, and never fall back to plaintext when TLS fails. For StartTLS, configure `ContextSource`/JNDI to require the upgrade unconditionally; simply specifying `ldap://` does not enable TLS.
 
-**HTTPS từ browser đến backend không thay thế TLS từ backend đến LDAP.** Hai chặng đều mang dữ liệu cần bảo vệ.
+**HTTPS from browser to backend does not replace TLS from backend to LDAP.** Both hops carry data that must be protected.
 
-## 6. Truy vấn Spring LDAP: tìm user an toàn
+## 6. Spring LDAP Queries: Safe User Lookup
 
-### 6.1. Bốn quyết định trước khi query
+### 6.1. Four Decisions Before Querying
 
-| Quyết định | Giá trị lab | Lý do |
+| Decision | Lab Value | Rationale |
 |---|---|---|
-| Search base | `ou=people` tương đối với `dc=example,dc=org` | Không quét toàn directory |
-| Scope | `SUBTREE` | Tìm cả nhân viên ở OU con |
-| Filter | `(&(objectClass=inetOrgPerson)(uid=lan))` | Xác định entry user theo schema và uid |
-| Projection | `uid`, `cn`, `mail`, `telephoneNumber` | Không tải thuộc tính không cần thiết |
+| Search base | `ou=people` relative to `dc=example,dc=org` | Avoids scanning the entire directory |
+| Scope | `SUBTREE` | Finds employees in nested OUs as well |
+| Filter | `(&(objectClass=inetOrgPerson)(uid=lan))` | Matches user entries by schema and uid |
+| Projection | `uid`, `cn`, `mail`, `telephoneNumber` | Avoids fetching unneeded attributes |
 
-**Không nối giá trị username vào filter dưới dạng string.** Dùng query builder để escape ký tự đặc biệt theo ngữ cảnh LDAP filter. DN có quy tắc escape khác filter; nếu dựng DN từ dữ liệu nhập, dùng `LdapNameBuilder` hoặc JNDI `LdapName`/`Rdn`.
+**Never concatenate usernames into filter strings.** Use the query builder to escape special characters under LDAP filter rules. DNs follow different escaping rules from filters; when constructing DNs from inputs, use `LdapNameBuilder` or JNDI `LdapName`/`Rdn`.
 
-### 6.2. Repository tra cứu và mapping
+### 6.2. Lookup Repository and Mapping
 
 ~~~java
 import java.util.List;
@@ -354,15 +354,15 @@ public class DirectoryUserRepository {
 }
 ~~~
 
-**Lưu ý kỹ thuật:**
+**Technical notes:**
 
-1. `.where(...).is(uid)` biến `uid` thành giá trị equality literal. Input chứa `*` không được phép chuyển thành wildcard presence filter `(uid=*)`.
-2. `attributes(...)` giảm dữ liệu trả về; điều kiện filter vẫn phải có quyền search/evaluate theo LDAP ACL.
-3. `ContextMapper` dùng `DirContextOperations` để đọc attribute và DN. Với `spring.ldap.base` đã cấu hình, `getDn()` thường là DN tương đối với context base; phải kiểm chứng khi cần DN tuyệt đối.
-4. Kết quả `search(...)` là danh sách. **Không mặc định chỉ có một entry** nếu schema/OU không bảo đảm tính duy nhất.
-5. Lỗi kết nối, TLS, quyền truy cập hoặc schema không được chuyển bừa thành danh sách rỗng vì sẽ che khuất sự cố vận hành.
+1. `.where(...).is(uid)` treats `uid` as a literal equality value. Inputs containing `*` cannot turn into a wildcard presence filter `(uid=*)`.
+2. `attributes(...)` trims returned data; attributes in the filter still require search/evaluation rights under LDAP ACLs.
+3. `ContextMapper` uses `DirContextOperations` to read attributes and the DN. With `spring.ldap.base` set, `getDn()` is normally relative to the context base; verify when an absolute DN is needed.
+4. `search(...)` returns a list. **Never assume only one entry exists** if the schema or OU layout does not enforce uniqueness.
+5. Connection, TLS, permission, or schema errors must never be converted into an empty list, as doing so hides operational failures.
 
-### 6.3. Service bảo đảm định danh không mơ hồ
+### 6.3. Service Enforcing Unambiguous Identity
 
 ~~~java
 import java.util.List;
@@ -393,50 +393,50 @@ public class DirectoryUserService {
 }
 ~~~
 
-Ba hậu trạng thái cần phân biệt: `0` kết quả → không tìm thấy; `1` kết quả → mapping hợp lệ; `>1` kết quả → định danh mơ hồ và **không chọn entry đầu tiên**. Giới hạn 128 ký tự là chính sách minh họa của ứng dụng, không phải giới hạn LDAP chung.
+Distinguish three postconditions: `0` results → not found; `1` result → valid mapping; `>1` results → ambiguous identity and **refuse to pick the first element**. The 128-character bound is an illustrative application policy, not a universal LDAP limit.
 
-### 6.4. Tra cứu nhóm và domain authorization
+### 6.4. Group Lookup and Domain Authorization
 
-Với `groupOfNames`, nhóm `cn=directory-readers` có `member` bằng **DN đầy đủ** của user. Một quy trình an toàn:
+With `groupOfNames`, group `cn=directory-readers` stores each user's **full DN** in `member`. A safe workflow:
 
-1. Xác thực đúng người dùng hoặc có principal từ phiên đã được xác thực.
-2. Xác định entry và DN tương ứng bằng nguồn dữ liệu đáng tin.
-3. Tìm nhóm đã được phê duyệt dưới `ou=groups` với filter equality trên `member`.
-4. Map **đúng nhóm** sang authority ứng dụng như `DIRECTORY_READ` theo danh sách cấu hình.
-5. Tại từng API, kiểm tra quyền của người gọi và ràng buộc theo tài nguyên.
+1. Authenticate the user properly or obtain a principal from an already-authenticated session.
+2. Resolve the entry and its corresponding DN from a trusted source.
+3. Search approved groups under `ou=groups` using an equality filter on `member`.
+4. Map **approved groups** to application authorities such as `DIRECTORY_READ` via a configured allowlist.
+5. At each API, verify caller permissions and resource constraints.
 
-LDAP schema có thể dùng `memberOf`, `uniqueMember`, nhóm lồng nhau hoặc cơ chế AD khác. Group lookup cần ACL tương ứng và có thể trả kết quả rỗng vì thiếu quyền, không phải luôn vì user không thuộc nhóm. **Không tự cấp authority khi truy vấn nhóm lỗi**.
+LDAP schemas may use `memberOf`, `uniqueMember`, nested groups, or other AD mechanisms. Group lookups require matching ACLs and may return empty due to missing permissions rather than non-membership. **Never grant authorities when group lookup fails.**
 
-## 7. Authentication, authorization và ACL
+## 7. Authentication, Authorization, and ACLs
 
-### 7.1. Hai danh tính bind khác nhau
+### 7.1. Two Distinct Bind Identities
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant App as Spring application
     participant L as LDAP server
-    U->>App: Username và password qua HTTPS
-    App->>L: Service bind qua TLS
-    L-->>App: Danh tính service được xác thực
-    App->>L: Search DN user bằng filter an toàn
-    L-->>App: DN của user
-    App->>L: User bind bằng DN và password
-    alt LDAP chấp nhận credential
-        L-->>App: User bind thành công
-        App->>L: Tra nhóm theo quyền được cấp
+    U->>App: Username and password over HTTPS
+    App->>L: Service bind over TLS
+    L-->>App: Service identity authenticated
+    App->>L: Search user DN with safe filter
+    L-->>App: User's DN
+    App->>L: User bind with DN and password
+    alt LDAP accepts credentials
+        L-->>App: User bind succeeded
+        App->>L: Look up groups under granted permissions
         L-->>App: Membership
-        App->>App: Map authority và kiểm tra policy
-        App-->>U: Tạo phiên ứng dụng nếu được phép
-    else LDAP từ chối
-        L-->>App: Lỗi xác thực
-        App-->>U: Đăng nhập thất bại
+        App->>App: Map authorities and check policy
+        App-->>U: Create application session if permitted
+    else LDAP rejects
+        L-->>App: Authentication failure
+        App-->>U: Login failed
     end
 ~~~
 
-Service bind chứng minh backend được LDAP cho phép tra cứu; user bind mới là bước server kiểm tra mật khẩu người dùng cuối. `LdapTemplate.authenticate(...)` hỗ trợ xác thực dựa trên tìm DN rồi bind, còn Spring Security LDAP cung cấp bộ xác thực tích hợp vào `AuthenticationManager`, `SecurityContext` và các authority.
+The service bind proves the backend is permitted by LDAP to perform lookups; the user bind is where the server verifies the end user's password. `LdapTemplate.authenticate(...)` supports DN-lookup-then-bind authentication, while Spring Security LDAP integrates with `AuthenticationManager`, `SecurityContext`, and authorities.
 
-### 7.2. Mã minh họa xác thực credential
+### 7.2. Sample Credential Verification Code
 
 ~~~java
 import org.springframework.ldap.core.LdapTemplate;
@@ -468,28 +468,28 @@ public class DirectoryCredentialVerifier {
 }
 ~~~
 
-Đoạn code này **chỉ minh họa credential verification**. Nó chưa tạo session hoặc JWT, chưa map authority, chưa giải quyết toàn bộ chính sách unique identifier và chưa tự cấp quyền API. Với HTTP login production, hãy tích hợp bằng Spring Security LDAP hoặc authentication provider được kiểm thử đầy đủ thay vì đặt cờ `loggedIn=true` trong controller.
+This snippet **only demonstrates credential verification**. It does not create sessions or JWTs, map authorities, enforce full unique-identifier policies, or grant API access. For production HTTP logins, integrate Spring Security LDAP or a thoroughly tested authentication provider instead of flipping a `loggedIn=true` flag in a controller.
 
-### 7.3. Ma trận quyền
+### 7.3. Permission Matrix
 
-| Danh tính | Search user | Đọc mail/phone | Modify hồ sơ | Delete user | Sửa ACL/schema |
+| Identity | Search User | Read mail/phone | Modify Profile | Delete User | Modify ACL/Schema |
 |---|---|---|---|---|---|
-| `svc-directory-read` | Cho phép trong OU được cấp | Chỉ attribute được phê duyệt | Không | Không | Không |
-| `svc-directory-write` | Giới hạn theo nghiệp vụ | Giới hạn | Chỉ thuộc tính và entry được phê duyệt | Mặc định không | Không |
-| Người dùng cuối | Theo chính sách server | Theo ACL server | Theo ACL và backend policy | Không mặc định | Không |
-| Admin vận hành | Theo phân công riêng | Theo phân công | Theo phân công | Theo phân công | Chỉ người được ủy quyền |
+| `svc-directory-read` | Allowed within granted OU | Approved attributes only | No | No | No |
+| `svc-directory-write` | Limited by business scope | Limited | Approved attributes and entries only | No by default | No |
+| End user | Per server policy | Per server ACL | Per ACL and backend policy | No by default | No |
+| Operations admin | Per assigned duty | Per assigned duty | Per assigned duty | Per assigned duty | Authorized personnel only |
 
-ACL trên LDAP kiểm soát thao tác theo **danh tính của kết nối thực tế**. Nếu backend dùng service account có quyền đọc rộng, một user HTTP không tự được phép đọc mọi hồ sơ. Backend cần kiểm tra authorization trước khi dùng quyền service account thực hiện truy vấn, đặc biệt với API có ID tài nguyên do client chọn.
+LDAP ACLs enforce operations based on the **actual connection identity**. When the backend binds with a broad-read service account, an HTTP user does not automatically gain permission to read every profile. The backend must enforce authorization before invoking the service account, especially on endpoints accepting client-chosen resource IDs.
 
-Không dùng password comparison hoặc đọc `userPassword` để “lách” quyền bind. Server có thể lưu hash và áp chính sách khóa/hết hạn riêng, nên user bind là phương án nền tảng cho xác thực LDAP do máy chủ quản lý.
+Never use password comparisons or read `userPassword` to "bypass" user binding. Servers may store hashes and enforce lockout/expiration policies, making server-managed user bind the standard pattern for LDAP authentication.
 
-## 8. Thao tác ghi entry an toàn
+## 8. Safe Entry Write Operations
 
-Ứng dụng thực tế có thể cần cập nhật số điện thoại cho user. Để không trộn với dịch vụ read-only, nên dùng **tài khoản ghi chuyên dụng** và repository riêng, hoặc cơ chế thực thi dưới quyền được ủy quyền theo thiết kế tổ chức.
+Real applications may need to update a user's phone number. To avoid mixing write privileges into read-only services, use a **dedicated write account** and repository, or an explicitly authorized execution path per organizational design.
 
-### 8.1. Dựng DN và cập nhật một thuộc tính
+### 8.1. Building the DN and Updating One Attribute
 
-Ví dụ sau dành cho môi trường thử nghiệm trong đó user chỉ nằm trực tiếp dưới `ou=people`, và repository được inject `LdapTemplate` gắn với **write-specific `ContextSource`** đã cấu hình riêng:
+The example below targets a test setup where users live directly under `ou=people` and the repository receives an `LdapTemplate` backed by a dedicated **write-specific `ContextSource`**:
 
 ~~~java
 import javax.naming.Name;
@@ -513,7 +513,7 @@ public class DirectoryUserWriteRepository {
             throw new IllegalArgumentException("Invalid update input");
         }
 
-        // Ví dụ chỉ đúng khi DN thực sự có mẫu uid=<uid>,ou=people.
+        // Example is valid only when DNs strictly follow the uid=<uid>,ou=people pattern.
         Name relativeDn = LdapNameBuilder.newInstance()
                 .add("ou", "people")
                 .add("uid", uid)
@@ -529,46 +529,46 @@ public class DirectoryUserWriteRepository {
 }
 ~~~
 
-**Không dùng nguyên mẫu DN cố định này cho hệ thống có nhiều OU hoặc DN không suy ra trực tiếp từ uid.** Trong trường hợp đó, hãy tìm entry thực và lấy DN đã kiểm chứng từ directory, sau đó áp chính sách quyền và kiểm tra thay đổi đồng thời. `LdapNameBuilder` giúp escape DN component, nhưng không thay thế input validation và authorization.
+**Do not reuse this fixed DN pattern in systems with multiple OUs or DNs not directly derivable from `uid`.** In those cases, look up the real entry, take its verified DN from the directory, and enforce permission and concurrency checks. `LdapNameBuilder` escapes DN components, but it does not replace input validation or authorization.
 
-Tầng service phải kiểm tra **người gọi có quyền sửa đúng entry và thuộc tính `telephoneNumber` hay không** trước khi gọi write repository. Với thao tác viết, cần kiểm soát race condition, audit và luồng xác nhận; không chuyển trực tiếp JSON tùy ý thành LDAP ModificationItem với mọi attribute do client gửi.
+The service layer must verify **whether the caller is allowed to edit this specific entry and the `telephoneNumber` attribute** before invoking the write repository. Write paths require race-condition handling, auditing, and confirmation flows; never map arbitrary client JSON straight into LDAP `ModificationItem`s for arbitrary attributes.
 
-### 8.2. Add và Delete
+### 8.2. Add and Delete
 
-`LdapTemplate.bind(dn, null, attributes)` dùng để **tạo LDAP entry**; `LdapTemplate.unbind(dn)` dùng để **xóa entry**. Từ `bind` trong API tạo entry khác hẳn **LDAP Bind Request** dùng để xác thực kết nối.
+`LdapTemplate.bind(dn, null, attributes)` **creates an LDAP entry**; `LdapTemplate.unbind(dn)` **deletes an entry**. The word `bind` in entry-creation APIs is completely distinct from an **LDAP Bind Request** used to authenticate a connection.
 
-Quy trình create/delete cần giới hạn OU, xác minh schema, uniqueness, sự tồn tại của entry con và quyền ACL. Trong môi trường production, deletion có thể yêu cầu quy trình phê duyệt, khóa account hoặc đánh dấu vô hiệu hóa trước khi xóa dữ liệu vĩnh viễn.
+Create/delete workflows must constrain OUs, validate schemas, enforce uniqueness, check child entries, and respect ACLs. In production, deletion may require approval workflows, account locking, or soft-disable markers before permanent removal.
 
-### 8.3. Transaction và xử lý trạng thái dở dang
+### 8.3. Transactions and Handling Partial Failure States
 
-Các thao tác LDAP Add/Modify/Delete là các request riêng; một chuỗi gồm nhiều request **không tự rollback nguyên tử** khi lời gọi Java sau đó gặp lỗi. Spring LDAP có cơ chế transaction bù ở những cấu hình/phiên bản hỗ trợ, nhưng compensation không phải transaction nguyên tử của server và vẫn có thể thất bại.
+LDAP Add/Modify/Delete operations are separate requests; a sequence of multiple requests **does not roll back atomically** if a later Java call fails. Spring LDAP offers compensating transaction support in compatible setups/versions, yet compensation is not an atomic server transaction and can itself fail.
 
-Nếu workflow tạo user → thêm nhóm → cập nhật hồ sơ gặp lỗi ở giữa, cần có:
+If a create-user → add-to-group → update-profile workflow fails mid-way, you need:
 
-1. Operation ID và hậu điều kiện mong đợi cho từng bước.
-2. Cách xác định entry đã được tạo/sửa hay chưa khi network timeout.
-3. Thao tác bù có kiểm soát trên đúng dữ liệu do workflow sở hữu.
-4. Đối soát sau lỗi, tránh retry mù rồi xóa/sửa nhầm dữ liệu.
-5. Nhật ký audit đủ để vận hành xử lý trạng thái còn dở dang.
+1. An operation ID and expected postconditions for each step.
+2. A way to verify whether an entry was already created/modified after a network timeout.
+3. Controlled compensating actions scoped strictly to workflow-owned data.
+4. Post-failure reconciliation rather than blind retries that might overwrite or delete the wrong data.
+5. Audit trails rich enough for operators to resolve half-finished states.
 
-Không mặc định `@Transactional` của JDBC/JPA sẽ rollback được thay đổi LDAP.
+Never assume JDBC/JPA `@Transactional` rolls back LDAP changes.
 
-## 9. Thiết kế kiểm thử theo nhiều lớp
+## 9. Multi-Layered Test Design
 
-### 9.1. Dữ liệu test và môi trường
+### 9.1. Test Data and Environment
 
-Dựng LDAP test hoặc staging với:
+Stand up a test or staging LDAP with:
 
-- Một user `uid=lan` có `cn`, `sn`, `mail`; một user `uid=minh` không có email.
-- Một user dưới `ou=contractors,ou=people` để kiểm tra `SUBTREE`.
-- Nhóm `directory-readers` với membership đúng DN.
-- Tài khoản chỉ đọc và tài khoản ghi test có ACL giới hạn.
-- Endpoint LDAPS/StartTLS với CA thử nghiệm được tin cậy.
-- Các entry test và mật khẩu **riêng**, không dùng dữ liệu người dùng production.
+- User `uid=lan` with `cn`, `sn`, `mail`; user `uid=minh` without email.
+- A user under `ou=contractors,ou=people` to test `SUBTREE`.
+- Group `directory-readers` with proper DN membership.
+- Read-only and write test accounts with scoped ACLs.
+- LDAPS/StartTLS endpoint with a trusted test CA.
+- **Dedicated** test entries and passwords; never use production user data.
 
-### 9.2. Integration test: tra cứu end-to-end
+### 9.2. Integration Test: End-to-End Lookup
 
-Ví dụ dùng Spring Boot/JUnit 5; test chỉ chạy khi biến môi trường cho phép:
+Spring Boot/JUnit 5 example; runs only when enabled by environment variable:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -610,191 +610,191 @@ class DirectoryLookupIntegrationTest {
 }
 ~~~
 
-Test dấu `*` giả định directory test không có entry với `uid` literal bằng dấu sao; mục tiêu là kiểm tra filter không bị nới rộng thành điều kiện `uid=*`. Nếu schema/dataset khác, assertion cần phản ánh giá trị literal hợp lệ thay vì nhầm lẫn với wildcard.
+The `*` test assumes the test directory has no entry with literal `uid=*`; its goal is verifying the filter does not expand into `uid=*`. On another schema/dataset, assertions should reflect valid literal matching rather than confusing it with wildcards.
 
-### 9.3. Ma trận kiểm thử bắt buộc
+### 9.3. Mandatory Test Matrix
 
-| Nhóm | Kịch bản | Kết quả mong đợi |
+| Category | Scenario | Expected Result |
 |---|---|---|
-| DIT | Search trong `ou=people` | Chỉ trả entry thuộc scope được cấu hình |
-| DIT | User nằm dưới OU con | `SUBTREE` tìm thấy; `ONELEVEL` không tìm user ở cấp sâu |
-| Schema | User thiếu `mail` | Domain vẫn hợp lệ, `email=null` |
-| Schema | User thiếu attribute bắt buộc | Lỗi dữ liệu rõ ràng |
-| Filter | `uid=*` hoặc chuỗi có ngoặc | Được escape thành literal, không đổi cấu trúc filter |
-| Filter | User không tồn tại | Trả kết quả rỗng có chủ đích |
-| Uniqueness | Hai entry khác DN cùng `uid` | Báo danh tính mơ hồ, không chọn phần tử đầu |
-| Security | Service bind sai mật khẩu | Không có kết nối/search hợp lệ |
-| Security | User bind sai mật khẩu/rỗng | Không tạo phiên đăng nhập |
-| Security | User đã bind đúng nhưng không có authority | Bị từ chối endpoint được bảo vệ |
-| ACL | Read account thử modify | Server từ chối |
-| ACL | Write account thử sửa attribute ngoài phạm vi | Server từ chối |
-| TLS | CA không tin cậy hoặc SAN sai | Handshake thất bại, không gửi credential |
-| Operations | LDAP timeout/không khả dụng | Lỗi hạ tầng riêng, không bị hiểu là user không tồn tại |
-| Operations | Node failover/cert rotation | Kết nối mới vẫn xác minh TLS và search đúng |
-| Writes | Modify thành công | Readback xác minh giá trị mới |
-| Writes | Modify bị từ chối | Không báo thành công; readback giữ trạng thái hợp lệ |
-| Writes | Timeout sau Delete | Đối soát trạng thái thay vì retry mù |
+| DIT | Search under `ou=people` | Returns only entries within configured scope |
+| DIT | User in child OU | `SUBTREE` finds user; `ONELEVEL` excludes deeper levels |
+| Schema | User missing `mail` | Domain object remains valid, `email=null` |
+| Schema | User missing required attribute | Clear data error |
+| Filter | `uid=*` or input with parentheses | Escaped as literal; filter structure unchanged |
+| Filter | Non-existent user | Intentionally returns empty result |
+| Uniqueness | Two entries with different DNs sharing `uid` | Reports ambiguous identity; refuses picking first element |
+| Security | Service bind with wrong password | No valid connection/search |
+| Security | User bind with wrong/empty password | No login session created |
+| Security | Valid user bind lacking authority | Protected endpoint denies access |
+| ACL | Read account attempts modify | Server rejects |
+| ACL | Write account attempts editing out-of-scope attribute | Server rejects |
+| TLS | Untrusted CA or mismatched SAN | Handshake fails; no credentials sent |
+| Operations | LDAP timeout / unavailable | Distinct infrastructure error, never mistaken for user not found |
+| Operations | Node failover / cert rotation | New connections verify TLS and search accurately |
+| Writes | Modify succeeds | Readback verifies updated value |
+| Writes | Modify rejected | Never reports success; readback keeps prior valid state |
+| Writes | Timeout after Delete | Reconcile state instead of blind retry |
 
-### 9.4. Ba loại test không thay thế nhau
+### 9.4. Three Non-Interchangeable Test Types
 
-- **Unit test:** mock repository để kiểm tra input validation, uniqueness, mapping và policy không cần LDAP server.
-- **LDAP integration test:** dùng directory test có schema/ACL thực để kiểm tra ContextSource, query, entry mapping, bind, TLS và ghi.
-- **HTTP authorization test:** với Spring Security, xác nhận 401/403 và kiểm tra quyền tài nguyên. `@WithMockUser` có thể kiểm tra authorization nhưng **không chứng minh LDAP bind/group lookup thực hoạt động**.
+- **Unit tests:** mock repositories to verify input validation, uniqueness handling, mapping, and policies without an LDAP server.
+- **LDAP integration tests:** use a test directory with real schemas and ACLs to test `ContextSource`, queries, entry mapping, binds, TLS, and writes.
+- **HTTP authorization tests:** with Spring Security, verify 401/403 responses and resource checks. `@WithMockUser` tests authorization rules but **does not prove real LDAP binds or group lookups work**.
 
-Khi test kết nối TLS, phải có ca âm chứng minh ứng dụng **từ chối certificate không tin cậy**. Một test query trả dữ liệu thành công sẽ không đủ nếu code vô tình tắt xác minh chứng chỉ.
+When testing TLS, include negative cases proving the app **rejects untrusted certificates**. A passing search test proves nothing if certificate verification was accidentally disabled.
 
-## 10. Hiệu năng, giới hạn truy vấn và pooling
+## 10. Performance, Query Limits, and Pooling
 
-### 10.1. Search base, scope, index
+### 10.1. Search Base, Scope, and Indexes
 
-Với directory có hàng triệu entry:
+In a directory with millions of entries:
 
-1. Giới hạn base/scope theo nghiệp vụ; chỉ dùng `SUBTREE` khi thực sự cần OU con.
-2. Tra cứu equality theo attribute đã được server index và đo thời gian thực tế; index cụ thể do directory admin cấu hình.
-3. Chỉ yêu cầu những attribute cần thiết thay vì đọc mọi giá trị.
-4. Cân nhắc size limit, time limit, server result limit, paging khi chức năng là danh sách lớn; với lookup một định danh phải bảo đảm phát hiện duplicate.
-5. Đo latency p50/p95/p99 trên cả search, bind, group lookup và TLS handshake; phân loại timeout kết nối với timeout LDAP operation.
+1. Restrict base/scope per business need; use `SUBTREE` only when child OUs are genuinely required.
+2. Run equality lookups on server-indexed attributes and measure real timings; exact indexes are configured by the directory administrator.
+3. Request only required attributes rather than fetching everything.
+4. Apply size limits, time limits, server result limits, and paging for large lists; for single-identity lookups, ensure duplicates are still detected.
+5. Measure p50/p95/p99 latency across search, bind, group lookup, and TLS handshakes; separate connection timeouts from LDAP operation timeouts.
 
-**Không tự chọn `countLimit(1)` cho chức năng đòi tính duy nhất**, vì kết quả giới hạn có thể che các entry trùng. Nếu dùng paging hay giới hạn truy vấn, phải thiết kế cách xử lý `sizeLimitExceeded` và kết quả chưa đầy đủ.
+**Never pick `countLimit(1)` for uniqueness-critical lookups**, as capped results hide duplicate entries. When using paging or query limits, explicitly handle `sizeLimitExceeded` and incomplete results.
 
-### 10.2. Connection/context và pool
+### 10.2. Connections/Contexts and Pooling
 
-Pooling có thể giảm chi phí mở kết nối nhưng làm phức tạp quản lý danh tính:
+Pooling cuts connection setup cost but complicates identity management:
 
-- Tách service context và user-bound context; không đưa connection đã bind với người dùng khác vào pool chung.
-- Xác minh pooling hỗ trợ kiểu TLS đang dùng, đặc biệt với StartTLS.
-- Cấu hình timeout và cơ chế loại kết nối lỗi/stale sau khi LDAP server đổi node.
-- Khi rotation certificate hoặc CA, kiểm tra **kết nối mới** bên cạnh request dùng kết nối cũ.
-- Giới hạn connection count và concurrency để không gây quá tải server khi ứng dụng tăng số bản sao.
+- Separate service contexts from user-bound contexts; never pool connections bound under different end users together.
+- Verify pooling supports your TLS mode, especially StartTLS.
+- Configure timeouts and eviction of broken/stale connections after LDAP node restarts or failovers.
+- During certificate or CA rotation, verify **new connections** alongside requests using existing pooled connections.
+- Cap connection counts and concurrency so scaling out application replicas does not overload the LDAP server.
 
-Không bật/tinh chỉnh pooling chỉ dựa vào throughput mà bỏ qua kiểm soát security context, cách reconnect và chính sách vận hành.
+Never enable or tune pooling purely for throughput while ignoring security context isolation, reconnect behavior, or operational policies.
 
-## 11. Quan sát, xử lý sự cố và phân loại lỗi
+## 11. Observability, Troubleshooting, and Error Classification
 
-### 11.1. Metric và log đề xuất
+### 11.1. Recommended Metrics and Logs
 
-| Tín hiệu | Ý nghĩa | Hành động khi bất thường |
+| Signal | Meaning | Action on Anomaly |
 |---|---|---|
-| `ldap_connect_duration` / handshake latency | Độ trễ mở kết nối bảo mật | Kiểm tra DNS, mạng, node hoặc TLS |
-| `ldap_search_duration` | Độ trễ truy vấn | Rà soát index, base, scope, server load |
-| `ldap_bind_failures` | Lỗi tài khoản dịch vụ hoặc user bind | Phân loại không để credential trong log |
-| `ldap_tls_failures` | Chứng chỉ/CA/hostname hoặc TLS handshake | Kiểm tra PKI/truststore và node |
-| `ldap_access_denied` | ACL không cho phép thao tác | Kiểm tra quyền tối thiểu và policy thay đổi |
-| `ldap_pool_active` / `idle` | Mức sử dụng pool | Kiểm tra cạn pool, leak, stale connections |
-| `ldap_timeouts` | LDAP không đáp ứng đúng hạn | Kiểm tra server/network, retry/backoff |
-| Certificate days-to-expiry | Chứng chỉ sắp hết hạn | Chuẩn bị rotation trước khi gián đoạn |
+| `ldap_connect_duration` / handshake latency | Latency to open a secure connection | Check DNS, network, nodes, or TLS |
+| `ldap_search_duration` | Query latency | Check indexes, base, scope, server load |
+| `ldap_bind_failures` | Service account or user bind errors | Classify without logging credentials |
+| `ldap_tls_failures` | Certificate/CA/hostname or TLS handshake issues | Check PKI/truststore and nodes |
+| `ldap_access_denied` | ACL forbids operation | Review least-privilege rights and recent policy changes |
+| `ldap_pool_active` / `idle` | Pool utilization | Check pool exhaustion, leaks, stale connections |
+| `ldap_timeouts` | LDAP failed to respond in time | Check server/network, retry/backoff policies |
+| Certificate days-to-expiry | Certificate nearing expiration | Schedule rotation before outage |
 
-Đây là **tên metric đề xuất**, không phải các metric mà Spring LDAP tự động xuất ra dưới đúng tên như vậy. Có thể dùng Micrometer/Actuator hoặc tầng instrumentation riêng để ghi duration, outcome, error category mà không lưu secret.
+These are **suggested metric names**, not metrics automatically emitted under these exact names by Spring LDAP. Use Micrometer/Actuator or a custom instrumentation layer to record duration, outcome, and error categories without storing secrets.
 
-Log kỹ thuật tối thiểu nên có: correlation ID, operation name (`search`/`bind`/`modify`), endpoint hoặc cluster ID, loại lỗi, thời gian và DN đã được giảm thiểu thông tin khi cần. Không log mật khẩu, token, password hash hoặc toàn bộ entry nhạy cảm.
+Minimal technical logs should include: correlation ID, operation name (`search`/`bind`/`modify`), endpoint or cluster ID, error category, duration, and redacted DNs when needed. Never log passwords, tokens, password hashes, or full sensitive entries.
 
-### 11.2. Cây quyết định khi request LDAP thất bại
+### 11.2. Decision Tree When an LDAP Request Fails
 
 ~~~mermaid
 flowchart TD
-    A["LDAP request thất bại"] --> B{"Có kết nối TLS hợp lệ?"}
-    B -->|Không| C["Kiểm tra DNS, route, cert, CA, SAN, TLS version"]
-    B -->|Có| D{"Service bind hợp lệ?"}
-    D -->|Không| E["Kiểm tra service DN, secret và trạng thái account"]
-    D -->|Có| F{"Search trả dữ liệu đúng?"}
-    F -->|Không| G["Kiểm tra base, scope, filter, schema, ACL và index"]
-    F -->|Có| H{"Bước xác thực/quyền hoặc ghi lỗi?"}
-    H -->|Có| I["Kiểm tra user bind, group mapping, ACL, modify và business policy"]
-    H -->|Không| J["Đối chiếu metric, pool, timeout và trạng thái trả về"]
+    A["LDAP request failed"] --> B{"Valid TLS connection?"}
+    B -->|No| C["Check DNS, route, cert, CA, SAN, TLS version"]
+    B -->|Yes| D{"Valid service bind?"}
+    D -->|No| E["Check service DN, secret, and account status"]
+    D -->|Yes| F{"Did search return expected data?"}
+    F -->|No| G["Check base, scope, filter, schema, ACLs, and indexes"]
+    F -->|Yes| H{"Auth/authorization or write failure?"}
+    H -->|Yes| I["Check user bind, group mapping, ACLs, modify, and business policy"]
+    H -->|No| J["Check metrics, pool, timeouts, and returned status"]
 ~~~
 
-| Lỗi phổ biến | Nơi điều tra trước |
+| Common Error | Where to Investigate First |
 |---|---|
-| `PKIX path building failed` | JVM truststore và certificate chain |
-| `No subject alternative DNS name matching` | SAN/hostname trong LDAP URL |
-| `invalidCredentials (49)` | Credential của danh tính đang bind |
-| `insufficientAccessRights (50)` | ACL của entry/attribute và bind DN |
-| `noSuchObject (32)` | Base DN, DN entry hoặc vùng directory |
-| `sizeLimitExceeded` | Query scope, server/client limits hoặc truy vấn quá rộng |
-| Timeout/mất kết nối | Mạng, node, pool, server load và retry policy |
+| `PKIX path building failed` | JVM truststore and certificate chain |
+| `No subject alternative DNS name matching` | SAN vs. hostname in LDAP URL |
+| `invalidCredentials (49)` | Credentials of the identity attempting to bind |
+| `insufficientAccessRights (50)` | Entry/attribute ACLs and bind DN |
+| `noSuchObject (32)` | Base DN, entry DN, or directory branch |
+| `sizeLimitExceeded` | Query scope, server/client limits, or overly broad query |
+| Timeouts / dropped connections | Network, nodes, pool, server load, and retry policy |
 
-Với lỗi đăng nhập, phản hồi bên ngoài nên tránh tiết lộ username có tồn tại. Đồng thời log nội bộ phải phân biệt lỗi **credential** với lỗi **hạ tầng/TLS**; một khối `catch (Exception) { return false; }` cho mọi trường hợp sẽ che khuất sự cố quan trọng.
+For login errors, external responses should avoid revealing whether a username exists. Internally, logs must separate **credential errors** from **infrastructure/TLS errors**; a blanket `catch (Exception) { return false; }` hides critical incidents.
 
-## 12. Runbook triển khai và vận hành
+## 12. Deployment and Operations Runbook
 
-### 12.1. Trước khi triển khai
+### 12.1. Pre-Deployment
 
-1. **Xác nhận DIT/schema:** base DN, OU, attribute, group type, uniqueness, dữ liệu test, sơ đồ nhóm lồng nhau nếu có.
-2. **Đánh giá ACL:** tài khoản read-only và write account chỉ có quyền cần thiết; test thao tác bị cấm và xác nhận fail closed.
-3. **Kiểm chứng TLS:** CA và SAN hợp lệ; truststore ứng dụng đúng; ca chứng chỉ sai phải thất bại.
-4. **Cấp secrets:** account tách biệt giữa dev/staging/prod, có quy trình rotation và thu hồi.
-5. **Kiểm thử kết nối:** trên cùng mạng và phiên bản JDK/Spring Boot gần production, test service bind, search, user bind và group lookup.
-6. **Capacity:** chốt giới hạn timeout, connection pool, concurrency, index và ngưỡng cảnh báo.
-7. **Phương án rollback:** cấu hình versioned, thay đổi schema/ACL được phê duyệt, bảo toàn dữ liệu và có điểm khôi phục.
+1. **Verify DIT/schema:** base DN, OUs, attributes, group types, uniqueness, test fixtures, and nested group layout if applicable.
+2. **Audit ACLs:** read-only and write accounts hold strictly minimal privileges; test forbidden operations and confirm fail-closed behavior.
+3. **Verify TLS:** valid CA and SAN; accurate app truststore; invalid certificates must fail.
+4. **Provision secrets:** separate accounts per dev/staging/prod, with rotation and revocation procedures.
+5. **Connectivity test:** on the same network and JDK/Spring Boot versions as production, test service bind, search, user bind, and group lookup.
+6. **Capacity:** finalize timeout bounds, pool sizes, concurrency limits, indexes, and alert thresholds.
+7. **Rollback plan:** versioned configuration, approved schema/ACL changes, data preservation, and recovery checkpoints.
 
-### 12.2. Trong khi triển khai
+### 12.2. During Deployment
 
-- Triển khai từng đợt nhỏ (canary) với chỉ số lỗi kết nối/bind/search và latency.
-- Chạy smoke test `uid` test, nhóm test và endpoint yêu cầu authority.
-- Kiểm tra log các node LDAP nếu có load balancer hoặc DNS nhiều địa chỉ.
-- Không thử tạo/xóa entry thật để kiểm tra trên production; thao tác ghi test chỉ được chạy trên OU được phép và có cleanup.
-- Nếu tỷ lệ lỗi TLS tăng hoặc các bài test ACL thất bại, **chặn mở rộng rollout** và xử lý theo quy trình incident.
+- Roll out gradually (canary) while watching connect/bind/search error rates and latency.
+- Run smoke tests against a test `uid`, test group, and authority-protected endpoint.
+- Inspect logs across LDAP nodes when behind a load balancer or multi-A-record DNS.
+- Never create/delete real entries to verify production; run write checks only in authorized OUs with proper cleanup.
+- If TLS error rates rise or ACL checks fail, **halt rollout expansion** and follow incident response procedures.
 
-### 12.3. Sau triển khai
+### 12.3. Post-Deployment
 
-- Theo dõi bão lỗi credential, TLS và timeout; đặt ngưỡng báo động theo baseline.
-- Lập lịch đánh giá quyền của service account và rotation secret/certificate.
-- Định kỳ kiểm chứng backup/restore directory theo quy trình nhà cung cấp; không xem snapshot chưa restore thử là đủ.
-- Rà soát DN đã chuyển OU, nhóm thay đổi, attribute/schema drift và dữ liệu trùng định danh.
-- Bảo đảm quyền thu hồi có hiệu lực với session/token theo TTL hoặc cơ chế refresh phù hợp.
+- Monitor spikes in credential, TLS, and timeout errors against baseline alert thresholds.
+- Schedule periodic reviews of service account permissions and secret/certificate rotation.
+- Periodically verify directory backup/restore per vendor procedures; never assume an untested snapshot is recoverable.
+- Audit DNs moved across OUs, group changes, attribute/schema drift, and duplicate identifiers.
+- Ensure privilege revocation takes effect in sessions/tokens via appropriate TTLs or refresh mechanisms.
 
-### 12.4. Bảng thao tác khi có sự cố
+### 12.4. Incident Response Playbook
 
-| Tình huống | Bước đầu tiên | Hành vi ứng dụng an toàn |
+| Incident | First Step | Safe Application Behavior |
 |---|---|---|
-| Chứng chỉ LDAP hết hạn | Xác minh CA/SAN, điều phối PKI thay cert trên mọi node | Không tắt TLS hoặc fallback plaintext |
-| Secret service account hết hiệu lực | Kiểm tra secret manager, trạng thái account, lịch rotation | Tạm dừng truy vấn phụ thuộc; không chuyển sang admin DN tùy tiện |
-| LDAP cluster không sẵn sàng | Kiểm tra health, network, failover | Trả lỗi hạ tầng hoặc dữ liệu cache được cho phép; không giả định xác thực thành công |
-| User search trả nhiều DN | Cô lập nguyên nhân trùng định danh | Từ chối chọn user; không cho đăng nhập dưới một entry bất kỳ |
-| Nhóm LDAP bị sai membership | Xác minh thay đổi và nguồn quyền | Thu hồi/refresh authority theo chính sách |
-| Modify timeout không rõ kết quả | Đọc lại entry và đối soát operation ID | Không retry ghi mù quáng |
-| Backend trả lộ thông tin nhạy cảm | Ngắt luồng API liên quan, thu hồi quyền nếu cần | Giảm dữ liệu trả về, xử lý incident/audit |
+| Expired LDAP certificate | Verify CA/SAN, coordinate PKI cert replacement across all nodes | Never disable TLS or fall back to plaintext |
+| Invalidated service account secret | Check secret manager, account status, rotation schedule | Pause dependent queries; never switch to an arbitrary admin DN |
+| LDAP cluster unavailable | Check health, network, failover | Return infrastructure error or explicitly permitted cached data; never assume auth succeeded |
+| User search returns multiple DNs | Isolate root cause of duplicate identifier | Refuse to pick a user; block login under an arbitrary entry |
+| Corrupted LDAP group membership | Verify changes and authority source | Revoke/refresh authorities per policy |
+| Modify timeout with unclear outcome | Re-read entry and reconcile by operation ID | Never blindly retry writes |
+| Backend leaks sensitive data | Disable affected API route, revoke access if needed | Minimize returned fields, run incident/audit process |
 
-## 13. Checklist nghiệm thu cuối khóa
+## 13. Final Acceptance Checklist
 
-Đánh dấu từng mục sau dựa trên **bằng chứng test**, không chỉ dựa trên kết luận chủ quan:
+Check off each item using **test evidence**, not subjective assumptions:
 
-| Hạng mục | Bằng chứng cần có |
+| Category | Required Evidence |
 |---|---|
-| DIT/schema | Sơ đồ OU/DN, attribute bắt buộc/tùy chọn, quy tắc uniqueness |
-| Search | Test equality filter an toàn, base/scope, projection, 0/1/nhiều entry |
-| Mapping | Test domain object, DN tương đối, field thiếu và dữ liệu Unicode |
-| Security | Service/user bind tách biệt, quyền ACL tối thiểu, API authorization |
-| TLS | Certificate CA/SAN được xác minh, negative tests không chấp nhận cert sai |
-| Operations | Test timeout, lỗi LDAP, failover, cert rotation, pooling |
-| Writes | Audit thao tác sửa, readback và test quyền từ chối |
-| Data integrity | Kế hoạch xử lý nhiều bước, retry/idempotency và đối soát |
-| Observability | Duration, error category, correlation ID và alert đã cấu hình |
-| Release | Staging pass, canary, runbook, backup/restore và rollback có người phụ trách |
+| DIT/schema | OU/DN diagram, mandatory/optional attributes, uniqueness rules |
+| Search | Safe equality filter tests, base/scope, projection, 0/1/many entry cases |
+| Mapping | Domain object tests, relative DN, missing fields, and Unicode data |
+| Security | Separated service/user binds, least-privilege ACLs, API authorization |
+| TLS | CA/SAN verified, negative tests rejecting invalid certificates |
+| Operations | Timeouts, LDAP errors, failover, cert rotation, and pooling tested |
+| Writes | Modification audit, readback verification, and permission denial tests |
+| Data integrity | Multi-step handling plan, retry/idempotency, and reconciliation |
+| Observability | Duration, error categories, correlation IDs, and alerts configured |
+| Release | Staging sign-off, canary, runbook, backup/restore, and assigned rollback owner |
 
-### 13.1. Câu hỏi tự đánh giá
+### 13.1. Self-Assessment Questions
 
-1. Vì sao nên tách `ou=people`, `ou=groups` và `ou=system` thay vì dùng một vùng directory không phân quyền?
-2. `spring.ldap.base` và `spring.ldap.username` khác nhau thế nào?
-3. Tại sao `LdapQueryBuilder.where("uid").is(input)` an toàn hơn ghép chuỗi filter?
-4. Nếu search trả hai DN có cùng `uid`, vì sao không chọn entry đầu tiên?
-5. Tại sao service bind thành công chưa chứng minh người dùng cuối được xác thực?
-6. LDAP ACL đã cho tài khoản dịch vụ đọc một entry. Người gọi API có tự được xem entry đó không?
-7. Test search thành công qua LDAPS có đủ chứng minh hostname verification bật đúng không?
-8. Nếu Modify timeout sau khi server đã xử lý, tại sao retry ngay có thể không an toàn?
-9. Vì sao không nên dùng `@Transactional` của JDBC để mặc định rollback LDAP?
-10. Những tín hiệu vận hành nào cho biết sắp cần rotate certificate hoặc tăng capacity LDAP?
+1. Why should `ou=people`, `ou=groups`, and `ou=system` be separated rather than using a single unpartitioned directory area?
+2. How do `spring.ldap.base` and `spring.ldap.username` differ?
+3. Why is `LdapQueryBuilder.where("uid").is(input)` safer than filter string concatenation?
+4. If a search returns two DNs with the same `uid`, why shouldn't you pick the first entry?
+5. Why doesn't a successful service bind prove the end user is authenticated?
+6. If an LDAP ACL allows the service account to read an entry, is an API caller automatically allowed to view that entry?
+7. Is a successful search over LDAPS sufficient to prove hostname verification is enabled properly?
+8. If a Modify times out after the server already processed it, why can an immediate retry be unsafe?
+9. Why shouldn't you rely on JDBC `@Transactional` to roll back LDAP changes by default?
+10. Which operational signals warn that certificate rotation or LDAP capacity scaling is needed soon?
 
-**Gợi ý trả lời:** (1) Tách phạm vi và ACL theo nhiệm vụ. (2) Một bên là gốc tìm kiếm, bên kia là danh tính kết nối. (3) Query builder escape literal theo cú pháp LDAP filter. (4) Định danh mơ hồ, thứ tự không có ý nghĩa nghiệp vụ. (5) Chỉ xác thực service account. (6) Không, cần application authorization. (7) Chưa, cần negative tests CA/SAN. (8) Chưa biết hậu trạng thái và có thể ghi đè dữ liệu đồng thời. (9) LDAP là tài nguyên khác, cần cơ chế bù/transaction phù hợp. (10) Cert expiry, handshake failures, p95 latency, timeout, pool exhaustion.
+**Answer hints:** (1) Separates scope and ACLs by role. (2) One is the search root, the other is the connection identity. (3) The query builder escapes literals per LDAP filter syntax. (4) Ambiguous identity; result ordering carries no business meaning. (5) It authenticates only the service account. (6) No; application-level authorization is required. (7) No; negative CA/SAN tests are required. (8) Post-state is unknown and retries risk overwriting concurrent data. (9) LDAP is a separate resource requiring proper compensation/transaction patterns. (10) Cert expiry, handshake failures, p95 latency, timeouts, pool exhaustion.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `ContextSource`, `LdapTemplate`, query builder, mapping, ODM và thao tác entry.
-- [Spring Security LDAP](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html): user bind, search và nạp authorities.
-- [Spring Boot LDAP configuration](https://docs.spring.io/spring-boot/reference/data/nosql.html#data.nosql.ldap): thuộc tính `spring.ldap` và auto-configuration.
-- [RFC 4511](https://www.rfc-editor.org/rfc/rfc4511): LDAP protocol, DN, search, add, modify, delete, bind.
-- [RFC 4515](https://www.rfc-editor.org/rfc/rfc4515): representation và escaping của LDAP search filter.
+- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `ContextSource`, `LdapTemplate`, query builder, mapping, ODM, and entry operations.
+- [Spring Security LDAP](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html): user bind, searches, and loading authorities.
+- [Spring Boot LDAP configuration](https://docs.spring.io/spring-boot/reference/data/nosql.html#data.nosql.ldap): `spring.ldap` properties and auto-configuration.
+- [RFC 4511](https://www.rfc-editor.org/rfc/rfc4511): LDAP protocol, DNs, search, add, modify, delete, and bind.
+- [RFC 4515](https://www.rfc-editor.org/rfc/rfc4515): LDAP search filter representation and escaping.
 
-## Kết luận
+## Conclusion
 
-Một hồ sơ tích hợp **Spring LDAP** hoàn chỉnh phải liên kết được các quyết định về **DIT/schema → truy vấn và mapping → quyền truy cập → TLS và xác thực → kiểm thử → vận hành**. Truy vấn đúng chưa đủ nếu tài khoản dịch vụ có quyền quá rộng; bind đúng chưa đủ nếu API không kiểm tra quyền; kết nối TLS thành công chưa đủ nếu không kiểm tra chứng chỉ; và thao tác ghi thành công một lần chưa đủ nếu chưa thiết kế đối soát khi mất phản hồi. Hãy xem đây là bộ tiêu chí để biến một bài lab LDAP thành dịch vụ directory đáng tin cậy, có thể bảo trì và kiểm toán.
+A complete **Spring LDAP** integration profile connects decisions across **DIT/schema → queries and mapping → access control → TLS and authentication → testing → operations**. Correct queries are not enough if the service account holds excessive privileges; a working bind is not enough if the API skips authorization; a working TLS connection is not enough if certificates go unverified; and a single successful write is not enough without reconciliation for lost responses. Use this set of criteria to turn an LDAP lab exercise into a reliable, maintainable, and auditable directory service.

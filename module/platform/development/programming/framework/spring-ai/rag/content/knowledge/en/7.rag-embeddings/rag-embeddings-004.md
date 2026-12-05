@@ -1,193 +1,193 @@
-# Chọn mô hình theo ngôn ngữ và loại nội dung cần tìm
+# Choosing a Model Based on Language and Content Type to Search
 
-## Vì sao lựa chọn embedding ảnh hưởng đến chất lượng RAG?
+## Why Embedding Selection Affects RAG Quality
 
-Trong Retrieval-Augmented Generation (RAG), mô hình embedding chuyển văn bản thành vector để hệ thống tìm những đoạn có ý nghĩa gần với câu hỏi. Chất lượng của bước này ảnh hưởng trực tiếp đến tập tài liệu mà mô hình ngôn ngữ nhận được. Nếu embedding không biểu diễn tốt tiếng Việt, thuật ngữ kỹ thuật hoặc mã nguồn, retriever có thể bỏ sót bằng chứng cần thiết dù tài liệu đã được nạp đầy đủ.
+In Retrieval-Augmented Generation (RAG), an embedding model converts text into vectors so the system can find passages semantically close to a question. The quality of this step directly determines which documents the language model receives. If the embedding does not represent Vietnamese, technical terminology, or source code well, the retriever may miss necessary evidence even when the documents have been fully ingested.
 
-Không có một mô hình embedding tốt nhất cho mọi kho tri thức. Một mô hình được huấn luyện chủ yếu trên văn bản phổ thông có thể làm tốt với câu hỏi hội thoại nhưng chưa chắc tìm chính xác tên API, đoạn code hoặc thuật ngữ chuyên ngành. Một mô hình đa ngôn ngữ có thể hỗ trợ câu hỏi tiếng Việt và tài liệu tiếng Anh, nhưng chất lượng giữa các cặp ngôn ngữ vẫn cần được kiểm chứng.
+There is no single best embedding model for every knowledge base. A model trained mainly on general prose may perform well on conversational questions yet fail to accurately locate API names, code snippets, or domain-specific terms. A multilingual model may support Vietnamese questions and English documents, but quality across language pairs still needs verification.
 
-Với module **SPRING_AI_RAG**, việc chọn embedding cần gắn với dữ liệu thực tế, ngôn ngữ người dùng, cách đặt câu hỏi, loại tài liệu và yêu cầu vận hành. Mục tiêu là chọn được mô hình giúp truy xuất đúng bằng chứng với độ trễ, chi phí, dung lượng lưu trữ và yêu cầu bảo vệ dữ liệu phù hợp.
+With the **SPRING_AI_RAG** module, choosing an embedding model must align with real data, user languages, question phrasing, document types, and operational requirements. The goal is to select a model that retrieves the right evidence within acceptable latency, cost, storage size, and data protection constraints.
 
-## Embedding model làm gì trong pipeline?
+## What Does an Embedding Model Do in the Pipeline?
 
-Embedding model nhận văn bản và tạo ra một vector số có nhiều chiều. Các đoạn văn có ý nghĩa gần nhau thường được huấn luyện để có biểu diễn gần nhau trong không gian vector theo một độ đo nhất định. Khi người dùng đặt câu hỏi, ứng dụng tạo embedding cho câu hỏi rồi tìm các vector tài liệu gần nhất trong vector store.
+An embedding model takes text and produces a multi-dimensional numeric vector. Passages with similar meanings are typically trained to have close representations in vector space under a given metric. When a user asks a question, the application generates an embedding for the question and searches for the nearest document vectors in the vector store.
 
 ~~~mermaid
 flowchart TD
-    A[Tài liệu nguồn] --> B[Chuẩn hóa và chia chunk]
+    A[Source documents] --> B[Normalize and chunk]
     B --> C[Embedding model]
     C --> D[(Vector store)]
-    Q[Câu hỏi người dùng] --> E[Embedding model]
-    E --> F[Vector truy vấn]
+    Q[User question] --> E[Embedding model]
+    E --> F[Query vector]
     F --> D
-    D --> G[Top K chunk phù hợp]
-    G --> H[Prompt có ngữ cảnh]
+    D --> G[Top K matching chunks]
+    G --> H[Prompt with context]
     H --> I[Chat model]
-    I --> J[Câu trả lời có bằng chứng]
+    I --> J[Grounded answer with evidence]
 ~~~
 
-Trong cách triển khai thông thường với Spring AI, `VectorStore` được cấu hình cùng embedding model. Khi thêm Document, vector store dùng model để tạo embedding cho nội dung; khi tìm kiếm, nó dùng model đó để tạo embedding truy vấn rồi thực hiện tìm kiếm tương đồng. Cách tích hợp cụ thể phụ thuộc vector store và provider.
+In a typical Spring AI setup, `VectorStore` is configured with an embedding model. When adding Documents, the vector store uses the model to embed content; when searching, it uses that model to embed the query and perform similarity search. Exact integration details depend on the vector store and provider.
 
-Embedding không phải là bản tóm tắt hoặc bản dịch của tài liệu. Vector không giữ nguyên văn nội dung để ứng dụng trích dẫn. Vì vậy, cần lưu Document hoặc nội dung tương ứng cùng metadata trong vector store hay kho dữ liệu liên kết để có thể đưa đoạn văn gốc vào prompt và tạo citation.
+An embedding is not a summary or a translation of a document. Vectors do not preserve verbatim text for the application to quote. Therefore, you must store the Document or corresponding content along with metadata in the vector store or a linked data store so the original passage can be included in the prompt and used for citations.
 
-## Các tiêu chí chọn mô hình
+## Criteria for Selecting a Model
 
-### Khả năng xử lý ngôn ngữ
+### Language Handling Capability
 
-Mô hình phải biểu diễn tốt ngôn ngữ xuất hiện trong cả tài liệu và câu hỏi. Với kho tri thức tiếng Việt, cần đánh giá khả năng xử lý:
+The model must effectively represent the languages appearing in both documents and questions. For a Vietnamese knowledge base, evaluate how well it handles:
 
-- Tiếng Việt có dấu, dấu câu và cách viết tự nhiên.
-- Câu hỏi ngắn, câu hỏi dài, cách diễn đạt đồng nghĩa và lỗi chính tả thường gặp.
-- Tên riêng, tên sản phẩm, từ viết tắt và thuật ngữ tiếng Anh xen trong câu tiếng Việt.
-- Tài liệu tiếng Việt nhưng câu hỏi tiếng Anh, hoặc ngược lại, nếu ứng dụng có nhu cầu tìm kiếm xuyên ngôn ngữ.
-- Văn bản có dấu tiếng Việt bị thiếu hoặc sai mã hóa, nếu nguồn ingest có thể gặp tình trạng đó.
+- Diacritics, punctuation, and natural Vietnamese phrasing.
+- Short questions, long questions, synonyms, and common typos.
+- Proper names, product names, abbreviations, and English terms mixed into Vietnamese sentences.
+- Vietnamese documents with English questions, or vice versa, if the application needs cross-lingual search.
+- Text with missing Vietnamese diacritics or encoding corruption, if ingestion sources can encounter that condition.
 
-Không nên chỉ dựa vào nhãn “multilingual” hoặc danh sách ngôn ngữ do nhà cung cấp công bố. Hãy thử bằng các câu hỏi và tài liệu thực tế của hệ thống. Với tiếng Việt kỹ thuật, một mô hình đa ngôn ngữ có thể tốt hơn mô hình chỉ tập trung một ngôn ngữ; cũng có trường hợp mô hình chuyên biệt hoặc mô hình được điều chỉnh theo miền dữ liệu cho kết quả tốt hơn. Cần dùng bộ đánh giá để xác định.
+Do not rely solely on a “multilingual” label or a provider's published language list. Test using your system's actual questions and documents. For technical Vietnamese, a multilingual model may outperform a monolingual model; in other cases, a specialized or domain-tuned model yields better results. Use an evaluation set to decide.
 
-Nếu tài liệu chủ yếu bằng tiếng Anh nhưng người dùng hỏi bằng tiếng Việt, hãy kiểm tra khả năng ánh xạ ngữ nghĩa giữa hai ngôn ngữ. Một mô hình chỉ biểu diễn tốt từng ngôn ngữ riêng lẻ chưa chắc đặt câu hỏi tiếng Việt và đoạn tài liệu tiếng Anh vào vùng vector tương thích.
+If documents are primarily in English while users ask in Vietnamese, test cross-lingual semantic alignment between the two languages. A model that represents each language well independently may not necessarily map Vietnamese questions and English document passages into compatible vector regions.
 
-### Loại nội dung cần tìm
+### Type of Content to Search
 
-Embedding model được huấn luyện trên những loại dữ liệu khác nhau. Chọn model theo nội dung thường gặp trong kho tri thức:
+Embedding models are trained on different kinds of data. Select a model according to the content common in your knowledge base:
 
-| Loại nội dung | Đặc điểm truy vấn | Hướng lựa chọn |
+| Content Type | Query Characteristics | Selection Guidance |
 |---|---|---|
-| Tài liệu nghiệp vụ, hướng dẫn, FAQ | Câu hỏi diễn đạt tự nhiên, tìm theo ý nghĩa | Mô hình embedding văn bản đa ngôn ngữ hoặc mô hình phù hợp ngôn ngữ chính |
-| Tài liệu kỹ thuật và API | Nhiều thuật ngữ, tên lớp, method, cấu hình và từ tiếng Anh | Mô hình đã được đánh giá trên văn bản kỹ thuật; kết hợp tìm kiếm từ khóa cho identifier |
-| Mã nguồn | Tìm hàm, đoạn code, cách triển khai hoặc quan hệ giữa symbol | Mô hình chuyên cho code hoặc mô hình hỗ trợ cả code và văn bản |
-| Log và thông báo lỗi | Chuỗi ngắn, mã lỗi, stack trace, tên dịch vụ | Tìm kiếm lai; ưu tiên lexical search cho mã và chuỗi chính xác |
-| Bảng và dữ liệu có cấu trúc | Cần tìm giá trị, mã, trường hoặc quan hệ hàng/cột | Chuẩn hóa bảng thành văn bản có nhãn; kết hợp truy vấn có cấu trúc hoặc từ khóa |
-| Tài liệu chứa hình ảnh hoặc sơ đồ | Cần tìm thông tin nằm trong ảnh | OCR hoặc trích xuất mô tả; nếu tìm trực tiếp hình ảnh thì cần mô hình embedding đa phương thức phù hợp |
+| Business docs, guides, FAQs | Natural phrasing, meaning-based search | Multilingual text embedding model or one suited to the primary language |
+| Technical and API documentation | Heavy terminology, class/method names, configs, and English terms | Model evaluated on technical text; combine with keyword search for identifiers |
+| Source code | Finding functions, code snippets, implementations, or symbol relationships | Code-specialized model or model supporting both code and text |
+| Logs and error messages | Short strings, error codes, stack traces, service names | Hybrid search; prioritize lexical search for exact codes and strings |
+| Tables and structured data | Finding values, codes, fields, or row/column relationships | Normalize tables into labeled text; combine with structured queries or keyword search |
+| Documents containing images or diagrams | Finding information inside images | OCR or description extraction; if searching images directly, use an appropriate multimodal embedding model |
 
-Một mô hình embedding văn bản không tự hiểu nội dung pixel của hình ảnh. Nếu PDF chứa sơ đồ hoặc ảnh chụp màn hình, cần OCR, captioning hoặc một pipeline đa phương thức được thiết kế riêng. Văn bản OCR sau đó có thể được embedding bằng mô hình văn bản nếu nội dung đã được trích xuất đủ chính xác.
+A text embedding model does not inherently understand image pixels. If a PDF contains diagrams or screenshots, you need OCR, captioning, or a dedicated multimodal pipeline. OCR text can then be embedded with a text model once the content has been extracted accurately enough.
 
-### Khả năng xử lý truy vấn và tài liệu
+### Query and Document Handling Capability
 
-Một số mô hình được huấn luyện theo kiểu truy xuất bất đối xứng (asymmetric retrieval): văn bản tài liệu và câu hỏi có vai trò khác nhau. Model có thể yêu cầu chỉ dẫn hoặc tiền tố riêng cho query và passage, chẳng hạn đánh dấu đây là câu hỏi tìm kiếm hay đoạn văn tài liệu.
+Some models are trained for asymmetric retrieval: document text and questions play different roles. The model may require distinct instructions or prefixes for queries and passages, such as marking whether an input is a search query or a document passage.
 
-Nếu provider yêu cầu cách mã hóa riêng, phải tuân thủ đúng hướng dẫn của model và kiểm tra Spring AI integration có hỗ trợ cấu hình đó hay không. Không tự thêm tiền tố tùy ý vì có thể làm thay đổi ý nghĩa embedding. Với mô hình truy xuất đối xứng, cùng cách mã hóa thường được áp dụng cho cả câu hỏi và tài liệu.
+If the provider requires specific encoding modes, follow the model's exact instructions and check whether the Spring AI integration supports that configuration. Do not add arbitrary prefixes, as doing so can distort embedding semantics. For symmetric retrieval models, the same encoding method is typically applied to both questions and documents.
 
-Quan trọng là embedding truy vấn và embedding tài liệu phải thuộc cùng không gian vector tương thích. Không dùng model A để lập chỉ mục rồi model B để truy vấn chỉ vì cả hai đều trả về vector có cùng số chiều. Số chiều bằng nhau không chứng minh hai không gian embedding có thể so sánh trực tiếp.
+Crucially, query embeddings and document embeddings must belong to the same compatible vector space. Do not use model A for indexing and model B for querying merely because both return vectors with the same dimension count. Equal dimensions do not prove two embedding spaces are directly comparable.
 
-### Giới hạn token và chất lượng tokenizer
+### Token Limits and Tokenizer Quality
 
-Mỗi model có giới hạn đầu vào riêng. Nếu chunk vượt quá giới hạn, provider có thể từ chối request hoặc cắt bớt nội dung. Phần bị cắt có thể chính là điều kiện, ví dụ hoặc kết luận quan trọng.
+Each model has its own input limit. If a chunk exceeds the limit, the provider may reject the request or truncate content. The truncated portion may be precisely the key condition, example, or conclusion.
 
-Khi chọn model, cần xác minh:
+When selecting a model, verify:
 
-- Số token tối đa cho mỗi input và giới hạn batch.
-- Cách tokenizer xử lý tiếng Việt, từ ghép, dấu câu, code và ký hiệu.
-- Model có tự chuẩn hóa hoặc cắt nội dung hay không.
-- Khả năng xử lý nhiều đoạn trong một request và giới hạn tốc độ.
-- Quy tắc tiền xử lý bắt buộc của model.
+- Maximum tokens per input and batch limits.
+- How the tokenizer handles Vietnamese, compound words, punctuation, code, and symbols.
+- Whether the model automatically normalizes or truncates content.
+- Multi-passage support in a single request and rate limits.
+- Mandatory preprocessing rules of the model.
 
-Kích thước chunk nên được quyết định cùng giới hạn model và chiến lược retrieval. Không nên chỉ dựa vào số ký tự vì số token thay đổi theo ngôn ngữ, tokenizer và nội dung. Một đoạn code, bảng hoặc văn bản tiếng Việt có thể có tỷ lệ token khác với đoạn tiếng Anh có cùng số ký tự.
+Chunk sizes should be decided alongside model limits and retrieval strategy. Do not rely solely on character counts because token counts vary by language, tokenizer, and content. A code snippet, table, or Vietnamese text may have a different token ratio than an English passage of the same character count.
 
-### Số chiều vector và dung lượng lưu trữ
+### Vector Dimensions and Storage Size
 
-Vector nhiều chiều có thể tăng dung lượng lưu trữ, chi phí truyền dữ liệu và tài nguyên tính toán. Mô hình ít chiều hơn có thể tiết kiệm chi phí, nhưng chất lượng truy xuất cần được đánh giá trên cùng bộ câu hỏi.
+Higher-dimensional vectors can increase storage size, data transfer costs, and compute resources. Lower-dimensional models can save cost, but retrieval quality must be evaluated on the same question set.
 
-Có thể ước lượng dung lượng vector thô theo công thức:
+Raw vector storage can be estimated with the formula:
 
-Dung lượng thô ≈ N × D × B
+Raw size ≈ N × D × B
 
-Trong đó:
+Where:
 
-- N là số chunk được lập chỉ mục.
-- D là số chiều vector.
-- B là số byte cho mỗi phần tử số, tùy kiểu lưu trữ.
+- N is the number of indexed chunks.
+- D is the vector dimension count.
+- B is the number of bytes per numeric element, depending on storage type.
 
-Dung lượng thực tế còn gồm metadata, nội dung, chỉ mục ANN, bản sao dự phòng và overhead của vector store. Hãy kiểm tra model trả về số chiều nào và vector store được tạo với cấu hình dimension tương ứng. Nếu provider cho phép yêu cầu số chiều đầu ra tùy chỉnh, phải xác minh cách giảm chiều được hỗ trợ và đánh giá lại chất lượng.
+Actual storage also includes metadata, content, ANN indexes, replicas, and vector store overhead. Check which dimension count the model returns and ensure the vector store is created with a matching dimension configuration. If the provider supports requesting custom output dimensions, verify how dimension reduction is supported and re-evaluate quality.
 
-### Độ trễ, thông lượng và chi phí
+### Latency, Throughput, and Cost
 
-Embedding được gọi trong cả quá trình lập chỉ mục và khi người dùng truy vấn. Với kho tài liệu lớn, chi phí tạo embedding ban đầu có thể đáng kể; trong vận hành, số lượng câu hỏi, kích thước batch và giới hạn tốc độ ảnh hưởng đến độ trễ.
+Embeddings are invoked both during indexing and when users query. For large document repositories, initial embedding cost can be substantial; in production, query volume, batch size, and rate limits affect latency.
 
-Cần xem xét:
+Consider:
 
-- Giá tính theo token hoặc request và chi phí tạo lại toàn bộ index.
-- Throughput khi embedding theo batch.
-- Thời gian phản hồi cho một câu hỏi đơn lẻ.
-- Giới hạn rate limit, quota và khả năng retry.
-- Khả năng chạy nội bộ, mức tài nguyên CPU/GPU và chi phí vận hành.
-- Khả năng mở rộng khi số tài liệu hoặc số người dùng tăng.
+- Pricing per token or per request and the cost of rebuilding the entire index.
+- Throughput when batch-embedding.
+- Response latency for a single user question.
+- Rate limits, quotas, and retry behavior.
+- Self-hosting feasibility, CPU/GPU resource consumption, and operational cost.
+- Scalability as document count or user volume grows.
 
-Mô hình rẻ nhất trên mỗi token chưa chắc có tổng chi phí thấp nhất. Nếu chất lượng thấp khiến hệ thống phải tăng topK, gọi reranker nhiều hơn hoặc sinh câu trả lời nhiều vòng, tổng chi phí có thể tăng. Hãy đánh giá chi phí trên một câu trả lời đạt chất lượng mục tiêu.
+The cheapest model per token does not necessarily yield the lowest total cost. If lower quality forces the system to raise `topK`, call a reranker more heavily, or run multiple answer generation rounds, total cost may increase. Evaluate cost per answer that meets target quality.
 
-### Quyền riêng tư và điều kiện sử dụng
+### Privacy and Terms of Use
 
-Khi dùng embedding service bên ngoài, nội dung tài liệu và câu hỏi có thể được gửi đến nhà cung cấp. Cần xác minh chính sách lưu giữ dữ liệu, vị trí xử lý, điều kiện sử dụng dữ liệu, quyền truy cập và yêu cầu pháp lý hoặc hợp đồng của tổ chức.
+When using an external embedding service, document content and user questions may be sent to the provider. Verify data retention policies, processing locations, data usage terms, access controls, and your organization's legal or contractual requirements.
 
-Với tài liệu nội bộ hoặc dữ liệu nhạy cảm, có thể cân nhắc model triển khai trong hạ tầng được kiểm soát. Khi đó cần đánh giá năng lực phần cứng, cập nhật model, bảo vệ endpoint và khả năng giám sát. Dù chạy nội bộ, vector và metadata vẫn có thể tiết lộ thông tin; cần kiểm soát quyền truy cập vector store.
+For internal documents or sensitive data, consider deploying models within controlled infrastructure. In that case, evaluate hardware capacity, model updates, endpoint security, and observability. Even when self-hosted, vectors and metadata can still leak information; access to the vector store must be controlled.
 
-## Chọn mô hình cho các tình huống thường gặp
+## Choosing Models for Common Scenarios
 
-### Kho tài liệu tiếng Việt và câu hỏi tiếng Việt
+### Vietnamese Document Store and Vietnamese Questions
 
-Bắt đầu với một mô hình embedding đa ngôn ngữ có hỗ trợ tiếng Việt rõ ràng. Tạo bộ câu hỏi đại diện gồm câu hỏi trực tiếp, diễn đạt lại, từ đồng nghĩa và cách viết thiếu dấu. Đánh giá xem các đoạn đúng có xuất hiện trong top K hay không.
+Start with a multilingual embedding model with clear Vietnamese support. Create a representative question set including direct questions, paraphrases, synonyms, and text missing diacritics. Evaluate whether the right passages appear in the top K.
 
-Ví dụ, tài liệu có tiêu đề “Quản lý vòng đời khóa API” nhưng người dùng hỏi “Làm sao thu hồi key khi nhân viên nghỉ việc?”. Mô hình cần liên kết được khái niệm “thu hồi” với “vòng đời khóa”, dù câu chữ không trùng nhau.
+For example, a document is titled “Quản lý vòng đời khóa API” (“API Key Lifecycle Management”) while a user asks “Làm sao thu hồi key khi nhân viên nghỉ việc?” (“How do I revoke a key when an employee leaves?”). The model needs to connect the concept of “revoking” with “key lifecycle,” even though the wording does not overlap.
 
-### Tài liệu kỹ thuật tiếng Anh, người dùng hỏi tiếng Việt
+### English Technical Documentation, Vietnamese User Questions
 
-Chọn mô hình có khả năng truy xuất xuyên ngôn ngữ. Bộ đánh giá nên có cặp câu hỏi tiếng Việt và đoạn tài liệu tiếng Anh tương ứng. Đặc biệt kiểm tra thuật ngữ Spring, tên class, annotation và tên cấu hình vì các chuỗi này thường được giữ nguyên tiếng Anh trong câu tiếng Việt.
+Choose a model with cross-lingual retrieval capability. The evaluation set should pair Vietnamese questions with corresponding English document passages. Specifically test Spring terminology, class names, annotations, and configuration keys, since these strings often remain in English inside Vietnamese sentences.
 
-Có thể thử thêm chiến lược viết lại hoặc dịch truy vấn, nhưng phải so sánh với truy vấn gốc. Dịch tự động có thể làm sai tên API, phiên bản hoặc sắc thái của câu hỏi. Nếu dùng cả hai truy vấn, cần kết hợp và khử trùng lặp kết quả có kiểm soát.
+You can also experiment with query rewriting or translation strategies, but compare them against the original query. Automated translation can corrupt API names, versions, or nuances of the question. If both queries are used, combine and deduplicate results in a controlled manner.
 
-### Mã nguồn và tài liệu API
+### Source Code and API Documentation
 
-Nếu người dùng thường hỏi “Hàm nào kiểm tra quyền truy cập?” hoặc “Tìm nơi gọi refreshToken”, embedding văn bản phổ thông có thể không đủ chính xác. Cần thử model được huấn luyện cho code search hoặc kết hợp semantic retrieval với tìm kiếm lexical trên tên symbol.
+If users frequently ask “Which function checks access permissions?” or “Find where `refreshToken` is called,” general-purpose text embeddings may lack precision. Test models trained for code search or combine semantic retrieval with lexical search on symbol names.
 
-Đối với tên class, method, package, mã lỗi và hằng số, tìm kiếm chính xác thường rất hữu ích. Có thể dùng hybrid search để kết hợp điểm vector với điểm BM25 hoặc full-text search, sau đó rerank nếu cần. Đừng yêu cầu embedding phải giải quyết mọi truy vấn có định danh chính xác.
+For class names, method names, packages, error codes, and constants, exact-match search is often very helpful. You can use hybrid search to combine vector scores with BM25 or full-text search scores, and rerank afterward if needed. Do not expect embeddings to solve every query containing exact identifiers.
 
-### Log, mã lỗi và bảng dữ liệu
+### Logs, Error Codes, and Data Tables
 
-Log thường chứa timestamp, ID, exception class, mã trạng thái và chuỗi kỹ thuật. Khi câu hỏi chứa mã lỗi cụ thể, lexical search thường tìm được kết quả chính xác hơn. Embedding giúp khi người dùng mô tả triệu chứng bằng ngôn ngữ tự nhiên, ví dụ “dịch vụ bị từ chối kết nối sau khi hết thời gian chờ”.
+Logs typically contain timestamps, IDs, exception classes, status codes, and technical strings. When a question includes a specific error code, lexical search usually yields more accurate results. Embeddings help when users describe symptoms in natural language, such as “the service refused connection after a timeout.”
 
-Với bảng, cần giữ quan hệ giữa tên cột và giá trị khi chuyển thành text. Nếu truy vấn cần so sánh số liệu hoặc lọc theo khoảng thời gian, nên truy vấn dữ liệu có cấu trúc thay vì chỉ dựa vào embedding.
+For tables, preserve relationships between column names and values when converting to text. If queries need numerical comparisons or date-range filtering, query structured data rather than relying solely on embeddings.
 
-## Đánh giá mô hình bằng dữ liệu của chính ứng dụng
+## Evaluating Models Using Your Application's Own Data
 
-Không nên chọn model chỉ bằng một vài câu hỏi thử hoặc điểm benchmark tổng quát. Benchmark công khai giúp thu hẹp danh sách ứng viên, nhưng bộ dữ liệu thực tế mới phản ánh ngôn ngữ, thuật ngữ, cách viết và mức độ liên quan của kho tri thức.
+Do not pick a model based only on a few test questions or general public benchmarks. Public benchmarks help narrow down candidates, but your real dataset reflects the language, terminology, phrasing, and relevance standards of your knowledge base.
 
-Một quy trình đánh giá có thể thực hiện theo các bước:
+An evaluation process can follow these steps:
 
-1. **Lấy mẫu tài liệu:** chọn các nguồn đại diện cho ngôn ngữ, lĩnh vực, độ dài và loại nội dung của hệ thống.
-2. **Tạo tập câu hỏi:** thu thập câu hỏi thực tế hoặc viết câu hỏi từ tài liệu, gồm câu hỏi dễ, khó, đa ngôn ngữ, có từ viết tắt và truy vấn chính xác.
-3. **Gán nhãn bằng chứng:** xác định chunk hoặc tài liệu nào thực sự trả lời được từng câu hỏi; nếu có thể, ghi mức độ liên quan.
-4. **Giữ cố định điều kiện thử:** dùng cùng corpus, chiến lược chunking, filter, topK và vector store cho các model để so sánh công bằng.
-5. **Tính metric retrieval:** đo khả năng tìm đúng tài liệu và thứ hạng của kết quả.
-6. **Đánh giá đầu cuối:** đưa kết quả vào prompt và kiểm tra độ chính xác, mức độ có căn cứ, citation và khả năng từ chối khi thiếu bằng chứng.
-7. **Đo vận hành:** ghi nhận thời gian embedding, độ trễ truy xuất, throughput, dung lượng vector và chi phí.
+1. **Sample documents:** select sources representative of your system's languages, domains, lengths, and content types.
+2. **Build a question set:** collect real questions or author questions from documents, covering easy, hard, multilingual, abbreviated, and exact-match queries.
+3. **Label evidence:** identify which chunks or documents genuinely answer each question; record relevance grades if possible.
+4. **Hold test conditions fixed:** use the same corpus, chunking strategy, filters, `topK`, and vector store across models for a fair comparison.
+5. **Compute retrieval metrics:** measure ability to locate the right documents and rank order of results.
+6. **Evaluate end-to-end:** feed results into the prompt and check accuracy, groundedness, citations, and abstention when evidence is missing.
+7. **Measure operations:** record embedding duration, retrieval latency, throughput, vector storage size, and cost.
 
-Các metric thường dùng:
+Commonly used metrics:
 
-| Metric | Ý nghĩa | Câu hỏi cần trả lời |
+| Metric | Meaning | Question Answered |
 |---|---|---|
-| Recall@K | Tỷ lệ bằng chứng liên quan được tìm thấy trong K kết quả đầu | Có tìm được tài liệu cần thiết không? |
-| Precision@K | Tỷ lệ kết quả trong K vị trí đầu thực sự liên quan | Kết quả có nhiều nhiễu không? |
-| MRR | Thứ hạng của kết quả liên quan đầu tiên, lấy trung bình theo truy vấn | Bằng chứng đầu tiên xuất hiện sớm đến đâu? |
-| nDCG@K | Chất lượng thứ hạng có xét mức độ liên quan | Các kết quả quan trọng có được xếp lên trước không? |
-| Citation accuracy | Mức độ citation trỏ đúng nguồn và hỗ trợ phát biểu | Người dùng có kiểm chứng được câu trả lời không? |
+| Recall@K | Proportion of relevant evidence found within the top K results | Can the system find the needed documents? |
+| Precision@K | Proportion of results in the top K positions that are actually relevant | Do results contain too much noise? |
+| MRR | Reciprocal rank of the first relevant result, averaged over queries | How early does the first evidence appear? |
+| nDCG@K | Ranking quality accounting for graded relevance | Are important results ranked higher? |
+| Citation accuracy | Degree to which citations point to the right source and support statements | Can users verify the answer? |
 
-Metric retrieval và metric sinh câu trả lời cần được phân tích riêng. Nếu tài liệu đúng không nằm trong top K, nguyên nhân có thể nằm ở embedding, chunking, filter hoặc truy vấn. Nếu tài liệu đúng đã có trong ngữ cảnh nhưng câu trả lời sai, cần xem prompt, mô hình chat và cách tổng hợp bằng chứng.
+Retrieval metrics and answer generation metrics should be analyzed separately. If the right document is not in top K, the root cause may lie in embeddings, chunking, filters, or the query. If the right document is already in context yet the answer is wrong, examine the prompt, chat model, and evidence synthesis logic.
 
-Ví dụ một bộ đánh giá có thể chứa:
+For example, an evaluation set might contain:
 
-| Câu hỏi | Bằng chứng mong đợi | Loại thử nghiệm |
+| Question | Expected Evidence | Test Type |
 |---|---|---|
-| “Làm thế nào thu hồi API key?” | Mục quản lý vòng đời và thu hồi khóa | Tiếng Việt, diễn đạt lại |
-| “How does token rotation work?” | Tài liệu mô tả luân chuyển token | Truy xuất xuyên ngôn ngữ |
-| “Annotation nào đánh dấu bean cấu hình?” | Tài liệu Spring về cấu hình bean | Thuật ngữ kỹ thuật |
-| “Lỗi ORA-xxxxx xuất hiện ở đâu?” | Log hoặc tài liệu có mã lỗi cụ thể | Tìm kiếm định danh chính xác |
+| “How to revoke an API key?” | Section on key lifecycle management and revocation | Vietnamese, paraphrased |
+| “How does token rotation work?” | Document describing token rotation | Cross-lingual retrieval |
+| “Which annotation marks a configuration bean?” | Spring documentation on bean configuration | Technical terminology |
+| “Where does error ORA-xxxxx appear?” | Logs or docs containing the specific error code | Exact identifier search |
 
-Bộ đánh giá nên được lưu phiên bản và cập nhật khi corpus, model hoặc cách chunking thay đổi. Tránh chỉ dùng câu hỏi mà nhóm phát triển đã biết rõ đáp án theo một cách diễn đạt duy nhất; điều đó dễ làm kết quả đánh giá lạc quan hơn tình huống thực tế.
+The evaluation set should be versioned and updated whenever the corpus, model, or chunking changes. Avoid using only questions for which the development team already knows the answer phrased in one fixed way; that easily produces overly optimistic evaluation results compared to real-world usage.
 
-## Tích hợp embedding model trong Spring AI
+## Integrating an Embedding Model in Spring AI
 
-Trong Spring AI, ứng dụng thường cấu hình provider embedding thông qua dependency và các thuộc tính tương ứng. Khi provider tạo được `EmbeddingModel`, `VectorStore` có thể sử dụng model đó để embedding tài liệu và câu hỏi. Tên thuộc tính, model ID, số chiều và các tùy chọn phụ thuộc provider.
+In Spring AI, applications typically configure an embedding provider via dependencies and corresponding properties. Once a provider supplies an `EmbeddingModel`, `VectorStore` can use that model to embed documents and questions. Property names, model IDs, dimensions, and options depend on the provider.
 
-Ví dụ dưới đây minh họa cách thêm tài liệu và truy xuất qua VectorStore. Phần cấu hình provider được cấp từ môi trường để có thể thay model theo môi trường hoặc thử nghiệm có kiểm soát.
+The example below illustrates adding documents and retrieving through `VectorStore`. Provider configuration is supplied externally via the environment so models can be swapped per environment or for controlled testing.
 
 ~~~java
 import java.util.List;
@@ -205,7 +205,7 @@ public class KnowledgeSearchService {
     }
 
     public void index(List<Document> chunks) {
-        // VectorStore dùng EmbeddingModel đã được cấu hình.
+        // VectorStore uses the configured EmbeddingModel.
         vectorStore.add(chunks);
     }
 
@@ -220,49 +220,49 @@ public class KnowledgeSearchService {
 }
 ~~~
 
-Ví dụ này giả định `VectorStore` đã được cấu hình với embedding model phù hợp và backend đã được tạo với dimension tương ứng. Trong triển khai thực tế, cần bổ sung metadata nguồn, bộ lọc quyền truy cập và xử lý trường hợp không có kết quả. Giá trị `topK(5)` chỉ là tham số minh họa, không phải giá trị tối ưu chung.
+This example assumes `VectorStore` is already configured with an appropriate embedding model and the backend has been initialized with the matching dimension count. In real deployments, add source metadata, access-control filters, and handling for empty results. The `topK(5)` value is purely illustrative, not a universal optimum.
 
-Có thể kiểm tra trực tiếp số chiều đầu ra của model khi cần chẩn đoán:
+You can directly check the model's output dimensions when diagnosing issues:
 
 ~~~java
-float[] vector = embeddingModel.embed("Cách cấu hình refresh token trong Spring Security?");
+float[] vector = embeddingModel.embed("How to configure refresh tokens in Spring Security?");
 int dimensions = vector.length;
 ~~~
 
-Không nên chỉ kiểm tra vector có độ dài đúng là kết luận model phù hợp. Vector hợp lệ về kiểu dữ liệu vẫn có thể có chất lượng ngữ nghĩa thấp đối với tiếng Việt hoặc miền kỹ thuật của ứng dụng.
+Do not conclude a model is suitable solely because a vector has the expected length. A vector with valid data type and shape can still exhibit poor semantic quality for Vietnamese or your application's technical domain.
 
-## Những điều phải giữ nhất quán khi thay model
+## What Must Stay Consistent When Changing Models
 
-Vector được tạo bởi một model thuộc không gian embedding của model đó. Khi thay model hoặc thay cách tiền xử lý, không thể mặc định các vector cũ vẫn tương thích.
+Vectors produced by a model belong to that model's embedding space. When changing the model or preprocessing, you cannot assume old vectors remain compatible.
 
-Một lần chuyển đổi cần có kế hoạch:
+A transition needs a plan:
 
-- Ghi lại tên model, phiên bản, dimension, cấu hình tokenizer và cách tiền xử lý đã dùng để lập chỉ mục.
-- Tạo index hoặc collection mới cho model mới để tránh trộn vector từ các không gian khác nhau.
-- Tạo lại embedding cho toàn bộ chunk từ nội dung nguồn đã lưu.
-- Chạy lại bộ đánh giá retrieval và end-to-end trước khi chuyển traffic.
-- So sánh chi phí, độ trễ, dung lượng và chất lượng trên cùng tập truy vấn.
-- Chuyển đổi có kiểm soát và giữ khả năng quay lại index cũ trong thời gian cần thiết.
-- Xóa index cũ theo chính sách lưu giữ sau khi xác nhận chuyển đổi thành công.
+- Record the model name, version, dimensions, tokenizer settings, and preprocessing used for indexing.
+- Create a new index or collection for the new model to avoid mixing vectors from different spaces.
+- Re-generate embeddings for all chunks from saved source content.
+- Re-run retrieval and end-to-end evaluations before shifting traffic.
+- Compare cost, latency, storage, and quality on the same query set.
+- Cut over in a controlled manner and retain rollback capability to the old index for as long as needed.
+- Delete the old index per retention policy after confirming a successful transition.
 
-Cũng cần đồng bộ cấu hình độ đo. Cosine similarity, dot product và Euclidean distance có đặc tính khác nhau; một số model yêu cầu vector chuẩn hóa hoặc khuyến nghị một metric cụ thể. Cấu hình vector store phải phù hợp với cách model được huấn luyện và cách backend tính điểm. Ngưỡng similarity của model này không nên sao chép nguyên sang model khác vì phân bố điểm có thể thay đổi.
+Metric configurations must also align. Cosine similarity, dot product, and Euclidean distance have different characteristics; some models require normalized vectors or recommend a specific metric. The vector store configuration must match how the model was trained and how the backend computes scores. Similarity thresholds from one model should not be copied verbatim to another because score distributions can shift.
 
-## Những sai lầm thường gặp
+## Common Pitfalls
 
-**Chọn model chỉ vì hỗ trợ nhiều ngôn ngữ.** Danh sách ngôn ngữ không chứng minh chất lượng trên tài liệu tiếng Việt chuyên ngành. Hãy đo bằng cặp câu hỏi và bằng chứng thực tế.
+**Choosing a model just because it lists many languages.** A language list does not prove quality on specialized Vietnamese documents. Measure with actual question-and-evidence pairs.
 
-**Dùng embedding model khác nhau cho index và query.** Vector có cùng số chiều vẫn có thể không cùng không gian. Chỉ dùng cách mã hóa query/document khác nhau khi model được thiết kế cho việc đó và provider hướng dẫn rõ.
+**Using different embedding models for indexing and querying.** Vectors of equal dimensionality may still not share the same space. Only use separate query/document encodings when the model was designed for it and the provider explicitly documents it.
 
-**Dùng embedding để thay thế tìm kiếm chính xác.** Mã lỗi, ID, tên class và method thường cần lexical search hoặc hybrid search.
+**Using embeddings to replace exact-match search.** Error codes, IDs, class names, and method names often need lexical search or hybrid search.
 
-**Không kiểm tra giới hạn token.** Nội dung bị cắt trước embedding có thể làm mất phần trả lời quan trọng. Hãy đo token theo tokenizer của model và điều chỉnh chunk.
+**Ignoring token limits.** Truncated content prior to embedding can strip away critical answer details. Measure tokens using the model's tokenizer and adjust chunking.
 
-**Chỉ đo chất lượng câu trả lời cuối.** Khi retrieval kém, mô hình chat có thể đoán hoặc bù bằng kiến thức trong trọng số. Cần đánh giá riêng Recall@K, thứ hạng, citation và độ trung thực với nguồn.
+**Measuring only final answer quality.** When retrieval is weak, the chat model may guess or compensate from its parametric weights. Separately evaluate Recall@K, ranking, citations, and faithfulness to sources.
 
-**Thay model nhưng giữ index cũ.** Vector cũ có thể không còn tương thích. Cần re-embed và đánh giá lại trước khi chuyển đổi.
+**Changing the model while keeping the old index.** Old vectors may no longer be compatible. Re-embed and re-evaluate before switching.
 
-**Bỏ qua chi phí lập chỉ mục lại.** Model mới có thể cải thiện chất lượng nhưng chi phí tạo embedding cho toàn corpus, lưu index mới và thời gian chuyển đổi cũng cần được tính vào quyết định.
+**Overlooking re-indexing costs.** A newer model may improve quality, but the cost of embedding the entire corpus, storing a new index, and migration time must also factor into the decision.
 
-## Ghi nhớ
+## Key Takeaways
 
-Hãy chọn embedding model theo ngôn ngữ của câu hỏi và tài liệu, loại nội dung cần tìm, khả năng xử lý query/document, giới hạn token, số chiều, chi phí, độ trễ và yêu cầu bảo vệ dữ liệu. Với tiếng Việt và kho tri thức kỹ thuật, cần thử cả cách diễn đạt tự nhiên, thuật ngữ tiếng Anh, tên API và truy vấn xuyên ngôn ngữ. Dùng bộ câu hỏi có nhãn để so sánh Recall@K, thứ hạng, citation và chất lượng câu trả lời; khi thay model, hãy tạo index mới và embedding lại corpus để bảo đảm các vector cùng không gian biểu diễn.
+Choose an embedding model based on the languages of questions and documents, the content types to search, query/document handling capability, token limits, dimensions, cost, latency, and data protection requirements. For Vietnamese and technical knowledge bases, test natural phrasing, English terminology, API names, and cross-lingual queries. Use a labeled question set to compare Recall@K, ranking, citations, and answer quality; when changing models, create a new index and re-embed the corpus to ensure all vectors share the same representation space.

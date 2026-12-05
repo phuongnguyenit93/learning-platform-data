@@ -1,50 +1,50 @@
-# Subtree search và toàn bộ nhánh bên dưới trong LDAP
+# Subtree search and the entire branch beneath in LDAP
 
-## 1. Bài toán: tìm người dùng ở nhiều cấp OU
+## 1. Problem: searching for users across multiple OU levels
 
-Trong một hệ thống quản lý nhân sự, các tài khoản LDAP có thể được đặt trực tiếp ở `ou=people` hoặc nằm sâu hơn trong các đơn vị tổ chức như `ou=engineering`, `ou=sales`. Khi ứng dụng tìm người dùng theo `uid`, một tìm kiếm chỉ xét các entry con trực tiếp có thể bỏ sót nhân sự ở những OU con.
+In an HR management system, LDAP accounts might be placed directly under `ou=people` or nested deeper inside organizational units such as `ou=engineering` and `ou=sales`. When an application looks up users by `uid`, a search that inspects only direct child entries can miss personnel located inside child OUs.
 
-**Subtree search** giải quyết trường hợp này: truy vấn xét **entry tại base DN và tất cả entry hậu duệ ở mọi độ sâu** trong nhánh đó, rồi trả về những entry thỏa bộ lọc (*LDAP filter*) và quyền truy cập. Trong Spring LDAP, ta có thể thiết lập phạm vi này thông qua `LdapQuery` hoặc `SearchControls` khi dùng `LdapTemplate`.
+**Subtree search** solves this scenario: the query evaluates **the entry at the base DN and all descendant entries at every depth** within that branch, then returns those matching the *LDAP filter* and access permissions. In Spring LDAP, you can configure this scope via `LdapQuery` or `SearchControls` when using `LdapTemplate`.
 
-Bài học thuộc chương **Search scope** và đặt trọng tâm vào câu hỏi: *Khi nào cần tìm toàn bộ nhánh bên dưới, phạm vi thực sự bao gồm những gì và làm thế nào thực hiện an toàn, hiệu quả?* Các khái niệm DN, base DN, schema, filter, `ContextSource`, TLS, pooling và xử lý lỗi vẫn là nền tảng để truy vấn đúng.
+This lesson belongs to the **Search scope** chapter and focuses on the question: *When do you need to search an entire branch beneath, what does the scope actually include, and how do you execute it safely and effectively?* The concepts of DN, base DN, schema, filter, `ContextSource`, TLS, pooling, and error handling remain foundational for querying accurately.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích sự khác nhau giữa **base**, **one-level** và **subtree** scope bằng cây LDAP cụ thể.
-- Viết lệnh `ldapsearch` và mã Spring LDAP tìm qua nhiều cấp OU.
-- Phân biệt **phạm vi duyệt cây** với **điều kiện lọc entry**.
-- Xác định nguyên nhân khi kết quả thiếu, thừa hoặc truy vấn subtree quá chậm.
-- Đặt ranh giới tìm kiếm, quyền đọc, TLS, giới hạn và kiểm thử phù hợp cho môi trường thực tế.
+- Explain the differences between **base**, **one-level**, and **subtree** scopes using a concrete LDAP tree.
+- Write `ldapsearch` commands and Spring LDAP code to search across multiple OU levels.
+- Distinguish **tree traversal scope** from **entry filter conditions**.
+- Identify causes when results are missing, excessive, or when a subtree query is too slow.
+- Set appropriate search boundaries, read permissions, TLS, limits, and tests for real-world environments.
 
-## 2. Cây thư mục mẫu và ý nghĩa của “toàn bộ nhánh”
+## 2. Sample directory tree and the meaning of "whole subtree"
 
-Giả sử dịch vụ thư mục có cấu trúc sau:
+Suppose the directory service has the following structure:
 
 ```text
-dc=example,dc=org                     (gốc naming context)
+dc=example,dc=org                     (naming context root)
 |
-+-- ou=people                         (base tìm kiếm được chọn)
++-- ou=people                         (selected search base)
 |   |
-|   +-- uid=alice                     (người dùng cấp trực tiếp)
+|   +-- uid=alice                     (direct-level user)
 |   |
-|   +-- ou=engineering                (OU con cấp 1)
+|   +-- ou=engineering                (level-1 child OU)
 |   |   |
-|   |   +-- uid=bob                   (người dùng cấp 2)
+|   |   +-- uid=bob                   (level-2 user)
 |   |   |
-|   |   +-- ou=platform               (OU con cấp 2)
+|   |   +-- ou=platform               (level-2 child OU)
 |   |       |
-|   |       +-- uid=carol             (người dùng cấp 3)
+|   |       +-- uid=carol             (level-3 user)
 |   |
 |   +-- ou=sales
 |       |
 |       +-- uid=david
 |
-+-- ou=groups                         (nhánh bên cạnh people)
++-- ou=groups                         (sibling branch to people)
     |
     +-- cn=developers
 ```
 
-DN của một số entry ở cây trên:
+DNs of several entries in the tree above:
 
 ```text
 ou=people,dc=example,dc=org
@@ -55,33 +55,33 @@ uid=david,ou=sales,ou=people,dc=example,dc=org
 cn=developers,ou=groups,dc=example,dc=org
 ```
 
-Khi chọn `ou=people,dc=example,dc=org` làm base DN, **subtree** bao gồm chính `ou=people` cùng `alice`, `ou=engineering`, `bob`, `ou=platform`, `carol`, `ou=sales` và `david`. Nó **không bao gồm** `ou=groups` hoặc `cn=developers`, vì đây là nhánh ngang hàng, không phải hậu duệ của `ou=people`.
+When `ou=people,dc=example,dc=org` is chosen as the base DN, the **subtree** includes `ou=people` itself along with `alice`, `ou=engineering`, `bob`, `ou=platform`, `carol`, `ou=sales`, and `david`. It **does not include** `ou=groups` or `cn=developers`, because that is a sibling branch, not a descendant of `ou=people`.
 
-Lưu ý: phạm vi bao gồm một entry không đồng nghĩa entry đó sẽ xuất hiện trong kết quả. Một LDAP search trả về các entry **vừa nằm trong phạm vi, vừa thỏa filter, vừa được máy chủ cho phép hiển thị**. Chẳng hạn `(objectClass=inetOrgPerson)` thường khớp người dùng, không khớp các OU có `objectClass=organizationalUnit`.
+Note: a scope including an entry does not mean that entry will appear in the result. An LDAP search returns entries that **fall within the scope, satisfy the filter, and are permitted to be visible by the server**. For instance, `(objectClass=inetOrgPerson)` typically matches users, not OUs with `objectClass=organizationalUnit`.
 
-## 3. So sánh ba search scope
+## 3. Comparing the three search scopes
 
-LDAP định nghĩa ba phạm vi tìm kiếm phổ biến:
+LDAP defines three common search scopes:
 
-| Search scope | Ký hiệu `ldapsearch` | Entry được xét với base `ou=people` | Điểm cần nhớ |
+| Search scope | `ldapsearch` flag | Entries evaluated with base `ou=people` | Key point |
 | --- | --- | --- | --- |
-| **Base / object** | `-s base` | Chỉ entry `ou=people` | Không tìm các entry con |
-| **One-level** | `-s one` | `uid=alice`, `ou=engineering`, `ou=sales` | Chỉ con trực tiếp; không gồm base |
-| **Subtree** | `-s sub` | `ou=people` và toàn bộ entry con ở mọi cấp | **Gồm cả base** và mọi hậu duệ |
+| **Base / object** | `-s base` | Only the `ou=people` entry | Does not search child entries |
+| **One-level** | `-s one` | `uid=alice`, `ou=engineering`, `ou=sales` | Direct children only; excludes base |
+| **Subtree** | `-s sub` | `ou=people` and all child entries at every level | **Includes the base** and all descendants |
 
-Nếu filter là `(objectClass=*)`, kết quả lý tưởng của từng scope có thể bao gồm tất cả những entry được liệt kê trong cột tương ứng, khi tài khoản có quyền đọc và máy chủ không áp giới hạn. Nếu filter chuyển thành `(objectClass=inetOrgPerson)`:
+If the filter is `(objectClass=*)`, the ideal result for each scope can include all entries listed in the corresponding column, assuming the account has read permission and the server imposes no limits. If the filter changes to `(objectClass=inetOrgPerson)`:
 
-| Scope | Các tài khoản có thể trả về trong cây mẫu |
+| Scope | Accounts that can be returned in the sample tree |
 | --- | --- |
-| Base | Không có, vì `ou=people` không phải `inetOrgPerson` |
+| Base | None, because `ou=people` is not an `inetOrgPerson` |
 | One-level | `alice` |
 | Subtree | `alice`, `bob`, `carol`, `david` |
 
-Như vậy, `subtree` **không có nghĩa** “tìm trên toàn bộ LDAP server”. Nó chỉ duyệt toàn bộ nhánh bắt đầu ở **base DN đã chọn**. Một máy chủ có thể phục vụ nhiều naming context, và truy vấn subtree không tự đi qua tất cả những naming context khác nhau.
+Thus, `subtree` **does not mean** "search the entire LDAP server." It only traverses the entire branch starting at the **chosen base DN**. One server may host multiple naming contexts, and a subtree query does not automatically cross into all those other naming contexts.
 
-### 3.1. Base DN, scope và filter là ba thành phần độc lập
+### 3.1. Base DN, scope, and filter are three independent components
 
-Một yêu cầu tìm kiếm LDAP có thể hình dung là:
+An LDAP search request can be pictured as:
 
 ```text
 search(base DN, search scope, LDAP filter, attributes, limits, ...)
@@ -92,30 +92,30 @@ filter      = (objectClass=inetOrgPerson)
 attributes  = uid, cn, mail
 ```
 
-Ba quyết định không thay thế nhau:
+Three decisions that do not substitute for one another:
 
-1. **Base DN:** bắt đầu ở đâu trong cây thư mục?
-2. **Scope:** xét chính entry base, một cấp con hay tất cả cấp con?
-3. **Filter:** trong những entry đã được xét, entry nào thỏa điều kiện?
+1. **Base DN:** where to start in the directory tree?
+2. **Scope:** evaluate only the base entry, one child level, or all child levels?
+3. **Filter:** among the evaluated entries, which ones satisfy the condition?
 
-Nếu người dùng `bob` không được trả về, chỉ đổi filter có thể không giúp ích khi scope đang là one-level. Ngược lại, đổi scope thành subtree cũng không giúp truy vấn `(uid=nonexistent)` tìm được một tài khoản không tồn tại.
+If user `bob` is not returned, changing only the filter may not help when the scope is one-level. Conversely, changing the scope to subtree will not make `(uid=nonexistent)` find an account that does not exist.
 
-### 3.2. Subtree có luôn lấy được mọi hậu duệ không?
+### 3.2. Does subtree always fetch every descendant?
 
-Không. Đây là **phạm vi logic** mà client yêu cầu. Kết quả thực tế có thể bị ảnh hưởng bởi:
+No. It is the **logical scope** requested by the client. Actual results can be affected by:
 
-- **ACL và chính sách bảo mật:** client chỉ nhìn thấy những entry/thuộc tính mà tài khoản bind được phép đọc; một số máy chủ cố ý che giấu sự tồn tại của entry.
-- **Size limit, time limit, paging:** máy chủ có thể dừng trước khi trả hết dữ liệu hoặc yêu cầu client phân trang.
-- **Referral, alias và naming context:** việc đi theo tham chiếu hoặc alias phụ thuộc cấu hình client và khả năng máy chủ; subtree không tự đảm bảo tìm ở server hoặc partition khác.
-- **Schema và filter:** entry trong nhánh nhưng không khớp filter sẽ không xuất hiện.
+- **ACLs and security policies:** the client only sees entries and attributes that the bind account is permitted to read; some servers intentionally hide entry existence.
+- **Size limit, time limit, paging:** the server may stop before returning all data or require the client to paginate.
+- **Referrals, aliases, and naming contexts:** following referrals or aliases depends on client configuration and server capabilities; subtree does not automatically guarantee searching another server or partition.
+- **Schema and filter:** entries within the branch that do not match the filter will not appear.
 
-Vì vậy, hãy tránh phát biểu rằng subtree luôn trả về “mọi entry có mặt trên máy chủ”. Cách diễn đạt đúng là *subtree yêu cầu tìm trong entry base và mọi hậu duệ thuộc phạm vi server cho phép xử lý*.
+Therefore, avoid stating that subtree always returns "every entry present on the server." The accurate wording is *subtree requests searching the base entry and all descendants within what the server permits processing*.
 
-## 4. Thử với `ldapsearch`: nhìn rõ kết quả theo scope
+## 4. Trying `ldapsearch`: clearly observing results by scope
 
-Ví dụ dưới đây dùng OpenLDAP command-line tools. Mọi hostname, DN và tài khoản đều là dữ liệu giả định dành cho LDAP thử nghiệm.
+The examples below use OpenLDAP command-line tools. All hostnames, DNs, and accounts are hypothetical data for a test LDAP server.
 
-### 4.1. Chỉ xét entry base
+### 4.1. Evaluating only the base entry
 
 ```bash
 ldapsearch -LLL -x \
@@ -125,9 +125,9 @@ ldapsearch -LLL -x \
   "(objectClass=*)" dn objectClass ou
 ```
 
-Lệnh này chỉ yêu cầu entry `ou=people,dc=example,dc=org`. Không có người dùng bên dưới nào được duyệt, kể cả `alice`.
+This command requests only the `ou=people,dc=example,dc=org` entry. None of the users beneath it are traversed, including `alice`.
 
-### 4.2. Chỉ xét con trực tiếp
+### 4.2. Evaluating only direct children
 
 ```bash
 ldapsearch -LLL -x \
@@ -137,9 +137,9 @@ ldapsearch -LLL -x \
   "(objectClass=inetOrgPerson)" dn uid cn
 ```
 
-Nếu mô hình cây giống phần 2, truy vấn này tìm được `alice`, nhưng **không tìm thấy** `bob`, `carol`, `david` vì các entry này nằm dưới OU con. Các entry OU cấp trực tiếp cũng bị lọc ra vì không thuộc `inetOrgPerson`.
+With the tree model in section 2, this query finds `alice`, but **does not find** `bob`, `carol`, or `david` because those entries lie under child OUs. Direct-level OU entries are also filtered out because they are not `inetOrgPerson`.
 
-### 4.3. Tìm trong toàn bộ subtree
+### 4.3. Searching the entire subtree
 
 ```bash
 ldapsearch -LLL -x \
@@ -149,13 +149,13 @@ ldapsearch -LLL -x \
   "(objectClass=inetOrgPerson)" dn uid cn mail
 ```
 
-Truy vấn này có thể tìm `alice`, `bob`, `carol`, `david` bất kể độ sâu OU, miễn là entry thỏa filter và được phép đọc. Thứ tự trả về **không được bảo đảm** chỉ bởi scope; nếu giao diện cần sắp xếp ổn định, ứng dụng phải sắp xếp hoặc dùng khả năng sort phù hợp của LDAP server.
+This query can find `alice`, `bob`, `carol`, and `david` regardless of OU depth, as long as the entry matches the filter and is readable. Return order **is not guaranteed** by scope alone; if a UI needs deterministic sorting, the application must sort results or use an appropriate LDAP server sort capability.
 
-Ở cả ba lệnh, `-D` xác định danh tính bind, `-W` yêu cầu nhập mật khẩu qua lời nhắc và `-H ldaps://...` yêu cầu kết nối qua TLS. Ứng dụng và công cụ phải xác minh chứng chỉ, hostname và chuỗi tin cậy; không tắt kiểm tra TLS để tiện thử nghiệm.
+In all three commands, `-D` specifies the bind identity, `-W` prompts for the password interactively, and `-H ldaps://...` requires connecting over TLS. Applications and tools must verify certificates, hostnames, and the trust chain; do not disable TLS checks for testing convenience.
 
-### 4.4. Tìm một UID trong toàn bộ OU con
+### 4.4. Finding a UID across all child OUs
 
-Nếu chỉ cần tìm một người dùng có `uid=bob` mà chưa biết họ đang ở OU nào:
+If you only need to locate a user with `uid=bob` without knowing which OU they reside in:
 
 ```bash
 ldapsearch -LLL -x \
@@ -165,13 +165,13 @@ ldapsearch -LLL -x \
   "(&(objectClass=inetOrgPerson)(uid=bob))" dn cn uid
 ```
 
-LDAP không bắt buộc `uid` là duy nhất trong toàn bộ subtree. Hai entry ở hai OU khác nhau có thể cùng một giá trị `uid`, tùy chính sách server. Nếu nghiệp vụ yêu cầu một tài khoản duy nhất, phải xử lý trường hợp nhiều kết quả hoặc áp dụng ràng buộc định danh độc lập.
+LDAP does not enforce that `uid` is unique across an entire subtree. Two entries in two different OUs can share the same `uid` value, depending on server policy. If business logic requires a single unique account, you must handle multiple results or enforce an independent identity constraint.
 
-## 5. Subtree search trong Spring LDAP
+## 5. Subtree search in Spring LDAP
 
-Spring LDAP cung cấp `LdapTemplate` để làm việc với LDAP qua `ContextSource`, cùng `LdapQueryBuilder` để biểu đạt base, scope, attributes và filter. Phần này minh họa cách tìm người dùng ở nhiều OU mà không cần trực tiếp quản lý `DirContext` hay `NamingEnumeration` như khi dùng JNDI thuần.
+Spring LDAP provides `LdapTemplate` to work with LDAP via `ContextSource`, along with `LdapQueryBuilder` to express base, scope, attributes, and filter. This section illustrates searching for users across multiple OUs without directly managing `DirContext` or `NamingEnumeration` as in raw JNDI.
 
-### 5.1. Cấu hình `LdapContextSource`
+### 5.1. Configuring `LdapContextSource`
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -213,13 +213,13 @@ app:
     bind-password: ${LDAP_BIND_PASSWORD}
 ```
 
-Trong cấu hình này, `app.ldap.base` là **DN gốc được dùng chung** bởi `ContextSource`. Những DN base truyền vào `LdapTemplate` hoặc `LdapQuery` thông thường được hiểu **tương đối** với `dc=example,dc=org`. Vì vậy, base truy vấn `ou=people` tương ứng với `ou=people,dc=example,dc=org` trên máy chủ.
+In this configuration, `app.ldap.base` is the **shared root DN** used by `ContextSource`. Base DNs passed into `LdapTemplate` or `LdapQuery` are normally interpreted as **relative** to `dc=example,dc=org`. Thus, a query base of `ou=people` corresponds to `ou=people,dc=example,dc=org` on the server.
 
-Đừng truyền lại cả `dc=example,dc=org` vào vị trí base tương đối nếu `ContextSource` đã đặt đúng hậu tố đó, vì có thể vô tình tạo DN không đúng như dự kiến. Ngược lại, nếu muốn tìm trong `ou=groups`, chỉ cần thay base truy vấn phù hợp trong cùng naming context.
+Do not pass `dc=example,dc=org` again into the relative base position if `ContextSource` already configures that suffix, as it can accidentally construct an unintended DN. Conversely, if you want to search in `ou=groups`, simply change the query base accordingly within the same naming context.
 
-### 5.2. Viết `LdapQuery` với `SearchScope.SUBTREE`
+### 5.2. Writing `LdapQuery` with `SearchScope.SUBTREE`
 
-Ví dụ repository dưới đây tìm tên hiển thị của tất cả entry có object class `inetOrgPerson` ở mọi cấp dưới `ou=people`:
+The repository example below retrieves the display names of all entries with object class `inetOrgPerson` at any level beneath `ou=people`:
 
 ```java
 import java.util.List;
@@ -255,23 +255,23 @@ class UserDirectoryRepository {
 }
 ```
 
-Trong schema chuẩn, `inetOrgPerson` kế thừa `person` có thuộc tính `cn` bắt buộc; ví dụ vì vậy đọc `cn` trực tiếp. Với schema khác hoặc filter khác, mapper nên kiểm tra thuộc tính tồn tại, có nhiều giá trị hay không trước khi dùng `.get()`.
+In the standard schema, `inetOrgPerson` inherits from `person`, which has a mandatory `cn` attribute; the example therefore reads `cn` directly. With a different schema or filter, the mapper should check whether the attribute exists or has multiple values before calling `.get()`.
 
-Các phần trong query có vai trò độc lập:
+Each clause in the query has an independent role:
 
-| Câu lệnh | Ý nghĩa |
+| Statement | Meaning |
 | --- | --- |
-| `.base("ou=people")` | Chọn nhánh bắt đầu (tương đối với base của `ContextSource`) |
-| `.searchScope(SearchScope.SUBTREE)` | Xét `ou=people` và mọi hậu duệ ở bất kỳ cấp nào |
-| `.attributes("cn")` | Chỉ yêu cầu thuộc tính `cn` của entry trả về |
-| `.where("objectClass").is("inetOrgPerson")` | Chỉ chọn các entry có object class yêu cầu |
-| `ldapTemplate.search(...)` | Gửi truy vấn và ánh xạ danh sách entry thành `List<String>` |
+| `.base("ou=people")` | Selects the starting branch (relative to the `ContextSource` base) |
+| `.searchScope(SearchScope.SUBTREE)` | Evaluates `ou=people` and all descendants at any level |
+| `.attributes("cn")` | Requests only the `cn` attribute of returned entries |
+| `.where("objectClass").is("inetOrgPerson")` | Selects only entries with the required object class |
+| `ldapTemplate.search(...)` | Sends the query and maps the resulting entries into `List<String>` |
 
-Mặc dù subtree xét cả OU base, query trên chỉ trả về entry người dùng phù hợp filter. Một tìm kiếm không có kết quả thường trả danh sách rỗng, nhưng **base không tồn tại, lỗi kết nối hoặc lỗi quyền** có thể phát sinh ngoại lệ và phải được xử lý riêng.
+Even though subtree evaluates the base OU too, the query above returns only user entries matching the filter. A search with no matches usually returns an empty list, whereas **a nonexistent base, connection failure, or permission error** can throw exceptions and must be handled separately.
 
-### 5.3. Tìm người dùng với dữ liệu nhập từ API
+### 5.3. Searching for users with API input
 
-Khi người dùng nhập `uid`, hãy xây filter qua builder thay vì ghép chuỗi LDAP trực tiếp:
+When a user supplies `uid`, build the filter via the builder instead of concatenating raw LDAP strings:
 
 ```java
 List<String> findDisplayNamesByUid(String uid) {
@@ -292,11 +292,11 @@ List<String> findDisplayNamesByUid(String uid) {
 }
 ```
 
-Đoạn mã này là phương thức bổ sung trong lớp repository có biến `ldapTemplate` và các import như ở ví dụ trước. Giá trị `uid` được đưa vào query builder để escape theo cú pháp **LDAP filter**, tránh biến dấu `*`, dấu ngoặc hay ký tự đặc biệt trong đầu vào thành một phần cú pháp filter ngoài ý muốn. Nếu muốn kết quả luôn có `cn`, có thể bổ sung điều kiện object class hoặc xử lý vắng thuộc tính trong mapper.
+This snippet is an additional method inside a repository class that already has the `ldapTemplate` field and imports from the previous example. The `uid` value is passed into the query builder so it is escaped according to **LDAP filter** syntax, preventing `*`, parentheses, or special characters in input from turning into unintended filter syntax. If you want results to always include `cn`, add an object class condition or handle missing attributes in the mapper.
 
-### 5.4. Dùng `SearchControls.SUBTREE_SCOPE`
+### 5.4. Using `SearchControls.SUBTREE_SCOPE`
 
-Đối với trường hợp cần tùy chỉnh giới hạn và danh sách thuộc tính bằng API quen thuộc của JNDI, `LdapTemplate` có thể nhận `SearchControls`:
+When you need to customize limits and returning attributes using the familiar JNDI API, `LdapTemplate` can accept `SearchControls`:
 
 ```java
 import java.util.List;
@@ -306,7 +306,7 @@ import org.springframework.ldap.core.AttributesMapper;
 SearchControls controls = new SearchControls();
 controls.setSearchScope(SearchControls.SUBTREE_SCOPE);
 controls.setCountLimit(200L);
-controls.setTimeLimit(5000); // mili-giây
+controls.setTimeLimit(5000); // milliseconds
 controls.setReturningAttributes(new String[] {"cn", "uid"});
 
 List<String> names = ldapTemplate.search(
@@ -318,136 +318,136 @@ List<String> names = ldapTemplate.search(
 );
 ```
 
-Đây là đoạn minh họa trong một lớp đã có `ldapTemplate`. `SearchControls.SUBTREE_SCOPE` của JNDI và `SearchScope.SUBTREE` của Spring LDAP cùng diễn đạt **phạm vi subtree**, chỉ thuộc về hai kiểu API khác nhau. Mức giới hạn 200 entry hoặc 5.000 mili-giây là số **minh họa**, không phải mặc định khuyến nghị cho mọi hệ thống. Quy định giới hạn phía server có thể nghiêm ngặt hơn; khi bị vượt giới hạn, API có thể trả lỗi thay vì lặng lẽ cho một danh sách hoàn chỉnh.
+This is an illustrative snippet inside a class that already has `ldapTemplate`. JNDI's `SearchControls.SUBTREE_SCOPE` and Spring LDAP's `SearchScope.SUBTREE` express the same **subtree scope**, merely belonging to two different API styles. Limits such as 200 entries or 5,000 milliseconds are **illustrative** numbers, not recommended defaults for every system. Server-side limits may be stricter; when exceeded, the API may throw an error instead of silently returning an incomplete list.
 
-### 5.5. `LdapClient` và ODM có thay đổi ý nghĩa scope không?
+### 5.5. Do `LdapClient` and ODM change scope semantics?
 
-Không. `LdapClient` cung cấp cách gọi fluent ở các phiên bản Spring LDAP có hỗ trợ, còn ODM ánh xạ entry thành đối tượng Java. Chúng có thể làm mã dễ đọc hơn, nhưng yêu cầu LDAP vẫn phải chọn base DN, scope và filter phù hợp. ODM không làm subtree tự vượt qua ACL hoặc khác naming context. Khi sử dụng API mới, hãy đối chiếu tên phương thức và cách cấu hình scope theo phiên bản thư viện đang chạy.
+No. `LdapClient` provides a fluent calling style in Spring LDAP versions that support it, while ODM maps entries to Java objects. They can make code more readable, but the LDAP request still must pick an appropriate base DN, scope, and filter. ODM does not make subtree automatically bypass ACLs or cross naming contexts. When using a newer API, verify method names and scope configuration against your library version.
 
-## 6. Khi nào nên chọn subtree và khi nào không?
+## 6. When should you choose subtree and when not?
 
-Subtree phù hợp khi **độ sâu OU không cố định** hoặc entry có thể thay đổi vị trí theo cơ cấu tổ chức. Ví dụ, một hệ thống đăng nhập cần tìm tài khoản qua nhiều OU mà không muốn phải liệt kê từng nhánh phòng ban bằng tay.
+Subtree is suitable when **OU depth is not fixed** or entries may move according to organizational changes. For example, a login system needs to look up accounts across multiple OUs without manually listing every department branch.
 
-Tuy nhiên, subtree không mặc nhiên là lựa chọn tối ưu cho mọi thao tác:
+However, subtree is not automatically the optimal choice for every operation:
 
-| Tình huống | Scope nên cân nhắc | Lý do |
+| Scenario | Scope to consider | Reason |
 | --- | --- | --- |
-| Kiểm tra thuộc tính của một entry có DN đã biết | Base hoặc `lookup` theo DN | Không cần duyệt các hậu duệ |
-| Danh sách các OU con trực tiếp của một OU | One-level | Không lẫn OU cháu và các cấp sâu hơn |
-| Tìm người dùng rải trong nhiều OU con | Subtree | Bao phủ các cấp tổ chức khác nhau |
-| Tìm nhóm chỉ nằm trực tiếp trong `ou=groups` | One-level | Giới hạn phạm vi đủ dùng |
-| Tìm trong cả người dùng và nhóm ở hai nhánh ngang cấp | Chọn base cha phù hợp hoặc tách truy vấn | Subtree trên riêng `ou=people` sẽ không đến `ou=groups` |
-| Tìm một entry cụ thể đã biết DN | `lookup` | Chính xác theo định danh, không cần filter subtree |
+| Inspecting attributes of an entry with a known DN | Base or `lookup` by DN | No need to traverse descendants |
+| Listing direct child OUs of an OU | One-level | Avoids mixing in grandchild OUs and deeper levels |
+| Finding users scattered across multiple child OUs | Subtree | Covers different organizational tiers |
+| Finding groups located only directly under `ou=groups` | One-level | Sufficiently bounded scope |
+| Searching both users and groups across two sibling branches | Choose an appropriate parent base or split into separate queries | Subtree on `ou=people` alone will not reach `ou=groups` |
+| Finding a specific entry with a known DN | `lookup` | Exact by identifier, no subtree filter needed |
 
-Nếu chỉ cần kiểm tra xem một entry DN cụ thể tồn tại hay không, `LdapTemplate.lookup(...)` hoặc cách truy cập theo DN thường diễn đạt đúng mục tiêu hơn một subtree search rộng với filter `uid`.
+If you only need to check whether a specific entry DN exists, `LdapTemplate.lookup(...)` or DN-based access usually expresses the goal more accurately than a broad subtree search filtering by `uid`.
 
-### 6.1. Chọn base hẹp nhất vẫn bao phủ nhu cầu
+### 6.1. Choosing the narrowest base that still meets the need
 
-Với cây mẫu, dùng base `dc=example,dc=org` và subtree sẽ xét cả `ou=people` và `ou=groups`. Nếu nghiệp vụ chỉ tìm người dùng, `ou=people` là base tốt hơn vì không quét các nhánh không liên quan và dễ giới hạn ACL. Nhưng nếu người dùng thực sự được lưu ở nhiều naming context độc lập, chọn một base hẹp đơn lẻ có thể bỏ sót dữ liệu; cần thiết kế nhiều truy vấn hoặc cơ chế truy cập liên miền đúng khả năng server.
+In the sample tree, using base `dc=example,dc=org` with subtree evaluates both `ou=people` and `ou=groups`. If the business operation only searches for users, `ou=people` is a better base because it avoids scanning unrelated branches and is easier to constrain with ACLs. However, if users are actually stored across multiple independent naming contexts, picking a single narrow base can miss data; you must design multiple queries or cross-context access matching server capabilities.
 
-Đừng suy luận base DN chỉ từ tên miền ứng dụng. Cần kiểm tra cấu trúc LDAP thực, naming context, vị trí entry và phạm vi cấp quyền của tài khoản bind.
+Do not infer the base DN solely from the application domain name. Verify the real LDAP structure, naming contexts, entry locations, and the bind account's granted scope.
 
-## 7. Hiệu năng, giới hạn và tính đầy đủ của kết quả
+## 7. Performance, limits, and result completeness
 
-Subtree có thể bao phủ hàng nghìn hoặc hàng triệu entry. Việc dùng đúng scope về mặt cú pháp chưa đảm bảo thời gian phản hồi, tài nguyên máy chủ hay tính đầy đủ của kết quả.
+Subtree can span thousands or millions of entries. Being syntactically correct about scope does not guarantee response times, server resource usage, or result completeness.
 
-### 7.1. Filter có tính chọn lọc và chỉ mục
+### 7.1. Selective filters and indexes
 
-Hãy kết hợp subtree với filter đủ hẹp và thuộc tính được máy chủ lập chỉ mục phù hợp. Ví dụ, tìm một `uid` cụ thể thường có thể ít tốn tài nguyên hơn lấy toàn bộ `(objectClass=*)` rồi lọc trong Java. Việc có index trên `uid` hoặc `objectClass` tùy cách quản trị LDAP; Spring LDAP không tự tạo index.
+Pair subtree with a sufficiently selective filter and attributes properly indexed by the server. For example, looking up a specific `uid` is typically much less resource-intensive than fetching everything with `(objectClass=*)` and filtering in Java. Whether indexes exist on `uid` or `objectClass` depends on LDAP administration; Spring LDAP does not create indexes automatically.
 
-Ưu tiên chỉ yêu cầu các thuộc tính cần thiết như `uid`, `cn`, `mail`, thay vì đọc mọi thuộc tính. Một số thuộc tính như `createTimestamp` là thuộc tính vận hành và có thể phải yêu cầu tường minh mới xuất hiện trong kết quả.
+Prefer requesting only the attributes you need, such as `uid`, `cn`, and `mail`, rather than reading every attribute. Some attributes such as `createTimestamp` are operational attributes and may need to be requested explicitly to appear in results.
 
-### 7.2. Giới hạn kết quả, phân trang và thời gian chờ
+### 7.2. Result limits, paging, and timeouts
 
-Với danh sách người dùng lớn, cần xem xét **server-side size limit**, client-side count/time limit và phân trang LDAP (ví dụ Simple Paged Results control nếu máy chủ hỗ trợ). Những giới hạn này có mục đích khác nhau:
+For large user lists, consider **server-side size limits**, client-side count/time limits, and LDAP paging (for example, the Simple Paged Results control if supported by the server). These mechanisms serve different purposes:
 
-| Cơ chế | Mục tiêu | Điều cần chú ý |
+| Mechanism | Goal | What to watch out for |
 | --- | --- | --- |
-| Count limit | Không nhận quá nhiều entry trong một thao tác | Giới hạn không phải bằng chứng mọi entry đã được duyệt |
-| Time limit | Không để truy vấn chiếm tài nguyên vô hạn | Quá hạn có thể gây lỗi và không có toàn bộ kết quả |
-| Paging | Đọc tập kết quả lớn theo từng trang | Cần xử lý cookie/trạng thái phiên đúng cách và xác nhận server hỗ trợ |
-| Thu hẹp base/filter | Giảm tập entry phải xét | Thường hiệu quả hơn dựa hoàn toàn vào tăng giới hạn |
+| Count limit | Avoid receiving too many entries in one operation | Reaching the limit is not proof all entries were scanned |
+| Time limit | Prevent a query from consuming resources indefinitely | Expiring can trigger errors and leave results incomplete |
+| Paging | Read large result sets page by page | Must handle cookies/session state properly and verify server support |
+| Narrowing base/filter | Reduce the candidate entry set | Usually more effective than relying solely on raising limits |
 
-**Không coi kết quả đã bị cắt do giới hạn là danh sách đầy đủ.** Nếu API xuất báo cáo kiểm toán hoặc đồng bộ người dùng, nên có chiến lược phát hiện giới hạn, tiếp tục phân trang và xác minh tổng số/điều kiện hoàn tất theo khả năng máy chủ.
+**Never treat a limit-truncated result as a complete list.** If an API exports audit reports or synchronizes users, establish a strategy to detect truncation, continue paging, and verify total/completion conditions per server capabilities.
 
-### 7.3. Pooling và TLS
+### 7.3. Pooling and TLS
 
-`ContextSource` có thể được cấu hình để dùng lại context trong một số trường hợp, nhưng pooling không sửa được filter quá rộng. Khi sử dụng nhiều danh tính bind hoặc StartTLS, cần đánh giá cơ chế tái sử dụng kết nối tương ứng để tránh chia sẻ context không đúng danh tính hoặc trạng thái bảo mật. Mọi truy vấn chứa dữ liệu danh tính nên dùng TLS đã xác minh chứng chỉ và hostname.
+`ContextSource` can be configured to reuse contexts in certain scenarios, but pooling cannot fix an overly broad filter. When using multiple bind identities or StartTLS, evaluate the corresponding connection reuse mechanism to avoid sharing contexts with the wrong identity or security state. Every query involving identity data should use TLS with verified certificates and hostnames.
 
-## 8. Quyền truy cập và các lỗi thường gặp
+## 8. Access permissions and common errors
 
-Search scope chỉ xác định **những entry có thể được xét về vị trí**. Máy chủ LDAP vẫn kiểm tra quyền đọc của tài khoản bind đối với entry và từng thuộc tính, cùng quy định schema và chính sách tìm kiếm.
+Search scope only specifies **which entries may be evaluated by position**. The LDAP server still checks the bind account's read permissions on entries and individual attributes, along with schema rules and search policies.
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| One-level tìm `alice` nhưng không tìm `bob` | `bob` nằm dưới OU con | Dùng subtree nếu cần tìm nhiều cấp |
-| Subtree vẫn không tìm `bob` | Base sai, filter không khớp, entry bị ACL che, hoặc giới hạn server | Kiểm tra DN thực, quyền, filter và kết quả ldapsearch |
-| Không tìm được `ou=groups` | `ou=groups` nằm ngoài subtree của `ou=people` | Chọn base cha phù hợp hoặc truy vấn riêng |
-| LDAP **32 / `noSuchObject`** | Base DN không tồn tại hoặc máy chủ không thể trả về đối tượng | Xác minh base DN và cấu trúc cây |
-| LDAP **50 / `insufficientAccessRights`** | Thiếu quyền cho thao tác hoặc tài nguyên | Xem chính sách ACL bằng tài khoản thử nghiệm đúng quyền |
-| LDAP **4 / `sizeLimitExceeded`** | Kết quả vượt giới hạn máy chủ/client | Thu hẹp truy vấn, thiết kế paging nếu phù hợp |
-| LDAP **3 / `timeLimitExceeded`** | Truy vấn vượt giới hạn thời gian | Kiểm tra index, tải máy chủ, filter và thời hạn |
-| Lỗi bind hoặc TLS | Thông tin xác thực, truststore, chứng chỉ hay mạng không hợp lệ | Phân biệt lỗi kết nối với “không có người dùng” |
+| One-level finds `alice` but not `bob` | `bob` lies under a child OU | Use subtree if searching multiple levels is required |
+| Subtree still does not find `bob` | Wrong base, filter mismatch, entry hidden by ACL, or server limit | Check actual DN, permissions, filter, and `ldapsearch` output |
+| Cannot find `ou=groups` | `ou=groups` is outside the `ou=people` subtree | Choose an appropriate parent base or run a separate query |
+| LDAP **32 / `noSuchObject`** | Base DN does not exist or server cannot return the object | Verify the base DN and tree structure |
+| LDAP **50 / `insufficientAccessRights`** | Missing permissions for the operation or resource | Review ACL policy using a test account with proper permissions |
+| LDAP **4 / `sizeLimitExceeded`** | Results exceed server/client limit | Narrow the query, design paging if appropriate |
+| LDAP **3 / `timeLimitExceeded`** | Query exceeded time limit | Check indexes, server load, filter, and timeout settings |
+| Bind or TLS error | Invalid credentials, truststore, certificate, or network | Distinguish connection errors from "user does not exist" |
 
-Thông báo và mã lỗi cụ thể có thể thay đổi theo sản phẩm LDAP và chính sách ẩn thông tin. Một số server không hiển thị entry không có quyền cho client, khiến truy vấn trả danh sách rỗng thay vì báo lỗi ACL. Vì thế, luôn kiểm tra với tài khoản kiểm thử được cấp quyền phù hợp trước khi kết luận dữ liệu không tồn tại.
+Exact error messages and codes can vary by LDAP product and information-hiding policies. Some servers omit entries the client lacks permission to read, causing the query to return an empty list rather than an ACL error. Therefore, always verify with a properly authorized test account before concluding data does not exist.
 
-Spring LDAP dịch ngoại lệ từ JNDI sang hệ ngoại lệ của Spring LDAP để ứng dụng xử lý nhất quán hơn. Khi bắt lỗi, nên phân biệt **kết quả rỗng hợp lệ** với **không thể truy vấn**; đừng nuốt mọi ngoại lệ rồi trả `Collections.emptyList()` vì có thể che giấu sự cố bảo mật hoặc đồng bộ dữ liệu.
+Spring LDAP translates JNDI exceptions into Spring LDAP's exception hierarchy for more consistent application handling. When catching errors, distinguish **valid empty results** from **inability to query**; do not swallow every exception and return `Collections.emptyList()`, as doing so can mask security issues or data sync failures.
 
-## 9. Kiểm thử: chứng minh subtree bao phủ đúng độ sâu
+## 9. Testing: proving subtree covers the right depth
 
-Hãy chuẩn bị một thư mục LDAP **dành cho kiểm thử**, không sử dụng tài khoản và dữ liệu thật. Tạo nhánh `ou=people` và các OU con như sơ đồ ở phần 2, cùng ít nhất ba người dùng ở những độ sâu khác nhau. Các entry cần tuân thủ schema (`inetOrgPerson` yêu cầu `cn`, `sn`, v.v.) và tài khoản thử nghiệm phải có quyền đọc phù hợp.
+Prepare a **dedicated test** LDAP directory without real accounts or production data. Create the `ou=people` branch and child OUs matching the diagram in section 2, along with at least three users at different depths. Entries must conform to schema rules (`inetOrgPerson` requires `cn`, `sn`, etc.), and the test account must have appropriate read permissions.
 
-### 9.1. Ma trận kết quả mong đợi
+### 9.1. Expected result matrix
 
-Giả sử có bốn người dùng `alice`, `bob`, `carol`, `david` như sơ đồ và filter `(objectClass=inetOrgPerson)`:
+Assume the four users `alice`, `bob`, `carol`, and `david` match the diagram and the filter is `(objectClass=inetOrgPerson)`:
 
-| Base DN | Scope | Kết quả mong đợi |
+| Base DN | Scope | Expected result |
 | --- | --- | --- |
-| `ou=people,...` | Base | Không có tài khoản |
+| `ou=people,...` | Base | No accounts |
 | `ou=people,...` | One-level | `alice` |
 | `ou=people,...` | Subtree | `alice`, `bob`, `carol`, `david` |
 | `ou=engineering,ou=people,...` | Subtree | `bob`, `carol` |
 | `ou=platform,ou=engineering,ou=people,...` | Subtree | `carol` |
-| `ou=groups,...` | Subtree | Không có tài khoản của nhánh `people` |
+| `ou=groups,...` | Subtree | No accounts from the `people` branch |
 
-Khi kiểm thử, hãy so sánh tập DN hoặc `uid` nhận được, **không phụ thuộc thứ tự** trả về của LDAP. Nếu môi trường LDAP cho phép trùng `uid` ở những OU khác nhau, nên so sánh DN thực của các entry để tránh nhầm lẫn.
+When testing, compare the set of returned DNs or `uid`s **without relying on LDAP return order**. If the LDAP environment allows duplicate `uid` values across different OUs, compare actual entry DNs to avoid ambiguity.
 
-### 9.2. Các trường hợp cần kiểm tra
+### 9.2. Cases to verify
 
-1. **Base là entry OU:** dùng `(objectClass=*)` với subtree và xác nhận `ou=people` cũng thuộc phạm vi (nếu ACL cho phép).
-2. **Filter chỉ chọn user:** đổi sang `(objectClass=inetOrgPerson)` và xác nhận OU bị loại dù scope vẫn là subtree.
-3. **Độ sâu:** đưa `carol` vào OU con cấp sâu, đối chiếu one-level với subtree.
-4. **Nhánh ngang hàng:** xác nhận `cn=developers,ou=groups` không thuộc subtree `ou=people`.
-5. **Thiếu quyền:** dùng tài khoản có quyền đọc giới hạn để xác minh kết quả có thể khác tài khoản kiểm thử đầy đủ quyền.
-6. **Sai DN:** dùng base không tồn tại để ghi nhận lỗi và đối chiếu với một lần tìm không khớp filter.
-7. **Giới hạn:** đặt count limit thấp trên tập dữ liệu có nhiều entry, kiểm tra ứng dụng không coi kết quả bị giới hạn là đầy đủ.
-8. **Input chứa ký tự đặc biệt:** tìm `uid` chứa `*`, dấu ngoặc hoặc dấu gạch chéo ngược bằng query builder, xác nhận không biến thành wildcard hoặc biểu thức filter bất ngờ.
-9. **Kết nối:** chạy qua LDAPS/StartTLS có chứng chỉ tin cậy, mật khẩu bind từ biến môi trường và log không chứa dữ liệu nhạy cảm.
+1. **Base is an OU entry:** use `(objectClass=*)` with subtree and confirm `ou=people` is also within scope (if ACLs permit).
+2. **Filter selects only users:** switch to `(objectClass=inetOrgPerson)` and confirm the OU is excluded even though scope remains subtree.
+3. **Depth:** place `carol` in a deeply nested child OU and compare one-level against subtree.
+4. **Sibling branch:** confirm `cn=developers,ou=groups` does not belong to the `ou=people` subtree.
+5. **Insufficient permissions:** use an account with restricted read access to verify results can differ from a fully privileged test account.
+6. **Invalid DN:** use a nonexistent base to observe the error and contrast it with a non-matching filter search.
+7. **Limits:** set a low count limit on a dataset with many entries and verify the application does not treat the truncated result as complete.
+8. **Input with special characters:** search for a `uid` containing `*`, parentheses, or backslashes via the query builder, confirming it does not turn into a wildcard or unexpected filter expression.
+9. **Connection:** run over LDAPS/StartTLS with trusted certificates, bind password from environment variables, and logs free of sensitive data.
 
-Nếu bộ test có thao tác tạo và xóa entry, hãy dùng một OU kiểm thử riêng, tạo DN duy nhất cho từng ca và dọn dữ liệu sau test. Thử nghiệm đọc với tài khoản không có quyền cần được thực hiện trên môi trường cho phép kiểm tra ACL, tránh sửa cấu hình quyền trên hệ thống thật chỉ để test.
+If the test suite creates and deletes entries, use a separate test OU, generate unique DNs per case, and clean up data after tests. Testing reads with an unprivileged account should run in an environment where ACL testing is permitted, avoiding permission edits on live systems solely for tests.
 
-## 10. Bài thực hành có hướng dẫn
+## 10. Guided practice
 
-**Bối cảnh:** Ứng dụng Spring cần tra cứu người dùng trên toàn bộ cấu trúc phòng ban, nhưng không được quét nhánh nhóm và không được bỏ sót nhân viên nằm dưới OU con.
+**Context:** A Spring application needs to look up users across the entire department hierarchy, without scanning the groups branch and without missing employees placed under child OUs.
 
-1. Từ cây thư mục ở phần 2, viết ra DN đầy đủ của `alice`, `bob`, `carol`, `david` và xác định entry nào là con trực tiếp của `ou=people`.
-2. Với base `ou=people,dc=example,dc=org`, dự đoán các kết quả cho `-s base`, `-s one`, `-s sub` trước khi chạy `ldapsearch`.
-3. Thực thi cả ba truy vấn trên LDAP thử nghiệm với filter `(objectClass=inetOrgPerson)`. Giải thích vì sao chỉ subtree tìm được `carol`.
-4. Trong Spring LDAP, cấu hình `ContextSource` với base `dc=example,dc=org` và xây `LdapQuery` có `.base("ou=people")`, `.searchScope(SearchScope.SUBTREE)`.
-5. Tạo một phương thức tìm UID bằng `where("uid").is(uid)`; thử UID có thật ở OU sâu, UID không tồn tại và chuỗi có ký tự đặc biệt.
-6. Giới hạn attributes trả về còn `cn` và `uid`. Đặt time/count limit phù hợp với dữ liệu thử nghiệm, xác nhận ứng dụng phân biệt kết quả đầy đủ và kết quả bị giới hạn.
-7. Di chuyển một entry thử nghiệm sang OU con khác trong cùng nhánh `people` bằng công cụ quản trị phù hợp; kiểm tra subtree vẫn tìm thấy entry trong khi truy vấn one-level có thể thay đổi kết quả.
-8. Thử truy vấn dưới `ou=groups` và giải thích vì sao filter đúng vẫn không tìm được người dùng ở `ou=people`.
+1. From the directory tree in section 2, write out the full DNs of `alice`, `bob`, `carol`, and `david`, and identify which entry is a direct child of `ou=people`.
+2. With base `ou=people,dc=example,dc=org`, predict the results for `-s base`, `-s one`, and `-s sub` before running `ldapsearch`.
+3. Execute all three queries against a test LDAP with filter `(objectClass=inetOrgPerson)`. Explain why only subtree finds `carol`.
+4. In Spring LDAP, configure `ContextSource` with base `dc=example,dc=org` and build an `LdapQuery` with `.base("ou=people")` and `.searchScope(SearchScope.SUBTREE)`.
+5. Create a method that searches by UID using `where("uid").is(uid)`; test a real UID in a deep OU, a nonexistent UID, and a string containing special characters.
+6. Restrict returned attributes to `cn` and `uid`. Set time/count limits suitable for the test dataset, and verify the application distinguishes complete results from truncated results.
+7. Move a test entry to another child OU under the same `people` branch using an appropriate admin tool; verify subtree still finds the entry while a one-level query's result may change.
+8. Try querying under `ou=groups` and explain why a valid filter still fails to find users in `ou=people`.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-- Scope nào gồm cả entry base lẫn tất cả hậu duệ? One-level có bao gồm entry base không?
-- Nếu `(objectClass=*)` trả về `ou=people`, vì sao `(objectClass=inetOrgPerson)` có thể không trả về entry đó?
-- Khi dùng `ContextSource` base `dc=example,dc=org`, `.base("ou=people")` thực chất tìm từ DN nào?
-- Vì sao subtree không tự tìm được dữ liệu ở một naming context khác hoặc nhánh ngang hàng?
-- Một subtree search trả ít kết quả hơn dự kiến có thể do những nguyên nhân nào ngoài filter?
-- Vì sao không nên coi size-limit/time-limit là một kết quả tìm kiếm đầy đủ?
+- Which scope includes both the base entry and all descendants? Does one-level include the base entry?
+- If `(objectClass=*)` returns `ou=people`, why might `(objectClass=inetOrgPerson)` not return that entry?
+- When using `ContextSource` base `dc=example,dc=org`, what DN does `.base("ou=people")` actually search from?
+- Why doesn't subtree automatically find data in another naming context or sibling branch?
+- Apart from the filter, what reasons could cause a subtree search to return fewer results than expected?
+- Why shouldn't a size-limited or time-limited response be treated as a complete search result?
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-**Subtree search** là phạm vi LDAP bao gồm **entry tại base DN và toàn bộ entry bên dưới ở mọi độ sâu**. Nó khác one-level (chỉ con trực tiếp) và base (chỉ entry gốc), đồng thời **không tự mở rộng sang các nhánh ngang hàng hay toàn bộ máy chủ**. Trong Spring LDAP, bạn có thể dùng `LdapQueryBuilder` với `SearchScope.SUBTREE` hoặc `SearchControls.SUBTREE_SCOPE` cùng `LdapTemplate`. Kết quả còn phụ thuộc vào filter, schema, ACL, giới hạn server và trạng thái kết nối. Chọn base phù hợp, dùng query builder để escape giá trị, giới hạn số lượng/thuộc tính trả về, xác minh TLS và kiểm thử với entry ở nhiều cấp OU sẽ giúp truy vấn subtree đầy đủ theo yêu cầu và an toàn khi vận hành.
+**Subtree search** is the LDAP scope that includes **the entry at the base DN and all entries beneath it at every depth**. It differs from one-level (direct children only) and base (the root entry only), and **does not automatically expand to sibling branches or the entire server**. In Spring LDAP, you can use `LdapQueryBuilder` with `SearchScope.SUBTREE` or `SearchControls.SUBTREE_SCOPE` with `LdapTemplate`. Results also depend on filters, schema, ACLs, server limits, and connection state. Choosing an appropriate base, using the query builder to escape values, limiting returned counts/attributes, verifying TLS, and testing with entries across multiple OU levels keep subtree queries both complete as required and safe in production.

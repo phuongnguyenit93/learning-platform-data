@@ -1,69 +1,69 @@
-# Hook khởi tạo, trước gọi, sau gọi và kết thúc vòng lặp
+# Initialize, Before Call, After Call, and Finalize Loop Hooks
 
-Trong Spring AI, `ToolCallingAdvisor` không chỉ là thành phần tự động thực thi các yêu cầu gọi công cụ. Nó còn là một **recursive advisor** có những điểm mở rộng (`protected hook`) để ứng dụng chuẩn bị ngữ cảnh trước vòng lặp, điều chỉnh mỗi lần gọi mô hình, quan sát từng phản hồi và xử lý kết quả khi vòng lặp kết thúc.
+In Spring AI, `ToolCallingAdvisor` is not just the component that automatically executes tool call requests. It is also a **recursive advisor** with extension points (`protected hook`s) so the application can prepare context before the loop, adjust each model call, observe each response, and process results when the loop finishes.
 
-Ví dụ, một trợ lý chăm sóc khách hàng có thể cần khởi tạo dữ liệu theo phiên, chỉ gửi những `ToolCallback` được phép trong lượt hiện tại, ghi nhận số lần mô hình đề xuất gọi tool và xuất metric tổng khi kết thúc. Các hook cho phép bổ sung logic đó mà không cần viết lại toàn bộ vòng lặp model → tool → model.
+For example, a customer support assistant may need to initialize per-session data, send only the `ToolCallback`s authorized for the current turn, record how many times the model proposes calling tools, and emit aggregate metrics on completion. Hooks allow adding that logic without rewriting the entire model → tool → model loop.
 
-Trong module `SPRING_AI_TOOL_CALLING`, mô hình vẫn chỉ yêu cầu tool qua tên và JSON arguments; `ToolCallingManager` mới phân giải và thực thi callback, còn application service phải kiểm tra quyền, xử lý lỗi và bảo vệ tác động nghiệp vụ. **Hook là điểm mở rộng điều phối, không phải cơ chế mặc định trao quyền thực thi cho mô hình.**
+In the `SPRING_AI_TOOL_CALLING` module, the model still only requests tools by name and JSON arguments; `ToolCallingManager` is what resolves and executes callbacks, while application services must verify authorization, handle errors, and safeguard business side effects. **Hooks are orchestration extension points, not a mechanism that implicitly grants execution authority to the model.**
 
-Các tên phương thức và chữ ký bên dưới được đối chiếu theo Spring AI **2.1.0**. Một số API khác đáng kể giữa Spring AI 1.x, 2.0 và 2.1, vì vậy cần kiểm tra phiên bản dependency thực tế khi áp dụng.
+Method names and signatures below are aligned with Spring AI **2.1.0**. Some APIs differ significantly between Spring AI 1.x, 2.0, and 2.1, so verify the actual dependency version when applying them.
 
-## 1. Vòng lặp mà advisor sở hữu
+## 1. The Loop Owned by the Advisor
 
-Khi dùng `ChatClient` với công cụ, `DefaultChatClient` thông thường tự đăng ký `ToolCallingAdvisor`. Advisor này bao quanh chuỗi advisor ở phía sau nó và có thể gọi lại phần chuỗi đó nhiều lần:
+When using `ChatClient` with tools, `DefaultChatClient` normally auto-registers `ToolCallingAdvisor`. This advisor wraps the downstream advisor chain behind it and can re-invoke that sub-chain multiple times:
 
-1. Chuẩn bị request và tool definitions.
-2. Gửi request đến mô hình.
-3. Nếu mô hình trả lời bằng tool calls, `ToolCallingManager` tìm callback tương ứng, thực thi và tạo tool responses.
-4. Đưa kết quả vào lịch sử, gọi mô hình ở vòng kế tiếp.
-5. Lặp cho đến câu trả lời cuối hoặc điều kiện dừng khác, ví dụ `returnDirect`, confirmation hay giới hạn tool.
+1. Prepare the request and tool definitions.
+2. Send the request to the model.
+3. If the model responds with tool calls, `ToolCallingManager` resolves the matching callbacks, executes them, and builds tool responses.
+4. Add results to history and call the model on the next iteration.
+5. Repeat until a final answer or another stop condition such as `returnDirect`, confirmation, or tool limits.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant U as Ứng dụng / ChatClient
+    participant U as Application / ChatClient
     participant A as ToolCallingAdvisor
     participant M as ChatModel
     participant T as ToolCallingManager
     participant B as Business service
-    U->>A: Prompt + danh sách tools
-    Note over A: doInitializeLoop (một lần)
-    loop Mỗi model iteration
+    U->>A: Prompt + tool list
+    Note over A: doInitializeLoop (once)
+    loop Each model iteration
         Note over A: doBeforeCall
-        A->>M: Prompt của vòng hiện tại
+        A->>M: Current round prompt
         M-->>A: ChatResponse
         Note over A: doAfterCall
-        opt Response có tool calls và được phép thực thi
+        opt Response has tool calls and is eligible for execution
             A->>T: executeToolCalls
-            T->>B: Callback + kiểm tra quyền
+            T->>B: Callback + authorization check
             B-->>T: Business result
             T-->>A: ToolExecutionResult
             Note over A: doGetNextInstructionsForToolCall
         end
     end
-    Note over A: doFinalizeLoop (khi loop kết thúc theo đường xử lý của advisor)
+    Note over A: doFinalizeLoop (when loop terminates along advisor path)
     A-->>U: ChatClientResponse
 ```
 
-Điều quan trọng là **mỗi iteration là một lần gọi mô hình**, không đồng nghĩa với một lần gọi callback. Một assistant response có thể không gọi tool, gọi một tool hoặc gọi nhiều tool trong cùng batch. Vì vậy số lần `doBeforeCall`/`doAfterCall` không phải số lần tool thực thi.
+Importantly, **each iteration is one model call**, which does not equate to one callback invocation. One assistant response may call no tools, one tool, or multiple tools in the same batch. Therefore, the count of `doBeforeCall`/`doAfterCall` invocations is not the number of tool executions.
 
-## 2. Bốn giai đoạn chính và hook dựng vòng kế tiếp
+## 2. Four Main Phases and the Next-Round History Hook
 
-`ToolCallingAdvisor` cung cấp năm cặp hook, trong đó bốn cặp đầu tương ứng trực tiếp với tiêu đề bài học:
+`ToolCallingAdvisor` provides five pairs of hooks, of which the first four correspond directly to this lesson's title:
 
-| Giai đoạn | Blocking `.call()` | Streaming `.stream()` | Tần suất và mục đích |
+| Phase | Blocking `.call()` | Streaming `.stream()` | Frequency and purpose |
 |---|---|---|---|
-| Khởi tạo vòng | `doInitializeLoop` | `doInitializeLoopStream` | Một lần trước iteration đầu; chuẩn bị dữ liệu cho request |
-| Trước gọi mô hình | `doBeforeCall` | `doBeforeStream` | Trước mỗi iteration; bổ sung/lọc tool, options, context |
-| Sau phản hồi mô hình | `doAfterCall` | `doAfterStream` | Sau mỗi iteration; quan sát response và tool-call intent |
-| Kết thúc vòng | `doFinalizeLoop` | `doFinalizeLoopStream` | Một lần trên đường vòng kết thúc; tổng hợp/thay đổi final response |
-| Dựng request tiếp theo | `doGetNextInstructionsForToolCall` | `doGetNextInstructionsForToolCallStream` | Sau khi tool đã chạy; chọn các messages gửi ở iteration kế tiếp |
+| Loop initialization | `doInitializeLoop` | `doInitializeLoopStream` | Once before the first iteration; prepare request data |
+| Before model call | `doBeforeCall` | `doBeforeStream` | Before each iteration; add/filter tools, options, context |
+| After model response | `doAfterCall` | `doAfterStream` | After each iteration; observe response and tool-call intent |
+| Loop finalization | `doFinalizeLoop` | `doFinalizeLoopStream` | Once on the loop completion path; aggregate/transform final response |
+| Build next request | `doGetNextInstructionsForToolCall` | `doGetNextInstructionsForToolCallStream` | After tools run; choose messages sent in the next iteration |
 
-Không có một hook có tên `onBeforeToolExecution` hay `onAfterToolExecution` trong danh sách trên. **`doBeforeCall` và `doAfterCall` bao quanh lần gọi model, không trực tiếp bao quanh mỗi lần thực thi tool.** Nếu cần chặn trước khi gửi email, chuyển tiền hoặc ghi database, hãy đặt authorization và confirmation ở `ToolCallingManager`/callback/service, không chỉ trong `doBeforeCall`.
+There is no hook named `onBeforeToolExecution` or `onAfterToolExecution` in the list above. **`doBeforeCall` and `doAfterCall` wrap the model call, not directly each tool execution.** If you need to block before sending an email, transferring funds, or writing to a database, place authorization and confirmation in `ToolCallingManager`/callback/service, not solely inside `doBeforeCall`.
 
-## 3. Chữ ký chính xác của hook blocking
+## 3. Exact Signatures of Blocking Hooks
 
-Theo Spring AI 2.1, những phương thức sau là `protected` trong `ToolCallingAdvisor` và được phép override ở subclass:
+As of Spring AI 2.1, the following methods are `protected` in `ToolCallingAdvisor` and may be overridden in a subclass:
 
 ```java
 protected ChatClientRequest doInitializeLoop(
@@ -88,13 +88,13 @@ protected List<Message> doGetNextInstructionsForToolCall(
         ToolExecutionResult executionResult);
 ```
 
-`doInitializeLoop` và `doBeforeCall` nhận/trả `ChatClientRequest`: đây là nơi có thể thay đổi prompt, tool options hoặc context một cách có kiểm soát. `doAfterCall` và `doFinalizeLoop` nhận/trả `ChatClientResponse`: đây là nơi quan sát hoặc biến đổi response nếu thực sự cần. Hook thứ năm nhận cả kết quả tool để xây dựng lịch sử cho vòng kế tiếp.
+`doInitializeLoop` and `doBeforeCall` accept/return `ChatClientRequest`: this is where you can modify the prompt, tool options, or context in a controlled way. `doAfterCall` and `doFinalizeLoop` accept/return `ChatClientResponse`: this is where you observe or transform the response if genuinely needed. The fifth hook also receives tool execution results to build history for the next round.
 
-**Nguyên tắc an toàn:** nếu chỉ quan sát, không sửa nội dung request/response; luôn trả lại object gốc hoặc gọi `super` để giữ nguyên hành vi nền của framework.
+**Safety rule:** if only observing, do not mutate request/response contents; always return the original object or call `super` to preserve the framework's baseline behavior.
 
-## 4. Chữ ký hook streaming và điểm khác biệt quan trọng
+## 4. Streaming Hook Signatures and Key Differences
 
-Đường streaming có các tên phương thức tương ứng:
+The streaming path has corresponding method names:
 
 ```java
 protected ChatClientRequest doInitializeLoopStream(
@@ -119,80 +119,80 @@ protected List<Message> doGetNextInstructionsForToolCallStream(
         ToolExecutionResult executionResult);
 ```
 
-Hai khác biệt thường gây nhầm:
+Two common sources of confusion:
 
-- `doAfterStream` nhận **một `ChatClientResponse` đã được tổng hợp từ các chunk của iteration**, không phải callback chạy cho từng delta streaming. Nếu cần đẩy progress cho mỗi chunk, dùng `StreamAdvisor` quan sát bên trong loop hoặc thao tác trên `Flux`.
-- `doFinalizeLoopStream` nhận và trả **`Flux<ChatClientResponse>`**, không phải một `ChatClientResponse` đơn lẻ. Có thể dùng các toán tử Reactor như `doOnNext`, `doOnError`, `doFinally`, nhưng không `block()` hay `subscribe()` chủ động trong hook.
+- `doAfterStream` receives **a single `ChatClientResponse` aggregated from the iteration's chunks**, not a callback running per streaming delta. If you need to emit progress on each chunk, use an observing `StreamAdvisor` inside the loop or operate on the `Flux`.
+- `doFinalizeLoopStream` accepts and returns **`Flux<ChatClientResponse>`**, not a single `ChatClientResponse`. You can use Reactor operators such as `doOnNext`, `doOnError`, and `doFinally`, but never call `block()` or actively `subscribe()` inside the hook.
 
-`ToolCallPart` xuất hiện khi model đang stream một phần arguments là **partial chunk**, chưa phải tool call hoàn chỉnh. Đừng thực thi callback từ từng delta; để `ToolCallingManager` xử lý tool call đầy đủ sau khi framework đã tổng hợp phản hồi.
+A `ToolCallPart` appearing while the model streams partial arguments is a **partial chunk**, not a complete tool call yet. Do not execute callbacks from individual deltas; let `ToolCallingManager` process complete tool calls after the framework aggregates the response.
 
-## 5. Hook khởi tạo: `doInitializeLoop`
+## 5. Initialization Hook: `doInitializeLoop`
 
-Hook khởi tạo chạy trước iteration đầu của một **lượt gọi `ChatClient` có loop**, không có nghĩa chạy đúng một lần cho toàn bộ cuộc trò chuyện kéo dài nhiều HTTP request.
+The initialization hook runs before the first iteration of a **looping `ChatClient` call**, which does not mean it runs only once across an entire multi-HTTP-request conversation.
 
-Các tác vụ phù hợp:
+Suitable tasks:
 
-- Khởi tạo correlation ID hoặc cấu hình ngữ cảnh của lượt request.
-- Kiểm tra cấu hình catalog version, chiến lược tool hoặc timeout của lượt hiện tại.
-- Tạo một view read-only của danh mục callback được phép cho actor/tenant.
-- Tăng metric “loop started” hoặc tạo span/hồ sơ quan sát.
-- Đưa hướng dẫn chỉ dẫn model về cách tìm tool vào system prompt khi dùng dynamic disclosure.
+- Initialize a correlation ID or request-scoped context configuration.
+- Inspect catalog version configuration, tool strategy, or timeout for the current turn.
+- Build a read-only view of callbacks permitted for the actor/tenant.
+- Increment a "loop started" metric or create an observation span/record.
+- Inject instructions guiding the model on how to search tools into the system prompt when using dynamic disclosure.
 
-Một ví dụ thật từ Spring AI là `ToolSearchToolCallingAdvisor`: nó override `doInitializeLoop` để lập chỉ mục tool và bổ sung hướng dẫn tìm kiếm định nghĩa, rồi dùng `doBeforeCall` để công bố tập công cụ đã tìm thấy.
+A real example from Spring AI is `ToolSearchToolCallingAdvisor`: it overrides `doInitializeLoop` to build a tool index and add search instructions, then uses `doBeforeCall` to expose the discovered tool set.
 
-Không thực hiện side effect nghiệp vụ như gửi hóa đơn hay hủy đơn ở hook này. Đây chưa phải bằng chứng mô hình đã yêu cầu hành động cụ thể, và càng chưa có confirmation của người dùng.
+Do not perform business side effects like sending invoices or cancelling orders in this hook. At this stage there is not yet evidence that the model requested a specific action, let alone user confirmation.
 
-## 6. Hook trước mỗi iteration: `doBeforeCall`
+## 6. Pre-Iteration Hook: `doBeforeCall`
 
-`doBeforeCall` chạy **trước khi request của iteration hiện tại xuống `ChatModel`**. Có thể sử dụng nó để cập nhật thông tin vốn thay đổi giữa các vòng:
+`doBeforeCall` runs **before the current iteration's request goes down to `ChatModel`**. It can be used to update information that changes between rounds:
 
-- Chỉ gửi những `ToolCallback` được phép công bố theo policy hiện tại.
-- Chọn tool schemas theo trạng thái workflow hoặc catalog snapshot.
-- Cập nhật options như giới hạn tokens/metadata đã được kiểm tra.
-- Bổ sung hệ thống chỉ dẫn tĩnh phù hợp với nhiệm vụ.
-- Kiểm tra deadline của toàn request trước khi gọi model lần tiếp theo.
+- Expose only the `ToolCallback`s permitted under the current policy.
+- Select tool schemas based on workflow state or catalog snapshot.
+- Update options such as validated token limits or metadata.
+- Add static system instructions suited to the task.
+- Check the overall request deadline before making another model call.
 
-Ví dụ tình huống: ở iteration đầu, model chỉ thấy công cụ tra cứu. Sau khi tool trả kết quả, một policy engine có thể cho phép công bố thêm tool tạo bản nháp. Dù vậy, **không đưa tool ghi vào request chỉ vì model gợi ý “tôi cần quyền”**; policy phải dựa trên actor, session, quyền và use case do server xác định.
+Example scenario: in the first iteration, the model only sees lookup tools. After a tool returns data, a policy engine may expose a draft-creation tool. Even then, **never add write tools to the request merely because the model suggests "I need permission"**; policy must be grounded in server-verified actor, session, permissions, and use case.
 
-Nếu thay tool options trong hook, đảm bảo định nghĩa mà model nhìn thấy sẽ khớp với callback được resolver/manager thực thi. Một `ToolDefinition` cũ đi cùng callback phiên bản mới không tương thích có thể làm parse sai arguments hoặc tạo tác động không mong muốn.
+If changing tool options in the hook, ensure the definitions seen by the model match the callbacks executed by the resolver/manager. A stale `ToolDefinition` paired with an incompatible callback version can misparse arguments or cause unintended actions.
 
-## 7. Hook sau mỗi iteration: `doAfterCall`
+## 7. Post-Iteration Hook: `doAfterCall`
 
-`doAfterCall` nhìn thấy response của mô hình ở iteration vừa hoàn tất. Các việc phù hợp:
+`doAfterCall` sees the model's response for the just-completed iteration. Suitable work:
 
-- Đếm số tool calls mà model **đã đề xuất**.
-- Ghi model latency, token usage của lượt phản hồi hoặc finish reason.
-- Đánh giá tính hợp lệ của cấu trúc response trước khi vòng tiếp tục.
-- Ghi audit metadata về tool-call intent theo dạng đã làm sạch.
-- Phân tích lỗi model/provider theo policy nhưng không nuốt lỗi âm thầm.
+- Count how many tool calls the model **proposed**.
+- Record model latency, token usage for that response turn, or finish reason.
+- Validate response structure before the loop continues.
+- Write sanitized audit metadata about tool-call intent.
+- Classify model/provider errors per policy without silently swallowing failures.
 
-Không ghi `tool-executed=true` chỉ vì `response.chatResponse().hasToolCalls()` là `true`: tại thời điểm này manager có thể chưa được gọi. Tool call có thể bị chặn do confirmation, vượt giới hạn, không có callback phù hợp hoặc thất bại trước khi service chạy.
+Do not record `tool-executed=true` simply because `response.chatResponse().hasToolCalls()` is `true`: at this point the manager may not have been invoked yet. Tool calls can still be blocked by confirmation, limit exhaustion, missing matching callbacks, or failures before the service runs.
 
-Chẳng hạn, một assistant message có hai tool calls thì `doAfterCall` có thể đếm hai **yêu cầu**. Nhưng nếu một tool cần xác nhận, Spring AI 2.1 có thể tạm dừng cả batch trước khi chạy bất kỳ callback nào. Muốn có số lần thực thi thực tế, cần instrumentation tại `ToolCallingManager`, callback hoặc business service.
+For instance, if an assistant message contains two tool calls, `doAfterCall` may count two **requests**. However, if one tool requires confirmation, Spring AI 2.1 can pause the entire batch before running any callback. To measure actual executions, instrument `ToolCallingManager`, the callback, or the business service.
 
-## 8. Hook kết thúc: `doFinalizeLoop`
+## 8. Finalization Hook: `doFinalizeLoop`
 
-`doFinalizeLoop` xử lý `ChatClientResponse` sau khi advisor quyết định vòng lặp đã kết thúc theo luồng hoạt động của nó. Đây là nơi phù hợp để:
+`doFinalizeLoop` processes `ChatClientResponse` after the advisor determines the loop has terminated along its execution flow. This is the right place to:
 
-- Xuất metric về một lượt hội thoại đã hoàn thành.
-- Đính kèm metadata tổng hợp hoặc biến đổi final response nếu hợp đồng API yêu cầu.
-- Đánh dấu trạng thái hoàn thành trong một tracker của request.
-- Ghi dấu mốc kết thúc phục vụ tracing.
+- Emit metrics for a completed conversation turn.
+- Attach summary metadata or transform the final response if the API contract requires it.
+- Mark completion state in a request tracker.
+- Record an end milestone for tracing.
 
-**Không nhầm hook kết thúc với `finally` của Java.** Khi provider ném exception, callback không xử lý được, subscriber hủy streaming hoặc process chết, không được mặc định suy ra `doFinalizeLoop` đã luôn chạy. Nếu hệ thống cần cleanup cả khi lỗi/hủy, dùng `try/finally` ở ranh giới blocking phù hợp và `Flux.doFinally(...)` hoặc lifecycle management của Reactor cho streaming.
+**Do not confuse the finalize hook with Java `finally`.** When the provider throws an exception, a callback fails unhandled, a subscriber cancels streaming, or the process crashes, do not assume `doFinalizeLoop` always ran. If the system needs cleanup on errors or cancellation, use `try/finally` at the appropriate blocking boundary and `Flux.doFinally(...)` or Reactor lifecycle management for streaming.
 
-Ngoài câu trả lời cuối thông thường, `ToolCallingAdvisor` có thể kết thúc sớm do `returnDirect=true`, yêu cầu confirmation hoặc giới hạn tool calls. Hãy kiểm tra finish reason, response metadata và điều kiện thực tế để phân biệt **thành công**, **đang chờ phê duyệt**, **bị giới hạn** và **thất bại**. Chỉ sự kiện `finalize` không đủ để khẳng định mọi side effect đã hoàn thành.
+Beyond a normal final answer, `ToolCallingAdvisor` may terminate early due to `returnDirect=true`, a confirmation request, or tool call limits. Inspect finish reason, response metadata, and actual conditions to distinguish **success**, **pending approval**, **limit reached**, and **failure**. A `finalize` event alone does not confirm that all side effects completed.
 
-## 9. Hook thứ năm: lịch sử cho lượt kế tiếp
+## 9. Fifth Hook: History for the Next Round
 
-`doGetNextInstructionsForToolCall(...)` chạy sau khi `ToolCallingManager` đã tạo `ToolExecutionResult`; nó chọn message list để gửi trong iteration kế tiếp. Đây là điểm mở rộng riêng, không thay thế bốn hook lifecycle chính.
+`doGetNextInstructionsForToolCall(...)` runs after `ToolCallingManager` produces `ToolExecutionResult`; it selects the message list to send in the next iteration. This is a dedicated extension point, not a replacement for the four main lifecycle hooks.
 
-Hành vi mặc định phụ thuộc `conversationHistoryEnabled`:
+Default behavior depends on `conversationHistoryEnabled`:
 
-| Cấu hình | Dữ liệu gửi tới chain ở lượt sau | Phù hợp |
+| Configuration | Data sent to the chain on the next round | Best suited for |
 |---|---|---|
-| `true` (mặc định) | Full history của vòng hiện tại: user, assistant tool call và tool response | Loop tự giữ lịch sử; memory nằm ngoài loop |
-| `false` | Chỉ system message và tool response mới nhất theo hợp đồng advisor | Memory advisor nằm trong loop chịu trách nhiệm lưu/tải history |
+| `true` (default) | Full history of the current loop: user, assistant tool call, and tool response | Loop retains history itself; memory sits outside the loop |
+| `false` | Only system message and latest tool response per advisor contract | Memory advisor sits inside the loop and handles saving/loading history |
 
 ```java
 @Override
@@ -208,11 +208,11 @@ protected List<Message> doGetNextInstructionsForToolCall(
 }
 ```
 
-Không tự bỏ assistant tool-call message hoặc đổi tool-call IDs khi dựng history; nhiều provider yêu cầu mỗi tool call có tool response tương ứng. Nếu cần tóm tắt hoặc compaction, dùng thành phần session/memory có khả năng giữ tính toàn vẹn của tool pairs, không tùy tiện cắt giữa assistant tool call và tool result.
+Never drop the assistant tool-call message or alter tool-call IDs when constructing history; many providers require every tool call to have a matching tool response. If summarization or compaction is needed, use a session/memory component capable of preserving tool-pair integrity rather than arbitrarily slicing between an assistant tool call and its tool result.
 
-## 10. Ví dụ subclass ghi nhận bốn hook blocking
+## 10. Subclass Example Recording the Four Blocking Hooks
 
-Ví dụ sau dùng một `ToolCallingAdvisor` subclass để ghi sự kiện ở bốn thời điểm. `LoopAuditSink` là interface của ứng dụng, cố ý chỉ nhận phase và số tool calls để không phát tán arguments hoặc kết quả nhạy cảm.
+The following example uses a `ToolCallingAdvisor` subclass to record events at the four lifecycle points. `LoopAuditSink` is an application interface that intentionally accepts only phase and tool call count so sensitive arguments or results are not leaked.
 
 ```java
 public interface LoopAuditSink {
@@ -295,13 +295,13 @@ public final class AuditedToolCallingAdvisor extends ToolCallingAdvisor {
 }
 ```
 
-`AuditedToolCallingAdvisor` kế thừa `ToolAdvisor` marker từ `ToolCallingAdvisor`, nên nó trở thành chủ sở hữu vòng lặp. Constructor ngắn sử dụng checker mặc định và giữ internal conversation history; constructor đầy đủ cho phép nhận các giá trị từ builder. Không cần tự gọi `ToolCallingManager` ở bất kỳ hook nào trong ví dụ, vì base class đã thực thi nó theo đúng lifecycle.
+`AuditedToolCallingAdvisor` inherits the `ToolAdvisor` marker from `ToolCallingAdvisor`, making it the loop owner. The short constructor uses the default checker and retains internal conversation history; the full constructor accepts values from a builder. You do not need to invoke `ToolCallingManager` manually in any hook in this example because the base class executes it according to the lifecycle.
 
-Các import và implementation của `LoopAuditSink` được lược bỏ; interface sink nên có implementation thread-safe, không ném exception chỉ vì hệ thống ghi metric không khả dụng. Trong sản phẩm thật, audit event cũng cần trace/request ID do server tạo để phân biệt nhiều request đồng thời.
+Imports and the `LoopAuditSink` implementation are omitted; the sink interface should have a thread-safe implementation that does not throw exceptions merely because the metrics backend is unavailable. In production, audit events also need a server-generated trace/request ID to distinguish concurrent requests.
 
-## 11. Đăng ký subclass mà không tạo hai ToolAdvisor
+## 11. Registering the Subclass Without Creating Two ToolAdvisors
 
-Đưa subclass vào `ChatClient` thay cho auto-registered advisor:
+Pass the subclass into `ChatClient` in place of the auto-registered advisor:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -323,13 +323,13 @@ public class ChatClientConfiguration {
 }
 ```
 
-Trong Spring AI 2.1, `DefaultChatClient` áp dụng invariant **mỗi advisor chain có đúng một `ToolAdvisor`**. Khi thấy subclass của `ToolCallingAdvisor`, nó không tự thêm `ToolCallingAdvisor` mặc định. Nếu đăng ký hai custom `ToolAdvisor` cùng lúc, chain sẽ fail fast thay vì âm thầm chạy hai vòng và tạo side effect trùng.
+In Spring AI 2.1, `DefaultChatClient` enforces the invariant **each advisor chain has exactly one `ToolAdvisor`**. When it detects a subclass of `ToolCallingAdvisor`, it does not add the default `ToolCallingAdvisor`. If two custom `ToolAdvisor`s are registered simultaneously, the chain fails fast instead of silently running two loops and producing duplicate side effects.
 
-Nếu chỉ cần quan sát mà không cần thay lifecycle, **không cần tạo subclass**. Một `CallAdvisor`/`StreamAdvisor` bình thường có order đặt bên trong loop thường đơn giản hơn và ít xung đột hơn (xem phần 14).
+If you only need observation without changing the lifecycle, **do not create a subclass**. A standard `CallAdvisor`/`StreamAdvisor` ordered inside the loop is usually simpler and less prone to conflict (see section 14).
 
-## 12. Hook tương đương trong streaming
+## 12. Equivalent Hooks in Streaming
 
-Khi hỗ trợ `.stream()`, cần override các hook `*Stream` tương ứng. Không mặc định các hook blocking sẽ được gọi trên đường reactive.
+When supporting `.stream()`, override the corresponding `*Stream` hooks. Do not assume blocking hooks are invoked on the reactive path.
 
 ```java
 @Override
@@ -367,13 +367,13 @@ protected Flux<ChatClientResponse> doFinalizeLoopStream(
 }
 ```
 
-Đoạn này là phần bổ sung cho subclass ở mục 10, không phải một class độc lập. `doFinally` có thể được gọi khi publisher complete, error hoặc cancel. Nếu audit đòi hỏi ghi bền vững, cần thiết kế bất đồng bộ và tránh chặn event loop của Reactor; không gọi `.block()` bên trong advisor.
+This snippet complements the subclass in section 10 rather than being a standalone class. `doFinally` can run when the publisher completes, errors, or cancels. If auditing requires durable persistence, design it asynchronously and avoid blocking the Reactor event loop; never call `.block()` inside an advisor.
 
-Một subscription có thể được tạo nhiều lần từ một publisher cold. Không giữ bộ đếm của subscription vào field mutable của singleton advisor. Nếu cần số vòng hoặc tổng thời gian riêng, tạo scope theo request/subscription, hoặc dùng tracing context phù hợp và thread-safe store được dọn ở trạng thái cuối.
+A cold publisher can be subscribed to multiple times. Do not store per-subscription counters in mutable fields of a singleton advisor. If you need isolated round counts or total duration, scope state per request/subscription, or use an appropriate tracing context and a thread-safe store cleaned up at terminal state.
 
-## 13. Tùy chỉnh builder và tích hợp auto-configuration
+## 13. Customizing the Builder and Auto-Configuration Integration
 
-Spring AI 2.1 hỗ trợ builder cho `ToolCallingAdvisor`:
+Spring AI 2.1 provides a builder for `ToolCallingAdvisor`:
 
 ```java
 ToolCallingAdvisor advisor = ToolCallingAdvisor.builder()
@@ -383,9 +383,9 @@ ToolCallingAdvisor advisor = ToolCallingAdvisor.builder()
         .build();
 ```
 
-Builder còn có `toolExecutionEligibilityChecker(...)` và `disableInternalConversationHistory()`. Trong hệ thống cần subclass nhưng muốn giữ khả năng cấu hình qua Spring Boot, có thể mở rộng `ToolCallingAdvisor.Builder<T>` bằng builder của subclass. Các protected getter như `getToolCallingManager()` và `isConversationHistoryEnabled()` hỗ trợ việc xây dựng instance.
+The builder also has `toolExecutionEligibilityChecker(...)` and `disableInternalConversationHistory()`. In systems needing a subclass while preserving Spring Boot configurability, you can extend `ToolCallingAdvisor.Builder<T>` with your subclass builder. Protected getters such as `getToolCallingManager()` and `isConversationHistoryEnabled()` assist in constructing the instance.
 
-Ví dụ khung builder:
+Example builder skeleton:
 
 ```java
 public static class Builder<T extends Builder<T>>
@@ -410,13 +410,13 @@ public static class Builder<T extends Builder<T>>
 }
 ```
 
-Đây là khung builder của chính subclass ở mục 10, dùng constructor đầy đủ nhận năm tham số. Nếu chỉ cần constructor ngắn thì không cần builder tùy chỉnh. Khi tạo builder subclass cho auto-configuration, phải triển khai `newCopy()` và `copy()` để bản sao giữ được cả trường riêng như `audit`. Bỏ qua điều này có thể làm mất cấu hình khi `DefaultChatClient` tạo bản copy của builder theo request.
+This is the builder skeleton for the subclass in section 10, calling the full five-parameter constructor. If you only need the short constructor, no custom builder is necessary. When creating a builder subclass for auto-configuration, you must implement `newCopy()` and `copy()` so copies retain custom fields such as `audit`. Omitting this can lose configuration when `DefaultChatClient` copies the builder per request.
 
-Spring Boot auto-configuration có điểm mở rộng cho bean `ToolCallingAdvisor.Builder<?>`; khi người dùng cung cấp builder tùy chỉnh, cấu hình mặc định dùng builder đó. Chỉ thêm builder riêng khi thật sự cần thay đổi loop toàn ứng dụng. Nếu một client riêng cần hook, cấu hình `.defaultAdvisors(...)` như mục 11 thường rõ ràng hơn.
+Spring Boot auto-configuration provides an extension point for a `ToolCallingAdvisor.Builder<?>` bean; when the user supplies a custom builder, the default configuration uses it. Only add a custom builder when you truly need to change the loop application-wide. If only a single dedicated client needs hooks, configuring `.defaultAdvisors(...)` as in section 11 is usually clearer.
 
-## 14. Khi chỉ quan sát, dùng advisor nằm **bên trong** tool loop
+## 14. When Only Observing, Use an Advisor **Inside** the Tool Loop
 
-Nếu mục tiêu chỉ là phát tiến trình hoặc ghi metric từng lượt, có thể giữ `ToolCallingAdvisor` mặc định và thêm một `CallAdvisor`/`StreamAdvisor` có order **lớn hơn** `ToolCallingAdvisor.DEFAULT_ORDER`.
+If the goal is solely emitting progress or recording per-turn metrics, you can keep the default `ToolCallingAdvisor` and add a `CallAdvisor`/`StreamAdvisor` with an order **greater than** `ToolCallingAdvisor.DEFAULT_ORDER`.
 
 ```java
 public final class IterationObserver implements CallAdvisor, StreamAdvisor {
@@ -457,7 +457,7 @@ public final class IterationObserver implements CallAdvisor, StreamAdvisor {
 }
 ```
 
-Advisor quan sát này **không** triển khai `ToolAdvisor` và **không** gọi `ToolCallingManager`. Nó chỉ bao quanh mỗi model iteration. Khi đăng ký vào `ChatClient`, `ToolCallingAdvisor` mặc định vẫn sở hữu việc thực thi tool:
+This observing advisor does **not** implement `ToolAdvisor` and does **not** call `ToolCallingManager`. It simply wraps each model iteration. When registered on `ChatClient`, the default `ToolCallingAdvisor` still owns tool execution:
 
 ```java
 ChatClient client = ChatClient.builder(chatModel)
@@ -465,47 +465,47 @@ ChatClient client = ChatClient.builder(chatModel)
         .build();
 ```
 
-Với streaming, observer nằm trong loop có thể thấy các chunk mà caller ngoài loop không nhận được, chẳng hạn message về tool call; các partial argument deltas được phát trực tiếp tùy provider. Không đọc dữ liệu nhạy cảm từ chunk và gửi ra UI không kiểm soát.
+With streaming, an observer inside the loop can see chunks that an outer caller never receives, such as tool-call messages; partial argument deltas are emitted directly depending on the provider. Do not read sensitive data from chunks and forward it unchecked to the UI.
 
-## 15. Advisor order quyết định phạm vi hook quan sát
+## 15. Advisor Order Determines Hook Observation Scope
 
-Spring AI sắp xếp advisor theo `getOrder()`; giá trị **nhỏ hơn** chạy ở vòng ngoài, giá trị **lớn hơn** chạy ở vòng trong. Với cấu hình mặc định của Spring AI 2.1:
+Spring AI orders advisors by `getOrder()`; **smaller** values run in the outer ring and **larger** values run in the inner ring. With the default Spring AI 2.1 configuration:
 
-| Advisor | Order tương đối | Quan sát bao nhiêu lần? |
+| Advisor | Relative order | How often does it observe? |
 |---|---:|---|
-| `SessionTurnAdvisor` | `HIGHEST_PRECEDENCE + 200` | Một lần cho mỗi ChatClient turn, ở ngoài loop |
-| `ToolCallingAdvisor` | `HIGHEST_PRECEDENCE + 300` | Sở hữu vòng model/tool |
-| Advisor observer ở ví dụ trên | `HIGHEST_PRECEDENCE + 400` | Một lần mỗi model iteration, ở trong loop |
-| `SessionMemoryAdvisor` | `HIGHEST_PRECEDENCE + 1000` | Mỗi model iteration, tải/lưu session history |
+| `SessionTurnAdvisor` | `HIGHEST_PRECEDENCE + 200` | Once per `ChatClient` turn, outside the loop |
+| `ToolCallingAdvisor` | `HIGHEST_PRECEDENCE + 300` | Owns the model/tool loop |
+| Observer advisor in example above | `HIGHEST_PRECEDENCE + 400` | Once per model iteration, inside the loop |
+| `SessionMemoryAdvisor` | `HIGHEST_PRECEDENCE + 1000` | Every model iteration, loads/saves session history |
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng ChatClient] --> B[SessionTurnAdvisor / outer observer - +200]
+    A[ChatClient Application] --> B[SessionTurnAdvisor / outer observer - +200]
     B --> C[ToolCallingAdvisor - +300]
     C --> D[IterationObserver - +400]
     D --> E[SessionMemoryAdvisor - +1000]
     E --> F[ChatModel]
-    C -->|Lặp model/tool| D
+    C -->|Model/tool loop| D
 ```
 
-Order +200/+300/+400/+1000 chỉ minh họa mặc định, không phải mọi ứng dụng đều có các advisor này. Nếu đổi `ToolCallingAdvisor` order, điều chỉnh order của observer tương ứng. Một observer ở ngoài loop chỉ thấy response cuối, không nhìn đầy đủ các vòng trung gian.
+Orders +200/+300/+400/+1000 illustrate defaults only; not every application has all of these advisors. If you change `ToolCallingAdvisor` order, adjust observer order accordingly. An observer outside the loop sees only the final response, not all intermediate rounds.
 
-API `ChatMemory`/`MessageChatMemoryAdvisor` cũ đã deprecated trong Spring AI 2.1; các ứng dụng mới nên dùng Session Memory. Cần phối hợp `conversationHistoryEnabled` với memory advisor bên trong loop để tránh gửi trùng history. Khi `DefaultChatClient` tự đăng ký tool advisor, framework tự xử lý một số phối hợp memory; với subclass dựng thủ công, cần thiết kế rõ cấu hình này.
+The legacy `ChatMemory`/`MessageChatMemoryAdvisor` APIs are deprecated in Spring AI 2.1; new applications should use Session Memory. Coordinate `conversationHistoryEnabled` with any memory advisor inside the loop to avoid sending duplicate history. When `DefaultChatClient` auto-registers the tool advisor, the framework handles some memory coordination automatically; with a manually constructed subclass, design this configuration explicitly.
 
-## 16. ToolSearchToolCallingAdvisor: ví dụ hook thực tế
+## 16. ToolSearchToolCallingAdvisor: A Practical Hook Example
 
-Một ứng dụng có hàng trăm công cụ không muốn đưa toàn bộ định nghĩa vào prompt ngay từ đầu. `ToolSearchToolCallingAdvisor` là subclass của `ToolCallingAdvisor` dùng progressive tool disclosure:
+An application with hundreds of tools does not want to put all definitions into the prompt upfront. `ToolSearchToolCallingAdvisor` is a `ToolCallingAdvisor` subclass using progressive tool disclosure:
 
-1. Ở `doInitializeLoop`/`doInitializeLoopStream`, nó lập index của các callback và chuẩn bị hướng dẫn tìm kiếm tool.
-2. Ở `doBeforeCall`/`doBeforeStream`, nó công bố những tool được tìm thấy cho iteration hiện tại.
-3. Khi mô hình gọi công cụ nghiệp vụ đã được tìm thấy, loop cơ sở vẫn gọi `ToolCallingManager` để thực thi.
-4. Các hook còn lại được thừa kế để giữ chu kỳ thực thi và xử lý lịch sử.
+1. In `doInitializeLoop`/`doInitializeLoopStream`, it indexes callbacks and prepares tool search instructions.
+2. In `doBeforeCall`/`doBeforeStream`, it exposes only the discovered tools for the current iteration.
+3. When the model calls a discovered business tool, the base loop still invokes `ToolCallingManager` to execute it.
+4. Remaining hooks are inherited to preserve the execution cycle and history handling.
 
-Đây là ví dụ rõ rằng hook dùng để **thay đổi bề mặt tool mà model nhìn thấy**, không cần thay manager mặc định. Nếu làm tương tự với catalog theo tenant, phải lọc và kiểm tra quyền của actor trước khi index/disclose, rồi kiểm tra lại quyền ở callback lúc tool thực thi.
+This clearly shows that hooks are used to **adjust the tool surface visible to the model** without replacing the default manager. If doing something similar for per-tenant catalogs, filter and authorize by actor before indexing/disclosing, then re-verify permissions inside the callback when the tool executes.
 
-## 17. ToolExecutionEligibilityChecker khác authorization
+## 17. ToolExecutionEligibilityChecker Differs from Authorization
 
-`ToolExecutionEligibilityChecker` được cấu hình trên builder; mặc định nó kiểm tra `ChatResponse` có tool calls hay không:
+`ToolExecutionEligibilityChecker` is configured on the builder; by default it checks whether `ChatResponse` has tool calls:
 
 ```java
 ToolExecutionEligibilityChecker checker = response ->
@@ -516,15 +516,15 @@ ToolCallingAdvisor advisor = ToolCallingAdvisor.builder()
         .build();
 ```
 
-Một checker tùy chỉnh có thể thêm điều kiện `finishReason` đặc thù provider. Tuy nhiên, checker chỉ quyết định **vòng có đi vào nhánh xử lý tool calls hay không**, không xác định user có quyền gọi `cancelOrder` hay `transferMoney`.
+A custom checker can add provider-specific `finishReason` conditions. However, the checker only decides **whether the loop enters the tool-call handling branch**, not whether the user is authorized to call `cancelOrder` or `transferMoney`.
 
-Không dùng một predicate dựa trên text của mô hình làm điểm phân quyền duy nhất. Các chính sách quyền, tenant, resource, confirmation, quota và idempotency vẫn phải được enforced tại `ToolCallingManager` và service.
+Never use a predicate over model text as the sole authorization boundary. Permission, tenant, resource, confirmation, quota, and idempotency policies must still be enforced in `ToolCallingManager` and services.
 
-## 18. Giới hạn vòng, deadline và budget
+## 18. Loop Limits, Deadlines, and Budgets
 
-Một loop có thể kéo dài nhiều model calls. Hook hữu ích để thu thập số iteration, độ trễ và token, nhưng không nên tự đặt điều kiện dừng bằng cách xóa tool call khỏi response hoặc bỏ message để “thoát vòng”. Cách đó có thể tạo history không hợp lệ.
+A loop can span multiple model calls. Hooks are useful for collecting iteration counts, latency, and token usage, but you should not enforce termination by deleting tool calls from the response or dropping messages to "exit the loop". Doing so can produce invalid history.
 
-Với Spring AI 2.1, có thể cấu hình giới hạn tool calls ở `ToolCallingManager`:
+In Spring AI 2.1, tool call limits can be configured on `ToolCallingManager`:
 
 ```java
 ToolCallingManager manager = ToolCallingManager.builder()
@@ -534,76 +534,76 @@ ToolCallingManager manager = ToolCallingManager.builder()
         .build();
 ```
 
-Khi chạm giới hạn, framework xử lý theo `ToolCallLimitBehavior` và giữ thông tin về các call đã thực thi theo contract phiên bản. Ngoài ra ứng dụng nên đặt deadline end-to-end, giới hạn token/chi phí và rate limit theo actor/tenant.
+When limits are reached, the framework handles them per `ToolCallLimitBehavior` and preserves information about already-executed calls according to the version contract. In addition, the application should enforce end-to-end deadlines, token/cost caps, and per-actor/tenant rate limits.
 
-Đừng dùng `doAfterCall` để tự retry một tool ghi sau timeout mà không có operation ID hoặc idempotency; kết quả có thể đã được commit nhưng chưa trả về. Nếu cần workflow tạm dừng, resume hoặc approval phức tạp, cân nhắc Tool Call Confirmation, service orchestration hoặc user-controlled loop phù hợp.
+Do not use `doAfterCall` to automatically retry a mutating tool after a timeout without an operation ID or idempotency; the result may have committed without returning. If complex pause, resume, or approval workflows are required, consider Tool Call Confirmation, service orchestration, or an appropriate user-controlled loop.
 
-## 19. Exception, cancellation và `returnDirect`
+## 19. Exceptions, Cancellation, and `returnDirect`
 
-Các đường thoát không phải lúc nào cũng giống nhau:
+Exit paths are not all identical:
 
-| Đường kết thúc | Điều xảy ra | Điểm cần quan sát |
+| Exit path | What happens | What to observe |
 |---|---|---|
-| Model trả lời cuối, không có tool call | Advisor dừng tự nhiên | Final response và tổng số iteration |
-| Tool result `returnDirect=true` | Trả kết quả tool thẳng cho caller; không gửi model vòng nữa | Đã có business result, không nhất thiết có câu trả lời mới của model |
-| Tool call cần confirmation | Manager tạm dừng batch trước khi chạy tool | Paused reply và keys chờ quyết định; không đánh dấu tool đã thực thi |
-| Vượt giới hạn tool | Advisor/manager trả lỗi hoặc dừng theo behavior | Finish reason, partial results và trạng thái workflow |
-| Provider hoặc callback ném exception | Request có thể thất bại trước bước finalize bình thường | Metrics/error handler ngoài loop và cause chain |
-| Streaming subscriber cancel | Publisher bị hủy | `doFinally(CANCEL)`, giải phóng tài nguyên subscription |
+| Model gives final answer, no tool call | Advisor stops naturally | Final response and total iteration count |
+| Tool result `returnDirect=true` | Returns tool result directly to caller; no more model round | Business result exists, not necessarily a new model answer |
+| Tool call requires confirmation | Manager pauses batch before running tools | Paused reply and pending decision keys; do not mark tools executed |
+| Tool limit exceeded | Advisor/manager returns error or stops per behavior | Finish reason, partial results, and workflow state |
+| Provider or callback throws exception | Request may fail before normal finalize step | Metrics/error handler outside loop and cause chain |
+| Streaming subscriber cancels | Publisher is cancelled | `doFinally(CANCEL)`, release subscription resources |
 
-`returnDirect` có hiệu lực cho batch khi các tool cần gọi đều được cấu hình trả trực tiếp; nếu có tool không `returnDirect`, manager có thể gửi results về mô hình như bình thường. Confirmation là yêu cầu phê duyệt của ứng dụng, không phải một tool result thành công.
+`returnDirect` takes effect for a batch when all invoked tools are configured to return directly; if any tool is not `returnDirect`, the manager may send results back to the model as usual. Confirmation is an application approval request, not a successful tool result.
 
-Nếu tool callback thất bại, `ToolExecutionExceptionProcessor` xử lý lỗi đã đóng gói đúng hợp đồng; các hook sau model call không thay thế exception processor đó. Đối với lỗi authorization hoặc lỗi nghiêm trọng, fail closed và không âm thầm chuyển thành thông báo thành công chỉ để kết thúc vòng.
+If a tool callback fails, `ToolExecutionExceptionProcessor` handles the wrapped error per contract; post-model-call hooks do not replace that exception processor. For authorization errors or critical failures, fail closed and never silently convert them into a success message just to exit the loop.
 
-## 20. Trạng thái theo request và thread safety
+## 20. Per-Request State and Thread Safety
 
-Một `ToolCallingAdvisor` thường được tái sử dụng giữa nhiều request. Không lưu số vòng, `actorId`, `tenantId`, tool call gần nhất hoặc mutable history của request vào field không đồng bộ của bean:
+A `ToolCallingAdvisor` is typically reused across many requests. Never store round counts, `actorId`, `tenantId`, latest tool call, or mutable request history in unsynchronized bean fields:
 
 ```java
-// Không an toàn nếu advisor được chia sẻ giữa các requests.
+// Unsafe if the advisor is shared across requests.
 private int currentRound;
 private String currentActorId;
 ```
 
-Giải pháp an toàn hơn:
+Safer solutions:
 
-- Tạo context/trace ID theo request ở ranh giới đã xác thực.
-- Dùng `ChatClientRequest`/advisor context hoặc một store theo request/trace ID để giữ metadata cần thiết.
-- Dùng metric counters thread-safe cho số liệu tổng, nhưng không xem chúng là trạng thái của từng conversation.
-- Với Reactor, giữ state theo subscription (`Flux.defer`, Reactor Context) nếu cần và dọn bằng `doFinally`.
-- Không chia sẻ mutable map `ToolContext` giữa các request hoặc tenant.
-- Không dùng `SecurityContextHolder` thread-local làm nguồn bảo mật duy nhất nếu đường streaming/async có thể chuyển thread.
+- Create request-scoped context/trace IDs at the authenticated boundary.
+- Use `ChatClientRequest`/advisor context or a store keyed by request/trace ID to retain required metadata.
+- Use thread-safe metric counters for aggregate totals, but do not treat them as per-conversation state.
+- With Reactor, keep state per subscription (`Flux.defer`, Reactor Context) if needed and clean up in `doFinally`.
+- Never share mutable `ToolContext` maps across requests or tenants.
+- Do not rely on thread-local `SecurityContextHolder` as the sole security source if streaming/async paths may switch threads.
 
-Nếu cần biết tool đã hoàn tất, instrument callback/service. Hook trước/sau model không đủ để đo chắc số lần mutation thực tế, nhất là khi batch có nhiều tool hoặc tool được phép chạy song song.
+If you need to know whether tools completed, instrument the callback/service. Pre/post model hooks cannot reliably count actual mutations, especially when a batch contains multiple tools or tools run in parallel.
 
-## 21. Kiểm thử lifecycle hook
+## 21. Testing Lifecycle Hooks
 
-Một fake model có thể trả lần lượt: một phản hồi có tool call, rồi một phản hồi không có tool call. Dùng audit sink ghi phase và kiểm tra thứ tự, đồng thời spy callback để xác minh số lần service chạy.
+A fake model can return in sequence: one response with a tool call, then one response without tool calls. Use an audit sink to record phases and verify ordering, while spying on callbacks to verify how many times the service ran.
 
-| Ca kiểm thử | Kỳ vọng |
+| Test case | Expectation |
 |---|---|
-| Không có tool call | Initialize một lần, before/after một vòng, finalize trên đường hoàn tất |
-| Một tool call rồi final answer | Initialize một lần; before/after hai iteration; callback một lần; finalize một lần |
-| Hai tool calls trong một response | `doAfterCall` đếm hai yêu cầu nhưng chỉ một model iteration |
-| Nhiều vòng tool | Before/after chạy theo từng model call; history được duy trì đúng |
-| `returnDirect=true` | Không có lượt model tiếp theo; kết quả direct đi ra caller |
-| Tool cần confirmation | Chưa callback nào chạy; response có pending decision metadata |
-| Callback lỗi | Exception/error policy áp dụng đúng; không dựa vào finalize để làm cleanup duy nhất |
-| Observer order +400 | Observer được gọi từng iteration, không tự gọi manager |
-| Outer observer order +200 | Observer chỉ thấy turn cuối, không được đếm từng iteration |
-| Streaming | `doAfterStream` nhận response đã aggregate; finalize hook nhận Flux |
-| Streaming cancel | `doFinally` nhận CANCEL; không giữ state của request trong singleton |
-| Hai user cùng lúc | Không trộn actor, session, counter hoặc tool definitions giữa requests |
-| Hai `ToolAdvisor` | Tạo chain fail fast; không thực thi trùng |
+| No tool call | Initialize once, before/after one round, finalize on completion path |
+| One tool call then final answer | Initialize once; before/after two iterations; callback once; finalize once |
+| Two tool calls in one response | `doAfterCall` counts two requests but only one model iteration |
+| Multiple tool rounds | Before/after run per model call; history is maintained properly |
+| `returnDirect=true` | No next model turn; direct result goes to caller |
+| Tool requires confirmation | No callback has run; response contains pending decision metadata |
+| Callback error | Exception/error policy applies properly; do not rely on finalize as sole cleanup |
+| Observer order +400 | Observer is invoked each iteration, does not call manager itself |
+| Outer observer order +200 | Observer sees only final turn, must not count per iteration |
+| Streaming | `doAfterStream` receives aggregated response; finalize hook receives Flux |
+| Streaming cancel | `doFinally` receives CANCEL; no request state retained in singleton |
+| Two concurrent users | Never mixes actor, session, counters, or tool definitions across requests |
+| Two `ToolAdvisor`s | Chain creation fails fast; no duplicate execution |
 
-Ví dụ pseudocode assertion cho một tool round:
+Example assertion pseudocode for one tool round:
 
 ```java
-// Fake ChatModel: response 1 có một tool call;
-// response 2 trả final answer. LoopAuditSink là spy/stub.
+// Fake ChatModel: response 1 has one tool call;
+// response 2 returns final answer. LoopAuditSink is a spy/stub.
 
 String answer = client.prompt()
-        .user("Đơn ORD-2048 đang ở trạng thái nào?")
+        .user("What status is order ORD-2048 in?")
         .tools(orderTools)
         .call()
         .content();
@@ -616,50 +616,50 @@ verify(audit, times(1)).record("loop-finalized", 0);
 verify(orderService, times(1)).getOrderStatus("ORD-2048");
 ```
 
-Đây là khung test; các import, fake model và fixture tạo tools chưa được trình bày. Khi test streaming, nên kiểm tra cả tín hiệu complete, error, cancel; không chỉ mock `Flux.just(...)` rồi suy ra mọi request thực tế có cùng lịch trình.
+This is a test skeleton; imports, fake model, and tool fixture setup are omitted. When testing streaming, verify `complete`, `error`, and `cancel` signals as well; do not merely mock `Flux.just(...)` and assume every real request follows the same schedule.
 
-## 22. Những lỗi thường gặp
+## 22. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Xem `doAfterCall` là hook sau khi callback xong | Audit ghi nhận sai một giao dịch đã hoàn thành | Đếm tool intent tại đây; đo execution ở manager/service |
-| Dùng `doInitializeLoop` như setup một lần cho toàn session | Request thứ hai không được khởi tạo như mong đợi | Hiểu scope là một loop/ChatClient invocation |
-| Chỉ override hook blocking | `.stream()` không được instrument giống `.call()` | Override cặp `*Stream` tương ứng |
-| Nghĩ `doAfterStream` chạy cho mỗi chunk | Thiếu sự kiện progress | Dùng `StreamAdvisor` bên trong loop hoặc operator trên Flux |
-| Dùng `doFinalizeLoop` làm cleanup trong mọi trường hợp | Leak tài nguyên khi exception/cancel | `finally`, Reactor `doFinally`, lifecycle handler riêng |
-| Thêm custom `ToolAdvisor` cùng advisor mặc định khác | Xung đột ownership hoặc double execution | Giữ đúng một `ToolAdvisor` |
-| Quan sát iteration bằng advisor đặt ở ngoài loop | Chỉ thấy final response | Chọn order lớn hơn `ToolCallingAdvisor.DEFAULT_ORDER` |
-| Ghi arguments/result toàn bộ vào log | Lộ dữ liệu cá nhân, token hoặc secret | Dùng metadata tối thiểu, masking/hash |
-| Sửa history mà bỏ tool response | Provider từ chối prompt hoặc model suy luận sai | Giữ assistant tool call và tool response đúng cặp |
-| Giữ `currentRound` ở field singleton | Race condition giữa nhiều request | State theo request/subscription, metric thread-safe |
-| Dùng hook để bỏ kiểm tra quyền | Tool ghi có thể chạy ngoài ý muốn | Authorization/confirmation ở manager và business service |
-| Không giới hạn tool loop | Có thể gọi tool quá nhiều, tăng chi phí | Manager call limits và deadline toàn request |
+| Treating `doAfterCall` as a post-callback hook | Audit falsely records a completed transaction | Count tool intent here; measure execution in manager/service |
+| Using `doInitializeLoop` as one-time setup for an entire session | Second request is not initialized as expected | Understand the scope is one loop/`ChatClient` invocation |
+| Overriding only blocking hooks | `.stream()` is not instrumented like `.call()` | Override the matching `*Stream` hook pair |
+| Assuming `doAfterStream` runs per chunk | Missing progress events | Use a `StreamAdvisor` inside the loop or Flux operators |
+| Using `doFinalizeLoop` as unconditional cleanup | Resource leaks on exceptions/cancellation | Use `finally`, Reactor `doFinally`, or dedicated lifecycle handlers |
+| Adding a custom `ToolAdvisor` alongside another default advisor | Ownership conflict or double execution | Keep exactly one `ToolAdvisor` |
+| Observing iterations with an advisor outside the loop | Sees only final response | Choose order greater than `ToolCallingAdvisor.DEFAULT_ORDER` |
+| Logging full arguments/results | Exposes PII, tokens, or secrets | Use minimal metadata, masking/hashing |
+| Editing history while dropping tool responses | Provider rejects prompt or model reasons poorly | Keep assistant tool calls and tool responses paired |
+| Keeping `currentRound` in a singleton field | Race conditions across concurrent requests | Keep per-request/subscription state and thread-safe metrics |
+| Using hooks to bypass permission checks | Write tools may execute unintentionally | Enforce authorization/confirmation in manager and business service |
+| Leaving tool loops unbounded | Excessive tool calls and rising cost | Configure manager call limits and end-to-end request deadlines |
 
-## 23. Checklist khi mở rộng ToolCallingAdvisor
+## 23. Checklist When Extending ToolCallingAdvisor
 
-- Đã xác định cần subclass hook hay chỉ cần một observer advisor bên trong loop.
-- Đã xác định rõ version Spring AI 2.1 và chữ ký hook blocking/streaming.
-- `doInitializeLoop` chỉ làm initialization theo invocation, không lưu user state trong singleton.
-- `doBeforeCall` chỉ điều chỉnh tool/options theo policy server-side đã kiểm tra.
-- `doAfterCall` ghi model response/tool-call intent, không suy ra callback đã chạy.
-- `doFinalizeLoop` xử lý kết quả cuối theo contract; có cleanup riêng cho exception/cancellation.
-- Nếu sửa `doGetNextInstructionsForToolCall`, đã giữ nguyên tool call/result pair và memory semantics.
-- Với streaming, không block/subscribe trong hook, hiểu `doAfterStream` là aggregated response.
-- Có đúng một `ToolAdvisor` trong chain; observer thông thường không implement marker này.
-- Advisor order phù hợp với việc cần quan sát một turn hay từng iteration.
-- Phối hợp `conversationHistoryEnabled` với Session Memory/MemoryAdvisor một cách có chủ đích.
-- Tool ghi vẫn có authorization, confirmation, idempotency và giới hạn tác động ở service.
-- Có giới hạn vòng, thời gian, số callback và chi phí; metric không chứa dữ liệu nhạy cảm.
-- Có unit/integration test cho một vòng, nhiều vòng, returnDirect, confirmation, lỗi, streaming và concurrency.
+- Determined whether subclass hooks are needed or an observing advisor inside the loop is sufficient.
+- Confirmed Spring AI 2.1 version and blocking/streaming hook signatures.
+- `doInitializeLoop` performs only per-invocation initialization and stores no user state in a singleton.
+- `doBeforeCall` adjusts tools/options strictly according to verified server-side policies.
+- `doAfterCall` records model responses/tool-call intent without inferring callbacks executed.
+- `doFinalizeLoop` handles final results per contract; separate cleanup exists for exceptions/cancellation.
+- If overriding `doGetNextInstructionsForToolCall`, tool call/result pairs and memory semantics remain intact.
+- For streaming, never block/subscribe inside hooks, and understand `doAfterStream` receives an aggregated response.
+- Exactly one `ToolAdvisor` exists in the chain; standard observers do not implement this marker.
+- Advisor order matches whether observation should occur per turn or per iteration.
+- `conversationHistoryEnabled` is intentionally coordinated with Session Memory/`MemoryAdvisor`.
+- Mutating tools still enforce authorization, confirmation, idempotency, and impact limits in services.
+- Loop, timeout, callback count, and cost limits are configured; metrics contain no sensitive data.
+- Unit/integration tests cover single-round, multi-round, returnDirect, confirmation, errors, streaming, and concurrency.
 
-## 24. Tài liệu tham khảo
+## 24. References
 
-- [Spring AI 2.1 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): năm cặp hook, builder, advisor ordering, subclass và các đường kết thúc.
-- [Spring AI 2.1 — ToolCallingAdvisor Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/client/advisor/ToolCallingAdvisor.html): chữ ký blocking/streaming của các phương thức protected.
-- [Spring AI 2.1 — ToolCallingAdvisor.Builder Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/client/advisor/ToolCallingAdvisor.Builder.html): constructor/builder fields, copy semantics và getters cho subclass.
-- [Spring AI 2.1 — Recursive Advisors](https://docs.spring.io/spring-ai/reference/api/advisors-recursive.html): vòng lặp advisor, `CallAdvisorChain.copy(this)` và accumulation của usage.
-- [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): manager/callback, streaming partials, Tool Call Limits và ranh giới execution.
-- [Spring AI 2.1 — Session ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): SessionTurnAdvisor/SessionMemoryAdvisor ở ngoài/trong loop và bảo toàn lịch sử.
-- [Spring AI 2.1 — Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html): pause trước thực thi, quyết định allow/deny và resume an toàn.
+- [Spring AI 2.1 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): five hook pairs, builder, advisor ordering, subclassing, and termination paths.
+- [Spring AI 2.1 — ToolCallingAdvisor Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/client/advisor/ToolCallingAdvisor.html): blocking/streaming signatures of protected methods.
+- [Spring AI 2.1 — ToolCallingAdvisor.Builder Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/client/advisor/ToolCallingAdvisor.Builder.html): constructor/builder fields, copy semantics, and getters for subclasses.
+- [Spring AI 2.1 — Recursive Advisors](https://docs.spring.io/spring-ai/reference/api/advisors-recursive.html): advisor loop, `CallAdvisorChain.copy(this)`, and usage accumulation.
+- [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): manager/callback, streaming partials, Tool Call Limits, and execution boundaries.
+- [Spring AI 2.1 — Session ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionTurnAdvisor`/`SessionMemoryAdvisor` outside/inside the loop and history preservation.
+- [Spring AI 2.1 — Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html): pausing before execution, allow/deny decisions, and safe resumption.
 
-Nắm đúng lifecycle giúp ứng dụng mở rộng `ToolCallingAdvisor` mà không phải viết lại tool loop. **Khởi tạo một lần, can thiệp trước/sau từng lần gọi model, và tổng kết khi vòng kết thúc** là bốn điểm chính; hook dựng next instructions xử lý lịch sử giữa các vòng. Dù sử dụng hook nào, việc xác thực quyền, thực thi callback và bảo vệ tác động nghiệp vụ vẫn thuộc trách nhiệm của ứng dụng.
+Understanding the lifecycle lets an application extend `ToolCallingAdvisor` without rewriting the tool loop. **Initialize once, intervene before/after each model call, and finalize when the loop ends** are the four core points; the next-instructions hook manages history between rounds. Regardless of which hook you use, verifying permissions, executing callbacks, and safeguarding business side effects remain the application's responsibility.

@@ -1,50 +1,50 @@
-# Khởi tạo kho vector trong bộ nhớ bằng EmbeddingModel
+# Initializing an In-Memory Vector Store with EmbeddingModel
 
-`SimpleVectorStore` là implementation đơn giản của interface `VectorStore` trong Spring AI. Nó lưu vector, nội dung document và metadata ngay trong bộ nhớ của tiến trình Java, nhờ đó có thể thử nghiệm luồng embedding và similarity search mà không cần cài đặt một vector database riêng.
+`SimpleVectorStore` is a simple implementation of the `VectorStore` interface in Spring AI. It stores vectors, document content, and metadata directly in the memory of the Java process, making it possible to experiment with embedding and similarity search flows without installing a separate vector database.
 
-Để khởi tạo `SimpleVectorStore`, ứng dụng cung cấp một bean `EmbeddingModel`. Store dùng model này để tạo vector khi thêm tài liệu và khi tìm kiếm bằng câu hỏi dạng text. Sau đó, ứng dụng có thể sử dụng interface `VectorStore` thống nhất để thêm document, tìm kiếm theo độ tương đồng và lọc metadata.
+To initialize `SimpleVectorStore`, the application provides an `EmbeddingModel` bean. The store uses this model to generate vectors when adding documents and when searching with text queries. Then, the application can use the unified `VectorStore` interface to add documents, perform similarity search, and filter by metadata.
 
-Trong module `SPRING_AI_EMBEDDINGS_VECTOR_STORE`, `SimpleVectorStore` phù hợp để học cách phối hợp `EmbeddingModel`, `Document` và `VectorStore` trước khi chuyển sang PGvector hoặc một backend lưu trữ lâu dài.
+In the `SPRING_AI_EMBEDDINGS_VECTOR_STORE` module, `SimpleVectorStore` is well suited for learning how `EmbeddingModel`, `Document`, and `VectorStore` work together before moving to PGvector or another persistent storage backend.
 
-## 1. SimpleVectorStore hoạt động như thế nào?
+## 1. How Does SimpleVectorStore Work?
 
-`SimpleVectorStore` triển khai interface `VectorStore` và lưu các bản ghi trong một `ConcurrentHashMap`. Mỗi mục được định danh bằng document ID và chứa nội dung, metadata cùng embedding vector.
+`SimpleVectorStore` implements the `VectorStore` interface and stores records in a `ConcurrentHashMap`. Each entry is identified by a document ID and holds the content, metadata, and embedding vector.
 
-Luồng nạp dữ liệu:
+Ingestion flow:
 
-1. Ứng dụng tạo một hoặc nhiều `Document` có nội dung và metadata.
-2. Ứng dụng gọi `vectorStore.add(documents)`.
-3. `SimpleVectorStore` dùng `EmbeddingModel` đã được truyền vào builder để tạo vector cho từng document.
-4. Store lưu vector cùng nội dung và metadata trong bộ nhớ.
+1. The application creates one or more `Document` instances with content and metadata.
+2. The application calls `vectorStore.add(documents)`.
+3. `SimpleVectorStore` uses the `EmbeddingModel` passed into the builder to generate a vector for each document.
+4. The store saves the vector along with the content and metadata in memory.
 
-Luồng tìm kiếm:
+Search flow:
 
-1. Ứng dụng gửi câu hỏi qua `SearchRequest`.
-2. Store dùng cùng `EmbeddingModel` để chuyển câu hỏi thành query vector.
-3. `SimpleVectorStore` tính cosine similarity giữa query vector và các vector đã lưu.
-4. Store trả về tối đa `topK` document phù hợp, có thể áp dụng ngưỡng tương đồng và metadata filter.
+1. The application sends a query via `SearchRequest`.
+2. The store uses the same `EmbeddingModel` to convert the query into a query vector.
+3. `SimpleVectorStore` computes cosine similarity between the query vector and the stored vectors.
+4. The store returns up to `topK` matching documents, optionally applying a similarity threshold and metadata filter.
 
 ```mermaid
 flowchart TD
     A["Document + metadata"] --> B["VectorStore.add()"]
     E["EmbeddingModel"] --> B
     B --> C["Embedding vector"]
-    C --> D[("SimpleVectorStore trong RAM")]
-    Q["Câu hỏi"] --> F["SearchRequest"]
+    C --> D[("SimpleVectorStore in RAM")]
+    Q["Query"] --> F["SearchRequest"]
     E --> F
-    F --> G["Tạo query embedding"]
+    F --> G["Generate query embedding"]
     D --> H["Cosine similarity + metadata filter"]
     G --> H
     H --> I["Top-k Documents"]
 ```
 
-Điểm quan trọng là `VectorStore.add()` tự gọi embedding model. Khi dùng API tìm kiếm với query text, vector store cũng tự tạo embedding cho câu hỏi. Ứng dụng không cần tự gọi `embeddingModel.embed()` rồi truyền vector vào `add()` trong luồng thông thường.
+The key point is that `VectorStore.add()` automatically invokes the embedding model. When using the search API with query text, the vector store also generates the query embedding automatically. The application does not need to call `embeddingModel.embed()` manually and pass vectors into `add()` in a typical flow.
 
-## 2. Chuẩn bị dependency
+## 2. Preparing Dependencies
 
-`SimpleVectorStore` nằm trong module vector store chung của Spring AI. Ứng dụng cần dependency `spring-ai-vector-store` và một implementation `EmbeddingModel`, ví dụ OpenAI.
+`SimpleVectorStore` resides in Spring AI's common vector store module. The application needs the `spring-ai-vector-store` dependency and an `EmbeddingModel` implementation, such as OpenAI.
 
-Ví dụ Maven với Spring AI 2.1.0 BOM:
+Maven example with the Spring AI 2.1.0 BOM:
 
 ```xml
 <properties>
@@ -76,9 +76,9 @@ Ví dụ Maven với Spring AI 2.1.0 BOM:
 </dependencies>
 ```
 
-Nếu ứng dụng đã dùng một provider embedding khác, thay OpenAI starter bằng starter tương ứng. Import BOM để các module Spring AI dùng cùng một phiên bản. Spring AI 2.1.x yêu cầu Java 17 trở lên và Spring Boot 4.2.x; với dòng Spring Boot cũ hơn, cần chọn dòng Spring AI tương thích.
+If your application already uses a different embedding provider, replace the OpenAI starter with the corresponding starter. Import the BOM so that all Spring AI modules use the same version. Spring AI 2.1.x requires Java 17 or later and Spring Boot 4.2.x; for older Spring Boot lines, choose a compatible Spring AI line.
 
-Cấu hình ví dụ trong `application.yml`:
+Example configuration in `application.yml`:
 
 ```yaml
 spring:
@@ -89,11 +89,11 @@ spring:
         model: text-embedding-3-small
 ```
 
-API key nên được lấy từ biến môi trường hoặc secret manager, không ghi trực tiếp vào repository. Nếu dùng provider chạy local, cấu hình endpoint và model theo starter tương ứng.
+API keys should come from environment variables or a secret manager, never committed directly to the repository. If using a local provider, configure the endpoint and model according to the corresponding starter.
 
-## 3. Khởi tạo SimpleVectorStore bằng EmbeddingModel
+## 3. Initializing SimpleVectorStore with EmbeddingModel
 
-`SimpleVectorStore` có static builder nhận một `EmbeddingModel`. Có thể khai báo bean trong lớp cấu hình Spring:
+`SimpleVectorStore` has a static builder that accepts an `EmbeddingModel`. You can declare the bean in a Spring configuration class:
 
 ```java
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -112,11 +112,11 @@ public class VectorStoreConfiguration {
 }
 ```
 
-Spring Boot tự cấu hình bean `EmbeddingModel` từ starter của provider. Khi tạo `ApplicationContext`, Spring truyền bean đó vào phương thức `vectorStore(...)`, rồi đăng ký `SimpleVectorStore` dưới kiểu interface `VectorStore`.
+Spring Boot auto-configures the `EmbeddingModel` bean from the provider starter. When creating the `ApplicationContext`, Spring passes that bean into the `vectorStore(...)` method and registers `SimpleVectorStore` under the `VectorStore` interface type.
 
-Khai báo bean dưới kiểu `VectorStore` giúp service phụ thuộc vào abstraction chung. Khi chuyển sang PGvector hoặc backend khác, service có thể tiếp tục dùng cùng API; phần thay đổi chủ yếu nằm ở cấu hình bean và dependency.
+Declaring the bean as `VectorStore` keeps services dependent on the common abstraction. When switching to PGvector or another backend, services can continue using the same API; changes are mostly confined to bean configuration and dependencies.
 
-Nếu cần gọi các phương thức riêng như `save()` hoặc `load()` của `SimpleVectorStore`, có thể khai báo kiểu bean cụ thể:
+If you need to call `SimpleVectorStore`-specific methods such as `save()` or `load()`, you can declare the concrete bean type:
 
 ```java
 @Bean
@@ -125,11 +125,11 @@ SimpleVectorStore simpleVectorStore(EmbeddingModel embeddingModel) {
 }
 ```
 
-Trong trường hợp này, bean `SimpleVectorStore` vẫn có thể được inject vào tham số kiểu `VectorStore` vì class triển khai interface đó. Chỉ nên đăng ký một bean vector store cho cùng mục đích để tránh xung đột injection.
+In this case, the `SimpleVectorStore` bean can still be injected into parameters of type `VectorStore` because the class implements that interface. Register only one vector store bean for the same purpose to avoid injection conflicts.
 
-## 4. Thêm Document và tạo embedding
+## 4. Adding Documents and Generating Embeddings
 
-Sau khi có bean `VectorStore`, ứng dụng có thể tạo document rồi thêm vào store:
+Once the `VectorStore` bean is available, the application can create documents and add them to the store:
 
 ```java
 import java.util.List;
@@ -151,11 +151,11 @@ public class KnowledgeIndexer {
     public void indexSampleDocuments() {
         List<Document> documents = List.of(
             new Document(
-                "Nhân viên cần được cấp quyền theo vai trò đã phê duyệt.",
+                "Employees must be granted permissions according to approved roles.",
                 Map.of("category", "access-control", "source", "policy-001")
             ),
             new Document(
-                "Khi nhân viên nghỉ việc, tài khoản phải được vô hiệu hóa.",
+                "When an employee leaves the company, their account must be disabled.",
                 Map.of("category", "identity-lifecycle", "source", "policy-002")
             )
         );
@@ -165,23 +165,23 @@ public class KnowledgeIndexer {
 }
 ```
 
-`add()` nhận danh sách document, tạo embedding cho nội dung và lưu vector cùng metadata. Metadata không tự động thay thế nội dung cần embedding; nó được lưu để truy vết hoặc lọc khi tìm kiếm.
+`add()` accepts a list of documents, generates embeddings for their content, and stores the vectors together with metadata. Metadata does not automatically replace the content to be embedded; it is stored for traceability or filtering during search.
 
-Nếu cần định danh ổn định cho tài liệu, có thể truyền ID rõ ràng khi tạo `Document`:
+If you need a stable identifier for a document, pass an explicit ID when creating the `Document`:
 
 ```java
 Document document = new Document(
     "policy-003",
-    "Quy trình phê duyệt quyền truy cập.",
+    "Access permission approval workflow.",
     Map.of("source", "access-policy")
 );
 ```
 
-Trong pipeline ingest thực tế, nên quản lý ID nguồn nhất quán để nhận biết document, cập nhật hoặc xóa đúng bản ghi. Với `SimpleVectorStore`, dữ liệu nằm trong map theo ID document; không nên dựa vào ID tự sinh nếu ứng dụng cần nhận diện cùng một tài liệu qua nhiều lần nạp.
+In a real ingestion pipeline, manage consistent source IDs to identify, update, or delete the exact record. With `SimpleVectorStore`, data lives in a map keyed by document ID; do not rely on auto-generated IDs if the application needs to recognize the same document across multiple ingestion runs.
 
-## 5. Tìm kiếm tương đồng
+## 5. Similarity Search
 
-Sau khi thêm tài liệu, có thể tìm kiếm bằng `similaritySearch`:
+After adding documents, you can search with `similaritySearch`:
 
 ```java
 import java.util.List;
@@ -212,17 +212,17 @@ public class KnowledgeSearchService {
 }
 ```
 
-`topK(5)` yêu cầu tối đa năm kết quả. `similarityThreshold(0.70)` đặt ngưỡng tương đồng cho kết quả được trả về. Giá trị ngưỡng phù hợp cần được đánh giá trên dữ liệu và câu hỏi thực tế; không nên xem một giá trị cố định là chuẩn chung cho mọi embedding model.
+`topK(5)` requests at most five results. `similarityThreshold(0.70)` sets a similarity threshold for returned results. An appropriate threshold value should be evaluated on real data and queries; do not treat a single fixed number as a universal standard for every embedding model.
 
-`SimpleVectorStore` dùng cosine similarity để xếp hạng. Vì implementation đối chiếu với các vector đang lưu trong bộ nhớ, thời gian tìm kiếm tăng theo số lượng vector. Đây là một đặc điểm quan trọng khi đánh giá khả năng mở rộng.
+`SimpleVectorStore` uses cosine similarity for ranking. Because the implementation compares against vectors held in memory, search time grows with the number of vectors. This is an important characteristic when evaluating scalability.
 
-## 6. Kết hợp metadata filter
+## 6. Combining Metadata Filters
 
-`SimpleVectorStore` cũng hỗ trợ filter expression trên metadata. Ví dụ chỉ tìm tài liệu thuộc nhóm `access-control`:
+`SimpleVectorStore` also supports filter expressions on metadata. For example, searching only documents in the `access-control` category:
 
 ```java
 SearchRequest request = SearchRequest.builder()
-    .query("Ai được phép truy cập hệ thống?")
+    .query("Who is allowed to access the system?")
     .topK(5)
     .filterExpression("category == 'access-control'")
     .build();
@@ -230,23 +230,23 @@ SearchRequest request = SearchRequest.builder()
 List<Document> results = vectorStore.similaritySearch(request);
 ```
 
-Có thể kết hợp nhiều điều kiện:
+Multiple conditions can be combined:
 
 ```java
 SearchRequest request = SearchRequest.builder()
-    .query("Quy trình cấp quyền")
+    .query("Permission grant workflow")
     .topK(5)
     .filterExpression("category == 'access-control' && source == 'policy-001'")
     .build();
 ```
 
-Filter giúp giới hạn tài liệu theo metadata trước khi sử dụng kết quả. Khi chuyển sang một vector store khác, cần kiểm tra tập toán tử filter mà backend hỗ trợ.
+Filters narrow down documents by metadata before consuming results. When moving to another vector store, verify the set of filter operators supported by that backend.
 
-## 7. Lưu và nạp lại dữ liệu bằng JSON
+## 7. Saving and Reloading Data with JSON
 
-Mặc định, `SimpleVectorStore` giữ dữ liệu trong bộ nhớ của tiến trình. Khi ứng dụng dừng, nội dung trong map không còn tồn tại. Để giữ lại một snapshot giữa các lần chạy, class cung cấp `save(File)` và `load(File)`; cũng có overload `load(Resource)`.
+By default, `SimpleVectorStore` holds data in the process's memory. When the application stops, the contents of the map no longer exist. To preserve a snapshot across runs, the class provides `save(File)` and `load(File)`; there is also a `load(Resource)` overload.
 
-Ví dụ lưu snapshot:
+Example of saving a snapshot:
 
 ```java
 import java.io.File;
@@ -254,7 +254,7 @@ import java.io.File;
 simpleVectorStore.save(new File("data/knowledge-vectors.json"));
 ```
 
-Nạp snapshot khi ứng dụng khởi động:
+Loading the snapshot on application startup:
 
 ```java
 import java.io.File;
@@ -268,27 +268,27 @@ if (Files.exists(snapshot)) {
 }
 ```
 
-`save()` tuần tự hóa nội dung store ra JSON; `load()` đọc dữ liệu JSON và khôi phục vào bộ nhớ. Đây là cơ chế snapshot đơn giản, không phải database có transaction, backup, replication hoặc đồng bộ nhiều instance. Ứng dụng cần chủ động xác định thời điểm lưu, vị trí file, quyền truy cập và quy trình khôi phục.
+`save()` serializes the store contents to JSON; `load()` reads the JSON data and restores it into memory. This is a simple snapshot mechanism, not a database with transactions, backups, replication, or multi-instance synchronization. The application must explicitly determine when to save, the file location, access permissions, and the recovery procedure.
 
-File snapshot có thể chứa nội dung tài liệu, metadata và embedding vector. Hãy bảo vệ file như dữ liệu nguồn, giới hạn quyền đọc/ghi và không lưu trong thư mục public. Nếu cần độ bền dữ liệu hoặc nhiều instance cùng truy cập, nên dùng vector database phù hợp.
+The snapshot file may contain document content, metadata, and embedding vectors. Protect the file just like source data, restrict read/write permissions, and never store it in a public directory. If you need data durability or concurrent access from multiple instances, use an appropriate vector database.
 
-## 8. Đảm bảo EmbeddingModel nhất quán
+## 8. Ensuring a Consistent EmbeddingModel
 
-`SimpleVectorStore` nhận một `EmbeddingModel` ngay khi khởi tạo. Model đó được sử dụng để tạo vector cho tài liệu và query text. Các vector cần nằm trong cùng không gian embedding để phép đo tương đồng có ý nghĩa.
+`SimpleVectorStore` receives an `EmbeddingModel` upon initialization. That model is used to generate vectors for both documents and query text. Vectors must reside in the same embedding space for similarity measurements to be meaningful.
 
-Những điều cần giữ nhất quán:
+Things to keep consistent:
 
-- Dùng cùng provider và model version cho quá trình nạp tài liệu và tìm kiếm.
-- Không thay embedding model rồi tiếp tục tìm trên vector cũ mà chưa tạo lại embedding.
-- Bảo đảm số chiều của vector phù hợp với model đã chọn.
-- Giữ nguyên quy tắc tiền xử lý văn bản và cách tạo chunk giữa ingest và truy vấn.
-- Khi thay model hoặc cấu hình embedding, tạo lại snapshot/index từ tài liệu nguồn.
+- Use the same provider and model version for both document ingestion and searching.
+- Do not change the embedding model and continue searching against old vectors without regenerating embeddings.
+- Ensure the vector dimensions match the selected model.
+- Keep text preprocessing rules and chunking strategies identical between ingestion and querying.
+- When changing the model or embedding configuration, rebuild the snapshot/index from source documents.
 
-Nếu ứng dụng dùng embedding model từ xa, mỗi lần thêm tài liệu hoặc tìm kiếm bằng query text có thể phát sinh request tới provider. Nạp dữ liệu theo batch, tránh embedding lặp lại và theo dõi chi phí/quota của provider.
+If the application uses a remote embedding model, each document addition or text query search may trigger a request to the provider. Ingest data in batches, avoid redundant embeddings, and monitor provider costs and quotas.
 
-## 9. Kiểm thử nhanh với Spring Boot
+## 9. Quick Testing with Spring Boot
 
-Có thể viết một integration test nhỏ để xác nhận bean được khởi tạo và luồng ghi/tìm kiếm hoạt động:
+You can write a small integration test to verify that the bean is initialized and the write/search flow works:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -311,12 +311,12 @@ class SimpleVectorStoreIntegrationTest {
     @Test
     void shouldIndexAndRetrieveDocument() {
         vectorStore.add(List.of(
-            new Document("Quyền truy cập phải được phê duyệt theo vai trò.")
+            new Document("Access permissions must be approved according to roles.")
         ));
 
         List<Document> results = vectorStore.similaritySearch(
             SearchRequest.builder()
-                .query("Ai phê duyệt quyền truy cập?")
+                .query("Who approves access permissions?")
                 .topK(1)
                 .build()
         );
@@ -326,37 +326,37 @@ class SimpleVectorStoreIntegrationTest {
 }
 ```
 
-Test trên gọi embedding model thật, do đó cần cấu hình provider, credentials và kết nối mạng nếu dùng dịch vụ từ xa. Trong CI, nên dùng tài khoản kiểm thử hoặc một embedding model giả lập để tránh phụ thuộc quota và chi phí bên ngoài.
+The test above invokes a real embedding model, so it requires provider configuration, credentials, and network connectivity if using a remote service. In CI, use a test account or a mock/stub embedding model to avoid external quota and cost dependencies.
 
-## 10. Giới hạn của SimpleVectorStore
+## 10. Limitations of SimpleVectorStore
 
-`SimpleVectorStore` được thiết kế cho mục đích thử nghiệm và minh họa, không dành cho production. Một số giới hạn quan trọng:
+`SimpleVectorStore` is designed for testing and demonstration purposes, not for production. Key limitations include:
 
-- Dữ liệu nằm trong heap của một tiến trình; bộ nhớ tăng theo số lượng và kích thước vector cùng nội dung/metadata.
-- Tìm kiếm cosine similarity đối chiếu các vector đã lưu, không sử dụng một vector index chuyên dụng như HNSW hoặc IVF.
-- Không có transaction, replication, sharding hoặc cơ chế đồng bộ giữa nhiều instance.
-- Dữ liệu mất khi tiến trình dừng nếu ứng dụng không chủ động lưu và nạp snapshot JSON.
-- Snapshot JSON không thay thế chiến lược backup, migration và phục hồi dữ liệu của một database.
-- Các request embedding vẫn phụ thuộc vào `EmbeddingModel`; in-memory store không loại bỏ chi phí hoặc độ trễ của provider.
+- Data lives in the heap of a single process; memory grows with the number and size of vectors as well as content/metadata.
+- Cosine similarity search compares against all stored vectors without using a dedicated vector index such as HNSW or IVF.
+- There are no transactions, replication, sharding, or synchronization mechanisms across multiple instances.
+- Data is lost when the process stops if the application does not explicitly save and load JSON snapshots.
+- JSON snapshots do not replace a database's backup, migration, and disaster recovery strategy.
+- Embedding requests still depend on `EmbeddingModel`; an in-memory store does not eliminate provider latency or cost.
 
-Vì vậy, nên dùng `SimpleVectorStore` để học API, viết demo, tạo test hoặc kiểm chứng một pipeline nhỏ. Khi dữ liệu cần tồn tại lâu dài, truy cập đồng thời từ nhiều instance, có yêu cầu vận hành hoặc cần truy vấn nhanh ở quy mô lớn, hãy chuyển sang một vector store chuyên dụng như PGvector.
+Therefore, use `SimpleVectorStore` to learn the API, build demos, write tests, or validate a small pipeline. When data must persist long-term, be accessed concurrently by multiple instances, meet operational requirements, or support fast queries at scale, migrate to a dedicated vector store such as PGvector.
 
-## 11. Quy trình áp dụng
+## 11. Adoption Workflow
 
-1. Chọn một provider và cấu hình bean `EmbeddingModel`.
-2. Thêm module `spring-ai-vector-store` và tạo bean `SimpleVectorStore.builder(embeddingModel).build()`.
-3. Chuẩn bị `Document` có nội dung phù hợp và metadata cần truy vết/lọc.
-4. Gọi `VectorStore.add()` để store tạo embedding và lưu document trong bộ nhớ.
-5. Tìm kiếm bằng `SearchRequest`, điều chỉnh `topK`, threshold và filter theo tập truy vấn thử nghiệm.
-6. Nếu cần giữ dữ liệu qua lần chạy, chủ động gọi `save()` và `load()` với file snapshot được bảo vệ.
-7. Đánh giá số lượng vector, mức dùng heap, latency và chi phí embedding.
-8. Chuyển sang vector database chuyên dụng khi ứng dụng vượt khỏi phạm vi demo hoặc kiểm thử.
+1. Choose a provider and configure an `EmbeddingModel` bean.
+2. Add the `spring-ai-vector-store` module and create a `SimpleVectorStore.builder(embeddingModel).build()` bean.
+3. Prepare `Document` instances with appropriate content and metadata needed for traceability/filtering.
+4. Call `VectorStore.add()` so the store generates embeddings and saves documents in memory.
+5. Search using `SearchRequest`, tuning `topK`, thresholds, and filters against a test query set.
+6. If data must persist across runs, explicitly call `save()` and `load()` with a protected snapshot file.
+7. Evaluate vector count, heap usage, latency, and embedding costs.
+8. Move to a dedicated vector database when the application grows beyond demo or testing scope.
 
-`SimpleVectorStore` giúp minh họa đầy đủ cách `EmbeddingModel` và `VectorStore` phối hợp: model tạo vector, store giữ vector cùng document, rồi tìm kiếm theo cosine similarity. Khi nắm được luồng này, ứng dụng có thể chuyển sang backend lưu trữ khác mà vẫn giữ phần lớn logic làm việc với `Document` và `VectorStore`.
+`SimpleVectorStore` clearly illustrates how `EmbeddingModel` and `VectorStore` collaborate: the model creates vectors, the store holds vectors alongside documents, and search runs via cosine similarity. Once you grasp this flow, the application can switch to another storage backend while keeping most of the logic working with `Document` and `VectorStore`.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 – Vector Databases và SimpleVectorStore](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
+- [Spring AI 2.1.0 – Vector Databases and SimpleVectorStore](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
 - [Spring AI 2.1.x API – SimpleVectorStore](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/SimpleVectorStore.html)
 - [Spring AI 2.1.x API – EmbeddingModel](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/embedding/EmbeddingModel.html)
 - [Spring AI 2.1.0 – Project Setup](https://docs.spring.io/spring-ai/reference/getting-started.html)

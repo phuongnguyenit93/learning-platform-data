@@ -1,48 +1,48 @@
-# Kiểm tra gọi tiếp chuỗi đúng một lần hoặc dừng đúng điều kiện
+# Verifying single chain invocation or conditional short-circuiting
 
-Một filter tùy biến có thể kiểm tra đúng header hoặc token nhưng vẫn làm hệ thống hoạt động sai: **quên gọi chain khi request được phép**, **gọi chain hai lần**, hoặc **đã trả lỗi nhưng vẫn cho downstream thực thi**. Những lỗi này nguy hiểm hơn một kết quả HTTP không đúng đơn thuần, vì controller, transaction hoặc thao tác ghi dữ liệu phía sau có thể bị thực hiện lặp lại.
+A custom filter might inspect the right header or token yet still cause the system to behave incorrectly: **forgetting to call the chain on allowed requests**, **calling the chain twice**, or **returning an error while still letting downstream execute**. These bugs are more dangerous than a wrong HTTP status alone, because downstream controllers, transactions, or write operations could execute repeatedly.
 
-Trong chương **Filter và cơ chế tùy biến** của **SPRING_SECURITY_TESTING**, chúng ta kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên **Servlet** và **Reactive**. Người học sử dụng `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext` cùng JWT/OAuth2/OIDC giả lập để cô lập các nhánh được phép hoặc bị từ chối. Trọng tâm của bài là **đo bằng chứng về việc chuyển tiếp/dừng chuỗi** thay vì chỉ xem status code.
+In the **Custom Filters and Mechanisms** chapter of **SPRING_SECURITY_TESTING**, we verify real authentication, authorization, and HTTP protection using `spring-security-test` on **Servlet** and **Reactive**. You use `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, and mocked JWT/OAuth2/OIDC to isolate allowed and denied branches. This lesson focuses on **measuring evidence of forwarding vs. stopping the chain** rather than checking status codes alone.
 
-## 1. Hợp đồng ba nhánh của filter
+## 1. Three-branch contract of a filter
 
-| Nhánh | Điều kiện | Hành vi | Số lần gọi chain tiếp theo |
+| Branch | Condition | Behavior | Next chain call count |
 |---|---|---|---:|
-| Tiếp tục | Request khớp phạm vi và hợp lệ | Chuyển request cho filter/handler tiếp theo | **1** |
-| Dừng | Request khớp phạm vi nhưng vi phạm điều kiện | Thiết lập response lỗi và kết thúc | **0** |
-| Không thuộc phạm vi | Filter không cần kiểm tra request này | Bỏ qua logic riêng nhưng vẫn chuyển tiếp | **1** |
+| Continue | Request matches scope and is valid | Forward request to next filter/handler | **1** |
+| Stop | Request matches scope but violates condition | Write error response and terminate | **0** |
+| Out of scope | Filter does not apply to this request | Skip custom logic but still forward | **1** |
 
-Ở đây, **1 lần** là số lần **filter hiện tại gọi phương thức chain tiếp theo trong một lần xử lý**. Không có nghĩa toàn bộ ứng dụng chỉ có một filter, hoặc một HTTP request không thể trải qua nhiều lần dispatch.
+Here, **1 time** means the number of times **the current filter calls the next chain method during a single invocation**. It does not mean the whole application has only one filter, or that a single HTTP request cannot go through multiple dispatches.
 
 ```mermaid
 flowchart TD
     A["HTTP request"] --> B["Custom filter"]
-    B --> C{"Có thuộc phạm vi kiểm tra?"}
-    C -->|"Không"| F["Gọi chain đúng 1 lần"]
-    C -->|"Có"| D{"Điều kiện hợp lệ?"}
-    D -->|"Có"| F
-    D -->|"Không"| E["Ghi lỗi và kết thúc"]
-    E --> G["Gọi chain = 0"]
-    F --> H["Security filters / Controller phía sau"]
+    B --> C{"In filter scope?"}
+    C -->|"No"| F["Call chain exactly once"]
+    C -->|"Yes"| D{"Valid condition?"}
+    D -->|"Yes"| F
+    D -->|"No"| E["Write error and terminate"]
+    E --> G["Chain calls = 0"]
+    F --> H["Downstream Security filters / Controller"]
 ```
 
-Ví dụ xuyên suốt: endpoint `GET /api/critical` yêu cầu header `X-Request-Id` không rỗng. Endpoint `/api/public` không cần header này. Khi thiếu header ở đường dẫn critical, filter trả `400 Bad Request`. Đây là **kiểm tra dữ liệu request**, không phải cơ chế chứng minh danh tính: client tự đặt được `X-Request-Id`, vì vậy **không dùng header này thay cho xác thực/phân quyền**.
+Running example: endpoint `GET /api/critical` requires a non-blank `X-Request-Id` header. Endpoint `/api/public` does not require this header. When the header is missing on the critical path, the filter returns `400 Bad Request`. This is **request data validation**, not an identity verification mechanism: a client can set `X-Request-Id` arbitrarily, so **never use this header in place of authentication/authorization**.
 
-### Sự khác biệt Servlet và WebFlux
+### Differences between Servlet and WebFlux
 
-| Tiêu chí | Servlet | Reactive WebFlux |
+| Criterion | Servlet | Reactive WebFlux |
 |---|---|---|
-| Giao diện | `Filter`/`OncePerRequestFilter` | `WebFilter` |
-| Phương thức gọi tiếp | `FilterChain.doFilter(request, response)` | `WebFilterChain.filter(exchange)` |
-| Kết quả | `void`, tiếp tục trong Servlet call stack | `Mono<Void>`, biểu diễn việc hoàn tất bất đồng bộ |
-| Dừng | Ghi lỗi, `return`, không gọi `doFilter` | Trả publisher kết thúc response, không gọi `chain.filter` |
-| Test đơn vị | `MockHttpServletRequest` + Mockito | `MockServerWebExchange` + `StepVerifier` + Mockito |
-| Test HTTP | `MockMvc` | `WebTestClient` |
-| Bẫy đặc thù | Async/error dispatch; filter bị đăng ký trùng | Một method call nhưng downstream publisher bị subscribe nhiều lần |
+| Interface | `Filter`/`OncePerRequestFilter` | `WebFilter` |
+| Continuation method | `FilterChain.doFilter(request, response)` | `WebFilterChain.filter(exchange)` |
+| Return type | `void`, continues on the Servlet call stack | `Mono<Void>`, representing asynchronous completion |
+| Stop | Write error, `return`, do not call `doFilter` | Return publisher completing the response, do not call `chain.filter` |
+| Unit testing | `MockHttpServletRequest` + Mockito | `MockServerWebExchange` + `StepVerifier` + Mockito |
+| HTTP testing | `MockMvc` | `WebTestClient` |
+| Specific pitfalls | Async/error dispatches; duplicate filter registration | Single method call but downstream publisher subscribed multiple times |
 
-## 2. Servlet: một filter có hai nhánh rõ ràng
+## 2. Servlet: a filter with two clear branches
 
-Với Spring Security chạy trên Servlet, có thể mở rộng `OncePerRequestFilter`. Ví dụ:
+With Spring Security on Servlet, you can extend `OncePerRequestFilter`. Example:
 
 ```java
 import java.io.IOException;
@@ -75,28 +75,28 @@ final class RequiredRequestIdFilter extends OncePerRequestFilter {
             response.sendError(
                 HttpServletResponse.SC_BAD_REQUEST,
                 "X-Request-Id is required");
-            return; // Không cho downstream chạy.
+            return; // Do not let downstream execute.
         }
 
-        filterChain.doFilter(request, response); // Đúng một lần.
+        filterChain.doFilter(request, response); // Exactly once.
     }
 }
 ```
 
-`shouldNotFilter` là hook chọn phạm vi lọc. Khi request không trùng `/api/critical`, Spring bỏ logic `doFilterInternal` nhưng vẫn cho request đi tiếp. Cách tính path từ context path phù hợp minh họa; ở ứng dụng thực cần tính đến Servlet mapping, URL encoding và request matcher nếu policy phức tạp.
+`shouldNotFilter` is the hook for selecting filter scope. When a request does not match `/api/critical`, Spring skips `doFilterInternal` while still letting the request proceed. Computing the path from `contextPath` suits this illustration; in real applications, account for Servlet mappings, URL encoding, and request matchers if policies are complex.
 
-Các điểm cần ghi nhớ:
+Points to remember:
 
-1. **Thiếu hoặc trắng header:** gọi `sendError(...)` và `return` ngay, không gọi `doFilter`.
-2. **Đủ header:** chỉ một lời gọi `filterChain.doFilter(...)`.
-3. **Không đúng đường dẫn:** filter không kiểm header và để request tiếp tục.
-4. **Lỗi downstream:** không tự gọi lại `doFilter`; để cơ chế xử lý exception phù hợp hoạt động.
+1. **Missing or blank header:** call `sendError(...)` and `return` immediately, without calling `doFilter`.
+2. **Valid header:** exactly one call to `filterChain.doFilter(...)`.
+3. **Unmatched path:** the filter skips header checks and lets the request continue.
+4. **Downstream error:** do not call `doFilter` again; let the appropriate exception-handling mechanism act.
 
-## 3. Unit test Servlet: đếm số lần doFilter
+## 3. Servlet unit tests: counting doFilter calls
 
-Đừng chỉ assert response 200/400. Một response 200 có thể đến từ filter tự tạo dù controller chưa chạy, còn một response 400 có thể được ghi **sau khi controller đã bị gọi**.
+Do not assert only 200/400 responses. A 200 response can come from the filter itself without the controller running, and a 400 response can be written **after the controller has already been invoked**.
 
-Tạo unit test bằng Spring Mock Servlet và Mockito:
+Create unit tests with Spring Mock Servlet and Mockito:
 
 ```java
 import jakarta.servlet.FilterChain;
@@ -178,18 +178,18 @@ class RequiredRequestIdFilterTest {
 }
 ```
 
-Các assertion độc lập xác minh:
+These independent assertions verify:
 
-- `verify(chain, times(1)).doFilter(...)`: đã chuyển tiếp **chính xác một lần**.
-- `verifyNoMoreInteractions(chain)`: không còn lời gọi khác tới mock chain.
-- `verifyNoInteractions(chain)`: đã dừng **trước tất cả downstream**.
-- `response.getStatus()`: kết quả HTTP phản ánh chính sách.
+- `verify(chain, times(1)).doFilter(...)`: forwarded **exactly once**.
+- `verifyNoMoreInteractions(chain)`: no other calls made to the mock chain.
+- `verifyNoInteractions(chain)`: stopped **before all downstream filters**.
+- `response.getStatus()`: HTTP outcome matches policy.
 
-`same(request)`/`same(response)` phù hợp khi filter không bọc request/response. Nếu một filter hợp lệ dùng wrapper để biến đổi body hoặc header, hãy bắt tham số bằng `ArgumentCaptor` rồi kiểm nội dung của wrapper, thay vì bắt buộc cùng identity đối tượng.
+`same(request)`/`same(response)` works when the filter does not wrap the request/response. If a legitimate filter uses a wrapper to transform bodies or headers, capture arguments with `ArgumentCaptor` and inspect the wrapper's contents instead of requiring identical object references.
 
-### Khi chain ném lỗi
+### When the chain throws an error
 
-Nếu downstream ném exception, filter cần để lỗi được xử lý đúng thay vì lặng lẽ gọi lại:
+If downstream throws an exception, the filter must let the error be handled properly instead of silently retrying:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -214,33 +214,33 @@ void downstreamErrorDoesNotRetryChain() throws Exception {
 }
 ```
 
-Đây là method **thêm vào class test trên**, dùng lại helper `criticalRequest()`. Nó không khẳng định toàn bộ HTTP app sẽ trả 500; phần mapping exception thành HTTP response phụ thuộc error handling ở tầng tích hợp.
+This is a method **added to the test class above**, reusing the `criticalRequest()` helper. It does not assert that the whole HTTP app returns 500; mapping exceptions to HTTP responses depends on integration-level error handling.
 
-## 4. Các cách viết Servlet sai dù dùng OncePerRequestFilter
+## 4. Common Servlet mistakes even when using OncePerRequestFilter
 
-Ví dụ gọi chain trùng:
+Example of calling the chain twice:
 
 ```java
-// SAI: request hợp lệ bị chuyển tiếp hai lần.
+// WRONG: valid request is forwarded twice.
 if (valid) {
     filterChain.doFilter(request, response);
 }
 filterChain.doFilter(request, response);
 ```
 
-Ví dụ không dừng sau khi gửi lỗi:
+Example of failing to stop after sending an error:
 
 ```java
-// SAI: phản hồi 400 đã được tạo nhưng downstream vẫn chạy.
+// WRONG: 400 response is created yet downstream still executes.
 if (!valid) {
     response.sendError(400);
 }
 filterChain.doFilter(request, response);
 ```
 
-Và một anti-pattern phức tạp hơn: gọi `doFilter` trong `try` rồi gọi lại khi bắt exception. Request có thể đã tạo side effect hoặc commit response trong lần thứ nhất; lần thứ hai không phải cơ chế retry an toàn.
+And a subtler anti-pattern: calling `doFilter` inside `try` and calling it again upon catching an exception. The request may have already caused side effects or committed the response on the first pass; a second call is not a safe retry mechanism.
 
-Mẫu rõ ràng nhất:
+The clearest pattern:
 
 ```java
 if (!valid) {
@@ -250,15 +250,15 @@ if (!valid) {
 filterChain.doFilter(request, response);
 ```
 
-### OncePerRequestFilter không có nghĩa “một lần cho mọi dispatch”
+### OncePerRequestFilter does not mean "once for every dispatch"
 
-`OncePerRequestFilter` giúp tránh chạy lại logic nội bộ trong một số tình huống reentry/dispatch; nhưng **không tự đảm bảo** implementation của `doFilterInternal` chỉ gọi `filterChain.doFilter` một lần. Ngoài ra, Servlet có các dispatcher type như `REQUEST`, `ASYNC` và `ERROR`. Lớp cung cấp các hook `shouldNotFilterAsyncDispatch()` và `shouldNotFilterErrorDispatch()` để quyết định cách xử lý phù hợp.
+`OncePerRequestFilter` helps avoid re-running internal logic during certain reentry/dispatch scenarios; however, it **does not automatically guarantee** that your `doFilterInternal` implementation calls `filterChain.doFilter` only once. Furthermore, Servlet defines dispatcher types such as `REQUEST`, `ASYNC`, and `ERROR`. The class provides `shouldNotFilterAsyncDispatch()` and `shouldNotFilterErrorDispatch()` hooks to decide appropriate handling.
 
-Nếu kiểm thử async/error dispatch, hãy tạo đúng tình huống dispatch và nêu rõ phạm vi “một lần” đang được đo. Hai lời gọi `filter.doFilter(...)` tuần tự trong test không nhất thiết là cùng một lần dispatch; marker nội bộ có thể đã được dọn sau lời gọi thứ nhất.
+When testing async/error dispatches, reproduce the exact dispatch scenario and state clearly which scope "once" is being measured over. Two sequential `filter.doFilter(...)` calls in a test are not necessarily the same dispatch; the internal marker may have been cleared after the first call.
 
-## 5. MockMvc integration: kiểm controller chạy 0 hoặc 1 lần
+## 5. MockMvc integration: checking that the controller runs 0 or 1 time
 
-Unit test về mock chain vẫn cần được bổ sung bằng kiểm thử với handler thật:
+Mock-chain unit tests should still be complemented by tests with a real handler:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -305,9 +305,9 @@ void mockMvcConfirmsStopAndContinue() throws Exception {
 }
 ```
 
-Điều kiện thiếu header **không được gọi controller**; điều kiện hợp lệ làm counter tăng đúng một lần. Tuy nhiên, `MockMvcBuilders.standaloneSetup(...)` với `addFilters(...)` chỉ kiểm tra filter/controller đã lắp trong test, **không chứng minh Spring Security FilterChainProxy đang có mặt**.
+When the header is missing, **the controller must not be invoked**; when valid, the counter increments exactly once. However, `MockMvcBuilders.standaloneSetup(...)` with `addFilters(...)` only tests the filter and controller wired in the test; **it does not prove Spring Security's FilterChainProxy is present**.
 
-Khi cần kiểm bảo vệ HTTP toàn ứng dụng, dùng `@SpringBootTest` + `@AutoConfigureMockMvc(addFilters = true)` và cấu hình SecurityFilterChain thật. Có thể đặt filter ở vị trí rõ ràng:
+When full application HTTP protection must be tested, use `@SpringBootTest` + `@AutoConfigureMockMvc(addFilters = true)` with a real `SecurityFilterChain`. You can place the filter at an explicit position:
 
 ```java
 @Bean
@@ -323,28 +323,28 @@ SecurityFilterChain apiSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Ví dụ trên là cấu hình **Servlet**. Nếu đăng ký cùng một filter làm bean được Servlet container auto-register **và** chèn vào Spring Security chain, hãy kiểm tra nguy cơ bị chạy ở hai tầng hoặc sai vị trí. Khi cần đưa một bean filter chỉ vào security chain, có thể phải vô hiệu hóa registration tại container bằng `FilterRegistrationBean` thích hợp.
+The snippet above is **Servlet** configuration. If you register the same filter as a bean auto-registered by the Servlet container **and** insert it into the Spring Security chain, check for double-execution risks across both layers or misplacement. When a filter bean should only run inside the security chain, you may need to disable container registration via an appropriate `FilterRegistrationBean`.
 
-## 6. Đọc đúng HTTP status và thứ tự filter
+## 6. Interpreting HTTP status codes and filter order accurately
 
-Thiếu `X-Request-Id` trong bài minh họa là **400**, không phải lỗi xác thực. Các nguyên nhân độc lập khác gồm:
+Missing `X-Request-Id` in this illustration yields **400**, not an authentication error. Other independent causes include:
 
-| Nguyên nhân | Phản hồi thường thấy | Tầng chịu trách nhiệm |
+| Cause | Typical response | Responsible layer |
 |---|---|---|
-| Header nghiệp vụ bắt buộc không hợp lệ | 400 | Custom validation filter |
-| Chưa đăng nhập | 401 hoặc redirect tùy entry point | Authentication |
-| Đăng nhập rồi nhưng thiếu quyền | 403 | Authorization |
-| Không có route phù hợp | 404 nếu request đi đến routing | Handler mapping |
-| Downstream ném lỗi chưa xử lý | 500 hoặc error mapping riêng | Exception handling |
-| Vượt giới hạn tốc độ | 429 nếu chính sách quy định | Rate limiter |
+| Required business header invalid | 400 | Custom validation filter |
+| Unauthenticated | 401 or redirect depending on entry point | Authentication |
+| Authenticated but lacking permission | 403 | Authorization |
+| No matching route | 404 if request reaches routing | Handler mapping |
+| Downstream throws unhandled error | 500 or custom error mapping | Exception handling |
+| Rate limit exceeded | 429 if policy defines it | Rate limiter |
 
-Thứ tự filter quyết định nhánh nào được quan sát trước. Một request vừa thiếu header vừa chưa xác thực có thể bị chặn ở **custom filter** hoặc **authentication filter**, tùy cách lắp chain. Vì vậy khi test cơ chế 401/403, hãy cung cấp header hợp lệ; khi test lỗi header, hãy cung cấp một principal đã xác thực nếu chain yêu cầu.
+Filter order decides which branch is observed first. A request missing both the header and authentication can be blocked by the **custom filter** or the **authentication filter**, depending on how the chain is wired. Therefore, when testing 401/403 mechanisms, supply a valid header; when testing header validation errors, supply an authenticated principal if the chain requires one.
 
-Không mặc định rằng ném `AuthenticationException` hoặc `AccessDeniedException` từ **bất kỳ vị trí nào** trong custom filter đều được Spring Security chuyển thành 401/403. `ExceptionTranslationFilter` chỉ xử lý các exception trên nhánh chain nó bao bọc; vị trí filter so với entry point, access-denied handler và exception translation rất quan trọng. Ưu tiên dùng đúng extension point của Spring Security cho xác thực/phân quyền.
+Do not assume that throwing `AuthenticationException` or `AccessDeniedException` from **any position** in a custom filter will automatically be translated by Spring Security into 401/403. `ExceptionTranslationFilter` only handles exceptions within the chain segment it wraps; filter placement relative to the entry point, access-denied handler, and exception translation matters. Prefer Spring Security's dedicated extension points for authentication and authorization.
 
-## 7. Reactive WebFilter: trả publisher của downstream
+## 7. Reactive WebFilter: returning the downstream publisher
 
-Với WebFlux, filter dùng `WebFilter` và trả `Mono<Void>`. Không có Servlet `FilterChain.doFilter`; thay vào đó, `WebFilterChain.filter(exchange)` cung cấp publisher biểu diễn phần xử lý phía sau:
+In WebFlux, filters implement `WebFilter` and return `Mono<Void>`. There is no Servlet `FilterChain.doFilter`; instead, `WebFilterChain.filter(exchange)` returns a publisher representing downstream processing:
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -384,25 +384,25 @@ final class RequiredRequestIdWebFilter implements WebFilter {
 }
 ```
 
-Trong nhánh hợp lệ, **return chính publisher của chain** để WebFlux subscribe, xử lý lỗi và đợi hoàn tất đúng cách. Trong nhánh dừng, `setComplete()` cho biết phản hồi cần được hoàn tất; không gọi `chain.filter(exchange)`.
+On the valid branch, **return the chain's publisher itself** so WebFlux subscribes, handles errors, and awaits completion properly. On the stop branch, `setComplete()` signals that the response should complete; do not call `chain.filter(exchange)`.
 
-Phân biệt hai hành vi:
+Distinguish these two patterns:
 
 ```java
-// ĐÚNG: trả publisher cho WebFlux điều phối.
+// CORRECT: return the publisher for WebFlux to drive.
 return chain.filter(exchange);
 
-// SAI: tạo subscription tách khỏi vòng đời HTTP request.
-// Lỗi, cancellation và hoàn tất không còn theo chuỗi được trả về.
+// WRONG: creates a subscription detached from the HTTP request lifecycle.
+// Errors, cancellation, and completion no longer follow the returned chain.
 chain.filter(exchange).subscribe();
 return Mono.empty();
 ```
 
-Một WebFilter có thể thêm logging bằng `doOnError(...)`/`doFinally(...)` trên publisher chain mà không subscribe thủ công. Nhưng nếu đã gọi `setComplete()` để từ chối, không được gọi tiếp chain trong một nhánh khác.
+A `WebFilter` can add logging via `doOnError(...)`/`doFinally(...)` on the chain publisher without manually subscribing. However, once `setComplete()` is called to reject, never invoke the chain on another branch.
 
-## 8. Unit test WebFilter với Mockito và StepVerifier
+## 8. Unit testing WebFilter with Mockito and StepVerifier
 
-Ví dụ tạo mock exchange mà không khởi động cả WebFlux application:
+Example creating a mock exchange without booting the entire WebFlux application:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -472,11 +472,11 @@ class RequiredRequestIdWebFilterTest {
 }
 ```
 
-Ở test nhánh cho phép, mock chain trả `Mono.empty()`. Không có handler thật, vì vậy test phải tập trung vào **số lần gọi phương thức** và completion; không thể kết luận có controller trả 200 chỉ dựa vào mock này.
+In the allowed-branch test, the mock chain returns `Mono.empty()`. There is no real handler, so the test must focus on **method invocation count** and completion; you cannot conclude a controller returned 200 based on this mock alone.
 
-### Khi downstream trả lỗi
+### When downstream returns an error
 
-Thêm một method trong cùng class:
+Add a method in the same class:
 
 ```java
 @Test
@@ -498,11 +498,11 @@ void downstreamErrorPropagatesWithoutRetrying() {
 }
 ```
 
-Nếu filter bắt lỗi rồi gọi chain lần nữa, assertion số lần gọi hoặc behavior sẽ khác. Không tự nuốt exception của downstream để biến nó thành một response “thành công” khi chưa có hợp đồng xử lý lỗi rõ ràng.
+If the filter catches the error and calls the chain again, the call count assertion or behavior will fail. Do not swallow downstream exceptions to turn them into a "success" response without an explicit error-handling contract.
 
-## 9. Reactive: một lần gọi method vẫn có thể subscribe hai lần
+## 9. Reactive: a single method call can still subscribe twice
 
-Trong Reactor, có một khác biệt rất quan trọng giữa **gọi method** và **subscribe vào publisher**. Một implementation sai có thể trông như sau:
+In Reactor, there is a critical difference between **calling a method** and **subscribing to a publisher**. A buggy implementation might look like this:
 
 ```java
 @Override
@@ -510,23 +510,23 @@ public Mono<Void> filter(
         ServerWebExchange exchange,
         WebFilterChain chain) {
     Mono<Void> downstream = chain.filter(exchange);
-    return downstream.then(downstream); // SAI.
+    return downstream.then(downstream); // WRONG.
 }
 ```
 
-`chain.filter(exchange)` ở đây được gọi **một lần**, nên Mockito `verify(chain, times(1))` vẫn có thể pass. Nhưng publisher `downstream` được đưa vào hai đoạn của pipeline; với cold publisher, nó có thể được **subscribe hai lần**. Một handler có side effect có thể chạy lặp.
+Here `chain.filter(exchange)` is called **once**, so Mockito `verify(chain, times(1))` can still pass. Yet the `downstream` publisher is placed into two stages of the pipeline; with a cold publisher, it can be **subscribed to twice**. A handler with side effects could run repeatedly.
 
-Một sai lầm khác:
+Another mistake:
 
 ```java
-// SAI: Mono<Void> hoàn tất không phát onNext, kể cả khi thành công.
+// WRONG: Mono<Void> completes without emitting onNext, even on success.
 return chain.filter(exchange)
         .switchIfEmpty(chain.filter(exchange));
 ```
 
-`Mono<Void>` thường hoàn tất rỗng theo thiết kế. Do đó, `switchIfEmpty` không thể được dùng để suy ra “downstream chưa thực thi”; nhánh dự phòng có thể khiến chain chạy lại.
+`Mono<Void>` completes empty by design. Therefore, `switchIfEmpty` cannot be used to infer "downstream did not run"; the fallback branch can make the chain run again.
 
-### Test đếm cả phương thức và số lần subscription
+### Testing both method call count and subscription count
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -554,26 +554,26 @@ void downstreamPublisherIsSubscribedExactlyOnce() {
 }
 ```
 
-Hai số đo này kiểm tra **hai tính chất khác nhau**:
+These two measurements check **two different properties**:
 
-- **Method count:** filter gọi `WebFilterChain.filter(exchange)` đúng một lần.
-- **Subscription count:** phần downstream thật sự chạy một lần trong lần xử lý đang được kiểm tra.
+- **Method count:** the filter calls `WebFilterChain.filter(exchange)` exactly once.
+- **Subscription count:** downstream actually executes once during the tested invocation.
 
-Để test có ý nghĩa, chỉ tạo **một subscription** vào kết quả trong ca này. Nếu test tự subscribe hai lần vào cùng cold publisher hoặc sử dụng `retry`/`repeat` theo chủ đích, số lần downstream thực thi có thể tăng lên dù filter không sai. Khi áp dụng `retry` cho một HTTP request có side effect, cần thiết kế tính idempotent và chính sách xử lý lỗi rõ ràng.
+For the test to be meaningful, create only **one subscription** to the result in this case. If the test itself subscribes twice to the same cold publisher or intentionally uses `retry`/`repeat`, downstream executions can increase even when the filter is fine. When applying `retry` to an HTTP request with side effects, design idempotency and an explicit error policy.
 
-### Không lặp downstream từ error handler
+### Do not re-run downstream from an error handler
 
 ```java
-// RỦI RO: downstream đã chạy một phần trước khi phát lỗi.
+// RISKY: downstream already ran partially before signaling an error.
 return chain.filter(exchange)
         .onErrorResume(error -> chain.filter(exchange));
 ```
 
-Đoạn này không phải retry an toàn mặc định. Nếu downstream đã ghi database, gửi sự kiện hoặc commit response, subscribe lại có thể tạo tác dụng phụ lặp. Chỉ retry những thao tác được thiết kế cho phép retry; không dùng lại toàn bộ WebFilterChain như cách xử lý lỗi chung.
+This is not a safe default retry. If downstream already wrote to a database, emitted an event, or committed a response, re-subscribing can produce duplicate side effects. Only retry operations explicitly designed to be retryable; never re-invoke the entire `WebFilterChain` as a generic error handler.
 
-## 10. WebTestClient integration: quan sát handler
+## 10. WebTestClient integration: observing the handler
 
-Unit test đếm method/subscription cần bổ sung bằng test xác minh handler **không chạy** khi filter dừng.
+Unit tests counting methods/subscriptions should be complemented by tests verifying the handler **does not run** when the filter stops the request.
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -619,7 +619,7 @@ void webTestClientConfirmsStopAndContinue() {
 }
 ```
 
-`bindToController(...).webFilter(...)` kiểm controller cùng custom filter trong môi trường mock, **chưa phải** integration test đầy đủ với Spring Security WebFilterChain. Nếu mục tiêu là kiểm filter đã được đặt đúng thứ tự so với authentication/authorization, phải bind `WebTestClient` vào application context có security:
+`bindToController(...).webFilter(...)` tests the controller with the custom filter in a mock environment, **not** yet a full integration test with Spring Security's `WebFilterChain`. If the goal is checking that the filter is positioned properly relative to authentication/authorization, bind `WebTestClient` to an application context that includes security:
 
 ```java
 WebTestClient securedClient = WebTestClient
@@ -629,11 +629,11 @@ WebTestClient securedClient = WebTestClient
         .build();
 ```
 
-`springSecurity()` ở đây là configurer của **Reactive WebTestClient**, không phải configurer của MockMvc. Khi Spring Boot tạo `WebTestClient` đã gắn security, không cần tự dựng thêm một client nếu nó đã đáp ứng phạm vi test.
+`springSecurity()` here is the **Reactive WebTestClient** configurer, not MockMvc's configurer. When Spring Boot already auto-configures a security-enabled `WebTestClient`, there is no need to build another client if it covers your test scope.
 
-### Gắn filter vào SecurityWebFilterChain
+### Adding the filter to SecurityWebFilterChain
 
-Một cấu hình minh họa cho ứng dụng WebFlux:
+Illustrative configuration for a WebFlux application:
 
 ```java
 @Bean
@@ -649,13 +649,13 @@ SecurityWebFilterChain security(ServerHttpSecurity http) {
 }
 ```
 
-Nếu cùng một filter đã là **global WebFilter** và lại được chèn vào Spring Security chain, nó có thể ảnh hưởng request ở hai tầng. Đừng đánh dấu filter mặc định là `@Component` rồi đồng thời thêm chính instance đó ở nhiều nơi mà không kiểm tra cách đăng ký/đặt thứ tự.
+If the same filter is already a **global WebFilter** and is also inserted into the Spring Security chain, it can affect requests at two layers. Do not annotate the filter with `@Component` by default while also adding the same instance in multiple places without checking registration and ordering.
 
-## 11. Phân biệt kiểm thử filter với kiểm thử xác thực
+## 11. Separating filter testing from authentication testing
 
-Giả sử production yêu cầu đăng nhập và có authority `SCOPE_critical.read` cho `/api/critical`. Khi test filter kiểm tra header, cần loại trừ trường hợp request bị chặn ở authentication filter trước khi custom filter chạy.
+Suppose production requires login and authority `SCOPE_critical.read` for `/api/critical`. When testing a header-checking filter, isolate it from requests being rejected at the authentication filter before the custom filter runs.
 
-**Servlet / MockMvc** có thể giả lập user:
+**Servlet / MockMvc** can mock a user:
 
 ```java
 mockMvc.perform(get("/api/critical")
@@ -676,7 +676,7 @@ webTestClient
     .expectStatus().isOk();
 ```
 
-Hai ví dụ này giả định security chain tương ứng đã được áp dụng và route có tồn tại. Nếu rule yêu cầu `SCOPE_critical.read`, `mockUser("alice")` mặc định **không nhất thiết có authority đó**: phải cấp authority phù hợp hoặc dùng JWT mock:
+Both examples assume the corresponding security chain is applied and the route exists. If the rule requires `SCOPE_critical.read`, `mockUser("alice")` by default **does not necessarily carry that authority**: grant the matching authority or use a mocked JWT:
 
 ```java
 webTestClient
@@ -689,78 +689,78 @@ webTestClient
     .expectStatus().isOk();
 ```
 
-`mockJwt()` chỉ chuẩn bị một Authentication giả. Nó không kiểm tra chữ ký/JWKS/issuer của Bearer JWT thật. Tương tự, `oauth2Login()` và `mockOidcLogin()` không tự chạy authorization-code flow hoặc kiểm tra ID token thực.
+`mockJwt()` only prepares a fake `Authentication`. It does not verify the signature/JWKS/issuer of a real Bearer JWT. Similarly, `oauth2Login()` and `mockOidcLogin()` do not run an authorization-code flow or validate a real ID token.
 
-### Ma trận kiểm tra cả hai điều kiện
+### Matrix for testing both conditions
 
-| Authentication | Header | Bằng chứng mong muốn |
+| Authentication | Header | Expected evidence |
 |---|---|---|
-| Hợp lệ, đủ quyền | Có | Filter tiếp tục 1 lần; controller chạy |
-| Hợp lệ, đủ quyền | Không | Filter dừng; controller không chạy |
-| Không xác thực | Có | Authentication/authorization từ chối theo entry point |
-| Đã xác thực, thiếu quyền | Có | Authorization từ chối; không để trả dữ liệu nhạy cảm |
-| Không xác thực | Không | Kết quả phụ thuộc thứ tự filter; cần kiểm nguyên nhân thực |
+| Valid, sufficient permissions | Present | Filter continues once; controller runs |
+| Valid, sufficient permissions | Missing | Filter stops; controller does not run |
+| Unauthenticated | Present | Authentication/authorization rejects per entry point |
+| Authenticated, insufficient permissions | Present | Authorization rejects; no sensitive data leaked |
+| Unauthenticated | Missing | Outcome depends on filter order; verify exact cause |
 
-Nếu test cả authentication và filter trong cùng một ca mà không kiểm soát đầu vào, HTTP status chỉ cho biết **lỗi đầu tiên được quan sát**, không chứng minh điều kiện dừng của filter riêng.
+If you test both authentication and the filter in one case without controlling inputs, the final HTTP status only reveals the **first observed failure**, without proving the filter's own stop condition.
 
-## 12. Các loại lời gọi lại không phải cùng một lỗi
+## 12. Repeat-execution types that are not the same bug
 
-Khi thấy log filter xuất hiện hai lần, cần phân biệt:
+When seeing a filter log appear twice, distinguish between:
 
-| Tình huống | Vì sao có nhiều lần? | Nên kiểm tra |
+| Scenario | Why multiple occurrences? | What to check |
 |---|---|---|
-| `doFilterInternal` gọi `doFilter` hai lần | Bug trong nhánh xử lý Servlet | Mockito verify số lời gọi |
-| Servlet có `ASYNC`/`ERROR` dispatch | Một HTTP lifecycle có thể trải qua dispatch khác nhau | DispatcherType và hook của OncePerRequestFilter |
-| Filter được container và Spring Security cùng đăng ký | Cùng logic nằm ở nhiều chain/vị trí | Filter registrations, thứ tự và pattern |
-| Reactive dùng `downstream.then(downstream)` | Một method call nhưng hai subscriptions | Bộ đếm trong `Mono.defer` |
-| Reactive có `retry/repeat` | Có thể resubscribe theo chính sách | Số subscriptions, side effect idempotent |
-| Test chạy hai request/subscribe hai lần | Hai lượt xử lý độc lập | Tạo fixture/reset counter theo test |
-| Một request qua các reverse proxy/retry ở ngoài ứng dụng | Có thể nhận nhiều HTTP requests thật | Request ID, proxy logs và idempotency |
+| `doFilterInternal` calls `doFilter` twice | Bug in Servlet branching logic | Mockito verify call count |
+| Servlet has `ASYNC`/`ERROR` dispatch | One HTTP lifecycle can undergo different dispatches | `DispatcherType` and `OncePerRequestFilter` hooks |
+| Filter registered in both container and Spring Security | Same logic resides in multiple chains/positions | Filter registrations, order, and URL patterns |
+| Reactive uses `downstream.then(downstream)` | One method call but two subscriptions | Counter inside `Mono.defer` |
+| Reactive uses `retry/repeat` | May resubscribe per policy | Subscription count, idempotent side effects |
+| Test runs two requests / subscribes twice | Two independent executions | Fresh fixtures / reset counter per test |
+| Request retried by external reverse proxies | Server actually receives multiple HTTP requests | Request IDs, proxy logs, and idempotency |
 
-Vì thế, trước khi tuyên bố “filter chạy hai lần”, cần hỏi: đang đếm **request, dispatch, method call, subscription hay handler execution**? Các số đo có thể khác nhau nhưng đều đúng theo đơn vị của chúng.
+Therefore, before declaring "the filter ran twice", ask: are we counting **requests, dispatches, method calls, subscriptions, or handler executions**? Those counts can differ while each remains accurate in its own unit.
 
-## 13. Checklist chẩn đoán một test bị đỏ
+## 13. Checklist for diagnosing a failing test
 
-1. **Kiểm đường dẫn:** filter có thực sự áp dụng cho URL/method này không? `shouldNotFilter` hoặc reactive path matcher có bỏ nhánh không?
-2. **Kiểm điều kiện dừng:** thiếu header/token/quyền gì; điều kiện được tính trước hay sau các filter khác?
-3. **Kiểm dòng điều khiển:** sau `sendError` phải `return`; nhánh hợp lệ không có hai lời gọi `doFilter`.
-4. **Kiểm response:** status, headers, body có đúng contract; filter có ghi sau khi response đã commit không?
-5. **Kiểm chain count:** Mockito `times(1)` hoặc `verifyNoInteractions`, không chỉ `status=200/400`.
-6. **Kiểm subscription Reactive:** dùng `Mono.defer` để đếm thật; không tự gọi `subscribe()` trong WebFilter.
-7. **Kiểm integration:** controller counter chỉ tăng khi được phép; thiếu header không tạo side effect.
-8. **Kiểm filter registration:** container filter, Spring Security filter, WebFilter bean, nhiều security chains và thứ tự.
-9. **Kiểm identity độc lập:** `@WithMockUser`/`mockJwt()` dùng để kiểm policy; muốn JWT/OIDC thật cần decoder/login flow test khác.
-10. **Kiểm async/retry:** xác định có dispatch mới, subscription mới hoặc request mới hay không; đừng quy mọi trường hợp thành gọi chain trùng.
+1. **Check the path:** does the filter actually apply to this URL/method? Did `shouldNotFilter` or a reactive path matcher skip it?
+2. **Check stop conditions:** what header/token/permission is missing; is the condition evaluated before or after other filters?
+3. **Check control flow:** `return` right after `sendError`; valid branches must not contain two `doFilter` calls.
+4. **Check the response:** do status, headers, and body match the contract; is the filter writing after the response was committed?
+5. **Check chain count:** Mockito `times(1)` or `verifyNoInteractions`, not just `status=200/400`.
+6. **Check Reactive subscriptions:** use `Mono.defer` to count actual subscriptions; never call `subscribe()` inside a `WebFilter`.
+7. **Check integration:** controller counter increments only when allowed; missing header produces zero side effects.
+8. **Check filter registration:** container filters, Spring Security filters, global `WebFilter` beans, multiple security chains, and ordering.
+9. **Check identity independently:** `@WithMockUser`/`mockJwt()` test policy; real JWT/OIDC verification requires separate decoder/login flow tests.
+10. **Check async/retry:** determine whether there is a new dispatch, a new subscription, or a new request; do not blame every case on duplicate chain calls.
 
-Một báo cáo lỗi tốt cần ghi rõ:
+A good bug report should clearly record:
 
 ```text
 Path / method       : GET /api/critical
 Input condition     : X-Request-Id missing
 Authentication      : authenticated test principal
 Expected chain calls: 0
-Actual chain calls  : 0 / 1 / 2 (từ Mockito)
+Actual chain calls  : 0 / 1 / 2 (from Mockito)
 HTTP response       : 400
 Controller calls    : 0
-Reactive subscriptions (nếu có): 0
+Reactive subscriptions (if applicable): 0
 Filter registration : security chain / container / global web filter
 ```
 
-Các giá trị trên là mẫu điền khi debug; không tự điền số “actual” từ suy đoán. Không log Bearer token thật, client secret hoặc toàn bộ SecurityContext.
+The values above are a debugging template; never fill in "actual" numbers from guesses. Never log real Bearer tokens, client secrets, or full `SecurityContext` dumps.
 
-## 14. Bài thực hành
+## 14. Practice exercises
 
-Một ứng dụng quản lý hồ sơ có hai route: `GET /api/critical` yêu cầu `X-Request-Id` và quyền `SCOPE_critical.read`; `GET /api/public` không cần header. Filter chỉ chịu trách nhiệm điều kiện header, Spring Security chịu trách nhiệm xác thực/phân quyền.
+A profile management application has two routes: `GET /api/critical` requires `X-Request-Id` and authority `SCOPE_critical.read`; `GET /api/public` does not require the header. The filter handles only the header condition, while Spring Security handles authentication and authorization.
 
-1. Viết `OncePerRequestFilter` xử lý đúng hai nhánh dừng/tiếp tục. Dùng Mockito assert `doFilter` là **1** với header hợp lệ và **0** với header thiếu/trắng.
-2. Kiểm `/api/public` không bị chặn nhầm và vẫn chuyển tiếp **một lần**.
-3. Cho downstream `FilterChain` ném `ServletException`; chứng minh không có lời gọi thứ hai.
-4. Dựng MockMvc controller có `AtomicInteger`; request bị từ chối không làm tăng counter, request hợp lệ làm tăng đúng một.
-5. Viết `WebFilter` tương đương và dùng `StepVerifier` + Mockito cho ba nhánh.
-6. Gắn `Mono.defer(...)` vào mock WebFilterChain; đo **subscription count**. Cố ý viết `downstream.then(downstream)` để quan sát method count = 1 nhưng subscription count = 2.
-7. Tích hợp với security chain thật. Cấp principal đủ quyền, lần lượt thiếu và có header; xác nhận số handler calls. Sau đó giữ header hợp lệ và thử principal thiếu authority để kiểm 403.
-8. Kiểm filter không bị đăng ký hai lần ở Servlet container/Spring Security hoặc global WebFilter/SecurityWebFilterChain.
-9. Thử một request `/api/critical` không xác thực và thiếu header; giải thích status cuối phụ thuộc **thứ tự filter**, và thiết kế test tách hai nguyên nhân.
-10. Nếu sử dụng JWT, hãy phân biệt test `mockJwt()` để xác minh authority với test HTTP Bearer token ký thật để xác minh decoder.
+1. Write a `OncePerRequestFilter` handling both stop and continue branches cleanly. Use Mockito to assert `doFilter` is called **1** time with a valid header and **0** times with a missing/blank header.
+2. Verify `/api/public` is not blocked accidentally and still forwards **once**.
+3. Make the downstream `FilterChain` throw `ServletException`; prove there is no second call.
+4. Build a MockMvc controller with an `AtomicInteger`; rejected requests do not increment the counter, and valid requests increment it by exactly one.
+5. Write an equivalent `WebFilter` and test all three branches with `StepVerifier` + Mockito.
+6. Attach `Mono.defer(...)` to the mock `WebFilterChain`; measure **subscription count**. Intentionally write `downstream.then(downstream)` to observe method count = 1 while subscription count = 2.
+7. Integrate with a real security chain. Supply a principal with sufficient permissions, first without and then with the header; confirm handler call counts. Then keep the valid header and test a principal lacking the authority to verify 403.
+8. Verify the filter is not registered twice across Servlet container / Spring Security or global `WebFilter` / `SecurityWebFilterChain`.
+9. Test an unauthenticated `/api/critical` request missing the header; explain why the final status depends on **filter order**, and design tests isolating the two causes.
+10. If using JWT, distinguish a `mockJwt()` test verifying authorities from a real signed Bearer token HTTP test verifying the decoder.
 
-**Tiêu chí hoàn thành:** Mỗi nhánh có bằng chứng về **điều kiện, chain count, HTTP status và tác dụng downstream**. Ở Servlet kiểm `doFilter`; ở Reactive kiểm cả `WebFilterChain.filter` lẫn **số subscription**. Không dùng riêng HTTP 200/400 để kết luận filter đã tiếp tục hoặc dừng đúng.
+**Completion criteria:** Each branch has evidence for **condition, chain count, HTTP status, and downstream effect**. In Servlet, verify `doFilter`; in Reactive, verify both `WebFilterChain.filter` and **subscription count**. Never rely on HTTP 200/400 alone to conclude that a filter continued or stopped properly.

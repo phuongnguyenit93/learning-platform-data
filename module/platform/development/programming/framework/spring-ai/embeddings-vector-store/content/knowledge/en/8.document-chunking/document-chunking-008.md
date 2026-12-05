@@ -1,167 +1,167 @@
-# Đo ảnh hưởng của kích thước đoạn đến chất lượng, số vector và chi phí
+# Measuring the Impact of Chunk Size on Quality, Vector Count, and Cost
 
-Khi nạp tài liệu vào ứng dụng Spring AI, một tài liệu dài thường được chia thành nhiều đoạn nhỏ (chunk) trước khi tạo embedding và lưu vào VectorStore. Kích thước chunk ảnh hưởng đồng thời đến ba khía cạnh: chất lượng tìm kiếm, số lượng vector cần lưu và chi phí xử lý. Chunk quá nhỏ có thể làm mất ngữ cảnh; chunk quá lớn có thể trộn nhiều chủ đề vào cùng một vector. Thay đổi kích thước cũng làm thay đổi số bản ghi, dung lượng chỉ mục, khối lượng embedding và lượng nội dung được đưa vào context khi truy xuất.
+When ingesting documents into a Spring AI application, a long document is typically split into smaller segments (chunks) before generating embeddings and storing them in a VectorStore. Chunk size simultaneously affects three dimensions: search quality, the number of vectors to store, and processing cost. Chunks that are too small can lose context; chunks that are too large can mix multiple topics into a single vector. Changing chunk size also changes record counts, index footprint, embedding volume, and the amount of content injected into context upon retrieval.
 
-Không có một kích thước chunk tối ưu cho mọi loại dữ liệu. Cách lựa chọn đáng tin cậy là xây dựng tập truy vấn đại diện, thử một số cấu hình có kiểm soát, đo chất lượng retrieval cùng tài nguyên tiêu thụ, rồi chọn cấu hình đáp ứng mục tiêu của ứng dụng.
+There is no single optimal chunk size for every dataset. The reliable way to choose is to build a representative query set, test several controlled configurations, measure retrieval quality alongside resource consumption, and select the configuration that meets your application's goals.
 
-Bài viết trình bày mối quan hệ giữa chunk size, overlap, chất lượng, số vector và chi phí; cách thiết kế benchmark; cách đo trong pipeline Spring AI; và cách đưa quyết định vào vận hành.
+This article covers the relationship between chunk size, overlap, quality, vector count, and cost; how to design a benchmark; how to measure within a Spring AI pipeline; and how to operationalize the decision.
 
-## 1. Kích thước chunk ảnh hưởng đến điều gì?
+## 1. What Does Chunk Size Affect?
 
-Embedding model tạo một vector đại diện cho nội dung đầu vào. VectorStore dùng vector đó để tìm những đoạn tài liệu gần với vector truy vấn theo metric đã cấu hình. Vì vậy, nội dung của mỗi chunk chính là đơn vị mà hệ thống lập chỉ mục và truy xuất.
+An embedding model generates one vector representing its input content. VectorStore uses that vector to find document passages closest to the query vector according to the configured metric. Therefore, each chunk's content is the exact unit the system indexes and retrieves.
 
-Giả sử một tài liệu có các phần:
+Suppose a document contains the following sections:
 
 ~~~text
-Tài liệu: Hướng dẫn triển khai dịch vụ
-  1. Kiến trúc tổng thể
-  2. Cấu hình PostgreSQL
-  3. Cấu hình Spring AI
-  4. Giám sát và xử lý sự cố
+Document: Service Deployment Guide
+  1. Overall Architecture
+  2. PostgreSQL Configuration
+  3. Spring AI Configuration
+  4. Monitoring and Troubleshooting
 ~~~
 
-Nếu chia thành các chunk rất lớn, một chunk có thể chứa cả cấu hình PostgreSQL, Spring AI và hướng dẫn giám sát. Vector được tạo từ toàn bộ đoạn có thể phản ánh nhiều chủ đề cùng lúc. Khi người dùng hỏi riêng về cấu hình Spring AI, đoạn chứa quá nhiều nội dung không liên quan có thể khó được xếp hạng cao.
+If split into very large chunks, a single chunk might contain PostgreSQL configuration, Spring AI configuration, and monitoring instructions together. The vector generated from the whole segment reflects multiple topics at once. When a user asks specifically about Spring AI configuration, a passage packed with unrelated content may struggle to rank highly.
 
-Nếu chia thành các chunk quá nhỏ, một câu hỏi về cấu hình có thể cần thông tin nằm ở nhiều chunk khác nhau. Một chunk chỉ chứa một dòng code hoặc một câu rời rạc có thể không đủ ngữ cảnh để mô hình embedding nhận diện đúng ý nghĩa.
+If split into chunks that are too small, a configuration question might require information scattered across several chunks. A chunk containing only a single line of code or an isolated sentence may lack enough context for the embedding model to capture its meaning accurately.
 
-Có thể xem tác động của kích thước như sau:
+The trade-offs of size can be summarized as follows:
 
-| Kích thước chunk | Tác động có thể xảy ra |
+| Chunk size | Possible effects |
 |---|---|
-| Quá nhỏ | Mất ngữ cảnh, nhiều vector, metadata lặp lại, nhiều kết quả rời rạc |
-| Vừa đủ | Nội dung tập trung, giữ được ý nghĩa cục bộ, cân bằng số vector và chất lượng |
-| Quá lớn | Trộn nhiều chủ đề, vector kém tập trung, kết quả chứa nhiều nội dung thừa, tốn context khi đưa vào mô hình sinh |
+| Too small | Context loss, many vectors, repeated metadata, fragmented results |
+| Well-sized | Focused content, preserved local meaning, balanced vector count and quality |
+| Too large | Blends multiple topics, unfocused vectors, results carry excess content, consumes more context in the generative model |
 
-Đây là xu hướng cần kiểm chứng trên dữ liệu thực tế. Một chunk dài có thể phù hợp với tài liệu giải thích liên tục; một chunk ngắn có thể phù hợp với FAQ hoặc từng bản ghi có cấu trúc.
+These are general trends that must be verified on actual data. A long chunk can suit continuous explanatory prose; a short chunk can suit FAQs or individual structured records.
 
-## 2. Chunk size và overlap
+## 2. Chunk Size and Overlap
 
-### 2.1. Chunk size là gì?
+### 2.1. What Is Chunk Size?
 
-Chunk size là giới hạn kích thước của một đoạn sau khi chia. Có thể đo theo:
+Chunk size is the size limit of a segment after splitting. It can be measured in:
 
-- Token: thường phù hợp khi giới hạn đầu vào của embedding model được tính bằng token.
-- Ký tự: dễ cấu hình nhưng không phản ánh chính xác số token.
-- Câu, đoạn văn hoặc cấu trúc tài liệu: phù hợp khi muốn giữ ranh giới ngữ nghĩa.
-- Số dòng hoặc số phần tử: có thể phù hợp với log, code hoặc dữ liệu có cấu trúc.
+- Tokens: usually best when the embedding model's input limit is defined in tokens.
+- Characters: easy to configure, though it does not accurately reflect token counts.
+- Sentences, paragraphs, or document structures: useful when preserving semantic boundaries.
+- Line counts or item counts: can fit logs, code, or structured data.
 
-Trong hệ thống dùng embedding model, token thường là đơn vị quan trọng vì mỗi model có tokenizer và giới hạn đầu vào riêng. Một đoạn 1.000 ký tự tiếng Việt không nhất thiết có cùng số token với đoạn 1.000 ký tự tiếng Anh hoặc một đoạn code.
+In systems using embedding models, tokens are usually the primary unit because each model has its own tokenizer and input limit. A 1,000-character Vietnamese passage does not necessarily have the same token count as a 1,000-character English passage or a code snippet.
 
-Không nên coi chunk size theo ký tự là tương đương với chunk size theo token. Nếu công cụ chia đoạn dùng ký tự, hãy kiểm tra token count của kết quả bằng tokenizer hoặc cơ chế ước lượng phù hợp với model.
+Never treat character-based chunk size as equivalent to token-based chunk size. If your splitting tool operates on characters, verify the output's token count using a model-compatible tokenizer or estimator.
 
-### 2.2. Overlap là gì?
+### 2.2. What Is Overlap?
 
-Overlap là phần nội dung được lặp lại giữa hai chunk liền kề. Nó giúp giữ ngữ cảnh ở ranh giới chia đoạn.
+Overlap is the portion of content repeated between two adjacent chunks. It helps preserve context across split boundaries.
 
-Ví dụ, chunk size 100 token và overlap 20 token:
+For example, with a 100-token chunk size and 20-token overlap:
 
 ~~~text
-Chunk 1: token   1 ---------------- 100
+Chunk 1: tokens  1 ---------------- 100
 Chunk 2:                         81 ---------------- 180
 Chunk 3:                                           161 ---------------- 260
-                                  <--- 20 token --->
+                                  <--- 20 tokens -->
 ~~~
 
-Nếu chunk size là \(C\), overlap là \(O\), bước dịch chuyển giữa hai chunk gần đúng là:
+If chunk size is \(C\) and overlap is \(O\), the step shift between two chunks is approximately:
 
 \[
 S = C - O
 \]
 
-Trong đó \(S\) là stride. Overlap phải nhỏ hơn chunk size để tạo được tiến triển giữa các đoạn.
+Where \(S\) is the stride. Overlap must be smaller than chunk size to ensure forward progress across chunks.
 
-Overlap có thể giúp truy xuất tốt hơn khi thông tin liên quan nằm sát ranh giới hai đoạn. Tuy nhiên, overlap quá lớn làm lặp nội dung, tăng số token phải embedding, tăng số vector và có thể khiến top-k trả về nhiều đoạn gần trùng nhau.
+Overlap can improve retrieval when relevant details sit right at the boundary between two chunks. However, excessive overlap duplicates content, increases the number of tokens to embed, increases vector count, and can cause top-k results to return near-duplicate passages.
 
-Không nên đặt overlap theo một tỷ lệ cố định cho mọi tài liệu. Tài liệu có ranh giới heading rõ ràng có thể cần overlap thấp; nội dung văn xuôi liên tục hoặc đoạn giải thích dài có thể cần overlap cao hơn. Cần đo và kiểm tra kết quả.
+Do not set a fixed overlap ratio for every document. Documents with crisp heading boundaries may need little overlap; continuous prose or long explanations may need more. Measure and inspect the outputs.
 
-### 2.3. Chunk theo cấu trúc và chunk theo kích thước
+### 2.3. Structure-Based vs. Size-Based Chunking
 
-Chunking theo kích thước chia nội dung khi đạt ngưỡng token hoặc ký tự. Chunking theo cấu trúc ưu tiên các ranh giới như:
+Size-based chunking splits content once a token or character threshold is reached. Structure-based chunking prioritizes boundaries such as:
 
-- Heading và section trong Markdown.
-- Đoạn văn và câu trong tài liệu.
-- Trang, mục hoặc bảng trong PDF.
-- Hàm, class hoặc khối logic trong code.
-- Bản ghi hoặc trường dữ liệu trong JSON.
-- Timestamp hoặc nhóm sự kiện trong log.
+- Headings and sections in Markdown.
+- Paragraphs and sentences in documents.
+- Pages, sections, or tables in PDFs.
+- Functions, classes, or logical blocks in code.
+- Records or fields in JSON.
+- Timestamps or event groups in logs.
 
-Trong thực tế có thể kết hợp hai cách: trước tiên chia theo cấu trúc, sau đó chia tiếp các phần vượt giới hạn token. Cách này thường giữ ngữ cảnh tốt hơn việc cắt văn bản tại một vị trí tùy ý.
+In practice, you can combine both: split by structure first, then further split any sections that exceed the token limit. This usually preserves context far better than cutting text at arbitrary positions.
 
-## 3. Tác động đến chất lượng retrieval
+## 3. Impact on Retrieval Quality
 
-### 3.1. Chunk nhỏ giúp nội dung tập trung
+### 3.1. Small Chunks Keep Content Focused
 
-Khi mỗi chunk chứa một ý chính, embedding thường đại diện cho chủ đề rõ ràng hơn. Điều này có thể giúp truy vấn tìm được đoạn cụ thể thay vì một đoạn lớn chứa nhiều chủ đề.
+When each chunk covers one main idea, its embedding generally represents a clearer topic. This helps queries match specific passages rather than a broad multi-topic block.
 
-Ví dụ, với câu hỏi “Cấu hình dimension của PGvector ở đâu?”, chunk chỉ nói về số chiều vector có thể phù hợp hơn một chunk lớn bao gồm toàn bộ hướng dẫn cài đặt database, kết nối ứng dụng, backup và giám sát.
+For example, for the question “Where is the PGvector dimension configured?”, a chunk covering only vector dimensions may fit much better than a large chunk spanning database installation, application connection setup, backups, and monitoring.
 
-Chunk nhỏ có ích khi:
+Small chunks are helpful when:
 
-- Tài liệu chứa nhiều chủ đề độc lập.
-- Người dùng thường hỏi câu hỏi hẹp.
-- Cần trích dẫn đúng đoạn hoặc vị trí.
-- Muốn lọc và xếp hạng nội dung ở mức chi tiết.
+- Documents cover many independent topics.
+- Users tend to ask narrow, specific questions.
+- Exact passage or location citations are required.
+- Fine-grained filtering and ranking are desired.
 
-Tuy nhiên, nếu chunk nhỏ hơn đơn vị ý nghĩa, nó có thể mất tiêu đề, điều kiện, chủ ngữ hoặc phần giải thích. Ví dụ một chunk chỉ chứa “đặt giá trị này thành 768” mà không giữ tên thuộc tính và ngữ cảnh có thể không hữu ích khi truy xuất.
+However, if a chunk is smaller than a complete unit of meaning, it can lose its heading, conditions, subject, or explanation. For instance, a chunk containing only “set this value to 768” without the property name and context is unhelpful when retrieved.
 
-### 3.2. Chunk lớn giữ được ngữ cảnh rộng
+### 3.2. Large Chunks Preserve Broader Context
 
-Chunk lớn có thể giữ nhiều câu liên quan trong cùng một đơn vị, giúp người đọc hiểu quy trình hoặc lập luận hoàn chỉnh. Nó có ích khi:
+Large chunks keep multiple related sentences in one unit, helping readers follow a complete procedure or argument. They are helpful when:
 
-- Nội dung cần nhiều bước liên tiếp để giải thích.
-- Một khái niệm phụ thuộc mạnh vào phần mô tả trước đó.
-- Câu hỏi thường yêu cầu tổng hợp một section.
-- Tài liệu có nhiều tham chiếu nội bộ cần giữ cùng nhau.
+- Content requires several consecutive steps to explain.
+- A concept relies heavily on prior descriptions.
+- Questions typically ask for a summary of an entire section.
+- Documents contain many cross-references that belong together.
 
-Nhưng chunk lớn cũng có thể chứa nhiều thông tin không liên quan đến câu truy vấn. Vector embedding đại diện cho toàn bộ đoạn; nội dung phụ có thể làm giảm khả năng phân biệt chủ đề chính. Khi được đưa vào context, chunk dài còn tiêu thụ nhiều token hơn.
+Yet large chunks can also carry plenty of content unrelated to the query. Because the embedding vector represents the entire passage, extraneous text can dilute discrimination on the core topic. Once injected into context, long chunks also consume more tokens.
 
-### 3.3. Quan hệ giữa chunk size và top-k
+### 3.3. Relationship Between Chunk Size and top-k
 
-Top-k là số kết quả được lấy từ VectorStore. Kích thước chunk và top-k phải được đánh giá cùng nhau.
+Top-k is the number of results fetched from VectorStore. Chunk size and top-k must be evaluated together.
 
-Ví dụ:
+For example:
 
-- Chunk 200 token, top-k = 5: hệ thống có thể trả khoảng 1.000 token nội dung trước khi tính metadata và prompt.
-- Chunk 800 token, top-k = 5: lượng nội dung có thể lên đến khoảng 4.000 token.
+- 200-token chunks, top-k = 5: the system returns roughly 1,000 tokens of content before metadata and prompt framing.
+- 800-token chunks, top-k = 5: the content volume can reach roughly 4,000 tokens.
 
-Đây chỉ là phép nhân minh họa; chunk cuối, bộ lọc, độ dài thực tế và cách dựng context có thể làm tổng khác đi.
+This is only illustrative multiplication; trailing chunks, filters, actual lengths, and context assembly can change the real total.
 
-Nếu tăng chunk size mà giữ top-k, context có thể lớn hơn và chứa nhiều thông tin phụ. Nếu giảm chunk size mà giữ top-k, context ngắn hơn nhưng có thể thiếu những đoạn bổ sung cần thiết. Vì vậy, khi đánh giá chất lượng, cần đo cả độ đúng của kết quả và mức độ hữu ích của context cuối cùng.
+If you increase chunk size while holding top-k constant, context grows and may pull in extraneous information. If you shrink chunk size while holding top-k constant, context shrinks and may omit necessary supporting passages. Therefore, evaluate both result accuracy and final context usefulness.
 
-Có thể thử hai chiến lược:
+You can test two strategies:
 
-1. Giữ top-k cố định để so sánh chất lượng ranking ở cùng số kết quả.
-2. Giữ ngân sách context token cố định để so sánh lượng bằng chứng hữu ích trong cùng ngân sách.
+1. Hold top-k fixed to compare ranking quality at the same result count.
+2. Hold the context token budget fixed to compare how much useful evidence fits within the same budget.
 
-Hai phép thử trả lời hai câu hỏi khác nhau. Không nên chỉ dùng một cách rồi kết luận toàn diện.
+These two experiments answer different questions. Do not rely on only one to draw sweeping conclusions.
 
-### 3.4. Chunk nhỏ có thể làm tăng kết quả trùng lặp
+### 3.4. Small Chunks Can Increase Duplicate Results
 
-Khi các chunk có overlap lớn hoặc cùng nằm trong một đoạn văn liên tục, top-k có thể chứa nhiều chunk gần giống nhau. Điều này làm giảm độ đa dạng của kết quả và chiếm chỗ của các đoạn khác.
+When chunks have substantial overlap or come from the same continuous paragraph, top-k may fill up with very similar chunks. This lowers result diversity and crowds out other relevant passages.
 
-Có thể xử lý bằng cách:
+Mitigations include:
 
-- Giảm overlap nếu nội dung vẫn giữ được ngữ cảnh.
-- Gom hoặc khử trùng lặp các kết quả cùng tài liệu và cùng vùng nội dung.
-- Áp dụng giới hạn số chunk trên mỗi tài liệu.
-- Dùng reranker hoặc thuật toán chọn context đa dạng.
-- Truy xuất theo chunk nhưng mở rộng sang các chunk lân cận khi cần thêm ngữ cảnh.
+- Reducing overlap if context remains intact.
+- Merging or deduplicating results from the same document and overlapping region.
+- Capping the number of chunks returned per document.
+- Using a reranker or diversity-aware context selection algorithm.
+- Retrieving focused chunks and expanding to neighboring chunks only when extra context is needed.
 
-Cần đo hiệu quả của từng biện pháp; không nên mặc định tăng top-k sẽ giải quyết được trùng lặp.
+Measure the effect of each mitigation; never assume simply raising top-k solves duplication.
 
-## 4. Tác động đến số lượng vector
+## 4. Impact on Vector Count
 
-Mỗi chunk thường trở thành một đơn vị được embedding và lưu trong vector store. Vì vậy, chunk size càng nhỏ thì số chunk và số vector thường càng lớn.
+Each chunk typically becomes one unit embedded and stored in the vector store. Thus, smaller chunk sizes generally produce more chunks and more vectors.
 
-### 4.1. Ước lượng số chunk
+### 4.1. Estimating Chunk Count
 
-Giả sử một tài liệu có \(L\) token, chunk size \(C\) và overlap \(O\), với \(0 \le O < C\). Khi tài liệu đủ dài và dùng cửa sổ trượt đều, số chunk có thể ước lượng:
+Suppose a document has \(L\) tokens, chunk size \(C\), and overlap \(O\), with \(0 \le O < C\). When the document is sufficiently long and uses a uniform sliding window, chunk count can be estimated as:
 
 \[
 N \approx \left\lceil \frac{L-O}{C-O} \right\rceil
 \]
 
-Công thức này là gần đúng cho một tài liệu dài. Với nhiều tài liệu, cần tính riêng từng tài liệu vì ranh giới không nên nối xuyên qua hai tài liệu độc lập:
+This formula approximates a single long document. Across multiple documents, calculate per document because chunk boundaries should not span independent documents:
 
 \[
 N_{\text{total}} \approx
@@ -169,89 +169,89 @@ N_{\text{total}} \approx
 \max\left(1,\left\lceil\frac{L_i-O}{C-O}\right\rceil\right)
 \]
 
-Trong đó \(L_i\) là số token của tài liệu thứ \(i\). Kết quả thực tế còn phụ thuộc splitter, cách xử lý đoạn cuối, ranh giới câu/heading và các phần quá ngắn bị loại bỏ hoặc gộp lại.
+Where \(L_i\) is the token count of the \(i\)-th document. Actual counts also depend on the splitter, trailing segments, sentence/heading boundaries, and very short segments dropped or merged.
 
-Khi không có overlap, ước lượng đơn giản là:
+With no overlap, the simple estimate is:
 
 \[
 N \approx \left\lceil\frac{L}{C}\right\rceil
 \]
 
-Do đó, giảm chunk size từ 800 xuống 400 token có thể làm số vector tăng xấp xỉ gấp đôi nếu các điều kiện khác không đổi.
+Consequently, reducing chunk size from 800 to 400 tokens roughly doubles the vector count if all else remains equal.
 
-### 4.2. Ví dụ so sánh
+### 4.2. Comparison Example
 
-Giả sử corpus có tổng cộng 10 triệu token, tạm bỏ qua ranh giới giữa các tài liệu và phần dư cuối:
+Assume a corpus totaling 10 million tokens, ignoring document boundaries and trailing remainders:
 
-| Chunk size | Overlap | Stride | Số vector ước tính |
+| Chunk size | Overlap | Stride | Estimated vector count |
 |---:|---:|---:|---:|
-| 256 | 32 | 224 | Khoảng 44.643 |
-| 512 | 64 | 448 | Khoảng 22.322 |
-| 1.024 | 128 | 896 | Khoảng 11.161 |
+| 256 | 32 | 224 | Approx. 44,643 |
+| 512 | 64 | 448 | Approx. 22,322 |
+| 1,024 | 128 | 896 | Approx. 11,161 |
 
-Ví dụ cho thấy khi chunk size tăng gấp đôi và overlap giữ cùng tỷ lệ, số vector xấp xỉ giảm một nửa. Đây là ước lượng minh họa, không phải số đo từ một VectorStore cụ thể.
+This example shows that doubling chunk size while keeping the overlap ratio constant roughly halves the vector count. These are illustrative estimates, not measurements from a specific VectorStore.
 
-### 4.3. Dung lượng vector thô
+### 4.3. Raw Vector Storage
 
-Nếu mỗi vector có \(d\) chiều và mỗi thành phần chiếm \(b\) byte, dung lượng vector thô gần đúng là:
+If each vector has \(d\) dimensions and each component takes \(b\) bytes, approximate raw vector storage is:
 
 \[
 M_{\text{vectors}} = N \times d \times b
 \]
 
-Với vector float32, \(b=4\) byte. Ví dụ một vector 1.536 chiều chiếm khoảng 6.144 byte cho phần giá trị số. Nếu có 100.000 vector cùng kích thước, dữ liệu vector thô xấp xỉ 614,4 MB theo đơn vị thập phân.
+For float32 vectors, \(b=4\) bytes. For instance, a 1,536-dimensional vector takes roughly 6,144 bytes for numeric values alone. With 100,000 vectors of that size, raw vector data is approximately 614.4 MB (decimal).
 
-Đây chưa phải tổng dung lượng database. Hệ thống còn cần lưu:
+This is not the total database footprint. The system must also store:
 
-- Nội dung chunk.
-- Metadata và ID.
-- Chỉ mục vector.
-- Chỉ mục lọc metadata.
-- Bản ghi quản lý tài liệu và trạng thái ingest.
-- WAL, bản sao, backup và phần overhead của database.
+- Chunk text content.
+- Metadata and IDs.
+- Vector indexes.
+- Metadata filter indexes.
+- Document management records and ingestion state.
+- WAL, replicas, backups, and database overhead.
 
-Vì vậy, dung lượng thực tế phải được đo trên backend và cấu hình index đang dùng.
+Actual storage must therefore be measured on your target backend and index configuration.
 
-### 4.4. Chi phí metadata và index
+### 4.4. Metadata and Index Overhead
 
-Mỗi vector thường đi kèm metadata. Nếu chunk rất nhỏ, số bản ghi tăng và các trường metadata như source, documentId, page, section, tenant hoặc version cũng được lưu lặp lại nhiều lần.
+Every vector typically carries metadata. When chunks are very small, record counts rise and fields such as source, documentId, page, section, tenant, or version are stored repeatedly.
 
-Số lượng bản ghi tăng có thể làm tăng:
+Higher record counts can increase:
 
-- Kích thước bảng dữ liệu.
-- Kích thước chỉ mục vector.
-- Kích thước chỉ mục metadata.
-- Chi phí vacuum, maintenance và backup.
-- Thời gian đồng bộ hoặc xóa tài liệu cũ.
+- Data table size.
+- Vector index size.
+- Metadata index size.
+- Vacuum, maintenance, and backup costs.
+- Sync or stale-document deletion time.
 
-Nếu metadata chứa một JSON lớn, phần chi phí lặp lại có thể đáng kể. Nên giữ metadata cần thiết cho truy xuất và truy vết; các thông tin ít dùng có thể được lưu ở bảng quản lý tài liệu riêng và tham chiếu bằng ID.
+If metadata holds a large JSON payload, duplication overhead can become substantial. Keep only metadata needed for retrieval and traceability; less frequently used details can live in a separate document management table referenced by ID.
 
-## 5. Tác động đến chi phí embedding và ingestion
+## 5. Impact on Embedding and Ingestion Cost
 
-### 5.1. Token đầu vào được embedding
+### 5.1. Embedded Input Tokens
 
-Giả sử tổng corpus có \(T\) token. Nếu không có overlap và toàn bộ nội dung được xử lý đúng một lần, tổng lượng token embedding gần bằng \(T\), bất kể chia thành nhiều chunk nhỏ hay ít chunk lớn. Tuy nhiên, thực tế có overlap, phần dư, nội dung bị loại bỏ hoặc thêm prefix/task instruction.
+Suppose the corpus contains \(T\) tokens in total. Without overlap and with every passage processed once, total embedded tokens are close to \(T\), regardless of whether you produce many small chunks or fewer large chunks. In practice, however, overlap, trailing padding, filtered content, or prefixes/task instructions affect the total.
 
-Với chunk size \(C\) và overlap \(O\), số token được gửi để embedding có thể ước lượng gần đúng:
+With chunk size \(C\) and overlap \(O\), the number of tokens sent for embedding can be approximated as:
 
 \[
 T_{\text{embed}} \approx N \times C
 \]
 
-Đây là ước lượng theo cửa sổ đầy đủ; chunk cuối thường ngắn hơn. Khi bỏ qua ranh giới tài liệu, tỷ lệ token lặp do overlap xấp xỉ:
+This assumes full windows; trailing chunks are typically shorter. Ignoring document boundaries, the token duplication ratio from overlap is roughly:
 
 \[
 R_{\text{overlap}} \approx \frac{C}{C-O}
 = \frac{1}{1-r}
 \]
 
-Trong đó \(r=O/C\) là tỷ lệ overlap. Nếu overlap bằng 10% chunk size, lượng token được xử lý có thể tăng khoảng 11,1% so với nội dung không lặp, trước khi tính overhead khác.
+Where \(r=O/C\) is the overlap ratio. If overlap is 10% of chunk size, processed token volume grows by roughly 11.1% compared to non-overlapping text, before accounting for other overhead.
 
-Điều quan trọng là **giảm chunk size tự nó không nhất thiết làm tăng tổng token tính phí theo cùng tỷ lệ với số vector**. Nếu tổng nội dung và overlap không đổi, lượng token embedding có thể gần như tương đương. Số vector tăng làm tăng overhead request, metadata, index và thao tác lưu trữ; overlap mới trực tiếp làm nội dung được gửi lặp lại.
+Crucially, **reducing chunk size alone does not necessarily increase billable tokens proportionally to vector count**. If total content and overlap remain constant, total embedding tokens stay nearly the same. Higher vector counts increase request overhead, metadata, indexes, and storage operations; overlap is what directly causes content to be sent multiple times.
 
-### 5.2. Ước lượng chi phí API
+### 5.2. Estimating API Cost
 
-Nếu provider tính phí theo token đầu vào:
+If the provider bills per input token:
 
 \[
 C_{\text{embedding}} =
@@ -259,324 +259,324 @@ C_{\text{embedding}} =
 \times P_{\text{million}}
 \]
 
-Trong đó:
+Where:
 
-- \(T_{\text{embed}}\): tổng token thực tế gửi đến model.
-- \(P_{\text{million}}\): giá cho một triệu token theo đơn vị tiền tệ và bảng giá đang áp dụng.
-- \(C_{\text{embedding}}\): chi phí tạo embedding.
+- \(T_{\text{embed}}\): total actual tokens sent to the model.
+- \(P_{\text{million}}\): price per million tokens in the applicable currency and pricing tier.
+- \(C_{\text{embedding}}\): embedding generation cost.
 
-Nếu provider tính phí theo request, thời gian xử lý hoặc hình thức khác, cần thay công thức bằng mô hình tính phí thực tế. Hãy lấy usage từ response hoặc billing report để hiệu chỉnh ước lượng.
+If the provider charges per request, processing time, or another model, substitute the actual billing formula. Use usage fields from responses or billing reports to calibrate estimates.
 
-### 5.3. Overhead request và batch
+### 5.3. Request and Batching Overhead
 
-Với chunk nhỏ, số input riêng lẻ tăng. Nếu mỗi chunk được gửi bằng một request, overhead mạng, xác thực và request có thể tăng đáng kể. Batch embedding cho phép gom nhiều chunk trong một request hoặc một job, giảm overhead request và cải thiện throughput.
+With smaller chunks, the number of individual inputs rises. Sending each chunk in a separate request can significantly increase network, authentication, and request overhead. Batch embedding packs multiple chunks into a single request or job, lowering request overhead and improving throughput.
 
-Khi dùng batch, vẫn phải kiểm tra:
+When batching, still check:
 
-- Giới hạn số input mỗi batch.
-- Giới hạn tổng token và payload.
-- Rate limit và concurrency.
-- Timeout và kích thước response.
-- Cách retry một phần tử hoặc một batch lỗi.
-- Khả năng lưu checkpoint để tránh tạo lại embedding đã thành công.
+- Maximum inputs per batch.
+- Total token and payload limits per request.
+- Rate limits and concurrency limits.
+- Timeouts and response sizes.
+- Retry handling for a single failed item or failed batch.
+- Checkpointing to avoid re-embedding items that already succeeded.
 
-Batch không làm giảm số vector cần lưu và cũng không loại bỏ token overlap. Nó chủ yếu giúp giảm overhead giao tiếp và tận dụng tốt năng lực xử lý của provider.
+Batching does not reduce stored vector count or eliminate overlap tokens. It primarily lowers communication overhead and utilizes provider throughput better.
 
-### 5.4. Chi phí query-time
+### 5.4. Query-Time Cost
 
-Mỗi truy vấn thường cần một query embedding. Nếu model, prompt và cách tạo query không đổi, số token của query embedding không phụ thuộc trực tiếp vào chunk size của corpus.
+Each query typically requires one query embedding. If the model, prompt, and query formulation stay unchanged, query embedding token count does not depend directly on corpus chunk size.
 
-Tuy nhiên, chunk size ảnh hưởng gián tiếp đến chi phí query:
+However, chunk size indirectly affects query-time cost:
 
-- Nhiều vector hơn có thể làm chỉ mục lớn hơn và tăng chi phí tìm kiếm.
-- Chunk lớn có thể đưa nhiều token thừa vào context.
-- Chunk nhỏ có thể cần truy xuất nhiều kết quả hoặc mở rộng sang chunk lân cận.
-- Reranker có thể phải xử lý nhiều candidate hơn.
-- Việc khử trùng lặp và dựng context có thể tốn thêm tài nguyên.
+- More vectors can enlarge indexes and increase search work.
+- Large chunks can pull more extraneous tokens into context.
+- Small chunks may require fetching more results or expanding to neighboring chunks.
+- A reranker may need to score more candidates.
+- Deduplication and context assembly may consume additional resources.
 
-Do đó, cần tách chi phí tạo query embedding khỏi chi phí tìm kiếm, rerank và sinh câu trả lời.
+Separate query embedding cost from search, reranking, and answer generation costs.
 
-## 6. Tác động đến độ trễ và hiệu năng VectorStore
+## 6. Impact on Latency and VectorStore Performance
 
-### 6.1. Ingestion latency
+### 6.1. Ingestion Latency
 
-Số chunk tăng thường kéo theo nhiều thao tác embedding và ghi vector hơn. Nếu dùng batch, thời gian tổng thể có thể không tăng tuyến tính theo số chunk, nhưng số lượng bản ghi vẫn phải được tạo và lưu.
+More chunks usually mean more embedding operations and vector writes. With batching, overall duration may not grow linearly with chunk count, yet every record still has to be generated and stored.
 
-Đo riêng:
+Measure separately:
 
-- Thời gian đọc và trích xuất tài liệu.
-- Thời gian chia chunk.
-- Thời gian tạo embedding.
-- Thời gian ghi vào VectorStore.
-- Thời gian tạo hoặc cập nhật index.
-- Tổng thời gian hoàn thành một batch ingest.
+- Document reading and extraction time.
+- Chunk splitting time.
+- Embedding generation time.
+- VectorStore write time.
+- Index build or update time.
+- End-to-end time for an ingestion batch.
 
-Nên ghi nhận cả throughput, ví dụ số chunk hoặc token xử lý mỗi giây, và p95 thời gian xử lý của một tài liệu.
+Record throughput as well—such as chunks or tokens processed per second—alongside p95 processing time per document.
 
-### 6.2. Search latency
+### 6.2. Search Latency
 
-Với số vector tăng, vector database phải quản lý tập điểm lớn hơn. Chỉ mục ANN, cấu hình tìm kiếm, bộ nhớ và phần cứng quyết định mức độ ảnh hưởng thực tế. Không thể kết luận độ trễ tăng theo một tỷ lệ cố định chỉ từ số vector.
+As vector count grows, the vector database must manage a larger point set. ANN indexes, search parameters, memory, and hardware determine the real impact. You cannot assume latency scales by a fixed ratio solely from vector count.
 
-Cần đo:
+Measure:
 
-- Latency p50, p95 và p99 của truy vấn.
-- Thời gian áp dụng metadata filter.
-- Số candidate được xét.
-- Số kết quả thực sự trả về.
-- CPU, memory, I/O và cache hit của database.
-- Hành vi ở tải đồng thời và tải đỉnh.
+- Query p50, p95, and p99 latency.
+- Time spent applying metadata filters.
+- Number of candidates inspected.
+- Number of results actually returned.
+- Database CPU, memory, I/O, and cache hit rate.
+- Behavior under concurrent and peak load.
 
-Nếu VectorStore hỗ trợ approximate nearest neighbor (ANN), các tham số index/search như mức recall mục tiêu, số candidate hoặc cấu hình graph có thể ảnh hưởng đến chất lượng và latency. Khi so sánh chunk size, giữ cấu hình index tương đương hoặc ghi rõ thay đổi để không quy kết nhầm tác động.
+If VectorStore uses approximate nearest neighbor (ANN) search, index/search parameters such as target recall, candidate count, or graph settings affect both quality and latency. When comparing chunk sizes, keep index settings equivalent or document any changes so effects are not misattributed.
 
-### 6.3. Context assembly latency
+### 6.3. Context Assembly Latency
 
-Sau khi VectorStore trả về top-k, ứng dụng có thể cần lấy các chunk lân cận, khử trùng lặp, rerank hoặc ghép context. Chunk size ảnh hưởng đến số đoạn và lượng token cần xử lý trong bước này.
+After VectorStore returns top-k, the application may fetch neighboring chunks, deduplicate, rerank, or assemble context. Chunk size affects how many passages and tokens flow through this step.
 
-Ví dụ, chunk nhỏ có thể cần lấy thêm chunk trước/sau để tái tạo một phần nội dung liền mạch. Chunk lớn có thể ít cần mở rộng hơn nhưng mang nhiều nội dung không liên quan. Đo cả thời gian retrieval và thời gian chuẩn bị context để đánh giá đúng trải nghiệm cuối.
+For instance, small chunks may require fetching preceding/following chunks to reconstruct continuous prose. Large chunks may need less expansion while carrying more irrelevant text. Measure both retrieval time and context-assembly time to capture the end-to-end user experience.
 
-## 7. Thiết kế benchmark chunk size có kiểm soát
+## 7. Designing a Controlled Chunk Size Benchmark
 
-Muốn biết chunk size nào phù hợp, cần một thử nghiệm có thể lặp lại. Không nên thay chunk size, embedding model, metric và top-k cùng lúc rồi so sánh kết quả.
+To know which chunk size fits best, you need a repeatable experiment. Never change chunk size, embedding model, similarity metric, and top-k all at once and then compare results.
 
-### 7.1. Chuẩn bị corpus đại diện
+### 7.1. Preparing a Representative Corpus
 
-Corpus nên phản ánh dữ liệu thực tế:
+The corpus should mirror real data:
 
-- Tài liệu ngắn và dài.
-- Tài liệu có heading, bảng, code block và danh sách.
-- Nội dung tiếng Việt, tiếng Anh và trộn ngôn ngữ.
-- Tài liệu có cấu trúc và văn bản tự do.
-- Tài liệu mới, cũ và có nhiều phiên bản.
-- Những trường hợp có nội dung lặp hoặc boilerplate.
+- Short and long documents.
+- Documents with headings, tables, code blocks, and lists.
+- Vietnamese, English, and mixed-language content.
+- Structured documents and free-form prose.
+- New, old, and multi-version documents.
+- Cases containing repeated sections or boilerplate.
 
-Nên cố định snapshot corpus trong suốt một vòng benchmark. Ghi lại số tài liệu, tổng token sau extraction, định dạng, ngôn ngữ và phiên bản nguồn.
+Freeze a corpus snapshot for the duration of a benchmark round. Record document count, total post-extraction tokens, formats, languages, and source versions.
 
-### 7.2. Chuẩn bị tập query và relevance judgments
+### 7.2. Preparing Queries and Relevance Judgments
 
-Tạo các câu hỏi đại diện cho nhu cầu người dùng và xác định trước những tài liệu hoặc vùng nội dung có liên quan.
+Create questions representing real user needs and identify relevant documents or content spans beforehand.
 
-Ví dụ:
+Example:
 
-| Query | Nội dung cần tìm | Nhóm |
+| Query | Target Content | Category |
 |---|---|---|
-| “Làm sao cấu hình PGvector?” | Phần cấu hình database và vector store | Khái niệm |
-| “Vì sao dimension không khớp?” | Phần ràng buộc số chiều | Xử lý lỗi |
-| “TokenTextSplitter chia đoạn như thế nào?” | Phần mô tả splitter và tham số | API |
-| “Tìm ví dụ Java tạo embedding” | Đoạn code EmbeddingModel | Code |
-| “Khi nào cần overlap?” | Phần giải thích ranh giới chunk | Thiết kế |
+| “How do I configure PGvector?” | Database and vector store configuration section | Concepts |
+| “Why do dimensions mismatch?” | Vector dimensionality constraints section | Troubleshooting |
+| “How does TokenTextSplitter split text?” | Splitter description and parameters section | API |
+| “Find a Java example for generating embeddings” | EmbeddingModel code snippet | Code |
+| “When is overlap needed?” | Chunk boundary explanation section | Design |
 
-Nhãn liên quan nên gắn với tài liệu hoặc vùng nội dung gốc, sau đó ánh xạ sang các chunk của từng cấu hình. Nếu gán nhãn trực tiếp một danh sách chunk chỉ dành cho một kích thước, kết quả có thể thiên lệch về cấu hình đó.
+Relevance labels should be tied to source documents or original content spans, then mapped onto each configuration's chunks. Labeling a chunk list built for only one chunk size biases results toward that configuration.
 
-Nên chia tập query thành nhóm dễ, trung bình và khó; có query dùng từ đồng nghĩa, query chứa tên API, query đa ngôn ngữ và query cần tổng hợp nhiều đoạn. Nếu có thể, tách query đánh giá khỏi query dùng để tinh chỉnh cấu hình.
+Split queries into easy, medium, and hard groups, including synonym queries, API-name queries, multilingual queries, and multi-passage synthesis queries. Whenever possible, keep evaluation queries separate from queries used for tuning.
 
-### 7.3. Chọn các cấu hình cần thử
+### 7.3. Selecting Configurations to Test
 
-Bắt đầu với một số kích thước có khoảng cách đủ rõ để quan sát xu hướng, ví dụ:
+Start with sizes spaced far enough apart to reveal clear trends, for example:
 
-- 128 hoặc 256 token.
-- 384 hoặc 512 token.
-- 768 token.
-- 1.024 token.
+- 128 or 256 tokens.
+- 384 or 512 tokens.
+- 768 tokens.
+- 1,024 tokens.
 
-Các con số này chỉ là dải thử nghiệm minh họa. Giới hạn thực tế phải căn cứ vào embedding model, cấu trúc tài liệu, tokenizer và yêu cầu ứng dụng.
+These numbers are only an illustrative test range. Actual limits must respect your embedding model, document structure, tokenizer, and application requirements.
 
-Thử overlap theo một số mức, chẳng hạn 0%, 10% và 20%, nhưng cần giới hạn số tổ hợp để benchmark có thể quản lý được. Có thể chạy hai giai đoạn: chọn chunk size trước với overlap cố định, sau đó tinh chỉnh overlap quanh cấu hình tốt nhất.
+Test overlap at several levels, such as 0%, 10%, and 20%, while limiting combinations so the benchmark remains manageable. You can run in two phases: select chunk size first with fixed overlap, then fine-tune overlap around the best configuration.
 
-Với tài liệu có cấu trúc, nên thêm một phương án chunk theo heading/paragraph làm baseline. Kích thước token không phải tiêu chí duy nhất quyết định ranh giới tốt.
+For structured documents, include a heading/paragraph-based chunking option as a baseline. Token size is not the only factor defining good boundaries.
 
-### 7.4. Giữ các yếu tố khác cố định
+### 7.4. Holding Other Factors Constant
 
-Trong một phép so sánh chunk size, giữ nguyên:
+Within a chunk size comparison, keep constant:
 
-- Corpus và phiên bản nguồn.
-- Reader và quy tắc extraction.
-- Preprocessing và chuẩn hóa văn bản.
-- Embedding model, model version và dimension.
-- Query/document prefix hoặc task type.
-- Metric similarity và cấu hình VectorStore.
-- Metadata và filter.
-- Bộ query, relevance judgments và top-k.
-- Reranker và cách dựng context.
-- Điều kiện phần cứng và tải đo.
+- Corpus and source versions.
+- Reader and extraction rules.
+- Text preprocessing and normalization.
+- Embedding model, model version, and dimensions.
+- Query/document prefixes or task types.
+- Similarity metric and VectorStore configuration.
+- Metadata and filters.
+- Query set, relevance judgments, and top-k.
+- Reranker and context assembly logic.
+- Hardware environment and test load.
 
-Nếu cần thay đổi một yếu tố khác, hãy tạo một thí nghiệm riêng hoặc ghi nhận rõ đây là benchmark nhiều biến.
+If another factor must change, run a separate experiment or explicitly document it as a multi-variable benchmark.
 
-### 7.5. Chạy ingestion cho từng cấu hình
+### 7.5. Running Ingestion for Each Configuration
 
-Mỗi cấu hình chunk size nên tạo một chỉ mục riêng hoặc một namespace/collection tách biệt. Không ghi các vector của nhiều cấu hình vào cùng chỉ mục mà không có metadata và quy tắc phân biệt rõ.
+Each chunk size configuration should write to a separate index or isolated namespace/collection. Never mix vectors from multiple configurations in the same index without strict metadata and isolation rules.
 
-Với mỗi lần chạy, ghi nhận:
+For each run, record:
 
-- Chunk size và overlap.
-- Số tài liệu nguồn.
-- Số chunk được tạo.
-- Tổng token của các chunk sau khi chia.
-- Số chunk bị loại do quá ngắn hoặc rỗng.
-- Số vector được tạo thành công.
-- Số lỗi và số lần retry.
-- Thời gian ingest.
-- Chi phí embedding.
-- Dung lượng dữ liệu và index sau khi hoàn tất.
+- Chunk size and overlap.
+- Source document count.
+- Number of chunks created.
+- Total tokens across chunks after splitting.
+- Chunks dropped for being empty or too short.
+- Vectors successfully generated.
+- Errors and retries.
+- Ingestion duration.
+- Embedding cost.
+- Final data and index storage size.
 
-### 7.6. Chạy query và lưu kết quả
+### 7.6. Running Queries and Logging Results
 
-Chạy cùng tập query trên từng chỉ mục. Lưu kết quả theo query ID, cấu hình chunk, document/chunk ID, score hoặc distance, thứ hạng và thời gian.
+Run the exact same query set against each index. Log results by query ID, chunk configuration, document/chunk ID, score or distance, rank, and latency.
 
-Không nên chỉ lưu điểm trung bình. Cần giữ các trường hợp sai để có thể đọc lại và tìm nguyên nhân.
+Do not store only average scores. Retain failure cases so you can inspect them and diagnose root causes.
 
-## 8. Chỉ số đánh giá chất lượng
+## 8. Quality Evaluation Metrics
 
 ### 8.1. Recall@k
 
-Recall@k đo tỷ lệ các mục liên quan được tìm thấy trong k kết quả đầu:
+Recall@k measures the fraction of relevant items found within the top k results:
 
 \[
 Recall@k =
-\frac{\text{Số mục liên quan xuất hiện trong top-k}}
-{\text{Tổng số mục liên quan đã gán nhãn}}
+\frac{\text{Number of relevant items in top-k}}
+{\text{Total number of labeled relevant items}}
 \]
 
-Recall cao cho biết hệ thống ít bỏ sót nội dung cần tìm. Với chunking, cần xác định đơn vị đánh giá là tài liệu, vùng nội dung hay chunk. Một cấu hình chia tài liệu thành nhiều chunk có thể làm số chunk liên quan thay đổi, vì vậy nên ánh xạ kết quả về vùng hoặc tài liệu gốc để so sánh công bằng.
+High recall indicates the system rarely misses required content. For chunking, decide whether the evaluation unit is the document, content span, or chunk. Since a configuration that splits finely changes the count of relevant chunks, map results back to source spans or documents for fair comparison.
 
 ### 8.2. Precision@k
 
-Precision@k đo tỷ lệ kết quả trong top-k thực sự liên quan:
+Precision@k measures the fraction of top-k results that are actually relevant:
 
 \[
 Precision@k =
-\frac{\text{Số mục liên quan trong top-k}}{k}
+\frac{\text{Number of relevant items in top-k}}{k}
 \]
 
-Precision giúp phát hiện cấu hình trả về nhiều chunk nhiễu. Chunk nhỏ có thể tăng khả năng lấy đúng đoạn nhưng cũng tạo nhiều đoạn gần nhau; chunk lớn có thể chứa thông tin liên quan nhưng mang theo nhiều nội dung thừa.
+Precision helps spot configurations returning noisy chunks. Small chunks may pinpoint relevant snippets yet also return many adjacent fragments; large chunks may capture relevant info while dragging in irrelevant text.
 
-### 8.3. MRR và nDCG
+### 8.3. MRR and nDCG
 
-- **MRR (Mean Reciprocal Rank):** đánh giá vị trí của kết quả liên quan đầu tiên. Chỉ số cao hơn nghĩa là kết quả hữu ích xuất hiện sớm hơn.
-- **nDCG@k:** đánh giá chất lượng thứ hạng và có thể tính đến nhiều mức độ liên quan. Chỉ số này hữu ích khi một đoạn trả lời trực tiếp còn đoạn khác chỉ cung cấp ngữ cảnh bổ sung.
+- **MRR (Mean Reciprocal Rank):** evaluates the position of the first relevant result. Higher values mean helpful results appear higher up.
+- **nDCG@k:** evaluates ranking quality while accounting for graded relevance levels. This is useful when one passage answers directly while another provides supporting context.
 
-Nên chọn chỉ số phù hợp với trải nghiệm sản phẩm. Nếu người dùng thường mở kết quả đầu tiên, MRR có thể hữu ích. Nếu ứng dụng ghép nhiều chunk vào context, Recall@k và nDCG@k có thể quan trọng hơn.
+Pick metrics aligned with the product experience. If users typically open the first result, MRR is informative. If the application packs multiple chunks into context, Recall@k and nDCG@k may matter more.
 
-### 8.4. Context precision và context recall
+### 8.4. Context Precision and Context Recall
 
-Trong RAG, không chỉ thứ hạng của từng chunk quan trọng. Cần xem context cuối cùng có đủ bằng chứng và có ít nội dung thừa hay không.
+In RAG, individual chunk rankings are not all that matter. Check whether the final assembled context provides sufficient evidence with minimal noise.
 
-Có thể đánh giá:
+You can evaluate:
 
-- Context recall: context được chọn có chứa các phần bằng chứng cần thiết không?
-- Context precision: bao nhiêu phần của context thực sự liên quan?
-- Context coverage: context có bao phủ đủ các khía cạnh cần trả lời không?
-- Redundancy: có nhiều chunk lặp cùng một nội dung không?
+- Context recall: does the selected context contain all necessary pieces of evidence?
+- Context precision: how much of the context is genuinely relevant?
+- Context coverage: does the context cover all aspects needed to answer?
+- Redundancy: are multiple chunks repeating the same text?
 
-Các chỉ số này có thể được đánh giá bằng nhãn thủ công hoặc công cụ đánh giá phù hợp. Cần kiểm tra mẫu kết quả để tránh phụ thuộc hoàn toàn vào một điểm tự động.
+These metrics can be measured using human annotations or suitable evaluation tools. Inspect result samples rather than relying blindly on a single automated score.
 
-### 8.5. Chất lượng câu trả lời cuối cùng
+### 8.5. Final Answer Quality
 
-Nếu pipeline dùng RAG, nên đo thêm kết quả sinh:
+For RAG pipelines, also measure generated outputs:
 
-- Câu trả lời có đúng và đầy đủ không?
-- Các khẳng định có được hỗ trợ bởi context không?
-- Có trích dẫn đúng tài liệu và vị trí không?
-- Có bỏ qua điều kiện hoặc phiên bản quan trọng không?
-- Khi không có bằng chứng, hệ thống có biết từ chối suy đoán không?
+- Is the answer accurate and complete?
+- Are claims grounded in the retrieved context?
+- Are source documents and locations cited accurately?
+- Were important conditions or version constraints preserved?
+- When evidence is absent, does the system refuse to guess?
 
-Một chunk size có retrieval metric tốt chưa chắc tạo câu trả lời tốt hơn nếu context quá dài, trùng lặp hoặc thiếu liên kết giữa các đoạn.
+A chunk size with strong retrieval metrics may not produce better answers if context becomes overly long, redundant, or disconnected across passages.
 
-## 9. Đo số vector, dung lượng và chi phí
+## 9. Measuring Vector Count, Storage, and Cost
 
-Chất lượng retrieval phải được đặt cạnh tài nguyên cần thiết để đạt được chất lượng đó.
+Retrieval quality must be weighed alongside the resources required to achieve it.
 
-### 9.1. Các số liệu cần thu thập
+### 9.1. Metrics to Collect
 
-| Nhóm | Số liệu |
+| Category | Metrics |
 |---|---|
-| Chunking | Số chunk, độ dài trung bình, p50/p95 token mỗi chunk |
-| Embedding | Số vector thành công, tổng token gửi, số request, retry |
-| Storage | Dung lượng bảng, metadata, vector và index |
-| Ingestion | Thời gian chia đoạn, embedding, ghi database, throughput |
-| Retrieval | p50/p95/p99 latency, số candidate, top-k |
-| Context | Tổng token context, số chunk trùng lặp, số chunk lân cận được mở rộng |
-| Cost | Chi phí embedding, database, lưu trữ và vận hành |
+| Chunking | Chunk count, mean length, p50/p95 tokens per chunk |
+| Embedding | Successful vectors, total tokens sent, requests, retries |
+| Storage | Table size, metadata size, vector size, and index size |
+| Ingestion | Splitting time, embedding time, DB write time, throughput |
+| Retrieval | p50/p95/p99 latency, candidate count, top-k |
+| Context | Total context tokens, duplicate chunks, expanded neighbor chunks |
+| Cost | Embedding, database, storage, and operational costs |
 
-Độ dài trung bình không đủ để mô tả phân bố. Nên đo thêm p50 và p95 để biết có nhiều chunk quá ngắn hoặc một số chunk quá lớn hay không.
+Mean length alone cannot describe a distribution. Measure p50 and p95 as well to see if many chunks are overly short or a few are overly long.
 
-### 9.2. Chi phí trên một đơn vị hữu ích
+### 9.2. Cost per Useful Unit
 
-Ngoài tổng chi phí, có thể tính:
+In addition to total cost, you can compute:
 
 \[
 C_{\text{per useful result}} =
 \frac{C_{\text{total}}}
-{\text{Số query đạt tiêu chí chất lượng}}
+{\text{Number of queries meeting quality criteria}}
 \]
 
-Hoặc:
+Or:
 
 \[
 C_{\text{per useful document}} =
 \frac{C_{\text{total}}}
-{\text{Số tài liệu được truy xuất đúng}}
+{\text{Number of correctly retrieved documents}}
 \]
 
-Các tỷ lệ này chỉ có ý nghĩa khi định nghĩa rõ “đạt chất lượng” và dùng cùng một tập query. Chúng giúp so sánh cấu hình có chi phí khác nhau nhưng mang lại giá trị retrieval khác nhau.
+These ratios are meaningful only when “meeting quality criteria” is clearly defined and the same query set is used. They help compare configurations that have different costs and deliver different retrieval value.
 
-### 9.3. Tách chi phí một lần và chi phí định kỳ
+### 9.3. Separating One-Time and Recurring Costs
 
-Chi phí lập chỉ mục ban đầu khác với chi phí vận hành hằng ngày:
+Initial indexing cost differs from day-to-day operational cost:
 
-- Ingestion ban đầu: đọc, chia chunk, tạo embedding và ghi vector.
-- Ingestion tăng dần: xử lý tài liệu mới hoặc thay đổi.
-- Query: tạo query embedding, tìm kiếm, rerank và dựng context.
-- Reindex: tạo lại vector khi thay model, chunking hoặc cấu hình.
-- Database: lưu trữ, index, backup, replication và bảo trì.
+- Initial ingestion: reading, chunking, embedding, and writing vectors.
+- Incremental ingestion: processing new or updated documents.
+- Querying: generating query embeddings, searching, reranking, and assembling context.
+- Re-indexing: regenerating vectors when changing models, chunking, or settings.
+- Database: storage, indexes, backups, replication, and maintenance.
 
-Nếu cấu hình chunk nhỏ hơn làm số vector tăng gấp đôi, chi phí database có thể tăng đáng kể dù tổng token embedding gần như không đổi. Ngược lại, cấu hình chunk lớn có thể giảm số vector nhưng làm context query dài hơn. Cần tính tổng chi phí theo tải dự kiến.
+If a smaller chunk configuration doubles vector count, database costs can rise substantially even if total embedding tokens barely change. Conversely, larger chunks reduce vector count while lengthening query context. Model total cost against expected traffic.
 
-## 10. Ví dụ thực nghiệm cho ứng dụng Spring AI
+## 10. Experimental Example for a Spring AI Application
 
-Giả sử hệ thống lưu tài liệu hướng dẫn Java, Spring AI và PostgreSQL. Tập query gồm câu hỏi về khái niệm, lỗi cấu hình, ví dụ code và truy vấn tiếng Việt có chứa tên API tiếng Anh.
+Suppose a system stores documentation for Java, Spring AI, and PostgreSQL. The query set covers conceptual questions, configuration errors, code examples, and Vietnamese queries containing English API names.
 
-Nhóm phát triển thử ba cấu hình:
+The team tests three configurations:
 
-| Cấu hình | Chunk size | Overlap |
+| Config | Chunk size | Overlap |
 |---|---:|---:|
-| A | 256 token | 32 token |
-| B | 512 token | 64 token |
-| C | 1.024 token | 128 token |
+| A | 256 tokens | 32 tokens |
+| B | 512 tokens | 64 tokens |
+| C | 1,024 tokens | 128 tokens |
 
-Với mỗi cấu hình:
+For each configuration:
 
-1. Dùng cùng DocumentReader và cùng corpus.
-2. Chia chunk và giữ metadata nguồn.
-3. Tạo embedding bằng cùng một model và cùng cấu hình.
-4. Lưu vào collection riêng.
-5. Chạy cùng bộ query và cùng metric.
-6. Ghi Recall@5, Precision@5, MRR, context token, số vector, dung lượng và latency.
-7. Đọc lại các query thất bại để tìm nguyên nhân.
+1. Use the same DocumentReader and corpus.
+2. Split chunks while preserving source metadata.
+3. Generate embeddings with the same model and settings.
+4. Store in separate collections.
+5. Run the same query set and metrics.
+6. Record Recall@5, Precision@5, MRR, context tokens, vector count, storage footprint, and latency.
+7. Inspect failed queries to diagnose root causes.
 
-Một bảng kết quả có thể được thiết kế như sau. Các ô là nơi điền số đo thực tế, không phải kết quả giả định:
+A results table can be structured as below. Cells are placeholders for real measurements, not fabricated numbers:
 
-| Chỉ số | A: 256/32 | B: 512/64 | C: 1.024/128 |
+| Metric | A: 256/32 | B: 512/64 | C: 1,024/128 |
 |---|---:|---:|---:|
-| Số vector | Đo thực tế | Đo thực tế | Đo thực tế |
-| Tổng token embedding | Đo thực tế | Đo thực tế | Đo thực tế |
-| Dung lượng index | Đo thực tế | Đo thực tế | Đo thực tế |
-| Recall@5 | Đo thực tế | Đo thực tế | Đo thực tế |
-| Precision@5 | Đo thực tế | Đo thực tế | Đo thực tế |
-| MRR | Đo thực tế | Đo thực tế | Đo thực tế |
-| Context token/query | Đo thực tế | Đo thực tế | Đo thực tế |
-| Ingestion time | Đo thực tế | Đo thực tế | Đo thực tế |
-| Search p95 | Đo thực tế | Đo thực tế | Đo thực tế |
-| Cost/query | Tính theo tải | Tính theo tải | Tính theo tải |
+| Vector count | Measured | Measured | Measured |
+| Total embedding tokens | Measured | Measured | Measured |
+| Index size | Measured | Measured | Measured |
+| Recall@5 | Measured | Measured | Measured |
+| Precision@5 | Measured | Measured | Measured |
+| MRR | Measured | Measured | Measured |
+| Context tokens/query | Measured | Measured | Measured |
+| Ingestion time | Measured | Measured | Measured |
+| Search p95 | Measured | Measured | Measured |
+| Cost/query | Computed by load | Computed by load | Computed by load |
 
-Giả sử cấu hình A có nhiều vector hơn nhưng Recall@5 không tăng đáng kể, trong khi database và search p95 tốn kém hơn. Khi đó A có thể không đáng chọn. Nếu cấu hình C có ít vector hơn nhưng Precision@5 thấp vì chunk trộn nhiều chủ đề, cấu hình B có thể là điểm cân bằng tốt hơn.
+Suppose configuration A produces many more vectors without meaningfully improving Recall@5, while increasing database and p95 search costs; A may not be worthwhile. If configuration C produces fewer vectors yet suffers low Precision@5 because chunks blend multiple topics, configuration B may offer a better balance.
 
-Đây chỉ là cách diễn giải kết quả. Quyết định thực tế phải dựa trên số đo của corpus và tải production, không dựa trên giả định rằng cấu hình B luôn tốt nhất.
+This illustrates how to interpret results. Actual decisions must rest on measurements from your own corpus and production load, not an assumption that B is always best.
 
-## 11. Áp dụng với Spring AI
+## 11. Applying This in Spring AI
 
-Spring AI cung cấp các thành phần để tách bước đọc tài liệu, biến đổi/chia đoạn, tạo embedding và lưu trữ.
+Spring AI provides components to separate document reading, transformation/splitting, embedding generation, and storage.
 
-Một luồng đơn giản có thể được mô tả:
+A simple flow can be written as:
 
 ~~~java
 List<Document> extractedDocuments = documentReader.read();
@@ -591,15 +591,15 @@ TokenTextSplitter splitter = TokenTextSplitter.builder()
 
 List<Document> chunks = splitter.apply(extractedDocuments);
 
-// Ghi các chunk vào VectorStore đã cấu hình EmbeddingModel.
+// Write chunks to a VectorStore configured with an EmbeddingModel.
 vectorStore.add(chunks);
 ~~~
 
-Ví dụ minh họa cách đặt giới hạn chunk size bằng TokenTextSplitter. Tên phương thức, package và builder option cần đối chiếu với phiên bản Spring AI đang dùng. Không phải mọi splitter đều có tham số overlap; nếu cần overlap, hãy dùng splitter hỗ trợ overlap hoặc triển khai chiến lược chia đoạn phù hợp, sau đó kiểm tra ranh giới và metadata.
+This example shows how to set chunk size limits with TokenTextSplitter. Verify exact method names, packages, and builder options against your Spring AI version. Not every splitter includes an overlap parameter; if overlap is required, use a splitter that supports overlap or implement an appropriate splitting strategy, then validate boundaries and metadata.
 
-### 11.1. Ghi metadata cho mỗi chunk
+### 11.1. Recording Metadata on Each Chunk
 
-Mỗi chunk nên giữ các thông tin giúp truy vết về tài liệu gốc:
+Each chunk should carry information tracing it back to the source document:
 
 ~~~text
 documentId = "guide-001"
@@ -611,116 +611,115 @@ splitter   = "token-v1"
 version    = "2026-01"
 ~~~
 
-Không phải mọi metadata đều cần lưu trong VectorStore. Chỉ giữ những trường phục vụ filter, citation, deduplication hoặc quản lý dữ liệu. Thông tin benchmark chi tiết có thể lưu trong hệ thống theo dõi ingestion riêng.
+Not all metadata needs to reside in VectorStore. Keep only fields serving filtering, citation, deduplication, or data management. Detailed benchmark telemetry can live in a separate ingestion tracking system.
 
-### 11.2. Quản lý nhiều phiên bản chunking
+### 11.2. Managing Multiple Chunking Versions
 
-Khi thay chunk size hoặc splitter, nên coi đó là một phiên bản pipeline mới. Có thể tạo collection mới hoặc dùng namespace/index riêng để so sánh và chuyển đổi.
+When changing chunk size or splitter logic, treat it as a new pipeline version. Create a new collection or separate namespace/index for comparison and rollout.
 
-Không nên trộn các chunk được tạo theo quy tắc khác nhau vào một tập dữ liệu mà không có versioning. Nếu tài liệu cũ và mới cùng tồn tại, retrieval có thể trả về các đoạn có ranh giới và mức độ trùng lặp khác nhau.
+Never mix chunks created under different rules in the same dataset without versioning. If old and new records coexist, retrieval can return passages with inconsistent boundaries and overlap levels.
 
-Một quy trình an toàn:
+A safe rollout process:
 
-1. Lưu cấu hình chunking hiện tại.
-2. Tạo chỉ mục thử nghiệm với cấu hình mới.
-3. Chạy benchmark và kiểm tra dung lượng.
-4. So sánh chất lượng cùng độ trễ.
-5. Chuyển traffic khi đạt tiêu chí.
-6. Giữ chỉ mục cũ trong thời gian rollback.
-7. Xóa chỉ mục cũ theo chính sách lưu giữ sau khi chuyển đổi hoàn tất.
+1. Preserve the current chunking configuration.
+2. Build a candidate index with the new configuration.
+3. Run benchmarks and check storage footprints.
+4. Compare retrieval quality alongside latency.
+5. Shift traffic once criteria are met.
+6. Retain the old index during a rollback window.
+7. Delete the old index per retention policy after cutover completes.
 
-## 12. Chọn chunk size theo loại tài liệu
+## 12. Choosing Chunk Size by Document Type
 
-Không nên áp dụng một kích thước duy nhất nếu corpus có nhiều loại nội dung khác nhau.
+Avoid forcing a single size if your corpus contains diverse content types.
 
-| Loại dữ liệu | Cách chia phù hợp để thử |
+| Data Type | Splitting Approach to Test |
 |---|---|
-| FAQ | Mỗi câu hỏi và câu trả lời thành một đơn vị |
-| Markdown kỹ thuật | Ưu tiên heading, section và code block; chia tiếp phần quá dài |
-| PDF hướng dẫn | Giữ page/section metadata, chia theo đoạn và tiêu đề |
-| Code | Chia theo class, method hoặc block logic |
-| Log | Chia theo request, transaction, trace hoặc khoảng thời gian |
-| JSON records | Mỗi object hoặc nhóm trường có ý nghĩa thành một Document |
-| Bài viết dài | Chia theo heading và paragraph, sau đó giới hạn token |
+| FAQs | One question-and-answer pair per unit |
+| Technical Markdown | Prioritize headings, sections, and code blocks; further split oversized sections |
+| PDF guides | Preserve page/section metadata; split by paragraphs and headings |
+| Code | Split by class, method, or logical block |
+| Logs | Split by request, transaction, trace, or time window |
+| JSON records | One object or meaningful field group per Document |
+| Long articles | Split by headings and paragraphs, then enforce token caps |
 
-Với code, việc chia giữa một method hoặc tách comment khỏi đoạn code có thể làm mất ý nghĩa. Với bảng, cần giữ header và các hàng liên quan cùng nhau. Với log, cần giữ correlation ID và timestamp để có thể truy vết.
+For code, splitting mid-method or separating comments from code can destroy meaning. For tables, keep headers and related rows together. For logs, preserve correlation IDs and timestamps for traceability.
 
-Một hệ thống có thể dùng nhiều splitter theo loại dữ liệu. Điều quan trọng là mỗi chiến lược phải có version, được benchmark và tạo ra metadata nhất quán.
+A system can route different document types to different splitters. What matters is that each strategy is versioned, benchmarked, and emits consistent metadata.
 
-## 13. Các lỗi thường gặp khi tối ưu chunk size
+## 13. Common Pitfalls When Optimizing Chunk Size
 
-### 13.1. Chọn chunk size theo cảm tính
+### 13.1. Choosing Chunk Size by Intuition
 
-Một con số thường dùng trong ví dụ hoặc bài viết không nhất thiết phù hợp với corpus hiện tại. Hãy dùng số liệu truy xuất và chi phí để lựa chọn.
+Numbers commonly cited in tutorials or articles do not necessarily fit your corpus. Let retrieval metrics and cost measurements guide your choice.
 
-### 13.2. Chỉ đo số vector
+### 13.2. Measuring Only Vector Count
 
-Số vector ít hơn không đồng nghĩa hệ thống tốt hơn. Nếu Recall giảm hoặc context chứa nhiều nội dung không liên quan, chi phí ở bước sinh có thể tăng hoặc chất lượng câu trả lời giảm.
+Fewer vectors does not automatically mean a better system. If Recall drops or context contains noisy irrelevant text, downstream generation cost can rise or answer quality can degrade.
 
-### 13.3. Chỉ đo chất lượng retrieval
+### 13.3. Measuring Only Retrieval Quality
 
-Một cấu hình có Recall cao nhưng số vector và index quá lớn có thể vượt ngân sách. Cần đưa storage, ingestion, latency và chi phí query vào cùng báo cáo.
+A configuration with high Recall whose vector and index footprint blows past budget is not viable. Include storage, ingestion, latency, and query cost in the same report.
 
-### 13.4. Tăng overlap để chữa mọi lỗi mất ngữ cảnh
+### 13.4. Increasing Overlap to Fix Every Context Loss Issue
 
-Overlap có thể giữ nội dung ở ranh giới nhưng cũng làm tăng dữ liệu trùng lặp. Nếu vấn đề nằm ở cách chia heading hoặc cấu trúc tài liệu, tăng overlap có thể không giải quyết đúng nguyên nhân.
+Overlap preserves boundary text but increases duplicated data. If the root problem lies in heading or structural splitting, raising overlap may fail to address the real cause.
 
-### 13.5. Đánh giá trên chunk labels cố định
+### 13.5. Evaluating Against Fixed Chunk Labels
 
-Khi thay chunk size, ranh giới và số lượng chunk thay đổi. Nếu dùng danh sách chunk liên quan được gán nhãn cho cấu hình cũ, cấu hình mới có thể bị đánh giá sai. Nên gán nhãn theo tài liệu hoặc vùng nội dung gốc rồi ánh xạ lại cho từng cấu hình.
+When chunk size changes, chunk boundaries and counts change. Reusing relevant chunk labels created for an old configuration biases evaluation against new ones. Label relevance on source documents or content spans and map them to each configuration.
 
-### 13.6. Thay nhiều tham số cùng lúc
+### 13.6. Changing Multiple Parameters at Once
 
-Thay chunk size, overlap, embedding model, metric và top-k cùng một lần khiến khó biết yếu tố nào tạo ra khác biệt. Hãy thay đổi có kiểm soát và lưu cấu hình từng lần chạy.
+Changing chunk size, overlap, embedding model, metric, and top-k simultaneously makes it impossible to isolate which factor caused a difference. Vary parameters systematically and record each run's configuration.
 
-### 13.7. Không tính chi phí reindex
+### 13.7. Ignoring Re-Indexing Cost
 
-Khi thay chunk size, thường phải chia lại tài liệu, tạo lại embedding và ghi lại vector. Với corpus lớn, đây là chi phí đáng kể. Hãy tính thời gian, tài nguyên và khả năng rollback trước khi thay đổi production.
+Changing chunk size usually requires re-splitting documents, re-generating embeddings, and re-writing vectors. On large corpora, this cost is substantial. Estimate time, resources, and rollback strategy before changing production.
 
-## 14. Quy trình chọn cấu hình đưa vào production
+## 14. Workflow for Promoting a Configuration to Production
 
-Có thể áp dụng quy trình sau:
+Follow this workflow:
 
-1. **Xác định ngưỡng bắt buộc:** chất lượng retrieval tối thiểu, p95 tối đa, dung lượng và ngân sách.
-2. **Chọn baseline:** ghi lại chunk size, overlap, splitter, embedding model, metric và top-k hiện tại.
-3. **Tạo tập đánh giá:** corpus cố định, query đại diện và relevance judgments theo vùng nội dung.
-4. **Thử một số cấu hình:** thay chunk size trước, sau đó tinh chỉnh overlap.
-5. **Đo đồng thời:** retrieval metrics, số vector, tổng token embedding, dung lượng index, ingestion throughput, search latency và context token.
-6. **Phân tích lỗi:** xem các query thất bại và phân loại nguyên nhân.
-7. **Chọn phương án cân bằng:** đáp ứng ngưỡng chất lượng và vận hành với tổng chi phí phù hợp.
-8. **Triển khai chỉ mục mới:** tạo song song, kiểm thử, chuyển traffic và giữ phương án rollback.
-9. **Theo dõi sau triển khai:** đo chất lượng, độ trễ, chi phí và mức độ trùng lặp theo thời gian.
+1. **Define mandatory thresholds:** minimum retrieval quality, maximum p95 latency, storage cap, and budget.
+2. **Establish a baseline:** record current chunk size, overlap, splitter, embedding model, metric, and top-k.
+3. **Build an evaluation suite:** fixed corpus, representative queries, and span-based relevance judgments.
+4. **Test candidate configurations:** vary chunk size first, then tune overlap.
+5. **Measure holistically:** retrieval metrics, vector count, total embedding tokens, index footprint, ingestion throughput, search latency, and context tokens.
+6. **Analyze errors:** inspect failed queries and classify root causes.
+7. **Pick a balanced configuration:** meets quality and operational thresholds at an acceptable total cost.
+8. **Deploy the new index:** build in parallel, validate, shift traffic, and keep a rollback path.
+9. **Monitor post-deployment:** track quality, latency, cost, and duplication over time.
 
-Nếu hai cấu hình có chất lượng gần tương đương, nên ưu tiên cấu hình có chi phí và độ phức tạp vận hành thấp hơn. Nếu một cấu hình đắt hơn nhưng cải thiện đáng kể khả năng tìm thấy bằng chứng quan trọng, cần xem giá trị cải thiện đó có xứng đáng với ngân sách hay không.
+If two configurations deliver nearly identical quality, prefer the one with lower cost and lower operational complexity. If a costlier configuration significantly improves retrieval of critical evidence, evaluate whether that improvement justifies the budget.
 
-## 15. Checklist đánh giá chunk size
+## 15. Chunk Size Evaluation Checklist
 
-- [ ] Đã xác định tokenizer và giới hạn input của embedding model.
-- [ ] Đã đo tổng token corpus sau extraction và preprocessing.
-- [ ] Đã thử nhiều chunk size có khoảng cách đủ rõ.
-- [ ] Đã thử overlap ở mức phù hợp và đo lượng token lặp.
-- [ ] Đã giữ các yếu tố khác cố định trong benchmark.
-- [ ] Query và relevance judgments đại diện cho nhu cầu thật.
-- [ ] Nhãn liên quan được gắn theo tài liệu/vùng nội dung để so sánh được giữa các cách chia.
-- [ ] Đã đo Recall@k, Precision@k, MRR hoặc nDCG.
-- [ ] Đã kiểm tra context precision, context recall và độ trùng lặp.
-- [ ] Đã đo số vector, dung lượng bảng và index.
-- [ ] Đã đo token embedding, số request, retry và chi phí ingest.
-- [ ] Đã đo ingestion throughput và search latency p50/p95/p99.
-- [ ] Đã tính chi phí query-time và context assembly.
-- [ ] Đã giữ metadata nguồn và version của splitter.
-- [ ] Đã đánh giá chi phí reindex và phương án rollback.
+- [ ] Identified the embedding model's tokenizer and input limit.
+- [ ] Measured total corpus tokens after extraction and preprocessing.
+- [ ] Tested multiple well-spaced chunk sizes.
+- [ ] Tested appropriate overlap levels and measured repeated tokens.
+- [ ] Held all other variables constant during benchmarking.
+- [ ] Queries and relevance judgments reflect real user needs.
+- [ ] Relevance labels are anchored to documents/spans for fair cross-config comparison.
+- [ ] Measured Recall@k, Precision@k, MRR, or nDCG.
+- [ ] Checked context precision, context recall, and duplication.
+- [ ] Measured vector count, table footprint, and index footprint.
+- [ ] Measured embedding tokens, request counts, retries, and ingestion cost.
+- [ ] Measured ingestion throughput and p50/p95/p99 search latency.
+- [ ] Calculated query-time and context-assembly costs.
+- [ ] Preserved source metadata and splitter version.
+- [ ] Evaluated re-indexing cost and rollback plan.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- Chunk size quyết định độ lớn của đơn vị được embedding và truy xuất; không có một giá trị tối ưu cho mọi corpus.
-- Chunk nhỏ có thể làm nội dung tập trung và truy xuất chính xác hơn, nhưng tăng số vector, metadata và index.
-- Chunk lớn có thể giữ ngữ cảnh rộng và giảm số vector, nhưng dễ trộn nhiều chủ đề và làm context dài.
-- Overlap giữ ngữ cảnh ở ranh giới nhưng làm tăng token lặp, số vector và kết quả gần trùng nhau.
-- Số vector có thể ước lượng từ tổng token, chunk size và overlap; dung lượng vector thô phụ thuộc thêm dimension và kiểu số.
-- Chi phí embedding theo token chủ yếu phụ thuộc tổng token được gửi, trong đó overlap và prefix làm tăng khối lượng; số vector còn ảnh hưởng đến request overhead và chi phí database.
-- Đánh giá chất lượng bằng tập query có nhãn, đồng thời đo Recall@k, Precision@k, MRR/nDCG và chất lượng context.
-- Khi so sánh, giữ cố định model, corpus, preprocessing, metric, filter và điều kiện tải.
-- Trong Spring AI, dùng splitter phù hợp như TokenTextSplitter, giữ metadata nguồn và version cấu hình chunking.
-- Chọn cấu hình dựa trên chất lượng retrieval, số vector, dung lượng, chi phí, độ trễ và khả năng vận hành; benchmark trên dữ liệu thực trước khi áp dụng production.
-
+- Chunk size determines the granularity of units embedded and retrieved; no single value is optimal for every corpus.
+- Smaller chunks make content more focused and retrieval more precise, but increase vector, metadata, and index counts.
+- Larger chunks preserve broader context and reduce vector count, but risk blending topics and lengthening context.
+- Overlap preserves boundary context at the expense of repeated tokens, more vectors, and near-duplicate results.
+- Vector count can be estimated from total tokens, chunk size, and overlap; raw vector storage additionally depends on dimensions and numeric precision.
+- Token-based embedding cost depends primarily on total tokens sent, where overlap and prefixes increase volume; vector count also drives request overhead and database costs.
+- Evaluate quality with a labeled query set while measuring Recall@k, Precision@k, MRR/nDCG, and context quality.
+- Hold model, corpus, preprocessing, metric, filters, and load conditions fixed when comparing configurations.
+- In Spring AI, use an appropriate splitter such as TokenTextSplitter while preserving source metadata and chunking configuration version.
+- Choose configurations based on retrieval quality, vector count, storage, cost, latency, and operability; benchmark on real data before deploying to production.

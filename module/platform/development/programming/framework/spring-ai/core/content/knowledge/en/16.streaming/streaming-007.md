@@ -1,32 +1,32 @@
-# Lan truyền lỗi xảy ra trước và sau khi bắt đầu gửi phản hồi
+# Propagating Errors Before and After Starting the Response
 
-Trong một endpoint streaming, lỗi có thể xuất hiện khi xây dựng prompt, khi gọi provider, sau khi model đã phát một vài chunk hoặc khi client ngắt kết nối. Cách xử lý phụ thuộc vào thời điểm lỗi xảy ra trong vòng đời HTTP response.
+In a streaming endpoint, errors can occur while building the prompt, calling the provider, after the model has emitted several chunks, or when the client disconnects. How you handle them depends on when the error occurs in the HTTP response lifecycle.
 
-Điểm phân chia quan trọng là thời điểm response được **commit**. Trước khi commit, server còn có thể chọn HTTP status và trả một error response thông thường. Sau khi response đã commit, status và header đã được gửi; server không thể đổi chúng thành `4xx` hoặc `5xx`. Nếu dùng Server-Sent Events (SSE), ứng dụng có thể phát một event lỗi theo giao thức rồi kết thúc luồng. Nếu kết nối đã hỏng hoặc client đã ngắt, server có thể không gửi được event đó.
+The critical dividing point is when the response is **committed**. Before commit, the server can still choose an HTTP status and return a standard error response. After the response is committed, the status and headers have already been sent; the server cannot change them to `4xx` or `5xx`. If using Server-Sent Events (SSE), the application can emit a protocol-defined error event and terminate the stream. If the connection is already broken or the client has disconnected, the server may not be able to send that event.
 
-Spring AI trả kết quả streaming qua Reactor `Flux`. Lỗi từ provider thường được truyền thành tín hiệu `onError` trong luồng. Vì lời gọi có thể chỉ thực thi khi có subscription, `try/catch` quanh câu lệnh tạo `Flux` thường không bắt được lỗi bất đồng bộ. Cần xử lý bằng các toán tử Reactor và phối hợp với vòng đời response của Spring WebFlux.
+Spring AI returns streaming results via Reactor `Flux`. Errors from the provider are typically propagated as `onError` signals in the stream. Because the call may execute only upon subscription, a `try/catch` around the statement creating the `Flux` usually cannot catch asynchronous errors. You must handle them using Reactor operators and coordinate with Spring WebFlux's response lifecycle.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lỗi trước khi response commit, lỗi sau khi commit và lỗi do client disconnect.
-- Hiểu cách lỗi được truyền qua `Flux` của Spring AI.
-- Ánh xạ lỗi trước commit thành HTTP status phù hợp.
-- Gửi terminal error event qua SSE khi response đã commit.
-- Phân biệt lỗi upstream với cancellation.
-- Thiết kế retry, timeout, logging và trạng thái kết quả an toàn.
-- Kiểm thử cả lỗi trước chunk đầu tiên và lỗi sau khi đã phát dữ liệu.
+- Distinguish pre-commit errors, post-commit errors, and client disconnect errors.
+- Understand how errors propagate through Spring AI's `Flux`.
+- Map pre-commit errors to appropriate HTTP statuses.
+- Emit a terminal error event over SSE when the response is already committed.
+- Distinguish upstream errors from cancellation.
+- Design safe retries, timeouts, logging, and result statuses.
+- Test both errors before the first chunk and errors after data has already been emitted.
 
-## 1. Vòng đời của một response streaming
+## 1. Lifecycle of a Streaming Response
 
-Một request streaming thường trải qua các giai đoạn:
+A streaming request typically goes through these stages:
 
-1. Server nhận request và xác thực đầu vào.
-2. Ứng dụng tạo prompt và cấu hình lời gọi Spring AI.
-3. Khi có subscription, Spring AI gọi provider.
-4. Server bắt đầu gửi HTTP response và các chunk/event.
-5. Luồng hoàn tất, phát lỗi hoặc bị hủy.
+1. The server receives the request and validates inputs.
+2. The application builds the prompt and configures the Spring AI call.
+3. Upon subscription, Spring AI calls the provider.
+4. The server starts sending the HTTP response and chunks/events.
+5. The stream completes, emits an error, or is cancelled.
 
-Các giai đoạn này không nhất thiết diễn ra đồng bộ. Với Reactor, lời gọi provider thường được thực hiện theo subscription. Vì vậy, đoạn code trả về `Flux` có thể chạy xong trước khi request đến provider thực sự bắt đầu.
+These stages do not necessarily happen synchronously. With Reactor, the provider call is usually executed upon subscription. Therefore, the code returning `Flux` may finish executing before the request to the provider actually starts.
 
 ~~~mermaid
 sequenceDiagram
@@ -55,38 +55,38 @@ sequenceDiagram
     end
 ~~~
 
-Sơ đồ mô tả hai nhánh điển hình. Trong thực tế, server có thể commit header trước khi chunk đầu tiên được ghi, chẳng hạn khi transport bắt đầu flush response. Do đó, “chưa thấy chunk đầu tiên” không đồng nghĩa “response chưa commit”.
+The diagram illustrates two typical branches. In practice, the server may commit headers before the first chunk is written, such as when the transport begins flushing the response. Hence, “haven't seen the first chunk” does not mean “response is not committed.”
 
-## 2. Phân biệt lỗi trước commit và sau commit
+## 2. Distinguishing Pre-Commit and Post-Commit Errors
 
-`ServerHttpResponse.isCommitted()` cho biết response đã được commit hay chưa. Đây là ranh giới phù hợp để quyết định cách ánh xạ lỗi.
+`ServerHttpResponse.isCommitted()` indicates whether the response has been committed. This is the proper boundary for deciding how to map errors.
 
-| Thời điểm | HTTP status/header | Cách phản hồi phù hợp |
+| Timing | HTTP Status/Headers | Appropriate Response Strategy |
 |---|---|---|
-| Lỗi trước khi tạo response | Chưa commit | Trả status và error body thông thường. |
-| Lỗi trong lúc gọi provider nhưng response chưa commit | Chưa commit | Chuyển lỗi thành exception/status phù hợp để WebFlux xử lý. |
-| Lỗi sau khi response đã commit | Đã gửi | Không thể đổi status; dùng event lỗi trong giao thức streaming hoặc đóng kết nối. |
-| Client disconnect/cancel | Kết nối phía client đã đóng | Dừng xử lý và giải phóng tài nguyên; thường không thể gửi error event. |
+| Error before creating response | Not committed | Return standard status and error body. |
+| Error while calling provider before response commit | Not committed | Translate error into an appropriate exception/status for WebFlux to handle. |
+| Error after response is committed | Already sent | Cannot change status; use a streaming protocol error event or close the connection. |
+| Client disconnect/cancel | Client connection already closed | Stop processing and release resources; usually cannot send an error event. |
 
-Ví dụ: nếu xác thực API key của ứng dụng thất bại trước khi trả response, server có thể trả `401`. Nếu provider trả lỗi quota trước khi response commit, server có thể ánh xạ thành `429` hoặc lỗi gateway theo chính sách API. Nhưng nếu response SSE đã commit với status `200` và đã gửi vài event, server không thể đổi status thành `502`; nó cần phát một event báo lỗi nếu kết nối còn hoạt động.
+For example, if authenticating the application's API key fails before returning a response, the server can return `401`. If the provider returns a quota error before response commit, the server can map it to `429` or a gateway error per API policy. However, if the SSE response has already committed with status `200` and sent several events, the server cannot change the status to `502`; it must emit an error event if the connection is still active.
 
-Không dùng việc đã phát chunk đầu tiên làm điều kiện duy nhất. Có thể response đã commit do header/flush dù chưa có nội dung model; ngược lại, framework có thể buffer dữ liệu trước khi ghi ra mạng. Hãy dựa vào trạng thái commit của response.
+Do not use whether the first chunk has been emitted as the sole condition. A response may already be committed due to headers/flushing even without model content; conversely, the framework may buffer data before writing to the network. Rely on the commit state of the response.
 
-## 3. Lỗi được truyền qua Reactor Flux
+## 3. How Errors Propagate Through Reactor Flux
 
-Spring AI `stream().content()` trả về `Flux<String>`; `stream().chatResponse()` trả về `Flux<ChatResponse>`. Khi upstream gặp lỗi, Reactor phát tín hiệu `onError` và kết thúc luồng, trừ khi ứng dụng thay thế lỗi bằng một luồng khác.
+Spring AI `stream().content()` returns `Flux<String>`; `stream().chatResponse()` returns `Flux<ChatResponse>`. When upstream fails, Reactor emits an `onError` signal and terminates the stream unless the application replaces the error with another stream.
 
-Các toán tử thường dùng:
+Commonly used operators:
 
-| Toán tử | Vai trò | Lưu ý |
+| Operator | Role | Notes |
 |---|---|---|
-| `doOnError(...)` | Quan sát/ghi log lỗi. | Không xử lý hoặc thay thế lỗi. |
-| `onErrorMap(...)` | Chuyển lỗi sang exception miền ứng dụng. | Lỗi vẫn tiếp tục truyền xuống. |
-| `onErrorResume(...)` | Chuyển sang publisher dự phòng khi lỗi. | Có thể thay lỗi bằng dữ liệu hoặc một lỗi khác. |
-| `timeout(...)` | Phát lỗi nếu luồng vượt thời gian cho phép. | Cần phân biệt timeout với provider trả lỗi. |
-| `doFinally(...)` | Quan sát complete, error hoặc cancel. | Phù hợp để ghi nhận vòng đời subscription và giải phóng tài nguyên. |
+| `doOnError(...)` | Observe/log errors. | Does not handle or replace the error. |
+| `onErrorMap(...)` | Convert errors to application-domain exceptions. | The error still continues propagating downstream. |
+| `onErrorResume(...)` | Switch to a fallback publisher on error. | Can replace the error with data or a different error. |
+| `timeout(...)` | Emit an error if the stream exceeds the allowed time. | Distinguish timeouts from provider-returned errors. |
+| `doFinally(...)` | Observe complete, error, or cancel. | Suitable for recording subscription lifecycle and releasing resources. |
 
-Ví dụ chuyển lỗi provider thành exception của ứng dụng:
+Example converting a provider error into an application exception:
 
 ~~~java
 public Flux<String> streamAnswer(String question) {
@@ -103,11 +103,11 @@ public Flux<String> streamAnswer(String question) {
 }
 ~~~
 
-`doOnError` chỉ quan sát lỗi; `onErrorMap` giữ nguyên tín hiệu lỗi nhưng thay kiểu exception. Controller hoặc exception handler ở tầng HTTP sẽ quyết định cách chuyển exception đó thành phản hồi phù hợp.
+`doOnError` only observes the error; `onErrorMap` preserves the error signal while changing the exception type. The controller or HTTP-layer exception handler decides how to translate that exception into an appropriate response.
 
-### 3.1. Vì sao try/catch thường không đủ?
+### 3.1. Why try/catch Is Usually Not Enough
 
-Đoạn code sau không bắt được lỗi phát sinh sau khi subscription bắt đầu:
+The following code cannot catch errors arising after the subscription begins:
 
 ~~~java
 try {
@@ -116,20 +116,20 @@ try {
         .stream()
         .content();
 } catch (Exception ex) {
-    // Chỉ bắt lỗi xảy ra đồng bộ trong lúc tạo pipeline.
+    // Only catches synchronous errors thrown while building the pipeline.
     throw ex;
 }
 ~~~
 
-Lệnh `stream().content()` thường chỉ tạo pipeline. Lỗi mạng hoặc lỗi provider xuất hiện sau đó được truyền bằng `onError`, không ném trực tiếp tại dòng tạo `Flux`. Dùng `onErrorMap`, `onErrorResume` hoặc exception handler để xử lý tín hiệu bất đồng bộ.
+`stream().content()` typically only constructs the pipeline. Network or provider errors occurring afterward are delivered via `onError`, not thrown directly at the line that creates the `Flux`. Use `onErrorMap`, `onErrorResume`, or an exception handler to handle asynchronous signals.
 
-`try/catch` vẫn có ích cho lỗi đồng bộ khi validate tham số, dựng prompt hoặc tạo cấu hình. Cần phân biệt hai nhóm thay vì bỏ hoàn toàn `try/catch`.
+`try/catch` remains useful for synchronous errors when validating parameters, building prompts, or creating configurations. Distinguish the two categories rather than discarding `try/catch` altogether.
 
-## 4. Xử lý lỗi trước khi response được commit
+## 4. Handling Errors Before the Response Is Committed
 
-Nếu lỗi xuất hiện khi response chưa commit, hãy để lỗi được ánh xạ thành HTTP status và error body thông thường. Có thể chuyển exception provider thành `ResponseStatusException` hoặc exception miền riêng rồi xử lý ở `@RestControllerAdvice`/WebFlux exception handler.
+If an error occurs while the response is not yet committed, let it map to a standard HTTP status and error body. You can convert provider exceptions into `ResponseStatusException` or a custom domain exception and handle it in `@RestControllerAdvice`/a WebFlux exception handler.
 
-Ví dụ:
+Example:
 
 ~~~java
 @RestController
@@ -162,13 +162,13 @@ public class ChatController {
 }
 ~~~
 
-Ví dụ giả định ứng dụng có thể nhận diện `ProviderRateLimitException`; tên exception thực tế phụ thuộc provider integration. Nếu lỗi xảy ra trước commit, WebFlux có thể chuyển `ResponseStatusException` thành HTTP `429`. Nếu response đã commit, exception handler không thể đổi status đã gửi; lỗi sẽ kết thúc response hiện tại trừ khi controller đã chuyển nó thành event streaming.
+This example assumes the application can recognize `ProviderRateLimitException`; actual exception names depend on the provider integration. If the error occurs before commit, WebFlux can turn `ResponseStatusException` into HTTP `429`. If the response has already committed, the exception handler cannot change the sent status; the error will terminate the current response unless the controller converts it into a streaming event.
 
-Với API không streaming, cách ánh xạ exception sang status thường đơn giản hơn vì response chỉ được gửi sau khi có kết quả hoàn chỉnh. Với streaming, phải tính đến khả năng lỗi xảy ra sau khi một phần response đã được gửi.
+For non-streaming APIs, mapping exceptions to statuses is usually simpler because the response is only sent after having the complete result. For streaming, you must account for errors occurring after part of the response has already been sent.
 
-### 4.1. Ánh xạ lỗi bằng exception handler
+### 4.1. Mapping Errors with an Exception Handler
 
-Có thể chuẩn hóa lỗi trước commit thành error body:
+Pre-commit errors can be standardized into an error body:
 
 ~~~java
 public record ApiError(
@@ -187,7 +187,7 @@ public class ApiExceptionHandler {
         HttpStatusCode status = ex.getStatusCode();
         ApiError body = new ApiError(
             "AI_REQUEST_FAILED",
-            "Không thể xử lý yêu cầu AI lúc này.",
+            "Unable to process the AI request right now.",
             currentRequestId()
         );
         return ResponseEntity.status(status).body(body);
@@ -195,29 +195,29 @@ public class ApiExceptionHandler {
 }
 ~~~
 
-Đây là ví dụ về response lỗi HTTP trước commit. Cần điều chỉnh kiểu status và cách lấy request ID theo phiên bản Spring Boot/WebFlux của dự án. Không trả nguyên thông điệp exception provider cho client vì có thể lộ endpoint, thông tin tài khoản hoặc chi tiết nội bộ.
+This is an example of a pre-commit HTTP error response. Adjust status types and how `requestId` is retrieved according to your project's Spring Boot/WebFlux version. Do not return raw provider exception messages to clients because they may expose endpoints, account info, or internal details.
 
-## 5. Xử lý lỗi sau khi response đã commit
+## 5. Handling Errors After the Response Is Committed
 
-Sau commit, HTTP status và header không thể thay đổi. Nếu endpoint dùng SSE, có thể định nghĩa event riêng để báo lỗi:
+After commit, HTTP status and headers cannot be changed. If the endpoint uses SSE, you can define dedicated events to signal errors:
 
-- `chunk`: một phần nội dung model.
-- `complete`: model stream kết thúc bình thường và ứng dụng xác nhận hoàn tất.
-- `stream-error`: luồng thất bại sau khi response đã commit.
+- `chunk`: a segment of model content.
+- `complete`: the model stream ended normally and the application confirms completion.
+- `stream-error`: the stream failed after the response was committed.
 
-Payload nên có schema ổn định, ví dụ:
+The payload should have a stable schema, for example:
 
 ~~~json
 {
   "code": "AI_UPSTREAM_FAILURE",
-  "message": "Không thể hoàn tất câu trả lời.",
+  "message": "Unable to complete the answer.",
   "requestId": "req-123"
 }
 ~~~
 
-Không gửi stack trace, raw provider message, API key hoặc prompt nhạy cảm. Client cần biết nội dung đã nhận chỉ là partial nếu event `stream-error` xuất hiện.
+Never send stack traces, raw provider messages, API keys, or sensitive prompts. The client must understand that already-received content is only partial if a `stream-error` event arrives.
 
-### 5.1. Ví dụ endpoint SSE kiểm tra trạng thái commit
+### 5.1. Example SSE Endpoint Checking Commit State
 
 ~~~java
 public record ChatStreamEvent(
@@ -287,32 +287,32 @@ public class ChatStreamController {
 }
 ~~~
 
-`mapToHttpException`, `safeErrorCode` và `requestId` là các hàm/service do ứng dụng định nghĩa. Ví dụ thể hiện nguyên tắc: lỗi khi response chưa commit được chuyển thành HTTP exception; lỗi sau commit được chuyển thành event `stream-error`. Endpoint cần chạy trên Spring WebFlux và dùng kiểu response SSE phù hợp với phiên bản Spring Framework.
+`mapToHttpException`, `safeErrorCode`, and `requestId` are application-defined functions/services. The example demonstrates the principle: errors when the response is uncommitted become HTTP exceptions; errors after commit become `stream-error` events. The endpoint requires Spring WebFlux and an SSE response type matching your Spring Framework version.
 
-Kiểm tra `response.isCommitted()` tại thời điểm xử lý lỗi giúp chọn nhánh phù hợp. Tuy nhiên, nếu kết nối mạng đã hỏng hoặc client đã disconnect, việc phát thêm event có thể tiếp tục thất bại; không thể bảo đảm client nhận được thông báo lỗi.
+Checking `response.isCommitted()` at error-handling time selects the right branch. However, if the network connection is already broken or the client has disconnected, emitting another event may still fail; there is no guarantee the client receives the error notification.
 
-### 5.2. Vì sao không trả lỗi dưới dạng chunk văn bản?
+### 5.2. Why Not Return Errors as Plain Text Chunks?
 
-Nếu `Flux<String>` dùng `onErrorResume(error -> Flux.just("Có lỗi"))`, client không thể phân biệt chắc chắn câu trả lời của model với thông báo lỗi do server tạo. Nội dung đó có thể bị nối vào câu trả lời dở dang và được lưu như kết quả bình thường.
+If `Flux<String>` uses `onErrorResume(error -> Flux.just("An error occurred"))`, the client cannot reliably distinguish the model's answer from a server-generated error message. That text could get appended to an unfinished answer and saved as a normal result.
 
-SSE named event hoặc một protocol có kiểu dữ liệu rõ ràng giúp client phân biệt:
+SSE named events or a typed protocol help the client distinguish:
 
-- Nội dung model.
-- Hoàn tất bình thường.
-- Lỗi sau commit.
-- Trạng thái khác như cảnh báo hoặc cần xác nhận.
+- Model content.
+- Normal completion.
+- Post-commit errors.
+- Other states such as warnings or confirmation requests.
 
-Với endpoint chỉ trả plain text stream, nếu lỗi xảy ra sau commit thì thường phải đóng kết nối. Nếu cần truyền trạng thái lỗi rõ ràng, hãy thiết kế protocol có event type ngay từ đầu.
+For endpoints returning only a plain text stream, if an error occurs after commit, you typically have to close the connection. If explicit error status reporting is needed, design a protocol with event types from the start.
 
-## 6. Client xử lý terminal event
+## 6. Client Handling of Terminal Events
 
-Client SSE nên xử lý event `chunk`, `complete` và `stream-error` riêng. Không đặt tên event nghiệp vụ là `error`, vì `EventSource` đã có sự kiện `error` riêng cho trạng thái kết nối.
+An SSE client should handle `chunk`, `complete`, and `stream-error` events separately. Do not name a business event `error`, because `EventSource` already has its own built-in `error` event for connection state.
 
-Ví dụ:
+Example:
 
 ~~~javascript
 const source = new EventSource("/api/chat/events?message=" +
-  encodeURIComponent("Giải thích Spring AI"));
+  encodeURIComponent("Explain Spring AI"));
 
 source.addEventListener("chunk", (event) => {
   appendTextSafely(event.data);
@@ -330,37 +330,37 @@ source.addEventListener("stream-error", (event) => {
 });
 
 source.onerror = () => {
-  // Lỗi kết nối/transport; có thể không nhận được terminal event.
+  // Connection/transport error; terminal event might not be received.
   markConnectionInterrupted();
   source.close();
 };
 ~~~
 
-`appendTextSafely` cần hiển thị text đã escape, không đưa trực tiếp dữ liệu model vào `innerHTML`. Nếu kết nối bị ngắt mà không nhận `complete`, client nên coi nội dung là chưa xác nhận hoàn tất.
+`appendTextSafely` must render escaped text and never inject model data directly into `innerHTML`. If the connection drops without receiving `complete`, the client should treat the content as unconfirmed and incomplete.
 
-Trong ứng dụng cần POST body hoặc header xác thực tùy chỉnh, `EventSource` mặc định có giới hạn về method và header. Có thể dùng `fetch()` đọc response stream hoặc thư viện SSE hỗ trợ cấu hình request.
+In applications needing a POST body or custom auth headers, default `EventSource` has method and header limitations. You can use `fetch()` to read the response stream or an SSE library supporting request configuration.
 
-## 7. Phân loại lỗi trước khi quyết định cách phản hồi
+## 7. Classifying Errors Before Choosing a Response
 
-Không phải mọi lỗi đều nên trở thành cùng một status hoặc event:
+Not every error should become the same status or event:
 
-| Nhóm lỗi | Ví dụ | Cách xử lý thường dùng |
+| Error Category | Example | Typical Handling |
 |---|---|---|
-| Validation đầu vào | Thiếu câu hỏi, tham số sai định dạng. | HTTP `400` trước commit. |
-| Authentication/authorization | Người dùng chưa đăng nhập hoặc không có quyền. | HTTP `401`/`403` trước commit. |
-| Rate limit/quota | Provider hoặc ứng dụng giới hạn request. | HTTP `429` nếu chưa commit; event lỗi nếu đã commit. |
-| Provider unavailable | Provider lỗi hoặc không khả dụng. | HTTP `502`/`503` trước commit; event lỗi nếu đã commit. |
-| Timeout | Provider không phản hồi đúng hạn. | HTTP `504` trước commit; event lỗi nếu đã commit. |
-| Lỗi nội bộ | Bug trong mapping hoặc xử lý stream. | HTTP `500` trước commit; event lỗi chung sau commit. |
-| Cancellation | Client đóng kết nối hoặc hủy request. | Dừng pipeline và giải phóng tài nguyên; không cố gửi event. |
+| Input validation | Missing question, malformed parameters. | HTTP `400` before commit. |
+| Authentication/authorization | Unauthenticated user or lacking permission. | HTTP `401`/`403` before commit. |
+| Rate limit/quota | Provider or application throttles requests. | HTTP `429` if uncommitted; error event if committed. |
+| Provider unavailable | Provider error or unavailability. | HTTP `502`/`503` before commit; error event if committed. |
+| Timeout | Provider fails to respond in time. | HTTP `504` before commit; error event if committed. |
+| Internal error | Bug in mapping or stream processing. | HTTP `500` before commit; generic error event after commit. |
+| Cancellation | Client closes connection or cancels request. | Stop pipeline and release resources; do not attempt to send events. |
 
-Status cụ thể cần theo contract API của ứng dụng. Không để lộ raw exception message; dùng error code ổn định và request ID để client hoặc đội vận hành tra cứu.
+Exact statuses must follow your application's API contract. Never expose raw exception messages; use stable error codes and a request ID for clients or operations teams to look up.
 
-## 8. Cancellation khác với onError
+## 8. Cancellation vs. onError
 
-Khi client disconnect hoặc người dùng bấm dừng, Reactor có thể nhận tín hiệu `CANCEL`. Đây không phải lỗi upstream thông thường và không nhất thiết kích hoạt `onErrorResume`.
+When a client disconnects or the user clicks stop, Reactor may receive a `CANCEL` signal. This is not a regular upstream error and does not necessarily trigger `onErrorResume`.
 
-Có thể quan sát vòng đời subscription bằng `doFinally`:
+You can observe subscription lifecycle with `doFinally`:
 
 ~~~java
 return chatClient.prompt()
@@ -381,34 +381,34 @@ return chatClient.prompt()
     });
 ~~~
 
-Khi nhận cancellation:
+When receiving cancellation:
 
-- Không cố gửi terminal event trên kết nối đã đóng.
-- Dừng tác vụ downstream và giải phóng tài nguyên của request.
-- Ghi nhận trạng thái `CANCELLED` riêng với `FAILED`.
-- Kiểm tra integration có truyền cancellation tới provider hay chỉ dừng việc tiêu thụ response.
+- Do not try to send terminal events over a closed connection.
+- Stop downstream tasks and release request resources.
+- Record `CANCELLED` status separately from `FAILED`.
+- Verify whether the integration propagates cancellation to the provider or only stops consuming the response.
 
-Khả năng hủy request ở phía provider phụ thuộc HTTP client và integration. Việc subscription đã cancel không chứng minh provider đã ngừng tính phí hoặc ngừng sinh ngay lập tức.
+Whether the provider-side request is cancelled depends on the HTTP client and integration. A cancelled subscription does not prove the provider stopped billing or stopped generating immediately.
 
-## 9. Retry và phục hồi khi stream lỗi
+## 9. Retries and Recovery When a Stream Fails
 
-Retry cần xem xét dữ liệu đã gửi cho client:
+Retries must account for data already sent to the client:
 
-| Tình huống | Chính sách retry |
+| Situation | Retry Policy |
 |---|---|
-| Lỗi trước commit, chưa phát nội dung | Có thể retry có giới hạn với backoff nếu lỗi tạm thời và request an toàn để lặp. |
-| Response đã commit nhưng chưa phát chunk | Không thể đổi status; nếu protocol cho phép, có thể phát event retryable hoặc lỗi. |
-| Đã phát một phần câu trả lời | Không retry rồi nối output mới vào output cũ một cách mù quáng. |
-| Client cancellation | Không tự retry; người dùng đã dừng hoặc mất kết nối. |
-| Validation/policy error | Không retry lặp lại cùng request nếu nguyên nhân không thể khắc phục bằng retry. |
+| Error before commit, no content emitted | Bounded retries with backoff may be used if the error is transient and the request is safe to repeat. |
+| Response committed, no chunk emitted yet | Cannot change status; if protocol allows, can emit a retryable or error event. |
+| Partial answer already emitted | Do not blindly retry and append new output onto old output. |
+| Client cancellation | Do not auto-retry; the user stopped or lost connection. |
+| Validation/policy error | Do not retry the same request if retrying cannot fix the root cause. |
 
-Nếu cần retry sau khi đã phát một phần, protocol cần có `attemptId` hoặc sequence để client thay thế attempt cũ, hoặc ứng dụng cần tiếp tục sinh từ checkpoint có kiểm soát. Với nhiều tác vụ, cách an toàn hơn là đánh dấu nội dung partial và yêu cầu client khởi tạo request mới.
+If retrying after partial emission is necessary, the protocol needs an `attemptId` or sequence so the client replaces the old attempt, or the application must resume generation from a controlled checkpoint. For many tasks, the safer approach is marking content partial and having the client initiate a new request.
 
-Không đặt `.retryWhen(...)` một cách tổng quát trên mọi stream mà không xác định đã phát dữ liệu hay chưa. Retry có thể gọi model lần nữa, phát nội dung trùng, tăng chi phí và tạo hai kết quả khác nhau.
+Do not place `.retryWhen(...)` generically on every stream without knowing whether data has already been emitted. Retrying can call the model again, emit duplicate content, increase costs, and produce two divergent outputs.
 
-## 10. Timeout và lỗi phát sinh theo thời gian
+## 10. Timeouts and Time-Based Failures
 
-Có thể đặt timeout cho luồng:
+You can set a timeout on the stream:
 
 ~~~java
 return chatClient.prompt()
@@ -423,156 +423,156 @@ return chatClient.prompt()
     );
 ~~~
 
-Timeout là lỗi do ứng dụng chủ động phát khi vượt ngưỡng đã chọn. Cần phân biệt:
+A timeout is an error proactively emitted by the application when a chosen threshold is exceeded. Distinguish between:
 
-- Timeout thiết lập kết nối đến provider.
-- Timeout chờ response đầu tiên.
-- Timeout giữa hai chunk (idle timeout).
-- Timeout tổng của toàn bộ stream.
-- Timeout ở proxy/load balancer hoặc client.
+- Connection establishment timeout to the provider.
+- Timeout waiting for the first response.
+- Inter-chunk timeout (idle timeout).
+- Overall timeout for the entire stream.
+- Proxy/load balancer or client timeouts.
 
-Một timeout tổng 60 giây có thể không phù hợp với tác vụ dài, trong khi idle timeout có thể phát hiện provider bị treo dù tổng thời gian chưa hết. Chọn ngưỡng theo SLA và trải nghiệm người dùng; tránh đặt timeout ngắn hơn thời gian hợp lệ của tác vụ.
+A 60-second overall timeout might not suit long tasks, whereas an idle timeout can detect a hung provider before total time expires. Choose thresholds based on SLAs and user experience; avoid setting timeouts shorter than valid task execution times.
 
-Nếu timeout xảy ra trước commit, có thể ánh xạ thành HTTP `504`. Nếu sau commit, phát event `stream-error` nếu kết nối còn hoạt động hoặc đóng luồng.
+If a timeout happens before commit, it can be mapped to HTTP `504`. If after commit, emit a `stream-error` event if the connection is still alive or close the stream.
 
-## 11. Không nuốt lỗi và không biến lỗi thành thành công
+## 11. Never Swallow Errors or Turn Errors into Success
 
-Một số mẫu xử lý dễ gây lỗi ngữ nghĩa:
+Several handling patterns cause semantic bugs:
 
 ~~~java
-// Không nên: biến lỗi thành một chuỗi giống nội dung assistant.
+// Don't: turn an error into a string that looks like assistant content.
 return stream.onErrorResume(error ->
-    Flux.just("Đã xảy ra lỗi, nhưng đây là câu trả lời.")
+    Flux.just("An error occurred, but here is the answer.")
 );
 ~~~
 
 ~~~java
-// Không nên: bỏ qua lỗi rồi báo hoàn tất bình thường.
+// Don't: swallow the error and report normal completion.
 return stream.onErrorComplete();
 ~~~
 
-Các cách này khiến tầng gọi khó biết câu trả lời có hoàn chỉnh hay không. Thay vào đó:
+These approaches make it hard for callers to tell whether an answer is complete. Instead:
 
-- Dùng `doOnError` để quan sát.
-- Dùng `onErrorMap` để chuẩn hóa exception.
-- Chỉ dùng `onErrorResume` khi có protocol fallback rõ ràng.
-- Với SSE, phát event `stream-error` riêng và không phát event `complete`.
-- Lưu trạng thái `FAILED` hoặc `PARTIAL`, không đánh dấu `COMPLETED`.
+- Use `doOnError` to observe.
+- Use `onErrorMap` to standardize exceptions.
+- Use `onErrorResume` only when there is an explicit fallback protocol.
+- For SSE, emit a separate `stream-error` event and do not emit `complete`.
+- Save `FAILED` or `PARTIAL` status—never mark `COMPLETED`.
 
-Không dùng `onErrorContinue` để xử lý lỗi toàn stream nếu không hiểu rõ toán tử downstream và semantics của pipeline; nó có thể khiến lỗi dữ liệu bị bỏ qua mà luồng tiếp tục theo cách khó dự đoán.
+Do not use `onErrorContinue` for stream-wide error handling unless you thoroughly understand downstream operators and pipeline semantics; it can silently drop failing items while continuing the stream unpredictably.
 
-## 12. Lưu trạng thái stream và kết quả một cách nhất quán
+## 12. Persisting Stream State and Results Consistently
 
-Nếu ứng dụng lưu hội thoại, nên quản lý trạng thái cho mỗi lượt sinh:
+If the application saves conversations, manage state for each generation turn:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| `PENDING` | Đã nhận request, chưa bắt đầu sinh. |
-| `STREAMING` | Đang nhận chunk. |
-| `COMPLETED` | Luồng kết thúc bình thường và nội dung đã vượt qua kiểm tra cần thiết. |
-| `FAILED` | Lỗi xảy ra trước khi có kết quả dùng được. |
-| `PARTIAL` | Đã nhận một phần nội dung nhưng kết thúc do lỗi. |
-| `CANCELLED` | Subscription bị hủy hoặc client dừng. |
+| `PENDING` | Request received, generation not yet started. |
+| `STREAMING` | Receiving chunks. |
+| `COMPLETED` | Stream ended normally and content passed required checks. |
+| `FAILED` | Error occurred before any usable result was produced. |
+| `PARTIAL` | Partial content received, but ended due to an error. |
+| `CANCELLED` | Subscription was cancelled or client stopped. |
 
-Chỉ ghi nhận `COMPLETED` khi luồng hoàn tất và các kiểm tra nghiệp vụ cần thiết đã đạt. Nếu lỗi xảy ra sau một số chunk, lưu nội dung partial kèm trạng thái để lượt hội thoại sau không coi nó là câu trả lời hoàn chỉnh.
+Only record `COMPLETED` when the stream completes and required business checks pass. If an error occurs after several chunks, save partial content with its status so subsequent conversation turns do not treat it as a complete answer.
 
-Khi client retry request, dùng request ID/idempotency key để tránh ghi cùng một assistant message hai lần. Việc lưu từng chunk cũng cần sequence hoặc cơ chế nối có thứ tự.
+When clients retry requests, use a request ID/idempotency key to avoid saving the same assistant message twice. Persisting chunk by chunk also requires a sequence number or ordered concatenation mechanism.
 
-## 13. Kiểm thử lỗi trước và sau commit
+## 13. Testing Pre-Commit and Post-Commit Errors
 
-Nên kiểm thử riêng các thời điểm:
+Test these timings separately:
 
-| Trường hợp | Kết quả cần xác nhận |
+| Case | Expected Outcome |
 |---|---|
-| Validation lỗi trước khi gọi model | HTTP `400`, không tạo subscription provider. |
-| Provider lỗi trước response commit | HTTP status/error body theo mapping. |
-| Provider lỗi sau khi đã phát chunk | Status giữ nguyên; SSE phát `stream-error` nếu kết nối còn. |
-| Client disconnect | Cancellation được ghi nhận; không cố gửi event. |
-| Stream hoàn tất | Có event `complete` và trạng thái `COMPLETED`. |
-| Timeout | Được phân loại đúng theo thời điểm commit. |
-| Retry sau partial output | Không nối lặp nội dung và không đánh dấu attempt cũ hoàn tất. |
+| Validation error before calling model | HTTP `400`, no provider subscription created. |
+| Provider error before response commit | HTTP status/error body per mapping. |
+| Provider error after chunks were emitted | Status remains unchanged; SSE emits `stream-error` if connection remains open. |
+| Client disconnect | Cancellation is recorded; no attempt to send events. |
+| Stream completes | `complete` event present and status is `COMPLETED`. |
+| Timeout | Classified accurately by commit timing. |
+| Retry after partial output | Does not duplicate-append content and does not mark old attempt complete. |
 
-Ví dụ unit test với `StepVerifier`:
+Example unit test with `StepVerifier`:
 
 ~~~java
-StepVerifier.create(service.streamAnswer("Câu hỏi"))
-    .expectNext("Phần đầu ")
+StepVerifier.create(service.streamAnswer("Question"))
+    .expectNext("First part ")
     .expectError(ChatUpstreamException.class)
     .verify();
 ~~~
 
-Test này xác minh luồng phát một chunk rồi lỗi. Để kiểm tra HTTP commit và SSE, dùng `WebTestClient` với service giả có thể phát chunk rồi phát lỗi. Xác nhận response đã commit với status ban đầu, event `chunk` xuất hiện trước `stream-error`, và không có event `complete`.
+This test verifies a stream emitting one chunk and then failing. To test HTTP commit and SSE, use `WebTestClient` with a fake service that emits a chunk then errors. Verify the response committed with the initial status, the `chunk` event appears before `stream-error`, and no `complete` event is emitted.
 
-Đối với lỗi trước commit, kiểm tra endpoint trả status mong đợi và error body theo contract. Đối với cancellation, dùng subscriber hủy sau một chunk và xác minh pipeline nhận tín hiệu cancel, tài nguyên được giải phóng.
+For pre-commit errors, verify the endpoint returns the expected status and error body per contract. For cancellation, use a subscriber that cancels after one chunk and verify the pipeline receives the cancel signal and releases resources.
 
-Không phụ thuộc model thật để kiểm thử chính xác thời điểm phát lỗi. Dùng fake `Flux` cho unit test; integration test với provider thật chỉ kiểm tra cấu hình, transport và hành vi thực tế có thể quan sát.
+Do not depend on a real model to test exact error emission timing. Use fake `Flux` instances for unit tests; integration tests with a real provider only verify configuration, transport, and observable real behavior.
 
-## 14. Quan sát và vận hành
+## 14. Observability and Operations
 
-Để chẩn đoán, ghi nhận các thuộc tính:
+For diagnostics, record these attributes:
 
-- Request ID, conversation ID đã được bảo vệ và model/provider.
-- Thời điểm response commit nếu có thể quan sát.
-- Thời điểm chunk đầu tiên và số chunk đã gửi.
-- Finish state: complete, error hoặc cancel.
-- Loại exception nội bộ và error code công khai.
-- HTTP status ban đầu.
-- Số lần retry và attempt ID.
-- Thời gian đến chunk đầu, tổng thời gian và idle duration.
+- Request ID, protected conversation ID, and model/provider.
+- Response commit timestamp if observable.
+- First chunk timestamp and count of sent chunks.
+- Finish state: complete, error, or cancel.
+- Internal exception type and public error code.
+- Initial HTTP status.
+- Retry count and attempt ID.
+- Time to first chunk, total duration, and idle duration.
 
-Không ghi API key, access token, raw prompt hoặc nội dung nhạy cảm mặc định. Log lỗi provider ở server với request ID để đội vận hành tra cứu; client chỉ nhận mã lỗi và thông báo an toàn.
+Do not log API keys, access tokens, raw prompts, or sensitive content by default. Log provider errors on the server with a request ID for operations teams; clients receive only safe error codes and messages.
 
-Các chỉ số nên theo dõi:
+Metrics to monitor:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Stream completion rate | Tỷ lệ stream hoàn tất bình thường. |
-| Pre-commit error rate | Tỷ lệ lỗi có thể ánh xạ thành HTTP error status. |
-| Post-commit error rate | Tỷ lệ stream phát lỗi sau khi response đã commit. |
-| Cancellation rate | Tỷ lệ stream bị hủy. |
-| Time to first chunk | Thời gian đến phần nội dung đầu tiên. |
-| Partial response rate | Tỷ lệ kết quả kết thúc với nội dung partial. |
-| Retry rate | Tỷ lệ request cần retry. |
+| Stream completion rate | Percentage of streams completing normally. |
+| Pre-commit error rate | Percentage of errors mappable to HTTP error statuses. |
+| Post-commit error rate | Percentage of streams failing after response commit. |
+| Cancellation rate | Percentage of cancelled streams. |
+| Time to first chunk | Time until first content arrives. |
+| Partial response rate | Percentage of outcomes ending with partial content. |
+| Retry rate | Percentage of requests requiring retry. |
 
-Nếu post-commit error rate cao, cần xem provider, mạng, timeout và giới hạn stream. Nếu cancellation rate cao, có thể trải nghiệm chờ quá lâu hoặc người dùng thường xuyên rời trang; hãy phân tích cùng time to first chunk và thời gian giữa các chunk.
+If the post-commit error rate is high, inspect the provider, network, timeouts, and stream limits. If the cancellation rate is high, users may be waiting too long or frequently leaving the page; analyze alongside time to first chunk and inter-chunk latency.
 
-## 15. Lỗi thường gặp và cách xử lý
+## 15. Common Pitfalls and Solutions
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Exception handler không đổi được status thành `5xx` | Response đã commit. | Dùng terminal SSE event hoặc đóng kết nối. |
-| `try/catch` không bắt được lỗi provider | Lỗi phát sinh sau subscription. | Dùng toán tử Reactor và exception handler. |
-| Client thấy lỗi như một phần câu trả lời | Server phát fallback dưới dạng chunk text thường. | Dùng event type riêng như `stream-error`. |
-| Client không nhận event lỗi | Kết nối đã disconnect hoặc transport lỗi. | Ghi nhận cancellation/transport failure; client coi stream thiếu `complete` là partial. |
-| Retry làm nội dung lặp | Retry toàn bộ stream sau khi đã phát chunk. | Chỉ retry trước khi gửi dữ liệu hoặc dùng attempt/checkpoint rõ ràng. |
-| Hủy stream nhưng provider vẫn chạy | Integration không truyền cancellation tới upstream hoặc provider xử lý bất đồng bộ. | Kiểm tra cancellation support và giới hạn request. |
-| Stream lỗi nhưng DB đánh dấu hoàn tất | Trạng thái lưu không phân biệt complete với error. | Dùng trạng thái `PARTIAL`, `FAILED`, `CANCELLED` và chỉ complete sau validation. |
+| Exception handler fails to change status to `5xx` | Response is already committed. | Use a terminal SSE event or close the connection. |
+| `try/catch` misses provider error | Error happens after subscription. | Use Reactor operators and exception handlers. |
+| Client sees error as part of the answer | Server emits fallback as a regular text chunk. | Use a dedicated event type like `stream-error`. |
+| Client receives no error event | Connection disconnected or transport failed. | Record cancellation/transport failure; client treats stream missing `complete` as partial. |
+| Retry duplicates content | Retried entire stream after emitting chunks. | Retry only before sending data or use explicit attempt/checkpoint handling. |
+| Stream cancelled yet provider keeps running | Integration does not propagate cancellation upstream or provider processes asynchronously. | Check cancellation support and request limits. |
+| Stream fails yet DB marks complete | Saved status does not distinguish complete from error. | Use `PARTIAL`, `FAILED`, `CANCELLED` and only mark complete after validation. |
 
-## 16. Bài tập thực hành
+## 16. Hands-On Exercise
 
-Xây dựng endpoint SSE sử dụng Spring AI:
+Build an SSE endpoint using Spring AI:
 
-1. Tạo service trả `Flux<String>` từ `ChatClient.stream().content()`.
-2. Tạo endpoint SSE trả event `chunk` cho mỗi phần văn bản.
-3. Ánh xạ lỗi validation và lỗi provider xảy ra trước commit thành HTTP status phù hợp.
-4. Khi lỗi xảy ra sau commit, phát event `stream-error` với error code an toàn.
-5. Chỉ phát event `complete` khi stream hoàn tất bình thường.
-6. Thêm `doFinally` để ghi nhận complete, error và cancel.
-7. Thử timeout trước chunk đầu và sau một vài chunk.
-8. Thử client disconnect và xác minh trạng thái cancellation.
-9. Dùng `StepVerifier` và `WebTestClient` kiểm thử cả hai phía của ranh giới commit.
-10. Lưu trạng thái `COMPLETED`, `PARTIAL`, `FAILED` hoặc `CANCELLED` theo đúng tín hiệu.
+1. Create a service returning `Flux<String>` from `ChatClient.stream().content()`.
+2. Create an SSE endpoint emitting a `chunk` event for each text segment.
+3. Map validation and provider errors occurring before commit to appropriate HTTP statuses.
+4. When an error occurs after commit, emit a `stream-error` event with a safe error code.
+5. Emit the `complete` event only when the stream terminates normally.
+6. Add `doFinally` to log complete, error, and cancel.
+7. Test timeouts before the first chunk and after several chunks.
+8. Test client disconnect and verify cancellation status.
+9. Use `StepVerifier` and `WebTestClient` to test both sides of the commit boundary.
+10. Persist `COMPLETED`, `PARTIAL`, `FAILED`, or `CANCELLED` statuses matching the signal.
 
-Kết quả cần có là client phân biệt được câu trả lời hoàn chỉnh với câu trả lời dở dang, đồng thời server trả đúng HTTP status khi còn có thể và dùng event protocol sau khi response đã commit.
+The expected outcome is that clients can distinguish complete answers from unfinished ones, while the server returns proper HTTP statuses whenever possible and uses the event protocol after the response is committed.
 
-## 17. Những điểm cần nhớ
+## 17. Key Takeaways
 
-- Lỗi streaming được truyền qua `onError` của Reactor; lời gọi provider có thể chỉ bắt đầu khi có subscription.
-- Ranh giới quyết định khả năng đổi HTTP status là response **committed**, không phải đơn thuần đã thấy chunk đầu tiên hay chưa.
-- Trước commit, ánh xạ exception thành HTTP status/error body theo contract API.
-- Sau commit, không thể đổi status/header; SSE có thể phát event `stream-error` nếu kết nối còn hoạt động.
-- Client disconnect tạo cancellation, không nhất thiết là `onError`, và thường không thể gửi thêm event.
-- Không biến lỗi thành chunk văn bản thông thường hoặc nuốt lỗi rồi báo complete.
-- Retry sau partial output có thể tạo nội dung trùng; cần attempt ID hoặc checkpoint rõ ràng.
-- Chỉ đánh dấu `COMPLETED` khi stream kết thúc bình thường và nội dung vượt qua kiểm tra cần thiết.
-- Kiểm thử lỗi trước commit, sau commit, timeout và cancellation bằng fake stream cùng WebTestClient.
+- Streaming errors propagate through Reactor's `onError`; provider calls may start only upon subscription.
+- The boundary deciding whether the HTTP status can change is whether the response is **committed**, not merely whether the first chunk has been seen.
+- Before commit, map exceptions to HTTP statuses/error bodies per API contract.
+- After commit, status/headers cannot change; SSE can emit a `stream-error` event if the connection stays active.
+- Client disconnect produces cancellation, not necessarily `onError`, and usually prevents sending additional events.
+- Do not turn errors into regular text chunks or swallow errors and report completion.
+- Retrying after partial output can produce duplicate content; require explicit attempt IDs or checkpoints.
+- Only mark `COMPLETED` when the stream ends normally and content passes necessary checks.
+- Test pre-commit errors, post-commit errors, timeouts, and cancellation using fake streams and `WebTestClient`.

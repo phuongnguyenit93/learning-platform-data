@@ -1,29 +1,29 @@
-# Giới hạn, phân trang và các kiểu trả về được hỗ trợ theo phiên bản
+# Limits, Pagination, and Version-Dependent Return Types
 
-Repository của Spring Data KeyValue cung cấp các thao tác đọc theo ID, đọc danh sách, sắp xếp và phân trang. Tuy nhiên, không phải mọi kiểu trả về được Spring Data Commons nhận diện đều được mọi store hỗ trợ. Khi thiết kế query method, cần xem đồng thời phiên bản Spring Data, interface repository, QueryCreator/QueryEngine và khả năng của adapter.
+Spring Data KeyValue repositories provide read-by-ID, list retrieval, sorting, and pagination operations. However, not every return type recognized by Spring Data Commons is supported by every store. When designing query methods, consider the Spring Data version, repository interface, QueryCreator/QueryEngine, and adapter capabilities together.
 
-Bài này tập trung vào Map-backed KeyValue repository và các hợp đồng repository phổ biến. Những kiểu trả về hoặc tính năng được đánh dấu phụ thuộc store cần được kiểm tra với phiên bản adapter thực tế trước khi đưa vào ứng dụng.
+This lesson focuses on Map-backed KeyValue repositories and common repository contracts. Return types or features marked as store-dependent should be verified against the actual adapter version before being adopted in an application.
 
-## 1. Phân biệt các kiểu kết quả
+## 1. Distinguishing Result Types
 
-Một query method có thể trả về một entity, một tập kết quả hoặc một cấu trúc có metadata phân trang.
+A query method can return a single entity, a collection of results, or a structure containing pagination metadata.
 
-| Kiểu trả về | Ý nghĩa | Điều cần lưu ý |
+| Return Type | Meaning | Things to Note |
 |---|---|---|
-| `Product` | Một entity duy nhất | Phải có tối đa một kết quả; không có kết quả trả về `null`, nhiều kết quả gây lỗi kích thước kết quả |
-| `Optional<Product>` | Có hoặc không có một entity | Không có kết quả trả về `Optional.empty()`; nhiều kết quả vẫn là lỗi |
-| `List<Product>` | Danh sách kết quả | Phù hợp khi cần duyệt hoặc xử lý cả tập kết quả; có thể chiếm nhiều bộ nhớ |
-| `Iterable<Product>` / `Collection<Product>` | Tập kết quả có thể duyệt | Là kiểu trả về truyền thống của nhiều repository API |
-| `Page<Product>` | Một trang kèm tổng số phần tử và số trang | Cần tham số `Pageable`; thường cần truy vấn đếm |
-| `Slice<Product>` | Một lát dữ liệu và thông tin còn trang tiếp theo hay không | Cần `Pageable`; không cung cấp tổng số phần tử toàn bộ |
-| `Stream<Product>` | Luồng xử lý kết quả | Chỉ dùng khi store hỗ trợ; cần đóng stream |
-| `Streamable<Product>` | Wrapper tiện dụng trên tập kết quả | Không đồng nghĩa với truy vấn streaming từ backend |
+| `Product` | A single entity | Must have at most one result; returns `null` if none found, throws a result-size error if multiple found |
+| `Optional<Product>` | Zero or one entity | Returns `Optional.empty()` if none found; multiple results still cause an error |
+| `List<Product>` | List of results | Suitable when iterating or processing the entire result set; may consume significant memory |
+| `Iterable<Product>` / `Collection<Product>` | Iterable collection of results | Traditional return type across many repository APIs |
+| `Page<Product>` | A page with total element count and total page count | Requires a `Pageable` parameter; usually requires a count query |
+| `Slice<Product>` | A slice of data and whether a next page exists | Requires `Pageable`; does not provide total element count |
+| `Stream<Product>` | Stream for processing results | Use only when supported by the store; streams must be closed |
+| `Streamable<Product>` | Convenient wrapper over a result set | Does not imply streaming queries from the backend |
 
-Các kiểu như `Mono`, `Flux`, `Window`, `Future` và `CompletableFuture` còn phụ thuộc hạ tầng reactive, scrolling hoặc asynchronous. Việc Spring Data Commons nhận diện một kiểu trả về không bảo đảm Map repository có thể thực thi kiểu đó.
+Types such as `Mono`, `Flux`, `Window`, `Future`, and `CompletableFuture` also depend on reactive, scrolling, or asynchronous infrastructure. The fact that Spring Data Commons recognizes a return type does not guarantee that a Map repository can execute it.
 
-## 2. API repository cơ bản và phân trang
+## 2. Basic Repository API and Pagination
 
-`KeyValueRepository<T, ID>` cung cấp CRUD cùng các thao tác sắp xếp và phân trang. Ví dụ:
+`KeyValueRepository<T, ID>` provides CRUD along with sorting and pagination operations. Example:
 
 ~~~java
 import org.springframework.data.keyvalue.repository.KeyValueRepository;
@@ -33,7 +33,7 @@ public interface ProductRepository
 }
 ~~~
 
-Có thể yêu cầu một trang bằng `Pageable`:
+A page can be requested using `Pageable`:
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -54,11 +54,11 @@ long totalProducts = page.getTotalElements();
 int totalPages = page.getTotalPages();
 ~~~
 
-`PageRequest.of(page, size)` dùng chỉ số trang bắt đầu từ 0. Ví dụ trên lấy trang đầu tiên, tối đa 20 sản phẩm, sắp xếp theo tên tăng dần.
+`PageRequest.of(page, size)` uses a 0-based page index. The example above fetches the first page of up to 20 products, sorted by name ascending.
 
-`findAll(Pageable)` trả về `Page<T>`, bao gồm nội dung trang và metadata tổng số. Trong triển khai KeyValue repository, thao tác phân trang sử dụng vùng dữ liệu được giới hạn và đếm số entity để tạo Page. Với Map-backed store, việc giới hạn số phần tử trả về không có nghĩa Map có chỉ mục như database.
+`findAll(Pageable)` returns `Page<T>`, which contains page content and total metadata. In KeyValue repository implementations, pagination uses a bounded data range and counts entities to construct the `Page`. With a Map-backed store, limiting the returned items does not mean the Map has database-style indexes.
 
-Có thể dùng `Sort` nếu chỉ cần sắp xếp:
+You can use `Sort` if you only need ordering:
 
 ~~~java
 List<Product> products = productRepository.findAll(
@@ -66,11 +66,11 @@ List<Product> products = productRepository.findAll(
 );
 ~~~
 
-Hãy bảo đảm thuộc tính dùng để sort tồn tại trên entity và query engine/adapter hỗ trợ cách truy cập thuộc tính đó.
+Ensure that the property used for sorting exists on the entity and that the query engine/adapter supports accessing that property.
 
-## 3. Phân trang cho query method
+## 3. Pagination for Query Methods
 
-Query method có thể nhận `Pageable` để áp dụng phân trang động cho điều kiện được tạo từ tên method:
+Query methods can accept `Pageable` to apply dynamic pagination to conditions derived from the method name:
 
 ~~~java
 import java.util.List;
@@ -93,41 +93,41 @@ public interface ProductRepository
 }
 ~~~
 
-Ba kiểu trả về đầu tiên minh họa các lựa chọn khác nhau khi có `Pageable`:
+The first three return types illustrate different choices when `Pageable` is used:
 
-- `Page<Product>` trả nội dung trang cùng tổng số phần tử và tổng số trang.
-- `Slice<Product>` chỉ cho biết có trang tiếp theo hay không.
-- `List<Product>` trả nội dung của khoảng được yêu cầu mà không tạo metadata Page.
+- `Page<Product>` returns page content along with total element count and total page count.
+- `Slice<Product>` only indicates whether a next page exists.
+- `List<Product>` returns the content of the requested range without building `Page` metadata.
 
-Không khai báo đồng thời `Pageable` và `Sort` trong cùng một query method. `Pageable` đã có thể chứa thông tin sắp xếp. Tương tự, không kết hợp `Pageable` với `Limit`, vì cả hai cùng quy định giới hạn số kết quả.
+Do not declare both `Pageable` and `Sort` in the same query method. `Pageable` can already carry sorting information. Similarly, do not combine `Pageable` with `Limit`, as both define result-count limits.
 
-Các ví dụ trên phụ thuộc khả năng query method của store. Với Map repository, hãy chạy integration test trên đúng phiên bản Spring Data KeyValue và adapter được cấu hình để xác nhận kiểu trả về, sort và phân trang được thực thi đúng.
+The examples above depend on the store's query method capabilities. With Map repositories, run integration tests against the exact Spring Data KeyValue version and configured adapter to confirm that return types, sorting, and pagination execute properly.
 
-## 4. Page và Slice khác nhau thế nào?
+## 4. How Do Page and Slice Differ?
 
-`Page` và `Slice` đều giới hạn số kết quả trả về, nhưng cung cấp lượng metadata khác nhau.
+`Page` and `Slice` both limit the number of returned results, but they provide different amounts of metadata.
 
-| Tiêu chí | Page | Slice |
+| Criterion | Page | Slice |
 |---|---|---|
-| Nội dung trang hiện tại | Có | Có |
-| Tổng số phần tử | Có | Không |
-| Tổng số trang | Có | Không |
-| Kiểm tra có trang tiếp theo | Có | Có |
-| Nhu cầu truy vấn count | Thường có | Không cần count toàn bộ |
-| Khi nên dùng | Giao diện cần hiển thị tổng số trang | Duyệt tuần tự, chỉ cần biết còn dữ liệu hay không |
+| Current page content | Yes | Yes |
+| Total element count | Yes | No |
+| Total page count | Yes | No |
+| Check for next page | Yes | Yes |
+| Count query needed | Typically yes | No full count needed |
+| When to use | UI needs to display total pages | Sequential traversal, only need to know if more data remains |
 
-Ví dụ lấy một Page:
+Example fetching a Page:
 
 ~~~java
 Page<Product> page = productRepository.findByActiveTrue(
     PageRequest.of(0, 20)
 );
 
-System.out.println("Số sản phẩm: " + page.getTotalElements());
-System.out.println("Số trang: " + page.getTotalPages());
+System.out.println("Product count: " + page.getTotalElements());
+System.out.println("Page count: " + page.getTotalPages());
 ~~~
 
-Ví dụ duyệt các Slice:
+Example iterating through Slices:
 
 ~~~java
 Pageable pageable = PageRequest.of(0, 100);
@@ -142,11 +142,11 @@ do {
 } while (slice.hasNext());
 ~~~
 
-Với Page, tổng số phần tử có thể cần một thao tác count bổ sung. Với Map adapter, thao tác đếm thường phải duyệt dữ liệu trong keyspace, nên có thể tốn thời gian khi số lượng entity lớn. Slice tránh yêu cầu đếm toàn bộ, nhưng vẫn cần query engine thực hiện giới hạn và xác định xem còn phần tử tiếp theo hay không.
+With `Page`, obtaining the total element count may require an extra count operation. With the Map adapter, counting typically has to traverse data in the keyspace, which can be costly when the entity count is large. `Slice` avoids the full-count requirement, yet still needs the query engine to apply the limit and check whether subsequent elements exist.
 
-## 5. Giới hạn kết quả bằng First, Top và Limit
+## 5. Limiting Results with First, Top, and Limit
 
-Nếu chỉ cần một số lượng kết quả tối đa, có thể dùng các từ khóa `First` hoặc `Top` trong tên method:
+If you only need a maximum number of results, you can use the `First` or `Top` keywords in the method name:
 
 ~~~java
 public interface ProductRepository
@@ -160,41 +160,41 @@ public interface ProductRepository
 }
 ~~~
 
-Nếu không ghi số sau `First` hoặc `Top`, giới hạn mặc định là một kết quả. Có thể kết hợp với `Pageable`; giới hạn Top/First đặt trần kết quả, còn Pageable có thể yêu cầu một phần nhỏ hơn trong giới hạn đó.
+If no number is written after `First` or `Top`, the default limit is one result. They can be combined with `Pageable`; the `Top`/`First` limit sets an upper cap on results, while `Pageable` can request a smaller portion within that limit.
 
-Từ Spring Data 3.2, `Limit` là kiểu tham số chuyên biệt để giới hạn số kết quả:
+Since Spring Data 3.2, `Limit` is a dedicated parameter type for capping result counts:
 
 ~~~java
 import org.springframework.data.domain.Limit;
 
 List<Product> findByActiveTrue(Limit limit);
 
-// Gọi:
+// Call:
 List<Product> firstTen = productRepository.findByActiveTrue(
     Limit.of(10)
 );
 ~~~
 
-`Limit.unlimited()` biểu thị không giới hạn. Không kết hợp `Limit` với `First` hoặc `Top` trong cùng một query method; chọn một cách mô tả giới hạn. Ở các phiên bản trước 3.2, dùng `First` hoặc `Top` thay cho kiểu `Limit`.
+`Limit.unlimited()` represents no limit. Do not combine `Limit` with `First` or `Top` in the same query method; choose one way to specify the limit. In versions prior to 3.2, use `First` or `Top` instead of `Limit`.
 
-## 6. Thay đổi kiểu trả về theo phiên bản Spring Data
+## 6. Return Type Changes Across Spring Data Versions
 
-Một thay đổi quan trọng xuất hiện từ Spring Data 3.0 là các repository interface trả về List được bổ sung, đồng thời các interface phân trang và CRUD được tách rời hơn.
+A major change introduced in Spring Data 3.0 was the addition of List-returning repository interfaces, alongside clearer separation between pagination and CRUD interfaces.
 
-| Phiên bản | Hợp đồng repository liên quan | Ảnh hưởng thường thấy |
+| Version | Relevant Repository Contracts | Common Impact |
 |---|---|---|
-| Spring Data 2.x | `KeyValueRepository` kế thừa `PagingAndSortingRepository`; interface này kế thừa `CrudRepository` | Các phương thức nhiều kết quả cơ bản thường trả về `Iterable`; `findAll(Pageable)` trả về `Page` |
-| Spring Data 3.0+ | Có `ListCrudRepository` và `ListPagingAndSortingRepository`; `PagingAndSortingRepository` không còn tự kế thừa CRUD | `KeyValueRepository` kết hợp các interface List để trả `List` ở các thao tác danh sách; khi tự ghép interface, phải khai báo cả CRUD nếu cần |
-| Spring Data 3.2+ | Bổ sung kiểu `Limit` cho query method | Có thể truyền giới hạn bằng `Limit.of(n)` hoặc `Limit.unlimited()` |
-| Spring Data 4.x | Tiếp tục dùng các interface List và query infrastructure mới hơn | Kiểm tra chính xác kiểu trả về và tính năng scrolling theo module/adapter |
+| Spring Data 2.x | `KeyValueRepository` extends `PagingAndSortingRepository`, which extends `CrudRepository` | Core multi-result methods typically return `Iterable`; `findAll(Pageable)` returns `Page` |
+| Spring Data 3.0+ | Introduces `ListCrudRepository` and `ListPagingAndSortingRepository`; `PagingAndSortingRepository` no longer extends CRUD automatically | `KeyValueRepository` combines the List interfaces to return `List` for list operations; when composing interfaces manually, CRUD must also be declared if needed |
+| Spring Data 3.2+ | Adds `Limit` type for query methods | Limits can be passed via `Limit.of(n)` or `Limit.unlimited()` |
+| Spring Data 4.x | Continues using List interfaces and newer query infrastructure | Check exact return types and scrolling features per module/adapter |
 
-Trong Spring Data KeyValue 2.7, `KeyValueRepository<T, ID>` kế thừa `PagingAndSortingRepository<T, ID>`; vì vậy nó nhận các thao tác CRUD qua quan hệ kế thừa và trả `Iterable` ở các API danh sách truyền thống.
+In Spring Data KeyValue 2.7, `KeyValueRepository<T, ID>` extends `PagingAndSortingRepository<T, ID>`; thus it inherits CRUD operations via inheritance and returns `Iterable` on traditional list APIs.
 
-Từ Spring Data 3.x, `KeyValueRepository` kế thừa `ListCrudRepository<T, ID>` và `ListPagingAndSortingRepository<T, ID>`. Các API như `findAll()`, `findAllById(...)` và `findAll(Sort)` trả `List`. `findAll(Pageable)` vẫn trả `Page`, vì `ListPagingAndSortingRepository` chỉ thay đổi kiểu trả về ở những phương thức danh sách có thể dùng List.
+From Spring Data 3.x onward, `KeyValueRepository` extends `ListCrudRepository<T, ID>` and `ListPagingAndSortingRepository<T, ID>`. APIs such as `findAll()`, `findAllById(...)`, and `findAll(Sort)` return `List`. `findAll(Pageable)` still returns `Page`, because `ListPagingAndSortingRepository` only changes return types on list-returning methods where `List` applies.
 
-Nếu tự định nghĩa repository chỉ kế thừa `PagingAndSortingRepository` trên Spring Data 3.0+, repository đó không tự có các phương thức `save`, `findById` và `delete`. Khi cần cả hai nhóm chức năng, hãy kế thừa thêm `CrudRepository` hoặc `ListCrudRepository`. `KeyValueRepository` tiêu chuẩn đã kết hợp sẵn các nhóm interface này.
+If you define a custom repository extending only `PagingAndSortingRepository` on Spring Data 3.0+, that repository will not automatically have `save`, `findById`, and `delete` methods. When both groups of functionality are needed, also extend `CrudRepository` or `ListCrudRepository`. The standard `KeyValueRepository` already combines these interface groups.
 
-Ví dụ interface tự ghép cho Spring Data 3.x trở lên:
+Example of manually composed interfaces for Spring Data 3.x and later:
 
 ~~~java
 import org.springframework.data.repository.ListCrudRepository;
@@ -206,56 +206,56 @@ public interface ProductRepository
 }
 ~~~
 
-Không nên sao chép interface này nếu đã có thể kế thừa trực tiếp `KeyValueRepository`. Ví dụ chỉ cho thấy cách kết hợp hai nhóm chức năng khi cần tự chọn hợp đồng repository.
+Do not copy this pattern when you can simply extend `KeyValueRepository` directly. The example only illustrates how to combine the two capability groups when choosing repository contracts manually.
 
-## 7. Các kiểu trả về cần kiểm tra theo store
+## 7. Return Types to Verify Per Store
 
-Spring Data Commons định nghĩa nhiều kiểu trả về tổng quát, nhưng tài liệu yêu cầu kiểm tra danh sách hỗ trợ riêng của từng store. Với Spring Data KeyValue, hãy phân biệt các nhóm sau:
+Spring Data Commons defines many general-purpose return types, but documentation requires verifying the store-specific support matrix. For Spring Data KeyValue, distinguish the following groups:
 
-| Kiểu | Cách dùng | Lưu ý cho KeyValue/Map |
+| Type | Usage | Notes for KeyValue/Map |
 |---|---|---|
-| Entity hoặc `Optional<T>` | Một kết quả | Phù hợp truy vấn duy nhất; nhiều kết quả là lỗi |
-| `List<T>`, `Iterable<T>`, `Collection<T>` | Nhiều kết quả | Phù hợp thao tác đồng bộ; có thể materialize toàn bộ dữ liệu |
-| `Page<T>` | Trang có tổng số | Cần Pageable và khả năng count |
-| `Slice<T>` | Trang không có tổng số | Cần Pageable và hỗ trợ xác định phần tử tiếp theo |
-| `Stream<T>` | Xử lý kết quả theo luồng | Chỉ dùng khi module/store hỗ trợ; đóng stream bằng try-with-resources |
-| `Streamable<T>` | Wrapper cho tập kết quả | Không bảo đảm đọc lazy từ Map |
-| `Future<T>`, `CompletableFuture<T>` | Truy vấn bất đồng bộ | Cần `@Async` và cấu hình Spring asynchronous execution |
-| `Mono<T>`, `Flux<T>` | Truy vấn reactive | Cần repository và store reactive; Map KeyValue đồng bộ không tự trở thành reactive |
-| `Window<T>` | Duyệt kết quả bằng scrolling | Chỉ dùng nếu module/adapter triển khai scroll query tương ứng |
+| Entity or `Optional<T>` | Single result | Fits unique queries; multiple results cause an error |
+| `List<T>`, `Iterable<T>`, `Collection<T>` | Multiple results | Fits synchronous operations; may materialize all data |
+| `Page<T>` | Page with total count | Requires Pageable and count capability |
+| `Slice<T>` | Page without total count | Requires Pageable and next-element detection |
+| `Stream<T>` | Streamed result processing | Use only when supported by module/store; close stream via try-with-resources |
+| `Streamable<T>` | Wrapper over a result set | Does not guarantee lazy reading from Map |
+| `Future<T>`, `CompletableFuture<T>` | Asynchronous query | Requires `@Async` and Spring asynchronous execution configuration |
+| `Mono<T>`, `Flux<T>` | Reactive query | Requires reactive repository and store; synchronous Map KeyValue does not become reactive automatically |
+| `Window<T>` | Scrolling result traversal | Use only if the module/adapter implements the corresponding scroll query |
 
-Không chọn `Stream<T>` chỉ để tránh tải nhiều dữ liệu vào heap nếu Map adapter đã tạo danh sách hoặc duyệt toàn bộ Map trước khi trả kết quả. Tương tự, không dùng `Flux<T>` trên repository đồng bộ rồi kỳ vọng có backpressure hoặc I/O non-blocking.
+Do not pick `Stream<T>` just to avoid loading large amounts of data onto the heap if the Map adapter already builds a list or scans the entire Map before returning results. Similarly, do not use `Flux<T>` on a synchronous repository expecting backpressure or non-blocking I/O.
 
-Các wrapper kiểu `Page`, `Slice`, `Stream` và reactive type là hợp đồng ở tầng repository. Hiệu quả thực tế phụ thuộc adapter có thể thực thi query theo cách tương ứng hay không.
+Wrappers such as `Page`, `Slice`, `Stream`, and reactive types are repository-layer contracts. Actual effectiveness depends on whether the adapter can execute queries in that manner.
 
-## 8. Giới hạn hiệu năng của phân trang trong Map store
+## 8. Performance Limitations of Pagination in Map Stores
 
-Phân trang giúp giới hạn số phần tử trả về cho caller, nhưng không tự tạo index. Với Map-backed store:
+Pagination limits how many elements are returned to the caller, but it does not automatically create indexes. With a Map-backed store:
 
-- **Đọc danh sách lớn:** `findAll()` có thể materialize nhiều entity vào bộ nhớ.
-- **Sort:** engine có thể cần duyệt và sắp xếp các phần tử trong keyspace.
-- **Page:** ngoài việc lấy nội dung trang còn có thể cần đếm tổng số phần tử.
-- **Offset lớn:** để tới trang xa, engine có thể phải bỏ qua nhiều mục trước khi tạo kết quả.
-- **Stream:** nếu adapter không có cursor hoặc cơ chế lazy riêng, kiểu trả về Stream không làm giảm lượng dữ liệu đã được đọc vào bộ nhớ.
+- **Reading large lists:** `findAll()` may materialize many entities in memory.
+- **Sorting:** the engine may need to scan and sort elements in the keyspace.
+- **Page:** beyond fetching page content, it may also need to count total elements.
+- **Large offsets:** to reach a distant page, the engine may have to skip many entries before building the result.
+- **Stream:** unless the adapter has a cursor or dedicated lazy mechanism, a `Stream` return type does not reduce the amount of data read into memory.
 
-Với dữ liệu nhỏ hoặc dùng trong học tập, Map store tiện lợi và đơn giản. Khi dữ liệu tăng, hãy đo thời gian query, số phần tử trong keyspace và heap sử dụng. Nếu ứng dụng cần phân trang hiệu quả trên tập dữ liệu lớn, hãy chọn adapter/kho lưu trữ có chỉ mục, cursor hoặc cơ chế truy vấn phù hợp.
+For small datasets or learning purposes, a Map store is convenient and simple. As data grows, measure query latency, keyspace element count, and heap usage. If the application requires efficient pagination on large datasets, choose an adapter/store with suitable indexes, cursors, or query mechanisms.
 
-## 9. Những kết hợp tham số không hợp lệ
+## 9. Invalid Parameter Combinations
 
-Một số tham số đặc biệt không nên xuất hiện cùng nhau:
+Certain special parameters should not appear together:
 
-| Kết hợp | Lý do |
+| Combination | Reason |
 |---|---|
-| `Pageable` và `Sort` | Pageable đã chứa Sort |
-| `Pageable` và `Limit` | Pageable đã chứa giới hạn kích thước trang |
-| `Limit` và `Top/First` | Hai cơ chế cùng mô tả giới hạn kết quả |
-| Nhiều tham số `Pageable`/`Sort`/`Limit` trong một method | Query method chỉ nhận một tham số cho từng vai trò đặc biệt |
+| `Pageable` and `Sort` | Pageable already carries Sort |
+| `Pageable` and `Limit` | Pageable already carries page size limit |
+| `Limit` and `Top/First` | Two mechanisms describing the same result limit |
+| Multiple `Pageable`/`Sort`/`Limit` parameters in one method | A query method accepts only one parameter for each special role |
 
-Các tham số này cần giá trị không null. Khi muốn không áp dụng một giới hạn hoặc sắp xếp cụ thể, dùng `Pageable.unpaged()`, `Sort.unsorted()` hoặc `Limit.unlimited()` nếu phiên bản đang dùng có hỗ trợ kiểu Limit.
+These parameters must be non-null. When you want to omit a specific limit or sort, use `Pageable.unpaged()`, `Sort.unsorted()`, or `Limit.unlimited()` if your version supports the `Limit` type.
 
-## 10. Kiểm thử kiểu trả về và phân trang
+## 10. Testing Return Types and Pagination
 
-Không chỉ kiểm tra nội dung query; hãy kiểm tra cả metadata và số phần tử trả về:
+Do not check only query content; verify metadata and returned element counts as well:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -270,9 +270,9 @@ class ProductRepositoryTest {
 
     @Test
     void returnsPageWithExpectedContentAndTotal() {
-        products.save(new Product("p-1", "Bàn phím", true));
-        products.save(new Product("p-2", "Chuột", true));
-        products.save(new Product("p-3", "Màn hình", false));
+        products.save(new Product("p-1", "Keyboard", true));
+        products.save(new Product("p-2", "Mouse", true));
+        products.save(new Product("p-3", "Monitor", false));
 
         Page<Product> page = products.findAll(
             PageRequest.of(0, 2)
@@ -285,34 +285,34 @@ class ProductRepositoryTest {
 }
 ~~~
 
-Ví dụ giả định repository đã được cấu hình với adapter hỗ trợ phân trang. Khi viết test cho derived query, nên thêm dữ liệu khớp và không khớp điều kiện để xác nhận Page/Slice chỉ chứa kết quả đúng. Đồng thời kiểm tra trang cuối, trang rỗng, sort và limit.
+This example assumes the repository is configured with an adapter that supports pagination. When writing tests for derived queries, include both matching and non-matching data to verify that `Page`/`Slice` contains only matching results. Also test the last page, empty pages, sorting, and limits.
 
-Các kiểm tra nên có:
+Checks to include:
 
-1. `findAll(Pageable)` trả đúng nội dung trang và tổng số.
-2. `findBy...(Pageable)` áp dụng điều kiện trước khi phân trang.
-3. `Slice` báo đúng `hasNext()`.
-4. `List` với Pageable chỉ trả vùng dữ liệu yêu cầu.
-5. `Sort` sắp xếp theo đúng thuộc tính và hướng.
-6. `Top/First` và `Limit` không vượt giới hạn.
-7. Kiểu trả về không được hỗ trợ bị phát hiện trong lúc tạo repository hoặc khi chạy test.
+1. `findAll(Pageable)` returns the expected page content and totals.
+2. `findBy...(Pageable)` applies filter conditions before pagination.
+3. `Slice` reports `hasNext()` accurately.
+4. `List` with `Pageable` returns only the requested slice of data.
+5. `Sort` orders by the expected properties and directions.
+6. `Top`/`First` and `Limit` do not exceed the cap.
+7. Unsupported return types are caught during repository creation or test execution.
 
-## 11. Checklist lựa chọn API theo phiên bản
+## 11. Version-Based API Selection Checklist
 
-- [ ] Kiểm tra Spring Data KeyValue và Spring Data Commons đang dùng thuộc release train nào.
-- [ ] Xác định repository kế thừa `KeyValueRepository`, `CrudRepository` hay các fragment riêng.
-- [ ] Với Spring Data 2.x, hiểu các API collection truyền thống thường trả `Iterable`.
-- [ ] Với Spring Data 3.0+, kiểm tra các API List từ `ListCrudRepository` và `ListPagingAndSortingRepository`.
-- [ ] Dùng `Page<T>` khi cần tổng số; dùng `Slice<T>` khi chỉ cần biết còn trang tiếp theo.
-- [ ] Dùng `Limit` từ Spring Data 3.2 trở lên; dùng `Top/First` khi cần tương thích bản cũ hơn.
-- [ ] Xác nhận QueryCreator/QueryEngine và adapter hỗ trợ tham số sort, Pageable và kiểu trả về dự kiến.
-- [ ] Không mặc định Stream, Window hoặc reactive type được hỗ trợ trên Map store.
-- [ ] Đo hiệu năng khi keyspace lớn và có sort, count hoặc offset cao.
-- [ ] Viết test xác nhận nội dung, metadata và giới hạn kết quả.
+- [ ] Check which release train your Spring Data KeyValue and Spring Data Commons dependencies belong to.
+- [ ] Determine whether the repository extends `KeyValueRepository`, `CrudRepository`, or custom fragments.
+- [ ] For Spring Data 2.x, remember that traditional collection APIs typically return `Iterable`.
+- [ ] For Spring Data 3.0+, review the List APIs from `ListCrudRepository` and `ListPagingAndSortingRepository`.
+- [ ] Use `Page<T>` when total counts are needed; use `Slice<T>` when you only need to know if a next page exists.
+- [ ] Use `Limit` from Spring Data 3.2 onward; use `Top`/`First` when compatibility with older versions is needed.
+- [ ] Confirm that QueryCreator/QueryEngine and the adapter support `Sort`, `Pageable`, and the intended return type.
+- [ ] Do not assume `Stream`, `Window`, or reactive types are supported on a Map store.
+- [ ] Measure performance when keyspaces are large and sorting, counting, or high offsets are used.
+- [ ] Write tests verifying content, metadata, and result limits.
 
-Khi lựa chọn kiểu trả về theo đúng phiên bản và khả năng của adapter, repository thể hiện rõ mức thông tin mà caller cần. `Page` cung cấp tổng số, `Slice` hỗ trợ duyệt từng phần, `List` đơn giản cho tập kết quả hữu hạn; còn streaming và reactive chỉ nên dùng khi store thực sự hỗ trợ cách thực thi tương ứng.
+Choosing return types aligned with the version and adapter capabilities lets the repository clearly express the level of detail callers need. `Page` supplies totals, `Slice` supports incremental traversal, and `List` keeps bounded result sets simple; streaming and reactive types should only be used when the store genuinely supports the corresponding execution model.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data KeyValue — Core Concepts](https://docs.spring.io/spring-data/keyvalue/reference/repositories/core-concepts.html)
 - [Spring Data KeyValue — Defining Query Methods](https://docs.spring.io/spring-data/keyvalue/reference/repositories/query-methods-details.html)
@@ -320,4 +320,3 @@ Khi lựa chọn kiểu trả về theo đúng phiên bản và khả năng củ
 - [KeyValueRepository API](https://docs.spring.io/spring-data/keyvalue/docs/current/api/org/springframework/data/keyvalue/repository/KeyValueRepository.html)
 - [Announcing ListCrudRepository & Friends for Spring Data 3.0](https://spring.io/blog/2022/02/22/announcing-listcrudrepository-friends-for-spring-data-3-0/)
 - [Limit API](https://docs.spring.io/spring-data/commons/reference/api/java/org/springframework/data/domain/Limit.html)
-

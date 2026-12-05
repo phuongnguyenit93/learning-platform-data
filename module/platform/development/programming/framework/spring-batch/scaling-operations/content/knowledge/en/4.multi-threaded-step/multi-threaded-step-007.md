@@ -1,104 +1,104 @@
-# ThreadPoolTaskExecutor cho tải ổn định
+# ThreadPoolTaskExecutor for Steady Load
 
-## 1. Vì sao cần một thread pool có giới hạn?
+## 1. Why Do You Need a Bounded Thread Pool?
 
-Trong Spring Batch, một job nhập dữ liệu lớn có thể đọc hàng triệu bản ghi, biến đổi dữ liệu và ghi vào cơ sở dữ liệu hoặc hệ thống bên ngoài. Nếu phần xử lý từng bản ghi có thể chạy đồng thời, `TaskExecutor` giúp khai thác nhiều CPU hoặc che bớt thời gian chờ I/O. Nhưng **tăng số thread không đồng nghĩa tăng throughput tuyến tính**: đọc/ghi, connection pool, lock, network và API phụ thuộc đều có giới hạn.
+In Spring Batch, a large data import job may read millions of records, transform them, and write to a database or external system. When per-record processing can run concurrently, `TaskExecutor` helps exploit multiple CPUs or overlap I/O waits. However, **adding threads does not guarantee a linear throughput increase**: reading/writing, connection pools, locks, network, and downstream APIs all have limits.
 
-`ThreadPoolTaskExecutor` là implementation của Spring Framework dựa trên `java.util.concurrent.ThreadPoolExecutor`. Nó **tái sử dụng các worker thread** và cho phép xác định kích thước pool, hàng đợi tác vụ đang chờ, cách phản ứng khi bão hòa và hành vi đóng ứng dụng. Với workload Spring Batch chạy lặp lại hoặc liên tục, đây thường là lựa chọn thực tế hơn `SimpleAsyncTaskExecutor` vốn có thể tạo thread mới cho mỗi tác vụ.
+`ThreadPoolTaskExecutor` is Spring Framework's implementation backed by `java.util.concurrent.ThreadPoolExecutor`. It **reuses worker threads** and lets you define pool size, pending task queue capacity, saturation behavior, and application shutdown behavior. For repetitive or long-running Spring Batch workloads, it is usually a far more practical choice than `SimpleAsyncTaskExecutor`, which can spawn a new thread per task.
 
-Bài này thuộc chương **Step nhiều luồng** của module `SPRING_BATCH_SCALING_OPERATIONS`. Mục tiêu không chỉ là cấu hình pool chạy được, mà là **giữ tốc độ xử lý ổn định dưới tải**, bảo đảm thread safety, retry/restart đúng, và lựa chọn kiến trúc theo tài nguyên có thật.
+This lesson belongs to the **Multi-threaded Step** chapter of the `SPRING_BATCH_SCALING_OPERATIONS` module. The goal is not merely getting a pool configured and running, but **keeping throughput steady under load**, guaranteeing thread safety, preserving correct retry/restart behavior, and choosing an architecture matched to real resources.
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Giải thích chính xác vai trò `corePoolSize`, `maxPoolSize`, `queueCapacity` và rejection policy.
-2. Tạo `ThreadPoolTaskExecutor` có giới hạn và gắn vào Spring Batch step.
-3. Phân biệt ý nghĩa concurrency của **Spring Batch 5.x và 6.x**.
-4. Đo bottleneck, cảnh báo bão hòa pool và lựa chọn tham số có căn cứ.
-5. Giữ dữ liệu chính xác khi có task thất bại, timeout, retry hoặc job restart.
+1. Explain the exact roles of `corePoolSize`, `maxPoolSize`, `queueCapacity`, and rejection policies.
+2. Create a bounded `ThreadPoolTaskExecutor` and attach it to a Spring Batch step.
+3. Distinguish the concurrency semantics of **Spring Batch 5.x vs. 6.x**.
+4. Measure bottlenecks, alert on pool saturation, and choose parameters based on evidence.
+5. Preserve data accuracy during task failures, timeouts, retries, or job restarts.
 
-## 2. ThreadPoolTaskExecutor vận hành như thế nào?
+## 2. How Does ThreadPoolTaskExecutor Operate?
 
-Mỗi khi ứng dụng gửi một `Runnable`/`Callable` phù hợp tới executor, pool quyết định **chạy ngay, đưa vào queue, mở thêm worker hoặc từ chối task**. Số task thực sự chạy đồng thời không thể vượt số thread đang được pool cấp cho chúng. Queue chỉ là nơi **chờ**, không làm tác vụ đang chờ chạy song song.
+Whenever the application submits a `Runnable`/`Callable` to the executor, the pool decides whether to **run immediately, enqueue, add another worker, or reject the task**. The number of tasks actively running in parallel cannot exceed the threads currently allocated by the pool. The queue is only a **waiting area**—it does not make queued tasks execute in parallel.
 
 ```mermaid
 flowchart LR
-    A[Spring Batch gửi task] --> P[ThreadPoolTaskExecutor]
+    A[Spring Batch submits task] --> P[ThreadPoolTaskExecutor]
     P --> T1[Worker thread 1]
     P --> T2[Worker thread 2]
     P --> T3[Worker thread 3]
     P --> T4[Worker thread 4]
     P --> Q[(Bounded queue)]
-    Q -.->|Khi worker rảnh| T1
-    Q -.->|Khi worker rảnh| T2
-    P -.->|Worker và queue đều đầy| R[Rejection policy]
-    T1 --> D[Processor / công việc đã giao]
+    Q -.->|When worker is idle| T1
+    Q -.->|When worker is idle| T2
+    P -.->|Workers and queue both full| R[Rejection policy]
+    T1 --> D[Processor / assigned work]
     T2 --> D
     T3 --> D
     T4 --> D
 ```
 
-Với một cấu hình pool cố định **4 thread, queue 64 task**, tối đa bốn task có thể đang chạy bởi pool và tối đa 64 task đang chờ tại một thời điểm (không tính những task đã hoàn tất hoặc cơ chế điều phối khác ở phía Spring Batch). Nếu không thread nào kịp hoàn thành mà tiếp tục submit task thứ 69 trở đi, khả năng bị từ chối phụ thuộc vào chính sách executor. Đừng hiểu queue 64 là 64 thread bổ sung.
+With a fixed pool configuration of **4 threads and a queue of 64 tasks**, at most four tasks can be running in the pool and at most 64 tasks waiting at any given instant (excluding completed tasks or additional Spring Batch coordination). If no thread finishes in time and a 69th task arrives, whether it gets rejected depends on the executor policy. Never mistake a queue of 64 for 64 extra threads.
 
-### 2.1. Các tham số cốt lõi
+### 2.1. Core Parameters
 
-| Thuộc tính | Ý nghĩa | Hệ quả nếu đặt sai |
+| Property | Meaning | Consequence if misconfigured |
 | --- | --- | --- |
-| `corePoolSize` | Số worker cốt lõi mà executor có thể tạo để chạy task | Quá nhỏ làm task phải chờ; quá lớn tốn tài nguyên |
-| `maxPoolSize` | Trần worker thread của pool | Không phải số thread sẽ đạt được trong mọi tình huống |
-| `queueCapacity` | Số task tối đa được xếp hàng khi worker đang bận | Queue quá lớn tăng latency và heap, che giấu downstream chậm |
-| `keepAliveSeconds` | Thời gian thread trên mức core có thể rảnh trước khi được thu hồi | Ảnh hưởng mức dao động tài nguyên của pool co giãn |
-| `allowCoreThreadTimeOut` | Cho phép core thread hết hạn nếu được bật | Tiết kiệm tài nguyên khi nhàn rỗi, nhưng có chi phí tạo lại thread |
-| `threadNamePrefix` | Prefix của worker thread | Giúp đọc thread dump và phân biệt batch với luồng web |
-| `RejectedExecutionHandler` | Quyết định khi không còn worker/queue để nhận task | Mặc định có thể làm step thất bại với lỗi reject; cần chính sách có chủ đích |
-| Shutdown/await termination | Cách container dừng executor và chờ tác vụ | Không đồng nghĩa bảo đảm hoàn thành job hoặc commit transaction |
+| `corePoolSize` | Core workers the executor can create to run tasks | Too small causes queuing delays; too large wastes resources |
+| `maxPoolSize` | Ceiling on worker threads in the pool | Not guaranteed to be reached in every scenario |
+| `queueCapacity` | Maximum tasks queued while workers are busy | Overly large queues increase latency and heap, masking slow downstreams |
+| `keepAliveSeconds` | Time idle threads above core wait before reclamation | Controls resource elasticity of a resizable pool |
+| `allowCoreThreadTimeOut` | Allows core threads to expire when enabled | Saves idle resources, at the cost of re-creating threads later |
+| `threadNamePrefix` | Prefix for worker thread names | Helps read thread dumps and distinguish batch from web threads |
+| `RejectedExecutionHandler` | Action when no worker or queue slot remains | Default may fail the step with a rejection error; requires intentional policy |
+| Shutdown/await termination | How the container stops the executor and waits for tasks | Does not guarantee job completion or transaction commits |
 
-**Một bẫy về giá trị mặc định:** `ThreadPoolTaskExecutor` mặc định có `corePoolSize = 1`, `maxPoolSize` rất lớn và `queueCapacity` rất lớn. Khi queue hầu như không thể đầy, executor thường giữ một worker chính và đưa task khác vào hàng đợi; vì thế **chỉ đặt `maxPoolSize(16)` mà không cấu hình core/queue không tạo ra 16 thread xử lý**.
+**A trap in the defaults:** `ThreadPoolTaskExecutor` defaults to `corePoolSize = 1`, a very large `maxPoolSize`, and a very large `queueCapacity`. When the queue practically never fills, the executor keeps a single core worker and queues everything else; therefore, **merely setting `maxPoolSize(16)` without tuning core/queue does not create 16 processing threads**.
 
-### 2.2. Thứ tự ưu tiên worker hay queue
+### 2.2. Priority Order: Workers vs. Queue
 
-Với queue dương (`LinkedBlockingQueue`), hành vi cơ bản của `ThreadPoolExecutor` là:
+With a positive queue (`LinkedBlockingQueue`), the baseline behavior of `ThreadPoolExecutor` is:
 
-1. Nếu số worker đang hoạt động chưa tới `corePoolSize`, tạo worker để nhận task.
-2. Khi core đã đạt, thử **đưa task vào queue**.
-3. Nếu queue đầy và số worker còn dưới `maxPoolSize`, tạo thêm worker.
-4. Nếu cả pool đã đạt max và queue đầy, áp dụng `RejectedExecutionHandler`.
+1. If active workers are fewer than `corePoolSize`, spawn a worker to run the task.
+2. Once core is reached, attempt to **put the task in the queue**.
+3. If the queue is full and active workers are below `maxPoolSize`, spawn an additional worker.
+4. If both the pool is at max and the queue is full, invoke `RejectedExecutionHandler`.
 
-Với `queueCapacity = 0`, Spring sử dụng cách chuyển giao trực tiếp tương tự `SynchronousQueue`, không chứa task chờ; pool có thể tăng worker tới max nhanh hơn. Điều này dễ tăng spike tài nguyên và rejection nếu tải vượt trần.
+With `queueCapacity = 0`, Spring uses direct handoff similar to `SynchronousQueue`, holding no queued tasks; the pool can scale workers up to max faster. This easily causes resource spikes and rejections if load exceeds the ceiling.
 
-Ví dụ minh họa:
+Illustrative examples:
 
-| Cấu hình | Hành vi khi 20 task đến cùng lúc và chưa task nào xong |
+| Configuration | Behavior when 20 tasks arrive together and none finish yet |
 | --- | --- |
-| `core=2, max=8, queue=100` | Khoảng 2 task chạy, 18 chờ; pool chưa cần tăng lên 8 |
-| `core=2, max=8, queue=2` | Có thể có 8 task chạy, 2 chờ; phần vượt capacity bị reject |
-| `core=4, max=4, queue=16` | 4 task chạy, 16 chờ; giữ số worker ổn định |
-| `core=4, max=4, queue=0` | 4 task chạy; task khác bị reject khi worker đều bận |
+| `core=2, max=8, queue=100` | Roughly 2 tasks run, 18 wait; pool never scales to 8 |
+| `core=2, max=8, queue=2` | Up to 8 tasks run, 2 wait; excess tasks are rejected |
+| `core=4, max=4, queue=16` | 4 tasks run, 16 wait; keeps worker count steady |
+| `core=4, max=4, queue=0` | 4 tasks run; additional tasks are rejected while all workers are busy |
 
-Số liệu trong bảng giả định không có tác vụ hoàn tất trước khi submit xong và không có sự can thiệp của cơ chế throttle khác. Trong thực tế, tốc độ submit, thời gian task và giới hạn nội bộ của Spring Batch ảnh hưởng số task quan sát được.
+The table assumes no tasks complete before submission finishes and no external throttling intervenes. In reality, submission rate, task duration, and Spring Batch internal limits affect observed active task counts.
 
-## 3. Phân biệt Spring Batch 5.x và 6.x trước khi cấu hình
+## 3. Distinguishing Spring Batch 5.x and 6.x Before Configuring
 
-Đây là khác biệt kỹ thuật quan trọng để tránh cấu hình đúng pool nhưng hiểu sai phần việc chạy song song.
+This is a critical technical distinction to avoid configuring a valid pool while misunderstanding which work runs in parallel.
 
-| Tiêu chí | Spring Batch 5.x | Spring Batch 6.x |
+| Criterion | Spring Batch 5.x | Spring Batch 6.x |
 | --- | --- | --- |
-| `taskExecutor(...)` trong chunk step | Có thể chạy **các chunk** trên những worker thread khác nhau | Xử lý `ItemProcessor` trên worker threads; đọc và ghi item **tuần tự** trên luồng điều phối |
-| `ItemReader` | Có thể bị truy cập đồng thời trong cùng step; cần kiểm tra reader stateful | Trong mô hình multi-threaded step chuẩn, reader được gọi tuần tự |
-| `ItemWriter` | Có thể nhận concurrent writes của các chunk; cần kiểm tra implementation | Trong mô hình multi-threaded step chuẩn, writer được gọi tuần tự |
-| `ItemProcessor` | Nhiều thread có thể gọi đồng thời | Nhiều thread có thể gọi đồng thời |
-| Chunk transaction | Chunk chạy trong thread xử lý chunk | Worker thread của processor **không tự thừa hưởng** chunk transaction |
-| Giới hạn concurrency cũ | Có `throttleLimit` (mặc định truyền thống 4), đã **deprecated từ 5.0** | Dùng executor đúng API mới; không dựa vào `throttleLimit` cũ |
-| Nếu cần cả chunk xử lý trên thread khác | Các chunk đã có thể chạy đồng thời theo mô hình 5.x | Cân nhắc **local chunking** hoặc partitioning |
+| `taskExecutor(...)` on chunk step | Can run **chunks** across different worker threads | Runs `ItemProcessor` on worker threads; reads and writes items **sequentially** on the coordinator thread |
+| `ItemReader` | Can be accessed concurrently within the same step; stateful readers must be checked | In the standard 6.x multi-threaded step model, reader is called sequentially |
+| `ItemWriter` | Can receive concurrent chunk writes; implementation must be checked | In the standard 6.x multi-threaded step model, writer is called sequentially |
+| `ItemProcessor` | Multiple threads may invoke it concurrently | Multiple threads may invoke it concurrently |
+| Chunk transaction | Chunk runs on the thread executing the chunk | Processor worker threads **do not automatically inherit** the chunk transaction |
+| Legacy concurrency limit | Has `throttleLimit` (traditionally defaulting to 4), **deprecated since 5.0** | Use the new executor API properly; do not rely on legacy `throttleLimit` |
+| If whole chunks must run on separate threads | Chunks could already run concurrently in the 5.x model | Consider **local chunking** or partitioning |
 
-Trong Spring Batch 6.x, nếu 90% thời gian nằm ở **writer tuần tự**, đặt executor 32 thread cũng khó tăng throughput đáng kể. Pool chỉ giúp phần việc thực sự được phân phối sang worker thread. Nếu processor gọi một API blocking độc lập cho mỗi item, chạy nhiều processor cùng lúc có thể cải thiện tổng thời gian.
+In Spring Batch 6.x, if 90% of time is spent in a **sequential writer**, configuring a 32-thread executor will barely raise throughput. The pool only accelerates work actually dispatched to worker threads. If the processor calls an independent blocking API per item, running multiple processors concurrently can improve total runtime.
 
-> **Lưu ý về API:** các ví dụ Java chính bên dưới nhắm tới **Spring Batch 6.x**. Với 5.x, `chunk` và một số cơ chế throttle khác; xem mục 5.3. Đừng áp một ví dụ của phiên bản này vào phiên bản kia mà không đối chiếu dependency và API.
+> **API note:** the primary Java examples below target **Spring Batch 6.x**. For 5.x, `chunk` and certain throttling mechanisms differ; see Section 4.3. Never copy an example from one version to the other without verifying dependencies and APIs.
 
-## 4. Cấu hình pool ổn định với giới hạn rõ ràng
+## 4. Configuring a Steady Pool with Explicit Bounds
 
-Giả sử một job đọc `InvoiceRow`, processor chuyển thành `InvoiceRecord` rồi ghi kết quả qua `ItemWriter`. Ta bắt đầu với **pool cố định 4 thread**, **queue 128 task** và **chunk 50 item**. Đây là các con số giả định để minh họa phương pháp; production phải benchmark trước khi chọn.
+Suppose a job reads `InvoiceRow`, transforms it via a processor into `InvoiceRecord`, and writes results via an `ItemWriter`. We start with a **fixed pool of 4 threads**, a **queue of 128 tasks**, and a **chunk size of 50 items**. These are hypothetical numbers to illustrate the methodology; production must benchmark before selecting values.
 
-### 4.1. Khai báo ThreadPoolTaskExecutor thành Spring bean
+### 4.1. Declaring ThreadPoolTaskExecutor as a Spring Bean
 
 ```java
 @Configuration
@@ -113,18 +113,18 @@ class InvoiceExecutorConfig {
         pool.setQueueCapacity(128);
         pool.setKeepAliveSeconds(60);
         pool.setAwaitTerminationSeconds(60);
-        return pool;  // Spring quản lý initialization và destruction
+        return pool;  // Spring manages initialization and destruction
     }
 }
 ```
 
-Đây là một **pool cố định** vì `corePoolSize` bằng `maxPoolSize`. Pool tái sử dụng thread giữa nhiều task và không mặc nhiên tạo thêm worker khi queue dài. `setKeepAliveSeconds` chủ yếu có ý nghĩa với thread vượt core hoặc khi bật timeout core; trong cấu hình core=max này nó không làm số worker tăng/giảm theo tải.
+This is a **fixed pool** because `corePoolSize` equals `maxPoolSize`. The pool reuses threads across tasks and does not scale up extra workers when the queue grows. `setKeepAliveSeconds` mainly applies to threads above core or when core thread timeout is enabled; in this core=max configuration it does not vary worker count with load.
 
-Khi được đăng ký dưới dạng Spring bean như trên, `ThreadPoolTaskExecutor` được Spring khởi tạo theo lifecycle bean; không cần gọi `initialize()` bên trong method `@Bean`. Nếu tự tạo executor bên ngoài container, phải tự chịu trách nhiệm initialize/shutdown đúng cách.
+When registered as a Spring bean as shown above, `ThreadPoolTaskExecutor` is initialized by Spring via the bean lifecycle; you do not need to call `initialize()` inside the `@Bean` method. If you instantiate an executor outside the container, you are responsible for calling initialize/shutdown properly.
 
-`setAwaitTerminationSeconds(60)` cho Spring khoảng thời gian chờ pool kết thúc khi shutdown theo lifecycle đang áp dụng; đây **không phải** cam kết mọi job sẽ hoàn thành trong 60 giây. Cần phối hợp với chính sách graceful shutdown, tín hiệu dừng Batch job, timeout transaction và thời gian mà nền tảng (ví dụ Kubernetes) cho phép pod kết thúc.
+`setAwaitTerminationSeconds(60)` gives Spring a wait window for the pool to finish during container shutdown; this is **not** a guarantee that every job completes within 60 seconds. Align this with graceful shutdown policies, Batch job stop signals, transaction timeouts, and the termination grace period granted by the platform (e.g., Kubernetes pod termination).
 
-### 4.2. Gắn executor vào chunk step của Spring Batch 6.x
+### 4.2. Attaching the Executor to a Spring Batch 6.x Chunk Step
 
 ```java
 @Configuration
@@ -151,19 +151,19 @@ class InvoiceJobConfig {
 }
 ```
 
-Ở đây:
+Here:
 
-- `chunk(50)` là kích thước chunk, **không phải số thread**.
-- `taskExecutor(pool)` trao quyền thực thi đồng thời theo mô hình của Spring Batch 6.x. `ThreadPoolTaskExecutor` triển khai `AsyncTaskExecutor` phù hợp với builder.
-- `processor` phải thread-safe: không chia sẻ counter mutable, bộ đệm hoặc một `EntityManager` không dùng được đồng thời.
-- Reader/writer trong mô hình step chuẩn 6.x được gọi tuần tự, nhưng vẫn cần transaction, retry và logic restart đúng.
-- Một step này vẫn tương ứng với **một `StepExecution`**; thêm pool không tự sinh partition hay distributed worker.
+- `chunk(50)` is the chunk size, **not the thread count**.
+- `taskExecutor(pool)` delegates concurrent execution under the Spring Batch 6.x model. `ThreadPoolTaskExecutor` implements `AsyncTaskExecutor`, matching the builder.
+- `processor` must be thread-safe: no shared mutable counters, buffers, or non-concurrent `EntityManager`.
+- In the standard 6.x step model, reader and writer are called sequentially, yet still require proper transaction, retry, and restart logic.
+- This single step still corresponds to **one `StepExecution`**; adding a pool does not automatically create partitions or distributed workers.
 
-Dù đã cố định 4 worker và có queue 128, một đợt submit quá lớn vẫn có thể vượt capacity. Spring có thể ném `TaskRejectedException`. Vì vậy cấu hình trên là **ví dụ nền để benchmark**, cần thử tải cực đại, kiểm tra chính sách khi queue đầy và giám sát rejection trước khi triển khai.
+Even with 4 fixed workers and a queue of 128, a heavy submission burst can still exceed capacity. Spring may throw `TaskRejectedException`. Treat the configuration above as **a baseline example for benchmarking**—test peak load, inspect full-queue behavior, and monitor rejections before deploying.
 
-### 4.3. Nếu dùng Spring Batch 5.x
+### 4.3. When Using Spring Batch 5.x
 
-Ở Spring Batch 5.x, cùng executor có thể gắn vào step nhưng builder nhận transaction manager trong `chunk`:
+In Spring Batch 5.x, the same executor can be attached to the step, but the builder accepts the transaction manager inside `chunk`:
 
 ```java
 return new StepBuilder("importInvoices", jobRepository)
@@ -175,15 +175,15 @@ return new StepBuilder("importInvoices", jobRepository)
         .build();
 ```
 
-Cần kiểm tra thêm tính an toàn đa luồng của **reader, processor và writer**, vì các chunk có thể thực thi/commit không theo thứ tự. `@StepScope` không tạo bean riêng cho mỗi worker thread: scope gắn với `StepExecution`.
+You must additionally audit multithreaded safety of the **reader, processor, and writer**, since chunks can execute and commit out of order. `@StepScope` does not create a separate bean per worker thread: the scope is bound to `StepExecution`.
 
-Trong Batch 5.x, `throttleLimit` từng giới hạn số concurrent chunk tasks (giới hạn mặc định truyền thống là 4), nhưng API **deprecated từ v5.0** và không nên xem là hướng thiết kế cho bản mới. Khi pool có 8 worker mà step vẫn chỉ dùng khoảng 4 concurrent chunks, phải kiểm tra cả **throttle của Batch 5.x** và pool. Tài liệu 5.2 gợi ý dùng custom `RepeatOperations` trên bounded executor khi cần thay thế cơ chế giới hạn cũ; không tùy tiện gọi API deprecated trong code mới.
+In Batch 5.x, `throttleLimit` historically bounded concurrent chunk tasks (defaulting to 4), but the API has been **deprecated since v5.0** and should not be used for new designs. If a pool has 8 workers yet the step only uses around 4 concurrent chunks, inspect both **Batch 5.x throttling** and the pool. The 5.2 docs suggest using custom `RepeatOperations` over a bounded executor when replacing the legacy throttle mechanism; avoid calling deprecated APIs in new code.
 
-## 5. Chọn fixed pool hay elastic pool?
+## 5. Choosing Fixed Pool or Elastic Pool?
 
-Không phải mọi workload đều cần cùng một cấu hình.
+Not every workload suits the same pool shape.
 
-### 5.1. Fixed pool: thiên về ổn định
+### 5.1. Fixed Pool: Favors Stability
 
 ```java
 pool.setCorePoolSize(4);
@@ -191,9 +191,9 @@ pool.setMaxPoolSize(4);
 pool.setQueueCapacity(128);
 ```
 
-Lựa chọn này thường dễ quản trị cho batch lâu dài: tối đa 4 task thực thi trong pool tại một thời điểm, giới hạn số kết nối/CPU đồng thời và giảm bất ngờ khi tải tăng. Nếu có 3 job cùng khởi chạy **và mỗi job dùng pool riêng 4 thread**, tổng tải có thể là 12 worker; nếu cả ba cùng dùng **một pool bean**, trần của pool chung vẫn là 4 và các job có thể phải chờ nhau. Cần tính quy mô ở cấp **toàn ứng dụng**, không chỉ một step.
+This option is generally easier to operate for long-running batch jobs: at most 4 tasks run in the pool at once, bounding concurrent connections/CPU and reducing surprises under load spikes. If 3 jobs launch concurrently **and each uses its own 4-thread pool**, total load can reach 12 workers; if all three share **a single pool bean**, the shared pool ceiling remains 4 and jobs may wait on one another. Size capacity at the **application-wide** level, not just one step.
 
-### 5.2. Elastic pool: hấp thụ đột biến có giới hạn
+### 5.2. Elastic Pool: Absorbs Bounded Bursts
 
 ```java
 pool.setCorePoolSize(2);
@@ -202,9 +202,9 @@ pool.setQueueCapacity(16);
 pool.setKeepAliveSeconds(60);
 ```
 
-Pool này có thể tăng lên 8 thread **sau khi queue 16 đầy**, rồi thu hẹp phần thread vượt core khi nhàn rỗi. Nếu queue đặt quá lớn, số worker có thể rất lâu vẫn chỉ ở mức 2 dù `maxPoolSize=8`. Nếu API hoặc DB chỉ chịu 4 tác vụ đồng thời, cấu hình tăng lên 8 lại làm tăng timeout, lock và retry.
+This pool can scale up to 8 threads **after the queue of 16 fills**, then shrink excess threads back toward core when idle. If the queue is set too large, workers may stay at 2 for a long time despite `maxPoolSize=8`. If the API or DB only tolerates 4 concurrent tasks, scaling up to 8 will trigger more timeouts, locks, and retries.
 
-### 5.3. Queue 0 để chuyển giao trực tiếp
+### 5.3. Zero Queue for Direct Handoff
 
 ```java
 pool.setCorePoolSize(2);
@@ -212,51 +212,51 @@ pool.setMaxPoolSize(8);
 pool.setQueueCapacity(0);
 ```
 
-Với queue bằng 0, task không được giữ trong backlog nội bộ; executor có thể tăng thread nhanh tới max rồi reject nếu mọi worker đều bận. Phù hợp khi có cơ chế điều tiết submit/rate limit riêng, nhưng **rất dễ tạo burst** nếu sử dụng thiếu kiểm soát.
+With queue capacity 0, tasks are not held in an internal backlog; the executor scales threads quickly up to max and then rejects if all workers are busy. This fits when a dedicated submission throttler/rate limiter exists, but **easily triggers bursts** if used without careful control.
 
-**Quyết định thực tế:** bắt đầu từ fixed pool và bounded queue dễ đo, chỉ dùng elastic pool khi có dữ liệu thực tế cho thấy tải tăng theo đợt và tài nguyên downstream đủ sức hấp thụ.
+**Practical decision:** start with a fixed pool and a bounded queue that are easy to measure, and switch to an elastic pool only when real data shows bursty arrivals and downstream resources can absorb the peak.
 
-## 6. Khi queue đầy: backpressure và rejection policy
+## 6. When the Queue Fills: Backpressure and Rejection Policy
 
-Một thread pool **không tự khiến tải vô hạn biến mất**. Khi tốc độ gửi task lớn hơn tốc độ hoàn thành trong thời gian đủ dài, queue sẽ đầy. Hành vi mặc định của underlying `ThreadPoolExecutor` là `AbortPolicy`; lớp Spring có thể báo lỗi `TaskRejectedException`. Đó là tín hiệu hệ thống **quá tải hoặc cấu hình không phù hợp**, không nên cố che giấu bằng queue vô hạn.
+A thread pool **does not make unbounded load disappear**. When task submission outpaces completion long enough, the queue fills up. The default behavior of the underlying `ThreadPoolExecutor` is `AbortPolicy`; Spring's layer may raise `TaskRejectedException`. That is a signal that the system is **overloaded or misconfigured**—do not try to hide it with an unbounded queue.
 
-Các lựa chọn:
+Options:
 
-| Chính sách | Hành vi | Rủi ro/điều kiện |
+| Policy | Behavior | Risks / conditions |
 | --- | --- | --- |
-| `AbortPolicy` (mặc định) | Từ chối task khi đầy | Job có thể thất bại; dễ phát hiện overload, cần restart plan |
-| `CallerRunsPolicy` | Thread gọi `execute` có thể trực tiếp chạy task | Giảm tốc producer nhưng **thay đổi thread thực thi**; cần xét transaction/context của Spring Batch |
-| `DiscardPolicy` | Loại bỏ task khi đầy | **Không phù hợp** cho batch dữ liệu cần đầy đủ vì có thể mất tác vụ |
-| `DiscardOldestPolicy` | Loại task cũ để nhường task mới | **Không phù hợp** nếu cần bảo đảm mọi item được xử lý |
-| Điều tiết từ upstream | Giảm tốc submit, chia workload, hạn chế số job đồng thời | Cần metric backlog và cấu hình capacity theo throughput |
+| `AbortPolicy` (default) | Rejects tasks when full | Job may fail; makes overload visible, requires a restart plan |
+| `CallerRunsPolicy` | The thread calling `execute` may run the task directly | Slows down the producer, but **changes the executing thread**; inspect Spring Batch transaction/context impact |
+| `DiscardPolicy` | Drops tasks silently when full | **Unsuitable** for batch jobs requiring completeness because tasks can be lost |
+| `DiscardOldestPolicy` | Drops oldest queued task to make room for new ones | **Unsuitable** if every item must be processed |
+| Upstream throttling | Slow submission, split workload, cap concurrent jobs | Requires backlog metrics and throughput-aligned capacity settings |
 
-Không tự cấu hình `CallerRunsPolicy` chỉ để hết `TaskRejectedException`. Trong một số luồng Spring Batch, task sẽ chạy trên thread điều phối; các giả định về transaction, MDC, timing và executor accounting có thể thay đổi. Cần kiểm thử trên **đúng phiên bản Batch** và thiết kế policy như một quyết định kiến trúc.
+Never configure `CallerRunsPolicy` just to make `TaskRejectedException` go away. In certain Spring Batch flows, the task will execute on the coordinator thread; assumptions around transactions, MDC, timing, and executor accounting can change. Test on your **exact Batch version** and treat the policy as an architectural decision.
 
-Khi rejection xảy ra trong lúc tạo task, không mặc định cơ chế fault-tolerant `retry(...)` của processor/writer sẽ xử lý được. **Retry lỗi nghiệp vụ trong chunk khác với retry lỗi submit vào executor.** Đọc exception root cause, giữ metadata phục vụ restart và xử lý tải gốc.
+When rejection occurs during task submission, do not assume processor/writer fault-tolerant `retry(...)` will handle it. **Retrying business errors inside a chunk is different from retrying executor submission failures.** Inspect the root-cause exception, preserve metadata for restarts, and address the source load.
 
-### Sơ đồ bão hòa
+### Saturation Flowchart
 
 ```mermaid
 flowchart TD
-    A[Task được submit] --> B{Worker chưa đạt core?}
-    B -->|Có| C[Tạo worker chạy task]
-    B -->|Không| D{Queue còn chỗ?}
-    D -->|Có| E[Cho task vào queue]
-    D -->|Không| F{Worker chưa đạt max?}
-    F -->|Có| G[Tạo worker mới]
-    F -->|Không| H[Áp rejection policy]
-    C --> I[Task hoàn tất]
+    A[Task submitted] --> B{Workers below core?}
+    B -->|Yes| C[Create worker to run task]
+    B -->|No| D{Queue has space?}
+    D -->|Yes| E[Enqueue task]
+    D -->|No| F{Workers below max?}
+    F -->|Yes| G[Create new worker]
+    F -->|No| H[Apply rejection policy]
+    C --> I[Task completes]
     E --> I
     G --> I
 ```
 
-Sơ đồ phản ánh hành vi nền tảng của pool dùng queue; trong thực tế còn có race condition giữa submit/worker completion và chính sách shutdown.
+This diagram reflects standard queue-backed pool mechanics; in practice, races between submission/worker completion and shutdown policies also exist.
 
-## 7. Transaction, thread safety và restart
+## 7. Transactions, Thread Safety, and Restart
 
-### 7.1. Processor nên độc lập với trạng thái dùng chung
+### 7.1. Processors Should Be Independent of Shared State
 
-Ví dụ một processor thuần:
+Example of a pure processor:
 
 ```java
 @Bean
@@ -268,48 +268,48 @@ ItemProcessor<InvoiceRow, InvoiceRecord> invoiceProcessor() {
 }
 ```
 
-Nếu processor giữ một field `int processed = 0` rồi gọi `processed++` từ nhiều thread, số đếm có thể bị sai. `AtomicLong` có thể phù hợp cho **metrics**, nhưng không thay thế thứ tự nghiệp vụ, khóa transaction hoặc checkpoint để restart.
+If a processor holds a field `int processed = 0` and runs `processed++` from multiple threads, the count can become corrupted. `AtomicLong` can work for **metrics**, but it never replaces business ordering, transaction locks, or restart checkpoints.
 
-Không giữ `EntityManager`/`Session` hoặc một connection mutable dùng chung giữa worker threads. Nếu processor cần truy cập database hoặc HTTP, kiểm tra pool client, timeout, retry và idempotency theo từng item.
+Never share a mutable `EntityManager`/`Session` or connection across worker threads. If the processor needs database or HTTP calls, verify client pooling, timeouts, retries, and per-item idempotency.
 
-### 7.2. Batch 6.x: transaction không tự sang worker thread
+### 7.2. Batch 6.x: Transactions Do Not Cross to Worker Threads
 
-Spring transactions gắn với thread. Trong multi-threaded step mới, `ItemProcessor` chạy trên worker thread, **không tự tham gia chunk transaction** ở luồng đọc/ghi. Một processor dùng `@Transactional(propagation = MANDATORY)` có thể lỗi nếu thread đó không có transaction.
+Spring transactions are bound to threads. In the new multi-threaded step, `ItemProcessor` executes on a worker thread and **does not automatically join the chunk transaction** on the read/write thread. A processor annotated with `@Transactional(propagation = MANDATORY)` can fail if that thread has no active transaction.
 
-Nguyên tắc:
+Guidelines:
 
-1. Để processor **xử lý thuần** khi có thể, chuyển side effect database sang writer.
-2. Nếu processor cần transaction riêng để đọc dữ liệu, dùng `TransactionTemplate` hoặc `@Transactional` qua Spring proxy với propagation có chủ đích; hiểu rằng transaction này độc lập với chunk transaction.
-3. Với API bên ngoài, đặt idempotency key, timeout và retry/backoff; rollback DB không tự hoàn tác request HTTP đã gửi.
-4. Nếu **cả chunk** phải chạy và commit độc lập trên worker thread trong Batch 6.x, cân nhắc **local chunking** hoặc **partitioning**, và kiểm tra semantics retry/skip riêng của lựa chọn đó.
+1. Keep the processor **pure** whenever possible, moving database side effects to the writer.
+2. If the processor needs its own transaction to read data, use `TransactionTemplate` or `@Transactional` via a Spring proxy with intentional propagation; understand that this transaction is independent of the chunk transaction.
+3. For external APIs, set idempotency keys, timeouts, and retry/backoff; a DB rollback will not undo a sent HTTP request.
+4. If **an entire chunk** must run and commit independently on a worker thread in Batch 6.x, consider **local chunking** or **partitioning**, and verify the retry/skip semantics specific to that choice.
 
-### 7.3. Batch 5.x: reader/writer có thể không thread-safe
+### 7.3. Batch 5.x: Readers/Writers May Not Be Thread-Safe
 
-Một reader giữ cursor/offset hoặc một writer ghi vào file chung có thể không chịu được concurrent calls từ nhiều chunk. Có thể đồng bộ `read()` trong một số trường hợp bằng decorator như `SynchronizedItemStreamReader`, nhưng đồng bộ thao tác đọc **không tự đảm bảo restart đúng** khi chunk commit không theo thứ tự.
+A reader holding a cursor/offset or a writer writing to a shared file may not tolerate concurrent calls from multiple chunks. You can synchronize `read()` in some cases with a decorator like `SynchronizedItemStreamReader`, yet synchronizing reads **does not automatically ensure safe restarts** when chunks commit out of order.
 
-Ví dụ lỗi thiết kế: chunk chứa ID 201–300 commit trước chunk 101–200; nếu lưu `lastProcessedId=300` rồi bỏ qua ID thấp hơn khi restart, các item 101–200 chưa commit có thể bị mất.
+Example of a design bug: a chunk containing IDs 201–300 commits before chunk 101–200; if `lastProcessedId=300` is saved and lower IDs are skipped on restart, uncommitted items 101–200 may be lost.
 
-### 7.4. Khi job thất bại
+### 7.4. When a Job Fails
 
-Kể cả pool có 4 thread, một task fail không có nghĩa mọi task khác đều rollback cùng lúc. Đã có chunk commit hoặc side effect ngoài transaction thì restart phải chịu được việc xử lý lại. Hãy thiết kế writer **idempotent** bằng unique key/upsert hoặc đánh dấu trạng thái nghiệp vụ, kiểm thử timeout sau khi ghi nhưng trước xác nhận, và đối soát dữ liệu thực tế.
+Even with a 4-thread pool, one task failing does not mean all other tasks roll back simultaneously. Once chunks have committed or non-transactional side effects have fired, restarts must tolerate reprocessing. Design an **idempotent** writer using unique keys/upserts or business status markers, test timeouts occurring after write but before confirmation, and reconcile actual data.
 
-`JobRepository` ghi lại metadata `StepExecution`, nhưng **không bảo đảm exactly-once cho mọi side effect**. Tăng concurrency làm tăng xác suất gặp race condition, timeout và vấn đề restart nếu thiết kế chưa đúng.
+`JobRepository` persists `StepExecution` metadata, but **does not guarantee exactly-once for all side effects**. Raising concurrency raises the likelihood of hitting race conditions, timeouts, and restart bugs if the design is flawed.
 
-## 8. Theo dõi pool bằng metric thay vì nhìn số thread trên cấu hình
+## 8. Monitoring the Pool with Metrics Instead of Guessing from Config Numbers
 
-Một pool có `maxPoolSize=8` nhưng thực tế `activeCount=2` trong thời gian dài có thể đang bị chặn bởi queue lớn, bởi số task Spring Batch submit, hoặc bởi phần việc tuần tự. Muốn chọn cấu hình cần đo:
+A pool with `maxPoolSize=8` yet `activeCount=2` for long periods may be bottlenecked by a large queue, Spring Batch's task submission rate, or sequential stages. To pick parameters, measure:
 
-| Nhóm | Metric gợi ý | Cách đọc |
+| Group | Suggested metrics | How to interpret |
 | --- | --- | --- |
-| Pool | `poolSize`, `activeCount` | Worker được tạo và đang xử lý bao nhiêu |
-| Queue | `queueSize`, `remainingCapacity` (nếu queue có giới hạn) | Task dồn hàng có kéo dài không |
-| Saturation | Số lần `TaskRejectedException`, thời gian chờ queue | Có vượt khả năng tiếp nhận của executor không |
-| Batch | Job duration, `readCount`, `writeCount`, `commitCount`, skip/retry count | Tốc độ và tính đúng của dữ liệu |
-| JVM | CPU, heap, GC pause, thread count | Pool có gây áp lực tài nguyên không |
-| DB | Connection pool active/pending, query latency, lock wait, deadlock | Downstream có bị nghẽn không |
-| API | P95/P99 latency, 429, timeout, error rate | Có vi phạm rate limit hoặc overload không |
+| Pool | `poolSize`, `activeCount` | How many workers exist and are actively processing |
+| Queue | `queueSize`, `remainingCapacity` (if bounded) | Whether task backlog is growing |
+| Saturation | `TaskRejectedException` count, queue wait time | Whether load exceeds executor intake capacity |
+| Batch | Job duration, `readCount`, `writeCount`, `commitCount`, skip/retry counts | Processing speed and data correctness |
+| JVM | CPU, heap, GC pauses, thread count | Whether the pool induces resource pressure |
+| DB | Active/pending pool connections, query latency, lock waits, deadlocks | Whether downstream DB is bottlenecked |
+| API | P95/P99 latency, 429s, timeouts, error rate | Whether rate limits or overload occur |
 
-`ThreadPoolTaskExecutor` cung cấp các phép đo tức thời như `getPoolSize()` và `getActiveCount()` (các API queue phụ thuộc phiên bản). Có thể thu thập bằng Micrometer/Spring Boot Actuator hoặc hệ thống metric của ứng dụng. Một mẫu quan sát đơn giản khi giám sát không để lộ dữ liệu nghiệp vụ:
+`ThreadPoolTaskExecutor` exposes instantaneous readings such as `getPoolSize()` and `getActiveCount()` (queue APIs depend on version). Collect them via Micrometer/Spring Boot Actuator or your application metrics system. A simple monitoring probe that avoids exposing business data:
 
 ```java
 @Component
@@ -327,122 +327,122 @@ class BatchPoolProbe {
         int active = executor.getActiveCount();
         int size = executor.getPoolSize();
         int queue = executor.getThreadPoolExecutor().getQueue().size();
-        // Chuyển ba giá trị thành metric/gauge của hệ thống giám sát.
-        // Tránh log mỗi 10 giây trong production nếu không cần.
+        // Expose these three values as metrics/gauges in your monitoring system.
+        // Avoid logging every 10 seconds in production unless needed.
     }
 }
 ```
 
-Để ví dụ chạy, ứng dụng phải bật scheduling (`@EnableScheduling`); trong production thường ưu tiên metrics exporter hơn một nhiệm vụ logging tự viết. Không dùng số `queueSize` đơn lẻ để kết luận có bottleneck: cần xem **xu hướng theo thời gian**, active threads, thời gian chờ và throughput.
+For this example to run, the app must enable scheduling (`@EnableScheduling`); in production, metrics exporters are preferred over a custom logging task. Never rely on a single `queueSize` snapshot to conclude there is a bottleneck: inspect **trends over time**, active threads, wait times, and throughput.
 
-## 9. Benchmark và chọn kích thước pool
+## 9. Benchmarking and Choosing Pool Size
 
-Thông lượng cơ bản:
+Basic throughput formulas:
 
 ```text
-throughput (items/s) = số item xử lý thành công / thời gian chạy thực tế
-speedup (N threads) = thời gian baseline / thời gian với N threads
+throughput (items/s) = successfully processed items / actual runtime
+speedup (N threads) = baseline runtime / runtime with N threads
 ```
 
-Giả sử cùng job xử lý 1.200.000 hóa đơn, cùng input và hạ tầng. Kết quả dưới đây là **số liệu minh họa**, không phải benchmark chính thức của Spring Batch:
+Suppose the same job processes 1,200,000 invoices with identical input and infrastructure. The numbers below are **illustrative figures**, not an official Spring Batch benchmark:
 
-| Pool size | Thời gian | Throughput xấp xỉ | Speedup |
+| Pool size | Runtime | Approx. throughput | Speedup |
 | ---: | ---: | ---: | ---: |
-| 1 | 2.400 s | 500 item/s | 1,00× |
-| 2 | 1.350 s | 889 item/s | 1,78× |
-| 4 | 780 s | 1.538 item/s | 3,08× |
-| 8 | 750 s | 1.600 item/s | 3,20× |
-| 16 | 900 s | 1.333 item/s | 2,67× |
+| 1 | 2,400 s | 500 items/s | 1.00× |
+| 2 | 1,350 s | 889 items/s | 1.78× |
+| 4 | 780 s | 1,538 items/s | 3.08× |
+| 8 | 750 s | 1,600 items/s | 3.20× |
+| 16 | 900 s | 1,333 items/s | 2.67× |
 
-Từ 4 lên 8 thread chỉ tăng throughput một ít; 16 thread còn chậm hơn, có thể do DB lock, connection pool, GC hoặc contention. Nếu mục tiêu là hoàn thành dưới 15 phút, cấu hình **4 thread** đã đạt yêu cầu và thường dùng ít tài nguyên hơn so với 8 hoặc 16 trong ví dụ.
+Going from 4 to 8 threads increases throughput only slightly; 16 threads runs slower, likely due to DB locks, connection pool limits, GC, or contention. If the target is completing under 15 minutes, the **4-thread** configuration already meets the goal while using fewer resources than 8 or 16 in this example.
 
-### 9.1. Quy trình chọn tham số
+### 9.1. Parameter Selection Workflow
 
-1. **Đo baseline** trên cùng tập dữ liệu: single-threaded, chunk size, tổng thời gian, bản ghi duy nhất, số retry/skip, CPU/DB/API và memory.
-2. **Xác định phần song song hóa thực sự** theo phiên bản Batch: ở 6.x chủ yếu processor; ở 5.x nhiều chunk có thể chạy đồng thời.
-3. **Chọn trần ban đầu nhỏ:** ví dụ 2–4 thread, queue giới hạn; so đồng thời DB connection pool với các job/ứng dụng khác.
-4. **Tăng từng bước:** thử 2, 4, 8 và ghi `activeCount`, queue, rejection, latency, throughput, job duration, CPU/GC, DB lock wait.
-5. **Thay đổi một biến mỗi lượt:** nếu muốn thử `queueCapacity` hoặc `chunkSize`, thực hiện lượt benchmark riêng.
-6. **Kiểm tra correctness:** số ID duy nhất đầu ra, retry/skip, dữ liệu sau restart; throughput cao mà thiếu bản ghi thì không đạt.
-7. **Chọn điểm ổn định:** có headroom cho đợt tải cao, job chạy song song và hạ tầng có giới hạn tài nguyên, chứ không chạy theo số thread tối đa.
+1. **Measure baseline** on the same dataset: single-threaded, chunk size, total runtime, unique records, retries/skips, CPU/DB/API, and memory.
+2. **Identify what actually parallelizes** per Batch version: in 6.x mainly the processor; in 5.x multiple chunks can run concurrently.
+3. **Pick a modest initial cap:** e.g., 2–4 threads, bounded queue; check DB connection pool capacity alongside other jobs/apps.
+4. **Scale incrementally:** test 2, 4, and 8 while recording `activeCount`, queue depth, rejections, latency, throughput, job duration, CPU/GC, and DB lock waits.
+5. **Change one variable per run:** if testing `queueCapacity` or `chunkSize`, run a dedicated benchmark pass.
+6. **Verify correctness:** unique output ID count, retries/skips, post-restart data; high throughput with missing records fails validation.
+7. **Select a stable operating point:** leave headroom for traffic spikes, concurrent jobs, and resource caps instead of chasing the highest thread count.
 
-### 9.2. Pool, chunk và downstream có những giới hạn khác nhau
+### 9.2. Pool, Chunk, and Downstream Have Different Limits
 
-Giả sử `chunkSize=50`, pool 4 thread, DB pool 10 connections, external API tối đa 120 requests/s. `chunkSize` là số item mỗi chunk; **không** được tính thành số worker. Nếu API xử lý được 120 req/s thì tăng executor từ 4 lên 32 thread cũng không giúp throughput hợp lệ vượt 120 req/s khi mọi item đều gọi API đó.
+Suppose `chunkSize=50`, a 4-thread pool, a 10-connection DB pool, and an external API capped at 120 requests/s. `chunkSize` is items per chunk; **never** count it as worker threads. If the API handles 120 req/s, raising the executor from 4 to 32 threads will not push valid throughput past 120 req/s when every item calls that API.
 
-Với nhiều job đồng thời, tổng concurrency phải cộng từ **các executor khác nhau**; nếu cùng một executor thì các job chia sẻ pool nhưng có thể tranh nhau capacity. Nên cân nhắc quota/budget riêng cho workload quan trọng để một job import không chiếm toàn bộ thread mà job đối soát cần.
+With multiple concurrent jobs, total concurrency must be summed across **different executors**; if jobs share a single executor, they share the pool but may starve each other of capacity. Consider separate quotas/budgets for critical workloads so one import job does not monopolize threads needed by a reconciliation job.
 
-## 10. Tình huống thực tế: đồng bộ 3 triệu hóa đơn mỗi đêm
+## 10. Real-World Scenario: Syncing 3 Million Invoices Nightly
 
-Một công ty cần nhập 3 triệu hóa đơn trong 90 phút. Bản chạy tuần tự cần 210 phút. Profiling cho thấy processor gọi dịch vụ kiểm tra dữ liệu và chờ network phần lớn thời gian; writer chiếm 15% thời gian; database còn headroom.
+A company needs to import 3 million invoices within a 90-minute window. The sequential version takes 210 minutes. Profiling shows the processor calls a data-validation service and spends most of its time waiting on the network; the writer takes 15% of the time; the database still has headroom.
 
-Kế hoạch:
+Plan:
 
-1. Xác định version: nếu dùng Batch 6.x, processor có thể chạy trên worker threads nhưng writer vẫn tuần tự. Nếu dùng 5.x, phải đánh giá reader/writer thread safety khi chunk chạy song song.
-2. Dùng `ThreadPoolTaskExecutor` cố định 4 thread và bounded queue 128 để benchmark; đo số API calls đồng thời và rate limit.
-3. Tăng lên 8 thread khi API và DB còn headroom; kiểm tra P95 latency, `TaskRejectedException`, DB lock, RAM/GC.
-4. Đảm bảo mỗi hóa đơn có business key duy nhất và writer hỗ trợ upsert; thử kill job sau khi ghi nhưng trước khi cập nhật metadata.
-5. Giữ `ThreadPoolTaskExecutor` là Spring bean để lifecycle rõ ràng; phối hợp graceful shutdown với thời hạn dừng của scheduler/Kubernetes.
-6. Nếu throughput bị giới hạn bởi reader/writer tuần tự trong Batch 6.x, đánh giá **local chunking hoặc partitioning theo ID range**; không tiếp tục tăng pool mà không có thêm phép đo.
+1. Check Batch version: on Batch 6.x, the processor runs on worker threads while the writer remains sequential. On 5.x, audit reader/writer thread safety when chunks run concurrently.
+2. Benchmark with a fixed 4-thread `ThreadPoolTaskExecutor` and bounded queue of 128; measure concurrent API calls and rate limits.
+3. Scale up to 8 threads if the API and DB retain headroom; monitor P95 latency, `TaskRejectedException`, DB locks, and RAM/GC.
+4. Ensure each invoice has a unique business key and the writer supports upserts; test killing the job after writes complete but before metadata updates.
+5. Keep `ThreadPoolTaskExecutor` as a Spring bean for clean lifecycle management; align graceful shutdown with scheduler/Kubernetes termination timeouts.
+6. If throughput becomes bounded by sequential reader/writer in Batch 6.x, evaluate **local chunking or ID-range partitioning** rather than blindly inflating pool size.
 
-Với bài toán dữ liệu tài chính, quyết định chấp nhận được là kết quả **đúng, có thể khôi phục, hoàn thành trước deadline**, không đơn thuần “càng nhiều thread càng tốt”.
+For financial data, an acceptable decision is an outcome that is **accurate, recoverable, and finishes before the deadline**—never simply "more threads is better."
 
-## 11. Những lỗi cấu hình phổ biến
+## 11. Common Configuration Mistakes
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “`maxPoolSize(16)` nghĩa là có 16 worker ngay lập tức.” | Pool ưu tiên core workers và queue; nếu queue chưa đầy, có thể không mở tới max. |
-| “Queue càng lớn thì job càng nhanh.” | Queue chỉ chứa việc chờ, làm tăng memory/latency và che dấu quá tải. |
-| “`ThreadPoolTaskExecutor` mặc định là pool 8 thread.” | Mặc định thường core 1 với queue rất lớn; phải cấu hình rõ. |
-| “`chunk(100)` tạo 100 thread.” | Chunk size là số item trong một chunk, độc lập với pool size. |
-| “Thêm executor sẽ song song hóa reader, processor, writer trong mọi phiên bản.” | Semantics của Spring Batch 5.x và 6.x khác nhau. |
-| “`CallerRunsPolicy` luôn an toàn khi overload.” | Nó có thể chuyển task về thread submit; cần kiểm tra context/transaction. |
-| “`TaskRejectedException` là lỗi item, cứ retry mãi.” | Đây thường là dấu hiệu pool/queue quá tải; retry vô hạn chỉ làm hệ thống căng hơn. |
-| “`@StepScope` tự tạo bean mới mỗi worker thread.” | Scope gắn với step execution; không bảo đảm một bean mỗi thread. |
-| “Đã có `JobRepository` thì không thể ghi trùng.” | Side effect và crash có thể gây replay; cần idempotency. |
-| “Virtual threads không cần giới hạn tải.” | Virtual threads giảm chi phí thread chứ không tăng IOPS, API quota hay connection pool. |
+| "`maxPoolSize(16)` means 16 workers immediately." | The pool prioritizes core workers and the queue; if the queue never fills, it may never grow to max. |
+| "Bigger queue makes the job faster." | Queues only hold pending work, raising memory/latency and hiding overload. |
+| "`ThreadPoolTaskExecutor` defaults to an 8-thread pool." | Defaults are typically core 1 with a huge queue; configure explicitly. |
+| "`chunk(100)` spawns 100 threads." | Chunk size is items per chunk, independent of pool size. |
+| "Adding an executor parallelizes reader, processor, and writer in all versions." | Spring Batch 5.x and 6.x have different concurrency semantics. |
+| "`CallerRunsPolicy` is always safe under overload." | It can shift task execution back onto the submitting thread; check context/transaction impact. |
+| "`TaskRejectedException` is an item error—just keep retrying." | It usually signals pool/queue saturation; blind retries worsen system pressure. |
+| "`@StepScope` automatically creates a new bean per worker thread." | Scope is tied to step execution; it does not guarantee one bean per thread. |
+| "Having `JobRepository` guarantees no duplicate writes." | Side effects and crashes can cause replays; idempotency is required. |
+| "Virtual threads need no load bounds." | Virtual threads reduce thread overhead, not IOPS, API quotas, or connection pools. |
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-**Câu 1.** Pool có `core=2`, `max=8`, `queue=100`. Tại sao sau khi submit 30 task nặng bạn chỉ thấy hai worker bận?
+**Question 1.** A pool has `core=2`, `max=8`, `queue=100`. Why do you only see two busy workers after submitting 30 heavy tasks?
 
-*Đáp án:* Sau khi có hai core workers, executor ưu tiên xếp task vào queue khi queue còn chỗ, nên chưa cần tạo thêm thread đến max.
+*Answer:* Once the two core workers exist, the executor prioritizes queuing tasks while queue capacity remains, so it does not spawn additional threads toward max yet.
 
-**Câu 2.** Khi chạy `core=max=4`, `queue=64`, queue thường xuyên đầy và có `TaskRejectedException`. Bước đầu nên làm gì?
+**Question 2.** Running with `core=max=4`, `queue=64`, the queue frequently fills and `TaskRejectedException` occurs. What is the first step?
 
-*Đáp án:* Đo tốc độ submit/complete, active count, thời gian queue, bottleneck của processor/DB/API, số job chạy đồng thời và semantics submit của Batch. Chỉ tăng pool/queue khi downstream còn headroom; nếu không, hạn chế tốc độ submit hoặc đổi kiến trúc.
+*Answer:* Measure submission vs. completion rates, `activeCount`, queue wait time, processor/DB/API bottlenecks, concurrent jobs, and Batch submission semantics. Only increase pool/queue if downstream headroom exists; otherwise, throttle submission or change architecture.
 
-**Câu 3.** Trong Batch 6.x, processor có method `@Transactional(MANDATORY)`, nhưng khi thêm task executor lại báo không có transaction. Vì sao?
+**Question 3.** In Batch 6.x, a processor has a `@Transactional(MANDATORY)` method, and adding a task executor causes a missing-transaction error. Why?
 
-*Đáp án:* Chunk transaction ở luồng điều phối không tự truyền sang worker thread. Nếu processor cần transaction, phải mở một transaction riêng có chủ đích hoặc chuyển side effect sang writer.
+*Answer:* The chunk transaction on the coordinator thread does not automatically propagate to worker threads. If the processor needs a transaction, open one explicitly on purpose or move side effects to the writer.
 
-**Câu 4.** Pool 4 thread chạy trong ba job độc lập; mỗi job có bean pool riêng cùng cấu hình. Tổng số worker tối đa là bao nhiêu?
+**Question 4.** A 4-thread pool is configured across three independent jobs, each with its own pool bean of identical config. What is the maximum total workers?
 
-*Đáp án:* Có thể lên tới 12 worker cho ba pool; còn nếu ba job chia sẻ cùng một bean pool thì trần của **pool chung** vẫn là 4.
+*Answer:* Up to 12 workers across the three pools; if all three jobs share a single pool bean, the **shared pool** ceiling stays 4.
 
-**Câu 5.** Tại sao tăng pool từ 8 lên 16 làm job chạy chậm hơn dù CPU ứng dụng không quá cao?
+**Question 5.** Why can raising a pool from 8 to 16 make a job slower even when application CPU is not very high?
 
-*Đáp án:* Có thể nghẽn DB connection pool, lock wait, API quota, queue, synchronization hoặc writer tuần tự. Cần đo các thành phần chứ không suy ra nguyên nhân chỉ từ CPU.
+*Answer:* Bottlenecks can lie in the DB connection pool, lock waits, API quotas, queues, synchronization, or sequential writers. Measure all components rather than diagnosing solely from CPU.
 
-## 13. Checklist vận hành
+## 13. Operations Checklist
 
-- [ ] Đã xác định Spring Batch 5.x/6.x và phần code nào được chạy song song.
-- [ ] `corePoolSize`, `maxPoolSize`, `queueCapacity`, thread prefix và shutdown được cấu hình rõ.
-- [ ] Pool được quản lý bằng Spring bean, có metrics về active worker/queue/rejection.
-- [ ] Biết điều gì xảy ra khi queue đầy, tránh các chính sách âm thầm đánh rơi task.
-- [ ] Reader/processor/writer đáp ứng thread safety đúng mô hình phiên bản.
-- [ ] Transaction ở processor/writer được hiểu rõ; side effect có idempotency key.
-- [ ] Kiểm thử retry, restart, shutdown và gián đoạn giữa commit và metadata update.
-- [ ] Đã benchmark CPU, DB pool, API quota, GC, throughput và tính đúng dữ liệu ở tải đại diện.
-- [ ] Tổng concurrency của các job/executor nằm trong ngân sách tài nguyên.
-- [ ] Có ngưỡng cảnh báo và runbook khi pool bão hòa hoặc job vượt thời hạn xử lý.
+- [ ] Identified Spring Batch 5.x/6.x and which code actually executes in parallel.
+- [ ] Explicitly configured `corePoolSize`, `maxPoolSize`, `queueCapacity`, thread prefix, and shutdown.
+- [ ] Pool is managed as a Spring bean with metrics on active workers/queue/rejections.
+- [ ] Know what happens when the queue fills, avoiding policies that silently drop tasks.
+- [ ] Reader/processor/writer satisfy thread safety for the specific version model.
+- [ ] Transactions in processor/writer are well understood; side effects have idempotency keys.
+- [ ] Tested retries, restarts, shutdowns, and interruptions between commit and metadata updates.
+- [ ] Benchmarked CPU, DB pool, API quotas, GC, throughput, and data accuracy under representative load.
+- [ ] Total concurrency across jobs/executors stays within resource budgets.
+- [ ] Alert thresholds and a runbook exist for pool saturation or job deadline breaches.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference — Scaling and Parallel Processing (6.x)](https://docs.spring.io/spring-batch/reference/scalability.html): cách multi-threaded step vận hành, lưu ý giao dịch và local chunking.
-- [Spring Batch Reference — Scaling and Parallel Processing (5.2)](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): chunk-based concurrency, throttle và những lưu ý thread safety phiên bản 5.x.
-- [Spring Framework Reference — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): cấu hình `TaskExecutor` và `ThreadPoolTaskExecutor`.
-- [Spring Framework API — ThreadPoolTaskExecutor](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/scheduling/concurrent/ThreadPoolTaskExecutor.html): core/max, queue, rejection và lifecycle.
-- [Spring Batch 6 API — ChunkOrientedStepBuilder](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/core/step/builder/ChunkOrientedStepBuilder.html): API `chunk`, `transactionManager` và `taskExecutor`.
+- [Spring Batch Reference — Scaling and Parallel Processing (6.x)](https://docs.spring.io/spring-batch/reference/scalability.html): how multi-threaded steps work, transaction notes, and local chunking.
+- [Spring Batch Reference — Scaling and Parallel Processing (5.2)](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): chunk-based concurrency, throttling, and 5.x thread-safety notes.
+- [Spring Framework Reference — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): configuring `TaskExecutor` and `ThreadPoolTaskExecutor`.
+- [Spring Framework API — ThreadPoolTaskExecutor](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/scheduling/concurrent/ThreadPoolTaskExecutor.html): core/max, queue, rejection, and lifecycle.
+- [Spring Batch 6 API — ChunkOrientedStepBuilder](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/core/step/builder/ChunkOrientedStepBuilder.html): `chunk`, `transactionManager`, and `taskExecutor` APIs.
 
-**Ghi nhớ:** `ThreadPoolTaskExecutor` tạo điều kiện để Spring Batch sử dụng một ngân sách thread **có giới hạn, đo được và tái sử dụng được**. Cấu hình ổn định nhất không phải số worker cao nhất, mà là cấu hình hoàn thành job trong cửa sổ vận hành, giữ đúng dữ liệu và vẫn phục hồi được khi hệ thống gặp lỗi.
+**Takeaway:** `ThreadPoolTaskExecutor` enables Spring Batch to use a **bounded, measurable, and reusable** thread budget. The most stable configuration is not the highest worker count, but the one that finishes the job inside the operational window, keeps data accurate, and recovers cleanly when failures happen.

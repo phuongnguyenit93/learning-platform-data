@@ -1,48 +1,48 @@
-# Cô lập executor và message broker trong kiểm thử Spring Modulith
+# Isolating Executors and Message Brokers in Spring Modulith Testing
 
-## 1. Bài toán: test đã kết thúc nhưng công việc bất đồng bộ vẫn chạy
+## 1. Problem: The Test Finished, Yet Asynchronous Work Is Still Running
 
-Trong một ứng dụng Spring Modulith, module `orders` phát sự kiện `OrderPlaced`. Module `inventory` xử lý để giữ hàng; module `notifications` có thể tiếp tục gửi một thông điệp đến message broker cho dịch vụ bên ngoài. Khi test chạy, không phải mọi bước đều kết thúc cùng thời điểm với lời gọi publish event:
+In a Spring Modulith application, the `orders` module emits an `OrderPlaced` event. The `inventory` module handles it to reserve stock; the `notifications` module may continue by sending a message to a message broker for an external service. When a test runs, not every step finishes at the same moment as the event-publishing call:
 
-- Một listener `@Async` có thể vẫn nằm trong hàng đợi của `TaskExecutor`.
-- Một listener `@TransactionalEventListener(phase = AFTER_COMMIT)` chỉ được kích hoạt sau commit của transaction phát sự kiện.
-- Một externalizer hoặc adapter tích hợp có thể đưa thông điệp vào Kafka/RabbitMQ trong một transaction hay luồng xử lý riêng.
-- Consumer broker có thể nhận thông điệp sau khi test method trả về, retry sau lỗi, hoặc tiếp tục xử lý một message còn sót từ test trước.
+- An `@Async` listener may still be sitting in the `TaskExecutor` queue.
+- A `@TransactionalEventListener(phase = AFTER_COMMIT)` listener is only triggered after the event-publishing transaction commits.
+- An externalizer or integration adapter may push a message into Kafka/RabbitMQ inside a separate transaction or processing thread.
+- A broker consumer may receive the message after the test method returns, retry on failure, or continue processing a leftover message from a previous test.
 
-Vì thế, **chỉ tạo dữ liệu database riêng chưa đủ để có test isolation**. Giả sử test A dùng cùng một topic và consumer group với test B; thông điệp tồn đọng của A có thể bị consumer trong B xử lý. Nếu test B chỉ kiểm tra “có một reservation ở trạng thái `RESERVED`”, nó có thể pass nhờ dữ liệu/event không liên quan. Ngược lại, test B có thể timeout vì một task từ A chiếm hết executor hoặc vì consumer offset đã được commit từ lần chạy trước.
+Therefore, **merely creating separate database records is not enough for test isolation**. Suppose test A uses the same topic and consumer group as test B; leftover messages from A can be processed by the consumer during B. If test B only checks "there is a reservation in `RESERVED` state," it might pass due to unrelated data/events. Conversely, test B might time out because a task from A saturates the executor or because the consumer offset was already committed in an earlier run.
 
-**Cô lập executor và message broker** nghĩa là làm rõ ranh giới của công việc bất đồng bộ, định danh của từng thông điệp, tài nguyên dùng chung, điểm đồng bộ và chính sách dọn dẹp; qua đó mỗi scenario chỉ dựa vào những sự kiện và state do chính nó thiết lập.
+**Isolating executors and message brokers** means clarifying the boundaries of asynchronous work, message identity, shared resources, synchronization points, and cleanup policies; thereby ensuring each scenario relies solely on the events and state it established itself.
 
-Bài thuộc chương *Test isolation* của học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Học phần rèn kỹ năng kiểm chứng ranh giới kiến trúc bằng `ApplicationModules`, thực hành `@ApplicationModuleTest`, kiểm thử sự kiện, database, tích hợp và tổ chức quality gate trong CI để chặn phụ thuộc sai và hồi quy.
+This lesson belongs to the *Test isolation* chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` unit. The unit builds skills in verifying architectural boundaries with `ApplicationModules`, practicing `@ApplicationModuleTest`, event testing, database testing, integration testing, and organizing CI quality gates to block invalid dependencies and regressions.
 
-**Kết quả cần đạt:**
+**Learning outcomes:**
 
-1. Phân biệt executor nội tiến trình, application event và external message broker.
-2. Thiết kế test không phụ thuộc timing của worker thread hoặc message của test khác.
-3. Cô lập executor, task queue, topic/queue, consumer group, offset và dead-letter/retry state phù hợp.
-4. Dùng `Scenario` chờ state qua API công khai, có timeout và correlation ID.
-5. Kiểm thử thật đường broker bằng Testcontainers khi cần, nhưng không lạm dụng broker trong unit/module tests.
-6. Xử lý cleanup, duplicate delivery, rollback và background work sau timeout.
-7. Bảo vệ ranh giới module và kiểm soát độ ổn định trên CI.
+1. Distinguish in-process executors, application events, and external message brokers.
+2. Design tests independent of worker thread timing or another test's messages.
+3. Isolate executors, task queues, topics/queues, consumer groups, offsets, and dead-letter/retry state appropriately.
+4. Use `Scenario` to await state through public APIs, with timeouts and correlation IDs.
+5. Test real broker paths with Testcontainers when needed, without overusing brokers in unit/module tests.
+6. Handle cleanup, duplicate delivery, rollbacks, and background work after timeouts.
+7. Protect module boundaries and maintain stability in CI.
 
-## 2. Ba tầng truyền thông cần phân biệt
+## 2. Three Communication Layers to Distinguish
 
-| Tầng | Cơ chế ví dụ | Phạm vi mặc định | Điều cần cô lập |
+| Layer | Example Mechanism | Default Scope | What Needs Isolation |
 | --- | --- | --- | --- |
-| **Application event** | Spring `ApplicationEventPublisher`, `@EventListener` | Trong một Spring application context | Loại event, listener được bootstrap, transaction, event correlation |
-| **Executor bất đồng bộ** | `@Async`, `TaskExecutor`, `ThreadPoolTaskExecutor` | Worker thread/queue trong JVM | Task đang chạy/chờ, executor bean, lifecycle shutdown, thread-local state |
-| **Message broker** | Kafka, RabbitMQ qua adapter hoặc Spring Modulith event externalization | Ngoài JVM, thường lưu message/offset/queue bền | Topic/queue, consumer group, offsets, ack, retry, DLQ, broker lifecycle |
+| **Application event** | Spring `ApplicationEventPublisher`, `@EventListener` | Within one Spring application context | Event types, bootstrapped listeners, transactions, event correlation |
+| **Asynchronous executor** | `@Async`, `TaskExecutor`, `ThreadPoolTaskExecutor` | Worker threads/queues inside the JVM | Running/queued tasks, executor beans, shutdown lifecycle, thread-local state |
+| **Message broker** | Kafka, RabbitMQ via adapter or Spring Modulith event externalization | Outside the JVM, often persisting messages/offsets/queues | Topics/queues, consumer groups, offsets, acks, retries, DLQs, broker lifecycle |
 
-Một lệnh `applicationEventPublisher.publishEvent(event)` **không tự động gửi message tới Kafka/RabbitMQ**. Việc externalize application events cần được cấu hình thông qua cơ chế của ứng dụng/Spring Modulith hoặc adapter riêng. Tương tự, một `@Async` listener chỉ chuyển việc xử lý sang executor; nó không tự tạo một hàng đợi bền vững ngoài tiến trình.
+A call to `applicationEventPublisher.publishEvent(event)` **does not automatically send a message to Kafka/RabbitMQ**. Externalizing application events must be configured through the application/Spring Modulith mechanism or a dedicated adapter. Similarly, an `@Async` listener merely offloads handling to an executor; it does not create a durable out-of-process queue by itself.
 
-Điều này ảnh hưởng trực tiếp đến test:
+This directly shapes testing:
 
-- Test **module xử lý sự kiện trong JVM** có thể kiểm tra bằng `@ApplicationModuleTest` + `Scenario`, không cần broker thật.
-- Test **producer gửi message ra ngoài** cần kiểm chứng payload và quy tắc routing/serialization của adapter.
-- Test **consumer message broker** cần kiểm chứng acknowledge/offset/retry, deserialization, business effect và lỗi.
-- Test **end-to-end** cần đường đi publisher → broker → consumer → state thật, kèm database và hạ tầng có phạm vi cô lập.
+- Testing **in-JVM event-handling modules** can use `@ApplicationModuleTest` + `Scenario`, with no real broker needed.
+- Testing **outbound message producers** requires verifying the adapter's payload, routing, and serialization rules.
+- Testing **message broker consumers** requires verifying acknowledge/offset/retry behavior, deserialization, business effects, and errors.
+- Testing **end-to-end** requires the real producer → broker → consumer → state path, with scoped database and infrastructure isolation.
 
-### 2.1. Một đường đi minh họa
+### 2.1. An Illustrative Execution Path
 
 ```mermaid
 sequenceDiagram
@@ -57,39 +57,39 @@ sequenceDiagram
     Test->>Orders: placeOrder(orderId)
     Orders->>Orders: COMMIT OrderPlaced
     Orders-->>Exec: Dispatch async listener
-    Exec-->>Inventory: Xử lý OrderPlaced
+    Exec-->>Inventory: Handle OrderPlaced
     Inventory->>DB: Reserve stock, COMMIT
     Inventory->>Broker: Publish StockReserved message
-    Broker-->>External: Deliver theo group/queue
+    Broker-->>External: Deliver per group/queue
     External->>DB: Update downstream projection
-    Test->>DB: Đọc state bằng public API
+    Test->>DB: Read state via public API
 ```
 
-Sơ đồ thể hiện các bước **có thể** xảy ra; thứ tự và transaction boundary thực tế phụ thuộc thiết kế. Ví dụ, việc publish ra broker có thể qua một listener khác, một publication registry/outbox hoặc một adapter trực tiếp. Không suy từ hình minh họa rằng DB commit và message delivery là một transaction nguyên tử.
+The diagram shows steps that **may** occur; exact ordering and transaction boundaries depend on design. For example, publishing to the broker might happen via another listener, a publication registry/outbox, or a direct adapter. Do not infer from this diagram that DB commit and message delivery form one atomic transaction.
 
-## 3. Nguồn nhiễm chéo từ executor
+## 3. Sources of Cross-Contamination from Executors
 
-Spring có thể cache `ApplicationContext` giữa nhiều test class có cùng cấu hình. Các bean singleton trong context, bao gồm executor, có thể được **tái sử dụng**. Một task không đột nhiên biến mất chỉ vì một test method kết thúc.
+Spring can cache `ApplicationContext` across multiple test classes with matching configuration. Singleton beans in the context, including executors, can be **reused**. A task does not magically vanish just because a test method returns.
 
-Ba trường hợp dễ gặp:
+Three common failure modes:
 
-1. **Task của test trước còn đang chạy:** nó commit dữ liệu hoặc publish event sau khi test sau đã bắt đầu.
-2. **Task tồn trong queue:** executor có ít worker, công việc cũ chiếm tài nguyên khiến test mới timeout dù logic đúng.
-3. **Thread-local state rò rỉ:** `SecurityContext`, MDC, tenant hoặc transaction-related context được đặt/đọc sai cách trên thread tái sử dụng; message có thể được xử lý với metadata nhầm.
+1. **A task from an earlier test is still running:** it commits data or publishes an event after the next test has started.
+2. **Tasks pile up in the queue:** the executor has few workers, and old work occupies capacity so the new test times out even when its logic is right.
+3. **Thread-local state leaks:** `SecurityContext`, MDC, tenant, or transaction-related context is set/read improperly on reused threads; messages can be processed with the wrong metadata.
 
-| Dấu hiệu | Khả năng cao | Kiểm tra |
+| Symptom | Likely Cause | What to Check |
 | --- | --- | --- |
-| Test chạy riêng pass, chạy suite fail | Task cũ hoặc singleton mutable | Correlation ID, queue depth, các task đang chạy |
-| Assertion chạy trước listener | `@Async` chạy sau test thread | Predicate chờ state, không assert ngay |
-| Handler nhận tenant/user không đúng | Context propagation sai | Cấu hình TaskDecorator, lifecycle của MDC/SecurityContext |
-| Test B timeout nhưng CPU vẫn bận | Executor bị bão hòa | Pool size, active count, queue size, blocking task |
-| Sau `@DirtiesContext` vẫn có side effect | Work/DB/broker ở ngoài context | Kiểm tra shutdown và external resource |
+| Test passes alone, fails in suite | Leftover tasks or mutable singletons | Correlation IDs, queue depth, active tasks |
+| Assertion runs before listener | `@Async` executes after the test thread | State-waiting predicates, not immediate assertions |
+| Handler sees wrong tenant/user | Faulty context propagation | `TaskDecorator` config, MDC/`SecurityContext` lifecycle |
+| Test B times out while CPU is busy | Saturated executor | Pool size, active count, queue size, blocking tasks |
+| Side effects persist after `@DirtiesContext` | Work/DB/broker lives outside the context | Shutdown behavior and external resources |
 
-**Context mới không tự hủy side effect đã ghi ra database hay broker.** Đóng một executor cũng không hoàn tác message đã được gửi hoặc transaction đã commit.
+**A fresh context does not undo side effects already written to a database or broker.** Closing an executor also does not revert already-sent messages or committed transactions.
 
-## 4. Chọn executor rõ ràng thay vì phụ thuộc cấu hình ngầm
+## 4. Choosing Explicit Executors Instead of Implicit Defaults
 
-Với một listener có tên executor cụ thể, application code có thể biểu thị ý định bằng:
+For a listener targeting a specific executor name, application code can express intent with:
 
 ```java
 import org.springframework.context.event.EventListener;
@@ -114,9 +114,9 @@ class OrderPlacedListener {
 }
 ```
 
-`OrderPlaced` và `ReservationService` là kiểu do ứng dụng định nghĩa. `@Async` phải được Spring async support kích hoạt (thường qua `@EnableAsync`); handler phải được gọi thông qua cơ chế Spring thích hợp. Nếu gọi phương thức annotated qua **self-invocation** trong cùng object, proxy-based async có thể không có hiệu lực.
+`OrderPlaced` and `ReservationService` are application-defined types. `@Async` must have Spring async support enabled (typically via `@EnableAsync`), and the handler must be invoked through the appropriate Spring mechanism. Calling an annotated method via **self-invocation** within the same object may bypass proxy-based async execution.
 
-Cấu hình executor minh họa:
+Illustrative executor configuration:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -142,32 +142,32 @@ class OrderAsyncConfiguration {
 }
 ```
 
-Các tham số ở đây chỉ minh họa, không phải giá trị chuẩn cho production. Pool/queue phải được sizing theo tải và chính sách backpressure. Khi executor được Spring quản lý, framework điều phối việc khởi tạo/đóng bean theo lifecycle thông thường.
+These parameters are illustrative only, not production defaults. Pool/queue sizes must be tuned for actual load and backpressure policies. When an executor is managed by Spring, the framework coordinates bean initialization/shutdown according to its normal lifecycle.
 
-**Điểm quan trọng cho test:** một executor được định danh cho nghiệp vụ giúp quan sát và cấu hình chính xác luồng cần kiểm tra, thay vì sử dụng chung một default executor khó kiểm soát cho mọi module. Tuy vậy, đặt tên bean không tự tạo isolation giữa test method; cùng context có thể vẫn reuse cùng executor.
+**Key takeaway for tests:** a dedicated business-named executor makes it easier to observe and configure the exact thread pool under test, rather than sharing an opaque default executor across all modules. Still, naming a bean does not automatically create isolation between test methods; the same context can still reuse the same executor.
 
-### 4.1. Dùng executor đồng bộ có giúp test ổn định không?
+### 4.1. Does Using a Synchronous Executor Make Tests Stable?
 
-Một số unit test thay executor bằng `SyncTaskExecutor` để chạy callback trên thread gọi. Cách này có thể hữu ích để kiểm tra logic dễ đoán **khi mục tiêu không bao gồm concurrency**.
+Some unit tests replace the executor with `SyncTaskExecutor` to run callbacks on the caller thread. This can help verify deterministic logic **when concurrency is not part of the test goal**.
 
-Nhưng nó làm thay đổi ngữ nghĩa hệ thống:
+However, it changes system semantics:
 
-- Race condition và queueing bị che khuất.
-- Exception xuất hiện theo thread khác so với production.
-- `@Async` không còn thực sự tách work khỏi caller nếu executor thay bằng đồng bộ.
-- Transaction hoặc thread-local propagation có thể khác production.
+- Race conditions and queueing are masked.
+- Exceptions surface on a different thread than in production.
+- `@Async` no longer truly decouples work from the caller if replaced synchronously.
+- Transaction or thread-local propagation may behave differently from production.
 
-Vì vậy, **không dùng executor đồng bộ làm bằng chứng cho correctness của quy trình bất đồng bộ**. Tách unit test logic khỏi integration test thật có executor, timeout, transaction và dữ liệu độc lập.
+Therefore, **do not use a synchronous executor as proof of correctness for an asynchronous workflow**. Separate unit tests of logic from real integration tests with real executors, timeouts, transactions, and isolated data.
 
-### 4.2. Không tạo executor mới cho từng assertion
+### 4.2. Do Not Spawn Ad-Hoc Executors per Assertion
 
-Nếu test cần chờ một handler, đừng gọi `new Thread(...)`, tạo executor tùy tiện hoặc cho vòng lặp poll tự spawn thread mới. Việc đó tăng nondeterminism, khó shutdown và có thể khiến process test không kết thúc.
+If a test needs to wait for a handler, do not call `new Thread(...)`, spin up arbitrary executors, or let a polling loop spawn new threads. Doing so increases nondeterminism, complicates shutdown, and can prevent the test process from exiting.
 
-Nên sử dụng executor do Spring quản lý trong phạm vi test, đồng thời thiết kế **completion signal** hoặc predicate trạng thái; giới hạn số worker và xác định khi nào công việc thực sự hoàn tất.
+Use Spring-managed executors scoped to the test while designing explicit **completion signals** or state predicates; bound worker counts and define when work is genuinely finished.
 
-## 5. Kiểm thử handler async: chờ hành vi, không chờ một khoảng thời gian
+## 5. Testing Async Handlers: Wait for Behavior, Not for a Fixed Duration
 
-Một anti-pattern thường gặp:
+A common anti-pattern:
 
 ```java
 publisher.publishEvent(new OrderPlaced(orderId, "SKU-7", 2));
@@ -176,9 +176,9 @@ assertThat(reservationQueries.statusOf(orderId))
         .contains(ReservationStatus.RESERVED);
 ```
 
-Một giây không phải bằng chứng listener đã chạy hoặc commit. Trên máy nhanh, sleep chỉ làm test chậm; trên CI bận, một giây có thể quá ngắn. Nếu worker không được bootstrap, listener lỗi hoặc transaction chưa commit, sleep lâu hơn không giải quyết được.
+One second is no proof that the listener ran or committed. On fast machines, sleep merely slows tests down; on busy CI runners, one second may be too short. If the worker was not bootstrapped, the listener errored, or the transaction never committed, sleeping longer will not fix it.
 
-Trong Spring Modulith, dùng `Scenario` để kích hoạt và chờ state:
+In Spring Modulith, use `Scenario` to trigger and wait for state:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -219,15 +219,15 @@ class InventoryAsyncHandlerTests {
 }
 ```
 
-Đây là **ví dụ tổng hợp**, các kiểu `ReservationQueries`, `ReservationFixture`, `OrderPlaced`, `ReservationStatus` và listener thuộc ứng dụng minh họa, cần được khai báo/import theo dự án. `ReservationFixture.pendingReservationAndCommit(...)` phải tạo dữ liệu đã commit trước khi listener ở thread/transaction khác cần đọc.
+This is a **composite example**: `ReservationQueries`, `ReservationFixture`, `OrderPlaced`, `ReservationStatus`, and the listener belong to the illustrative application and must be declared/imported per your project. `ReservationFixture.pendingReservationAndCommit(...)` must create committed data before listeners on another thread/transaction need to read it.
 
-Test này chứng minh **state được quan sát qua API đọc của module `inventory`**, không chứng minh broker ngoài nhận message; đó là một hợp đồng khác.
+This test proves **state observed through the `inventory` module's read API**; it does not prove an external broker received a message—that is a different contract.
 
-### 5.1. Chờ đúng correlation ID
+### 5.1. Wait on the Right Correlation ID
 
-Nếu một test khác có reservation `RESERVED`, assertion “có ít nhất một reservation đã giữ” có thể pass sai. Đọc state bằng **orderId riêng của scenario** và xác minh SKU/số lượng nếu đó là invariant.
+If another test left a `RESERVED` reservation behind, an assertion checking "at least one reservation is reserved" can pass falsely. Read state using **the scenario's own `orderId`** and verify SKU/quantity if those are invariants.
 
-Ví dụ public DTO:
+Example public DTO:
 
 ```java
 // File: com/example/shop/inventory/ReservationView.java
@@ -261,17 +261,17 @@ public interface ReservationQueries {
 }
 ```
 
-Một predicate tốt sẽ đợi:
+A solid predicate waits for:
 
 ```java
 state -> state.filter(ReservationView::completed).isPresent()
 ```
 
-rồi `andVerify(...)` đối chiếu `orderId`, `sku` và số lượng. Đọc `Optional.isPresent()` không đủ nếu bản ghi `PENDING` đã tồn tại trước sự kiện.
+and then `andVerify(...)` checks `orderId`, `sku`, and quantity. Checking `Optional.isPresent()` alone is insufficient if the `PENDING` record already existed before the event.
 
-## 6. Task đã hoàn tất hay chỉ state đã đạt?
+## 6. Has the Task Finished, or Has Only the State Been Reached?
 
-Đối với nhiều handler, trạng thái cần kiểm tra được cập nhật **trước** một số side effect khác:
+For many handlers, the checked state is updated **before** other side effects:
 
 ```text
 Async listener:
@@ -280,17 +280,17 @@ Async listener:
     3. Record audit or completion marker
 ```
 
-Nếu test chỉ đợi `RESERVED` rồi xóa order/đóng broker ngay, bước 2 và 3 có thể vẫn đang chạy. Vì vậy:
+If a test waits only for `RESERVED` and immediately deletes the order or closes the broker, steps 2 and 3 may still be running. Therefore:
 
-- **State predicate:** chứng minh một kết quả nghiệp vụ cụ thể.
-- **Task completion signal:** chứng minh worker đã chạy qua một mốc cần thiết để cleanup hoặc kiểm tra side effect âm.
-- **Broker delivery/ack signal:** chứng minh một message đã được producer gửi, consumer nhận hoặc xử lý theo cấp hợp đồng tương ứng.
+- **State predicate:** proves a specific business outcome.
+- **Task completion signal:** proves a worker passed a required checkpoint before cleanup or negative side-effect checks.
+- **Broker delivery/ack signal:** proves a message was sent by a producer, received by a consumer, or settled at the corresponding contract level.
 
-Chỉ dùng tín hiệu completion phù hợp với mục tiêu, không ép một enum `RESERVED` gánh tất cả trách nhiệm.
+Use completion signals matched to your goal; do not force a single `RESERVED` enum to carry all responsibilities.
 
-### 6.1. Đồng bộ có chủ đích bằng test probe
+### 6.1. Deliberate Synchronization with Test Probes
 
-Khi cần điều khiển một race condition, có thể cung cấp một **test hook** tại một ranh giới hợp lệ, chẳng hạn chặn ở trước bước publish. Ví dụ helper test thuần Java:
+When you need to control a race condition, you can provide a **test hook** at a valid boundary, such as pausing right before the publish step. Example pure-Java test helper:
 
 ```java
 import java.time.Duration;
@@ -317,29 +317,29 @@ final class TaskGate {
 }
 ```
 
-Đây chỉ là **công cụ test-support**, không phải API của Spring Modulith. Đưa gate vào adapter/listener thông qua dependency injection hoặc test-only hook có chủ đích, không nhét biến static vào production. Trong test:
+This is purely a **test-support utility**, not a Spring Modulith API. Inject the gate into an adapter/listener via dependency injection or an intentional test-only hook; never put static latches into production code. In the test:
 
-1. Chờ worker báo đã tới đúng điểm (với timeout).
-2. Xác minh điều kiện trước mốc xử lý.
-3. Thả gate trong `finally` để không làm treo executor khi assertion thất bại.
-4. Chờ completion tiếp theo và assert state/side effect tương ứng.
+1. Wait for the worker to signal it reached the exact point (with timeout).
+2. Verify conditions before that processing checkpoint.
+3. Release the gate in a `finally` block so the executor does not hang if an assertion fails.
+4. Wait for subsequent completion and assert the corresponding state/side effects.
 
-Không dùng `CountDownLatch` chung cho mọi test method khi context được cache: latch đã về 0 ở lần chạy trước sẽ không reset. Tạo probe/gate theo scenario hoặc reset trong môi trường đồng bộ an toàn. Với lỗi/scheduler, luôn có timeout để CI không treo vô hạn.
+Do not share a single `CountDownLatch` across test methods when the context is cached: a latch counted down to 0 in an earlier run will not reset. Create probes/gates per scenario or reset them under safe synchronization. For failures/schedulers, always enforce timeouts so CI never hangs indefinitely.
 
-### 6.2. Tại sao kiểm tra active thread count chưa đủ?
+### 6.2. Why Checking Active Thread Count Is Insufficient
 
-`executor.getActiveCount() == 0` chưa chắc chứng minh mọi công việc hoàn tất: có thể còn task trong queue, task đã chuyển sang executor khác, gửi message broker xong nhưng consumer chưa nhận, hoặc callback đã spawn công việc mới. Các metric pool chỉ dùng để **chẩn đoán**, không thay thế business completion signal.
+`executor.getActiveCount() == 0` does not guarantee all work is done: tasks may still sit in the queue, have been handed off to another executor, sent a broker message not yet consumed, or spawned follow-up callbacks. Pool metrics are for **diagnosis**, not a substitute for business completion signals.
 
-## 7. Transaction và executor: rollback test không rollback worker khác
+## 7. Transactions and Executors: Test Rollback Does Not Roll Back Other Workers
 
-Một transaction thường gắn với thread thực thi. Khi `@Async` chạy trên worker thread, transaction của test/publisher không tự chuyển sang worker. Nếu test tạo dữ liệu bằng `@Transactional` rồi chưa commit:
+A transaction is normally bound to the executing thread. When `@Async` runs on a worker thread, the test/publisher's transaction does not automatically transfer to that worker. If a test creates data inside `@Transactional` without committing:
 
-- Worker có thể không nhìn thấy row ban đầu.
-- Listener có thể đọc state cũ hoặc không tìm thấy aggregate.
-- `@TransactionalEventListener(AFTER_COMMIT)` có thể không chạy nếu transaction gốc rollback.
-- Một service listener chạy trong transaction độc lập có thể commit dữ liệu **không bị rollback** bởi test.
+- The worker may not see the initial row.
+- The listener may read stale state or fail to find the aggregate.
+- `@TransactionalEventListener(AFTER_COMMIT)` may not run if the original transaction rolls back.
+- A listener service running in an independent transaction may commit data **not rolled back** by the test.
 
-Một cách thiết kế fixture rõ ràng là dùng `TransactionTemplate`:
+A clean fixture design uses `TransactionTemplate`:
 
 ```java
 import java.util.UUID;
@@ -372,13 +372,13 @@ final class CommittedOrderFixture {
 }
 ```
 
-`OrderRepository` và `Order.pending(...)` là thành phần do ứng dụng xây dựng. Test-support fixture chỉ nên phụ thuộc repository **của module sở hữu**, không làm repository của module khác trở thành public API. `REQUIRES_NEW` phù hợp khi cần commit độc lập với test transaction; nếu test không nằm trong transaction và một bean fixture `@Transactional` dùng `REQUIRED` đã đủ, không cần ép `REQUIRES_NEW` cho mọi trường hợp.
+`OrderRepository` and `Order.pending(...)` are application-built components. A test-support fixture should only depend on the repository **of its owning module**, never making another module's repository part of a public API. `REQUIRES_NEW` fits when you must commit independently of an outer test transaction; if the test is not inside a transaction and an `@Transactional` fixture bean using `REQUIRED` suffices, do not force `REQUIRES_NEW` everywhere.
 
-**Lưu ý:** dữ liệu đã commit bằng fixture độc lập cần được dọn theo scope. Test rollback sau đó không tự hoàn tác được.
+**Note:** data committed via an independent fixture must be cleaned up by scope. Test rollback afterward will not undo it automatically.
 
-### 7.1. `@TransactionalEventListener` cần transaction phát event
+### 7.1. `@TransactionalEventListener` Needs an Event-Publishing Transaction
 
-Một listener:
+A listener:
 
 ```java
 import org.springframework.scheduling.annotation.Async;
@@ -393,57 +393,57 @@ public void on(OrderPlaced event) {
 }
 ```
 
-là **phương thức minh họa trong một Spring bean**, cần `reservationService` và cấu hình transaction/async thích hợp. Listener after-commit thường chỉ được gọi khi event phát trong transaction được commit; nếu không có transaction, mặc định không chạy trừ khi bật `fallbackExecution` một cách có chủ đích.
+is an **illustrative method in a Spring bean**, requiring `reservationService` and proper transaction/async configuration. An after-commit listener generally runs only when the event is published within a transaction that commits; without a transaction, it does not run by default unless `fallbackExecution` is intentionally enabled.
 
-Nếu đã xử lý bất đồng bộ, service ghi state phải có transaction riêng/đúng. Việc gọi `publishEvent(...)` trong test không tự khẳng định business write đã commit, càng không chứng minh message broker đã nhận dữ liệu.
+When handled asynchronously, the state-writing service must have its own proper transaction. Calling `publishEvent(...)` in a test does not by itself verify the business write committed, much less prove a message broker received data.
 
-## 8. Message broker là nguồn state độc lập với Spring context
+## 8. Message Brokers Are State Sources Independent of the Spring Context
 
-Khi tích hợp Kafka/RabbitMQ, state của broker có thể tồn tại sau khi test class/context kết thúc:
+When integrating Kafka/RabbitMQ, broker state can outlive a test class or context:
 
-- Topic/queue và binding vẫn tồn tại.
-- Messages chưa được consume/ack hoặc bị requeue.
-- Kafka committed offsets của consumer group vẫn được giữ.
-- Retry topics, dead-letter topic/queue (DLT/DLQ) có thể chứa message cũ.
-- Consumer còn đang chạy và sử dụng tài nguyên chung.
-- Producer có thể mới gửi trong lúc test cleanup bắt đầu.
+- Topics/queues and bindings still exist.
+- Unconsumed/unacked or requeued messages remain.
+- Kafka consumer group committed offsets are preserved.
+- Retry topics and dead-letter topics/queues (DLT/DLQ) may hold old messages.
+- Consumers may still be running and accessing shared resources.
+- Producers may still be sending just as test cleanup begins.
 
-`@DirtiesContext` chỉ yêu cầu Spring TestContext làm mới application context; nó **không dọn toàn bộ trạng thái broker bên ngoài**. Khi cần cô lập mạnh, phải có topic/queue/group/namespace riêng hoặc broker/container với lifecycle phù hợp.
+`@DirtiesContext` only tells Spring TestContext to refresh the application context; it **does not wipe external broker state**. When strong isolation is needed, use dedicated topics/queues/groups/namespaces or brokers/containers with matching lifecycles.
 
-### 8.1. Bốn tầng bằng chứng với broker
+### 8.1. Four Tiers of Evidence with a Broker
 
-| Mốc | Bằng chứng ví dụ | Điều chưa chứng minh |
+| Milestone | Example Evidence | What Remains Unproven |
 | --- | --- | --- |
-| Adapter gọi publish/send | Mock port hoặc callback producer | Broker đã persist/ack message |
-| Broker xác nhận send | Send result/ack phù hợp với client/config | Consumer đã xử lý |
-| Consumer nhận hoặc ack/commit offset | Consumer log/ack/offset outcome | Business DB chắc chắn đã commit theo invariant |
-| Public read API trả state đúng | Query state sau commit/hội tụ | Không có duplicate/outstanding message khác |
+| Adapter calls publish/send | Mock port or producer callback | Whether the broker persisted/acked the message |
+| Broker confirms send | Send result/ack matching client/config | Whether the consumer processed it |
+| Consumer receives or acks/commits offset | Consumer log/ack/offset outcome | Whether the business DB definitely committed invariants |
+| Public read API returns right state | Query state after commit/convergence | Whether duplicate or other outstanding messages exist |
 
-Đừng dùng `KafkaTemplate.send(...)` được gọi một lần làm bằng chứng rằng listener downstream đã cập nhật DB. Ngược lại, DB cuối đúng không tự chứng minh payload broker đúng hoặc không có message duplicate.
+Do not treat a single call to `KafkaTemplate.send(...)` as proof that the downstream listener updated the DB. Conversely, a correct final DB state does not by itself prove the broker payload was accurate or free of duplicate messages.
 
-## 9. Kafka: cô lập topic, group, offset và DLT
+## 9. Kafka: Isolating Topics, Groups, Offsets, and DLTs
 
-Kafka khác cơ chế queue thông thường: message được lưu trong **topic partition**, còn consumer group duy trì **vị trí đọc/committed offsets**. Các topic có thể được nhiều group đọc độc lập.
+Kafka differs from standard queues: messages are stored in **topic partitions**, while consumer groups track **read positions / committed offsets**. Topics can be read independently by multiple groups.
 
-Những rủi ro trong test:
+Testing risks:
 
-| Cách dùng không an toàn | Vì sao sai | Cách cô lập |
+| Unsafe Usage | Why It Breaks | How to Isolate |
 | --- | --- | --- |
-| Dùng consumer group tĩnh trên broker chung | Offset từ lần chạy trước ảnh hưởng test sau. | Group ID riêng theo test suite/nhóm thích hợp. |
-| Hai test cùng group trong khi chạy song song | Consumer có thể được rebalance và chia partition, test này “ăn” message của test kia. | Không cho test độc lập cùng group; tách group/topic. |
-| Dùng `auto.offset.reset=earliest` rồi nghĩ sẽ đọc từ đầu | Policy chỉ có tác dụng khi group không có offset hợp lệ. | Group ID mới hoặc seek/offset setup có chủ đích. |
-| Consumer subscribe sau khi publish với `latest` | Có thể bỏ qua record đã phát trước khi group bắt đầu đọc. | Bảo đảm assignment/offset setup trước publish hoặc chọn chiến lược đúng. |
-| Chỉ kiểm tra topic chính | Retry/DLT vẫn còn message từ scenario trước. | Cô lập và kiểm tra retry topics/DLT liên quan. |
-| Chỉ đặt key `orderId`, không lọc payload | Message cũ/cùng key vẫn có thể bị tính nhầm. | Event ID và transaction ID riêng, assert đầy đủ. |
+| Static consumer group on a shared broker | Offsets from an earlier run affect later tests. | Dedicated group IDs per test suite/appropriate group. |
+| Two tests sharing a group in parallel | Consumers rebalance and split partitions; one test "steals" the other's messages. | Never share a group across independent tests; separate groups/topics. |
+| Using `auto.offset.reset=earliest` assuming it always reads from the start | The policy applies only when the group has no valid offset. | Fresh group IDs or deliberate seek/offset setup. |
+| Consumer subscribes after publish with `latest` | Can miss records emitted before the group started reading. | Ensure partition assignment/offset setup before publishing, or choose the right strategy. |
+| Inspecting only the main topic | Retry/DLT topics still contain messages from previous scenarios. | Isolate and inspect related retry topics/DLTs. |
+| Keying only by `orderId` without payload filtering | Old messages with the same key can still be miscounted. | Dedicated event IDs and transaction IDs, full assertions. |
 
-**Topic riêng** tạo cách ly mạnh hơn **group riêng** nếu test vừa producer vừa consumer và cần bảo đảm không có thông điệp ngoại lai. Tuy nhiên, mỗi test method tạo topic mới có chi phí provisioning; thường nên dùng topic riêng theo test class/suite và event ID riêng theo method, với consumer group/test probe phù hợp.
+**Dedicated topics** give stronger isolation than **dedicated groups** when a test covers both producer and consumer and must guarantee no foreign messages. However, creating a new topic per test method carries provisioning cost; commonly, using dedicated topics per test class/suite and distinct event IDs per method—with matching consumer groups/test probes—works well.
 
-### 9.1. Message key không đồng nghĩa event ID
+### 9.1. Message Key Is Not the Same as Event ID
 
-Với Kafka, key có thể dùng để định tuyến các message của cùng aggregate đến partition phù hợp, ví dụ `orderId`; event ID là dấu hiệu **tính duy nhất của lần phát** hoặc khóa idempotency của logical event.
+With Kafka, a key routes messages for the same aggregate to an appropriate partition, e.g., `orderId`; an event ID identifies **the uniqueness of an emission** or serves as the idempotency key of the logical event.
 
 ```java
-// Ý tưởng thiết kế message envelope của ứng dụng:
+// Application message envelope design idea:
 public record StockReservedMessage(
         UUID eventId,
         UUID orderId,
@@ -451,58 +451,58 @@ public record StockReservedMessage(
         int quantity) {}
 ```
 
-Một consumer test nên kiểm tra `eventId` và `orderId`/SKU/quantity; không chỉ kiểm tra có một record cùng type.
+A consumer test should assert `eventId` and `orderId`/SKU/quantity; not merely that a record of the right type appeared.
 
-Nếu dùng Spring Kafka, producer/consumer serializer, topic property, group ID và ack mode đều phải được cấu hình tương thích. Không mặc định Java record được gửi ra broker mà không cần serializer.
+With Spring Kafka, producer/consumer serializers, topic properties, group IDs, and ack modes must all be configured compatibly. Do not assume a Java record gets sent over a broker without proper serialization setup.
 
-### 9.2. Consumer test observer không được cướp message của application consumer
+### 9.2. Test Consumer Observers Must Not Steal Messages from Application Consumers
 
-Để quan sát một message đầu ra trên Kafka, test có thể dùng một **consumer group riêng**. Cách này cho phép observer nhận bản sao logical stream độc lập thay vì cạnh tranh partition với business consumer trong cùng group.
+To observe an outbound Kafka message, a test can use a **separate consumer group**. This allows the observer to receive an independent copy of the logical stream rather than competing for partitions with the business consumer in the same group.
 
-Nhưng observer cần:
+However, the observer needs to:
 
-1. Cấu hình offset hợp lệ trước khi stimulus phát.
-2. Chờ consumer được assign partition trước khi dựa vào subscription, nếu dùng chính sách latest.
-3. Lọc theo event ID của scenario.
-4. Có timeout hữu hạn.
-5. Đóng consumer và giải phóng resource theo scope test.
+1. Configure valid offsets before the stimulus is published.
+2. Wait for partition assignment before relying on the subscription when using `latest`.
+3. Filter by the scenario's event ID.
+4. Enforce a finite timeout.
+5. Close the consumer and release resources within the test scope.
 
-Bổ sung một test business-consumer riêng để chứng minh DB state; consumer observer nhận message không chứng minh handler chính đã commit.
+Pair this with a separate business-consumer test to prove DB state; an observer consumer receiving a message does not prove the main handler committed.
 
-## 10. RabbitMQ: cô lập queue, routing key, ack và DLQ
+## 10. RabbitMQ: Isolating Queues, Routing Keys, Acks, and DLQs
 
-Với RabbitMQ, message thường được route từ **exchange** tới **queue** theo binding và routing key. Khác với Kafka group offsets, nhiều consumer trên cùng queue có thể cạnh tranh nhận message; ack/nack/requeue quyết định trạng thái delivery.
+With RabbitMQ, messages are routed from an **exchange** to a **queue** via bindings and routing keys. Unlike Kafka group offsets, multiple consumers on the same queue compete for messages; ack/nack/requeue governs delivery status.
 
-Rủi ro điển hình:
+Typical risks:
 
-- Hai test dùng cùng tên queue; consumer của test A có thể nhận message do B gửi.
-- Queue bền còn thông điệp từ lần chạy trước.
-- Message chưa ack bị requeue khi consumer disconnect.
-- DLQ chứa message lỗi của scenario cũ.
-- Publisher gửi vào exchange nhưng binding test không đúng, khiến message không đi tới queue kỳ vọng.
+- Two tests share the same queue name; test A's consumer receives a message sent by B.
+- Durable queues retain messages from an earlier run.
+- Unacked messages are requeued when a consumer disconnects.
+- DLQs hold failed messages from an old scenario.
+- The publisher sends to an exchange, but test bindings are misconfigured so the message never reaches the expected queue.
 
-Các chiến lược cô lập:
+Isolation strategies:
 
-| Thành phần | Chiến lược thường hợp lý |
+| Component | Typically Sensible Strategy |
 | --- | --- |
-| Exchange | Dùng exchange dành cho integration-test suite, không dùng exchange production. |
-| Queue | Tên queue duy nhất theo class/scenario hoặc server-named/exclusive auto-delete khi phù hợp. |
-| Routing key | Thêm test namespace hoặc correlation key rõ ràng nếu hợp đồng cho phép. |
-| Consumer | Dùng queue test riêng; không để test observer tranh message với application consumer trên cùng queue. |
-| Ack/Nack | Chờ consumer thực sự ack/settle theo mục tiêu, không suy từ callback nhận message. |
-| Retry/DLQ | Theo dõi và dọn theo scope trước/sau scenario, không để message lỗi cũ ảnh hưởng test khác. |
+| Exchange | Use exchanges dedicated to the integration-test suite, never production exchanges. |
+| Queue | Unique queue names per class/scenario, or server-named/exclusive auto-delete queues when appropriate. |
+| Routing key | Add a test namespace or explicit correlation key if the contract permits. |
+| Consumer | Use dedicated test queues; never let a test observer compete for messages with a business consumer on the same queue. |
+| Ack/Nack | Wait for the consumer to actually ack/settle as intended; do not infer completion from a message-received callback. |
+| Retry/DLQ | Track and clean up by scope before/after scenarios so old error messages do not affect other tests. |
 
-**Exclusive/auto-delete queue** rất hữu ích cho một số observer/test consumer tạm thời, nhưng không thay thế việc kiểm tra topology thật trong một bài integration test chuyên về queue bền. Nếu hợp đồng production yêu cầu durable queue, cần test ít nhất một đường phù hợp với semantics đó.
+**Exclusive/auto-delete queues** are very useful for temporary observers/test consumers, but do not replace verifying real topology in an integration test specifically covering durable queues. If the production contract requires a durable queue, test at least one path matching those semantics.
 
-### 10.1. Tránh assert âm ngay sau publish
+### 10.1. Avoid Negative Assertions Immediately After Publishing
 
-Một assertion “sau publish không có message trong DLQ” có thể pass đơn giản vì consumer chưa chạy. Khi cần chứng minh không phát sinh DLQ/retry sai, test phải có điểm đồng bộ cho quá trình xử lý trước rồi mới kiểm tra hậu điều kiện.
+An assertion claiming "after publish there are no messages in the DLQ" can pass simply because the consumer has not run yet. To prove no spurious DLQ/retry occurred, the test must synchronize on processing completion first before checking post-conditions.
 
-Ngược lại, nếu cố ý kiểm tra đường lỗi, hãy xác nhận **message của đúng event ID** đến DLQ và có error metadata phù hợp, không chỉ đếm tổng số message trong queue dùng chung.
+Conversely, when intentionally testing the failure path, verify that **the message with the matching event ID** arrived in the DLQ with expected error metadata, rather than only counting total messages in a shared queue.
 
-## 11. Testcontainers: broker thật trong môi trường có chủ đích
+## 11. Testcontainers: Real Brokers in Intentional Environments
 
-Testcontainers giúp khởi tạo broker gần production để kiểm chứng serialization, routing, consumer group, offset hoặc acknowledge. Ví dụ minh họa một test class với RabbitMQContainer:
+Testcontainers helps spin up near-production brokers to verify serialization, routing, consumer groups, offsets, or acknowledgments. Illustrative example of a test class with `RabbitMQContainer`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -523,44 +523,44 @@ class RabbitBrokerIntegrationTests {
 
     @Test
     void publishesAndConsumesThroughBroker() {
-        // Khởi tạo queue/binding dành riêng cho test.
-        // Publish message, chờ đúng consumer hoàn tất và kiểm tra state.
+        // Initialize dedicated test queue/binding.
+        // Publish message, wait for right consumer completion, and verify state.
     }
 }
 ```
 
-Mã này là **khung**, không phải test đầy đủ: cần ứng dụng có Spring AMQP, Testcontainers, Spring Boot Testcontainers và phiên bản hỗ trợ `@ServiceConnection`, cùng topology broker và assertion cụ thể. Phiên bản container được chọn phải tương thích môi trường CI. Test Kafka tương tự nhưng dùng container/client Kafka và các cấu hình broker tương ứng.
+This code is a **skeleton**, not a complete test: your application needs Spring AMQP, Testcontainers, Spring Boot Testcontainers, and a version supporting `@ServiceConnection`, plus concrete broker topology and assertions. The chosen container version must be compatible with the CI environment. Kafka tests follow a similar pattern using the Kafka container/client and corresponding broker configuration.
 
-### 11.1. Scope container phải khớp scope ApplicationContext
+### 11.1. Container Scope Must Match `ApplicationContext` Scope
 
-Một lỗi khó chẩn đoán: static Testcontainer kết thúc khi test class A xong, nhưng Spring TestContext cache tái sử dụng một application context/DataSource/broker connection factory đã kết nối đến container của A trong test class B.
+A subtle failure: a static Testcontainer stops when test class A finishes, yet Spring TestContext cache reuses an application context/DataSource/broker connection factory wired to A's stopped container during test class B.
 
-Các phương án:
+Solutions:
 
-1. Cô lập context khi lifecycle container thực sự đổi.
-2. Sử dụng container có scope tương thích với context cache và test suite.
-3. Dùng thông số kết nối động được quản lý phù hợp.
-4. Không giả định mỗi class mới chắc chắn có context mới.
-5. Không giả định một container mới là broker sạch nếu nó được cấu hình dùng volume/external storage bền.
+1. Isolate the context whenever container lifecycles actually change.
+2. Scope containers compatibly with the context cache and test suite.
+3. Use properly managed dynamic connection properties.
+4. Never assume every new test class automatically gets a fresh context.
+5. Never assume a fresh container starts with a clean broker if configured with persistent volumes/external storage.
 
-**Testcontainers không xóa message/topic/queue theo từng method** nếu cùng broker container được tái sử dụng. Vẫn cần namespace hoặc cleanup theo scenario.
+**Testcontainers does not delete messages/topics/queues per method** if the same broker container is reused. Per-scenario namespaces or cleanup are still required.
 
-### 11.2. Khi nào không nên chạy broker thật?
+### 11.2. When Should You Not Run a Real Broker?
 
-Một bài unit test chuyển trạng thái aggregate hoặc test adapter dùng mock port không cần Kafka/RabbitMQ. Nếu mọi module test đều khởi động broker, suite có thể chậm, phụ thuộc Docker và khó khoanh vùng lỗi.
+A unit test checking aggregate state transitions or an adapter test using a mock port does not need Kafka/RabbitMQ. If every module test starts a broker, the suite becomes slow, Docker-dependent, and hard to localize failures.
 
-Một phân tầng hiệu quả:
+An effective layering:
 
-- **Unit test:** test domain/mapper/serializer logic độc lập, dùng object/test double.
-- **`@ApplicationModuleTest`:** test bean, event listener và state tại module boundary, có thể thay external broker bằng một port fake.
-- **Adapter integration:** test producer/consumer thật trên broker container, assert routing, serialization, ack/retry.
-- **End-to-end:** test đường producer → broker → consumer → database với state consumer-visible.
+- **Unit tests:** test domain/mapper/serializer logic independently with pure objects/test doubles.
+- **`@ApplicationModuleTest`:** test beans, event listeners, and state at the module boundary, optionally replacing external brokers with fake ports.
+- **Adapter integration:** test real producers/consumers against a broker container, asserting routing, serialization, acks/retries.
+- **End-to-end:** test the producer → broker → consumer → database path with consumer-visible state.
 
-## 12. Bản thử nghiệm tối thiểu cho một broker publisher port
+## 12. Minimal Test Harness for a Broker Publisher Port
 
-Module nghiệp vụ nên nói theo hợp đồng, không phụ thuộc trực tiếp vào các chi tiết queue/topic nếu không cần.
+Business modules should communicate via contracts rather than depending directly on queue/topic details unnecessarily.
 
-Ví dụ public port do module `inventory` sở hữu:
+Example public port owned by the `inventory` module:
 
 ```java
 // File: com/example/shop/inventory/StockNotificationPort.java
@@ -573,7 +573,7 @@ public interface StockNotificationPort {
 }
 ```
 
-Một adapter nội bộ có thể dùng KafkaTemplate hoặc RabbitTemplate theo cấu hình ứng dụng; module khác không cần import lớp adapter ấy. Trong module test, có thể cung cấp test double để ghi lại notification theo event ID.
+An internal adapter can use `KafkaTemplate` or `RabbitTemplate` per application configuration; other modules do not need to import that adapter class. In module tests, you can supply a test double to record notifications by event ID.
 
 ```java
 import java.util.UUID;
@@ -602,15 +602,15 @@ final class RecordingStockNotificationPort implements StockNotificationPort {
 }
 ```
 
-`StockReservedMessage` là record minh họa từ phần Kafka, cần import theo package. Đây là **test double**, không phải adapter broker thật. Nó giúp kiểm tra việc gọi port theo ID mà không phải chia sẻ queue. Nếu nhiều test dùng cùng Spring context, collection vẫn có thể tồn tại giữa các test; mỗi scenario cần `eventId` riêng và cleanup/reset có đồng bộ sau khi handler kết thúc.
+`StockReservedMessage` is the illustrative record from the Kafka section and must be imported from its package. This is a **test double**, not a real broker adapter. It helps verify port calls by ID without sharing queues. If multiple tests share the same Spring context, the collection still persists across tests; each scenario needs a distinct `eventId` and synchronized cleanup/reset after the handler finishes.
 
-Đừng dùng test double này để tuyên bố serializer, broker routing hoặc consumer ack đúng: các vấn đề đó phải có integration test riêng.
+Do not use this test double to claim serializers, broker routing, or consumer acks work: those concerns require dedicated integration tests.
 
-## 13. Gắn completion signal với đúng message và đúng handler
+## 13. Tying Completion Signals to the Exact Message and Handler
 
-Một test muốn khẳng định “message X đã được xử lý” cần nhận diện X ở tất cả các bước.
+A test asserting "message X was processed" must identify X across every step.
 
-Có thể chuẩn hóa một envelope:
+You can standardize an envelope:
 
 ```java
 // File: com/example/shop/contracts/MessageEnvelope.java
@@ -627,212 +627,212 @@ public record MessageEnvelope<T>(
         T payload) {}
 ```
 
-Một contract như vậy giúp:
+Such a contract helps:
 
-- Correlate log và trace qua producer/consumer.
-- Lọc state và message theo đúng test.
-- Định nghĩa idempotency key.
-- Phân biệt event từ retry với event mới.
-- Kiểm tra dữ liệu liên quan trong message.
+- Correlate logs and traces across producers/consumers.
+- Filter state and messages for the exact test.
+- Define idempotency keys.
+- Distinguish retried events from new events.
+- Inspect relevant payload fields inside messages.
 
-Không phải dự án nào cũng cần envelope generic; có thể dùng header của Kafka/RabbitMQ và payload rõ ràng. Quan trọng là **định danh phải sống qua serialization và broker**, không chỉ tồn tại trong ThreadLocal của publisher.
+Not every project needs a generic envelope; Kafka/RabbitMQ headers paired with explicit payloads also work. What matters is that **identifiers survive serialization and the broker**, rather than existing only in the publisher's `ThreadLocal`.
 
-### 13.1. ThreadLocal không tự qua executor hoặc broker
+### 13.1. `ThreadLocal` Does Not Automatically Cross Executors or Brokers
 
-`MDC`, `SecurityContext` và transaction context thường gắn với thread. Nếu listener async cần metadata, phải dùng cách truyền có chủ đích (tham số event, header/message, TaskDecorator hoặc cơ chế context propagation phù hợp), không mặc định mọi ThreadLocal tự xuất hiện trên worker.
+`MDC`, `SecurityContext`, and transaction contexts are typically thread-bound. If an async listener needs metadata, pass it deliberately (event parameters, headers/messages, `TaskDecorator`, or an appropriate context-propagation mechanism) rather than assuming every `ThreadLocal` magically appears on worker threads.
 
-Nếu dùng `TaskDecorator` để chuyển MDC/SecurityContext, hãy bảo đảm dọn/restore context ở `finally`; nếu không, pool tái sử dụng thread có thể mang dữ liệu từ task trước. Đừng truyền trực tiếp thông tin nhạy cảm của user vào message chỉ để test dễ quan sát.
+If using `TaskDecorator` to propagate MDC/`SecurityContext`, always clear/restore context in a `finally` block; otherwise, thread pools reusing threads will carry metadata from prior tasks. Never put sensitive user data directly into messages just to make test observation easier.
 
-## 14. Event Publication Registry không phải message broker
+## 14. The Event Publication Registry Is Not a Message Broker
 
-Spring Modulith có Event Publication Registry để theo dõi application-event publication tới listener phù hợp, giúp xử lý publication chưa hoàn tất theo cấu hình. Việc bật registry **không tự đồng nghĩa** Kafka/RabbitMQ đã nhận event.
+Spring Modulith provides the Event Publication Registry to track application-event publications to eligible listeners and help reprocess incomplete publications per configuration. Enabling the registry **does not automatically mean** Kafka/RabbitMQ has received the event.
 
-Đối với đường externalization, cần phân biệt:
+For externalization paths, distinguish:
 
-1. Application event được publish.
-2. Publication được registry theo dõi theo cơ chế hỗ trợ.
-3. Adapter/externalizer thực hiện send tới broker.
-4. Broker xác nhận nhận/ghi message theo cấu hình.
-5. Consumer nhận message.
-6. Consumer commit business transaction và ack/commit offset.
-7. Public query API quan sát được state cuối.
+1. The application event is published.
+2. The publication is tracked by the registry per supported mechanism.
+3. The adapter/externalizer executes the send to the broker.
+4. The broker confirms receipt/persistence per configuration.
+5. The consumer receives the message.
+6. The consumer commits its business transaction and acks/commits the offset.
+7. The public query API observes the final state.
 
-Một registry entry completed có thể chỉ cho biết một **mốc publication/listener theo dõi** đã hoàn tất, không bảo đảm toàn bộ downstream đã hội tụ. Ngược lại, registry incomplete có thể tồn tại dù business side effect đã commit, nếu completion mark thất bại. Retry có thể gây duplicate: **idempotency là trách nhiệm riêng**.
+A completed registry entry may only show that a **tracked publication/listener checkpoint** finished, not that the entire downstream has converged. Conversely, an incomplete registry entry may exist even though business side effects already committed, if completion marking failed. Retries can cause duplicates: **idempotency is a separate responsibility**.
 
-### 14.1. Vì sao không dọn registry khi async worker còn chạy?
+### 14.1. Why Should You Not Clean the Registry While Async Workers Are Still Running?
 
-Nếu test xóa registry rows hoặc queue trong lúc worker đang xử lý, completion attempt có thể không tìm thấy publication; worker có thể replay hoặc báo lỗi ngoài dự kiến. Phải xác định khi nào work thực sự quiescent rồi mới cleanup, hoặc cô lập hoàn toàn registry/broker environment và hủy sau test.
+If a test deletes registry rows or purges queues while a worker is still processing, the completion attempt may fail to find the publication; the worker may replay or raise unexpected errors. Determine when work is genuinely quiescent before cleaning up, or isolate the entire registry/broker environment and discard it after the test.
 
-**Không dùng một thao tác TRUNCATE toàn bộ registry/broker cho các test chạy song song trên hạ tầng dùng chung.** Nó có thể phá test khác và biến suite thành nguồn gây lỗi nondeterministic.
+**Never run a full `TRUNCATE` on a shared registry/broker during parallel tests.** It can break other tests and turn the suite into a source of nondeterministic failures.
 
-## 15. Chọn cách cô lập tài nguyên theo từng cấp kiểm thử
+## 15. Choosing Resource Isolation by Test Level
 
-| Cấp kiểm thử | Executor | Broker | State/cleanup |
+| Test Level | Executor | Broker | State/Cleanup |
 | --- | --- | --- | --- |
-| Unit domain | Không cần executor hoặc chạy đồng bộ theo mục tiêu | Fake port | Object mới, không side effect ngoài |
-| Module listener async | Executor riêng/được cấu hình rõ, chờ predicate | Không cần broker thật nếu test chỉ state | Fixture commit, ID riêng, đợi handler cần thiết |
-| Outbound publisher adapter | Có thể dùng executor thật nếu adapter async | Kafka/RabbitMQ container | Topic/queue test, message ID và send ack |
-| Inbound consumer integration | Worker/concurrency theo cấu hình thật | Broker container với group/queue cô lập | Chờ consumer và DB commit |
-| Retry/DLT/idempotency | Dùng điểm đồng bộ điều khiển failure/replay | Broker + retry/DLT isolation | Kiểm tra side effect không nhân đôi |
-| End-to-end | Các executor liên quan | Broker thật/test environment | Public API và correlation qua toàn luồng |
+| Domain unit | No executor needed, or synchronous for targeted logic | Fake port | Fresh objects, no external side effects |
+| Async module listener | Dedicated/explicitly configured executor, predicate wait | No real broker needed if testing state only | Committed fixture, distinct IDs, wait for required handlers |
+| Outbound publisher adapter | Can use real executor if adapter is async | Kafka/RabbitMQ container | Test topic/queue, message ID, and send ack |
+| Inbound consumer integration | Worker/concurrency matching real config | Broker container with isolated group/queue | Wait for consumer and DB commit |
+| Retry/DLT/idempotency | Synchronization points controlling failure/replay | Broker + retry/DLT isolation | Verify side effects do not duplicate |
+| End-to-end | Involved executors | Real broker/test environment | Public APIs and end-to-end correlation |
 
-Trong một dự án, không nhất thiết mỗi method đều có container và executor mới. **Mức cô lập tối thiểu** là mức vẫn ngăn test ảnh hưởng nhau và vẫn kiểm chứng đúng semantics cần bảo vệ.
+Within a project, not every test method needs a brand-new container and executor. **The minimum isolation level** is the level that still prevents cross-test interference and still verifies the exact semantics being protected.
 
-## 16. Một kế hoạch kiểm thử outbound Kafka có thể tái lập
+## 16. A Reproducible Outbound Kafka Test Plan
 
-Giả sử module `inventory` publish `StockReservedMessage` ra topic `stock-reserved-test-*` trong test integration. Một quy trình thực hành có thể là:
+Suppose the `inventory` module publishes `StockReservedMessage` to topic `stock-reserved-test-*` in an integration test. A practical workflow can be:
 
 ```text
 Setup
-  - Khởi động Kafka container dành riêng cho suite/class.
-  - Tạo topic test được quản lý theo namespace của suite.
-  - Tạo consumer observer với group ID mới.
-  - Bảo đảm observer đã assign partition/offset phù hợp.
-  - Tạo orderId, eventId, SKU riêng; fixture commit.
+  - Start a Kafka container dedicated to the suite/class.
+  - Create a test topic managed under the suite's namespace.
+  - Create a consumer observer with a fresh group ID.
+  - Ensure the observer has appropriate partition/offset assignment.
+  - Generate distinct orderId, eventId, SKU; commit fixture.
 
 Stimulus
-  - Gọi use case/module event thực để phát StockReservedMessage.
+  - Invoke the real use case/module event to emit StockReservedMessage.
 
 Await
-  - Chờ producer send outcome theo ack policy đang test.
-  - Consumer observer poll bounded và lọc đúng eventId.
-  - Nếu mục tiêu là consumer business, chờ public query API của consumer.
+  - Wait for producer send outcome per the ack policy under test.
+  - Consumer observer polls with bounds and filters for exact eventId.
+  - If testing consumer business behavior, await the consumer's public query API.
 
 Verify
-  - Kiểm tra key, headers, eventId, payload, schema/serialization.
-  - Kiểm tra số lượng/logical uniqueness theo hợp đồng.
-  - Nếu cần, kiểm tra DB state và invariant sau commit.
+  - Check key, headers, eventId, payload, schema/serialization.
+  - Check count/logical uniqueness per contract.
+  - If needed, check DB state and invariants after commit.
 
 Cleanup
-  - Dừng observer và xác minh các tác vụ liên quan đã quiescent.
-  - Dọn topic/consumer group theo policy hoặc hủy container riêng.
-  - Dọn dữ liệu domain theo scope ID; tránh ảnh hưởng test khác.
+  - Stop observer and confirm related tasks are quiescent.
+  - Clean topic/consumer group per policy or destroy dedicated container.
+  - Clean domain data by scoped ID; avoid affecting other tests.
 ```
 
-**Lưu ý:** chỉ dùng consumer observer với group riêng vẫn có thể thấy message của test khác nếu cùng topic; phải lọc event ID. Dùng topic riêng theo suite/test class giảm nhiễm mạnh hơn. Nếu bật retry/DLT, phải kiểm tra topic phụ và consumer group tương ứng.
+**Note:** simply using a consumer observer with its own group can still see messages from other tests if sharing the same topic; you must filter by event ID. Using a dedicated topic per suite/test class provides stronger isolation. When retry/DLT is enabled, inspect the auxiliary topics and corresponding consumer groups as well.
 
-### 16.1. Một test RabbitMQ tương tự
+### 16.1. A Similar RabbitMQ Test
 
-Với RabbitMQ, thay “topic/group offset” bằng exchange/routing/queue/ack:
+For RabbitMQ, swap "topic/group offset" for exchange/routing/queue/ack:
 
 ```text
 Setup:
-  exchange test + queue test độc lập + binding đúng routing key.
-  consumer test không tranh queue với business consumer.
+  test exchange + independent test queue + right routing key binding.
+  test consumer does not compete for the same queue as business consumer.
 
 Stimulus:
-  gọi producer adapter của ứng dụng.
+  invoke the application's producer adapter.
 
 Await:
-  xác nhận broker/consumer nhận message với correlation ID đúng.
+  confirm broker/consumer received message with matching correlation ID.
 
 Verify:
-  payload, routing key, header, ack/error path.
-  state business qua API nếu đó là mục tiêu.
+  payload, routing key, headers, ack/error path.
+  business state via API if that is the goal.
 
 Cleanup:
-  chờ consumer settle, dừng consumer, hủy queue test.
-  dọn DLQ/retry và DB theo phạm vi test.
+  wait for consumer to settle, stop consumer, delete test queue.
+  clean DLQ/retry and DB within test scope.
 ```
 
-Nếu một bài test muốn kiểm chứng consumer thật, hãy để business consumer nhận từ queue được tạo cho **test đó**, và dùng public read API để quan sát kết quả; không thêm một observer cạnh tranh vào cùng queue rồi làm business consumer mất message.
+If a test wants to verify the real consumer, let the business consumer read from a queue created for **that test**, and observe outcomes via the public read API; do not attach a competing observer to the same queue and steal messages from the business consumer.
 
-## 17. Test lỗi: retry, duplicate delivery và dead-letter
+## 17. Failure Testing: Retries, Duplicate Delivery, and Dead-Letters
 
-Những kịch bản lỗi mới là nơi isolation thường bị phá vỡ nhất.
+Failure scenarios are where isolation breaks most often.
 
-### 17.1. Listener lỗi sau khi database đã commit
+### 17.1. Listener Fails After Database Commit
 
-Giả sử consumer nhận `StockReservedMessage`, cập nhật DB rồi lỗi trước khi ack/commit offset. Broker có thể giao lại cùng message. Hai lần delivery không được tạo hai reservation độc lập hoặc trừ tồn kho hai lần.
+Suppose a consumer receives `StockReservedMessage`, updates the DB, and fails before acking/committing the offset. The broker may redeliver the same message. Two deliveries must not create two independent reservations or deduct inventory twice.
 
-Kịch bản test:
+Test scenario:
 
-1. Tạo event ID/aggregate riêng và record baseline.
-2. Cho handler xử lý lần đầu, commit business data.
-3. Tạo failure tại mốc trước ack (chỉ trong test environment).
-4. Đợi broker thực sự redeliver hoặc chủ động kích hoạt replay qua cơ chế đã hỗ trợ.
-5. Đợi lần xử lý lại hoàn tất, không chỉ nhìn thấy state đã đạt ở lần đầu.
-6. Kiểm tra invariant, số bản ghi/ledger/receipt và idempotency key.
+1. Create a distinct event ID/aggregate and record the baseline.
+2. Let the handler process the first delivery and commit business data.
+3. Inject a failure at the point before ack (in the test environment only).
+4. Wait for the broker to actually redeliver or deliberately trigger replay through a supported mechanism.
+5. Wait for the reprocessed attempt to finish, rather than merely observing state already reached on the first attempt.
+6. Check invariants, record/ledger/receipt counts, and idempotency keys.
 
-Chỉ `assertThat(status).isEqualTo(RESERVED)` chưa đủ: status có thể đúng trong khi quantity bị trừ hai lần.
+`assertThat(status).isEqualTo(RESERVED)` alone is insufficient: status can look right while quantity was deducted twice.
 
-### 17.2. Test DLQ
+### 17.2. Testing DLQs
 
-Khi consumer gặp message không thể xử lý và policy đưa vào DLQ/DLT, cần:
+When a consumer encounters an unprocessable message and policy routes it to a DLQ/DLT:
 
-- Đảm bảo cơ chế retry đã chạy đến ngưỡng hợp đồng.
-- Lọc message DLQ theo event ID riêng.
-- Kiểm tra loại lỗi/metadata thích hợp, tránh lộ payload nhạy cảm.
-- Kiểm tra business data không bị commit sai.
-- Dọn DLQ của scope test hoặc hủy tài nguyên riêng.
+- Ensure retries ran up to the contracted threshold.
+- Filter DLQ messages by the distinct event ID.
+- Check error type/metadata appropriately without leaking sensitive payloads.
+- Confirm business data was not erroneously committed.
+- Clean up the test-scoped DLQ or destroy dedicated resources.
 
-Một assertion âm “không có DLQ message ngay sau publish” không có giá trị nếu consumer chưa bắt đầu xử lý.
+A negative assertion claiming "no DLQ messages immediately after publishing" is meaningless if the consumer has not started processing yet.
 
-### 17.3. Poison message từ test trước
+### 17.3. Poison Messages from an Earlier Test
 
-Nếu test A cố ý tạo message không parse được rồi không dọn queue/topic, test B có thể bị chặn do retry/rebalance/requeue message này. Kịch bản thường pass riêng nhưng fail trong CI suite.
+If test A intentionally produces an unparseable message and fails to clean up the queue/topic, test B can be blocked by retries/rebalancing/requeueing of that message. Such scenarios often pass in isolation but fail in the CI suite.
 
-Để khắc phục: dùng topic/queue riêng cho fault-injection tests, chính sách retry/DLQ kiểm soát được và cleanup sau khi consumer đã quiescent. Tránh để một poison message của bài học trở thành state dùng chung của mọi test.
+To fix this: use dedicated topics/queues for fault-injection tests, controllable retry/DLQ policies, and cleanup after consumers reach quiescence. Never let an exercise poison message become shared state for every test.
 
-## 18. Dọn executor và broker đúng thứ tự
+## 18. Cleaning Up Executors and Brokers in the Right Order
 
-Một cách hiểu sai thường gặp là “test pass → cleanup ngay”. Với luồng async, predicate pass chỉ chứng minh điều kiện chờ đã đúng. Những task hoặc message ngoài phạm vi predicate có thể chưa hoàn tất.
+A common misconception is "test passes → clean up immediately." In async flows, a passing predicate only proves the wait condition was met. Tasks or messages outside the predicate's scope may still be unfinished.
 
-Quy trình cleanup có chủ đích:
+An intentional cleanup sequence:
 
-1. **Ngừng tạo stimulus mới:** test không phát thêm event/message.
-2. **Chờ các handler liên quan đạt điểm quiescent:** dùng completion signal, ack, consumer offset outcome hoặc event tracking phù hợp.
-3. **Dừng observer/consumer test:** tránh observer còn poll sau khi topic/queue bị hủy.
-4. **Dừng hoặc đóng executor/test app theo lifecycle:** tránh task dùng tài nguyên đã bị dọn.
-5. **Dọn resource broker riêng:** queue/topic, retry/DLQ và consumer group nếu scope cho phép.
-6. **Dọn dữ liệu business/registry theo ID:** chỉ sau khi không còn handler truy cập state đó.
-7. **Kiểm tra hậu điều kiện:** test tiếp theo không còn event/side effect cũ có thể gây nhiễm.
+1. **Stop producing new stimuli:** the test emits no more events/messages.
+2. **Wait for relevant handlers to reach quiescence:** use completion signals, acks, consumer offset outcomes, or event tracking as appropriate.
+3. **Stop test observers/consumers:** prevent observers from polling after topics/queues are deleted.
+4. **Stop or close executors/test apps per lifecycle:** prevent tasks from accessing cleaned-up resources.
+5. **Clean up dedicated broker resources:** queues/topics, retry/DLQs, and consumer groups if within scope.
+6. **Clean up business/registry data by ID:** only after no handlers are still accessing that state.
+7. **Verify post-conditions:** no leftover events/side effects from this test can pollute the next test.
 
-Tùy thiết kế, bước 4 và bước 5 có thể phải phối hợp theo thứ tự khác; ví dụ cần giữ broker sống cho đến khi executor đã hoàn tất mọi send. **Mục tiêu là không đóng broker trước khi producer hoàn tất, và không xóa dữ liệu trước khi consumer hoàn tất.**
+Depending on design, steps 4 and 5 may need a different coordination order; for example, keeping the broker alive until the executor finishes all pending sends. **The goal is never to close the broker before producers finish, and never to delete data before consumers finish.**
 
-### 18.1. Timeout là một nhánh thất bại, không phải lệnh “xóa tất cả”
+### 18.1. A Timeout Is a Failure Branch, Not a "Delete Everything" Command
 
-Khi test timeout, một task có thể vẫn đang chạy. Nếu `@AfterEach` xóa DB/queue ngay, worker có thể tiếp tục dùng resource đã biến mất, khiến lỗi phát sinh ở test sau.
+When a test times out, a task may still be running. If `@AfterEach` wipes the DB/queue immediately, the worker can keep hitting vanished resources, causing cascading errors in the next test.
 
-Với failure injection/integration test phức tạp, giải pháp an toàn là cô lập **container/schema/namespace theo class** để có thể giữ môi trường cho chẩn đoán hoặc hủy sau khi đóng các worker liên quan. Đừng dọn tài nguyên toàn cục dùng chung với test khác để “khôi phục sạch” trong khi chưa biết worker nào còn sống.
+For complex fault-injection/integration tests, the safe approach is isolating **containers/schemas/namespaces per class** so the environment can be preserved for diagnosis or destroyed after closing the involved workers. Never wipe global resources shared with other tests to "restore cleanliness" without knowing which workers are still alive.
 
-## 19. Chạy song song trên CI: tránh tài nguyên cạnh tranh
+## 19. Running in Parallel on CI: Avoiding Resource Contention
 
-Hai test có `orderId` khác nhau vẫn có thể bị ảnh hưởng nếu:
+Two tests with different `orderId` values can still interfere if:
 
-- Chúng dùng chung executor pool bị giới hạn worker.
-- Chúng cùng dùng một Kafka consumer group hoặc RabbitMQ queue.
-- Một test tạo topic/queue rồi test khác xóa nó.
-- Cả hai dùng cùng username/tenant và cùng quota/inventory.
-- Một test bật resubmission/retry toàn cục trong khi test kia đang chạy.
-- Test A làm `@DirtiesContext` khi vẫn còn task dùng DataSource/broker của context.
+- They share a thread-limited executor pool.
+- They share a Kafka consumer group or RabbitMQ queue.
+- One test creates a topic/queue and another test deletes it.
+- Both share the same username/tenant and the same quota/inventory.
+- One test enables global resubmission/retry while another test is running.
+- Test A triggers `@DirtiesContext` while tasks are still using that context's DataSource/broker.
 
-Để chạy parallel an toàn, hãy cô lập tài nguyên theo **phạm vi có thể bị tranh chấp**: event/aggregate ID riêng, topic/queue/group thích hợp, DB/schema/tenant riêng khi cần, executor không chia sẻ mutable state hoặc blocking task, và tránh global reset.
+To run safely in parallel, isolate resources at **any point of potential contention**: distinct event/aggregate IDs, dedicated topics/queues/groups, separate DBs/schemas/tenants when needed, executors free of shared mutable state or blocking tasks, and no global resets.
 
-| Resource | Có thể dùng chung nếu... | Nên tách khi... |
+| Resource | Can Be Shared If... | Should Be Separated When... |
 | --- | --- | --- |
-| `ApplicationContext` | Bean stateless/được reset an toàn, config tương thích. | Test thay đổi bean global hoặc thay profile/config. |
-| Executor | Task được correlates đúng, pool đủ và completion được đồng bộ. | Failure injection gây block, saturation hoặc shared state. |
-| Kafka cluster | Topic/group namespace và ID độc lập. | Test reset offsets/admin topic hoặc cần isolation mạnh. |
-| RabbitMQ broker | Queue/binding độc lập, consumer không tranh messages. | Test phá topology, DLQ hoặc retry dùng chung. |
-| Database | Fixture unique và cleanup không cạnh tranh. | Global truncate, shared quota hoặc concurrency tests. |
-| Publication registry | Không có worker resubmit cross-test và dữ liệu được phân scope. | Recovery/replay tests quét toàn bộ incomplete publications. |
+| `ApplicationContext` | Beans are stateless/safely reset, configs match. | Tests mutate global beans or change profiles/configs. |
+| Executor | Tasks are properly correlated, pool is sufficient, completion is synchronized. | Fault injection causes blocking, saturation, or shared state. |
+| Kafka cluster | Topic/group namespaces and IDs are independent. | Tests reset offsets/administer topics or need strong isolation. |
+| RabbitMQ broker | Queues/bindings are independent, consumers do not compete. | Tests alter topology, shared DLQs, or shared retries. |
+| Database | Fixtures are unique and cleanup does not contend. | Global truncates, shared quotas, or concurrency tests. |
+| Publication registry | No cross-test resubmission worker runs and data is scoped. | Recovery/replay tests scan all incomplete publications. |
 
-**Đừng sửa flaky test bằng cách tăng timeout vô hạn.** Hãy quan sát pool queue, broker lag, offset/ack, transaction visibility, correlation ID và resource lifecycle để tìm nguồn nhiễm.
+**Do not fix flaky tests by bumping timeouts indefinitely.** Inspect pool queues, broker lag, offsets/acks, transaction visibility, correlation IDs, and resource lifecycles to find the source of pollution.
 
-## 20. Bảo vệ ranh giới module trong bài test async/broker
+## 20. Protecting Module Boundaries in Async/Broker Tests
 
-Một lỗi kiến trúc là để module `orders` import trực tiếp `inventory.internal.InventoryRepository` hoặc `notifications.internal.KafkaPublisher` chỉ để test có thể thao tác với broker.
+An architectural mistake is letting `orders` import `inventory.internal.InventoryRepository` or `notifications.internal.KafkaPublisher` directly just so a test can interact with the broker.
 
-Thay vào đó:
+Instead:
 
-- Module sở hữu dữ liệu công bố public query API/DTO cần thiết cho assertion.
-- Module phát event công bố contract event, có thể qua `@NamedInterface`.
-- Adapter broker nằm trong module sở hữu hoặc infrastructure phù hợp; consumer khác chỉ thấy contract/port.
-- Test-only probe dùng hạ tầng kỹ thuật trong source set test, không biến bảng/queue nội bộ thành API production.
-- Nếu cần tích hợp nhiều module thật, đặt bài test ở scope integration hợp lệ thay vì ép phụ thuộc production sai.
+- The data-owning module exposes public query APIs/DTOs needed for assertions.
+- The event-emitting module exposes event contracts, optionally via `@NamedInterface`.
+- Broker adapters stay inside the owning module or appropriate infrastructure; other consumers see only contracts/ports.
+- Test-only probes use technical infrastructure in test source sets, without turning internal tables/queues into production APIs.
+- When integrating multiple real modules is needed, place the test in an appropriate integration scope rather than forcing invalid production dependencies.
 
-Ví dụ công bố event contract:
+Example exposing an event contract:
 
 ```java
 // File: com/example/shop/orders/events/package-info.java
@@ -840,7 +840,7 @@ Ví dụ công bố event contract:
 package com.example.shop.orders.events;
 ```
 
-Và giới hạn dependency của module nhận:
+And restricting a receiving module's dependencies:
 
 ```java
 // File: com/example/shop/inventory/package-info.java
@@ -849,7 +849,7 @@ Và giới hạn dependency của module nhận:
 package com.example.shop.inventory;
 ```
 
-Tên module/interface cần khớp cấu trúc dự án. Test kiến trúc:
+Module/interface names must match the project structure. Architecture test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -864,102 +864,102 @@ class ArchitectureTests {
 }
 ```
 
-`ShopApplication` là Spring Boot application class minh họa. `verify()` kiểm tra quan hệ phụ thuộc giữa module, **không** chứng minh executor đã drain hoặc broker queue không còn message. Các lớp test phải bổ trợ nhau.
+`ShopApplication` is an illustrative Spring Boot application class. `verify()` checks dependency relationships between modules; it **does not** prove executors have drained or broker queues are empty. Different test layers complement each other.
 
-## 21. Chẩn đoán nhanh theo dấu hiệu thực tế
+## 21. Quick Diagnosis by Real-World Symptoms
 
-| Triệu chứng | Giả thuyết | Cách xác minh |
+| Symptom | Hypothesis | How to Verify |
 | --- | --- | --- |
-| `Scenario` timeout dù có event | Listener chưa chạy, transaction chưa commit, pool bị kẹt | Event ID, listener log, worker queue, commit |
-| Producer test pass nhưng broker không có record | Chỉ kiểm tra application event, externalizer chưa chạy/lỗi | Adapter send/ack, topic/exchange/routing |
-| Kafka test chỉ fail sau test khác | Group offset cũ, rebalance, topic dùng chung | Group ID, committed offsets, topic namespace |
-| RabbitMQ test mất message ngẫu nhiên | Hai consumer cạnh tranh cùng queue | Queue name, binding và consumer count |
-| Message cũ xuất hiện sau context restart | Broker/registry còn dữ liệu bền | Correlation ID, retry/DLQ, storage scope |
-| DB state đạt nhưng downstream chưa hoàn tất | State predicate kết thúc trước bước broker | Bổ sung completion signal của mốc cần test |
-| Cleanup gây lỗi phía listener | Task/consumer còn chạy khi xóa data | Trace timing, chờ quiescence |
-| Consumer xử lý event hai lần | Redelivery sau ack/offset failure | Idempotency key, unique constraint, receipt count |
-| Test pass với `SyncTaskExecutor`, fail với thread pool | Race/transaction/thread-local bị che | Test executor thật, synchronization có chủ đích |
-| `@DirtiesContext` vẫn còn message | Broker ngoài context hoặc container được reuse | Cleanup broker/schema, không chỉ context |
-| CI treo do listener fault-injection | Gate/latch không release; worker không shutdown | `finally`, timeout, thread dump/pool metrics |
-| Test không phát hiện dependency sai | Chỉ kiểm tra state/broker, chưa verify cấu trúc | `ApplicationModules.verify()` |
+| `Scenario` times out despite event | Listener did not run, transaction did not commit, pool blocked | Event ID, listener logs, worker queue, commit |
+| Producer test passes, yet broker has no record | Only tested application event; externalizer did not run/errored | Adapter send/ack, topic/exchange/routing |
+| Kafka test fails only after another test | Stale group offset, rebalance, shared topic | Group ID, committed offsets, topic namespace |
+| RabbitMQ test randomly loses messages | Two consumers competing on the same queue | Queue name, bindings, and consumer count |
+| Old message reappears after context restart | Broker/registry still holds durable data | Correlation ID, retry/DLQ, storage scope |
+| DB state reached, yet downstream unfinished | State predicate completed before broker step | Add completion signal for the target checkpoint |
+| Cleanup causes errors in listener | Task/consumer still running when data is deleted | Trace timing, wait for quiescence |
+| Consumer processes event twice | Redelivery after ack/offset failure | Idempotency key, unique constraint, receipt count |
+| Test passes with `SyncTaskExecutor`, fails with thread pool | Race/transaction/thread-local issues masked | Test real executor with deliberate synchronization |
+| Messages persist after `@DirtiesContext` | Broker lives outside context or container is reused | Clean broker/schema, not just context |
+| CI hangs on fault-injection listener | Gate/latch unreleased; worker fails to shut down | `finally`, timeouts, thread dump/pool metrics |
+| Test misses invalid dependency | Checked only state/broker without structural check | `ApplicationModules.verify()` |
 
-Khi điều tra, ghi lại test name, `eventId`, `orderId`, topic/queue, consumer group, listener target, thời điểm publish, producer ack, consumer ack/offset, DB commit, state cuối và timeout. Không log dữ liệu khách hàng hoặc nội dung nhạy cảm thật.
+When investigating, record test name, `eventId`, `orderId`, topic/queue, consumer group, listener target, publish timestamp, producer ack, consumer ack/offset, DB commit, final state, and timeout. Do not log real customer data or sensitive content.
 
-## 22. Tổ chức quality gate CI
+## 22. Organizing CI Quality Gates
 
-Một pipeline bảo vệ cả kiến trúc lẫn hành vi nên gồm:
+A pipeline protecting both architecture and behavior should include:
 
-1. **Architecture test:** `ApplicationModules.of(...).verify()` để ngăn import sai API của module khác.
-2. **Module test:** `@ApplicationModuleTest` và `Scenario` kiểm tra listener chuyển state qua public API, với fixture commit và ID riêng.
-3. **Executor integration:** một số scenario chạy executor thật để kiểm tra async, race, transaction và completion.
-4. **Producer adapter tests:** kiểm tra message payload, serialization, topic/exchange/routing, broker send outcome.
-5. **Consumer integration:** dùng broker thật/test container với group/queue cô lập, kiểm tra ack/retry và state DB.
-6. **Failure path:** duplicate delivery, retry, DLQ, poison message, shutdown/restart và idempotency.
-7. **Isolation verification:** chạy test riêng, full suite, và parallel ở các nhóm đủ khả năng cách ly.
-8. **Failure reporting:** timeout hoặc state sai phải fail CI; log correlation/context đầy đủ, không dùng retry tùy tiện che flaky.
+1. **Architecture tests:** `ApplicationModules.of(...).verify()` to block invalid imports of other modules' APIs.
+2. **Module tests:** `@ApplicationModuleTest` and `Scenario` verifying listener state transitions via public APIs, with committed fixtures and distinct IDs.
+3. **Executor integration:** selected scenarios running real executors to verify async, races, transactions, and completion.
+4. **Producer adapter tests:** checking message payloads, serialization, topic/exchange/routing, and broker send outcomes.
+5. **Consumer integration:** using real/container brokers with isolated groups/queues, testing acks/retries and DB state.
+6. **Failure paths:** duplicate delivery, retries, DLQs, poison messages, shutdown/restart, and idempotency.
+7. **Isolation verification:** running tests standalone, in the full suite, and in parallel for groups capable of safe isolation.
+8. **Failure reporting:** timeouts or wrong states must fail CI with full correlation/context logs, never masking flakiness with arbitrary retries.
 
-Với dự án Gradle đã cấu hình các test trong task `test`:
+With a Gradle project configuring tests in the `test` task:
 
 ```bash
 ./gradlew test
 ```
 
-Nếu integration tests/broker tests nằm trong task riêng, CI phải chạy cả task đó. Không giả định mọi dự án đều có Docker, Kafka hoặc RabbitMQ trong CI: những dependency cần được cấp đúng môi trường, hoặc test được phân suite với điều kiện chạy rõ ràng. Việc không chạy broker test vì thiếu hạ tầng phải được báo như một **khoảng trống kiểm chứng**, không coi là test đã pass.
+If integration/broker tests live in a separate task, CI must run that task as well. Never assume every project has Docker, Kafka, or RabbitMQ in CI: required dependencies must be provisioned appropriately, or tests grouped into suites with explicit execution conditions. Skipping broker tests due to missing infrastructure must be reported as a **verification gap**, not counted as passing tests.
 
-### 22.1. Checklist review
+### 22.1. Review Checklist
 
-- [ ] Đã phân biệt application event, executor và broker của scenario chưa?
-- [ ] Module test chọn scope nhỏ nhất đủ kiểm tra handler thật?
-- [ ] Fixture có ID/correlation riêng, baseline đã commit?
-- [ ] Có timeout hữu hạn và predicate nghiệp vụ thay vì `Thread.sleep`?
-- [ ] Executor được cấu hình/lifecycle rõ, không để task cũ tiếp tục không kiểm soát?
-- [ ] Có điểm đồng bộ trước cleanup khi task còn side effect khác sau state change?
-- [ ] Kafka topic/group/offset hoặc RabbitMQ queue/ack được cô lập đúng?
-- [ ] Observer không cạnh tranh với business consumer?
-- [ ] Retry/DLT/DLQ và Event Publication Registry có chiến lược isolation?
-- [ ] Test duplicate xử lý xong lần replay mới assert idempotency?
-- [ ] Container/context lifecycle có tương thích và cleanup an toàn?
-- [ ] CI chạy cả test module, broker integration và kiến trúc khi thích hợp?
+- [ ] Are application events, executors, and brokers clearly distinguished for the scenario?
+- [ ] Does the module test use the smallest scope sufficient to verify real handlers?
+- [ ] Does the fixture have distinct IDs/correlation and a committed baseline?
+- [ ] Are finite timeouts and business predicates used instead of `Thread.sleep`?
+- [ ] Are executors explicitly configured/lifecycle-managed so old tasks do not run uncontrolled?
+- [ ] Is there a synchronization checkpoint before cleanup when tasks have post-state side effects?
+- [ ] Are Kafka topics/groups/offsets or RabbitMQ queues/acks properly isolated?
+- [ ] Do observers avoid competing with business consumers?
+- [ ] Do retry/DLT/DLQ and the Event Publication Registry have an isolation strategy?
+- [ ] Do duplicate tests wait for the replay attempt to complete before asserting idempotency?
+- [ ] Are container/context lifecycles compatible and is cleanup safe?
+- [ ] Does CI run module, broker integration, and architecture tests where appropriate?
 
-## 23. Bài thực hành
+## 23. Hands-on Exercises
 
-**Bài A — cô lập executor:** cấu hình `orderEventsExecutor` với tên thread/pool riêng, viết một listener `@Async` và test `@ApplicationModuleTest` chờ state qua `Scenario`. Chứng minh vì sao assertion ngay sau publish bị race.
+**Exercise A — Isolating executors:** Configure `orderEventsExecutor` with a dedicated thread name/pool, write an `@Async` listener, and write an `@ApplicationModuleTest` awaiting state via `Scenario`. Demonstrate why asserting immediately after publishing suffers from a race.
 
-**Bài B — giả lập executor đồng bộ:** dùng executor chạy cùng thread trong một unit test, sau đó chuyển sang pool thật trong integration test. Phân tích sự khác biệt về timing, exception, transaction và ThreadLocal.
+**Exercise B — Synchronous executor simulation:** Use a same-thread executor in a unit test, then switch to a real pool in an integration test. Analyze differences in timing, exceptions, transactions, and `ThreadLocal` behavior.
 
-**Bài C — task từ test trước:** tạo một listener dùng test gate, cố ý trì hoãn completion trong môi trường cô lập; chạy test tiếp theo và quan sát side effect khi gate được thả. Thiết kế cleanup trong `finally` và tách test resource để không nhiễm.
+**Exercise C — Leftover tasks from a prior test:** Create a listener using a test gate and deliberately delay completion in an isolated environment; run a follow-up test and observe side effects when the gate is released. Design `finally` cleanup and resource separation to prevent pollution.
 
-**Bài D — Kafka group offsets:** dùng một Kafka test cluster. Thử cùng một consumer group qua hai lần chạy và ghi lại tình huống committed offset ảnh hưởng phép đọc; sau đó tạo group ID riêng, thiết lập assignment/offset phù hợp và lọc event ID.
+**Exercise D — Kafka group offsets:** Use a Kafka test cluster. Reuse the same consumer group across two runs and document how committed offsets affect reads; then create dedicated group IDs, set up assignment/offsets properly, and filter by event ID.
 
-**Bài E — RabbitMQ queue sharing:** hai test observer cố ý consume cùng queue; quan sát khả năng cạnh tranh nhận message. Chuyển sang queue test riêng/binding phù hợp và kiểm tra từng message theo correlation ID.
+**Exercise E — RabbitMQ queue sharing:** Have two test observers intentionally consume the same queue; observe message competition. Switch to dedicated test queues/bindings and inspect each message by correlation ID.
 
-**Bài F — broker container:** chạy adapter integration test với RabbitMQ hoặc Kafka qua Testcontainers; publish payload hợp lệ, đợi broker/consumer outcome và assert đúng header/routing/serialization. Kiểm tra rằng context cache không giữ kết nối tới container đã dừng.
+**Exercise F — Broker container:** Run an adapter integration test with RabbitMQ or Kafka via Testcontainers; publish a valid payload, await broker/consumer outcomes, and assert headers/routing/serialization. Verify that the context cache does not hold connections to a stopped container.
 
-**Bài G — retry và DLQ:** đưa một poison message vào queue/topic **riêng**, kiểm tra retry/DLQ theo event ID rồi cleanup sau khi consumer đã hoàn tất. Không để message lỗi ảnh hưởng test khác.
+**Exercise G — Retries and DLQ:** Send a poison message into a **dedicated** queue/topic, verify retries/DLQ by event ID, and clean up after the consumer finishes. Ensure failed messages do not affect other tests.
 
-**Bài H — at-least-once:** mô phỏng consumer commit DB nhưng fail trước ack/offset commit, sau đó redelivery cùng event. Sau lần xử lý thứ hai, xác minh state và không có receipt/ledger entry trùng.
+**Exercise H — At-least-once:** Simulate a consumer committing to the DB but failing before ack/offset commit, followed by redelivery of the same event. After the second attempt completes, verify state and ensure no duplicate receipt/ledger entries exist.
 
-**Bài I — transaction và async:** fixture chỉ flush nhưng chưa commit, listener async query không thấy order. Sửa bằng transaction fixture commit thật; kiểm chứng lại state. Thảo luận tác động của `@TransactionalEventListener(AFTER_COMMIT)` và `REQUIRES_NEW`.
+**Exercise I — Transactions and async:** Have a fixture only flush without committing so the async listener fails to find the order. Fix it with a genuinely committed fixture transaction; re-verify state. Discuss the implications of `@TransactionalEventListener(AFTER_COMMIT)` and `REQUIRES_NEW`.
 
-**Bài J — architecture/CI:** chạy `ApplicationModules.verify()` cùng test executor và broker; thử để module ngoài import repository `internal` qua một nhánh học tập rồi xác minh architecture gate bắt lỗi. Hoàn nguyên trước khi kết thúc.
+**Exercise J — Architecture/CI:** Run `ApplicationModules.verify()` together with executor and broker tests; on a learning branch, try letting an external module import an `internal` repository and verify the architecture gate catches it. Revert before finishing.
 
-**Tiêu chí hoàn thành:** các scenario có ID riêng, tài nguyên executor/broker được quản lý theo scope, task và message được đồng bộ đúng mốc, cleanup không phá work còn sống, test độc lập khi chạy riêng/full suite và quality gate phát hiện lỗi hành vi lẫn dependency module.
+**Completion criteria:** Scenarios use distinct IDs, executor/broker resources are managed by scope, tasks and messages synchronize at the right checkpoints, cleanup does not disrupt live work, tests are independent standalone and in the full suite, and quality gates catch both behavioral bugs and module dependency violations.
 
-## 24. Tổng kết và tài liệu tham khảo
+## 24. Summary and References
 
-**Cô lập executor và message broker là cô lập công việc bất đồng bộ chứ không chỉ cô lập Java object.** ApplicationContext có thể được cache, task còn trong queue, message còn trên broker, consumer group có offset cũ, và retry/DLQ có thể kéo event từ scenario trước sang scenario sau. Vì vậy, một test đáng tin cần xác định **ai tạo event, executor nào chạy, broker resource nào được dùng, khi nào xử lý thật sự hoàn tất và ai có quyền cleanup**.
+**Isolating executors and message brokers means isolating asynchronous work, not merely isolating Java objects.** An `ApplicationContext` can be cached, tasks can remain in queues, messages can remain on brokers, consumer groups can retain old offsets, and retries/DLQs can carry events from one scenario into the next. Therefore, a trustworthy test must define **who emits the event, which executor runs it, which broker resources are used, when processing genuinely completes, and who owns cleanup**.
 
-Trong Spring Modulith, hãy sử dụng `@ApplicationModuleTest` và `Scenario` để bảo vệ chuyển trạng thái qua public API; dùng test adapter/port hoặc broker thực khi cần kiểm chứng transport; giữ correlation ID, transaction boundary, idempotency và resource lifecycle rõ ràng; và chạy `ApplicationModules.verify()` trong CI để ngăn phá vỡ module boundary.
+In Spring Modulith, use `@ApplicationModuleTest` and `Scenario` to protect state transitions via public APIs; use test adapters/ports or real brokers when verifying transport; keep correlation IDs, transaction boundaries, idempotency, and resource lifecycles explicit; and run `ApplicationModules.verify()` in CI to prevent module boundary violations.
 
-Tài liệu tham khảo:
+References:
 
-- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario` và event/state tests.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): listener và publication registry.
-- [Spring Modulith — Event Externalization](https://docs.spring.io/spring-modulith/reference/events.html#externalization): công bố application events ra messaging infrastructure theo cấu hình.
+- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario`, and event/state tests.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): listeners and the publication registry.
+- [Spring Modulith — Event Externalization](https://docs.spring.io/spring-modulith/reference/events.html#externalization): publishing application events to messaging infrastructure per configuration.
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()`.
-- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `@Async`, executor và lifecycle.
-- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener` và commit phase.
-- [Spring for Apache Kafka Reference](https://docs.spring.io/spring-kafka/reference/): topic, consumer groups, offsets và listener/error handling.
-- [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/): exchange, queue, ack/retry và message handling.
-- [Spring Framework — Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): tái sử dụng Spring TestContext.
-- [Testcontainers for Java](https://java.testcontainers.org/): tích hợp message broker/database trong môi trường test.
+- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `@Async`, executors, and lifecycles.
+- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener` and commit phases.
+- [Spring for Apache Kafka Reference](https://docs.spring.io/spring-kafka/reference/): topics, consumer groups, offsets, and listener/error handling.
+- [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/): exchanges, queues, ack/retry, and message handling.
+- [Spring Framework — Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): reusing Spring TestContext.
+- [Testcontainers for Java](https://java.testcontainers.org/): integrating message brokers/databases in test environments.

@@ -1,55 +1,55 @@
-# Bù trừ nghiệp vụ
+# Business compensation
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events giúp các module Spring Modulith phối hợp qua sự kiện nghiệp vụ, giảm phụ thuộc trực tiếp và bảo vệ ranh giới nghiệp vụ. Publisher công bố điều đã xảy ra; listener phản ứng với sự kiện trong phạm vi module của mình. Khi một quy trình trải qua nhiều module và nhiều transaction, có những tình huống một bước đã hoàn tất nhưng bước tiếp theo thất bại. Khi đó, transaction database ban đầu không thể rollback toàn bộ các thay đổi đã commit ở những module khác.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events help Spring Modulith modules coordinate through business events, reducing direct dependencies and protecting business boundaries. A publisher announces what happened; a listener reacts to the event within its own module's scope. When a workflow spans multiple modules and multiple transactions, there are situations where one step has completed but the next step fails. In those cases, the original database transaction cannot roll back all changes already committed in other modules.
 
-**Bù trừ nghiệp vụ** là cách đưa quy trình phân tán về một trạng thái nghiệp vụ chấp nhận được bằng những hành động mới có ý nghĩa riêng. Ví dụ, nếu đơn hàng đã giữ hàng nhưng thanh toán không thành công, hệ thống có thể yêu cầu giải phóng phần hàng đã giữ và chuyển đơn hàng sang trạng thái cần xử lý. Hành động giải phóng hàng là một nghiệp vụ mới, có thể thất bại và cần được theo dõi như mọi bước khác.
+**Business compensation** is the way to bring a distributed workflow to an acceptable business state through new actions with their own business meaning. For example, if an order has reserved inventory but payment fails, the system can request releasing the reserved inventory and transition the order to a needs-attention state. Releasing inventory is a new business operation that can itself fail and must be tracked like any other step.
 
-## 1. Bù trừ giải quyết vấn đề gì?
+## 1. What problem does compensation solve?
 
-Một transaction cục bộ có thể đảm bảo nhiều thay đổi trong cùng database cùng commit hoặc cùng rollback. Nhưng một quy trình qua Order, Inventory và Payment thường gồm nhiều transaction độc lập:
+A local transaction can guarantee that multiple changes in the same database commit or roll back together. However, a workflow across Order, Inventory, and Payment typically consists of multiple independent transactions:
 
-1. Order tạo đơn hàng và phát sự kiện yêu cầu giữ hàng.
-2. Inventory giữ hàng và phát sự kiện xác nhận.
-3. Payment thực hiện thu tiền.
-4. Order chuyển đơn hàng sang trạng thái đã thanh toán.
+1. Order creates the order and publishes an event requesting stock reservation.
+2. Inventory reserves stock and publishes a confirmation event.
+3. Payment collects the funds.
+4. Order transitions the order to a paid state.
 
-Giả sử bước 2 thành công nhưng bước 3 thất bại. Transaction tạo đơn hàng và transaction giữ hàng có thể đã commit. Không có lệnh rollback database nào có thể tự động đảo ngược hai transaction đó như thể chúng chưa từng xảy ra. Hệ thống cần phát sinh các hành động nghiệp vụ để giải phóng hàng và cập nhật trạng thái đơn hàng.
+Suppose step 2 succeeds but step 3 fails. The order-creation transaction and the stock-reservation transaction may already have committed. No database rollback command can automatically undo those two transactions as if they had never happened. The system must emit business actions to release inventory and update order status.
 
-Đây là tình huống thường được xử lý bằng mô hình **Saga**. Mỗi bước của saga thực hiện trong transaction cục bộ của module sở hữu dữ liệu. Nếu quy trình không thể tiếp tục, các bước bù trừ được thực hiện để đưa hệ thống về một trạng thái cuối cùng phù hợp.
+This scenario is commonly handled with the **Saga** pattern. Each step of a saga executes in the local transaction of the module owning that data. If the workflow cannot proceed, compensating steps run to bring the system to an appropriate final state.
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| Transaction cục bộ | Đơn vị commit hoặc rollback trong một module hoặc một resource transaction. |
-| Saga | Chuỗi bước nghiệp vụ được phối hợp qua nhiều transaction cục bộ. |
-| Hành động bù trừ | Một thao tác nghiệp vụ mới nhằm xử lý hậu quả của bước đã hoàn tất. |
-| Sự kiện bù trừ | Thông điệp cho biết cần thực hiện hoặc đã hoàn tất một hành động bù. |
-| Trạng thái saga | Trạng thái tổng thể của quy trình, bao gồm tiến trình thuận và tiến trình bù trừ. |
+| Local transaction | Unit of commit or rollback within a single module or single resource transaction. |
+| Saga | Sequence of business steps coordinated across multiple local transactions. |
+| Compensating action | A new business operation intended to address the consequences of an already completed step. |
+| Compensating event | Message indicating that a compensating action needs to run or has completed. |
+| Saga state | Overall state of the workflow, including forward progress and compensation progress. |
 
-Bù trừ không phải là khôi phục dữ liệu về đúng ảnh chụp trước đó. Ví dụ, một khoản hoàn tiền không xóa sự kiện đã thu tiền; nó tạo thêm một giao dịch tài chính có thể kiểm toán. Một lần giải phóng hàng không xóa lịch sử giữ hàng; nó ghi nhận hàng đã được trả về khả dụng.
+Compensation is not restoring data to an exact prior snapshot. For instance, a refund does not erase the charge event; it creates an additional auditable financial transaction. An inventory release does not erase reservation history; it records that stock has been returned to availability.
 
-## 2. Chọn hành động bù theo ý nghĩa nghiệp vụ
+## 2. Choosing compensating actions by business meaning
 
-Hành động bù phải do module sở hữu nghiệp vụ quyết định. Module Order không nên tự cập nhật trực tiếp bảng reservation của Inventory hoặc bảng giao dịch của Payment. Order chỉ phát yêu cầu hoặc sự kiện phù hợp; Inventory và Payment kiểm tra điều kiện rồi thực hiện thao tác trên dữ liệu do mình quản lý.
+Compensating actions must be decided by the module that owns the business capability. The Order module should not directly update Inventory's reservation table or Payment's transaction table. Order only publishes an appropriate request or event; Inventory and Payment validate conditions and perform operations on the data they manage.
 
-Ví dụ về các cặp thao tác thuận và bù:
+Examples of forward and compensating action pairs:
 
-| Bước thuận | Hành động bù có thể có | Điểm cần lưu ý |
+| Forward step | Possible compensating action | Key consideration |
 | --- | --- | --- |
-| Giữ hàng | Giải phóng reservation | Chỉ giải phóng reservation thuộc đúng đơn hàng và đúng lần giữ hàng. |
-| Thu tiền | Hoàn tiền | Hoàn tiền có thể cần quy trình riêng và không nhất thiết hoàn tất tức thì. |
-| Tạo lịch giao | Hủy lịch giao | Nếu lịch đã được thực hiện, có thể cần quy trình trả hàng thay vì hủy. |
-| Cấp quyền truy cập | Thu hồi quyền | Cần xem xét các tác động đã phát sinh trong thời gian quyền còn hiệu lực. |
-| Phát hành phiếu | Hủy hoặc điều chỉnh phiếu | Có thể phải tạo chứng từ điều chỉnh để giữ dấu vết kiểm toán. |
+| Reserve stock | Release reservation | Release only the reservation belonging to the right order and specific reservation attempt. |
+| Capture payment | Issue refund | Refunds may need their own workflow and do not necessarily settle instantaneously. |
+| Schedule delivery | Cancel delivery schedule | If delivery is already underway, a return workflow may be required instead of cancellation. |
+| Grant access | Revoke access | Consider side effects that already occurred while access was active. |
+| Issue voucher | Cancel or adjust voucher | May need an adjusting document to preserve the audit trail. |
 
-Không phải mọi hành động đều có thể đảo ngược hoàn toàn. Một email đã gửi không thể thu hồi khỏi hộp thư người nhận; một thông báo đã hiển thị không thể làm người dùng quên nội dung đó. Trong các trường hợp này, bù trừ có thể là gửi thông báo đính chính, ghi nhận sai sót hoặc yêu cầu một quy trình hỗ trợ khác.
+Not every action can be fully reversed. An email already sent cannot be recalled from the recipient's inbox; a displayed notification cannot make the user forget its contents. In those cases, compensation might mean sending a correction notice, logging the discrepancy, or triggering another support process.
 
-Trước khi triển khai, hãy trả lời ba câu hỏi: hành động thuận đã tạo ra cam kết nghiệp vụ nào; module nào có thẩm quyền thay đổi cam kết đó; và hành động bù nào đưa quy trình về trạng thái hợp lệ? Câu trả lời nên được thể hiện trong mô hình trạng thái và API sự kiện, không chỉ trong một đoạn xử lý exception.
+Before implementing, answer three questions: what business commitment did the forward action create; which module has authority to modify that commitment; and what compensating action brings the workflow to a valid state? The answers should be reflected in the state model and event APIs, not buried inside an exception handler block.
 
-## 3. Phối hợp bù trừ bằng application events
+## 3. Coordinating compensation with application events
 
-Với cách phối hợp theo sự kiện (choreography), mỗi module phản ứng với event và công bố event tiếp theo. Order không gọi trực tiếp Inventory hoặc Payment; các module tham gia giao tiếp qua hợp đồng sự kiện.
+With event-driven coordination (choreography), each module reacts to an event and publishes the next event. Order does not call Inventory or Payment directly; participating modules communicate through event contracts.
 
-Một luồng minh họa:
+An illustrative flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -58,27 +58,27 @@ sequenceDiagram
     participant P as Payment
 
     O->>I: ReserveInventoryRequested
-    I->>I: Giữ hàng trong transaction cục bộ
+    I->>I: Reserve stock in local transaction
     I-->>O: InventoryReserved
     O->>P: ChargePaymentRequested
-    P->>P: Thực hiện thu tiền
+    P->>P: Perform payment capture
     P-->>O: PaymentFailed
-    O->>O: Đánh dấu quy trình đang bù trừ
+    O->>O: Mark workflow as compensating
     O-->>I: ReleaseInventoryRequested
-    I->>I: Giải phóng reservation
+    I->>I: Release reservation
     I-->>O: InventoryReleased
-    O->>O: Đánh dấu đơn hàng đã được bù trừ
+    O->>O: Mark order as compensated
 ~~~
 
-Sự kiện PaymentFailed không trực tiếp sửa dữ liệu Inventory. Order quyết định quy trình cần bù trừ và phát ReleaseInventoryRequested. Inventory kiểm tra yêu cầu, giải phóng reservation của chính nó rồi phát InventoryReleased. Khi nhận xác nhận, Order cập nhật trạng thái tổng thể.
+The PaymentFailed event does not directly modify Inventory data. Order decides the workflow needs compensation and emits ReleaseInventoryRequested. Inventory validates the request, releases its own reservation, and emits InventoryReleased. Upon receiving confirmation, Order updates the overall state.
 
-Trong một quy trình có nhiều bước đã hoàn tất, các hành động bù thường được thực hiện theo thứ tự ngược với các phụ thuộc của bước thuận. Nếu bước C phụ thuộc kết quả của B, và B phụ thuộc A, việc bù trừ thường bắt đầu từ C rồi đến B và A. Tuy nhiên, thứ tự chính xác phải dựa trên quy tắc nghiệp vụ: có hành động bù nào cần chạy song song, có hành động nào phải chờ kết quả khác, và điều gì xảy ra nếu một bước bù thất bại?
+In a workflow with multiple completed steps, compensating actions generally run in reverse order of forward step dependencies. If step C depends on B's result, and B depends on A, compensation usually starts at C, then B and A. Still, exact ordering must follow business rules: can any compensating actions run in parallel, must one wait for another's result, and what happens if a compensating step fails?
 
-Với choreography, mỗi listener cần hiểu rõ event nào có thể đến trước, đến sau hoặc lặp lại. Khi quy trình có nhiều nhánh, nhiều điều kiện và nhiều bước bù, một module điều phối (orchestration) có thể quản lý trạng thái saga và phát command/event cho các module. Dù chọn choreography hay orchestration, quyền sở hữu dữ liệu vẫn thuộc module thực hiện nghiệp vụ.
+With choreography, each listener must clearly understand which events can arrive early, late, or repeatedly. When a workflow has many branches, conditions, and compensating steps, an orchestration module can manage saga state and emit commands/events to participating modules. Whether choosing choreography or orchestration, data ownership still belongs to the module executing the business action.
 
-## 4. Thiết kế hợp đồng sự kiện cho bù trừ
+## 4. Designing event contracts for compensation
 
-Sự kiện nên mang định danh đủ để liên kết bước thuận, bước bù và toàn bộ saga. Ví dụ:
+Events should carry enough identifiers to link the forward step, compensating step, and entire saga. Example:
 
 ~~~java
 public record ReleaseInventoryRequested(
@@ -97,21 +97,21 @@ public record InventoryReleased(
 ) {}
 ~~~
 
-Trong đó:
+Where:
 
-- **eventId** nhận diện một thông điệp cụ thể và hỗ trợ chống xử lý trùng.
-- **sagaId** liên kết các bước của cùng một quy trình phân tán.
-- **orderId** là khóa nghiệp vụ để tra cứu đơn hàng.
-- **reservationId** chỉ rõ reservation cần giải phóng, tránh giải phóng nhầm một lần giữ hàng khác.
-- **reason** ghi nhận nguyên nhân bù trừ ở mức đủ dùng cho xử lý và kiểm toán.
+- **eventId** identifies a specific message and supports deduplication.
+- **sagaId** correlates steps belonging to the same distributed workflow.
+- **orderId** is the business key to look up the order.
+- **reservationId** pinpoints the exact reservation to release, avoiding releasing a different reservation by mistake.
+- **reason** records the compensation reason at a level sufficient for processing and auditing.
 
-Nếu một đơn hàng có thể giữ hàng nhiều lần, chỉ dùng orderId là chưa đủ để xác định đối tượng bù. Hợp đồng cần có reservationId hoặc một định danh tương đương. Nếu một hành động bù cần tham chiếu đến giao dịch thanh toán, hãy dùng paymentTransactionId thay vì chỉ truyền số tiền.
+If an order can reserve stock multiple times, `orderId` alone is not enough to identify the target of compensation. The contract needs `reservationId` or an equivalent identifier. If a compensating action needs to reference a payment transaction, use `paymentTransactionId` rather than passing only the amount.
 
-Tên sự kiện nên mô tả điều đã xảy ra hoặc yêu cầu nghiệp vụ rõ ràng. Có thể phân biệt event thông báo kết quả như InventoryReleased với command yêu cầu thực hiện như ReleaseInventoryRequested. Sự phân biệt này giúp người đọc biết listener đang phản ứng với một sự thật đã xảy ra hay đang nhận nhiệm vụ cần thực hiện.
+Event names should clearly describe what occurred or the business request. Distinguish result-notification events like `InventoryReleased` from action-request commands like `ReleaseInventoryRequested`. This distinction helps readers tell whether a listener is reacting to a fact that occurred or receiving a task to perform.
 
-## 5. Thực hiện handler bù trừ trong Spring Modulith
+## 5. Implementing a compensation handler in Spring Modulith
 
-Module Inventory sở hữu reservation và cung cấp listener xử lý yêu cầu giải phóng. Listener chỉ thay đổi dữ liệu của Inventory, sau đó công bố kết quả. Ví dụ dưới đây lược bỏ import và chi tiết repository:
+The Inventory module owns reservations and provides a listener to handle release requests. The listener modifies only Inventory's data, then publishes the result. The example below omits imports and repository details:
 
 ~~~java
 @Component
@@ -139,7 +139,7 @@ class ReleaseInventoryHandler {
 }
 ~~~
 
-Service thực hiện kiểm tra và thay đổi reservation trong transaction cục bộ. Một cách triển khai có thể kiểm tra reservation đã được giải phóng chưa, xác minh reservation thuộc đúng orderId và cập nhật trạng thái theo một chuyển đổi hợp lệ. Nếu reservation đã được giải phóng bởi chính yêu cầu này, lần gọi lại có thể kết thúc thành công mà không tạo thêm tác động.
+The service validates and modifies the reservation within a local transaction. One implementation approach is checking whether the reservation is already released, verifying it belongs to the right `orderId`, and updating state via a valid transition. If the reservation has already been released for this exact request, a repeat call can succeed without producing additional effects.
 
 ~~~java
 @Service
@@ -174,117 +174,117 @@ class InventoryService {
 }
 ~~~
 
-Trong ví dụ, nếu reservation không tồn tại, thuộc đơn hàng khác hoặc không thể giải phóng do trạng thái nghiệp vụ, service ném exception chuyên biệt. Hệ thống cần phân loại lỗi này: lỗi hạ tầng tạm thời có thể retry; lỗi dữ liệu hoặc xung đột nghiệp vụ có thể cần can thiệp hoặc một nhánh xử lý khác. Không nên biến mọi exception thành retry vô hạn.
+In the example, if the reservation does not exist, belongs to another order, or cannot be released due to business state, the service throws a dedicated exception. The system must classify these errors: transient infrastructure errors can be retried; data errors or business conflicts may require intervention or a different handling branch. Do not turn every exception into an infinite retry.
 
-**@ApplicationModuleListener** là cách thuận tiện để xử lý event giữa các module với listener bất đồng bộ và transaction riêng theo cơ chế Spring Modulith. Nếu dùng **@TransactionalEventListener** trực tiếp, hãy chọn transaction phase phù hợp, chẳng hạn AFTER_COMMIT, và xác định rõ transaction của phần xử lý bù. Cần kiểm thử trên cấu hình thực tế để xác nhận ranh giới commit và cách publication được hoàn tất.
+**@ApplicationModuleListener** is a convenient way to handle cross-module events asynchronously in a separate transaction using Spring Modulith's mechanism. If using **@TransactionalEventListener** directly, choose an appropriate transaction phase, such as AFTER_COMMIT, and clearly define the transaction for the compensating logic. Test against the real configuration to verify commit boundaries and how publications are completed.
 
-## 6. Trạng thái của saga và bước bù trừ
+## 6. Saga and compensating step states
 
-Không nên chỉ lưu một cờ boolean kiểu failed. Một quy trình cần phân biệt thất bại ở bước thuận, đang yêu cầu bù, đã hoàn tất bù và bù trừ thất bại cần xử lý. Ví dụ, trạng thái tổng thể của đơn hàng có thể gồm:
+Do not store only a boolean flag like `failed`. A workflow needs to distinguish forward-step failure, compensation requested, compensation completed, and compensation failed requiring handling. For example, an order's overall status might include:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| IN_PROGRESS | Các bước thuận đang được thực hiện. |
-| COMPENSATING | Quy trình đã quyết định bù trừ; một hoặc nhiều hành động bù đang chờ xử lý. |
-| COMPENSATED | Các hành động bù bắt buộc đã hoàn tất theo quy tắc nghiệp vụ. |
-| COMPENSATION_FAILED | Có hành động bù không thể tiếp tục tự động và cần điều tra hoặc can thiệp. |
-| COMPLETED | Quy trình thuận đã hoàn tất thành công. |
+| IN_PROGRESS | Forward steps are currently executing. |
+| COMPENSATING | Workflow has decided to compensate; one or more compensating actions are pending. |
+| COMPENSATED | Mandatory compensating actions have completed per business rules. |
+| COMPENSATION_FAILED | A compensating action cannot proceed automatically and needs investigation or intervention. |
+| COMPLETED | Forward workflow completed successfully. |
 
-Trạng thái của từng bước cũng cần được theo dõi. Ví dụ, một saga có thể đã giải phóng hàng nhưng vẫn đang chờ hoàn tiền. Khi đó, trạng thái tổng thể chưa thể là COMPENSATED nếu nghiệp vụ yêu cầu cả hai hành động bù phải hoàn tất.
+Individual step states must also be tracked. For example, a saga may have released stock while still waiting for a refund. In that case, overall status cannot yet be COMPENSATED if business rules require both compensating actions to finish.
 
-Việc chuyển trạng thái cần có điều kiện rõ ràng. Chẳng hạn, chỉ chuyển từ COMPENSATING sang COMPENSATED khi tất cả hành động bù bắt buộc đã được xác nhận. Một event đến trễ không được phép đưa saga đã hoàn tất quay về trạng thái cũ. Nên lưu phiên bản trạng thái hoặc kiểm soát chuyển trạng thái trong transaction để xử lý cạnh tranh giữa các listener.
+State transitions require explicit guards. For example, transition from COMPENSATING to COMPENSATED only when all required compensating actions are confirmed. A late-arriving event must not revert a completed saga back to an earlier state. Store a state version or guard transitions inside a transaction to handle races between listeners.
 
-## 7. Retry hành động bù và xử lý lỗi
+## 7. Retrying compensating actions and handling errors
 
-Bù trừ cũng là một bước nghiệp vụ có thể thất bại. Inventory có thể không truy cập được database; Payment có thể tạm thời từ chối kết nối khi hoàn tiền; dịch vụ vận chuyển có thể chưa nhận được yêu cầu hủy. Vì vậy, không thể giả định rằng phát một event bù là quy trình đã được khôi phục.
+Compensation is itself a business step that can fail. Inventory may be unable to reach its database; Payment may temporarily refuse connections during a refund; the shipping service may not yet have received the cancellation request. Therefore, never assume that publishing a compensating event means the workflow has been recovered.
 
-Hãy phân biệt ít nhất ba nhóm kết quả:
+Distinguish at least three outcome groups:
 
-1. **Thành công:** hành động bù đã commit và listener có thể xác nhận hoàn tất.
-2. **Lỗi tạm thời:** dependency mất kết nối, timeout hoặc lỗi hạ tầng; có thể retry sau khoảng chờ.
-3. **Lỗi nghiệp vụ hoặc dữ liệu:** reservation đã ở trạng thái không thể giải phóng, giao dịch không tồn tại hoặc yêu cầu không khớp; cần nhánh xử lý nghiệp vụ hay can thiệp.
+1. **Success:** the compensating action committed and the listener can confirm completion.
+2. **Transient error:** dependency connection loss, timeout, or infrastructure failure; can be retried after a wait.
+3. **Business or data error:** reservation is already in an unreleasable state, transaction does not exist, or request mismatches; requires a business handling branch or intervention.
 
-Một chính sách retry nên có giới hạn số lần, khoảng chờ tăng dần, jitter khi phù hợp và cảnh báo khi vượt ngưỡng. Khi retry không còn phù hợp, chuyển bước bù sang trạng thái cần điều tra và lưu thông tin lỗi đủ để người vận hành xử lý. Không nên xóa yêu cầu bù thất bại vì đó là dấu vết của nghĩa vụ nghiệp vụ chưa hoàn tất.
+A retry policy should have an attempt limit, progressive wait intervals, jitter where appropriate, and alerts when thresholds are exceeded. When retries are no longer appropriate, transition the compensating step to a needs-investigation state and preserve enough error information for operators to handle it. Do not delete failed compensation requests, as they serve as a record of unfulfilled business obligations.
 
-Spring Modulith Event Publication Registry giúp theo dõi publication đến transactional listener và nhận diện publication chưa được đánh dấu hoàn tất. Khi listener thất bại do exception, publication có thể còn incomplete để được recovery hoặc resubmit theo cấu hình và API của phiên bản đang dùng. Registry hỗ trợ việc giao lại event; nó không tự quyết định một lỗi nghiệp vụ cần bù theo cách nào, không thay thế trạng thái saga và cũng không cung cấp toàn bộ chính sách retry nghiệp vụ.
+The Spring Modulith Event Publication Registry helps track publications to transactional listeners and identify publications not yet marked completed. When a listener fails due to an exception, the publication remains incomplete for recovery or resubmission according to the configuration and API of the version in use. The registry supports event redelivery; it does not decide on its own how a business error should be compensated, does not replace saga state, and does not provide a complete business retry policy.
 
-Một điểm quan trọng: nếu listener xử lý thành công về mặt kỹ thuật nhưng phát hiện yêu cầu bù không hợp lệ, listener không nên âm thầm kết thúc như thể bù đã hoàn tất. Hãy ghi nhận kết quả nghiệp vụ rõ ràng, phát event báo lỗi bù hoặc cập nhật trạng thái bước bù để saga chuyển sang nhánh xử lý phù hợp. Việc hoàn tất publication chỉ xác nhận listener đã xử lý thông điệp; nó không tự chứng minh toàn bộ mục tiêu nghiệp vụ của saga đã đạt.
+An important point: if a listener succeeds technically but discovers that the compensation request is invalid, the listener should not silently exit as if compensation succeeded. Record the business outcome explicitly, emit a compensation-failure event, or update the compensating step's state so the saga transitions to the appropriate handling branch. Publication completion only confirms that the listener processed the message; it does not by itself prove the saga's overall business goal was achieved.
 
-## 8. Idempotency và xử lý event đến lặp
+## 8. Idempotency and handling duplicate events
 
-Publication có thể được giao lại sau timeout, lỗi listener hoặc restart. Một hành động bù vì thế phải idempotent: nhận cùng một yêu cầu nhiều lần vẫn tạo ra cùng kết quả nghiệp vụ như xử lý một lần.
+Publications can be redelivered after timeouts, listener errors, or restarts. A compensating action must therefore be idempotent: receiving the same request multiple times produces the same business result as processing it once.
 
-Các biện pháp thường dùng:
+Common practices include:
 
-- Dùng eventId hoặc một business key ổn định để nhận diện yêu cầu bù.
-- Lưu dấu vết đã xử lý trong cùng transaction với thay đổi nghiệp vụ.
-- Đặt unique constraint cho cặp định danh như sagaId và compensationStepId.
-- Kiểm tra trạng thái hiện tại trước khi thay đổi, ví dụ reservation đã giải phóng cho saga này hay chưa.
-- Với nhà cung cấp bên ngoài, truyền idempotency key nếu API hỗ trợ và lưu mã giao dịch trả về.
+- Use `eventId` or a stable business key to identify the compensation request.
+- Save a processed marker within the same transaction as the business update.
+- Place a unique constraint on an identifier pair such as `sagaId` and `compensationStepId`.
+- Check current state before mutating, such as whether the reservation has already been released for this saga.
+- With external providers, pass an idempotency key if the API supports it and store the returned transaction ID.
 
-Ví dụ, nếu yêu cầu ReleaseInventoryRequested được giao hai lần, Inventory không được cộng lại số lượng khả dụng hai lần. Một unique key cho reservationId và loại hành động bù, hoặc một chuyển đổi trạng thái có điều kiện, có thể ngăn tác động lặp.
+For example, if `ReleaseInventoryRequested` is delivered twice, Inventory must not add available quantity back twice. A unique key on `reservationId` and compensation action type, or a conditional state transition, prevents duplicate effects.
 
-Không nên chỉ dựa vào bộ nhớ của tiến trình để ghi nhận event đã xử lý. Sau restart, bộ nhớ mất đi và event có thể được giao lại. Dấu vết chống trùng cần được lưu bền vững trong cùng ranh giới transaction với thay đổi dữ liệu mà nó bảo vệ.
+Do not rely solely on process memory to record processed events. After a restart, memory is lost and the event may be redelivered. Deduplication markers must be durably persisted within the same transaction boundary as the data changes they protect.
 
-## 9. Bảo đảm tính nhất quán khi phát sự kiện bù
+## 9. Ensuring consistency when emitting compensating events
 
-Một lỗi phổ biến là cập nhật trạng thái saga thành COMPENSATING rồi phát event bù trong hai thao tác không nguyên tử. Nếu database commit nhưng ứng dụng dừng trước khi publish, saga bị kẹt mà module nhận không biết cần làm gì. Nếu publish trước khi commit, listener có thể nhận một yêu cầu dựa trên trạng thái chưa được lưu.
+A common mistake is updating saga state to COMPENSATING and then publishing the compensating event in two non-atomic operations. If the database commits but the application crashes before publishing, the saga gets stuck without the receiving module knowing what to do. If publishing happens before commit, the listener may receive a request based on uncommitted state.
 
-Hãy dùng cơ chế phát event có ranh giới transaction phù hợp. Với Spring Modulith, Event Publication Registry theo dõi publication của transactional listener và hỗ trợ lưu trạng thái giao sự kiện theo persistent publication repository được cấu hình. Cần cấu hình store và transaction manager tương thích để việc ghi nhận publication phối hợp đúng với transaction phát sinh.
+Use an event publishing mechanism with proper transaction boundaries. With Spring Modulith, the Event Publication Registry tracks publications of transactional listeners and supports persisting delivery state via the configured persistent publication repository. Configure a compatible store and transaction manager so recording publications coordinates properly with the originating transaction.
 
-Nếu ứng dụng dùng outbox riêng, hãy xác định rõ outbox chịu trách nhiệm phát thông điệp ra ngoài hay registry chịu trách nhiệm theo dõi listener nội bộ. Tránh tạo hai cơ chế ghi và retry chồng lấn mà không có quy tắc ownership, vì chúng có thể khiến cùng một hành động bù được phát nhiều lần hoặc khó xác định nơi cần recovery.
+If the application uses a separate outbox, clearly define whether the outbox is responsible for emitting external messages or the registry is responsible for tracking internal listeners. Avoid creating two overlapping write and retry mechanisms without ownership rules, as they can cause the same compensating action to fire multiple times or make recovery locations unclear.
 
-Sự kiện bù nên được phát từ transaction cập nhật trạng thái saga hoặc từ một bước điều phối đã lưu bền vững. Sau khi publication được ghi nhận, listener có thể xử lý bất đồng bộ; khi hoàn tất, event kết quả sẽ đưa saga tiến đến trạng thái tiếp theo.
+Compensating events should be emitted from the transaction updating saga state or from a durably persisted orchestration step. Once the publication is recorded, the listener can process asynchronously; upon completion, the result event advances the saga to the next state.
 
-## 10. Kiểm thử quy trình bù trừ
+## 10. Testing compensation workflows
 
-Unit test cho service bù giúp kiểm tra các quy tắc như quyền sở hữu reservation, điều kiện giải phóng và xử lý yêu cầu lặp. Integration test cần xác minh transaction, event dispatch và publication registry phối hợp đúng trong cấu hình ứng dụng.
+Unit tests for compensating services verify rules like reservation ownership, release eligibility, and duplicate request handling. Integration tests must verify that transactions, event dispatch, and the publication registry coordinate properly under the application configuration.
 
-Các tình huống nên bao phủ:
+Scenarios to cover:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Bước thuận thành công | Saga chuyển sang bước tiếp theo và event kết quả được công bố. |
-| Bước thuận thất bại sau khi có bước đã commit | Saga chuyển sang COMPENSATING và phát đúng yêu cầu bù. |
-| Bù trừ thành công | Dữ liệu của module sở hữu được cập nhật; event xác nhận được phát. |
-| Bù trừ nhận event trùng | Không tạo tác động nghiệp vụ lần thứ hai. |
-| Bù trừ lỗi tạm thời | Publication hoặc bước bù còn khả năng recovery theo chính sách. |
-| Bù trừ lỗi nghiệp vụ | Saga ghi nhận trạng thái cần điều tra, không báo COMPENSATED sai. |
-| Event đến sai thứ tự | Chuyển trạng thái không vi phạm quy tắc nghiệp vụ. |
-| Tiến trình restart | Saga và các bước bù chưa hoàn tất vẫn có thể được tìm thấy. |
-| Nhiều hành động bù | Saga chỉ hoàn tất khi các hành động bắt buộc đều có kết quả phù hợp. |
+| Forward step succeeds | Saga advances to the next step and the result event is published. |
+| Forward step fails after earlier step committed | Saga transitions to COMPENSATING and emits the right compensation request. |
+| Compensation succeeds | Owning module's data is updated; confirmation event is published. |
+| Compensation receives duplicate event | No second business effect is produced. |
+| Compensation hits transient error | Publication or compensating step remains recoverable per policy. |
+| Compensation hits business error | Saga records needs-investigation state rather than falsely reporting COMPENSATED. |
+| Out-of-order events arrive | State transitions do not violate business rules. |
+| Process restarts | Incomplete sagas and compensating steps can still be found. |
+| Multiple compensating actions | Saga completes only when all required actions reach appropriate outcomes. |
 
-Một bài test quan trọng là mô phỏng handler đã thực hiện thay đổi nghiệp vụ nhưng tiến trình gặp lỗi trước khi publication được xác nhận completed. Khi event được giao lại, test phải chứng minh listener idempotent và không lặp side effect.
+An important test simulates a handler executing its business change, followed by a failure before the publication is marked completed. When the event is redelivered, the test must prove the listener is idempotent and does not repeat side effects.
 
-## 11. Quan sát và điều tra bù trừ
+## 11. Observing and investigating compensation
 
-Trong môi trường vận hành, cần quan sát cả publication và trạng thái nghiệp vụ. Một publication completed có thể chỉ cho biết listener đã xử lý yêu cầu và ghi nhận rằng nghiệp vụ không thể bù tự động. Ngược lại, một publication incomplete có thể là lỗi giao event dù hành động bù chưa hề bắt đầu.
+In production operations, monitor both publications and business state. A completed publication might only mean the listener processed the request and recorded that automatic compensation is impossible. Conversely, an incomplete publication may be an event-delivery failure even though the compensating action never started.
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-- Số saga đang ở trạng thái COMPENSATING và COMPENSATION_FAILED.
-- Số bước bù đang chờ, đang retry và đã hoàn tất.
-- Tuổi của yêu cầu bù lâu nhất chưa được xác nhận.
-- Tỷ lệ thành công của hành động bù theo module và loại nghiệp vụ.
-- Số publication incomplete cùng listener đích và thời gian tồn tại.
-- Số lần xử lý trùng được phát hiện và số trường hợp cần can thiệp thủ công.
+- Number of sagas in COMPENSATING and COMPENSATION_FAILED states.
+- Number of compensating steps pending, retrying, and completed.
+- Age of the oldest unconfirmed compensation request.
+- Compensation success rate by module and business type.
+- Incomplete publication counts by target listener and lifetime duration.
+- Duplicate deliveries detected and cases requiring manual intervention.
 
-Log và trace nên mang sagaId, eventId, orderId hoặc business key, compensationStepId và correlationId. Các định danh này giúp nối sự kiện thuận, lỗi phát sinh, yêu cầu bù và kết quả bù. Tránh ghi toàn bộ payload hay dữ liệu thanh toán nhạy cảm vào log.
+Logs and traces should carry `sagaId`, `eventId`, `orderId` or business key, `compensationStepId`, and `correlationId`. These identifiers link forward events, failures, compensation requests, and compensation outcomes. Avoid logging full payloads or sensitive payment data.
 
-Khi điều tra một saga bị kẹt, hãy xác định bước thuận cuối cùng đã commit, những cam kết nghiệp vụ đã phát sinh, các hành động bù bắt buộc, publication tương ứng và kết quả của từng listener. Chỉ resubmit sau khi xác định retry có an toàn và listener đã có cơ chế chống tác động lặp. Nếu cần thao tác thủ công, hãy ghi nhận người thực hiện, lý do, thời điểm và kết quả để giữ lịch sử kiểm toán.
+When investigating a stuck saga, identify the last committed forward step, resulting business commitments, required compensating actions, corresponding publications, and each listener's outcome. Only resubmit after confirming retries are safe and listeners have duplicate protection. If manual action is needed, record the operator, reason, timestamp, and outcome to preserve an audit trail.
 
-## 12. Checklist thiết kế
+## 12. Design checklist
 
-- Mỗi bước thuận và hành động bù có chủ sở hữu module rõ ràng.
-- Hành động bù được mô tả như nghiệp vụ mới, có điều kiện và trạng thái riêng.
-- Saga lưu được trạng thái tổng thể và trạng thái từng bước bù.
-- Hợp đồng event mang sagaId cùng định danh tài nguyên cần bù.
-- Module nhận chỉ cập nhật dữ liệu thuộc quyền sở hữu của nó.
-- Hành động bù idempotent và có dấu vết chống xử lý trùng bền vững.
-- Retry phân biệt lỗi tạm thời với lỗi nghiệp vụ, có giới hạn và cảnh báo.
-- Event publication dùng persistent store và transaction manager phù hợp với yêu cầu durability.
-- Không đánh dấu saga COMPENSATED khi còn hành động bù bắt buộc chưa hoàn tất.
-- Integration test bao phủ commit, rollback, duplicate, lỗi, restart và nhiều bước bù.
-- Dashboard và log có thể lần theo saga từ bước thuận đến kết quả bù.
+- Every forward step and compensating action has a clear module owner.
+- Compensating actions are modeled as new business operations with their own conditions and states.
+- Sagas persist overall state and individual compensating step states.
+- Event contracts carry `sagaId` along with identifiers of resources to compensate.
+- Receiving modules update only the data they own.
+- Compensating actions are idempotent and have durable deduplication markers.
+- Retries distinguish transient errors from business errors, with limits and alerts.
+- Event publications use a persistent store and transaction manager matching durability requirements.
+- Sagas are never marked COMPENSATED while mandatory compensating actions remain incomplete.
+- Integration tests cover commit, rollback, duplicates, failures, restarts, and multiple compensating steps.
+- Dashboards and logs can trace a saga from forward steps to compensation outcomes.
 
-Bù trừ nghiệp vụ giúp các module phối hợp khôi phục quy trình phân tán mà vẫn giữ quyền sở hữu dữ liệu riêng. Khi hành động bù được thiết kế như một bước nghiệp vụ có trạng thái, event contract rõ ràng, retry có kiểm soát, idempotency và quan sát đầy đủ, hệ thống có thể xử lý cả lỗi tạm thời lẫn những trường hợp cần can thiệp mà không giả định rằng nhiều transaction độc lập có thể rollback như một transaction duy nhất.
+Business compensation enables modules to coordinate recovery of distributed workflows while preserving independent data ownership. When compensating actions are designed as stateful business steps with clear event contracts, controlled retries, idempotency, and comprehensive observability, the system can handle both transient errors and cases requiring intervention without assuming multiple independent transactions can roll back as a single transaction.

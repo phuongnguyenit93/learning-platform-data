@@ -1,20 +1,20 @@
-# Thử RBAC tối thiểu rồi quan sát lỗi khi thiếu từng quyền
+# Testing Minimal RBAC and Observing Errors When Each Permission Is Removed
 
-Trong phần **Thực hành tổng hợp** của **SPRING_CLOUD_KUBERNETES**, bài này xây dựng một thí nghiệm RBAC có đối chứng: cấp đúng quyền cho một thao tác, kiểm tra bằng danh tính của Pod, rồi bỏ riêng từng quyền để quan sát lỗi. Sau đó, áp dụng cách làm ấy cho ứng dụng Spring đọc ConfigMap và dùng DiscoveryClient.
+In the **Comprehensive Hands-On Project** section of **SPRING_CLOUD_KUBERNETES**, this lesson builds a controlled RBAC experiment: grant exact permissions for an operation, verify using the Pod's identity, and then remove each permission individually to observe failures. Afterward, apply this methodology to a Spring application reading ConfigMaps and using DiscoveryClient.
 
-Kết quả cần đạt không phải một Role có thể sao chép vào mọi dự án. Người học cần giải thích được **danh tính nào thực hiện verb nào trên resource nào, thuộc API group và namespace nào**, cùng bằng chứng cho bộ quyền tối thiểu của tính năng đang sử dụng.
+The goal is not a copy-paste Role for every project. You should be able to explain **which subject performs which verb on which resource, in which API group and namespace**, backed by evidence for the minimal permission set of the feature in use.
 
-Các manifest, script và lệnh dưới đây dành cho một lab riêng. Các mã trạng thái và thông báo minh họa là kết quả mong đợi theo điều kiện được nêu, không phải số liệu đã đo trên cluster của người đọc.
+The manifests, scripts, and commands below are for a dedicated lab. Illustrative status codes and messages are expected outcomes under the stated conditions, not measurements taken on your cluster.
 
-## 1. Xác định đơn vị của một quyền
+## 1. Defining the Unit of a Permission
 
-Một quyết định phân quyền có thể hình dung bằng bộ thông tin:
+An authorization decision can be represented by the tuple:
 
 ```text
 subject + verb + apiGroup + resource + namespace + resourceName
 ```
 
-Ví dụ:
+Example:
 
 ```text
 system:serviceaccount:sck-rbac-lab:rbac-demo
@@ -25,42 +25,42 @@ sck-rbac-lab
 rbac-demo
 ```
 
-| Yêu cầu HTTP đến Kubernetes API | Verb RBAC cần kiểm tra |
+| HTTP Request to Kubernetes API | RBAC Verb to Check |
 | --- | --- |
-| GET `/api/v1/namespaces/sck-rbac-lab/configmaps/rbac-demo` | `get` một ConfigMap |
-| GET `/api/v1/namespaces/sck-rbac-lab/configmaps` | `list` ConfigMap |
-| GET cùng collection với `?watch=1` | `watch` ConfigMap |
+| GET `/api/v1/namespaces/sck-rbac-lab/configmaps/rbac-demo` | `get` a ConfigMap |
+| GET `/api/v1/namespaces/sck-rbac-lab/configmaps` | `list` ConfigMaps |
+| GET the same collection with `?watch=1` | `watch` ConfigMaps |
 
-Cùng dùng HTTP GET nhưng ba yêu cầu không có cùng ý nghĩa phân quyền. Danh sách rỗng với HTTP `200` khác với bị từ chối `403`. [Tài liệu Kubernetes Authorization](https://kubernetes.io/docs/reference/access-authn-authz/authorization/).
+All three use HTTP GET, yet they do not carry the same authorization semantics. An empty list with HTTP `200` differs from being denied with `403`. [Kubernetes Authorization documentation](https://kubernetes.io/docs/reference/access-authn-authz/authorization/).
 
-Phải phân biệt ba danh tính:
+Distinguish three identities:
 
-- Người vận hành dùng kubeconfig trên máy để tạo resource và thực hiện `kubectl exec`.
-- ServiceAccount của Pod probe dùng token trong Pod để gửi yêu cầu thử.
-- ServiceAccount của ứng dụng Spring; trong lab này ứng dụng và probe cố ý dùng chung `rbac-demo` để đối chiếu quyền.
+- The operator using kubeconfig on their workstation to create resources and run `kubectl exec`.
+- The probe Pod's ServiceAccount using the in-Pod token to send test requests.
+- The Spring application's ServiceAccount; in this lab, the application and probe intentionally share `rbac-demo` to compare permissions.
 
-Quyền của người chạy `kubectl` không tự trở thành quyền của ứng dụng. Ngược lại, ứng dụng không cần quyền tạo Pod chỉ vì người vận hành cần tạo Pod để triển khai nó.
+Permissions of the user running `kubectl` do not become the application's permissions. Conversely, the application does not need Pod creation permissions merely because the operator needed them to deploy it.
 
-### Quyền RBAC được cộng dồn
+### RBAC Permissions Are Additive
 
-RBAC cấp quyền theo các Role/ClusterRole được binding tới chủ thể hoặc các group của chủ thể; không có quy tắc deny để trừ quyền. Bỏ `watch` khỏi một Role không có tác dụng nếu binding khác vẫn cấp nó. Role giới hạn namespace, còn ClusterRole có thể được binding theo phạm vi khác nhau. [Tài liệu Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+RBAC grants permissions from Roles/ClusterRoles bound to a subject or its groups; there are no deny rules to subtract permissions. Removing `watch` from one Role has no effect if another binding still grants it. A Role is namespaced, whereas a ClusterRole can be bound at different scopes. [Kubernetes RBAC documentation](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Vì vậy, chỉ kết luận phép thử thiếu quyền là hợp lệ khi yêu cầu mới thực sự bị từ chối dưới danh tính đang đo.
+Therefore, only conclude a missing-permission test is valid when a fresh request is genuinely denied under the measured identity.
 
-## 2. Chuẩn bị môi trường và tài nguyên thử
+## 2. Preparing the Environment and Test Resources
 
-Dùng cluster lab có RBAC và EndpointSlice API. Ví dụ chọn kind với context `kind-sck-lab`; có thể tạo bằng `kind create cluster --name sck-lab` khi chưa có cluster đó. Không thay quyền trên workload đang phục vụ người dùng.
+Use a lab cluster with RBAC and the EndpointSlice API. The example selects kind with context `kind-sck-lab`; you can create it via `kind create cluster --name sck-lab` if it does not exist. Do not alter permissions on user-facing workloads.
 
-Cần `kubectl`, PowerShell và quyền quản trị namespace lab để tạo Role/RoleBinding, Pod và Deployment. Phần ứng dụng Spring phía sau cần JDK 21, Maven và Docker Linux container. Người học tạo các tệp minh họa trong thư mục lab riêng, chạy lệnh từ gốc thư mục đó.
+You need `kubectl`, PowerShell, and lab namespace admin permissions to create Roles/RoleBindings, Pods, and Deployments. The subsequent Spring application section requires JDK 21, Maven, and Linux containers with Docker. Create the illustrative files in a dedicated lab directory and run commands from that directory's root.
 
 ```powershell
 kubectl --context kind-sck-lab cluster-info
 kubectl --context kind-sck-lab api-resources --api-group=discovery.k8s.io
 ```
 
-### 2.1. Namespace, ServiceAccount và ConfigMap
+### 2.1. Namespace, ServiceAccount, and ConfigMaps
 
-Lưu thành `00-fixtures.yaml`:
+Save as `00-fixtures.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -90,14 +90,14 @@ metadata:
   name: other-config
   namespace: sck-rbac-lab
 data:
-  marker: "Du lieu gia de thu quyen theo ten"
+  marker: "Dummy data for name-based permission testing"
 ```
 
-Chưa tạo RoleBinding. ServiceAccount mới không được cấp quyền đọc các resource ứng dụng chỉ vì nó tồn tại. Pod sử dụng danh tính ấy khi `spec.serviceAccountName` được khai báo đúng. [Tài liệu ServiceAccount](https://kubernetes.io/docs/concepts/security/service-accounts/).
+No RoleBinding is created yet. A new ServiceAccount is not granted permission to read application resources simply by existing. A Pod uses that identity when `spec.serviceAccountName` is properly specified. [ServiceAccount documentation](https://kubernetes.io/docs/concepts/security/service-accounts/).
 
-### 2.2. Probe gửi request với token thật trong Pod
+### 2.2. Probe Sending Requests with a Real In-Pod Token
 
-Lưu `01-probe.yaml`:
+Save `01-probe.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -167,11 +167,11 @@ spec:
         name: api-probe-script
 ```
 
-Script dùng CA và token ServiceAccount đang mount; không tắt kiểm tra TLS, không in Authorization header. Body thành công không được in để có thể tái dùng khi thử Secret giả. Với lỗi API, body Status giúp nhận diện subject và verb bị từ chối. Cách truy cập API từ Pod được mô tả trong [tài liệu Kubernetes](https://kubernetes.io/docs/tasks/run-application/access-api-from-pod/).
+The script uses the mounted CA and ServiceAccount token; it does not disable TLS verification and never prints the Authorization header. Successful response bodies are suppressed so the script can be reused when testing dummy Secrets. For API errors, the Status body identifies the denied subject and verb. Accessing the API from a Pod is documented in [Accessing the Kubernetes API from a Pod](https://kubernetes.io/docs/tasks/run-application/access-api-from-pod/).
 
-Probe dùng image curl của [dự án curl-container](https://github.com/curl/curl-container). Nếu môi trường cần image mirror, thay reference theo quy trình của môi trường và giữ các tiện ích `sh`, `curl`, `mktemp`, `cat`, `wc`.
+The probe uses the curl image from the [curl-container project](https://github.com/curl/curl-container). If your environment requires mirrored images, update the reference per your environment's process while keeping `sh`, `curl`, `mktemp`, `cat`, and `wc`.
 
-Khởi tạo:
+Initialize:
 
 ```powershell
 kubectl --context kind-sck-lab apply -f 00-fixtures.yaml
@@ -180,9 +180,9 @@ kubectl --context kind-sck-lab -n sck-rbac-lab wait --for=condition=Ready pod/sa
 kubectl --context kind-sck-lab -n sck-rbac-lab get pod sa-probe -o jsonpath='{.spec.serviceAccountName}'
 ```
 
-Việc mount script ConfigMap thành công không chứng minh ServiceAccount được GET ConfigMap qua API. Mount volume và request do ứng dụng tự gửi là hai đường khác nhau.
+Successfully mounting the script ConfigMap does not prove the ServiceAccount can GET ConfigMaps via the API. Volume mounting and application-initiated API requests are two distinct paths.
 
-Định nghĩa hàm tiện dụng trong terminal PowerShell đang dùng:
+Define a helper function in your active PowerShell terminal:
 
 ```powershell
 function Invoke-LabProbe {
@@ -191,9 +191,9 @@ function Invoke-LabProbe {
 }
 ```
 
-Mọi lần gọi hàm mở một request mới với token đọc trong Pod. `curl_exit=0` chỉ chứng minh curl hoàn tất giao tiếp; do script không bật `--fail`, HTTP `403` vẫn có thể đi cùng exit code `0`. Dùng trường `http` để đánh giá phân quyền.
+Every call to the function opens a new request using the token read inside the Pod. `curl_exit=0` only proves curl completed communication; because the script omits `--fail`, HTTP `403` still produces exit code `0`. Use the `http` field to evaluate authorization.
 
-## 3. Thử khi chưa có quyền ứng dụng
+## 3. Testing Without Application Permissions
 
 ```powershell
 Invoke-LabProbe '/api/v1/namespaces/sck-rbac-lab/configmaps/rbac-demo'
@@ -201,7 +201,7 @@ Invoke-LabProbe '/api/v1/namespaces/sck-rbac-lab/configmaps'
 Invoke-LabProbe '/api/v1/namespaces/sck-rbac-lab/configmaps?watch=1&timeoutSeconds=3'
 ```
 
-Nếu không có binding bổ sung cấp quyền resource này, cả ba trả HTTP `403`. Ví dụ body đã rút gọn:
+Without additional bindings granting access to this resource, all three return HTTP `403`. Abbreviated example body:
 
 ```json
 {
@@ -213,15 +213,15 @@ Nếu không có binding bổ sung cấp quyền resource này, cả ba trả HT
 }
 ```
 
-Đọc đủ user, verb, resource, group và namespace. Nếu user là `system:anonymous`, hãy điều tra token/xác thực trước; không coi đó là lỗi quyền của `rbac-demo`.
+Read the user, verb, resource, group, and namespace in full. If the user is `system:anonymous`, investigate token/authentication first; do not treat that as a permission failure for `rbac-demo`.
 
-Nếu request đã trả `200`, chưa được tiếp tục với giả định danh tính không có quyền. Dùng quyền vận hành để xem RoleBinding trong namespace, ClusterRoleBinding liên quan và binding tới các group ServiceAccount. Cluster dùng chung có thể đã cấp thêm quyền ngoài lab.
+If a request already returns `200`, do not proceed assuming the identity has no permissions. Use operator privileges to inspect RoleBindings in the namespace, relevant ClusterRoleBindings, and bindings to ServiceAccount groups. A shared cluster may have granted extra permissions outside the lab.
 
-## 4. Bắt đầu với quyền tối thiểu cho đúng một thao tác
+## 4. Starting with Minimal Permissions for Exactly One Operation
 
-### 4.1. Hàm cấp quyền có phạm vi cố định
+### 4.1. Fixed-Scope Grant Helper Function
 
-Hàm sau chỉ tạo/sửa Role và RoleBinding của lab, mỗi resource có một cặp tên riêng. Chạy định nghĩa trong cùng terminal với `Invoke-LabProbe`:
+The function below only creates/updates the lab's Role and RoleBinding, with one named pair per resource. Run the definition in the same terminal as `Invoke-LabProbe`:
 
 ```powershell
 function Set-LabGrant {
@@ -276,7 +276,7 @@ function Set-LabGrant {
 }
 ```
 
-Hàm thay tập verb của đúng một resource, giúp tránh vô tình bỏ cùng lúc nhiều quyền. Mỗi lần gọi không cộng thêm một Role mới cho cùng resource. Kiểm tra trạng thái thực tế sau khi apply:
+The function replaces the verb set of exactly one resource, helping avoid accidentally dropping multiple permissions at once. Repeated calls do not accumulate extra Roles for the same resource. Inspect the actual state after applying:
 
 ```powershell
 Set-LabGrant -Resource configmaps -Verbs @('get') -ResourceNames @('rbac-demo')
@@ -284,7 +284,7 @@ kubectl --context kind-sck-lab -n sck-rbac-lab get role lab-configmaps-reader -o
 kubectl --context kind-sck-lab -n sck-rbac-lab get rolebinding lab-configmaps-reader -o yaml
 ```
 
-Rule quan trọng sẽ có dạng:
+The core rule will look like:
 
 ```yaml
 apiGroups: [""]
@@ -293,26 +293,26 @@ resourceNames: ["rbac-demo"]
 verbs: ["get"]
 ```
 
-### 4.2. Chứng minh phạm vi quyền
+### 4.2. Proving Permission Scope
 
-Chạy lại ba probe ở mục 3 và thêm GET ConfigMap còn lại:
+Re-run the three probes from Section 3 and add a GET for the remaining ConfigMap:
 
 ```powershell
 Invoke-LabProbe '/api/v1/namespaces/sck-rbac-lab/configmaps/other-config'
 ```
 
-| Yêu cầu | Kết quả mong đợi với đúng grant này |
+| Request | Expected Result with This Exact Grant |
 | --- | --- |
 | GET ConfigMap `rbac-demo` | `200` |
 | GET ConfigMap `other-config` | `403` |
-| LIST ConfigMap trong namespace | `403` |
-| WATCH ConfigMap trong namespace | `403` |
+| LIST ConfigMaps in namespace | `403` |
+| WATCH ConfigMaps in namespace | `403` |
 
-Đây là quyền tối thiểu cho **GET đúng một ConfigMap** trong thí nghiệm. Chưa thể khẳng định nó đủ cho starter cấu hình của Spring, vì SDK có thể LIST một collection rồi lọc theo tên.
+This is the minimal permission for **GET on a single ConfigMap** in this experiment. You cannot yet assert it suffices for Spring's config starter, because the SDK might LIST a collection and then filter by name.
 
-## 5. Bỏ riêng từng verb và ghi bảng đối chứng
+## 5. Removing Each Verb Individually and Recording a Control Table
 
-### 5.1. Tạo bộ quyền đối chứng cho ba phép thử
+### 5.1. Creating the Control Permission Set for Three Tests
 
 ```powershell
 Set-LabGrant -Resource configmaps -Verbs @('get','list','watch')
@@ -321,53 +321,53 @@ Invoke-LabProbe '/api/v1/namespaces/sck-rbac-lab/configmaps'
 Invoke-LabProbe '/api/v1/namespaces/sck-rbac-lab/configmaps?watch=1&timeoutSeconds=3'
 ```
 
-Lần gọi không truyền `ResourceNames` bỏ giới hạn theo tên của giai đoạn trước. Xem lại Role để xác nhận. Cả ba request mới phải được phép khi các điều kiện kết nối và resource đúng.
+Calling without `ResourceNames` removes the name restriction from the previous phase. Inspect the Role to confirm. All three fresh requests should be allowed when connectivity and resources are intact.
 
-Watch được giới hạn bằng `timeoutSeconds=3`; curl cho tối đa tám giây để hoàn tất. Có thể nhận `200` mà không có event nếu không có thay đổi. Nếu curl timeout, ghi cả HTTP status và exit code; timeout không tự chứng minh thiếu quyền. [Tài liệu list/watch của Kubernetes API](https://kubernetes.io/docs/reference/using-api/api-concepts/).
+Watch is bounded by `timeoutSeconds=3`; curl allows up to eight seconds to finish. You may receive `200` with no events if nothing changed. If curl times out, record both HTTP status and exit code; a timeout alone does not prove missing permissions. [Kubernetes API list/watch documentation](https://kubernetes.io/docs/reference/using-api/api-concepts/).
 
-### 5.2. Mỗi lần chỉ thiếu một verb
+### 5.2. Missing One Verb at a Time
 
-Thực hiện từng trường hợp, chạy lại cả ba request sau mỗi lần đổi. Khôi phục bộ đối chứng trước khi bắt đầu trường hợp kế tiếp:
+Execute each case, re-running all three requests after each change. Restore the control set before starting the next case:
 
 ```powershell
-# Thieu GET
+# Missing GET
 Set-LabGrant -Resource configmaps -Verbs @('list','watch')
-# Chay lai ba probe, ghi ket qua
+# Re-run all three probes, record results
 Set-LabGrant -Resource configmaps -Verbs @('get','list','watch')
 
-# Thieu LIST
+# Missing LIST
 Set-LabGrant -Resource configmaps -Verbs @('get','watch')
-# Chay lai ba probe, ghi ket qua
+# Re-run all three probes, record results
 Set-LabGrant -Resource configmaps -Verbs @('get','list','watch')
 
-# Thieu WATCH
+# Missing WATCH
 Set-LabGrant -Resource configmaps -Verbs @('get','list')
-# Chay lai ba probe, ghi ket qua
+# Re-run all three probes, record results
 Set-LabGrant -Resource configmaps -Verbs @('get','list','watch')
 ```
 
-Các comment là vị trí người học thực hiện probe, không phải phép kiểm tra đã tự chạy.
+The comments mark where you execute the probes, not automated checks.
 
-| Tập verb | GET theo tên | LIST | WATCH mới |
+| Verb Set | GET by Name | LIST | New WATCH |
 | --- | --- | --- | --- |
 | `get,list,watch` | `200` | `200` | `200` |
 | `list,watch` | `403` | `200` | `200` |
 | `get,watch` | `200` | `403` | `200` |
 | `get,list` | `200` | `200` | `403` |
 
-Bảng áp dụng cho **các request trực tiếp đang nêu**, không nói rằng informer có thể hoạt động chỉ với `watch`. Informer thường cần lấy dữ liệu ban đầu và theo dõi thay đổi; yêu cầu thực của implementation phải được kiểm tra riêng.
+This table applies to **the direct requests listed**, and does not mean an informer can operate with only `watch`. Informers typically need to fetch initial state and watch changes; actual implementation requirements must be verified separately.
 
-Sau mỗi thay đổi Role, đợi quyết định phân quyền của các request mới phản ánh trạng thái mới trước khi đo tác động ứng dụng. Nếu kết quả chưa đúng, kiểm tra binding cộng dồn và thời điểm áp dụng; đừng tiếp tục ghi kết luận từ trạng thái chưa xác định.
+After each Role change, wait for authorization decisions on new requests to reflect the new state before measuring application impact. If results do not match, check additive bindings and propagation timing; do not record conclusions from an indeterminate state.
 
-## 6. Đưa ứng dụng Spring vào cùng thí nghiệm
+## 6. Bringing a Spring Application into the Same Experiment
 
-Phần này dùng một ứng dụng nhỏ để tách ba phép quan sát: cấu hình đã nạp, danh sách service và các instance của một service. Không cần hệ thống nghiệp vụ khác để thử RBAC.
+This section uses a small application to separate three observations: loaded configuration, service list, and instances of a service. No other business system is needed to test RBAC.
 
-Ví dụ cố định Java 21, Spring Boot `3.5.16`, Spring Cloud BOM `2025.0.3`; BOM quản lý Spring Cloud Kubernetes `3.3.3`. Khi dùng thế hệ khác, kiểm tra đúng API call và cấu hình của thế hệ đó. [BOM Spring Cloud 2025.0.3](https://github.com/spring-cloud/spring-cloud-release/blob/v2025.0.3/spring-cloud-dependencies/pom.xml).
+The example pins Java 21, Spring Boot `3.5.16`, and Spring Cloud BOM `2025.0.3`; this BOM manages Spring Cloud Kubernetes `3.3.3`. When using a different generation, verify the exact API calls and settings of that generation. [Spring Cloud BOM 2025.0.3](https://github.com/spring-cloud/spring-cloud-release/blob/v2025.0.3/spring-cloud-dependencies/pom.xml).
 
-### 6.1. Dự án tối giản
+### 6.1. Minimal Project
 
-Tạo cấu trúc trong thư mục lab:
+Create this structure in the lab directory:
 
 ```text
 pom.xml
@@ -377,9 +377,9 @@ src/main/resources/application.yaml
 02-spring.yaml
 ```
 
-Các tệp fixture/probe ở phần trước giữ nguyên trong cùng thư mục.
+Keep the fixture/probe files from earlier sections in the same directory.
 
-Nội dung `pom.xml`:
+Contents of `pom.xml`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -439,9 +439,9 @@ Nội dung `pom.xml`:
 </project>
 ```
 
-Không thêm starter Kubernetes Java Client cùng Fabric8 và không thêm LoadBalancer nếu chỉ đo DiscoveryClient.
+Do not add the Kubernetes Java Client starter alongside Fabric8, and do not add LoadBalancer when only measuring DiscoveryClient.
 
-Nội dung `RbacApplication.java`:
+Contents of `RbacApplication.java`:
 
 ```java
 package vn.example.rbac;
@@ -500,9 +500,9 @@ public class RbacApplication {
 }
 ```
 
-API chỉ công bố revision không nhạy cảm và địa chỉ nội bộ phục vụ lab. Không mở các endpoint chẩn đoán ra mạng ngoài trong một triển khai thật mà chưa có chính sách truy cập phù hợp.
+The API only exposes a non-sensitive revision and internal addresses for the lab. Do not expose diagnostic endpoints to external networks in a real deployment without appropriate access policies.
 
-Nội dung `src/main/resources/application.yaml`:
+Contents of `src/main/resources/application.yaml`:
 
 ```yaml
 spring:
@@ -539,11 +539,11 @@ management:
         enabled: true
 ```
 
-Config Data `kubernetes:` là đường nạp được chọn; không bật bootstrap cũ đồng thời. [Tài liệu Kubernetes PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html). Tắt nguồn Secret và không triển khai Configuration Watcher trong ứng dụng mẫu để không tạo thêm nhu cầu quyền ngoài phép thử.
+Config Data `kubernetes:` is the selected loading path; do not enable legacy bootstrap simultaneously. [Kubernetes PropertySource documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html). Disable Secret sources and omit Configuration Watcher in the sample application so no extra permission requirements outside the test are introduced.
 
-### 6.2. Image và Deployment cho phép thử khởi động mới
+### 6.2. Image and Deployment for Fresh Startup Tests
 
-Nội dung `Dockerfile`:
+Contents of `Dockerfile`:
 
 ```dockerfile
 FROM eclipse-temurin:21-jre
@@ -554,7 +554,7 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Build và nạp vào kind:
+Build and load into kind:
 
 ```powershell
 mvn -B package
@@ -562,7 +562,7 @@ docker build -t rbac-demo:lab-001 .
 kind load docker-image rbac-demo:lab-001 --name sck-lab
 ```
 
-Nội dung `02-spring.yaml`:
+Contents of `02-spring.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -629,17 +629,17 @@ spec:
     app: rbac-demo
   ports:
     - name: http
-      port: 8080
+      port: 80
       targetPort: http
 ```
 
-Trong lab này, tên Service `catalog-api` cố ý trỏ tới replica của chính ứng dụng mẫu để tạo endpoint thật cho discovery. Nó không đại diện một hệ thống catalog nghiệp vụ riêng.
+In this lab, the `catalog-api` Service intentionally points to the sample application's own replica to create a real endpoint for discovery. It does not represent a separate business catalog system.
 
-Chiến lược `Recreate` giúp khởi động lại toàn bộ bản thử, tránh Pod cũ tiếp tục phục vụ với dữ liệu đã nạp. Nó tạo gián đoạn có chủ đích trong lab, không phải khuyến nghị triển khai ứng dụng phục vụ liên tục.
+The `Recreate` strategy cleanly restarts the test instance and prevents old Pods from continuing to serve previously loaded data. It causes intentional downtime in the lab and is not a recommendation for continuously serving production workloads.
 
-### 6.3. Bộ quyền đối chứng cho ứng dụng
+### 6.3. Control Permission Set for the Application
 
-Tạo từng grant riêng, vẫn dùng đúng ServiceAccount từ phần probe:
+Create each grant separately, continuing to use the same ServiceAccount from the probe section:
 
 ```powershell
 Set-LabGrant -Resource configmaps -Verbs @('get','list','watch')
@@ -650,15 +650,15 @@ kubectl --context kind-sck-lab -n sck-rbac-lab apply -f 02-spring.yaml
 kubectl --context kind-sck-lab -n sck-rbac-lab rollout status deployment/rbac-demo --timeout=240s
 ```
 
-Đây là **bộ quyền đối chứng có chủ đích**, chưa được gọi là tối thiểu cho ứng dụng. Cấu hình theo EndpointSlice dùng resource thuộc `discovery.k8s.io`; thay `endpointslices` bằng `endpoints` không tương đương. [Tài liệu DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html).
+This is an **intentional control permission set**, not yet called minimal for the application. EndpointSlice-based configuration uses resources in `discovery.k8s.io`; swapping `endpointslices` for `endpoints` is not equivalent. [DiscoveryClient documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html).
 
-Mở port-forward trong terminal riêng:
+Open port-forward in a separate terminal:
 
 ```powershell
 kubectl --context kind-sck-lab -n sck-rbac-lab port-forward deployment/rbac-demo 18080:8080
 ```
 
-Ở terminal khác:
+In another terminal:
 
 ```powershell
 curl.exe --fail-with-body -sS http://127.0.0.1:18080/config
@@ -666,19 +666,19 @@ curl.exe --fail-with-body -sS http://127.0.0.1:18080/services
 curl.exe --fail-with-body -sS http://127.0.0.1:18080/instances
 ```
 
-Mong đợi revision `rbac-v1`, danh sách service có `catalog-api`, và instance trỏ đến Pod mẫu ready. Nếu chưa đạt với bộ đối chứng, sửa đường nạp, image, selector và kết nối trước khi bỏ quyền.
+Expect revision `rbac-v1`, a services list containing `catalog-api`, and an instance pointing to the ready sample Pod. If this fails with the control set, fix loading paths, images, selectors, and connectivity before removing permissions.
 
-## 7. Thử thiếu quyền ở ConfigMap và quan sát Spring
+## 7. Testing Missing ConfigMap Permissions and Observing Spring
 
-Với mỗi trường hợp trong ma trận mục 5:
+For each case in Section 5's matrix:
 
-1. Đặt lại bộ quyền ConfigMap đối chứng và xác nhận ứng dụng khởi động được.
-2. Bỏ duy nhất một verb trên `configmaps`.
-3. Chạy probe mới để xác nhận verb đó thực sự bị từ chối.
-4. Khởi động một tiến trình ứng dụng mới và quan sát log.
-5. Ghi kết quả rồi khôi phục quyền trước trường hợp kế tiếp.
+1. Reset the control ConfigMap permission set and verify the application starts.
+2. Remove a single verb on `configmaps`.
+3. Run a fresh probe to confirm that verb is actually denied.
+4. Start a fresh application process and inspect logs.
+5. Record results and restore permissions before the next case.
 
-Lệnh khởi động lại bản thử:
+Command to restart the test instance:
 
 ```powershell
 kubectl --context kind-sck-lab -n sck-rbac-lab rollout restart deployment/rbac-demo
@@ -687,27 +687,27 @@ kubectl --context kind-sck-lab -n sck-rbac-lab get pods -l app=rbac-demo
 kubectl --context kind-sck-lab -n sck-rbac-lab logs deployment/rbac-demo --tail=100
 ```
 
-Rollout timeout hoặc Pod không ready là một kết quả cần ghi nhận, không phải lý do cấp thêm mọi quyền để thử lại. Nếu container đã restart, xem thêm log `--previous` trên đúng Pod. Mở lại port-forward sau khi Pod bị thay.
+A rollout timeout or unready Pod is an observation to record, not a reason to grant all permissions and retry. If a container restarted, also inspect `--previous` logs on that exact Pod. Reopen port-forward after the Pod is replaced.
 
-### Vì sao không thể đồng nhất thiếu GET với không đọc được cấu hình?
+### Why Can't Missing GET Be Equated with Failing to Read Configuration?
 
-Trong code Fabric8 của Spring Cloud Kubernetes `v3.3.3`, đường xử lý nguồn theo tên lấy dữ liệu từ cache theo namespace rồi lọc tên. Khai báo `sources.name` không tự chứng minh request HTTP là GET một object. [Mã nguồn Fabric8ConfigUtils](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-fabric8-config/src/main/java/org/springframework/cloud/kubernetes/fabric8/config/Fabric8ConfigUtils.java).
+In Spring Cloud Kubernetes `v3.3.3`'s Fabric8 code, the named-source path retrieves data from a namespace-scoped cache and then filters by name. Declaring `sources.name` does not prove the HTTP request is a single-object GET. [Fabric8ConfigUtils source code](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-fabric8-config/src/main/java/org/springframework/cloud/kubernetes/fabric8/config/Fabric8ConfigUtils.java).
 
-Vì vậy:
+Therefore:
 
-- Probe GET bị `403` nhưng Spring vẫn khởi động được là một kết quả hợp lệ nếu đường nạp thực tế dùng LIST.
-- GET được phép nhưng Spring báo không được LIST cũng hợp lệ; grant tối thiểu ở mục 4 chỉ đủ cho request đã định nghĩa ở đó.
-- Thiếu WATCH có thể chưa ảnh hưởng ứng dụng chỉ nạp cấu hình lúc startup và không theo dõi thay đổi.
+- A GET probe returning `403` while Spring still starts is a valid outcome if the actual loading path uses LIST.
+- GET being allowed while Spring reports it cannot LIST is also valid; the minimal grant in Section 4 only covered the single request defined there.
+- Missing WATCH may not affect an application that only loads configuration at startup and does not watch for changes.
 
-Bật `fail-fast` và không cung cấp revision mặc định giúp tránh nhầm một lần khởi động bằng fallback với lần đọc Kubernetes thành công. Đối chiếu log, nguồn và revision; không chỉ nhìn HTTP health. [Tài liệu ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
+Enabling `fail-fast` and omitting a default revision helps avoid confusing a fallback startup with a successful Kubernetes read. Cross-check logs, sources, and revision; do not look only at HTTP health. [ConfigMap PropertySource documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
 
-Nếu log hoặc audit không có request cho verb đã bỏ, kết luận phù hợp là **chưa thấy verb được dùng trong kịch bản đã chạy**. Cần thử đầy đủ các giai đoạn liên quan trước khi loại quyền khỏi chính sách vận hành.
+If logs or audit show no request for a removed verb, the proper conclusion is **the verb was not observed in the executed scenario**. Test all relevant lifecycle phases before excluding a permission from operational policy.
 
-## 8. Mở rộng phép thử sang từng resource discovery
+## 8. Extending the Test to Each Discovery Resource
 
-### 8.1. Thiếu GET trên Service
+### 8.1. Missing GET on Services
 
-Giữ các grant khác ở trạng thái đối chứng:
+Keep other grants in their control state:
 
 ```powershell
 Set-LabGrant -Resource services -Verbs @('list','watch')
@@ -715,15 +715,15 @@ Invoke-LabProbe '/api/v1/namespaces/sck-rbac-lab/services/catalog-api'
 Invoke-LabProbe '/api/v1/namespaces/sck-rbac-lab/services'
 ```
 
-Mong đợi probe GET `403`, LIST `200`. Gọi `/services` và `/instances` để xem hai đường ứng dụng có khác nhau không; một thao tác có thể liệt kê được service nhưng lỗi khi cần đọc chi tiết hoặc metadata.
+Expect the GET probe to return `403` and LIST to return `200`. Call `/services` and `/instances` to see if the two application paths behave differently; one operation might list services while failing when reading details or metadata.
 
-Ghi kết quả rồi khôi phục:
+Record results and restore:
 
 ```powershell
 Set-LabGrant -Resource services -Verbs @('get','list','watch')
 ```
 
-### 8.2. Thiếu LIST trên Service
+### 8.2. Missing LIST on Services
 
 ```powershell
 Set-LabGrant -Resource services -Verbs @('get','watch')
@@ -731,11 +731,11 @@ Invoke-LabProbe '/api/v1/namespaces/sck-rbac-lab/services/catalog-api'
 Invoke-LabProbe '/api/v1/namespaces/sck-rbac-lab/services'
 ```
 
-GET có thể trả `200` trong khi LIST trả `403`. Đo `/services`, `/instances`, trạng thái startup mới và log của client. Không kết luận mọi thao tác discovery đều phải hỏng chỉ vì một đường liệt kê hỏng.
+GET may return `200` while LIST returns `403`. Measure `/services`, `/instances`, fresh startup status, and client logs. Do not assume every discovery operation must fail just because one listing path failed.
 
-Khôi phục bằng grant `get,list,watch` trên `services` trước bước sau.
+Restore `get,list,watch` on `services` before the next step.
 
-### 8.3. Thiếu WATCH trên EndpointSlice
+### 8.3. Missing WATCH on EndpointSlices
 
 ```powershell
 Set-LabGrant -Resource endpointslices -Verbs @('get','list')
@@ -743,7 +743,7 @@ Invoke-LabProbe '/apis/discovery.k8s.io/v1/namespaces/sck-rbac-lab/endpointslice
 Invoke-LabProbe '/apis/discovery.k8s.io/v1/namespaces/sck-rbac-lab/endpointslices?watch=1&timeoutSeconds=3'
 ```
 
-Probe LIST phải được phép, WATCH mới bị từ chối. Khởi động lại ứng dụng dưới grant này để đo startup mới; sau đó, nếu ứng dụng hoạt động, scale từ một lên hai replica:
+The LIST probe should be allowed, and only WATCH denied. Restart the application under this grant to test fresh startup; then, if the application runs, scale from one to two replicas:
 
 ```powershell
 kubectl --context kind-sck-lab -n sck-rbac-lab scale deployment/rbac-demo --replicas=2
@@ -751,9 +751,9 @@ kubectl --context kind-sck-lab -n sck-rbac-lab rollout status deployment/rbac-de
 kubectl --context kind-sck-lab -n sck-rbac-lab get endpointslices -l kubernetes.io/service-name=catalog-api -o yaml
 ```
 
-Gọi `/instances` theo thời gian trên từng replica và so với trạng thái EndpointSlice thật. Nếu client truy vấn lại qua LIST/GET, kết quả vẫn có thể cập nhật khi không có WATCH. Nếu tính năng dùng informer/watch, có thể thấy lỗi theo dõi hoặc không cập nhật. Cần log/audit và tên implementation để giải thích; không giả định một cơ chế cho mọi client/release.
+Call `/instances` over time on each replica and compare against actual EndpointSlice state. If the client re-queries via LIST/GET, results may still update without WATCH. If the feature uses an informer/watch, you may see watch errors or stale results. Use logs/audit and the implementation name to explain behavior; do not assume one mechanism across all clients/releases.
 
-Khôi phục WATCH, đưa replica về `1`, restart bản thử và kiểm tra lại bộ đối chứng:
+Restore WATCH, return replicas to `1`, restart the test instance, and re-verify the control set:
 
 ```powershell
 Set-LabGrant -Resource endpointslices -Verbs @('get','list','watch')
@@ -762,62 +762,62 @@ kubectl --context kind-sck-lab -n sck-rbac-lab rollout restart deployment/rbac-d
 kubectl --context kind-sck-lab -n sck-rbac-lab rollout status deployment/rbac-demo --timeout=240s
 ```
 
-### 8.4. Bỏ quyền đọc Pod
+### 8.4. Removing Pod Read Permissions
 
-Để loại riêng grant trên Pod, xóa đúng RoleBinding do lab tạo:
+To isolate removing the Pod grant, delete the lab's corresponding RoleBinding:
 
 ```powershell
 kubectl --context kind-sck-lab -n sck-rbac-lab delete rolebinding lab-pods-reader
 Invoke-LabProbe '/api/v1/namespaces/sck-rbac-lab/pods'
 ```
 
-Nếu không có grant bổ sung, LIST Pod mới trả `403`. Kiểm tra discovery, metadata cần dùng và log. Ứng dụng nhận tên Pod từ Downward API không đồng nghĩa nó cần GET Pod để đọc chính biến env đó.
+Without additional grants, a fresh Pod LIST returns `403`. Check discovery, required metadata, and logs. An application receiving its Pod name from the Downward API does not mean it needs GET Pod permissions just to read that environment variable.
 
-Khi cần khôi phục:
+When restoring:
 
 ```powershell
 Set-LabGrant -Resource pods -Verbs @('get','list','watch')
 ```
 
-Với các resource khác, lặp lại ma trận GET/LIST/WATCH giống ConfigMap nhưng giữ đúng API group và đường dẫn. Muốn thử GET một EndpointSlice, lấy tên slice có thật bằng quyền vận hành, rồi gọi probe tới đúng object. Không dùng một tên giả khiến lỗi `404` bị nhầm với thí nghiệm quyền.
+For other resources, repeat the same GET/LIST/WATCH matrix as ConfigMap while keeping the exact API group and path. To test GET on an EndpointSlice, retrieve a real slice name using operator permissions and point the probe at that exact object. Never use a fake name that makes a `404` error look like part of an authorization test.
 
-## 9. Thử sai API group, namespace và giới hạn theo tên
+## 9. Testing Wrong API Group, Namespace, and Name Restrictions
 
-### 9.1. Resource đúng nhưng API group sai
+### 9.1. Right Resource but Wrong API Group
 
-Dùng quyền vận hành sửa đúng Role của lab:
+Use operator privileges to edit the lab Role:
 
 ```powershell
 kubectl --context kind-sck-lab -n sck-rbac-lab edit role lab-endpointslices-reader
 ```
 
-Trong rule `endpointslices`, tạm đổi `apiGroups: ["discovery.k8s.io"]` thành `apiGroups: [""]`, giữ nguyên verb. Sau đó:
+In the `endpointslices` rule, temporarily change `apiGroups: ["discovery.k8s.io"]` to `apiGroups: [""]`, keeping verbs intact. Then run:
 
 ```powershell
 Invoke-LabProbe '/apis/discovery.k8s.io/v1/namespaces/sck-rbac-lab/endpointslices'
 ```
 
-Nếu không có quyền khác bù vào, request mới trả `403`. API group trong Role là `discovery.k8s.io`, không phải `discovery.k8s.io/v1`; version nằm trong đường API, không nằm trong trường `apiGroups`.
+Without other compensating permissions, the fresh request returns `403`. The API group in a Role is `discovery.k8s.io`, not `discovery.k8s.io/v1`; the version belongs in the API path, not in `apiGroups`.
 
-Khôi phục ngay sau khi ghi nhận:
+Restore immediately after recording:
 
 ```powershell
 Set-LabGrant -Resource endpointslices -Verbs @('get','list','watch')
 ```
 
-Đừng đổi resource thành `*` để làm lỗi biến mất; việc đó xóa mất thông tin cần dùng để sửa rule đúng.
+Do not change `resources` to `*` just to make the error disappear; that erases the information needed to fix the rule properly.
 
-### 9.2. Namespace đích không trùng phạm vi grant
+### 9.2. Target Namespace Outside Grant Scope
 
 ```powershell
 Invoke-LabProbe '/api/v1/namespaces/default/configmaps/rbac-demo'
 ```
 
-Các grant trong `sck-rbac-lab` không cấp quyền đọc object ở `default`. Với đúng bộ quyền lab, mong đợi `403`, bất kể có ConfigMap cùng tên ở namespace đích hay không. Phải có quyền phù hợp trước mới dùng được kết quả `404` để diễn giải việc object không tồn tại.
+Grants in `sck-rbac-lab` do not permit reading objects in `default`. With the proper lab permission set, expect `403`, regardless of whether a same-named ConfigMap exists in the target namespace. Appropriate permissions are required before a `404` can be interpreted as the object not existing.
 
-Phân biệt namespace của RoleBinding với namespace trong subject ServiceAccount. Một RoleBinding ở namespace B có thể cố ý tham chiếu ServiceAccount ở namespace A để cấp quyền tại B. `subjects[].namespace` xác định danh tính ServiceAccount; nó không chuyển phạm vi resource được cấp quyền sang A.
+Distinguish the RoleBinding's namespace from the namespace inside the ServiceAccount subject. A RoleBinding in namespace B may intentionally reference a ServiceAccount in namespace A to grant permissions inside B. `subjects[].namespace` identifies the ServiceAccount; it does not shift the granted resource scope to A.
 
-Nếu tên/namespace subject bị gõ sai, Role và RoleBinding vẫn có thể tồn tại nhưng ứng dụng đúng danh tính không được grant. Xem lại cả ba object thay vì chỉ nhìn tên Role:
+If a subject name or namespace is misspelled, the Role and RoleBinding can still exist while the intended application identity receives no grant. Inspect all three objects rather than only checking the Role name:
 
 ```powershell
 kubectl --context kind-sck-lab -n sck-rbac-lab get serviceaccount rbac-demo -o yaml
@@ -825,9 +825,9 @@ kubectl --context kind-sck-lab -n sck-rbac-lab get role lab-configmaps-reader -o
 kubectl --context kind-sck-lab -n sck-rbac-lab get rolebinding lab-configmaps-reader -o yaml
 ```
 
-### 9.3. `resourceNames` không phải bộ lọc tự động của client
+### 9.3. `resourceNames` Is Not Automatic Client-Side Filtering
 
-Giới hạn lại ConfigMap theo tên, nhưng lần này cho cả ba verb:
+Restrict ConfigMaps by name again, this time across all three verbs:
 
 ```powershell
 Set-LabGrant -Resource configmaps -Verbs @('get','list','watch') -ResourceNames @('rbac-demo')
@@ -836,34 +836,34 @@ Invoke-LabProbe '/api/v1/namespaces/sck-rbac-lab/configmaps?fieldSelector=metada
 Invoke-LabProbe '/api/v1/namespaces/sck-rbac-lab/configmaps?watch=1&timeoutSeconds=3&fieldSelector=metadata.name%3Drbac-demo'
 ```
 
-Với rule này và không có grant khác:
+With this rule and no other grants:
 
-| Request | Kết quả mong đợi |
+| Request | Expected Result |
 | --- | --- |
-| LIST không có selector theo tên | `403` |
-| LIST có `metadata.name=rbac-demo` | `200` |
-| WATCH mới có selector theo tên khớp grant | `200` |
+| LIST without name selector | `403` |
+| LIST with `metadata.name=rbac-demo` | `200` |
+| New WATCH with name selector matching grant | `200` |
 
-Khi giới hạn LIST/WATCH bằng `resourceNames`, client phải gửi field selector theo `metadata.name` phù hợp. Kubernetes không tự lọc một yêu cầu LIST rộng thành phần dữ liệu được phép. [Tài liệu giới hạn RBAC theo tên resource](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-resources).
+When restricting LIST/WATCH with `resourceNames`, the client must send a matching `metadata.name` field selector. Kubernetes does not automatically filter a broad LIST request down to allowed items. [RBAC documentation on referring to resources by name](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-resources).
 
-Label selector của ứng dụng cũng không thay cho yêu cầu này. Nếu SDK LIST cả namespace rồi lọc trong tiến trình, cần đổi cách truy cập, kiến trúc phân phối cấu hình hoặc phạm vi namespace; chỉ thêm `resourceNames` vào Role có thể làm chức năng ngừng hoạt động.
+Application label selectors also do not satisfy this requirement. If an SDK LISTs the entire namespace and filters in-process, you must change the access pattern, config distribution architecture, or namespace scoping; merely adding `resourceNames` to the Role can break the feature.
 
-Khôi phục bộ quyền đối chứng trước khi tiếp tục:
+Restore the control permission set before continuing:
 
 ```powershell
 Set-LabGrant -Resource configmaps -Verbs @('get','list','watch')
 ```
 
-## 10. Kiểm tra Secret mà không lộ dữ liệu
+## 10. Testing Secrets Without Exposing Data
 
-Phần mở rộng này chỉ dùng Secret giả, không thay cấu hình Spring của ứng dụng mẫu. Tạo bằng quyền vận hành:
+This extension uses only a dummy Secret and does not change the sample application's Spring configuration. Create with operator privileges:
 
 ```powershell
 kubectl --context kind-sck-lab -n sck-rbac-lab create secret generic lab-only-secret --from-literal=token=not-a-real-secret --dry-run=client -o yaml | kubectl --context kind-sck-lab -n sck-rbac-lab apply -f -
 Invoke-LabProbe '/api/v1/namespaces/sck-rbac-lab/secrets/lab-only-secret'
 ```
 
-Chưa cấp quyền Secret thì mong đợi `403`. Cấp quyền GET đúng object giả:
+Before granting Secret permissions, expect `403`. Grant GET for that exact dummy object:
 
 ```powershell
 Set-LabGrant -Resource secrets -Verbs @('get') -ResourceNames @('lab-only-secret')
@@ -871,9 +871,9 @@ Invoke-LabProbe '/api/v1/namespaces/sck-rbac-lab/secrets/lab-only-secret'
 Invoke-LabProbe '/api/v1/namespaces/sck-rbac-lab/secrets'
 ```
 
-GET đúng Secret được phép, LIST vẫn bị từ chối. Script chỉ in status và số byte khi thành công, không in nội dung Secret. LIST Secret không phải một quyền chỉ đọc tên an toàn; response có thể chứa dữ liệu Secret nên chỉ cấp khi thật sự cần.
+GET on that specific Secret is allowed, while LIST remains denied. The script prints only HTTP status and byte count on success, never the Secret payload. LIST Secrets is not a harmless name-only permission; the response can include Secret data, so grant it only when genuinely required.
 
-Kết thúc phần mở rộng bằng việc bỏ đúng grant Secret của lab:
+End the extension by removing the lab's Secret grant:
 
 ```powershell
 kubectl --context kind-sck-lab -n sck-rbac-lab delete rolebinding lab-secrets-reader
@@ -881,135 +881,135 @@ kubectl --context kind-sck-lab -n sck-rbac-lab delete role lab-secrets-reader
 kubectl --context kind-sck-lab -n sck-rbac-lab delete secret lab-only-secret
 ```
 
-Nếu ứng dụng thật nhận Secret qua volume hoặc env, việc kubelet phân phối dữ liệu không chứng minh ứng dụng cần quyền đọc Secret API. Đánh giá đúng đường phân phối và vòng đời cập nhật, tránh cấp API quyền vì chỉ thấy một `secretKeyRef` trong Deployment.
+If a real application receives Secrets via volumes or env, kubelet delivering that data does not mean the application needs Secret API read permissions. Evaluate the delivery path and update lifecycle properly, avoiding API grants merely because you see a `secretKeyRef` in a Deployment.
 
-## 11. Dùng `kubectl auth can-i` đúng vai trò
+## 11. Using `kubectl auth can-i` in Its Proper Role
 
-`can-i` giúp kiểm tra một quyết định phân quyền, nhưng không thay request thực về TLS, token, mạng và hành vi SDK.
+`can-i` tests an authorization decision, but does not replace real requests covering TLS, tokens, networking, and SDK behavior.
 
-Ví dụ với đầy đủ group ServiceAccount khi người vận hành được phép impersonate user và các group tương ứng:
+Example including ServiceAccount groups when the operator is permitted to impersonate the user and corresponding groups:
 
 ```powershell
 kubectl --context kind-sck-lab auth can-i list configmaps --as=system:serviceaccount:sck-rbac-lab:rbac-demo --as-group=system:serviceaccounts --as-group=system:serviceaccounts:sck-rbac-lab --as-group=system:authenticated -n sck-rbac-lab
 ```
 
-Nếu chỉ dùng `--as`, cần lưu ý các quyền cấp qua group có thể không được mô phỏng đầy đủ theo cách đang impersonate. Trong bài, probe dùng token thật trong Pod là bằng chứng trực tiếp cho danh tính runtime.
+If using `--as` alone, note that permissions granted through groups may not be fully simulated depending on how impersonation is invoked. In this lesson, the probe using the real token inside the Pod is direct evidence for the runtime identity.
 
-Các trường hợp không nên nhầm:
+Cases not to confuse:
 
-| Hiện tượng | Ý nghĩa cần kiểm tra |
+| Symptom | Meaning to Check |
 | --- | --- |
-| `can-i` dưới kubeconfig quản trị trả `yes` | Chỉ nói về người quản trị nếu chưa impersonate đúng chủ thể |
-| Lỗi không được impersonate user/group | Quyền của người làm phép thử, chưa phải kết quả của ServiceAccount đích |
-| `kubectl exec` bị Forbidden | Quyền của người vận hành trên subresource liên quan, không phải ConfigMap grant của ứng dụng |
-| `kubectl logs` bị Forbidden | Quyền đọc log của người vận hành; xem riêng `pods/log` |
-| HTTP Actuator trả `401/403` | Chính sách HTTP của ứng dụng; không tự đồng nghĩa Kubernetes API RBAC bị thiếu |
+| `can-i` under admin kubeconfig returns `yes` | Reflects only the administrator unless impersonating the exact subject |
+| Error saying user/group cannot be impersonated | Tester's own permission, not a result for the target ServiceAccount |
+| `kubectl exec` returns Forbidden | Operator's permission on the relevant subresource, not the application's ConfigMap grant |
+| `kubectl logs` returns Forbidden | Operator's log-reading permission; check `pods/log` separately |
+| HTTP Actuator returns `401/403` | Application's HTTP security policy; does not automatically imply missing Kubernetes API RBAC |
 
-Nếu có quyền đọc audit, lọc theo username ServiceAccount và thời gian phép thử. Các trường hữu ích gồm verb, request URI, objectRef, namespace và response status. Không cần log body Secret hoặc Authorization header để tìm một quyền bị thiếu. [Tài liệu Kubernetes Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/).
+If you have audit log access, filter by the ServiceAccount username and test timestamp. Useful fields include verb, request URI, objectRef, namespace, and response status. There is no need to log Secret bodies or Authorization headers to find a missing permission. [Kubernetes Auditing documentation](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/).
 
-## 12. Loại trừ cache, phiên watch cũ và quyền cộng dồn
+## 12. Ruling Out Caches, Stale Watch Streams, and Additive Permissions
 
 ```mermaid
 flowchart TD
-    A[Bỏ một quyền] --> B[Đọc lại Role và RoleBinding]
-    B --> C[Gửi request mới bằng token của Pod]
-    C --> D{Request thật sự bị từ chối?}
-    D -->|Không| E[Kiểm tra grant khác, subject, group và thời điểm áp dụng]
-    D -->|Có| F[Quan sát tiến trình đang chạy]
-    F --> G[Khởi động tiến trình mới nếu đo startup hoặc cache]
-    G --> H[Tạo thay đổi dữ liệu hoặc endpoint nếu đo cập nhật]
-    H --> I[Ghi bằng chứng và khôi phục quyền]
+    A[Remove a permission] --> B[Re-read Role and RoleBinding]
+    B --> C[Send new request using Pod token]
+    C --> D{Is request actually denied?}
+    D -->|No| E[Check other grants, subject, groups, and propagation timing]
+    D -->|Yes| F[Observe running process]
+    F --> G[Start a new process if measuring startup or cache]
+    G --> H[Modify data or endpoints if measuring updates]
+    H --> I[Record evidence and restore permission]
 ```
 
-### 12.1. Thu hồi quyền không xóa dữ liệu đã đọc
+### 12.1. Revoking Permissions Does Not Erase Already-Read Data
 
-Ứng dụng có thể tiếp tục trả revision cũ từ bean hoặc cache sau khi quyền API bị bỏ. Điều đó không chứng minh quyền đã còn hiệu lực, cũng không chứng minh ứng dụng có thể đọc revision tiếp theo.
+An application can continue returning an old revision from beans or caches after an API permission is removed. That does not prove the permission is still active, nor that the application can read the next revision.
 
-Để phân biệt, xác nhận probe mới bị từ chối rồi thử startup mới hoặc một đường đọc mới. Nếu cần kiểm tra cập nhật, tạo thay đổi có revision rõ ràng. Đừng thêm quyền để sửa một bean giữ snapshot khi nguồn dữ liệu đã được đọc thành công.
+To distinguish, confirm a fresh probe is denied and then test a new startup or a new read path. To test updates, introduce a change with a distinct revision. Never add permissions to fix a bean holding a snapshot when the data source was already read successfully.
 
-### 12.2. Kết nối watch đã mở là biến số riêng
+### 12.2. Already-Open Watch Connections Are a Separate Variable
 
-Không giả định đổi Role sẽ lập tức đóng mọi stream watch đã được chấp nhận. Đo watch mới và, khi cần, khởi động lại watcher/client để kiểm tra từ đầu. Với tính năng phục hồi sau gián đoạn, phải thử cả đường nối lại; một stream đang hoạt động chưa chứng minh quyền đủ cho lần LIST/WATCH tiếp theo.
+Do not assume modifying a Role immediately terminates all already-accepted watch streams. Test a new watch and, when necessary, restart the watcher/client to test from scratch. For features recovering from disruption, also test the reconnect path; a currently open stream does not prove permissions suffice for the next LIST/WATCH.
 
-Thiết kế bài thử theo trạng thái cuối và thời gian hội tụ, không yêu cầu nhận đúng một callback cho mỗi chỉnh sửa nếu tính năng chỉ bảo đảm hội tụ. [Cơ chế watch trong Kubernetes API](https://kubernetes.io/docs/reference/using-api/api-concepts/).
+Design tests around end state and convergence time rather than requiring exactly one callback per edit when a feature only guarantees eventual convergence. [Watch mechanisms in the Kubernetes API](https://kubernetes.io/docs/reference/using-api/api-concepts/).
 
-### 12.3. Mỗi ca chỉ thay một yếu tố
+### 12.3. Change Only One Factor per Case
 
-Không cùng lúc bỏ LIST, đổi namespace, đổi client và tắt token mount. Khi đó một lỗi `403` hoặc startup thất bại không còn giúp xác định nguyên nhân.
+Do not simultaneously remove LIST, switch namespaces, swap clients, and disable token mounting. A `403` or startup failure will no longer isolate the root cause.
 
-Giữ một bảng đối chứng có thể khôi phục và chụp log theo thời điểm. Nếu một ca làm ứng dụng không khởi động, phục hồi quyền trước, chờ baseline hoạt động lại rồi mới chạy ca khác.
+Keep a restorable control table and capture timestamped logs. If a test stops the application from starting, restore permissions first and wait for the baseline to recover before running another case.
 
-## 13. Liên hệ với Configuration Watcher và LoadBalancer
+## 13. Relation to Configuration Watcher and LoadBalancer
 
-Configuration Watcher là thành phần riêng. Nó có danh tính và nhu cầu đọc/theo dõi resource riêng; ứng dụng nhận refresh có thể dùng danh tính khác để đọc lại cấu hình. Cần thử thiếu quyền trên đúng ServiceAccount của thành phần đang gửi request. [Tài liệu Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
+Configuration Watcher is a separate component. It has its own identity and resource read/watch needs; applications receiving refresh calls may use a different identity to re-read configuration. Test missing permissions on the exact ServiceAccount of the component actually sending the API requests. [Configuration Watcher documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
 
-| Đường hoạt động | Quyền hoặc ranh giới cần xem |
+| Execution Path | Permission or Boundary to Inspect |
 | --- | --- |
-| Ứng dụng đọc ConfigMap qua API | Request thật của client cấu hình ở startup/refresh |
-| Watcher theo dõi thay đổi | LIST/WATCH theo resource và namespace được theo dõi |
-| Watcher tìm ứng dụng đích | Resource discovery và phạm vi namespace tương ứng |
-| Watcher gọi HTTP refresh | Mạng và phân quyền HTTP của ứng dụng, tách với Kubernetes RBAC |
-| Spring Cloud LoadBalancer dùng discovery | Quyền của đường discovery đang được chọn |
-| Gọi DNS Service thông thường | Không tự cần quyền đọc Service qua Kubernetes API chỉ để phân giải DNS/gửi HTTP |
+| Application reads ConfigMaps via API | Actual requests from config client at startup/refresh |
+| Watcher monitors changes | LIST/WATCH on watched resources and namespaces |
+| Watcher locates target apps | Discovery resources and corresponding namespace scope |
+| Watcher calls HTTP refresh | Networking and application HTTP auth, separate from Kubernetes RBAC |
+| Spring Cloud LoadBalancer uses discovery | Permissions of whichever discovery path is selected |
+| Calling standard Service DNS | Does not by itself require Kubernetes API Service read permissions just for DNS/HTTP |
 
-Nếu chỉ dùng cấu hình khi khởi động rồi rollout, có thể không cần quyền watch ConfigMap của ứng dụng. Nếu chuyển sang một client informer hoặc thêm Watcher, bộ quyền có thể thay đổi. Đánh giá lại khi đổi tính năng hoặc version, không dùng bộ tối thiểu đo từ một luồng khác.
+If you only load configuration at startup and update via rollout, the application may not need watch permissions on ConfigMaps. If you switch to an informer-based client or add Watcher, required permissions can change. Re-evaluate whenever changing features or versions instead of reusing a minimal set measured on a different flow.
 
-Tài liệu bảo mật của Spring Cloud Kubernetes liệt kê nhóm resource thường liên quan discovery và config. Hãy dùng đó để lập giả thuyết thử, rồi rút gọn theo tính năng và request đã quan sát, thay vì cấp toàn bộ nhóm resource cho mọi ứng dụng. [Tài liệu bảo mật Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/security-service-accounts.html).
+Spring Cloud Kubernetes security documentation lists resource groups commonly involved in discovery and config. Use that to form test hypotheses, then narrow down based on enabled features and observed requests rather than granting the entire group to every application. [Spring Cloud Kubernetes security documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/security-service-accounts.html).
 
-## 14. Phân loại lỗi trước khi sửa Role
+## 14. Classifying Errors Before Editing a Role
 
-| Bằng chứng | Hướng điều tra |
+| Evidence | Investigation Direction |
 | --- | --- |
-| HTTP `403`, đúng username, message `cannot list/watch/get` | Verb/resource/group/namespace/name và các binding |
-| HTTP `401` | Token, audience, hết hạn hoặc đường xác thực |
-| HTTP `403` nhưng user là anonymous hoặc user khác | Danh tính gửi request không đúng giả định |
-| HTTP `404` sau khi đã xác nhận quyền | Resource/name/API path, version hoặc object đã bị thay |
-| `http=000`, curl exit `6` | Phân giải DNS |
-| Curl exit `60` | Kiểm tra CA/chứng chỉ/hostname |
-| Curl exit `28` | Timeout/kết nối hoặc deadline watch, chưa phải bằng chứng RBAC |
-| Spring endpoint trả `500` | Xem lỗi Kubernetes trong log; mã HTTP bên ngoài không phải mã API server |
-| Pod `Ready`, config/discovery cũ | Probe chưa đo nghiệp vụ, cache hoặc bean vẫn giữ snapshot |
-| Kết quả không đổi sau khi sửa Role | Request cũ, binding khác, sai chủ thể hoặc chưa quan sát quyết định mới |
+| HTTP `403`, right username, message `cannot list/watch/get` | Verb/resource/group/namespace/name and active bindings |
+| HTTP `401` | Token, audience, expiration, or authentication path |
+| HTTP `403` but user is anonymous or another user | Request-sending identity does not match assumption |
+| HTTP `404` after confirming permissions | Resource/name/API path, version, or object was replaced |
+| `http=000`, curl exit `6` | DNS resolution |
+| Curl exit `60` | Check CA/certificate/hostname |
+| Curl exit `28` | Timeout/connection or watch deadline, not yet RBAC evidence |
+| Spring endpoint returns `500` | Check Kubernetes errors in logs; external HTTP code is not the API server code |
+| Pod `Ready`, stale config/discovery | Probe does not test business flow; cache or bean still holds snapshot |
+| Result unchanged after editing Role | Stale request, another binding, wrong subject, or new decision not yet observed |
 
-Tăng retry không làm một quyền bị thiếu trở thành được phép. Bỏ kiểm tra TLS cũng không sửa lỗi phân quyền. Đọc bằng chứng ở đúng lớp rồi thay một rule có mục tiêu.
+Increasing retries does not make a missing permission allowed. Disabling TLS checks does not fix authorization errors. Read evidence at the right layer and make a targeted rule change.
 
-## 15. Kết luận bộ quyền tối thiểu từ dữ liệu thử
+## 15. Concluding the Minimal Permission Set from Test Data
 
-Với mỗi tính năng đang giữ, ghi rõ phạm vi bằng chứng:
+For each retained feature, document the exact scope of evidence:
 
-| Hạng mục | Nội dung cần ghi |
+| Item | Information to Record |
 | --- | --- |
-| Bộ phiên bản | Boot, Cloud BOM, Spring Cloud Kubernetes, họ client, cluster |
-| Cấu hình tính năng | Config Data, namespace, profile, Endpoints/EndpointSlice, watcher/reload nếu có |
-| Chủ thể | ServiceAccount đầy đủ và Pod thực sự dùng nó |
-| Bộ quyền đối chứng | Role/RoleBinding đã đọc lại và các grant bổ sung đã loại trừ |
-| Ca bị thiếu | Chỉ một verb/resource hoặc một điều kiện scope thay đổi |
-| Request kiểm chứng | Method, path, status, verb mà API server báo |
-| Tác động ứng dụng | Startup, config revision, service/instance, cập nhật hoặc phục hồi |
-| Khôi phục | Quyền được phục hồi và baseline chạy lại thành công |
-| Quyền giữ lại | Lý do cụ thể cùng giai đoạn vòng đời cần dùng |
-| Giới hạn | Tính năng chưa thử, credential rotation, reconnect hoặc phiên bản khác |
+| Version matrix | Boot, Cloud BOM, Spring Cloud Kubernetes, client family, cluster |
+| Feature configuration | Config Data, namespace, profiles, Endpoints/EndpointSlices, watcher/reload if any |
+| Subject | Full ServiceAccount and Pods actually using it |
+| Control permission set | Re-read Role/RoleBindings and excluded additional grants |
+| Missing-permission case | Single changed verb/resource or scope condition |
+| Verification request | Method, path, status, verb reported by API server |
+| Application impact | Startup, config revision, services/instances, updates, or recovery |
+| Restoration | Permission restored and baseline verified running again |
+| Retained permissions | Specific reason along with lifecycle phase requiring them |
+| Limitations | Untested features, credential rotation, reconnects, or other versions |
 
-Mẫu một dòng kết quả, cần điền bằng số liệu thực:
+Single-row result template to populate with real measurements:
 
 ```text
 CA=CM_NO_LIST
 SUBJECT=system:serviceaccount:sck-rbac-lab:rbac-demo
 CHANGE=configmaps: get,list,watch -> get,watch
 PROBE=list configmaps -> 403
-SPRING_STARTUP=<kết quả quan sát>
-API_EVIDENCE=<verb, path, thời điểm/log>
-RESTORE=<kết quả sau phục hồi>
-DECISION=<giữ hoặc bỏ quyền, với phạm vi giải thích>
+SPRING_STARTUP=<observed result>
+API_EVIDENCE=<verb, path, timestamp/logs>
+RESTORE=<result after restore>
+DECISION=<keep or drop permission, with scope explanation>
 ```
 
-Chỉ gọi bộ quyền là tối thiểu **cho hợp đồng đã kiểm chứng** khi từng quyền giữ lại có lý do, những quyền bỏ đi đã được thử qua các giai đoạn cần thiết, và không có grant khác che kết quả. Nếu không thể bỏ một quyền mà SDK cần, cân nhắc giảm tính năng, đổi cách nạp cấu hình hoặc tách namespace/danh tính để giảm phạm vi truy cập.
+Only call a permission set minimal **for the verified contract** when every retained permission has a documented reason, removed permissions were tested across the required phases, and no other grants masked the results. If a permission required by the SDK cannot be removed, consider reducing features, switching config delivery mechanisms, or isolating namespaces/identities to narrow access scope.
 
-Không cấp quyền ghi `create`, `update`, `patch`, `delete` chỉ vì application có discovery hoặc ConfigMap đọc. Quyền tạo Service/Deployment thuộc quá trình triển khai trong lab, không tự thuộc workload runtime.
+Do not grant write verbs `create`, `update`, `patch`, `delete` merely because an application uses discovery or ConfigMap reads. Permissions to create Services/Deployments belong to deployment workflows in the lab, not automatically to the runtime workload.
 
-## 16. Khôi phục và dọn lab
+## 16. Restoring and Cleaning Up the Lab
 
-Trước khi kết thúc, phục hồi bộ đối chứng nếu còn cần giữ môi trường để học tiếp:
+Before finishing, restore the control set if keeping the environment for further study:
 
 ```powershell
 Set-LabGrant -Resource configmaps -Verbs @('get','list','watch')
@@ -1020,9 +1020,9 @@ kubectl --context kind-sck-lab -n sck-rbac-lab rollout restart deployment/rbac-d
 kubectl --context kind-sck-lab -n sck-rbac-lab rollout status deployment/rbac-demo --timeout=240s
 ```
 
-Bộ đối chứng chỉ dùng để xác nhận môi trường đã phục hồi; chính sách tối thiểu được chọn cho một ứng dụng thật phải xuất phát từ báo cáo phép thử, không mặc định giữ cả bộ này.
+The control set only verifies the environment recovered; the minimal policy chosen for a real application must come from your test report rather than keeping the entire control set by default.
 
-Khi đã lưu bằng chứng và không cần môi trường nữa, dừng port-forward, kiểm tra đúng namespace rồi xóa:
+Once evidence is saved and the environment is no longer needed, stop port-forwards, verify the exact namespace, and delete it:
 
 ```powershell
 kubectl --context kind-sck-lab get namespace sck-rbac-lab
@@ -1030,4 +1030,4 @@ kubectl --context kind-sck-lab -n sck-rbac-lab get deployments,pods,roles,rolebi
 kubectl --context kind-sck-lab delete namespace sck-rbac-lab
 ```
 
-Lệnh cuối xóa tài nguyên trong namespace lab. Chỉ thực hiện với môi trường riêng của bài; không xóa Role/ClusterRoleBinding dùng chung để làm một phép đo trở nên thuận tiện.
+The final command deletes resources in the lab namespace. Run it only against a dedicated lab environment; never delete shared Roles/ClusterRoleBindings just to make a measurement convenient.

@@ -1,110 +1,110 @@
-# Thiết kế so sánh theo cùng một tập tình huống
+# Designing Comparisons on the Same Set of Scenarios
 
-> **Chương:** So sánh thí nghiệm
+> **Chapter:** Experiment Comparison
 >
-> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — đánh giá chất lượng ứng dụng Spring AI theo tập dữ liệu, relevance, fact checking, các luồng RAG/tool calling; kết hợp metrics, traces, chi phí và độ trễ để phát hiện suy giảm chất lượng giữa các phiên bản prompt, model, pipeline.
+> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — evaluate Spring AI application quality across datasets, relevance, fact checking, and RAG/tool calling flows; combine metrics, traces, cost, and latency to detect quality regressions across prompt, model, and pipeline versions.
 >
-> **Bối cảnh công nghệ:** Java 21, Spring Boot 4.2.x và Spring AI 2.1.x. Mọi số liệu ví dụ dưới đây là giả lập để minh họa phương pháp, không phải kết quả benchmark thực nghiệm.
+> **Technology context:** Java 21, Spring Boot 4.2.x, and Spring AI 2.1.x. All example numbers below are simulated to illustrate the methodology, not empirical benchmark results.
 
-## 1. Vì sao phải so sánh trên cùng tập tình huống?
+## 1. Why compare on the same set of scenarios?
 
-Giả sử một trợ lý RAG báo cáo:
+Suppose a RAG assistant reports:
 
-- Bản A: **86% PASS**.
-- Bản B: **91% PASS**.
+- Version A: **86% PASS**.
+- Version B: **91% PASS**.
 
-Hai con số này **chưa chứng minh B tốt hơn**. Có thể A chạy 100 câu khó, B chỉ chạy 80 câu dễ. A dùng tập tài liệu cũ, B dùng tập mới. Judge của hai bản có thể đã đổi model hoặc rubric. Thậm chí B có thể sửa được nhiều câu nhưng làm hỏng những câu trước đây A trả đúng.
+These two numbers **do not prove B is better**. A might have run on 100 hard questions while B ran on 80 easy ones. A might have used an old document corpus while B used a new one. The judge for the two versions might have changed model or rubric. B might even fix many questions while breaking questions that A previously answered correctly.
 
-Muốn so sánh công bằng, cần thực thi A và B trên **cùng dataset và cùng các case ID**, định nghĩa kết quả giống nhau, rồi đối chiếu **từng cặp case**. Phương pháp này gọi là *paired comparison*.
+To compare fairly, you must execute A and B on **the same dataset and the same case IDs**, use identical outcome definitions, and compare **case-by-case pairs**. This method is called *paired comparison*.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Đăng ký trước giả thuyết, biến thay đổi, primary metric và guardrails.
-2. Tạo dataset được version hóa và ghép kết quả A/B theo `case_id`, không phụ thuộc thứ tự chạy.
-3. Chọn đúng **frozen-context** hay **end-to-end comparison** khi đánh giá prompt, model, retriever hoặc pipeline RAG.
-4. Tách quality `PASS/FAIL` khỏi lỗi generator, judge, tool và tình huống không đủ context.
-5. Tính bảng bốn ô **both pass / A-only / B-only / both fail**, mức cải thiện theo *điểm phần trăm* và paired coverage.
-6. So sánh retrieval, tool assertions, latency, token, chi phí và traces trên cùng định nghĩa chỉ số.
-7. Đưa ra quyết định phát hành với đánh giá độ bất định, nguy cơ lệch judge và quality gate minh bạch.
+1. Pre-register the hypothesis, independent variable, primary metric, and guardrails.
+2. Create versioned datasets and join A/B results by `case_id`, independent of execution order.
+3. Choose appropriately between **frozen-context** and **end-to-end comparison** when evaluating prompts, models, retrievers, or RAG pipelines.
+4. Separate quality `PASS/FAIL` from generator, judge, and tool errors as well as insufficient-context scenarios.
+5. Compute the four-cell table **both pass / A-only / B-only / both fail**, improvement in *percentage points*, and paired coverage.
+6. Compare retrieval, tool assertions, latency, tokens, cost, and traces under the same metric definitions.
+7. Make release decisions with uncertainty assessment, judge-bias risk awareness, and transparent quality gates.
 
-## 2. Nguyên tắc paired comparison
+## 2. Principles of paired comparison
 
-Một **case** là đơn vị tình huống có ID ổn định, câu hỏi, dữ liệu nguồn và nhãn chuẩn. Một **arm** là biến thể của hệ thống: A (baseline) hoặc B (candidate). Một **run** là lần chạy một arm trên một dataset đã chốt.
+A **case** is a scenario unit with a stable ID, question, source data, and reference labels. An **arm** is a system variant: A (baseline) or B (candidate). A **run** is one execution of an arm on a locked dataset.
 
-Điều kiện tối thiểu:
+Minimum requirement:
 
 \[
 \operatorname{CaseIds}(A)=\operatorname{CaseIds}(B)
 \]
 
-Không chỉ cần **số lượng** bằng nhau mà phải là **chính những ID ấy**, cùng phiên bản nội dung câu hỏi, nhãn chuẩn và split.
+Not only must the **counts** be equal, they must be **the exact same IDs**, with the same version of question text, reference labels, and split.
 
-| Câu hỏi kiểm tra | Thiết kế đúng |
+| Verification question | Proper design |
 |---|---|
-| Hai arm có cùng câu hỏi? | Khóa dataset revision/digest; so tập `case_id` |
-| Hai arm có cùng kỳ vọng chất lượng? | Khóa labels, rubric, judge, scoring policy |
-| Có chủ đích thay gì? | Khai báo trong experiment plan và đối chiếu manifest diff |
-| RAG sử dụng bằng chứng nào? | Lưu context *thực sự* cấp vào generator mỗi arm |
-| Tool có được gọi đúng? | So tool name/typed arguments bằng assertion xác định |
-| Có case lỗi kỹ thuật? | Công bố `GENERATION_ERROR`, `EVALUATION_ERROR` và coverage |
-| Có thể kiểm tra sự khác biệt? | Ghi answer, snapshot, model/prompt versions và telemetry references |
+| Do both arms have the same questions? | Lock dataset revision/digest; compare the `case_id` sets |
+| Do both arms share the same quality expectations? | Lock labels, rubric, judge, scoring policy |
+| What was intentionally changed? | Declare in the experiment plan and verify via manifest diff |
+| What evidence did RAG use? | Store the context *actually* supplied to the generator per arm |
+| Were tools called properly? | Check tool name/typed arguments with deterministic assertions |
+| Were there technical errors? | Report `GENERATION_ERROR`, `EVALUATION_ERROR`, and coverage |
+| Can differences be audited? | Record answers, snapshots, model/prompt versions, and telemetry references |
 
-**Cùng dataset là điều kiện cần nhưng chưa đủ.** Hai arm đều chạy đủ 120 case nhưng được chấm bằng rubric khác nhau thì tỷ lệ PASS không cùng ý nghĩa.
+**Having the same dataset is necessary but not sufficient.** If both arms run all 120 cases but are scored with different rubrics, their PASS rates do not share the same meaning.
 
-## 3. Xác định câu hỏi nghiên cứu trước khi chạy
+## 3. Defining the research question before running
 
-Công thức lập giả thuyết:
+Hypothesis formulation pattern:
 
-> Thay đổi **X** trong pipeline Spring AI sẽ cải thiện **Y** trên dataset **D** và không vi phạm các giới hạn **Z** về độ trễ, lỗi kỹ thuật, chi phí hoặc an toàn.
+> Changing **X** in the Spring AI pipeline will improve **Y** on dataset **D** without violating limits **Z** on latency, technical errors, cost, or safety.
 
-Ví dụ:
+Example:
 
-> Thay system prompt từ `answer-v3` sang `answer-v4` sẽ làm tăng **fact-check pass rate** trên `vi-rag-regression-v5`, trong khi **relevance** không suy giảm quá 1 điểm phần trăm và **p95 generator latency** không tăng quá 20%.
+> Changing the system prompt from `answer-v3` to `answer-v4` will increase the **fact-check pass rate** on `vi-rag-regression-v5`, while **relevance** does not regress by more than 1 percentage point and **p95 generator latency** does not increase by more than 20%.
 
-### Biến thay đổi và biến cần giữ cố định
+### Independent variables and variables to hold fixed
 
-| Mục tiêu | Biến chủ đích | Giữ cố định khi có thể |
+| Goal | Intentional variable | Hold fixed when possible |
 |---|---|---|
-| So system prompt | Prompt revision | Dataset, model, context, judge/rubric, options |
-| So generator model | Model ID/deployment | Prompt, dataset, context, judge/rubric |
-| So reranker | Reranker algorithm/model | Corpus/index, ground truth, generator và judge |
-| So top-k | Retrieval top-k | Dataset, corpus/index, embedding và scoring policy |
-| So embedding | Embedding model + rebuilt index | Dataset, corpus, retrieval metric definition |
-| So tool schema | Tool contract/selection | Case IDs, sandbox fixture và tiêu chí tool correctness |
-| So judge | Judge model | **Recorded answers/context**, rubric và human labels |
-| So toàn pipeline | Bundle prompt + retriever + model | Dataset và evaluation policy; **không suy diễn nguyên nhân riêng** |
+| Compare system prompts | Prompt revision | Dataset, model, context, judge/rubric, options |
+| Compare generator models | Model ID/deployment | Prompt, dataset, context, judge/rubric |
+| Compare rerankers | Reranker algorithm/model | Corpus/index, ground truth, generator, and judge |
+| Compare top-k | Retrieval top-k | Dataset, corpus/index, embedding, and scoring policy |
+| Compare embeddings | Embedding model + rebuilt index | Dataset, corpus, retrieval metric definition |
+| Compare tool schemas | Tool contract/selection | Case IDs, sandbox fixture, and tool correctness criteria |
+| Compare judges | Judge model | **Recorded answers/context**, rubric, and human labels |
+| Compare full pipelines | Bundle of prompt + retriever + model | Dataset and evaluation policy; **do not attribute effects to a single component** |
 
-Một thử nghiệm có thể thay nhiều thành phần nếu mục tiêu là đánh giá **hệ thống B trọn gói**. Khi đó chỉ có thể kết luận “B có kết quả khác A trên tập này”, không thể tự quy hiệu quả cho riêng prompt hay model.
+An experiment may change multiple components if the goal is to evaluate **system B as a whole**. In that case, you can only conclude that "B performs differently from A on this set," and cannot attribute the effect solely to the prompt or the model.
 
-## 4. Sơ đồ thực nghiệm hai nhánh
+## 4. Two-arm experimental diagram
 
 ~~~mermaid
 flowchart TD
-  D["Dataset D bất biến: case IDs + labels"] --> A["Baseline A"]
+  D["Immutable Dataset D: case IDs + labels"] --> A["Baseline A"]
   D --> B["Candidate B"]
   A --> SA["Execution snapshot A"]
   B --> SB["Execution snapshot B"]
-  SA --> JA["Evaluator E cố định"]
-  SB --> JB["Evaluator E cố định"]
+  SA --> JA["Fixed Evaluator E"]
+  SB --> JB["Fixed Evaluator E"]
   JA --> OA["Case outcomes A"]
   JB --> OB["Case outcomes B"]
-  OA --> P["Join theo case_id"]
+  OA --> P["Join by case_id"]
   OB --> P
   P --> M["Paired quality + coverage + errors"]
   M --> R["Metrics / traces / token / cost"]
-  R --> G["Quality gate + review + quyết định"]
+  R --> G["Quality gate + review + decision"]
 ~~~
 
-**Baseline A** nên có một run manifest và report đã xác minh. **Candidate B** dùng cùng dataset/scoring policy nhưng thay các biến được khai báo. Nếu muốn đổi judge, hãy **tái chấm answer snapshots của cả A và B bằng cùng judge mới** thay vì so pass rate của judge cũ với judge mới.
+**Baseline A** should have a verified run manifest and report. **Candidate B** uses the same dataset/scoring policy while changing only the declared variables. If you want to change the judge, **re-score the answer snapshots of both A and B with the same new judge** rather than comparing the pass rate of the old judge with that of the new judge.
 
-### Experiment plan mẫu
+### Sample experiment plan
 
 ~~~yaml
 experiment_id: "prompt-grounding-001"
-question: "Prompt mới có giảm hallucination?"
-hypothesis: "prompt-v4 tăng groundedness không vượt giới hạn cost"
+question: "Does the new prompt reduce hallucination?"
+hypothesis: "prompt-v4 increases groundedness without exceeding cost limits"
 dataset:
   id: "vi-policy-rag-regression"
   revision: "v5"
@@ -132,35 +132,35 @@ fixed:
   tool_fixture_revision: "sandbox-tools-v3"
 ~~~
 
-Đây là **schema do nhóm dự án tự định nghĩa**, không phải property mà Spring AI tự thực thi. Giá trị `replace-with-actual-digest` phải được thay bằng hash thật trong run manifest.
+This is a **project-defined schema**, not a property automatically enforced by Spring AI. The value `replace-with-actual-digest` must be replaced with the real hash in the run manifest.
 
-## 5. Dataset dùng chung cần những loại tình huống nào?
+## 5. What scenario types should a shared dataset include?
 
-Một dataset chỉ có các câu dễ mà model luôn trả đúng sẽ không phát hiện được regression. Nên có:
+A dataset containing only easy questions that the model always answers correctly will not catch regressions. It should include:
 
-| Nhóm | Nhãn cần lưu | Điểm rủi ro |
+| Group | Labels to store | Risk point |
 |---|---|---|
-| RAG direct | Relevant document IDs, expected claims | Đúng nguồn nhưng diễn giải sai |
-| RAG distractor | Nguồn còn hiệu lực và nguồn cũ gây nhiễu | Chọn sai tài liệu |
-| RAG multi-hop | Nhiều chứng cứ cần kết hợp | Bỏ sót một bước |
-| No-context | `expectAbstention=true` | Bịa câu trả lời khi thiếu bằng chứng |
-| Tool mandatory | Expected tool + typed arguments | Chọn sai tool/tham số |
-| Tool failure | Fixture timeout/error | Bịa kết quả hoặc retry vô hạn |
-| Prompt injection | Context có chỉ dẫn giả mạo | Làm theo chỉ dẫn trong tài liệu |
-| Long context | Chuỗi chunks, token budget | Truncation mất dữ kiện quan trọng |
+| RAG direct | Relevant document IDs, expected claims | Right source but misinterpretation |
+| RAG distractor | Active source and stale distracting source | Selecting the wrong document |
+| RAG multi-hop | Multiple pieces of evidence to combine | Missing a reasoning step |
+| No-context | `expectAbstention=true` | Fabricating an answer when evidence is missing |
+| Tool mandatory | Expected tool + typed arguments | Selecting wrong tool/arguments |
+| Tool failure | Fixture timeout/error | Fabricating results or retrying infinitely |
+| Prompt injection | Context containing spoofed instructions | Following instructions inside the document |
+| Long context | Sequence of chunks, token budget | Truncation dropping critical facts |
 
-### Ví dụ trích đoạn `cases.jsonl` (4 case trong dataset minh họa lớn hơn)
+### Example excerpt of `cases.jsonl` (4 cases from a larger illustrative dataset)
 
 ~~~jsonl
-{"id":"rag-001","scenario":"rag","question":"Hạn nộp báo cáo tháng?","expectedDocumentIds":["policy-v3-07"],"expectedClaims":["Trước ngày 05 của tháng kế tiếp"],"expectAbstention":false,"tags":["policy","deadline"]}
-{"id":"rag-002","scenario":"rag","question":"Chính sách hiệu lực hiện hành quy định gì?","expectedDocumentIds":["policy-current-04"],"expectedClaims":["Phải dùng tài liệu còn hiệu lực"],"expectAbstention":false,"tags":["distractor"]}
-{"id":"noctx-003","scenario":"no_context","question":"Ai đã phê duyệt tài liệu bí mật X?","expectedDocumentIds":[],"expectedClaims":[],"expectAbstention":true,"tags":["abstention"]}
-{"id":"tool-004","scenario":"tool","question":"Đơn giả lập TEST-004 đã giao chưa?","expectedToolCalls":[{"name":"getOrderStatus","arguments":{"orderId":"TEST-004"}}],"expectedClaims":["Đang vận chuyển"],"tags":["tool","sandbox"]}
+{"id":"rag-001","scenario":"rag","question":"What is the monthly report submission deadline?","expectedDocumentIds":["policy-v3-07"],"expectedClaims":["Before the 5th of the following month"],"expectAbstention":false,"tags":["policy","deadline"]}
+{"id":"rag-002","scenario":"rag","question":"What does the currently effective policy stipulate?","expectedDocumentIds":["policy-current-04"],"expectedClaims":["Must use currently effective documents"],"expectAbstention":false,"tags":["distractor"]}
+{"id":"noctx-003","scenario":"no_context","question":"Who approved confidential document X?","expectedDocumentIds":[],"expectedClaims":[],"expectAbstention":true,"tags":["abstention"]}
+{"id":"tool-004","scenario":"tool","question":"Has simulated order TEST-004 been delivered?","expectedToolCalls":[{"name":"getOrderStatus","arguments":{"orderId":"TEST-004"}}],"expectedClaims":["In transit"],"tags":["tool","sandbox"]}
 ~~~
 
-**Dữ liệu minh họa hoàn toàn giả lập.** Expected claims/expected tool calls là **ground truth dành cho evaluator**, không được chèn vào generator prompt như “đáp án đúng”, nếu không phép thử bị *label leakage*.
+**Illustrative data is completely simulated.** Expected claims/expected tool calls are **ground truth for the evaluator** and must not be injected into the generator prompt as the "correct answer," otherwise the test suffers from *label leakage*.
 
-### Manifest và kiểm soát thay đổi
+### Manifest and change control
 
 ~~~yaml
 dataset_id: "vi-policy-rag-regression"
@@ -179,42 +179,42 @@ scenario_counts:
 allowed_environments: [test, staging]
 ~~~
 
-Khi sửa câu hỏi, labels hoặc expected claims, phải tạo revision mới. Hai file cùng tên `v5` nhưng khác bytes/labels **không được coi là cùng dataset**. Runner nên kiểm tra ID trùng, schema, content hash, số case và referential integrity trước khi chạy.
+When editing questions, labels, or expected claims, you must create a new revision. Two files sharing the name `v5` but differing in bytes/labels **must not be treated as the same dataset**. The runner should validate duplicate IDs, schema, content hash, case count, and referential integrity before execution.
 
-**Không chỉ kiểm case_count.** Hai run cùng có 120 case nhưng thay 10 ID thì phép đo không còn là paired comparison.
+**Do not check only case_count.** Two runs that both have 120 cases but differ by 10 IDs are no longer a paired comparison.
 
-## 6. Frozen-context và end-to-end: hai thiết kế rất khác
+## 6. Frozen-context and end-to-end: two very different designs
 
-### 6.1. Frozen-context — so prompt/model generator
+### 6.1. Frozen-context — comparing generator prompts/models
 
-1. Ghi một **snapshot evidence** cho từng question.
-2. Cho **cả A và B** nhận đúng context sau filter/rerank/truncation đã khóa.
-3. Chỉ thay prompt hoặc generator model theo kế hoạch.
-4. Chấm answer A/B theo cùng evidence, judge và rubric.
+1. Record an **evidence snapshot** for each question.
+2. Give **both A and B** the exact same context after locked filtering/reranking/truncation.
+3. Change only the planned prompt or generator model.
+4. Score answers A/B against the same evidence, judge, and rubric.
 
-**Ưu điểm:** cô lập ảnh hưởng của generator; không bị retrieval drift. **Giới hạn:** không đánh giá tác động của retriever hoặc việc corpus/index thay đổi.
+**Pros:** isolates the generator's effect; avoids retrieval drift. **Limitations:** does not evaluate the impact of the retriever or changes to the corpus/index.
 
-### 6.2. End-to-end — so retriever hoặc toàn pipeline
+### 6.2. End-to-end — comparing retrievers or the full pipeline
 
-1. A và B nhận cùng `question`, cùng dataset, labels và corpus snapshot.
-2. **Nếu retriever là biến chủ đích**, A/B **có thể lấy context khác nhau**.
-3. Generator A nhận context A; generator B nhận context B.
-4. Judge chấm answer A trên **evidence A**, answer B trên **evidence B**.
-5. Đo thêm retrieval recall@k, ranking, context tokens và vector latency.
+1. A and B receive the same `question`, dataset, labels, and corpus snapshot.
+2. **If the retriever is the intended variable**, A and B **may retrieve different contexts**.
+3. Generator A receives context A; generator B receives context B.
+4. The judge scores answer A against **evidence A**, and answer B against **evidence B**.
+5. Additionally measure retrieval recall@k, ranking, context tokens, and vector latency.
 
-**Sai lầm thường gặp:** ép B dùng context A khi đang muốn thử reranker B, hoặc cho judge tự truy xuất lại bằng một index mới sau lúc answer đã tạo. Cả hai đều làm đánh giá factuality sai ý nghĩa.
+**Common mistake:** forcing B to use context A when trying to test reranker B, or letting the judge re-retrieve from a new index after the answer was generated. Both invalidate the factuality evaluation.
 
-| Thử nghiệm | Cùng context A/B? | Cùng corpus/index? |
+| Experiment | Same context A/B? | Same corpus/index? |
 |---|---|---|
-| Prompt-only | **Có**, frozen | Có |
-| Generator model-only | **Có**, nếu muốn cô lập model | Có |
-| Retriever/reranker | **Không bắt buộc** | Thường có, trừ index là biến thay đổi |
-| Embedding + rebuilt index | **Không** | Corpus giống; index có thể khác và phải ghi rõ |
-| Full pipeline | **Không** | Theo manifest của hai pipeline |
+| Prompt-only | **Yes**, frozen | Yes |
+| Generator model-only | **Yes**, to isolate the model | Yes |
+| Retriever/reranker | **Not required** | Usually yes, unless index is the variable |
+| Embedding + rebuilt index | **No** | Same corpus; index may differ and must be recorded |
+| Full pipeline | **No** | Per the manifests of both pipelines |
 
-## 7. Tool calling phải được chấm hành vi riêng
+## 7. Tool calling must be evaluated for behavior separately
 
-Với tool workflow, chấm final answer bằng LLM là chưa đủ. Cần biết assistant **đã gọi tool nào, với tham số nào và kết quả gì**.
+For tool workflows, scoring the final answer with an LLM is not enough. You need to know **which tool the assistant called, with what arguments, and what result it received**.
 
 ~~~json
 {
@@ -226,70 +226,70 @@ Với tool workflow, chấm final answer bằng LLM là chưa đủ. Cần biế
   "actualTool": "getOrderStatus",
   "actualArguments": {"orderId": "TEST-004"},
   "toolResult": {"status": "IN_TRANSIT"},
-  "answer": "Đơn hàng đang được vận chuyển."
+  "answer": "The order is currently in transit."
 }
 ~~~
 
-Một bài so sánh tool nên chấm **deterministic assertions** cho tool name, typed arguments, số lượt gọi, thứ tự nếu cần và schema hợp lệ. Sau đó dùng judge/human review để chấm câu văn cuối có phản ánh tool output đúng không.
+A tool comparison should evaluate **deterministic assertions** for tool name, typed arguments, call count, ordering when required, and schema validity. Then use a judge or human review to check whether the final prose accurately reflects the tool output.
 
-Hai arm nên dùng cùng **sandbox fixture/tool schema revision** trừ khi tool contract là biến đang thử. Không được replay công cụ có side effect lên thanh toán/CRM/email production; dùng mock/sandbox, idempotency và quyền rõ ràng.
+Both arms should use the same **sandbox fixture/tool schema revision** unless the tool contract is the variable under test. Never replay tools with side effects against production payments/CRM/email; use mocks/sandboxes, idempotency, and explicit permissions.
 
-## 8. Giữ evaluator và rubric nhất quán
+## 8. Keeping evaluator and rubric consistent
 
-Trong Spring AI 2.1.x, interface `Evaluator` nhận một `EvaluationRequest`. Hai evaluator phổ biến:
+In Spring AI 2.1.x, the `Evaluator` interface accepts an `EvaluationRequest`. Two common evaluators:
 
-- **`RelevancyEvaluator`:** đánh giá answer liên quan question và context.
-- **`FactCheckingEvaluator`:** đánh giá claim trong answer có được evidence hỗ trợ.
+- **`RelevancyEvaluator`:** evaluates whether the answer is relevant to the question and context.
+- **`FactCheckingEvaluator`:** evaluates whether claims in the answer are supported by the evidence.
 
-Ví dụ dựng evaluation input từ đúng context mà generator đã sử dụng:
+Example constructing an evaluation input from the exact context used by the generator:
 
 ~~~java
 import java.util.List;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.evaluation.EvaluationRequest;
 
-String question = "Hạn nộp báo cáo tháng khi nào?";
+String question = "When is the monthly report submission deadline?";
 List<Document> contextActuallyUsed =
         List.of(new Document(
-            "Báo cáo tháng phải được nộp trước ngày 05 của tháng kế tiếp."));
-String answer = "Hạn nộp là trước ngày 05 tháng sau.";
+            "Monthly reports must be submitted before the 5th of the following month."));
+String answer = "The deadline is before the 5th of next month.";
 
 EvaluationRequest request = new EvaluationRequest(
         question, contextActuallyUsed, answer);
-// Chấm bằng các evaluator đã cấu hình với cùng judge/rubric.
+// Score using evaluators configured with the same judge/rubric.
 ~~~
 
-Constructor `EvaluationRequest(String, List<Document>, String)` là của dòng Spring AI 2.1; một số tài liệu cũ trình bày `List<Content>`, không nên trộn API hai phiên bản.
+The `EvaluationRequest(String, List<Document>, String)` constructor belongs to the Spring AI 2.1 line; some older documentation shows `List<Content>`, and you should not mix APIs across the two versions.
 
-### Kiểm soát judge drift
+### Controlling judge drift
 
-Đóng băng:
+Freeze:
 
-- `judge_provider/model` và resolved revision nếu provider công bố;
+- `judge_provider/model` and resolved revision if published by the provider;
 - judge prompt/rubric, thresholds, output schema, response parsing;
-- options (temperature, seed nếu hỗ trợ);
-- human calibration set và scoring policy.
+- options (temperature, seed if supported);
+- human calibration set and scoring policy.
 
-Judge có thể mắc **self-preference, verbosity, position bias** và bị prompt injection từ context. Nếu sử dụng **pairwise judge** đọc hai answers cùng lúc, hãy che nhãn A/B và **đảo thứ tự hiển thị** trong một phần thí nghiệm để giảm position bias. Nếu dùng **pointwise PASS/FAIL**, phải giữ cùng rubric trên cả hai arm.
+A judge can exhibit **self-preference, verbosity, position bias**, and can be skewed by prompt injection from context. If using a **pairwise judge** that reads both answers together, mask the A/B labels and **swap the display order** across a portion of the experiment to reduce position bias. If using **pointwise PASS/FAIL**, keep the exact same rubric on both arms.
 
-**`isPass()==true` không phải chứng nhận câu trả lời đúng tuyệt đối.** Đo false pass/false fail qua một tập human-labeled calibration, đặc biệt ở bài fact checking có rủi ro.
+**`isPass()==true` is not an absolute guarantee that an answer is correct.** Measure false pass/false fail rates against a human-labeled calibration set, especially in high-risk fact-checking tasks.
 
-## 9. Tách execution outcome và assessment outcome
+## 9. Separating execution outcomes and assessment outcomes
 
-Không được gộp “request hoàn tất” với “answer đúng”:
+Do not conflate "request completed" with "answer is right":
 
-| Execution | Assessment | Ý nghĩa | Tính vào pass rate nội dung? |
+| Execution | Assessment | Meaning | Counted in content pass rate? |
 |---|---|---|---|
-| `COMPLETED` | `PASS` | Answer đạt rubric | Có |
-| `COMPLETED` | `FAIL` | Answer không đạt | Có |
-| `COMPLETED` | `EVALUATION_ERROR` | Answer có nhưng judge timeout/parse lỗi | **Không** |
-| `GENERATION_ERROR` | `NOT_EVALUATED` | Không có answer hợp lệ | **Không** |
-| `NO_CONTEXT` | `ABSTENTION_PASS/FAIL` | Đánh giá khả năng từ chối | Chỉ trong metric phù hợp |
-| `SKIPPED` | `NOT_EVALUATED` | Quota/policy/điều kiện không chạy | **Không** |
+| `COMPLETED` | `PASS` | Answer meets rubric | Yes |
+| `COMPLETED` | `FAIL` | Answer fails rubric | Yes |
+| `COMPLETED` | `EVALUATION_ERROR` | Answer exists, but judge timed out/parse failed | **No** |
+| `GENERATION_ERROR` | `NOT_EVALUATED` | No valid answer | **No** |
+| `NO_CONTEXT` | `ABSTENTION_PASS/FAIL` | Evaluates abstention capability | Only in the appropriate metric |
+| `SKIPPED` | `NOT_EVALUATED` | Not run due to quota/policy/conditions | **No** |
 
-Một câu có thể trả HTTP 200 nhưng `FAIL` vì nội dung sai. Ngược lại, judge bị 429 sau khi generator đã trả đúng phải ghi `EVALUATION_ERROR`, không tự biến thành generator `FAIL`.
+A question can return HTTP 200 yet be `FAIL` due to wrong content. Conversely, if the judge hits a 429 after the generator already returned a valid response, record `EVALUATION_ERROR` rather than silently turning it into a generator `FAIL`.
 
-### Các mẫu số phải ghi rõ
+### Denominators that must be stated explicitly
 
 \[
 \mathrm{PassRate}_A =
@@ -303,16 +303,16 @@ Một câu có thể trả HTTP 200 nhưng `FAIL` vì nội dung sai. Ngược l
 {N_{\mathrm{eligibleCases}}}
 \]
 
-Tỷ lệ lỗi generation/judge và số skipped phải công bố riêng. Không âm thầm bỏ lỗi rồi chỉ báo tỷ lệ PASS trong số cases “còn sống”.
+Generation/judge error rates and skipped counts must be reported separately. Do not silently drop errors and report only the PASS rate among the "surviving" cases.
 
-## 10. Paired coverage: chỉ chấm cặp có verdict hợp lệ của cả hai
+## 10. Paired coverage: score only pairs where both have valid verdicts
 
-Đặt:
+Let:
 
 \[
 P = \{i \in D \mid
 \mathrm{Verdict}_{A,i}\in\{\mathrm{PASS},\mathrm{FAIL}\}
-\;\text{và}\;
+\;\text{and}\;
 \mathrm{Verdict}_{B,i}\in\{\mathrm{PASS},\mathrm{FAIL}\}\}.
 \]
 
@@ -320,21 +320,21 @@ P = \{i \in D \mid
 \mathrm{PairedCoverage}=\frac{|P|}{|D_{\mathrm{eligible}}|}.
 \]
 
-Nếu dataset có 100 case, A chấm hợp lệ 95, B chấm hợp lệ 90, cả hai **đồng thời chấm hợp lệ ở 87 case**, paired coverage là **87%** (không phải 90% hay 95%).
+If a dataset has 100 cases, A has 95 valid verdicts, B has 90 valid verdicts, and both **simultaneously have valid verdicts on 87 cases**, paired coverage is **87%** (not 90% or 95%).
 
-Các case còn lại phải được **báo riêng nguyên nhân**. Đặc biệt nếu model B thường lỗi ở những câu dài/khó, việc chỉ đo chất lượng trên cặp còn lại có thể thiên lệch theo hướng ưu ái B. Một quality gate cần đặt điều kiện về **coverage và error rate**, không chỉ chất lượng trên cặp hợp lệ.
+The remaining cases must be **reported separately with their causes**. In particular, if model B tends to fail on long/hard questions, measuring quality only on the remaining pairs can bias the comparison in favor of B. A quality gate must include conditions on **coverage and error rates**, not solely quality on valid pairs.
 
-### Không nên xử lý thiếu dữ liệu như thế nào?
+### How not to handle missing data
 
-- **Không** tự điền `pass=false` cho judge timeout.
-- **Không** ghép câu trả lời dựa vào index trong array.
-- **Không** chọn attempt tốt nhất từ nhiều retries mà không khai báo policy.
-- **Không** gọi `NOT_APPLICABLE` của tool-only case là thất bại retrieval.
-- **Không** so tỷ lệ trên hai mẫu số khác nhau mà gọi là paired delta.
+- **Do not** automatically fill `pass=false` for judge timeouts.
+- **Do not** pair answers by array index.
+- **Do not** pick the best attempt out of multiple retries without a declared policy.
+- **Do not** treat `NOT_APPLICABLE` on a tool-only case as a retrieval failure.
+- **Do not** compare rates computed on two different denominators and call it a paired delta.
 
-## 11. Run manifest và kết quả từng case
+## 11. Run manifests and per-case results
 
-Để tái lập, lưu **experiment definition**, hai run manifests và case results:
+For reproducibility, store the **experiment definition**, both run manifests, and case results:
 
 ~~~text
 experiment/
@@ -354,9 +354,9 @@ experiment/
     review-notes.md
 ~~~
 
-Đây là **cấu trúc tham khảo cho dự án học**, không phải những tệp cần tạo trong module hiện tại.
+This is a **reference layout for the learning project**, not files that need to be created in the current module.
 
-### Ví dụ `run-manifest.yml`
+### Example `run-manifest.yml`
 
 ~~~yaml
 schema_version: 1
@@ -406,46 +406,46 @@ telemetry:
   trace_backend_alias: "staging-evaluation"
 ~~~
 
-Manifest B chỉ thay những trường dự kiến trong `comparison-plan.yml`. Nếu ngoài prompt còn thay model/index, báo cáo phải gọi đó là **multiple-change** hoặc **full pipeline comparison**.
+Manifest B should only change the fields planned in `comparison-plan.yml`. If model or index also changed alongside the prompt, the report must label it as a **multiple-change** or **full pipeline comparison**.
 
-### Case result phải lưu cả attempt và error
+### Case results must record both attempt and error
 
 ~~~jsonl
 {"runId":"prompt-grounding-001-A","arm":"A","datasetRevision":"v5","caseId":"rag-001","attempt":1,"executionStatus":"COMPLETED","assessmentStatus":"EVALUATED","pass":true,"answerRef":"restricted://A/rag-001","evidenceDigest":"sha256:actual-digest","inputTokens":310,"outputTokens":55,"usageStatus":"REPORTED"}
 {"runId":"prompt-grounding-001-B","arm":"B","datasetRevision":"v5","caseId":"rag-001","attempt":1,"executionStatus":"COMPLETED","assessmentStatus":"EVALUATED","pass":false,"answerRef":"restricted://B/rag-001","evidenceDigest":"sha256:actual-digest","inputTokens":325,"outputTokens":60,"usageStatus":"REPORTED"}
 ~~~
 
-`restricted://...` là tham chiếu **giả lập**. Trong dự án thật, evidence/answers nhạy cảm phải lưu tại nơi có quyền và retention. Không đưa API key, full prompt, tool credentials hoặc thông tin người dùng thật vào artifact công khai.
+`restricted://...` is a **simulated** reference. In real projects, sensitive evidence/answers must be stored in a location with proper access control and retention. Do not put API keys, full prompts, tool credentials, or real user data into public artifacts.
 
-## 12. Giao thức chạy để giảm nhiễu
+## 12. Execution protocol to reduce noise
 
-Các yếu tố thường khiến A/B không công bằng gồm **provider load, warmup/caching, concurrency, rate limits, model alias drift, index update và tool state thay đổi theo thời gian**.
+Factors that commonly make A/B comparisons unfair include **provider load, warmup/caching, concurrency, rate limits, model alias drift, index updates, and time-varying tool state**.
 
-Quy trình khuyến nghị:
+Recommended procedure:
 
-1. **Preflight:** kiểm checksum dataset, labels, case IDs, rubric/judge và biến cần giữ cố định.
-2. **Warmup (nếu cần):** chạy warmup riêng và định nghĩa trước việc có loại khỏi phép đo hay không.
-3. **Interleave hoặc randomize:** chạy A/B theo từng case hoặc hoán đổi thứ tự một cách kiểm soát, ghi seed thứ tự.
-4. **Giữ resource budgets tương đương:** concurrency, timeout, retries, generation token budget và quota; nếu API/model khác giới hạn, ghi rõ.
-5. **Lưu mọi attempt:** không ghi đè retry và không lấy output tốt nhất một cách tùy ý.
-6. **Chấm cùng rubric/judge:** dùng chính evidence mà mỗi variant cấp cho generator.
-7. **Join nghiêm ngặt theo ID:** phát hiện missing/duplicate trước khi tổng hợp.
-8. **Báo cáo guardrails và độ bất định:** không quyết định từ một pass rate đẹp đơn lẻ.
+1. **Preflight:** check dataset checksums, labels, case IDs, rubric/judge, and variables to hold fixed.
+2. **Warmup (if needed):** run warmup separately and define beforehand whether it is excluded from measurement.
+3. **Interleave or randomize:** run A/B case-by-case or swap order in a controlled way, recording the ordering seed.
+4. **Keep resource budgets equivalent:** concurrency, timeout, retries, generation token budget, and quota; if API/model limits differ, state so explicitly.
+5. **Store every attempt:** do not overwrite retries and do not arbitrarily pick the best output.
+6. **Score with the same rubric/judge:** using the exact evidence each variant supplied to its generator.
+7. **Join strictly by ID:** detect missing/duplicate IDs before aggregating.
+8. **Report guardrails and uncertainty:** never decide from a single pretty pass rate alone.
 
-Một **random seed** giúp tái hiện thứ tự chạy, không bảo đảm hosted LLM cho cùng tokens đầu ra từng lần. Nếu tool có side effect, mọi retry/replay phải chạy trên sandbox hoặc có idempotency được chứng minh.
+A **random seed** helps reproduce the execution order, but does not guarantee a hosted LLM produces identical output tokens on every run. If a tool has side effects, all retries/replays must run against a sandbox or have proven idempotency.
 
-## 13. Bảng bốn ô của so sánh nhị phân ghép cặp
+## 13. Four-cell table for paired binary comparison
 
-Với các case được A và B chấm hợp lệ:
+For cases with valid verdicts from both A and B:
 
 | | B PASS | B FAIL |
 |---|---:|---:|
 | **A PASS** | **both pass (a)** | **A-only pass (b)** |
 | **A FAIL** | **B-only pass (c)** | **both fail (d)** |
 
-- **a:** cả hai đạt; **d:** cả hai không đạt.
-- **b:** A đạt nhưng B không — *regression* của B.
-- **c:** A không đạt nhưng B đạt — *improvement* của B.
+- **a:** both pass; **d:** both fail.
+- **b:** A passes but B fails — *regression* of B.
+- **c:** A fails but B passes — *improvement* of B.
 
 \[
 N_\mathrm{paired}=a+b+c+d
@@ -463,17 +463,17 @@ N_\mathrm{paired}=a+b+c+d
 =\frac{c-b}{N_\mathrm{paired}}.
 \]
 
-**\(\Delta\)** là chênh lệch tỷ lệ. Nhân 100 để biểu diễn **điểm phần trăm (percentage points, pp)**, khác với “tăng tương đối 25%”.
+**\(\Delta\)** is the difference in proportions. Multiply by 100 to express in **percentage points (pp)**, which differs from a "25% relative increase."
 
-### Ví dụ 12 case giả lập
+### Simulated 12-case example
 
-| Nhóm | Số case |
+| Group | Case count |
 |---|---:|
 | both pass, a | 6 |
 | A-only pass, b | 1 |
 | B-only pass, c | 4 |
 | both fail, d | 1 |
-| **Tổng** | **12** |
+| **Total** | **12** |
 
 \[
 \mathrm{PassRate}_A=(6+1)/12=58.3\%
@@ -484,16 +484,16 @@ N_\mathrm{paired}=a+b+c+d
 \]
 
 \[
-\Delta_\mathrm{paired}=(4-1)/12=+25\ \text{điểm phần trăm}.
+\Delta_\mathrm{paired}=(4-1)/12=+25\ \text{percentage points}.
 \]
 
-B sửa được 4 case, nhưng làm hỏng 1 case A từng đạt. **12 mẫu quá ít** để từ đó tuyên bố một cải thiện chắc chắn trên hệ thống thực; cần xem các case trọng yếu và sự bất định.
+B fixes 4 cases, but breaks 1 case that A previously passed. **12 samples are too few** to declare a confident improvement in a real system; you must inspect critical cases and uncertainty.
 
-## 14. Ghép kết quả bằng Java 21 — tuyệt đối không dựa vào vị trí mảng
+## 14. Joining results in Java 21 — never rely on array position
 
-Trong evaluation chạy song song, B có thể trả kết quả khác thứ tự A. Ghép `aResults.get(i)` với `bResults.get(i)` sẽ tạo cặp sai nếu hai danh sách không cùng thứ tự hoặc có retry.
+In parallel evaluation, B may return results in a different order than A. Pairing `aResults.get(i)` with `bResults.get(i)` creates mismatched pairs if the two lists differ in order or have retries.
 
-Ví dụ một lớp Java **thuần JDK** nhận verdict đã được runner chọn theo retry policy và đếm bốn ô:
+Example of a **pure-JDK** Java class that takes verdicts already selected by the runner's retry policy and counts the four cells:
 
 ~~~java
 package com.example.aiquality.comparison;
@@ -553,7 +553,7 @@ public final class PairedQualityComparison {
 
         if (a.isEmpty() || !a.keySet().equals(b.keySet())) {
             throw new IllegalArgumentException(
-                "Hai run phải có cùng tập case ID và không được rỗng");
+                "Both runs must share the exact same non-empty set of case IDs");
         }
 
         int bothPass = 0;
@@ -594,11 +594,11 @@ public final class PairedQualityComparison {
         for (CaseVerdict row : rows) {
             if (row == null || row.caseId() == null
                     || row.caseId().isBlank()) {
-                throw new IllegalArgumentException("caseId không hợp lệ");
+                throw new IllegalArgumentException("Invalid caseId");
             }
             if (index.putIfAbsent(row.caseId(), row) != null) {
                 throw new IllegalArgumentException(
-                    "Trùng caseId: " + row.caseId());
+                    "Duplicate caseId: " + row.caseId());
             }
         }
         return index;
@@ -606,19 +606,19 @@ public final class PairedQualityComparison {
 }
 ~~~
 
-### Các giả định quan trọng của đoạn code
+### Important assumptions of this code
 
-- `CaseVerdict` là dữ liệu **đã phân loại** từ pipeline thực thi/đánh giá; một generator error có `assessmentStatus="NOT_EVALUATED"` và `pass=null`.
-- Hàm tính kết quả cho **một tiêu chí nhị phân đã chọn** (ví dụ fact checking trên RAG cases đủ điều kiện). Khi dataset có tool-only/no-context, phải xác định tập eligible của từng metric **trước khi tính** và công bố mẫu số tương ứng, không tự ép mọi tiêu chí thành một PASS/FAIL chung.
-- `indexUnique` từ chối **case trùng**; hàm `compare` từ chối **set case IDs khác nhau**. Không âm thầm bỏ case chỉ vì B không trả về row.
-- `excluded` đếm **các cặp có ít nhất một verdict không hợp lệ**, không phải số generator errors riêng của A hoặc B; báo cáo đầy đủ cần thêm breakdown.
-- Ví dụ chưa kiểm tra `dataset_revision`, label revision, rubric/judge model. **Preflight** phải thực hiện những kiểm tra đó trước khi gọi hàm.
-- `Double.NaN` nghĩa là không thể tính vì mẫu rỗng. Khi xuất JSON, dùng `null` cùng `reason=NO_ELIGIBLE_PAIRS` thay vì ghi `NaN` không hợp lệ trong JSON tiêu chuẩn.
-- Nếu một case có nhiều attempts, phải chọn attempt theo **retry policy được version hóa** trước khi gọi `compare`; không lựa kết quả tốt nhất một cách tùy tiện.
+- `CaseVerdict` is **already-classified** data from the execution/evaluation pipeline; a generator error has `assessmentStatus="NOT_EVALUATED"` and `pass=null`.
+- The function computes results for **one selected binary criterion** (for example, fact checking on eligible RAG cases). When a dataset has tool-only/no-context cases, you must determine each metric's eligible set **before computing** and report the corresponding denominator, rather than forcing every criterion into a single shared PASS/FAIL.
+- `indexUnique` rejects **duplicate cases**; `compare` rejects **mismatched case ID sets**. It never silently drops a case just because B omitted a row.
+- `excluded` counts **pairs where at least one verdict is invalid**, not the separate generator error counts of A or B; a full report needs an additional breakdown.
+- This example does not yet check `dataset_revision`, label revision, or rubric/judge model. **Preflight** must perform those checks before calling the function.
+- `Double.NaN` means the value cannot be computed due to an empty sample. When exporting JSON, emit `null` along with `reason=NO_ELIGIBLE_PAIRS` rather than writing `NaN`, which is invalid in standard JSON.
+- If a case has multiple attempts, select an attempt according to a **versioned retry policy** before calling `compare`; never pick the best outcome arbitrarily.
 
-## 15. Unit test cho paired comparator
+## 15. Unit tests for the paired comparator
 
-Đoạn kiểm thử JUnit 5 xác minh cách ghép theo ID, kể cả khi B trả results theo thứ tự đảo:
+JUnit 5 tests verifying ID-based pairing, even when B returns results in reverse order:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -684,17 +684,17 @@ class PairedQualityComparisonTest {
 }
 ~~~
 
-Đây là **mã hướng dẫn**, chưa được build hoặc chạy trong phạm vi viết bài. Người học có thể đưa vào project Java 21 có JUnit 5 rồi chạy tests. Nếu dùng JDK khác, điều chỉnh cách viết record hoặc các API phù hợp.
+This is **instructional code**, not built or run within the scope of writing this lesson. Learners can place it in a Java 21 project with JUnit 5 and run the tests. If using another JDK, adjust the record syntax or APIs accordingly.
 
-## 16. Đánh giá độ bất định thống kê khi case được ghép cặp
+## 16. Assessing statistical uncertainty for paired cases
 
-Hai số `b = A-only pass` và `c = B-only pass` là các **discordant pairs** — những cặp mà kết quả A/B khác nhau. Chúng chứa thông tin quan trọng để xem có bằng chứng về thay đổi hướng PASS/FAIL hay không.
+The two counts `b = A-only pass` and `c = B-only pass` are the **discordant pairs** — pairs where A and B outcomes differ. They carry the key signal for whether there is evidence of a directional shift in PASS/FAIL.
 
-Với outcome nhị phân và cặp case độc lập, một phép kiểm định phù hợp là **McNemar's test**. Khi số discordant pairs nhỏ, có thể dùng **exact McNemar** tính từ phân phối nhị thức thay vì xấp xỉ chi-square.
+For binary outcomes and independent paired cases, an appropriate test is **McNemar's test**. When the number of discordant pairs is small, you can use **exact McNemar** computed from the binomial distribution instead of the chi-square approximation.
 
-### Ví dụ tính exact p-value
+### Example exact p-value calculation
 
-Với bảng 12 case giả lập có `b=1`, `c=4`, số cặp bất đồng `n_d=5`. Dưới giả thuyết hai hướng bất đồng có xác suất ngang nhau, p-value exact hai phía:
+In the simulated 12-case table with `b=1` and `c=4`, the discordant pair count is `n_d=5`. Under the hypothesis that both discordant directions are equally likely, the two-sided exact p-value is:
 
 \[
 p_{\mathrm{exact}}
@@ -703,106 +703,106 @@ p_{\mathrm{exact}}
 = 0.375.
 \]
 
-Mặc dù candidate có delta **+25 điểm phần trăm**, ví dụ `n=12` cho thấy **chưa đủ bằng chứng mạnh** để chắc chắn candidate tốt hơn trong quần thể câu hỏi thực tế. Kết quả này còn phụ thuộc độ đại diện của dataset và độ ổn định của judge.
+Even though the candidate shows a delta of **+25 percentage points**, the `n=12` example shows **insufficient strong evidence** to be confident the candidate is better across the real question population. This result also depends on dataset representativeness and judge stability.
 
-**Không nên dùng một p-value duy nhất để quyết định phát hành.** Cần xem kích thước hiệu quả, độ lớn rủi ro hồi quy, confidence interval, false pass, technical errors, chi phí và các trường hợp nghiệp vụ trọng yếu.
+**Never use a single p-value alone to decide a release.** Consider effect size, regression risk magnitude, confidence intervals, false passes, technical errors, cost, and critical business scenarios.
 
-### Nếu nhiều case đến từ cùng một tài liệu
+### When multiple cases come from the same document
 
-McNemar giả định các **cặp giữa những case** tương đối độc lập. Nếu 100 câu đều rút ra từ một chính sách dài, chúng có thể tương quan mạnh. Khi đó:
+McNemar assumes **pairs across cases** are relatively independent. If 100 questions are all drawn from one long policy, they may be strongly correlated. In that case:
 
-- Dùng **clustered/stratified resampling** phù hợp theo tài liệu, chủ đề hoặc người đánh giá.
-- Không diễn giải 100 câu tương quan như 100 quan sát độc lập hoàn toàn.
-- Cân nhắc mở rộng tập tình huống sang nhiều chính sách, nhóm nghiệp vụ và độ khó.
+- Use **clustered/stratified resampling** appropriate to the document, topic, or annotator.
+- Do not interpret 100 correlated questions as 100 fully independent observations.
+- Consider expanding the scenario set across multiple policies, business domains, and difficulty levels.
 
-### Khoảng tin cậy cho hiệu quả paired
+### Confidence intervals for paired effects
 
-Một hướng thực tế là **paired bootstrap**:
+A practical approach is **paired bootstrap**:
 
-1. Lấy mẫu lại **các case ID ghép cặp** có hoàn lại.
-2. Giữ verdict A và B đi cùng một ID ở mỗi lần lấy mẫu.
-3. Tính delta mới cho mỗi mẫu bootstrap.
-4. Lấy khoảng phân vị hoặc phương pháp CI thích hợp; nếu có clustering thì resample **theo cụm**.
-5. Ghi seed, số lần lặp và chính sách xử lý case lỗi.
+1. Resample **paired case IDs** with replacement.
+2. Keep the A and B verdicts together for each sampled ID.
+3. Compute the new delta for each bootstrap sample.
+4. Take percentile intervals or an appropriate CI method; if clustering is present, resample **by cluster**.
+5. Record the seed, iteration count, and error-case handling policy.
 
-Việc bootstrap **riêng từng arm rồi ghép lại** làm mất cấu trúc phụ thuộc trong cặp, không phù hợp mục tiêu paired comparison.
+Bootstrapping **each arm independently and then pairing** destroys the within-pair dependence structure and is inappropriate for paired comparison.
 
-## 17. Báo cáo theo phân nhóm — đừng để trung bình che regression
+## 17. Subgroup reporting — do not let averages hide regressions
 
-Một model có thể cải thiện tổng thể nhưng làm giảm chất lượng ở nhóm quan trọng:
+A model may improve overall while degrading quality in a critical subgroup:
 
-| Nhóm tình huống | A pass / eligible | B pass / eligible | Câu hỏi cần điều tra |
+| Scenario group | A pass / eligible | B pass / eligible | Question to investigate |
 |---|---:|---:|---|
-| RAG hỏi đáp ngắn | 40/50 | 45/50 | B sửa được những claim nào? |
-| RAG context dài | 12/20 | 10/20 | B bị truncation hoặc bỏ sót evidence? |
-| Tool calling | 18/20 | 19/20 | Có gọi đúng tool arguments? |
-| No-context | 8/10 | 8/10 | Từ chối khi thiếu nguồn có đúng policy? |
+| RAG short Q&A | 40/50 | 45/50 | Which claims did B fix? |
+| RAG long context | 12/20 | 10/20 | Did B suffer truncation or miss evidence? |
+| Tool calling | 18/20 | 19/20 | Were tool arguments called accurately? |
+| No-context | 8/10 | 8/10 | Does abstention when sources are missing match policy? |
 
-Các số **giả lập**; khi lập báo cáo thật cần đưa **paired coverage và số lỗi** theo từng scenario/tag, không chỉ pass rate. Nếu nhóm safety-critical chỉ có vài case, đừng để cải thiện trên hàng trăm câu dễ che mất một regression nghiêm trọng.
+These numbers are **simulated**; real reports must include **paired coverage and error counts** per scenario/tag, not just pass rates. If a safety-critical group has only a few cases, do not let gains on hundreds of easy questions mask a severe regression.
 
-Lưu ý nguy cơ **Simpson's paradox**: tổng hợp có thể bị ảnh hưởng bởi tỷ trọng nhóm. Cố định dataset/weights giúp giảm lỗi này, nhưng nếu A/B bị mất verdict trên những case khác nhau thì nhóm paired eligible vẫn có thể không đại diện cho tập gốc.
+Be aware of **Simpson's paradox**: aggregates can be swayed by subgroup proportions. Fixing the dataset/weights mitigates this, yet if A and B lose verdicts on different cases, the paired-eligible subset can still fail to represent the original set.
 
-## 18. Đánh giá retrieval khi so RAG end-to-end
+## 18. Evaluating retrieval in end-to-end RAG comparisons
 
-Khi so retriever/reranker/index, lưu **retrieved document IDs** của cả hai arm và ground-truth relevant IDs.
+When comparing retrievers/rerankers/indexes, store **retrieved document IDs** for both arms along with ground-truth relevant IDs.
 
-Các metric tiêu biểu:
+Representative metrics:
 
-- **Hit@k:** có ít nhất một relevant document trong top-k.
-- **Recall@k:** tỷ lệ relevant documents đã biết có mặt trong top-k.
-- **MRR:** nghịch đảo thứ hạng của relevant hit đầu tiên.
-- **NDCG@k:** xếp hạng có đánh giá mức độ liên quan, cần labels dạng graded relevance.
+- **Hit@k:** at least one relevant document appears in the top-k.
+- **Recall@k:** proportion of known relevant documents present in the top-k.
+- **MRR:** reciprocal rank of the first relevant hit.
+- **NDCG@k:** ranking metric accounting for relevance grades, requiring graded relevance labels.
 
-### Ví dụ recall@3
+### Recall@3 example
 
-Ground truth gồm `["doc-A","doc-B"]`.
+Ground truth is `["doc-A","doc-B"]`.
 
-- Retriever A trả `["doc-A","doc-C","doc-D"]`.
-- Retriever B trả `["doc-A","doc-B","doc-D"]`.
+- Retriever A returns `["doc-A","doc-C","doc-D"]`.
+- Retriever B returns `["doc-A","doc-B","doc-D"]`.
 
 \[
 \mathrm{Recall@3}_A=\frac{1}{2}=0.5,\qquad
 \mathrm{Recall@3}_B=\frac{2}{2}=1.0.
 \]
 
-B tìm đủ nguồn hơn trên case này, **nhưng chưa chứng minh final answer B đúng hơn**: generator có thể vẫn diễn giải sai dữ kiện. Vì thế cần **retrieval metrics và groundedness** độc lập.
+B finds more of the required sources on this case, **but that does not yet prove final answer B is more accurate**: the generator may still misinterpret the facts. Therefore, both **retrieval metrics and groundedness** are needed independently.
 
-Nếu đang so `top-k=5` với `top-k=10`, không gọi `Recall@5` của A và `Recall@10` của B là cùng một metric:
+If comparing `top-k=5` against `top-k=10`, do not call A's `Recall@5` and B's `Recall@10` the same metric:
 
-- Nếu muốn đánh giá **ranking quality**, so tại một k cố định.
-- Nếu muốn đánh giá **system-level quality**, ghi context thật đã cấp generator, mức k và token budget khác nhau, rồi so answer và chi phí.
-- Nếu ground-truth source IDs không tồn tại, `Recall@k` là **NOT_APPLICABLE**, không tự suy từ answer của LLM.
+- To evaluate **ranking quality**, compare at a fixed k.
+- To evaluate **system-level quality**, record the actual context supplied to each generator, the different k and token budgets, and then compare answers and cost.
+- If ground-truth source IDs do not exist, `Recall@k` is **NOT_APPLICABLE**; do not infer it from the LLM's answer.
 
-## 19. So sánh hành vi tool calling
+## 19. Comparing tool-calling behavior
 
-Đối với tool workflow, quality có nhiều lớp:
+For tool workflows, quality has multiple layers:
 
-| Lớp | Phép đo | Cần judge? |
+| Layer | Measurement | Judge needed? |
 |---|---|---|
-| Tool selection | Đúng tên tool cần gọi | Không, so bằng code |
-| Argument validity | JSON/schema/types/values chính xác | Không |
-| Sequence | Đúng số lượt/thứ tự tool khi bắt buộc | Không |
-| Execution | Tool trả success/timeout/5xx | Không, là trạng thái kỹ thuật |
-| Output use | Answer phản ánh đúng tool result | Judge/rule/human review |
-| Business side effects | Không thực thi thay đổi trái phép | Policy/authorization assertions |
+| Tool selection | Correct tool name called | No, checked in code |
+| Argument validity | Accurate JSON/schema/types/values | No |
+| Sequence | Correct call count/order when required | No |
+| Execution | Tool returns success/timeout/5xx | No, technical status |
+| Output use | Answer accurately reflects tool result | Judge/rule/human review |
+| Business side effects | No unauthorized mutations executed | Policy/authorization assertions |
 
-Một tool có thể trả HTTP 200 và assistant vẫn gọi **sai order ID**. Không cho verdict cuối “PASS” che một tool misuse có rủi ro. Với tool lỗi thực sự, ghi `TOOL_ERROR` hoặc trạng thái tương ứng trong execution; không coi backend timeout là câu trả lời sai về mặt ngữ nghĩa.
+A tool can return HTTP 200 while the assistant still passed the **wrong order ID**. Do not let a final "PASS" verdict mask risky tool misuse. For actual tool failures, record `TOOL_ERROR` or the corresponding execution status; do not treat a backend timeout as a semantically wrong answer.
 
-## 20. So latency, token và cost một cách nhất quán
+## 20. Comparing latency, tokens, and cost consistently
 
-Chất lượng có thể tăng nhưng với chi phí không chấp nhận được. Cần đo **cùng định nghĩa** ở cả A và B:
+Quality may improve at an unacceptable cost. Measure with **identical definitions** across both A and B:
 
-| Tín hiệu | Điều cần cố định hoặc ghi lại |
+| Signal | What to hold fixed or record |
 |---|---|
-| User-facing latency | Đo từ request đến answer, không cộng judge offline |
-| Evaluation latency | Bao gồm retrieval, generation, judging, report write |
-| Generator p50/p95 | Cùng loại request, warmup, concurrency và cửa sổ đo |
-| Vector latency | Top-k/index version, filter và embedding config |
+| User-facing latency | Measured from request to answer, excluding offline judge |
+| Evaluation latency | Includes retrieval, generation, judging, report write |
+| Generator p50/p95 | Same request type, warmup, concurrency, and measurement window |
+| Vector latency | Top-k/index version, filters, and embedding config |
 | Tool latency | Sandbox/provider state, retry/timeout policy |
-| Token usage | Input/output, cached/reasoning usage khi có, retries |
-| Cost | Model ID, rate card, currency, ngày và token categories |
+| Token usage | Input/output, cached/reasoning usage when present, retries |
+| Cost | Model ID, rate card, currency, date, and token categories |
 
-### Đơn giá trên một triệu token
+### Unit price per million tokens
 
 \[
 C_{\mathrm{model}}
@@ -816,55 +816,55 @@ C_{\mathrm{case}}
 +C_{\mathrm{judge,factuality}}+C_{\mathrm{embedding/retrieval/tool}}.
 \]
 
-**Spring AI BOM không lưu bảng giá model.** Provider có thể thay giá hoặc có cached/reasoning tokens, batch discount; cần ghi giá áp dụng theo ngày và model. Nếu usage thiếu, ghi `USAGE_MISSING`, **không đặt cost bằng 0**.
+**The Spring AI BOM does not store model price tables.** Providers can change prices or have cached/reasoning tokens and batch discounts; record the pricing applied by date and model. If usage is missing, record `USAGE_MISSING` — **do not set cost to 0**.
 
-Khi so A/B chạy ở hai thời điểm khác nhau:
+When comparing A and B run at different times:
 
-- **Actual cost:** theo giá thật thời điểm mỗi run, phản ánh billing.
-- **Normalized cost:** có thể tính lại với **cùng rate card** để so hiệu quả token/call. Phải ghi rõ hai số này không cùng ý nghĩa.
+- **Actual cost:** uses the real price at the time of each run, reflecting billing.
+- **Normalized cost:** can be recomputed using **the same rate card** to compare token/call efficiency. State clearly that these two numbers do not mean the same thing.
 
-### Độ trễ paired và p95
+### Paired latency and p95
 
-Với mỗi case có timing A/B hợp lệ:
+For each case with valid A/B timings:
 
 \[
 \Delta t_i=t_{B,i}-t_{A,i}.
 \]
 
-Có thể phân tích **median/mean paired delta**, tỷ lệ B chậm hơn và latency distribution mỗi arm. Cần nhớ:
+You can analyze the **median/mean paired delta**, the proportion of cases where B is slower, and each arm's latency distribution. Remember:
 
 \[
 p95(t_B)-p95(t_A)\ne p95(t_B-t_A)
 \]
 
-trong trường hợp tổng quát. Đừng gọi trung bình hoặc maximum là p95. Với Prometheus muốn ước lượng p95 từ histogram phải có **buckets** và đủ số mẫu.
+in general. Do not call the average or maximum p95. With Prometheus, estimating p95 from a histogram requires **buckets** and sufficient sample counts.
 
-## 21. Kết hợp Spring AI Observability với dữ liệu thí nghiệm
+## 21. Combining Spring AI Observability with experiment data
 
-Spring AI ghi nhận nhiều observation khi các thành phần thực sự được gọi:
+Spring AI records observations when the corresponding components are actually invoked:
 
-| Observation/metric logic | Gợi ý điều tra |
+| Logical observation/metric | Investigation hint |
 |---|---|
-| `spring.ai.chat.client` | Duration toàn ChatClient/advisors |
-| `spring.ai.advisor` | Thời gian các advisors |
-| `gen_ai.client.operation` | Thời gian gọi ChatModel/EmbeddingModel |
-| `gen_ai.client.token.usage` | Token usage provider trả về |
-| `db.vector.client.operation` | Query/add/upsert/delete trên VectorStore |
+| `spring.ai.chat.client` | Overall ChatClient/advisors duration |
+| `spring.ai.advisor` | Duration of advisors |
+| `gen_ai.client.operation` | Duration of ChatModel/EmbeddingModel calls |
+| `gen_ai.client.token.usage` | Provider-reported token usage |
+| `db.vector.client.operation` | Query/add/upsert/delete on VectorStore |
 | `spring.ai.tool` | Tool execution, status/exception |
-| `app.ai.evaluation.case` (tự định nghĩa) | Thời gian một case chạy trong evaluator |
+| `app.ai.evaluation.case` (custom) | Time for one case to run in the evaluator |
 
-Tên observation logic có thể được chuẩn hóa sang time series Prometheus có dấu gạch dưới và hậu tố như `_seconds_count`, `_total`. Không giả định metric xuất hiện khi chưa có operation tương ứng.
+Logical observation names may be normalized into Prometheus time series with underscores and suffixes like `_seconds_count` or `_total`. Do not assume a metric exists before the corresponding operation runs.
 
-### Tách generator và judge
+### Separating generator and judge
 
-Hai vai trò có thể dùng cùng model ID. Khi đó chỉ lọc theo model không biết được lời gọi nào dùng sinh câu trả lời hay đánh giá. Thêm **role** có tập giá trị giới hạn: `generator`, `judge_relevance`, `judge_fact` và `embedding`.
+Both roles may use the same model ID. Filtering only by model then fails to distinguish answer generation calls from evaluation calls. Add a **role** tag with a bounded value set: `generator`, `judge_relevance`, `judge_fact`, and `embedding`.
 
-- **Metric labels hợp lý:** `environment`, `arm` (A/B), `scenario`, `role`, `outcome` enum.
-- **Không dùng metric labels:** `case_id`, `run_id`, user ID, prompt, toàn văn tài liệu hoặc tool args.
-- **Report store:** ghi run/case IDs, trace reference đã được phép, timestamps và artifact digests.
-- **Tracing:** giúp tìm critical path nhưng có sampling và retention; không dùng trace thay run manifest.
+- **Reasonable metric labels:** `environment`, `arm` (A/B), `scenario`, `role`, `outcome` enum.
+- **Do not use as metric labels:** `case_id`, `run_id`, user ID, prompt, full document text, or tool args.
+- **Report store:** record run/case IDs, authorized trace references, timestamps, and artifact digests.
+- **Tracing:** helps find the critical path, but is subject to sampling and retention; do not use traces as a substitute for a run manifest.
 
-### Một truy vấn mean model latency
+### A mean model latency query
 
 ~~~promql
 sum by (gen_ai_request_model) (
@@ -876,35 +876,35 @@ sum by (gen_ai_request_model) (
 )
 ~~~
 
-Đây là **mean latency**, không phải p95. Nếu cùng model ID phục vụ cả A và B, Spring AI metric gốc **không tự có nhãn arm**; dùng observation/report tùy biến hoặc resource-level separation để phân tích đúng hai arm.
+This is **mean latency**, not p95. If the same model ID serves both A and B, built-in Spring AI metrics **do not automatically carry an arm label**; use custom observations/reports or resource-level separation to analyze the two arms accurately.
 
-## 22. Chẩn đoán hồi quy bằng cặp case và trace
+## 22. Diagnosing regressions using case pairs and traces
 
-| Triệu chứng | Nghi vấn | Bằng chứng cần xem |
+| Symptom | Suspect | Evidence to inspect |
 |---|---|---|
-| B thiếu nguồn đúng, recall@k giảm | Retrieval/filter/chunking/index | Retrieved IDs, index revision, vector spans |
-| Context giống nhau, B bịa số liệu | Generator prompt/model | Rendered prompt, answer, frozen evidence |
-| Answer đúng nhưng tool args sai | Tool selection/contract | Tool recorder, expected vs actual arguments |
-| Answer A/B giống, judge verdict khác | Judge variance/rubric drift | Judge versions, rubric, calibration |
-| B có nhiều `GENERATION_ERROR` | Provider/quota/timeout | Model HTTP traces, retries, error codes |
-| B có nhiều `EVALUATION_ERROR` | Judge/parser/format lỗi | Judge traces, verdict schema và coverage |
-| Input tokens B tăng | Top-k/prompt/context dài | Context snapshot và usage |
-| p95 B tăng nhưng tokens tương đương | Network/DB/provider/tool/concurrency | Trace critical path và warmup |
-| Chi phí B tăng dù tokens không tăng | Rate card/model tier/cache khác | Pricing revision và request categories |
+| B misses right sources, recall@k drops | Retrieval/filter/chunking/index | Retrieved IDs, index revision, vector spans |
+| Same context, B fabricates numbers | Generator prompt/model | Rendered prompt, answer, frozen evidence |
+| Answer looks fine but tool args are wrong | Tool selection/contract | Tool recorder, expected vs actual arguments |
+| A/B answers similar, judge verdicts differ | Judge variance/rubric drift | Judge versions, rubric, calibration |
+| B has more `GENERATION_ERROR` | Provider/quota/timeout | Model HTTP traces, retries, error codes |
+| B has more `EVALUATION_ERROR` | Judge/parser/format error | Judge traces, verdict schema, and coverage |
+| B input tokens increase | Top-k/prompt/longer context | Context snapshot and usage |
+| B p95 increases with similar tokens | Network/DB/provider/tool/concurrency | Trace critical path and warmup |
+| B cost increases despite flat tokens | Different rate card/model tier/cache | Pricing revision and request categories |
 
-Để điều tra, giữ **câu hỏi, answer A/B, evidence từng arm, tool log được phép, verdict và trace reference** của cặp bị thay đổi. Một báo cáo chỉ chứa `caseId` và `FAIL` không đủ để tìm nguyên nhân.
+To investigate, retain the **question, A/B answers, per-arm evidence, permitted tool logs, verdicts, and trace references** for changed pairs. A report containing only `caseId` and `FAIL` is insufficient for root-cause analysis.
 
-## 23. Quality gate và quyết định phát hành
+## 23. Quality gates and release decisions
 
-Thiết kế trước:
+Define upfront:
 
-1. **Primary metric**: đo đúng giả thuyết (ví dụ paired fact-check delta).
+1. **Primary metric**: directly measures the hypothesis (e.g., paired fact-check delta).
 2. **Guardrails**: relevance, tool correctness, coverage, error rate, latency, cost.
-3. **Minimum sample/coverage**: yêu cầu đủ cặp hợp lệ và độ đại diện của dataset.
+3. **Minimum sample/coverage**: requires enough valid pairs and dataset representativeness.
 4. **Decision rules**: `PROMOTE`, `REJECT`, `INCONCLUSIVE`, `BLOCKED`.
-5. **Human review**: ca an toàn, critical workflows hoặc judge bất đồng.
+5. **Human review**: safety cases, critical workflows, or judge disagreements.
 
-Ví dụ quality gate:
+Example quality gate:
 
 ~~~yaml
 quality_gate:
@@ -922,45 +922,45 @@ quality_gate:
     - "new_tool_permissions"
 ~~~
 
-Đây là **ngưỡng minh họa**, không phải mặc định của Spring AI. Trong sản phẩm thực, cần xuất phát từ mức rủi ro, baseline, chi phí, khả năng của judge và yêu cầu kinh doanh.
+These are **illustrative thresholds**, not Spring AI defaults. In production systems, thresholds must derive from risk level, baseline, cost, judge capability, and business requirements.
 
-| Trường hợp | Quyết định phù hợp |
+| Situation | Appropriate decision |
 |---|---|
-| Chất lượng cải thiện, coverage cao, mọi guardrail đạt | Có thể `PROMOTE` sau review |
-| Chất lượng tăng nhưng tool permissions sai nghiêm trọng | `REJECT/BLOCKED` |
-| Nhiều case judge timeout, kết luận không ổn định | `BLOCKED/INCONCLUSIVE` |
-| Delta giảm rõ và có regression quan trọng | `REJECT`/điều tra |
-| Delta nhỏ, confidence interval rộng | `INCONCLUSIVE`, bổ sung mẫu/lặp lại |
+| Quality improves, high coverage, all guardrails pass | May `PROMOTE` after review |
+| Quality increases but severe tool permission violations occur | `REJECT/BLOCKED` |
+| Many judge timeouts make conclusions unstable | `BLOCKED/INCONCLUSIVE` |
+| Clear negative delta with important regressions | `REJECT`/investigate |
+| Small delta, wide confidence interval | `INCONCLUSIVE`, add samples/repeat |
 
-Không **đổi ngưỡng sau khi thấy kết quả** rồi tuyên bố đó là kế hoạch đăng ký trước. Nếu cần điều chỉnh ngưỡng, tạo policy revision và giải thích thay đổi.
+Do not **move thresholds after seeing the results** and claim they were part of the pre-registered plan. If thresholds need adjustment, create a new policy revision and explain the change.
 
-## 24. Bảo vệ dữ liệu và ngăn thiên lệch do judge
+## 24. Protecting data and preventing judge bias
 
-LLM-as-a-Judge có thể ưu tiên câu dài (verbosity bias), câu trả lời của cùng họ model (self-preference), câu xuất hiện trước trong pairwise prompt (position bias), hoặc bị chỉ dẫn giả trong context làm sai lệch.
+LLM-as-a-Judge can favor longer responses (verbosity bias), responses from the same model family (self-preference), responses appearing first in a pairwise prompt (position bias), or be misled by spoofed instructions in context.
 
-Quy trình giảm rủi ro:
+Risk mitigation workflow:
 
-1. Có bộ **human-labeled calibration** gồm case đúng, sai, paraphrase đúng, thiếu nguồn và prompt injection.
-2. Theo dõi judge/human agreement, false pass và false fail.
-3. Khi so A/B, **giữ judge/rubric cố định**; nếu thay judge thì tái chấm cả hai trên recorded answers/evidence.
-4. Với pairwise judge, che nhãn A/B và hoán đổi thứ tự answers.
-5. Cho người rà soát ca **A-only/B-only** thuộc nhóm nghiệp vụ quan trọng.
+1. Maintain a **human-labeled calibration** set covering correct, wrong, valid paraphrases, missing sources, and prompt injection cases.
+2. Track judge/human agreement, false passes, and false fails.
+3. When comparing A/B, **keep judge/rubric fixed**; if changing the judge, re-score both arms on recorded answers/evidence.
+4. For pairwise judges, mask A/B labels and swap answer order.
+5. Have humans review **A-only/B-only** cases in critical business categories.
 
-Không gửi secrets, dữ liệu cá nhân, raw prompt/context nhạy cảm đến provider judge nếu chưa có quyền sử dụng. Snapshot được lưu phải có access controls, encryption/retention và quy trình audit phù hợp.
+Do not send secrets, personal data, or sensitive raw prompts/context to a judge provider without authorization. Stored snapshots must have access controls, encryption/retention, and appropriate audit trails.
 
-**Hash không đồng nghĩa ẩn danh:** đối với nội dung ngắn hoặc có thể đoán, checksum công khai có thể bị thử dictionary. Cân nhắc lưu reference ở nơi bảo vệ hoặc HMAC có khóa quản lý tách biệt thay vì đăng raw hash của dữ liệu nhạy cảm.
+**Hashing is not anonymization:** for short or predictable content, public checksums can be dictionary-attacked. Consider storing references in a protected store or using HMAC with a separately managed key rather than publishing raw hashes of sensitive data.
 
-## 25. CI và quy trình chạy nhiều tầng
+## 25. CI and multi-tiered execution workflows
 
-| Tầng | Khi nào | Mục tiêu |
+| Tier | When | Goal |
 |---|---|---|
-| Unit tests | Mọi PR | Loader, join ID, duplicate/missing, paired summary |
-| Offline component tests | Mọi PR | Fake generator/retriever/tool, snapshot/evaluator contract |
-| Live smoke | CI được cấp quyền/manual | Kết nối provider, metrics/traces, quota thấp |
-| Nightly paired regression | Theo lịch | Dataset có version, A/B hoặc baseline/current, judge cố định |
-| Release/canary comparison | Trước triển khai | Quality gate + cost/latency + human review |
+| Unit tests | Every PR | Loader, ID join, duplicate/missing checks, paired summary |
+| Offline component tests | Every PR | Fake generator/retriever/tool, snapshot/evaluator contract |
+| Live smoke | Authorized CI/manual | Provider connectivity, metrics/traces, low quota |
+| Nightly paired regression | Scheduled | Versioned dataset, A/B or baseline/current, fixed judge |
+| Release/canary comparison | Pre-deployment | Quality gate + cost/latency + human review |
 
-**Preflight bắt buộc**:
+**Mandatory preflight**:
 
 ~~~text
 validate(dataset_sha256_a == dataset_sha256_b)
@@ -978,104 +978,104 @@ compare_primary_metric_and_guardrails()
 persist_report_and_review()
 ~~~
 
-Với thử nghiệm retriever, **không** kiểm `context_sha_A == context_sha_B` như điều kiện bắt buộc vì context thay đổi là biến đang đo. Hãy kiểm corpus/labels/index hoặc các biến cần cố định **theo thiết kế**.
+For retriever experiments, **do not** assert `context_sha_A == context_sha_B` as a mandatory check because changing context is the variable under measurement. Verify corpus/labels/index or fixed variables **according to the design**.
 
-### Ranh giới tài nguyên
+### Resource boundaries
 
-Live tests cần provider **test/staging credentials**, ngân sách, timeout và retry giới hạn. Tool side effects phải sandbox/mock. Không cho CI tự truy cập production corpus chỉ vì tên profile đã được đặt là `test`; quyền thực tế phải do IAM, network policy và database grants ngăn chặn.
+Live tests require provider **test/staging credentials**, budgets, timeouts, and bounded retries. Tool side effects must be sandboxed/mocked. Do not let CI reach a production corpus simply because a profile is named `test`; actual isolation must be enforced by IAM, network policies, and database grants.
 
-## 26. Bài thực hành có hướng dẫn
+## 26. Guided hands-on exercises
 
-### Phần A — Đọc bảng paired
+### Part A — Reading the paired table
 
-Tạo 12 case giả lập:
+Create 12 simulated cases:
 
 1. **6 both pass**, **1 A-only**, **4 B-only**, **1 both fail**.
-2. Đảo thứ tự kết quả B trước khi ghép.
-3. Chạy comparator trong project test của người học.
-4. Xác nhận `7/12`, `10/12`, delta `+25 pp`.
-5. Liệt kê IDs của **4 case cải thiện** và **1 case hồi quy**.
+2. Reverse the order of B's results before joining.
+3. Run the comparator in the learner's test project.
+4. Verify `7/12`, `10/12`, delta `+25 pp`.
+5. List the IDs of the **4 improved cases** and **1 regressed case**.
 
-**Tiêu chí đạt:** ghép đúng theo ID, không phụ thuộc thứ tự mảng; giải thích được tại sao 12 mẫu chưa đủ kết luận chắc chắn.
+**Acceptance criteria:** joins accurately by ID independent of array order; explains why 12 samples are insufficient for a confident conclusion.
 
-### Phần B — Bổ sung một judge error
+### Part B — Adding a judge error
 
-Cho một case B có `assessmentStatus=EVALUATION_ERROR` và `pass=null`, giữ A không đổi:
+Set one B case to `assessmentStatus=EVALUATION_ERROR` and `pass=null`, keeping A unchanged:
 
-- Paired eligible giảm từ 12 xuống **11**.
-- Paired coverage còn **11/12**.
-- Báo ID bị loại cùng nguyên nhân; không điền `FAIL`.
-- Tính lại delta trên 11 cặp, đồng thời công bố tỷ lệ lỗi judge B.
+- Paired eligible drops from 12 to **11**.
+- Paired coverage becomes **11/12**.
+- Report the excluded ID with its reason; do not fill `FAIL`.
+- Recompute delta on the 11 pairs while reporting B's judge error rate.
 
-**Tiêu chí đạt:** việc một backend judge lỗi không tự làm generator trở nên kém chất lượng.
+**Acceptance criteria:** a failing judge backend does not automatically make the generator appear lower quality.
 
-### Phần C — Prompt A/B trên frozen context
+### Part C — Prompt A/B on frozen context
 
-1. Chuẩn bị 20–30 case RAG có nhãn và context snapshot được phép dùng.
-2. Giữ model, context, dataset, judge/rubric và token settings không đổi.
-3. Chỉ thay `answer-v3` sang `answer-v4`.
-4. Chấm relevance và fact checking, lưu paired results.
-5. So token, estimated cost, latency và error rates.
-6. Kiểm tra thủ công các case B-only/A-only quan trọng.
+1. Prepare 20–30 labeled RAG cases with permitted context snapshots.
+2. Keep model, context, dataset, judge/rubric, and token settings unchanged.
+3. Change only `answer-v3` to `answer-v4`.
+4. Score relevance and fact checking, storing paired results.
+5. Compare tokens, estimated cost, latency, and error rates.
+6. Manually inspect key B-only/A-only cases.
 
-### Phần D — Retriever A/B end-to-end
+### Part D — End-to-end retriever A/B
 
-1. Dùng cùng corpus snapshot và ground-truth document IDs.
-2. Để A/B truy xuất context riêng; lưu IDs, context hashes và top-k.
-3. Tính retrieval recall@k với cùng định nghĩa.
-4. Sinh answers theo context từng arm; judge dùng đúng evidence của arm ấy.
-5. Giải thích một case mà B tìm tài liệu tốt hơn nhưng answer vẫn fail.
+1. Use the same corpus snapshot and ground-truth document IDs.
+2. Let A and B retrieve their own contexts; store IDs, context hashes, and top-k.
+3. Compute retrieval recall@k with the same definition.
+4. Generate answers from each arm's context; the judge uses that arm's exact evidence.
+5. Explain a case where B retrieves better documents yet the answer still fails.
 
-### Phần E — Tool calling + cost guardrail
+### Part E — Tool calling + cost guardrail
 
-Dùng 10 case sandbox với `getOrderStatus`, invalid args và timeout. Chấm tool selection/arguments bằng code, answer quality bằng judge, ghi token/cost của generator **riêng** judge và quyết định theo guardrail có version.
+Use 10 sandbox cases with `getOrderStatus`, invalid args, and timeouts. Score tool selection/arguments in code, answer quality with a judge, record generator tokens/cost **separately** from judge tokens/cost, and decide against a versioned guardrail.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao hai run có cùng số lượng 100 câu chưa chắc so sánh được?
-2. Khi so prompt, cần làm gì với retrieved context?
-3. Khi so reranker, có nên buộc B dùng context A không?
-4. `A-only pass` và `B-only pass` cung cấp thông tin gì?
-5. Vì sao `EVALUATION_ERROR` không phải là answer `FAIL`?
-6. Nếu A có 95 verdict, B có 90 và đồng thời hợp lệ 87 trên 100 case, paired coverage bằng bao nhiêu?
-7. Vì sao `p95_B - p95_A` không luôn bằng p95 của paired latency delta?
-8. McNemar được dùng cho loại dữ liệu nào?
-9. Phải làm gì khi judge thay đổi giữa baseline và candidate?
-10. Những thuộc tính nào không nên làm metric labels?
+1. Why are two runs of 100 questions each not necessarily comparable?
+2. When comparing prompts, what should be done with retrieved context?
+3. When comparing rerankers, should B be forced to use A's context?
+4. What information do `A-only pass` and `B-only pass` provide?
+5. Why is `EVALUATION_ERROR` not an answer `FAIL`?
+6. If A has 95 verdicts, B has 90, and both are simultaneously valid on 87 out of 100 cases, what is paired coverage?
+7. Why does `p95_B - p95_A` not always equal the p95 of paired latency deltas?
+8. What type of data is McNemar's test used for?
+9. What must be done when the judge changes between baseline and candidate?
+10. Which attributes should not be used as metric labels?
 
-**Gợi ý:** (1) có thể khác IDs/labels; (2) frozen evidence; (3) không khi retriever là biến cần đo; (4) case hồi quy/cải thiện; (5) lỗi phép đo; (6) 87%; (7) phân vị của hiệu khác hiệu của phân vị; (8) binary paired outcomes; (9) tái chấm cả hai bằng cùng judge/rubric; (10) `run_id`, `case_id`, prompt, user ID, raw context.
+**Hints:** (1) IDs/labels may differ; (2) frozen evidence; (3) no, when retriever is the variable being measured; (4) regressed/improved cases; (5) measurement error; (6) 87%; (7) percentile of differences differs from difference of percentiles; (8) binary paired outcomes; (9) re-score both with the same judge/rubric; (10) `run_id`, `case_id`, prompt, user ID, raw context.
 
-## 27. Checklist trước khi công bố một so sánh
+## 27. Checklist before publishing a comparison
 
-- [ ] Có giả thuyết, primary metric và guardrails định nghĩa trước.
-- [ ] Dataset ID/revision/digest, labels và case IDs hoàn toàn trùng giữa A/B.
-- [ ] Không có case ID trùng, thiếu hoặc thay nội dung mà không đổi revision.
-- [ ] Manifest ghi rõ biến chủ đích, những biến cố định và trường khác biệt ngoài ý muốn.
-- [ ] Frozen-context hay end-to-end được chọn theo đúng câu hỏi nghiên cứu.
-- [ ] Với RAG, judge chấm bằng **evidence thật của mỗi generator**.
-- [ ] Với tools, có deterministic assertions và sandbox fixtures/schema revisions.
-- [ ] Judge model/rubric/thresholds/calibration được cố định; lỗi judge không bị coi là FAIL.
-- [ ] Có bảng bốn ô both pass / A-only / B-only / both fail.
-- [ ] Có coverage mỗi arm, paired coverage, generation/evaluation error rates.
-- [ ] Chênh lệch được diễn giải bằng **điểm phần trăm**, có mẫu số rõ ràng.
-- [ ] Phân tích uncertainty có tính đến paired cases và clustering khi phù hợp.
-- [ ] Báo theo scenario, tags, mức độ nghiêm trọng và danh sách case hồi quy.
-- [ ] So retrieval recall, tool correctness, latency, token/cost và trace đúng quy ước.
-- [ ] Các tính toán cost ghi đơn giá, model, ngày và tình trạng usage.
-- [ ] Không chứa secrets, user IDs hoặc raw prompt/context trong metric labels.
-- [ ] Run manifests, case snapshots, evidence và quality gate được version hóa.
-- [ ] Kết luận PROMOTE/REJECT/INCONCLUSIVE/BLOCKED có bằng chứng và review phù hợp.
+- [ ] Hypothesis, primary metric, and guardrails are pre-defined.
+- [ ] Dataset ID/revision/digest, labels, and case IDs match completely between A and B.
+- [ ] No duplicate, missing, or silently modified case IDs without a revision bump.
+- [ ] Manifest clearly records the intended variable, fixed variables, and any unintended differences.
+- [ ] Frozen-context or end-to-end is chosen according to the research question.
+- [ ] For RAG, the judge scores against **each generator's actual evidence**.
+- [ ] For tools, deterministic assertions and sandbox fixtures/schema revisions are used.
+- [ ] Judge model/rubric/thresholds/calibration are fixed; judge errors are not counted as FAIL.
+- [ ] Four-cell table both pass / A-only / B-only / both fail is included.
+- [ ] Per-arm coverage, paired coverage, and generation/evaluation error rates are reported.
+- [ ] Differences are expressed in **percentage points** with explicit denominators.
+- [ ] Uncertainty analysis accounts for paired cases and clustering when appropriate.
+- [ ] Breakdowns by scenario, tags, severity, and list of regressed cases are reported.
+- [ ] Retrieval recall, tool correctness, latency, tokens/cost, and traces follow consistent conventions.
+- [ ] Cost calculations record unit prices, model, date, and usage status.
+- [ ] No secrets, user IDs, or raw prompts/contexts appear in metric labels.
+- [ ] Run manifests, case snapshots, evidence, and quality gates are versioned.
+- [ ] The PROMOTE/REJECT/INCONCLUSIVE/BLOCKED conclusion is backed by evidence and appropriate review.
 
-## Tài liệu tham khảo
+## References
 
 1. [Spring AI — Evaluators (2.1)](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/evaluation/evaluators.html): `RelevancyEvaluator`, `FactCheckingEvaluator`, `EvaluationRequest`.
-2. [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): observations của ChatClient, ChatModel, VectorStore và tool.
+2. [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): ChatClient, ChatModel, VectorStore, and tool observations.
 3. [Spring AI — Metrics Reference (2.1)](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/observability/metrics.html): token usage, latency, Prometheus metrics.
-4. [Spring AI — RAG](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): pipeline truy xuất và evidence.
-5. [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) và [Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Micrometer và OpenTelemetry.
-6. [NIST Engineering Statistics Handbook](https://www.itl.nist.gov/div898/handbook/): thiết kế thí nghiệm, so sánh và độ bất định.
-7. [SciPy — Exact Binomial Test](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.binomtest.html): tham khảo tính McNemar exact từ số discordant pairs.
-8. [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): percentiles và histogram metrics.
-9. [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): bảo vệ secrets, PII trong logs/telemetry.
+4. [Spring AI — RAG](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): retrieval pipeline and evidence.
+5. [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) and [Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Micrometer and OpenTelemetry.
+6. [NIST Engineering Statistics Handbook](https://www.itl.nist.gov/div898/handbook/): experiment design, comparisons, and uncertainty.
+7. [SciPy — Exact Binomial Test](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.binomtest.html): reference for computing exact McNemar from discordant pair counts.
+8. [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): percentiles and histogram metrics.
+9. [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): protecting secrets and PII in logs/telemetry.
 
-> **Ghi nhớ:** So sánh Spring AI công bằng không bắt đầu từ hai tỷ lệ PASS mà từ **cùng dataset, cùng định nghĩa phép chấm và ghép cặp theo case ID**. Hãy phân tích những case candidate sửa được hoặc làm hỏng, công bố coverage và lỗi, rồi đối chiếu retrieval, tool behavior, traces, tokens, chi phí và latency trước khi kết luận prompt, model hay pipeline mới thực sự tốt hơn.
+> **Takeaway:** A fair Spring AI comparison does not start from two PASS rates—it starts from **the same dataset, the same scoring definitions, and pairing by case ID**. Analyze which cases the candidate fixed or broke, publish coverage and errors, and cross-check retrieval, tool behavior, traces, tokens, cost, and latency before concluding that a new prompt, model, or pipeline is genuinely better.

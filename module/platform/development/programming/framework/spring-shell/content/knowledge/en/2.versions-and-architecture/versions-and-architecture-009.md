@@ -1,62 +1,62 @@
-# Phụ thuộc trực tiếp, starter và BOM của hệ sinh thái Spring Shell
+# Direct Dependencies, Starters, and BOM in the Spring Shell Ecosystem
 
-Khi thêm Spring Shell vào một dự án Java, bạn cần chọn những thư viện cung cấp API command, tích hợp Spring Boot, xử lý terminal và hỗ trợ kiểm thử. Spring Shell cung cấp các module riêng cho những vai trò này, đồng thời có các starter để ghép sẵn một cấu hình thông dụng. BOM (Bill of Materials) giúp quản lý phiên bản đồng bộ giữa các module Spring Shell.
+When adding Spring Shell to a Java project, you need to choose libraries that provide the command API, Spring Boot integration, terminal handling, and testing support. Spring Shell provides dedicated modules for these roles, along with starters that pre-assemble a common setup. The BOM (Bill of Materials) keeps versions synchronized across Spring Shell modules.
 
-Trong module `SPRING_SHELL`, việc hiểu cấu trúc phụ thuộc là nền tảng để xây dựng CLI bằng Spring Shell: khai báo command, xử lý đối số, validation, trợ giúp, tự hoàn thành, chạy tương tác hoặc script, quản lý mã thoát, định dạng output, kiểm thử và đóng gói ứng dụng. Chọn đúng dependency ngay từ đầu giúp classpath dễ kiểm soát và giảm lỗi do trộn các phiên bản không tương thích.
+Within the `SPRING_SHELL` module, understanding the dependency structure is foundational for building a CLI with Spring Shell: declaring commands, handling arguments, validation, help, auto-completion, interactive or script execution, exit-code management, output formatting, testing, and application packaging. Picking the right dependencies from the start keeps the classpath controllable and reduces errors caused by mixing incompatible versions.
 
-## 1. Nhìn cấu trúc phụ thuộc theo vai trò
+## 1. Viewing the Dependency Structure by Role
 
-Một ứng dụng Spring Shell có thể được nhìn thành các lớp chức năng:
+A Spring Shell application can be viewed in functional layers:
 
 ```mermaid
 flowchart TD
-    APP[Ứng dụng CLI và các command] --> CORE[spring-shell-core]
-    CORE --> REG[Command registry và parser]
+    APP[CLI application and commands] --> CORE[spring-shell-core]
+    CORE --> REG[Command registry and parser]
     AUTO[spring-shell-core-autoconfigure] --> CORE
-    AUTO --> BOOT[Tích hợp Spring Boot]
+    AUTO --> BOOT[Spring Boot integration]
     JLINE[spring-shell-jline] --> CORE
-    JLINE --> TERM[JLine và terminal tương tác]
+    JLINE --> TERM[JLine and interactive terminal]
     STARTER[spring-shell-starter] --> AUTO
     STARTER --> JLINE
     STARTER --> BOOT
-    BOM[spring-shell-dependencies BOM] -. quản lý phiên bản .-> CORE
-    BOM -. quản lý phiên bản .-> AUTO
-    BOM -. quản lý phiên bản .-> JLINE
+    BOM[spring-shell-dependencies BOM] -. manages versions .-> CORE
+    BOM -. manages versions .-> AUTO
+    BOM -. manages versions .-> JLINE
 ```
 
-Sơ đồ thể hiện cách phân lớp của Spring Shell 4.x. Ở các dòng phiên bản cũ, tên module và ranh giới giữa chúng có thể khác; không nên lấy sơ đồ hoặc dependency của 4.x áp dụng nguyên trạng cho 3.x.
+The diagram shows the layering of Spring Shell 4.x. In older release lines, module names and boundaries may differ; do not apply the 4.x diagram or dependencies verbatim to 3.x.
 
-| Thành phần | Vai trò | Khi nào cần khai báo |
+| Component | Role | When to Declare |
 | --- | --- | --- |
-| `spring-shell-core` | API cốt lõi để định nghĩa, đăng ký, phân tích và thực thi command | Khi ứng dụng sử dụng trực tiếp API lõi hoặc tự lắp ghép shell |
-| `spring-shell-core-autoconfigure` | Cấu hình tự động Spring Boot cho các thành phần cốt lõi | Khi dùng Spring Boot nhưng không chọn starter tổng hợp |
-| `spring-shell-jline` | Tích hợp Spring Shell với JLine để đọc lệnh và cung cấp trải nghiệm terminal phong phú | Khi cần JLine hoặc sử dụng trực tiếp các API của module này |
-| `spring-shell-starter` | Tập hợp các module cơ bản để nhanh chóng tạo ứng dụng Spring Shell | Lựa chọn thông thường cho ứng dụng Spring Boot |
-| `spring-shell-starter-test` | Thành phần hỗ trợ kiểm thử ứng dụng Spring Shell | Khi viết kiểm thử command hoặc kiểm thử tương tác shell |
-| `spring-shell-dependencies` | BOM quản lý phiên bản các artifact Spring Shell | Khi dự án có nhiều dependency Spring Shell hoặc cần quản lý phiên bản tập trung |
+| `spring-shell-core` | Core APIs for defining, registering, parsing, and executing commands | When the application uses core APIs directly or assembles the shell itself |
+| `spring-shell-core-autoconfigure` | Spring Boot auto-configuration for core components | When using Spring Boot without choosing a composite starter |
+| `spring-shell-jline` | Integrates Spring Shell with JLine to read commands and provide a rich terminal experience | When JLine is needed or its module APIs are used directly |
+| `spring-shell-starter` | Bundles core modules to quickly create a Spring Shell application | Standard choice for Spring Boot applications |
+| `spring-shell-starter-test` | Components supporting testing of Spring Shell applications | When writing command tests or interactive shell tests |
+| `spring-shell-dependencies` | BOM managing versions of Spring Shell artifacts | When a project has multiple Spring Shell dependencies or needs centralized version management |
 
-Các dependency này không có cùng chức năng. `core` cung cấp API; module autoconfigure kết nối API với cơ chế cấu hình của Spring Boot; JLine đảm nhiệm lớp terminal; starter đóng gói lựa chọn phổ biến; BOM chỉ quản lý phiên bản.
+These dependencies do not serve the same function. `core` provides APIs; the autoconfigure module connects APIs to Spring Boot's configuration mechanism; JLine handles the terminal layer; starters package common selections; and the BOM manages versions only.
 
-## 2. Starter là gì?
+## 2. What Is a Starter?
 
-Trong hệ sinh thái Spring, starter là một dependency có chủ đích tập hợp các thư viện thường đi cùng nhau cho một nhu cầu cụ thể. Thay vì tự tìm và khai báo từng module, bạn thêm starter tương ứng để có một cấu hình hoạt động được với ít khai báo hơn.
+In the Spring ecosystem, a starter is an opinionated dependency that bundles libraries commonly used together for a specific purpose. Rather than hunting down and declaring each module individually, you add the matching starter to get a working setup with minimal configuration.
 
-Với Spring Shell 4.x, các starter chính gồm:
+For Spring Shell 4.x, the main starters include:
 
-| Artifact | Mục đích |
+| Artifact | Purpose |
 | --- | --- |
-| `spring-shell-starter` | Các module Spring Shell cơ bản cho ứng dụng |
-| `spring-shell-starter-jansi` | Chọn JLine Jansi provider |
-| `spring-shell-starter-jni` | Chọn JLine JNI provider |
-| `spring-shell-starter-jna` | Chọn JLine JNA provider |
-| `spring-shell-starter-ffm` | Chọn JLine FFM provider, yêu cầu JDK 22 trở lên |
-| `spring-shell-starter-test` | Hỗ trợ kiểm thử Spring Shell |
+| `spring-shell-starter` | Core Spring Shell modules for an application |
+| `spring-shell-starter-jansi` | Selects the JLine Jansi provider |
+| `spring-shell-starter-jni` | Selects the JLine JNI provider |
+| `spring-shell-starter-jna` | Selects the JLine JNA provider |
+| `spring-shell-starter-ffm` | Selects the JLine FFM provider; requires JDK 22 or higher |
+| `spring-shell-starter-test` | Supports testing Spring Shell applications |
 
-Các starter provider phục vụ những môi trường terminal khác nhau. JLine có thể dùng native provider để làm việc với terminal của hệ điều hành. Hãy chọn provider dựa trên JDK, hệ điều hành, cách đóng gói và môi trường chạy thực tế. Không thêm đồng thời nhiều starter provider nếu chưa có lý do cụ thể; việc đó có thể đưa nhiều triển khai terminal vào classpath và làm lựa chọn provider khó dự đoán.
+Provider starters serve different terminal environments. JLine can use native providers to interact with the operating system's terminal. Choose a provider based on your JDK, operating system, packaging approach, and actual runtime environment. Do not add multiple provider starters at once without a specific reason; doing so can place multiple terminal implementations on the classpath and make provider selection unpredictable.
 
-Với một ứng dụng Spring Boot mới, `spring-shell-starter` thường là điểm bắt đầu phù hợp. Nếu ứng dụng cần một provider cụ thể, thay bằng starter provider tương ứng. Khi viết kiểm thử, thêm `spring-shell-starter-test` với scope dành cho test.
+For a new Spring Boot application, `spring-shell-starter` is usually the right starting point. If your application needs a specific provider, swap in the corresponding provider starter. When writing tests, add `spring-shell-starter-test` with test scope.
 
-Ví dụ cấu hình Maven cho ứng dụng Spring Boot dùng Spring Shell 4.x:
+Example Maven configuration for a Spring Boot app using Spring Shell 4.x:
 
 ```xml
 <dependencies>
@@ -73,25 +73,25 @@ Ví dụ cấu hình Maven cho ứng dụng Spring Boot dùng Spring Shell 4.x:
 </dependencies>
 ```
 
-Từ Spring Shell 4, các starter Spring Shell đã import `spring-boot-starter`; do đó ứng dụng dùng starter Spring Shell không cần khai báo thêm `spring-boot-starter` chỉ để khởi tạo nền tảng Boot. Nếu dự án cần một starter Boot khác, chẳng hạn Web hoặc Actuator, hãy khai báo starter đó theo chức năng ứng dụng.
+Starting in Spring Shell 4, Spring Shell starters already import `spring-boot-starter`; therefore, applications using a Spring Shell starter do not need to declare `spring-boot-starter` separately just to initialize the Boot foundation. If your project needs another Boot starter, such as Web or Actuator, declare that starter according to your application's features.
 
-## 3. Khi nào nên khai báo dependency trực tiếp?
+## 3. When Should You Declare Dependencies Directly?
 
-Starter thuận tiện, nhưng không phải mọi ứng dụng đều cần dùng starter. Khai báo module trực tiếp hữu ích khi bạn muốn tự kiểm soát thành phần được đưa vào classpath, tích hợp Spring Shell vào một ứng dụng Spring hiện có hoặc xây dựng shell mà không dùng Spring Boot.
+Starters are convenient, but not every application needs to use one. Declaring modules directly is useful when you want tight control over what enters the classpath, when integrating Spring Shell into an existing Spring application, or when building a shell without Spring Boot.
 
-### Spring Shell 4.x tách core khỏi Boot và JLine
+### Spring Shell 4.x Decouples Core from Boot and JLine
 
-Một thay đổi kiến trúc quan trọng ở Spring Shell 4 là `spring-shell-core` không còn phụ thuộc Spring Boot và cũng không còn phụ thuộc JLine. Core sử dụng `java.io.Console` của JDK cho shell cơ bản. Nếu cần tích hợp Spring Boot, hãy thêm `spring-shell-core-autoconfigure` hoặc một starter. Nếu cần console dựa trên JLine với lịch sử lệnh, tự hoàn thành và các khả năng terminal nâng cao, hãy thêm `spring-shell-jline` hoặc chọn starter tương ứng.
+An important architectural change in Spring Shell 4 is that `spring-shell-core` no longer depends on Spring Boot or JLine. Core uses the JDK's `java.io.Console` for a basic shell. If Spring Boot integration is needed, add `spring-shell-core-autoconfigure` or a starter. If a JLine-based console with command history, auto-completion, and advanced terminal features is needed, add `spring-shell-jline` or choose an appropriate starter.
 
-| Nhu cầu | Hướng khai báo trong Spring Shell 4.x |
+| Need | Declaration Approach in Spring Shell 4.x |
 | --- | --- |
-| Dùng Spring Boot với cấu hình mặc định | `spring-shell-starter` |
-| Dùng Spring Boot nhưng tự chọn module | `spring-shell-core-autoconfigure` và các module cần thiết |
-| Dùng API core trong ứng dụng tự quản lý Spring context | `spring-shell-core` |
-| Dùng trực tiếp tích hợp JLine | `spring-shell-jline` cùng các thành phần core cần thiết |
-| Kiểm thử command và shell | `spring-shell-starter-test` trong test scope |
+| Using Spring Boot with default configuration | `spring-shell-starter` |
+| Using Spring Boot while selecting modules manually | `spring-shell-core-autoconfigure` and required modules |
+| Using Core APIs in a self-managed Spring context | `spring-shell-core` |
+| Using JLine integration directly | `spring-shell-jline` along with required core components |
+| Testing commands and shell behavior | `spring-shell-starter-test` in test scope |
 
-Ví dụ Maven cho ứng dụng Spring Boot muốn khai báo module tường minh thay vì dùng starter tổng hợp:
+Example Maven setup for a Spring Boot application that prefers explicit module declarations over a composite starter:
 
 ```xml
 <dependencies>
@@ -117,17 +117,17 @@ Ví dụ Maven cho ứng dụng Spring Boot muốn khai báo module tường min
 </dependencies>
 ```
 
-Đây là cấu hình để minh họa việc lắp ghép module; dự án thực tế chỉ nên giữ các dependency cần cho cách triển khai của mình. `spring-shell-core-autoconfigure` cung cấp tích hợp Boot, còn `spring-shell-jline` bổ sung console JLine. Nếu ứng dụng không dùng Spring Boot, cần tự tạo Spring context, bật cơ chế đăng ký command và khởi chạy `ShellRunner` theo API của phiên bản đang dùng; chỉ thêm `core` không tự động dựng toàn bộ ứng dụng.
+This configuration illustrates module assembly; real projects should only keep dependencies required for their deployment model. `spring-shell-core-autoconfigure` provides Boot integration, while `spring-shell-jline` adds the JLine console. If the application does not use Spring Boot, you must manually create the Spring context, enable command registration, and launch `ShellRunner` according to the API of your version; adding `core` alone does not auto-bootstrap the entire application.
 
-### Tránh phụ thuộc vào chi tiết triển khai một cách vô tình
+### Avoiding Accidental Coupling to Implementation Details
 
-Maven và Gradle thường đưa các dependency bắc cầu vào classpath. Điều đó không có nghĩa ứng dụng nên dựa vào mọi thư viện bắc cầu như thể chúng là API công khai của mình. Nếu mã nguồn trực tiếp import kiểu từ một module, hãy cân nhắc khai báo module đó trực tiếp để thể hiện rõ phụ thuộc của ứng dụng.
+Maven and Gradle routinely bring transitive dependencies onto the classpath. That does not mean your application should treat every transitive library as part of its own public API. If your source code directly imports types from a module, consider declaring that module explicitly so your application's dependencies remain clear.
 
-Ngược lại, không cần khai báo lặp `spring-shell-core`, `spring-shell-jline` và các module đã được starter cung cấp chỉ vì chúng xuất hiện trong dependency tree. Hãy xem dependency tree trước khi thêm một artifact để tránh cấu hình dư thừa.
+Conversely, there is no need to redundantly declare `spring-shell-core`, `spring-shell-jline`, and modules already provided by a starter simply because they appear in the dependency tree. Inspect the dependency tree before adding an artifact to avoid duplicate configuration.
 
-## 4. BOM quản lý phiên bản như thế nào?
+## 4. How Does the BOM Manage Versions?
 
-BOM là một POM có danh sách phiên bản được quản lý tập trung. Với Spring Shell, BOM có tọa độ:
+A BOM is a POM containing a centrally managed list of versions. For Spring Shell, the BOM coordinates are:
 
 ```text
 groupId:    org.springframework.shell
@@ -135,23 +135,23 @@ artifactId: spring-shell-dependencies
 type:       pom
 ```
 
-BOM giúp các artifact cùng hệ sinh thái Spring Shell sử dụng những phiên bản đã được dự án kiểm thử và phối hợp. Khi import BOM, bạn thường chỉ cần chỉ định phiên bản tại một nơi, sau đó khai báo dependency Spring Shell mà không lặp lại phiên bản trên từng artifact.
+The BOM ensures artifacts within the Spring Shell ecosystem use versions that the project has tested and coordinated together. When importing the BOM, you generally specify the version in one place and then declare Spring Shell dependencies without repeating the version on each artifact.
 
-BOM không tự thêm thư viện vào ứng dụng. Nó chỉ cung cấp quy tắc phiên bản cho các dependency được khai báo ở nơi khác. Vì vậy, `spring-shell-dependencies` không thay thế `spring-shell-starter`, `spring-shell-core` hay bất kỳ dependency chạy nào.
+The BOM does not add libraries to your application by itself. It only supplies version rules for dependencies declared elsewhere. Therefore, `spring-shell-dependencies` does not replace `spring-shell-starter`, `spring-shell-core`, or any runtime dependency.
 
-Một dự án có thể sử dụng đồng thời nhiều bộ quản lý phiên bản:
+A project may use multiple version-management sources simultaneously:
 
-- Spring Boot parent hoặc BOM quản lý phiên bản Spring Boot và các thư viện thuộc nền tảng Boot.
-- Spring Shell BOM quản lý phiên bản các artifact Spring Shell.
-- BOM của thư viện khác có thể quản lý một nhóm dependency riêng.
+- The Spring Boot parent or BOM manages Spring Boot and Boot-platform library versions.
+- The Spring Shell BOM manages Spring Shell artifact versions.
+- Another library's BOM may manage a separate group of dependencies.
 
-Các bộ BOM cần tương thích với nhau. Không nên hiểu rằng phiên bản Spring Shell 4.0.x bắt buộc Spring Boot cũng phải có cùng số phiên bản 4.0.x; hai dự án phát hành độc lập. Hãy chọn cặp phiên bản theo yêu cầu tương thích được công bố.
+BOMs must be mutually compatible. Do not assume that Spring Shell 4.0.x forces Spring Boot to share the exact same 4.0.x version number; the two projects release independently. Pick version pairs according to the published compatibility requirements.
 
-## 5. Cấu hình BOM bằng Maven
+## 5. Configuring the BOM with Maven
 
-Ví dụ dưới đây minh họa cách quản lý phiên bản Spring Shell 4.0.3 tập trung. Đây là phiên bản minh họa cho cú pháp; khi tạo dự án, hãy thay bằng bản phát hành phù hợp với Spring Boot và JDK của dự án.
+The example below demonstrates centralized version management for Spring Shell 4.0.3. This version illustrates the syntax; when creating a project, substitute the release matching your project's Spring Boot and JDK versions.
 
-Đoạn POM sau tập trung vào phần BOM và dependency Spring Shell; dự án Maven thực tế cần có Spring Boot parent hoặc import `spring-boot-dependencies` BOM để quản lý phiên bản các thư viện Spring Boot.
+The POM snippet below focuses on the Spring Shell BOM and dependency; real Maven projects also need a Spring Boot parent or an imported `spring-boot-dependencies` BOM to manage Spring Boot library versions.
 
 ```xml
 <properties>
@@ -178,19 +178,19 @@ Ví dụ dưới đây minh họa cách quản lý phiên bản Spring Shell 4.0
 </dependencies>
 ```
 
-Các chi tiết cần chú ý:
+Key details to note:
 
-1. `spring-shell.version` là thuộc tính do dự án đặt để chỉ định phiên bản BOM.
-2. `type` phải là `pom` vì BOM là một POM.
-3. `scope` phải là `import` để Maven nhập các quy tắc quản lý dependency từ BOM.
-4. Khai báo `spring-shell-starter` trong `<dependencies>` mới đưa starter vào classpath; phần BOM trong `<dependencyManagement>` không tự làm việc đó.
-5. Không cần viết `<version>` cho `spring-shell-starter` khi BOM đã quản lý phiên bản artifact này.
+1. `spring-shell.version` is a project-defined property specifying the BOM version.
+2. `type` must be `pom` because a BOM is a POM.
+3. `scope` must be `import` so Maven imports dependency management rules from the BOM.
+4. Declaring `spring-shell-starter` inside `<dependencies>` is what puts the starter on the classpath; the BOM inside `<dependencyManagement>` does not do that by itself.
+5. You do not need to write `<version>` on `spring-shell-starter` once the BOM manages this artifact's version.
 
-Nếu dự án dùng Spring Boot parent, vẫn có thể import Spring Shell BOM trong `dependencyManagement`. Hãy kiểm tra ma trận tương thích trước khi nâng Spring Shell hoặc Spring Boot, đặc biệt khi thay đổi major version.
+If your project uses the Spring Boot parent, you can still import the Spring Shell BOM inside `dependencyManagement`. Check the compatibility matrix before upgrading Spring Shell or Spring Boot, especially when changing major versions.
 
-## 6. Cấu hình BOM bằng Gradle
+## 6. Configuring the BOM with Gradle
 
-Gradle hỗ trợ import BOM thông qua `platform`. Ví dụ với Groovy DSL:
+Gradle supports importing a BOM via `platform`. Example with Groovy DSL:
 
 ```groovy
 def springShellVersion = '4.0.3'
@@ -203,7 +203,7 @@ dependencies {
 }
 ```
 
-`platform(...)` đưa các quy tắc phiên bản trong BOM vào dependency resolution. Các dependency Spring Shell sau đó có thể bỏ phần phiên bản. Với Kotlin DSL, cách viết tương đương là:
+`platform(...)` brings the BOM's version rules into dependency resolution. Spring Shell dependencies can then omit their version numbers. With Kotlin DSL, the equivalent syntax is:
 
 ```kotlin
 val springShellVersion = "4.0.3"
@@ -216,105 +216,105 @@ dependencies {
 }
 ```
 
-Một dự án Gradle cũng có thể dùng plugin `io.spring.dependency-management` và khai báo BOM trong khối `dependencyManagement { imports { mavenBom(...) } }`. Chọn một cách quản lý nhất quán trong dự án; tránh cấu hình nhiều cơ chế version alignment chồng chéo nếu không có chủ đích.
+A Gradle project may also use the `io.spring.dependency-management` plugin and declare the BOM inside `dependencyManagement { imports { mavenBom(...) } }`. Choose one consistent management approach within a project; avoid configuring overlapping version alignment mechanisms unless intentional.
 
-## 7. Phối hợp phiên bản Spring Shell và Spring Boot
+## 7. Coordinating Spring Shell and Spring Boot Versions
 
-Spring Shell phụ thuộc vào nền tảng Spring mà nó tích hợp. Khi nâng cấp, cần xem phiên bản Spring Boot, Spring Framework và JDK như một nhóm tương thích thay vì chỉ thay số phiên bản của một artifact.
+Spring Shell depends on the Spring platform it integrates with. When upgrading, treat Spring Boot, Spring Framework, and the JDK as a compatible set rather than bumping a single artifact's version number in isolation.
 
-| Dòng Spring Shell | Nền tảng Spring Boot | Điểm cần lưu ý |
+| Spring Shell Line | Spring Boot Platform | Points to Keep in Mind |
 | --- | --- | --- |
-| 3.x | Spring Boot 3.x | Dùng hướng dẫn và artifact thuộc đúng minor version 3.x; không áp dụng thay đổi module của 4.x một cách máy móc |
-| 4.x | Spring Boot 4.x trở lên | Dựa trên Spring Framework 7; core được tách khỏi Boot và JLine; cần kiểm tra lại module, starter và API command khi nâng cấp |
+| 3.x | Spring Boot 3.x | Use guides and artifacts for the matching 3.x minor version; do not apply 4.x module changes mechanically |
+| 4.x | Spring Boot 4.x or higher | Built on Spring Framework 7; core is decoupled from Boot and JLine; re-check modules, starters, and command APIs when upgrading |
 
-Spring Shell 4 dựa trên Spring Framework 7 và yêu cầu Spring Boot 4 trở lên khi chạy theo tích hợp Spring Boot. Hướng dẫn nâng cấp chính thức khuyến nghị cập nhật ứng dụng lên bản Spring Shell 3.4.x mới nhất trước khi chuyển sang 4.x. Điều này tạo một bước trung gian để xử lý các thay đổi trong dòng 3.x trước khi tiếp nhận thay đổi lớn của 4.x.
+Spring Shell 4 is based on Spring Framework 7 and requires Spring Boot 4 or higher when running with Spring Boot integration. The official migration guide recommends updating applications to the latest Spring Shell 3.4.x release before moving to 4.x. This provides an intermediate step to address 3.x changes before taking on the larger 4.x changes.
 
-Một số thay đổi đáng chú ý khi chuyển từ 3.x sang 4.x:
+Notable changes when moving from 3.x to 4.x:
 
-- `spring-shell-core` không còn phụ thuộc Spring Boot; ứng dụng Boot cần `spring-shell-core-autoconfigure` hoặc starter.
-- `spring-shell-core` không còn phụ thuộc JLine; thêm `spring-shell-jline` nếu cần console JLine.
-- `spring-shell-autoconfigure` được đổi tên thành `spring-shell-core-autoconfigure`.
-- Các module `spring-shell-standard` và `spring-shell-standard-commands` được gộp vào `spring-shell-core`.
-- `spring-shell-table` được gộp vào `spring-shell-jline`.
-- Các annotation cũ như `@ShellComponent`, `@ShellMethod` và `@ShellOption` đã bị loại bỏ trong 4.x; dùng API command mới của phiên bản 4.
+- `spring-shell-core` no longer depends on Spring Boot; Boot applications need `spring-shell-core-autoconfigure` or a starter.
+- `spring-shell-core` no longer depends on JLine; add `spring-shell-jline` if a JLine console is needed.
+- `spring-shell-autoconfigure` was renamed to `spring-shell-core-autoconfigure`.
+- `spring-shell-standard` and `spring-shell-standard-commands` were merged into `spring-shell-core`.
+- `spring-shell-table` was merged into `spring-shell-jline`.
+- Legacy annotations such as `@ShellComponent`, `@ShellMethod`, and `@ShellOption` were removed in 4.x; use the version 4 command APIs.
 
-Vì vậy, khi thấy lỗi `ClassNotFoundException`, `NoSuchMethodError` hoặc lỗi tạo application context sau nâng cấp, hãy kiểm tra cả cây dependency và API trong mã nguồn. Lỗi có thể đến từ việc module đã đổi tên, dependency không còn được kéo bắc cầu hoặc mã nguồn vẫn dùng API cũ.
+Consequently, when encountering `ClassNotFoundException`, `NoSuchMethodError`, or application context creation errors after an upgrade, inspect both the dependency tree and source-code APIs. Errors may stem from renamed modules, dependencies no longer pulled transitively, or code still using removed APIs.
 
-## 8. Kiểm tra dependency tree
+## 8. Inspecting the Dependency Tree
 
-Khi cấu hình đã hoàn tất, hãy kiểm tra dependency thực tế mà công cụ build phân giải. Đây là cách nhanh để phát hiện phiên bản trùng, provider terminal không mong muốn hoặc thư viện bị kéo vào từ dependency khác.
+Once configuration is complete, inspect the actual dependencies resolved by your build tool. This is a quick way to spot duplicate versions, unwanted terminal providers, or libraries pulled in by other dependencies.
 
-Với Maven:
+With Maven:
 
 ```bash
 mvn dependency:tree -Dincludes=org.springframework.shell
 ```
 
-Để xem dependency bị xung đột hoặc bị loại trừ, có thể xem toàn bộ cây:
+To inspect conflicting or excluded dependencies, view the full tree:
 
 ```bash
 mvn dependency:tree
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Hoặc xem riêng một dependency:
+Or inspect a specific dependency:
 
 ```bash
 ./gradlew dependencyInsight --dependency spring-shell --configuration runtimeClasspath
 ```
 
-Khi đọc kết quả, kiểm tra các điểm sau:
+When reading the output, check the following points:
 
-- Các artifact `org.springframework.shell` có cùng phiên bản dự kiến hay không.
-- Có nhiều phiên bản của cùng một module xuất hiện trong cây hay không.
-- Starter nào đã kéo `spring-shell-core`, `spring-shell-core-autoconfigure` và `spring-shell-jline` vào classpath.
-- Có nhiều JLine provider hoặc phiên bản JLine khác nhau do dependency khác kéo vào hay không.
-- Dependency chỉ dùng trong kiểm thử có nằm đúng test scope/configuration hay không.
+- Whether `org.springframework.shell` artifacts share the expected version.
+- Whether multiple versions of the same module appear in the tree.
+- Which starter brought `spring-shell-core`, `spring-shell-core-autoconfigure`, and `spring-shell-jline` onto the classpath.
+- Whether multiple JLine providers or differing JLine versions were pulled in by another dependency.
+- Whether test-only dependencies reside in the proper test scope/configuration.
 
-Không nên giải quyết xung đột bằng cách ép một phiên bản bất kỳ vào classpath khi chưa biết module nào yêu cầu phiên bản đó. Trước tiên xác định dependency nguồn, sau đó điều chỉnh BOM hoặc phiên bản thư viện tích hợp cho phù hợp.
+Do not resolve conflicts by forcing an arbitrary version onto the classpath before knowing which module requested that version. First identify the originating dependency, then adjust the BOM or integration library versions accordingly.
 
-## 9. Những lỗi cấu hình thường gặp
+## 9. Common Configuration Errors
 
-| Hiện tượng | Nguyên nhân có thể có | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 | --- | --- | --- |
-| Maven báo thiếu version cho artifact Spring Shell | Chưa import BOM hoặc BOM không quản lý artifact đang khai báo | Kiểm tra `dependencyManagement`, tọa độ BOM và tên artifact |
-| BOM không làm thư viện xuất hiện trong classpath | BOM chỉ quản lý version, không thêm dependency | Khai báo starter hoặc module cần dùng trong `dependencies` |
-| `ClassNotFoundException` với API JLine | Chỉ có core nhưng chưa thêm module JLine trong cấu hình tự lắp ghép | Thêm `spring-shell-jline` hoặc dùng starter cung cấp JLine |
-| Không có cấu hình Spring Boot cho shell | Chỉ khai báo `spring-shell-core` trong ứng dụng Boot 4 | Thêm `spring-shell-core-autoconfigure` hoặc starter |
-| Lỗi tương thích sau khi nâng lên 4.x | Ứng dụng vẫn dùng Boot 3, module cũ hoặc annotation cũ | Chọn Boot 4+ và thực hiện các bước migration của Spring Shell 4 |
-| Terminal không hoạt động như mong đợi | Chọn provider không phù hợp JDK hoặc môi trường triển khai | Kiểm tra provider JLine, hệ điều hành, quyền native access và JDK |
-| Kiểm thử bị khởi động shell ngoài ý muốn | Cấu hình runner tương tác được bật trong ngữ cảnh test | Dùng test support và cấu hình runner phù hợp với kiểm thử |
+| Maven reports missing version for a Spring Shell artifact | BOM is not imported or BOM does not manage the declared artifact | Check `dependencyManagement`, BOM coordinates, and artifact names |
+| BOM does not put libraries on the classpath | A BOM only manages versions; it does not add dependencies | Declare the required starter or modules in `dependencies` |
+| `ClassNotFoundException` for JLine APIs | Only core is present without the JLine module in a manual assembly | Add `spring-shell-jline` or use a starter providing JLine |
+| No Spring Boot auto-configuration for the shell | Only `spring-shell-core` is declared in a Boot 4 application | Add `spring-shell-core-autoconfigure` or a starter |
+| Compatibility errors after upgrading to 4.x | App still uses Boot 3, old modules, or legacy annotations | Select Boot 4+ and follow the Spring Shell 4 migration steps |
+| Terminal does not work as expected | Selected provider does not match JDK or deployment environment | Check the JLine provider, OS, native access permissions, and JDK |
+| Tests unexpectedly launch the interactive shell | Interactive runner config is active in the test context | Use test support and configure a runner suitable for tests |
 
-Một lưu ý riêng với `spring-shell-starter-ffm`: provider này yêu cầu JDK 22 trở lên. Nếu ứng dụng chạy trên JDK thấp hơn, hãy chọn provider khác tương thích thay vì chỉ đổi dependency mà không thay môi trường chạy.
+A specific note for `spring-shell-starter-ffm`: this provider requires JDK 22 or higher. If your application runs on an older JDK, choose a compatible provider instead of swapping dependencies without changing the runtime environment.
 
-## 10. Quy trình chọn dependency cho dự án mới
+## 10. Dependency Selection Workflow for a New Project
 
-Bạn có thể dùng trình tự sau để tránh thêm thư viện theo cảm tính:
+You can follow this sequence to avoid adding libraries by guesswork:
 
-1. **Xác định nền tảng:** dự án dùng Spring Boot 3.x hay 4.x, phiên bản JDK nào và phiên bản Spring Shell nào tương thích.
-2. **Chọn cách tích hợp:** ứng dụng Boot thông thường nên bắt đầu bằng `spring-shell-starter`; ứng dụng cần tự kiểm soát classpath có thể chọn các module trực tiếp.
-3. **Chọn terminal:** dùng cấu hình mặc định hoặc chọn JLine provider theo hệ điều hành và JDK triển khai.
-4. **Quản lý phiên bản:** import `spring-shell-dependencies` BOM để các module Spring Shell đồng bộ.
-5. **Thêm dependency kiểm thử:** đặt `spring-shell-starter-test` trong test scope/configuration.
-6. **Kiểm tra cây dependency:** xác nhận phiên bản, module và provider thực tế sau khi build tool phân giải.
+1. **Identify the foundation:** determine whether the project uses Spring Boot 3.x or 4.x, which JDK version is targeted, and which Spring Shell version is compatible.
+2. **Choose the integration model:** standard Boot apps should start with `spring-shell-starter`; apps needing explicit classpath control can select modules directly.
+3. **Choose the terminal layer:** use the default setup or pick a JLine provider matching your deployment OS and JDK.
+4. **Manage versions:** import the `spring-shell-dependencies` BOM so Spring Shell modules stay aligned.
+5. **Add test dependencies:** place `spring-shell-starter-test` in test scope/configuration.
+6. **Inspect the dependency tree:** verify actual versions, modules, and providers after build-tool resolution.
 
-Checklist trước khi commit cấu hình:
+Checklist before committing configuration:
 
-- Phiên bản Spring Shell tương thích với Spring Boot, Spring Framework và JDK.
-- BOM Spring Shell được import đúng tọa độ và đúng phiên bản.
-- Starter hoặc module runtime thực sự được khai báo trong dependencies.
-- Không khai báo lặp các module đã được starter cung cấp nếu không có lý do.
-- JLine provider phù hợp với môi trường chạy; `ffm` chỉ dùng khi JDK đáp ứng yêu cầu.
-- Dependency kiểm thử nằm trong test scope/configuration.
-- Dependency tree không chứa phiên bản Spring Shell xung đột hoặc provider không mong muốn.
+- Spring Shell version is compatible with Spring Boot, Spring Framework, and the JDK.
+- Spring Shell BOM is imported with the right coordinates and version.
+- Runtime starter or modules are actually declared in dependencies.
+- Modules already provided by a starter are not redundantly declared without reason.
+- JLine provider fits the runtime environment; `ffm` is used only when the JDK meets requirements.
+- Test dependencies reside in test scope/configuration.
+- Dependency tree contains no conflicting Spring Shell versions or unintended providers.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 4.x — Building và danh sách starter](https://docs.spring.io/spring-shell/reference/building.html)
-- [Spring Shell 3.3 — Getting Started và ví dụ import BOM](https://docs.spring.io/spring-shell/reference/3.3/getting-started.html)
-- [Spring Shell — Hướng dẫn migration từ 3.x lên 4.x](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide)
+- [Spring Shell 4.x — Building and Starters List](https://docs.spring.io/spring-shell/reference/building.html)
+- [Spring Shell 3.3 — Getting Started and BOM Import Example](https://docs.spring.io/spring-shell/reference/3.3/getting-started.html)
+- [Spring Shell — Migration Guide from 3.x to 4.x](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide)

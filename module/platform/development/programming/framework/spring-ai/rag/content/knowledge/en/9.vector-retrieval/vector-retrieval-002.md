@@ -1,67 +1,67 @@
-# topK và giới hạn số đoạn được trả về
+# topK and Limiting the Number of Returned Chunks
 
-Trong ứng dụng Retrieval-Augmented Generation (RAG), truy xuất vector thường trả về nhiều đoạn tài liệu có độ tương đồng với câu hỏi. Tham số `topK` giới hạn số kết quả mà bước tìm kiếm yêu cầu lấy về. Chọn `topK` ảnh hưởng trực tiếp đến khả năng tìm đủ bằng chứng, lượng ngữ cảnh gửi cho mô hình ngôn ngữ, độ trễ và chi phí.
+In a Retrieval-Augmented Generation (RAG) application, vector retrieval typically returns multiple document chunks that are similar to the user's question. The `topK` parameter caps the number of results that the search step requests. Choosing `topK` directly impacts the ability to gather sufficient evidence, the amount of context sent to the language model, latency, and cost.
 
-Nếu `topK` quá thấp, đoạn quan trọng có thể nằm ngoài danh sách kết quả. Nếu `topK` quá cao, hệ thống có thể đưa nhiều đoạn nhiễu hoặc lặp lại vào prompt, làm tăng token và khiến mô hình khó tập trung. Vì vậy, `topK` cần được chọn dựa trên chất lượng truy xuất và ngân sách context, đồng thời phối hợp với similarity threshold, metadata filter, reranking và bước chọn đoạn cuối cùng.
+If `topK` is too low, key chunks may fall outside the result list. If `topK` is too high, the system may feed many noisy or repetitive segments into the prompt, inflating token usage and making it harder for the model to focus. Therefore, `topK` should be selected based on retrieval quality and the context budget, while coordinating with the similarity threshold, metadata filters, reranking, and the final chunk selection step.
 
-Bài học thuộc chương **Truy xuất vector** của module **SPRING_AI_RAG**. Module hướng dẫn xây dựng ứng dụng Retrieval-Augmented Generation bằng Spring AI, kết hợp nạp và chia nhỏ tài liệu, embedding, vector store, truy xuất và bổ sung ngữ cảnh cho mô hình ngôn ngữ. Nội dung chú trọng đánh giá chất lượng câu trả lời, dẫn nguồn, bảo vệ dữ liệu, quan sát pipeline và tối ưu chi phí.
+This lesson belongs to the **Vector Retrieval** chapter of the **SPRING_AI_RAG** module. The module guides you through building Retrieval-Augmented Generation applications with Spring AI, combining document loading and splitting, embeddings, vector stores, retrieval, and context augmentation for language models. It emphasizes answer quality evaluation, citations, data protection, pipeline observability, and cost optimization.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích `topK` giới hạn kết quả truy xuất như thế nào trong Spring AI.
-- Phân biệt số candidate được tìm kiếm với số đoạn thực sự đưa vào prompt.
-- Đánh giá ảnh hưởng của `topK` đến recall, precision, độ trễ và chi phí.
-- Kết hợp `topK` với similarity threshold và metadata filter.
-- Thiết kế bước reranking, loại trùng và giới hạn context theo token.
-- Điều chỉnh `topK` bằng bộ câu hỏi đánh giá thay vì chọn một giá trị cố định theo cảm tính.
+- Explain how `topK` limits retrieval results in Spring AI.
+- Distinguish between the number of candidates retrieved and the number of chunks actually placed into the prompt.
+- Evaluate the impact of `topK` on recall, precision, latency, and cost.
+- Combine `topK` with similarity thresholds and metadata filters.
+- Design reranking, deduplication, and token-budgeted context selection steps.
+- Tune `topK` using an evaluation question set rather than guessing a fixed value.
 
-## 1. `topK` là gì?
+## 1. What Is `topK`?
 
-`topK` là số lượng kết quả tối đa mà một truy vấn tìm kiếm yêu cầu lấy về từ vector store. Với câu hỏi đầu vào, hệ thống tạo embedding truy vấn, so sánh với các vector đã lưu, xếp hạng theo độ tương đồng và trả về tối đa K tài liệu hoặc chunk phù hợp nhất theo chiến lược của vector store.
+`topK` is the maximum number of results a search query requests from the vector store. Given an input question, the system generates a query embedding, compares it against stored vectors, ranks them by similarity, and returns up to K best-matching documents or chunks according to the vector store's strategy.
 
-Ví dụ, nếu `topK=5`, truy vấn yêu cầu tối đa năm kết quả. Vector store có thể trả ít hơn năm kết quả nếu chỉ có ít bản ghi phù hợp, nếu similarity threshold loại các kết quả yếu hoặc nếu metadata filter thu hẹp tập dữ liệu.
+For example, if `topK=5`, the query requests at most five results. The vector store may return fewer than five results if there are few matching records, if the similarity threshold filters out weak matches, or if a metadata filter narrows the dataset.
 
-`topK` không có nghĩa là:
+`topK` does not mean:
 
-- Số lượng tài liệu gốc trong kho.
-- Số lượng chunk được tạo ra trong lúc ingest.
-- Số câu trả lời hoặc số nguồn trích dẫn bắt buộc.
-- Số đoạn chắc chắn được gửi vào LLM.
-- Một ngưỡng điểm tương đồng.
+- The number of original documents in the repository.
+- The number of chunks created during ingestion.
+- The number of answers or required citations.
+- The number of chunks guaranteed to be sent to the LLM.
+- A similarity score threshold.
 
-Nó là giới hạn số kết quả của một bước truy xuất. Ứng dụng có thể lấy một tập candidate lớn hơn, rồi chọn một tập con nhỏ hơn để đưa vào prompt.
+It is the result count limit for a single retrieval step. An application can fetch a larger set of candidates, then select a smaller subset to put into the prompt.
 
-## 2. Luồng truy xuất và vị trí của `topK`
+## 2. The Retrieval Flow and Where `topK` Fits
 
-Một luồng RAG phổ biến có các bước:
+A typical RAG flow consists of these steps:
 
-1. Nhận câu hỏi và xác định danh tính, tenant cùng phạm vi dữ liệu được phép truy cập.
-2. Chuẩn hóa hoặc viết lại câu hỏi nếu cần.
-3. Tạo embedding cho câu hỏi.
-4. Tìm kiếm trong vector store với `topK` và các bộ lọc phù hợp.
-5. Loại kết quả không đạt ngưỡng hoặc không còn hiệu lực.
-6. Có thể rerank, loại trùng hoặc tăng tính đa dạng của kết quả.
-7. Chọn số đoạn phù hợp với ngân sách context.
-8. Ghép các đoạn cùng thông tin nguồn vào prompt để LLM trả lời.
+1. Receive the question and determine the identity, tenant, and permitted data scope.
+2. Normalize or rewrite the question if needed.
+3. Generate an embedding for the question.
+4. Search the vector store with `topK` and appropriate filters.
+5. Exclude results below threshold or no longer effective.
+6. Optionally rerank, deduplicate, or diversify the results.
+7. Select chunks that fit within the context budget.
+8. Assemble the chunks with source information into the prompt for the LLM to answer.
 
 ```mermaid
 flowchart TD
-    Q[Câu hỏi] --> E[Tạo query embedding]
+    Q[Question] --> E[Generate query embedding]
     E --> R[Vector search: topK candidates]
-    F[Metadata filter và quyền truy cập] --> R
+    F[Metadata filter and access control] --> R
     R --> T[Similarity threshold]
-    T --> X[Rerank / loại trùng / tăng đa dạng]
-    X --> B[Chọn đoạn theo token budget]
-    B --> P[Ghép context và citation]
+    T --> X[Rerank / deduplicate / diversify]
+    X --> B[Select chunks by token budget]
+    B --> P[Assemble context and citations]
     P --> L[LLM]
-    L --> A[Câu trả lời có nguồn]
+    L --> A[Answer with sources]
 ```
 
-Ở đây, `topK` kiểm soát số candidate ở bước vector search. Các bước sau có thể tiếp tục loại bớt, vì vậy số đoạn cuối cùng thường nhỏ hơn hoặc bằng số candidate ban đầu.
+Here, `topK` controls the candidate count at the vector search step. Subsequent steps may filter out more items, so the final chunk count is usually less than or equal to the initial candidate count.
 
-## 3. Cấu hình `topK` với Spring AI
+## 3. Configuring `topK` in Spring AI
 
-Spring AI cung cấp `SearchRequest` để mô tả truy vấn tìm kiếm và `VectorStore` để thực hiện similarity search. Ví dụ:
+Spring AI provides `SearchRequest` to describe a search query and `VectorStore` to perform similarity search. Example:
 
 ```java
 SearchRequest request = SearchRequest.builder()
@@ -72,9 +72,9 @@ SearchRequest request = SearchRequest.builder()
 List<Document> candidates = vectorStore.similaritySearch(request);
 ```
 
-Trong ví dụ, ứng dụng yêu cầu tối đa tám `Document` phù hợp với `question`. Giá trị `8` chỉ là giá trị minh họa; cần điều chỉnh theo dữ liệu, vector store, model và ngân sách context của ứng dụng.
+In this example, the application requests up to eight `Document` items matching `question`. The value `8` is purely illustrative; it must be tuned to your data, vector store, model, and application context budget.
 
-Có thể đặt thêm similarity threshold nếu implementation và phiên bản Spring AI đang dùng hỗ trợ:
+You can also set a similarity threshold if your implementation and Spring AI version support it:
 
 ```java
 SearchRequest request = SearchRequest.builder()
@@ -86,104 +86,104 @@ SearchRequest request = SearchRequest.builder()
 List<Document> candidates = vectorStore.similaritySearch(request);
 ```
 
-Trong ví dụ, `topK` đặt giới hạn số candidate; threshold yêu cầu loại các kết quả có mức tương đồng thấp hơn ngưỡng theo semantics của API. Không nên coi `0.70` là ngưỡng đúng cho mọi model hoặc vector store. Cách biểu diễn score, chiều tăng/giảm và việc áp dụng threshold có thể khác giữa các implementation; hãy kiểm tra tài liệu của vector store đang dùng.
+In the example, `topK` caps the candidate count; the threshold instructs filtering out results with similarity below the threshold per the API semantics. Do not treat `0.70` as a universally valid threshold for every model or vector store. Score representation, direction (higher-is-better vs. lower-is-better), and threshold enforcement can differ across implementations; check the documentation of the vector store you are using.
 
-Nếu không cấu hình `topK`, Spring AI hoặc implementation có thể dùng giá trị mặc định. Không nên phụ thuộc vào default khi hành vi truy xuất là một phần quan trọng của chất lượng ứng dụng. Hãy cấu hình rõ và ghi nhận giá trị đã dùng trong trace hoặc cấu hình vận hành.
+If `topK` is not configured, Spring AI or the implementation may use a default value. Do not rely on defaults when retrieval behavior is critical to application quality. Configure it explicitly and record the value used in traces or operational configuration.
 
-## 4. `topK` ảnh hưởng đến recall và precision
+## 4. How `topK` Affects Recall and Precision
 
-Khi tăng K, hệ thống thường có cơ hội lấy được nhiều bằng chứng liên quan hơn, nhưng cũng có thể đưa thêm kết quả ít liên quan vào danh sách.
+As K increases, the system generally has a better chance of retrieving more relevant evidence, but it may also introduce less relevant results into the list.
 
-- **Recall@K** đo xem các bằng chứng liên quan cần thiết có xuất hiện trong K kết quả đầu hay không.
-- **Precision@K** đo tỷ lệ kết quả trong K kết quả đầu thực sự liên quan.
+- **Recall@K** measures whether the required relevant evidence appears in the top K results.
+- **Precision@K** measures the proportion of the top K results that are genuinely relevant.
 
-Ví dụ, một câu hỏi có ba chunk được đánh giá là bằng chứng cần thiết. Vector store xếp hạng các kết quả như sau:
+For example, suppose a question has three chunks judged as necessary evidence. The vector store ranks the results as follows:
 
-| Thứ hạng | Chunk | Đánh giá |
+| Rank | Chunk | Assessment |
 |---:|---|---|
-| 1 | A | Liên quan |
-| 2 | B | Liên quan |
-| 3 | C | Không liên quan |
-| 4 | D | Liên quan |
-| 5 | E | Không liên quan |
-| 6 | F | Không liên quan |
+| 1 | A | Relevant |
+| 2 | B | Relevant |
+| 3 | C | Not relevant |
+| 4 | D | Relevant |
+| 5 | E | Not relevant |
+| 6 | F | Not relevant |
 
-Trong ví dụ:
+In this example:
 
-| K | Số bằng chứng liên quan được tìm thấy | Recall@K | Precision@K |
+| K | Relevant Evidence Found | Recall@K | Precision@K |
 |---:|---:|---:|---:|
-| 2 | 2/3 | 66,7% | 100% |
-| 3 | 2/3 | 66,7% | 66,7% |
+| 2 | 2/3 | 66.7% | 100% |
+| 3 | 2/3 | 66.7% | 66.7% |
 | 4 | 3/3 | 100% | 75% |
 | 6 | 3/3 | 100% | 50% |
 
-Các tỷ lệ trên chỉ minh họa cách tính với ba bằng chứng liên quan đã được gán nhãn. Chúng cho thấy K lớn hơn có thể cải thiện recall nhưng làm giảm precision nếu các kết quả bổ sung kém liên quan. Giá trị K phù hợp phụ thuộc mục tiêu của ứng dụng và cách xử lý candidate sau truy xuất.
+These ratios simply illustrate the calculation with three labeled pieces of relevant evidence. They show that a larger K can improve recall while lowering precision when additional results are less relevant. The right value of K depends on application goals and how candidates are processed after retrieval.
 
-Không nên tối ưu recall hoặc precision một cách tách rời. Nếu ứng dụng cần câu trả lời đầy đủ theo nhiều điều khoản, bỏ sót bằng chứng có thể nghiêm trọng. Nếu ứng dụng cần câu trả lời ngắn dựa trên một quy định cụ thể, nhiều đoạn nhiễu có thể làm mô hình suy diễn sai.
+Do not optimize recall or precision in isolation. If an application needs a complete answer spanning multiple clauses, missing evidence can be severe. If an application needs a concise answer grounded in one specific rule, noisy segments can cause the model to infer incorrectly.
 
-## 5. Chọn `topK` quá thấp hoặc quá cao
+## 5. Choosing `topK` Too Low or Too High
 
-| Lựa chọn | Lợi ích | Rủi ro |
+| Choice | Benefits | Risks |
 |---|---|---|
-| K thấp | Ít dữ liệu phải xử lý; prompt ngắn; độ trễ và chi phí thường thấp hơn | Bỏ sót bằng chứng, thiếu ngữ cảnh hoặc không tìm đủ các phần của câu trả lời |
-| K cao | Có nhiều candidate hơn; tăng cơ hội tìm được bằng chứng nằm sâu trong xếp hạng | Thêm đoạn nhiễu, trùng lặp; tăng reranking, token, độ trễ và chi phí |
+| Low K | Less data to process; shorter prompt; generally lower latency and cost | Missing evidence, insufficient context, or failing to gather all parts of the answer |
+| High K | More candidates; higher chance of finding evidence ranked deeper | Extra noise and duplicates; higher reranking, token, latency, and cost |
 
-K cao không tự động làm câu trả lời tốt hơn. Nếu các đoạn bổ sung lặp lại cùng một nội dung hoặc mâu thuẫn do khác phiên bản, mô hình có thể bị phân tán. Ngược lại, K quá thấp có thể khiến hệ thống chỉ lấy một đoạn định nghĩa nhưng bỏ sót đoạn quy định ngoại lệ.
+High K does not automatically make answers better. If extra chunks repeat the same point or conflict across document versions, the model can become distracted. Conversely, too low a K can make the system pull only a definition chunk while missing a chunk specifying exceptions.
 
-Ví dụ, câu hỏi “Nhân viên cần đáp ứng điều kiện nào và trường hợp ngoại lệ ra sao?” có thể cần nhiều chunk: một chunk mô tả điều kiện chung, một chunk mô tả ngoại lệ và một chunk nêu quy trình áp dụng. K nhỏ chỉ lấy đoạn đầu có thể tạo câu trả lời thiếu. K lớn hơn giúp tìm đủ các phần, nhưng vẫn cần lọc phiên bản và loại đoạn không liên quan.
+For example, the question “What conditions must an employee meet, and what are the exceptions?” may require multiple chunks: one describing general eligibility, one describing exceptions, and one outlining the application procedure. A small K that only fetches the first chunk may produce an incomplete answer. A larger K helps capture all parts, though version filtering and irrelevant-chunk removal are still required.
 
-## 6. Phân biệt số candidate với số đoạn đưa vào prompt
+## 6. Separating Candidate Count from Prompt Chunk Count
 
-Một thiết kế thực tế nên tách ít nhất hai tham số:
+A practical design should separate at least two parameters:
 
-- `candidateK`: số kết quả ban đầu lấy từ vector store.
-- `contextK`: số đoạn tối đa được giữ lại sau reranking, lọc trùng và kiểm tra ngân sách context.
+- `candidateK`: initial number of results fetched from the vector store.
+- `contextK`: maximum number of chunks retained after reranking, deduplication, and context budget checks.
 
-Thông thường `candidateK` lớn hơn `contextK`. Ví dụ, lấy 20 candidate, rerank và chọn tối đa 5 đoạn để đưa vào prompt. Những con số này chỉ minh họa; cần đánh giá với dữ liệu thực tế.
+Typically `candidateK` is larger than `contextK`. For example, retrieve 20 candidates, rerank them, and select at most 5 chunks for the prompt. These numbers are illustrative only; evaluate them against real data.
 
 ```text
-Vector store: lấy tối đa 20 candidate
-    -> lọc theo quyền và hiệu lực
+Vector store: fetch up to 20 candidates
+    -> filter by permission and validity
     -> rerank
-    -> loại đoạn trùng hoặc gần trùng
-    -> giữ tối đa 5 đoạn phù hợp với ngân sách token
-    -> đưa vào prompt
+    -> remove duplicate or near-duplicate chunks
+    -> keep up to 5 chunks fitting the token budget
+    -> insert into prompt
 ```
 
-Lợi ích của cách tách này là có thể tăng khả năng tìm thấy bằng chứng ở giai đoạn đầu mà không buộc LLM phải đọc toàn bộ candidate. Tuy nhiên, candidateK quá cao sẽ làm tăng chi phí truy xuất hoặc reranking; cần cân bằng với độ trễ.
+The benefit of this separation is increasing the chance of finding evidence early without forcing the LLM to read all candidates. However, too high a candidateK increases retrieval or reranking cost; balance it against latency.
 
-Không nên đặt `contextK` cố định mà bỏ qua độ dài đoạn. Năm chunk ngắn có thể phù hợp với context window, trong khi năm chunk dài có thể vượt ngân sách. Bước chọn cuối cần xét cả số đoạn và số token.
+Do not fix `contextK` while ignoring chunk length. Five short chunks may fit easily inside the context window, whereas five long chunks may exceed the budget. Final selection must consider both chunk count and token count.
 
-## 7. Kết hợp `topK` với similarity threshold
+## 7. Combining `topK` with Similarity Threshold
 
-`topK` và similarity threshold giải quyết hai vấn đề khác nhau:
+`topK` and similarity threshold solve two different problems:
 
-- `topK` giới hạn số lượng kết quả.
-- Similarity threshold giới hạn mức độ tương đồng tối thiểu theo cách tính của implementation.
+- `topK` caps the number of results.
+- Similarity threshold enforces a minimum similarity level as calculated by the implementation.
 
-Có thể hình dung như sau: vector store xếp hạng các kết quả, lấy tối đa K kết quả, rồi chỉ giữ các kết quả đạt điều kiện score. Thứ tự thực thi cụ thể có thể phụ thuộc implementation.
+Conceptually: the vector store ranks results, takes up to K items, and keeps only those meeting the score condition. Exact execution order may depend on the implementation.
 
-Nếu chỉ dùng `topK`, hệ thống vẫn có thể trả đủ K kết quả ngay cả khi tất cả đều kém liên quan, tùy hành vi của vector store. Nếu chỉ dùng threshold, một truy vấn có thể trả về nhiều kết quả nếu có nhiều bản ghi vượt ngưỡng. Kết hợp hai giới hạn giúp kiểm soát cả số lượng lẫn mức độ phù hợp.
+If you only use `topK`, the system may still return all K results even when all of them are poorly relevant, depending on vector store behavior. If you only use a threshold, a query could return many results if numerous records exceed it. Combining both bounds controls both quantity and relevance.
 
-### 7.1. Chọn threshold bằng dữ liệu đánh giá
+### 7.1. Choosing a Threshold Using Evaluation Data
 
-Không có một ngưỡng similarity chung cho mọi embedding model. Score có thể phụ thuộc metric như cosine similarity, dot product hoặc distance; một số API chuẩn hóa score theo cách riêng. Không so sánh trực tiếp score giữa các model hoặc vector store khác nhau nếu chưa xác nhận cùng semantics.
+There is no universal similarity threshold across all embedding models. Scores can depend on metrics such as cosine similarity, dot product, or distance; some APIs normalize scores in specific ways. Do not directly compare scores across different models or vector stores without verifying identical semantics.
 
-Để chọn threshold:
+To select a threshold:
 
-1. Tạo bộ câu hỏi đại diện và gán nhãn các đoạn liên quan.
-2. Thu thập score của kết quả đúng và sai trên model cùng vector store đang triển khai.
-3. Thử nhiều threshold và đo recall, precision cùng tỷ lệ truy vấn không có kết quả.
-4. Kiểm tra riêng nhóm câu hỏi khó, ngắn, đa nghĩa hoặc dùng thuật ngữ chuyên ngành.
-5. Chọn ngưỡng phù hợp với rủi ro khi bỏ sót và rủi ro khi đưa đoạn nhiễu vào prompt.
+1. Build a representative question set and label relevant chunks.
+2. Collect scores of true matches and false matches on the deployed model and vector store.
+3. Test multiple thresholds and measure recall, precision, and the empty-result rate.
+4. Inspect challenging subsets separately: short, ambiguous, or domain-jargon queries.
+5. Choose a threshold balancing the risk of missing evidence against the risk of injecting noisy chunks into the prompt.
 
-Nếu threshold quá cao, truy vấn có thể trả về danh sách rỗng dù có bằng chứng hữu ích ở mức score thấp hơn. Nếu quá thấp, danh sách có thể chứa nhiều đoạn yếu. Ứng dụng cần có hành vi rõ ràng khi không có kết quả đủ tin cậy, ví dụ hỏi lại, thông báo thiếu dữ liệu hoặc chuyển sang nguồn tra cứu khác đã được kiểm soát.
+If the threshold is too high, queries may return empty lists even when useful evidence exists at lower scores. If too low, the list may include many weak segments. The application must define clear behavior when no sufficiently confident results exist, such as asking for clarification, notifying the user of missing data, or falling back to another controlled lookup source.
 
-## 8. Kết hợp metadata filter và quyền truy cập
+## 8. Combining Metadata Filters and Access Control
 
-Metadata filter thu hẹp tập tài liệu được phép tìm kiếm theo các thuộc tính như tenant, loại tài liệu, trạng thái hiệu lực hoặc ngôn ngữ. Filter nên được áp dụng ngay trong truy vấn nếu vector store hỗ trợ để candidate không chứa dữ liệu ngoài phạm vi.
+Metadata filters narrow the searchable document set by attributes such as tenant, document type, effective status, or language. Filters should be applied directly inside the query when supported by the vector store so candidates never contain out-of-scope data.
 
-Ví dụ về ý tưởng truy vấn có filter:
+Illustrative example of a filtered query:
 
 ```java
 SearchRequest request = SearchRequest.builder()
@@ -195,56 +195,56 @@ SearchRequest request = SearchRequest.builder()
 List<Document> candidates = vectorStore.similaritySearch(request);
 ```
 
-Cú pháp filter expression và kiểu metadata được hỗ trợ phụ thuộc Spring AI version và vector store. Ví dụ trên chỉ minh họa ý tưởng; cần xác minh cú pháp thực tế trước khi sử dụng.
+Filter expression syntax and supported metadata types depend on the Spring AI version and vector store. The snippet above illustrates the concept only; verify actual syntax before use.
 
-Giá trị tenant, ACL và trạng thái hiệu lực phải được lấy từ backend sau khi xác thực người dùng. Không ghép trực tiếp chuỗi filter từ input chưa tin cậy, vì có thể gây lỗi biểu thức hoặc mở rộng phạm vi dữ liệu. Nếu vector store không hỗ trợ filter đầy đủ, ứng dụng cần một lớp kiểm soát quyền khác trước khi nội dung được đưa vào context; không dựa vào LLM để loại bỏ dữ liệu trái phép.
+Tenant, ACL, and effective status values must come from the backend after authenticating the user. Never concatenate filter strings directly from untrusted input, as that can cause syntax errors or widen data scope. If a vector store lacks full filter support, the application needs another access-control layer before content enters the context; do not rely on the LLM to strip unauthorized data.
 
-Filter làm thay đổi tập candidate mà `topK` lựa chọn. Nếu filter quá chặt hoặc metadata chưa được đồng bộ, số kết quả trả về có thể thấp hơn K hoặc bằng không. Cần theo dõi tỷ lệ kết quả rỗng theo tenant và loại câu hỏi để phát hiện lỗi metadata.
+Filters alter the candidate pool from which `topK` selects. If a filter is overly strict or metadata is out of sync, returned counts may drop below K or reach zero. Monitor empty-result rates by tenant and question category to catch metadata issues.
 
-## 9. Reranking sau khi lấy candidate
+## 9. Reranking After Candidate Retrieval
 
-Vector search nhanh chóng tìm các candidate dựa trên embedding, nhưng thứ tự ban đầu không phải lúc nào cũng tối ưu cho câu hỏi cụ thể. Reranker đánh giá lại cặp câu hỏi và đoạn văn để sắp xếp candidate theo mức độ liên quan chi tiết hơn.
+Vector search quickly gathers candidates using embeddings, but the initial ordering is not always optimal for a specific question. A reranker re-evaluates question-passage pairs to sort candidates by finer-grained relevance.
 
-Một chiến lược thường dùng:
+A common strategy:
 
-1. Dùng vector store lấy `candidateK` tương đối rộng.
-2. Gửi các cặp câu hỏi và candidate qua reranker.
-3. Sắp xếp lại theo điểm rerank.
-4. Chọn `contextK` đoạn tốt nhất trong ngân sách token.
+1. Use the vector store to retrieve a relatively broad `candidateK`.
+2. Pass question-candidate pairs through a reranker.
+3. Re-sort by rerank score.
+4. Select the best `contextK` chunks within the token budget.
 
-Reranking có thể cải thiện thứ tự kết quả nhưng cũng tăng độ trễ và chi phí tính toán. Không nên tăng candidateK quá lớn nếu reranker phải xử lý toàn bộ danh sách. Đo lợi ích tăng thêm của reranking so với chi phí thực tế.
+Reranking can improve result ordering, but it also adds latency and compute cost. Do not inflate candidateK excessively if the reranker must score the entire list. Measure the incremental gain of reranking against its actual cost.
 
-Điểm similarity từ vector store và điểm rerank không nhất thiết cùng thang đo. Không cộng hoặc so sánh hai loại score trực tiếp nếu chưa có bước hiệu chuẩn. Có thể lưu riêng `vectorScore`, `rerankScore` và thứ hạng để phân tích.
+Vector store similarity scores and rerank scores are not necessarily on the same scale. Do not add or directly compare the two score types without calibration. You can log `vectorScore`, `rerankScore`, and rank separately for analysis.
 
-## 10. Loại trùng và tăng tính đa dạng của kết quả
+## 10. Deduplication and Increasing Result Diversity
 
-Một tài liệu dài có thể tạo nhiều chunk liền kề. Truy vấn có thể trả về năm chunk gần như giống nhau, khiến phần lớn context chỉ lặp một ý. Nếu câu hỏi cần thông tin từ nhiều mục, kết quả tập trung vào một vùng tài liệu sẽ làm giảm độ bao phủ.
+A long document can produce many adjacent chunks. A query might return five nearly identical chunks, causing most of the context to repeat a single idea. If a question needs information from multiple sections, results concentrated in one area of a document reduce coverage.
 
-Một số cách xử lý:
+Some ways to handle this:
 
-- Loại chunk có cùng ID hoặc cùng hash nội dung.
-- Giới hạn số chunk tối đa từ một tài liệu hoặc một section.
-- Gộp các chunk liền kề khi cần giữ ngữ cảnh, nhưng bảo toàn metadata nguồn.
-- Dùng reranking để ưu tiên các đoạn hỗ trợ những khía cạnh khác nhau của câu hỏi.
-- Dùng Maximum Marginal Relevance (MMR) hoặc chiến lược đa dạng hóa tương đương nếu vector store hoặc lớp ứng dụng hỗ trợ.
+- Deduplicate chunks with the same ID or content hash.
+- Cap the maximum number of chunks per document or per section.
+- Merge adjacent chunks when needed to preserve context, while retaining source metadata.
+- Use reranking to prioritize passages supporting different aspects of the question.
+- Use Maximum Marginal Relevance (MMR) or an equivalent diversification strategy if supported by the vector store or application layer.
 
-MMR cân bằng độ liên quan với độ khác biệt giữa các kết quả đã chọn. Mục tiêu là chọn các đoạn vừa liên quan đến câu hỏi vừa không lặp quá nhiều thông tin. Tăng tính đa dạng không có nghĩa là lấy những đoạn xa chủ đề; relevance vẫn phải là điều kiện quan trọng.
+MMR balances relevance against novelty among already-selected results. The goal is choosing chunks that are both relevant to the question and not overly repetitive. Increasing diversity does not mean pulling off-topic passages; relevance must remain a primary criterion.
 
-Giới hạn số chunk trên mỗi tài liệu cần cân nhắc loại câu hỏi. Với câu hỏi yêu cầu phân tích một tài liệu cụ thể, nhiều chunk từ cùng tài liệu có thể cần thiết. Với câu hỏi tổng hợp trên nhiều nguồn, đa dạng nguồn có thể quan trọng hơn.
+Capping chunks per document should account for question type. For questions analyzing a single specific document, multiple chunks from the same document may be essential. For cross-source synthesis questions, source diversity may matter more.
 
-## 11. Giới hạn số đoạn theo ngân sách context
+## 11. Limiting Chunks by Context Budget
 
-Ngay cả khi candidateK và contextK đã được chọn, ứng dụng vẫn cần kiểm soát tổng token của prompt. Context window còn phải chứa system instruction, câu hỏi, lịch sử hội thoại, metadata nguồn và phần dành cho câu trả lời.
+Even when candidateK and contextK are chosen, the application must still control total prompt tokens. The context window also has to fit system instructions, the question, conversation history, source metadata, and space reserved for the answer.
 
-Có thể mô hình hóa ngân sách:
+You can model the budget as:
 
 \[
 T_{available} = T_{window} - T_{instructions} - T_{history} - T_{question} - T_{output} - T_{margin}
 \]
 
-Trong đó `Tavailable` là số token tối đa dành cho các đoạn truy xuất. Mỗi đoạn cần được đếm token theo tokenizer phù hợp với chat model, không dùng số ký tự để thay thế.
+Where `Tavailable` is the maximum token budget reserved for retrieved chunks. Each chunk should be counted with a tokenizer matching the chat model rather than substituting character counts.
 
-Ví dụ chọn đoạn theo ngân sách:
+Example of budget-aware chunk selection:
 
 ```java
 List<Document> selected = new ArrayList<>();
@@ -262,120 +262,120 @@ for (Document document : rerankedDocuments) {
 }
 ```
 
-Đây là ví dụ đơn giản chọn theo thứ tự đã rerank. Ứng dụng thực tế có thể cần thêm token cho tiêu đề nguồn, dấu phân cách, citation và định dạng prompt. Nếu bỏ qua một đoạn quá dài, cần ghi nhận lý do và cân nhắc chia nhỏ hoặc trích đoạn theo cấu trúc thay vì cắt tùy tiện.
+This is a simple example selecting in reranked order. Production applications may need extra tokens for source headers, delimiters, citations, and prompt formatting. If a chunk is skipped because it is too long, log the reason and consider splitting it or taking a structured excerpt rather than truncating arbitrarily.
 
-Nếu đoạn đầu tiên đã vượt ngân sách, danh sách kết quả có thể rỗng. Hãy định nghĩa cách xử lý như lấy excerpt có kiểm soát, chia lại chunk ở giai đoạn ingest hoặc thông báo không đủ ngữ cảnh. Không âm thầm bỏ mất phần cuối của một đoạn quan trọng.
+If even the first chunk exceeds the budget, the resulting list may be empty. Define a handling strategy such as taking a controlled excerpt, re-chunking during ingestion, or reporting insufficient context. Never silently drop the end of an important passage.
 
-## 12. Chọn `topK` động theo loại câu hỏi
+## 12. Choosing `topK` Dynamically by Question Type
 
-Một giá trị K duy nhất có thể không phù hợp cho mọi truy vấn. Câu hỏi định nghĩa ngắn có thể cần ít đoạn; câu hỏi so sánh nhiều điều khoản hoặc tổng hợp từ nhiều tài liệu có thể cần nhiều candidate hơn.
+A single K value may not fit every query. Short definitional questions may need few chunks; questions comparing multiple clauses or synthesizing across documents may require more candidates.
 
-Có thể xây dựng chính sách K động dựa trên:
+A dynamic K policy can be built based on:
 
-- Loại tác vụ: tra cứu một sự kiện, giải thích, so sánh, tổng hợp hoặc tìm quy trình.
-- Độ phức tạp và số khía cạnh của câu hỏi.
-- Độ dài và cấu trúc của các chunk trong kho dữ liệu.
-- Mức độ phân tán của bằng chứng qua nhiều tài liệu.
-- Ngân sách token và giới hạn độ trễ.
-- Chất lượng truy xuất đo được trên từng nhóm câu hỏi.
+- Task type: single-fact lookup, explanation, comparison, synthesis, or procedure lookup.
+- Complexity and number of facets in the question.
+- Length and structure of chunks in the corpus.
+- How scattered the evidence is across documents.
+- Token budget and latency limits.
+- Measured retrieval quality per question group.
 
-Ví dụ chính sách ban đầu:
+Initial policy example:
 
-| Loại truy vấn | Hướng điều chỉnh |
+| Query Type | Adjustment Direction |
 |---|---|
-| Tra cứu định nghĩa hoặc một thuộc tính | CandidateK thấp hơn, contextK nhỏ |
-| Hỏi về nhiều điều kiện hoặc ngoại lệ | CandidateK cao hơn để tìm đủ các phần bằng chứng |
-| So sánh hai hay nhiều tài liệu | CandidateK đủ rộng và giới hạn số đoạn theo từng nguồn |
-| Tổng hợp chủ đề qua nhiều nguồn | Ưu tiên đa dạng nguồn, reranking và ngân sách context rõ ràng |
-| Câu hỏi mơ hồ hoặc thiếu thực thể | Làm rõ hoặc viết lại truy vấn trước khi tăng K |
+| Definition or single-attribute lookup | Lower candidateK, small contextK |
+| Multiple conditions or exceptions | Higher candidateK to capture all evidence pieces |
+| Comparing two or more documents | Broad enough candidateK with per-source chunk caps |
+| Cross-source topic synthesis | Prioritize source diversity, reranking, and clear context budget |
+| Ambiguous or entity-missing questions | Clarify or rewrite the query before increasing K |
 
-Không nên tăng K để bù cho câu hỏi quá mơ hồ hoặc embedding không phù hợp. Khi query không xác định đúng chủ đề, lấy thêm kết quả có thể chỉ làm tăng nhiễu. Có thể cần query rewriting, hybrid search hoặc hỏi lại người dùng.
+Do not increase K to compensate for an overly vague question or mismatched embeddings. When the query fails to pinpoint the topic, fetching more results often just adds noise. Query rewriting, hybrid search, or asking the user for clarification may be needed instead.
 
-## 13. Đánh giá và hiệu chỉnh `topK`
+## 13. Evaluating and Tuning `topK`
 
-Việc chọn K nên dựa trên tập đánh giá có nhãn, bao gồm câu hỏi thực tế và các chunk được xem là bằng chứng phù hợp. Với mỗi giá trị K, chạy cùng một tập câu hỏi và ghi nhận cả chất lượng truy xuất lẫn chất lượng câu trả lời.
+Choosing K should rely on a labeled evaluation dataset comprising real questions and chunks marked as valid evidence. For each value of K, run the same question set and record both retrieval quality and answer quality.
 
-Các chỉ số nên xem xét:
+Metrics to examine:
 
-| Chỉ số | Câu hỏi cần trả lời |
+| Metric | Question to Answer |
 |---|---|
-| Recall@K | Có tìm thấy các chunk cần thiết trong K candidate không? |
-| Precision@K | Bao nhiêu candidate thực sự liên quan? |
-| MRR | Kết quả liên quan đầu tiên xuất hiện sớm đến mức nào? |
-| nDCG@K | Các kết quả có mức độ liên quan khác nhau được xếp hạng tốt không? |
-| Context utilization | Bao nhiêu token context thực sự đóng góp bằng chứng hữu ích? |
-| Citation accuracy | Trích dẫn có trỏ đúng nguồn và đoạn hỗ trợ không? |
-| Answer correctness / faithfulness | Câu trả lời có đúng và bám sát bằng chứng không? |
-| Latency and cost | Việc tăng K làm tăng thời gian và chi phí bao nhiêu? |
+| Recall@K | Are the necessary chunks found within the K candidates? |
+| Precision@K | How many candidates are actually relevant? |
+| MRR | How early does the first relevant result appear? |
+| nDCG@K | Are results of varying relevance ranked well? |
+| Context utilization | How many context tokens genuinely contribute useful evidence? |
+| Citation accuracy | Do citations point to the right supporting source and passage? |
+| Answer correctness / faithfulness | Is the answer accurate and faithful to the evidence? |
+| Latency and cost | How much do time and cost grow as K increases? |
 
-Một quy trình thử nghiệm:
+An experimental workflow:
 
-1. Chọn một số giá trị K trong phạm vi hạ tầng cho phép.
-2. Chạy truy vấn trên cùng bộ câu hỏi và cùng dữ liệu chỉ mục.
-3. Đo recall, precision, thứ hạng, số đoạn trùng và số kết quả rỗng.
-4. Chạy bước rerank/context selection và đo số token thực tế đưa vào prompt.
-5. Đánh giá câu trả lời, độ chính xác citation, latency và chi phí.
-6. Chọn K đạt cân bằng tốt cho từng nhóm truy vấn; theo dõi lại sau khi đổi chunking, embedding model hoặc vector store.
+1. Pick several K values within infrastructure limits.
+2. Run queries over the same question set and the same indexed dataset.
+3. Measure recall, precision, rank positions, duplicate counts, and empty-result counts.
+4. Run reranking/context selection and measure actual prompt tokens.
+5. Evaluate answers, citation accuracy, latency, and cost.
+6. Select K that achieves a good balance for each query group; re-evaluate after changing chunking, embedding model, or vector store.
 
-Nên xem các trường hợp lỗi riêng: câu hỏi không tìm được bằng chứng, câu hỏi có nhiều nguồn, tài liệu dài có chunk lặp, tài liệu mới cập nhật và truy vấn bị metadata filter thu hẹp. Điểm trung bình toàn bộ có thể che giấu nhóm câu hỏi mà K hiện tại quá thấp hoặc quá cao.
+Inspect failure slices individually: questions with no matching evidence, multi-source questions, long documents with repetitive chunks, newly updated documents, and queries narrowed by metadata filters. Overall averages can mask query groups where the current K is too low or too high.
 
-## 14. Quan sát truy xuất trong production
+## 14. Observing Retrieval in Production
 
-Mỗi lần truy xuất nên ghi nhận các thông tin vận hành đủ để phân tích:
+Each retrieval operation should record sufficient operational telemetry for analysis:
 
-- `topK` yêu cầu và số candidate thực tế được trả về.
-- Similarity threshold, loại metric hoặc thông tin score theo implementation.
-- Metadata filter đã áp dụng, dưới dạng an toàn không làm lộ dữ liệu nhạy cảm.
-- Số kết quả bị loại bởi threshold, quyền, trạng thái hiệu lực hoặc deduplication.
-- CandidateK, contextK và số đoạn cuối cùng được đưa vào prompt.
-- Token context, thời gian vector search, reranking và tổng độ trễ.
-- Tỷ lệ truy vấn không có kết quả và tỷ lệ câu trả lời thiếu citation.
+- Requested `topK` and actual number of candidates returned.
+- Similarity threshold, metric type, or implementation-specific score details.
+- Applied metadata filters, in a safe form that avoids leaking sensitive data.
+- Counts of results dropped by threshold, permissions, validity status, or deduplication.
+- CandidateK, contextK, and final chunk count placed into the prompt.
+- Context tokens, vector search duration, reranking duration, and total latency.
+- Empty-result query rate and answers-missing-citations rate.
 
-Không nên ghi toàn bộ nội dung chunk hoặc câu hỏi nhạy cảm vào log mặc định. Có thể ghi ID, score, source version, số token và trace ID; nội dung cần được bảo vệ theo chính sách dữ liệu. Khi cần debug, dùng môi trường và dữ liệu đã được phép.
+Do not log full chunk contents or sensitive questions in default logs. Log IDs, scores, source versions, token counts, and trace IDs; protect content according to data policy. When debugging is required, use authorized environments and datasets.
 
-Nếu K tăng nhưng contextK không đổi, vector search và reranker có thể tốn thêm thời gian mà lượng context cho LLM không tăng. Cần đo riêng chi phí của từng bước để biết candidate bổ sung có đem lại bằng chứng tốt hơn hay không.
+If K increases while contextK stays fixed, vector search and the reranker may spend extra time without increasing the context given to the LLM. Measure each step's cost separately to see whether additional candidates actually yield better evidence.
 
-## 15. Ví dụ thiết kế retrieval trong trợ lý chính sách
+## 15. Retrieval Design Example in a Policy Assistant
 
-Giả sử trợ lý nội bộ trả lời câu hỏi về chính sách nghỉ phép. Một câu hỏi đơn giản như “Số ngày nghỉ phép năm là bao nhiêu?” có thể cần một hoặc hai đoạn bằng chứng. Câu hỏi “Điều kiện, trường hợp ngoại lệ và quy trình phê duyệt có gì khác nhau giữa nhân viên chính thức và thử việc?” cần tìm nhiều đoạn từ các mục hoặc tài liệu khác nhau.
+Suppose an internal assistant answers leave policy questions. A simple question like “How many annual leave days are granted?” may require one or two evidence chunks. A question like “How do eligibility conditions, exceptions, and approval workflows differ between full-time and probationary employees?” requires retrieving multiple chunks across different sections or documents.
 
-Một cấu hình thử nghiệm có thể:
+An experimental configuration might:
 
-1. Lấy tối đa 12 candidate từ vector store sau khi áp dụng tenant và trạng thái hiệu lực.
-2. Loại candidate dưới threshold đã được đánh giá cho embedding model hiện tại.
-3. Rerank các candidate còn lại theo câu hỏi.
-4. Giới hạn số chunk trên mỗi section để tránh lặp, nhưng cho phép nhiều đoạn từ cùng tài liệu khi câu hỏi cần so sánh.
-5. Chọn tối đa 5 đoạn theo ngân sách token của chat model.
-6. Đưa các đoạn cùng source ID, version và vị trí vào prompt để tạo câu trả lời có citation.
+1. Fetch up to 12 candidates from the vector store after applying tenant and effective-status filters.
+2. Drop candidates below the threshold evaluated for the current embedding model.
+3. Rerank the remaining candidates against the question.
+4. Cap chunks per section to avoid repetition, while allowing multiple chunks from the same document when comparison is needed.
+5. Select up to 5 chunks within the chat model's token budget.
+6. Pass those chunks with source ID, version, and location into the prompt to generate a cited answer.
 
-Các con số trên chỉ là cấu hình khởi đầu minh họa. Cần kiểm tra trên bộ câu hỏi có nhãn. Nếu câu hỏi tổng hợp thường bỏ sót một section, có thể tăng candidateK hoặc cải thiện query rewriting. Nếu prompt thường chứa nhiều đoạn không được dùng, cần xem lại threshold, reranking, chunking hoặc contextK.
+These numbers are only an illustrative starting configuration. Validate them against a labeled question set. If synthesis questions frequently miss a section, consider raising candidateK or improving query rewriting. If prompts routinely contain unused chunks, revisit the threshold, reranking, chunking, or contextK.
 
-## 16. Những nhầm lẫn thường gặp
+## 16. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 |---|---|
-| `topK=5` nghĩa là LLM nhận đúng năm đoạn | Đây là số candidate tối đa của bước tìm kiếm; bước sau có thể loại bớt hoặc chọn ít hơn |
-| K càng cao thì câu trả lời luôn tốt hơn | K cao có thể tăng recall nhưng cũng tăng nhiễu, độ trễ và chi phí |
-| `topK` là similarity threshold | `topK` giới hạn số lượng; threshold giới hạn score theo semantics của implementation |
-| Mọi vector store có cùng thang điểm similarity | Score và metric phụ thuộc implementation; cần hiệu chuẩn riêng |
-| Có thể chọn threshold từ một ví dụ duy nhất | Cần bộ câu hỏi đại diện và đánh giá precision, recall cùng tỷ lệ rỗng |
-| Năm chunk luôn vừa context window | Phải đếm token thực tế, vì độ dài các chunk khác nhau |
-| Tăng K có thể sửa query mơ hồ | Query rewriting hoặc làm rõ câu hỏi có thể cần thiết hơn việc lấy thêm kết quả |
-| Lọc quyền sau khi gửi context cho LLM vẫn an toàn | Phải áp dụng quyền trước khi nội dung được đưa vào context |
+| `topK=5` means the LLM receives exactly five chunks | It is the maximum candidate count for the search step; later steps may drop items or select fewer |
+| Higher K always produces better answers | Higher K can improve recall, but also increases noise, latency, and cost |
+| `topK` is a similarity threshold | `topK` limits quantity; threshold limits score per implementation semantics |
+| All vector stores share the same similarity scale | Scores and metrics depend on the implementation; calibrate separately |
+| A threshold can be chosen from a single example | You need a representative question set evaluating precision, recall, and empty rate |
+| Five chunks always fit in the context window | Always count actual tokens, since chunk lengths vary |
+| Increasing K fixes ambiguous queries | Query rewriting or asking for clarification may be needed more than fetching extra results |
+| Filtering permissions after sending context to the LLM is still safe | Permissions must be enforced before content enters the context |
 
-## 17. Checklist cấu hình `topK`
+## 17. `topK` Configuration Checklist
 
-- [ ] Đã xác định `topK` là giới hạn số candidate của vector search.
-- [ ] Đã phân biệt candidateK với contextK.
-- [ ] Đã kiểm tra hành vi mặc định và giới hạn của vector store đang dùng.
-- [ ] Đã đánh giá `topK` trên bộ câu hỏi đại diện có nhãn.
-- [ ] Đã đo recall, precision, thứ hạng và tỷ lệ truy vấn không có kết quả.
-- [ ] Similarity threshold được hiệu chuẩn theo model và metric thực tế.
-- [ ] Metadata filter và quyền truy cập được áp dụng trước khi tạo context.
-- [ ] Có bước reranking, deduplication hoặc diversity khi phù hợp.
-- [ ] Số đoạn cuối cùng tuân theo ngân sách token của chat model.
-- [ ] Citation giữ source ID, version và vị trí của từng đoạn.
-- [ ] Đã đo latency, token, chi phí và chất lượng câu trả lời khi thay đổi K.
-- [ ] Có log/trace đủ để điều tra nhưng không làm lộ nội dung nhạy cảm.
+- [ ] Defined `topK` as the candidate limit for vector search.
+- [ ] Separated candidateK from contextK.
+- [ ] Checked default behavior and limits of the vector store in use.
+- [ ] Evaluated `topK` on a labeled representative question set.
+- [ ] Measured recall, precision, rank positions, and empty-result rate.
+- [ ] Calibrated similarity threshold for the actual model and metric.
+- [ ] Enforced metadata filters and access permissions before building context.
+- [ ] Added reranking, deduplication, or diversity steps where appropriate.
+- [ ] Ensured final chunk count respects the chat model's token budget.
+- [ ] Preserved source ID, version, and location for each chunk's citations.
+- [ ] Measured latency, tokens, cost, and answer quality across K changes.
+- [ ] Added logs/traces sufficient for debugging without exposing sensitive content.
 
-`topK` là một nút điều khiển quan trọng của truy xuất vector: nó xác định độ rộng của tập candidate trước khi ứng dụng chọn bằng chứng đưa vào prompt. Trong Spring AI, hãy cấu hình `SearchRequest` rõ ràng, kết hợp threshold và metadata filter phù hợp, rồi dùng reranking cùng ngân sách token để chọn context cuối. Giá trị K tốt cần được chứng minh bằng recall, precision, chất lượng câu trả lời, citation, độ trễ và chi phí trên dữ liệu đại diện.
+`topK` is a key control knob in vector retrieval: it defines how wide the candidate pool is before the application selects evidence for the prompt. In Spring AI, configure `SearchRequest` explicitly, pair it with appropriate thresholds and metadata filters, and then use reranking alongside a token budget to choose the final context. A good K value should be backed by recall, precision, answer quality, citations, latency, and cost on representative data.

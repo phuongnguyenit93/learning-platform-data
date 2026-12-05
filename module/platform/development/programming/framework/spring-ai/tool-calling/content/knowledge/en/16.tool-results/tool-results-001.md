@@ -1,12 +1,12 @@
-# Thiết kế DTO kết quả có cấu trúc và ngữ nghĩa rõ ràng
+# Designing Structured and Semantically Clear Result DTOs
 
-Kết quả của một tool là dữ liệu mà Spring AI chuyển lại cho mô hình hoặc trả thẳng cho ứng dụng. Vì vậy, kiểu trả về cần thể hiện rõ **điều gì đã xảy ra**, **dữ liệu nào có thể sử dụng**, **dữ liệu đó có ý nghĩa và đơn vị gì**, và **độ mới của dữ liệu**. Một DTO rõ nghĩa giúp mô hình diễn giải chính xác hơn, giúp ứng dụng kiểm thử ổn định hơn và tránh việc lộ các trường nội bộ của hệ thống.
+A tool's result is the data that Spring AI passes back to the model or returns directly to the application. Therefore, the return type must clearly express **what happened**, **what data is usable**, **what that data means and in what units**, and **how fresh the data is**. A well-defined DTO helps the model interpret results more accurately, keeps application tests stable, and avoids exposing internal system fields.
 
-Trong Spring AI, kết quả Java của method/function tool được chuyển thành `String` thông qua `ToolCallResultConverter`. Converter mặc định dùng Jackson để serialize đối tượng thành JSON. Do đó, nên thiết kế một DTO nhỏ, có kiểu rõ ràng và có hợp đồng ổn định thay vì trả trực tiếp entity database, object framework hoặc một chuỗi thông báo tùy ý.
+In Spring AI, the Java result of a method/function tool is converted into a `String` via `ToolCallResultConverter`. The default converter uses Jackson to serialize the object to JSON. Consequently, you should design a small, strongly typed DTO with a stable contract instead of returning a database entity, a framework object, or an arbitrary message string directly.
 
-## 1. Kết quả tool đi qua đâu?
+## 1. Where does a tool result go?
 
-Khi callback thực thi thành công, Spring AI lấy giá trị trả về và chuyển nó thành chuỗi để tạo tool response. Chuỗi này thường được gửi lại mô hình để mô hình tiếp tục suy luận và viết câu trả lời cuối cùng. Nếu tool được cấu hình `returnDirect = true`, kết quả có thể được trả thẳng cho caller và bỏ qua lượt mô hình tiếp theo.
+When a callback executes successfully, Spring AI takes the return value and converts it into a string to create the tool response. This string is typically sent back to the model so the model can continue reasoning and write the final answer. If the tool is configured with `returnDirect = true`, the result can be returned directly to the caller, bypassing the next model turn.
 
 ```mermaid
 sequenceDiagram
@@ -17,58 +17,58 @@ sequenceDiagram
     participant C as ToolCallResultConverter
     M-->>O: Tool call request
     O->>T: call(arguments, ToolContext)
-    T->>S: Thực thi nghiệp vụ
-    S-->>T: DTO kết quả
+    T->>S: Execute business logic
+    S-->>T: Result DTO
     T->>C: convert(result, returnType)
     C-->>O: JSON String
     O-->>M: Tool response
-    M-->>O: Câu trả lời tiếp theo
+    M-->>O: Next response
 ```
 
-Có ba hợp đồng cần tách bạch:
+There are three contracts to keep separate:
 
-| Hợp đồng | Mục đích |
+| Contract | Purpose |
 | --- | --- |
-| Input schema | Mô tả dữ liệu mô hình được phép gửi vào tool |
-| Java return type | Mô tả dữ liệu mà code nghiệp vụ trả về |
-| Tool result JSON | Biểu diễn kết quả đã serialize để mô hình hoặc caller tiêu thụ |
+| Input schema | Describes the data the model is allowed to pass into the tool |
+| Java return type | Describes the data returned by the business code |
+| Tool result JSON | Serialized representation of the result for the model or caller to consume |
 
-Input schema không tự định nghĩa output schema cho mô hình. Kiểu trả về Java và JSON được serialize là hợp đồng đầu ra thực tế. Hãy thiết kế và kiểm thử hợp đồng đó một cách chủ động.
+The input schema does not automatically define an output schema for the model. The Java return type and the serialized JSON are the actual output contract. Design and test that contract proactively.
 
-## 2. Vì sao nên trả DTO thay vì entity hoặc String?
+## 2. Why return a DTO instead of an entity or String?
 
-Giả sử một tool tra cứu tồn kho trả trực tiếp `InventoryEntity`. Entity có thể chứa ID nội bộ, quan hệ lazy, thông tin nhà cung cấp, chi phí nhập, audit fields hoặc các thuộc tính mà mô hình không cần biết. Việc serialize entity còn có thể gây vòng tham chiếu, tải quan hệ ngoài ý muốn hoặc tạo payload quá lớn.
+Suppose an inventory lookup tool returns `InventoryEntity` directly. The entity might contain internal IDs, lazy relationships, supplier details, import costs, audit fields, or attributes the model does not need to know. Serializing an entity can also cause circular references, unintended relationship loading, or overly large payloads.
 
-Trả một chuỗi như `"Còn 12 sản phẩm"` cũng có vấn đề: ứng dụng khó phân biệt số lượng, đơn vị, thời điểm kiểm tra và trạng thái không tìm thấy. Mô hình phải suy luận các giá trị từ câu chữ, dễ nhầm giữa “0 sản phẩm” và “không có dữ liệu”.
+Returning a string like `"12 items left"` is also problematic: the application cannot easily distinguish quantity, unit, check timestamp, and not-found status. The model has to infer values from prose, easily confusing "0 items" with "no data".
 
-Một DTO chuyên biệt giúp:
+A dedicated DTO helps to:
 
-- Chỉ công bố những trường cần thiết cho tác vụ.
-- Giữ kiểu dữ liệu rõ ràng: số là số, ngày giờ là timestamp, trạng thái là enum/code.
-- Biểu diễn riêng thành công, không tìm thấy, kết quả một phần và lỗi nghiệp vụ.
-- Gắn đơn vị đo, tiền tệ, nguồn và thời điểm dữ liệu.
-- Duy trì hợp đồng ổn định khi entity hoặc database thay đổi.
-- Dễ viết test cho nội dung JSON mà mô hình sẽ nhận.
+- Expose only the fields required for the task.
+- Keep data types explicit: numbers are numbers, dates/times are timestamps, and statuses are enums/codes.
+- Separately represent success, not found, partial results, and business errors.
+- Attach units of measurement, currency, source, and data timestamp.
+- Maintain a stable contract when entities or the database change.
+- Make it easy to write tests for the JSON content the model will receive.
 
-## 3. Một cấu trúc kết quả có ngữ nghĩa
+## 3. A semantically clear result structure
 
-Một mẫu envelope có thể gồm năm phần:
+An envelope pattern can consist of five parts:
 
-| Trường | Ý nghĩa | Quy tắc thiết kế |
+| Field | Meaning | Design Rule |
 | --- | --- | --- |
-| `status` | Kết quả tổng quát | Dùng enum ổn định, ví dụ `SUCCESS`, `NOT_FOUND`, `PARTIAL` |
-| `code` | Mã máy có thể kiểm tra | Ổn định, không phụ thuộc câu chữ hiển thị |
-| `message` | Giải thích ngắn | Nói rõ kết quả, không chứa stack trace hoặc dữ liệu nhạy cảm |
-| `data` | Payload nghiệp vụ | DTO có kiểu, chỉ chứa trường cần thiết |
-| `meta` | Ngữ cảnh về dữ liệu | Thời điểm, nguồn, phiên bản schema, đơn vị hoặc phân trang khi cần |
+| `status` | Overall outcome | Use a stable enum, e.g. `SUCCESS`, `NOT_FOUND`, `PARTIAL` |
+| `code` | Machine-checkable code | Stable, independent of display wording |
+| `message` | Short explanation | Clearly states the outcome; no stack traces or sensitive data |
+| `data` | Business payload | Typed DTO containing only necessary fields |
+| `meta` | Context about the data | Timestamp, source, schema version, units, or pagination when needed |
 
-Ví dụ kết quả tra cứu tồn kho:
+Example of an inventory lookup result:
 
 ```json
 {
   "status": "SUCCESS",
   "code": "INVENTORY_FOUND",
-  "message": "Đã tìm thấy thông tin tồn kho.",
+  "message": "Inventory information found.",
   "data": {
     "sku": "SKU-42",
     "warehouseCode": "HCM-01",
@@ -83,11 +83,11 @@ Ví dụ kết quả tra cứu tồn kho:
 }
 ```
 
-Mô hình có thể hiểu rằng `availableQuantity` là 12 đơn vị `EA` tại kho `HCM-01`, dữ liệu được cập nhật tại một thời điểm cụ thể. Ứng dụng cũng có thể đọc JSON và kiểm tra `status` hoặc `code` mà không phải parse câu văn.
+The model can understand that `availableQuantity` is 12 `EA` units at warehouse `HCM-01`, and that the data was updated at a specific point in time. The application can also read the JSON and check `status` or `code` without parsing prose.
 
-## 4. Khai báo DTO bằng Java record
+## 4. Declaring DTOs with Java records
 
-Java record phù hợp với kết quả tool vì các trường được khai báo rõ ràng và không có setter. Ví dụ:
+Java records are well-suited for tool results because fields are explicitly declared and there are no setters. For example:
 
 ```java
 import java.time.Instant;
@@ -133,13 +133,13 @@ public record ToolResult<T>(
 }
 ```
 
-`ToolResult<T>` là envelope dùng lại được, còn `InventoryData` mô tả payload của riêng nghiệp vụ tồn kho. Không nên tạo một DTO khổng lồ có hàng chục trường nullable cho mọi loại tool; mỗi tool nên có payload phù hợp với mục đích của nó.
+`ToolResult<T>` is a reusable envelope, while `InventoryData` describes the inventory-specific payload. Do not create a giant DTO with dozens of nullable fields for every kind of tool; each tool should have a payload tailored to its purpose.
 
-Nếu hệ thống cần kết quả một phần, có thể bổ sung factory `partial(...)` hoặc một status riêng cùng metadata giải thích phần nào chưa đầy đủ. Định nghĩa status ngay từ đầu và dùng nhất quán giữa các tool.
+If the system needs partial results, you can add a `partial(...)` factory or a dedicated status along with metadata explaining which part is incomplete. Define statuses upfront and use them consistently across tools.
 
-## 5. Viết tool trả về DTO thay vì entity
+## 5. Writing tools that return DTOs instead of entities
 
-Method tool có thể trả trực tiếp `ToolResult<InventoryData>`. Spring AI nhận object này và dùng converter để serialize:
+A tool method can return `ToolResult<InventoryData>` directly. Spring AI receives this object and uses the converter to serialize it:
 
 ```java
 import java.time.Instant;
@@ -156,16 +156,16 @@ public class InventoryTools {
         this.inventoryService = inventoryService;
     }
 
-    @Tool(description = "Tra cứu số lượng có thể bán của SKU tại một kho.")
+    @Tool(description = "Look up the available-to-sell quantity of a SKU at a warehouse.")
     public ToolResult<InventoryData> lookupInventory(
-            @ToolParam(description = "Mã SKU chính xác") String sku,
-            @ToolParam(description = "Mã kho cần tra cứu") String warehouseCode) {
+            @ToolParam(description = "Exact SKU code") String sku,
+            @ToolParam(description = "Warehouse code to look up") String warehouseCode) {
 
         Instant now = Instant.now();
         return inventoryService.findAvailable(sku, warehouseCode)
                 .map(snapshot -> ToolResult.success(
                         "INVENTORY_FOUND",
-                        "Đã tìm thấy thông tin tồn kho.",
+                        "Inventory information found.",
                         new InventoryData(
                                 snapshot.sku(),
                                 snapshot.warehouseCode(),
@@ -175,47 +175,47 @@ public class InventoryTools {
                                 snapshot.dataAsOf(), now, "inventory-service", "1")))
                 .orElseGet(() -> ToolResult.notFound(
                         "INVENTORY_NOT_FOUND",
-                        "Không tìm thấy dữ liệu tồn kho cho SKU và kho đã yêu cầu.",
+                        "No inventory data found for the requested SKU and warehouse.",
                         new ResultMetadata(
                                 null, now, "inventory-service", "1")));
     }
 }
 ```
 
-Ví dụ giả định `InventoryService.findAvailable(...)` trả về `Optional<InventorySnapshot>` và `InventorySnapshot` là kiểu nội bộ của ứng dụng. `Optional` ở đây chỉ nằm bên trong logic service; giá trị trả về của tool là DTO cụ thể. Với `MethodToolCallback`, không dùng `Optional` làm kiểu trả về trực tiếp của method tool.
+The example assumes `InventoryService.findAvailable(...)` returns `Optional<InventorySnapshot>` and `InventorySnapshot` is an internal application type. `Optional` here stays inside the service logic; the tool's return value is a concrete DTO. With `MethodToolCallback`, do not use `Optional` as the direct return type of the tool method.
 
-Không trả trực tiếp `snapshot` nếu đó là entity hoặc object nội bộ. Việc ánh xạ sang `InventoryData` là ranh giới kiểm soát dữ liệu mà mô hình được phép nhìn thấy.
+Do not return `snapshot` directly if it is an entity or internal object. Mapping to `InventoryData` is the boundary that controls what data the model is allowed to see.
 
-## 6. Phân biệt zero, not found và unknown
+## 6. Distinguishing zero, not found, and unknown
 
-Đây là một trong những khác biệt ngữ nghĩa quan trọng nhất:
+This is one of the most important semantic distinctions:
 
-| Tình huống | Giá trị nên trả | Ý nghĩa |
+| Scenario | Value to return | Meaning |
 | --- | --- | --- |
-| Đã truy vấn và số lượng thực sự bằng 0 | `status=SUCCESS`, `availableQuantity=0` | Dữ liệu có thật và số lượng đã biết |
-| Không có bản ghi phù hợp | `status=NOT_FOUND`, `data=null` | Không tìm thấy tài nguyên theo khóa tra cứu |
-| Dịch vụ nguồn không trả được dữ liệu | Lỗi thực thi hoặc status kỹ thuật đã quy ước | Không biết số lượng hiện tại |
-| Dữ liệu tồn tại nhưng chưa đồng bộ | `status=PARTIAL` hoặc trạng thái freshness riêng | Có kết quả nhưng chưa đầy đủ/có thể cũ |
+| Queried and quantity is genuinely 0 | `status=SUCCESS`, `availableQuantity=0` | Data exists and the quantity is known |
+| No matching record exists | `status=NOT_FOUND`, `data=null` | Resource not found for the lookup key |
+| Source service failed to return data | Execution error or agreed technical status | Current quantity is unknown |
+| Data exists but is not yet synchronized | `status=PARTIAL` or dedicated freshness status | Result exists but may be incomplete/stale |
 
-Không dùng `0` để biểu diễn “không biết”. Không dùng danh sách rỗng để biểu diễn lỗi truy vấn. Không trả `NOT_FOUND` khi dịch vụ nguồn timeout vì hai tình huống đó có ý nghĩa khác nhau.
+Do not use `0` to represent "unknown". Do not use an empty list to represent a query error. Do not return `NOT_FOUND` when the source service times out because those two situations have different meanings.
 
-Với truy vấn danh sách, `items: []` thường có nghĩa truy vấn thành công nhưng không có phần tử phù hợp. Nếu truy vấn thất bại, trả lỗi theo hợp đồng lỗi riêng. Với trường đơn, `data: null` có thể biểu diễn không tìm thấy; hãy ghi rõ quy ước trong DTO và mô tả tool.
+For list queries, `items: []` typically means the query succeeded but no matching elements were found. If the query failed, return an error according to a separate error contract. For single-item lookups, `data: null` can represent not found; document the convention clearly in the DTO and tool description.
 
-## 7. Dùng kiểu và đơn vị đúng nghĩa
+## 7. Using meaningful types and units
 
-Không nên biến mọi giá trị thành `String`. Kiểu dữ liệu cho mô hình biết cách so sánh, tính toán và diễn giải kết quả.
+Do not turn every value into a `String`. Data types tell the model how to compare, calculate, and interpret results.
 
-| Dữ liệu | Kiểu/biểu diễn phù hợp | Lưu ý |
+| Data | Appropriate type/representation | Notes |
 | --- | --- | --- |
-| Số lượng hàng | `long` hoặc `int` | Trả thêm đơn vị như `EA`, `BOX`, `KG` |
-| Giá tiền | `BigDecimal` | Luôn có mã tiền tệ ISO 4217 như `VND`, `USD` |
-| Tỷ lệ | `BigDecimal` hoặc `double` theo yêu cầu | Ghi rõ tỷ lệ là `0.15` hay `15` phần trăm |
-| Thời điểm | `Instant` hoặc `OffsetDateTime` | Serialize ISO-8601, có timezone/offset |
-| Ngày nghiệp vụ | `LocalDate` | Không gắn timezone nếu chỉ là ngày lịch |
-| Trạng thái | Enum hoặc code ổn định | Không dùng câu văn tự do làm khóa logic |
-| Mã định danh | `String`, UUID | Không ép ID có thể có số 0 đầu thành số |
+| Item quantity | `long` or `int` | Also return unit such as `EA`, `BOX`, `KG` |
+| Price | `BigDecimal` | Always include ISO 4217 currency code such as `VND`, `USD` |
+| Rate / Ratio | `BigDecimal` or `double` as required | Specify clearly whether ratio is `0.15` or `15` percent |
+| Instant in time | `Instant` or `OffsetDateTime` | Serialize as ISO-8601 with timezone/offset |
+| Business date | `LocalDate` | Do not attach a timezone if it is strictly a calendar date |
+| Status | Enum or stable code | Do not use free-form prose as a logic key |
+| Identifier | `String`, UUID | Do not coerce IDs that may have leading zeros into numbers |
 
-Ví dụ với giá tiền:
+Example with price:
 
 ```java
 import java.math.BigDecimal;
@@ -233,24 +233,24 @@ public record PriceData(
 }
 ```
 
-Không trả `"125.000"` nếu chưa nói rõ dấu chấm là dấu thập phân hay phân tách hàng nghìn. Dữ liệu số và mã đơn vị riêng biệt giúp mô hình tránh nhầm lẫn khi tổng hợp hoặc so sánh.
+Do not return `"125.000"` without specifying whether the dot is a decimal separator or a thousands separator. Separate numeric data and unit codes help the model avoid confusion when aggregating or comparing values.
 
-## 8. Thời điểm, độ mới và nguồn dữ liệu
+## 8. Timestamps, freshness, and data source
 
-Một kết quả “12 sản phẩm còn hàng” chưa đủ nếu người dùng hỏi tồn kho hiện tại mà dữ liệu đã cũ. DTO nên phân biệt:
+A result of "12 items in stock" is insufficient if the user is asking about current stock while the data is stale. The DTO should distinguish:
 
-- `generatedAt`: thời điểm ứng dụng tạo response.
-- `dataAsOf`: thời điểm dữ liệu nguồn phản ánh.
-- `source`: dịch vụ/hệ thống nguồn nếu có ích cho việc diễn giải.
-- `schemaVersion`: phiên bản hợp đồng nếu có nhu cầu tương thích dài hạn.
+- `generatedAt`: when the application generated the response.
+- `dataAsOf`: the point in time the source data reflects.
+- `source`: the source service/system if helpful for interpretation.
+- `schemaVersion`: the contract version if long-term compatibility is needed.
 
-`generatedAt` không thay thế `dataAsOf`. Một response vừa được tạo có thể chứa dữ liệu cache từ nhiều phút trước. Nếu độ mới ảnh hưởng quyết định, hãy đưa thời điểm dữ liệu và trạng thái freshness vào kết quả.
+`generatedAt` does not replace `dataAsOf`. A newly generated response might contain cached data from several minutes earlier. If freshness affects decisions, include the data timestamp and a freshness status in the result.
 
-Dùng `Instant` hoặc `OffsetDateTime` để serialize thời điểm thành ISO-8601. Không dùng chuỗi như `"vừa xong"` hoặc `"hôm nay"` làm timestamp vì phụ thuộc locale và múi giờ. Với `LocalDate`, chỉ dùng khi dữ liệu mang ý nghĩa ngày lịch chứ không phải thời điểm.
+Use `Instant` or `OffsetDateTime` to serialize instants into ISO-8601. Do not use strings like `"just now"` or `"today"` as timestamps because they depend on locale and timezone. For `LocalDate`, use it only when the data represents a calendar date rather than an exact point in time.
 
-## 9. Kết quả danh sách, phân trang và giới hạn payload
+## 9. List results, pagination, and payload limits
 
-Không trả hàng nghìn bản ghi trong một tool result. Payload lớn làm tăng token, độ trễ và chi phí, đồng thời có thể khiến mô hình bỏ qua các phần quan trọng. Hãy giới hạn số phần tử và cung cấp metadata phân trang:
+Do not return thousands of records in a single tool result. Large payloads increase token usage, latency, and cost, and can cause the model to overlook important parts. Limit the number of items and provide pagination metadata:
 
 ```java
 public record PageMetadata(
@@ -266,13 +266,13 @@ public record CustomerSearchData(
 }
 ```
 
-Ví dụ JSON:
+JSON example:
 
 ```json
 {
   "status": "SUCCESS",
   "code": "CUSTOMERS_FOUND",
-  "message": "Tìm thấy khách hàng phù hợp.",
+  "message": "Matching customers found.",
   "data": {
     "items": [
       {"customerId": "C-100", "displayName": "Nguyen A"},
@@ -288,27 +288,27 @@ Ví dụ JSON:
 }
 ```
 
-Nếu có `hasNext=true`, mô hình có thể quyết định gọi trang tiếp theo khi cần. Cần đặt `pageSize` tối đa ở service, không để mô hình yêu cầu một số lượng tùy ý. Với tập dữ liệu lớn, cân nhắc trả top-N có sắp xếp rõ ràng hoặc cung cấp một tool phân trang riêng.
+If `hasNext=true`, the model can decide to call the next page when needed. Set a maximum `pageSize` in the service; do not let the model request an arbitrary count. For large datasets, consider returning a clearly sorted top-N or providing a dedicated pagination tool.
 
-## 10. Thiết kế lỗi có cấu trúc
+## 10. Designing structured errors
 
-Không nên dùng một chuỗi lỗi tùy ý cho mọi tình huống. Tách lỗi nghiệp vụ dự kiến khỏi lỗi thực thi bất ngờ:
+Do not use an arbitrary error string for every situation. Separate expected business outcomes from unexpected execution failures:
 
-| Loại | Ví dụ | Cách xử lý gợi ý |
+| Category | Example | Recommended handling |
 | --- | --- | --- |
-| Kết quả nghiệp vụ hợp lệ | Không tìm thấy đơn hàng | Trả DTO `NOT_FOUND` với code ổn định |
-| Đầu vào không hợp lệ | SKU rỗng, pageSize vượt giới hạn | Validate và trả lỗi input đã chuẩn hóa hoặc yêu cầu mô hình hỏi lại |
-| Không đủ quyền | Caller không được xem tài nguyên | Từ chối tại policy/security boundary; tránh tiết lộ tài nguyên có tồn tại hay không |
-| Lỗi phụ thuộc | Timeout database hoặc service | Ném `ToolExecutionException`; xử lý qua exception processor |
-| Lỗi lập trình | Null bất ngờ, serialize thất bại | Ghi log nội bộ, trả lỗi chung cho caller/mô hình |
+| Valid business outcome | Order not found | Return a `NOT_FOUND` DTO with a stable code |
+| Invalid input | Empty SKU, pageSize exceeds limit | Validate and return a standardized input error or ask the model to re-prompt |
+| Insufficient permissions | Caller is not allowed to view the resource | Reject at the policy/security boundary; avoid leaking whether the resource exists |
+| Dependency failure | Database or service timeout | Throw `ToolExecutionException`; handle via exception processor |
+| Programming error | Unexpected null, serialization failure | Log internally, return a generic error to the caller/model |
 
-Ví dụ DTO cho lỗi nghiệp vụ đã biết:
+Example DTO for a known business error:
 
 ```json
 {
   "status": "NOT_FOUND",
   "code": "ORDER_NOT_FOUND",
-  "message": "Không tìm thấy đơn hàng theo mã đã cung cấp.",
+  "message": "No order found for the provided order ID.",
   "data": null,
   "meta": {
     "generatedAt": "2026-11-27T09:30:00Z",
@@ -317,15 +317,15 @@ Ví dụ DTO cho lỗi nghiệp vụ đã biết:
 }
 ```
 
-Đừng đưa exception class, stack trace, SQL, tên bảng, token hoặc thông tin hạ tầng vào `message`. Với lỗi thực thi, Spring AI bọc lỗi trong `ToolExecutionException` và chuyển cho `ToolExecutionExceptionProcessor`. Processor có thể tạo thông điệp an toàn gửi lại mô hình hoặc ném lỗi lên caller. Custom `ToolCallback` nên ném `ToolExecutionException` khi thực thi thất bại để framework xử lý theo cơ chế đó.
+Do not put exception classes, stack traces, SQL, table names, tokens, or infrastructure details in `message`. For execution errors, Spring AI wraps the error in `ToolExecutionException` and passes it to `ToolExecutionExceptionProcessor`. The processor can generate a safe message to send back to the model or propagate the error to the caller. A custom `ToolCallback` should throw `ToolExecutionException` when execution fails so the framework handles it through that mechanism.
 
-Không biến mọi lỗi thành `status=SUCCESS` chỉ để mô hình tiếp tục. Cũng không biến lỗi hệ thống thành `NOT_FOUND`, vì điều đó khiến mô hình khẳng định sai về dữ liệu nghiệp vụ.
+Do not turn every error into `status=SUCCESS` just to keep the model going. Likewise, do not turn a system failure into `NOT_FOUND`, as that causes the model to make false assertions about business data.
 
-## 11. Kết quả có side effect cần mô tả trạng thái thực thi
+## 11. Results with side effects must describe execution status
 
-Với tool tạo đơn hàng, cập nhật hồ sơ hoặc gửi thanh toán, kết quả cần nói rõ hành động đã được chấp nhận, hoàn tất hay đang chờ xử lý. Không dùng một boolean `success` duy nhất nếu nghiệp vụ có nhiều trạng thái.
+For tools that create orders, update records, or submit payments, the result must clearly state whether the action was accepted, completed, or pending. Do not use a single `success` boolean if the business workflow has multiple states.
 
-Ví dụ:
+Example:
 
 ```java
 public enum OperationStatus {
@@ -342,27 +342,27 @@ public record CreateOrderData(
 }
 ```
 
-Phân biệt `ACCEPTED` với `COMPLETED`: hệ thống có thể đã nhận yêu cầu nhưng xử lý nền chưa xong. Trả `operationId` hoặc `orderId` để caller truy vấn trạng thái tiếp theo. Nếu có retry, dùng idempotency key ở tầng nghiệp vụ; tool call ID chỉ liên kết một lần gọi của mô hình và không đảm bảo chống tạo trùng.
+Distinguish `ACCEPTED` from `COMPLETED`: the system may have accepted the request while background processing is not yet finished. Return `operationId` or `orderId` so the caller can query subsequent status. If retries occur, use an idempotency key at the business layer; the tool call ID only correlates a single model invocation and does not guarantee deduplication.
 
-Với thao tác cần xác nhận của người dùng, kết quả `PENDING` nên chỉ rõ cần bước xác nhận nào. Không trả kết quả như thể đã hoàn tất nếu transaction hoặc workflow chưa commit.
+For operations requiring user confirmation, a `PENDING` result should specify which confirmation step is needed. Do not return a result as if it were completed if the transaction or workflow has not yet committed.
 
-## 12. Giới hạn dữ liệu và bảo vệ thông tin nhạy cảm
+## 12. Limiting data and protecting sensitive information
 
-Tool result thường được gửi lại mô hình. Vì vậy, mọi trường trong DTO đều có khả năng trở thành dữ liệu đầu vào cho mô hình và có thể xuất hiện trong câu trả lời. Áp dụng nguyên tắc tối thiểu dữ liệu:
+Tool results are usually sent back to the model. Therefore, every field in the DTO can become input data for the model and may appear in the final response. Apply the principle of data minimization:
 
-- Không trả password, API key, access token, refresh token hoặc secret.
-- Không trả toàn bộ entity hoặc quan hệ nội bộ.
-- Không trả PII nếu câu hỏi không cần đến.
-- Không trả chi phí nội bộ, margin, ghi chú quản trị hoặc trường audit riêng tư nếu không được phép.
-- Không trả dữ liệu tenant khác; kiểm tra quyền trước khi truy vấn và trước khi serialize.
-- Giới hạn độ dài chuỗi, số lượng phần tử và kích thước payload.
-- Không đưa dữ liệu bí mật vào `message` hoặc `meta` chỉ vì đó là trường phụ.
+- Do not return passwords, API keys, access tokens, refresh tokens, or secrets.
+- Do not return entire entities or internal relationships.
+- Do not return PII if the query does not require it.
+- Do not return internal costs, margins, admin notes, or private audit fields unless authorized.
+- Do not return data from another tenant; check permissions before querying and before serializing.
+- Limit string lengths, item counts, and payload size.
+- Do not put secret data into `message` or `meta` just because they are auxiliary fields.
 
-`@JsonIgnore` hoặc custom serializer có thể giúp kiểm soát JSON, nhưng DTO chuyên biệt vẫn là cách rõ ràng hơn để giới hạn những gì tool công bố. Không dựa duy nhất vào việc ẩn field trên entity.
+`@JsonIgnore` or a custom serializer can help control JSON output, but a dedicated DTO remains a clearer way to bound what the tool exposes. Do not rely solely on hiding fields on an entity.
 
-## 13. ToolCallResultConverter và JSON serialization
+## 13. ToolCallResultConverter and JSON serialization
 
-Spring AI chuyển kết quả tool thành `String` qua `ToolCallResultConverter`:
+Spring AI converts a tool result to a `String` via `ToolCallResultConverter`:
 
 ```java
 @FunctionalInterface
@@ -371,11 +371,11 @@ public interface ToolCallResultConverter {
 }
 ```
 
-`DefaultToolCallResultConverter` dùng Jackson để serialize kết quả. Với DTO/record thông thường, converter mặc định thường đã đủ; không cần tự chuyển object thành JSON trong từng method tool.
+`DefaultToolCallResultConverter` uses Jackson to serialize the result. For ordinary DTOs/records, the default converter is usually sufficient; there is no need to manually convert objects to JSON inside each tool method.
 
-Khi cần định dạng riêng, có thể cung cấp converter tùy chỉnh qua `@Tool(resultConverter = ...)`, `ToolMetadata` hoặc builder của `MethodToolCallback`/`FunctionToolCallback`, tùy cách đăng ký tool và phiên bản Spring AI. Converter nên tập trung vào serialization và định dạng. Việc lọc dữ liệu nhạy cảm, kiểm tra quyền và ánh xạ entity sang DTO nên được thực hiện trước converter trong lớp nghiệp vụ.
+When custom formatting is needed, you can provide a custom converter via `@Tool(resultConverter = ...)`, `ToolMetadata`, or the `MethodToolCallback`/`FunctionToolCallback` builder, depending on how the tool is registered and the Spring AI version. The converter should focus on serialization and formatting. Sensitive data filtering, permission checks, and entity-to-DTO mapping should happen before the converter in the business layer.
 
-Ví dụ converter dùng Jackson:
+Example converter using Jackson:
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -397,15 +397,15 @@ public class JsonToolResultConverter implements ToolCallResultConverter {
             return objectMapper.writeValueAsString(result);
         }
         catch (JsonProcessingException ex) {
-            throw new IllegalStateException("Không thể serialize tool result.", ex);
+            throw new IllegalStateException("Unable to serialize tool result.", ex);
         }
     }
 }
 ```
 
-Ví dụ trên minh họa converter JSON tổng quát. Trong ứng dụng thật, hãy cấu hình `ObjectMapper` nhất quán với ứng dụng, bảo đảm Java time được serialize đúng và không thay đổi cấu hình mapper dùng chung sau khi khởi tạo.
+The example above illustrates a general-purpose JSON converter. In a real application, configure `ObjectMapper` consistently with the application, ensure Java time types serialize properly, and do not mutate a shared mapper's configuration after initialization.
 
-Với `MethodToolCallback`, có thể gắn converter vào builder:
+With `MethodToolCallback`, you can attach the converter on the builder:
 
 ```java
 ToolCallback callback = MethodToolCallback.builder()
@@ -416,11 +416,11 @@ ToolCallback callback = MethodToolCallback.builder()
         .build();
 ```
 
-Nếu DTO đã được Jackson serialize đúng theo hợp đồng, hãy giữ converter mặc định để giảm cấu hình và tránh tạo hai định dạng JSON khác nhau giữa các tool.
+If Jackson already serializes your DTO according to the contract, keep the default converter to reduce configuration and avoid creating two different JSON formats across tools.
 
-## 14. returnDirect: mô hình có nhận tool result hay không?
+## 14. returnDirect: does the model receive the tool result or not?
 
-Mặc định, tool result được gửi lại mô hình để nó tiếp tục hội thoại. Khi tool metadata có `returnDirect=true`, kết quả được trả trực tiếp cho caller và bỏ qua lượt mô hình tiếp theo. Điều này phù hợp khi output của tool đã là câu trả lời cuối cùng và không cần mô hình diễn giải thêm.
+By default, the tool result is sent back to the model so it can continue the conversation. When tool metadata has `returnDirect=true`, the result is returned directly to the caller and the next model turn is skipped. This is appropriate when the tool's output is already the final answer and needs no further interpretation by the model.
 
 ```java
 ToolMetadata metadata = ToolMetadata.builder()
@@ -428,36 +428,36 @@ ToolMetadata metadata = ToolMetadata.builder()
         .build();
 ```
 
-Khi dùng `returnDirect`, DTO vẫn cần rõ nghĩa vì caller của ứng dụng sẽ nhận kết quả đó. Với một lượt có nhiều tool call, Spring AI chỉ honor `returnDirect` nếu tất cả tool trong lượt đó đều bật cờ này; nếu có tool không bật, kết quả được gửi lại mô hình.
+When using `returnDirect`, the DTO still needs clear semantics because the application caller will receive that result. When a single turn has multiple tool calls, Spring AI only honors `returnDirect` if all tools in that turn have this flag enabled; if any tool does not have it enabled, the results are sent back to the model.
 
-Chọn `returnDirect` theo mục tiêu của workflow, không dùng nó như cách che giấu dữ liệu. Nếu tool result chứa dữ liệu nhạy cảm, phải lọc trước khi trả dù kết quả có đi qua mô hình hay trả trực tiếp cho caller.
+Choose `returnDirect` based on the workflow's goal, not as a way to hide data. If a tool result contains sensitive data, filter it before returning regardless of whether the result goes through the model or directly to the caller.
 
-## 15. Kiểm thử hợp đồng DTO và JSON
+## 15. Testing the DTO and JSON contract
 
-Kiểm thử không chỉ xác nhận method trả về object. Cần xác minh JSON cuối cùng có đúng tên field, kiểu, giá trị và quy ước null/empty mà mô hình sẽ nhận.
+Testing should not only verify that the method returns an object. You must verify that the final JSON has the exact field names, types, values, and null/empty conventions that the model will receive.
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to verify |
 | --- | --- |
-| Thành công | `status`, `code`, `data` và `meta` đúng |
-| Không tìm thấy | `NOT_FOUND`, `data=null`, code riêng |
-| Số lượng bằng 0 | Vẫn là `SUCCESS` với quantity bằng 0 |
-| Không có dữ liệu nguồn | Không giả thành số 0 hoặc `NOT_FOUND` |
-| Giá tiền | Có amount dạng số và currency riêng |
-| Timestamp | ISO-8601, timezone/offset đúng |
-| Danh sách rỗng | `items=[]` và metadata phân trang hợp lệ |
-| Payload lớn | Có giới hạn page size và kích thước |
-| Dữ liệu nhạy cảm | Không có token, PII hoặc field nội bộ |
-| Serialize thất bại | Lỗi được xử lý an toàn, không lộ dữ liệu |
-| Side effect | `ACCEPTED`/`COMPLETED`/`PENDING` phản ánh đúng trạng thái |
+| Success | `status`, `code`, `data`, and `meta` are correct |
+| Not found | `NOT_FOUND`, `data=null`, distinct code |
+| Zero quantity | Still `SUCCESS` with quantity equal to 0 |
+| Source data unavailable | Not faked as 0 or `NOT_FOUND` |
+| Price | Has numeric amount and separate currency |
+| Timestamp | ISO-8601 with correct timezone/offset |
+| Empty list | `items=[]` and valid pagination metadata |
+| Large payload | Has page size and size limits |
+| Sensitive data | No tokens, PII, or internal fields |
+| Serialization failure | Error handled safely without leaking data |
+| Side effect | `ACCEPTED`/`COMPLETED`/`PENDING` accurately reflects state |
 
-Ví dụ test serialization:
+Example serialization test:
 
 ```java
 @Test
 void shouldSerializeInventoryResultWithExplicitSemantics() throws Exception {
     ToolResult<InventoryData> result = ToolResult.success(
             "INVENTORY_FOUND",
-            "Đã tìm thấy thông tin tồn kho.",
+            "Inventory information found.",
             new InventoryData("SKU-42", "HCM-01", 0, "EA"),
             new ResultMetadata(
                     Instant.parse("2026-11-27T09:30:00Z"),
@@ -476,29 +476,29 @@ void shouldSerializeInventoryResultWithExplicitSemantics() throws Exception {
 }
 ```
 
-Test trên cố ý dùng quantity bằng 0 để chứng minh số 0 là một kết quả hợp lệ đã biết, không phải trạng thái không tìm thấy. Nên bổ sung snapshot/contract test cho JSON nếu nhiều tool hoặc nhiều service cùng tiêu thụ DTO.
+The test above intentionally uses a quantity of 0 to prove that zero is a valid known outcome, not a not-found state. Add JSON snapshot/contract tests if multiple tools or services consume the DTO.
 
-## 16. Checklist thiết kế tool result
+## 16. Tool result design checklist
 
-- [ ] Method tool trả DTO/record chuyên biệt, không trả JPA entity hoặc object framework.
-- [ ] `status` và `code` có tập giá trị ổn định, dễ kiểm tra.
-- [ ] `message` ngắn, rõ nghĩa và không chứa thông tin nội bộ.
-- [ ] `data` chỉ chứa trường cần thiết cho tác vụ.
-- [ ] Số, tiền tệ, đơn vị và thời gian dùng kiểu/format rõ ràng.
-- [ ] Phân biệt zero, empty, not found, unknown và lỗi nguồn.
-- [ ] Có `dataAsOf` khi độ mới của dữ liệu ảnh hưởng câu trả lời.
-- [ ] Danh sách có giới hạn và metadata phân trang.
-- [ ] Side effect phân biệt accepted, pending, completed và rejected.
-- [ ] Tool result không chứa credential, PII hoặc dữ liệu tenant khác.
-- [ ] JSON serialization được kiểm thử bằng ObjectMapper/converter thực tế.
-- [ ] Chọn `returnDirect` theo workflow và vẫn lọc dữ liệu trước khi trả.
-- [ ] Lỗi thực thi được chuyển qua `ToolExecutionException`/processor theo chính sách.
+- [ ] Tool methods return dedicated DTOs/records, not JPA entities or framework objects.
+- [ ] `status` and `code` have a stable, easy-to-check value set.
+- [ ] `message` is short, clear, and contains no internal information.
+- [ ] `data` contains only the fields required for the task.
+- [ ] Numbers, currencies, units, and timestamps use clear types/formats.
+- [ ] Zero, empty, not found, unknown, and source errors are distinguished.
+- [ ] `dataAsOf` is included when data freshness affects the answer.
+- [ ] Lists are bounded and include pagination metadata.
+- [ ] Side effects distinguish accepted, pending, completed, and rejected.
+- [ ] Tool results contain no credentials, PII, or cross-tenant data.
+- [ ] JSON serialization is tested with an actual ObjectMapper/converter.
+- [ ] `returnDirect` is chosen based on the workflow, and data is still filtered before returning.
+- [ ] Execution errors are routed through `ToolExecutionException`/processor according to policy.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1 — Tool Calling: Result Conversion và Return Direct](https://docs.spring.io/spring-ai/reference/api/tools.html)
-- [Spring AI 1.0 — Tool Calling và ToolCallResultConverter](https://docs.spring.io/spring-ai/reference/1.0/api/tools.html)
+- [Spring AI 2.1 — Tool Calling: Result Conversion and Return Direct](https://docs.spring.io/spring-ai/reference/api/tools.html)
+- [Spring AI 1.0 — Tool Calling and ToolCallResultConverter](https://docs.spring.io/spring-ai/reference/1.0/api/tools.html)
 - [ToolCallResultConverter API — Spring AI 2.1](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/execution/ToolCallResultConverter.html)
 - [DefaultToolCallResultConverter API — Spring AI 2.1](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/execution/DefaultToolCallResultConverter.html)
 
-Kết quả tool là hợp đồng dữ liệu mà mô hình hoặc ứng dụng sẽ tiêu thụ. Hãy trả một DTO có cấu trúc ổn định, phân biệt rõ trạng thái và dữ liệu, ghi rõ đơn vị cùng thời điểm, giới hạn payload và loại bỏ trường nhạy cảm. Khi hợp đồng đầu ra rõ ràng, mô hình có cơ sở tốt hơn để trả lời và ứng dụng có thể kiểm tra kết quả bằng code thay vì suy luận từ câu chữ.
+A tool result is the data contract that the model or application will consume. Return a DTO with a stable structure, clearly distinguish statuses and data, specify units along with timestamps, bound payloads, and strip sensitive fields. When the output contract is explicit, the model has a solid basis for answering and the application can verify results in code instead of inferring from prose.

@@ -1,35 +1,35 @@
-# Đưa repository vào tầng dịch vụ bằng constructor injection
+# Injecting a Repository into the Service Layer with Constructor Injection
 
-Trong ứng dụng Spring Data KeyValue, tầng service nên phụ thuộc vào **repository interface** để điều phối nghiệp vụ. Spring tạo repository proxy từ interface và inject proxy đó vào service qua constructor. Service gọi các phương thức repository để đọc, lưu, tìm hoặc xóa entity; controller chỉ nhận request và chuyển kết quả ra response.
+In a Spring Data KeyValue application, the service layer should depend on the **repository interface** to orchestrate business logic. Spring creates a repository proxy from the interface and injects that proxy into the service through its constructor. The service calls repository methods to read, save, find, or delete entities; the controller only receives requests and maps results to responses.
 
-**Constructor injection** làm rõ dependency bắt buộc của service, cho phép giữ reference trong field `final` và giúp unit test dễ dàng thay repository bằng mock. Cách tổ chức này giữ cho nghiệp vụ không phải tự tạo `KeyValueTemplate`, adapter hoặc repository implementation.
+**Constructor injection** makes the service's required dependencies explicit, allows holding references in `final` fields, and makes it easy in unit tests to replace the repository with a mock. This structure keeps business logic from having to instantiate `KeyValueTemplate`, an adapter, or a repository implementation manually.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của repository trong tầng service.
-- Cấu hình Spring để tạo Map repository và component service.
-- Inject repository qua constructor và giữ dependency bất biến.
-- Điều phối CRUD và derived query từ service.
-- Xử lý `Optional`, kiểm tra đầu vào và ngoại lệ nghiệp vụ.
-- Giữ controller mỏng bằng cách ủy quyền cho service.
-- Viết unit test service bằng cách truyền mock repository qua constructor.
-- Hiểu giới hạn của `save`, transaction và MapKeyValueAdapter khi tích hợp ứng dụng.
+- Explain the role of a repository in the service layer.
+- Configure Spring to create a Map repository and a service component.
+- Inject a repository through the constructor and keep dependencies immutable.
+- Orchestrate CRUD operations and derived queries from a service.
+- Handle `Optional`, input validation, and business exceptions.
+- Keep controllers thin by delegating to the service.
+- Write service unit tests by passing a mock repository through the constructor.
+- Understand the limitations of `save`, transactions, and `MapKeyValueAdapter` during application integration.
 
-## 1. Luồng phụ thuộc giữa các tầng
+## 1. Dependency Flow Across Layers
 
-Trong ứng dụng Spring Data KeyValue, các tầng thường có trách nhiệm:
+In a Spring Data KeyValue application, layers typically have the following responsibilities:
 
-| Tầng | Trách nhiệm |
+| Layer | Responsibility |
 |---|---|
-| Controller | Nhận HTTP request, xác thực dữ liệu đầu vào ở mức API và trả response |
-| Service | Điều phối nghiệp vụ, kiểm tra quy tắc và phối hợp các thao tác |
-| Repository | Cung cấp hợp đồng CRUD và query method cho entity |
-| KeyValueTemplate | Thực thi thao tác KeyValue theo metadata entity |
-| KeyValueAdapter | Kết nối với Map hoặc storage backend khác |
+| Controller | Receives HTTP requests, validates input at the API level, and returns responses |
+| Service | Orchestrates business logic, enforces rules, and coordinates operations |
+| Repository | Provides the CRUD and query method contract for entities |
+| KeyValueTemplate | Executes KeyValue operations according to entity metadata |
+| KeyValueAdapter | Connects to a Map or another storage backend |
 
-Sơ đồ luồng gọi:
+Call flow diagram:
 
 ~~~mermaid
 flowchart TD
@@ -39,14 +39,14 @@ flowchart TD
     D --> E["Spring Data repository proxy"]
     E --> F["KeyValueTemplate"]
     F --> G["MapKeyValueAdapter"]
-    G --> H["Map theo keyspace"]
+    G --> H["Map by keyspace"]
 ~~~
 
-Service chỉ cần biết hợp đồng `ProductRepository`. Spring cung cấp implementation tại runtime. Khi cấu hình repository thay đổi, service thường không cần thay đổi nếu interface mà service sử dụng vẫn giữ nguyên.
+The service only needs to know the `ProductRepository` contract. Spring provides the implementation at runtime. When repository configuration changes, the service usually does not need to change as long as the interface the service uses remains the same.
 
-## 2. Khai báo entity và repository
+## 2. Declaring the Entity and Repository
 
-Ví dụ entity Product dùng keyspace tường minh:
+Example `Product` entity using an explicit keyspace:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -84,9 +84,9 @@ public class Product {
 }
 ~~~
 
-`@KeySpace("products")` xác định vùng lưu trữ của Product; `@Id` xác định key của từng entity trong vùng đó.
+`@KeySpace("products")` specifies the storage region for `Product`; `@Id` identifies the key of each entity within that region.
 
-Repository khai báo các thao tác mà tầng service cần:
+The repository declares the operations needed by the service layer:
 
 ~~~java
 import java.util.List;
@@ -100,11 +100,11 @@ public interface ProductRepository
 }
 ~~~
 
-Spring Data cung cấp implementation thông qua repository proxy. Không cần tự viết class triển khai ProductRepository cho các phương thức CRUD và derived query được hỗ trợ.
+Spring Data provides the implementation via a repository proxy. You do not need to write a class implementing `ProductRepository` yourself for supported CRUD methods and derived queries.
 
-## 3. Cấu hình repository và service trong Spring
+## 3. Configuring the Repository and Service in Spring
 
-Với Map repositories, cấu hình cần bật repository scanning:
+For Map repositories, the configuration needs to enable repository scanning:
 
 ~~~java
 import org.springframework.context.annotation.ComponentScan;
@@ -118,15 +118,15 @@ public class ApplicationConfiguration {
 }
 ~~~
 
-- `@ComponentScan` phát hiện `@Service` và các component trong package của ProductService.
-- `@EnableMapRepositories` phát hiện repository interface trong package của ProductRepository và đăng ký repository proxy.
-- Map repository infrastructure cung cấp KeyValueTemplate cùng MapKeyValueAdapter mặc định nếu ứng dụng không cấu hình adapter/template khác.
+- `@ComponentScan` discovers `@Service` and other components in the package of `ProductService`.
+- `@EnableMapRepositories` discovers repository interfaces in the package of `ProductRepository` and registers repository proxies.
+- The Map repository infrastructure provides `KeyValueTemplate` along with a default `MapKeyValueAdapter` if the application does not configure another adapter or template.
 
-Trong ứng dụng Spring Boot, cấu hình này có thể nằm trong lớp cấu hình được component scan bởi `@SpringBootApplication`. Đặt package scan phù hợp với cấu trúc package thực tế; không nên đặt repository ngoài phạm vi scan rồi mong Spring tự phát hiện.
+In a Spring Boot application, this configuration can reside in a configuration class scanned by `@SpringBootApplication`. Set the scan packages to match the actual package structure; do not place repositories outside the scan scope and expect Spring to discover them automatically.
 
-## 4. Constructor injection hoạt động thế nào?
+## 4. How Does Constructor Injection Work?
 
-Service khai báo repository là dependency bắt buộc:
+The service declares the repository as a required dependency:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -142,26 +142,26 @@ public class ProductService {
 }
 ~~~
 
-Khi Spring tạo ProductService:
+When Spring creates `ProductService`:
 
-1. Spring tìm bean phù hợp với kiểu ProductRepository.
-2. Repository infrastructure đã đăng ký proxy cho interface này.
-3. Spring truyền proxy vào constructor của ProductService.
-4. Service giữ proxy trong field `final` và dùng nó khi xử lý request.
+1. Spring searches for a bean matching the `ProductRepository` type.
+2. The repository infrastructure has already registered a proxy for this interface.
+3. Spring passes the proxy into the `ProductService` constructor.
+4. The service stores the proxy in a `final` field and uses it when handling requests.
 
-Với class chỉ có một constructor, Spring hiện đại tự chọn constructor đó để inject; không cần thêm `@Autowired`. Nếu có nhiều constructor, cần chỉ rõ constructor mà Spring phải dùng hoặc thiết kế lại để dependency bắt buộc không mơ hồ.
+For a class with only a single constructor, modern Spring automatically chooses that constructor for injection; there is no need to add `@Autowired`. If there are multiple constructors, you must specify which constructor Spring should use or redesign the class so that required dependencies are unambiguous.
 
-### Vì sao dùng field final?
+### Why Use a final Field?
 
-- Dependency được gán ngay khi object được tạo.
-- Service không tồn tại ở trạng thái thiếu repository.
-- Không cần setter để thay đổi dependency sau khi khởi tạo.
-- Unit test có thể tạo service trực tiếp bằng constructor.
-- Mã nguồn cho thấy rõ service cần những collaborator nào.
+- The dependency is assigned as soon as the object is created.
+- The service never exists in a state missing its repository.
+- No setter is needed to change the dependency after initialization.
+- Unit tests can instantiate the service directly via its constructor.
+- The source code clearly shows which collaborators the service requires.
 
-### So sánh với field injection
+### Comparison with Field Injection
 
-Không nên dùng:
+Avoid using:
 
 ~~~java
 @Service
@@ -172,28 +172,28 @@ public class ProductService {
 }
 ~~~
 
-Với field injection, dependency bị ẩn trong thân class và object được tạo bằng constructor mặc định có thể chưa sẵn sàng nếu không qua Spring. Unit test cũng phải dùng reflection hoặc Spring test context để inject field.
+With field injection, dependencies are hidden inside the class body, and an object created with the default constructor may not be ready for use outside Spring. Unit tests would also have to use reflection or a Spring test context to inject the field.
 
-Constructor injection thể hiện dependency ngay trên chữ ký constructor và cho phép test khởi tạo service bình thường.
+Constructor injection exposes dependencies directly in the constructor signature and lets tests instantiate the service normally.
 
-## 5. Viết service điều phối nghiệp vụ
+## 5. Writing a Service to Orchestrate Business Logic
 
-Service nên gọi repository qua interface và giữ các quy tắc nghiệp vụ tại một nơi.
+The service should call the repository through its interface and keep business rules in one place.
 
-Ví dụ command dùng để tạo sản phẩm:
+Example command used to create a product:
 
 ~~~java
 public record CreateProductCommand(String name) {
 }
 ~~~
 
-Ngoại lệ khi không tìm thấy sản phẩm:
+Exception when a product is not found:
 
 ~~~java
 public class ProductNotFoundException extends RuntimeException {
 
     public ProductNotFoundException(String id) {
-        super("Không tìm thấy sản phẩm với ID: " + id);
+        super("Product not found with ID: " + id);
     }
 }
 ~~~
@@ -220,7 +220,7 @@ public class ProductService {
                 || command.name() == null
                 || command.name().isBlank()) {
             throw new IllegalArgumentException(
-                "Tên sản phẩm không được để trống"
+                "Product name must not be blank"
             );
         }
 
@@ -238,7 +238,7 @@ public class ProductService {
     public List<Product> findByStatus(String status) {
         if (status == null || status.isBlank()) {
             throw new IllegalArgumentException(
-                "Trạng thái không được để trống"
+                "Status must not be blank"
             );
         }
 
@@ -248,7 +248,7 @@ public class ProductService {
     public Product rename(String id, String newName) {
         if (newName == null || newName.isBlank()) {
             throw new IllegalArgumentException(
-                "Tên sản phẩm không được để trống"
+                "Product name must not be blank"
             );
         }
 
@@ -270,27 +270,27 @@ public class ProductService {
 }
 ~~~
 
-Các phương thức minh họa trách nhiệm của service:
+The methods illustrate the responsibilities of the service:
 
-- `create` kiểm tra command, tạo ID và khởi tạo entity.
-- `getById` chuyển `Optional` thành kết quả hoặc ngoại lệ nghiệp vụ.
-- `findByStatus` xác thực đầu vào rồi gọi derived query.
-- `rename` tải entity hiện tại, tạo object với tên mới và lưu lại.
-- `delete` xác nhận entity tồn tại trước khi xóa.
+- `create` validates the command, generates an ID, and constructs the entity.
+- `getById` converts `Optional` into a result or a business exception.
+- `findByStatus` validates the input and then calls the derived query.
+- `rename` loads the current entity, creates an object with the new name, and saves it.
+- `delete` verifies that the entity exists before deleting it.
 
-Ví dụ tạo object mới khi rename giúp tránh sửa trực tiếp object mutable mà Map adapter có thể đang giữ tham chiếu. Với entity có collection hoặc object lồng nhau mutable, cần sao chép các phần đó theo quy tắc domain phù hợp.
+Creating a new object during `rename` helps avoid mutating a mutable object directly while the Map adapter may still hold a reference to it. For entities with mutable collections or nested objects, copy those parts according to the appropriate domain rules.
 
-## 6. Phân biệt vai trò save và insert
+## 6. Distinguishing the Roles of save and insert
 
-Tầng service thường gọi `repository.save(entity)` cho thao tác lưu theo hợp đồng repository. Không nên xem `save` là tên khác của `KeyValueOperations.insert`.
+The service layer typically calls `repository.save(entity)` for saving according to the repository contract. Do not treat `save` as an alias for `KeyValueOperations.insert`.
 
-Trong KeyValue repository, implementation sử dụng metadata và chiến lược `isNew` để quyết định entity có được xem là mới hay không, rồi chọn thao tác lưu tương ứng. Đây không phải một lần truy vấn adapter để xác minh key đã tồn tại. Với entity được gán ID trước khi gọi `save`, chiến lược nhận diện dựa trên ID null có thể xem entity là đã có và đi theo nhánh update. Với Map adapter, thao tác update dựa trên `Map.put`; key chưa có vẫn có thể được tạo mới. Vì vậy, `save` không bảo đảm hành vi insert-only hoặc update-only.
+In a KeyValue repository, the implementation uses metadata and the `isNew` strategy to decide whether an entity is considered new, and then selects the corresponding save operation. This is not a query to the adapter to verify whether the key already exists. For an entity assigned an ID before calling `save`, an identification strategy based on a null ID may treat the entity as already existing and take the update branch. With the Map adapter, the update operation is based on `Map.put`; a non-existent key can still be newly created. Therefore, `save` does not guarantee insert-only or update-only behavior.
 
-Nếu nghiệp vụ yêu cầu **chỉ tạo mới và từ chối ID trùng**, cần dùng thao tác insert phù hợp và xử lý `DuplicateKeyException`. Nếu nghiệp vụ yêu cầu **chỉ cập nhật entity đang tồn tại**, service cần xác minh tồn tại và hiểu giới hạn đồng thời của adapter. Một lần kiểm tra `existsById` rồi mới ghi không phải thao tác nguyên tử nếu nhiều request chạy đồng thời.
+If the business requirement demands **insert-only and rejecting duplicate IDs**, use the appropriate insert operation and handle `DuplicateKeyException`. If the business requirement demands **updating only an existing entity**, the service must verify existence and understand the concurrency limitations of the adapter. Checking `existsById` and then writing is not an atomic operation if multiple requests run concurrently.
 
-## 7. Xử lý Optional và lỗi nghiệp vụ
+## 7. Handling Optional and Business Errors
 
-`CrudRepository.findById` trả về `Optional<T>`. Service quyết định cách diễn giải kết quả:
+`CrudRepository.findById` returns `Optional<T>`. The service decides how to interpret the result:
 
 ~~~java
 public Product getById(String id) {
@@ -299,11 +299,11 @@ public Product getById(String id) {
 }
 ~~~
 
-Cách này tập trung quy tắc “không tìm thấy sản phẩm” tại service. Controller không cần tự kiểm tra Optional hoặc tự gọi repository.
+This approach centralizes the "product not found" rule in the service. The controller does not need to inspect `Optional` itself or call the repository directly.
 
-Các lỗi đầu vào có thể được biểu diễn bằng `IllegalArgumentException` hoặc một ngoại lệ nghiệp vụ riêng. Không nên bắt mọi `RuntimeException` rồi chuyển thành cùng một kết quả. Hãy giữ nguyên nguyên nhân lỗi để tầng web hoặc cơ chế xử lý lỗi chung ánh xạ chính xác.
+Input validation errors can be represented by `IllegalArgumentException` or a dedicated business exception. Do not catch every `RuntimeException` and convert it into the same result. Preserve the root error cause so the web layer or a shared error handler can map it accurately.
 
-Ví dụ ánh xạ not-found ở tầng web:
+Example of mapping not-found errors in the web layer:
 
 ~~~java
 import org.springframework.http.HttpStatus;
@@ -323,11 +323,11 @@ public class ApiExceptionHandler {
 }
 ~~~
 
-Service không cần phụ thuộc vào HTTP status. Nó ném lỗi theo nghiệp vụ; controller advice chịu trách nhiệm chuyển lỗi đó thành response.
+The service does not need to depend on HTTP status codes. It throws business-oriented exceptions; the controller advice is responsible for translating those exceptions into HTTP responses.
 
-## 8. Giữ controller mỏng
+## 8. Keeping Controllers Thin
 
-Controller nhận request, chuyển dữ liệu sang command và gọi service:
+The controller receives requests, converts data into commands, and calls the service:
 
 ~~~java
 import java.util.List;
@@ -378,13 +378,13 @@ public record CreateProductRequest(String name) {
 }
 ~~~
 
-Controller không gọi trực tiếp ProductRepository hoặc KeyValueTemplate. Điều đó giữ logic nghiệp vụ trong service và làm cho HTTP layer có thể thay đổi mà không kéo theo cách truy cập dữ liệu.
+The controller does not call `ProductRepository` or `KeyValueTemplate` directly. That keeps business logic inside the service and allows the HTTP layer to change without affecting data access.
 
-Trong ứng dụng thực tế, có thể dùng response DTO thay vì trả entity trực tiếp để kiểm soát dữ liệu API công bố.
+In a real-world application, you can use a response DTO instead of returning the entity directly to control what data the API exposes.
 
-## 9. Unit test service bằng constructor injection
+## 9. Unit Testing the Service with Constructor Injection
 
-Vì ProductService nhận ProductRepository qua constructor, unit test có thể tạo service với mock repository mà không cần khởi động Spring Context:
+Because `ProductService` receives `ProductRepository` through its constructor, unit tests can create the service with a mock repository without starting a Spring Context:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -429,9 +429,9 @@ class ProductServiceTest {
 }
 ~~~
 
-Test này kiểm tra logic service và tương tác với repository contract. Nó không kiểm tra repository proxy, KeyValueTemplate hay MapKeyValueAdapter. Những thành phần đó cần integration test riêng với Spring Context và adapter thật.
+This test verifies service logic and interactions with the repository contract. It does not test the repository proxy, `KeyValueTemplate`, or `MapKeyValueAdapter`. Those components require separate integration tests with a Spring Context and a real adapter.
 
-Có thể thêm test cho trường hợp không tìm thấy:
+You can add a test for the not-found case:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -448,11 +448,11 @@ void throwsNotFoundWhenProductDoesNotExist() {
 }
 ~~~
 
-Unit test nên xác minh kết quả nghiệp vụ và các lời gọi repository cần thiết, thay vì kiểm tra chi tiết nội bộ của Spring.
+Unit tests should verify business outcomes and the necessary repository calls rather than testing Spring's internal details.
 
-## 10. Kiểm thử wiring bằng Spring Context
+## 10. Testing Wiring with a Spring Context
 
-Một integration test nhỏ có thể xác nhận Spring tạo được cả service và repository:
+A small integration test can confirm that Spring creates both the service and the repository:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -478,60 +478,59 @@ class ProductServiceWiringTest {
 }
 ~~~
 
-Test này xác nhận bean wiring trong context. Để xác minh hành vi lưu trữ, hãy thêm test thao tác qua service và đọc lại entity từ repository. Nếu dùng MapKeyValueAdapter, dữ liệu vẫn chỉ ở trong bộ nhớ của context đang chạy.
+This test verifies bean wiring in the context. To verify storage behavior, add a test that performs operations through the service and reads the entity back from the repository. When using `MapKeyValueAdapter`, the data still lives only in the memory of the running context.
 
-## 11. Transaction và ranh giới nghiệp vụ
+## 11. Transactions and Business Boundaries
 
-Một service có thể điều phối nhiều thao tác repository. Với storage hỗ trợ transaction, có thể dùng `@Transactional` để đặt ranh giới giao dịch:
+A service may coordinate multiple repository operations. With storage that supports transactions, `@Transactional` can be used to define transaction boundaries:
 
 ~~~java
 import org.springframework.transaction.annotation.Transactional;
 
 @Transactional
 public void performBusinessOperation() {
-    // Đọc và ghi qua repository
+    // Read and write through the repository
 }
 ~~~
 
-Tuy nhiên, annotation không tự tạo transaction support cho mọi adapter. MapKeyValueAdapter giữ dữ liệu trong bộ nhớ và không tự cung cấp rollback transaction chỉ vì service được gắn `@Transactional`. Nếu nghiệp vụ cần tính nguyên tử trên nhiều thao tác, hãy xác minh transaction manager và khả năng của storage backend thực tế.
+However, the annotation does not automatically enable transaction support for every adapter. `MapKeyValueAdapter` holds data in memory and does not automatically provide transaction rollback just because the service is annotated with `@Transactional`. If a business operation requires atomicity across multiple operations, verify the transaction manager and the capabilities of the actual storage backend.
 
-Tương tự, việc gọi hai phương thức repository trong cùng service không mặc nhiên làm hai thao tác trở thành một giao dịch nguyên tử. Hợp đồng đó phải được backend và transaction infrastructure hỗ trợ.
+Similarly, calling two repository methods inside the same service does not implicitly make those two operations a single atomic transaction. That contract must be supported by the backend and the transaction infrastructure.
 
-## 12. Những lỗi thường gặp
+## 12. Common Pitfalls
 
-**Inject repository bằng field.** Dependency bị ẩn và test khó khởi tạo service trực tiếp. Dùng constructor injection với field `final`.
+**Injecting the repository via a field.** Dependencies are hidden and tests struggle to instantiate the service directly. Use constructor injection with a `final` field.
 
-**Service tự tạo repository hoặc adapter.** Không gọi `new ProductRepositoryImpl()` hay tự tạo MapKeyValueAdapter trong service. Để Spring quản lý bean và inject qua constructor.
+**Having the service instantiate the repository or adapter itself.** Do not call `new ProductRepositoryImpl()` or instantiate `MapKeyValueAdapter` inside the service. Let Spring manage beans and inject them through the constructor.
 
-**Controller chứa nghiệp vụ.** Chuyển quy tắc kiểm tra và điều phối sang service; controller chỉ chuyển request/response.
+**Putting business logic in the controller.** Move validation rules and orchestration to the service; the controller should only translate requests and responses.
 
-**Service phụ thuộc vào implementation cụ thể.** Phụ thuộc interface ProductRepository giúp service không gắn với một lớp proxy hoặc adapter cụ thể.
+**Depending on a concrete implementation in the service.** Depending on the `ProductRepository` interface keeps the service decoupled from a specific proxy or adapter class.
 
-**Nhầm save với insert-only.** Repository save có thể chọn update theo `isNew`; Map adapter có thể tạo entry khi update key chưa có. Dùng API phù hợp với yêu cầu tạo mới nghiêm ngặt.
+**Confusing save with insert-only.** Repository `save` may choose update based on `isNew`; the Map adapter may create an entry when updating a missing key. Use the appropriate API for strict creation requirements.
 
-**Xem existsById rồi save là thao tác nguyên tử.** Request đồng thời có thể thay đổi dữ liệu giữa hai bước. Cần cơ chế atomic phù hợp nếu nghiệp vụ yêu cầu.
+**Treating existsById followed by save as atomic.** Concurrent requests can change data between the two steps. Use an appropriate atomic mechanism if the business logic requires it.
 
-**Dùng @Transactional mà không kiểm tra adapter.** Annotation chỉ có tác dụng khi transaction infrastructure và resource tham gia hỗ trợ.
+**Using @Transactional without checking the adapter.** The annotation only has an effect when the transaction infrastructure and participating resources support it.
 
-**Unit test nhưng mong xác minh Map adapter.** Mock repository chỉ kiểm tra service. Dùng integration test với Spring Context để xác minh repository wiring và adapter thật.
+**Expecting unit tests to verify the Map adapter.** A mock repository only tests the service. Use integration tests with a Spring Context to verify repository wiring and the real adapter.
 
-**Đưa HTTP status vào service.** Service nên phát sinh lỗi theo nghiệp vụ; controller advice chuyển lỗi thành HTTP response.
+**Putting HTTP status codes into the service.** The service should throw business exceptions; controller advice translates those errors into HTTP responses.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-1. Vì sao tầng service nên phụ thuộc ProductRepository interface?
-2. Constructor injection giúp dependency của service rõ ràng như thế nào?
-3. Vì sao field `final` phù hợp với dependency bắt buộc?
-4. Spring tạo repository proxy và inject vào ProductService ở giai đoạn nào?
-5. Vì sao controller nên gọi service thay vì gọi repository trực tiếp?
-6. `findById` trả về kiểu dữ liệu gì và service xử lý nó như thế nào?
-7. Vì sao `repository.save` không đồng nghĩa với insert-only?
-8. Unit test dùng mock repository kiểm tra được điều gì và không kiểm tra được điều gì?
-9. Vì sao `@Transactional` không tự bảo đảm rollback với MapKeyValueAdapter?
+1. Why should the service layer depend on the `ProductRepository` interface?
+2. How does constructor injection make a service's dependencies explicit?
+3. Why is a `final` field appropriate for a required dependency?
+4. At what stage does Spring create the repository proxy and inject it into `ProductService`?
+5. Why should the controller call the service instead of calling the repository directly?
+6. What return type does `findById` have, and how does the service handle it?
+7. Why is `repository.save` not synonymous with insert-only?
+8. What can a unit test using a mock repository verify, and what can it not verify?
+9. Why does `@Transactional` not automatically guarantee rollback with `MapKeyValueAdapter`?
 
-**Gợi ý trả lời:** service phụ thuộc contract ổn định; constructor thể hiện dependency bắt buộc và cho phép khởi tạo test trực tiếp; final ngăn thay đổi reference sau khi tạo; Spring inject khi khởi tạo bean; controller giữ vai trò HTTP; findById trả Optional; save dựa trên isNew và adapter semantics; mock test logic service nhưng không test repository proxy/adapter; Map adapter không tự tham gia transaction rollback.
+**Suggested answers:** the service depends on a stable contract; the constructor exposes required dependencies and allows direct instantiation in tests; `final` prevents changing the reference after creation; Spring injects dependencies during bean instantiation; the controller handles the HTTP role; `findById` returns `Optional`; `save` relies on `isNew` and adapter semantics; mocks test service logic but not the repository proxy/adapter; the Map adapter does not automatically participate in transaction rollback.
 
-## Kết luận
+## Conclusion
 
-Đưa repository vào tầng service bằng constructor injection giúp tách nghiệp vụ khỏi chi tiết lưu trữ. ProductService phụ thuộc ProductRepository interface qua constructor, giữ dependency trong field final và điều phối CRUD/query theo quy tắc nghiệp vụ. Spring quản lý repository proxy cùng MapKeyValueAdapter, còn controller chỉ gọi service để xử lý request. Hãy kiểm thử service bằng mock repository, kiểm thử wiring bằng Spring Context và xác minh transaction/insert semantics theo adapter thực tế.
-
+Injecting a repository into the service layer via constructor injection separates business logic from storage details. `ProductService` depends on the `ProductRepository` interface through its constructor, holds the dependency in a `final` field, and orchestrates CRUD/query operations according to business rules. Spring manages the repository proxy together with `MapKeyValueAdapter`, while the controller only calls the service to handle requests. Test the service with a mock repository, test wiring with a Spring Context, and verify transaction/insert semantics against your actual adapter.

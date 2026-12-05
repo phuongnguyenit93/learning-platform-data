@@ -1,58 +1,58 @@
-# Chạy đánh giá hồi quy truy xuất với bộ dữ liệu và cấu hình đã cố định
+# Running Retrieval Regression Evaluation with a Frozen Dataset and Configuration
 
-Sau khi thay đổi embedding model, cách chia chunk, metadata filter, tham số tìm kiếm hoặc vector database, hệ thống có thể vẫn chạy thành công nhưng chất lượng tài liệu được truy xuất đã giảm. Một thay đổi nhỏ có thể làm tài liệu quan trọng rơi khỏi topK, khiến kết quả nhiễu tăng lên hoặc làm truy vấn chậm hơn. Đánh giá hồi quy truy xuất giúp phát hiện những thay đổi đó trước khi phát hành.
+After changing an embedding model, chunking strategy, metadata filter, search parameters, or vector database, the system may still execute without errors while the quality of retrieved documents drops. A small change can push critical documents out of `topK`, increase noisy results, or slow down queries. Retrieval regression evaluation catches these shifts before release.
 
-Một benchmark có thể so sánh được phải giữ cố định **corpus, query set, relevance judgments và cấu hình chạy**. Khi chỉ thay một yếu tố, chẳng hạn topK hoặc thuật toán index, chênh lệch metric có thể được quy về thay đổi đó. Khi thay embedding model, phải tạo vector mới cho toàn bộ corpus bằng model mới và ghi lại phiên bản model; không trộn vector từ hai không gian embedding trong cùng một phép so sánh.
+A comparable benchmark must keep **corpus, query set, relevance judgments, and run configuration** frozen. When only one factor changes—such as `topK` or an index algorithm—metric differences can be attributed to that change. When changing the embedding model, you must regenerate vectors for the entire corpus using the new model and record the model version; never mix vectors from two embedding spaces in the same comparison.
 
-Với Spring AI, VectorStore và SearchRequest cung cấp ranh giới thực hiện retrieval. Bộ đánh giá nằm bên ngoài có nhiệm vụ chạy cùng truy vấn, thu danh sách Document theo thứ hạng, đối chiếu qrels và tính metric như Precision@K, Recall@K, MRR, nDCG. Kết quả được so với baseline đã lưu để quyết định thay đổi có vượt qua các ngưỡng chất lượng, độ trễ và độ ổn định hay không.
+With Spring AI, `VectorStore` and `SearchRequest` provide the boundary for executing retrieval. An external evaluator runs the same queries, collects the ranked list of `Document` results, cross-references qrels, and computes metrics such as Precision@K, Recall@K, MRR, and nDCG. Results are compared against a stored baseline to decide whether the change passes quality, latency, and stability thresholds.
 
-## 1. Hồi quy truy xuất là gì?
+## 1. What Is Retrieval Regression?
 
-Hồi quy truy xuất xảy ra khi một thay đổi trong hệ thống làm chất lượng hoặc đặc tính vận hành của retrieval xấu đi so với một phiên bản tham chiếu. Thay đổi có thể đến từ:
+Retrieval regression occurs when a system change degrades the retrieval quality or operational characteristics compared to a reference version. Changes may come from:
 
-- Embedding provider, model hoặc model version.
-- Parser, chuẩn hóa nội dung, chunk size, overlap hoặc chunker version.
-- Metadata schema, filter expression hoặc chính sách tenant.
-- VectorStore backend, index schema hoặc distance metric.
-- Thuật toán ANN, tham số HNSW/IVF hoặc cấu hình tìm kiếm.
-- topK, threshold, query preprocessing hoặc reranking.
-- Phiên bản thư viện Spring AI, driver hoặc backend.
+- Embedding provider, model, or model version.
+- Parser, content normalization, chunk size, overlap, or chunker version.
+- Metadata schema, filter expressions, or tenant policies.
+- `VectorStore` backend, index schema, or distance metric.
+- ANN algorithm, HNSW/IVF parameters, or search configuration.
+- `topK`, threshold, query preprocessing, or reranking.
+- Spring AI library, driver, or backend versions.
 
-Không phải mọi thay đổi đều là hồi quy. Một bản phát hành có thể giảm Recall@K một ít nhưng cải thiện độ trễ hoặc chi phí đáng kể. Quyết định chấp nhận cần dựa trên mục tiêu sản phẩm và guardrail đã thống nhất, không dựa trên một metric đơn lẻ.
+Not every shift is a regression. A release might slightly reduce Recall@K while cutting latency or cost substantially. Acceptance decisions should rest on product goals and agreed guardrails rather than a single isolated metric.
 
-Đánh giá hồi quy khác với kiểm thử chức năng đơn giản. Một test có thể chứng minh VectorStore trả về Document và không ném exception, nhưng không chứng minh danh sách trả về còn tốt như baseline.
+Regression evaluation differs from simple functional testing. A functional test can prove `VectorStore` returns `Document` records without throwing exceptions, yet it cannot prove the returned list remains as good as the baseline.
 
-## 2. Bốn thành phần cần đóng băng
+## 2. Four Components to Freeze
 
-Một lần chạy benchmark cần nhận diện rõ bốn thành phần:
+A benchmark run must explicitly identify four components:
 
-| Thành phần | Nội dung cần cố định | Vì sao quan trọng |
+| Component | What to Freeze | Why It Matters |
 |---|---|---|
-| Corpus | Nguồn, snapshot, parser, chunker, chunk IDs và nội dung | Xác định tập dữ liệu được tìm kiếm |
-| Query set | Query text, query ID, filter và nhóm truy vấn | Bảo đảm cùng câu hỏi được đánh giá |
-| Qrels | Document/passage liên quan và relevance grade | Cung cấp chuẩn đối chiếu |
-| Run configuration | Embedding, VectorStore, index, SearchRequest và evaluator | Xác định cách tạo vector và xếp hạng |
+| Corpus | Sources, snapshot, parser, chunker, chunk IDs, and content | Defines the searchable dataset |
+| Query set | Query text, query ID, filters, and query groups | Ensures the exact same questions are evaluated |
+| Qrels | Relevant documents/passages and relevance grades | Provides the ground-truth reference |
+| Run configuration | Embedding, `VectorStore`, index, `SearchRequest`, and evaluator | Defines how vectors are generated and ranked |
 
-Nếu một trong bốn thành phần thay đổi, phải ghi nhận phiên bản mới. Ví dụ, giữ query set nhưng cập nhật qrels là một lần hiệu chỉnh chuẩn đánh giá; kết quả mới không nên được so sánh như thể chỉ thay đổi thuật toán retrieval.
+If any of the four components changes, record a new version. For example, keeping the query set while updating qrels is an evaluation standard recalibration; new results must not be compared as though only the retrieval algorithm changed.
 
-Ngoài bốn thành phần này, nên lưu môi trường thực thi: phiên bản JDK, Spring Boot, Spring AI, driver, backend image, phần cứng hoặc giới hạn tài nguyên và ngày chạy. Những yếu tố này có thể ảnh hưởng độ trễ, thứ hạng ANN và tính tái lập.
+Alongside these four components, record the execution environment: JDK, Spring Boot, Spring AI, and driver versions, backend image, hardware or resource limits, and run date. These factors can affect latency, ANN rankings, and reproducibility.
 
-## 3. Đóng băng corpus và pipeline tạo chunk
+## 3. Freezing the Corpus and Chunking Pipeline
 
-Corpus benchmark phải có snapshot xác định. Không lấy tài liệu trực tiếp từ nguồn đang thay đổi trong lúc chạy benchmark vì cùng một commit có thể nhận các nội dung khác nhau ở hai lần chạy.
+The benchmark corpus must have a deterministic snapshot. Never pull documents directly from live mutable sources during a benchmark run, because the same commit could receive different content across two runs.
 
-Một corpus manifest nên lưu:
+A corpus manifest should record:
 
-- corpusVersion hoặc snapshot ID.
-- Danh sách sourceId và sourceRevision.
-- Hash nội dung nguồn.
-- Parser name/version và quy tắc chuẩn hóa.
-- Chunker name/version, kích thước và overlap.
-- Danh sách chunkId, sourceId và chunkHash.
-- Metadata có ảnh hưởng tới filter.
-- Thời điểm snapshot và số lượng nguồn/chunk.
+- `corpusVersion` or snapshot ID.
+- List of `sourceId` and `sourceRevision`.
+- Source content hashes.
+- Parser name/version and normalization rules.
+- Chunker name/version, size, and overlap.
+- List of `chunkId`, `sourceId`, and `chunkHash`.
+- Metadata affecting filters.
+- Snapshot timestamp and source/chunk counts.
 
-Ví dụ manifest rút gọn:
+Abbreviated manifest example:
 
 ~~~yaml
 corpusVersion: knowledge-2026-11-01
@@ -75,49 +75,50 @@ documents:
     chunkCount: 4
 ~~~
 
-Không chỉ lưu số lượng chunk. Hai corpus có cùng số chunk vẫn có thể chứa nội dung khác nhau. Hash nguồn và hash chunk giúp phát hiện nội dung thay đổi mà số lượng không đổi.
+Do not record only the chunk count. Two corpora with identical chunk counts can still hold different content. Source hashes and chunk hashes catch content changes when counts stay the same.
 
-Khi đánh giá riêng tham số retrieval, giữ nguyên chunk text và vector đã tạo. Khi đánh giá parser hoặc chunker mới, đó là thay đổi corpus representation; phải tái tạo chunk, embedding và index theo pipeline mới, sau đó so sánh hai generation có manifest riêng.
+When evaluating retrieval parameters alone, keep generated chunk texts and vectors fixed. When evaluating a new parser or chunker, that constitutes a corpus representation change; regenerate chunks, embeddings, and indexes using the new pipeline, then compare the two generations with distinct manifests.
 
-## 4. Đóng băng query set
+## 4. Freezing the Query Set
 
-Query set cần đại diện cho nhu cầu thực tế nhưng phải ổn định qua các lần chạy. Mỗi query nên có:
+The query set should represent real-world needs while remaining stable across runs. Each query should include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| queryId | Định danh ổn định |
-| queryText | Văn bản truy vấn nguyên gốc |
-| queryGroup | Nhóm nghiệp vụ hoặc loại câu hỏi |
-| expectedTenant | Tenant trong ngữ cảnh test nếu có |
-| filterExpression | Điều kiện metadata được áp dụng |
-| language | Ngôn ngữ truy vấn |
-| expectedBehavior | Có đáp án, không có đáp án hoặc cần nhiều nguồn |
+| `queryId` | Stable identifier |
+| `queryText` | Original query text |
+| `queryGroup` | Business group or question category |
+| `expectedTenant` | Tenant in the test context if applicable |
+| `filterExpression` | Applied metadata predicates |
+| `language` | Query language |
+| `expectedBehavior` | Answerable, unanswerable, or requires multiple sources |
 
-Ví dụ:
+Example:
 
 ~~~yaml
 querySetVersion: retrieval-queries-3
 queries:
   - queryId: q-refund-window
-    queryText: Tôi có thể yêu cầu hoàn tiền trong bao lâu?
+    queryText: How long do I have to request a refund?
     queryGroup: policy-time-limit
     language: vi
     filterExpression: tenantId == 'tenant-a' && status == 'active'
     expectedBehavior: answerable
   - queryId: q-payment-method
-    queryText: Những phương thức thanh toán nào được hỗ trợ?
+    queryText: Which payment methods are supported?
     queryGroup: product-capability
     language: vi
+    filterExpression: tenantId == 'tenant-a' && status == 'active'
     expectedBehavior: answerable
 ~~~
 
-Giữ nguyên dấu, chữ hoa/thường và khoảng trắng trong queryText nếu đó là input thật mà hệ thống nhận. Nếu ứng dụng có bước chuẩn hóa query, lưu cả raw query và normalized query hoặc ghi phiên bản preprocessing. Không tự chuẩn hóa dữ liệu benchmark khác với luồng production.
+Preserve diacritics, casing, and whitespace in `queryText` if that reflects the real input received by the system. If the application runs a query-normalization step, store both the raw query and normalized query or record the preprocessing version. Never normalize benchmark inputs differently from the production flow.
 
-Không thay query set để làm metric tăng sau một thay đổi. Khi cần bổ sung câu hỏi mới, phát hành querySetVersion mới và chạy lại baseline trên tập mới nếu muốn so sánh đầy đủ.
+Never alter the query set to boost metrics after a change. When new questions must be added, publish a new `querySetVersion` and rerun the baseline on the new set for a valid full comparison.
 
-## 5. Đóng băng qrels và rubric relevance
+## 5. Freezing Qrels and the Relevance Rubric
 
-Qrels là tập đánh giá tài liệu liên quan cho từng query. Một qrel thường có queryId, documentId và relevance grade:
+Qrels are relevance judgments for each query. A qrel record typically contains `queryId`, `documentId`, and `relevance grade`:
 
 ~~~text
 queryId             documentId                  grade
@@ -129,43 +130,43 @@ q-payment-method    payment-guide                3
 q-payment-method    supported-cards              2
 ~~~
 
-Có thể dùng rubric:
+You can use a rubric such as:
 
-| Grade | Diễn giải |
+| Grade | Interpretation |
 |---:|---|
-| 3 | Trực tiếp trả lời câu hỏi và có đủ thông tin chính |
-| 2 | Hỗ trợ trả lời rõ ràng nhưng thiếu một phần |
-| 1 | Có liên quan hoặc cung cấp ngữ cảnh phụ |
-| 0 | Không hỗ trợ trả lời |
+| 3 | Directly answers the question and contains complete key information |
+| 2 | Clearly supports answering but lacks some details |
+| 1 | Related or provides supporting context |
+| 0 | Does not help answer |
 
-Qrels cần được đánh giá bởi người hiểu nghiệp vụ. Nếu candidate pool chỉ chứa tài liệu từ hệ thống cũ, qrels có thể thiên lệch về thứ hạng cũ. Nên tạo candidate từ nhiều phương pháp, đánh giá các tài liệu mới phát hiện và ghi phiên bản rubric.
+Qrels must be judged by domain experts. If the candidate pool contains only documents from the legacy system, qrels can be biased toward legacy rankings. Pool candidates from multiple methods, judge newly surfaced documents, and record the rubric version.
 
-Tài liệu chưa được đánh giá không mặc nhiên là không liên quan. Chọn chính sách rõ ràng cho unjudged documents; ghi số lượng tài liệu chưa được đánh giá và mở rộng candidate pool khi cần. Nếu một query không có tài liệu liên quan, xử lý riêng theo nhóm no-answer thay vì chia Recall cho 0.
+Unjudged documents are not automatically irrelevant. Define an explicit policy for unjudged documents; record the count of unjudged results and expand the candidate pool when needed. If a query has no relevant documents, evaluate it separately in a no-answer category instead of dividing Recall by zero.
 
-## 6. Cố định granularity và quy tắc deduplication
+## 6. Freezing Granularity and Deduplication Rules
 
-Spring AI VectorStore thường trả Document theo đơn vị chunk. Trong khi đó, qrels có thể gán nhãn ở cấp tài liệu nguồn. Cần chọn cùng một granularity trước khi so sánh:
+Spring AI's `VectorStore` typically returns `Document` records at chunk granularity, whereas qrels may label relevance at the source-document level. Choose a consistent granularity before comparing:
 
-- **Chunk-level:** mỗi chunk là một kết quả; phù hợp khi LLM nhận chunk trực tiếp.
-- **Document-level:** gom chunk theo sourceId/documentId; phù hợp khi sản phẩm hiển thị nguồn.
-- **Passage-level:** đánh giá đoạn bằng chứng cụ thể, không nhất thiết trùng ranh giới chunk.
+- **Chunk-level:** each chunk is one result; fits cases where the LLM consumes chunks directly.
+- **Document-level:** group chunks by `sourceId`/`documentId`; fits products displaying source citations.
+- **Passage-level:** evaluate specific evidence spans that need not align with chunk boundaries.
 
-Nếu qrels ở cấp document, hãy gom kết quả theo documentId trước khi tính metric. Nếu không, năm chunk từ cùng một tài liệu có thể bị tính thành năm hit dù người dùng chỉ nhận một nguồn.
+If qrels are at the document level, group results by `documentId` before computing metrics. Otherwise, five chunks from the same document could count as five hits even though the user receives only one source.
 
-Quy tắc deduplication phải giống nhau giữa baseline và candidate. Ví dụ, giữ chunk có điểm cao nhất của mỗi document rồi tiếp tục danh sách cho tới khi đủ K document. Ghi rõ cách xử lý vì nó làm thay đổi Precision@K, Recall@K, MRR và nDCG.
+Deduplication rules must match between baseline and candidate. For example, retain the highest-scoring chunk per document and continue down the list until reaching K documents. Document the rule clearly because it changes Precision@K, Recall@K, MRR, and nDCG.
 
-## 7. Đóng băng cấu hình EmbeddingModel
+## 7. Freezing EmbeddingModel Configuration
 
-Embedding model quyết định không gian vector. Cần lưu:
+The embedding model defines the vector space. Record:
 
-- Provider và endpoint logic.
-- Model name và version/deployment.
-- Số chiều vector.
-- Các tùy chọn ảnh hưởng đầu ra như input type hoặc dimensions.
-- Phiên bản adapter/Spring AI.
-- Cách xử lý batch, retry và normalization nếu có.
+- Provider and logical endpoint.
+- Model name and version/deployment.
+- Vector dimensionality.
+- Options affecting output such as input type or dimensions.
+- Adapter/Spring AI version.
+- Batching, retry, and normalization handling if any.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 embedding:
@@ -176,43 +177,43 @@ embedding:
   normalization: provider-default
 ~~~
 
-Nếu chỉ so sánh topK, filter hoặc ANN parameters, dùng cùng vector artifacts đã tạo để cô lập thay đổi retrieval. Nếu thay model hoặc model version, phải embedding lại toàn bộ corpus và query bằng cùng model mới. Không so sánh query vector từ model B với document vector từ model A trong cùng một index.
+When comparing only `topK`, filters, or ANN parameters, reuse the same generated vector artifacts to isolate the retrieval change. When changing the model or model version, re-embed the entire corpus and query set with the new model. Never compare query vectors from model B against document vectors from model A in the same index.
 
-Một số provider không cho pin model implementation ở mức byte-for-byte. Khi đó, ghi thời điểm, deployment, model alias và vector artifact hash; dùng ngưỡng metric hoặc khoảng tin cậy thay vì yêu cầu mọi điểm số giống hệt tuyệt đối.
+Some providers do not guarantee byte-for-byte pinned model implementations. In such cases, record timestamps, deployments, model aliases, and vector artifact hashes; use metric thresholds or confidence intervals rather than demanding bitwise-identical scores.
 
-## 8. Đóng băng VectorStore và index configuration
+## 8. Freezing VectorStore and Index Configuration
 
-Lưu các thông tin:
+Record the following details:
 
-| Thành phần | Ví dụ |
+| Component | Example |
 |---|---|
-| Backend | PostgreSQL/PGvector hoặc Redis Search |
-| Backend version | PostgreSQL 16 + pgvector version cụ thể |
-| Index name | knowledge-index |
-| Dimensions | 1536 |
-| Distance metric | COSINE |
-| Index algorithm | HNSW hoặc FLAT |
-| Algorithm parameters | m, efConstruction, efSearch nếu backend hỗ trợ |
-| Metadata schema | Field name, kiểu và filter semantics |
-| Data generation | ID của generation corpus đã nạp |
+| Backend | PostgreSQL/PGvector or Redis Search |
+| Backend version | PostgreSQL 16 + specific `pgvector` version |
+| Index name | `knowledge-index` |
+| Dimensions | `1536` |
+| Distance metric | `COSINE` |
+| Index algorithm | `HNSW` or `FLAT` |
+| Algorithm parameters | `m`, `efConstruction`, `efSearch` if supported by backend |
+| Metadata schema | Field names, types, and filter semantics |
+| Data generation | ID of the loaded corpus generation |
 
-Index ANN có thể có tính gần đúng. Cùng dữ liệu và query nhưng kết quả có thể dao động do thuật toán, concurrency, build order hoặc cấu hình backend. Với benchmark cần đo chất lượng thuật toán, lưu index parameters và thực hiện nhiều lần chạy khi có biến động đáng kể.
+ANN indexes are approximate. Identical data and queries can fluctuate due to algorithm randomness, concurrency, build order, or backend settings. For benchmarks measuring algorithm quality, record index parameters and run multiple trials when variance is significant.
 
-Nếu backend hỗ trợ exact search hoặc FLAT, dùng nó làm tham chiếu để phân biệt lỗi dữ liệu/embedding với lỗi recall của ANN. Exact search tốn tài nguyên hơn nhưng hữu ích trên corpus nhỏ hoặc sample kiểm chứng.
+If the backend supports exact search or `FLAT`, use it as a reference to separate data/embedding issues from ANN recall loss. Exact search is more resource-intensive but valuable on small corpora or verification samples.
 
-## 9. Đóng băng SearchRequest và pipeline reranking
+## 9. Freezing SearchRequest and the Reranking Pipeline
 
-SearchRequest phải được ghi cùng benchmark:
+`SearchRequest` settings must be recorded alongside the benchmark:
 
-- Query text và query preprocessing version.
-- topK.
-- Similarity threshold nếu dùng.
-- Filter expression và metadata context.
-- Các tham số riêng của backend nếu có.
-- Reranker model/version và số candidate đầu vào.
-- Số kết quả cuối được đưa vào context.
+- Query text and query preprocessing version.
+- `topK`.
+- Similarity threshold if used.
+- Filter expression and metadata context.
+- Backend-specific parameters if any.
+- Reranker model/version and candidate input count.
+- Final result count passed into context.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~yaml
 retrieval:
@@ -227,24 +228,24 @@ retrieval:
     outputK: 5
 ~~~
 
-Khi so sánh candidate retrieval, đo metric trước reranker. Khi so sánh reranker, giữ nguyên candidate list đầu vào nếu có thể. Điều này giúp biết cải thiện đến từ bước lấy candidate hay bước sắp xếp lại.
+When comparing candidate retrieval, measure metrics before reranking. When comparing rerankers, hold the input candidate list fixed whenever possible. This isolates whether improvements stem from candidate fetching or from re-ordering.
 
-Nếu filterExpression thay đổi, đó là thay đổi phạm vi dữ liệu được phép tìm. Cần kiểm tra cả chất lượng và tính đúng đắn của access scope; không xem việc trả nhiều kết quả hơn bằng cách bỏ filter tenant là cải thiện retrieval.
+If `filterExpression` changes, that changes the permitted search scope. Verify both quality and access-scope correctness; never treat returning more results by dropping a tenant filter as a retrieval improvement.
 
-## 10. Tạo baseline có thể tái sử dụng
+## 10. Creating a Reusable Baseline
 
-Baseline là kết quả tham chiếu của một cấu hình được chấp nhận. Một baseline record nên lưu:
+A baseline is the reference outcome of an approved configuration. A baseline record should store:
 
-- Run ID và timestamp.
-- Git commit hoặc release version.
-- Corpus, query set và qrels version.
-- Embedding model và vector artifact version.
-- Backend/index/SearchRequest configuration.
-- Evaluator version và metric definitions.
-- Kết quả tổng thể và theo query group.
-- Latency, throughput, error rate và resource observations.
+- Run ID and timestamp.
+- Git commit or release version.
+- Corpus, query set, and qrels versions.
+- Embedding model and vector artifact versions.
+- Backend/index/`SearchRequest` configuration.
+- Evaluator version and metric definitions.
+- Aggregate results and breakdowns per query group.
+- Latency, throughput, error rate, and resource observations.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 baselineId: retrieval-baseline-2026-11
@@ -264,29 +265,29 @@ latencyMs:
   p95: 115
 ~~~
 
-Các giá trị metric ở trên chỉ minh họa cấu trúc baseline, không phải ngưỡng chuẩn cho mọi sản phẩm. Baseline chính thức phải được tạo từ lần chạy đã xác minh trên dữ liệu và cấu hình thực tế của dự án.
+The metric values above merely illustrate baseline structure, not universal target thresholds for every product. An official baseline must be generated from a verified run on the project's actual data and configuration.
 
-Không ghi đè baseline đã được chấp nhận. Khi candidate được duyệt, tạo baseline version mới và giữ lại lịch sử để có thể so sánh qua nhiều release.
+Never overwrite an approved baseline. When a candidate is approved, create a new baseline version and retain history to compare across releases.
 
-## 11. Chạy cùng bộ query trên baseline và candidate
+## 11. Running the Exact Same Query Set on Baseline and Candidate
 
-Một lượt regression cần:
+A regression pass should:
 
-1. Khôi phục hoặc tạo đúng corpus snapshot.
-2. Dùng vector artifacts đúng model version.
-3. Tạo index theo cấu hình candidate.
-4. Chạy cùng query set, filter và topK.
-5. Lưu ranked IDs, scores, metadata cần thiết và thời gian từng query.
-6. Tính metric bằng cùng evaluator version.
-7. Đối chiếu với baseline theo query và theo nhóm.
+1. Restore or materialize the exact corpus snapshot.
+2. Load vector artifacts matching the model version.
+3. Build the index using the candidate configuration.
+4. Execute the same query set, filters, and `topK`.
+5. Save ranked IDs, scores, required metadata, and per-query latency.
+6. Compute metrics using the same evaluator version.
+7. Compare against the baseline per query and per query group.
 
-Nếu baseline và candidate dùng hai index riêng, bảo đảm cả hai được nạp cùng một corpus generation. Nếu dùng chung backend, tách index/namespace để không ghi đè dữ liệu của nhau.
+If baseline and candidate use separate indexes, ensure both are populated with the exact same corpus generation. If sharing a backend, isolate indexes/namespaces so they never overwrite each other's data.
 
-Lưu kết quả raw theo query, không chỉ lưu số trung bình. Raw ranking giúp điều tra query nào mất tài liệu, tài liệu nào bị tụt hạng và filter nào làm thay đổi tập kết quả.
+Store raw per-query results, not just averages. Raw rankings help investigate which queries lost documents, which documents dropped in rank, and which filters altered the result set.
 
-## 12. Đo Precision@K, Recall@K, MRR và nDCG
+## 12. Measuring Precision@K, Recall@K, MRR, and nDCG
 
-Các metric nên được tính theo cùng định nghĩa trong mọi lần chạy:
+Compute metrics using consistent definitions across every run:
 
 \[
 P@K = \frac{\text{relevant results in top K}}{K}
@@ -304,7 +305,7 @@ RR(q) = \frac{1}{rank_{\text{first relevant}}}
 MRR = \frac{1}{|Q|}\sum_{q \in Q} RR(q)
 \]
 
-Với relevance grade nhiều mức:
+For multi-grade relevance:
 
 \[
 DCG@K = \sum_{i=1}^{K}
@@ -315,41 +316,41 @@ DCG@K = \sum_{i=1}^{K}
 nDCG@K = \frac{DCG@K}{IDCG@K}
 \]
 
-Precision đo độ sạch của topK; Recall đo độ bao phủ; MRR chú trọng kết quả liên quan đầu tiên; nDCG đo chất lượng thứ hạng với nhiều mức liên quan. Chọn metric chính theo mục tiêu retrieval và dùng các metric còn lại làm guardrail.
+Precision measures top-K cleanliness; Recall measures coverage; MRR emphasizes the first relevant hit; nDCG evaluates ranking quality with graded relevance. Pick a primary metric aligned with retrieval goals and use the others as guardrails.
 
-Khi báo cáo, ghi rõ cutoff, ngưỡng relevance, granularity, quy tắc deduplication, chính sách unjudged và cách xử lý query không có đáp án. Nếu các quy ước này thay đổi, số liệu không còn so sánh trực tiếp với baseline cũ.
+When reporting, state the cutoff, relevance threshold, granularity, deduplication rules, unjudged-document policy, and how unanswerable queries are handled. If any of these conventions change, numbers are no longer directly comparable to older baselines.
 
-## 13. So sánh theo từng query thay vì chỉ nhìn trung bình
+## 13. Comparing Per Query Instead of Only Averages
 
-Một điểm trung bình có thể che giấu hồi quy nghiêm trọng ở một nhóm câu hỏi. Với mỗi queryId, lưu:
+An average score can mask severe regressions on a subset of queries. For each `queryId`, store:
 
-- Baseline ranking và candidate ranking.
-- Baseline metric và candidate metric.
-- Delta metric.
-- Tài liệu liên quan bị mất hoặc tụt hạng.
-- Tài liệu nhiễu mới xuất hiện.
-- Latency và trạng thái lỗi.
+- Baseline ranking and candidate ranking.
+- Baseline metric and candidate metric.
+- Metric delta.
+- Relevant documents lost or demoted.
+- Newly surfaced noisy documents.
+- Latency and error status.
 
-Ví dụ bảng so sánh:
+Comparison table example:
 
-| Query | Baseline nDCG@10 | Candidate nDCG@10 | Delta | Nhận xét |
+| Query | Baseline nDCG@10 | Candidate nDCG@10 | Delta | Notes |
 |---|---:|---:|---:|---|
-| q-refund-window | 0.92 | 0.90 | -0.02 | Gần như ổn định |
-| q-payment-method | 0.88 | 0.61 | -0.27 | Mất tài liệu hướng dẫn chính |
-| q-account-access | 0.79 | 0.83 | +0.04 | Cải thiện |
+| q-refund-window | 0.92 | 0.90 | -0.02 | Roughly stable |
+| q-payment-method | 0.88 | 0.61 | -0.27 | Lost primary guide document |
+| q-account-access | 0.79 | 0.83 | +0.04 | Improved |
 
-Các giá trị trên chỉ là ví dụ minh họa. Khi delta âm lớn, xem lại query, filter, corpus, vector và thứ hạng thay đổi trước khi kết luận nguyên nhân. Một query bị lỗi do timeout phải được báo là lỗi thực thi, không tính như truy vấn thành công có zero result.
+These values are illustrative only. When a large negative delta appears, inspect the query, filter, corpus, vectors, and rank changes before concluding the root cause. A query failing due to timeout must be reported as an execution failure, never counted as a successful query returning zero results.
 
-## 14. Thiết lập ngưỡng phát hiện hồi quy
+## 14. Setting Regression Detection Thresholds
 
-Ngưỡng cần phản ánh mức giảm có ý nghĩa với sản phẩm. Có thể dùng:
+Thresholds should reflect drops that are meaningful to the product. You can use:
 
-- **Absolute threshold:** metric không được thấp hơn một giá trị tối thiểu.
-- **Relative threshold:** metric không được giảm quá một tỷ lệ so với baseline.
-- **Per-query guardrail:** không cho phép một nhóm query quan trọng giảm quá mức.
-- **Operational threshold:** p95 latency, timeout rate hoặc error rate không vượt ngưỡng.
+- **Absolute threshold:** metric must not fall below a minimum floor.
+- **Relative threshold:** metric must not drop more than a set percentage/margin versus baseline.
+- **Per-query guardrail:** critical query groups must not degrade beyond a tight bound.
+- **Operational threshold:** p95 latency, timeout rate, or error rate must not exceed limits.
 
-Ví dụ chính sách minh họa:
+Illustrative policy example:
 
 ~~~yaml
 regressionPolicy:
@@ -365,31 +366,31 @@ regressionPolicy:
       maxNdcgDrop: 0.02
 ~~~
 
-Không sao chép ngưỡng ví dụ vào production mà không đo baseline và thống nhất với chủ sản phẩm. Với một query set nhỏ, metric có thể dao động mạnh; cần kết hợp ngưỡng với số lượng mẫu và độ không chắc chắn.
+Do not copy example thresholds into production without measuring your baseline and aligning with product owners. On small query sets, metrics can fluctuate sharply; pair thresholds with sample sizes and uncertainty estimates.
 
-Có thể bootstrap theo query để ước lượng khoảng tin cậy cho delta giữa candidate và baseline. Dùng paired comparison: mỗi query được chạy ở cả hai cấu hình, sau đó tính chênh lệch trên cùng query. Cách này giảm nhiễu do hai cấu hình nhận các câu hỏi khác nhau.
+You can bootstrap over queries to estimate confidence intervals for the candidate-vs-baseline delta. Use paired comparisons: run every query on both configurations, then compute differences per query. This eliminates variance caused by comparing different sets of questions.
 
-Không chỉ nhìn việc trung bình vượt ngưỡng. Một nhóm query quan trọng có thể giảm mạnh dù macro-average toàn bộ vẫn đạt.
+Do not look solely at whether the overall average passes. A critical query group can drop steeply even when the macro-average stays within bounds.
 
-## 15. Phân biệt hồi quy chất lượng và biến động hạ tầng
+## 15. Distinguishing Quality Regressions from Infrastructure Variance
 
-Kết quả benchmark có thể xấu đi do dữ liệu hoặc thuật toán, nhưng cũng có thể do backend quá tải, container chưa sẵn sàng hoặc mạng chậm.
+Benchmark outcomes can degrade due to data or algorithms, or due to an overloaded backend, unready containers, or slow networks.
 
-Phân biệt các trạng thái:
+Distinguish these states:
 
-| Trạng thái | Biểu hiện | Cách xử lý |
+| State | Symptom | Action |
 |---|---|---|
-| Quality regression | Query chạy thành công nhưng ranking/metric giảm | Phân tích corpus, embedding, index, filter và reranker |
-| Infrastructure regression | Latency, timeout hoặc error rate tăng | Kiểm tra tài nguyên, mạng, pool và backend |
-| Data mismatch | Corpus, qrels hoặc vector artifact khác baseline | Hủy so sánh và dựng lại đúng snapshot |
-| Evaluator mismatch | Metric definition hoặc deduplication đổi | Chạy lại bằng evaluator version cố định |
-| Incomplete run | Có query lỗi hoặc thiếu kết quả | Đánh dấu run không hợp lệ, không gán lỗi thành no-result |
+| Quality regression | Queries succeed yet ranking/metrics drop | Inspect corpus, embeddings, index, filters, and reranker |
+| Infrastructure regression | Latency, timeouts, or error rate spike | Inspect resources, network, pools, and backend |
+| Data mismatch | Corpus, qrels, or vector artifacts differ from baseline | Invalidate comparison and rebuild exact snapshot |
+| Evaluator mismatch | Metric definitions or deduplication changed | Rerun with a fixed evaluator version |
+| Incomplete run | Failed queries or missing results | Mark run invalid; never record errors as zero-result queries |
 
-Chỉ so sánh quality metric trên các query chạy thành công theo cùng điều kiện. Đồng thời báo cáo tỷ lệ query thành công; nếu candidate timeout nhiều hơn, không được loại các query lỗi rồi tuyên bố chất lượng tăng mà bỏ qua failure rate.
+Compare quality metrics only across queries that succeeded under identical conditions. Also report the query success rate; if the candidate suffers more timeouts, never drop failed queries and claim quality improved while ignoring the failure rate.
 
-## 16. Lưu kết quả raw và khả năng tái hiện
+## 16. Storing Raw Results and Ensuring Reproducibility
 
-Một kết quả raw cho mỗi query có thể chứa:
+A per-query raw result can contain:
 
 ~~~json
 {
@@ -415,24 +416,24 @@ Một kết quả raw cho mỗi query có thể chứa:
 }
 ~~~
 
-Không cần lưu toàn bộ văn bản nhạy cảm trong report. Có thể lưu ID, score, hash và metadata đã được phép; nội dung đầy đủ nằm trong corpus test có kiểm soát.
+You do not need to store full sensitive text in reports. Store IDs, scores, hashes, and approved metadata; full text stays inside the controlled test corpus.
 
-Để tái hiện, cần có:
+To reproduce a run, retain:
 
-- Manifest corpus và query set.
+- Corpus and query set manifests.
 - Qrels version.
-- Vector artifacts hoặc khả năng tái tạo chúng.
-- Index configuration và backend version.
-- SearchRequest configuration.
+- Vector artifacts or the ability to regenerate them.
+- Index configuration and backend version.
+- `SearchRequest` configuration.
 - Evaluator version.
-- Raw result theo query.
-- Log/trace của query lỗi.
+- Per-query raw results.
+- Logs/traces for failed queries.
 
-Nếu provider không bảo đảm embedding giống hệt qua thời gian, lưu vector artifact đã tạo để benchmark retrieval-only. Khi cần đánh giá lại provider, tạo một benchmark riêng có model/time metadata và so sánh chất lượng trên một corpus được tái embedding đồng bộ.
+If a provider does not guarantee identical embeddings over time, store generated vector artifacts for retrieval-only benchmarks. When re-evaluating the provider itself, run a dedicated benchmark carrying model/timestamp metadata and compare quality on a synchronously re-embedded corpus.
 
-## 17. Tích hợp với Spring AI VectorStore
+## 17. Integrating with Spring AI VectorStore
 
-Spring AI cung cấp VectorStore và SearchRequest để chạy cùng một query qua cấu hình được chọn:
+Spring AI provides `VectorStore` and `SearchRequest` to execute the same query against the chosen configuration:
 
 ~~~java
 import java.util.List;
@@ -467,23 +468,23 @@ public class BenchmarkRetriever {
 }
 ~~~
 
-Evaluator nhận danh sách Document theo đúng thứ tự backend trả về, chuyển thành ranked IDs ở granularity đã chọn rồi tính metric. Ghi lại SearchRequest thực tế để tránh benchmark hiển thị một cấu hình nhưng service lại áp dụng filter hoặc topK khác.
+The evaluator receives the `Document` list in the exact order returned by the backend, converts it into ranked IDs at the chosen granularity, and computes metrics. Log the actual `SearchRequest` executed so the benchmark does not report one configuration while the service applies a different filter or `topK`.
 
-Nếu ứng dụng có nhiều VectorStore bean, inject đúng bean bằng qualifier hoặc một adapter benchmark riêng. Không để benchmark vô tình chạy trên backend local do auto-configuration chọn thay vì backend candidate đang cần đánh giá.
+If the application defines multiple `VectorStore` beans, inject the intended bean via a qualifier or dedicated benchmark adapter. Never let the benchmark accidentally run against an auto-configured local backend instead of the candidate backend under evaluation.
 
-## 18. Cấu trúc bộ chạy benchmark
+## 18. Structuring the Benchmark Runner
 
-Có thể tách benchmark thành các thành phần:
+You can decompose the benchmark runner into components:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Dataset loader | Đọc corpus manifest, query set và qrels |
-| Environment verifier | Kiểm tra backend, index và phiên bản |
-| Retrieval runner | Chạy query qua VectorStore |
-| Result normalizer | Chuẩn hóa thứ hạng và deduplicate |
-| Metric evaluator | Tính Precision, Recall, MRR và nDCG |
-| Regression comparator | So sánh candidate với baseline |
-| Report writer | Lưu summary, raw results và failure details |
+| Dataset loader | Reads corpus manifest, query set, and qrels |
+| Environment verifier | Verifies backend, index, and versions |
+| Retrieval runner | Executes queries through `VectorStore` |
+| Result normalizer | Normalizes rankings and deduplicates |
+| Metric evaluator | Computes Precision, Recall, MRR, and nDCG |
+| Regression comparator | Compares candidate against baseline |
+| Report writer | Saves summary, raw results, and failure details |
 
 Pseudo flow:
 
@@ -509,71 +510,71 @@ write immutable benchmark report
 return PASS, REGRESSION or INVALID_RUN
 ~~~
 
-Khi so sánh embedding model mới, manifest có thể khác embeddingVersion nhưng corpus source snapshot, query set và qrels vẫn phải tương đương. Vector artifacts và index phải được tạo lại đồng bộ bằng model candidate. Comparator cần biết đây là model comparison để không yêu cầu vector artifacts giống baseline.
+When comparing a new embedding model, the manifest may differ in `embeddingVersion`, yet corpus source snapshot, query set, and qrels must remain equivalent. Vector artifacts and indexes must be rebuilt synchronously with the candidate model. The comparator must recognize this as a model comparison so it does not require identical vector artifacts to the baseline.
 
-## 19. Chạy hồi quy trong CI/CD
+## 19. Running Regression Evaluation in CI/CD
 
-Một pipeline CI có thể tổ chức:
+A CI pipeline can organize steps as:
 
-1. **Validate manifests:** kiểm tra corpus, query, qrels và evaluator version.
-2. **Prepare backend:** khởi chạy Testcontainers hoặc môi trường vector test cô lập.
-3. **Load snapshot:** nạp corpus/vector artifacts theo manifest.
-4. **Verify index:** kiểm tra dimensions, metadata schema, index type và backend version.
-5. **Run benchmark:** chạy toàn bộ query set với cấu hình candidate.
-6. **Evaluate:** tính metric và latency.
-7. **Compare:** so với baseline và áp dụng regression policy.
-8. **Publish report:** lưu report, raw ranking và thông tin cấu hình.
-9. **Gate release:** chặn hoặc yêu cầu xem xét nếu vượt ngưỡng.
+1. **Validate manifests:** verify corpus, query, qrels, and evaluator versions.
+2. **Prepare backend:** launch Testcontainers or an isolated vector test environment.
+3. **Load snapshot:** ingest corpus/vector artifacts per manifest.
+4. **Verify index:** check dimensions, metadata schema, index type, and backend version.
+5. **Run benchmark:** execute the full query set with candidate configuration.
+6. **Evaluate:** compute metrics and latency.
+7. **Compare:** compare against baseline and enforce regression policy.
+8. **Publish report:** archive report, raw rankings, and configuration details.
+9. **Gate release:** block or require review if thresholds are violated.
 
-Có thể chia hai mức:
+You can split into two tiers:
 
-- **Pull request smoke benchmark:** tập query nhỏ, nhanh, tập trung vào các trường hợp quan trọng và lỗi rõ ràng.
-- **Scheduled/full benchmark:** toàn bộ query set, phân tích theo nhóm, nhiều lần chạy nếu ANN có biến động và đo latency sâu hơn.
+- **Pull request smoke benchmark:** small, fast query set focused on critical cases and obvious breaks.
+- **Scheduled/full benchmark:** full query set, per-group breakdown, repeated runs when ANN exhibits variance, and deeper latency profiling.
 
-Không cập nhật baseline tự động ngay khi candidate chạy xong. Baseline mới chỉ được tạo sau khi kết quả được xem xét và chấp nhận. Nếu không, một hồi quy có thể trở thành chuẩn mới mà không ai nhận ra.
+Never update the baseline automatically as soon as a candidate finishes. Create a new baseline only after results are reviewed and approved. Otherwise, a regression can quietly become the new standard unnoticed.
 
-## 20. Xử lý ANN và tính không xác định
+## 20. Handling ANN and Non-Determinism
 
-Approximate nearest neighbor có thể không trả cùng thứ hạng tuyệt đối ở mọi lần chạy, nhất là khi index được xây dựng khác thứ tự hoặc backend thay đổi tài nguyên. Để kiểm soát:
+Approximate nearest neighbor search may not return identical absolute rankings on every run, especially if indexes are built in different orders or backend resources change. To control this:
 
-- Pin phiên bản backend và tham số index.
-- Dùng cùng corpus và vector artifacts.
-- Tránh chạy benchmark khi index đang rebuild hoặc backend quá tải.
-- Dùng exact search làm tham chiếu khi có thể.
-- Chạy lặp nhiều lần với ANN nếu biến động đáng kể.
-- Báo cáo trung bình và độ lệch của metric/latency.
-- Đặt ngưỡng dựa trên biến động nền đã đo, không chọn tùy ý.
+- Pin backend versions and index parameters.
+- Use the exact same corpus and vector artifacts.
+- Avoid running benchmarks while indexes are rebuilding or backends are overloaded.
+- Use exact search as a reference whenever possible.
+- Run multiple trials for ANN when variance is significant.
+- Report mean and variance/spread of metrics and latency.
+- Set thresholds based on measured baseline variance rather than guessing.
 
-Nếu một thay đổi chỉ cải thiện một lần chạy nhưng kết quả các lần khác dao động lớn, chưa đủ bằng chứng để kết luận cải thiện bền vững. Ghi số lần chạy và điều kiện môi trường trong report.
+If a change improves a single run while other runs fluctuate widely, evidence is insufficient to claim a sustained improvement. Record trial count and environment conditions in the report.
 
-## 21. Phân tích nguyên nhân khi phát hiện hồi quy
+## 21. Root-Cause Analysis When a Regression Is Detected
 
-Khi metric giảm, phân tích theo thứ tự:
+When metrics drop, analyze in order:
 
-1. **Kiểm tra run validity:** corpus, query set, qrels, filter và evaluator có đúng version không?
-2. **Kiểm tra dữ liệu:** số source/chunk, hash và generation có khớp không?
-3. **Kiểm tra embedding:** model, dimensions và vector artifacts có tương thích không?
-4. **Kiểm tra index:** schema, distance metric, ANN parameters và trạng thái index.
-5. **Kiểm tra query:** preprocessing, topK, threshold và filter.
-6. **Kiểm tra reranker:** candidate input, model version và outputK.
-7. **Kiểm tra hạ tầng:** latency, timeout, pool, CPU, RAM và backend logs.
-8. **Phân tích query-level:** tài liệu liên quan nào bị mất hoặc tụt hạng?
+1. **Verify run validity:** do corpus, query set, qrels, filters, and evaluator match expected versions?
+2. **Verify data:** do source/chunk counts, hashes, and generations match?
+3. **Verify embeddings:** are model, dimensions, and vector artifacts compatible?
+4. **Verify index:** check schema, distance metric, ANN parameters, and index status.
+5. **Verify query:** check preprocessing, `topK`, threshold, and filters.
+6. **Verify reranker:** check candidate inputs, model version, and `outputK`.
+7. **Verify infrastructure:** check latency, timeouts, pools, CPU, RAM, and backend logs.
+8. **Query-level analysis:** which relevant documents disappeared or dropped in rank?
 
-Thay đổi từng yếu tố trong một thử nghiệm có kiểm soát để xác định nguyên nhân. Nếu đồng thời đổi chunker, embedding model, index và threshold, không thể biết yếu tố nào làm metric tăng hoặc giảm.
+Vary one factor at a time in controlled experiments to isolate root causes. If you simultaneously change chunker, embedding model, index, and threshold, you cannot tell which factor moved the metrics.
 
-## 22. Quyết định PASS, REGRESSION hoặc INVALID_RUN
+## 22. Deciding PASS, REGRESSION, or INVALID_RUN
 
-Không nên chỉ có trạng thái pass/fail chung. Ba kết quả giúp phân biệt:
+Avoid a generic binary pass/fail status alone. Three outcomes clarify the diagnosis:
 
-| Trạng thái | Điều kiện | Hành động |
+| Status | Condition | Action |
 |---|---|---|
-| PASS | Run hợp lệ và tất cả guardrail đạt | Cho phép bước review/release tiếp theo |
-| REGRESSION | Run hợp lệ nhưng metric hoặc operational threshold vi phạm | Điều tra, điều chỉnh hoặc rollback |
-| INVALID_RUN | Dataset/config mismatch, backend lỗi hoặc thiếu query result | Sửa môi trường và chạy lại; không dùng làm bằng chứng chất lượng |
+| `PASS` | Valid run and all guardrails satisfied | Allow next review/release step |
+| `REGRESSION` | Valid run yet metrics or operational thresholds violated | Investigate, tune, or roll back |
+| `INVALID_RUN` | Dataset/config mismatch, backend failure, or missing query results | Fix environment and rerun; never use as quality evidence |
 
-Nếu một query timeout, không được gán metric bằng 0 rồi gọi đó là quality regression mà không phân biệt execution failure. Báo cả failure rate và chất lượng trên các query thành công; release gate có thể chặn vì reliability dù chất lượng ranking của phần thành công không đổi.
+If a query times out, never assign a metric of 0 and call it a quality regression without distinguishing execution failure. Report both the failure rate and quality over succeeded queries; a release gate may still block on reliability even if ranking quality on succeeded queries stayed flat.
 
-Một report nên có summary:
+A report should include a summary:
 
 ~~~yaml
 runId: candidate-2026-11-29-01
@@ -598,99 +599,99 @@ violations:
   - ndcgAt10 below minimum threshold
 ~~~
 
-Đây là report minh họa cấu trúc. Kết luận thực tế phải dựa trên kết quả được tính từ benchmark của dự án.
+This is an illustrative report structure. Actual conclusions must be drawn from metrics computed by your project's benchmark.
 
-## 23. Bảo vệ dữ liệu và tính toàn vẹn của benchmark
+## 23. Protecting Data and Benchmark Integrity
 
-Query và corpus có thể chứa thông tin nội bộ hoặc dữ liệu người dùng. Khi lưu benchmark artifacts:
+Queries and corpora may contain internal information or user data. When storing benchmark artifacts:
 
-- Chỉ dùng snapshot đã được phép cho môi trường test.
-- Ẩn hoặc giả danh thông tin cá nhân nếu không cần cho đánh giá.
-- Không lưu API key, token hoặc credentials trong manifest.
-- Giới hạn quyền đọc corpus và raw results.
-- Không gửi nội dung nhạy cảm tới provider bên ngoài nếu chưa được phép.
-- Lưu hash hoặc ID thay cho nội dung đầy đủ khi có thể.
-- Giữ lịch sử thay đổi qrels và người phê duyệt.
+- Use only snapshots approved for test environments.
+- Mask or anonymize personal data if unnecessary for evaluation.
+- Never store API keys, tokens, or credentials in manifests.
+- Restrict read access to corpora and raw results.
+- Never send sensitive content to external providers without authorization.
+- Store hashes or IDs instead of full content where possible.
+- Maintain change history and reviewers for qrels updates.
 
-Qrels là tài sản đánh giá quan trọng. Thay đổi nhãn có thể làm metric thay đổi mà không có thay đổi phần mềm; vì vậy cần version hóa và review như dữ liệu chuẩn.
+Qrels are a critical evaluation asset. Changing labels can shift metrics without any software changes; therefore, version and review them like production reference data.
 
-## 24. Những sai lầm thường gặp
+## 24. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Corpus thay đổi giữa hai lần chạy | Delta không chỉ do cấu hình retrieval | Pin snapshot và hash |
-| Query set thay đổi âm thầm | Metric không còn so sánh được | Version hóa query set |
-| Qrels chỉ phản ánh kết quả baseline | Thiên lệch đánh giá | Tạo candidate pool đa dạng và review nhãn |
-| Dùng vector từ hai model trong cùng phép so sánh | Vector không cùng không gian | Re-embed toàn bộ corpus/query đồng bộ |
-| Chỉ lưu metric trung bình | Không tìm được query gây hồi quy | Lưu ranked IDs và metric từng query |
-| Không ghi filter expression | Có thể so sánh phạm vi dữ liệu khác nhau | Version hóa SearchRequest và filter |
-| Đếm chunk thay cho document | Nhiều chunk của một nguồn làm phồng hit | Chọn granularity và deduplicate |
-| Xem timeout như no-result | Che giấu lỗi hạ tầng | Tách SUCCESS_NO_RESULTS và SEARCH_FAILURE |
-| Chấp nhận baseline tự động | Hồi quy bị ghi nhận thành chuẩn | Duyệt trước khi promote baseline |
-| Chạy ANN khi index đang rebuild | Metric và latency thiếu ổn định | Chờ readiness và ghi trạng thái index |
-| Chỉ đo chất lượng, bỏ qua latency | Cải thiện ranking nhưng làm hệ thống quá chậm | Dùng quality và operational guardrails |
+| Corpus changes between two runs | Deltas do not isolate retrieval config | Pin snapshots and hashes |
+| Query set changes silently | Metrics become incomparable | Version the query set |
+| Qrels reflect only baseline outputs | Evaluation bias | Build diverse candidate pools and audit labels |
+| Comparing vectors from two models together | Vectors live in incompatible spaces | Re-embed full corpus/queries synchronously |
+| Storing only average metrics | Cannot pinpoint regressing queries | Store per-query ranked IDs and metrics |
+| Omitting filter expressions | May compare different data scopes | Version `SearchRequest` and filters |
+| Counting chunks instead of documents | Multiple chunks from one source inflate hits | Pick granularity and deduplicate |
+| Treating timeouts as zero-results | Masks infrastructure failures | Separate `SUCCESS_NO_RESULTS` and `SEARCH_FAILURE` |
+| Auto-promoting baselines | Regressions become the new standard | Require review before promoting baselines |
+| Running ANN while index is rebuilding | Unstable metrics and latency | Wait for readiness and log index state |
+| Measuring quality while ignoring latency | Ranking improves while system stalls | Enforce both quality and operational guardrails |
 
-## 25. Quy trình đánh giá hồi quy truy xuất
+## 25. Retrieval Regression Evaluation Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Chọn baseline đã được duyệt"] --> B["Nạp corpus, query set và qrels đã version hóa"]
-    B --> C["Xác minh embedding và index configuration"]
-    C --> D["Chạy cùng SearchRequest trên candidate"]
-    D --> E["Lưu ranked IDs, scores, latency và errors"]
-    E --> F["Tính Precision@K, Recall@K, MRR và nDCG"]
-    F --> G["So sánh theo query và query group"]
-    G --> H["Áp dụng quality và latency guardrails"]
-    H --> I{"Run hợp lệ và đạt ngưỡng?"}
-    I -->|Có| J["PASS và gửi review"]
-    I -->|Không, run hợp lệ| K["REGRESSION: điều tra hoặc rollback"]
-    I -->|Thiếu dữ liệu/cấu hình sai| L["INVALID_RUN: sửa môi trường và chạy lại"]
-    J --> M["Duyệt và tạo baseline version mới"]
+    A["Select approved baseline"] --> B["Load versioned corpus, query set, and qrels"]
+    B --> C["Verify embedding and index configuration"]
+    C --> D["Run the same SearchRequest on candidate"]
+    D --> E["Save ranked IDs, scores, latency, and errors"]
+    E --> F["Compute Precision@K, Recall@K, MRR, and nDCG"]
+    F --> G["Compare per query and query group"]
+    G --> H["Apply quality and latency guardrails"]
+    H --> I{"Valid run meeting thresholds?"}
+    I -->|Yes| J["PASS and send for review"]
+    I -->|No, valid run| K["REGRESSION: investigate or roll back"]
+    I -->|Missing data/bad config| L["INVALID_RUN: fix environment and rerun"]
+    J --> M["Approve and create new baseline version"]
 ~~~
 
-Trình tự vận hành:
+Execution sequence:
 
-1. Chọn baseline đã được chấp nhận.
-2. Khôi phục corpus, query set và qrels đúng phiên bản.
-3. Xác minh embedding artifacts, backend và index.
-4. Chạy candidate với cùng query, filter và cutoff.
-5. Lưu raw ranking, score, latency và lỗi.
-6. Tính metric và so sánh từng query.
-7. Kiểm tra nhóm truy vấn quan trọng và guardrail vận hành.
-8. Kết luận PASS, REGRESSION hoặc INVALID_RUN.
-9. Chỉ promote candidate thành baseline sau review.
+1. Select an approved baseline.
+2. Restore exact versions of the corpus, query set, and qrels.
+3. Verify embedding artifacts, backend, and index.
+4. Run the candidate with the same queries, filters, and cutoffs.
+5. Save raw rankings, scores, latency, and errors.
+6. Compute metrics and compare per query.
+7. Check critical query groups and operational guardrails.
+8. Conclude `PASS`, `REGRESSION`, or `INVALID_RUN`.
+9. Promote the candidate to a new baseline only after review.
 
-## 26. Checklist trước khi chấp nhận một thay đổi retrieval
+## 26. Checklist Before Approving a Retrieval Change
 
-- Corpus snapshot và content hashes được cố định.
-- Parser/chunker version và chunk IDs được ghi nhận.
-- Query set và qrels có version riêng.
-- Rubric relevance và chính sách unjudged được công bố.
-- Granularity chunk/document/passage và deduplication nhất quán.
-- Embedding provider, model, version và dimensions được ghi lại.
-- VectorStore backend, index, metric và ANN parameters được ghi lại.
-- SearchRequest, topK, threshold và filter expression được cố định.
-- Evaluator version và công thức metric không thay đổi giữa hai run.
-- Có baseline immutable và raw ranking theo từng query.
-- Có Precision@K, Recall@K, MRR, nDCG và latency.
-- Có phân tích theo query group và query quan trọng.
-- Query lỗi được tách khỏi no-result.
-- Ngưỡng regression và operational guardrails được thống nhất.
-- Baseline mới chỉ được tạo sau review.
+- Corpus snapshot and content hashes are frozen.
+- Parser/chunker versions and chunk IDs are recorded.
+- Query set and qrels are separately versioned.
+- Relevance rubric and unjudged policy are documented.
+- Chunk/document/passage granularity and deduplication are consistent.
+- Embedding provider, model, version, and dimensions are recorded.
+- `VectorStore` backend, index, metric, and ANN parameters are recorded.
+- `SearchRequest`, `topK`, threshold, and filter expressions are frozen.
+- Evaluator version and metric formulas are unchanged between runs.
+- An immutable baseline and per-query raw rankings exist.
+- Precision@K, Recall@K, MRR, nDCG, and latency are captured.
+- Per-query-group and critical-query breakdowns exist.
+- Failed queries are separated from zero-result queries.
+- Regression thresholds and operational guardrails are agreed upon.
+- New baselines are created only after review.
 
-## 27. Nguyên tắc áp dụng
+## 27. Principles to Apply
 
-Khi chạy đánh giá hồi quy truy xuất với bộ dữ liệu và cấu hình đã cố định:
+When running retrieval regression evaluation with a frozen dataset and configuration:
 
-1. Đóng băng corpus, query set, qrels và evaluator version.
-2. Ghi manifest của parser, chunker, embedding model và vector index.
-3. Giữ vector artifacts cố định khi chỉ so sánh tham số retrieval.
-4. Re-embed toàn bộ corpus và query khi so sánh embedding model mới.
-5. Chạy cùng query, filter, cutoff và quy tắc deduplication.
-6. Lưu raw ranking và metric theo từng query, không chỉ số trung bình.
-7. Theo dõi Precision@K, Recall@K, MRR, nDCG cùng latency và error rate.
-8. Dùng paired comparison và khoảng tin cậy khi tập query đủ lớn.
-9. Phân biệt quality regression, infrastructure regression và invalid run.
-10. Chỉ promote baseline sau khi kết quả được review.
+1. Freeze corpus, query set, qrels, and evaluator versions.
+2. Record manifests for the parser, chunker, embedding model, and vector index.
+3. Keep vector artifacts fixed when comparing retrieval parameters alone.
+4. Re-embed the entire corpus and queries when comparing a new embedding model.
+5. Execute identical queries, filters, cutoffs, and deduplication rules.
+6. Save raw rankings and per-query metrics, not just averages.
+7. Track Precision@K, Recall@K, MRR, nDCG alongside latency and error rate.
+8. Use paired comparisons and confidence intervals when the query set is large enough.
+9. Distinguish quality regressions, infrastructure regressions, and invalid runs.
+10. Promote baselines only after results have been reviewed.
 
-Đánh giá hồi quy biến thay đổi retrieval thành một phép so sánh có thể tái hiện. Khi corpus, query, nhãn relevance và cấu hình được version hóa, đội phát triển có thể biết một thay đổi đã làm kết quả tốt hơn hay xấu đi, query nào bị ảnh hưởng và nguyên nhân nằm ở embedding, chunking, index, filter hay reranking. Điều này giúp phát hành hệ thống Spring AI với bằng chứng rõ ràng về chất lượng truy xuất qua từng phiên bản.
+Regression evaluation turns retrieval changes into reproducible comparisons. When corpora, queries, relevance labels, and configurations are versioned, teams know whether a change made results better or worse, which queries were affected, and whether the cause lies in embeddings, chunking, indexing, filtering, or reranking. This lets teams release Spring AI systems with clear evidence of retrieval quality across every version.

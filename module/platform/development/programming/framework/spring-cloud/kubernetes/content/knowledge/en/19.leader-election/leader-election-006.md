@@ -1,75 +1,75 @@
-# Sự kiện được cấp và bị thu hồi vai trò leader
+# Events when a leader role is granted and revoked
 
-Trong chương **Bầu leader** của module Spring Cloud Kubernetes, việc chọn được một Pod giữ quyền mới chỉ giải quyết phần điều phối. Ứng dụng còn phải quyết định khi nào bắt đầu công việc, khi nào ngừng nhận việc và làm gì với tác vụ đang chạy khi mất quyền.
+In the **Leader Election** chapter of the Spring Cloud Kubernetes module, selecting one Pod to hold leadership only solves the coordination part. The application must also decide when to start work, when to stop accepting new work, and what to do with in-flight tasks when leadership is lost.
 
-Ví dụ xuyên suốt bài là một ứng dụng đối soát có ba replica: cả ba phục vụ HTTP, nhưng chỉ replica giữ vai trò `billing-reconciler` được kích hoạt vòng đối soát nền. Hai sự kiện được cấp và bị thu hồi quyền là đầu vào cho vòng đời công việc đó.
+The running example is a reconciliation application with three replicas: all three serve HTTP, but only the replica holding the `billing-reconciler` role activates the background reconciliation loop. The granted and revoked events are the inputs to that work lifecycle.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt `OnGrantedEvent`, `OnRevokedEvent` và trạng thái không giành được quyền.
-- Viết listener ngắn, lọc đúng vai trò và điều khiển một tác vụ nền.
-- Ngăn tác vụ của lần giữ quyền cũ tiếp tục chỉ vì Pod được bầu lại.
-- Thiết kế đường dừng, quan sát chuyển quyền và nhận diện giới hạn về xử lý trùng.
+- Distinguish `OnGrantedEvent`, `OnRevokedEvent`, and the state of never having won leadership.
+- Write a concise listener that filters the right role and controls a background task.
+- Prevent tasks from a previous leadership tenure from continuing just because the Pod was re-elected.
+- Design the stop path, observe handovers, and recognize limits regarding duplicate execution.
 
-## 1. Chốt cơ chế trước khi chọn lớp sự kiện
+## 1. Lock down the mechanism before choosing event classes
 
-Ví dụ Java và cấu hình trong bài sử dụng **cơ chế Fabric8 dựa trên ConfigMap với API leader của Spring Integration**, được mô tả trong tài liệu Spring Cloud Kubernetes 3.3. Với cơ chế này, hai lớp cần quan tâm nằm trong package `org.springframework.integration.leader.event`. Hãy dùng bộ phiên bản Spring Boot, Spring Cloud và Spring Cloud Kubernetes tương thích qua BOM của dự án. [Tài liệu cơ chế ConfigMap](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/leader-election.html).
+The Java examples and configuration in this lesson use the **ConfigMap-based Fabric8 mechanism with Spring Integration's leader API**, described in the Spring Cloud Kubernetes 3.3 documentation. With this mechanism, the two relevant classes live in the `org.springframework.integration.leader.event` package. Use compatible Spring Boot, Spring Cloud, and Spring Cloud Kubernetes versions managed via your project's BOM. [ConfigMap mechanism documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/leader-election.html).
 
-Tài liệu Spring Cloud Kubernetes hiện hành còn mô tả cơ chế native được bật bằng `spring.cloud.kubernetes.leader.election.enabled=true`, với các sự kiện `StartLeadingEvent`, `StopLeadingEvent` và `NewLeaderEvent`. Vì vậy, không giả định listener cho `OnGrantedEvent` sẽ xử lý cơ chế đó. Khi đổi cơ chế, phải đối chiếu lại dependency, cấu hình, loại khóa và sự kiện; `NewLeaderEvent` cũng không đồng nghĩa Pod hiện tại vừa được cấp quyền. [Tài liệu các cơ chế leader election](https://docs.spring.io/spring-cloud-kubernetes/reference/leader-election.html).
+Current Spring Cloud Kubernetes documentation also describes a native mechanism enabled by `spring.cloud.kubernetes.leader.election.enabled=true`, with events `StartLeadingEvent`, `StopLeadingEvent`, and `NewLeaderEvent`. Therefore, do not assume a listener for `OnGrantedEvent` will handle that mechanism. When switching mechanisms, re-verify dependencies, configuration, lock types, and events; `NewLeaderEvent` also does not mean the current Pod was just granted leadership. [Leader election mechanisms documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/leader-election.html).
 
-Bài này giữ một cơ chế thống nhất cho phần thực hành, không trộn thuộc tính của hai cơ chế.
+This lesson keeps a single consistent mechanism for the hands-on section and does not mix properties from the two mechanisms.
 
-## 2. Hai sự kiện mang ý nghĩa gì?
+## 2. What do the two events mean?
 
-| Tình huống tại một instance | Sự kiện cần xử lý | Hành động của ứng dụng |
+| Situation at an instance | Event to handle | Application action |
 | --- | --- | --- |
-| Instance vừa được cấp vai trò đang theo dõi | `OnGrantedEvent` | Mở một phiên xử lý cục bộ mới |
-| Instance đang giữ vai trò bị thu hồi quyền | `OnRevokedEvent` | Đóng phiên, ngừng lấy việc mới |
-| Instance chưa bao giờ giành được quyền | Không suy ra có revoke | Tiếp tục ở trạng thái chờ |
-| Instance được bầu lại sau khi đã mất quyền | Một grant mới | Tạo phiên mới, không phục hồi tác vụ cũ |
-| JVM chết đột ngột | Có thể không chạy listener nào nữa | Replica khác tiếp quản theo cơ chế bầu leader |
+| Instance was just granted the watched role | `OnGrantedEvent` | Open a new local processing session |
+| Instance holding the role had leadership revoked | `OnRevokedEvent` | Close session, stop taking new work |
+| Instance has never won leadership | Do not infer a revoke | Stay in standby state |
+| Instance is re-elected after losing leadership | A new grant | Create a new session, do not resume the old task |
+| JVM dies abruptly | No listener may run | Another replica takes over per the election mechanism |
 
-`OnGrantedEvent` biểu thị việc cấp quyền; `OnRevokedEvent` biểu thị việc thu hồi quyền. Chúng kế thừa `AbstractLeaderEvent`, cung cấp `getRole()` và `getContext()`. Vai trò ở đây là nhóm công việc do ứng dụng đặt tên, không phải Kubernetes RBAC `Role`. [API sự kiện cấp quyền](https://docs.spring.io/spring-integration/api/org/springframework/integration/leader/event/OnGrantedEvent.html), [API sự kiện thu hồi](https://docs.spring.io/spring-integration/api/org/springframework/integration/leader/event/OnRevokedEvent.html), [API sự kiện nền](https://docs.spring.io/spring-integration/api/org/springframework/integration/leader/event/AbstractLeaderEvent.html).
+`OnGrantedEvent` indicates leadership grant; `OnRevokedEvent` indicates leadership revocation. They extend `AbstractLeaderEvent`, which provides `getRole()` and `getContext()`. Role here is the workload group named by the application, not a Kubernetes RBAC `Role`. [Granted event API](https://docs.spring.io/spring-integration/api/org/springframework/integration/leader/event/OnGrantedEvent.html), [Revoked event API](https://docs.spring.io/spring-integration/api/org/springframework/integration/leader/event/OnRevokedEvent.html), [Base event API](https://docs.spring.io/spring-integration/api/org/springframework/integration/leader/event/AbstractLeaderEvent.html).
 
-`Context` cho phép hỏi `isLeader()`, lấy vai trò và yêu cầu nhường quyền bằng `yield()`. Đây là giao diện điều khiển trạng thái leader, không phải transaction bao quanh một lần ghi cơ sở dữ liệu. [API Context](https://docs.spring.io/spring-integration/api/org/springframework/integration/leader/Context.html).
+`Context` lets you query `isLeader()`, retrieve the role, and request yielding leadership via `yield()`. This is a leadership-state control interface, not a transaction wrapping a database write. [Context API](https://docs.spring.io/spring-integration/api/org/springframework/integration/leader/Context.html).
 
-Hai chi tiết có ảnh hưởng trực tiếp đến thiết kế:
+Two details directly affect design:
 
-1. **Sự kiện được xử lý trong Spring ApplicationContext cục bộ.** Không coi chúng là thông điệp bền vững mà mọi Pod đều nhận được, có replay hoặc xác nhận giao nhận.
-2. **Không giành được quyền khác với vừa mất quyền.** Một follower khởi động và tiếp tục chờ không cần đi qua đường thu hồi của ứng dụng.
+1. **Events are processed inside the local Spring `ApplicationContext`.** Do not treat them as durable messages delivered to every Pod with replay or delivery acknowledgments.
+2. **Not winning leadership differs from just losing leadership.** A follower that starts up and remains waiting does not need to go through the application's revocation path.
 
-Với cơ chế ConfigMap được chọn, controller chỉ phát grant/revoke khi quyền của candidate cục bộ thay đổi. Một follower quan sát thấy leader khác không nhận grant cho chính mình. [Mã nguồn chuyển trạng thái của controller](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/leader/LeadershipController.java).
+With the chosen ConfigMap mechanism, the controller emits grant/revoke only when the local candidate's authority changes. A follower observing another leader does not receive a grant for itself. [Controller state-transition source code](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/leader/LeadershipController.java).
 
-## 3. Biểu diễn vòng đời công việc bằng trạng thái cục bộ
+## 3. Modeling work lifecycle with local state
 
-Ứng dụng có thể dùng ba trạng thái sau:
+The application can use these three states:
 
 ```mermaid
 stateDiagram-v2
     [*] --> Standby
-    Standby --> Leading: Grant đúng role / mở phiên mới
-    Leading --> Standby: Revoke đúng role / đóng phiên
-    Leading --> Leading: Grant lặp / giữ nguyên phiên
-    Standby --> Standby: Revoke khi đã dừng / không làm gì
-    Standby --> Closed: Đóng ApplicationContext
-    Leading --> Closed: Đóng ApplicationContext / đóng phiên
+    Standby --> Leading: Grant for matching role / open new session
+    Leading --> Standby: Revoke for matching role / close session
+    Leading --> Leading: Duplicate grant / keep existing session
+    Standby --> Standby: Revoke while stopped / no-op
+    Standby --> Closed: Close ApplicationContext
+    Leading --> Closed: Close ApplicationContext / close session
     Closed --> [*]
 ```
 
-`Standby` nghĩa là không được lấy việc chỉ dành cho leader. Nó không có nghĩa HTTP server bị lỗi. `Closed` nghĩa component đang kết thúc và không nhận grant mới nữa.
+`Standby` means not taking leader-only work. It does not mean the HTTP server is broken. `Closed` means the component is shutting down and will not accept new grants.
 
-Một lần giữ quyền cần có danh tính riêng trong bộ nhớ:
+Each leadership tenure needs its own in-memory identity:
 
 ```text
-Pod A: grant → phiên A1 → revoke → grant → phiên A2
-Tác vụ đã chụp phiên A1 phải dừng dù Pod A đang giữ quyền với phiên A2.
+Pod A: grant → session A1 → revoke → grant → session A2
+A task that captured session A1 must stop even though Pod A now holds leadership with session A2.
 ```
 
-Nếu chỉ dùng một biến `boolean leader`, tác vụ cũ có thể thấy giá trị chuyển từ `false` trở lại `true` rồi tiếp tục. So sánh danh tính phiên giúp phân biệt hai lần giữ quyền ngay trong một JVM. Danh tính này sẽ được minh họa trong mã bên dưới; nó chưa phải fencing token dùng giữa các Pod.
+If you only use a `boolean leader` variable, an old task can observe the value flip from `false` back to `true` and continue running. Comparing session identities distinguishes two leadership tenures even inside a single JVM. This identity is shown in the code below; it is not yet a cross-Pod fencing token.
 
-## 4. Chuẩn bị cấu hình cho ví dụ
+## 4. Preparing configuration for the example
 
-Thêm dependency sau vào dự án đã quản lý phiên bản bằng BOM tương thích:
+Add the following dependency to a project whose versions are managed by a compatible BOM:
 
 ```xml
 <dependency>
@@ -78,7 +78,7 @@ Thêm dependency sau vào dự án đã quản lý phiên bản bằng BOM tươ
 </dependency>
 ```
 
-Cấu hình minh họa:
+Illustrative configuration:
 
 ```yaml
 spring:
@@ -99,31 +99,31 @@ demo:
     delay-ms: 2000
 ```
 
-Ở đây, nền tảng tạo sẵn ConfigMap `billing-leader`; ứng dụng không tự tạo tài nguyên khi khởi động. `update-period` thuộc phần kiểm tra leader; `demo.leader.delay-ms` là nhịp chạy demo do ứng dụng tự định nghĩa. Hai giá trị không phải cam kết thời gian chuyển quyền. [Các thuộc tính của cơ chế ConfigMap](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/leader/LeaderProperties.java).
+Here, the platform pre-creates ConfigMap `billing-leader`; the application does not auto-create the resource on startup. `update-period` belongs to leader checking; `demo.leader.delay-ms` is an application-defined demo interval. Neither value is a guaranteed handover time. [ConfigMap mechanism properties](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/leader/LeaderProperties.java).
 
-Trong namespace `demo`, chuẩn bị các điều kiện sau trước khi chạy:
+In namespace `demo`, prepare the following prerequisites before running:
 
-- Ba Pod dùng cùng namespace, cùng tên ConfigMap và cùng role `billing-reconciler`.
-- ServiceAccount có quyền đọc, theo dõi và cập nhật ConfigMap theo thao tác client thực hiện.
-- Client có quyền đọc/theo dõi Pod phục vụ kiểm tra readiness của cơ chế này.
-- Các Pod có danh tính phân biệt được và readiness hoạt động đúng.
+- Three Pods use the same namespace, the same ConfigMap name, and the same `billing-reconciler` role.
+- The ServiceAccount has read, watch, and update permissions on the ConfigMap matching the client's operations.
+- The client has read/watch permissions on Pods to support this mechanism's readiness checks.
+- Pods have distinguishable identities and working readiness probes.
 
-Cơ chế Fabric8 trong ví dụ kiểm tra readiness của candidate và leader qua API Pod. Thiếu quyền với Pod có thể làm bầu leader thất bại dù đọc được ConfigMap. [Mã nguồn Fabric8 controller](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.0/spring-cloud-kubernetes-fabric8-leader/src/main/java/org/springframework/cloud/kubernetes/fabric8/leader/Fabric8LeadershipController.java).
+The Fabric8 mechanism in this example checks candidate and leader readiness via the Pod API. Lacking Pod permissions can cause leader election to fail even when the ConfigMap is readable. [Fabric8 controller source code](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.0/spring-cloud-kubernetes-fabric8-leader/src/main/java/org/springframework/cloud/kubernetes/fabric8/leader/Fabric8LeadershipController.java).
 
-ConfigMap bầu leader nên tách khỏi ConfigMap cấu hình nghiệp vụ. Không đưa tài nguyên bầu leader vào luồng cập nhật cấu hình của Configuration Watcher. DiscoveryClient và Spring Cloud LoadBalancer cũng không thay thế cơ chế này: quyết định instance nhận request khác với quyết định instance được kích hoạt công việc nền độc quyền.
+The leader election ConfigMap should be kept separate from business configuration ConfigMaps. Do not place the leader election resource in Configuration Watcher's configuration-refresh path. `DiscoveryClient` and `Spring Cloud LoadBalancer` also do not replace this mechanism: deciding which instance receives a request differs from deciding which instance triggers an exclusive background job.
 
-## 5. Listener ngắn và một lịch chạy cố định
+## 5. Short listeners and a single fixed schedule
 
-Mặc định, `SimpleApplicationEventMulticaster` gọi listener đồng bộ trên thread phát sự kiện. Vì vậy, vòng lặp vô hạn, chờ I/O lâu hoặc chờ tác vụ kết thúc ngay trong listener có thể giữ thread của phía phát sự kiện. Ngoại lệ từ listener cũng có thể truyền ngược về publisher khi không có error handler riêng. [API phát sự kiện của Spring](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/event/SimpleApplicationEventMulticaster.html).
+By default, `SimpleApplicationEventMulticaster` invokes listeners synchronously on the event-publishing thread. Therefore, an infinite loop, long I/O wait, or blocking on task completion inside a listener can hold up the publisher's thread. Exceptions from a listener can also propagate back to the publisher if no custom error handler is configured. [Spring event-multicasting API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/event/SimpleApplicationEventMulticaster.html).
 
-Thiết kế minh họa sử dụng:
+The illustrative design uses:
 
-- Listener chỉ mở hoặc đóng phiên cục bộ.
-- Một phương thức `@Scheduled` được đăng ký từ khi ứng dụng khởi động.
-- Mỗi nhịp chụp một phiên và kiểm tra lại trước từng đơn vị việc.
-- Không tạo thêm lịch chạy mỗi khi nhận grant.
+- Listeners that only open or close the local session.
+- A single `@Scheduled` method registered from application startup.
+- Each tick capturing a session and re-checking it before each unit of work.
+- Not registering another schedule on every grant.
 
-Bật scheduling trong lớp ứng dụng:
+Enable scheduling in the application class:
 
 ```java
 package example.billing;
@@ -142,7 +142,7 @@ public class BillingApplication {
 }
 ```
 
-Component sau chỉ ghi log mô phỏng, không gọi hệ thống thanh toán hoặc cập nhật dữ liệu thật:
+The following component only logs simulated activity without calling payment systems or updating real data:
 
 ```java
 package example.billing;
@@ -166,10 +166,10 @@ public class LeaderDrivenDemo {
     private final String role;
     private final String pod;
 
-    // Được đọc từ thread scheduler và ghi từ thread listener.
+    // Read by the scheduler thread and written by listener threads.
     private volatile Session current;
 
-    // Hai field này chỉ được truy cập trong các method synchronized.
+    // These two fields are only accessed inside synchronized methods.
     private long nextGeneration;
     private boolean closed;
 
@@ -189,7 +189,7 @@ public class LeaderDrivenDemo {
             return;
         }
         if (current != null) {
-            // Grant lặp khi phiên hiện tại chưa đóng.
+            // Duplicate grant while current session is still open.
             return;
         }
 
@@ -207,7 +207,7 @@ public class LeaderDrivenDemo {
         }
 
         Session previous = current;
-        current = null; // Đóng cửa nhận việc trước khi ghi log.
+        current = null; // Close the work-acceptance gate before logging.
 
         if (previous != null) {
             log.info("leadership_revoked pod={} role={} generation={}",
@@ -227,7 +227,7 @@ public class LeaderDrivenDemo {
                 return;
             }
 
-            // Demo một đơn vị việc ngắn, hữu hạn.
+            // Demonstrate a short, bounded unit of work.
             log.info("demo_unit pod={} role={} generation={} item={}",
                     pod, role, session.generation(), item);
         }
@@ -249,65 +249,65 @@ public class LeaderDrivenDemo {
 }
 ```
 
-Ví dụ dùng cú pháp record và `jakarta.annotation`, phù hợp với nền Java 17 trở lên và Spring Boot 3 của phạm vi minh họa. Nó giả định **mỗi role có một initiator trong ApplicationContext này và listener chuyển trạng thái được gọi đồng bộ**. Nếu ứng dụng có nhiều nguồn sự kiện cùng role, phải phân biệt thêm nguồn/initiator thay vì chỉ lọc `getRole()`.
+The example uses `record` syntax and `jakarta.annotation`, matching Java 17+ and Spring Boot 3 in this illustrative scope. It assumes **one initiator per role in this `ApplicationContext` and synchronous invocation of state-transition listeners**. If the application has multiple event sources for the same role, distinguish the source/initiator as well instead of filtering solely by `getRole()`.
 
-Các lựa chọn trong mã có mục đích cụ thể:
+The design choices in the code serve specific purposes:
 
-| Lựa chọn | Tác dụng |
+| Choice | Effect |
 | --- | --- |
-| `current` khởi đầu bằng `null` | Ứng dụng khởi động trong trạng thái chờ |
-| `synchronized` trên callback và `close()` | Tuần tự hóa các thay đổi phiên ở component |
-| `volatile current` | Công bố thay đổi phiên cho thread scheduler |
-| `current == session` | Tác vụ chỉ tiếp tục với đúng đối tượng phiên đã chụp |
-| `current = null` khi revoke | Những lần kiểm tra tiếp theo từ chối tiếp tục |
-| `closed` | Chặn callback mở lại phiên sau khi component đã đóng |
-| Batch ba đơn vị | Minh họa điểm kiểm tra giữa các đơn vị việc |
+| `current` starts as `null` | Application starts in standby state |
+| `synchronized` on callbacks and `close()` | Serializes session transitions on the component |
+| `volatile current` | Publishes session changes to the scheduler thread |
+| `current == session` | Task continues only with the exact captured session object |
+| `current = null` on revoke | Subsequent checks refuse to continue |
+| `closed` | Prevents callbacks from reopening a session after component shutdown |
+| Three-unit batch | Demonstrates checkpoints between units of work |
 
-Không giữ monitor của listener trong lúc chạy batch hoặc gọi dịch vụ ngoài. Nếu listener thu hồi phải chờ một batch dài nhả cùng monitor, việc cập nhật trạng thái dừng sẽ bị trì hoãn.
+Do not hold the listener's monitor while running a batch or calling external services. If a revocation listener has to wait for a long batch to release the same monitor, updating the stop state will be delayed.
 
-Mã cũng không ghép cặp hai sự kiện bằng `event.getContext() == oldContext`. Trong implementation được đối chiếu, controller tạo một `LeaderContext` mới khi phát grant và một đối tượng mới khác khi phát revoke. Danh tính đối tượng Context không phải mã phiên giữ quyền. [Mã nguồn phát grant/revoke](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/leader/LeadershipController.java).
+The code also does not pair the two events using `event.getContext() == oldContext`. In the referenced implementation, the controller creates a new `LeaderContext` when firing grant and another new object when firing revoke. Context object identity is not a tenure session ID. [Grant/revoke publishing source code](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/leader/LeadershipController.java).
 
-## 6. Thu hồi quyền phải đóng đường lấy việc mới
+## 6. Revocation must close the path for accepting new work
 
-Giả sử một batch thật thực hiện các bước: lấy danh sách hóa đơn, tính toán, ghi kết quả và phát thông báo. Khi nhận revoke, cần xác định rõ hành vi cho từng bước thay vì chỉ ghi một dòng “đã mất leader”.
+Suppose a real batch performs these steps: fetch invoice list, compute, write results, and send notifications. Upon receiving a revoke, explicitly define behavior for each step rather than just logging "lost leadership."
 
-Trình tự ứng dụng nên thiết kế là:
+The application should design the sequence:
 
-1. Đóng cổng nhận việc mới ngay bằng trạng thái cục bộ.
-2. Báo hủy cho công việc đang chạy nếu nó hỗ trợ hủy.
-3. Kiểm tra lại phiên giữa các đơn vị việc, đặc biệt sau một lần chờ I/O.
-4. Để phần đang thực thi kết thúc hoặc thất bại theo timeout hữu hạn.
-5. Giải phóng tài nguyên gắn với phiên và ghi nhận kết quả dừng.
+1. Close the new-work acceptance gate immediately via local state.
+2. Signal cancellation to running work if it supports cancellation.
+3. Re-check the session between work units, especially after an I/O wait.
+4. Let the executing portion finish or fail within a finite timeout.
+5. Release resources tied to the session and record the stop outcome.
 
-`current = null` trong demo thực hiện bước đầu tiên; `mayContinue(session)` thể hiện kiểm tra hợp tác. Nó không thể thu hồi lệnh đã gửi tới hệ thống khác.
+`current = null` in the demo implements the first step; `mayContinue(session)` demonstrates cooperative checking. It cannot retract a command already sent to another system.
 
-Nếu triển khai bằng executor riêng, có thể giữ `Future<?>` của tác vụ và gọi `cancel(true)` khi revoke. Tuy nhiên, interrupt chỉ là yêu cầu hủy: thư viện I/O hoặc mã nghiệp vụ có thể không phản hồi ngay. Luôn đặt timeout cho truy vấn, kết nối và request; không kết luận công việc đã dừng chỉ vì Future chuyển sang trạng thái cancelled.
+If using a dedicated executor, you can retain the task's `Future<?>` and call `cancel(true)` upon revoke. However, interrupt is only a cancellation request: I/O libraries or business code may not respond immediately. Always set timeouts on queries, connections, and requests; do not conclude work has stopped merely because a `Future` transitioned to cancelled.
 
-Không dùng `Thread.stop()`. Không chờ vô hạn bằng `future.get()` trong listener thu hồi. Nếu cần chờ thoát, chuyển việc chờ sang thành phần quản lý vòng đời và áp dụng thời hạn rõ ràng.
+Do not use `Thread.stop()`. Do not wait indefinitely with `future.get()` inside a revocation listener. If waiting for exit is needed, move the wait to a lifecycle-management component and apply a clear deadline.
 
-### Tác vụ cũ không được tiếp tục khi được bầu lại
+### Old tasks must not resume upon re-election
 
-Xét chuỗi sau trong một Pod:
+Consider this sequence in a single Pod:
 
 ```text
-T0: nhận grant, current = đối tượng phiên 1
-T1: batch chụp tham chiếu phiên 1, sau đó chờ dữ liệu
-T2: nhận revoke, current = null
-T3: nhận grant mới, current = đối tượng phiên 2
-T4: batch cũ thức dậy, so sánh current == phiên 1 → false
+T0: receives grant, current = session object 1
+T1: batch captures reference to session 1, then waits for data
+T2: receives revoke, current = null
+T3: receives new grant, current = session object 2
+T4: old batch wakes up, compares current == session 1 → false
 ```
 
-Đây là lý do kiểm tra phiên có ích hơn chỉ hỏi “Pod hiện có là leader không?”. Trong implementation ConfigMap, `Context.isLeader()` đọc trạng thái leader mà controller đang giữ cục bộ; `yield()` gọi đường revoke của controller. Nó không phải một lần hỏi Kubernetes hoặc một phép cấp quyền ghi dữ liệu nguyên tử. [Mã nguồn LeaderContext](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/leader/LeaderContext.java).
+This is why checking the session is more useful than only asking "is this Pod currently the leader?" In the ConfigMap implementation, `Context.isLeader()` reads the leader state held locally by the controller; `yield()` calls the controller's revoke path. It is not a Kubernetes query or an atomic data-write authorization. [LeaderContext source code](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/leader/LeaderContext.java).
 
-### Nhường quyền chủ động
+### Proactive yielding
 
-Ứng dụng có thể lưu Context từ grant để yêu cầu `context.yield()` ở một đường quản trị được kiểm soát. Trước khi yêu cầu nhường, nên đóng đường lấy việc mới của ứng dụng và phát tín hiệu dừng. Sau đó theo dõi xem thao tác nhường có thành công không.
+An application can retain the `Context` from a grant to call `context.yield()` via a controlled administrative path. Before requesting a yield, close the application's path for accepting new work and emit the stop signal. Then observe whether the yield succeeded.
 
-Không gọi `yield()` trực tiếp trong listener grant chỉ để “thử rồi trả lại” khi đang xây luồng thực tế. Việc đó có thể tạo chuỗi cấp/thu hồi liên tiếp. Cũng không giả định nhường quyền sẽ chọn một Pod cụ thể: Pod cũ vẫn có thể tham gia và giành lại quyền.
+Do not call `yield()` directly inside the grant listener just to "try and give back" when building a real flow. Doing so can cause consecutive grant/revoke loops. Also do not assume yielding picks a specific Pod: the old Pod can still participate and win leadership again.
 
-## 7. Kiểm tra leader rồi ghi vẫn có khoảng đua
+## 7. Check-then-write still has a race window
 
-Một lỗi phổ biến là coi đoạn sau đã bảo đảm độc quyền nghiệp vụ:
+A common mistake is treating the following snippet as guaranteeing business exclusivity:
 
 ```java
 if (isCurrentLeader()) {
@@ -315,60 +315,60 @@ if (isCurrentLeader()) {
 }
 ```
 
-Ngay sau lần kiểm tra, quyền có thể thay đổi trước khi lệnh ghi tới đích:
+Right after the check, leadership can change before the write command reaches the target:
 
 ```text
-Pod A kiểm tra quyền → A mất quyền → Pod B nhận quyền
-                    → request cũ của A vẫn đến hệ thống nhận
+Pod A checks leadership → A loses leadership → Pod B acquires leadership
+                        → A's stale request still arrives at target system
 ```
 
-Kiểm tra thêm một lần trước khi ghi giúp giảm cửa sổ rủi ro, nhưng không làm thao tác kiểm tra và ghi trở thành một transaction phân tán. Đây là suy luận từ việc cổng cục bộ và hệ thống nhận lệnh là hai nơi độc lập. Chính thư viện leader election của Kubernetes cũng phân biệt việc bầu leader với bảo đảm fencing. [Chú thích thiết kế của Kubernetes client-go](https://raw.githubusercontent.com/kubernetes/client-go/master/tools/leaderelection/leaderelection.go).
+Re-checking right before writing narrows the risk window, but does not make checking and writing a distributed transaction. This follows from the local gate and the command-receiving system being two independent places. Kubernetes' own leader election library also distinguishes electing a leader from fencing guarantees. [Kubernetes client-go design notes](https://raw.githubusercontent.com/kubernetes/client-go/master/tools/leaderelection/leaderelection.go).
 
-Với tác vụ đối soát, có thể kết hợp các lớp bảo vệ sau:
+For reconciliation tasks, you can combine these protection layers:
 
-| Lớp bảo vệ | Vấn đề giải quyết | Điều kiện cần |
+| Protection layer | Problem addressed | Prerequisite |
 | --- | --- | --- |
-| Phiên cục bộ | Batch của lần giữ quyền cũ tiếp tục sau một lần được bầu lại | Mọi đường xử lý kiểm tra đúng phiên |
-| Idempotency theo khóa nghiệp vụ | Cùng công việc bị thực hiện lại khi chuyển quyền hoặc retry | Hệ thống ghi thực thi quy tắc chống trùng nguyên tử |
-| Claim/checkpoint trong kho dữ liệu | Hai instance cùng chọn một tập việc hoặc xử lý lại từ đầu | Quy tắc tranh chấp và phục hồi claim rõ ràng |
-| Transaction và outbox | Dữ liệu đã ghi nhưng thông báo chưa phát, hoặc ngược lại | Thiết kế transaction trong cùng kho và bộ phát retry được |
-| Fencing token | Leader cũ gửi lệnh đến muộn sau khi leader mới hoạt động | Đích ghi kiểm tra token theo thứ tự và từ chối token cũ |
+| Local session | Batch from an old tenure continues after re-election | Every processing path checks the exact session |
+| Business-key idempotency | Same task re-executed during handover or retry | Target write system enforces atomic deduplication rules |
+| Claim/checkpoint in data store | Two instances pick the same batch or restart from scratch | Clear claim contention and recovery rules |
+| Transaction and outbox | Data written but notification unsent, or vice versa | Transaction in same store with retryable publisher |
+| Fencing token | Stale leader sends late commands after new leader is active | Write target checks monotonically ordered tokens and rejects old tokens |
 
-Ví dụ, khóa idempotency có thể là `invoiceId + reconciliationPeriod`. Hai Pod xử lý lại cùng kỳ phải gặp cùng khóa nghiệp vụ. Không dùng `podName + generation` làm khóa chống trùng cho công việc đó, vì mỗi lần chuyển quyền sẽ tạo một khóa khác.
+For example, the idempotency key can be `invoiceId + reconciliationPeriod`. Two Pods reprocessing the same period must produce the same business key. Do not use `podName + generation` as the deduplication key for that task, because every handover generates a different key.
 
-Số `generation` trong demo chỉ tăng trong bộ nhớ của một JVM, có thể trở về 1 khi khởi động lại, và có thể trùng giữa các Pod. Nó giúp đọc log và phân biệt phiên cục bộ; **không phải fencing token**. Nếu cần fencing, thiết kế một nguồn cấp số thứ tự có tính nhất quán và kiểm tra tại hệ thống nhận lệnh. Chỉ gắn số vào log hoặc header mà đích không xác thực thì chưa có tác dụng ngăn ghi cũ.
+The `generation` number in the demo only increments in one JVM's memory, can reset to 1 on restart, and can collide across Pods. It aids log reading and local session distinction; **it is not a fencing token**. If fencing is required, design a consistent sequence-issuing source and validate it at the command-receiving system. Merely attaching a number to logs or headers without target validation does nothing to block stale writes.
 
-Lựa chọn bảo vệ tùy theo nghiệp vụ. Một tác vụ làm nóng cache có thể chấp nhận chạy lặp. Một thao tác tạo tác động bên ngoài khó đảo ngược cần quy tắc chống trùng ở nơi tác động được thực thi.
+Choice of protection depends on business requirements. A cache-warming task may tolerate repeated runs. An operation causing hard-to-reverse external side effects needs deduplication rules where the side effect is executed.
 
-## 8. Shutdown và lỗi kết nối không giống một revoke đã xử lý
+## 8. Shutdown and connection errors are not equivalent to a handled revoke
 
-### Dừng bình thường
+### Normal shutdown
 
-Khi Spring ApplicationContext đóng, đường lifecycle của leader initiator trong implementation được chọn gọi revoke. Tuy nhiên, mã ứng dụng vẫn cần đường đóng riêng; demo dùng `@PreDestroy` để ngừng công việc ngay cả khi không dựa vào listener thu hồi. [Mã nguồn lifecycle của LeaderInitiator](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/leader/LeaderInitiator.java).
+When the Spring `ApplicationContext` closes, the leader initiator's lifecycle path in the chosen implementation calls revoke. However, application code still needs its own shutdown path; the demo uses `@PreDestroy` to halt work even without relying on the revocation listener. [LeaderInitiator lifecycle source code](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/leader/LeaderInitiator.java).
 
-Đối với triển khai thật, cần sắp xếp việc đóng cổng nhận việc, drain tác vụ và kết thúc tiến trình trong thời gian hữu hạn. Nếu thời điểm thu hồi có thể cho phép replica mới bắt đầu trong lúc replica cũ đang drain, quy tắc chống trùng vẫn phải bảo vệ dữ liệu. `@PreDestroy` là một đường đóng component, không phải toàn bộ giao thức bàn giao công việc.
+For real deployments, sequence closing the work-acceptance gate, draining tasks, and exiting the process within a bounded time. If the revocation timing allows the new replica to start while the old replica is draining, deduplication rules must still protect the data. `@PreDestroy` is a component shutdown hook, not the entire work-handover protocol.
 
-### JVM chết, Pod bị kill hoặc node mất
+### JVM crash, killed Pod, or lost node
 
-Khi tiến trình không còn chạy, nó không thể xử lý `OnRevokedEvent`, ghi log kết thúc hay chạy `finally`. Vì vậy, việc không thấy dòng revoke trên Pod đã chết không đủ để kết luận thuật toán bầu leader bị lỗi.
+When the process is no longer running, it cannot handle `OnRevokedEvent`, write shutdown logs, or run `finally`. Therefore, not seeing a revoke log line on a dead Pod is not enough to conclude the leader election algorithm failed.
 
-Công việc chưa hoàn thành phải có trạng thái bền vững hoặc khả năng chạy lại. Nếu tiến độ chỉ tồn tại trong RAM của leader, replica tiếp quản không thể biết chắc bước cuối đã hoàn thành hay chưa.
+Unfinished work must have durable state or be safe to re-run. If progress exists only in the leader's RAM, the taking-over replica cannot know for certain whether the last step completed.
 
-### Mất kết nối đến Kubernetes API
+### Losing connectivity to the Kubernetes API
 
-Không giả định rằng một lần API timeout sẽ lập tức phát `OnRevokedEvent`. Điều đó phụ thuộc implementation và đường lỗi. Với cơ chế ConfigMap trong bài, thao tác thu hồi cũng phải truy cập API; lỗi cập nhật có thể khiến đường thu hồi không hoàn thành như mong muốn. [Đường xử lý lỗi của Fabric8 controller](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.0/spring-cloud-kubernetes-fabric8-leader/src/main/java/org/springframework/cloud/kubernetes/fabric8/leader/Fabric8LeadershipController.java).
+Do not assume an API timeout immediately fires `OnRevokedEvent`. That depends on the implementation and error path. With the ConfigMap mechanism in this lesson, revocation also accesses the API; update errors can prevent the revocation path from completing as desired. [Fabric8 controller error-handling path](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.0/spring-cloud-kubernetes-fabric8-leader/src/main/java/org/springframework/cloud/kubernetes/fabric8/leader/Fabric8LeadershipController.java).
 
-Nếu nghiệp vụ yêu cầu ngừng ghi khi không xác thực được quyền trong một khoảng thời gian, cần thiết kế chính sách riêng, có nguồn trạng thái và mốc thời gian kiểm chứng được. Chỉ kiểm tra một boolean trong listener không đáp ứng yêu cầu đó.
+If business requirements demand stopping writes when leadership cannot be verified within a window, design a dedicated policy with verifiable state sources and timestamps. Checking a single boolean in a listener does not satisfy that requirement.
 
-Không lấy một giá trị timeout của cơ chế native rồi suy ra cơ chế ConfigMap trong bài sẽ thu hồi đúng thời hạn tương ứng.
+Do not take a timeout value from the native mechanism and assume the ConfigMap mechanism in this lesson will revoke within that exact timeframe.
 
-## 9. Thực hành quan sát với ba replica
+## 9. Hands-on observation with three replicas
 
-Các lệnh dưới đây dành cho cluster thực hành. Giả sử ứng dụng mẫu đã được đóng gói và triển khai thành Deployment `billing-service`, có label `app=billing-service`, trong namespace `demo`. Mỗi Pod dùng ServiceAccount `billing-leader-sa` và đã có readiness probe phù hợp.
+The commands below are for a practice cluster. Assume the sample application has been packaged and deployed as Deployment `billing-service`, labeled `app=billing-service`, in namespace `demo`. Each Pod uses ServiceAccount `billing-leader-sa` and has an appropriate readiness probe.
 
-### Chuẩn bị khóa và quyền truy cập
+### Preparing the lock and access permissions
 
-Tạo trước ConfigMap rỗng này bằng tài khoản triển khai:
+Pre-create this empty ConfigMap with a deployment account:
 
 ```yaml
 apiVersion: v1
@@ -379,11 +379,11 @@ metadata:
 data: {}
 ```
 
-Vì cấu hình dùng `create-config-map: false`, ứng dụng không cần quyền tạo ConfigMap cho đường này. Một bộ quyền ở phạm vi namespace để khởi đầu lab có thể cho `get, list, watch, update` với ConfigMap và `get, list, watch` với Pod; sau đó thu hẹp theo request mà client thực tế gửi. Không cấp quyền Secret chỉ vì đã bật leader election.
+Because the config uses `create-config-map: false`, the application does not need permission to create ConfigMaps for this path. A namespace-scoped permission set to start the lab can grant `get, list, watch, update` on ConfigMaps and `get, list, watch` on Pods; then narrow it down based on the requests the actual client sends. Do not grant Secret permissions just because leader election is enabled.
 
-Nếu hạn chế bằng `resourceNames`, chú ý rằng quyền `create` không thể bị giới hạn theo tên tài nguyên bằng cách đó. Việc `list/watch` với giới hạn tên cũng cần selector thích hợp từ client; không sao chép một rule rồi mặc định client sẽ hoạt động. [Quy tắc RBAC về resourceNames](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+If restricting with `resourceNames`, note that `create` permissions cannot be restricted by resource name that way. Name-restricted `list/watch` also requires matching selectors from the client; do not copy a rule and assume the client will work. [RBAC rules on resourceNames](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Có thể kiểm tra các quyền riêng lẻ bằng tài khoản có quyền impersonate ServiceAccount:
+You can check individual permissions using an account authorized to impersonate the ServiceAccount:
 
 ```bash
 kubectl auth can-i get configmap/billing-leader -n demo --as=system:serviceaccount:demo:billing-leader-sa
@@ -395,11 +395,11 @@ kubectl auth can-i list pods -n demo --as=system:serviceaccount:demo:billing-lea
 kubectl auth can-i watch pods -n demo --as=system:serviceaccount:demo:billing-leader-sa
 ```
 
-Kết quả `yes` của một lệnh chỉ xác nhận quyền đã hỏi. Nó không thay thế quan sát lỗi 403 và request thực tế khi chạy ứng dụng.
+A `yes` output from one command only confirms the queried permission. It does not replace observing 403 errors and actual requests when running the application.
 
-### Quan sát cấp quyền
+### Observing leadership grant
 
-Chạy ba replica và xem trạng thái:
+Run three replicas and inspect status:
 
 ```bash
 kubectl scale deployment/billing-service --replicas=3 -n demo
@@ -407,90 +407,90 @@ kubectl get pods -n demo -l app=billing-service -o wide
 kubectl logs -n demo -l app=billing-service --all-containers=true --prefix=true --tail=100 -f
 ```
 
-Ở trạng thái ổn định, mong đợi một Pod có log `leadership_granted` và tiếp tục ghi `demo_unit`; hai Pod còn lại vẫn sẵn sàng nhưng không chạy đơn vị việc dành cho leader. Đọc bản ghi điều phối ở terminal khác:
+In steady state, expect one Pod to log `leadership_granted` and continue emitting `demo_unit`; the other two Pods remain ready without running leader-only work units. Read the coordination record in another terminal:
 
 ```bash
 kubectl get configmap billing-leader -n demo -o yaml
 ```
 
-Đối chiếu bản ghi ConfigMap, log có tên Pod và thời điểm xử lý. Không chỉ đếm số dòng grant trong toàn bộ lịch sử: nhiều Pod có thể đã lần lượt được cấp quyền hợp lệ.
+Correlate the ConfigMap record, logs with Pod names, and processing timestamps. Do not just count grant lines across the entire history: multiple Pods may have validly been granted leadership sequentially.
 
-### Quan sát chuyển quyền
+### Observing leadership handover
 
-Sau khi xác định Pod leader từ log và bản ghi điều phối, xóa **Pod leader trong môi trường lab** để xem đường tiếp quản. Thay `<leader-pod>` bằng tên đã xác định:
+After identifying the leader Pod from logs and the coordination record, delete **the leader Pod in the lab environment** to observe the takeover path. Replace `<leader-pod>` with the identified name:
 
 ```bash
 kubectl delete pod <leader-pod> -n demo
 ```
 
-Các điểm cần ghi nhận:
+Points to record:
 
-- Với dừng bình thường, Pod cũ có thể ghi revoke trước khi kết thúc.
-- Replica tiếp quản có grant của chính nó; tên Pod có thể khác.
-- `generation=1` tại một Pod mới là bình thường vì đây là bộ đếm cục bộ.
-- Thời gian chuyển quyền gồm phát hiện thay đổi, thao tác API và nhịp bắt đầu công việc; không cam kết bằng đúng 2 giây hay 5 giây.
-- Nếu thử một đường kill đột ngột trong lab riêng, không yêu cầu Pod đã chết phải ghi revoke.
+- During a normal stop, the old Pod may log a revoke before terminating.
+- The taking-over replica gets its own grant; the Pod name may differ.
+- `generation=1` on a new Pod is normal because it is a local counter.
+- Handover time includes change detection, API calls, and work start cadence; do not promise an exact 2-second or 5-second handover.
+- If testing an abrupt kill path in a separate lab, do not expect the dead Pod to log a revoke.
 
-Thử thêm chuỗi grant → revoke → grant trong cùng JVM bằng kiểm thử điều khiển trạng thái hoặc đường quản trị lab. Giữ một batch cũ ở điểm chờ rồi thả nó ra sau grant mới: batch cũ phải từ chối tiếp tục vì tham chiếu phiên đã khác. Chỉ xóa Pod không chứng minh được thuộc tính này, vì Pod thay thế tạo JVM khác.
+Additionally test a grant → revoke → grant sequence in the same JVM using state-controlled tests or a lab admin path. Hold an old batch at a wait point and release it after the new grant: the old batch must refuse to continue because the session reference differs. Deleting a Pod alone does not verify this property, because the replacement Pod starts a new JVM.
 
-### Những điều cần kiểm chứng trước khi dùng cho công việc thật
+### Things to verify before using for real work
 
-| Kịch bản | Kết quả cần kiểm chứng |
+| Scenario | Result to verify |
 | --- | --- |
-| Khởi động khi chưa nhận grant | Không có đơn vị việc dành cho leader |
-| Sự kiện khác role | Không mở hoặc đóng phiên của role đang theo dõi |
-| Grant lặp khi đang giữ phiên | Không tạo thêm lịch chạy hoặc vòng xử lý |
-| Revoke lặp | Không lỗi, không làm phiên đã đóng hoạt động lại |
-| Revoke khi batch đang chờ I/O | Sau khi I/O trả về, batch cũ kiểm tra lại trước bước tiếp theo |
-| Được bầu lại trong cùng JVM | Phiên cũ không được chấp nhận là phiên mới |
-| Lỗi trong một đơn vị nghiệp vụ | Lỗi được ghi nhận, có timeout/retry theo quy tắc nghiệp vụ |
-| Ghi thành công rồi JVM chết trước checkpoint | Chạy lại không tạo tác động nghiệp vụ trùng |
-| Đóng ApplicationContext | Cổng nhận việc đóng, tiến trình thoát trong thời hạn đã đặt |
+| Startup before receiving grant | No leader-only work units run |
+| Event for a different role | Does not open or close the watched role's session |
+| Duplicate grant while holding session | Does not create extra schedules or processing loops |
+| Duplicate revoke | No errors, does not reactivate a closed session |
+| Revoke while batch waits on I/O | After I/O returns, old batch re-checks before next step |
+| Re-elected in the same JVM | Old session is not accepted as the new session |
+| Error in a business unit | Error is logged, with timeout/retry per business rules |
+| Write succeeds then JVM dies before checkpoint | Re-run does not create duplicate business side effects |
+| Closing `ApplicationContext` | Work-acceptance gate closes, process exits within deadline |
 
-Những kịch bản này tách việc kiểm tra listener cục bộ khỏi việc kiểm tra bầu leader trên Kubernetes. Phát một Spring event giả trong test chỉ chứng minh cách component phản ứng; nó không kiểm tra RBAC, readiness hoặc tranh chấp ConfigMap.
+These scenarios separate testing the local listener from testing Kubernetes leader election. Publishing a mock Spring event in a unit test only proves how the component reacts; it does not test RBAC, readiness, or ConfigMap contention.
 
-## 10. Quan sát và xử lý lỗi thường gặp
+## 10. Observability and handling common errors
 
-Log nên gắn cùng lúc tên Pod, role và generation cục bộ. Với công việc thật, thêm khóa nghiệp vụ và trạng thái bắt đầu/kết thúc/hủy. Tránh đặt khóa hóa đơn hay ID phiên vào label metric vì số lượng giá trị có thể tăng không giới hạn.
+Logs should include Pod name, role, and local generation together. For real workloads, add business key and start/finish/cancel status. Avoid putting invoice keys or session IDs in metric labels because cardinality can grow unboundedly.
 
-Ứng dụng có thể tự công bố các metric sau; đây là tên gợi ý, không phải metric mặc định được hứa có sẵn từ framework:
+The application can publish these metrics itself; these are suggested names, not default metrics promised out of the box by the framework:
 
-- Gauge cho biết cổng công việc leader cục bộ đang mở hay đóng.
-- Counter số lần grant và revoke đã xử lý.
-- Gauge số đơn vị việc đang chạy.
-- Thời gian từ khi đóng cổng đến khi công việc của phiên cũ thoát.
-- Counter số tác vụ bị bỏ qua do phiên đã thay đổi.
+- Gauge indicating whether the local leader work gate is open or closed.
+- Counter of processed grants and revokes.
+- Gauge of currently running work units.
+- Duration from closing the gate until the old session's work exits.
+- Counter of tasks skipped because the session changed.
 
-| Hiện tượng | Hướng kiểm tra |
+| Symptom | Where to check |
 | --- | --- |
-| Không Pod nào có grant | Dependency/cơ chế đang bật, namespace, ConfigMap tồn tại, quyền API và readiness |
-| Có grant nhưng không có công việc | Scheduling đã bật, role khớp, bean nằm trong component scan, tác vụ không lỗi |
-| Listener không nhận gì sau khi đổi cơ chế | Loại sự kiện thực tế và cấu hình `leader` so với `leader.election` |
-| Hai nhóm Pod đều nghĩ mình có leader | Chúng có đang dùng khác namespace, ConfigMap hoặc role không? |
-| Công việc vẫn chạy sau revoke | Có đường bỏ qua kiểm tra phiên, I/O chưa trả về hoặc tác vụ không hỗ trợ hủy |
-| Chuyển quyền làm lặp tác động | Thiếu idempotency, checkpoint hoặc bảo vệ tại đích ghi |
-| Không thấy revoke trước khi Pod biến mất | Phân biệt shutdown bình thường với tiến trình chết đột ngột |
-| Chuyển quyền liên tục | Readiness chập chờn, lỗi API, tài nguyên Pod hoặc đường nhường quyền bị gọi lặp |
+| No Pod receives a grant | Dependency/mechanism enabled, namespace, ConfigMap exists, API permissions, and readiness |
+| Grant logged yet no work runs | Scheduling enabled, role matches, bean in component scan, task not failing silently |
+| Listener receives nothing after switching mechanisms | Actual event types and `leader` vs `leader.election` config |
+| Two Pod groups both think they have a leader | Are they using different namespaces, ConfigMaps, or roles? |
+| Work still runs after revoke | Path bypassing session check, I/O has not returned, or task does not support cancellation |
+| Handover causes duplicate side effects | Missing idempotency, checkpoints, or protection at write target |
+| No revoke seen before Pod vanishes | Distinguish normal shutdown from abrupt process crash |
+| Continuous handovers | Flapping readiness, API errors, Pod resources, or yield path called repeatedly |
 
-Không đánh dấu mọi follower là liveness failed. Với ví dụ cả ba replica cùng phục vụ HTTP, follower vẫn có công việc hợp lệ. Readiness nên phản ánh khả năng phục vụ của ứng dụng theo thiết kế. Nếu muốn chỉ leader nhận một loại traffic, phải thiết kế và kiểm chứng đường routing đó riêng.
+Do not mark all followers as liveness failed. In the example where all three replicas serve HTTP, followers still perform valid work. Readiness should reflect the application's serving ability by design. If you want only the leader to receive a certain kind of traffic, design and verify that routing path separately.
 
-Cũng không sửa trạng thái leader bằng một listener của Configuration Watcher chỉ vì cấu hình nghiệp vụ thay đổi. Cập nhật cấu hình, discovery, cân bằng tải và quyền chạy tác vụ là các vòng đời khác nhau; khi cần phối hợp, hãy định nghĩa rõ điều kiện mở/đóng cổng công việc.
+Also do not mutate leader state from a Configuration Watcher listener merely because business configuration changed. Config updates, discovery, load balancing, and task execution authority are separate lifecycles; when coordination is required, explicitly define the conditions for opening/closing the work gate.
 
-## 11. Tự kiểm tra hiểu biết
+## 11. Self-check
 
-1. Pod khởi động nhưng chưa từng có grant có cần chờ revoke để ngừng làm việc không?  
-   **Không.** Trạng thái ban đầu phải là chờ; chỉ grant phù hợp mới mở phiên.
+1. Does a Pod that starts up and has never received a grant need to wait for a revoke to stop working?  
+   **No.** The initial state must be standby; only a matching grant opens a session.
 
-2. Giữ `Context` từ grant có phân biệt được hai lần giữ quyền không?  
-   **Không nên dùng nó như mã phiên.** Dùng một phiên cục bộ riêng; Context phản ánh trạng thái do implementation quản lý.
+2. Does retaining the `Context` from a grant distinguish two leadership tenures?  
+   **Do not use it as a session ID.** Use a separate local session; `Context` reflects state managed by the implementation.
 
-3. Sau khi revoke, một request đã gửi có chắc bị hủy không?  
-   **Không.** Việc đóng phiên chỉ chặn những bước còn kiểm tra cổng; tác động bên ngoài cần quy tắc riêng.
+3. After a revoke, is an already-sent request guaranteed to be cancelled?  
+   **No.** Closing the session only blocks steps that still check the gate; external side effects require dedicated rules.
 
-4. Vì sao không đặt `@Async` tùy tiện lên hai listener chuyển trạng thái?  
-   **Vì ví dụ phụ thuộc việc xử lý chuyển trạng thái theo thứ tự.** Nếu đổi sang bất đồng bộ, phải thiết kế tuần tự hóa và xử lý sự kiện trễ; thêm `synchronized` chỉ bảo đảm loại trừ đồng thời, không khôi phục thứ tự phát.
+4. Why should `@Async` not be placed arbitrarily on the two state-transition listeners?  
+   **Because the example relies on ordered state-transition handling.** If switching to asynchronous, you must design serialization and handle out-of-order/delayed events; adding `synchronized` only ensures mutual exclusion, not emission order.
 
-5. Khi nào thực sự cần thêm Spring Cloud Kubernetes leader election?  
-   **Khi ứng dụng có công việc nền cần một instance điều phối trong một nhóm replica.** Nếu chỉ cần discovery, nạp ConfigMap/Secret hoặc cân bằng request, những tính năng đó tự chúng không tạo nhu cầu bầu leader.
+5. When is Spring Cloud Kubernetes leader election truly needed?  
+   **When an application has background work requiring one coordinating instance across a group of replicas.** If you only need discovery, loading ConfigMaps/Secrets, or request load balancing, those features by themselves do not create a need for leader election.
 
-Một thiết kế hoàn chỉnh phải mô tả được cả đường bắt đầu lẫn đường kết thúc công việc. Grant mở quyền xử lý tại ứng dụng; revoke đóng quyền xử lý tại ứng dụng. Tính đúng đắn của dữ liệu còn phụ thuộc cách xử lý công việc đang chạy và cách hệ thống nhận lệnh từ chối tác động trùng hoặc đến muộn.
+A complete design must describe both the start path and the stop path of work. Grant opens processing rights in the application; revoke closes processing rights in the application. Data correctness also depends on how in-flight work is handled and how the command-receiving system rejects duplicate or late effects.

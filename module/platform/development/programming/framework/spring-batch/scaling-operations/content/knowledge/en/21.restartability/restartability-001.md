@@ -1,30 +1,30 @@
-# Restart Job sau khi thất bại
+# Restarting a Job After Failure
 
-## 1. Restartability giải quyết vấn đề gì?
+## 1. What Problem Does Restartability Solve?
 
-Một batch job nhập 5 triệu giao dịch có thể chạy trong nhiều giờ. Nếu kết nối cơ sở dữ liệu bị ngắt khi đã ghi xong 4 triệu giao dịch, việc bắt đầu lại từ bản ghi đầu tiên vừa tốn tài nguyên vừa có nguy cơ tạo dữ liệu trùng. **Restartability** trong Spring Batch là khả năng tiếp tục một lần xử lý đã thất bại hoặc bị dừng có kiểm soát, dựa trên trạng thái đã lưu trong **JobRepository**.
+A batch job importing 5 million transactions can run for several hours. If the database connection drops after 4 million transactions have already been written, starting over from the first record wastes resources and risks creating duplicate data. **Restartability** in Spring Batch is the ability to resume a failed or controlled-stopped execution based on the state persisted in the **JobRepository**.
 
-Đây là nội dung cốt lõi của chương **Restartability** thuộc module **SPRING_BATCH_SCALING_OPERATIONS**: mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và mô hình phân tán, đồng thời đo nút thắt, bảo đảm thread safety, retry/restart, vận hành job và chọn kiến trúc theo tài nguyên thực tế. Khi tải lớn, thời gian khôi phục sau sự cố quan trọng không kém throughput lúc job chạy bình thường.
+This is the core topic of the **Restartability** chapter in the **SPRING_BATCH_SCALING_OPERATIONS** module: scaling Spring Batch for large data workloads using multi-threaded steps, parallel steps, partitioning, and distributed models, while measuring bottlenecks, ensuring thread safety, handling retry/restart, operating jobs, and choosing an architecture based on actual resources. Under heavy loads, recovery time after an incident is just as important as throughput during normal job execution.
 
-Cần phân biệt ba thao tác:
+It is important to distinguish three operations:
 
-| Thao tác | Ý nghĩa | Tác động đến trạng thái |
+| Operation | Meaning | Impact on State |
 |---|---|---|
-| **Retry** | Thử lại một thao tác lỗi tạm thời, chẳng hạn ghi một chunk bị deadlock | Thường diễn ra **bên trong** cùng một `StepExecution`, theo chính sách fault tolerance |
-| **Restart** | Chạy tiếp một `JobInstance` có lần thực thi trước đó thất bại hoặc bị dừng | Tạo **`JobExecution` mới** cho cùng `JobInstance`, tận dụng metadata/checkpoint |
-| **Run một instance mới** | Xử lý một lô dữ liệu mới hoặc chủ ý làm lại công việc | Thay đổi identifying `JobParameters` hoặc tên job; checkpoint cũ không được kế thừa |
+| **Retry** | Retrying an operation that failed due to a transient error, such as writing a chunk that encountered a deadlock | Usually occurs **within** the same `StepExecution`, according to the fault-tolerance policy |
+| **Restart** | Resuming a `JobInstance` whose previous execution failed or was stopped | Creates a **new `JobExecution`** for the same `JobInstance`, leveraging metadata/checkpoints |
+| **Run a new instance** | Processing a new batch of data or intentionally redoing the work | Changes identifying `JobParameters` or the job name; old checkpoints are not inherited |
 
-**Restart không tương đương “phát lại chính xác phần việc chưa commit” trong mọi trường hợp.** Spring Batch lưu checkpoint và quản lý transaction, nhưng khả năng tiếp tục đúng phụ thuộc vào reader, writer, độ ổn định dữ liệu nguồn và các tác động bên ngoài transaction.
+**Restart is not equivalent to "replaying exactly the uncommitted work" in every case.** Spring Batch stores checkpoints and manages transactions, but the ability to resume accurately depends on the reader, writer, source data stability, and side effects outside the transaction.
 
-## 2. Nắm đúng mô hình `JobInstance` – `JobExecution` – `StepExecution`
+## 2. Understanding the `JobInstance` – `JobExecution` – `StepExecution` Model
 
-Trong Spring Batch, danh tính một lần xử lý được xác định bởi:
+In Spring Batch, the identity of a processing run is defined by:
 
 ~~~text
 JobInstance = jobName + identifying JobParameters
 ~~~
 
-Ví dụ:
+For example:
 
 ~~~text
 jobName           = ordersImportJob
@@ -32,67 +32,67 @@ inputFile         = /data/immutable/orders-2026-11-26.csv (identifying)
 batchId           = 2026-11-26                         (identifying)
 ~~~
 
-Với cùng hai tham số định danh và cùng tên job, Spring Batch tìm lại **cùng một `JobInstance`**. `JobExecution` đại diện cho một lần thử chạy instance đó. Mỗi lần restart thành công về mặt khởi động sẽ có một `JobExecution` riêng, ví dụ lần đầu `FAILED` và lần tiếp theo `COMPLETED`. Bên trong từng execution có các `StepExecution` với số lượng đọc, ghi, rollback, tình trạng và `ExecutionContext`.
+With the same two identifying parameters and the same job name, Spring Batch looks up **the same `JobInstance`**. A `JobExecution` represents a single attempt to run that instance. Each successful restart attempt gets its own `JobExecution`—for example, the first one `FAILED` and the next one `COMPLETED`. Inside each execution are `StepExecution` instances tracking read, write, and rollback counts, status, and `ExecutionContext`.
 
 ~~~mermaid
 flowchart TD
     I["JobInstance: ordersImportJob + batchId=2026-11-26"] --> E1["JobExecution #101: FAILED"]
     I --> E2["JobExecution #102: COMPLETED (restart)"]
     E1 --> S11["validateInputStep: COMPLETED"]
-    E1 --> S12["importOrdersStep: FAILED sau checkpoint"]
-    E2 --> S21["validateInputStep: được bỏ qua"]
-    E2 --> S22["importOrdersStep: tiếp tục từ checkpoint"]
-    S22 --> D["Đọc phần còn lại và ghi idempotent"]
+    E1 --> S12["importOrdersStep: FAILED after checkpoint"]
+    E2 --> S21["validateInputStep: skipped"]
+    E2 --> S22["importOrdersStep: resumes from checkpoint"]
+    S22 --> D["Reads remaining data and performs idempotent writes"]
 ~~~
 
-`validateInputStep` ở hình trên đã hoàn thành và **mặc định không chạy lại** khi restart. `importOrdersStep` từng lỗi sẽ được thực thi lại dưới một `StepExecution` mới với trạng thái phù hợp để khôi phục.
+`validateInputStep` in the diagram above has already completed and **is skipped by default** upon restart. `importOrdersStep`, which previously failed, will be executed again under a new `StepExecution` with the appropriate state for recovery.
 
-| Trạng thái trước đó | Ý nghĩa đối với restart |
+| Previous Status | Meaning for Restart |
 |---|---|
-| `FAILED` | Có thể restart nếu job cho phép và không vướng điều kiện chặn khác |
-| `STOPPED` | Có thể restart sau khi việc dừng đã hoàn tất |
-| `COMPLETED` | Không thể restart **cùng JobInstance** như một lần xử lý mới; thường gặp `JobInstanceAlreadyCompleteException` |
-| `STARTING` / `STARTED` / `STOPPING` | Chưa được phép chạy đồng thời cùng instance; cần xác minh execution hiện tại thực sự đã kết thúc |
-| `ABANDONED` / `UNKNOWN` | Cần xem xét metadata và phương án khôi phục; không giả định framework có thể tiếp tục an toàn |
+| `FAILED` | Can be restarted if the job allows it and no other blocking conditions apply |
+| `STOPPED` | Can be restarted after stopping has completed |
+| `COMPLETED` | Cannot restart the **same JobInstance** as a new run; typically throws `JobInstanceAlreadyCompleteException` |
+| `STARTING` / `STARTED` / `STOPPING` | Concurrent execution of the same instance is not allowed; must verify that the current execution has actually finished |
+| `ABANDONED` / `UNKNOWN` | Requires reviewing metadata and a recovery plan; do not assume the framework can resume safely |
 
-Thực tế, hệ thống phải có **JobRepository bền vững**, lưu metadata của Spring Batch trong database được duy trì qua lần deploy và khởi động ứng dụng. Dùng kho metadata trong bộ nhớ rồi khởi động lại tiến trình sẽ làm mất cơ sở để restart đúng execution cũ.
+In practice, the system must have a **persistent JobRepository**, storing Spring Batch metadata in a database preserved across deployments and application restarts. Using an in-memory metadata store and restarting the process will lose the basis needed to properly restart the previous execution.
 
-## 3. Điều kiện để một job có thể restart an toàn
+## 3. Conditions for a Job to Restart Safely
 
-### 3.1. Dùng lại đúng identifying `JobParameters`
+### 3.1. Reusing the Exact Identifying `JobParameters`
 
-Giả sử job nhập tệp `orders-2026-11-26.csv` thất bại. Nếu chạy lại với `batchId=2026-11-27` hoặc thêm `run.id` mới làm identifying parameter, Spring Batch coi đó là **một instance khác**. Hệ thống bắt đầu lại từ đầu mà không lấy checkpoint của hôm trước.
+Suppose a job importing `orders-2026-11-26.csv` fails. If you run it again with `batchId=2026-11-27` or add a new `run.id` as an identifying parameter, Spring Batch treats it as **a different instance**. The system starts over from the beginning without using the previous run's checkpoint.
 
-Nếu dùng `RunIdIncrementer` cùng `startNextInstance`, đây là hành vi phù hợp để tạo **lần chạy mới**, không phải cách restart một lần chạy lỗi. Cần lưu lại `JobExecution.id` đã thất bại, hoặc truyền lại chính xác các identifying parameters khi chạy qua `JobLauncher`.
+If you use `RunIdIncrementer` with `startNextInstance`, that behavior is meant for creating **a new run**, not for restarting a failed run. You must retain the failed `JobExecution.id`, or pass the exact same identifying parameters again when launching via `JobLauncher`.
 
-Một số thông số như thời điểm người vận hành gửi lệnh có thể đặt là *non-identifying*, nhưng cũng không nên thay đổi tùy tiện khi restart: logic xử lý có thể đọc tham số đó và làm kết quả không còn tương thích với checkpoint. Nguyên tắc an toàn là dùng lại bộ tham số của lần thất bại.
+Some parameters, such as the timestamp when an operator triggers the command, can be marked as *non-identifying*, yet they should not be changed arbitrarily on restart either: business logic might read that parameter and produce results incompatible with the checkpoint. The safe rule is to reuse the exact parameter set from the failed run.
 
-### 3.2. Reader hỗ trợ `ItemStream` và checkpoint
+### 3.2. Reader Supporting `ItemStream` and Checkpointing
 
-Với chunk-oriented step, reader như `FlatFileItemReader`, `JdbcCursorItemReader` hoặc `JdbcPagingItemReader` có thể lưu trạng thái đọc vào `ExecutionContext` qua giao diện `ItemStream`. Spring Batch thực hiện `open` khi bắt đầu, `update` tại thời điểm checkpoint và `close` khi kết thúc. Trạng thái được lưu cùng metadata của step.
+For a chunk-oriented step, readers such as `FlatFileItemReader`, `JdbcCursorItemReader`, or `JdbcPagingItemReader` can persist reading state into `ExecutionContext` via the `ItemStream` interface. Spring Batch invokes `open` at the start, `update` at checkpoint boundaries, and `close` at the end. The state is persisted alongside step metadata.
 
-Điểm cần giữ:
+Key points to maintain:
 
-- Đặt tên reader ổn định, không trùng với các `ItemStream` khác trong cùng step; ví dụ `ordersCsvReader`. Tên này được dùng để tạo khóa checkpoint.
-- Giữ `saveState(true)` đối với reader được phép restart; không tắt chỉ để xử lý lỗi thread safety.
-- Nếu dùng reader/writer tùy biến có trạng thái, triển khai `ItemStream` để khôi phục dữ liệu cần thiết; nếu `ItemStream` được dùng gián tiếp bên trong một bean hỗn hợp, phải đăng ký với step nếu framework không tự phát hiện.
-- Tài nguyên nguồn phải ổn định: không ghi đè file đang đọc, không xáo trộn thứ tự bản ghi, không để truy vấn paging thay đổi tập kết quả trong lúc restart.
+- Give the reader a stable name that does not collide with other `ItemStream` instances in the same step, e.g., `ordersCsvReader`. This name is used to generate checkpoint keys.
+- Keep `saveState(true)` for restartable readers; do not disable it just to work around thread-safety issues.
+- If using a stateful custom reader/writer, implement `ItemStream` to restore necessary data; if an `ItemStream` is used indirectly inside a composite bean, register it with the step if the framework does not detect it automatically.
+- Source resources must remain stable: do not overwrite the file being read, do not shuffle record ordering, and do not let a paging query change its result set during restart.
 
-Checkpoint thường gắn với **lần commit chunk thành công**, không phải mọi item được đọc. Vì vậy khi lỗi xảy ra giữa chunk, các item trong chunk chưa commit có thể được đọc lại.
+Checkpoints are typically tied to **successful chunk commits**, not every item read. Therefore, when an error occurs mid-chunk, items in the uncommitted chunk may be read again.
 
-### 3.3. Writer và side effect phải nhất quán
+### 3.3. Writer and Side Effects Must Be Consistent
 
-Writer ghi qua cùng transaction manager với chunk có thể rollback các câu lệnh chưa commit khi step thất bại. Nhưng gửi email, gọi HTTP API, đẩy message hoặc ghi sang hệ thống không tham gia transaction là **side effect bên ngoài**; Spring Batch không tự rollback chúng.
+A writer operating under the same transaction manager as the chunk can roll back uncommitted statements when the step fails. However, sending emails, calling HTTP APIs, publishing messages, or writing to systems not participating in the transaction are **external side effects**; Spring Batch does not roll them back automatically.
 
-Đối với nguồn/đích lớn hoặc hệ thống phân tán, nên thiết kế **idempotency**: cùng một bản ghi được xử lý lại không làm thay đổi kết quả nghiệp vụ theo cách ngoài ý muốn. Ví dụ dùng khóa nghiệp vụ duy nhất và `UPSERT`, bảng outbox, idempotency key hoặc de-duplication ở phía nhận.
+For large sources/destinations or distributed systems, you should design for **idempotency**: reprocessing the same record must not alter business outcomes in unintended ways. Examples include using a unique business key with `UPSERT`, an outbox table, an idempotency key, or deduplication on the receiving side.
 
-### 3.4. Job thực sự cho phép restart
+### 3.4. The Job Must Actually Allow Restart
 
-Spring Batch mặc định cho phép restart nếu không có cấu hình cấm. Nếu định nghĩa job gọi `.preventRestart()`, job đó không được restart dù execution trước thất bại. Bên cạnh đó, `startLimit` của step có thể giới hạn số lần step được bắt đầu; đạt giới hạn sẽ chặn các lần tiếp theo.
+Spring Batch allows restarts by default unless disabled by configuration. If the job definition calls `.preventRestart()`, that job cannot be restarted even if the previous execution failed. In addition, a step's `startLimit` can cap how many times a step may be started; reaching this limit blocks subsequent attempts.
 
-## 4. Ví dụ Java config: nhập CSV và restart sau khi lỗi
+## 4. Java Config Example: CSV Import and Restart After Failure
 
-Ví dụ dùng **Spring Batch 5.x**, Java 17 và PostgreSQL. File CSV được đặt trên filesystem ở đường dẫn cố định, không sửa nội dung trong suốt vòng đời `JobInstance`. Mỗi bản ghi có `id` làm khóa nghiệp vụ.
+This example uses **Spring Batch 5.x**, Java 17, and PostgreSQL. The CSV file is stored on the filesystem at a fixed path, and its contents are not modified throughout the lifecycle of the `JobInstance`. Each record uses `id` as its business key.
 
 ~~~csv
 id,amount
@@ -101,7 +101,7 @@ id,amount
 3,80000.00
 ~~~
 
-Bảng đích:
+Target table:
 
 ~~~sql
 CREATE TABLE imported_orders (
@@ -110,7 +110,7 @@ CREATE TABLE imported_orders (
 );
 ~~~
 
-**Cấu hình job:**
+**Job configuration:**
 
 ~~~java
 import java.math.BigDecimal;
@@ -201,20 +201,20 @@ public class RestartableOrdersJobConfiguration {
 }
 ~~~
 
-Ví dụ tập trung vào một step xử lý CSV. Hệ thống thực tế cần cấu hình `DataSource`, `PlatformTransactionManager`, `JobRepository` và tạo các bảng metadata Batch tương thích version; Spring Boot có thể hỗ trợ phần cấu hình hạ tầng này.
+This example focuses on a single CSV-processing step. A production system must configure `DataSource`, `PlatformTransactionManager`, `JobRepository`, and create version-compatible Batch metadata tables; Spring Boot can assist with this infrastructure configuration.
 
-Các điểm liên quan trực tiếp tới restart:
+Points directly related to restartability:
 
-1. `ordersCsvReader` được đánh dấu `@StepScope` để lấy `inputFile` từ `JobParameters` khi step chạy. Bean khai báo trả về kiểu cụ thể `FlatFileItemReader<Order>`, giúp Spring Batch thấy các phương thức `ItemStream` cần dùng cho checkpoint.
-2. `name("ordersCsvReader")` phải ổn định giữa các lần chạy của **cùng instance**; thay tên hoặc thay implementation reader khi restart có thể làm các khóa trạng thái không còn phù hợp.
-3. `saveState(true)` cho phép lưu vị trí đọc. Dòng header được bỏ qua cố định bằng `linesToSkip(1)`.
-4. `chunk(100, transactionManager)` tạo các mốc commit theo nhóm tối đa 100 item. Chi phí commit, retry và rollback thay đổi theo chunk size.
-5. Writer sử dụng PostgreSQL `ON CONFLICT` để cùng một `id` được ghi lại mà không tạo bản ghi trùng. Một hệ quản trị khác cần cú pháp upsert tương ứng.
-6. Job và step **không** bật `preventRestart()`, `allowStartIfComplete(true)` hoặc thiết lập giới hạn bắt đầu không phù hợp.
+1. `ordersCsvReader` is annotated with `@StepScope` to bind `inputFile` from `JobParameters` when the step runs. The bean method declares the concrete return type `FlatFileItemReader<Order>`, allowing Spring Batch to see the `ItemStream` methods needed for checkpointing.
+2. `name("ordersCsvReader")` must remain stable across runs of **the same instance**; renaming it or swapping reader implementations on restart can invalidate stored state keys.
+3. `saveState(true)` enables saving the read position. The header line is consistently skipped via `linesToSkip(1)`.
+4. `chunk(100, transactionManager)` creates commit boundaries in groups of up to 100 items. Commit, retry, and rollback overhead varies with chunk size.
+5. The writer uses PostgreSQL `ON CONFLICT` so the same `id` can be re-written without creating duplicate records. Another DBMS requires the corresponding upsert syntax.
+6. The job and step **do not** enable `preventRestart()`, `allowStartIfComplete(true)`, or overly restrictive start limits.
 
-**Phạm vi bảo đảm:** cấu hình giúp reader tiếp tục theo trạng thái đã lưu và writer ghi lặp an toàn ở mức khóa `id`. Nó **không tự giải quyết** trường hợp CSV bị thay thế, thay đổi thứ tự dòng hay hệ thống khác đã nhận side effect.
+**Scope of guarantee:** this configuration lets the reader resume from saved state and the writer perform safe repeated writes at the `id` key level. It **does not automatically solve** scenarios where the CSV is replaced, line order changes, or another system has already received side effects.
 
-### 4.1. Chạy lần đầu với tham số định danh rõ ràng
+### 4.1. First Run with Explicit Identifying Parameters
 
 ~~~java
 JobParameters parameters = new JobParametersBuilder()
@@ -225,36 +225,36 @@ JobParameters parameters = new JobParametersBuilder()
 
 JobExecution execution = jobLauncher.run(ordersImportJob, parameters);
 Long executionId = execution.getId();
-// Lưu executionId để kiểm tra lỗi và restart khi cần.
+// Save executionId to inspect failures and restart when needed.
 ~~~
 
-Trong ví dụ, cả `inputFile` và `batchId` đều là identifying parameters (`true`). Đường dẫn file phải tồn tại trên host/JVM chạy job và nội dung file phải được giữ nguyên. Không nên sử dụng file mà một tiến trình khác đang tiếp tục append trong lúc xử lý.
+In this example, both `inputFile` and `batchId` are identifying parameters (`true`). The file path must exist on the host/JVM running the job and its contents must remain untouched. Never use a file that another process is still appending to during processing.
 
-### 4.2. Restart execution đã thất bại
+### 4.2. Restarting a Failed Execution
 
-Với `JobOperator` đã được cấu hình sẵn, gọi:
+With a configured `JobOperator`, call:
 
 ~~~java
-// failedExecutionId là ID của JobExecution bị FAILED/STOPPED;
-// đây KHÔNG PHẢI JobInstance ID.
+// failedExecutionId is the ID of the FAILED/STOPPED JobExecution;
+// this is NOT the JobInstance ID.
 long newExecutionId = jobOperator.restart(failedExecutionId);
 ~~~
 
-`restart(...)` kiểm tra execution trước, job name, job parameters và trạng thái restartable rồi tạo execution mới cho **cùng JobInstance**. Tùy cấu hình launcher, lời gọi có thể trả về khi job vẫn đang chạy; phải theo dõi trạng thái của `newExecutionId` thay vì coi việc gọi API thành công là job đã hoàn tất.
+`restart(...)` checks the previous execution, job name, job parameters, and restartable status, then creates a new execution for **the same JobInstance**. Depending on the launcher configuration, the call may return while the job is still running; you must monitor the status of `newExecutionId` rather than treating a successful API return as job completion.
 
-Một cách khác là gọi lại:
+An alternative is calling:
 
 ~~~java
 JobExecution restarted = jobLauncher.run(ordersImportJob, parameters);
 ~~~
 
-Điều kiện là tham số `parameters` có **identifying values giống hệt** lần chạy lỗi, execution trước đã kết thúc ở trạng thái cho phép restart và không có một execution của instance đó đang chạy. Nếu lần trước đã hoàn thành, Spring Batch không chạy lại cùng instance; nó có thể ném `JobInstanceAlreadyCompleteException`.
+The requirement is that `parameters` has **the exact same identifying values** as the failed run, the previous execution finished in a restartable state, and no execution of that instance is currently running. If the previous run already completed, Spring Batch will not rerun the same instance; it may throw `JobInstanceAlreadyCompleteException`.
 
-Hai API nói trên là **hai cách khởi động thay thế**, không gọi cả hai cho cùng một lần restart.
+These two APIs are **alternative ways to launch**—do not invoke both for the same restart attempt.
 
-## 5. Checkpoint hoạt động thế nào khi job lỗi?
+## 5. How Do Checkpoints Work When a Job Fails?
 
-Giả sử file có 1.000 dòng dữ liệu và `chunkSize=100`. Step đã commit thành công hai chunk, sau đó gặp lỗi ở dòng 250 trước khi chunk thứ ba commit.
+Suppose a file has 1,000 data lines and `chunkSize=100`. The step successfully commits two chunks, then fails at line 250 before the third chunk commits.
 
 ~~~mermaid
 sequenceDiagram
@@ -263,70 +263,70 @@ sequenceDiagram
     participant DB as Database
     participant JR as JobRepository
 
-    R->>S: Đọc dòng 1..100
-    S->>DB: Ghi chunk 1; commit
-    S->>JR: Lưu checkpoint tại dòng 100
-    R->>S: Đọc dòng 101..200
-    S->>DB: Ghi chunk 2; commit
-    S->>JR: Lưu checkpoint tại dòng 200
-    R->>S: Đọc dòng 201..250
-    S--xDB: Gặp lỗi trước commit chunk 3
-    Note over DB,JR: Chunk chưa commit được rollback
-    Note over S,JR: JobExecution kết thúc FAILED
-    JR-->>S: Restart từ checkpoint đã commit
-    R->>S: Đọc lại từ dòng 201
+    R->>S: Read lines 1..100
+    S->>DB: Write chunk 1; commit
+    S->>JR: Save checkpoint at line 100
+    R->>S: Read lines 101..200
+    S->>DB: Write chunk 2; commit
+    S->>JR: Save checkpoint at line 200
+    R->>S: Read lines 201..250
+    S--xDB: Error occurs before chunk 3 commits
+    Note over DB,JR: Uncommitted chunk is rolled back
+    Note over S,JR: JobExecution ends as FAILED
+    JR-->>S: Restart from committed checkpoint
+    R->>S: Resume reading from line 201
 ~~~
 
-Hình mô tả **logic checkpoint**, không mô tả thứ tự câu SQL nội bộ chính xác. Trạng thái của `ItemStream` và transaction commit được Spring Batch phối hợp qua JobRepository và transaction manager. Trong ví dụ, chunk thứ ba chưa commit nên 50 dòng vừa đọc có thể được đọc lại ở execution tiếp theo.
+The diagram illustrates **checkpoint logic**, not the exact internal SQL statement ordering. `ItemStream` state and transaction commits are coordinated by Spring Batch through the JobRepository and transaction manager. In the example, the third chunk was not committed, so the 50 lines just read may be read again in the next execution.
 
-Khi restart đúng instance:
+When restarting the right instance:
 
-- Hai chunk đã commit không bị đọc lại nếu reader phục hồi checkpoint chính xác và nguồn không đổi.
-- Chunk lỗi được đọc lại từ checkpoint cuối cùng; writer phải xử lý lặp an toàn trong mọi tình huống retry, rollback hoặc side effect ngoài DB.
-- Nếu tiến trình chết đột ngột, metadata execution đôi khi còn ở `STARTED` thay vì `FAILED`. Khi đó cần quy trình vận hành xác minh thực tế job không còn chạy và xử lý metadata bằng cơ chế quản trị được hỗ trợ; không tạo execution cạnh tranh hoặc trực tiếp sửa bảng metadata theo cảm tính.
+- The two committed chunks are not re-read if the reader restores its checkpoint accurately and the source has not changed.
+- The failed chunk is re-read from the last checkpoint; the writer must handle replay safely across all retry, rollback, or out-of-DB side-effect scenarios.
+- If the process crashes abruptly, execution metadata may sometimes remain in `STARTED` instead of `FAILED`. In that case, an operational procedure is needed to verify the job is no longer running and handle metadata via supported administrative mechanisms—do not spawn competing executions or manually edit metadata tables on a whim.
 
-**Checkpoint không phải snapshot dữ liệu.** Một reader query `ORDER BY id` nhưng bảng thay đổi giữa hai lần chạy vẫn có thể bỏ sót hoặc xử lý lại bản ghi. Với dữ liệu truy vấn, nên dùng snapshot/cutoff cố định, khóa sắp xếp duy nhất và điều kiện lọc nhất quán; với file, nên lưu checksum và bảo vệ file khỏi chỉnh sửa.
+**A checkpoint is not a data snapshot.** A reader querying `ORDER BY id` when the underlying table changes between runs can still miss or reprocess records. For queried data, use a fixed snapshot/cutoff, a unique sort key, and consistent filter conditions; for files, record a checksum and protect the file from modification.
 
-## 6. Restart tác động thế nào tới nhiều step và partition?
+## 6. How Does Restart Affect Multiple Steps and Partitions?
 
-### Job gồm nhiều step
+### Multi-step Jobs
 
-Giả sử flow:
+Suppose the flow is:
 
 ~~~text
 validateInputStep -> importOrdersStep -> publishSummaryStep
 ~~~
 
-Lần chạy đầu:
+First run:
 
-| Step | Trạng thái |
+| Step | Status |
 |---|---|
 | `validateInputStep` | `COMPLETED` |
 | `importOrdersStep` | `FAILED` |
-| `publishSummaryStep` | Chưa chạy |
+| `publishSummaryStep` | Not yet run |
 
-Khi restart, Spring Batch **mặc định bỏ qua** `validateInputStep` đã hoàn thành; `importOrdersStep` được chạy lại với state cần thiết, rồi mới tới `publishSummaryStep` nếu step nhập hoàn thành. Với một step đã hoàn tất nhưng cần chạy lại có chủ ý, có thể dùng `.allowStartIfComplete(true)` trên `StepBuilder`; đây là hành vi đặc biệt cần xem xét kỹ vì có thể lặp side effect.
+On restart, Spring Batch **skips by default** the already-completed `validateInputStep`; `importOrdersStep` runs again with the required state, and `publishSummaryStep` only runs once the import step completes. For a completed step that must be intentionally rerun, `.allowStartIfComplete(true)` can be set on `StepBuilder`; this is a special behavior that must be reviewed carefully because it can repeat side effects.
 
-### Multi-threaded step
+### Multi-threaded Step
 
-Một `StepExecution` chứa các item được nhiều luồng xử lý sẽ khó duy trì vị trí đọc tuần tự đáng tin nếu reader có state không an toàn. `FlatFileItemReader` và nhiều reader stateful khác không mặc nhiên thread-safe. Việc bọc synchronized có thể bảo vệ thao tác đọc nhưng không tự bảo đảm thứ tự xử lý/commit và khả năng restart. Vô hiệu checkpoint bằng `saveState(false)` làm mất cơ chế tiếp tục từ vị trí đọc và buộc doanh nghiệp tự kiểm soát trùng/lặp.
+A `StepExecution` whose items are processed by multiple threads struggles to maintain a reliable sequential read position if the reader holds unsafe state. `FlatFileItemReader` and many other stateful readers are not thread-safe by default. Wrapping them with synchronization can protect read calls, but does not automatically guarantee processing/commit order or restartability. Disabling checkpoints with `saveState(false)` removes the ability to resume from a read position and forces the application to manage duplicates/replays itself.
 
 ### Partitioning
 
-Ở partitioning, mỗi partition có **StepExecution riêng** cùng `ExecutionContext`, ví dụ dải `minId/maxId`. Các partition đã `COMPLETED` thường được bỏ qua khi restart, còn partition thất bại được chạy lại. Các điều kiện quan trọng:
+In partitioning, each partition has its **own StepExecution** along with its `ExecutionContext`, such as a `minId/maxId` range. Partitions that are already `COMPLETED` are typically skipped on restart, while failed partitions are rerun. Key conditions:
 
-- Đặt tên partition nhất quán để manager ghép được partition mới với lịch sử execution.
-- Chốt phạm vi xử lý của lần chạy; không tự chia lại tập dữ liệu thành dải hoàn toàn khác khi restart.
-- Dùng reader `@StepScope` riêng cho từng partition; không chia sẻ cursor mutable giữa các worker.
-- Bảo đảm writer idempotent vì một partition hoặc một thông điệp công việc có thể được phát lại khi hệ thống gặp lỗi.
+- Use consistent partition names so the manager can match new partitions with execution history.
+- Fix the processing scope for the run; do not repartition the dataset into completely different ranges upon restart.
+- Use a separate `@StepScope` reader per partition; do not share mutable cursors across workers.
+- Ensure the writer is idempotent because a partition or work message may be redelivered when the system encounters failures.
 
-### Remote partitioning và remote chunking
+### Remote Partitioning and Remote Chunking
 
-Khi manager/worker chạy trên nhiều JVM, phải xét thêm gián đoạn mạng, middleware, thông điệp giao lại và tiến trình worker mất kết nối. Trạng thái trong JobRepository vẫn quan trọng, nhưng **giao nhận message không tự đồng nghĩa exactly-once nghiệp vụ**. Nên có partition/message ID ổn định, transaction hoặc outbox thích hợp, cơ chế chống xử lý trùng và giám sát worker mất tích.
+When manager and workers run across multiple JVMs, you must also account for network interruptions, middleware, redelivered messages, and disconnected worker processes. State in the JobRepository remains critical, yet **message delivery does not automatically mean business-level exactly-once**. You need stable partition/message IDs, appropriate transactions or outbox patterns, deduplication mechanisms, and monitoring for missing workers.
 
-## 7. Retry, skip, restart và giới hạn lỗi
+## 7. Retry, Skip, Restart, and Failure Limits
 
-Trong một chunk step, cấu hình fault tolerance có thể cho phép thử lại lỗi tạm thời và bỏ qua một số item lỗi có điều kiện. Ví dụ khái niệm:
+In a chunk step, fault-tolerance configuration can allow retrying transient errors and conditionally skipping certain faulty items. Conceptual example:
 
 ~~~java
 new StepBuilder("importOrdersStep", jobRepository)
@@ -341,31 +341,31 @@ new StepBuilder("importOrdersStep", jobRepository)
     .build();
 ~~~
 
-Trong hệ thống thực, phải xác định rõ retryable exception và skippable exception theo nghiệp vụ. Cú pháp trên là ví dụ thay thế cho phần cấu hình step trước đó; cần kiểm tra exception cụ thể do driver và Spring JDBC phát ra. Bỏ qua dòng lỗi tài chính hoặc thanh toán mà không có luồng đối soát có thể gây thiếu dữ liệu nghiêm trọng.
+In a real system, retryable and skippable exceptions must be clearly defined according to business rules. The snippet above is an alternative for the earlier step configuration; verify the exact exceptions thrown by your driver and Spring JDBC. Skipping failed financial or payment records without a reconciliation flow can cause severe data loss.
 
-| Câu hỏi | Retry | Skip | Restart |
+| Question | Retry | Skip | Restart |
 |---|---|---|---|
-| Xảy ra khi nào? | Một thao tác lỗi trong step đang chạy | Có item lỗi nhưng chính sách cho phép bỏ qua | Job đã lỗi/dừng và được khởi động lại |
-| Có tạo `JobExecution` mới? | Không | Không | Có |
-| Mục tiêu | Chữa lỗi tạm thời | Tiếp tục dù có item không xử lý được | Tiếp tục công việc sau sự cố |
-| Rủi ro chính | Side effect lặp, retry quá nhiều | Mất hoặc thiếu item nghiệp vụ | Checkpoint sai, nguồn đổi, ghi lặp |
+| When does it happen? | An operation fails inside a running step | An item fails, but policy allows skipping it | A job has failed/stopped and is launched again |
+| Does it create a new `JobExecution`? | No | No | Yes |
+| Goal | Recover from transient errors | Continue despite unprocessable items | Resume work after an incident |
+| Main risk | Repeated side effects, excessive retries | Lost or missing business items | Corrupt checkpoint, changed source, duplicate writes |
 
-Nên đặt giới hạn retry và skip, phân loại lỗi theo bản chất, ghi log item/partition lỗi có kiểm soát và cung cấp cơ chế đối soát. Đối với batch quy mô lớn, khả năng restart phải được kiểm chứng cùng với chính sách retry/skip trước khi tăng concurrency.
+Set retry and skip limits, classify errors by nature, log failed items/partitions in a controlled way, and provide reconciliation mechanisms. For large-scale batch jobs, restartability must be verified alongside retry/skip policies before scaling up concurrency.
 
-## 8. Quy trình vận hành khi job FAILED
+## 8. Operational Runbook When a Job is FAILED
 
-Một runbook khôi phục có thể gồm các bước sau:
+A recovery runbook can include the following steps:
 
-1. **Xác nhận job thực sự dừng.** Kiểm tra ứng dụng, worker và JobRepository để bảo đảm không còn execution hoặc message đang xử lý cùng instance.
-2. **Lấy đúng execution ID.** Ghi nhận `jobName`, `JobInstance.id`, `JobExecution.id`, trạng thái, timestamps, identifying parameters và step/partition lỗi.
-3. **Đọc nguyên nhân gốc.** Kiểm tra exception, SQL timeout/deadlock, file lỗi, dung lượng đĩa, trạng thái network, saturation CPU, pool kết nối và dữ liệu đầu vào.
-4. **Sửa nguyên nhân mà không làm mất checkpoint.** Ví dụ tăng pool kết nối hoặc sửa cấu hình truy cập, khôi phục kết nối DB; nếu phải thay file, đổi schema hoặc logic xử lý, đánh giá lại tính tương thích của state trước khi restart.
-5. **Kiểm tra tính nhất quán dữ liệu.** So sánh count, khóa nghiệp vụ, batch ID, checksum và các side effect ngoài transaction. Đối với lỗi không rollback được, xử lý bù trừ hoặc chống trùng trước khi tiếp tục.
-6. **Restart đúng instance.** Dùng `JobOperator.restart(failedExecutionId)` hoặc launch lại với identifying parameters gốc. Không đổi `run.id` nhằm “ép chạy lại”.
-7. **Giám sát execution mới đến trạng thái cuối.** Theo dõi `BatchStatus`, `ExitStatus`, `readCount`, `writeCount`, `skipCount`, `rollbackCount`, thời gian thực thi và StepExecution/partition lâu bất thường.
-8. **Đối soát nghiệp vụ sau khi hoàn tất.** Job `COMPLETED` không bảo đảm mọi bản ghi đều hợp lệ nếu chính sách cho phép skip; đối chiếu tổng số, tổng tiền, checksum, số dòng lỗi và side effect đã phát.
+1. **Confirm the job has truly stopped.** Check the application, workers, and JobRepository to ensure no execution or message is still processing the same instance.
+2. **Capture the right execution ID.** Record `jobName`, `JobInstance.id`, `JobExecution.id`, status, timestamps, identifying parameters, and the failed step/partition.
+3. **Identify the root cause.** Inspect exceptions, SQL timeouts/deadlocks, corrupted files, disk space, network state, CPU saturation, connection pools, and input data.
+4. **Fix the cause without losing the checkpoint.** For example, enlarge the connection pool, fix access settings, or restore DB connectivity; if you must replace a file, change a schema, or alter processing logic, re-evaluate state compatibility before restarting.
+5. **Verify data consistency.** Compare counts, business keys, batch IDs, checksums, and out-of-transaction side effects. For non-rollbackable failures, run compensation or deduplication before continuing.
+6. **Restart the right instance.** Use `JobOperator.restart(failedExecutionId)` or relaunch with the original identifying parameters. Do not change `run.id` to "force a rerun."
+7. **Monitor the new execution to its terminal state.** Track `BatchStatus`, `ExitStatus`, `readCount`, `writeCount`, `skipCount`, `rollbackCount`, execution duration, and abnormally slow StepExecutions/partitions.
+8. **Run business reconciliation after completion.** A `COMPLETED` job does not guarantee all records were valid if skipping is enabled; reconcile totals, monetary sums, checksums, error line counts, and emitted side effects.
 
-Một ví dụ quan sát metadata bằng SQL (tên bảng/cột có thể phụ thuộc schema và cấu hình Spring Batch):
+An example of inspecting metadata via SQL (table/column names may depend on your Spring Batch schema and configuration):
 
 ~~~sql
 SELECT JOB_EXECUTION_ID, JOB_INSTANCE_ID, STATUS,
@@ -381,44 +381,44 @@ WHERE JOB_EXECUTION_ID = :execution_id
 ORDER BY STEP_EXECUTION_ID;
 ~~~
 
-Có thể dùng `JobExplorer` hoặc công cụ vận hành để đọc metadata thay cho truy vấn SQL trực tiếp. Không tùy tiện `UPDATE` bảng metadata để đổi `STARTED` thành `FAILED`: hành vi này có thể phá bảo đảm chống chạy trùng nếu một worker còn hoạt động. Các execution mắc kẹt hoặc trạng thái `UNKNOWN` cần quy trình xử lý sự cố riêng.
+You can use `JobExplorer` or operational tooling to inspect metadata instead of direct SQL queries. Never arbitrarily `UPDATE` metadata tables to flip `STARTED` to `FAILED`: doing so can break duplicate-run protection if a worker is still active. Stuck executions or `UNKNOWN` statuses require dedicated incident-handling procedures.
 
-## 9. Những lỗi thường gặp khi restart
+## 9. Common Mistakes When Restarting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra và xử lý |
+| Symptom | Possible Cause | How to Check and Resolve |
 |---|---|---|
-| `JobInstanceAlreadyCompleteException` | Instance đã `COMPLETED` | Kiểm tra xác định instance; nếu nghiệp vụ cần lô mới, dùng identifying parameters mới |
-| `JobExecutionAlreadyRunningException` | Có execution cùng instance đang `STARTING/STARTED/STOPPING` | Kiểm tra tiến trình/worker; không khởi động song song |
-| `JobRestartException` | Job không restartable hoặc trạng thái không cho phép | Kiểm tra `preventRestart`, `JobExecution` và lịch sử trạng thái |
-| `StartLimitExceededException` | Step đạt `startLimit` | Xem chính sách số lần thử và nguyên nhân lỗi lặp |
-| Bị xử lý lại toàn bộ file | Đổi identifying parameter, `saveState(false)`, reader name khác hoặc state không tồn tại | So khớp instance, khóa checkpoint và `ItemStream` |
-| Dòng đọc lại sai vị trí | File nguồn đã đổi hoặc paging SQL không ổn định | Khóa file/snapshot, sắp xếp theo khóa duy nhất và cố định cutoff |
-| Đích có bản ghi trùng | Writer không idempotent, unique key không được áp dụng | Thiết kế khóa nghiệp vụ, upsert hoặc cơ chế de-duplication |
-| Job `COMPLETED` nhưng thiếu dữ liệu | Step đã skip item, filter item hoặc phân vùng không đầy đủ | Đối chiếu counters, skip records, vùng dữ liệu và báo cáo nghiệp vụ |
-| Restart chậm hơn lần đầu | Dữ liệu skew, index kém, contention, nhiều worker retry | Quan sát I/O, pool wait, per-step/partition runtime và throughput |
+| `JobInstanceAlreadyCompleteException` | Instance is already `COMPLETED` | Verify instance identification; if business requires a new batch, use new identifying parameters |
+| `JobExecutionAlreadyRunningException` | Another execution of the same instance is `STARTING/STARTED/STOPPING` | Check running processes/workers; do not launch concurrently |
+| `JobRestartException` | Job is not restartable or status disallows restart | Check `preventRestart`, `JobExecution`, and status history |
+| `StartLimitExceededException` | Step reached `startLimit` | Review attempt limit policy and the cause of recurring failures |
+| Entire file reprocessed | Changed identifying parameter, `saveState(false)`, different reader name, or missing state | Match instance, checkpoint keys, and `ItemStream` |
+| Lines re-read at wrong offset | Source file changed or unstable SQL paging | Lock file/snapshot, sort by a unique key, and fix cutoff |
+| Target has duplicate records | Non-idempotent writer, missing unique key enforcement | Design a business key, upsert, or deduplication mechanism |
+| Job `COMPLETED` but missing data | Step skipped items, filtered items, or partitioned incompletely | Reconcile counters, skipped records, data ranges, and business reports |
+| Restart slower than initial run | Data skew, poor indexes, contention, heavy worker retries | Monitor I/O, pool wait times, per-step/partition runtime, and throughput |
 
-## 10. Kiểm thử restartability trước khi đưa vào production
+## 10. Testing Restartability Before Production
 
-Để kiểm chứng ví dụ CSV, nên dùng dữ liệu đầu vào đủ lớn và môi trường JobRepository **bền vững**:
+To validate the CSV example, use a sufficiently large input dataset and a **persistent** JobRepository environment:
 
-1. Chạy một job với 1.000 dòng và chunk 100; xác nhận có 1.000 khóa `id` duy nhất trong bảng `imported_orders`.
-2. Chèn lỗi có chủ đích tại item 250 **trước commit** (ví dụ processor thử nghiệm ném exception một lần); xác nhận execution đầu `FAILED`, hai chunk đầu đã commit, chunk đang xử lý rollback.
-3. Tắt cơ chế chèn lỗi, restart bằng **execution ID của lần lỗi**; xác nhận execution mới cùng `JobInstance`, job hoàn thành, tổng số dòng và giá trị đúng.
-4. Thử lỗi tại ranh giới commit và lỗi process/host bị tắt đột ngột; bảo đảm không có side effect bị nhân đôi. Cần phân biệt lỗi điều khiển từ ứng dụng với crash làm metadata còn `STARTED`.
-5. Thử thay nội dung CSV rồi restart trên môi trường thử nghiệm để thấy rủi ro; trong thực tế phải có quy trình cấm ghi đè hoặc phát hiện checksum thay đổi.
-6. Kiểm chứng job nhiều step và job partitioned: step/partition `COMPLETED` được bỏ qua đúng, step/partition lỗi tiếp tục đúng, tên partition không đổi.
-7. Lặp thí nghiệm với concurrency 1, 2, 4 và đo throughput, lock, connection wait và thời gian recovery; concurrency cao hơn không được đánh đổi tính đúng đắn để lấy tốc độ.
+1. Run a job with 1,000 rows and chunk size 100; verify there are 1,000 unique `id` keys in `imported_orders`.
+2. Inject an intentional failure at item 250 **before commit** (e.g., a test processor throwing an exception once); confirm the first execution is `FAILED`, the first two chunks committed, and the in-flight chunk rolled back.
+3. Disable fault injection and restart using the **failed execution ID**; verify the new execution belongs to the same `JobInstance`, the job completes, and row counts and values are accurate.
+4. Test failures at commit boundaries as well as abrupt process/host termination; ensure no side effects are duplicated. Distinguish controlled application exceptions from crashes leaving metadata in `STARTED`.
+5. Test modifying CSV content and restarting in a test environment to observe the risk; in production, enforce policies forbidding overwrites or detecting checksum changes.
+6. Verify multi-step and partitioned jobs: `COMPLETED` steps/partitions are skipped properly, failed steps/partitions resume properly, and partition names remain unchanged.
+7. Repeat experiments at concurrency 1, 2, and 4 while measuring throughput, locks, connection waits, and recovery time; higher concurrency must never trade correctness for speed.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Nếu job lỗi sau khi ghi 2.300/5.000 dòng, restart sẽ đọc từ dòng 2.301?** Không thể kết luận chỉ từ hai số đó. Cần biết chunk nào đã commit, reader có lưu checkpoint không, data source có ổn định không và ghi ngoài transaction có xảy ra không.
+**If a job fails after writing 2,300/5,000 rows, will restarting read from row 2,301?** You cannot conclude that from those two numbers alone. You need to know which chunks committed, whether the reader saves checkpoints, whether the data source is stable, and whether out-of-transaction writes occurred.
 
-**Nếu đổi `batchId` để chạy lại, đó còn là restart không?** Không, nếu `batchId` là identifying JobParameter. Nó tạo `JobInstance` khác và không dùng checkpoint cũ.
+**If you change `batchId` to rerun, is that still a restart?** No, if `batchId` is an identifying JobParameter. It creates a different `JobInstance` and does not use the old checkpoint.
 
-**Nếu writer dùng upsert, có thể bỏ checkpoint không?** Vẫn nên duy trì checkpoint để giảm I/O và chi phí khôi phục. Upsert hạn chế ghi trùng, nhưng đọc lại toàn bộ nguồn sẽ tốn tài nguyên và không giải quyết mọi side effect.
+**If the writer uses upsert, can you drop checkpointing?** You should still keep checkpointing to reduce I/O and recovery cost. Upsert prevents duplicate writes, but re-reading the entire source wastes resources and does not solve all side effects.
 
-**Một job có `COMPLETED` rồi có thể dùng restart để chạy báo cáo lại không?** Không theo mặc định cho cùng instance. Hãy thiết kế run nghiệp vụ mới với identifying parameters tương ứng hoặc một luồng reprocessing có kiểm soát.
+**Once a job is `COMPLETED`, can restart be used to rerun the report?** Not by default for the same instance. Design a new business run with corresponding identifying parameters or a controlled reprocessing flow.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-Restartability trong Spring Batch dựa trên **JobInstance ổn định, JobRepository bền vững, StepExecution/ExecutionContext và checkpoint hợp lệ**. `JobOperator.restart(executionId)` hoặc launch lại với cùng identifying parameters giúp tạo lần thực thi mới cho công việc cũ khi trạng thái cho phép. Với dữ liệu lớn, multi-threaded step và partitioning, khả năng khôi phục đúng chỉ đáng tin khi nguồn đầu vào không thay đổi ngoài dự kiến, các worker không chia sẻ state nguy hiểm và writer/side effect có cơ chế idempotency. Hãy kiểm thử lỗi thực tế và đối soát dữ liệu, thay vì chỉ nhìn thấy trạng thái `COMPLETED`.
+Restartability in Spring Batch relies on a **stable JobInstance, persistent JobRepository, StepExecution/ExecutionContext, and valid checkpoints**. `JobOperator.restart(executionId)` or relaunching with the same identifying parameters creates a new execution for previous work when the status permits. For large datasets, multi-threaded steps, and partitioning, reliable recovery holds only when input sources do not change unexpectedly, workers do not share unsafe state, and writers/side effects are idempotent. Test real failure scenarios and reconcile your data rather than relying solely on seeing a `COMPLETED` status.

@@ -1,24 +1,24 @@
-# Thông báo qua HTTP và điều kiện endpoint refresh
+# HTTP Notifications and Refresh Endpoint Requirements
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Trong chương **Configuration Watcher** của module **SPRING_CLOUD_KUBERNETES**, thông báo HTTP là một đường nối từ thay đổi ConfigMap hoặc Secret đến ứng dụng Spring đang chạy. Đường nối này chỉ hữu ích khi Watcher tìm đúng instance, gọi đúng endpoint và ứng dụng có khả năng áp dụng cấu hình mới.
+In the **Configuration Watcher** chapter of the **SPRING_CLOUD_KUBERNETES** module, HTTP notification is a link from a ConfigMap or Secret change to running Spring applications. This link is only useful when the Watcher locates the right instances, calls the right endpoint, and the application is capable of applying the new configuration.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả chuỗi phát hiện thay đổi, khám phá instance và gửi thông báo HTTP.
-- Xác định các điều kiện để endpoint refresh tồn tại, được expose và nhận được `POST` từ Watcher.
-- Ghép đúng địa chỉ, cổng và đường dẫn khi tách cổng nghiệp vụ với cổng quản trị.
-- Phân biệt quyền Kubernetes API, quyền mạng và quyền HTTP của ứng dụng.
-- Kiểm chứng thay đổi trên từng Pod thay vì chỉ dựa vào mã HTTP thành công.
+- Describe the sequence of change detection, instance discovery, and HTTP notification dispatch.
+- Identify the conditions required for the refresh endpoint to exist, be exposed, and receive a `POST` from the Watcher.
+- Match the address, port, and path properly when separating the business port from the management port.
+- Distinguish Kubernetes API permissions, network rules, and application HTTP permissions.
+- Verify changes on each Pod individually rather than relying solely on HTTP success codes.
 
-Ví dụ xuyên suốt là `inventory-service`: cổng nghiệp vụ `8080`, cổng quản trị `8081`, Actuator base path `/manage`. ConfigMap `inventory-config` chứa một thông điệp không mật và mã phiên bản cấu hình. Mục tiêu là Watcher gửi thông báo đến từng instance để ứng dụng đọc lại nguồn này.
+The running example is `inventory-service`: business port `8080`, management port `8081`, Actuator base path `/manage`. The ConfigMap `inventory-config` holds a non-sensitive message and a configuration version code. The goal is for the Watcher to notify each instance so the application reloads this source.
 
-## 1. HTTP notification thực hiện công việc gì?
+## 1. What Does HTTP Notification Do?
 
-Trong chế độ HTTP, Configuration Watcher dùng thông tin khám phá dịch vụ để tìm các instance đích và gửi `POST` đến endpoint refresh. Mặc định, đường dẫn là `/actuator/refresh` và cổng được lấy theo thông tin discovery. Có thể cấu hình lại khi ứng dụng dùng management port hoặc base path khác. Xem [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+In HTTP mode, Configuration Watcher uses service discovery information to find target instances and sends a `POST` to the refresh endpoint. By default, the path is `/actuator/refresh` and the port comes from discovery information. It can be reconfigured when an application uses a non-default management port or base path. See [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Luồng khái quát:
+Overview flow:
 
 ```mermaid
 sequenceDiagram
@@ -27,87 +27,87 @@ sequenceDiagram
     participant D as DiscoveryClient
     participant A as Pod A
     participant B as Pod B
-    API-->>W: Nguồn thuộc phạm vi theo dõi đã thay đổi
-    W->>D: Tìm các instance của ứng dụng đích
-    D-->>W: Địa chỉ, cổng và metadata instance
-    W->>A: POST endpoint refresh
-    W->>B: POST endpoint refresh
-    A->>A: Nạp lại nguồn và xử lý bean đủ điều kiện
-    B->>B: Nạp lại nguồn và xử lý bean đủ điều kiện
-    A-->>W: Phản hồi HTTP
-    B-->>W: Phản hồi HTTP
+    API-->>W: Source in watch scope changed
+    W->>D: Discover instances of target application
+    D-->>W: Instance address, port, and metadata
+    W->>A: POST refresh endpoint
+    W->>B: POST refresh endpoint
+    A->>A: Reload source and process eligible beans
+    B->>B: Reload source and process eligible beans
+    A-->>W: HTTP response
+    B-->>W: HTTP response
 ```
 
-Sơ đồ biểu diễn trách nhiệm, không cam kết thứ tự gửi hoặc mức song song của mọi phiên bản triển khai.
+The diagram illustrates responsibilities, without promising a specific dispatch order or concurrency level across every deployment version.
 
-Thông báo không nên được hiểu là Watcher gửi password mới hoặc toàn bộ nội dung ConfigMap trong request body. Ứng dụng phải có sẵn đường đọc cấu hình của nó, chẳng hạn Config Data đọc volume hoặc PropertySource đọc API. Notification là yêu cầu kiểm tra/nạp lại, còn dữ liệu đến từ nguồn được ứng dụng cấu hình.
+Notification must not be understood as the Watcher sending a new password or the entire ConfigMap content in the request body. The application must already have its own configuration loading path, such as Config Data reading a volume or PropertySource reading the API. Notification is a request to check/reload, while data comes from the source configured in the application.
 
-Một lời gọi kiểm tra tương đương về ý nghĩa có thể có dạng:
+A semantically equivalent test call can take the form:
 
 ```http
 POST /manage/refresh HTTP/1.1
-Host: <dia-chi-instance>:8081
+Host: <instance-address>:8081
 Content-Type: application/json
 
 {}
 ```
 
-Body `{}` minh họa cho thao tác kiểm tra thủ công; không phải yêu cầu khai báo giá trị cấu hình mới. Header và body thực tế của HTTP client trong Watcher phải được đối chiếu với phiên bản sử dụng.
+The `{}` body illustrates a manual test call; it is not a request declaring new configuration values. Actual headers and bodies sent by the Watcher's HTTP client must be checked against the version in use.
 
-## 2. Có ba nhóm điều kiện cần kiểm tra riêng
+## 2. Three Condition Groups to Verify Separately
 
-### 2.1. Watcher có phát thông báo cho đúng đích không?
+### 2.1. Does the Watcher Emit Notifications to the Right Target?
 
-- Nguồn thuộc namespace và phạm vi theo dõi đã cấu hình.
-- ConfigMap hoặc Secret đáp ứng điều kiện chọn nguồn của Watcher.
-- Tên hoặc metadata dùng để xác định ứng dụng đích là chính xác.
-- Discovery tìm được instance đang hoạt động trong phạm vi mong muốn.
+- The source belongs to the configured namespace and watch scope.
+- The ConfigMap or Secret satisfies the Watcher's source selection condition.
+- The name or metadata used to identify the target application is accurate.
+- Discovery finds active instances within the desired scope.
 
-Trong ví dụ, ConfigMap và ứng dụng có tên khác nhau. Vì vậy, phải khai báo ánh xạ đích phù hợp, thay vì mong Watcher tự suy ra từ tên volume hoặc tên Deployment.
+In the example, the ConfigMap and the application have different names. Therefore, an appropriate target mapping must be declared instead of expecting the Watcher to infer it from a volume name or Deployment name.
 
-### 2.2. Request có tới được endpoint không?
+### 2.2. Can the Request Reach the Endpoint?
 
-- Địa chỉ instance định tuyến được từ Pod của Watcher.
-- Cổng callback là cổng tiến trình thực sự lắng nghe.
-- Scheme HTTP/HTTPS và đường dẫn khớp với ứng dụng.
-- Cấu hình mạng, proxy, service mesh, TLS và chính sách truy cập cho phép request.
-- Xác thực, phân quyền và xử lý CSRF phù hợp với HTTP client gửi thông báo.
+- The instance address is routable from the Watcher Pod.
+- The callback port is the port the process actually listens on.
+- The HTTP/HTTPS scheme and path match the application.
+- Network configuration, proxies, service mesh, TLS, and access policies allow the request.
+- Authentication, authorization, and CSRF handling match the HTTP client sending the notification.
 
-### 2.3. Endpoint có áp dụng được thay đổi không?
+### 2.3. Can the Endpoint Apply the Change?
 
-- Thành phần Spring Cloud cung cấp endpoint refresh đang có trong ứng dụng và tương thích phiên bản.
-- Nguồn cấu hình mới có thể được đọc lại.
-- Bean/client tiêu thụ được thiết kế để nhận thay đổi.
-- Có bằng chứng từ đối tượng đang phục vụ rằng phiên bản mới đã được dùng.
+- The Spring Cloud component providing the refresh endpoint is present in the application and version-compatible.
+- The new configuration source can be reloaded.
+- Consuming beans/clients are designed to receive changes.
+- There is evidence from the serving object that the new version is in use.
 
-Một lỗi ở nhóm thứ ba không được giải quyết bằng cách mở thêm cổng. Một lỗi ở nhóm thứ nhất không được giải quyết bằng cách tắt bảo vệ endpoint.
+A failure in the third group is not solved by opening more ports. A failure in the first group is not solved by disabling endpoint protection.
 
-## 3. Điều kiện để endpoint refresh có mặt
+## 3. Conditions for the Refresh Endpoint to Exist
 
-### Có Actuator chưa đủ
+### Having Actuator Alone Is Not Enough
 
-Spring Boot Actuator cung cấp nền tảng quản trị; endpoint refresh trong ngữ cảnh bài học đến từ Spring Cloud Context. Nếu ứng dụng chỉ có Actuator, thêm `refresh` vào danh sách exposure không tự tạo ra endpoint đó.
+Spring Boot Actuator provides the management foundation; in this lesson's context, the refresh endpoint comes from Spring Cloud Context. If an application has Actuator alone, adding `refresh` to the exposure list does not create that endpoint.
 
-Ứng dụng JVM thực hành cần Spring Web, Actuator và thành phần Spring Cloud Context. Có thể dùng các starter phù hợp như `spring-boot-starter-web`, `spring-boot-starter-actuator` và `spring-cloud-starter`, được quản lý bằng bộ phiên bản Spring Boot/Spring Cloud tương thích. Nếu đã dùng một starter Spring Cloud Kubernetes kéo theo những thành phần này, kiểm tra dependency thực tế thay vì thêm nhiều starter trùng vai trò.
+The practice JVM application needs Spring Web, Actuator, and the Spring Cloud Context component. Suitable starters include `spring-boot-starter-web`, `spring-boot-starter-actuator`, and `spring-cloud-starter`, managed by a compatible Spring Boot/Spring Cloud release train. If you already use a Spring Cloud Kubernetes starter that pulls these in, inspect actual dependencies rather than adding duplicate starters.
 
-Không cần cài DiscoveryClient vào chính ứng dụng chỉ để nó nhận một `POST` đến refresh. Watcher cần khả năng tìm instance; ứng dụng nhận cần endpoint và đường đọc cấu hình. Hai trách nhiệm có thể được triển khai độc lập.
+You do not need to install DiscoveryClient inside the application itself just so it can receive a `POST` to refresh. The Watcher needs instance discovery capability; the receiving application needs the endpoint and a configuration read path. These two responsibilities can be deployed independently.
 
-### Bốn khái niệm khác nhau: tồn tại, cho phép thao tác, expose và authorize
+### Four Distinct Concepts: Presence, Access, Exposure, and Authorization
 
-| Khái niệm | Câu hỏi | Ví dụ lỗi |
+| Concept | Question | Example Failure |
 | --- | --- | --- |
-| Thành phần endpoint | Auto-configuration có tạo refresh endpoint không? | Thiếu Spring Cloud Context |
-| Tình trạng cho phép endpoint | Cấu hình endpoint/access có cho thao tác ghi không? | Tính năng bị tắt hoặc mức access chỉ đọc |
-| HTTP exposure | Endpoint có được ánh xạ ra HTTP không? | Chỉ expose `health` |
-| Authorization | Caller này có được thực hiện thao tác không? | Watcher không có danh tính hoặc quyền phù hợp |
+| Endpoint component | Does auto-configuration create the refresh endpoint? | Missing Spring Cloud Context |
+| Endpoint enablement/access | Does endpoint/access configuration allow write operations? | Feature disabled or read-only access level |
+| HTTP exposure | Is the endpoint mapped over HTTP? | Only `health` is exposed |
+| Authorization | Is this caller allowed to perform the operation? | Watcher lacks appropriate identity or permission |
 
-Tên thuộc tính điều khiển enabled/access có thể khác theo thế hệ Spring Boot. Với bản hỗ trợ giới hạn access toàn cục, một giới hạn chỉ đọc có thể chặn thao tác ghi dù endpoint nằm trong exposure. Cần đọc theo phiên bản đang chạy. Cơ chế endpoint và exposure được mô tả tại [Spring Boot Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
+Property names controlling enablement/access may vary across Spring Boot generations. On versions supporting global access restrictions, a read-only limit can block write operations even if the endpoint is in the exposure list. Always read docs matching the running version. Endpoint mechanisms and exposure are described in [Spring Boot Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
 
-Không mở `env`, `configprops`, `restart`, `shutdown` hoặc `*` chỉ để làm cho refresh hoạt động. Bài này sử dụng chiến lược refresh, không chuyển sang gọi shutdown để xử lý một endpoint bị thiếu.
+Do not open `env`, `configprops`, `restart`, `shutdown`, or `*` just to get refresh working. This lesson uses the refresh strategy, not switching to shutdown as a workaround for a missing endpoint.
 
-## 4. Cấu hình ứng dụng và nguồn trong ví dụ
+## 4. Application and Source Configuration in the Example
 
-### 4.1. Cấu hình khởi động của `inventory-service`
+### 4.1. Startup Configuration of `inventory-service`
 
 ```yaml
 spring:
@@ -132,17 +132,17 @@ management:
       show-details: never
 ```
 
-Giả định không có `management.server.base-path`, context path bổ sung hoặc path mapping riêng cho refresh. Khi đó, URL của refresh trên mỗi instance có dạng:
+Assume no `management.server.base-path`, extra servlet context path, or custom path mapping for refresh. Then the refresh URL on each instance takes the form:
 
 ```text
-http://<dia-chi-Pod>:8081/manage/refresh
+http://<Pod-address>:8081/manage/refresh
 ```
 
-Mẫu xác định đường dẫn và exposure, chưa khai báo đầy đủ chính sách xác thực. Trong lab, phải chọn một đường bảo vệ phù hợp ở phần sau và kiểm tra từ đúng nguồn gọi. Nếu Spring Security đã nằm trên classpath, không được giả định endpoint tự cho phép Watcher truy cập.
+The sample defines the path and exposure without declaring a full authentication policy yet. In the lab, choose an appropriate protection route later and test from the actual calling source. If Spring Security is already on the classpath, never assume the endpoint automatically permits the Watcher to access it.
 
-Không bind management server chỉ vào `127.0.0.1` nếu Watcher ở Pod khác cần gọi trực tiếp. Gọi từ trong container hoặc qua một công cụ chuyển tiếp có thể thành công trong khi kết nối từ Pod ngoài không tới được listener.
+Do not bind the management server solely to `127.0.0.1` if a Watcher in another Pod needs to call it directly. Calls from inside the container or via a forwarding tool can succeed while connections from an external Pod fail to reach the listener.
 
-### 4.2. ConfigMap chứa dữ liệu không mật
+### 4.2. ConfigMap Containing Non-Sensitive Data
 
 ```yaml
 apiVersion: v1
@@ -158,14 +158,14 @@ data:
   application.yaml: |
     inventory:
       config-version: inventory-v1
-      message: "Kiểm tra tồn kho trước khi xác nhận"
+      message: "Check inventory before confirming"
 ```
 
-Nhãn chọn nguồn và annotation chọn ứng dụng đích là hai mục đích khác nhau. Annotation `*.apps` chứa tên ứng dụng mà Watcher sẽ tìm qua discovery; nó không thay đổi giá trị `spring.application.name` trong ứng dụng.
+The source selection label and the target application annotation serve two different purposes. The `*.apps` annotation holds the application name the Watcher will look up via discovery; it does not change `spring.application.name` inside the application.
 
-Nếu hệ thống sử dụng cách chọn đích bằng metadata labels thay cho tên, cần kiểm tra hỗ trợ của phiên bản, nhãn được đưa vào `ServiceInstance` và tiền tố metadata nếu có. Đừng thêm đồng thời nhiều cơ chế chọn đích mà không biết cơ chế nào được ưu tiên.
+If the system uses metadata labels for targeting instead of names, verify version support, which labels are copied into `ServiceInstance`, and any metadata prefix. Do not add multiple targeting mechanisms simultaneously without knowing which one takes precedence.
 
-Tệp được mount bằng volume thông thường, không dùng `subPath`. Phần sau là trích đoạn Pod template, không phải Deployment đầy đủ:
+The file is mounted via a normal directory volume, not `subPath`. Below is a Pod template snippet, not a full Deployment:
 
 ```yaml
 spec:
@@ -191,35 +191,35 @@ spec:
                 path: application.yaml
 ```
 
-`containerPort: 8081` chỉ khai báo thông tin cổng trong Pod specification, không tự tạo listener. Chính `management.server.port` và tiến trình ứng dụng tạo listener thực tế.
+`containerPort: 8081` only declares port information in the Pod specification; it does not create a listener by itself. `management.server.port` and the application process create the actual listener.
 
-### 4.3. Chỉ đọc tệp không đòi hỏi ứng dụng đọc API
+### 4.3. File-Only Reading Does Not Require the App to Call the API
 
-Kubelet cấp volume theo khai báo của Pod. Trong thiết kế chỉ đọc tệp, ứng dụng không cần quyền API ConfigMap/Secret chỉ cho thao tác đó. Nếu không có tính năng khác cần token Kubernetes, có thể cân nhắc tắt tự động mount token của ServiceAccount ứng dụng.
+Kubelet populates the volume per the Pod specification. In a file-only reading design, the application does not need ConfigMap/Secret API permissions just for that read. If no other feature requires a Kubernetes token, consider disabling automatic mounting of the application's ServiceAccount token.
 
-Watcher là thành phần khác: nó cần quyền phù hợp để theo dõi nguồn và khám phá instance. Không sao chép quyền của Watcher sang mọi ứng dụng chỉ vì cả hai cùng tham gia cập nhật cấu hình.
+The Watcher is a different component: it needs appropriate permissions to watch sources and discover instances. Do not copy the Watcher's permissions to every application merely because both participate in configuration updates.
 
-## 5. Ghép đúng địa chỉ, management port và base path
+## 5. Matching Address, Management Port, and Base Path
 
-### 5.1. Mặc định chỉ đúng khi ứng dụng cũng dùng mặc định
+### 5.1. Defaults Only Work When the Application Also Uses Defaults
 
-Nếu discovery cung cấp cổng nghiệp vụ `8080` nhưng refresh nằm ở `8081`, lời gọi mặc định đến cổng discovery sẽ sai. Nếu base path là `/manage` nhưng Watcher gọi `/actuator/refresh`, sai đường dẫn vẫn xảy ra dù mạng và xác thực đều đúng.
+If discovery provides business port `8080` while refresh listens on `8081`, a default call to the discovery port will fail. If the base path is `/manage` while the Watcher calls `/actuator/refresh`, a path mismatch occurs even when networking and authentication are valid.
 
-Các thành phần của URL cần được ghi nhận rõ:
+The URL components must be tracked clearly:
 
-| Thành phần | Trong ví dụ | Nguồn quyết định |
+| Component | In Example | Governing Source |
 | --- | --- | --- |
-| Scheme | `http` | Cấu hình truyền và listener/proxy thực tế |
-| Host | Địa chỉ của instance được khám phá | Discovery và đường định tuyến |
-| Port | `8081` | Cổng management, được cung cấp cho Watcher |
-| Actuator base path | `/manage` | Cấu hình ứng dụng và metadata/cấu hình Watcher |
-| Endpoint | `refresh` | Endpoint được gọi trong chiến lược refresh |
+| Scheme | `http` | Transport config and actual listener/proxy |
+| Host | Discovered instance address | Discovery and routing path |
+| Port | `8081` | Management port provided to the Watcher |
+| Actuator base path | `/manage` | Application config and Watcher metadata/config |
+| Endpoint | `refresh` | Endpoint invoked by the refresh strategy |
 
-Port được khai báo trên Service, `targetPort`, cổng listener và cổng trong `ServiceInstance` không nên bị coi là cùng một giá trị một cách mặc định. Đối chiếu địa chỉ callback cuối cùng trong quan sát của Watcher với socket thật ở Pod.
+Port declared on a Service, `targetPort`, listener port, and the port in `ServiceInstance` should not be assumed identical by default. Compare the final callback address observed by the Watcher with the actual socket on the Pod.
 
-### 5.2. Cung cấp metadata cho Service
+### 5.2. Providing Metadata on the Service
 
-Tài liệu Watcher hỗ trợ annotation `boot.spring.io/actuator` trên Service cho management port hoặc Actuator path khác mặc định. Ví dụ phù hợp với ứng dụng ở trên:
+Watcher documentation supports the `boot.spring.io/actuator` annotation on a Service for a non-default management port or Actuator path. Example matching the application above:
 
 ```yaml
 apiVersion: v1
@@ -240,13 +240,13 @@ spec:
       targetPort: 8080
 ```
 
-Cú pháp URI với phần host để trống là metadata theo cách Watcher mô tả, không phải URL để người dùng dán vào trình duyệt. Host của lời gọi phải đến từ instance. Giá trị biểu diễn base quản trị; không thêm `/refresh` vào base rồi vô tình tạo đường dẫn lặp endpoint.
+This URI syntax with an empty host segment is metadata as defined by the Watcher, not a URL for a user to paste into a browser. The call host comes from the instance. The value represents the management base; do not append `/refresh` to the base and accidentally create a duplicated endpoint path.
 
-Trong mẫu này, Service có cổng nghiệp vụ; callback được cấu hình tới cổng management của từng instance. Không bắt buộc biến management port thành cổng công khai của Service hoặc Ingress chỉ để Watcher gọi trực tiếp Pod. Cần xác minh đường discovery và callback của triển khai đang dùng. Tham khảo [Watcher: Non-Default Management Port and Actuator Path](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html#_non_default_management_port_and_actuator_path).
+In this sample, the Service exposes the business port; callbacks are configured to target each instance's management port. You are not required to turn the management port into a public Service or Ingress port just so the Watcher can call Pods directly. Verify the discovery and callback paths of your deployment. Reference [Watcher: Non-Default Management Port and Actuator Path](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html#_non_default_management_port_and_actuator_path).
 
-### 5.3. Cấu hình chung trên Watcher là một lựa chọn khác
+### 5.3. Shared Watcher Configuration Is Another Option
 
-Nếu nhiều ứng dụng có cùng quy ước cổng/path, có thể cấu hình thuộc tính tương ứng trên chính Watcher:
+If multiple applications share the same port/path convention, the corresponding properties can be configured on the Watcher itself:
 
 ```yaml
 spring:
@@ -258,72 +258,72 @@ spring:
           actuator-path: /manage
 ```
 
-Các tên YAML trên dùng kiểu kebab-case cho `actuatorPort` và `actuatorPath` được tài liệu mô tả. Đây là cấu hình của Watcher, không phải cấu hình tạo endpoint trong ứng dụng.
+The YAML names above use kebab-case for `actuatorPort` and `actuatorPath` as documented. This is Watcher configuration, not configuration that creates the endpoint inside the application.
 
-Nếu dùng đồng thời metadata và cấu hình chung, kiểm tra thứ tự ưu tiên trong phiên bản cụ thể và quan sát URL cuối cùng. Với nhóm ứng dụng có cổng/path khác nhau, metadata theo Service thường thể hiện khác biệt rõ hơn một giá trị chung áp cho tất cả.
+If using both Service metadata and global configuration, check precedence in your exact version and observe the final URL. When applications have differing ports/paths, per-Service metadata expresses those differences more cleanly than a single global value applied to all.
 
-### 5.4. Listener và đường dẫn phải khớp trong ứng dụng
+### 5.4. Listener and Path Must Match Inside the Application
 
-Khi tách management port, cách ghép base path chịu ảnh hưởng của `management.server.base-path`; khi dùng chung cổng, servlet context path hoặc WebFlux base path có thể tham gia vào đường dẫn. Đừng chỉ sửa annotation của Watcher mà bỏ qua route thực tế của server. Xem [Spring Boot Monitoring and Management Over HTTP](https://docs.spring.io/spring-boot/reference/actuator/monitoring.html).
+When separating the management port, base path assembly is affected by `management.server.base-path`; when sharing the port, servlet context path or WebFlux base path may factor into the route. Do not edit Watcher annotations while ignoring the server's actual route. See [Spring Boot Monitoring and Management Over HTTP](https://docs.spring.io/spring-boot/reference/actuator/monitoring.html).
 
-Nếu ánh xạ endpoint refresh sang tên khác, Watcher không mặc nhiên suy ra tên mới đó. Cần kiểm tra khả năng cấu hình URL/chiến lược hoặc khôi phục một hợp đồng endpoint thống nhất.
+If you remap the refresh endpoint to another name, the Watcher does not automatically infer that new name. Check URL/strategy configurability or restore a unified endpoint contract.
 
-## 6. Discovery quyết định tập instance được thông báo
+## 6. Discovery Determines Which Instances Receive Notifications
 
-HTTP callback của Watcher cần danh sách các instance, không chỉ một địa chỉ cân bằng tải chung. Một request thủ công đến Service có thể chỉ đi tới một Pod; gọi lặp nhiều lần không chứng minh đã chạm đủ replica.
+The Watcher's HTTP callback needs a list of instances, not just one load-balanced VIP. A manual request to a Service may hit only one Pod; repeating it several times does not prove every replica was reached.
 
-Tên `inventory-service` trong ví dụ được dùng nhất quán ở cấu hình ứng dụng, Service và annotation chọn đích. Đây là quy ước giúp tránh mơ hồ, không phải Kubernetes bắt buộc mọi tên tài nguyên phải giống nhau. Nếu thay một trong các tên, phải xem chính xác tên nào discovery đang dùng làm service id.
+The name `inventory-service` in the example is used consistently across application config, Service, and target annotation. This is a convention to avoid ambiguity, not a Kubernetes requirement that every resource name be identical. If you change any of those names, check precisely which name discovery uses as the service ID.
 
-Kiểm tra Service selector, endpoint được công bố, namespace và trạng thái instance. Các cách triển khai DiscoveryClient có lựa chọn về metadata, cổng và phạm vi tìm kiếm; đối chiếu tài liệu đúng client thay vì suy đoán từ tên Deployment. Xem [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+Inspect the Service selector, published endpoints, namespace, and instance status. DiscoveryClient implementations offer options for metadata, ports, and search scope; check documentation for the exact client rather than guessing from Deployment names. See [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Spring Cloud LoadBalancer giải quyết việc chọn một instance cho lời gọi dịch vụ thông thường. Nó không biến một lần gọi refresh qua Service thành thao tác phát đến tất cả Pod. Khả năng phát thông báo theo từng instance phải được kiểm tra ở Watcher.
+Spring Cloud LoadBalancer solves picking one instance for normal service calls. It does not turn a single refresh call via a Service into a broadcast to all Pods. Per-instance notification delivery must be verified on the Watcher side.
 
-## 7. Bảo vệ HTTP: xác thực, phân quyền và CSRF
+## 7. HTTP Protection: Authentication, Authorization, and CSRF
 
-### 7.1. Quyền Kubernetes API không phải quyền của endpoint
+### 7.1. Kubernetes API Permissions Are Not Endpoint Permissions
 
-Một ServiceAccount được phép `watch configmaps` chỉ có quyền tương ứng ở Kubernetes API. Quyền đó không tự được ứng dụng diễn giải thành quyền gọi `POST /manage/refresh`.
+A ServiceAccount allowed to `watch configmaps` holds that privilege only at the Kubernetes API. That permission is not interpreted by the application as authorization to call `POST /manage/refresh`.
 
-Tương tự, một token của Kubernetes không tự trở thành bearer token mà Spring Security chấp nhận. Nếu ứng dụng cần JWT, Basic authentication, mTLS hoặc danh tính qua proxy, đường gửi HTTP phải thực sự đáp ứng cơ chế đó.
+Similarly, a Kubernetes token does not automatically become a bearer token accepted by Spring Security. If the application requires JWT, Basic authentication, mTLS, or proxy-asserted identity, the HTTP dispatch path must genuinely satisfy that mechanism.
 
-Không giả định rằng tạo một Secret chứa username/password hoặc đặt một biến môi trường bất kỳ vào Watcher là client sẽ tự thêm `Authorization`. Cần kiểm tra HTTP client và tùy chọn tích hợp được hỗ trợ của đúng phiên bản. Nếu client chuẩn không đáp ứng yêu cầu, lựa chọn một tích hợp có kiểm chứng, chẳng hạn đường mTLS của nền tảng hoặc thành phần bổ sung được kiểm soát; không giữ cấu hình xác thực trên server mà bỏ trống phần caller.
+Do not assume that creating a Secret with username/password or setting an arbitrary environment variable on the Watcher will make its client automatically attach an `Authorization` header. Check the HTTP client and supported integration options of the exact version. If the standard client does not meet requirements, pick a verified integration such as platform mTLS or a controlled extension component; never keep auth enabled on the server while leaving the caller unconfigured.
 
-### 7.2. Chọn rõ mô hình bảo vệ cho đường quản trị
+### 7.2. Explicitly Choose a Protection Model for the Management Path
 
-| Mô hình | Điều phải cấu hình | Điều chưa được bảo đảm chỉ bởi mô hình đó |
+| Model | What Must Be Configured | What Is Not Guaranteed by That Model Alone |
 | --- | --- | --- |
-| Cô lập mạng quản trị | Chỉ nguồn được phép tới cổng management, không public qua Ingress | Danh tính ở mức ứng dụng nếu ai đó vào được vùng mạng |
-| Xác thực/phân quyền tại ứng dụng | Caller có thông tin xác thực hợp lệ và quyền refresh | Đường mạng, TLS và khả năng client gửi đúng thông tin |
-| mTLS hoặc chính sách service mesh | Danh tính workload, trust và authorization đúng đường gọi | Bean có refresh được hay cấu hình mới đã tới Pod |
+| Management network isolation | Only allowed sources reach management port; not exposed via Ingress | Application-level identity if someone enters that network segment |
+| App-level authentication/authorization | Caller has valid credentials and refresh privilege | Network path, TLS, and client's ability to send credentials properly |
+| mTLS or service mesh policy | Workload identity, trust, and authorization on the exact call path | Whether beans refresh or new config reached the Pod |
 
-Có thể kết hợp các lớp. Trong lab chỉ dùng mạng nội bộ, phải xác định rõ cổng management được bảo vệ bởi chính sách nào. Trong hệ thống yêu cầu xác thực danh tính, cần kiểm thử đúng danh tính của Watcher; lời gọi thành công bằng tài khoản quản trị cá nhân không chứng minh Watcher có quyền.
+Layers can be combined. In an internal-network-only lab, clearly identify which policy guards the management port. In systems requiring identity verification, test using the Watcher's actual identity; a call succeeding with a personal admin account does not prove the Watcher is authorized.
 
-### 7.3. Vì sao POST có thể bị `403` dù đăng nhập được?
+### 7.3. Why Can POST Return `403` Even After Logging In?
 
-CSRF là một nguyên nhân thường gặp. Endpoint refresh thay đổi trạng thái ứng dụng nên dùng `POST`; cơ chế CSRF mặc định của Spring Security có thể từ chối request thiếu token phù hợp.
+CSRF is a frequent culprit. Because the refresh endpoint mutates application state, it uses `POST`; Spring Security's default CSRF protection may reject requests lacking a valid token.
 
-Nếu đường quản trị là lời gọi máy tới máy và đã có mô hình bảo vệ thích hợp, có thể cấu hình ngoại lệ CSRF hẹp cho endpoint đó theo thiết kế bảo mật. Không tắt CSRF toàn ứng dụng chỉ để một callback hoạt động, nhất là ứng dụng còn dùng cookie/session cho giao diện người dùng. Xem [Spring Security CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html).
+If the management path is a machine-to-machine call already guarded by an appropriate protection model, a narrow CSRF exception can be configured for that endpoint per security design. Never disable CSRF across the entire application just to make a callback work, especially if the application also serves browser UI sessions with cookies. See [Spring Security CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html).
 
-Một hợp đồng phân quyền có thể được mô tả như sau:
+An authorization contract can be stated as:
 
 ```text
-POST endpoint refresh:
-  - chỉ chấp nhận caller thuộc nhóm được cấp quyền làm mới cấu hình
-  - áp dụng cơ chế xác thực mà HTTP client đã hỗ trợ thực tế
-  - xử lý CSRF riêng theo mô hình máy tới máy đã chọn
-Các endpoint và luồng trình duyệt khác:
-  - giữ quy tắc bảo vệ phù hợp của chúng
+POST refresh endpoint:
+  - only accept callers belonging to a role authorized to refresh configuration
+  - apply the authentication mechanism actually supported by the HTTP client
+  - handle CSRF specifically according to the chosen machine-to-machine model
+Other endpoints and browser flows:
+  - retain their appropriate protection rules
 ```
 
-Đây là hợp đồng thiết kế, không phải đoạn cấu hình Spring Security có thể dán để chạy cho mọi phiên bản. Khi bổ sung `SecurityFilterChain`, phải kiểm tra cả các route còn lại của ứng dụng, vì cơ chế auto-configuration có thể nhường quyền điều khiển cho cấu hình tùy biến.
+This is a design contract, not a copy-paste Spring Security snippet valid for every version. When adding a `SecurityFilterChain`, verify all remaining application routes, because auto-configuration may yield control to your custom configuration.
 
-CORS chủ yếu liên quan đến trình duyệt. Sửa CORS không thay thế xử lý authorization hoặc CSRF cho Watcher, vốn là một HTTP client máy tới máy.
+CORS pertains primarily to browsers. Changing CORS does not replace authorization or CSRF handling for the Watcher, which is a machine-to-machine HTTP client.
 
-## 8. Mạng và TLS phải phù hợp với callback thực tế
+## 8. Network and TLS Must Match the Actual Callback
 
-### 8.1. Mẫu NetworkPolicy cho lab cùng namespace
+### 8.1. Sample NetworkPolicy for a Single-Namespace Lab
 
-Giả định Pod ứng dụng có nhãn `app: inventory-service`, Pod Watcher có nhãn `app: configuration-watcher`, và các client nghiệp vụ trong lab có nhãn `role: inventory-client`. Mẫu sau cho Watcher tới cổng quản trị, đồng thời khai báo riêng đường client nghiệp vụ tới `8080`:
+Assume application Pods carry `app: inventory-service`, Watcher Pods carry `app: configuration-watcher`, and business clients in the lab carry `role: inventory-client`. The sample below lets the Watcher reach the management port while separately declaring business client access to `8080`:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -354,27 +354,27 @@ spec:
           port: 8080
 ```
 
-Các nhãn là quy ước của lab và phải được gắn đúng vào workload thực tế. `podSelector` trong các nguồn trên chọn Pod cùng namespace. Nếu Watcher ở namespace khác, cần mô tả nguồn liên namespace đúng cách thay vì sao chép nguyên mẫu này.
+These labels are lab conventions and must be applied to the actual workloads. `podSelector` in the sources above matches Pods in the same namespace. If the Watcher resides in another namespace, express cross-namespace sources properly rather than copying this snippet as is.
 
-Policy chọn Pod đích và giới hạn ingress; các caller nghiệp vụ khác không đáp ứng quy tắc sẽ cần được thiết kế thêm. Đây không phải policy đầy đủ của mọi hệ thống production. Nếu Watcher đang bị giới hạn egress, còn phải cho phép đường ra tương ứng, cùng DNS và đường Kubernetes API cần thiết.
+The policy selects target Pods and restricts ingress; any other business callers not matching the rules will require additional design. This is not a complete policy for every production system. If the Watcher has restricted egress, you must also allow its outbound path, along with DNS and required Kubernetes API access.
 
-NetworkPolicy cần plugin mạng hỗ trợ thực thi. Những policy cùng áp dụng có tính cộng gộp: một policy khác cho phép rộng hơn có thể khiến kết quả khác với mong đợi khi chỉ đọc mẫu này. NetworkPolicy kiểm soát mạng, không kiểm tra danh tính người dùng hay quyền của từng URL. Xem [Kubernetes Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
+NetworkPolicy requires a CNI plugin that enforces it. Co-existing policies are additive: another broader allow policy can produce behavior different from reading this snippet alone. NetworkPolicy controls networking; it does not check user identity or per-URL permissions. See [Kubernetes Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
 
-Người có quyền tạo hoặc sửa Pod để gắn nhãn nguồn cũng có thể ảnh hưởng tới ranh giới dựa trên nhãn. Vì thế quyền triển khai và mô hình danh tính workload phải được xét cùng chính sách mạng.
+Anyone allowed to create or edit Pods to attach source labels can also affect label-based boundaries. Therefore, deployment permissions and workload identity models must be evaluated alongside network policies.
 
-### 8.2. HTTPS và service mesh
+### 8.2. HTTPS and Service Mesh
 
-Nếu management listener dùng HTTPS, scheme của callback phải tương ứng và HTTP client phải tin chuỗi chứng thư. Khi gọi thẳng địa chỉ Pod, một chứng thư chỉ cấp cho DNS của Service có thể không khớp tên đích mà client đang xác minh.
+If the management listener uses HTTPS, the callback scheme must match and the HTTP client must trust the certificate chain. When calling a Pod address directly, a certificate issued solely for the Service DNS name may fail hostname verification against the target IP/host the client checks.
 
-Cần thiết kế danh tính và đường gọi phù hợp: chứng thư đúng tên, proxy hoặc mesh có cơ chế định danh tương ứng. Không dùng việc tắt kiểm tra chứng thư như cách sửa mặc định. mTLS của mesh còn có thể chặn request dù cấu hình ứng dụng và NetworkPolicy đều đúng.
+Design matching identity and call paths: proper SAN certificates, proxies, or a service mesh with appropriate identity enforcement. Do not disable certificate verification as a default fix. Mesh mTLS can also block requests even when application configuration and NetworkPolicy are both correct.
 
-Quan sát địa chỉ đích ở đường gửi thực tế. Một URL công khai qua Ingress có thể đi qua rewrite, login hoặc cân bằng tải khác hoàn toàn callback trực tiếp đến instance.
+Inspect the target address on the actual dispatch path. A public URL behind an Ingress may traverse rewrites, login gates, or load balancers completely different from a direct instance callback.
 
-## 9. Bean đủ điều kiện và bằng chứng áp dụng
+## 9. Eligible Beans and Evidence of Application
 
-### 9.1. Một bean minh họa cho cấu hình không mật
+### 9.1. An Illustrative Bean for Non-Sensitive Configuration
 
-Mẫu sau dùng `@RefreshScope` để đối tượng đích có thể được tạo lại sau refresh:
+The sample below uses `@RefreshScope` so the target object can be recreated after a refresh:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -391,7 +391,7 @@ public class InventoryMessage {
             @Value("${inventory.config-version}") String version,
             @Value("${inventory.message}") String message) {
         if (version.isBlank() || message.isBlank()) {
-            throw new IllegalArgumentException("Thiếu cấu hình thông điệp tồn kho");
+            throw new IllegalArgumentException("Missing inventory message configuration");
         }
         this.version = version;
         this.message = message;
@@ -406,9 +406,9 @@ public class InventoryMessage {
 }
 ```
 
-Đặt lớp trong package được Spring quét. Lớp và phương thức cần được proxy không để `final`. Record ở đây chỉ là giá trị trả về không mật, không phải một record cấu hình được giả định có thể rebind.
+Place the class in a Spring component-scanned package. Classes and methods requiring proxying must not be `final`. The record here is simply a non-sensitive return value, not a configuration record assumed to be rebindable.
 
-Một controller dành cho lab có thể lấy snapshot từ chính bean được chức năng sử dụng:
+A lab controller can read the snapshot from the exact bean used by the feature:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -437,37 +437,37 @@ public class InventoryConfigController {
 }
 ```
 
-Controller nằm trên cổng nghiệp vụ `8080` trong mẫu và cần được bảo vệ như đường chẩn đoán nội bộ. Đường dẫn `internal` không tự cung cấp cơ chế bảo mật. Trong hệ thống thật, nên đối chiếu thêm UID Pod để phân biệt instance bị thay thế.
+In the sample, the controller sits on business port `8080` and must be protected as an internal diagnostic path. The `internal` path segment does not provide security by itself. In production, also correlate Pod UIDs to distinguish replaced instances.
 
-Đừng đọc snapshot một lần trong constructor của controller rồi giữ mãi bản sao đó. Cũng không gắn `appliedVersion` từ một nguồn mới khác với đối tượng đã tạo ra hành vi; marker cần phản ánh đúng cấu hình đang được dùng.
+Do not read the snapshot once in the controller's constructor and cache that copy forever. Nor should you attach `appliedVersion` from a separate new source unrelated to the object producing behavior; the marker must reflect the configuration actually in use.
 
-### 9.2. HTTP thành công chưa phải toàn bộ công việc thành công
+### 9.2. HTTP Success Is Not Full Completion
 
-Endpoint refresh có thể trả danh sách khóa được phát hiện thay đổi. Ví dụ một phản hồi minh họa:
+The refresh endpoint may return the list of keys detected as changed. An illustrative response:
 
 ```json
 ["inventory.config-version", "inventory.message"]
 ```
 
-Danh sách và thứ tự không phải hợp đồng nghiệp vụ mà ứng dụng nên phụ thuộc. Một phản hồi `[]` có thể xảy ra khi nguồn không đổi, đã có lần refresh trước đó, hoặc lần nạp chưa nhìn thấy dữ liệu mới. Nó cần được diễn giải cùng phiên bản đang phục vụ.
+The list and ordering are not a business contract an application should rely upon. A `[]` response can happen when the source did not change, a prior refresh already occurred, or the reload did not yet see fresh data. It must be interpreted alongside the version actively being served.
 
-`@RefreshScope` có cơ chế tạo lại đối tượng đích khi sử dụng; lỗi khởi tạo có thể xuất hiện ở lần gọi tiếp theo. Một singleton thông thường giữ `@Value` lúc khởi tạo không tự có khả năng đổi chỉ vì endpoint đã được gọi. Các giới hạn của refresh scope được mô tả tại [Spring Cloud Context: Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html#refresh-scope).
+`@RefreshScope` recreates the target object upon access; initialization errors may surface on the next call. A plain singleton capturing `@Value` at startup does not gain the ability to update simply because the endpoint was called. Refresh scope limitations are described in [Spring Cloud Context: Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/application-context-services.html#refresh-scope).
 
-Không suy ra rằng datasource, HTTP client hoặc mọi bean của ứng dụng đều được thay an toàn. Với thành phần không hỗ trợ refresh hoặc ứng dụng đóng gói theo chế độ không hỗ trợ cơ chế này, lựa chọn rolling replacement phù hợp hơn việc chỉ làm cho HTTP trả `200`.
+Do not infer that a DataSource, HTTP client, or every bean in the application is safely replaced. For components that do not support refresh or applications packaged in modes incompatible with it, rolling replacement is more appropriate than merely making HTTP return `200`.
 
-### 9.3. Dữ liệu mới phải tới trước hoặc được kiểm tra lại
+### 9.3. Fresh Data Must Arrive First or Be Re-Verified
 
-Với volume, tín hiệu HTTP có thể đến trước khi tệp được cập nhật. Watcher có tùy chọn chờ trước thông báo, nhưng một khoảng chờ cố định không chứng minh mọi Pod đã có dữ liệu.
+With volumes, the HTTP signal may arrive before the file updates. The Watcher has an option to wait before notifying, yet a fixed delay does not prove every Pod has received the data.
 
-ConfigMap volume được cập nhật theo cơ chế lan truyền của Kubernetes; biến môi trường trong tiến trình không tự đổi, còn `subPath` không nhận cập nhật tự động như volume thông thường. Xem [Kubernetes ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
+ConfigMap volumes update via Kubernetes propagation; environment variables in a running process do not change, and `subPath` mounts do not receive automatic updates like standard directory volumes. See [Kubernetes ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-Cần theo dõi phiên bản đã áp dụng và có phương án xử lý khi chưa đạt mục tiêu: kiểm tra lại, gọi lại theo quy trình được kiểm soát hoặc thay Pod. Không giả định Watcher của mọi phiên bản có cùng retry, timeout hay khả năng đối soát bền vững.
+Track the applied version and have a remediation plan when targets are missed: re-check, re-invoke through a controlled procedure, or replace the Pod. Do not assume Watchers across all versions share the same retry, timeout, or durable reconciliation behavior.
 
-## 10. Kiểm tra theo ba lớp trước khi thử tự động
+## 10. Three-Layer Checks Before Automated Testing
 
-### 10.1. Endpoint trên một Pod có hoạt động không?
+### 10.1. Does the Endpoint Work on a Single Pod?
 
-Giả định ứng dụng đã có mã ví dụ, image phù hợp, volume, Service và chính sách truy cập đã chọn. Trước khi sửa cấu hình, lấy danh sách Pod:
+Assume the application already has the sample code, matching image, volume, Service, and chosen access policy. Before editing configuration, list the Pods:
 
 ```powershell
 kubectl -n training-watcher get pods -l app=inventory-service
@@ -475,16 +475,16 @@ kubectl -n training-watcher get service inventory-service
 kubectl -n training-watcher get endpointslices -l kubernetes.io/service-name=inventory-service
 ```
 
-EndpointSlice hỗ trợ kiểm tra tập địa chỉ được công bố; implementation discovery thực tế có thể đọc tài nguyên hoặc dùng bộ lọc khác. Không coi quyền của tài khoản chạy `kubectl` là quyền của Watcher.
+EndpointSlices help inspect published addresses; the actual discovery implementation may read different resources or apply filters. Do not equate the permissions of the account running `kubectl` with the Watcher's permissions.
 
-Trong terminal thứ nhất, chọn một Pod đã quan sát và giữ port-forward chạy:
+In the first terminal, pick an observed Pod and keep port-forward running:
 
 ```powershell
-$selectedPod = 'TEN_POD_UNG_DUNG'
+$selectedPod = 'APP_POD_NAME'
 kubectl -n training-watcher port-forward pod/$selectedPod 18081:8081 18080:8080
 ```
 
-Trong terminal thứ hai, theo mô hình lab cho phép caller này thực hiện thao tác:
+In the second terminal, using the lab model permitting this caller to perform the action:
 
 ```powershell
 Invoke-RestMethod -Method Get -Uri 'http://127.0.0.1:18081/manage/health'
@@ -492,98 +492,98 @@ Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:18081/manage/refresh' -Con
 Invoke-RestMethod -Method Get -Uri 'http://127.0.0.1:18080/internal/inventory-config'
 ```
 
-Nếu có xác thực, phải dùng cơ chế được cấp; mẫu không chứa thông tin xác thực và không hướng dẫn đưa chúng vào lịch sử shell. Thành công ở bước này xác nhận route và hành vi trên Pod được chọn, chưa kiểm tra đường mạng từ Watcher.
+If authentication is enabled, use the issued mechanism; the sample omits credentials and avoids placing them in shell history. Success at this step confirms the route and behavior on the selected Pod, without yet testing the network path from the Watcher.
 
-GET health thành công không chứng minh POST refresh được authorize hoặc vượt qua CSRF. Tương tự, thành công qua port-forward không chứng minh cổng management đang truy cập được từ Pod khác theo chính sách mạng.
+A successful `GET health` does not prove `POST refresh` is authorized or passes CSRF. Likewise, succeeding via port-forward does not prove the management port is reachable from another Pod under network policies.
 
-### 10.2. Request từ nguồn mạng của Watcher có tới được không?
+### 10.2. Can Requests From the Watcher's Network Origin Reach It?
 
-Lấy chính xác địa chỉ instance mà discovery cung cấp, rồi kiểm tra từ Pod Watcher hoặc môi trường chẩn đoán được phép có cùng điều kiện mạng và danh tính. Nếu container Watcher có `curl`, có thể dùng mẫu lab:
+Take the exact instance address provided by discovery, then test from the Watcher Pod or an authorized diagnostic environment sharing the same network conditions and identity. If the Watcher container includes `curl`, you can use this lab command:
 
 ```powershell
-$watcherPod = 'TEN_POD_WATCHER'
-$targetPodIp = 'IP_POD_UNG_DUNG'
+$watcherPod = 'WATCHER_POD_NAME'
+$targetPodIp = 'APP_POD_IP'
 kubectl -n training-watcher exec $watcherPod -- curl --silent --show-error --connect-timeout 3 --max-time 10 -X POST -H 'Content-Type: application/json' -d '{}' "http://${targetPodIp}:8081/manage/refresh"
 ```
 
-Các giá trị là chỗ điền từ quan sát thực tế. Timeout trong lệnh chỉ là lựa chọn chẩn đoán, không phải cấu hình timeout của Watcher. Nếu image không có tiện ích, dùng phương án chẩn đoán được môi trường cho phép; không cài tùy tiện công cụ vào container production.
+These values are placeholders populated from live observation. The timeouts in the command are diagnostic choices, not the Watcher's timeout configuration. If the image has no utilities, use a diagnostic method permitted by the environment; do not install arbitrary tools into production containers.
 
-Thử bằng công cụ khác vẫn chỉ xác minh lớp mạng và endpoint theo request của công cụ. Nếu công cụ dùng credential khác hoặc proxy khác HTTP client của Watcher, chưa thể kết luận đường tự động đã đúng.
+Testing with another tool still only verifies the network layer and endpoint for that tool's request. If the tool uses different credentials or a different proxy than the Watcher's HTTP client, you cannot conclude the automated path is working yet.
 
-### 10.3. Watcher có thực sự chọn và gọi instance đó không?
+### 10.3. Does the Watcher Actually Select and Call That Instance?
 
-Đối chiếu nguồn được chọn, tên ứng dụng, danh sách instance, URL callback và kết quả gửi trong log/quan sát của Watcher. Khi gặp `Forbidden` ở Kubernetes API, kiểm tra quyền của đúng ServiceAccount; khi gặp `401/403` từ ứng dụng, kiểm tra bảo vệ HTTP.
+Cross-check the selected source, application name, instance list, callback URL, and dispatch result in Watcher logs/telemetry. When hitting `Forbidden` on the Kubernetes API, check permissions of the proper ServiceAccount; when hitting `401/403` from the application, check HTTP protection.
 
-Một lệnh kiểm tra quyền API minh họa, nếu người chạy được phép impersonate:
+An illustrative API permission check, if the operator is allowed to impersonate:
 
 ```powershell
 kubectl auth can-i watch configmaps -n training-watcher --as=system:serviceaccount:training-watcher:configuration-watcher
 ```
 
-Tên ServiceAccount phải khớp triển khai. Thiếu quyền impersonate của người chạy là lỗi khác với kết quả kiểm tra quyền Watcher. Các quyền discovery cần thiết còn phụ thuộc client và tài nguyên được dùng; không cấp `cluster-admin` để bỏ qua việc xác định đó.
+The ServiceAccount name must match the deployment. Lack of impersonation rights for the operator is a different error from the Watcher's permission result. Required discovery permissions also depend on the client and resources used; do not grant `cluster-admin` to skip identifying them.
 
-## 11. Thử end-to-end mà không che mất lỗi callback
+## 11. End-to-End Testing Without Masking Callback Errors
 
-Sau khi các phép thử thủ công ban đầu đã qua, xác nhận mỗi Pod đang dùng `inventory-v1`. Tiếp theo:
+Once initial manual checks pass, confirm each Pod is serving `inventory-v1`. Next:
 
-1. Sửa `data.application.yaml` trong ConfigMap thành `inventory-v2` và thông điệp mới.
-2. Áp dụng nguồn bằng quy trình lab đã chọn.
-3. Quan sát Watcher phát hiện thay đổi, tìm instance và gửi thông báo.
-4. Kiểm tra endpoint snapshot và chức năng trên từng Pod.
-5. Ghi instance chưa chuyển, lỗi gửi hoặc lỗi áp dụng; kết thúc theo thời hạn bài đo đã chọn.
+1. Edit `data.application.yaml` in the ConfigMap to `inventory-v2` and a new message.
+2. Apply the source using the chosen lab workflow.
+3. Observe the Watcher detecting the change, finding instances, and sending notifications.
+4. Check the snapshot endpoint and business behavior on every Pod.
+5. Record un-updated instances, send errors, or apply errors; conclude within the chosen measurement deadline.
 
-Ví dụ nội dung mới bên trong khóa `application.yaml`:
+Example new content inside the `application.yaml` key:
 
 ```yaml
 inventory:
   config-version: inventory-v2
-  message: "Dành hàng trước khi xác nhận thanh toán"
+  message: "Reserve stock before confirming payment"
 ```
 
-Trong pha kiểm tra tự động, không gửi thêm refresh thủ công trước khi kết luận. Một lần refresh thủ công có thể làm cấu hình đổi và che mất lỗi Watcher. Nếu cần can thiệp để chẩn đoán, ghi rõ đó là lần thử riêng, không dùng nó làm bằng chứng đường tự động thành công.
+During the automated test phase, do not issue additional manual refreshes before reaching a conclusion. A manual refresh can update the configuration and mask a Watcher failure. If you must intervene to diagnose, mark it explicitly as a separate run and do not use it as evidence that the automated path succeeded.
 
-Bảng bằng chứng có thể gồm:
+An evidence table may include:
 
-| Instance | Địa chỉ callback quan sát được | Kết quả gửi | Phiên bản từ bean đang dùng | Kết quả chức năng |
+| Instance | Observed Callback Address | Dispatch Result | Version From Active Bean | Functional Result |
 | --- | --- | --- | --- | --- |
-| Pod A | Ghi URL thực tế | Mã HTTP hoặc lỗi kết nối | `inventory-v2` hoặc giá trị thực đo | Ghi kết quả |
-| Pod B | Ghi URL thực tế | Mã HTTP hoặc lỗi kết nối | `inventory-v2` hoặc giá trị thực đo | Ghi kết quả |
-| Pod C | Ghi URL thực tế | Mã HTTP hoặc lỗi kết nối | `inventory-v2` hoặc giá trị thực đo | Ghi kết quả |
+| Pod A | Record actual URL | HTTP code or connection error | `inventory-v2` or measured value | Record outcome |
+| Pod B | Record actual URL | HTTP code or connection error | `inventory-v2` or measured value | Record outcome |
+| Pod C | Record actual URL | HTTP code or connection error | `inventory-v2` or measured value | Record outcome |
 
-Những dòng trên là mẫu ghi nhận, không phải báo cáo kiểm thử đã chạy. Nếu Pod thay đổi trong thời gian đo, cập nhật danh sách và đối chiếu UID. Một Pod biến mất không được âm thầm tính là đã refresh.
+These rows are a recording template, not a completed test report. If Pods churn during measurement, update the list and cross-check UIDs. A vanished Pod must never be silently counted as refreshed.
 
-## 12. Đọc lỗi theo đúng lớp
+## 12. Reading Errors by Layer
 
-| Dấu hiệu | Nguyên nhân cần kiểm tra | Hành động tiếp theo |
+| Symptom | Cause to Investigate | Next Action |
 | --- | --- | --- |
-| Không có thông báo | Sai namespace, điều kiện chọn nguồn hoặc ánh xạ ứng dụng | Kiểm tra nguồn và quyết định chọn đích của Watcher |
-| Không tìm thấy instance | Sai service id, selector, metadata hoặc phạm vi discovery | Đối chiếu Service và địa chỉ discovery thực tế |
-| Connection refused | Sai cổng, không có listener hoặc bind địa chỉ không phù hợp | Kiểm tra management listener và callback port |
-| Timeout | NetworkPolicy, egress, mesh, định tuyến hoặc xử lý chậm | Xác định request có tới ứng dụng không trước khi retry |
-| Lỗi TLS | Sai scheme, trust hoặc tên chứng thư | Sửa hợp đồng TLS và đường gọi, giữ kiểm tra chứng thư |
-| `401` | Chưa xác thực được caller | Kiểm tra credential mà client thực sự gửi |
-| `403` | Thiếu quyền, CSRF hoặc chính sách proxy/mesh | Xem nguyên nhân từ lớp từ chối, không tắt bảo vệ hàng loạt |
-| `404` | Sai path/port, endpoint chưa có hoặc chưa expose | Kiểm tra endpoint, mapping và URL cuối cùng |
-| `405` | Sai HTTP method hoặc route không nhận POST | Dùng đúng hợp đồng refresh |
-| `3xx` hoặc trang login | Đi vào đường có redirect/xác thực trình duyệt | Kiểm tra URL cuối và mô hình machine-to-machine |
-| `415` | Content type/body không được lớp nhận chấp nhận | Đối chiếu HTTP client, endpoint và proxy |
-| `429` | Giới hạn tần suất hoặc nhiều đợt refresh gần nhau | Kiểm tra chính sách tải và retry có giới hạn |
-| `5xx` | Lỗi đọc nguồn, bind hoặc xử lý trong ứng dụng | Kiểm tra lỗi ứng dụng và phiên bản còn phục vụ |
-| `2xx` nhưng cấu hình cũ | Dữ liệu chưa tới, nguồn ghi đè, bean/client giữ giá trị cũ | Đối chiếu tệp/PropertySource và snapshot thực tế |
+| No notification | Wrong namespace, source selection condition, or app mapping | Check source and Watcher's target selection decision |
+| No instances found | Wrong service ID, selector, metadata, or discovery scope | Compare Service and actual discovery addresses |
+| Connection refused | Wrong port, no listener, or unsuitable bind address | Check management listener and callback port |
+| Timeout | NetworkPolicy, egress, mesh, routing, or slow processing | Determine whether request reaches app before retrying |
+| TLS error | Wrong scheme, trust, or certificate hostname | Fix TLS contract and call path; keep cert verification enabled |
+| `401` | Caller unauthenticated | Inspect credentials actually sent by the client |
+| `403` | Missing authority, CSRF, or proxy/mesh policy | Check cause at the rejecting layer; do not disable protections broadly |
+| `404` | Wrong path/port, endpoint absent, or not exposed | Check endpoint, mapping, and final URL |
+| `405` | Wrong HTTP method or route does not accept POST | Follow the proper refresh contract |
+| `3xx` or login page | Hit a path with redirects or browser auth | Check final URL and machine-to-machine model |
+| `415` | Content type/body rejected by receiving layer | Compare HTTP client, endpoint, and proxy |
+| `429` | Rate limiting or rapid bursts of refreshes | Review load policies and bounded retries |
+| `5xx` | Error reading source, binding, or processing inside app | Inspect app error and the version still being served |
+| `2xx` yet stale config | Data not yet propagated, overridden source, bean/client keeps old value | Compare file/PropertySource and actual snapshot |
 
-Các mã là dấu hiệu chẩn đoán, không phải ánh xạ duy nhất. Proxy hoặc cấu hình bảo mật có thể che route và biến lỗi thành mã khác. Đặc biệt, một client tự đi theo redirect có thể nhận `200` cùng trang HTML đăng nhập; phải xem đúng nội dung phản hồi thay vì chỉ mã cuối.
+Status codes are diagnostic clues, not unique one-to-one mappings. Proxies or security setups can obscure routes and turn errors into different codes. In particular, a client following redirects may receive `200` with an HTML login page; inspect the actual response body rather than only the final status code.
 
-Timeout không chứng minh ứng dụng chưa thực hiện refresh. Request có thể đã tới và được xử lý trước khi phản hồi bị mất hoặc quá hạn. Cần đối soát phiên bản trước khi lặp lại vô hạn. Việc tạo lại bean có thể tốn tài nguyên; không giả định notification có bảo đảm exactly-once hoặc mọi thao tác khởi tạo đều không có tác dụng phụ.
+A timeout does not prove the application failed to refresh. The request may have arrived and executed before the response was lost or timed out. Reconcile versions before retrying endlessly. Recreating beans can be resource-intensive; do not assume notifications carry an exactly-once guarantee or that initialization logic is always side-effect-free.
 
-## 13. Bài thực hành ngắn
+## 13. Short Practical Exercise
 
-Trên môi trường lab đã chuẩn bị, hoàn thành bốn tình huống độc lập:
+On the prepared lab environment, complete four independent scenarios:
 
-1. **Cổng và path mặc định:** làm rõ URL mà Watcher dự định gọi khi chưa cấu hình management metadata; so sánh với listener thật.
-2. **Tách management:** cấu hình `8081/manage`, cung cấp metadata phù hợp và chứng minh Watcher gửi đến từng instance.
-3. **Bảo vệ endpoint:** kiểm tra một caller được phép và một caller không được phép theo mô hình đã chọn; phân biệt lỗi mạng, authorization và CSRF.
-4. **Áp dụng cấu hình:** phát hành marker mới, quan sát callback tự động và xác minh marker lấy từ bean đang phục vụ trên từng Pod.
+1. **Default port and path:** identify the URL the Watcher intends to call when management metadata is unconfigured; compare with the real listener.
+2. **Separate management:** configure `8081/manage`, supply appropriate metadata, and prove the Watcher sends to every instance.
+3. **Endpoint protection:** test one authorized caller and one unauthorized caller under your chosen model; distinguish network, authorization, and CSRF failures.
+4. **Configuration application:** publish a new marker, observe the automatic callback, and verify the marker returned by the active bean on each Pod.
 
-Bài nộp gồm sơ đồ URL, cấu hình không mật, bảng bằng chứng và giải thích một lỗi đã mô phỏng. Không nộp Secret, bearer token, password hoặc bản dump cấu hình. Nếu dùng port-forward hay credential quản trị để chẩn đoán, ghi rõ phạm vi kết luận của phép thử đó.
+Deliverables include a URL diagram, non-sensitive configurations, an evidence table, and an explanation of one simulated failure. Do not submit Secrets, bearer tokens, passwords, or full configuration dumps. If port-forward or admin credentials were used for diagnostics, note the exact conclusion scope of those tests.
 
-Một đường thông báo HTTP đạt yêu cầu khi nguồn được chọn đúng, instance được tìm đúng, callback tới đúng endpoint theo mô hình bảo vệ đã chọn và hành vi ứng dụng đã được xác minh sau cập nhật. Nếu không cần thay đổi lúc chạy, rolling deployment vẫn có thể là lựa chọn đơn giản hơn; chỉ bật Configuration Watcher khi chức năng phát thông báo này phục vụ một nhu cầu triển khai cụ thể.
+An HTTP notification path is sound when the right source is selected, the right instances are discovered, callbacks reach the right endpoint under the chosen security model, and application behavior is verified after the update. If runtime changes are unnecessary, a rolling deployment may remain the simpler choice; enable Configuration Watcher only when this notification capability serves a concrete deployment requirement.

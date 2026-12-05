@@ -1,10 +1,10 @@
-# Ảnh hưởng của bộ chuyển đổi tùy chỉnh đến truy vấn và chỉ mục
+# Impact of Custom Converters on Queries and Indexes
 
-## 1. Vấn đề cốt lõi: converter đổi dữ liệu, SQL++ đọc dữ liệu đã lưu
+## 1. Core Problem: Converters Change Stored Data, SQL++ Reads Stored Data
 
-Trong module **SPRING_DATA_COUCHBASE**, ứng dụng xây dựng tầng truy cập Couchbase bằng Spring Data với document mapping, repository, `CouchbaseTemplate` và các truy vấn SQL++. Khi đăng ký một bộ chuyển đổi tùy chỉnh (`custom converter`), lập trình viên thường tập trung vào việc ghi và đọc entity Java. Nhưng thay đổi ở tầng mapping có thể tác động trực tiếp đến **cách dữ liệu được lưu, cách câu truy vấn so sánh giá trị và index nào có thể phục vụ câu truy vấn đó**.
+In the **SPRING_DATA_COUCHBASE** module, applications build the Couchbase access layer using Spring Data document mapping, repositories, `CouchbaseTemplate`, and SQL++ queries. When registering a custom converter, developers often focus solely on writing and reading Java entities. Yet changes at the mapping layer can directly affect **how data is stored, how queries compare values, and which indexes can serve those queries**.
 
-Ví dụ một property Java `SkuCode sku` ban đầu được lưu như JSON object:
+For instance, a Java property `SkuCode sku` originally stored as a JSON object:
 
 ```json
 {
@@ -14,7 +14,7 @@ Ví dụ một property Java `SkuCode sku` ban đầu được lưu như JSON ob
 }
 ```
 
-Sau khi thêm converter `SkuCode → String`, document mới được lưu như sau:
+After adding a `SkuCode → String` converter, new documents are stored as:
 
 ```json
 {
@@ -22,59 +22,59 @@ Sau khi thêm converter `SkuCode → String`, document mới được lưu như 
 }
 ```
 
-Hai document đều là JSON hợp lệ. Tuy nhiên:
+Both documents are valid JSON. However:
 
-- Câu `WHERE p.sku.value = "BOOK-2026-01"` phù hợp với biểu diễn **object**.
-- Câu `WHERE p.sku = "BOOK-2026-01"` phù hợp với biểu diễn **string**.
-- Index cũ trên `sku.value` không còn tương đương với index mới trên `sku`.
-- Nếu một collection chứa đồng thời hai dạng, cùng một truy vấn có thể bỏ sót một phần dữ liệu mà không phát sinh ngoại lệ.
-- Các client dùng SDK trực tiếp hoặc SQL++ không tự áp dụng converter Java của Spring Data.
+- `WHERE p.sku.value = "BOOK-2026-01"` matches the **object** representation.
+- `WHERE p.sku = "BOOK-2026-01"` matches the **string** representation.
+- An old index on `sku.value` is no longer equivalent to a new index on `sku`.
+- If a collection contains both shapes simultaneously, a single query can silently miss part of the dataset without throwing an exception.
+- Clients using the direct SDK or SQL++ do not automatically apply Spring Data Java converters.
 
-Vì vậy, câu hỏi không chỉ là "Converter có hoạt động không?", mà là **"Hợp đồng JSON thực tế đã đổi ra sao, và toàn bộ đường query/index nào phải thay theo?"**
+Thus, the question is not merely "Does the converter work?", but **"How has the actual JSON contract changed, and which query/index paths must change with it?"**
 
-### Mục tiêu của bài học
+### Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích ranh giới giữa `MappingCouchbaseConverter` và engine SQL++/Global Secondary Index (GSI).
-2. Phân tích tác động của custom conversion theo **kiểu giá trị**, **đường dẫn field**, **tham số truy vấn** và **khả năng dùng index**.
-3. Thiết kế lại truy vấn và chỉ mục khi chuyển object thành scalar, number thành string, enum sang mã ổn định, hoặc timestamp sang format khác.
-4. Hiểu sự khác biệt giữa query qua repository/template và query raw bằng SDK.
-5. Sử dụng `EXPLAIN`, kiểm tra JSON thực tế và test read/write để tránh query trả thiếu dữ liệu sau migration.
-6. Lập lộ trình triển khai tương thích với bucket/scope/collection, TTL, CAS, transaction và API reactive.
+1. Explain the boundary between `MappingCouchbaseConverter` and the SQL++ / Global Secondary Index (GSI) engine.
+2. Analyze the impact of custom conversions across **value types**, **field paths**, **query parameters**, and **index usability**.
+3. Redesign queries and indexes when changing objects to scalars, numbers to strings, enums to stable codes, or timestamps to different formats.
+4. Understand differences between querying via repositories/templates versus raw SDK queries.
+5. Use `EXPLAIN`, inspect actual JSON, and test read/write flows to avoid missing records after migration.
+6. Plan compatible rollouts accounting for buckets/scopes/collections, TTL, CAS, transactions, and reactive APIs.
 
-## 2. Ba lớp phải tách biệt khi thiết kế
+## 2. Three Layers That Must Be Separated in Design
 
-Một ứng dụng Spring Data Couchbase có thể chia thành ba lớp nhìn dữ liệu khác nhau:
+A Spring Data Couchbase application can be divided into three layers that view data differently:
 
 ```mermaid
 flowchart LR
-    A["Entity Java: SkuCode sku"] --> B["MappingCouchbaseConverter"]
-    C["CouchbaseCustomConversions"] -. "quy tắc đọc/ghi" .-> B
+    A["Java Entity: SkuCode sku"] --> B["MappingCouchbaseConverter"]
+    C["CouchbaseCustomConversions"] -. "read/write rules" .-> B
     B --> D["JSON body: sku = string"]
     D --> E["Couchbase SQL++"]
     D --> F["Global Secondary Index"]
-    E --> G["Kết quả / projection"]
-    F -. "phục vụ kế hoạch truy vấn" .-> E
+    E --> G["Result / projection"]
+    F -. "serves query plan" .-> E
 ```
 
-| Lớp | Biết gì? | Không tự làm gì? |
+| Layer | What It Knows | What It Does Not Do Automatically |
 | --- | --- | --- |
-| **Java/Spring Data mapping** | Java types, `@Field`, `@TypeAlias`, custom conversions, cách tạo entity | Không tự viết lại những SQL++ query cũ hay rebuild mọi index. |
-| **JSON document trong Couchbase** | Field, JSON type, giá trị và cấu trúc đã được ghi | Không biết class `SkuCode` hay method `convert()` trong JVM. |
-| **SQL++ và GSI** | Biểu thức trên JSON, predicate, đường dẫn field, kiểu giá trị và index definitions | Không tự gọi `@WritingConverter`/`@ReadingConverter` để hiểu một câu SQL++ bất kỳ. |
+| **Java/Spring Data mapping** | Java types, `@Field`, `@TypeAlias`, custom conversions, entity instantiation | Does not rewrite legacy SQL++ queries or rebuild indexes automatically. |
+| **JSON documents in Couchbase** | Stored fields, JSON types, values, and structure | Has no awareness of Java class `SkuCode` or `convert()` methods inside the JVM. |
+| **SQL++ and GSI** | Expressions over JSON, predicates, field paths, value types, and index definitions | Does not invoke `@WritingConverter`/`@ReadingConverter` to interpret arbitrary SQL++ statements. |
 
-**Điểm then chốt:** engine SQL++ nhìn **JSON lưu trữ**, không nhìn class Java nguyên gốc. Một index trên `sku.value` là index của biểu thức đường dẫn JSON, không phải index của Java record component `value()`. Đổi converter có thể làm thay đổi **đối tượng mà biểu thức index đó đang đọc**.
+**Key insight:** the SQL++ engine inspects **stored JSON**, not the original Java class. An index on `sku.value` indexes a JSON path expression, not the Java record component `value()`. Changing a converter can change **what that index expression actually evaluates**.
 
-### 2.1. Converter theo kiểu ảnh hưởng phạm vi rộng
+### 2.1. Type-Based Converters Have Broad Reach
 
-Nếu đăng ký `Converter<SkuCode, String>` trong `CouchbaseCustomConversions`, conversion có thể được áp dụng cho các property kiểu `SkuCode` phù hợp ở nhiều entity, nested object hoặc collection. Đó là **chuyển đổi giá trị theo kiểu**, không chỉ thay một field duy nhất.
+Registering `Converter<SkuCode, String>` in `CouchbaseCustomConversions` can apply to matching `SkuCode` properties across multiple entities, nested objects, or collections. It is a **type-wide value conversion**, not restricted to a single field.
 
-Nếu chỉ một property cần cách lưu khác, hãy cân nhắc property converter ở phiên bản hỗ trợ hoặc persistence DTO/mapper tường minh. Dù chọn cách nào, khi kiểu JSON thực sự đổi, query/index cần kiểm tra lại.
+If only one property needs a different storage format, consider a property converter in supported versions or an explicit persistence DTO/mapper. Either way, whenever actual JSON types change, re-verify queries and indexes.
 
-## 3. Ví dụ xuyên suốt: chuyển `SkuCode` từ object sang string
+## 3. End-to-End Example: Converting `SkuCode` from Object to String
 
-### 3.1. Domain type
+### 3.1. Domain Type
 
 ```java
 package com.example.catalog;
@@ -106,7 +106,7 @@ public record ProductDocument(
 ) {}
 ```
 
-### 3.2. Converter hai chiều
+### 3.2. Bidirectional Converters
 
 ```java
 package com.example.catalog;
@@ -136,7 +136,7 @@ public final class SkuReadingConverter
 }
 ```
 
-Hai lớp có thể được đặt trong các tệp Java riêng. Với cấu hình kế thừa `AbstractCouchbaseConfiguration`, đăng ký trong class cấu hình đang chạy:
+The two classes can live in separate Java files. For configurations extending `AbstractCouchbaseConfiguration`, register them in the active configuration class:
 
 ```java
 import java.util.List;
@@ -148,11 +148,11 @@ protected void additionalConverters(List<Object> converters) {
 }
 ```
 
-`@WritingConverter` xác định hướng Java → lưu trữ; `@ReadingConverter` xác định hướng lưu trữ → Java. **Annotation không tự đăng ký converter.** Phải xác nhận `CouchbaseCustomConversions` mà `MappingCouchbaseConverter` sử dụng đã nhận hai converter này.
+`@WritingConverter` specifies the Java → storage direction; `@ReadingConverter` specifies storage → Java. **Annotations do not auto-register converters.** Confirm that the `CouchbaseCustomConversions` used by `MappingCouchbaseConverter` receives both converters.
 
-### 3.3. JSON V1 và V2
+### 3.3. V1 and V2 JSON
 
-V1 lưu nested object:
+V1 stores a nested object:
 
 ```json
 {
@@ -163,7 +163,7 @@ V1 lưu nested object:
 }
 ```
 
-V2 lưu scalar string:
+V2 stores a scalar string:
 
 ```json
 {
@@ -174,15 +174,15 @@ V2 lưu scalar string:
 }
 ```
 
-`_class` là type hint minh họa; giá trị có thể là alias hoặc được cấu hình khác. Document ID `product::42` là key, không nhất thiết nằm trong body JSON.
+`_class` is an illustrative type hint; its value can be an alias or configured differently. Document ID `product::42` is the key and need not appear inside the JSON body.
 
-Trong **cùng collection**, một writer mới không tự sửa các V1 document. Thậm chí khi chỉ ghi một số document, collection có thể trở thành tập dữ liệu **trộn schema**.
+Within the **same collection**, a new writer does not automatically rewrite V1 documents. Even writing only a few new documents turns the collection into a **mixed-schema** dataset.
 
-## 4. Thay đổi đường dẫn truy vấn SQL++
+## 4. Changing SQL++ Query Paths
 
-Giả sử bucket `shop`, scope `catalog`, collection `products`.
+Suppose bucket `shop`, scope `catalog`, collection `products`.
 
-### 4.1. Query đúng với V1
+### 4.1. Query Matching V1
 
 ```sql
 SELECT META(p).id AS productId,
@@ -191,7 +191,7 @@ FROM `shop`.`catalog`.`products` AS p
 WHERE p.sku.value = "BOOK-2026-01";
 ```
 
-### 4.2. Query đúng với V2
+### 4.2. Query Matching V2
 
 ```sql
 SELECT META(p).id AS productId,
@@ -200,31 +200,31 @@ FROM `shop`.`catalog`.`products` AS p
 WHERE p.sku = "BOOK-2026-01";
 ```
 
-**Không có cơ chế tự động** biến `p.sku.value` thành `p.sku` chỉ vì ứng dụng đã đăng ký converter. Cả `SELECT` và `WHERE` đều phải được kiểm tra theo schema mới.
+**There is no automatic mechanism** turning `p.sku.value` into `p.sku` simply because the application registered a converter. Both `SELECT` and `WHERE` must be reviewed against the new schema.
 
-### 4.3. Index V1 khác index V2
+### 4.3. V1 Index Differs from V2 Index
 
-Index phù hợp với đường dẫn V1:
+Index matching the V1 path:
 
 ```sql
 CREATE INDEX ix_products_sku_v1
 ON `shop`.`catalog`.`products`(sku.value);
 ```
 
-Index phù hợp với V2:
+Index matching V2:
 
 ```sql
 CREATE INDEX ix_products_sku_v2
 ON `shop`.`catalog`.`products`(sku);
 ```
 
-Một document V2 có `sku` là string thì biểu thức `sku.value` không trỏ đến value object cũ nữa. Index V1 có thể không cung cấp entry hữu ích cho các document V2 theo predicate V2; kế hoạch truy vấn và phạm vi dữ liệu được lập index phải được kiểm tra bằng `EXPLAIN` và dữ liệu thực.
+For V2 documents where `sku` is a string, the expression `sku.value` no longer points to the old value object. The V1 index may produce no useful entries for V2 documents under V2 predicates; verify query plans and indexed document coverage using `EXPLAIN` and real data.
 
-Đối với dữ liệu V1, một index mới trên `sku` đang đánh index **object**, trong khi predicate `sku = "BOOK-2026-01"` so sánh với string. Có index mới không đồng nghĩa query đó đã xử lý được document V1.
+For V1 data, a new index on `sku` indexes **objects**, whereas the predicate `sku = "BOOK-2026-01"` compares against a string. Having the new index does not mean that query handles V1 documents.
 
-### 4.4. Query tạm trong giai đoạn mixed schema
+### 4.4. Transitional Query During Mixed Schema
 
-Nếu cả V1 và V2 đang tồn tại, có thể cân nhắc một truy vấn chuyển tiếp:
+While both V1 and V2 coexist, you can consider a transitional query:
 
 ```sql
 SELECT META(p).id AS productId,
@@ -234,13 +234,13 @@ WHERE p.sku = "BOOK-2026-01"
    OR p.sku.value = "BOOK-2026-01";
 ```
 
-Truy vấn `OR` trên hai biểu thức **không được bảo đảm** có cùng hiệu năng với predicate đơn. Query optimizer có thể chọn kế hoạch khác, index coverage khác hoặc cần index riêng phù hợp từng nhánh. Nên dùng `EXPLAIN` và thử trên dữ liệu có cả hai schema.
+An `OR` across two expressions **is not guaranteed** to match the performance of a single predicate. The query optimizer may choose a different plan, different index coverage, or require separate indexes for each branch. Use `EXPLAIN` and test on data containing both schemas.
 
-Đừng giữ logic `OR` vô hạn như một cách che giấu migration chưa hoàn tất. Đường đọc/ghi và index về lâu dài nên thống nhất một contract.
+Never leave `OR` logic around indefinitely to mask an incomplete migration. Long-term read/write paths and indexes should converge on a single contract.
 
-## 5. Tác động tới truy vấn repository và parameter binding
+## 5. Impact on Repository Queries and Parameter Binding
 
-Một repository có thể khai báo:
+A repository may declare:
 
 ```java
 import java.util.Optional;
@@ -253,18 +253,18 @@ public interface ProductRepository
 }
 ```
 
-Đây là ví dụ về **derived query** từ tên method. Nhưng không nên suy rằng giá trị `SkuCode` trong tham số luôn được chuyển thành JSON string ở mọi loại query và mọi phiên bản Spring Data Couchbase:
+This is a **derived query** from the method name. However, do not assume a `SkuCode` parameter is always converted into a JSON string in every query style and every Spring Data Couchbase version:
 
-- Đường mapping của **entity khi save** và đường binding **tham số khi query** là những bước khác nhau.
-- Derived query, `@Query` tùy chỉnh, template query và SDK raw SQL++ có thể đi qua cơ chế serialization/binding khác nhau.
-- Một custom conversion được dùng để ghi property không tự chứng minh rằng tất cả câu SQL++ tự viết cũng áp dụng đúng conversion cho parameter.
-- Nếu query hiện sử dụng nested path `sku.value`, converter không tự thay path thành `sku`.
+- The **entity mapping path on save** and the **parameter binding path on query** are separate steps.
+- Derived queries, custom `@Query`, template queries, and raw SDK SQL++ can go through different serialization/binding mechanisms.
+- A custom conversion used to write a property does not prove all hand-written SQL++ queries convert parameters identically.
+- If a query uses nested path `sku.value`, a converter does not rewrite the path to `sku`.
 
-**Phương pháp chắc chắn:** tạo integration test cho query thực tế, xác minh parameter type/shape bằng kết quả và log query đã được chuẩn hóa an toàn, rồi kiểm tra `EXPLAIN` trên predicate thật.
+**Reliable approach:** write integration tests for real queries, verify parameter types/shapes via results and safely sanitized query logs, and inspect `EXPLAIN` for actual predicates.
 
-### 5.1. Raw SQL++ phải truyền đúng biểu diễn lưu trữ
+### 5.1. Raw SQL++ Must Pass the Stored Representation
 
-Ví dụ câu query dùng named parameter:
+Example query using a named parameter:
 
 ```sql
 SELECT META(p).id AS productId, p.sku
@@ -272,7 +272,7 @@ FROM `shop`.`catalog`.`products` AS p
 WHERE p.sku = $sku;
 ```
 
-Parameter cần có giá trị JSON tương ứng với field đã lưu:
+The parameter must have the JSON value matching the stored field:
 
 ```json
 {
@@ -280,52 +280,52 @@ Parameter cần có giá trị JSON tương ứng với field đã lưu:
 }
 ```
 
-Nếu dùng Couchbase Java SDK trực tiếp, có thể chuẩn bị tham số từ `SkuCode.value()` một cách tường minh:
+When using the Couchbase Java SDK directly, prepare the parameter explicitly from `SkuCode.value()`:
 
 ```java
 import com.couchbase.client.java.json.JsonObject;
 import com.couchbase.client.java.query.QueryOptions;
 
-// sku là SkuCode hợp lệ.
+// sku is a valid SkuCode.
 JsonObject parameters = JsonObject.create()
     .put("sku", sku.value());
 
 QueryOptions options = QueryOptions.queryOptions()
     .parameters(parameters);
 
-// Ví dụ: cluster.query(sql, options)
-// sql là chuỗi SQL++ với điều kiện p.sku = $sku.
+// Example: cluster.query(sql, options)
+// sql is the SQL++ string with predicate p.sku = $sku.
 ```
 
-Đoạn code minh họa cách chuẩn bị parameter, không phụ thuộc Spring Data conversion và không hard-code nối giá trị người dùng vào câu SQL++. Khi SQL++ được chạy qua template/repository, hãy kiểm tra chính API của phiên bản đó xem tham số được map như thế nào.
+This snippet illustrates preparing parameters independently of Spring Data conversions without concatenating user input into SQL++. When running SQL++ through templates/repositories, check your version's API to confirm how parameters are mapped.
 
-### 5.2. Lưu ý injection và kiểu tham số
+### 5.2. Injection Safety and Parameter Types
 
-Luôn bind query parameters thay vì ghép trực tiếp giá trị chuỗi vào SQL++. Nhưng việc bind đúng vẫn cần **kiểu JSON tương thích**:
+Always bind query parameters rather than interpolating strings into SQL++. Even with proper binding, **compatible JSON types** are still mandatory:
 
-- JSON string `"1999"` không đồng nghĩa JSON number `1999`.
-- String `"PAID"` khác `"paid"` trong hợp đồng enum phân biệt chữ hoa/thường.
-- Object `{"value":"BOOK-2026-01"}` không đồng nghĩa scalar `"BOOK-2026-01"`.
-- Timestamp lưu ISO string không đồng nghĩa Unix milliseconds.
+- JSON string `"1999"` is not JSON number `1999`.
+- String `"PAID"` differs from `"paid"` in a case-sensitive enum contract.
+- Object `{"value":"BOOK-2026-01"}` is not scalar `"BOOK-2026-01"`.
+- An ISO timestamp string is not Unix milliseconds.
 
-Binding giải quyết cách truyền giá trị an toàn; nó **không tự giải quyết sai schema**.
+Binding solves safe parameter passing; it **does not fix schema mismatches**.
 
-## 6. Thay đổi kiểu JSON tác động đến so sánh và sắp xếp
+## 6. Changing JSON Types Affects Comparisons and Sorting
 
-Custom converter có thể giữ nguyên tên field nhưng đổi **kiểu dữ liệu**. Từ góc nhìn SQL++, đó là một thay đổi lớn.
+A custom converter can keep the field name unchanged while altering the **data type**. From SQL++'s perspective, that is a major change.
 
-| Trước conversion | Sau conversion | Thay đổi truy vấn cần xem xét |
+| Before Conversion | After Conversion | Query Changes to Review |
 | --- | --- | --- |
-| `{"sku":{"value":"A-1"}}` | `{"sku":"A-1"}` | `sku.value` → `sku`; index theo path mới. |
-| `{"amount_minor":1999}` | `{"amount_minor":"1999"}` | Number comparison → string comparison; SUM/range không còn như cũ. |
-| `{"status":"PAID"}` | `{"status":"paid"}` | Cập nhật literal/parameter, query filter và báo cáo. |
-| `{"created_at_epoch_ms":1735689600000}` | `{"created_at":"2025-01-01T00:00:00Z"}` | Đổi tên field, kiểu, cách so sánh và index. |
-| `{"address":{"city":"Hanoi"}}` | `{"city":"Hanoi"}` | Đổi nesting, SQL++ path và index expressions. |
-| `{"payment":{"_class":"com.example.WalletPayment"}}` | `{"payment":{"_class":"wallet-payment"}}` | Query lọc type hint phải hiểu alias/FQCN trong giai đoạn chuyển tiếp. |
+| `{"sku":{"value":"A-1"}}` | `{"sku":"A-1"}` | `sku.value` → `sku`; index on the new path. |
+| `{"amount_minor":1999}` | `{"amount_minor":"1999"}` | Numeric comparison → string comparison; `SUM`/ranges behave differently. |
+| `{"status":"PAID"}` | `{"status":"paid"}` | Update literals/parameters, query filters, and reports. |
+| `{"created_at_epoch_ms":1735689600000}` | `{"created_at":"2025-01-01T00:00:00Z"}` | Field name, type, comparison logic, and index change. |
+| `{"address":{"city":"Hanoi"}}` | `{"city":"Hanoi"}` | Nesting, SQL++ paths, and index expressions change. |
+| `{"payment":{"_class":"com.example.WalletPayment"}}` | `{"payment":{"_class":"wallet-payment"}}` | Queries filtering type hints must handle alias/FQCN during transition. |
 
-### 6.1. JSON string không phải JSON number
+### 6.1. JSON String Is Not a JSON Number
 
-Ví dụ lưu amount thành decimal string để bảo toàn chữ số:
+Suppose amounts are stored as decimal strings to preserve digits:
 
 ```json
 {
@@ -334,7 +334,7 @@ Ví dụ lưu amount thành decimal string để bảo toàn chữ số:
 }
 ```
 
-Nếu query:
+If you query:
 
 ```sql
 SELECT p.amount_decimal
@@ -342,26 +342,26 @@ FROM `shop`.`billing`.`payments` AS p
 WHERE p.amount_decimal > "20";
 ```
 
-thì đang so sánh **chuỗi**, không phải giá trị số theo ý nghĩa tài chính. `"100"` và `"20"` không có thứ tự lexicographic giống `100` và `20`. Do vậy, converter `BigDecimal → String` có thể giữ precision nhưng khiến range query và index tính tiền yêu cầu chiến lược mới.
+you are comparing **strings**, not financial numeric values. `"100"` and `"20"` do not sort lexicographically the way `100` and `20` sort numerically. Thus, a `BigDecimal → String` converter preserves precision while requiring a new strategy for range queries and monetary indexes.
 
-Giải pháp thường được cân nhắc:
+Commonly evaluated solutions:
 
-1. Dùng **integer minor units** làm numeric field khi có hợp đồng scale cố định và phạm vi số an toàn.
-2. Giữ decimal string chính xác làm nguồn sự thật, thêm numeric/search field có ràng buộc rõ nếu cần query hiệu năng cao.
-3. Dùng biểu thức chuyển đổi trong SQL++ và index biểu thức nếu engine/version hỗ trợ, nhưng phải chứng minh precision và hiệu năng trước khi dùng cho nghiệp vụ tài chính.
-4. Lọc/tính toán ở tầng dịch vụ sau khi đã giảm tập dữ liệu bằng predicate có index, nếu workload cho phép.
+1. Use **integer minor units** as a numeric field when a fixed scale contract and safe integer range exist.
+2. Keep the exact decimal string as the source of truth and maintain an explicitly constrained numeric/search field for high-performance queries.
+3. Use SQL++ conversion functions and expression indexes if supported by your engine/version, proving precision and performance before relying on them for financial logic.
+4. Filter/aggregate at the service layer after narrowing the dataset using an indexed predicate, if workload permits.
 
-Không dùng `double` chỉ để "query cho tiện" khi nó làm sai amount; cần thiết kế contract dữ liệu và cách tính nhất quán.
+Never use `double` just to "make querying convenient" when it corrupts monetary amounts; design a consistent data contract and computation model.
 
-## 7. Tiền tệ: chuyển `Money` thành scalar có thể làm mất khả năng query thành phần
+## 7. Money: Converting `Money` to a Scalar Can Break Subfield Queries
 
-Một value object:
+A value object:
 
 ```java
 public record Money(long amountMinor, String currency) {}
 ```
 
-Khi được map thành object:
+When mapped as an object:
 
 ```json
 {
@@ -372,7 +372,7 @@ Khi được map thành object:
 }
 ```
 
-SQL++ có thể lọc theo currency và amount:
+SQL++ can filter by currency and amount:
 
 ```sql
 SELECT META(o).id AS orderId
@@ -381,7 +381,7 @@ WHERE o.total.currency = "VND"
   AND o.total.amountMinor >= 100000;
 ```
 
-Index phù hợp theo biểu thức:
+Matching index on those expressions:
 
 ```sql
 CREATE INDEX ix_orders_total
@@ -391,7 +391,7 @@ ON `shop`.`sales`.`orders`(
 );
 ```
 
-Nếu tạo converter `Money → String` để lưu:
+If you build a `Money → String` converter storing:
 
 ```json
 {
@@ -399,13 +399,13 @@ Nếu tạo converter `Money → String` để lưu:
 }
 ```
 
-thì hai biểu thức `total.currency` và `total.amountMinor` không còn đọc được field con như cũ. Muốn lọc và tổng hợp, ứng dụng phải tách/parse string theo một quy tắc khác, thường làm query phức tạp hơn và giảm khả năng dùng index thông thường.
+then `total.currency` and `total.amountMinor` can no longer read subfields as before. To filter and aggregate, queries would have to split/parse the string using custom rules, usually complicating queries and reducing plain index usability.
 
-**Lựa chọn tốt hơn khi cần query thành phần:** giữ `Money` thành object `{amountMinor,currency}` hoặc dùng persistence DTO có các field phẳng `total_minor` và `currency` cùng cấp. Nếu thay đổi từ nested sang flat, cần cập nhật SQL++ và index tương ứng; một converter một giá trị không tự tách field gốc thành hai field ngang cấp.
+**Better option when subfields must be queried:** keep `Money` as `{amountMinor,currency}` or use a persistence DTO with sibling flat fields `total_minor` and `currency`. If moving from nested to flat, update SQL++ and indexes accordingly; a single-value converter cannot automatically split a root property into two sibling fields.
 
-### 7.1. Partial index theo currency có hữu ích?
+### 7.1. Are Currency-Filtered Partial Indexes Useful?
 
-Nếu workload chủ yếu tìm đơn hàng VND có amount lớn, một index có điều kiện có thể được đánh giá:
+If the workload mainly searches large VND orders, a conditional index can be evaluated:
 
 ```sql
 CREATE INDEX ix_orders_vnd_total
@@ -413,11 +413,11 @@ ON `shop`.`sales`.`orders`(total.amountMinor)
 WHERE total.currency = "VND";
 ```
 
-Để optimizer sử dụng hiệu quả, query phải có predicate phù hợp với điều kiện index, ví dụ `total.currency = "VND"`. Sau khi đổi currency field hoặc format, cần xem lại cả **điều kiện partial index** lẫn **key expression**. Không tự cho rằng index vẫn đúng chỉ vì tên `ix_orders_vnd_total` giữ nguyên.
+For the optimizer to use it effectively, queries must include a matching predicate such as `total.currency = "VND"`. After changing currency fields or formats, review both the **partial index condition** and **key expressions**. Never assume the index still works just because `ix_orders_vnd_total` still exists.
 
-## 8. Timestamp: đổi epoch number sang ISO string
+## 8. Timestamps: Switching from Epoch Number to ISO String
 
-Một lựa chọn common là ghi `Instant` thành epoch milliseconds (JSON number) hoặc ISO-8601 UTC (JSON string).
+A common choice is writing `Instant` as epoch milliseconds (JSON number) or ISO-8601 UTC (JSON string).
 
 V1:
 
@@ -435,7 +435,7 @@ V2:
 }
 ```
 
-### 8.1. Query epoch milliseconds
+### 8.1. Querying Epoch Milliseconds
 
 ```sql
 SELECT META(e).id AS eventId
@@ -444,16 +444,16 @@ WHERE e.created_at_epoch_ms >= 1735689600000
   AND e.created_at_epoch_ms < 1735776000000;
 ```
 
-Một index đơn giản:
+A straightforward index:
 
 ```sql
 CREATE INDEX ix_events_created_epoch
 ON `shop`.`audit`.`events`(created_at_epoch_ms);
 ```
 
-### 8.2. Query ISO string có điều kiện
+### 8.2. Conditional Querying on ISO Strings
 
-Nếu **mọi** giá trị đều được chuẩn hóa cùng UTC, cùng format và precision phù hợp, so sánh lexicographic của ISO timestamp có thể tương ứng với thứ tự thời gian:
+If **every** value is normalized to UTC with identical format and precision, lexicographical comparison of ISO timestamps can align with chronological order:
 
 ```sql
 SELECT META(e).id AS eventId
@@ -462,17 +462,17 @@ WHERE e.created_at >= "2025-01-01T00:00:00.000Z"
   AND e.created_at < "2025-01-02T00:00:00.000Z";
 ```
 
-Nhưng `Instant.toString()` có thể sinh chuỗi khác độ dài phần fractional seconds (`...00Z`, `...00.123Z`). Nếu các timestamp không dùng định dạng thống nhất, so sánh string **có thể không còn tương ứng tuyệt đối với thứ tự thời gian**. Các giá trị dùng offset khác nhau như `+07:00` và `Z` cũng không thể so sánh lexicographic trực tiếp để suy thứ tự theo instant.
+However, `Instant.toString()` can emit strings of varying fractional-second lengths (`...00Z`, `...00.123Z`). Without a uniform format, string comparisons **may no longer strictly preserve chronological order**. Values using different offsets like `+07:00` and `Z` likewise cannot be compared lexicographically to infer instant ordering.
 
-Một chiến lược an toàn hơn cho range query là:
+Safer strategies for range queries:
 
-- Lưu epoch milliseconds **number** làm field phục vụ lọc, với precision contract rõ.
-- Hoặc dùng **chuỗi UTC chuẩn hóa fixed-width** và test boundary/ordering.
-- Hoặc chuyển đổi bằng SQL++ date/time functions (chẳng hạn `STR_TO_MILLIS`) và đánh giá index biểu thức/precision theo phiên bản.
+- Store epoch milliseconds as a **number** field for filtering, with a clear precision contract.
+- Or use **fixed-width normalized UTC strings** and test boundary ordering.
+- Or convert via SQL++ date/time functions (such as `STR_TO_MILLIS`) and evaluate expression indexes and precision per version.
 
-### 8.3. Index biểu thức và mất tính sargable
+### 8.3. Expression Indexes and Loss of Sargability
 
-Nếu query phải gọi một hàm trên field:
+If a query must wrap a field in a function:
 
 ```sql
 SELECT META(e).id AS eventId
@@ -480,7 +480,7 @@ FROM `shop`.`audit`.`events` AS e
 WHERE STR_TO_MILLIS(e.created_at) >= 1735689600000;
 ```
 
-thì index đơn giản trên `created_at` có thể không tối ưu cho predicate đã biến đổi. Có thể xem xét index expression:
+a plain index on `created_at` may not optimize the transformed predicate. Consider an expression index:
 
 ```sql
 CREATE INDEX ix_events_created_parsed
@@ -489,13 +489,13 @@ ON `shop`.`audit`.`events`(
 );
 ```
 
-Index expression phải khớp ý nghĩa và biểu thức của query; cần xác minh hàm, timezone, độ chính xác và kế hoạch `EXPLAIN` trên phiên bản Couchbase đang chạy. Không biến đổi một trường text sai định dạng thành timestamp "hợp lệ" bằng phép đoán khi dữ liệu có ý nghĩa nghiệp vụ.
+The expression index must match the query's semantics and exact expression; verify the function, time zone, precision, and `EXPLAIN` plan on your running Couchbase version. Never coerce malformed text into a "valid" timestamp via guesswork when business semantics matter.
 
-**Lưu ý:** field timestamp của body JSON không phải TTL server. Custom converter ngày giờ không tự gia hạn hoặc hủy expiry; TTL là metadata của document.
+**Note:** a timestamp field in the JSON body is not server TTL. Custom date/time converters do not extend or cancel document expiry; TTL is document metadata.
 
-## 9. Enum, mã nghiệp vụ và case sensitivity
+## 9. Enums, Business Codes, and Case Sensitivity
 
-Một enum Java có thể được lưu theo tên constant:
+A Java enum may be stored by constant name:
 
 ```java
 public enum OrderStatus {
@@ -503,7 +503,7 @@ public enum OrderStatus {
 }
 ```
 
-JSON mặc định kiểu phổ biến:
+Common default JSON:
 
 ```json
 {
@@ -511,7 +511,7 @@ JSON mặc định kiểu phổ biến:
 }
 ```
 
-Nếu custom conversion viết mã ổn định chữ thường `"paid"`, SQL++ phải tìm đúng giá trị thực:
+If a custom conversion writes stable lowercase codes `"paid"`, SQL++ must filter for the actual stored value:
 
 ```sql
 SELECT META(o).id AS orderId
@@ -519,15 +519,15 @@ FROM `shop`.`sales`.`orders` AS o
 WHERE o.status = "paid";
 ```
 
-Một index trên field `status` vẫn có thể là lựa chọn phù hợp về **đường dẫn**, nhưng:
+An index on the `status` field can still match by **path**, yet:
 
-- Query literal hoặc bound parameter phải dùng mã mới.
-- Predicate partial index có điều kiện `status = "PAID"` sẽ không còn khớp với `"paid"`.
-- `GROUP BY status` có thể tách hai nhóm `"PAID"` và `"paid"` trong giai đoạn chuyển tiếp.
-- Báo cáo kiểm tra số đơn hàng theo status có thể sai nếu chỉ lọc một dạng.
-- Reader cũ không biết mã mới có thể thất bại khi materialize enum.
+- Query literals or bound parameters must use the new code.
+- A partial index predicate `status = "PAID"` will no longer match `"paid"`.
+- `GROUP BY status` will split `"PAID"` and `"paid"` into two buckets during transition.
+- Order-count reports by status can undercount if filtering only one form.
+- Legacy readers unaware of the new code may fail when materializing the enum.
 
-Ví dụ partial index:
+Partial index example:
 
 ```sql
 CREATE INDEX ix_paid_orders_by_created
@@ -535,17 +535,17 @@ ON `shop`.`sales`.`orders`(created_at_epoch_ms)
 WHERE status = "paid";
 ```
 
-Nếu index được định nghĩa lúc JSON chứa `"PAID"`, chỉ sửa converter không tự điều chỉnh `WHERE` trong định nghĩa index. Cần kiểm tra DDL, query và dữ liệu V1/V2 đồng thời.
+If the index was defined when JSON stored `"PAID"`, changing the converter alone does not rewrite the `WHERE` clause in the index definition. Review DDL, queries, and V1/V2 data together.
 
-### 9.1. Không sửa bằng cách gọi `LOWER` ở mọi query mà không tính chi phí
+### 9.1. Do Not Fix It by Calling `LOWER` in Every Query Without Checking Cost
 
-Một phương án chuyển tiếp như `LOWER(o.status) = "paid"` có thể giúp đọc cả hai mã khi dữ liệu hợp lệ. Nhưng việc bọc field trong hàm ảnh hưởng khả năng dùng index thông thường; nếu workload thật cần predicate này lâu dài, phải đánh giá index biểu thức hoặc — tốt hơn — migrate về một mã chuẩn thống nhất.
+A transitional workaround like `LOWER(o.status) = "paid"` can match both casings when values are otherwise valid. However, wrapping a field in a function impairs plain index usage; if the workload needs that predicate long-term, evaluate an expression index or—better yet—migrate to one standardized code.
 
-Đối với trạng thái quan trọng như `PAID`, `CANCELLED`, không chỉ chuẩn hóa chữ thường mà còn cần xác định unknown enum/value và phép chuyển trạng thái hợp lệ.
+For critical statuses such as `PAID` or `CANCELLED`, do not stop at lowercase normalization; define unknown enum/value handling and valid state transitions too.
 
-## 10. `@TypeAlias` và `_class` có thể ảnh hưởng query/index
+## 10. `@TypeAlias` and `_class` Can Affect Queries and Indexes
 
-Spring Data có thể lưu type hint ở field `_class` để hỗ trợ dựng class. Ví dụ trước refactor:
+Spring Data can store a type hint in `_class` to help reconstruct classes. Example before refactoring:
 
 ```json
 {
@@ -554,7 +554,7 @@ Spring Data có thể lưu type hint ở field `_class` để hỗ trợ dựng 
 }
 ```
 
-Sau khi dùng `@TypeAlias("order-document")`:
+After adding `@TypeAlias("order-document")`:
 
 ```json
 {
@@ -563,26 +563,26 @@ Sau khi dùng `@TypeAlias("order-document")`:
 }
 ```
 
-Nếu SQL++ đang lọc:
+If SQL++ filters by:
 
 ```sql
 WHERE o._class = "com.example.orders.OrderDocument"
 ```
 
-thì document mới mang alias có thể bị bỏ sót. Ngược lại, một index có điều kiện chỉ bao gồm FQCN cũ không nhất thiết hỗ trợ đầy đủ query theo alias.
+new documents carrying the alias will be missed. Conversely, a conditional index covering only the old FQCN may not serve alias-based queries properly.
 
-**Khuyến nghị:**
+**Recommendations:**
 
-- Ưu tiên discriminator nghiệp vụ như `document_kind` hoặc `payment.kind` khi query/report cần hiểu loại document độc lập tên class Java.
-- Quản lý `_class` và `@TypeAlias` như storage metadata của Spring Data; đừng đổi alias tùy tiện.
-- Kiểm kê FQCN/alias cũ trước khi refactor package; thêm alias không tự đổi document lịch sử.
-- Nếu index/query buộc lọc `_class`, phải theo dõi các alias/FQCN được chấp nhận và kế hoạch migration.
+- Prefer a business discriminator like `document_kind` or `payment.kind` when queries/reports need document classification independent of Java class names.
+- Treat `_class` and `@TypeAlias` as Spring Data storage metadata; never rename aliases arbitrarily.
+- Audit old FQCNs/aliases before refactoring packages; adding an alias does not rewrite historical documents.
+- If indexes/queries must filter `_class`, track accepted aliases/FQCNs and the migration plan.
 
-Không nên tự bật cấu hình type mapper khác chỉ để query nhanh hơn mà chưa kiểm chứng việc đọc root/nested subtype, metadata và constructor của entity.
+Do not switch type mapper settings merely to optimize a query without verifying root/nested subtype reads, metadata, and entity constructors.
 
-## 11. Array và collection: chuyển đổi cấu trúc có thể đổi cả array index
+## 11. Arrays and Collections: Structural Conversion Can Change Array Indexes
 
-Giả sử V1 lưu danh sách item:
+Suppose V1 stores a list of items:
 
 ```json
 {
@@ -593,7 +593,7 @@ Giả sử V1 lưu danh sách item:
 }
 ```
 
-Truy vấn SQL++:
+SQL++ query:
 
 ```sql
 SELECT META(o).id AS orderId
@@ -603,7 +603,7 @@ WHERE ANY item IN o.items
       END;
 ```
 
-Array index ví dụ:
+Example array index:
 
 ```sql
 CREATE INDEX ix_orders_item_sku
@@ -612,7 +612,7 @@ ON `shop`.`sales`.`orders`(
 );
 ```
 
-Nếu custom mapping hoặc DTO mới chuyển các SKU thành string array ở property `skus`:
+If custom mapping or a new DTO turns SKUs into a string array under property `skus`:
 
 ```json
 {
@@ -623,7 +623,7 @@ Nếu custom mapping hoặc DTO mới chuyển các SKU thành string array ở 
 }
 ```
 
-Query/index cần đổi:
+Both the query and index must change:
 
 ```sql
 SELECT META(o).id AS orderId
@@ -640,13 +640,13 @@ ON `shop`.`sales`.`orders`(
 );
 ```
 
-Hai schema này không tương đương: V1 giữ `qty` cho từng item, còn V2 chỉ có SKU. Nếu bỏ `qty` mà nghiệp vụ cần số lượng, đó không chỉ là converter thay representation, mà là **mất dữ liệu**. Cần persistence DTO/mapper và migration được thiết kế đầy đủ.
+These two schemas are not equivalent: V1 retains `qty` per item, while V2 keeps only SKUs. Dropping `qty` when the business needs quantities is not just a representation change—it is **data loss**. It requires a fully designed persistence DTO/mapper and migration.
 
-Không mặc định rằng converter của một phần tử collection sẽ tự đổi field `items` sang `skus`: đổi tên và cấu trúc của whole array là thay đổi schema cần xử lý tường minh.
+Never assume a converter for a collection element automatically renames `items` to `skus`: renaming and restructuring an entire array is a schema change requiring explicit handling.
 
-## 12. `NULL`, `MISSING` và tác động lên index
+## 12. `NULL`, `MISSING`, and Impact on Indexes
 
-Các JSON sau khác nhau:
+These JSON payloads differ:
 
 ```json
 { "sku": "BOOK-2026-01" }
@@ -660,17 +660,17 @@ Các JSON sau khác nhau:
 {}
 ```
 
-Trong SQL++, trường hợp cuối là `MISSING`, khác `NULL`. Với Spring Data Couchbase, property Java null thường bị bỏ qua trong luồng ghi theo mapping mặc định; nguồn SDK/import có thể ghi JSON null tường minh. Custom converter không bảo đảm mọi value null đều được gọi qua method `convert(null)`.
+In SQL++, the last case is `MISSING`, distinct from `NULL`. With Spring Data Couchbase, `null` Java properties are normally omitted on default entity writes; SDK/import sources may write explicit JSON `null`. Custom converters are not guaranteed to receive `convert(null)` for every null value.
 
-Ảnh hưởng tới query và index:
+Impact on queries and indexes:
 
-- `WHERE p.sku IS MISSING` chỉ tìm document không có field `sku`.
-- `WHERE p.sku IS NULL` chỉ tìm document có `sku` bằng JSON null.
-- `WHERE p.sku = "BOOK-2026-01"` không tìm được cả hai trường hợp.
-- Một số index/biểu thức index có quy tắc riêng về entry đối với leading key `MISSING`; không giả định index sẽ lưu mọi document thiếu field.
-- Nếu đổi converter làm field bị bỏ thay vì ghi null, số lượng document tham gia predicate có thể thay đổi.
+- `WHERE p.sku IS MISSING` finds only documents lacking the `sku` field.
+- `WHERE p.sku IS NULL` finds only documents where `sku` is JSON null.
+- `WHERE p.sku = "BOOK-2026-01"` matches neither case.
+- Indexes/index expressions have specific rules for leading keys that are `MISSING`; never assume an index includes documents missing the field.
+- If a converter change causes fields to be omitted instead of written as null, the set of documents matching predicates can shift.
 
-Ví dụ truy vấn kiểm toán:
+Audit query example:
 
 ```sql
 SELECT META(p).id AS productId,
@@ -681,24 +681,24 @@ WHERE p.sku IS MISSING
    OR TYPE(p.sku) != "string";
 ```
 
-Không suy rằng số lượng record không có `sku` là bằng số document có `sku = null`. Nếu cần audit đầy đủ, phải tính từng nhóm và xác minh query/index thực sự bao phủ tập dữ liệu mong muốn.
+Do not assume the count of documents missing `sku` equals the count with `sku = null`. For thorough audits, count each group separately and confirm queries/indexes cover the intended dataset.
 
-## 13. Phân biệt "index tồn tại" và "query sử dụng đúng index"
+## 13. Distinguishing "Index Exists" from "Query Uses the Right Index"
 
-Việc tạo được một index chỉ chứng minh DDL được chấp nhận. Nó **chưa chứng minh** optimizer sử dụng index đó cho query mong muốn, càng chưa chứng minh query trả đủ document lịch sử.
+Creating an index only proves the DDL was accepted. It **does not prove** the optimizer chooses that index for your query, much less that the query returns all historical documents.
 
-Cần kiểm tra ít nhất:
+Check at least:
 
-1. **Key expressions** của index có khớp đường dẫn JSON sau conversion không?
-2. **Kiểu dữ liệu** của field đã thay đổi chưa?
-3. **WHERE của partial index** có khớp predicate và mã enum/alias mới không?
-4. Query có bọc field trong hàm khiến index thông thường không sargable không?
-5. Predicate có thêm `OR` cho V1/V2 khiến optimizer chọn kế hoạch kém hiệu quả không?
-6. Query có `ORDER BY`, `GROUP BY`, projection nào khiến cần index key bổ sung hay fetch document không?
-7. Dữ liệu có nhiều phiên bản schema; index nào thực sự có entry cho các document đó?
-8. Các câu query trong repository, `CouchbaseTemplate` và SDK raw có tạo cùng predicate/parameter type không?
+1. Do index **key expressions** match the post-conversion JSON paths?
+2. Has the field's **data type** changed?
+3. Does a **partial index `WHERE` clause** match new predicates and enum/alias codes?
+4. Does the query wrap the field in a function, making a plain index non-sargable?
+5. Did adding an `OR` for V1/V2 cause the optimizer to pick an inefficient plan?
+6. Do `ORDER BY`, `GROUP BY`, or projections require extra index keys or document fetches?
+7. Does data span multiple schema versions, and which index holds entries for each?
+8. Do queries across repositories, `CouchbaseTemplate`, and raw SDK generate the same predicates/parameter types?
 
-### 13.1. Dùng `EXPLAIN` để kiểm tra
+### 13.1. Using `EXPLAIN` to Inspect
 
 ```sql
 EXPLAIN
@@ -707,65 +707,65 @@ FROM `shop`.`catalog`.`products` AS p
 WHERE p.sku = "BOOK-2026-01";
 ```
 
-Kiểm tra kết quả `EXPLAIN` để tìm:
+Inspect `EXPLAIN` output for:
 
-- Index nào được chọn, ví dụ `ix_products_sku_v2`.
-- Có operation quét index, fetch document, filter hay sort nào đáng kể không?
-- Các span/range scan có tương ứng predicate không?
-- Có chuyển sang index khác hoặc scan rộng vì biểu thức không match không?
+- Which index was chosen, e.g., `ix_products_sku_v2`.
+- Any significant index scans, document fetches, filters, or sorts.
+- Whether scan spans/ranges match predicates.
+- Whether it fell back to another index or broad scan because an expression did not match.
 
-Tên operator và output chi tiết tùy phiên bản Couchbase; cần kết hợp `EXPLAIN` với **thời gian thực thi và số lượng dữ liệu trả về** trên môi trường phù hợp. Không tối ưu chỉ dựa vào một dòng text kế hoạch.
+Exact operator names and details vary by Couchbase version; combine `EXPLAIN` with **execution latency and returned row counts** in a realistic environment. Never optimize from a single line of plan text.
 
-### 13.2. Có nhất thiết phải tạo index mới ngay?
+### 13.2. Must You Always Create a New Index Immediately?
 
-Nếu converter chỉ **chuẩn hóa giá trị** mà không đổi tên/kiểu/path (ví dụ cùng JSON string), index đơn giản trên field có thể vẫn phù hợp. Tuy nhiên, phải xét query literal và partial index.
+If a converter only **normalizes values** without changing field name, JSON type, or path (for example, remaining a JSON string), a simple index on the field may still work. Still check query literals and partial indexes.
 
-Nếu converter làm đổi path hoặc type, rất có thể cần index mới/định nghĩa lại. Trong giai đoạn migration, có thể duy trì **hai index song song** để phục vụ hai dạng schema, rồi gỡ index cũ sau khi dữ liệu và truy vấn đã được chuyển hết. Việc tạo/hủy index cần tính đến thời gian build, tài nguyên cluster và quy trình vận hành.
+If the converter changes path or type, you will likely need a new or redefined index. During migration, you can maintain **two indexes in parallel** for both schemas, then drop the legacy index once all data and queries have moved over. Factor in index build time, cluster resources, and operational procedures.
 
-Không tự tạo GSI bằng custom converter và không coi annotation entity nào cũng đủ để hệ thống tự làm DDL index.
+Custom converters never create GSIs automatically, and entity annotations alone do not run index DDL for you.
 
-## 14. Đọc sau ghi: lỗi mapping hay độ trễ chỉ mục?
+## 14. Read-After-Write: Mapping Bug or Index Latency?
 
-Một test phổ biến:
+A common test sequence:
 
-1. `repository.save(product)` ghi document bằng KV.
-2. Ngay sau đó chạy SQL++ `WHERE sku = "BOOK-2026-01"`.
-3. Query trả 0 document.
-4. Kết luận converter sai.
+1. `repository.save(product)` writes a document via KV.
+2. Immediately afterward, SQL++ runs `WHERE sku = "BOOK-2026-01"`.
+3. The query returns 0 documents.
+4. Conclusion: the converter is broken.
 
-Kết luận này **chưa đủ căn cứ**. Query qua Global Secondary Index có thể không nhìn thấy mutation mới ngay nếu lựa chọn consistency của query không yêu cầu nó. Cần phân biệt:
+That conclusion is **unfounded**. Global Secondary Index queries may not immediately reflect a fresh mutation unless the query's consistency setting requires it. Distinguish:
 
-- **KV get theo document key**: kiểm tra document đã ghi và body thực.
-- **SQL++ query qua GSI**: kiểm tra visibility/index state và consistency option.
-- **Query predicate sai**: field string khác object hoặc literal khác giá trị đã lưu.
+- **KV get by document key**: verifies the written document and actual body.
+- **SQL++ query via GSI**: checks index visibility/state and consistency options.
+- **Wrong query predicate**: string field vs. object, or literal differing from stored value.
 
-Trong một integration test read-after-write, có thể dùng mức scan consistency thích hợp (ví dụ `REQUEST_PLUS` trong SDK/SQL++ API hỗ trợ) hoặc ràng buộc mutation state tùy đường truy cập, rồi xác minh hiệu năng. Tăng query consistency có thể làm tăng độ trễ; hãy lựa chọn theo yêu cầu ứng dụng, không bật tràn lan như cách chữa mọi lỗi mapping.
+In read-after-write integration tests, use an appropriate scan consistency (such as `REQUEST_PLUS` in supported SDK/SQL++ APIs) or mutation tokens depending on the access path, and evaluate performance. Increasing scan consistency adds latency; choose it per application requirements rather than enabling it everywhere as a blanket fix for mapping mistakes.
 
-Tương tự, với reactive repository/template, kết quả I/O phải được subscribe/verify (ví dụ `StepVerifier`); chỉ tạo `Mono` hoặc `Flux` không có nghĩa thao tác đã được thực hiện.
+Similarly, with reactive repositories/templates, I/O results must be subscribed to and verified (e.g., `StepVerifier`); constructing a `Mono` or `Flux` does not mean the operation executed.
 
-## 15. Truy vấn qua `CouchbaseTemplate` và raw SDK không giống nhau
+## 15. Queries via `CouchbaseTemplate` and Raw SDK Behave Differently
 
-Các API có thể dùng các đường khác nhau:
+Access APIs follow different paths:
 
-| Đường truy cập | Liên hệ với mapping converter | Cần kiểm chứng |
+| Access Path | Relation to Mapping Converter | What to Verify |
 | --- | --- | --- |
-| `CouchbaseRepository.save/findById` | Thường đi qua Spring Data entity mapping | JSON lưu, field names, type metadata, ID, round-trip. |
-| Derived repository query | Dùng cơ chế xây query của Spring Data | Parameter representation, path, projection, hiệu năng. |
-| Repository `@Query` tùy chỉnh | SQL++ do người viết kiểm soát, có thể dùng placeholder/SpEL của Spring Data | Query text, bind values, type hints và field JSON thực. |
-| `CouchbaseTemplate` với entity | Sử dụng mapping configuration của Spring Data | Converter áp dụng ở đường đọc/ghi nào, collection nào. |
-| `ReactiveCouchbaseRepository` / template reactive | Nguyên tắc mapping tương ứng, I/O reactive | Publisher được thực thi, JSON contract, consistency. |
-| Couchbase SDK raw `JsonObject` | Không tự dùng annotation/converter Spring Data | Serializer, values, parameter type, JSON contract. |
-| SQL++ DML / ETL | Làm việc trực tiếp với JSON | Không tự gọi converter Java; phải validate format. |
+| `CouchbaseRepository.save/findById` | Typically goes through Spring Data entity mapping | Stored JSON, field names, type metadata, ID, round-trip. |
+| Derived repository queries | Uses Spring Data's query derivation | Parameter representation, paths, projections, performance. |
+| Custom repository `@Query` | Author-controlled SQL++, possibly using Spring Data placeholders/SpEL | Query text, bound values, type hints, actual JSON fields. |
+| `CouchbaseTemplate` with entities | Uses Spring Data mapping configuration | Which read/write paths invoke converters, target collection. |
+| `ReactiveCouchbaseRepository` / reactive template | Matching mapping rules, reactive I/O | Publisher execution, JSON contract, consistency. |
+| Raw Couchbase SDK `JsonObject` | Does not automatically use Spring Data annotations/converters | Serializer, values, parameter types, JSON contract. |
+| SQL++ DML / ETL | Operates directly on JSON | Does not invoke Java converters; must validate formats. |
 
-Đường truy cập dùng SDK trực tiếp đặc biệt quan trọng khi có batch import, service Node.js/Go hoặc admin script. Một writer ngoài Spring Data có thể tiếp tục ghi schema V1 sau khi converter của Java đã được nâng cấp lên V2.
+Direct SDK paths matter especially for batch imports, Node.js/Go services, or admin scripts. A non-Spring-Data writer can keep emitting V1 schemas after Java converters upgrade to V2.
 
-**Hợp đồng lưu trữ phải được chia sẻ giữa tất cả producer và consumer**, không chỉ giữa hai phương thức `convert()` trong một service.
+**The storage contract must be shared across all producers and consumers**, not merely between two `convert()` methods inside one service.
 
-## 16. Kiểm thử tác động conversion tới truy vấn và chỉ mục
+## 16. Testing Converter Impact on Queries and Indexes
 
-### 16.1. Kiểm tra biểu diễn JSON bằng `MappingCouchbaseConverter`
+### 16.1. Verifying JSON Representation with `MappingCouchbaseConverter`
 
-Giả sử `converter` là bean `CouchbaseConverter`/`MappingCouchbaseConverter` lấy từ Spring context đã đăng ký hai converter `SkuCode`.
+Assume `converter` is a `CouchbaseConverter`/`MappingCouchbaseConverter` bean obtained from a Spring context with both `SkuCode` converters registered:
 
 ```java
 import org.springframework.data.couchbase.core.mapping.CouchbaseDocument;
@@ -781,7 +781,7 @@ CouchbaseDocument doc = new CouchbaseDocument();
 converter.write(original, doc);
 
 System.out.println(doc.export());
-// Kỳ vọng field sku là String "BOOK-2026-01".
+// Expect sku field to be String "BOOK-2026-01".
 
 ProductDocument restored =
     converter.read(ProductDocument.class, doc);
@@ -790,50 +790,50 @@ assert restored.sku().equals(original.sku());
 assert restored.status().equals(original.status());
 ```
 
-Đây là một đoạn mã trong phương thức test, không phải một file Java độc lập và **chưa gọi Couchbase server**. Nó kiểm tra conversion trong bộ nhớ, không kiểm tra query/index/TTL/CAS.
+This snippet lives inside a test method, is not a standalone Java file, and **does not call Couchbase Server**. It checks in-memory conversion, not queries, indexes, TTL, or CAS.
 
-Một test tốt phải xác nhận **kiểu giá trị JSON** chứ không chỉ `read(write(entity))`. Hai converter cùng có một lỗi đảo nhau có thể vẫn cho round-trip Java thành công trong khi JSON sai hợp đồng với các client khác.
+Good tests verify **actual JSON value types**, not just `read(write(entity))`. Two converters with mutually canceling bugs can pass a Java round-trip while producing JSON that breaks other clients.
 
-### 16.2. Kiểm tra integration test
+### 16.2. Integration Test Checklist
 
-Trong một collection test riêng:
+In an isolated test collection:
 
-1. Lưu `ProductDocument` mới bằng repository/template.
-2. Đọc raw body bằng SDK theo document key, xác nhận `sku` là string và `status` đúng.
-3. Chạy SQL++ với bound parameter string đúng schema V2.
-4. Đối chiếu kết quả với KV get theo ID; nếu query chưa thấy dữ liệu, kiểm tra consistency.
-5. Chạy `EXPLAIN` để xác định index được chọn.
-6. Lặp lại với một document V1 `sku.value` còn tồn tại.
-7. Kiểm tra query tạm `OR` và số document trả về trên mixed schema.
-8. Nếu dùng reactive API, verify toàn bộ publisher và error/completion signal.
+1. Persist a new `ProductDocument` via repository/template.
+2. Read the raw body via SDK by document key and confirm `sku` is a string and `status` is right.
+3. Run SQL++ with a bound string parameter matching schema V2.
+4. Cross-check against KV get by ID; if the query misses data, check consistency.
+5. Run `EXPLAIN` to confirm which index is selected.
+6. Repeat against an existing V1 `sku.value` document.
+7. Test the transitional `OR` query and verify returned document counts across the mixed schema.
+8. If using reactive APIs, verify full publisher emissions and completion/error signals.
 
-Cần test độc lập cả trường hợp **JSON → Java** với fixture V1 và V2. Việc writer mới chỉ ghi V2 không chứng minh reader mới xử lý được V1 đang có trong bucket.
+Also independently test **JSON → Java** using both V1 and V2 fixtures. Confirming that a new writer emits V2 does not prove the new reader handles V1 records already in the bucket.
 
-### 16.3. Ma trận kiểm thử quan trọng
+### 16.3. Key Test Matrix
 
-| Trường hợp | JSON đầu vào | Query/index cần xác minh |
+| Scenario | Input JSON | Query / Index to Verify |
 | --- | --- | --- |
-| V1 nested object | `"sku":{"value":"BOOK-2026-01"}` | `sku.value`, index V1. |
-| V2 scalar string | `"sku":"BOOK-2026-01"` | `sku`, index V2. |
-| V1 và V2 trộn | Hai hình dạng cùng collection | Query chuyển tiếp không bỏ sót document. |
-| Sai kiểu | `"sku":1999` | Không khớp string predicate, được audit đúng. |
-| Null | `"sku":null` | `IS NULL`; không suy thành MISSING. |
-| Missing | Không có `sku` | `IS MISSING`; kiểm tra index coverage. |
-| Enum viết chữ thường | `"status":"paid"` | Predicate/partial index mới. |
-| Enum cũ chữ hoa | `"status":"PAID"` | Báo cáo V1/V2 và migration. |
-| Amount number | `"amount_minor":1999` | Numeric range/index. |
-| Amount string | `"amount_minor":"1999"` | Không hiểu nhầm string là number. |
-| ISO UTC cố định | `"created_at":"2025-01-01T00:00:00.000Z"` | Range string theo contract. |
-| ISO không nhất quán | Mixed offsets/precision | Không dùng lexicographic range thiếu kiểm chứng. |
-| Type alias | `"_class":"order-document"` | Type filter/index và reader resolve alias. |
-| JSON do SDK khác ghi | Không có Spring Data metadata | Query vẫn theo schema; entity reader xử lý theo thiết kế. |
-| Read-after-write | KV vừa ghi | Tách index visibility khỏi lỗi mapper. |
+| V1 nested object | `"sku":{"value":"BOOK-2026-01"}` | `sku.value`, V1 index. |
+| V2 scalar string | `"sku":"BOOK-2026-01"` | `sku`, V2 index. |
+| Mixed V1 and V2 | Both shapes in one collection | Transitional query drops zero documents. |
+| Wrong type | `"sku":1999` | Does not match string predicate; flagged properly in audits. |
+| Null | `"sku":null` | `IS NULL`; not confused with `MISSING`. |
+| Missing | No `sku` | `IS MISSING`; verify index coverage. |
+| Lowercase enum | `"status":"paid"` | New predicates and partial indexes. |
+| Legacy uppercase enum | `"status":"PAID"` | V1/V2 reports and migration. |
+| Numeric amount | `"amount_minor":1999` | Numeric ranges/indexes. |
+| String amount | `"amount_minor":"1999"` | Not mistaken for a number. |
+| Fixed ISO UTC | `"created_at":"2025-01-01T00:00:00.000Z"` | Contract-compliant string ranges. |
+| Inconsistent ISO | Mixed offsets/precision | Do not rely on unverified lexicographical ranges. |
+| Type alias | `"_class":"order-document"` | Type filter/index and reader alias resolution. |
+| JSON from other SDK | Lacks Spring Data metadata | Queries follow schema; entity reader follows design. |
+| Read-after-write | Fresh KV write | Separate index visibility from mapper bugs. |
 
-## 17. Phát hiện mixed schema bằng SQL++ trước migration
+## 17. Detecting Mixed Schemas with SQL++ Before Migration
 
-Trước khi thay query production, hãy thống kê dữ liệu đang thực sự có.
+Before changing production queries, profile what data actually exists.
 
-### 17.1. Đếm các kiểu JSON của field
+### 17.1. Counting JSON Types of a Field
 
 ```sql
 SELECT TYPE(p.sku) AS skuType,
@@ -843,9 +843,9 @@ GROUP BY TYPE(p.sku)
 ORDER BY documentCount DESC;
 ```
 
-Kết quả có thể có `"string"`, `"object"`, `"null"` hoặc `"missing"` tùy data. Khi có field MISSING hoặc NULL, cần đối chiếu ngữ nghĩa các giá trị được trả bởi `TYPE()` trong phiên bản server và dùng `IS MISSING`/`IS NULL` khi audit chi tiết.
+Results may include `"string"`, `"object"`, `"null"`, or `"missing"` depending on data. When `MISSING` or `NULL` fields exist, check the exact semantics returned by `TYPE()` in your server version and use `IS MISSING`/`IS NULL` for detailed audits.
 
-### 17.2. Lấy mẫu document sai chuẩn V2
+### 17.2. Sampling Documents Non-Compliant with V2
 
 ```sql
 SELECT META(p).id AS productId,
@@ -857,9 +857,9 @@ WHERE p.sku IS MISSING
    OR TYPE(p.sku) != "string";
 ```
 
-Một document `sku` kiểu object có thể là V1 hợp lệ, không nhất thiết là dữ liệu hỏng. Hãy phân biệt **schema cũ hợp lệ** với **giá trị thực sự sai contract**.
+A document with an object `sku` may be valid V1 rather than corrupted data. Distinguish **valid legacy schema** from **actually contract-violating values**.
 
-### 17.3. Kiểm tra các enum code cũ
+### 17.3. Checking Legacy Enum Codes
 
 ```sql
 SELECT p.status AS statusCode,
@@ -869,9 +869,9 @@ GROUP BY p.status
 ORDER BY documentCount DESC;
 ```
 
-Nếu thấy `"ACTIVE"`, `"active"` và `"Active"`, writer/reader có thể chưa thống nhất mã lưu trữ. Cần chuẩn hóa theo hợp đồng được công bố chứ không chỉ sửa filter một phía.
+Seeing `"ACTIVE"`, `"active"`, and `"Active"` signals writers/readers have not standardized storage codes. Normalize to a published contract rather than only patching filters on one side.
 
-### 17.4. Kiểm kê field date/amount khác loại
+### 17.4. Auditing Heterogeneous Date/Amount Fields
 
 ```sql
 SELECT META(p).id AS productId,
@@ -882,153 +882,152 @@ WHERE p.amount_minor IS NOT MISSING
    OR p.created_at IS NOT MISSING;
 ```
 
-Đây là truy vấn minh họa cho collection có hai field đó; thêm các ràng buộc thực tế theo schema của dự án. Với dữ liệu tiền, `TYPE="number"` mới chỉ là bước đầu, chưa chứng minh số nguyên/scale/precision đúng.
+This illustrates auditing a collection containing both fields; add predicates tailored to your project schema. For money, `TYPE="number"` is only a first step and does not prove integer/scale/precision correctness.
 
-## 18. Migration đúng cách khi converter đổi schema
+## 18. Migrating Properly When a Converter Changes the Schema
 
-Đối với V1 `sku.value` → V2 `sku`, một lộ trình triển khai an toàn thường là:
+For V1 `sku.value` → V2 `sku`, a safe rollout typically follows:
 
-1. **Kiểm kê dữ liệu và query hiện hành.** Liệt kê raw JSON, số lượng V1/V2, các phương thức repository, `@Query`, template, SDK, ETL, index definitions và báo cáo.
-2. **Định nghĩa JSON contract đích.** `sku` phải là string hợp lệ; tên field không thay đổi tùy client; policy null/unknown rõ ràng.
-3. **Chuẩn bị reader tương thích.** Reader trong giai đoạn chuyển tiếp phải xử lý dữ liệu V1/V2 có chủ đích hoặc có một migration bảo đảm dữ liệu V1 được chuyển hết trước khi dùng reader mới.
-4. **Tạo index V2 trước khi chuyển workload** nếu cần, giữ index V1 cho query cũ trong giai đoạn chuyển đổi.
-5. **Cập nhật writer.** Đăng ký custom conversions và xác nhận raw JSON do repository/template mới ghi.
-6. **Cập nhật câu query và parameter binding.** Derived query, `@Query` tùy chỉnh, template và SDK phải dùng đúng field/path/JSON type.
-7. **Backfill dữ liệu V1 theo lô.** Có validation, idempotency, retry, xử lý CAS conflict và quan sát lỗi; không ghi đè update song song.
-8. **Đối chiếu số lượng và tính đúng.** So sánh KV get, SQL++, số kết quả, `EXPLAIN` và latency của các query quan trọng.
-9. **Gỡ query/index V1 khi an toàn.** Xác nhận mọi reader/writer đã chuyển và có phương án rollback.
+1. **Audit live data and queries.** List raw JSON, V1/V2 counts, repository methods, `@Query`, templates, SDKs, ETLs, index definitions, and reports.
+2. **Define the target JSON contract.** `sku` must be a valid string; field names stay uniform across clients; null/unknown policies are explicit.
+3. **Prepare compatible readers.** Transition readers must intentionally handle V1/V2 data, or V1 data must be completely migrated before deploying the new reader.
+4. **Create V2 indexes before shifting workload** if needed, keeping V1 indexes for legacy queries during transition.
+5. **Update writers.** Register custom conversions and verify raw JSON emitted by updated repositories/templates.
+6. **Update queries and parameter binding.** Derived queries, custom `@Query`, templates, and SDK calls must use the right fields/paths/JSON types.
+7. **Backfill V1 data in batches.** Include validation, idempotency, retries, CAS conflict handling, and error monitoring; avoid overwriting concurrent updates.
+8. **Reconcile counts and correctness.** Compare KV gets, SQL++, result counts, `EXPLAIN`, and latencies of critical queries.
+9. **Retire V1 queries/indexes safely.** Confirm all readers/writers have migrated and rollback options are verified.
 
-### 18.1. Không biến migration thành "đọc rồi save tất cả"
+### 18.1. Do Not Turn Migration into "Read and Save Everything"
 
-Nếu đọc entity V1 qua reader mới mà không có converter tương thích, quá trình đọc đã có thể lỗi trước khi `save`. Nếu object cũ chứa field không còn trong entity mới, đọc/ghi lại có thể làm mất field. Ngoài ra, `save` có thể làm thay đổi CAS, expiry behavior, auditing metadata hoặc quy tắc mutation theo API/version.
+Reading V1 entities through a new reader without compatible converters can fail before `save` even runs. If old objects hold fields absent from the new entity, reading and resaving can drop data. Moreover, `save` may alter CAS, expiry behavior, auditing metadata, or mutation semantics depending on API/version.
 
-Cần xác định rõ migration V1 → V2, bảo toàn những field chưa đổi và bảo vệ document khỏi concurrent updates. Với các document quan trọng, dùng CAS/optimistic locking hoặc transaction phù hợp, không nghĩ rằng converter một giá trị tự giải quyết đồng bộ đa document.
+Define explicit V1 → V2 migrations, preserve unchanged fields, and guard against concurrent updates. For critical documents, use CAS/optimistic locking or appropriate transactions rather than expecting a single-value converter to coordinate multi-document consistency.
 
-### 18.2. Rollback phải được xem từ góc nhìn JSON
+### 18.2. Evaluate Rollback from the JSON Perspective
 
-Khi writer mới đã ghi V2, nếu rollback code về bản V1 chỉ đọc `sku.value` thì có thể không đọc được document V2. Vì vậy, **triển khai reader tương thích trước writer** là chiến lược quan trọng. Nếu không thể giữ read compatibility, cần một phương án rollback dữ liệu riêng, không chỉ rollback binary.
+Once new writers emit V2, rolling back application binaries to V1 that only read `sku.value` may fail to read V2 documents. That is why **deploying compatible readers before writers** is critical. If read compatibility cannot be maintained, prepare a dedicated data rollback plan rather than relying solely on binary rollback.
 
-### 18.3. Trường hợp đổi tên/path nhiều field
+### 18.3. Renaming or Changing Paths Across Multiple Fields
 
-Nếu converter hay mapper chuyển một nested `Money total` thành `total_minor` và `currency` ngang cấp, phải coi đây là **document-level transformation**. Thay query/index từ `total.amountMinor` thành `total_minor` và từ `total.currency` thành `currency`; ngoài ra phải kiểm chứng unit/scale và không mất thông tin currency.
+If a converter or mapper transforms nested `Money total` into sibling fields `total_minor` and `currency`, treat it as a **document-level transformation**. Update queries/indexes from `total.amountMinor` to `total_minor` and from `total.currency` to `currency`, and verify units/scales without losing currency information.
 
-Không tự tạo `Converter<Money, String>` rồi kỳ vọng nó tái cấu trúc root document đúng nhiều field.
+Do not build a `Converter<Money, String>` expecting it to restructure the root document across multiple fields.
 
-## 19. CAS, transaction, TTL và lựa chọn reactive có vai trò gì?
+## 19. What Roles Do CAS, Transactions, TTL, and Reactive Choices Play?
 
-Những tính năng này liên quan vận hành data access nhưng **không thay thế cơ chế conversion hoặc thiết kế index**.
+These operational features relate to data access **without replacing conversion mechanics or index design**.
 
-### 19.1. CAS/`@Version`
+### 19.1. CAS / `@Version`
 
-Khi backfill một document, writer khác có thể sửa nó sau thời điểm job đọc. CAS giúp phát hiện xung đột và yêu cầu đọc lại/đánh giá trước khi retry. `@Version` của Spring Data Couchbase hỗ trợ optimistic locking theo cấu hình. Không nên retry mù một side effect tài chính hoặc ghi đè field thay đổi mới chỉ vì dữ liệu V1 cần chuyển sang V2.
+While backfilling a document, another writer may modify it after the job reads it. CAS detects conflicts and forces re-reading and re-evaluating before retrying. Spring Data Couchbase's `@Version` supports optimistic locking per configuration. Never blindly retry financial side effects or overwrite newly updated fields just to migrate V1 data to V2.
 
-### 19.2. Transaction
+### 19.2. Transactions
 
-Một mutation đúng một document có mô hình atomicity khác với việc di chuyển dữ liệu qua nhiều document/collection. Nếu migration ảnh hưởng nhiều record có invariant chung, transaction hoặc cơ chế idempotent/reconciliation có thể cần thiết. Converter không tự mở transaction.
+A single-document mutation has different atomicity semantics from migrating data across multiple documents or collections. If migration spans multiple records sharing invariants, transactions or idempotent reconciliation mechanisms may be needed. Converters never open transactions themselves.
 
-### 19.3. TTL và expiry
+### 19.3. TTL and Expiry
 
-Đổi `createdAt` từ epoch sang ISO không đổi metadata TTL của server. Một job `upsert`/`replace` nếu không đặt lựa chọn expiry phù hợp có thể ảnh hưởng vòng đời document tùy API/version. Cần test TTL trước/sau migration, đặc biệt với session, cache, audit hay document thanh toán.
+Changing `createdAt` from epoch to ISO does not change server TTL metadata. An `upsert`/`replace` job without proper expiry options can alter document lifetimes depending on API/version. Test TTL before and after migration, especially for sessions, caches, audit logs, and payment records.
 
-### 19.4. Reactive access
+### 19.4. Reactive Access
 
-Reactive repository/template sử dụng nguyên tắc mapping của stack Spring Data tương ứng. Nó không tự viết lại query predicate hoặc index theo converter. Khi benchmark/troubleshoot, cần verify subscription/completion và phân biệt lỗi mapping với lỗi async propagation, retry hoặc query consistency.
+Reactive repositories/templates follow the mapping rules of the corresponding Spring Data stack. They do not automatically rewrite query predicates or indexes to match converters. When benchmarking or troubleshooting, verify subscription/completion and distinguish mapping errors from async propagation, retry, or query consistency issues.
 
-## 20. Quan sát vận hành và KPI sau khi đổi converter
+## 20. Operational Observability and KPIs After Changing Converters
 
-Trong rollout, ngoài việc kiểm thử code, hãy theo dõi:
+During rollout, beyond code tests, monitor:
 
-- Tỷ lệ document V1/V2 theo `TYPE(field)` hoặc `schema_version`.
-- Số lỗi reading converter, unknown enum, type alias không giải được.
-- Số document được backfill, skip, retry, CAS conflict.
-- Tỷ lệ query trả 0 kết quả bất thường so với baseline nghiệp vụ.
-- Query latency p50/p95/p99 và biến động plan/index scan sau chuyển đổi.
-- Số lượng truy vấn đi qua index V1 và V2 trong giai đoạn song song.
-- Độ trễ query consistency nếu yêu cầu read-after-write.
-- Lỗi từ producer không dùng Spring Data và sự khác nhau giữa raw JSON với entity read.
+- V1/V2 document ratio via `TYPE(field)` or `schema_version`.
+- Counts of reading converter errors, unknown enums, and unresolvable type aliases.
+- Counts of backfilled, skipped, retried, and CAS-conflicted documents.
+- Rate of queries unexpectedly returning 0 results compared to business baselines.
+- Query latency p50/p95/p99 and plan/index-scan shifts post-cutover.
+- Query volume hitting V1 vs. V2 indexes during the parallel window.
+- Query consistency lag when read-after-write is required.
+- Errors from non-Spring-Data producers and discrepancies between raw JSON and entity reads.
 
-Các metric không nhất thiết phải được thu bằng cùng một API. Quan trọng là **biết phát hiện silent undercount**: query chạy nhanh, không exception, nhưng bỏ sót phần dữ liệu lưu dạng cũ.
+Metrics do not all have to be collected through the same API. What matters is **catching silent undercounts**: fast queries throwing zero exceptions while quietly missing legacy-formatted records.
 
-## 21. Bảng chẩn đoán nhanh
+## 21. Quick Diagnostic Table
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Causes | How to Check |
 | --- | --- | --- |
-| Save và findById thành công nhưng findBySku trả rỗng | Parameter representation hoặc JSON path của query không khớp converter | Raw JSON, query binding, `EXPLAIN`. |
-| SQL++ tìm được V2 nhưng không thấy V1 | Path `sku` thay thế `sku.value` | Audit `TYPE(sku)`, query chuyển tiếp và index V1/V2. |
-| Index cũ ít hiệu quả sau deploy | Biểu thức index không còn trỏ vào dữ liệu mới | Đối chiếu DDL, `EXPLAIN`, selectivity. |
-| Enum query mất một phần dữ liệu | `"PAID"` vs `"paid"` | Thống kê `GROUP BY status`. |
-| Range query tiền trả sai | Amount string bị so sánh lexicographic | Kiểm tra JSON types, scale, field numeric. |
-| Query date sai thứ tự | ISO string không đồng nhất timezone/precision | Audit format và cân nhắc epoch milliseconds. |
-| Query lọc alias không thấy record cũ | `_class` trước đây là FQCN | Thống kê type hints và migration. |
-| SQL++ vừa ghi không thấy record | GSI visibility/scan consistency | KV get theo ID, query consistency, index state. |
-| Derived query đúng nhưng raw SDK sai | Raw query không dùng Spring converter | Bind giá trị JSON tường minh. |
-| Một số property cùng kiểu bị thay ngoài dự kiến | Global converter áp dụng theo type | Test nhiều entity, cân nhắc property converter/DTO. |
-| Index filter xử lý thiếu MISSING | Behavior của index với absent leading key/NULL | Audit bằng query phù hợp, so với full dataset. |
-| Migration gây xung đột ghi | Backfill không dùng CAS/conditional update | Đo conflict, retry có điều kiện và đối chiếu. |
-| Reactive test không có document | Publisher chưa thực thi hoặc error bị bỏ qua | Verify subscription/completion/error. |
-| Query nhanh nhưng báo cáo thiếu số | Silent undercount do mixed schema | So sánh counts V1/V2, raw JSON và golden fixtures. |
+| `save` and `findById` succeed, `findBySku` returns empty | Query parameter representation or JSON path mismatches converter | Raw JSON, query binding, `EXPLAIN`. |
+| SQL++ finds V2 but misses V1 | Path `sku` replaced `sku.value` | Audit `TYPE(sku)`, transitional query, and V1/V2 indexes. |
+| Old index becomes ineffective after deploy | Index expression no longer matches new stored shape | Inspect DDL, `EXPLAIN`, selectivity. |
+| Enum query drops part of data | `"PAID"` vs. `"paid"` | Summarize via `GROUP BY status`. |
+| Monetary range query returns wrong results | String amounts compared lexicographically | Check JSON types, scales, numeric fields. |
+| Date query orders inaccurately | ISO strings lack uniform time zone/precision | Audit formats and consider epoch milliseconds. |
+| Alias-filtered query misses old records | `_class` used to store FQCN | Count type hints and check migration. |
+| SQL++ misses freshly written record | GSI visibility / scan consistency | KV get by ID, query consistency, index state. |
+| Derived query works, raw SDK query fails | Raw query bypasses Spring converters | Bind JSON-compatible parameter values explicitly. |
+| Unrelated properties of same type change unexpectedly | Global converter applies by type | Test across entities; consider property converter/DTO. |
+| Index filter misses `MISSING` records | Index rules for absent leading keys / `NULL` | Audit with explicit query vs. full dataset. |
+| Migration causes write conflicts | Backfill lacks CAS / conditional updates | Measure conflicts, conditional retry, reconcile. |
+| Reactive test returns no documents | Publisher not executed or error swallowed | Verify subscription/completion/error signals. |
+| Fast query produces undercounted reports | Silent undercount from mixed schemas | Compare V1/V2 counts, raw JSON, golden fixtures. |
 
-## 22. Thực hành có hướng dẫn
+## 22. Guided Practice
 
-### Bài 1 — Quan sát custom conversion ở tầng lưu trữ
+### Exercise 1 — Observing Custom Conversion at the Storage Layer
 
-Tạo `SkuCode` và `ProductDocument`, đăng ký writing/reading converters. Ghi một entity bằng bean `MappingCouchbaseConverter` trong bộ nhớ và kiểm tra `CouchbaseDocument.export()`. Xác nhận `sku` là JSON string, không phải object. Đọc lại và kiểm tra `SkuCode`.
+Create `SkuCode` and `ProductDocument`, and register writing/reading converters. Write an entity with the `MappingCouchbaseConverter` bean in memory and inspect `CouchbaseDocument.export()`. Confirm `sku` is a JSON string, not an object. Read back and verify `SkuCode`.
 
-### Bài 2 — So sánh hai câu SQL++/index
+### Exercise 2 — Comparing Two SQL++ Queries and Indexes
 
-Chuẩn bị hai document V1/V2 cùng giá trị SKU nhưng ID khác nhau trong collection thử nghiệm. Chạy query trên `sku.value` và `sku`, ghi nhận tập kết quả. Tạo hoặc dùng index tương ứng, chạy `EXPLAIN`, giải thích index nào phù hợp với dữ liệu nào.
+Prepare two V1/V2 documents with the same SKU value but different IDs in a test collection. Run queries on `sku.value` and `sku` and record result sets. Create or use matching indexes, run `EXPLAIN`, and explain which index serves which records.
 
-### Bài 3 — Kiểm thử parameter binding
+### Exercise 3 — Testing Parameter Binding
 
-Định nghĩa repository method tìm theo `SkuCode` và một truy vấn raw SQL++ với named parameter. So sánh kiểu tham số, JSON body được ghi và kết quả. Tránh nối chuỗi query bằng dữ liệu người dùng. Nếu hai đường trả khác nhau, xác định chỗ tham số không được convert như dự kiến.
+Define a repository finder method by `SkuCode` alongside a raw SQL++ query using a named parameter. Compare parameter types, written JSON bodies, and results. Avoid concatenating user input into query strings. If the two paths diverge, locate where parameter conversion differed.
 
-### Bài 4 — Từ number sang decimal string
+### Exercise 4 — From Number to Decimal String
 
-Chuẩn bị document có `amount_minor = 1999`, sau đó giả lập một schema dùng `amount_decimal = "19.99"`. Viết range query cho mỗi schema, giải thích vì sao không dùng string order thay numeric order. Thiết kế field/index phục vụ lọc amount nhưng vẫn bảo toàn precision.
+Prepare a document with `amount_minor = 1999`, then simulate a schema using `amount_decimal = "19.99"`. Write range queries for each schema and explain why string ordering cannot replace numeric ordering. Design fields/indexes that support amount filtering while preserving precision.
 
-### Bài 5 — Timestamp và index biểu thức
+### Exercise 5 — Timestamps and Expression Indexes
 
-Tạo timestamp ISO UTC đồng nhất rồi thêm dữ liệu có các offset và precision khác nhau. So sánh query lexicographic với query parse thành epoch. Kiểm tra `EXPLAIN` khi dùng `STR_TO_MILLIS` và index biểu thức, ghi chú sai lệch khi dữ liệu không chuẩn.
+Create uniform UTC ISO timestamps, then add records with differing offsets and precisions. Compare lexicographical queries against queries parsing to epoch. Inspect `EXPLAIN` when using `STR_TO_MILLIS` and expression indexes, noting discrepancies on non-standard inputs.
 
-### Bài 6 — Migration không bỏ sót dữ liệu
+### Exercise 6 — Lossless Migration
 
-Tạo bộ dữ liệu lẫn V1/V2; viết SQL++ thống kê `TYPE(sku)`, cập nhật query tạm, xây backfill có CAS/retry. Sau migration, đối chiếu số document từng schema, query results, plan và latency; kiểm tra rollback code V1 có đọc được dữ liệu V2 không.
+Create a mixed V1/V2 dataset; write SQL++ counting `TYPE(sku)`, update transitional queries, and build a CAS/retry backfill. After migration, reconcile per-schema document counts, query results, plans, and latencies; test whether rolled-back V1 code can read V2 data.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao custom converter của Spring Data không tự viết lại SQL++ đang lưu trong code?
-2. Khác biệt giữa index trên `sku.value` và `sku` là gì?
-3. Vì sao tạo index V2 không tự giúp query V2 tìm được document V1?
-4. Tại sao test `read(write(entity))` chưa đủ để chứng minh query/index đúng?
-5. Derived query và raw SDK query khác nhau ra sao về parameter conversion?
-6. Vì sao binding đúng cú pháp chưa có nghĩa binding đúng JSON type?
-7. So sánh string `"100"` với `"20"` có giống so sánh số không?
-8. Khi nào converter `Money → String` làm mất khả năng query amount/currency?
-9. Vì sao timestamp ISO string cần timezone/format/precision thống nhất để query theo thứ tự?
-10. Chức năng `STR_TO_MILLIS` trong predicate ảnh hưởng index thông thường như thế nào?
-11. Index expression được chọn theo tiêu chí gì?
-12. Một partial index theo `status = "PAID"` còn phù hợp sau khi đổi mã thành `"paid"` không?
-13. Vì sao document có `sku = NULL` khác document `sku IS MISSING`?
-14. Tại sao array index phải đổi khi từ object array sang string array?
-15. GSI consistency khác với tính đúng của conversion ở điểm nào?
-16. Vì sao rollback ứng dụng có thể lỗi nếu writer mới đã ghi schema mới?
-17. CAS và transaction có giải quyết sai JSON representation hay không?
-18. Nên theo dõi metric gì để phát hiện query trả thiếu dữ liệu âm thầm?
-19. Vì sao converter toàn kiểu có thể thay đổi nhiều entity cùng lúc?
-20. Khi nào một migration phải giữ đồng thời query/index V1 và V2?
+1. Why do Spring Data custom converters not automatically rewrite SQL++ stored in code?
+2. What is the difference between an index on `sku.value` and an index on `sku`?
+3. Why does creating a V2 index not automatically enable a V2 query to find V1 documents?
+4. Why is `read(write(entity))` insufficient to prove queries and indexes work?
+5. How do derived queries and raw SDK queries differ in parameter conversion?
+6. Why does syntactically valid parameter binding not guarantee the right JSON type?
+7. Is string comparison of `"100"` vs. `"20"` the same as numeric comparison?
+8. When does a `Money → String` converter lose the ability to query amount/currency directly?
+9. Why do ISO timestamp strings require uniform time zone, format, and precision for ordered queries?
+10. How does `STR_TO_MILLIS` in a predicate affect plain indexes?
+11. By what criteria is an expression index selected?
+12. Does a partial index with `status = "PAID"` still match after changing codes to `"paid"`?
+13. Why does a document with `sku = NULL` differ from one with `sku IS MISSING`?
+14. Why must array indexes change when converting an object array to a string array?
+15. How does GSI consistency differ from conversion correctness?
+16. Why can an application rollback fail after a new writer emits a new schema?
+17. Do CAS and transactions fix incorrect JSON representations?
+18. Which metrics should you monitor to catch silent query undercounts?
+19. Why can a type-wide converter alter multiple entities at once?
+20. When must a migration keep both V1 and V2 queries/indexes active simultaneously?
 
-## 23. Tài liệu tham khảo
+## 23. References
 
-- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): ánh xạ entity, field JSON, type metadata và conversion.
-- [Spring Data Couchbase — Custom Conversions](https://docs.spring.io/spring-data/couchbase/reference/data-commons/custom-conversions.html): đăng ký converter và đọc/ghi theo kiểu.
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repositories.html): phương thức repository và truy vấn.
-- [Couchbase Server — SQL++ CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): định nghĩa index và biểu thức index.
-- [Couchbase Server — SQL++ EXPLAIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/explain.html): xem kế hoạch truy vấn.
-- [Couchbase Server — SQL++ Array Indexing](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/indexing-arrays.html): tạo và dùng array index.
-- [Couchbase Server — SQL++ Date Functions](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/datefun.html): xử lý timestamp string/epoch.
-- [Couchbase Server — SQL++ Data Types](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/datatypes.html): number/string/object, `NULL` và `MISSING`.
-- [Couchbase Java SDK — Query](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html): parameter binding, scan consistency và SQL++.
-- [Spring Data Commons — Object Mapping](https://docs.spring.io/spring-data/commons/reference/object-mapping.html): metadata và cách dựng persistent entity.
+- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): entity mapping, JSON fields, type metadata, and conversions.
+- [Spring Data Couchbase — Custom Conversions](https://docs.spring.io/spring-data/couchbase/reference/data-commons/custom-conversions.html): registering converters and typed read/write conversion.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repositories.html): repository methods and querying.
+- [Couchbase Server — SQL++ CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): index definitions and expression indexes.
+- [Couchbase Server — SQL++ EXPLAIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/explain.html): inspecting query plans.
+- [Couchbase Server — SQL++ Array Indexing](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/indexing-arrays.html): creating and using array indexes.
+- [Couchbase Server — SQL++ Date Functions](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/datefun.html): handling string/epoch timestamps.
+- [Couchbase Server — SQL++ Data Types](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/datatypes.html): number/string/object, `NULL`, and `MISSING`.
+- [Couchbase Java SDK — Query](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html): parameter binding, scan consistency, and SQL++.
+- [Spring Data Commons — Object Mapping](https://docs.spring.io/spring-data/commons/reference/object-mapping.html): metadata and persistent entity instantiation.
 
-> **Kết luận:** Custom converter thay đổi **giá trị JSON được lưu**; SQL++ và GSI hoạt động trên giá trị, kiểu và đường dẫn của JSON đó. Mỗi lần thay conversion, hãy kiểm tra theo thứ tự: **entity Java → converter → JSON body → query predicate/parameter → index expression/EXPLAIN → dữ liệu lịch sử và các client khác**. Một lần `save` thành công không đủ để chứng minh truy vấn đúng hoặc báo cáo không bỏ sót dữ liệu.
-
+> **Conclusion:** Custom converters change **stored JSON values**; SQL++ and GSI operate on those JSON values, types, and paths. Whenever changing conversions, check in order: **Java entity → converter → JSON body → query predicates/parameters → index expressions/`EXPLAIN` → historical data and other clients**. A single successful `save` is never enough to prove queries are right or reports omit no records.

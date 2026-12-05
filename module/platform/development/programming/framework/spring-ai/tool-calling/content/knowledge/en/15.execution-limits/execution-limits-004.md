@@ -1,48 +1,48 @@
-# Đặt thời hạn cho công cụ và cho toàn bộ yêu cầu
+# Setting Deadlines for Tools and the Entire Request
 
-Một tool có thể gọi database, HTTP API, hệ thống tìm kiếm hoặc một dịch vụ nội bộ. Nếu dịch vụ phụ thuộc phản hồi chậm, một lần gọi tool có thể chiếm tài nguyên lâu hơn dự kiến. Một hội thoại còn có thể gọi model nhiều lần: model đề xuất tool, ứng dụng thực thi, gửi kết quả về model rồi tiếp tục vòng lặp. Vì vậy, timeout cho một tool và deadline cho toàn bộ yêu cầu là hai giới hạn khác nhau.
+A tool may call a database, HTTP API, search system, or internal service. If a dependency responds slowly, a single tool call can hold resources longer than expected. A conversation can also call the model multiple times: the model proposes tools, the application executes them, sends the results back to the model, and continues the loop. Therefore, a timeout for a single tool and a deadline for the entire request are two distinct limits.
 
-Timeout của tool giới hạn thời gian một thao tác cụ thể được phép chờ. Deadline toàn request giới hạn tổng thời gian từ lúc ứng dụng nhận yêu cầu đến khi hoàn tất câu trả lời, bao gồm các lần gọi model, tool, retry và thời gian chờ giữa các bước. Muốn hệ thống phản hồi đúng hạn, ứng dụng cần kết hợp cả hai, truyền phần thời gian còn lại đến từng bước và xử lý việc hủy công việc khi hết hạn.
+A tool timeout limits how long a specific operation is allowed to wait. A request-wide deadline limits the total time from when the application receives the request until it completes the answer, including model calls, tool executions, retries, and waiting between steps. For the system to respond on time, the application must combine both, propagate the remaining time to each step, and handle cancelling work when the deadline expires.
 
-## Sau bài học, bạn có thể
+## After this lesson, you will be able to
 
-- Phân biệt connect timeout, response timeout, timeout của tool, timeout của một lần gọi model và deadline toàn request.
-- Đặt timeout tại HTTP client hoặc dịch vụ mà tool sử dụng.
-- Truyền deadline theo từng request qua `ToolContext`.
-- Tính timeout hiệu lực bằng giá trị nhỏ hơn giữa giới hạn riêng của tool và thời gian còn lại của request.
-- Kiểm tra deadline trước mỗi vòng model và trước khi thực thi tool.
-- Hiểu giới hạn của cancellation, retry và timeout ở tầng HTTP.
-- Kiểm thử timeout của tool, deadline toàn request và hành vi khi request đồng thời.
+- Distinguish between connect timeout, response timeout, tool timeout, single model call timeout, and request-wide deadline.
+- Set timeouts on the HTTP client or service that a tool uses.
+- Propagate a per-request deadline via `ToolContext`.
+- Compute the effective timeout as the smaller of the tool's own limit and the remaining time for the request.
+- Check the deadline before each model round and before executing each tool.
+- Understand the limitations of cancellation, retries, and timeouts at the HTTP layer.
+- Test tool timeouts, request-wide deadlines, and behavior under concurrent requests.
 
-## Phân biệt các loại thời hạn
+## Distinguishing the types of deadlines
 
-Các thuật ngữ timeout thường bị dùng thay thế cho nhau, nhưng chúng giới hạn các giai đoạn khác nhau.
+Timeout terms are often used interchangeably, yet they bound different stages.
 
-| Loại giới hạn | Giới hạn điều gì? | Ví dụ |
+| Limit type | What does it bound? | Example |
 |---|---|---|
-| Connection timeout | Thời gian thiết lập kết nối tới máy chủ | Kết nối HTTP phải hoàn tất trong 1 giây |
-| Connection-pool acquire timeout | Thời gian chờ lấy connection từ pool | Không chờ quá 500 ms để lấy connection |
-| Response/read timeout | Thời gian chờ phản hồi hoặc dữ liệu theo chính sách của client | API đối tác phải bắt đầu/tiếp tục phản hồi trong giới hạn |
-| Tool timeout | Thời gian tối đa cho một lần thực thi callback | Tool tra cứu đơn hàng tối đa 3 giây |
-| Model request timeout | Thời gian tối đa cho một HTTP request tới model provider | Một lần gọi chat model tối đa 8 giây |
-| Request deadline | Tổng thời gian cho toàn bộ yêu cầu của người dùng | Từ lúc nhận request đến lúc trả lời tối đa 20 giây |
+| Connection timeout | Time to establish a connection to the server | HTTP connection must complete within 1 second |
+| Connection-pool acquire timeout | Time spent waiting to borrow a connection from the pool | Do not wait more than 500 ms for a connection |
+| Response/read timeout | Time waiting for a response or data according to client policy | Partner API must begin/continue responding within the limit |
+| Tool timeout | Maximum time for a single callback execution | Order lookup tool at most 3 seconds |
+| Model request timeout | Maximum time for a single HTTP request to the model provider | One chat model call at most 8 seconds |
+| Request deadline | Total time for the entire user request | From receiving the request to returning the answer at most 20 seconds |
 
-Connection timeout không giới hạn thời gian đọc response. Response timeout cũng không nhất thiết là deadline tổng của toàn bộ nghiệp vụ. Tùy HTTP client, response timeout có thể giới hạn thời gian chờ phản hồi hoặc khoảng im lặng giữa các lần đọc dữ liệu.
+Connection timeout does not bound how long reading the response takes. Response timeout is not necessarily the overall deadline of the entire business flow either. Depending on the HTTP client, response timeout may bound time waiting for the initial response or idle gaps between data reads.
 
-Một tool gọi nhiều dịch vụ nối tiếp có thể tiêu thụ nhiều timeout nhỏ. Nếu mỗi dịch vụ có timeout 3 giây và tool gọi ba dịch vụ tuần tự, tổng thời gian có thể gần 9 giây. Do đó, ngoài timeout cho từng dependency, cần có một giới hạn cho toàn bộ callback.
+A tool that calls multiple dependencies sequentially can accumulate multiple small timeouts. If each service has a 3-second timeout and the tool calls three services in sequence, total time can approach 9 seconds. Therefore, besides timeouts for each dependency, there must be a limit for the entire callback.
 
-## Timeout của tool nằm ở đâu?
+## Where does a tool's timeout live?
 
-Spring AI gọi logic của tool thông qua `ToolCallback`. Với method `@Tool`, callback gọi method đã được đánh dấu. Với `FunctionToolCallback`, callback gọi function hoặc method reference đã đăng ký.
+Spring AI invokes tool logic through `ToolCallback`. With `@Tool` methods, the callback invokes the annotated method. With `FunctionToolCallback`, the callback invokes the registered function or method reference.
 
-Annotation `@Tool` không tự đặt một timeout phổ quát cho mọi thao tác bên trong method. Thời hạn thực thi cần được đặt ở nơi thực hiện I/O hoặc ở wrapper điều phối callback:
+The `@Tool` annotation does not automatically enforce a universal timeout across all operations inside the method. Execution time limits must be placed where I/O happens or in a wrapper orchestrating the callback:
 
-- HTTP client đặt connect, pool-acquire và response/request timeout.
-- Database driver hoặc transaction layer đặt query/statement timeout.
-- Dịch vụ nghiệp vụ kiểm tra deadline trước khi bắt đầu công việc và trước các bước tiếp theo.
-- Wrapper có thể giới hạn một tác vụ blocking cũ bằng executor, nhưng phải hiểu cách cancellation của tác vụ đó hoạt động.
+- The HTTP client sets connect, pool-acquire, and response/request timeouts.
+- The database driver or transaction layer sets query/statement timeouts.
+- The business service checks the deadline before starting work and before subsequent steps.
+- A wrapper can bound an older blocking task using an executor, provided you understand how cancellation of that task behaves.
 
-Ví dụ, một tool tra cứu thông tin vận chuyển gọi HTTP API. Nếu dùng JDK `HttpClient`, có thể đặt connect timeout ở client và request timeout cho từng request:
+For example, a tool that looks up shipping information calls an HTTP API. If using JDK `HttpClient`, you can configure the connect timeout on the client and the request timeout on each request:
 
 ~~~java
 @Bean
@@ -53,7 +53,7 @@ HttpClient shippingHttpClient() {
 }
 ~~~
 
-Khi gửi request:
+When sending a request:
 
 ~~~java
 HttpRequest request = HttpRequest.newBuilder(shippingUri)
@@ -67,9 +67,9 @@ HttpResponse<String> response = shippingHttpClient.send(
 );
 ~~~
 
-Trong ví dụ này, connect timeout giới hạn thời gian thiết lập kết nối; `HttpRequest.timeout` giới hạn thời gian của request HTTP. Đây là timeout ở tầng transport. Nếu tool còn thực hiện xử lý dữ liệu sau khi nhận response, cần tính phần xử lý đó trong timeout của callback hoặc deadline toàn request.
+In this example, the connect timeout bounds establishing the connection; `HttpRequest.timeout` bounds the duration of the HTTP request. This is a transport-layer timeout. If the tool also performs data processing after receiving the response, account for that processing within the callback timeout or the overall request deadline.
 
-Nếu dùng Reactor Netty, có thể cấu hình các timeout ở tầng HTTP client, ví dụ:
+If using Reactor Netty, you can configure timeouts at the HTTP client layer, for example:
 
 ~~~java
 HttpClient httpClient = HttpClient.create()
@@ -77,13 +77,13 @@ HttpClient httpClient = HttpClient.create()
         .responseTimeout(Duration.ofSeconds(3));
 ~~~
 
-Các timeout của connection pool, kết nối, TLS và response có mục đích riêng. Hãy chọn theo loại dịch vụ và client đang sử dụng. Không dùng một giá trị response timeout để thay thế mọi giới hạn khác.
+Connection pool, connect, TLS, and response timeouts each serve a specific purpose. Choose them based on the service type and client in use. Do not use a single response timeout value to replace all other limits.
 
-## Đặt timeout cho một lần gọi model
+## Setting a timeout for a single model call
 
-Mỗi lần model phản hồi trong tool-calling loop là một request riêng tới provider. Trong Spring AI, timeout và retry thường được cấu hình theo model provider vì mỗi integration có HTTP client và property riêng.
+Each model response in a tool-calling loop is a separate request to the provider. In Spring AI, timeouts and retries are typically configured per model provider because each integration has its own HTTP client and properties.
 
-Ví dụ với OpenAI chat model:
+Example with the OpenAI chat model:
 
 ~~~yaml
 spring:
@@ -93,50 +93,50 @@ spring:
       max-retries: 1
 ~~~
 
-Tên property và khả năng cấu hình có thể khác giữa provider hoặc phiên bản starter. Hãy kiểm tra trang cấu hình của model provider đang dùng. Không giả định rằng `spring.ai.openai.timeout` áp dụng cho Anthropic, Azure OpenAI hoặc mọi `ChatModel`.
+Property names and configuration capabilities can vary across providers or starter versions. Check the configuration reference for the model provider you are using. Do not assume `spring.ai.openai.timeout` applies to Anthropic, Azure OpenAI, or every `ChatModel`.
 
-Timeout này giới hạn một request của model provider. Nếu tool-calling loop gọi model ba lần, mỗi lần có thể tiêu thụ gần hết timeout riêng. Vì vậy, timeout 8 giây cho một lần gọi model không có nghĩa toàn bộ hội thoại sẽ hoàn thành trong 8 giây.
+This timeout bounds a single model provider request. If the tool-calling loop calls the model three times, each call could consume nearly its full individual timeout. Thus, an 8-second timeout for one model call does not mean the entire conversation will finish within 8 seconds.
 
-Retry ở client model cũng tiêu thụ thời gian. Nếu một lần thử có timeout 8 giây và client được phép retry, tổng thời gian chờ có thể dài hơn đáng kể. Hãy tính cả số lần retry và backoff trong deadline toàn request.
+Retries in the model client also consume time. If one attempt has an 8-second timeout and the client is allowed to retry, total wait time can be substantially longer. Include retry counts and backoff in the overall request deadline.
 
-## Deadline toàn request
+## Request-wide deadline
 
-Deadline toàn request là mốc thời gian tuyệt đối mà mọi bước của yêu cầu phải tôn trọng. Nó nên được tạo ở ranh giới nhận request, trước khi gọi model hoặc dịch vụ nghiệp vụ.
+A request-wide deadline is an absolute point in time that every step of the request must respect. It should be created at the request entry boundary, before calling the model or any business service.
 
-Một yêu cầu có thể gồm:
+A request may include:
 
-1. Xác thực và chuẩn bị ngữ cảnh.
-2. Lần gọi model đầu tiên.
-3. Một hoặc nhiều lần thực thi tool.
-4. Các lần gọi model tiếp theo để diễn giải kết quả.
-5. Retry có giới hạn và backoff.
-6. Chuyển đổi kết quả và trả response.
+1. Authentication and context preparation.
+2. First model call.
+3. One or more tool executions.
+4. Subsequent model calls to interpret results.
+5. Bounded retries and backoff.
+6. Transforming the result and returning the response.
 
-Nếu chỉ đặt timeout cho từng bước mà không chia sẻ deadline, mỗi bước có thể dùng hết timeout riêng và làm tổng thời gian vượt xa SLA.
+If you only set timeouts per step without sharing a deadline, each step can exhaust its full individual timeout and push the total time far past the SLA.
 
-Ví dụ ngân sách tổng là 20 giây:
+Example of a 20-second total budget:
 
-| Giai đoạn | Giới hạn riêng | Thời gian đã dùng minh họa |
-|---|---:|---:|
-| Model lần đầu | Tối đa 8 giây | 4 giây |
-| Tool tra cứu | Tối đa 4 giây | 2 giây |
-| Model sau tool | Tối đa 8 giây | 5 giây |
-| Dự phòng xử lý và trả response | Phần còn lại | 9 giây còn lại trước khi tính bước cuối |
+| Stage | Individual limit | Illustrative elapsed time |
+|---|---|---:|
+| First model call | Max 8 seconds | 4 seconds |
+| Lookup tool | Max 4 seconds | 2 seconds |
+| Model call after tool | Max 8 seconds | 5 seconds |
+| Buffer for processing and response | Remainder | 9 seconds remaining before final step |
 
-Các con số trên chỉ minh họa. Trong thực tế, không cấp sẵn toàn bộ 8 giây cho mỗi bước nếu request chỉ còn 3 giây. Mỗi bước phải dùng thời gian còn lại làm giới hạn trên.
+These numbers are only illustrative. In practice, do not grant a full 8 seconds to a step if the request has only 3 seconds left. Each step must use the remaining time as its upper bound.
 
-## Biểu diễn deadline trong Java
+## Representing a deadline in Java
 
-Trong một process, dùng `System.nanoTime()` để đo thời gian trôi qua. Đây là đồng hồ đơn điệu, phù hợp để tính deadline và không bị thay đổi khi đồng hồ hệ thống được chỉnh lại.
+Within a single process, use `System.nanoTime()` to measure elapsed time. It is a monotonic clock suitable for computing deadlines and is unaffected if the system wall clock is adjusted.
 
-Có thể tạo một object nhỏ để giữ deadline:
+You can create a small object to hold the deadline:
 
 ~~~java
 public record RequestBudget(long deadlineNanos) {
 
     public static RequestBudget start(Duration totalBudget) {
         if (totalBudget.isZero() || totalBudget.isNegative()) {
-            throw new IllegalArgumentException("totalBudget phải lớn hơn 0");
+            throw new IllegalArgumentException("totalBudget must be greater than 0");
         }
 
         return new RequestBudget(
@@ -168,15 +168,15 @@ public record RequestBudget(long deadlineNanos) {
 }
 ~~~
 
-`RequestDeadlineExceededException` là exception của ứng dụng, dùng để báo request đã hết ngân sách thời gian. Có thể bổ sung constructor và mã lỗi phù hợp với quy ước của dự án.
+`RequestDeadlineExceededException` is an application exception used to signal that the request has exhausted its time budget. You can add constructors and error codes matching your project's conventions.
 
-Phương thức `timeoutFor` luôn trả về giá trị nhỏ hơn giữa giới hạn của thao tác và thời gian còn lại của request. Ví dụ tool được phép chạy tối đa 4 giây nhưng request chỉ còn 900 ms, tool chỉ được cấp 900 ms.
+The `timeoutFor` method always returns the smaller of the operation's limit and the request's remaining time. For example, if a tool is allowed up to 4 seconds but the request only has 900 ms left, the tool is granted only 900 ms.
 
-Không truyền trực tiếp giá trị `deadlineNanos` sang process khác. `System.nanoTime()` chỉ có ý nghĩa trong JVM/process hiện tại. Khi gọi dịch vụ khác, hãy truyền thời gian còn lại dưới dạng duration hoặc deadline theo giao thức đã thống nhất, ví dụ header timeout nội bộ hoặc metadata gRPC.
+Do not pass raw `deadlineNanos` values directly to another process. `System.nanoTime()` is meaningful only within the current JVM/process. When calling another service, pass the remaining time as a duration or deadline according to an agreed protocol, such as an internal timeout header or gRPC metadata.
 
-## Truyền deadline vào ToolContext
+## Passing the deadline into ToolContext
 
-Khi tạo request, ứng dụng tạo một `RequestBudget` mới và truyền nó vào context. Có thể dùng cùng object cho advisor context và tool context:
+When handling a request, the application creates a new `RequestBudget` and passes it into context. You can share the same object across both the advisor context and tool context:
 
 ~~~java
 RequestBudget budget = RequestBudget.start(Duration.ofSeconds(20));
@@ -193,17 +193,17 @@ String answer = chatClient.prompt()
         .content();
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- `toolContext(...)` truyền budget đến callback khi tool được thực thi.
-- `advisors(...)` đặt budget vào context của advisor chain để advisor tùy chỉnh có thể kiểm tra trước mỗi lần gọi model.
-- Mỗi request tạo một `RequestBudget` riêng, không dùng một biến deadline mutable dùng chung cho tất cả người dùng.
+- `toolContext(...)` passes the budget to the callback when the tool executes.
+- `advisors(...)` places the budget in the advisor chain context so a custom advisor can check it before each model call.
+- Each request creates its own `RequestBudget` rather than sharing a mutable deadline variable across all users.
 
-Context này là dữ liệu nội bộ của ứng dụng. Không đưa deadline, user ID hoặc tenant ID vào JSON Schema để yêu cầu model tạo. Model không cần biết deadline nội bộ; callback và advisor đọc nó từ context.
+This context is internal application data. Do not put deadlines, user IDs, or tenant IDs into the JSON Schema for the model to generate. The model does not need to know the internal deadline; callbacks and advisors read it from context.
 
-## Áp dụng deadline bên trong tool
+## Enforcing the deadline inside a tool
 
-Method `@Tool` nhận `ToolContext`, lấy budget và tính timeout hiệu lực trước khi gọi dịch vụ:
+A `@Tool` method receives `ToolContext`, retrieves the budget, and calculates the effective timeout before calling the service:
 
 ~~~java
 @Component
@@ -215,9 +215,9 @@ public class ShippingTools {
         this.shippingService = shippingService;
     }
 
-    @Tool(description = "Tra cứu trạng thái vận chuyển theo mã đơn hàng")
+    @Tool(description = "Look up shipping status by order ID")
     public ShippingStatus getShippingStatus(
-            @ToolParam(description = "Mã đơn hàng") String orderId,
+            @ToolParam(description = "Order ID") String orderId,
             ToolContext toolContext) {
 
         RequestBudget budget = (RequestBudget) toolContext
@@ -231,7 +231,7 @@ public class ShippingTools {
 }
 ~~~
 
-Dịch vụ phải sử dụng timeout được truyền vào khi gọi dependency:
+The service must apply the passed timeout when calling its dependency:
 
 ~~~java
 public ShippingStatus getStatus(String orderId, Duration timeout) {
@@ -262,15 +262,15 @@ public ShippingStatus getStatus(String orderId, Duration timeout) {
 }
 ~~~
 
-Đây là ví dụ rút gọn; ứng dụng cần kiểm tra HTTP status, xác thực response và ánh xạ lỗi theo hợp đồng dịch vụ. Điểm quan trọng là timeout hiệu lực được truyền đến HTTP request, thay vì chỉ kiểm tra thời gian trước khi bắt đầu rồi để I/O chờ vô hạn.
+This is a simplified example; the application still needs to check HTTP status codes, validate responses, and map errors according to the service contract. The key point is that the effective timeout is passed to the HTTP request, instead of only checking elapsed time upfront and letting I/O wait indefinitely.
 
-Với tool dùng nhiều dependency nối tiếp, hãy tính lại `budget.timeoutFor(...)` trước từng dependency. Không tái sử dụng timeout đã tính ở đầu method vì thời gian còn lại giảm trong khi tool đang chạy.
+For tools that call multiple dependencies sequentially, recompute `budget.timeoutFor(...)` before each dependency. Do not reuse the timeout computed at the start of the method because remaining time decreases while the tool is running.
 
-## Kiểm tra deadline trước mỗi vòng model
+## Checking the deadline before each model round
 
-Trong Spring AI 2.x, `ToolCallingAdvisor` quản lý vòng gọi model và thực thi tool. Advisor cung cấp hook `doBeforeCall` trước mỗi lần gọi model và `doBeforeStream` cho luồng streaming. Có thể dùng custom subclass để kiểm tra request budget trước khi bắt đầu iteration mới. Builder của advisor không thay thế deadline end-to-end; ngân sách tổng vẫn do ứng dụng quản lý và phối hợp với timeout của từng client.
+In Spring AI 2.x, `ToolCallingAdvisor` manages the model call and tool execution loop. The advisor provides the `doBeforeCall` hook before each model call and `doBeforeStream` for streaming flows. You can use a custom subclass to check the request budget before starting a new iteration. The advisor builder does not replace an end-to-end deadline; the overall budget is still managed by the application and coordinated with each client's timeout.
 
-Ví dụ phần hook cho đường blocking:
+Example hook for the blocking path:
 
 ~~~java
 @Override
@@ -289,7 +289,7 @@ protected ChatClientRequest doBeforeCall(
 }
 ~~~
 
-Với streaming, cần triển khai hook tương ứng:
+For streaming, implement the corresponding hook:
 
 ~~~java
 @Override
@@ -308,131 +308,131 @@ protected ChatClientRequest doBeforeStream(
 }
 ~~~
 
-Đây là các hook của custom `ToolCallingAdvisor`; phần khởi tạo subclass và đăng ký advisor cần theo đúng cấu hình advisor của ứng dụng. `DefaultChatClient` chỉ nên có một `ToolAdvisor` chịu trách nhiệm cho tool lifecycle. Nếu dùng custom subclass, nó thay thế advisor mặc định trong chain.
+These are hooks of a custom `ToolCallingAdvisor`; subclass initialization and advisor registration must follow the application's advisor configuration. `DefaultChatClient` should have only one `ToolAdvisor` responsible for the tool lifecycle. If you use a custom subclass, it replaces the default advisor in the chain.
 
-Kiểm tra ở `doBeforeCall` ngăn bắt đầu một model iteration mới khi deadline đã hết. Nó không tự hủy một model request hoặc tool đang chạy. Vì vậy vẫn phải cấu hình timeout tại HTTP client của model và client của tool.
+Checking in `doBeforeCall` prevents starting a new model iteration after the deadline has expired. It does not automatically cancel an already-running model request or tool. Therefore, you must still configure timeouts on both the model's HTTP client and the tool's client.
 
-## Kết hợp giới hạn từng tool và deadline tổng
+## Combining per-tool limits with the overall deadline
 
-Một request có thể gọi nhiều tool trong cùng một vòng hoặc qua nhiều vòng. Mỗi callback cần giới hạn riêng, nhưng tất cả callback phải dùng chung budget của request.
+A request can invoke multiple tools in the same round or across multiple rounds. Each callback needs its own limit, but all callbacks must share the request's budget.
 
-Ví dụ:
+For example:
 
-| Công cụ | Giới hạn riêng | Thời gian request còn lại khi bắt đầu | Timeout hiệu lực |
+| Tool | Individual limit | Remaining request time at start | Effective timeout |
 |---|---:|---:|---:|
-| Tra cứu khách hàng | 3 giây | 12 giây | 3 giây |
-| Tra cứu vận chuyển | 4 giây | 6 giây | 4 giây |
-| Tính phí hoàn tiền | 5 giây | 1 giây | 1 giây |
+| Look up customer | 3 seconds | 12 seconds | 3 seconds |
+| Look up shipping | 4 seconds | 6 seconds | 4 seconds |
+| Calculate refund fee | 5 seconds | 1 second | 1 second |
 
-Tool thứ ba chỉ còn 1 giây vì các bước trước đã tiêu thụ ngân sách. Nếu deadline hết trước khi tool bắt đầu, callback phải dừng ngay thay vì tạo một request mới với timeout đầy đủ.
+The third tool only has 1 second left because earlier steps consumed the budget. If the deadline expires before a tool begins, the callback must stop immediately rather than issuing a new request with a full timeout.
 
-Nếu một response có nhiều tool call, deadline tổng vẫn bao trùm toàn bộ nhóm call. Khi thực thi tuần tự, thời gian của từng call cộng dồn; khi thực thi song song, request chỉ hoàn tất khi các call cần thiết đã kết thúc hoặc bị hủy. Hãy đo hành vi của cấu hình thực tế và không giả định tổng thời gian bằng timeout của một tool.
+If a response contains multiple tool calls, the overall deadline still covers the entire group of calls. Under sequential execution, the durations of individual calls add up; under parallel execution, the request completes only when all required calls have finished or been cancelled. Measure the behavior of your actual configuration and never assume total duration equals one tool's timeout.
 
-## Timeout, cancellation và công việc vẫn tiếp tục
+## Timeouts, cancellation, and work that keeps running
 
-Timeout và cancellation liên quan nhưng không đồng nghĩa:
+Timeout and cancellation are related but not synonymous:
 
-- **Timeout** xác định rằng thời gian chờ đã vượt giới hạn và ứng dụng không tiếp tục chờ kết quả theo chính sách.
-- **Cancellation** gửi tín hiệu yêu cầu dừng công việc đang chạy.
-- **Ngắt luồng (interrupt)** là một tín hiệu trong Java; tác vụ phải hợp tác kiểm tra hoặc thư viện I/O phải phản ứng với nó.
+- **Timeout** determines that wait time has exceeded the limit and the application stops waiting for the result per policy.
+- **Cancellation** sends a signal requesting that running work stop.
+- **Thread interruption** is a Java signal; the task must cooperate by checking it or the I/O library must react to it.
 
-Một timeout ở tầng controller hoặc gateway có thể trả lỗi cho người dùng trong khi thread phía sau vẫn đang gọi model hoặc tool. Tương tự, hoàn tất một `CompletableFuture` bằng `orTimeout(...)` không bảo đảm tác vụ I/O gốc đã dừng. `CompletableFuture.cancel(...)` cũng không dùng interrupt để điều khiển công việc bên dưới.
+A timeout at the controller or gateway layer can return an error to the user while the background thread is still calling the model or tool. Similarly, completing a `CompletableFuture` with `orTimeout(...)` does not guarantee the underlying I/O task has stopped. `CompletableFuture.cancel(...)` also does not use interrupts to control underlying work.
 
-Nếu cần bọc một tác vụ blocking bằng `Future`, `cancel(true)` chỉ yêu cầu interrupt; code và thư viện được gọi phải hỗ trợ cancellation. Không tạo một thread mới cho mỗi tool call. Dùng executor có giới hạn số thread và queue, theo dõi tác vụ bị timeout nhưng chưa dừng, và ưu tiên timeout gốc của HTTP/database client.
+If you need to wrap a blocking task with `Future`, `cancel(true)` only requests an interrupt; the invoked code and libraries must support cancellation. Do not spawn an unbounded new thread per tool call. Use an executor with bounded threads and queue size, track tasks that timed out without stopping, and prefer native timeouts on HTTP/database clients.
 
-Với reactive client, cancellation khi dispose subscription có thể hủy thao tác I/O ở client nếu transport hỗ trợ. Tuy nhiên, server từ xa có thể vẫn tiếp tục xử lý sau khi client đóng kết nối. Không xem việc client ngừng chờ là bằng chứng nghiệp vụ phía server chưa thực hiện hành động.
+With reactive clients, cancellation when disposing a subscription can abort client-side I/O if the transport supports it. However, the remote server may continue processing after the client closes the connection. Do not treat the client stopping its wait as proof that the server did not execute the business action.
 
-## Timeout khi tool thực hiện thao tác ghi
+## Timeouts when tools perform write operations
 
-Nếu tool tạo đơn hàng, hoàn tiền, gửi email hoặc thay đổi dữ liệu, timeout có thể xảy ra sau khi server đã commit thay đổi nhưng trước khi client nhận response. Ứng dụng không biết chắc thao tác đã thành công hay chưa.
+If a tool creates an order, issues a refund, sends an email, or mutates data, a timeout can occur after the server committed the change but before the client receives the response. The application cannot be certain whether the operation succeeded.
 
-Trong trường hợp đó:
+In that case:
 
-- Dùng idempotency key hoặc mã yêu cầu duy nhất để tránh thực hiện trùng khi retry.
-- Trước khi gửi lại, kiểm tra trạng thái thao tác bằng mã yêu cầu nếu dịch vụ hỗ trợ.
-- Phân biệt timeout trước khi gửi request với timeout sau khi gửi request.
-- Ghi nhận trạng thái `UNKNOWN` hoặc `PENDING_RECONCILIATION` nếu chưa xác định được kết quả.
-- Yêu cầu xác nhận hoặc đối soát trước khi lặp lại một hành động không thể đảo ngược.
+- Use an idempotency key or unique request ID to avoid duplicate execution on retry.
+- Before resending, check operation status by request ID if the service supports it.
+- Distinguish a timeout before sending the request from a timeout after sending the request.
+- Record an `UNKNOWN` or `PENDING_RECONCILIATION` state if the outcome cannot yet be determined.
+- Require confirmation or reconciliation before repeating an irreversible action.
 
-Timeout không phải rollback. Nếu cần bảo đảm tính nguyên tử giữa nhiều dịch vụ, hãy dùng workflow, saga hoặc cơ chế bù trừ phù hợp thay vì kỳ vọng timeout tự hoàn tác mọi tác động.
+A timeout is not a rollback. If you need atomicity across multiple services, use a workflow, saga, or appropriate compensation mechanism instead of expecting timeouts to undo committed effects.
 
-## Retry phải dùng chung ngân sách
+## Retries must share the budget
 
-Retry có thể khắc phục lỗi mạng tạm thời, nhưng mỗi lần thử và khoảng backoff đều tiêu thụ deadline. Một retry policy không biết thời gian còn lại có thể tiếp tục thử sau khi người dùng đã hết thời gian chờ.
+Retries can recover from transient network failures, yet every attempt and backoff interval consumes the deadline. A retry policy unaware of remaining time can keep retrying after the user's wait time has already expired.
 
-Quy tắc nên áp dụng:
+Rules to apply:
 
-1. Chỉ retry lỗi có khả năng tạm thời, chẳng hạn một số lỗi kết nối hoặc phản hồi 5xx.
-2. Không retry lỗi validation, lỗi phân quyền hoặc yêu cầu không hợp lệ.
-3. Chỉ retry thao tác ghi khi có idempotency hoặc cơ chế xác định trạng thái trước đó.
-4. Trước mỗi lần thử, tính lại thời gian còn lại.
-5. Chỉ retry nếu còn đủ thời gian cho backoff và một lần thực thi có ý nghĩa.
-6. Giới hạn số lần thử và dùng exponential backoff có jitter.
-7. Tính cả retry của provider model và retry của ứng dụng vào cùng ngân sách.
+1. Retry only likely transient errors, such as certain connection errors or 5xx responses.
+2. Do not retry validation errors, authorization errors, or invalid requests.
+3. Retry write operations only when idempotency or prior status verification is in place.
+4. Before each attempt, recompute remaining time.
+5. Retry only if enough time remains for backoff and a meaningful attempt.
+6. Cap retry counts and use exponential backoff with jitter.
+7. Account for both model provider retries and application retries within the same budget.
 
-Không nên cấu hình nhiều lớp retry độc lập mà không tính tổng số lần thử. Ví dụ, ba lần retry ở HTTP client bên trong hai lần retry của service có thể tạo ra nhiều request hơn dự kiến.
+Avoid configuring multiple independent retry layers without computing total attempts. For example, three HTTP client retries nested inside two service retries can generate far more requests than expected.
 
-## Deadline tổng trong ChatClient và streaming
+## Total deadline in ChatClient and streaming
 
-`ToolCallingAdvisor` tự động lặp cho đến khi model trả response không còn tool call. Timeout của một lần gọi model không giới hạn toàn bộ vòng lặp. Một request có thể gọi model nhiều lần, do đó cần deadline dùng chung và kiểm tra ở từng iteration.
+`ToolCallingAdvisor` loops automatically until the model returns a response without tool calls. A single model call's timeout does not bound the entire loop. One request can call the model many times, so a shared deadline checked at each iteration is required.
 
-Với `ChatClient.call()`, ứng dụng thường chạy theo đường blocking. Timeout ở HTTP server hoặc proxy có thể ngừng chờ từ phía client, nhưng không tự bảo đảm các thao tác blocking bên trong đã dừng. Hãy kết hợp deadline trong advisor, timeout của provider và timeout của từng tool.
+With `ChatClient.call()`, the application usually runs on a blocking path. An HTTP server or proxy timeout may stop waiting on the client side, but does not automatically guarantee internal blocking operations have stopped. Combine advisor deadlines, provider timeouts, and per-tool timeouts.
 
-Với `ChatClient.stream()`, cần phân biệt:
+With `ChatClient.stream()`, distinguish:
 
-- **Idle timeout:** không có chunk mới trong một khoảng thời gian.
-- **Absolute deadline:** tổng thời gian kể từ lúc request bắt đầu, kể cả khi stream liên tục phát chunk.
+- **Idle timeout:** no new chunk arrives within a time window.
+- **Absolute deadline:** total elapsed time since the request started, even when the stream continuously emits chunks.
 
-Một toán tử timeout trên `Flux` có thể được dùng để phát hiện khoảng im lặng giữa các tín hiệu; nó không thay thế deadline tuyệt đối nếu stream vẫn liên tục phát dữ liệu. Dùng deadline timer/cancellation ở tầng request để kết thúc toàn bộ stream khi hết ngân sách.
+A timeout operator on `Flux` can be used to detect silent gaps between signals; it does not replace an absolute deadline if the stream keeps emitting data continuously. Use a request-layer deadline timer/cancellation to terminate the entire stream when the budget runs out.
 
-Nếu ứng dụng tự điều khiển vòng lặp bằng `ChatModel` và `ToolCallingManager`, có thể kiểm tra deadline trước từng lần gọi model và từng lần thực thi callback. Cách này cho quyền kiểm soát rõ ràng nhưng ứng dụng phải tự quản lý lịch sử hội thoại, lỗi, observability và cancellation.
+If the application controls the loop manually with `ChatModel` and `ToolCallingManager`, you can check the deadline before each model call and each callback execution. This approach gives clear control, though the application must manage conversation history, errors, observability, and cancellation itself.
 
-## Xử lý lỗi timeout
+## Handling timeout errors
 
-Nên phân loại timeout theo nơi xảy ra để trả lỗi và quan sát đúng:
+Classify timeouts by where they occur so errors and observability are accurate:
 
-| Loại lỗi | Ví dụ | Cách xử lý |
+| Error type | Example | How to handle |
 |---|---|---|
-| Hết thời gian kết nối | Không kết nối được host | Có thể retry giới hạn nếu lỗi tạm thời |
-| Hết thời gian response của tool | API đối tác phản hồi chậm | Dừng tool, ghi nhận dependency và thời gian |
-| Tool vượt deadline request | Request chỉ còn ít thời gian | Không bắt đầu hoặc không tiếp tục dependency mới |
-| Model request timeout | Provider không trả lời kịp | Áp dụng retry theo provider và phần budget còn lại |
-| Request deadline exceeded | Tổng thời gian đã hết | Dừng vòng lặp và trả lỗi timeout ở tầng API |
-| Cancellation | Người dùng đóng kết nối hoặc hủy request | Truyền tín hiệu hủy xuống các tác vụ có hỗ trợ |
+| Connect timeout | Could not connect to host | Can retry with bounds if transient |
+| Tool response timeout | Partner API responds slowly | Stop the tool, log dependency and duration |
+| Tool exceeded request deadline | Little time left on request | Do not start or continue a new dependency call |
+| Model request timeout | Provider did not respond in time | Apply provider retry within remaining budget |
+| Request deadline exceeded | Total time exhausted | Stop loop and return timeout error at API layer |
+| Cancellation | User closed connection or cancelled request | Propagate cancel signal to supporting tasks |
 
-Không trả stack trace, URL nội bộ, token hoặc thông tin cấu hình cho model/người dùng. Có thể trả mã lỗi ổn định như `TOOL_TIMEOUT` hoặc `REQUEST_DEADLINE_EXCEEDED` cùng thông báo an toàn. Nếu muốn model giải thích lỗi tool, chỉ đưa thông điệp đã làm sạch và tránh yêu cầu model retry vô hạn.
+Never return stack traces, internal URLs, tokens, or configuration details to the model or user. You can return stable error codes like `TOOL_TIMEOUT` or `REQUEST_DEADLINE_EXCEEDED` with a safe message. If you want the model to explain a tool error, provide only sanitized messages and avoid prompting the model into infinite retries.
 
-## Quan sát thời gian thực thi
+## Observing execution timing
 
-Để tìm ra bước nào làm request chậm, ghi nhận thời gian theo từng giai đoạn:
+To identify which step makes a request slow, record timing per stage:
 
-- Tổng thời gian request và deadline còn lại.
-- Thời gian từng lần gọi model.
-- Thời gian từng tool callback theo tên tool.
-- Thời gian connect, chờ connection pool và chờ response của dependency.
-- Số lần retry, thời gian backoff và nguyên nhân retry.
-- Số vòng tool calling và số tool call trong mỗi vòng.
-- Số tác vụ đã timeout nhưng vẫn còn chạy nếu có thể quan sát.
+- Total request duration and remaining deadline.
+- Duration of each model call.
+- Duration of each tool callback by tool name.
+- Connect, connection-pool wait, and dependency response times.
+- Retry count, backoff duration, and retry reason.
+- Number of tool-calling rounds and tool calls per round.
+- Count of timed-out tasks that are still running if observable.
 
-Dùng request ID hoặc trace ID để liên kết các span. Không ghi toàn bộ tool arguments, dữ liệu khách hàng hoặc context nhạy cảm chỉ để đo thời gian. Các metric như `tool.execution.duration`, `tool.timeout.count` và `request.deadline.remaining` giúp so sánh theo tool/provider mà không cần lưu payload.
+Use a request ID or trace ID to correlate spans. Do not log full tool arguments, customer data, or sensitive context merely for timing diagnostics. Metrics such as `tool.execution.duration`, `tool.timeout.count`, and `request.deadline.remaining` help compare across tools and providers without storing payloads.
 
-## Kiểm thử timeout và deadline
+## Testing timeouts and deadlines
 
-Không cần gọi model thật để kiểm tra logic tính deadline. Hãy kiểm thử riêng budget object, tool service, advisor hook và toàn bộ request.
+You do not need to call a real model to test deadline calculation logic. Test the budget object, tool service, advisor hooks, and full request independently.
 
-Các trường hợp quan trọng:
+Important test cases:
 
-- Tool hoàn tất trước timeout riêng.
-- Tool chậm hơn timeout riêng và bị client timeout.
-- Request chỉ còn ít thời gian hơn giới hạn riêng của tool.
-- Deadline đã hết trước khi tool bắt đầu.
-- Nhiều tool hoặc nhiều vòng model tiêu thụ chung một deadline, không reset ngân sách.
-- Retry chỉ xảy ra khi còn đủ thời gian.
-- Người dùng hủy request và cancellation được truyền đến thao tác có hỗ trợ.
-- Hai request đồng thời có budget riêng, không ảnh hưởng lẫn nhau.
-- Thao tác ghi timeout sau khi server có thể đã commit được xử lý bằng idempotency/đối soát.
+- Tool completes before its individual timeout.
+- Tool is slower than its individual timeout and hits the client timeout.
+- Request has less remaining time than the tool's individual limit.
+- Deadline has already expired before the tool starts.
+- Multiple tools or multiple model rounds consume a single shared deadline without resetting the budget.
+- Retries occur only when enough time remains.
+- User cancels the request and cancellation propagates to supporting operations.
+- Two concurrent requests have separate budgets and do not affect each other.
+- A write operation that times out after the server may have committed is handled with idempotency/reconciliation.
 
-Ví dụ kiểm thử phép tính timeout hiệu lực:
+Example test for effective timeout calculation:
 
 ~~~java
 @Test
@@ -445,51 +445,50 @@ void toolTimeoutMustNotExceedRemainingRequestBudget() {
 }
 ~~~
 
-Với test timeout I/O, dùng mock server có thể trì hoãn response hoặc ngắt kết nối có kiểm soát. Xác minh exception đúng loại, thời gian hoàn tất nằm trong biên cho phép và không có retry vượt ngân sách.
+For I/O timeout tests, use a mock server that can delay responses or drop connections deterministically. Verify the exact exception type, that completion stays within allowed bounds, and that no retries exceed the budget.
 
-Với integration test tool loop, dùng model giả trả về một hoặc nhiều tool call. Kiểm tra advisor không bắt đầu iteration mới sau deadline, tool không bắt đầu khi ngân sách đã hết và kết quả cuối phản ánh timeout đúng cách.
+For tool-loop integration tests, use a mock model returning one or more tool calls. Verify that the advisor does not start a new iteration after the deadline, that tools do not start when the budget is exhausted, and that the final result reflects the timeout properly.
 
-## Những lỗi thường gặp
+## Common pitfalls
 
-- **Chỉ đặt timeout cho HTTP client của tool:** một tool loop nhiều vòng vẫn có thể kéo dài hơn thời hạn người dùng mong đợi. Dùng deadline tổng.
-- **Dùng timeout mỗi bước như deadline tổng:** mỗi bước có thể tiêu thụ hết timeout riêng và làm tổng thời gian tăng theo số bước.
-- **Reset deadline sau mỗi tool:** ngân sách sẽ kéo dài vô hạn theo số iteration. Tạo budget một lần ở ranh giới request.
-- **Chỉ timeout ở controller hoặc gateway:** caller nhận lỗi nhưng công việc bên trong có thể tiếp tục. Kết hợp cancellation và timeout ở transport.
-- **Tin `CompletableFuture.orTimeout()` sẽ dừng I/O:** nó giới hạn việc chờ future, không bảo đảm tác vụ gốc đã dừng.
-- **Dùng `Future.cancel(true)` như rollback:** interrupt là yêu cầu hợp tác, không hoàn tác tác động đã commit.
-- **Retry mọi timeout:** thao tác ghi có thể đã thành công ở server. Dùng idempotency và kiểm tra trạng thái.
-- **Truyền `System.nanoTime()` sang dịch vụ khác:** giá trị này chỉ có ý nghĩa trong process hiện tại. Truyền remaining duration hoặc deadline theo giao thức.
-- **Dùng idle timeout cho streaming như deadline tổng:** stream phát chunk liên tục có thể chạy lâu hơn giới hạn mong muốn. Đặt absolute deadline riêng.
-- **Dùng một deadline mutable singleton:** request đồng thời có thể ghi đè thời hạn của nhau. Tạo budget riêng cho từng request.
+- **Setting timeouts only on the tool's HTTP client:** a multi-round tool loop can still run longer than the user expects. Use an overall deadline.
+- **Treating each step's timeout as the overall deadline:** each step can consume its full individual timeout, making total duration grow with the number of steps.
+- **Resetting the deadline after each tool:** the budget will stretch indefinitely across iterations. Create the budget once at the request boundary.
+- **Timing out only at the controller or gateway:** the caller receives an error while internal work may keep running. Combine cancellation with transport timeouts.
+- **Relying on `CompletableFuture.orTimeout()` to stop I/O:** it bounds waiting on the future, not the underlying task.
+- **Using `Future.cancel(true)` as a rollback:** interruption is a cooperative request, not an undo of committed effects.
+- **Retrying every timeout:** a write operation may already have succeeded on the server. Use idempotency and status checks.
+- **Passing `System.nanoTime()` to another service:** this value is only meaningful inside the current process. Pass remaining duration or protocol-level deadlines.
+- **Using streaming idle timeout as an overall deadline:** a stream that emits chunks continuously can run longer than desired. Set a separate absolute deadline.
+- **Using a mutable singleton deadline:** concurrent requests can overwrite each other's deadlines. Create a dedicated budget per request.
 
-## Checklist trước khi phát hành
+## Pre-release checklist
 
-- [ ] Có connection timeout và response/request timeout phù hợp cho từng dependency.
-- [ ] Có timeout riêng cho mỗi loại tool.
-- [ ] Model provider có timeout và retry được cấu hình theo đúng integration.
-- [ ] Deadline tổng được tạo ở đầu request và không bị reset giữa các iteration.
-- [ ] Thời gian còn lại được truyền đến tool qua context.
-- [ ] Custom advisor hoặc orchestrator kiểm tra deadline trước mỗi model iteration.
-- [ ] Mỗi tool tính timeout hiệu lực từ giới hạn riêng và thời gian còn lại.
-- [ ] Retry có giới hạn và dùng chung deadline.
-- [ ] Thao tác ghi có idempotency hoặc cơ chế đối soát.
-- [ ] Cancellation và tác vụ blocking được kiểm tra trong môi trường thật.
-- [ ] Có metric cho thời gian tool, model, retry và tổng request.
-- [ ] Có test cho timeout, deadline, retry, cancellation và request đồng thời.
+- [ ] Appropriate connect and response/request timeouts are configured for each dependency.
+- [ ] Each tool type has its own timeout.
+- [ ] Model provider has timeout and retry configured per its integration.
+- [ ] Overall deadline is created at the start of the request and never reset between iterations.
+- [ ] Remaining time is passed to tools via context.
+- [ ] Custom advisor or orchestrator checks the deadline before each model iteration.
+- [ ] Each tool computes its effective timeout from its own limit and the remaining time.
+- [ ] Retries are bounded and share the same deadline.
+- [ ] Write operations have idempotency or a reconciliation mechanism.
+- [ ] Cancellation and blocking tasks are tested in a realistic environment.
+- [ ] Metrics exist for tool, model, retry, and total request durations.
+- [ ] Tests cover timeouts, deadlines, retries, cancellation, and concurrent requests.
 
-## Ghi nhớ khi thiết kế
+## Design takeaways
 
-Timeout của tool giới hạn một lần thực thi callback hoặc một dependency. Timeout của model giới hạn một request tới provider. Deadline toàn request bao trùm tất cả lần gọi model, tool, retry và xử lý còn lại. Mỗi bước phải dùng thời gian còn lại của cùng một deadline, thay vì bắt đầu một đồng hồ mới.
+A tool timeout limits a single callback execution or dependency call. A model timeout limits a single request to the provider. A request-wide deadline spans all model calls, tools, retries, and remaining processing. Every step must use the remaining time of that same deadline rather than starting a fresh clock.
 
-Hãy đặt timeout ở tầng HTTP/database thực hiện I/O, truyền một budget riêng theo request qua advisor context và `ToolContext`, kiểm tra trước mỗi iteration và mỗi tool, rồi kết hợp cancellation phù hợp. Timeout chỉ dừng việc chờ theo giới hạn; nó không tự rollback thao tác đã commit. Với thao tác ghi, luôn có idempotency hoặc đối soát trước khi retry.
+Set timeouts at the HTTP/database layer performing I/O, pass a per-request budget through advisor context and `ToolContext`, check before each iteration and each tool, and combine with proper cancellation. Timeouts only stop waiting at the limit; they do not roll back committed operations. For write operations, always enforce idempotency or reconcile status before retrying.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI — Tool Calling Loop](https://docs.spring.io/spring-ai/reference/api/tools.html)
-- [Spring AI — ToolCallingAdvisor và hook methods](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
+- [Spring AI — ToolCallingAdvisor and hook methods](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
 - [Spring AI — OpenAI Chat Configuration](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html)
 - [Reactor Netty — HTTP Client Timeout Configuration](https://projectreactor.io/docs/netty/release/reference/http-client.html)
 - [Java SE — HttpClient](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html)
 - [Java SE — Future.cancel](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html)
 - [Java SE — CompletableFuture](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CompletableFuture.html)
-

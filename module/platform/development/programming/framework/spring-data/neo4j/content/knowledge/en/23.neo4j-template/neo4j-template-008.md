@@ -1,14 +1,14 @@
-# Quyết định dùng template hay client cho kết quả ngoài mô hình miền
+# Deciding Between Template and Client for Results Outside the Domain Model
 
-Spring Data Neo4j (SDN) cung cấp hai API thường dùng khi cần chạy Cypher tùy chỉnh: `Neo4jTemplate` và `Neo4jClient`. Cả hai đều thực thi truy vấn có tham số và có thể tham gia transaction do Spring quản lý, nhưng chúng phục vụ hai kiểu kết quả khác nhau.
+Spring Data Neo4j (SDN) provides two commonly used APIs when you need to run custom Cypher: `Neo4jTemplate` and `Neo4jClient`. Both execute parameterized queries and can participate in Spring-managed transactions, but they serve two different result shapes.
 
-`Neo4jTemplate` phù hợp khi kết quả là entity thuộc mô hình miền và cần SDN ánh xạ node, property cùng relationship theo metadata entity. `Neo4jClient` phù hợp khi kết quả có hình dạng riêng cho một use case: scalar, DTO, projection, dữ liệu tổng hợp hoặc các cột được trả về bằng alias. Với những kết quả này, ứng dụng chủ động ánh xạ từng record sang kiểu Java mong muốn.
+`Neo4jTemplate` is suitable when the result is an entity belonging to the domain model and you need SDN to map nodes, properties, and relationships according to entity metadata. `Neo4jClient` is suitable when the result has a custom shape for a specific use case: scalars, DTOs, projections, aggregated data, or columns returned via aliases. For those results, the application explicitly maps each record to the desired Java type.
 
-Quyết định nên dựa vào **hình dạng kết quả và trách nhiệm mapping**, không chỉ dựa vào việc câu truy vấn đơn giản hay phức tạp.
+The decision should be based on **result shape and mapping responsibility**, not merely on whether the query is simple or complex.
 
-## 1. Hai API và hai trách nhiệm mapping
+## 1. Two APIs and two mapping responsibilities
 
-Giả sử graph có node `Movie`, `Actor` và `Review`, được nối bằng relationship `ACTED_IN` và `REVIEWED`. Một màn hình chi tiết phim cần tải entity `Movie` để áp dụng quy tắc miền. Một màn hình báo cáo lại cần tiêu đề, số lượng review và điểm trung bình. Hai use case có thể cùng truy vấn graph nhưng không cần cùng kiểu kết quả.
+Suppose the graph has `Movie`, `Actor`, and `Review` nodes connected by `ACTED_IN` and `REVIEWED` relationships. A movie detail screen needs to load the `Movie` entity to apply domain rules. A reporting screen, on the other hand, needs the title, review count, and average score. Both use cases may query the graph yet do not need the same result type.
 
 ```mermaid
 flowchart TD
@@ -22,20 +22,20 @@ flowchart TD
     M --> D["DTO / scalar / aggregate"]
 ```
 
-| Tiêu chí | `Neo4jTemplate` | `Neo4jClient` |
+| Criterion | `Neo4jTemplate` | `Neo4jClient` |
 |---|---|---|
-| Mục tiêu chính | Làm việc với entity được SDN quản lý | Thực thi Cypher và đọc kết quả linh hoạt |
-| Mapping | Dựa trên metadata entity, conversion và mapping của SDN | Ứng dụng định nghĩa cách đọc từng record |
-| Kết quả phù hợp | `Movie`, `Actor`, entity graph | DTO, scalar, aggregate, map, projection tùy chỉnh |
-| Relationship | Ánh xạ theo mô hình entity và dữ liệu truy vấn trả về | Tự đọc các cột, node hoặc relationship cần thiết |
-| Mức kiểm soát | Cao ở cấp entity/domain mapping | Cao ở cấp record và từng cột kết quả |
-| Mã mapping | Thường ít mã hơn khi trả entity | Cần mapper rõ ràng, đổi lại kiểm soát hình dạng kết quả |
+| Primary goal | Work with SDN-managed entities | Execute Cypher and read results flexibly |
+| Mapping | Based on SDN entity metadata, conversions, and mapping | Application defines how to read each record |
+| Suitable results | `Movie`, `Actor`, entity graphs | DTOs, scalars, aggregates, maps, custom projections |
+| Relationships | Mapped per entity model and query-returned data | Read the necessary columns, nodes, or relationships manually |
+| Control level | High at entity/domain mapping level | High at record and individual result-column level |
+| Mapping code | Usually less code when returning entities | Requires explicit mappers, in exchange for result-shape control |
 
-`Neo4jTemplate` được xây dựng trên hạ tầng truy cập dữ liệu của SDN. `Neo4jClient` là abstraction gần với Neo4j Java Driver hơn, cung cấp cách bind tham số và ánh xạ kết quả mà không buộc kết quả phải là một entity miền.
+`Neo4jTemplate` is built on SDN's data access infrastructure. `Neo4jClient` is an abstraction closer to the Neo4j Java Driver, providing parameter binding and result mapping without forcing the result to be a domain entity.
 
-## 2. Khi kết quả là entity: chọn Neo4jTemplate
+## 2. When the result is an entity: choose Neo4jTemplate
 
-Khi truy vấn trả về node `Movie` và ứng dụng muốn nhận một đối tượng `Movie`, `Neo4jTemplate` là lựa chọn tự nhiên:
+When a query returns a `Movie` node and the application wants a `Movie` object, `Neo4jTemplate` is the natural choice:
 
 ```java
 public Optional<Movie> findMovie(String movieId) {
@@ -49,9 +49,9 @@ public Optional<Movie> findMovie(String movieId) {
 }
 ```
 
-Template nhận câu Cypher, map tham số và kiểu domain `Movie`. SDN dùng metadata của entity để ánh xạ kết quả, bao gồm ID, property và các conversion đã cấu hình.
+The template takes the Cypher query, parameter map, and `Movie` domain type. SDN uses the entity's metadata to map the result, including IDs, properties, and configured conversions.
 
-Khi cần nhiều entity cùng kiểu:
+When multiple entities of the same type are needed:
 
 ```java
 public List<Movie> findPublishedMovies() {
@@ -66,25 +66,25 @@ public List<Movie> findPublishedMovies() {
 }
 ```
 
-Chọn template khi phần còn lại của ứng dụng cần entity miền thực sự: gọi phương thức nghiệp vụ trên entity, dùng repository tiếp tục thao tác, hoặc làm việc với graph đã được SDN ánh xạ. Nếu cần quan hệ, bảo đảm truy vấn trả về cấu trúc node/relationship mà mapping của SDN cần; `RETURN m` không có nghĩa mọi node có thể đi tới đều tự động được tải.
+Choose the template when the rest of the application needs real domain entities: calling business methods on the entity, continuing operations with a repository, or working with an SDN-mapped graph. If relationships are needed, ensure the query returns the node/relationship structure required by SDN's mapping; `RETURN m` does not mean every reachable node is automatically loaded.
 
-### Mapping entity không đồng nghĩa tải toàn bộ graph
+### Entity mapping does not mean loading the entire graph
 
-Một entity có thể khai báo nhiều trường `@Relationship`. Truy vấn chỉ đọc một node hoặc chỉ trả một phần pattern không tự động tải tất cả relationship của node. Dữ liệu được ánh xạ phụ thuộc vào Cypher trả về và cách SDN xử lý kết quả.
+An entity may declare multiple `@Relationship` fields. A query that only reads one node or returns only part of a pattern does not automatically load every relationship of that node. Mapped data depends on what Cypher returns and how SDN processes the result.
 
-Nếu use case cần `Movie` cùng các `Actor` tham gia, hãy thiết kế query và kết quả để SDN nhận được phần graph cần thiết. Kiểm thử mapping với Neo4j thật hoặc Testcontainers, đặc biệt khi có relationship properties. Không giả định một entity trả về luôn chứa toàn bộ graph.
+If a use case needs `Movie` together with its `Actor` participants, design the query and return clause so SDN receives the required graph segment. Test mapping against a real Neo4j instance or Testcontainers, especially when relationship properties are involved. Do not assume a returned entity always contains the full graph.
 
-## 3. Khi kết quả nằm ngoài entity: chọn Neo4jClient
+## 3. When results fall outside entities: choose Neo4jClient
 
-Một báo cáo có thể cần dữ liệu tính toán mà không có entity tương ứng trong domain:
+A report may need computed data with no corresponding entity in the domain:
 
-- Tổng số review của phim.
-- Điểm đánh giá trung bình.
-- Số lượng diễn viên tham gia.
-- Một nhãn hiển thị được ghép từ nhiều property.
-- Các giá trị được nhóm hoặc tổng hợp theo tháng.
+- Total number of reviews for a movie.
+- Average rating score.
+- Number of participating actors.
+- A display label combined from multiple properties.
+- Values grouped or aggregated by month.
 
-Không cần tạo một entity giả chỉ để chứa kết quả báo cáo. Hãy khai báo DTO biểu diễn đúng dữ liệu truy vấn:
+There is no need to create a fake entity just to hold report results. Declare a DTO representing the exact query data:
 
 ```java
 public record MovieReviewSummary(
@@ -94,7 +94,7 @@ public record MovieReviewSummary(
 }
 ```
 
-Dùng `Neo4jClient` để lấy các cột có alias và ánh xạ trực tiếp sang DTO:
+Use `Neo4jClient` to read aliased columns and map directly to the DTO:
 
 ```java
 public Optional<MovieReviewSummary> findReviewSummary(String movieId) {
@@ -117,13 +117,13 @@ public Optional<MovieReviewSummary> findReviewSummary(String movieId) {
 }
 ```
 
-Kết quả là `Optional<MovieReviewSummary>` vì nếu không có node `Movie` phù hợp thì không có record. Nếu phim tồn tại nhưng chưa có review, `count(r)` là `0` và `avg(r.score)` là `null`. Mapper xử lý rõ trường hợp null trước khi chuyển sang `Double`.
+The result is `Optional<MovieReviewSummary>` because if no matching `Movie` node exists, there is no record. If the movie exists but has no reviews yet, `count(r)` is `0` and `avg(r.score)` is `null`. The mapper explicitly handles the null case before converting to `Double`.
 
-`fetchAs(MovieReviewSummary.class)` khai báo kiểu kết quả mà client sẽ tạo. `mappedBy(...)` định nghĩa cách chuyển một `Record` của Driver thành DTO. Alias `title`, `reviewCount`, `averageScore` là hợp đồng giữa Cypher và mapper; đổi alias thì cần cập nhật mapper tương ứng.
+`fetchAs(MovieReviewSummary.class)` declares the result type the client will produce. `mappedBy(...)` defines how to convert a Driver `Record` into the DTO. The aliases `title`, `reviewCount`, and `averageScore` form the contract between Cypher and the mapper; changing an alias requires updating the mapper accordingly.
 
-## 4. Neo4jClient cho scalar và danh sách giá trị
+## 4. Neo4jClient for scalars and lists of values
 
-Nếu kết quả chỉ là một giá trị, không cần khai báo entity hoặc DTO:
+If the result is just a single value, there is no need to declare an entity or DTO:
 
 ```java
 public Optional<Long> countPublishedMovies() {
@@ -138,7 +138,7 @@ public Optional<Long> countPublishedMovies() {
 }
 ```
 
-Với danh sách tiêu đề:
+For a list of titles:
 
 ```java
 public List<String> findMovieTitles(String status) {
@@ -154,25 +154,25 @@ public List<String> findMovieTitles(String status) {
 }
 ```
 
-Đây là các kết quả không cần SDN khởi tạo entity `Movie`. Dùng kiểu trả về trực tiếp giúp API của repository hoặc query service thể hiện rõ dữ liệu mà caller nhận được.
+These are results where SDN does not need to instantiate a `Movie` entity. Using direct return types helps the repository or query service API clearly reflect the data received by callers.
 
-## 5. Đọc các kiểu dữ liệu từ Record
+## 5. Reading data types from a Record
 
-Mapper của `Neo4jClient` nhận `Record` và `TypeSystem`. Mỗi cột trong record được truy cập bằng alias trong `RETURN`, sau đó chuyển từ Neo4j `Value` sang kiểu Java phù hợp.
+`Neo4jClient`'s mapper receives `Record` and `TypeSystem`. Each column in the record is accessed by its alias in `RETURN`, then converted from a Neo4j `Value` into the appropriate Java type.
 
-| Neo4j Value | Cách đọc thường dùng | Lưu ý |
+| Neo4j Value | Common accessor | Notes |
 |---|---|---|
-| Chuỗi | `asString()` | Chỉ dùng khi cột có giá trị kiểu chuỗi và không null |
-| Số nguyên | `asLong()` hoặc `asInt()` | Chọn kiểu phù hợp với miền giá trị |
-| Số thực | `asDouble()` | Kiểm tra null với kết quả aggregate như `avg` |
-| Boolean | `asBoolean()` | Kiểm tra alias và kiểu trả về |
-| Ngày | `asLocalDate()` | Phù hợp property Neo4j `DATE` |
-| Ngày giờ địa phương | `asLocalDateTime()` | Không mang thông tin múi giờ |
-| Map | `asMap()` hoặc đọc từng key | Kiểm tra kiểu value lồng nhau |
-| List | `asList(...)` | Cần mapper cho phần tử nếu là cấu trúc phức tạp |
-| Node / Relationship | API chuyển đổi tương ứng của Driver | Không tự động trở thành entity SDN chỉ vì lấy được Node |
+| String | `asString()` | Use only when the column holds a non-null string value |
+| Integer | `asLong()` or `asInt()` | Choose the type matching the value range |
+| Floating-point | `asDouble()` | Check for null with aggregate results like `avg` |
+| Boolean | `asBoolean()` | Verify alias and return type |
+| Date | `asLocalDate()` | Matches Neo4j `DATE` property |
+| Local date-time | `asLocalDateTime()` | Carries no time-zone information |
+| Map | `asMap()` or read keys individually | Check nested value types |
+| List | `asList(...)` | Requires an element mapper if elements are complex structures |
+| Node / Relationship | Corresponding Driver conversion API | Does not automatically become an SDN entity just by retrieving a Node |
 
-Với cột có thể null, dùng `Value.isNull()` trước khi gọi accessor chuyển kiểu:
+For nullable columns, use `Value.isNull()` before calling a type-conversion accessor:
 
 ```java
 Double score = record.get("averageScore").isNull()
@@ -180,11 +180,11 @@ Double score = record.get("averageScore").isNull()
         : record.get("averageScore").asDouble();
 ```
 
-Không nên dùng `asString()` hoặc `asLong()` một cách mù quáng với mọi cột. Nếu Cypher trả `null`, kiểu khác dự kiến hoặc alias bị đổi, mapper có thể ném lỗi. Một mapper rõ ràng giúp lỗi xuất hiện gần ranh giới dữ liệu và dễ chẩn đoán.
+Do not blindly call `asString()` or `asLong()` on every column. If Cypher returns `null`, an unexpected type, or an alias changes, the mapper may throw an error. An explicit mapper surfaces errors right at the data boundary and makes them easy to diagnose.
 
-## 6. DTO có cấu trúc lồng nhau
+## 6. DTOs with nested structures
 
-`Neo4jClient` hữu ích khi một truy vấn trả về cấu trúc không phải entity graph, ví dụ danh sách credit được gom thành một cột. Có thể dùng Cypher map projection:
+`Neo4jClient` is useful when a query returns a non-entity graph structure, such as a list of credits collected into one column. You can use a Cypher map projection:
 
 ```cypher
 MATCH (m:Movie {id: $id})
@@ -197,7 +197,7 @@ RETURN m.title AS title,
        }) AS credits
 ```
 
-DTO Java có thể biểu diễn cấu trúc:
+Java DTOs can represent the structure:
 
 ```java
 public record ActingCreditView(
@@ -212,17 +212,17 @@ public record MovieCastView(
 }
 ```
 
-Mapper sẽ đọc `credits` như một list các map và chuyển từng phần tử thành `ActingCreditView`. Khi dùng kiểu kết quả lồng nhau, cần kiểm tra trường hợp `OPTIONAL MATCH` không tìm thấy actor: `collect` có thể chứa map với các giá trị null tùy biểu thức. Có thể lọc phần tử null ngay trong Cypher hoặc bỏ qua trong mapper để DTO có collection rỗng đúng nghĩa.
+The mapper reads `credits` as a list of maps and converts each element into an `ActingCreditView`. When using nested result structures, check the case where `OPTIONAL MATCH` finds no actors: `collect` can contain a map of null values depending on the expression. You can filter null elements directly in Cypher or skip them in the mapper so the DTO gets a genuinely empty collection.
 
-Đừng dùng DTO này làm entity `Movie` hoặc truyền nó vào `movieRepository.save(...)`. Nó là hình dạng đọc được thiết kế riêng cho một màn hình hoặc response API.
+Do not treat this DTO as a `Movie` entity or pass it to `movieRepository.save(...)`. It is a read shape designed specifically for a screen or API response.
 
-## 7. Cùng một use case: template hay client?
+## 7. Same use case: template or client?
 
-Có thể so sánh hai yêu cầu với cùng node `Movie`:
+Consider two requirements on the same `Movie` node:
 
-**Yêu cầu A — lấy phim để chỉnh sửa**
+**Requirement A — fetch movie for editing**
 
-Ứng dụng cần entity `Movie`, kiểm tra quy tắc miền rồi thay đổi trạng thái. Dùng `Neo4jTemplate` hoặc repository:
+The application needs the `Movie` entity, enforces domain rules, and updates state. Use `Neo4jTemplate` or a repository:
 
 ```java
 Movie movie = neo4jTemplate.findOne(
@@ -235,26 +235,26 @@ movie.publish();
 movieRepository.save(movie);
 ```
 
-Đây là luồng entity/domain. Entity cần được tải đủ cho quy tắc nghiệp vụ mà `publish()` thực hiện.
+This is an entity/domain flow. The entity must be loaded sufficiently for the business rules enforced by `publish()`.
 
-**Yêu cầu B — trả dữ liệu cho dashboard**
+**Requirement B — return data for a dashboard**
 
-Dashboard chỉ cần tiêu đề, số review và điểm trung bình. Dùng `Neo4jClient` với DTO `MovieReviewSummary`. Truy vấn chỉ trả các cột cần thiết, mapper tạo DTO. Không tải toàn bộ `Movie`, `Review` hoặc relationship nếu dashboard không cần thao tác miền trên các entity đó.
+The dashboard only needs the title, review count, and average score. Use `Neo4jClient` with the `MovieReviewSummary` DTO. The query returns only the needed columns, and the mapper constructs the DTO. Do not load full `Movie`, `Review`, or relationship graphs if the dashboard performs no domain operations on those entities.
 
-| Câu hỏi | Nếu câu trả lời là “có” | Hướng chọn |
+| Question | If the answer is "yes" | Recommended choice |
 |---|---|---|
-| Caller cần entity miền để tiếp tục thao tác? | Có | `Neo4jTemplate` |
-| Cần SDN ánh xạ relationship theo metadata entity? | Có | `Neo4jTemplate`, với query trả đủ graph cần thiết |
-| Kết quả là số, chuỗi hoặc boolean? | Có | `Neo4jClient` |
-| Kết quả là aggregate, report hoặc DTO theo màn hình? | Có | `Neo4jClient` |
-| Cypher trả các cột có alias khác với property entity? | Có | Thường chọn `Neo4jClient` |
-| Cần kiểm soát mapper từng record hoặc cấu trúc lồng nhau? | Có | `Neo4jClient` |
+| Does the caller need a domain entity to continue operating on? | Yes | `Neo4jTemplate` |
+| Should SDN map relationships per entity metadata? | Yes | `Neo4jTemplate`, with a query returning the needed graph |
+| Is the result a number, string, or boolean? | Yes | `Neo4jClient` |
+| Is the result an aggregate, report, or screen-specific DTO? | Yes | `Neo4jClient` |
+| Does Cypher return columns with aliases differing from entity properties? | Yes | Usually `Neo4jClient` |
+| Do you need per-record mapper control or nested structures? | Yes | `Neo4jClient` |
 
-## 8. Đặt API truy vấn ở đúng tầng
+## 8. Placing the query API in the right layer
 
-Không nên để controller tự gọi `Neo4jClient` và tự đọc từng cột. Đặt truy vấn trong repository fragment hoặc query service để giữ trách nhiệm truy cập dữ liệu tập trung.
+Do not let controllers call `Neo4jClient` directly and read individual columns themselves. Place queries in a repository fragment or query service to keep data access responsibilities centralized.
 
-Ví dụ interface cho báo cáo:
+Example interface for reporting:
 
 ```java
 public interface MovieReportRepository {
@@ -262,18 +262,18 @@ public interface MovieReportRepository {
 }
 ```
 
-Lớp triển khai fragment có thể nhận `Neo4jClient` qua constructor. Phương thức `findReviewSummary` đặt câu Cypher và mapper như ví dụ ở mục 3. Nếu fragment được gắn vào `MovieRepository`, khai báo `extends MovieReportRepository`. Nếu báo cáo không gắn chặt với aggregate `Movie`, một query service hoặc repository chuyên biệt cũng là lựa chọn hợp lý.
+The fragment implementation class can receive `Neo4jClient` via its constructor. The `findReviewSummary` method places the Cypher query and mapper as in the example in section 3. If the fragment is attached to `MovieRepository`, declare `extends MovieReportRepository`. If the report is not tightly coupled to the `Movie` aggregate, a dedicated query service or specialized repository is also a reasonable choice.
 
-Quy tắc phân tầng:
+Layering rules:
 
-- Controller nhận request và trả response DTO.
-- Service điều phối nghiệp vụ và transaction.
-- Repository/fragment hoặc query service thực thi Cypher, bind tham số và ánh xạ kết quả.
-- DTO/projection thể hiện hình dạng dữ liệu đọc; entity thể hiện mô hình miền.
+- Controllers receive requests and return response DTOs.
+- Services coordinate business logic and transactions.
+- Repositories/fragments or query services execute Cypher, bind parameters, and map results.
+- DTOs/projections represent read data shapes; entities represent the domain model.
 
-## 9. Parameter binding và an toàn truy vấn
+## 9. Parameter binding and query safety
 
-`Neo4jClient` cung cấp API bind tham số:
+`Neo4jClient` provides a parameter-binding API:
 
 ```java
 neo4jClient.query("""
@@ -287,13 +287,13 @@ neo4jClient.query("""
     .all();
 ```
 
-Không nối giá trị người dùng vào chuỗi Cypher. Parameter giúp tách cấu trúc query khỏi giá trị, tránh injection qua literal và cho phép database tái sử dụng query plan khi cấu trúc ổn định.
+Do not concatenate user values into Cypher strings. Parameters separate query structure from values, prevent injection through literals, and allow the database to reuse query plans when structure stays stable.
 
-Parameter chỉ thay thế được giá trị, không thay thế trực tiếp tên label, relationship type hoặc property. Nếu cần chọn cấu trúc theo request, hãy dùng allowlist để ánh xạ lựa chọn sang một trong các biểu thức hoặc câu truy vấn đã được ứng dụng kiểm soát.
+Parameters can only substitute values, not labels, relationship types, or property names directly. If structure must vary per request, use an allowlist to map the choice to one of the application-controlled expressions or queries.
 
-## 10. Transaction: cả hai API đều có thể tham gia Spring transaction
+## 10. Transactions: both APIs can participate in Spring transactions
 
-Khi dùng bean `Neo4jTemplate` hoặc `Neo4jClient` do Spring quản lý, thao tác có thể tham gia transaction Spring đang hoạt động. Đặt ranh giới transaction ở service khi một use case gồm nhiều truy vấn:
+When using Spring-managed `Neo4jTemplate` or `Neo4jClient` beans, operations can participate in the active Spring transaction. Place the transaction boundary at the service when a use case comprises multiple queries:
 
 ```java
 @Transactional(readOnly = true)
@@ -303,68 +303,68 @@ public MovieReviewSummary loadSummary(String movieId) {
 }
 ```
 
-Với thao tác ghi, dùng `@Transactional` mặc định read/write. `readOnly = true` phù hợp cho luồng đọc; không đánh dấu một service có `CREATE`, `MERGE`, `SET`, `REMOVE` hoặc `DELETE` là read-only.
+For write operations, use the default read/write `@Transactional`. `readOnly = true` fits read flows; do not mark a service containing `CREATE`, `MERGE`, `SET`, `REMOVE`, or `DELETE` as read-only.
 
-`Neo4jClient` không có nghĩa là transaction riêng tách khỏi Spring. Nó tích hợp với transaction infrastructure của SDN. Điều này khác với việc tự mở `Session` và gọi `executeRead`/`executeWrite` qua Driver API trực tiếp: transaction do Driver tự quản lý không tự tham gia transaction Spring.
+`Neo4jClient` does not mean a separate transaction outside Spring. It integrates with SDN's transaction infrastructure. This differs from opening a `Session` manually and calling `executeRead`/`executeWrite` via the Driver API directly: Driver-managed transactions do not automatically join Spring transactions.
 
-## 11. Hiệu năng và lượng dữ liệu trả về
+## 11. Performance and returned data volume
 
-Chọn client hay template không tự quyết định hiệu năng. Điều quan trọng là query có đọc quá nhiều node, relationship hoặc property so với nhu cầu không.
+Choosing client or template does not determine performance on its own. What matters is whether the query reads too many nodes, relationships, or properties compared to actual needs.
 
-- Dùng template khi thực sự cần entity và phần graph phục vụ quy tắc miền.
-- Dùng client khi chỉ cần một số cột, aggregate hoặc DTO.
-- Tránh tải entity graph lớn chỉ để lấy một số đếm hoặc giá trị trung bình.
-- Tránh truy vấn N+1 khi DTO cần thông tin từ nhiều node; cân nhắc gom pattern và aggregate trong một query.
-- Dùng index/constraint cho điều kiện tìm kiếm phù hợp.
-- Kiểm tra Cypher và kế hoạch bằng `EXPLAIN`/`PROFILE` trên dữ liệu đại diện.
-- Không trả về node/relationship thô cho tầng API nếu caller chỉ cần DTO có cấu trúc ổn định.
+- Use the template when you genuinely need entities and the graph portion serving domain rules.
+- Use the client when you only need specific columns, aggregates, or DTOs.
+- Avoid loading large entity graphs just to get a count or average.
+- Avoid N+1 queries when a DTO needs data from multiple nodes; consider combining patterns and aggregations into one query.
+- Use indexes/constraints for appropriate search predicates.
+- Inspect Cypher and execution plans with `EXPLAIN`/`PROFILE` on representative data.
+- Do not expose raw nodes/relationships to the API layer if callers only need a stably structured DTO.
 
-`Neo4jClient` cho phép chọn chính xác các cột trả về, nhưng đổi lại mapper là trách nhiệm của ứng dụng. `Neo4jTemplate` giảm mã mapping entity, nhưng không nên bị dùng để ép mọi báo cáo thành một entity miền.
+`Neo4jClient` lets you select exact returned columns, at the cost of making the mapper the application's responsibility. `Neo4jTemplate` reduces entity mapping code, but should not be used to force every report into a domain entity.
 
-## 12. Những lỗi thường gặp
+## 12. Common pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Pitfall | Consequence | Resolution |
 |---|---|---|
-| Dùng `Neo4jTemplate` để ánh xạ aggregate thành entity không đúng mô hình | Entity có field không phản ánh dữ liệu miền, khó dùng và dễ bị lưu sai | Trả DTO bằng `Neo4jClient` |
-| Tạo entity giả chỉ để chứa `count` hoặc `avg` | Trộn dữ liệu báo cáo với mô hình miền | Tạo DTO/projection riêng |
-| Dùng `Neo4jClient` nhưng quên alias hoặc mapper đọc sai alias | Lỗi runtime hoặc dữ liệu sai cột | Đặt alias rõ ràng và test mapper |
-| Gọi `asString()` trên giá trị có thể null | Lỗi chuyển đổi | Kiểm tra `Value.isNull()` trước |
-| Nghĩ `Neo4jTemplate` tự tải mọi relationship | Entity graph thiếu dữ liệu cần thiết | Thiết kế query trả đủ graph và kiểm thử mapping |
-| Dùng `Neo4jClient` rồi trả `Record` ra controller | Tầng API phụ thuộc Driver và cấu trúc query | Ánh xạ sang DTO trong repository/query service |
-| Nối request vào Cypher | Nguy cơ injection và lỗi cú pháp | Bind parameter |
-| Dùng Driver session trực tiếp trong Spring transaction và kỳ vọng cùng commit | Hai transaction không tự phối hợp | Dùng `Neo4jClient`/`Neo4jTemplate` hoặc quản lý Driver transaction riêng |
-| Tải entity lớn chỉ để làm báo cáo | Tốn I/O và bộ nhớ | Chọn cột cần thiết bằng `Neo4jClient` |
+| Using `Neo4jTemplate` to map aggregates into an ill-fitting entity | Entity has fields not reflecting domain data, hard to use and risky to save | Return a DTO using `Neo4jClient` |
+| Creating fake entities solely to hold `count` or `avg` | Mixes reporting data with the domain model | Create a dedicated DTO/projection |
+| Using `Neo4jClient` without aliases or reading the wrong alias in mapper | Runtime error or misaligned column data | Define clear aliases and test the mapper |
+| Calling `asString()` on a potentially null value | Conversion failure | Check `Value.isNull()` first |
+| Assuming `Neo4jTemplate` automatically loads all relationships | Entity graph lacks required data | Design the query to return enough of the graph and test mapping |
+| Using `Neo4jClient` and returning `Record` to the controller | API layer becomes coupled to the Driver and query structure | Map to DTOs inside the repository/query service |
+| Concatenating request data into Cypher | Injection risk and syntax errors | Bind parameters |
+| Using a Driver session directly inside a Spring transaction expecting joint commit | The two transactions do not coordinate automatically | Use `Neo4jClient`/`Neo4jTemplate` or manage Driver transactions separately |
+| Loading large entities solely for reporting | Wastes I/O and memory | Select only needed columns with `Neo4jClient` |
 
-## 13. Checklist chọn API
+## 13. API selection checklist
 
-1. Kết quả có phải entity được khai báo bằng `@Node` không?
-2. Caller có cần hành vi miền hoặc tiếp tục lưu entity không?
-3. Query có trả đủ node/relationship mà mapping entity cần không?
-4. Kết quả thực chất là scalar, count, average, report hoặc DTO không?
-5. Các cột trả về đã có alias ổn định chưa?
-6. Mapper đã xử lý `null`, kiểu số, ngày giờ và collection chưa?
-7. Query có dùng parameter cho toàn bộ giá trị đầu vào không?
-8. Truy vấn nằm trong repository/query service và transaction ở service chưa?
-9. Có integration test xác nhận mapping và kết quả trên Neo4j thật không?
-10. Query có tải đúng lượng dữ liệu caller cần không?
+1. Is the result an entity declared with `@Node`?
+2. Does the caller need domain behavior or to persist the entity further?
+3. Does the query return sufficient nodes/relationships required for entity mapping?
+4. Is the result actually a scalar, count, average, report, or DTO?
+5. Do returned columns have stable aliases?
+6. Does the mapper handle `null`, numeric types, date/time types, and collections?
+7. Does the query use parameters for all input values?
+8. Are queries placed in a repository/query service and transactions on the service?
+9. Are there integration tests verifying mapping and results against a real Neo4j instance?
+10. Does the query load only the amount of data the caller needs?
 
-## 14. Tự kiểm tra
+## 14. Self-check
 
-1. Khác biệt chính giữa mapping của `Neo4jTemplate` và `Neo4jClient` là gì?
-2. Khi nào nên dùng `Neo4jTemplate.findOne` hoặc `findAll`?
-3. Vì sao kết quả `count`, `avg` hoặc một DTO báo cáo phù hợp với `Neo4jClient`?
-4. `fetchAs(...).mappedBy(...)` đảm nhiệm những bước nào?
-5. Vì sao cần đặt alias rõ ràng trong `RETURN`?
-6. Cách xử lý một cột có thể null trong `Record` là gì?
-7. Vì sao không nên trả `Record` trực tiếp ra controller?
-8. `Neo4jClient` có tham gia transaction Spring không? Nó khác Driver transaction thủ công ở điểm nào?
-9. Khi query trả entity có relationship, vì sao phải xác minh cấu trúc graph được trả về?
-10. Tiêu chí nào giúp chọn API theo nhu cầu thay vì chỉ theo độ dài câu Cypher?
+1. What is the main difference between mapping in `Neo4jTemplate` and `Neo4jClient`?
+2. When should `Neo4jTemplate.findOne` or `findAll` be used?
+3. Why are `count`, `avg`, or reporting DTO results well suited for `Neo4jClient`?
+4. What steps does `fetchAs(...).mappedBy(...)` handle?
+5. Why should you define explicit aliases in `RETURN`?
+6. How do you handle a potentially null column in a `Record`?
+7. Why should you avoid returning `Record` directly to controllers?
+8. Does `Neo4jClient` participate in Spring transactions? How does it differ from manual Driver transactions?
+9. When a query returns an entity with relationships, why must you verify the returned graph structure?
+10. Which criteria help choose an API based on requirements rather than merely Cypher query length?
 
-Khi phân biệt được kết quả entity và kết quả ngoài mô hình miền, người học có thể dùng `Neo4jTemplate` để tận dụng mapping của SDN, dùng `Neo4jClient` để kiểm soát DTO và dữ liệu tổng hợp, đồng thời giữ transaction và truy vấn ở đúng tầng trong ứng dụng Spring Data Neo4j.
+Once you distinguish entity results from results outside the domain model, you can use `Neo4jTemplate` to leverage SDN mapping, use `Neo4jClient` to control DTOs and aggregated data, and keep transactions and queries in the right layers of a Spring Data Neo4j application.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Neo4j Reference — Neo4jTemplate và Neo4jClient](https://docs.spring.io/spring-data/neo4j/reference/appendix/neo4j-client.html)
+- [Spring Data Neo4j Reference — Neo4jTemplate and Neo4jClient](https://docs.spring.io/spring-data/neo4j/reference/appendix/neo4j-client.html)
 - [Neo4j Java Driver — Transactions](https://neo4j.com/docs/java-manual/current/transactions/)
 - [Spring Data Neo4j Reference — Object mapping](https://docs.spring.io/spring-data/neo4j/reference/object-mapping.html)

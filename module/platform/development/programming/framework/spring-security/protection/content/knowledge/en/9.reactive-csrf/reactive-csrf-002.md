@@ -1,29 +1,29 @@
-# ServerCsrfTokenRepository và các thao tác không chặn
+# ServerCsrfTokenRepository and Non-Blocking Operations
 
-> **Chương:** CSRF trên Reactive  
-> **Mục tiêu:** Hiểu hợp đồng lưu trữ CSRF token của Spring Security WebFlux, sử dụng đúng các publisher `Mono` và thiết kế luồng sinh – lưu – tải – xóa token mà không chặn luồng xử lý request.
+> **Chapter:** Reactive CSRF  
+> **Goal:** Understand Spring Security WebFlux's CSRF token storage contract, use `Mono` publishers properly, and design a generate–save–load–delete token flow without blocking the request processing thread.
 
-Trong module `SPRING_SECURITY_HTTP_PROTECTION`, chúng ta bảo vệ HTTP và trình duyệt bằng nhiều cơ chế phối hợp: CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và session. Phần CSRF dành cho WebFlux có một điểm cần nắm riêng: **nguồn lưu token cũng tham gia vào luồng Reactive**. Bài này tập trung vào `ServerCsrfTokenRepository` và cách ghép các thao tác không chặn để bảo vệ ứng dụng dùng WebFlux, kiểm thử kịch bản tấn công, đồng thời chẩn đoán sự cố khi token, cookie và session không đồng bộ.
+In the `SPRING_SECURITY_HTTP_PROTECTION` module, we protect HTTP and browsers through multiple coordinating mechanisms: CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and session protection. The CSRF section for WebFlux has a distinct aspect to grasp: **the token storage source also participates in the Reactive pipeline**. This article focuses on `ServerCsrfTokenRepository` and how to compose non-blocking operations to protect WebFlux applications, test attack scenarios, and diagnose issues when tokens, cookies, and sessions fall out of sync.
 
-## 1. Repository giữ vai trò gì trong chống CSRF?
+## 1. What Role Does the Repository Play in CSRF Protection?
 
-Khi trình duyệt đăng nhập bằng cookie/session, cookie có thể tự đi theo những yêu cầu HTTP đến cùng website. Vì vậy, một `POST` thay đổi dữ liệu cần chứng minh rằng client có **CSRF token** được ứng dụng hợp lệ cấp, thay vì chỉ dựa vào cookie đăng nhập.
+When a browser logs in using cookies/sessions, cookies can automatically travel with HTTP requests to the same website. Therefore, a state-changing `POST` must prove that the client holds a **CSRF token** issued by the legitimate application, rather than relying solely on the login cookie.
 
-Trong WebFlux, `CsrfWebFilter` quyết định yêu cầu có phải kiểm tra CSRF hay không và so sánh token mà client gửi với token kỳ vọng. **`ServerCsrfTokenRepository` chịu trách nhiệm vòng đời của *token kỳ vọng***: tạo mới, lưu ở đâu và lấy lại thế nào. Repository **không** tự đọc header khách gửi hay tự trả `403`; việc đó thuộc filter và request handler.
+In WebFlux, `CsrfWebFilter` decides whether a request must undergo CSRF verification and compares the client-submitted token with the expected token. **`ServerCsrfTokenRepository` is responsible for the lifecycle of the *expected token***: creating new ones, where to store them, and how to retrieve them. The repository does **not** read client headers or return `403` itself; that belongs to the filter and request handler.
 
-Ví dụ một vòng đời:
+An example lifecycle:
 
-1. Người dùng mở trang có form cập nhật hồ sơ. Ứng dụng cần token để render form.
-2. Repository tìm token trong `WebSession`. Nếu chưa có, token được sinh và lưu.
-3. Trang gửi token trong hidden field `_csrf` hoặc header thích hợp khi người dùng bấm Lưu.
-4. `CsrfWebFilter` lấy token kỳ vọng từ repository và xác minh token khách gửi. Thiếu hoặc không hợp lệ thì chặn trước khi gọi controller.
-5. Khi token bị thu hồi, repository phải xóa nó; lần cấp sau sẽ dùng token mới.
+1. The user opens a page with a profile update form. The application needs a token to render the form.
+2. The repository looks up the token in `WebSession`. If none exists yet, a token is generated and saved.
+3. The page sends the token in the `_csrf` hidden field or an appropriate header when the user clicks Save.
+4. `CsrfWebFilter` retrieves the expected token from the repository and verifies the client-submitted token. If missing or invalid, it blocks the request before calling the controller.
+5. When the token is revoked, the repository must delete it; the next issuance will use a new token.
 
-Đừng nhầm `ServerCsrfTokenRepository` (Reactive, nhận `ServerWebExchange`, trả `Mono`) với `CsrfTokenRepository` của Servlet (nhận `HttpServletRequest`/`HttpServletResponse`, API đồng bộ).
+Do not confuse `ServerCsrfTokenRepository` (Reactive, takes `ServerWebExchange`, returns `Mono`) with Servlet's `CsrfTokenRepository` (takes `HttpServletRequest`/`HttpServletResponse`, synchronous API).
 
-## 2. Ba phương thức của `ServerCsrfTokenRepository`
+## 2. The Three Methods of `ServerCsrfTokenRepository`
 
-Hợp đồng chính của `org.springframework.security.web.server.csrf.ServerCsrfTokenRepository`:
+The core contract of `org.springframework.security.web.server.csrf.ServerCsrfTokenRepository`:
 
 ```java
 public interface ServerCsrfTokenRepository {
@@ -36,47 +36,47 @@ public interface ServerCsrfTokenRepository {
 }
 ```
 
-Trong `saveToken`, tham số `token` **có thể là `null`** để yêu cầu xóa token. Đoạn khai báo rút gọn trên chỉ thể hiện chữ ký chính để dễ đọc; annotation nullable cụ thể phụ thuộc phiên bản thư viện.
+In `saveToken`, the `token` parameter **can be `null`** to request deleting the token. The abbreviated declaration above shows only the primary signatures for readability; exact nullable annotations depend on the library version.
 
-| Phương thức | Ý nghĩa | Tín hiệu Reactive cần hiểu |
+| Method | Meaning | Reactive Signal to Understand |
 | --- | --- | --- |
-| `generateToken(exchange)` | Tạo một `CsrfToken` mới, gồm tên header, tên tham số form và giá trị token. | `Mono<CsrfToken>` phát ra token khi được subscribe; **chưa nhất thiết đã lưu**. |
-| `saveToken(exchange, token)` | Ghi token vào cơ chế lưu trữ được chọn. `token == null` nghĩa là xóa. | `Mono<Void>` hoàn tất khi thao tác lưu/xóa hoàn tất; cần **compose** vào pipeline. |
-| `loadToken(exchange)` | Đọc token kỳ vọng gắn với exchange/session hiện tại. | `Mono<CsrfToken>` nếu tìm thấy; `Mono.empty()` khi không có; lỗi lưu trữ phải phát `onError`. |
+| `generateToken(exchange)` | Creates a new `CsrfToken`, including header name, form parameter name, and token value. | `Mono<CsrfToken>` emits the token when subscribed; **not necessarily saved yet**. |
+| `saveToken(exchange, token)` | Writes the token to the chosen storage mechanism. `token == null` means delete. | `Mono<Void>` completes when the save/delete operation finishes; must be **composed** into the pipeline. |
+| `loadToken(exchange)` | Reads the expected token associated with the current exchange/session. | `Mono<CsrfToken>` if found; `Mono.empty()` when absent; storage errors must emit `onError`. |
 
-`CsrfToken` có các getter thường dùng: `getToken()`, `getHeaderName()` và `getParameterName()`. Giá trị token cần được tạo với độ ngẫu nhiên đủ mạnh và giữ kín với người dùng/session khác. `generateToken()` **không tương đương** `loadToken()`: nếu ứng dụng tự tạo token nhưng không lưu, request sau không thể đối chiếu với token đó.
+`CsrfToken` has commonly used getters: `getToken()`, `getHeaderName()`, and `getParameterName()`. The token value must be generated with sufficient randomness and kept secret from other users/sessions. `generateToken()` **is not equivalent to** `loadToken()`: if the application generates a token without saving it, subsequent requests cannot verify against that token.
 
-### `Mono.empty()` khác `null` và khác lỗi
+### `Mono.empty()` Differs from `null` and from Errors
 
-- `loadToken()` không tìm thấy giá trị thì hoàn tất không có phần tử (`Mono.empty()`); không được phát `null` bằng `Mono.just(null)`.
-- Lỗi I/O như Redis mất kết nối phải trở thành `Mono.error(...)` để hạ tầng nhận biết sự cố. Không nên nuốt lỗi rồi coi là `Mono.empty()`, vì như thế có thể tạo token mới ngoài ý muốn hoặc che giấu lỗi vận hành.
-- `saveToken()` trả `Mono<Void>` nên khi lưu thành công ta chờ tín hiệu **completion**, không chờ một phần tử giá trị.
+- When `loadToken()` finds no value, it completes with no elements (`Mono.empty()`); it must not emit `null` via `Mono.just(null)`.
+- I/O failures such as a disconnected Redis instance must become `Mono.error(...)` so the infrastructure recognizes the failure. Do not swallow errors and treat them as `Mono.empty()`, as that can unintentionally create a new token or hide operational failures.
+- `saveToken()` returns `Mono<Void>`, so on a successful save we wait for a **completion** signal, not a value element.
 
-## 3. “Không chặn” trong WebFlux có nghĩa gì?
+## 3. What Does "Non-Blocking" Mean in WebFlux?
 
-**Không chặn (non-blocking)** nói về cách thực hiện công việc trên luồng Reactor/Netty. Trong một pipeline đúng, khi cần đợi I/O, chương trình trả quyền sử dụng thread cho hệ thống, rồi tiếp tục khi có kết quả. Nó **không có nghĩa** là bỏ qua việc từ chối yêu cầu CSRF không hợp lệ.
+**Non-blocking** describes how work executes on Reactor/Netty threads. In a proper pipeline, when waiting on I/O, the program yields the thread back to the system and resumes when the result arrives. It **does not mean** skipping the rejection of invalid CSRF requests.
 
-Một lệnh trả về `Mono` thường chỉ **mô tả công việc**:
+A statement returning `Mono` usually only **describes the work**:
 
 ```java
 Mono<CsrfToken> mono = repository.loadToken(exchange);
-// Chưa thể suy ra load đã hoàn tất tại đây.
+// Cannot infer here that loading has finished.
 ```
 
-Spring WebFlux và `CsrfWebFilter` sẽ subscribe pipeline ở đúng nơi cần thiết. Khi **tự viết thành phần Reactive**, hãy kết hợp operator thay vì thực thi thủ công:
+Spring WebFlux and `CsrfWebFilter` will subscribe to the pipeline at the right place. When **writing custom Reactive components**, compose operators rather than executing manually:
 
-| Cách làm | Đánh giá | Lý do |
+| Approach | Assessment | Reason |
 | --- | --- | --- |
-| `repo.saveToken(exchange, token).thenReturn(token)` | Đúng | Chỉ phát token sau khi hoàn tất lưu. |
-| `repo.loadToken(exchange).switchIfEmpty(...)` | Đúng | Rẽ nhánh khi chưa có token. |
-| `repo.saveToken(exchange, token).subscribe()` trong handler | Sai trong trường hợp thông thường | Tách việc ghi ra khỏi request; kết quả/exception có thể bị bỏ qua và request chạy trước khi lưu xong. |
-| `repo.loadToken(exchange).block()` trên event loop | Sai | Chặn thread xử lý Reactive, có thể gây nghẽn hoặc lỗi khi block trên non-blocking scheduler. |
-| `repo.saveToken(exchange, token); return Mono.just(token);` | Sai | Bỏ rơi publisher, thao tác lưu có thể chưa từng chạy. |
-| Gọi Redis/JDBC **đồng bộ** trong `Mono.fromCallable()` | Chưa đủ để không chặn | Chuyển lời gọi vào `Mono` không làm I/O đồng bộ trở nên bất đồng bộ. Ưu tiên client Reactive, hoặc cô lập tác vụ legacy trên scheduler phù hợp. |
+| `repo.saveToken(exchange, token).thenReturn(token)` | Correct | Emits the token only after saving completes. |
+| `repo.loadToken(exchange).switchIfEmpty(...)` | Correct | Branches when no token exists yet. |
+| `repo.saveToken(exchange, token).subscribe()` inside a handler | Wrong in normal cases | Detaches the write from the request; results/exceptions may be ignored and the request proceeds before saving finishes. |
+| `repo.loadToken(exchange).block()` on the event loop | Wrong | Blocks the Reactive processing thread, risking starvation or errors when blocking on a non-blocking scheduler. |
+| `repo.saveToken(exchange, token); return Mono.just(token);` | Wrong | Drops the publisher; the save operation may never execute. |
+| Calling **synchronous** Redis/JDBC inside `Mono.fromCallable()` | Not truly non-blocking | Wrapping a call in `Mono` does not make synchronous I/O asynchronous. Prefer Reactive clients, or isolate legacy work on an appropriate scheduler. |
 
-### Ghép đúng thứ tự: tải → (sinh → lưu) → trả token
+### Composing the Right Order: Load → (Generate → Save) → Return Token
 
-Ví dụ dưới đây giúp đọc ý nghĩa operator. Spring Security đã có cơ chế sinh/lưu token trong filter; **không cần tự gọi phương thức này cho mỗi request production**.
+The example below illustrates operator semantics. Spring Security already handles token generation and saving in its filter; **you do not need to call this manually on every production request**.
 
 ```java
 import org.springframework.security.web.server.csrf.CsrfToken;
@@ -103,36 +103,36 @@ final class CsrfTokenFlow {
 }
 ```
 
-Với token đã có, `switchIfEmpty` không chạy nhánh sinh mới. Nếu chưa có token, `Mono.defer` chỉ xây nhánh sinh/lưu **khi được yêu cầu**. `flatMap` chờ chuỗi thao tác bất đồng bộ `saveToken`; `thenReturn` chỉ trả token khi việc lưu thành công. Nếu lưu thất bại, pipeline phát lỗi thay vì phát token chưa được lưu.
+When a token already exists, `switchIfEmpty` does not run the generation branch. If no token exists, `Mono.defer` constructs the generate/save branch **only when requested**. `flatMap` awaits the asynchronous `saveToken` operation; `thenReturn` returns the token only when saving succeeds. If saving fails, the pipeline emits an error instead of returning an unsaved token.
 
-**Lưu ý nhiều subscription:** `Mono` có thể thực hiện lại công việc mỗi lần có subscriber. Nếu bạn tự đưa một pipeline sinh/lưu vào nhiều nơi trong **cùng request**, cân nhắc dùng `.cache()` trên publisher có phạm vi request hoặc dùng cơ chế quản lý token do Spring Security cung cấp. Không dùng cache toàn cục cho token gắn với những phiên người dùng khác nhau.
+**Note on multiple subscriptions:** A `Mono` may re-execute its work for each subscriber. If you pass a custom generate/save pipeline to multiple places within the **same request**, consider using `.cache()` on the request-scoped publisher or relying on Spring Security's built-in token management. Never use a global cache for tokens bound to different user sessions.
 
 ```mermaid
 flowchart TD
-    A["Subscriber yêu cầu token"] --> B["loadToken(exchange)"]
-    B --> C{"Mono có CsrfToken?"}
-    C -- "Có" --> D["Trả token hiện có"]
-    C -- "Không: Mono.empty()" --> E["generateToken(exchange)"]
+    A["Subscriber requests token"] --> B["loadToken(exchange)"]
+    B --> C{"Does Mono have CsrfToken?"}
+    C -- "Yes" --> D["Return existing token"]
+    C -- "No: Mono.empty()" --> E["generateToken(exchange)"]
     E --> F["saveToken(exchange, newToken)"]
-    F --> G{"Lưu hoàn tất?"}
-    G -- "Thành công" --> H["thenReturn(newToken)"]
-    G -- "Thất bại" --> I["Phát onError, không trả token"]
+    F --> G{"Save completed?"}
+    G -- "Success" --> H["thenReturn(newToken)"]
+    G -- "Failure" --> I["Emit onError, do not return token"]
 ```
 
-## 4. Chọn repository có sẵn
+## 4. Choosing a Built-in Repository
 
-Spring Security WebFlux cung cấp hai implementation phổ biến:
+Spring Security WebFlux provides two common implementations:
 
-| Tiêu chí | `WebSessionServerCsrfTokenRepository` | `CookieServerCsrfTokenRepository` |
+| Criterion | `WebSessionServerCsrfTokenRepository` | `CookieServerCsrfTokenRepository` |
 | --- | --- | --- |
-| Lưu token kỳ vọng | Thuộc tính trong `WebSession` phía ứng dụng. | Cookie `XSRF-TOKEN` trong trình duyệt. |
-| Mặc định sử dụng | **Có**. | Không, phải cấu hình rõ. |
-| Tên header mặc định | `X-CSRF-TOKEN` | `X-XSRF-TOKEN` |
-| Tên tham số form mặc định | `_csrf` | `_csrf` |
-| Điểm mạnh | Token gắn với session, ít cần để lộ token lưu trữ cho JavaScript. | Tích hợp một số SPA có cơ chế đọc cookie và gửi header. |
-| Điều cần chú ý | Đúng cookie/session ở các request; session hết hạn/đổi làm token cũ mất hiệu lực. | Cấu hình cookie, header, masking và chính sách trust của domain; cookie không tự biến thành header. |
+| Expected token storage | Attribute in application-side `WebSession`. | `XSRF-TOKEN` cookie in the browser. |
+| Used by default | **Yes**. | No, must be explicitly configured. |
+| Default header name | `X-CSRF-TOKEN` | `X-XSRF-TOKEN` |
+| Default form parameter name | `_csrf` | `_csrf` |
+| Strengths | Token is tied to the session, less need to expose stored tokens to JavaScript. | Integrates with some SPAs that read cookies and send headers. |
+| Things to watch out for | Maintain consistent cookie/session across requests; session expiration/change invalidates old tokens. | Cookie, header, masking configuration, and domain trust policy; cookies do not automatically become headers. |
 
-### Cấu hình repository mặc định
+### Configuring the Default Repository
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -159,28 +159,28 @@ class SecurityConfig {
 }
 ```
 
-Đây là cấu hình **Reactive** (`ServerHttpSecurity`/`SecurityWebFilterChain`). Dòng `csrfTokenRepository(...)` chỉ viết tường minh repository mặc định; ứng dụng thông thường không cần cấu hình lại. Nếu ứng dụng cần form login, hãy thêm cấu hình xác thực phù hợp. `permitAll()` cho endpoint phát token **không tự tắt** bước kiểm tra CSRF ở các request unsafe.
+This is a **Reactive** configuration (`ServerHttpSecurity`/`SecurityWebFilterChain`). The `csrfTokenRepository(...)` line simply states the default repository explicitly; typical applications do not need to reconfigure it. If the application needs form login, add the appropriate authentication configuration. `permitAll()` on the token-issuing endpoint **does not disable** CSRF verification on unsafe requests.
 
-### Cookie repository khi frontend cần token
+### Cookie Repository When the Frontend Needs the Token
 
 ```java
 import org.springframework.security.web.server.csrf.CookieServerCsrfTokenRepository;
 
-// Thay đoạn .csrf(...) trong SecurityWebFilterChain bằng:
+// Replace the .csrf(...) block in SecurityWebFilterChain with:
 .csrf(csrf -> csrf
     .csrfTokenRepository(CookieServerCsrfTokenRepository.withHttpOnlyFalse())
 )
 ```
 
-`withHttpOnlyFalse()` cho phép JavaScript đọc cookie. Đây là quyền mở rộng có chủ đích; nếu JavaScript không cần đọc cookie thì ưu tiên cấu hình giữ `HttpOnly`. Cần dùng HTTPS, cân nhắc `Secure`, `SameSite`, `Path` và `Domain` để không vô tình mở rộng vùng tin cậy của cookie.
+`withHttpOnlyFalse()` allows JavaScript to read the cookie. This is an intentional relaxation; if JavaScript does not need to read the cookie, prefer a configuration that keeps `HttpOnly`. Use HTTPS and consider `Secure`, `SameSite`, `Path`, and `Domain` so you do not accidentally widen the cookie's trust scope.
 
-**Tương thích với request handler:** Từ Spring Security 6, `XorServerCsrfTokenRequestAttributeHandler` mặc định công bố token có masking để giảm rủi ro BREACH. Token **thô** lấy trực tiếp từ cookie có thể không được handler XOR mặc định diễn giải như token đã masking từ form/view. Nếu frontend gửi token đọc từ cookie, cấu hình request handler phải khớp chiến lược đó; nếu giữ XOR, hãy lấy token đã masking từ view hoặc endpoint cung cấp token. Không nên vô hiệu hóa masking chỉ để làm hết lỗi `403` mà không đánh giá tác động.
+**Compatibility with the request handler:** Since Spring Security 6, `XorServerCsrfTokenRequestAttributeHandler` exposes masked tokens by default to reduce BREACH risk. A **raw** token read directly from a cookie may not be interpreted by the default XOR handler the same way as a masked token from a form/view. If the frontend sends a token read from a cookie, the request handler configuration must match that strategy; if keeping XOR, fetch the masked token from a view or token endpoint. Do not disable masking merely to silence `403` errors without evaluating the impact.
 
-## 5. Khi nào cần repository tùy chỉnh?
+## 5. When Do You Need a Custom Repository?
 
-Chỉ viết `ServerCsrfTokenRepository` riêng khi nơi lưu trữ hoặc vòng đời token có yêu cầu đặc biệt: ví dụ hệ thống Reactive lưu dữ liệu qua Redis, tích hợp quy định thu hồi token hoặc theo dõi truy cập trong một hạ tầng nhiều node.
+Only write a custom `ServerCsrfTokenRepository` when storage or token lifecycle has special requirements: for example, a Reactive system storing data in Redis, enforcing custom revocation rules, or auditing access across a multi-node infrastructure.
 
-Đoạn dưới minh họa cách kết nối **Spring Data Redis Reactive** (phụ thuộc `spring-data-redis` với cấu hình `ReactiveStringRedisTemplate`). Ví dụ nhằm làm rõ *non-blocking composition*, chưa phải một giải pháp production hoàn chỉnh cho mọi kiểu session.
+The snippet below illustrates integrating **Spring Data Redis Reactive** (`spring-data-redis` dependency with `ReactiveStringRedisTemplate` configured). The example demonstrates *non-blocking composition* and is not a complete production solution for every session model.
 
 ```java
 import java.time.Duration;
@@ -206,7 +206,7 @@ public final class RedisServerCsrfTokenRepository
     }
 
     private Mono<String> key(ServerWebExchange exchange) {
-        // Liên kết token với phiên, không dùng một khóa dùng chung toàn hệ thống.
+        // Bind the token to the session; do not use a system-wide shared key.
         return exchange.getSession()
             .map(session -> "csrf:session:" + session.getId());
     }
@@ -237,21 +237,21 @@ public final class RedisServerCsrfTokenRepository
 }
 ```
 
-**Điểm đáng học trong ví dụ:** `redis.opsForValue().get/set` và `redis.delete` trả publisher bất đồng bộ. `flatMap` đợi chúng hoàn tất; `.then()` chuyển kết quả thành `Mono<Void>` như hợp đồng yêu cầu. Không có `block()`, `subscribe()` thủ công hay I/O đồng bộ trên event loop. Sinh UUID là công việc ngắn trong `Mono.fromSupplier`.
+**Key takeaways in this example:** `redis.opsForValue().get/set` and `redis.delete` return asynchronous publishers. `flatMap` awaits their completion; `.then()` converts the result to `Mono<Void>` as required by the contract. There is no `block()`, manual `subscribe()`, or synchronous I/O on the event loop. Generating a UUID is short work inside `Mono.fromSupplier`.
 
-**Những việc cần hoàn thiện trước production:**
+**Items to finalize before production:**
 
-- Căn thời hạn Redis `TTL` với thời hạn của phiên; xác định cách dọn khóa khi session kết thúc, đổi ID hoặc đăng xuất. Nếu TTL hết trước session, token cần được cấp lại.
-- Xử lý nhiều request đồng thời của cùng session khi token chưa tồn tại: thao tác tải-rồi-sinh-rồi-lưu có thể bị race, khiến token mà hai response gửi đi không còn cùng giá trị kỳ vọng. Cần chiến lược tạo một lần theo session hoặc cơ chế nguyên tử thích hợp.
-- Cân nhắc session ID bị đổi khi đăng nhập; token liên kết khóa cũ không còn đúng. Kiểm tra hành vi xoay token theo chính sách bảo mật ứng dụng.
-- Bảo vệ hệ thống Redis bằng TLS và quyền truy cập, không ghi token thô hay session ID vào log, không dùng một token cho nhiều người dùng.
-- Chỉ đăng ký **một** repository nhất quán cho filter và các phần dùng token; nếu một service sinh theo session còn filter lại tải từ cookie thì kiểm tra sẽ thất bại.
+- Align the Redis `TTL` with the session lifetime; define how keys are cleaned up on session termination, session ID change, or logout. If the TTL expires before the session, the token must be reissued.
+- Handle concurrent requests within the same session when no token exists yet: a load-then-generate-then-save sequence can race, causing two responses to return different tokens than the stored expected value. You need a per-session single-creation strategy or an appropriate atomic mechanism.
+- Account for session ID changes upon login; a token bound to the old key will no longer match. Verify token rotation behavior against the application's security policy.
+- Protect Redis with TLS and access controls, never log raw tokens or session IDs, and never share one token across multiple users.
+- Register only **one** consistent repository across the filter and token consumers; if a service generates by session while the filter loads from a cookie, verification will fail.
 
-Khi chưa có yêu cầu đặc biệt, `WebSessionServerCsrfTokenRepository` là lựa chọn ít rủi ro hơn. Nếu cần phân tán session giữa nhiều node, có thể dùng giải pháp session Reactive phù hợp mà vẫn giữ repository mặc định, thay vì tự viết cơ chế token.
+When there are no special requirements, `WebSessionServerCsrfTokenRepository` is the lower-risk choice. If you need to distribute sessions across multiple nodes, use an appropriate Reactive session store while keeping the default repository instead of rolling a custom token mechanism.
 
-## 6. Đưa token cho giao diện mà không tự truy cập repository
+## 6. Providing the Token to the UI Without Accessing the Repository Directly
 
-Repository giữ **token lưu trữ**. Spring Security còn có `ServerCsrfTokenRequestHandler` để cung cấp token cho giao diện, bao gồm lớp masking ở những phiên bản có bảo vệ BREACH mặc định. Vì thế, endpoint hiển thị token nên lấy `Mono<CsrfToken>` từ `ServerWebExchange` thay vì gọi thẳng `repository.loadToken()` rồi gửi token thô.
+The repository holds the **stored token**. Spring Security also uses `ServerCsrfTokenRequestHandler` to expose the token to the UI, including the masking layer in versions with default BREACH protection. Therefore, an endpoint exposing the token should retrieve `Mono<CsrfToken>` from `ServerWebExchange` rather than calling `repository.loadToken()` directly and returning the raw token.
 
 ```java
 import org.springframework.http.CacheControl;
@@ -274,7 +274,7 @@ class CsrfEndpoint {
 
         if (publisher == null) {
             return Mono.error(
-                new IllegalStateException("Không có CsrfWebFilter trong chain"));
+                new IllegalStateException("CsrfWebFilter is not present in the chain"));
         }
 
         return publisher.map(token -> ResponseEntity.ok()
@@ -288,9 +288,9 @@ class CsrfEndpoint {
 }
 ```
 
-Endpoint `GET /csrf` chỉ dùng trong vùng truy cập tin cậy (thường cùng origin); cấu hình CORS không được để origin không tin cậy đọc token. Khi client gửi `POST`, cần dùng **cùng phiên/cookie** và đặt chính xác token được xuất từ handler vào tên header đã trả về. `Cache-Control: no-store` giúp tránh cache token trong trung gian. Đừng log toàn bộ JSON của endpoint này.
+The `GET /csrf` endpoint must only be accessible within a trusted scope (typically same-origin); CORS configuration must never allow untrusted origins to read the token. When the client sends a `POST`, it must use the **same session/cookie** and place the exact token returned by the handler into the returned header name. `Cache-Control: no-store` helps prevent intermediate caching of the token. Do not log the full JSON response of this endpoint.
 
-Ví dụ JavaScript cùng origin:
+Same-origin JavaScript example:
 
 ```javascript
 const csrf = await fetch("/csrf", {
@@ -308,9 +308,9 @@ await fetch("/profile", {
 });
 ```
 
-## 7. Kiểm thử hợp đồng repository bằng Reactor Test
+## 7. Testing the Repository Contract with Reactor Test
 
-Với dependency `reactor-test` và `spring-test`, `StepVerifier` giúp xác minh thứ tự tín hiệu và trạng thái token. Ví dụ dùng implementation mặc định để kiểm thử vòng đời, không cần khởi chạy Redis:
+With `reactor-test` and `spring-test` dependencies, `StepVerifier` helps verify signal ordering and token state. The example uses the default implementation to test the lifecycle without spinning up Redis:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -349,7 +349,7 @@ class ServerCsrfTokenRepositoryTest {
             MockServerHttpRequest.get("/profile"));
 
         StepVerifier.create(repository.loadToken(exchange))
-            .verifyComplete(); // Chưa lưu gì -> Mono.empty().
+            .verifyComplete(); // Nothing saved yet -> Mono.empty().
 
         Mono<Boolean> afterDelete = repository.generateToken(exchange)
             .flatMap(token -> repository.saveToken(exchange, token))
@@ -363,32 +363,32 @@ class ServerCsrfTokenRepositoryTest {
 }
 ```
 
-Hai bài test trên xác nhận **thao tác lưu được thực hiện trước khi tải**, token không tồn tại biểu diễn bằng publisher rỗng, và `saveToken(exchange, null)` thực sự xóa token. Với custom Redis repository, hãy bổ sung kiểm thử repository gặp lỗi kết nối (không lén đổi lỗi thành `Mono.empty()`), TTL, hai session tách biệt và hai yêu cầu cùng session chạy đồng thời.
+The two tests above verify that **the save completes before loading**, a missing token is represented by an empty publisher, and `saveToken(exchange, null)` actually deletes the token. For a custom Redis repository, add tests for connection failures (ensuring errors are not silently turned into `Mono.empty()`), TTL expiration, two isolated sessions, and two concurrent requests in the same session.
 
-Để xác nhận bảo vệ HTTP thực tế, bổ sung test `WebTestClient` ở tầng `SecurityWebFilterChain`: `POST` thiếu token trả `403`; `POST` có `csrf()` từ `spring-security-test` tiếp tục qua filter; token của phiên khác phải bị từ chối. **Kiểm thử repository thành công không tự chứng minh toàn bộ cấu hình CSRF đúng**.
+To verify real HTTP protection, add `WebTestClient` tests at the `SecurityWebFilterChain` layer: `POST` without a token returns `403`; `POST` with `csrf()` from `spring-security-test` passes through the filter; a token from another session must be rejected. **Passing repository unit tests alone does not prove the entire CSRF configuration is correct**.
 
-## 8. Bảng chẩn đoán lỗi thường gặp
+## 8. Common Error Diagnosis Table
 
-| Biểu hiện | Nguyên nhân có thể | Cách kiểm tra và sửa |
+| Symptom | Possible Cause | How to Check and Fix |
 | --- | --- | --- |
-| Client nhận token rồi POST vẫn `403` | Token sinh nhưng chưa lưu, hoặc POST đi kèm session khác | Xem pipeline có `thenReturn` sau `saveToken` hay không; kiểm tra cookie/session hai request. |
-| Chỉ request đầu tiên sau khi login lỗi | Token cũ bị thu hồi, hoặc token lazy chưa được cung cấp lại | Yêu cầu token mới sau khi phiên/xác thực thay đổi; đừng gửi token cache cũ. |
-| Repository trả token ngẫu nhiên mỗi lần `GET` | Lỗi điều kiện `loadToken` hay tạo mới không kiểm tra token cũ | Phân biệt `Mono.empty()` với token tồn tại; lưu và tái sử dụng đúng lifecycle. |
-| Có lúc lỗi khi hai tab cùng mở form | Sinh hai token cùng lúc và ghi đè token đang dùng | Kiểm thử concurrency; đồng bộ việc tạo token ở nơi lưu trữ. |
-| Ứng dụng bị nghẽn dưới tải | Gọi client Redis/JDBC sync hoặc `block()` trong pipeline | Dùng driver Reactive và operator `flatMap`/`then`; kiểm tra thread và tracing. |
-| `saveToken` chạy mà token không xuất hiện | `Mono` chưa từng được subscribe, hoặc lỗi bị tách khỏi request | Trả publisher hợp thành cho framework; tránh gọi `subscribe()` thủ công. |
-| Cookie `XSRF-TOKEN` tồn tại nhưng request vẫn `403` | Cookie không tự tạo header; token thô không khớp chiến lược XOR | Kiểm tra header trên request và cách `ServerCsrfTokenRequestHandler` nhận token. |
-| Nhiều node cho kết quả khác nhau | Token/session lưu cục bộ, hoặc repo của mỗi node khác cấu hình | Dùng session store phân tán/Reactive backend chung và thống nhất repository. |
+| Client receives token, then POST still returns `403` | Token was generated but not saved, or POST uses a different session | Check whether the pipeline has `thenReturn` after `saveToken`; inspect cookies/sessions on both requests. |
+| Only the first request after login fails | Old token was revoked, or lazy token has not been re-issued | Fetch a new token after session/auth changes; do not send a stale cached token. |
+| Repository returns a random token on every `GET` | Conditional bug in `loadToken` or generating new tokens without checking existing ones | Distinguish `Mono.empty()` from an existing token; save and reuse tokens following the lifecycle. |
+| Intermittent failures when two tabs open the form simultaneously | Two tokens generated concurrently, overwriting the active token | Test concurrency; synchronize token creation at the storage layer. |
+| Application stalls under load | Calling synchronous Redis/JDBC clients or `block()` in the pipeline | Use Reactive drivers and `flatMap`/`then` operators; inspect threads and tracing. |
+| `saveToken` is called but no token appears | `Mono` was never subscribed to, or errors were detached from the request | Return the composed publisher to the framework; avoid manual `subscribe()` calls. |
+| `XSRF-TOKEN` cookie exists but request still returns `403` | Cookie does not automatically populate header; raw token mismatches XOR strategy | Inspect request headers and how `ServerCsrfTokenRequestHandler` resolves the token. |
+| Different nodes behave inconsistently | Token/session stored locally, or nodes have mismatched repository configs | Use a shared distributed/Reactive session store and consistent repository configuration. |
 
-### Những điểm cần nhớ
+### Key Takeaways
 
-1. **`ServerCsrfTokenRepository` quản lý token kỳ vọng**, còn `CsrfWebFilter` và request handler xác minh yêu cầu HTTP.
-2. `generateToken` tạo; `saveToken` lưu hoặc xóa; `loadToken` tải. `Mono.empty()` nghĩa là chưa có token, không phải đã xác minh thành công.
-3. **Ghép pipeline** bằng `flatMap`, `switchIfEmpty`, `then` và `thenReturn` để xử lý tuần tự mà không chặn event loop.
-4. Token sử dụng trong trình duyệt phải tương thích với cookie/session và cơ chế masking của handler.
-5. Với custom repository, phải nghĩ thêm về TTL, xoay session, nhiều request đồng thời, lưu trữ an toàn và kiểm thử luồng thực tế.
+1. **`ServerCsrfTokenRepository` manages the expected token**, while `CsrfWebFilter` and the request handler verify HTTP requests.
+2. `generateToken` creates; `saveToken` stores or deletes; `loadToken` loads. `Mono.empty()` means no token exists yet, not that verification succeeded.
+3. **Compose pipelines** with `flatMap`, `switchIfEmpty`, `then`, and `thenReturn` to process sequentially without blocking the event loop.
+4. Tokens used in the browser must be compatible with cookies/sessions and the handler's masking mechanism.
+5. For custom repositories, also account for TTL, session rotation, concurrent requests, secure storage, and end-to-end flow testing.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Security — CSRF for WebFlux](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html)
 - [API — ServerCsrfTokenRepository](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/csrf/ServerCsrfTokenRepository.html)

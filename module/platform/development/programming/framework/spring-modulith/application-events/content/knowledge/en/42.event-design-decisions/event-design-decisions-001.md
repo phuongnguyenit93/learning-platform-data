@@ -1,49 +1,49 @@
-# Có nên dùng event không
+# Should You Use Events?
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events là một cách để các module phản ứng với sự kiện nghiệp vụ mà không cần gọi trực tiếp implementation của nhau. Nhưng event không tự động làm kiến trúc tốt hơn. Nó thêm cơ chế dispatch, transaction boundary, xử lý bất đồng bộ, retry, idempotency, quan sát và quản trị contract. Nếu một lời gọi trực tiếp đã diễn đạt đúng quan hệ và đáp ứng yêu cầu, thêm event có thể chỉ làm hệ thống khó hiểu hơn.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events are a way for modules to react to business occurrences without calling each other's implementations directly. However, events do not automatically make an architecture better. They add dispatch mechanisms, transaction boundaries, asynchronous processing, retries, idempotency, observability, and contract governance. If a direct call already expresses the relationship accurately and meets the requirements, adding an event may only make the system harder to understand.
 
-Câu hỏi **“Có nên dùng event không?”** cần được trả lời dựa trên bản chất của tương tác: bên gọi cần kết quả ngay hay chỉ thông báo một điều đã xảy ra; các bên có cần độc lập về thời gian triển khai và xử lý không; có bao nhiêu consumer; consistency cần mạnh tới mức nào; và đội ngũ có thể vận hành retry, duplicate, backlog cùng event contract hay không.
+The question **"Should you use events?"** should be answered based on the nature of the interaction: whether the caller needs an immediate result or is simply announcing something that has happened; whether the parties need independence in deployment and processing time; how many consumers there are; how strong the consistency requirement is; and whether the team can operate retries, duplicates, backlogs, and event contracts.
 
-Event phù hợp khi một module công bố sự thật nghiệp vụ để một hoặc nhiều module khác tự quyết định phản ứng. Lời gọi trực tiếp phù hợp khi một use case cần yêu cầu một collaborator thực hiện hành động và cần kết quả ngay để tiếp tục hoặc từ chối transaction. Chọn đúng cơ chế giúp giữ ranh giới module rõ ràng mà không tạo ra độ phức tạp không cần thiết.
+Events are appropriate when a module publishes a business fact so that one or more other modules can independently decide how to react. Direct calls are appropriate when a use case needs to ask a collaborator to perform an action and requires an immediate result to continue or reject the transaction. Choosing the right mechanism helps keep module boundaries clear without introducing unnecessary complexity.
 
-## 1. Phân biệt điều đang xảy ra: yêu cầu hay sự kiện?
+## 1. Distinguish what is happening: request or event?
 
-Trước khi chọn công nghệ, hãy xác định ý nghĩa của thông điệp.
+Before choosing a technology, identify the meaning of the message.
 
-- **Command:** yêu cầu một thành phần thực hiện hành động. Ví dụ ReserveInventory hoặc CapturePayment.
-- **Event:** thông báo một điều đã xảy ra. Ví dụ OrderConfirmed hoặc PaymentCaptured.
-- **Query:** yêu cầu dữ liệu để caller đưa ra quyết định. Ví dụ GetAvailableInventory.
+- **Command:** asks a component to perform an action. For example, ReserveInventory or CapturePayment.
+- **Event:** announces something that has happened. For example, OrderConfirmed or PaymentCaptured.
+- **Query:** requests data so the caller can make a decision. For example, GetAvailableInventory.
 
-Command thường có một owner chịu trách nhiệm thực hiện và trả kết quả. Event mô tả một fact đã xảy ra; zero, one hoặc nhiều consumer có thể quan tâm. Query thường cần câu trả lời trong luồng hiện tại.
+A command typically has one owner responsible for executing it and returning a result. An event describes a fact that has already occurred; zero, one, or many consumers may be interested. A query usually requires an answer within the current flow.
 
-Không đặt tên command như event chỉ để dùng publisher. ReserveInventoryRequested có thể là command nếu người nhận được yêu cầu giữ hàng. InventoryReserved là event nếu việc giữ hàng đã hoàn tất. Nếu consumer nhận một event nhưng thực tế phải quyết định có thực hiện hành động hay không, hãy làm rõ đó là command hay fact.
+Do not name a command as an event just to use a publisher. ReserveInventoryRequested may be a command if the recipient is being asked to reserve inventory. InventoryReserved is an event if the inventory reservation has completed. If a consumer receives an event but actually has to decide whether to perform an action, clarify whether it is a command or a fact.
 
-## 2. Ba lựa chọn giao tiếp phổ biến
+## 2. Three common communication options
 
-Trong Spring Modulith, có thể lựa chọn lời gọi trực tiếp qua public API, application event trong cùng application context hoặc integration event qua broker.
+In Spring Modulith, you can choose between direct calls through a public API, application events within the same application context, or integration events through a broker.
 
-| Cách giao tiếp | Ý nghĩa | Khi phù hợp |
+| Communication approach | Meaning | When appropriate |
 |---|---|---|
-| Direct call | Caller gọi public API và nhận kết quả | Cần kết quả ngay, quan hệ phụ thuộc rõ |
-| In-process application event | Producer công bố fact cho listener trong ứng dụng | Nhiều phản ứng độc lập, không muốn caller biết consumer |
-| Broker/integration event | Công bố contract cho service hoặc hệ thống độc lập | Cần tách triển khai, transport hoặc xử lý ngoài ứng dụng |
+| Direct call | Caller invokes a public API and receives a result | Immediate result needed, clear dependency relationship |
+| In-process application event | Producer publishes a fact for listeners in the application | Multiple independent reactions, caller should not know consumers |
+| Broker/integration event | Publishes a contract for independent services or systems | Need decoupled deployment, transport, or external processing |
 
-Không coi ba cách này là các cấp độ trưởng thành bắt buộc. Một ứng dụng có thể dùng direct call cho use case cần phản hồi tức thì, application event cho các phản ứng nội bộ và broker cho tích hợp bên ngoài. Điều quan trọng là mỗi boundary dùng cơ chế có semantics phù hợp.
+Do not treat these three approaches as mandatory maturity levels. An application can use direct calls for use cases requiring immediate feedback, application events for internal reactions, and a broker for external integration. What matters is that each boundary uses a mechanism with the right semantics.
 
-## 3. Khi nào nên dùng lời gọi trực tiếp?
+## 3. When should you use direct calls?
 
-Direct call thường là lựa chọn rõ ràng khi caller cần kết quả để quyết định bước tiếp theo. Ví dụ, Checkout cần xác nhận hạn mức tín dụng trước khi chấp nhận đơn. Nếu kết quả từ Credit module quyết định ngay use case thành công hay thất bại, gọi public API có thể dễ hiểu hơn việc phát event rồi chờ một phản hồi qua một quy trình khác.
+A direct call is usually the clearest choice when the caller needs the result to decide the next step. For example, Checkout needs to verify a credit limit before accepting an order. If the result from the Credit module immediately determines whether the use case succeeds or fails, calling a public API can be easier to understand than emitting an event and waiting for a response through a separate flow.
 
-Nên ưu tiên direct call khi:
+Prefer a direct call when:
 
-- Caller cần kết quả đồng bộ để tiếp tục hoặc dừng use case.
-- Có một collaborator rõ ràng chịu trách nhiệm xử lý.
-- Hành động là một phần của cùng quy trình nghiệp vụ và cần phản hồi ngay.
-- Việc tách xử lý sang thời điểm khác không tạo giá trị.
-- Số consumer và ownership đã rõ.
-- Consistency yêu cầu caller quan sát được kết quả trước khi hoàn tất.
+- The caller needs a synchronous result to continue or stop the use case.
+- There is a clear collaborator responsible for handling it.
+- The action is part of the same business process and needs immediate feedback.
+- Decoupling the processing to a different time adds no value.
+- The number of consumers and ownership are already clear.
+- Consistency requires the caller to observe the result before completing.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Service
@@ -68,49 +68,49 @@ class CheckoutService {
 }
 ~~~
 
-Ví dụ này minh họa một lời gọi qua abstraction/public API. Nếu hai module nằm trong cùng ứng dụng Spring Modulith, dependency cần tuân thủ module API và hướng dependency được kiến trúc cho phép. Direct call không đồng nghĩa được truy cập repository hoặc package nội bộ của module khác.
+This example illustrates a call through an abstraction/public API. If two modules reside in the same Spring Modulith application, the dependency must adhere to the module API and the dependency direction permitted by the architecture. A direct call does not mean accessing another module's repository or internal packages.
 
-## 4. Khi nào nên dùng event?
+## 4. When should you use events?
 
-Event phù hợp khi producer đã hoàn thành một sự kiện và không cần biết mọi consumer sẽ làm gì với nó. Ví dụ Order được xác nhận; Inventory có thể giữ hàng, Notification gửi thông báo và Analytics cập nhật projection. Producer không cần gọi lần lượt từng implementation để hoàn tất trách nhiệm của module Order.
+Events are appropriate when the producer has completed an occurrence and does not need to know everything consumers will do with it. For example, an Order is confirmed; Inventory can reserve stock, Notification can send a notification, and Analytics can update a projection. The producer does not need to invoke each implementation sequentially to fulfill the Order module's responsibility.
 
-Dấu hiệu event mang lại giá trị:
+Signs that an event brings value:
 
-- Một sự kiện có nhiều consumer độc lập.
-- Consumer có thể được thêm hoặc thay đổi mà producer không cần biết implementation.
-- Producer chỉ cần công bố fact đã xảy ra.
-- Một số phản ứng có thể diễn ra sau khi transaction nguồn commit.
-- Consumer có thể xử lý ở thời điểm khác và chấp nhận eventual consistency.
-- Các module có ownership riêng và giao tiếp qua contract công khai.
-- Việc tách thời gian xử lý giúp giảm latency hoặc cô lập lỗi.
+- One event has multiple independent consumers.
+- Consumers can be added or changed without the producer knowing the implementations.
+- The producer only needs to publish the fact that has occurred.
+- Some reactions can take place after the source transaction commits.
+- Consumers can process at a different time and accept eventual consistency.
+- Modules have separate ownership and communicate through a public contract.
+- Decoupling processing time helps reduce latency or isolate failures.
 
-Ví dụ, sau khi Order được xác nhận, việc gửi email xác nhận không nhất thiết phải nằm trong request của khách hàng. Notification module có thể xử lý sau commit. Producer không cần phụ thuộc vào mail provider hoặc logic template.
+For example, after an Order is confirmed, sending the confirmation email does not necessarily have to happen inside the customer's request. The Notification module can process it after commit. The producer does not need to depend on the mail provider or template logic.
 
-Event có giá trị khi nó thể hiện một fact có ý nghĩa nghiệp vụ. Không phát event chỉ vì muốn thay một method call bằng một cơ chế gián tiếp.
+An event has value when it represents a fact with business meaning. Do not emit an event merely to replace a method call with an indirect mechanism.
 
-## 5. Cây quyết định nhanh
+## 5. Quick decision tree
 
-Có thể dùng các câu hỏi sau để chọn cơ chế:
+You can use the following questions to choose a mechanism:
 
 ~~~mermaid
 flowchart TD
-    A["Caller cần kết quả ngay để quyết định?"] -->|Có| B["Dùng direct call/public API"]
-    A -->|Không| C["Thông điệp mô tả fact đã xảy ra?"]
-    C -->|Không| D["Đây là command hoặc query; dùng API/command flow phù hợp"]
-    C -->|Có| E["Có consumer độc lập hoặc nhiều phản ứng?"]
-    E -->|Không| F["Cân nhắc direct call đơn giản hơn"]
-    E -->|Có| G["Các consumer chấp nhận xử lý trễ/eventual consistency?"]
-    G -->|Có| H["Dùng event; xác định durability và retry"]
-    G -->|Không| I["Giữ orchestration đồng bộ hoặc thiết kế workflow có kết quả rõ"]
+    A["Does the caller need an immediate result to decide?"] -->|Yes| B["Use direct call/public API"]
+    A -->|No| C["Does the message describe a fact that already happened?"]
+    C -->|No| D["This is a command or query; use an appropriate API/command flow"]
+    C -->|Yes| E["Are there independent consumers or multiple reactions?"]
+    E -->|No| F["Consider a simpler direct call"]
+    E -->|Yes| G["Can consumers accept delayed processing/eventual consistency?"]
+    G -->|Yes| H["Use events; define durability and retries"]
+    G -->|No| I["Keep synchronous orchestration or design a workflow with explicit outcomes"]
 ~~~
 
-Cây quyết định là hướng dẫn ban đầu, không phải luật cứng. Một event có thể được dùng ngay cả khi chỉ có một consumer nếu nó thể hiện boundary nghiệp vụ quan trọng và consumer cần độc lập. Ngược lại, nhiều consumer không tự động có nghĩa phải dùng broker; application event nội bộ có thể đủ.
+The decision tree is an initial guide, not a rigid rule. An event can be used even when there is only one consumer if it represents an important business boundary and the consumer needs independence. Conversely, multiple consumers do not automatically mean you must use a broker; internal application events may be sufficient.
 
-## 6. Event giúp giảm coupling ở đâu?
+## 6. Where do events reduce coupling?
 
-Với direct call, caller thường biết API của collaborator và có thể phụ thuộc vào thời điểm phản hồi, exception hoặc availability của nó. Khi dùng event, producer chỉ cần biết contract event và cơ chế publish. Consumer tự đăng ký quan tâm và sở hữu hành động tiếp theo.
+With a direct call, the caller typically knows the collaborator's API and may depend on its response time, exceptions, or availability. When using events, the producer only needs to know the event contract and the publishing mechanism. Consumers subscribe on their own and own the subsequent actions.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart LR
@@ -127,30 +127,30 @@ flowchart LR
     end
 ~~~
 
-Trong mô hình event, Order không cần import hoặc gọi từng listener. Tuy nhiên, coupling vẫn tồn tại ở contract: consumer cần hiểu event type, schema, semantics và version. Nếu producer đổi ý nghĩa event, consumer có thể bị ảnh hưởng dù không có compile-time dependency.
+In the event model, Order does not need to import or call each listener. However, coupling still exists at the contract level: consumers must understand the event type, schema, semantics, and version. If the producer changes the meaning of the event, consumers can be affected even without a compile-time dependency.
 
-Event giảm coupling implementation và ownership khi contract được thiết kế tốt. Nó không xóa coupling dữ liệu, ngữ nghĩa, thời gian hoặc vận hành.
+Events reduce implementation and ownership coupling when the contract is well designed. They do not eliminate data, semantic, temporal, or operational coupling.
 
-## 7. Event có thực sự cần bất đồng bộ không?
+## 7. Do events actually need to be asynchronous?
 
-Không. Application event trong Spring không mặc định luôn bất đồng bộ. Với event multicaster mặc định, listener thông thường thường chạy đồng bộ trong luồng publish. Cấu hình executor hoặc annotation listener có thể thay đổi hành vi.
+No. Application events in Spring are not always asynchronous by default. With the default event multicaster, standard listeners usually run synchronously on the publishing thread. Configuring an executor or listener annotation can change this behavior.
 
-Phân biệt:
+Distinguish between:
 
-- **Event-driven:** giao tiếp được kích hoạt bởi một event.
-- **Asynchronous:** producer không chờ listener hoàn tất trong cùng call stack.
-- **Durable messaging:** message hoặc publication được lưu bền vững để phục hồi sau lỗi.
-- **Distributed messaging:** event được truyền qua boundary process/network.
+- **Event-driven:** communication is triggered by an event.
+- **Asynchronous:** the producer does not wait for the listener to finish within the same call stack.
+- **Durable messaging:** messages or publications are persisted durably to recover from failures.
+- **Distributed messaging:** events are transmitted across process/network boundaries.
 
-Một event có thể được xử lý đồng bộ trong cùng process. Một message broker có thể được dùng theo cách consumer xử lý gần như tức thì nhưng vẫn độc lập process. Không suy luận durability chỉ từ việc listener chạy async.
+An event can be processed synchronously within the same process. A message broker can be used such that consumers process nearly instantaneously while remaining process-independent. Do not infer durability solely from the fact that a listener runs asynchronously.
 
-Chọn async khi consumer không cần kết quả trong request và hệ thống chấp nhận độ trễ. Nếu caller phải biết giữ hàng thành công trước khi xác nhận đơn, không thể đơn giản chuyển thao tác giữ hàng thành event async rồi coi đơn đã hoàn tất mà không có workflow hoặc trạng thái trung gian phù hợp.
+Choose async when the consumer does not need a result within the request and the system tolerates latency. If the caller must know that inventory reservation succeeded before confirming the order, you cannot simply turn inventory reservation into an async event and treat the order as completed without an appropriate workflow or intermediate state.
 
-## 8. Khi nào event trong cùng Spring Modulith là đủ?
+## 8. When are events within the same Spring Modulith sufficient?
 
-Nếu producer và consumer là các application module trong cùng một ứng dụng, application event nội bộ có thể là lựa chọn phù hợp. Producer công bố event qua Spring event publisher; listener thuộc module nhận phản ứng qua contract.
+If the producer and consumer are application modules within the same application, internal application events can be a suitable choice. The producer publishes the event via the Spring event publisher; listeners in receiving modules react via the contract.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record OrderConfirmed(
@@ -197,183 +197,183 @@ class InventoryOrderListener {
 }
 ~~~
 
-Ví dụ rút gọn minh họa public event contract và listener ở module nhận. Trong ứng dụng thực tế, cần dùng Clock được quản lý, DTO phù hợp và cấu hình transaction/listener theo phiên bản Spring Modulith đang dùng. @ApplicationModuleListener có semantics riêng về async và transactional event listener; kiểm tra cấu hình thực tế trước khi giả định thời điểm xử lý.
+This condensed example illustrates a public event contract and a listener in the receiving module. In a real application, you should use a managed Clock, appropriate DTOs, and transaction/listener configuration matching the Spring Modulith version in use. `@ApplicationModuleListener` has specific semantics regarding async and transactional event listeners; verify the actual configuration before assuming execution timing.
 
-Nếu chỉ có một consumer, không có yêu cầu tách thời gian và lời gọi trực tiếp dễ hiểu hơn, public API có thể là lựa chọn đơn giản. Nếu event diễn đạt fact quan trọng và module khác cần phản ứng độc lập, application event giúp giữ ownership tốt hơn.
+If there is only one consumer, no requirement to decouple timing, and a direct call is easier to understand, a public API can be the simpler choice. If the event expresses an important fact and another module needs to react independently, application events help preserve cleaner ownership.
 
-## 9. Khi nào cần broker hoặc integration event?
+## 9. When do you need a broker or integration event?
 
-Không cần đưa mọi application event qua broker. Broker có ý nghĩa khi cần giao tiếp qua process/network boundary, consumer triển khai độc lập, lưu trữ message theo semantics transport, hoặc tích hợp với hệ thống bên ngoài.
+Not every application event needs to go through a broker. A broker makes sense when communicating across process/network boundaries, when consumers deploy independently, when buffering messages with transport semantics, or when integrating with external systems.
 
-Cân nhắc broker khi:
+Consider a broker when:
 
-- Producer và consumer có vòng đời triển khai riêng.
-- Consumer không nằm trong cùng application context.
-- Cần buffer khi consumer tạm thời không hoạt động.
-- Cần partitioning, consumer group, replay hoặc throughput theo transport.
-- Có nhiều hệ thống cần nhận contract tích hợp.
-- Cần cô lập availability giữa các service.
+- Producer and consumer have separate deployment lifecycles.
+- Consumers do not live in the same application context.
+- Buffering is needed when consumers are temporarily unavailable.
+- Partitioning, consumer groups, replay, or transport-level throughput are needed.
+- Multiple systems need to receive an integration contract.
+- Availability isolation between services is required.
 
-Khi dùng broker, phải quản lý thêm schema compatibility, authentication/authorization, network, retry, redelivery, ordering, DLQ, observability và vận hành cluster. Không dùng broker chỉ để tạo cảm giác microservice-ready nếu các module vẫn cùng deploy và application event đáp ứng yêu cầu.
+When using a broker, you must also manage schema compatibility, authentication/authorization, networking, retries, redelivery, ordering, DLQ, observability, and cluster operations. Do not introduce a broker just to feel "microservice-ready" if modules are still deployed together and application events meet the requirements.
 
-## 10. Khi nào không nên dùng event?
+## 10. When should you not use events?
 
-Event thường là lựa chọn không phù hợp trong các trường hợp sau:
+Events are usually an unsuitable choice in the following cases:
 
-- Caller cần câu trả lời ngay và không có workflow bất đồng bộ được thiết kế.
-- Tương tác chỉ là một bước nội bộ đơn giản, một collaborator duy nhất và không có nhu cầu tách.
-- Consumer phải được gọi theo thứ tự chặt chẽ để tạo một kết quả duy nhất, nhưng event flow không có orchestration rõ.
-- Hệ thống không thể chấp nhận eventual consistency hoặc trạng thái trung gian.
-- Event chỉ che giấu một command/query mà không mang ý nghĩa fact.
-- Không có khả năng vận hành retry, duplicate, backlog hoặc message failure.
-- Payload và schema chưa ổn định, consumer không có chiến lược versioning.
-- Team chưa có cách quan sát event end-to-end và xác định owner khi xử lý thất bại.
+- The caller needs an immediate answer and there is no designed asynchronous workflow.
+- The interaction is just a simple internal step with a single collaborator and no need for decoupling.
+- Consumers must be invoked in a strict order to produce a single outcome, yet the event flow lacks clear orchestration.
+- The system cannot accept eventual consistency or intermediate states.
+- The event merely disguises a command/query without carrying the meaning of a fact.
+- There is no capability to operate retries, duplicates, backlogs, or message failures.
+- Payloads and schemas are unstable, and consumers lack a versioning strategy.
+- The team cannot observe events end-to-end or identify an owner when processing fails.
 
-Đặc biệt, không dùng event để tránh thiết kế API. Một OrderService phát CheckCustomerCredit rồi chờ một listener nào đó cập nhật kết quả có thể làm flow khó theo dõi hơn direct call. Nếu thực sự cần workflow async, hãy mô hình hóa trạng thái, correlation, timeout, compensation và kết quả rõ ràng.
+In particular, do not use events to avoid designing an API. An OrderService emitting CheckCustomerCredit and waiting for some listener to update a result can make the flow harder to trace than a direct call. If an async workflow is genuinely needed, model states, correlation, timeouts, compensation, and outcomes explicitly.
 
-## 11. Tránh event cho query cần kết quả tức thì
+## 11. Avoid events for queries needing immediate results
 
-Query cần một câu trả lời tại thời điểm gọi. Nếu Checkout cần giá hiện tại hoặc hạn mức tín dụng để quyết định có chấp nhận request, query API thường rõ ràng hơn việc phát event CreditLimitRequested và chờ CreditLimitChecked.
+A query needs an answer at the time of the call. If Checkout needs the current price or credit limit to decide whether to accept a request, a query API is usually clearer than publishing a CreditLimitRequested event and waiting for CreditLimitChecked.
 
-Một query có thể được cache hoặc tối ưu riêng. Nếu chuyển query thành event, cần correlation ID, reply event, timeout, reply routing, trạng thái pending và xử lý late reply. Đó là một request/reply messaging pattern, không phải event notification đơn giản.
+A query can be cached or optimized independently. Turning a query into an event requires correlation IDs, reply events, timeouts, reply routing, pending states, and late-reply handling. That is a request/reply messaging pattern, not a simple event notification.
 
-Dùng request/reply qua broker khi có lý do kiến trúc rõ ràng như boundary network, protocol hoặc khả năng chịu lỗi. Nếu chỉ cần gọi một module trong cùng ứng dụng, public API đồng bộ thường dễ hiểu và dễ kiểm thử hơn.
+Use request/reply over a broker when there is a clear architectural reason such as network boundaries, protocols, or fault tolerance. If you only need to call a module within the same application, a synchronous public API is usually easier to understand and test.
 
-## 12. Tránh event để điều phối chuỗi hành động đồng bộ
+## 12. Avoid events to orchestrate a synchronous chain of actions
 
-Giả sử quy trình xác nhận đơn phải kiểm tra tồn kho, giữ hàng, tính phí và xác nhận thanh toán trước khi trả kết quả. Nếu mọi bước được phát thành event và mỗi listener phát event tiếp theo, caller khó biết quy trình đã hoàn tất hay đang ở trạng thái nào.
+Suppose an order confirmation process must check inventory, reserve stock, charge payment, and confirm payment before returning a result. If every step is emitted as an event and each listener emits the next event, the caller struggles to know whether the process has finished or what state it is in.
 
-Với quy trình có thứ tự và kết quả cần được tổng hợp, cân nhắc:
+For a process with ordering and an aggregated outcome, consider:
 
-- Application service điều phối qua public API.
-- Process manager hoặc saga có state rõ ràng nếu quy trình kéo dài và bất đồng bộ.
-- Command cho yêu cầu thực hiện hành động.
-- Event cho fact sau khi mỗi bước hoàn tất.
-- Timeout, retry và compensation được mô hình hóa rõ.
+- An application service orchestrating via public APIs.
+- A process manager or saga with explicit state if the process is long-running and asynchronous.
+- Commands for requests to perform actions.
+- Events for facts after each step completes.
+- Explicitly modeled timeouts, retries, and compensation.
 
-Không dùng một event chain vô danh để thay orchestration. Event có thể là tín hiệu giữa các bước, nhưng vẫn cần một thành phần chịu trách nhiệm tiến trình tổng thể khi nghiệp vụ yêu cầu.
+Do not use an anonymous event chain to replace orchestration. Events can serve as signals between steps, but a component is still needed to take responsibility for overall progress when the business requires it.
 
-## 13. Transaction và độ tin cậy: event không tự bảo đảm giao nhận
+## 13. Transactions and reliability: events do not guarantee delivery by themselves
 
-Publish application event không tự động bảo đảm message sẽ được xử lý đúng một lần hoặc tồn tại sau khi process chết. Độ tin cậy phụ thuộc listener type, transaction phase, persistence registry, outbox hoặc broker adapter.
+Publishing an application event does not automatically guarantee that the message will be processed exactly once or survive a process crash. Reliability depends on listener type, transaction phase, persistence registry, outbox, or broker adapter.
 
-Cần trả lời:
+You need to answer:
 
-- Event được publish trong transaction nào?
-- Listener chạy trước hay sau commit?
-- Nếu transaction rollback thì điều gì xảy ra?
-- Nếu listener thất bại sau source commit, ai retry?
-- Publication state được lưu bền vững ở đâu?
-- Consumer có thể nhận duplicate không?
-- Business effect và inbox/dedup marker có commit nguyên tử không?
-- Nếu external API timeout không rõ kết quả thì làm sao reconcile?
+- Which transaction is the event published in?
+- Does the listener run before or after commit?
+- What happens if the transaction rolls back?
+- If the listener fails after the source commits, who retries it?
+- Where is the publication state persisted durably?
+- Can consumers receive duplicates?
+- Do the business effect and the inbox/dedup marker commit atomically?
+- If an external API times out with an unknown outcome, how do you reconcile?
 
-Với Spring Modulith, Event Publication Registry theo dõi publication tới transactional listeners và có thể hỗ trợ phát hiện/phục hồi publication chưa hoàn tất theo cấu hình. Nó không phải một distributed transaction bao trùm mọi consumer hoặc external system. Với external messaging, có thể cần transactional outbox và consumer idempotency.
+With Spring Modulith, the Event Publication Registry tracks publications to transactional listeners and can support detecting and recovering incomplete publications according to configuration. It is not a distributed transaction spanning every consumer or external system. For external messaging, a transactional outbox and consumer idempotency may be required.
 
-Không hứa exactly-once chỉ vì dùng event hoặc broker. Thiết kế thực tế thường cần at-least-once delivery kết hợp idempotent consumer.
+Do not promise exactly-once solely because you use events or a broker. Practical designs typically require at-least-once delivery combined with idempotent consumers.
 
-## 14. Event và eventual consistency
+## 14. Events and eventual consistency
 
-Khi consumer xử lý sau khi producer commit, hai module có thể tạm thời nhìn thấy trạng thái khác nhau. Ví dụ Order đã CONFIRMED nhưng Inventory chưa ghi reservation. Đây là eventual consistency.
+When consumers process after the producer commits, two modules may temporarily observe different states. For example, Order is already CONFIRMED while Inventory has not yet recorded the reservation. This is eventual consistency.
 
-Event phù hợp khi nghiệp vụ chấp nhận khoảng thời gian đó và hệ thống có trạng thái minh bạch. UI hoặc API có thể trả CONFIRMATION_PENDING hoặc PROCESSING trong khi consumer hoàn tất. Nếu nghiệp vụ yêu cầu không bao giờ có đơn CONFIRMED khi chưa giữ được hàng, cần điều chỉnh state model hoặc dùng orchestration đồng bộ.
+Events fit when the business tolerates that window and the system exposes transparent states. The UI or API can return CONFIRMATION_PENDING or PROCESSING while consumers finish. If the business requires that an order can never be CONFIRMED without stock reserved, adjust the state model or use synchronous orchestration.
 
-Đánh giá eventual consistency theo:
+Evaluate eventual consistency by:
 
-- Độ trễ tối đa có thể chấp nhận.
-- Hành vi UI/API trong thời gian pending.
-- Điều kiện chuyển trạng thái thành công/thất bại.
-- Retry và thời hạn hoàn tất.
-- Compensation nếu bước sau không thành công.
-- Cách đối soát khi event bị kẹt hoặc consumer dừng.
+- Maximum acceptable latency.
+- UI/API behavior during the pending window.
+- Success/failure state transition conditions.
+- Retries and completion deadlines.
+- Compensation if a subsequent step fails.
+- Reconciliation procedures when events are stuck or consumers stop.
 
-Đừng chỉ nói eventual consistency sẽ tự hội tụ. Hãy mô tả thời gian, trạng thái trung gian và quy trình khi không hội tụ.
+Do not merely say eventual consistency will converge on its own. Describe the timing, intermediate states, and procedures when it fails to converge.
 
-## 15. Event contract và ownership
+## 15. Event contracts and ownership
 
-Một event công khai là contract. Module phát event chịu trách nhiệm ý nghĩa và schema; consumer chịu trách nhiệm phản ứng theo phần contract mà nó sử dụng.
+A public event is a contract. The module emitting the event is responsible for its meaning and schema; consumers are responsible for reacting based on the parts of the contract they use.
 
-Contract nên xác định:
+The contract should define:
 
-- Event type và ý nghĩa nghiệp vụ.
-- eventId, occurredAt và correlation metadata.
-- Field bắt buộc, optional, nullable và đơn vị.
-- Schema version và quy tắc thay đổi tương thích.
-- Consumer được phép bỏ qua field/enum nào.
-- Payload chứa snapshot hay reference.
-- Retention và dữ liệu nhạy cảm.
-- Owner producer và danh sách consumer.
+- Event type and business meaning.
+- eventId, occurredAt, and correlation metadata.
+- Required, optional, and nullable fields, along with units.
+- Schema version and backward-compatibility change rules.
+- Which fields/enums consumers are expected to ignore.
+- Whether the payload carries a snapshot or a reference.
+- Retention and sensitive data handling.
+- Producer owner and list of consumers.
 
-Không công bố toàn bộ entity hoặc database row như integration event. Tạo DTO dành riêng cho contract. Domain event nội bộ có thể chi tiết hơn, nhưng không nên làm consumer phụ thuộc cấu trúc persistence của producer.
+Do not publish entire entities or database rows as integration events. Create DTOs dedicated to the contract. Internal domain events can be more detailed, but they should not couple consumers to the producer's persistence structure.
 
-## 16. Event fan-out và chi phí consumer
+## 16. Event fan-out and consumer cost
 
-Một event có nhiều consumer giúp producer không phải biết từng consumer. Tuy nhiên, fan-out làm tăng số lượng tác vụ, điểm lỗi và tác động khi schema thay đổi.
+One event having multiple consumers keeps the producer from having to know each consumer. However, fan-out increases the number of tasks, failure points, and the blast radius of schema changes.
 
-Ví dụ OrderConfirmed được Inventory, Notification, Analytics và FraudDetection xử lý. Nếu một consumer bị lỗi, producer vẫn có thể hoàn thành use case; nhưng đội vận hành cần biết consumer nào chưa hoàn tất.
+For example, OrderConfirmed is handled by Inventory, Notification, Analytics, and FraudDetection. If one consumer fails, the producer can still complete its use case; however, the operations team needs to know which consumer has not finished.
 
-Trước khi chọn fan-out, xác định:
+Before choosing fan-out, determine:
 
-- Consumer nào thực sự cần event.
-- Consumer nào là critical path và consumer nào best-effort.
-- Một consumer lỗi có ảnh hưởng consumer khác không.
-- Mỗi consumer có retry và idempotency riêng không.
-- Ai sở hữu alert và backlog.
-- Consumer mới có thể được thêm mà không làm thay đổi semantics producer không.
+- Which consumers genuinely need the event.
+- Which consumers are on the critical path and which are best-effort.
+- Whether one consumer failing affects other consumers.
+- Whether each consumer has its own retry and idempotency handling.
+- Who owns alerts and backlogs.
+- Whether a new consumer can be added without altering producer semantics.
 
-Không thêm listener chỉ để ghi log hoặc gửi một metric nếu instrumentation trực tiếp là đủ. Event fan-out có chi phí vận hành; chỉ tạo consumer khi có trách nhiệm nghiệp vụ hoặc dữ liệu riêng.
+Do not add a listener just to write a log or emit a metric if direct instrumentation suffices. Event fan-out carries operational cost; only create a consumer when it has distinct business or data responsibilities.
 
-## 17. Kiểm tra khả năng quan sát trước khi chọn event
+## 17. Check observability before choosing events
 
-Event làm luồng thực thi gián tiếp hơn. Nếu không có metadata và telemetry, việc tìm nguyên nhân có thể khó hơn direct call.
+Events make execution flows more indirect. Without metadata and telemetry, root-cause analysis can be harder than with direct calls.
 
-Một thiết kế event cần tối thiểu:
+An event design needs at minimum:
 
-- eventId duy nhất và ổn định qua retry.
-- correlationId liên kết business flow.
-- causationId nếu cần biết event/command nào gây ra event hiện tại.
-- Log structured ở producer và consumer.
-- Metrics theo eventType, consumer và outcome.
-- Trace context qua các boundary được hỗ trợ.
-- Dashboard cho publication incomplete, outbox backlog, queue/lag, retry và DLQ.
-- Owner và runbook khi consumer không tiến triển.
+- A unique eventId that remains stable across retries.
+- A correlationId linking the business flow.
+- A causationId if you need to know which event/command caused the current event.
+- Structured logs at both producer and consumer.
+- Metrics by eventType, consumer, and outcome.
+- Trace context across supported boundaries.
+- Dashboards for incomplete publications, outbox backlog, queue/lag, retries, and DLQ.
+- An owner and runbook when consumers stop making progress.
 
-Không dùng eventId hoặc customerId làm metric label có cardinality cao. Tránh ghi payload nhạy cảm vào log. Nếu team chưa thể theo dõi event end-to-end, hãy cân nhắc giữ tương tác đồng bộ đơn giản cho tới khi năng lực vận hành được bổ sung.
+Do not use eventId or customerId as high-cardinality metric labels. Avoid logging sensitive payloads. If the team cannot yet trace events end-to-end, consider keeping interactions simple and synchronous until operational capabilities are in place.
 
-## 18. So sánh chi phí và trade-off
+## 18. Cost and trade-off comparison
 
-| Tiêu chí | Direct call | In-process event | Broker event |
+| Criterion | Direct call | In-process event | Broker event |
 |---|---|---|---|
-| Kết quả ngay | Có | Không mặc định; tùy listener | Thường không |
-| Coupling implementation | Rõ và trực tiếp | Thấp hơn giữa producer/consumer | Thấp hơn qua process boundary |
-| Thứ tự xử lý | Dễ biểu đạt trong call flow | Phụ thuộc listener và executor | Phụ thuộc transport/topology |
-| Eventual consistency | Không bắt buộc | Có nếu xử lý sau commit/async | Thường có |
-| Durability | Theo transaction/call | Cần registry/persistence phù hợp | Theo broker và producer design |
-| Retry/duplicate | Caller tự quản lý lỗi call | Cần listener/registry policy | Cần broker/consumer policy |
-| Observability | Stack trace thường trực tiếp | Cần correlation/tracing | Cần tracing xuyên service |
-| Vận hành | Thường đơn giản hơn | Thêm lifecycle listener | Thêm broker và topology |
-| Fan-out | Caller biết từng collaborator | Tự nhiên trong application context | Tự nhiên qua subscriptions |
-| Schema evolution | Compile-time có thể giúp | Cần lưu ý event persisted/replay | Cần contract/versioning rõ |
+| Immediate result | Yes | Not by default; depends on listener | Usually no |
+| Implementation coupling | Explicit and direct | Lower between producer/consumer | Lower across process boundaries |
+| Processing order | Easy to express in call flow | Depends on listener and executor | Depends on transport/topology |
+| Eventual consistency | Not required | Yes if handled post-commit/async | Usually yes |
+| Durability | Follows transaction/call | Requires appropriate registry/persistence | Depends on broker and producer design |
+| Retry/duplicate | Caller manages call failures | Requires listener/registry policy | Requires broker/consumer policy |
+| Observability | Stack trace is usually direct | Requires correlation/tracing | Requires cross-service tracing |
+| Operations | Usually simpler | Adds listener lifecycle | Adds broker and topology |
+| Fan-out | Caller knows each collaborator | Natural within application context | Natural via subscriptions |
+| Schema evolution | Compile-time checks can help | Must consider persisted events/replay | Requires explicit contract/versioning |
 
-Không có lựa chọn tốt nhất cho mọi tiêu chí. Chọn theo yêu cầu nghiệp vụ và khả năng vận hành, không theo xu hướng kiến trúc.
+No single option wins across all criteria. Choose based on business requirements and operational capability, not architectural trends.
 
-## 19. Ví dụ quyết định: xác nhận đơn hàng
+## 19. Decision example: order confirmation
 
-Giả sử khi khách hàng đặt hàng, hệ thống cần:
+Suppose when a customer places an order, the system needs to:
 
-1. Kiểm tra dữ liệu và giá.
-2. Xác nhận đơn.
-3. Giữ tồn kho.
-4. Gửi email xác nhận.
-5. Cập nhật analytics.
+1. Validate data and pricing.
+2. Confirm the order.
+3. Reserve inventory.
+4. Send a confirmation email.
+5. Update analytics.
 
-Không nhất thiết mọi bước dùng cùng một cơ chế.
+Not every step has to use the same mechanism.
 
-- Kiểm tra dữ liệu và giá cần kết quả ngay: gọi service/public API.
-- Giữ tồn kho nếu là điều kiện bắt buộc trước khi xác nhận: dùng orchestration có kết quả rõ, có thể direct call hoặc saga tùy thời gian và boundary.
-- Gửi email sau khi đơn được xác nhận: event phù hợp vì không cần chặn response.
-- Cập nhật analytics: event phù hợp vì consumer độc lập và có thể xử lý trễ.
-- Nếu gửi event tới hệ thống ngoài: dùng integration contract và cơ chế giao nhận bền vững phù hợp.
+- Validating data and pricing needs an immediate result: call a service/public API.
+- Reserving inventory, if mandatory before confirming: use orchestration with an explicit result—either a direct call or a saga depending on timing and boundaries.
+- Sending an email after the order is confirmed: events fit well because there is no need to block the response.
+- Updating analytics: events fit well because the consumer is independent and can process with a delay.
+- If sending events to an external system: use an integration contract and an appropriate durable delivery mechanism.
 
 ~~~mermaid
 flowchart TD
@@ -385,45 +385,45 @@ flowchart TD
     E --> G["Analytics consumer"]
 ~~~
 
-Sơ đồ minh họa việc chọn nhiều cơ chế trong một use case. Event không phải lựa chọn duy nhất cho toàn bộ luồng. Nếu giữ hàng là bất đồng bộ, state machine cần thể hiện đơn đang chờ reservation và cách xử lý thất bại.
+The diagram illustrates choosing multiple mechanisms within a single use case. Events are not the only option for the entire flow. If inventory reservation is asynchronous, the state machine must represent the order waiting for reservation and how failures are handled.
 
-## 20. Những anti-pattern cần tránh
+## 20. Anti-patterns to avoid
 
-- **Event cho mọi method call:** làm flow gián tiếp mà không giảm coupling có ý nghĩa.
-- **Event giả dạng command:** tên là fact nhưng consumer thực hiện yêu cầu chưa được xác nhận.
-- **Request/reply không cần thiết:** dùng event để lấy câu trả lời tức thì trong cùng process.
-- **Event chain không owner:** không có process manager chịu trách nhiệm tiến trình.
-- **God event:** một payload chứa nhiều field và nhiều mục đích cho mọi consumer.
-- **Hidden synchronous dependency:** producer tưởng không phụ thuộc consumer nhưng listener đồng bộ vẫn làm request chậm hoặc fail.
-- **Fire-and-forget không quan sát:** không có retry, registry, outbox hoặc alert.
-- **Không idempotency:** retry/redelivery tạo tác dụng phụ trùng.
-- **Shared entity event:** consumer phụ thuộc entity persistence của producer.
-- **Premature broker:** thêm broker và topology khi in-process event đủ đáp ứng.
+- **Events for every method call:** makes the flow indirect without meaningfully reducing coupling.
+- **Event disguised as a command:** named like a fact, yet the consumer executes an unconfirmed request.
+- **Unnecessary request/reply:** using events to obtain an immediate answer within the same process.
+- **Ownerless event chain:** no process manager responsible for overall progress.
+- **God event:** a single payload packed with many fields serving many purposes for every consumer.
+- **Hidden synchronous dependency:** the producer assumes no dependency on consumers, yet a synchronous listener still slows down or fails the request.
+- **Unobservable fire-and-forget:** no retries, registry, outbox, or alerts.
+- **Lack of idempotency:** retries/redeliveries produce duplicate side effects.
+- **Shared entity event:** consumers depend on the producer's persistence entity.
+- **Premature broker:** adding a broker and topology when in-process events are sufficient.
 
-Khi gặp một anti-pattern, hãy quay lại câu hỏi caller cần gì, fact nào đã xảy ra và ai sở hữu hành động. Đôi khi giải pháp đúng là đổi event thành direct call; đôi khi cần thiết kế lại thành command, process manager hoặc integration event có contract rõ.
+When you encounter an anti-pattern, return to the questions of what the caller needs, what fact has occurred, and who owns the action. Sometimes the right fix is turning an event into a direct call; other times it is redesigning into a command, a process manager, or an integration event with a clear contract.
 
-## 21. Quy trình ra quyết định có dùng event
+## 21. Decision process for using events
 
-Có thể dùng quy trình sau trong design review:
+You can use the following steps during design reviews:
 
-1. Mô tả tương tác bằng một câu và xác định đó là command, query hay fact.
-2. Xác định caller cần kết quả ngay hay chỉ cần công bố điều đã xảy ra.
-3. Xác định module sở hữu hành động và dữ liệu.
-4. Liệt kê số consumer và mức độ độc lập của từng consumer.
-5. Đánh giá yêu cầu consistency và độ trễ tối đa.
-6. Chọn direct call, in-process event hoặc broker event.
-7. Xác định transaction phase, durability và retry.
-8. Xác định duplicate handling, idempotency và ordering.
-9. Thiết kế event contract, versioning và data minimization.
-10. Xác định log, metrics, trace, alert và owner.
-11. Kiểm thử failure path, rollback, replay và consumer unavailable.
-12. Ghi lại lý do chọn cùng trade-off chấp nhận.
+1. Describe the interaction in one sentence and identify whether it is a command, query, or fact.
+2. Determine whether the caller needs an immediate result or only needs to announce what happened.
+3. Identify the module that owns the action and data.
+4. List the number of consumers and the degree of independence of each consumer.
+5. Evaluate consistency requirements and maximum acceptable latency.
+6. Choose direct call, in-process event, or broker event.
+7. Define transaction phase, durability, and retries.
+8. Define duplicate handling, idempotency, and ordering.
+9. Design the event contract, versioning, and data minimization.
+10. Define logs, metrics, traces, alerts, and ownership.
+11. Test failure paths, rollbacks, replays, and unavailable consumers.
+12. Document the rationale along with accepted trade-offs.
 
-Nếu không có lợi ích cụ thể từ event, giữ direct call. Nếu event giúp tách ownership và consumer có thể phản ứng độc lập, dùng event với contract và vận hành tương xứng.
+If there is no concrete benefit from using events, keep a direct call. If events help separate ownership and consumers can react independently, use events with proportional contracts and operational rigor.
 
-## 22. Ví dụ cách ghi quyết định kiến trúc
+## 22. Example of documenting an architectural decision
 
-Một ADR ngắn có thể ghi:
+A short ADR might state:
 
 ~~~text
 Decision: Publish OrderConfirmed as an application event.
@@ -445,13 +445,12 @@ Directly invoking every consumer from Order would make Order
 depend on each consumer's availability and implementation.
 ~~~
 
-Ví dụ này phù hợp khi các consumer thực sự độc lập và kết quả của chúng không phải điều kiện đồng bộ để xác nhận đơn. Nếu Inventory reservation là điều kiện bắt buộc trước khi đơn được xác nhận, cần thay đổi quyết định hoặc mô hình hóa một workflow có trạng thái.
+This example fits when consumers are truly independent and their outcomes are not synchronous preconditions for confirming the order. If Inventory reservation is a mandatory precondition before an order is confirmed, change the decision or model a stateful workflow.
 
-## 23. Kết luận thực hành
+## 23. Practical conclusion
 
-Dùng event khi producer công bố một fact có ý nghĩa nghiệp vụ, có consumer độc lập hoặc nhiều phản ứng cần tách khỏi use case nguồn, và hệ thống chấp nhận xử lý theo thời gian riêng. Dùng direct call khi caller cần kết quả ngay, có một collaborator rõ ràng và consistency cần được quyết định trong cùng luồng.
+Use events when a producer publishes a business-meaningful fact, there are independent consumers or multiple reactions that should be decoupled from the source use case, and the system accepts processing on separate timelines. Use direct calls when the caller needs an immediate result, there is a clear single collaborator, and consistency must be decided within the same flow.
 
-Với Spring Modulith, application event là công cụ giữ ranh giới giữa các module trong cùng ứng dụng; broker event là lựa chọn cho boundary process hoặc hệ thống độc lập. Cả hai đều cần contract rõ, transaction semantics, retry, idempotency và observability tương xứng với mức độ tin cậy yêu cầu.
+With Spring Modulith, application events are a tool to preserve boundaries between modules within the same application; broker events are the option for process boundaries or independent systems. Both require clear contracts, transaction semantics, retries, idempotency, and observability commensurate with the required reliability.
 
-Quyết định tốt không phải là đưa càng nhiều tương tác thành event càng tốt. Đó là chọn cơ chế đơn giản nhất vẫn đáp ứng đúng semantics, consistency, ownership và khả năng vận hành của nghiệp vụ. Khi chưa có lợi ích rõ ràng, direct call qua public module API thường là điểm bắt đầu hợp lý; khi cần công bố fact để consumer độc lập phản ứng, event trở thành lựa chọn phù hợp.
-
+A good decision is not turning as many interactions as possible into events. It is choosing the simplest mechanism that still satisfies the semantics, consistency, ownership, and operational capabilities of the business. When there is no clear benefit yet, direct calls via a public module API are usually a sensible starting point; when you need to publish facts for independent consumers to react to, events become the right choice.

@@ -1,60 +1,60 @@
-# Cân bằng tải qua địa chỉ Pod và qua Kubernetes Service
+# Load Balancing via Pod Addresses and via Kubernetes Service
 
-> Chương: Cân bằng tải — Module: SPRING_CLOUD_KUBERNETES.
+> Chapter: Load Balancing — Module: SPRING_CLOUD_KUBERNETES.
 
-Ứng dụng `order-service` cần gọi `inventory` có ba Pod đang phục vụ. Có hai cách chọn đích phổ biến: client chọn một địa chỉ endpoint cụ thể rồi gọi trực tiếp, hoặc client gọi địa chỉ Kubernetes Service và để cơ chế mạng của cluster chuyển kết nối tới backend.
+The `order-service` application needs to call `inventory`, which has three serving Pods. There are two common ways to select a target: the client picks a specific endpoint address and calls it directly, or the client calls the Kubernetes Service address and lets the cluster's networking mechanism forward the connection to a backend.
 
-Spring Cloud Kubernetes hỗ trợ hai chế độ tương ứng là `POD` và `SERVICE`. Quyết định này ảnh hưởng tới nơi lựa chọn backend, cổng được sử dụng, chính sách định tuyến có hiệu lực và cách theo dõi lỗi khi Pod thay đổi.
+Spring Cloud Kubernetes supports two corresponding modes: `POD` and `SERVICE`. This decision affects where backend selection happens, which port is used, which routing policies take effect, and how errors are observed when Pods change.
 
-Bài học dùng Service thông thường kiểu `ClusterIP`, có selector chọn Pod trong namespace `shop`. Headless Service, ExternalName, gateway và service mesh có thể làm đường đi khác đi; cần xét riêng khi triển khai các trường hợp đó.
+This lesson uses a standard `ClusterIP` Service with a selector targeting Pods in the `shop` namespace. Headless Services, ExternalName Services, gateways, and service meshes can alter the path; evaluate those cases separately when deploying them.
 
-## 1. Nhìn đúng nơi thực hiện lựa chọn
+## 1. Looking at the right place where selection happens
 
-### Chế độ POD: client chọn endpoint
+### POD mode: the client selects an endpoint
 
 ```mermaid
 flowchart LR
-    D["Nguồn discovery"] -->|"Danh sách endpoint"| L["Spring Cloud LoadBalancer trong order-service"]
-    L -->|"Chọn một endpoint"| P1["inventory Pod A:8080"]
+    D["Discovery source"] -->|"Endpoint list"| L["Spring Cloud LoadBalancer in order-service"]
+    L -->|"Selects an endpoint"| P1["inventory Pod A:8080"]
     L -.-> P2["inventory Pod B:8080"]
     L -.-> P3["inventory Pod C:8080"]
 ```
 
-Danh sách ứng viên có thể gồm địa chỉ các Pod đang đứng sau Service. LoadBalancer phía ứng dụng chọn một `ServiceInstance`; HTTP client dùng host và port tương ứng.
+The candidate list can contain the addresses of Pods standing behind the Service. Application-side LoadBalancer selects a `ServiceInstance`; the HTTP client uses its corresponding host and port.
 
-“Gọi trực tiếp” trong bài nghĩa là đích do client chọn là địa chỉ endpoint thay vì địa chỉ ảo ClusterIP. Lưu lượng vẫn đi qua mạng của cluster và có thể chịu NetworkPolicy, routing hoặc thành phần mesh đang được triển khai.
+“Calling directly” in this lesson means the target chosen by the client is an endpoint address rather than the ClusterIP virtual address. Traffic still traverses cluster networking and may be subject to NetworkPolicy, routing, or deployed mesh components.
 
-Service vẫn có vai trò mô tả nhóm backend, cổng và thông tin discovery. Chế độ POD không có nghĩa là ứng dụng tự quét mọi Pod trong namespace để cân bằng tải.
+The Service still serves to describe the backend group, ports, and discovery metadata. POD mode does not mean the application scans every Pod in the namespace on its own to load balance.
 
-### Chế độ SERVICE: client chọn Service
+### SERVICE mode: the client selects a Service
 
 ```mermaid
 flowchart LR
-    L["Spring Cloud LoadBalancer trong order-service"] -->|"Tên DNS và Service port"| S["inventory.shop.svc.cluster.local:80"]
-    S -->|"Cơ chế mạng Kubernetes"| P1["inventory Pod A:8080"]
+    L["Spring Cloud LoadBalancer in order-service"] -->|"DNS name and Service port"| S["inventory.shop.svc.cluster.local:80"]
+    S -->|"Kubernetes networking mechanism"| P1["inventory Pod A:8080"]
     S -.-> P2["inventory Pod B:8080"]
     S -.-> P3["inventory Pod C:8080"]
 ```
 
-Ở đây, đích được phía Spring chọn là một Kubernetes Service. Với Service ClusterIP thông thường, DNS phân giải về địa chỉ Service; cơ chế mạng chuyển kết nối tới một backend phù hợp.
+Here, the target selected on the Spring side is a Kubernetes Service. With a standard ClusterIP Service, DNS resolves to the Service address; the networking layer forwards the connection to an eligible backend.
 
-Sơ đồ biểu diễn vai trò logic. Kubernetes Service không nhất thiết là một tiến trình proxy riêng mà mọi gói tin phải đi qua. Cách thực hiện phụ thuộc dataplane của cluster, như mô tả trong [Virtual IPs and Service Proxies](https://kubernetes.io/docs/reference/networking/virtual-ips/).
+The diagram illustrates logical roles. A Kubernetes Service is not necessarily a separate proxy process that every packet passes through. How it is implemented depends on the cluster's dataplane, as described in [Virtual IPs and Service Proxies](https://kubernetes.io/docs/reference/networking/virtual-ips/).
 
-## 2. Ba khái niệm có tên gần nhau
+## 2. Three concepts with similar names
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| Spring Cloud LoadBalancer | Thành phần phía ứng dụng chọn một instance từ tập ứng viên |
-| Kubernetes Service | Abstraction mạng đại diện cho một nhóm endpoint theo cấu hình Service |
-| Kubernetes Service `type: LoadBalancer` | Kiểu Service có tích hợp cung cấp bộ cân bằng tải theo hạ tầng của cluster |
+| Spring Cloud LoadBalancer | Application-side component that selects one instance from a candidate set |
+| Kubernetes Service | Network abstraction representing a group of endpoints per Service configuration |
+| Kubernetes Service `type: LoadBalancer` | Service type integrated with provisioning a load balancer via cluster infrastructure |
 
-Không cần đổi Service sang `type: LoadBalancer` để sử dụng chế độ SERVICE của Spring Cloud Kubernetes. Service ClusterIP nội bộ là đủ cho ví dụ trong bài.
+You do not need to change a Service to `type: LoadBalancer` to use Spring Cloud Kubernetes SERVICE mode. An internal ClusterIP Service is sufficient for the examples in this lesson.
 
-Ngoài ra, chọn địa chỉ Pod hay Service là quyết định về **đích của request nghiệp vụ**. Việc discovery đọc Kubernetes API trực tiếp hay qua Discovery Server là quyết định về **nguồn dữ liệu discovery**. Cần xác định rõ cả hai khi thiết kế, thay vì coi chúng là cùng một tùy chọn.
+In addition, choosing Pod addresses versus a Service is a decision about **the target of business requests**. Whether discovery reads the Kubernetes API directly or through Discovery Server is a decision about **the discovery data source**. Define both clearly during design rather than treating them as the same option.
 
-## 3. Ví dụ Service port khác backend port
+## 3. Example where the Service port differs from the backend port
 
-Giả sử ba Pod `inventory` có label `app: inventory`, ứng dụng trong container lắng nghe cổng 8080. Service công bố cổng 80:
+Suppose three `inventory` Pods have label `app: inventory`, and the application inside the container listens on port 8080. The Service exposes port 80:
 
 ```yaml
 apiVersion: v1
@@ -73,20 +73,20 @@ spec:
       targetPort: 8080
 ```
 
-Manifest tạo Service; nó không tự tạo Deployment hoặc Pod. Các backend phải được triển khai và đạt điều kiện sẵn sàng phù hợp.
+The manifest creates the Service; it does not automatically create a Deployment or Pods. Backends must be deployed and meet the appropriate readiness conditions.
 
-Ví dụ dữ liệu mạng minh họa:
+Illustrative network data example:
 
-| Đối tượng | Địa chỉ | Cổng |
+| Object | Address | Port |
 | --- | --- | --- |
-| Service `inventory` | ClusterIP do cluster cấp, ví dụ `10.96.20.30` | 80 |
+| Service `inventory` | Cluster-assigned ClusterIP, e.g., `10.96.20.30` | 80 |
 | Pod A | `10.244.1.10` | 8080 |
 | Pod B | `10.244.2.11` | 8080 |
 | Pod C | `10.244.3.12` | 8080 |
 
-Các IP chỉ phục vụ giải thích, không phải giá trị để chép vào cấu hình.
+The IPs are for explanation only, not values to copy into configuration.
 
-Theo [Kubernetes Service](https://kubernetes.io/docs/concepts/services-networking/service/), `port` là cổng Service công bố, còn `targetPort` xác định cổng backend. Với đường endpoint của ví dụ, client gọi endpoint port 8080. Với đường Service, client gọi Service port 80 rồi cơ chế Service chuyển tới backend port 8080.
+According to [Kubernetes Service](https://kubernetes.io/docs/concepts/services-networking/service/), `port` is the port exposed by the Service, while `targetPort` specifies the backend port. On the example's endpoint path, the client calls endpoint port 8080. On the Service path, the client calls Service port 80 and then the Service mechanism forwards to backend port 8080.
 
 ```text
 POD:
@@ -94,18 +94,18 @@ POD:
 
 SERVICE:
     http://inventory.shop.svc.cluster.local:80/internal/whoami
-        → backend được chọn, ví dụ 10.244.2.11:8080
+        → selected backend, e.g., 10.244.2.11:8080
 ```
 
-Hai địa chỉ có thể dẫn tới cùng một Pod nhưng qua hai cách lựa chọn khác nhau. Gọi `PodIP:80` không tự được đổi thành 8080 chỉ vì Service có `port: 80`. Ngược lại, dùng `ServiceIP:8080` sẽ không đúng với hợp đồng cổng của Service trên.
+Both addresses can reach the same Pod, but through two different selection paths. Calling `PodIP:80` is not automatically rewritten to 8080 just because the Service has `port: 80`. Conversely, using `ServiceIP:8080` will not match the port contract of the Service above.
 
-Việc khai báo `containerPort: 8080` cũng không làm ứng dụng tự lắng nghe cổng đó. Cấu hình tiến trình ứng dụng và Service phải thống nhất.
+Declaring `containerPort: 8080` also does not make the application listen on that port automatically. Application process configuration and Service configuration must match.
 
-## 4. Cấu hình hai chế độ trong Spring Cloud Kubernetes
+## 4. Configuring the two modes in Spring Cloud Kubernetes
 
-Tài liệu [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html) công bố hai chế độ `POD` và `SERVICE`, với mặc định là `POD`. Trong bài, luôn ghi rõ chế độ để kết quả không phụ thuộc việc người đọc nhớ mặc định.
+The [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html) documentation defines two modes, `POD` and `SERVICE`, with `POD` as the default. In this lesson, always state the mode explicitly so the outcome does not depend on the reader remembering defaults.
 
-Dự án Spring Boot cần quản lý dependency bằng Spring Cloud BOM tương thích. Chọn một starter phù hợp với Kubernetes client đang sử dụng, ví dụ Fabric8:
+The Spring Boot project needs dependencies managed with a compatible Spring Cloud BOM. Pick a starter matching the Kubernetes client in use, for example Fabric8:
 
 ```xml
 <dependency>
@@ -114,7 +114,7 @@ Dự án Spring Boot cần quản lý dependency bằng Spring Cloud BOM tương
 </dependency>
 ```
 
-Nếu dự án chọn Kubernetes Java Client, starter tương ứng là `spring-cloud-starter-kubernetes-client-loadbalancer`. Không thêm đồng thời hai implementation chỉ để “đủ dependency”.
+If the project uses the Kubernetes Java Client, the corresponding starter is `spring-cloud-starter-kubernetes-client-loadbalancer`. Do not add both implementations simultaneously just to “have enough dependencies.”
 
 ### 4.1. POD
 
@@ -136,11 +136,11 @@ spring:
         mode: POD
 ```
 
-Trong chế độ này, LoadBalancer dùng DiscoveryClient để lấy các instance theo service ID. Vì vậy, phạm vi namespace, đường endpoint, bộ lọc và quy tắc discovery có ảnh hưởng tới tập ứng viên.
+In this mode, LoadBalancer uses DiscoveryClient to fetch instances for a service ID. Therefore, namespace scope, endpoint path, filters, and discovery rules affect the candidate set.
 
-Theo [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html), tên cổng chính có thể được cấu hình để tránh chọn nhầm khi dịch vụ có nhiều cổng. Cần đối chiếu `ServiceInstance.getHost()` và `getPort()` thực tế, đặc biệt khi dùng starter hoặc phiên bản khác.
+According to [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html), the primary port name can be configured to avoid picking the wrong port when a service has multiple ports. Always verify the actual `ServiceInstance.getHost()` and `getPort()`, especially when using another starter or version.
 
-Ví dụ chủ động chọn EndpointSlice; cluster, implementation và RBAC phải hỗ trợ đường đó. Không chỉ bật thuộc tính rồi mặc định mọi quyền đã có sẵn.
+The example explicitly chooses EndpointSlice; the cluster, implementation, and RBAC must support that path. Do not just enable the property and assume all permissions are already present.
 
 ### 4.2. SERVICE
 
@@ -160,26 +160,26 @@ spring:
         cluster-domain: cluster.local
 ```
 
-Với Service `inventory` trong bài, ứng viên phía Spring có đích dạng:
+With the `inventory` Service in this lesson, the candidate on the Spring side has a target of the form:
 
 ```text
 inventory.shop.svc.cluster.local:80
 ```
 
-`cluster-domain` phải khớp cluster thực tế. Khi Service có nhiều cổng, đặt `port-name` rõ ràng; không dựa vào thứ tự cổng trong manifest.
+`cluster-domain` must match the actual cluster. When a Service has multiple ports, set `port-name` explicitly; do not rely on port ordering in the manifest.
 
-Hai thuộc tính cần phân biệt:
+Two properties to distinguish:
 
-| Thuộc tính | Ngữ cảnh cần xét |
+| Property | Context to examine |
 | --- | --- |
-| `spring.cloud.kubernetes.discovery.primary-port-name` | Chọn cổng khi tạo instance từ discovery ở đường POD |
-| `spring.cloud.kubernetes.loadbalancer.port-name` | Chọn Service port ở đường SERVICE |
+| `spring.cloud.kubernetes.discovery.primary-port-name` | Port selection when creating instances from discovery on the POD path |
+| `spring.cloud.kubernetes.loadbalancer.port-name` | Service port selection on the SERVICE path |
 
-Ví dụ sử dụng duy nhất namespace `shop`. Nếu mở rộng phạm vi và tồn tại nhiều Service cùng tên ở các namespace, tập ứng viên có thể thay đổi. Phải quyết định rõ client có được chọn qua nhiều namespace hay không.
+The example uses only the `shop` namespace. If scope is broadened and multiple Services share the same name across namespaces, the candidate set can change. Decide explicitly whether the client is allowed to pick across multiple namespaces.
 
-## 5. Gọi bằng service ID qua HTTP client đã tích hợp
+## 5. Calling by service ID through an integrated HTTP client
 
-Thêm dependency WebFlux cho ví dụ WebClient:
+Add the WebFlux dependency for the WebClient example:
 
 ```xml
 <dependency>
@@ -188,9 +188,9 @@ Thêm dependency WebFlux cho ví dụ WebClient:
 </dependency>
 ```
 
-Ứng dụng chính đặt trong package cha, có `@SpringBootApplication` và `@EnableDiscoveryClient` theo cấu hình discovery của dự án.
+Place the main application in a parent package with `@SpringBootApplication` and `@EnableDiscoveryClient` according to the project's discovery configuration.
 
-Khai báo builder có tích hợp LoadBalancer:
+Declare a builder integrated with LoadBalancer:
 
 ```java
 package example.balancing;
@@ -211,7 +211,7 @@ public class InventoryHttpConfiguration {
 }
 ```
 
-Controller của `order-service` dùng builder đó:
+The `order-service` controller uses that builder:
 
 ```java
 package example.balancing;
@@ -244,139 +244,139 @@ public class InventoryCallerController {
 }
 ```
 
-Ở `http://inventory`, `inventory` là service ID để LoadBalancer xử lý. Client chọn host/port đích theo chế độ đang chạy. Không hardcode `:8080` vào URL logic để cố dùng chung cho hai đường cổng khác nhau.
+In `http://inventory`, `inventory` is the service ID handled by LoadBalancer. The client selects the target host/port according to the active mode. Do not hardcode `:8080` into the logical URL to force it to work across two different port paths.
 
-Tài liệu [Spring Cloud LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html) mô tả các tích hợp với WebClient, RestClient và RestTemplate. Cần sử dụng HTTP client đã được tích hợp; chỉ thêm dependency không tự biến mọi lời gọi HTTP thành lời gọi cân bằng tải.
+The [Spring Cloud LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html) documentation describes integrations with WebClient, RestClient, and RestTemplate. You must use an integrated HTTP client; merely adding the dependency does not automatically turn every HTTP call into a load-balanced call.
 
-Nếu dùng một WebClient thông thường với `http://inventory`, tên đó được xử lý như hostname của HTTP request. Trong cluster, nó có thể vẫn hoạt động nhờ DNS theo namespace, khiến người học nhầm rằng Spring đang chọn Pod. Phải quan sát client và đích thực tế để phân biệt.
+If you use a regular WebClient with `http://inventory`, that name is treated as an HTTP request hostname. Inside the cluster, it may still work due to namespace DNS, leading learners to mistakenly think Spring is choosing the Pod. Observe the actual client and target to tell them apart.
 
-Ví dụ giữ request theo dạng reactive, không gọi `.block()` trong controller. Timeout, retry và chính sách xử lý lỗi cần được bổ sung theo yêu cầu ứng dụng khi triển khai thực tế.
+The example keeps the request reactive without calling `.block()` inside the controller. Timeouts, retries, and error-handling policies should be added per application requirements in actual deployment.
 
-## 6. Chỉ gọi DNS Service có cần Spring Cloud LoadBalancer không?
+## 6. If you only call Service DNS, do you need Spring Cloud LoadBalancer?
 
-Một ứng dụng có thể dùng HTTP client thông thường để gọi trực tiếp:
+An application can use a regular HTTP client to call directly:
 
 ```text
 http://inventory.shop.svc.cluster.local:80/internal/whoami
 ```
 
-Theo [DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/), Service ClusterIP thông thường có tên DNS đại diện cho địa chỉ Service. Nếu ứng dụng chỉ cần hợp đồng mạng này, có thể chưa cần thư viện client-side discovery hoặc LoadBalancer.
+According to [DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/), a regular ClusterIP Service has a DNS name representing the Service address. If the application only needs this network contract, client-side discovery or LoadBalancer libraries may not be necessary.
 
-Có ba lựa chọn cần phân biệt:
+There are three choices to distinguish:
 
-| Lựa chọn | Ứng dụng dùng gì làm đích? | Có lựa chọn phía Spring không? |
+| Choice | What does the application use as target? | Is there Spring-side selection? |
 | --- | --- | --- |
-| HTTP client thông thường gọi DNS Service | Tên DNS Service và Service port do ứng dụng cấu hình | Không |
-| Spring Cloud Kubernetes chế độ SERVICE | Service được supplier tìm và cung cấp cho LoadBalancer | Có, ở mức Service |
-| Spring Cloud Kubernetes chế độ POD | Instance endpoint được DiscoveryClient cung cấp | Có, ở mức endpoint |
+| Regular HTTP client calling Service DNS | Service DNS name and Service port configured by the app | No |
+| Spring Cloud Kubernetes SERVICE mode | Service discovered by supplier and given to LoadBalancer | Yes, at the Service level |
+| Spring Cloud Kubernetes POD mode | Endpoint instance provided by DiscoveryClient | Yes, at the endpoint level |
 
-SERVICE mode của thư viện vẫn cần cơ chế tìm Service theo implementation và cấu hình. Không suy ra việc đổi `mode: SERVICE` tự loại bỏ mọi truy cập Kubernetes API hoặc mọi nhu cầu RBAC.
+The library's SERVICE mode still requires a Service lookup mechanism based on implementation and configuration. Do not assume switching to `mode: SERVICE` automatically removes all Kubernetes API access or all RBAC requirements.
 
-Ngược lại, chỉ gọi DNS Service bằng client thông thường không đòi ứng dụng tự liệt kê Service qua Kubernetes API cho thao tác đó. Đây là điểm khác biệt quan trọng khi mục tiêu là giảm thành phần và quyền cần quản lý.
+Conversely, simply calling Service DNS with a regular client does not require the application to list Services via the Kubernetes API for that operation. This is an important distinction when the goal is to reduce components and permissions to manage.
 
-## 7. Ai quyết định phân bố request?
+## 7. Who decides request distribution?
 
-### POD: ứng dụng có góc nhìn theo endpoint
+### POD: the application has an endpoint-level view
 
-Ứng dụng có thể quan sát tập ứng viên và lựa chọn một instance. Nếu muốn dùng metadata để ưu tiên vùng, phiên bản hoặc nhóm backend, phải có chính sách supplier hoặc thuật toán thực sự đọc các thông tin đó.
+The application can observe the candidate set and pick one instance. If you want to use metadata to prefer a zone, version, or backend group, there must be a supplier policy or algorithm that actually reads those fields.
 
-Một label như `track: canary` không tự tạo tỷ lệ canary. Bật POD cũng không tự bảo đảm mọi request có độ trễ thấp hơn hay mọi Pod nhận tải bằng nhau.
+A label like `track: canary` does not create a canary percentage by itself. Enabling POD mode also does not automatically guarantee lower latency for every request or equal load across every Pod.
 
-Mỗi replica của `order-service` có trạng thái lựa chọn riêng. Dù từng replica sử dụng round-robin, toàn bộ hệ thống không có một bộ đếm chung bắt buộc phân phối chính xác theo thứ tự A–B–C.
+Each replica of `order-service` keeps its own selection state. Even if every replica uses round-robin, the whole system has no shared counter enforcing exact A–B–C ordering.
 
-### SERVICE: cluster chọn backend cho đường Service
+### SERVICE: the cluster selects the backend for the Service path
 
-Nếu chỉ có một Service `inventory` trong phạm vi khám phá, phía Spring có thể chỉ thấy một đích Service dù Service đó có ba Pod. Lựa chọn Pod nằm ở cơ chế mạng phía sau Service.
+If there is only one `inventory` Service within discovery scope, the Spring side may see only one Service target even though that Service has three Pods. Pod selection sits in the networking layer behind the Service.
 
-Với TCP, việc ánh xạ kết nối và tái sử dụng kết nối có vai trò lớn. Nhiều request HTTP/1.1 keep-alive hoặc nhiều stream HTTP/2 trên cùng kết nối có thể tiếp tục tới cùng backend. Không nên kỳ vọng một Service thông thường sẽ đổi Pod sau mỗi request HTTP.
+With TCP, connection mapping and connection reuse play a major role. Multiple HTTP/1.1 keep-alive requests or multiple HTTP/2 streams on the same connection can keep going to the same backend. Do not expect a regular Service to switch Pods on every HTTP request.
 
-Các yếu tố như session affinity, traffic policy, topology và dataplane cụ thể còn ảnh hưởng đường Service. Không mặc định mọi cluster dùng cùng thuật toán hoặc phân bố giống nhau.
+Factors such as session affinity, traffic policy, topology, and the specific dataplane also affect the Service path. Do not assume all clusters use the same algorithm or yield identical distribution.
 
-### Hai tầng lựa chọn khi có nhiều Service
+### Two selection layers when multiple Services exist
 
-Giả sử cùng service ID có ứng viên là Service `inventory` ở hai namespace được cho phép. SERVICE mode có thể có một bước chọn Service ở phía client, sau đó mỗi Service có tập backend riêng.
+Suppose the same service ID has candidate `inventory` Services in two allowed namespaces. SERVICE mode may have a client-side Service selection step, and then each Service has its own backend set.
 
-Đây là bài toán hai tầng. Phân bố đều giữa hai Service không nhất thiết phân bố đều trên tổng số Pod nếu một Service có hai Pod còn Service kia có tám Pod. Cũng không được coi đó là cơ chế chuyển vùng hoặc failover hoàn chỉnh nếu chưa có thiết kế tương ứng.
+This is a two-layer problem. Even distribution across two Services does not necessarily mean even distribution across total Pods if one Service has two Pods and the other has eight. Nor should it be treated as a complete zone-shifting or failover mechanism without a corresponding design.
 
-## 8. So sánh theo tiêu chí vận hành
+## 8. Comparing by operational criteria
 
-| Tiêu chí | Qua địa chỉ Pod | Qua Service ClusterIP |
+| Criterion | Via Pod addresses | Via ClusterIP Service |
 | --- | --- | --- |
-| Đích do client chọn | Host/port endpoint cụ thể | Tên DNS và cổng Service |
-| Góc nhìn của ứng dụng | Có thể thấy từng instance backend | Thường thấy đích Service ở tầng lựa chọn đó |
-| Nơi lựa chọn Pod | Phía client theo danh sách instance | Cơ chế mạng Service |
-| Phụ thuộc dữ liệu thay đổi Pod | Client cần nhận tập endpoint mới đủ kịp thời | Địa chỉ Service ổn định; backend cập nhật ở tầng cluster |
-| Chính sách theo metadata từng instance | Có thể thiết kế ở phía client | Không tự quyết định Pod phía sau một đích Service |
-| Cổng trong ví dụ | 8080 của endpoint | 80 của Service |
-| Session affinity của Service | Không tự áp dụng chỉ vì endpoint thuộc Service | Có thể tác động khi đi qua đường Service |
-| Yêu cầu mạng | Client tới được địa chỉ endpoint | Client phân giải và tới được đường Service |
-| Quan sát sự cố | Theo instance được chọn và cache discovery | Theo đích Service, DNS, dataplane và backend cuối |
+| Client-selected target | Specific endpoint host/port | DNS name and Service port |
+| Application visibility | Can see individual backend instances | Typically sees Service target at that selection layer |
+| Where Pod selection occurs | Client side over the instance list | Service networking mechanism |
+| Sensitivity to Pod change data | Client must receive updated endpoint set promptly enough | Service address stays stable; backends update at cluster layer |
+| Per-instance metadata policies | Can be designed on the client side | Cannot directly decide Pods behind a single Service target |
+| Port in the example | Endpoint port 8080 | Service port 80 |
+| Service session affinity | Does not automatically apply just because endpoints belong to Service | Can take effect when traversing the Service path |
+| Network requirement | Client can reach endpoint addresses | Client can resolve and reach the Service path |
+| Incident observation | By selected instance and discovery cache | By Service target, DNS, dataplane, and final backend |
 
-Bảng mô tả vị trí trách nhiệm trong phạm vi bài, không khẳng định chế độ nào luôn nhanh hơn hoặc an toàn hơn. Mesh, policy và cấu hình nền tảng có thể bổ sung các lớp xử lý cho cả hai.
+The table describes where responsibilities sit within the scope of this lesson, and does not claim either mode is always faster or safer. Meshes, policies, and platform configuration can add processing layers to either one.
 
-## 9. Readiness, cập nhật backend và cache
+## 9. Readiness, backend updates, and caching
 
-### POD cần cập nhật góc nhìn của client
+### POD mode requires updating the client's view
 
-Khi một Pod bị thay thế, địa chỉ cũ có thể còn trong một tầng dữ liệu của ứng dụng trong một khoảng thời gian. Cần xác định những tầng thực sự đang dùng: dữ liệu Kubernetes client, cache DiscoveryClient, cache LoadBalancer hoặc supplier tùy chỉnh.
+When a Pod is replaced, the old address can remain in one of the application's data layers for a period of time. Identify which layers are actually in use: Kubernetes client data, DiscoveryClient cache, LoadBalancer cache, or a custom supplier.
 
-Không phải cứ gọi `getInstances()` là có một lần đọc mới đồng bộ từ API server. Cũng không được mặc định mọi implementation có cùng TTL hay cơ chế watch.
+Calling `getInstances()` does not mean a fresh synchronous read from the API server occurs every time. Nor should you assume every implementation shares the same TTL or watch mechanism.
 
-Một chuỗi phân tích có thể là:
+An analysis chain might look like:
 
 ```text
-Pod thay đổi readiness hoặc bị thay thế
-    → dữ liệu endpoint được cập nhật
-    → discovery nhận thay đổi
-    → supplier/cache đang dùng nhận tập ứng viên mới
-    → lần chọn tiếp theo dùng tập mới
+Pod changes readiness or is replaced
+    → endpoint data is updated
+    → discovery receives the change
+    → active supplier/cache receives the new candidate set
+    → next selection uses the new set
 ```
 
-Chỉ tính các tầng hiện diện trong cấu hình thật. Tắt cache hoặc giảm một khoảng thời gian tùy tiện có thể làm tăng tải mà không sửa được tầng đang giữ dữ liệu cũ.
+Count only the layers present in the actual configuration. Disabling a cache or arbitrarily shrinking an interval can increase load without fixing whichever layer is still holding stale data.
 
-### SERVICE giữ ổn định đích logic
+### SERVICE mode keeps the logical target stable
 
-Service có thể giữ nguyên tên và ClusterIP khi tập backend thay đổi. Ứng dụng không phải thay URL theo từng Pod mới.
+A Service can keep the same name and ClusterIP while the backend set changes. The application does not have to update its URL for each new Pod.
 
-Tuy nhiên, điều đó không có nghĩa việc chuyển backend luôn tức thời. Dataplane có thời gian đồng bộ; kết nối đang mở còn có vòng đời riêng; backend đang kết thúc cần xử lý request đang chạy.
+However, that does not mean backend switching is always instantaneous. The dataplane has synchronization latency; already-open connections have their own lifecycle; terminating backends must handle in-flight requests.
 
-Nếu Service vẫn tồn tại nhưng không có backend sử dụng được, phía client có thể vẫn chọn được Service và sau đó gặp lỗi kết nối hoặc timeout. Có một đích Service không chứng minh có một backend khỏe.
+If the Service still exists without any usable backends, the client side may still select the Service and then hit connection errors or timeouts. Having a Service target does not prove there is a healthy backend.
 
-### Readiness không thay cơ chế chịu lỗi
+### Readiness does not replace fault tolerance
 
-Giữ `include-not-ready-addresses: false` phù hợp với ví dụ gọi nghiệp vụ. Không bật chế độ bao gồm địa chỉ chưa ready chỉ để làm danh sách hết rỗng.
+Keep `include-not-ready-addresses: false` for business call examples. Do not enable including unready addresses just to keep the list non-empty.
 
-Cả hai đường vẫn cần timeout, quan sát lỗi và chính sách retry phù hợp với tính idempotent của thao tác. Không tự retry một thao tác ghi nghiệp vụ chỉ vì backend đã được cân bằng tải.
+Both paths still need timeouts, error observability, and retry policies aligned with operation idempotency. Do not blindly retry a business write operation just because the backend is load balanced.
 
-## 10. Quyền, đường mạng và TLS
+## 10. Permissions, networking, and TLS
 
-### Quyền đọc Kubernetes
+### Kubernetes read permissions
 
-Với starter Fabric8 trong ví dụ, thành phần tương ứng phải có quyền đọc những tài nguyên nó sử dụng tại `shop`. POD cần nguồn dữ liệu endpoint; SERVICE cần nguồn dữ liệu Service. Quyền cụ thể phụ thuộc các informer và tính năng được khởi tạo.
+With the Fabric8 starter in the example, the relevant component must have permission to read the resources it uses in `shop`. POD mode needs endpoint data sources; SERVICE mode needs Service data sources. Exact permissions depend on which informers and features are initialized.
 
-Không gỡ toàn bộ RBAC chỉ vì SERVICE mode sử dụng DNS cho đích nghiệp vụ. Ngược lại, không cấp quyền đọc Secret chỉ để làm cân bằng tải.
+Do not strip all RBAC just because SERVICE mode uses DNS for the business target. Conversely, do not grant Secret read permissions just for load balancing.
 
-Việc đọc ConfigMap, Secret hoặc dùng Configuration Watcher là nhu cầu riêng. Chuyển chế độ cân bằng tải không tự thay quyền của các tính năng đó.
+Reading ConfigMaps, Secrets, or using Configuration Watcher are separate concerns. Switching load-balancing modes does not automatically alter the permissions needed by those features.
 
 ### NetworkPolicy
 
-Với POD, cần kiểm tra đường tới endpoint port 8080. Với SERVICE, request nhắm Service port 80 nhưng đích sau chuyển đổi có thể là Pod port 8080.
+With POD mode, check the path to endpoint port 8080. With SERVICE mode, requests target Service port 80, but the post-translation destination may be Pod port 8080.
 
-Cách NetworkPolicy áp dụng khi có Service và NAT phụ thuộc cơ chế mạng thực tế. Hãy kiểm chứng bằng plugin mạng của cluster thay vì chỉ nhìn cổng trong URL. Quyền RBAC không tự mở đường kết nối nghiệp vụ.
+How NetworkPolicy applies when Service and NAT are involved depends on the actual networking implementation. Verify against the cluster's network plugin rather than just looking at the port in the URL. RBAC permissions do not automatically open business traffic paths.
 
 ### TLS
 
-Khi đổi từ hostname Service sang Pod IP, cách xác minh tên server có thể bị ảnh hưởng. Chứng chỉ chỉ có tên DNS Service không mặc nhiên hợp lệ khi client kết nối theo địa chỉ IP.
+When switching from a Service hostname to a Pod IP, server name verification can be affected. A certificate containing only the Service DNS name is not automatically valid when the client connects by IP address.
 
-Nếu dùng TLS hoặc mTLS, cần kiểm tra cách HTTP client, hostname verification, SNI và hạ tầng đang triển khai phối hợp với đích được chọn. Không tắt kiểm tra chứng chỉ để che một mô hình định danh chưa phù hợp.
+If TLS or mTLS is used, check how the HTTP client, hostname verification, SNI, and deployed infrastructure interact with the chosen target. Do not disable certificate verification to hide an unsuitable identity model.
 
-## 11. Thực hành quan sát đúng hai chế độ
+## 11. Practice observing both modes properly
 
-Mục tiêu là xác nhận **đích client chọn** và **Pod thực sự trả lời**, thay vì chỉ đếm số response.
+The goal is to confirm **the target selected by the client** and **the Pod that actually answered**, rather than merely counting responses.
 
-### 11.1. Chuẩn bị dấu hiệu nhận diện backend
+### 11.1. Preparing backend identification signals
 
-Backend `inventory` có thể cung cấp endpoint nội bộ:
+The `inventory` backend can provide an internal endpoint:
 
 ```java
 package example.inventory;
@@ -407,7 +407,7 @@ public class WhoAmIController {
 }
 ```
 
-Trong container backend đã tồn tại, thêm biến môi trường qua Downward API:
+In the existing backend container, add environment variables via the Downward API:
 
 ```yaml
 ports:
@@ -424,11 +424,11 @@ env:
         fieldPath: status.podIP
 ```
 
-Đây là đoạn cấu hình container, không phải manifest độc lập. Backend phải thực sự lắng nghe 8080 và endpoint chỉ được mở cho phạm vi quan sát phù hợp.
+This is a container configuration snippet, not a standalone manifest. The backend must actually listen on 8080, and the endpoint should only be exposed within an appropriate observation scope.
 
-### 11.2. Kiểm tra dữ liệu nền
+### 11.2. Checking baseline data
 
-Người vận hành có quyền phù hợp chạy trong môi trường thử nghiệm:
+An operator with appropriate permissions runs in the test environment:
 
 ```bash
 kubectl get service inventory --namespace shop -o yaml
@@ -438,69 +438,69 @@ kubectl get pods --namespace shop --selector app=inventory -o wide
 kubectl get endpointslices --namespace shop   --selector kubernetes.io/service-name=inventory -o yaml
 ```
 
-Đối chiếu Service port 80, endpoint port 8080, selector, địa chỉ và điều kiện readiness. Một Service có thể có nhiều EndpointSlice; không lấy một slice rồi mặc định đó là toàn bộ backend.
+Cross-check Service port 80, endpoint port 8080, selector, addresses, and readiness conditions. A Service may have multiple EndpointSlices; do not inspect a single slice and assume it represents all backends.
 
-### 11.3. Chạy POD và ghi lại hai loại thông tin
+### 11.3. Running POD mode and recording two kinds of info
 
-Chạy `order-service` với cấu hình POD. Gọi `/demo/whoami` nhiều lần từ vị trí được phép và lưu:
+Run `order-service` with the POD configuration. Call `/demo/whoami` multiple times from an authorized location and record:
 
-- Đích `ServiceInstance` LoadBalancer đã chọn ở từng lần cần quan sát.
-- `podName` và `podIp` backend trả về.
-- Thời gian, lỗi và số request đang chạy đồng thời.
+- The `ServiceInstance` target chosen by LoadBalancer on each observed call.
+- `podName` and `podIp` returned by the backend.
+- Timing, errors, and concurrent in-flight requests.
 
-Có thể sử dụng cơ chế quan sát lifecycle/logging phù hợp với phiên bản LoadBalancer. Không chỉ log URL trước khi nó được LoadBalancer xử lý, vì URL đó vẫn có thể là `http://inventory`.
+Use lifecycle/logging observation mechanisms appropriate for your LoadBalancer version. Do not only log the URL before LoadBalancer processes it, as that URL may still be `http://inventory`.
 
-Kết quả dự kiến về loại đích là địa chỉ endpoint với port 8080. Thứ tự Pod trả lời không phải hợp đồng A–B–C bắt buộc.
+The expected target type is an endpoint address on port 8080. The response order of Pods is not a mandatory A–B–C contract.
 
-### 11.4. Chuyển SERVICE, giữ nguyên code gọi
+### 11.4. Switching to SERVICE mode while keeping the calling code unchanged
 
-Đổi cấu hình sang SERVICE, giữ nguyên Service, backend và code WebClient. Khi cấu hình không được hỗ trợ đổi động, khởi động lại hoặc rollout ứng dụng để sử dụng chế độ mới.
+Change the configuration to SERVICE while keeping the Service, backend, and WebClient code unchanged. When the configuration does not support dynamic reload, restart or roll out the application to apply the new mode.
 
-Đích phía Spring cần được đối chiếu là tên Service với port 80. Backend cuối cùng vẫn trả danh tính Pod của nó.
+The Spring-side target to verify is the Service name on port 80. The final backend still returns its Pod identity.
 
-Không dùng `DiscoveryClient.getInstances("inventory")` làm bằng chứng duy nhất cho SERVICE mode: API discovery có thể vẫn mô tả các endpoint, trong khi supplier của LoadBalancer đang dùng đích Service. Cần quan sát đúng thành phần thực hiện lựa chọn.
+Do not use `DiscoveryClient.getInstances("inventory")` as the sole proof of SERVICE mode: the discovery API may still describe endpoints while LoadBalancer's supplier is using the Service target. Observe the actual component performing selection.
 
-### 11.5. Thử thay đổi backend
+### 11.5. Testing backend changes
 
-Trong môi trường thử nghiệm, thay đổi số replica hoặc readiness rồi đo:
+In the test environment, vary replica counts or readiness and measure:
 
 ```text
-T0: thay đổi trạng thái backend
-T1: endpoint nguồn phản ánh thay đổi
-T2: ứng dụng quan sát hoặc sử dụng tập đích mới
-T3: lần cuối request còn đến backend cũ, nếu có
+T0: backend state changes
+T1: source endpoint reflects the change
+T2: application observes or uses the new target set
+T3: last time a request still reaches an old backend, if any
 ```
 
-Phân biệt request mới với request đã chạy hoặc kết nối đã mở trước thay đổi. Giữ cùng điều kiện tải và connection pool khi so sánh hai chế độ.
+Distinguish new requests from requests already in flight or connections opened before the change. Keep load and connection pool conditions consistent when comparing both modes.
 
-### 11.6. Đánh giá phân bố
+### 11.6. Evaluating distribution
 
-Một phép thử ít request, dùng một kết nối, không đủ chứng minh thuật toán Service sai. Cần ghi rõ giao thức, số kết nối, mức đồng thời, affinity, số client replica và thời lượng thử.
+A test with few requests over a single connection is not enough to prove a Service algorithm is broken. Record the protocol, connection count, concurrency level, affinity, client replica count, and test duration.
 
-Không tắt keep-alive trong production chỉ để làm biểu đồ phân bố nhìn đều hơn. Nếu mục tiêu là phân phối theo từng request, phải chọn cơ chế đáp ứng mục tiêu đó và đánh giá chi phí tương ứng.
+Do not disable keep-alive in production just to make distribution charts look flatter. If the goal is per-request distribution, choose a mechanism that satisfies that goal and evaluate its associated cost.
 
-## 12. Chẩn đoán những kết quả dễ gây nhầm
+## 12. Diagnosing misleading results
 
-| Hiện tượng | Điểm cần kiểm tra |
+| Symptom | Point to check |
 | --- | --- |
-| Chạy được `http://inventory` dù builder chưa tích hợp LoadBalancer | Có thể đang gọi DNS Service bằng HTTP client thông thường |
-| POD chọn `PodIP:80` trong ví dụ backend lắng nghe 8080 | Đối chiếu instance được tạo, tên cổng, endpoint port và implementation |
-| SERVICE chọn cổng quản trị | Kiểm tra Service có nhiều cổng và `loadbalancer.port-name` |
-| SERVICE có đích nhưng request timeout | Kiểm tra Service endpoint, DNS, dataplane, policy và backend |
-| POD lỗi sau rollout trong khi Service vẫn gọi được | Kiểm tra dữ liệu endpoint cũ, cache và đường mạng tới Pod mới |
-| Nhiều request SERVICE đều về một Pod | Kiểm tra connection reuse, HTTP/2, affinity và điều kiện thử |
-| Đổi mode mà hành vi không đổi | Kiểm tra profile/cấu hình có hiệu lực, lần khởi tạo context và builder thực sự được dùng |
-| Client ở ngoài cluster không gọi được | Kiểm tra route tới Pod hoặc Service và khả năng phân giải DNS nội bộ |
-| Chỉ gọi được qua Service khi TLS bật | Kiểm tra hostname, SAN và cấu hình TLS cho đích endpoint |
+| `http://inventory` works even though builder lacks LoadBalancer | May be calling Service DNS via a regular HTTP client |
+| POD picks `PodIP:80` while example backend listens on 8080 | Cross-check created instance, port name, endpoint port, and implementation |
+| SERVICE picks management port | Check multi-port Service and `loadbalancer.port-name` |
+| SERVICE has a target but requests time out | Check Service endpoints, DNS, dataplane, policy, and backend |
+| POD fails after rollout while Service still succeeds | Check stale endpoint data, cache, and network path to new Pods |
+| Multiple SERVICE requests all hit one Pod | Check connection reuse, HTTP/2, affinity, and test conditions |
+| Mode changed but behavior unchanged | Check active profile/config, context initialization, and builder actually used |
+| Client outside cluster cannot call | Check route to Pod or Service and internal DNS resolution |
+| Only works via Service when TLS is enabled | Check hostname, SAN, and TLS config for endpoint targets |
 
-Một response backend thành công chỉ chứng minh đường gọi đó hoạt động. Nó chưa xác nhận chế độ cân bằng tải nếu không biết đích đã được chọn bởi thành phần nào.
+A successful backend response only proves that call path worked. It does not confirm the load-balancing mode unless you know which component chose the target.
 
-## 13. Chọn chế độ theo nhu cầu ứng dụng
+## 13. Choosing a mode based on application needs
 
-POD có ý nghĩa khi ứng dụng thực sự cần lựa chọn hoặc quan sát từng backend và có khả năng quản lý độ mới của discovery, route tới endpoint và chính sách lỗi. Các quy tắc theo instance cần được triển khai rõ ràng; metadata chỉ là dữ liệu đầu vào.
+POD makes sense when the application genuinely needs to select or observe individual backends and can manage discovery freshness, endpoint reachability, and error policies. Per-instance rules must be explicitly implemented; metadata is merely input data.
 
-SERVICE có ý nghĩa khi muốn sử dụng hợp đồng mạng ổn định của Service và để cơ chế mạng Kubernetes quyết định backend. Cần hiểu các ảnh hưởng của kết nối, traffic policy và điều kiện sẵn sàng thay vì kỳ vọng cân bằng từng request HTTP.
+SERVICE makes sense when you want to rely on the Service's stable network contract and let Kubernetes networking decide the backend. Understand the effects of connections, traffic policies, and readiness rather than expecting per-HTTP-request balancing.
 
-Nếu chỉ cần gọi một Service bằng tên DNS và không cần chức năng lựa chọn phía Spring, hãy đánh giá HTTP client thông thường trước. Việc thêm DiscoveryClient, LoadBalancer hay Discovery Server cần giải quyết một nhu cầu cụ thể.
+If you only need to call a Service by DNS name and do not require Spring-side selection features, evaluate a regular HTTP client first. Adding DiscoveryClient, LoadBalancer, or Discovery Server should solve a concrete need.
 
-Khi ghi lại quyết định triển khai, nêu rõ service ID, namespace, đích được chọn, cổng tương ứng, nguồn dữ liệu discovery, tầng cache thực sự dùng và cách quan sát backend cuối. Những thông tin này giúp giữ đường gọi nhất quán khi scale Pod, rollout hoặc thay đổi cấu hình.
+When documenting deployment decisions, state the service ID, namespace, selected target, corresponding port, discovery data source, active cache layers, and how the final backend is observed. This information keeps call paths consistent across Pod scaling, rollouts, and configuration changes.

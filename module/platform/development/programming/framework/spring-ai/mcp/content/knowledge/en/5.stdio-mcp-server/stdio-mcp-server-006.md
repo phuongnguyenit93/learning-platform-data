@@ -1,41 +1,41 @@
-# Tách log khỏi stdout để giữ nguyên luồng thông điệp STDIO
+# Separating Logs from stdout to Preserve the STDIO Message Stream
 
-> **Chương:** Xây dựng MCP Server đầu tiên qua STDIO  
+> **Chapter:** Building Your First MCP Server over STDIO  
 > **Module:** SPRING_AI_MCP  
-> **Bối cảnh:** Spring AI giúp xây dựng MCP Server và MCP Client để ứng dụng AI sử dụng tools, resources và prompts qua hợp đồng MCP. Với transport STDIO, một cấu hình logging sai có thể làm hỏng trao đổi JSON-RPC ngay cả khi công cụ Java và `ChatClient` đã được viết đúng.
+> **Context:** Spring AI helps build MCP Servers and MCP Clients so AI applications can use tools, resources, and prompts over the MCP contract. With the STDIO transport, a single misconfigured logger can break JSON-RPC communication even when your Java tool and `ChatClient` are written properly.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò riêng của `stdin`, `stdout` và `stderr` trong một MCP Server dùng transport STDIO.
-2. Nhận diện các nguồn phát sinh dữ liệu ngoài giao thức: `System.out.println`, Spring Boot banner, console logger, thư viện thứ ba và script khởi chạy.
-3. Cấu hình Spring Boot/Logback để **log ứng dụng đi vào `stderr`**, còn **`stdout` chỉ mang thông điệp MCP**.
-4. Kiểm chứng tính sạch của stdout khi server khởi động, gọi công cụ, gặp lỗi và dừng.
-5. Phân biệt lỗi JSON-RPC, lỗi thực thi tool và log chẩn đoán để không phá vỡ hợp đồng client/server.
+1. Explain the distinct roles of `stdin`, `stdout`, and `stderr` in an MCP Server using the STDIO transport.
+2. Identify sources of non-protocol output: `System.out.println`, Spring Boot banners, console loggers, third-party libraries, and launch scripts.
+3. Configure Spring Boot / Logback so **application logs go to `stderr`**, while **`stdout` carries only MCP messages**.
+4. Verify stdout cleanliness during server startup, tool calls, error conditions, and shutdown.
+5. Distinguish JSON-RPC errors, tool execution errors, and diagnostic logs without breaking the client/server contract.
 
-## 1. Vì sao stdout là đường truyền giao thức, không phải màn hình log?
+## 1. Why Is stdout a Protocol Channel and Not a Log Console?
 
-Khi dùng MCP qua **STDIO**, MCP Client thường khởi chạy MCP Server như một tiến trình con rồi trao đổi qua các luồng tiêu chuẩn của hệ điều hành:
+When using MCP over **STDIO**, the MCP Client typically launches the MCP Server as a child process and communicates over the operating system's standard streams:
 
-| Luồng | Hướng nhìn từ MCP Server | Mục đích |
+| Stream | Direction from the MCP Server's perspective | Purpose |
 | --- | --- | --- |
-| `stdin` (standard input) | **Nhận vào** | Nhận request và notification JSON-RPC từ client |
-| `stdout` (standard output) | **Gửi ra** | Gửi response, request hoặc notification JSON-RPC hợp lệ tới client |
-| `stderr` (standard error) | **Gửi ra** | Ghi log, thông báo chẩn đoán và lỗi tiến trình; client có thể thu thập riêng |
+| `stdin` (standard input) | **Inbound** | Receives JSON-RPC requests and notifications from the client |
+| `stdout` (standard output) | **Outbound** | Sends valid JSON-RPC responses, requests, or notifications to the client |
+| `stderr` (standard error) | **Outbound** | Writes logs, diagnostic messages, and process errors; client can collect them separately |
 
 ~~~mermaid
 flowchart LR
-    C["MCP Client<br/>ví dụ ứng dụng Spring AI"] -->|"stdin của server<br/>JSON-RPC"| S["MCP Server<br/>Spring Boot"]
-    S -->|"stdout của server<br/>JSON-RPC"| C
-    S -->|"stderr của server<br/>log chẩn đoán"| L["Console hoặc hệ thống log"]
+    C["MCP Client<br/>e.g. Spring AI app"] -->|"server stdin<br/>JSON-RPC"| S["MCP Server<br/>Spring Boot"]
+    S -->|"server stdout<br/>JSON-RPC"| C
+    S -->|"server stderr<br/>diagnostic logs"| L["Console or logging system"]
 ~~~
 
-Trong transport STDIO của MCP, mỗi thông điệp được mã hóa bằng **UTF-8 JSON-RPC**, thường là **một đối tượng JSON trên một dòng**. Dấu xuống dòng phân cách thông điệp; ký tự xuống dòng nằm trong giá trị JSON phải được escape cho đúng định dạng.
+In MCP's STDIO transport, every message is encoded as **UTF-8 JSON-RPC**, typically **one JSON object per line**. Newlines delimit messages; newline characters inside JSON string values must be properly escaped.
 
-Client đọc stdout với kỳ vọng mọi dòng ở đó là bản tin MCP mà nó có thể phân tích. Nếu server ghi thêm văn bản bất kỳ vào stdout, client có thể hiểu nhầm dòng đó là thông điệp giao thức và báo lỗi.
+The client reads stdout expecting every line there to be a parseable MCP message. If the server writes arbitrary text to stdout, the client may misread that line as a protocol message and fail.
 
-Ví dụ **luồng stdout không hợp lệ**:
+Example of an **invalid stdout stream**:
 
 ~~~text
 Starting Spring Boot application...
@@ -43,54 +43,54 @@ Starting Spring Boot application...
 {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"demo","version":"1.0.0"}}}
 ~~~
 
-Hai dòng đầu là log/banner, **không phải thông điệp JSON-RPC**. Một client nghiêm ngặt có thể báo parse error, từ chối khởi tạo hoặc đóng tiến trình. Việc dòng JSON cuối cùng đúng **không khắc phục** hai dòng gây nhiễu phía trước.
+The first two lines are logs/banner, **not JSON-RPC messages**. A strict client may report a parse error, refuse initialization, or terminate the process. Having a valid JSON line at the end **does not fix** the two noisy lines preceding it.
 
-Ngược lại, log trên **stderr** có thể xuất hiện trong lúc trao đổi bình thường mà không làm sai dữ liệu mà client nhận trên stdout:
+By contrast, logs on **stderr** can be emitted during normal exchanges without corrupting what the client receives on stdout:
 
 ~~~text
 stdout:
 {"jsonrpc":"2.0","id":2,"result":{"tools":[]}}
 
 stderr:
-2026-11-28 08:10:12 INFO  c.e.mcp.ToolRegistry - Đã công bố 0 công cụ
+2026-11-28 08:10:12 INFO  c.e.mcp.ToolRegistry - Published 0 tools
 ~~~
 
-Hai phần trên minh họa **hai luồng khác nhau**, không phải nội dung cần nối vào cùng một file hoặc pipe.
+The two sections above illustrate **two separate streams**, not content to concatenate into the same file or pipe.
 
-## 2. Quy tắc bất biến của MCP Server qua STDIO
+## 2. The Invariant Rule of STDIO MCP Servers
 
-**Quy tắc:** Trong toàn bộ vòng đời của tiến trình MCP Server, **stdout dành riêng cho JSON-RPC của transport**.
+**Rule:** Throughout the entire lifecycle of the MCP Server process, **stdout is reserved exclusively for transport JSON-RPC**.
 
-Để bảo vệ quy tắc này:
+To uphold this rule:
 
-- Không dùng `System.out.print/println/printf` để ghi thông tin khởi động, debug, trạng thái tool hoặc stack trace.
-- Không để console logger mặc định ghi log lên stdout.
-- Tắt Spring Boot startup banner hoặc đảm bảo nó không xuất hiện trên stdout.
-- Không để shell script, wrapper, bộ khởi chạy hoặc thư viện phụ in chú thích, progress bar và banner vào stdout.
-- Không gộp stderr vào stdout bằng `2>&1` khi stdout đang được MCP Client dùng làm kênh giao thức.
-- Không tự ghi JSON-RPC vào stdout từ tool Java nếu transport/SDK đã sở hữu luồng này; để MCP SDK quản lý encoding, phân tách dòng và phản hồi.
-- Nếu cần truy vết, ghi vào stderr hoặc hệ thống log phù hợp, và che dữ liệu nhạy cảm.
+- Never use `System.out.print/println/printf` for startup messages, debug output, tool status, or stack traces.
+- Never let a default console logger write logs to stdout.
+- Disable the Spring Boot startup banner or ensure it never appears on stdout.
+- Never let shell scripts, wrappers, launchers, or third-party libraries print notices, progress bars, or banners to stdout.
+- Never merge stderr into stdout with `2>&1` while stdout is used by an MCP Client as the protocol channel.
+- Never write JSON-RPC to stdout manually from a Java tool when the transport/SDK owns the stream; let the MCP SDK manage encoding, line framing, and responses.
+- When tracing is needed, write to stderr or an appropriate logging system, and mask sensitive data.
 
-**Điểm dễ nhầm:** `System.err.println` và logger cấu hình ra stderr **được phép** dùng cho chẩn đoán, nhưng chúng không phải cơ chế trả kết quả tool cho client. Kết quả và lỗi nghiệp vụ vẫn phải đi qua API MCP/Spring AI để được đóng gói đúng hợp đồng.
+**Common pitfall:** `System.err.println` and loggers routed to stderr **are allowed** for diagnostics, but they are not a mechanism for returning tool results to the client. Business results and errors must still go through the MCP/Spring AI APIs so they are framed per the contract.
 
-## 3. Các nguồn thường làm bẩn stdout
+## 3. Common Sources That Pollute stdout
 
-| Nguồn | Ví dụ | Cách xử lý |
+| Source | Example | How to handle |
 | --- | --- | --- |
-| Mã ứng dụng | `System.out.println("Tool đã chạy")` | Dùng `Logger` được cấu hình ghi stderr |
-| Spring Boot banner | Banner ASCII hoặc dòng giới thiệu lúc khởi động | Tắt banner trong cấu hình STDIO |
-| Logback console appender | `ConsoleAppender` mặc định thường dùng `System.out` | Cấu hình `target` là `System.err` |
-| Thư viện bên thứ ba | In banner/diagnostic trực tiếp lên stdout | Điều chỉnh cấu hình thư viện hoặc loại bỏ đường in không phù hợp |
-| Lỗi chưa bắt | Stack trace in ra stdout bởi mã riêng | Log lỗi lên stderr và xử lý lỗi qua giao thức |
-| Shell script khởi động | `echo "Starting..."` trước lệnh chạy Java | Bỏ dòng `echo` ra stdout hoặc chuyển sang stderr |
-| Công cụ theo dõi | Progress bar, debug agent, wrapper | Tắt output gây nhiễu hoặc chuyển luồng |
-| Redirect sai | `2>&1` | Giữ stdout/stderr độc lập khi MCP Client nối pipe |
+| Application code | `System.out.println("Tool executed")` | Use a `Logger` configured to write to stderr |
+| Spring Boot banner | ASCII banner or startup line | Disable the banner in STDIO configuration |
+| Logback console appender | Default `ConsoleAppender` usually uses `System.out` | Set `target` to `System.err` |
+| Third-party libraries | Printing banners/diagnostics directly to stdout | Adjust library config or eliminate noisy print paths |
+| Uncaught errors | Stack traces printed to stdout by custom code | Log errors to stderr and report failures over the protocol |
+| Startup shell scripts | `echo "Starting..."` before invoking Java | Remove stdout `echo` lines or redirect them to stderr |
+| Monitoring tools | Progress bars, debug agents, wrappers | Suppress noisy output or redirect streams |
+| Wrong redirection | `2>&1` | Keep stdout/stderr independent when the MCP Client attaches pipes |
 
-Lỗi thường gây nhầm lẫn là: chạy server trực tiếp trong terminal thấy dòng log và JSON trộn lẫn. Terminal có thể **hiển thị cả stdout lẫn stderr trên cùng một màn hình**, ngay cả khi chúng thực tế là hai luồng riêng biệt. Vì vậy **nhìn màn hình không đủ kết luận** stdout đã bị nhiễu; hãy kiểm tra hai luồng bằng redirect độc lập.
+A frequent source of confusion is running the server directly in a terminal and seeing logs and JSON interleaved. A terminal can **display both stdout and stderr on the same screen**, even when they are actually two separate streams. Therefore, **looking at the terminal screen is not enough to conclude** stdout is polluted; verify the two streams using independent redirection.
 
-## 4. Cấu hình Spring Boot dành cho MCP STDIO
+## 4. Spring Boot Configuration for MCP STDIO
 
-Giả sử ứng dụng Spring Boot sử dụng MCP Server starter phù hợp với phiên bản Spring AI của dự án. Với các dòng Spring AI có thuộc tính `spring.ai.mcp.server.stdio`, cấu hình minh họa:
+Assume the Spring Boot application uses the MCP Server starter appropriate for your project's Spring AI version. For Spring AI versions providing `spring.ai.mcp.server.stdio`, an illustrative config is:
 
 ~~~yaml
 # application.yml
@@ -107,20 +107,20 @@ spring:
         version: 1.0.0
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `web-application-type: none` tránh khởi động web server khi ứng dụng chỉ cần tiến trình MCP STDIO.
-- `banner-mode: "off"` tắt Spring Boot startup banner, ngăn văn bản không thuộc giao thức lọt vào stdout.
-- `stdio: true` chọn chế độ MCP Server dùng STDIO trong dòng starter có hỗ trợ thuộc tính này.
-- `enabled`, `name` và `version` thiết lập trạng thái/bản định danh server theo cấu hình được phiên bản Spring AI hỗ trợ.
+- `web-application-type: none` avoids starting a web server when the app only needs a STDIO MCP process.
+- `banner-mode: "off"` turns off the Spring Boot startup banner, preventing non-protocol text from entering stdout.
+- `stdio: true` enables the STDIO MCP Server mode in starter lines supporting this property.
+- `enabled`, `name`, and `version` configure server state and identity as supported by your Spring AI release.
 
-**Lưu ý phiên bản:** các tên starter và thuộc tính server/transport có thể được điều chỉnh giữa các bản Spring AI. Xác nhận cấu hình từ tài liệu và metadata của **đúng phiên bản dependency** trong dự án. Bài học tập trung vào nguyên tắc bất biến: dù cấu hình transport theo cách nào, khi dùng STDIO thì stdout vẫn phải dành riêng cho thông điệp giao thức.
+**Version note:** starter names and server/transport properties may change across Spring AI releases. Verify configuration from the documentation and metadata of **your exact dependency version** in the project. This lesson focuses on the invariant principle: regardless of how transport is configured, when using STDIO, stdout must remain strictly for protocol messages.
 
-Chỉ tắt banner **chưa đủ**. Spring Boot và thư viện ứng dụng có thể vẫn dùng console logging ghi ra stdout.
+Turning off the banner alone **is not enough**. Spring Boot and application libraries can still write console logs to stdout.
 
-## 5. Chuyển Logback console logging sang stderr
+## 5. Redirecting Logback Console Logging to stderr
 
-Spring Boot thường dùng Logback khi đi với cấu hình logging mặc định. Đặt file `src/main/resources/logback-spring.xml` (hoặc dùng cơ chế logging tương đương của ứng dụng) để console logger ghi vào `System.err`:
+Spring Boot normally uses Logback with its default logging setup. Place `src/main/resources/logback-spring.xml` (or use your app's equivalent logging configuration) so the console logger writes to `System.err`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -142,25 +142,25 @@ Spring Boot thường dùng Logback khi đi với cấu hình logging mặc đ�
 </configuration>
 ~~~
 
-Một cấu hình tương tự có thể chọn `WARN` hoặc `ERROR` cho môi trường chạy sản phẩm nếu mức `INFO` tạo nhiều dữ liệu. Hãy dùng mức log phù hợp yêu cầu vận hành và nhu cầu chẩn đoán.
+A similar configuration can select `WARN` or `ERROR` for production if `INFO` produces too much volume. Choose log levels suited to operational and diagnostic needs.
 
-### 5.1. Tại sao cấu hình này an toàn hơn console mặc định?
+### 5.1. Why Is This Configuration Safer Than the Default Console?
 
-`ConsoleAppender` hỗ trợ `target` tới `System.out` hoặc `System.err`; nếu không chỉ định, console output có thể ghi vào stdout. Bằng cách cấu hình `target=System.err`, các lời gọi Logback như `logger.info(...)` và `logger.error(...)` được đưa sang luồng stderr.
+`ConsoleAppender` supports `target` values `System.out` or `System.err`; if unspecified, console output can write to stdout. By setting `target=System.err`, Logback calls such as `logger.info(...)` and `logger.error(...)` are routed to the stderr stream.
 
-Cần kiểm tra **mọi appender đang hoạt động**, đặc biệt khi ứng dụng đã có file cấu hình logging khác, profile theo môi trường hoặc dependency khởi tạo logger riêng. Chỉ cần một appender còn trỏ tới stdout là có thể làm hỏng MCP transport.
+Inspect **every active appender**, especially when the app already has other logging config files, environment profiles, or dependencies creating their own loggers. Even a single appender still pointing to stdout can break the MCP transport.
 
-Nếu dự án dùng Log4j2 hoặc thư viện logging khác, cấu hình đích stderr theo cơ chế tương ứng. File `logback-spring.xml` chỉ có tác dụng khi Logback thật sự là backend được ứng dụng dùng.
+If the project uses Log4j2 or another logging library, configure its stderr target via the equivalent mechanism. `logback-spring.xml` only takes effect when Logback is actually the active logging backend.
 
-### 5.2. Một số lựa chọn khác
+### 5.2. Alternative Options
 
-Có thể gửi log vào file hoặc dịch vụ giám sát khi cần lưu lâu dài. Tuy nhiên, log file không phải là giải pháp tự động nếu **vẫn còn appender stdout**. Hãy đảm bảo mọi appender đồng thời hoạt động đều không phát thông điệp chẩn đoán ra stdout.
+You can send logs to files or a monitoring service when long-term retention is needed. However, a file appender is not an automatic fix if **a stdout appender is still active**. Ensure none of the concurrently active appenders emit diagnostic lines to stdout.
 
-Ngoài ra, đừng ẩn toàn bộ lỗi bằng cách giảm mức log đến mức không thể chẩn đoán. Đích log phải đúng, sau đó mới cân nhắc mức độ chi tiết và khả năng quan sát.
+Also, never hide all errors by raising log thresholds until diagnostics become impossible. Fix the log destination first, then tune verbosity and observability.
 
-## 6. Mã Java: dùng Logger, không in ra System.out
+## 6. Java Code: Use Logger, Never Print to System.out
 
-Một ví dụ tool Java xử lý thông tin đơn hàng:
+Example Java tool handling order status:
 
 ~~~java
 import org.slf4j.Logger;
@@ -175,48 +175,48 @@ public class OrderTools {
 
     @Tool(
         name = "get_order_status",
-        description = "Tra cứu trạng thái đơn hàng bằng mã."
+        description = "Look up order status by order ID."
     )
     public String getOrderStatus(
-            @ToolParam(description = "Mã đơn hàng") String orderId) {
+            @ToolParam(description = "Order ID") String orderId) {
 
-        log.info("Tra cứu trạng thái đơn hàng {}", orderId);
+        log.info("Looking up status for order {}", orderId);
 
-        // Ví dụ minh họa; hệ thống thật sẽ gọi dịch vụ nghiệp vụ.
-        return "Đơn " + orderId + " đang được giao.";
+        // Illustrative example; a real system will call a business service.
+        return "Order " + orderId + " is out for delivery.";
     }
 }
 ~~~
 
-Tool này cần được đăng ký với MCP Server theo API/cấu hình phù hợp phiên bản Spring AI đang sử dụng. Khi client gọi `tools/call`, giá trị `return` là **kết quả nghiệp vụ** mà thư viện MCP có thể đưa vào response; `log.info(...)` đi qua Logback và được đưa ra stderr theo cấu hình ở mục trước.
+This tool must be registered with the MCP Server using the API/configuration matching your Spring AI version. When a client calls `tools/call`, the `return` value is the **business result** that the MCP library wraps into the response; `log.info(...)` goes through Logback and is written to stderr per the configuration above.
 
-Không dùng:
+Never write:
 
 ~~~java
-// SAI với MCP STDIO:
-System.out.println("Đang tra cứu đơn " + orderId);
-System.out.println("Đã tìm thấy trạng thái đơn");
+// WRONG for MCP STDIO:
+System.out.println("Looking up order " + orderId);
+System.out.println("Found order status");
 ~~~
 
-Hai dòng trên sẽ xen vào các bản tin JSON-RPC mà client đang đọc.
+Those two lines will interleave with the JSON-RPC messages the client is reading.
 
-Nếu cần ghi một lỗi để chẩn đoán:
+If you need to log an error for diagnostics:
 
 ~~~java
 try {
-    // Gọi dịch vụ nghiệp vụ thật.
+    // Call the real business service.
 } catch (RuntimeException ex) {
-    log.error("Không truy vấn được trạng thái đơn hàng", ex);
-    // Sau khi log, xử lý/trả lỗi theo hợp đồng tool của ứng dụng.
+    log.error("Failed to query order status", ex);
+    // After logging, handle/return the error per the app's tool contract.
     throw ex;
 }
 ~~~
 
-Ví dụ thứ hai nhấn mạnh **cách ghi log**, không đưa ra chính sách bắt buộc phải ném lại mọi exception. Tùy nghiệp vụ và cách tích hợp Spring AI, bạn có thể cần chuyển lỗi thành kết quả công cụ phù hợp và tránh lộ stack trace cho mô hình. Dù chọn cách nào, tuyệt đối không `printStackTrace(System.out)`.
+This second snippet highlights **how to log**, not a blanket policy to rethrow every exception. Depending on your business rules and Spring AI integration, you may want to map errors into structured tool results and avoid exposing stack traces to the model. Whichever approach you pick, never call `printStackTrace(System.out)`.
 
-### 6.1. Đừng nhầm phản hồi JSON-RPC với log
+### 6.1. Do Not Confuse JSON-RPC Responses with Logs
 
-Khi một lời gọi tool thành công, client có thể nhận:
+When a tool call succeeds, the client may receive:
 
 ~~~json
 {
@@ -226,7 +226,7 @@ Khi một lời gọi tool thành công, client có thể nhận:
     "content": [
       {
         "type": "text",
-        "text": "Đơn DH-108 đang được giao."
+        "text": "Order DH-108 is out for delivery."
       }
     ],
     "isError": false
@@ -234,13 +234,13 @@ Khi một lời gọi tool thành công, client có thể nhận:
 }
 ~~~
 
-Khi request không hợp lệ ở tầng giao thức, kết quả có thể là response chứa `error`. Khi công cụ thực thi thất bại, hợp đồng tool có thể biểu diễn lỗi bằng `result.isError: true` và nội dung phù hợp.
+When a request is invalid at the protocol layer, the result may be an `error` response. When tool execution fails, the tool contract may represent the error via `result.isError: true` and an appropriate payload.
 
-Cả hai loại dữ liệu này thuộc **luồng JSON-RPC trên stdout** do MCP SDK quản lý. Log chẩn đoán chi tiết về exception thuộc **stderr**. Không thay một response MCP bằng vài dòng văn bản thường trên stdout vì client không có cách ghép chúng với `id` của request.
+Both belong to **the JSON-RPC stream on stdout** managed by the MCP SDK. Detailed exception diagnostics belong on **stderr**. Never replace an MCP response with plain text lines on stdout because the client has no way to correlate them with the request `id`.
 
-## 7. Khởi chạy tiến trình STDIO đúng cách
+## 7. Launching the STDIO Process Properly
 
-MCP Client thường gọi chương trình server như một child process, ví dụ về ý tưởng cấu hình:
+An MCP Client normally invokes the server program as a child process; conceptual configuration example:
 
 ~~~json
 {
@@ -256,48 +256,48 @@ MCP Client thường gọi chương trình server như một child process, ví 
 }
 ~~~
 
-Đây là **ví dụ định dạng cấu hình của một ứng dụng MCP Client**, không phải schema chung bắt buộc của đặc tả MCP. Tên key và cách cung cấp biến môi trường tùy MCP Client đang dùng.
+This is an **example configuration format of a specific MCP Client app**, not a universal schema mandated by the MCP specification. Key names and how environment variables are passed depend on your MCP Client.
 
-Trong mô hình này:
+In this model:
 
-1. Client khởi chạy tiến trình `java`.
-2. Client ghi JSON-RPC vào **stdin** của server.
-3. Client đọc JSON-RPC từ **stdout** của server.
-4. Client có thể đọc/log **stderr** hoặc để hệ điều hành thu thập riêng.
-5. Khi client dừng hoặc đóng kết nối, server nên kết thúc đúng vòng đời transport được triển khai.
+1. The client launches the `java` process.
+2. The client writes JSON-RPC to the server's **stdin**.
+3. The client reads JSON-RPC from the server's **stdout**.
+4. The client may read/log **stderr** or let the OS collect it separately.
+5. When the client stops or closes the connection, the server should exit cleanly according to the implemented transport lifecycle.
 
-Nếu chạy từ shell script, tránh in trạng thái khởi động lên stdout:
+If launching from a shell script, avoid printing startup status to stdout:
 
 ~~~sh
 #!/bin/sh
-# Nếu cần, thông báo này đi ra stderr.
+# If needed, this message goes to stderr.
 printf '%s\n' 'Launching MCP server' >&2
 
-# exec để process Java thay thế shell wrapper.
+# exec replaces the shell wrapper with the Java process.
 exec java -jar /opt/apps/orders-mcp-server.jar
 ~~~
 
-Một script sai:
+An incorrect script:
 
 ~~~sh
 #!/bin/sh
-echo "Starting MCP server..."   # làm bẩn stdout
+echo "Starting MCP server..."   # pollutes stdout
 java -jar /opt/apps/orders-mcp-server.jar
 ~~~
 
-**Tuyệt đối tránh `2>&1` trong đường chạy client/server STDIO.** Cách redirect này gộp stderr vào stdout, khiến ngay cả logger đã được cấu hình đúng cũng làm nhiễu kênh giao thức.
+**Strictly avoid `2>&1` in a STDIO client/server launch path.** That redirection merges stderr into stdout, causing even properly configured loggers to corrupt the protocol channel.
 
-### 7.1. Trường hợp chạy trong container
+### 7.1. Running Inside a Container
 
-Với container, stdout và stderr vẫn là hai luồng được hệ thống runtime thu thập. Nhưng nếu MCP Client giao tiếp qua STDIO với tiến trình server trong container, đầu ra giao thức cần được chuyển nguyên vẹn tới client, còn log nằm trên kênh stderr hoặc kênh logging độc lập.
+With containers, stdout and stderr remain two separate streams collected by the container runtime. However, if an MCP Client communicates over STDIO with a server process inside a container, protocol output must pass intact to the client while logs remain on stderr or an independent logging channel.
 
-Không giả định rằng `docker logs` là “stdout thuần”: nhiều công cụ xem log sẽ tổng hợp cả stdout và stderr khi hiển thị. Cần đo đúng đường truyền mà client thực sự đang đọc.
+Never assume `docker logs` shows "pure stdout": many log viewers combine both stdout and stderr when displaying output. Measure the exact stream the client actually reads.
 
-## 8. Kiểm chứng log không xâm nhập stdout
+## 8. Verifying Logs Do Not Leak into stdout
 
-### 8.1. Đo riêng từng luồng
+### 8.1. Measuring Each Stream Separately
 
-Khi chẩn đoán, có thể redirect hai luồng vào hai file **chỉ trong một phiên thử nghiệm riêng**.
+When diagnosing, you can redirect the two streams into separate files **during an isolated test run**.
 
 Linux/macOS:
 
@@ -311,142 +311,142 @@ Windows Command Prompt:
 java -jar orders-mcp-server.jar 1>protocol.stdout 2>diagnostics.stderr
 ~~~
 
-`1>` là stdout, `2>` là stderr. Trên Windows, `cmd.exe` hữu ích cho phép quan sát redirect của tiến trình native; một số lệnh redirection trong Windows PowerShell 5.1 có thể xử lý encoding của native output khác mong đợi.
+`1>` is stdout and `2>` is stderr. On Windows, `cmd.exe` is helpful for observing native process redirection cleanly; some redirection operators in Windows PowerShell 5.1 may handle native output encoding unexpectedly.
 
-**Giới hạn của phép thử này:** nếu không có MCP Client gửi request vào stdin, server có thể chỉ chờ hoặc kết thúc khi nhận EOF. Vì vậy một file `protocol.stdout` rỗng trong lần chạy này chưa chứng minh server đã trả response đúng. Cần thêm một bài kiểm tra dùng MCP Client thực tế để thực hiện `initialize` và gọi tool.
+**Limitation of this check:** without an MCP Client sending requests to stdin, the server may simply wait or exit on EOF. Thus, an empty `protocol.stdout` file in this run does not prove the server returns valid responses. You still need a test with a real MCP Client performing `initialize` and tool calls.
 
-Tuy nhiên, phép thử này rất hữu ích để phát hiện **banner/log xuất hiện khi khởi động**, trước khi có request.
+Still, this test is very effective for catching **banners or logs emitted at startup**, before any request arrives.
 
-### 8.2. Kiểm thử end-to-end với MCP Client
+### 8.2. End-to-End Testing with an MCP Client
 
-Hãy dùng một client STDIO thực tế để:
+Use a real STDIO client to:
 
-1. Khởi chạy MCP Server bằng lệnh `java -jar ...` với logging chuyển sang stderr.
-2. Gửi request `initialize` với `protocolVersion` phù hợp, xác nhận response cùng `id` và thương lượng capability thành công.
-3. Gửi `notifications/initialized` theo vòng đời MCP.
-4. Gửi `tools/list` và kiểm tra danh sách công cụ được công bố.
-5. Gửi `tools/call` với tham số hợp lệ, sau đó tham số không hợp lệ và trường hợp nghiệp vụ lỗi.
-6. Khi các request đang chạy, bật log mức phù hợp để xác nhận thông điệp chẩn đoán xuất hiện **chỉ trong stderr**.
-7. Dừng tiến trình và kiểm tra log shutdown/stack trace nếu có vẫn không ghi ra stdout.
+1. Launch the MCP Server with `java -jar ...` and logging routed to stderr.
+2. Send an `initialize` request with a suitable `protocolVersion`, confirming the response matches `id` and capability negotiation succeeds.
+3. Send `notifications/initialized` per the MCP lifecycle.
+4. Send `tools/list` and inspect the published tools list.
+5. Send `tools/call` with valid arguments, then invalid arguments, then a business error case.
+6. While requests are running, enable an appropriate log level to verify diagnostic messages appear **only in stderr**.
+7. Stop the process and verify shutdown logs or stack traces, if any, still do not write to stdout.
 
-### 8.3. Tiêu chí kiểm tra dữ liệu stdout
+### 8.3. Criteria for Inspecting stdout Data
 
-Đối với mỗi dòng dữ liệu thực sự nhận được trên stdout:
+For every line actually received on stdout:
 
-- Có thể giải mã UTF-8 và parse như **một** thông điệp JSON.
-- Nội dung là một bản tin JSON-RPC hợp lệ của phiên bản MCP/transport đang dùng: có `jsonrpc: "2.0"` và hình dạng request, response hoặc notification phù hợp.
-- Response có `id` khớp request; không xuất hiện dòng banner, `INFO`, `WARN`, stack trace hoặc văn bản debug.
-- Không có escape sequence tạo màu terminal, progress bar hoặc ký tự điều khiển bất thường ở giữa thông điệp.
-- Một lời gọi tool phát sinh log trên stderr **không thêm bất kỳ dòng văn bản thường nào** vào stdout.
+- Can be decoded as UTF-8 and parsed as **one** JSON message.
+- Content is a valid JSON-RPC message for the active MCP/transport version: includes `jsonrpc: "2.0"` and valid request, response, or notification structure.
+- Responses match the request's `id`; no banners, `INFO`, `WARN`, stack traces, or debug text appear.
+- No terminal color escape codes, progress bars, or unexpected control characters appear inside messages.
+- A tool call emitting logs to stderr **adds zero plain-text lines** to stdout.
 
-Trong các ví dụ tài liệu, JSON được trình bày nhiều dòng để dễ đọc. Trên kênh STDIO thực tế, thông điệp được mã hóa thành **một dòng JSON**, không gửi pretty-printed JSON nhiều dòng để client hiểu nhầm mỗi dòng là một message.
+In documentation examples, JSON is formatted across multiple lines for readability. On a real STDIO channel, each message is encoded as **a single JSON line**; never emit multi-line pretty-printed JSON that would trick a client into treating each line as a separate message.
 
-### 8.4. Kiểm thử hồi quy nên có
+### 8.4. Recommended Regression Tests
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 | --- | --- |
-| Khởi động thông thường | stdout không có Spring Boot banner hoặc log khởi động |
-| Công cụ gọi thành công | Kết quả hợp đồng MCP đúng, log nếu có chỉ ở stderr |
-| Công cụ báo lỗi nghiệp vụ | Client nhận kết quả/lỗi theo contract; stack trace không lọt stdout |
-| Tham số tool không hợp lệ | Client nhận lỗi có cấu trúc, không có text chẩn đoán chen ngang |
-| Nhiều lời gọi song song | Mỗi response ghép đúng `id`; log xen kẽ chỉ ở stderr |
-| Server bị lỗi khởi tạo | stderr có thông tin chẩn đoán; stdout không chứa stack trace thô |
-| Dừng ứng dụng | Thông điệp shutdown, nếu có, không vào stdout |
-| Chạy qua wrapper/container | Wrapper không thêm `echo` hoặc gộp stderr vào stdout |
+| Normal startup | stdout has no Spring Boot banner or startup logs |
+| Successful tool call | Valid MCP contract result; logs, if any, appear only on stderr |
+| Tool business error | Client receives contract-compliant result/error; no stack trace leaks to stdout |
+| Invalid tool parameters | Client receives structured error with no interleaved diagnostic text |
+| Concurrent calls | Each response matches its `id`; interleaved logs appear only on stderr |
+| Server startup failure | stderr captures diagnostics; stdout contains no raw stack traces |
+| Application shutdown | Shutdown messages, if any, never enter stdout |
+| Running via wrapper/container | Wrapper adds no `echo` and does not merge stderr into stdout |
 
-Đừng chỉ kiểm tra rằng “không thấy log” trong một lần chạy khi log level quá cao; cần phát sinh **ít nhất một log có chủ đích** và xác nhận nó được chuyển đúng luồng.
+Do not just verify "no logs appeared" in a run with the log threshold cranked too high; intentionally emit **at least one log line** and confirm it lands on the right stream.
 
-## 9. Xử lý khi client báo không đọc được JSON-RPC
+## 9. Handling Clients Reporting Unreadable JSON-RPC
 
-Một quy trình chẩn đoán hợp lý:
+A systematic diagnostic workflow:
 
 ~~~mermaid
 flowchart TD
-    A["Client STDIO báo lỗi parse / handshake"] --> B["Thu riêng stdout và stderr"]
-    B --> C{"stdout có banner hoặc log?"}
-    C -- "Có" --> D["Sửa println, banner, appender, wrapper"]
-    D --> E["Chạy lại initialize / tools/list"]
-    C -- "Không" --> F{"JSON-RPC đúng encoding và format dòng?"}
-    F -- "Không" --> G["Kiểm tra BOM/SDK/transport và nguồn ghi stdout"]
+    A["STDIO Client reports parse / handshake error"] --> B["Capture stdout and stderr separately"]
+    B --> C{"Does stdout contain banners or logs?"}
+    C -- "Yes" --> D["Fix println, banner, appender, wrapper"]
+    D --> E["Re-run initialize / tools/list"]
+    C -- "No" --> F{"Are JSON-RPC encoding and line framing valid?"}
+    F -- "No" --> G["Check BOM/SDK/transport and stdout writers"]
     G --> E
-    F -- "Có" --> H["Kiểm tra protocolVersion, capability và vòng đời MCP"]
+    F -- "Yes" --> H["Check protocolVersion, capabilities, and MCP lifecycle"]
     H --> E
-    E --> I{"Client trao đổi thành công?"}
-    I -- "Chưa" --> B
-    I -- "Rồi" --> J["Bổ sung kiểm thử hồi quy"]
+    E --> I{"Client exchange succeeds?"}
+    I -- "Not yet" --> B
+    I -- "Yes" --> J["Add regression tests"]
 ~~~
 
-Các câu hỏi cụ thể:
+Specific questions:
 
-**1. Client báo “Unexpected token S in JSON”.**  
-Kiểm tra stdout có bắt đầu bằng `Starting...` hoặc `Spring Boot...` không. Nếu có, tắt banner và chuyển logger/wrapper ra stderr.
+**1. Client reports "Unexpected token S in JSON".**  
+Check whether stdout starts with `Starting...` or `Spring Boot...`. If so, disable the banner and redirect loggers/wrappers to stderr.
 
-**2. Logback đã trỏ stderr nhưng client vẫn lỗi.**  
-Tìm `System.out.println` trong code và các thư viện/agent/wrapper khác. Logback không thể tự chặn mọi output được viết trực tiếp lên `System.out`.
+**2. Logback is already pointed at stderr, yet the client still fails.**  
+Search for `System.out.println` in your code and third-party libraries/agents/wrappers. Logback cannot automatically intercept writes made directly to `System.out`.
 
-**3. Có log WARN/ERROR khi gọi tool, nhưng JSON-RPC vẫn hợp lệ.**  
-Đó có thể là tình huống đúng: log trên stderr không làm hỏng stdout. Hãy xem lỗi nghiệp vụ trong JSON-RPC response và phân loại kết quả theo hợp đồng tool.
+**3. WARN/ERROR logs appear during a tool call, yet JSON-RPC remains valid.**  
+That can be completely normal: logs on stderr do not corrupt stdout. Inspect the business error inside the JSON-RPC response and handle it according to the tool contract.
 
-**4. Terminal cho thấy log và JSON xen kẽ, nhưng client chạy bình thường.**  
-Chưa đủ cơ sở kết luận lỗi. Terminal thường hiển thị hai stream cùng lúc; dùng redirect riêng để xác minh.
+**4. The terminal shows logs and JSON mixed together, yet the client runs fine.**  
+Not enough evidence of a bug. Terminals usually display both stdout and stderr together; split the streams to verify.
 
-**5. Đã redirect stderr nhưng ứng dụng không phản hồi.**  
-Kiểm tra `stdin` còn được nối với client không, phiên bản MCP được thương lượng, timeout, cấu hình transport và việc server có thực sự khởi động. Không phải mọi lỗi không phản hồi đều do log.
+**5. Redirected stderr already, yet the application does not respond.**  
+Check whether `stdin` is still attached to the client, negotiated MCP version, timeouts, transport configuration, and whether the server actually started. Not every hang is caused by logging.
 
-**6. Đổi logging rồi vẫn không khởi tạo được client.**  
-Tách vấn đề version Spring AI BOM, dependency, quyền truy cập, giao thức MCP và transport. Không tự suy từ lỗi handshake rằng logger còn sai nếu stdout đã sạch.
+**6. Changed logging, yet the client still fails to initialize.**  
+Isolate Spring AI BOM versions, dependencies, permissions, MCP protocol, and transport issues. Do not assume the logger is still broken once stdout is verified clean.
 
-## 10. Bảo mật và quan sát hệ thống
+## 10. Security and Observability
 
-Log có thể chứa dữ liệu nhạy cảm. Dù stderr tách khỏi stdout, bạn vẫn cần:
+Logs can contain sensitive data. Even with stderr isolated from stdout, you still need to:
 
-- Không log access token, API key, chuỗi xác thực hoặc dữ liệu cá nhân toàn phần.
-- Chỉ ghi những trường cần thiết để chẩn đoán: method MCP, tên tool, `request id` (nếu có), thời gian xử lý và mã lỗi; che giá trị `arguments` nhạy cảm.
-- Chọn nơi lưu stderr phù hợp với môi trường, thiết lập quyền truy cập và chính sách lưu trữ.
-- Giữ kết quả tool ở API MCP hợp lệ để `ChatClient` và model có thể sử dụng; log không phải kênh phản hồi cho model.
-- Với tool có tác dụng phụ, lưu dấu vết nghiệp vụ phục vụ audit bằng cơ chế phù hợp. Log stderr chỉ hỗ trợ chẩn đoán, không thay thế kiểm soát quyền hoặc cơ chế chống thực thi trùng.
+- Never log access tokens, API keys, auth headers, or full personal data.
+- Log only fields needed for diagnostics: MCP method, tool name, `request id` (if applicable), latency, and error codes; mask sensitive `arguments` values.
+- Choose a stderr storage location appropriate for your environment, with proper access controls and retention policies.
+- Keep tool results in the valid MCP API so `ChatClient` and the model can consume them; logs are not a feedback channel to the model.
+- For tools with side effects, store business audit trails through a proper audit mechanism. Stderr logs aid debugging; they do not replace authorization checks or duplicate-execution guards.
 
-Lưu ý: Spring AI BOM quản lý phiên bản thư viện. Nó không bảo đảm Logback đã trỏ `System.err` và không thể ngăn code bên ngoài gọi `System.out.println`. Nguyên tắc “stdout dành riêng cho giao thức” cần được kiểm tra mỗi khi đổi starter, logging backend, phiên bản Java, wrapper hoặc môi trường triển khai.
+Note: Spring AI BOM manages library versions. It does not guarantee Logback is pointed at `System.err`, nor can it stop external code from calling `System.out.println`. The "stdout strictly for protocol" rule must be re-verified whenever you change starters, logging backends, Java versions, wrappers, or deployment environments.
 
-## 11. Thực hành: sửa một MCP Server đang làm bẩn stdout
+## 11. Practice: Fixing an MCP Server Polluting stdout
 
-**Bối cảnh:** Một MCP Server dùng `get_order_status` đang chạy qua STDIO. MCP Client khởi tạo thất bại khi ứng dụng in startup banner và dòng log INFO ra stdout. Sau khi sửa logger, tool vẫn chứa một lệnh `System.out.println`.
+**Scenario:** An MCP Server providing `get_order_status` runs over STDIO. The MCP Client fails initialization because the app prints the startup banner and INFO logs to stdout. Even after fixing the logger, the tool still contains a `System.out.println` call.
 
-### Yêu cầu thực hiện
+### Tasks
 
-1. Kiểm tra ứng dụng dùng đúng Spring AI MCP Server starter và cấu hình STDIO theo phiên bản đã chọn.
-2. Thiết lập `spring.main.banner-mode: "off"`; cân nhắc `web-application-type: none` với tiến trình chỉ dùng STDIO.
-3. Cấu hình Logback `ConsoleAppender` trỏ `System.err`, kiểm tra mọi appender khác.
-4. Thay `System.out.println` trong công cụ bằng SLF4J Logger; giữ nội dung trả về của tool qua `return` hoặc API phản hồi MCP.
-5. Chạy thử với stdout và stderr được redirect vào hai file riêng, xác nhận log khởi động nằm đúng luồng.
-6. Dùng MCP Client thực gửi `initialize`, `tools/list`, `tools/call`; cố tình phát sinh một log INFO và một lỗi nghiệp vụ.
-7. Kiểm chứng stdout chỉ chứa JSON-RPC hợp lệ; stderr chứa log dự kiến; sau đó kiểm tra thêm tình huống dừng server và chạy qua launcher thực tế.
+1. Verify the application uses the right Spring AI MCP Server starter and STDIO config for your chosen version.
+2. Set `spring.main.banner-mode: "off"`; consider `web-application-type: none` for a STDIO-only process.
+3. Configure Logback's `ConsoleAppender` to target `System.err`, and inspect all other appenders.
+4. Replace `System.out.println` inside the tool with an SLF4J Logger; return the tool's result via `return` or the MCP response API.
+5. Run a test redirecting stdout and stderr into separate files and confirm startup logs go to the right stream.
+6. Use a real MCP Client to send `initialize`, `tools/list`, and `tools/call`; deliberately trigger an INFO log and a business error.
+7. Verify stdout contains only valid JSON-RPC while stderr contains the expected logs; also test server shutdown and running through the actual launcher.
 
-**Tiêu chí đạt:** Client hoàn thành khởi tạo và gọi tool; mỗi thông điệp stdout có thể phân tích theo hợp đồng MCP; log chẩn đoán không xuất hiện trong stdout; tool lỗi vẫn được trả qua cơ chế giao thức thay vì in text ra stdout.
+**Pass criteria:** Client completes initialization and invokes tools; every stdout message parses cleanly per the MCP contract; diagnostic logs never appear in stdout; tool errors are returned via protocol mechanisms rather than plain text printed to stdout.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** Với MCP STDIO, `stdout` dùng để làm gì?  
-**Đáp án:** Mang các thông điệp JSON-RPC của MCP Server tới MCP Client. Không dùng để in log hoặc banner.
+**Question 1.** In MCP STDIO, what is `stdout` used for?  
+**Answer:** Carrying JSON-RPC messages from the MCP Server to the MCP Client. Never use it to print logs or banners.
 
-**Câu 2.** Vì sao `logging.level.root=ERROR` chưa đủ giải quyết?  
-**Đáp án:** Nó chỉ giảm log qua logger; banner, `System.out.println` và output từ thư viện/wrapper vẫn có thể làm bẩn stdout.
+**Question 2.** Why is `logging.level.root=ERROR` not enough to solve the problem?  
+**Answer:** It only reduces logger output; banners, `System.out.println`, and library/wrapper output can still pollute stdout.
 
-**Câu 3.** Logback console appender phải cấu hình `target` nào?  
-**Đáp án:** `System.err` để chuyển log console ra stderr.
+**Question 3.** What `target` must Logback's console appender set?  
+**Answer:** `System.err` to route console logs to stderr.
 
-**Câu 4.** Vì sao không dùng `2>&1` khi MCP Client đọc stdout?  
-**Đáp án:** Vì nó gộp stderr vào stdout, khiến log trở thành dữ liệu mà client cố parse thành JSON-RPC.
+**Question 4.** Why must you avoid `2>&1` when an MCP Client reads stdout?  
+**Answer:** Because it merges stderr into stdout, turning logs into data the client attempts to parse as JSON-RPC.
 
-**Câu 5.** Terminal hiển thị log lẫn JSON-RPC có chắc stdout bị bẩn không?  
-**Đáp án:** Chưa chắc. Terminal thường hiển thị cả stdout lẫn stderr; cần tách luồng để kết luận.
+**Question 5.** If a terminal shows logs mixed with JSON-RPC, is stdout definitely polluted?  
+**Answer:** Not necessarily. Terminals normally render both stdout and stderr together; separate the streams to be sure.
 
-**Câu 6.** Tool bị lỗi nên trả stack trace lên stdout cho dễ debug không?  
-**Đáp án:** Không. Log stack trace (đã kiểm soát dữ liệu nhạy cảm) lên stderr; trả lỗi qua hợp đồng MCP/tool có cấu trúc.
+**Question 6.** Should a failing tool print its stack trace to stdout for easier debugging?  
+**Answer:** No. Log the stack trace (with sensitive data sanitized) to stderr; return errors through the structured MCP/tool contract.
 
-**Câu 7.** Chỉ kiểm tra stdout lúc khởi động đã đủ chưa?  
-**Đáp án:** Chưa. Cần thử khi gọi tool thành công, lỗi, nhiều request đồng thời và shutdown để bắt output phát sinh muộn.
+**Question 7.** Is checking stdout at startup alone sufficient?  
+**Answer:** No. Test successful tool calls, failures, concurrent requests, and shutdown to catch output emitted later.
 
-## Ghi nhớ
+## Key Takeaways
 
-Với **MCP STDIO**, `stdin` nhận thông điệp từ client, **`stdout` chỉ phát thông điệp JSON-RPC**, còn **`stderr` dành cho log chẩn đoán**. Khi xây dựng MCP Server bằng Spring AI, hãy tắt Spring Boot banner, đưa ConsoleAppender của logging backend sang `System.err`, loại bỏ mọi `System.out.println` và tránh wrapper hoặc redirect gộp hai luồng. Kiểm tra bằng MCP Client thật, từ khởi tạo đến gọi tool và xử lý lỗi, để bảo đảm stdout không bị nhiễu trong toàn bộ vòng đời tiến trình.
+With **MCP STDIO**, `stdin` receives messages from the client, **`stdout` emits only JSON-RPC messages**, and **`stderr` carries diagnostic logs**. When building an MCP Server with Spring AI, turn off the Spring Boot banner, point your logging backend's ConsoleAppender to `System.err`, eliminate every `System.out.println`, and avoid wrappers or redirects that merge the two streams. Test with a real MCP Client—from initialization through tool calls and error handling—to ensure stdout remains unpolluted across the entire process lifecycle.

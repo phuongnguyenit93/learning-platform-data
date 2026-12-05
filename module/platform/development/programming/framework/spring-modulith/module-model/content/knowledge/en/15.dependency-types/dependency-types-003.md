@@ -1,16 +1,16 @@
-# Spring bean dependency trong ứng dụng
+# Spring Bean Dependencies in an Application
 
-Trong Spring Boot, một **Spring bean dependency** xuất hiện khi một bean cần một bean khác để thực hiện công việc của mình. Spring IoC container tạo các bean, tìm bean phù hợp cho từng dependency và kết nối chúng thành đồ thị đối tượng khi khởi động ứng dụng.
+In Spring Boot, a **Spring bean dependency** arises when one bean needs another bean to perform its work. The Spring IoC container creates beans, finds matching beans for each dependency, and wires them into an object graph at application startup.
 
-Trong một modular monolith, các bean thường được tổ chức bên trong application module. Bean của module `order` có thể cần bean cung cấp khả năng kiểm tra tồn kho từ module `inventory`. Khi thiết kế quan hệ này, cần hiểu đồng thời hai góc nhìn: dependency injection quyết định bean nào được kết nối lúc chạy; ranh giới module quyết định mã của module tiêu thụ được phép tham chiếu hợp đồng nào.
+In a modular monolith, beans are typically organized inside application modules. A bean in the `order` module may need a bean that provides inventory checks from the `inventory` module. When designing this relationship, you need to understand two perspectives simultaneously: dependency injection determines which beans are wired at runtime; module boundaries determine which contracts the consuming module's code is allowed to reference.
 
-Trong `SPRING_MODULITH_MODULE_MODEL`, Spring bean dependency là phần kết nối ở thời gian chạy giữa các thành phần nghiệp vụ. Bài học này trình bày cách khai báo dependency, cách Spring tìm bean phù hợp, cách tổ chức dependency qua API module và các vấn đề thường gặp khi wiring.
+In `SPRING_MODULITH_MODULE_MODEL`, Spring bean dependencies are the runtime connections between business components. This lesson covers how to declare dependencies, how Spring resolves matching beans, how to organize dependencies across module APIs, and common issues when wiring.
 
-## 1. Spring bean và dependency là gì?
+## 1. What Are Spring Beans and Dependencies?
 
-Spring bean là một đối tượng được Spring IoC container khởi tạo, cấu hình và quản lý vòng đời. Bean có thể được khai báo bằng stereotype như `@Component`, `@Service`, `@Repository`, `@Controller`, hoặc được tạo từ phương thức `@Bean` trong một lớp `@Configuration`.
+A Spring bean is an object instantiated, configured, and lifecycle-managed by the Spring IoC container. A bean can be declared using stereotypes such as `@Component`, `@Service`, `@Repository`, `@Controller`, or created by a `@Bean` method inside a `@Configuration` class.
 
-Một bean có dependency khi nó cần một đối tượng khác để hoàn thành trách nhiệm. Ví dụ, `PlaceOrderService` cần `InventoryAvailability` để kiểm tra số lượng hàng trước khi đặt đơn:
+A bean has a dependency when it requires another object to fulfill its responsibility. For example, `PlaceOrderService` needs `InventoryAvailability` to check stock quantities before placing an order:
 
 ```java
 @Service
@@ -24,19 +24,19 @@ class PlaceOrderService {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `PlaceOrderService` là bean tiêu thụ dependency.
-- `InventoryAvailability` là dependency mà bean cần.
-- Spring tìm một bean có kiểu phù hợp và truyền vào constructor khi tạo `PlaceOrderService`.
+- `PlaceOrderService` is the bean consuming the dependency.
+- `InventoryAvailability` is the dependency the bean needs.
+- Spring locates a bean of a matching type and passes it to the constructor when creating `PlaceOrderService`.
 
-Bean dependency tạo thành một đồ thị kết nối ở runtime. Nếu bean A cần bean B, ta có quan hệ `A → B` theo hướng A sử dụng B.
+Bean dependencies form a runtime wiring graph. If bean A needs bean B, we have the relationship `A → B` in the direction where A uses B.
 
-## 2. Dependency Injection giúp Spring kết nối bean
+## 2. Dependency Injection Helps Spring Wire Beans
 
-Dependency Injection (DI) là cách một đối tượng nhận các dependency từ bên ngoài thay vì tự tạo chúng. Trong Spring, IoC container đảm nhiệm việc cung cấp dependency cho bean.
+Dependency Injection (DI) is a pattern where an object receives its dependencies from outside rather than creating them itself. In Spring, the IoC container is responsible for providing dependencies to beans.
 
-Không dùng DI, một service có thể tự tạo đối tượng cần thiết:
+Without DI, a service might create the required object itself:
 
 ```java
 class PlaceOrderService {
@@ -46,9 +46,9 @@ class PlaceOrderService {
 }
 ```
 
-Cách này khiến service tự quyết định implementation và cách khởi tạo. Việc thay implementation, cấu hình hoặc thay thế trong kiểm thử trở nên khó hơn.
+This approach forces the service to decide both the implementation and how it is instantiated. Swapping implementations, configuring it, or replacing it in tests becomes harder.
 
-Với DI, service khai báo điều nó cần:
+With DI, the service declares what it needs:
 
 ```java
 @Service
@@ -62,11 +62,11 @@ class PlaceOrderService {
 }
 ```
 
-Spring chịu trách nhiệm tìm và cung cấp implementation. Service chỉ tập trung vào nghiệp vụ và hợp đồng mà nó sử dụng.
+Spring takes responsibility for locating and supplying the implementation. The service focuses solely on business logic and the contracts it uses.
 
-## 3. Constructor injection là lựa chọn mặc định nên dùng
+## 3. Constructor Injection Is the Recommended Default
 
-Spring hỗ trợ một số cách injection: constructor, setter và field. Với dependency bắt buộc, constructor injection thường là lựa chọn rõ ràng và an toàn nhất.
+Spring supports several ways to inject dependencies: constructor, setter, and field. For required dependencies, constructor injection is generally the clearest and safest choice.
 
 ```java
 @Service
@@ -84,19 +84,19 @@ class PlaceOrderService {
 }
 ```
 
-Các ưu điểm chính:
+Key benefits:
 
-- Dependency bắt buộc được thể hiện ngay trong constructor.
-- Có thể khai báo field là `final`, tránh thay đổi sau khi tạo đối tượng.
-- Đối tượng không thể được tạo ở trạng thái thiếu dependency bắt buộc.
-- Có thể khởi tạo service trong unit test bằng cách truyền mock hoặc fake trực tiếp.
-- Dependency graph rõ ràng, dễ đọc và dễ phát hiện quan hệ vòng.
+- Required dependencies are immediately visible in the constructor.
+- Fields can be declared `final`, preventing mutation after object creation.
+- The object cannot be created in a state missing required dependencies.
+- The service can be instantiated in unit tests by passing mocks or fakes directly.
+- The dependency graph is explicit, easy to read, and makes cycles easier to spot.
 
-Nếu bean chỉ có một constructor, Spring tự sử dụng constructor đó để injection; thông thường không cần đặt `@Autowired` trên constructor duy nhất.
+If a bean has only one constructor, Spring automatically uses that constructor for injection; usually there is no need to place `@Autowired` on a single constructor.
 
-### Setter injection
+### Setter Injection
 
-Setter injection phù hợp hơn với dependency thực sự tùy chọn hoặc cần được cấu hình sau khi khởi tạo:
+Setter injection is better suited for truly optional dependencies or ones that need to be configured after initialization:
 
 ```java
 @Component
@@ -111,11 +111,11 @@ class ReportExporter {
 }
 ```
 
-`required = false` cho phép bean vẫn được tạo khi không có `AuditWriter`; khi đó mã sử dụng phải xử lý trường hợp `auditWriter` là `null`. Nếu dependency là bắt buộc, constructor injection thường giúp thể hiện hợp đồng rõ hơn. Setter injection cho phép đối tượng tồn tại trước khi dependency được gán, vì vậy cần quản lý trạng thái đó cẩn thận.
+`required = false` allows the bean to still be created when no `AuditWriter` is available; in that case, consuming code must handle `auditWriter` being `null`. If a dependency is mandatory, constructor injection expresses the contract more clearly. Setter injection allows the object to exist before the dependency is assigned, so that state must be managed carefully.
 
-### Field injection
+### Field Injection
 
-Field injection có thể viết ngắn:
+Field injection can be written concisely:
 
 ```java
 @Service
@@ -126,13 +126,13 @@ class PlaceOrderService {
 }
 ```
 
-Tuy nhiên, field injection che giấu dependency trong thân lớp, không hỗ trợ `final` và làm unit test cần đến reflection hoặc Spring context. Với service nghiệp vụ, nên ưu tiên constructor injection.
+However, field injection hides dependencies inside the class body, does not support `final`, and requires reflection or a Spring context in unit tests. For business services, prefer constructor injection.
 
-## 4. Đăng ký bean bằng stereotype
+## 4. Registering Beans with Stereotypes
 
-Spring Boot thường quét component từ package chứa lớp `@SpringBootApplication` và các package con. Vì vậy, đặt lớp ứng dụng tại package gốc giúp Spring tìm bean trong các module.
+Spring Boot typically scans components starting from the package containing the `@SpringBootApplication` class and its subpackages. Therefore, placing the application class in the root package allows Spring to discover beans across modules.
 
-Ví dụ lớp khởi chạy:
+Example application entry class:
 
 ```java
 package com.example.shop;
@@ -149,7 +149,7 @@ public class ShopApplication {
 }
 ```
 
-Module `inventory` cung cấp implementation:
+The `inventory` module provides an implementation:
 
 ```java
 package com.example.shop.inventory.internal;
@@ -173,21 +173,21 @@ class DefaultInventoryAvailability implements InventoryAvailability {
 }
 ```
 
-`@Service` đánh dấu lớp là bean candidate. Component scan tìm lớp và đăng ký bean. Modifier package-private vẫn có thể dùng cho implementation nếu Spring có thể tạo bean; module khác không cần import lớp triển khai này.
+`@Service` marks the class as a bean candidate. Component scanning discovers the class and registers the bean. Package-private visibility can still be used for the implementation as long as Spring can instantiate the bean; other modules do not need to import this implementation class.
 
-Các stereotype phổ biến:
+Common stereotypes:
 
-| Annotation | Vai trò thường gặp |
+| Annotation | Typical Role |
 |---|---|
-| `@Component` | Bean dùng chung, không thuộc stereotype chuyên biệt hơn |
-| `@Service` | Thành phần xử lý nghiệp vụ hoặc điều phối ứng dụng |
-| `@Repository` | Thành phần truy cập dữ liệu, có thể tham gia cơ chế chuyển đổi exception của Spring |
-| `@Controller` / `@RestController` | Thành phần xử lý request web |
-| `@Configuration` | Lớp khai báo cấu hình và phương thức `@Bean` |
+| `@Component` | General-purpose bean, not belonging to a more specialized stereotype |
+| `@Service` | Business logic or application orchestration component |
+| `@Repository` | Data access component, which can participate in Spring's exception translation mechanism |
+| `@Controller` / `@RestController` | Web request handling component |
+| `@Configuration` | Configuration class declaring `@Bean` methods |
 
-## 5. Đăng ký bean bằng `@Bean`
+## 5. Registering Beans with `@Bean`
 
-Khi cần kiểm soát cách tạo đối tượng, có thể khai báo một phương thức `@Bean` trong lớp `@Configuration`:
+When you need control over how an object is created, you can declare a `@Bean` method inside a `@Configuration` class:
 
 ```java
 package com.example.shop.inventory.internal;
@@ -206,13 +206,13 @@ class InventoryConfiguration {
 }
 ```
 
-Spring gọi phương thức factory để tạo bean. Các tham số của phương thức `@Bean` cũng là dependency injection points; container tìm bean `InventoryRepository` và truyền vào khi gọi phương thức.
+Spring calls the factory method to create the bean. The parameters of the `@Bean` method are also dependency injection points; the container locates the `InventoryRepository` bean and passes it in when invoking the method.
 
-Phương thức trả về interface `InventoryAvailability`, vì vậy consumer có thể phụ thuộc vào hợp đồng thay vì implementation. Chọn một cách đăng ký cho cùng một implementation: dùng stereotype trên lớp hoặc tạo bean qua `@Bean`. Đăng ký cả hai có thể tạo nhiều bean cùng cung cấp một kiểu và gây mơ hồ khi injection.
+The method returns the `InventoryAvailability` interface, so consumers can depend on the contract rather than the implementation. Choose one registration approach for a given implementation: either a stereotype on the class or creating the bean via `@Bean`. Registering both can create multiple beans providing the same type and cause ambiguity during injection.
 
-## 6. Spring tìm bean phù hợp như thế nào?
+## 6. How Does Spring Find a Matching Bean?
 
-Khi tạo bean có constructor nhận một dependency, Spring tìm bean candidate tương thích với kiểu cần inject. Ví dụ:
+When creating a bean whose constructor accepts a dependency, Spring searches for a bean candidate compatible with the required type. For example:
 
 ```java
 PlaceOrderService(InventoryAvailability inventoryAvailability) {
@@ -220,30 +220,30 @@ PlaceOrderService(InventoryAvailability inventoryAvailability) {
 }
 ```
 
-Spring tìm bean có thể cung cấp kiểu `InventoryAvailability`. Nếu có đúng một candidate phù hợp, container inject candidate đó.
+Spring looks for a bean capable of providing the `InventoryAvailability` type. If there is exactly one matching candidate, the container injects that candidate.
 
-Nếu không tìm thấy candidate cho dependency bắt buộc, quá trình tạo context thất bại với lỗi thiếu bean, thường được thể hiện qua `NoSuchBeanDefinitionException` hoặc lỗi tạo bean bao quanh nó.
+If no candidate is found for a required dependency, context creation fails with a missing bean error, commonly manifested as `NoSuchBeanDefinitionException` or a bean creation error wrapping it.
 
-Nếu có nhiều candidate cùng phù hợp, Spring không thể tự chọn một cách chắc chắn và có thể báo `NoUniqueBeanDefinitionException`. Khi đó, cần xác định candidate mặc định bằng `@Primary` hoặc chỉ rõ candidate bằng `@Qualifier`.
+If multiple candidates match, Spring cannot reliably pick one on its own and may report `NoUniqueBeanDefinitionException`. In that case, you need to designate a default candidate with `@Primary` or specify the candidate with `@Qualifier`.
 
-### Dùng `@Primary`
+### Using `@Primary`
 
 ```java
 @Service
 @Primary
 class StandardPaymentProcessing implements PaymentProcessing {
-    // Implementation mặc định.
+    // Default implementation.
 }
 
 @Service
 class SandboxPaymentProcessing implements PaymentProcessing {
-    // Implementation dành cho sandbox.
+    // Implementation for sandbox.
 }
 ```
 
-Khi bean khác yêu cầu `PaymentProcessing` mà không có qualifier, Spring ưu tiên candidate được đánh dấu `@Primary`.
+When another bean requests `PaymentProcessing` without a qualifier, Spring prefers the candidate annotated with `@Primary`.
 
-### Dùng `@Qualifier`
+### Using `@Qualifier`
 
 ```java
 @Service
@@ -259,11 +259,11 @@ class PaymentAuditService {
 }
 ```
 
-`@Qualifier` giúp chọn một bean cụ thể trong số nhiều candidate. Hãy dùng qualifier khi ứng dụng thực sự cần nhiều implementation; nếu chỉ có một implementation, không cần thêm tên bean chỉ để làm cấu hình phức tạp hơn.
+`@Qualifier` lets you select a specific bean among multiple candidates. Use qualifiers when the application genuinely needs multiple implementations; if there is only one implementation, avoid adding bean names just to complicate the configuration.
 
-## 7. Bean dependency qua ranh giới application module
+## 7. Bean Dependencies Across Application Module Boundaries
 
-Trong modular monolith, bean của module tiêu thụ nên phụ thuộc vào API được module cung cấp công bố. Ví dụ, module `inventory` có interface ở package gốc:
+In a modular monolith, a bean in a consuming module should depend on the API published by the providing module. For example, the `inventory` module has an interface in its root package:
 
 ```java
 package com.example.shop.inventory;
@@ -274,7 +274,7 @@ public interface InventoryAvailability {
 }
 ```
 
-Implementation nằm trong package nội bộ `inventory.internal`. Module `order` chỉ import interface:
+The implementation lives in the internal package `inventory.internal`. The `order` module only imports the interface:
 
 ```java
 package com.example.shop.order.internal;
@@ -293,9 +293,9 @@ class PlaceOrderService {
 }
 ```
 
-Spring có thể inject bean được đăng ký trong module `inventory`, trong khi mã nguồn của `order` chỉ phụ thuộc vào hợp đồng công khai. Module `inventory` có thể thay implementation mà không buộc `order` import lớp nội bộ mới.
+Spring can inject the bean registered in the `inventory` module, while `order`'s source code depends only on the public contract. The `inventory` module can change its implementation without forcing `order` to import a new internal class.
 
-Nếu module `order` dùng whitelist dependency, khai báo tại package gốc của nó:
+If the `order` module uses a dependency whitelist, declare it on its root package:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -304,7 +304,7 @@ Nếu module `order` dùng whitelist dependency, khai báo tại package gốc c
 package com.example.shop.order;
 ```
 
-Nếu hợp đồng được đặt trong named interface `inventory::spi`, consumer cần khai báo đúng named interface đó:
+If the contract is placed in the named interface `inventory::spi`, the consumer needs to declare that exact named interface:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -313,29 +313,29 @@ Nếu hợp đồng được đặt trong named interface `inventory::spi`, cons
 package com.example.shop.order;
 ```
 
-`@NamedInterface` và `allowedDependencies` mô tả ranh giới kiến trúc. Chúng không tự đăng ký bean. Component scan hoặc cấu hình `@Bean` vẫn chịu trách nhiệm cung cấp bean thực tế cho dependency injection.
+`@NamedInterface` and `allowedDependencies` describe architectural boundaries. They do not register beans on their own. Component scanning or `@Bean` configuration remains responsible for providing the actual beans for dependency injection.
 
-## 8. Bean dependency và module dependency không giống nhau
+## 8. Bean Dependencies and Module Dependencies Are Not the Same
 
-Hai loại quan hệ có liên quan nhưng trả lời các câu hỏi khác nhau:
+The two kinds of relationships are related, yet they answer different questions:
 
-| Khía cạnh | Spring bean dependency | Application module dependency |
+| Aspect | Spring bean dependency | Application module dependency |
 |---|---|---|
-| Phạm vi | Các đối tượng được Spring quản lý | Các package/module trong ứng dụng |
-| Câu hỏi | Bean nào cần bean nào để chạy? | Module nào được phép tham chiếu module nào? |
-| Cách hình thành | Constructor, setter, field hoặc tham số `@Bean` | Tham chiếu kiểu giữa package thuộc các module |
-| Thời điểm quan sát | Khi Spring tạo và kết nối bean trong context | Khi Spring Modulith phân tích mô hình code |
-| Công cụ liên quan | Spring IoC container, ApplicationContext | `ApplicationModules`, `ApplicationModule`, `verify()` |
+| Scope | Objects managed by Spring | Packages/modules in the application |
+| Question | Which bean needs which bean to run? | Which module is allowed to reference which module? |
+| How it forms | Constructor, setter, field, or `@Bean` parameter | Type references between packages belonging to modules |
+| When observed | When Spring creates and wires beans in the context | When Spring Modulith analyzes the code model |
+| Related tools | Spring IoC container, ApplicationContext | `ApplicationModules`, `ApplicationModule`, `verify()` |
 
-Ví dụ, `PlaceOrderService` inject `InventoryAvailability`. Đây là bean dependency nếu có bean phù hợp được đăng ký. Vì interface `InventoryAvailability` nằm trong module `inventory`, mã của `order` cũng tạo module dependency `order → inventory`.
+For example, `PlaceOrderService` injects `InventoryAvailability`. This is a bean dependency if a matching bean is registered. Because the `InventoryAvailability` interface resides in the `inventory` module, `order`'s code also creates the module dependency `order → inventory`.
 
-Nếu bean được tìm bằng tên chuỗi qua `ApplicationContext.getBean("...")`, quan hệ runtime có thể không thể hiện rõ qua import kiểu. Đây là một lý do nên ưu tiên constructor injection bằng interface: dependency vừa rõ với Spring vừa dễ đọc trong mô hình kiến trúc.
+If a bean is looked up by string name via `ApplicationContext.getBean("...")`, the runtime relationship may not show up clearly through type imports. This is one reason to prefer constructor injection with interfaces: dependencies are both explicit to Spring and easy to read in the architectural model.
 
-## 9. Dependency tùy chọn
+## 9. Optional Dependencies
 
-Không phải dependency nào cũng bắt buộc. Nếu một khả năng thực sự tùy chọn, có thể dùng `Optional<T>` hoặc `ObjectProvider<T>` để biểu diễn rõ điều đó.
+Not every dependency is mandatory. If a capability is genuinely optional, you can use `Optional<T>` or `ObjectProvider<T>` to express that explicitly.
 
-Ví dụ với `Optional`:
+Example with `Optional`:
 
 ```java
 @Component
@@ -353,7 +353,7 @@ class OrderNotificationService {
 }
 ```
 
-Ví dụ với `ObjectProvider`:
+Example with `ObjectProvider`:
 
 ```java
 @Component
@@ -374,11 +374,11 @@ class OrderNotificationService {
 }
 ```
 
-`ObjectProvider` còn hỗ trợ truy vấn bean theo nhu cầu và các thao tác như `getIfAvailable()` hoặc `getIfUnique()`. Chỉ nên dùng khi dependency thực sự có thể vắng mặt hoặc cần tra cứu theo thời điểm. Nếu bean là bắt buộc, constructor injection trực tiếp giúp phát hiện cấu hình thiếu ngay khi khởi động.
+`ObjectProvider` also supports on-demand bean queries and operations such as `getIfAvailable()` or `getIfUnique()`. Use them only when the dependency can genuinely be absent or needs on-demand lookup. If a bean is required, direct constructor injection helps catch missing configuration immediately at startup.
 
-## 10. Lazy dependency và thời điểm khởi tạo
+## 10. Lazy Dependencies and Initialization Timing
 
-Mặc định, các singleton bean thường được khởi tạo khi Spring tạo application context. `@Lazy` có thể trì hoãn việc khởi tạo bean hoặc việc resolve một dependency tới khi nó được sử dụng:
+By default, singleton beans are usually initialized when Spring creates the application context. `@Lazy` can defer bean initialization or dependency resolution until it is actually used:
 
 ```java
 @Service
@@ -392,13 +392,13 @@ class ReportService {
 }
 ```
 
-Trong trường hợp này, Spring có thể inject một proxy và chỉ khởi tạo target khi dependency được sử dụng. `@Lazy` hữu ích khi khởi tạo tốn kém hoặc không phải lúc nào cũng cần.
+In this case, Spring can inject a proxy and initialize the target only when the dependency is used. `@Lazy` is useful when initialization is expensive or not always needed.
 
-Tuy nhiên, lazy injection không loại bỏ dependency giữa hai bean và không sửa được ranh giới module không hợp lệ. Nó cũng không phải giải pháp kiến trúc cho một dependency cycle. Hãy dùng nó cho mục đích trì hoãn khởi tạo, không dùng để che giấu quan hệ phụ thuộc khó hiểu.
+However, lazy injection does not eliminate the dependency between two beans and does not fix invalid module boundaries. Nor is it an architectural solution for a dependency cycle. Use it for deferring initialization, not for hiding confusing dependency relationships.
 
-## 11. Circular bean dependency
+## 11. Circular Bean Dependencies
 
-Circular dependency xảy ra khi bean A cần bean B và bean B lại cần bean A:
+A circular dependency occurs when bean A needs bean B and bean B in turn needs bean A:
 
 ```mermaid
 flowchart LR
@@ -406,7 +406,7 @@ flowchart LR
     B --> A
 ```
 
-Ví dụ:
+Example:
 
 ```java
 @Service
@@ -420,20 +420,20 @@ class InventoryService {
 }
 ```
 
-Với constructor injection, Spring không thể tạo bean đầu tiên vì constructor của nó cần bean còn lại, trong khi bean còn lại lại cần bean đầu tiên. Quá trình khởi động sẽ thất bại do circular dependency.
+With constructor injection, Spring cannot create the first bean because its constructor requires the other bean, while the other bean requires the first bean. Startup will fail due to a circular dependency.
 
-Không nên dựa vào cơ chế giải quyết circular reference để giữ thiết kế này. Hãy xem xét:
+You should not rely on circular reference resolution mechanisms to preserve this design. Consider:
 
-- Tách một trách nhiệm chung sang service hoặc abstraction có chủ sở hữu rõ ràng.
-- Đảo chiều dependency bằng interface phù hợp nếu một module chỉ cần gọi một khả năng được cung cấp.
-- Dùng domain event hoặc application event nếu một phía chỉ cần phản ứng sau khi nghiệp vụ bên kia hoàn thành.
-- Đưa điều phối quy trình vào một application service thứ ba thay vì để hai service gọi ngược lẫn nhau.
+- Extracting a shared responsibility into a service or abstraction with clear ownership.
+- Inverting the dependency with an appropriate interface if one module only needs to invoke a provided capability.
+- Using domain events or application events if one side only needs to react after the other side completes its business operation.
+- Moving workflow orchestration into a third application service instead of having two services call back into each other.
 
-Circular bean dependency thường là dấu hiệu cần xem lại trách nhiệm của các bean và có thể phản ánh một dependency cycle ở cấp module.
+Circular bean dependencies are usually a sign to revisit bean responsibilities and may reflect a dependency cycle at the module level.
 
-## 12. Tránh Service Locator và tra cứu bean theo tên
+## 12. Avoid Service Locator and Looking Up Beans by Name
 
-Một bean có thể lấy dependency trực tiếp từ `ApplicationContext`:
+A bean can retrieve a dependency directly from `ApplicationContext`:
 
 ```java
 @Service
@@ -448,14 +448,14 @@ class PlaceOrderService {
     void place(String sku) {
         InventoryAvailability inventory =
                 context.getBean("inventoryAvailability", InventoryAvailability.class);
-        // Sử dụng inventory.
+        // Use inventory.
     }
 }
 ```
 
-Cách này biến dependency thành tra cứu động bằng tên. Người đọc constructor không thấy `PlaceOrderService` cần `InventoryAvailability`; lỗi sai tên bean chỉ xuất hiện khi đường code thực thi; và quan hệ với module cung cấp khó nhận diện hơn.
+This turns the dependency into a dynamic lookup by name. Someone reading the constructor cannot see that `PlaceOrderService` needs `InventoryAvailability`; a typo in the bean name only surfaces when that code path executes; and the relationship to the providing module becomes harder to identify.
 
-Hãy ưu tiên khai báo dependency trực tiếp:
+Prefer declaring dependencies directly:
 
 ```java
 PlaceOrderService(InventoryAvailability inventory) {
@@ -463,15 +463,15 @@ PlaceOrderService(InventoryAvailability inventory) {
 }
 ```
 
-Khi cần lựa chọn implementation, sử dụng `@Qualifier`, `@Primary` hoặc một abstraction/registry có hợp đồng rõ ràng. `ApplicationContext` nên dành cho hạ tầng thực sự cần truy cập container, không nên là cách mặc định để bean lấy các collaborator nghiệp vụ.
+When selecting among implementations is necessary, use `@Qualifier`, `@Primary`, or an abstraction/registry with a clear contract. `ApplicationContext` should be reserved for infrastructure that genuinely needs container access, rather than being the default way for beans to obtain business collaborators.
 
-## 13. Kiểm thử bean dependency
+## 13. Testing Bean Dependencies
 
-Có hai cấp kiểm thử hữu ích: unit test để kiểm tra logic service và Spring context test để kiểm tra wiring.
+There are two useful levels of testing: unit tests to verify service logic and Spring context tests to verify wiring.
 
-### Unit test với dependency giả
+### Unit Tests with Fake Dependencies
 
-Với constructor injection, có thể tạo service trực tiếp và truyền fake hoặc mock:
+With constructor injection, you can instantiate the service directly and pass a fake or mock:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -512,11 +512,11 @@ class PlaceOrderServiceTests {
 }
 ```
 
-Đây là ví dụ minh họa cách thay dependency bằng implementation giả. Trong dự án thực tế, hãy dùng interface và logic nghiệp vụ phù hợp với hợp đồng của service đang kiểm thử.
+This example illustrates replacing a dependency with a fake implementation. In real projects, use interfaces and business logic matching the contract of the service under test.
 
-### Spring context test
+### Spring Context Tests
 
-Để kiểm tra bean đã được đăng ký và inject thành công:
+To verify that beans are registered and injected successfully:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -538,11 +538,11 @@ class InventoryWiringTests {
 }
 ```
 
-Test này xác nhận Spring context có thể cung cấp bean theo kiểu `InventoryAvailability`. Nó kiểm tra bean registration và dependency resolution thực tế.
+This test confirms that the Spring context can provide a bean of type `InventoryAvailability`. It verifies actual bean registration and dependency resolution.
 
-### Kiểm tra module boundary
+### Checking Module Boundaries
 
-`ApplicationModules.verify()` kiểm tra các quy tắc kiến trúc giữa application module:
+`ApplicationModules.verify()` checks architectural rules between application modules:
 
 ```java
 @Test
@@ -551,44 +551,44 @@ void verifiesModuleDependencies() {
 }
 ```
 
-Kiểm tra này bổ sung cho context test. `verify()` kiểm tra module dependency và encapsulation theo mô hình; context test kiểm tra Spring có thể tạo bean và kết nối dependency khi chạy.
+This check complements context tests. `verify()` verifies module dependencies and encapsulation against the model; context tests verify that Spring can create beans and wire dependencies at runtime.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 |---|---|
-| Spring bean dependency giống application module dependency | Bean dependency là quan hệ giữa object runtime; module dependency là quan hệ kiến trúc giữa package/module. |
-| `@Service` tự động tạo mọi dependency mà constructor yêu cầu | Bean phải tồn tại trong context và có candidate phù hợp để Spring inject. |
-| Field injection luôn tương đương constructor injection | Cả hai đều có thể inject nhưng constructor thể hiện dependency bắt buộc rõ hơn và hỗ trợ `final`. |
-| Nhiều bean cùng kiểu thì Spring luôn chọn bean đầu tiên | Cần một candidate duy nhất hoặc quy tắc chọn như `@Primary`/`@Qualifier`. |
-| `@NamedInterface` đăng ký bean | Nó công bố package trong mô hình module; bean vẫn cần stereotype hoặc `@Bean`. |
-| `@Lazy` loại bỏ dependency | Nó trì hoãn khởi tạo hoặc resolve target, nhưng quan hệ dependency vẫn tồn tại. |
-| `ObjectProvider` nên dùng cho mọi dependency | Chỉ dùng khi dependency thực sự tùy chọn hoặc cần tra cứu theo nhu cầu. |
-| `ApplicationModules.verify()` xác nhận Spring context wiring | Nó kiểm tra module architecture; cần context test để xác nhận bean registration và injection. |
-| Có thể dùng `ApplicationContext.getBean()` thay constructor injection cho service | Tra cứu động che giấu dependency và làm coupling khó đọc, khó kiểm tra hơn. |
+| Spring bean dependencies are the same as application module dependencies | Bean dependencies are runtime relationships between objects; module dependencies are architectural relationships between packages/modules. |
+| `@Service` automatically creates any dependency required by a constructor | The bean must exist in the context with a matching candidate for Spring to inject. |
+| Field injection is always equivalent to constructor injection | Both can inject beans, but constructors express required dependencies more clearly and support `final`. |
+| When multiple beans share the same type, Spring always picks the first one | A single candidate or a selection rule such as `@Primary`/`@Qualifier` is required. |
+| `@NamedInterface` registers beans | It exposes a package in the module model; beans still require stereotypes or `@Bean`. |
+| `@Lazy` removes a dependency | It defers initialization or target resolution, while the dependency relationship still exists. |
+| `ObjectProvider` should be used for every dependency | Use it only when the dependency is truly optional or requires on-demand lookup. |
+| `ApplicationModules.verify()` validates Spring context wiring | It validates module architecture; context tests are needed to confirm bean registration and injection. |
+| `ApplicationContext.getBean()` can replace constructor injection for services | Dynamic lookups hide dependencies and make coupling harder to read and test. |
 
-## 15. Checklist thiết kế Spring bean dependency
+## 15. Spring Bean Dependency Design Checklist
 
-- [ ] Xác định bean nào sở hữu trách nhiệm nghiệp vụ và bean nào là collaborator.
-- [ ] Khai báo dependency bắt buộc qua constructor.
-- [ ] Dùng interface nghiệp vụ thay vì phụ thuộc implementation cụ thể khi phù hợp.
-- [ ] Đăng ký bean bằng stereotype hoặc `@Bean` trong module sở hữu nó.
-- [ ] Đặt component scan tại package gốc phù hợp của ứng dụng.
-- [ ] Dùng `@Primary` hoặc `@Qualifier` khi có nhiều bean cùng kiểu.
-- [ ] Chỉ dùng `Optional` hoặc `ObjectProvider` cho dependency thực sự tùy chọn.
-- [ ] Dùng `@Lazy` cho mục đích trì hoãn khởi tạo, không để che giấu dependency cycle.
-- [ ] Tránh circular dependency và service locator trong service nghiệp vụ.
-- [ ] Giữ dependency liên module qua package API hoặc named interface được expose.
-- [ ] Khai báo `allowedDependencies` khi dự án cần whitelist dependency module.
-- [ ] Kết hợp unit test, Spring context test và `ApplicationModules.verify()`.
+- [ ] Identify which bean owns the business responsibility and which beans are collaborators.
+- [ ] Declare required dependencies via constructors.
+- [ ] Use business interfaces instead of depending on concrete implementations when appropriate.
+- [ ] Register beans via stereotypes or `@Bean` in the owning module.
+- [ ] Place component scanning at the appropriate root package of the application.
+- [ ] Use `@Primary` or `@Qualifier` when multiple beans share the same type.
+- [ ] Use `Optional` or `ObjectProvider` only for genuinely optional dependencies.
+- [ ] Use `@Lazy` to defer initialization, not to mask dependency cycles.
+- [ ] Avoid circular dependencies and service locators in business services.
+- [ ] Keep cross-module dependencies going through exposed API packages or named interfaces.
+- [ ] Declare `allowedDependencies` when the project requires a module dependency whitelist.
+- [ ] Combine unit tests, Spring context tests, and `ApplicationModules.verify()`.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Spring bean dependency mô tả một bean cần bean khác để thực hiện công việc. Spring IoC container quản lý việc tạo bean và Dependency Injection kết nối chúng. Constructor injection giúp dependency bắt buộc được thể hiện rõ, dễ kiểm thử và dễ phân tích; `@Qualifier`, `@Primary`, `Optional` và `ObjectProvider` hỗ trợ các trường hợp chọn bean hoặc dependency tùy chọn.
+Spring bean dependencies describe how one bean needs another bean to do its work. The Spring IoC container manages bean creation and Dependency Injection wires them together. Constructor injection makes required dependencies explicit, easy to test, and easy to analyze; `@Qualifier`, `@Primary`, `Optional`, and `ObjectProvider` support bean selection or optional dependency cases.
 
-Trong modular monolith, bean dependency cần tuân theo module boundary. Bean của module tiêu thụ nên phụ thuộc vào API hoặc named interface được module cung cấp công bố, trong khi implementation và bean registration thuộc trách nhiệm module sở hữu. Hãy phân biệt kiểm tra module bằng `ApplicationModules.verify()` với kiểm tra wiring bằng Spring context test để bảo vệ cả kiến trúc lẫn hoạt động runtime.
+In a modular monolith, bean dependencies should respect module boundaries. Beans in a consuming module should depend on APIs or named interfaces published by the providing module, while implementations and bean registration remain the responsibility of the owning module. Distinguish module checks via `ApplicationModules.verify()` from wiring checks via Spring context tests to safeguard both architecture and runtime behavior.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Framework — Dependency Injection](https://docs.spring.io/spring-framework/reference/core/beans/dependencies/factory-collaborators.html)
 - [Spring Framework — Annotation-based Container Configuration](https://docs.spring.io/spring-framework/reference/core/beans/annotation-config.html)

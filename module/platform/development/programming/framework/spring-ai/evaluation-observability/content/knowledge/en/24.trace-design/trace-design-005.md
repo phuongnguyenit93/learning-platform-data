@@ -1,46 +1,46 @@
-# Đặt tên span và thuộc tính có giá trị chẩn đoán
+# Naming Spans and Attributes with Diagnostic Value
 
-Một trace có thể chứa đầy đủ các spans mà vẫn khó điều tra nếu chúng mang tên chung chung như `process`, `request` hoặc `callModel`, không có metadata về phiên bản prompt, model, retriever, tool và outcome. Ngược lại, nếu tên span chứa nguyên văn câu hỏi, user ID hoặc mã đơn hàng, trace trở nên khó tổng hợp, tốn chi phí lưu trữ và có thể làm lộ dữ liệu nhạy cảm. Thiết kế tốt cần trả lời được hai câu hỏi: **span đang đo operation nào?** và **những thuộc tính nào giúp giải thích điều gì đã xảy ra?**
+A trace can contain every span yet remain hard to investigate if spans carry generic names like `process`, `request`, or `callModel` with no metadata about prompt version, model, retriever, tool, and outcome. Conversely, if span names embed raw questions, user IDs, or order numbers, traces become hard to aggregate, expensive to store, and risk exposing sensitive data. Good design must answer two questions: **which operation is this span measuring?** and **which attributes explain what happened?**
 
-Bài học thuộc chương **Thiết kế trace** của module `SPRING_AI_EVALUATION_OBSERVABILITY`. Module này giúp đánh giá chất lượng ứng dụng Spring AI bằng dataset, tiêu chí relevance/fact checking, kiểm thử RAG/tool calling, đồng thời theo dõi metrics, traces, chi phí và độ trễ qua các phiên bản prompt, model và pipeline. Vì vậy, quy ước span ở đây cần phục vụ cả chẩn đoán vận hành lẫn phân tích evaluation.
+This lesson belongs to the **Trace Design** chapter of the `SPRING_AI_EVALUATION_OBSERVABILITY` module. This module supports evaluating Spring AI application quality with datasets, relevance/fact-checking criteria, and RAG/tool-calling tests, while tracking metrics, traces, cost, and latency across prompt, model, and pipeline versions. Accordingly, the conventions here serve both operational diagnostics and evaluation analysis.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Đặt tên span ổn định, mô tả operation và không chứa dữ liệu theo từng request.
-- Chọn attributes có ích cho HTTP, retrieval, embedding, vector store, reranker, model, tool và judge.
-- Phân biệt resource attributes, span attributes, events, logs và metrics.
-- Thiết kế low-cardinality metric dimensions và high-cardinality trace details đúng chỗ.
-- Dùng Micrometer Observation trong Spring Boot/Spring AI để ghi metadata theo allowlist.
-- Phân tích trace theo prompt/model/index/rubric version mà không làm lẫn lỗi kỹ thuật với câu trả lời sai.
+- Assign stable span names that describe operations without per-request data.
+- Select useful attributes for HTTP, retrieval, embeddings, vector stores, rerankers, models, tools, and judges.
+- Distinguish resource attributes, span attributes, events, logs, and metrics.
+- Place low-cardinality metric dimensions and high-cardinality trace details appropriately.
+- Use Micrometer Observation in Spring Boot/Spring AI to record allowlisted metadata.
+- Analyze traces across prompt/model/index/rubric versions without confusing technical errors with wrong answers.
 
-## 1. Span name trả lời “đang làm gì?”
+## 1. Span names answer "what is it doing?"
 
-**Tên span** mô tả một operation có thời gian bắt đầu/kết thúc. Nó nên cho người xem trace biết công việc đang được thực hiện, không phải toàn bộ dữ liệu đầu vào hoặc kết quả của công việc.
+A **span name** describes an operation with a start and end time. It should tell trace viewers what work is executing, not all the inputs or outputs of that work.
 
-Một tên tốt:
+A good name is:
 
-- Ổn định giữa các request và các lần chạy cùng loại operation.
-- Dùng từ ngữ thể hiện hành động hoặc ranh giới công việc.
-- Đủ cụ thể để phân biệt retrieval, rerank, generation, tool execution và evaluation.
-- Không nhúng ID, câu hỏi, document title, URL có query, exception message hay nội dung người dùng.
-- Không thay đổi theo prompt variant, tenant, case ID hoặc model alias nếu mục tiêu là cùng một loại operation.
+- Stable across requests and repeated runs of the same operation type.
+- Phrased to express an action or work boundary.
+- Specific enough to distinguish retrieval, reranking, generation, tool execution, and evaluation.
+- Free of embedded IDs, questions, document titles, query URLs, exception messages, or user content.
+- Unchanged across prompt variants, tenants, case IDs, or model aliases when the underlying operation type is the same.
 
-Ví dụ:
+Examples:
 
-| Không nên | Nên dùng | Lý do |
+| Avoid | Prefer | Reason |
 |---|---|---|
-| `process` | `app.ai.answer` | Biết đây là operation trả lời |
-| `call-12345` | `app.ai.model.generate` | Không tạo tên riêng cho từng request |
-| `search-policy-tenant-A` | `app.rag.vector.search` | Không nhúng tenant vào tên |
-| `ask-How-do-I-return` | `app.rag.query.rewrite` | Không đưa raw question vào span name |
-| `tool-DH-001` | `app.ai.tool.execute` | Không đưa mã đơn vào tên |
-| `judge-prompt-B-rag-017` | `app.ai.evaluation.case` | Giữ tên ổn định, đưa version/case vào metadata phù hợp |
+| `process` | `app.ai.answer` | Identifies this as the answering operation |
+| `call-12345` | `app.ai.model.generate` | Avoids per-request span names |
+| `search-policy-tenant-A` | `app.rag.vector.search` | Keeps tenant out of the name |
+| `ask-How-do-I-return` | `app.rag.query.rewrite` | Keeps raw questions out of span names |
+| `tool-DH-001` | `app.ai.tool.execute` | Keeps order IDs out of the name |
+| `judge-prompt-B-rag-017` | `app.ai.evaluation.case` | Keeps name stable; moves version/case to proper metadata |
 
-### 1.1. Đặt tên theo operation, không theo implementation detail
+### 1.1. Name after the operation, not implementation details
 
-Nếu code thay từ PostgreSQL sang một vector database khác nhưng operation nghiệp vụ vẫn là “tìm bằng chứng”, tên span nghiệp vụ `app.rag.retrieve` có thể giữ nguyên. Span con của data client sẽ thể hiện implementation cụ thể như PostgreSQL/HTTP/gRPC.
+If code switches from PostgreSQL to another vector database while the business operation remains "retrieve evidence", the business span name `app.rag.retrieve` can stay the same. Child data-client spans will reflect the specific implementation such as PostgreSQL/HTTP/gRPC.
 
-Tách hai lớp:
+Separate the two layers:
 
 ```text
 app.rag.retrieve                     [business operation]
@@ -50,11 +50,11 @@ app.rag.retrieve                     [business operation]
 └── DB CLIENT SELECT policy_chunks   [database operation]
 ```
 
-Không dùng `app.rag.pgvector.retrieve` nếu muốn giữ một dashboard so sánh cùng operation qua các backend. Backend có thể được biểu diễn bằng attribute `app.rag.store.type` hoặc resource/service metadata phù hợp.
+Do not name it `app.rag.pgvector.retrieve` if you want one dashboard comparing the same operation across backends. Backend choice can be represented by an `app.rag.store.type` attribute or appropriate resource/service metadata.
 
-### 1.2. Không đưa dữ liệu động vào tên
+### 1.2. Keep dynamic data out of span names
 
-Một span name như `answer.case-001.variant-B` khiến mỗi case/variant tạo một tên khác nhau. Điều đó làm trace query, dashboard và thống kê khó quản lý. Hãy dùng:
+A span name like `answer.case-001.variant-B` creates a different name per case/variant. That makes trace queries, dashboards, and aggregations difficult to manage. Instead use:
 
 ```text
 span.name = app.ai.answer
@@ -63,82 +63,82 @@ attributes:
   app.ai.evaluation.case_id = rag-001
 ```
 
-Các thuộc tính động vẫn phải qua chính sách cardinality và bảo mật. `case_id` có thể hữu ích khi tra một trace cụ thể, nhưng không nên biến thành label của metric.
+Dynamic attributes must still obey cardinality and security policies. `case_id` can help when looking up a specific trace, yet should never become a metric label.
 
-## 2. Quy ước đặt tên cho ứng dụng Spring AI
+## 2. Naming conventions for a Spring AI application
 
-Nên có namespace riêng cho operation do ứng dụng định nghĩa, ví dụ `app.ai.` và `app.rag.`. Tên dưới đây là **quy ước đề xuất**, không phải tên mặc định được Spring AI cam kết phát ra:
+Maintain a dedicated namespace for application-defined operations, such as `app.ai.` and `app.rag.`. The names below are **proposed conventions**, not default names guaranteed to be emitted by Spring AI:
 
-| Operation | Span name gợi ý | Phạm vi đo |
+| Operation | Suggested span name | Measurement scope |
 |---|---|---|
-| Trả lời nghiệp vụ | `app.ai.answer` | Toàn bộ luồng tạo answer |
-| ChatClient request | Observation/framework span hiện có hoặc `app.ai.chatclient.call` | Chuỗi advisor và xử lý chat |
-| Viết lại câu hỏi | `app.rag.query.rewrite` | Chuẩn hóa query trước retrieval |
-| Tạo query embedding | `app.rag.query.embed` | Một lần embedding query thực tế |
-| Retrieval tổng | `app.rag.retrieve` | Tìm kiếm và chuẩn hóa candidates |
-| Vector search | `app.rag.vector.search` | Một operation truy vấn vector store |
-| Keyword search | `app.rag.keyword.search` | Một operation tìm kiếm từ khóa |
-| Hợp nhất kết quả | `app.rag.results.merge` | Deduplicate/fusion nhiều nguồn |
-| Reranking | `app.rag.rerank` | Sắp xếp lại candidates |
-| Dựng context | `app.rag.context.build` | Chọn và lắp ghép evidence |
-| Kiểm tra citation | `app.rag.citation.validate` | Xác minh source references |
-| Model generation | `app.ai.model.generate` | Một lượt gọi model logic |
-| Tool dispatch | `app.ai.tool.dispatch` | Chọn và kiểm tra tool |
-| Tool execution | `app.ai.tool.execute` | Thực thi callback/tool |
-| Evaluation run | `app.ai.evaluation.run` | Một run đánh giá |
-| Evaluation case | `app.ai.evaluation.case` | Chấm một case |
-| Judge model call | `app.ai.judge.generate` | Một lượt gọi model judge |
-| Lưu kết quả | `app.ai.evaluation.persist` | Ghi verdict/artifact |
+| Business answer flow | `app.ai.answer` | Full answer generation flow |
+| ChatClient request | Existing framework observation/span or `app.ai.chatclient.call` | Advisor chain and chat handling |
+| Query rewrite | `app.rag.query.rewrite` | Normalizing query before retrieval |
+| Query embedding | `app.rag.query.embed` | One actual query embedding step |
+| Overall retrieval | `app.rag.retrieve` | Searching and normalizing candidates |
+| Vector search | `app.rag.vector.search` | One vector store query operation |
+| Keyword search | `app.rag.keyword.search` | One keyword search operation |
+| Result merging | `app.rag.results.merge` | Deduplicating/fusing multiple sources |
+| Reranking | `app.rag.rerank` | Reordering candidates |
+| Context assembly | `app.rag.context.build` | Selecting and formatting evidence |
+| Citation validation | `app.rag.citation.validate` | Verifying source references |
+| Model generation | `app.ai.model.generate` | One logical model invocation |
+| Tool dispatch | `app.ai.tool.dispatch` | Selecting and validating a tool |
+| Tool execution | `app.ai.tool.execute` | Executing a callback/tool |
+| Evaluation run | `app.ai.evaluation.run` | One evaluation run |
+| Evaluation case | `app.ai.evaluation.case` | Grading one case |
+| Judge model call | `app.ai.judge.generate` | One judge model invocation |
+| Result persistence | `app.ai.evaluation.persist` | Writing verdict/artifact |
 
-### 2.1. Không nhân đôi spans framework
+### 2.1. Do not duplicate framework spans
 
-Spring Boot, Micrometer, Spring AI, HTTP clients, JDBC drivers hoặc OpenTelemetry Java agent có thể đã tạo observations/spans cho một số thao tác. Trước khi thêm span thủ công:
+Spring Boot, Micrometer, Spring AI, HTTP clients, JDBC drivers, or the OpenTelemetry Java agent may already emit observations/spans for certain operations. Before adding manual spans:
 
-1. Chạy một request đại diện với tracing được bật.
-2. Mở trace và xác định các spans đã tồn tại.
-3. Kiểm tra tên, parent, duration và attributes.
-4. Chỉ thêm span nghiệp vụ khi cần một ranh giới chưa có hoặc cần tổng hợp nhiều bước.
-5. Không bọc lại đúng một HTTP/SQL/model request bằng một span khác cùng ý nghĩa chỉ để tăng số lượng spans.
+1. Run a representative request with tracing enabled.
+2. Open the trace and inspect existing spans.
+3. Check names, parents, durations, and attributes.
+4. Add business spans only where a missing boundary or multi-step aggregation is needed.
+5. Never wrap a single HTTP/SQL/model request in another identical span merely to inflate span count.
 
-Ví dụ, nếu JDBC instrumentation đã tạo span SQL, span `app.rag.vector.search` có thể bao quanh query preparation, filter validation, mapping và kết quả. Span DB child chỉ đo thao tác database. Hai span bổ sung hai góc nhìn; nếu cả hai chỉ là wrapper cho cùng một duration và không có metadata mới, hãy cân nhắc bỏ một lớp.
+For example, if JDBC instrumentation already emits an SQL span, `app.rag.vector.search` can cover query preparation, filter validation, mapping, and results. The child DB span measures only the database call. Both spans add distinct perspectives; if both wrap the exact same duration with no new metadata, consider removing one layer.
 
-### 2.2. Tên span và semantic conventions
+### 2.2. Span names and semantic conventions
 
-Với các operation tiêu chuẩn như HTTP, database, RPC và messaging, ưu tiên **semantic conventions** tương ứng của OpenTelemetry hoặc instrumentation đang dùng. Tên và thuộc tính chuẩn có thể thay đổi theo phiên bản convention; khóa phiên bản thư viện/agent và xác minh dữ liệu thực tế khi nâng cấp.
+For standard operations like HTTP, databases, RPC, and messaging, prefer the current **semantic conventions** of OpenTelemetry or your active instrumentation. Standard names and attributes evolve across convention versions; pin library/agent versions and verify real output on upgrades.
 
-Tên span custom của ứng dụng nên bổ sung ngữ nghĩa nghiệp vụ. Không tự tạo tên HTTP/DB trái quy ước nếu auto-instrumentation đã quản lý ranh giới đó.
+Application custom span names should add business semantics. Never invent non-standard HTTP/DB span names when auto-instrumentation already owns that boundary.
 
-## 3. Resource attributes, span attributes, events và metrics
+## 3. Resource attributes, span attributes, events, and metrics
 
-Không phải metadata nào cũng nên gắn vào span. Chọn đúng nơi giúp dữ liệu dễ truy vấn và giảm chi phí:
+Not all metadata belongs on spans. Placing each piece in the right place improves queryability and cuts cost:
 
-| Thành phần | Mô tả | Ví dụ |
+| Component | Description | Example |
 |---|---|---|
-| Resource attributes | Nhận diện service/process/deployment tạo telemetry | `service.name`, `service.version`, `deployment.environment.name` |
-| Span attributes | Mô tả một operation cụ thể | `app.ai.prompt.version`, `gen_ai.provider.name` |
-| Span events | Sự kiện xảy ra tại một thời điểm trong span | `retry_scheduled`, `context_truncated` |
-| Span status | Kết quả vận hành của operation | OK/ERROR hoặc trạng thái mặc định không lỗi |
-| Metrics | Số đo tổng hợp trên nhiều operations | p95 latency, request count, token counter |
-| Logs | Chi tiết sự kiện có thể gắn trace/span ID | Judge JSON schema invalid, source filter rejected |
-| Evaluation result | Verdict theo dataset/rubric và provenance | relevance FAIL, fact checking PASS |
+| Resource attributes | Identifies the service/process/deployment emitting telemetry | `service.name`, `service.version`, `deployment.environment.name` |
+| Span attributes | Describes a specific operation | `app.ai.prompt.version`, `gen_ai.provider.name` |
+| Span events | Point-in-time occurrence inside a span | `retry_scheduled`, `context_truncated` |
+| Span status | Operational outcome of the operation | OK/ERROR or default unset status |
+| Metrics | Aggregated measurements across many operations | p95 latency, request count, token counters |
+| Logs | Event details optionally linked with trace/span ID | Invalid judge JSON schema, source filter rejected |
+| Evaluation result | Dataset/rubric verdict and provenance | relevance FAIL, fact checking PASS |
 
-### 3.1. Resource attributes: “service nào đã tạo telemetry?”
+### 3.1. Resource attributes: "which service produced this telemetry?"
 
-Resource attributes thường được thiết lập ở cấp process/deployment, ví dụ:
+Resource attributes are normally configured at process/deployment scope, for example:
 
-| Key | Ví dụ | Mục đích |
+| Key | Example | Purpose |
 |---|---|---|
-| `service.name` | `answer-api` | Tên service |
-| `service.version` | `2.4.1` | Phiên bản ứng dụng |
-| `deployment.environment.name` | `staging` | Môi trường chạy |
-| `service.namespace` | `ai-platform` | Nhóm service |
-| `cloud.region` | `ap-southeast-1` | Vùng triển khai nếu phù hợp |
+| `service.name` | `answer-api` | Service name |
+| `service.version` | `2.4.1` | Application version |
+| `deployment.environment.name` | `staging` | Runtime environment |
+| `service.namespace` | `ai-platform` | Service group |
+| `cloud.region` | `ap-southeast-1` | Deployment region if applicable |
 
-Đây không phải metadata thay đổi theo từng request. Không đặt prompt version hoặc case ID làm resource attribute, vì chúng thay đổi theo operation và có thể khiến resource identity bị phân mảnh.
+These do not vary per request. Never set prompt versions or case IDs as resource attributes, since they change per operation and fragment resource identity.
 
-### 3.2. Span attributes: “operation này đã chạy với cấu hình nào?”
+### 3.2. Span attributes: "which configuration ran this operation?"
 
-Ví dụ một span model:
+Example model span:
 
 ```text
 span.name = app.ai.model.generate
@@ -152,51 +152,51 @@ attributes:
   gen_ai.usage.output_tokens = 82
 ```
 
-Các key `gen_ai.*` thuộc hệ semantic conventions GenAI của OpenTelemetry và đã/đang phát triển theo phiên bản. Hãy kiểm tra convention và instrumentation version đang triển khai; không giả định mọi Spring AI release đều phát chính xác các key này. Namespace `app.ai.*` là ví dụ custom của ứng dụng.
+`gen_ai.*` keys belong to OpenTelemetry GenAI semantic conventions and continue to evolve across versions. Check the active convention and instrumentation version in use; do not assume every Spring AI release emits these exact keys. `app.ai.*` is an illustrative custom application namespace.
 
-### 3.3. Events: “điều gì xảy ra giữa lúc operation chạy?”
+### 3.3. Events: "what happened mid-operation?"
 
-Một event phù hợp khi nó là mốc tức thời, không cần duration riêng:
+An event works well for instantaneous milestones that do not need their own duration:
 
-- `retry_scheduled` với attempt number và retry reason đã phân loại.
-- `fallback_selected` khi chuyển từ semantic search sang keyword search.
-- `context_truncated` khi context vượt budget.
-- `citation_rejected` khi một source reference không hợp lệ.
-- `tool_policy_denied` khi tool bị chặn bởi policy.
+- `retry_scheduled` with attempt number and categorized retry reason.
+- `fallback_selected` when switching from semantic search to keyword search.
+- `context_truncated` when context exceeds budget.
+- `citation_rejected` when a source reference is invalid.
+- `tool_policy_denied` when policy blocks a tool.
 
-Nếu một thao tác có duration đáng kể hoặc có remote I/O, hãy cân nhắc span riêng. Không tạo một span cho từng token streaming; dùng event/metrics tổng hợp như time-to-first-token và stream cancellation.
+If an action has substantial duration or remote I/O, consider a separate child span. Never create a span per streaming token; use summary events/metrics such as time-to-first-token and stream cancellation.
 
-### 3.4. Metrics không phải nơi lưu mọi thuộc tính trace
+### 3.4. Metrics are not storage for every trace attribute
 
-Metrics nên dùng các dimensions có tập giá trị giới hạn, ví dụ operation, provider family, outcome và môi trường. Không thêm `traceId`, `caseId`, raw URL, user ID hoặc document ID làm label. Trace và result store phục vụ điều tra chi tiết; metric phục vụ thống kê tổng hợp.
+Metrics should use dimensions with bounded value sets, such as operation, provider family, outcome, and environment. Never add `traceId`, `caseId`, raw URLs, user IDs, or document IDs as labels. Traces and result stores serve detailed investigations; metrics serve aggregate statistics.
 
-## 4. Low-cardinality và high-cardinality trong Micrometer
+## 4. Low-cardinality vs. high-cardinality in Micrometer
 
-Micrometer Observation phân biệt:
+Micrometer Observation distinguishes:
 
-- **Low-cardinality key-values:** có thể được dùng cho cả metrics và traces.
-- **High-cardinality key-values:** dành cho tracing/observation detail, không đưa vào metrics dimensions.
+- **Low-cardinality key-values:** usable for both metrics and traces.
+- **High-cardinality key-values:** intended for tracing/observation details only, excluded from metric dimensions.
 
-Ví dụ:
+Examples:
 
-| Thuộc tính | Phân loại thường phù hợp | Lý do |
+| Attribute | Typical classification | Reason |
 |---|---|---|
-| `feature=policy_assistant` | Low | Ít tính năng, tập giá trị hữu hạn |
-| `operation=retrieve` | Low | Tập operation ổn định |
-| `provider=openai` | Low nếu số provider được kiểm soát | Phân nhóm provider |
-| `outcome=success/error` | Low | Tập trạng thái nhỏ |
-| `prompt.version=prompt-v7` | Tùy policy; có thể low nếu version được giới hạn | Version có thể tăng theo thời gian |
-| `trace.id` | High | Gần như mỗi trace một giá trị |
-| `evaluation.case_id` | High | Một giá trị cho mỗi case |
-| `document.id` | High | Nhiều nguồn dữ liệu |
-| `user.id` | High và nhạy cảm | Có thể nhận diện người dùng |
-| `raw.question` | Không nên ghi | Dữ liệu nhạy cảm và cardinality vô hạn |
+| `feature=policy_assistant` | Low | Few features, finite value set |
+| `operation=retrieve` | Low | Stable operation set |
+| `provider=openai` | Low if providers are bounded | Groups by provider |
+| `outcome=success/error` | Low | Small status set |
+| `prompt.version=prompt-v7` | Policy-dependent; low if version count is bounded | Versions grow over time |
+| `trace.id` | High | Nearly unique per trace |
+| `evaluation.case_id` | High | One value per case |
+| `document.id` | High | Many data sources |
+| `user.id` | High and sensitive | Can identify users |
+| `raw.question` | Should not be recorded | Sensitive data and unbounded cardinality |
 
-**Low/high cardinality không đồng nghĩa public/private.** Một trường low-cardinality vẫn có thể nhạy cảm, và một trường high-cardinality không tự động được phép ghi. Bảo mật và cardinality là hai phép đánh giá riêng.
+**Low/high cardinality does not equate to public/private.** A low-cardinality field can still be sensitive, and a high-cardinality field is not automatically permitted. Privacy and cardinality are two separate checks.
 
-### 4.1. Metric cardinality có thể tăng theo tích Descartes
+### 4.1. Metric cardinality grows as a Cartesian product
 
-Giả sử một metric có các labels:
+Suppose a metric has these labels:
 
 - 5 providers
 - 8 model families
@@ -204,154 +204,154 @@ Giả sử một metric có các labels:
 - 6 environments
 - 20 prompt versions
 
-Số series tối đa theo tích là:
+Maximum series count by product:
 
 \[
 5 \times 8 \times 4 \times 6 \times 20 = 19{,}200
 \]
 
-Đây là ví dụ minh họa; số series thực còn phụ thuộc tổ hợp label có xuất hiện và backend. Nếu thêm một label `case_id` với hàng chục nghìn giá trị, số series có thể tăng rất nhanh. Dùng metric labels cho các nhóm có giới hạn, còn truy vấn theo case thì mở trace hoặc result artifact.
+This is an illustrative example; actual series count also depends on realized label combinations and the backend. Adding a `case_id` label with tens of thousands of values explodes series count rapidly. Keep metric labels for bounded groups, and open traces or result artifacts for per-case queries.
 
-### 4.2. Đặt high-cardinality vào trace có kiểm soát
+### 4.2. Controlled high-cardinality attributes in traces
 
-Trong trace, một `caseId` hoặc `runId` có thể giúp tìm đúng evaluation record. Chỉ thêm khi:
+In traces, a `caseId` or `runId` helps locate the matching evaluation record. Add it only when:
 
-- Có mục đích điều tra rõ.
-- Giá trị không chứa PII/secret.
-- Trace backend có quyền truy cập, retention và redaction phù hợp.
-- Kích thước attributes được giới hạn.
-- Không dùng giá trị này để tạo metric series.
+- There is a clear diagnostic purpose.
+- Values contain no PII/secrets.
+- The trace backend enforces appropriate access controls, retention, and redaction.
+- Attribute sizes are bounded.
+- Values are never used to create metric series.
 
-Nếu case ID có thể liên kết tới dữ liệu nhạy cảm, dùng opaque ID hoặc pseudonymous key và lưu mapping ở result store được phân quyền.
+If a case ID can link back to personal data, use an opaque ID or pseudonymous key and keep the mapping inside an access-controlled result store.
 
-## 5. Thuộc tính chẩn đoán cho HTTP và tầng ứng dụng
+## 5. Diagnostic attributes for HTTP and the application layer
 
-Với HTTP server/client, ưu tiên semantic conventions hiện hành và instrumentation có sẵn. Những key thường gặp trong các phiên bản convention mới:
+For HTTP server/client spans, prefer current semantic conventions and built-in instrumentation. Common keys in recent convention versions:
 
-| Attribute | Ý nghĩa | Ví dụ |
+| Attribute | Meaning | Example |
 |---|---|---|
 | `http.request.method` | HTTP method | `POST` |
 | `http.route` | Route template | `/api/answers` |
-| `http.response.status_code` | Status trả về | `200` |
-| `server.address` | Host/service đích | Host đã chuẩn hóa |
-| `error.type` | Loại lỗi đã phân loại | `timeout` |
+| `http.response.status_code` | Returned status | `200` |
+| `server.address` | Target host/service | Normalized host |
+| `error.type` | Categorized error type | `timeout` |
 
-Tên key chính xác phụ thuộc phiên bản HTTP semantic conventions và instrumentation. Không copy raw URL có query string hoặc path chứa mã đơn làm span name. Dùng route template như `/orders/{id}`.
+Exact key names depend on the HTTP semantic convention and instrumentation version. Never copy raw URLs containing query strings or order IDs into span names; use route templates like `/orders/{id}`.
 
-### 5.1. Attributes cho business operation
+### 5.1. Attributes for business operations
 
-Span `app.ai.answer` có thể dùng:
+The `app.ai.answer` span can use:
 
-| Key custom | Ví dụ | Ghi chú |
+| Custom key | Example | Notes |
 |---|---|---|
-| `app.ai.feature` | `policy_assistant` | Nhóm chức năng |
-| `app.ai.operation` | `answer` | Loại operation |
-| `app.ai.mode` | `rag` | rag/direct/tool-assisted |
-| `app.ai.pipeline.version` | `rag-v4` | Version pipeline |
-| `app.ai.outcome` | `completed` | Kết quả kỹ thuật đã phân loại |
-| `app.ai.fallback.used` | `true` | Có fallback hay không |
+| `app.ai.feature` | `policy_assistant` | Feature group |
+| `app.ai.operation` | `answer` | Operation type |
+| `app.ai.mode` | `rag` | direct/rag/tool-assisted |
+| `app.ai.pipeline.version` | `rag-v4` | Pipeline version |
+| `app.ai.outcome` | `completed` | Categorized technical outcome |
+| `app.ai.fallback.used` | `true` | Whether fallback occurred |
 
-Không đặt answer text, user ID hoặc conversation transcript vào những attributes này.
+Never put answer text, user IDs, or conversation transcripts into these attributes.
 
-### 5.2. Phân biệt HTTP status với AI quality
+### 5.2. Distinguishing HTTP status from AI quality
 
-Một endpoint có thể trả HTTP 200 với câu trả lời không grounded. Khi đó:
+An endpoint may return HTTP 200 with an ungrounded answer. In that case:
 
-- HTTP span phản ánh request được xử lý và trả response thành công.
-- Model span phản ánh provider invocation hoàn tất.
-- Evaluation record có thể là `groundedness=FAIL` hoặc `fact_check=FAIL`.
+- The HTTP span reflects a handled request and successful response.
+- The model span reflects a completed provider invocation.
+- The evaluation record may report `groundedness=FAIL` or `fact_check=FAIL`.
 
-Không set HTTP span ERROR chỉ vì judge chấm answer sai. Ngược lại, judge timeout là lỗi vận hành của evaluation operation, không phải verdict FAIL của answer.
+Do not set the HTTP span to ERROR just because the judge marked an answer wrong. Conversely, a judge timeout is an operational error on the evaluation operation, not an answer content FAIL verdict.
 
-## 6. Thuộc tính cho RAG và truy cập dữ liệu
+## 6. Attributes for RAG and data access
 
-Một span retrieval nên giúp trả lời: **tìm bằng chiến lược nào, dùng cấu hình nào, có bao nhiêu kết quả và có fallback hay không?** Các thuộc tính cần mô tả operation mà không đưa raw query hoặc tài liệu vào telemetry.
+A retrieval span should help answer: **which strategy ran, with what configuration, how many results returned, and did fallback occur?** Attributes must describe the operation without putting raw queries or documents into telemetry.
 
-### 6.1. Query rewrite và embedding
+### 6.1. Query rewrite and embedding
 
-| Key gợi ý | Ví dụ | Giá trị chẩn đoán |
+| Suggested key | Example | Diagnostic value |
 |---|---|---|
-| `app.rag.query.rewrite.enabled` | `true` | Có viết lại query hay không |
-| `app.rag.query.rewrite.strategy` | `llm` / `rule_based` | Cơ chế viết lại |
-| `app.rag.embedding.provider` | `configured-provider` | Nguồn embedding |
-| `app.rag.embedding.model` | `embed-model-v3` | Model/version embedding |
-| `app.rag.embedding.dimension` | `1536` | Kích thước vector |
-| `app.rag.embedding.outcome` | `success` / `error` | Kết quả operation |
+| `app.rag.query.rewrite.enabled` | `true` | Whether query rewriting ran |
+| `app.rag.query.rewrite.strategy` | `llm` / `rule_based` | Rewriting mechanism |
+| `app.rag.embedding.provider` | `configured-provider` | Embedding source |
+| `app.rag.embedding.model` | `embed-model-v3` | Embedding model/version |
+| `app.rag.embedding.dimension` | `1536` | Vector dimensionality |
+| `app.rag.embedding.outcome` | `success` / `error` | Operation outcome |
 
-Không ghi raw query hoặc toàn bộ vector float. Nếu cần so sánh query rewrite, lưu hash hoặc artifact đã redaction trong result store có quyền truy cập; trace chỉ giữ `rewrite.enabled`, strategy, model version và outcome.
+Never record raw queries or full float vectors. If you need to compare query rewrites, store hashes or redacted artifacts in an access-controlled result store; traces only keep `rewrite.enabled`, strategy, model version, and outcome.
 
-### 6.2. Vector search và metadata filter
+### 6.2. Vector search and metadata filters
 
-| Key gợi ý | Ví dụ | Giá trị chẩn đoán |
+| Suggested key | Example | Diagnostic value |
 |---|---|---|
-| `app.rag.store.type` | `pgvector` | Loại backend |
-| `app.rag.search.strategy` | `semantic` / `hybrid` | Chiến lược truy xuất |
-| `app.rag.search.top_k` | `8` | Số candidate yêu cầu |
-| `app.rag.search.hit_count` | `6` | Số kết quả thực tế |
-| `app.rag.search.filter_applied` | `true` | Code đã áp dụng filter |
-| `app.rag.search.filter_policy_version` | `tenant-filter-v2` | Phiên bản policy |
-| `app.rag.index.version` | `policy-index-v4` | Phiên bản index |
-| `app.rag.search.outcome` | `hit` / `empty` / `error` | Kết quả truy xuất |
+| `app.rag.store.type` | `pgvector` | Backend type |
+| `app.rag.search.strategy` | `semantic` / `hybrid` | Retrieval strategy |
+| `app.rag.search.top_k` | `8` | Requested candidate count |
+| `app.rag.search.hit_count` | `6` | Actual returned results |
+| `app.rag.search.filter_applied` | `true` | Code configured a filter |
+| `app.rag.search.filter_policy_version` | `tenant-filter-v2` | Policy version |
+| `app.rag.index.version` | `policy-index-v4` | Index version |
+| `app.rag.search.outcome` | `hit` / `empty` / `error` | Retrieval outcome |
 
-`filter_applied=true` chỉ chứng minh ứng dụng ghi nhận đã cấu hình filter; nó **không chứng minh database thực sự thực thi filter đúng**. Integration test phải seed dữ liệu nhiều tenant và xác minh không có document ngoài scope lọt vào.
+`filter_applied=true` only shows the application recorded setting a filter; it **does not prove the database actually enforced it properly**. Integration tests must seed multi-tenant data and assert no out-of-scope document leaks through.
 
-### 6.3. Reranking và context assembly
+### 6.3. Reranking and context assembly
 
-| Key gợi ý | Ví dụ | Giá trị chẩn đoán |
+| Suggested key | Example | Diagnostic value |
 |---|---|---|
-| `app.rag.reranker.name` | `cross_encoder` | Loại reranker |
+| `app.rag.reranker.name` | `cross_encoder` | Reranker type |
 | `app.rag.reranker.version` | `rerank-v2` | Version |
-| `app.rag.candidates.count` | `20` | Số candidate trước rerank |
-| `app.rag.selected.count` | `5` | Số nguồn được chọn |
-| `app.rag.context.truncated` | `true` | Context bị cắt |
-| `app.rag.context.token_count` | `780` | Token count theo tokenizer/usage đã định nghĩa |
-| `app.rag.context.budget` | `1200` | Budget cấu hình |
+| `app.rag.candidates.count` | `20` | Candidate count before reranking |
+| `app.rag.selected.count` | `5` | Selected source count |
+| `app.rag.context.truncated` | `true` | Context was truncated |
+| `app.rag.context.token_count` | `780` | Token count per defined tokenizer/usage |
+| `app.rag.context.budget` | `1200` | Configured budget |
 
-Các số lượng và version thường hữu ích để phân tích regression. Source IDs, rank và score từng tài liệu có thể có cardinality lớn; chỉ lưu ở trace khi có chính sách rõ, hoặc ưu tiên result store.
+Counts and versions are consistently helpful for regression analysis. Per-document source IDs, ranks, and scores can be high-cardinality; keep them in traces only under clear policy, or prefer the result store.
 
-### 6.4. Truy cập SQL, JDBC, R2DBC và remote vector APIs
+### 6.4. SQL, JDBC, R2DBC, and remote vector API access
 
-Để chẩn đoán data access, ưu tiên semantic conventions của instrumentation đang dùng. Những nhóm metadata có ích:
+To diagnose data access, prefer your active instrumentation's semantic conventions. Useful metadata groups:
 
-- Hệ database hoặc loại transport.
-- Operation như SELECT/INSERT hoặc HTTP method.
-- Collection/table đã chuẩn hóa nếu convention cho phép.
-- Duration, status, error type và retry attempt.
-- Backend/cluster version hoặc pool name nếu hữu ích và có giới hạn.
+- Database system or transport type.
+- Operation such as SELECT/INSERT or HTTP method.
+- Normalized collection/table if permitted by convention.
+- Duration, status, error type, and retry attempt.
+- Backend/cluster version or pool name if useful and bounded.
 
-Tránh ghi:
+Avoid recording:
 
-- SQL đầy đủ có literal hoặc bind parameters nhạy cảm.
-- URL có query string, API key hoặc tenant token.
-- Embedding vector, document text hoặc toàn bộ search request.
-- Một giá trị metric label riêng cho mỗi table row/document/user.
+- Full SQL containing sensitive literals or bind parameters.
+- URLs with query strings, API keys, or tenant tokens.
+- Embedding vectors, document text, or full search requests.
+- Separate metric label values per table row, document, or user.
 
-Nếu instrumentation SQL tự sinh span, không tạo thêm span custom cho cùng một SQL statement mà không có ý nghĩa mới. Span nghiệp vụ retrieval có thể bọc data span để cung cấp bối cảnh topK, filter policy và index version.
+When SQL instrumentation emits spans automatically, do not add another custom span for the same SQL statement without new meaning. A retrieval business span can wrap the data span to supply topK, filter policy, and index version context.
 
-## 7. Thuộc tính cho model generation và streaming
+## 7. Attributes for model generation and streaming
 
-Model invocation cần đủ thông tin để phân biệt **provider, model, operation, prompt version, usage và kết quả vận hành**. Các key GenAI semantic conventions đang được chuẩn hóa theo phiên bản; ví dụ dưới đây là nhóm tên thường gặp, cần kiểm tra schema của instrumentation thực tế.
+Model invocations need enough information to distinguish **provider, model, operation, prompt version, usage, and operational outcome**. GenAI semantic convention keys evolve across releases; examples below are common names—verify against your active instrumentation schema.
 
-| Attribute | Ví dụ | Lưu ý |
+| Attribute | Example | Notes |
 |---|---|---|
-| `gen_ai.operation.name` | `chat` | Chat, embeddings hoặc operation khác |
+| `gen_ai.operation.name` | `chat` | Chat, embeddings, or other operation |
 | `gen_ai.provider.name` | `openai` | Provider |
-| `gen_ai.request.model` | `model-alias` | Model được yêu cầu |
-| `gen_ai.response.model` | `model-revision` | Model thực tế nếu provider trả về |
-| `gen_ai.usage.input_tokens` | `640` | Usage input theo response |
-| `gen_ai.usage.output_tokens` | `82` | Usage output theo response |
-| `app.ai.prompt.version` | `answer-v7` | Phiên bản prompt của ứng dụng |
-| `app.ai.generation.turn` | `2` | Lượt model trong tool loop |
-| `app.ai.generation.streamed` | `true` | Có streaming |
-| `app.ai.generation.outcome` | `completed` / `timeout` | Kết quả operation |
+| `gen_ai.request.model` | `model-alias` | Requested model |
+| `gen_ai.response.model` | `model-revision` | Actual model if returned by provider |
+| `gen_ai.usage.input_tokens` | `640` | Input usage from response |
+| `gen_ai.usage.output_tokens` | `82` | Output usage from response |
+| `app.ai.prompt.version` | `answer-v7` | Application prompt version |
+| `app.ai.generation.turn` | `2` | Model turn in a tool loop |
+| `app.ai.generation.streamed` | `true` | Whether streamed |
+| `app.ai.generation.outcome` | `completed` / `timeout` | Operation outcome |
 
-### 7.1. Tách request model và response model
+### 7.1. Separate request model and response model
 
-Ứng dụng có thể yêu cầu alias như `fast-model`, trong khi provider trả về revision cụ thể. Nếu provider cung cấp cả hai, lưu riêng request model và response model. Không tự suy ra revision từ alias hoặc ghi một giá trị không có nguồn xác nhận.
+The application may request an alias like `fast-model`, while the provider returns a specific revision. When the provider supplies both, record request model and response model separately. Never infer a revision from an alias or record an unconfirmed value.
 
-### 7.2. Tool loop có nhiều model calls
+### 7.2. Tool loops with multiple model calls
 
-Một câu trả lời có thể gồm:
+One answer may include:
 
 ```text
 app.ai.answer
@@ -360,50 +360,50 @@ app.ai.answer
   └── app.ai.model.generate  turn=2, result=completed
 ```
 
-Mỗi model turn là một invocation riêng và có usage riêng. Tổng application token/cost phải cộng các invocation duy nhất; không cộng lần nữa token ở parent span nếu parent chỉ tổng hợp cùng dữ liệu.
+Each model turn is a separate invocation with its own usage. Total application tokens/cost must sum unique invocations; never re-add tokens on parent spans that merely aggregate the same data.
 
-### 7.3. Streaming và latency
+### 7.3. Streaming and latency
 
-Đối với streaming, nên phân biệt:
+For streaming, distinguish:
 
-- **Request duration:** từ khi bắt đầu model request tới khi stream kết thúc hoặc bị hủy.
-- **Time to first token (TTFT):** từ mốc bắt đầu request đến token đầu tiên được nhận.
-- **Inter-token latency:** khoảng cách giữa các token/chunk, thường tổng hợp thành histogram thay vì tạo span từng token.
-- **Cancellation:** client đóng kết nối hoặc pipeline bị hủy trước khi hoàn tất.
+- **Request duration:** from model request start until the stream finishes or cancels.
+- **Time to first token (TTFT):** from request start until the first token arrives.
+- **Inter-token latency:** gaps between tokens/chunks, typically aggregated into histograms rather than per-token spans.
+- **Cancellation:** client disconnects or pipeline cancels before completion.
 
-Không dùng `gen_ai.usage.output_tokens` làm số token cuối cùng nếu stream bị hủy và provider chưa trả usage. Khi thiếu usage, ghi trạng thái unknown/estimated thay vì 0.
+Do not treat `gen_ai.usage.output_tokens` as final token usage if the stream was cancelled and the provider returned no usage. When usage is missing, record unknown/estimated status instead of 0.
 
-## 8. Thuộc tính cho tool calling
+## 8. Attributes for tool calling
 
-Tool span phải cho biết **tool nào được dispatch, có được phép hay không, callback có hoàn thành không và lỗi thuộc tầng nào**. Tên tool thường có tập giá trị nhỏ nếu được đăng ký trước; vẫn cần allowlist và không đưa arguments vào tên.
+Tool spans must indicate **which tool was dispatched, whether it was permitted, whether the callback completed, and which layer failed**. Tool names usually form a small bounded set when pre-registered; still enforce an allowlist and keep arguments out of names.
 
-| Key gợi ý | Ví dụ | Giá trị chẩn đoán |
+| Suggested key | Example | Diagnostic value |
 |---|---|---|
-| `app.ai.tool.name` | `getOrderStatus` | Tool được gọi |
-| `app.ai.tool.schema.version` | `order-tool-v3` | Phiên bản schema |
-| `app.ai.tool.dispatch.outcome` | `accepted` / `denied` | Kết quả dispatch |
-| `app.ai.tool.execution.outcome` | `success` / `error` | Kết quả callback |
-| `app.ai.tool.retry.count` | `1` | Số retry |
-| `app.ai.tool.idempotency` | `supported` | Hỗ trợ idempotency |
+| `app.ai.tool.name` | `getOrderStatus` | Invoked tool |
+| `app.ai.tool.schema.version` | `order-tool-v3` | Schema version |
+| `app.ai.tool.dispatch.outcome` | `accepted` / `denied` | Dispatch result |
+| `app.ai.tool.execution.outcome` | `success` / `error` | Callback result |
+| `app.ai.tool.retry.count` | `1` | Retry count |
+| `app.ai.tool.idempotency` | `supported` | Idempotency support |
 
-### 8.1. Phân biệt dispatch với execution
+### 8.1. Distinguish dispatch from execution
 
-- **Dispatch:** model đề nghị tool; ứng dụng kiểm tra tên, schema, policy và quyền.
-- **Execution:** callback thực sự chạy và có thể gọi HTTP/database.
-- **Result handling:** chuẩn hóa kết quả và đưa lại vào model.
+- **Dispatch:** model proposes a tool; application validates name, schema, policy, and permissions.
+- **Execution:** callback actually runs and may call HTTP/databases.
+- **Result handling:** normalizes output and feeds it back to the model.
 
-Nếu tool bị policy chặn, có thể ghi event `tool_policy_denied` trên span dispatch; không tạo span execution giả như thể callback đã chạy. Nếu callback thực sự gọi service ngoài, client HTTP/DB span là child của tool execution span khi context propagation hoạt động.
+If policy blocks a tool, record a `tool_policy_denied` event on the dispatch span; do not emit a fake execution span as if the callback ran. When the callback calls an external service, outbound HTTP/DB client spans become children of the tool execution span when context propagation works.
 
-### 8.2. Không đưa tool arguments vào attributes theo mặc định
+### 8.2. Do not put tool arguments into attributes by default
 
-Arguments có thể chứa mã đơn, email, account ID hoặc dữ liệu bí mật. Thay vì ghi:
+Arguments can contain order IDs, emails, account IDs, or secrets. Instead of recording:
 
 ```text
 app.ai.tool.order_id = DH-001
 app.ai.tool.customer_email = user@example.com
 ```
 
-hãy ghi metadata đã chuẩn hóa:
+record normalized metadata:
 
 ```text
 app.ai.tool.name = getOrderStatus
@@ -411,74 +411,74 @@ app.ai.tool.arguments.valid = true
 app.ai.tool.arguments.schema_version = order-tool-v3
 ```
 
-Nếu cần so expected arguments với actual arguments trong tool evaluation, lưu payload đã redaction trong artifact riêng có quyền truy cập và retention rõ ràng.
+If you need to compare expected vs. actual arguments in tool evaluation, store redacted payloads in a separate artifact with explicit access controls and retention.
 
-## 9. Thuộc tính cho evaluation và judge
+## 9. Attributes for evaluation and judges
 
-Đối với evaluation, cần phân biệt **execution status** với **quality verdict**. Span cho biết operation chấm đã chạy thế nào; result record cho biết answer đạt rubric hay không.
+For evaluation, distinguish **execution status** from **quality verdict**. Spans show how the grading operation ran; result records show whether the answer met the rubric.
 
-| Key gợi ý | Ví dụ | Nơi dùng |
+| Suggested key | Example | Where used |
 |---|---|---|
-| `app.ai.evaluation.run_id` | Opaque run ID | Trace/result store; không phải metric label |
+| `app.ai.evaluation.run_id` | Opaque run ID | Trace/result store; not a metric label |
 | `app.ai.evaluation.case_id` | `rag-017` | High-cardinality trace/result store |
-| `app.ai.evaluation.variant` | `prompt-B` | Attribute có giới hạn theo experiment |
+| `app.ai.evaluation.variant` | `prompt-B` | Bounded attribute per experiment |
 | `app.ai.dataset.version` | `policy-eval-v3` | Trace/result manifest |
 | `app.ai.rubric.version` | `groundedness-v2` | Trace/result manifest |
-| `app.ai.evaluation.execution_status` | `completed` / `error` | Trạng thái chạy evaluator |
-| `app.ai.evaluation.verdict` | `PASS` / `FAIL` | Quality verdict nếu được phép trên trace; source of truth là result store |
-| `app.ai.evaluation.valid` | `true` / `false` | Có verdict hợp lệ hay không |
-| `app.ai.evaluation.score` | `0.82` | Chỉ khi scale/rubric được định nghĩa rõ |
+| `app.ai.evaluation.execution_status` | `completed` / `error` | Evaluator run state |
+| `app.ai.evaluation.verdict` | `PASS` / `FAIL` | Quality verdict if permitted on trace; source of truth is result store |
+| `app.ai.evaluation.valid` | `true` / `false` | Whether a valid verdict exists |
+| `app.ai.evaluation.score` | `0.82` | Only when scale/rubric is explicitly defined |
 
-### 9.1. PASS/FAIL không thay thế ERROR/INVALID
+### 9.1. PASS/FAIL does not replace ERROR/INVALID
 
-Một hợp đồng kết quả nên tách:
+A result contract should separate:
 
-| Execution status | Verdict | Ý nghĩa |
+| Execution status | Verdict | Meaning |
 |---|---|---|
-| `COMPLETED` | `PASS` | Đã chấm và đạt |
-| `COMPLETED` | `FAIL` | Đã chấm và không đạt |
-| `INVALID` | Không có verdict | Output không hợp đồng hoặc thiếu dữ liệu |
-| `ERROR` | Không có verdict | Timeout, rate limit hoặc lỗi hệ thống |
+| `COMPLETED` | `PASS` | Graded and passing |
+| `COMPLETED` | `FAIL` | Graded and failing |
+| `INVALID` | No verdict | Non-conforming output or missing data |
+| `ERROR` | No verdict | Timeout, rate limit, or system error |
 
-Không ghi `judge.execution_status=PASS` để biểu thị answer tốt; dùng `execution_status=COMPLETED` và `verdict=PASS` nếu evaluator đã chấm hợp lệ. Nếu judge trả lỗi, không biến lỗi thành FAIL nội dung hoặc PASS mặc định.
+Never record `judge.execution_status=PASS` to mean a good answer; use `execution_status=COMPLETED` and `verdict=PASS` when the evaluator produced a valid grade. If the judge errors out, never turn the error into a content FAIL or default PASS.
 
-### 9.2. Liên kết case với trace
+### 9.2. Linking cases to traces
 
-Mỗi evaluation record nên lưu:
+Each evaluation record should store:
 
 - `runId`, `caseId`, `variant`, `datasetVersion`, `rubricVersion`.
 - `promptVersion`, `modelVersion`, `pipelineVersion`, `indexVersion`.
-- `answerTraceId` và nếu cần `answerSpanId`.
-- `judgeTraceId` và nếu cần `judgeSpanId`.
-- Source IDs/hashes, tool expectations và actual outcomes đã được bảo vệ.
-- Relevance, groundedness, fact checking, tool accuracy, execution status.
-- Token, latency, estimated cost theo application/judge component.
+- `answerTraceId` and, if needed, `answerSpanId`.
+- `judgeTraceId` and, if needed, `judgeSpanId`.
+- Protected source IDs/hashes, tool expectations, and actual outcomes.
+- Relevance, groundedness, fact checking, tool accuracy, and execution status.
+- Tokens, latency, and estimated cost per application/judge component.
 
-Các ID này hỗ trợ tra cứu và replay; lưu chúng trong result store có schema/version. Span links có thể nối các traces trong backend, nhưng **không thay thế business correlation**.
+These IDs support lookup and replay; store them in a schema-versioned result store. Span links can connect traces in the backend, yet **do not replace business correlation**.
 
-## 10. Error, outcome và events: ghi điều có ích cho chẩn đoán
+## 10. Errors, outcomes, and events: record what aids diagnosis
 
-Span name nói operation nào đang chạy; attributes mô tả cấu hình và kết quả; status biểu thị lỗi vận hành. Không dùng một trường `status` chung cho cả HTTP, tool, judge và chất lượng answer vì các khái niệm đó khác nhau.
+Span names say which operation ran; attributes describe configuration and outcome; statuses indicate operational failure. Never reuse one generic `status` field for HTTP, tools, judges, and answer quality, because those are distinct concepts.
 
-### 10.1. Phân loại outcome
+### 10.1. Classifying outcomes
 
-| Operation | Outcome gợi ý | Span status |
+| Operation | Suggested outcome | Span status |
 |---|---|---|
-| Vector search có hits | `hit` | Không lỗi |
-| Vector search không có tài liệu | `empty` | Không lỗi nếu truy vấn hoàn tất bình thường |
-| Vector search timeout | `timeout` | ERROR |
-| Tool bị policy chặn | `denied` | Thường là quyết định nghiệp vụ/policy, không nhất thiết exception |
-| Tool callback ném lỗi | `error` | ERROR |
-| Model trả answer bình thường | `completed` | Không lỗi |
-| Answer bị fact checking FAIL | `completed` ở span generation; verdict FAIL ở evaluation record | Không tự đặt generation span ERROR |
-| Judge timeout | `error` | ERROR trên judge operation |
-| Judge trả JSON không hợp đồng | `invalid_output` | Có thể là lỗi validation operation; verdict INVALID |
+| Vector search has hits | `hit` | Not an error |
+| Vector search returns no documents | `empty` | Not an error if query completed normally |
+| Vector search times out | `timeout` | ERROR |
+| Tool blocked by policy | `denied` | Usually a business/policy decision, not necessarily an exception |
+| Tool callback throws | `error` | ERROR |
+| Model returns normal answer | `completed` | Not an error |
+| Answer FAILS fact checking | `completed` on generation span; FAIL verdict in evaluation record | Never mark generation span ERROR |
+| Judge times out | `error` | ERROR on judge operation |
+| Judge returns non-conforming JSON | `invalid_output` | May be validation operation error; INVALID verdict |
 
-OpenTelemetry span status có trạng thái mặc định **Unset**, ngoài ra có OK và ERROR. Nhiều instrumentation chỉ đặt ERROR khi có exception hoặc tình huống lỗi theo convention; không cần ép mọi span thành OK. Đặc biệt, HTTP 4xx/5xx có cách diễn giải theo semantic conventions và vai trò client/server; không tự viết một quy tắc chung rằng mọi 4xx đều là ERROR ở mọi span.
+OpenTelemetry span status defaults to **Unset**, alongside OK and ERROR. Many instrumentations only set ERROR on exceptions or convention-defined failure conditions; you do not need to force every span to OK. In particular, HTTP 4xx/5xx follow semantic conventions per client/server role; do not write a blanket rule marking every 4xx as ERROR on every span.
 
-### 10.2. Error type nên ổn định và ít giá trị
+### 10.2. Error types should be stable and low-cardinality
 
-Ưu tiên:
+Prefer:
 
 - `timeout`
 - `rate_limited`
@@ -488,11 +488,11 @@ OpenTelemetry span status có trạng thái mặc định **Unset**, ngoài ra c
 - `permission_denied`
 - `dependency_unavailable`
 
-Tránh dùng exception message làm attribute hoặc span name. Message có thể chứa raw SQL, URL, prompt fragment, user input hoặc secret. Nếu cần stack trace, dùng cơ chế exception recording của tracing backend đã cấu hình redaction/retention phù hợp.
+Avoid putting exception messages into attributes or span names. Messages can contain raw SQL, URLs, prompt fragments, user input, or secrets. If stack traces are needed, use the tracing backend's exception-recording mechanism configured with redaction and retention.
 
-### 10.3. Events cho các mốc tức thời
+### 10.3. Events for point-in-time milestones
 
-Một span retrieval có thể có events:
+A retrieval span might record events:
 
 ```text
 app.rag.retrieve
@@ -503,60 +503,60 @@ app.rag.retrieve
   outcome: success
 ```
 
-Event nên có timestamp và attributes gọn. Nếu semantic search là một operation có remote I/O và duration, tạo child span cho search thay vì chỉ event. Nếu cache miss chỉ là một mốc tức thời, event hoặc attribute là đủ.
+Events should carry timestamps and concise attributes. If semantic search has remote I/O and meaningful duration, emit a child span for search rather than an event alone. If a cache miss is instantaneous, an event or attribute suffices.
 
-### 10.4. Retry và fallback
+### 10.4. Retries and fallbacks
 
-Ghi:
+Record:
 
-- Attempt number trong span con hoặc event.
-- Retry reason đã phân loại, không phải raw exception message.
-- Backoff duration hoặc một span riêng nếu thời gian chờ đáng kể.
-- Fallback strategy đã chọn.
-- Final outcome sau retry.
+- Attempt number in a child span or event.
+- Categorized retry reason, never raw exception messages.
+- Backoff duration, or a separate span if waiting is significant.
+- Selected fallback strategy.
+- Final outcome after retries.
 
-Không ghi mọi lần retry thành một span duy nhất rồi mất số request thực tế. Ngược lại, không tạo span cho từng vòng lặp nội bộ không có giá trị chẩn đoán. Quy ước phải phù hợp với retry policy và cách SDK thực hiện retry.
+Do not collapse all retries into one span and lose actual request counts. Conversely, do not emit spans for trivial internal loops lacking diagnostic value. Conventions must match your retry policy and how the SDK performs retries.
 
-## 11. Đặt attributes theo thời điểm và mục đích truy vấn
+## 11. Setting attributes by timing and query purpose
 
-Không phải attribute nào cũng biết được khi span bắt đầu. Một số metadata có sẵn từ request/config; số khác chỉ có sau khi operation kết thúc.
+Not every attribute is known when a span starts. Some metadata comes from the request/config; other values only exist after the operation completes.
 
-### 11.1. Metadata có sẵn khi start
+### 11.1. Metadata known at start
 
-Nên đặt ngay khi tạo span:
+Set immediately upon creating the span:
 
 - Feature/operation/mode.
-- Prompt, pipeline, index, model và rubric version đã chọn.
-- Provider và loại backend.
-- Sampling/streaming mode nếu biết.
-- Experiment variant đã được phân bổ.
+- Selected prompt, pipeline, index, model, and rubric versions.
+- Provider and backend type.
+- Sampling/streaming mode if known.
+- Assigned experiment variant.
 
-Điều này hữu ích nếu sampler hoặc exporter cần biết metadata trước khi span kết thúc.
+This helps when samplers or exporters inspect metadata before the span ends.
 
-### 11.2. Metadata chỉ biết sau khi chạy
+### 11.2. Metadata known only after completion
 
-Ví dụ:
+Examples:
 
-- Hit count và selected document count.
-- Final HTTP status hoặc tool outcome.
+- Hit count and selected document count.
+- Final HTTP status or tool outcome.
 - Actual token usage.
-- Retry count cuối cùng.
+- Final retry count.
 - Citation validation outcome.
 
-Có thể ghi bằng observation/span API phù hợp, event hoặc metric riêng. Cần xác minh API/instrumentation có hỗ trợ cập nhật sau khi start và backend có export giá trị cuối hay không. Nếu một attribute cần cho **head sampling**, phải có trước khi sampler ra quyết định; giá trị chỉ biết sau operation không thể quay ngược thay đổi quyết định lấy mẫu.
+Record via appropriate observation/span APIs, events, or separate metrics. Verify that your API/instrumentation supports post-start updates and that the backend exports final values. If an attribute is needed for **head sampling**, it must exist before the sampler decides; values learned afterward cannot retroactively change a head sampling decision.
 
-### 11.3. Không lưu cùng dữ liệu ở mọi tầng
+### 11.3. Do not repeat identical data at every layer
 
-Một request có thể có `promptVersion` trong model span, pipeline version trong RAG span và rubric version trong judge span. Không nhất thiết lặp mọi version trên tất cả spans. Chọn:
+A request can carry `promptVersion` on the model span, pipeline version on the RAG span, and rubric version on the judge span. Repeating every version across all spans is unnecessary. Place:
 
-- Attribute ở span sở hữu operation.
-- Resource attribute cho thông tin deployment/service.
-- Business manifest/result record cho bộ phiên bản đầy đủ của một case.
-- Metric label chỉ cho dimensions cần dashboard và có cardinality giới hạn.
+- Attributes on the span owning that operation.
+- Resource attributes for deployment/service metadata.
+- Business manifest/result records for the complete version tuple of a case.
+- Metric labels only for bounded dashboard dimensions.
 
-## 12. Ví dụ Java: Observation với low/high cardinality
+## 12. Java example: Observation with low/high cardinality
 
-Ví dụ dưới đây dùng Micrometer Observation trong service gọi Spring AI ChatClient. Tên span và key `app.ai.*` là quy ước của ứng dụng; các spans model/provider bên trong phụ thuộc instrumentation và phiên bản Spring AI đang dùng.
+The example below uses Micrometer Observation in a service calling Spring AI `ChatClient`. Span names and `app.ai.*` keys are application conventions; inner model/provider spans depend on active instrumentation and your Spring AI version.
 
 ```java
 import io.micrometer.observation.Observation;
@@ -592,7 +592,7 @@ final class ObservedAnswerService {
                 .highCardinalityKeyValue(
                         "app.ai.prompt.version", promptVersion);
 
-        // Chỉ thêm opaque case ID nếu trace policy cho phép.
+        // Only add opaque case ID if trace policy permits.
         if (opaqueCaseId != null && !opaqueCaseId.isBlank()) {
             observation.highCardinalityKeyValue(
                     "app.ai.evaluation.case_id", opaqueCaseId);
@@ -606,11 +606,11 @@ final class ObservedAnswerService {
 }
 ```
 
-Trong Micrometer, low-cardinality key-values có thể được dùng cho metrics và traces; high-cardinality key-values dành cho trace detail. `promptVersion` được đặt high-cardinality trong ví dụ để tránh tự động biến mỗi lần phát hành prompt thành metric series mới. Nếu hệ thống có một tập variant nhỏ, được kiểm soát (ví dụ A/B), có thể dùng một attribute/metric dimension riêng cho variant theo policy.
+In Micrometer, low-cardinality key-values can feed both metrics and traces; high-cardinality key-values go to trace details. `promptVersion` is marked high-cardinality here to avoid creating new metric series on every prompt release. If your system has a small, controlled set of variants (e.g., A/B), you can use a dedicated variant attribute/metric dimension per policy.
 
-`opaqueCaseId` không phải raw user ID. Nếu ID có thể liên kết với dữ liệu cá nhân, hãy pseudonymize hoặc bỏ khỏi trace; giữ mapping trong result store có phân quyền. Đoạn code minh họa cách gắn tags, không thay thế filter tenant, redaction hoặc evaluation result persistence.
+`opaqueCaseId` is not a raw user ID. If an ID can be linked to personal data, pseudonymize it or omit it from traces; store mappings in an access-controlled result store. This snippet demonstrates tagging, not tenant filtering, redaction, or evaluation persistence.
 
-### 12.1. Ví dụ span cho bước retrieval
+### 12.1. Example span for retrieval
 
 ```java
 import io.micrometer.observation.Observation;
@@ -652,11 +652,11 @@ final class ObservedPolicyRetriever {
 }
 ```
 
-Đây là ví dụ API Spring AI 1.x phổ biến; cần kiểm tra builder/import đúng phiên bản dependency đang khóa. Mẫu này không thêm tenant filter; production phải truyền filter từ identity đáng tin và test backend thực thi filter. `VectorStore` có thể tự gọi embedding model, do đó không tự thêm một embedding span hoặc request thứ hai nếu code không thực hiện operation đó.
+This illustrates a common Spring AI 1.x API; verify builders/imports against your pinned dependency version. This pattern adds no tenant filter; production must pass filters from a trusted identity and test backend enforcement. `VectorStore` may invoke an embedding model itself, so do not add a second embedding span or request if the code performs none.
 
-### 12.2. Đếm hit/miss bằng metric có cardinality giới hạn
+### 12.2. Counting hits/misses with a bounded-cardinality metric
 
-Nếu muốn dashboard số lần retrieval hit/miss, dùng một Counter hoặc metric phù hợp với nhãn outcome nhỏ:
+To dashboard retrieval hit/miss counts, use a `Counter` or suitable metric with a small outcome label:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -681,35 +681,35 @@ final class RetrievalOutcomeMetrics {
 }
 ```
 
-Không thêm `caseId`, `traceId`, `documentId` hoặc raw query làm tags của Counter. Nếu cần điều tra một lần search cụ thể, mở trace hoặc result record.
+Never add `caseId`, `traceId`, `documentId`, or raw queries as Counter tags. To inspect a specific search, open its trace or result record.
 
-## 13. Quy tắc đặt key và value nhất quán
+## 13. Rules for consistent keys and values
 
-Tên span và attribute key là **hợp đồng dữ liệu** giữa code, dashboard, alert, trace query và pipeline phân tích. Nếu mỗi nhóm dùng một tên khác nhau cho cùng một khái niệm, telemetry sẽ khó tổng hợp.
+Span names and attribute keys form a **data contract** across code, dashboards, alerts, trace queries, and analytics pipelines. If each team invents different names for the same concept, telemetry cannot be aggregated cleanly.
 
-### 13.1. Dùng namespace rõ ràng
+### 13.1. Use clear namespaces
 
-Một quy ước đơn giản:
+A simple rule:
 
-- Key chuẩn HTTP/DB/GenAI: dùng semantic conventions hiện hành của OpenTelemetry/instrumentation.
-- Key riêng cho ứng dụng: bắt đầu bằng namespace như `app.ai.`, `app.rag.` hoặc namespace tổ chức đã thống nhất.
-- Không ghi đè key chuẩn bằng ý nghĩa khác.
-- Không dùng cùng một key cho hai kiểu dữ liệu khác nhau giữa các services.
+- Standard HTTP/DB/GenAI keys: follow current OpenTelemetry/instrumentation semantic conventions.
+- Application-specific keys: prefix with `app.ai.`, `app.rag.`, or an agreed organization namespace.
+- Never overload standard keys with different meanings.
+- Never use the same key for two different data types across services.
 
-Ví dụ:
+Examples:
 
-| Khái niệm | Nên thống nhất | Tránh |
+| Concept | Standardize on | Avoid |
 |---|---|---|
-| Prompt version | `app.ai.prompt.version` | `prompt`, `promptVer`, `prompt_version` ở từng service |
-| Pipeline version | `app.ai.pipeline.version` | `pipeline` khi có nhiều nghĩa |
-| Model provider | Semantic convention phù hợp hoặc một custom key thống nhất | `vendor` ở service A, `llm` ở service B |
-| Retrieval topK | `app.rag.search.top_k` | `k`, `limit` không rõ phạm vi |
-| Judge verdict | `app.ai.evaluation.verdict` | Gộp vào `status` |
-| Error type | `error.type` theo convention phù hợp | Raw exception message |
+| Prompt version | `app.ai.prompt.version` | `prompt`, `promptVer`, `prompt_version` varying by service |
+| Pipeline version | `app.ai.pipeline.version` | Ambiguous `pipeline` |
+| Model provider | Matching semantic convention or one unified custom key | `vendor` in service A, `llm` in service B |
+| Retrieval topK | `app.rag.search.top_k` | Unscoped `k`, `limit` |
+| Judge verdict | `app.ai.evaluation.verdict` | Folding into `status` |
+| Error type | `error.type` per matching convention | Raw exception message |
 
-### 13.2. Value phải chuẩn hóa
+### 13.2. Values must be normalized
 
-Chọn tập giá trị có ý nghĩa, viết nhất quán:
+Pick meaningful, consistent value sets:
 
 ```text
 outcome = success | empty | error | denied | timeout
@@ -719,11 +719,11 @@ cache = hit | miss | bypass | error
 verdict = PASS | FAIL | INVALID | ERROR
 ```
 
-Không để một service ghi `success`, service khác ghi `ok`, service khác ghi `done` nếu chúng cùng biểu thị một trạng thái. Nếu trạng thái khác nhau về ý nghĩa, hãy dùng key riêng thay vì ép chúng vào một enum chung.
+Do not let one service log `success`, another `ok`, and another `done` for the same state. If states differ semantically, use separate keys rather than forcing them into one enum.
 
-### 13.3. Không đưa version vào span name
+### 13.3. Keep versions out of span names
 
-Không dùng:
+Avoid:
 
 ```text
 app.ai.answer.prompt-v7
@@ -731,7 +731,7 @@ app.ai.answer.prompt-v8
 app.ai.answer.model-x
 ```
 
-Nên dùng:
+Prefer:
 
 ```text
 span.name = app.ai.answer
@@ -740,63 +740,63 @@ attributes:
   gen_ai.request.model = model-x
 ```
 
-Điều này giúp query cùng operation qua nhiều version, đồng thời so sánh latency và error rate theo metadata. Với metrics, chỉ đưa version vào label nếu tập giá trị được giới hạn, có retention và ngân sách cardinality phù hợp.
+This lets you query the same operation across versions while comparing latency and error rates by metadata. For metrics, include version labels only when the value set is bounded with matching retention and cardinality budgets.
 
-### 13.4. Giữ value có kiểu dữ liệu đúng
+### 13.4. Use proper data types for values
 
-Ưu tiên:
+Prefer:
 
-- Boolean cho cờ bật/tắt.
-- Integer cho counts, attempt number, token count.
-- Number cho score/duration nếu convention quy định.
-- String cho enum, version và provider.
-- Không serialize cả object JSON lớn thành một string attribute.
+- Booleans for feature/state flags.
+- Integers for counts, attempt numbers, and token counts.
+- Numbers for scores/durations when specified by convention.
+- Strings for enums, versions, and providers.
+- Never serialize large JSON objects into a single string attribute.
 
-Ví dụ `app.rag.search.top_k` nên là integer nếu API hỗ trợ kiểu số; `app.rag.search.filter_applied` nên là boolean; `app.ai.prompt.version` là string. Kiểu nhất quán giúp truy vấn và dashboard chính xác.
+For instance, `app.rag.search.top_k` should be an integer if the API supports numeric types; `app.rag.search.filter_applied` should be a boolean; `app.ai.prompt.version` is a string. Consistent typing enables accurate queries and dashboards.
 
-## 14. Từ điển attributes tham chiếu cho một pipeline Spring AI
+## 14. Reference attribute dictionary for a Spring AI pipeline
 
-Bảng dưới đây là **attribute dictionary đề xuất** để một nhóm thống nhất trước khi triển khai. Không nhất thiết mọi span phải có mọi key; chỉ ghi trường có ý nghĩa ở operation sở hữu nó.
+The table below is a **proposed attribute dictionary** for a team to agree upon before implementation. Not every span needs every key; record each field only on the operation that owns it.
 
-| Span | Key | Kiểu | Card. gợi ý | Mục đích |
+| Span | Key | Type | Suggested card. | Purpose |
 |---|---|---|---|---|
-| `app.ai.answer` | `app.ai.feature` | string | Low | Phân nhóm tính năng |
+| `app.ai.answer` | `app.ai.feature` | string | Low | Feature grouping |
 | `app.ai.answer` | `app.ai.mode` | string | Low | direct/rag/tool_assisted |
-| `app.ai.answer` | `app.ai.pipeline.version` | string | Theo policy | So phiên bản pipeline |
+| `app.ai.answer` | `app.ai.pipeline.version` | string | Per policy | Compare pipeline versions |
 | `app.rag.retrieve` | `app.rag.search.strategy` | string | Low | semantic/keyword/hybrid |
-| `app.rag.retrieve` | `app.rag.search.top_k` | integer | Thường low | Cấu hình topK |
-| `app.rag.retrieve` | `app.rag.search.hit_count` | integer | Trace/metric | Số hits |
-| `app.rag.retrieve` | `app.rag.index.version` | string | Theo policy | Version index |
-| `app.rag.context.build` | `app.rag.context.truncated` | boolean | Low | Context bị cắt |
+| `app.rag.retrieve` | `app.rag.search.top_k` | integer | Usually low | Configured topK |
+| `app.rag.retrieve` | `app.rag.search.hit_count` | integer | Trace/metric | Hit count |
+| `app.rag.retrieve` | `app.rag.index.version` | string | Per policy | Index version |
+| `app.rag.context.build` | `app.rag.context.truncated` | boolean | Low | Context truncated |
 | `app.ai.model.generate` | `gen_ai.provider.name` | string | Low | Provider |
-| `app.ai.model.generate` | `gen_ai.request.model` | string | Theo policy | Model alias |
-| `app.ai.model.generate` | `app.ai.prompt.version` | string | Trace detail | Version prompt |
+| `app.ai.model.generate` | `gen_ai.request.model` | string | Per policy | Model alias |
+| `app.ai.model.generate` | `app.ai.prompt.version` | string | Trace detail | Prompt version |
 | `app.ai.model.generate` | `gen_ai.usage.input_tokens` | integer | Trace/metric | Input usage |
 | `app.ai.model.generate` | `gen_ai.usage.output_tokens` | integer | Trace/metric | Output usage |
-| `app.ai.tool.execute` | `app.ai.tool.name` | string | Low nếu allowlist | Tên tool |
-| `app.ai.tool.execute` | `app.ai.tool.execution.outcome` | string | Low | Outcome callback |
-| `app.ai.evaluation.case` | `app.ai.evaluation.case_id` | string | High | Tra case cụ thể |
-| `app.ai.evaluation.case` | `app.ai.rubric.version` | string | Trace detail | Version rubric |
-| `app.ai.evaluation.case` | `app.ai.evaluation.verdict` | string | Low nếu dashboard cần | PASS/FAIL/INVALID/ERROR |
+| `app.ai.tool.execute` | `app.ai.tool.name` | string | Low if allowlisted | Tool name |
+| `app.ai.tool.execute` | `app.ai.tool.execution.outcome` | string | Low | Callback outcome |
+| `app.ai.evaluation.case` | `app.ai.evaluation.case_id` | string | High | Look up specific case |
+| `app.ai.evaluation.case` | `app.ai.rubric.version` | string | Trace detail | Rubric version |
+| `app.ai.evaluation.case` | `app.ai.evaluation.verdict` | string | Low if dashboard needs | PASS/FAIL/INVALID/ERROR |
 
-Cardinality trong bảng chỉ là gợi ý; số giá trị thực tế, mức nhạy cảm và khả năng truy vấn của backend mới quyết định có nên xuất trường hay không. Với Micrometer, dùng low/high cardinality APIs đúng mục đích. Với OpenTelemetry trực tiếp, đánh giá cả số series của backend metrics, dung lượng trace và quyền riêng tư.
+Cardinalities in this table are only suggestions; actual cardinality, sensitivity, and backend query capabilities determine what should be exported. With Micrometer, use low/high cardinality APIs appropriately. With direct OpenTelemetry, evaluate metric series count, trace volume, and privacy.
 
-## 15. Kiểm thử naming và attributes
+## 15. Testing naming and attributes
 
-Quy ước chỉ có giá trị khi được kiểm tra. Có thể dùng fake model/retriever và test Observation handler hoặc in-memory span exporter để xác minh **span names, key names, value types và dữ liệu không được phép xuất hiện**.
+Conventions only hold value when tested. Use fake models/retrievers and a test Observation handler or in-memory span exporter to verify **span names, key names, value types, and prohibited data**.
 
-### 15.1. Kiểm thử hợp đồng naming
+### 15.1. Naming contract tests
 
-Một test nên xác nhận:
+A test should verify:
 
-1. Tên span là operation ổn định như `app.ai.answer`, không chứa case ID.
-2. Key custom nằm trong namespace thống nhất.
-3. Prompt/model/index/rubric version xuất hiện ở đúng operation.
-4. Metric dimensions không chứa trace/case/document/user IDs.
-5. Không có raw prompt, answer, SQL binding hoặc tool argument nhạy cảm trong exported attributes/events.
-6. HTTP/DB spans dùng semantic conventions của instrumentation tương ứng, không tự tạo bản sao với tên trái quy ước.
+1. Span names are stable operations like `app.ai.answer` without case IDs.
+2. Custom keys reside in a consistent namespace.
+3. Prompt/model/index/rubric versions appear on the right operations.
+4. Metric dimensions contain no trace/case/document/user IDs.
+5. No raw prompts, answers, SQL bindings, or sensitive tool arguments appear in exported attributes/events.
+6. HTTP/DB spans follow their instrumentation's semantic conventions without creating non-standard duplicates.
 
-### 15.2. Ví dụ assertion trên Observation handler
+### 15.2. Example assertion with an Observation handler
 
 ```java
 import io.micrometer.observation.Observation;
@@ -830,11 +830,11 @@ final class ObservationTestFixture {
 }
 ```
 
-Fixture trên ghi nhận tên observations khi start. Để kiểm tra attributes, handler có thể lưu snapshot các key-values từ `Observation.Context` trong callback; cần dùng API accessor phù hợp với Micrometer version của dự án. Không nên viết test dựa trên một internal implementation detail không được API công khai bảo đảm.
+This fixture records observation names on start. To inspect attributes, the handler can snapshot key-values from `Observation.Context` inside callbacks using accessor APIs matching your project's Micrometer version. Avoid writing tests coupled to internal implementation details not guaranteed by public APIs.
 
-### 15.3. Test span attributes bằng exporter
+### 15.3. Testing span attributes with an exporter
 
-Với OpenTelemetry in-memory exporter, kiểm tra span đã export:
+With an OpenTelemetry in-memory exporter, check exported spans:
 
 ```text
 assert span.name == "app.ai.answer"
@@ -845,35 +845,35 @@ assert span.attributes does not contain "user.email"
 assert span.name does not contain caseId
 ```
 
-Đây là pseudocode assertion, không phải API cụ thể của exporter. Khi test chạy qua Micrometer Tracing bridge, hãy thu spans từ đúng SDK/bridge đang được ứng dụng sử dụng để bảo đảm test quan sát dữ liệu thật sự sẽ được export.
+This is assertion pseudocode, not a specific exporter API. When running through the Micrometer Tracing bridge, collect spans from the exact SDK/bridge used by your application so tests inspect what will actually be exported.
 
-### 15.4. Kiểm tra low/high cardinality
+### 15.4. Verifying low/high cardinality
 
-Một integration test có thể phát 100 requests với 100 case IDs khác nhau:
+An integration test can send 100 requests with 100 distinct case IDs:
 
-- Trace spans có thể chứa opaque case IDs theo policy.
-- Metric series không tăng thêm 100 giá trị label case ID.
-- Metric dimensions chỉ gồm feature, operation, outcome và variant có giới hạn.
-- Tổng số metric series nằm trong ngân sách cardinality đã đặt.
+- Trace spans may include opaque case IDs per policy.
+- Metric series do not grow by 100 case ID label values.
+- Metric dimensions remain limited to bounded feature, operation, outcome, and variant keys.
+- Total metric series stay within the configured cardinality budget.
 
-Không cần hardcode một con số series chung cho mọi backend; xác định budget theo hệ metrics đang sử dụng.
+Do not hardcode one universal series limit across backends; set budgets per your active metrics system.
 
-## 16. Điều tra một regression bằng tên span và attributes
+## 16. Investigating a regression using span names and attributes
 
-Giả sử prompt A và B cùng chạy trên dataset version `policy-eval-v3`. B có fact checking giảm, latency tăng và chi phí cao hơn. Một trace có naming/attributes tốt giúp phân tích:
+Suppose prompts A and B run on dataset version `policy-eval-v3`. B shows lower fact checking, higher latency, and higher cost. Well-named spans and attributes help pinpoint why:
 
-| Quan sát | Attribute/span cần xem | Giả thuyết cần kiểm tra |
+| Observation | Attribute/span to inspect | Hypothesis to check |
 |---|---|---|
-| Retrieval chậm hơn | `app.rag.search.top_k`, `app.rag.index.version`, DB span duration | TopK/filter/index/query plan thay đổi |
-| Nguồn cũ xuất hiện | `index.version`, filter policy version, source IDs trong result store | Index stale hoặc filter hiệu lực sai |
-| Context lớn hơn | `context.token_count`, `context.truncated` | Reranker giữ nhiều chunks hoặc chunk size đổi |
-| Model latency tăng | `gen_ai.request.model`, prompt version, input tokens | Model khác hoặc prompt/context dài hơn |
-| Tool calls tăng | `app.ai.tool.name`, generation turn, dispatch outcome | Prompt/model thay đổi cách chọn tool |
-| Judge ERROR tăng | Judge provider/model, `error.type`, retry count | Rate limit, timeout hoặc schema drift |
-| Fact checking giảm | Rubric version, selected source IDs, answer trace | Source/answer thay đổi hoặc judge/rubric đổi |
-| Cost tăng | Usage theo từng model invocation/component | Nhiều turns, context lớn hoặc model đắt hơn |
+| Retrieval is slower | `app.rag.search.top_k`, `app.rag.index.version`, DB span duration | Changed topK, filter, index, or query plan |
+| Stale sources appear | `index.version`, filter policy version, source IDs in result store | Stale index or wrong validity filter |
+| Context grew larger | `context.token_count`, `context.truncated` | Reranker kept more chunks or chunk size changed |
+| Model latency increased | `gen_ai.request.model`, prompt version, input tokens | Different model or longer prompt/context |
+| Tool calls increased | `app.ai.tool.name`, generation turn, dispatch outcome | Prompt/model changed tool selection behavior |
+| Judge ERROR rose | Judge provider/model, `error.type`, retry count | Rate limits, timeouts, or schema drift |
+| Fact checking dropped | Rubric version, selected source IDs, answer trace | Source/answer changed or judge/rubric changed |
+| Cost increased | Usage per model invocation/component | More turns, larger context, or costlier model |
 
-### 16.1. Ví dụ so sánh hai trace
+### 16.1. Example comparing two traces
 
 ```text
 Variant A
@@ -893,138 +893,138 @@ Variant B
     model=fast-alias, input_tokens=1320
 ```
 
-Các giá trị chỉ minh họa. Trace B cho thấy cấu hình retrieval và context khác A; chưa đủ để kết luận nguyên nhân factuality giảm. Cần kiểm tra source IDs, hiệu lực tài liệu, prompt version và golden facts. **Tên span ổn định cho phép so sánh; attributes giải thích sự khác nhau.**
+Values are purely illustrative. Trace B shows retrieval and context configuration differed from A, though not yet enough to prove why factuality dropped. Inspect source IDs, document validity, prompt versions, and golden facts. **Stable span names enable comparison; attributes explain the differences.**
 
-### 16.2. Không suy luận chất lượng từ một attribute đơn lẻ
+### 16.2. Do not infer quality from a single attribute
 
-- `hit_count` cao không đồng nghĩa retrieval relevance cao.
-- `context.token_count` thấp không đồng nghĩa context tốt.
-- `model.status=success` không đồng nghĩa answer grounded.
-- `tool.execution.outcome=success` không đồng nghĩa tool arguments đúng.
-- `judge.verdict=PASS` chỉ có ý nghĩa nếu judge output hợp lệ, rubric/version đúng và evaluation case có dữ kiện chuẩn.
+- High `hit_count` does not mean high retrieval relevance.
+- Low `context.token_count` does not mean good context.
+- `model.status=success` does not mean the answer is grounded.
+- `tool.execution.outcome=success` does not mean tool arguments were right.
+- `judge.verdict=PASS` only holds meaning if judge output is valid, the right rubric/version ran, and evaluation cases have verified facts.
 
-Dùng trace để tìm nguyên nhân và result store/dataset để xác minh kết quả.
+Use traces to find causes, and result stores/datasets to verify outcomes.
 
-## 17. Bảo mật, redaction và retention
+## 17. Security, redaction, and retention
 
-Tên span và attributes là dữ liệu telemetry, có thể được gửi tới collector/backend tập trung và nhiều nhóm có quyền truy vấn. Một trường có ích khi debug vẫn có thể gây rủi ro nếu chứa dữ liệu cá nhân hoặc bí mật.
+Span names and attributes are telemetry exported to centralized collectors/backends queried by many teams. A field helpful during debugging still poses risk if it exposes personal data or secrets.
 
-### 17.1. Những dữ liệu không nên ghi trực tiếp
+### 17.1. Data that should never be recorded directly
 
-- API key, bearer token, cookie, authorization header.
-- Email, số điện thoại, địa chỉ hoặc user ID có thể nhận diện.
-- Raw prompt, answer, conversation history hoặc retrieved document text.
-- SQL có literal/bind values nhạy cảm.
-- Tool arguments có account/order IDs hoặc dữ liệu khách hàng.
-- Embedding vector và payload request/response đầy đủ.
+- API keys, bearer tokens, cookies, authorization headers.
+- Emails, phone numbers, addresses, or identifiable user IDs.
+- Raw prompts, answers, conversation histories, or retrieved document text.
+- SQL with sensitive literals or bind parameters.
+- Tool arguments containing account/order IDs or customer data.
+- Embedding vectors and full request/response payloads.
 
-Nếu cần giữ nội dung để replay/evaluation, lưu trong **artifact/result store** được phân quyền, mã hóa, redaction và retention riêng. Trace chỉ giữ artifact ID/hash nếu policy cho phép; không biến trace backend thành kho prompt không kiểm soát.
+If content is needed for replay/evaluation, store it in an **artifact/result store** with proper RBAC, encryption, redaction, and separate retention. Traces only hold artifact IDs/hashes when permitted by policy; never turn your trace backend into an uncontrolled prompt warehouse.
 
-### 17.2. Redaction trước khi export
+### 17.2. Redaction before export
 
-Redaction nên xảy ra trước khi telemetry rời process/trust boundary. Đừng chỉ ẩn một trường trên UI nhưng vẫn export dữ liệu thô tới collector. Xây allowlist attributes thay vì blacklist một vài key đã biết, vì SDK hoặc dependency mới có thể bổ sung trường khác.
+Redaction should occur before telemetry leaves the process/trust boundary. Never merely hide a field in the UI while still exporting raw data to collectors. Build an **attribute allowlist** rather than a denylist of a few known keys, as new SDKs or dependencies can introduce unexpected fields.
 
-### 17.3. Retention theo mục đích
+### 17.3. Purpose-driven retention
 
-| Dữ liệu | Retention cần cân nhắc |
+| Data | Retention considerations |
 |---|---|
-| Metrics tổng hợp | Theo nhu cầu trend/SLO và chính sách chi phí |
-| Traces vận hành thông thường | Ngắn hơn hoặc sampling |
-| Traces lỗi/critical | Có thể giữ lâu hơn theo policy |
-| Evaluation result/manifest | Theo yêu cầu audit/reproducibility |
-| Raw prompt/document artifacts | Ngắn nhất có thể, có phân quyền rõ |
+| Aggregated metrics | Per trend/SLO needs and cost policy |
+| Normal operational traces | Shorter or sampled |
+| Error/critical traces | Retained longer per policy |
+| Evaluation results/manifests | Per audit/reproducibility requirements |
+| Raw prompt/document artifacts | Shortest viable retention, strict access control |
 
-Một trace có thể tồn tại lâu hơn answer artifact hoặc ngược lại. Hãy thiết kế correlation ID và retention đồng bộ để không lưu metadata trỏ tới artifact đã xóa mà không có trạng thái giải thích.
+A trace may outlive an answer artifact or vice versa. Design synchronized correlation IDs and retention so metadata never points silently to deleted artifacts without an explanatory status.
 
-## 18. Bài thực hành: chuẩn hóa span taxonomy cho một ứng dụng Spring AI
+## 18. Hands-on exercise: standardizing span taxonomy for a Spring AI app
 
-**Bối cảnh:** Một chatbot chính sách dùng HTTP API, Spring AI ChatClient, RAG qua PGvector, tool sandbox tra cứu đơn hàng và worker chấm evaluation theo relevance, groundedness, fact checking. Nhóm muốn so sánh prompt A/B và model revisions.
+**Context:** A policy chatbot uses an HTTP API, Spring AI `ChatClient`, RAG via PGvector, a sandbox order-lookup tool, and an evaluation worker grading relevance, groundedness, and fact checking. The team wants to compare prompt A/B and model revisions.
 
-### Phần A — Xây naming convention
+### Part A — Build the naming convention
 
-1. Liệt kê operations thực tế: answer, query rewrite, embedding, vector search, rerank, context build, model generation, tool dispatch/execution, judge.
-2. Đặt span name ổn định theo operation, dùng namespace `app.ai.` và `app.rag.`.
-3. Xác định spans HTTP/JDBC/HTTP client do framework tạo và không tạo bản sao.
-4. Viết attribute dictionary: key, type, owner span, cardinality, privacy classification và ví dụ value.
-5. Chọn semantic conventions phù hợp với HTTP, database, GenAI và messaging.
+1. List real operations: answer, query rewrite, embedding, vector search, rerank, context build, model generation, tool dispatch/execution, judge.
+2. Assign stable operation-based span names under `app.ai.` and `app.rag.`.
+3. Identify HTTP/JDBC/HTTP-client spans emitted by frameworks and avoid duplicating them.
+4. Author an attribute dictionary: key, type, owner span, cardinality, privacy classification, and example values.
+5. Align with appropriate HTTP, database, GenAI, and messaging semantic conventions.
 
-### Phần B — Instrument và kiểm tra
+### Part B — Instrument and verify
 
-1. Dùng `ObservationRegistry` để tạo span `app.ai.answer` với feature/mode/operation tags.
-2. Dùng high-cardinality trace detail cho opaque case ID hoặc prompt version khi policy cho phép.
-3. Bổ sung span retrieval/tool/evaluation ở đúng ranh giới code.
-4. Bật tracing bridge/exporter và kiểm tra trace thực trong backend.
-5. Dùng fake model/retriever và test handler để xác minh names, attributes và lifecycle.
+1. Use `ObservationRegistry` to emit `app.ai.answer` with feature/mode/operation tags.
+2. Use high-cardinality trace details for opaque case IDs or prompt versions when permitted by policy.
+3. Add retrieval/tool/evaluation spans at accurate code boundaries.
+4. Enable the tracing bridge/exporter and inspect real traces in the backend.
+5. Use fake models/retrievers and a test handler to verify names, attributes, and lifecycles.
 
-### Phần C — Đo cardinality và bảo mật
+### Part C — Measure cardinality and security
 
-1. Chạy 100 cases khác nhau; kiểm tra metric series không tăng theo case IDs.
-2. Đưa email/API key giả vào question và tool arguments; xác minh chúng không xuất hiện trong exported spans.
-3. Xác minh raw SQL và query string không lọt vào span names/attributes.
-4. Kiểm tra version labels có giới hạn và có owner chịu trách nhiệm cập nhật.
-5. Xác minh result store vẫn giữ provenance cần thiết sau khi trace sampling giảm.
+1. Run 100 distinct cases; verify metric series do not grow with case IDs.
+2. Inject fake emails/API keys into questions and tool arguments; verify they never appear in exported spans.
+3. Verify raw SQL and query strings never leak into span names/attributes.
+4. Verify version labels stay bounded with clear ownership for updates.
+5. Verify the result store still keeps required provenance when trace sampling drops.
 
-### Phần D — Điều tra regression
+### Part D — Investigate regressions
 
-1. Chạy prompt A/B trên cùng dataset, rubric, corpus/index và evaluation harness.
-2. Mở traces, so retrieval strategy/topK/hit count, context token count, model/provider, tool calls và latency.
-3. Đối chiếu source IDs/hashes với verified facts để tìm nguyên nhân fact checking FAIL.
-4. Phân biệt judge ERROR/INVALID với verdict FAIL hợp lệ.
-5. Tổng hợp metrics p95 latency, token/cost theo application/judge component và quality valid coverage.
+1. Run prompt A/B on the same dataset, rubric, corpus/index, and evaluation harness.
+2. Open traces to compare retrieval strategy/topK/hit count, context token count, model/provider, tool calls, and latency.
+3. Cross-check source IDs/hashes against verified facts to diagnose fact-checking FAILS.
+4. Separate judge ERROR/INVALID from valid FAIL verdicts.
+5. Aggregate p95 latency, tokens/cost per application/judge component, and quality valid coverage.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**1. Vì sao không nên đặt case ID vào span name?**  
-Vì tên span sẽ có cardinality rất cao, khó nhóm operation và khó xây dashboard ổn định. Dùng tên operation cố định và chỉ đưa opaque case ID vào trace/result store khi policy cho phép.
+**1. Why should we keep case IDs out of span names?**  
+Because span names become high-cardinality, breaking operation grouping and stable dashboards. Use fixed operation names and place opaque case IDs only in traces/result stores when permitted by policy.
 
-**2. Có thể đưa prompt version vào low-cardinality metric label không?**  
-Có thể nếu tập version được giới hạn và có ngân sách cardinality rõ; nếu version tăng liên tục, nên giữ ở trace/result manifest hoặc dùng metric dimension đã được kiểm soát.
+**2. Can prompt version be a low-cardinality metric label?**  
+Yes if the version set is bounded with an explicit cardinality budget; if versions grow continuously, keep them in traces/result manifests or use a controlled metric dimension.
 
-**3. Vector search trả 0 hits có nên đặt span ERROR không?**  
-Không nhất thiết. Nếu truy vấn hoàn tất bình thường, outcome có thể là empty; chỉ timeout/exception/lỗi vận hành mới là ERROR. Chất lượng retrieval cần được đánh giá riêng.
+**3. Should a vector search returning 0 hits mark the span ERROR?**  
+Not necessarily. If the query completed normally, the outcome can be `empty`; only timeouts/exceptions/operational errors warrant ERROR. Retrieval quality is graded separately.
 
-**4. Model span có status OK nhưng fact checking FAIL. Có mâu thuẫn không?**  
-Không. Span status phản ánh operation hoàn tất về kỹ thuật; fact checking là verdict nội dung từ evaluator.
+**4. A model span has status OK while fact checking FAILS. Is that a contradiction?**  
+No. Span status reflects technical completion; fact checking is a content verdict from the evaluator.
 
-**5. Vì sao cần tách request model và response model?**  
-Ứng dụng có thể yêu cầu một alias nhưng provider trả về revision cụ thể. Ghi riêng giúp biết cấu hình yêu cầu và model thực tế nếu provider cung cấp.
+**5. Why separate request model from response model?**  
+An application may request an alias while the provider serves a specific revision. Recording both reveals the requested config alongside the actual served model if the provider reports it.
 
-**6. Có nên ghi full SQL để tìm query chậm?**  
-Không mặc định. Dùng operation/table đã chuẩn hóa, duration, status và query plan/artifact bảo vệ theo policy; raw SQL/bind values có thể chứa dữ liệu nhạy cảm.
+**6. Should we log full SQL to find slow queries?**  
+Not by default. Use normalized operations/tables, duration, status, and policy-governed query plans/artifacts; raw SQL/bind values can expose sensitive data.
 
-## 19. Những sai lầm thường gặp
+## 19. Common pitfalls
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Tên span chung chung `process`/`call` | Không biết operation nào đang chạy | Dùng tên theo operation |
-| Nhúng case ID vào span name | Cardinality cao, khó nhóm | Tên ổn định, ID ở trace detail/result store |
-| Nhúng prompt version vào span name | Tạo nhiều tên cho cùng operation | Dùng attribute version |
-| Tự tạo span trùng HTTP/DB/model instrumentation | Đếm đôi và khó đọc cây trace | Kiểm tra spans sẵn có trước |
-| Dùng key custom mỗi service một kiểu | Dashboard và truy vấn không thống nhất | Attribute dictionary chung |
-| Dùng raw exception message làm error type | Lộ dữ liệu, cardinality vô hạn | Error type đã phân loại |
-| Ghi raw prompt/tool args/SQL bindings | Rò rỉ dữ liệu nhạy cảm | Allowlist, redaction, artifact store |
-| Đặt case ID/trace ID làm metric labels | Nổ số time series | Chỉ dùng labels ít cardinality |
-| Dùng low-cardinality cho mọi version không giới hạn | Cardinality tăng theo thời gian | Giới hạn version dimensions |
-| Gộp execution status và quality verdict | PASS/FAIL bị hiểu sai | Tách COMPLETED/ERROR/INVALID với PASS/FAIL |
-| Coi empty retrieval là database error | Đếm sai lỗi vận hành | Outcome empty riêng |
-| Coi model success là groundedness PASS | Bỏ lọt hallucination | Evaluation bằng rubric/verified facts |
-| Đưa mọi metadata vào mọi span | Trace phình lớn và trùng lặp | Chọn span sở hữu thông tin |
-| Đưa event tức thời thành span riêng | Quá nhiều spans | Event nếu không có duration đáng kể |
-| Tạo span cho từng token | Overhead và dung lượng lớn | TTFT/histogram/chunk summary |
-| Không test attribute schema | Key/value drift qua releases | Contract tests và versioned dictionary |
+| Generic span names like `process`/`call` | Cannot tell which operation ran | Name spans after operations |
+| Embedding case IDs in span names | High cardinality, hard to group | Stable names; IDs in trace details/result store |
+| Embedding prompt versions in span names | Splits one operation into many names | Use a version attribute |
+| Duplicating HTTP/DB/model instrumentation spans | Double counting and cluttered trees | Inspect built-in spans first |
+| Inconsistent custom keys across services | Fragmented dashboards and queries | Shared attribute dictionary |
+| Using raw exception messages as error types | Data exposure, unbounded cardinality | Categorized error types |
+| Logging raw prompts/tool args/SQL bindings | Sensitive data leaks | Allowlists, redaction, artifact store |
+| Using case ID/trace ID as metric labels | Time-series explosion | Low-cardinality labels only |
+| Marking unbounded versions low-cardinality | Cardinality creeps up over time | Bound version dimensions |
+| Mixing execution status and quality verdict | Misinterpreted PASS/FAIL | Separate COMPLETED/ERROR/INVALID from PASS/FAIL |
+| Treating empty retrieval as a DB error | Miscounted operational errors | Distinct `empty` outcome |
+| Treating model success as groundedness PASS | Missed hallucinations | Rubric/verified-fact evaluation |
+| Copying all metadata onto every span | Bloated, redundant traces | Attach metadata to owning spans |
+| Turning instant events into separate spans | Too many spans | Use events when duration is negligible |
+| Emitting a span per streaming token | High overhead and volume | TTFT/histograms/chunk summaries |
+| Never testing attribute schemas | Key/value drift across releases | Contract tests and versioned dictionary |
 
-## 20. Ghi nhớ
+## 20. Key takeaways
 
-- **Span name mô tả operation**, ổn định và không chứa dữ liệu theo từng request.
-- **Attributes giải thích operation chạy với cấu hình nào**: feature, provider, model, prompt, pipeline, index, rubric, outcome.
-- **Resource attributes** nhận diện service/deployment; **span attributes** mô tả operation; **events** ghi mốc tức thời; **metrics** tổng hợp.
-- **Low-cardinality values** có thể làm metric dimensions; high-cardinality details chỉ nên ở traces theo policy. Cardinality và privacy là hai phép đánh giá riêng.
-- **Semantic conventions** của HTTP, DB, messaging và GenAI giúp các services dùng schema nhất quán; kiểm tra phiên bản convention/instrumentation.
-- **RAG attributes** nên ghi strategy, topK, hit count, filter policy version, index version, reranker và context truncation; source IDs chi tiết thuộc result store hoặc trace được bảo vệ.
-- **Model attributes** cần phân biệt provider, request model, response model, prompt version, từng model turn và usage.
-- **Tool attributes** nên ghi tool name, schema version, dispatch/execution outcome; không ghi raw arguments theo mặc định.
-- **Evaluation** phải tách execution status COMPLETED/ERROR/INVALID với verdict PASS/FAIL và lưu provenance theo run/case/version.
-- **Span status OK không đồng nghĩa answer đúng**; relevance, groundedness, fact checking và tool accuracy cần evaluator/golden data riêng.
-- **Tên và attributes là hợp đồng telemetry**: cần dictionary, allowlist, test exporter, cardinality budget, redaction và retention.
+- **Span names describe operations**, staying stable and free of per-request data.
+- **Attributes explain which configuration ran an operation**: feature, provider, model, prompt, pipeline, index, rubric, and outcome.
+- **Resource attributes** identify services/deployments; **span attributes** describe operations; **events** mark point-in-time milestones; **metrics** aggregate.
+- **Low-cardinality values** can serve as metric dimensions; high-cardinality details belong only in policy-governed traces. Cardinality and privacy are distinct evaluations.
+- **Semantic conventions** for HTTP, DB, messaging, and GenAI keep schemas consistent across services; verify active convention/instrumentation versions.
+- **RAG attributes** should capture strategy, topK, hit count, filter policy version, index version, reranker, and context truncation; detailed source IDs belong in result stores or protected traces.
+- **Model attributes** must distinguish provider, request model, response model, prompt version, per-model turn, and usage.
+- **Tool attributes** should capture tool name, schema version, and dispatch/execution outcomes; never log raw arguments by default.
+- **Evaluation** must separate execution status (`COMPLETED`/`ERROR`/`INVALID`) from quality verdict (`PASS`/`FAIL`) and retain provenance by run/case/version.
+- **An OK span status does not mean a correct answer**; relevance, groundedness, fact checking, and tool accuracy require dedicated evaluators and golden data.
+- **Names and attributes are a telemetry contract**: maintain a dictionary, allowlist, exporter tests, cardinality budgets, redaction, and retention.
 
-Đặt tên span và thuộc tính có giá trị chẩn đoán giúp trace Spring AI trở thành dữ liệu có thể truy vấn và so sánh qua nhiều phiên bản. Khi tên operation ổn định, attributes có schema rõ và result records liên kết với đúng run/case/rubric, nhóm phát triển có thể xác định bottleneck, tìm nguyên nhân fact checking hoặc relevance suy giảm, theo dõi token/chi phí và đánh giá thay đổi prompt/model/pipeline bằng bằng chứng thay vì suy đoán từ một log tổng quát.
+Assigning diagnostic span names and attributes turns Spring AI traces into queryable data comparable across releases. With stable operation names, well-schemaed attributes, and result records linked to exact runs, cases, and rubrics, engineering teams can pinpoint bottlenecks, diagnose drops in fact checking or relevance, track tokens and cost, and evaluate prompt/model/pipeline changes with evidence rather than guessing from a single generic log.

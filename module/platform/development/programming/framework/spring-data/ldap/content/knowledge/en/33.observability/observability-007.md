@@ -1,78 +1,78 @@
-# Theo dõi lỗi TLS, referral và chuyển máy chủ
+# Tracking TLS, Referral, and Server Failover Errors
 
-Một ứng dụng Spring Boot đang đọc danh bạ bằng Spring Data LDAP có thể hoạt động bình thường trên máy phát triển, nhưng lên môi trường staging lại gặp `SSLHandshakeException`. Một ngày khác, truy vấn tìm nhân viên ở OU con chỉ trả một phần kết quả vì directory gửi **referral** sang máy chủ khác. Khi domain controller chính mất kết nối, ứng dụng chuyển sang endpoint dự phòng nhưng cookie phân trang cũ không còn dùng được. Nếu log chỉ ghi “LDAP search failed”, đội vận hành sẽ rất khó xác định vấn đề nằm ở chứng chỉ, referral, quyền truy cập, replica hay chính sách retry.
+A Spring Boot application reading a directory via Spring Data LDAP may work fine on a developer workstation, only to hit `SSLHandshakeException` in staging. Another day, a query searching employees under a child OU returns only partial results because the directory sends a **referral** to another server. When the primary domain controller disconnects, the application switches to a fallback endpoint, yet the old paging cookie no longer works. If logs only say "LDAP search failed," operations teams will struggle to tell whether the problem lies in certificates, referrals, permissions, replicas, or retry policies.
 
-Trong chương **Quan sát** của module **SPRING_DATA_LDAP**, bài này hướng dẫn theo dõi và chẩn đoán ba nhóm sự cố liên quan mật thiết đến kết nối LDAP: **TLS**, **referral** và **chuyển máy chủ/failover**. Spring Data LDAP ánh xạ entry phân cấp theo DN, `objectClass` và schema; `LdapTemplate`/repository thực hiện các thao tác trên `ContextSource`. Để vận hành tin cậy, ta cần quan sát cả quá trình bind, search, referral, paging, lỗi server, thời gian phản hồi và kết quả cuối cùng.
+In the **Observability** chapter of the **SPRING_DATA_LDAP** module, this lesson covers monitoring and diagnosing three closely related LDAP connectivity failure groups: **TLS**, **referrals**, and **server switching/failover**. Spring Data LDAP maps hierarchical entries by DN, `objectClass`, and schema; `LdapTemplate`/repositories execute operations on `ContextSource`. To operate reliably, you must observe bind, search, referrals, paging, server errors, response times, and final outcomes.
 
-**Điểm cần phân biệt:** referral là chỉ dẫn chuyển một phần namespace sang một naming context/server khác; failover là chuyển sang endpoint thay thế để tiếp tục phục vụ cùng dịch vụ directory. Hai việc này có thể cùng xuất hiện trong một truy vấn nhưng có ngữ nghĩa và rủi ro khác nhau.
+**Key distinction:** a referral redirects part of a namespace to another naming context/server; failover switches to an alternative endpoint to keep serving the same directory service. Both can occur within a single query yet carry different semantics and risks.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt lỗi TLS handshake, lỗi bind, lỗi LDAP search và lỗi referral.
-2. Kiểm tra certificate chain, hostname/SAN, thời hạn chứng chỉ và truststore JVM.
-3. Hiểu ba chính sách referral JNDI: `follow`, `ignore` và `throw`.
-4. Thiết kế chính sách referral an toàn, tránh tự động gửi credential tới máy chủ không được tin cậy.
-5. Phân biệt referral với failover và hiểu giới hạn của nhiều LDAP URL trong `ContextSource`/JNDI.
-6. Thiết kế retry có giới hạn cho read-only search, xử lý cookie paging khi đổi connection/server và tránh retry mù quáng với thao tác ghi.
-7. Ghi metrics/log/trace có ích mà không làm lộ password, DN nhạy cảm, filter chứa PII hoặc cookie.
-8. Xây health check và ma trận kiểm thử cho TLS, referral, replica và failover.
+1. Distinguish TLS handshake errors, bind errors, LDAP search errors, and referral errors.
+2. Verify certificate chains, hostnames/SANs, certificate expiration, and JVM truststores.
+3. Understand the three JNDI referral policies: `follow`, `ignore`, and `throw`.
+4. Design a safe referral policy that avoids automatically sending credentials to untrusted servers.
+5. Distinguish referrals from failover and understand the limitations of multiple LDAP URLs in `ContextSource`/JNDI.
+6. Design bounded retries for read-only searches, handle paging cookies across connection/server changes, and avoid blind retries on write operations.
+7. Emit useful metrics/logs/traces without exposing passwords, sensitive DNs, filters containing PII, or cookies.
+8. Build health checks and a test matrix for TLS, referrals, replicas, and failover.
 
-## 2. Sơ đồ kết nối và các điểm cần quan sát
+## 2. Connection Diagram and Observation Points
 
-Một request đi qua nhiều thành phần trước khi trả kết quả:
+A request passes through several components before returning a result:
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng Spring Boot"] --> B["Spring Security / authorization"]
+    A["Spring Boot Application"] --> B["Spring Security / authorization"]
     B --> C["LdapTemplate / Repository"]
     C --> D["ContextSource / JNDI"]
     D --> E["TLS handshake + hostname verification"]
     E --> F["LDAP bind"]
     F --> G["LDAP server / replica A"]
-    G --> H{"Có referral?"}
-    H -- "Không" --> I["Search result / response control"]
-    H -- "Có" --> J["Referral target B"]
+    G --> H{"Referral?"}
+    H -- "No" --> I["Search result / response control"]
+    H -- "Yes" --> J["Referral target B"]
     J --> K["TLS + trust + credential policy"]
     K --> I
-    G -- "Endpoint lỗi" --> L["Kết nối lại / failover policy"]
-    L --> M["Replica hoặc endpoint dự phòng"]
+    G -- "Endpoint failure" --> L["Reconnect / failover policy"]
+    L --> M["Replica or fallback endpoint"]
     M --> E
-    I --> N["Mapper + xử lý kết quả"]
+    I --> N["Mapper + result processing"]
     N --> O["Metrics, logs, trace, HTTP response"]
 ~~~
 
-Những điểm quan sát cần tách riêng:
+Observation points to keep separate:
 
-| Giai đoạn | Dấu hiệu thường gặp | Câu hỏi vận hành |
+| Stage | Common Symptoms | Operational Question |
 | --- | --- | --- |
-| DNS/TCP | Không resolve host, connection refused, timeout. | Endpoint có truy cập được từ đúng pod/host không? |
-| TLS handshake | `SSLHandshakeException`, `PKIX path building failed`, hostname mismatch. | JVM có tin certificate chain và tên máy chủ không? |
-| LDAP bind | LDAP result code 49, invalid credentials. | Bind DN/secret/account state đúng không? |
-| Authorization/ACL | LDAP code 50 hoặc entry/attribute không xuất hiện. | Service account có quyền search/read trên vùng cần thiết không? |
-| Search | `timeLimitExceeded`, `sizeLimitExceeded`, `adminLimitExceeded`. | Filter/base/scope và policy server có phù hợp không? |
-| Referral | `ReferralException`, `PartialResultException` hoặc kết quả thiếu. | Referral target nào được yêu cầu và có được phép theo không? |
-| Failover | Primary lỗi, endpoint khác được thử. | Replica thay thế có cùng naming context/schema/ACL không? |
-| Paging | Cookie bị từ chối sau khi kết nối đổi. | Chuỗi paging có bị đổi context/server giữa các trang không? |
-| Mapping/downstream | Lỗi mapper, database timeout. | LDAP đã trả đủ dữ liệu hay lỗi xảy ra sau search? |
+| DNS/TCP | Unresolved host, connection refused, timeout. | Is the endpoint reachable from the exact pod/host? |
+| TLS handshake | `SSLHandshakeException`, `PKIX path building failed`, hostname mismatch. | Does the JVM trust the certificate chain and hostname? |
+| LDAP bind | LDAP result code 49, invalid credentials. | Are the bind DN, secret, and account state valid? |
+| Authorization/ACL | LDAP code 50 or missing entries/attributes. | Does the service account have search/read rights on the target scope? |
+| Search | `timeLimitExceeded`, `sizeLimitExceeded`, `adminLimitExceeded`. | Are the filter/base/scope and server policies aligned? |
+| Referral | `ReferralException`, `PartialResultException`, or incomplete results. | Which referral target was returned and is following it allowed? |
+| Failover | Primary fails, another endpoint is tried. | Does the fallback replica share the same naming context/schema/ACLs? |
+| Paging | Cookie rejected after connection change. | Did the paging sequence switch context/server between pages? |
+| Mapping/downstream | Mapper error, database timeout. | Did LDAP return full data while failure happened after search? |
 
-Không gom tất cả trường hợp vào một trạng thái `LDAP_UNAVAILABLE`. Phân loại đúng giúp biết cần sửa truststore, credential, ACL, referral topology, query hay code retry.
+Never lump all cases into a single `LDAP_UNAVAILABLE` state. Proper categorization tells you whether to fix truststores, credentials, ACLs, referral topology, queries, or retry code.
 
-## 3. TLS với LDAP: xác minh danh tính máy chủ trước khi bind
+## 3. TLS with LDAP: Verifying Server Identity Before Binding
 
-LDAP có thể dùng TLS theo hai cách phổ biến:
+LDAP can use TLS in two common ways:
 
-| Cách kết nối | Mô tả | Endpoint thường gặp |
+| Connection Mode | Description | Common Endpoint |
 | --- | --- | --- |
-| **LDAPS** | TLS được thiết lập ngay khi mở socket LDAP. | `ldaps://ldap.example.org:636`. |
-| **StartTLS** | Kết nối LDAP được nâng cấp qua LDAP StartTLS extended operation trước khi trao đổi dữ liệu nhạy cảm. | `ldap://ldap.example.org:389` rồi thực hiện StartTLS. |
+| **LDAPS** | TLS is established immediately when opening the LDAP socket. | `ldaps://ldap.example.org:636`. |
+| **StartTLS** | The LDAP connection is upgraded via the LDAP StartTLS extended operation before exchanging sensitive data. | `ldap://ldap.example.org:389` followed by StartTLS. |
 
-Khi dùng LDAPS, JVM cần xác minh certificate chain và hostname của endpoint. Khi dùng StartTLS, client cần thực hiện nâng cấp thành công **trước khi gửi bind credential**; nếu policy yêu cầu TLS, không được tiếp tục bind plaintext khi StartTLS thất bại.
+With LDAPS, the JVM must verify the endpoint's certificate chain and hostname. With StartTLS, the client must complete the upgrade **before sending bind credentials**; if policy mandates TLS, never proceed with a plaintext bind when StartTLS fails.
 
-### 3.1. Certificate chain và truststore
+### 3.1. Certificate Chain and Truststore
 
-Giả sử endpoint:
+Suppose an endpoint is:
 
 ~~~text
 ldaps://ldap01.corp.example:636
@@ -82,18 +82,18 @@ Certificate:
   Issuer = Corp Directory Issuing CA
 ~~~
 
-JVM phải xây dựng được chuỗi tin cậy từ certificate máy chủ tới CA tin cậy. Nếu CA nội bộ không có trong truststore của JVM, kết nối có thể lỗi dù trình duyệt trên máy cá nhân vẫn truy cập được.
+The JVM must build a trust chain from the server certificate to a trusted CA. If an internal CA is missing from the JVM's truststore, connections can fail even if a browser on your laptop trusts it.
 
-Các bước kiểm tra:
+Verification steps:
 
-1. Xác định hostname ứng dụng thực sự kết nối, không chỉ hostname người vận hành thường dùng.
-2. Kiểm tra certificate còn hạn, chain đầy đủ và SAN có hostname tương ứng.
-3. Kiểm tra CA gốc/intermediate CA trong truststore mà **đúng JVM của ứng dụng** đang sử dụng.
-4. Kiểm tra TLS protocol/cipher mà JVM và server cùng hỗ trợ.
-5. Xác minh certificate trên mọi endpoint failover và referral target được phép truy cập.
-6. Kiểm thử quy trình gia hạn/rotation certificate trước ngày hết hạn.
+1. Identify the exact hostname the application connects to, not just the alias operators commonly type.
+2. Check certificate expiration, full chain completeness, and matching hostname in SAN.
+3. Check root/intermediate CAs inside the truststore actually used by **the application's exact JVM**.
+4. Check TLS protocols/ciphers supported by both JVM and server.
+5. Verify certificates on every failover endpoint and every allowed referral target.
+6. Test certificate renewal/rotation procedures ahead of expiration dates.
 
-Ví dụ kiểm tra LDAPS từ terminal có OpenSSL:
+Example checking LDAPS from a terminal with OpenSSL:
 
 ~~~bash
 openssl s_client \
@@ -103,7 +103,7 @@ openssl s_client \
   -verify_return_error
 ~~~
 
-Nếu kiểm tra StartTLS LDAP:
+To check LDAP StartTLS:
 
 ~~~bash
 openssl s_client \
@@ -114,38 +114,38 @@ openssl s_client \
   -verify_return_error
 ~~~
 
-Các lệnh trên giúp quan sát handshake/certificate từ môi trường chạy lệnh; kết quả vẫn có thể khác JVM do truststore, DNS, proxy, container và cấu hình Java khác nhau.
+These commands let you inspect handshakes/certificates from the shell environment; results can still differ inside the JVM due to different truststores, DNS, proxies, containers, and Java settings.
 
-### 3.2. Cấu hình truststore JVM
+### 3.2. Configuring the JVM Truststore
 
-Nếu tổ chức dùng CA nội bộ, import CA đã được xác minh vào truststore được quản trị an toàn. Ví dụ JVM options:
+If your organization uses an internal CA, import the verified CA into a securely managed truststore. Example JVM options:
 
 ~~~text
 -Djavax.net.ssl.trustStore=/run/secrets/directory-truststore.p12
 -Djavax.net.ssl.trustStoreType=PKCS12
 ~~~
 
-Password truststore (nếu có) nên được cung cấp qua cơ chế quản lý secret của nền tảng triển khai, không commit vào repository hoặc in trong log. Đường dẫn trong ví dụ chỉ minh họa; container/VM cần mount đúng file và quyền đọc tối thiểu.
+Any truststore password should come from your deployment platform's secret manager, never committed to repositories or printed in logs. The path above is illustrative; containers/VMs must mount the right file with least-privilege read permissions.
 
-**Không tắt xác minh hostname hoặc cài TrustManager chấp nhận mọi certificate** để làm cho kết nối “chạy được”. Điều đó cho phép client kết nối tới máy chủ giả mạo và có thể làm lộ bind credential/dữ liệu directory.
+**Never disable hostname verification or install an accept-all `TrustManager`** just to make a connection "work." Doing so lets clients connect to spoofed servers and exposes bind credentials and directory data.
 
-### 3.3. Lỗi TLS thường gặp
+### 3.3. Common TLS Errors
 
-| Thông báo / triệu chứng | Nguyên nhân có thể | Cách xác minh |
+| Message / Symptom | Possible Cause | How to Verify |
 | --- | --- | --- |
-| `PKIX path building failed` | JVM không xây dựng được certificate chain tin cậy. | Kiểm tra CA/intermediate và truststore đúng process. |
-| `No subject alternative DNS name matching ...` | Hostname URL không có trong SAN certificate. | Dùng đúng DNS name trong SAN hoặc cấp certificate đúng hostname. |
-| `certificate expired` / validity error | Certificate hết hạn hoặc thời gian hệ thống sai. | Kiểm tra thời gian hệ thống, validity và quy trình rotation. |
-| `handshake_failure` | Protocol/cipher/client certificate/policy không tương thích. | Kiểm tra TLS version/cipher và cấu hình server. |
-| LDAPS timeout trước bind | Firewall, routing, DNS, endpoint hoặc TLS handshake bị treo. | Đo TCP/TLS từ đúng runtime, xem timeout và network policy. |
-| OpenSSL thành công nhưng Java thất bại | Truststore/hostname/protocol JVM khác. | Chạy chẩn đoán từ đúng container/JVM và đọc cause chain. |
-| Primary TLS tốt, referral TLS lỗi | Referral target dùng CA/certificate/hostname khác. | Kiểm tra từng referral hostname và chain. |
+| `PKIX path building failed` | JVM cannot build a trusted certificate chain. | Check CA/intermediate certs and the exact process's truststore. |
+| `No subject alternative DNS name matching ...` | URL hostname missing from certificate SAN. | Use the matching DNS name from SAN or issue a cert for the hostname. |
+| `certificate expired` / validity error | Certificate expired or system clock skewed. | Check system clock, certificate validity, and rotation workflow. |
+| `handshake_failure` | Incompatible protocol/cipher/client cert/policy. | Inspect TLS version/ciphers and server settings. |
+| LDAPS timeout before bind | Firewall, routing, DNS, endpoint, or stalled TLS handshake. | Probe TCP/TLS from the exact runtime; inspect timeouts and network policy. |
+| OpenSSL succeeds yet Java fails | Different JVM truststore/hostname/protocol settings. | Run diagnostics from the exact container/JVM and read the cause chain. |
+| Primary TLS succeeds, referral TLS fails | Referral target uses a different CA/certificate/hostname. | Verify each referral hostname and certificate chain. |
 
-TLS lỗi xảy ra trước hoặc trong quá trình tạo context/bind; **đừng xử lý nó như lỗi LDAP filter**. Ngược lại, LDAP code 49 thường là lỗi xác thực sau khi kết nối TLS đã được thiết lập; sửa truststore sẽ không sửa được bind DN/password sai.
+TLS failures happen before or during context creation/bind; **do not treat them as LDAP filter errors**. Conversely, LDAP code 49 is normally an authentication failure after TLS is already established; editing the truststore will not fix a wrong bind DN or password.
 
-## 4. Cấu hình kết nối Spring Boot và quan sát TLS
+## 4. Spring Boot Connection Configuration and TLS Observability
 
-Dependency Gradle Kotlin DSL:
+Gradle Kotlin DSL dependencies:
 
 ~~~kotlin
 dependencies {
@@ -155,7 +155,7 @@ dependencies {
 }
 ~~~
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ~~~yaml
 spring:
@@ -178,21 +178,21 @@ management:
         include: health,metrics,prometheus
 ~~~
 
-Các lưu ý:
+Notes:
 
-- Danh sách `spring.ldap.urls` là ví dụ cấu hình nhiều endpoint. Cách JNDI provider chọn URL và hành vi khi lỗi phụ thuộc provider/version; **không giả định** đây là failover trong suốt ở giữa một search đang chạy.
-- `java.naming.referral: throw` yêu cầu JNDI báo referral để ứng dụng/provider xử lý theo chính sách đã chọn; đây là giá trị cần kiểm thử với server thực tế.
-- Connect/read timeout là thuộc tính JNDI LDAP provider của JVM. Chúng không thay thế search time limit, HTTP deadline hay timeout của database downstream.
-- `management.endpoints.web.exposure` cần giới hạn qua Spring Security/network policy; không công khai mọi endpoint Actuator cho Internet.
-- TLS truststore được cấu hình ở JVM/container theo chính sách nền tảng, không phải bằng cách tắt certificate validation trong `application.yml`.
+- `spring.ldap.urls` illustrates configuring multiple endpoints. How the JNDI provider picks URLs and behaves on failures depends on provider/version; **do not assume** it provides transparent mid-search failover.
+- `java.naming.referral: throw` instructs JNDI to surface referrals so the application/provider handles them per chosen policy; verify this setting against your actual server.
+- Connect/read timeouts are JVM JNDI LDAP provider properties. They do not replace search time limits, HTTP deadlines, or downstream database timeouts.
+- Restrict `management.endpoints.web.exposure` via Spring Security/network policy; never expose all Actuator endpoints to the Internet.
+- Configure TLS truststores at the JVM/container level per platform policy, never by disabling certificate validation in `application.yml`.
 
-Nếu tạo `LdapContextSource` bằng Java thay vì auto-configuration, phải đảm bảo danh sách URL, base, bind DN, secret và base environment properties được áp dụng trước khi khởi tạo context. Không tạo một context không mã hóa rồi chỉ thay endpoint sang LDAPS ở một lần search tiếp theo.
+If constructing `LdapContextSource` in Java instead of auto-configuration, ensure URLs, base, bind DN, secret, and base environment properties are all applied before initialization. Never open an unencrypted context and switch to LDAPS only on a later search.
 
-## 5. Referral là gì và khác failover như thế nào?
+## 5. What Is a Referral and How Does It Differ from Failover?
 
-Một directory có thể phân chia namespace trên nhiều naming context/server. Khi client tìm dưới một nhánh mà server hiện tại không phục vụ trực tiếp, server có thể trả **referral** chỉ tới nơi có dữ liệu đó.
+A directory can split its namespace across multiple naming contexts/servers. When a client searches a branch that the current server does not serve directly, the server can return a **referral** pointing to where that data lives.
 
-Ví dụ:
+Example:
 
 ~~~text
 dc=corp,dc=example
@@ -201,190 +201,190 @@ dc=corp,dc=example
 └── ou=partners
     └── ldap-partners.corp.example
 
-Client tìm subtree từ dc=corp,dc=example
-ldap01 trả referral tới ou=partners trên ldap-partners
+Client runs subtree search from dc=corp,dc=example
+ldap01 returns a referral to ou=partners on ldap-partners
 ~~~
 
-**Failover** lại là trường hợp endpoint hiện tại không thể phục vụ, ứng dụng chọn một endpoint thay thế cho cùng dịch vụ/dữ liệu logic:
+**Failover**, by contrast, happens when the current endpoint cannot serve requests and the application switches to an alternative endpoint for the same logical service/data:
 
 ~~~text
-Primary ldap01.corp.example  -- lỗi kết nối
+Primary ldap01.corp.example  -- connection error
              |
              v
-Secondary ldap02.corp.example -- phục vụ cùng directory/replica
+Secondary ldap02.corp.example -- serves the same directory/replica
 ~~~
 
-| Thuộc tính | Referral | Failover |
+| Aspect | Referral | Failover |
 | --- | --- | --- |
-| Mục đích | Điều hướng client tới naming context/partition khác. | Duy trì sẵn sàng khi endpoint hiện tại lỗi. |
-| Nguyên nhân thường gặp | Dữ liệu nằm ở server/partition khác. | Server mất mạng, dừng dịch vụ, lỗi kết nối hoặc không khỏe. |
-| Đích đến | Có thể là một naming context khác. | Thường là endpoint/replica thay thế của cùng dịch vụ logic. |
-| Credential | Cần quyết định có được gửi tới referral target không và target có được tin cậy không. | Dùng credential cho endpoint dự phòng theo cùng chính sách identity. |
-| TLS | Phải xác minh certificate/hostname của referral host. | Phải xác minh certificate/hostname của endpoint dự phòng. |
-| Kết quả dữ liệu | Có thể là một phần namespace khác. | Có thể trễ replication hoặc khác trạng thái nếu replica chưa đồng bộ. |
-| Paging cookie | Có thể không dùng chung giữa naming context/server. | Không mặc định dùng được cookie của connection/server đã mất. |
+| Purpose | Directs client to a different naming context/partition. | Preserves availability when current endpoint fails. |
+| Typical cause | Data resides on another server/partition. | Server unreachable, stopped, connection error, or unhealthy. |
+| Destination | May be a different naming context. | Usually an alternative endpoint/replica of the same logical service. |
+| Credentials | Must decide whether credentials may be sent to the target and whether it is trusted. | Uses credentials for the backup endpoint under the same identity policy. |
+| TLS | Must verify the referral host's certificate/hostname. | Must verify the backup endpoint's certificate/hostname. |
+| Data scope | May cover a different slice of the namespace. | May show replication lag or state differences if unsynced. |
+| Paging cookie | May not be shared across naming contexts/servers. | Cookies from a lost connection/server cannot be assumed valid. |
 
-Một request có thể gặp referral rồi referral target lại lỗi; khi đó cần chẩn đoán cả referral policy lẫn failover. **Không gọi mọi lần đổi hostname là referral**, và cũng không gọi referral là “đổi server dự phòng”.
+A single request can encounter a referral whose target then fails; in that case diagnose both referral policy and failover. **Do not call every hostname change a referral**, nor call a referral "switching to a backup server."
 
-## 6. Chính sách referral trong JNDI
+## 6. Referral Policies in JNDI
 
-JNDI LDAP provider có thuộc tính `java.naming.referral` với các lựa chọn phổ biến:
+The JNDI LDAP provider uses `java.naming.referral` with common values:
 
-| Giá trị | Hành vi khái quát | Khi nào cân nhắc? |
+| Value | General Behavior | When to Consider |
 | --- | --- | --- |
-| `follow` | Provider tự động theo referral. | Chỉ khi referral targets được quản trị/tin cậy, TLS/credential policy rõ ràng và hành vi đã được kiểm thử. |
-| `ignore` | Provider không theo referral. | Khi ứng dụng chỉ được tìm trong naming context hiện tại; phải hiểu kết quả có thể thiếu một phần dữ liệu. |
-| `throw` | Provider ném referral exception để caller có thể quyết định. | Khi cần allowlist target, kiểm soát credential và ghi nhận referral tường minh. |
+| `follow` | Provider automatically follows referrals. | Only when referral targets are managed/trusted, TLS/credential policies are clear, and behavior is tested. |
+| `ignore` | Provider does not follow referrals. | When the app only queries the local naming context; must understand results can omit part of the data. |
+| `throw` | Provider throws a referral exception so the caller decides. | When you need target allowlisting, credential control, and explicit referral logging. |
 
-Trong ví dụ ở mục 4 dùng `throw` để ưu tiên quan sát và quyết định rõ. Hành vi cụ thể của provider, Spring LDAP và cách xử lý partial result cần được kiểm chứng theo phiên bản.
+The Section 4 example uses `throw` to prioritize visibility and explicit decisions. Exact behavior of the provider, Spring LDAP, and partial result handling must be verified for your version.
 
-### 6.1. Vì sao `follow` có rủi ro bảo mật?
+### 6.1. Why Does `follow` Carry Security Risks?
 
-Referral URL có thể chỉ tới hostname/port khác. Nếu provider tự động theo referral, client có thể kết nối sang máy chủ ngoài dự kiến. Những câu hỏi cần trả lời trước khi bật `follow`:
+A referral URL can point to another hostname/port. If the provider follows referrals automatically, the client may connect to an unexpected host. Questions to answer before enabling `follow`:
 
-1. Referral target có thuộc allowlist DNS/domain/port của tổ chức không?
-2. Certificate chain và hostname của target có được xác minh không?
-3. Có nguy cơ referral trỏ từ LDAPS sang LDAP plaintext không?
-4. Provider có gửi lại bind identity/credential tới target không? Hành vi có thể phụ thuộc provider và cấu hình; phải kiểm tra tài liệu/trace test.
-5. Target có cùng chính sách ACL, schema, logging và dữ liệu nhạy cảm không?
-6. Có giới hạn referral loop/depth và timeout không?
-7. Nếu target yêu cầu credential khác, ứng dụng có quy trình xác thực được phê duyệt không?
+1. Is the referral target on the organization's DNS/domain/port allowlist?
+2. Are the target's certificate chain and hostname verified?
+3. Could a referral downgrade from LDAPS to plaintext LDAP?
+4. Does the provider resend bind identity/credentials to the target? Behavior depends on provider and config; verify docs and trace tests.
+5. Does the target share the same ACLs, schema, logging, and data sensitivity policies?
+6. Are referral loop/depth limits and timeouts enforced?
+7. If the target requires different credentials, does the app have an approved auth flow?
 
-**Không chuyển tiếp bind password tới một referral host chỉ vì server đầu tiên trả URL đó.** Referral cần được xem như dữ liệu đầu vào từ directory topology; chỉ follow các target được xác thực và cho phép.
+**Never forward a bind password to a referral host merely because the first server returned that URL.** Treat referrals as untrusted topology inputs; follow only authenticated, authorized targets.
 
-### 6.2. Khi chọn `throw`, ứng dụng cần làm gì?
+### 6.2. When Choosing `throw`, What Should the Application Do?
 
-Khi nhận referral exception:
+Upon catching a referral exception:
 
-- Ghi nhận operation, endpoint nguồn, referral count và hostname đích đã được **làm sạch/ẩn danh phù hợp**.
-- Kiểm tra referral URL có scheme/host/port trong allowlist.
-- Kiểm tra TLS target, naming context và chính sách credential.
-- Chỉ tiếp tục nếu ứng dụng có cơ chế rõ ràng để tạo context mới an toàn.
-- Giới hạn số referral và phát hiện vòng lặp.
-- Nếu không thể theo referral, trả lỗi/partial state phù hợp; không âm thầm coi kết quả hiện tại là đầy đủ.
+- Log the operation, source endpoint, referral count, and appropriately **sanitized/anonymized** target hostname.
+- Check the referral URL scheme/host/port against an allowlist.
+- Verify target TLS, naming context, and credential policy.
+- Proceed only if the application has a clear, safe mechanism to open a new context.
+- Cap referral hop counts and detect loops.
+- If the referral cannot be followed, return an explicit error or partial state; never silently treat current results as complete.
 
-Không nhất thiết phải tự triển khai referral client cho mọi ứng dụng. Nếu nghiệp vụ chỉ dùng một OU trong naming context cục bộ, có thể chọn không theo referral và thiết kế base/search phù hợp, miễn là API công bố đúng phạm vi dữ liệu.
+Not every app needs custom referral client logic. If the business only needs one OU in a local naming context, choosing not to follow referrals and scoping base/searches accordingly is fine, provided the API accurately communicates scope.
 
-### 6.3. Referral và partial result
+### 6.3. Referrals and Partial Results
 
-Một search có thể trả entry trước khi provider phát hiện referral hoặc partial result. Spring LDAP/JNDI có thể biểu diễn qua exception như `ReferralException` hoặc `PartialResultException` tùy tình huống/provider.
+A search may stream entries before the provider encounters a referral or partial result. Spring LDAP/JNDI may surface `ReferralException` or `PartialResultException` depending on the situation/provider.
 
-Phân biệt:
+Distinguish clearly:
 
-- **COMPLETE:** mọi nhánh cần thiết được truy vấn thành công theo chính sách.
-- **PARTIAL:** có entry nhưng một hoặc nhiều referral/partition chưa được xử lý.
-- **FAILED:** không thể thực hiện truy vấn hoặc không thể tin cậy kết quả.
+- **COMPLETE:** all required branches were queried successfully per policy.
+- **PARTIAL:** some entries were returned, yet one or more referrals/partitions were not processed.
+- **FAILED:** the query could not run or results cannot be trusted.
 
-Nếu bật cấu hình bỏ qua partial exception, phải hiểu chính xác nhánh nào bị bỏ qua. **Không dùng danh sách partial để đồng bộ xóa user** hoặc hiển thị “đã đọc toàn bộ nhân viên”.
+If configured to ignore partial exceptions, know precisely which branch was skipped. **Never use a partial list to drive user deletions** or display "all employees loaded."
 
-## 7. Theo dõi failover và nhiều endpoint
+## 7. Tracking Failover and Multiple Endpoints
 
-### 7.1. Nhiều URL không phải cam kết failover giữa mọi thao tác
+### 7.1. Multiple URLs Do Not Guarantee Mid-Operation Failover
 
-Spring LDAP cho phép cấu hình nhiều URL trong context source. JNDI LDAP provider có thể dùng danh sách URL trong quá trình tạo context, nhưng chi tiết chọn URL/thử lại phụ thuộc implementation và cấu hình. Một danh sách hai endpoint **không tự bảo đảm**:
+Spring LDAP lets you configure multiple URLs on a context source. The JNDI LDAP provider may use the URL list during context creation, but URL selection and retry details depend on implementation and configuration. A list of two endpoints **does not automatically guarantee**:
 
-- Tự động phát hiện mọi kiểu lỗi giữa một search đang chạy.
-- Chuyển request đang thực hiện sang endpoint khác mà không mất kết quả.
-- Tiếp tục cookie paging cũ trên endpoint mới.
-- Đảm bảo replica thứ hai đã nhận mọi thay đổi của primary.
-- Đảm bảo referral và failover cùng sử dụng một credential/ACL.
+- Automatic detection of every error mid-search.
+- Seamless transfer of an in-flight request to another endpoint without losing results.
+- Resuming an old paging cookie on the new endpoint.
+- That the secondary replica already received every primary write.
+- That referrals and failover share identical credentials/ACLs.
 
-### 7.2. Những điều kiện để endpoint dự phòng thay thế được
+### 7.2. Conditions for a Backup Endpoint to Substitute Safely
 
-Trước khi cấu hình failover, xác minh:
+Before configuring failover, verify:
 
-| Điều kiện | Câu hỏi cần trả lời |
+| Condition | Question to Answer |
 | --- | --- |
-| Naming context | Cùng base DN và các partition cần truy vấn có sẵn không? |
-| Schema | Attribute, objectClass, matching rule và operational attribute có tương thích không? |
-| ACL | Bind account có cùng quyền cần thiết trên endpoint dự phòng không? |
-| TLS | Certificate có hợp lệ với hostname endpoint dự phòng không? |
-| Referral topology | Endpoint dự phòng có referral khác không? Target có được allowlist? |
-| Replication | Độ trễ replica bao nhiêu? Có read-after-write guarantee không? |
-| Search policy | Size/time/admin limits có giống nhau không? |
-| Paging | Cookie chỉ dùng trong cùng connection; scan mới phải tạo cookie mới. |
-| Write semantics | Có thể ghi ở secondary không, hay secondary chỉ read-only? |
+| Naming context | Are the same base DN and required partitions present? |
+| Schema | Are attributes, `objectClass`, matching rules, and operational attributes compatible? |
+| ACLs | Does the bind account have identical required permissions on the backup? |
+| TLS | Is the certificate valid for the backup endpoint's hostname? |
+| Referral topology | Does the backup emit different referrals? Are targets allowlisted? |
+| Replication | What is replica lag? Is there any read-after-write guarantee? |
+| Search policy | Are size/time/admin limits identical? |
+| Paging | Cookies belong to one connection; a new scan needs a fresh cookie. |
+| Write semantics | Does secondary accept writes, or is it read-only? |
 
-Một endpoint “TCP mở được” chưa chắc là replica thay thế được về nghiệp vụ.
+An endpoint whose "TCP port opens" is not necessarily a valid business substitute replica.
 
-### 7.3. Chính sách failover ở tầng ứng dụng
+### 7.3. Application-Layer Failover Policy
 
-Một chiến lược dễ quan sát:
+An observable strategy:
 
-1. Chọn endpoint từ danh sách được cấu hình.
-2. Thực hiện connect/TLS/bind và một kiểm tra nhẹ phù hợp.
-3. Khi có lỗi kết nối được phân loại là tạm thời, ghi nhận attempt và chọn endpoint khác theo retry budget.
-4. Với read-only search, bắt đầu **một chuỗi search mới** trên endpoint mới; không tái sử dụng cookie paging từ endpoint cũ.
-5. So sánh kết quả theo stable ID nếu có thể; ghi nhận endpoint/replica đã phục vụ.
-6. Khi hết retry budget, mở circuit breaker hoặc trả lỗi phụ thuộc, không tiếp tục dồn request vào endpoint đang lỗi.
+1. Pick an endpoint from the configured list.
+2. Perform connect/TLS/bind and an appropriate lightweight check.
+3. On transient connection errors, record the attempt and switch endpoints within a retry budget.
+4. For read-only searches, start **a fresh search sequence** on the new endpoint; never reuse a paging cookie from the old endpoint.
+5. Reconcile results by stable ID where possible; record which endpoint/replica served the call.
+6. Once the retry budget is spent, open a circuit breaker or return a dependency error rather than hammering a failing endpoint.
 
-Không failover với mọi exception. Ví dụ:
+Do not fail over blindly on every exception. For example:
 
-- `invalidCredentials`: thử endpoint khác thường không sửa được secret sai; cần báo lỗi cấu hình/authentication.
-- `insufficientAccessRights`: endpoint khác có thể che giấu ACL không đồng nhất; cần điều tra policy.
-- `SSLHandshakeException`: chuyển endpoint có thể hữu ích nếu certificate riêng endpoint lỗi, nhưng không được bỏ xác minh TLS.
-- `timeLimitExceeded`: có thể do query nặng hoặc server quá tải; retry ngay nhiều lần có thể làm tình hình tệ hơn.
-- `CommunicationException`/connection reset: có thể là lỗi hạ tầng tạm thời, phù hợp retry có giới hạn nếu operation an toàn.
+- `invalidCredentials`: trying another endpoint rarely fixes a bad secret; report a config/authentication error.
+- `insufficientAccessRights`: another endpoint might mask inconsistent ACLs; investigate policy.
+- `SSLHandshakeException`: switching endpoints can help if one endpoint's cert broke, yet never bypass TLS verification.
+- `timeLimitExceeded`: often indicates heavy queries or server overload; immediate repeated retries can worsen the outage.
+- `CommunicationException`/connection reset: may be transient infrastructure trouble, suited for bounded retries if the operation is safe.
 
-### 7.4. Read retry khác write retry
+### 7.4. Read Retries Differ from Write Retries
 
-| Operation | Khi kết nối mất giữa chừng | Hành động |
+| Operation | When Connection Drops Mid-Flight | Action |
 | --- | --- | --- |
-| Search/lookup | Không biết client đã nhận hết response hay chưa. | Có thể retry giới hạn; với paging, khởi tạo chuỗi mới và deduplicate/reconcile. |
-| Add/bind entry | Server có thể đã tạo entry nhưng response bị mất. | Lookup theo DN/stable ID và đối soát trước khi thử lại. |
-| Modify attributes | Server có thể đã sửa một phần/toàn bộ. | Đọc lại trạng thái và so sánh giá trị mong muốn; retry có điều kiện. |
-| Delete | Entry có thể đã bị xóa dù client timeout. | Lookup kiểm tra trạng thái; phân biệt không tồn tại với không đủ quyền. |
-| Rename/move | DN cũ có thể đã đổi sang DN mới. | Tra cứu cả vị trí dự kiến và stable ID; không gửi rename lại mù quáng. |
+| Search/lookup | Client does not know whether the full response arrived. | Bounded retries allowed; for paging, start a fresh sequence and deduplicate/reconcile. |
+| Add/bind entry | Server may already have created the entry while response was lost. | Look up by DN/stable ID and reconcile before retrying. |
+| Modify attributes | Server may have applied part/all of the change. | Re-read state and compare against desired values; conditional retry only. |
+| Delete | Entry may already be deleted despite client timeout. | Look up to verify state; distinguish nonexistent from insufficient rights. |
+| Rename/move | Old DN may already have moved to the new DN. | Query both expected locations and stable ID; never blindly resend rename. |
 
-**Timeout không chứng minh thao tác ghi thất bại.** Nếu server đã commit mà response không tới client, retry có thể gây duplicate hoặc thay đổi ngoài ý muốn. LDAP và database cũng không có transaction nguyên tử chung chỉ vì service dùng `@Transactional`.
+**A timeout does not prove a write failed.** If the server committed before the response vanished, retrying can create duplicates or unintended mutations. Nor do LDAP and a relational database share an atomic transaction merely because a service uses `@Transactional`.
 
-## 8. Paging cookie khi referral hoặc failover xảy ra
+## 8. Paging Cookies When Referrals or Failover Occur
 
-Đây là điểm dễ gây lỗi dữ liệu khi quét directory lớn:
+This is a common source of data bugs during large directory scans:
 
 ~~~text
-Trang 1: ldap01 -> 250 entry + cookie A
-Trang 2: ldap01 -> connection reset
-Failover: ứng dụng mở context tới ldap02
-Trang 3: gửi cookie A tới ldap02  (KHÔNG được giả định hợp lệ)
+Page 1: ldap01 -> 250 entries + cookie A
+Page 2: ldap01 -> connection reset
+Failover: app opens context to ldap02
+Page 3: sends cookie A to ldap02  (DO NOT assume valid)
 ~~~
 
-Cookie RFC 2696 là dữ liệu opaque do server cấp cho một chuỗi search. Nó không phải offset toàn cục. Khi connection bị mất, referral chuyển naming context hoặc ứng dụng failover sang backend khác, hãy xem chuỗi paging cũ là **đã bị gián đoạn** trừ khi provider/server có bảo đảm rõ ràng khác.
+An RFC 2696 cookie is opaque server-issued state for one search sequence, not a global offset. When the connection drops, a referral shifts naming contexts, or the app fails over to another backend, treat the old paging sequence as **interrupted** unless the provider/server explicitly guarantees otherwise.
 
-Quy trình an toàn:
+Safe procedure:
 
-1. Đánh dấu scan cũ `FAILED/PARTIAL` và lưu thống kê đã xử lý, không đánh dấu full scan.
-2. Tạo context mới tới endpoint hợp lệ, thực hiện TLS/bind và kiểm tra phạm vi.
-3. Bắt đầu chuỗi paging mới với cookie rỗng.
-4. Dùng stable ID và upsert idempotent để xử lý lại entry đã đọc.
-5. Chỉ đánh dấu scan mới hoàn chỉnh khi hết cookie, không có lỗi referral/partial/timeout và mọi trang đã xử lý.
-6. Không xóa entry nội bộ chỉ vì nó không xuất hiện trong scan cũ bị ngắt.
+1. Mark the old scan `FAILED/PARTIAL` and save processed stats; never mark it a full scan.
+2. Open a fresh context to a valid endpoint, complete TLS/bind, and verify scope.
+3. Start a new paging sequence with an empty cookie.
+4. Use stable IDs and idempotent upserts to reprocess previously seen entries.
+5. Mark the new scan complete only when the returned cookie is empty with zero referral/partial/timeout errors and all pages processed.
+6. Never delete local records simply because they were absent from an interrupted scan.
 
-**Paged search không bảo đảm snapshot nhất quán.** Nếu replica có độ trễ, scan lại từ đầu trên endpoint khác có thể thấy trạng thái khác. Với yêu cầu đồng bộ quan trọng, cần reconciliation/change tracking và quy tắc chọn nguồn có thẩm quyền.
+**Paged searches do not guarantee a consistent snapshot.** With replica lag, restarting a scan on another endpoint can see different state. For critical sync pipelines, implement reconciliation/change tracking and authoritative-source rules.
 
-## 9. Thiết kế quan sát: metrics, logs và traces
+## 9. Designing Observability: Metrics, Logs, and Traces
 
-Một dashboard chỉ có `ldap_requests_total` không đủ để chẩn đoán. Nên phân loại theo operation và outcome có cardinality thấp.
+A dashboard with only `ldap_requests_total` is inadequate for diagnosis. Break down by operation and outcome using low-cardinality labels.
 
-### 9.1. Metrics đề xuất
+### 9.1. Recommended Metrics
 
-| Metric | Loại | Nhãn an toàn gợi ý | Mục đích |
+| Metric | Type | Suggested Safe Labels | Purpose |
 | --- | --- | --- | --- |
-| `ldap.operation.duration` | Timer | `operation`, `endpoint_alias`, `outcome`. | Latency search/lookup/bind/modify. |
-| `ldap.operation.failures` | Counter | `operation`, `error_category`. | Theo dõi lỗi theo loại. |
-| `ldap.tls.handshake.failures` | Counter | `endpoint_alias`, `error_category`. | Phát hiện certificate/protocol issue. |
-| `ldap.referral.count` | Counter | `source_alias`, `target_alias` (allowlist). | Referral xảy ra bao nhiêu lần. |
-| `ldap.referral.partial` | Counter | `operation`, `outcome`. | Theo dõi partial results do referral. |
-| `ldap.failover.attempts` | Counter | `from_alias`, `to_alias`, `outcome`. | Số lần chuyển endpoint. |
-| `ldap.paging.pages` | Counter | `endpoint_alias`, `outcome`. | Số trang được đọc trong scan. |
-| `ldap.paging.entries` | Counter | `endpoint_alias`. | Số entry đã xử lý, không phải exact total. |
-| `ldap.paging.incomplete` | Counter | `reason`. | Scan bị ngắt, timeout, referral thiếu. |
-| `ldap.connection.active` | Gauge | `endpoint_alias`. | Số context/connection đang hoạt động nếu đo được. |
-| `ldap.replica.lag` | Gauge | `replica_alias`. | Độ trễ replication nếu có nguồn đo đáng tin cậy. |
+| `ldap.operation.duration` | Timer | `operation`, `endpoint_alias`, `outcome`. | Search/lookup/bind/modify latency. |
+| `ldap.operation.failures` | Counter | `operation`, `error_category`. | Track errors by category. |
+| `ldap.tls.handshake.failures` | Counter | `endpoint_alias`, `error_category`. | Detect certificate/protocol issues. |
+| `ldap.referral.count` | Counter | `source_alias`, `target_alias` (allowlist). | How often referrals occur. |
+| `ldap.referral.partial` | Counter | `operation`, `outcome`. | Track partial results caused by referrals. |
+| `ldap.failover.attempts` | Counter | `from_alias`, `to_alias`, `outcome`. | Count endpoint switches. |
+| `ldap.paging.pages` | Counter | `endpoint_alias`, `outcome`. | Pages read during scans. |
+| `ldap.paging.entries` | Counter | `endpoint_alias`. | Entries processed (not exact directory total). |
+| `ldap.paging.incomplete` | Counter | `reason`. | Interrupted scans, timeouts, missed referrals. |
+| `ldap.connection.active` | Gauge | `endpoint_alias`. | Active contexts/connections if measurable. |
+| `ldap.replica.lag` | Gauge | `replica_alias`. | Replication lag when a reliable source exists. |
 
-Không dùng DN, username, email, filter đầy đủ, cookie hoặc bind password làm metric label. Những giá trị đó tạo cardinality rất cao và có thể tiết lộ dữ liệu cá nhân/cấu trúc nội bộ.
+Never use DNs, usernames, emails, full filters, cookies, or bind passwords as metric labels. They create huge cardinality and can leak personal data or internal structure.
 
-### 9.2. Ví dụ instrument service bằng Micrometer
+### 9.2. Example Service Instrumentation with Micrometer
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -425,7 +425,7 @@ public class ObservedDirectoryReader {
     }
 
     private static String classify(DataAccessException ex) {
-        // Phân loại cause chain trong code thực; chỉ trả enum/cardinality thấp.
+        // Classify the cause chain in real code; return low-cardinality enum values only.
         String type = ex.getMostSpecificCause().getClass().getSimpleName();
         if (type.contains("Communication")) return "communication_error";
         if (type.contains("Authentication")) return "authentication_error";
@@ -436,13 +436,13 @@ public class ObservedDirectoryReader {
 }
 ~~~
 
-`DirectoryReader` và `DirectoryResult` là các interface/DTO thuộc ứng dụng, cần được định nghĩa theo service thực tế. Ví dụ chỉ minh họa cách đo duration và gắn nhãn outcome. Không nên phân loại lỗi chỉ bằng tên class trong production nếu exception translation thay đổi; hãy xem root cause JNDI/Spring LDAP và chuẩn hóa thành enum rõ ràng.
+`DirectoryReader` and `DirectoryResult` are application-specific interfaces/DTOs to be defined by your service. The example illustrates measuring duration and tagging outcome. In production, do not classify errors solely by class name string matching in case exception translation shifts; inspect the JNDI/Spring LDAP cause chain and map to a clear enum.
 
-Nếu cần đo TLS handshake riêng, nên instrument tại tầng tạo kết nối/transport hoặc quan sát log JSSE/metrics của nền tảng. Timer quanh `LdapTemplate.search` chỉ đo tổng thời gian operation, không tách được handshake nếu connection đã được tái sử dụng.
+To measure TLS handshakes separately, instrument at the connection/transport layer or observe JSSE logs/platform metrics. A timer around `LdapTemplate.search` measures only total operation time and cannot isolate handshakes when connections are reused.
 
-### 9.3. Structured logs có ích
+### 9.3. Useful Structured Logs
 
-Một log sự cố có thể chứa:
+An incident log might contain:
 
 ~~~json
 {
@@ -457,192 +457,192 @@ Một log sự cố có thể chứa:
 }
 ~~~
 
-Các trường trong ví dụ là dữ liệu giả. Không log:
+All fields above are synthetic. Never log:
 
-- Password, bind secret hoặc token xác thực.
-- Raw paging cookie hoặc application token có thể tái sử dụng.
-- Toàn bộ DN, filter chứa tên/email hoặc kết quả entry.
-- Certificate private key hoặc nội dung truststore.
-- URL referral chưa được làm sạch nếu URL có thông tin xác thực hoặc query nhạy cảm.
+- Passwords, bind secrets, or authentication tokens.
+- Raw paging cookies or reusable application tokens.
+- Full DNs, filters containing names/emails, or entry contents.
+- Certificate private keys or truststore contents.
+- Unsanitized referral URLs if they contain credentials or sensitive queries.
 
-Log nên có endpoint **alias** thay vì lặp hostname nội bộ khắp nơi; hostname có thể được ghi trong log bảo vệ quyền truy cập khi cần điều tra. Nếu log exception, đảm bảo message/cause không chứa credential hoặc dữ liệu directory nhạy cảm.
+Logs should carry endpoint **aliases** rather than scattering internal hostnames everywhere; real hostnames can live in access-controlled audit logs when needed for investigation. If logging exceptions, verify messages/causes contain no credentials or sensitive directory data.
 
-### 9.4. Trace và correlation
+### 9.4. Traces and Correlation
 
-Với distributed tracing, một trace cho request có thể gồm:
+With distributed tracing, a request trace can look like:
 
 ~~~text
 HTTP GET /directory/search
   └── authorization.check
       └── ldap.search
           ├── ldap.connect-or-borrow
-          ├── tls.handshake (nếu tạo kết nối mới)
-          ├── ldap.bind (nếu bind mới)
-          ├── ldap.referral.follow (nếu policy cho phép)
+          ├── tls.handshake (if creating new connection)
+          ├── ldap.bind (if fresh bind)
+          ├── ldap.referral.follow (if policy allows)
           └── ldap.map-results
 ~~~
 
-Không phải lúc nào cũng tạo được span riêng cho mọi bước, đặc biệt nếu JNDI provider thực hiện referral/failover nội bộ. Khi không quan sát được bước handshake/follow bên trong, ghi rõ giới hạn instrumentation; không suy diễn rằng một span `ldap.search` thành công chứng minh không có referral.
+It is not always possible to emit separate spans for every sub-step, especially when the JNDI provider handles referrals/failover internally. When internal handshake/follow steps are opaque, document instrumentation limits clearly; never assume a successful `ldap.search` span proves no referral occurred.
 
-## 10. Health check và cảnh báo vận hành
+## 10. Health Checks and Operational Alerts
 
-### 10.1. Readiness khác liveness
+### 10.1. Readiness vs. Liveness
 
-| Check | Câu hỏi | Thiết kế phù hợp |
+| Check | Question | Appropriate Design |
 | --- | --- | --- |
-| **Liveness** | Process có còn hoạt động và có thể tiếp tục chạy không? | Thường không phụ thuộc một LDAP search đắt tiền; tránh restart liên tục chỉ vì directory tạm lỗi. |
-| **Readiness** | Instance có thể phục vụ chức năng cần LDAP không? | Có thể thử bind/search nhẹ trên base/entry test phù hợp với ACL. |
-| **Endpoint health** | LDAP endpoint nào đang kết nối được? | Probe ngắn, timeout rõ, phân loại TLS/bind/search. |
-| **Referral health** | Những referral target cần thiết có hoạt động không? | Kiểm tra theo allowlist/partition cần thiết; không quét mọi referral liên tục. |
-| **Replication health** | Replica có dữ liệu đủ mới không? | Dùng chỉ số replication/provider nếu có; không chỉ dựa vào TCP connect. |
+| **Liveness** | Is the process alive and able to continue running? | Normally independent of expensive LDAP searches; avoid restart loops during brief directory blips. |
+| **Readiness** | Can the instance serve features requiring LDAP? | Can run a lightweight bind/search on a test base/entry permitted by ACLs. |
+| **Endpoint health** | Which LDAP endpoints are reachable? | Short probe, explicit timeout, split TLS/bind/search errors. |
+| **Referral health** | Are required referral targets operational? | Check per allowlist/required partition; do not constantly crawl all referrals. |
+| **Replication health** | Is replica data fresh enough? | Use replication/provider indicators if available; do not rely solely on TCP connect. |
 
-Nếu LDAP là dependency bắt buộc cho mọi request, readiness có thể đánh dấu instance không sẵn sàng khi tất cả endpoint hợp lệ đều lỗi. Nếu chỉ một chức năng phụ thuộc LDAP, cần đánh giá theo chức năng để không làm toàn ứng dụng ngừng phục vụ.
+If LDAP is a hard dependency for every request, readiness can mark an instance unready when all valid endpoints fail. If only one feature depends on LDAP, evaluate per feature so the whole application does not go out of service.
 
-### 10.2. Health check nhẹ
+### 10.2. Lightweight Health Checks
 
-Một probe phù hợp thường:
+An appropriate probe typically:
 
-- Kết nối tới endpoint alias cần kiểm tra với TLS xác minh đầy đủ.
-- Bind bằng tài khoản dịch vụ có quyền phù hợp.
-- Thực hiện lookup/base-object search rất nhỏ, không quét subtree lớn.
-- Dùng timeout ngắn và không theo referral ngoài allowlist.
-- Ghi metric success/failure và error category.
-- Không log password, toàn bộ DN người dùng hoặc nội dung entry.
+- Connects to the target endpoint alias with full TLS verification.
+- Binds with a least-privilege service account.
+- Runs a tiny lookup/base-object search, avoiding wide subtree scans.
+- Uses short timeouts and does not follow referrals outside the allowlist.
+- Emits success/failure metrics and error categories.
+- Never logs passwords, full user DNs, or entry payloads.
 
-Không dùng `findAll()` hoặc search toàn OU làm liveness probe. Probe nặng tự tạo tải và có thể làm hệ thống càng mất ổn định khi LDAP đang chậm.
+Never use `findAll()` or full-OU scans as a liveness probe. Heavy probes generate self-inflicted load and further destabilize slow LDAP servers.
 
-### 10.3. Cảnh báo nên có
+### 10.3. Recommended Alerts
 
-| Cảnh báo | Điều kiện minh họa | Hành động |
+| Alert | Illustrative Condition | Action |
 | --- | --- | --- |
-| TLS certificate sắp hết hạn | Certificate còn dưới ngưỡng vận hành đã định. | Lên lịch rotation và kiểm thử mọi endpoint/referral. |
-| TLS handshake failures tăng | Tăng bất thường trong cửa sổ ngắn. | Kiểm tra CA, SAN, protocol, endpoint và rollout truststore. |
-| LDAP bind failures | Tăng LDAP code 49 hoặc authentication error. | Kiểm tra secret rotation/account lockout. |
-| Referral partial results | Có scan/search kết thúc partial. | Kiểm tra referral target, policy và ACL. |
-| Failover liên tục | Nhiều lần chuyển endpoint trong thời gian ngắn. | Điều tra health/replication/network; tránh flapping. |
-| Paging incomplete | Scan bị timeout/mất cookie/partial. | Không chạy reconciliation xóa dữ liệu; khởi động lại an toàn. |
-| Replica lag cao | Vượt ngưỡng freshness nghiệp vụ. | Điều hướng read sang nguồn đủ mới hoặc tạm ngừng tác vụ nhạy cảm. |
-| Connection pool cạn | Active/borrowed context cao và borrow wait tăng. | Giảm concurrency, kiểm tra đóng context/referral loop. |
+| TLS certificate expiring soon | Certificate below operational threshold. | Schedule rotation and test all endpoints/referrals. |
+| TLS handshake failures rising | Abnormal spike in short window. | Check CA, SAN, protocols, endpoints, and truststore rollout. |
+| LDAP bind failures | Rise in LDAP code 49 or auth errors. | Check secret rotation / account lockouts. |
+| Referral partial results | Scans/searches ending partial. | Inspect referral targets, policies, and ACLs. |
+| Frequent failover | Repeated endpoint switches in short interval. | Investigate health/replication/network; prevent flapping. |
+| Paging incomplete | Scans hitting timeout/lost cookie/partial. | Block data-deletion reconciliation; restart safely. |
+| High replica lag | Exceeds business freshness threshold. | Route reads to fresher source or pause sensitive tasks. |
+| Connection pool exhausted | High active/borrowed contexts and rising borrow wait. | Reduce concurrency, check context closing / referral loops. |
 
-Ngưỡng cảnh báo phải lấy từ SLO và vận hành thực tế, không sao chép nguyên các số ví dụ trong bài.
+Base alert thresholds on real SLOs and operational baselines—do not copy example numbers blindly.
 
-## 11. Quy trình chẩn đoán theo triệu chứng
+## 11. Symptom-Based Diagnostic Playbooks
 
-### 11.1. `SSLHandshakeException` chỉ xảy ra trên pod mới
+### 11.1. `SSLHandshakeException` Only on Newly Deployed Pods
 
-1. Xác định pod/JVM, image và truststore thực tế.
-2. So sánh CA bundle/truststore giữa pod mới và pod cũ.
-3. Xác minh DNS endpoint và hostname trong SAN.
-4. Kiểm tra certificate chain và ngày giờ hệ thống.
-5. Chạy OpenSSL từ đúng network namespace nếu có thể.
-6. Kiểm tra JVM TLS protocol/cipher policy.
-7. Sau khi cập nhật truststore, restart/refresh theo cách quản lý SSL context của ứng dụng; không giả định mọi context đã tạo tự nhận CA mới.
+1. Identify the exact pod/JVM, container image, and mounted truststore.
+2. Diff CA bundles/truststores between new pods and old pods.
+3. Verify DNS resolution and the hostname inside certificate SANs.
+4. Check certificate chain and system clock.
+5. Run OpenSSL from the exact network namespace if possible.
+6. Check JVM TLS protocol/cipher policies.
+7. After updating the truststore, restart/reload according to how the app manages SSL contexts; do not assume existing contexts automatically pick up new CAs.
 
-### 11.2. Search trả partial khi tìm từ root DN
+### 11.2. Search Returns Partial Results When Querying Root DN
 
-1. Kiểm tra root base và scope có đi qua partition/OU được referral không.
-2. Đặt referral policy rõ ràng; với `throw`, ghi nhận referral exception/target.
-3. Xác minh target có trong allowlist, TLS và credential policy hợp lệ.
-4. Kiểm tra ACL trên target và base DN được referral trỏ tới.
-5. Xác minh Spring LDAP có đang bỏ qua `PartialResultException` hay không.
-6. Nếu chỉ cần một OU cục bộ, giới hạn base thay vì quét root.
-7. Đánh dấu scan PARTIAL nếu chưa đọc hết những nhánh cần thiết.
+1. Check whether the root base and scope traverse partitions/OUs returning referrals.
+2. Configure an explicit referral policy; with `throw`, log the referral exception/target.
+3. Verify the target is allowlisted with valid TLS and credential policies.
+4. Check ACLs on the target and referred base DN.
+5. Check whether Spring LDAP is ignoring `PartialResultException`.
+6. If only a local OU is needed, narrow the base instead of scanning root.
+7. Mark scans PARTIAL whenever required branches were skipped.
 
-### 11.3. Failover xong, trang tiếp theo lỗi
+### 11.3. After Failover, the Next Page Fails
 
-1. Xác định trang nào đã xử lý và endpoint phục vụ trang đó.
-2. Xác nhận context/connection cũ đã mất; không gửi cookie cũ sang endpoint mới.
-3. Kiểm tra replica thay thế có cùng base/schema/ACL.
-4. Đánh dấu chuỗi scan cũ FAILED/PARTIAL.
-5. Bắt đầu paging sequence mới từ cookie rỗng.
-6. Dedupe/upsert theo stable ID và reconciliation idempotent.
-7. Chỉ công bố full scan khi chuỗi mới hoàn tất không lỗi.
+1. Identify which pages completed and which endpoint served them.
+2. Confirm the old context/connection was lost; never send the old cookie to the new endpoint.
+3. Verify the fallback replica has matching base/schema/ACLs.
+4. Mark the old scan sequence FAILED/PARTIAL.
+5. Start a new paging sequence with an empty cookie.
+6. Deduplicate/upsert by stable ID with idempotent reconciliation.
+7. Declare a full scan only after the new sequence completes without errors.
 
-### 11.4. Chuyển sang replica nhưng dữ liệu cũ
+### 11.4. Switched to Replica and Saw Stale Data
 
-Đây có thể là **replication lag**, không phải lỗi failover logic. Xác định yêu cầu read-after-write của nghiệp vụ, đo độ trễ replica qua chỉ số có thẩm quyền và chọn endpoint phù hợp. Không mặc định mọi replica đều đồng bộ tức thì. Nếu thao tác vừa ghi xong cần đọc lại, có thể phải đọc từ nguồn authoritative hoặc dùng một cơ chế consistency được nhà cung cấp bảo đảm.
+This may be **replication lag**, not a failover logic bug. Identify the business's read-after-write requirements, measure replica lag via authoritative metrics, and route to an appropriate endpoint. Never assume every replica is instantaneously consistent. When a freshly written entry must be read back immediately, read from an authoritative source or use a provider-supported consistency mechanism.
 
-## 12. Mẫu kiểm thử tích hợp
+## 12. Integration Testing Pattern
 
-Tạo một test profile với:
+Create a test profile with:
 
-- Hai LDAP endpoint trong **môi trường test**: primary và secondary.
-- CA/truststore test có chứng chỉ đúng hostname; một endpoint test riêng có certificate không tin cậy để kiểm tra thất bại.
-- OU riêng, ví dụ `ou=observability-test`, với một số entry giả.
-- Tài khoản reader giới hạn ACL trong OU test.
-- Referral target test nằm trong allowlist; một referral target ngoài allowlist để xác nhận không follow.
+- Two LDAP endpoints in a **test environment**: primary and secondary.
+- Test CA/truststore with valid hostname certs; plus a separate test endpoint with an untrusted cert to test failures.
+- A dedicated OU, e.g., `ou=observability-test`, with synthetic entries.
+- A reader account whose ACLs are scoped to the test OU.
+- An allowlisted test referral target; plus an unallowlisted referral target to verify non-following.
 
-### 12.1. Ma trận TLS
+### 12.1. TLS Matrix
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Outcome |
 | --- | --- |
-| Certificate hợp lệ, chain tin cậy, SAN khớp hostname. | TLS handshake thành công, sau đó bind/search theo ACL. |
-| CA không có trong truststore. | Handshake fail; không fallback plaintext. |
-| SAN không khớp URL hostname. | Hostname verification fail. |
-| Certificate hết hạn. | Kết nối bị từ chối, metric TLS failure tăng. |
-| Certificate mới được rotate. | Tất cả pod/endpoint tin chain mới trước khi certificate cũ hết hạn. |
-| TLS protocol/cipher không tương thích. | Handshake fail được phân loại; không hạ xuống TLS yếu ngoài policy. |
-| Primary cert đúng, secondary cert sai. | Failover không được coi là thành công; ghi endpoint gây lỗi. |
+| Valid cert, trusted chain, SAN matches hostname. | TLS handshake succeeds, followed by bind/search per ACL. |
+| CA missing from truststore. | Handshake fails; no plaintext fallback. |
+| SAN does not match URL hostname. | Hostname verification fails. |
+| Expired certificate. | Connection rejected; TLS failure metric increments. |
+| Rotated new certificate. | All pods/endpoints trust the new chain before the old cert expires. |
+| Incompatible TLS protocol/cipher. | Handshake failure categorized; never downgrade to weak TLS outside policy. |
+| Primary cert valid, secondary cert invalid. | Failover must not succeed silently; failing endpoint is recorded. |
 
-### 12.2. Ma trận referral
+### 12.2. Referral Matrix
 
-| Trường hợp | Policy/thiết lập | Kết quả mong đợi |
+| Case | Policy / Setup | Expected Outcome |
 | --- | --- | --- |
-| Referral target tin cậy, TLS đúng. | `follow` trên môi trường test. | Client theo referral theo đúng provider behavior; ghi metric target. |
-| Referral target ngoài allowlist. | `throw` và kiểm tra host. | Không tự động gửi credential tới target. |
-| Referral bị bỏ qua. | `ignore`. | Kết quả có thể partial; ứng dụng không báo full scan nếu cần partition đó. |
-| Referral được ném cho caller. | `throw`. | Phân loại ReferralException và xử lý có kiểm soát. |
-| Referral loop hoặc chain quá sâu. | Topology test có vòng lặp. | Giới hạn số lần/độ sâu, scan fail rõ ràng. |
-| Referral target có CA khác. | Truststore thiếu CA target. | TLS failure được ghi nhận riêng với lỗi referral. |
-| Target yêu cầu credential khác. | Referral test được kiểm soát. | Không chuyển tiếp credential tùy tiện; theo chính sách được phê duyệt. |
+| Trusted referral target, valid TLS. | `follow` in test env. | Client follows referral per provider behavior; target metric recorded. |
+| Referral target outside allowlist. | `throw` and host check. | Credentials are never sent automatically to the target. |
+| Referral ignored. | `ignore`. | Results may be partial; app must not report a full scan if that partition is required. |
+| Referral thrown to caller. | `throw`. | `ReferralException` classified and handled in a controlled way. |
+| Referral loop or overly deep chain. | Test topology with loop. | Hop count/depth bounded; scan fails cleanly. |
+| Referral target uses a different CA. | Truststore missing target CA. | TLS failure recorded distinctly from generic referral errors. |
+| Target requires different credentials. | Controlled referral test. | Credentials not forwarded arbitrarily; approved policy enforced. |
 
-### 12.3. Ma trận failover và paging
+### 12.3. Failover and Paging Matrix
 
-| Trường hợp | Thao tác | Kết quả mong đợi |
+| Case | Operation | Expected Outcome |
 | --- | --- | --- |
-| Primary hoạt động. | Search một entry test. | Dùng primary, metrics endpoint đúng. |
-| Primary ngừng trước connect. | Kích hoạt read-only search. | Thử secondary theo retry/failover policy. |
-| Primary mất giữa paged scan. | Ngắt kết nối sau trang 2. | Scan cũ PARTIAL; không tái sử dụng cookie trên secondary. |
-| Secondary có replication lag. | Thêm entry ở primary rồi đọc secondary. | Phát hiện dữ liệu chưa mới; không tuyên bố consistency tức thì. |
-| Cả hai endpoint lỗi. | Ngắt cả primary và secondary. | Retry budget kết thúc, circuit breaker/HTTP dependency error. |
-| Sai credential. | Bind DN/secret test không hợp lệ. | Không retry vô hạn qua mọi endpoint; phân loại authentication. |
-| ACL khác nhau. | Secondary thiếu quyền đọc attribute. | Không coi endpoint là thay thế tương đương; báo configuration/authorization issue. |
-| Write response bị mất. | Ngắt mạng sau gửi Add/Modify test. | Đọc đối soát trạng thái trước retry. |
-| Referral xảy ra trên secondary. | Secondary trả referral target. | Áp dụng cùng referral allowlist/TLS policy. |
-| Lỗi mapper/downstream. | Consumer ném exception giữa scan. | Scan FAILED; không đánh dấu hoàn tất chỉ vì LDAP connection còn sống. |
+| Primary healthy. | Search a test entry. | Uses primary; endpoint metrics accurate. |
+| Primary down before connect. | Trigger read-only search. | Tries secondary per retry/failover policy. |
+| Primary lost mid-paged scan. | Disconnect after page 2. | Old scan marked PARTIAL; cookie not reused on secondary. |
+| Secondary has replication lag. | Add entry on primary then read secondary. | Staleness detected; no false instant-consistency claim. |
+| Both endpoints down. | Stop both primary and secondary. | Retry budget exhausted; circuit breaker / HTTP dependency error. |
+| Invalid credentials. | Bad test bind DN/secret. | Does not retry endlessly across endpoints; categorized as authentication. |
+| Differing ACLs. | Secondary lacks read permission on an attribute. | Not treated as equivalent substitute; config/authorization issue surfaced. |
+| Lost write response. | Drop network after sending test Add/Modify. | Reads back to reconcile state before retrying. |
+| Referral occurs on secondary. | Secondary returns referral target. | Enforces the same referral allowlist/TLS policy. |
+| Mapper/downstream error. | Consumer throws mid-scan. | Scan marked FAILED; not marked complete just because LDAP connection stayed alive. |
 
-### 12.4. Kiểm tra metrics/logs
+### 12.4. Verifying Metrics and Logs
 
-Mỗi test cần xác minh:
+Every test should verify:
 
-- Có operation duration và outcome tương ứng.
-- Lỗi TLS được phân loại riêng với bind/search/ACL.
-- Referral/failover có counter và endpoint alias phù hợp.
-- Partial scan tăng counter `ldap.paging.incomplete`.
-- Không có password, raw cookie, DN/PII hoặc filter nhạy cảm trong log/metric labels.
-- Correlation ID liên kết được request HTTP với log LDAP mà không cần log toàn bộ dữ liệu entry.
+- Corresponding operation duration and outcome exist.
+- TLS errors are classified separately from bind/search/ACL errors.
+- Referral/failover counters and endpoint aliases are accurate.
+- Partial scans increment `ldap.paging.incomplete`.
+- No passwords, raw cookies, DNs/PII, or sensitive filters appear in logs/metric labels.
+- Correlation IDs link HTTP requests to LDAP logs without logging full entry payloads.
 
-## 13. Checklist vận hành
+## 13. Operational Checklist
 
-Trước khi phát hành:
+Before releasing to production:
 
-- [ ] Mọi endpoint LDAP sử dụng TLS theo policy và kiểm tra certificate/hostname.
-- [ ] Truststore của từng runtime/pod có CA cần thiết; có lịch rotation certificate.
-- [ ] Referral policy được cấu hình tường minh, không phụ thuộc mặc định không kiểm chứng.
-- [ ] Referral targets được allowlist; không tự chuyển tiếp bind secret tới host tùy ý.
-- [ ] Multi-URL/failover behavior đã được kiểm thử theo đúng JNDI provider/Spring LDAP version.
-- [ ] Replica có cùng naming context/schema/ACL cần thiết; độ trễ replication được hiểu rõ.
-- [ ] Paging không tiếp tục cookie cũ khi connection/server thay đổi.
-- [ ] Retry chỉ áp dụng với lỗi phù hợp; write timeout có quy trình đối soát.
-- [ ] Metrics/log/trace có đủ endpoint alias, operation, error category và latency.
-- [ ] Không log credential, cookie hoặc dữ liệu danh bạ nhạy cảm.
-- [ ] Readiness probe nhẹ, không quét subtree lớn hoặc tạo tải khi server đang lỗi.
-- [ ] Partial/referral/timeout được phân biệt với scan COMPLETE.
-- [ ] Job reconciliation không xóa dữ liệu dựa trên một scan chưa hoàn chỉnh.
+- [ ] Every LDAP endpoint uses policy-compliant TLS with certificate/hostname verification.
+- [ ] Each runtime/pod truststore includes required CAs; certificate rotation schedule exists.
+- [ ] Referral policy is explicitly configured rather than relying on untested defaults.
+- [ ] Referral targets are allowlisted; bind secrets are never forwarded to arbitrary hosts.
+- [ ] Multi-URL/failover behavior is tested under your exact JNDI provider/Spring LDAP version.
+- [ ] Replicas share required naming contexts/schema/ACLs; replication lag is understood.
+- [ ] Paging never carries old cookies across connection/server changes.
+- [ ] Retries apply only to safe error classes; write timeouts have reconciliation steps.
+- [ ] Metrics/logs/traces include endpoint alias, operation, error category, and latency.
+- [ ] No credentials, cookies, or sensitive directory data are logged.
+- [ ] Readiness probes stay lightweight without wide subtree scans or adding load during outages.
+- [ ] Partial/referral/timeout scans are clearly distinguished from COMPLETE scans.
+- [ ] Reconciliation jobs never delete data based on an incomplete scan.
 
-## 14. Bài tập tình huống
+## 14. Case-Study Exercise
 
-Một ứng dụng Spring Boot đọc nhân viên từ hai domain controller:
+A Spring Boot application reads employees from two domain controllers:
 
 ~~~text
 Primary:   ldaps://dc01.corp.example:636
@@ -651,45 +651,45 @@ Base:      dc=corp,dc=example
 Bind DN:   cn=app-reader,ou=services,dc=corp,dc=example
 ~~~
 
-Ứng dụng quét danh bạ theo RFC 2696, page size 250. Root search đôi khi nhận referral tới `ldaps://partners.corp.example:636/ou=partners,dc=corp,dc=example`. Một buổi sáng, primary thay certificate; một pod mới lỗi `PKIX path building failed`. Sau đó primary bị restart giữa trang 3; app chuyển secondary và nhận lỗi invalid cookie. Một số nhân viên thuộc OU partners không xuất hiện trong bản đồng bộ.
+The app scans the directory via RFC 2696 with page size 250. Root searches occasionally return a referral to `ldaps://partners.corp.example:636/ou=partners,dc=corp,dc=example`. One morning, the primary rotates its certificate; a newly launched pod fails with `PKIX path building failed`. Later, the primary restarts mid-page 3; the app switches to the secondary and gets an invalid-cookie error. Some employees in the partners OU are missing from the sync.
 
-**Yêu cầu:**
+**Questions:**
 
-1. Vì sao pod mới có thể lỗi PKIX trong khi pod cũ vẫn kết nối được?
-2. Liệt kê các bước xác minh certificate chain, SAN và truststore JVM.
-3. Nên chọn `follow`, `ignore` hay `throw` cho referral? Nêu điều kiện để lựa chọn.
-4. Nếu dùng `follow`, cần xác minh những gì trước khi credential được dùng ở `partners.corp.example`?
-5. Phân biệt referral tới OU partners với failover từ dc01 sang dc02.
-6. Có được gửi cookie trang 3 của dc01 sang dc02 không? Vì sao?
-7. Khi scan bị ngắt sau trang 3, trạng thái job phải là gì và làm sao chạy lại an toàn?
-8. Nếu secondary có replication lag, kết quả scan lại có thể khác thế nào?
-9. Nếu app dùng `ignore` và không theo referral, tại sao không được đánh dấu danh bạ đầy đủ?
-10. Nếu Modify/Add bị timeout, vì sao không retry mù quáng như một search?
-11. Đề xuất ít nhất sáu metrics/log fields để xác định endpoint, TLS, referral và paging outcome mà không lộ PII.
-12. Thiết kế một health check nhẹ để phân biệt app liveness, LDAP readiness và referral target health.
+1. Why might the new pod fail with PKIX while older pods keep connecting?
+2. List the steps to verify the certificate chain, SAN, and JVM truststore.
+3. Should referrals use `follow`, `ignore`, or `throw`? State the conditions for each choice.
+4. If using `follow`, what must be verified before credentials are used on `partners.corp.example`?
+5. Contrast the referral to OU partners with failover from dc01 to dc02.
+6. Can dc01's page-3 cookie be sent to dc02? Why or why not?
+7. When the scan breaks after page 3, what should the job status be and how do you rerun safely?
+8. If the secondary has replication lag, how can the restarted scan's results differ?
+9. If the app uses `ignore` and skips referrals, why must the directory sync not be marked complete?
+10. If a Modify/Add times out, why should it not be retried blindly like a search?
+11. Propose at least six metrics/log fields to identify endpoint, TLS, referral, and paging outcomes without exposing PII.
+12. Design a lightweight health check separating app liveness, LDAP readiness, and referral target health.
 
-**Gợi ý lời giải:**
+**Suggested Solutions:**
 
-- Pod mới có thể thiếu CA/intermediate trong truststore, dùng image/JVM khác hoặc truy cập hostname khác không có trong SAN.
-- Xác minh certificate chain, hostname, thời hạn, TLS protocol và truststore từ đúng pod.
-- `throw` phù hợp khi muốn kiểm soát target/credential; `follow` chỉ khi mọi target đã được tin cậy và policy rõ; `ignore` chỉ khi chấp nhận phạm vi không bao gồm nhánh referral và báo partial phù hợp.
-- Referral target cần allowlist, TLS/hostname hợp lệ, ACL/schema tương thích và credential policy được phê duyệt.
-- Referral dẫn sang naming context khác; failover chọn endpoint thay thế của cùng dịch vụ/replica.
-- Không giả định cookie portable; mất connection thì bắt đầu chuỗi mới trên secondary.
-- Scan cũ PARTIAL/FAILED; scan mới dùng cookie rỗng và upsert/dedupe theo stable ID.
-- Replica lag có thể làm thiếu entry mới hoặc trả dữ liệu cũ; phải đo freshness và chọn nguồn authoritative.
-- Bỏ referral có thể bỏ sót partition partners, nên không thể công bố full scan.
-- Write timeout có thể xảy ra sau khi server đã commit; phải đọc đối soát trước retry.
+- New pods may lack the CA/intermediate in their truststore, use a different image/JVM, or hit a hostname missing from SAN.
+- Verify certificate chain, hostname, expiration, TLS protocols, and truststore from inside the actual pod.
+- `throw` fits when explicit target/credential control is needed; `follow` only when all targets are trusted and policy is clear; `ignore` only when excluding referral branches is acceptable and marked partial.
+- Referral targets require an allowlist, valid TLS/hostname, compatible ACL/schema, and approved credential policy.
+- Referrals route to a different naming context; failover switches to an alternative endpoint for the same service/replica.
+- Never assume cookies are portable; on connection loss, start a fresh sequence on the secondary.
+- Mark the old scan PARTIAL/FAILED; start the new scan with an empty cookie and upsert/deduplicate by stable ID.
+- Replica lag may omit recent entries or return stale data; measure freshness and select an authoritative source.
+- Ignoring referrals can skip the partners partition, so a full scan cannot be claimed.
+- Write timeouts can occur after the server already committed; read and reconcile state before retrying.
 - Metrics: duration, error category, endpoint alias, TLS failure count, referral count, failover attempts, pages/entries, incomplete scans.
-- Liveness kiểm tra process; readiness dùng bind/search nhỏ; referral health kiểm tra target cần thiết theo allowlist.
+- Liveness checks the process; readiness runs a tiny bind/search; referral health checks required allowlisted targets.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-**TLS, referral và failover là ba lớp vận hành khác nhau nhưng có thể ảnh hưởng cùng một LDAP request.** TLS xác minh danh tính và mã hóa kết nối; referral điều hướng tới naming context khác; failover chuyển sang endpoint thay thế khi dịch vụ hiện tại lỗi. Cần cấu hình TLS/truststore/hostname cho **mọi endpoint và referral target**, chọn referral policy rõ ràng và không gửi bind credential tới máy chủ không được tin cậy.
+**TLS, referrals, and failover are three distinct operational layers that can all affect a single LDAP request.** TLS verifies server identity and encrypts transport; referrals route to another naming context; failover switches to an alternative endpoint when the current service fails. Configure TLS/truststores/hostnames for **every endpoint and referral target**, pick an explicit referral policy, and never send bind credentials to untrusted servers.
 
-Khi chuyển server giữa một chuỗi paged search, **không mặc định cookie cũ còn hợp lệ**. Đánh dấu scan cũ partial, tạo kết nối mới và bắt đầu lại bằng cookie rỗng; xử lý idempotent theo stable ID và chỉ công bố COMPLETE khi mọi trang/partition cần thiết đã được đọc thành công. Metrics, logs, traces và health checks phải phân biệt TLS, bind, ACL, referral, replica lag, paging và lỗi downstream, đồng thời không làm lộ dữ liệu nhạy cảm.
+When switching servers mid-paged search, **never assume the old cookie remains valid**. Mark the interrupted scan partial, open a new connection, and restart with an empty cookie; handle results idempotently by stable ID and declare COMPLETE only when all required pages/partitions succeed. Metrics, logs, traces, and health checks must distinguish TLS, bind, ACL, referral, replica lag, paging, and downstream errors without leaking sensitive data.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring LDAP Reference — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html)
 - [Spring LDAP Reference — Processing the DirContext](https://docs.spring.io/spring-ldap/reference/processing-the-dircontext.html)

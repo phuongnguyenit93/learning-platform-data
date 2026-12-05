@@ -1,23 +1,23 @@
-# Khởi tạo ứng dụng Spring với một entity và một Map repository
+# Initializing a Spring Application with an Entity and a Map Repository
 
-Spring Data KeyValue cung cấp mô hình lưu trữ chung dựa trên cặp keyspace và định danh. Để bắt đầu thực hành, ta có thể tạo một ứng dụng Spring Boot nhỏ, khai báo một entity `Product`, rồi dùng Map repository để lưu và đọc sản phẩm. Map adapter giữ dữ liệu trong bộ nhớ của ứng dụng, vì vậy cách thiết lập này phù hợp để học API và kiểm thử luồng repository mà không cần cài đặt một máy chủ cơ sở dữ liệu.
+Spring Data KeyValue provides a common storage model based on keyspace and identifier pairs. To start practicing, you can create a small Spring Boot application, declare a `Product` entity, and use a Map repository to save and read products. The Map adapter keeps data in the application's memory, so this setup is well suited for learning the API and testing repository flows without installing a database server.
 
-Bài thực hành xây dựng một ứng dụng tối giản với các thành phần sau:
+This exercise builds a minimal application with the following components:
 
 ```text
-Ứng dụng Spring Boot
-├── Product                 Entity, có @Id và @KeySpace
-├── ProductRepository       Repository dựa trên KeyValue
-└── Map adapter              Lưu các Product trong bộ nhớ
+Spring Boot Application
+├── Product                 Entity with @Id and @KeySpace
+├── ProductRepository       KeyValue-based repository
+└── Map adapter             Stores Products in memory
 ```
 
-Sau khi hoàn thành, ứng dụng có thể lưu một sản phẩm, tìm lại sản phẩm theo ID và liệt kê các sản phẩm hiện có. Những thao tác này tạo nền tảng để tiếp tục học truy vấn, `KeyValueTemplate` và cách thay adapter ở các bài sau.
+Once finished, the application can save a product, look up the product by ID, and list existing products. These operations provide a foundation for learning queries, `KeyValueTemplate`, and switching adapters in later lessons.
 
-## 1. Tạo dự án Spring Boot
+## 1. Creating the Spring Boot Project
 
-Tạo một dự án Java dùng Spring Boot bằng Spring Initializr hoặc cấu hình build hiện có của bạn. Chọn phiên bản Spring Boot đang được dự án sử dụng và một phiên bản Java tương thích. Các ví dụ dưới đây dùng Gradle; nếu dự án dùng Maven, phần dependency được trình bày ở mục tiếp theo.
+Create a Java project using Spring Boot via Spring Initializr or your existing build configuration. Choose the Spring Boot version used by your project and a compatible Java version. The examples below use Gradle; if the project uses Maven, the dependency snippet is shown in the next section.
 
-Giả sử ứng dụng có package gốc `com.example.keyvalue` và cấu trúc mã nguồn như sau:
+Suppose the application has the root package `com.example.keyvalue` and the following source structure:
 
 ```text
 src/main/java/com/example/keyvalue/
@@ -27,13 +27,13 @@ src/main/java/com/example/keyvalue/
     └── ProductRepository.java
 ```
 
-Package gốc của lớp ứng dụng nên là package cha của các repository và component để cơ chế component scan của Spring Boot có thể tìm thấy chúng. Trong ví dụ này, `Product` và `ProductRepository` nằm trong package con `com.example.keyvalue.product`.
+The root package of the application class should be the parent package of repositories and components so Spring Boot's component scan mechanism can find them. In this example, `Product` and `ProductRepository` reside in the subpackage `com.example.keyvalue.product`.
 
-## 2. Thêm dependency Spring Data KeyValue
+## 2. Adding the Spring Data KeyValue Dependency
 
-Map repository thuộc hệ sinh thái Spring Data KeyValue. Hãy thêm module `spring-data-keyvalue` vào dự án và để Spring Boot dependency management quản lý phiên bản tương thích với nền tảng Spring đang dùng.
+Map repositories belong to the Spring Data KeyValue ecosystem. Add the `spring-data-keyvalue` module to the project and let Spring Boot dependency management manage the version compatible with your active Spring platform.
 
-Với Gradle:
+With Gradle:
 
 ```kotlin
 dependencies {
@@ -44,7 +44,7 @@ dependencies {
 }
 ```
 
-Nếu dùng Maven và dự án đã khai báo Spring Boot parent hoặc BOM, thêm dependency tương ứng:
+If using Maven and the project already declares the Spring Boot parent or BOM, add the corresponding dependency:
 
 ```xml
 <dependency>
@@ -53,15 +53,15 @@ Nếu dùng Maven và dự án đã khai báo Spring Boot parent hoặc BOM, th�
 </dependency>
 ```
 
-Không nên tự chọn một phiên bản Spring Data ngẫu nhiên bên cạnh phiên bản do Spring Boot quản lý. Các module Spring Data được phát hành theo một bộ phiên bản tương thích; dùng dependency management của Spring Boot giúp tránh trộn các phiên bản không cùng dòng phát hành.
+Do not pick an arbitrary Spring Data version alongside the version managed by Spring Boot. Spring Data modules are released as a compatible version set; using Spring Boot's dependency management avoids mixing versions from different release lines.
 
-Sau khi thêm dependency, đồng bộ Gradle hoặc Maven để IDE nhận diện được các lớp Spring Data KeyValue và Map repository. Nếu IDE chưa nhận ra `@EnableMapRepositories`, `@KeySpace` hoặc `KeyValueRepository`, hãy kiểm tra dependency đã được tải và phiên bản thư viện có tương thích với Spring Boot của dự án.
+After adding the dependency, sync Gradle or Maven so the IDE recognizes Spring Data KeyValue and Map repository classes. If the IDE does not recognize `@EnableMapRepositories`, `@KeySpace`, or `KeyValueRepository`, verify that the dependency has been downloaded and that the library version is compatible with your project's Spring Boot version.
 
-## 3. Khai báo entity Product
+## 3. Declaring the Product Entity
 
-Entity mô tả dữ liệu mà ứng dụng muốn lưu. Với Spring Data KeyValue, ta đánh dấu thuộc tính định danh bằng `@Id` và khai báo keyspace bằng `@KeySpace`.
+An entity describes the data the application wants to store. With Spring Data KeyValue, mark the identifier property with `@Id` and declare the keyspace with `@KeySpace`.
 
-Tạo file `Product.java`:
+Create `Product.java`:
 
 ```java
 package com.example.keyvalue.product;
@@ -82,7 +82,7 @@ public class Product {
     private BigDecimal price;
 
     protected Product() {
-        // Constructor mặc định phục vụ quá trình mapping.
+        // Default constructor for the mapping process.
     }
 
     public Product(String id, String name, BigDecimal price) {
@@ -114,18 +114,18 @@ public class Product {
 }
 ```
 
-Trong lớp này:
+In this class:
 
-- `@KeySpace("products")` đặt các đối tượng `Product` vào keyspace có tên `products`.
-- `@Id` đánh dấu `id` là định danh được repository sử dụng khi lưu và tìm một sản phẩm.
-- `String` phù hợp cho ID dạng mã nghiệp vụ như `P-100`; ứng dụng chịu trách nhiệm cấp ID trong ví dụ này.
-- `BigDecimal` biểu diễn giá tiền mà không gặp sai số biểu diễn nhị phân thường thấy ở `float` hoặc `double`.
+- `@KeySpace("products")` places `Product` objects into the keyspace named `products`.
+- `@Id` marks `id` as the identifier used by the repository when saving and looking up a product.
+- `String` is suitable for business-code IDs such as `P-100`; the application is responsible for assigning IDs in this example.
+- `BigDecimal` represents prices without the binary floating-point rounding inaccuracies commonly seen with `float` or `double`.
 
-Constructor mặc định được để ở mức `protected`, còn constructor có tham số giúp phần ứng dụng tạo đối tượng dễ dàng. Nếu dùng constructor mapping hoặc quy ước accessor khác, hãy điều chỉnh entity theo cấu hình mapping của dự án. Điểm quan trọng là Spring Data phải đọc được giá trị ID và các thuộc tính cần lưu.
+The default constructor is kept `protected`, while the parameterized constructor makes it convenient for application code to create instances. If you use constructor mapping or a different accessor convention, adjust the entity to match your project's mapping configuration. The key requirement is that Spring Data can read the ID value and the properties to be stored.
 
-## 4. Khai báo repository
+## 4. Declaring the Repository
 
-Tạo `ProductRepository.java` trong cùng package:
+Create `ProductRepository.java` in the same package:
 
 ```java
 package com.example.keyvalue.product;
@@ -137,20 +137,20 @@ public interface ProductRepository
 }
 ```
 
-`ProductRepository` khai báo hai kiểu tham số:
+`ProductRepository` declares two type parameters:
 
-- `Product` là kiểu entity mà repository quản lý.
-- `String` là kiểu của thuộc tính được đánh dấu `@Id`.
+- `Product` is the entity type managed by the repository.
+- `String` is the type of the property marked with `@Id`.
 
-`KeyValueRepository` cung cấp các thao tác repository cơ bản như `save`, `findById`, `findAll`, `existsById`, `deleteById` và `deleteAll`. Ta chưa cần viết lớp triển khai repository; Spring Data tạo implementation trong quá trình khởi động ứng dụng dựa trên cấu hình repository và adapter.
+`KeyValueRepository` provides basic repository operations such as `save`, `findById`, `findAll`, `existsById`, `deleteById`, and `deleteAll`. You do not need to write a repository implementation class; Spring Data generates the implementation during application startup based on the repository and adapter configuration.
 
-Tên repository có thể đặt theo miền nghiệp vụ, chẳng hạn `ProductRepository`. Tránh khai báo repository với kiểu ID không khớp kiểu của thuộc tính `@Id`, vì điều đó sẽ gây sai lệch giữa API repository và metadata của entity.
+The repository can be named after the domain concept, such as `ProductRepository`. Avoid declaring a repository with an ID type that does not match the `@Id` property type, as that causes a mismatch between the repository API and entity metadata.
 
-## 5. Bật Map repositories
+## 5. Enabling Map Repositories
 
-Map repository cần được bật trong cấu hình Spring. Cách đơn giản là đặt `@EnableMapRepositories` trên lớp ứng dụng hoặc một lớp `@Configuration` riêng.
+Map repositories must be enabled in Spring configuration. A simple way is placing `@EnableMapRepositories` on the application class or on a dedicated `@Configuration` class.
 
-Tạo `KeyValueApplication.java`:
+Create `KeyValueApplication.java`:
 
 ```java
 package com.example.keyvalue;
@@ -179,7 +179,7 @@ public class KeyValueApplication {
         return args -> {
             Product product = new Product(
                     "P-100",
-                    "Ban phim co",
+                    "Mechanical keyboard",
                     new BigDecimal("1290000.00")
             );
 
@@ -188,56 +188,56 @@ public class KeyValueApplication {
             Product loaded = products.findById("P-100")
                     .orElseThrow();
 
-            System.out.println("Da luu: " + loaded);
-            System.out.println("Tong so san pham: " + products.count());
+            System.out.println("Saved: " + loaded);
+            System.out.println("Total products: " + products.count());
         };
     }
 }
 ```
 
-`@EnableMapRepositories` yêu cầu Spring Data phát hiện repository trong package được chỉ định và thiết lập hạ tầng Map repository. Trong ví dụ này, Spring tạo bean `ProductRepository` để có thể inject vào `CommandLineRunner`.
+`@EnableMapRepositories` tells Spring Data to discover repositories in the specified package and set up the Map repository infrastructure. In this example, Spring creates a `ProductRepository` bean that can be injected into `CommandLineRunner`.
 
-`CommandLineRunner` chạy sau khi Spring Boot khởi tạo context. Ta dùng nó để kiểm tra nhanh luồng lưu và đọc dữ liệu ngay khi ứng dụng khởi động. Đây là mã minh họa cho bài thực hành; ở ứng dụng thực tế, thao tác dữ liệu thường được đặt trong service và được gọi từ controller hoặc một thành phần xử lý nghiệp vụ khác.
+`CommandLineRunner` runs after Spring Boot initializes the context. We use it to quickly verify the save and read flow as soon as the application starts. This is demonstration code for the exercise; in real applications, data operations are typically placed in a service and invoked from a controller or another business component.
 
-Nếu repository nằm trong package con của package chứa lớp `@EnableMapRepositories`, có thể dùng `basePackageClasses` để tránh ghi chuỗi package trực tiếp:
+If the repository lives in a subpackage of the package containing the `@EnableMapRepositories` class, you can use `basePackageClasses` to avoid writing package names as raw strings:
 
 ```java
 @EnableMapRepositories(basePackageClasses = ProductRepository.class)
 ```
 
-Cách này giúp IDE hỗ trợ đổi tên package an toàn hơn. Dùng một trong hai cách khai báo package, không cần khai báo cả hai cho cùng một phạm vi.
+This lets the IDE handle package renames more safely. Use one of the two package declaration styles; do not declare both for the same scope.
 
-## 6. Chạy ứng dụng và quan sát kết quả
+## 6. Running the Application and Observing Output
 
-Chạy ứng dụng từ IDE hoặc dùng Gradle wrapper:
+Run the application from your IDE or using the Gradle wrapper:
 
 ```bash
 ./gradlew bootRun
 ```
 
-Trên Windows, có thể chạy:
+On Windows, you can run:
 
 ```powershell
 ./gradlew.bat bootRun
 ```
 
-Khi ứng dụng khởi động thành công, Spring tạo repository, `CommandLineRunner` lưu sản phẩm `P-100`, rồi tìm lại sản phẩm theo ID. Phần log do ứng dụng in ra có dạng tương tự:
+When the application starts successfully, Spring creates the repository, `CommandLineRunner` saves product `P-100`, and then finds the product back by ID. The log output printed by the application looks similar to:
 
 ```text
-Da luu: Product{id='P-100', name='Ban phim co', price=1290000.00}
-Tong so san pham: 1
+Saved: Product{id='P-100', name='Mechanical keyboard', price=1290000.00}
+Total products: 1
 ```
 
-Nội dung log thực tế có thể xen kẽ với log khởi động của Spring Boot. Nếu ứng dụng báo không tìm thấy bean `ProductRepository`, hãy kiểm tra package scan và cấu hình `@EnableMapRepositories`. Nếu gặp lỗi không tìm thấy lớp Map repository, kiểm tra dependency `spring-data-keyvalue` và phiên bản được quản lý trong build.
+Actual output may be interleaved with Spring Boot startup logs. If the application reports that the `ProductRepository` bean cannot be found, check package scanning and the `@EnableMapRepositories` configuration. If you encounter an error stating that Map repository classes cannot be found, check the `spring-data-keyvalue` dependency and the version managed in the build.
 
-## 7. Thử các thao tác repository cơ bản
+## 7. Trying Basic Repository Operations
 
-Sau khi repository được tạo, ta có thể thực hiện thêm các thao tác thông qua API kế thừa từ `KeyValueRepository`:
+Once the repository is created, you can try additional operations through the API inherited from `KeyValueRepository`:
 
 ```java
 Product second = new Product(
         "P-200",
-        "Chuot khong day",
+        "Wireless mouse",
         new BigDecimal("450000.00")
 );
 
@@ -248,18 +248,18 @@ products.findById("P-200").ifPresent(System.out::println);
 products.findAll().forEach(System.out::println);
 
 boolean exists = products.existsById("P-100");
-System.out.println("P-100 ton tai: " + exists);
+System.out.println("P-100 exists: " + exists);
 
 products.deleteById("P-200");
 ```
 
-Các thao tác này giúp xác nhận repository đang dùng đúng kiểu ID và keyspace của entity. `findById` trả về `Optional<Product>` vì bản ghi có thể không tồn tại. Hãy xử lý trường hợp vắng mặt thay vì giả định mọi ID đều có dữ liệu.
+These operations verify that the repository is using the entity's ID type and keyspace properly. `findById` returns `Optional<Product>` because the record might not exist. Handle the absent case rather than assuming every ID has data.
 
-Khi lưu một đối tượng có ID đã tồn tại, hành vi cập nhật hoặc ghi đè phụ thuộc vào ngữ nghĩa repository và adapter. Với ví dụ Map, hãy xem một cặp keyspace và ID như một vị trí lưu trữ; nếu cần phân biệt thao tác tạo mới với cập nhật, ứng dụng nên kiểm tra sự tồn tại hoặc triển khai quy tắc nghiệp vụ riêng.
+When saving an object whose ID already exists, update or overwrite behavior depends on the semantics of the repository and adapter. In the Map example, treat a keyspace-and-ID pair as a storage slot; if you need to distinguish creation from update, the application should check existence or implement dedicated business rules.
 
-## 8. Kiểm thử repository
+## 8. Testing the Repository
 
-Một bài kiểm thử tích hợp nhỏ giúp xác nhận cấu hình Spring tạo được repository và Map adapter lưu, đọc dữ liệu đúng cách.
+A small integration test confirms that Spring configuration creates the repository and the Map adapter saves and reads data properly.
 
 ```java
 package com.example.keyvalue.product;
@@ -288,7 +288,7 @@ class ProductRepositoryTest {
     void savesAndFindsProductById() {
         Product product = new Product(
                 "P-300",
-                "Man hinh",
+                "Monitor",
                 new BigDecimal("3990000.00")
         );
 
@@ -297,45 +297,45 @@ class ProductRepositoryTest {
         assertThat(products.findById("P-300"))
                 .get()
                 .extracting(Product::getName)
-                .isEqualTo("Man hinh");
+                .isEqualTo("Monitor");
     }
 }
 ```
 
-`@SpringBootTest` khởi tạo application context theo cấu hình của ứng dụng, nhờ đó bài kiểm thử xác minh cả quá trình đăng ký repository. `deleteAll` giúp mỗi lượt kiểm thử bắt đầu với kho dữ liệu trống. Với Map adapter, dữ liệu có thể còn trong cùng application context giữa các lượt kiểm thử, vì vậy cần chủ động dọn trạng thái nếu kiểm thử phụ thuộc vào dữ liệu ban đầu.
+`@SpringBootTest` initializes the application context using the application's configuration, so the test also verifies repository registration. `deleteAll` ensures each test run starts with an empty store. With the Map adapter, data can remain inside a reused application context between tests, so actively clean up state if tests depend on initial data.
 
-Nếu dự án sử dụng cấu hình kiểm thử riêng, hãy bảo đảm cấu hình đó vẫn bật Map repositories và dùng cùng kiểu entity. Không nên thay kiểm thử tích hợp bằng cách tự tạo một `HashMap` trong bài kiểm thử, vì cách đó không kiểm tra được việc Spring Data đã kết nối repository với adapter hay chưa.
+If the project uses a dedicated test configuration, ensure that configuration still enables Map repositories and uses the same entity types. Do not replace an integration test by manually instantiating a `HashMap` inside the test, because that does not verify whether Spring Data has wired the repository to the adapter.
 
-## 9. Hiểu vòng đời dữ liệu của Map adapter
+## 9. Understanding the Map Adapter Data Lifecycle
 
-Map adapter lưu dữ liệu trong bộ nhớ của tiến trình. Điều này có một số hệ quả cần ghi nhớ:
+The Map adapter stores data in process memory. This carries several implications to keep in mind:
 
-- Dữ liệu có thể được đọc lại trong khi ứng dụng còn sử dụng cùng vùng lưu trữ trong bộ nhớ.
-- Khởi động lại tiến trình thường làm mất dữ liệu đã ghi trước đó.
-- Nhiều instance ứng dụng có các vùng nhớ riêng, trừ khi được cấu hình dùng chung một cấu trúc lưu trữ phù hợp.
-- Map adapter không tự cung cấp sao lưu, replication, transaction phân tán hay khả năng phục hồi dữ liệu sau sự cố.
+- Data can be read back as long as the application continues using the same in-memory storage region.
+- Restarting the process normally loses previously written data.
+- Multiple application instances have separate memory spaces unless configured to share an appropriate storage structure.
+- The Map adapter does not by itself provide backups, replication, distributed transactions, or crash recovery.
 
-Vì vậy, Map repository hữu ích cho bài học, prototype, dữ liệu tạm thời và kiểm thử các thao tác cơ bản. Nếu dữ liệu sản phẩm cần tồn tại sau khi ứng dụng dừng hoặc cần được chia sẻ giữa nhiều instance, hãy chọn một hệ thống lưu trữ bền vững và adapter phù hợp với yêu cầu đó.
+Therefore, Map repositories are useful for lessons, prototypes, temporary data, and testing basic operations. If product data must survive after the application stops or be shared across multiple instances, choose a durable storage system and an adapter that meets those requirements.
 
-Không nên suy ra rằng vì repository có API `save` giống các repository khác nên mọi adapter đều có cùng bảo đảm về độ bền, transaction hay tính nhất quán. Repository là API thao tác; adapter và hệ thống lưu trữ quyết định nhiều đặc tính vận hành bên dưới.
+Do not infer that because the repository has a `save` API like other repositories, every adapter offers the same guarantees regarding durability, transactions, or consistency. The repository is the operation API; the underlying adapter and storage system determine many of the operational properties.
 
-## 10. Lỗi khởi tạo thường gặp
+## 10. Common Initialization Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 |---|---|---|
-| Không inject được `ProductRepository` | Chưa bật Map repositories hoặc package repository nằm ngoài phạm vi scan | Kiểm tra `@EnableMapRepositories` và package được chỉ định |
-| Không resolve được `@KeySpace` hoặc `KeyValueRepository` | Thiếu dependency Spring Data KeyValue hoặc dependency chưa đồng bộ | Kiểm tra build file và dependency tree |
-| ID repository không khớp ID entity | Tham số kiểu ID trong repository khác kiểu thuộc tính `@Id` | Đối chiếu `KeyValueRepository<Product, String>` với `String id` |
-| Không tìm thấy bản ghi sau khi lưu | ID truyền vào `findById` khác ID đã lưu hoặc thao tác đang chạy với cấu hình repository khác | In ID trước khi lưu và khi tìm; kiểm tra keyspace của entity |
-| Dữ liệu biến mất sau khi khởi động lại | Map adapter chỉ giữ dữ liệu trong bộ nhớ | Đây là vòng đời dự kiến của kho Map; chọn adapter bền vững nếu cần giữ dữ liệu |
-| Kiểm thử ảnh hưởng lẫn nhau | Dữ liệu Map còn tồn tại trong context kiểm thử được tái sử dụng | Dọn dữ liệu trong `@BeforeEach` hoặc dùng context riêng khi cần |
+| Cannot inject `ProductRepository` | Map repositories not enabled or repository package outside scan scope | Check `@EnableMapRepositories` and the specified package |
+| Cannot resolve `@KeySpace` or `KeyValueRepository` | Missing Spring Data KeyValue dependency or unsynced dependencies | Inspect build file and dependency tree |
+| Repository ID mismatches entity ID | ID type parameter in repository differs from `@Id` property type | Compare `KeyValueRepository<Product, String>` with `String id` |
+| Record not found after saving | ID passed to `findById` differs from saved ID, or operation runs against a different repository setup | Print ID before saving and when finding; check the entity's keyspace |
+| Data disappears after restart | Map adapter only keeps data in memory | This is the expected lifecycle of a Map store; choose a durable adapter if data must be retained |
+| Tests interfere with each other | Map data persists inside a reused test context | Clear data in `@BeforeEach` or use a dedicated context when needed |
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-1. Thêm thuộc tính `description` vào `Product`, lưu một sản phẩm có mô tả và đọc lại để xác nhận mapping.
-2. Thêm một phương thức vào `CommandLineRunner` để lưu hai sản phẩm rồi in toàn bộ kết quả từ `findAll`.
-3. Thử tìm một ID chưa tồn tại và xử lý `Optional.empty()` theo cách phù hợp.
-4. Thêm kiểm thử cho `existsById` và `deleteById`.
-5. Khởi động ứng dụng, lưu dữ liệu, dừng rồi khởi động lại. Quan sát sự khác biệt để xác nhận dữ liệu Map không được lưu bền vững qua vòng đời tiến trình.
+1. Add a `description` property to `Product`, save a product with a description, and read it back to confirm mapping.
+2. Add a method to `CommandLineRunner` to save two products and print all results from `findAll`.
+3. Try looking up a non-existent ID and handle `Optional.empty()` appropriately.
+4. Add tests for `existsById` and `deleteById`.
+5. Start the application, save data, stop it, and start it again. Observe the difference to confirm that Map data is not persisted across process lifecycles.
 
-Sau bài này, ứng dụng đã có một entity được mapping vào keyspace, một Map repository do Spring Data tạo và một luồng thao tác dữ liệu có thể chạy được. Các thành phần đó là điểm xuất phát để tìm hiểu sâu hơn cách `KeyValueTemplate` thực hiện thao tác, cách xây dựng truy vấn và cách thay đổi adapter khi yêu cầu lưu trữ thay đổi.
+After this lesson, the application has an entity mapped to a keyspace, a Map repository created by Spring Data, and a runnable data-operation flow. These components are the starting point for exploring how `KeyValueTemplate` executes operations, how queries are constructed, and how to swap adapters when storage requirements change.

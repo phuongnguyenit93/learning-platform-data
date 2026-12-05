@@ -1,72 +1,72 @@
-# insertById, upsertById và replaceById theo mục đích ghi
+# insertById, upsertById, and replaceById by Write Intent
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Hoàn thành bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt chính xác ba cách ghi document bằng fluent API của Spring Data Couchbase: `insertById`, `upsertById` và `replaceById`.
-2. Chọn thao tác theo quy tắc nghiệp vụ **chỉ tạo mới**, **tạo hoặc ghi đè**, hoặc **chỉ cập nhật khi document đang tồn tại**.
-3. Viết service truy cập Couchbase dựa trên `CouchbaseOperations`, dùng document ID, entity mapping, bucket/scope/collection và tùy chọn TTL/durability đúng mục đích.
-4. Nhận biết rủi ro ghi đè mất dữ liệu, phân biệt điều kiện *document tồn tại* với điều kiện *CAS còn hợp lệ*; xử lý xung đột và retry có kiểm soát.
-5. Giải thích vì sao ghi theo key không cần secondary index và vì sao thực hiện nhiều lệnh ghi liên tiếp không tự động tạo thành giao dịch.
+1. Accurately distinguish the three ways to write a document using the Spring Data Couchbase fluent API: `insertById`, `upsertById`, and `replaceById`.
+2. Choose an operation according to the business rule **create only**, **create or overwrite**, or **update only when the document already exists**.
+3. Write a Couchbase data access service based on `CouchbaseOperations`, using document IDs, entity mapping, bucket/scope/collection, and TTL/durability options appropriately.
+4. Recognize the risk of data-loss overwrites, distinguish the *document exists* condition from the *valid CAS* condition, and handle conflicts and controlled retries.
+5. Explain why writing by key does not require a secondary index and why executing multiple consecutive write commands does not automatically form a transaction.
 
-**Phạm vi module:** `SPRING_DATA_COUCHBASE` xây dựng tầng truy cập Couchbase bằng Spring Data qua document mapping, repository, `CouchbaseTemplate` và SQL++. Chương **Template** cung cấp những lệnh truy cập cụ thể để kiểm soát dữ liệu theo bucket/scope/collection, chỉ mục, TTL, CAS và durability; các phần liên quan đến giao dịch và reactive API được giới thiệu khi ảnh hưởng trực tiếp đến quyết định ghi.
+**Module scope:** `SPRING_DATA_COUCHBASE` builds the Couchbase data access layer with Spring Data through document mapping, repositories, `CouchbaseTemplate`, and SQL++. The **Template** chapter provides specific access commands to control data across buckets/scopes/collections, indexes, TTL, CAS, and durability; parts related to transactions and the reactive API are introduced where they directly affect write decisions.
 
-## 1. Ba lệnh ghi trông giống nhau nhưng khác hợp đồng nghiệp vụ
+## 1. Three Write Commands That Look Similar but Have Different Business Contracts
 
-Trong Couchbase, một document được xác định bởi **document ID** trong một **collection** của một **scope** và **bucket**. Ba lệnh dưới đây đều ghi toàn bộ entity đã được Spring Data map sang JSON bằng dịch vụ key-value (KV):
+In Couchbase, a document is identified by a **document ID** within a **collection** of a **scope** and **bucket**. The three commands below all write the entire entity mapped to JSON by Spring Data using the key-value (KV) service:
 
 ```java
-// Chỉ tạo document mới, không cho phép trùng key.
+// Create a new document only; duplicate keys are not allowed.
 operations.insertById(OrderDocument.class).one(order);
 
-// Có key thì thay thế, chưa có thì tạo mới.
+// Replace if the key exists; create new if it does not.
 operations.upsertById(OrderDocument.class).one(order);
 
-// Chỉ thay thế một document đã tồn tại.
+// Replace only an already existing document.
 operations.replaceById(OrderDocument.class).one(order);
 ```
 
-Kết quả của thao tác không chỉ phụ thuộc vào nội dung `order` mà còn phụ thuộc vào việc document **đã có tại đúng vị trí bucket/scope/collection hay chưa**. Vì thế, chọn nhầm loại ghi có thể làm mất dữ liệu dù mã Java vẫn chạy thành công.
+The outcome of the operation depends not only on the content of `order` but also on whether the document **already exists at the exact bucket/scope/collection location**. Therefore, choosing the wrong write type can cause data loss even though the Java code compiles and runs.
 
-### Bảng so sánh hành vi theo trạng thái của key
+### Behavior Comparison Table by Key State
 
-| Khi lệnh chạy | `insertById` | `upsertById` | `replaceById` |
+| When the command runs | `insertById` | `upsertById` | `replaceById` |
 | --- | --- | --- | --- |
-| ID **chưa tồn tại** trong collection | Tạo document mới | Tạo document mới | Thất bại vì không có document để thay |
-| ID **đã tồn tại** trong collection | Thất bại vì key trùng | Ghi đè nội dung document theo ID | Thay thế nội dung document hiện có |
-| Có ràng buộc “chỉ tạo một lần” | **Đúng mục đích** | Sai: có thể ghi đè | Sai: không tạo mới |
-| Có ràng buộc “dữ liệu phải tồn tại trước khi sửa” | Sai: không sửa | Sai: có thể tạo nhầm | **Đúng mục đích** |
-| Dữ liệu nguồn là một snapshot đầy đủ, được phép tạo hoặc ghi đè | Không phù hợp khi key đã tồn tại | **Đúng mục đích** | Không phù hợp nếu key chưa tồn tại |
-| Tự ngăn *lost update* do hai luồng cùng ghi? | Ngăn trùng ID khi tạo | Không, nếu thiếu kiểm soát đồng thời bổ sung | **Không chỉ bằng điều kiện tồn tại**; cần CAS hoặc cơ chế phù hợp |
+| ID **does not exist** in collection | Creates a new document | Creates a new document | Fails because there is no document to replace |
+| ID **already exists** in collection | Fails due to duplicate key | Overwrites document content at ID | Replaces content of the existing document |
+| Constraint: "create only once" | **Right choice** | Wrong: may overwrite | Wrong: does not create new |
+| Constraint: "data must exist before modifying" | Wrong: does not modify | Wrong: may create accidentally | **Right choice** |
+| Source data is a full snapshot, allowed to create or overwrite | Unsuitable if key already exists | **Right choice** | Unsuitable if key does not exist yet |
+| Automatically prevents *lost updates* from two concurrent threads? | Prevents duplicate ID on creation | No, without additional concurrency control | **Not by existence condition alone**; requires CAS or appropriate mechanism |
 
-Bảng cuối là điểm then chốt: **replace chỉ kiểm tra document tồn tại; điều đó không đồng nghĩa replace tự bảo vệ mọi xung đột cập nhật**. Khi nghiệp vụ cần kiểm tra phiên bản mà caller đã đọc trước đó, phải dùng CAS/`@Version` theo hợp đồng API, hoặc cơ chế giao dịch thích hợp.
+The last row is the key point: **replace only checks that the document exists; that does not mean replace automatically protects against all update conflicts**. When business logic needs to check the version the caller previously read, CAS/`@Version` per the API contract, or an appropriate transaction mechanism, must be used.
 
-### Quy tắc chọn nhanh
+### Quick Selection Rule
 
 ```mermaid
 flowchart TD
-    A["Cần ghi một document theo ID"] --> B{"Chỉ cho phép tạo mới?"}
-    B -- "Có" --> I["insertById"]
-    B -- "Không" --> C{"Phải tồn tại trước khi cập nhật?"}
-    C -- "Có" --> R["replaceById + đánh giá CAS"]
-    C -- "Không" --> U["upsertById"]
-    R --> D["Xác định yêu cầu tránh lost update"]
-    U --> E["Kiểm tra khả năng ghi đè và quy tắc đồng bộ"]
-    I --> F["Xử lý key đã tồn tại"]
+    A["Need to write a document by ID"] --> B{"Only allow creating new?"}
+    B -- "Yes" --> I["insertById"]
+    B -- "No" --> C{"Must exist before updating?"}
+    C -- "Yes" --> R["replaceById + evaluate CAS"]
+    C -- "No" --> U["upsertById"]
+    R --> D["Define requirement to prevent lost updates"]
+    U --> E["Verify overwrite capability and sync rules"]
+    I --> F["Handle already-existing key"]
 ```
 
-## 2. Chuẩn bị ví dụ nhất quán: một collection đơn hàng
+## 2. Setting Up a Consistent Example: An Orders Collection
 
-Giả sử ứng dụng thương mại điện tử dùng:
+Suppose an e-commerce application uses:
 
 - **Bucket:** `appdata`.
 - **Scope:** `commerce`.
 - **Collection:** `orders`.
 - **ID:** `order::1001`, `order::1002`, ...
-- **Document JSON:** gồm `customerId`, `status`, `totalVnd`; metadata document ID và CAS được Couchbase quản lý.
+- **JSON Document:** includes `customerId`, `status`, `totalVnd`; document ID and CAS metadata are managed by Couchbase.
 
-Document mẫu:
+Sample document:
 
 ```json
 {
@@ -77,9 +77,9 @@ Document mẫu:
 }
 ```
 
-Trường `_class` là ví dụ metadata ánh xạ kiểu mà Spring Data có thể thêm; giá trị thật phụ thuộc package và cấu hình converter. Document ID `order::1001` là **key metadata**, không nhất thiết tồn tại thành trường `id` trong JSON. CAS cũng là metadata chứ không phải thuộc tính JSON thông thường.
+The `_class` field is an example of type-mapping metadata that Spring Data may add; the actual value depends on the package and converter configuration. The document ID `order::1001` is **key metadata**, not necessarily stored as an `id` field inside the JSON. CAS is also metadata rather than a regular JSON attribute.
 
-### Entity Spring Data
+### Spring Data Entity
 
 ```java
 package com.example.orders;
@@ -149,14 +149,14 @@ public class OrderDocument {
 }
 ```
 
-- `@Document` đánh dấu entity được ánh xạ sang Couchbase document.
-- `@Scope` và `@Collection` chọn vị trí mặc định; cần có bucket `appdata` trong cấu hình kết nối, scope và collection phải được tạo trước.
-- `@Id` là định danh document để thực hiện KV.
-- `@Version` giữ **CAS** giúp cơ chế optimistic locking của Spring Data phát hiện xung đột khi thao tác ghi sử dụng version. Không tự gán, tăng hoặc sửa `version`.
+- `@Document` marks the entity as mapped to a Couchbase document.
+- `@Scope` and `@Collection` select the default location; bucket `appdata` must be configured in connection settings, and the scope and collection must be created beforehand.
+- `@Id` is the document identifier for performing KV operations.
+- `@Version` holds **CAS**, enabling Spring Data's optimistic locking mechanism to detect conflicts when write operations use the version. Never manually assign, increment, or edit `version`.
 
-**Lưu ý:** Entity này là ví dụ giản lược. Trong ứng dụng thực, kiểm tra ID không rỗng, giá trị trạng thái hợp lệ, tính toàn vẹn của tổng tiền và quy tắc quyền truy cập trước khi ghi. Dùng số nguyên VND trong minh họa; hệ thống tiền tệ thực cần thống nhất đơn vị và quy tắc làm tròn.
+**Note:** This entity is a simplified example. In a real application, validate non-empty IDs, valid status values, total amount integrity, and access permissions before writing. Whole VND integers are used for illustration; real monetary systems must standardize units and rounding rules.
 
-### Inject giao diện thay vì phụ thuộc chặt vào Template
+### Injecting the Interface Instead of Tightly Coupling to Template
 
 ```java
 import org.springframework.data.couchbase.core.CouchbaseOperations;
@@ -171,30 +171,30 @@ public class OrderWriter {
         this.operations = operations;
     }
 
-    // Các phương thức ghi ở những phần tiếp theo.
+    // Write methods in the following sections.
 }
 ```
 
-`CouchbaseTemplate` thường là bean triển khai `CouchbaseOperations`, chịu trách nhiệm mapping entity và gọi Couchbase Java SDK. Điều này cho phép service biểu diễn thao tác truy cập dữ liệu qua giao diện, nhất quán với tầng repository của Spring Data.
+`CouchbaseTemplate` is typically the bean implementing `CouchbaseOperations`, responsible for entity mapping and calling the Couchbase Java SDK. This allows the service to express data access operations through an interface, consistent with Spring Data's repository layer.
 
-## 3. insertById: tạo mới và bảo vệ tính duy nhất của key
+## 3. insertById: Creating New Documents and Protecting Key Uniqueness
 
-### Hợp đồng
+### Contract
 
-> **Chỉ tạo nếu ID chưa tồn tại.** Nếu ID đã có trong collection thì thao tác thất bại.
+> **Create only if the ID does not yet exist.** If the ID is already in the collection, the operation fails.
 
-Ví dụ nghiệp vụ: một đơn hàng mới được cấp ID duy nhất. Khi người dùng gửi lại yêu cầu do bấm nút hai lần hoặc mạng chậm, hệ thống cần phát hiện key đã được sử dụng thay vì âm thầm thay thế đơn hàng cũ.
+Business example: a new order is assigned a unique ID. When a user re-submits a request due to double-clicking or a slow network, the system needs to detect that the key is already used rather than silently replacing the previous order.
 
 ```java
 public OrderDocument createOrder(OrderDocument order) {
-    // Kiểm tra dữ liệu nghiệp vụ trước khi gọi lệnh ghi.
+    // Validate business data before calling the write command.
     return operations
             .insertById(OrderDocument.class)
             .one(order);
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 OrderDocument order = new OrderDocument(
@@ -203,32 +203,32 @@ OrderDocument order = new OrderDocument(
 OrderDocument created = writer.createOrder(order);
 ```
 
-Nếu chạy lại với cùng ID và document vẫn tồn tại, Couchbase từ chối `insert`. Exception cụ thể phía Java phụ thuộc mức translation của Spring Data và Couchbase SDK; trong tầng ứng dụng cần phân biệt **document đã tồn tại** với timeout, mất kết nối và lỗi quyền.
+If run again with the same ID while the document still exists, Couchbase rejects the `insert`. The exact Java exception depends on Spring Data's exception translation and the Couchbase SDK; in the application layer, distinguish **document already exists** from timeouts, lost connections, and permission errors.
 
-### Tại sao không kiểm tra exists trước rồi upsert?
+### Why Not Check exists First and Then Upsert?
 
-Một lỗi thường gặp:
+A common mistake:
 
 ```java
-// KHÔNG dùng mẫu này để đảm bảo "chỉ tạo mới".
+// DO NOT use this pattern to guarantee "create only".
 if (!operations.existsById(OrderDocument.class).one(order.getId())) {
     operations.upsertById(OrderDocument.class).one(order);
 }
 ```
 
-Hai luồng có thể cùng thấy ID “chưa tồn tại”, sau đó cùng `upsert`. Luồng sau có thể ghi đè luồng trước. Kiểm tra trước còn tạo thêm một vòng mạng.
+Two threads can simultaneously see the ID as "not existing", then both call `upsert`. The later thread can overwrite the earlier one. Checking beforehand also adds an extra network round-trip.
 
-Thay vào đó, **một lệnh `insertById`** để Couchbase quyết định tồn tại ở thời điểm ghi là cách biểu đạt đúng nhất ràng buộc này. Nếu cần chống tạo trùng về mặt nghiệp vụ ngoài document ID, phải thiết kế idempotency key, unique mapping hoặc transaction thích hợp; insert chỉ bảo vệ *một key trong đúng collection*.
+Instead, **a single `insertById` command** letting Couchbase decide existence at write time is the clearest way to enforce this constraint. If you need to prevent business-level duplicates beyond the document ID, design an idempotency key, unique mapping, or appropriate transaction; insert only protects *a single key within a specific collection*.
 
-### “Tạo một lần” không đồng nghĩa “chỉ xử lý yêu cầu một lần”
+### "Create Once" Does Not Mean "Process Request Once"
 
-Giả sử client timeout sau khi gửi `insert`. Server có thể đã tạo document thành công nhưng client chưa nhận được phản hồi. Retry cùng ID nhận lỗi “đã tồn tại”, song điều đó **không chứng minh** lần đầu hay một tác vụ khác đã tạo document.
+Suppose a client times out after sending `insert`. The server may have created the document successfully, yet the client never received the response. Retrying with the same ID gets an "already exists" error, but that **does not prove** whether the first attempt or another task created the document.
 
-Với API cần idempotency, lưu định danh yêu cầu ổn định và xác minh dữ liệu/nguồn gốc trước khi trả kết quả “đã thành công”. Tránh tự động đổi ID khi retry vì có thể tạo hai đơn hàng cho một yêu cầu.
+For APIs requiring idempotency, store a stable request identifier and verify the data/origin before returning a "succeeded" result. Avoid automatically changing the ID on retry because that can create two orders for a single request.
 
-### Lô insert
+### Batch Insert
 
-Fluent API của thao tác insert cũng hỗ trợ terminal nhận một tập entity:
+The fluent API for insert also supports a terminal accepting a collection of entities:
 
 ```java
 java.util.List<OrderDocument> batch = java.util.List.of(
@@ -239,30 +239,30 @@ java.util.Collection<? extends OrderDocument> saved =
         operations.insertById(OrderDocument.class).all(batch);
 ```
 
-**Không** suy ra đây là một giao dịch nguyên tử cho cả danh sách. Nếu một số key đã tồn tại hoặc mạng lỗi giữa chừng, phải kiểm tra hành vi lỗi/partial success của phiên bản API và thiết kế bước đối soát. Khi nghiệp vụ cần tính nguyên tử giữa nhiều document, dùng cơ chế transaction của Couchbase thay vì dựa vào `all(batch)`.
+Do **not** infer that this is an atomic transaction for the whole list. If some keys already exist or the network fails mid-way, check the error/partial-success behavior of your API version and design a reconciliation step. When business logic requires atomicity across multiple documents, use Couchbase's transaction mechanism instead of relying on `all(batch)`.
 
-## 4. upsertById: nhận snapshot đầy đủ và cho phép ghi đè
+## 4. upsertById: Accepting a Full Snapshot and Allowing Overwrites
 
-### Hợp đồng
+### Contract
 
-> **Có document thì thay thế, chưa có thì tạo mới.**
+> **Replace if the document exists; create new if it does not.**
 
-`upsert` phù hợp khi nguồn ghi có thẩm quyền đối với **toàn bộ nội dung** document; ví dụ một tiến trình đồng bộ bản chụp trạng thái sản phẩm từ hệ thống chính, hoặc cache do ứng dụng chủ động làm mới.
+`upsert` is suitable when the write source is authoritative for the **entire content** of the document; for example, a process syncing product state snapshots from a primary system, or an application-managed cache refresh.
 
 ```java
 public OrderDocument synchronizeOrderSnapshot(OrderDocument snapshot) {
-    // Chỉ dùng khi snapshot được phép thay thế toàn bộ document theo ID.
+    // Only use when the snapshot is allowed to replace the entire document by ID.
     return operations
             .upsertById(OrderDocument.class)
             .one(snapshot);
 }
 ```
 
-Chạy lần đầu có thể tạo `order::1001`; chạy lần sau với cùng ID có thể thay tất cả các field JSON đã map từ entity. Do đó **upsert không phải thao tác merge chỉ cập nhật những trường được truyền vào**.
+The first run can create `order::1001`; subsequent runs with the same ID can replace all JSON fields mapped from the entity. Therefore, **upsert is not a merge operation that only updates supplied fields**.
 
-### Rủi ro ghi đè từ entity thiếu dữ liệu
+### Risk of Overwriting from an Incomplete Entity
 
-Giả sử document hiện tại là:
+Suppose the current document is:
 
 ```json
 {
@@ -272,28 +272,28 @@ Giả sử document hiện tại là:
 }
 ```
 
-Một consumer nhận sự kiện chỉ chứa `status: "SHIPPED"`, tạo entity mới có `customerId == null` và `totalVnd == 0`, rồi `upsertById`. Lệnh này có thể ghi đè nội dung document bằng bản rút gọn; dữ liệu khách hàng/tổng tiền bị mất hoặc thay đổi ngoài ý muốn, tùy quy tắc serializer.
+A consumer receives an event containing only `status: "SHIPPED"`, constructs a new entity with `customerId == null` and `totalVnd == 0`, and calls `upsertById`. This command can overwrite the document content with the stripped-down version; customer/total amount data is lost or altered unintentionally, depending on serializer rules.
 
-**Cách chọn khác:** Nếu chỉ cập nhật vài đường dẫn JSON, cân nhắc `mutateInById` (sub-document operation) với đường dẫn phù hợp. Nếu cần kiểm tra nghiệp vụ dựa trên toàn bộ trạng thái, đọc entity đầy đủ, xác thực chuyển trạng thái và ghi lại với CAS.
+**Alternative:** If only updating a few JSON paths, consider `mutateInById` (sub-document operation) with the appropriate paths. If business validation across the full state is needed, read the full entity, validate the state transition, and write back with CAS.
 
-### Upsert có tự động an toàn khi retry?
+### Is Upsert Automatically Safe on Retry?
 
-Với cùng một ID, cùng payload và không có ghi đồng thời, việc lặp lại `upsert` thường đưa document về cùng trạng thái JSON đích. Nhưng đó là **tính lặp lại của kết quả snapshot**, không phải bảo đảm xử lý nghiệp vụ chính xác một lần:
+With the same ID, same payload, and no concurrent writes, repeating `upsert` generally brings the document to the same target JSON state. However, that is **snapshot outcome repeatability**, not a guarantee of exactly-once business processing:
 
-- Nếu có tác vụ khác vừa cập nhật document, lần upsert muộn có thể ghi đè dữ liệu mới.
-- Nếu lần ghi có TTL hoặc metadata thay đổi, lặp lại có thể làm thay đổi thời điểm hết hạn hoặc CAS.
-- Nếu có side effect ngoài Couchbase (gửi email, gọi thanh toán), lặp upsert không làm side effect đó tự động idempotent.
-- Khi timeout, trạng thái kết quả của lệnh ghi có thể chưa chắc chắn.
+- If another task just updated the document, a late upsert can overwrite newer data.
+- If the write carries TTL or changing metadata, repeating it can alter expiration time or CAS.
+- If there are side effects outside Couchbase (sending email, charging payment), repeating upsert does not make those side effects idempotent.
+- On timeout, the write command's outcome state may be uncertain.
 
-Không xem `upsertById` mặc định là “update với kiểm tra CAS”. Nếu yêu cầu “chỉ ghi khi phiên bản cũ còn đúng”, cần cơ chế optimistic concurrency tường minh.
+Do not treat `upsertById` by default as an "update with CAS check". If the requirement is "write only if the old version is still valid", an explicit optimistic concurrency mechanism is needed.
 
-## 5. replaceById: cập nhật document đang tồn tại
+## 5. replaceById: Updating an Existing Document
 
-### Hợp đồng
+### Contract
 
-> **Chỉ thay thế nội dung khi document đã tồn tại tại key đích.** Không tạo document mới.
+> **Replace content only when the document already exists at the target key.** Do not create a new document.
 
-Ví dụ: chỉ được chuyển trạng thái của một đơn hàng hiện có. Nếu ID sai hoặc đơn đã xóa, tạo một đơn mới từ payload cập nhật là hành vi không mong muốn.
+Example: only allow changing the status of an existing order. If the ID is wrong or the order was deleted, creating a new order from the update payload is undesirable behavior.
 
 ```java
 import java.util.NoSuchElementException;
@@ -307,10 +307,10 @@ public OrderDocument changeStatus(
 
     if (current == null) {
         throw new NoSuchElementException(
-                "Không tìm thấy đơn hàng: " + orderId);
+                "Order not found: " + orderId);
     }
 
-    // Kiểm tra transition theo quy tắc nghiệp vụ trước khi ghi.
+    // Validate transition against business rules before writing.
     current.setStatus(desiredStatus);
 
     return operations
@@ -319,26 +319,26 @@ public OrderDocument changeStatus(
 }
 ```
 
-Ưu điểm:
+Advantages:
 
-1. `findById` đọc document thật, kèm các field và `@Version` được map.
-2. Service có chỗ áp dụng ràng buộc nghiệp vụ như `PAID → SHIPPED`, không cho `CANCELLED → SHIPPED`.
-3. `replaceById` sẽ không âm thầm tạo document khi key không tồn tại tại thời điểm ghi.
+1. `findById` reads the real document, including its fields and mapped `@Version`.
+2. The service has a place to enforce business rules such as `PAID → SHIPPED`, disallowing `CANCELLED → SHIPPED`.
+3. `replaceById` will not silently create a document when the key does not exist at write time.
 
-**Điểm quan trọng:** Mẫu *đọc–kiểm tra–replace* vẫn gồm nhiều thao tác. Một luồng khác có thể sửa document sau bước đọc. Khi cần ngăn lost update, phải xác thực hành vi CAS của nhánh replace và `@Version` trên phiên bản Spring Data sử dụng. Nếu dự án dùng mapping optimistic locking theo cơ chế `save`, việc đọc entity có `@Version` rồi `operations.save(current)` là con đường được tài liệu Spring Data mô tả rõ để nhận lỗi optimistic locking khi CAS đổi. Không kết luận chỉ từ tên `replaceById` rằng mọi trường hợp đều có compare-and-swap.
+**Key point:** The *read–check–replace* pattern still consists of multiple operations. Another thread can modify the document after the read step. When lost updates must be prevented, verify the CAS behavior of the replace branch and `@Version` on the Spring Data version in use. If a project uses optimistic locking mapping via `save`, reading an entity with `@Version` and then calling `operations.save(current)` is the path explicitly documented by Spring Data to receive an optimistic locking error when CAS changes. Do not conclude from the name `replaceById` alone that every case performs compare-and-swap.
 
-### Hai loại điều kiện thường bị nhầm
+### Two Commonly Confused Conditions
 
-- **Điều kiện tồn tại:** “Document ID này phải có” — bản chất của `replaceById`.
-- **Điều kiện phiên bản:** “Document ID này vẫn có **CAS tôi đã đọc**” — cần kiểm soát CAS/`@Version` đúng hợp đồng thao tác.
+- **Existence condition:** "This document ID must exist" — the essence of `replaceById`.
+- **Version condition:** "This document ID still has the **CAS I read**" — requires CAS/`@Version` control matching the operation's contract.
 
-Ví dụ hai worker A và B cùng đọc đơn hàng có CAS X. A ghi `status=PAID`, làm CAS thành Y. B cố ghi `status=CANCELLED` từ phiên bản X.
+For example, two workers A and B both read an order with CAS X. A writes `status=PAID`, changing CAS to Y. B tries to write `status=CANCELLED` based on version X.
 
-Nếu thao tác của B thực hiện ghi không có kiểm tra CAS, thay đổi của A có thể bị mất dù document vẫn tồn tại. Nếu thao tác yêu cầu CAS X, Couchbase từ chối khi CAS hiện hành là Y; Spring Data có thể chuyển xung đột thành `OptimisticLockingFailureException`.
+If B's operation writes without a CAS check, A's change can be lost even though the document still exists. If the operation requires CAS X, Couchbase rejects it when the current CAS is Y; Spring Data can translate the conflict into `OptimisticLockingFailureException`.
 
-### Mẫu cập nhật có optimistic locking thông qua save
+### Update Pattern with Optimistic Locking via save
 
-Khi muốn một ví dụ theo cơ chế `@Version` được mô tả rõ trong tài liệu tham chiếu Spring Data, có thể viết:
+When you want an example following the `@Version` mechanism explicitly documented in the Spring Data reference guide, you can write:
 
 ```java
 public OrderDocument changeStatusWithCas(
@@ -350,24 +350,24 @@ public OrderDocument changeStatusWithCas(
 
     if (current == null) {
         throw new NoSuchElementException(
-                "Không tìm thấy đơn hàng: " + orderId);
+                "Order not found: " + orderId);
     }
 
-    // Giả sử đã kiểm tra trạng thái chuyển đổi hợp lệ.
+    // Assume valid status transition has been checked.
     current.setStatus(desiredStatus);
 
-    // Với @Version có CAS khác 0: save dùng nhánh replace có CAS.
+    // With @Version having non-zero CAS: save uses the CAS-checked replace branch.
     return operations.save(current);
 }
 ```
 
-Với entity có `@Version`, `save` thông thường chọn `insert` khi version chưa có/zero, hoặc `replace` khi version khác zero. **Do đó không dùng `save` trên một entity mới với version rỗng để bảo đảm “chỉ thay khi đã tồn tại”.** Trong mẫu trên, điều kiện đã được bảo vệ bằng việc đọc entity đang tồn tại, và nhánh ghi dùng CAS khi version hợp lệ. Nếu document bị xóa và tạo lại giữa hai bước, CAS cũ không còn hợp lệ.
+For an entity with `@Version`, `save` normally picks `insert` when version is absent/zero, or `replace` when version is non-zero. **Therefore, do not use `save` on a new entity with a blank version to guarantee "replace only if already exists".** In the pattern above, the existence condition is protected by reading an existing entity, and the write branch uses CAS when the version is valid. If the document is deleted and recreated between the two steps, the old CAS is no longer valid.
 
-Ở nghiệp vụ có tranh chấp cao, khi bắt `OptimisticLockingFailureException`, hãy đọc lại, kiểm tra lại trạng thái và áp dụng lại logic. **Không retry vô hạn với chính entity cũ**.
+In high-contention business flows, when catching `OptimisticLockingFailureException`, re-read, re-check state, and re-apply logic. **Do not retry indefinitely with the same stale entity**.
 
-## 6. Một lớp service kết hợp ba mục đích ghi
+## 6. A Service Class Combining All Three Write Intents
 
-Tập hợp ba cách ghi vào interface service rõ nghĩa, tránh phương thức chung `write(order)` có hành vi mơ hồ:
+Group the three write approaches into a clear service interface, avoiding a generic `write(order)` method with ambiguous behavior:
 
 ```java
 package com.example.orders;
@@ -385,14 +385,14 @@ public class OrderWriteService {
         this.operations = operations;
     }
 
-    // Use case A: lệnh tạo đơn mới từ API.
+    // Use case A: command to create a new order from API.
     public OrderDocument create(OrderDocument newOrder) {
         return operations
                 .insertById(OrderDocument.class)
                 .one(newOrder);
     }
 
-    // Use case B: nhập snapshot đầy đủ từ nguồn được phép ghi đè.
+    // Use case B: import full snapshot from an authorized overwrite source.
     public OrderDocument overwriteFromTrustedSource(
             OrderDocument snapshot) {
         return operations
@@ -400,7 +400,7 @@ public class OrderWriteService {
                 .one(snapshot);
     }
 
-    // Use case C: chỉ sửa một đơn đã tồn tại.
+    // Use case C: modify only an existing order.
     public OrderDocument replaceExistingStatus(
             String id, String newStatus) {
 
@@ -410,7 +410,7 @@ public class OrderWriteService {
 
         if (existing == null) {
             throw new NoSuchElementException(
-                    "Đơn hàng không tồn tại: " + id);
+                    "Order does not exist: " + id);
         }
 
         existing.setStatus(newStatus);
@@ -422,23 +422,23 @@ public class OrderWriteService {
 }
 ```
 
-Đây là mã minh họa lệnh ghi, chưa chứa toàn bộ validation/authorization của nghiệp vụ. Với `replaceExistingStatus`, nếu yêu cầu xung đột cập nhật phải bị từ chối, tích hợp kiểm soát CAS phù hợp như phần 5 và kiểm thử cạnh tranh trên phiên bản dependency đang dùng.
+This is illustrative code for write commands and does not yet contain all business validation/authorization. For `replaceExistingStatus`, if update conflicts must be rejected, integrate appropriate CAS control as in section 5 and test concurrency on the dependency version in use.
 
-### Diễn giải ba yêu cầu thực tế
+### Interpreting Three Real-World Requirements
 
-| Yêu cầu | Chọn | Vì sao |
+| Requirement | Choice | Why |
 | --- | --- | --- |
-| `POST /orders` tạo đơn hàng mới; nếu ID đã có phải trả lỗi xung đột | `insertById` | Couchbase kiểm tra trùng key ngay ở lệnh ghi |
-| Job tái xây dựng snapshot giỏ hàng từ nguồn chính, có thể tạo hoặc thay thế bản hiện tại | `upsertById` | Có quyền ghi toàn bộ trạng thái bất kể key đã tồn tại |
-| `PATCH /orders/{id}/status` chỉ tác động đơn hàng đã có, không được tạo đơn mới | `replaceById` sau khi đọc và validate | Thất bại nếu key không tồn tại; cần CAS khi có ghi đồng thời |
-| Hai người sửa cùng đơn và yêu cầu không ai âm thầm mất thay đổi | Đọc + optimistic locking với `@Version`; ghi bằng nhánh bảo đảm CAS | Điều kiện tồn tại không đủ để bảo vệ phiên bản |
-| Chỉ đổi một trường JSON lớn | Cân nhắc `mutateInById` | Tránh thay toàn bộ body; cần kiểm tra CAS nếu có tranh chấp |
+| `POST /orders` creates a new order; if ID already exists, must return conflict error | `insertById` | Couchbase checks duplicate key directly on the write command |
+| Job rebuilds cart snapshots from primary source, allowed to create or replace current record | `upsertById` | Authorized to write full state regardless of whether key already exists |
+| `PATCH /orders/{id}/status` affects only an existing order, must not create a new one | `replaceById` after reading and validating | Fails if key does not exist; needs CAS if concurrent writes occur |
+| Two users edit the same order and neither must silently lose changes | Read + optimistic locking with `@Version`; write using CAS-enforcing branch | Existence condition alone is insufficient to protect version |
+| Only change one field of a large JSON document | Consider `mutateInById` | Avoids replacing entire body; check CAS if contention exists |
 
-Lưu ý `PATCH` trong REST **không bắt buộc** phải dùng sub-document; đó là hợp đồng API HTTP. Implementation có thể là đọc–sửa–replace để thực thi validation; lựa chọn dựa trên kích thước document, quy tắc nghiệp vụ và concurrency.
+Note that `PATCH` in REST **does not require** using sub-document; that is an HTTP API contract. The implementation can be read–modify–replace to enforce validation; the choice depends on document size, business rules, and concurrency.
 
-## 7. Scope, collection và ID: tránh ghi đúng lệnh nhưng sai nơi
+## 7. Scope, Collection, and ID: Avoiding Writing the Right Command to the Wrong Place
 
-Fluent API cho phép điều khiển vị trí thao tác:
+The fluent API allows controlling the target location of the operation:
 
 ```java
 OrderDocument created = operations
@@ -449,22 +449,22 @@ OrderDocument created = operations
                 "order::1004", "customer::10", "NEW", 410_000L));
 ```
 
-Khi entity đã được cấu hình `@Scope("commerce")` và `@Collection("orders")`, bạn thường không cần gọi override mỗi lần. Nếu dùng các tên khác, lệnh tác động đến **collection khác**, nơi key `order::1004` có thể tồn tại hoặc không tồn tại độc lập.
+When the entity is already configured with `@Scope("commerce")` and `@Collection("orders")`, you usually do not need to call overrides every time. If different names are used, the command affects **a different collection**, where key `order::1004` may exist or not exist independently.
 
-**Không** nhầm các điều kiện:
+Do **not** confuse these conditions:
 
-- `order::1004` có trong `commerce.orders`.
-- `order::1004` có trong `archive.orders`.
+- `order::1004` exists in `commerce.orders`.
+- `order::1004` exists in `archive.orders`.
 
-Hai document có cùng chuỗi key nhưng thuộc hai collection khác nhau là hai bản ghi độc lập. Lệnh insert vào collection thứ hai không được bảo vệ bởi tính tồn tại của key ở collection thứ nhất.
+Two documents with the same key string belonging to two different collections are two independent records. An insert command into the second collection is not guarded by key existence in the first collection.
 
-Trong môi trường nhiều tenant, tên scope/collection là thông tin phân vùng dữ liệu nhạy cảm. Không tin chuỗi scope/collection do client cung cấp mà thiếu xác thực và ánh xạ tenant sang danh sách được phép.
+In multi-tenant environments, scope/collection names are sensitive data-partitioning details. Do not trust client-supplied scope/collection strings without authentication and mapping the tenant to an allowed list.
 
-## 8. TTL và durability ở cả ba loại ghi
+## 8. TTL and Durability Across All Three Write Types
 
-Fluent API hỗ trợ thêm chính sách phù hợp trên các nhánh ghi. Các tùy chọn này **không thay đổi ý nghĩa cơ bản** của insert/upsert/replace về điều kiện tồn tại.
+The fluent API supports adding appropriate policies on the write branches. These options **do not change the fundamental existence-condition semantics** of insert/upsert/replace.
 
-### 8.1. Ghi document tạm với TTL
+### 8.1. Writing a Temporary Document with TTL
 
 ```java
 import java.time.Duration;
@@ -476,17 +476,17 @@ OrderDocument temporary = operations
                 "order::demo-01", "customer::demo", "NEW", 0L));
 ```
 
-Sau khi hết hạn, document có thể không còn tồn tại. Một `replaceById` thực hiện sau đó sẽ thất bại; một `upsertById` có thể tạo lại. Đây là khác biệt nghiệp vụ đáng kể với dữ liệu có TTL.
+After expiring, the document may no longer exist. A `replaceById` executed afterwards will fail; an `upsertById` can recreate it. This is a significant business difference for data with TTL.
 
-Các nhánh `upsertById` và `replaceById` cũng có `withExpiry(Duration)`. TTL được biểu diễn qua metadata expiry, không phải field JSON thông thường. Khi sửa document có hạn dùng:
+The `upsertById` and `replaceById` branches also have `withExpiry(Duration)`. TTL is represented via expiry metadata, not a regular JSON field. When modifying a document that has an expiration:
 
-- Xác định có phải giữ nguyên expiry cũ hay đặt expiry mới.
-- Đối chiếu quy tắc mặc định và cách áp dụng `@Document(expiry = …)`, expiry của bucket, tùy chọn operation và SDK.
-- Không giả định replace/upsert luôn giữ nguyên TTL của document đã có. Nếu muốn *preserve expiry*, cần đánh giá option hỗ trợ của phiên bản Couchbase Java SDK và Spring Data được sử dụng.
+- Determine whether to preserve the old expiry or set a new expiry.
+- Check default rules and how `@Document(expiry = …)`, bucket expiry, operation options, and the SDK apply.
+- Do not assume replace/upsert always preserves the existing document's TTL. If you want to *preserve expiry*, evaluate the option supported by the Couchbase Java SDK and Spring Data version in use.
 
-Đơn hàng thật thường cần chính sách lưu giữ riêng; TTL 30 phút ở ví dụ là dữ liệu thử nghiệm.
+Real orders typically need a dedicated retention policy; the 30-minute TTL in the example is for test data.
 
-### 8.2. Durability khi ghi dữ liệu quan trọng
+### 8.2. Durability When Writing Critical Data
 
 ```java
 import com.couchbase.client.core.msg.kv.DurabilityLevel;
@@ -498,72 +498,72 @@ OrderDocument created = operations
                 "order::1005", "customer::43", "NEW", 850_000L));
 ```
 
-Tương tự, có thể cấu hình `withDurability` trên nhánh upsert/replace. Mức `MAJORITY` khiến thao tác đợi xác nhận durability tương ứng từ cluster. Độ trễ ghi có thể tăng; lựa chọn phụ thuộc topology, yêu cầu dữ liệu và SLA.
+Similarly, `withDurability` can be configured on upsert/replace branches. The `MAJORITY` level makes the operation wait for corresponding durability acknowledgment from the cluster. Write latency may increase; the choice depends on topology, data requirements, and SLA.
 
-**Durability không giải quyết:**
+**Durability does not solve:**
 
-- Key trùng ở `insert`.
-- Lost update khi `upsert` ghi đè trạng thái mới.
-- Query SQL++ vừa ghi xong mà index chưa cập nhật.
-- Tính nguyên tử của nhiều lần ghi document.
+- Duplicate keys on `insert`.
+- Lost updates when `upsert` overwrites newer state.
+- SQL++ queries run right after a write before the index updates.
+- Atomicity across multiple document writes.
 
-Đó là những vấn đề riêng về điều kiện ghi, CAS, scan consistency hoặc transaction.
+Those are separate concerns handled by write conditions, CAS, scan consistency, or transactions.
 
-## 9. Cạnh tranh và retry: hai kịch bản bắt buộc hiểu
+## 9. Concurrency and Retries: Two Essential Scenarios
 
-### Kịch bản A — trùng ID khi tạo
-
-```text
-T1: insert("order::700", payload A) ───────► thành công
-T2: insert("order::700", payload B) ───────► lỗi key đã tồn tại
-```
-
-Điều này giúp bảo vệ key khỏi bị ghi đè lúc tạo. Không cần `existsById` để lấy kết quả quyết định cuối cùng.
-
-### Kịch bản B — lost update khi ghi snapshot
+### Scenario A — Duplicate ID on Creation
 
 ```text
-Ban đầu: order::700 = {status: "NEW"}
-
-T1 đọc: status = "NEW", CAS = X
-T2 đọc: status = "NEW", CAS = X
-
-T1 upsert: status = "PAID"     -> thành công, CAS = Y
-T2 upsert: status = "CANCELLED"-> có thể thành công, CAS = Z
-
-Kết quả: thay đổi của T1 không còn trong document.
+T1: insert("order::700", payload A) ───────► succeeds
+T2: insert("order::700", payload B) ───────► key-already-exists error
 ```
 
-Việc T1 và T2 đều thao tác trên một document hợp lệ không bảo vệ giá trị do T1 vừa ghi. Trong tình huống cần đồng bộ:
+This protects the key from being overwritten during creation. There is no need to call `existsById` to determine the final outcome.
 
-1. Đọc document cùng CAS mới nhất.
-2. Kiểm tra quy tắc chuyển trạng thái trong dữ liệu vừa đọc.
-3. Ghi bằng thao tác sử dụng CAS tương ứng.
-4. Nếu có optimistic-lock conflict, đọc lại và tính lại nghiệp vụ; retry có giới hạn hoặc trả HTTP 409 tùy hợp đồng.
+### Scenario B — Lost Update When Writing Snapshots
 
-Dùng `@Version` để Spring Data map CAS. Không gán CAS giả, không coi CAS là một bộ đếm tuần tự, không retry blind với payload cũ.
+```text
+Initial: order::700 = {status: "NEW"}
 
-### Khi lỗi timeout: đừng đồng nhất timeout với “không ghi”
+T1 reads: status = "NEW", CAS = X
+T2 reads: status = "NEW", CAS = X
 
-Timeout hoặc mất kết nối có thể xảy ra **sau** khi server đã ghi thành công. Vì vậy:
+T1 upserts: status = "PAID"      -> succeeds, CAS = Y
+T2 upserts: status = "CANCELLED" -> may succeed, CAS = Z
 
-- `insert` retry gặp “key đã tồn tại” chưa đủ để kết luận yêu cầu ban đầu thất bại.
-- `upsert` retry có thể làm mới trạng thái/TTL, hoặc ghi đè một cập nhật mới vừa đến.
-- `replace` retry với CAS cũ có thể bị từ chối vì lần trước đã ghi, hoặc vì người khác sửa document.
+Result: T1's change is no longer in the document.
+```
 
-Tầng API cần định danh yêu cầu, kiểm tra trạng thái khi có kết quả mơ hồ và chọn chính sách retry dựa trên lỗi có thể phục hồi. Không retry vô hạn hoặc mọi exception như nhau.
+Both T1 and T2 operating on a valid document does not protect the value T1 just wrote. In situations requiring synchronization:
 
-## 10. Quan hệ với index, query SQL++ và transaction
+1. Read the document along with the latest CAS.
+2. Validate state transition rules against the freshly read data.
+3. Write using an operation that enforces the corresponding CAS.
+4. If an optimistic-lock conflict occurs, re-read and recompute business logic; perform a bounded retry or return HTTP 409 depending on the contract.
 
-Ba lệnh trong bài là **KV operation theo document ID**:
+Use `@Version` so Spring Data maps CAS. Do not assign fake CAS values, do not treat CAS as a sequential counter, and do not blindly retry with a stale payload.
 
-- Không cần secondary index để định vị document. Điều này khác với `findByQuery` dùng SQL++.
-- Thao tác ghi thành công không bảo đảm một query SQL++ theo secondary index thấy mutation tức thì vì index có thể cập nhật bất đồng bộ.
-- Nếu cần query đọc-sau-ghi mạnh hơn, cân nhắc scan consistency như `REQUEST_PLUS` theo API truy vấn và đo độ trễ. Nếu biết ID, `findById` thường phù hợp hơn.
-- Mỗi lệnh ghi một document có ranh giới nguyên tử riêng theo ngữ nghĩa Couchbase KV. **Hai lệnh ghi hai document liên tiếp không tự trở thành một transaction**.
-- Khi phải cập nhật nhiều document đồng thời hoặc kiểm tra nhiều điều kiện xuyên document, cần nghiên cứu Couchbase Transactions, yêu cầu retry và xử lý commit không chắc chắn. Chỉ dùng `insertById`/`replaceById` riêng lẻ không đáp ứng tính nguyên tử nhiều document.
+### On Timeout Errors: Do Not Equate Timeout with "Did Not Write"
 
-Với ứng dụng WebFlux, các phương thức tương ứng trên `ReactiveCouchbaseOperations` có thể trả về `Mono<OrderDocument>` và cần subscription để thực thi:
+A timeout or connection loss can happen **after** the server has already written successfully. Therefore:
+
+- An `insert` retry hitting "key already exists" is not enough to conclude the original request failed.
+- An `upsert` retry can refresh state/TTL, or overwrite a newer update that just arrived.
+- A `replace` retry with an old CAS can be rejected because the previous attempt succeeded, or because someone else modified the document.
+
+The API layer needs a request identifier, state verification on ambiguous outcomes, and a retry policy based on recoverable errors. Do not retry indefinitely or treat all exceptions identically.
+
+## 10. Relationship with Indexes, SQL++ Queries, and Transactions
+
+The three commands in this lesson are **KV operations by document ID**:
+
+- No secondary index is needed to locate the document. This differs from `findByQuery` which uses SQL++.
+- A successful write does not guarantee a SQL++ query using a secondary index sees the mutation immediately because indexes may update asynchronously.
+- If stronger read-after-write queries are needed, consider scan consistency such as `REQUEST_PLUS` via the query API and measure latency. When the ID is known, `findById` is usually more suitable.
+- Each single-document write command has its own atomic boundary per Couchbase KV semantics. **Two consecutive write commands on two documents do not automatically become a transaction**.
+- When multiple documents must be updated concurrently or multiple cross-document conditions must be checked, study Couchbase Transactions, retry requirements, and ambiguous commit handling. Using `insertById`/`replaceById` individually does not provide multi-document atomicity.
+
+For WebFlux applications, the corresponding methods on `ReactiveCouchbaseOperations` can return `Mono<OrderDocument>` and require subscription to execute:
 
 ```java
 import org.springframework.data.couchbase.core.ReactiveCouchbaseOperations;
@@ -590,54 +590,54 @@ public class ReactiveOrderWriter {
 }
 ```
 
-Reactive làm thay đổi mô hình thực thi và cách truyền lỗi, **không làm thay đổi** điều kiện tồn tại của ba loại ghi. Đừng gọi `block()` trong event loop của WebFlux chỉ để lấy entity đồng bộ.
+Reactive changes the execution model and error propagation, **not** the existence conditions of the three write types. Do not call `block()` on a WebFlux event loop just to obtain a synchronous entity.
 
-## 11. Xử lý lỗi tại tầng ứng dụng
+## 11. Error Handling at the Application Layer
 
-| Tình huống | Kỳ vọng ở tầng dữ liệu | Gợi ý hợp đồng API |
+| Situation | Data Layer Expectation | Suggested API Contract |
 | --- | --- | --- |
-| Tạo ID đã tồn tại bằng `insertById` | Lỗi duplicate/document exists | HTTP 409 Conflict nếu đó là xung đột nghiệp vụ |
-| `replaceById` với ID chưa tồn tại | Lỗi document not found | HTTP 404 nếu tài nguyên đích không có |
-| CAS đã đổi trong quá trình cập nhật | Lỗi optimistic locking hoặc CAS mismatch | HTTP 409, yêu cầu tải lại hoặc retry có kiểm soát |
-| `upsertById` từ nguồn không được phép ghi đè | Lệnh có thể thành công dù sai nghiệp vụ | Chặn ở validation/authorization trước lệnh |
-| Timeout, thiếu quyền, cluster lỗi | Ngoại lệ hạ tầng hoặc lỗi kết quả không chắc chắn | Log có ngữ cảnh, retry theo chính sách, không đánh đồng 404/409 |
-| TTL đã làm document hết hạn | `replace` không tìm thấy; `insert/upsert` có thể tạo | Kiểm tra chính sách retention và thời điểm thao tác |
+| Creating an existing ID with `insertById` | Duplicate / document exists error | HTTP 409 Conflict if it is a business conflict |
+| `replaceById` with a non-existent ID | Document not found error | HTTP 404 if the target resource does not exist |
+| CAS changed during update | Optimistic locking or CAS mismatch error | HTTP 409, asking to reload or perform controlled retry |
+| `upsertById` from a source not allowed to overwrite | Command may succeed even if business-invalid | Block at validation/authorization before the command |
+| Timeout, missing permissions, cluster error | Infrastructure exception or ambiguous outcome error | Log with context, retry by policy, do not equate with 404/409 |
+| TTL expired the document | `replace` finds nothing; `insert/upsert` may create | Check retention policy and operation timing |
 
-Tên exception cụ thể có thể khác theo phiên bản Spring Data và cơ chế chuyển đổi lỗi Couchbase SDK. Ở tầng service/controller, dựa trên kiểu lỗi được thư viện đang sử dụng hỗ trợ, không bắt mọi `Exception` rồi trả `null`. Chỉ chuyển sang HTTP response sau khi đã phân loại lỗi nghiệp vụ và lỗi hạ tầng.
+Exact exception names may vary by Spring Data version and Couchbase SDK error translation. In the service/controller layer, rely on the error types supported by your library version; do not catch every `Exception` and return `null`. Convert to HTTP responses only after classifying business errors vs. infrastructure errors.
 
-**Logging hợp lý:** ghi loại thao tác, ID, scope/collection, latency, số lần retry và loại exception; không log mật khẩu, thông tin định danh nhạy cảm hoặc toàn bộ payload thanh toán.
+**Sensible logging:** log operation type, ID, scope/collection, latency, retry count, and exception type; never log passwords, sensitive identifiers, or full payment payloads.
 
-## 12. Bài thực hành: tự chứng minh ba hợp đồng ghi
+## 12. Hands-On Practice: Proving the Three Write Contracts Yourself
 
-Chuẩn bị Couchbase Server và bucket `appdata` cùng scope `commerce`, collection `orders`; dùng dữ liệu thử nghiệm. Dựng service từ entity `OrderDocument` và `CouchbaseOperations` đã giới thiệu.
+Prepare Couchbase Server and bucket `appdata` with scope `commerce`, collection `orders`; use test data. Build the service from the `OrderDocument` entity and `CouchbaseOperations` introduced above.
 
-| Bước | Thao tác | Điều cần quan sát |
+| Step | Operation | What to Observe |
 | --- | --- | --- |
-| 1 | `insertById` với ID `order::lab-1` chưa tồn tại | Tạo thành công |
-| 2 | `insertById` lần nữa với đúng ID | Lỗi tồn tại, document cũ không bị ghi đè |
-| 3 | `upsertById` với ID `order::lab-1` và payload mới | Document được thay thế theo payload |
-| 4 | `upsertById` với ID `order::lab-2` chưa tồn tại | Document mới được tạo |
-| 5 | `replaceById` với ID `order::lab-missing` | Thất bại vì không có document |
-| 6 | Đọc `order::lab-1`, sửa trạng thái, `replaceById` | Nội dung được thay thế vì document đang tồn tại |
-| 7 | Hai tác vụ cùng đọc một entity `@Version`, rồi ghi song song với CAS | Ghi nhận xung đột và cách xử lý |
-| 8 | Dùng `withExpiry(Duration.ofSeconds(30))` khi tạo document thử | Xác nhận khác biệt giữa replace và upsert sau khi key hết hạn |
-| 9 | Dùng `withDurability(DurabilityLevel.MAJORITY)` | Quan sát latency và cơ chế xác nhận ghi |
+| 1 | `insertById` with non-existent ID `order::lab-1` | Creation succeeds |
+| 2 | `insertById` again with the same ID | Existence error; old document is not overwritten |
+| 3 | `upsertById` with ID `order::lab-1` and new payload | Document is replaced according to payload |
+| 4 | `upsertById` with non-existent ID `order::lab-2` | New document is created |
+| 5 | `replaceById` with ID `order::lab-missing` | Fails because no document exists |
+| 6 | Read `order::lab-1`, modify status, `replaceById` | Content is replaced because the document exists |
+| 7 | Two tasks concurrently read a `@Version` entity, then write in parallel with CAS | Observe the conflict and handling |
+| 8 | Use `withExpiry(Duration.ofSeconds(30))` when creating a test document | Verify difference between replace and upsert after key expires |
+| 9 | Use `withDurability(DurabilityLevel.MAJORITY)` | Observe latency and write acknowledgment mechanism |
 
-**Tiêu chí đạt:**
+**Passing criteria:**
 
-1. Có thể dự đoán kết quả của từng thao tác theo hai điều kiện “key đã tồn tại / chưa tồn tại”.
-2. Giải thích được vì sao `insertById` phù hợp tạo tài nguyên duy nhất, còn `upsertById` phù hợp đồng bộ snapshot được phép ghi đè.
-3. Phân biệt được ***document tồn tại*** và ***CAS đúng***; không coi `replaceById` là biện pháp chống mọi lost update.
-4. Biết kiểm tra TTL, timeout và quyền trước khi thiết kế retry.
-5. Nêu rõ vì sao ba thao tác KV không cần secondary index và không thay thế transaction nhiều document.
+1. Be able to predict the outcome of each operation under both "key already exists / does not exist" conditions.
+2. Explain why `insertById` fits creating unique resources, while `upsertById` fits syncing snapshots allowed to overwrite.
+3. Distinguish ***document exists*** from ***valid CAS***; do not treat `replaceById` as protection against all lost updates.
+4. Know to check TTL, timeouts, and permissions before designing retries.
+5. Clearly state why these three KV operations do not require a secondary index and do not replace multi-document transactions.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Data Couchbase — Template & direct operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html).
-- [Spring Data Couchbase — Modeling Entities và optimistic locking](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html).
+- [Spring Data Couchbase — Modeling Entities and optimistic locking](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html).
 - [Spring Data Couchbase Javadoc — CouchbaseOperations](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/CouchbaseOperations.html).
 - [Spring Data Couchbase Javadoc — ExecutableInsertByIdOperation](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/ExecutableInsertByIdOperation.html).
 - [Spring Data Couchbase Javadoc — ExecutableUpsertByIdOperation](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/ExecutableUpsertByIdOperation.html).
 - [Spring Data Couchbase Javadoc — ExecutableReplaceByIdOperation](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/ExecutableReplaceByIdOperation.html).
 
-> **Giới hạn phiên bản:** Bài dùng phong cách fluent API phổ biến của Spring Data Couchbase hiện đại. Hãy đối chiếu Javadoc đúng phiên bản thư viện đang khóa trước khi áp dụng option hoặc kết luận cụ thể về CAS, expiry và exception. Các ví dụ được viết để học ngữ nghĩa, không thay thế kiểm thử tích hợp trên cluster thực tế.
+> **Version note:** This lesson uses the modern fluent API style common in Spring Data Couchbase. Always consult the Javadoc for your exact locked library version before applying options or drawing specific conclusions about CAS, expiry, and exceptions. The examples are written to teach semantics and do not replace integration testing on a real cluster.

@@ -1,113 +1,113 @@
-# Xử lý tài liệu mâu thuẫn, cũ hoặc khác phiên bản
+# Handling Conflicting, Outdated, or Multi-Version Documents
 
-Một hệ thống RAG có thể truy xuất đồng thời nhiều tài liệu cùng nói về một chủ đề nhưng được ban hành ở thời điểm khác nhau, áp dụng cho phạm vi khác nhau hoặc có nội dung không thống nhất. Ví dụ, một quy trình cũ quy định trưởng bộ phận phê duyệt khoản hoàn tiền trên 5 triệu đồng, trong khi quy trình mới chuyển quyền phê duyệt cho giám đốc đơn vị. Nếu cả hai đoạn đều được đưa vào context mà không có thông tin phiên bản và hiệu lực, Chat Model có thể chọn nhầm quy định, trộn hai phiên bản hoặc đưa ra câu trả lời mâu thuẫn.
+A RAG system may simultaneously retrieve multiple documents discussing the same topic that were issued at different times, apply to different scopes, or contain inconsistent statements. For instance, an older procedure specifies that a department head approves refunds over 5 million VND, whereas a newer procedure transfers approval authority to the division director. If both passages enter context without version and validity metadata, the Chat Model may choose the wrong rule, blend two versions, or produce a contradictory answer.
 
-Xử lý tài liệu mâu thuẫn là một phần của context enrichment. Ứng dụng cần biết tài liệu đến từ đâu, phiên bản nào, áp dụng trong khoảng thời gian nào, thuộc phạm vi nào và nguồn có thẩm quyền đến đâu. Khi có đủ metadata, pipeline có thể ưu tiên đúng tài liệu cho câu hỏi hiện tại, giữ lại tài liệu lịch sử khi người dùng hỏi về quá khứ và trình bày rõ xung đột khi chưa thể xác định kết luận.
+Handling conflicting documents is part of context enrichment. The application needs to know where a document came from, which version it is, which timeframe it applies to, which scope it covers, and how authoritative the source is. With sufficient metadata, the pipeline can prioritize the right document for current-state questions, retain historical documents when users ask about the past, and present conflicts transparently when no conclusion can be resolved.
 
-Trong Spring AI RAG, VectorStore trả về các Document ứng viên; ứng dụng có thể bổ sung bước kiểm tra phiên bản và giải quyết xung đột trước khi chuyển Document vào RetrievalAugmentationAdvisor và Chat Model. Bài học này tập trung vào cách mô hình hóa metadata, phân biệt tài liệu cũ với tài liệu sai hiệu lực, xử lý xung đột và bảo toàn bằng chứng để câu trả lời có thể kiểm chứng.
+In Spring AI RAG, `VectorStore` returns candidate `Document` objects; the application can add a version-checking and conflict-resolution step before passing Documents into `RetrievalAugmentationAdvisor` and the Chat Model. This lesson focuses on modeling metadata, distinguishing outdated documents from expired ones, resolving conflicts, and preserving evidence so answers remain verifiable.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận biết các nguyên nhân khiến hai tài liệu có vẻ mâu thuẫn.
-- Thiết kế metadata cho nguồn, phiên bản, phạm vi và thời gian hiệu lực.
-- Phân biệt thời điểm ban hành, thời điểm hiệu lực, thời điểm cập nhật và thời điểm nạp vào index.
-- Chọn tài liệu phù hợp với câu hỏi hiện tại hoặc câu hỏi lịch sử.
-- Xây dựng chính sách thẩm quyền nguồn theo từng miền nghiệp vụ.
-- Giữ lại và trình bày xung đột khi chưa đủ căn cứ để phân giải.
-- Tích hợp bước kiểm tra phiên bản vào pipeline Spring AI.
-- Đánh giá khả năng truy xuất đúng phiên bản và mức độ trung thực của câu trả lời.
+- Recognize the reasons why two documents appear to conflict.
+- Design metadata for source, version, scope, and effective timeframe.
+- Distinguish issuance time, effective time, update time, and ingestion time.
+- Select documents matching current-state questions or historical questions.
+- Define source authority policies per business domain.
+- Preserve and present conflicts when there is insufficient basis to resolve them.
+- Integrate a version-checking step into the Spring AI pipeline.
+- Evaluate version-selection accuracy and answer faithfulness.
 
-## Vì sao tài liệu mâu thuẫn xuất hiện?
+## Why Do Conflicting Documents Appear?
 
-Một kho tri thức thực tế thường tích lũy tài liệu qua nhiều năm. Các bản PDF đã phát hành, trang wiki, hướng dẫn nội bộ, bản nháp và bản sao được đồng bộ từ hệ thống khác có thể cùng tồn tại. Vector search dựa trên độ tương đồng ngữ nghĩa nên có thể tìm thấy tất cả các tài liệu này nếu chúng dùng từ ngữ gần nhau.
+A real-world knowledge base typically accumulates documents over many years. Published PDFs, wiki pages, internal guides, drafts, and copies synced from other systems may coexist. Because vector search relies on semantic similarity, it can retrieve all of these documents whenever they share similar phrasing.
 
-Không phải mọi khác biệt đều là xung đột thực sự:
+Not every difference is a genuine conflict:
 
-| Trường hợp | Ví dụ | Cách hiểu |
+| Case | Example | Interpretation |
 | --- | --- | --- |
-| Khác phiên bản theo thời gian | Quy trình năm 2024 và quy trình năm 2026 quy định người phê duyệt khác nhau | Có thể đều đúng trong khoảng thời gian riêng |
-| Khác phạm vi áp dụng | Chính sách cho nhân viên chính thức và chính sách cho nhà thầu | Hai quy định cùng tồn tại nếu phạm vi khác nhau |
-| Khác đơn vị hoặc khu vực | Chi nhánh A áp dụng hạn mức khác chi nhánh B | Cần xác định đơn vị hoặc khu vực của câu hỏi |
-| Khác loại tài liệu | Bản nháp đề xuất và chính sách đã ký ban hành | Nguồn có trạng thái và thẩm quyền khác nhau |
-| Khác mức chi tiết | Tài liệu tổng quan và phụ lục quy định ngoại lệ | Có thể bổ sung cho nhau |
-| Mâu thuẫn thực sự | Hai chính sách đang có hiệu lực trong cùng phạm vi đưa ra hai hạn mức khác nhau | Cần quy tắc thẩm quyền hoặc xác minh |
-| Bản sao chưa đồng bộ | Một hệ thống đã cập nhật, hệ thống khác vẫn giữ bản cũ | Có thể là lỗi ingestion hoặc đồng bộ |
+| Different versions over time | 2024 procedure and 2026 procedure specify different approvers | Both can be valid within their own timeframes |
+| Different applicability scopes | Policy for full-time employees vs. policy for contractors | Both rules coexist because scopes differ |
+| Different business units or regions | Branch A applies a different limit from Branch B | Need to determine the unit or region in the question |
+| Different document types | Proposed draft vs. signed, issued policy | Sources differ in status and authority |
+| Different levels of detail | Overview document vs. appendix specifying exceptions | They may complement each other |
+| Genuine conflict | Two active policies in the same scope state different limits | Requires authority rules or verification |
+| Unsynced copy | One system updated, another still holds an old copy | Likely an ingestion or sync bug |
 
-Ví dụ, hai tài liệu ghi hạn mức phê duyệt khác nhau chưa chắc mâu thuẫn nếu một tài liệu áp dụng cho chi nhánh Việt Nam và tài liệu kia áp dụng cho chi nhánh Singapore. Tương tự, tài liệu cũ không nhất thiết sai: nó có thể là nguồn chính xác khi người dùng hỏi “quy định tại thời điểm tháng 3 năm 2024 là gì?”.
+For example, two documents stating different approval limits do not necessarily conflict if one applies to the Vietnam branch and the other to the Singapore branch. Similarly, an older document is not necessarily wrong: it can be the accurate source when a user asks "what was the rule as of March 2024?".
 
-Vì vậy, pipeline không nên chỉ nhìn nội dung hoặc ngày sửa file. Cần xác định ngữ cảnh áp dụng trước khi quyết định giữ, bỏ hoặc ưu tiên một tài liệu.
+Therefore, the pipeline should not inspect only text content or file modification date. It must resolve the applicable context before deciding to keep, drop, or prioritize a document.
 
-## Metadata cần có để xác định phiên bản
+## Essential Metadata for Identifying Versions
 
-Metadata là cơ sở để truy xuất và giải thích vì sao một Document được chọn. Nên thiết kế schema thống nhất từ lúc ingestion và bảo toàn qua các bước chia chunk, embedding, lưu trữ, retrieval và context formatting.
+Metadata forms the basis for retrieving and explaining why a Document was selected. Design a consistent schema starting at ingestion and preserve it across chunking, embedding, storage, retrieval, and context formatting.
 
-### Các trường quan trọng
+### Key fields
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 | --- | --- | --- |
-| sourceId | Định danh nguồn gốc | HR-POLICY-017 |
-| title | Tên tài liệu | Chính sách hoàn tiền |
-| version | Nhãn phiên bản | 3.2 |
-| status | Trạng thái quản lý | DRAFT, APPROVED, ACTIVE, SUPERSEDED, WITHDRAWN |
-| issuedAt | Ngày ban hành | 2026-02-15 |
-| effectiveFrom | Thời điểm bắt đầu hiệu lực | 2026-03-01T00:00:00+07:00 |
-| effectiveTo | Thời điểm kết thúc hiệu lực | 2027-01-01T00:00:00+07:00 |
-| updatedAt | Thời điểm nội dung nguồn được cập nhật | 2026-02-18T09:30:00+07:00 |
-| ingestedAt | Thời điểm pipeline nạp vào hệ thống RAG | 2026-02-20T02:00:00Z |
-| supersedes | Phiên bản hoặc tài liệu bị thay thế | HR-POLICY-017-v3.1 |
-| scope | Phạm vi áp dụng | VN, FINANCE, EMPLOYEE |
-| authority | Mức thẩm quyền theo chính sách | APPROVED_POLICY |
-| sourceUri | Đường dẫn tài liệu gốc | URI nội bộ có quyền truy cập |
-| documentHash | Hash nội dung của phiên bản | SHA-256 |
-| chunkId | Định danh chunk | HR-POLICY-017-v3.2-004 |
+| `sourceId` | Origin identifier | `HR-POLICY-017` |
+| `title` | Document title | `Refund Policy` |
+| `version` | Version label | `3.2` |
+| `status` | Governance status | `DRAFT`, `APPROVED`, `ACTIVE`, `SUPERSEDED`, `WITHDRAWN` |
+| `issuedAt` | Issuance date | `2026-02-15` |
+| `effectiveFrom` | Effective start timestamp | `2026-03-01T00:00:00+07:00` |
+| `effectiveTo` | Effective end timestamp | `2027-01-01T00:00:00+07:00` |
+| `updatedAt` | When source content was updated | `2026-02-18T09:30:00+07:00` |
+| `ingestedAt` | When pipeline loaded into RAG system | `2026-02-20T02:00:00Z` |
+| `supersedes` | Replaced version or document | `HR-POLICY-017-v3.1` |
+| `scope` | Applicability scope | `VN`, `FINANCE`, `EMPLOYEE` |
+| `authority` | Authority tier per policy | `APPROVED_POLICY` |
+| `sourceUri` | Original document link | Authorized internal URI |
+| `documentHash` | Content hash of this version | `SHA-256` |
+| `chunkId` | Chunk identifier | `HR-POLICY-017-v3.2-004` |
 
-Không phải tài liệu nào cũng có đầy đủ mọi trường. Nếu thiếu metadata quan trọng như effectiveFrom, status hoặc scope, ứng dụng cần đánh dấu mức độ không chắc chắn thay vì tự suy ra từ tên file hoặc ngày upload.
+Not every document carries all fields. When critical metadata such as `effectiveFrom`, `status`, or `scope` is missing, the application should flag the uncertainty instead of guessing from filenames or upload dates.
 
-### Phân biệt các loại thời gian
+### Distinguishing timestamp types
 
-Một lỗi thường gặp là dùng updatedAt làm thời điểm hiệu lực. Đây là những khái niệm khác nhau:
+A common mistake is using `updatedAt` as the effective date. These are distinct concepts:
 
-- **issuedAt:** thời điểm tài liệu được ban hành hoặc ký.
-- **effectiveFrom / effectiveTo:** khoảng thời gian quy định có hiệu lực.
-- **updatedAt:** thời điểm nội dung trong hệ thống nguồn được sửa.
-- **ingestedAt:** thời điểm dữ liệu được đưa vào pipeline hoặc vector store.
-- **retrievedAt:** thời điểm ứng dụng truy xuất tài liệu.
+- **issuedAt:** when the document was issued or signed.
+- **effectiveFrom / effectiveTo:** the timeframe during which the rule is in effect.
+- **updatedAt:** when content in the source system was edited.
+- **ingestedAt:** when data entered the pipeline or vector store.
+- **retrievedAt:** when the application retrieved the document.
 
-Ví dụ, một chính sách được ký ngày 15/02 nhưng chỉ có hiệu lực từ 01/03. Nếu người dùng hỏi về giao dịch ngày 20/02, chính sách mới chưa có hiệu lực tại thời điểm giao dịch, dù tài liệu đã được ký và nạp vào vector store.
+For example, a policy is signed on 02/15 but only takes effect on 03/01. If a user asks about a transaction on 02/20, the new policy was not yet in force at the transaction time, even though the document had already been signed and loaded into the vector store.
 
-Nên dùng khoảng hiệu lực có quy tắc rõ ràng, chẳng hạn khoảng nửa mở [effectiveFrom, effectiveTo): thời điểm bắt đầu được tính vào hiệu lực, còn thời điểm kết thúc không được tính. Khi effectiveTo không có giá trị, có thể hiểu là chưa xác định ngày kết thúc, nhưng phải thống nhất cách diễn giải trong hệ thống.
+Use explicit interval rules, such as the half-open interval `[effectiveFrom, effectiveTo)`: the start timestamp is included in validity, while the end timestamp is excluded. When `effectiveTo` has no value, it can mean no end date is defined yet, provided that interpretation is standardized across the system.
 
-### Valid time và transaction time
+### Valid time and transaction time
 
-Với nghiệp vụ cần tra cứu lịch sử, nên phân biệt:
+For workflows requiring historical lookups, distinguish:
 
-- **Valid time:** khoảng thời gian thông tin có hiệu lực trong thế giới nghiệp vụ.
-- **Transaction time:** thời điểm hệ thống ghi nhận hoặc biết thông tin đó.
+- **Valid time:** the timeframe during which the information is effective in the business domain.
+- **Transaction time:** when the system recorded or learned that information.
 
-Ví dụ, chính sách có hiệu lực từ ngày 1/3 nhưng hệ thống RAG chỉ nhận được tài liệu vào ngày 5/3. Valid time bắt đầu ngày 1/3; transaction time bắt đầu khi dữ liệu được ingest ngày 5/3. Hai mốc này giúp điều tra vì sao câu trả lời được tạo trước ngày 5/3 chưa sử dụng phiên bản mới.
+For instance, a policy takes effect on 03/01, yet the RAG system receives the document only on 03/05. Valid time begins on 03/01; transaction time begins when data is ingested on 03/05. These two timestamps help investigate why an answer generated before 03/05 did not reflect the new version.
 
-## Thiết kế quan hệ phiên bản và trạng thái
+## Designing Version Relationships and Status
 
-### Trạng thái tài liệu
+### Document status
 
-Một schema đơn giản có thể sử dụng:
+A simple schema can use:
 
-| Trạng thái | Ý nghĩa | Có nên dùng cho câu hỏi hiện tại? |
+| Status | Meaning | Should it be used for current questions? |
 | --- | --- | --- |
-| DRAFT | Bản nháp chưa được phê duyệt | Thường không |
-| APPROVED | Đã được phê duyệt nhưng có thể chưa đến ngày hiệu lực | Chỉ khi câu hỏi yêu cầu xem bản đã phê duyệt |
-| ACTIVE | Đang có hiệu lực theo metadata | Có, nếu phạm vi phù hợp |
-| SUPERSEDED | Đã bị phiên bản khác thay thế | Không cho câu hỏi hiện tại; có thể dùng cho lịch sử |
-| WITHDRAWN | Đã bị rút hoặc hủy | Chỉ dùng khi cần giải thích lịch sử hoặc lý do rút |
-| ARCHIVED | Được lưu trữ | Phụ thuộc câu hỏi và chính sách lịch sử |
+| `DRAFT` | Unapproved draft | Usually no |
+| `APPROVED` | Approved, though effective date may not have arrived yet | Only if the question asks about approved upcoming versions |
+| `ACTIVE` | Currently in force per metadata | Yes, if scope matches |
+| `SUPERSEDED` | Replaced by another version | No for current questions; usable for history |
+| `WITHDRAWN` | Revoked or canceled | Only when explaining history or revocation reasons |
+| `ARCHIVED` | Archived | Depends on question and historical policy |
 
-Trạng thái cần được đồng bộ với nguồn quản lý tài liệu. Không nên tự đặt ACTIVE chỉ vì ngày cập nhật gần nhất hoặc vì tài liệu xuất hiện trong kết quả vector search.
+Statuses must sync with the document management source. Never mark a document `ACTIVE` just because it has the latest edit date or appeared in vector search results.
 
-### Quan hệ supersedes
+### The supersedes relationship
 
-Khi một phiên bản thay thế phiên bản khác, nên lưu quan hệ rõ ràng:
+When one version replaces another, store the relationship explicitly:
 
 ~~~yaml
 document:
@@ -126,98 +126,98 @@ document:
   authority: APPROVED_POLICY
 ~~~
 
-Đây là ví dụ schema metadata do ứng dụng quản lý, không phải cấu hình YAML chuẩn của Spring AI. Cần chuẩn hóa tên trường và kiểu dữ liệu khi chuyển sang metadata của Document hoặc schema trong vector store.
+This is an example application-managed metadata schema, not a standard Spring AI YAML configuration. Normalize field names and data types when mapping to `Document` metadata or vector store schemas.
 
-Quan hệ supersedes cho phép hệ thống biết tài liệu nào thay thế tài liệu nào. Tuy nhiên, không nên xóa ngay phiên bản cũ nếu vẫn cần trả lời câu hỏi lịch sử, audit hoặc giải thích quyết định trước đây.
+The `supersedes` relationship lets the system know which document replaced which. However, do not immediately delete older versions if you still need to answer historical questions, run audits, or explain past decisions.
 
-### Phiên bản tài liệu và phiên bản chunk
+### Document versions and chunk versions
 
-Mỗi chunk cần kế thừa metadata nhận diện tài liệu cha:
+Each chunk must inherit identifying metadata from its parent document:
 
-- sourceId và version.
-- status và khoảng hiệu lực.
-- scope và authority.
-- sourceUri và vị trí gốc.
-- chunkId và documentHash.
+- `sourceId` and `version`.
+- `status` and effective interval.
+- `scope` and `authority`.
+- `sourceUri` and original location.
+- `chunkId` and `documentHash`.
 
-Nếu metadata chỉ nằm ở tài liệu cha mà không được sao chép hoặc liên kết đúng khi tạo chunk, retrieval có thể trả về nội dung nhưng không biết nó thuộc phiên bản nào. Khi đó, bước giải quyết xung đột không thể hoạt động đáng tin cậy.
+If metadata lives only on the parent document and is not copied or properly linked during chunking, retrieval may return content without knowing which version it belongs to. In that case, conflict resolution cannot work reliably.
 
-## Phân biệt tài liệu cũ với tài liệu hết hiệu lực
+## Distinguishing Old Documents from Expired Documents
 
-Tài liệu cũ là tài liệu có thời điểm ban hành hoặc cập nhật xa hơn hiện tại. Tài liệu hết hiệu lực là tài liệu không còn áp dụng tại thời điểm cần tra cứu. Hai khái niệm này không đồng nhất.
+An old document is one with an older issuance or update date relative to today. An expired document is one that no longer applies at the lookup timestamp. These two concepts are not identical.
 
-Một tài liệu được ban hành năm 2020 có thể vẫn đang có hiệu lực nếu chưa bị thay thế. Một tài liệu mới được upload hôm nay có thể là bản nháp hoặc bản sao không chính thức, không được ưu tiên chỉ vì ngày upload mới.
+A document issued in 2020 may still be active if never superseded. A newly uploaded document today may be a draft or unofficial copy that must not take precedence merely due to a recent upload date.
 
-Khi đánh giá một Document, cần xem:
+When evaluating a `Document`, check:
 
-1. Trạng thái phê duyệt và trạng thái hiệu lực.
-2. Khoảng effectiveFrom/effectiveTo.
-3. Quan hệ supersedes hoặc withdrawnBy.
-4. Phạm vi áp dụng.
-5. Thẩm quyền của nguồn.
-6. Tính toàn vẹn và thời điểm ingest.
+1. Approval status and active status.
+2. `effectiveFrom`/`effectiveTo` range.
+3. `supersedes` or `withdrawnBy` relationships.
+4. Applicability scope.
+5. Source authority.
+6. Integrity and ingestion timestamp.
 
-Không dùng updatedAt hoặc ingestedAt làm tiêu chí duy nhất để chọn phiên bản mới nhất.
+Never use `updatedAt` or `ingestedAt` as the sole criterion for picking the latest version.
 
-## Xác định phạm vi trước khi giải quyết mâu thuẫn
+## Determining Scope Before Resolving Conflicts
 
-Hai tài liệu chỉ thực sự mâu thuẫn nếu chúng nói về cùng một đối tượng, cùng phạm vi và cùng thời điểm nhưng đưa ra kết luận không thể đồng thời đúng.
+Two documents truly conflict only if they address the same subject, same scope, and same timeframe while making mutually incompatible assertions.
 
-Các chiều phạm vi thường gặp:
+Common scope dimensions:
 
-- Quốc gia, khu vực hoặc pháp nhân.
-- Phòng ban, nhóm người dùng hoặc vai trò.
-- Sản phẩm, dịch vụ hoặc loại giao dịch.
-- Mức tiền, ngưỡng hoặc điều kiện áp dụng.
-- Kênh xử lý hoặc môi trường.
-- Thời điểm phát sinh sự kiện.
+- Country, region, or legal entity.
+- Department, user group, or role.
+- Product, service, or transaction type.
+- Monetary tier, threshold, or applicability conditions.
+- Processing channel or environment.
+- Event occurrence time.
 
-Ví dụ, một chính sách áp dụng cho nhân viên chính thức không thể được dùng để kết luận về nhà thầu nếu metadata audience khác nhau. Một quy định có hiệu lực từ tháng 3 không tự động áp dụng cho giao dịch tháng 2.
+For example, a policy for full-time employees cannot be used to draw conclusions about contractors when `audience` metadata differs. A regulation effective from March does not automatically apply to a February transaction.
 
-Khi câu hỏi thiếu thông tin để xác định scope, ứng dụng có thể:
+When a question lacks details to determine scope, the application can:
 
-- Hỏi người dùng làm rõ đơn vị, quốc gia, loại đối tượng hoặc thời điểm.
-- Chỉ dùng phạm vi đã được xác định từ security context hoặc hồ sơ nghiệp vụ.
-- Trình bày các nhánh kết quả theo từng phạm vi nếu đó là cách trả lời hữu ích.
+- Ask the user to clarify unit, country, subject type, or timeframe.
+- Use only the scope established from the security context or business record.
+- Present separate branches per scope if that is a helpful answer style.
 
-Không suy ra tenant, quyền hoặc đơn vị của người dùng từ nội dung câu hỏi nếu thông tin đó phải lấy từ danh tính đã xác thực.
+Never infer a user's tenant, permissions, or department from the question text if that information must come from authenticated identity.
 
-## Xây dựng chính sách thẩm quyền nguồn
+## Defining a Source Authority Policy
 
-Khi hai tài liệu đang có hiệu lực đưa ra kết luận khác nhau, cần xác định nguồn nào có thẩm quyền đối với lĩnh vực đó. Thẩm quyền nên được định nghĩa theo miền nghiệp vụ, không dùng một bảng ưu tiên duy nhất cho mọi dữ liệu.
+When two active documents reach different conclusions, determine which source holds authority for that domain. Authority should be defined per business domain rather than using a single priority table for all data.
 
-Ví dụ về một chính sách có thể áp dụng:
+Example of an applicable policy:
 
-| Loại nguồn | Vai trò | Cách sử dụng |
+| Source Type | Role | Usage |
 | --- | --- | --- |
-| Văn bản hoặc chính sách đã ký ban hành | Nguồn quy định chính thức | Ưu tiên cho kết luận về chính sách trong phạm vi của văn bản |
-| Phụ lục hoặc hướng dẫn triển khai được phê duyệt | Giải thích chi tiết và ngoại lệ | Dùng cùng văn bản chính, kiểm tra quan hệ tham chiếu |
-| Hệ thống nghiệp vụ có thẩm quyền | Trạng thái hiện tại, số liệu giao dịch | Ưu tiên cho dữ liệu vận hành trực tiếp |
-| Wiki nội bộ được quản lý | Hướng dẫn tham khảo | Dùng bổ trợ, xác minh với nguồn chính thức khi có khác biệt |
-| Email hoặc ghi chú cá nhân | Thông tin trao đổi | Không coi là quy định chính thức nếu chưa được phê duyệt |
-| Bản nháp | Đề xuất thay đổi | Không dùng để khẳng định quy định hiện hành |
+| Signed, issued policy or regulation | Official regulatory source | Prioritized for policy conclusions within the document's scope |
+| Approved appendix or implementation guide | Detailed explanations and exceptions | Used alongside the main document; check cross-references |
+| Authoritative business system | Current state, transaction metrics | Prioritized for live operational data |
+| Managed internal wiki | Reference guide | Used as supplement; verify against official source on discrepancies |
+| Emails or personal notes | Informal communication | Never treated as official rules unless formally approved |
+| Drafts | Proposed changes | Never used to assert current active rules |
 
-Đây chỉ là ví dụ. Tổ chức cần xác định chủ sở hữu và thẩm quyền thực tế cho từng loại dữ liệu. Một hệ thống nghiệp vụ có thể là nguồn chính thức cho trạng thái đơn hàng nhưng không phải nguồn có thẩm quyền để diễn giải chính sách nhân sự.
+This is only an example. Organizations must define actual owners and authority for each data type. A business system may be authoritative for order status yet have no authority for interpreting HR policy.
 
-### Không để Chat Model tự quyết định thẩm quyền
+### Do not let the Chat Model decide authority itself
 
-Không nên đưa hai tài liệu trái ngược vào prompt rồi yêu cầu mô hình tự chọn tài liệu “có vẻ đáng tin hơn”. Mô hình có thể ưu tiên văn bản dài hơn, diễn đạt rõ hơn hoặc xuất hiện gần cuối context. Những yếu tố đó không chứng minh thẩm quyền.
+Do not put two conflicting documents into the prompt and ask the model to pick whichever "sounds more trustworthy." The model may favor longer text, clearer phrasing, or whichever appears near the end of context. None of those prove authority.
 
-Ứng dụng cần xác định source authority, trạng thái và hiệu lực bằng quy tắc có thể kiểm thử. Chat Model có thể diễn đạt kết quả và nêu nguồn, nhưng không nên thay thế logic quản trị tài liệu.
+The application must determine source authority, status, and validity using testable rules. The Chat Model can articulate the outcome and cite sources, but should not replace document governance logic.
 
-## Quy trình phát hiện và xử lý xung đột
+## Workflow for Detecting and Handling Conflicts
 
-Một pipeline có thể chia thành các bước:
+A pipeline can be divided into steps:
 
-1. **Truy xuất ứng viên:** tìm tài liệu có liên quan đủ rộng để không bỏ sót phiên bản hoặc ngoại lệ.
-2. **Kiểm tra quyền:** loại tài liệu ngoài phạm vi người dùng được phép xem.
-3. **Chuẩn hóa metadata:** xác minh sourceId, version, status, scope và thời gian hiệu lực.
-4. **Lọc theo thời điểm:** chọn tài liệu có hiệu lực tại thời điểm câu hỏi yêu cầu.
-5. **Nhóm theo chủ đề hoặc claim:** xác định các đoạn đang nói về cùng một điều khoản, hạn mức hoặc quyết định.
-6. **Phát hiện khác biệt:** phân biệt khác scope, khác thời gian, bổ sung hoặc mâu thuẫn thực sự.
-7. **Áp dụng source authority:** chọn nguồn có thẩm quyền theo chính sách đã định nghĩa.
-8. **Giữ xung đột chưa giải quyết:** không xóa bằng chứng nếu thiếu căn cứ phân giải.
-9. **Tạo context có provenance:** gắn nguồn, phiên bản, hiệu lực và nhãn trạng thái cho từng bằng chứng.
+1. **Retrieve candidates:** find relevant documents broadly enough not to miss versions or exceptions.
+2. **Check permissions:** drop documents outside the user's authorized viewing scope.
+3. **Normalize metadata:** verify `sourceId`, `version`, `status`, `scope`, and effective times.
+4. **Filter by timestamp:** keep documents effective at the time requested by the question.
+5. **Group by topic or claim:** identify passages addressing the same clause, limit, or decision.
+6. **Detect differences:** distinguish scope differences, timeframe differences, complementary details, and genuine conflicts.
+7. **Apply source authority:** select the authoritative source per defined policy.
+8. **Preserve unresolved conflicts:** do not drop evidence when basis for resolution is lacking.
+9. **Build provenance-aware context:** attach source, version, validity, and status labels to each piece of evidence.
 
 ~~~mermaid
 flowchart TD
@@ -239,45 +239,45 @@ flowchart TD
     M --> N
 ~~~
 
-Việc phát hiện xung đột có thể dựa trên metadata, quy tắc nghiệp vụ hoặc mô hình phân tích claim. Tuy nhiên, kết luận cuối cùng phải có thể giải thích và kiểm thử; không nên chỉ dựa trên một lần gọi LLM không có kiểm soát.
+Conflict detection can rely on metadata, business rules, or claim-analysis models. However, the final conclusion must be explainable and testable; do not depend solely on an uncontrolled LLM call.
 
-## Xử lý câu hỏi hiện tại và câu hỏi lịch sử
+## Handling Current Questions and Historical Questions
 
-### Câu hỏi về quy định hiện hành
+### Questions about current rules
 
-Khi người dùng hỏi “Hiện tại ai phê duyệt khoản hoàn tiền trên 5 triệu đồng?”, ứng dụng cần:
+When a user asks "Who currently approves refunds over 5 million VND?", the application must:
 
-- Xác định ngày tham chiếu theo thời điểm hiện tại hoặc business clock của hệ thống.
-- Lọc tài liệu có khoảng hiệu lực bao phủ thời điểm đó.
-- Loại bản nháp, tài liệu đã rút hoặc tài liệu bị thay thế theo chính sách.
-- Áp dụng scope và source authority.
-- Giữ lại bằng chứng bổ sung hoặc ngoại lệ đang có hiệu lực.
+- Resolve the reference date using the current time or system business clock.
+- Filter documents whose effective interval covers that timestamp.
+- Drop drafts, withdrawn documents, or superseded documents per policy.
+- Apply scope and source authority.
+- Retain active complementary evidence or exceptions.
 
-Không nên chỉ chọn version có số lớn nhất. Phiên bản 3.2 có thể là bản nháp, trong khi phiên bản 3.1 vẫn đang có hiệu lực.
+Do not simply pick the highest version number. Version 3.2 might be a draft while version 3.1 is still active.
 
-### Câu hỏi về một thời điểm trong quá khứ
+### Questions about a past point in time
 
-Khi người dùng hỏi “Vào tháng 2 năm 2024, quy định là gì?”, cần truy xuất tài liệu có hiệu lực trong khoảng thời gian đó. Tài liệu đã bị superseded vẫn có thể là nguồn đúng cho câu hỏi lịch sử.
+When a user asks "What was the rule in February 2024?", retrieve documents effective during that timeframe. A superseded document can still be the exact right source for a historical question.
 
-Query cần mang theo thời điểm tham chiếu rõ ràng. Nếu người dùng chỉ nói “trước đây”, nên hỏi mốc thời gian hoặc trình bày phạm vi lịch sử có thể xác định được.
+The query must carry an explicit reference timestamp. If the user only says "previously," ask for a specific date or present the identifiable historical range.
 
-### Câu hỏi về lịch sử thay đổi
+### Questions about change history
 
-Khi người dùng hỏi “Quy định đã thay đổi như thế nào?”, ứng dụng cần truy xuất nhiều phiên bản có quan hệ supersedes, so sánh các claim tương ứng và trình bày:
+When a user asks "How did the rule change?", the application needs to retrieve multiple versions linked by `supersedes`, compare corresponding claims, and present:
 
-- Nội dung cũ.
-- Nội dung mới.
-- Ngày ban hành và ngày bắt đầu hiệu lực của từng phiên bản.
-- Phạm vi bị ảnh hưởng.
-- Nguồn chứng minh sự thay đổi.
+- Old content.
+- New content.
+- Issuance and effective start dates of each version.
+- Affected scope.
+- Sources proving the change.
 
-Không nên loại phiên bản cũ trong bước retrieval nếu ý định câu hỏi là so sánh lịch sử.
+Do not filter out old versions during retrieval if the query intent is historical comparison.
 
-## Tổ chức metadata trong Spring AI
+## Organizing Metadata in Spring AI
 
-Spring AI biểu diễn nội dung truy xuất bằng Document, trong đó có text và metadata. Khi ingestion, ứng dụng nên gắn metadata phiên bản vào từng Document hoặc chunk trước khi thêm vào VectorStore.
+Spring AI represents retrieved content with `Document`, which contains text and metadata. At ingestion, attach version metadata to each `Document` or chunk before adding it to `VectorStore`.
 
-Ví dụ tạo metadata trong ứng dụng:
+Example of creating metadata in the application:
 
 ~~~java
 Map<String, Object> metadata = new HashMap<>();
@@ -289,14 +289,14 @@ metadata.put("scopeCountry", "VN");
 metadata.put("scopeAudience", "EMPLOYEE");
 metadata.put("authority", "APPROVED_POLICY");
 metadata.put("chunkId", "HR-POLICY-017-v3.2-004");
-metadata.put("sectionPath", "Hoàn tiền > Phê duyệt");
+metadata.put("sectionPath", "Refunds > Approval");
 ~~~
 
-Đây là ví dụ schema metadata do ứng dụng định nghĩa. Cách tạo Document và kiểu metadata cần phù hợp với phiên bản Spring AI và vector store. Khi chưa có ngày kết thúc, có thể bỏ trường effectiveTo hoặc dùng giá trị biểu diễn được backend hỗ trợ; không giả định mọi vector store chấp nhận metadata null. Một số backend giới hạn kiểu dữ liệu hoặc cách lọc metadata; cần kiểm tra adapter hỗ trợ các trường và toán tử được sử dụng.
+This is an example application-defined metadata schema. Document creation and metadata types must match your Spring AI version and vector store. When there is no end date yet, omit `effectiveTo` or use a representation supported by the backend; do not assume every vector store accepts null metadata values. Some backends restrict metadata data types or filter operations; verify that your adapter supports the fields and operators used.
 
-### Lọc theo hiệu lực trước khi tạo context
+### Filtering by validity before building context
 
-Với câu hỏi hiện tại, ứng dụng có thể tạo filter theo status và khoảng hiệu lực. Cú pháp filter phụ thuộc vector store và filter DSL; biểu thức minh họa:
+For current-state questions, the application can construct filters on `status` and effective intervals. Filter syntax depends on the vector store and filter DSL; illustrative expression:
 
 ~~~text
 status == 'ACTIVE'
@@ -305,15 +305,15 @@ status == 'ACTIVE'
 && (effectiveTo == null || effectiveTo > '2026-11-28T00:00:00+07:00')
 ~~~
 
-Không phải mọi vector store đều hỗ trợ so sánh ngày, null hoặc biểu thức lồng nhau giống nhau. Nếu adapter không hỗ trợ lọc chính xác, có thể truy xuất một tập ứng viên có giới hạn rồi lọc bằng code ứng dụng trước khi đưa vào prompt. Tuy nhiên, phải bảo đảm không lấy dữ liệu vượt quyền và giới hạn số ứng viên để kiểm soát tải.
+Not every vector store supports date comparisons, null checks, or nested expressions identically. If the adapter lacks exact filter support, retrieve a bounded candidate set and filter in application code before passing to the prompt. However, ensure no unauthorized data is fetched and cap candidate counts to control load.
 
-Đối với câu hỏi lịch sử, thay thời điểm tham chiếu bằng ngày nghiệp vụ mà người dùng hỏi. Nên chuẩn hóa timezone và quy tắc ngày bắt đầu/kết thúc để tránh lỗi ranh giới.
+For historical questions, substitute the reference timestamp with the business date asked by the user. Standardize timezones and start/end boundary rules to avoid off-by-one boundary bugs.
 
-## Bước giải quyết xung đột trước RetrievalAugmentationAdvisor
+## Conflict Resolution Step Before RetrievalAugmentationAdvisor
 
-Có thể đặt một adapter sau retriever gốc. Adapter nhận Query, truy xuất Document ứng viên, chuyển metadata thành đối tượng evidence, áp dụng chính sách thời gian và thẩm quyền, rồi trả về các Document đã được chọn hoặc gắn nhãn.
+You can place an adapter after the base retriever. The adapter accepts `Query`, retrieves candidate `Document`s, maps metadata to evidence objects, applies temporal and authority policies, and returns selected or tagged `Document`s.
 
-Ví dụ mô hình dữ liệu ứng dụng:
+Example application data model:
 
 ~~~java
 public record Evidence(
@@ -328,9 +328,9 @@ public record Evidence(
 }
 ~~~
 
-Evidence là record do ứng dụng định nghĩa. authorityRank chỉ là biểu diễn cho chính sách đã được cấu hình; không nên hard-code một thứ tự chung nếu từng miền nghiệp vụ có quy tắc khác nhau.
+`Evidence` is an application-defined record. `authorityRank` merely represents configured policy; avoid hard-coding one universal ranking if different business domains have different rules.
 
-Ví dụ bộ chọn theo thời điểm:
+Example time-based selector:
 
 ~~~java
 List<Evidence> activeAt(
@@ -354,17 +354,17 @@ List<Evidence> activeAt(
 }
 ~~~
 
-Ví dụ này chỉ minh họa kiểm tra khoảng hiệu lực và scope. historicalQuery cho phép xét các trạng thái lịch sử như SUPERSEDED, WITHDRAWN hoặc ARCHIVED khi người dùng hỏi về thời điểm trước đó; các tài liệu này vẫn phải nằm trong khoảng hiệu lực tương ứng. Với câu hỏi hiện tại, chỉ nhận trạng thái được chính sách cho phép, thường là ACTIVE. Cần đưa loại ý định truy vấn vào chính sách thay vì dùng chung một bộ lọc cho mọi câu hỏi.
+This example only illustrates checking effective intervals and scope. `historicalQuery` allows considering historical statuses such as `SUPERSEDED`, `WITHDRAWN`, or `ARCHIVED` when the user asks about a past date; those documents must still fall within their respective effective intervals. For current questions, accept only policy-permitted statuses, typically `ACTIVE`. Incorporate query intent into the policy instead of using a single filter for every question.
 
-### Phân giải theo nguồn có thẩm quyền
+### Resolving by authoritative source
 
-Sau khi lọc thời gian và scope, có thể nhóm các bằng chứng theo claim. Nếu có một nguồn chính thức đang hiệu lực và nguồn khác là bản nháp hoặc wiki tham khảo, ứng dụng có thể chọn nguồn chính thức cho kết luận, đồng thời ghi nhận sự khác biệt nếu cần.
+After filtering by time and scope, group evidence by claim. If one source is official and active while another is a draft or reference wiki, the application can choose the official source for the conclusion while noting discrepancies if needed.
 
-Nếu hai nguồn có cùng thẩm quyền và cùng thời gian hiệu lực nhưng kết luận khác nhau, không nên chọn tùy tiện. Có thể giữ cả hai bằng chứng, đánh dấu conflict status và yêu cầu chủ sở hữu tri thức xác minh. Với câu hỏi có ảnh hưởng đến quyền lợi hoặc giao dịch, ứng dụng nên trả lời rằng nguồn hiện có chưa thống nhất thay vì tạo một kết luận chắc chắn.
+If two sources share equal authority and effective timeframe yet reach different conclusions, do not pick arbitrarily. Keep both pieces of evidence, flag the conflict status, and request verification from the knowledge owner. For questions affecting benefits or transactions, the application should state that available sources disagree rather than fabricating a confident conclusion.
 
-### Kết nối với RetrievalAugmentationAdvisor
+### Connecting to RetrievalAugmentationAdvisor
 
-Khi adapter đã triển khai hợp đồng DocumentRetriever phù hợp với phiên bản Spring AI, có thể cung cấp nó cho advisor:
+Once the adapter implements the `DocumentRetriever` contract matching your Spring AI version, supply it to the advisor:
 
 ~~~java
 DocumentRetriever versionAwareRetriever =
@@ -381,16 +381,16 @@ RetrievalAugmentationAdvisor ragAdvisor =
 
 String answer = chatClient.prompt()
     .advisors(ragAdvisor)
-    .user("Hiện tại ai phê duyệt khoản hoàn tiền trên 5 triệu đồng?")
+    .user("Who currently approves refunds over 5 million VND?")
     .call()
     .content();
 ~~~
 
-VersionAwareDocumentRetriever, EvidenceResolver và SourcePolicy là thành phần ứng dụng minh họa, không phải class dựng sẵn của Spring AI. Adapter cần bảo toàn metadata trong các Document trả về và không làm mất nhãn xung đột.
+`VersionAwareDocumentRetriever`, `EvidenceResolver`, and `SourcePolicy` are illustrative application components, not built-in Spring AI classes. The adapter must preserve metadata in returned `Document`s and avoid dropping conflict tags.
 
-## Đưa xung đột vào context một cách minh bạch
+## Putting Conflicts into Context Transparently
 
-Khi xung đột chưa được giải quyết, không nên âm thầm bỏ một tài liệu. Context có thể biểu diễn rõ từng bằng chứng:
+When a conflict remains unresolved, never silently drop one of the documents. Context can represent each piece of evidence explicitly:
 
 ~~~text
 [Evidence A]
@@ -399,7 +399,7 @@ Version: 3.1
 Status: SUPERSEDED
 Valid: 2024-01-01 to 2026-03-01
 Authority: APPROVED_POLICY
-Claim: Khoản hoàn tiền trên 5 triệu đồng cần trưởng bộ phận phê duyệt.
+Claim: Refunds over 5 million VND require department head approval.
 
 [Evidence B]
 Source: HR-POLICY-017
@@ -407,108 +407,108 @@ Version: 3.2
 Status: ACTIVE
 Valid: from 2026-03-01
 Authority: APPROVED_POLICY
-Claim: Khoản hoàn tiền trên 5 triệu đồng cần giám đốc đơn vị phê duyệt.
+Claim: Refunds over 5 million VND require division director approval.
 ~~~
 
-Đối với câu hỏi hiện tại, nếu metadata xác nhận phiên bản 3.2 đã có hiệu lực và thay thế 3.1, ứng dụng có thể chỉ đưa bằng chứng hiện hành vào context, hoặc đưa thêm bản cũ với nhãn lịch sử khi cần giải thích thay đổi. Với câu hỏi về tháng 2/2026, phiên bản 3.1 mới là bằng chứng phù hợp.
+For a current-state question, if metadata confirms version 3.2 is active and supersedes 3.1, the application can pass only the active evidence into context, or include the old version tagged as historical when explaining a change. For a question about February 2026, version 3.1 is the proper evidence.
 
-Nếu không có đủ metadata để xác định phiên bản nào có hiệu lực, context nên ghi rõ trạng thái chưa xác định. Prompt có thể yêu cầu mô hình:
+If metadata is insufficient to determine which version is active, context should explicitly mark status as undetermined. The prompt can instruct the model to:
 
-- Dựa trên trạng thái và thời gian hiệu lực được cung cấp.
-- Không coi tài liệu cũ là hiện hành chỉ vì nội dung được diễn đạt rõ hơn.
-- Không tự chọn giữa hai nguồn có cùng thẩm quyền và mâu thuẫn.
-- Nêu tên nguồn, phiên bản và ngày hiệu lực khi trình bày kết luận.
-- Nói rõ khi metadata thiếu hoặc nguồn chưa thống nhất.
-- Không suy diễn rằng tài liệu được ingest gần đây hơn thì có thẩm quyền cao hơn.
+- Rely on the provided status and effective dates.
+- Never treat an older document as current simply because its wording is clearer.
+- Never pick arbitrarily between two equally authoritative conflicting sources.
+- State the source name, version, and effective date when presenting conclusions.
+- State clearly when metadata is missing or sources disagree.
+- Never assume a more recently ingested document holds higher authority.
 
-Prompt giúp mô hình diễn đạt đúng bằng chứng; việc xác định thẩm quyền và hiệu lực vẫn phải do ứng dụng xử lý trước.
+Prompting helps the model articulate evidence accurately; resolving authority and validity must still be handled beforehand by the application.
 
-## Cập nhật và tái lập chỉ mục khi có phiên bản mới
+## Updating and Re-indexing When New Versions Arrive
 
-Khi một tài liệu được thay thế, pipeline ingestion cần cập nhật cả nội dung lẫn trạng thái phiên bản. Một quy trình thường gồm:
+When a document is superseded, the ingestion pipeline must update both content and version status. A typical workflow includes:
 
-1. Nhận tài liệu mới từ nguồn có thẩm quyền.
-2. Xác minh chữ ký, trạng thái phê duyệt, version và phạm vi.
-3. Xác định effectiveFrom/effectiveTo và quan hệ supersedes.
-4. Đọc và chia chunk theo phiên bản pipeline hiện tại.
-5. Gắn metadata version vào từng chunk.
-6. Tạo embedding và nạp vào index.
-7. Cập nhật trạng thái phiên bản cũ theo chính sách.
-8. Kiểm tra retrieval cho câu hỏi hiện tại và lịch sử.
-9. Công bố phiên bản mới trong hệ thống sau khi dữ liệu và metadata nhất quán.
+1. Receive the new document from an authoritative source.
+2. Verify signature, approval status, version, and scope.
+3. Determine `effectiveFrom`/`effectiveTo` and `supersedes` links.
+4. Read and chunk according to the current pipeline version.
+5. Attach version metadata to every chunk.
+6. Generate embeddings and load into the index.
+7. Update the old version's status per policy.
+8. Verify retrieval for both current and historical questions.
+9. Publish the new version in the system once data and metadata are consistent.
 
-### Tránh trạng thái nửa cũ nửa mới
+### Avoiding half-old, half-new states
 
-Nếu cập nhật trạng thái tài liệu cũ trước khi toàn bộ chunk của phiên bản mới được nạp thành công, hệ thống có thể tạm thời không tìm thấy bằng chứng nào. Nếu nạp phiên bản mới trước nhưng chưa cập nhật trạng thái cũ, hệ thống có thể trả cả hai phiên bản mà không biết bản nào có hiệu lực.
+If you update the old document's status before all chunks of the new version finish loading, the system may temporarily find zero evidence. If you load the new version first without updating the old status, the system may return both versions without knowing which is active.
 
-Có thể dùng collection hoặc namespace theo index version, nạp và kiểm tra đầy đủ rồi chuyển alias hoặc cấu hình truy vấn sang phiên bản mới. Nếu vector store không hỗ trợ alias, cần có cơ chế trạng thái phát hành và rollback ở tầng ứng dụng.
+You can use versioned index collections or namespaces, load and validate completely, and then switch an alias or query configuration to the new version. If the vector store lacks alias support, implement release-status gating and rollback at the application layer.
 
-### Giữ dữ liệu lịch sử
+### Retaining historical data
 
-Không xóa phiên bản cũ chỉ vì nó đã bị superseded nếu tổ chức cần audit hoặc trả lời câu hỏi lịch sử. Có thể lưu phiên bản cũ trong cùng index với metadata status/effective time, hoặc tách index lịch sử. Dù chọn cách nào, retrieval phải có filter theo ý định và thời điểm câu hỏi.
+Do not delete an old version merely because it was superseded if the organization requires audits or historical Q&A. You can store older versions in the same index with `status`/`effective` metadata, or separate them into a historical index. Either way, retrieval must filter according to query intent and timestamp.
 
-Khi thay đổi embedding model hoặc chunking, cần tạo lại vector theo kế hoạch migration riêng. Phiên bản tài liệu và phiên bản embedding pipeline là hai loại version khác nhau; nên lưu cả hai để truy vết.
+When changing embedding models or chunking strategies, regenerate vectors under a dedicated migration plan. Document version and embedding pipeline version are two different versions; store both for traceability.
 
-## Đánh giá khả năng xử lý tài liệu mâu thuẫn
+## Evaluating Conflict-Handling Capability
 
-Đánh giá không chỉ kiểm tra hệ thống có tìm thấy tài liệu mới nhất hay không. Cần kiểm tra nó có chọn đúng tài liệu theo thời gian, scope và authority không.
+Evaluation should not test only whether the system finds the newest document. It must verify whether it selects the right document by time, scope, and authority.
 
-| Nhóm kiểm thử | Câu hỏi kiểm tra | Kết quả mong đợi |
+| Test Group | Test Question | Expected Result |
 | --- | --- | --- |
-| Hiện hành | Có hai phiên bản, một bản đã superseded | Chọn phiên bản đang hiệu lực |
-| Lịch sử | Hỏi về ngày trước khi bản mới có hiệu lực | Chọn phiên bản cũ đúng thời điểm |
-| Chưa hiệu lực | Bản mới đã ký nhưng ngày hiệu lực ở tương lai | Không áp dụng sớm |
-| Khác scope | Hai chính sách cho hai nhóm khác nhau | Chọn đúng nhóm hoặc hỏi làm rõ |
-| Nguồn không chính thức | Wiki khác với văn bản đã ký | Áp dụng source authority đã cấu hình |
-| Mâu thuẫn cùng thẩm quyền | Hai nguồn chính thức cùng hiệu lực đưa kết luận khác nhau | Đánh dấu unresolved, không tự chọn |
-| Metadata thiếu | Không có version hoặc effective date | Nêu độ không chắc chắn hoặc yêu cầu xác minh |
-| Lịch sử thay đổi | Hỏi nội dung nào đã thay đổi giữa hai version | Trình bày khác biệt và nguồn của từng bản |
+| Current | Two versions exist, one superseded | Selects active version |
+| Historical | Asks about a date before new version took effect | Selects older version valid at that time |
+| Not yet effective | New version signed with future effective date | Does not apply prematurely |
+| Different scope | Two policies for two distinct groups | Selects right group or asks clarification |
+| Unofficial source | Wiki differs from signed document | Applies configured source authority |
+| Equal-authority conflict | Two active official sources assert different conclusions | Marks unresolved, does not guess |
+| Missing metadata | Lacks version or effective date | States uncertainty or requests verification |
+| Change history | Asks what changed between two versions | Presents differences and sources for each |
 
-Các chỉ số có thể theo dõi:
+Metrics to track:
 
-- Version selection accuracy: tỷ lệ chọn đúng phiên bản theo thời điểm và scope.
-- Conflict detection recall: tỷ lệ xung đột thực sự được phát hiện.
-- False conflict rate: tỷ lệ khác biệt hợp lệ bị nhận nhầm là mâu thuẫn.
-- Stale evidence rate: tỷ lệ bằng chứng hết hiệu lực xuất hiện trong context hiện tại.
-- Provenance completeness: tỷ lệ Document có nguồn, version và thời gian cần thiết.
-- Answer faithfulness: mức độ câu trả lời được hỗ trợ bởi đúng bằng chứng đã chọn.
+- Version selection accuracy: rate of selecting the right version by time and scope.
+- Conflict detection recall: rate of genuine conflicts detected.
+- False conflict rate: rate of valid differences mistakenly flagged as conflicts.
+- Stale evidence rate: rate of expired evidence appearing in current-state context.
+- Provenance completeness: share of Documents carrying required source, version, and timestamps.
+- Answer faithfulness: degree to which the answer is supported by selected evidence.
 
-Nên có bộ kiểm thử với các cặp tài liệu gần giống nhau nhưng khác một điều kiện, con số, phạm vi hoặc ngày hiệu lực. Đây là các trường hợp dễ bị embedding search và dedup gộp nhầm.
+Include test cases with near-identical document pairs differing only in one condition, number, scope, or effective date. Those are easily conflated by embedding search and deduplication.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chọn tài liệu có updatedAt mới nhất | Có thể chọn bản nháp hoặc bản chưa hiệu lực | Dùng status, effective time và authority |
-| Dùng ngày ingest làm ngày hiệu lực | Áp dụng sai quy định theo thời điểm | Lưu riêng valid time và transaction time |
-| Xóa phiên bản cũ ngay khi có bản mới | Không trả lời được câu hỏi lịch sử | Giữ lịch sử theo chính sách lưu trữ |
-| Không kế thừa metadata xuống chunk | Không biết chunk thuộc version nào | Gắn source/version/status/scope vào từng chunk |
-| Chỉ dùng số version lớn nhất | Chọn nhầm bản nháp hoặc bản chưa phê duyệt | Kiểm tra trạng thái và quan hệ supersedes |
-| Để LLM tự chọn nguồn đáng tin | Kết luận phụ thuộc cách diễn đạt hoặc thứ tự context | Áp dụng source authority bằng logic ứng dụng |
-| Gộp hai đoạn khác phiên bản vì text gần giống | Mất bằng chứng lịch sử hoặc ngoại lệ | Đưa version và effective time vào dedup key |
-| Bỏ xung đột chưa giải quyết | Trả lời chắc chắn khi nguồn không thống nhất | Giữ cả bằng chứng và đánh dấu unresolved |
-| Không xác định scope | Áp dụng nhầm chính sách cho đối tượng khác | Lọc theo scope hoặc yêu cầu làm rõ |
-| Cập nhật index không nguyên tử | Có thời điểm kho tri thức thiếu hoặc trộn version | Dùng staged index, kiểm tra rồi chuyển phiên bản |
+| Picking document with latest `updatedAt` | May pick draft or not-yet-effective version | Use `status`, effective time, and `authority` |
+| Using ingestion date as effective date | Applies wrong rules for a given date | Store `valid time` and `transaction time` separately |
+| Deleting old versions upon new release | Cannot answer historical questions | Retain history per retention policy |
+| Failing to inherit metadata to chunks | Unknown which version a chunk belongs to | Attach `source`/`version`/`status`/`scope` to every chunk |
+| Relying solely on highest version number | Picks unapproved drafts by mistake | Check status and `supersedes` links |
+| Letting LLM pick the trustworthy source | Conclusion depends on phrasing or context position | Enforce source authority via application logic |
+| Merging chunks from different versions due to text similarity | Loses historical evidence or exceptions | Include `version` and effective time in dedup keys |
+| Dropping unresolved conflicts | Answers confidently despite source disagreement | Keep both pieces of evidence and mark unresolved |
+| Failing to resolve scope | Applies wrong policy to another audience | Filter by scope or ask for clarification |
+| Non-atomic index updates | Temporary gaps or mixed versions | Use staged indices, verify, then switch version |
 
-## Checklist triển khai
+## Implementation Checklist
 
-- [ ] Mỗi tài liệu có sourceId và version ổn định.
-- [ ] Có status, issuedAt, effectiveFrom và effectiveTo khi nghiệp vụ yêu cầu.
-- [ ] Phân biệt updatedAt, ingestedAt và valid time.
-- [ ] Có quan hệ supersedes hoặc withdrawnBy khi tài liệu thay thế nhau.
-- [ ] Metadata scope và authority được định nghĩa theo miền nghiệp vụ.
-- [ ] Metadata phiên bản được kế thừa xuống từng chunk.
-- [ ] Câu hỏi hiện tại và câu hỏi lịch sử dùng thời điểm tham chiếu phù hợp.
-- [ ] Quyền truy cập được kiểm tra trước khi đưa tài liệu vào context.
-- [ ] Nguồn có thẩm quyền được xác định bằng chính sách có thể kiểm thử.
-- [ ] Mâu thuẫn chưa giải quyết được giữ lại và gắn nhãn rõ ràng.
-- [ ] Provenance, version và ngày hiệu lực được giữ khi tạo context.
-- [ ] Ingestion phiên bản mới có kiểm tra và khả năng rollback.
-- [ ] Có test cho tài liệu cũ, bản nháp, khác scope và mâu thuẫn cùng hiệu lực.
-- [ ] Theo dõi stale evidence, version selection và provenance completeness.
+- [ ] Every document has a stable `sourceId` and `version`.
+- [ ] `status`, `issuedAt`, `effectiveFrom`, and `effectiveTo` are present when business rules require them.
+- [ ] `updatedAt`, `ingestedAt`, and `valid time` are kept distinct.
+- [ ] `supersedes` or `withdrawnBy` links exist when documents replace one another.
+- [ ] `scope` and `authority` metadata are defined per business domain.
+- [ ] Version metadata is inherited down to every chunk.
+- [ ] Current and historical questions use appropriate reference timestamps.
+- [ ] Access permissions are checked before documents enter context.
+- [ ] Authoritative sources are resolved via testable policy rules.
+- [ ] Unresolved conflicts are preserved and clearly labeled.
+- [ ] Provenance, version, and effective dates are preserved when building context.
+- [ ] New version ingestion includes validation and rollback capability.
+- [ ] Tests cover old documents, drafts, differing scopes, and equal-authority conflicts.
+- [ ] Stale evidence, version selection, and provenance completeness are monitored.
 
-## Ghi nhớ
+## Key Takeaways
 
-Tài liệu cũ không đồng nghĩa với tài liệu hết hiệu lực; tài liệu mới hơn cũng không tự động có thẩm quyền cao hơn. Muốn xử lý đúng mâu thuẫn, hệ thống cần metadata về nguồn, phiên bản, trạng thái, phạm vi, ngày ban hành và khoảng hiệu lực. Với câu hỏi lịch sử, phiên bản đã bị thay thế vẫn có thể là bằng chứng chính xác.
+An old document is not synonymous with an expired document; nor does a newer document automatically hold higher authority. To handle conflicts properly, the system needs metadata covering source, version, status, scope, issuance date, and effective interval. For historical questions, a superseded version can still be the exact right evidence.
 
-Trong Spring AI RAG, hãy kiểm tra và làm giàu metadata của Document sau retrieval nhưng trước khi đưa vào context. Ứng dụng cần lọc theo thời điểm và scope, áp dụng source authority, giữ provenance và không để Chat Model tự quyết định tài liệu nào có thẩm quyền. Khi xung đột chưa thể phân giải, hãy trình bày rõ các nguồn và giới hạn của kết luận thay vì che giấu sự không thống nhất.
+In Spring AI RAG, validate and enrich `Document` metadata after retrieval but before assembling context. The application should filter by timestamp and scope, enforce source authority, preserve provenance, and never let the Chat Model decide which document is authoritative. When a conflict cannot be resolved, present the sources and limitations clearly rather than hiding disagreement.

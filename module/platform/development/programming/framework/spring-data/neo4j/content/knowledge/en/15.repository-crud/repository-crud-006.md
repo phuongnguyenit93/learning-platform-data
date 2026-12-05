@@ -1,12 +1,12 @@
-# delete, deleteById, deleteAllById và deleteAll
+# delete, deleteById, deleteAllById, and deleteAll
 
-Spring Data Neo4j cung cấp các phương thức xóa qua `Neo4jRepository`, kế thừa từ Spring Data `CrudRepository`. Các phương thức như `delete(entity)`, `deleteById(id)`, `deleteAllById(ids)` và `deleteAll()` giúp xóa node theo entity, định danh hoặc toàn bộ tập node thuộc loại entity của repository.
+Spring Data Neo4j provides deletion methods via `Neo4jRepository`, inherited from Spring Data's `CrudRepository`. Methods such as `delete(entity)`, `deleteById(id)`, `deleteAllById(ids)`, and `deleteAll()` let you delete nodes by entity instance, by identifier, or across the entire set of nodes belonging to the repository's entity type.
 
-Trong Neo4j, xóa node còn liên quan đến các relationship đang nối với node đó. Vì vậy, khi dùng API xóa của repository, cần hiểu phạm vi node bị xóa, relationship bị gỡ và các node ở đầu kia còn được giữ lại. Chọn đúng phương thức giúp tránh xóa nhầm dữ liệu dùng chung hoặc làm mất lịch sử nghiệp vụ.
+In Neo4j, deleting a node also affects the relationships attached to that node. Therefore, when using repository delete APIs, understand the scope of nodes deleted, relationships removed, and neighboring nodes kept intact. Choosing the right method helps prevent accidentally deleting shared data or losing business history.
 
-## 1. Repository CRUD và entity cần xóa
+## 1. CRUD Repository and the Entity to Delete
 
-Một repository Neo4j thường được khai báo bằng cách kế thừa `Neo4jRepository<T, ID>`:
+A Neo4j repository is typically declared by extending `Neo4jRepository<T, ID>`:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -15,7 +15,7 @@ public interface ProductRepository extends Neo4jRepository<Product, String> {
 }
 ```
 
-Entity `Product` có định danh `sku` do ứng dụng cấp:
+The `Product` entity has an application-assigned `sku` identifier:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -42,11 +42,11 @@ public class Product {
 }
 ```
 
-Kiểu `ID` trong `ProductRepository` phải khớp với kiểu của thuộc tính `@Id`. Khi dùng khóa nghiệp vụ như `sku`, các phương thức `findById`, `deleteById` và `existsById` nhận giá trị SKU. Nếu entity dùng ID do Neo4j sinh, kiểu ID và cách khai báo generated ID phải theo mapping của entity đó.
+The `ID` type in `ProductRepository` must match the type of the `@Id` property. When using a business key such as `sku`, `findById`, `deleteById`, and `existsById` accept SKU values. If the entity uses a Neo4j-generated ID, the ID type and generated ID declaration must follow that entity's mapping.
 
-## 2. `delete(entity)`: xóa entity đã có
+## 2. `delete(entity)`: Deleting an Existing Entity
 
-`delete(entity)` nhận một instance entity và yêu cầu repository xóa node tương ứng. Cách này phù hợp khi use case đã tải entity, kiểm tra điều kiện nghiệp vụ rồi mới quyết định xóa.
+`delete(entity)` accepts an entity instance and instructs the repository to delete the corresponding node. This works well when the use case has loaded the entity, validated business rules, and then decided to delete it.
 
 ```java
 import org.springframework.stereotype.Service;
@@ -71,13 +71,13 @@ public class ProductService {
 }
 ```
 
-Luồng xử lý gồm tải entity theo ID, kiểm tra entity tồn tại và gọi `delete(product)`. Vì entity đã được nạp, service cũng có thể kiểm tra trạng thái, quyền sở hữu hoặc quy tắc không cho xóa trước khi thực hiện thao tác.
+The flow loads the entity by ID, confirms it exists, and calls `delete(product)`. Because the entity has been loaded, the service can also check status, ownership, or non-deletion rules before executing the operation.
 
-Không nên tạo một object rỗng chỉ có vài field rồi truyền vào `delete()` nếu không hiểu rõ ID mapping và yêu cầu của phiên bản SDN. Dùng entity đã nạp giúp luồng nghiệp vụ rõ ràng và giảm nhầm lẫn giữa dữ liệu mới với entity đã tồn tại.
+Avoid constructing an empty object with only a few fields and passing it to `delete()` unless you clearly understand the ID mapping and SDN version requirements. Using a loaded entity keeps the business flow clear and reduces confusion between new data and existing entities.
 
-## 3. `deleteById(id)`: xóa trực tiếp theo định danh
+## 3. `deleteById(id)`: Deleting Directly by Identifier
 
-`deleteById(id)` xóa entity có định danh tương ứng mà không yêu cầu ứng dụng tải toàn bộ entity trước:
+`deleteById(id)` deletes the entity with the matching identifier without requiring the application to load the full entity first:
 
 ```java
 @Transactional
@@ -86,9 +86,9 @@ public void deleteProductById(String sku) {
 }
 ```
 
-Phương thức này phù hợp khi ứng dụng đã có ID và không cần đọc dữ liệu entity để kiểm tra thêm quy tắc nghiệp vụ. Theo hợp đồng của `CrudRepository`, nếu ID không tồn tại trong persistence store thì thao tác xóa theo ID được bỏ qua một cách im lặng; phương thức không trả về boolean để báo có xóa được node hay không.
+This method fits when the application already has the ID and does not need to read entity data for additional business rule checks. Under the `CrudRepository` contract, if the ID does not exist in the persistence store, deleting by ID is silently ignored; the method does not return a boolean indicating whether a node was deleted.
 
-Nếu cần phản hồi rõ ràng khi không tìm thấy sản phẩm, hãy tải entity trước rồi quyết định:
+If you need explicit feedback when the product is not found, load the entity first and then decide:
 
 ```java
 @Transactional
@@ -100,11 +100,11 @@ public void deleteProductOrFail(String sku) {
 }
 ```
 
-Việc đọc trước có thêm một thao tác truy vấn. Trong hệ thống có cập nhật đồng thời, hãy thiết kế transaction và xử lý xung đột phù hợp; không coi `existsById()` hoặc `findById()` riêng lẻ là bảo đảm tuyệt đối rằng trạng thái sẽ không đổi trước lệnh xóa.
+Reading first adds an extra query. In systems with concurrent updates, design transactions and conflict handling appropriately; do not treat an isolated `existsById()` or `findById()` as an absolute guarantee that state will not change before the delete executes.
 
-## 4. `deleteAllById(ids)`: xóa một tập entity theo ID
+## 4. `deleteAllById(ids)`: Deleting a Set of Entities by ID
 
-Khi cần xóa nhiều entity đã biết định danh, dùng `deleteAllById(Iterable<? extends ID> ids)`:
+When you need to delete multiple entities with known identifiers, use `deleteAllById(Iterable<? extends ID> ids)`:
 
 ```java
 import java.util.List;
@@ -115,58 +115,58 @@ public void deleteProducts(List<String> skus) {
 }
 ```
 
-Phương thức nhận một tập ID và xóa các entity tương ứng. ID không tồn tại được bỏ qua theo hợp đồng `CrudRepository`. Phương thức không trả về danh sách ID đã xóa hoặc số lượng node thực sự bị xóa.
+This method takes a collection of IDs and deletes the corresponding entities. Non-existent IDs are ignored per the `CrudRepository` contract. The method does not return the list of deleted IDs or the count of actually deleted nodes.
 
-Một số điểm cần cân nhắc:
+Considerations:
 
-- Xác thực tập ID đầu vào trước khi gọi repository, đặc biệt khi ID đến từ request bên ngoài.
-- Nếu cần kiểm tra quyền xóa hoặc trạng thái từng entity, hãy tải và kiểm tra dữ liệu theo quy tắc nghiệp vụ trước khi xóa.
-- Với danh sách rất lớn, cân nhắc chia thành các lô phù hợp và theo dõi thời gian transaction, bộ nhớ cùng tải database.
-- Không giả định API luôn thực hiện một câu Cypher duy nhất hoặc có hiệu năng giống nhau ở mọi phiên bản SDN; hãy đo trên phiên bản và dữ liệu thực tế.
+- Validate the input ID collection before calling the repository, especially when IDs come from external requests.
+- If you must verify deletion permissions or individual entity states, load and validate the records against business rules before deleting.
+- For very large lists, consider splitting into appropriately sized batches and monitoring transaction duration, memory, and database load.
+- Do not assume the API always executes a single Cypher statement or has identical performance across SDN versions; measure against your target version and real data.
 
-Nếu cần biết những ID nào thực sự tồn tại, có thể truy vấn trước hoặc thực hiện một lệnh tùy chỉnh trả về số lượng đã khớp. Đừng suy ra số node đã xóa chỉ từ số phần tử trong danh sách đầu vào.
+If you need to know which IDs actually existed, query beforehand or run a custom command returning the matched count. Never infer the number of deleted nodes solely from the size of the input list.
 
-## 5. `deleteAll(entities)` và `deleteAll()`: hai phạm vi khác nhau
+## 5. `deleteAll(entities)` and `deleteAll()`: Two Different Scopes
 
-`CrudRepository` có hai dạng `deleteAll` cần phân biệt:
+`CrudRepository` has two `deleteAll` overloads that must be distinguished:
 
 ```java
 products.deleteAll(productsToRemove);
 products.deleteAll();
 ```
 
-- `deleteAll(Iterable<? extends Product> entities)` xóa các entity được truyền vào.
-- `deleteAll()` không tham số xóa toàn bộ entity thuộc loại mà repository quản lý.
+- `deleteAll(Iterable<? extends Product> entities)` deletes the passed entities.
+- Parameterless `deleteAll()` deletes all entities of the type managed by the repository.
 
-Với `ProductRepository`, `deleteAll()` có phạm vi các node được ánh xạ như `Product`; nó không có nghĩa là xóa mọi node và mọi dữ liệu trong toàn bộ Neo4j database. Tuy vậy, nếu nhiều thành phần ứng dụng cùng dùng label `Product`, thao tác này có thể ảnh hưởng đến tất cả node khớp với loại entity đó, kể cả node được tạo từ một luồng khác. Hãy xác nhận phạm vi dữ liệu trước khi gọi.
+With `ProductRepository`, `deleteAll()` scopes to nodes mapped as `Product`; it does not mean deleting every node and all data across the entire Neo4j database. Nevertheless, if multiple application components share the `Product` label, this operation can affect all nodes matching that entity type, including nodes created by other workflows. Confirm the data scope before calling it.
 
-`deleteAll()` là thao tác có phạm vi rộng và không nhận điều kiện lọc. Không gọi nó trong endpoint nghiệp vụ thông thường nếu mục tiêu chỉ là xóa một nhóm sản phẩm. Khi cần xóa theo trạng thái hoặc thời gian tạo, hãy viết phương thức có điều kiện rõ ràng hoặc custom Cypher có tham số.
+`deleteAll()` is a broad operation that takes no filter criteria. Do not call it in normal business endpoints when the intent is only to remove a specific subset of products. When deleting by status or creation time, write a method with explicit conditions or parameterized custom Cypher.
 
-## 6. Node deletion và relationship cleanup
+## 6. Node Deletion and Relationship Cleanup
 
-Neo4j không cho phép xóa node bằng `DELETE` khi node vẫn còn relationship. Cypher cung cấp `DETACH DELETE` để xóa node cùng tất cả relationship đi vào hoặc đi ra node đó.
+Neo4j does not allow deleting a node with `DELETE` while it still has relationships. Cypher provides `DETACH DELETE` to delete a node along with all incoming and outgoing relationships attached to it.
 
-Ví dụ một sản phẩm được nhiều đơn hàng tham chiếu:
+Example of a product referenced by multiple orders:
 
 ```cypher
 MATCH (p:Product {sku: $sku})
 DETACH DELETE p;
 ```
 
-Sau lệnh này:
+After this statement:
 
-- Node `Product` được xóa.
-- Các relationship nối với sản phẩm, chẳng hạn `CONTAINS`, bị xóa.
-- Các node ở đầu kia như `PurchaseOrder` vẫn tồn tại.
-- Property trên các relationship đã bị xóa cũng không còn.
+- The `Product` node is deleted.
+- Relationships connected to the product, such as `CONTAINS`, are deleted.
+- Nodes at the other end, such as `PurchaseOrder`, remain intact.
+- Properties on the deleted relationships are also gone.
 
-Các phương thức xóa entity của SDN xử lý việc gỡ các relationship gắn với node được xóa theo cơ chế persistence của framework. Điều đó không có nghĩa các node lân cận cũng bị xóa theo. Khi dùng custom Cypher, cần chủ động chọn `DELETE` hay `DETACH DELETE` theo mục tiêu.
+SDN's entity deletion methods handle detaching relationships attached to the deleted node according to the framework's persistence mechanism. That does not mean neighboring nodes are deleted as well. When writing custom Cypher, deliberately choose between `DELETE` and `DETACH DELETE` based on your intent.
 
-Đặc biệt, nếu relationship mang dữ liệu lịch sử như số lượng và đơn giá của dòng hàng, xóa node `Product` có thể xóa luôn các relationship lịch sử đó. Hãy cân nhắc quy tắc lưu trữ, audit và vòng đời dữ liệu trước khi xóa một node dùng chung.
+In particular, if relationships carry historical data such as line-item quantity and unit price, deleting a `Product` node can also remove those historical relationships. Consider retention policies, auditing, and data lifecycle before deleting a shared node.
 
-## 7. Xóa relationship nhưng giữ hai node
+## 7. Deleting a Relationship While Keeping Both Nodes
 
-Không phải lúc nào cũng cần xóa node. Nếu mục tiêu chỉ là hủy quan hệ giữa hai thực thể, hãy xóa relationship trực tiếp:
+You do not always need to delete a node. If the goal is only to remove a link between two entities, delete the relationship directly:
 
 ```cypher
 MATCH (u:User {userId: $userId})
@@ -175,13 +175,13 @@ MATCH (u:User {userId: $userId})
 DELETE r;
 ```
 
-Lệnh này xóa đúng relationship `MEMBER_OF` đã khớp, còn node `User` và `Group` vẫn tồn tại. Property trên relationship cũng bị xóa cùng relationship.
+This deletes only the matched `MEMBER_OF` relationship, while both the `User` and `Group` nodes remain. Properties on the relationship are deleted along with the relationship.
 
-Nếu relationship được ánh xạ bằng `@RelationshipProperties`, hãy cân nhắc cập nhật collection trên entity root qua SDN hoặc dùng custom Cypher có điều kiện cụ thể. Sau khi cập nhật trực tiếp bằng Cypher, không tiếp tục lưu một object graph cũ có thể chứa relationship vừa bị xóa mà chưa đồng bộ lại trạng thái.
+If the relationship is mapped using `@RelationshipProperties`, consider updating the collection on the root entity through SDN or using custom Cypher with explicit predicates. After updating directly with Cypher, avoid continuing to save an outdated object graph that may still contain the deleted relationship without resynchronizing state.
 
-## 8. Xóa có điều kiện bằng custom Cypher
+## 8. Conditional Deletion with Custom Cypher
 
-Các phương thức CRUD chuẩn xóa theo entity hoặc ID. Nếu cần điều kiện nghiệp vụ như chỉ xóa sản phẩm đã ngừng kinh doanh và chưa được tham chiếu, có thể viết query riêng:
+Standard CRUD methods delete by entity or by ID. If you need business conditions such as only deleting discontinued products that are no longer referenced, write a dedicated query:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -202,13 +202,13 @@ public interface ProductRepository extends Neo4jRepository<Product, String> {
 }
 ```
 
-Ví dụ chỉ xóa sản phẩm có trạng thái `DISCONTINUED` và không có relationship `CONTAINS` từ đơn hàng. `deletedCount` cho biết số node được khớp và xóa. Hãy điều chỉnh điều kiện theo mô hình thực tế: một sản phẩm có thể còn relationship khác như `SIMILAR_TO`, `SUPPLIED_BY` hoặc `STORED_AT`, và các liên kết đó cũng cần được xem xét trước khi xóa.
+This example deletes only products whose status is `DISCONTINUED` and that have no `CONTAINS` relationship from an order. `deletedCount` reports how many nodes were matched and deleted. Adjust the conditions to match your real model: a product might still have other relationships such as `SIMILAR_TO`, `SUPPLIED_BY`, or `STORED_AT`, and those links should also be considered before deletion.
 
-Custom delete query nên thể hiện rõ điều kiện match và trả về số lượng nếu use case cần xác nhận kết quả. Tránh ghép chuỗi đầu vào vào Cypher; sử dụng tham số như `$sku`.
+Custom delete queries should make match conditions explicit and return a count if the use case needs confirmation. Avoid concatenating input strings into Cypher; use parameters such as `$sku`.
 
-## 9. Transaction và quy tắc nghiệp vụ khi xóa
+## 9. Transactions and Business Rules When Deleting
 
-Một lệnh xóa có thể ảnh hưởng đến nhiều relationship. Nếu một use case cần kiểm tra điều kiện, ghi audit và xóa dữ liệu trong cùng một đơn vị công việc, hãy đặt các thao tác trong service có `@Transactional`:
+A single delete operation can affect many relationships. If a use case needs to validate conditions, record an audit log, and delete data in one unit of work, place the operations in a service annotated with `@Transactional`:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -237,13 +237,13 @@ public class ProductDeletionService {
 }
 ```
 
-Đây là ví dụ minh họa; `ProductAuditRepository` đại diện cho cơ chế audit của ứng dụng. Nếu audit được ghi vào cùng Neo4j database và cùng transaction manager, thay đổi audit và thao tác xóa có thể cùng commit hoặc rollback. Nếu audit nằm ở hệ thống khác, một transaction Neo4j không tự bảo đảm tính nguyên tử xuyên hệ thống; cần cơ chế sự kiện hoặc quy trình phối hợp phù hợp.
+This is an illustrative example; `ProductAuditRepository` represents the application's auditing mechanism. If audit records are written to the same Neo4j database using the same transaction manager, the audit change and the deletion can commit or roll back together. If auditing resides in a separate system, a Neo4j transaction alone does not guarantee cross-system atomicity; an event mechanism or appropriate coordination workflow is needed.
 
-Transaction cũng không thay thế kiểm tra quyền và quy tắc domain. Hãy xác định ai được phép xóa, điều kiện nào ngăn xóa và dữ liệu liên quan cần được bảo toàn ra sao.
+Transactions also do not replace authorization checks and domain rules. Define who is permitted to delete, which conditions block deletion, and how related data must be preserved.
 
-## 10. Xóa cứng hay xóa mềm?
+## 10. Hard Delete vs. Soft Delete?
 
-Xóa cứng loại bỏ node hoặc relationship khỏi graph. Trong nhiều nghiệp vụ, cần giữ lịch sử hoặc khả năng khôi phục; khi đó có thể dùng xóa mềm bằng property trạng thái:
+A hard delete removes a node or relationship from the graph. In many business scenarios, history or recoverability is required; in those cases, you can use soft deletion via a status property:
 
 ```cypher
 MATCH (p:Product {sku: $sku})
@@ -251,33 +251,33 @@ SET p.status = 'ARCHIVED',
     p.archivedAt = datetime();
 ```
 
-Xóa mềm giữ node và relationship, vì vậy các truy vấn đọc cần lọc trạng thái phù hợp. Nó hữu ích khi cần audit, khôi phục, giữ tham chiếu lịch sử hoặc chờ một quy trình dọn dữ liệu sau này. Tuy nhiên, xóa mềm không tự giải quyết việc ẩn dữ liệu; tất cả truy vấn nghiệp vụ cần áp dụng điều kiện trạng thái nhất quán.
+Soft deletion preserves nodes and relationships, so read queries must filter by status appropriately. It is useful when auditing, restoration, preserving historical references, or deferring cleanup to a later purge job is required. However, soft deletion does not hide data automatically; all business queries must consistently apply the status filter.
 
-Chọn chiến lược theo vòng đời dữ liệu:
+Choose a strategy based on data lifecycle:
 
-| Nhu cầu | Hướng xử lý |
+| Need | Approach |
 |---|---|
-| Dữ liệu thử nghiệm hoặc dữ liệu không còn tham chiếu | Xóa cứng theo ID hoặc điều kiện rõ ràng |
-| Cần giữ lịch sử giao dịch | Giữ node/relationship lịch sử hoặc snapshot dữ liệu cần thiết |
-| Cần ẩn khỏi luồng nghiệp vụ nhưng vẫn khôi phục được | Xóa mềm bằng trạng thái và thời điểm lưu trữ |
-| Cần loại bỏ dữ liệu theo chính sách lưu trữ | Quy trình purge có phạm vi, kiểm tra và audit |
+| Test data or unreferenced data | Hard delete by ID or explicit condition |
+| Preserving transaction history | Keep historical nodes/relationships or snapshot required data |
+| Hiding from business flows while keeping recoverable | Soft delete with status and archival timestamp |
+| Removing data per retention policy | Scoped purge process with checks and auditing |
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Nhầm `deleteById` với xóa relationship | Node bị xóa cùng các relationship gắn với nó | Dùng Cypher `DELETE r` nếu chỉ muốn xóa một liên kết |
-| Gọi `deleteAll()` khi chỉ muốn xóa một nhóm nhỏ | Toàn bộ node thuộc loại entity của repository có thể bị xóa | Dùng `deleteAllById` hoặc query có điều kiện |
-| Cho rằng node ở đầu kia cũng bị xóa | Có thể thiết kế sai kỳ vọng về dữ liệu còn lại | Hiểu rằng node lân cận được giữ lại, relationship gắn với node bị xóa được gỡ |
-| Xóa node dùng chung mà không kiểm tra tham chiếu | Mất các relationship và dữ liệu nghiệp vụ liên quan | Kiểm tra relationship và quy tắc domain trước khi xóa |
-| Mong `deleteById` trả về kết quả thành công | Không biết ID có tồn tại hay không từ giá trị trả về | Tải entity trước hoặc dùng custom query trả về count |
-| Dùng `DELETE` cho node còn relationship trong Cypher | Neo4j từ chối thao tác | Dùng `DETACH DELETE` nếu mục tiêu là xóa node cùng relationship |
-| Cập nhật Cypher rồi lưu entity cũ | Object graph trong bộ nhớ có thể không còn đồng bộ | Tải lại entity hoặc kết thúc transaction/context phù hợp |
-| Xóa cứng dữ liệu cần audit | Mất khả năng truy vết hoặc khôi phục | Cân nhắc archive, soft delete hoặc lưu audit trước khi purge |
+| Confusing `deleteById` with deleting a relationship | The node is deleted along with its attached relationships | Use Cypher `DELETE r` if you only want to remove a link |
+| Calling `deleteAll()` when intending to delete a small subset | All nodes of the repository's entity type may be deleted | Use `deleteAllById` or a conditional query |
+| Assuming the node at the other end is also deleted | Incorrect expectations about remaining data | Remember neighboring nodes stay intact while relationships on the deleted node are removed |
+| Deleting a shared node without checking references | Loss of related relationships and business data | Check relationships and domain rules before deleting |
+| Expecting `deleteById` to return success status | Cannot tell from the return value whether the ID existed | Load the entity first or use a custom query returning a count |
+| Using `DELETE` in Cypher on a node that still has relationships | Neo4j rejects the operation | Use `DETACH DELETE` if the intent is to delete the node with its relationships |
+| Updating via Cypher and then saving an old entity | In-memory object graph may be out of sync | Reload the entity or close the transaction/context appropriately |
+| Hard-deleting data that requires auditing | Loss of traceability or recovery capability | Consider archiving, soft delete, or recording audit trails before purging |
 
-## 12. Bài tập thực hành
+## 12. Practice Exercise
 
-Tạo một sản phẩm và hai đơn hàng tham chiếu đến nó:
+Create a product and two orders referencing it:
 
 ```cypher
 CREATE (p:Product {sku: 'PRD-900', name: 'Keyboard', status: 'ACTIVE'})
@@ -287,18 +287,18 @@ CREATE (o1)-[:CONTAINS {quantity: 2}]->(p)
 CREATE (o2)-[:CONTAINS {quantity: 1}]->(p);
 ```
 
-Thực hiện các yêu cầu:
+Complete the following tasks:
 
-1. Viết `ProductRepository` kế thừa `Neo4jRepository<Product, String>`.
-2. Dùng `deleteById("PRD-900")` trong môi trường thử nghiệm và quan sát node sản phẩm cùng các relationship `CONTAINS` bị ảnh hưởng.
-3. Tạo lại dữ liệu, sau đó dùng `deleteAllById(List.of("PRD-900", "UNKNOWN"))` và giải thích vì sao ID không tồn tại được bỏ qua.
-4. Tạo thêm nhiều sản phẩm rồi gọi `deleteAll()` trong database thử nghiệm; xác nhận phạm vi chỉ là node `Product` được repository quản lý.
-5. Dùng Cypher `DELETE r` để xóa một relationship `CONTAINS` nhưng giữ lại hai node đầu cuối.
-6. Viết custom query chỉ xóa sản phẩm `DISCONTINUED` và không còn được đơn hàng tham chiếu.
-7. Thử chuyển sản phẩm sang `ARCHIVED` thay vì xóa cứng và điều chỉnh truy vấn đọc để bỏ qua sản phẩm đã archive.
+1. Write `ProductRepository` extending `Neo4jRepository<Product, String>`.
+2. Use `deleteById("PRD-900")` in a test environment and observe the product node and `CONTAINS` relationships affected.
+3. Recreate the data, then use `deleteAllById(List.of("PRD-900", "UNKNOWN"))` and explain why the non-existent ID is ignored.
+4. Create several more products and call `deleteAll()` in a test database; verify that the scope is limited to `Product` nodes managed by the repository.
+5. Use Cypher `DELETE r` to remove one `CONTAINS` relationship while keeping both endpoint nodes.
+6. Write a custom query that deletes only `DISCONTINUED` products that are no longer referenced by any order.
+7. Try transitioning a product to `ARCHIVED` instead of hard-deleting it, and update read queries to exclude archived products.
 
-Sau bài tập, cần phân biệt được xóa một entity, xóa theo ID, xóa nhiều ID và xóa toàn bộ entity của repository; đồng thời giải thích tác động của node deletion đến các relationship và node lân cận.
+After completing the exercise, you should be able to distinguish deleting a single entity, deleting by ID, deleting multiple IDs, and deleting all entities of a repository, as well as explain the impact of node deletion on relationships and neighboring nodes.
 
-## Kết luận
+## Conclusion
 
-`delete(entity)` xóa entity đã nạp, `deleteById(id)` xóa theo định danh, `deleteAllById(ids)` xóa tập entity theo ID và `deleteAll()` xóa toàn bộ entity thuộc loại repository quản lý. Khi node bị xóa, các relationship gắn với node cũng được gỡ, còn các node lân cận vẫn tồn tại. Nếu chỉ cần hủy liên kết, hãy xóa relationship riêng bằng Cypher. Với dữ liệu dùng chung hoặc cần lưu lịch sử, kiểm tra tham chiếu và cân nhắc xóa mềm trước khi xóa cứng. Đặt các bước kiểm tra, audit và xóa trong transaction phù hợp để bảo vệ tính nhất quán của ứng dụng.
+`delete(entity)` deletes a loaded entity, `deleteById(id)` deletes by identifier, `deleteAllById(ids)` deletes a set of entities by ID, and `deleteAll()` deletes all entities of the type managed by the repository. When a node is deleted, relationships attached to it are removed while neighboring nodes remain. If you only need to remove a link, delete the relationship directly with Cypher. For shared data or data requiring history, check references and consider soft deletion before hard deletion. Place validation, auditing, and deletion steps inside an appropriate transaction to protect application consistency.

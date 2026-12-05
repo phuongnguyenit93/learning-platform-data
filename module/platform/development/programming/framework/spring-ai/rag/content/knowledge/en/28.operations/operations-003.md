@@ -1,62 +1,62 @@
-# Phát hành chỉ mục mới rồi chuyển lưu lượng có kiểm chứng
+# Releasing a New Index and Switching Traffic with Verification
 
-Trong hệ thống Retrieval-Augmented Generation (RAG), thay đổi embedding model, cách chia chunk, metadata schema hoặc corpus có thể làm thay đổi kết quả truy xuất. Nếu cập nhật trực tiếp index đang phục vụ, ứng dụng có thể gặp trạng thái dữ liệu nửa cũ nửa mới, vector không tương thích hoặc chất lượng retrieval giảm mà không có đường quay lại an toàn.
+In a Retrieval-Augmented Generation (RAG) system, changing the embedding model, chunking strategy, metadata schema, or corpus can alter retrieval results. Updating an actively serving index directly risks leaving the application with mixed old and new data, incompatible vectors, or degraded retrieval quality without a safe path back.
 
-Một quy trình phát hành có kiểm chứng tạo index mới bên cạnh index hiện tại, nạp và đánh giá dữ liệu trong môi trường độc lập, chạy thử bằng lưu lượng quan sát, rồi mới chuyển dần request sang index mới. Cách triển khai thường được gọi là blue-green index deployment. Index đang phục vụ là blue; index ứng viên là green. Sau khi green đạt điều kiện, ứng dụng chuyển traffic sang green bằng một thay đổi định tuyến có kiểm soát.
+A verified release workflow creates a new index alongside the existing one, ingests and evaluates data in an isolated environment, tests with observed traffic, and then gradually shifts requests to the new index. This deployment pattern is commonly called blue-green index deployment. The currently serving index is blue; the candidate index is green. Once green meets the criteria, the application shifts traffic to green via a controlled routing change.
 
-Trong module SPRING_AI_RAG, index là một phần của hợp đồng dữ liệu và mô hình: embedding model, dimension, preprocessing, chunking, metadata, tenant/ACL policy và cấu hình retrieval phải tương thích với nhau. Phát hành index vì vậy cần phối hợp ingestion, evaluation, application routing, observability và kế hoạch rollback.
+In the SPRING_AI_RAG module, the index is part of the data and model contract: embedding model, dimensions, preprocessing, chunking, metadata, tenant/ACL policies, and retrieval configuration must all be compatible with one another. Releasing an index therefore requires coordinating ingestion, evaluation, application routing, observability, and a rollback plan.
 
-## Mục tiêu và phạm vi phát hành
+## Release Goals and Scope
 
-Một lần phát hành index có thể thay đổi một hoặc nhiều thành phần:
+An index release may change one or more components:
 
-- Corpus tài liệu hoặc phiên bản nguồn.
-- Parser, chuẩn hóa văn bản, chunk size và overlap.
-- Embedding model, model revision, tokenizer hoặc vector dimension.
-- Metadata schema, source identity, tenant ID và ACL fields.
-- Vector database collection/index, distance metric hoặc index parameters.
-- Retrieval configuration như filter, topK, hybrid search và reranking.
+- Document corpus or source versions.
+- Parser, text normalization, chunk size, and overlap.
+- Embedding model, model revision, tokenizer, or vector dimensions.
+- Metadata schema, source identity, tenant ID, and ACL fields.
+- Vector database collection/index, distance metric, or index parameters.
+- Retrieval configuration such as filters, topK, hybrid search, and reranking.
 
-Nên ghi rõ thay đổi nào thuộc release. Nếu cùng lúc thay corpus, embedding, chunking và reranker, kết quả tốt/xấu khó quy về nguyên nhân. Với thay đổi lớn, tách thành các release nhỏ hoặc tạo evaluation baseline cho từng cấu hình.
+Clearly document which changes belong to a release. Changing the corpus, embedding, chunking, and reranker all at once makes it hard to attribute improvements or regressions. For major changes, split them into smaller releases or build an evaluation baseline for each configuration.
 
-Một release chỉ được coi là sẵn sàng khi:
+A release is considered ready only when:
 
-1. Index được xây dựng đầy đủ từ một corpus snapshot có thể truy nguyên.
-2. Metadata bắt buộc và tenant/ACL filter được xác minh.
-3. Retrieval evaluation đạt ngưỡng đã định.
-4. End-to-end RAG evaluation không suy giảm ngoài ngưỡng cho phép.
-5. Latency, throughput và lỗi nằm trong giới hạn vận hành.
-6. Có cơ chế chuyển traffic và rollback đã được thử nghiệm.
+1. The index is fully built from a traceable corpus snapshot.
+2. Required metadata and tenant/ACL filters are verified.
+3. Retrieval evaluation meets defined thresholds.
+4. End-to-end RAG evaluation does not regress beyond allowed bounds.
+5. Latency, throughput, and errors stay within operational limits.
+6. Traffic switching and rollback mechanisms have been tested.
 
-## Kiến trúc blue-green cho RAG index
+## Blue-Green Architecture for RAG Indexes
 
 ~~~mermaid
 flowchart TD
-    S["Nguồn tài liệu và change log"] --> B["Build green index"]
+    S["Document sources and change log"] --> B["Build green index"]
     B --> V["Structural validation"]
-    V --> E["Retrieval và RAG evaluation"]
-    E --> G{"Release gates đạt?"}
-    G -->|"Không"| H["Giữ blue, sửa hoặc hủy green"]
-    G -->|"Có"| W["Shadow traffic / canary"]
-    W --> C{"Runtime metrics đạt?"}
-    C -->|"Không"| R["Rollback về blue"]
-    C -->|"Có"| A["Atomic traffic cutover"]
-    A --> M["Theo dõi green"]
-    M --> D{"Có regression?"}
-    D -->|"Có"| R
-    D -->|"Không"| K["Giữ blue trong rollback window"]
-    K --> X["Retire blue sau khi hết thời hạn"]
+    V --> E["Retrieval and RAG evaluation"]
+    E --> G{"Release gates passed?"}
+    G -->|"No"| H["Keep blue, fix or discard green"]
+    G -->|"Yes"| W["Shadow traffic / canary"]
+    W --> C{"Runtime metrics passed?"}
+    C -->|"No"| R["Rollback to blue"]
+    C -->|"Yes"| A["Atomic traffic cutover"]
+    A --> M["Monitor green"]
+    M --> D{"Regressions?"}
+    D -->|"Yes"| R
+    D -->|"No"| K["Keep blue during rollback window"]
+    K --> X["Retire blue after expiration"]
 ~~~
 
-Blue và green nên là hai collection/index hoặc hai namespace độc lập. Cả hai có thể dùng chung VectorStore service nhưng phải có định danh index rõ ràng và không ghi đè dữ liệu của nhau trong lúc build.
+Blue and green should be two independent collections/indexes or two separate namespaces. Both may share a VectorStore service, but they must have distinct index identifiers and must not overwrite each other's data during build.
 
-Một registry hoặc routing configuration xác định index nào đang phục vụ. Ứng dụng phải đọc quyết định này theo cách nhất quán. Nếu nhiều instance giữ cấu hình trong cache, cần cơ chế refresh/version hoặc một routing service trung tâm để tránh một phần traffic dùng blue và phần còn lại dùng green ngoài chủ đích.
+A registry or routing configuration determines which index is currently serving. The application must read this decision consistently. If multiple instances cache configuration, use a refresh/version mechanism or a central routing service to avoid unintentionally serving part of traffic from blue and part from green.
 
-Không phải vector database nào cũng có alias hoặc atomic rename giống nhau. Nếu backend hỗ trợ alias switch nguyên tử, có thể dùng alias làm điểm cutover. Nếu không, dùng một index registry/configuration pointer có thao tác cập nhật nguyên tử. Phần API alias, collection management và snapshot là adapter phụ thuộc nhà cung cấp; Spring AI cung cấp abstraction truy xuất vector, không chuẩn hóa toàn bộ vòng đời index của mọi backend.
+Not all vector databases provide the same alias or atomic rename support. If the backend supports atomic alias switches, use an alias as the cutover point. Otherwise, use an index registry/configuration pointer with atomic update semantics. Alias APIs, collection management, and snapshots are provider-specific adapters; Spring AI provides vector retrieval abstractions rather than standardizing the full index lifecycle across every backend.
 
-## Xác định release manifest
+## Defining the Release Manifest
 
-Trước khi build, tạo manifest mô tả chính xác index cần phát hành. Đây là metadata do ứng dụng/đội vận hành quản lý, không phải schema bắt buộc của Spring AI.
+Before building, create a manifest describing the exact index to be released. This is metadata managed by the application/operations team, not a mandatory Spring AI schema.
 
 ~~~yaml
 releaseId: rag-index-2026-11-28-01
@@ -80,21 +80,21 @@ expectedDocuments: 125000
 expectedChunks: 642000
 ~~~
 
-Giá trị trên chỉ minh họa. Trong release thật, ghi đúng provider/model revision, dimension, snapshot ID, thời điểm, parser, chunker và policy version đã sử dụng.
+The values above are illustrative. In a real release, record the exact provider/model revision, dimensions, snapshot ID, timestamp, parser, chunker, and policy versions used.
 
-Manifest giúp tái tạo index, phát hiện hai index cùng tên nhưng được build từ cấu hình khác nhau, so sánh evaluation giữa các release và kiểm tra ứng dụng có đang dùng embedding model tương thích với index không. Không lưu credential hoặc dữ liệu nhạy cảm trong manifest. Mỗi index cần một manifest bất biến và có thể truy cập khi audit.
+The manifest makes indexes reproducible, detects two indexes sharing a name yet built from different configurations, compares evaluations across releases, and verifies that the application uses an embedding model compatible with the index. Never store credentials or sensitive data in the manifest. Each index needs an immutable manifest accessible for audits.
 
-## Bước 1: Chụp corpus snapshot và xác định điểm nhất quán
+## Step 1: Capture a Corpus Snapshot and Consistency Point
 
-Index mới phải đại diện cho một trạng thái dữ liệu xác định. Nếu quá trình build kéo dài trong khi tài liệu vẫn được thêm, sửa và xóa, index có thể thiếu thay đổi mới hoặc chứa dữ liệu từ các thời điểm không đồng nhất.
+The new index must represent a well-defined data state. If the build takes a long time while documents continue being added, modified, and deleted, the index may miss new changes or contain data from inconsistent points in time.
 
-### Snapshot bất biến
+### Immutable Snapshot
 
-Tạo snapshot corpus tại một watermark hoặc thời điểm xác định rồi build green từ snapshot đó. Cách này dễ tái lập và phù hợp khi nguồn dữ liệu có snapshot/version rõ ràng. Sau khi build, xử lý các thay đổi phát sinh kể từ watermark bằng change log hoặc delta ingestion trước khi cutover.
+Create a corpus snapshot at a defined watermark or timestamp and build green from that snapshot. This is easy to reproduce and works well when the data source has clear snapshots/versions. After building, apply changes occurring since the watermark via change logs or delta ingestion before cutover.
 
-### Snapshot cộng change log
+### Snapshot Plus Change Log
 
-Ghi nhận watermark ban đầu W0, build green từ snapshot tại W0, rồi phát lại các sự kiện tạo/sửa/xóa sau watermark theo thứ tự. Trước cutover, chờ green bắt kịp một watermark mới W1.
+Record an initial watermark W0, build green from the snapshot at W0, and then replay create/update/delete events after the watermark in order. Before cutover, wait for green to catch up to a new watermark W1.
 
 ~~~mermaid
 sequenceDiagram
@@ -113,32 +113,32 @@ sequenceDiagram
     Build->>Green: Apply delta through W1
 ~~~
 
-Change event nên có event ID, source ID, version, operation và sequence/watermark. Consumer cần idempotent để replay không tạo duplicate. Với delete, cần tombstone hoặc thao tác xóa theo identity; nếu chỉ replay upsert, tài liệu đã xóa có thể sống lại trong green.
+Change events should contain an event ID, source ID, version, operation, and sequence/watermark. Consumers must be idempotent so replays do not create duplicates. For deletes, use tombstones or identity-based delete operations; replaying only upserts can resurrect deleted documents in green.
 
-### Tạm dừng ghi trong cửa sổ cutover
+### Pausing Writes During the Cutover Window
 
-Với hệ thống nhỏ hoặc có thể bảo trì, tạm dừng ingestion ngắn, hoàn tất delta, kiểm tra watermark và chuyển traffic. Cách này đơn giản nhưng cần truyền thông và kiểm soát độ dài maintenance window.
+For smaller systems or those allowing maintenance windows, pause ingestion briefly, finish the delta, verify the watermark, and switch traffic. This approach is simple, though it requires communication and controlling the maintenance window duration.
 
-| Chiến lược | Ưu điểm | Rủi ro/điều kiện |
+| Strategy | Advantages | Risks/conditions |
 |---|---|---|
-| Snapshot bất biến | Dễ tái lập và kiểm tra | Dữ liệu có thể cũ nếu build lâu |
-| Snapshot + change log | Giảm độ cũ và hỗ trợ cutover liên tục | Cần event ordering, idempotency, tombstone |
-| Tạm dừng ghi | Đơn giản, dễ xác minh nhất quán | Có downtime hoặc ingestion backlog |
+| Immutable snapshot | Easy to reproduce and verify | Data can become stale if build takes long |
+| Snapshot + change log | Reduces staleness and supports continuous cutover | Requires event ordering, idempotency, tombstones |
+| Pause writes | Simple, easy to verify consistency | Causes downtime or ingestion backlog |
 
-Không cutover chỉ dựa vào số document. Cần xác nhận green đã áp dụng đủ thay đổi nguồn tới watermark đã công bố.
+Do not cut over based solely on document count. Confirm green has applied all source changes up to the published watermark.
 
-## Bước 2: Tạo index green riêng biệt
+## Step 2: Create a Separate Green Index
 
-Tạo collection/index mới bằng API quản trị của vector database. Cấu hình phải khớp manifest, đặc biệt:
+Create a new collection/index using the vector database's admin API. Configuration must match the manifest, especially:
 
-- Vector dimension.
+- Vector dimensions.
 - Distance metric.
-- Metadata fields và kiểu dữ liệu filter.
-- Index parameters và replication.
+- Metadata fields and filter data types.
+- Index parameters and replication.
 - Tenant/ACL fields.
-- Quyền truy cập database và encryption.
+- Database access permissions and encryption.
 
-Ví dụ giao diện quản trị do ứng dụng định nghĩa:
+Example application-defined admin interface:
 
 ~~~java
 public record IndexDefinition(
@@ -160,152 +160,152 @@ public interface VectorIndexAdmin {
 }
 ~~~
 
-VectorIndexAdmin là adapter ứng dụng; hiện thực nó bằng API của vector database đang dùng. Không giả định VectorStore có phương thức chuẩn để tạo, đổi tên hoặc xóa collection.
+VectorIndexAdmin is an application adapter; implement it using your vector database's API. Do not assume VectorStore provides standard methods to create, rename, or delete collections.
 
-Trước khi ingest, kiểm tra green không phải index đang active và không chứa dữ liệu của release khác. Dùng release ID để đặt tên hoặc tag index, đồng thời ghi manifest gắn với index đó.
+Before ingesting, verify green is not the currently active index and contains no data from another release. Use the release ID to name or tag the index, and persist the manifest alongside that index.
 
-## Bước 3: Build dữ liệu và embedding
+## Step 3: Build Data and Embeddings
 
-Quá trình build green cần chạy đúng preprocessing và embedding configuration của manifest:
+The green build process must run the exact preprocessing and embedding configuration specified in the manifest:
 
-1. Đọc corpus snapshot.
-2. Parse và chuẩn hóa nội dung.
-3. Tách tài liệu thành chunk theo phiên bản chunker.
-4. Gán metadata source, version, tenant và ACL.
-5. Tạo embedding bằng model/revision đã khai báo.
-6. Upsert batch vào green index.
-7. Replay các thay đổi sau snapshot watermark.
-8. Ghi nhận số lượng, lỗi và watermark hoàn tất.
+1. Read the corpus snapshot.
+2. Parse and normalize content.
+3. Split documents into chunks per the chunker version.
+4. Attach source, version, tenant, and ACL metadata.
+5. Generate embeddings using the declared model/revision.
+6. Batch upsert into the green index.
+7. Replay changes after the snapshot watermark.
+8. Record counts, errors, and completion watermark.
 
-### Kiểm tra tương thích embedding
+### Checking Embedding Compatibility
 
-Vector trong index phải được tạo bởi embedding model và preprocessing tương thích. Không truy vấn index bằng vector của model khác chỉ vì dimension giống nhau. Hai model có thể cùng dimension nhưng vector space khác nhau.
+Vectors in the index must be produced by a compatible embedding model and preprocessing pipeline. Never query an index with vectors from a different model merely because the dimensions match. Two models can share dimensions yet inhabit different vector spaces.
 
-Nếu đổi embedding model:
+When changing the embedding model:
 
-- Tạo index mới và re-embed toàn bộ corpus.
-- Không trộn vector cũ/mới trong cùng index trừ khi backend và thiết kế đã hỗ trợ rõ việc phân vùng model.
-- Cập nhật query embedding cùng thời điểm với routing index.
-- Ghi model revision và dimension trong manifest.
-- Đánh giá Recall@K, MRR, nDCG và latency trước cutover.
+- Create a new index and re-embed the entire corpus.
+- Do not mix old and new vectors in the same index unless the backend and design explicitly support model partitioning.
+- Update query embeddings at the same time as index routing.
+- Record model revision and dimensions in the manifest.
+- Evaluate Recall@K, MRR, nDCG, and latency before cutover.
 
-### Kiểm tra metadata bảo mật
+### Checking Security Metadata
 
-Mọi chunk phải có metadata bắt buộc trước khi ghi:
+Every chunk must include required metadata before writing:
 
-- tenantId được gán từ nguồn tin cậy.
-- sourceId và source version ổn định.
-- Chunk locator hoặc ID có thể truy nguyên.
-- ACL/visibility fields hợp lệ.
-- Trường ngày hiệu lực/freshness nếu truy vấn có dùng.
+- tenantId assigned from a trusted source.
+- Stable sourceId and source version.
+- Traceable chunk locator or ID.
+- Valid ACL/visibility fields.
+- Effective date/freshness fields if used by queries.
 
-Không cho tài liệu tự khai báo tenant hoặc quyền đọc. Nếu metadata thiếu tenant/ACL, đưa record vào quarantine hoặc fail build theo policy; không mặc định tài liệu đó là public.
+Never allow a document to self-declare its tenant or read permissions. If metadata lacks tenant/ACL fields, quarantine the record or fail the build per policy; never default that document to public.
 
-### Batch, retry và idempotency
+### Batching, Retries, and Idempotency
 
-Batch ingestion nên có giới hạn theo khả năng embedding provider và vector database. Khi retry, dùng document ID ổn định từ tenant, source, version và chunk locator để upsert cùng một chunk thay vì tạo bản sao mới.
+Batch ingestion should be bounded by embedding provider and vector database limits. On retry, use deterministic document IDs derived from tenant, source, version, and chunk locator to upsert the same chunk instead of creating a duplicate.
 
-Theo dõi số tài liệu đọc được, số chunk tạo ra, số embedding thành công/thất bại, số record upsert, số record bị quarantine, số sự kiện delta đã áp dụng và watermark cuối cùng. Không đánh dấu green là ready khi có lỗi ingest chưa được giải quyết hoặc khi số lượng sai khác không có giải thích.
+Track documents read, chunks created, embedding successes/failures, records upserted, records quarantined, delta events applied, and the final watermark. Do not mark green as ready while unresolved ingestion errors remain or counts differ without explanation.
 
-## Bước 4: Structural validation
+## Step 4: Structural Validation
 
-Trước khi chạy quality evaluation, xác nhận index có cấu trúc hợp lệ.
+Before running quality evaluation, confirm the index is structurally valid.
 
-| Kiểm tra | Cách xác minh | Điều kiện đạt |
+| Check | How to verify | Pass criteria |
 |---|---|---|
-| Index tồn tại | API admin/health check | Có thể truy vấn và đúng release ID |
-| Dimension | Schema hoặc metadata backend | Bằng dimension trong manifest |
-| Số record | Count theo tenant/source | Khớp expected count hoặc sai lệch có giải thích |
-| Metadata bắt buộc | Scan hoặc aggregate | Không thiếu tenant/source/version/ACL fields |
-| Tenant isolation | Query kiểm thử theo từng tenant | Không có kết quả chéo tenant |
-| ACL | Test principal owner/non-owner | Chỉ trả document được phép |
-| Source version | Đối chiếu snapshot | Không có phiên bản ngoài phạm vi |
-| Delete/tombstone | Đối chiếu change log | Record đã xóa không còn được truy xuất |
-| Embedding errors | Job report | Không có lỗi chưa xử lý vượt ngưỡng |
-| Query compatibility | Query embedding smoke test | Không có dimension/model mismatch |
+| Index exists | Admin API/health check | Queryable and matches release ID |
+| Dimensions | Backend schema or metadata | Matches dimensions in manifest |
+| Record count | Count by tenant/source | Matches expected count or discrepancy is explained |
+| Required metadata | Scan or aggregate | No missing tenant/source/version/ACL fields |
+| Tenant isolation | Test queries per tenant | Zero cross-tenant results |
+| ACL | Test owner/non-owner principals | Returns only permitted documents |
+| Source version | Compare against snapshot | No out-of-scope versions |
+| Delete/tombstone | Compare against change log | Deleted records are no longer retrievable |
+| Embedding errors | Job report | Unresolved errors do not exceed threshold |
+| Query compatibility | Query embedding smoke test | No dimension/model mismatch |
 
-Count không phải bằng chứng duy nhất. Một index có đúng số chunk vẫn có thể thiếu một nguồn quan trọng và chứa duplicate. Nên đối chiếu cả số lượng theo tenant, source, version và các ID mẫu.
+Counts alone are not sufficient proof. An index with the expected chunk count could still be missing a critical source while containing duplicates. Reconcile counts by tenant, source, version, and sample IDs.
 
-## Bước 5: Retrieval evaluation và end-to-end evaluation
+## Step 5: Retrieval Evaluation and End-to-End Evaluation
 
-### Retrieval evaluation
+### Retrieval Evaluation
 
-Dùng một tập query có nhãn và tập tài liệu liên quan đã được xác định. Chạy cùng test set trên blue và green.
+Use a labeled query set with defined relevant documents. Run the same test set against both blue and green.
 
-Các chỉ số có thể gồm:
+Metrics may include:
 
-- Recall@K: tỷ lệ bằng chứng liên quan được tìm thấy trong top K.
-- Precision@K: tỷ lệ candidate trong top K thực sự liên quan.
-- MRR: vị trí của kết quả liên quan đầu tiên.
-- nDCG@K: chất lượng thứ hạng khi relevance có nhiều mức.
-- Filter correctness: số lần trả về tài liệu ngoài tenant/ACL.
-- Freshness: khả năng truy xuất phiên bản nguồn mong muốn.
+- Recall@K: fraction of relevant evidence found in the top K.
+- Precision@K: fraction of top K candidates that are genuinely relevant.
+- MRR: rank position of the first relevant result.
+- nDCG@K: ranking quality when relevance is graded.
+- Filter correctness: number of out-of-tenant/ACL documents returned.
+- Freshness: ability to retrieve the expected source version.
 
-Không chỉ so sánh một điểm trung bình. Tách kết quả theo tenant, loại câu hỏi, nguồn tài liệu, ngôn ngữ và mức độ khó để phát hiện nhóm bị suy giảm.
+Do not compare only an overall average score. Slice results by tenant, question type, document source, language, and difficulty to uncover regressions in specific cohorts.
 
-### End-to-end RAG evaluation
+### End-to-End RAG Evaluation
 
-Retrieval tốt chưa chắc tạo câu trả lời tốt. Chạy toàn bộ pipeline với cùng chat model, prompt và generation settings nếu mục tiêu là cô lập ảnh hưởng của index.
+Good retrieval does not guarantee good answers. Run the full pipeline with the same chat model, prompt, and generation settings if the goal is to isolate the index's impact.
 
-Đo correctness và completeness, groundedness/faithfulness, citation accuracy và source coverage, refusal khi không có đủ bằng chứng, tỷ lệ câu trả lời có thông tin cũ, token input/output và cost per successful answer.
+Measure correctness and completeness, groundedness/faithfulness, citation accuracy and source coverage, refusal when evidence is insufficient, rate of answers containing stale info, input/output tokens, and cost per successful answer.
 
-Nếu release đồng thời thay embedding và chat model, phải có baseline để tách ảnh hưởng từng thay đổi hoặc ghi rõ đây là release tổng hợp.
+If a release simultaneously changes both embeddings and the chat model, maintain a baseline to isolate each change's impact or explicitly document it as a combined release.
 
-### Release gates
+### Release Gates
 
-Đặt ngưỡng trước khi xem kết quả, ví dụ:
+Set thresholds before viewing results, for example:
 
-| Gate | Ví dụ điều kiện |
+| Gate | Example condition |
 |---|---|
-| Structural | Không thiếu metadata bảo mật; dimension đúng; delta tới watermark |
-| Security | Không có cross-tenant/ACL violation |
-| Retrieval | Recall@10 không giảm quá ngưỡng được duyệt |
-| Answer quality | Groundedness và correctness đạt ngưỡng |
-| Citation | Không tăng citation sai hoặc nguồn không tồn tại |
-| Performance | p95 latency trong SLA |
-| Reliability | Error/timeout dưới ngưỡng |
+| Structural | No missing security metadata; valid dimensions; delta caught up to watermark |
+| Security | Zero cross-tenant/ACL violations |
+| Retrieval | Recall@10 does not drop beyond approved threshold |
+| Answer quality | Groundedness and correctness meet threshold |
+| Citation | No increase in false citations or nonexistent sources |
+| Performance | p95 latency within SLA |
+| Reliability | Errors/timeouts below threshold |
 
-Các con số ngưỡng phải do đội sản phẩm/vận hành xác định theo SLA và rủi ro. Không dùng ví dụ minh họa làm tiêu chuẩn chung cho mọi hệ thống.
+Threshold values must be set by product/operations teams according to SLAs and risk. Do not treat illustrative examples as universal standards for every system.
 
-## Bước 6: Chạy shadow traffic
+## Step 6: Running Shadow Traffic
 
-Shadow traffic gửi bản sao request tới green để đo hành vi nhưng chỉ trả response từ blue cho người dùng. Cần bảo đảm shadow request không tạo side effect như ghi hội thoại, gọi tool có tác động, gửi email hoặc cập nhật dữ liệu.
+Shadow traffic sends copies of requests to green to measure behavior while returning only blue's responses to users. Ensure shadow requests cause no side effects such as writing conversations, invoking mutating tools, sending emails, or updating data.
 
-Trong shadow mode:
+In shadow mode:
 
-- Chạy cùng query và tenant/ACL principal.
-- Dùng cùng corpus policy và các filter bảo mật.
-- Chỉ so sánh metadata, ranking, latency và chất lượng theo sampling plan.
-- Không ghi raw prompt/context vào log nếu có dữ liệu nhạy cảm.
-- Không để shadow response được trả tới client.
-- Giới hạn concurrency và quota để tránh làm quá tải provider.
+- Run the same query and tenant/ACL principal.
+- Use the same corpus policies and security filters.
+- Compare only metadata, ranking, latency, and quality per a sampling plan.
+- Do not log raw prompts/contexts if they contain sensitive data.
+- Never allow a shadow response to be returned to the client.
+- Cap concurrency and quotas to avoid overloading providers.
 
-Shadow giúp phát hiện lỗi runtime và khác biệt ranking trên traffic thật. Tuy nhiên, nó không thay thế evaluation có nhãn vì không phải request production nào cũng có ground truth.
+Shadow traffic surfaces runtime bugs and ranking differences on live traffic. However, it does not replace labeled evaluation because not every production request has ground truth.
 
-## Bước 7: Canary và chuyển traffic
+## Step 7: Canary and Traffic Shifting
 
-Sau khi shadow đạt yêu cầu, chuyển một tỷ lệ nhỏ request sang green. Có thể route theo phần trăm traffic, tenant allowlist hoặc cohort người dùng. Quy tắc phải xác định rõ và ổn định trong thời gian đo.
+Once shadow checks pass, route a small percentage of requests to green. You can route by traffic percentage, tenant allowlist, or user cohort. Rules must be well-defined and stable throughout the measurement window.
 
-| Giai đoạn | Traffic green | Mục tiêu |
+| Stage | Green traffic | Goal |
 |---|---:|---|
-| Shadow | 0% response traffic | So sánh runtime, không ảnh hưởng response |
-| Canary 1 | 1% | Kiểm tra lỗi nghiêm trọng và policy |
-| Canary 2 | 5% | Đo latency và chất lượng ở tải thực |
-| Canary 3 | 25% | Kiểm tra capacity và khác biệt theo cohort |
-| Broad rollout | 50% | Xác nhận ổn định khi tải tăng |
-| Full cutover | 100% | Green trở thành index phục vụ |
+| Shadow | 0% response traffic | Compare runtime behavior without affecting responses |
+| Canary 1 | 1% | Check critical errors and policy enforcement |
+| Canary 2 | 5% | Measure latency and quality under real load |
+| Canary 3 | 25% | Verify capacity and cohort differences |
+| Broad rollout | 50% | Confirm stability as load increases |
+| Full cutover | 100% | Green becomes the serving index |
 
-Tỷ lệ và thời gian mỗi giai đoạn là ví dụ. Chỉ tăng traffic khi đủ số request và đủ thời gian quan sát để phát hiện lỗi hiếm, theo mùa hoặc theo tenant.
+Percentages and stage durations are illustrative. Increase traffic only after accumulating sufficient requests and observation time to catch rare, seasonal, or tenant-specific issues.
 
-### Không chia traffic theo cách làm sai quyền
+### Never Split Traffic in Ways That Break Authorization
 
-Router chỉ chọn index version. Tenant và ACL filter vẫn được xây dựng từ principal đã xác thực, độc lập với index routing. Không route tenant A sang index có dữ liệu tenant B vì một cấu hình canary sai.
+The router only selects the index version. Tenant and ACL filters must still be built from the authenticated principal, independently of index routing. Never route tenant A to an index holding tenant B's data due to a misconfigured canary.
 
-Nếu canary theo tenant, chọn tenant cohort từ allowlist được quản lý phía server. Nếu canary theo user/request, dùng hash ổn định để một cohort không nhảy qua lại giữa blue và green trong cùng giai đoạn. Tuy nhiên, mọi request vẫn phải qua cùng authorization policy.
+If running a tenant-based canary, choose tenant cohorts from a server-managed allowlist. If canarying by user/request, use a stable hash so a cohort does not bounce back and forth between blue and green during the same stage. Regardless, every request must still pass the same authorization policy.
 
-### Routing abstraction trong Spring AI
+### Routing Abstraction in Spring AI
 
-Spring AI có thể dùng nhiều bean VectorStore được cấu hình cho từng index. Việc chọn bean được đặt trong một resolver của ứng dụng:
+Spring AI can use multiple VectorStore beans configured per index. Bean selection belongs in an application resolver:
 
 ~~~java
 public enum IndexVersion {
@@ -329,9 +329,9 @@ public interface VersionedVectorStoreResolver {
 }
 ~~~
 
-Resolver ánh xạ route tới VectorStore đã được cấu hình với collection tương ứng. Cách cấu hình collection name phụ thuộc provider starter và backend. Không tự tạo collection bằng cách đổi property nếu provider không hỗ trợ đổi cấu hình runtime.
+The resolver maps a route to the VectorStore configured for the corresponding collection. How collection names are configured depends on the provider starter and backend. Do not attempt to create collections by changing properties if the provider does not support runtime reconfiguration.
 
-Một retriever chọn index cho mỗi request:
+A retriever selecting the index per request:
 
 ~~~java
 import java.util.List;
@@ -374,11 +374,11 @@ public class RoutedRetriever {
 }
 ~~~
 
-TenantFilter.forPrincipal và TenantFilter.verify là logic bảo mật của ứng dụng; ví dụ tách riêng để nhấn mạnh rằng đổi index không được bỏ qua tenant/ACL scope. Mỗi request nên chụp một IndexRoute bất biến và dùng nó xuyên suốt retrieval, rerank và citation để tránh đổi index giữa chừng.
+TenantFilter.forPrincipal and TenantFilter.verify represent application security logic; the example separates them to emphasize that switching indexes must never bypass tenant/ACL scoping. Each request should capture an immutable IndexRoute and use it consistently throughout retrieval, reranking, and citations to avoid switching indexes mid-flight.
 
-### Cutover nguyên tử
+### Atomic Cutover
 
-Không cập nhật active index bằng nhiều thao tác rời rạc như đổi VectorStore, đổi embedding model và đổi cache key theo thứ tự tùy ý. Tạo một release route chứa tất cả cấu hình tương thích:
+Do not update the active index through separate disjoint actions such as swapping the VectorStore, changing the embedding model, and changing cache keys in an arbitrary order. Create a release route encapsulating all compatible settings:
 
 ~~~java
 public record ActiveRagRelease(
@@ -393,135 +393,135 @@ public record ActiveRagRelease(
 public interface RagReleaseRegistry {
     ActiveRagRelease getActive();
 
-    // Thực hiện compare-and-set hoặc cập nhật nguyên tử tại registry.
+    // Perform compare-and-set or atomic update in the registry.
     boolean activate(
             String expectedReleaseId,
             ActiveRagRelease nextRelease);
 }
 ~~~
 
-Cutover dùng compare-and-set để tránh hai tiến trình release đồng thời ghi đè quyết định của nhau. Nếu registry không hỗ trợ compare-and-set, dùng transaction hoặc cơ chế lock có kiểm soát. Route mới phải trỏ tới index đã validated và embedding model tương thích.
+Cutover uses compare-and-set to prevent concurrent release processes from overwriting each other's decisions. If the registry does not support compare-and-set, use a transaction or a controlled lock mechanism. The new route must point to a validated index and a compatible embedding model.
 
-Với nhiều instance ứng dụng, cần đảm bảo chúng nhận cùng release ID. Có thể dùng centralized registry, config store có version hoặc event invalidation. Theo dõi số instance đã nhận route mới trước khi coi rollout hoàn tất.
+With multiple application instances, ensure they all pick up the same release ID. Use a centralized registry, a versioned config store, or event invalidation. Track how many instances have adopted the new route before considering rollout complete.
 
-## Bước 8: Theo dõi sau cutover
+## Step 8: Post-Cutover Monitoring
 
-Sau khi chuyển traffic, quan sát theo release ID và index version:
+After shifting traffic, monitor by release ID and index version:
 
-| Nhóm | Chỉ số |
+| Category | Metrics |
 |---|---|
-| Traffic | Request count theo blue/green, tenant và cohort |
+| Traffic | Request count by blue/green, tenant, and cohort |
 | Retrieval | Candidate count, empty result rate, Recall proxy, top source distribution |
-| Security | Cross-tenant/ACL violation, filter missing, authorization rejection |
-| Quality | Feedback, groundedness sample, citation accuracy, refusal rate |
+| Security | Cross-tenant/ACL violations, missing filters, authorization rejections |
+| Quality | Feedback, groundedness samples, citation accuracy, refusal rate |
 | Latency | Retrieval p50/p95/p99, end-to-end latency, embedding latency |
-| Reliability | Error, timeout, retry, provider/vector DB availability |
-| Cost | Embedding cost, rerank cost, model tokens, storage và compute |
+| Reliability | Errors, timeouts, retries, provider/vector DB availability |
+| Cost | Embedding cost, rerank cost, model tokens, storage, and compute |
 | Freshness | Applied watermark, ingestion lag, stale document count |
 
-Dashboard cần phân biệt release ID, embedding model, corpus snapshot và retrieval config. Nếu chỉ gắn metric với service name, khó xác định regression bắt đầu từ index nào.
+Dashboards must distinguish release ID, embedding model, corpus snapshot, and retrieval config. Tagging metrics solely with service name makes it hard to pinpoint which index introduced a regression.
 
-Không ghi raw document content hoặc prompt nhạy cảm vào metric label. Dùng low-cardinality labels như release ID, provider, route stage và error category; tenant ID chỉ được ghi theo chính sách observability và cần tránh tạo cardinality quá cao.
+Do not put raw document content or sensitive prompts into metric labels. Use low-cardinality labels such as release ID, provider, route stage, and error category; log tenant IDs only per observability policy and avoid excessive cardinality.
 
-## Bước 9: Rollback có kiểm soát
+## Step 9: Controlled Rollback
 
-Nếu green gây lỗi nghiêm trọng, chuyển active route về blue. Rollback nên là thao tác đổi pointer/alias đã được chuẩn bị trước, không phải build lại index cũ.
+If green causes severe errors, switch the active route back to blue. Rollback should be a pre-prepared pointer/alias switch, not rebuilding the old index.
 
-Các bước:
+Steps:
 
-1. Dừng tăng traffic green và xác nhận điều kiện rollback.
-2. Giữ lại bằng chứng sự cố: release ID, trace ID, metric và config version.
-3. Chuyển active release pointer về blue bằng thao tác nguyên tử.
-4. Xác nhận các application instance đã nhận route blue.
-5. Kiểm tra truy xuất, ACL, citation và latency trên blue.
-6. Tạm dừng hoặc điều chỉnh ingestion delta để hai index không lệch không kiểm soát.
-7. Ghi nhận green ở trạng thái quarantined/failed; không xóa ngay.
-8. Phân tích nguyên nhân, sửa và phát hành lại bằng release ID mới.
+1. Halt green traffic ramp-up and confirm rollback criteria.
+2. Preserve incident evidence: release ID, trace IDs, metrics, and config versions.
+3. Switch the active release pointer back to blue atomically.
+4. Confirm application instances have adopted the blue route.
+5. Verify retrieval, ACLs, citations, and latency on blue.
+6. Pause or adjust delta ingestion so the two indexes do not diverge uncontrollably.
+7. Mark green as quarantined/failed; do not delete immediately.
+8. Perform root cause analysis, fix, and re-release under a new release ID.
 
-### Giữ blue trong rollback window
+### Keeping Blue During the Rollback Window
 
-Không xóa blue ngay sau khi green nhận 100% traffic. Giữ index cũ đủ lâu để rollback khi lỗi hiếm xuất hiện sau peak traffic, đối chiếu câu trả lời và retrieval result, phục hồi khi phát hiện lỗi dữ liệu hoặc ACL muộn, và xác minh các job downstream đã chuyển sang release mới.
+Do not delete blue immediately after green reaches 100% traffic. Retain the old index long enough to roll back if rare bugs emerge after peak traffic, compare answers and retrieval results, recover from late-discovered data or ACL bugs, and verify downstream jobs have migrated to the new release.
 
-Trong thời gian giữ blue, xác định có tiếp tục đồng bộ delta hay đóng băng blue. Nếu cần rollback về dữ liệu mới nhất, blue phải nhận delta tương ứng; nếu không, rollback sẽ quay về corpus cũ hơn. Nếu blue đóng băng, runbook phải nêu rõ độ cũ tối đa và cách cập nhật sau khi quay lại.
+While keeping blue, decide whether to keep syncing deltas or freeze blue. If you need to roll back to the latest data, blue must receive corresponding deltas; otherwise, rolling back reverts to an older corpus. If blue is frozen, the runbook must state the maximum staleness and how to catch up after reverting.
 
-### Tình huống cần rollback ngay
+### Situations Requiring Immediate Rollback
 
-- Phát hiện bất kỳ tài liệu cross-tenant hoặc ACL violation nào.
-- Embedding dimension/model mismatch gây lỗi truy vấn.
-- Empty result hoặc retrieval error tăng vượt ngưỡng.
-- p95/p99 latency vượt SLA kéo dài.
-- Citation trỏ tới source/version không tồn tại.
-- Ingestion delta bị mất hoặc thứ tự event không thể phục hồi.
-- Answer quality giảm rõ rệt trên nhóm câu hỏi quan trọng.
+- Any cross-tenant or ACL violation document is detected.
+- Embedding dimension/model mismatch causes query failures.
+- Empty results or retrieval errors spike above threshold.
+- p95/p99 latency persistently exceeds SLA.
+- Citations point to nonexistent sources/versions.
+- Ingestion deltas are lost or event ordering cannot be recovered.
+- Answer quality drops sharply on critical question categories.
 
-Với sự cố bảo mật, dừng traffic green ngay, ghi security event tối thiểu cần thiết và điều tra phạm vi dữ liệu đã được trả về. Không chờ hết thời gian quan sát canary.
+For security incidents, stop green traffic immediately, record the minimum necessary security event, and investigate the scope of returned data. Do not wait for the canary observation window to finish.
 
-## Bước 10: Retire index cũ
+## Step 10: Retiring the Old Index
 
-Chỉ retire blue khi rollback window đã kết thúc, green ổn định qua peak load và chu kỳ vận hành cần thiết, không còn ứng dụng/job nào tham chiếu blue, snapshot và manifest của blue đã được lưu theo retention policy, và đã có phê duyệt xóa dữ liệu theo chính sách.
+Retire blue only when the rollback window has ended, green has remained stable through peak load and required operational cycles, no applications/jobs still reference blue, blue's snapshot and manifest are archived per retention policy, and data deletion approval has been granted per policy.
 
-Trước khi xóa, kiểm tra index name/ID từ registry để tránh xóa nhầm active index. API xóa là thao tác phụ thuộc backend; chỉ gọi sau khi đã xác minh index không còn được route. Có thể chuyển blue sang read-only hoặc archive trong một khoảng thời gian trước khi xóa vật lý.
+Before deleting, verify the index name/ID from the registry to avoid accidentally deleting the active index. Delete APIs are backend-specific operations; invoke them only after confirming the index is no longer routed. You may switch blue to read-only or archive it for a period before physical deletion.
 
-## Runbook phát hành mẫu
+## Sample Release Runbook
 
-| Giai đoạn | Người/nhóm chịu trách nhiệm | Bằng chứng phải lưu |
+| Stage | Responsible person/team | Evidence to retain |
 |---|---|---|
-| Đề xuất release | Owner RAG | Release ID, lý do và phạm vi thay đổi |
-| Snapshot corpus | Data/ingestion | Snapshot ID và watermark |
+| Release proposal | RAG owner | Release ID, rationale, and scope of changes |
+| Corpus snapshot | Data/ingestion | Snapshot ID and watermark |
 | Build green | Platform/AI engineering | Job report, manifest, error count |
-| Structural validation | Data/platform | Schema, count, ACL và tenant test |
-| Offline evaluation | AI quality | Retrieval và answer evaluation report |
-| Shadow/canary | SRE + product | Traffic split, metrics, sampled comparison |
-| Cutover | Release owner | Active release ID trước/sau |
-| Post-release monitoring | SRE + RAG owner | Dashboard và incident record |
-| Rollback/retire | Release owner | Decision log và retention evidence |
+| Structural validation | Data/platform | Schema, counts, ACL, and tenant tests |
+| Offline evaluation | AI quality | Retrieval and answer evaluation reports |
+| Shadow/canary | SRE + product | Traffic split, metrics, sampled comparisons |
+| Cutover | Release owner | Active release ID before/after |
+| Post-release monitoring | SRE + RAG owner | Dashboards and incident records |
+| Rollback/retire | Release owner | Decision log and retention evidence |
 
-### Checklist trước khi chuyển traffic
+### Pre-Traffic-Shift Checklist
 
-- [ ] Green được tạo độc lập và không ghi đè blue.
-- [ ] Manifest ghi corpus snapshot, model revision, dimension và preprocessing.
-- [ ] Ingestion delta đã bắt kịp watermark mục tiêu.
-- [ ] Không còn lỗi embedding/upsert chưa được xử lý.
-- [ ] Metadata tenant, source, version và ACL fields đầy đủ.
-- [ ] Vector dimension và distance metric đúng.
-- [ ] Integration test xác nhận tenant isolation và document ACL.
-- [ ] Retrieval evaluation đạt release gate.
-- [ ] End-to-end RAG evaluation đạt ngưỡng.
-- [ ] Shadow traffic không tạo side effect và không gây quá tải.
-- [ ] Canary route có thể quan sát và dừng nhanh.
-- [ ] Cache key có release/index version phù hợp.
-- [ ] Rollback route đã được thử nghiệm.
-- [ ] Blue được giữ trong rollback window.
+- [ ] Green is created independently and does not overwrite blue.
+- [ ] Manifest records corpus snapshot, model revision, dimensions, and preprocessing.
+- [ ] Ingestion deltas have caught up to the target watermark.
+- [ ] Zero unresolved embedding/upsert errors remain.
+- [ ] Tenant, source, version, and ACL metadata fields are complete.
+- [ ] Vector dimensions and distance metric are correct.
+- [ ] Integration tests confirm tenant isolation and document ACLs.
+- [ ] Retrieval evaluation passes release gates.
+- [ ] End-to-end RAG evaluation meets thresholds.
+- [ ] Shadow traffic causes no side effects or overload.
+- [ ] Canary routing is observable and quickly stoppable.
+- [ ] Cache keys include appropriate release/index versions.
+- [ ] Rollback route has been tested.
+- [ ] Blue is retained for the rollback window.
 
-### Checklist sau cutover
+### Post-Cutover Checklist
 
-- [ ] Tất cả instance đã nhận active release ID mới.
-- [ ] Traffic split thực tế khớp cấu hình.
-- [ ] Không có security/ACL violation.
-- [ ] Error rate, p95/p99 và empty result rate trong ngưỡng.
-- [ ] Freshness watermark tiếp tục tiến.
-- [ ] Citation và feedback được kiểm tra.
-- [ ] Chi phí embedding, retrieval và generation không vượt ngân sách.
-- [ ] Quyết định retire blue được ghi lại sau rollback window.
+- [ ] All instances have adopted the new active release ID.
+- [ ] Actual traffic split matches configuration.
+- [ ] Zero security/ACL violations.
+- [ ] Error rate, p95/p99, and empty result rate are within thresholds.
+- [ ] Freshness watermark continues advancing.
+- [ ] Citations and feedback are verified.
+- [ ] Embedding, retrieval, and generation costs stay within budget.
+- [ ] Decision to retire blue is recorded after the rollback window.
 
-## Lỗi vận hành thường gặp
+## Common Operational Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Rebuild trực tiếp index đang active | Người dùng thấy index thiếu hoặc nửa mới nửa cũ | Build blue-green độc lập |
-| Chỉ so sánh số chunk | Bỏ sót metadata sai, duplicate và retrieval regression | Structural validation theo source/tenant/version và evaluation |
-| Đổi embedding model nhưng giữ query embedding cũ | Vector space không tương thích | Route index cùng model revision |
-| Snapshot không có watermark | Không biết thay đổi nào bị bỏ sót | Snapshot cộng change log hoặc maintenance window |
-| Không replay delete event | Tài liệu đã xóa xuất hiện trở lại | Tombstone và idempotent delta processing |
-| Chỉ test filter bằng mock | Không chứng minh backend thực thi ACL | Integration test với vector database thật |
-| Canary không cố định cohort | So sánh nhiễu, request cùng user đổi index liên tục | Hash ổn định hoặc tenant allowlist |
-| Cache không chứa release ID | Kết quả blue có thể lẫn vào request green | Version cache key hoặc invalidate có kiểm soát |
-| Cutover từng thành phần riêng lẻ | Index, embedding và config lệch nhau | Activate một release descriptor nguyên tử |
-| Xóa blue ngay sau cutover | Không còn đường rollback nhanh | Giữ index cũ theo rollback window |
-| Rollback về blue đã quá cũ | Mất các thay đổi mới phát sinh | Đồng bộ delta hoặc ghi rõ freshness trade-off |
+| Rebuilding the active index directly | Users see incomplete or mixed old/new index | Independent blue-green build |
+| Comparing chunk counts only | Misses bad metadata, duplicates, and retrieval regressions | Structural validation by source/tenant/version plus evaluation |
+| Changing embedding model while keeping old query embeddings | Incompatible vector spaces | Route index together with model revision |
+| Snapshot without a watermark | Unknown which changes were missed | Snapshot plus change log or maintenance window |
+| Not replaying delete events | Deleted documents reappear | Tombstones and idempotent delta processing |
+| Testing filters with mocks only | Fails to prove backend enforces ACLs | Integration tests against a real vector database |
+| Unstable canary cohorts | Noisy comparisons, same user flips indexes | Stable hash or tenant allowlist |
+| Cache lacks release ID | Blue results can leak into green requests | Version cache keys or controlled invalidation |
+| Cutting over components separately | Index, embedding, and config drift out of sync | Activate one atomic release descriptor |
+| Deleting blue right after cutover | No fast rollback path | Keep old index for the rollback window |
+| Rolling back to an overly stale blue | Recent changes lost | Sync deltas or document freshness trade-off |
 
-## Tổng kết thực hành
+## Practice Summary
 
-Phát hành index RAG an toàn cần một candidate index độc lập, manifest tái lập được, snapshot nhất quán, ingestion có idempotency và tombstone, structural validation, retrieval/end-to-end evaluation, shadow/canary traffic, cutover nguyên tử và rollback đã chuẩn bị. Tenant/ACL filter phải được giữ nguyên ở mọi index version; việc chuyển traffic không được làm thay đổi quyền truy cập.
+Safe RAG index releases require an independent candidate index, reproducible manifests, consistent snapshots, idempotent ingestion with tombstones, structural validation, retrieval/end-to-end evaluation, shadow/canary traffic, atomic cutover, and a prepared rollback. Tenant/ACL filters must remain intact across every index version; traffic shifting must never alter access permissions.
 
-Khi index, embedding model, metadata schema và retrieval config được quản lý như một release thống nhất, nhóm vận hành có thể nâng cấp corpus hoặc mô hình mà vẫn đo được tác động, giới hạn phạm vi lỗi và quay lại phiên bản đã biết khi cần. Đây là nền tảng để duy trì chất lượng, độ mới dữ liệu và độ tin cậy của ứng dụng Spring AI RAG trong production.
+When indexes, embedding models, metadata schemas, and retrieval configs are managed as a unified release, operations teams can upgrade corpora or models while measuring impact, bounding blast radius, and reverting to a known-good version when needed. This is the foundation for maintaining quality, freshness, and reliability of a Spring AI RAG application in production.

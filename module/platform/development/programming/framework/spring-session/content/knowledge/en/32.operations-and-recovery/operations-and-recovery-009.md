@@ -1,109 +1,109 @@
-# Vệ sinh dữ liệu hết hạn, chỉ mục phụ và dữ liệu thử nghiệm theo phạm vi
+# Cleaning Up Expired Data, Secondary Indexes, and Scoped Test Data
 
-Spring Session lưu session trong Redis hoặc JDBC, thường bao gồm session ID, thời điểm truy cập cuối, thuộc tính như `SecurityContext` và dữ liệu principal. Khi session hết hạn hoặc bị logout, hệ thống cần làm sạch dữ liệu session và các cấu trúc phụ trợ như principal index, expiration index và session attributes. Đồng thời, kiểm thử cần dọn đúng dữ liệu do chính test tạo ra mà không xóa nhầm session của ứng dụng khác hoặc của người dùng thật.
+Spring Session stores sessions in Redis or JDBC, typically including the session ID, last-accessed time, attributes such as `SecurityContext`, and principal data. When a session expires or logs out, the system must clean up session data and auxiliary structures such as principal indexes, expiration indexes, and session attributes. At the same time, tests must clean up strictly the data they created without accidentally deleting sessions belonging to other applications or real users.
 
-Vệ sinh session có hai mục tiêu khác nhau: bảo đảm session hết hạn không còn được sử dụng và thu hồi dữ liệu vật lý/metadata sau khi không còn cần thiết. Repository phải từ chối session hết hạn ngay cả khi việc xóa vật lý hoặc event cleanup chưa hoàn tất. Vì vậy, không nên coi TTL, event listener, cleanup job và việc xóa key/row là một thao tác duy nhất.
+Session hygiene has two distinct goals: ensuring expired sessions can no longer be used, and reclaiming physical data/metadata once no longer needed. The repository must reject expired sessions even before physical deletion or event-driven cleanup finishes. Therefore, do not treat TTL, event listeners, cleanup jobs, and physical key/row deletion as a single atomic operation.
 
-## 1. Phân biệt hết hạn logic và xóa dữ liệu vật lý
+## 1. Distinguishing Logical Expiration from Physical Data Deletion
 
-Một session có thể ở nhiều trạng thái:
+A session can exist in several states:
 
-| Trạng thái | Ý nghĩa | Có được dùng để xác thực không? |
+| State | Meaning | Permitted for authentication? |
 |---|---|---|
-| Active | Còn trong thời hạn và repository trả về hợp lệ | Có, nếu authentication/authorization cũng hợp lệ |
-| Expired | Đã vượt idle timeout hoặc thời hạn áp dụng | Không |
-| Invalidated | Bị logout hoặc thu hồi chủ động | Không |
-| Pending cleanup | Không còn hợp lệ nhưng key/row/index còn chờ dọn | Không |
-| Orphan metadata | Index hoặc mapping còn sót sau khi session chính đã mất | Không được xem là session hợp lệ |
+| Active | Within lifetime and returned as valid by repository | Yes, if authentication/authorization are also valid |
+| Expired | Exceeded idle timeout or applicable lifetime | No |
+| Invalidated | Logged out or proactively revoked | No |
+| Pending cleanup | No longer valid, yet keys/rows/indexes still await cleanup | No |
+| Orphan metadata | Leftover indexes or mappings after the main session is gone | Must not be treated as a valid session |
 
-`SessionRepository.findById` phải không trả về session đã hết hạn theo contract của repository. Với Redis, session key hoặc metadata có thể còn tồn tại một khoảng thời gian để xử lý event và cleanup; điều đó không có nghĩa session còn hợp lệ. Với JDBC, job xóa row hết hạn có thể chạy theo lịch, nhưng request không nên dựa vào việc row đã bị xóa vật lý mới quyết định tính hợp lệ.
+`SessionRepository.findById` must not return expired sessions per the repository contract. With Redis, session keys or metadata may linger briefly for event processing and cleanup; that does not mean the session remains valid. With JDBC, an expiration-deletion job runs on a schedule, yet requests must never depend on physical row deletion to decide session validity.
 
-Hãy tách hai chỉ số vận hành: số session còn hợp lệ và số bản ghi/key chờ cleanup. Nếu gộp chúng, hệ thống có thể báo “người dùng còn đăng nhập” chỉ vì key chưa được dọn.
+Separate two operational metrics: valid active sessions and records/keys awaiting cleanup. Conflating them can cause systems to report "user still logged in" simply because keys have not been purged yet.
 
-## 2. Các loại dữ liệu cần vệ sinh
+## 2. Types of Data Requiring Cleanup
 
-Spring Session có thể tạo hoặc duy trì nhiều dữ liệu liên quan:
+Spring Session can create or maintain several related pieces of data:
 
-- Session record chứa creation time, last accessed time, max inactive interval và các attribute.
-- `SPRING_SECURITY_CONTEXT` cùng principal/authority được lưu trong session.
-- Principal index phục vụ tìm session theo tên người dùng.
-- Expiration key hoặc expiration mapping dùng để kích hoạt cleanup.
-- Session attribute rows trong JDBC.
-- Event/listener state và các tài nguyên gắn với session, ví dụ WebSocket connection registry.
-- Dữ liệu thử nghiệm do integration test tạo ra.
+- Session records containing creation time, last accessed time, max inactive interval, and attributes.
+- `SPRING_SECURITY_CONTEXT` along with principals/authorities stored in the session.
+- Principal indexes supporting session lookups by username.
+- Expiration keys or expiration mappings used to trigger cleanup.
+- Session attribute rows in JDBC.
+- Event/listener state and session-bound resources, such as a WebSocket connection registry.
+- Test data generated by integration tests.
 
-Khi xóa một session, cần xử lý cả dữ liệu chính và metadata phụ thuộc. Nếu chỉ xóa session hash/row mà bỏ index, truy vấn theo principal có thể trả về ID không còn tồn tại. Nếu chỉ xóa index, session record có thể vẫn tồn tại và tiếp tục được resolve bằng session ID.
+When deleting a session, clean up both primary data and dependent metadata. Deleting only the session hash/row while leaving indexes causes principal queries to return non-existent IDs. Deleting only indexes leaves session records resolvable by session ID.
 
-## 3. RedisSessionRepository và RedisIndexedSessionRepository
+## 3. `RedisSessionRepository` and `RedisIndexedSessionRepository`
 
-Spring Session Data Redis có các repository với khả năng khác nhau:
+Spring Session Data Redis provides repositories with differing capabilities:
 
-| Repository | Khả năng |
+| Repository | Capability |
 |---|---|
-| `RedisSessionRepository` | Lưu và tìm session theo ID |
-| `RedisIndexedSessionRepository` | Bổ sung index để tìm session theo principal hoặc thuộc tính được hỗ trợ, cùng event cho delete/expiration |
+| `RedisSessionRepository` | Stores and retrieves sessions by ID |
+| `RedisIndexedSessionRepository` | Adds indexes for finding sessions by principal or supported attributes, plus delete/expiration events |
 
-Nếu ứng dụng cần `FindByIndexNameSessionRepository`, quản lý nhiều phiên theo principal hoặc nhận sự kiện vòng đời, cần dùng implementation indexed phù hợp. Trong cấu hình annotation, chọn indexed configuration theo phiên bản Spring Session đang dùng; một số phiên bản dùng `@EnableRedisIndexedHttpSession`, các cấu hình cũ hơn có thể dùng `@EnableRedisHttpSession(enableIndexingAndEvents = true)`.
+If an application needs `FindByIndexNameSessionRepository`, multi-session management per principal, or lifecycle events, use the appropriate indexed implementation. In annotation-based configuration, choose the indexed configuration matching your Spring Session version; some versions use `@EnableRedisIndexedHttpSession`, while older setups may use `@EnableRedisHttpSession(enableIndexingAndEvents = true)`.
 
-Không bật indexed repository chỉ vì muốn “cleanup nhanh hơn”. Index bổ sung thêm dữ liệu cần được ghi, cập nhật và dọn. Chọn implementation theo nhu cầu truy vấn và event thực tế.
+Do not enable an indexed repository merely to achieve "faster cleanup". Indexes add extra data that must be written, updated, and cleaned up. Choose the implementation based on actual query and event requirements.
 
-## 4. Redis expiration không đồng nghĩa key bị xóa đúng mili giây
+## 4. Redis Expiration Does Not Mean Deletion on the Exact Millisecond
 
-Redis lưu TTL cho key, nhưng thời điểm key hết hạn được phát hiện và event được phát có thể trễ. Redis có thể kiểm tra key hết hạn khi truy cập và qua tác vụ nền; key không được truy cập có thể không phát expired event chính xác tại thời điểm TTL đạt 0.
+Redis attaches TTLs to keys, yet the moment expiration is detected and events fire can lag. Redis checks expired keys lazily on access and periodically in the background; unaccessed keys may not emit expired events at the exact instant TTL hits 0.
 
-Spring Session phải phối hợp việc hết hạn với yêu cầu phát `SessionExpiredEvent` hoặc `SessionDestroyedEvent` để dọn index và tài nguyên liên quan. Vì vậy, chỉ đặt TTL trên session hash không đủ cho toàn bộ lifecycle.
+Spring Session must coordinate expiration with publishing `SessionExpiredEvent` or `SessionDestroyedEvent` to clean up indexes and associated resources. Hence, setting a TTL on the session hash alone is insufficient for the entire lifecycle.
 
-Với Redis indexed repository, Spring Session sử dụng expiration key riêng và theo dõi thời điểm hết hạn để cleanup task có thể truy cập các key đến hạn. Việc truy cập expiration key giúp Redis tự xác định TTL đã thực sự hết hay chưa và phát event tương ứng.
+With the Redis indexed repository, Spring Session maintains separate expiration keys and tracks expiration timestamps so a cleanup task can touch keys coming due. Touching an expiration key triggers Redis to evaluate its TTL and emit the corresponding event.
 
-## 5. Vì sao session key có thể tồn tại lâu hơn idle timeout?
+## 5. Why Can a Session Key Outlive the Idle Timeout?
 
-Trong cơ chế Redis của Spring Session, session data key có thể được đặt TTL muộn hơn thời điểm session hết hạn logic. Tài liệu Spring Session mô tả việc giữ session data thêm khoảng năm phút để dữ liệu vẫn có thể được đọc khi xử lý expiration event.
+In Spring Session's Redis mechanism, the session data key can receive a TTL longer than the logical session expiration time. Spring Session documentation describes retaining session data for roughly five extra minutes so data remains readable while handling expiration events.
 
-Một expiration key riêng được đặt TTL theo thời điểm hết hạn thực tế. Khi key này hết hạn hoặc bị xóa, keyspace notification giúp repository tra cứu session và phát sự kiện destruction. Session data được giữ lại trong khoảng grace để listener có thể nhận đầy đủ thông tin session trước khi cleanup.
+A separate expiration key receives the TTL matching the actual expiration timestamp. When this key expires or is deleted, keyspace notifications let the repository look up the session and publish destruction events. Session data stays around during the grace period so listeners can inspect full session details prior to cleanup.
 
-Do đó:
-- `TTL` của session data key không nhất thiết bằng idle timeout chính xác.
-- `findById` vẫn phải loại session hết hạn logic.
-- Không xóa session key ngay khi nhìn thấy expiration mapping cũ.
-- Không coi key còn tồn tại là bằng chứng session còn hợp lệ.
+Consequently:
+- The session data key's `TTL` does not necessarily match the exact idle timeout.
+- `findById` must still filter out logically expired sessions.
+- Never delete session keys immediately upon spotting an older expiration mapping.
+- Never treat an existing key as proof a session remains valid.
 
-Chi tiết khoảng grace và key layout phụ thuộc implementation/version; hãy dựa vào tài liệu của phiên bản đang triển khai, không viết script vận hành phụ thuộc cứng vào số phút hoặc tên key nội bộ.
+Exact grace periods and key layouts depend on implementation/version; rely on documentation for your deployed version rather than writing operational scripts hardcoded to minute counts or internal key names.
 
-## 6. Keyspace notifications và SessionDestroyedEvent
+## 6. Keyspace Notifications and `SessionDestroyedEvent`
 
-`RedisIndexedSessionRepository` sử dụng Redis keyspace notifications để nhận biết key bị xóa hoặc hết hạn và phát sự kiện Spring Session. Các sự kiện như `SessionDeletedEvent` và `SessionExpiredEvent` là các dạng `SessionDestroyedEvent`.
+`RedisIndexedSessionRepository` uses Redis keyspace notifications to detect deleted or expired keys and publish Spring Session events. Events such as `SessionDeletedEvent` and `SessionExpiredEvent` are subclasses of `SessionDestroyedEvent`.
 
-Sự kiện này có thể được dùng để:
-- Xóa principal index và metadata liên quan.
-- Đóng WebSocket connection gắn với session.
-- Giải phóng tài nguyên ứng dụng theo lifecycle.
-- Ghi nhận metric hoặc audit event phù hợp.
+These events can be used to:
+- Delete principal indexes and related metadata.
+- Close WebSocket connections bound to the session.
+- Release lifecycle-bound application resources.
+- Emit appropriate metrics or audit events.
 
-Với Redis, cấu hình notification thường cần hỗ trợ generic command events và expired events, ví dụ:
+With Redis, notification config typically needs generic command events and expired events, for example:
 
 ```text
 notify-keyspace-events Egx
 ```
 
-Trong môi trường Redis được quản lý hoặc bảo mật, ứng dụng có thể không được phép chạy `CONFIG SET`. Khi đó, hạ tầng cần cấu hình keyspace notification bên ngoài và ứng dụng có thể khai báo `ConfigureRedisAction.NO_OP` để Spring Session không cố thay đổi cấu hình Redis. Không cấp quyền CONFIG rộng cho ứng dụng chỉ để tự bật notification nếu quy trình vận hành yêu cầu cấu hình tập trung.
+In managed or hardened Redis environments, the application may lack permission to run `CONFIG SET`. In that case, infrastructure provisions keyspace notifications externally and the app can declare `ConfigureRedisAction.NO_OP` so Spring Session skips attempting to alter Redis configuration. Do not grant broad `CONFIG` privileges to the application merely to self-enable notifications if operational policy mandates centralized configuration.
 
-Keyspace notification là cơ chế event, không phải hàng đợi bền vững có thể replay tùy ý. Nếu listener ngừng hoạt động hoặc event bị mất, metadata có thể cần reconciliation.
+Keyspace notifications are an event mechanism, not a durable queue replayable at will. If a listener stops or events are dropped, metadata may require reconciliation.
 
-## 7. Cleanup task cho Redis expiration mapping
+## 7. Cleanup Task for Redis Expiration Mappings
 
-Spring Session theo dõi các session theo thời điểm hết hạn, thường gom theo mốc phút, để cleanup task truy cập những expiration key có khả năng đã đến hạn. Khi truy cập một key có TTL hết, Redis thực hiện expiration và phát event nếu notification được bật.
+Spring Session tracks sessions by expiration timestamp, typically grouped into minute buckets, so a cleanup task touches expiration keys due to expire. Accessing a key whose TTL has elapsed triggers Redis expiration and emits events if notifications are enabled.
 
-Một điểm quan trọng: cleanup task không nên xóa mù session key chỉ vì expiration mapping cho rằng session đã hết hạn. Session có thể vừa được gia hạn và mapping cũ chưa được đồng bộ. Truy cập expiration key để Redis tự kiểm tra TTL giúp tránh xóa nhầm session còn hiệu lực.
+An important subtlety: the cleanup task must not blindly delete a session key merely because an expiration mapping thought the session had expired. The session may have just been renewed before the old mapping caught up. Touching the expiration key lets Redis verify the TTL itself and avoids prematurely deleting live sessions.
 
-Spring Session có thể cung cấp `RedisSessionExpirationStore` để quản lý tracking và cleanup. Nếu tùy chỉnh expiration store hoặc lịch cleanup, phải giữ semantics an toàn với việc session được gia hạn đồng thời.
+Spring Session can provide `RedisSessionExpirationStore` to manage tracking and cleanup. When customizing expiration stores or cleanup schedules, preserve semantics safe against concurrent session renewals.
 
-Không tự viết cron `DEL` tất cả key có tên chứa `expires` hoặc xóa session dựa trên timestamp cũ. Cách đó có thể xóa nhầm phiên vừa được cập nhật.
+Never write a custom cron running `DEL` on all keys matching `expires` or deleting sessions based on stale timestamps. Doing so risks wiping freshly renewed sessions.
 
-## 8. Tùy chỉnh lịch cleanup Redis
+## 8. Customizing the Redis Cleanup Schedule
 
-Nếu mặc định không phù hợp với tải hoặc yêu cầu vận hành, có thể tùy chỉnh cleanup theo extension point của phiên bản đang dùng. `RedisIndexedSessionRepository` cung cấp API cấu hình cleanup cron trong các phiên bản hiện hành; API cụ thể và cách cấu hình qua Spring Boot có thể thay đổi theo release.
+If defaults do not suit your load or operational needs, customize cleanup through the extension points of your version. `RedisIndexedSessionRepository` exposes cleanup cron configuration APIs in current versions; exact APIs and Spring Boot properties vary across releases.
 
-Ví dụ cấu hình repository trực tiếp:
+Example configuring the repository directly:
 
 ```java
 @Bean
@@ -113,55 +113,55 @@ SessionRepositoryCustomizer<RedisIndexedSessionRepository> redisSessionCustomize
 }
 ```
 
-Ví dụ trên minh họa ý tưởng cấu hình lịch chạy mỗi phút; kiểm tra constructor, customizer và kiểu repository của phiên bản dự án. Nếu Boot auto-configuration đã tạo repository, dùng customizer được hỗ trợ thay vì tạo thêm một repository thứ hai.
+This example illustrates configuring an every-minute schedule; check constructors, customizers, and repository types for your project version. When Boot auto-configuration already creates the repository, use supported customizers rather than registering a second repository bean.
 
-Không tăng tần suất quá cao khi chưa đo tải. Cleanup quá dày có thể tạo nhiều lệnh Redis và event; cleanup quá thưa làm index/metadata tồn tại lâu hơn. Chọn lịch dựa trên session volume, expiration rate, event latency và khả năng của Redis.
+Do not crank cleanup frequency excessively without measuring load. Overly frequent cleanup generates excessive Redis commands and events; overly sparse cleanup leaves indexes/metadata lingering longer. Pick schedules based on session volume, expiration rate, event latency, and Redis capacity.
 
-## 9. Principal index trong Redis Indexed Repository
+## 9. Principal Index in the Redis Indexed Repository
 
-`RedisIndexedSessionRepository` duy trì index để tìm các session theo principal. `PrincipalNameIndexResolver` có thể đọc tên principal từ `SecurityContext` được lưu trong session. Repository lưu quan hệ giữa principal index và session ID, cùng metadata để biết index nào thuộc về session.
+`RedisIndexedSessionRepository` maintains indexes to locate sessions by principal. `PrincipalNameIndexResolver` can extract principal names from `SecurityContext` stored in the session. The repository tracks both the mapping from principal index to session IDs and per-session metadata listing which indexes belong to a session.
 
-Về khái niệm, có hai hướng:
-- Index theo principal chứa tập session ID của principal đó.
-- Metadata theo session ghi nhận các index liên quan để có thể gỡ chúng khi session bị xóa hoặc thay đổi.
+Conceptually, there are two sides:
+- The principal index holds the set of session IDs for that principal.
+- Per-session metadata records linked indexes so they can be removed when the session is deleted or updated.
 
-Điều này hỗ trợ `findByPrincipalName` và `FindByIndexNameSessionRepository`. Khi session logout hoặc hết hạn, các index liên quan cần được gỡ. Nếu event listener không nhận được delete/expire event, index có thể còn entry cũ.
+This powers `findByPrincipalName` and `FindByIndexNameSessionRepository`. When a session logs out or expires, linked indexes must be removed. If event listeners miss delete/expire events, indexes can retain stale entries.
 
-Không dùng principal index như nguồn sự thật duy nhất về session đang hoạt động. Kết quả tra cứu cần được đối chiếu với session record và trạng thái hết hạn; index có thể tạm thời có entry mồ côi trong tình huống event/cluster lỗi.
+Never treat the principal index as the sole source of truth for active sessions. Lookup results should be cross-checked against session records and expiration state; indexes can temporarily contain orphaned entries during event/cluster faults.
 
-## 10. Xử lý stale principal index và orphan entry
+## 10. Handling Stale Principal Indexes and Orphan Entries
 
-Một stale index entry là session ID còn trong index nhưng session record không còn hoặc không còn hợp lệ. Một orphan session record là session còn tồn tại nhưng index cần thiết đã mất. Hai trường hợp có cách xử lý khác nhau.
+A stale index entry is a session ID lingering in an index after the session record is gone or invalid. An orphan session record is an existing session whose required index was lost. Each case requires different handling.
 
-Quy trình reconciliation an toàn:
-1. Chọn một namespace hoặc tenant cụ thể.
-2. Lấy candidate session ID từ index bằng API repository phù hợp.
-3. Gọi `findById` để xác minh session còn tồn tại và hợp lệ.
-4. Ghi nhận candidate không còn session.
-5. Ưu tiên API repository hoặc cleanup mechanism được hỗ trợ để gỡ metadata.
-6. Nếu cần sửa cấu trúc nội bộ, thực hiện bằng công cụ/version-aware migration có dry-run và backup.
-7. Giới hạn batch, tốc độ và thời gian chạy.
-8. Đối chiếu số lượng trước/sau và kiểm tra không ảnh hưởng principal khác.
+Safe reconciliation workflow:
+1. Pick a specific namespace or tenant.
+2. Fetch candidate session IDs from the index via the appropriate repository API.
+3. Call `findById` to verify whether the session still exists and is valid.
+4. Record candidates with no valid session.
+5. Prefer repository APIs or supported cleanup mechanisms to remove metadata.
+6. If internal structures must be repaired, use a version-aware tool/migration with dry-run and backups.
+7. Cap batch sizes, rate, and runtime duration.
+8. Compare before/after counts and verify other principals are untouched.
 
-Không xóa toàn bộ index set chỉ vì một số member không tìm thấy session. Có thể có session hợp lệ được ghi đồng thời trong lúc reconciliation. Dùng API public và kiểm tra lại trạng thái ngay trước thao tác sửa.
+Do not wipe an entire index set simply because some members fail session lookup. Valid sessions may be written concurrently during reconciliation. Use public APIs and re-verify state immediately prior to mutation.
 
-## 11. Redis Cluster và sự kiện phân tán
+## 11. Redis Cluster and Distributed Events
 
-Với Redis Cluster, cần đặc biệt kiểm tra cách repository subscribe keyspace events. Tài liệu Spring Session cảnh báo một số cấu hình `RedisIndexedSessionRepository` chỉ subscribe event từ một node Redis được chọn; event xảy ra ở node khác có thể khiến một số session index không được cleanup.
+With Redis Cluster, verify carefully how the repository subscribes to keyspace events. Spring Session documentation warns that some `RedisIndexedSessionRepository` setups subscribe to events from only one selected Redis node; events occurring on other nodes may leave some session indexes uncleaned.
 
-Hệ quả có thể là:
-- Principal index chứa session ID cũ.
-- SessionDeletedEvent/SessionExpiredEvent không được xử lý trên node ứng dụng mong đợi.
-- WebSocket hoặc tài nguyên liên quan chưa được đóng kịp thời.
-- Số lượng metadata tăng dù session hợp lệ không tăng.
+Consequences can include:
+- Principal indexes retaining stale session IDs.
+- `SessionDeletedEvent`/`SessionExpiredEvent` not firing on expected application nodes.
+- WebSockets or linked resources not closing promptly.
+- Metadata growing even while valid session counts stay flat.
 
-Không suy ra rằng dùng Redis Cluster là mọi keyspace event tự động được broadcast đầy đủ đến tất cả subscriber. Kiểm tra topology, subscription behavior của Spring Data Redis và phiên bản Spring Session. Với yêu cầu index cleanup nghiêm ngặt, cần monitoring và reconciliation có phạm vi thay vì phụ thuộc duy nhất vào event.
+Never assume using Redis Cluster automatically broadcasts all keyspace events to every subscriber. Inspect topology, Spring Data Redis subscription behavior, and Spring Session version. For strict index cleanup requirements, pair monitoring with scoped reconciliation rather than relying solely on events.
 
-## 12. JDBC cleanup job cho session hết hạn
+## 12. JDBC Cleanup Job for Expired Sessions
 
-Spring Session JDBC lưu session và attributes trong các bảng session. `JdbcIndexedSessionRepository` có cleanup job định kỳ xóa session đã hết hạn cùng các session attributes liên quan. Tài liệu hiện hành mô tả lịch mặc định chạy mỗi phút.
+Spring Session JDBC stores sessions and attributes in session tables. `JdbcIndexedSessionRepository` runs a periodic cleanup job deleting expired sessions along with associated session attributes. Current documentation describes a default schedule running every minute.
 
-Có thể tùy chỉnh lịch bằng `cleanupCron` trên `@EnableJdbcHttpSession` hoặc property Spring Boot tương ứng, ví dụ:
+You can customize the schedule via `cleanupCron` on `@EnableJdbcHttpSession` or the matching Spring Boot property, for example:
 
 ```yaml
 spring:
@@ -170,27 +170,27 @@ spring:
       cleanup-cron: "0 0 * * * *"
 ```
 
-Ví dụ trên đổi cleanup sang chạy đầu mỗi giờ; đây chỉ là ví dụ cấu hình, không phải khuyến nghị chung. Lịch quá thưa có thể khiến dữ liệu hết hạn tồn tại lâu hơn, trong khi lịch quá dày làm tăng tải database.
+This example changes cleanup to run at the top of every hour; it is a configuration illustration, not a universal recommendation. Infrequent schedules let expired data linger longer, while overly frequent schedules increase database load.
 
-Nếu cần tắt job mặc định, phải có cơ chế cleanup thay thế được giám sát và có trách nhiệm rõ ràng. Không tắt cleanup chỉ để giảm một truy vấn định kỳ rồi quên lập lịch dọn session/attributes.
+If disabling the default job, ensure a monitored replacement cleanup mechanism with clear ownership exists. Never disable cleanup just to save one periodic query and forget to schedule session/attribute purging.
 
-## 13. SQL index và principal lookup trong JDBC
+## 13. SQL Indexes and Principal Lookups in JDBC
 
-Trong JDBC, cần phân biệt hai nghĩa của “index”:
-- Index logic của repository để tìm session theo principal, thường dựa vào cột principal trong bảng session.
-- SQL index do database quản lý để tăng tốc truy vấn theo expiry time, principal hoặc quan hệ session/attribute.
+In JDBC, distinguish two meanings of "index":
+- The repository's logical index for looking up sessions by principal, typically backed by the principal column on the session table.
+- Database-managed SQL indexes accelerating queries by expiry time, principal, or session/attribute relationships.
 
-Khi xóa session row và attribute rows bằng câu lệnh SQL đúng, database tự cập nhật các B-tree index liên quan trong transaction. Không có thao tác “xóa entry trong index” thủ công như cách dọn Redis set.
+When deleting session rows and attribute rows with proper SQL statements, the database updates related B-tree indexes atomically inside the transaction. There is no manual "delete index entry" step like cleaning Redis sets.
 
-Schema Spring Session JDBC có các index phục vụ lookup và cleanup. Nếu custom schema/table/query, cần giữ các index phù hợp với query thực tế. Thiếu index trên expiry hoặc principal có thể làm cleanup và tìm session chậm khi bảng lớn.
+The Spring Session JDBC schema includes indexes supporting lookups and cleanup. When customizing schemas/tables/queries, preserve indexes matching actual queries. Missing indexes on expiry or principal columns slow down cleanup and session lookups as tables grow.
 
-Sau khi xóa lượng dữ liệu lớn, database engine có thể cần thống kê hoặc bảo trì vật lý như `VACUUM` ở PostgreSQL hoặc cơ chế tương ứng ở DBMS khác. Đây là công việc quản trị database, không phải lệnh xóa session của Spring Session. Không chạy VACUUM/OPTIMIZE tùy tiện trong request path.
+After deleting large volumes of data, database engines may need statistics updates or physical maintenance such as `VACUUM` in PostgreSQL or DBMS equivalents. That is a database administration task, not a Spring Session delete command. Never run `VACUUM`/`OPTIMIZE` arbitrarily on the request path.
 
-## 14. Tùy chỉnh JDBC cleanup query
+## 14. Customizing the JDBC Cleanup Query
 
-Spring Session JDBC cho phép tùy chỉnh câu lệnh xóa session hết hạn qua `JdbcIndexedSessionRepository` và `SessionRepositoryCustomizer` trong các phiên bản hỗ trợ.
+Spring Session JDBC allows customizing the expired-session deletion query via `JdbcIndexedSessionRepository` and `SessionRepositoryCustomizer` in supported versions.
 
-Ví dụ khung:
+Skeleton example:
 
 ```java
 @Bean
@@ -202,33 +202,33 @@ SessionRepositoryCustomizer<JdbcIndexedSessionRepository> jdbcSessionCustomizer(
 }
 ```
 
-Đây là ví dụ đơn giản; query thực tế phải tuân theo schema, placeholder và dialect mà repository mong đợi. Nếu thêm điều kiện tenant hoặc partition, cần bảo đảm session hết hạn ở mọi partition được dọn và attributes liên quan không bị bỏ sót.
+This is a minimal example; real queries must match the schema, placeholders, and dialect expected by the repository. If adding tenant or partition filters, ensure expired sessions across all partitions get purged without leaving attributes behind.
 
-Không sửa query mặc định nếu chưa đo được vấn đề. Câu lệnh custom có thể làm mất khả năng dùng index hoặc xóa thiếu attribute rows. Hãy chạy explain plan trên database test và kiểm tra số row bị xóa cùng referential integrity.
+Do not modify the default query without measuring an actual issue. Custom queries can break index usage or miss deleting attribute rows. Inspect explain plans on a test database and verify deleted row counts plus referential integrity.
 
-## 15. Không xóa session bằng SQL hoặc Redis command tùy tiện
+## 15. Do Not Delete Sessions with Arbitrary SQL or Redis Commands
 
-Khi cần kết thúc session chủ động, ưu tiên API `SessionRepository.deleteById` hoặc cơ chế logout/invalidating session tương ứng. Repository có thể xử lý index, event và metadata liên quan.
+When ending a session proactively, prefer `SessionRepository.deleteById` or the corresponding logout/invalidation mechanism. The repository handles indexes, events, and related metadata.
 
-Ví dụ:
+For example:
 
 ```java
 sessionRepository.deleteById(sessionId);
 ```
 
-Không nên:
-- `DEL` một session hash Redis mà không xử lý expiration/index keys.
-- `FLUSHDB` hoặc `FLUSHALL` trên Redis dùng chung.
-- `DELETE FROM SPRING_SESSION` mà không xử lý attribute rows và phạm vi môi trường.
-- Xóa Redis set principal index theo phỏng đoán.
-- Xóa session theo pattern rộng mà không kiểm tra namespace.
-- Chạy `KEYS *` trên Redis production để tìm dữ liệu cần dọn.
+Avoid:
+- Running `DEL` on a Redis session hash without handling expiration/index keys.
+- Running `FLUSHDB` or `FLUSHALL` on shared Redis instances.
+- Running `DELETE FROM SPRING_SESSION` without handling attribute rows and environment scope.
+- Guessing and deleting Redis principal index sets.
+- Deleting sessions by broad patterns without verifying namespaces.
+- Running `KEYS *` on production Redis to hunt for data to purge.
 
-Các lệnh trực tiếp có thể bỏ qua event, để lại metadata hoặc xóa nhầm dữ liệu ứng dụng khác. Nếu cần migration/corruption repair ở tầng lưu trữ, phải có script riêng, review, dry-run, backup, giới hạn phạm vi và kế hoạch rollback.
+Direct commands can bypass events, orphan metadata, or wipe data belonging to other apps. If storage-level migration/corruption repair is needed, require reviewed scripts, dry-runs, backups, scope bounds, and a rollback plan.
 
-## 16. Dữ liệu thử nghiệm phải có namespace riêng
+## 16. Test Data Must Use Dedicated Namespaces
 
-Test data nên được cô lập trước khi cần cleanup. Với Redis, dùng namespace riêng theo test suite hoặc test run, ví dụ:
+Test data should be isolated before needing cleanup. With Redis, use a dedicated namespace per test suite or test run, for example:
 
 ```yaml
 spring:
@@ -237,13 +237,13 @@ spring:
       namespace: it:build-4821:spring-session
 ```
 
-Với JDBC, dùng database/schema riêng cho test hoặc table prefix riêng nếu cấu hình hỗ trợ. Testcontainers tạo datastore tạm thời là lựa chọn tốt vì container và dữ liệu có thể bị hủy sau test run.
+With JDBC, use a dedicated test database/schema or dedicated table prefix if supported. Testcontainers provisioning ephemeral datastores is a strong option because containers and data can be destroyed after the test run.
 
-Không dùng namespace production trong integration test. Không dùng chung namespace giữa nhiều pipeline CI nếu chúng có thể xóa dữ liệu của nhau. Tên namespace nên chứa build/run identifier do test harness tạo, không chứa credential hoặc thông tin cá nhân.
+Never use production namespaces in integration tests. Never share a namespace across concurrent CI pipelines if they can delete each other's data. Namespace names should include a test-harness-generated build/run identifier without credentials or personal data.
 
-## 17. Cleanup test data bằng ID đã tạo
+## 17. Cleaning Up Test Data by Created IDs
 
-Cách an toàn nhất là test lưu session ID ngay khi tạo và dọn đúng các ID đó:
+The safest approach is recording session IDs at creation time and deleting exactly those IDs:
 
 ```java
 List<String> createdSessionIds = new CopyOnWriteArrayList<>();
@@ -255,206 +255,205 @@ void cleanupSessions() {
 }
 ```
 
-Ví dụ minh họa cho test repository đồng bộ. Với reactive repository, cleanup cần nối các `Mono<Void>` vào chain và verify hoàn tất; không gọi `subscribe()` fire-and-forget trong `@AfterEach` rồi kết thúc test trước khi cleanup chạy.
+This example illustrates synchronous repository tests. For reactive repositories, cleanup must chain the `Mono<Void>` completions and verify execution; never call fire-and-forget `subscribe()` in `@AfterEach` and finish the test before cleanup runs.
 
-Nếu test thất bại trước khi ghi ID vào danh sách, có thể còn fixture. Vì vậy, kết hợp cleanup tường minh với namespace riêng và TTL an toàn cho dữ liệu test. TTL là lớp bảo vệ cuối, không thay cleanup chính.
+If a test fails before recording an ID in the list, fixtures may remain. Therefore, combine explicit cleanup with isolated namespaces and safe TTLs for test data. TTL is a safety net, not a substitute for primary cleanup.
 
-## 18. Không dùng FLUSHDB hoặc DELETE toàn bảng trong test dùng chung
+## 18. Never Use FLUSHDB or Full-Table DELETE in Shared Tests
 
-Một test có thể pass riêng nhưng phá hỏng test khác nếu cleanup toàn kho:
-- `FLUSHDB` xóa mọi key trong Redis database đang chọn.
-- `FLUSHALL` xóa dữ liệu trên mọi database của Redis instance.
-- `DELETE FROM SPRING_SESSION` có thể xóa session của mọi ứng dụng dùng cùng bảng.
-- Xóa toàn bộ principal index có thể làm mất khả năng tra cứu session còn hoạt động.
+One test can pass individually yet break other tests if it wipes the entire store:
+- `FLUSHDB` erases every key in the selected Redis database.
+- `FLUSHALL` erases data across all databases on the Redis instance.
+- `DELETE FROM SPRING_SESSION` can wipe sessions belonging to every app sharing the table.
+- Deleting entire principal indexes breaks lookups for active sessions.
 
-Chỉ dùng lệnh hủy toàn bộ dữ liệu khi datastore là container/instance chuyên biệt dành riêng cho đúng test và vòng đời container bảo đảm không có ứng dụng khác dùng chung. Với Redis/JDBC phát triển dùng chung hoặc môi trường tích hợp, luôn giới hạn theo namespace, schema, test run hoặc session ID.
+Use store-wiping commands only when the datastore is an ephemeral container/instance dedicated exclusively to that test and container lifecycle guarantees no sharing. On shared dev Redis/JDBC or integration environments, always scope by namespace, schema, test run, or session ID.
 
-Không coi tên database Redis khác nhau là ranh giới bảo mật nếu credential có quyền truy cập database khác hoặc cấu hình Redis Cluster không hỗ trợ database index như standalone.
+Do not treat different Redis logical database numbers as a security boundary when credentials grant access across databases or when Redis Cluster does not support multiple database indexes like standalone Redis.
 
-## 19. SCAN và cleanup theo prefix
+## 19. SCAN and Prefix-Based Cleanup
 
-Khi phải kiểm kê key Redis trong một namespace test, dùng `SCAN` theo prefix thay vì `KEYS *`:
+When inventorying Redis keys inside a test namespace, use `SCAN` with a prefix instead of `KEYS *`:
 
 ```text
 SCAN 0 MATCH it:build-4821:spring-session:* COUNT 500
 ```
 
-`SCAN` trả kết quả theo từng trang và có thể trả trùng key giữa các lần gọi; script cần tiếp tục cho đến cursor `0` và xử lý idempotent. `COUNT` là gợi ý số lượng, không phải giới hạn tuyệt đối.
+`SCAN` returns paginated results and can return duplicate keys across iterations; scripts must iterate until cursor `0` and handle deletions idempotently. `COUNT` is a hint, not a strict limit.
 
-Tuy nhiên, prefix scan chỉ nên dùng để kiểm kê hoặc dọn namespace test do chính test sở hữu. Với key nội bộ của Spring Session, ưu tiên `SessionRepository` để xóa session và metadata đúng cách. Nếu script cần xóa key nội bộ, phải hiểu đầy đủ cấu trúc của phiên bản repository, hỗ trợ Redis Cluster bằng cách scan từng primary và có dry-run.
+Even so, prefix scans should only inventory or clean up test namespaces owned by that test. For Spring Session internal keys, prefer `SessionRepository` to delete sessions and metadata cleanly. If a script must delete internal keys, understand the exact repository version's layout, support Redis Cluster by scanning each primary, and include a dry-run mode.
 
-Không dùng pattern prefix chung như `spring:session:*` trên Redis dùng chung giữa nhiều ứng dụng.
+Never use generic prefix patterns like `spring:session:*` on Redis shared across multiple applications.
 
-## 20. Dọn JDBC test data theo session ID hoặc schema riêng
+## 20. Cleaning Up JDBC Test Data by Session ID or Dedicated Schema
 
-Với JDBC, lựa chọn an toàn:
-- Dùng database container riêng cho test suite.
-- Hoặc tạo schema riêng theo test run.
-- Hoặc dùng table prefix riêng được repository hỗ trợ.
-- Ghi nhận session ID do test tạo.
-- Xóa qua `SessionRepository.deleteById` khi test hoàn tất.
-- Nếu cần SQL cleanup, ràng buộc chính xác theo session ID hoặc test schema đã cô lập.
+With JDBC, safe options include:
+- Using a dedicated database container per test suite.
+- Or creating a dedicated schema per test run.
+- Or using a dedicated table prefix supported by the repository.
+- Recording session IDs created by the test.
+- Deleting via `SessionRepository.deleteById` when the test finishes.
+- If SQL cleanup is required, filtering strictly by session ID or isolated test schema.
 
-Không thêm một cột test marker vào schema production chỉ để tiện cleanup nếu không có thiết kế migration và query rõ ràng. Không dùng principal test chung làm tiêu chí xóa nếu các test khác hoặc môi trường dùng cùng principal đó.
+Do not add a test-marker column to production schemas merely for cleanup convenience without an explicit migration and query design. Do not use a shared test principal as the deletion criterion if other tests or environments share that principal.
 
-Nếu dùng transaction rollback để dọn, xác nhận Spring Session JDBC repository tham gia đúng transaction manager và transaction boundary. Không giả định mọi session write tự động rollback cùng transaction nghiệp vụ của test.
+If relying on transaction rollback for cleanup, confirm that Spring Session's JDBC repository participates in the right transaction manager and transaction boundaries. Never assume every session write automatically rolls back with the test's business transaction.
 
-## 21. Dọn test data khi test chạy song song
+## 21. Cleaning Up Test Data in Parallel Runs
 
-Test parallel cần isolation rõ ràng:
-1. Mỗi test run có namespace hoặc schema riêng.
-2. Mỗi test tạo ID session riêng.
-3. Cleanup chỉ xóa ID hoặc namespace do test sở hữu.
-4. Không chia sẻ cookie jar giữa test.
-5. Không dùng cùng principal fixture nếu test có thể xóa session của test khác.
-6. Không chạy cleanup toàn DB trong `@AfterAll` trên datastore dùng chung.
-7. Có TTL dự phòng cho fixture bị bỏ lại khi JVM bị kill.
-8. Ghi nhận số fixture còn lại sau suite để phát hiện rò rỉ.
+Parallel tests require explicit isolation:
+1. Each test run gets its own namespace or schema.
+2. Each test creates its own session IDs.
+3. Cleanup deletes only IDs or namespaces owned by that test.
+4. Never share cookie jars across tests.
+5. Never share principal fixtures if a test can delete another test's sessions.
+6. Never run store-wide cleanup in `@AfterAll` on shared datastores.
+7. Set fallback TTLs for fixtures left behind when a JVM is killed.
+8. Log remaining fixture counts after suites to detect leaks.
 
-Một cleanup task chạy đồng thời với test cũng có thể xóa session nếu TTL test quá ngắn. Hãy dùng TTL đủ dài cho thời lượng test và chủ động xóa khi hoàn tất.
+A cleanup task running concurrently with tests can also delete sessions if test TTLs are too short. Use TTLs comfortably longer than test execution and delete explicitly on completion.
 
-## 22. Reconciliation định kỳ cho dữ liệu mồ côi
+## 22. Periodic Reconciliation for Orphaned Data
 
-Nếu event có thể bị mất hoặc index có thể stale, vận hành có thể cần reconciliation. Quy trình nên:
-- Chọn phạm vi namespace/schema cụ thể.
-- Lấy candidate theo batch.
-- Xác minh session chính qua repository.
-- Xác định index/member nào thực sự mồ côi.
-- Dùng API hoặc cơ chế cleanup có hiểu biết về phiên bản.
-- Giới hạn tốc độ và số lượng mỗi vòng.
-- Ghi metric về candidate, deleted, skipped và error.
-- Có dry-run và log kiểm toán.
-- Không chạy cùng lúc nhiều bản reconciliation không có phối hợp nếu chúng có thể tranh chấp.
+If events can be dropped or indexes can go stale, operations may need reconciliation. The workflow should:
+- Scope to a specific namespace/schema.
+- Fetch candidates in batches.
+- Verify primary sessions via the repository.
+- Identify which indexes/members are genuinely orphaned.
+- Use version-aware APIs or cleanup mechanisms.
+- Rate-limit and cap batch sizes per cycle.
+- Emit metrics for candidates, deleted, skipped, and errors.
+- Support dry-run mode and audit logging.
+- Avoid running multiple uncoordinated reconciliation jobs that contend with each other.
 
-Reconciliation là biện pháp sửa lệch metadata, không thay thế TTL và cleanup job thường xuyên. Với volume lớn, cân nhắc Spring Batch hoặc job vận hành riêng có checkpoint, retry và backpressure thay vì một vòng lặp không giới hạn trong application startup.
+Reconciliation repairs metadata drift; it does not replace TTLs and regular cleanup jobs. At high volume, consider Spring Batch or an isolated operational job with checkpoints, retries, and backpressure rather than an unbounded loop at application startup.
 
-## 23. Nhiều application instance và cleanup job
+## 23. Multiple Application Instances and Cleanup Jobs
 
-Trong cụm nhiều instance, mỗi application context có thể đăng ký scheduler hoặc listener tùy cấu hình repository. Không giả định cleanup task tự động chỉ chạy một lần trên toàn cluster.
+In a multi-instance cluster, every application context may register schedulers or listeners depending on repository config. Never assume a cleanup task automatically runs only once across the cluster.
 
-Nếu nhiều node cùng chạy cleanup:
-- Xác minh công việc có idempotent không.
-- Đo số lệnh Redis/SQL phát sinh khi scale node.
-- Tránh chạy reconciliation nặng đồng thời trên mọi instance.
-- Dùng scheduler leader hoặc job coordinator nếu cần chỉ một worker xử lý batch.
-- Bảo đảm mọi node vẫn nhận session events cần thiết nếu listener được thiết kế theo node.
+When multiple nodes run cleanup:
+- Verify the work is idempotent.
+- Measure Redis/SQL command volume as nodes scale out.
+- Avoid running heavy reconciliation concurrently on every instance.
+- Use leader election or a job coordinator when only one worker should process batches.
+- Ensure every node still receives necessary session events if listeners are node-local.
 
-Không tắt listener ở các node chỉ để tránh xử lý event lặp nếu mỗi node cần nhận sự kiện để đóng WebSocket hoặc dọn local resource. Phân biệt event fan-out tới từng node với cleanup batch toàn cục.
+Do not disable listeners on nodes just to avoid duplicate event work if every node needs events to close WebSockets or clean local resources. Distinguish per-node event fan-out from cluster-wide cleanup batches.
 
-## 24. Dữ liệu hết hạn, event và audit không phải một thứ
+## 24. Expired Data, Events, and Auditing Are Not the Same Thing
 
-`SessionExpiredEvent` hoặc `SessionDeletedEvent` phục vụ lifecycle và cleanup. Không nên dùng chúng như audit log bền vững:
-- Event có thể đến trễ.
-- Listener có thể tạm dừng hoặc lỗi.
-- Pub/sub event có thể không replay sau khi subscriber offline.
-- Cleanup job có thể xóa vật lý sau khi event đã được xử lý hoặc ngược lại.
+`SessionExpiredEvent` and `SessionDeletedEvent` serve lifecycle management and cleanup. Do not use them as a durable audit log:
+- Events can arrive late.
+- Listeners can pause or fail.
+- Pub/sub events may not replay after subscriber downtime.
+- Cleanup jobs may physically delete rows after events fire or vice versa.
 
-Nếu cần audit đăng nhập/logout hoặc bằng chứng tuân thủ, ghi sự kiện vào hệ thống audit bền vững với retention riêng. Không giữ session record hết hạn mãi chỉ để làm audit; session chứa dữ liệu xác thực và nên được xóa theo chính sách retention.
+If login/logout auditing or compliance evidence is required, write events to a durable audit system with independent retention. Never retain expired session records indefinitely just for auditing; sessions hold authentication data and should be purged per retention policy.
 
-## 25. Monitoring cho cleanup và index
+## 25. Monitoring Cleanup and Indexes
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Session active count | Số session còn hợp lệ theo repository |
-| Expired candidates | Số session đến hạn cleanup |
-| Cleanup duration | Thời gian mỗi vòng cleanup |
-| Cleanup failures | Lỗi Redis/JDBC hoặc listener |
-| Stale index candidates | Index member không còn session hợp lệ |
-| Orphan session records | Session record thiếu index cần thiết |
-| JDBC expired row count | Số session/attribute row được xóa |
-| Redis keyspace event lag | Độ trễ hoặc tình trạng mất event |
-| Test fixture residue | Dữ liệu thử nghiệm còn lại sau suite |
-| Session repository latency | Thời gian find/save/delete |
+| Session active count | Valid sessions according to the repository |
+| Expired candidates | Sessions due for cleanup |
+| Cleanup duration | Runtime per cleanup cycle |
+| Cleanup failures | Redis/JDBC or listener errors |
+| Stale index candidates | Index members lacking valid sessions |
+| Orphan session records | Session records missing required indexes |
+| JDBC expired row count | Session/attribute rows deleted |
+| Redis keyspace event lag | Delay or dropped-event status |
+| Test fixture residue | Test data left over after suites |
+| Session repository latency | Latency of `find`/`save`/`delete` |
 
-Metric label không nên chứa session ID, username, email hoặc cookie. Dùng tag có cardinality thấp như repository type, environment, namespace class và operation. Log cần che session ID; không log serialized session payload hoặc `SecurityContext` đầy đủ.
+Metric labels must not contain session IDs, usernames, emails, or cookies. Use low-cardinality tags such as repository type, environment, namespace class, and operation. Redact session IDs in logs; never log serialized session payloads or full `SecurityContext` objects.
 
-## 26. Runbook khi phát hiện dữ liệu session tăng bất thường
+## 26. Runbook When Session Data Grows Abnormally
 
-Khi số key/row tăng dù active session không tăng:
-1. Xác định Redis hay JDBC và namespace/schema bị ảnh hưởng.
-2. Kiểm tra session active count và expired candidate count riêng.
-3. Kiểm tra cleanup job có chạy và hoàn tất không.
-4. Với Redis, kiểm tra keyspace notifications, listener health, expiration store và Redis Cluster topology.
-5. Kiểm tra principal index có stale member hay không.
-6. Với JDBC, kiểm tra cleanup cron, query plan, lock/wait và số row attributes.
-7. Chạy reconciliation ở chế độ dry-run trên một phạm vi nhỏ.
-8. Ước lượng số dữ liệu sẽ bị xóa và kiểm tra session còn hoạt động.
-9. Chạy cleanup theo batch có rate limit.
-10. Đối chiếu active sessions, index và row/key count sau xử lý.
+When key/row counts climb while active sessions stay flat:
+1. Identify whether Redis or JDBC and which namespace/schema is affected.
+2. Check active session counts and expired candidate counts separately.
+3. Verify whether the cleanup job runs and finishes.
+4. For Redis, check keyspace notifications, listener health, expiration store, and Redis Cluster topology.
+5. Check principal indexes for stale members.
+6. For JDBC, check cleanup cron, query plans, locks/waits, and attribute row counts.
+7. Run reconciliation in dry-run mode over a small scope.
+8. Estimate deletion volume and verify active sessions remain untouched.
+9. Run rate-limited batched cleanup.
+10. Re-check active sessions, indexes, and row/key counts afterward.
 
-Không chạy `FLUSHDB` hoặc xóa toàn bộ bảng để xử lý nhanh. Nếu không thể xác định chính xác session nào hết hạn, hãy dừng thao tác xóa và khôi phục quan sát/backup trước.
+Never run `FLUSHDB` or wipe whole tables as a quick fix. If you cannot pinpoint which sessions are expired, halt deletion and restore observability/backups first.
 
-## 27. Kiểm thử cleanup Redis
+## 27. Testing Redis Cleanup
 
-Integration test Redis nên kiểm tra:
-- Session được tạo trong namespace test riêng.
-- Session active vẫn tìm thấy qua `findById`.
-- `deleteById` làm session không còn được trả về.
-- Principal index không còn session ID đã xóa sau khi event/cleanup xử lý.
-- Session hết hạn không được trả về dù physical cleanup có thể trễ.
-- Expiration event được nhận khi Redis keyspace notifications cấu hình đúng.
-- Cleanup task xử lý expiration mapping mà không xóa nhầm session vừa gia hạn.
-- Test không đụng đến namespace của suite khác.
+Redis integration tests should verify:
+- Sessions are created in an isolated test namespace.
+- Active sessions remain discoverable via `findById`.
+- `deleteById` ensures sessions are no longer returned.
+- Principal indexes no longer retain deleted session IDs after event/cleanup processing.
+- Expired sessions are never returned even if physical cleanup lags.
+- Expiration events arrive when Redis keyspace notifications are properly configured.
+- Cleanup tasks process expiration mappings without accidentally deleting newly renewed sessions.
+- Tests never touch namespaces belonging to other suites.
 
-Không assert rằng mọi key nội bộ biến mất ngay đúng mili giây timeout. Hãy poll với deadline hữu hạn và phân biệt “repository không còn trả session hợp lệ” với “mọi metadata vật lý đã được dọn”.
+Do not assert that every internal key vanishes on the exact timeout millisecond. Poll with a bounded deadline and distinguish "repository no longer returns a valid session" from "all physical metadata has been removed".
 
-## 28. Kiểm thử cleanup JDBC
+## 28. Testing JDBC Cleanup
 
-Integration test JDBC nên kiểm tra:
-- Session và attribute rows được ghi vào schema test.
-- Session hết hạn không được trả về bởi repository.
-- Cleanup job xóa session và attributes theo expiry time.
-- Principal lookup không trả session đã bị xóa.
-- Custom cleanup query giữ đúng điều kiện và index.
-- Transaction/lock không làm cleanup chặn request quá lâu.
-- Cleanup chỉ tác động schema/table test.
-- Test parallel không xóa session của test khác.
+JDBC integration tests should verify:
+- Session and attribute rows are written into the test schema.
+- Expired sessions are not returned by the repository.
+- The cleanup job deletes both sessions and attributes by expiry time.
+- Principal lookups do not return deleted sessions.
+- Custom cleanup queries preserve required filters and index usage.
+- Transactions/locks do not allow cleanup to block requests excessively.
+- Cleanup touches only the test schema/tables.
+- Parallel tests do not delete another test's sessions.
 
-Có thể đặt `cleanupCron` ngắn trong test profile hoặc gọi cleanup API được hỗ trợ nếu implementation cung cấp. Không dựa vào cron production chạy đúng lịch trong một test ngắn; kiểm tra trực tiếp repository và job theo cách có thể điều khiển.
+You can set a short `cleanupCron` in a test profile or invoke supported cleanup APIs if provided by the implementation. Do not rely on production cron schedules firing inside short tests; verify repository and cleanup jobs deterministically.
 
-## 29. Chính sách retention và bảo vệ dữ liệu
+## 29. Retention Policy and Data Protection
 
-Session thường chứa principal, thông tin xác thực hoặc dữ liệu cá nhân. Chính sách retention cần:
-- Idle timeout phù hợp với mức nhạy cảm.
-- Absolute session lifetime nếu sản phẩm yêu cầu.
-- Thu hồi ngay khi logout hoặc sự kiện bảo mật quan trọng.
-- Cleanup physical data và attributes theo lịch hợp lý.
-- Tách audit retention khỏi session retention.
-- Giới hạn quyền đọc Redis/JDBC và dùng TLS.
-- Không lưu thông tin nhạy cảm không cần thiết trong session.
-- Xử lý backup/restore để tránh khôi phục session đã bị thu hồi theo chính sách.
-- Có quy trình xóa dữ liệu test sau khi pipeline hoàn tất.
+Sessions typically hold principals, authentication info, or personal data. Retention policies should cover:
+- Idle timeouts matching data sensitivity.
+- Absolute session lifetimes where required by product policy.
+- Immediate revocation upon logout or critical security events.
+- Periodic cleanup of physical data and attributes on a sensible schedule.
+- Separating audit retention from session retention.
+- Restricting Redis/JDBC read access and enforcing TLS.
+- Avoiding storing unnecessary sensitive data in sessions.
+- Handling backups/restores so policy-revoked sessions do not resurrect.
+- Procedures to purge test data once CI pipelines finish.
 
-Dữ liệu session hết hạn không nên được giữ vô thời hạn để thuận tiện debug. Dùng correlation ID và audit record đã lọc thay vì giữ cookie, session ID hoặc payload nhạy cảm.
+Expired session data must not be retained indefinitely for debugging convenience. Use correlation IDs and redacted audit records instead of keeping cookies, session IDs, or sensitive payloads.
 
-## 30. Checklist trước khi vận hành
+## 30. Pre-Operations Checklist
 
-- Xác định repository Redis thường hay Redis indexed.
-- Bảo đảm keyspace notifications cần thiết được cấu hình đúng.
-- Có cleanup task cho expiration mapping và theo dõi lỗi.
-- Hiểu rằng Redis expired event có thể trễ; không dùng event làm quyết định xác thực.
-- Kiểm tra principal index cleanup và Redis Cluster event subscription.
-- Với JDBC, xác nhận cleanup cron xóa cả session và attributes.
-- Giữ SQL index phù hợp với expiry/principal queries.
-- Không custom cleanup query nếu chưa test schema và query plan.
-- Dùng repository API để delete session thay vì xóa key/row thủ công.
-- Dùng namespace/schema riêng cho test.
-- Không dùng FLUSHDB, FLUSHALL hoặc DELETE toàn bảng trên datastore dùng chung.
-- Cleanup test theo session ID do test tạo.
-- Dùng SCAN có phạm vi khi kiểm kê Redis, không dùng KEYS * production.
-- Có reconciliation dry-run, batch limit và audit.
-- Theo dõi active sessions, expired data, stale indexes và cleanup latency.
-- Tách session retention khỏi audit retention.
-- Kiểm thử event loss, cleanup lag và parallel test isolation.
+- [ ] Identify whether using plain Redis repository or indexed Redis repository.
+- [ ] Ensure required keyspace notifications are properly configured.
+- [ ] Run cleanup tasks for expiration mappings and monitor failures.
+- [ ] Understand that Redis expired events can lag; never rely on events for authentication validity decisions.
+- [ ] Verify principal index cleanup and Redis Cluster event subscriptions.
+- [ ] For JDBC, confirm cleanup cron deletes both sessions and attributes.
+- [ ] Keep SQL indexes aligned with expiry/principal queries.
+- [ ] Never customize cleanup queries without testing schemas and query plans.
+- [ ] Use repository APIs to delete sessions instead of manual key/row deletions.
+- [ ] Use isolated namespaces/schemas for tests.
+- [ ] Never run `FLUSHDB`, `FLUSHALL`, or full-table `DELETE` on shared datastores.
+- [ ] Clean up tests strictly by test-created session IDs.
+- [ ] Use scoped `SCAN` when inventorying Redis, never `KEYS *` in production.
+- [ ] Support dry-run, batch limits, and audit logs for reconciliation.
+- [ ] Monitor active sessions, expired data, stale indexes, and cleanup latency.
+- [ ] Separate session retention from audit retention.
+- [ ] Test event loss, cleanup lag, and parallel test isolation.
 
-Spring Session cần quản lý đồng thời session record, expiration metadata và các index phụ. Redis indexed repository dựa vào keyspace events cùng expiration tracking để cleanup có kiểm soát; JDBC repository có job xóa session hết hạn và attributes theo lịch. Event hoặc cleanup vật lý có thể trễ, vì vậy repository phải từ chối session hết hạn độc lập với việc key/row đã biến mất hay chưa. Trong vận hành và kiểm thử, hãy xóa qua API repository, cô lập namespace/schema, dọn đúng ID do test tạo và dùng reconciliation có dry-run cho metadata mồ côi. Tuyệt đối không dùng thao tác xóa toàn kho trên Redis/JDBC dùng chung.
+Spring Session must manage session records, expiration metadata, and secondary indexes together. Redis indexed repositories rely on keyspace events and expiration tracking for controlled cleanup; JDBC repositories run scheduled jobs deleting expired sessions and attributes. Because events or physical cleanup can lag, repositories must reject expired sessions independently of whether physical keys/rows have disappeared. In operations and testing, delete through repository APIs, isolate namespaces/schemas, clean up strictly test-created IDs, and use dry-run reconciliation for orphaned metadata. Never run store-wide deletion commands on shared Redis/JDBC deployments.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Session — Redis Configurations and Expiration](https://docs.spring.io/spring-session/reference/configuration/redis.html)
 - [Spring Session — RedisIndexedSessionRepository API](https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/data/redis/RedisIndexedSessionRepository.html)
 - [Spring Session — JDBC Cleanup Job](https://docs.spring.io/spring-session/reference/configuration/jdbc.html)
 - [Spring Session — API and SessionRepository semantics](https://docs.spring.io/spring-session/reference/api.html)
-

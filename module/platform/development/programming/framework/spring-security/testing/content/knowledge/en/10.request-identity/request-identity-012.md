@@ -1,19 +1,19 @@
-# Không suy ra cơ chế xác thực đã hoạt động chỉ vì controller nhận được principal
+# Do Not Infer That Authentication Worked Simply Because a Controller Received a Principal
 
-Một controller nhận được username hoặc principal trong tham số không tự chứng minh rằng cơ chế đăng nhập của ứng dụng đã chạy. Trong bài kiểm thử, danh tính có thể được gắn sẵn bằng `@WithMockUser`, `.with(user(...))`, `.with(authentication(...))` hoặc `.with(jwt())`. Các cách này hữu ích để kiểm tra controller và quy tắc phân quyền sau xác thực, nhưng chúng thường **bỏ qua bước xác minh credentials/token** mà ứng dụng sử dụng trong thực tế.
+A controller receiving a username or principal in a parameter does not by itself prove that the application's login mechanism ran. In tests, an identity may be pre-populated with `@WithMockUser`, `.with(user(...))`, `.with(authentication(...))`, or `.with(jwt())`. These tools are valuable for testing controllers and post-authentication authorization rules, yet they typically **bypass the credential/token verification step** the application runs in real execution.
 
-Bài học thuộc chương **Danh tính trên yêu cầu** của module `SPRING_SECURITY_TESTING`, chuyên kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên ứng dụng Servlet và Reactive. Trọng tâm là phân biệt bốn điều cần chứng minh: controller nhận đúng principal, request đi qua security filter chain, cơ chế xác thực thực sự chấp nhận hoặc từ chối credentials, và authorization cho phép hoặc từ chối quyền truy cập.
+This lesson belongs to the **Request Identity** chapter of the `SPRING_SECURITY_TESTING` module, focused on verifying real authentication, authorization, and HTTP protection using `spring-security-test` in Servlet and Reactive applications. The emphasis is on distinguishing four things to prove: the controller receives the right principal, the request flows through the security filter chain, the authentication mechanism actually accepts or rejects credentials, and authorization permits or denies access.
 
-## 1. Controller nhận principal chứng minh điều gì?
+## 1. What Does Receiving a Principal in a Controller Prove?
 
-Spring MVC có thể cung cấp danh tính cho controller qua nhiều dạng tham số:
+Spring MVC can supply an identity to a controller through several parameter forms:
 
-- `@AuthenticationPrincipal UserDetails user` lấy principal từ `Authentication.getPrincipal()` trong `SecurityContext`.
-- `Authentication authentication` cung cấp toàn bộ đối tượng xác thực, gồm principal và authorities.
-- `Principal principal` cung cấp đối tượng đại diện danh tính theo cơ chế Servlet/MVC.
-- Một tham số domain như `AccountPrincipal` có thể được đưa vào qua `@AuthenticationPrincipal` nếu kiểu principal trong context tương thích.
+- `@AuthenticationPrincipal UserDetails user` retrieves the principal from `Authentication.getPrincipal()` in the current `SecurityContext`.
+- `Authentication authentication` provides the entire authentication object, including principal and authorities.
+- `Principal principal` provides the identity object per Servlet/MVC argument resolution.
+- A domain parameter such as `AccountPrincipal` can be injected via `@AuthenticationPrincipal` when the principal type in the context is compatible.
 
-Ví dụ:
+Example:
 
 ```java
 @GetMapping("/api/me")
@@ -23,71 +23,71 @@ String currentUser(
 }
 ```
 
-Nếu request trả về chuỗi `alice`, ta biết rằng tại thời điểm xử lý handler, tham số principal đã được cung cấp và controller có thể đọc username. Nhưng chỉ riêng kết quả đó **không cho biết principal được tạo ra bằng cách nào**.
+If the request returns the string `alice`, we know that at the time the handler ran, the principal parameter was supplied and the controller could read the username. Yet that result alone **does not tell us how the principal was created**.
 
-Principal có thể đến từ:
+The principal could have come from:
 
-1. Người dùng thực sự gửi username/password và `AuthenticationProvider` xác minh thành công.
-2. Một Bearer token được filter Resource Server giải mã và xác minh.
-3. Context đã lưu trong HTTP session được `SecurityContextRepository` khôi phục.
-4. `@WithMockUser` tạo context phục vụ test.
-5. `.with(user("alice"))` hoặc `.with(authentication(auth))` gắn danh tính test trực tiếp vào request.
-6. Một test tự đặt `Principal`/`Authentication` vào mock request hoặc context.
+1. A user actually submitting username/password and an `AuthenticationProvider` verifying them successfully.
+2. A Bearer token decoded and verified by the Resource Server filter.
+3. A context stored in an HTTP session restored by `SecurityContextRepository`.
+4. `@WithMockUser` creating a test context.
+5. `.with(user("alice"))` or `.with(authentication(auth))` attaching a test identity directly to the request.
+6. A test manually setting a `Principal`/`Authentication` on the mock request or context.
 
-Vì thế, assertion `status().isOk()` cùng body `alice` chỉ chứng minh đường đi tới controller và kết quả binding principal trong **fixture hiện tại**. Muốn kết luận về cơ chế xác thực, phải kiểm tra chính đầu vào mà cơ chế đó xử lý.
+Therefore, `status().isOk()` with body `alice` only proves the path to the controller and principal binding within **the current fixture**. To draw conclusions about the authentication mechanism, you must test the exact input that mechanism processes.
 
-## 2. Phân biệt binding principal, authentication và authorization
+## 2. Distinguishing Principal Binding, Authentication, and Authorization
 
-Ba giai đoạn này liên quan nhau nhưng trả lời các câu hỏi khác nhau:
+These three stages are connected, yet answer different questions:
 
-| Giai đoạn | Câu hỏi cần trả lời | Thành phần thường liên quan |
+| Stage | Question to answer | Components typically involved |
 | --- | --- | --- |
-| Principal resolution / binding | Controller nhận đúng principal và kiểu dữ liệu chưa? | `AuthenticationPrincipalArgumentResolver`, `@AuthenticationPrincipal`, handler argument resolver |
-| Authentication | Credentials hoặc token có được xác minh và tạo thành authentication hợp lệ không? | Filter, `AuthenticationManager`, `AuthenticationProvider`, `UserDetailsService`, password encoder, JWT decoder |
-| Authorization | Danh tính đã có được phép truy cập endpoint/method này không? | `authorizeHttpRequests`, request matcher, `GrantedAuthority`, method security |
+| Principal resolution / binding | Did the controller receive the right principal and data type? | `AuthenticationPrincipalArgumentResolver`, `@AuthenticationPrincipal`, handler argument resolvers |
+| Authentication | Were credentials or a token verified and turned into a valid authentication? | Filters, `AuthenticationManager`, `AuthenticationProvider`, `UserDetailsService`, password encoder, JWT decoder |
+| Authorization | Is the established identity allowed to access this endpoint/method? | `authorizeHttpRequests`, request matchers, `GrantedAuthority`, method security |
 
-Một test chỉ dùng `user("alice").roles("USER")` có thể kiểm tra authorization rất tốt: Alice có quyền USER nên được phép vào endpoint yêu cầu `authenticated()`, nhưng bị từ chối ở endpoint yêu cầu ADMIN. Tuy nhiên, test đó không kiểm tra password của Alice vì không có bước so sánh password.
+A test using only `user("alice").roles("USER")` can verify authorization very effectively: Alice has the `USER` role, so she can access an endpoint requiring `authenticated()`, while being denied on an endpoint requiring `ADMIN`. However, that test does not check Alice's password because no password comparison occurs.
 
-Tương tự, test dùng `jwt()` có thể kiểm tra quyền dựa trên scope và claims sau xác thực. Nó không chứng minh JWT thật có chữ ký hợp lệ hoặc decoder của ứng dụng chấp nhận token.
+Similarly, a test using `jwt()` can check rules based on post-authentication scopes and claims. It does not prove that a real JWT has a valid signature or that the application's decoder accepts the token.
 
 ```mermaid
 flowchart TD
     A["HTTP request / test fixture"] --> B["Authentication mechanism"]
-    B --> C["Authentication đã được chấp nhận"]
+    B --> C["Accepted Authentication"]
     C --> D["SecurityContext"]
     D --> E["Authorization rules"]
-    E -->|Cho phép| F["Controller nhận principal"]
-    E -->|Từ chối| G["401 / 403 / redirect"]
+    E -->|Permitted| F["Controller receives principal"]
+    E -->|Denied| G["401 / 403 / redirect"]
     H["Mock user / mock Authentication"] -.-> D
-    H -. "bỏ qua xác minh credentials" .-> E
+    H -. "skips credential verification" .-> E
 ```
 
-Sơ đồ cho thấy hai con đường test khác nhau: test giả lập có thể chuẩn bị thẳng context để tập trung kiểm tra authorization; test xác thực tích hợp phải gửi đầu vào qua cơ chế xác thực thực tế trước khi context được tạo.
+The diagram shows two distinct testing paths: mock tests can populate the context directly to focus on authorization; authentication integration tests must send input through the real authentication mechanism before the context is created.
 
-## 3. Các fixture thường bỏ qua bước xác thực
+## 3. Fixtures That Commonly Skip the Authentication Step
 
-Các API sau đây rất hữu ích, nhưng không nên dùng chúng để kết luận password/token đã được xác minh:
+The APIs below are very useful, yet should not be used to conclude that a password or token was verified:
 
-| Fixture | Dữ liệu nó chuẩn bị | Điều nó không chứng minh |
+| Fixture | Data it prepares | What it does NOT prove |
 | --- | --- | --- |
-| `@WithMockUser` | `SecurityContext` với principal chuẩn và authorities giả lập | Không gọi `AuthenticationManager`, không kiểm tra password |
-| `@WithUserDetails` | Principal được tải từ `UserDetailsService` | Không gửi password qua filter và không xác minh credentials |
-| `.with(user("alice"))` | `UserDetails` giả lập và authentication cho request | Không tải user từ database hoặc kiểm tra password |
-| `.with(user(customUserDetails))` | Principal `UserDetails` đã dựng sẵn | Không chứng minh service production tạo principal đó đúng |
-| `.with(authentication(auth))` | Một `Authentication` cụ thể do test tạo | Không chạy provider/decoder để xác minh token hoặc credentials |
-| `.with(securityContext(context))` | Context đã chuẩn bị | Không chứng minh context được lưu/khôi phục từ session |
-| `.with(jwt())` | JWT authentication giả lập | Không kiểm tra chữ ký, issuer, audience, expiration hoặc decoder |
-| `.with(oauth2Login())` / `.with(oidcLogin())` | Principal OAuth2/OIDC đã đăng nhập giả lập | Không chạy redirect, authorization code flow hoặc xác minh ID Token |
+| `@WithMockUser` | `SecurityContext` with standard principal and mocked authorities | Does not call `AuthenticationManager` or verify passwords |
+| `@WithUserDetails` | Principal loaded from `UserDetailsService` | Does not send a password through filters or verify credentials |
+| `.with(user("alice"))` | Mocked `UserDetails` and authentication for a request | Does not load the user from a database or check passwords |
+| `.with(user(customUserDetails))` | Pre-built `UserDetails` principal | Does not prove the production service constructs that principal properly |
+| `.with(authentication(auth))` | A test-created `Authentication` instance | Does not run a provider/decoder to verify tokens or credentials |
+| `.with(securityContext(context))` | Pre-built context | Does not prove the context is saved/restored via a session |
+| `.with(jwt())` | Mocked JWT authentication | Does not verify signature, issuer, audience, expiration, or decoder |
+| `.with(oauth2Login())` / `.with(oidcLogin())` | Mocked logged-in OAuth2/OIDC principal | Does not execute redirects, authorization code flow, or ID Token verification |
 
-`@WithUserDetails` có một điểm khác với `@WithMockUser`: nó thực sự gọi `UserDetailsService` để tải đối tượng `UserDetails`. Dù vậy, nó vẫn không thực hiện quy trình so khớp mật khẩu qua `AuthenticationManager`. Nếu mục tiêu là kiểm tra service tải tài khoản, annotation này hữu ích; nếu mục tiêu là kiểm tra login, cần gửi credentials qua filter hoặc gọi đúng authentication flow.
+`@WithUserDetails` differs from `@WithMockUser` in one way: it actually invokes `UserDetailsService` to load the `UserDetails` object. Even so, it still does not execute password matching via `AuthenticationManager`. If the goal is testing the account-loading service, this annotation is helpful; if the goal is testing login, send credentials through the filter or run the real authentication flow.
 
-## 4. Một ví dụ HTTP Basic: cấu hình thật và controller
+## 4. An HTTP Basic Example: Real Configuration and Controller
 
-Ta xây ứng dụng Servlet đơn giản để minh họa sự khác nhau giữa fixture và cơ chế xác thực HTTP Basic.
+Let's build a simple Servlet application to illustrate the difference between fixtures and the HTTP Basic authentication mechanism.
 
-Người dùng Alice có role USER. Endpoint `GET /api/me` yêu cầu đăng nhập; `GET /api/admin` yêu cầu role ADMIN.
+User Alice has the `USER` role. Endpoint `GET /api/me` requires authentication; `GET /api/admin` requires the `ADMIN` role.
 
-Cấu hình:
+Configuration:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -134,7 +134,7 @@ class BasicAuthenticationTestConfiguration {
 }
 ```
 
-Ví dụ dùng `DelegatingPasswordEncoder` để mã hóa password fixture khi tạo user; request test vẫn gửi password gốc `correct-password`. Trong ứng dụng thực tế, chọn encoder và chính sách lưu trữ phù hợp với hệ thống.
+The example uses `DelegatingPasswordEncoder` to encode the fixture password when creating the user; login test requests still submit the raw password `correct-password`. In real applications, choose an encoder and storage policy suited to your system.
 
 Controller:
 
@@ -159,11 +159,11 @@ class IdentityController {
 }
 ```
 
-Controller nhận `UserDetails` qua `@AuthenticationPrincipal`. Cùng controller này có thể được gọi bởi một request dùng mock user hoặc bởi request HTTP Basic đã xác thực. Vì vậy, cần xem test đã chuẩn bị principal theo con đường nào trước khi đưa ra kết luận.
+The controller accepts `UserDetails` via `@AuthenticationPrincipal`. This same controller can be invoked by a request using a mock user or by an authenticated HTTP Basic request. Therefore, always check which path a test used to prepare the principal before drawing conclusions.
 
-## 5. Test bằng `user(...)` chỉ kiểm tra hành vi sau xác thực
+## 5. Testing with `user(...)` Only Verifies Post-Authentication Behavior
 
-Dependency cho test:
+Test dependency:
 
 ```xml
 <dependency>
@@ -173,7 +173,7 @@ Dependency cho test:
 </dependency>
 ```
 
-Test với request post-processor:
+Test with request post-processors:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -220,11 +220,11 @@ class MockIdentityTests {
 }
 ```
 
-Các test này có giá trị: chúng kiểm tra endpoint yêu cầu authentication, kiểm tra role ADMIN và xác nhận khách vô danh bị chặn. Tuy nhiên, test đầu tiên **không kiểm tra mật khẩu**. Chuỗi username `alice` được đưa trực tiếp vào principal giả lập; `UserDetailsService` và password encoder không cần xác minh `correct-password`.
+These tests have real value: they verify that the endpoint requires authentication, verify the `ADMIN` role, and confirm anonymous visitors are blocked. However, the first test **does not check passwords**. The username `alice` is placed directly into a mocked principal; `UserDetailsService` and the password encoder never validate `correct-password`.
 
-Một dấu hiệu nhận biết: test không cung cấp password qua header/form login mà vẫn có principal đã xác thực. Đó chính là mục đích của request post-processor.
+One clear giveaway: the test supplies no password via a header or form login yet still receives an authenticated principal. That is precisely what the request post-processor is built to do.
 
-`@WithMockUser` cũng có cùng giới hạn về xác thực:
+`@WithMockUser` carries the same limitation regarding authentication:
 
 ```java
 @Test
@@ -236,11 +236,11 @@ void annotationProvidesAuthenticatedTestContext() throws Exception {
 }
 ```
 
-Annotation chuẩn bị context cho test lifecycle. Nó không chạy HTTP Basic filter hoặc xác minh password của Alice.
+The annotation prepares the context for the test lifecycle. It does not invoke the HTTP Basic filter or verify Alice's password.
 
-## 6. Test cơ chế HTTP Basic bằng credentials thật của ứng dụng
+## 6. Testing HTTP Basic Using the Application's Real Credentials
 
-Để kiểm tra HTTP Basic, request phải mang header Basic và được xử lý bởi filter chain có bật HTTP Basic. Spring Security Test cung cấp `httpBasic(username, password)` để tạo header:
+To test HTTP Basic, the request must carry a Basic header and pass through a filter chain with HTTP Basic enabled. Spring Security Test provides `httpBasic(username, password)` to construct the header:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -269,17 +269,17 @@ void unknownBasicUserIsRejected() throws Exception {
 }
 ```
 
-Khác với `user(...)`, `httpBasic(...)` tạo HTTP Authorization header để `BasicAuthenticationFilter` xử lý. Khi test context dùng cấu hình và provider thật của ứng dụng, các ca trên kiểm tra được việc credentials hợp lệ được chấp nhận và credentials sai/tài khoản không tồn tại bị từ chối.
+Unlike `user(...)`, `httpBasic(...)` generates an HTTP Authorization header for `BasicAuthenticationFilter` to process. When the test context uses the application's real configuration and provider, these cases verify that valid credentials are accepted and invalid credentials or unknown accounts are rejected.
 
-**Không gắn `@WithMockUser` hoặc `.with(user(...))` vào các test này.** Nếu test đã được cấp authentication giả lập, nó có thể không còn chứng minh được đường HTTP Basic đang hoạt động. Hãy để filter chain tự tạo authentication từ header.
+**Do not attach `@WithMockUser` or `.with(user(...))` to these tests.** If the test already supplies a mocked authentication, it may fail to prove the HTTP Basic pipeline is actually working. Let the filter chain produce the authentication from the header itself.
 
-Với HTTP Basic, request chưa xác thực thường nhận `401`. Cơ chế khác như form login có thể trả redirect `302`; API tùy chỉnh có thể trả JSON lỗi. Điều chỉnh assertion theo `AuthenticationEntryPoint` của ứng dụng.
+With HTTP Basic, unauthenticated requests typically receive `401`. Other mechanisms such as form login may return a `302` redirect; custom APIs may return a JSON error. Adjust assertions to match the application's `AuthenticationEntryPoint`.
 
-## 7. Đảm bảo request thực sự đi qua SecurityFilterChain
+## 7. Ensuring Requests Actually Traverse the SecurityFilterChain
 
-Ngay cả khi test dùng `httpBasic(...)`, kết luận chỉ đáng tin khi request chạy qua filter chain có cơ chế HTTP Basic.
+Even when a test uses `httpBasic(...)`, conclusions are only trustworthy if the request runs through a filter chain configured with HTTP Basic.
 
-Trong Spring Boot, cấu hình phổ biến:
+In Spring Boot, the common setup is:
 
 ```java
 @SpringBootTest
@@ -291,7 +291,7 @@ class BasicAuthenticationIntegrationTests {
 }
 ```
 
-Mặc định `@AutoConfigureMockMvc` đăng ký servlet filters từ application context. Nếu tự dựng `MockMvc`:
+By default, `@AutoConfigureMockMvc` registers servlet filters from the application context. If constructing `MockMvc` manually:
 
 ```java
 import static org.springframework.security.test.web.servlet.setup
@@ -303,25 +303,25 @@ MockMvc mockMvc = MockMvcBuilders
         .build();
 ```
 
-Cẩn thận với các thiết lập sau:
+Watch out for the following setups:
 
-- `@AutoConfigureMockMvc(addFilters = false)` tắt servlet filters cho MockMvc. Test không còn xác minh HTTP Basic filter chain theo cách thông thường.
-- `standaloneSetup(controller)` không tự động đại diện toàn bộ cấu hình filter của ứng dụng. Nếu dùng, phải đăng ký security filter và các thành phần MVC liên quan có chủ đích.
-- Một test gọi trực tiếp method controller chỉ kiểm tra logic method với tham số đã truyền; nó không đi qua servlet filter, authentication provider hoặc argument resolver của HTTP request.
-- Một test slice có thể dùng cấu hình security khác với production. Kiểm tra rõ bean `SecurityFilterChain` đang được nạp trong application context.
+- `@AutoConfigureMockMvc(addFilters = false)` disables servlet filters for MockMvc. Tests will no longer exercise the HTTP Basic filter chain normally.
+- `standaloneSetup(controller)` does not automatically represent the application's full filter configuration. If used, you must intentionally register security filters and related MVC components.
+- A test calling a controller method directly only tests method logic with the supplied arguments; it bypasses servlet filters, authentication providers, and HTTP request argument resolvers.
+- A test slice may load a different security configuration than production. Inspect which `SecurityFilterChain` bean is actually loaded in the application context.
 
-Một bài test authentication integration nên có cả credentials đúng và sai, đồng thời chứng minh filter chain được áp dụng.
+An authentication integration test should include both valid and invalid credentials, while ensuring the filter chain is active.
 
-## 8. Cách kiểm tra provider thực sự được gọi
+## 8. How to Verify the Provider Was Actually Invoked
 
-Khi cần bằng chứng mạnh hơn rằng provider/service đã xử lý credentials, có thể quan sát thành phần xác thực trong test context:
+When stronger proof is needed that a provider/service processed credentials, you can observe the authentication component in the test context:
 
-- Dùng một `AuthenticationProvider` test-specific có thể ghi nhận lần gọi `authenticate(...)`.
-- Dùng spy/fake cho `UserDetailsService` để xác nhận việc tải user xảy ra khi gửi Basic credentials.
-- Với password encoder, kiểm tra password matching trong test thành phần riêng hoặc cấu hình provider thật với encoder test.
-- Kiểm tra negative case: password sai và username không tồn tại phải bị từ chối theo hợp đồng ứng dụng.
+- Use a test-specific `AuthenticationProvider` that records `authenticate(...)` invocations.
+- Use a spy/fake `UserDetailsService` to confirm user loading occurs when Basic credentials are sent.
+- For password encoders, test password matching in a dedicated unit test or configure a real provider with a test encoder.
+- Test negative cases: wrong passwords and nonexistent usernames must be rejected per the application's contract.
 
-Ví dụ minh họa một provider test có bộ đếm:
+Example illustrating a counting test provider:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -357,13 +357,13 @@ final class CountingAuthenticationProvider
 }
 ```
 
-Đây là decorator cho một provider thật. Trong test thực tế, tạo `delegate` với `UserDetailsService` và `PasswordEncoder` phù hợp, đăng ký decorator vào `AuthenticationManager` của filter chain và reset bộ đếm giữa các test. Sau khi gửi request `httpBasic(...)`, assertions có thể xác nhận provider đã được gọi. Không nên chỉ assert response `200` nếu mục tiêu đặc biệt là xác minh một provider cụ thể tham gia.
+This is a decorator around a real provider. In an actual test, build the `delegate` with a matching `UserDetailsService` and `PasswordEncoder`, register the decorator into the filter chain's `AuthenticationManager`, and reset the counter between tests. After sending an `httpBasic(...)` request, assertions can verify the provider was invoked. Do not rely solely on `200` when the specific goal is verifying that a particular provider participated.
 
-Nếu ứng dụng dùng nhiều provider hoặc nhiều `SecurityFilterChain`, xác định request matcher nào chọn chain và provider nào hỗ trợ loại token tương ứng. Một provider không được gọi có thể là dấu hiệu request đang đi qua chain khác hoặc cơ chế authentication khác.
+If an application uses multiple providers or multiple `SecurityFilterChain` beans, verify which request matcher selects the chain and which provider supports that token type. A provider never being called can indicate that the request routed through a different chain or authentication mechanism.
 
-## 9. JWT: mock principal không chứng minh token đã được xác minh
+## 9. JWT: A Mock Principal Does Not Prove the Token Was Verified
 
-Với OAuth2 Resource Server, controller có thể nhận `Jwt`:
+In an OAuth2 Resource Server, a controller may accept `Jwt`:
 
 ```java
 @GetMapping("/api/jwt-me")
@@ -372,7 +372,7 @@ String jwtMe(@AuthenticationPrincipal Jwt jwt) {
 }
 ```
 
-Test bằng `jwt()`:
+Testing with `jwt()`:
 
 ```java
 mockMvc.perform(get("/api/jwt-me")
@@ -381,9 +381,9 @@ mockMvc.perform(get("/api/jwt-me")
     .andExpect(content().string("alice"));
 ```
 
-Test này kiểm tra controller nhận principal JWT và có thể đọc subject. `jwt()` tạo authentication giả lập, nên không chứng minh token thực có chữ ký hợp lệ hoặc được decoder chấp nhận.
+This test checks that the controller receives a JWT principal and can read its subject. `jwt()` builds a mocked authentication, so it does not prove a real token has a valid signature or is accepted by the decoder.
 
-Muốn kiểm tra đường Bearer authentication, gửi header token qua filter chain:
+To test the Bearer authentication pipeline, send the token header through the filter chain:
 
 ```java
 import org.springframework.http.HttpHeaders;
@@ -394,11 +394,11 @@ mockMvc.perform(get("/api/jwt-me")
     .andExpect(content().string("alice"));
 ```
 
-Trong integration test, cấu hình `JwtDecoder`/JWK hoặc một decoder test có hành vi xác minh được kiểm soát. Thêm negative cases cho chữ ký sai, token hết hạn, issuer/audience sai và token không hợp lệ. Nếu chỉ dùng `jwt()`, các bước decode/validate đó chưa được chạy.
+In an integration test, configure `JwtDecoder`/JWK or a test decoder with controlled verification behavior. Add negative cases for invalid signatures, expired tokens, wrong issuer/audience, and malformed tokens. When using only `jwt()`, those decode/validate steps have not run.
 
-## 10. OAuth2 Login và OIDC: principal giả lập khác với authorization flow
+## 10. OAuth2 Login and OIDC: Mock Principal Differs from the Authorization Flow
 
-`oauth2Login()` và `oidcLogin()` giúp kiểm tra controller sau khi người dùng đã đăng nhập qua OAuth2/OIDC:
+`oauth2Login()` and `oidcLogin()` help test controllers after a user has logged in via OAuth2/OIDC:
 
 ```java
 mockMvc.perform(get("/api/oauth-me")
@@ -412,13 +412,13 @@ mockMvc.perform(get("/api/oidc-me")
     .andExpect(status().isOk());
 ```
 
-Các test này phù hợp để kiểm tra cách controller đọc `OAuth2User`/`OidcUser`, authority mapping đã được chuẩn bị hoặc logic nghiệp vụ sau đăng nhập. Chúng không thực hiện redirect tới Identity Provider, nhận authorization code, đổi code lấy token, xác minh ID Token hoặc kiểm tra cấu hình client registration đầy đủ.
+These tests are well suited for verifying how controllers read `OAuth2User`/`OidcUser`, prepared authority mappings, or post-login business logic. They do not perform redirects to an Identity Provider, receive authorization codes, exchange codes for tokens, validate ID Tokens, or verify the complete client registration configuration.
 
-Nếu mục tiêu là xác minh OAuth2/OIDC login flow, cần một lớp integration test mô phỏng provider hoặc kiểm tra từng thành phần protocol/registration/callback. Không suy ra flow đã chạy chỉ từ việc `@AuthenticationPrincipal OidcUser` nhận được object.
+If the goal is verifying the OAuth2/OIDC login flow, write integration tests mocking the provider or testing protocol/registration/callback components individually. Do not infer the flow executed solely because `@AuthenticationPrincipal OidcUser` received an object.
 
-## 11. Principal sai kiểu và lỗi binding không phải lỗi xác thực
+## 11. Wrong Principal Type and Binding Errors Are Not Authentication Errors
 
-Một controller có thể yêu cầu principal domain cụ thể:
+A controller may require a specific domain principal:
 
 ```java
 @GetMapping("/api/account")
@@ -429,64 +429,64 @@ String account(
 }
 ```
 
-Nếu test dùng `@WithMockUser` hoặc `user("alice")`, principal thường là `User` chuẩn chứ không phải `AccountPrincipal`. Khi `errorOnInvalidType = true`, resolver có thể ném `ClassCastException` do principal sai kiểu. Nếu thuộc tính này mặc định `false`, resolver có thể trả `null` và controller lỗi khi truy cập.
+If a test uses `@WithMockUser` or `user("alice")`, the principal is typically a standard `User` rather than `AccountPrincipal`. With `errorOnInvalidType = true`, the resolver can throw a `ClassCastException` due to the wrong principal type. With the default `false`, the resolver can return `null`, causing errors when the controller accesses it.
 
-Đây là lỗi hợp đồng principal/binding, không phải bằng chứng password sai hoặc request chưa xác thực. Để kiểm tra controller với đúng kiểu domain, dùng `user(customUserDetails)` nếu principal triển khai `UserDetails`, hoặc `authentication(customAuth)` với principal phù hợp.
+This is a principal/binding contract failure, not evidence of a wrong password or an unauthenticated request. To test the controller with the right domain type, use `user(customUserDetails)` if the principal implements `UserDetails`, or `authentication(customAuth)` with the matching principal.
 
-Một test riêng nên xác nhận:
-- Principal đúng kiểu và đủ authority: controller nhận dữ liệu đúng.
-- Principal đúng kiểu nhưng thiếu authority: authorization từ chối trước controller.
-- Principal sai kiểu: argument resolver phản ánh lỗi kiểu như cấu hình.
-- Request anonymous: entry point/handler từ chối theo chính sách.
+Separate tests should confirm:
+- Right principal type and sufficient authority: controller receives the expected data.
+- Right principal type but missing authority: authorization rejects before the controller.
+- Wrong principal type: argument resolver surfaces the type error per configuration.
+- Anonymous request: entry point/handler rejects per policy.
 
-## 12. Phân biệt 401, 403 và lỗi controller
+## 12. Distinguishing 401, 403, and Controller Errors
 
-Không nên dùng một status code để suy luận toàn bộ quá trình bảo mật:
+Do not use a single status code to infer the entire security outcome:
 
-| Kết quả | Nguyên nhân điển hình | Cần kiểm tra |
+| Result | Typical cause | What to check |
 | --- | --- | --- |
-| `200` | Request được phép và controller xử lý thành công | Principal/body đúng chưa; fixture hay authentication thật? |
-| `201`/`204` | Thao tác được phép và controller trả status tương ứng | Authorization, CSRF và tác động nghiệp vụ |
-| `302` | Entry point form login chuyển hướng khách tới login | Cấu hình form login và success/failure handler |
-| `401` | Chưa xác thực hoặc credentials/token bị từ chối | Entry point, filter, provider/decoder và credentials |
-| `403` | Đã xác thực nhưng thiếu quyền, hoặc CSRF/logic nghiệp vụ từ chối | Authority, CSRF, ownership/tenant và tầng từ chối |
-| `500` | Lỗi trong controller, argument resolver hoặc ứng dụng | Exception cụ thể; không mặc định là authentication failure |
+| `200` | Request permitted and controller succeeded | Are principal/body right; fixture or real authentication? |
+| `201`/`204` | Operation permitted and controller returned matching status | Authorization, CSRF, and business side effects |
+| `302` | Form login entry point redirects visitor to login | Form login configuration and success/failure handlers |
+| `401` | Unauthenticated or credentials/token rejected | Entry point, filter, provider/decoder, and credentials |
+| `403` | Authenticated but missing permission, or rejected by CSRF/business logic | Authorities, CSRF, ownership/tenant, and rejection layer |
+| `500` | Error in controller, argument resolver, or application | Specific exception; do not assume authentication failure |
 
-Một request `403` không nhất thiết là do thiếu role: CSRF filter có thể chặn trước authorization, hoặc controller có thể từ chối tenant. Một `500` khi principal sai kiểu cũng không phải `401`. Hãy tách ca kiểm thử theo nguyên nhân và assert body/exception khi cần.
+A `403` does not necessarily mean a missing role: the CSRF filter may have blocked before authorization, or the controller may have rejected the tenant. Likewise, a `500` from a wrong principal type is not a `401`. Separate test cases by cause and assert the response body or exception when needed.
 
-## 13. Ma trận chọn loại test theo mục tiêu
+## 13. Matrix for Choosing Test Types by Goal
 
-| Mục tiêu | Công cụ phù hợp | Điều có thể kết luận |
+| Goal | Suitable tool | What can be concluded |
 | --- | --- | --- |
-| Controller đọc đúng username/claim | `user(...)`, `jwt()`, `oauth2Login()` | Principal được binding đúng trong fixture |
-| Quy tắc role/authority cho phép hoặc từ chối | Mock principal + filter chain | Authorization hoạt động với authentication đã chuẩn bị |
-| `UserDetailsService` tải principal đúng | `@WithUserDetails` hoặc test service | Service cung cấp đúng `UserDetails` |
-| HTTP Basic chấp nhận/sai password | `httpBasic(username, password)` qua filter chain | Cơ chế Basic và provider xử lý credentials |
-| Form login tạo session | POST login với credentials + CSRF, rồi gửi lại session | Authentication flow và session persistence |
-| JWT signature/issuer/expiry | Bearer header qua Resource Server filter + decoder/validator | Token validation được thực thi |
-| OAuth2/OIDC redirect và callback | Integration test flow với provider giả lập hoặc test protocol components | Các bước authorization flow theo cấu hình |
-| Logout vô hiệu hóa session | Login thật, POST logout, request tiếp theo | Logout handler và session/context invalidation |
+| Controller reads expected username/claims | `user(...)`, `jwt()`, `oauth2Login()` | Principal binds properly within the fixture |
+| Role/authority rule allows or denies | Mock principal + filter chain | Authorization works for a prepared authentication |
+| `UserDetailsService` loads principal properly | `@WithUserDetails` or service test | Service provides the expected `UserDetails` |
+| HTTP Basic accepts valid / rejects wrong password | `httpBasic(username, password)` through filter chain | Basic mechanism and provider process credentials |
+| Form login creates a session | POST login with credentials + CSRF, then resend session | Authentication flow and session persistence |
+| JWT signature/issuer/expiry | Bearer header through Resource Server filter + decoder/validator | Token validation is executed |
+| OAuth2/OIDC redirect and callback | Integration flow test with mock provider or protocol component tests | Configured authorization flow steps |
+| Logout invalidates session | Real login, POST logout, subsequent request | Logout handler and session/context invalidation |
 
-Một bộ test cân bằng thường có cả **test authorization nhanh** bằng mock principal và **test authentication integration** bằng credentials/token thật. Không cần chạy toàn bộ login flow trong mọi test controller; nhưng phải có test riêng chứng minh các cơ chế xác thực được cấu hình đúng.
+A balanced test suite typically combines **fast authorization tests** using mock principals with **authentication integration tests** using real credentials/tokens. There is no need to run the full login flow in every controller test, yet dedicated tests must prove the authentication mechanisms are configured correctly.
 
-## 14. Ranh giới Servlet và Reactive
+## 14. Servlet and Reactive Boundary
 
-Các ví dụ `MockMvc` ở trên thuộc Servlet stack. Với WebFlux, `WebTestClient` và `SecurityMockServerConfigurers.mockUser()/mockJwt()` có thể chuẩn bị danh tính giả lập trong Reactor Context. Chúng vẫn phù hợp để kiểm tra authorization và controller sau khi đã có principal, nhưng không tự chứng minh credentials hoặc bearer token thật được xác minh.
+The `MockMvc` examples above belong to the Servlet stack. In WebFlux, `WebTestClient` and `SecurityMockServerConfigurers.mockUser()/mockJwt()` prepare mocked identities in the Reactor Context. They remain great for testing authorization and controllers once a principal is present, yet do not by themselves prove real credentials or bearer tokens are validated.
 
-Với Reactive Resource Server, để kiểm tra JWT thật, gửi header `Authorization: Bearer ...` qua WebTestClient đã tích hợp WebFlux Security và cấu hình `ReactiveJwtDecoder` tương ứng. Với authentication username/password Reactive, gửi credentials qua endpoint/filter thật của ứng dụng. Giữ rõ sự khác nhau giữa `mutateWith(mockUser(...))` và request được xác thực bởi cơ chế production.
+In a Reactive Resource Server, to test real JWTs, send an `Authorization: Bearer ...` header through a `WebTestClient` integrated with WebFlux Security and a matching `ReactiveJwtDecoder` configuration. For Reactive username/password authentication, submit credentials through the application's real endpoint/filter. Keep a sharp line between `mutateWith(mockUser(...))` and requests authenticated by production mechanisms.
 
-## 15. Quy trình tự đánh giá một bài test có chứng minh authentication không
+## 15. Checklist for Evaluating Whether a Test Proves Authentication
 
-Trước khi kết luận một test đã xác minh cơ chế đăng nhập, hãy tự hỏi:
+Before concluding a test verified the login mechanism, ask:
 
-1. Request có gửi credentials/token mà cơ chế production thực sự đọc không?
-2. Có chạy đúng `SecurityFilterChain`/filter của ứng dụng không?
-3. `AuthenticationManager`, `AuthenticationProvider`, `UserDetailsService` hoặc decoder tương ứng có được thực thi không?
-4. Test có ca credentials/token hợp lệ và ca không hợp lệ không?
-5. Có tránh dùng `@WithMockUser` hoặc request post-processor đặt sẵn cùng authentication trong bài test đang chứng minh login không?
-6. Kết quả có được phân biệt giữa authentication failure, authorization failure, CSRF failure và controller/binding failure không?
-7. Nếu cần kiểm tra session, test có gửi lại cùng session ở request tiếp theo và kiểm tra sau logout không?
+1. Did the request send the credentials/token that the production mechanism actually reads?
+2. Did it traverse the application's actual `SecurityFilterChain`/filters?
+3. Was the corresponding `AuthenticationManager`, `AuthenticationProvider`, `UserDetailsService`, or decoder executed?
+4. Does the test include both valid and invalid credential/token cases?
+5. Did the test avoid attaching `@WithMockUser` or a request post-processor that pre-populates the same authentication while claiming to test login?
+6. Are outcomes distinguished among authentication failure, authorization failure, CSRF failure, and controller/binding failure?
+7. When testing sessions, did the test resend the same session on the next request and verify behavior after logout?
 
-Nếu câu trả lời cho câu đầu là không, test có thể chỉ đang kiểm tra controller hoặc authorization sau khi danh tính được giả lập. Điều đó vẫn có giá trị, nhưng không đủ để kết luận cơ chế xác thực đã hoạt động.
+If the answer to the first question is no, the test is likely verifying only the controller or authorization after a mocked identity was injected. That still holds value, yet is not enough to conclude the authentication mechanism worked.
 
-Một bài kiểm thử Spring Security đáng tin cậy phải nói rõ **principal được tạo từ đâu**, **credentials/token có được xác minh hay không**, **filter chain nào đã chạy**, và **quy tắc nào quyết định request được phép hoặc bị từ chối**. Controller nhận được principal là một mắt xích trong chuỗi đó, không phải bằng chứng thay thế cho toàn bộ chuỗi xác thực.
+A trustworthy Spring Security test states clearly **where the principal came from**, **whether credentials/tokens were verified**, **which filter chain ran**, and **which rule permitted or denied the request**. A controller receiving a principal is one link in that chain, not a substitute for proving the entire authentication pipeline.

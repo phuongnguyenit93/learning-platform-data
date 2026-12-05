@@ -1,36 +1,36 @@
-# Bổ sung ca xác thực thật để kiểm tra bước mà mutator đã giả lập
+# Adding Real Authentication Cases to Test Steps Simulated by Mutators
 
-Trong kiểm thử Spring Security Reactive, `WebTestClient.mutateWith(mockJwt())`, `mockOpaqueToken()`, `mockOAuth2Login()` và `mockOidcLogin()` cho phép tạo sẵn một danh tính đã xác thực. Các helper này rất hữu ích khi cần kiểm tra **authorization**, cách controller đọc principal hoặc cách business code sử dụng claims. Nhưng một test trả `200 OK` sau khi dùng mutator **không chứng minh đường xác thực thực tế đã chạy**.
+In Spring Security Reactive testing, `WebTestClient.mutateWith(mockJwt())`, `mockOpaqueToken()`, `mockOAuth2Login()`, and `mockOidcLogin()` let you pre-populate an authenticated identity. These helpers are very useful for testing **authorization**, how controllers read principals, or how business code uses claims. However, a test returning `200 OK` after using a mutator **does not prove the real authentication path ran**.
 
-Nếu mục tiêu là xác nhận Resource Server thực sự kiểm tra chữ ký JWT, kiểm tra thời hạn, gọi introspection endpoint hoặc OAuth2 Client thực hiện redirect/callback và đổi authorization code lấy token, bạn phải **bổ sung các ca kiểm thử đi qua đúng bước đã bị mutator bỏ qua**.
+If the goal is to verify that a Resource Server actually checks JWT signatures, checks expiration, calls an introspection endpoint, or that an OAuth2 Client performs redirects/callbacks and exchanges authorization codes for tokens, you must **add test cases that exercise the exact step skipped by the mutator**.
 
-Bài thuộc module **SPRING_SECURITY_TESTING**: kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên Servlet và Reactive. Trọng tâm là WebFlux với `WebTestClient`. Sau bài này, bạn có thể phân biệt test có principal giả với test xác thực thực, chọn cấu hình test tương ứng và thiết kế các ca `200/401/403` có bằng chứng rõ ràng.
+This lesson belongs to the **SPRING_SECURITY_TESTING** module: verifying authentication, authorization, and real HTTP protection using `spring-security-test` on Servlet and Reactive. The focus is WebFlux with `WebTestClient`. After this lesson, you will be able to distinguish mock-principal tests from real authentication tests, pick matching test configurations, and design `200/401/403` cases with clear evidence.
 
-## 1. Mutator đã mô phỏng phần nào?
+## 1. Which Part Did the Mutator Simulate?
 
-Để ứng dụng Resource Server xử lý một Bearer token thông thường, luồng xác thực gồm nhiều bước:
+When a Resource Server handles a normal Bearer token, the authentication flow has several steps:
 
 ```mermaid
 flowchart TD
-    A["HTTP request với Authorization: Bearer ..."] --> B["SecurityWebFilterChain"]
+    A["HTTP request with Authorization: Bearer ..."] --> B["SecurityWebFilterChain"]
     B --> C["Bearer token authentication converter"]
-    C --> D{"Loại token / cấu hình"}
-    D -->|"JWT"| E["ReactiveJwtDecoder: parse, verify signature và validators"]
+    C --> D{"Token type / config"}
+    D -->|"JWT"| E["ReactiveJwtDecoder: parse, verify signature and validators"]
     D -->|"Opaque"| F["ReactiveOpaqueTokenIntrospector: introspect token"]
     E --> G["Reactive Authentication / SecurityContext"]
     F --> G
-    G --> H{"Authority và policy hợp lệ?"}
-    H -->|"Có"| I["Controller / Service: 200"]
-    H -->|"Không"| J["403 Forbidden"]
-    E -->|"Token không hợp lệ"| K["401 Unauthorized"]
-    F -->|"Token inactive"| K
+    G --> H{"Valid authority and policy?"}
+    H -->|"Yes"| I["Controller / Service: 200"]
+    H -->|"No"| J["403 Forbidden"]
+    E -->|"Invalid token"| K["401 Unauthorized"]
+    F -->|"Inactive token"| K
 
     M["mutateWith(mockJwt / mockOpaqueToken)"] -.-> G
 ```
 
-Khi dùng `mockJwt()` hoặc `mockOpaqueToken()`, Spring Security Test trực tiếp dựng một `Authentication` phù hợp rồi cung cấp cho request. Nó mô phỏng trạng thái **sau khi xác thực**. Vì thế test có thể xanh dù decoder, chữ ký, introspection server hoặc token validator bị cấu hình sai.
+When using `mockJwt()` or `mockOpaqueToken()`, Spring Security Test directly builds an appropriate `Authentication` and supplies it to the request. It simulates the **post-authentication** state. Therefore a test can stay green even when the decoder, signature, introspection server, or token validators are misconfigured.
 
-Cùng logic áp dụng cho đăng nhập OAuth2/OIDC:
+The same logic applies to OAuth2/OIDC login:
 
 ```mermaid
 sequenceDiagram
@@ -40,35 +40,35 @@ sequenceDiagram
     Browser->>App: GET /oauth2/authorization/demo
     App-->>Browser: Redirect + state + session
     Browser->>AS: Authorization request
-    AS-->>Browser: Redirect về /login/oauth2/code/demo
+    AS-->>Browser: Redirect to /login/oauth2/code/demo
     Browser->>App: Callback ?code=...&state=...
-    App->>AS: Đổi code lấy token
-    AS-->>App: Access token, có thể ID token
-    App-->>Browser: Login thành công + session
-    Note over Browser,App: mockOAuth2Login / mockOidcLogin tạo principal mà bỏ qua chuỗi trao đổi này
+    App->>AS: Exchange code for token
+    AS-->>App: Access token, optional ID token
+    App-->>Browser: Login succeeded + session
+    Note over Browser,App: mockOAuth2Login / mockOidcLogin creates principal while skipping this exchange
 ```
 
-**Hệ quả:** việc test truy cập được một trang chỉ yêu cầu `authenticated()` với `mockOidcLogin()` không kiểm tra `state`, `nonce`, token endpoint, ID token signature, user-info endpoint hoặc cách ứng dụng xử lý một callback không hợp lệ.
+**Consequence:** testing access to a page requiring only `authenticated()` with `mockOidcLogin()` does not test `state`, `nonce`, the token endpoint, ID token signatures, the user-info endpoint, or how the application handles an invalid callback.
 
-## 2. Bản đồ lựa chọn mức kiểm thử
+## 2. Map for Selecting the Testing Level
 
-| Kỹ thuật | Danh tính đến từ đâu? | Bước được kiểm tra | Bước chưa được kiểm tra |
+| Technique | Where Does Identity Come From? | Verified Steps | Unverified Steps |
 | --- | --- | --- | --- |
-| `mockJwt()` | `JwtAuthenticationToken` giả do test tạo | Quyết định phân quyền sau authentication, controller nhận claims | Bearer parsing, decoder, chữ ký, issuer/audience/expiration |
-| Bearer header + mock `ReactiveJwtDecoder` | Decoder mock trả `Jwt` định sẵn | WebFilter, gọi đúng decoder, converter, phân quyền | Xác minh mật mã và các validators thật |
-| Bearer header + `NimbusReactiveJwtDecoder` thật | Compact JWS được ký bằng private key test | Xác minh chữ ký, validators đã cấu hình, converter, HTTP authorization | Giao thức phát token ở nhà cung cấp, JWKS discovery nếu dùng public key cố định |
-| `mockOpaqueToken()` | `BearerTokenAuthentication` giả | Phân quyền theo authorities được cấp | Raw token, introspection, xử lý `active` |
-| Bearer header + `ReactiveOpaqueTokenIntrospector` thật | HTTP response từ fake introspection server | HTTP introspection và xử lý JSON `active`, scope | Tình trạng token theo Authorization Server sản xuất |
-| `mockOAuth2Login()` / `mockOidcLogin()` | OAuth2/OIDC principal giả | Trang sau đăng nhập và authorization | Redirect/state/callback, đổi code, ID token verification |
-| Callback + Authorization Server thử nghiệm | Code, state, token, ID token test được phát qua giao thức | Login filter, session/state, token endpoint và validation theo cấu hình | Tính khả dụng và chính sách của Identity Provider production |
+| `mockJwt()` | Mock `JwtAuthenticationToken` built by test | Post-authentication authorization decisions, controller reading claims | Bearer parsing, decoder, signature, issuer/audience/expiration |
+| Bearer header + mock `ReactiveJwtDecoder` | Mock decoder returns preset `Jwt` | WebFilter, invoking right decoder, converter, authorization | Real cryptographic verification and validators |
+| Bearer header + real `NimbusReactiveJwtDecoder` | Compact JWS signed with test private key | Signature verification, configured validators, converter, HTTP authorization | Provider token issuance protocol, JWKS discovery if using fixed public key |
+| `mockOpaqueToken()` | Mock `BearerTokenAuthentication` | Authorization by granted authorities | Raw token, introspection, handling `active` |
+| Bearer header + real `ReactiveOpaqueTokenIntrospector` | HTTP response from fake introspection server | HTTP introspection and parsing JSON `active`, scope | Token status on production Authorization Server |
+| `mockOAuth2Login()` / `mockOidcLogin()` | Mock OAuth2/OIDC principal | Post-login pages and authorization | Redirect/state/callback, code exchange, ID token verification |
+| Callback + test Authorization Server | Test code, state, token, ID token issued over protocol | Login filter, session/state, token endpoint, and configured validation | Production Identity Provider availability and policies |
 
-Không phải mọi test đều cần dùng server ngoài hay mật mã thật. Một bộ test tốt có **hai lớp bổ sung**: test nhanh dùng mutator cho logic phân quyền, và một nhóm integration test chuyên xác minh những bước authentication mà mutator đã mô phỏng.
+Not every test needs an external server or real cryptography. A good test suite has **two complementary layers**: fast mutator-based tests for authorization logic, plus an integration suite dedicated to verifying the authentication steps simulated by mutators.
 
-## 3. Nền tảng WebFlux dùng cho các ví dụ JWT
+## 3. WebFlux Foundation Used for JWT Examples
 
-Ví dụ sử dụng Java 17+, Spring Boot 3.x, Spring WebFlux, Spring Security Reactive và JUnit 5. Các đoạn code lược bỏ `package`/`import`; trong dự án thật, import các class theo phiên bản đang dùng.
+Examples use Java 17+, Spring Boot 3.x, Spring WebFlux, Spring Security Reactive, and JUnit 5. Snippets omit `package`/`import`; in real projects, import classes matching your version.
 
-Dependency Gradle cơ bản:
+Basic Gradle dependencies:
 
 ```groovy
 dependencies {
@@ -79,12 +79,12 @@ dependencies {
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
     testImplementation 'org.springframework.security:spring-security-test'
 
-    // Test HTTP introspection ở mục 7 (chọn phiên bản phù hợp dự án).
+    // HTTP introspection test in section 7 (pick version matching project).
     testImplementation 'org.wiremock:wiremock:3.10.0'
 }
 ```
 
-Tạo một controller nhỏ để kiểm tra claims của principal:
+Create a small controller to inspect principal claims:
 
 ```java
 @RestController
@@ -100,7 +100,7 @@ class JwtReportsController {
 }
 ```
 
-Cấu hình Resource Server JWT thật:
+Real JWT Resource Server configuration:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -123,13 +123,13 @@ class JwtApiSecurity {
 }
 ```
 
-Với JWT Resource Server mặc định, scope trong claim `scope` hoặc `scp` được chuyển thành authority có tiền tố `SCOPE_`, ví dụ `"reports.read"` thành `SCOPE_reports.read`. Nếu ứng dụng sử dụng custom `ReactiveJwtAuthenticationConverter`, test cần nạp đúng converter và kiểm tra mapping thực tế.
+With the default JWT Resource Server, scopes in `scope` or `scp` claims map to `SCOPE_`-prefixed authorities, e.g., `"reports.read"` becomes `SCOPE_reports.read`. If the app uses a custom `ReactiveJwtAuthenticationConverter`, tests must load that converter and verify real mapping.
 
-## 4. Test số 1: mockJwt() chỉ xác minh authorization
+## 4. Test #1: mockJwt() Verifies Authorization Only
 
-`mockJwt()` thuộc `SecurityMockServerConfigurers` của `spring-security-test`. Nó chuẩn bị một `JwtAuthenticationToken` giả trong reactive security context.
+`mockJwt()` comes from `spring-security-test`'s `SecurityMockServerConfigurers`. It prepares a mock `JwtAuthenticationToken` in the reactive security context.
 
-Ví dụ lát cắt WebFlux:
+WebFlux slice example:
 
 ```java
 @WebFluxTest(controllers = JwtReportsController.class)
@@ -187,13 +187,13 @@ class JwtAuthorizationSliceTest {
 }
 ```
 
-`@MockitoBean` có trong Spring Framework 6.2+ (ví dụ Spring Boot 3.4+); với dự án cũ hơn, dùng `@MockBean` phù hợp phiên bản. Decoder mock được cung cấp để test context có thể khởi tạo chain. Vì `mockJwt()` tạo authentication giả, `ReactiveJwtDecoder.decode(...)` **không được gọi**.
+`@MockitoBean` is available in Spring Framework 6.2+ (e.g., Spring Boot 3.4+); on older projects, use `@MockBean` per version. The mock decoder is supplied so the test context can build the chain. Because `mockJwt()` creates mock authentication, `ReactiveJwtDecoder.decode(...)` **is not called**.
 
-Ca `403` này rất có giá trị để chứng minh **policy**. Tuy nhiên, cả hai test không xác minh JWT signature, expiration, issuer hay audience. Đừng đặt tên test là `jwtSignatureIsValid` hoặc ghi báo cáo “JWT đã được xác minh mật mã”.
+This `403` case is valuable to prove **policy**. However, neither test verifies JWT signatures, expiration, issuer, or audience. Never name the test `jwtSignatureIsValid` or report "JWT cryptographically verified."
 
-### 4.1. Đi qua Bearer filter nhưng vẫn mock decoder
+### 4.1. Passing Through the Bearer Filter While Still Mocking the Decoder
 
-Khi muốn kiểm tra token được lấy từ HTTP header và đi vào đúng decoder, đừng dùng mutator. Gửi header:
+When you want to verify the token is extracted from the HTTP header and reaches the right decoder, do not use the mutator. Send the header:
 
 ```java
 @Test
@@ -223,15 +223,15 @@ void bearerHeaderIsPassedToDecoderMock() {
 }
 ```
 
-Test này chứng minh WebFlux Resource Server đi qua Bearer authentication pipeline và gọi `decode` đúng raw token. Dù `Jwt` có header `alg=RS256`, **không có phép xác minh RSA nào diễn ra**, bởi decoder bị Mockito thay thế. Đây là bước trung gian hữu ích khi debug filter chain hoặc converter nhưng không phải integration test mật mã.
+This test proves the WebFlux Resource Server passes through the Bearer authentication pipeline and calls `decode` with the exact raw token. Even though `Jwt` carries header `alg=RS256`, **no RSA verification takes place**, because Mockito replaced the decoder. This is a useful intermediate check when debugging filter chains or converters, not a cryptographic integration test.
 
-## 5. Test số 2: ký JWT thật và sử dụng ReactiveJwtDecoder thật
+## 5. Test #2: Signing a Real JWT and Using a Real ReactiveJwtDecoder
 
-Để kiểm tra chính bước mutator bỏ qua, cần thực sự **ký compact JWS** rồi để `NimbusReactiveJwtDecoder` kiểm tra chữ ký bằng khóa tin cậy. Test này không cần Identity Provider ngoài: ta sinh cặp khóa RSA riêng cho test và ký token bằng private key.
+To test the exact step skipped by mutators, **sign a real compact JWS** and let `NimbusReactiveJwtDecoder` verify the signature with a trusted key. This test needs no external Identity Provider: generate an RSA keypair specifically for tests and sign tokens with the private key.
 
-### 5.1. Cấu hình decoder thật trong test context
+### 5.1. Configuring a Real Decoder in the Test Context
 
-Tạo test class riêng chạy với WebFlux server thật, dùng cấu hình `JwtApiSecurity` ở mục 3. Ví dụ sau giả định application context có controller/chain đó và test cung cấp đúng decoder đang được chain sử dụng:
+Create a dedicated test class running against a real WebFlux server using `JwtApiSecurity` from section 3. The example assumes the application context contains that controller/chain and the test supplies the exact decoder used by the chain:
 
 ```java
 @SpringBootTest(
@@ -277,17 +277,17 @@ class RealJwtAuthenticationIT {
         }
     }
 
-    // Các test ở mục 5.3 dùng key pair và decoder này.
+    // Tests in section 5.3 use this keypair and decoder.
 }
 ```
 
-Trong trường hợp application production đã khai báo một `ReactiveJwtDecoder` hoặc chỉ định decoder trực tiếp trong `SecurityWebFilterChain`, cần bảo đảm **test thực sự dùng decoder được tạo ở đây**; `@Primary` chỉ chọn bean khi inject theo type, không thay một decoder đã được cấu hình cố định trong DSL.
+If production already declares a `ReactiveJwtDecoder` or wires one directly in `SecurityWebFilterChain`, ensure **the test actually uses the decoder defined here**; `@Primary` only selects among beans injected by type and does not replace a decoder hardcoded inside DSL configuration.
 
-`NimbusReactiveJwtDecoder.withPublicKey(...)` kiểm tra chữ ký JWS bằng public key đã cấu hình. `JwtValidators.createDefaultWithIssuer(...)` bổ sung kiểm tra issuer cùng các validation mặc định, bao gồm các trường thời gian thích hợp. `aud` là yêu cầu nghiệp vụ riêng: muốn kiểm tra audience, phải cấu hình thêm validator audience cụ thể.
+`NimbusReactiveJwtDecoder.withPublicKey(...)` verifies JWS signatures against the configured public key. `JwtValidators.createDefaultWithIssuer(...)` adds issuer checks alongside default validations, including timestamp checks. `aud` is an application-specific requirement: to validate audience, configure an explicit audience validator as well.
 
-### 5.2. Hàm tạo compact JWS đã ký
+### 5.2. Helper Creating a Signed Compact JWS
 
-Dùng Nimbus JOSE + JWT (thường đã có trên classpath qua Spring Security OAuth2 JWT):
+Using Nimbus JOSE + JWT (typically already on the classpath via Spring Security OAuth2 JWT):
 
 ```java
 private static String signJwt(
@@ -317,9 +317,9 @@ private static String signJwt(
 }
 ```
 
-Đặt helper `signJwt` bên trong `RealJwtAuthenticationIT` ở trên. Chuỗi được trả về thực sự có ba phần `header.payload.signature` và chữ ký được tạo bằng private key. Không gọi `mockJwt()` trong các test bên dưới.
+Place `signJwt` inside `RealJwtAuthenticationIT` above. The returned string genuinely has three parts `header.payload.signature` signed by the private key. Never call `mockJwt()` in the tests below.
 
-### 5.3. Các ca xác thực mật mã và phân quyền
+### 5.3. Cryptographic Authentication and Authorization Cases
 
 ```java
 @Test
@@ -401,17 +401,17 @@ void verifiedTokenWithoutRequiredScopeReturns403() throws Exception {
 }
 ```
 
-Ở đây, ca `401` với **khóa ký không khớp** cung cấp bằng chứng decoder thực sự kiểm tra chữ ký. Ca `401` với token hết hạn kiểm tra validator thời gian. Ca `403` với scope thiếu cho biết **token đã qua xác thực** nhưng policy không cho phép.
+Here, the `401` case with a **mismatched signing key** provides proof that the decoder really verifies signatures. The `401` case with an expired token tests the timestamp validator. The `403` case with a missing scope shows **the token passed authentication** yet policy denied access.
 
-Nếu dùng JWT thực sự từ Authorization Server bằng `issuer-uri` và `jwk-set-uri`, cần kiểm tra thêm JWKS retrieval, lựa chọn khóa theo `kid`, rotation/caching và issuer/audience theo cấu hình. Test với public key cố định **không chứng minh các phần giao thức đó đã chạy**. Tuy nhiên nó vẫn mạnh hơn rõ rệt so với `mockJwt()` vì RSA verification và JWT validators thực sự được thực thi.
+When consuming real Authorization Server JWTs via `issuer-uri` and `jwk-set-uri`, also test JWKS retrieval, key selection by `kid`, rotation/caching, and configured issuer/audience. Tests with a static public key **do not prove those protocol steps ran**. Still, they are markedly stronger than `mockJwt()` because real RSA verification and JWT validators actually execute.
 
-**Lưu ý tình trạng bảo mật:** `401 Unauthorized` thường cho biết xác thực thất bại hoặc không có authentication; `403 Forbidden` thường cho biết đã xác thực nhưng thiếu quyền. Cấu hình entry point/exception mapping tùy biến có thể làm response khác; test phải phản ánh chain thực.
+**Security status note:** `401 Unauthorized` generally indicates authentication failure or absent authentication; `403 Forbidden` generally indicates authenticated without required permission. Custom entry point/exception mapping configuration can alter responses; tests must match the real chain.
 
-## 6. Từ mockOpaqueToken() tới HTTP introspection thật
+## 6. From mockOpaqueToken() to Real HTTP Introspection
 
-Opaque token cần một phép kiểm chứng khác với JWT. Ở Reactive, `mockOpaqueToken()` tạo sẵn `BearerTokenAuthentication` trong security context, còn introspection thật dùng `ReactiveOpaqueTokenIntrospector` để gửi token tới Authorization Server.
+Opaque tokens require a different verification style than JWTs. In Reactive, `mockOpaqueToken()` pre-builds a `BearerTokenAuthentication` in the security context, whereas real introspection uses `ReactiveOpaqueTokenIntrospector` to send the token to an Authorization Server.
 
-### 6.1. Test mutator chỉ kiểm tra quyền
+### 6.1. Mutator Test Checking Permissions Only
 
 ```java
 client.mutateWith(mockOpaqueToken()
@@ -426,11 +426,11 @@ client.mutateWith(mockOpaqueToken()
     .expectStatus().isOk();
 ```
 
-Đây là **đoạn ví dụ trong một test class WebFlux có chain opaque-token**, không phải nối trực tiếp vào JWT chain ở mục 3. Nó không gọi introspection; ngay cả khi test gắn `active=true` lên map attributes, đó cũng chỉ là dữ liệu do test giả lập.
+This is an **example snippet inside a WebFlux test class with an opaque-token chain**, not wired directly to the JWT chain from section 3. It does not invoke introspection; even if a test sets `active=true` in the attributes map, that is still test-simulated data.
 
-### 6.2. Dùng introspector thực với WireMock
+### 6.2. Using a Real Introspector with WireMock
 
-Tạo một cấu hình Resource Server **riêng** sử dụng opaque token:
+Create a **separate** Resource Server configuration using opaque tokens:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -465,7 +465,7 @@ class OpaqueReportsController {
 }
 ```
 
-Dùng Spring Boot auto-configuration để tạo **ReactiveOpaqueTokenIntrospector thật** từ URL và test credentials. Một WireMock server local đóng vai trò endpoint HTTP:
+Let Spring Boot auto-configuration build a **real `ReactiveOpaqueTokenIntrospector`** from a URL and test credentials. A local WireMock server acts as the HTTP endpoint:
 
 ```java
 @SpringBootTest(
@@ -564,17 +564,17 @@ class OpaqueIntrospectionIT {
 }
 ```
 
-Các method `post`, `postRequestedFor`, `urlEqualTo`, `containing` và `okJson` đến từ WireMock 3. Ví dụ dùng HTTP server giả lập tại loopback và **không** thay `ReactiveOpaqueTokenIntrospector` bằng Mockito.
+Methods `post`, `postRequestedFor`, `urlEqualTo`, `containing`, and `okJson` come from WireMock 3. The example uses a loopback mock HTTP server and **does not** replace `ReactiveOpaqueTokenIntrospector` with Mockito.
 
-**Điều kiện quan trọng:** application context của test phải sử dụng `OpaqueApiSecurity` và introspector thật; không nên đồng thời khởi động JWT chain ở mục 3 cho cùng endpoint mà không xác định `securityMatcher`/`@Order`. Nếu production đã định nghĩa introspector tùy biến, các property `opaquetoken.*` có thể không thay được bean đó. Hãy cấu hình chính xác implementation được dùng và kiểm tra bằng request trên WireMock.
+**Important condition:** the test application context must use `OpaqueApiSecurity` and the real introspector; do not start the JWT chain from section 3 for the same endpoints simultaneously without configuring `securityMatcher`/`@Order`. If production defines a custom introspector bean, `opaquetoken.*` properties may not override that bean. Configure the exact implementation in use and verify via WireMock requests.
 
-Test mức này chứng minh **HTTP introspection request đã được gửi và response `active` đã được xử lý**. Nó vẫn chưa chứng minh token thực được nhà cung cấp cấp hoặc thu hồi: trạng thái `active` đang do WireMock trả về. Muốn chứng minh tích hợp với Authorization Server staging, phải dùng token thật của môi trường đó và xác nhận điều kiện cấp/thu hồi.
+Tests at this level prove **the HTTP introspection request was sent and the `active` response was processed**. They still do not prove a real token was issued or revoked by the provider: `active` status is returned by WireMock. To verify integration with a staging Authorization Server, use real staging tokens and verify issuance/revocation behavior.
 
-## 7. OAuth2/OIDC login: mutator bỏ qua nhiều bước hơn
+## 7. OAuth2/OIDC Login: Mutators Skip Even More Steps
 
-`mockOAuth2Login()` và `mockOidcLogin()` của Spring Security Test tạo authentication tương tự một người đã đăng nhập, thích hợp cho test truy cập trang sau login. Nhưng chúng thường **bỏ qua** chuỗi HTTP giữa browser, ứng dụng và Authorization Server.
+Spring Security Test's `mockOAuth2Login()` and `mockOidcLogin()` create authentication resembling a logged-in user, great for testing post-login page access. Yet they **skip** the HTTP exchange between browser, application, and Authorization Server.
 
-Một test sau login bằng mutator:
+A post-login test using the mutator:
 
 ```java
 client.mutateWith(mockOidcLogin()
@@ -589,44 +589,44 @@ client.mutateWith(mockOidcLogin()
     .expectStatus().isOk();
 ```
 
-Kết quả thành công chỉ nói rằng app có thể sử dụng `OidcUser` giả do test tạo. Nó không chứng minh code callback hợp lệ, state chống CSRF, PKCE, nonce, ID token signature hay token endpoint.
+Success here only says the app can consume the mock `OidcUser` built by the test. It does not prove valid code callbacks, anti-CSRF `state`, PKCE, `nonce`, ID token signatures, or the token endpoint.
 
-### 7.1. Những ca login thực cần bổ sung
+### 7.1. Real Login Cases You Need to Add
 
-Để test luồng login qua HTTP, tạo **Authorization Server thử nghiệm** có các endpoint `authorization`, `token` và nếu dùng OIDC thì cả JWKS/UserInfo/metadata tùy cấu hình. Có thể dùng WireMock/MockWebServer kết hợp JWT signer kiểm thử hoặc một Authorization Server test fixture.
+To test the login flow over HTTP, create a **test Authorization Server** exposing `authorization`, `token`, and for OIDC also JWKS/UserInfo/metadata per configuration. You can use WireMock/MockWebServer with a test JWT signer or an Authorization Server test fixture.
 
-Một kịch bản tiêu chuẩn:
+A standard scenario:
 
-1. **Khởi phát login:** request `GET /oauth2/authorization/{registrationId}` tới WebFlux app thực; kỳ vọng redirect đến authorization endpoint và có `state`. Với OIDC, có thể có `nonce` và PKCE `code_challenge` khi cấu hình.
-2. **Giữ session và state:** lưu session cookie từ response khởi phát login; fake Authorization Server phát mã `code` rồi redirect về callback. Callback phải dùng **chính state đã lưu**.
-3. **Đổi authorization code:** gọi `GET /login/oauth2/code/{registrationId}?code=...&state=...` với đúng session cookie; xác nhận WebFlux OAuth2 Client thực sự `POST` đến token endpoint.
-4. **Kiểm tra token response:** fake Authorization Server trả access token. Với OIDC, phải có ID token được **ký bằng khóa test**, issuer/audience/nonce/time hợp lệ theo validator đang dùng. Application xác thực ID token và tạo login session.
-5. **Đọc session đã đăng nhập:** gọi một endpoint bảo vệ bằng session cookie sau callback, kiểm tra identity mong đợi.
-6. **Ca âm tính:** gửi sai `state`, callback không có session ban đầu, code sai, ID token signature sai, nonce sai hoặc token endpoint báo lỗi. Kiểm tra login thất bại và không có session xác thực.
+1. **Initiate login:** send `GET /oauth2/authorization/{registrationId}` to the real WebFlux app; expect a redirect to the authorization endpoint carrying `state`. For OIDC, also expect `nonce` and PKCE `code_challenge` when configured.
+2. **Preserve session and state:** save the session cookie from the login-initiation response; the fake Authorization Server issues `code` and redirects to the callback. The callback must carry **the exact saved state**.
+3. **Exchange authorization code:** call `GET /login/oauth2/code/{registrationId}?code=...&state=...` with the matching session cookie; confirm WebFlux OAuth2 Client actually `POST`s to the token endpoint.
+4. **Verify token response:** the fake Authorization Server returns an access token. For OIDC, include an ID token **signed with the test key**, with valid issuer/audience/nonce/timestamps per active validators. The app verifies the ID token and creates a login session.
+5. **Read logged-in session:** call a protected endpoint with the post-callback session cookie and verify the expected identity.
+6. **Negative cases:** send wrong `state`, callback missing initial session, invalid code, bad ID token signature, wrong nonce, or failing token endpoint. Verify login fails and no authenticated session is created.
 
-Cấu hình OAuth2 Client/WebFlux thường cần một `ReactiveClientRegistrationRepository` với registration và provider endpoints phù hợp, cộng repository lưu authorization request/session. Với OIDC, cấu hình thêm `issuer`/`jwk-set-uri`/`user-info-uri` tương ứng. Không dùng token của môi trường production trong test.
+OAuth2 Client/WebFlux configuration typically needs a `ReactiveClientRegistrationRepository` with matching registration and provider endpoints, plus a repository storing authorization requests/sessions. For OIDC, configure `issuer`/`jwk-set-uri`/`user-info-uri` accordingly. Never use production tokens in tests.
 
-### 7.2. Đừng đoán một status cố định cho mọi lỗi login
+### 7.2. Do Not Guess One Fixed Status for Every Login Error
 
-Khi OAuth2 login gặp lỗi, kết quả có thể là redirect tới failure URL, status `401`/`403` hoặc phản hồi của exception handler tùy cấu hình ứng dụng. Điều cần xác nhận là **không tạo phiên đăng nhập thành công** và callback sai không được chấp nhận. Ngoài HTTP status, hãy kiểm tra session, security context sau callback và request tới token endpoint.
+When OAuth2 login fails, the outcome can be a redirect to a failure URL, `401`/`403`, or an exception handler response depending on app config. What must be confirmed is that **no successful login session is created** and invalid callbacks are rejected. Beyond HTTP status, inspect the session, post-callback security context, and requests to the token endpoint.
 
-| Bước cần kiểm chứng | Test chỉ dùng `mockOidcLogin()` | Login HTTP qua fake Authorization Server |
+| Step to Verify | Test Using Only `mockOidcLogin()` | HTTP Login via Fake Authorization Server |
 | --- | --- | --- |
-| Trang sau login đọc `OidcUser` | Có | Có |
-| Sinh `state` và giữ trong session | Không | Có |
-| Kiểm tra callback `state` đúng | Không | Có |
-| Gửi authorization code đến token endpoint | Không | Có |
-| Kiểm tra ID token signature | Không | Có khi dùng validator/decoder thật |
-| Kiểm tra `nonce` (OIDC) | Không | Có khi OIDC flow được cấu hình và test thực thi |
-| Identity Provider production hoạt động | Không | Chưa; chỉ với môi trường tích hợp thực |
+| Post-login page reads `OidcUser` | Yes | Yes |
+| Generate `state` and store in session | No | Yes |
+| Verify callback `state` matches | No | Yes |
+| Send authorization code to token endpoint | No | Yes |
+| Verify ID token signature | No | Yes, with real validator/decoder |
+| Verify `nonce` (OIDC) | No | Yes, when OIDC flow is configured and executed |
+| Production Identity Provider works | No | Not yet; only in real integration environment |
 
-### 7.3. OAuth2 Client gọi downstream cũng là một đường khác
+### 7.3. OAuth2 Client Calling Downstream Is Another Path
 
-Nếu ứng dụng sử dụng `WebClient` với `ServerOAuth2AuthorizedClientExchangeFilterFunction` để gọi downstream, một test chỉ `mockOAuth2Client()` hoặc trả `OAuth2AuthorizedClient` giả chưa chứng minh **token đã được đính vào HTTP request gửi đi**. Hãy dùng WireMock/MockWebServer quan sát chính xác header `Authorization: Bearer <token>` tại API downstream. Nếu muốn kiểm tra cấp phát token, giữ `ReactiveOAuth2AuthorizedClientManager` thật và stub token endpoint. Đây là một ranh giới riêng với việc kiểm tra login hoặc Resource Server JWT.
+If the application uses `WebClient` with `ServerOAuth2AuthorizedClientExchangeFilterFunction` to call downstream services, a test using only `mockOAuth2Client()` or returning a mock `OAuth2AuthorizedClient` does not prove **the token was attached to the outgoing HTTP request**. Use WireMock/MockWebServer to observe the exact `Authorization: Bearer <token>` header at the downstream API. To test token acquisition, keep the real `ReactiveOAuth2AuthorizedClientManager` and stub the token endpoint. This boundary is separate from testing login or Resource Server JWTs.
 
-## 8. WebTestClient in-process và gọi server thật
+## 8. In-Process WebTestClient vs. Calling a Live Server
 
-Khi kiểm thử mutator, ta thường bind `WebTestClient` vào `ApplicationContext` và gắn `springSecurity()`:
+When testing mutators, we typically bind `WebTestClient` to `ApplicationContext` and apply `springSecurity()`:
 
 ```java
 WebTestClient inProcess = WebTestClient
@@ -641,9 +641,9 @@ inProcess.mutateWith(mockJwt())
     .exchange();
 ```
 
-Đường này cho phép Spring Security Test đưa authentication giả vào WebFlux test chain.
+This path lets Spring Security Test inject mock authentication into the WebFlux test chain.
 
-Để kiểm tra authentication thực qua HTTP, có thể dùng `@SpringBootTest(webEnvironment = RANDOM_PORT)` + `@AutoConfigureWebTestClient` hoặc một client `bindToServer()` trỏ tới port của server. Khi đó **gửi raw credential trong request**:
+To test real authentication over HTTP, use `@SpringBootTest(webEnvironment = RANDOM_PORT)` + `@AutoConfigureWebTestClient` or a `bindToServer()` client pointed at the server port. Then **send raw credentials in the request**:
 
 ```java
 http.get()
@@ -653,35 +653,35 @@ http.get()
     .expectStatus().isOk();
 ```
 
-Không coi `mutateWith(mockJwt())` hay `mockOidcLogin()` là bằng chứng một server ngoài đã chấp nhận token/login: mutator không biến một JWT giả thành compact JWS đã ký hay thực hiện redirect/callback.
+Never treat `mutateWith(mockJwt())` or `mockOidcLogin()` as evidence that an external server accepted a token/login: mutators do not turn a mock JWT into a signed compact JWS or run redirects/callbacks.
 
-Lưu ý rằng “full context” và “real HTTP server” là hai chiều độc lập. Một integration test `@SpringBootTest(webEnvironment = MOCK)` có thể nạp full context nhưng vẫn xử lý in-process. Một JWT được ký thật có thể đi qua decoder thật ở cả hai chế độ; HTTP server thật chỉ cần khi mục tiêu bao gồm network/transport hoặc luồng callback/cookie ngoài tiến trình.
+Note that "full context" and "real HTTP server" are two independent dimensions. A `@SpringBootTest(webEnvironment = MOCK)` integration test loads the full context while still running in-process. A real signed JWT can go through a real decoder in both modes; a real HTTP server is needed when the goal includes network/transport or out-of-process callback/cookie flows.
 
-## 9. Những ca âm tính đặc biệt quan trọng
+## 9. Particularly Important Negative Cases
 
-Một bài kiểm thử authentication mạnh cần chứng minh **credential không hợp lệ bị từ chối**, vì test chỉ có ca `200` có thể xanh ngay cả khi authorization filter bị bỏ qua hoặc endpoint vô tình `permitAll()`.
+A strong authentication test suite must prove **invalid credentials are rejected**, because a `200`-only test can stay green even when authorization filters are bypassed or endpoints are accidentally `permitAll()`.
 
-| Bối cảnh | Dữ liệu âm tính | Kết quả thông thường | Bằng chứng cần có |
+| Context | Negative Data | Typical Outcome | Evidence Needed |
 | --- | --- | --- | --- |
-| JWT real decoder | Chữ ký bằng khóa không tin cậy | `401` | Không được decode thành authentication |
-| JWT real decoder | Token hết hạn | `401` | Validator thời gian đã chạy |
-| JWT real decoder | Issuer sai | `401` nếu cấu hình issuer validator | Validator issuer đang được áp dụng |
-| JWT real decoder | Audience sai | `401` **nếu có audience validator** | Không tự giả định decoder mặc định kiểm tra audience |
-| JWT đã xác thực | Scope sai | `403` | Authorization policy từ chối |
-| Opaque introspection | `active:false` | `401` | Introspector HTTP thực nhận response inactive |
-| Opaque introspection | `active:true`, thiếu scope | `403` | Authentication hợp lệ nhưng thiếu authority |
-| OAuth2 login | Callback sai `state` | Login thất bại | Session ban đầu không bị dùng trái phép |
-| OIDC login | ID token ký bằng khóa khác | Login thất bại | ID token signature verification thực |
-| OAuth2/OIDC login | Token endpoint trả lỗi | Login thất bại | Xử lý lỗi token exchange |
-| API chưa có authentication | Không gửi Bearer/session | `401` hoặc redirect tùy entry point | Endpoint thực sự được bảo vệ |
+| Real JWT decoder | Signed with untrusted key | `401` | Not decoded into authentication |
+| Real JWT decoder | Expired token | `401` | Timestamp validator ran |
+| Real JWT decoder | Wrong issuer | `401` if issuer validator configured | Issuer validator is active |
+| Real JWT decoder | Wrong audience | `401` **if audience validator exists** | Do not assume default decoder checks audience |
+| Authenticated JWT | Wrong scope | `403` | Authorization policy denies |
+| Opaque introspection | `active:false` | `401` | Real HTTP introspector received inactive response |
+| Opaque introspection | `active:true`, missing scope | `403` | Valid authentication lacking authority |
+| OAuth2 login | Callback with wrong `state` | Login fails | Initial session not misused |
+| OIDC login | ID token signed with wrong key | Login fails | Real ID token signature verification |
+| OAuth2/OIDC login | Token endpoint returns error | Login fails | Token exchange error handling |
+| Unauthenticated API | Missing Bearer/session | `401` or redirect per entry point | Endpoint is genuinely protected |
 
-Đặc biệt, test `mockJwt()` với `.jwt(jwt -> jwt.claim("exp", ...))` không kiểm tra validator expiration vì decoder đã bị bỏ qua. Test `mockOidcLogin()` tự gắn `email` hay `nonce` vào ID token giả cũng không chứng minh OIDC token validation.
+Specifically, a `mockJwt()` test with `.jwt(jwt -> jwt.claim("exp", ...))` does not test expiration validators because the decoder was bypassed. A `mockOidcLogin()` test setting `email` or `nonce` on a mock ID token does not prove OIDC token validation.
 
-## 10. Các bẫy làm test “xanh” nhưng thiếu bảo đảm
+## 10. Traps That Produce "Green" Tests Without Real Guarantees
 
-### 10.1. Vừa dùng mutator vừa gửi Authorization header
+### 10.1. Using Both a Mutator and an Authorization Header
 
-Ví dụ:
+Example:
 
 ```java
 client.mutateWith(mockJwt()
@@ -694,78 +694,78 @@ client.mutateWith(mockJwt()
     .expectStatus().isOk();
 ```
 
-Đừng suy ra token `garbage` đã được Resource Server chấp nhận. Authentication giả đã được cung cấp; hành vi xử lý đồng thời Bearer header và test context còn phụ thuộc filter setup. Khi muốn kiểm tra decoder, **không dùng `mockJwt()`** trong request đó.
+Do not infer that the `garbage` token was accepted by the Resource Server. Mock authentication was already supplied; handling both a Bearer header and test context depends on filter setup. When testing the decoder, **do not use `mockJwt()`** on that request.
 
-### 10.2. Mock toàn bộ decoder trong test “signature verification”
+### 10.2. Mocking the Entire Decoder in a "Signature Verification" Test
 
-Nếu `when(decoder.decode("x")).thenReturn(Mono.just(jwt))`, đó là test **giả lập kết quả decode**, không phải test xác minh chữ ký. Một ca JWT thật phải dùng `NimbusReactiveJwtDecoder` thật cùng token JWS được ký; phải có negative test khi chữ ký sai.
+If `when(decoder.decode("x")).thenReturn(Mono.just(jwt))`, that tests **mocking decode results**, not signature verification. A real JWT test must use the real `NimbusReactiveJwtDecoder` with signed JWS tokens and include a negative test for invalid signatures.
 
-### 10.3. Test login chỉ bằng @WithMockUser
+### 10.3. Testing Login Only with @WithMockUser
 
-`@WithMockUser` tạo identity cho Spring Security Test, không chạy OAuth2 Client redirect, token exchange hoặc OIDC login. Nó vẫn rất hữu ích cho các controller đã nhận authentication hợp lệ. Hãy mô tả nó là test authorization/business behavior, rồi bổ sung một login integration test cho authentication protocol.
+`@WithMockUser` creates an identity for Spring Security Test; it does not execute OAuth2 Client redirects, token exchanges, or OIDC login. It remains very useful for controllers receiving valid authentication. Label it as an authorization/business behavior test, then add a login integration test for the authentication protocol.
 
-### 10.4. Mock security chain hoặc tắt filters
+### 10.4. Mocking the Security Chain or Disabling Filters
 
-Một `WebTestClient.bindToController(controller)` thuần hoặc HTTP test bỏ qua `SecurityWebFilterChain` không xác nhận bộ lọc authentication. Test có thể trả `200` vì controller được gọi trực tiếp. Cần bind application context chứa security chain và `springSecurity()` hoặc chạy server thật với chain production.
+A plain `WebTestClient.bindToController(controller)` or an HTTP test bypassing `SecurityWebFilterChain` does not verify authentication filters. Tests may return `200` because the controller is invoked directly. Bind an application context containing the security chain plus `springSecurity()`, or run a real server with the production chain.
 
-### 10.5. Nhầm lỗi authorization với lỗi authentication
+### 10.5. Confusing Authorization Errors with Authentication Errors
 
-`401 Unauthorized` và `403 Forbidden` có ý nghĩa khác nhau:
+`401 Unauthorized` and `403 Forbidden` mean different things:
 
-- `401`: không có authentication hợp lệ (token thiếu/invalid/expired).
-- `403`: đã có authentication nhưng không đủ authority, hoặc request bị policy khác như CSRF chặn.
-- `200`: request qua được các cơ chế đang cấu hình.
+- `401`: no valid authentication (missing/invalid/expired token).
+- `403`: authenticated without sufficient authority, or blocked by another policy like CSRF.
+- `200`: request passed all configured checks.
 
-Trong OAuth2 login hướng browser, ứng dụng có thể redirect thay vì trả `401`. Luôn căn cứ vào authentication entry point/security chain thực tế.
+In browser-oriented OAuth2 login, the app may redirect instead of returning `401`. Always base expectations on the actual authentication entry point/security chain.
 
-### 10.6. Dùng decoder thật nhưng không dùng đúng validator production
+### 10.6. Using a Real Decoder Without Production Validators
 
-Một test ký JWT rồi đưa public key test vào `NimbusReactiveJwtDecoder` kiểm tra được chữ ký. Nó không tự chứng minh đã kiểm tra `audience`, `issuer`, `token_use`, `typ` hay yêu cầu business riêng. Chỉ khẳng định những validators được **cấu hình rõ ràng** và có negative test chứng minh.
+A test signing a JWT and passing a test public key to `NimbusReactiveJwtDecoder` verifies signatures. It does not automatically prove `audience`, `issuer`, `token_use`, `typ`, or custom business rules are checked. Claim coverage only for validators that are **explicitly configured** and verified with negative tests.
 
-### 10.7. Không cô lập test credentials và trạng thái session
+### 10.7. Failing to Isolate Test Credentials and Session State
 
-Khi test login/callback, lưu đúng cookie và `state` của từng luồng, không dùng chung chúng giữa Alice/Bob. Dùng cặp khóa, client secrets và token giả riêng của test; không ghi access token thật lên log/assertion/CI artifacts. Nếu ứng dụng cache JWKS, authorized client hoặc introspection, cần reset/điều khiển fixture để kết quả không phụ thuộc test trước.
+When testing login/callbacks, keep each flow's cookies and `state` separate—never share them across Alice/Bob. Use dedicated test keypairs, client secrets, and dummy tokens; never write real access tokens to logs, assertions, or CI artifacts. If the app caches JWKS, authorized clients, or introspection results, reset or control fixtures so outcomes never depend on prior tests.
 
-## 11. Bộ kiểm thử đề xuất cho một API Reactive có JWT và OAuth2 Login
+## 11. Recommended Test Suite for a Reactive API with JWT and OAuth2 Login
 
-Một module WebFlux dùng JWT Resource Server và OAuth2 Login thường cần **ba nhóm test**:
+A WebFlux module using JWT Resource Server and OAuth2 Login typically needs **three test groups**:
 
-1. **Policy slice nhanh** với `@WebFluxTest` và `mockJwt()`/`mockOidcLogin()`: kiểm tra endpoint nào được phép, endpoint nào bị `403`, principal/claims được sử dụng đúng; mock service để tránh phụ thuộc DB.
-2. **Authentication integration** với `@SpringBootTest` + real decoder/introspector: gửi Bearer token đã ký hoặc opaque token thực sự đi qua HTTP introspection; kiểm tra `200/401/403`, chữ ký sai, token hết hạn, active false và scope sai.
-3. **Protocol integration** với fake OAuth2/OIDC Authorization Server: chạy authorization redirect/callback, state/nonce, token endpoint, ID token verification, session và các ca lỗi tương ứng. Nếu app gọi downstream, kiểm tra cả header Bearer gửi đi.
+1. **Fast policy slice** with `@WebFluxTest` and `mockJwt()`/`mockOidcLogin()`: verify which endpoints are allowed, which return `403`, and that principals/claims are used properly; mock services to avoid DB dependencies.
+2. **Authentication integration** with `@SpringBootTest` + real decoder/introspector: send real signed Bearer tokens or opaque tokens through HTTP introspection; verify `200/401/403`, invalid signatures, expired tokens, `active: false`, and wrong scopes.
+3. **Protocol integration** with a fake OAuth2/OIDC Authorization Server: exercise authorization redirect/callback, state/nonce, token endpoint, ID token verification, sessions, and corresponding error cases. If the app calls downstream services, verify outbound Bearer headers too.
 
-Một nhóm có thể dùng mutator, nhóm khác dùng fake HTTP server. Điều quan trọng là **không thay đổi tên test để làm phạm vi kiểm chứng trông lớn hơn thực tế**.
+One group can use mutators while others use a fake HTTP server. What matters is **never renaming tests to make verification coverage look broader than it really is**.
 
-Ma trận bàn giao kiểm thử:
+Test handoff matrix:
 
-| Khẳng định muốn đưa vào báo cáo | Test tối thiểu cần có |
+| Claim to Include in Report | Minimum Required Test |
 | --- | --- |
-| User có scope được truy cập API | `mockJwt()` với scope đúng và scope sai |
-| Resource Server đọc Bearer header | Raw header + decoder mock, verify `decode(rawToken)` |
-| JWT signature verification hoạt động | Token ký thật + decoder thật, ít nhất một ca chữ ký sai `401` |
-| Expiration/issuer validation hoạt động | Decoder thật + negative test từng claim theo validator đã cấu hình |
-| Opaque introspection HTTP hoạt động | Introspector HTTP thật + fake endpoint, verify request/`active` |
-| OIDC login xử lý state/code đúng | Khởi phát login, giữ session, callback và fake token endpoint |
-| ID token signature/nonce được kiểm tra | Login OIDC thật với ID token test ký đúng và sai |
-| App gửi Bearer token ra downstream | HTTP client thật + WireMock assert exact `Authorization` |
+| Users with scope can access API | `mockJwt()` with matching scope and wrong scope |
+| Resource Server reads Bearer header | Raw header + mock decoder, verify `decode(rawToken)` |
+| JWT signature verification works | Real signed token + real decoder, at least one bad-signature `401` |
+| Expiration/issuer validation works | Real decoder + negative test per configured validator claim |
+| Opaque HTTP introspection works | Real HTTP introspector + fake endpoint, verify request/`active` |
+| OIDC login handles state/code properly | Initiate login, preserve session, callback, and fake token endpoint |
+| ID token signature/nonce verified | Real OIDC login with validly and invalidly signed test ID tokens |
+| App sends Bearer token downstream | Real HTTP client + WireMock asserting exact `Authorization` |
 
-## 12. Bài thực hành
+## 12. Hands-On Exercise
 
-1. Tạo API WebFlux `GET /api/reports` yêu cầu `SCOPE_reports.read`. Dùng `mockJwt()` chạy test `200` và `403`, xác nhận decoder mock không được gọi.
-2. Bỏ mutator, gửi `Authorization: Bearer fixture-jwt` và mock `ReactiveJwtDecoder` trả `Jwt`. Dùng Mockito verify `decode("fixture-jwt")`. Ghi rõ test này chưa kiểm tra chữ ký.
-3. Dùng `NimbusReactiveJwtDecoder.withPublicKey(...)` thật, sinh khóa RSA test và ký JWT RS256. Viết test token hợp lệ `200`, sai chữ ký `401`, hết hạn `401`, token hợp lệ thiếu scope `403`.
-4. Tạo một test class WebFlux khác với Resource Server opaque token. Dùng `mockOpaqueToken()` kiểm tra policy rồi thay bằng Bearer header + introspection HTTP thật tới WireMock. Verify path, token form và `active:false` bị từ chối.
-5. Nếu ứng dụng làm OAuth2/OIDC Client, tạo fake Authorization Server, thử login redirect và callback có đúng session/state. Thêm ca callback sai state và ID token ký sai; kiểm tra ứng dụng **không** tạo login session.
-6. Phân loại từng test trong báo cáo là **authorization with fake principal**, **authentication interface mock**, **cryptographic/HTTP authentication integration** hoặc **OAuth2/OIDC protocol integration**.
+1. Create a WebFlux API `GET /api/reports` requiring `SCOPE_reports.read`. Use `mockJwt()` to run `200` and `403` tests, confirming the mock decoder is never called.
+2. Remove the mutator, send `Authorization: Bearer fixture-jwt`, and mock `ReactiveJwtDecoder` to return a `Jwt`. Use Mockito to verify `decode("fixture-jwt")`. Explicitly note this test does not check signatures.
+3. Use a real `NimbusReactiveJwtDecoder.withPublicKey(...)`, generate a test RSA keypair, and sign RS256 JWTs. Write tests for valid token `200`, invalid signature `401`, expired `401`, and valid token missing scope `403`.
+4. Create another WebFlux test class for an opaque-token Resource Server. Use `mockOpaqueToken()` to test policy, then replace it with a Bearer header + real HTTP introspection against WireMock. Verify the path, token form, and `active:false` rejection.
+5. If the app acts as an OAuth2/OIDC Client, build a fake Authorization Server and test login redirect and callback with matching session/state. Add cases for wrong callback `state` and wrongly signed ID token; confirm the app **does not** create a login session.
+6. Classify each test in your report as **authorization with fake principal**, **authentication interface mock**, **cryptographic/HTTP authentication integration**, or **OAuth2/OIDC protocol integration**.
 
-**Tiêu chí hoàn thành:** bạn chứng minh bằng test rằng các bước Spring Security Test đã mô phỏng có thể thực sự chạy với credential và protocol phù hợp. Một ca dùng `mockJwt()`/`mockOidcLogin()` xanh là bằng chứng có giá trị cho logic sau xác thực, nhưng chỉ các ca Bearer/JWS/introspection/callback thực mới tạo bằng chứng cho những ranh giới authentication tương ứng.
+**Completion Criteria:** You demonstrate through tests that the steps simulated by Spring Security Test actually work with real credentials and protocols. A passing `mockJwt()`/`mockOidcLogin()` test is valid evidence for post-authentication logic, while only real Bearer/JWS/introspection/callback tests provide evidence for the corresponding authentication boundaries.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security — Reactive Testing OAuth2](https://docs.spring.io/spring-security/reference/reactive/test/web/oauth2.html): `mockJwt()`, `mockOpaqueToken()`, `mockOAuth2Login()`, `mockOidcLogin()`.
-- [Spring Security — Reactive WebTestClient Setup](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html): `springSecurity()` và cách bind WebTestClient.
+- [Spring Security — Reactive WebTestClient Setup](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html): `springSecurity()` and binding `WebTestClient`.
 - [Spring Security — Reactive OAuth2 Resource Server JWT](https://docs.spring.io/spring-security/reference/reactive/oauth2/resource-server/jwt.html): `ReactiveJwtDecoder`, JWT validation, authorities.
-- [Spring Security — Reactive OAuth2 Resource Server Opaque Token](https://docs.spring.io/spring-security/reference/reactive/oauth2/resource-server/opaque-token.html): `ReactiveOpaqueTokenIntrospector` và introspection.
-- [Spring Security — Reactive OAuth2 Login](https://docs.spring.io/spring-security/reference/reactive/oauth2/login/index.html): authorization code và OAuth2 login trong WebFlux.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token, issuer/audience, nonce và validation.
-- [RFC 7662 — OAuth2 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): request và response introspection.
+- [Spring Security — Reactive OAuth2 Resource Server Opaque Token](https://docs.spring.io/spring-security/reference/reactive/oauth2/resource-server/opaque-token.html): `ReactiveOpaqueTokenIntrospector` and introspection.
+- [Spring Security — Reactive OAuth2 Login](https://docs.spring.io/spring-security/reference/reactive/oauth2/login/index.html): authorization code and OAuth2 login in WebFlux.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token, issuer/audience, nonce, and validation.
+- [RFC 7662 — OAuth2 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): introspection request and response.

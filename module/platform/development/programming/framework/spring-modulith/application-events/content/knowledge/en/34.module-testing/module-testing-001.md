@@ -1,28 +1,28 @@
 # ApplicationModuleTest
 
-`@ApplicationModuleTest` là annotation kiểm thử của Spring Modulith dùng để khởi động Spring application context trong phạm vi một application module. Thay vì luôn khởi động toàn bộ ứng dụng như một integration test thông thường, bài test có thể tập trung vào module đang kiểm thử và chỉ đưa các module phụ thuộc cần thiết vào context.
+`@ApplicationModuleTest` is Spring Modulith's testing annotation used to bootstrap a Spring application context scoped to a single application module. Instead of always starting the entire application like a typical integration test, the test can focus on the module under test and include only the required dependent modules in the context.
 
-Với ứng dụng dùng application events, cách kiểm thử này giúp xác nhận module phát event đúng khi nghiệp vụ xảy ra, listener trong module phản ứng đúng và các dependency giữa module được khai báo rõ. Spring Modulith còn cung cấp `Scenario` để kiểm thử luồng event, bao gồm việc chờ event được phát và xác minh kết quả của listener bất đồng bộ.
+For applications using application events, this testing approach helps verify that a module publishes the right events when business logic runs, that listeners within the module react properly, and that dependencies between modules are clearly declared. Spring Modulith also provides `Scenario` for testing event flows, including waiting for events to be published and verifying the outcomes of asynchronous listeners.
 
-## 1. Vì sao cần kiểm thử theo module?
+## 1. Why test by module?
 
-Một ứng dụng Spring Modulith thường có nhiều module nghiệp vụ. Mỗi module sở hữu một phần mô hình và hành vi, nhưng vẫn có thể giao tiếp với module khác qua application event. Nếu mọi test đều dùng toàn bộ application context, test suite có thể khởi động chậm, phụ thuộc nhiều cấu hình và khó xác định module nào gây lỗi.
+A Spring Modulith application typically has multiple business modules. Each module owns part of the model and behavior, while still communicating with other modules through application events. If every test boots the full application context, the test suite can start slowly, depend on extensive configuration, and make it hard to pinpoint which module caused a failure.
 
-Kiểm thử theo module giúp:
+Module-level testing helps:
 
-- Khởi động đúng phạm vi thành phần thuộc module đang kiểm thử.
-- Phát hiện module phụ thuộc ngoài dự kiến khi context không thể khởi động ở chế độ cô lập.
-- Kiểm tra các use case và listener của module trong môi trường Spring thực tế.
-- Giữ các test tập trung vào hợp đồng giữa module thay vì chi tiết triển khai nội bộ của module khác.
-- Giảm chi phí khởi động so với việc luôn nạp toàn bộ ứng dụng, tùy cấu hình và số dependency.
+- Boot the exact scope of components belonging to the module under test.
+- Detect unexpected module dependencies when the context fails to start in isolation.
+- Test module use cases and listeners in a realistic Spring environment.
+- Keep tests focused on inter-module contracts rather than internal implementation details of other modules.
+- Reduce startup overhead compared to always loading the entire application, depending on configuration and dependency count.
 
-Ví dụ, module `orders` phát `OrderPlaced`. Module `inventory` nhận event để giữ hàng, còn module `notifications` gửi xác nhận. Test của module `orders` nên xác nhận use case tạo đơn phát đúng event. Test của module `inventory` nên xác nhận listener xử lý `OrderPlaced` đúng. Mỗi module kiểm tra trách nhiệm mà nó sở hữu.
+For example, the `orders` module publishes `OrderPlaced`. The `inventory` module receives the event to reserve stock, while the `notifications` module sends a confirmation. Tests for the `orders` module should verify that the order-placement use case publishes the expected event. Tests for the `inventory` module should verify that its listener handles `OrderPlaced` properly. Each module tests the responsibility it owns.
 
-## 2. `@ApplicationModuleTest` hoạt động thế nào?
+## 2. How does `@ApplicationModuleTest` work?
 
-`@ApplicationModuleTest` là annotation kiểm thử tích hợp của Spring Modulith. Annotation này xác định module chứa test class và bootstrap context theo phạm vi module đó. Test class thường được đặt trong package của module cần kiểm thử để Spring Modulith xác định module phù hợp.
+`@ApplicationModuleTest` is Spring Modulith's integration testing annotation. It identifies the module containing the test class and bootstraps a context scoped to that module. The test class is usually placed in the package of the module to be tested so that Spring Modulith can resolve the target module.
 
-Ví dụ cấu trúc package:
+Example package structure:
 
 ```text
 com.acme.shop
@@ -38,7 +38,7 @@ com.acme.shop
     └── NotificationModuleIntegrationTests.java
 ```
 
-Test của module `orders` có thể khai báo:
+A test for the `orders` module can be declared as:
 
 ```java
 import org.springframework.modulith.test.ApplicationModuleTest;
@@ -53,26 +53,26 @@ class OrderModuleIntegrationTests {
 
     @Test
     void createsAnOrder() {
-        // Thực hiện use case qua API công khai của module.
+        // Execute the use case through the module's public API.
     }
 }
 ```
 
-Test chạy với Spring context được giới hạn theo module `orders` và chế độ bootstrap đang chọn. `OrderManagement` đại diện cho API ứng dụng của module; test nên tương tác qua API này thay vì khởi tạo trực tiếp các class nội bộ nếu mục tiêu là kiểm thử tích hợp module.
+The test runs with a Spring context restricted to the `orders` module and the selected bootstrap mode. `OrderManagement` represents the module's application API; tests should interact through this API rather than instantiating internal classes directly when the goal is module integration testing.
 
-Để sử dụng annotation, dự án cần có test support tương ứng của Spring Modulith, thường là dependency `spring-modulith-starter-test` phù hợp với dòng phiên bản Spring Boot/Spring Modulith đang dùng. Không trộn các artifact Spring Modulith khác phiên bản trong cùng test runtime.
+To use the annotation, the project needs the corresponding Spring Modulith test support, typically the `spring-modulith-starter-test` dependency matching the Spring Boot/Spring Modulith version line in use. Do not mix Spring Modulith artifacts of different versions in the same test runtime.
 
-## 3. Các bootstrap mode
+## 3. Bootstrap modes
 
-`@ApplicationModuleTest` hỗ trợ các chế độ bootstrap để điều chỉnh phạm vi module được đưa vào application context. Ba chế độ thường dùng là:
+`@ApplicationModuleTest` supports bootstrap modes to adjust the scope of modules included in the application context. The three commonly used modes are:
 
-| Mode | Phạm vi | Khi nên dùng |
+| Mode | Scope | When to use |
 | --- | --- | --- |
-| `STANDALONE` | Chỉ module đang kiểm thử. | Kiểm tra module có thể hoạt động với các dependency được thay thế hoặc cấu hình trong test. |
-| `DIRECT_DEPENDENCIES` | Module đang kiểm thử và các module mà nó phụ thuộc trực tiếp. | Kiểm tra module cùng các collaborator module trực tiếp cần cho use case. |
-| `ALL_DEPENDENCIES` | Module đang kiểm thử và toàn bộ dependency theo quan hệ bắc cầu. | Kiểm tra một luồng cần nhiều module phụ thuộc thực sự. |
+| `STANDALONE` | Only the module under test. | To verify the module can work with dependencies replaced or configured in the test. |
+| `DIRECT_DEPENDENCIES` | The module under test and the modules it directly depends on. | To test the module along with the direct collaborator modules required for a use case. |
+| `ALL_DEPENDENCIES` | The module under test and all transitive dependencies. | To test a flow that requires multiple actual dependent modules. |
 
-Chế độ mặc định là `STANDALONE`. Có thể chỉ định rõ mode:
+The default mode is `STANDALONE`. You can explicitly specify a mode:
 
 ```java
 import org.springframework.modulith.test.ApplicationModuleTest;
@@ -82,15 +82,15 @@ class OrderModuleIntegrationTests {
 }
 ```
 
-Hãy chọn phạm vi nhỏ nhất vẫn kiểm tra được hành vi cần thiết. Nếu test chỉ cần kiểm tra logic của module `orders`, `STANDALONE` giúp bộc lộ dependency ngoài module. Nếu use case cần module khác thực sự tham gia, `DIRECT_DEPENDENCIES` hoặc `ALL_DEPENDENCIES` có thể phù hợp hơn.
+Choose the smallest scope that still verifies the required behavior. If a test only needs to verify logic within the `orders` module, `STANDALONE` helps surface external module dependencies. If a use case requires other modules to actually participate, `DIRECT_DEPENDENCIES` or `ALL_DEPENDENCIES` may be more appropriate.
 
-Không nên chuyển tất cả test sang `ALL_DEPENDENCIES` chỉ để làm context khởi động thành công. Cách đó có thể che giấu việc module đang phụ thuộc quá rộng. Khi một test chỉ chạy được ở mode rộng, hãy xem đó là tín hiệu để kiểm tra lại ranh giới module hoặc bổ sung test double phù hợp.
+Avoid switching all tests to `ALL_DEPENDENCIES` just to make the context start successfully. Doing so can hide overly broad module dependencies. When a test only passes in a broader mode, treat that as a signal to re-examine module boundaries or add appropriate test doubles.
 
-## 4. Kiểm thử API công khai của module
+## 4. Testing the module's public API
 
-Một module nên cung cấp API ứng dụng đủ rõ để các caller và test tương tác. Test module nên gọi API này để kiểm tra hành vi, thay vì truy cập trực tiếp repository hoặc service nội bộ.
+A module should expose a clear enough application API for callers and tests to interact with. Module tests should invoke this API to verify behavior rather than accessing internal repositories or services directly.
 
-Ví dụ use case tạo đơn hàng:
+Example order-placement use case:
 
 ```java
 import java.util.UUID;
@@ -100,7 +100,7 @@ public interface OrderManagement {
 }
 ```
 
-Test có thể gọi API và xác minh kết quả nghiệp vụ:
+A test can call the API and verify the business result:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -119,22 +119,22 @@ class OrderModuleIntegrationTests {
 
     @Test
     void placesAnOrder() {
-        UUID orderId = orders.placeOrder(new PlaceOrder(/* dữ liệu test */));
+        UUID orderId = orders.placeOrder(new PlaceOrder(/* test data */));
 
         assertThat(orderId).isNotNull();
     }
 }
 ```
 
-Phần `PlaceOrder` cần được khởi tạo bằng dữ liệu hợp lệ theo mô hình của ứng dụng. Test tập trung vào kết quả quan sát được qua API module, để có thể thay đổi cách triển khai bên trong mà không phải viết lại test cho từng class nội bộ.
+`PlaceOrder` should be constructed with valid data according to the application's model. The test focuses on observable outcomes through the module API so that internal implementations can evolve without rewriting tests for individual internal classes.
 
-Nếu cần kiểm tra persistence, có thể inject repository hoặc query API trong test khi đó là điều cần thiết để xác minh kết quả. Tuy nhiên, test hành vi module nên ưu tiên API nghiệp vụ và chỉ kiểm tra chi tiết lưu trữ ở những test persistence chuyên biệt.
+If persistence needs to be checked, a repository or query API can be injected in the test when necessary to verify the outcome. However, module behavior tests should prioritize the business API and leave storage-detail checks to dedicated persistence tests.
 
-## 5. Kiểm thử application event bằng `Scenario`
+## 5. Testing application events with `Scenario`
 
-Spring Modulith cung cấp `Scenario` trong test support để kiểm thử tương tác dựa trên event. API này giúp kích hoạt một hành động hoặc publish event, chờ event mong đợi và xác minh event được quan sát.
+Spring Modulith provides `Scenario` in its test support for testing event-driven interactions. This API helps trigger an action or publish an event, wait for expected events, and verify the observed events.
 
-Ví dụ module `orders` phát `OrderPlaced` khi tạo đơn:
+Example where the `orders` module publishes `OrderPlaced` upon creating an order:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -157,7 +157,7 @@ class OrderEventTests {
 
     @Test
     void publishesOrderPlacedAfterCreatingAnOrder() {
-        scenario.stimulate(() -> orders.placeOrder(new PlaceOrder(/* dữ liệu test */)))
+        scenario.stimulate(() -> orders.placeOrder(new PlaceOrder(/* test data */)))
                 .andWaitForEventOfType(OrderPlaced.class)
                 .toArriveAndVerify(event ->
                         assertThat(event.orderId()).isNotNull());
@@ -165,9 +165,9 @@ class OrderEventTests {
 }
 ```
 
-`stimulate(...)` thực hiện hành động kích hoạt luồng nghiệp vụ. `andWaitForEventOfType(...)` chờ event có kiểu mong đợi được phát; `toArriveAndVerify(...)` chạy assertion trên event nhận được. Cách này phù hợp với listener bất đồng bộ vì test chờ theo sự kiện thay vì đoán thời điểm hoàn tất bằng một khoảng `sleep` cố định.
+`stimulate(...)` executes the action that triggers the business flow. `andWaitForEventOfType(...)` waits for an event of the expected type to be published; `toArriveAndVerify(...)` runs assertions on the received event. This approach works well with asynchronous listeners because the test waits on the event rather than guessing completion timing with a fixed `sleep`.
 
-Nếu chỉ muốn kiểm tra phản ứng của listener với một event đầu vào, có thể publish event trực tiếp trong scenario:
+If you only want to test how a listener reacts to an input event, you can publish the event directly in the scenario:
 
 ```java
 @Test
@@ -181,11 +181,11 @@ void reactsToOrderPlaced() {
 }
 ```
 
-Đây là ví dụ minh họa; constructor hoặc factory của event cần khớp với event DTO thực tế. Test nên xác minh hành vi qua event kết quả hoặc trạng thái được công khai, không phụ thuộc vào thứ tự thực thi nội bộ không được cam kết.
+This is an illustrative example; the event constructor or factory must match the actual event DTO. Tests should verify behavior via resulting events or publicly observable state, without relying on unguaranteed internal execution order.
 
-## 6. Kiểm thử listener của module nhận
+## 6. Testing receiving module listeners
 
-Module nhận nên có test riêng để xác minh listener chuyển event thành hành động nghiệp vụ đúng. Ví dụ, module `inventory` nhận `OrderPlaced` và phát `InventoryReserved` sau khi giữ hàng thành công.
+A receiving module should have dedicated tests verifying that its listener translates incoming events into the right business action. For example, the `inventory` module receives `OrderPlaced` and publishes `InventoryReserved` after reserving stock successfully.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -215,25 +215,25 @@ class InventoryEventTests {
 }
 ```
 
-Test này tập trung vào module `inventory`. Nếu `OrderPlaced` là event hợp đồng mà module inventory nhận, test có thể dùng fixture event để kích hoạt listener. Không cần khởi động toàn bộ module `orders` chỉ để kiểm tra phản ứng của inventory với payload đã xác định.
+This test focuses on the `inventory` module. If `OrderPlaced` is the contract event that the inventory module consumes, the test can use an event fixture to trigger the listener. There is no need to boot the entire `orders` module just to verify inventory's reaction to a well-defined payload.
 
-Nếu listener không phát event kết quả, có thể xác minh trạng thái thông qua API query của module hoặc repository trong phạm vi test. Khi kiểm tra trạng thái persistence, hãy bảo đảm test chờ listener hoàn tất trước khi đọc dữ liệu.
+If the listener does not emit a resulting event, state can be verified via the module's query API or repository within test scope. When checking persisted state, ensure the test waits for the listener to finish before reading the data.
 
-## 7. Kiểm thử listener bất đồng bộ và after-commit
+## 7. Testing asynchronous and after-commit listeners
 
-`@ApplicationModuleListener` thường được dùng khi listener cần chạy sau khi transaction nguồn commit và trong transaction riêng. Điều này có nghĩa test cần tạo một transaction thực sự commit để listener được kích hoạt.
+`@ApplicationModuleListener` is commonly used when a listener needs to run after the source transaction commits and within its own transaction. This means tests must create a transaction that actually commits for the listener to be triggered.
 
-Một lỗi thường gặp là đặt `@Transactional` trên test và để test framework rollback transaction ở cuối phương thức. Nếu transaction nguồn chưa commit, listener after-commit có thể chưa chạy. Khi đó, test có thể timeout dù listener triển khai đúng.
+A common mistake is putting `@Transactional` on the test and letting the test framework roll back the transaction at the end of the method. Because the source transaction never commits, after-commit listeners may not run. In that case, the test can time out even though the listener is implemented correctly.
 
-Các nguyên tắc khi kiểm thử:
+Guidelines for testing:
 
-- Không bọc test after-commit trong transaction sẽ luôn rollback nếu mục tiêu là xác minh listener được kích hoạt sau commit.
-- Tạo transaction boundary rõ ràng và để transaction nghiệp vụ commit trước khi chờ event.
-- Dùng `Scenario` để chờ event hoặc trạng thái mong đợi với timeout hữu hạn.
-- Không dùng `Thread.sleep` cố định vì thời gian xử lý phụ thuộc môi trường và tải.
-- Đảm bảo test không đọc projection hoặc dữ liệu listener trước khi listener hoàn tất.
+- Do not wrap an after-commit test in a transaction that always rolls back if the goal is to verify the listener runs after commit.
+- Establish clear transaction boundaries and let the business transaction commit before waiting for the event.
+- Use `Scenario` to wait for expected events or state with a finite timeout.
+- Do not use fixed `Thread.sleep` calls, as processing time depends on environment and load.
+- Ensure the test does not read projections or listener-written data before the listener finishes.
 
-Ví dụ dùng `TransactionTemplate` để tạo transaction có commit rõ ràng khi cần kiểm soát thủ công:
+Example using `TransactionTemplate` to create an explicitly committed transaction when manual control is needed:
 
 ```java
 import org.springframework.transaction.support.TransactionTemplate;
@@ -252,30 +252,30 @@ class OrderEventTests {
 
     void createOrderInCommittedTransaction() {
         transactions.executeWithoutResult(status ->
-                orders.placeOrder(new PlaceOrder(/* dữ liệu test */)));
+                orders.placeOrder(new PlaceOrder(/* test data */)));
     }
 }
 ```
 
-Đây là cách minh họa ranh giới transaction; trong test thực tế, cần kết hợp nó với `Scenario` hoặc cơ chế chờ listener để xác minh kết quả sau commit. Không gọi `commit()` thủ công trên transaction test được quản lý bởi framework.
+This illustrates transaction boundaries; in an actual test, combine it with `Scenario` or a listener-waiting mechanism to verify outcomes after commit. Do not call `commit()` manually on a framework-managed test transaction.
 
-## 8. Chọn bootstrap mode phù hợp với event test
+## 8. Choosing the right bootstrap mode for event tests
 
-Khi kiểm thử event, phạm vi context quyết định listener nào được đăng ký và module nào có thể tham gia luồng xử lý.
+When testing events, the context scope determines which listeners are registered and which modules can participate in the processing flow.
 
-- Dùng `STANDALONE` khi test module phát event hoặc module nhận có thể kiểm tra độc lập với module khác.
-- Dùng `DIRECT_DEPENDENCIES` khi luồng cần các module mà module đang test phụ thuộc trực tiếp.
-- Dùng `ALL_DEPENDENCIES` khi cần một luồng tích hợp đi qua nhiều module phụ thuộc bắc cầu.
+- Use `STANDALONE` when testing the event-publishing module or the receiving module independently of other modules.
+- Use `DIRECT_DEPENDENCIES` when the flow requires modules that the module under test directly depends on.
+- Use `ALL_DEPENDENCIES` when an integration flow spans multiple transitively dependent modules.
 
-Nếu một listener thuộc module khác không xuất hiện trong context `STANDALONE`, đó là hành vi theo phạm vi bootstrap. Không nên kết luận event không được phát chỉ vì listener ngoài module không được khởi tạo. Hãy kiểm thử publisher trong module nguồn và listener trong module nhận bằng các test riêng, sau đó thêm một số integration test rộng hơn để xác nhận luồng liên module quan trọng.
+If a listener from another module does not appear in a `STANDALONE` context, that is expected behavior of the bootstrap scope. Do not conclude an event was not published simply because an external module's listener was not instantiated. Test the publisher in the source module and the listener in the receiving module in separate tests, then add a few broader integration tests to verify critical cross-module flows.
 
-Test mode rộng hơn có thể kiểm tra wiring tích hợp, nhưng không thay thế test độc lập của từng module. Nếu mọi test đều dùng `ALL_DEPENDENCIES`, lỗi ranh giới và coupling có thể khó nhận ra.
+Broader test modes can verify integration wiring, but they do not replace isolated tests for each module. If every test uses `ALL_DEPENDENCIES`, boundary violations and coupling become harder to spot.
 
-## 9. Dùng test double cho dependency ngoài module
+## 9. Using test doubles for out-of-module dependencies
 
-Ở chế độ `STANDALONE`, một dependency bên ngoài module có thể không được nạp vào context. Nếu mục tiêu test là kiểm tra hành vi module hiện tại, có thể thay dependency bằng test double hoặc mock ở ranh giới phù hợp.
+In `STANDALONE` mode, a dependency outside the module may not be loaded into the context. If the test goal is to verify the current module's behavior, that dependency can be replaced with a test double or mock at the appropriate boundary.
 
-Ví dụ, module `orders` gọi một cổng thanh toán được khai báo như dependency:
+For example, the `orders` module calls a payment gateway declared as a dependency:
 
 ```java
 public interface PaymentGateway {
@@ -283,7 +283,7 @@ public interface PaymentGateway {
 }
 ```
 
-Test có thể thay implementation thật bằng mock bean theo phiên bản Spring đang dùng. Với các phiên bản Spring Framework hỗ trợ `@MockitoBean`, có thể dùng:
+The test can replace the real implementation with a mock bean according to the Spring version in use. In Spring Framework versions supporting `@MockitoBean`, you can use:
 
 ```java
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -299,55 +299,55 @@ class OrderPaymentTests {
 
     @Test
     void createsOrderWhenPaymentIsAuthorized() {
-        // Cấu hình mock và gọi API module.
+        // Configure the mock and invoke the module API.
     }
 }
 ```
 
-Ở các phiên bản Spring Boot cũ hơn, dự án có thể đang dùng `@MockBean`. Chọn annotation theo phiên bản dependency của dự án; không thêm đồng thời nhiều cơ chế mock bean cho cùng một collaborator.
+In older Spring Boot versions, the project may use `@MockBean`. Choose the annotation based on the project's dependency versions; do not combine multiple mock bean mechanisms for the same collaborator.
 
-Mock nên đặt ở ranh giới dependency bên ngoài hoặc hệ thống không thuộc module test. Không mock chính class đang kiểm thử hoặc quá nhiều collaborator nội bộ, vì test khi đó chỉ xác minh cách mock được gọi thay vì hành vi module.
+Mocks should sit at the boundary of external dependencies or systems outside the module under test. Avoid mocking the class under test itself or too many internal collaborators, as the test then verifies mock invocations rather than module behavior.
 
-## 10. Kiểm thử persistence và external dependency
+## 10. Testing persistence and external dependencies
 
-`@ApplicationModuleTest` khởi động Spring context trong phạm vi module, nhưng không tự động thay thế chiến lược kiểm thử database hoặc hệ thống ngoài.
+`@ApplicationModuleTest` boots a Spring context scoped to a module, but it does not automatically replace your testing strategy for databases or external systems.
 
-Với persistence:
+For persistence:
 
-- Dùng database phù hợp với ứng dụng khi cần xác minh query, constraint, transaction và mapping thực tế.
-- Có thể dùng Testcontainers để chạy cùng loại database với môi trường triển khai.
-- Không dựa hoàn toàn vào database in-memory nếu hành vi SQL hoặc locking khác với production.
-- Kiểm tra transaction listener và transaction nguồn theo đúng ranh giới.
+- Use a database matching the application when verifying real queries, constraints, transactions, and mappings.
+- Testcontainers can be used to run the same database engine as the deployment environment.
+- Do not rely solely on an in-memory database if SQL semantics or locking behavior differ from production.
+- Verify listener transactions and source transactions according to their intended boundaries.
 
-Với HTTP, broker hoặc hệ thống ngoài:
+For HTTP, message brokers, or external systems:
 
-- Dùng mock server hoặc test container khi cần xác minh giao thức thực tế.
-- Kiểm tra timeout, lỗi kết nối và retry ở test chuyên biệt.
-- Giữ unit test nhanh bằng fake/mock, rồi dùng một số integration test để xác nhận adapter.
-- Không gọi dịch vụ production hoặc dùng credential thật trong test.
+- Use mock servers or test containers when verifying actual protocol behavior.
+- Test timeouts, connection failures, and retries in dedicated tests.
+- Keep unit tests fast with fakes/mocks, and use a small set of integration tests to verify adapters.
+- Never call production services or use real credentials in tests.
 
-Test module nên tập trung vào module đang sở hữu hành vi. Kiểm thử adapter và hạ tầng có thể nằm ở test riêng để không làm mọi test module phụ thuộc vào broker hoặc dịch vụ ngoài.
+Module tests should focus on the module that owns the behavior. Adapter and infrastructure tests can live in separate test classes so not every module test depends on a broker or external service.
 
-## 11. Kiểm thử Event Publication Registry
+## 11. Testing the Event Publication Registry
 
-Event Publication Registry theo dõi publication tới transactional listener. Khi dùng persistent adapter, nó giúp xác định listener nào đã hoàn tất và publication nào còn dang dở để phục hồi.
+The Event Publication Registry tracks publications to transactional listeners. With a persistent adapter, it helps identify which listeners have completed and which publications remain incomplete for recovery.
 
-Một số hành vi nên được xác minh bằng integration test phù hợp:
+Key behaviors to verify with appropriate integration tests:
 
-- Publication được đăng ký trong transaction nguồn và không còn hiệu lực nếu transaction nguồn rollback.
-- Listener thành công dẫn tới publication được ghi nhận hoàn tất.
-- Listener thất bại không bị đánh dấu hoàn tất sai.
-- Một listener lỗi không làm mất trạng thái độc lập của listener khác.
-- Publication chưa hoàn tất có thể được truy vấn hoặc resubmit theo API của phiên bản Spring Modulith.
-- Serializer có thể đọc event payload đã lưu nếu ứng dụng cần xử lý lại sau deploy.
+- A publication is registered within the source transaction and does not persist if the source transaction rolls back.
+- A successful listener results in the publication being marked as completed.
+- A failing listener is not erroneously marked as completed.
+- One failing listener does not corrupt the independent completion state of another listener.
+- Incomplete publications can be queried or resubmitted via the API of your Spring Modulith version.
+- The serializer can read stored event payloads if the application needs to reprocess them after a deployment.
 
-Không nên phụ thuộc vào tên bảng hoặc cột nội bộ của registry trong test module thông thường. Nếu cần xác minh persistence adapter, hãy viết integration test dành riêng cho adapter và schema do phiên bản framework quản lý. Ưu tiên API công khai khi kiểm tra trạng thái publication.
+Avoid coupling regular module tests to internal registry table or column names. When verifying a persistence adapter, write dedicated integration tests for the adapter and framework-managed schema. Prefer public APIs when inspecting publication status.
 
-## 12. Phân biệt ApplicationModuleTest và architecture verification
+## 12. Distinguishing ApplicationModuleTest and architecture verification
 
-`@ApplicationModuleTest` kiểm thử hành vi module trong Spring application context. Nó không tự động thay thế việc xác minh kiến trúc toàn bộ module.
+`@ApplicationModuleTest` tests module behavior inside a Spring application context. It does not automatically replace full-module architecture verification.
 
-Spring Modulith cung cấp `ApplicationModules` để kiểm tra cấu trúc module và các quy tắc phụ thuộc. Một architecture test có thể viết như sau:
+Spring Modulith provides `ApplicationModules` to check module structure and dependency rules. An architecture test can be written as follows:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -362,23 +362,23 @@ class ModularityTests {
 }
 ```
 
-Test này xác minh các quy tắc kiến trúc mà Spring Modulith nhận diện, chẳng hạn dependency giữa module và các vi phạm cấu trúc. Nó không chạy use case tạo đơn hoặc kiểm tra listener xử lý event.
+This test verifies the architectural rules recognized by Spring Modulith, such as inter-module dependencies and structural violations. It does not run the order-placement use case or check how listeners process events.
 
-Hai loại test bổ sung cho nhau:
+The two kinds of tests complement each other:
 
-| Loại test | Mục tiêu |
+| Test type | Purpose |
 | --- | --- |
-| Unit test | Kiểm tra logic class hoặc hàm riêng lẻ. |
-| `@ApplicationModuleTest` | Kiểm tra hành vi module trong Spring context giới hạn theo module. |
-| Event `Scenario` test | Kiểm tra kích hoạt event và phản ứng của listener, bao gồm xử lý bất đồng bộ. |
-| Architecture verification | Kiểm tra cấu trúc module và dependency rule. |
-| Full application integration test | Kiểm tra một số luồng xuyên nhiều module và hạ tầng tích hợp. |
+| Unit test | Verify logic of an individual class or function. |
+| `@ApplicationModuleTest` | Verify module behavior in a module-scoped Spring context. |
+| Event `Scenario` test | Verify event triggering and listener reactions, including async handling. |
+| Architecture verification | Verify module structure and dependency rules. |
+| Full application integration test | Verify a few flows spanning multiple modules and integrated infrastructure. |
 
-Không nên dùng một full application test duy nhất để thay cho các test module và architecture test. Mỗi loại test cung cấp một lớp bảo đảm khác nhau.
+Do not use a single full-application test in place of module tests and architecture tests. Each test layer provides a distinct level of assurance.
 
-## 13. Tổ chức test suite theo trách nhiệm module
+## 13. Organizing the test suite by module responsibility
 
-Một cách tổ chức dễ duy trì là đặt test gần module mà nó kiểm tra và phân nhóm theo mục tiêu:
+A maintainable organization places tests close to the module they verify and groups them by purpose:
 
 ```text
 orders/
@@ -397,37 +397,37 @@ inventory/
     └── InventoryEventTests.java
 ```
 
-Tên package và vị trí thư mục thực tế có thể khác, nhưng test class cần nằm trong package mà Spring Modulith có thể xác định module mục tiêu. Không đặt mọi test ở package gốc nếu điều đó làm module được suy ra không rõ ràng.
+Actual package names and directory locations may vary, but test classes should reside in a package from which Spring Modulith can unambiguously resolve the target module. Avoid placing all tests in the root package if doing so leaves the inferred module ambiguous.
 
-Giữ fixture event và dữ liệu test dễ đọc. Nếu nhiều test dùng chung fixture, tạo builder hoặc factory trong test source set. Không đưa dữ liệu test vào production module chỉ để tiện khởi tạo test.
+Keep event fixtures and test data readable. If multiple tests share fixtures, create builders or factories in the test source set. Do not place test data inside production modules solely for test-setup convenience.
 
-## 14. Các lỗi thường gặp khi dùng `@ApplicationModuleTest`
+## 14. Common pitfalls with `@ApplicationModuleTest`
 
-- **Test không tìm thấy module:** test class nằm ngoài package của module hoặc package structure không khớp cấu hình ứng dụng.
-- **Thiếu bean dependency:** mode `STANDALONE` không nạp module khác mà test đang trực tiếp cần. Chọn mode phù hợp hoặc thay dependency bằng test double.
-- **Context quá rộng:** dùng `ALL_DEPENDENCIES` cho mọi test khiến thời gian khởi động tăng và che giấu coupling.
-- **Listener after-commit không chạy:** test transaction bị rollback thay vì commit.
-- **Test async chập chờn:** dùng `Thread.sleep` thay vì chờ event hoặc điều kiện với timeout.
-- **Mock quá sâu:** mock toàn bộ collaborator làm test không còn xác minh hành vi module.
-- **Nhầm architecture test:** nghĩ rằng context khởi động thành công đồng nghĩa module dependency rules đều hợp lệ.
-- **Phụ thuộc schema registry nội bộ:** test truy vấn trực tiếp bảng framework thay vì API công khai.
-- **Không kiểm tra listener failure:** chỉ test happy path, bỏ qua publication chưa hoàn tất và retry.
+- **Test cannot locate the module:** the test class is outside the module package or the package structure does not match the application layout.
+- **Missing dependency bean:** `STANDALONE` mode does not load another module that the test directly needs. Pick the appropriate mode or replace the dependency with a test double.
+- **Overly broad context:** using `ALL_DEPENDENCIES` for all tests increases startup time and hides coupling.
+- **After-commit listener does not run:** the test transaction rolls back instead of committing.
+- **Flaky async tests:** using `Thread.sleep` instead of waiting for events or conditions with a timeout.
+- **Over-mocking:** mocking all collaborators leaves the test unable to verify real module behavior.
+- **Confusing with architecture tests:** assuming a booting context means all module dependency rules are valid.
+- **Depending on internal registry schema:** tests query framework tables directly instead of using public APIs.
+- **Not testing listener failures:** only testing the happy path and ignoring incomplete publications and retries.
 
-Khi test context không khởi động, hãy đọc nguyên nhân bean thiếu và module chứa bean đó. Đừng lập tức mở rộng bootstrap mode; trước tiên xác định dependency có thuộc hợp đồng của module hay chỉ là một test fixture cần thay thế.
+When a test context fails to start, read the cause of the missing bean and which module owns it. Do not immediately widen the bootstrap mode; first determine whether the dependency belongs to the module's contract or is just a test fixture to replace.
 
-## 15. Checklist cho ApplicationModuleTest
+## 15. Checklist for ApplicationModuleTest
 
-- [ ] Test class nằm trong package của module cần kiểm thử.
-- [ ] Dependency test support của Spring Modulith phù hợp với phiên bản ứng dụng.
-- [ ] Bootstrap mode được chọn theo phạm vi hành vi cần xác minh.
-- [ ] Test tương tác qua API công khai của module khi có thể.
-- [ ] Dependency ngoài module được thay thế có chủ đích nếu dùng `STANDALONE`.
-- [ ] Event flow được kiểm thử bằng `Scenario` khi cần chờ event/listener bất đồng bộ.
-- [ ] Test after-commit tạo transaction commit thật.
-- [ ] Listener success, failure và retry có test phù hợp.
-- [ ] Persistence adapter được kiểm tra bằng database phù hợp khi cần.
-- [ ] Event Publication Registry được kiểm tra qua API công khai và integration test chuyên biệt.
-- [ ] Architecture verification được chạy riêng bằng `ApplicationModules.verify()`.
-- [ ] Test không phụ thuộc vào `Thread.sleep` hoặc thứ tự bất đồng bộ không được bảo đảm.
+- [ ] Test class resides in the package of the module under test.
+- [ ] Spring Modulith test support dependency matches the application version.
+- [ ] Bootstrap mode is chosen based on the scope of behavior being verified.
+- [ ] Tests interact through the module's public API whenever possible.
+- [ ] Out-of-module dependencies are intentionally replaced when using `STANDALONE`.
+- [ ] Event flows are tested with `Scenario` when waiting for async events/listeners.
+- [ ] After-commit tests create genuinely committed transactions.
+- [ ] Listener success, failure, and retry have appropriate tests.
+- [ ] Persistence adapters are tested against an appropriate database when needed.
+- [ ] The Event Publication Registry is tested via public APIs and dedicated integration tests.
+- [ ] Architecture verification runs separately via `ApplicationModules.verify()`.
+- [ ] Tests do not rely on `Thread.sleep` or unguaranteed async ordering.
 
-`@ApplicationModuleTest` giúp kiểm thử ứng dụng theo đúng ranh giới module mà Spring Modulith hướng tới. Khi kết hợp bootstrap mode phù hợp, `Scenario` cho event flow, transaction boundary rõ ràng và architecture verification riêng, test suite có thể xác nhận hành vi của từng module mà vẫn phát hiện các vấn đề tích hợp giữa chúng.
+`@ApplicationModuleTest` enables testing applications along the exact module boundaries Spring Modulith promotes. When combined with the right bootstrap mode, `Scenario` for event flows, clear transaction boundaries, and separate architecture verification, the test suite confirms each module's behavior while still catching integration issues between them.

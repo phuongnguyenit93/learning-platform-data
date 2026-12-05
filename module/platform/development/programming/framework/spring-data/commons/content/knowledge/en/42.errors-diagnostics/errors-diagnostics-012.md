@@ -1,67 +1,67 @@
-# Page, count, Sort hoặc ScrollPosition trả dữ liệu sai kỳ vọng
+# Page, count, Sort, or ScrollPosition returning unexpected data
 
-## 1. Tách lỗi dữ liệu, metadata và vị trí tiếp tục
+## 1. Separate data bugs, metadata bugs, and resume-position bugs
 
-Trong chương **Lỗi và chẩn đoán** của module **SPRING_DATA_COMMONS**, “phân trang trả sai” có thể chỉ nhiều vấn đề khác nhau:
+In the **Errors and diagnostics** chapter of the **SPRING_DATA_COMMONS** module, "pagination returns wrong results" can refer to several distinct problems:
 
-- Đúng bản ghi nhưng sai thứ tự.
-- Đúng nội dung trang nhưng total không đúng.
-- Trang đầu bị bỏ qua vì nhầm chỉ số.
-- Một bản ghi xuất hiện ở hai trang.
-- Scrolling mất phần tử đầu tiên.
-- Cursor không tiếp tục đúng khi filter hoặc sort thay đổi.
+- Right records, wrong order.
+- Right page content, wrong total.
+- First page skipped due to index confusion.
+- One record appearing on two pages.
+- Scrolling dropping the first element.
+- Cursor failing to resume properly when filters or sorts change.
 
-Các hiện tượng đó cần được kiểm tra tại những lớp khác nhau: yêu cầu đầu vào, query nội dung, query count, thứ tự và trạng thái scrolling.
+These symptoms must be checked at different layers: input request, content query, count query, ordering, and scrolling state.
 
-Một cách phân tích:
+One way to analyze it:
 
 ~~~text
-Filter + page/size hoặc ScrollPosition + Sort
+Filter + page/size or ScrollPosition + Sort
                        |
                        v
-             Query thực tế của store
+             Actual store query
                        |
                        v
-        Content + metadata hoặc Window
+        Content + metadata or Window
                        |
                        v
-          Mapper / API / giao diện sử dụng
+          Mapper / API / consuming UI
 ~~~
 
-Đừng bắt đầu bằng cách cộng hoặc trừ một đơn vị trong nhiều lớp cùng lúc. Trước tiên cần ghi nhận giá trị tại đúng ranh giới.
+Do not start by adding or subtracting one across multiple layers at once. First record the values at each boundary.
 
-Bài dùng **Java 17 và Spring Data JPA/Commons 3.5** để minh họa. Các khả năng truy vấn, count và scrolling phải được đối chiếu lại khi dùng store hoặc phiên bản khác.
+This lesson uses **Java 17 and Spring Data JPA/Commons 3.5** for illustration. Querying, counting, and scrolling capabilities must be cross-checked when using another store or version.
 
-## 2. Đọc đúng metadata của Page
+## 2. Read `Page` metadata accurately
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 | --- | --- |
-| `getNumber()` | Chỉ số trang hiện tại |
-| `getSize()` | Kích thước trang được yêu cầu |
-| `getNumberOfElements()` | Số phần tử thực tế trong trang hiện tại |
-| `getTotalElements()` | Tổng số phần tử của tập kết quả phù hợp |
-| `getTotalPages()` | Tổng số trang theo metadata hiện có |
-| `hasNext()` | Có trang tiếp theo theo metadata hay không |
+| `getNumber()` | Current page index |
+| `getSize()` | Requested page size |
+| `getNumberOfElements()` | Actual number of elements on the current page |
+| `getTotalElements()` | Total elements in the matching result set |
+| `getTotalPages()` | Total pages per available metadata |
+| `hasNext()` | Whether a next page exists per metadata |
 
-Ví dụ có 7 kết quả phù hợp, kích thước trang 3:
+Example with 7 matching results, page size 3:
 
-| Page number | Content kỳ vọng | Number of elements | Total elements | Total pages |
+| Page number | Expected content | Number of elements | Total elements | Total pages |
 | --- | --- | --- | --- | --- |
-| 0 | 3 phần tử đầu | 3 | 7 | 3 |
-| 1 | 3 phần tử tiếp | 3 | 7 | 3 |
-| 2 | 1 phần tử cuối | 1 | 7 | 3 |
+| 0 | First 3 elements | 3 | 7 | 3 |
+| 1 | Next 3 elements | 3 | 7 | 3 |
+| 2 | Last 1 element | 1 | 7 | 3 |
 
-Ở trang cuối, size vẫn có thể là 3 nhưng numberOfElements là 1. Đây không phải lỗi.
+On the last page, `size` can still be 3 while `numberOfElements` is 1. This is not a bug.
 
-Trang vượt phạm vi có thể rỗng dù total vẫn lớn hơn 0. Không dùng riêng `isLast()` để kết luận chỉ số được yêu cầu chính là chỉ số của trang cuối hợp lệ.
+An out-of-range page can be empty even when `total` is greater than 0. Do not use `isLast()` alone to conclude that the requested index is the index of the last valid page.
 
-`Page` có metadata tổng; `Slice` tập trung vào một phần kết quả cùng khả năng đi tiếp; `Window` cung cấp vị trí để tiếp tục scrolling. Không lấy các kiểu này thay thế nhau mà giữ nguyên mọi kỳ vọng về total.
+`Page` carries total metadata; `Slice` focuses on a chunk of results plus continuation capability; `Window` provides positions for continued scrolling. Do not swap these types while keeping all expectations about totals unchanged.
 
-## 3. Mô hình tái hiện nhỏ và có thứ tự rõ ràng
+## 3. Small reproduction model with deterministic ordering
 
-Các public type sau đặt trong các file Java riêng cùng package `example.feed`. Ứng dụng đã có cấu hình JPA, repository và database test phù hợp.
+The following public types live in separate Java files under package `example.feed`. The application already has appropriate JPA configuration, repositories, and a test database.
 
-### 3.1. Entity minh họa
+### 3.1. Illustrative entity
 
 ~~~java
 package example.feed;
@@ -122,7 +122,7 @@ public class FeedItem {
 }
 ~~~
 
-ID được fixture gán trực tiếp để dễ đối chiếu. Trong ứng dụng khác có thể dùng chiến lược ID khác; yêu cầu là có khóa phân biệt ổn định.
+IDs are assigned directly by the fixture for easy comparison. Another application may use a different ID strategy; the requirement is having a stable tie-breaker key.
 
 ### 3.2. Repository
 
@@ -171,34 +171,34 @@ public interface FeedRepository
 }
 ~~~
 
-Method Page có thể dùng Pageable để nhận sort động. Method Window dùng query derivation, giới hạn ba phần tử và thứ tự cố định.
+The `Page` methods can accept dynamic sorting via `Pageable`. The `Window` method uses query derivation, a cap of three elements, and fixed ordering.
 
-Không gắn `@Query` dạng chuỗi vào method Window rồi mặc định mọi khả năng scrolling vẫn được hỗ trợ. Phần giới hạn theo module được trình bày ở mục 9.
+Do not attach a string-based `@Query` to a `Window` method and assume all scrolling features remain supported. Module-specific limitations are covered in Section 9.
 
-## 4. Chỉ số trang và offset: xác định nơi chuyển đổi
+## 4. Page index and offset: pinpoint where conversion happens
 
-### 4.1. PageRequest dùng chỉ số từ 0
+### 4.1. `PageRequest` is 0-indexed
 
 ~~~java
-PageRequest.of(0, 20); // Trang đầu
-PageRequest.of(1, 20); // Trang thứ hai
+PageRequest.of(0, 20); // First page
+PageRequest.of(1, 20); // Second page
 ~~~
 
-Với PageRequest thông thường:
+For a standard `PageRequest`:
 
 ~~~text
 offset = pageNumber × pageSize
 ~~~
 
-`PageRequest.of(1, 20)` không có nghĩa bắt đầu tại phần tử thứ nhất. Nó yêu cầu trang có chỉ số 1, tương ứng bỏ qua 20 phần tử của tập đã lọc và sắp xếp.
+`PageRequest.of(1, 20)` does not mean starting at element 1. It requests page index 1, which corresponds to skipping 20 elements of the filtered and sorted set.
 
-Page number phải không âm và page size phải lớn hơn 0. Xem [PageRequest của Commons 3.5](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/domain/PageRequest.java).
+The page number must be non-negative and the page size must be greater than 0. See [PageRequest in Commons 3.5](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/domain/PageRequest.java).
 
-### 4.2. Giao diện đếm từ 1 chỉ nên chuyển đổi một lần
+### 4.2. A 1-based UI must convert only once
 
-Nếu API công khai chủ ý nhận trang đầu là 1, hãy chuyển sang chỉ số nội bộ tại một ranh giới rõ ràng.
+If a public API intentionally accepts 1 as the first page, convert to the 0-based internal index at one clear boundary.
 
-Ví dụ helper nhận số trang của giao diện:
+Example helper accepting a UI page number:
 
 ~~~java
 package example.feed;
@@ -220,14 +220,14 @@ public final class FeedPaging {
 
         if (uiPage < 1 || size < 1 || size > 100) {
             throw new IllegalArgumentException(
-                    "Trang hoặc kích thước không hợp lệ");
+                    "Invalid page or size");
         }
 
         String property = switch (sortKey) {
             case "created" -> "createdAt";
             case "title" -> "title";
             default -> throw new IllegalArgumentException(
-                    "Không hỗ trợ khóa sắp xếp");
+                    "Unsupported sort key");
         };
 
         Sort sort = Sort.by(direction, property)
@@ -238,63 +238,63 @@ public final class FeedPaging {
 }
 ~~~
 
-Helper này dành cho đầu vào đếm từ 1 chưa được chuyển đổi. Nếu web argument resolver hoặc lớp khác đã chuyển sang chỉ số từ 0, không trừ thêm lần nữa.
+This helper is for unconverted 1-based input. If a web argument resolver or another layer already converted to 0-based indexing, do not subtract 1 a second time.
 
-Cũng cần kiểm tra page size thực tế sau khi áp dụng giới hạn của API. Một request size=100 nhưng resolver giới hạn còn 20 có thể làm caller diễn giải sai offset nếu chỉ nhìn request gốc.
+Also check the actual page size after API limits are applied. A request with `size=100` capped to `20` by a resolver can cause callers to misinterpret offsets if they look only at the original request.
 
-### 4.3. Không trộn đơn vị
+### 4.3. Do not mix units
 
-Những giá trị sau khác nhau:
+These values are distinct:
 
-- Page number: số trang theo quy ước nội bộ.
-- Offset: số phần tử bị bỏ qua trong tập kết quả.
-- Vị trí scrolling: ranh giới dùng để tiếp tục.
-- Chỉ số trong một Window: vị trí cục bộ của phần tử trong Window đó.
+- Page number: page index per internal convention.
+- Offset: number of elements skipped in the result set.
+- Scrolling position: boundary used to resume.
+- Index inside a `Window`: local position of an element within that `Window`.
 
-Nếu client gửi offset=40, không truyền thẳng 40 vào tham số pageNumber với kỳ vọng lấy từ phần tử 40.
+If a client sends `offset=40`, do not pass `40` straight into `pageNumber` expecting to start at element 40.
 
-## 5. Count phải đếm cùng một tập logic với content
+## 5. Count must count the same logical set as content
 
-### 5.1. Kiểm tra lại predicate
+### 5.1. Re-check predicates
 
-Trong method search, query nội dung và countQuery đều có tenantId và status.
+In the `search` method, both the content query and `countQuery` include `tenantId` and `status`.
 
-Một lỗi thường gặp là query nội dung lọc tenant, trạng thái và quyền hiển thị, nhưng query count chỉ đếm mọi bản ghi của tenant. Content có thể đúng trong khi total quá lớn.
+A common bug is when the content query filters by tenant, status, and visibility permissions, while the count query only counts all records for the tenant. The content can be right while the total is inflated.
 
-Lập bảng đối chiếu:
+Build a comparison table:
 
-| Thành phần | Query content | Query count |
+| Component | Content query | Count query |
 | --- | --- | --- |
-| Tenant | Phải tương ứng | Phải tương ứng |
-| Trạng thái | Phải tương ứng | Phải tương ứng |
-| Điều kiện quyền/visibility | Phải tương ứng | Phải tương ứng |
-| Join làm thay đổi tập root | Cần phân tích | Cần phân tích tương ứng |
-| Group hoặc distinct | Xác định đơn vị kết quả | Đếm đúng đơn vị đó |
-| Sort | Cần cho thứ tự content | Thường không phải điều kiện đếm |
+| Tenant | Must match | Must match |
+| Status | Must match | Must match |
+| Permission/visibility conditions | Must match | Must match |
+| Joins altering the root set | Requires analysis | Requires corresponding analysis |
+| Grouping or distinct | Defines the result unit | Must count that exact unit |
+| Sort | Needed for content order | Usually not a counting condition |
 
-Không lấy repository.count() không có filter làm total cho một query đã lọc, trừ khi đó chính là hợp đồng mong muốn.
+Do not use an unfiltered `repository.count()` as the total for a filtered query unless that is explicitly the desired contract.
 
-### 5.2. Đếm root khác đếm dòng join
+### 5.2. Counting roots differs from counting joined rows
 
-Nếu một đối tượng gốc có nhiều bản ghi con, join có thể tạo nhiều dòng cho cùng root.
+If a root object has multiple child records, a join can produce multiple rows per root.
 
-Khi màn hình hiển thị các root duy nhất, count cần phản ánh số root phù hợp. Một phép đếm dòng join không tự bằng số root đó.
+When the screen displays distinct roots, the count must reflect matching roots. Counting joined rows does not automatically equal that root count.
 
-Với query có DISTINCT hoặc GROUP BY, cần xác định rõ “một phần tử” là entity, giá trị khác nhau hay một nhóm. Không suy tên method countDistinct... luôn biểu đạt đúng loại distinct mà nghiệp vụ cần.
+For queries with `DISTINCT` or `GROUP BY`, clarify what "one element" means: an entity, a distinct value, or a group. Do not assume a `countDistinct...` method name always expresses the exact distinct semantics business logic requires.
 
-Native query phức tạp hoặc query có cấu trúc đặc biệt có thể cần countQuery riêng hay implementation tùy chỉnh. Đừng thay toàn bộ SELECT bằng count(*) một cách máy móc.
+Complex native queries or special query shapes may require a dedicated `countQuery` or custom implementation. Do not mechanically swap `SELECT ...` with `count(*)`.
 
-### 5.3. Page không luôn chạy COUNT
+### 5.3. `Page` does not always run `COUNT`
 
-Có những đường thực thi suy ra total từ content và Pageable để tránh COUNT khi đã đủ thông tin. Việc không thấy COUNT trong log chưa tự chứng minh metadata bị lỗi.
+Some execution paths infer the total from content and `Pageable` to skip `COUNT` when enough information is already known. Not seeing `COUNT` in logs does not by itself prove metadata is broken.
 
-Cơ chế tối ưu có thể xem tại [PageableExecutionUtils](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/support/PageableExecutionUtils.java).
+This optimization can be seen in [PageableExecutionUtils](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/support/PageableExecutionUtils.java).
 
-Nếu query join, việc khử trùng hoặc xử lý sau truy vấn làm số phần tử không còn phản ánh đúng hình dạng mà cơ chế phân trang giả định, cần phân tích cả query lẫn bước tạo Page. Không kết luận chỉ từ một trang ngắn.
+If a joined query, deduplication, or post-query processing alters the element count so it no longer reflects the shape assumed by pagination, analyze both the query and the `Page` construction step. Do not jump to conclusions from a single short page.
 
-### 5.4. Đừng tự làm mất metadata khi map
+### 5.4. Do not discard metadata while mapping
 
-Cách dễ sai:
+Error-prone approach:
 
 ~~~java
 new PageImpl<>(
@@ -303,38 +303,38 @@ new PageImpl<>(
         mappedContent.size());
 ~~~
 
-Kích thước content của một trang không phải tổng số phần tử phù hợp.
+The size of one page's content is not the total number of matching elements.
 
-Nếu chỉ chuyển đổi một-một, có thể giữ metadata bằng:
+For a one-to-one transformation, preserve metadata using:
 
 ~~~java
 Page<FeedCard> cards = page.map(item ->
         new FeedCard(item.getId(), item.getTitle()));
 ~~~
 
-Ví dụ trên giả định ứng dụng có record `FeedCard(Long id, String title)`.
+The snippet above assumes the application has `record FeedCard(Long id, String title)`.
 
-Nếu lọc bớt phần tử trong Java sau khi query xong, giữ total cũ cũng có thể sai. Điều kiện quyết định tập kết quả nên được biểu đạt ở query hoặc trong thiết kế phân trang phù hợp.
+If you filter out elements in Java after the query finishes, keeping the old total can also be wrong. Conditions determining the result set should be expressed in the query or in a suitable pagination design.
 
-`PageImpl` còn có thể điều chỉnh total dựa vào content của trang cuối để giảm bất nhất; vì vậy total sau khi bọc không phải lúc nào cũng là bản sao nguyên giá trị đầu vào. Xem [API PageImpl](https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/domain/PageImpl.html).
+`PageImpl` can also adjust the total based on the content of the last page to reduce inconsistencies; thus the total after wrapping is not always a verbatim copy of the input value. See [PageImpl API](https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/domain/PageImpl.html).
 
-## 6. Sort: đúng property, đúng chiều và có khóa phân biệt
+## 6. `Sort`: right property, right direction, and a tie-breaker key
 
-### 6.1. Property Java khác tên cột
+### 6.1. Java properties differ from column names
 
-Entity có property `createdAt` được map sang cột `created_at`. Với query theo domain model, sort thông thường sử dụng:
+The entity has property `createdAt` mapped to column `created_at`. For domain-model queries, sorting typically uses:
 
 ~~~java
 Sort.by("createdAt");
 ~~~
 
-Không tự đổi thành `Sort.by("created_at")` chỉ vì database dùng tên cột đó.
+Do not switch to `Sort.by("created_at")` just because the database uses that column name.
 
-Với JPQL tùy chỉnh, sort còn có thể tham chiếu alias hợp lệ trong query. Quy tắc không giống việc truyền nguyên một biểu thức SQL tùy ý vào tên property.
+With custom JPQL, sorting can also reference valid query aliases. The rules are not the same as passing an arbitrary SQL expression as a property name.
 
-### 6.2. Sort cần được gắn vào Pageable thực sự được dùng
+### 6.2. `Sort` must be attached to the `Pageable` actually used
 
-Các đối tượng cấu hình thường trả một đối tượng mới khi thay đổi.
+Configuration objects typically return a new instance when modified.
 
 ~~~java
 Sort sort = Sort.by("createdAt").ascending();
@@ -343,61 +343,61 @@ sort = sort.and(Sort.by("id").ascending());
 Pageable pageable = PageRequest.of(0, 3, sort);
 ~~~
 
-Nếu tạo một Sort riêng nhưng vẫn gọi repository bằng Pageable cũ không có Sort, query chưa nhận cấu hình mới.
+If you construct a new `Sort` yet still call the repository with an old `Pageable` lacking `Sort`, the query has not received the new configuration.
 
-Tương tự, gọi một phương thức tạo PageRequest mới rồi bỏ giá trị trả về không làm request cũ thay đổi.
+Similarly, calling a method that returns a new `PageRequest` and discarding its return value leaves the old request unchanged.
 
-### 6.3. Khóa bằng nhau cần thứ tự phân biệt
+### 6.3. Equal keys need a deterministic tie-breaker
 
-Nếu nhiều bản ghi cùng createdAt, chỉ sort theo createdAt chưa xác định thứ tự giữa chúng.
+If multiple records share the same `createdAt`, sorting only by `createdAt` leaves their relative order unspecified.
 
-Một thứ tự rõ ràng cho ví dụ:
+An explicit order for the example:
 
 ~~~java
 Sort.by("createdAt").ascending()
         .and(Sort.by("id").ascending());
 ~~~
 
-ID là khóa phụ phân biệt. Đối với offset pagination, thiếu thứ tự đủ xác định có thể khiến cùng dữ liệu tĩnh vẫn được chia trang khác kỳ vọng.
+`id` acts as the tie-breaker key. For offset pagination, lacking a sufficiently deterministic order can cause the exact same static data to be paginated inconsistently.
 
-Sort.unsorted() không có nghĩa backend tự sắp theo ID hoặc thứ tự insert.
+`Sort.unsorted()` does not mean the backend automatically sorts by ID or insertion order.
 
-### 6.4. Kiểm tra collation, null và biểu thức
+### 6.4. Check collation, nulls, and expressions
 
-Thứ tự chuỗi chịu ảnh hưởng collation và khả năng của store. Dữ liệu có dấu, hoa thường hoặc số nằm trong chuỗi có thể không theo thứ tự mà giao diện đang giả định.
+String ordering is affected by collation and store capabilities. Accented characters, letter casing, or digits embedded in strings may not sort the way the UI assumes.
 
-`nullsFirst`, `nullsLast` và ignoreCase cần được đánh giá theo store/query; null handling trong Sort là một chỉ dẫn, không phải bảo đảm mọi backend đều áp dụng giống nhau. Xem [Sort của Commons](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/domain/Sort.java).
+`nullsFirst`, `nullsLast`, and `ignoreCase` must be evaluated per store/query; null handling in `Sort` is a hint, not a guarantee that every backend applies it identically. See [Commons Sort](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/domain/Sort.java).
 
-JPA có quy tắc kiểm tra property/path và cơ chế `JpaSort.unsafe` cho một số trường hợp biểu thức. Đó không phải cách sửa chung cho tên property sai. Xem [Using Sort của Spring Data JPA](https://docs.spring.io/spring-data/jpa/reference/3.5/jpa/query-methods.html#jpa.query-methods.sorting).
+JPA has property/path validation rules and `JpaSort.unsafe` for certain expression cases. That is not a general fix for wrong property names. See [Using Sort in Spring Data JPA](https://docs.spring.io/spring-data/jpa/reference/3.5/jpa/query-methods.html#jpa.query-methods.sorting).
 
-## 7. ScrollPosition là ranh giới tiếp tục, không phải số trang
+## 7. `ScrollPosition` is a continuation boundary, not a page number
 
-### 7.1. Initial position khác vị trí phần tử đầu
+### 7.1. Initial position differs from position zero
 
-Hai lời gọi có ý nghĩa khác nhau:
+Two calls have different meanings:
 
 ~~~java
 ScrollPosition.offset();
 ScrollPosition.offset(0);
 ~~~
 
-- `offset()`: vị trí khởi đầu, chưa trỏ đến phần tử cụ thể.
-- `offset(0)`: vị trí của phần tử ở offset 0.
+- `offset()`: initial position, not yet pointing to a specific element.
+- `offset(0)`: position of the element at offset 0.
 
-Scrolling coi vị trí đã cho là **exclusive**: bắt đầu sau vị trí đó. Vì vậy, dùng offset(0) để mong lấy từ phần tử đầu có thể làm mất phần tử đầu tiên.
+Scrolling treats the supplied position as **exclusive**: starting after that position. Therefore, using `offset(0)` expecting to start from the first element can skip the very first element.
 
-| Giá trị | Ý định trong ví dụ |
+| Value | Intent in the example |
 | --- | --- |
-| `ScrollPosition.offset()` | Bắt đầu từ đầu |
-| `ScrollPosition.offset(0)` | Tiếp tục sau phần tử đầu |
-| `ScrollPosition.keyset()` | Bắt đầu keyset scrolling |
-| `window.positionAt(window.size() - 1)` | Vị trí phần tử cuối của Window hiện tại |
+| `ScrollPosition.offset()` | Start from the beginning |
+| `ScrollPosition.offset(0)` | Resume after the first element |
+| `ScrollPosition.keyset()` | Start keyset scrolling |
+| `window.positionAt(window.size() - 1)` | Position of the last element in the current `Window` |
 
-Các factory method được mô tả trong [API ScrollPosition](https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/domain/ScrollPosition.html).
+The factory methods are documented in [ScrollPosition API](https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/domain/ScrollPosition.html).
 
-### 7.2. Lấy vị trí từ Window vừa đọc
+### 7.2. Obtain the position from the `Window` just read
 
-Một vòng lặp theo ý nghĩa “xử lý hết Window rồi đi tiếp”:
+A loop meaning "process the whole `Window`, then advance":
 
 ~~~java
 ScrollPosition position = ScrollPosition.offset();
@@ -425,17 +425,17 @@ while (true) {
 }
 ~~~
 
-Đoạn trên giả định repository và hàm consume đã có trong nơi gọi. Nó minh họa việc di chuyển vị trí, không phải cam kết snapshot cho cả quá trình.
+This snippet assumes `repository` and `consume` exist at the call site. It illustrates advancing the position, not a snapshot guarantee across the whole loop.
 
-Không lấy `positionAt(0)` sau khi đã xử lý cả Window: cửa sổ tiếp theo sẽ bắt đầu sau phần tử đầu, có thể đọc lại những phần tử còn lại vừa xử lý.
+Do not take `positionAt(0)` after processing an entire `Window`: the next window would start after the first element, re-reading the remaining elements just processed.
 
-Không gọi `positionAt(size - 1)` trên Window rỗng. Và không tự cộng page size vào keyset position như cách tính offset.
+Do not call `positionAt(size - 1)` on an empty `Window`. And do not add page size to a keyset position as if calculating an offset.
 
-Window cung cấp vị trí của phần tử trong kết quả của chính nó; API có thể báo lỗi khi index không hợp lệ hoặc không thể tạo position. Xem [Window của Commons](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/domain/Window.java).
+`Window` supplies element positions within its own results; the API can fail when the index is invalid or a position cannot be built. See [Commons Window](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/domain/Window.java).
 
-### 7.3. Keyset phải có đủ khóa để xác định ranh giới
+### 7.3. Keyset must include enough keys to pinpoint the boundary
 
-Với thứ tự tăng dần theo createdAt rồi id, ranh giới logic sau một phần tử có khóa (t, k) có thể diễn giải:
+With ascending order on `createdAt` then `id`, the logical boundary after an item with keys `(t, k)` can be interpreted as:
 
 ~~~text
 createdAt > t
@@ -443,95 +443,95 @@ OR
 (createdAt = t AND id > k)
 ~~~
 
-Các điều kiện tenant/status vẫn phải giữ bên ngoài nhóm ranh giới này.
+Tenant/status filters must remain outside this boundary group.
 
-Chỉ giữ t mà bỏ k có thể bỏ sót bản ghi có cùng thời gian với phần tử cuối Window trước. Với thứ tự giảm dần, hướng so sánh cũng phải tương ứng; không dùng nguyên dấu lớn hơn cho mọi sort.
+Keeping only `t` while dropping `k` can skip records sharing the same timestamp as the last item of the previous `Window`. With descending order, comparison directions must also match; do not blindly assume `>` for every sort.
 
-Framework có cơ chế tạo keyset position từ kết quả. Ưu tiên sử dụng vị trí do Window cung cấp thay vì tự dựng một map thiếu khóa.
+The framework builds keyset positions from results. Prefer using the position supplied by `Window` rather than hand-building an incomplete key map.
 
-### 7.4. Null và projection thiếu khóa
+### 7.4. Nulls and projections missing key fields
 
-Keyset filtering cần các property sort không null theo khả năng đang được mô tả trong dòng Commons/JPA này. Một field nullable có thể làm việc tái dựng điều kiện tiếp tục không đúng kỳ vọng.
+Keyset filtering requires non-null sort properties under the capabilities described in this Commons/JPA line. A nullable field can prevent continuation conditions from rebuilding as expected.
 
-Trong ví dụ, createdAt được khai báo không null và ID phân biệt các dòng.
+In the example, `createdAt` is declared non-null and `id` disambiguates rows.
 
-Nếu Window trả projection, cần có các thuộc tính dùng để lấy khóa, bao gồm khóa phân biệt mà cơ chế scrolling yêu cầu. Một DTO chỉ có title không đủ cho keyset dựa trên createdAt và id.
+If `Window` returns a projection, it must include the properties used to extract keys, including the tie-breaker key required by scrolling. A DTO with only `title` is not enough for keyset scrolling based on `createdAt` and `id`.
 
-Đừng làm tròn hoặc đổi kiểu giá trị khóa trong quá trình lưu và khôi phục cursor. Phải dùng giá trị tương ứng với dữ liệu thực tế của store. Xem [Scrolling của Spring Data Commons](https://docs.spring.io/spring-data/commons/reference/3.5/repositories/scrolling.html).
+Do not round or alter key types when serializing and restoring a cursor. Use values matching the store's actual data. See [Spring Data Commons Scrolling](https://docs.spring.io/spring-data/commons/reference/3.5/repositories/scrolling.html).
 
-### 7.5. Không tái sử dụng cursor cho một truy vấn khác
+### 7.5. Do not reuse a cursor for a different query
 
-Cursor chỉ có ý nghĩa cùng filter, sort, direction và mô hình dữ liệu tương ứng.
+A cursor is meaningful only with matching filters, sort, direction, and data model.
 
-Nếu caller đổi tenant, status hoặc thứ tự sắp xếp, cần bắt đầu lại hoặc xử lý theo một hợp đồng cursor có kiểm tra điều kiện gốc. Không dùng vị trí cũ rồi coi kết quả lạ là lỗi của repository.
+If the caller changes `tenant`, `status`, or sort order, restart from the beginning or enforce a cursor contract that validates original criteria. Do not reuse an old position and treat odd results as a repository bug.
 
-Một API cursor nên có cách ràng buộc position với cấu hình truy vấn và phiên bản định dạng của nó. Đây là hợp đồng ứng dụng; ScrollPosition không tự đóng gói mọi điều kiện HTTP của ứng dụng.
+A cursor API should bind the position to the query configuration and its format version. That is an application contract; `ScrollPosition` does not automatically encode every HTTP condition of the application.
 
-## 8. Dữ liệu thay đổi có thể làm các lần đọc không cùng ảnh chụp
+## 8. Mutating data can put subsequent reads on different snapshots
 
-### 8.1. Offset có thể dịch khi có insert/delete
+### 8.1. Offsets can shift under inserts/deletes
 
-Giả sử trang đầu đọc A, B, C. Trước lúc đọc trang hai, có một bản ghi được chèn trước A hoặc một bản ghi trước ranh giới bị xóa.
+Suppose page one reads `A, B, C`. Before reading page two, a record is inserted before `A` or a record before the boundary is deleted.
 
-Offset của lần đọc tiếp theo vẫn là một con số, nhưng các vị trí trong tập kết quả đã dịch. Kết quả có thể lặp hoặc bỏ sót bản ghi so với danh sách quan sát ban đầu.
+The next read's offset is still the same number, yet positions in the result set have shifted. Results may duplicate or skip records compared to the initial list.
 
-Sort ổn định giải quyết thứ tự của dữ liệu đang được xét; nó không đóng băng tập dữ liệu giữa các request.
+Deterministic sorting fixes the order of the data being evaluated; it does not freeze the dataset between requests.
 
-### 8.2. Keyset không tự là snapshot
+### 8.2. Keyset is not automatically a snapshot
 
-Keyset giúp tiếp tục theo giá trị khóa thay vì bỏ qua một số dòng. Tuy nhiên, nếu một bản ghi đổi giá trị sort hoặc đổi trạng thái khớp filter trong lúc duyệt, nó vẫn có thể đi qua ranh giới theo cách khác trước.
+Keyset resumes by key values instead of skipping a row count. However, if a record changes its sort value or filter-matching status mid-traversal, it can still cross the boundary differently than before.
 
-Không coi cursor là một snapshot token của database chỉ vì nó chứa keyset.
+Do not treat a cursor as a database snapshot token merely because it contains a keyset.
 
-Với tác vụ xuất dữ liệu cần tập kết quả nhất quán, phải xác định chính sách như snapshot phù hợp, tập ID đã chốt hoặc một tiêu chí nghiệp vụ tương ứng. Mỗi lựa chọn có chi phí và giới hạn riêng.
+For export jobs requiring a consistent result set, establish an explicit policy such as an appropriate snapshot, a locked ID set, or matching business criteria. Each option carries its own cost and limits.
 
-Một mốc createdAt tối đa có thể giúp giới hạn bản ghi mới theo quy tắc đã chọn, nhưng không tự ngăn mọi thay đổi status, xóa hoặc cập nhật dữ liệu cũ.
+A maximum `createdAt` cutoff can bound new records per chosen rule, yet does not prevent status edits, deletes, or updates to older records.
 
-### 8.3. Content và count có thể quan sát các thời điểm khác nhau
+### 8.3. Content and count can observe different points in time
 
-Nếu content query và count query là hai statement, cập nhật đồng thời có thể làm chúng không phản ánh cùng trạng thái.
+If the content query and count query are two separate statements, concurrent updates can prevent them from reflecting the same state.
 
-Cùng nằm trong một transaction không tự bảo đảm mọi statement đều thấy cùng snapshot ở mọi isolation level. Chẳng hạn PostgreSQL Read Committed cho phép các statement liên tiếp nhìn thấy các trạng thái committed khác nhau. Xem [Transaction Isolation của PostgreSQL 17](https://www.postgresql.org/docs/17/transaction-iso.html).
+Being inside one transaction does not guarantee every statement sees the exact same snapshot at every isolation level. For example, PostgreSQL `Read Committed` allows consecutive statements to see different committed states. See [PostgreSQL 17 Transaction Isolation](https://www.postgresql.org/docs/17/transaction-iso.html).
 
-Trước khi đổi query hoặc ép total về một con số, hãy xác định có thay đổi dữ liệu giữa hai lần quan sát không.
+Before rewriting queries or forcing totals to match artificially, verify whether data changed between the two observations.
 
-Nếu yêu cầu bắt buộc content và total nhất quán tuyệt đối, cần thiết kế cơ chế phù hợp với backend và cách thực thi thật; không chỉ thêm readOnly=true rồi suy ra yêu cầu đã được đáp ứng.
+If absolute consistency between content and total is mandatory, design a mechanism appropriate to the backend and actual execution model; do not merely add `readOnly=true` and assume the requirement is satisfied.
 
-## 9. Đối chiếu khả năng của module và query đang dùng
+## 9. Check capabilities of the active module and query
 
 ### 9.1. JPA 3.5
 
-Trong dòng JPA minh họa, Scroll API hỗ trợ các hình thức được module mô tả, gồm query methods, Query by Example và Querydsl.
+In the illustrated JPA line, the Scroll API supports the forms documented by the module, including query methods, Query by Example, and Querydsl.
 
-Tài liệu 3.5 nêu chưa hỗ trợ scrolling với string-based query methods hoặc stored procedure query methods. Vì vậy, method Window trong ví dụ dùng query derivation; method có `@Query` chỉ phục vụ Page.
+The 3.5 documentation notes that scrolling is not yet supported with string-based query methods or stored procedure query methods. Therefore, the `Window` method in the example uses query derivation; `@Query` methods serve `Page` only.
 
-Xem [Scrolling Large Query Results của Spring Data JPA](https://docs.spring.io/spring-data/jpa/reference/3.5/jpa/query-methods.html#jpa.query-methods.scrolling).
+See [Scrolling Large Query Results in Spring Data JPA](https://docs.spring.io/spring-data/jpa/reference/3.5/jpa/query-methods.html#jpa.query-methods.scrolling).
 
-Có class ScrollPosition trong dependency Commons không đồng nghĩa mọi query implementation của mọi module đều xử lý được nó.
+Having `ScrollPosition` on the classpath via Commons does not mean every query implementation in every module can handle it.
 
 ### 9.2. MongoDB
 
-Khi total sai, cần phân biệt count theo filter với count ước lượng của toàn collection, đồng thời kiểm tra skip/limit và filter mà đoạn code tùy chỉnh thực sự đưa vào thao tác đếm.
+When totals are wrong, distinguish filtered counts from whole-collection estimated counts, and check skip/limit plus the exact filter custom code passes to the count operation.
 
-Spring Data MongoDB phân biệt countDocuments và estimatedCount theo API/cấu hình. Xem [Counting Documents](https://docs.spring.io/spring-data/mongodb/reference/4.5/mongodb/template-document-count.html).
+Spring Data MongoDB distinguishes `countDocuments` and `estimatedCount` by API/configuration. See [Counting Documents](https://docs.spring.io/spring-data/mongodb/reference/4.5/mongodb/template-document-count.html).
 
-Không lấy một giá trị ước lượng toàn collection làm total chính xác của danh sách đã lọc tenant/status nếu hợp đồng yêu cầu số khớp filter.
+Do not use a whole-collection estimate as the exact total of a tenant/status-filtered list if the contract requires the filter-matching count.
 
-### 9.3. JDBC, R2DBC và module khác
+### 9.3. JDBC, R2DBC, and other modules
 
-Đối chiếu riêng hỗ trợ Pageable, Sort, Window và query tùy chỉnh của phiên bản đang chạy. Đừng sao chép một method signature từ JPA sang module khác rồi suy rằng query, count hoặc cursor có cùng ngữ nghĩa và mức hỗ trợ.
+Separately verify `Pageable`, `Sort`, `Window`, and custom query support for the running version. Do not copy a method signature from JPA to another module and assume queries, counts, or cursors share identical semantics and support levels.
 
-Với reactive, còn phải bảo đảm pipeline đã được subscribe và kết quả quan sát không phải một publisher chưa thực thi.
+For reactive paths, also make sure the pipeline is subscribed and the observed output is not an unexecuted publisher.
 
-## 10. Integration test tái hiện các ranh giới
+## 10. Integration tests reproducing boundaries
 
-### 10.1. Fixture cố ý có khóa thời gian trùng
+### 10.1. Fixture with intentional duplicate timestamps
 
-Các ID 1–7 thuộc north/OPEN. Tạo từng cặp cùng createdAt để ranh giới Window cắt ngang một nhóm có thời gian bằng nhau.
+IDs `1–7` belong to `north`/`OPEN`. Create pairs sharing `createdAt` so the `Window` boundary cuts across a group with identical timestamps.
 
-Thêm bản ghi south/OPEN và north/CLOSED để phát hiện thiếu filter. Nếu chỉ tạo đúng dữ liệu cần trả về, một query thiếu điều kiện vẫn có thể vượt qua test.
+Add `south`/`OPEN` and `north`/`CLOSED` records to catch missing filters. If you seed only records meant to be returned, a query missing filter conditions can still pass.
 
-### 10.2. Test metadata, initial offset và keyset
+### 10.2. Test metadata, initial offset, and keyset
 
 ~~~java
 package example.feed;
@@ -672,46 +672,46 @@ class FeedPagingTest {
 }
 ~~~
 
-Ví dụ giả định database test riêng, không có seed ngoài fixture. Các lần chạy test được cô lập theo cấu hình test JPA.
+This example assumes an isolated test database with no seed outside the fixture. Test runs are isolated according to the JPA test configuration.
 
-Test đầu kiểm tra total ở trang đầy và metadata ở trang cuối; chỉ kiểm tra số phần tử hiện tại sẽ bỏ sót lỗi tổng.
+The first test checks total on a full page and metadata on the last page; checking only the current element count would miss total bugs.
 
-Test thứ hai bảo vệ khác biệt initial position với offset 0. Test thứ ba cố ý có cùng timestamp ở hai phía ranh giới, nên có thể phát hiện thiếu khóa phân biệt.
+The second test guards the distinction between initial position and `offset(0)`. The third intentionally places identical timestamps on both sides of the boundary, catching a missing tie-breaker key.
 
-Các test này dùng dữ liệu tĩnh. Kiểm tra insert/delete hoặc thay sort key trong khi duyệt cần kịch bản giao dịch và thời điểm riêng, không được suy ra từ bộ test tĩnh.
+These tests use static data. Testing inserts/deletes or changing sort keys mid-traversal requires separate transaction and timing scenarios, not extrapolated from static tests.
 
-## 11. Bảng chẩn đoán theo biểu hiện
+## 11. Symptom-based diagnostic table
 
-| Biểu hiện | Điểm cần kiểm tra |
+| Symptom | What to inspect |
 | --- | --- |
-| Trang đầu trống hoặc bắt đầu quá muộn | UI đếm từ 1, chuyển đổi nhiều lần, nhầm page với offset |
-| Size hiển thị lớn hơn số dòng ở trang cuối | Phân biệt size với numberOfElements |
-| Content đúng nhưng total quá lớn | Count thiếu filter hoặc đếm dòng join |
-| Total bằng số phần tử trang hiện tại | Tự tạo PageImpl với total sai |
-| Metadata thay đổi sau map | Có lọc/khử trùng hoặc dựng lại Page không đúng |
-| Không thấy COUNT trong log | Tối ưu suy total, query cache hoặc đường thực thi thực tế |
-| Bản ghi lặp qua các trang trên dữ liệu tĩnh | Sort không đủ xác định, xung đột thứ tự hoặc sai ranh giới |
-| Bản ghi lặp/mất khi có cập nhật | Offset dịch hoặc sort/filter thay đổi giữa các lần đọc |
-| Sort bị báo không có property | Nhầm tên cột với property/alias hoặc dùng sai kiểu trả về |
-| Bỏ mất bản ghi đầu khi scroll | Dùng offset(0) thay cho initial offset |
-| Scroll đọc lại phần cuối Window cũ | Lấy position ở phần tử đầu thay vì phần tử cuối đã xử lý |
-| Keyset mất dòng cùng thời gian | Thiếu khóa phân biệt hoặc thay đổi/làm tròn khóa |
-| Keyset không lấy được position | Projection thiếu sort key, null key hoặc query không hỗ trợ |
-| Cursor chỉ sai sau khi đổi filter | Tái sử dụng position của truy vấn cũ |
-| Query chạy trên một store nhưng không trên store khác | Khác hỗ trợ API, collation, count hoặc mapping |
+| First page empty or starts too late | 1-based UI, repeated index conversion, confusing page with offset |
+| Displayed size exceeds row count on last page | Distinguish `size` from `numberOfElements` |
+| Right content, inflated total | Count missing filters or counting joined rows |
+| Total equals current page element count | Constructing `PageImpl` manually with wrong total |
+| Metadata changes after `map` | Post-query filtering/deduplication or rebuilding `Page` incorrectly |
+| No `COUNT` seen in logs | Total inference optimization, query cache, or actual execution path |
+| Records repeat across pages on static data | Non-deterministic sort, order conflict, or wrong boundary |
+| Records repeat/disappear under concurrent writes | Offset shift or sort/filter changed between reads |
+| Sort reports missing property | Confusing column name with property/alias or wrong return type |
+| First record dropped when scrolling | Using `offset(0)` instead of initial `offset()` |
+| Scroll re-reads end of previous `Window` | Taking position at first element instead of last processed element |
+| Keyset loses rows sharing timestamp | Missing tie-breaker key or mutated/rounded key |
+| Keyset cannot build position | Projection missing sort key, null key, or unsupported query |
+| Cursor broken only after filter change | Reusing a position from an older query |
+| Query works on one store but not another | Differences in API support, collation, counting, or mapping |
 
-Khi đọc log, giữ cả tham số bind liên quan, filter thực tế, thứ tự ORDER BY và giới hạn/offset. Với count tùy chỉnh, quan sát riêng statement đếm thay vì chỉ query nội dung.
+When reading logs, keep relevant bind parameters, actual filters, `ORDER BY` clauses, and limit/offset. For custom counts, inspect the count statement separately rather than only the content query.
 
-Không dùng việc tăng page size hoặc trả toàn bộ dữ liệu như cách che lỗi. Nó có thể làm hiện tượng khó thấy hơn nhưng không sửa hợp đồng phân trang.
+Do not increase page size or return all data to mask the bug. That may hide the symptom while leaving the pagination contract broken.
 
-## 12. Quy trình xác định và sửa đúng nguyên nhân
+## 12. Workflow to pinpoint and fix the real cause
 
-1. Ghi rõ tập kết quả mong đợi và đơn vị một phần tử: root, projection hay nhóm.
-2. Xác minh filter, page number, size, sort và position sau mọi bước chuyển đổi.
-3. Dùng fixture nhỏ có trùng khóa sort cùng bản ghi không khớp filter.
-4. Đối chiếu query nội dung với query count hoặc cách suy total.
-5. Với scrolling, phân biệt initial position và vị trí phần tử, rồi kiểm tra khóa tiếp tục.
-6. Tách dữ liệu tĩnh khỏi thay đổi đồng thời để không trộn hai nguyên nhân.
-7. Giữ test hồi quy cho content, metadata và chuỗi ID qua các lần đọc.
+1. State the expected result set and the unit of one element: root, projection, or group.
+2. Verify filter, page number, size, sort, and position after every conversion step.
+3. Use a small fixture with duplicate sort keys and non-matching filter records.
+4. Cross-check the content query against the count query or total-inference logic.
+5. For scrolling, distinguish initial position from element positions, then verify continuation keys.
+6. Separate static data from concurrent mutations so two causes are not mixed.
+7. Keep regression tests covering content, metadata, and ID sequences across reads.
 
-Kết quả đúng cần một hợp đồng nhất quán từ query đến caller. Page không tự sửa count sai, Sort không tự đóng băng dữ liệu và ScrollPosition không tự mô tả mọi điều kiện của truy vấn ứng dụng. Khi xác định rõ vai trò của từng abstraction và khả năng của store, các sai khác thường có thể được tái hiện rồi xử lý tại đúng lớp.
+Accurate results require a consistent contract from query to caller. `Page` does not fix a broken count by itself, `Sort` does not freeze data, and `ScrollPosition` does not automatically encode every condition of an application query. Once the role of each abstraction and store capability is clear, discrepancies can typically be reproduced and fixed at the right layer.

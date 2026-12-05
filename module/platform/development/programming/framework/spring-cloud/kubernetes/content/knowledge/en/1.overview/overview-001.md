@@ -1,72 +1,72 @@
-# Spring Cloud Kubernetes là gì và giải quyết những vấn đề nào
+# What Is Spring Cloud Kubernetes and What Problems Does It Solve?
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể giải thích vai trò của Spring Cloud Kubernetes, phân biệt nó với các khả năng sẵn có của Kubernetes và chọn cách tiếp cận phù hợp cho một ứng dụng Spring. Bạn cũng sẽ hiểu vì sao tích hợp discovery, cấu hình và theo dõi thay đổi luôn đi kèm các quyết định về phân quyền, vòng đời ứng dụng và khả năng vận hành.
+After this lesson, you will be able to explain the role of Spring Cloud Kubernetes, distinguish it from Kubernetes' built-in capabilities, and choose the right approach for a Spring application. You will also understand why integrating discovery, configuration, and change tracking always comes with decisions about permissions, application lifecycle, and operability.
 
-Bài thuộc chương **Tổng quan** của module **SPRING_CLOUD_KUBERNETES**. Phạm vi module là tích hợp ứng dụng Spring với Kubernetes qua DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer và Configuration Watcher; đồng thời thực hành RBAC, cập nhật cấu hình và theo dõi sức khỏe Pod.
+This lesson belongs to the **Overview** chapter of the **SPRING_CLOUD_KUBERNETES** module. The scope of the module is integrating Spring applications with Kubernetes via DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer, and Configuration Watcher; as well as practicing RBAC, configuration updates, and Pod health monitoring.
 
-## 1. Từ ứng dụng Spring đến môi trường Kubernetes
+## 1. From a Spring Application to a Kubernetes Environment
 
-Giả sử hệ thống bán hàng có hai ứng dụng Spring Boot:
+Suppose a sales system has two Spring Boot applications:
 
-- `order-service` tiếp nhận yêu cầu đặt hàng.
-- `inventory` cung cấp thông tin tồn kho.
+- `order-service` receives order placement requests.
+- `inventory` provides stock information.
 
-Khi phát triển trên máy cá nhân, `order-service` có thể gọi một địa chỉ cố định như `http://localhost:8081`. Khi đưa lên Kubernetes, một ứng dụng thường có nhiều Pod. Pod có thể bị thay thế khi triển khai phiên bản mới, khi node gặp lỗi hoặc khi hệ thống thay đổi số bản sao. Địa chỉ IP của một Pod vì thế không phải một hợp đồng ổn định để ghi cứng trong mã nguồn.
+When developing locally, `order-service` can call a fixed address such as `http://localhost:8081`. When deployed to Kubernetes, an application typically has multiple Pods. Pods may be replaced when deploying a new version, when a node fails, or when the system scales the number of replicas. A Pod's IP address is therefore not a stable contract to hardcode in source code.
 
-Kubernetes đã cung cấp nhiều thành phần để giải quyết việc triển khai này: Service tạo điểm truy cập ổn định, DNS phân giải tên Service, ConfigMap và Secret cung cấp dữ liệu cấu hình, còn các probe hỗ trợ đánh giá sức khỏe container.
+Kubernetes already provides many components to handle this deployment: Services create stable access points, DNS resolves Service names, ConfigMaps and Secrets provide configuration data, and probes help evaluate container health.
 
-Tuy vậy, ứng dụng Spring vẫn có thể cần những khả năng ở cấp framework:
+However, a Spring application may still need framework-level capabilities:
 
-- Dùng giao diện `DiscoveryClient` của Spring Cloud để tra cứu dịch vụ trong Kubernetes.
-- Đưa dữ liệu từ ConfigMap hoặc Secret vào hệ thống cấu hình của Spring theo cơ chế tích hợp được lựa chọn.
-- Dùng Spring Cloud LoadBalancer khi ứng dụng cần quyết định đích gọi ở phía client.
-- Phát hiện thay đổi cấu hình và kích hoạt một quy trình cập nhật phù hợp.
-- Cung cấp thông tin sức khỏe phục vụ vận hành các thành phần tích hợp.
+- Using Spring Cloud's `DiscoveryClient` interface to look up services in Kubernetes.
+- Bringing data from ConfigMaps or Secrets into Spring's configuration system through the chosen integration mechanism.
+- Using Spring Cloud LoadBalancer when the application needs to decide the target destination on the client side.
+- Detecting configuration changes and triggering an appropriate update workflow.
+- Providing health information to support operating the integrated components.
 
-**Spring Cloud Kubernetes là tập hợp các thành phần tích hợp giữa hệ sinh thái Spring Cloud và Kubernetes.** Nó giúp ứng dụng Spring sử dụng một số tài nguyên, thông tin dịch vụ và sự kiện từ Kubernetes thông qua các mô hình quen thuộc của Spring.
+**Spring Cloud Kubernetes is a collection of integration components between the Spring Cloud ecosystem and Kubernetes.** It helps Spring applications consume certain resources, service information, and events from Kubernetes through familiar Spring models.
 
-Một ứng dụng Spring Boot có thể chạy tốt trên Kubernetes mà không dùng Spring Cloud Kubernetes. Điểm bắt đầu nên là nhu cầu cụ thể của ứng dụng, sau đó mới chọn thành phần tích hợp.
+A Spring Boot application can run well on Kubernetes without using Spring Cloud Kubernetes. The starting point should be the application's specific needs, and only then selecting the integration components.
 
-## 2. Phân biệt trách nhiệm của từng lớp
+## 2. Distinguishing the Responsibilities of Each Layer
 
-| Thành phần | Trách nhiệm chính | Ví dụ trong hệ thống bán hàng |
+| Component | Primary Responsibility | Example in the Sales System |
 | --- | --- | --- |
-| Spring Boot | Khởi tạo, cấu hình và vận hành ứng dụng Spring | Chạy API nhận đơn hàng, expose health endpoint khi được cấu hình |
-| Kubernetes | Điều phối container và tài nguyên triển khai | Quản lý Deployment, Pod, Service, ConfigMap, Secret và probe |
-| Spring Cloud | Cung cấp các abstraction và thành phần cho ứng dụng phân tán | `DiscoveryClient`, Spring Cloud LoadBalancer, cơ chế refresh tương ứng |
-| Spring Cloud Kubernetes | Tích hợp các khả năng Spring Cloud với Kubernetes | Tra cứu dịch vụ Kubernetes qua discovery provider, tích hợp nguồn cấu hình Kubernetes |
+| Spring Boot | Initialize, configure, and run the Spring application | Run the order-receiving API, expose health endpoints when configured |
+| Kubernetes | Orchestrate containers and deployment resources | Manage Deployment, Pod, Service, ConfigMap, Secret, and probes |
+| Spring Cloud | Provide abstractions and components for distributed applications | `DiscoveryClient`, Spring Cloud LoadBalancer, corresponding refresh mechanisms |
+| Spring Cloud Kubernetes | Integrate Spring Cloud capabilities with Kubernetes | Look up Kubernetes services via a discovery provider, integrate Kubernetes configuration sources |
 
-Ví dụ, Kubernetes Service có thể đưa lưu lượng đến các backend của dịch vụ. Spring Cloud LoadBalancer lại cung cấp cơ chế chọn một đích gọi trong tiến trình ứng dụng. Hai cách có thể tạo ra hành vi khác nhau; cần hiểu đường đi thực tế của request thay vì xem chúng là hai tên gọi cho cùng một chức năng.
+For example, a Kubernetes Service can route traffic to a service's backends. Spring Cloud LoadBalancer, on the other hand, provides a mechanism to select a target destination within the application process. The two approaches can produce different behavior; you need to understand the actual request path rather than treating them as two names for the same functionality.
 
-Tương tự, Spring Cloud Kubernetes không thay thế Deployment controller, không tự triển khai container và không tự tạo một chính sách bảo mật phù hợp cho cluster. Các công việc đó vẫn thuộc quy trình triển khai và vận hành Kubernetes.
+Similarly, Spring Cloud Kubernetes does not replace the Deployment controller, does not deploy containers on its own, and does not automatically create an appropriate security policy for the cluster. Those tasks still belong to Kubernetes deployment and operations workflows.
 
-## 3. Vấn đề thứ nhất: tìm dịch vụ khi Pod liên tục thay đổi
+## 3. First Problem: Finding Services When Pods Constantly Change
 
-### 3.1. Cách dùng Kubernetes Service và DNS
+### 3.1. Using Kubernetes Service and DNS
 
-Trong cùng namespace, `order-service` có thể gọi:
+Within the same namespace, `order-service` can call:
 
 ```text
 http://inventory/api/stocks/SKU-001
 ```
 
-Giả sử Service `inventory` công bố cổng HTTP 80, ứng dụng không cần biết có bao nhiêu Pod tồn kho đang hoạt động. Với tên miền cluster mặc định là `cluster.local`, một tên đầy đủ có thể là:
+Assuming the `inventory` Service exposes HTTP port 80, the application does not need to know how many inventory Pods are running. With the default cluster domain `cluster.local`, a fully qualified name can be:
 
 ```text
 inventory.team-a.svc.cluster.local
 ```
 
-Trong đó `team-a` là namespace của Service. Tên miền cluster có thể được cấu hình khác, vì vậy không nên mặc định chuỗi đầy đủ này đúng với mọi môi trường.
+Where `team-a` is the Service's namespace. The cluster domain can be configured differently, so you should not assume this full string is valid in every environment.
 
-Đây là cách tích hợp cơ bản thường đã đáp ứng việc gọi API nội bộ. Ứng dụng sử dụng HTTP client thông thường; DNS và tầng mạng Kubernetes cung cấp đường đến Service.
+This is the basic integration approach that usually suffices for internal API calls. The application uses a standard HTTP client; DNS and the Kubernetes networking layer provide the path to the Service.
 
-### 3.2. Khi nào cần DiscoveryClient?
+### 3.2. When Do You Need DiscoveryClient?
 
-`DiscoveryClient` là một abstraction của Spring Cloud để truy vấn danh sách dịch vụ hoặc các instance của dịch vụ. Spring Cloud Kubernetes cung cấp khả năng discovery dựa trên thông tin của Kubernetes theo implementation và cấu hình được chọn.
+`DiscoveryClient` is a Spring Cloud abstraction for querying the list of services or service instances. Spring Cloud Kubernetes provides discovery capabilities based on Kubernetes information according to the chosen implementation and configuration.
 
-Ví dụ minh họa việc tra cứu trong mã Java:
+Example illustrating lookup in Java code:
 
 ```java
 import java.net.URI;
@@ -92,45 +92,45 @@ public class InventoryDirectory {
 }
 ```
 
-Ví dụ cần Java hỗ trợ `Stream.toList()`, thư viện Spring Cloud phù hợp và một discovery provider đã được cấu hình. Nó chỉ minh họa cách lấy URI, chưa thực hiện gọi HTTP, cân bằng tải, retry hay xử lý lỗi mạng.
+The example requires Java support for `Stream.toList()`, appropriate Spring Cloud libraries, and a configured discovery provider. It only illustrates how to retrieve URIs and does not perform HTTP calls, load balancing, retries, or network error handling.
 
-Discovery hữu ích khi mã nguồn hoặc thư viện trong ứng dụng đã dựa trên `DiscoveryClient`, hoặc khi ứng dụng cần metadata dịch vụ để đưa ra quyết định. Ngược lại, việc chỉ gọi một Service có tên đã biết không mặc nhiên đòi hỏi discovery ở cấp ứng dụng.
+Discovery is useful when application code or libraries already rely on `DiscoveryClient`, or when the application needs service metadata to make decisions. Conversely, simply calling a Service with a known name does not automatically require application-level discovery.
 
-### 3.3. Những điều cần quyết định trước khi bật discovery
+### 3.3. Decisions to Make Before Enabling Discovery
 
-- **Phạm vi namespace:** ứng dụng chỉ cần nhìn thấy dịch vụ trong namespace của mình hay có nhu cầu liên namespace đã được xác định?
-- **Địa chỉ và cổng:** dịch vụ có nhiều cổng, nhiều giao thức hoặc metadata yêu cầu cách chọn riêng hay không?
-- **Độ mới của dữ liệu:** cache, cơ chế theo dõi và thời điểm cập nhật ảnh hưởng thế nào khi Pod được thêm hoặc xóa?
-- **Quyền đọc tài nguyên:** implementation cụ thể cần truy cập những tài nguyên Kubernetes nào?
+- **Namespace scope:** does the application only need to see services in its own namespace, or is there a clearly defined cross-namespace requirement?
+- **Addresses and ports:** does the service have multiple ports, multiple protocols, or metadata requiring custom selection logic?
+- **Data freshness:** how do caching, watch mechanisms, and update timing behave when Pods are added or removed?
+- **Resource read permissions:** which Kubernetes resources does the specific implementation need to access?
 
-Danh sách instance là thông tin được quan sát tại một thời điểm. Một instance có thể ngừng phục vụ ngay sau khi được chọn. Vì vậy, discovery không loại bỏ nhu cầu đặt timeout và xử lý lỗi khi gọi dịch vụ.
+The instance list is information observed at a point in time. An instance can stop serving immediately after being selected. Therefore, discovery does not eliminate the need for timeouts and error handling when calling services.
 
-## 4. Vấn đề thứ hai: tách cấu hình khỏi bản build
+## 4. Second Problem: Separating Configuration from the Build
 
-### 4.1. Vì sao cấu hình nên nằm ngoài image?
+### 4.1. Why Should Configuration Live Outside the Image?
 
-Cùng một phiên bản `order-service` có thể chạy ở môi trường phát triển, thử nghiệm và production với các giá trị khác nhau: mức log, giới hạn nghiệp vụ hoặc thông tin kết nối hệ thống khác. Đóng gói các giá trị môi trường vào image khiến mỗi lần đổi cấu hình có thể phải tạo lại image.
+The same version of `order-service` may run in development, testing, and production environments with different values: log levels, business limits, or connection details for other systems. Baking environment values into the image means every configuration change might require rebuilding the image.
 
-Kubernetes cung cấp hai loại tài nguyên thường dùng:
+Kubernetes provides two commonly used resource types:
 
-| Tài nguyên | Mục đích thường gặp | Ví dụ |
+| Resource | Typical Purpose | Example |
 | --- | --- | --- |
-| ConfigMap | Dữ liệu cấu hình không nhạy cảm | Giới hạn số dòng trong đơn hàng, cờ tính năng, cấu hình log |
-| Secret | Dữ liệu cần quản lý truy cập chặt chẽ | Mật khẩu, token, thông tin xác thực |
+| ConfigMap | Non-sensitive configuration data | Order line-item limits, feature flags, logging configuration |
+| Secret | Data requiring strict access management | Passwords, tokens, credentials |
 
-Secret không trở nên an toàn chỉ vì dữ liệu được biểu diễn bằng Base64. Việc bảo vệ dữ liệu còn phụ thuộc RBAC, bảo vệ dữ liệu lưu trữ, quy trình cấp phát và cách tránh đưa dữ liệu nhạy cảm vào log hoặc endpoint chẩn đoán.
+A Secret does not become secure merely because its data is represented in Base64. Data protection also depends on RBAC, encryption at rest, provisioning workflows, and avoiding leaking sensitive data into logs or diagnostic endpoints.
 
-### 4.2. Các con đường đưa cấu hình vào ứng dụng
+### 4.2. Ways to Bring Configuration into the Application
 
-Có nhiều cách để ứng dụng nhận dữ liệu từ ConfigMap và Secret:
+There are several ways for an application to receive data from ConfigMaps and Secrets:
 
-1. Kubernetes đưa giá trị vào biến môi trường của container.
-2. Kubernetes mount dữ liệu thành file; ứng dụng đọc file bằng cơ chế cấu hình phù hợp.
-3. Một thành phần tích hợp của Spring Cloud Kubernetes đọc tài nguyên và đưa dữ liệu vào hệ thống cấu hình Spring, khi cách này được hỗ trợ và bật cho phiên bản sử dụng.
+1. Kubernetes injects values into container environment variables.
+2. Kubernetes mounts the data as files; the application reads the files using an appropriate configuration mechanism.
+3. A Spring Cloud Kubernetes integration component reads the resources and loads the data into Spring's configuration system, when this approach is supported and enabled for the version in use.
 
-Hai cách đầu không yêu cầu ứng dụng tự gọi Kubernetes API để lấy dữ liệu đó. Cách thứ ba tạo thêm nhu cầu cấu hình client, quyền truy cập và chính sách khi nguồn cấu hình không sẵn sàng.
+The first two approaches do not require the application to call the Kubernetes API itself to fetch that data. The third approach introduces additional needs for client configuration, access permissions, and policies for when the configuration source is unavailable.
 
-Ví dụ một ConfigMap lưu file cấu hình ứng dụng:
+Example of a ConfigMap storing an application configuration file:
 
 ```yaml
 apiVersion: v1
@@ -145,23 +145,23 @@ data:
       allow-backorder: false
 ```
 
-Manifest này chỉ tạo dữ liệu trong Kubernetes. Nó chưa chỉ ra Deployment mount dữ liệu ở đâu và cũng chưa cấu hình ứng dụng đọc dữ liệu đó. Tên `order-service-config` không tự biến tài nguyên thành nguồn cấu hình đang được ứng dụng sử dụng.
+This manifest only creates data in Kubernetes. It does not specify where the Deployment mounts the data, nor does it configure the application to read that data. The name `order-service-config` does not automatically turn the resource into an active configuration source used by the application.
 
-Trong bài thực hành sau, cần chọn rõ một cơ chế nạp cấu hình và nối đầy đủ các thành phần: tài nguyên Kubernetes, tên hoặc vị trí nguồn dữ liệu, thời điểm nạp và cách ứng dụng bind giá trị vào mã Java.
+In subsequent hands-on lessons, you must clearly choose a configuration loading mechanism and connect all parts completely: the Kubernetes resource, the source name or location, the loading timing, and how the application binds values into Java code.
 
-### 4.3. Tính nhất quán và thứ tự ưu tiên
+### 4.3. Consistency and Precedence
 
-Một khóa cấu hình có thể đồng thời xuất hiện trong file đóng gói cùng ứng dụng, file bên ngoài, biến môi trường và nguồn cấu hình bổ sung. Trước khi vận hành, cần xác định nguồn nào có ưu tiên cao hơn trong cấu hình thực tế của phiên bản đang dùng.
+A configuration key may simultaneously appear in a file packaged with the application, an external file, an environment variable, and an additional configuration source. Before operating, you need to determine which source has higher precedence in the actual configuration of the version being used.
 
-Ví dụ, ConfigMap chứa `orders.max-items=20` nhưng nguồn có ưu tiên cao hơn đang đặt giá trị thành `50`. Việc sửa ConfigMap không bảo đảm giá trị hiệu lực sẽ trở thành `20`.
+For example, a ConfigMap contains `orders.max-items=20`, but a higher-precedence source sets the value to `50`. Modifying the ConfigMap does not guarantee the effective value will become `20`.
 
-Đối với cấu hình bắt buộc, cần quyết định ứng dụng sẽ dừng khởi động khi không đọc được nguồn hay dùng giá trị dự phòng. Không nên để việc thiếu mật khẩu hoặc địa chỉ hệ thống quan trọng bị che giấu bởi một giá trị mặc định không phù hợp.
+For required configuration, you must decide whether the application should fail to start when the source cannot be read or use a fallback value. Missing passwords or critical system addresses should not be masked by an inappropriate default value.
 
-## 5. Vấn đề thứ ba: cân bằng tải ở phía ứng dụng
+## 5. Third Problem: Client-Side Load Balancing
 
-Spring Cloud LoadBalancer cung cấp khả năng chọn đích gọi ở phía client. Khi kết hợp với discovery hoặc nguồn instance phù hợp, ứng dụng có thể dùng một tên dịch vụ logic thay vì ghi cứng địa chỉ đích.
+Spring Cloud LoadBalancer provides client-side destination selection capabilities. When combined with discovery or an appropriate instance source, the application can use a logical service name instead of hardcoding target addresses.
 
-Ví dụ minh họa với `RestTemplate`:
+Illustrative example with `RestTemplate`:
 
 ```java
 import org.springframework.cloud.client.loadbalancer.LoadBalanced;
@@ -180,95 +180,95 @@ public class HttpClientConfiguration {
 }
 ```
 
-Sau đó, mã gọi có thể dùng:
+Then, calling code can use:
 
 ```java
 String url = "http://inventory/api/stocks/SKU-001";
 String response = inventoryRestTemplate.getForObject(url, String.class);
 ```
 
-Bean `RestTemplate` được đánh dấu `@LoadBalanced` cần có Spring Cloud LoadBalancer và nguồn cung cấp instance được cấu hình phù hợp. Trong trường hợp này, `inventory` được xử lý như tên dịch vụ logic của cơ chế cân bằng tải. Ví dụ chưa cấu hình timeout và các thiết lập cần thiết cho production.
+A `RestTemplate` bean annotated with `@LoadBalanced` requires Spring Cloud LoadBalancer and a properly configured instance provider. In this case, `inventory` is treated as the logical service name for the load balancing mechanism. The example does not yet configure timeouts or other production settings.
 
-Cùng một chuỗi URL có thể xuất hiện trong hai đường đi khác nhau:
-
-```text
-HTTP client thông thường
-  -> phân giải DNS inventory
-  -> địa chỉ Service
-  -> backend được tầng mạng Kubernetes định tuyến
-
-HTTP client có tích hợp LoadBalancer
-  -> xử lý service ID inventory
-  -> lấy danh sách đích theo cấu hình
-  -> chọn đích rồi gửi request
-```
-
-Đích do load balancer chọn có thể liên quan đến endpoint của workload hoặc địa chỉ Service, tùy chế độ và implementation. Không nên khẳng định rằng bật Spring Cloud LoadBalancer luôn làm request đi thẳng đến Pod.
-
-Trước khi thêm cơ chế này, hãy xác định điều cần đạt được: tương thích với abstraction đang có, chọn đích theo metadata hay một chính sách lựa chọn ở client. Nếu nhu cầu chỉ là gọi một Service ổn định, Kubernetes Service và DNS có thể đã đủ.
-
-Cân bằng tải cũng không thay thế timeout, circuit breaker hay tính đúng đắn của retry. Đặc biệt, tự động gọi lại một thao tác tạo đơn hàng có thể gây tác dụng phụ nếu API không bảo đảm tính idempotent.
-
-## 6. Vấn đề thứ tư: phản ứng khi cấu hình thay đổi
-
-### 6.1. Lưu cấu hình mới chưa có nghĩa là ứng dụng đã dùng giá trị mới
-
-Một thay đổi cấu hình thường đi qua nhiều bước:
+The same URL string can appear in two different paths:
 
 ```text
-Sửa ConfigMap hoặc Secret
-  -> thành phần theo dõi nhận biết thay đổi
-  -> ứng dụng nhận tín hiệu cập nhật
-  -> nguồn cấu hình được đọc lại theo cơ chế đã thiết lập
-  -> các đối tượng sử dụng cấu hình nhận hoặc áp dụng giá trị mới
+Standard HTTP client
+  -> DNS resolves inventory
+  -> Service address
+  -> backend routed by Kubernetes networking layer
+
+HTTP client with LoadBalancer integration
+  -> processes service ID inventory
+  -> retrieves target list per configuration
+  -> selects target then sends request
 ```
 
-Chỉ một bước không hoạt động cũng có thể khiến ứng dụng tiếp tục dùng giá trị cũ.
+The target chosen by the load balancer may correspond to workload endpoints or the Service address, depending on mode and implementation. You should not claim that enabling Spring Cloud LoadBalancer always sends requests directly to a Pod.
 
-Ví dụ, một bean đọc giá trị cấu hình đúng một lần trong constructor rồi lưu vào một trường. Ngay cả khi dữ liệu cấu hình đã được nạp lại, trường đó không tự thay đổi nếu không có cơ chế cập nhật hoặc tái tạo bean phù hợp.
+Before adding this mechanism, identify what needs to be achieved: compatibility with existing abstractions, selecting targets by metadata, or a client-side selection policy. If the only need is calling a stable Service, Kubernetes Service and DNS may already be enough.
 
-### 6.2. Configuration Watcher đóng vai trò gì?
+Load balancing also does not replace timeouts, circuit breakers, or retry correctness. In particular, automatically retrying an order creation operation can cause side effects if the API does not guarantee idempotency.
 
-Configuration Watcher là thành phần theo dõi thay đổi cấu hình trong hệ sinh thái Spring Cloud Kubernetes. Theo phiên bản và cách triển khai, nó có thể gửi tín hiệu tới ứng dụng hoặc phối hợp với cơ chế thông báo cập nhật được hỗ trợ.
+## 6. Fourth Problem: Reacting When Configuration Changes
 
-Watcher cần được cấu hình để biết tài nguyên nào cần theo dõi, ứng dụng nào liên quan và sử dụng cách thông báo nào. Bản thân việc triển khai Watcher không bảo đảm mọi ConfigMap, Secret hoặc mọi ứng dụng đều được cập nhật tự động.
+### 6.1. Saving New Configuration Does Not Mean the Application Uses the New Value
 
-Thiết kế đầy đủ cần trả lời:
+A configuration change typically goes through multiple steps:
 
-- Tài nguyên nào được theo dõi và thuộc namespace nào?
-- Những ứng dụng hoặc instance nào phải nhận thông báo?
-- Endpoint hoặc kênh nhận thông báo được bảo vệ ra sao?
-- Nhóm thuộc tính nào có thể áp dụng động an toàn?
-- Làm sao xác nhận các replica đang sử dụng cùng một phiên bản cấu hình?
+```text
+Modify ConfigMap or Secret
+  -> watcher component detects change
+  -> application receives update signal
+  -> configuration source is reloaded per configured mechanism
+  -> objects using the configuration receive or apply the new value
+```
 
-Không nên mở công khai endpoint refresh chỉ để việc cập nhật cấu hình thuận tiện hơn. Quyền cập nhật cấu hình có thể làm thay đổi hành vi ứng dụng và cần được giới hạn tương ứng.
+If even one step does not work, the application may continue using the old value.
 
-### 6.3. Refresh hay rollout?
+For example, a bean reads a configuration value once in its constructor and stores it in a field. Even when the configuration data has been reloaded, that field does not change on its own without an appropriate mechanism to update or recreate the bean.
 
-| Tình huống | Hướng xử lý cần cân nhắc |
+### 6.2. What Role Does Configuration Watcher Play?
+
+Configuration Watcher is the component that monitors configuration changes in the Spring Cloud Kubernetes ecosystem. Depending on the version and deployment approach, it can send signals to the application or coordinate with a supported update notification mechanism.
+
+The Watcher must be configured to know which resources to monitor, which applications are involved, and which notification mechanism to use. Deploying the Watcher alone does not guarantee that every ConfigMap, Secret, or application will be updated automatically.
+
+A complete design needs to answer:
+
+- Which resources are monitored and in which namespaces?
+- Which applications or instances must receive notifications?
+- How is the notification endpoint or channel secured?
+- Which property groups can be dynamically applied safely?
+- How do you verify that replicas are using the same configuration version?
+
+You should not publicly expose the refresh endpoint merely to make configuration updates more convenient. Configuration update privileges can alter application behavior and must be restricted accordingly.
+
+### 6.3. Refresh or Rollout?
+
+| Scenario | Approach to Consider |
 | --- | --- |
-| Cờ nghiệp vụ được thiết kế để đọc động | Refresh với cơ chế bind và vòng đời bean đã được kiểm chứng |
-| Thông tin được thư viện đọc một lần khi khởi tạo | Tái tạo thành phần theo cơ chế thư viện hỗ trợ hoặc khởi động lại |
-| Thay đổi mật khẩu của connection pool | Lập kế hoạch cập nhật credential và tái tạo kết nối phù hợp |
-| Cấu hình được đưa vào biến môi trường | Tạo lại Pod hoặc rollout để tiến trình nhận giá trị mới |
-| Cần kiểm soát thay đổi đồng bộ cùng một bản triển khai | Rollout có theo dõi trạng thái và kế hoạch rollback |
+| Business flags designed to be read dynamically | Refresh with verified binding and bean lifecycle mechanisms |
+| Information read once by a library at initialization | Recreate the component via a library-supported mechanism or restart |
+| Changing connection pool passwords | Plan credential updates and recreate connections appropriately |
+| Configuration injected into environment variables | Recreate Pods or roll out so the process receives new values |
+| Need synchronized change control across a deployment | Rollout with status monitoring and a rollback plan |
 
-Với dữ liệu mount thành file, Kubernetes có thể cập nhật nội dung theo cơ chế đồng bộ của volume, nhưng ứng dụng vẫn phải biết cách đọc lại. Không nên giả định file thay đổi sẽ tự làm các bean thay đổi; một số cách mount như `subPath` còn có hành vi cập nhật khác.
+For data mounted as files, Kubernetes can update file contents through volume synchronization, but the application still needs to know how to reread them. You should not assume file changes will automatically update beans; some mount options such as `subPath` also have different update behavior.
 
-Refresh là một khả năng vận hành cần thiết kế và kiểm chứng. Với nhiều hệ thống, rollout có kiểm soát là lựa chọn dễ quan sát hơn, dù thời gian áp dụng dài hơn cập nhật động.
+Refresh is an operational capability that must be designed and verified. For many systems, a controlled rollout is an easier option to observe, even though applying it takes longer than dynamic updates.
 
-## 7. RBAC: ứng dụng được phép nhìn thấy những gì?
+## 7. RBAC: What Is the Application Allowed to See?
 
-Nếu một thành phần gọi Kubernetes API, nó cần danh tính và quyền phù hợp. Trong cluster, ứng dụng thường sử dụng ServiceAccount, còn RBAC quy định các thao tác danh tính đó được phép thực hiện.
+If a component calls the Kubernetes API, it needs an identity and appropriate permissions. In a cluster, applications typically use a ServiceAccount, while RBAC defines the actions that identity is permitted to perform.
 
-Các thành phần chính gồm:
+The main components include:
 
-- **ServiceAccount:** danh tính của workload.
-- **Role:** tập quyền trong một namespace.
-- **RoleBinding:** gán Role cho danh tính.
-- **ClusterRole và ClusterRoleBinding:** phục vụ các nhu cầu quyền rộng hơn; không nên dùng quyền toàn cluster chỉ vì cấu hình nhanh hơn.
+- **ServiceAccount:** the workload's identity.
+- **Role:** a set of permissions within a single namespace.
+- **RoleBinding:** assigns a Role to an identity.
+- **ClusterRole and ClusterRoleBinding:** serve broader permission needs; cluster-wide permissions should not be used just because configuration is faster.
 
-Ví dụ dưới đây chỉ minh họa quyền đọc một ConfigMap có tên xác định bằng thao tác `get`:
+The example below only illustrates permission to read a specifically named ConfigMap using the `get` verb:
 
 ```yaml
 apiVersion: v1
@@ -303,7 +303,7 @@ roleRef:
   name: order-config-reader
 ```
 
-Để workload sử dụng danh tính này, Pod template của Deployment phải chỉ định:
+For the workload to use this identity, the Deployment's Pod template must specify:
 
 ```yaml
 spec:
@@ -312,27 +312,27 @@ spec:
       serviceAccountName: order-service
 ```
 
-Đoạn trên là phần trích của Deployment, không phải manifest triển khai đầy đủ.
+The snippet above is an excerpt of a Deployment, not a complete deployment manifest.
 
-Role minh họa không đủ cho một discovery client hoặc watcher cần `list` hay `watch`, và không cấp quyền đọc Secret. Quyền thực tế phải khớp với các lời gọi API của thành phần được bật; việc giới hạn tài nguyên theo tên cũng phải phù hợp với cách client truy vấn.
+The illustrative Role is not sufficient for a discovery client or watcher that needs `list` or `watch`, and it does not grant permission to read Secrets. Actual permissions must match the API calls made by the enabled components; restricting resources by name must also match how the client queries them.
 
-Nguyên tắc thực hành là bắt đầu từ phạm vi nhỏ nhất, xác định quyền cần thiết rồi mở rộng có căn cứ. Không cấp `cluster-admin` cho ứng dụng nghiệp vụ để xử lý nhanh lỗi `403 Forbidden`.
+The practical principle is to start from the smallest scope, identify required permissions, and expand with justification. Do not grant `cluster-admin` to a business application as a quick fix for a `403 Forbidden` error.
 
-Nếu ứng dụng chỉ gọi Service qua DNS và nhận cấu hình từ môi trường hoặc volume, nó có thể không cần gọi Kubernetes API. Đây là một lý do quan trọng để chọn tính năng theo nhu cầu thay vì bật toàn bộ tích hợp.
+If an application only calls Services via DNS and receives configuration from environment variables or volumes, it may not need to call the Kubernetes API. This is an important reason to select features based on need rather than enabling all integrations.
 
-## 8. Sức khỏe Pod và khả năng quan sát
+## 8. Pod Health and Observability
 
-### 8.1. Phân biệt các loại probe
+### 8.1. Distinguishing Probe Types
 
-| Probe | Câu hỏi được trả lời | Ảnh hưởng khi liên tục thất bại theo cấu hình |
+| Probe | Question Answered | Impact When Consistently Failing per Configuration |
 | --- | --- | --- |
-| Startup | Ứng dụng đã vượt qua giai đoạn khởi động chưa? | Container có thể bị khởi động lại; liveness và readiness chờ startup thành công khi có startup probe |
-| Readiness | Instance này đã sẵn sàng nhận lưu lượng chưa? | Pod bị đánh dấu chưa sẵn sàng; thường không còn được chọn cho lưu lượng Service |
-| Liveness | Tiến trình có còn ở trạng thái cần tiếp tục chạy không? | Container bị khởi động lại |
+| Startup | Has the application passed the startup phase? | The container may be restarted; liveness and readiness wait for startup to succeed when a startup probe is present |
+| Readiness | Is this instance ready to receive traffic? | The Pod is marked unready; it is typically removed from Service traffic routing |
+| Liveness | Is the process still in a state where it should keep running? | The container is restarted |
 
-Spring Boot Actuator có thể cung cấp health endpoint và các nhóm health cho probe khi được cấu hình phù hợp. Spring Cloud Kubernetes có thể bổ sung các thông tin hoặc health contributor liên quan đến tích hợp được sử dụng, nhưng việc cấu hình probe vẫn phải được thực hiện ở phía Kubernetes.
+Spring Boot Actuator can provide health endpoints and probe health groups when appropriately configured. Spring Cloud Kubernetes can add information or health contributors related to the integrations in use, but probe configuration must still be done on the Kubernetes side.
 
-Ví dụ một phần cấu hình container, giả sử Actuator đã cung cấp probe endpoint trên cùng cổng HTTP 8080:
+Example of a partial container configuration, assuming Actuator already provides probe endpoints on the same HTTP port 8080:
 
 ```yaml
 ports:
@@ -352,25 +352,25 @@ livenessProbe:
   periodSeconds: 10
 ```
 
-Các thông số thời gian chỉ để minh họa. Ứng dụng khởi động chậm có thể cần startup probe và các ngưỡng phù hợp. Nếu Actuator dùng cổng quản trị riêng, cần điều chỉnh cách kiểm tra để phản ánh đúng khả năng phục vụ của ứng dụng.
+Timing parameters are for illustration only. Slow-starting applications may need a startup probe and appropriate thresholds. If Actuator uses a separate management port, the check configuration must be adjusted to accurately reflect the application's ability to serve.
 
-### 8.2. Không biến một sự cố bên ngoài thành vòng khởi động lại
+### 8.2. Do Not Turn an External Outage into a Restart Loop
 
-Giả sử Kubernetes API tạm thời không truy cập được nhưng `order-service` vẫn có thể phục vụ từ cấu hình đã nạp. Nếu đưa tình trạng API này vào liveness một cách máy móc, nhiều container có thể bị khởi động lại cùng lúc mà không khắc phục được nguyên nhân.
+Suppose the Kubernetes API is temporarily unreachable, yet `order-service` can still serve requests using its already-loaded configuration. If this API status is mechanically included in liveness, multiple containers could be restarted simultaneously without resolving the root cause.
 
-Tương tự, readiness cần phản ánh khả năng nhận lưu lượng thực tế. Việc đưa mọi dịch vụ phụ thuộc vào readiness có thể khiến một sự cố lan rộng và loại bỏ toàn bộ các replica khỏi đường phục vụ.
+Similarly, readiness needs to reflect actual ability to receive traffic. Including every dependent service in readiness can cause an outage to cascade and remove all replicas from the serving path.
 
-Khi bật tích hợp, nên quan sát ít nhất:
+When enabling integrations, you should observe at least:
 
-- Lỗi xác thực hoặc phân quyền khi gọi Kubernetes API.
-- Thời điểm nạp cấu hình và phiên bản cấu hình hiệu lực theo cách biểu diễn an toàn.
-- Số lượng instance hoặc đích gọi mà ứng dụng nhìn thấy.
-- Lần thông báo refresh gần nhất và kết quả áp dụng trên các replica.
-- Readiness, liveness, số lần restart và độ trễ của lời gọi dịch vụ.
+- Authentication or authorization errors when calling the Kubernetes API.
+- Configuration load time and the effective configuration version represented safely.
+- The number of instances or call targets visible to the application.
+- The latest refresh notification and its application result across replicas.
+- Readiness, liveness, restart count, and service call latency.
 
-Không ghi giá trị Secret vào log để chứng minh rằng cấu hình đã được nạp. Có thể ghi trạng thái nạp thành công hoặc một định danh phiên bản cấu hình không chứa dữ liệu nhạy cảm.
+Do not log Secret values to prove that configuration was loaded. You can log a successful load status or a configuration version identifier that contains no sensitive data.
 
-## 9. Một kiến trúc minh họa và hai lựa chọn triển khai
+## 9. An Illustrative Architecture and Two Deployment Options
 
 ```mermaid
 flowchart LR
@@ -378,97 +378,97 @@ flowchart LR
     O --> S[Service inventory]
     S --> P1[Inventory Pod 1]
     S --> P2[Inventory Pod 2]
-    CM[ConfigMap và Secret] --> API[Kubernetes API]
-    API -. Nguồn cấu hình nếu chọn đọc API .-> O
-    API -. Dữ liệu discovery nếu bật .-> O
-    API --> W[Configuration Watcher nếu triển khai]
-    W -. Tín hiệu cập nhật theo cấu hình .-> O
+    CM[ConfigMap and Secret] --> API[Kubernetes API]
+    API -. Config source if API read is chosen .-> O
+    API -. Discovery data if enabled .-> O
+    API --> W[Configuration Watcher if deployed]
+    W -. Update signal as configured .-> O
 ```
 
-Sơ đồ minh họa đường gọi nghiệp vụ qua Service và các tích hợp API tùy chọn. Nếu ứng dụng dùng load balancer chọn trực tiếp endpoint, đường đi request có thể thay đổi so với nhánh qua Service trên sơ đồ. Các mũi tên đọc API mô tả luồng thông tin, không mặc định rằng mọi kết nối được API Server chủ động gửi đến ứng dụng.
+The diagram illustrates the business call path through a Service and optional API integrations. If the application uses a load balancer that selects endpoints directly, the request path may differ from the Service branch shown in the diagram. The API-read arrows describe information flow and do not imply that all connections are proactively pushed from the API Server to the application.
 
-### Lựa chọn A: dùng khả năng Kubernetes cơ bản
+### Option A: Use Core Kubernetes Capabilities
 
-`order-service` gọi `http://inventory`, nhận cấu hình qua biến môi trường hoặc volume và áp dụng thay đổi bằng rollout có kiểm soát. Spring Boot Actuator cung cấp các endpoint sức khỏe để Kubernetes kiểm tra.
+`order-service` calls `http://inventory`, receives configuration via environment variables or volumes, and applies changes through controlled rollouts. Spring Boot Actuator provides health endpoints for Kubernetes to check.
 
-Lựa chọn này phù hợp khi không có nhu cầu sử dụng abstraction discovery trong mã nguồn hoặc refresh động. Ứng dụng có ít thành phần tích hợp cần cấu hình và ít lý do để truy cập Kubernetes API.
+This option fits when there is no need for discovery abstractions in source code or dynamic refresh. The application has fewer integration components to configure and fewer reasons to access the Kubernetes API.
 
-### Lựa chọn B: bổ sung Spring Cloud Kubernetes theo nhu cầu
+### Option B: Add Spring Cloud Kubernetes as Needed
 
-Ứng dụng sử dụng `DiscoveryClient`, nguồn cấu hình tích hợp hoặc Spring Cloud LoadBalancer theo các yêu cầu đã xác định. Configuration Watcher được bổ sung khi có thiết kế cập nhật cấu hình động rõ ràng. Các ServiceAccount được cấp quyền cho đúng phạm vi công việc.
+The application uses `DiscoveryClient`, integrated configuration sources, or Spring Cloud LoadBalancer according to defined requirements. Configuration Watcher is added when there is a clear dynamic configuration update design. ServiceAccounts are granted permissions scoped strictly to their workload needs.
 
-Lựa chọn này phù hợp khi giá trị ở cấp ứng dụng đủ rõ, chẳng hạn hệ thống đã sử dụng `DiscoveryClient` hoặc cần một luồng cập nhật cấu hình có thông báo. Đổi lại, nhóm phát triển phải quản lý thêm dependency, quyền API, hành vi khi API lỗi và cơ chế cập nhật trên nhiều replica.
+This option fits when the application-level value is clear, such as when a system already uses `DiscoveryClient` or needs a notification-driven configuration update flow. In return, the development team must manage additional dependencies, API permissions, behavior during API failures, and update mechanisms across multiple replicas.
 
-Hai lựa chọn có thể được kết hợp từng phần. Ví dụ, ứng dụng có thể nhận cấu hình qua volume nhưng dùng discovery; hoặc đọc cấu hình qua API nhưng vẫn gọi dịch vụ bằng DNS thông thường.
+The two options can be combined partially. For example, an application can receive configuration via volumes while using discovery; or read configuration via the API while still calling services using standard DNS.
 
-## 10. Chọn tính năng nào cho một yêu cầu cụ thể?
+## 10. Which Feature Should You Choose for a Specific Requirement?
 
-| Yêu cầu | Điểm bắt đầu phù hợp | Câu hỏi trước khi bổ sung tích hợp |
+| Requirement | Suitable Starting Point | Questions Before Adding Integration |
 | --- | --- | --- |
-| Gọi một API nội bộ có tên ổn định | Kubernetes Service và DNS | Có cần sử dụng `DiscoveryClient` hoặc metadata trong ứng dụng không? |
-| Tái sử dụng mã đang phụ thuộc `DiscoveryClient` | Discovery của Spring Cloud Kubernetes | Namespace, cổng và quyền đọc nào cần thiết? |
-| Tách cấu hình khỏi image | ConfigMap hoặc Secret qua môi trường, file hay nguồn tích hợp | Ứng dụng nạp dữ liệu bằng cách nào và nguồn nào có ưu tiên? |
-| Chọn đích ở phía client | Spring Cloud LoadBalancer khi có yêu cầu rõ | Đích là Service hay endpoint, và hành vi khi không có instance là gì? |
-| Áp dụng cấu hình mà không chờ rollout | Thiết kế refresh, có thể dùng Configuration Watcher | Bean nào hỗ trợ cập nhật và làm sao xác nhận các replica đã áp dụng? |
-| Đưa Pod lỗi ra khỏi luồng phục vụ | Readiness probe | Kiểm tra này có phản ánh đúng khả năng phục vụ không? |
-| Xử lý tiến trình bị kẹt | Liveness probe phù hợp | Khởi động lại container có xử lý được tình trạng này không? |
+| Call an internal API with a stable name | Kubernetes Service and DNS | Do we need `DiscoveryClient` or metadata inside the application? |
+| Reuse code that depends on `DiscoveryClient` | Spring Cloud Kubernetes discovery | Which namespaces, ports, and read permissions are needed? |
+| Separate configuration from the image | ConfigMap or Secret via environment, file, or integrated source | How does the application load data and which source has precedence? |
+| Select targets on the client side | Spring Cloud LoadBalancer when clearly required | Is the target a Service or endpoint, and what happens when no instances exist? |
+| Apply configuration without waiting for a rollout | Refresh design, optionally using Configuration Watcher | Which beans support updates and how do we confirm replicas applied them? |
+| Remove failing Pods from the serving flow | Readiness probe | Does this check accurately reflect readiness to serve? |
+| Handle a stuck process | Appropriate liveness probe | Will restarting the container resolve this state? |
 
-Chọn một tính năng cũng đồng nghĩa chọn cách kiểm chứng giá trị của nó. Ví dụ, nếu bật discovery để thích nghi khi scale, cần quan sát việc danh sách đích thay đổi và cách lời gọi xử lý instance không còn hoạt động. Chỉ thấy ứng dụng khởi động thành công chưa chứng minh tích hợp đã đúng.
+Choosing a feature also means choosing how to verify its value. For example, if enabling discovery to adapt during scaling, you need to observe the target list changing and how calls handle inactive instances. Simply seeing the application start up successfully does not prove the integration works correctly.
 
-## 11. Những hiểu nhầm thường gặp
+## 11. Common Misconceptions
 
-**“Chạy Spring Boot trong Kubernetes thì phải cài Spring Cloud Kubernetes.”** Không có yêu cầu như vậy. Chỉ thêm thành phần nào giải quyết được một nhu cầu cụ thể của ứng dụng.
+**"Running Spring Boot in Kubernetes requires installing Spring Cloud Kubernetes."** There is no such requirement. Only add components that solve a concrete application need.
 
-**“Discovery thay thế DNS của cluster.”** DNS vẫn là cơ chế phân giải tên của Kubernetes. Discovery cung cấp một cách truy vấn thông tin dịch vụ cho ứng dụng Spring Cloud.
+**"Discovery replaces cluster DNS."** DNS remains Kubernetes' name resolution mechanism. Discovery provides a way for Spring Cloud applications to query service information.
 
-**“Thêm LoadBalancer thì có thể bỏ Service và không cần quan tâm mạng.”** Đường đi phụ thuộc cấu hình và implementation; chính sách mạng, timeout và khả năng truy cập đích vẫn có ý nghĩa quyết định.
+**"Adding LoadBalancer lets you remove the Service and ignore networking."** The path depends on configuration and implementation; network policies, timeouts, and target reachability remain decisive.
 
-**“Sửa ConfigMap là mọi bean lập tức dùng giá trị mới.”** Cần phân biệt thay đổi tài nguyên, nạp lại nguồn cấu hình và áp dụng giá trị vào đối tượng đang chạy. Mỗi bước có thể có độ trễ hoặc ràng buộc riêng.
+**"Editing a ConfigMap immediately updates every bean with the new value."** You must distinguish resource changes, reloading configuration sources, and applying values to running objects. Each step can have its own latency or constraints.
 
-**“Secret đã được mã hóa vì nội dung nhìn giống Base64.”** Base64 là cách biểu diễn dữ liệu, không phải bảo đảm bí mật. Phải kiểm soát quyền và bảo vệ dữ liệu trên toàn bộ vòng đời.
+**"Secrets are encrypted because their content looks like Base64."** Base64 is a data representation format, not a confidentiality guarantee. Access must be controlled and data protected across its entire lifecycle.
 
-**“Cấp quyền rộng sẽ làm tích hợp ổn định hơn.”** Quyền rộng làm tăng phạm vi dữ liệu và thao tác có thể bị truy cập. Quyền phải được xác định theo đúng tài nguyên, động từ và namespace cần dùng.
+**"Granting broad permissions makes the integration more reliable."** Broad permissions increase the scope of accessible data and operations. Permissions must be defined for the exact resources, verbs, and namespaces needed.
 
-**“Health endpoint trả UP thì chắc chắn request nghiệp vụ thành công.”** Health là tín hiệu được định nghĩa theo các kiểm tra đã cấu hình. Nó không chứng minh mọi đường xử lý, dữ liệu và dịch vụ phụ thuộc đều hoạt động đúng.
+**"A health endpoint returning UP guarantees business requests will succeed."** Health is a signal defined by configured checks. It does not prove every processing path, dataset, and dependent service is functioning properly.
 
-## 12. Chuẩn bị cho các bài thực hành tiếp theo
+## 12. Preparing for the Next Hands-On Lessons
 
-Trước khi bắt đầu cấu hình chi tiết, hãy ghi rõ các quyết định sau cho ứng dụng mẫu:
+Before starting detailed configuration, document the following decisions for the sample application:
 
-1. Phiên bản Java, Spring Boot, Spring Cloud và Spring Cloud Kubernetes tương thích với nhau; dependency được quản lý qua BOM phù hợp thay vì ghép phiên bản ngẫu nhiên.
-2. Implementation Kubernetes client hoặc cơ chế discovery được chọn cho release đang dùng; không thêm nhiều starter có cùng vai trò khi chưa có lý do.
-3. Namespace chạy ứng dụng và ServiceAccount mà Pod thực sự sử dụng.
-4. Cách gọi `inventory`: DNS thông thường hay client có tích hợp LoadBalancer.
-5. Cách nhận ConfigMap, Secret; hành vi khi thiếu dữ liệu và thứ tự ưu tiên nguồn cấu hình.
-6. Cách áp dụng thay đổi: rollout, refresh có kiểm soát hoặc một cơ chế được thư viện hỗ trợ.
-7. Probe, log và tín hiệu quan sát đủ để phát hiện lỗi quyền API, discovery và cập nhật cấu hình.
+1. Compatible versions of Java, Spring Boot, Spring Cloud, and Spring Cloud Kubernetes; dependencies managed via an appropriate BOM rather than mixing arbitrary versions.
+2. The Kubernetes client implementation or discovery mechanism chosen for the release in use; do not add multiple starters with overlapping roles without reason.
+3. The namespace running the application and the ServiceAccount the Pod actually uses.
+4. How `inventory` is called: standard DNS or a client with LoadBalancer integration.
+5. How ConfigMaps and Secrets are received; behavior when data is missing and configuration source precedence.
+6. How changes are applied: rollout, controlled refresh, or a library-supported mechanism.
+7. Probes, logs, and observability signals sufficient to detect API permission, discovery, and configuration update errors.
 
-Các tên starter, thuộc tính cấu hình, cách khai báo nguồn cấu hình và tính năng reload có thể khác giữa các thế hệ phiên bản. Các đoạn mã trong bài nhằm giải thích vai trò từng thành phần; việc ghép thành một ứng dụng chạy được cần sử dụng bộ phiên bản thống nhất và cấu hình cụ thể tương ứng.
+Starter names, configuration properties, configuration source declarations, and reload features can differ across release generations. The code snippets in this lesson explain the role of each component; assembling a runnable application requires a consistent set of versions and corresponding concrete configuration.
 
-## 13. Tự kiểm tra mức độ hiểu
+## 13. Self-Check Your Understanding
 
-**Câu 1: `order-service` chỉ cần gọi `inventory` trong cùng namespace. Có bắt buộc bật discovery không?**
+**Question 1: `order-service` only needs to call `inventory` in the same namespace. Is it mandatory to enable discovery?**
 
-Không. Có thể bắt đầu với Kubernetes Service và DNS. Discovery chỉ cần thiết khi ứng dụng có nhu cầu sử dụng thông tin hoặc abstraction dịch vụ ở cấp Spring Cloud.
+No. You can start with a Kubernetes Service and DNS. Discovery is only needed when the application needs to consume service information or abstractions at the Spring Cloud level.
 
-**Câu 2: Đã cập nhật ConfigMap nhưng ứng dụng vẫn đọc giá trị cũ. Có thể kết luận Watcher bị lỗi không?**
+**Question 2: The ConfigMap was updated, but the application still reads the old value. Can we conclude the Watcher is broken?**
 
-Chưa thể. Cần xác định ứng dụng có thực sự dùng ConfigMap đó không, nguồn khác có ghi đè giá trị không, thông báo có đến không, nguồn cấu hình có được đọc lại không và đối tượng sử dụng có hỗ trợ cập nhật không.
+Not yet. You need to verify whether the application actually uses that ConfigMap, whether another source overrides the value, whether the notification arrived, whether the configuration source was reloaded, and whether the consuming object supports updates.
 
-**Câu 3: Chỉ cần cấp quyền đọc ConfigMap bằng `get` là đủ cho mọi tích hợp?**
+**Question 3: Is granting `get` permission on a ConfigMap enough for all integrations?**
 
-Không. Discovery và watcher có thể cần tài nguyên và động từ khác. Phải cấp quyền theo hành vi của thành phần và release được sử dụng, không suy rộng từ một manifest minh họa.
+No. Discovery and the watcher may require different resources and verbs. Permissions must match the behavior of the component and release in use, rather than generalizing from an illustrative manifest.
 
-**Câu 4: Nếu một hệ thống phụ thuộc tạm thời lỗi, có nên luôn làm liveness thất bại?**
+**Question 4: If a dependent system temporarily fails, should liveness always fail?**
 
-Không. Cần cân nhắc liệu khởi động lại tiến trình có xử lý được lỗi hay chỉ tạo thêm gián đoạn. Readiness và liveness phục vụ những quyết định vận hành khác nhau.
+No. You must consider whether restarting the process resolves the failure or merely causes additional disruption. Readiness and liveness serve different operational decisions.
 
-**Câu 5: Spring Cloud Kubernetes mang lại giá trị lớn nhất ở đâu?**
+**Question 5: Where does Spring Cloud Kubernetes provide the greatest value?**
 
-Ở chỗ nối các mô hình quen thuộc của Spring Cloud với dịch vụ và cấu hình Kubernetes khi ứng dụng thực sự cần sự tích hợp đó. Giá trị phụ thuộc vào nhu cầu, quyền truy cập và cách vận hành được thiết kế rõ ràng.
+In connecting familiar Spring Cloud models with Kubernetes services and configuration when the application genuinely needs that integration. Its value depends on clearly designed requirements, access permissions, and operational practices.
 
-## Kết luận
+## Conclusion
 
-Spring Cloud Kubernetes giúp ứng dụng Spring tiếp cận discovery, cấu hình và một số cơ chế tích hợp với Kubernetes trong hệ sinh thái Spring Cloud. Khi kết hợp với Spring Cloud LoadBalancer, Configuration Watcher, RBAC và các tín hiệu sức khỏe phù hợp, nó hỗ trợ xây dựng những luồng vận hành có kiểm soát.
+Spring Cloud Kubernetes helps Spring applications access discovery, configuration, and several Kubernetes integration mechanisms within the Spring Cloud ecosystem. When combined with Spring Cloud LoadBalancer, Configuration Watcher, RBAC, and appropriate health signals, it supports building controlled operational workflows.
 
-Để lựa chọn đúng, hãy bắt đầu từ khả năng sẵn có của Kubernetes, xác định nhu cầu ở cấp ứng dụng rồi bổ sung từng thành phần. Mỗi tích hợp cần có nguồn dữ liệu rõ ràng, quyền tối thiểu, hành vi khi lỗi và cách xác nhận kết quả trên các Pod đang chạy.
+To make the right choices, start from Kubernetes' built-in capabilities, identify application-level needs, and add components incrementally. Every integration needs clear data sources, least-privilege permissions, defined failure behavior, and a way to verify results on running Pods.

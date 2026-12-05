@@ -1,158 +1,158 @@
-# Kiểm thử tải kéo dài, tải đột biến và hành vi khi quá tải trong Spring AMQP
+# Testing Sustained Load, Burst Load, and Overload Behavior in Spring AMQP
 
-## 1. Vấn đề cần giải quyết: nhanh ở tải thấp chưa đủ
+## 1. The Problem to Solve: Fast at Low Load Is Not Enough
 
-Trong **SPRING_AMQP**, `RabbitTemplate` gửi message tới exchange; queue, binding và routing key xác định đường đi; `@RabbitListener` nhận và xử lý, thường kết hợp publisher confirms, acknowledgements, retry, dead-letter (DLX/DLQ) và transaction. Hệ thống có thể hoạt động tốt khi chỉ có 20 message/giây nhưng bị nghẽn khi một chiến dịch tạo 2.000 message/giây hoặc khi cơ sở dữ liệu đột ngột chậm hơn.
+In **SPRING_AMQP**, `RabbitTemplate` sends messages to an exchange; queues, bindings, and routing keys govern routing; and `@RabbitListener` receives and processes them, typically combined with publisher confirms, acknowledgements, retries, dead-lettering (DLX/DLQ), and transactions. A system may run smoothly at 20 messages/second yet choke when a marketing campaign generates 2,000 messages/second or when the database suddenly slows down.
 
-Kiểm thử hiệu năng cho hệ thống message không chỉ là đo “publish được bao nhiêu message/giây”. Cần trả lời đồng thời:
+Performance testing for messaging systems is not just measuring "how many messages/second can we publish?". It must answer four questions simultaneously:
 
-1. **Tải kéo dài (sustained/steady load):** hệ thống có giữ thông lượng ổn định trong hàng chục phút hoặc hàng giờ mà backlog, memory và latency không tăng vô hạn?
-2. **Tải đột biến (burst/spike):** khi tốc độ đầu vào tăng gấp nhiều lần trong thời gian ngắn, message có được giữ an toàn và hệ thống hồi phục về trạng thái bình thường sau bao lâu?
-3. **Quá tải (overload):** khi ingress vượt năng lực xử lý hoặc RabbitMQ gặp memory/disk alarm, producer và consumer phản ứng như thế nào? Có tự giới hạn in-flight, fail fast, retry có kiểm soát và quan sát được unknown publish outcome không?
-4. **Độ tin cậy:** có mất message, xử lý trùng gây side effect, retry nóng, DLQ tăng hay vi phạm thời gian xử lý cam kết không?
+1. **Sustained / steady load:** does the system sustain steady throughput for tens of minutes or hours without unbounded growth in backlog, memory, or latency?
+2. **Burst / spike:** when input rate jumps severalfold briefly, are messages preserved safely and how long does recovery to normal state take?
+3. **Overload:** when ingress exceeds processing capacity or RabbitMQ triggers memory/disk alarms, how do producers and consumers respond? Do they bound in-flight work, fail fast, retry with control, and observe unknown publish outcomes?
+4. **Reliability:** are any messages lost, do duplicates cause side effects, do tight retry loops form, do DLQs grow, or do completion deadlines breach?
 
-**Mục tiêu bài học:** thiết kế profile tải, chạy RabbitMQ PerfTest và workload đi qua Spring AMQP, đo throughput/latency/queue depth/publisher confirms, kiểm thử flow control/resource alarm, xác định giới hạn công suất và xây quy tắc chấp nhận kết quả.
+**Lesson goal:** design load profiles, run RabbitMQ PerfTest and Spring AMQP workloads, measure throughput/latency/queue depth/publisher confirms, test flow control and resource alarms, find capacity ceilings, and establish acceptance rules.
 
-> **Nguyên tắc:** Một hệ thống đạt tốc độ cao bằng cách tắt publisher confirms, sử dụng auto-ack hoặc bỏ qua DB transaction **không được coi là đạt mục tiêu độ tin cậy** của kiến trúc ban đầu. So sánh các phép thử phải giữ nguyên các bảo đảm delivery quan trọng.
+> **Principle:** A system that hits high speed by disabling publisher confirms, using auto-ack, or skipping DB transactions **does not satisfy the reliability goals** of the original architecture. Test comparisons must keep critical delivery guarantees intact.
 
-## 2. Ba loại tải không thể thay thế cho nhau
+## 2. Three Load Types That Cannot Replace One Another
 
-| Loại thử nghiệm | Mô hình tải | Phát hiện điều gì? | Chỉ số cần quan sát |
+| Test Type | Load Profile | What It Reveals | Metrics to Watch |
 | --- | --- | --- | --- |
-| **Sustained / steady** | Ingress ổn định trong 30–120 phút hoặc lâu hơn. | Công suất bền vững, backlog có tăng âm thầm, bottleneck lâu dài. | Confirm rate, ack rate, p95/p99 latency, ready/unacked, CPU, memory, disk. |
-| **Soak / endurance** | Tải gần thực tế liên tục nhiều giờ. | Leak connection/channel, tăng heap, disk/metrics cardinality, throughput suy giảm dần. | Resource trend theo giờ, GC, consumer restart, alarms, queue growth. |
-| **Burst / spike** | Tốc độ tăng rất nhanh rồi trở về baseline. | Khả năng hấp thụ đỉnh, đỉnh ready/unacked, thời gian drain và tail latency. | Peak depth, confirm latency, p99 end-to-end, recovery time. |
-| **Overload / stress** | Tăng tải đến khi vượt năng lực hoặc chủ động làm downstream chậm. | Backpressure, khả năng từ chối tải, resource alarms, retry storm, tính ổn định khi saturation. | Publish failures/timeouts, blocked/flow connections, DLQ, dropped/unknown outcomes. |
-| **Recovery after overload** | Giảm tải hoặc khôi phục broker/DB sau giai đoạn nghẽn. | Hệ thống có tự hồi phục, drain backlog và không tạo duplicate side effect không? | Backlog slope, drain time, redelivery, idempotency, error rate. |
+| **Sustained / steady** | Steady ingress for 30–120 minutes or longer. | Sustainable capacity, silent backlog creep, long-term bottlenecks. | Confirm rate, ACK rate, p95/p99 latency, ready/unacked, CPU, memory, disk. |
+| **Soak / endurance** | Near-production load continuously for many hours. | Connection/channel leaks, heap creep, disk/metric cardinality growth, gradual degradation. | Hourly resource trends, GC, consumer restarts, alarms, queue growth. |
+| **Burst / spike** | Rate spikes rapidly then returns to baseline. | Peak absorption, peak ready/unacked, drain time, and tail latency. | Peak depth, confirm latency, end-to-end p99, recovery time. |
+| **Overload / stress** | Push load past capacity or intentionally slow downstream. | Backpressure, load shedding, resource alarms, retry storms, behavior under saturation. | Publish failures/timeouts, blocked/flow connections, DLQ, dropped/unknown outcomes. |
+| **Recovery after overload** | Drop load or restore broker/DB after congestion. | Does the system self-heal, drain backlog, and avoid duplicate side effects? | Backlog slope, drain time, redeliveries, idempotency, error rate. |
 
-### Các hình dạng tải
+### Load Shapes
 
 ```mermaid
 flowchart LR
     A["Warm-up"] --> B["Steady 500/s"]
-    B --> C["Burst 2.000/s"]
-    C --> D["Trở lại 500/s"]
-    D --> E["Đo drain & recovery"]
+    B --> C["Burst 2,000/s"]
+    C --> D["Return to 500/s"]
+    D --> E["Measure drain & recovery"]
 ```
 
-Đường cong trên là ví dụ để hiểu trình tự. Trong báo cáo thực tế phải lưu **tốc độ thực đạt được**: rate được cấu hình không đồng nghĩa broker đã nhận đủ lượng đó nếu publisher bị chặn hoặc gặp lỗi.
+The curve above illustrates the sequence. Real reports must record **achieved rates**: configuring a target rate does not mean the broker actually received that rate if publishers were blocked or errored.
 
-## 3. Mô hình công suất và backlog
+## 3. Capacity and Backlog Model
 
-Đặt:
+Let:
 
-- `λ` (lambda): số message thực sự **vào queue mỗi giây**.
-- `μ` (mu): số message được consumer **hoàn tất/ack mỗi giây**.
-- `B`: queue depth, tức `messages_ready + messages_unacknowledged` đối với classic/quorum queue.
-- `W`: thời gian từ khi message vào queue đến khi hoàn tất, bao gồm thời gian chờ và xử lý.
+- `λ` (lambda): messages actually **entering the queue per second**.
+- `μ` (mu): messages **completed/ACKed by consumers per second**.
+- `B`: queue depth, i.e., `messages_ready + messages_unacknowledged` for classic/quorum queues.
+- `W`: time from queue entry to completion, including waiting and processing.
 
-Khi tải có giả định đơn giản **không requeue, TTL, DLX, purge, drop hoặc no-ack**, backlog thay đổi xấp xỉ:
+Under simplified load assuming **zero requeues, TTL expirations, DLX, purges, drops, or no-ack**, backlog changes roughly as:
 
 \[
 \frac{\Delta B}{\Delta t}\approx \lambda-\mu.
 \]
 
-Đây là mô hình để diễn giải kết quả, không phải định luật đầy đủ cho hệ thống có redelivery và nhiều queue retry.
+This is a model for interpreting results, not a complete law for systems with redeliveries and multi-stage retry queues.
 
-### 3.1. Ví dụ burst rồi drain
+### 3.1. Burst-Then-Drain Example
 
-Giả sử baseline:
+Suppose baseline:
 
 ```text
-Ingress  = 300 message/giây
-Ack      = 500 message/giây (năng lực khi đủ message)
+Ingress  = 300 messages/second
+Ack      = 500 messages/second (capacity when messages are available)
 
-Trong 180 giây burst:
-Ingress  = 900 message/giây
-Ack      = 500 message/giây
+During a 180-second burst:
+Ingress  = 900 messages/second
+Ack      = 500 messages/second
 
-Backlog tích lũy xấp xỉ:
-(900 - 500) x 180 = 72.000 message
+Accumulated backlog approximately:
+(900 - 500) x 180 = 72,000 messages
 ```
 
-Sau burst, ingress trở về `300/s`, năng lực ack vẫn `500/s`; tốc độ giảm backlog ròng khoảng `200/s`, nên cần xấp xỉ `72.000 / 200 = 360 giây` để trở về trạng thái trước burst. Nếu DB chậm khiến `μ` giảm thì thời gian còn dài hơn.
+After the burst, ingress returns to `300/s` while ACK capacity stays `500/s`; net drain rate is roughly `200/s`, so it takes about `72,000 / 200 = 360 seconds` (~**6 minutes**) to return to pre-burst state. If the DB slows and lowers `μ`, recovery takes even longer.
 
-**Hai phép đo khác nhau:** “burst kéo dài 3 phút” và “hệ thống trở về độ trễ bình thường sau 6 phút” đều ảnh hưởng trải nghiệm người dùng. Một dashboard chỉ hiển thị publish rate sẽ bỏ qua nửa sau.
+**Two distinct measurements:** "the burst lasted 3 minutes" and "the system returned to normal latency after 6 minutes" both affect user experience. A dashboard showing only publish rate misses the entire second half.
 
-### 3.2. Little's Law và cách tránh dùng sai
+### 3.2. Little's Law and Avoiding Misuse
 
-Trong trạng thái **ổn định**, với lưu lượng hiệu dụng và trung bình trên khoảng đủ dài:
+In **steady state**, using effective throughput and averages over a sufficiently long window:
 
 \[
 L = \lambda W
 \]
 
-Trong đó `L` là số message trung bình đang ở trong hệ thống/đoạn pipeline xác định, `λ` là throughput hiệu dụng qua đoạn đó và `W` là thời gian lưu trung bình trong **cùng phạm vi đo**. Công thức **không** cho phép lấy một snapshot `ready` tại thời điểm burst rồi tính chính xác p99 latency bằng `L/λ`. Khi queue tăng liên tục, giả định cân bằng của steady state đã không còn.
+Where `L` is average messages inside a defined system/pipeline segment, `λ` is effective throughput across that segment, and `W` is average residence time inside **that exact same boundary**. The formula **does not** let you take a single `ready` snapshot during a burst and claim `L/λ` equals p99 latency. When queues grow continuously, steady-state balance no longer holds.
 
-### 3.3. Rate được yêu cầu và rate thực tế
+### 3.3. Requested Rate vs. Actual Rate
 
-Đặt `targetRate=1000/s` trong load generator chỉ là yêu cầu. Để tính ingress/throughput thực, cần tách:
+Setting `targetRate=1000/s` in a load generator is just a request. To measure true ingress/throughput, separate:
 
-| Tốc độ | Nguồn đo | Ý nghĩa |
+| Rate | Measurement Source | Meaning |
 | --- | --- | --- |
-| Offered rate | Load generator | Số lần tạo yêu cầu publish dự kiến. |
-| Attempted publish rate | Ứng dụng | Số lần gọi `RabbitTemplate` thực tế. |
-| Confirmed publish rate | Publisher confirms (ack/nack/unknown) | Broker xác nhận publish như thế nào. |
-| Queue ingress rate | RabbitMQ per-queue stats | Message thực được route vào queue này. |
-| Delivered rate | RabbitMQ consumer stats | Lượt giao (có thể gồm redelivery). |
-| Acknowledged rate | Broker consumer ack stats | Lượt delivery được xác nhận. |
-| Business completed rate | Ứng dụng/DB | Số event được áp dụng nghiệp vụ thành công, **không đếm trùng**. |
+| Offered rate | Load generator | Scheduled publish requests generated. |
+| Attempted publish rate | Application | Actual `RabbitTemplate` calls made. |
+| Confirmed publish rate | Publisher confirms (ACK/NACK/unknown) | How the broker confirmed publishes. |
+| Queue ingress rate | RabbitMQ per-queue stats | Messages actually routed into this queue. |
+| Delivered rate | RabbitMQ consumer stats | Deliveries dispatched (may include redeliveries). |
+| Acknowledged rate | Broker consumer ACK stats | Deliveries acknowledged. |
+| Business completed rate | Application/DB | Events successfully applied in business logic, **deduplicated**. |
 
-Một publish có thể route tới **nhiều queue** hoặc **không queue nào**. Publisher confirm cũng không có nghĩa consumer đã hoàn tất; bật publisher returns với `mandatory=true` để phân biệt unroutable trong các tình huống cần thiết.
+A single publish can route to **multiple queues** or **zero queues**. A publisher confirm also does not mean consumers finished; enable publisher returns with `mandatory=true` to spot unroutable messages when needed.
 
-## 4. Chốt điều kiện thử nghiệm trước khi chạy
+## 4. Lock Down Test Conditions Before Running
 
-Tải trên RabbitMQ phụ thuộc rất mạnh vào topology và độ bền:
+RabbitMQ load capacity depends heavily on topology and durability:
 
-| Tham số | Phải ghi lại |
+| Parameter | Must Record |
 | --- | --- |
-| Broker | RabbitMQ version, số node, CPU/RAM/disk, container/VM/host, cluster topology. |
-| Queue | Classic hay quorum, số queue, leader placement, replication, durable, DLX, TTL, max-length. |
-| Message | Kích thước p50/p95, JSON/Avro/binary, persistent delivery mode, số header. |
-| Publisher | Số connection/channel, publisher confirms, max in-flight, mandatory/returns, retry/outbox. |
-| Consumer | Số instance, `concurrency`, `prefetch`, ack mode, batch size, DB/HTTP processing time. |
-| Workload | Arrival rate, burst duration, event key distribution, hot-key, poison ratio, duplicate ratio. |
-| Môi trường | TLS, network RTT, CPU quota, cgroup memory, volume IOPS, disk watermark, monitoring scrape. |
+| Broker | RabbitMQ version, node count, CPU/RAM/disk, container/VM/host, cluster layout. |
+| Queue | Classic vs. quorum, queue count, leader placement, replication, durable, DLX, TTL, max-length. |
+| Message | p50/p95 size, JSON/Avro/binary, persistent delivery mode, header count. |
+| Publisher | Connections/channels, publisher confirms, max in-flight, mandatory/returns, retry/outbox. |
+| Consumer | Instance count, `concurrency`, `prefetch`, ACK mode, batch size, DB/HTTP processing time. |
+| Workload | Arrival rate, burst duration, event key distribution, hot keys, poison ratio, duplicate ratio. |
+| Environment | TLS, network RTT, CPU quota, cgroup memory, volume IOPS, disk watermarks, monitoring scrape. |
 
-**Không so sánh hai bài test khác nhau về persistence và replication như thể chúng chỉ khác concurrency.** Quorum queue với replication và persistent messages có chi phí khác classic queue; bật confirms có thể làm throughput đổi đáng kể so với “fire-and-forget”.
+**Never compare two tests with different persistence and replication as if only concurrency differed.** Replicated quorum queues with persistent messages carry different costs than classic queues; enabling confirms can change throughput markedly compared to fire-and-forget.
 
-### 4.1. Dữ liệu giống production nhưng không chứa dữ liệu thật
+### 4.1. Production-Like Data Without Real Sensitive Data
 
-Tạo event tổng hợp có:
+Generate synthetic events with:
 
-- `eventId` duy nhất, `orderId` được phân phối theo tỷ lệ hot/cold key giống thực tế.
-- Payload có kích thước đại diện (ví dụ 1 KiB, 10 KiB và một tỷ lệ lớn hơn nếu production có).
-- Timestamp do load generator ghi để đo độ trễ; đồng bộ đồng hồ khi đo giữa máy.
-- Một tỷ lệ event cố ý lỗi để quan sát retry/DLQ **trong test riêng**, không trộn vào baseline khi chưa có số đo rõ ràng.
+- Unique `eventId`, and `orderId` following realistic hot/cold key skew.
+- Representative payload sizes (e.g., 1 KiB, 10 KiB, and a realistic share of larger sizes if production has them).
+- Load-generator timestamps for latency; synchronize clocks across hosts.
+- A controlled slice of failing events to observe retry/DLQ **in dedicated tests**, without mixing them into clean baselines until baselines are established.
 
-Không dùng dữ liệu khách hàng thật, token, credentials hoặc message mang PII trong phép thử chia sẻ kết quả cho nhiều người.
+Never use real customer data, tokens, credentials, or PII messages in tests whose results are shared broadly.
 
-### 4.2. Cô lập môi trường
+### 4.2. Isolate the Environment
 
-Khuyến nghị dùng **staging có topology/tài nguyên đại diện**, tách vhost, credentials, queue names và database test khỏi production. Đừng chủ động kích hoạt memory/disk alarm hoặc stop broker trên cluster phục vụ người dùng. Nếu chỉ có laptop Docker, kết quả phù hợp để so sánh **cấu hình trên cùng laptop**, không phải chứng nhận throughput production.
+Use **staging with representative topology and resources**, keeping vhosts, credentials, queue names, and test databases separate from production. Never intentionally trigger memory/disk alarms or stop brokers on a cluster serving live users. If running locally on Docker, use results only to compare **configs on that same laptop**, never as production capacity certification.
 
-## 5. Chạy baseline bằng RabbitMQ PerfTest
+## 5. Running a Baseline with RabbitMQ PerfTest
 
-[RabbitMQ PerfTest](https://perftest.rabbitmq.com/) là công cụ đo throughput và latency cho **AMQP 0-9-1**. Nó giúp tách bottleneck của broker khỏi chi phí deserialize JSON, transaction và business code của Spring. Với Streams protocol, phải dùng công cụ Stream PerfTest phù hợp.
+[RabbitMQ PerfTest](https://perftest.rabbitmq.com/) measures throughput and latency for **AMQP 0-9-1**. It separates broker bottlenecks from Spring's JSON deserialization, transactions, and business logic. For the Streams protocol, use the appropriate Stream PerfTest tool.
 
-Kiểm tra phiên bản trước khi chạy:
+Check version and flags before running:
 
 ```bash
 java -jar perf-test.jar --help
 ```
 
-Các lệnh dưới dùng cú pháp công khai của PerfTest, với:
+Commands below use standard PerfTest CLI flags:
 
-- `-x`: số publisher; `-y`: số consumer.
-- `-u`: tên queue do PerfTest tạo/dùng; không nên dùng queue nghiệp vụ thật.
-- `-s`: kích thước message bằng byte.
-- `-f persistent`: gửi persistent message.
+- `-x`: publisher count; `-y`: consumer count.
+- `-u`: queue name created/used by PerfTest; never point at real business queues.
+- `-s`: message size in bytes.
+- `-f persistent`: send persistent messages.
 - `-q`: consumer prefetch.
-- `-c`: tối đa số publish outstanding đang chờ confirm.
-- `--rate`: giới hạn publish rate; `--variable-rate`: thay đổi rate theo thời gian.
-- `-z`: thời lượng phép thử, tính bằng giây.
+- `-c`: max outstanding unconfirmed publishes.
+- `--rate`: publish rate cap; `--variable-rate`: vary rate over time.
+- `-z`: test duration in seconds.
 
-### 5.1. Baseline 10 phút có publisher confirms
+### 5.1. 10-Minute Baseline with Publisher Confirms
 
 ```bash
 java -jar perf-test.jar \
@@ -162,27 +162,27 @@ java -jar perf-test.jar \
   --rate 500 -z 600 --id steady-500
 ```
 
-URI có user/password **chỉ minh họa**: trong môi trường thật không đưa secret vào shell history hoặc CI logs; sử dụng cách truyền URI/credential bảo mật do tổ chức phê duyệt. Vhost `/load` được URL-encode thành `%2Fload`. Nếu chưa có vhost/user hoặc permission configure, PerfTest có thể không tạo được queue; hãy provision trước hoặc cấp quyền đúng cho môi trường kiểm thử.
+The URI with username/password is **illustrative only**: never put secrets into shell history or CI logs in real environments; use organization-approved secret/URI injection. Vhost `/load` URL-encodes as `%2Fload`. If the vhost/user or configure permissions do not exist yet, PerfTest cannot declare the queue; provision or grant permissions in the test environment beforehand.
 
-Phép thử có `1` publisher, `2` consumer, message `1024 byte`, persistent mode, xác nhận publisher với tối đa `200` outstanding, prefetch `100` và offered rate khoảng `500/s` trong `600 giây`. Lưu file output, dashboard và phiên bản tool để tái hiện.
+This run uses `1` publisher, `2` consumers, `1024-byte` messages, persistent mode, publisher confirms with up to `200` outstanding, prefetch `100`, and an offered rate around `500/s` for `600 seconds`. Save CLI output, dashboards, and tool versions for reproducibility.
 
-**Quan trọng:** PerfTest consumer và ứng dụng Spring nghiệp vụ là hai workload khác nhau. Nếu PerfTest nhanh hơn đáng kể app thật, bottleneck có thể nằm ở JSON conversion, DB, external API, thread pool hoặc transaction chứ không phải RabbitMQ.
+**Important:** PerfTest consumers and a real Spring business app are very different workloads. If PerfTest runs far faster than your real app, the bottleneck likely sits in JSON conversion, DB, external APIs, thread pools, or transactions rather than RabbitMQ.
 
-### 5.2. Đo gần giới hạn broker một cách có kiểm soát
+### 5.2. Probing Near Broker Limits Carefully
 
-Đừng mở nhiều publisher không giới hạn rồi nhìn số publish/s lớn nhất. Hãy chạy lần lượt `250 → 500 → 750 → 1000/s` cùng cấu hình, mỗi mức có warm-up, steady window và cooldown. Tại mỗi mức phải quan sát **ack rate, backlog, p99, memory/disk và confirm latency**. Điểm bền vững là mức tải mà hệ thống còn đáp ứng SLO, chứ không chỉ là đỉnh tốc độ được in ra.
+Do not launch unlimited publishers just to print the highest publish/s peak. Step through `250 → 500 → 750 → 1000/s` with identical configs, giving each step warm-up, steady window, and cooldown. At every step, watch **ACK rate, backlog, p99, memory/disk, and confirm latency**. Sustainable capacity is the highest load that still meets SLOs, not the loudest printed spike.
 
-## 6. Kiểm thử tải kéo dài (sustained và soak)
+## 6. Sustained and Soak Load Testing
 
-### 6.1. Quy trình 5 giai đoạn
+### 6.1. Five-Phase Procedure
 
-1. **Warm-up**: cho JVM JIT, connection/channel cache, DB connection pool và metrics đạt trạng thái bình thường; không tính warm-up vào kết quả chính.
-2. **Đo baseline**: tải thấp, xác nhận metric collection hoạt động và không có lỗi route/ack bất ngờ.
-3. **Steady run**: giữ tải mục tiêu liên tục trong khoảng đã chọn (ví dụ 30–120 phút).
-4. **Soak run**: chạy thêm nhiều giờ ở tải gần mức sử dụng thật để phát hiện leak và drift.
-5. **Cooldown/drain**: giảm/dừng producer, tiếp tục đo đến khi backlog về vùng bình thường; xác minh không có DLQ bất thường hoặc duplicate side effect.
+1. **Warm-up**: stabilize JVM JIT, connection/channel caches, DB connection pools, and metrics; exclude warm-up from main results.
+2. **Baseline check**: low load verifying metric collection works with no unexpected routing/ACK errors.
+3. **Steady run**: sustain target load continuously for the chosen window (e.g., 30–120 minutes).
+4. **Soak run**: run for many additional hours near realistic production load to expose leaks and drift.
+5. **Cooldown/drain**: lower/stop producers and keep measuring until backlog returns to normal; verify zero abnormal DLQ growth or duplicate side effects.
 
-Mẫu PerfTest steady dài hơn (thời lượng minh họa 60 phút):
+Longer steady PerfTest template (illustrative 60-minute duration):
 
 ```bash
 java -jar perf-test.jar \
@@ -192,39 +192,39 @@ java -jar perf-test.jar \
   --rate 500 -z 3600 --id soak-1h
 ```
 
-Đừng đánh đồng chạy `3600 giây` với một bài soak production hoàn chỉnh. Nhiều leak hoặc disk growth chỉ lộ sau **6–24 giờ**, tùy workload; chọn thời gian theo chi phí và rủi ro hệ thống.
+Do not equate a `3600-second` run with a complete production soak test. Many leaks or disk growth patterns only surface after **6–24 hours**, depending on workload; pick duration based on cost and risk.
 
-### 6.2. Đọc kết quả sustained
+### 6.2. Reading Sustained Results
 
-Một phép thử đạt yêu cầu ở `500/s` thường cần chứng minh **đồng thời**:
+A passing test at `500/s` generally needs to prove **all at once**:
 
-- Confirmed ingress/queue ingress phù hợp với offered load, không có publish outcome không rõ bị giấu.
-- Ack/business completed rate sau warm-up **xấp xỉ mức ingress** (nếu queue đã cân bằng).
-- Ready/unacked **không tăng không giới hạn**; có thể dao động theo prefetch và batch.
-- p95/p99 end-to-end latency không trôi lên liên tục.
-- CPU, GC, RSS/heap, channel/connection count, disk use/IOPS không có xu hướng leak.
-- Retry/requeue, nack, DLQ và duplicate **nằm trong ngưỡng đã định**; không dùng DLQ để “giảm backlog” giả tạo.
+- Confirmed ingress / queue ingress matches offered load, with no hidden unknown publish outcomes.
+- Post-warm-up ACK / business completed rate **matches ingress** (once queues balance).
+- Ready/unacked **do not climb unboundedly**; they may oscillate within prefetch and batch windows.
+- p95/p99 end-to-end latency does not drift upward continuously.
+- CPU, GC, RSS/heap, channel/connection counts, and disk usage/IOPS show no leak trend.
+- Retries/requeues, NACKs, DLQ, and duplicates **stay within defined bounds**; never use DLQs to artificially "shrink backlogs".
 
-Một hệ thống có `publisher ack/s≈500` nhưng `consumer ack/s≈300` **không ổn định ở tải này**, dù producer không báo lỗi.
+A system with `publisher ack/s ≈ 500` and `consumer ack/s ≈ 300` **is unstable at that load**, even if the producer throws zero errors.
 
-### 6.3. Soak và xu hướng tài nguyên
+### 6.3. Soak Tests and Resource Trends
 
-Theo dõi các triệu chứng dễ bị bỏ sót trong phép test 2 phút:
+Watch for symptoms easily missed in 2-minute runs:
 
-| Xu hướng theo giờ | Giả thuyết điều tra |
+| Hourly Trend | Investigation Hypothesis |
 | --- | --- |
-| Channel count tăng liên tục | Channel không được trả lại cache/đóng đúng cách hoặc consumer được tạo lặp. |
-| Memory application tăng, GC pause dài | Payload buffer, unbounded queue, metrics high-cardinality hoặc retry task leak. |
-| Disk broker tăng dù queue ready về 0 | Retention/log, compaction, quorum storage, audit/tracing hoặc snapshot. |
-| Connection reconnect nhiều lần | Heartbeat, network, load balancer, TCP/resource exhaustion. |
-| p99 tăng trong khi average ổn định | Tail latency do DB lock, GC, disk flush, saturation ở một partition/queue. |
-| DLQ từ 0 tăng chậm | Một tỷ lệ nhỏ poison message hoặc failure sau nhiều lần retry. |
+| Channel count climbs steadily | Channels not returned/closed properly, or consumers recreated repeatedly. |
+| App memory grows, longer GC pauses | Payload buffers, unbounded queues, high-cardinality metrics, or leaked retry tasks. |
+| Broker disk grows despite ready at 0 | Retention/logs, compaction, quorum storage, audit/tracing, or snapshots. |
+| Frequent connection reconnects | Heartbeats, network, load balancers, TCP/resource exhaustion. |
+| p99 climbs while average stays flat | Tail latency from DB locks, GC, disk flushes, or single-partition/queue saturation. |
+| DLQ grows slowly from 0 | Small share of poison messages or failures after exhausting retries. |
 
-**So sánh tốc độ tăng**, không chỉ nhìn giá trị cuối. Với hệ thống có retention theo thiết kế, disk tăng có thể hợp lệ; cần phân biệt “dữ liệu được giữ có chủ đích” với leak.
+**Compare growth rates**, not just final snapshots. Systems with intentional data retention legitimately grow disk to a plateau; distinguish intentional retention from leaks.
 
-## 7. Kiểm thử burst/spike và thời gian drain
+## 7. Burst/Spike Testing and Drain Time
 
-PerfTest hỗ trợ `--variable-rate RATE:DURATION`, trong đó rate là message/s và duration tính bằng giây. Ví dụ:
+PerfTest supports `--variable-rate RATE:DURATION`, where rate is messages/s and duration is in seconds. Example:
 
 ```bash
 java -jar perf-test.jar \
@@ -237,44 +237,44 @@ java -jar perf-test.jar \
   -z 390 --id burst-1800
 ```
 
-Diễn giải:
+Interpretation:
 
-1. `120 giây` tải nền `200/s`.
-2. `30 giây` spike `1800/s`.
-3. `240 giây` quay về `200/s` để xem queue có tự drain hay không.
+1. `120 seconds` baseline load at `200/s`.
+2. `30 seconds` spike at `1800/s`.
+3. `240 seconds` back at `200/s` to see whether the queue drains on its own.
 
-Không mặc định rằng load generator **đạt đủ 1800/s**: đo attempted/confirmed rate, blocked/flow state và khả năng máy phát tải. Với `-z 390`, kết thúc test có thể còn backlog; để đo **drain hoàn chỉnh**, có thể chạy thêm pha consumer-only hoặc công cụ giám sát sau khi publisher dừng.
+Do not assume the load generator **actually achieved `1800/s`**: check attempted/confirmed rates, blocked/flow states, and generator capacity. With `-z 390`, a backlog may still remain at test end; to measure **full drain**, keep a consumer-only phase or monitor until backlog clears after producers stop.
 
-### 7.1. Điều cần ghi lại trong pha burst
+### 7.1. What to Capture During Burst Phases
 
-| Metric | Kết quả cần lấy |
+| Metric | What to Record |
 | --- | --- |
-| Peak offered và confirmed publish/s | Có thực đạt burst hay bị limit ở producer? |
-| Peak ready, unacked, total depth | Broker giữ được bao nhiêu message chờ xử lý? |
-| p50/p95/p99 publish confirm latency | Producer có bị nghẽn trước broker? |
-| p50/p95/p99 message end-to-end latency | Message chịu bao nhiêu thời gian chờ queue + xử lý? |
-| Time to drain | Sau khi rate về bình thường, mất bao lâu để backlog về baseline? |
-| Nack, redelivery, DLQ, duplicate | Burst gây lỗi nghiệp vụ/retry storm không? |
-| Memory/disk/flow control | Có chạm ranh giới tài nguyên broker không? |
+| Peak offered and confirmed publish/s | Did the burst actually reach target or get capped at the producer? |
+| Peak ready, unacked, total depth | How many waiting messages did the broker buffer? |
+| p50/p95/p99 publish confirm latency | Did the producer choke ahead of the broker? |
+| p50/p95/p99 end-to-end message latency | How much queue wait + processing did messages endure? |
+| Time to drain | After rate returns to normal, how long until backlog returns to baseline? |
+| NACKs, redeliveries, DLQ, duplicates | Did the burst trigger business errors or retry storms? |
+| Memory/disk/flow control | Did broker resource boundaries get hit? |
 
-### 7.2. Burst backlog không đồng nghĩa message bị mất
+### 7.2. Burst Backlog Does Not Mean Lost Messages
 
-Một hệ thống có thể **chấp nhận backlog tăng ngắn hạn** để bảo vệ DB và vẫn đúng SLO nếu drain kịp. Ngược lại, việc queue ready gần 0 do consumer **AUTO/no-ack trước khi hoàn tất DB** là tín hiệu nguy hiểm chứ không phải thành công.
+A system may **accept short-term backlog growth** to shield the database and still satisfy SLOs if it drains in time. Conversely, near-zero `ready` achieved because consumers **AUTO/no-ack before DB commits** is a dangerous bug, not success.
 
-Vì vậy, acceptance nên được viết dưới dạng:
+Therefore, write acceptance criteria as:
 
-> “Ở burst X/s trong Y giây, hệ thống không mất message, không tạo duplicate side effect; p99 end-to-end dưới ngưỡng đã thỏa thuận và backlog trở về mức bình thường trong Z phút”.
+> "At a burst of X/s for Y seconds, the system loses zero messages, creates zero duplicate side effects, keeps end-to-end p99 below the agreed threshold, and drains backlog back to baseline within Z minutes."
 
-Không chỉ ghi “TPS > X” mà bỏ thời gian drain, publish outcome và transaction.
+Never write only "TPS > X" while omitting drain time, publish outcomes, and transactions.
 
-## 8. Kiểm thử quá tải: tăng ingress hoặc làm chậm consumer
+## 8. Overload Testing: Raising Ingress or Slowing Consumers
 
-Có hai cách tạo overload:
+Two ways to induce overload:
 
-- **Tăng tốc độ producer** vượt năng lực xử lý.
-- **Giảm tốc độ consumer** qua workload đại diện, ví dụ mô phỏng DB latency/connection pool saturation hoặc giới hạn consumer rate.
+- **Raise producer rate** above processing capacity.
+- **Slow consumers down** with a representative workload—for example, simulated DB latency/pool saturation or a consumer rate cap.
 
-PerfTest có thể giới hạn tốc độ consumer (giá trị áp dụng **cho từng consumer**):
+PerfTest can cap consumer speed (**applied per consumer**):
 
 ```bash
 java -jar perf-test.jar \
@@ -285,69 +285,69 @@ java -jar perf-test.jar \
   -z 180 --id overload-backlog
 ```
 
-Hai consumer × `200/s` tương ứng giới hạn deliver ở phía client khoảng `400/s` trong điều kiện lý tưởng; offered `1200/s` tạo backlog có chủ đích. Đây là **giới hạn tải của mô hình thử**, không chứng minh chính xác consumer thật chỉ xử lý 400/s.
+Two consumers × `200/s` yields roughly a `400/s` client-side delivery cap under ideal conditions; `1200/s` offered deliberately builds a backlog. This is a **test-model rate cap**, not proof that real consumers handle exactly 400/s.
 
-### 8.1. Tách overload ứng dụng và overload broker
+### 8.1. Separating Application Overload from Broker Overload
 
-| Hiện tượng | Tầng bị nghẽn có thể xảy ra |
+| Observed Symptom | Likely Bottlenecked Layer |
 | --- | --- |
-| Ready tăng, unacked gần `concurrency × prefetch`, DB CPU cao | Consumer/downstream nghẽn; broker vẫn nhận tốt. |
-| Publisher confirm latency tăng, connection `flow` | Broker áp dụng flow control tạm thời vì queue/storage/replication không kịp. |
-| Connection bị `blocked`, broker báo memory/disk alarm | Giới hạn tài nguyên node khiến broker chặn publisher. |
-| Application memory tăng, in-flight futures tăng vô hạn | Producer thiếu bounded concurrency/backpressure. |
-| Nack/requeue tăng nhanh, ack/business success gần 0 | Retry storm/poison messages, không phải cần tăng traffic. |
+| Ready climbs, unacked near `concurrency × prefetch`, high DB CPU | Consumer/downstream choked; broker still ingests cleanly. |
+| Publisher confirm latency climbs, connection `flow` | Broker applying transient flow control because queue/storage/replication lags. |
+| Connection `blocked`, broker reports memory/disk alarm | Node resource limit forcing broker to block publishers. |
+| App memory grows, unbounded in-flight futures | Producer lacks bounded concurrency/backpressure. |
+| NACKs/requeues surge, ACK/business success near 0 | Retry storm / poison messages, not healthy traffic. |
 
-**Không tạo memory/disk alarm bằng cách đổ tải vô hạn vào production.** Chỉ kiểm thử trong staging có quota/disk giới hạn được kiểm soát, có phương án dừng và quan sát resource alerts.
+**Never trigger memory/disk alarms by flooding production with unbounded load.** Test only in staging with controlled quotas/disk caps, stop-load mechanisms, and active resource monitoring.
 
-## 9. RabbitMQ flow control và resource alarms
+## 9. RabbitMQ Flow Control and Resource Alarms
 
-RabbitMQ có ít nhất hai nhóm bảo vệ cần phân biệt:
+Distinguish at least two broker protection mechanisms:
 
-### 9.1. Transient flow control
+### 9.1. Transient Flow Control
 
-Khi publisher gửi nhanh hơn khả năng queue/replication/disk, broker tự điều tiết publishing connection. RabbitMQ Management/CLI có thể hiển thị connection ở trạng thái `flow`. Đây là cơ chế **tạm thời và không cần bật bằng một công tắc riêng**.
+When a publisher sends faster than queues, replication, or disk can keep up, the broker throttles the publishing connection automatically. RabbitMQ Management/CLI may show the connection in state `flow`. This is **transient and always enabled without a manual toggle**.
 
-Từ góc nhìn producer, publish có thể chậm như thể đường truyền bị giới hạn băng thông. Không nên coi `flow` là sự cố dữ liệu ngay lập tức; nó là tín hiệu đã đến gần một bottleneck. Cần tìm nguyên nhân: queue leader nóng, disk/replication, thiếu consumer hay một topology dồn mọi tải vào một queue.
+From the producer's view, publishing slows down as if bandwidth were throttled. Do not treat `flow` as immediate data corruption; it signals proximity to a bottleneck. Investigate root causes: hot queue leaders, disk/replication, too few consumers, or topology funneling all load into one queue.
 
-### 9.2. Memory và disk alarms
+### 9.2. Memory and Disk Alarms
 
-Khi memory của node vượt watermark hoặc dung lượng disk trống xuống dưới ngưỡng, RabbitMQ kích hoạt **resource alarm** và có thể **block publishing connections**, nhằm tránh OOM hoặc hết disk. Trong cluster, tác động có thể lan sang các publisher kết nối các node khác.
+When node memory passes its watermark or free disk drops below its threshold, RabbitMQ raises a **resource alarm** and can **block publishing connections** to prevent OOM or disk exhaustion. In a cluster, impact can extend to publishers connected to other nodes.
 
-Hệ quả:
+Consequences:
 
-- Publisher call có thể bị chặn lâu, timeout hoặc thất bại.
-- Consumer thường vẫn có thể giải phóng backlog, nhưng dùng chung connection/channel cho publish và consume có thể làm quan sát/khôi phục phức tạp hơn; cân nhắc tách connection cho producer và consumer nếu kiến trúc cho phép.
-- Publisher confirms có thể về muộn; một timeout **không chứng minh message chưa được broker nhận**.
-- Ứng dụng phải ghi nhận **unknown publish outcome** và có chiến lược retry idempotent/outbox.
+- Publish calls may block for long periods, time out, or fail.
+- Consumers can usually keep draining backlogs, though sharing one connection/channel for both publishing and consuming complicates observation and recovery; consider splitting producer and consumer connections where architecture permits.
+- Publisher confirms may arrive late; a timeout **does not prove the broker never received the message**.
+- Applications must track **unknown publish outcomes** and have idempotent/outbox retry strategies.
 
-**Đừng sửa overload bằng cách tăng cao resource watermark đến mức broker bị OOM.** Khi gặp alarm, xác định root cause (queue backlog, memory breakdown, disk free, IOPS, payload size, number of connections) rồi giảm tải hoặc mở rộng tài nguyên có kiểm soát.
+**Never "fix" overload by raising watermarks until the broker OOMs.** When an alarm fires, diagnose the root cause (queue backlog, memory breakdown, disk free, IOPS, payload size, connection count), then shed load or expand resources cleanly.
 
-### 9.3. Các chỉ số cần quan sát tại broker
+### 9.3. Broker Metrics to Inspect
 
 ```bash
-# Chạy trong môi trường staging có quyền rabbitmqctl:
+# Run in a staging environment with rabbitmqctl permissions:
 rabbitmqctl status
 rabbitmqctl list_queues -p /load \
   name messages messages_ready messages_unacknowledged consumers
 rabbitmqctl list_connections name state channels
 ```
 
-Các lệnh chỉ minh họa cách chụp snapshot; vhost và tên queue phải tương ứng với kịch bản. Ở hệ thống lớn, nên dùng Prometheus plugin và Management API để giữ chuỗi thời gian, không chạy CLI thăm dò quá dày.
+These commands illustrate taking snapshots; adjust vhost and queue names to match your scenario. In larger systems, use the Prometheus plugin and Management API for time series instead of polling CLI commands constantly across thousands of queues.
 
-Quan sát cả:
+Monitor together:
 
-- Queue depth/ready/unacked, ingress/deliver/ack/redelivery, queue leader/node placement.
-- Memory used, alarm state, disk free, disk I/O, file descriptors, connections/channels.
-- Publisher confirmed/nacked/returned/timeout, connection state `flow`/`blocked`, client error rate.
-- Consumer latency, DB pool wait, HTTP timeout, thread pool saturation và DLQ.
+- Queue depth/ready/unacked, ingress/deliver/ACK/redelivery rates, queue leader/node placement.
+- Memory used, alarm states, free disk, disk I/O, file descriptors, connections/channels.
+- Publisher confirmed/NACKed/returned/timed-out, connection states `flow`/`blocked`, client error rates.
+- Consumer latency, DB pool waits, HTTP timeouts, thread pool saturation, and DLQs.
 
-## 10. Backpressure ở producer Spring AMQP
+## 10. Backpressure in Spring AMQP Producers
 
-Nếu một API nhận yêu cầu và gọi `RabbitTemplate.convertAndSend(...)` vô hạn, khi broker chậm, application có thể tích lũy hàng trăm nghìn payload/future trong RAM. Sự cố có thể dịch chuyển từ RabbitMQ sang **OutOfMemoryError ở Spring service**.
+If an API handles requests by calling `RabbitTemplate.convertAndSend(...)` without bounds while the broker slows down, the app can pile hundreds of thousands of payloads/futures in RAM. An overload shifts from RabbitMQ into an **`OutOfMemoryError` inside the Spring service**.
 
-Một biện pháp cơ bản là **giới hạn số publish đang chờ confirm** và độ dài hàng đợi nội bộ. Ngoài ra vẫn cần giới hạn request vào, rate limit, batch và durable outbox theo SLA.
+A foundational safeguard is **capping unconfirmed in-flight publishes** and internal queue lengths, paired with ingress rate limits, batching, and durable outboxes per SLA.
 
-### 10.1. Spring Boot config có confirms và returns
+### 10.1. Spring Boot Config with Confirms and Returns
 
 ```yaml
 spring:
@@ -371,11 +371,11 @@ spring:
         default-requeue-rejected: false
 ```
 
-Đây là **điểm khởi đầu thử nghiệm**, không phải cấu hình “tối ưu chung”. Prefetch, max concurrency, confirm mode và retry phải đo trên workload thật. Với quorum queues, thứ tự và redelivery có giới hạn riêng; với message lớn hoặc xử lý chậm, prefetch cao làm tăng memory trên consumer.
+This is an **experimental starting point**, not a "universal optimum". Prefetch, max concurrency, confirm mode, and retries must be measured on real workloads. With quorum queues, ordering and redeliveries carry distinct constraints; with large payloads or slow handlers, high prefetch increases consumer memory.
 
-### 10.2. Publisher có giới hạn số in-flight
+### 10.2. Publisher with Bounded In-Flight Count
 
-Ví dụ `Semaphore` giới hạn tối đa `256` publish đồng thời chưa xác định kết quả. `CorrelationData` cung cấp future cho publisher confirm. Ví dụ sử dụng Java 17+:
+Example `Semaphore` capping concurrent undecided publishes at `256`, using `CorrelationData` futures for publisher confirms (Java 17+):
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -402,7 +402,7 @@ public class BoundedEventPublisher {
     public boolean publish(String eventId, String payload)
             throws InterruptedException {
 
-        // Khi hết capacity: không tạo vô hạn pending futures.
+        // When capacity is exhausted: never create unbounded pending futures.
         if (!pending.tryAcquire(250, TimeUnit.MILLISECONDS)) {
             rejectedLocally.increment();
             return false;
@@ -434,59 +434,59 @@ public class BoundedEventPublisher {
         try {
             template.convertAndSend(
                     "perf.events", "task.created", payload, correlation);
-            return true; // Chỉ có nghĩa đã submit; CHƯA confirmed.
+            return true; // Only means submitted; NOT yet confirmed.
         } catch (RuntimeException exception) {
             unknown.increment();
             releaseOnce.run();
-            // Không retry mù: broker có thể đã nhận trước lỗi mạng.
+            // Do not retry blindly: broker may have received it before the network error.
             throw exception;
         }
     }
 }
 ```
 
-Điều kiện áp dụng:
+Conditions of use:
 
-- Spring connection factory phải bật **correlated confirms** và **publisher returns**; template bật `mandatory` nếu muốn quan sát unroutable.
-- `getFuture().whenComplete(...)` không mặc nhiên có **timeout deadline**. Khi broker mất kết nối dài hoặc callback không bao giờ về, permits có thể bị giữ; production cần **supervisor theo dõi các publish quá hạn**, xử lý `unknown outcome`, thu hồi in-flight một cách an toàn, và có durable outbox để retry.
-- Đếm `confirmed/negative/unknown` trong ví dụ chỉ để diễn giải, chưa phải instrumentation production hoàn chỉnh. Đặc biệt có thể cần **deduplicate kết quả thống kê** khi exception gửi và callback đến ở hai thời điểm; không dùng các counter này làm sổ cái giao nhận.
-- `boolean true` trả về là **accepted for attempt**, không đồng nghĩa persisted/processed. Không gửi HTTP 200 “đã xử lý đơn hàng” chỉ dựa vào giá trị này.
-- Callback cần ngắn, không chạy DB query chậm trong thread callback. Dùng metrics, logging và durable state machine riêng.
+- The Spring connection factory must enable **correlated confirms** and **publisher returns**; the template enables `mandatory` to observe unroutable messages.
+- `getFuture().whenComplete(...)` has no built-in **timeout deadline**. If the broker drops for long periods or callbacks never fire, permits stay held; production needs a **supervisor watching overdue publishes**, handling `unknown outcome`, reclaiming in-flight slots safely, and backing retries with a durable outbox.
+- The `confirmed/negative/unknown` counters above are illustrative only, not complete production instrumentation. In particular, you may need to **deduplicate statistical outcomes** when a send exception and callback occur at different times; never use these counters as a delivery ledger.
+- Returning `true` means **accepted for attempt**, not persisted/processed. Never return HTTP 200 "order processed" based solely on this boolean.
+- Keep callbacks short—never run slow DB queries on callback threads. Use metrics, logs, and a separate durable state machine.
 
-**Đối với API nhận event quan trọng**, cách an toàn hơn là ghi yêu cầu publish vào **Transactional Outbox** rồi publisher worker phát có confirms; admission control giới hạn cả số outbox records chưa xử lý và dung lượng disk/DB. Khi quá tải, trả HTTP 429/503 theo chính sách hoặc tiếp nhận có giới hạn nếu đã **lưu bền vững** thành công. Không báo thành công rồi chỉ giữ event trong hàng đợi RAM không giới hạn.
+**For APIs accepting critical events**, a safer pattern writes publish intent into a **Transactional Outbox** for a publisher worker to dispatch with confirms; admission control bounds both pending outbox records and disk/DB usage. Under overload, return HTTP 429/503 per policy or admit bounded work once **durably persisted**. Never report success while holding events solely in an unbounded RAM queue.
 
-### 10.3. Vì sao bounded outstanding tốt hơn retry vô hạn?
+### 10.3. Why Bounded Outstanding Beats Infinite Retries
 
-Khi RabbitMQ bị block:
+When RabbitMQ is blocked:
 
 ```text
-Không có limit:
-  request -> publish future -> timeout -> retry -> futures tăng -> OOM
+Without limits:
+  request -> publish future -> timeout -> retry -> futures grow -> OOM
 
-Có limit + durable retry:
-  request -> kiểm tra capacity -> outbox / fail-fast có chủ đích
-                              -> chờ confirm có giới hạn
-                              -> retry có backoff, idempotency key
+With limits + durable retry:
+  request -> check capacity -> outbox / deliberate fail-fast
+                            -> bounded wait for confirm
+                            -> backoff retry with idempotency key
 ```
 
-Retry cần **budget**, jitter/backoff phù hợp và circuit breaker/rate limiter khi downstream không đáp ứng. Đừng retry ngay trong vòng lặp `while(true)` ở callback khi tài nguyên broker đang cạn: đó là cách khuếch đại sự cố.
+Retries require a **budget**, jitter/backoff, and circuit breakers/rate limiters when downstream stops responding. Never spin in a `while(true)` callback retry loop while broker resources are exhausted: that amplifies the outage.
 
-## 11. Consumer concurrency, prefetch và downstream saturation
+## 11. Consumer Concurrency, Prefetch, and Downstream Saturation
 
-### 11.1. Mối quan hệ với throughput
+### 11.1. Relationship to Throughput
 
-Một listener xử lý đồng bộ mất trung bình `100 ms/message`, khi không chờ các tài nguyên khác, thông lượng lý tưởng của `1 consumer` khoảng `10 message/s`. Với `8 consumer` có thể hướng tới `80/s`, **nhưng chỉ khi** DB/HTTP/CPU/broker có đủ công suất.
+A synchronous listener averaging `100 ms/message` without external contention reaches an ideal ceiling of roughly `10 messages/s` for `1 consumer`. With `8 consumers`, it can approach `80/s`, **only if** DB, HTTP, CPU, and broker have capacity.
 
-Một công thức ước lượng **trần lý tưởng**:
+An **ideal upper-bound** estimate:
 
 \[
 \text{consumer throughput} \lesssim
 \frac{\text{concurrency}}{\text{mean service time}}
 \]
 
-Đây không phải dự báo hiệu năng chuẩn: service time có phân phối rộng, lock, hot-key, network và queue contention làm thông lượng thấp hơn; thay concurrency có thể tăng p99 do cạnh tranh tài nguyên.
+This is not an exact performance prediction: wide service-time distributions, locks, hot keys, network overhead, and queue contention push throughput lower; raising concurrency can raise p99 through resource contention.
 
-### 11.2. Spring container minh họa
+### 11.2. Illustrative Spring Container
 
 ```java
 import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
@@ -512,9 +512,9 @@ public class PerformanceListenerConfig {
 }
 ```
 
-`SimpleMessageListenerContainer` có thể điều chỉnh concurrency trong giới hạn cấu hình khi mức tải thay đổi; không cam kết mở ngay 8 consumer tại thời điểm spike. `DirectMessageListenerContainer` dùng mô hình `consumersPerQueue` khác, cần kiểm thử riêng.
+`SimpleMessageListenerContainer` can scale concurrency within its bounds as load shifts, though it does not guarantee jumping immediately to 8 consumers on a spike. `DirectMessageListenerContainer` uses a different `consumersPerQueue` model and must be tested separately.
 
-Listener nghiệp vụ:
+Business listener:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -532,267 +532,267 @@ public class TaskListener {
         queues = "perf.work",
         containerFactory = "performanceListenerFactory")
     public void onMessage(String payload) {
-        // Trong thực tế: xử lý đồng bộ và @Transactional nếu dùng DB.
+        // In production: process synchronously and @Transactional when using a DB.
         taskService.applyIdempotently(payload);
-        // Chỉ sau khi lời gọi thành công, container mới ack ở AUTO.
+        // Only after this call succeeds does the container ACK in AUTO mode.
     }
 }
 ```
 
-`TaskService` ở ví dụ là service nghiệp vụ do ứng dụng cung cấp. Khi đo performance, dùng DB và dependencies thật hoặc fake có latency được cấu hình rõ; không dùng `Thread.sleep` để thay thế mọi loại I/O rồi suy ra năng lực production.
+`TaskService` here is an application-provided business service. When measuring performance, use real DBs and dependencies or fakes with explicitly modeled latency; never substitute `Thread.sleep` for all I/O types and extrapolate to production capacity.
 
-### 11.3. Đổi một tham số mỗi lần
+### 11.3. Change One Parameter at a Time
 
-Thử `concurrency = 2, 4, 8` và `prefetch = 10, 50, 200`, nhưng nên lập **ma trận có kiểm soát**, giữ nguyên offered rate/payload/DB performance ở mỗi lần. Với message lớn, prefetch=200 có thể làm heap tăng. Với yêu cầu **strict ordering**, việc tăng consumer/prefetch có thể làm hành vi thứ tự khó dự đoán; không đánh đổi bảo đảm nghiệp vụ để tối ưu throughput.
+Test `concurrency = 2, 4, 8` and `prefetch = 10, 50, 200` using a **controlled matrix** holding offered rate, payload, and DB performance constant. With large messages, `prefetch=200` can bloat heap. Where **strict ordering** is required, raising concurrency or prefetch can make ordering unpredictable; never trade away business guarantees for throughput.
 
-| Thay đổi | Có thể tăng | Rủi ro |
+| Change | Can Increase | Risk |
 | --- | --- | --- |
-| Tăng concurrency | Nhiều handler xử lý song song. | DB saturation, lock contention, ordering. |
-| Tăng prefetch | Giảm idle do round-trip, tăng pipeline utilization. | In-flight nhiều, memory/uneven distribution, redelivery khi crash. |
-| Bật batching / multi-ack | Giảm chi phí giao thức ở workload phù hợp. | Ranh giới ack và một batch lỗi phức tạp hơn. |
-| Tăng channel cache | Giảm overhead tạo channel. | Không sửa được DB bottleneck hoặc broker alarms. |
-| Thêm queue/shard | Phân tán hot queue/leader, tăng song song. | Routing key, ordering, topology và vận hành phức tạp. |
+| Raise concurrency | Parallel handlers. | DB saturation, lock contention, out-of-order completion. |
+| Raise prefetch | Less round-trip idle time, better pipeline utilization. | More in-flight memory, uneven distribution, larger crash redeliveries. |
+| Enable batching / multi-ACK | Lower protocol overhead on suitable workloads. | Complex ACK boundaries and batch-wide failure blast radius. |
+| Grow channel cache | Lower channel creation overhead. | Cannot fix DB bottlenecks or broker alarms. |
+| Add queues/shards | Spread hot queues/leaders, add parallelism. | Routing keys, ordering, topology, and operational complexity. |
 
-## 12. Đo end-to-end latency đúng cách
+## 12. Measuring End-to-End Latency Properly
 
-RabbitMQ PerfTest có phép đo latency theo mô hình client của nó; ứng dụng Spring phải đo **từ lúc được chấp nhận publish đến khi business transaction hoàn tất** nếu đó là SLO của hệ thống.
+RabbitMQ PerfTest measures latency from its client view; a Spring application must measure **from publish acceptance until the business transaction completes** if that defines the system SLO.
 
 ```text
-T0: API tiếp nhận/ghi outbox
-T1: publish được submit
+T0: API accepts / writes outbox
+T1: publish submitted
 T2: broker publisher confirm
-T3: consumer bắt đầu handler
-T4: DB commit thành công
-T5: consumer ack broker
+T3: consumer starts handler
+T4: DB commit succeeds
+T5: consumer ACKs broker
 ```
 
-Các độ trễ khác nhau:
+Distinct latencies:
 
-- `T2-T1`: publisher confirm latency, không gồm chờ trong outbox.
-- `T3-T2` (xấp xỉ): thời gian ở queue/đợi consumer; có thể âm/khó giải thích nếu timing hoặc clocks khác nhau.
+- `T2-T1`: publisher confirm latency, excluding outbox wait time.
+- `T3-T2` (approx.): queue/consumer wait time; can appear negative or misleading if clocks or measurement boundaries differ.
 - `T4-T3`: handler + transaction latency.
-- `T4-T0`: end-to-end business processing latency theo góc nhìn ứng dụng.
-- `T5-T0`: đến thời điểm broker ack, cần broker/client instrumentation để biết chính xác.
+- `T4-T0`: application-side end-to-end business processing latency.
+- `T5-T0`: through broker ACK, requiring broker/client instrumentation for precision.
 
-**Đừng trừ timestamp giữa hai máy không được đồng bộ** rồi coi đó là kết quả microsecond chính xác. Trong một process, dùng monotonic clock cho duration; giữa producer-consumer, dùng timestamp wall-clock có NTP/PTP phù hợp hoặc distributed tracing với cách diễn giải sai số đồng hồ.
+**Never subtract timestamps across unsynchronized machines** and report microsecond precision. Within one process, use a monotonic clock for durations; across producer and consumer, use NTP/PTP-synchronized wall clocks or distributed tracing while documenting clock skew.
 
-### 12.1. Phân phối latency quan trọng hơn average
+### 12.1. Latency Distribution Matters More Than the Average
 
-Nếu p50=80 ms nhưng p99=12 s, một tỷ lệ nhỏ request đã chịu trễ lớn. Khi burst, p99 có thể tăng mạnh dù average vẫn khá thấp do queueing. Báo cáo tối thiểu **p50, p95, p99, max, sample count** theo từng pha thử, và phân tách **successful**, **failed**, **retried**.
+If p50 = 80 ms yet p99 = 12 s, a slice of requests suffers severe delay. During bursts, p99 can spike even while the average looks low due to queueing. Report at least **p50, p95, p99, max, and sample count** per test phase, separating **successful**, **failed**, and **retried** events.
 
-Với Micrometer Observation (Spring AMQP 3.x+), bật `observationEnabled` trên `RabbitTemplate` và listener container có thể đo `spring.rabbit.template` và `spring.rabbit.listener`, bổ sung DB metrics và business timer. Observation của listener **không tự đo thời gian message chờ trong queue**.
+With Micrometer Observation (Spring AMQP 3.x+), enabling `observationEnabled` on `RabbitTemplate` and listener containers records `spring.rabbit.template` and `spring.rabbit.listener` alongside DB metrics and business timers. Listener observations **do not automatically measure how long messages waited in the queue**.
 
-## 13. Bộ metrics bắt buộc cho mỗi profile
+## 13. Mandatory Metrics Suite for Every Profile
 
-| Tầng | Cần theo dõi | Mục đích |
+| Layer | What to Track | Purpose |
 | --- | --- | --- |
-| Load generator | Offered/s, actual attempts/s, CPU/network, errors, latency. | Bảo đảm nguồn tải không phải bottleneck. |
-| Publisher app | Confirm ack/nack, returned, unknown, in-flight, semaphore saturation, retry/outbox lag. | Tách throttle chủ động và broker blocked. |
-| Broker queue | Ready, unacked, total depth; enqueue/deliver/ack/redeliver rates; consumer count. | Xác định backlog và tiến độ thật. |
-| Broker node | Memory/disk alarms, `flow`/`blocked`, CPU, I/O latency, queue leader, network, connections/channels. | Xác định giới hạn tài nguyên/replication. |
-| Consumer app | Concurrent listeners, handler p95/p99, exception rate, DB wait, GC/heap/thread pool. | Xác định bottleneck handler/downstream. |
-| Reliability | DLQ depth, retry count, duplicate detection, outbox oldest age, message loss reconciliation. | Không đánh đổi tính đúng lấy thông lượng. |
+| Load generator | Offered/s, actual attempts/s, CPU/network, errors, latency. | Ensure the generator is not the bottleneck. |
+| Publisher app | Confirm ACK/NACK, returned, unknown, in-flight, semaphore saturation, retry/outbox lag. | Distinguish app throttling from broker blocks. |
+| Broker queue | Ready, unacked, total depth; enqueue/deliver/ACK/redeliver rates; consumer count. | Measure real backlogs and progress. |
+| Broker node | Memory/disk alarms, `flow`/`blocked`, CPU, I/O latency, queue leaders, network, connections/channels. | Locate resource and replication limits. |
+| Consumer app | Concurrent listeners, handler p95/p99, exception rate, DB waits, GC/heap/thread pools. | Locate handler and downstream bottlenecks. |
+| Reliability | DLQ depth, retry count, duplicate detections, outbox oldest age, message-loss reconciliation. | Never trade correctness for throughput. |
 
 Prometheus plugin:
 
 ```bash
-# Chỉ trong môi trường quan sát được phép:
+# Only in authorized observability environments:
 rabbitmq-plugins enable rabbitmq_prometheus
 curl -sS http://rabbitmq-staging:15692/metrics
 ```
 
-Với quan sát queue cụ thể, dùng `/metrics/detailed` và các metric families liên quan, kiểm tra metric labels trên phiên bản RabbitMQ đang chạy. RabbitMQ Management UI/HTTP API giúp xem connection state, queue throughput và alarms để điều tra sự cố. Không lấy sample mỗi vài giây bằng CLI cho hàng nghìn queue như một giải pháp monitoring lâu dài.
+For per-queue visibility, use `/metrics/detailed` with targeted metric families, verifying exact labels on your running RabbitMQ version. RabbitMQ Management UI/HTTP API helps inspect connection states, queue throughput, and alarms during incidents. Never poll CLI commands every few seconds across thousands of queues as a permanent monitoring solution.
 
-### 13.1. Các đường đồ thị nên vẽ chung
+### 13.1. Curves to Plot Together
 
-1. **Offered / confirmed publish / queue ingress / ack / business completed** (message/s).
-2. **Ready, unacked, depth, outbox backlog, DLQ** theo thời gian.
+1. **Offered / confirmed publish / queue ingress / ACK / business completed** (messages/s).
+2. **Ready, unacked, depth, outbox backlog, DLQ** over time.
 3. **p95/p99 confirm latency**, **p95/p99 handler**, **p95/p99 end-to-end**.
-4. **Memory, disk free, CPU, disk IOPS/latency**, queue leader placements.
-5. **Flow/blocked state**, reconnect/retry/redelivery counts.
+4. **Memory, free disk, CPU, disk IOPS/latency**, queue leader placements.
+5. **Flow/blocked states**, reconnect/retry/redelivery counts.
 
-Đặc biệt với burst, đánh dấu **thời điểm bắt đầu spike, kết thúc spike, bắt đầu drain và kết thúc drain** để xác định chính xác recovery time.
+Especially during bursts, annotate **spike start, spike end, drain start, and drain end** to measure recovery time accurately.
 
-## 14. Kịch bản quá tải kết hợp lỗi vận hành
+## 14. Overload Scenarios Combined with Operational Faults
 
-Một hệ thống chỉ được kiểm thử tải trong điều kiện “mọi thứ khỏe” chưa đủ. Tách các kịch bản lỗi để biết năng lực recovery và cách giảm tải có kiểm soát.
+Testing load only when "everything is healthy" is incomplete. Run isolated fault scenarios to verify recovery and controlled load shedding.
 
-### 14.1. Downstream chậm đột ngột
+### 14.1. Sudden Downstream Slowdown
 
-1. Chạy tải nền ổn định.
-2. Dùng fault injection ở **database test** để tăng latency hoặc giới hạn pool (không giết DB production).
-3. Đo ack rate giảm, ready/unacked thay đổi và publisher có bị flow control khi backlog lớn.
-4. Xem listener exception/retry/DLQ; không cho lỗi tạm thời biến thành requeue hot loop.
-5. Khôi phục DB; xác minh backlog drain, business completed tăng trở lại và idempotency vẫn đúng.
+1. Run steady baseline load.
+2. Inject latency or pool exhaustion on the **test database** (never hit production DB).
+3. Measure ACK rate drop, ready/unacked changes, and whether publishers hit flow control as backlogs grow.
+4. Watch listener exceptions/retries/DLQ; prevent transient errors from turning into tight requeue loops.
+5. Restore DB; verify backlog drains, business completions recover, and idempotency holds.
 
-### 14.2. Broker tạm thời mất kết nối
+### 14.2. Temporary Broker Disconnect
 
-1. Có publisher confirms, outbox và event ID ổn định trong workload thử.
-2. Tạm dừng broker/node hoặc ngắt network trong staging theo topology được kiểm soát.
-3. Quan sát publish timeout và **unknown outcome** (có thể broker đã nhận nhưng confirm chưa về).
-4. Đưa broker trở lại; kiểm tra Spring listener container recovery, redelivery và retry outbox.
-5. Đối chiếu số event ID được lưu bền vững với số business transaction thành công; duplicate delivery không được gây duplicate side effect.
+1. Ensure publisher confirms, outbox, and stable event IDs are active in the test workload.
+2. Stop a broker/node or sever networking cleanly in staging.
+3. Observe publish timeouts and **unknown outcomes** (broker may have persisted without returning confirms).
+4. Restore the broker; verify Spring listener container recovery, redeliveries, and outbox retries.
+5. Reconcile persisted event IDs against successful business transactions; duplicate deliveries must produce zero duplicate side effects.
 
-### 14.3. Memory/disk watermark có kiểm soát
+### 14.3. Controlled Memory/Disk Watermark Testing
 
-1. Ở **node staging riêng**, đặt ngân sách tài nguyên test có giới hạn và cơ chế reset rõ.
-2. Tăng backlog hoặc thay đổi tải để quan sát alarm/connection blocked theo chính sách broker.
-3. Xác minh producer **không tăng vô hạn** in-flight hay tiêu hết RAM.
-4. Giảm ingress và cho consumer drain backlog; xác minh alarm cleared, publish tiếp tục và outbox không mất event.
-5. Khôi phục ngưỡng/tài nguyên staging; lưu log/config để test có thể tái lập.
+1. On a **dedicated staging node**, configure bounded test resource budgets and a clear reset plan.
+2. Build backlog or vary load to observe alarms and `connection.blocked` per broker policy.
+3. Verify the producer **does not grow in-flight unboundedly** or OOM.
+4. Lower ingress and let consumers drain backlog; verify alarms clear, publishing resumes, and the outbox loses zero events.
+5. Restore staging thresholds/resources; archive logs and configs for reproducibility.
 
-Không tạo lệnh tự động cố làm đầy disk hoặc đẩy broker vào OOM; các phương pháp đó rủi ro và ít giá trị nếu không có giới hạn/phương án rollback.
+Never run automated scripts blindly filling disks or driving brokers into OOM; such tests are hazardous and provide little value without tight bounds and rollback plans.
 
-### 14.4. Poison messages trong lúc burst
+### 14.4. Poison Messages During a Burst
 
-1. Cố ý thêm một tỷ lệ nhỏ payload sai schema.
-2. Xem consumer có phân loại lỗi, retry có giới hạn/backoff và dead-letter đúng không.
-3. Đo redelivery rate, DLQ depth, queue recovery time.
-4. Xác nhận throughput của message hợp lệ không bị phá hủy bởi hot retry loop.
-5. Sau test, kiểm tra không còn retry chain bất tận.
+1. Inject a small percentage of schema-invalid payloads.
+2. Verify consumers classify errors, apply bounded backoff retries, and dead-letter cleanly.
+3. Measure redelivery rate, DLQ depth, and queue recovery time.
+4. Confirm throughput of valid messages is not destroyed by tight retry loops.
+5. After the run, verify zero infinite retry chains remain.
 
-## 15. Tiêu chí chấp nhận và bảng kết quả mẫu
+## 15. Acceptance Criteria and Sample Result Table
 
-Không có con số TPS “chuẩn” áp dụng cho mọi hệ thống RabbitMQ. Nên đặt **SLO dựa vào workload và tác động nghiệp vụ**. Ví dụ một phép thử giả định:
+No universal "standard TPS" applies to every RabbitMQ deployment. Define **SLOs from your workload and business impact**. Example for a hypothetical test:
 
-| Tiêu chí | Mục tiêu minh họa | Phương pháp chứng minh |
+| Criterion | Illustrative Target | Verification Method |
 | --- | --- | --- |
-| Sustained load | `500 message/s` trong 30 phút. | Offered, confirmed, queue ingress và business completed trung bình. |
-| Backlog steady | Không có xu hướng tăng bền vững sau warm-up. | Ready/unacked/depth theo thời gian. |
-| p99 end-to-end | Dưới 2 giây khi steady. | Event timestamp/correlation ID, histogram end-to-end. |
-| Burst | `1800 message/s` trong 30 giây. | Offered và confirmed thực đạt trong pha spike. |
-| Recovery | Backlog trở lại baseline trong 5 phút sau burst. | Đánh dấu mốc kết thúc burst và theo dõi depth. |
-| Độ tin cậy | Không mất event đã được ứng dụng chấp nhận lưu bền vững. | Đối soát outbox/event IDs, DB transaction, DLQ/retry outcomes. |
-| Overload | Producer fail-fast/queue bền vững có giới hạn, không OOM. | In-flight/outbox metrics, blocked/flow, heap, memory alarms. |
+| Sustained load | `500 messages/s` for 30 minutes. | Mean offered, confirmed, queue ingress, and business completed rates. |
+| Steady backlog | No sustained upward trend after warm-up. | Ready/unacked/depth over time. |
+| p99 end-to-end | Under 2 seconds during steady load. | Event timestamps / correlation IDs, end-to-end histogram. |
+| Burst | `1800 messages/s` for 30 seconds. | Actual offered and confirmed rates during spike phase. |
+| Recovery | Backlog returns to baseline within 5 minutes post-burst. | Mark spike end and track depth curve. |
+| Reliability | Zero lost events durably accepted by the app. | Reconcile outbox/event IDs, DB transactions, DLQ/retry outcomes. |
+| Overload | Producer fails fast or buffers durably with bounds; zero OOM. | In-flight/outbox metrics, blocked/flow, heap, memory alarms. |
 
-**Các ngưỡng trên chỉ để học cách viết acceptance criteria**, chưa phải đề xuất cấu hình production. Khi cùng một message phải được xử lý ở nhiều consumer group, phép đối soát cần xác định rõ tập consumer/broker/queue nào được tính.
+**These thresholds only illustrate how to write acceptance criteria**, not production config recommendations. When one message must be processed by multiple consumer groups, reconciliation must explicitly cover every participating consumer/broker/queue.
 
-### 15.1. Mẫu bảng điền kết quả thực tế
+### 15.1. Template for Recording Real Results
 
-| Run ID | Rate đặt | Rate thực đã confirm | Rate business success | p99 E2E | Peak ready | Peak unacked | Drain time | Outcome |
+| Run ID | Target Rate | Confirmed Rate | Business Success Rate | p99 E2E | Peak Ready | Peak Unacked | Drain Time | Outcome |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| steady-500 | 500/s | [đo] | [đo] | [đo] | [đo] | [đo] | [đo] | PASS/FAIL |
-| burst-1800 | 1800/s trong 30 s | [đo] | [đo] | [đo] | [đo] | [đo] | [đo] | PASS/FAIL |
-| overload-backlog | 1200/s | [đo] | [đo] | [đo] | [đo] | [đo] | [đo] | PASS/FAIL |
-| soak-1h | 500/s | [đo] | [đo] | [đo] | [đo] | [đo] | [đo] | PASS/FAIL |
+| steady-500 | 500/s | [measured] | [measured] | [measured] | [measured] | [measured] | [measured] | PASS/FAIL |
+| burst-1800 | 1800/s for 30 s | [measured] | [measured] | [measured] | [measured] | [measured] | [measured] | PASS/FAIL |
+| overload-backlog | 1200/s | [measured] | [measured] | [measured] | [measured] | [measured] | [measured] | PASS/FAIL |
+| soak-1h | 500/s | [measured] | [measured] | [measured] | [measured] | [measured] | [measured] | PASS/FAIL |
 
-Điền giá trị đo thật, **không suy đoán** từ target. Kèm phiên bản broker, loại queue, message size, confirms/persistence, prefetch, concurrency, CPU/RAM/disk và commit code để người khác tái hiện.
+Fill in real measurements—**never extrapolate** from targets. Include broker version, queue type, message size, confirms/persistence, prefetch, concurrency, CPU/RAM/disk, and code commit hash for reproducibility.
 
-## 16. Quy trình phân tích kết quả và tối ưu từng bước
+## 16. Step-by-Step Result Analysis and Optimization Workflow
 
-### Bước 1: phân biệt producer bottleneck và consumer bottleneck
+### Step 1: Distinguish Producer Bottlenecks from Consumer Bottlenecks
 
-- Offered lớn nhưng confirmed thấp, in-flight kín, connection `flow`/`blocked`: xem publisher hoặc broker/replication/storage.
-- Confirmed≈offered nhưng ready tăng, ack thấp: xem consumer/DB/HTTP.
-- Ack cao nhưng business completed thấp: có thể ack quá sớm, duplicate hoặc thiếu instrumentation.
-- Deliver/redeliver tăng nhưng business success thấp: phân tích retry/requeue và poison.
+- High offered yet low confirmed, full in-flight window, connection `flow`/`blocked`: inspect publisher or broker/replication/storage.
+- Confirmed ≈ offered yet `ready` climbs and `ack` lags: inspect consumers/DB/HTTP.
+- High ACK rate yet low business completion: possible premature ACKs, duplicates, or missing instrumentation.
+- Rising delivers/redelivers yet flat business success: inspect retries/requeues and poison messages.
 
-### Bước 2: tìm bottleneck đầu tiên
+### Step 2: Locate the First Bottleneck
 
-Quan sát CPU và I/O ở cả **load generator, app, DB và RabbitMQ**, không chỉ broker. Nếu database connection pool đã kín, tăng consumer từ 8 lên 32 thường chỉ tăng contention. Nếu một queue leader trở thành hotspot, thêm app consumer có thể không giải quyết giới hạn một node/queue topology.
+Check CPU and I/O across **load generator, app, DB, and RabbitMQ**, not only the broker. If the DB connection pool is full, raising consumers from 8 to 32 only worsens contention. If a single queue leader becomes a hotspot, adding app consumers cannot fix a single-node/single-queue limit.
 
-### Bước 3: thay một nhóm tham số rồi đo lại
+### Step 3: Change One Group of Parameters and Re-Measure
 
-Ví dụ thứ tự:
+Example sequence:
 
-1. Giữ workload và topology, tối ưu xử lý DB/HTTP ở consumer.
-2. Thử `prefetch` phù hợp, kiểm tra memory và fairness.
-3. Thử concurrency, kiểm tra pool contention và ordering.
-4. Điều chỉnh publisher in-flight và batch, bảo đảm confirms không bị vô hiệu.
-5. Xem lại số queue/sharding, placement, storage, replication và DLX/retry design nếu broker là bottleneck.
+1. Keep workload and topology fixed; optimize DB/HTTP handling in consumers.
+2. Tune `prefetch`, checking memory and fairness.
+3. Tune concurrency, checking pool contention and ordering.
+4. Adjust publisher in-flight limits and batching while keeping confirms active.
+5. Revisit queue/shard counts, placement, storage, replication, and DLX/retry design if the broker is the bottleneck.
 
-**Không đổi đồng thời** batch, confirms, prefetch, concurrency và queue type rồi kết luận “tăng 3 lần”: không biết yếu tố nào có tác dụng, và có thể đã vô tình loại bỏ một bảo đảm dữ liệu.
+**Never change batching, confirms, prefetch, concurrency, and queue type simultaneously** and claim "3x faster": you won't know which factor helped, and you may have accidentally dropped a durability guarantee.
 
-### Bước 4: kiểm tra regression
+### Step 4: Check for Regressions
 
-Lưu baseline và chạy lại khi nâng RabbitMQ, Spring AMQP, JVM, DB driver, kernel, disk hoặc thay topology. Với môi trường CI không đại diện production, dùng performance smoke/small load để phát hiện regression lớn; kiểm thử tải dài nên chạy ở môi trường được chuẩn bị riêng.
+Save baselines and re-run after upgrading RabbitMQ, Spring AMQP, JVM, DB drivers, kernel, disks, or topology. In non-representative CI environments, use lightweight performance smoke tests to catch major regressions; run extended load tests in dedicated staging environments.
 
-## 17. Lỗi thường gặp
+## 17. Common Pitfalls
 
-| Hiện tượng | Sai lầm dễ mắc | Hành động đúng |
+| Symptom | Common Mistake | Correct Action |
 | --- | --- | --- |
-| “Publish đạt 100k/s, vậy nghiệp vụ đạt 100k/s.” | Bỏ qua routing, consumer ack và DB. | Đo confirmed, ingress, ack và business completed riêng. |
-| Ready tăng nhưng thử nghiệm được đánh PASS. | Chỉ xét publisher TPS. | Đánh giá backlog slope, p99 và drain time. |
-| Unacked cao bị coi là message mất. | Không hiểu prefetch/manual ack. | Quan sát ack rate, channel state và processing latency. |
-| Flow control bị coi là broker hỏng hoàn toàn. | Không phân biệt `flow` và resource alarm. | Kiểm tra memory/disk, queue storage/replication và confirmed rate. |
-| Publisher bị block, service OOM. | Không bound in-flight/outbox/retry. | Semaphore/backpressure, admission control, durable outbox. |
-| Thử perf bằng nonpersistent và tắt confirm. | Workload không phản ánh bảo đảm production. | Dùng durability, confirms, queue type và replication tương ứng. |
-| Spike kết thúc, kết luận hệ thống hồi phục. | Không chờ queue drain. | Đo recovery sau khi tải về baseline. |
-| Tăng consumer mãi nhưng throughput không tăng. | Bottleneck ở DB, một queue leader hoặc storage. | Đo downstream/leader CPU, lock, IOPS. |
-| Retry làm message/s tăng nhưng success thấp. | Requeue nóng cùng poison message. | Backoff, retry budget, DLQ/parking, idempotency. |
-| Test trên laptop được coi là sizing production. | Phần cứng/network/disk không đại diện. | Giới hạn phạm vi kết luận, đo trên staging gần production. |
-| Chạy lại test không ra số giống nhau. | Workload, warm-up hoặc môi trường thay đổi. | Pin version, seed, payload, topology, resource quota, thời điểm đo. |
-| Resource alarm test làm hỏng dữ liệu thật. | Fault injection trên production. | Chỉ dùng staging cô lập và có phương án reset. |
+| "Publish hit 100k/s, so business handles 100k/s." | Ignoring routing, consumer ACKs, and DB. | Measure confirmed, ingress, ACK, and business completed separately. |
+| Ready climbs, yet test marked PASS. | Looking only at publisher TPS. | Check backlog slope, p99, and drain time. |
+| High unacked mistaken for lost messages. | Misunderstanding prefetch/manual ACK. | Check ACK rate, channel state, and handler latency. |
+| Flow control treated as total broker failure. | Confusing `flow` with resource alarms. | Check memory/disk, queue storage/replication, and confirmed rate. |
+| Publisher blocked, service OOMs. | Unbounded in-flight/outbox/retries. | Semaphore/backpressure, admission control, durable outbox. |
+| Perf testing non-persistent with confirms off. | Workload ignores production guarantees. | Match production durability, confirms, queue type, and replication. |
+| Spike ends, declare recovery complete. | Not waiting for queues to drain. | Measure recovery until load returns to baseline. |
+| Scaling consumers endlessly with flat throughput. | Bottleneck in DB, single queue leader, or storage. | Measure downstream/leader CPU, locks, IOPS. |
+| Retries inflate messages/s while success stays low. | Tight requeue loops with poison messages. | Backoff, retry budgets, DLQ/parking, idempotency. |
+| Sizing production from laptop benchmarks. | Unrepresentative hardware/network/disk. | Restrict conclusions; benchmark on production-like staging. |
+| Re-runs produce wildly different numbers. | Changing workloads, warm-up, or environment. | Pin versions, seeds, payloads, topology, quotas, and timing. |
+| Resource alarm tests corrupt real data. | Running fault injection in production. | Use isolated staging only with clean reset procedures. |
 
-## 18. Bài thực hành
+## 18. Hands-On Exercises
 
-Chuẩn bị RabbitMQ staging, một Spring Boot producer/consumer có confirms, persistent messages, consumer ack sau xử lý và dashboard. Không dùng dữ liệu thật.
+Prepare staging RabbitMQ, a Spring Boot producer/consumer with confirms, persistent messages, post-processing ACKs, and a dashboard. Never use real production data.
 
-### Bài A — Công suất tải đều
+### Exercise A — Steady-Load Capacity
 
-1. Chạy PerfTest baseline `100/s`, `250/s`, `500/s`, mỗi mức ít nhất vài phút sau warm-up.
-2. Đo confirmed rate, ack rate, p95/p99, ready/unacked và DB utilization.
-3. Tìm mức mà `ack≈ingress` và backlog ổn định; tăng tải cho tới khi thấy điểm mất ổn định.
-4. Báo cáo công suất bền vững kèm topology/durability, không chỉ một số TPS.
+1. Run PerfTest baselines at `100/s`, `250/s`, `500/s`, holding each at least several minutes after warm-up.
+2. Measure confirmed rate, ACK rate, p95/p99, ready/unacked, and DB utilization.
+3. Find where `ack ≈ ingress` with stable backlog; keep stepping up until instability appears.
+4. Report sustainable capacity alongside topology/durability, not a bare TPS number.
 
-### Bài B — Burst
+### Exercise B — Burst
 
-1. Chạy `200/s` trong 2 phút, `1800/s` trong 30 giây, sau đó về `200/s`.
-2. Ghi peak ready, p99, confirm timeout, thời gian drain đến baseline.
-3. Thay `concurrency=2` bằng `4` trong một run riêng; giữ mọi tham số khác.
-4. So sánh thời gian drain và DB contention trước khi kết luận việc tăng concurrency có lợi.
+1. Run `200/s` for 2 minutes, `1800/s` for 30 seconds, then back to `200/s`.
+2. Record peak ready, p99, confirm timeouts, and time to drain back to baseline.
+3. Change `concurrency=2` to `4` in a separate run holding everything else fixed.
+4. Compare drain time and DB contention before concluding higher concurrency helped.
 
-### Bài C — Quá tải phía consumer
+### Exercise C — Consumer-Side Overload
 
-1. Giữ offered `1200/s`, giới hạn consumer để business rate thấp hơn.
-2. Quan sát ready tăng, unacked ở mức prefetch và DLQ nếu có lỗi.
-3. Giảm offered rate; đo thời gian hồi phục.
-4. Xác minh không mất event và không có pending tasks không giới hạn ở producer.
+1. Hold offered load at `1200/s` while throttling consumers below that business rate.
+2. Observe ready climbing, unacked pinned at prefetch, and DLQ if errors occur.
+3. Lower offered rate and measure recovery time.
+4. Verify zero lost events and zero unbounded pending tasks on the producer.
 
-### Bài D — Broker backpressure/recovery
+### Exercise D — Broker Backpressure and Recovery
 
-1. Trong staging cô lập, mô phỏng broker chậm hoặc memory/disk alarm có kiểm soát.
-2. Quan sát connection `flow`/`blocked`, publisher pending, confirms/timeouts.
-3. Khôi phục broker; đối soát outbox và xử lý trùng qua event ID.
-4. Ghi rõ điều kiện thất bại chấp nhận được và giới hạn thời gian recovery.
+1. In isolated staging, simulate a slow broker or controlled memory/disk alarm.
+2. Watch connection `flow`/`blocked`, publisher pending counts, and confirms/timeouts.
+3. Restore the broker; reconcile outbox state and deduplicate via event IDs.
+4. Document acceptable failure conditions and recovery time bounds.
 
-### Bài E — Soak
+### Exercise E — Soak
 
-Chạy tải nền kéo dài, đo connection/channel count, heap/GC, memory/disk trend, p99 và số message ở DLQ. Kết luận trên đồ thị xu hướng, không chỉ snapshot cuối.
+Run sustained background load and track connection/channel counts, heap/GC, memory/disk trends, p99, and DLQ counts. Draw conclusions from trend lines rather than final snapshots alone.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Vì sao tốc độ `RabbitTemplate.convertAndSend` không chứng minh throughput nghiệp vụ?
-2. Tại sao phải bật publisher confirms/persistent delivery khi đó là cấu hình production, dù kết quả test sẽ thấp hơn?
-3. Burst `900/s` trong 3 phút và consumer ack `500/s`: backlog tăng xấp xỉ bao nhiêu nếu không có cách loại bỏ message khác?
-4. Nếu sau burst ingress về `300/s` và ack `500/s`, 72.000 backlog cần bao lâu để drain theo mô hình đơn giản?
-5. Khi nào trạng thái connection `flow` khác với memory/disk alarm khiến publisher bị `blocked`?
-6. Tại sao tăng prefetch có thể tăng unacked nhưng không cải thiện business throughput?
-7. Vì sao producer cần bound số outstanding confirms và cả backlog outbox?
-8. Khi timeout chờ confirm, ta có thể chắc chắn broker chưa nhận message không?
-9. Vì sao soak test dài nhiều giờ phát hiện vấn đề mà test 5 phút bỏ sót?
-10. Vì sao không được suy ra p99 latency từ công thức `L = λW` bằng một snapshot ready trong pha burst?
-11. Khi scale consumer nhưng throughput không tăng, nên kiểm tra những bottleneck nào?
-12. Những số liệu nào chứng minh hệ thống đã hồi phục sau overload thay vì chỉ ngừng nhận tải mới?
+1. Why doesn't `RabbitTemplate.convertAndSend` speed prove business throughput?
+2. Why must publisher confirms and persistent delivery stay enabled if production uses them, even though test numbers will look lower?
+3. During a `900/s` burst for 3 minutes with consumer ACKs at `500/s`, roughly how much does backlog grow without other message drops?
+4. If ingress returns to `300/s` post-burst while ACKs stay `500/s`, how long does a 72,000-message backlog take to drain under the simple model?
+5. How does connection state `flow` differ from a memory/disk alarm leaving publishers `blocked`?
+6. Why can raising prefetch increase unacked counts without improving business throughput?
+7. Why do producers need to bound both outstanding confirms and outbox backlogs?
+8. On a confirm timeout, can you be sure the broker never received the message?
+9. Why do multi-hour soak tests catch issues missed by 5-minute runs?
+10. Why can't you derive p99 latency from `L = λW` using a single `ready` snapshot during a burst?
+11. When scaling consumers leaves throughput flat, which bottlenecks should you inspect?
+12. What metrics prove a system truly recovered after overload rather than merely stopping new traffic?
 
-**Gợi ý đáp án:** (1) gửi ≠ confirm ≠ route ≠ ack ≠ DB success; (2) phải giữ cùng durability guarantee; (3) `(900-500)×180=72.000`; (4) `72.000/(500-300)=360 giây`; (5) flow là điều tiết tạm thời khi producer vượt công suất, alarm là bảo vệ tài nguyên; (6) in-flight nhiều nhưng DB/CPU không nhanh hơn; (7) tránh OOM và backlog không giới hạn; (8) không, outcome có thể unknown; (9) lộ leak/drift/GC/disk growth; (10) không ở steady state; (11) DB, storage, queue leader, network, lock, retry; (12) depth về baseline, p99 phục hồi, business completed, DLQ/duplicates/unknown outcomes được đối soát.
+**Suggested answers:** (1) send ≠ confirm ≠ route ≠ ACK ≠ DB success; (2) must preserve identical durability guarantees; (3) `(900-500)×180 = 72,000`; (4) `72,000/(500-300) = 360 seconds`; (5) `flow` is transient throttling when producers outpace capacity, whereas alarms protect node resources; (6) more in-flight messages do not make DB/CPU faster; (7) prevent OOM and unbounded backlogs; (8) no, outcome may be unknown; (9) exposes leaks, drift, GC, and disk growth; (10) not in steady state; (11) DB, storage, queue leader, network, locks, retries; (12) depth back to baseline, p99 recovered, business completions healthy, DLQ/duplicates/unknown outcomes reconciled.
 
-## 20. Tổng kết
+## 20. Summary
 
-**Kiểm thử tải kéo dài** chứng minh ứng dụng và broker giữ được thông lượng, latency và tài nguyên ổn định theo thời gian. **Kiểm thử burst** chứng minh hệ thống hấp thụ đỉnh ngắn hạn và **drain backlog** trong thời gian chấp nhận được. **Kiểm thử quá tải** chứng minh producer/consumer/broker có backpressure, retry có giới hạn, cảnh báo và phục hồi mà không đánh đổi độ tin cậy.
+**Sustained load testing** proves applications and brokers hold throughput, latency, and resources steady over time. **Burst testing** proves the system absorbs brief spikes and **drains backlogs** within acceptable bounds. **Overload testing** proves producers, consumers, and brokers enforce backpressure, bounded retries, alerts, and recovery without compromising reliability.
 
-Để tối ưu Spring AMQP đúng cách, cần đo **offered → confirmed → queue ingress → deliver → consumer ack → business completed**, cùng ready/unacked, p95/p99, DLQ, blocked/flow, DB và resource metrics. Chỉ tăng `concurrency` hoặc `prefetch` khi đã xác định nút nghẽn và kiểm tra tác động tới transaction, ordering, redelivery và idempotency.
+To tune Spring AMQP properly, measure **offered → confirmed → queue ingress → deliver → consumer ACK → business completed**, alongside ready/unacked, p95/p99, DLQs, blocked/flow states, DB, and resource metrics. Raise `concurrency` or `prefetch` only after identifying the bottleneck and checking impacts on transactions, ordering, redeliveries, and idempotency.
 
-Một hệ thống bất đồng bộ đáng tin cậy không nhất thiết xử lý ngay mọi burst, nhưng phải **không âm thầm làm mất yêu cầu đã tiếp nhận**, có ranh giới công suất rõ ràng và phục hồi có thể đo lường.
+A reliable asynchronous system does not have to process every burst instantaneously, yet it must **never silently drop accepted requests**, maintain explicit capacity boundaries, and recover measurably.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ PerfTest — Official Documentation](https://perftest.rabbitmq.com/): `--rate`, `--variable-rate`, `--consumer-rate`, `-z`, `-f persistent`, prefetch, confirms và workloads.
-- [RabbitMQ — Flow Control](https://www.rabbitmq.com/docs/flow-control): transient flow control, connection state `flow` và điều tiết publish.
-- [RabbitMQ — Memory and Disk Alarms](https://www.rabbitmq.com/docs/alarms): resource watermark, blocked publishers và bảo vệ broker.
-- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): queue depth, ready, unacked, publish/deliver/ack rates.
-- [RabbitMQ — Prometheus and Grafana Monitoring](https://www.rabbitmq.com/docs/prometheus): plugin monitoring, aggregated/detailed metrics và dashboards.
-- [Spring AMQP — Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): `SimpleMessageListenerContainer`, `DirectMessageListenerContainer` và concurrency scaling.
-- [Spring AMQP — Asynchronous Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): prefetch, ordering và consumer trade-offs.
-- [Spring AMQP — RabbitTemplate Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/template.html): xác nhận publish và unroutable messages.
-- [Spring AMQP — Micrometer Observation](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/micrometer-observation.html): template/listener observations và cách kết hợp metrics.
+- [RabbitMQ PerfTest — Official Documentation](https://perftest.rabbitmq.com/): `--rate`, `--variable-rate`, `--consumer-rate`, `-z`, `-f persistent`, prefetch, confirms, and workloads.
+- [RabbitMQ — Flow Control](https://www.rabbitmq.com/docs/flow-control): transient flow control, `flow` connection state, and publish throttling.
+- [RabbitMQ — Memory and Disk Alarms](https://www.rabbitmq.com/docs/alarms): resource watermarks, blocked publishers, and broker protection.
+- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): queue depth, ready, unacked, and publish/deliver/ACK rates.
+- [RabbitMQ — Prometheus and Grafana Monitoring](https://www.rabbitmq.com/docs/prometheus): monitoring plugin, aggregated/detailed metrics, and dashboards.
+- [Spring AMQP — Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): `SimpleMessageListenerContainer`, `DirectMessageListenerContainer`, and concurrency scaling.
+- [Spring AMQP — Asynchronous Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): prefetch, ordering, and consumer trade-offs.
+- [Spring AMQP — RabbitTemplate Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/template.html): publish confirmations and unroutable messages.
+- [Spring AMQP — Micrometer Observation](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/micrometer-observation.html): template/listener observations and combining metrics.

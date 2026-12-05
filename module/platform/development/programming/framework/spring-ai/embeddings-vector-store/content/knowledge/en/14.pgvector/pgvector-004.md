@@ -1,21 +1,21 @@
-# Thiết kế bảng nội dung, metadata, định danh và cột vector
+# Designing Content, Metadata, Identifier, and Vector Columns
 
-Khi dùng PGvector với Spring AI, một dòng trong bảng vector store đại diện cho một `Document` hoặc một chunk đã được lập chỉ mục. Bảng cần lưu đủ thông tin để hệ thống có thể trả lại nội dung sau khi tìm kiếm, lọc theo metadata, định danh đúng chunk và tính khoảng cách giữa embedding của truy vấn với embedding đã lưu.
+When using PGvector with Spring AI, one row in the vector store table represents an indexed `Document` or chunk. The table must store enough information for the system to return content after search, filter by metadata, uniquely identify the chunk, and compute distances between the query embedding and stored embeddings.
 
-Spring AI `PgVectorStore` sử dụng một schema mặc định gồm bốn cột chính: `id`, `content`, `metadata` và `embedding`. Mỗi cột đảm nhiệm một vai trò riêng. `id` định danh bản ghi; `content` giữ văn bản của document; `metadata` giữ các thuộc tính có cấu trúc; `embedding` lưu vector số do `EmbeddingModel` tạo ra. Thiết kế đúng các cột này, đặc biệt là kiểu ID và số chiều vector, giúp việc nạp dữ liệu, cập nhật và truy xuất hoạt động nhất quán.
+Spring AI `PgVectorStore` uses a default schema consisting of four main columns: `id`, `content`, `metadata`, and `embedding`. Each column serves a distinct role. `id` identifies the record; `content` holds the document text; `metadata` holds structured attributes; `embedding` stores the numeric vector produced by `EmbeddingModel`. Properly designing these columns—especially the ID type and vector dimensions—keeps data ingestion, updates, and retrieval consistent.
 
-## 1. Ánh xạ Document sang một dòng PostgreSQL
+## 1. Mapping a Document to a PostgreSQL row
 
-Spring AI dùng `Document` làm đơn vị dữ liệu trao đổi trong pipeline. Khi `VectorStore.add(documents)` ghi dữ liệu vào PGvector, integration phối hợp với `EmbeddingModel` để tạo embedding rồi lưu document và vector vào bảng.
+Spring AI uses `Document` as the unit of data exchanged across the pipeline. When `VectorStore.add(documents)` writes data into PGvector, the integration coordinates with `EmbeddingModel` to generate embeddings and then stores both the document and vector in the table.
 
-| Thành phần trong `Document` | Cột PGvector mặc định | Vai trò |
+| Element in `Document` | Default PGvector column | Role |
 |---|---|---|
-| `Document.id` | `id` | Định danh bản ghi/chunk trong vector store |
-| `Document.text` | `content` | Nội dung được trả về trong kết quả tìm kiếm |
-| `Document.metadata` | `metadata` | Nguồn, loại tài liệu, tenant, trang, heading và thuộc tính lọc |
-| Vector từ `EmbeddingModel` | `embedding` | Biểu diễn số dùng để tìm nearest neighbors |
+| `Document.id` | `id` | Record/chunk identifier in the vector store |
+| `Document.text` | `content` | Text returned in search results |
+| `Document.metadata` | `metadata` | Source, document type, tenant, page, heading, and filter attributes |
+| Vector from `EmbeddingModel` | `embedding` | Numeric representation used for nearest-neighbor search |
 
-Ví dụ, một chunk hướng dẫn có thể được biểu diễn như sau:
+For example, a guide chunk can be represented as follows:
 
 ```java
 import java.util.Map;
@@ -23,7 +23,7 @@ import org.springframework.ai.document.Document;
 
 Document chunk = Document.builder()
     .id("f3a9f7b8-2e91-3a6a-8b45-62c1d4e901ab")
-    .text("PgVectorStore lưu embedding trong cột vector của PostgreSQL.")
+    .text("PgVectorStore stores embeddings in PostgreSQL's vector column.")
     .metadata("sourceId", "pgvector-guide")
     .metadata("sourceRevision", "v3")
     .metadata("page", 12)
@@ -34,11 +34,11 @@ Document chunk = Document.builder()
 vectorStore.add(java.util.List.of(chunk));
 ```
 
-Ứng dụng cung cấp ID, text và metadata. `EmbeddingModel` tạo vector từ nội dung theo cấu hình đã chọn; `PgVectorStore` lưu vector cùng document. Với luồng `add` thông thường, không cần tự ghi chuỗi số embedding vào SQL.
+The application supplies the ID, text, and metadata. `EmbeddingModel` generates the vector from the content per the chosen configuration; `PgVectorStore` persists the vector alongside the document. With the standard `add` flow, there is no need to write numeric embedding strings into SQL manually.
 
-## 2. Bốn cột trong schema mặc định
+## 2. Four columns in the default schema
 
-Tài liệu Spring AI 2.1.0 minh họa bảng `vector_store` như sau:
+Spring AI 2.1.0 documentation illustrates the `vector_store` table as follows:
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS vector;
@@ -53,13 +53,13 @@ CREATE TABLE IF NOT EXISTS vector_store (
 );
 ```
 
-Đây là schema mặc định của tích hợp, trong đó `1536` chỉ là ví dụ số chiều. Khi tự quản lý schema, có thể bổ sung `NOT NULL`, default hoặc constraint phù hợp với quy tắc dữ liệu của ứng dụng, miễn là cấu trúc vẫn tương thích với phiên bản `PgVectorStore` đang sử dụng.
+This is the integration's default schema, where `1536` is only an example dimension count. When managing the schema yourself, you can add `NOT NULL`, defaults, or constraints matching your application's data rules, provided the structure remains compatible with your `PgVectorStore` version.
 
-### `id`: định danh của document/chunk
+### `id`: document/chunk identifier
 
-`id` là khóa chính của dòng trong vector store. Theo mặc định, PGvector dùng kiểu `uuid` và có thể tự sinh UUID bằng `uuid_generate_v4()` khi không cung cấp ID. Trong Spring AI, `Document.id` là chuỗi; nếu cấu hình ID type là UUID, chuỗi ứng dụng cung cấp phải là UUID hợp lệ.
+`id` is the primary key of a row in the vector store. By default, PGvector uses the `uuid` type and can auto-generate UUIDs via `uuid_generate_v4()` when no ID is supplied. In Spring AI, `Document.id` is a string; if configured with UUID as the ID type, the string supplied by the application must be a valid UUID.
 
-ID nên ổn định qua các lần chạy ingestion nếu ứng dụng muốn ghi lại cùng một chunk mà không tạo bản ghi mới. Có thể tạo UUID xác định từ khóa nghiệp vụ gồm nguồn, revision và vị trí chunk:
+IDs should be stable across ingestion runs if the application wants to rewrite the same chunk without creating duplicate records. You can derive a deterministic UUID from a business key combining source, revision, and chunk position:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -71,11 +71,11 @@ String documentId = UUID.nameUUIDFromBytes(
 ).toString();
 ```
 
-Không nên dùng một UUID ngẫu nhiên mới cho mỗi lần retry nếu mục tiêu là nhận diện cùng một chunk. Với ID ổn định, ứng dụng có thể quản lý thay thế, xóa và đối soát dữ liệu dễ hơn. Hành vi ghi trùng ID cần được xác nhận theo API (`add` hay `upsert`) và phiên bản backend đang dùng.
+Do not generate a fresh random UUID on every retry if the goal is to identify the same chunk. Stable IDs make replacements, deletions, and data reconciliation much easier. Duplicate-ID write behavior should be verified against the API (`add` vs. `upsert`) and backend version in use.
 
-`PgVectorStore` cũng có `PgIdType` với các lựa chọn `UUID`, `TEXT`, `INTEGER`, `SERIAL` và `BIGSERIAL`. Mặc định là `UUID`. Nếu hệ thống cần lưu trực tiếp ID dạng chuỗi như `policy-2026-chunk-007`, có thể cấu hình `idType(PgVectorStore.PgIdType.TEXT)` khi tự tạo builder và tạo bảng có `id text PRIMARY KEY`. Tùy chọn builder này cần được kiểm tra theo phiên bản Spring AI; không giả định mọi phiên bản hoặc mọi property auto-configuration đều cung cấp cùng cách cấu hình.
+`PgVectorStore` also defines `PgIdType` with options `UUID`, `TEXT`, `INTEGER`, `SERIAL`, and `BIGSERIAL`. The default is `UUID`. If the system needs to store string IDs directly such as `policy-2026-chunk-007`, you can configure `idType(PgVectorStore.PgIdType.TEXT)` when constructing the builder and create the table with `id text PRIMARY KEY`. Verify this builder option for your Spring AI version; do not assume every version or auto-configuration property exposes the exact same option.
 
-Ví dụ cấu hình builder dùng ID kiểu text:
+Example builder configuration using a text ID type:
 
 ```java
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -95,19 +95,19 @@ VectorStore vectorStore(JdbcTemplate jdbcTemplate, EmbeddingModel embeddingModel
 }
 ```
 
-Nếu chọn `TEXT`, schema do migration quản lý phải khai báo `id text PRIMARY KEY`; không được giữ cột `uuid` rồi truyền ID tùy ý. Cột `id` là cột định danh mà `PgVectorStore` yêu cầu; tên cột này không nằm trong nhóm tên cột có thể tùy chỉnh qua các property `content-field-name`, `metadata-field-name` và `embedding-field-name`.
+If choosing `TEXT`, the migration-managed schema must declare `id text PRIMARY KEY`; do not leave a `uuid` column and pass arbitrary string IDs. The `id` column is the required identifier column for `PgVectorStore`; its column name is not among the customizable names controlled by `content-field-name`, `metadata-field-name`, and `embedding-field-name`.
 
-### `content`: nội dung gốc được truy xuất
+### `content`: retrieved source text
 
-`content` thường có kiểu `text` để lưu nội dung của chunk. Đây là phần văn bản được trả về khi tìm kiếm, dùng để hiển thị hoặc làm context cho bước RAG tiếp theo.
+`content` typically uses the `text` type to store chunk text. This is the text returned on search, used for display or as context for the downstream RAG step.
 
-Nên lưu nội dung đã được chuẩn hóa và chia chunk ở đúng mức mà ứng dụng muốn truy xuất. Nếu lưu toàn bộ tài liệu vào một dòng, kết quả tìm kiếm khó chỉ ra đoạn cụ thể. Nếu lưu chunk quá ngắn mà không kèm heading hoặc ngữ cảnh cần thiết, nội dung trả về có thể khó hiểu khi đứng riêng.
+Store normalized text chunked at the exact granularity the application wants to retrieve. Storing an entire document in one row makes search results imprecise. Storing chunks that are too short without headings or surrounding context can make returned passages hard to understand on their own.
 
-Không nên dùng cột `content` để thay thế metadata nguồn. Tên file, trang, revision, heading và tenant nên nằm trong metadata để có thể lọc và truy vết mà không phải phân tích lại text.
+Do not use the `content` column as a substitute for source metadata. Filename, page, revision, heading, and tenant should reside in metadata so they can be filtered and traced without re-parsing text.
 
-### `metadata`: thuộc tính có cấu trúc
+### `metadata`: structured attributes
 
-Schema mặc định của Spring AI tạo cột `metadata` kiểu `json`. Cột này lưu map metadata của `Document` dưới dạng JSON, ví dụ:
+Spring AI's default schema creates the `metadata` column as type `json`. This column stores the `Document` metadata map as JSON, for example:
 
 ```json
 {
@@ -121,29 +121,29 @@ Schema mặc định của Spring AI tạo cột `metadata` kiểu `json`. Cột
 }
 ```
 
-Metadata có thể phục vụ nhiều mục tiêu:
+Metadata can serve several purposes:
 
-- **Truy vết nguồn:** `sourceId`, `sourceRevision`, `sourceUri`, `page`, `headingPath`, `chunkId`.
-- **Lọc nghiệp vụ:** `tenantId`, `department`, `documentType`, `status`, `visibility`.
-- **Quản lý ingestion:** `chunkerVersion`, `embeddingProfile`, `ingestedAt`.
+- **Source traceability:** `sourceId`, `sourceRevision`, `sourceUri`, `page`, `headingPath`, `chunkId`.
+- **Business filtering:** `tenantId`, `department`, `documentType`, `status`, `visibility`.
+- **Ingestion management:** `chunkerVersion`, `embeddingProfile`, `ingestedAt`.
 
-Chỉ đưa vào metadata những trường cần để lọc, truy vết hoặc trình bày. Không lưu API key, mật khẩu, token, nội dung bí mật hoặc dữ liệu cá nhân không cần thiết. Metadata được trả về cùng kết quả tìm kiếm và có thể xuất hiện trong log, vì vậy cần quản lý quyền đọc tương tự các dữ liệu khác.
+Only include fields needed for filtering, traceability, or presentation. Do not store API keys, passwords, tokens, confidential secrets, or unnecessary personal data. Metadata is returned alongside search results and may appear in logs, so manage read permissions with the same rigor as other sensitive data.
 
-Giữ kiểu dữ liệu ổn định giữa các document. Ví dụ, `page` nên luôn là số nguyên; `tenantId` nên luôn là chuỗi; `published` nên luôn là boolean. Nếu cùng một field lúc lưu số, lúc lưu chuỗi số, điều kiện filter và so sánh có thể cho kết quả không nhất quán.
+Keep data types consistent across documents. For instance, `page` should always be an integer; `tenantId` should always be a string; `published` should always be a boolean. Storing numbers in one document and numeric strings in another causes inconsistent filter and comparison behavior.
 
-Spring AI chuyển các biểu thức metadata filter sang biểu thức JSON path của PostgreSQL. Khả năng lọc và hiệu năng vẫn cần được xác minh theo kiểu dữ liệu, phiên bản PostgreSQL và kế hoạch truy vấn thực tế.
+Spring AI translates metadata filter expressions into PostgreSQL JSON path expressions. Filtering capability and performance should still be verified against your data types, PostgreSQL version, and actual query plans.
 
-### `embedding`: vector có số chiều cố định
+### `embedding`: fixed-dimension vector
 
-`embedding` dùng kiểu `vector(n)` của extension pgvector, trong đó `n` là số chiều của embedding model. Ví dụ `vector(1536)` lưu một vector có đúng 1536 phần tử.
+`embedding` uses the pgvector extension's `vector(n)` type, where `n` is the dimensionality of the embedding model. For example, `vector(1536)` stores a vector with exactly 1,536 elements.
 
-Số chiều phải khớp với đầu ra thực tế của `EmbeddingModel`. Nếu model trả về 1024 chiều nhưng cột được tạo là `vector(1536)`, thao tác ghi hoặc truy vấn sẽ không tương thích. Không thể khắc phục bằng cách thêm số 0 hoặc cắt vector tùy tiện; hai cấu hình phải dùng cùng không gian embedding.
+The dimensionality must match the actual output of `EmbeddingModel`. If the model returns 1,024 dimensions while the column is `vector(1536)`, writes or queries will fail due to incompatibility. You cannot fix this by padding zeros or truncating vectors arbitrarily; both sides must share the same embedding space.
 
-Spring AI có thể lấy dimensions từ `EmbeddingModel` nếu không cấu hình rõ. Khi bảng được tạo, số chiều được cố định trong kiểu cột. Nếu thay model hoặc dimensions, cần tạo schema/index tương thích và nạp lại embedding; không chỉ sửa property trong `application.yml` rồi tiếp tục dùng cột cũ.
+Spring AI can infer dimensions from `EmbeddingModel` if not explicitly configured. Once the table is created, dimensionality is fixed in the column type. When changing models or dimensions, create a compatible schema/index and re-embed; do not just edit a property in `application.yml` and keep writing to the old column.
 
-## 3. Kiểu dữ liệu và ràng buộc nên thiết kế
+## 3. Data types and constraints to design
 
-Một schema dùng cho ứng dụng có thể bổ sung các ràng buộc để phát hiện dữ liệu không hợp lệ sớm hơn:
+An application schema can add constraints to catch invalid data earlier:
 
 ```sql
 CREATE SCHEMA IF NOT EXISTS knowledge;
@@ -156,18 +156,18 @@ CREATE TABLE IF NOT EXISTS knowledge.document_vectors (
 );
 ```
 
-Schema trên minh họa kiểu ID UUID, metadata JSON và vector 1536 chiều. `NOT NULL` yêu cầu mọi dòng phải có nội dung, metadata và vector; `DEFAULT '{}'::json` cho phép document không có metadata vẫn lưu được một object rỗng. Nếu ứng dụng có chính sách khác, hãy điều chỉnh constraint theo dữ liệu thực tế và kiểm tra schema validator của phiên bản Spring AI.
+The schema above illustrates a UUID ID, JSON metadata, and a 1536-dimensional vector. `NOT NULL` enforces that every row has content, metadata, and a vector; `DEFAULT '{}'::json` lets documents without metadata still store an empty object. If your application has different rules, adjust constraints to match actual data and check the Spring AI version's schema validator.
 
-Spring AI mặc định minh họa `metadata json`. PostgreSQL còn có `jsonb`, phù hợp khi cần các thao tác JSONB và chỉ mục GIN. Tuy nhiên, nếu tự đổi kiểu cột từ `json` sang `jsonb`, hãy kiểm tra khả năng mapping, filter và schema validation của đúng phiên bản `PgVectorStore` trước khi triển khai. Không nên thay kiểu chỉ vì tên `jsonb` nghe tối ưu hơn.
+Spring AI illustrates `metadata json` by default. PostgreSQL also offers `jsonb`, which suits JSONB operations and GIN indexes. However, if changing the column type from `json` to `jsonb`, verify mapping, filtering, and schema validation compatibility on your exact `PgVectorStore` version before deploying. Do not change the type solely because `jsonb` sounds faster.
 
-## 4. Chọn vector dimensions và distance metric
+## 4. Choosing vector dimensions and distance metric
 
-Hai cấu hình quan trọng phải được thiết kế cùng nhau:
+Two critical settings must be designed together:
 
-1. **Dimensions:** số phần tử trong vector, phải trùng với model embedding.
-2. **Distance type:** phép đo dùng để xếp hạng vector gần nhau, phải tương thích với index operator class.
+1. **Dimensions:** the number of elements in the vector, which must match the embedding model.
+2. **Distance type:** the metric used to rank nearby vectors, which must be compatible with the index operator class.
 
-Ví dụ cấu hình Spring Boot:
+Spring Boot configuration example:
 
 ```yaml
 spring:
@@ -188,21 +188,21 @@ spring:
         max-document-batch-size: 1000
 ```
 
-Các giá trị là ví dụ và phải khớp model, schema và phiên bản Spring AI đang dùng. `initialize-schema` mặc định là `false` trong các phiên bản hiện hành; muốn Spring AI tự tạo extension, bảng và index phải bật rõ ràng. Với production, nên quản lý DDL bằng Flyway hoặc Liquibase và giữ schema initialization tắt để thay đổi cấu trúc có kiểm soát.
+These values are examples and must match your model, schema, and Spring AI version. `initialize-schema` defaults to `false` in current releases; you must explicitly enable it if you want Spring AI to create extensions, tables, and indexes. In production, manage DDL via Flyway or Liquibase and keep schema initialization disabled for controlled structural changes.
 
-Các phép đo thường gặp:
+Common metrics:
 
-| Distance type trong Spring AI | Operator class của pgvector | Ý nghĩa |
+| Spring AI distance type | pgvector operator class | Meaning |
 |---|---|---|
-| `COSINE_DISTANCE` | `vector_cosine_ops` | Khoảng cách cosine; thường dùng cho embedding văn bản |
-| `EUCLIDEAN_DISTANCE` | `vector_l2_ops` | Khoảng cách Euclidean/L2 |
-| `NEGATIVE_INNER_PRODUCT` | `vector_ip_ops` | Negative inner product; phù hợp khi pipeline/model sử dụng inner product theo quy ước tương ứng |
+| `COSINE_DISTANCE` | `vector_cosine_ops` | Cosine distance; commonly used for text embeddings |
+| `EUCLIDEAN_DISTANCE` | `vector_l2_ops` | Euclidean/L2 distance |
+| `NEGATIVE_INNER_PRODUCT` | `vector_ip_ops` | Negative inner product; suitable when the pipeline/model follows corresponding inner product conventions |
 
-Không nên tạo HNSW index bằng operator class cosine rồi cấu hình truy vấn dùng L2 hoặc inner product mà không kiểm tra. pgvector cần index phù hợp với toán tử khoảng cách của truy vấn.
+Do not create an HNSW index with a cosine operator class and then configure queries to use L2 or inner product without verification. pgvector requires an index matching the query's distance operator.
 
-## 5. Thiết kế index cho cột embedding
+## 5. Designing indexes for the embedding column
 
-Nếu dùng cosine distance, index HNSW có thể được tạo như sau:
+If using cosine distance, an HNSW index can be created as follows:
 
 ```sql
 CREATE INDEX IF NOT EXISTS document_vectors_embedding_hnsw
@@ -210,7 +210,7 @@ ON knowledge.document_vectors
 USING hnsw (embedding vector_cosine_ops);
 ```
 
-Với L2 distance, dùng `vector_l2_ops`; với inner product, dùng `vector_ip_ops`:
+For L2 distance, use `vector_l2_ops`; for inner product, use `vector_ip_ops`:
 
 ```sql
 CREATE INDEX IF NOT EXISTS document_vectors_embedding_l2_hnsw
@@ -218,23 +218,23 @@ ON knowledge.document_vectors
 USING hnsw (embedding vector_l2_ops);
 ```
 
-Không tạo nhiều index chỉ để thử nghiệm nếu chưa cần; mỗi index tăng dung lượng lưu trữ và chi phí ghi. Hãy tạo index phù hợp với metric truy vấn chính, sau đó đo latency và recall.
+Do not create multiple indexes merely to experiment unless necessary; each index increases storage footprint and write overhead. Create the index matching your primary query metric, then measure latency and recall.
 
-PGvector hỗ trợ exact nearest-neighbor search khi không dùng approximate index. HNSW và IVFFlat tăng tốc tìm kiếm gần đúng nhưng đánh đổi một phần recall để lấy tốc độ:
+PGvector supports exact nearest-neighbor search without an approximate index. HNSW and IVFFlat speed up approximate search while trading off some recall for speed:
 
-| Lựa chọn | Đặc điểm | Khi cân nhắc |
+| Option | Characteristics | When to consider |
 |---|---|---|
-| `NONE` | Exact search, recall đầy đủ theo phép đo; có thể tốn thời gian khi dữ liệu lớn | Dữ liệu nhỏ, kiểm thử baseline hoặc cần đối chiếu kết quả chính xác |
-| `HNSW` | Graph nhiều tầng, thường có speed/recall tốt; build chậm hơn và dùng nhiều bộ nhớ hơn IVFFlat; không cần training trước | Lựa chọn phổ biến khi cần truy vấn nhanh và index thay đổi thường xuyên |
-| `IVFFlat` | Chia vector thành các list và chỉ dò một phần; build nhanh hơn, ít bộ nhớ hơn HNSW nhưng trade-off speed/recall thấp hơn | Dữ liệu đủ lớn và ổn định để huấn luyện phân cụm, cần kiểm soát bộ nhớ |
+| `NONE` | Exact search, full recall for the metric; can be slow on large data | Small datasets, baseline testing, or verifying exact ground-truth results |
+| `HNSW` | Multi-layer graph, typically strong speed/recall; slower builds and higher memory than IVFFlat; no prior training required | Common choice when fast queries and frequent index updates are needed |
+| `IVFFlat` | Partitions vectors into lists and probes a subset; faster builds and less memory than HNSW but lower speed/recall tradeoff | Large, stable datasets suitable for cluster training where memory must be constrained |
 
-Tài liệu PGvector của Spring AI ghi nhận HNSW index trên kiểu `vector` hỗ trợ tối đa 2000 dimensions. Nếu model tạo vector nhiều chiều hơn, cần xem xét kiểu vector/index khác và xác minh hỗ trợ của extension cùng integration trước khi thiết kế schema. Không mặc định chỉ cần tăng `dimensions` là mọi index đều hỗ trợ.
+Spring AI's PGvector documentation notes that HNSW indexes on the `vector` type support up to 2,000 dimensions. If a model outputs more dimensions, evaluate alternative vector/index types and verify both extension and integration support before designing the schema. Do not assume simply raising `dimensions` is supported by every index.
 
-## 6. Lập chỉ mục metadata và truy vấn lọc
+## 6. Metadata indexing and filtered queries
 
-Metadata thường chứa những trường như `tenantId`, `status`, `documentType` hoặc `sourceId`. Nếu dữ liệu lớn, filter metadata có thể trở thành phần tốn chi phí trong truy vấn. PGvector store chuyển filter expression portable của Spring AI thành biểu thức JSON path cho PostgreSQL.
+Metadata often contains fields like `tenantId`, `status`, `documentType`, or `sourceId`. On large datasets, metadata filters can become a costly part of the query. The PGvector store translates Spring AI's portable filter expressions into PostgreSQL JSON path expressions.
 
-Có thể cân nhắc expression index cho một field scalar được truy vấn thường xuyên:
+You can consider expression indexes for frequently filtered scalar fields:
 
 ```sql
 CREATE INDEX IF NOT EXISTS document_vectors_tenant_idx
@@ -244,15 +244,15 @@ CREATE INDEX IF NOT EXISTS document_vectors_status_idx
 ON knowledge.document_vectors ((metadata ->> 'status'));
 ```
 
-Đây là ví dụ index theo biểu thức JSON; không bảo đảm mọi filter do Spring AI sinh ra đều sử dụng các index này. Cần chạy `EXPLAIN (ANALYZE, BUFFERS)` với truy vấn thực tế để xem planner chọn index nào. Nếu cần nhiều truy vấn JSONB hoặc containment, hãy đánh giá chuyển metadata sang `jsonb` và GIN index trong một schema tùy chỉnh, đồng thời kiểm tra tương thích `PgVectorStore` trước khi áp dụng.
+These are examples of JSON expression indexes; there is no guarantee every filter generated by Spring AI will use them. Run `EXPLAIN (ANALYZE, BUFFERS)` on real queries to see which indexes the planner chooses. If heavy JSONB or containment queries are needed, evaluate switching metadata to `jsonb` with a GIN index in a custom schema, and verify `PgVectorStore` compatibility before adopting it.
 
-Metadata phục vụ filter phải được ghi từ nguồn đáng tin cậy. Ví dụ, `tenantId` cần lấy từ hệ thống định danh phía server; không dùng giá trị client tự gửi làm bằng chứng quyền truy cập. Filter giúp thu hẹp dữ liệu nhưng không thay thế xác thực và authorization.
+Metadata used for filtering must be written from trusted sources. For example, `tenantId` must come from a server-side identity system; never treat client-supplied values as proof of access rights. Filters narrow query scope but do not replace authentication and authorization.
 
-## 7. Tên schema, bảng và cột tùy chỉnh
+## 7. Custom schema, table, and column names
 
-Spring AI cho phép cấu hình schema name và table name. Trong Spring AI 2.1.0, có thể đổi tên các cột nội dung, metadata và embedding để dùng bảng có sẵn; tên cột `id` không thể đổi. Tên cột không được quote, vì vậy PostgreSQL coi identifier là chữ thường; các cột được tạo với tên mixed-case có dấu nháy không được hỗ trợ.
+Spring AI allows configuring the schema name and table name. In Spring AI 2.1.0, you can rename the content, metadata, and embedding columns to integrate with an existing table; the `id` column name cannot be changed. Column names are unquoted, so PostgreSQL treats identifiers as lowercase; columns created with quoted mixed-case names are not supported.
 
-Ví dụ cấu hình tên bảng/cột:
+Table/column naming configuration example:
 
 ```yaml
 spring:
@@ -267,15 +267,15 @@ spring:
         schema-validation: true
 ```
 
-Với cấu hình trên, bảng cần có các cột tương ứng `id`, `body`, `attributes`, `vector_data` và kiểu dữ liệu phù hợp. Nếu dùng auto-configuration, hãy xác nhận property names trong đúng starter/version. Nếu tạo `PgVectorStore` bằng builder, các phương thức tương ứng là `schemaName`, `vectorTableName`, `contentFieldName`, `metadataFieldName` và `embeddingFieldName`.
+With this configuration, the table must contain `id`, `body`, `attributes`, and `vector_data` with matching data types. If using auto-configuration, verify the exact property names in your starter/version. If constructing `PgVectorStore` via builder, the corresponding methods are `schemaName`, `vectorTableName`, `contentFieldName`, `metadataFieldName`, and `embeddingFieldName`.
 
-`schema-validation=true` giúp kiểm tra schema/table name và giảm nguy cơ cấu hình tên đối tượng không hợp lệ. Nó không thay thế migration hoặc kiểm tra đầy đủ kiểu dữ liệu, dimensions và index operator class.
+`schema-validation=true` validates schema/table names and reduces the risk of misconfigured object names. It does not replace migrations or perform exhaustive validation of data types, dimensions, and index operator classes.
 
-## 8. Schema initialization và migration
+## 8. Schema initialization and migrations
 
-Spring AI có thể tạo extension, bảng và index khi `initialize-schema` được bật. Từ các phiên bản hiện hành, việc khởi tạo schema là opt-in; mặc định là `false`. Điều này giúp ứng dụng chủ động quản lý thay đổi cấu trúc.
+Spring AI can create extensions, tables, and indexes when `initialize-schema` is enabled. In current releases, schema initialization is opt-in; the default is `false`. This puts structural changes under explicit application control.
 
-Trong môi trường phát triển, có thể bật:
+In development environments, you can enable it:
 
 ```yaml
 spring:
@@ -285,73 +285,73 @@ spring:
         initialize-schema: true
 ```
 
-Trong production, nên tạo DDL bằng Flyway/Liquibase hoặc quy trình migration của tổ chức. Không bật `remove-existing-vector-store-table` trong môi trường chứa dữ liệu cần giữ, vì thuộc tính này có thể xóa bảng vector store khi ứng dụng khởi động. Trước khi thay dimensions, ID type, tên cột hoặc metadata schema, hãy lập kế hoạch migration và backup.
+In production, manage DDL with Flyway/Liquibase or your organization's migration workflow. Never enable `remove-existing-vector-store-table` in environments containing data to preserve, as this property can drop the vector store table on application startup. Before changing dimensions, ID type, column names, or metadata schema, plan migrations and backups carefully.
 
-Một quy trình đổi dimensions an toàn thường gồm:
+A safe dimension-change workflow typically includes:
 
-1. Chọn model và dimensions mới; xác nhận giới hạn của pgvector index.
-2. Tạo bảng hoặc schema mới với `embedding vector(n)` đúng kích thước.
-3. Tạo index với operator class tương ứng metric.
-4. Re-embed dữ liệu nguồn bằng cùng một embedding profile mới.
-5. So sánh số dòng, metadata, dimensions và kết quả truy xuất.
-6. Chuyển ứng dụng sang index mới sau khi xác minh, rồi mới lên lịch xóa index cũ.
+1. Select the new model and dimensions; confirm pgvector index limits.
+2. Create a new table or schema with `embedding vector(n)` sized appropriately.
+3. Create the index with the operator class matching the metric.
+4. Re-embed source data using the single new embedding profile.
+5. Compare row counts, metadata, dimensions, and retrieval results.
+6. Cut the application over to the new index after verification, then schedule cleanup of the old index.
 
-Không thể thay `vector(1536)` thành `vector(1024)` chỉ bằng `ALTER COLUMN TYPE` trong khi vẫn giữ nguyên các vector cũ. Vector phải được tạo lại theo model/dimensions mới.
+You cannot convert `vector(1536)` to `vector(1024)` merely via `ALTER COLUMN TYPE` while keeping existing vectors intact. Vectors must be regenerated with the new model/dimensions.
 
-## 9. Kiểm tra schema sau khi triển khai
+## 9. Verifying the schema after deployment
 
-Có thể dùng các truy vấn PostgreSQL sau để kiểm tra cấu trúc và dữ liệu:
+You can use the following PostgreSQL queries to verify structure and data:
 
 ```sql
--- Kiểm tra các cột và kiểu dữ liệu.
+-- Check columns and data types.
 SELECT column_name, data_type, udt_name, is_nullable
 FROM information_schema.columns
 WHERE table_schema = 'knowledge'
   AND table_name = 'document_vectors'
 ORDER BY ordinal_position;
 
--- Kiểm tra extension đã được cài.
+-- Check installed extensions.
 SELECT extname, extversion
 FROM pg_extension
 WHERE extname IN ('vector', 'hstore', 'uuid-ossp');
 
--- Kiểm tra số bản ghi và metadata.
+-- Check row counts and metadata.
 SELECT COUNT(*) AS total_rows,
        COUNT(*) FILTER (WHERE content IS NULL) AS missing_content,
        COUNT(*) FILTER (WHERE metadata IS NULL) AS missing_metadata,
        COUNT(*) FILTER (WHERE embedding IS NULL) AS missing_embedding
 FROM knowledge.document_vectors;
 
--- Kiểm tra dimensions của vector.
+-- Check vector dimensions.
 SELECT vector_dims(embedding) AS dimensions, COUNT(*)
 FROM knowledge.document_vectors
 GROUP BY vector_dims(embedding);
 ```
 
-Các câu lệnh dùng tên cột mặc định `content`, `metadata`, `embedding`. Nếu đã cấu hình tên cột khác, hãy thay lại cho đúng schema thực tế. Với bảng do Spring AI tạo theo schema mặc định, cột vector có số chiều cố định nên kết quả `vector_dims` phải đồng nhất.
+These queries use the default column names `content`, `metadata`, and `embedding`. If you configured custom column names, substitute your actual schema names. For tables created with Spring AI's default schema, the vector column has a fixed dimension so `vector_dims` results should be uniform.
 
-Ngoài kiểm tra DDL, hãy nạp một vài `Document` có ID và metadata xác định, sau đó tìm bằng câu hỏi gần nghĩa. Xác nhận kết quả trả về đúng text, ID và metadata. Việc truy vấn SQL thấy dòng tồn tại chưa chứng minh embedding được tạo từ đúng model hoặc đúng phiên bản dữ liệu.
+Beyond DDL checks, ingest a few `Document` entries with deterministic IDs and metadata, then search with a semantically similar query. Verify that returned results carry the expected text, IDs, and metadata. Seeing rows in SQL does not prove embeddings were generated from the right model or data version.
 
-## 10. Checklist thiết kế bảng
+## 10. Table design checklist
 
-Trước khi đưa PGvector vào vận hành, hãy xác nhận:
+Before putting PGvector into operation, confirm:
 
-- [ ] `id` có kiểu phù hợp với ID mà ứng dụng cung cấp; nếu dùng UUID, mọi ID tùy chỉnh đều là UUID hợp lệ.
-- [ ] `content` lưu đúng text của chunk và đủ ngữ cảnh để sử dụng độc lập.
-- [ ] `metadata` lưu nguồn, revision, vị trí và field filter cần thiết; kiểu dữ liệu nhất quán.
-- [ ] `embedding vector(n)` khớp chính xác số chiều của `EmbeddingModel`.
-- [ ] `distance-type` và operator class của index dùng cùng metric.
-- [ ] HNSW/IVFFlat/NONE được chọn theo quy mô, tốc độ ghi, bộ nhớ và chất lượng truy xuất.
-- [ ] Tên schema/table/cột khớp giữa DDL và cấu hình Spring AI.
-- [ ] Schema initialization và migration được quản lý rõ; không vô tình bật xóa bảng hiện có.
-- [ ] Có kiểm tra tenant/filter và quyền truy cập ở tầng ứng dụng.
-- [ ] Có backup, quy trình re-embedding và chuyển index khi thay model hoặc dimensions.
+- [ ] `id` has a type matching application-supplied IDs; if using UUID, every custom ID is a valid UUID.
+- [ ] `content` holds clean chunk text with enough standalone context.
+- [ ] `metadata` stores source, revision, position, and required filter fields with consistent data types.
+- [ ] `embedding vector(n)` matches the exact dimensionality of `EmbeddingModel`.
+- [ ] `distance-type` and the index operator class use the same metric.
+- [ ] HNSW/IVFFlat/NONE is selected based on scale, write speed, memory, and retrieval quality.
+- [ ] Schema/table/column names align between DDL and Spring AI configuration.
+- [ ] Schema initialization and migrations are explicitly governed; table-drop options are never accidentally enabled.
+- [ ] Tenant/filter checks and access controls are verified at the application layer.
+- [ ] Backups, re-embedding workflows, and index cutover plans exist for model or dimension changes.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Schema PGvector của Spring AI ánh xạ một `Document` thành bốn phần: `id` để định danh, `content` để giữ nội dung, `metadata` để lưu thuộc tính có cấu trúc và `embedding vector(n)` để tìm kiếm tương đồng. Thiết kế cần thống nhất ID type, metadata schema, dimensions, distance metric và operator class của index. Với Spring AI 2.1.0, bảng mặc định dùng ID UUID, content text, metadata JSON và embedding vector; có thể tùy chỉnh tên một số cột nhưng cột `id` giữ nguyên tên. Quản lý schema bằng migration, xác minh mapping và lên kế hoạch re-embedding khi thay model giúp dữ liệu vector có thể truy vết, cập nhật và tìm kiếm ổn định.
+Spring AI's PGvector schema maps a `Document` into four components: `id` for identity, `content` for text, `metadata` for structured attributes, and `embedding vector(n)` for similarity search. Design must align ID type, metadata schema, dimensions, distance metric, and index operator class. In Spring AI 2.1.0, the default table uses UUID IDs, text content, JSON metadata, and vector embeddings; some column names can be customized while `id` keeps its name. Managing schemas through migrations, verifying mappings, and planning re-embedding for model changes keep vector data traceable, updatable, and reliably searchable.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring AI PGvector VectorStore](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html)
 - [Spring AI PgVectorStore Builder API](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/vectorstore/pgvector/PgVectorStore.PgVectorStoreBuilder.html)

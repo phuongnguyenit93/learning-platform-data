@@ -1,18 +1,18 @@
-# Tải đồ thị theo quan hệ đã ánh xạ và nguy cơ đọc quá nhiều dữ liệu
+# Loading Graphs by Mapped Relationships and the Risk of Over-Fetching
 
-Trong Spring Data Neo4j, một entity có thể chứa nhiều quan hệ được ánh xạ bằng `@Relationship`. Khi đọc entity, ứng dụng thường muốn lấy cả những node liên quan để hiển thị hoặc xử lý nghiệp vụ. Tuy nhiên, một node có thể kết nối với rất nhiều node khác, và các node đó lại tiếp tục có quan hệ riêng. Nếu tải quá sâu hoặc quá rộng, một thao tác tưởng như chỉ đọc một entity có thể kéo theo một phần rất lớn của đồ thị.
+In Spring Data Neo4j, an entity can contain multiple relationships mapped with `@Relationship`. When reading an entity, the application often wants to fetch related nodes as well for display or business processing. However, one node can connect to many other nodes, and those nodes in turn have their own relationships. If loading goes too deep or too wide, an operation intended to read a single entity can pull in a massive portion of the graph.
 
-Vì vậy, thiết kế truy vấn đọc cần xác định rõ **cần tải node gốc nào, những relationship nào và đi sâu đến mức nào**. Spring Data Neo4j hỗ trợ ánh xạ dữ liệu theo mô hình entity; Cypher cho phép kiểm soát pattern được truy vấn; projection giúp chỉ trả về dữ liệu màn hình hoặc nghiệp vụ thực sự cần.
+Therefore, read query design must clearly specify **which root nodes to load, which relationships to include, and how deep to traverse**. Spring Data Neo4j supports mapping data according to the entity model; Cypher provides control over the queried pattern; projections return only the data that a screen or business operation actually needs.
 
-## 1. Entity graph được hình thành từ các quan hệ đã ánh xạ
+## 1. Entity Graphs Formed from Mapped Relationships
 
-Giả sử ứng dụng quản lý người và phim. Một người có thể tham gia nhiều phim, còn một phim có thể có nhiều người tham gia:
+Suppose an application manages people and movies. A person can act in many movies, and a movie can feature many people:
 
 ```text
 (Person)-[:ACTED_IN]->(Movie)
 ```
 
-Entity đơn giản có thể được khai báo như sau:
+Simple entities can be declared as follows:
 
 ```java
 @Node("Person")
@@ -35,30 +35,30 @@ public class Movie {
 }
 ```
 
-`Person.movies` mô tả các node `Movie` được nối từ node `Person` qua relationship `ACTED_IN`. Khi Spring Data Neo4j ánh xạ một `Person`, quan hệ này là một phần của mô hình entity và có thể được nạp theo truy vấn đọc.
+`Person.movies` describes the `Movie` nodes connected from the `Person` node via the `ACTED_IN` relationship. When Spring Data Neo4j maps a `Person`, this relationship is part of the entity model and can be loaded according to the read query.
 
-Giả sử mỗi phim còn được nối đến nhiều thể loại, và mỗi thể loại có nhiều phim:
+Suppose each movie is also connected to multiple categories, and each category has many movies:
 
 ```text
 (Person)-[:ACTED_IN]->(Movie)-[:IN_CATEGORY]->(Category)
 ```
 
-Nếu cần đọc cả người, phim và thể loại, dữ liệu cần lấy đã rộng hơn một cấp quan hệ. Nếu tiếp tục đi từ `Category` sang các phim khác rồi đến những người tham gia các phim đó, phạm vi có thể tăng rất nhanh.
+If you need to read people, movies, and categories, the data to fetch already spans more than one relationship hop. If traversal continues from `Category` to other movies and then to the people who participated in those movies, the scope can grow very rapidly.
 
-## 2. Độ sâu tải và phạm vi dữ liệu
+## 2. Load Depth and Data Scope
 
-Độ sâu (depth) mô tả số bước relationship được đi từ node gốc khi nạp một entity graph. Ví dụ với chuỗi `Person → Movie → Category`:
+Depth describes the number of relationship hops traversed from the root node when hydrating an entity graph. For the `Person → Movie → Category` chain:
 
-| Độ sâu | Phạm vi minh họa |
+| Depth | Illustrative Scope |
 |---|---|
-| `0` | Chỉ node `Person` gốc |
-| `1` | `Person` và các `Movie` nối trực tiếp |
-| `2` | Thêm các `Category` nối với `Movie` |
-| `3` | Có thể tiếp tục lấy các quan hệ tiếp theo từ `Category` |
+| `0` | Root `Person` node only |
+| `1` | `Person` and directly connected `Movie` nodes |
+| `2` | Adds `Category` nodes connected to `Movie` |
+| `3` | Can continue fetching subsequent relationships from `Category` |
 
-Độ sâu thực tế còn phụ thuộc vào các quan hệ được khai báo trong entity, API đọc, truy vấn Cypher và phiên bản Spring Data Neo4j đang dùng. Không nên giả định mọi phương thức repository đều tải toàn bộ đồ thị hoặc mọi truy vấn tùy chỉnh đều tự mở rộng quan hệ theo cùng một quy tắc.
+The actual depth also depends on the relationships declared in the entity, the read API, Cypher queries, and the Spring Data Neo4j version in use. Do not assume all repository methods load the entire graph or that all custom queries automatically expand relationships according to the same rule.
 
-Với `Neo4jTemplate`, có thể chỉ định độ sâu khi đọc entity bằng API có tham số depth, ví dụ:
+With `Neo4jTemplate`, you can specify depth when reading an entity using an API with a depth parameter, for example:
 
 ```java
 Optional<Person> person = neo4jTemplate.findById(
@@ -68,34 +68,34 @@ Optional<Person> person = neo4jTemplate.findById(
 );
 ```
 
-Ở đây, depth `1` yêu cầu tải node gốc cùng một cấp quan hệ theo mapping. Khi cần phạm vi khác, có thể chọn depth phù hợp với use case. Hãy kiểm tra API của phiên bản Spring Data Neo4j trong dự án để chọn overload tương ứng; cách cấu hình độ sâu có thể khác giữa các thế hệ thư viện.
+Here, depth `1` requests loading the root node along with one hop of mapped relationships. When a different scope is needed, choose a depth appropriate to the use case. Check the API of your project's Spring Data Neo4j version for the corresponding overload; depth configuration can vary across library generations.
 
-Không nên tăng depth chỉ để “chắc chắn có đủ dữ liệu”. Mỗi cấp quan hệ có thể làm số node và relationship cần xử lý tăng lên đáng kể.
+Do not increase depth just to "make sure there is enough data." Each relationship level can significantly increase the number of nodes and relationships to process.
 
-## 3. Vì sao tải quá nhiều dữ liệu nguy hiểm?
+## 3. Why Over-Fetching Data Is Dangerous
 
-Một node có thể có nhiều quan hệ đi ra hoặc đi vào. Nếu trung bình mỗi node có `b` quan hệ phù hợp và truy vấn đi sâu `d` cấp, số phần tử có thể tăng theo cấp số nhân gần đúng:
+A node can have many outgoing or incoming relationships. If each node has an average of `b` matching relationships and the query traverses `d` levels deep, the number of elements can grow roughly exponentially:
 
 \[
 1 + b + b^2 + \dots + b^d
 \]
 
-Ví dụ, nếu mỗi người có 20 phim, mỗi phim có 8 thể loại hoặc liên kết bổ sung, việc mở rộng thêm nhiều cấp có thể tạo ra hàng nghìn phần tử trung gian. Đồ thị thực tế còn có thể có chu trình và nhiều đường đi cùng đến một node, khiến kết quả trung gian lớn hơn dự kiến.
+For example, if each person has 20 movies and each movie has 8 categories or additional links, expanding multiple levels can produce thousands of intermediate elements. Real-world graphs can also contain cycles and multiple paths leading to the same node, making intermediate results even larger than expected.
 
-Tải quá nhiều dữ liệu có thể dẫn đến:
+Over-fetching data can lead to:
 
-- **Tăng thời gian truy vấn:** Neo4j phải duyệt nhiều relationship và tạo nhiều kết quả.
-- **Tốn bộ nhớ:** Driver, mapper và ứng dụng phải xử lý nhiều node, relationship và object Java.
-- **Tăng lưu lượng mạng:** dữ liệu không cần thiết vẫn được truyền từ Neo4j về ứng dụng.
-- **Tăng chi phí ánh xạ:** Spring Data Neo4j phải chuyển dữ liệu đồ thị thành object graph và quản lý định danh các entity.
-- **Tăng nguy cơ vòng tham chiếu trong tầng ứng dụng:** entity có thể tham chiếu qua lại, khiến serialize JSON hoặc log object đệ quy nếu không kiểm soát.
-- **Khó phân trang:** khi join nhiều quan hệ, giới hạn số dòng có thể cắt dữ liệu quan hệ hoặc làm số node gốc trong một trang không như mong đợi.
+- **Increased query latency:** Neo4j must traverse many relationships and materialize many results.
+- **High memory consumption:** The driver, mapper, and application must hold many nodes, relationships, and Java objects.
+- **Increased network traffic:** unneeded data is still transferred from Neo4j to the application.
+- **Higher mapping overhead:** Spring Data Neo4j must convert graph data into an object graph and manage entity identities.
+- **Greater risk of reference cycles in the application layer:** entities can reference one another reciprocally, causing recursive JSON serialization or object logging if uncontrolled.
+- **Difficult pagination:** when joining multiple relationships, row limits can truncate relationship data or result in fewer root nodes per page than expected.
 
-Mục tiêu của một truy vấn đọc tốt không phải là lấy được đồ thị lớn nhất có thể, mà là lấy đúng phần đồ thị cần cho một thao tác cụ thể.
+The goal of a good read query is not to fetch the largest possible graph, but to fetch the exact slice of the graph required for a specific operation.
 
-## 4. Dùng repository cho thao tác đọc thông thường
+## 4. Using Repositories for Standard Reads
 
-Repository phù hợp với thao tác đọc entity theo ID hoặc theo thuộc tính. Ví dụ:
+Repositories are well suited for reading entities by ID or by property. For example:
 
 ```java
 public interface PersonRepository extends Neo4jRepository<Person, String> {
@@ -103,15 +103,15 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-Service có thể dùng repository để lấy entity theo mapping đã khai báo. Nếu màn hình chỉ cần tên người và tên phim, cần cân nhắc liệu việc tải toàn bộ entity graph có cần thiết hay không. Với một thao tác chỉ hiển thị thông tin tóm tắt, projection có thể giảm đáng kể lượng dữ liệu đọc.
+A service can use the repository to retrieve entities according to the declared mapping. If a screen only needs a person's name and movie titles, consider whether loading the full entity graph is necessary. For an operation that only displays summary information, a projection can significantly reduce the amount of data read.
 
-Repository là lựa chọn tự nhiên khi nghiệp vụ cần làm việc với entity và các quan hệ của nó. Nhưng nếu use case yêu cầu một hình dạng dữ liệu rất cụ thể, hoặc cần giới hạn rõ các relationship được đọc, hãy cân nhắc `@Query` với Cypher tường minh.
+A repository is the natural choice when business logic needs to work with an entity and its relationships. However, if a use case requires a very specific data shape or needs to strictly limit which relationships are read, consider `@Query` with explicit Cypher.
 
-## 5. Kiểm soát graph shape bằng @Query
+## 5. Controlling Graph Shape with @Query
 
-Với truy vấn Cypher tùy chỉnh, pattern `MATCH` và `OPTIONAL MATCH` xác định phần đồ thị được tìm. Khi ánh xạ kết quả thành entity có quan hệ, truy vấn cần trả về các node và relationship cần thiết để Spring Data Neo4j dựng entity graph.
+With custom Cypher queries, `MATCH` and `OPTIONAL MATCH` patterns determine which part of the graph is retrieved. When mapping results into an entity with relationships, the query must return the nodes and relationships needed for Spring Data Neo4j to construct the entity graph.
 
-Ví dụ đọc một người cùng các phim đã tham gia:
+Example of reading a person together with the movies they acted in:
 
 ```java
 @Query("""
@@ -122,26 +122,26 @@ Ví dụ đọc một người cùng các phim đã tham gia:
 Optional<Person> findPersonWithMovies(@Param("personId") String personId);
 ```
 
-Truy vấn này:
+This query:
 
-1. Tìm node `Person` theo `personId`.
-2. Dùng `OPTIONAL MATCH` để vẫn giữ người đó nếu chưa có phim nào.
-3. Trả node gốc, các relationship `ACTED_IN` và các node `Movie` để mapper có dữ liệu dựng collection `movies`.
+1. Finds the `Person` node by `personId`.
+2. Uses `OPTIONAL MATCH` to still retain the person if they have no movies yet.
+3. Returns the root node, `ACTED_IN` relationships, and `Movie` nodes so the mapper has data to build the `movies` collection.
 
-Nếu chỉ trả về `p` mà không trả các relationship và node đích cần ánh xạ, collection quan hệ có thể không được dựng như mong muốn. Với custom query, cần bảo đảm mọi phần tử cần thiết cho mapping đều nằm trong kết quả trả về.
+If you return only `p` without returning the relationships and target nodes to be mapped, the relationship collection may not be populated as expected. With custom queries, ensure every element required for mapping is included in the returned result.
 
-Khi có nhiều nhánh quan hệ, cần kiểm soát số dòng trung gian. Có thể gom dữ liệu từng nhánh bằng `collect()` hoặc tách thành các truy vấn nhỏ để tránh phép nhân số dòng do ghép nhiều collection trong cùng một pattern.
+When there are multiple relationship branches, control intermediate row counts. You can collect each branch separately with `collect()` or split into smaller queries to avoid Cartesian row multiplication caused by joining multiple collections in a single pattern.
 
-### MATCH và OPTIONAL MATCH
+### MATCH vs. OPTIONAL MATCH
 
-`MATCH` yêu cầu pattern phải tồn tại. Nếu người chưa tham gia phim nào, truy vấn:
+`MATCH` requires the pattern to exist. If a person has not acted in any movies, the query:
 
 ```cypher
 MATCH (p:Person {personId: $personId})-[:ACTED_IN]->(m:Movie)
 RETURN p, m
 ```
 
-sẽ không trả về người đó. Dùng `OPTIONAL MATCH` nếu quan hệ là tùy chọn và vẫn muốn giữ node gốc:
+will not return that person at all. Use `OPTIONAL MATCH` when the relationship is optional and you still want to keep the root node:
 
 ```cypher
 MATCH (p:Person {personId: $personId})
@@ -149,11 +149,11 @@ OPTIONAL MATCH (p)-[r:ACTED_IN]->(m:Movie)
 RETURN p, collect(r), collect(m)
 ```
 
-`collect()` bỏ qua giá trị `null`, nên trường hợp không có relationship sẽ tạo collection rỗng cho phần kết quả được gom. Cách này giúp giữ node gốc và biểu diễn quan hệ tùy chọn.
+`collect()` ignores `null` values, so when no relationships exist, it produces an empty collection for the aggregated result. This preserves the root node and cleanly represents optional relationships.
 
-## 6. Dùng projection khi không cần entity graph đầy đủ
+## 6. Using Projections When a Full Entity Graph Is Not Needed
 
-Nếu màn hình chỉ cần dữ liệu tóm tắt, không nên tải entity graph rồi bỏ phần lớn dữ liệu. Có thể định nghĩa projection để trả về các trường cần thiết:
+If a screen only needs summary data, do not load the entire entity graph only to discard most of it. You can define a projection to return only the required fields:
 
 ```java
 public interface PersonMovieSummary {
@@ -177,27 +177,27 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-Projection trên chỉ trả tên người và danh sách tiêu đề phim. Nó không yêu cầu ứng dụng dựng toàn bộ các object `Movie` với mọi property hoặc quan hệ tiếp theo.
+This projection returns only the person's name and a list of movie titles. It does not require the application to instantiate full `Movie` objects with all their properties or further relationships.
 
-Alias trong `RETURN` cần tương ứng với tên getter của projection. Với kiểu projection phức tạp hoặc kết quả nhiều tầng, cần kiểm tra quy tắc mapping của phiên bản SDN đang dùng; nếu cần kiểm soát chuyển đổi rõ ràng, có thể dùng DTO và `Neo4jClient`.
+Aliases in `RETURN` must match the projection's getter names. For complex projection types or multi-level results, check the mapping rules of your SDN version; if you need explicit conversion control, you can use a DTO with `Neo4jClient`.
 
-Projection phù hợp cho:
+Projections are well suited for:
 
-- Màn hình danh sách và thẻ tóm tắt.
-- Báo cáo tổng hợp hoặc thống kê.
-- API chỉ công khai một tập trường giới hạn.
-- Tác vụ kiểm tra điều kiện không cần tải entity đầy đủ.
+- List views and summary cards.
+- Summary or statistical reports.
+- APIs exposing only a limited subset of fields.
+- Validation or check operations that do not need a full entity loaded.
 
-## 7. Tránh nhân số dòng khi tải nhiều collection
+## 7. Avoiding Row Multiplication When Loading Multiple Collections
 
-Giả sử một người có nhiều phim và nhiều kỹ năng:
+Suppose a person has multiple movies and multiple skills:
 
 ```text
 (Person)-[:ACTED_IN]->(Movie)
 (Person)-[:HAS_SKILL]->(Skill)
 ```
 
-Truy vấn sau ghép cả hai nhánh:
+The following query joins both branches:
 
 ```cypher
 MATCH (p:Person {personId: $personId})-[:ACTED_IN]->(m:Movie)
@@ -205,9 +205,9 @@ MATCH (p)-[:HAS_SKILL]->(s:Skill)
 RETURN p, m, s
 ```
 
-Nếu người đó có 10 phim và 6 kỹ năng, kết quả trung gian có thể có 60 dòng do mỗi phim kết hợp với mỗi kỹ năng. Nếu tiếp tục gom dữ liệu không đúng cách, danh sách phim và kỹ năng có thể bị lặp.
+If that person has 10 movies and 6 skills, the intermediate result can have 60 rows because every movie pairs with every skill. If data is then aggregated carelessly, the movie and skill lists can contain duplicates.
 
-Có thể gom riêng hai nhánh bằng các subquery:
+You can aggregate the two branches separately using subqueries:
 
 ```cypher
 MATCH (p:Person {personId: $personId})
@@ -224,13 +224,13 @@ CALL {
 RETURN p.name AS personName, movieTitles, skillNames
 ```
 
-Mỗi subquery tổng hợp một nhánh riêng, giảm việc nhân chéo giữa các collection. Cú pháp subquery phụ thuộc phiên bản Neo4j; hãy kiểm tra khả năng hỗ trợ của server đang triển khai. Với trường hợp đơn giản, có thể dùng nhiều truy vấn riêng hoặc `Neo4jClient` để ghép DTO trong service.
+Each subquery aggregates a separate branch, avoiding cross-multiplication between collections. Subquery syntax depends on the Neo4j version; verify support on the deployed server. For simpler cases, you can issue separate queries or use `Neo4jClient` to assemble the DTO in the service.
 
-## 8. Phân trang node gốc trước khi mở rộng quan hệ
+## 8. Paginating Root Nodes Before Expanding Relationships
 
-Phân trang trực tiếp trên kết quả đã join nhiều relationship có thể làm trang chứa ít node gốc hơn dự kiến hoặc cắt mất một phần quan hệ của node cuối cùng. Ví dụ, `LIMIT 20` sau khi nối `Person` với `Movie` giới hạn 20 dòng kết quả, không nhất thiết là 20 người.
+Paginating directly over results that join multiple relationships can yield fewer root nodes per page than expected or cut off part of the last node's relationships. For example, `LIMIT 20` after joining `Person` with `Movie` limits the result to 20 rows, not necessarily 20 people.
 
-Một chiến lược dễ kiểm soát là phân trang danh sách ID node gốc trước:
+A controllable strategy is to paginate the list of root node IDs first:
 
 ```cypher
 MATCH (p:Person)
@@ -241,7 +241,7 @@ SKIP $skip
 LIMIT $pageSize
 ```
 
-Sau đó tải quan hệ cho đúng tập ID vừa lấy:
+Then load relationships for that exact set of IDs:
 
 ```cypher
 MATCH (p:Person)
@@ -251,13 +251,13 @@ RETURN p, collect(r), collect(m)
 ORDER BY p.name
 ```
 
-Trong ứng dụng, có thể thực hiện bước đầu bằng repository trả về danh sách `personId`, rồi bước thứ hai bằng repository hoặc `Neo4jClient` trả về graph/projection tương ứng. Nếu cần giữ đúng thứ tự của trang đầu, hãy mang thứ tự ID theo danh sách hoặc sắp xếp lại kết quả trong ứng dụng theo thứ tự ban đầu.
+In the application, you can execute the first step with a repository returning a list of `personId` values, and the second step with a repository or `Neo4jClient` returning the corresponding graph/projection. If you need to preserve the exact ordering from the first page, carry the ID ordering forward or sort results in the application according to the original ID order.
 
-Với dữ liệu thay đổi liên tục giữa hai truy vấn, cần cân nhắc transaction và tính nhất quán của trang. Nếu hai truy vấn không chạy trong cùng snapshot phù hợp, một node có thể bị cập nhật hoặc xóa giữa lúc lấy ID và lúc tải graph.
+When data changes continuously between the two queries, consider transaction boundaries and page consistency. If both queries do not execute within an appropriate snapshot, a node could be updated or deleted between fetching IDs and loading the graph.
 
-## 9. Giới hạn độ rộng và độ sâu của Cypher
+## 9. Limiting Cypher Breadth and Depth
 
-Không nên truy vấn toàn bộ đồ thị khi chỉ cần một vùng nhỏ. Tránh pattern không giới hạn như:
+Do not query the whole graph when you only need a small neighborhood. Avoid unbounded patterns like:
 
 ```cypher
 MATCH path = (p:Person)-[*]-(n)
@@ -265,7 +265,7 @@ WHERE p.personId = $personId
 RETURN path
 ```
 
-`[*]` không giới hạn độ dài có thể mở rộng qua rất nhiều đường đi. Nếu nghiệp vụ chỉ cần tối đa ba bước, hãy giới hạn độ dài:
+Unbounded `[*]` can expand across huge numbers of paths. If the business logic only needs up to three hops, bound the length:
 
 ```cypher
 MATCH path = (p:Person)-[*1..3]-(n)
@@ -274,20 +274,20 @@ RETURN path
 LIMIT 100
 ```
 
-Giới hạn độ dài vẫn có thể tạo nhiều đường đi, vì vậy cần thêm label, relationship type, hướng và điều kiện lọc phù hợp. `LIMIT` giới hạn số dòng trả về, nhưng không bảo đảm Neo4j chỉ phải duyệt đúng số lượng node đó trong mọi kế hoạch thực thi.
+Even bounded lengths can generate many paths, so add appropriate labels, relationship types, directions, and filter conditions. `LIMIT` caps the number of returned rows, but it does not guarantee Neo4j only traverses that many nodes in every execution plan.
 
-Nên:
+Best practices:
 
-- Chỉ truy vấn label và relationship type cần thiết.
-- Chỉ mở rộng theo hướng có ý nghĩa nghiệp vụ khi có thể.
-- Giới hạn độ dài path thay vì duyệt không giới hạn.
-- Dùng điều kiện trên property có index phù hợp để xác định node gốc.
-- Tránh trả về `path` hoặc node đầy đủ nếu chỉ cần vài property.
-- Dùng `EXPLAIN` và `PROFILE` với dữ liệu gần thực tế để đánh giá số hàng, operator và chi phí thực thi.
+- Query only the necessary labels and relationship types.
+- Expand only in business-meaningful directions whenever possible.
+- Bound path lengths instead of traversing unbounded patterns.
+- Filter root nodes using conditions on appropriately indexed properties.
+- Avoid returning `path` or full nodes if only a few properties are needed.
+- Use `EXPLAIN` and `PROFILE` against realistic data to inspect row counts, operators, and execution costs.
 
-## 10. Kiểm tra số liệu và chất lượng graph read
+## 10. Checking Metrics and Graph Read Quality
 
-Khi một API đọc chậm, hãy xác định phần nào gây tốn kém: tìm node gốc, mở rộng relationship, tạo kết quả trung gian, truyền dữ liệu hay ánh xạ object. Có thể bắt đầu bằng cách đo truy vấn ở Neo4j:
+When a read API is slow, identify which stage is expensive: finding the root node, expanding relationships, producing intermediate rows, transferring data, or mapping objects. Start by profiling the query in Neo4j:
 
 ```cypher
 PROFILE
@@ -296,31 +296,31 @@ OPTIONAL MATCH (p)-[:ACTED_IN]->(m:Movie)
 RETURN p, collect(m)
 ```
 
-Đánh giá:
+Evaluate:
 
-- Số node và relationship được duyệt.
-- Số dòng trung gian trước bước tổng hợp.
-- Index có được sử dụng để tìm node gốc hay không.
-- Có phép mở rộng nào không cần thiết không.
-- Kích thước kết quả trả về so với dữ liệu màn hình thực sự sử dụng.
+- The number of nodes and relationships traversed.
+- The number of intermediate rows before aggregation.
+- Whether an index is used to look up the root node.
+- Whether any unnecessary expansions occur.
+- The size of the returned payload compared to what the screen actually uses.
 
-Ở tầng Java, theo dõi thời gian truy vấn, số phần tử trong collection, kích thước response và thời gian serialize. Một truy vấn Neo4j nhanh vẫn có thể tạo response lớn và chậm ở bước chuyển object thành JSON.
+In the Java layer, monitor query latency, collection element counts, response payload size, and serialization time. A fast Neo4j query can still produce a large response and bottleneck while converting objects to JSON.
 
-Không nên dùng một depth cố định cho mọi use case chỉ vì thuận tiện. Màn hình chi tiết có thể cần một số quan hệ; màn hình danh sách có thể chỉ cần projection; tác vụ phân tích có thể cần aggregation thay vì tải entity graph.
+Do not use one fixed depth for every use case merely out of convenience. A detail screen may need several relationships; a list screen may only need a projection; an analytics job may need aggregation rather than loading an entity graph.
 
-## 11. Lựa chọn API theo mục tiêu đọc
+## 11. Choosing an API Based on Read Goal
 
-| Mục tiêu | Cách tiếp cận | Lý do |
+| Goal | Approach | Reason |
 |---|---|---|
-| Đọc entity và quan hệ cần cho nghiệp vụ | Repository hoặc `Neo4jTemplate` | Dùng mapping entity đã khai báo và chọn depth phù hợp. |
-| Kiểm soát rõ các node/relationship được lấy | `@Query` với Cypher | Pattern truy vấn xác định graph shape. |
-| Trả dữ liệu tóm tắt | Interface projection hoặc DTO | Chỉ lấy các trường cần thiết. |
-| Tính toán hoặc tổng hợp dữ liệu | Cypher aggregation, `Neo4jClient` | Đẩy phép lọc/tổng hợp xuống database và tránh tải object không cần. |
-| Đọc graph lớn theo trang | Phân trang ID gốc rồi tải phần quan hệ cần thiết | Tránh giới hạn dòng join làm cắt node gốc. |
-| Duyệt mạng lưới nhiều bước | Cypher có giới hạn độ dài và điều kiện rõ | Kiểm soát phạm vi traversal. |
+| Read an entity and relationships needed for business logic | Repository or `Neo4jTemplate` | Uses declared entity mapping and chooses an appropriate depth. |
+| Precisely control which nodes/relationships are fetched | `@Query` with Cypher | The query pattern defines the graph shape. |
+| Return summary data | Interface projection or DTO | Fetches only the required fields. |
+| Compute or aggregate data | Cypher aggregation, `Neo4jClient` | Pushes filtering/aggregation to the database and avoids loading unneeded objects. |
+| Read large graphs paginated | Paginate root IDs, then load needed relationships | Prevents join row limits from truncating root nodes. |
+| Traverse multi-hop networks | Cypher with bounded length and explicit filters | Controls traversal scope. |
 
-## 12. Ghi nhớ
+## 12. Summary
 
-Spring Data Neo4j ánh xạ node và các relationship được khai báo trong entity thành object graph. Khi đọc, hãy xác định độ sâu và phạm vi quan hệ cần thiết; `Neo4jTemplate` cung cấp API cho phép chỉ định depth trong những thao tác đọc phù hợp. Với truy vấn tùy chỉnh, Cypher quyết định graph shape và cần trả về node cùng relationship mà mapper cần để dựng entity.
+Spring Data Neo4j maps nodes and relationships declared on entities into an object graph. When reading, determine the necessary depth and relationship scope; `Neo4jTemplate` provides APIs to specify depth in supported read operations. For custom queries, Cypher dictates the graph shape and must return the nodes and relationships the mapper needs to construct entities.
 
-Tải sâu hoặc rộng không cần thiết có thể làm tăng số node, relationship, dòng trung gian, bộ nhớ, lưu lượng mạng và thời gian ánh xạ. Hãy dùng projection cho màn hình tóm tắt, gom riêng các nhánh collection, phân trang node gốc trước khi mở rộng quan hệ và giới hạn path. Đo bằng `EXPLAIN`/`PROFILE` cùng số liệu ở tầng ứng dụng để chọn phạm vi đọc phù hợp cho từng use case.
+Unnecessarily deep or wide loading increases node counts, relationship counts, intermediate rows, memory usage, network traffic, and mapping time. Use projections for summary views, aggregate collection branches independently, paginate root nodes before expanding relationships, and bound paths. Measure with `EXPLAIN`/`PROFILE` alongside application-level metrics to pick the right read scope for each use case.

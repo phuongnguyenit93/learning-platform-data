@@ -1,14 +1,14 @@
-# Tránh truy vấn lặp khi ánh xạ người dùng và nhóm
+# Avoiding Repeated Queries When Mapping Users and Groups
 
-Trong một ứng dụng **Spring Data LDAP**, việc ánh xạ LDAP entry sang đối tượng Java bằng ODM giúp xử lý người dùng và nhóm thuận tiện hơn. Tuy nhiên, nếu mỗi lần tải một người dùng lại chạy thêm một truy vấn LDAP để tìm các nhóm mà người đó thuộc về, một yêu cầu trả về 100 người dùng có thể phát sinh **101 LDAP search** hoặc nhiều hơn. Hiện tượng này tương tự vấn đề **N+1 query**, nhưng ở đây chi phí nằm ở mạng, LDAP server, connection pool, TLS, schema và cách tìm kiếm trong cây thư mục, không phải SQL JOIN.
+In a **Spring Data LDAP** application, mapping LDAP entries to Java objects via ODM makes handling users and groups convenient. However, if loading each user triggers an additional LDAP query to find that user's groups, a request returning 100 users can generate **101 LDAP searches** or more. This phenomenon resembles the **N+1 query** problem, except here the cost lies in the network, LDAP server, connection pool, TLS, schema, and directory tree searches rather than SQL JOINs.
 
-Bài thuộc chương **Hiệu năng**, với đề tài **“Tránh truy vấn lặp khi ánh xạ người dùng và nhóm”**, hướng dẫn nhận diện truy vấn phát sinh khi ánh xạ user–group, đo số thao tác LDAP thực tế, thiết kế **tải theo hai pha**, **gom điều kiện theo lô**, **giảm lượng thuộc tính**, kiểm soát **nested group**, cache và tính nhất quán. Các giải pháp được đặt trong phạm vi **SPRING_DATA_LDAP**: dùng DN, `objectClass`, schema, `LdapRepository`/`LdapTemplate`, LDAP filter an toàn, tài khoản bind tối thiểu và kiểm thử với directory.
+This lesson belongs to the **Performance** chapter, on the topic **"Avoiding Repeated Queries When Mapping Users and Groups"**. It covers how to identify extra queries generated during user–group mapping, measure actual LDAP operations, and design **two-phase loading**, **batched filter conditions**, **attribute projection**, **nested group** controls, caching, and consistency guarantees. Solutions stay within the scope of **Spring Data LDAP**: using DNs, `objectClass`, schema, `LdapRepository`/`LdapTemplate`, safe LDAP filters, least-privilege bind accounts, and testing against a directory.
 
-**Nguyên tắc:** đừng tối ưu bằng cách đơn thuần tăng kích thước connection pool. Trước hết cần biết vì sao một tác vụ nghiệp vụ sinh ra nhiều LDAP operations, và liệu có thể giảm số lần tìm kiếm mà vẫn giữ đúng kết quả, base DN, ACL và tính nhất quán hay không.
+**Principle:** do not try to optimize merely by increasing connection pool size. First understand why a business action generates multiple LDAP operations, and whether you can reduce search count while preserving exact results, base DNs, ACLs, and consistency.
 
-## 1. Mô hình ví dụ: người dùng và nhóm là những entry khác nhau
+## 1. Example Model: Users and Groups Are Separate Entries
 
-Giả sử LDAP server phục vụ naming context `dc=example,dc=org`:
+Suppose the LDAP server serves the naming context `dc=example,dc=org`:
 
 ```text
 dc=example,dc=org
@@ -24,7 +24,7 @@ dc=example,dc=org
     └── cn=svc-reader
 ```
 
-Một người dùng:
+A user entry:
 
 ```ldif
 dn: uid=u1001,ou=people,dc=example,dc=org
@@ -38,7 +38,7 @@ sn: Nguyen
 mail: an@example.org
 ```
 
-Một nhóm theo schema `groupOfNames`:
+A group following the `groupOfNames` schema:
 
 ```ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -49,20 +49,20 @@ member: uid=u1001,ou=people,dc=example,dc=org
 member: uid=u1002,ou=people,dc=example,dc=org
 ```
 
-Những đặc điểm quan trọng:
+Key characteristics:
 
-- User có DN đầy đủ như `uid=u1001,ou=people,dc=example,dc=org`; **UID riêng lẻ không phải DN**.
-- Nhóm cũng có DN của riêng mình. `cn=developers` có thể không duy nhất nếu tồn tại ở các OU khác nhau.
-- Thuộc tính `member` có thể **đa trị** và chứa các **DN của thành viên**, không phải một foreign key trong SQL.
-- `objectClass=groupOfNames` là mô hình ví dụ; các server và object class khác có thể dùng `uniqueMember` hoặc thuộc tính, quy tắc khác.
-- Một nhóm có thể có người dùng hoặc nhóm khác làm thành viên. **Nhóm lồng nhau** là một bài toán riêng.
-- LDAP server thực thi schema và ACL; nếu tài khoản chỉ có quyền đọc user nhưng không đọc được `member`, không thể giả định một trường ánh xạ Java sẽ tự tìm được membership.
+- Users have full DNs such as `uid=u1001,ou=people,dc=example,dc=org`; **a standalone UID is not a DN**.
+- Groups also have their own DNs. `cn=developers` may not be unique if it appears in different OUs.
+- The `member` attribute can be **multi-valued** and holds **member DNs**, not an SQL foreign key.
+- `objectClass=groupOfNames` is an example model; other servers and object classes may use `uniqueMember` or different attributes and rules.
+- A group can contain users or other groups as members. **Nested groups** are a separate problem.
+- The LDAP server enforces schema and ACLs; if an account can read users but cannot read `member`, you cannot assume a Java-mapped field will automatically resolve membership.
 
-Bài này dùng dữ liệu thử nghiệm, không giả định mọi directory đều có schema hoặc naming convention như trên. Đặc biệt trong **Active Directory**, user thường có RDN `CN=...` và group dùng `objectClass=group`; phải chọn filter và attribute phù hợp với AD thật.
+This lesson uses test data and does not assume every directory shares the exact schema or naming convention above. In **Active Directory** in particular, users often have RDN `CN=...` and groups use `objectClass=group`; choose filters and attributes matching your actual AD setup.
 
-## 2. Bài toán N+1 LDAP search xuất hiện như thế nào?
+## 2. How Does the N+1 LDAP Search Problem Arise?
 
-Một REST endpoint cần trả danh sách người dùng kèm các nhóm:
+A REST endpoint needs to return a list of users along with their groups:
 
 ```json
 [
@@ -79,74 +79,74 @@ Một REST endpoint cần trả danh sách người dùng kèm các nhóm:
 ]
 ```
 
-Một cách viết dễ hiểu nhưng tốn kém:
+An intuitive but expensive implementation:
 
 ```text
-1 LDAP search để lấy 100 người dùng
+1 LDAP search to fetch 100 users
       │
-      ├── user 1  → LDAP search tìm group có member=user1 DN
-      ├── user 2  → LDAP search tìm group có member=user2 DN
-      ├── user 3  → LDAP search tìm group có member=user3 DN
+      ├── user 1   → LDAP search for groups with member=user1 DN
+      ├── user 2   → LDAP search for groups with member=user2 DN
+      ├── user 3   → LDAP search for groups with member=user3 DN
       ├── ...
-      └── user 100 → LDAP search tìm group có member=user100 DN
+      └── user 100 → LDAP search for groups with member=user100 DN
 
-Tổng: 1 + 100 = 101 LDAP search (chưa tính paging/retry)
+Total: 1 + 100 = 101 LDAP searches (excluding paging/retries)
 ```
 
-Với mỗi người, ứng dụng có thể thực hiện:
+For each person, the application may execute:
 
 ```ldap
 (&(objectClass=groupOfNames)(member=uid=u1001,ou=people,dc=example,dc=org))
 ```
 
-rồi đổi DN người dùng và chạy lại. **Bottleneck không phải ODM tự động “join”**, mà là code ứng dụng **chủ động phát sinh một search cho mỗi object**.
+and repeat with the next user's DN. **The bottleneck is not ODM automatically "joining"**, but application code **actively issuing one search per object**.
 
-### Chi phí không chỉ là số lệnh
+### The Cost Is More Than Just Command Count
 
-Mỗi LDAP operation có thể kéo theo:
+Each LDAP operation can entail:
 
-- Network round trip tới LDAP server hoặc domain controller.
-- Tìm kiếm theo attribute và áp dụng ACL, matching rule, index.
-- Phân bổ hoặc mượn `DirContext` từ pool; có thể phải tạo kết nối/bind/TLS handshake.
-- Serialization dữ liệu LDAP và chuyển thành Java object/DTO.
-- Referral, paging, retry hoặc failover tạo thêm nhiều operation.
-- Tranh chấp connection pool khi nhiều HTTP request cùng chạy.
+- A network round trip to the LDAP server or domain controller.
+- Attribute evaluation plus ACL, matching rule, and index checks.
+- Allocating or borrowing a `DirContext` from the pool; potentially opening a connection, binding, and TLS handshaking.
+- Serializing LDAP data and converting it to Java objects/DTOs.
+- Referrals, paging, retries, or failovers generating even more operations.
+- Connection pool contention when many HTTP requests run concurrently.
 
-Do đó **101 search nhanh** trong môi trường local có thể trở thành độ trễ lớn trong production qua mạng hoặc khi directory chịu tải đồng thời.
+Thus **101 fast searches** locally can turn into severe latency in production over a network or under concurrent directory load.
 
-## 3. Đo N+1 trước khi sửa code
+## 3. Measure N+1 Before Changing Code
 
-Trước khi chọn chiến lược, ghi lại **số LDAP search thực tế cho một lời gọi nghiệp vụ**, độ trễ và kích thước payload. Không chỉ đo số method Java được gọi.
+Before picking a strategy, record the **actual LDAP searches per business call**, latency, and payload size. Do not measure only Java method invocation counts.
 
-| Metric | Ý nghĩa | Ví dụ dấu hiệu |
+| Metric | Meaning | Example Symptom |
 |---|---|---|
-| LDAP search operations / API request | Số search thực sự gửi đến server | Tăng gần tuyến tính theo số user |
-| LDAP lookup operations | Số lần đọc trực tiếp một DN | Một lookup cho mỗi member |
-| p50/p95/p99 latency | Độ trễ của endpoint và LDAP operations | p95 tăng mạnh khi page size tăng |
-| Connection borrow wait | Thời gian chờ mượn context | Pool cạn khi nhiều user được tải |
-| Payload bytes / attributes | Lượng dữ liệu directory trả về | Group lớn kéo về quá nhiều `member` |
-| Search base, scope, filter shape | Phạm vi và độ chọn lọc | Filter rộng hoặc không có index |
-| Paging/referral/retry count | Các operation bổ sung | Một search logic có nhiều request |
-| Error rate, size/time limit | Kết quả có đầy đủ không | Server cắt kết quả hoặc từ chối |
+| LDAP search operations / API request | Searches actually sent to the server | Scales roughly linearly with user count |
+| LDAP lookup operations | Direct reads of a single DN | One lookup per member |
+| p50/p95/p99 latency | Latency of the endpoint and LDAP operations | p95 spikes sharply as page size grows |
+| Connection borrow wait | Time spent waiting to borrow a context | Pool exhausts when loading many users |
+| Payload bytes / attributes | Volume of data returned by the directory | Large groups pull excessive `member` values |
+| Search base, scope, filter shape | Search domain and selectivity | Overly broad or unindexed filters |
+| Paging/referral/retry count | Additional protocol operations | One logical search triggers multiple requests |
+| Error rate, size/time limits | Whether results are complete | Server truncates or rejects results |
 
-### Bằng chứng thực tế
+### Concrete Evidence
 
-Trong môi trường test được phép, có thể đếm thao tác từ **LDAP server access log** (nếu được bật) hoặc instrumentation tại tầng LDAP client. Log nên ghi **loại operation**, correlation ID, số trang, thời gian và bộ nhận diện filter dạng đã khử dữ liệu cá nhân; không log toàn bộ DN/email hoặc thông tin bind.
+In an authorized test environment, you can count operations from **LDAP server access logs** (if enabled) or LDAP client-layer instrumentation. Logs should capture **operation type**, correlation ID, page count, duration, and sanitized filter identifiers; never log raw DNs/emails or bind credentials.
 
-Một biểu đồ kỳ vọng trong bài test:
+An expected comparison table in a test:
 
-| Số user trả về | Cách mỗi user một search | Cách gom theo lô 20 user |
+| Users Returned | One Search per User | Batched 20 Users per Search |
 |---:|---:|---:|
-| 1 | 2 LDAP search | 2 LDAP search |
-| 20 | 21 LDAP search | Khoảng 2 LDAP search |
-| 100 | 101 LDAP search | Khoảng 6 LDAP search |
-| 200 | 201 LDAP search | Khoảng 11 LDAP search |
+| 1 | 2 LDAP searches | 2 LDAP searches |
+| 20 | 21 LDAP searches | About 2 LDAP searches |
+| 100 | 101 LDAP searches | About 6 LDAP searches |
+| 200 | 201 LDAP searches | About 11 LDAP searches |
 
-Các số của cột gom lô là **mô hình minh họa**: 1 search lấy user + một search group cho mỗi lô, **chưa tính paging, referral, retry, lookup bù**. Kết quả thực cần đo trên hạ tầng đang dùng.
+The batched column shows an **illustrative model**: 1 user search + 1 group search per batch, **excluding paging, referrals, retries, and fallback lookups**. Actual numbers must be measured on your target infrastructure.
 
-## 4. ODM không tự có lazy loading quan hệ kiểu JPA
+## 4. ODM Does Not Have Automatic JPA-Style Lazy Relationship Loading
 
-Spring LDAP ODM có annotation như `@Entry`, `@Id`, `@Attribute` để ánh xạ entry sang Java object. Một entity user:
+Spring LDAP ODM provides annotations like `@Entry`, `@Id`, and `@Attribute` to map entries to Java objects. A user entity:
 
 ```java
 import javax.naming.Name;
@@ -185,7 +185,7 @@ public class DirectoryPerson {
 }
 ```
 
-Ví dụ một group entity có thể giữ tập DN thành viên:
+Example group entity holding a set of member DNs:
 
 ```java
 import java.util.Set;
@@ -222,45 +222,45 @@ public class DirectoryGroup {
 }
 ```
 
-Ví dụ giả định ODM trong phiên bản đang dùng hỗ trợ cách ánh xạ collection này và directory cho phép đọc `member`. **Luôn kiểm thử converter/kiểu phần tử, thuộc tính tùy chọn và đa trị trên server đích.**
+This example assumes ODM in your framework version supports this collection mapping and the directory permits reading `member`. **Always test converters/element types, optional attributes, and multi-valued attributes against the target server.**
 
-Điều cần nhớ:
+Key points to remember:
 
-- `DirectoryGroup.memberDns` không phải một `@OneToMany` tự động tải `DirectoryPerson`.
-- ODM biết ánh xạ `member` thành **giá trị thuộc tính**, không tự làm SQL JOIN.
-- Nếu getter `getGroups()` tự gọi repository để search, ứng dụng **đã tự tạo N+1**.
-- Nếu serialization JSON gọi một getter có side effect LDAP, số search có thể khó nhìn thấy hơn.
+- `DirectoryGroup.memberDns` is not a `@OneToMany` that automatically loads `DirectoryPerson`.
+- ODM maps `member` into **attribute values**; it does not perform SQL JOINs.
+- If a `getGroups()` getter calls a repository to search, the application **has created its own N+1**.
+- If JSON serialization invokes a getter with an LDAP side effect, extra searches become even harder to spot.
 
-**Khuyến nghị:** phân biệt rõ **entity đọc từ LDAP** với **DTO trả về API**. Thực hiện enrichment membership có kiểm soát tại service, không tự tải nhóm bên trong getter của entity.
+**Recommendation:** cleanly separate **entities read from LDAP** from **API response DTOs**. Perform controlled membership enrichment in the service layer, never inside an entity getter.
 
-## 5. Hai hướng tìm membership và sự khác nhau
+## 5. Two Directions to Resolve Membership and Their Differences
 
-Với user DN đã biết, có ít nhất hai chiến lược chính:
+Given a known user DN, there are at least two main strategies:
 
-| Hướng truy vấn | Cách tìm | Lợi ích | Giới hạn |
+| Query Direction | How It Searches | Benefits | Limitations |
 |---|---|---|---|
-| Từ user sang group | Tìm group có `member=userDN` | Phù hợp schema group có `member` và index | Có thể thành N search cho N user |
-| Từ group sang user | Đọc `member` của nhóm rồi map DN tới users | Một group trả nhiều DN | Group quá lớn gây payload lớn |
-| Thuộc tính backlink như `memberOf` | Đọc group DN trực tiếp từ user khi server cung cấp | Có thể giảm truy vấn phụ | Không chuẩn phổ quát; có thể thiếu nhóm đặc biệt/lồng nhau |
-| Membership index/cache nội bộ | Lưu map user stable ID ↔ group DN từ lần đồng bộ | Đọc nhanh, tránh LDAP search mỗi request | Cần cơ chế refresh/reconcile/ACL và xử lý dữ liệu cũ |
+| User to group | Search groups with `member=userDN` | Fits group schemas with `member` and indexes | Can become N searches for N users |
+| Group to user | Read group's `member` and map DNs to users | One group returns many DNs | Huge groups cause huge payloads |
+| Backlink attribute like `memberOf` | Read group DNs directly from the user if provided by server | Can eliminate extra queries | Non-universal; may miss special/nested groups |
+| Internal membership index/cache | Store user stable ID ↔ group DN map from sync | Fast reads, avoids per-request LDAP search | Needs refresh/reconcile/ACL and stale-data handling |
 
-Không có phương án tối ưu cho mọi directory. Quyết định phụ thuộc **phạm vi**, **số người**, **số nhóm**, **kích thước membership**, **matching rule/index**, **quyền** và yêu cầu **freshness**.
+No single approach fits every directory. The decision depends on **scope**, **user count**, **group count**, **membership size**, **matching rules/indexes**, **permissions**, and **freshness** requirements.
 
-### Cần hiểu điều gì về `memberOf`?
+### What Must You Understand About `memberOf`?
 
-Một số directory, đặc biệt AD, cung cấp backlink `memberOf`. Tuy nhiên:
+Some directories, notably AD, expose a `memberOf` backlink attribute. However:
 
-- Không phải schema LDAP nào cũng có thuộc tính này.
-- Nó có thể là **thuộc tính được tính ra bởi server**, không được ghi trực tiếp.
-- Kết quả có thể chỉ thể hiện **membership trực tiếp**, không tự mở rộng mọi nhóm lồng nhau.
-- Trong AD, các cơ chế group/primary group có quy tắc riêng; không đồng nhất `memberOf` với toàn bộ quyền thực tế.
-- Nếu thuộc tính bị ACL che hoặc endpoint Global Catalog có subset thuộc tính, kết quả có thể thiếu.
+- Not every LDAP schema has this attribute.
+- It may be a **server-computed attribute** rather than directly stored.
+- Values may reflect **direct membership only**, without expanding nested groups.
+- In AD, primary groups and group types follow special rules; do not equate `memberOf` with full effective permissions.
+- If the attribute is hidden by ACLs or a Global Catalog endpoint holds a partial attribute set, values can be missing.
 
-Vì vậy, **chỉ tối ưu bằng một lần đọc `memberOf` nếu directory đích có contract được kiểm thử** và nghiệp vụ chấp nhận giới hạn đó.
+Therefore, **optimize using a single `memberOf` read only when the target directory's contract is verified** and business logic accepts those limits.
 
-## 6. Anti-pattern: lặp search cho từng người dùng
+## 6. Anti-Pattern: Looping Searches per User
 
-Một service có thể trông như sau (mã minh họa anti-pattern, không nên sao chép vào production):
+A service might look like this (anti-pattern illustration; do not copy into production):
 
 ```java
 import java.util.ArrayList;
@@ -292,7 +292,7 @@ public final class NaiveGroupLookup {
 
         List<List<String>> result = new ArrayList<>();
         for (String fullUserDn : fullUserDns) {
-            // Mỗi lần lặp lại phát sinh một LDAP search.
+            // Each iteration triggers another LDAP search.
             result.add(groupsForOneUser(fullUserDn));
         }
         return result;
@@ -300,22 +300,22 @@ public final class NaiveGroupLookup {
 }
 ```
 
-Code sử dụng `LdapQueryBuilder` nên **không nhất thiết có LDAP injection**, nhưng vẫn có thể rất chậm vì **N search**. Tránh nhầm **“filter an toàn”** với **“truy vấn hiệu quả”**.
+Because the code uses `LdapQueryBuilder`, it **does not necessarily suffer from LDAP injection**, yet it can still be very slow due to **N searches**. Avoid confusing **"safe filter"** with **"efficient query"**.
 
-Nếu mỗi user còn được đọc từng group bằng `lookup(groupDn)` để lấy tên hoặc thuộc tính, có thể xuất hiện thêm một lớp N+1 khác. Trước khi tối ưu, hãy vẽ chuỗi operations thực sự trong request, không chỉ tìm một vòng `for`.
+If each user also reads every group via `lookup(groupDn)` to fetch names or attributes, another N+1 layer appears. Before optimizing, trace the actual sequence of operations in a request rather than looking only for a single `for` loop.
 
-## 7. Chiến lược hai pha: đọc users rồi gom membership theo lô
+## 7. Two-Phase Strategy: Load Users Then Batch Membership Queries
 
-Thay vì tìm từng user một, có thể:
+Instead of querying user by user, you can:
 
-1. Search users ở `ou=people` với filter đủ hẹp và chỉ lấy thuộc tính cần dùng.
-2. Lấy **DN đầy đủ đã được xác minh** của những users trong trang kết quả.
-3. Chia danh sách thành các lô nhỏ, ví dụ **20 user/lô**.
-4. Với mỗi lô, tìm groups có `member` bằng **một trong những DN** của user trong lô.
-5. Từ group trả về, đọc các `member` DN và **ánh xạ ngược** tới tập user đã yêu cầu.
-6. Gắn nhóm vào DTO ở service và kiểm tra tính đầy đủ của các search.
+1. Search users in `ou=people` with a tight filter, returning only needed attributes.
+2. Collect the **verified full DNs** of users in that result page.
+3. Split the list into small batches, e.g., **20 users/batch**.
+4. For each batch, search groups whose `member` equals **any of the user DNs** in the batch.
+5. From returned groups, read `member` DNs and **reverse-map** them back to the requested users.
+6. Attach groups to DTOs in the service and verify search completeness.
 
-LDAP filter cho ba user có thể là:
+An LDAP filter for three users looks like:
 
 ```ldap
 (&(objectClass=groupOfNames)
@@ -324,33 +324,33 @@ LDAP filter cho ba user có thể là:
     (member=uid=u1003,ou=people,dc=example,dc=org)))
 ```
 
-Khi gửi lên LDAP, filter ở dạng một dòng (không có whitespace trang trí):
+When sent over LDAP, the filter is on a single line (no decorative whitespace):
 
 ```ldap
 (&(objectClass=groupOfNames)(|(member=uid=u1001,ou=people,dc=example,dc=org)(member=uid=u1002,ou=people,dc=example,dc=org)(member=uid=u1003,ou=people,dc=example,dc=org)))
 ```
 
-Đây vẫn là **một LDAP search** với OR nhiều equality trên `member`, nhưng **không phải một phép JOIN chuẩn SQL**. Server có thể tận dụng index membership nếu cấu hình phù hợp; hiệu năng phải đo.
+This is still **one LDAP search** with an OR of multiple equalities on `member`, **not an SQL JOIN**. The server can leverage a membership index if configured appropriately; performance must be measured.
 
-### Cẩn thận: OR filter không miễn phí
+### Caution: OR Filters Are Not Free
 
-- Filter quá dài có thể vượt giới hạn request hoặc làm server xử lý đắt hơn.
-- Directory phải đánh giá từng nhánh equality; hiệu quả phụ thuộc index `member`.
-- Một group có rất nhiều member sẽ trả **payload lớn** nếu request cả thuộc tính `member`.
-- Số group khớp có thể vượt size limit; cần paging và kiểm tra completeness.
-- Nếu membership có DN đa dạng nhiều suffix, cần xác minh mỗi DN trong scope được phép.
+- Overly long filters can exceed request limits or cost more on the server.
+- The directory must evaluate each equality branch; efficiency depends on the `member` index.
+- A group with huge membership returns a **large payload** if you request the `member` attribute.
+- Matching groups may exceed size limits; paging and completeness checks are needed.
+- If memberships span DNs across multiple suffixes, verify each DN is within permitted scope.
 
-**Kích thước lô 20 chỉ là ví dụ**, không phải ngưỡng chuẩn của LDAP. Hãy benchmark với các cỡ lô khác nhau, dựa trên filter length, số entry, tải server và latency.
+**A batch size of 20 is only an example**, not an LDAP standard threshold. Benchmark different batch sizes based on filter length, entry counts, server load, and latency.
 
-## 8. Ví dụ Java: gom nhiều user DN thành một truy vấn group
+## 8. Java Example: Batching Multiple User DNs into One Group Query
 
-Ví dụ sau minh họa một **batch resolver** cho schema `groupOfNames`, với các điều kiện:
+The following example demonstrates a **batch resolver** for the `groupOfNames` schema, assuming:
 
-- Spring LDAP `LdapContextSource` có base `dc=example,dc=org`.
-- `fullUserDn` **đã được lấy và kiểm chứng từ directory/trusted identity mapping**, không phải DN tùy ý do HTTP client gửi.
-- Nhóm nằm dưới `ou=groups`; thuộc tính `member` chứa DN đầy đủ.
-- Mỗi nhóm được phép trả toàn bộ `member` và kích thước nhóm nằm trong giới hạn test.
-- Bean `LdapTemplate` sử dụng tài khoản chỉ đọc, TLS hợp lệ và ACL tối thiểu.
+- Spring LDAP `LdapContextSource` has base `dc=example,dc=org`.
+- `fullUserDn` **was already fetched and verified from the directory/trusted identity mapping**, not an arbitrary DN submitted by an HTTP client.
+- Groups reside under `ou=groups`; the `member` attribute holds full DNs.
+- Each group permits returning all `member` values and group sizes fit within test bounds.
+- The `LdapTemplate` bean uses a read-only account, valid TLS, and least-privilege ACLs.
 
 ```java
 import java.util.ArrayList;
@@ -391,8 +391,8 @@ public final class GroupBatchResolver {
         this.readLdapTemplate = readLdapTemplate;
     }
 
-    // Chỉ gọi với PersonRef đã được truy xuất/đối chiếu trong
-    // phạm vi và quyền được phép, không nhận arbitrary DN từ client.
+    // Call only with PersonRef fetched/verified within
+    // permitted scope and privileges; never accept arbitrary DNs from clients.
     public Map<Name, Set<String>> groupDnsByUser(
             List<PersonRef> people) throws NamingException {
 
@@ -413,7 +413,7 @@ public final class GroupBatchResolver {
         }
 
         if (people.isEmpty()) {
-            return result; // Không gửi OR rỗng tới server.
+            return result; // Do not send an empty OR to the server.
         }
 
         AndFilter all = new AndFilter();
@@ -443,8 +443,8 @@ public final class GroupBatchResolver {
         List<GroupRow> matchedGroups =
                 readLdapTemplate.search(q, mapper);
 
-        // Bảo thủ: từ chối nếu chạm ngưỡng, vì không
-        // thể coi kết quả có khả năng bị cắt là đầy đủ.
+        // Conservative: reject if threshold reached, because
+        // a potentially truncated result cannot be treated as complete.
         if (matchedGroups.size() >= MAX_GROUPS_PER_SEARCH) {
             throw new IllegalStateException(
                     "Group search may be incomplete");
@@ -464,64 +464,64 @@ public final class GroupBatchResolver {
 }
 ```
 
-**Cách sử dụng:** nếu một trang gồm 20 `PersonRef` có DN đầy đủ, service gọi `groupDnsByUser(page)` **một lần**, sau đó gắn danh sách group DN lên DTO tương ứng. Với 100 user, chia thành năm lô; **không gọi một lần cho 100 user khi method có giới hạn 20**.
+**Usage:** given a page of 20 `PersonRef` items with full DNs, the service calls `groupDnsByUser(page)` **once**, then attaches group DNs to each DTO. For 100 users, split into five batches; **do not pass 100 users at once when the method enforces a limit of 20**.
 
-### Những lưu ý để code không bị hiểu sai
+### Notes to Avoid Misusing This Code
 
-1. `Name` trong map là đối tượng JNDI có cấu trúc, giảm nguy cơ so sánh DN bằng phép cắt chuỗi. **Nó không bảo đảm tương đương mọi biến thể DN/alias/matching rule của server**.
-2. `relativeGroupDn` từ `DirContextOperations.getDn()` cần được hiểu theo **context base của Spring LDAP**. Nếu gửi sang hệ thống khác, phải chuẩn hóa thành DN đầy đủ một cách có kiểm chứng.
-3. `member` có thể là thuộc tính cực lớn. Ví dụ này phù hợp **group có số member hữu hạn và trả đủ giá trị**; phải đổi chiến lược nếu server giới hạn attribute values hoặc dữ liệu quá lớn.
-4. `countLimit` là giới hạn phía query, không bảo đảm LDAP server trả 201 group rồi thành công. Ứng dụng phải phân loại **size/time limit, paging và partial results**; một request lỗi không được trả danh sách nhóm thiếu như đầy đủ.
-5. Query `objectClass=groupOfNames` **không áp dụng nguyên xi cho AD group** hoặc schema dùng `groupOfUniqueNames`. Cần đổi object class, thuộc tính membership và test trực tiếp.
-6. `EqualsFilter` escape **giá trị DN trong LDAP filter**. Với filter equality trên `member`, truyền **DN đúng**; điều này khác bước xây RDN bằng `LdapNameBuilder`.
-7. `PersonRef.fullUserDn` phải được server/trusted mapping xác nhận. Nếu danh sách đến từ API tùy ý, phải có kiểm tra OU, naming context và quyền trước khi truy vấn.
-8. Tên group `cn` không được dùng làm khóa duy nhất toàn directory; ví dụ trả **group DN** để tránh nhầm tên ở OU khác.
+1. `Name` in the map is a structured JNDI object, reducing risks from string-splitting DN comparisons. **It does not guarantee equivalence across every DN/alias/server matching-rule variant**.
+2. `relativeGroupDn` from `DirContextOperations.getDn()` must be interpreted relative to **Spring LDAP's context base**. If forwarded to another system, normalize it into a verifiable full DN.
+3. `member` can be huge. This example fits **groups with bounded member counts where all values are returned**; switch strategies if the server truncates attribute values or data grows too large.
+4. `countLimit` is a query-level limit and does not guarantee the LDAP server returns 201 groups cleanly. Handle **size/time limits, paging, and partial results** separately; a failed request must never return an incomplete group list as complete.
+5. `objectClass=groupOfNames` **does not apply verbatim to AD groups** or schemas using `groupOfUniqueNames`. Adjust object class and membership attributes and test directly.
+6. `EqualsFilter` escapes **DN values inside an LDAP filter**. For equality on `member`, pass the **exact DN**; this is distinct from building an RDN with `LdapNameBuilder`.
+7. `PersonRef.fullUserDn` must be verified by the server/trusted mapping. If input comes from an arbitrary API, validate OU, naming context, and permissions before querying.
+8. Group `cn` must not be treated as a directory-wide unique key; the example returns **group DN** to avoid collisions across OUs.
 
-Đoạn code chỉ là một pattern minh họa; với số nhóm lớn, group đa trị hàng nghìn thành viên hoặc AD ranged retrieval, cần thiết kế bộ đọc chuyên biệt và paging thay vì xem đây là phương pháp tối ưu tuyệt đối.
+This code is an illustrative pattern; for huge group counts, groups with thousands of members, or AD ranged retrieval, build a dedicated reader and paging strategy rather than treating this as a universal optimum.
 
-## 9. Tối ưu hơn nữa: không phải lúc nào cũng lấy toàn bộ `member`
+## 9. Going Further: You Do Not Always Need Every `member`
 
-Ở lô 20 user, một group có 30.000 member có thể khớp chỉ vì một user. Nếu để dựng reverse mapping mà tải **toàn bộ** `member`, ứng dụng có thể chuyển từ N+1 search sang **một search nhưng hàng megabyte payload**.
+In a batch of 20 users, a group with 30,000 members may match because of a single user. Fetching **all** `member` values just to build a reverse map can trade N+1 searches for **one search with megabytes of payload**.
 
-Có thể cân nhắc:
+Consider the options:
 
-| Phương án | Ưu điểm | Đánh đổi |
+| Approach | Advantage | Trade-off |
 |---|---|---|
-| Đọc `member` đầy đủ như ví dụ | Dễ map group→nhiều user | Tốn bytes/memory cho group rất lớn |
-| Dùng `memberOf` trên user | Ít truy vấn bổ sung nếu server cung cấp đủ | Hành vi server-specific, có thể thiếu primary/nested groups |
-| Đọc group metadata và kiểm tra membership bằng compare | Có thể tránh tải mọi member value | Vẫn cần operation bổ sung, ACL/compare semantics cần test |
-| Tạo/duy trì membership index ở ứng dụng | Một lần lookup nội bộ nhanh | Chi phí đồng bộ và quản trị freshness |
-| Truy vấn theo từng user có index tốt | Dễ kiểm soát payload, với số user nhỏ có thể hợp lý | N operations; p95 có thể cao |
-| Dùng cơ chế server-specific | Tận dụng khả năng directory | Giảm tính di động và cần test kỹ |
+| Read full `member` as in example | Easy group→multi-user mapping | High bytes/memory for giant groups |
+| Use `memberOf` on user | Fewer extra queries if server provides full set | Server-specific behavior; may omit primary/nested groups |
+| Read group metadata and check via compare | Avoids transferring all member values | Still requires extra operations; ACL/compare semantics need testing |
+| Build/maintain membership index in app | Fast single internal lookup | Sync overhead and freshness governance |
+| Per-user indexed queries | Bounded payload; reasonable for small user counts | N operations; p95 may climb |
+| Use server-specific mechanism | Leverages directory capabilities | Lower portability; requires thorough testing |
 
-Không có quy tắc “cứ gom OR là tốt nhất”. **Tối ưu theo tổng chi phí**: số LDAP operations, thời gian, bytes truyền, số attribute value, CPU server, bộ nhớ client và độ tin cậy kết quả.
+There is no rule that "OR batching is always best." **Optimize total cost**: LDAP operation count, latency, bytes transferred, attribute value count, server CPU, client memory, and result reliability.
 
-## 10. Giới hạn đặc thù trong Active Directory
+## 10. Active Directory-Specific Constraints
 
-Active Directory thường có cách tổ chức user/group và xử lý membership khác ví dụ `groupOfNames`:
+Active Directory organizes users/groups and membership differently from the `groupOfNames` example:
 
-- Group thường có `objectClass=group` và thuộc tính `member`.
-- User có thể có thuộc tính backlink `memberOf` cho membership trực tiếp, nhưng **không nhất thiết bao gồm toàn bộ logic primary group hoặc nested group**.
-- `objectGUID` là thuộc tính nhị phân ổn định theo vòng đời AD object hơn DN; cần converter đúng khi làm khóa của cache/bản sao.
-- Truy vấn AD qua **Global Catalog** có phạm vi, tập thuộc tính và quyền khác domain controller thông thường; không suy group data luôn đầy đủ trên GC.
-- AD có thể trả thuộc tính đa trị lớn qua **ranged retrieval**, ví dụ tên thuộc tính theo dạng `member;range=0-1499`. Nếu code chỉ tìm chính xác `member` mà server trả tên có range, có nguy cơ hiểu nhầm nhóm rỗng.
+- Groups typically use `objectClass=group` and the `member` attribute.
+- Users may carry a `memberOf` backlink for direct membership, **not necessarily capturing all primary-group or nested-group logic**.
+- `objectGUID` is a binary attribute more stable over an AD object's lifetime than DN; use proper converters when keying caches/replicas.
+- Querying AD via the **Global Catalog** differs in scope, attribute set, and permissions from a regular domain controller; do not assume group data is always complete on the GC.
+- AD may return large multi-valued attributes via **ranged retrieval**, with attribute names like `member;range=0-1499`. If code looks strictly for `member` when the server returns a ranged attribute name, it risks falsely seeing an empty group.
 
-### Ranged retrieval không phải LDAP paging
+### Ranged Retrieval Is Not LDAP Paging
 
-Hai vấn đề cần phân biệt:
+Distinguish two mechanisms:
 
-| Cơ chế | Đơn vị được chia | Điều cần làm |
+| Mechanism | Unit Split | What Must Be Done |
 |---|---|---|
-| LDAP Paged Results Control | **Các entry** trong kết quả search | Theo dõi cookie và số trang, xử lý tính nhất quán |
-| AD ranged retrieval | **Các giá trị của một attribute đa trị trên một entry** | Đọc đủ các range theo contract AD, xử lý giới hạn/ACL |
+| LDAP Paged Results Control | **Entries** in a search result | Track cookie and page count; handle consistency |
+| AD ranged retrieval | **Values of a multi-valued attribute on one entry** | Fetch all ranges per AD contract; handle limits/ACLs |
 
-Ví dụ nhận 100 group entries không có nghĩa đã nhận đủ 100% member của từng group. Nếu cần ánh xạ quyền hoặc đối soát membership, **một attribute bị cắt có thể nguy hiểm hơn một search bị cắt** vì ứng dụng dễ nhầm người không còn thuộc nhóm.
+Receiving 100 group entries does not mean receiving 100% of every group's members. For authorization mapping or membership reconciliation, **a truncated attribute can be more dangerous than a truncated search** because the application may falsely conclude someone is no longer a member.
 
-Không viết bộ xử lý ranged retrieval chung cho mọi LDAP server; đây là đặc điểm phải được triển khai và kiểm thử **riêng cho AD**.
+Do not write a generic ranged-retrieval handler for all LDAP servers; implement and test it **specifically for AD**.
 
-## 11. Nhóm lồng nhau: tránh N+1 theo nhiều tầng
+## 11. Nested Groups: Avoiding Multi-Level N+1
 
-Giả sử:
+Suppose:
 
 ```text
 group developers
@@ -532,28 +532,28 @@ group developers
               └── uid=u1003
 ```
 
-Nếu ứng dụng duyệt nhóm lồng nhau bằng cách lookup từng member rồi lại lookup mọi nhóm của member, có thể phát sinh **hàng trăm LDAP operations**, lặp vô hạn hoặc stack overflow khi có vòng tham chiếu.
+If an application traverses nested groups by looking up each member and then looking up every group containing that member, it can trigger **hundreds of LDAP operations**, infinite loops, or stack overflows on cycles.
 
-Cần phân biệt:
+Distinguish:
 
-- **Membership trực tiếp:** group có `member=userDN`.
-- **Membership bắc cầu:** user thuộc nhóm thông qua một hay nhiều nhóm trung gian.
-- **Quyền thực tế:** có thể chịu quy tắc đặc thù server, chính sách ứng dụng, loại nhóm và cơ chế xác thực.
+- **Direct membership:** the group has `member=userDN`.
+- **Transitive membership:** the user belongs via one or more intermediate groups.
+- **Effective permissions:** subject to server-specific rules, app policies, group types, and authentication mechanisms.
 
-Khi business cần nested groups:
+When business logic requires nested groups:
 
-1. Xác nhận server có **matching rule/control server-specific** cho truy vấn bắc cầu hay không; không tự giả định LDAP chuẩn có JOIN/recursive query.
-2. Nếu duyệt ở client, dùng **visited set theo group identity/DN** để tránh chu kỳ.
-3. Đặt **maxDepth**, **maxGroups** và thời gian tối đa; fail khi chưa thu đủ dữ liệu.
-4. Nếu duyệt breadth-first, có thể **batch group DN theo từng mức** thay vì lookup từng nhóm.
-5. Chỉ mở rộng những nhánh được ACL và nghiệp vụ cho phép.
-6. Với nghiệp vụ authorization, không dùng kết quả **partial** làm căn cứ cấp quyền hay thu hồi quyền.
+1. Verify whether the server offers a **server-specific matching rule/control** for transitive queries; never assume standard LDAP has SQL JOINs or recursive queries.
+2. If traversing on the client, keep a **visited set by group identity/DN** to prevent cycles.
+3. Enforce **maxDepth**, **maxGroups**, and max duration; fail if data is incomplete.
+4. If traversing breadth-first, **batch group DNs level by level** instead of looking up one group at a time.
+5. Expand only branches permitted by ACLs and business rules.
+6. For authorization decisions, never grant or revoke access based on **partial** results.
 
-Ở AD, matching rule in chain có thể hỗ trợ một số phép kiểm membership bắc cầu tùy attribute và server, nhưng **ngữ nghĩa phải được kiểm thử cụ thể**; không khái quát sang OpenLDAP hoặc mọi loại group.
+In AD, `LDAP_MATCHING_RULE_IN_CHAIN` can assist certain transitive membership checks depending on attribute and server, but **semantics must be tested specifically**; do not generalize it to OpenLDAP or every group type.
 
-## 12. Projection: trả đúng dữ liệu cần hiển thị
+## 12. Projection: Return Only What Needs to Be Displayed
 
-Không phải endpoint nào cũng cần toàn bộ membership. Nhiều API danh sách chỉ cần:
+Not every endpoint needs full membership lists. Many list APIs only need:
 
 ```json
 {
@@ -563,23 +563,23 @@ Không phải endpoint nào cũng cần toàn bộ membership. Nhiều API danh 
 }
 ```
 
-hoặc thậm chí chỉ `uid` và `name`.
+or simply `uid` and `name`.
 
-**Bẫy hiệu năng:** nếu `DirectoryPerson` có getter `getGroups()` tự gọi LDAP để trả JSON, một danh sách hiển thị 100 dòng vẫn có N+1 chỉ vì serializer truy cập getter.
+**Performance trap:** if `DirectoryPerson` has a `getGroups()` getter calling LDAP for JSON output, a 100-row list endpoint still incurs N+1 simply because the serializer invokes the getter.
 
-Thiết kế API theo nhu cầu:
+Design APIs around actual needs:
 
-| Endpoint | Dữ liệu cần | Chiến lược |
+| Endpoint | Data Needed | Strategy |
 |---|---|---|
-| Danh sách user | UID, tên | Chỉ search user; **không tải groups** |
-| Chi tiết một user | Thông tin user + group trực tiếp | Một user lookup + group search có phạm vi |
-| Danh sách có group badges | User page + group membership của trang | Batching hoặc backlink đã kiểm chứng |
-| Quản lý nhóm | Group metadata + thành viên phân trang/kiểm soát | Đọc group theo DN, xử lý đa trị và giới hạn |
-| Kiểm tra quyền realtime | Membership đủ tin cậy và mới | Chính sách riêng, không cache bừa và không chấp nhận partial |
+| User directory list | UID, name | Search users only; **do not load groups** |
+| Single user detail | User info + direct groups | One user lookup + scoped group search |
+| List with group badges | User page + memberships for that page | Batching or verified backlink |
+| Group management | Group metadata + paged/bounded members | Read group by DN; handle multi-valued limits |
+| Realtime authz check | Trustworthy, fresh membership | Dedicated policy; no naive caching or partial acceptance |
 
-**Một cách tối ưu hiệu quả nhất là không thực hiện query chưa cần.** Khi UI yêu cầu groupCount, cũng cần kiểm tra xem directory có hỗ trợ cách đếm server-side hay không; không mặc định có aggregate COUNT giống SQL.
+**Often the best optimization is not running an unneeded query.** When a UI asks for `groupCount`, also check whether the directory supports server-side counting; do not assume SQL-style `COUNT` aggregates exist.
 
-### Dùng `AttributesMapper` cho DTO mỏng
+### Using `AttributesMapper` for Thin DTOs
 
 ```java
 import java.util.List;
@@ -590,7 +590,7 @@ import static org.springframework.ldap.query.LdapQueryBuilder.query;
 
 public record UserSummary(String uid, String name) {}
 
-// Đặt trong một service có biến readLdapTemplate đã được tiêm.
+// Placed in a service with an injected readLdapTemplate field.
 LdapQuery q = query()
         .base("ou=people")
         .attributes("uid", "cn")
@@ -605,44 +605,44 @@ List<UserSummary> users =
         readLdapTemplate.search(q, mapper);
 ```
 
-Đây là ví dụ **minh họa bên trong method**, không phải source file Java hoàn chỉnh. Cần có validation, search scope, paging/limit và xử lý attribute vắng mặt theo yêu cầu thật. Khi chỉ cần hai trường, một mapper DTO thường rõ ràng hơn việc tải entity lớn và vô tình kích hoạt logic membership.
+This snippet **illustrates code inside a method**, not a complete Java source file. Add validation, search scope, paging/limits, and missing-attribute handling per real requirements. When only two fields are needed, a DTO mapper is usually clearer than loading a heavy entity that risks triggering membership logic.
 
-## 13. Paging người dùng rồi batch groups theo đúng trang
+## 13. Page Users, Then Batch Groups for That Exact Page
 
-Không nên lấy toàn bộ 50.000 users chỉ để gom chung một filter OR dài hàng megabyte. Nên:
+Do not fetch all 50,000 users just to assemble a multi-megabyte OR filter. Instead:
 
 ```text
-LDAP search users (page size phù hợp)
+LDAP search users (appropriate page size)
            │
            ▼
-  50 user trên một trang
+  50 users on one page
            │
            ▼
-  Chia lô membership: 20 + 20 + 10
+  Split into membership batches: 20 + 20 + 10
            │
            ▼
-  3 LDAP group searches (nếu đầy đủ)
+  3 LDAP group searches (if complete)
            │
            ▼
-    Gắn group DN vào DTO
+    Attach group DNs to DTOs
            │
            ▼
-      Trả một API page
+      Return one API page
 ```
 
-Một endpoint trả nhiều trang cần xác định:
+A paginated endpoint must determine:
 
-- Có server-side paging control không? Kiểm tra `supportedControl` của server.
-- Search filter và sort có giữ đủ tính ổn định qua các trang không?
-- Có áp dụng **time/size limit** hoặc referral nào khiến kết quả không hoàn chỉnh?
-- Một user vừa đổi OU trong lúc paging sẽ ảnh hưởng đến tính nhất quán thế nào?
-- Member DN có thể đổi khi rename/move; membership mapping phải xử lý được cách directory cập nhật tham chiếu.
+- Does the server support server-side paging control? Check the server's `supportedControl`.
+- Are the search filter and sort stable enough across pages?
+- Could **time/size limits** or referrals leave results incomplete?
+- How does a user moving OUs mid-paging affect consistency?
+- Member DNs can change on rename/move; membership mapping must cope with how the directory updates references.
 
-**Một trang LDAP không đồng nghĩa một snapshot nguyên tử** nếu dữ liệu thay đổi trong lúc đọc. Với giao diện hiển thị thông thường, eventual consistency có thể chấp nhận; với bài toán phân quyền hoặc đối soát, cần contract chặt hơn.
+**An LDAP page is not an atomic snapshot** if data mutates during reads. For general display UIs, eventual consistency may be acceptable; for authorization or reconciliation, stricter contracts are required.
 
-## 14. Cache membership có thể giúp, nhưng không được làm sai quyền
+## 14. Membership Caching Can Help, but Must Never Corrupt Authorization
 
-Cache có thể giảm số lần hỏi LDAP khi người dùng/nhóm được truy cập lặp lại:
+Caching can cut LDAP round trips when users/groups are read repeatedly:
 
 ```text
 HTTP request
@@ -655,131 +655,131 @@ Cache user-group membership
 DTO           LDAP resolver
                   │
                   ▼
-           lưu kết quả có TTL
+           cache result with TTL
 ```
 
-Chọn **cache key** cẩn thận:
+Choose the **cache key** carefully:
 
-- DN có thể đổi khi user/group rename hoặc chuyển OU.
-- Nếu server cung cấp `entryUUID` hoặc `objectGUID`, có thể dùng stable ID nhưng phải hiểu vòng đời/migration.
-- Key còn cần **source directory/tenant**, phạm vi và dạng membership (direct hay nested).
-- Nếu cache data chịu **ACL theo người gọi**, không được trả dữ liệu do principal đặc quyền đọc cho người không được xem.
+- DNs can change when users/groups are renamed or moved across OUs.
+- If the server provides `entryUUID` or `objectGUID`, you can use a stable ID while accounting for lifecycle/migration.
+- Keys also need **source directory/tenant**, scope, and membership mode (direct vs. nested).
+- If cached data is governed by **per-caller ACLs**, never serve data read by a privileged principal to unauthorized callers.
 
-### Ba chiến lược làm mới
+### Three Refresh Strategies
 
-| Chiến lược | Ưu điểm | Hạn chế |
+| Strategy | Advantage | Limitation |
 |---|---|---|
-| TTL ngắn | Đơn giản, giới hạn độ cũ | Vẫn có stale trong TTL |
-| Invalidate khi workflow ghi thành công | Giảm stale do ứng dụng tự cập nhật | Không thấy thay đổi từ hệ thống khác |
-| Đồng bộ thay đổi directory + reconcile | Có thể cập nhật gần realtime | Cần change tracking, retry, kiểm chứng delete/rename |
+| Short TTL | Simple, bounds staleness | Still stale within TTL window |
+| Invalidate on successful app writes | Reduces app-induced staleness | Misses changes made by external systems |
+| Sync directory changes + reconcile | Near real-time freshness | Requires change tracking, retries, delete/rename verification |
 
-**Không dùng cache group membership quá cũ để cấp quyền bảo mật nhạy cảm.** Nếu ứng dụng vừa thu hồi một nhóm đặc quyền, một cache stale có thể giữ quyền lâu hơn dự kiến. Khi không có khả năng xác minh trạng thái hoặc directory gặp lỗi, lựa chọn fail closed đối với hành động yêu cầu quyền cao.
+**Never use stale cached group membership for sensitive security authorization.** If a privileged group was just revoked, a stale cache can preserve access longer than intended. When state cannot be verified or the directory errors, fail closed on high-privilege actions.
 
-**Negative caching** (lưu “không có nhóm”) cũng phải có TTL và chỉ áp dụng khi kết quả LDAP **đầy đủ**. Một truy vấn bị ACL che/timeout không phải bằng chứng người dùng không thuộc nhóm.
+**Negative caching** (caching "no groups") must also have a TTL and apply only when the LDAP result was **complete**. An ACL-masked or timed-out query is not proof that a user belongs to no groups.
 
-## 15. Read/write separation, pool và TLS
+## 15. Read/Write Separation, Pooling, and TLS
 
-Các truy vấn membership thường chỉ đọc. Vì vậy:
+Membership queries are usually read-only. Therefore:
 
-- Dùng **tài khoản bind chỉ đọc** các entry/attribute được phép.
-- Không sử dụng tài khoản có quyền modify/delete chỉ để lấy group names.
-- Nếu hệ thống có đường đọc và ghi, gắn query group vào đúng **readLdapTemplate** hoặc repository được cấu hình với read context.
-- Nếu cần connection pool, đặt giới hạn và timeout hợp lý; **không** giải quyết N+1 bằng cách tăng pool vô hạn.
-- Với StartTLS, cần kiểm tra sự tương thích của pooling với vòng đời TLS/context; không bật native JNDI LDAP pooling tùy tiện.
-- Tất cả kết nối sử dụng LDAPS hoặc StartTLS với xác minh chứng chỉ và hostname.
+- Use a **read-only bind account** scoped to permitted entries/attributes.
+- Never use an account with modify/delete privileges just to read group names.
+- If the system separates read and write paths, route group queries to **readLdapTemplate** or repositories bound to the read context.
+- If connection pooling is needed, set sensible limits and timeouts; **do not** fix N+1 by expanding the pool indefinitely.
+- With StartTLS, verify pooling compatibility with TLS/context lifecycle; do not enable native JNDI LDAP pooling blindly.
+- All connections must use LDAPS or StartTLS with certificate and hostname verification.
 
-### Vì sao tăng pool không phải lời giải gốc?
+### Why Increasing Pool Size Is Not the Root Fix
 
-Giả sử 20 HTTP requests đồng thời, mỗi request tải 100 users và chạy 100 searches tìm group. Tổng có thể xấp xỉ **2.000 search phụ**. Tăng pool từ 5 lên 50 connections có thể làm client chờ ít hơn, nhưng LDAP server vẫn phải xử lý cùng khối lượng (thậm chí nhận tải đột ngột hơn).
+Suppose 20 concurrent HTTP requests each load 100 users and run 100 group searches. Total extra searches reach roughly **2,000 searches**. Increasing the pool from 5 to 50 connections may reduce client wait time, yet the LDAP server still has to process the same workload (possibly in sharper bursts).
 
-Nếu giảm còn 5 group searches/request bằng batching, cùng workload chỉ còn khoảng **100 search phụ** (chưa tính paging/retry). Chênh lệch này thường quan trọng hơn việc thay đổi số connection, nhưng **chỉ được xem là tối ưu khi đo và xác minh tính đầy đủ**.
+Reducing this to 5 group searches/request via batching drops the same workload to roughly **100 extra searches** (excluding paging/retries). That difference usually outweighs changing connection counts, though **it counts as an optimization only after measuring and verifying completeness**.
 
-## 16. Lưu ý về DN, filter và quyền khi batch
+## 16. DN, Filter, and Permission Notes When Batching
 
-Bộ lọc group bằng `member=userDN` có ít nhất ba tầng escaping/validation khác nhau:
+Filtering groups by `member=userDN` involves at least three distinct escaping/validation layers:
 
-1. **DN syntax:** khi dựng DN từ RDN, dùng `LdapNameBuilder`; không nối chuỗi `"uid=" + input + ",ou=people"`.
-2. **LDAP filter syntax:** khi đưa DN vào equality filter, dùng `EqualsFilter("member", fullDn)` để escape giá trị theo RFC 4515.
-3. **Authorization:** DN hợp lệ và filter an toàn **không đồng nghĩa** người gọi được phép đọc membership của user đó.
+1. **DN syntax:** when building a DN from RDNs, use `LdapNameBuilder`; never concatenate `"uid=" + input + ",ou=people"`.
+2. **LDAP filter syntax:** when placing a DN into an equality filter, use `EqualsFilter("member", fullDn)` to escape values per RFC 4515.
+3. **Authorization:** a valid DN and safe filter **do not mean** the caller is authorized to read that user's memberships.
 
-Ngoài ra:
+In addition:
 
-- `@Id Name` trong ODM thường biểu diễn DN tương đối theo context base, không mặc định là DN đầy đủ.
-- `member` của group thường chứa **DN đầy đủ**; cần quy đổi chính xác, không chỉ so chuỗi UID.
-- Client phải biết nguồn/server để tránh trộn DN từ hai naming context hoặc domain khác nhau.
-- Một filter gồm 20 DN do caller tự chọn có thể trở thành công cụ **enumeration** nếu không có quyền nghiệp vụ.
-- Query phải cố định base `ou=groups`, object class, attribute allowlist và scope; không tự mở tìm kiếm toàn forest.
-- Khi DN chứa dấu phẩy, dấu cộng, dấu bằng hoặc ký tự đặc biệt, parser DN và filter builder phải được thử cùng dữ liệu thật.
+- `@Id Name` in ODM typically represents a DN relative to the context base, not necessarily a full DN.
+- Group `member` typically stores **full DNs**; convert accurately rather than comparing UID substrings.
+- Clients must track source/server to avoid mixing DNs across two naming contexts or domains.
+- A filter listing 20 caller-supplied DNs can become an **enumeration** vector without business authorization.
+- Queries must pin the `ou=groups` base, object class, attribute allowlist, and scope; never search an entire forest dynamically.
+- When DNs contain commas, plus signs, equals signs, or special characters, test DN parsers and filter builders against real data.
 
-**Không dùng một group name dạng `cn` làm khóa membership toàn cục**, và không suy các giá trị `member` luôn trỏ tới user: chúng có thể trỏ tới group hoặc object khác theo schema.
+**Never use group `cn` as a global membership key**, and never assume `member` values always point to users: they may point to other groups or objects per schema.
 
-## 17. Khi nào nên giữ vài query nhỏ thay vì batch lớn?
+## 17. When Should You Keep a Few Small Queries Instead of a Large Batch?
 
-Batching không phải công thức bắt buộc. Những trường hợp có thể giữ truy vấn riêng:
+Batching is not mandatory everywhere. Cases where separate queries may make sense:
 
-- Trang chỉ có một hoặc hai người dùng, overhead gom/parse không mang lại lợi ích.
-- Server có index membership rất tốt, mỗi search nhỏ có response ít và latency thấp.
-- Group rất lớn khiến lấy toàn bộ `member` để reverse mapping trở nên đắt hơn nhiều query riêng.
-- Cần result ACL khác nhau cho từng user, không thể gom vào một principal/scope chung an toàn.
-- Có cơ chế backlink hoặc native API theo server hỗ trợ truy vấn đúng và nhanh hơn.
-- Directory áp giới hạn filter OR hoặc không hỗ trợ request lớn.
+- A page has only one or two users, so batching/parsing overhead brings no benefit.
+- The server has a strong membership index, and each small search returns tiny payloads with low latency.
+- Huge groups make fetching all `member` values for reverse mapping more expensive than multiple targeted queries.
+- Different callers require different per-user ACL evaluations that cannot safely share one principal/scope.
+- A server-native backlink or API provides faster, accurate lookups.
+- The directory limits OR-filter complexity or rejects oversized requests.
 
-Cách chọn nên là **benchmark A/B** trên cùng dataset, cùng tài khoản bind và cùng giới hạn, không dựa vào số search một cách đơn độc.
+Decide via **A/B benchmarks** on the same dataset, bind account, and limits rather than counting searches in isolation.
 
-| Phương án | LDAP ops | Bytes trả về | Correctness | p95 latency |
+| Option | LDAP Ops | Bytes Returned | Correctness | p95 Latency |
 |---|---|---|---|---|
-| N group searches | Cao | Có thể nhỏ mỗi search | Dễ so từng user | Cần đo |
-| OR theo lô | Thấp hơn | Có thể lớn với group đa trị | Cần kiểm tra đầy đủ/giới hạn | Cần đo |
-| `memberOf` | Có thể rất thấp | Thường gọn | Server-specific | Cần đo |
-| Membership cache | Gần 0 khi hit | Dữ liệu từ cache | Cần freshness/invalidation | Cần đo |
+| N group searches | High | Potentially small per search | Easy per-user comparison | Measure |
+| Batched OR | Lower | Can be large for multi-valued groups | Must check completeness/limits | Measure |
+| `memberOf` | Potentially very low | Usually compact | Server-specific | Measure |
+| Membership cache | Near 0 on hits | From cache | Needs freshness/invalidation | Measure |
 
-## 18. Các lỗi và anti-pattern thường gặp
+## 18. Common Errors and Anti-Patterns
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hành động |
+| Symptom | Likely Cause | Action |
 |---|---|---|
-| Trang 50 user gọi 51 LDAP search | Một group search trong mỗi vòng lặp | Gom theo lô hoặc chỉ tải group khi cần |
-| Search giảm nhưng payload tăng mạnh | Mỗi group trả quá nhiều `member` | Đo bytes/attr values, đổi chiến lược |
-| Membership bị thiếu | Size/time limit, paging hoặc range chưa đọc hết | Đánh dấu incomplete, lấy đủ theo cơ chế server |
-| User có nhóm nhưng API báo rỗng | ACL reader thiếu quyền đọc `member` hoặc scope sai | Kiểm tra bind account và quyền |
-| AD group bị bỏ qua | Filter `groupOfNames` không khớp AD schema | Dùng objectClass phù hợp |
-| Nhóm lồng nhau gây treo | Không có visited set/maxDepth | Giới hạn duyệt, chống chu kỳ |
-| Group cũ xuất hiện sau rename | Cache/DN mapping chưa refresh | Invalidate theo stable identity/scope |
-| Permission cũ vẫn còn | Cache membership quá lâu | Chính sách consistency và fail closed |
-| Tăng pool không cải thiện | LDAP server quá tải hoặc filter thiếu index | Đo actual operations và server search plan |
-| Filter không đúng khi DN có ký tự đặc biệt | Nối raw DN/filter | Dùng DN builder và filter builder |
-| Người dùng bị mất khỏi kết quả sau move | Base DN cố định không còn chứa entry | Xử lý theo nghiệp vụ, không tự tìm toàn directory |
-| `getGroups()` làm N+1 bất ngờ | Getter/serializer gọi LDAP | Chuyển enrichment sang service |
-| Test pass dù code query lặp | Dữ liệu test chỉ một người dùng | Tăng page size và assert số operations |
+| Page of 50 users triggers 51 LDAP searches | Group search inside a loop | Batch queries or load groups only when needed |
+| Searches drop yet payload explodes | Groups return huge `member` lists | Measure bytes/attribute values; switch strategy |
+| Memberships are missing | Size/time limit, paging, or range retrieval incomplete | Mark incomplete; retrieve fully per server contract |
+| User has groups yet API returns empty | Reader ACL lacks `member` read access or wrong scope | Check bind account and permissions |
+| AD groups are skipped | `groupOfNames` filter does not match AD schema | Use the matching objectClass |
+| Nested groups hang | Missing visited set or `maxDepth` | Bound traversal and prevent cycles |
+| Old group appears after rename | Unrefreshed cache/DN mapping | Invalidate by stable identity/scope |
+| Revoked permission lingers | Membership cache TTL too long | Enforce consistency policy and fail closed |
+| Larger pool does not help | LDAP server overloaded or unindexed filter | Measure actual operations and server search plans |
+| Filter breaks on DNs with special characters | Raw DN/filter string concatenation | Use DN builders and filter builders |
+| User vanishes from results after move | Fixed base DN no longer contains entry | Handle moves per business rules; do not scan whole directory |
+| `getGroups()` causes surprise N+1 | Getter/serializer calls LDAP | Move enrichment into the service layer |
+| Tests pass despite looping queries | Test fixture has only 1 user | Increase page size and assert operation counts |
 
-**Phân loại lỗi rõ ràng:** network/TLS, authentication, ACL, schema, filter, size/time limit, paging và mapping. Không gộp tất cả thành “user không có nhóm”.
+**Classify errors clearly:** network/TLS, authentication, ACL, schema, filter, size/time limit, paging, and mapping. Never collapse all failures into "user has no groups."
 
-## 19. Bộ kiểm thử tích hợp cho việc giảm N+1
+## 19. Integration Test Suite for Eliminating N+1
 
-Mock repository có thể xác nhận service gọi method bao nhiêu lần, nhưng chưa chứng minh server trả membership đầy đủ và nhanh. Cần directory test có schema, ACL và cấu trúc gần môi trường đích.
+Mocking a repository verifies how many times a service invokes a method, not whether the server returns complete memberships quickly. You need a test directory whose schema, ACLs, and layout resemble the target environment.
 
-| Ca kiểm thử | Thiết lập | Kết quả kỳ vọng |
+| Test Case | Setup | Expected Result |
 |---|---|---|
-| Một user, một group | `u1001` thuộc `developers` | Ánh xạ đúng DN group |
-| N user không group | 20 người không thuộc nhóm nào | Không trả nhóm giả |
-| Một group chứa nhiều user | `developers` chứa `u1001` và `u1002` | Một group search có thể map cả hai |
-| User thuộc nhiều group | `u1001` thuộc `developers`, `reviewers` | Không mất membership |
-| Hai group cùng `cn` khác OU | DN group khác nhau | Không gộp nhầm theo cn |
-| Group có member là group khác | Nested group | Không tự coi là user trực tiếp |
-| Group rất lớn | Hàng nghìn `member` | Không báo đủ nếu bị ranged retrieval/limit |
-| DN có dấu phẩy/escape | UID hoặc RDN đặc biệt trong test | Không làm hỏng filter và matching |
-| User đổi OU | DN user thay đổi | Mapping/invalidation đúng contract |
-| ACL không cho đọc member | Reader thiếu quyền | Lỗi/kết quả hạn chế được xử lý, không tự suy vắng membership |
-| Size limit khi OR batch | Nhiều group khớp | Không trả kết quả cắt như hoàn chỉnh |
-| Group class khác | `groupOfUniqueNames` hoặc AD `group` | Schema-specific adapter được test |
-| TLS certificate sai | Server test với CA/hostname không hợp lệ | Fail closed, không fallback LDAP thường |
-| 1/20/100 users | Các page kích cỡ khác nhau | Số LDAP operations thay đổi theo batching, không tuyến tính N |
-| Nhiều request đồng thời | Load test có giới hạn | Pool wait, p95 và server metrics chấp nhận được |
+| One user, one group | `u1001` in `developers` | Maps exact group DN |
+| N users without groups | 20 users in no groups | Returns no spurious groups |
+| One group with multiple users | `developers` contains `u1001` and `u1002` | Single group search maps both |
+| User in multiple groups | `u1001` in `developers`, `reviewers` | No memberships lost |
+| Two groups with same `cn` in different OUs | Distinct group DNs | Not merged mistakenly by `cn` |
+| Group containing another group | Nested group | Not treated as direct user automatically |
+| Very large group | Thousands of `member` entries | Does not claim complete if ranged/truncated |
+| DN with commas/escapes | Special UID or RDN in test | Does not break filters or matching |
+| User moves OU | User DN changes | Mapping/invalidation honors contract |
+| ACL blocks reading `member` | Reader lacks permission | Error/restricted result handled, not treated as zero groups |
+| Size limit on OR batch | Many matching groups | Truncated results never returned as complete |
+| Different group class | `groupOfUniqueNames` or AD `group` | Schema-specific adapter tested |
+| Invalid TLS certificate | Test server with invalid CA/hostname | Fails closed; no fallback to plain LDAP |
+| 1/20/100 users | Varying page sizes | LDAP operation count scales with batching, not linearly with N |
+| High concurrency | Bounded load test | Pool wait, p95, and server metrics stay acceptable |
 
-**Tiêu chí hiệu năng:** trên cùng dataset/cùng server, so cách naïve và batching bằng **số LDAP search thực tế**, p95 latency, bytes payload, CPU server và số kết quả membership chính xác. Tốc độ cải thiện **không đạt yêu cầu** nếu đổi lại bằng sai ACL hoặc thiếu thành viên.
+**Performance criteria:** on the same dataset and server, compare the naïve and batched implementations by **actual LDAP search count**, p95 latency, payload bytes, server CPU, and accurate membership results. Faster execution **fails acceptance** if achieved by violating ACLs or dropping members.
 
-### Test logic ghép membership
+### Testing Membership Matching Logic
 
-Với group:
+Given groups:
 
 ```text
 developers:
@@ -790,54 +790,54 @@ reviewers:
   member = uid=u1001,ou=people,dc=example,dc=org
 ```
 
-Khi tìm hai user trong cùng batch, kết quả cần là:
+When resolving both users in the same batch, the result must be:
 
 ```text
 u1001 → developers, reviewers
 u1002 → developers
 ```
 
-Test nên đối chiếu **tập group DN đầy đủ hoặc group ID**, không chỉ tên `cn`. LDAP không bảo đảm thứ tự kết quả nếu không có sort control, vì vậy không assert thứ tự list khi không có cơ sở.
+Tests should compare **sets of full group DNs or group IDs**, not only `cn` strings. LDAP does not guarantee result order without a sort control, so do not assert list order without justification.
 
-## 20. Bài tập thiết kế và đánh giá
+## 20. Design and Evaluation Exercises
 
-Một endpoint cần trả 120 người dùng, mỗi người có danh sách group trực tiếp. Directory dùng `groupOfNames` và `member`, base `dc=example,dc=org`, OU user `ou=people`, OU group `ou=groups`. Tài khoản dịch vụ chỉ được đọc một số thuộc tính.
+An endpoint must return 120 users, each with their direct groups. The directory uses `groupOfNames` and `member`, base `dc=example,dc=org`, user OU `ou=people`, group OU `ou=groups`. The service account can read only selected attributes.
 
-Hãy trả lời:
+Answer the following:
 
-1. Nếu code lấy user một lần rồi search groups cho từng user, cần tối thiểu bao nhiêu LDAP search? Chưa tính điều gì?
-2. Nếu gom theo lô 20 user, số group searches dự kiến là bao nhiêu khi mọi search đều hoàn chỉnh?
-3. Vì sao filter OR trên `member` phải dùng **DN đầy đủ**, không chỉ UID?
-4. Làm sao dùng `EqualsFilter` để tránh LDAP injection khi member DN có ký tự đặc biệt?
-5. Vì sao một group rất lớn có thể khiến batching **chậm hơn** dù giảm số search?
-6. Khi server dùng AD ranged retrieval, cần kiểm tra gì trước khi tin dữ liệu `member` đã đầy đủ?
-7. Nếu cần nested groups, làm sao tránh vòng tham chiếu và N+1 nhiều tầng?
-8. Trường `memberOf` có thể giảm truy vấn trong trường hợp nào và có những giới hạn nào?
-9. Tại sao cache group membership cần xử lý rename/move và quyền bị thu hồi?
-10. Nếu API danh sách chỉ hiển thị tên, có cần tải group membership không?
-11. Thiết kế ma trận benchmark để chọn cỡ batch hợp lý thay vì cố định 20 cho mọi tình huống.
-12. Khi một group search bị size-limit error, được phép trả danh sách nhóm rỗng hoặc thiếu như “đầy đủ” không?
+1. If code fetches users once and searches groups per user, what is the minimum number of LDAP searches needed? What is excluded from that count?
+2. With batches of 20 users, how many group searches are expected when every search completes cleanly?
+3. Why must the OR filter on `member` use **full DNs** rather than just UIDs?
+4. How does `EqualsFilter` prevent LDAP injection when a member DN contains special characters?
+5. Why can one huge group make batching **slower** even though it lowers the search count?
+6. When the server uses AD ranged retrieval, what must you check before trusting that `member` data is complete?
+7. If nested groups are required, how do you avoid reference cycles and multi-level N+1 queries?
+8. Under what conditions can `memberOf` reduce queries, and what are its limitations?
+9. Why must a group membership cache handle renames/moves and revoked permissions?
+10. If a list API displays only names, should it load group memberships?
+11. Design a benchmark matrix to select an appropriate batch size instead of hardcoding 20 everywhere.
+12. When a group search fails with a size-limit error, may you return an empty or partial group list as "complete"?
 
-**Gợi ý:** phương án lặp cần ít nhất **121 search** (1 lấy user + 120 nhóm) nếu mỗi user chỉ một group search. Batch 20 người dự kiến **6 group searches**, cộng search user là **7** (chưa tính paging/retry). Để ánh xạ đúng, dùng DN thật và group DN; không dùng tên/UID đơn lẻ làm khóa phổ quát. Với các kết quả partial hoặc ACL không đủ, cần báo trạng thái không đầy đủ và tránh sử dụng trong quyết định quyền.
+**Hints:** the looping approach takes at least **121 searches** (1 user search + 120 group searches) assuming one group search per user. Batching 20 users expects **6 group searches**, plus the user search for **7 total** (excluding paging/retries). For accurate mapping, use real DNs and group DNs rather than single names/UIDs as universal keys. For partial results or insufficient ACLs, report incomplete status and never use them in authorization decisions.
 
-## 21. Checklist vận hành
+## 21. Operational Checklist
 
-Trước khi đưa tối ưu user-group mapping vào production:
+Before promoting user–group mapping optimizations to production:
 
-- [ ] Đã đo **số LDAP search/lookup thực tế** trên mỗi request và từng page size.
-- [ ] Xác định nơi phát sinh N+1: vòng lặp service, getter/entity, JSON serializer hoặc truy vấn nested group.
-- [ ] Có chiến lược rõ ràng: **không tải nếu không cần**, batch OR, backlink, index hoặc cache.
-- [ ] Có giới hạn batch/filter length, time/size limit, paging và kiểm chứng completeness.
-- [ ] Không nhầm **LDAP paged results** với **AD ranged attribute values**.
-- [ ] Ánh xạ membership bằng **DN/identity** phù hợp, không chỉ `cn` hoặc `uid`.
-- [ ] Phân biệt group trực tiếp và nhóm lồng nhau, có max depth/visited set khi cần.
-- [ ] Query dùng filter builder để escape giá trị, giữ base DN/scope/attribute allowlist.
-- [ ] Tài khoản bind chỉ đọc, TLS được xác minh và ACL đúng phạm vi.
-- [ ] Cache có TTL/invalidation, chính sách consistency và không cấp quyền theo dữ liệu stale.
-- [ ] Đã test schema đặc thù, missing attribute, nhiều member, rename/move, giới hạn server và ACL.
-- [ ] Đã so p95 latency, LDAP operations, payload bytes và server load trước–sau.
+- [ ] Measured **actual LDAP search/lookup counts** per request and per page size.
+- [ ] Identified N+1 sources: service loops, entity getters, JSON serializers, or nested group queries.
+- [ ] Chose a clear strategy: **skip if unneeded**, OR batching, backlink, index, or caching.
+- [ ] Enforced batch/filter length caps, time/size limits, paging, and completeness checks.
+- [ ] Did not confuse **LDAP paged results** with **AD ranged attribute values**.
+- [ ] Mapped membership using proper **DN/identity**, not just `cn` or `uid`.
+- [ ] Distinguished direct vs. nested groups, with max depth and visited sets where needed.
+- [ ] Built queries with filter builders to escape values while pinning base DN, scope, and attribute allowlists.
+- [ ] Used a read-only bind account, verified TLS, and least-privilege ACLs.
+- [ ] Configured cache TTL/invalidation, consistency rules, and never granted access from stale data.
+- [ ] Tested target schemas, missing attributes, large memberships, renames/moves, server limits, and ACLs.
+- [ ] Compared before–after p95 latency, LDAP operations, payload bytes, and server load.
 
-### Nguồn kỹ thuật tham khảo
+### Technical References
 
 - [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/).
 - [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/).
@@ -845,4 +845,4 @@ Trước khi đưa tối ưu user-group mapping vào production:
 - [RFC 4512 – LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512).
 - [RFC 4515 – LDAP Search Filter String Representation](https://www.rfc-editor.org/rfc/rfc4515).
 
-**Kết luận:** tránh truy vấn lặp khi ánh xạ người dùng và nhóm trong **Spring Data LDAP** đòi hỏi hiểu đúng **mô hình quan hệ dựa trên DN**, đo số LDAP operations và chọn chiến lược truy vấn theo dữ liệu thật. Batch OR, projection, backlink hoặc cache có thể giảm N+1, nhưng phải đồng thời giữ đúng schema, base/scope, escaping, TLS/ACL, tính đầy đủ của membership và yêu cầu nhất quán. Tối ưu thành công là **ít thao tác hơn mà vẫn đúng dữ liệu và đúng quyền**, không chỉ giảm một con số trên biểu đồ.
+**Conclusion:** avoiding repeated queries when mapping users and groups in **Spring Data LDAP** requires understanding the **DN-based relationship model**, measuring LDAP operation counts, and choosing a query strategy tailored to real data. OR batching, projections, backlinks, or caching can eliminate N+1 searches, while preserving schema fidelity, base/scope, escaping, TLS/ACLs, membership completeness, and consistency requirements. A successful optimization means **fewer operations with accurate data and correct permissions**, not just a smaller bar on a chart.

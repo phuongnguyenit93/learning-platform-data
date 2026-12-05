@@ -1,32 +1,32 @@
-# Phân biệt CPU-bound và IO-bound
+# Distinguishing CPU-bound and IO-bound Workloads
 
-## 1. Phân tích nhu cầu trước khi mở rộng Spring Batch
+## 1. Demand Analysis Before Scaling Spring Batch
 
-Một Spring Batch job xử lý hai triệu giao dịch trong bốn giờ không nhất thiết sẽ chạy nhanh gấp bốn lần khi tăng từ một lên bốn luồng. Nếu các luồng dành phần lớn thời gian chờ database, tăng số luồng có thể giúp tận dụng khoảng chờ. Nếu CPU đã bão hòa, tăng số luồng vượt tài nguyên thực chỉ gây thêm chuyển ngữ cảnh và cạnh tranh. Nếu database bị khóa hoặc pool kết nối cạn, cả hai cách tăng luồng đều có thể khiến hệ thống chậm hơn.
+A Spring Batch job processing two million transactions in four hours will not necessarily run four times faster when scaled from one to four threads. If threads spend most of their time waiting on the database, adding threads can help utilize that wait time. If CPU is already saturated, adding threads beyond available hardware capacity only introduces extra context switching and contention. If the database is locked or the connection pool is exhausted, adding threads can make the system slower in both cases.
 
-Trong chương **Phân tích nhu cầu** của module **SPRING_BATCH_SCALING_OPERATIONS**, việc **phân biệt CPU-bound và IO-bound** là bước đầu để chọn đúng multi-threaded step, parallel steps, partitioning hoặc mô hình xử lý phân tán. Mục tiêu là đo nút thắt, hiểu tác động lên thread safety, retry/restart và vận hành, rồi lựa chọn kiến trúc dựa trên CPU, bộ nhớ, I/O, kết nối và khả năng phục hồi thực tế.
+In the **Demand Analysis** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, **distinguishing CPU-bound from IO-bound workloads** is the first step toward choosing the right multi-threaded step, parallel steps, partitioning, or distributed processing model. The goal is to measure the bottleneck, understand its impact on thread safety, retry/restart, and operations, and then choose an architecture based on actual CPU, memory, I/O, connections, and recovery capabilities.
 
-Hai thuật ngữ mô tả **tài nguyên đang giới hạn throughput**, không phải nhãn cố định của một ứng dụng:
+The two terms describe **the resource currently limiting throughput**, not permanent labels of an application:
 
-- **CPU-bound**: phần thời gian quan trọng của workload dùng CPU để tính toán, chuyển đổi dữ liệu, mã hóa, nén, parse, validate phức tạp. Khi tăng năng lực CPU khả dụng hoặc giảm lượng tính toán, throughput có thể cải thiện rõ rệt.
-- **IO-bound**: workload thường phải chờ thao tác I/O như đọc file, truy vấn database, ghi kết quả, gọi API hoặc truyền dữ liệu qua mạng. CPU có thể nhàn rỗi trong lúc luồng đang chờ.
-- **Mixed workload**: một pipeline có nhiều giai đoạn khác nhau. Reader có thể đợi database, processor chạy CPU và writer đợi commit. Nút thắt có thể chuyển vị trí khi thay đổi concurrency hoặc tối ưu một giai đoạn.
+- **CPU-bound**: a significant portion of the workload's time uses CPU for computation, data transformation, encryption, compression, parsing, or complex validation. Increasing available CPU capacity or reducing computation can noticeably improve throughput.
+- **IO-bound**: the workload frequently waits on I/O operations such as reading files, querying databases, writing results, calling APIs, or transferring data over the network. CPU may sit idle while threads wait.
+- **Mixed workload**: a pipeline with multiple distinct stages. The reader may wait on the database, the processor may burn CPU, and the writer may wait on commits. The bottleneck can shift when concurrency changes or when one stage is optimized.
 
-**Điểm cốt lõi:** phân loại bằng **đo đạc trong điều kiện tải đại diện**, không chỉ nhìn tên `ItemReader` hay `ItemProcessor`.
+**Key takeaway:** classify through **measurement under representative load**, not simply by looking at the names `ItemReader` or `ItemProcessor`.
 
-## 2. Dấu hiệu nhận biết CPU-bound và IO-bound
+## 2. Signs for Identifying CPU-bound vs. IO-bound
 
-| Góc nhìn | CPU-bound thường gặp | IO-bound thường gặp | Cần lưu ý |
+| Perspective | Typical CPU-bound | Typical IO-bound | Things to Watch |
 |---|---|---|---|
-| CPU sử dụng | Gần giới hạn core/quota trong thời gian dài | Còn dư CPU trong khi job chậm | CPU thấp cũng có thể do lock, pause hoặc một luồng tuần tự |
-| Trạng thái luồng | Nhiều luồng `RUNNABLE` thực sự dùng CPU | Nhiều luồng chờ socket, disk, database, pool | `RUNNABLE` trong JVM không tự chứng minh đang tính toán |
-| Profiling | Nhiều CPU samples trong parser, thuật toán, serialization | Nhiều thời gian wall-clock ở JDBC, network, file I/O | Profile CPU và wall-clock phải được đọc riêng |
-| Khi tăng luồng | Tăng đến gần số core có ích rồi bão hòa | Có thể tiếp tục tăng đến giới hạn I/O hoặc dependency | Connection pool, rate limit và lock có thể chặn tăng tốc |
-| Khi tăng CPU quota/core | Có thể cải thiện nếu thực sự đang thiếu CPU | Thường ít tác dụng khi I/O là nút thắt | GC và CPU throttling làm chẩn đoán khó hơn |
-| Khi cải thiện truy vấn/batch write | Ít tác dụng nếu thời gian SQL vốn rất nhỏ | Có thể cải thiện mạnh | Phải đo bằng query timing, execution plan |
-| Rủi ro khi scaling | GC, bộ nhớ, context switching | DB saturation, connection timeout, lock và overload API | Hai nhóm rủi ro có thể xuất hiện cùng lúc |
+| CPU utilization | Near core/quota limit for sustained periods | Spare CPU available while the job is slow | Low CPU can also be caused by locks, pauses, or a single sequential thread |
+| Thread state | Many `RUNNABLE` threads actively using CPU | Many threads waiting on sockets, disk, database, or pools | `RUNNABLE` in the JVM does not by itself prove active computation |
+| Profiling | Many CPU samples in parsers, algorithms, serialization | High wall-clock time in JDBC, network, file I/O | CPU profiles and wall-clock profiles must be read separately |
+| When adding threads | Scales up near the useful core count then saturates | Can continue scaling up to I/O or dependency limits | Connection pools, rate limits, and locks can block speedup |
+| When increasing CPU quota/cores | Can improve if genuinely CPU-starved | Usually little effect when I/O is the bottleneck | GC and CPU throttling complicate diagnosis |
+| When optimizing queries/batch writes | Minimal effect if SQL time is already small | Can yield large improvements | Must verify with query timings and execution plans |
+| Scaling risks | GC, memory, context switching | DB saturation, connection timeouts, locks, and API overload | Both risk groups can appear at the same time |
 
-Ví dụ về **CPU-bound**:
+Example of **CPU-bound**:
 
 ~~~java
 public class RiskScoringProcessor
@@ -34,17 +34,17 @@ public class RiskScoringProcessor
 
     @Override
     public ScoredOrder process(Order order) {
-        // Giả định engine chấm điểm thực hiện lượng lớn tính toán CPU,
-        // không gọi dịch vụ từ xa hoặc database trong phép tính này.
+        // Assume the scoring engine performs heavy CPU computation,
+        // without calling remote services or the database in this calculation.
         double score = riskEngine.calculate(order);
         return new ScoredOrder(order.id(), score);
     }
 }
 ~~~
 
-Ở ví dụ này, `riskEngine` chỉ là dependency minh họa. Việc nhiều vòng tính toán, cấp phát và chuyển đổi khiến `process(...)` chiếm phần lớn CPU time là dấu hiệu cần kiểm chứng bằng profiler.
+In this example, `riskEngine` is only an illustrative dependency. Heavy computation loops, allocations, and transformations causing `process(...)` to consume most of the CPU time is a symptom to verify with a profiler.
 
-Ví dụ về **IO-bound**:
+Example of **IO-bound**:
 
 ~~~java
 public class CustomerLookupProcessor
@@ -52,18 +52,18 @@ public class CustomerLookupProcessor
 
     @Override
     public EnrichedOrder process(Order order) {
-        // Phần lớn wall time có thể nằm ở lời gọi remote.
+        // Most of the wall time may be spent in the remote call.
         Customer customer = customerClient.fetch(order.customerId());
         return new EnrichedOrder(order, customer);
     }
 }
 ~~~
 
-Ở đây `customerClient` là client nghiệp vụ minh họa; nếu sử dụng HTTP đồng bộ, mỗi lời gọi có thể chặn một worker thread trong khi chờ network. Tuy nhiên, nếu remote service rate-limit hoặc chậm do chính nó thiếu CPU, tăng luồng Spring Batch chưa chắc tạo thêm throughput.
+Here `customerClient` is an illustrative business client; if it uses synchronous HTTP, each call can block a worker thread while waiting on the network. However, if the remote service rate-limits requests or is slow because it lacks CPU itself, adding Spring Batch threads may not generate additional throughput.
 
-## 3. Nhìn toàn pipeline, không đánh giá bằng một bước
+## 3. Inspect the Entire Pipeline, Not a Single Step
 
-Với chunk-oriented step, một chunk đi qua quá trình đọc, xử lý, ghi và commit. Mỗi công đoạn có một kiểu chờ/chi phí khác nhau.
+With a chunk-oriented step, a chunk goes through reading, processing, writing, and committing. Each stage has a different type of wait or cost.
 
 ~~~mermaid
 flowchart LR
@@ -77,67 +77,67 @@ flowchart LR
     E -.-> I["WAL / lock / fsync"]
 ~~~
 
-Ví dụ một luồng đọc 1.000 bản ghi, xử lý 1.000 bản ghi và ghi thành từng chunk:
+For example, a single thread reads 1,000 records, processes 1,000 records, and writes them in chunks:
 
-| Công đoạn | Wall time đo được | Dấu hiệu |
+| Stage | Measured Wall Time | Signal |
 |---|---:|---|
-| Đọc dữ liệu | 2,5 giây | Chờ truy vấn hoặc socket |
-| Xử lý | 8,0 giây | CPU bận tính toán |
-| Ghi + commit | 4,0 giây | Chờ I/O và transaction |
-| Phần khác | 0,5 giây | Mở reader, vòng lặp framework, scheduling |
-| **Tổng** | **15,0 giây** | Workload pha trộn |
+| Data read | 2.5 seconds | Waiting on query or socket |
+| Processing | 8.0 seconds | CPU busy computing |
+| Write + commit | 4.0 seconds | Waiting on I/O and transaction |
+| Other | 0.5 seconds | Opening reader, framework loop, scheduling |
+| **Total** | **15.0 seconds** | Mixed workload |
 
-Các số trên là **minh họa cho một lần đo tuần tự**, không phải tỉ lệ chuẩn của Spring Batch. Nếu đa số thời gian ở processor, bắt đầu từ profiling CPU; nếu đa số thời gian ở JDBC, cần phân tích SQL và database. Sau khi tăng parallelism, các khoảng chờ có thể chồng lấp và tổng thời gian không còn đơn giản bằng tổng thời gian từng công đoạn.
+The numbers above are **illustrative for a single sequential run**, not a standard Spring Batch ratio. If most time is spent in the processor, start with CPU profiling; if most time is spent in JDBC, analyze SQL and the database. Once parallelism is increased, wait intervals can overlap and total time is no longer simply the sum of individual stage times.
 
-Với multi-threaded step, reader/processor/writer có thể chạy qua các worker threads; với partitioning, mỗi partition có `StepExecution` riêng; với parallel steps, các step khác nhau chạy trong flow độc lập. **Mức song song nào cũng phải chịu giới hạn tài nguyên chung**.
+With a multi-threaded step, reader/processor/writer execute across worker threads; with partitioning, each partition has its own `StepExecution`; with parallel steps, different steps run in independent flows. **Every form of parallelism is still constrained by shared resources.**
 
-## 4. Đo nút thắt bằng số liệu có thể đối chiếu
+## 4. Measuring Bottlenecks with Comparable Metrics
 
-### 4.1. Các chỉ số cơ bản
+### 4.1. Core Metrics
 
-Đặt một đường cơ sở với **một worker**, sau đó đo trước khi tăng concurrency.
+Establish a baseline with **one worker**, then measure before increasing concurrency.
 
-| Nhóm | Chỉ số nên ghi | Trả lời câu hỏi gì? |
+| Category | Metrics to Record | Question Answered |
 |---|---|---|
-| Kết quả Batch | `readCount`, `writeCount`, `filterCount`, `skipCount`, `rollbackCount` | Bao nhiêu item đã đi qua pipeline, bị lọc, skip hoặc rollback? |
-| Thời gian | `JobExecution`/`StepExecution` duration, thời gian mỗi chunk, p95/p99 khi cần | Công đoạn nào làm job chậm? |
-| Năng suất | Items/giây, bytes/giây, chunk/giây | Thêm worker có tạo thêm kết quả đúng không? |
-| CPU | Process CPU, core utilization, CPU throttling, GC CPU/time | Job có thiếu năng lực tính toán không? |
-| Memory | Heap, allocation rate, GC pause, RSS, OOM | Parallelism có làm tăng áp lực cấp phát? |
-| Executor | Active threads, queue length, reject, thời gian chờ task | Worker có thiếu luồng hoặc đang dồn hàng? |
-| Database | Query latency, DB CPU, wait events, locks, connection pool active/idle/wait | Job có đang đợi tài nguyên dữ liệu? |
-| Network / disk | RTT, bytes, IOPS, throughput, throttling | Kênh I/O nào đang giới hạn? |
+| Batch results | `readCount`, `writeCount`, `filterCount`, `skipCount`, `rollbackCount` | How many items passed through the pipeline, were filtered, skipped, or rolled back? |
+| Timing | `JobExecution`/`StepExecution` duration, per-chunk time, p95/p99 when needed | Which stage is making the job slow? |
+| Throughput | Items/second, bytes/second, chunks/second | Does adding workers produce more valid output? |
+| CPU | Process CPU, core utilization, CPU throttling, GC CPU/time | Is the job short on compute capacity? |
+| Memory | Heap, allocation rate, GC pauses, RSS, OOM | Does parallelism increase allocation pressure? |
+| Executor | Active threads, queue length, rejections, task wait time | Are workers short on threads or queuing up? |
+| Database | Query latency, DB CPU, wait events, locks, connection pool active/idle/wait | Is the job waiting on data resources? |
+| Network / disk | RTT, bytes, IOPS, throughput, throttling | Which I/O channel is the limit? |
 
-**Throughput** thường được tính như sau:
+**Throughput** is commonly calculated as:
 
 \[
-\text{write throughput} = \frac{\text{số item ghi thành công trong khoảng đo}}{\text{số giây của khoảng đo}}
+\text{write throughput} = \frac{\text{successfully written items in the measurement window}}{\text{seconds in the measurement window}}
 \]
 
-Với job có `ItemProcessor` lọc item (trả `null`) hoặc cấu hình skip, số item đọc **không bằng** số item ghi. Nếu một writer ghi nhiều record cho mỗi item hoặc ghi vào các hệ thống khác nhau, cần định nghĩa đơn vị throughput phù hợp nghiệp vụ.
+For jobs whose `ItemProcessor` filters items (returns `null`) or configures skips, items read **do not equal** items written. If a writer writes multiple records per item or writes to different systems, define a throughput unit that fits the business domain.
 
-CPU utilization nên hiểu theo **CPU quota/core khả dụng của tiến trình/container**, thay vì chỉ theo tổng CPU vật lý của host. Ví dụ một container bị giới hạn hai vCPU có thể đã bão hòa dù dashboard của host 32-core báo CPU rất thấp.
+CPU utilization should be interpreted against the **CPU quota/cores available to the process or container**, rather than only the host's total physical CPU. For example, a container capped at two vCPUs can be completely saturated even while a 32-core host dashboard reports very low overall CPU.
 
-### 4.2. Phân biệt CPU time và wall-clock time
+### 4.2. Distinguishing CPU Time from Wall-Clock Time
 
-- **Wall-clock time** là thời gian từ lúc bắt đầu đến lúc kết thúc một thao tác. Nó bao gồm tính toán, chờ I/O, lock, scheduling và các loại pause.
-- **CPU time** là lượng thời gian CPU thực sự dùng để chạy mã của luồng/tiến trình trong khoảng đó. Nó không bao gồm phần lớn thời gian block chờ I/O.
+- **Wall-clock time** is the elapsed time from the start to the end of an operation. It includes computation, I/O waits, locks, scheduling, and pauses.
+- **CPU time** is the amount of time the CPU actually spends executing the thread's or process's code during that interval. It excludes most time spent blocked waiting on I/O.
 
-Ví dụ thao tác mất 100 ms wall-clock nhưng chỉ dùng 4 ms CPU thì khả năng lớn là đang chờ tài nguyên hoặc bị trì hoãn. Ngược lại, thao tác mất 100 ms wall-clock và tiêu thụ gần 100 ms CPU trên một luồng có thể là CPU-heavy. Không kết luận từ một mẫu duy nhất: hãy đo nhiều lần, loại trừ warmup, GC, lock contention và nghẽn bên ngoài.
+For example, an operation taking 100 ms wall-clock time while using only 4 ms of CPU is very likely waiting on a resource or being delayed. Conversely, an operation taking 100 ms wall-clock time and consuming nearly 100 ms of CPU on one thread may be CPU-heavy. Never conclude from a single sample: measure across multiple runs and rule out warmup, GC, lock contention, and external bottlenecks.
 
-**Công cụ quan sát thường dùng:**
+**Common observability tools:**
 
-- **Java Flight Recorder (JFR)** hoặc profiler hỗ trợ CPU sampling, allocation và event chờ: chỉ ra call stack tốn CPU, GC và blocking behavior.
-- **Thread dump** lấy theo nhiều thời điểm: giúp phát hiện luồng đợi JDBC/socket, lock hoặc thread pool. Một snapshot đơn lẻ ít giá trị để khẳng định nút thắt.
-- **Micrometer / Spring Boot Actuator** khi đã tích hợp: theo dõi CPU, JVM, executor, connection pool và những metric Batch phù hợp với phiên bản/cấu hình thực tế.
-- **Database monitoring**: execution plan, slow query, lock wait, active connections và thống kê I/O; các chỉ số này thường giải thích vì sao CPU của ứng dụng còn rảnh.
-- **JobRepository**: đối chiếu `BATCH_JOB_EXECUTION`, `BATCH_STEP_EXECUTION` hoặc `JobExplorer` với log chứa `jobExecutionId`/`stepExecutionId` để biết đoạn nào chạy lâu, lỗi hoặc restart.
+- **Java Flight Recorder (JFR)** or profilers supporting CPU sampling, allocation, and wait events: reveals CPU-heavy call stacks, GC, and blocking behavior.
+- **Thread dumps** captured at multiple timestamps: helps detect threads waiting on JDBC/sockets, locks, or thread pools. A single snapshot offers little proof of a bottleneck.
+- **Micrometer / Spring Boot Actuator** when integrated: tracks CPU, JVM, executors, connection pools, and Batch metrics matching your actual version and configuration.
+- **Database monitoring**: execution plans, slow queries, lock waits, active connections, and I/O statistics; these metrics often explain why application CPU remains idle.
+- **JobRepository**: cross-reference `BATCH_JOB_EXECUTION`, `BATCH_STEP_EXECUTION`, or `JobExplorer` with logs containing `jobExecutionId`/`stepExecutionId` to see which segments ran long, failed, or restarted.
 
-Đừng gắn `jobExecutionId` hay mã item làm **label/tag cho metrics** vì cardinality tăng vô hạn. Đặt các ID riêng trong log/tracing để truy vết; chỉ dùng metric tags có tập giá trị có kiểm soát.
+Do not attach `jobExecutionId` or item IDs as **metric labels/tags** because cardinality grows without bound. Keep those specific IDs in logs or traces for correlation; only use metric tags with a bounded set of values.
 
-### 4.3. Đo thời gian chunk bằng listener
+### 4.3. Measuring Chunk Duration with a Listener
 
-Một `ChunkListener` có thể cung cấp đường cơ sở về wall time mà không cần thay đổi logic nghiệp vụ. Ví dụ Java 17, Spring Batch 5.x:
+A `ChunkListener` can provide a wall-time baseline without changing business logic. Java 17, Spring Batch 5.x example:
 
 ~~~java
 import java.util.concurrent.TimeUnit;
@@ -155,7 +155,7 @@ public class ChunkTimingListener implements ChunkListener {
     private static final Logger log =
             LoggerFactory.getLogger(ChunkTimingListener.class);
 
-    // Một giá trị bắt đầu cho mỗi thread chạy chunk.
+    // One start timestamp per thread executing a chunk.
     private final ThreadLocal<Long> startedAt = new ThreadLocal<>();
 
     @Override
@@ -199,7 +199,7 @@ public class ChunkTimingListener implements ChunkListener {
 }
 ~~~
 
-Gắn listener vào một chunk step đang có:
+Attach the listener to an existing chunk step:
 
 ~~~java
 return new StepBuilder("ordersStep", jobRepository)
@@ -211,94 +211,94 @@ return new StepBuilder("ordersStep", jobRepository)
         .build();
 ~~~
 
-`Order`, `reader`, `processor`, `writer`, `transactionManager` và `chunkTimingListener` ở đoạn thứ hai là các dependency/bean nghiệp vụ cần có trước. `ThreadLocal` tránh trộn thời gian giữa các worker chạy song song và được dọn trong callback kết thúc/lỗi.
+`Order`, `reader`, `processor`, `writer`, `transactionManager`, and `chunkTimingListener` in the second snippet are pre-existing business dependencies/beans. `ThreadLocal` avoids mixing timings between concurrent workers and is cleaned up in the completion/error callbacks.
 
-**Giới hạn của phép đo:** đây là **wall time toàn chunk**, không đo riêng CPU time, reader hay writer. `readCount`/`writeCount` là bộ đếm tích lũy tại thời điểm callback, không phải số item của riêng chunk vừa kết thúc. Log mỗi chunk ở `DEBUG` chỉ nên bật có kiểm soát; trong production có thể lấy mẫu hoặc tổng hợp histogram. Để tìm chính xác vị trí chờ, kết hợp profiling, JDBC metrics và phép đo độc lập cho từng giai đoạn.
+**Measurement limitations:** this measures **total chunk wall time**, not CPU time, reader time, or writer time separately. `readCount`/`writeCount` are cumulative counters at callback time, not the item count of just the chunk that finished. Per-chunk `DEBUG` logging should only be enabled selectively; in production, prefer sampling or histogram aggregation. To pinpoint exact wait locations, combine profiling, JDBC metrics, and independent timing per stage.
 
-## 5. Thí nghiệm phân loại bằng cách tăng concurrency
+## 5. Classification Experiment by Stepping Up Concurrency
 
-Giữ nguyên dataset, schema/index, cấu hình DB, loại VM/container, kích thước chunk và điều kiện tải bên ngoài. Sau đó chạy cùng logic với một, hai, bốn worker; ít nhất lặp nhiều lần và ghi trung vị/tốc độ dao động để tránh kết luận từ warmup hoặc noisy neighbor.
+Keep the dataset, schema/indexes, DB configuration, VM/container type, chunk size, and external load conditions fixed. Then run the same logic with one, two, and four workers; repeat across multiple runs and record the median and variance to avoid drawing conclusions from warmup or noisy neighbors.
 
-**Kịch bản A — thiên về CPU:**
+**Scenario A — CPU-oriented:**
 
-| Worker đồng thời | Throughput giả định | CPU của container bốn vCPU | Nhận định |
+| Concurrent Workers | Hypothetical Throughput | CPU on a 4-vCPU Container | Assessment |
 |---:|---:|---:|---|
-| 1 | 100 item/s | Khoảng 1 vCPU bận | Một luồng đang giới hạn năng lực tính toán |
-| 2 | 195 item/s | Khoảng 2 vCPU bận | Tăng gần tuyến tính |
-| 4 | 365 item/s | Gần 4 vCPU bận | Có lợi nhưng đã gần giới hạn |
-| 8 | 370 item/s | Vẫn gần 4 vCPU, nhiều contention | Tăng luồng không còn lợi ích đáng kể |
+| 1 | 100 items/s | ~1 vCPU busy | Single thread limits compute capacity |
+| 2 | 195 items/s | ~2 vCPUs busy | Nearly linear scaling |
+| 4 | 365 items/s | Nearly 4 vCPUs busy | Beneficial, approaching the limit |
+| 8 | 370 items/s | Still near 4 vCPUs, high contention | Adding threads yields no meaningful gain |
 
-**Kịch bản B — thiên về chờ database:**
+**Scenario B — Database-wait-oriented:**
 
-| Worker đồng thời | Throughput giả định | CPU ứng dụng | DB connection wait |
+| Concurrent Workers | Hypothetical Throughput | Application CPU | DB Connection Wait |
 |---:|---:|---|---|
-| 1 | 100 item/s | Thấp | Thấp |
-| 2 | 180 item/s | Còn dư | Thấp |
-| 4 | 260 item/s | Còn dư | Bắt đầu tăng |
-| 8 | 240 item/s | Còn dư | Cao, có timeout/lock |
+| 1 | 100 items/s | Low | Low |
+| 2 | 180 items/s | Spare capacity | Low |
+| 4 | 260 items/s | Spare capacity | Starting to rise |
+| 8 | 240 items/s | Spare capacity | High, with timeouts/locks |
 
-Đây là **các số minh họa** để nhận biết dạng xu hướng, không phải benchmark hay ngưỡng chuẩn. Kịch bản B không nên kết luận “tăng DB pool là đủ”: truy vấn có thể đang lock lẫn nhau, database có thể hết CPU/I/O hoặc hệ thống downstream có giới hạn request.
+These are **illustrative numbers** for recognizing trend shapes, not benchmarks or standard thresholds. In Scenario B, do not jump to "increasing the DB pool is enough": queries may be locking each other, the database may be out of CPU/I/O, or a downstream system may have request limits.
 
-Một quy trình thực nghiệm phù hợp:
+A suitable experimental workflow:
 
-1. **Chốt mục tiêu:** ví dụ 2 triệu item trong 30 phút, độ đúng dữ liệu tuyệt đối, không vượt giới hạn 20 kết nối DB của job.
-2. **Đo baseline:** thử một worker, thu throughput, wall time, CPU, GC, read/write/skip, SQL latency, connection wait.
-3. **Tìm thao tác chiếm thời gian:** dùng profiling + log và số liệu DB để phân biệt tính toán với chờ.
-4. **Đổi một biến mỗi lần:** tăng worker hoặc tối ưu SQL hoặc đổi chunk size, không thay tất cả cùng lúc.
-5. **Đo lại và so sánh:** theo dõi throughput, p95, phân bố thời gian partition, lỗi, lock, memory và tài nguyên downstream.
-6. **Kiểm tra failure/restart:** inject lỗi ở giữa chunk hoặc partition; đảm bảo không trùng/bỏ sót và xác định chi phí recovery.
-7. **Chọn cấu hình vận hành:** giữ mức concurrency có hiệu quả ổn định và dư địa tài nguyên, không lấy giá trị nhanh nhất trong một phép thử ngắn.
+1. **Lock the target:** e.g., 2 million items in 30 minutes, strict data correctness, staying within the job's 20-DB-connection cap.
+2. **Measure the baseline:** test with one worker and capture throughput, wall time, CPU, GC, read/write/skip counts, SQL latency, and connection waits.
+3. **Locate time-consuming operations:** use profiling + logs and DB metrics to separate computation from waiting.
+4. **Change one variable at a time:** increase workers, optimize SQL, or adjust chunk size—never change everything at once.
+5. **Re-measure and compare:** track throughput, p95, partition duration distribution, errors, locks, memory, and downstream resources.
+6. **Test failure/restart:** inject a failure mid-chunk or mid-partition; verify there are no duplicates/omissions and measure recovery cost.
+7. **Select operating configuration:** pick a concurrency level with stable efficiency and resource headroom, rather than the fastest spike from a brief test.
 
-## 6. Mô hình tính toán và giới hạn tăng tốc
+## 6. Quantitative Models and Speedup Limits
 
-### 6.1. Amdahl’s Law: không phải mọi phần đều song song hóa được
+### 6.1. Amdahl's Law: Not Everything Can Be Parallelized
 
-Nếu `s` là tỉ lệ thời gian bắt buộc tuần tự và `N` là số worker xử lý phần còn lại theo giả định lý tưởng:
+If `s` is the fraction of time that must remain sequential and `N` is the number of workers handling the remainder under ideal assumptions:
 
 \[
 S(N) = \frac{1}{s + \frac{1-s}{N}}
 \]
 
-Ví dụ 20% thời gian của chương trình là tuần tự (`s = 0{,}2`), với bốn worker:
+For example, if 20% of the program's time is sequential (`s = 0.2`), with four workers:
 
 \[
-S(4) = \frac{1}{0{,}2 + 0{,}8/4} = 2{,}5
+S(4) = \frac{1}{0.2 + 0.8/4} = 2.5
 \]
 
-Tức là theo mô hình đơn giản, tốc độ tối đa chỉ khoảng **2,5 lần**, không phải bốn lần. Đây là giới hạn lý tưởng **không tính overhead**, cache miss, DB contention, lock hay giao tiếp mạng. Với Spring Batch, throughput còn bị chặn bởi reader, writer, JobRepository, transaction và nguồn dữ liệu chung.
+That means under the simple model, maximum speedup is only around **2.5x**, not four times. This is an ideal upper bound **excluding overhead**, cache misses, DB contention, locks, or network communication. In Spring Batch, throughput is further constrained by the reader, writer, JobRepository, transactions, and shared data sources.
 
-### 6.2. Little’s Law: liên hệ số việc đang xử lý với độ trễ
+### 6.2. Little's Law: Relating Work-in-Progress to Latency
 
-Ở trạng thái ổn định, một hệ thống có thể được ước lượng theo:
+In steady state, a system can be approximated by:
 
 \[
 L = \lambda W
 \]
 
-Trong đó `L` là số request/item trung bình đang ở trong hệ thống, `\lambda` là tốc độ hoàn tất (item/giây), `W` là thời gian trung bình mỗi item ở trong hệ thống (giây). Nếu riêng một lời gọi I/O phải giữ 20 ms và muốn hỗ trợ 400 lời gọi/giây ở trạng thái ổn định, số lời gọi I/O đang chờ/xử lý trung bình tối thiểu khoảng `400 × 0,020 = 8`.
+Where `L` is the average number of requests/items in the system, `\lambda` is the completion rate (items/second), and `W` is the average time each item spends in the system (seconds). If a single I/O call takes 20 ms and you want to sustain 400 calls/second in steady state, the minimum average number of concurrent waiting/in-flight I/O calls is approximately `400 × 0.020 = 8`.
 
-Phép tính **không tự suy ra cần đúng tám worker Spring Batch**: mỗi worker còn có CPU, chunk buffering, commit và các lời gọi khác; một worker có thể tạo nhiều request bất đồng bộ hoặc chỉ một request đồng bộ. Dùng mô hình làm điểm khởi đầu cho thí nghiệm, rồi giới hạn bởi connection pool, rate limit và khả năng chịu tải downstream.
+This calculation **does not automatically imply you need exactly eight Spring Batch workers**: each worker also performs CPU work, chunk buffering, commits, and other calls; a single worker might issue multiple asynchronous requests or just one synchronous request. Use the model as a starting point for experiments, then constrain it by connection pools, rate limits, and downstream capacity.
 
-## 7. Chọn mô hình mở rộng Spring Batch dựa trên nút thắt
+## 7. Choosing a Spring Batch Scaling Model Based on the Bottleneck
 
-| Bối cảnh đo được | Hướng tiếp cận | Điều kiện và rủi ro cần kiểm soát |
+| Measured Context | Recommended Approach | Conditions and Risks to Control |
 |---|---|---|
- Processor CPU-heavy, có nhiều core rảnh | Partitioning trên cùng JVM hoặc multi-threaded step | Reader/writer thread-safe, overhead vừa phải; CPU/heap không bị cạn |
- CPU đã bão hòa một host, workload chia được | Remote partitioning / nhiều JVM hoặc nâng CPU quota | Data locality, chi phí message, job metadata, retry, restart, idempotency |
- DB/API chậm nhưng còn khả năng xử lý song song | Local partitioning với số worker có giới hạn | DB pool, lock, rate limit, index, transaction duration |
- Một SQL query hoặc write bị nghẽn | Tối ưu SQL, index, batch write, giảm round trip | Tăng thread chưa chắc giúp; kiểm chứng execution plan và khóa |
- Nhiều step độc lập về dữ liệu và thứ tự | Parallel steps / flows | Bảo đảm không tranh chấp cùng bảng/record và thứ tự phụ thuộc |
- Dữ liệu có vùng khóa tách biệt | Partition theo ID, ngày, tenant hoặc hash | Cân bằng khối lượng, không trùng/bỏ sót, tên partition ổn định để restart |
- I/O phụ thuộc dịch vụ có rate limit nghiêm | Giới hạn concurrency, retry có backoff và điều tiết | Tránh retry storm, timeout, làm quá tải dịch vụ |
- Mức tải thấp, overhead parallel lớn | Giữ step đơn luồng | Cấu hình đơn giản, dễ kiểm chứng, ít tranh chấp tài nguyên |
+| CPU-heavy processor, spare cores available | Partitioning on the same JVM or multi-threaded step | Thread-safe reader/writer, moderate overhead; CPU/heap not exhausted |
+| CPU saturated on a single host, divisible workload | Remote partitioning / multiple JVMs or higher CPU quota | Data locality, messaging overhead, job metadata, retry, restart, idempotency |
+| DB/API is slow but supports concurrent processing | Local partitioning with a bounded worker count | DB pool, locks, rate limits, indexes, transaction duration |
+| A single SQL query or write is congested | Optimize SQL, indexes, batch writes, reduce round trips | Adding threads may not help; inspect execution plans and locks |
+| Multiple steps are independent in data and ordering | Parallel steps / flows | Ensure no contention on the same table/records and respect dependencies |
+| Data has disjoint key ranges | Partition by ID, date, tenant, or hash | Balance volume, avoid duplicates/gaps, keep partition names stable for restart |
+| I/O depends on a strictly rate-limited service | Cap concurrency, retry with backoff, and throttle | Avoid retry storms, timeouts, and overloading the service |
+| Low load where parallel overhead is large | Keep a single-threaded step | Simple configuration, easy verification, minimal resource contention |
 
-**CPU-bound không có nghĩa luôn phải dùng multi-threaded step.** Với một `ItemReader` stateful không an toàn khi gọi đồng thời, partitioning thường giúp tạo reader scoped riêng cho từng partition và rõ ràng hơn về checkpoint. Nếu job có nhiều bước độc lập, parallel flows có thể phù hợp hơn cách chia các item của một step.
+**CPU-bound does not always mean using a multi-threaded step.** With a stateful `ItemReader` that is unsafe for concurrent calls, partitioning usually helps by creating separately scoped readers per partition with clearer checkpoints. If the job has multiple independent stages, parallel flows may fit better than splitting items within a single step.
 
-**IO-bound cũng không mặc nhiên cần hàng trăm thread.** Với DB có 16 kết nối, 100 worker cùng giữ cursor và ghi transaction có thể làm pool nghẽn, tăng latency và giảm throughput. Số connection cần cho reader, writer, JobRepository và những tác vụ khác có thể lớn hơn một connection mỗi worker.
+**IO-bound also does not automatically require hundreds of threads.** With a DB allowing 16 connections, 100 workers holding cursors and committing transactions can saturate the pool, increase latency, and drop throughput. Total connections needed by readers, writers, JobRepository, and background tasks may exceed one connection per worker.
 
-### Ví dụ Java config: giới hạn tài nguyên khi partition
+### Java Config Example: Bounding Resources During Partitioning
 
-Giả sử `workerStep` và `partitioner` đã được khai báo, có thể thử một manager step với tám partition nhưng chỉ bốn worker chạy đồng thời:
+Assuming `workerStep` and `partitioner` are already declared, you can configure a manager step with eight partitions while limiting concurrency to four workers:
 
 ~~~java
 @Bean
@@ -327,83 +327,83 @@ public Step ordersManagerStep(
 }
 ~~~
 
-Đoạn này cần các import chuẩn của Spring Batch, Spring Framework và những bean nghiệp vụ tương ứng; nó chỉ trình bày phần manager của Java config. **`gridSize=8` chỉ là số phần việc đề nghị**, không phải tám luồng đồng thời. `Partitioner` quyết định cách tạo context và số partition thực tế, trong khi `ThreadPoolTaskExecutor` giới hạn mức đồng thời tại bốn.
+This snippet requires standard Spring Batch and Spring Framework imports along with the corresponding business beans; it illustrates only the manager side of the Java config. **`gridSize=8` is only a suggested number of work slices**, not eight concurrent threads. The `Partitioner` decides how contexts and actual partitions are created, while `ThreadPoolTaskExecutor` caps concurrency at four.
 
-Khi thử tăng lên tám worker, phải kiểm tra **CPU/core quota, JDBC pool, DB wait, GC và wall time của partition chậm nhất**. Nếu partition lệch dữ liệu (ví dụ 90% item dồn vào một khoảng ID), worker chậm nhất có thể quyết định tổng thời gian job dù có nhiều worker rảnh.
+When testing an increase to eight workers, inspect **CPU/core quota, JDBC pool, DB waits, GC, and the wall time of the slowest partition**. If partitions are skewed (for example, 90% of items fall into one ID range), the slowest worker can dictate overall job duration even while other workers sit idle.
 
-## 8. Các bẫy thường làm sai kết luận
+## 8. Common Traps That Skew Conclusions
 
-### “CPU thấp nghĩa là IO-bound”
+### "Low CPU means IO-bound"
 
-Sai trong nhiều trường hợp. CPU thấp còn có thể do `synchronized` lock, thread pool thiếu worker, task bị deadlock, scheduler throttling, database transaction lock hoặc chỉ một worker đang chạy trên máy nhiều core. Cần kiểm tra trạng thái luồng, queue và các nguồn wait.
+False in many cases. Low CPU can also come from `synchronized` locks, a thread pool short on workers, deadlocked tasks, scheduler throttling, database transaction locks, or a single worker running on a multi-core host. Check thread states, queues, and wait sources.
 
-### “CPU 100% nghĩa là processor cần tối ưu”
+### "100% CPU means the processor needs optimization"
 
-Chưa chắc. CPU có thể nằm ở GC, nén/giải nén driver, serialization, log formatter hoặc vòng retry lỗi. CPU profiling phải chỉ ra stack thực tế. Với container, CPU throttling có thể khiến tiến trình đạt quota và wall time vẫn cao.
+Not necessarily. CPU time can be spent in GC, driver compression/decompression, serialization, log formatters, or error retry loops. CPU profiling must confirm the actual hot stacks. Inside containers, CPU throttling can cause the process to hit its quota while wall time remains high.
 
-### “I/O chậm thì tăng luồng là xong”
+### "If I/O is slow, just add threads"
 
-Nếu DB bị giới hạn IOPS, hot row lock hoặc API rate limit, tăng concurrency chỉ tạo thêm hàng đợi và lỗi timeout. Cần tối ưu truy vấn, batching, backpressure và cách chia dữ liệu. Retry không có backoff còn có thể làm trạng thái overload nghiêm trọng hơn.
+If the DB is constrained by IOPS, hot-row locks, or API rate limits, increasing concurrency only creates longer queues and timeouts. Optimize queries, batching, backpressure, and data splitting instead. Retries without backoff can worsen an overload state.
 
-### “Đọc/ghi đạt nhiều item hơn là job đã nhanh hơn”
+### "Reading/writing more items means the job is faster"
 
-`readCount` có thể tăng trong khi `writeCount` không tăng tương ứng do filter/skip hoặc rollback. Một benchmark chỉ đo số đọc cũng có thể bỏ qua lỗi dữ liệu và side effect. Hãy so sánh **kết quả nghiệp vụ được commit/đối soát**, không chỉ tốc độ gọi processor.
+`readCount` can increase while `writeCount` does not increase proportionally due to filtering, skipping, or rollbacks. A benchmark measuring only read throughput can miss data errors and side effects. Compare **committed/reconciled business outcomes**, not just processor invocation rates.
 
-### “Tăng partition luôn tốt cho restart”
+### "More partitions are always better for restarts"
 
-Partitioning lưu `StepExecution` theo partition, giúp restart vùng lỗi. Nhưng nếu thay đổi ranh giới hoặc tên partition giữa lần chạy lỗi và lần restart, việc khớp metadata trở nên rủi ro. Phải chốt phạm vi dữ liệu, thiết kế writer idempotent và giữ tên partition ổn định.
+Partitioning stores `StepExecution` per partition, enabling targeted restarts for failed ranges. However, changing partition boundaries or names between a failed run and its restart makes metadata matching risky. Lock down data ranges, design idempotent writers, and keep partition names deterministic.
 
-### “Benchmark chạy ngay trên laptop là đại diện production”
+### "A laptop benchmark represents production"
 
-Laptop khác server ở CPU quota, cache, disk I/O, độ trễ mạng, connection pool và dữ liệu. Dùng môi trường tải đại diện, log cấu hình, đo nhiều lượt và kiểm soát các tiến trình khác. Nếu chạy benchmark sau khi cache đã nóng, cần ghi nhận rõ vì kết quả có thể khác lần chạy lạnh.
+Laptops differ from servers in CPU quota, caches, disk I/O, network latency, connection pools, and data volume. Use a representative load environment, log configurations, run multiple trials, and control background processes. If running benchmarks after caches are warm, note it explicitly because results can differ from cold runs.
 
-## 9. Kịch bản thực hành: quyết định mở rộng một job xử lý đơn hàng
+## 9. Hands-On Scenario: Deciding How to Scale an Order Processing Job
 
-**Bài toán:** Spring Batch đọc 3 triệu đơn hàng từ database, tính phí rồi ghi bảng kết quả. SLA là hoàn thành trong 45 phút; hiện mất 90 phút. Ứng dụng có giới hạn bốn vCPU, DB chỉ cấp tối đa 20 connection cho batch.
+**Problem:** Spring Batch reads 3 million orders from a database, calculates fees, and writes to a target table. The SLA is 45 minutes; it currently takes 90 minutes. The application has a 4-vCPU limit, and the DB allows at most 20 connections for batch.
 
-**Bước 1 — Thu số liệu:** chạy với một worker và đo thời gian reader/processor/writer, process CPU/core quota, GC, SQL latency, kết nối DB, throughput và các lỗi. Giả sử số liệu cho thấy 70% wall time nằm ở truy vấn đọc không có index phù hợp, CPU ứng dụng chỉ dùng dưới một vCPU.
+**Step 1 — Collect metrics:** run with one worker and measure reader/processor/writer durations, process CPU/core quota, GC, SQL latency, DB connections, throughput, and errors. Suppose the data shows 70% of wall time is spent in a read query lacking a proper index, while application CPU uses less than one vCPU.
 
-**Bước 2 — Khắc phục nguyên nhân chính:** phân tích execution plan và bổ sung index phù hợp (sau kiểm tra ảnh hưởng ghi), dùng paging/keyset/partition boundaries ổn định nếu hợp với schema, giảm query round trips. Đo lại trước khi đổi kiến trúc.
+**Step 2 — Fix the primary cause:** inspect the execution plan and add an appropriate index (after checking write impact), use paging/keyset pagination or stable partition boundaries suited to the schema, and cut query round trips. Re-measure before changing architecture.
 
-**Bước 3 — Thử partition:** chia dữ liệu thành các vùng ID hoặc ngày không giao nhau; bắt đầu với hai rồi bốn worker. Ghi thêm `jobExecutionId`, `stepExecutionId` và vùng dữ liệu vào log để xem worker chậm. Không chia dải ID chỉ dựa trên giả định dữ liệu phân bố đều nếu thực tế khóa bị khuyết.
+**Step 3 — Test partitioning:** split data into non-overlapping ID or date ranges; start with two, then four workers. Log `jobExecutionId`, `stepExecutionId`, and the data range to spot slow workers. Do not split ID ranges assuming uniform distribution if actual keys have gaps.
 
-**Bước 4 — Kiểm soát tài nguyên:** đảm bảo số connection thực tế cho reader, writer và JobRepository nằm trong hạn mức 20; xem lock, p95 SQL latency và queue wait. Nếu sau bốn worker database bão hòa, dừng tăng concurrency và tối ưu I/O tiếp.
+**Step 4 — Control resources:** keep actual connections used by readers, writers, and JobRepository within the 20-connection budget; watch locks, p95 SQL latency, and queue waits. If the database saturates beyond four workers, stop raising concurrency and optimize I/O further.
 
-**Bước 5 — Kiểm chứng đúng dữ liệu:** dùng khóa nghiệp vụ duy nhất, writer idempotent, dữ liệu nguồn có cutoff/snapshot rõ ràng và kế hoạch restart khi partition lỗi. So sánh count và tổng giá trị tiền trước/sau.
+**Step 5 — Verify data correctness:** use unique business keys, idempotent writers, clear source data cutoffs/snapshots, and a restart plan for failed partitions. Compare record counts and total monetary amounts before and after.
 
-**Bước 6 — Quyết định:** nếu sau tối ưu query và bốn worker job hoàn thành trong 35–40 phút ổn định, đạt SLA mà vẫn còn tài nguyên dự phòng, không cần mở rộng phân tán chỉ vì có thể triển khai thêm JVM. Nếu CPU của host tiếp tục là nút thắt sau tối ưu và workload tách được, mới cân nhắc tăng core hoặc remote partitioning.
+**Step 6 — Decide:** if after query optimization and four workers the job consistently finishes in 35–40 minutes, meeting the SLA with spare resource headroom, there is no need for distributed scaling just because more JVMs could be deployed. Only consider adding cores or remote partitioning if host CPU remains the bottleneck after optimization and the workload is separable.
 
-Kết quả trong kịch bản chỉ minh họa cách ra quyết định; không phải cam kết một mức tăng tốc cụ thể.
+Outcomes in this scenario only illustrate decision-making; they do not guarantee a specific speedup.
 
-## 10. Checklist vận hành và câu hỏi tự kiểm tra
+## 10. Operational Checklist and Self-Check Questions
 
-Trước khi chấp nhận một thay đổi concurrency:
+Before accepting a concurrency change:
 
-1. Có baseline đủ đại diện và đo **CPU time, wall time, throughput** cùng lúc không?
-2. Đã phân tích reader, processor, writer, commit và dependency ngoài JVM chưa?
-3. Có nhìn thấy DB connection wait, lock, query latency, queue, GC và container CPU throttling không?
-4. Thử lần lượt một, hai, bốn worker có cải thiện throughput **ghi thành công** hay chỉ tạo thêm hàng chờ?
-5. Reader/processor/writer có thread-safe hoặc được tách instance bằng `@StepScope`/partition đúng cách không?
-6. Khi restart, dữ liệu đầu vào, tên partition và checkpoint có còn ổn định không?
-7. Writer/side effect có cơ chế chống trùng, retry có giới hạn và skip có quy trình đối soát không?
-8. Kết quả đã đáp ứng SLA đồng thời giữ đủ tài nguyên cho hệ thống khác chưa?
+1. Do you have a representative baseline measuring **CPU time, wall time, and throughput** together?
+2. Have you analyzed the reader, processor, writer, commit, and dependencies outside the JVM?
+3. Do you have visibility into DB connection waits, locks, query latency, queues, GC, and container CPU throttling?
+4. Does stepping through one, two, and four workers improve **successful write** throughput, or merely build queues?
+5. Are the reader/processor/writer thread-safe or properly isolated via `@StepScope`/partitioning?
+6. On restart, do input data boundaries, partition names, and checkpoints remain consistent?
+7. Do writers/side effects have deduplication, bounded retries, and reconciliation for skips?
+8. Does the result meet the SLA while leaving sufficient headroom for other systems?
 
-**Câu hỏi 1:** CPU ứng dụng chỉ 25%, nhưng một luồng xử lý nén dữ liệu luôn dùng tối đa một core trên host bốn core. Đây có chắc là IO-bound?
+**Question 1:** Application CPU is only 25%, yet one compression thread continuously maxes out a single core on a four-core host. Is this definitely IO-bound?
 
-**Trả lời:** Không. Một phần tuần tự hoặc chỉ một worker có thể bị giới hạn bởi **một core**, dù trung bình tổng CPU còn rảnh. Cần xem CPU theo thread/core và khả năng song song hóa phần nén.
+**Answer:** No. A sequential section or a single worker can be bottlenecked by **one core**, even when overall average CPU looks idle. Inspect per-thread/per-core CPU and whether compression can be parallelized.
 
-**Câu hỏi 2:** Chạy tám worker nhanh hơn một worker hai lần, sau đó SQL timeout tăng mạnh. Nên tăng tiếp lên 16 worker?
+**Question 2:** Running eight workers is twice as fast as one worker, after which SQL timeouts spike sharply. Should we increase to 16 workers?
 
-**Trả lời:** Chưa có cơ sở. Nên kiểm tra DB saturation, connection pool, lock, index, transaction và giới hạn downstream trước; thêm worker có thể chỉ làm tăng queue và lỗi.
+**Answer:** There is no basis for doing so. Check DB saturation, connection pool, locks, indexes, transactions, and downstream limits first; adding more workers will likely just increase queues and errors.
 
-**Câu hỏi 3:** `ItemProcessor` mất 10 ms mỗi item. Như vậy có chắc là CPU-bound?
+**Question 3:** `ItemProcessor` takes 10 ms per item. Does that prove it is CPU-bound?
 
-**Trả lời:** Không. 10 ms là wall time, có thể bao gồm chờ gọi API, database hoặc lock. Cần profiling, CPU time và instrument các lời gọi trong processor.
+**Answer:** No. 10 ms is wall time, which can include waiting on API calls, database queries, or locks. Profile CPU time and instrument the calls inside the processor.
 
-**Câu hỏi 4:** Vì sao hai job có cùng số item và chunk size lại cần mức concurrency khác nhau?
+**Question 4:** Why do two jobs with the same item count and chunk size require different concurrency levels?
 
-**Trả lời:** Vì chi phí CPU/item, độ trễ I/O, cách phân bố dữ liệu, số kết nối, transaction, side effect, memory và yêu cầu restart có thể khác nhau. Concurrency là một quyết định dựa trên đo đạc, không phải hằng số áp dụng cho mọi job.
+**Answer:** Because per-item CPU cost, I/O latency, data distribution, connection counts, transactions, side effects, memory usage, and restart requirements can all differ. Concurrency is a measurement-driven decision, not a constant applied across all jobs.
 
-## 11. Ghi nhớ
+## 11. Key Points
 
-**CPU-bound** là tình huống năng lực tính toán giới hạn throughput; **IO-bound** là tình huống thời gian chờ đọc, ghi, database, disk hoặc mạng chi phối tốc độ xử lý. Spring Batch thực tế thường **mixed**, và nút thắt có thể thay đổi sau khi tối ưu. Vì vậy, trước khi dùng multi-threaded step, parallel steps, partitioning hay remote workers, hãy đo throughput, CPU/core quota, wall time từng giai đoạn, queue, DB wait và chi phí retry/restart. Mô hình mở rộng tốt nhất là mô hình cải thiện **kết quả nghiệp vụ chính xác** trong giới hạn tài nguyên và SLA đo được.
+**CPU-bound** describes when compute capacity limits throughput; **IO-bound** describes when waiting on reads, writes, databases, disk, or network dominates execution speed. Real-world Spring Batch workloads are often **mixed**, and bottlenecks can shift after optimizations. Therefore, before adopting multi-threaded steps, parallel steps, partitioning, or remote workers, measure throughput, CPU/core quota, per-stage wall time, queues, DB waits, and retry/restart overhead. The best scaling model is the one that improves **accurate business outcomes** within measured resource and SLA limits.

@@ -1,56 +1,56 @@
-# Kiểm tra lệnh trong trợ giúp trước khi kiểm tra nghiệp vụ
+# Checking Commands in Help Before Testing Business Logic
 
-Khi khởi động một ứng dụng Spring Shell, việc thấy dấu nhắc terminal chưa đủ để kết luận ứng dụng đã sẵn sàng. Spring có thể tạo application context thành công nhưng một lớp chứa lệnh chưa được quét, một phương thức chưa được đăng ký hoặc tên lệnh hiển thị không đúng như thiết kế. Người dùng khi đó không thể khám phá hoặc gọi đúng thao tác.
+When starting a Spring Shell application, seeing the terminal prompt is not enough to conclude the application is ready. Spring may create the application context successfully while a command class was not scanned, a method was not registered, or a command name does not display as designed. Users will then be unable to discover or invoke the intended operations properly.
 
-Vì vậy, sau khi ứng dụng khởi động, hãy kiểm tra lệnh `help` trước. Danh sách trợ giúp cho biết Spring Shell đã nhận diện những lệnh nào và mô tả ngắn của chúng. Trợ giúp chi tiết cho từng lệnh cho biết cú pháp, đối số, tùy chọn, kiểu dữ liệu và thông tin bắt buộc. Đây là bước smoke test giao diện CLI: xác nhận lớp lệnh đã được khởi tạo và công bố đúng trước khi kiểm tra dữ liệu hay quy tắc nghiệp vụ.
+Therefore, after starting the application, check the `help` command first. The help listing shows which commands Spring Shell recognized along with their short descriptions. Detailed help for each command shows its syntax, arguments, options, data types, and required flags. This acts as a CLI interface smoke test: confirming that the command layer initialized and published properly before testing data or business rules.
 
-Spring Shell hỗ trợ xây dựng ứng dụng dòng lệnh thông qua khai báo command, xử lý đối số, validation, trợ giúp và tự hoàn thành. Bài này tập trung vào một bước trong quá trình khởi tạo: đọc và kiểm tra trợ giúp để xác nhận hợp đồng giao tiếp mà ứng dụng công bố cho người dùng.
+Spring Shell supports building command-line applications through command declarations, argument handling, validation, help, and auto-completion. This lesson focuses on one step of the initialization process: reading and inspecting help to confirm the interface contract the application publishes to users.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Dùng `help` để kiểm tra danh mục lệnh sau khi ứng dụng khởi động.
-- Dùng trợ giúp chi tiết để kiểm tra cú pháp và metadata của một lệnh.
-- Phát hiện lệnh chưa được đăng ký, tên hoặc mô tả sai, tùy chọn thiếu thông tin và lệnh chưa khả dụng.
-- Tách kiểm tra đăng ký lệnh khỏi kiểm tra validation và nghiệp vụ.
-- Đưa kiểm tra trợ giúp vào quy trình khởi động thử và kiểm thử tích hợp.
+- Use `help` to verify the command catalog after the application starts.
+- Use detailed help to inspect a command's syntax and metadata.
+- Detect unregistered commands, incorrect names or descriptions, missing option metadata, and unavailable commands.
+- Separate command registration checks from validation and business logic checks.
+- Incorporate help checks into manual startup testing and integration tests.
 
-> Các ví dụ chính dùng API annotation `org.springframework.shell.standard` với `@ShellComponent`, `@ShellMethod` và `@ShellOption`, tương thích với các ứng dụng Spring Shell sử dụng mô hình annotation này. Spring Shell cũng có mô hình `@Command` và `@Option`; tên thuộc tính metadata có thể khác. Luôn đối chiếu API với phiên bản dependency của dự án.
+> The primary examples use the `org.springframework.shell.standard` annotation API with `@ShellComponent`, `@ShellMethod`, and `@ShellOption`, compatible with Spring Shell applications using that annotation model. Spring Shell also has the `@Command` and `@Option` model; metadata attribute names may differ. Always cross-reference APIs with your project's dependency version.
 
-## 1. Vì sao phải kiểm tra trợ giúp trước?
+## 1. Why Check Help First?
 
-Một ứng dụng CLI có ít nhất ba lớp cần hoạt động đúng:
+A CLI application has at least three layers that must work properly:
 
-1. **Khởi tạo ứng dụng:** Spring tạo application context, cấu hình Spring Shell và các bean phụ thuộc.
-2. **Đăng ký lệnh:** Spring Shell tìm thấy các command, đọc tên, nhóm, mô tả, tham số và đăng ký chúng vào command catalog.
-3. **Thực thi:** khi người dùng gọi lệnh, ứng dụng chuyển đổi đầu vào, validation rồi chạy logic nghiệp vụ và trả kết quả.
+1. **Application initialization:** Spring creates the application context, configures Spring Shell, and initializes dependent beans.
+2. **Command registration:** Spring Shell discovers commands, reads their names, groups, descriptions, and parameters, and registers them in the command catalog.
+3. **Execution:** when a user invokes a command, the application converts inputs, runs validation, executes business logic, and returns results.
 
-Nếu bước đăng ký lệnh lỗi, kiểm tra nghiệp vụ chưa có ý nghĩa. Ví dụ, phương thức `createCustomer()` có thể viết đúng và service có thể hoạt động, nhưng nếu lớp command không được component scan phát hiện thì người dùng không thể gọi `customer create`.
+If the command registration step fails, testing business logic is meaningless. For example, `createCustomer()` may be written properly and its service may work, yet if the command class is not discovered by component scanning, users cannot invoke `customer create`.
 
 ```mermaid
 flowchart TD
-    A[Khởi động Spring application] --> B[Tạo application context]
-    B --> C[Phát hiện và đăng ký command]
-    C --> D[Chạy help để kiểm tra danh mục]
-    D --> E{Tên, nhóm và mô tả đúng?}
-    E -- Không --> F[Sửa cấu hình hoặc metadata command]
+    A[Start Spring application] --> B[Create application context]
+    B --> C[Discover and register commands]
+    C --> D[Run help to check command catalog]
+    D --> E{Are names, groups, and descriptions correct?}
+    E -- No --> F[Fix command configuration or metadata]
     F --> C
-    E -- Có --> G[Kiểm tra help chi tiết của từng command]
-    G --> H{Đối số và tùy chọn đúng?}
-    H -- Không --> F
-    H -- Có --> I[Kiểm tra validation và nghiệp vụ]
+    E -- Yes --> G[Check detailed help for each command]
+    G --> H{Are arguments and options correct?}
+    H -- No --> F
+    H -- Yes --> I[Check validation and business logic]
 ```
 
-Trợ giúp đóng vai trò như một bản mô tả giao diện mà người dùng và script có thể dựa vào. Nếu danh mục lệnh sai, hãy sửa vấn đề đăng ký hoặc khai báo trước khi chạy các ca kiểm thử tạo, sửa, xóa dữ liệu.
+Help serves as an interface specification that both users and scripts can rely on. If the command catalog is wrong, fix registration or declaration issues before running test cases that create, update, or delete data.
 
-## 2. Kiểm tra danh mục lệnh bằng `help`
+## 2. Checking the Command Catalog with `help`
 
-Chạy ứng dụng theo cách thông thường của dự án. Khi shell hiển thị dấu nhắc, nhập:
+Run the application as usual for your project. When the shell displays the prompt, enter:
 
 ```text
 help
 ```
 
-Lệnh tích hợp `help` liệt kê các lệnh mà shell nhận diện, kèm mô tả ngắn. Danh sách thường được chia theo nhóm, chẳng hạn nhóm lệnh tích hợp và nhóm lệnh nghiệp vụ:
+The built-in `help` command lists the commands recognized by the shell alongside their short descriptions. The listing is typically organized by groups, such as built-in commands and business commands:
 
 ```text
 my-shell:> help
@@ -63,76 +63,76 @@ Built-In Commands
     quit, exit: Exit the shell
     version: Show version info
 
-Khách hàng
-    customer create: Tạo khách hàng mới.
-    customer find: Tìm khách hàng theo mã.
-    customer list: Liệt kê khách hàng.
+Customers
+    customer create: Create a new customer.
+    customer find: Find a customer by ID.
+    customer list: List customers.
 ```
 
-Đây là ví dụ minh họa; tên nhóm, thứ tự, căn lề và các lệnh tích hợp phụ thuộc phiên bản, cấu hình và template trợ giúp của ứng dụng.
+This is an illustrative example; group names, ordering, alignment, and built-in commands depend on the version, configuration, and help template of your application.
 
-Khi đọc danh sách, hãy kiểm tra các điểm sau:
+When reading the list, verify the following points:
 
-- **Lệnh nghiệp vụ xuất hiện đầy đủ.** Mỗi thao tác mà ứng dụng dự kiến công bố đều có tên trong danh mục.
-- **Tên lệnh chính xác.** Tên có đúng tiền tố, dấu cách, dấu gạch nối và cách viết đã thiết kế không?
-- **Nhóm có ý nghĩa.** Các lệnh liên quan được đặt trong nhóm phù hợp để người dùng dễ tìm không?
-- **Mô tả ngắn có ích.** Mỗi lệnh có mô tả cho biết nó làm gì không? Tránh để mô tả trống hoặc chỉ lặp lại tên lệnh.
-- **Lệnh tích hợp vẫn hoạt động.** Các lệnh như `help`, `clear`, `version`, `history`, `script` hoặc `exit` có thể xuất hiện tùy cấu hình và dependency được dùng.
-- **Lệnh chưa khả dụng được hiểu đúng.** Một lệnh có thể đã đăng ký nhưng tạm thời không khả dụng do trạng thái ứng dụng. Spring Shell 3.x vẫn đưa các lệnh này vào danh sách trợ giúp; một số phiên bản hoặc template có thể đánh dấu riêng trạng thái đó.
+- **All business commands appear.** Every operation the application is expected to expose has an entry in the catalog.
+- **Command names are accurate.** Do names match the designed prefixes, spaces, hyphens, and spelling?
+- **Groups are meaningful.** Are related commands placed in appropriate groups so users can find them easily?
+- **Short descriptions are helpful.** Does every command have a description stating what it does? Avoid empty descriptions or ones that merely repeat the command name.
+- **Built-in commands still work.** Commands like `help`, `clear`, `version`, `history`, `script`, or `exit` may appear depending on the configuration and dependencies in use.
+- **Unavailable commands are understood properly.** A command may be registered yet temporarily unavailable due to application state. Spring Shell 3.x still includes these commands in the help listing; some versions or templates may mark that status separately.
 
-Không kết luận ứng dụng thiếu lệnh chỉ vì thứ tự hoặc cách trình bày khác ví dụ. Hãy so sánh tên, nhóm và nội dung mô tả với thiết kế của dự án.
+Do not conclude the application is missing commands just because ordering or formatting differs from an example. Compare names, groups, and descriptions against your project's design.
 
-### Lệnh không xuất hiện trong danh sách
+### Command Missing from the List
 
-Nếu một lệnh không có trong `help`, kiểm tra lần lượt:
+If a command does not appear in `help`, check in order:
 
-1. Lớp khai báo lệnh có được Spring quét không? Với mô hình annotation cũ, lớp thường được đánh dấu `@ShellComponent` và nằm trong phạm vi component scan.
-2. Phương thức có annotation đăng ký lệnh như `@ShellMethod` không?
-3. Tên khai báo có đúng không? Kiểm tra `key` hoặc tên command và các bí danh.
-4. Ứng dụng có nạp đúng module hoặc cấu hình chứa command không?
-5. Lệnh có bị cấu hình ẩn hoặc bị tắt trong command catalog không?
-6. Lệnh tích hợp `help` có bị vô hiệu hóa hoặc thay thế không?
+1. Is the command class scanned by Spring? In the classic annotation model, the class is typically annotated with `@ShellComponent` and falls within the component scan scope.
+2. Does the method have a command registration annotation such as `@ShellMethod`?
+3. Is the declared name correct? Check `key` or the command name and its aliases.
+4. Did the application load the module or configuration containing the command?
+5. Is the command configured as hidden or disabled in the command catalog?
+6. Was the built-in `help` command disabled or replaced?
 
-Một lệnh bị đánh dấu chưa khả dụng vẫn có thể xuất hiện trong `help`. Vì thế, cần phân biệt **không được đăng ký** với **đã đăng ký nhưng chưa thể thực thi**. Hai trường hợp có nguyên nhân và cách xử lý khác nhau.
+A command marked as unavailable can still appear in `help`. Therefore, distinguish between **not registered** and **registered but currently unexecutable**. The two cases have different causes and fixes.
 
-## 3. Kiểm tra chi tiết một lệnh
+## 3. Checking Details of a Single Command
 
-Sau khi xác nhận danh mục, yêu cầu trợ giúp chi tiết cho từng lệnh quan trọng:
+After confirming the catalog, request detailed help for each important command:
 
 ```text
 help customer find
 ```
 
-Với lệnh có nhiều từ, có thể truyền tên đầy đủ qua tùy chọn `--command`:
+For multi-word commands, you can pass the full name via the `--command` option:
 
 ```text
 help --command "customer find"
 ```
 
-Trợ giúp chi tiết thường có các phần:
+Detailed help typically includes these sections:
 
-- `NAME`: tên lệnh và mô tả.
-- `SYNOPSIS`: cách viết lệnh tổng quát.
-- `OPTIONS`: tên tùy chọn, bí danh, kiểu dữ liệu, mô tả và thông tin bắt buộc hoặc tùy chọn.
+- `NAME`: command name and description.
+- `SYNOPSIS`: overall command invocation syntax.
+- `OPTIONS`: option names, aliases, data types, descriptions, and mandatory/optional status.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 NAME
-    customer find - Tìm khách hàng theo mã.
+    customer find - Find a customer by ID.
 
 SYNOPSIS
     customer find --id String
 
 OPTIONS
     -i or --id String
-        Mã khách hàng cần tìm.
+        Customer ID to look up.
         [Mandatory]
 ```
 
-Đối chiếu trợ giúp với chữ ký phương thức command. Nếu phương thức yêu cầu `id` nhưng trợ giúp thể hiện tùy chọn không bắt buộc, hoặc mô tả `--id` không đúng mục đích, người dùng có thể gọi sai lệnh dù code vẫn biên dịch.
+Cross-check the help output against the command method signature. If the method requires `id` yet help shows the option as optional, or if `--id`'s description misstates its purpose, users may invoke the command incorrectly even though the code compiles.
 
-### Ví dụ khai báo command có metadata rõ ràng
+### Example Command Declaration with Clear Metadata
 
 ```java
 import org.springframework.shell.standard.ShellCommandGroup;
@@ -141,77 +141,77 @@ import org.springframework.shell.standard.ShellMethod;
 import org.springframework.shell.standard.ShellOption;
 
 @ShellComponent
-@ShellCommandGroup("Khách hàng")
+@ShellCommandGroup("Customers")
 public class CustomerCommands {
 
     @ShellMethod(
             key = "customer find",
-            value = "Tìm khách hàng theo mã.")
+            value = "Find a customer by ID.")
     public String find(
             @ShellOption(
                     value = {"-i", "--id"},
-                    help = "Mã khách hàng cần tìm.") String id) {
-        return "Đang tra cứu khách hàng " + id;
+                    help = "Customer ID to look up.") String id) {
+        return "Looking up customer " + id;
     }
 
     @ShellMethod(
             key = "customer list",
-            value = "Liệt kê khách hàng theo giới hạn kết quả.")
+            value = "List customers with a result limit.")
     public String list(
             @ShellOption(
                     value = {"-l", "--limit"},
                     defaultValue = "20",
-                    help = "Số khách hàng tối đa cần hiển thị.") int limit) {
-        return "Giới hạn danh sách: " + limit;
+                    help = "Maximum number of customers to display.") int limit) {
+        return "List limit: " + limit;
     }
 }
 ```
 
-Trong ví dụ:
+In the example:
 
-- `@ShellComponent` giúp Spring phát hiện lớp chứa lệnh.
-- `@ShellCommandGroup` gom lệnh vào nhóm `Khách hàng` trong trợ giúp.
-- `@ShellMethod.key` công bố tên lệnh; `value` cung cấp mô tả ngắn.
-- `@ShellOption.value` đặt tên dài và bí danh ngắn cho tham số.
-- `@ShellOption.help` mô tả ý nghĩa tham số trong trợ giúp chi tiết.
-- `defaultValue` cho biết người dùng có thể bỏ qua `--limit` và nhận giá trị mặc định `20`.
+- `@ShellComponent` lets Spring discover the command class.
+- `@ShellCommandGroup` places the commands under the `Customers` group in help.
+- `@ShellMethod.key` publishes the command name; `value` provides the short description.
+- `@ShellOption.value` sets the long name and short alias for the parameter.
+- `@ShellOption.help` describes the parameter's meaning in detailed help.
+- `defaultValue` indicates the user may omit `--limit` and receive the default value `20`.
 
-Khi chạy `help`, cần thấy `customer find` và `customer list` trong nhóm `Khách hàng`. Khi chạy `help customer find`, cần thấy `--id` là đầu vào bắt buộc và có bí danh `-i`. Với `help customer list`, cần thấy tùy chọn giới hạn cùng giá trị mặc định. Nội dung hiển thị cụ thể có thể khác theo phiên bản và template.
+When running `help`, you should see `customer find` and `customer list` under the `Customers` group. When running `help customer find`, you should see `--id` as a mandatory input with alias `-i`. With `help customer list`, you should see the limit option along with its default value. Exact rendered output may vary by version and template.
 
-### Bí danh và tên lệnh nhiều từ
+### Aliases and Multi-Word Command Names
 
-Nếu một phương thức có nhiều tên gọi, hãy xác nhận bí danh được công bố hoặc có thể tra cứu bằng trợ giúp theo cách phiên bản đang dùng hỗ trợ:
+If a method has multiple invocation names, verify that aliases are published or queryable via help in the manner supported by your version:
 
 ```java
 @ShellMethod(
         key = {"customer find", "customer get"},
-        value = "Tìm khách hàng theo mã.")
+        value = "Find a customer by ID.")
 public String find(
         @ShellOption(value = {"-i", "--id"}) String id) {
-    return "Đang tra cứu khách hàng " + id;
+    return "Looking up customer " + id;
 }
 ```
 
-Hai tên `customer find` và `customer get` cùng gọi một phương thức. Hãy giữ một tên chính dễ nhớ, chỉ thêm bí danh khi có nhu cầu tương thích hoặc rút gọn rõ ràng. Với tên command nhiều từ, dùng dấu nháy khi truyền toàn bộ tên vào `--command` để parser nhận đúng một giá trị.
+Both `customer find` and `customer get` invoke the same method. Keep one memorable primary name and only add aliases when there is a clear compatibility or shorthand need. For multi-word command names, use quotes when passing the full name to `--command` so the parser treats it as a single value.
 
-## 4. Kiểm tra `--help` và `-h`
+## 4. Checking `--help` and `-h`
 
-Ngoài lệnh `help`, Spring Shell 3.x có thể tự bổ sung tùy chọn trợ giúp `--help` và `-h` cho các command được đăng ký. Khi được bật, các tùy chọn này chuyển sang hiển thị trợ giúp và không thực thi phần xử lý command.
+In addition to the `help` command, Spring Shell 3.x can automatically add `--help` and `-h` help options to registered commands. When enabled, these options display help instead of executing the command handler.
 
-Thử với command mẫu:
+Try with the sample command:
 
 ```text
 customer find --help
 customer find -h
 ```
 
-Kết quả cần là phần hướng dẫn của `customer find`. Không được phát sinh thao tác tra cứu khách hàng chỉ vì người dùng yêu cầu trợ giúp. Nếu dự án tắt hoặc tùy biến help options, dùng lệnh `help` tích hợp làm cách kiểm tra chuẩn và xác nhận cấu hình tương ứng.
+The output should be the usage guide for `customer find`. No customer lookup operation should run merely because the user requested help. If the project disables or customizes help options, use the built-in `help` command as the standard check and verify the corresponding configuration.
 
-Đừng nhầm `--help` với một tùy chọn nghiệp vụ do chính phương thức khai báo. Tùy chọn trợ giúp được framework xử lý trước khi gọi logic command. Với API và cấu hình khác nhau, khả năng tự bổ sung tùy chọn trợ giúp có thể thay đổi; hãy kiểm tra tài liệu của đúng phiên bản Spring Shell.
+Do not confuse `--help` with a business option declared by the method itself. Help options are handled by the framework before invoking command logic. Across different APIs and configurations, automatic help option injection may vary; check the documentation for your exact Spring Shell version.
 
-## 5. Kiểm tra trạng thái khả dụng trong danh sách trợ giúp
+## 5. Checking Availability Status in the Help Listing
 
-Một số lệnh chỉ chạy được sau khi ứng dụng đạt một trạng thái nhất định. Ví dụ, `report export` chỉ khả dụng sau khi cấu hình nguồn dữ liệu. Spring Shell cho phép liên kết command với một availability provider.
+Some commands can only run after the application reaches a specific state. For example, `report export` is only available after configuring a data source. Spring Shell lets you associate a command with an availability provider.
 
 ```java
 import org.springframework.shell.Availability;
@@ -224,51 +224,51 @@ public class ReportCommands {
 
     private boolean dataSourceReady;
 
-    @ShellMethod(key = "report connect", value = "Kết nối nguồn dữ liệu báo cáo.")
+    @ShellMethod(key = "report connect", value = "Connect to the report data source.")
     public String connect() {
-        // Thay bằng thao tác kết nối thực tế.
+        // Replace with actual connection logic.
         dataSourceReady = true;
-        return "Nguồn dữ liệu đã sẵn sàng.";
+        return "Data source is ready.";
     }
 
-    @ShellMethod(key = "report export", value = "Xuất báo cáo.")
+    @ShellMethod(key = "report export", value = "Export the report.")
     @ShellMethodAvailability("exportAvailability")
     public String export() {
-        return "Đang xuất báo cáo.";
+        return "Exporting report.";
     }
 
     public Availability exportAvailability() {
         return dataSourceReady
                 ? Availability.available()
-                : Availability.unavailable("chưa kết nối nguồn dữ liệu");
+                : Availability.unavailable("data source is not connected");
     }
 }
 ```
 
-Khi vừa khởi động, `report export` đã được đăng ký nhưng chưa khả dụng. Danh mục trợ giúp của Spring Shell 3.x vẫn liệt kê command này; tùy phiên bản hoặc template, trạng thái chưa khả dụng có thể được đánh dấu. Sau khi chạy `report connect`, command trở nên khả dụng.
+Right after startup, `report export` is registered yet unavailable. The Spring Shell 3.x help catalog still lists this command; depending on the version or template, its unavailable state may be indicated. After running `report connect`, the command becomes available.
 
-Kiểm tra hai tình huống riêng:
+Check both scenarios separately:
 
-1. **Trước khi kết nối:** command có xuất hiện trong trợ giúp không, và lý do chưa khả dụng có rõ ràng không?
-2. **Sau khi kết nối:** trạng thái khả dụng có được cập nhật và command có thể chạy không?
+1. **Before connecting:** does the command appear in help, and is the reason it is unavailable clear?
+2. **After connecting:** is availability updated and can the command run?
 
-Không dùng việc command xuất hiện trong `help` làm bằng chứng rằng điều kiện nghiệp vụ đã thỏa mãn. Trợ giúp mô tả command catalog; availability phản ánh khả năng gọi tại thời điểm hiện tại; logic nghiệp vụ vẫn cần được kiểm tra bằng ca thực thi.
+Do not treat a command's appearance in `help` as proof that business preconditions are satisfied. Help describes the command catalog; availability reflects whether it can currently be invoked; business logic still needs execution test cases.
 
-## 6. Quy trình smoke test sau khi khởi động
+## 6. Post-Startup Smoke Test Workflow
 
-Thực hiện kiểm tra theo thứ tự dưới đây trên môi trường phát triển hoặc môi trường CI có thể chạy ứng dụng:
+Run checks in the following order in a development environment or CI environment capable of launching the application:
 
-| Bước | Thao tác | Điều cần xác nhận |
+| Step | Action | What to Confirm |
 |---|---|---|
-| 1 | Khởi động ứng dụng | Application context và Spring Shell khởi tạo thành công; dấu nhắc xuất hiện ở chế độ tương tác. |
-| 2 | Chạy `help` | Danh mục command tích hợp và command nghiệp vụ được hiển thị. |
-| 3 | Đọc tên và nhóm | Không thiếu lệnh, sai tên, sai nhóm hoặc có mô tả trống ngoài dự kiến. |
-| 4 | Chạy `help --command "customer find"` | Tên, cú pháp và mô tả của command chính xác. |
-| 5 | Kiểm tra `--help` hoặc `-h` | Trợ giúp hiển thị và phần xử lý nghiệp vụ không bị gọi. |
-| 6 | Kiểm tra command có điều kiện | Trạng thái khả dụng và lý do chưa khả dụng phù hợp với trạng thái ban đầu. |
-| 7 | Chạy ca đầu vào hợp lệ và không hợp lệ | Kiểm tra chuyển đổi kiểu, validation, lỗi và kết quả nghiệp vụ. |
+| 1 | Start the application | Application context and Spring Shell initialize cleanly; prompt appears in interactive mode. |
+| 2 | Run `help` | Built-in and business command catalogs are displayed. |
+| 3 | Review names and groups | No missing commands, wrong names, wrong groups, or unexpectedly blank descriptions. |
+| 4 | Run `help --command "customer find"` | Command name, syntax, and description are accurate. |
+| 5 | Check `--help` or `-h` | Help is displayed and business processing is not invoked. |
+| 6 | Check conditional commands | Availability status and unavailability reason match the initial state. |
+| 7 | Run valid and invalid input cases | Verify type conversion, validation, errors, and business output. |
 
-Ví dụ một phiên kiểm tra ngắn:
+Example short verification session:
 
 ```text
 my-shell:> help
@@ -278,64 +278,64 @@ my-shell:> customer find --help
 my-shell:> customer list --help
 ```
 
-Ở bước cuối, chỉ tiếp tục gọi lệnh thật với dữ liệu thử phù hợp sau khi phần trợ giúp đã khớp thiết kế. Nếu lệnh tạo hoặc xóa dữ liệu, dùng môi trường và dữ liệu kiểm thử dành riêng cho thao tác đó.
+In the final step, proceed to invoke real commands with appropriate test data only after help matches the design. If commands create or delete data, use an environment and test dataset dedicated to those operations.
 
-## 7. Đưa kiểm tra trợ giúp vào kiểm thử tự động
+## 7. Adding Help Checks to Automated Tests
 
-Kiểm tra thủ công hữu ích khi phát triển command mới, nhưng không nên là cách duy nhất để phát hiện lỗi đăng ký lệnh. Có thể xây dựng smoke test tích hợp để khởi tạo cùng cấu hình Spring của ứng dụng và thực thi lệnh trợ giúp bằng test client hoặc cơ chế kiểm thử shell được phiên bản Spring Shell đang dùng hỗ trợ.
+Manual checking is helpful when developing new commands, but it should not be the only way to catch command registration errors. You can build an integration smoke test that loads the same Spring application configuration and runs the help command using the test client or shell testing utilities supported by your Spring Shell version.
 
-Một bộ kiểm tra có thể chia thành các nhóm:
+A test suite can be organized into groups:
 
-| Nhóm kiểm tra | Điều cần xác nhận | Lỗi được phát hiện |
+| Test Group | What to Verify | Defects Caught |
 |---|---|---|
-| Command catalog | Tập tên command mong đợi xuất hiện trong `help` | Lớp không được quét, thiếu annotation, sai tên hoặc command bị ẩn. |
-| Command description | Mỗi command có mô tả ngắn đúng mục đích | Metadata thiếu hoặc lỗi thời. |
-| Detailed help | Các tham số, alias, kiểu, default và mô tả khớp thiết kế | Sai tên option, sai giá trị mặc định hoặc khai báo required không đúng. |
-| Availability | Command phụ thuộc trạng thái được đánh dấu đúng ở các trạng thái đầu vào | Điều kiện khả dụng bị đảo hoặc không cập nhật. |
-| Help options | `--help` và `-h` hiển thị trợ giúp mà không chạy nghiệp vụ | Help option bị tắt hoặc xử lý nhầm như đầu vào nghiệp vụ. |
+| Command catalog | Expected command names appear in `help` | Unscanned class, missing annotation, wrong name, or hidden command. |
+| Command description | Each command has a purposeful short description | Missing or outdated metadata. |
+| Detailed help | Parameters, aliases, types, defaults, and descriptions match design | Wrong option name, wrong default value, or wrong required flag. |
+| Availability | State-dependent commands are marked accurately in initial states | Inverted availability condition or stale state. |
+| Help options | `--help` and `-h` show help without running business logic | Help option disabled or misinterpreted as business input. |
 
-Khi kiểm tra kết quả `help`, ưu tiên xác nhận sự hiện diện của tên lệnh và metadata cần thiết. Tránh phụ thuộc quá mức vào khoảng trắng, căn lề hoặc thứ tự dòng nếu ứng dụng không cam kết các chi tiết trình bày đó. Nếu nhóm phát triển chủ động coi toàn bộ output trợ giúp là giao diện ổn định, có thể dùng snapshot test nhưng cần cập nhật snapshot có chủ đích khi đổi template.
+When asserting against `help` output, prioritize verifying the presence of command names and essential metadata. Avoid brittle assertions on whitespace, padding, or line ordering unless the application guarantees those formatting details. If the team intentionally treats the entire help output as a stable contract, snapshot tests can be used, provided snapshots are deliberately updated when templates change.
 
-Một test tốt nên chứng minh hai điều độc lập:
+A good test should prove two independent things:
 
-- Spring Shell đã công bố đúng giao diện lệnh.
-- Khi gọi command với dữ liệu cụ thể, ứng dụng xử lý đúng và trả kết quả mong đợi.
+- Spring Shell has exposed the expected command interface.
+- When invoking a command with concrete inputs, the application processes it properly and returns the expected result.
 
-Không nên suy ra điều thứ hai từ kết quả của điều thứ nhất. `help` không xác nhận database kết nối thành công, quyền truy cập hợp lệ, validation đúng hoặc giao dịch được commit.
+Do not infer the second from the outcome of the first. `help` does not verify database connectivity, valid permissions, correct validation, or committed transactions.
 
-## 8. Chẩn đoán khi trợ giúp không đúng
+## 8. Troubleshooting Incorrect Help Output
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Không chạy được `help` | Built-in command không được nạp, bị tắt hoặc bị thay thế | Kiểm tra dependency và cấu hình command tích hợp của Spring Shell. |
-| `help` không liệt kê command nghiệp vụ | Lớp command ngoài phạm vi component scan hoặc thiếu annotation | Kiểm tra package scan, `@ShellComponent` và `@ShellMethod`. |
-| Command xuất hiện nhưng tên khác dự kiến | `key` hoặc tên khai báo chưa chính xác | Chuẩn hóa tên command và alias theo giao diện đã thiết kế. |
-| Mô tả command trống hoặc khó hiểu | Thiếu `value` hoặc `description` | Viết mô tả ngắn, dùng động từ và nêu rõ đối tượng thao tác. |
-| Option thiếu mô tả | Không khai báo help/description cho tham số | Bổ sung metadata cho từng option quan trọng. |
-| Option hiển thị là tùy chọn dù nghiệp vụ yêu cầu | Thiếu cấu hình bắt buộc hoặc khai báo default ngoài ý muốn | Kiểm tra `defaultValue`, required và chữ ký phương thức. |
-| `--help` chạy vào phương thức command | Help options không được bật hoặc khác hành vi phiên bản | Dùng built-in `help` và kiểm tra cấu hình help options. |
-| Command luôn unavailable | Availability provider đang đọc sai trạng thái hoặc không cập nhật | Kiểm tra vòng đời bean và điều kiện availability. |
-| Trợ giúp không hiển thị nhóm như mong đợi | Cấu hình group hoặc grouping mode của template | Kiểm tra `@ShellCommandGroup` và cấu hình template trợ giúp. |
+| Cannot run `help` | Built-in command was not loaded, disabled, or replaced | Check Spring Shell dependencies and built-in command configuration. |
+| `help` does not list business commands | Command class outside component scan scope or missing annotation | Check package scanning, `@ShellComponent`, and `@ShellMethod`. |
+| Command appears with unexpected name | Declared `key` or name is incorrect | Standardize command names and aliases according to the designed interface. |
+| Command description is empty or unclear | Missing `value` or `description` | Write a concise description using a verb and clear target object. |
+| Option lacks description | No help/description declared for parameter | Add metadata for each important option. |
+| Option shows as optional despite being required | Missing required configuration or unintended default | Check `defaultValue`, required settings, and method signature. |
+| `--help` executes the command method | Help options are disabled or version behavior differs | Use built-in `help` and inspect help options configuration. |
+| Command stays unavailable | Availability provider reads wrong state or never updates | Check bean lifecycle and availability condition. |
+| Help does not group commands as expected | Group configuration or template grouping mode | Check `@ShellCommandGroup` and help template configuration. |
 
-Khi điều tra, thay đổi một yếu tố đăng ký hoặc metadata tại một thời điểm rồi chạy lại `help`. Điều này giúp xác định lỗi đến từ component scan, khai báo command, cấu hình hay template.
+When investigating, change one registration or metadata factor at a time and re-run `help`. This isolates whether the problem stems from component scanning, command declarations, configuration, or templates.
 
-## 9. Tiêu chí hoàn thành bước kiểm tra trợ giúp
+## 9. Completion Criteria for Help Verification
 
-Có thể coi bước smoke test trợ giúp đạt yêu cầu khi:
+The help smoke test step can be considered complete when:
 
-- Ứng dụng khởi động và shell nhận lệnh.
-- `help` chạy được và liệt kê đầy đủ command dự kiến.
-- Tên command, alias, nhóm và mô tả ngắn chính xác.
-- Trợ giúp chi tiết thể hiện đúng tham số, kiểu dữ liệu, tính bắt buộc, giá trị mặc định và mô tả option.
-- Các command có điều kiện thể hiện trạng thái khả dụng phù hợp.
-- Tùy chọn trợ giúp hiển thị đúng và không gọi logic nghiệp vụ.
-- Smoke test có thể lặp lại trên môi trường kiểm thử.
+- The application starts up and the shell accepts commands.
+- `help` runs and lists all expected commands.
+- Command names, aliases, groups, and short descriptions are accurate.
+- Detailed help accurately reflects parameters, data types, required flags, default values, and option descriptions.
+- Conditional commands show appropriate availability states.
+- Help options render properly without triggering business logic.
+- The smoke test is repeatable in the test environment.
 
-Sau bước này, tiếp tục kiểm tra validation, tự hoàn thành, chế độ tương tác và chạy script, kết quả output, mã thoát, kiểm thử nghiệp vụ và đóng gói phân phối. Những phần đó xác nhận hành vi thực thi của CLI; trợ giúp là cổng kiểm tra đầu tiên để bảo đảm người dùng có thể tìm thấy và hiểu đúng các lệnh.
+After this step, proceed to verify validation, auto-completion, interactive and script execution modes, output formatting, exit codes, business testing, and distribution packaging. Those parts verify CLI execution behavior; help is the first gate ensuring users can find and understand commands properly.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.3 – Built-in Help Command](https://docs.spring.io/spring-shell/reference/3.3/commands/builtin/help.html): danh sách lệnh, trợ giúp chi tiết và cấu hình template.
-- [Spring Shell 3.3 – Help Options](https://docs.spring.io/spring-shell/reference/3.3/commands/helpoptions.html): tùy chọn `--help` và `-h`.
-- [Spring Shell 3.3 – Getting Started](https://docs.spring.io/spring-shell/reference/3.3/getting-started.html): đăng ký command bằng `@ShellComponent`, `@ShellMethod` và cách command xuất hiện trong trợ giúp.
-- [Spring Shell `@ShellOption` API](https://docs.spring.io/spring-shell/docs/current/api/org/springframework/shell/standard/ShellOption.html): tên option, arity, giá trị mặc định và mô tả tham số.
+- [Spring Shell 3.3 – Built-in Help Command](https://docs.spring.io/spring-shell/reference/3.3/commands/builtin/help.html): command listing, detailed help, and template configuration.
+- [Spring Shell 3.3 – Help Options](https://docs.spring.io/spring-shell/reference/3.3/commands/helpoptions.html): `--help` and `-h` options.
+- [Spring Shell 3.3 – Getting Started](https://docs.spring.io/spring-shell/reference/3.3/getting-started.html): registering commands with `@ShellComponent`, `@ShellMethod`, and how commands appear in help.
+- [Spring Shell `@ShellOption` API](https://docs.spring.io/spring-shell/docs/current/api/org/springframework/shell/standard/ShellOption.html): option names, arity, default values, and parameter descriptions.

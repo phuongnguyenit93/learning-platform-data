@@ -1,80 +1,80 @@
-# Giới hạn dung lượng, độ trễ và quyền riêng tư của dữ liệu âm thanh
+# Size Limits, Latency, and Privacy of Audio Data
 
-## Mục tiêu bài học
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Ước lượng dung lượng âm thanh từ thời lượng, sample rate, số kênh và bit depth.
-- Phân biệt kích thước file nén với kích thước dữ liệu âm thanh sau giải mã.
-- Phân tích các thành phần tạo nên độ trễ của quy trình upload, transcription và speech generation.
-- Chọn cách xử lý file hoàn chỉnh hoặc chia chunk theo yêu cầu của provider và trải nghiệm người dùng.
-- Đặt giới hạn upload, thời lượng, tài nguyên giải mã và concurrency trong ứng dụng Spring Boot.
-- Bảo vệ dữ liệu giọng nói bằng consent, kiểm soát truy cập, mã hóa, giới hạn lưu trữ và quản lý log.
-- Tích hợp các abstraction âm thanh của Spring AI mà không giả định mọi provider có cùng giới hạn hoặc khả năng streaming.
+- Estimate audio data size from duration, sample rate, channel count, and bit depth.
+- Distinguish compressed file size from decoded audio data size.
+- Analyze the components contributing to latency in upload, transcription, and speech generation workflows.
+- Choose full-file processing or chunking based on provider requirements and user experience.
+- Enforce upload limits, duration caps, decoding resource bounds, and concurrency limits in a Spring Boot application.
+- Protect voice data through consent, access control, encryption, retention limits, and log hygiene.
+- Integrate Spring AI's audio abstractions without assuming every provider shares the same limits or streaming capabilities.
 
-## Vì sao âm thanh cần được quản lý riêng?
+## Why Does Audio Need Dedicated Management?
 
-Dữ liệu âm thanh thường lớn hơn văn bản rất nhiều và có thể chứa thông tin cá nhân mà người nói không nhận ra mình đã tiết lộ. Một bản ghi ngắn có thể chứa tên, địa chỉ, thông tin tài khoản, nội dung cuộc gọi hoặc giọng nói có thể nhận diện người nói. Việc tải file, giải mã, gửi đến provider, lưu transcript và tạo lại giọng nói đều tạo ra các điểm cần kiểm soát.
+Audio data is typically much larger than text and may contain personal information that speakers do not realize they revealed. A short recording can include names, addresses, account details, call contents, or a voice capable of identifying the speaker. Uploading files, decoding, sending to a provider, storing transcripts, and regenerating speech all create points that require control.
 
-Trong ứng dụng Spring AI, âm thanh có thể đi qua nhiều quy trình:
+In a Spring AI application, audio can pass through several workflows:
 
-- **Speech-to-text (transcription):** nhận file hoặc luồng âm thanh và chuyển thành văn bản.
-- **Audio understanding:** gửi âm thanh đến model có khả năng xử lý audio để phân tích nội dung.
-- **Text-to-speech (speech generation):** chuyển văn bản thành dữ liệu âm thanh.
-- **Voice interaction:** kết hợp nhận âm thanh, xử lý hội thoại và phát phản hồi bằng giọng nói.
+- **Speech-to-text (transcription):** receiving an audio file or stream and converting it into text.
+- **Audio understanding:** sending audio to an audio-capable model to analyze its content.
+- **Text-to-speech (speech generation):** converting text into audio data.
+- **Voice interaction:** combining audio input, conversation handling, and spoken responses.
 
-Mỗi quy trình có đặc tính dung lượng, độ trễ và chính sách dữ liệu khác nhau. Không nên xem âm thanh như một chuỗi byte tùy ý rồi chuyển thẳng đến model mà không kiểm tra nguồn, định dạng, thời lượng và quyền sử dụng.
+Each workflow has distinct size characteristics, latency profiles, and data policies. Never treat audio as an arbitrary byte sequence and forward it directly to a model without checking its source, format, duration, and usage permissions.
 
-## Các yếu tố quyết định dung lượng âm thanh
+## Factors Determining Audio Size
 
-Dung lượng dữ liệu âm thanh phụ thuộc vào cách mã hóa. Với PCM không nén, có thể ước lượng dung lượng thô bằng công thức:
+Audio data size depends on how it is encoded. For uncompressed PCM, raw size can be estimated with the formula:
 
 \[
 \text{Bytes} = \text{durationSeconds} \times \text{sampleRate} \times \text{channels} \times \frac{\text{bitsPerSample}}{8}
 \]
 
-Ví dụ, âm thanh PCM 16-bit, mono, sample rate 16 kHz cần:
+For example, 16-bit mono PCM audio at a 16 kHz sample rate requires:
 
 \[
 16{,}000 \times 1 \times 2 = 32{,}000\text{ bytes/second}
 \]
 
-Một phút tương đương khoảng 1,92 MB theo cách tính thập phân, chưa tính header/container. Với PCM 16-bit, stereo, 48 kHz:
+One minute equals roughly 1.92 MB in decimal megabytes, excluding headers/containers. With 16-bit stereo PCM at 48 kHz:
 
 \[
 48{,}000 \times 2 \times 2 = 192{,}000\text{ bytes/second}
 \]
 
-Một phút tương đương khoảng 11,52 MB. Vì vậy, thay đổi sample rate hoặc số kênh có thể làm dung lượng tăng nhanh.
+One minute equals roughly 11.52 MB. Thus, changing sample rate or channel count can cause data size to grow rapidly.
 
-### Các khái niệm cần phân biệt
+### Concepts to Distinguish
 
-| Thuộc tính | Ý nghĩa | Tác động |
+| Property | Meaning | Impact |
 |---|---|---|
-| Duration | Thời lượng bản ghi. | File dài hơn thường cần nhiều byte và thời gian xử lý hơn. |
-| Sample rate | Số mẫu mỗi giây, ví dụ 16 kHz hoặc 48 kHz. | Sample rate cao hơn giữ nhiều chi tiết hơn nhưng tăng dữ liệu PCM. |
-| Channels | Số kênh, ví dụ mono hoặc stereo. | Stereo thường có lượng mẫu gấp đôi mono cùng cấu hình. |
-| Bit depth | Số bit dùng cho mỗi sample, ví dụ 16-bit. | Bit depth cao hơn tăng dung lượng PCM. |
-| Codec | Cách nén và biểu diễn âm thanh, ví dụ PCM, FLAC, Opus, AAC hoặc MP3. | Quyết định dung lượng, chất lượng và chi phí giải mã. |
-| Container | Định dạng bao quanh dữ liệu và metadata, ví dụ WAV, MP4 hoặc WebM. | Chứa timestamp, track, codec và metadata khác. |
+| Duration | Length of the recording. | Longer files generally require more bytes and processing time. |
+| Sample rate | Samples per second, e.g., 16 kHz or 48 kHz. | Higher sample rates preserve more detail but increase PCM data size. |
+| Channels | Channel count, e.g., mono or stereo. | Stereo typically has twice as many samples as mono with the same settings. |
+| Bit depth | Bits used per sample, e.g., 16-bit. | Higher bit depth increases PCM size. |
+| Codec | How audio is compressed and represented, e.g., PCM, FLAC, Opus, AAC, or MP3. | Determines size, quality, and decoding cost. |
+| Container | Format wrapping audio data and metadata, e.g., WAV, MP4, or WebM. | Holds timestamps, tracks, codec info, and other metadata. |
 
-File MP3 hoặc Opus thường nhỏ hơn PCM cùng thời lượng, nhưng không thể suy ra chính xác thời lượng hoặc kích thước PCM chỉ từ dung lượng file nén. Tỷ lệ nén phụ thuộc codec, bitrate, nội dung âm thanh và cấu hình encoder.
+An MP3 or Opus file is usually smaller than PCM of the same duration, but you cannot reliably infer duration or decoded PCM size from compressed file size alone. Compression ratios depend on codec, bitrate, audio content, and encoder settings.
 
-### Dung lượng Base64
+### Base64 Size
 
-Nếu dữ liệu nhị phân được chuyển thành Base64, kích thước chuỗi tăng khoảng một phần ba so với byte gốc, chưa tính JSON hoặc envelope của API:
+If binary data is Base64-encoded, string size grows by roughly one-third compared to raw bytes, excluding JSON or API envelopes:
 
 \[
 \text{Base64Length} \approx 4 \times \left\lceil\frac{\text{binaryBytes}}{3}\right\rceil
 \]
 
-Do đó, gửi audio Base64 trong JSON có thể tạo payload lớn hơn đáng kể so với upload nhị phân dạng multipart hoặc truyền qua một giao thức hỗ trợ binary. Base64 còn tạo thêm bản sao chuỗi trong bộ nhớ nếu ứng dụng giữ cả chuỗi và byte array.
+Consequently, sending Base64 audio inside JSON can produce a significantly larger payload than multipart binary uploads or a binary-capable protocol. Base64 also creates an extra string copy in memory if the application holds both the string and byte array.
 
-Không nên mặc định rằng provider yêu cầu Base64. Hãy dùng đúng định dạng mà adapter/API công bố, ưu tiên truyền file hoặc resource theo cơ chế được hỗ trợ nếu dữ liệu lớn.
+Do not assume a provider requires Base64. Use the exact format documented by the adapter/API, preferring supported file or resource transfer mechanisms for large data.
 
-## Giới hạn upload ở Spring Boot
+## Upload Limits in Spring Boot
 
-Với endpoint nhận file qua `MultipartFile`, có thể đặt giới hạn ở tầng multipart:
+For endpoints receiving files via `MultipartFile`, configure limits at the multipart layer:
 
 ```yaml
 spring:
@@ -84,9 +84,9 @@ spring:
       max-request-size: 22MB
 ```
 
-Các giá trị trên chỉ là ví dụ. Cần chọn theo use case, proxy/gateway, giới hạn provider và ngân sách bộ nhớ. `max-file-size` giới hạn kích thước file multipart; `max-request-size` giới hạn tổng request multipart. Hai thuộc tính này không giới hạn thời lượng âm thanh hoặc kích thước sau giải mã.
+These values are examples only. Choose them based on use case, proxy/gateway limits, provider limits, and memory budget. `max-file-size` bounds a single multipart file; `max-request-size` bounds the total multipart request. Neither property caps audio duration or post-decode size.
 
-Ở controller, có thể kiểm tra kích thước và nội dung trước khi gọi service:
+In the controller, validate size and contents before calling the service:
 
 ```java
 @PostMapping("/transcriptions")
@@ -94,7 +94,7 @@ public Mono<TranscriptResponse> transcribe(
     @RequestParam("file") MultipartFile file
 ) {
     if (file.isEmpty()) {
-        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "File rỗng");
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "File is empty");
     }
 
     if (file.getSize() > maxUploadBytes) {
@@ -105,22 +105,22 @@ public Mono<TranscriptResponse> transcribe(
 }
 ```
 
-Đây là skeleton minh họa; `maxUploadBytes` cần được inject từ cấu hình và `audioService` phải có chính sách xử lý blocking phù hợp. Không nên gọi `file.getBytes()` với file lớn nếu chưa kiểm soát bộ nhớ, vì toàn bộ file có thể được nạp vào heap. Với file lớn, nên ghi vào vùng tạm hoặc object storage có giới hạn rồi truyền một `Resource` phù hợp cho adapter.
+This is an illustrative skeleton; `maxUploadBytes` should be injected from configuration and `audioService` must have an appropriate blocking-execution policy. Do not call `file.getBytes()` on large files without memory safeguards, as the entire file can be loaded onto the heap. For large files, write to bounded temporary staging or object storage and pass an appropriate `Resource` to the adapter.
 
-## Kiểm tra định dạng và thời lượng
+## Validating Format and Duration
 
-Không tin hoàn toàn `Content-Type`, tên file hoặc phần mở rộng do client gửi. Client có thể khai báo `audio/wav` nhưng nội dung thực tế là một định dạng khác. Cần xác minh:
+Never fully trust client-sent `Content-Type`, filenames, or extensions. A client may declare `audio/wav` while the actual payload is another format. Verify:
 
-- Chữ ký/container và codec có nằm trong danh sách hỗ trợ hay không.
-- File có giải mã được hay không.
-- Duration thực tế có nằm trong giới hạn nghiệp vụ hay không.
-- Sample rate và số kênh có phù hợp với pipeline hay không.
-- Dữ liệu có bị hỏng, cắt cụt hoặc chứa track không mong muốn hay không.
-- File sau giải mã có vượt giới hạn thời lượng, số sample hoặc bộ nhớ hay không.
+- Whether the container signature and codec are in the supported list.
+- Whether the file can be decoded.
+- Whether actual duration falls within business limits.
+- Whether sample rate and channel count fit the pipeline.
+- Whether data is corrupted, truncated, or contains unexpected tracks.
+- Whether decoded output exceeds duration, sample count, or memory limits.
 
-Một file nén nhỏ vẫn có thể giải mã thành âm thanh rất dài. Vì vậy, chỉ giới hạn số byte upload là chưa đủ. Cần đọc metadata bằng thư viện media phù hợp hoặc một công cụ probe chạy trong môi trường được cô lập. Nếu phải gọi tiến trình ngoài, hãy dùng executable cố định, không ghép tên file hoặc tham số từ người dùng thành shell command.
+A small compressed file can still decode into very long audio. Therefore, capping uploaded byte count alone is insufficient. Inspect metadata using an appropriate media library or a probe tool running in an isolated environment. When invoking an external process, use a fixed executable path and never concatenate user-supplied filenames or parameters into a shell command.
 
-Ví dụ, ứng dụng có thể định nghĩa một abstraction kiểm tra media:
+For example, the application can define a media inspection abstraction:
 
 ```java
 public record AudioMetadata(
@@ -136,43 +136,43 @@ public interface AudioInspector {
 }
 ```
 
-Sau khi probe:
+After probing:
 
 ```java
 AudioMetadata metadata = audioInspector.inspect(tempFile);
 
 if (metadata.duration().compareTo(maxDuration) > 0) {
-    throw new AudioValidationException("Thời lượng âm thanh vượt giới hạn");
+    throw new AudioValidationException("Audio duration exceeds limit");
 }
 
 if (!allowedCodecs.contains(metadata.codec())) {
-    throw new AudioValidationException("Codec không được hỗ trợ");
+    throw new AudioValidationException("Codec is not supported");
 }
 ```
 
-`AudioInspector` là abstraction do ứng dụng định nghĩa. Việc probe cần có timeout, giới hạn CPU/bộ nhớ và quyền filesystem tối thiểu. Không giải mã file không tin cậy trong tiến trình có quyền truy cập rộng.
+`AudioInspector` is an application-defined abstraction. Probing needs timeouts, CPU/memory limits, and minimal filesystem permissions. Never decode untrusted files in a process with broad privileges.
 
-## Chuẩn hóa âm thanh trước khi gửi provider
+## Normalizing Audio Before Calling the Provider
 
-Provider có thể chỉ hỗ trợ một tập codec, sample rate, channel count hoặc thời lượng nhất định. Ứng dụng có thể cần chuyển đổi audio về định dạng phù hợp trước khi gọi Spring AI.
+A provider may support only a specific set of codecs, sample rates, channel counts, or durations. The application may need to convert audio into a compatible format before invoking Spring AI.
 
-Ví dụ pipeline chuẩn hóa:
+Example normalization pipeline:
 
-1. Nhận file và kiểm tra kích thước upload.
-2. Probe container, codec, duration, sample rate và channels.
-3. Từ chối file không hợp lệ hoặc vượt giới hạn.
-4. Nếu được phép, chuyển đổi sang codec/sample rate mà provider hỗ trợ.
-5. Kiểm tra lại file sau chuyển đổi.
-6. Gửi resource đến audio model.
-7. Xóa file tạm sau khi hoàn tất hoặc thất bại.
+1. Receive the file and check upload size.
+2. Probe container, codec, duration, sample rate, and channels.
+3. Reject invalid or out-of-bounds files.
+4. When permitted, convert to a codec/sample rate supported by the provider.
+5. Re-validate the converted file.
+6. Send the resource to the audio model.
+7. Delete temporary files upon completion or failure.
 
-Không nên giảm sample rate hoặc bitrate một cách máy móc. Chuyển đổi quá mạnh có thể làm giảm độ rõ của giọng nói, đặc biệt với nhiều người nói, giọng vùng miền hoặc môi trường nhiều nhiễu. Chọn cấu hình theo chất lượng nhận dạng cần thiết và đo bằng dữ liệu đại diện.
+Do not lower sample rate or bitrate mechanically. Overly aggressive conversion can degrade speech intelligibility, especially with multiple speakers, regional accents, or noisy environments. Choose settings based on required recognition quality and measure on representative data.
 
-## Gọi transcription bằng Spring AI
+## Calling Transcription with Spring AI
 
-Spring AI cung cấp abstraction cho các tác vụ âm thanh, trong đó có API transcription ở những provider hỗ trợ. Tên abstraction thường gặp là `AudioTranscriptionModel`, `AudioTranscriptionPrompt`, `AudioTranscriptionResponse` và `TranscriptionOptions`.
+Spring AI provides abstractions for audio tasks, including transcription APIs on supported providers. Common abstraction names include `AudioTranscriptionModel`, `AudioTranscriptionPrompt`, `AudioTranscriptionResponse`, and `TranscriptionOptions`.
 
-Luồng sử dụng khái quát:
+General usage flow:
 
 ```java
 AudioTranscriptionPrompt prompt = new AudioTranscriptionPrompt(
@@ -184,15 +184,15 @@ AudioTranscriptionResponse response = transcriptionModel.call(prompt);
 String transcript = response.getResult().getOutput();
 ```
 
-`audioResource` cần là resource mà adapter hỗ trợ, ví dụ file tạm hoặc resource từ storage. `transcriptionOptions` chứa các tùy chọn được provider hỗ trợ như model, language, prompt hint hoặc response format. Constructor, package, kiểu output và các option cụ thể thay đổi theo phiên bản Spring AI và adapter; hãy kiểm tra API của release đang dùng.
+`audioResource` must be a resource supported by the adapter, such as a temporary file or storage resource. `transcriptionOptions` holds provider-supported options such as model, language, prompt hint, or response format. Exact constructors, packages, output types, and options vary across Spring AI versions and adapters; check the API for your release.
 
-Không phải mọi provider đều hỗ trợ cùng codec, giới hạn thời lượng, ngôn ngữ, diarization hoặc streaming transcription. Trước khi thiết kế endpoint, hãy xác minh khả năng của model thực tế.
+Not every provider supports the same codecs, duration limits, languages, diarization, or streaming transcription. Before designing an endpoint, verify the capabilities of the actual model.
 
-## Gọi speech generation và quản lý audio output
+## Calling Speech Generation and Managing Audio Output
 
-Với text-to-speech, Spring AI có abstraction `SpeechModel`, `SpeechPrompt`, `SpeechResponse` và `SpeechOptions` trong các phiên bản/provider hỗ trợ. Kết quả có thể chứa byte audio và metadata định dạng.
+For text-to-speech, Spring AI includes abstractions such as `SpeechModel`, `SpeechPrompt`, `SpeechResponse`, and `SpeechOptions` in supported versions/providers. Results may include audio bytes and format metadata.
 
-Luồng khái quát:
+General usage flow:
 
 ```java
 SpeechResponse response = speechModel.call(
@@ -202,54 +202,54 @@ SpeechResponse response = speechModel.call(
 byte[] audioBytes = response.getResult().getOutput();
 ```
 
-Kiểu dữ liệu output và cách truy cập có thể khác theo release và adapter. Sau khi nhận audio, ứng dụng vẫn phải kiểm tra MIME type, kích thước, codec, thời lượng ước lượng và giới hạn lưu trữ trước khi trả hoặc lưu file.
+Output data types and accessors may differ by release and adapter. After receiving audio, the application must still verify MIME type, size, codec, estimated duration, and storage limits before returning or saving the file.
 
-Không trả dữ liệu audio lớn dưới dạng Base64 trong JSON nếu có thể dùng response nhị phân hoặc URL tải có kiểm soát. Khi cần streaming speech output, xác minh provider và adapter có API streaming tương ứng; không suy ra rằng `SpeechModel.call()` tự phát audio theo chunk.
+Do not return large audio payloads as Base64 inside JSON when a binary response or access-controlled download URL can be used. When streaming speech output is needed, verify that the provider and adapter offer a corresponding streaming API; do not infer that `SpeechModel.call()` automatically emits chunked audio.
 
-## Các thành phần tạo nên độ trễ
+## Components Contributing to Latency
 
-Thời gian người dùng cảm nhận không chỉ là thời gian model xử lý. Một quy trình audio thường có các giai đoạn:
+User-perceived latency is not just model inference time. An audio workflow typically includes these stages:
 
 \[
 T_{total}=T_{upload}+T_{preprocess}+T_{queue}+T_{provider}+T_{postprocess}+T_{delivery}
 \]
 
-| Giai đoạn | Công việc | Yếu tố ảnh hưởng |
+| Stage | Work performed | Influencing factors |
 |---|---|---|
-| Upload | Truyền file từ thiết bị đến server. | Kích thước, băng thông, mạng di động, proxy. |
-| Preprocess | Probe, giải mã, resample, chuyển codec hoặc tách kênh. | CPU, thời lượng, codec, kích thước. |
-| Queue | Chờ slot hoặc quota của provider. | Concurrency, rate limit, tải hệ thống. |
-| Provider | Transcription, audio understanding hoặc speech generation. | Model, thời lượng, ngôn ngữ, chất lượng âm thanh, khu vực. |
-| Postprocess | Làm sạch transcript, kiểm tra, ghép chunk hoặc mã hóa lại. | Quy tắc nghiệp vụ và khối lượng dữ liệu. |
-| Delivery | Trả text/audio cho client hoặc lưu trữ. | Kích thước output, băng thông và cách truyền. |
+| Upload | Transferring file from device to server. | Size, bandwidth, mobile network, proxies. |
+| Preprocess | Probing, decoding, resampling, transcoding, or channel splitting. | CPU, duration, codec, size. |
+| Queue | Waiting for a processing slot or provider quota. | Concurrency, rate limits, system load. |
+| Provider | Transcription, audio understanding, or speech generation. | Model, duration, language, audio quality, region. |
+| Postprocess | Cleaning transcript, validating, merging chunks, or re-encoding. | Business rules and data volume. |
+| Delivery | Returning text/audio to the client or storing it. | Output size, bandwidth, and transport method. |
 
-Đo riêng từng giai đoạn giúp xác định bottleneck. Nếu upload chiếm phần lớn thời gian, đổi model có thể không cải thiện trải nghiệm. Nếu provider queue lâu, cần quản lý concurrency và quota. Nếu decode tốn CPU, tối ưu preprocessing có thể hiệu quả hơn.
+Measuring each stage separately helps locate bottlenecks. If upload dominates total time, switching models may not improve user experience. If provider queuing is long, manage concurrency and quotas. If decoding is CPU-heavy, optimizing preprocessing may yield greater gains.
 
-## Độ trễ đầu tiên và tổng thời gian
+## First-Result Latency and Total Duration
 
-Với trải nghiệm tương tác, nên theo dõi ít nhất:
+For interactive experiences, track at least:
 
-- **Upload completion time:** thời điểm server nhận đủ file.
-- **Time to first result:** thời gian từ lúc bắt đầu request đến khi có transcript/audio chunk đầu tiên nếu API hỗ trợ streaming.
-- **Provider processing time:** thời gian gọi model hoặc chờ provider.
-- **Total duration:** thời gian đến khi kết quả hoàn tất và có thể sử dụng.
+- **Upload completion time:** when the server finishes receiving the file.
+- **Time to first result:** time from request start until the first transcript/audio chunk arrives, if the API supports streaming.
+- **Provider processing time:** time spent calling or waiting on the provider.
+- **Total duration:** time until the final result is complete and usable.
 
-Một transcription batch có thể không phát kết quả cho đến khi provider xử lý xong toàn bộ file. Khi đó, không có “first chunk” ở tầng ứng dụng dù provider nội bộ có thể xử lý theo từng đoạn. Không báo cáo TTFT nếu API không phát kết quả tăng dần.
+A batch transcription may not emit any output until the provider finishes processing the entire file. In that case, there is no application-level "first chunk" even if the provider processes segments internally. Do not report TTFT if the API does not emit incremental results.
 
-Với realtime audio, streaming có thể giảm thời gian người dùng chờ phản hồi đầu tiên. Tuy nhiên, streaming tăng độ phức tạp về buffer, đồng bộ timestamp, partial transcript, cancellation và lỗi giữa luồng. Đánh giá cả latency và chất lượng cuối, không tối ưu thời gian chunk đầu bằng cách làm transcript thiếu chính xác.
+With realtime audio, streaming can reduce how long users wait for initial feedback. However, streaming adds complexity around buffering, timestamp synchronization, partial transcripts, cancellation, and mid-stream errors. Evaluate both latency and final quality; never optimize first-chunk speed at the expense of inaccurate transcripts.
 
-## Chia audio thành chunk
+## Splitting Audio into Chunks
 
-Với file dài hoặc API có giới hạn duration/size, ứng dụng có thể chia audio thành các chunk. Chunking có thể giảm kích thước mỗi request và cho phép xử lý từng phần, nhưng cần xử lý các vấn đề:
+For long files or APIs with duration/size limits, applications can split audio into chunks. Chunking reduces per-request size and enables partial processing, but requires handling:
 
-- Chia giữa từ hoặc câu làm mất ngữ cảnh.
-- Chunk quá ngắn làm tăng số request và overhead.
-- Chunk quá dài có thể vượt giới hạn provider hoặc tăng latency.
-- Các chunk có thể hoàn tất không đúng thứ tự nếu xử lý song song.
-- Timestamp transcript cần được cộng offset theo vị trí chunk trong file gốc.
-- Một đoạn overlap nhỏ có thể giúp giữ từ ở ranh giới nhưng có thể tạo nội dung trùng lặp.
+- Splitting mid-word or mid-sentence loses context.
+- Chunks that are too short increase request count and overhead.
+- Chunks that are too long may exceed provider limits or increase latency.
+- Chunks may complete out of order if processed in parallel.
+- Transcript timestamps must be shifted by each chunk's offset in the original file.
+- A small overlap can help preserve boundary words but may introduce duplicate text.
 
-Một cấu trúc kết quả có thể giữ thông tin nguồn:
+A result structure can preserve source alignment:
 
 ```java
 public record TranscriptSegment(
@@ -260,115 +260,115 @@ public record TranscriptSegment(
 ) {}
 ```
 
-Khi ghép transcript, sắp xếp theo `sequence` hoặc timestamp, áp dụng quy tắc xử lý overlap và giữ liên kết đến chunk gốc. Không chỉ nối chuỗi theo thứ tự request hoàn tất nếu các request được chạy song song.
+When merging transcripts, sort by `sequence` or timestamp, apply overlap reconciliation rules, and keep references back to the source chunk. Do not simply concatenate strings in request completion order if requests execute in parallel.
 
-Chunking không phải giải pháp tự động cho mọi file. Nếu provider hỗ trợ file lớn trực tiếp, một request duy nhất có thể giữ ngữ cảnh tốt hơn và giảm overhead. Hãy so sánh chất lượng, chi phí và thời gian trên dữ liệu thực tế.
+Chunking is not an automatic fit for every file. If a provider supports large files directly, a single request may preserve context better and reduce overhead. Compare quality, cost, and latency on real data.
 
-## Streaming audio và backpressure
+## Streaming Audio and Backpressure
 
-Không phải API audio nào cũng hỗ trợ streaming. Một số API transcription nhận file hoàn chỉnh và trả một response; một số API realtime có thể nhận audio frame và phát transcript hoặc audio response theo thời gian. Khả năng phụ thuộc provider, model, adapter và transport.
+Not every audio API supports streaming. Some transcription APIs take a complete file and return a single response; some realtime APIs accept audio frames and emit transcripts or audio responses over time. Capabilities depend on provider, model, adapter, and transport.
 
-Nếu dùng reactive stream, giới hạn:
+When using reactive streams, bound:
 
-- Kích thước mỗi audio frame/chunk.
-- Số frame hoặc byte được buffer.
-- Số phiên realtime đồng thời.
-- Thời gian im lặng hoặc thời gian không nhận frame.
-- Tổng thời lượng phiên và output tối đa.
-- Queue khi downstream xử lý chậm.
+- Size of each audio frame/chunk.
+- Number of buffered frames or bytes.
+- Concurrent realtime sessions.
+- Silence timeout or idle frame timeout.
+- Total session duration and maximum output.
+- Queuing when downstream consumers process slowly.
 
-Không gom toàn bộ audio vào một `List<byte[]>` hoặc `ByteArrayOutputStream` không giới hạn khi mục tiêu là xử lý realtime. Backpressure của Reactor không bảo đảm thiết bị ghi âm, provider và mọi transport đều điều tiết theo cùng một cơ chế; cần kiểm tra behavior của adapter.
+Never accumulate all audio into an unbounded `List<byte[]>` or `ByteArrayOutputStream` when the goal is realtime processing. Reactor backpressure does not guarantee that recording devices, providers, and every transport throttle via the same mechanism; verify adapter behavior.
 
-Nếu API không hỗ trợ streaming, không nên giả lập streaming bằng cách chia file thành nhiều request rất nhỏ mà không có lý do. Cách đó có thể tăng chi phí, giảm chất lượng nhận dạng và tạo nhiều điểm lỗi.
+If an API does not support streaming, do not simulate streaming by splitting files into tiny requests without good reason. Doing so can raise costs, degrade recognition accuracy, and create more failure points.
 
-## Quản lý timeout, concurrency và quota
+## Managing Timeouts, Concurrency, and Quotas
 
-Audio request có thể kéo dài hơn request text do upload, preprocessing và thời lượng file. Hãy đặt các giới hạn riêng:
+Audio requests can run longer than text requests due to upload, preprocessing, and file duration. Set dedicated limits:
 
-- Upload timeout và giới hạn tốc độ nhận dữ liệu.
-- Preprocessing timeout, CPU quota và memory limit.
-- Provider timeout phù hợp với duration tối đa.
-- Giới hạn số request đang xử lý và số realtime session.
-- Rate limit theo user/tenant và quota theo provider.
-- Giới hạn retry với backoff cho lỗi tạm thời.
-- Giới hạn tổng byte lưu trữ tạm và thời gian dọn file.
+- Upload timeouts and ingest rate limits.
+- Preprocessing timeouts, CPU quotas, and memory limits.
+- Provider timeouts sized for maximum allowed duration.
+- Limits on in-flight requests and active realtime sessions.
+- Rate limits per user/tenant and quotas per provider.
+- Bounded retries with backoff for transient errors.
+- Total temporary storage byte caps and cleanup intervals.
 
-Không chạy giải mã media hoặc gọi thư viện blocking nặng trên WebFlux event-loop. Nếu thư viện chỉ có API blocking, cô lập trên scheduler phù hợp như `boundedElastic`, hoặc dùng worker/service xử lý media riêng. Giới hạn số tác vụ song song để tránh CPU và bộ nhớ bị sử dụng quá mức.
+Do not run media decoding or heavy blocking libraries on the WebFlux event loop. If a library only provides blocking APIs, isolate it on an appropriate scheduler such as `boundedElastic`, or use a dedicated media-processing worker/service. Cap parallel tasks to prevent CPU and memory exhaustion.
 
-## Quyền riêng tư của bản ghi âm và transcript
+## Privacy of Audio Recordings and Transcripts
 
-Âm thanh có thể chứa dữ liệu nhận diện cá nhân, nội dung riêng tư và thông tin của người thứ ba. Transcript cũng có thể giữ lại nhiều dữ kiện nhạy cảm dù file âm thanh đã bị xóa.
+Audio can contain personally identifiable data, private conversations, and third-party information. Transcripts can also retain sensitive facts even after the audio file has been deleted.
 
-Trước khi thu thập hoặc gửi âm thanh đến provider, ứng dụng cần xác định:
+Before collecting or sending audio to a provider, the application must define:
 
-- Mục đích cụ thể của việc ghi âm và xử lý.
-- Cơ sở cho phép thu thập/xử lý và cách thông báo cho người nói.
-- Có cần sự đồng ý hoặc thông báo rõ ràng trước khi ghi âm hay không.
-- Loại dữ liệu nào thực sự cần giữ: audio gốc, transcript, timestamp, speaker label hay chỉ kết quả tổng hợp.
-- Ai có thể nghe, tải, xem transcript hoặc yêu cầu xóa.
-- Provider xử lý dữ liệu ở khu vực nào, lưu trong bao lâu và có dùng dữ liệu cho mục đích khác hay không.
-- Quy trình xử lý yêu cầu truy cập, chỉnh sửa hoặc xóa dữ liệu theo chính sách áp dụng.
+- The specific purpose of recording and processing.
+- The legal/authorization basis for collection/processing and how speakers are notified.
+- Whether explicit consent or clear notice is required prior to recording.
+- Which data actually needs to be retained: raw audio, transcript, timestamps, speaker labels, or only derived summaries.
+- Who can listen, download, view transcripts, or request deletion.
+- Where the provider processes data, how long it retains it, and whether it uses data for secondary purposes.
+- Workflows for handling data access, correction, or deletion requests under applicable policies.
 
-Không mặc định rằng xóa file audio là đã xóa toàn bộ dữ liệu. Transcript, bản sao tạm, log, cache, backup và dữ liệu gửi cho provider đều có vòng đời riêng.
+Do not assume deleting the audio file deletes all data. Transcripts, temporary copies, logs, caches, backups, and data sent to providers each have their own lifecycle.
 
-## Giảm thiểu và bảo vệ dữ liệu
+## Data Minimization and Protection
 
-Các biện pháp nên áp dụng:
+Measures to apply:
 
-1. **Data minimization:** chỉ ghi âm và gửi phần cần thiết cho mục tiêu đã thông báo.
-2. **Consent/notice:** thông báo rõ khi ghi âm hoặc chuyển âm thanh cho dịch vụ bên ngoài; ghi nhận lựa chọn của người dùng khi cần.
-3. **Encryption in transit:** dùng TLS cho upload, API provider và truy cập storage.
-4. **Encryption at rest:** mã hóa file tạm, object storage, database và backup theo chính sách.
-5. **Access control:** phân quyền theo user/tenant cho cả file gốc và transcript.
-6. **Retention:** đặt thời hạn xóa riêng cho audio, transcript và metadata.
-7. **Secret management:** giữ API key trong secret manager hoặc biến môi trường, không đưa vào prompt/log.
-8. **Audit:** ghi nhận ai truy cập, tải, chia sẻ hoặc xóa dữ liệu mà không log nội dung âm thanh.
-9. **Provider review:** đánh giá điều khoản xử lý, vùng dữ liệu, retention và cấu hình không dùng dữ liệu cho mục đích ngoài yêu cầu nếu provider cung cấp.
+1. **Data minimization:** record and transmit only what is necessary for the stated purpose.
+2. **Consent/notice:** clearly notify users when recording or transmitting audio to external services; record user choices when required.
+3. **Encryption in transit:** use TLS for uploads, provider APIs, and storage access.
+4. **Encryption at rest:** encrypt temporary files, object storage, databases, and backups per policy.
+5. **Access control:** enforce per-user/tenant authorization on both source files and transcripts.
+6. **Retention:** set separate deletion schedules for audio, transcripts, and metadata.
+7. **Secret management:** keep API keys in a secret manager or environment variables, never in prompts or logs.
+8. **Audit:** log who accessed, downloaded, shared, or deleted data without logging audio contents.
+9. **Provider review:** evaluate terms of service, data regions, retention, and opt-out settings for secondary data usage if offered by the provider.
 
-Nếu cần che dữ liệu cá nhân trong transcript, hãy thực hiện bằng pipeline có kiểm tra và lưu bản gốc theo chính sách riêng. Redaction bằng model có thể bỏ sót; không dùng nó làm cơ chế duy nhất để bảo vệ dữ liệu.
+If personal data in transcripts needs redaction, perform it via a verified pipeline and manage the original under a separate policy. Model-based redaction can miss items; never rely on it as the sole data protection mechanism.
 
-## Giọng nói và dữ liệu sinh trắc học
+## Voice and Biometric Data
 
-Đặc điểm giọng nói có thể giúp nhận diện một người hoặc được dùng để tạo/so khớp voiceprint. Cần phân biệt nội dung lời nói với dữ liệu đặc trưng giọng nói. Một bản ghi âm không chỉ là văn bản có thể chuyển thành transcript; nó còn có thể chứa thông tin về người nói, môi trường, cảm xúc biểu đạt và người thứ ba.
+Vocal characteristics can help identify an individual or be used to create/match a voiceprint. Distinguish spoken content from voice-characteristic data. An audio recording is not merely text waiting to be transcribed; it also carries information about the speaker, environment, expressed emotion, and third parties.
 
-Không tạo voiceprint, xác minh danh tính bằng giọng nói hoặc clone giọng nói chỉ vì ứng dụng có file audio. Những mục đích này cần mục đích rõ ràng, cơ chế kiểm soát và đánh giá quyền riêng tư riêng. Nếu use case chỉ cần transcript, không cần trích xuất hoặc lưu đặc trưng nhận diện giọng nói.
+Never generate voiceprints, perform voice-based identity verification, or clone voices simply because the application holds an audio file. Those purposes require explicit intent, dedicated controls, and separate privacy assessments. If a use case only needs a transcript, do not extract or store voice-identification features.
 
-## Bảo mật file audio đầu vào
+## Securing Input Audio Files
 
-File audio là dữ liệu không đáng tin cậy. Ngoài kiểm tra MIME type và chữ ký file, cần:
+Audio files are untrusted input. Beyond MIME-type and signature checks:
 
-- Giới hạn số file, tổng kích thước và duration.
-- Đặt tên file nội bộ ngẫu nhiên; không dùng trực tiếp tên file do client cung cấp làm đường dẫn.
-- Lưu file tạm ngoài web root và đặt quyền filesystem tối thiểu.
-- Dùng thư viện decode/encode được cập nhật; cô lập tiến trình chuyển đổi media.
-- Đặt timeout và giới hạn CPU/memory cho probe và transcoding.
-- Không thực thi metadata hoặc script nhúng trong container như lệnh.
-- Xóa file tạm trong `finally` hoặc cơ chế cleanup có bảo đảm khi request kết thúc.
-- Kiểm tra quyền truy cập trước khi đọc lại file từ storage.
+- Limit file count, total size, and duration.
+- Assign randomized internal filenames; never use client-supplied filenames directly as paths.
+- Store temporary files outside the web root with minimal filesystem permissions.
+- Keep encode/decode libraries updated; isolate media conversion processes.
+- Set timeouts and CPU/memory limits for probing and transcoding.
+- Never execute metadata or scripts embedded in containers as commands.
+- Delete temporary files in `finally` or guaranteed cleanup hooks when requests finish.
+- Verify access permissions before re-reading files from storage.
 
-Nếu dùng hàng đợi xử lý nền, message chỉ nên chứa ID tham chiếu và metadata tối thiểu; worker lấy file qua storage có kiểm soát. Không đẩy byte audio lớn vào queue nếu không cần thiết.
+When using background queues, messages should carry only reference IDs and minimal metadata; workers retrieve files through controlled storage. Do not push large audio byte payloads into queues unnecessarily.
 
-## Quan sát độ trễ, dung lượng và quyền riêng tư
+## Observing Latency, Size, and Privacy
 
-Nên theo dõi metric theo từng giai đoạn:
+Track metrics across each stage:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| Upload bytes và duration | Phát hiện file quá lớn hoặc thời lượng bất thường. |
-| Codec, sample rate, channels | Theo dõi phân bố định dạng và nhu cầu transcoding. |
-| Preprocess duration | Xác định chi phí probe, decode và resample. |
-| Provider latency và queue time | Phân biệt chậm do ứng dụng hay nhà cung cấp. |
-| First-result latency | Đánh giá trải nghiệm realtime khi API có streaming. |
-| Total processing time | Đánh giá thời gian hoàn thành nghiệp vụ. |
-| Error, timeout và retry rate | Phát hiện provider hoặc pipeline không ổn định. |
-| Active sessions và buffered bytes | Theo dõi tải, bộ nhớ và nguy cơ nghẽn. |
-| Storage age và deletion result | Kiểm tra chính sách retention và cleanup. |
+| Upload bytes and duration | Detect oversized files or abnormal durations. |
+| Codec, sample rate, channels | Track format distribution and transcoding demand. |
+| Preprocess duration | Measure probing, decoding, and resampling cost. |
+| Provider latency and queue time | Distinguish application slowness from provider slowness. |
+| First-result latency | Measure realtime experience when the API supports streaming. |
+| Total processing time | Measure end-to-end business completion time. |
+| Error, timeout, and retry rates | Detect unstable providers or pipelines. |
+| Active sessions and buffered bytes | Monitor load, memory, and congestion risk. |
+| Storage age and deletion results | Verify retention and cleanup policies. |
 
-Log nên ưu tiên request ID, user/tenant ID đã giả danh hóa, model/provider, duration, size, trạng thái và mã lỗi. Tránh ghi raw audio, transcript đầy đủ, API key hoặc URL ký số vào log mặc định. Nếu cần lưu nội dung để điều tra, phải có mục đích, quyền truy cập, thời hạn và audit rõ ràng.
+Logs should prioritize request ID, pseudonymized user/tenant ID, model/provider, duration, size, status, and error codes. Avoid writing raw audio, full transcripts, API keys, or signed URLs to default logs. If content must be retained for investigation, enforce explicit purpose, access control, retention, and auditing.
 
-## Ví dụ thiết kế endpoint transcription an toàn
+## Example Design of a Secure Transcription Endpoint
 
-Một luồng xử lý ở mức service có thể được tổ chức như sau:
+A service-level processing flow can be structured as follows:
 
 ```java
 public Mono<TranscriptResponse> transcribe(UploadedAudio upload) {
@@ -392,37 +392,37 @@ private Mono<Void> cleanupTemporaryAudio(Path tempAudio) {
 }
 ```
 
-`UploadedAudio`, `inspectAndCheckLimits`, `callTranscriptionProvider`, `validateTranscript` và `validateAndStoreTemporarily` là abstraction minh họa do ứng dụng định nghĩa. `Mono.usingWhen(...)` quản lý cleanup khi luồng hoàn tất, lỗi hoặc bị hủy; ví dụ đưa thao tác xóa file đồng bộ sang `boundedElastic`. Điểm quan trọng là file được lưu/kiểm tra trong vùng tạm có kiểm soát, thao tác filesystem hoặc decoder blocking được cô lập, provider chỉ nhận file sau khi vượt giới hạn, transcript được kiểm tra và file tạm được dọn theo lifecycle.
+`UploadedAudio`, `inspectAndCheckLimits`, `callTranscriptionProvider`, `validateTranscript`, and `validateAndStoreTemporarily` are illustrative application-defined abstractions. `Mono.usingWhen(...)` manages cleanup when the stream completes, errors, or is cancelled; the example offloads synchronous file deletion to `boundedElastic`. The key points are that the file is staged and inspected in a controlled temporary area, blocking filesystem or decoder work is isolated, the provider receives the file only after passing limits, the transcript is validated, and the temporary file is cleaned up according to lifecycle.
 
-Trong production, cleanup cần chịu được cả lỗi trước/sau khi subscription bắt đầu và shutdown đột ngột. Có thể bổ sung job dọn file cũ để xử lý trường hợp tiến trình dừng trước khi chạy cleanup. Không giữ transaction database mở trong lúc upload hoặc chờ provider.
+In production, cleanup must withstand errors before/after subscription begins as well as abrupt shutdowns. Add a scheduled job to purge stale temporary files if a process crashes before cleanup runs. Never hold a database transaction open during uploads or while waiting on a provider.
 
-## Kiểm thử
+## Testing
 
-Các trường hợp nên kiểm tra:
+Cases to test:
 
-1. File rỗng, file vượt max bytes hoặc request multipart vượt giới hạn.
-2. File khai báo MIME type đúng nhưng nội dung không khớp.
-3. File hợp lệ nhưng duration vượt giới hạn sau khi probe.
-4. Codec hoặc sample rate không được hỗ trợ.
-5. File nén nhỏ nhưng duration giải mã rất dài.
-6. Probe/transcoding timeout hoặc vượt giới hạn tài nguyên.
-7. Provider timeout, rate limit, lỗi xác thực hoặc response rỗng.
-8. Nhiều request đồng thời vượt giới hạn concurrency.
-9. File tạm được xóa khi thành công, lỗi hoặc cancel.
-10. User/tenant khác không thể truy cập audio hoặc transcript.
-11. Retention job xóa đúng dữ liệu đến hạn nhưng giữ dữ liệu còn hiệu lực.
-12. Log không chứa raw audio, transcript nhạy cảm hoặc secret.
+1. Empty files, files exceeding max bytes, or oversized multipart requests.
+2. Files declaring a valid MIME type whose actual content mismatches.
+3. Valid files whose duration exceeds limits after probing.
+4. Unsupported codecs or sample rates.
+5. Small compressed files whose decoded duration is excessively long.
+6. Probe/transcoding timeouts or resource limit breaches.
+7. Provider timeouts, rate limits, authentication failures, or empty responses.
+8. Concurrent requests exceeding concurrency limits.
+9. Temporary files deleted on success, error, or cancellation.
+10. Other users/tenants unable to access audio or transcripts.
+11. Retention jobs deleting expired data while keeping active data intact.
+12. Logs containing no raw audio, sensitive transcripts, or secrets.
 
-Integration test với provider thật nên dùng audio tổng hợp hoặc dữ liệu đã được phép sử dụng, giới hạn quota và thời gian lưu. Đánh giá chất lượng transcription trên nhiều accent, môi trường nhiễu và sample rate khác nhau. Không chỉ đo latency; cần kiểm tra tỷ lệ lỗi nhận dạng và độ đầy đủ của nội dung.
+Integration tests against real providers should use synthetic audio or authorized data, with bounded quotas and retention. Evaluate transcription quality across multiple accents, noise levels, and sample rates. Do not measure latency alone; check recognition error rates and content completeness.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Dung lượng PCM phụ thuộc duration, sample rate, channels và bit depth; file nén có kích thước khác với dữ liệu sau giải mã.
-- Base64 làm payload lớn thêm khoảng một phần ba và có thể tạo bản sao dữ liệu trong bộ nhớ.
-- Giới hạn cả upload bytes lẫn duration, codec, sample rate và tài nguyên sau giải mã.
-- Tổng độ trễ gồm upload, preprocessing, queue, provider, postprocessing và delivery.
-- Chunking có thể giảm kích thước request nhưng ảnh hưởng ngữ cảnh, timestamp, thứ tự và chi phí.
-- Spring AI cung cấp abstraction transcription và speech generation; khả năng streaming/codec/options phụ thuộc provider và phiên bản adapter.
-- Audio và transcript đều có thể chứa dữ liệu nhạy cảm; cần notice/consent phù hợp, data minimization, mã hóa, phân quyền, retention và audit.
-- Không chạy decode/transcoding blocking trên event-loop; cô lập tác vụ và giới hạn concurrency, timeout, bộ nhớ.
-- Kiểm thử file giả mạo, duration bất thường, lỗi provider, cleanup, quyền truy cập và việc xóa dữ liệu.
+- PCM size depends on duration, sample rate, channels, and bit depth; compressed file size differs from decoded data size.
+- Base64 increases payload size by roughly one-third and can create extra in-memory data copies.
+- Bound both upload bytes and decoded duration, codec, sample rate, and resource usage.
+- Total latency comprises upload, preprocessing, queuing, provider, postprocessing, and delivery.
+- Chunking reduces per-request size, but affects context, timestamps, ordering, and cost.
+- Spring AI provides transcription and speech generation abstractions; streaming/codec/option support depends on the provider and adapter version.
+- Both audio and transcripts can contain sensitive data; enforce proper notice/consent, data minimization, encryption, access control, retention, and auditing.
+- Never run blocking decoding/transcoding on the event loop; isolate tasks and bound concurrency, timeouts, and memory.
+- Test spoofed files, abnormal durations, provider errors, cleanup, access control, and data deletion.

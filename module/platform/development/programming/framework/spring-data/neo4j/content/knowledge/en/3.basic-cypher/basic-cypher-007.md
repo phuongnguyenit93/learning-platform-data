@@ -1,31 +1,31 @@
-# UNWIND, collection, map và xử lý dữ liệu theo lô
+# UNWIND, Collections, Maps, and Batch Data Processing
 
-Trong Cypher, dữ liệu thường được xử lý theo từng dòng kết quả. `UNWIND` chuyển các phần tử của một collection thành nhiều dòng để bạn có thể lọc, biến đổi, nối với node hoặc ghi dữ liệu. Collection giúp gom nhiều giá trị trong một lần truyền tham số; map giúp biểu diễn một bản ghi có tên trường rõ ràng. Kết hợp ba cơ chế này, ứng dụng Spring Data Neo4j có thể gửi một danh sách dữ liệu vào một câu lệnh Cypher để tạo hoặc cập nhật nhiều node và relationship.
+In Cypher, data is typically processed row by row. `UNWIND` expands elements of a collection into multiple rows so you can filter, transform, join with nodes, or write data. Collections group multiple values into a single parameter pass; maps represent a record with explicit field names. By combining these three mechanisms, a Spring Data Neo4j application can send a list of records into one Cypher statement to create or update multiple nodes and relationships.
 
-Bài học này tập trung vào cách đọc và biến đổi collection, truy cập map, dùng `UNWIND` để xử lý nhiều bản ghi và áp dụng các kỹ thuật đó trong ứng dụng Spring Data Neo4j. Ví dụ sử dụng cú pháp Cypher phổ biến trong Neo4j hiện đại.
+This lesson focuses on reading and transforming collections, accessing maps, using `UNWIND` to process multiple records, and applying these techniques in Spring Data Neo4j applications. The examples use standard Cypher syntax common in modern Neo4j.
 
-## 1. Collection trong Cypher
+## 1. Collections in Cypher
 
-Collection là một danh sách có thứ tự gồm các giá trị. Bạn có thể tạo list trực tiếp bằng dấu ngoặc vuông:
+A collection is an ordered list of values. You can construct a list literal directly using square brackets:
 
 ```cypher
 RETURN ["An", "Bình", "Chi"] AS names,
        [10, 20, 30] AS scores
 ```
 
-Một số thao tác thường dùng:
+Common operations:
 
-| Biểu thức | Ý nghĩa |
+| Expression | Meaning |
 |---|---|
-| `size(names)` | Số phần tử trong list |
-| `names[0]` | Phần tử ở vị trí đầu tiên (index bắt đầu từ 0) |
-| `names[-1]` | Phần tử cuối cùng |
-| `head(names)` | Phần tử đầu tiên |
-| `last(names)` | Phần tử cuối cùng |
-| `'An' IN names` | Kiểm tra một giá trị có nằm trong list |
-| `names[1..3]` | Lấy một lát cắt của list, từ index 1 đến trước index 3 |
+| `size(names)` | Number of elements in the list |
+| `names[0]` | Element at the first position (0-based indexing) |
+| `names[-1]` | Last element |
+| `head(names)` | First element |
+| `last(names)` | Last element |
+| `'An' IN names` | Checks whether a value is in the list |
+| `names[1..3]` | Takes a slice of the list, from index 1 up to (excluding) index 3 |
 
-Ví dụ lọc và biến đổi phần tử bằng list comprehension:
+Example of filtering and transforming elements with a list comprehension:
 
 ```cypher
 WITH ["neo4j", "spring", "cypher", "java"] AS topics
@@ -34,46 +34,46 @@ RETURN [topic IN topics
         | toUpper(topic)] AS selectedTopics
 ```
 
-Phần `WHERE` giữ lại các phần tử thỏa điều kiện; biểu thức sau dấu `|` xác định giá trị đưa vào list kết quả. List comprehension hữu ích khi chỉ cần biến đổi collection thành một collection mới mà không cần tạo dòng kết quả riêng cho từng phần tử.
+The `WHERE` part retains elements matching the condition; the expression after `|` specifies the value placed in the resulting list. List comprehensions are useful when you only need to transform one collection into another without producing separate result rows per element.
 
-Bạn cũng có thể tạo list từ các dòng bằng hàm tổng hợp `collect`:
+You can also construct a list from rows using the `collect` aggregate function:
 
 ```cypher
 MATCH (p:Person)
 RETURN collect(p.name) AS names
 ```
 
-`collect` gom các giá trị thành một list. Khi cần xử lý từng giá trị trong list đó ở bước tiếp theo, bạn có thể kết hợp với `UNWIND`.
+`collect` gathers values into a list. When you need to process each value in that list in a later step, you can pair it with `UNWIND`.
 
-## 2. UNWIND chuyển collection thành các dòng
+## 2. UNWIND Expands a Collection into Rows
 
-`UNWIND` nhận một list và tạo một dòng cho mỗi phần tử. Cú pháp cơ bản:
+`UNWIND` takes a list and produces one row per element. Basic syntax:
 
 ```cypher
 UNWIND expression AS variable
 ```
 
-Ví dụ:
+Example:
 
 ```cypher
 UNWIND [2, 4, 6] AS number
 RETURN number, number * number AS squared
 ```
 
-Kết quả gồm ba dòng, mỗi dòng chứa một phần tử và bình phương của nó. Sau `UNWIND`, biến `number` đại diện cho phần tử hiện tại và có thể được dùng trong `WHERE`, `WITH`, `MATCH`, `CREATE`, `MERGE` hoặc các biểu thức khác.
+The result has three rows, each containing an element and its square. After `UNWIND`, the `number` variable represents the current element and can be used in `WHERE`, `WITH`, `MATCH`, `CREATE`, `MERGE`, or other expressions.
 
 ```mermaid
 flowchart TD
     A[Collection: 2, 4, 6] --> B[UNWIND]
-    B --> C[Dòng 1: number = 2]
-    B --> D[Dòng 2: number = 4]
-    B --> E[Dòng 3: number = 6]
+    B --> C[Row 1: number = 2]
+    B --> D[Row 2: number = 4]
+    B --> E[Row 3: number = 6]
     C --> F[WHERE / MATCH / CREATE / RETURN]
     D --> F
     E --> F
 ```
 
-`UNWIND` không tự sắp xếp kết quả. Nếu thứ tự quan trọng, hãy chỉ định `ORDER BY`:
+`UNWIND` does not sort results on its own. If ordering matters, specify `ORDER BY`:
 
 ```cypher
 UNWIND ["Chi", "An", "Bình"] AS name
@@ -81,25 +81,25 @@ RETURN name
 ORDER BY name
 ```
 
-Một vài hành vi cần nhớ:
+A few behaviors to keep in mind:
 
-- List rỗng `[]` tạo ra không dòng nào. Những bước phía sau trong cùng pipeline vì thế cũng không được thực hiện.
-- Các phần tử trùng lặp vẫn tạo ra các dòng riêng. Dùng `DISTINCT` nếu nghiệp vụ yêu cầu loại trùng.
-- `UNWIND` một giá trị `null` không tạo dòng; ngược lại, `UNWIND [null] AS value` tạo một dòng mà `value` là `null`.
-- Nếu cần thứ tự ổn định, hãy dùng `ORDER BY` sau `UNWIND` hoặc ở bước trả kết quả phù hợp.
+- An empty list `[]` produces zero rows. Subsequent steps in the same pipeline therefore do not execute.
+- Duplicate elements still produce separate rows. Use `DISTINCT` if business logic requires deduplication.
+- Unwinding a `null` value produces zero rows; conversely, `UNWIND [null] AS value` produces one row where `value` is `null`.
+- If deterministic ordering is needed, use `ORDER BY` after `UNWIND` or in the appropriate result step.
 
-## 3. Dùng UNWIND với tham số truyền từ ứng dụng
+## 3. Using UNWIND with Application Parameters
 
-Trong ứng dụng thực tế, list thường đến từ request hoặc một service Java. Hãy truyền list dưới dạng tham số Cypher thay vì ghép dữ liệu trực tiếp vào chuỗi truy vấn.
+In real applications, lists typically come from a request or a Java service. Pass the list as a Cypher parameter rather than concatenating data directly into the query string.
 
 ```cypher
 UNWIND $names AS name
 RETURN name, toUpper(name) AS normalizedName
 ```
 
-Ở đây `$names` là tham số. Ứng dụng truyền một list, ví dụ `List.of("An", "Bình", "Chi")`. Neo4j nhận list và tạo một dòng cho mỗi tên.
+Here `$names` is a parameter. The application passes a list, such as `List.of("An", "Bình", "Chi")`. Neo4j receives the list and creates one row for each name.
 
-Ví dụ dùng `Neo4jClient` trong Spring Data Neo4j:
+Example using `Neo4jClient` in Spring Data Neo4j:
 
 ```java
 import java.util.List;
@@ -131,11 +131,11 @@ public class PersonQueryRepository {
 }
 ```
 
-`bind(names).to("names")` gắn danh sách Java vào tham số `$names`. `mappedBy` ánh xạ từng record thành một chuỗi. Với collection lớn, nên kiểm tra đầu vào và giới hạn kích thước mỗi lần gọi để kiểm soát bộ nhớ, thời gian thực thi và lượng dữ liệu truyền qua mạng.
+`bind(names).to("names")` binds the Java list to the `$names` parameter. `mappedBy` maps each record into a string. For large collections, validate input and cap batch size per call to control memory, execution time, and network payload size.
 
-## 4. Map biểu diễn một bản ghi
+## 4. Maps Represent a Record
 
-Map là tập hợp các cặp key-value. Trong Cypher, map literal dùng dấu ngoặc nhọn:
+A map is a collection of key-value pairs. In Cypher, a map literal uses curly braces:
 
 ```cypher
 RETURN {
@@ -146,14 +146,14 @@ RETURN {
 } AS person
 ```
 
-Truy cập giá trị trong map bằng dấu chấm:
+Access values inside a map using dot notation:
 
 ```cypher
 WITH {name: "An", age: 28} AS person
 RETURN person.name AS name, person.age AS age
 ```
 
-Map đặc biệt hữu ích khi truyền dữ liệu theo lô, vì mỗi phần tử có thể chứa nhiều trường. Ví dụ tham số `$people` có dạng list các map:
+Maps are particularly useful when passing batch data, because each item can carry multiple fields. For example, a `$people` parameter structured as a list of maps:
 
 ```json
 [
@@ -163,11 +163,11 @@ Map đặc biệt hữu ích khi truyền dữ liệu theo lô, vì mỗi phần
 ]
 ```
 
-Trong Cypher, `UNWIND $people AS person` đưa từng map vào biến `person`. Bạn có thể đọc các trường như `person.externalId`, `person.name` và `person.age`.
+In Cypher, `UNWIND $people AS person` binds each map to the `person` variable. You can read fields such as `person.externalId`, `person.name`, and `person.age`.
 
-## 5. Map projection tạo kết quả có cấu trúc
+## 5. Map Projections Create Structured Results
 
-Map projection cho phép tạo một map từ node hoặc map hiện có. Cú pháp thường dùng là `node { .property }`:
+Map projections let you build a map from an existing node or map. The common syntax is `node { .property }`:
 
 ```cypher
 MATCH (p:Person)
@@ -179,9 +179,9 @@ RETURN p {
 } AS personView
 ```
 
-Các mục bắt đầu bằng dấu chấm lấy property cùng tên từ node. Mục `displayName: p.name` tạo một trường mới từ biểu thức. Map projection phù hợp khi API chỉ cần trả một phần dữ liệu của node, hoặc cần đổi tên và bổ sung trường cho kết quả.
+Entries starting with a dot pull the matching property name from the node. The entry `displayName: p.name` creates a new field from an expression. Map projections fit well when an API only needs to return a subset of node fields, or needs to rename and add derived fields in the output.
 
-Bạn cũng có thể tạo map từ các dòng đã tổng hợp:
+You can also construct maps from aggregated rows:
 
 ```cypher
 MATCH (p:Person)
@@ -193,11 +193,11 @@ RETURN collect(p {
 }) AS people
 ```
 
-Kết quả là một list các map. Cách này thường tiện cho việc tạo response hoặc dữ liệu trung gian, nhưng không có nghĩa map lồng nhau có thể được lưu trực tiếp thành property của node.
+The result is a list of maps. This is often convenient for building responses or intermediate structures, though it does not mean nested maps can be stored directly as a node property.
 
-## 6. Kết hợp UNWIND và map để ghi dữ liệu theo lô
+## 6. Combining UNWIND and Maps for Batch Writes
 
-Một mẫu phổ biến là gửi list các map vào một câu lệnh, sau đó dùng `MERGE` để tạo hoặc tìm node theo khóa nghiệp vụ và `SET +=` để cập nhật các property:
+A common pattern is passing a list of maps into one statement, then using `MERGE` to find or create nodes by business key and `SET +=` to update properties:
 
 ```cypher
 UNWIND $people AS person
@@ -206,20 +206,20 @@ SET p += person
 RETURN count(*) AS rowsProcessed
 ```
 
-Giải thích:
+Explanation:
 
-1. `UNWIND` biến từng map trong `$people` thành một dòng.
-2. `MERGE` tìm hoặc tạo node `Person` theo `externalId`.
-3. `SET p += person` gộp các property từ map vào node. Những property khác không có trong map được giữ nguyên.
-4. `count(*)` đếm số dòng đã đi qua pipeline và trả về số bản ghi được xử lý trong câu lệnh.
+1. `UNWIND` turns each map in `$people` into a row.
+2. `MERGE` finds or creates the `Person` node by `externalId`.
+3. `SET p += person` merges properties from the map onto the node. Other properties not present in the map are preserved.
+4. `count(*)` counts rows passing through the pipeline and returns the number of records processed by the statement.
 
-`SET p = person` có ý nghĩa khác: thay toàn bộ tập property hiện có của node bằng các property trong map. Vì vậy, khi chỉ muốn cập nhật một số trường, `SET p += person` thường phù hợp hơn. Với phép gán map bằng `+=`, một giá trị `null` có thể làm property tương ứng bị xóa; hãy xác định rõ ý nghĩa của `null` trong dữ liệu đầu vào.
+`SET p = person` has a different meaning: it replaces the node's entire existing property set with the properties in the map. Therefore, when updating only specific fields, `SET p += person` is usually more suitable. With `+=` map assignment, a `null` value can delete the corresponding property; clearly define the meaning of `null` in your input data.
 
-Ví dụ trên giả định mỗi map có `externalId` hợp lệ và duy nhất. Trong ứng dụng thực tế, hãy tạo uniqueness constraint cho khóa nghiệp vụ phù hợp và kiểm tra các bản ghi đầu vào trước khi ghi.
+The example above assumes each map has a valid, unique `externalId`. In production applications, create a uniqueness constraint on the appropriate business key and validate input records before writing.
 
-## 7. Tạo relationship từ danh sách map
+## 7. Creating Relationships from a List of Maps
 
-Collection map cũng có thể mô tả các cạnh cần tạo. Ví dụ mỗi phần tử chứa mã người gửi và người nhận:
+A collection of maps can also describe edges to create. For example, each element holds sender and receiver IDs:
 
 ```json
 [
@@ -229,7 +229,7 @@ Collection map cũng có thể mô tả các cạnh cần tạo. Ví dụ mỗi 
 ]
 ```
 
-Cypher dùng `UNWIND` để tìm hai node và tạo relationship:
+Cypher uses `UNWIND` to look up both nodes and create the relationship:
 
 ```cypher
 UNWIND $connections AS connection
@@ -239,11 +239,11 @@ MERGE (source)-[:KNOWS]->(target)
 RETURN count(*) AS relationshipsProcessed
 ```
 
-`MATCH` yêu cầu cả hai node tồn tại. Nếu thiếu một đầu mút, dòng đó không tiếp tục tới `MERGE`, do đó relationship không được tạo. Nếu cần báo cáo các mã không tìm thấy, hãy thiết kế truy vấn kiểm tra riêng hoặc dùng `OPTIONAL MATCH` và phân loại kết quả trước khi ghi.
+`MATCH` requires both nodes to exist. If either endpoint is missing, that row does not proceed to `MERGE`, so no relationship is created. If you need to report missing IDs, write a dedicated validation query or use `OPTIONAL MATCH` to classify results before writing.
 
-## 8. Kết hợp UNWIND với WITH, WHERE và collect
+## 8. Combining UNWIND with WITH, WHERE, and collect
 
-Các mệnh đề Cypher có thể nối tiếp để tạo pipeline xử lý dữ liệu. Ví dụ lọc danh sách map trước khi ghi:
+Cypher clauses can be chained to form a data-processing pipeline. For example, filtering a list of maps before writing:
 
 ```cypher
 UNWIND $people AS person
@@ -256,9 +256,9 @@ SET p.name = person.name,
 RETURN count(*) AS rowsProcessed
 ```
 
-`WITH` chuyển các biến cần thiết sang phần tiếp theo của truy vấn và cho phép lọc bằng `WHERE`. Những dòng bị loại bởi `WHERE` không đi tới thao tác ghi. Nếu cần biết có bao nhiêu bản ghi bị loại, có thể kiểm tra dữ liệu ở ứng dụng trước khi gửi hoặc xây dựng một truy vấn thống kê riêng.
+`WITH` carries the required variables into the next part of the query and allows filtering with `WHERE`. Rows dropped by `WHERE` do not reach the write operation. If you need to know how many records were rejected, validate the data in the application before sending it or write a separate summary query.
 
-Ví dụ gom các tên theo nhóm rồi trả về từng nhóm:
+Example of grouping names and returning each group:
 
 ```cypher
 UNWIND $people AS person
@@ -267,11 +267,11 @@ RETURN city, names, size(names) AS memberCount
 ORDER BY city
 ```
 
-Ở đây `collect` gom các tên theo từng giá trị `city`. Kết quả có một dòng cho mỗi nhóm thành phố.
+Here `collect` gathers names per `city` value. The output has one row per city group.
 
-## 9. Gọi truy vấn theo lô từ Spring Data Neo4j
+## 9. Invoking Batch Queries from Spring Data Neo4j
 
-Bạn có thể đặt câu lệnh ghi theo lô trong repository bằng `@Query`. Ví dụ dưới đây nhận danh sách map từ Java:
+You can place a batch write statement in a repository using `@Query`. The example below accepts a list of maps from Java:
 
 ```java
 import java.util.List;
@@ -293,9 +293,9 @@ public interface PersonRepository extends Neo4jRepository<Person, Long> {
 }
 ```
 
-Phương thức nhận một `List<Map<String, Object>>`; mỗi map là một bản ghi. Tham số `@Param("people")` liên kết với `$people` trong Cypher. Kết quả `count(*)` được ánh xạ thành `Long`. Khi dùng truy vấn ghi tùy chỉnh, hãy kiểm tra kiểu trả về và mapping theo phiên bản Spring Data Neo4j đang dùng.
+The method takes a `List<Map<String, Object>>`, where each map is one record. `@Param("people")` binds to `$people` in Cypher. The `count(*)` result maps to `Long`. When writing custom write queries, verify the return type and mapping behavior for your Spring Data Neo4j version.
 
-Nếu cần điều khiển việc ánh xạ kết quả chi tiết hơn, có thể dùng `Neo4jClient` như ví dụ sau:
+If you need finer control over result mapping, use `Neo4jClient` as shown below:
 
 ```java
 public long upsertPeople(List<Map<String, Object>> people) {
@@ -314,42 +314,42 @@ public long upsertPeople(List<Map<String, Object>> people) {
 }
 ```
 
-Đoạn mã này giả định `neo4jClient` đã được inject vào lớp chứa phương thức. Trong cả hai cách, tham số được bind riêng nên dữ liệu đầu vào không bị ghép trực tiếp vào câu lệnh Cypher.
+This snippet assumes `neo4jClient` has been injected into the enclosing class. In both approaches, parameters are bound separately so input data is never concatenated directly into the Cypher string.
 
-## 10. Transaction và kích thước lô
+## 10. Transactions and Batch Size
 
-Một câu lệnh `UNWIND` thông thường chạy trong transaction của câu lệnh đó. Nếu một thao tác ghi trong transaction thất bại, transaction có thể rollback toàn bộ thay đổi thuộc transaction. `UNWIND` không tự chia dữ liệu thành nhiều transaction và cũng không tự chạy song song.
+A standard `UNWIND` statement runs within the statement's transaction. If a write fails inside the transaction, the transaction can roll back all changes belonging to it. `UNWIND` does not automatically split data into multiple transactions, nor does it execute in parallel.
 
-Khi xử lý dữ liệu lớn, hãy cân nhắc:
+When processing large datasets, consider:
 
-- Chia danh sách ở tầng ứng dụng thành các chunk có kích thước phù hợp, sau đó gọi truy vấn cho từng chunk.
-- Đo thời gian thực thi, lượng bộ nhớ, số node/relationship được ghi và kích thước transaction để chọn kích thước chunk.
-- Xác định rõ mỗi chunk có transaction riêng hay nhiều chunk nằm trong một transaction nghiệp vụ lớn. Nếu service bao toàn bộ vòng lặp trong một `@Transactional`, các lần gọi có thể cùng nằm trong một transaction.
-- Thiết kế thao tác có thể chạy lại an toàn khi phù hợp, thường bằng khóa nghiệp vụ ổn định và `MERGE`.
-- Kiểm tra dữ liệu đầu vào, trường bắt buộc và node đầu mút trước khi ghi relationship.
+- Splitting the list in the application layer into appropriately sized chunks, then calling the query once per chunk.
+- Measuring execution time, memory usage, number of written nodes/relationships, and transaction size to choose the chunk size.
+- Deciding clearly whether each chunk has its own transaction or multiple chunks share one larger business transaction. If a service wraps the entire loop in `@Transactional`, all calls may share the same transaction.
+- Designing operations to be safely re-runnable where appropriate, typically using stable business keys and `MERGE`.
+- Validating input data, required fields, and endpoint nodes before writing relationships.
 
-Với các kịch bản nạp dữ liệu rất lớn, Neo4j còn có cơ chế subquery chạy theo transaction như `CALL { ... } IN TRANSACTIONS`. Cơ chế này có điều kiện thực thi riêng và thường cần chạy bằng implicit transaction; không nên đưa nguyên xi vào một phương thức đang tham gia transaction tường minh qua `@Transactional`. Hãy đối chiếu phiên bản Neo4j, cách gọi driver và ranh giới transaction trước khi sử dụng.
+For very large data ingestion scenarios, Neo4j also provides transaction subquery mechanisms such as `CALL { ... } IN TRANSACTIONS`. This mechanism has specific execution requirements and generally needs to run in an implicit transaction; do not drop it as-is into a method already participating in an explicit `@Transactional` transaction. Check your Neo4j version, driver invocation mode, and transaction boundaries before using it.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Vấn đề | Nguyên nhân | Cách xử lý |
+| Issue | Cause | How to fix |
 |---|---|---|
-| Truy vấn không trả dòng nào | Tham số list rỗng hoặc các dòng bị lọc hết | Kiểm tra dữ liệu đầu vào và điều kiện `WHERE` |
-| Một bản ghi bị ghi nhiều lần | List có phần tử trùng hoặc truy vấn tạo node mới mỗi lần | Dùng khóa nghiệp vụ, uniqueness constraint và `MERGE` |
-| Kết quả thay đổi thứ tự | `UNWIND` không bảo đảm thứ tự | Thêm `ORDER BY` |
-| Node mất property sau cập nhật | Dùng `SET p = map` thay vì `SET p += map` | Chọn phép gán theo ý định cập nhật hoặc thay thế |
-| Relationship không được tạo | Một trong hai node không khớp `MATCH` | Kiểm tra khóa đầu mút hoặc xử lý trường hợp thiếu node |
-| Transaction quá lớn | Gửi quá nhiều bản ghi trong một lần hoặc gom nhiều chunk vào cùng transaction | Giảm kích thước chunk và xác định lại ranh giới transaction |
-| Property không nhận được map lồng nhau | Neo4j property không lưu trực tiếp map hoặc cấu trúc collection lồng tùy ý | Mô hình hóa dữ liệu thành node/relationship hoặc chuyển thành chuỗi theo định dạng có chủ đích |
+| Query returns no rows | Empty list parameter or all rows filtered out | Check input data and `WHERE` conditions |
+| A record is written multiple times | List contains duplicate items or query creates a new node every time | Use business keys, uniqueness constraints, and `MERGE` |
+| Results change order | `UNWIND` does not guarantee order | Add `ORDER BY` |
+| Node loses properties after update | Using `SET p = map` instead of `SET p += map` | Choose the assignment operator matching update vs. replacement intent |
+| Relationships are not created | One of the two nodes fails to match `MATCH` | Check endpoint keys or handle missing-node cases |
+| Transaction is too large | Sending too many records at once or bundling many chunks into one transaction | Reduce chunk size and redefine transaction boundaries |
+| Property rejects nested map | Neo4j properties do not directly store arbitrary nested maps or nested collection structures | Model the data as nodes/relationships or serialize to a deliberate string format |
 
-Map là cấu trúc dữ liệu trung gian rất hữu ích trong truy vấn, nhưng Neo4j không lưu một map tùy ý làm property của node hoặc relationship. Property của Neo4j dùng các kiểu giá trị được hỗ trợ như số, chuỗi, boolean, giá trị temporal/spatial và list hợp lệ của các kiểu property. Nếu dữ liệu có cấu trúc lồng nhau, hãy cân nhắc mô hình hóa thành các node và relationship.
+Maps are very useful intermediate data structures inside queries, yet Neo4j does not store arbitrary maps as node or relationship properties. Neo4j properties use supported value types such as numbers, strings, booleans, temporal/spatial values, and valid lists of property types. When data has nested structure, consider modeling it as nodes and relationships.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. `UNWIND` biến một list thành dạng dữ liệu nào trong pipeline Cypher?
-2. Vì sao `UNWIND` không bảo đảm thứ tự dòng kết quả và cần `ORDER BY` khi thứ tự quan trọng?
-3. Khác biệt giữa `SET p = person` và `SET p += person` là gì?
-4. Vì sao nên truyền list map qua tham số `$people` thay vì nối dữ liệu vào chuỗi Cypher?
-5. Một câu lệnh `UNWIND` có tự động chia dữ liệu thành nhiều transaction không?
+1. Into what data form does `UNWIND` transform a list inside a Cypher pipeline?
+2. Why does `UNWIND` not guarantee result row order, and why is `ORDER BY` needed when order matters?
+3. What is the difference between `SET p = person` and `SET p += person`?
+4. Why should a list of maps be passed through the `$people` parameter instead of concatenating data into the Cypher string?
+5. Does a single `UNWIND` statement automatically split data into multiple transactions?
 
-Khi nắm được collection, map và `UNWIND`, bạn có thể chuyển dữ liệu từ ứng dụng Java sang Cypher theo cấu trúc rõ ràng, xử lý từng bản ghi trong cùng một pipeline và xây dựng thao tác ghi theo lô có kiểm soát. Đây là kỹ thuật nền tảng để làm việc hiệu quả với node, relationship và repository trong Spring Data Neo4j.
+Once you understand collections, maps, and `UNWIND`, you can pass structured data cleanly from a Java application into Cypher, process each record within the same pipeline, and build controlled batch write operations. This is a foundational technique for working effectively with nodes, relationships, and repositories in Spring Data Neo4j.

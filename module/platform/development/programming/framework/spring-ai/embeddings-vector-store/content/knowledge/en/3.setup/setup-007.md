@@ -1,43 +1,43 @@
-# Cấu hình nhiều EmbeddingModel và VectorStore bằng Qualifier
+# Configure Multiple EmbeddingModel and VectorStore Beans with Qualifier
 
-Một ứng dụng Spring AI có thể cần nhiều mô hình embedding và nhiều kho vector cùng lúc. Ví dụ, hệ thống hỗ trợ khách hàng tìm trong kho hướng dẫn kỹ thuật, còn chức năng tra cứu sản phẩm tìm trong catalog. Hai chức năng có thể dùng mô hình embedding khác nhau, cách chia chunk khác nhau, metadata khác nhau và bảng vector riêng.
+A Spring AI application may need multiple embedding models and multiple vector stores at the same time. For example, a customer support system searches a technical guide repository, while a product lookup feature searches a catalog. The two features may use different embedding models, different chunking strategies, different metadata, and separate vector tables.
 
-Trong Spring, các đối tượng `EmbeddingModel` và `VectorStore` đều được đăng ký dưới dạng bean. Khi chỉ có một bean cho mỗi kiểu, Spring có thể tự tiêm bean đó. Khi có nhiều bean cùng kiểu, Spring không thể tự biết bean nào phù hợp và có thể báo `NoUniqueBeanDefinitionException`. `@Qualifier` cho phép đặt tên vai trò của từng bean và chọn đúng bean tại điểm tiêm phụ thuộc.
+In Spring, both `EmbeddingModel` and `VectorStore` instances are registered as beans. When there is only one bean of each type, Spring can inject that bean automatically. When multiple beans of the same type exist, Spring cannot tell which bean is appropriate and may throw `NoUniqueBeanDefinitionException`. `@Qualifier` lets you name each bean's role and select the exact bean at the injection point.
 
-Bài này trình bày cách khai báo nhiều bean, liên kết mỗi `VectorStore` với đúng `EmbeddingModel`, rồi tiêm chúng vào service bằng constructor. Ví dụ dùng OpenAI Embeddings và PostgreSQL với PGvector; nguyên tắc qualifier áp dụng tương tự cho các provider và vector store khác được Spring AI hỗ trợ.
+This lesson explains how to declare multiple beans, bind each `VectorStore` to the right `EmbeddingModel`, and inject them into services via constructor injection. The examples use OpenAI Embeddings and PostgreSQL with PGvector; the qualifier principle applies similarly to other providers and vector stores supported by Spring AI.
 
-## 1. Hiểu quan hệ giữa EmbeddingModel và VectorStore
+## 1. Understand the Relationship Between EmbeddingModel and VectorStore
 
-`EmbeddingModel` chuyển văn bản thành vector số. `VectorStore` quản lý việc lưu tài liệu, embedding và metadata, đồng thời cung cấp thao tác tìm kiếm tương đồng. Trong Spring AI, một vector store thường được cấu hình với một `EmbeddingModel`; khi thêm tài liệu hoặc tìm kiếm bằng câu truy vấn, vector store sử dụng mô hình đó để tạo embedding tương ứng.
+`EmbeddingModel` converts text into numerical vectors. `VectorStore` manages storing documents, embeddings, and metadata, and provides similarity search operations. In Spring AI, a vector store is typically configured with one `EmbeddingModel`; when adding documents or searching with a query, the vector store uses that model to compute the corresponding embeddings.
 
-Vì vậy, khi một ứng dụng có nhiều mô hình và nhiều vector store, cần xác định rõ cặp nào đi cùng nhau:
+Therefore, when an application has multiple models and multiple vector stores, clearly define which pair goes together:
 
-| Nghiệp vụ | EmbeddingModel | VectorStore | Mục đích |
+| Business Domain | EmbeddingModel | VectorStore | Purpose |
 |---|---|---|---|
-| Tìm hướng dẫn hỗ trợ | `supportEmbeddingModel` | `supportVectorStore` | Truy xuất quy trình, hướng dẫn và tài liệu xử lý sự cố |
-| Tìm catalog | `catalogEmbeddingModel` | `catalogVectorStore` | Truy xuất mô tả, đặc điểm và thông tin sản phẩm |
+| Support guide search | `supportEmbeddingModel` | `supportVectorStore` | Retrieve procedures, guides, and troubleshooting documents |
+| Catalog search | `catalogEmbeddingModel` | `catalogVectorStore` | Retrieve product descriptions, specifications, and details |
 
-Mỗi cặp cần giữ nhất quán trong cả lúc nạp dữ liệu và lúc truy vấn. Nếu tài liệu được tạo embedding bằng mô hình A nhưng câu hỏi lại được tạo embedding bằng mô hình B, hai vector có thể thuộc những không gian biểu diễn khác nhau. Việc chúng có cùng số chiều cũng không làm cho hai không gian đó tương thích.
+Each pair must stay consistent across both data ingestion and querying. If documents are embedded with model A while queries are embedded with model B, the two vectors may belong to different representation spaces. Having the same number of dimensions does not make those two spaces compatible.
 
-Ngoài mô hình, cần kiểm tra số chiều vector, độ đo khoảng cách, cách chuẩn hóa văn bản, cách chia chunk và metadata. Với PGvector, số chiều khai báo trong cấu hình bảng phải khớp số chiều mà mô hình tạo ra. Nếu hai mô hình có số chiều khác nhau, nên dùng bảng vector riêng có cấu hình tương ứng.
+Beyond the model, verify vector dimensions, distance metric, text normalization, chunking strategy, and metadata. With PGvector, the dimensions declared in the table configuration must match the dimensions produced by the model. If two models produce different dimensions, use separate vector tables with matching configurations.
 
-## 2. Vì sao cần Qualifier?
+## 2. Why Is Qualifier Needed?
 
-Giả sử Spring container có hai bean kiểu `EmbeddingModel`:
+Suppose the Spring container has two beans of type `EmbeddingModel`:
 
 ```java
 @Bean("supportEmbeddingModel")
 EmbeddingModel supportEmbeddingModel(...) {
-    // Tạo mô hình embedding phục vụ tài liệu hỗ trợ.
+    // Create embedding model for support documentation.
 }
 
 @Bean("catalogEmbeddingModel")
 EmbeddingModel catalogEmbeddingModel(...) {
-    // Tạo mô hình embedding phục vụ catalog.
+    // Create embedding model for catalog.
 }
 ```
 
-Nếu một service yêu cầu `EmbeddingModel` mà không chỉ rõ bean, Spring thấy có hai ứng viên và không thể quyết định. `@Qualifier` giải quyết sự mơ hồ bằng cách chỉ rõ tên bean:
+If a service requests an `EmbeddingModel` without specifying a bean, Spring sees two candidates and cannot decide. `@Qualifier` resolves the ambiguity by naming the exact bean:
 
 ```java
 @Service
@@ -52,13 +52,13 @@ class SupportIngestionService {
 }
 ```
 
-Tên truyền vào `@Qualifier` phải khớp với qualifier hoặc tên bean đã đăng ký. Với `@Bean("supportEmbeddingModel")`, tên đó là định danh dễ đọc và ổn định để các thành phần khác tham chiếu. Nên ưu tiên constructor injection để phụ thuộc của service được thể hiện rõ và có thể kiểm tra khi khởi tạo.
+The name passed to `@Qualifier` must match the registered qualifier or bean name. With `@Bean("supportEmbeddingModel")`, that name serves as a readable, stable identifier for other components to reference. Prefer constructor injection so service dependencies are explicit and verifiable at instantiation time.
 
-Nếu có nhiều bean cùng kiểu mà không chỉ rõ qualifier, Spring có thể báo lỗi khi khởi tạo context. `@Primary` có thể đánh dấu một bean mặc định cho các điểm tiêm không chỉ định qualifier, nhưng không thay thế việc chọn rõ bean ở những service cần một cấu hình cụ thể.
+If multiple beans of the same type exist without qualifiers, Spring may fail when initializing the context. `@Primary` can designate a default bean for injection points that omit a qualifier, but it does not replace explicit bean selection in services that require a specific configuration.
 
-## 3. Khai báo nhiều EmbeddingModel
+## 3. Declare Multiple EmbeddingModel Beans
 
-Ví dụ dưới đây tạo hai `EmbeddingModel` từ cùng một `OpenAiApi` đã được Spring AI cấu hình. Mỗi bean dùng một model ID riêng. Cách tạo cụ thể phụ thuộc provider; điểm quan trọng là mỗi phương thức `@Bean` trả về một instance có cấu hình xác định và có tên riêng.
+The example below creates two `EmbeddingModel` beans from the same Spring AI-configured `OpenAiApi`. Each bean uses its own model ID. The exact construction depends on the provider; the key point is that each `@Bean` method returns an instance with a well-defined configuration and its own name.
 
 ```java
 import org.springframework.ai.document.MetadataMode;
@@ -94,9 +94,9 @@ class EmbeddingModelsConfiguration {
 }
 ```
 
-Trong ví dụ, hai bean dùng chung client `OpenAiApi` và thông tin xác thực, nhưng có model ID khác nhau. `text-embedding-3-small` thường trả về 1.536 chiều và `text-embedding-3-large` mặc định trả về 3.072 chiều. Nếu cấu hình tùy chọn `dimensions` ở provider, phải dùng chính số chiều được yêu cầu đó khi tạo bảng vector.
+In this example, both beans share the `OpenAiApi` client and credentials, but have different model IDs. `text-embedding-3-small` typically returns 1,536 dimensions and `text-embedding-3-large` returns 3,072 dimensions by default. If you configure the `dimensions` option at the provider level, you must use that exact requested dimension count when creating the vector table.
 
-Khai báo API key bên ngoài mã nguồn, chẳng hạn qua biến môi trường và cấu hình Spring Boot:
+Declare the API key outside source code, such as via environment variables and Spring Boot configuration:
 
 ```yaml
 spring:
@@ -105,13 +105,13 @@ spring:
       api-key: ${OPENAI_API_KEY}
 ```
 
-Đoạn cấu hình trên giả định ứng dụng dùng OpenAI starter và auto-configuration cung cấp `OpenAiApi`. Nếu các mô hình cần endpoint, tài khoản hoặc API key khác nhau, hãy khai báo các client provider riêng có tên rõ ràng rồi tiêm client tương ứng vào từng phương thức tạo `EmbeddingModel`. Không đặt khóa bí mật trực tiếp trong mã nguồn hoặc file cấu hình được commit.
+The configuration snippet above assumes the application uses the OpenAI starter and auto-configuration provides `OpenAiApi`. If the models require different endpoints, accounts, or API keys, declare separate clearly named provider clients and inject the matching client into each `EmbeddingModel` factory method. Never put secret keys directly in source code or committed config files.
 
-Constructor và package của lớp provider có thể thay đổi theo phiên bản Spring AI. Hãy dùng Spring AI BOM để đồng bộ phiên bản starter, sau đó đối chiếu chữ ký constructor của provider trong phiên bản dự án đang dùng. Nguyên tắc đặt tên bean và tiêm bằng `@Qualifier` không phụ thuộc vào provider cụ thể.
+Constructors and packages of provider classes can vary across Spring AI versions. Use the Spring AI BOM to align starter versions, then verify the provider constructor signature in the version your project uses. The principles of naming beans and injecting with `@Qualifier` do not depend on a specific provider.
 
-## 4. Tạo nhiều VectorStore và ghép đúng EmbeddingModel
+## 4. Create Multiple VectorStore Beans and Pair the Right EmbeddingModel
 
-Mỗi vector store cần nhận đúng mô hình embedding qua tham số có `@Qualifier`. Với PGvector, ví dụ sau tạo hai bảng độc lập. Bảng hỗ trợ lưu vector 1.536 chiều, còn bảng catalog lưu vector 3.072 chiều.
+Each vector store must receive the right embedding model via a `@Qualifier`-annotated parameter. With PGvector, the following example creates two independent tables. The support table stores 1,536-dimensional vectors, while the catalog table stores 3,072-dimensional vectors.
 
 ```java
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -157,15 +157,15 @@ class VectorStoresConfiguration {
 }
 ```
 
-`@Qualifier` ở tham số `embeddingModel` bảo đảm `supportVectorStore` luôn dùng `supportEmbeddingModel`, còn `catalogVectorStore` luôn dùng `catalogEmbeddingModel`. Hai bean `VectorStore` cũng có tên riêng để service có thể chọn đúng kho dữ liệu.
+`@Qualifier` on the `embeddingModel` parameter guarantees that `supportVectorStore` always uses `supportEmbeddingModel`, while `catalogVectorStore` always uses `catalogEmbeddingModel`. The two `VectorStore` beans also have distinct names so services can select the right store.
 
-Ví dụ dùng một `JdbcTemplate` vì hai bảng nằm trong cùng PostgreSQL database. Có thể dùng datasource riêng nếu hai kho vector cần tách biệt về hạ tầng hoặc quyền truy cập. Trong trường hợp đó, hãy đặt tên các bean `DataSource`/`JdbcTemplate` và tiêm chúng bằng qualifier tương tự.
+The example uses a single `JdbcTemplate` because both tables reside in the same PostgreSQL database. You can use separate datasources if the two vector stores require infrastructure or permission isolation. In that case, name the `DataSource`/`JdbcTemplate` beans and inject them with qualifiers in the same way.
 
-Các tùy chọn như `vectorTableName`, `dimensions`, `distanceType`, `indexType` và `initializeSchema` cần được kiểm tra với phiên bản PGvector integration đang sử dụng. Dự án phải có PostgreSQL JDBC driver, PGvector extension và starter/dependency tương ứng. Nếu hệ thống quản lý schema bằng Flyway hoặc Liquibase, cân nhắc để migration tạo bảng và đặt `initializeSchema(false)` thay vì để ứng dụng tự khởi tạo schema ở môi trường production.
+Options such as `vectorTableName`, `dimensions`, `distanceType`, `indexType`, and `initializeSchema` must be checked against the PGvector integration version in use. The project must have the PostgreSQL JDBC driver, the PGvector extension, and the corresponding starter/dependencies. If the system manages schemas with Flyway or Liquibase, consider letting migrations create the tables and setting `initializeSchema(false)` instead of having the application initialize schemas automatically in production.
 
-## 5. Tiêm VectorStore vào service
+## 5. Inject VectorStore into Services
 
-Thông thường, service tìm kiếm chỉ cần nhận `VectorStore`. Vector store đã được ghép với embedding model nên service không cần tự tạo vector truy vấn bằng một `EmbeddingModel` khác.
+Typically, a search service only needs to receive a `VectorStore`. Because the vector store is already paired with its embedding model, the service does not need to generate query vectors manually with another `EmbeddingModel`.
 
 ```java
 import java.util.List;
@@ -195,9 +195,9 @@ class SupportSearchService {
 }
 ```
 
-Service cho catalog có cấu trúc tương tự, nhưng tiêm `@Qualifier("catalogVectorStore")`. Mỗi service vì thế tìm trong đúng bảng và dùng đúng embedding model đã gắn với bảng đó.
+The catalog service has the same structure, but injects `@Qualifier("catalogVectorStore")`. Each service therefore searches the right table and uses the right embedding model bound to that table.
 
-Nếu một thành phần thực sự cần gọi `EmbeddingModel` trực tiếp, ví dụ để tạo embedding cho một quy trình xử lý riêng, hãy tiêm đúng model bằng qualifier:
+If a component genuinely needs to call `EmbeddingModel` directly—for example, to compute embeddings for a separate workflow—inject the exact model with a qualifier:
 
 ```java
 @Service
@@ -215,36 +215,36 @@ class CatalogVectorInspectionService {
 }
 ```
 
-Chỉ nên tiêm cả hai khi service có nhu cầu rõ ràng với cả hai abstraction. Nếu mục đích chỉ là thêm tài liệu hoặc tìm kiếm tương đồng, gọi API của `VectorStore` giúp giữ quy trình embedding nhất quán.
+Only inject both when the service has a clear need for both abstractions. If the goal is simply adding documents or running similarity searches, calling the `VectorStore` API keeps the embedding pipeline consistent.
 
-## 6. Dùng Primary và Qualifier đúng chỗ
+## 6. Use Primary and Qualifier Appropriately
 
-`@Primary` đánh dấu bean được ưu tiên khi Spring cần chọn một ứng viên mặc định trong số nhiều bean cùng kiểu. Ví dụ, nếu phần lớn ứng dụng dùng `supportVectorStore`, có thể đánh dấu bean đó là primary:
+`@Primary` marks a bean to prefer when Spring needs to pick a default candidate among multiple beans of the same type. For instance, if most of the application uses `supportVectorStore`, you can mark that bean as primary:
 
 ```java
 @Bean("supportVectorStore")
 @Primary
 VectorStore supportVectorStore(...) {
-    // Cấu hình kho vector hỗ trợ.
+    // Configure the support vector store.
 }
 ```
 
-Điểm tiêm không có qualifier sẽ nhận bean primary. Điểm tiêm có `@Qualifier("catalogVectorStore")` vẫn chọn catalog store. Dù vậy, với những service gắn chặt với một nghiệp vụ, nên ghi rõ qualifier ngay ở constructor để ý định không phụ thuộc vào lựa chọn mặc định toàn ứng dụng.
+Injection points without a qualifier receive the primary bean. Injection points with `@Qualifier("catalogVectorStore")` still receive the catalog store. Even so, for services tied tightly to a specific domain, specify the qualifier right in the constructor so intent does not rely on a global default choice.
 
-Không cần đánh dấu `@Primary` nếu mọi điểm tiêm đều chọn bean tường minh. Tránh đặt nhiều bean primary cho cùng một kiểu, vì điều đó lại tạo ra sự mơ hồ.
+There is no need to mark `@Primary` if every injection point selects a bean explicitly. Avoid marking multiple beans as primary for the same type, as that reintroduces ambiguity.
 
-## 7. Tổ chức tên bean và qualifier theo nghiệp vụ
+## 7. Organize Bean and Qualifier Names by Business Domain
 
-Tên bean nên thể hiện vai trò sử dụng thay vì tên kỹ thuật chung chung như `model1`, `model2`, `storeA` hoặc `storeB`. Cách đặt tên theo nghiệp vụ giúp người đọc nhận ra mối liên hệ giữa service, embedding model và vector store.
+Bean names should reflect their functional role rather than generic technical names like `model1`, `model2`, `storeA`, or `storeB`. Domain-oriented naming helps readers recognize the link between a service, embedding model, and vector store.
 
-| Bean | Tên gợi ý | Nơi sử dụng |
+| Bean | Suggested Name | Where Used |
 |---|---|---|
-| Embedding model hỗ trợ | `supportEmbeddingModel` | `supportVectorStore`, pipeline nạp tài liệu hỗ trợ |
-| Vector store hỗ trợ | `supportVectorStore` | `SupportSearchService`, `SupportIngestionService` |
-| Embedding model catalog | `catalogEmbeddingModel` | `catalogVectorStore`, pipeline nạp catalog |
-| Vector store catalog | `catalogVectorStore` | `CatalogSearchService`, `CatalogIngestionService` |
+| Support embedding model | `supportEmbeddingModel` | `supportVectorStore`, support doc ingestion pipeline |
+| Support vector store | `supportVectorStore` | `SupportSearchService`, `SupportIngestionService` |
+| Catalog embedding model | `catalogEmbeddingModel` | `catalogVectorStore`, catalog ingestion pipeline |
+| Catalog vector store | `catalogVectorStore` | `CatalogSearchService`, `CatalogIngestionService` |
 
-Với hệ thống có nhiều miền nghiệp vụ hơn, có thể tạo custom qualifier annotation để tránh lặp chuỗi tên và tăng khả năng kiểm tra lúc biên dịch. Ví dụ:
+For systems with more business domains, you can create custom qualifier annotations to avoid repeating string names and improve compile-time safety. For example:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -260,11 +260,11 @@ public @interface SupportKnowledgeBase {
 }
 ```
 
-Có thể đặt annotation này trên phương thức `@Bean` tạo store và dùng nó tại tham số constructor. Nếu chọn cách này, hãy áp dụng thống nhất cho các bean cùng một miền nghiệp vụ; không trộn nhiều quy ước đặt tên mà không có lý do.
+You can place this annotation on the `@Bean` method that creates the store and use it on constructor parameters. If you adopt this approach, apply it consistently to beans in the same domain; do not mix multiple naming conventions without reason.
 
-## 8. Cấu hình ứng dụng và các điểm cần kiểm tra
+## 8. Application Configuration and Verification Points
 
-Để ví dụ hoạt động, ứng dụng cần đồng bộ phiên bản Spring AI qua BOM và khai báo các dependency tương ứng. Với Maven, tên starter thường dùng trong dòng Spring AI 1.x là:
+For the example to work, the application must align Spring AI versions through the BOM and declare the required dependencies. With Maven, the starter names commonly used in the Spring AI 1.x line are:
 
 ```xml
 <dependencies>
@@ -284,33 +284,33 @@ Có thể đặt annotation này trên phương thức `@Bean` tạo store và d
 </dependencies>
 ```
 
-Tên artifact và cách khai báo BOM có thể thay đổi theo phiên bản Spring AI. Hãy dùng tài liệu của đúng release mà dự án chọn; không trộn starter hoặc module từ nhiều phiên bản.
+Artifact names and BOM declaration details can vary across Spring AI versions. Use the documentation for the exact release your project selects; do not mix starters or modules from different versions.
 
-Trước khi chạy, kiểm tra các điều kiện sau:
+Before running, check the following prerequisites:
 
-- PostgreSQL đã cài và bật extension `vector` của PGvector.
-- `DataSource` trỏ đúng database; tài khoản ứng dụng có quyền cần thiết với các bảng vector.
-- Số chiều trong cấu hình từng bảng khớp với số chiều embedding model thực tế.
-- Tên bảng của các vector store khác nhau nếu chúng có schema hoặc số chiều khác nhau.
-- Mỗi service nạp dữ liệu và service truy vấn dùng cùng một cặp model/store.
-- Các bộ lọc metadata và quy tắc phân quyền được áp dụng nhất quán cho từng kho dữ liệu.
-- API key và endpoint lấy từ secret hoặc biến môi trường, không lưu trong repository.
+- PostgreSQL has the PGvector `vector` extension installed and enabled.
+- `DataSource` points to the right database; the application account has required privileges on the vector tables.
+- The dimensions in each table configuration match the actual embedding model dimensions.
+- Vector store table names differ if they have different schemas or dimensions.
+- Each ingestion service and search service uses the exact same model/store pair.
+- Metadata filters and access control rules are applied consistently per data store.
+- API keys and endpoints come from secrets or environment variables, not stored in the repository.
 
-Nếu Spring Boot báo `NoUniqueBeanDefinitionException`, kiểm tra các tham số constructor hoặc phương thức `@Bean` đang tiêm kiểu `EmbeddingModel` hay `VectorStore` mà chưa có qualifier. Nếu báo không tìm thấy bean, kiểm tra tên qualifier, component scan, cấu hình `@Configuration` và điều kiện auto-configuration của starter.
+If Spring Boot reports `NoUniqueBeanDefinitionException`, inspect constructor parameters or `@Bean` methods injecting `EmbeddingModel` or `VectorStore` without a qualifier. If it reports no bean found, check qualifier names, component scanning, `@Configuration` setup, and starter auto-configuration conditions.
 
-## 9. Kiểm thử việc ghép đúng bean
+## 9. Test Correct Bean Wiring
 
-Không chỉ kiểm tra ứng dụng khởi động thành công. Cần xác nhận từng service nhận đúng vector store, và mỗi vector store được cấu hình với embedding model dự kiến. Có thể kiểm tra context bằng Spring Boot test, sau đó thực hiện truy xuất trên dữ liệu mẫu riêng của từng kho.
+Do not just verify that the application starts. Confirm that each service receives the intended vector store, and each vector store is configured with the expected embedding model. You can verify the context with a Spring Boot test, then run retrieval tests against sample data isolated to each store.
 
-Một bài kiểm tra tích hợp nên xác minh các điểm sau:
+An integration test should verify the following:
 
-1. Spring context khởi tạo được khi có nhiều bean `EmbeddingModel` và `VectorStore`.
-2. `SupportSearchService` nhận `supportVectorStore`; `CatalogSearchService` nhận `catalogVectorStore`.
-3. Tài liệu được thêm qua support store xuất hiện trong truy vấn support và không bị ghi nhầm sang catalog store.
-4. Truy vấn catalog sử dụng đúng model, đúng bảng và đúng số chiều đã cấu hình.
-5. Bộ lọc metadata và quyền truy cập không cho phép một nghiệp vụ đọc dữ liệu của nghiệp vụ khác.
+1. The Spring context starts when multiple `EmbeddingModel` and `VectorStore` beans exist.
+2. `SupportSearchService` receives `supportVectorStore`; `CatalogSearchService` receives `catalogVectorStore`.
+3. Documents added through the support store appear in support queries and are not mistakenly written to the catalog store.
+4. Catalog queries use the right model, table, and configured dimensions.
+5. Metadata filters and access rules prevent one domain from reading another domain's data.
 
-Ví dụ kiểm tra bean theo qualifier trong test:
+Example verifying qualified beans in a test:
 
 ```java
 @SpringBootTest
@@ -344,29 +344,29 @@ class VectorStoreConfigurationTest {
 }
 ```
 
-Kiểm tra trên xác nhận các bean có mặt và là những instance riêng. Nó chưa chứng minh provider trả đúng vector hoặc truy xuất đúng dữ liệu; cần thêm integration test với PostgreSQL/PGvector và embedding provider, hoặc dùng test double khi chỉ kiểm tra wiring của Spring context.
+The test above verifies that the beans exist and are distinct instances. It does not prove the provider returns valid vectors or retrieves the right data; add integration tests with PostgreSQL/PGvector and the embedding provider, or use test doubles when testing only Spring context wiring.
 
-## 10. Những lỗi cấu hình thường gặp
+## 10. Common Configuration Mistakes
 
-- **Quên qualifier khi tiêm kiểu có nhiều bean:** Spring không chọn được ứng viên và báo `NoUniqueBeanDefinitionException`.
-- **Đặt qualifier sai tên:** tên trong `@Qualifier` không khớp tên bean hoặc custom qualifier trên bean.
-- **Ghép nhầm model với store:** model dùng khi nạp dữ liệu khác model dùng khi truy vấn, làm giảm hoặc phá vỡ ý nghĩa so sánh vector.
-- **Khai báo sai số chiều:** số chiều trong PGvector không khớp đầu ra của embedding model, dẫn đến lỗi khi ghi hoặc tìm kiếm.
-- **Dùng chung bảng cho các mô hình khác không gian vector:** cùng số chiều không có nghĩa vector được tạo bởi các model khác nhau có thể so sánh trực tiếp.
-- **Để auto-configuration tạo bean ngoài dự kiến:** khi tự khai báo nhiều bean, cần xem điều kiện auto-configuration của phiên bản Spring AI đang dùng và đặt qualifier rõ ràng cho các điểm tiêm.
-- **Dùng `@Primary` để che mọi điểm tiêm mơ hồ:** service có thể vô tình dùng bean mặc định dù nghiệp vụ yêu cầu store khác.
-- **Không tái lập chỉ mục sau khi đổi model:** thay model, số chiều hoặc cách tiền xử lý có thể yêu cầu tạo lại embedding và dữ liệu vector.
+- **Forgetting the qualifier when injecting a type with multiple beans:** Spring cannot pick a candidate and throws `NoUniqueBeanDefinitionException`.
+- **Misnamed qualifier:** the name in `@Qualifier` does not match the bean name or custom qualifier on the bean.
+- **Mismatched model and store:** the model used at ingestion differs from the model used at query time, degrading or breaking vector comparison.
+- **Wrong dimension declaration:** dimensions in PGvector do not match the embedding model's output, causing errors during writes or searches.
+- **Sharing a table across models with different vector spaces:** matching dimensions do not mean vectors produced by different models can be compared directly.
+- **Letting auto-configuration create unexpected beans:** when declaring multiple beans manually, inspect the auto-configuration conditions of your Spring AI version and place explicit qualifiers at injection points.
+- **Using `@Primary` to mask ambiguous injection points:** a service may silently receive the default bean even when the business flow requires a different store.
+- **Failing to re-index after changing models:** changing the model, dimensions, or preprocessing may require regenerating embeddings and vector data.
 
-Khi thay đổi embedding model, hãy xem đó là thay đổi định dạng dữ liệu của kho vector. Ghi nhận model ID, phiên bản, số chiều và cách tiền xử lý trong cấu hình hoặc metadata vận hành. Lập kế hoạch tạo lại embedding, kiểm tra chất lượng truy xuất rồi mới chuyển service sang store mới. Không trộn vector cũ và mới trong cùng không gian tìm kiếm nếu chưa xác nhận chúng tương thích.
+When changing an embedding model, treat it as a data format change for the vector store. Record the model ID, version, dimensions, and preprocessing steps in configuration or operational metadata. Plan embedding regeneration, validate retrieval quality, and only then switch services to the new store. Do not mix old and new vectors in the same search space unless compatibility has been verified.
 
-## 11. Quy trình triển khai đề xuất
+## 11. Recommended Implementation Workflow
 
-1. Liệt kê các nghiệp vụ cần tìm kiếm và xác định model embedding phù hợp cho từng nghiệp vụ.
-2. Khai báo mỗi `EmbeddingModel` thành một bean có tên rõ ràng.
-3. Khai báo mỗi `VectorStore` thành một bean riêng và dùng `@Qualifier` để ghép đúng embedding model.
-4. Chọn bảng, số chiều, độ đo, index và metadata phù hợp với từng store.
-5. Tiêm `VectorStore` vào service bằng constructor và `@Qualifier`.
-6. Kiểm thử Spring context, luồng nạp dữ liệu, truy vấn, bộ lọc và quyền truy cập.
-7. Theo dõi độ trễ, chi phí embedding, kích thước index và chất lượng truy xuất của từng nghiệp vụ.
+1. List the business domains needing search and choose the appropriate embedding model for each.
+2. Declare each `EmbeddingModel` as a clearly named bean.
+3. Declare each `VectorStore` as a separate bean and use `@Qualifier` to bind the right embedding model.
+4. Select the table, dimensions, distance metric, index, and metadata appropriate for each store.
+5. Inject `VectorStore` into services using constructor injection and `@Qualifier`.
+6. Test the Spring context, ingestion flow, queries, filters, and access control.
+7. Monitor latency, embedding cost, index size, and retrieval quality per business domain.
 
-Với Spring AI, `@Qualifier` là cách rõ ràng để quản lý nhiều `EmbeddingModel` và `VectorStore` trong cùng một ứng dụng. Đặt tên bean theo nghiệp vụ, ghép model với store ngay tại cấu hình, rồi tiêm đúng store vào từng service. Khi kết hợp cách làm đó với cấu hình số chiều, metadata, quyền truy cập và kiểm thử tích hợp, các kho vector có thể cùng tồn tại mà không nhầm lẫn dữ liệu hoặc mô hình embedding.
+In Spring AI, `@Qualifier` is a clear way to manage multiple `EmbeddingModel` and `VectorStore` beans in a single application. Name beans after business roles, bind models to stores right in configuration, and inject the right store into each service. Combining this practice with proper dimension configuration, metadata, access controls, and integration testing allows multiple vector stores to coexist without mixing up data or embedding models.

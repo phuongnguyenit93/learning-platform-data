@@ -1,18 +1,18 @@
-# Đối chiếu collection Java với các relationship thực tế
+# Reconciling Java Collections with Actual Relationships
 
-Trong Spring Data Neo4j (SDN), một thuộc tính collection như `Set<Book>` hoặc `List<Enrollment>` là cách Java biểu diễn các relationship được ánh xạ từ graph. Collection không phải một property dạng danh sách được lưu nguyên khối trên node. Neo4j lưu từng relationship riêng, có hướng, kiểu quan hệ và có thể có các property riêng.
+In Spring Data Neo4j (SDN), a collection field such as `Set<Book>` or `List<Enrollment>` is how Java represents relationships mapped from the graph. The collection is not a list-valued property stored as a single block on the node. Neo4j stores each relationship individually, with its own direction, relationship type, and potentially its own properties.
 
-Vì vậy, số phần tử trong collection Java và số relationship thực tế chỉ tương ứng khi phạm vi dữ liệu được tải đầy đủ, kiểu collection có thể biểu diễn đúng các relationship và cách ánh xạ không loại bỏ phần tử trùng theo quy tắc `equals`/`hashCode`. Bài học này trình bày cách đối chiếu hai phía, chọn `Set` hay `List`, xử lý relationship properties và tránh cập nhật graph từ một collection chưa đầy đủ.
+Therefore, the number of elements in a Java collection and the actual number of relationships match only when the data scope is fully loaded, the collection type can accurately represent the relationships, and the mapping does not drop duplicate elements due to `equals`/`hashCode` rules. This lesson shows how to reconcile both sides, choose between `Set` and `List`, handle relationship properties, and avoid updating the graph from an incomplete collection.
 
-## 1. Collection Java biểu diễn relationship như thế nào?
+## 1. How Do Java Collections Represent Relationships?
 
-Giả sử một tác giả viết nhiều cuốn sách. Graph có dạng:
+Suppose an author writes multiple books. The graph looks like:
 
 ~~~text
 (Author)-[:WROTE]->(Book)
 ~~~
 
-Một entity SDN có thể khai báo collection các node đích:
+An SDN entity can declare a collection of target nodes:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -32,17 +32,17 @@ public class Author {
     @Relationship(type = "WROTE", direction = Relationship.Direction.OUTGOING)
     private Set<Book> books = new LinkedHashSet<>();
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters are omitted.
 }
 ~~~
 
-`books` là collection những node `Book` được nối từ tác giả hiện tại bằng relationship `WROTE`. SDN dùng metadata của `@Relationship` để xác định loại và hướng quan hệ khi đọc hoặc ghi entity.
+`books` is the collection of `Book` nodes connected from the current author via the `WROTE` relationship. SDN uses `@Relationship` metadata to determine the type and direction when reading or writing the entity.
 
-Ví dụ, nếu graph có ba relationship `WROTE` đi từ tác giả đến ba sách khác nhau, collection `books` có thể chứa ba entity `Book`. Nhưng collection chỉ phản ánh những relationship mà thao tác đọc đã đưa vào object graph. Nếu truy vấn giới hạn kết quả, chỉ tải một phần quan hệ hoặc trả về projection, collection không phải bản kiểm kê đầy đủ mọi relationship trong database.
+For example, if the graph has three `WROTE` relationships going from the author to three different books, the `books` collection can hold three `Book` entities. However, the collection only reflects the relationships that the read operation brought into the object graph. If the query limits results, loads only part of the relationships, or returns a projection, the collection is not a complete inventory of every relationship in the database.
 
-## 2. Đối chiếu số phần tử với số relationship trong Neo4j
+## 2. Reconciling Element Count with Relationship Count in Neo4j
 
-Không nên suy luận số relationship trong database chỉ bằng cách nhìn `books.size()` trên một entity bất kỳ. Hãy kiểm tra graph trực tiếp bằng Cypher:
+Do not infer the number of relationships in the database simply by looking at `books.size()` on an arbitrary entity. Inspect the graph directly using Cypher:
 
 ~~~cypher
 MATCH (author:Author {id: $authorId})-[r:WROTE]->(book:Book)
@@ -50,14 +50,14 @@ RETURN count(r) AS relationshipCount,
        count(DISTINCT book) AS distinctBookCount
 ~~~
 
-Hai số liệu có ý nghĩa khác nhau:
+The two metrics have different meanings:
 
-- `relationshipCount` đếm các relationship `WROTE` thực tế khớp với mẫu truy vấn.
-- `distinctBookCount` đếm số node sách khác nhau ở đầu đích.
+- `relationshipCount` counts the actual `WROTE` relationships matching the query pattern.
+- `distinctBookCount` counts the distinct book nodes at the target end.
 
-Nếu mỗi tác giả chỉ được phép có một relationship `WROTE` đến mỗi cuốn sách, hai con số thường bằng nhau. Nếu graph cho phép nhiều relationship cùng loại giữa cùng một cặp node, `relationshipCount` có thể lớn hơn `distinctBookCount`.
+If each author is allowed only one `WROTE` relationship to each book, the two numbers are usually equal. If the graph allows multiple relationships of the same type between the same pair of nodes, `relationshipCount` can be greater than `distinctBookCount`.
 
-Có thể kiểm tra từng relationship cùng node đích:
+You can inspect individual relationships sharing the same target node:
 
 ~~~cypher
 MATCH (author:Author {id: $authorId})-[r:WROTE]->(book:Book)
@@ -68,30 +68,30 @@ RETURN type(r) AS relationshipType,
 ORDER BY title
 ~~~
 
-Truy vấn này giúp phát hiện các relationship trùng đầu đích nhưng khác thuộc tính. Nó cũng cho thấy relationship là một thực thể riêng trong graph, không chỉ là một phần tử node trong collection Java.
+This query helps detect relationships that share the same target node but have different properties. It also shows that a relationship is a distinct entity in the graph, not merely a node element inside a Java collection.
 
-## 3. Chọn Set hay List
+## 3. Choosing Set or List
 
-`Set<TargetNode>` và `List<TargetNode>` có ngữ nghĩa Java khác nhau. Chọn collection theo quy tắc nghiệp vụ và khả năng biểu diễn relationship, không chỉ theo thói quen lập trình.
+`Set<TargetNode>` and `List<TargetNode>` have different Java semantics. Choose the collection based on business rules and the ability to represent relationships, not merely out of programming habit.
 
-| Kiểu collection | Đặc điểm | Khi phù hợp |
+| Collection Type | Characteristics | When Appropriate |
 | --- | --- | --- |
-| `Set<Book>` | Không giữ phần tử trùng theo `equals`/`hashCode`; không cam kết thứ tự | Quan hệ logic duy nhất đến mỗi sách và domain có equality phù hợp |
-| `List<Book>` | Cho phép nhiều phần tử bằng nhau và giữ thứ tự trong bộ nhớ | Cần biểu diễn các mục lặp trong collection Java hoặc xử lý tuần tự trong ứng dụng |
-| `Set<RelationshipProperties>` | Mỗi phần tử là một object mang dữ liệu của một relationship; vẫn chịu quy tắc equality của Set | Quan hệ có thuộc tính và mỗi object relationship có định danh/equality rõ |
-| `List<RelationshipProperties>` | Mỗi phần tử mô tả một relationship, cho phép nhiều object cùng trỏ đến một node đích | Có thể có nhiều relationship giữa cùng hai node hoặc cần xử lý từng relationship riêng |
+| `Set<Book>` | Does not retain duplicate elements per `equals`/`hashCode`; makes no order guarantee | A single logical relation to each book and a domain with suitable equality |
+| `List<Book>` | Allows multiple equal elements and preserves in-memory order | Need to represent repeated items in the Java collection or process sequentially in the application |
+| `Set<RelationshipProperties>` | Each element is an object carrying one relationship's data; still subject to Set equality rules | Relationships have properties and each relationship object has clear identity/equality |
+| `List<RelationshipProperties>` | Each element describes one relationship, allowing multiple objects to point to the same target node | Multiple relationships can exist between the same two nodes, or each relationship must be handled individually |
 
-### 3.1. Set có thể làm mất biểu diễn của nhiều relationship
+### 3.1. Set can lose the representation of multiple relationships
 
-Neo4j có thể lưu nhiều relationship cùng kiểu giữa cùng một cặp node. Tuy nhiên, `Set<Book>` chỉ lưu các phần tử Java theo equality của `Book`. Nếu `equals` và `hashCode` của `Book` dựa trên ID, hai relationship `WROTE` khác nhau cùng trỏ đến một `Book` sẽ không thể được biểu diễn thành hai phần tử riêng trong `Set<Book>`.
+Neo4j can store multiple relationships of the same type between the same pair of nodes. However, `Set<Book>` only stores Java elements according to `Book`'s equality. If `Book`'s `equals` and `hashCode` are based on ID, two distinct `WROTE` relationships pointing to the same `Book` cannot be represented as two separate elements in `Set<Book>`.
 
-Nếu nghiệp vụ cho phép nhiều lần đóng góp của cùng tác giả vào cùng một sách, chẳng hạn một người vừa viết vừa biên tập, hãy mô hình hóa mỗi relationship bằng một lớp relationship properties có trường mô tả vai trò. Khi đó collection chứa các object quan hệ thay vì chỉ chứa node đích.
+If the business allows multiple contributions from the same author to the same book—for example, a person who both wrote and edited—model each relationship with a relationship properties class containing a field describing the role. The collection then holds relationship objects rather than only target nodes.
 
-### 3.2. List không tạo ra thứ tự lưu trữ trong graph
+### 3.2. List does not create storage order in the graph
 
-`List` giữ thứ tự trong object Java, nhưng Neo4j không tự gán thứ tự cho các relationship. Kết quả truy vấn cũng không có thứ tự được bảo đảm nếu không có `ORDER BY`. Nếu thứ tự là một phần của nghiệp vụ, hãy lưu thuộc tính như `position` trên relationship hoặc node liên quan và truy vấn theo thuộc tính đó.
+`List` preserves order in Java objects, but Neo4j does not automatically assign an order to relationships. Query results also have no guaranteed order without `ORDER BY`. If order is part of the business domain, store a property such as `position` on the relationship or related node and query by that property.
 
-Ví dụ:
+Example:
 
 ~~~cypher
 MATCH (author:Author {id: $authorId})-[r:WROTE]->(book:Book)
@@ -99,11 +99,11 @@ RETURN book, r.position AS position
 ORDER BY position
 ~~~
 
-Không nên dựa vào thứ tự phần tử trả về tình cờ từ database để biểu diễn thứ tự chương sách, thứ tự thành viên hay trình tự xử lý.
+Do not rely on the incidental element order returned from the database to represent chapter order, member order, or processing sequence.
 
-## 4. Ánh xạ relationship có thuộc tính riêng
+## 4. Mapping Relationships with Their Own Properties
 
-Khi mỗi relationship có dữ liệu như vai trò, thời điểm hoặc trạng thái, hãy dùng `@RelationshipProperties`. Collection lúc này chứa object mô tả từng relationship:
+When each relationship carries data such as role, timestamp, or status, use `@RelationshipProperties`. The collection then contains objects describing each relationship:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.RelationshipId;
@@ -122,11 +122,11 @@ public class Contribution {
     @TargetNode
     private Book book;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters are omitted.
 }
 ~~~
 
-Phía `Author` có thể khai báo:
+The `Author` side can declare:
 
 ~~~java
 import java.util.ArrayList;
@@ -136,17 +136,17 @@ import java.util.List;
 private List<Contribution> contributions = new ArrayList<>();
 ~~~
 
-Trong mô hình này, `contributions` thay cho trường `Set<Book> books` ở ví dụ trước vì mỗi phần tử cần đại diện cho một relationship có thuộc tính riêng.
+In this model, `contributions` replaces the `Set<Book> books` field from the earlier example because each element needs to represent a relationship with its own properties.
 
-Mỗi `Contribution` biểu diễn một relationship `CONTRIBUTED_TO`, có node đích là `book` và property riêng như `role` hoặc `position`. Hai phần tử trong list có thể cùng trỏ đến một `Book` nhưng mô tả hai relationship riêng biệt.
+Each `Contribution` represents a `CONTRIBUTED_TO` relationship, with `book` as the target node and its own properties such as `role` or `position`. Two elements in the list can point to the same `Book` while describing two separate relationships.
 
-`@RelationshipId` là định danh nội bộ do SDN dùng để nhận diện relationship khi ánh xạ và lưu. Không nên xem giá trị này là mã nghiệp vụ ổn định để công khai cho hệ thống khác hoặc tự đặt tùy ý. Nếu nghiệp vụ cần mã relationship ổn định, hãy thêm một property riêng như `contributionKey` và xác định quy tắc duy nhất phù hợp.
+`@RelationshipId` is an internal identifier used by SDN to recognize the relationship when mapping and saving. Do not treat this value as a stable business code to expose to other systems or assign it arbitrarily. If the business needs a stable relationship code, add a separate property such as `contributionKey` and define an appropriate uniqueness rule.
 
-Nếu dùng `Set<Contribution>`, hãy thiết kế `equals`/`hashCode` sao cho hai relationship khác nhau không bị gộp nhầm. Với nhiều relationship cùng node đích, `List<Contribution>` thường thể hiện ý nghĩa từng relationship rõ hơn, nhưng thứ tự vẫn cần thuộc tính và truy vấn rõ ràng nếu có ý nghĩa lưu trữ.
+If using `Set<Contribution>`, design `equals`/`hashCode` so that two different relationships are not mistakenly merged. With multiple relationships sharing the same target node, `List<Contribution>` usually expresses each relationship's meaning more clearly, though ordering still requires an explicit property and query if storage order matters.
 
-## 5. Thêm và xóa phần tử trong collection
+## 5. Adding and Removing Elements in a Collection
 
-Với entity đã được tải đầy đủ theo phạm vi quan hệ cần cập nhật, có thể thay đổi collection trong domain rồi lưu entity qua repository. Ví dụ:
+With an entity fully loaded across the relationship scope to be updated, you can modify the collection in the domain and save the entity via the repository. Example:
 
 ~~~java
 public void addBook(Book book) {
@@ -168,11 +168,11 @@ author.addBook(book);
 authorRepository.save(author);
 ~~~
 
-Khi thao tác lưu entity, SDN sử dụng object graph và các quan hệ được ánh xạ để đồng bộ dữ liệu tương ứng. Vì vậy, việc loại một phần tử khỏi collection có thể mang ý nghĩa xóa relationship tương ứng khi lưu. Hãy bảo đảm collection phản ánh đúng phạm vi quan hệ mà use case muốn duy trì.
+When saving the entity, SDN uses the object graph and mapped relationships to synchronize the corresponding data. Therefore, removing an element from the collection can mean deleting the corresponding relationship on save. Ensure the collection accurately reflects the relationship scope the use case intends to keep.
 
-Nếu entity được đọc với collection rỗng do quan hệ chưa được tải, collection đó không chứng minh rằng database không có relationship. Không dùng một object graph thiếu dữ liệu làm nguồn để thay thế toàn bộ quan hệ đã có. Với thao tác thêm hoặc xóa một relationship đơn lẻ trên graph lớn, một câu Cypher nhắm đúng cặp node thường dễ kiểm soát hơn việc lưu lại collection rộng.
+If an entity was read with an empty collection because the relationship was not loaded, that collection does not prove the database has no relationships. Do not use an incomplete object graph as the source to replace all existing relationships. For adding or deleting a single relationship on a large graph, a Cypher statement targeting the exact pair of nodes is usually easier to control than re-saving a broad collection.
 
-Ví dụ thêm hoặc xóa một relationship cụ thể bằng repository query:
+Example of adding or removing a specific relationship via repository queries:
 
 ~~~java
 import org.springframework.data.neo4j.repository.query.Query;
@@ -196,35 +196,35 @@ void unlinkBook(@Param("authorId") String authorId,
                 @Param("bookId") String bookId);
 ~~~
 
-Truy vấn xóa trên xóa mọi relationship `WROTE` khớp với cặp tác giả và sách đó. Nếu có nhiều relationship cùng kiểu giữa cùng hai node và chỉ muốn xóa một relationship cụ thể, cần thêm điều kiện nhận diện relationship, chẳng hạn `contributionKey` hoặc một thuộc tính nghiệp vụ khác.
+The delete query above deletes every `WROTE` relationship matching that author and book pair. If there are multiple relationships of the same type between the same two nodes and you only want to delete one specific relationship, add identifying criteria such as `contributionKey` or another business attribute.
 
-## 6. Collection được tải có thể không phải toàn bộ graph
+## 6. A Loaded Collection May Not Be the Entire Graph
 
-SDN ánh xạ dữ liệu dựa trên entity metadata, truy vấn và độ sâu quan hệ được yêu cầu. Một thao tác đọc có thể tải node gốc cùng một số tầng quan hệ; truy vấn tùy chỉnh có thể chỉ trả về một phần graph. Vì vậy, collection trong entity cần được hiểu trong ngữ cảnh thao tác đọc đã tạo ra nó.
+SDN maps data based on entity metadata, the query, and the requested relationship depth. A read operation might load the root node plus several relationship levels; a custom query might return only part of the graph. Therefore, an entity's collection must be understood in the context of the read operation that produced it.
 
-Các trường hợp dễ tạo ra collection không đầy đủ:
+Situations prone to producing an incomplete collection:
 
-- Truy vấn có `LIMIT` hoặc điều kiện lọc làm giảm số relationship được trả về.
-- Truy vấn chỉ trả về node gốc hoặc một phần cấu trúc graph cần thiết.
-- Độ sâu mapping không bao gồm những tầng quan hệ xa hơn.
-- Ứng dụng dùng projection hoặc DTO chỉ chứa một phần thông tin quan hệ.
-- Object được giữ lâu trong bộ nhớ sau khi transaction khác đã thêm hoặc xóa relationship.
+- Queries with `LIMIT` or filter conditions that reduce the number of relationships returned.
+- Queries returning only the root node or part of the needed graph structure.
+- Mapping depth that excludes deeper relationship levels.
+- The application using a projection or DTO containing only partial relationship information.
+- Objects held in memory for a long time after another transaction has added or deleted relationships.
 
-Khi cần biết tổng số relationship thực tế, hãy dùng truy vấn đếm. Khi cần hiển thị danh sách có phân trang, hãy truy vấn danh sách relationship hoặc node đích riêng với `ORDER BY`, `SKIP` và `LIMIT` phù hợp, thay vì tải toàn bộ collection vào entity.
+When you need the actual total relationship count, use a count query. When displaying a paginated list, query the relationship or target node list separately with appropriate `ORDER BY`, `SKIP`, and `LIMIT`, instead of loading the entire collection into the entity.
 
-## 7. Kiểm tra sự khác nhau giữa collection và graph
+## 7. Investigating Differences Between Collections and the Graph
 
-Có thể dùng một quy trình kiểm tra ngắn khi phát hiện số phần tử trong Java không khớp với số relationship trong Neo4j:
+You can follow a short checklist when discovering that the element count in Java does not match the relationship count in Neo4j:
 
-1. Xác nhận đúng node gốc bằng ID nghiệp vụ và nhãn node.
-2. Kiểm tra đúng loại relationship và hướng truy vấn.
-3. Đếm relationship bằng `count(r)` và node đích khác nhau bằng `count(DISTINCT target)`.
-4. Kiểm tra collection Java là `Set`, `List` hay collection relationship properties.
-5. Kiểm tra `equals`/`hashCode` của entity và wrapper relationship nếu dùng `Set`.
-6. Xác nhận truy vấn và độ sâu mapping đã tải đủ quan hệ cần so sánh.
-7. Kiểm tra các thay đổi chưa lưu, transaction khác và trạng thái object đã cũ.
+1. Confirm the right root node by business ID and node label.
+2. Verify the right relationship type and query direction.
+3. Count relationships with `count(r)` and distinct target nodes with `count(DISTINCT target)`.
+4. Check whether the Java collection is a `Set`, `List`, or a collection of relationship properties.
+5. Inspect `equals`/`hashCode` on the entity and relationship wrapper if using `Set`.
+6. Confirm the query and mapping depth loaded all relationships being compared.
+7. Check for unsaved changes, other transactions, and stale object state.
 
-Ví dụ Cypher liệt kê số relationship theo từng loại và hướng từ một tác giả:
+Example Cypher listing relationship counts by type and direction from an author:
 
 ~~~cypher
 MATCH (author:Author {id: $authorId})-[r]->(target)
@@ -234,11 +234,11 @@ RETURN type(r) AS relationshipType,
 ORDER BY relationshipType
 ~~~
 
-Truy vấn này chỉ thống kê các relationship đi ra từ tác giả. Nếu cần quan hệ đi vào, đổi pattern sang `(author)<-[r]-(source)`. Hãy giữ cùng điều kiện nhãn và hướng khi so sánh với dữ liệu Java.
+This query only summarizes outgoing relationships from the author. If you need incoming relationships, change the pattern to `(author)<-[r]-(source)`. Keep the same label and direction criteria when comparing against Java data.
 
-## 8. Transaction và cập nhật cạnh tranh
+## 8. Transactions and Concurrent Updates
 
-Thay đổi collection trong bộ nhớ chưa làm thay đổi graph cho đến khi thao tác ghi được thực hiện. Hãy đặt các bước đọc, kiểm tra điều kiện và lưu trong transaction phù hợp khi chúng cần tính nhất quán:
+Modifying a collection in memory does not modify the graph until a write operation executes. Place the read, validation, and save steps inside an appropriate transaction when they require consistency:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -268,26 +268,26 @@ public class AuthorService {
 }
 ~~~
 
-Transaction giúp các thao tác persistence tham gia cùng một đơn vị công việc. Nếu nhiều request đồng thời cập nhật collection lớn, cần xem xét optimistic locking bằng `@Version` hoặc dùng Cypher có điều kiện phù hợp để xử lý cạnh tranh. Transaction không tự giải quyết mọi xung đột logic giữa hai bản collection đã được tải ở các thời điểm khác nhau.
+Transactions let persistence operations participate in a single unit of work. If multiple requests concurrently update a large collection, consider optimistic locking with `@Version` or using conditional Cypher to handle contention. A transaction does not automatically resolve every logical conflict between two copies of a collection loaded at different times.
 
-## 9. Chọn biểu diễn theo nghiệp vụ
+## 9. Choosing a Representation by Business Need
 
-| Nhu cầu miền | Biểu diễn nên cân nhắc |
+| Domain Need | Representation to Consider |
 | --- | --- |
-| Một node đích chỉ có một quan hệ logic với node nguồn | `Set<TargetNode>` với equality phù hợp |
-| Có thể có nhiều relationship giữa cùng hai node | Collection `@RelationshipProperties` |
-| Relationship có vai trò, trạng thái, ngày hoặc thứ tự | `@RelationshipProperties` với các property riêng |
-| Cần thứ tự nghiệp vụ | Lưu `position` hoặc timestamp và truy vấn với `ORDER BY` |
-| Cần phân trang hoặc thống kê trên graph lớn | Cypher riêng trả projection hoặc kết quả tổng hợp |
-| Chỉ cập nhật một relationship trong collection lớn | Cypher nhắm đúng cặp node và relationship |
+| A target node has only one logical relation to the source node | `Set<TargetNode>` with appropriate equality |
+| Multiple relationships can exist between the same two nodes | `@RelationshipProperties` collection |
+| Relationships carry role, status, date, or order | `@RelationshipProperties` with dedicated properties |
+| Business ordering is required | Store `position` or a timestamp and query with `ORDER BY` |
+| Pagination or statistics over a large graph are required | Dedicated Cypher returning a projection or aggregated result |
+| Updating only one relationship inside a large collection | Cypher targeting the exact node pair and relationship |
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-1. Vì sao `books.size()` không phải lúc nào cũng bằng số relationship `WROTE` trong Neo4j?
-2. Một tác giả có hai relationship `WROTE` đến cùng một sách. Điều gì xảy ra nếu entity dùng `Set<Book>` và `equals`/`hashCode` dựa trên ID?
-3. Khi nào nên dùng `List<RelationshipProperties>` thay cho `Set<TargetNode>`?
-4. Neo4j có bảo đảm thứ tự relationship khi trả kết quả không? Cần làm gì nếu nghiệp vụ cần thứ tự?
-5. Vì sao không nên lưu một entity có collection chưa tải đầy đủ để thay thế toàn bộ quan hệ?
-6. Viết Cypher đếm số relationship thực tế và số node đích khác nhau cho một tác giả.
+1. Why is `books.size()` not always equal to the number of `WROTE` relationships in Neo4j?
+2. An author has two `WROTE` relationships to the same book. What happens if the entity uses `Set<Book>` and ID-based `equals`/`hashCode`?
+3. When should `List<RelationshipProperties>` be used instead of `Set<TargetNode>`?
+4. Does Neo4j guarantee relationship order when returning results? What should be done if the business needs ordering?
+5. Why should you not save an entity with an incompletely loaded collection to replace all relationships?
+6. Write Cypher to count the actual relationships and distinct target nodes for an author.
 
-Khi hoàn thành bài học, bạn cần hiểu collection Java là cách SDN biểu diễn phần relationship được ánh xạ vào entity, biết cách đối chiếu nó với graph thực tế và chọn collection phù hợp với số lượng, thuộc tính và thứ tự của relationship. Nhờ đó, thao tác lưu không vô tình làm mất hoặc tạo sai các quan hệ trong Neo4j.
+Upon completing this lesson, you should understand that a Java collection is how SDN represents the slice of relationships mapped onto an entity, know how to reconcile it against the actual graph, and choose a collection suited to the count, properties, and ordering of the relationships. That prevents save operations from accidentally dropping or miscreating relations in Neo4j.

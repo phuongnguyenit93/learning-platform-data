@@ -1,37 +1,37 @@
-# Khởi tạo CouchbaseContainer bằng Testcontainers trong Spring Data Couchbase
+# Initializing CouchbaseContainer with Testcontainers in Spring Data Couchbase
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của `CouchbaseContainer`, `BucketDefinition`, `CouchbaseService` và JUnit 5 extension trong **Testcontainers for Java**.
-2. Chọn đúng các dependency và import theo **Testcontainers 1.x/2.x** và **Spring Boot 3.x/4.x**, tránh lắp ghép API khác phiên bản.
-3. Khởi tạo Couchbase Server kiểm thử, tạo bucket, chọn **KV / Query / Index Services** và kết nối qua Couchbase Java SDK.
-4. Tích hợp container với Spring Data Couchbase qua `@ServiceConnection` hoặc `@DynamicPropertySource`, đồng thời cấu hình bucket cho `@DataCouchbaseTest`.
-5. Provision **scope/collection/index** riêng, đợi tài nguyên sẵn sàng, không dùng `sleep` cố định để che lỗi.
-6. Viết test thực cho `@Id`, `@Field`, repository, `CouchbaseTemplate`, JSON body, SQL++, CAS và TTL.
-7. Tổ chức container lifecycle, isolation, cleanup và CI sao cho không kết nối nhầm production hoặc dùng lại một Spring context đã gắn container bị dừng.
+1. Explain the roles of `CouchbaseContainer`, `BucketDefinition`, `CouchbaseService`, and the JUnit 5 extension in **Testcontainers for Java**.
+2. Pick the exact dependencies and imports for **Testcontainers 1.x/2.x** and **Spring Boot 3.x/4.x**, avoiding mixing APIs across versions.
+3. Start a test Couchbase Server, create a bucket, select **KV / Query / Index Services**, and connect via the Couchbase Java SDK.
+4. Integrate the container with Spring Data Couchbase using `@ServiceConnection` or `@DynamicPropertySource`, while configuring the bucket for `@DataCouchbaseTest`.
+5. Provision dedicated **scopes/collections/indexes** and wait for resource readiness without using fixed `sleep` calls to mask issues.
+6. Write real tests for `@Id`, `@Field`, repositories, `CouchbaseTemplate`, JSON bodies, SQL++, CAS, and TTL.
+7. Organize container lifecycle, isolation, cleanup, and CI so tests never hit production or reuse a Spring context tied to a stopped container.
 
-Bài thuộc chương **Kiểm thử** của module **SPRING_DATA_COUCHBASE**, là module xây dựng tầng truy cập Couchbase bằng Spring Data document mapping, repository, `CouchbaseTemplate` và SQL++, đồng thời xử lý bucket/scope/collection, index, TTL, CAS, giao dịch và API reactive. Trọng tâm ở đây là **khởi tạo và quản lý tài nguyên kiểm thử Couchbase một cách xác định**, trước khi đi sâu các loại assertion ở những bài kiểm thử khác.
+This lesson is part of the **Testing** chapter in the **SPRING_DATA_COUCHBASE** module, which builds the Couchbase access layer using Spring Data document mapping, repositories, `CouchbaseTemplate`, and SQL++, handling buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs. The focus here is **deterministically provisioning and managing Couchbase test resources** before diving deeper into specific assertions in other testing lessons.
 
-## 1. Vì sao cần CouchbaseContainer thay vì mock repository?
+## 1. Why Use CouchbaseContainer Instead of a Mock Repository?
 
-Mock repository có thể giúp kiểm tra service đã gọi `findById` và `save`, nhưng nó không khởi tạo Couchbase Server, không serialize JSON, không thực thi SQL++ hay kiểm tra CAS.
+A mock repository can verify that a service called `findById` and `save`, but it does not start Couchbase Server, serialize JSON, execute SQL++, or check CAS.
 
-`CouchbaseContainer` của Testcontainers cung cấp một **Couchbase Server thực chạy trong container**, được cấp phát và dọn dẹp trong vòng đời test. Nhờ đó test có thể kiểm tra:
+Testcontainers' `CouchbaseContainer` provides a **real Couchbase Server running inside a container**, provisioned and torn down within the test lifecycle. This lets tests verify:
 
-- `@Id` ánh xạ thành **document key** và `@Field` ghi đúng JSON field.
-- Repository truy cập đúng **bucket/scope/collection**.
-- Key-Value operations như `insert`, `get`, `replace` trả lỗi đúng với tình huống.
-- SQL++ query hoạt động khi có Query/Index Services và secondary index phù hợp.
-- `@Version` dùng CAS và phát hiện update từ snapshot cũ.
-- TTL/expiry được thực thi bằng đồng hồ của Couchbase Server.
-- Reactive repository thực sự phát sinh I/O khi được subscribe.
+- `@Id` maps to the **document key** and `@Field` writes the right JSON fields.
+- Repositories target the right **bucket/scope/collection**.
+- Key-Value operations such as `insert`, `get`, and `replace` fail as expected under error conditions.
+- SQL++ queries run with Query/Index Services and appropriate secondary indexes.
+- `@Version` uses CAS and detects updates from stale snapshots.
+- TTL/expiry is enforced by Couchbase Server's clock.
+- Reactive repositories genuinely execute I/O when subscribed.
 
 ~~~mermaid
 flowchart LR
     J["JUnit 5"] --> T["CouchbaseContainer"]
-    T --> S["Couchbase Server test"]
+    T --> S["Test Couchbase Server"]
     S --> K["KV"]
     S --> Q["Query"]
     S --> I["Index"]
@@ -41,27 +41,27 @@ flowchart LR
     B -.->|"@ServiceConnection / properties"| T
 ~~~
 
-**Giới hạn:** một container Couchbase đơn node không tự mô phỏng cluster production nhiều node, replica failover, network partition hoặc mọi mức durability quorum. Nó rất hữu ích cho integration test KV/SQL++/mapping/CAS cơ bản, không phải bằng chứng đầy đủ cho resilience.
+**Limitation:** a single-node Couchbase container does not automatically simulate a multi-node production cluster, replica failover, network partitions, or all quorum durability levels. It is great for integration tests of KV/SQL++/mapping/CAS basics, not complete proof of resilience.
 
-## 2. Chọn bộ phiên bản trước khi sao chép ví dụ
+## 2. Select Your Version Matrix Before Copying Examples
 
-Tại thời điểm tài liệu được soạn, tài liệu Testcontainers chính thức có ví dụ artifact `org.testcontainers:testcontainers-couchbase:2.0.5`; Spring Boot 4.x có module test slice riêng `spring-boot-data-couchbase-test`. Không có một đoạn import duy nhất đúng cho mọi thế hệ thư viện.
+At the time of writing, official Testcontainers documentation shows artifact `org.testcontainers:testcontainers-couchbase:2.0.5`; Spring Boot 4.x has a dedicated test-slice module `spring-boot-data-couchbase-test`. There is no single import block that compiles across every generation of libraries.
 
-| Trường hợp | Dependency Couchbase Testcontainers | Import `CouchbaseContainer` |
+| Case | Testcontainers Couchbase Dependency | `CouchbaseContainer` Import |
 | --- | --- | --- |
 | Testcontainers **1.x** | `org.testcontainers:couchbase` | `org.testcontainers.couchbase.CouchbaseContainer` |
 | Testcontainers **2.x** | `org.testcontainers:testcontainers-couchbase` | `org.testcontainers.couchbase.CouchbaseContainer` |
 
-| Spring Boot | Test slice | Import `@DataCouchbaseTest` |
+| Spring Boot | Test Slice | `@DataCouchbaseTest` Import |
 | --- | --- | --- |
-| **3.x** | Tích hợp trong boot test auto-config | `org.springframework.boot.test.autoconfigure.data.couchbase.DataCouchbaseTest` |
-| **4.x** | `spring-boot-data-couchbase-test` (hoặc starter test tương ứng) | `org.springframework.boot.data.couchbase.test.autoconfigure.DataCouchbaseTest` |
+| **3.x** | Bundled in boot test auto-config | `org.springframework.boot.test.autoconfigure.data.couchbase.DataCouchbaseTest` |
+| **4.x** | `spring-boot-data-couchbase-test` (or matching test starter) | `org.springframework.boot.data.couchbase.test.autoconfigure.DataCouchbaseTest` |
 
-**Hai điều phải tách biệt:** Testcontainers version quyết định tọa độ dependency của `CouchbaseContainer`; Spring Boot version quyết định test module/package của `@DataCouchbaseTest`. Couchbase Java SDK version lại quyết định những API quản lý bucket/collection/index mà bạn có thể gọi.
+**Keep two things separate:** the Testcontainers version determines the dependency coordinates for `CouchbaseContainer`; the Spring Boot version determines the test module/package for `@DataCouchbaseTest`. Meanwhile, the Couchbase Java SDK version determines which bucket/collection/index management APIs you call.
 
-### 2.1. Dependency Gradle cho Spring Boot 4.x + Testcontainers 2.x
+### 2.1. Gradle Dependencies for Spring Boot 4.x + Testcontainers 2.x
 
-Giả sử dự án đã dùng Spring Boot plugin/BOM tương thích với các dependency dưới đây:
+Assuming the project uses a Spring Boot plugin/BOM compatible with the dependencies below:
 
 ~~~groovy
 dependencies {
@@ -70,18 +70,18 @@ dependencies {
     testImplementation 'org.springframework.boot:spring-boot-starter-data-couchbase-test'
     testImplementation 'org.springframework.boot:spring-boot-testcontainers'
 
-    // Phiên bản Testcontainers 2.x cần được quản lý thống nhất bằng BOM.
+    // Testcontainers 2.x versions should be aligned via a BOM.
     testImplementation 'org.testcontainers:testcontainers-couchbase'
     testImplementation 'org.testcontainers:testcontainers-junit-jupiter'
 
-    // Khi có kiểm thử publisher Reactor.
+    // Needed when testing Reactor publishers.
     testImplementation 'io.projectreactor:reactor-test'
 }
 ~~~
 
-Nếu Testcontainers BOM không được BOM hiện tại quản lý như mong muốn, import BOM `org.testcontainers:testcontainers-bom` hoặc pin **cùng một phiên bản được dự án kiểm chứng** cho hai module Testcontainers. Không chọn ngẫu nhiên hai minor version khác nhau.
+If your current BOM does not manage Testcontainers as expected, import `org.testcontainers:testcontainers-bom` or pin **the exact same verified version** across both Testcontainers modules. Never mix two arbitrary minor versions.
 
-### 2.2. Dependency thay thế cho Spring Boot 3.x + Testcontainers 1.x
+### 2.2. Alternative Dependencies for Spring Boot 3.x + Testcontainers 1.x
 
 ~~~groovy
 dependencies {
@@ -95,22 +95,22 @@ dependencies {
 }
 ~~~
 
-Với Boot 3.x, đổi import `@DataCouchbaseTest` theo bảng trên. **Không trộn artifact `couchbase` của Testcontainers 1.x với `testcontainers-junit-jupiter` của 2.x** rồi coi thiếu class là lỗi Couchbase Server.
+For Boot 3.x, adjust the `@DataCouchbaseTest` import per the table above. **Do not mix `couchbase` from Testcontainers 1.x with `testcontainers-junit-jupiter` from 2.x** and then mistake missing classes for a Couchbase Server bug.
 
-### 2.3. Chọn Docker image có phiên bản
+### 2.3. Choose a Versioned Docker Image
 
 ~~~java
 DockerImageName image = DockerImageName.parse(
     "couchbase/server:community-7.2.5");
 ~~~
 
-Image trên là **phiên bản minh họa được pin**, không phải đề xuất rằng mọi dự án năm 2026 phải chạy Couchbase 7.2.5. Nên chọn tag Server nằm trong **ma trận tương thích Java SDK/Spring Data** và sát phiên bản production mà ứng dụng hỗ trợ. Với bài kiểm thử nâng cấp, có thể chạy suite trên nhiều tag đã chọn.
+This image is a **pinned illustrative version**, not a mandate that every project in 2026 must run Couchbase 7.2.5. Pick a Server tag within your **Java SDK/Spring Data compatibility matrix** and close to the production version your application supports. For upgrade testing, run the suite across multiple chosen tags.
 
-Không dùng `couchbase/server:latest` làm cơ sở kiểm thử hồi quy quan trọng: hôm nay và ngày mai có thể kéo về phiên bản khác nhau.
+Never use `couchbase/server:latest` as a baseline for critical regression tests: today and tomorrow may pull different server versions.
 
-## 3. Khởi tạo tối thiểu: không cần Spring để hiểu lifecycle
+## 3. Minimal Startup: Understand the Lifecycle Without Spring
 
-Điểm khởi đầu nhỏ nhất là tạo một `BucketDefinition`, gắn nó vào `CouchbaseContainer`, gọi `start()` rồi kết nối bằng Java SDK.
+The smallest starting point is creating a `BucketDefinition`, attaching it to `CouchbaseContainer`, calling `start()`, and connecting with the Java SDK.
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -142,13 +142,13 @@ public class CouchbaseContainerSmokeExample {
             String key = "smoke::product::1";
 
             collection.upsert(key,
-                JsonObject.create().put("name", "Cà phê test"));
+                JsonObject.create().put("name", "Test Coffee"));
 
             String value = collection.get(key)
                 .contentAsObject().getString("name");
 
-            if (!"Cà phê test".equals(value)) {
-                throw new AssertionError("Smoke test thất bại");
+            if (!"Test Coffee".equals(value)) {
+                throw new AssertionError("Smoke test failed");
             }
         } finally {
             container.stop();
@@ -157,22 +157,22 @@ public class CouchbaseContainerSmokeExample {
 }
 ~~~
 
-Đây là **mẫu minh họa vòng đời thủ công**. Trong test JUnit, nên để JUnit extension hoặc một test fixture quản lý `start/stop`; không sao chép `main()` vào test rồi khởi tạo một cluster mới cho mỗi assertion.
+This is a **manual lifecycle illustration**. In JUnit tests, let the JUnit extension or a shared test fixture manage `start/stop`; do not copy `main()` into tests and spin up a fresh cluster per assertion.
 
-### 3.1. Các bước container.start() quản lý
+### 3.1. What container.start() Manages
 
-`CouchbaseContainer` sử dụng Docker runtime để:
+`CouchbaseContainer` uses the Docker runtime to:
 
-1. Tạo container từ image chỉ định, với các cổng/service cần thiết.
-2. Khởi tạo một cluster Couchbase dành cho test theo cấu hình module.
-3. Bật các service đã yêu cầu.
-4. Thiết lập thông tin xác thực kiểm thử.
-5. Tạo bucket được định nghĩa bằng `withBucket(...)`.
-6. Trả endpoint/credential để Java SDK kết nối.
+1. Create a container from the specified image with the required ports/services.
+2. Initialize a test Couchbase cluster per module configuration.
+3. Enable the requested services.
+4. Configure test authentication credentials.
+5. Create the bucket declared via `withBucket(...)`.
+6. Expose the endpoint/credentials for the Java SDK to connect.
 
-Không nên tự giả định thao tác `start()` cũng tạo scope `sales`, collection `orders`, index theo `customer_id` hay dữ liệu fixture. **`withBucket` chỉ khai báo bucket**, những tài nguyên còn lại phải provision theo yêu cầu test.
+Do not assume `start()` also creates scope `sales`, collection `orders`, an index on `customer_id`, or fixture data. **`withBucket` only declares the bucket**; all remaining resources must be provisioned per test requirements.
 
-### 3.2. Vì sao dùng getConnectionString thay vì IP/port tự đoán?
+### 3.2. Why Use getConnectionString Instead of Guessing IP/Port?
 
 ~~~java
 String url = container.getConnectionString();
@@ -180,22 +180,22 @@ String username = container.getUsername();
 String password = container.getPassword();
 ~~~
 
-Couchbase SDK dùng các service/ports cho KV, Query, Index và có cơ chế cluster discovery. Testcontainers ánh xạ port của container sang host. **Không thay `getConnectionString()` bằng `localhost:8091` hoặc `container.getHost() + ":8091"`**, vì cổng UI/management không phải cấu hình kết nối SDK đầy đủ.
+The Couchbase SDK connects across service/ports for KV, Query, and Index and relies on cluster topology discovery. Testcontainers maps container ports onto the host. **Never replace `getConnectionString()` with `localhost:8091` or `container.getHost() + ":8091"`**, because the UI/management port is not the full SDK connection configuration.
 
-Không ghi username/password và connection string ra log CI không cần thiết. Nếu cần hỗ trợ debug, log loại server/port sau khi loại thông tin nhạy cảm.
+Do not print usernames, passwords, or connection strings unnecessarily to CI logs. When debugging, log server types/ports only after redacting sensitive values.
 
-## 4. Chọn đúng service: KV không đồng nghĩa Query và Index
+## 4. Pick the Right Services: KV Does Not Imply Query and Index
 
-`CouchbaseService` cung cấp các giá trị như `KV`, `QUERY`, `INDEX`, `SEARCH`, `ANALYTICS`, `EVENTING`. Không cần bật tất cả cho một suite nhỏ.
+`CouchbaseService` provides values such as `KV`, `QUERY`, `INDEX`, `SEARCH`, `ANALYTICS`, and `EVENTING`. There is no need to enable all of them for a small suite.
 
-| Phạm vi kiểm thử | Services tối thiểu nên xem xét | Vì sao |
+| Test Scope | Minimum Services to Consider | Why |
 | --- | --- | --- |
-| SDK `get/insert/upsert/replace` | `KV` | Đọc/ghi theo document key |
-| Spring Data `findById` / `save` | `KV` (cùng mapping) | Repository thao tác theo key |
-| Derived query `findByCustomerId` | `KV` + `QUERY` + `INDEX` | SQL++ cần Query/Index |
-| SQL++ `CREATE INDEX`, `EXPLAIN` | `QUERY` + `INDEX` | DDL/query và Index Service |
-| Full Text Search | `SEARCH` và các service liên quan | Không phải SQL++ index thông thường |
-| Analytics/Eventing | `ANALYTICS` / `EVENTING` khi test có dùng | Tốn thêm tài nguyên, cần setup riêng |
+| SDK `get/insert/upsert/replace` | `KV` | Document-key reads/writes |
+| Spring Data `findById` / `save` | `KV` (plus mapping) | Repository operates by key |
+| Derived query `findByCustomerId` | `KV` + `QUERY` + `INDEX` | SQL++ requires Query and Index |
+| SQL++ `CREATE INDEX`, `EXPLAIN` | `QUERY` + `INDEX` | DDL/queries and Index Service |
+| Full-Text Search | `SEARCH` and related services | Not standard SQL++ indexes |
+| Analytics/Eventing | `ANALYTICS` / `EVENTING` when tested | Extra resource cost and dedicated setup |
 
 ~~~java
 CouchbaseContainer couchbase = new CouchbaseContainer(image)
@@ -206,13 +206,13 @@ CouchbaseContainer couchbase = new CouchbaseContainer(image)
     .withBucket(new BucketDefinition("shop_it"));
 ~~~
 
-**Query Service và Index Service là hai service khác nhau.** Bật Query nhưng thiếu Index có thể khiến các SQL++ queries cần index không chạy; bật đủ services nhưng không tạo secondary index cũng chưa đủ.
+**Query Service and Index Service are separate services.** Enabling Query without Index prevents indexed SQL++ queries from running; enabling both services without creating a secondary index is also insufficient.
 
-### 4.1. Memory quota và tài nguyên Docker
+### 4.1. Memory Quotas and Docker Resources
 
-Testcontainers `CouchbaseContainer` có API `withServiceQuota(CouchbaseService, int)` để chỉnh quota của service. Nhưng không nên đặt mọi quota thật thấp chỉ để CI chạy: Couchbase có **mức tối thiểu và yêu cầu tổng bộ nhớ** theo phiên bản Server.
+Testcontainers' `CouchbaseContainer` exposes `withServiceQuota(CouchbaseService, int)` to tune service quotas. However, avoid setting every quota tiny just to make CI run: Couchbase enforces **minimums and total memory requirements** depending on Server version.
 
-Ví dụ tùy chỉnh quota (các số phải được kiểm tra với image đang dùng):
+Example quota customization (values must be verified for your image):
 
 ~~~java
 CouchbaseContainer couchbase = new CouchbaseContainer(image)
@@ -225,9 +225,9 @@ CouchbaseContainer couchbase = new CouchbaseContainer(image)
     .withBucket(new BucketDefinition("shop_it"));
 ~~~
 
-Giá trị `256` MB là **mẫu cấu hình để minh họa API**, không được coi là bảo đảm đủ cho mọi bản Couchbase. CI cần được cấp CPU/RAM và disk thực tế; việc container bootstrap thất bại vì quota không hợp lệ không phải lỗi repository.
+The `256` MB value is an **API illustration**, not a guarantee for every Couchbase build. CI runners must have adequate CPU/RAM and disk; a container failing to bootstrap due to invalid quotas is not a repository defect.
 
-### 4.2. BucketDefinition không phải schema migration
+### 4.2. BucketDefinition Is Not a Schema Migration
 
 ~~~java
 BucketDefinition bucket = new BucketDefinition("shop_it");
@@ -236,13 +236,13 @@ CouchbaseContainer container = new CouchbaseContainer(image)
     .withBucket(bucket);
 ~~~
 
-Bucket là cấp tài nguyên chứa document; scope/collection nằm bên trong bucket. `BucketDefinition` có thể hỗ trợ tùy chọn bucket theo phiên bản Testcontainers, nhưng vẫn không thay thế migration SQL++/SDK tạo collection và index.
+A bucket is the top-level document container; scopes and collections live inside it. `BucketDefinition` supports bucket options depending on the Testcontainers version, yet it never replaces SQL++/SDK migrations for creating collections and indexes.
 
-**Một bucket thật tồn tại không chứng minh Spring Data entity đang dùng đúng bucket đó**. Khi tích hợp Spring Boot, phải đặt `spring.data.couchbase.bucket-name` cùng tên.
+**The existence of a real bucket does not prove Spring Data entities are using that bucket.** When integrating with Spring Boot, `spring.data.couchbase.bucket-name` must match it.
 
-## 5. JUnit 5: @Testcontainers và @Container quản lý vòng đời
+## 5. JUnit 5: @Testcontainers and @Container Lifecycle Management
 
-Trong JUnit Jupiter, `@Testcontainers` kích hoạt extension; `@Container` đánh dấu field container để extension quản lý.
+In JUnit Jupiter, `@Testcontainers` activates the extension; `@Container` marks container fields managed by the extension.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -275,7 +275,7 @@ class CouchbaseKvIT {
             var result = collection.upsert(
                 "it::smoke::" + java.util.UUID.randomUUID(),
                 JsonObject.create().put("ok", true));
-            // Đây là thao tác KV thực: có CAS do Couchbase cấp.
+            // Real KV operation: Couchbase assigns a CAS token.
             org.junit.jupiter.api.Assertions.assertNotEquals(0L, result.cas());
         } finally {
             cluster.disconnect();
@@ -284,22 +284,22 @@ class CouchbaseKvIT {
 }
 ~~~
 
-Các import `Cluster` và `JsonObject` theo SDK trong mục 3.
+`Cluster` and `JsonObject` imports follow the SDK example in Section 3.
 
-### 5.1. Static và instance container
+### 5.1. Static vs Instance Containers
 
-| Kiểu field | Vòng đời thường dùng | Đánh đổi |
+| Field Type | Typical Lifecycle | Trade-off |
 | --- | --- | --- |
-| `static @Container` | Một container cho **test class** | Ít lần bootstrap; test methods cần isolation |
-| Instance `@Container` | Container riêng cho từng **test method** | Cô lập tốt hơn nhưng Couchbase startup đắt |
-| Một container thủ công cho nhiều classes | Dùng chung có chủ đích | Phải quản lý Spring context cache, setup, cleanup |
-| `withReuse(true)` (experimental) | Có thể giữ container giữa các lần chạy khi cấu hình cho phép | Rủi ro dữ liệu/tài nguyên cũ; không phù hợp mặc định CI |
+| `static @Container` | One container per **test class** | Fewer bootstraps; test methods need isolation |
+| Instance `@Container` | Fresh container per **test method** | Stronger isolation, but Couchbase startup is expensive |
+| Single manual container across classes | Intentional sharing | Must manage Spring context cache, setup, and cleanup |
+| `withReuse(true)` (experimental) | May keep container across runs where configured | Risk of stale data/resources; unsuitable as CI default |
 
-**Không sử dụng việc chạy song song trên cùng một static container mà thiếu chiến lược keyspace/fixture.** Testcontainers JUnit extension có các giới hạn liên quan parallel execution; nếu bật JUnit parallel, phải kiểm chứng lifecycle và tránh xung đột dữ liệu.
+**Do not enable parallel execution against a single static container without a keyspace/fixture isolation strategy.** Testcontainers' JUnit extension has constraints around parallel execution; if JUnit parallelism is enabled, verify lifecycles and prevent data collisions.
 
-### 5.2. Khi nào phải tự start/stop?
+### 5.2. When Do You Need Manual start/stop?
 
-Nếu một chương trình không dùng JUnit extension, bạn có thể điều khiển:
+When code does not use the JUnit extension, you can manage it directly:
 
 ~~~java
 CouchbaseContainer couchbase = new CouchbaseContainer(image)
@@ -307,19 +307,19 @@ CouchbaseContainer couchbase = new CouchbaseContainer(image)
 
 try {
     couchbase.start();
-    // Tạo Cluster, chạy test...
+    // Create Cluster, run tests...
 } finally {
     couchbase.stop();
 }
 ~~~
 
-Không gọi `start()` lần nữa trong mỗi `@BeforeEach` nếu container đã do `@Testcontainers`/`@Container` quản lý. Khi Spring giữ `ApplicationContext` cache giữa nhiều test class, nếu container dừng sau class đầu mà context còn giữ connection details cũ thì class sau có thể kết nối vào port không còn hoạt động.
+Never call `start()` again inside `@BeforeEach` when the container is already managed by `@Testcontainers`/`@Container`. When Spring caches an `ApplicationContext` across test classes, if the container stops after the first class while the cached context retains old connection details, the next class will connect to a closed port.
 
-## 6. Tích hợp Spring Boot 4.x qua @ServiceConnection
+## 6. Integrating Spring Boot 4.x via @ServiceConnection
 
-Đây là cấu hình thuận tiện khi ứng dụng dùng Spring Boot hỗ trợ **Service Connections**.
+This is the convenient setup when your application uses Spring Boot **Service Connections**.
 
-### 6.1. Entity ví dụ: Inventory
+### 6.1. Example Entity: Inventory
 
 ~~~java
 package com.example.shop.inventory;
@@ -345,7 +345,7 @@ public class Inventory {
 
     public Inventory(String id, int availableUnits) {
         if (id == null || id.isBlank() || availableUnits < 0) {
-            throw new IllegalArgumentException("Inventory không hợp lệ");
+            throw new IllegalArgumentException("Invalid Inventory");
         }
         this.id = id;
         this.availableUnits = availableUnits;
@@ -357,7 +357,7 @@ public class Inventory {
 
     public void reserve(int count) {
         if (count <= 0 || count > availableUnits) {
-            throw new IllegalArgumentException("Không đủ tồn kho");
+            throw new IllegalArgumentException("Insufficient inventory");
         }
         availableUnits -= count;
     }
@@ -376,9 +376,9 @@ public interface InventoryRepository
 }
 ~~~
 
-### 6.2. Test slice hoàn chỉnh cho KV + raw JSON
+### 6.2. Complete Slice Test for KV + Raw JSON
 
-Ví dụ sau sử dụng **Spring Boot 4.x + Testcontainers 2.x**. Các imports được viết theo cặp phiên bản này; nếu đang dùng Boot 3.x, đổi `@DataCouchbaseTest` theo mục 2.
+The following example uses **Spring Boot 4.x + Testcontainers 2.x**. Imports match that pair; if using Boot 3.x, update `@DataCouchbaseTest` per Section 2.
 
 ~~~java
 package com.example.shop.inventory;
@@ -444,25 +444,25 @@ class InventoryRepositoryIT {
 }
 ~~~
 
-**Vì sao cần đọc body qua SDK?** Nếu annotation bị gõ nhầm thành `@Field("availble_units")`, `repository.save` và `repository.findById` có thể **cùng** dùng sai tên và round-trip vẫn PASS. SDK assertion kiểm tra trực tiếp hợp đồng JSON được các service khác kỳ vọng.
+**Why inspect the body via the SDK?** If the annotation had a typo like `@Field("availble_units")`, `repository.save` and `repository.findById` could **both** use the misspelled field and the round-trip would still PASS. The SDK assertion directly validates the JSON contract expected by other services.
 
-### 6.3. @ServiceConnection cung cấp gì?
+### 6.3. What Does @ServiceConnection Provide?
 
-Spring Boot nhận diện `CouchbaseContainer` và cung cấp `CouchbaseConnectionDetails` cho Couchbase auto-configuration, bao gồm endpoint và credential thích hợp.
+Spring Boot detects `CouchbaseContainer` and supplies `CouchbaseConnectionDetails` to Couchbase auto-configuration, including the appropriate endpoints and credentials.
 
-Nó **không tự**:
+It **does not automatically**:
 
-- Đặt `spring.data.couchbase.bucket-name` bằng tên bucket nếu ứng dụng chưa khai báo.
-- Tạo scope/collection/index nghiệp vụ.
-- Seed dữ liệu hoặc chạy migration.
-- Bật các business service ngoài `@DataCouchbaseTest`.
-- Bảo đảm readiness của index vừa tạo.
+- Set `spring.data.couchbase.bucket-name` if the app has not declared a bucket.
+- Create business scopes, collections, or indexes.
+- Seed data or run migrations.
+- Enable business services outside `@DataCouchbaseTest`.
+- Guarantee readiness of newly created indexes.
 
-Nếu vừa dùng `@ServiceConnection` vừa đặt properties trỏ một cluster khác, hãy hiểu **thứ tự ưu tiên của Spring Boot connection details**; tránh để test pass trên tài nguyên không mong muốn. Khi muốn tự truyền properties, xem mục 7.
+If you combine `@ServiceConnection` with properties pointing at another cluster, understand **Spring Boot connection-details precedence**; never let tests pass against an unintended resource. When you want to pass properties manually, see Section 7.
 
-## 7. Cách thay thế: @DynamicPropertySource
+## 7. Alternative: @DynamicPropertySource
 
-Với Spring Boot version hoặc cấu hình không dùng `@ServiceConnection`, đăng ký properties từ container thông qua `@DynamicPropertySource`.
+For Spring Boot versions or setups not using `@ServiceConnection`, register container properties using `@DynamicPropertySource`.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -499,32 +499,32 @@ class InventoryExplicitConnectionIT {
 
     @Test
     void contextUsesExplicitCouchbaseDetails() {
-        // Bổ sung KV/Repository assertion thực như mục 6.
+        // Add real KV/Repository assertions as in Section 6.
     }
 }
 ~~~
 
-**Lưu ý:** ở đây dùng `@SpringBootTest` để minh họa registration độc lập với test slice. Nếu chỉ cần tầng dữ liệu, có thể đổi sang `@DataCouchbaseTest` với import theo Boot version, giữ nguyên phần `@DynamicPropertySource`. Cả hai **không cần dùng đồng thời** trong cùng test class.
+**Note:** `@SpringBootTest` is used here to illustrate registration independently of the test slice. If you only need the data layer, switch to `@DataCouchbaseTest` with the appropriate Boot-version import while keeping `@DynamicPropertySource`. Both approaches **do not need to be used together** in the same test class.
 
-Các tên property bên trên là của Spring Boot 3.x/4.x tương ứng; nếu ứng dụng có cấu hình tùy biến hoặc nhiều Cluster bean, test cần chỉ rõ bean đang dùng những properties nào.
+The property names above apply to Spring Boot 3.x/4.x accordingly; if the app uses custom configuration or multiple `Cluster` beans, verify which properties each bean consumes.
 
-### 7.1. @ServiceConnection hay @DynamicPropertySource?
+### 7.1. @ServiceConnection or @DynamicPropertySource?
 
-| Tiêu chí | `@ServiceConnection` | `@DynamicPropertySource` |
+| Criterion | `@ServiceConnection` | `@DynamicPropertySource` |
 | --- | --- | --- |
-| Kết nối | Spring Boot suy ra từ container type | Test đăng ký từng property |
-| Độ ngắn gọn | Ít code | Nhiều code hơn |
-| Cần Boot testcontainers support | Có | Không bắt buộc |
-| Tùy biến config nhiều cluster | Có thể cần bean/config thêm | Tường minh hơn |
-| Bucket/schema resources | Vẫn phải khai báo/provision | Vẫn phải khai báo/provision |
-| Debug | Xem connection details tạo bởi Boot | Kiểm tra registry/property names |
-| Nguy cơ thường gặp | Tin rằng annotation tự tạo bucket/index | Quên một property, dùng nhầm profile |
+| Connection wiring | Spring Boot infers from container type | Test registers each property |
+| Conciseness | Less boilerplate | More verbose |
+| Needs Boot Testcontainers support | Yes | Optional |
+| Multi-cluster custom config | May require extra beans/config | More explicit |
+| Bucket/schema resources | Still must be declared/provisioned | Still must be declared/provisioned |
+| Debugging | Inspect Boot-created connection details | Inspect registry/property names |
+| Common pitfall | Assuming the annotation creates buckets/indexes | Missing a property or using wrong profile |
 
-**Một nguồn connection details rõ ràng tốt hơn hai nguồn mâu thuẫn.** Nếu test có cả annotation và registry, phải xác minh nguồn nào đang thắng, không suy từ việc container đã khởi động.
+**One clear source of connection details is better than two conflicting ones.** If a test has both the annotation and a property registry, verify which wins rather than assuming it works because the container started.
 
-## 8. Named scopes/collections: phải tạo trước khi gọi repository
+## 8. Named Scopes/Collections: Must Be Created Before Calling Repositories
 
-Trong production, Inventory có thể nằm ở:
+In production, Inventory might live in:
 
 ~~~text
 Bucket:     shop
@@ -533,7 +533,7 @@ Collection: inventories
 Key:        inventory::coffee250
 ~~~
 
-Test có thể chọn tên bucket riêng:
+Tests can choose a dedicated bucket name:
 
 ~~~text
 Bucket:     shop_it
@@ -552,15 +552,15 @@ import org.springframework.data.couchbase.core.mapping.Collection;
 @Scope("warehouse")
 @Collection("inventories")
 public class Inventory {
-    // Các property từ ví dụ mục 6.
+    // Properties from Section 6 example.
 }
 ~~~
 
-**Chỉ khi scope và collection thật đã tồn tại, annotation mới có tài nguyên để thao tác.** `withBucket(new BucketDefinition("shop_it"))` không tạo `warehouse.inventories`.
+**Only when the real scope and collection exist does the annotation have a target resource to use.** `withBucket(new BucketDefinition("shop_it"))` does not create `warehouse.inventories`.
 
-### 8.1. Provision bằng Couchbase Java SDK
+### 8.1. Provisioning via the Couchbase Java SDK
 
-Một fixture setup có quyền quản trị:
+A fixture setup holding administrative privileges:
 
 ~~~java
 import com.couchbase.client.core.error.ScopeExistsException;
@@ -573,23 +573,23 @@ var manager = bucket.collections();
 try {
     manager.createScope("warehouse");
 } catch (ScopeExistsException alreadyExists) {
-    // Cho phép fixture setup được gọi nhiều lần.
+    // Allows fixture setup to be called multiple times.
 }
 
 try {
     manager.createCollection("warehouse", "inventories");
 } catch (CollectionExistsException alreadyExists) {
-    // Collection đã có: không tạo lại.
+    // Collection already exists: do not recreate.
 }
 ~~~
 
-Trong SDK cũ, một số phiên bản còn dùng `CollectionSpec.create(...)`; với SDK 3.x hiện đại, có overload `createCollection(String scopeName, String collectionName)`. Chọn **API thuộc đúng SDK dự án**.
+In older SDKs, some versions use `CollectionSpec.create(...)`; modern 3.x SDKs provide the `createCollection(String scopeName, String collectionName)` overload. Choose the **API belonging to your project's SDK**.
 
-Trên Couchbase Server, việc tạo collection có thể cần thời gian để manifest đến những thành phần đang kết nối. **Một lời gọi create thành công không có nghĩa mọi SDK operation ngay lập tức đã thấy collection ở mọi node**.
+On Couchbase Server, creating a collection can take time for the manifest to propagate to connected clients. **A successful create call does not mean every SDK operation immediately sees the collection on all nodes.**
 
-### 8.2. Test không vô tình dùng default collection
+### 8.2. Ensure Tests Do Not Accidentally Use the Default Collection
 
-Đường SDK phải trùng entity:
+The SDK path must match the entity:
 
 ~~~java
 var inventoryCollection = cluster.bucket("shop_it")
@@ -599,39 +599,39 @@ var inventoryCollection = cluster.bucket("shop_it")
 var body = inventoryCollection.get(key).contentAsObject();
 ~~~
 
-Nếu test vẫn dùng `bucket.defaultCollection().get(key)`, nó đang kiểm tra **một keyspace khác**. Cùng một chuỗi key có thể tồn tại ở hai collection mà không xung đột.
+If the test still uses `bucket.defaultCollection().get(key)`, it is inspecting **a different keyspace**. The same key string can exist in both collections without conflict.
 
-### 8.3. Khi nào provision tài nguyên?
+### 8.3. When Should Resources Be Provisioned?
 
-| Cấp setup | Ưu điểm | Rủi ro |
+| Setup Level | Pros | Risks |
 | --- | --- | --- |
-| Một lần trong test class `@BeforeAll` | Dễ hiểu và ít bootstrap | Cần bảo đảm index/resource readiness |
-| Một fixture chung cho test suite | Tái sử dụng, giảm thời gian chạy | Phải quản lý dữ liệu/test parallel |
-| Migration script riêng của CI | Gần quy trình production | CI phức tạp hơn |
-| Mỗi test tự tạo scope/collection | Cô lập tốt | Chậm, tốn quota, dễ rò rỉ resources |
+| Once in test class `@BeforeAll` | Easy to follow, low bootstrap count | Must ensure index/resource readiness |
+| Shared fixture across a test suite | Reusable, lowers runtime | Must manage parallel test/data isolation |
+| Dedicated CI migration script | Closer to production workflow | More complex CI setup |
+| Per-test scope/collection creation | Strong isolation | Slow, quota-heavy, prone to leaked resources |
 
-Nên tách **provisioning quyền admin** khỏi **runtime principal** khi bài test cần kiểm tra RBAC. Việc test luôn dùng account admin của container không chứng minh ứng dụng production có quyền least privilege.
+Separate **admin provisioning** from the **runtime principal** when testing RBAC. Always running tests with the container admin account does not prove the production app works under least privilege.
 
-## 9. Index và readiness: container “running” chưa đủ
+## 9. Indexes and Readiness: Container “Running” Is Not Enough
 
-Một test dùng `findById` theo key có thể PASS dù Query Service/Index Service chưa sẵn sàng. Nhưng derived query:
+A test using key-based `findById` can PASS even before Query Service or Index Service is ready. However, a derived query:
 
 ~~~java
 java.util.List<Inventory> findByAvailableUnits(int availableUnits);
 ~~~
 
-thường cần SQL++ và index tương ứng.
+usually requires SQL++ and a matching index.
 
-### 9.1. Index minh họa
+### 9.1. Illustrative Index
 
 ~~~sql
 CREATE INDEX ix_inventory_available
 ON `shop_it`.`warehouse`.`inventories`(available_units);
 ~~~
 
-Đừng chạy câu query dựa vào `available_units` khi chưa provision index. Với Spring Data generated SQL++, type predicate có thể làm planner chọn index khác; kiểm tra `EXPLAIN` cho query thực tế.
+Do not run queries filtering on `available_units` before provisioning the index. With Spring Data generated SQL++, type predicates can cause the planner to select a different index; verify the actual query with `EXPLAIN`.
 
-### 9.2. Chờ cluster/bucket và collection
+### 9.2. Waiting for Cluster/Bucket and Collection
 
 ~~~java
 import java.time.Duration;
@@ -642,13 +642,13 @@ var bucket = cluster.bucket("shop_it");
 bucket.waitUntilReady(Duration.ofSeconds(90));
 ~~~
 
-Chờ cluster/bucket chỉ đảm bảo mức readiness được SDK kiểm tra, không có nghĩa **secondary index mới tạo đã ONLINE**. Với collection vừa tạo, có thể poll một thao tác KV an toàn (ví dụ `exists` một key probe không tồn tại) tới khi resource usable, có timeout và phân biệt lỗi “scope/collection not found” với lỗi quyền.
+Waiting for cluster/bucket only checks SDK-level readiness; it does not mean **newly created secondary indexes are ONLINE**. For newly created collections, you can poll a safe KV operation (such as `exists` on a non-existent probe key) until the resource is usable, with a timeout and distinguishing “scope/collection not found” from permission errors.
 
-Không thay bằng `Thread.sleep(2000)`: thời gian build index và propagation khác nhau giữa laptop/CI, phụ thuộc CPU/RAM và image.
+Do not substitute `Thread.sleep(2000)`: index build and propagation times vary across laptops and CI runners depending on CPU/RAM and image.
 
-### 9.3. Chờ index ONLINE
+### 9.3. Waiting for Index ONLINE
 
-Couchbase Java SDK có `QueryIndexManager.watchIndexes`:
+The Couchbase Java SDK provides `QueryIndexManager.watchIndexes`:
 
 ~~~java
 import java.time.Duration;
@@ -666,11 +666,11 @@ cluster.queryIndexes().watchIndexes(
 );
 ~~~
 
-Nếu SDK version đang dùng thay đổi overload/options, tham khảo Java SDK Javadoc tương ứng. **Khi watchIndexes timeout, nên fail test/setup**, không âm thầm bỏ qua và cho query chạy với kết quả khó đoán.
+If your SDK version changes overloads/options, consult its Javadoc. **When `watchIndexes` times out, fail the test/setup** rather than silently ignoring it and letting queries run unpredictably.
 
-### 9.4. Sau save, SQL++ chưa thấy ngay: index consistency
+### 9.4. SQL++ Misses Mutations Immediately After Save: Index Consistency
 
-KV có thể thấy mutation mới trước khi secondary index cập nhật. SDK có `QueryScanConsistency.REQUEST_PLUS`:
+KV can see new mutations before secondary indexes update. The SDK provides `QueryScanConsistency.REQUEST_PLUS`:
 
 ~~~java
 import static com.couchbase.client.java.query.QueryOptions.queryOptions;
@@ -690,11 +690,11 @@ var result = cluster.query(
 );
 ~~~
 
-`REQUEST_PLUS` giúp yêu cầu index bắt kịp tại thời điểm query, nhưng có thể tăng latency. **Không phải mọi production query đều cần REQUEST_PLUS.** Bài test phải chọn mức nhất quán theo hợp đồng đang xác minh; nếu mục tiêu là đặc điểm eventual index consistency thì test cả chế độ mặc định.
+`REQUEST_PLUS` tells the query to wait for the index to catch up at query time, at the cost of higher latency. **Not every production query needs `REQUEST_PLUS`.** Tests must pick consistency matching the contract being verified; if eventual index consistency is part of the behavior under test, test the default mode too.
 
-## 10. Bài kiểm thử tích hợp CRUD + raw JSON + CAS
+## 10. Integration Test for CRUD + Raw JSON + CAS
 
-Sau khi container, Spring context và keyspace đã được chuẩn bị, một test nên kiểm tra **dữ liệu thật**, không chỉ việc repository trả một object:
+Once the container, Spring context, and keyspace are ready, tests should verify **real data**, not merely that a repository returns an object:
 
 ~~~java
 @Test
@@ -728,11 +728,11 @@ void roundTripAndCas() {
 }
 ~~~
 
-Tính đúng đắn ở đây dựa vào `@Version` và **hai snapshot độc lập**. Nếu test dùng một reference Java hai lần, sẽ không tái hiện được stale CAS. Không kiểm tra CAS bằng phép cộng 1: CAS là token opaque do Couchbase cấp.
+Correctness here relies on `@Version` and **two independent snapshots**. Reusing the same Java reference twice will not produce a stale CAS. Never assert CAS increments by 1: CAS is an opaque token issued by Couchbase.
 
-### 10.1. Test đọc JSON do SDK ghi
+### 10.1. Testing Reads of SDK-Written JSON
 
-Để kiểm chứng **chiều đọc của Spring Data**:
+To verify **Spring Data's read path**:
 
 ~~~java
 var collection = cluster.bucket("shop_it")
@@ -753,26 +753,26 @@ try {
 }
 ~~~
 
-Ví dụ này cần chạy trong cấu hình entity **có `@Scope/@Collection`** và môi trường đã provision tương ứng. Nếu mapper dùng type hint `_class` hoặc subclass, JSON từ SDK phải cung cấp type metadata phù hợp hoặc test phải xác nhận lỗi theo hợp đồng.
+This example requires an entity configured **with `@Scope/@Collection`** and an appropriately provisioned environment. If the mapper relies on `_class` type hints or subclasses, the SDK JSON must supply matching type metadata or the test must assert the expected contract error.
 
-### 10.2. CouchbaseTemplate: kiểm tra đúng đường code sản phẩm
+### 10.2. CouchbaseTemplate: Test the Actual Production Code Path
 
-Khi production dùng `CouchbaseTemplate`, test bằng repository không thay được:
+When production uses `CouchbaseTemplate`, repository tests cannot substitute for it:
 
 ~~~java
 @Autowired
 CouchbaseTemplate template;
 
-// Trên entity và keyspace đã setup:
+// With entity and keyspace already configured:
 Inventory loaded = template.findById(Inventory.class).one(key);
 assertEquals(15, loaded.getAvailableUnits());
 ~~~
 
-Đây là minh họa phương thức fluent API của Spring Data Couchbase hiện đại; API cụ thể có thể phụ thuộc phiên bản. Nếu service production dùng template với scope/collection override, hãy kiểm tra chính thao tác override đó trên server thật.
+This illustrates the fluent API style of modern Spring Data Couchbase; exact methods depend on version. If production services override scopes/collections via the template, test that exact override path against a real server.
 
-## 11. TTL/expiry và đồng hồ của Couchbase Server
+## 11. TTL/Expiry and the Couchbase Server Clock
 
-Testcontainers không làm Couchbase TTL hoạt động như đồng hồ Java giả. Nếu ứng dụng dùng `@Document(expiry = ...)` hoặc SDK `InsertOptions.expiry(...)`, phải kiểm tra server thật.
+Testcontainers does not turn Couchbase TTL into a mock Java clock. If the app uses `@Document(expiry = ...)` or SDK `InsertOptions.expiry(...)`, test against the real server.
 
 ~~~java
 import java.time.Duration;
@@ -793,7 +793,7 @@ collection.insert(
 assertTrue(collection.exists(key).exists());
 ~~~
 
-Sau đó poll với timeout, ví dụ Awaitility:
+Then poll with a timeout, e.g., using Awaitility:
 
 ~~~java
 await()
@@ -802,21 +802,21 @@ await()
     .until(() -> !collection.exists(key).exists());
 ~~~
 
-Không khẳng định document biến mất đúng mili-giây thứ 4. Test nên kiểm tra:
+Never assert that the document disappears at the exact 4-second millisecond mark. Tests should verify:
 
-- Document tồn tại sau insert.
-- Hết hạn trong khoảng thời gian chấp nhận được.
-- `maxTTL` ở bucket/collection có ảnh hưởng không.
-- `touchOnRead` hoặc một mutation khác có làm mới/giữ expiry không.
-- Kịch bản update có `preserveExpiry` cần được xác minh riêng.
+- The document exists right after insert.
+- It expires within an acceptable window.
+- Whether bucket/collection `maxTTL` affects it.
+- Whether `touchOnRead` or another mutation refreshes/preserves expiry.
+- Update scenarios with `preserveExpiry` are verified separately.
 
-### 11.1. Không dùng một TTL dài của production cho test ngắn
+### 11.1. Do Not Use a Long Production TTL in Short Tests
 
-Giả sử Cart thật có TTL 1 giờ. Test đơn vị policy có thể xác nhận cấu hình/constructor mong muốn, còn test expiry server tạo **document hoặc entity kiểm thử** với thời hạn vài giây, không chờ nguyên 1 giờ. Đừng sửa cấu hình TTL production chỉ để test chạy nhanh nếu điều đó khiến suite không còn kiểm tra đúng policy hoặc gây tác dụng phụ ngoài môi trường test.
+Suppose a real Cart has a 1-hour TTL. Policy unit tests can verify the intended configuration/constructor, while server expiry tests create a **test document or entity** with a few seconds' TTL rather than waiting a full hour. Never alter production TTL config across all tests just to run faster if doing so weakens policy checks or risks side effects outside test environments.
 
-## 12. ReactiveCouchbaseRepository với cùng container
+## 12. ReactiveCouchbaseRepository with the Same Container
 
-Container vẫn là **Couchbase Server**; reactive chỉ thay cách Java client điều phối I/O.
+The container is still **Couchbase Server**; reactive only changes how the Java client schedules I/O.
 
 ~~~java
 import org.springframework.data.couchbase.repository.ReactiveCouchbaseRepository;
@@ -826,7 +826,7 @@ public interface ReactiveInventoryRepository
 }
 ~~~
 
-Test với Reactor:
+Test with Reactor:
 
 ~~~java
 import reactor.test.StepVerifier;
@@ -845,162 +845,162 @@ StepVerifier.create(reactiveRepository.deleteById(key))
     .verifyComplete();
 ~~~
 
-Các lưu ý:
+Key reminders:
 
-- `Mono` thường **chưa chạy I/O trước khi subscribe**. Chỉ tạo publisher rồi kết thúc test không xác minh gì.
-- Cleanup reactive cũng phải subscribe/verify.
-- `StepVerifier.withVirtualTime` không tua nhanh TTL Couchbase hoặc index build.
-- Cần dependency reactive starter/test và bean reactive repository/template phù hợp với version; không giả định mọi `@DataCouchbaseTest` đều tự có cả blocking và reactive.
+- A `Mono` typically **executes no I/O until subscribed**. Creating a publisher and ending the test verifies nothing.
+- Reactive cleanup must also be subscribed/verified.
+- `StepVerifier.withVirtualTime` does not fast-forward Couchbase TTL or index builds.
+- Reactive starter/test dependencies and reactive repository/template beans must match your version; never assume every `@DataCouchbaseTest` auto-configures both blocking and reactive APIs.
 
-Nếu test CAS reactive, dùng hai publisher/read độc lập và kiểm tra error signal đúng, không nuốt exception bằng `onErrorResume` tùy tiện.
+When testing reactive CAS, use two independent publishers/reads and verify the exact error signal rather than swallowing exceptions with `onErrorResume`.
 
-## 13. Container lifecycle trong Spring context: lỗi khó phát hiện
+## 13. Container Lifecycle in Spring Contexts: Subtle Failures
 
-Một lỗi điển hình là:
+A classic pitfall:
 
-1. Class A tạo static `CouchbaseContainer` và Spring context C.
-2. JUnit kết thúc class A, extension stop container.
-3. Spring cache giữ context C.
-4. Class B có cấu hình tương tự dùng lại C, nhưng connection details trỏ đến port đã ngừng.
+1. Class A creates static `CouchbaseContainer` and Spring context C.
+2. JUnit finishes Class A; the extension stops the container.
+3. Spring caches context C.
+4. Class B with a similar configuration reuses C, whose connection details still point to the stopped port.
 
-Giải pháp có thể là:
+Remedies include:
 
-- Giữ container thật sống trong toàn bộ vòng đời context chia sẻ.
-- Dùng mỗi test class một context/lifecycle nhất quán khi isolation quan trọng.
-- Không dùng Spring context caching mâu thuẫn với container lifecycle.
-- Chỉ dùng `@DirtiesContext` có chủ đích khi bắt buộc đóng context; không thêm đại trà làm mọi test chậm.
-- Nếu chia sẻ container toàn suite, setup và teardown phải do một fixture có owner rõ, không để từng class cùng gọi stop.
+- Keeping shared containers alive for the full lifetime of any shared context.
+- Using one consistent context/lifecycle per test class when isolation is paramount.
+- Avoiding Spring context caching configurations that conflict with container lifecycles.
+- Using `@DirtiesContext` deliberately only when context closure is truly required—never scatter it everywhere and slow down the entire suite.
+- If sharing a container across the whole suite, centralizing setup/teardown under a single fixture owner instead of letting individual classes stop it.
 
-**Không bật `withReuse(true)` chỉ để giảm startup trong CI**. Container tái sử dụng là tính năng có ràng buộc/mức hỗ trợ riêng và có thể giữ trạng thái cũ. Ưu tiên khả năng tái hiện và isolation trước.
+**Do not enable `withReuse(true)` just to trim CI startup time.** Reusable containers have specific constraints/support caveats and can retain stale state. Prioritize reproducibility and isolation first.
 
-### 13.1. Container start timeout và chẩn đoán
+### 13.1. Container Start Timeouts and Diagnostics
 
-Couchbase bootstrap tốn tài nguyên hơn các dịch vụ rất nhỏ; khi startup chậm, trước tiên kiểm tra:
+Couchbase bootstrap consumes more resources than tiny services; when startup is slow, check first:
 
-- Docker daemon có chạy và được quyền truy cập không.
-- Image đã được pull đúng kiến trúc CPU chưa.
-- RAM/CPU/disk của Docker VM đủ cho services/index không.
-- Bucket quota và service quota có hợp lệ không.
-- Log container có báo bootstrap failure hay resource limit không.
-- Port mapping/network và DNS có được hệ thống hỗ trợ không.
-- CI có đang chạy quá nhiều Couchbase containers song song không.
+- Whether the Docker daemon is running and accessible.
+- Whether the image matches the host CPU architecture.
+- Whether Docker VM RAM/CPU/disk suffices for the enabled services/indexes.
+- Whether bucket quotas and service quotas are valid.
+- Whether container logs show bootstrap failures or resource-limit kills.
+- Whether port mapping/networking and DNS work on the host.
+- Whether CI is launching too many Couchbase containers concurrently.
 
-Tăng timeout **chỉ sau khi** xác nhận nguyên nhân là bootstrap chậm hợp lý. Một lỗi credential, invalid bucket definition hoặc quota không đủ không nên bị “chữa” bằng cách chờ lâu hơn.
+Increase timeouts **only after** confirming legitimate slow bootstrap. Credential errors, invalid bucket definitions, or insufficient quotas should never be “fixed” by waiting longer.
 
-## 14. CI: cấu hình tài nguyên và fail-fast
+## 14. CI: Resource Configuration and Fail-Fast Guards
 
-Một bộ test Couchbase có nhiều tài nguyên hơn một unit test JUnit thông thường.
+A Couchbase test suite consumes more resources than plain JUnit unit tests.
 
-| Tài nguyên CI | Điều cần đảm bảo |
+| CI Resource | What to Ensure |
 | --- | --- |
-| Docker/container runtime | Có daemon hoặc Testcontainers-compatible runtime được chấp thuận |
-| CPU/RAM | Đủ cho Couchbase KV/Query/Index và JVM test |
-| Disk | Đủ image layers, data files và index build |
-| Network | Có thể pull image, kết nối host-mapped ports |
-| Image/version | Pin tag, dùng registry/mirror phù hợp chính sách công ty |
-| Test profile | Bucket chỉ dành cho test, không chứa credential production |
-| Timeout | Hữu hạn và phân biệt startup, index build, query |
-| Parallel jobs | Không dùng chung key/bucket khi không có isolation |
-| Logs | Giữ log lỗi setup nhưng không lộ secrets/JSON cá nhân |
-| Gate | Test tích hợp bị skip vì thiếu Docker **không được báo là đã PASS** |
+| Docker/container runtime | Daemon or approved Testcontainers-compatible runtime available |
+| CPU/RAM | Enough for Couchbase KV/Query/Index plus the test JVM |
+| Disk | Enough for image layers, data files, and index builds |
+| Network | Able to pull images and reach host-mapped ports |
+| Image/version | Pinned tag using company-approved registry/mirror |
+| Test profile | Dedicated test bucket, zero production credentials |
+| Timeouts | Finite and distinct for startup, index builds, and queries |
+| Parallel jobs | Never share keys/buckets without isolation |
+| Logs | Preserve setup error logs without leaking secrets/PII JSON |
+| Gates | Integration tests skipped due to missing Docker **must not report as PASSED** |
 
-Nếu developer laptop tạm thời không có Docker, có thể đánh dấu rõ suite integration bị skip trong profile local; **merge gate** hoặc release gate vẫn phải chạy thật những test được yêu cầu.
+If a developer laptop temporarily lacks Docker, you can clearly mark integration suites skipped in a local profile; **merge gates** or release gates must still execute all required tests for real.
 
-### 14.1. Gradle test separation
+### 14.1. Gradle Test Separation
 
-Có thể dùng quy ước tên class:
+Use naming conventions such as:
 
 ~~~text
-*Test.java       -> domain/service unit test
-*IT.java         -> integration test cần Couchbase
-*PerformanceIT  -> test tải/độ trễ ở môi trường riêng
+*Test.java       -> domain/service unit tests
+*IT.java         -> integration tests requiring Couchbase
+*PerformanceIT  -> load/latency tests in dedicated environments
 ~~~
 
-Sau đó cấu hình Gradle test tasks/suites để chạy mỗi nhóm theo cadence phù hợp. Không dùng filter tên class để **vô tình loại toàn bộ `*IT` khỏi CI**, rồi khẳng định persistence đã được kiểm chứng.
+Configure Gradle test tasks/suites to run each tier at the appropriate cadence. Never use class-name filters to **accidentally exclude all `*IT` tests from CI** and then claim persistence was verified.
 
-### 14.2. Không kết nối production
+### 14.2. Never Connect to Production
 
-Một container test không cần secret production. Nếu dùng `@DynamicPropertySource`, lấy endpoint từ container chứ không fallback sang `couchbases://production...` trong `application-test.yml`.
+A container test needs no production secrets. When using `@DynamicPropertySource`, pull endpoints from the container rather than falling back to `couchbases://production...` in `application-test.yml`.
 
-Tốt nhất test có guard/fail-fast với bucket prefix `_it` hoặc tên xác nhận, và CI network policy ngăn truy cập production. Một test có thao tác `deleteById`/`deleteAll` càng phải chắc chắn đang ở cluster riêng.
+Prefer adding a fail-fast guard checking bucket prefixes like `_it` or an explicit confirmation name, backed by CI network policies blocking production access. Tests running `deleteById`/`deleteAll` must be doubly certain they target an isolated cluster.
 
-## 15. Những lỗi thường gặp khi khởi tạo CouchbaseContainer
+## 15. Common Errors When Initializing CouchbaseContainer
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
-| `ClassNotFound: CouchbaseContainer` | Sai module Testcontainers 1.x/2.x hoặc dependency thiếu | Dùng đúng artifact và import theo BOM |
-| `ClassNotFound: DataCouchbaseTest` | Import Boot 3.x dùng trên Boot 4.x (hoặc ngược lại) | Đổi package/starter test phù hợp |
-| `Could not find a valid Docker environment` | Container runtime chưa có/không được quyền | Cấp runtime cho laptop/CI, không coi test PASS |
-| Container chạy nhưng SDK không kết nối | Dùng sai host/port hoặc thiếu credential | Dùng `getConnectionString/getUsername/getPassword` |
-| Spring kết nối cluster ngoài ý muốn | Nhiều nguồn properties, không dùng container details | Chọn một nguồn, kiểm tra bucket/endpoint thực |
-| Bucket not found | Quên `withBucket` hoặc property bucket khác | Đồng nhất bucket ở container và Spring config |
-| Scope/collection not found | Chỉ tạo bucket | Provision named resources và chờ manifest |
-| Query service unavailable | Chỉ bật KV | Bật QUERY/INDEX theo workload |
-| `No index available` | Chưa tạo index hoặc index không phù hợp | Provision index, `EXPLAIN` và readiness |
-| Index mới tạo nhưng query lỗi lúc được lúc không | Index chưa ONLINE | Dùng `watchIndexes`/poll với timeout |
-| Sau save KV thấy, SQL++ không thấy | Index consistency | Dùng `REQUEST_PLUS` nếu test cần read-after-write |
-| `@Service` không được inject ở slice | `@DataCouchbaseTest` giới hạn bean scan | `@Import` bean cần thiết hoặc `@SpringBootTest` |
-| JSON field sai dù round-trip PASS | Writer/reader cùng ánh xạ sai | SDK đọc raw JSON independent |
-| CAS test không ném lỗi | Không dùng hai snapshots hoặc thiếu `@Version` | Kiểm tra metadata và đường ghi thực |
-| TTL test flaky | Dùng sleep cứng/không xét server clock và maxTTL | Poll có timeout và expiry policy |
-| Test class thứ hai lỗi sau class đầu | Spring context cached nhưng container đã stop | Đồng bộ lifecycle và cache |
-| Integration CI xanh dù container chưa chạy | Skip im lặng | Gate phải đánh dấu thiếu bằng chứng |
-| Test chạy song song xóa dữ liệu nhau | Key trùng hoặc `deleteAll` | Dùng UUID, cleanup theo key, tách keyspace |
+| `ClassNotFound: CouchbaseContainer` | Wrong Testcontainers 1.x/2.x module or missing dependency | Use matching artifacts and imports per BOM |
+| `ClassNotFound: DataCouchbaseTest` | Boot 3.x import used on Boot 4.x (or vice versa) | Switch to matching test starter/package |
+| `Could not find a valid Docker environment` | Container runtime missing or unauthorized | Provision runtime on laptop/CI; do not mark PASS |
+| Container runs, SDK fails to connect | Wrong host/port or missing credentials | Use `getConnectionString/getUsername/getPassword` |
+| Spring connects to unintended cluster | Multiple property sources overriding container details | Keep one source; verify active bucket/endpoint |
+| Bucket not found | Forgot `withBucket` or mismatched bucket property | Align bucket name across container and Spring config |
+| Scope/collection not found | Only bucket was created | Provision named resources and wait for manifest |
+| Query service unavailable | Only KV enabled | Enable `QUERY`/`INDEX` per workload |
+| `No index available` | Index missing or unsuitable | Provision index, check `EXPLAIN` and readiness |
+| New index exists, query intermittently fails | Index not ONLINE yet | Use `watchIndexes`/bounded poll |
+| KV sees document after save, SQL++ misses it | Index consistency lag | Use `REQUEST_PLUS` when test needs read-after-write |
+| `@Service` not injected in slice | `@DataCouchbaseTest` narrows bean scanning | `@Import` required beans or use `@SpringBootTest` |
+| Wrong JSON field despite PASS round-trip | Writer and reader share the same wrong mapping | Inspect raw JSON independently via SDK |
+| CAS test throws no error | Not using two snapshots or missing `@Version` | Inspect metadata and actual write path |
+| TTL test flaky | Fixed sleeps or ignoring server clock and `maxTTL` | Bounded polling and check expiry policy |
+| Second test class fails after first class | Cached Spring context points to stopped container | Align lifecycle and context caching |
+| Integration CI green despite container not running | Silent skip | Gate must flag missing execution evidence |
+| Parallel tests delete each other's data | Key collisions or `deleteAll` | Use UUIDs, key-scoped cleanup, separate keyspaces |
 
-## 16. Bài thực hành: tạo ProductRepositoryIT đúng tài nguyên
+## 16. Practice Exercise: Build ProductRepositoryIT with Proper Resources
 
-**Bối cảnh:** dự án Spring Data Couchbase có:
+**Context:** a Spring Data Couchbase project has:
 
 ~~~text
 Bucket:      shop_it
 Scope:       catalog
 Collection:  products
-Index:       ix_products_category trên category
+Index:       ix_products_category on category
 Document key: it::product::<UUID>
 ~~~
 
-Entity `Product` có:
+The `Product` entity has:
 
 - `@Document`, `@Scope("catalog")`, `@Collection("products")`.
 - `@Id String id`, `@Version Long cas`.
 - `@Field("display_name") String displayName`.
-- `@Field String category` và `@Field("price_vnd") long priceVnd`.
+- `@Field String category` and `@Field("price_vnd") long priceVnd`.
 
-Repository có `findById` và `findByCategory`.
+The repository exposes `findById` and `findByCategory`.
 
-### 16.1. Yêu cầu
+### 16.1. Requirements
 
-1. Chọn đúng Gradle dependencies/imports cho Boot 4 + Testcontainers 2.
-2. Tạo container có bucket `shop_it` và KV/QUERY/INDEX.
-3. Dùng `@ServiceConnection` cùng `@DataCouchbaseTest`.
-4. Provision `catalog.products` và secondary index `ix_products_category`.
-5. Đợi index ONLINE trước khi chạy derived query.
-6. Test `save`/`findById` và đối chiếu `display_name` bằng SDK raw JSON.
-7. Test query theo category với mức consistency phù hợp.
-8. Test hai writer dùng CAS cũ và cleanup theo key.
-9. Cho biết vì sao một container đơn node chưa đủ để kiểm tra failover.
+1. Select the exact Gradle dependencies/imports for Boot 4 + Testcontainers 2.
+2. Start a container with bucket `shop_it` and KV/QUERY/INDEX.
+3. Combine `@ServiceConnection` with `@DataCouchbaseTest`.
+4. Provision `catalog.products` and secondary index `ix_products_category`.
+5. Wait until the index is ONLINE before running derived queries.
+6. Test `save`/`findById` and verify `display_name` via SDK raw JSON.
+7. Test querying by category with an appropriate consistency level.
+8. Test two writers using stale CAS and clean up by key.
+9. Explain why a single-node container is insufficient for testing failover.
 
-### 16.2. Lời giải gợi ý: thứ tự khởi tạo
+### 16.2. Reference Solution: Initialization Sequence
 
 ~~~mermaid
 flowchart TB
     A["JUnit @Testcontainers"] --> B["CouchbaseContainer(image)"]
     B --> C["withEnabledServices KV/QUERY/INDEX"]
     C --> D["withBucket shop_it"]
-    D --> E["@ServiceConnection tới Spring Boot"]
+    D --> E["@ServiceConnection to Spring Boot"]
     E --> F["createScope catalog"]
     F --> G["createCollection products"]
     G --> H["CREATE INDEX ix_products_category"]
     H --> I["watchIndexes ONLINE"]
-    I --> J["Seed Product với key UUID"]
+    I --> J["Seed Product with UUID key"]
     J --> K["KV / JSON / SQL++ / CAS assertions"]
-    K --> L["Cleanup đúng key"]
+    K --> L["Clean up exact key"]
 ~~~
 
-### 16.3. Skeleton test class
+### 16.3. Test Class Skeleton
 
 ~~~java
-// Import từ những ví dụ phía trên, dùng Boot 4 + Testcontainers 2.
+// Imports from the earlier examples targeting Boot 4 + Testcontainers 2.
 
 @DataCouchbaseTest(properties =
     "spring.data.couchbase.bucket-name=shop_it")
@@ -1023,76 +1023,76 @@ class ProductRepositoryIT {
 
     @Test
     void persistsMappingInNamedCollection() {
-        // 1. @BeforeAll hoặc fixture đã tạo catalog.products.
-        // 2. Lưu Product bằng key riêng.
-        // 3. SDK đọc shop_it.catalog.products raw body.
-        // 4. Kiểm tra display_name, price_vnd, document key và CAS.
-        // 5. Cleanup key trong finally.
+        // 1. @BeforeAll or fixture created catalog.products.
+        // 2. Save Product using a unique key.
+        // 3. SDK reads shop_it.catalog.products raw body.
+        // 4. Verify display_name, price_vnd, document key, and CAS.
+        // 5. Clean up key in finally.
     }
 
     @Test
     void findsProductByCategoryWithReadyIndex() {
-        // 1. Index ix_products_category ONLINE.
-        // 2. Chèn các Product có category khác nhau.
-        // 3. Query/repository thật, consistency được chọn rõ ràng.
-        // 4. Đối chiếu kết quả đúng và cleanup.
+        // 1. Ensure ix_products_category is ONLINE.
+        // 2. Insert Products across different categories.
+        // 3. Run real query/repository with explicit consistency.
+        // 4. Assert expected results and clean up.
     }
 }
 ~~~
 
-Đây là **skeleton có các bước cần hoàn thiện**, không phải integration test hoàn chỉnh. Trong dự án, hãy triển khai fixture provisioning theo `@BeforeAll`/test configuration có trách nhiệm rõ và dùng version API SDK được kiểm chứng.
+This is a **skeleton outlining the required steps**, not a complete runnable integration test. In a real project, implement fixture provisioning in `@BeforeAll`/dedicated test configuration with clear ownership and verified SDK API versions.
 
-### 16.4. Câu hỏi tự kiểm tra
+### 16.4. Self-Check Questions
 
-1. **`CouchbaseContainer` có phải một mock server không?** Không; nó chạy Couchbase Server thật trong container.
-2. **`withBucket` có tạo luôn `catalog.products` không?** Không; chỉ chuẩn bị bucket.
-3. **`findById` có cần secondary index không?** Không; thường dùng KV theo key.
-4. **`findByCategory` thường cần thêm service nào?** Query/Index Services và index phù hợp.
-5. **`@ServiceConnection` có tự chọn `shop_it` làm bucket không?** Không; vẫn phải cấu hình bucket name cho Spring Data.
-6. **Tại sao cần `getConnectionString()`?** Để SDK dùng endpoint/port mapping do container cấp.
-7. **`@Container` static được start/stop khi nào?** Thường một lần cho test class qua JUnit extension.
-8. **`@DataCouchbaseTest` có cần một Couchbase Server kết nối được không?** Có, nếu test thực hiện I/O thật.
-9. **Có nên dùng `Thread.sleep` thay `watchIndexes` không?** Không; cần readiness thực và timeout rõ.
-10. **Tại sao hai document có cùng key nhưng khác collection không xung đột?** Key được định danh trong từng keyspace.
-11. **Vì sao không chỉ dùng round-trip Spring Data?** Writer và reader có thể cùng dùng sai JSON field.
-12. **Kiểm thử CAS cần gì?** Hai snapshot độc lập, version metadata và assertion trạng thái cuối.
-13. **Reactive cleanup có chạy nếu bỏ publisher không subscribe không?** Không nên giả định; phải subscribe/verify.
-14. **Có thể mô phỏng failover production bằng một container đơn node không?** Không.
-15. **Tại sao test cần UUID/namespace?** Tránh xung đột dữ liệu khi chạy song song hoặc retry.
+1. **Is `CouchbaseContainer` a mock server?** No; it runs a real Couchbase Server inside a container.
+2. **Does `withBucket` also create `catalog.products`?** No; it only provisions the bucket.
+3. **Does `findById` require a secondary index?** No; it normally uses KV by key.
+4. **Which additional services does `findByCategory` typically need?** Query/Index Services and a matching index.
+5. **Does `@ServiceConnection` automatically pick `shop_it` as the bucket?** No; the bucket name must still be configured for Spring Data.
+6. **Why is `getConnectionString()` required?** So the SDK uses the container's mapped endpoints/ports.
+7. **When is a static `@Container` started/stopped?** Typically once per test class via the JUnit extension.
+8. **Does `@DataCouchbaseTest` require a reachable Couchbase Server?** Yes, if tests execute real I/O.
+9. **Should `Thread.sleep` replace `watchIndexes`?** No; real readiness checks with bounded timeouts are required.
+10. **Why do two documents with the same key in different collections not collide?** Keys are scoped within each keyspace.
+11. **Why is a Spring Data round-trip alone insufficient?** Both writer and reader could share the same wrong JSON field name.
+12. **What does a CAS test require?** Two independent snapshots, version metadata, and final-state assertions.
+13. **Does reactive cleanup execute if you discard an unsubscribed publisher?** Do not assume so; subscribe/verify it.
+14. **Can a single-node container simulate production failover?** No.
+15. **Why do tests need UUIDs/namespaces?** To prevent data collisions during parallel runs or retries.
 
-## 17. Checklist trước khi đưa CouchbaseContainer vào CI
+## 17. Checklist Before Adding CouchbaseContainer to CI
 
-- [ ] Chọn phiên bản Boot/Data Couchbase/SDK/Testcontainers/Server theo compatibility matrix.
-- [ ] Dùng đúng artifact/import Testcontainers 1.x hoặc 2.x.
-- [ ] Pin image tag Server thay vì `latest`.
-- [ ] Đảm bảo Docker runtime và quyền pull image trong CI.
-- [ ] Khởi tạo `CouchbaseContainer` bằng image, services và `BucketDefinition` rõ ràng.
-- [ ] Không dựa vào cổng 8091 để kết nối SDK, sử dụng connection details của container.
-- [ ] Chọn `@ServiceConnection` hoặc `@DynamicPropertySource`; tránh cấu hình xung đột.
-- [ ] Cấu hình `spring.data.couchbase.bucket-name` trùng bucket test.
-- [ ] Provision named scopes/collections/index ngoài `withBucket`.
-- [ ] Chờ cluster/bucket, collection manifest và index readiness với timeout.
-- [ ] Test raw JSON, document key và CAS qua SDK để kiểm tra mapping Spring Data.
-- [ ] Test KV và SQL++ riêng, xác định query scan consistency.
-- [ ] Dùng hai snapshots thật để kiểm tra optimistic locking.
-- [ ] Với TTL, dùng expiry ngắn và polling đồng hồ server.
-- [ ] Kiểm thử reactive phải subscribe I/O và cleanup.
-- [ ] Dùng key UUID, cleanup theo key thay vì `deleteAll()` trên tài nguyên dùng chung.
-- [ ] Quản lý container lifecycle nhất quán với Spring context cache và test parallel.
-- [ ] Không dùng một container đơn node để kết luận về multi-node failover/durability.
-- [ ] CI phải báo FAIL hoặc SKIPPED rõ khi container không khởi động; không gọi đó là test PASS.
+- [ ] Align Boot/Data Couchbase/SDK/Testcontainers/Server versions via a compatibility matrix.
+- [ ] Use the exact Testcontainers 1.x or 2.x artifacts and imports.
+- [ ] Pin a Server image tag instead of `latest`.
+- [ ] Ensure Docker runtime and image-pull permissions work in CI.
+- [ ] Initialize `CouchbaseContainer` with explicit image, services, and `BucketDefinition`.
+- [ ] Never rely on port 8091 for SDK connections; use container connection details.
+- [ ] Pick either `@ServiceConnection` or `@DynamicPropertySource`; avoid conflicting settings.
+- [ ] Set `spring.data.couchbase.bucket-name` to match the test bucket.
+- [ ] Provision named scopes/collections/indexes beyond `withBucket`.
+- [ ] Wait for cluster/bucket, collection manifest, and index readiness with timeouts.
+- [ ] Inspect raw JSON, document keys, and CAS via the SDK to verify Spring Data mapping.
+- [ ] Test KV and SQL++ separately, specifying query scan consistency.
+- [ ] Use two real snapshots to verify optimistic locking.
+- [ ] For TTL, use short expirations and server-clock polling.
+- [ ] Ensure reactive tests subscribe to both I/O and cleanup.
+- [ ] Use UUID keys and key-scoped cleanup instead of `deleteAll()` on shared resources.
+- [ ] Keep container lifecycles consistent with Spring context caching and parallel execution.
+- [ ] Never treat a single-node container as proof of multi-node failover/durability.
+- [ ] Have CI explicitly report FAIL or SKIPPED when containers fail to start—never mark it PASS.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Testcontainers for Java — Couchbase Module](https://java.testcontainers.org/modules/databases/couchbase/): `CouchbaseContainer`, `BucketDefinition`, kết nối SDK và tọa độ artifact.
+- [Testcontainers for Java — Couchbase Module](https://java.testcontainers.org/modules/databases/couchbase/): `CouchbaseContainer`, `BucketDefinition`, SDK connections, and artifact coordinates.
 - [Testcontainers 2.0.5 — CouchbaseContainer API](https://javadoc.io/static/org.testcontainers/testcontainers-couchbase/2.0.5/org/testcontainers/couchbase/CouchbaseContainer.html): `withEnabledServices`, `withServiceQuota`, `withBucket`, credentials.
-- [Testcontainers — JUnit 5 Extension](https://java.testcontainers.org/test_framework_integration/junit_5/): lifecycle `@Testcontainers` và `@Container`.
-- [Spring Boot 4 — Data Couchbase Test Slice](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): `@DataCouchbaseTest` và các bean data layer.
-- [Spring Boot 3.5 — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html): test slice và package Boot 3.x.
-- [Spring Boot — Testcontainers Support](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `@ServiceConnection` và `CouchbaseConnectionDetails`.
-- [Couchbase Java SDK — Provisioning Cluster Resources](https://docs.couchbase.com/java-sdk/current/howtos/provisioning-cluster-resources.html): bucket/scope/collection/index và quản lý tài nguyên.
-- [Couchbase Java SDK — Managing Connections](https://docs.couchbase.com/java-sdk/current/howtos/managing-connections.html): connection, cluster/bucket readiness.
-- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): `QueryOptions` và scan consistency.
-- [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document`, `@Id`, `@Field`, `@Version` và converter.
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): truy cập KV và query theo thuộc tính.
-- [Project Reactor — StepVerifier](https://projectreactor.io/docs/test/release/reference/): kiểm thử publisher reactive.
+- [Testcontainers — JUnit 5 Extension](https://java.testcontainers.org/test_framework_integration/junit_5/): `@Testcontainers` and `@Container` lifecycle.
+- [Spring Boot 4 — Data Couchbase Test Slice](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): `@DataCouchbaseTest` and data-layer beans.
+- [Spring Boot 3.5 — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html): test slices and Boot 3.x packages.
+- [Spring Boot — Testcontainers Support](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `@ServiceConnection` and `CouchbaseConnectionDetails`.
+- [Couchbase Java SDK — Provisioning Cluster Resources](https://docs.couchbase.com/java-sdk/current/howtos/provisioning-cluster-resources.html): buckets/scopes/collections/indexes and resource management.
+- [Couchbase Java SDK — Managing Connections](https://docs.couchbase.com/java-sdk/current/howtos/managing-connections.html): connections and cluster/bucket readiness.
+- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): `QueryOptions` and scan consistency.
+- [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document`, `@Id`, `@Field`, `@Version`, and converters.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): KV access and attribute queries.
+- [Project Reactor — StepVerifier](https://projectreactor.io/docs/test/release/reference/): testing reactive publishers.

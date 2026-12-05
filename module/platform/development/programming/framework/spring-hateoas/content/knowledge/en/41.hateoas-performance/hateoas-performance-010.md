@@ -1,21 +1,21 @@
-# Profiling API response
+# Profiling API Responses
 
-Một endpoint Spring HATEOAS có thể trả cùng dữ liệu đơn hàng nhưng thời gian phản hồi khác nhau đáng kể khi collection lớn hơn, có nhiều link hơn hoặc representation được nhúng sâu hơn. Nếu chỉ nhìn tổng thời gian HTTP, khó biết chi phí nằm ở truy vấn dữ liệu, mapping DTO, tạo link, kiểm tra quyền, serialize HAL hay truyền payload qua mạng.
+A Spring HATEOAS endpoint may return the exact same order data yet exhibit vastly different response times when the collection grows, more links are added, or representations are embedded more deeply. Looking only at total HTTP duration makes it hard to tell whether cost lies in data queries, DTO mapping, link generation, permission checks, HAL serialization, or network payload transfer.
 
-Profiling API response là quá trình đo và phân tích một request thực tế để tìm đoạn đang tiêu tốn thời gian, CPU, bộ nhớ hoặc băng thông. Với Spring HATEOAS, cần đo toàn bộ vòng đời response và tách riêng các giai đoạn quan trọng như assembler, hypermedia enrichment và serialization. Mục tiêu là xác định bottleneck bằng dữ liệu có thể lặp lại, sau đó thay đổi một yếu tố và đo lại.
+Profiling API responses is the process of measuring and analyzing a real request to locate where time, CPU, memory, or bandwidth is being spent. With Spring HATEOAS, you need to measure the entire response lifecycle and isolate key stages such as the assembler, hypermedia enrichment, and serialization. The goal is to pinpoint bottlenecks using repeatable data, then change one factor at a time and re-measure.
 
-## Profiling cần trả lời câu hỏi nào?
+## Which Questions Should Profiling Answer?
 
-Trước khi mở profiler, hãy mô tả triệu chứng và câu hỏi cần xác minh. Ví dụ:
+Before opening a profiler, describe the symptoms and questions to verify. For example:
 
-- `GET /api/orders` có p95 cao khi trả 100 item hay không?
-- Việc thêm self link và action link làm response tăng bao nhiêu byte?
-- CPU có tập trung trong assembler, Jackson/HAL serializer hay business service?
-- Thời gian chờ database/remote service chiếm bao nhiêu phần của request?
-- Một request tạo ra bao nhiêu object và allocation rate có làm GC tăng không?
-- Payload lớn làm tăng thời gian serialize, nén hoặc truyền qua mạng đến mức nào?
+- Does `GET /api/orders` have a high p95 when returning 100 items?
+- How many bytes do adding self links and action links add to the response?
+- Is CPU concentrated in the assembler, the Jackson/HAL serializer, or business services?
+- What share of the request is spent waiting on the database or remote services?
+- How many objects does one request allocate, and does the allocation rate increase GC activity?
+- To what extent does a large payload increase serialization, compression, or network transfer time?
 
-Một request HATEOAS thường đi qua nhiều lớp:
+A HATEOAS request typically traverses several layers:
 
 ```text
 HTTP request
@@ -45,74 +45,74 @@ Compression / servlet container / network
 HTTP response
 ```
 
-Tổng thời gian response là kết quả của các giai đoạn này cùng với scheduling, contention và I/O. Không mặc định `WebMvcLinkBuilder`, `methodOn()` hoặc việc tạo đối tượng `Link` là nguyên nhân gây chậm. Cần quan sát stack trace và thời gian thực tế trước khi kết luận.
+Total response time is the sum of these stages plus scheduling, contention, and I/O. Never assume `WebMvcLinkBuilder`, `methodOn()`, or `Link` instantiation is the cause of slowness. Inspect actual stack traces and timings before drawing conclusions.
 
-## Phân biệt các loại thời gian
+## Distinguishing Different Kinds of Time
 
-Các công cụ có thể đo những khoảng thời gian khác nhau. Không so sánh các con số nếu chưa hiểu phạm vi đo.
+Different tools measure different time scopes. Do not compare numbers without understanding each measurement's boundary.
 
-| Chỉ số | Đo phần nào? | Công cụ thường dùng |
+| Metric | What Does It Measure? | Common Tools |
 | --- | --- | --- |
-| Client end-to-end latency | Từ lúc client gửi request đến khi nhận đủ response. Có thể gồm DNS, TCP/TLS, proxy và mạng. | k6, Gatling, JMeter, browser/RUM hoặc HTTP client. |
-| Server request duration | Thời gian xử lý request trong Spring MVC/server instrumentation. | Spring Boot Actuator, Micrometer. |
-| Span duration | Thời gian một đoạn cụ thể như controller, service hoặc DB call. | Distributed tracing, Micrometer Observation, OpenTelemetry. |
-| CPU time / execution samples | Method và thread tiêu tốn CPU. | Java Flight Recorder, JDK Mission Control, async-profiler. |
-| Allocation / GC | Object được tạo, heap pressure và thời gian garbage collection. | JFR, JMC, JVM metrics. |
-| Response size | Số byte body hoặc số byte thực truyền trên mạng. | HTTP client, gateway/proxy metrics, benchmark harness. |
+| Client end-to-end latency | From when the client sends the request until the full response arrives. May include DNS, TCP/TLS, proxies, and network. | k6, Gatling, JMeter, browser/RUM, or HTTP clients. |
+| Server request duration | Request processing time inside Spring MVC/server instrumentation. | Spring Boot Actuator, Micrometer. |
+| Span duration | Duration of a specific stage such as controller, service, or DB call. | Distributed tracing, Micrometer Observation, OpenTelemetry. |
+| CPU time / execution samples | Methods and threads consuming CPU. | Java Flight Recorder, JDK Mission Control, async-profiler. |
+| Allocation / GC | Objects allocated, heap pressure, and garbage collection time. | JFR, JMC, JVM metrics. |
+| Response size | Body bytes or actual bytes transmitted over the network. | HTTP clients, gateway/proxy metrics, benchmark harnesses. |
 
-Ví dụ, server duration thấp nhưng client latency cao có thể chỉ ra network, TLS, gateway hoặc client-side delay. Ngược lại, server duration cao nhưng CPU thấp có thể do database, socket hoặc lock wait.
+For instance, low server duration paired with high client latency can point to network, TLS, gateway, or client-side delays. Conversely, high server duration with low CPU can point to database, socket, or lock waits.
 
-## Bắt đầu bằng baseline có thể tái lập
+## Start with a Reproducible Baseline
 
-Profiling chỉ có ý nghĩa khi có baseline. Ghi lại cấu hình và workload trước khi thay đổi code.
+Profiling is meaningful only with a baseline. Record configuration and workload details before changing code.
 
-Một baseline tốt cần cố định:
+A solid baseline fixes:
 
-1. Phiên bản JDK, Spring Boot, Spring Framework và Spring HATEOAS.
-2. CPU, RAM, container limit, heap size và cấu hình GC.
-3. Database, dataset, index, network và cache state.
-4. Endpoint, media type, page size, sort/filter và loại người dùng.
-5. Số client đồng thời, thời gian warm-up, thời lượng đo và số lần lặp.
-6. Các feature đang bật như security, compression, tracing và caching.
+1. JDK, Spring Boot, Spring Framework, and Spring HATEOAS versions.
+2. CPU, RAM, container limits, heap size, and GC configuration.
+3. Database, dataset, indexes, network, and cache state.
+4. Endpoint, media type, page size, sort/filters, and user role.
+5. Concurrent client count, warm-up duration, measurement duration, and iterations.
+6. Enabled features such as security, compression, tracing, and caching.
 
-Không đo ngay sau khi JVM vừa khởi động rồi dùng kết quả đó làm đại diện cho steady state. Hãy warm up ứng dụng và workload để JIT compiler, connection pool và cache đạt trạng thái ổn định. Nếu vấn đề chỉ xuất hiện ở cold start, hãy tạo một bài đo riêng cho cold start.
+Do not measure immediately after JVM startup and treat those numbers as steady state. Warm up the application and workload so the JIT compiler, connection pools, and caches stabilize. If an issue appears only on cold starts, create a dedicated cold-start measurement.
 
-### Chọn kịch bản đại diện
+### Choose Representative Scenarios
 
-Với API quản lý đơn hàng, có thể lập ma trận:
+For an order management API, you can define a matrix:
 
-| Kịch bản | Kích thước | Nội dung cần quan sát |
+| Scenario | Size | What to Observe |
 | --- | --- | --- |
-| Đọc một item | 1 item | Chi phí nền của DTO, self link và serializer. |
-| Collection nhỏ | 10 item | Chi phí assembler và số link trên mỗi item. |
-| Collection vừa | 50–100 item | Tăng trưởng CPU, allocation và payload. |
-| Collection lớn | Page size tối đa được hỗ trợ | Chi phí giới hạn trên và hành vi pagination. |
-| Representation nhúng | Có customer/line items | Chi phí embedded mapping và serialization. |
-| Nhiều affordance | Có các action links theo quyền/trạng thái | Chi phí policy check và link enrichment. |
-| Nhiều media type | HAL và media type khác được hỗ trợ | Chi phí serializer và kích thước từng format. |
+| Single item read | 1 item | Baseline cost of DTO, self link, and serializer. |
+| Small collection | 10 items | Assembler cost and links per item. |
+| Medium collection | 50–100 items | Growth in CPU, allocations, and payload. |
+| Large collection | Maximum supported page size | Upper-bound cost and pagination behavior. |
+| Embedded representation | With customer/line items | Cost of embedded mapping and serialization. |
+| Rich affordances | Permission/state-based action links | Cost of policy checks and link enrichment. |
+| Multiple media types | HAL and other supported media types | Serializer cost and size per format. |
 
-Chỉ tăng một biến tại một thời điểm khi muốn xác định nguyên nhân. Ví dụ, giữ dataset và quyền cố định, thay page size từ 10 lên 50 rồi đo lại.
+Vary only one variable at a time when isolating causes. For example, keep the dataset and permissions constant, increase page size from 10 to 50, and re-measure.
 
-## Đọc latency đúng cách
+## Reading Latency Correctly
 
-Đừng chỉ nhìn average. Trung bình có thể che giấu một nhóm request rất chậm.
+Never look solely at averages. Averages can hide a group of very slow requests.
 
-| Thống kê | Cách đọc |
+| Statistic | How to Read It |
 | --- | --- |
-| p50 | Một request điển hình ở giữa phân phối. |
-| p90 | 90% request hoàn thành không chậm hơn giá trị này. |
-| p95 | Hữu ích để đánh giá phần đuôi latency thường gặp. |
-| p99 | Cho thấy nhóm request chậm nhất và vấn đề tail latency. |
-| Throughput | Số request xử lý mỗi giây ở mức tải đã chọn. |
-| Error rate | Tỷ lệ request lỗi hoặc timeout trong workload. |
+| p50 | A typical request at the middle of the distribution. |
+| p90 | 90% of requests complete no slower than this value. |
+| p95 | Useful for evaluating common tail latency. |
+| p99 | Reveals the slowest requests and tail latency issues. |
+| Throughput | Requests processed per second at the chosen load level. |
+| Error rate | Percentage of failed or timed-out requests in the workload. |
 
-Ghi nhận p50/p95/p99 cùng throughput và error rate. Một thay đổi có thể giảm p95 nhưng làm throughput giảm hoặc error rate tăng; khi đó chưa thể xem là tối ưu.
+Record p50/p95/p99 alongside throughput and error rate. A change that lowers p95 while dropping throughput or raising error rate cannot yet be considered an optimization.
 
-## Dùng Spring Boot Actuator và Micrometer
+## Using Spring Boot Actuator and Micrometer
 
-Spring Boot tự động instrument request Spring MVC khi Actuator/Micrometer được cấu hình phù hợp. Metric mặc định có tên `http.server.requests`; các tag thường gồm method, status, outcome và URI template. URI template như `/api/orders/{id}` có cardinality thấp hơn URI chứa ID thật.
+Spring Boot automatically instruments Spring MVC requests when Actuator/Micrometer are configured properly. The default metric is `http.server.requests`; standard tags typically include method, status, outcome, and URI template. A URI template such as `/api/orders/{id}` has much lower cardinality than URIs containing real IDs.
 
-Thêm Actuator và một registry phù hợp với backend metrics của hệ thống. Có thể bật endpoint chẩn đoán trong môi trường nội bộ:
+Add Actuator and a registry matching your metrics backend. Diagnostic endpoints can be exposed in internal environments:
 
 ```yaml
 management:
@@ -122,9 +122,9 @@ management:
         include: health,metrics,prometheus
 ```
 
-Không công khai actuator endpoints ra Internet nếu chưa có authentication, authorization và network policy phù hợp. Endpoint `metrics` có thể tiết lộ cấu trúc ứng dụng và hoạt động nội bộ.
+Do not expose actuator endpoints to the public Internet without appropriate authentication, authorization, and network policies. The `metrics` endpoint can reveal application structure and internal activity.
 
-Nếu backend hỗ trợ histogram, cấu hình bucket/SLO cho request duration để theo dõi phân vị ở hệ thống monitoring:
+If the backend supports histograms, configure buckets/SLOs for request duration to track percentiles in your monitoring system:
 
 ```yaml
 management:
@@ -136,31 +136,31 @@ management:
         http.server.requests: 100ms,250ms,500ms,1s
 ```
 
-Các bucket phải phù hợp với SLO thực tế. Histogram làm tăng số time series và chi phí lưu trữ, vì vậy chỉ bật cho những metric cần thiết. Percentile được tính từ histogram có thể là xấp xỉ tùy backend và cấu hình.
+Buckets should match realistic SLOs. Histograms increase time-series counts and storage costs, so enable them only for metrics that need them. Percentiles computed from histograms can be approximations depending on backend and configuration.
 
-Có thể xem metric qua endpoint nội bộ:
+You can inspect metrics via the internal endpoint:
 
 ```http
 GET /actuator/metrics/http.server.requests?tag=method:GET&tag=status:200
 ```
 
-Thêm tag `uri` theo URI template nếu cần phân tích một endpoint cụ thể. Tên metric dùng trong `/actuator/metrics` là tên gốc Micrometer, không nhất thiết giống tên đã chuẩn hóa khi gửi sang Prometheus hoặc backend khác.
+Add the `uri` tag using the URI template when analyzing a specific endpoint. The metric name used in `/actuator/metrics` is the raw Micrometer name, not necessarily identical to the normalized name exported to Prometheus or other backends.
 
-### Chọn tag có cardinality thấp
+### Choose Low-Cardinality Tags
 
-Metric tag phải có số lượng giá trị hữu hạn và kiểm soát được. Các giá trị như HTTP method, status, outcome, URI template và loại representation thường phù hợp. Tránh dùng các giá trị thay đổi theo từng request:
+Metric tags must have a bounded, controllable set of values. Values such as HTTP method, status, outcome, URI template, and representation kind are usually appropriate. Avoid values that vary per request:
 
-- Order ID, customer ID, user ID hoặc tenant ID.
-- Full URL có query parameter.
-- `href` của từng link.
-- Trace ID, request ID hoặc session ID.
-- Search term hoặc dữ liệu do người dùng gửi.
+- Order ID, customer ID, user ID, or tenant ID.
+- Full URLs with query parameters.
+- Individual link `href` values.
+- Trace ID, request ID, or session ID.
+- Search terms or user-submitted data.
 
-High-cardinality data có thể dùng trong trace/log có kiểm soát, nhưng không nên tạo một time series riêng cho từng ID trong metrics. Điều đó làm tăng bộ nhớ, chi phí truy vấn và có thể lộ dữ liệu cá nhân.
+High-cardinality data belongs in controlled traces or logs, never as separate metric time series per ID. Doing so increases memory usage, query cost, and risk of exposing personal data.
 
-## Đo riêng chi phí của assembler
+## Measuring Assembler Cost Separately
 
-Metric tổng `http.server.requests` cho biết endpoint chậm, nhưng chưa cho biết assembler mất bao lâu. Có thể thêm Micrometer `Timer` quanh bước chuyển entity sang representation model.
+The aggregate `http.server.requests` metric shows an endpoint is slow, not how long the assembler took. You can wrap a Micrometer `Timer` around converting entities into representation models.
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -190,13 +190,13 @@ class TimedOrderAssembler {
 }
 ```
 
-Timer trên chỉ đo phần gọi `delegate.toModel(...)`. Nếu assembler thực hiện policy check hoặc gọi service, các chi phí đó cũng nằm trong khoảng đo này. Không gắn order ID hoặc user ID làm tag. Có thể tạo timer khác cho collection assembly nếu cần phân biệt hai workload.
+This timer measures strictly the `delegate.toModel(...)` call. If the assembler runs policy checks or service calls, those costs are included in this measurement. Never attach order IDs or user IDs as tags. You can create a separate timer for collection assembly if you need to distinguish the two workloads.
 
-Đừng bọc cùng một method bằng nhiều `@Timed`/`@Observed` một cách máy móc. Spring MVC đã instrument request; bật thêm annotation instrumentation cho cùng một thao tác có thể tạo observation trùng. Hãy đặt ranh giới rõ ràng giữa request tổng thể và stage nội bộ.
+Do not mechanically wrap the same method with multiple `@Timed`/`@Observed` annotations. Spring MVC already instruments the request; enabling extra annotation instrumentation on the same operation can produce duplicate observations. Keep clean boundaries between overall requests and internal stages.
 
-## Dùng distributed tracing để tìm stage chậm
+## Using Distributed Tracing to Locate Slow Stages
 
-Metrics cho biết xu hướng trên nhiều request; trace cho biết một request cụ thể đi qua những service và stage nào. Một trace có thể có các span:
+Metrics show trends across many requests; traces show which services and stages a single request passed through. A trace might contain these spans:
 
 ```text
 HTTP GET /api/orders
@@ -209,173 +209,173 @@ HTTP GET /api/orders
   └── http.responseSerialization
 ```
 
-Tên span ở đây là ví dụ do ứng dụng định nghĩa. Trace giúp trả lời service/database nào chậm, assembler nào chiếm thời gian và remote call nào kéo dài request. Không ghi payload, token, email hoặc toàn bộ `href` có query nhạy cảm vào span attributes.
+Span names here are application-defined examples. Traces help answer which service or database is slow, which assembler takes time, and which remote calls stretch the request. Never record payloads, tokens, emails, or full `href` values with sensitive queries in span attributes.
 
-Spring Boot dùng Micrometer Observation cho metrics và tracing. Spring MVC request được instrument tự động khi observability được cấu hình. Các stage nghiệp vụ có thể được instrument bằng Observation hoặc tracing API phù hợp với stack hiện tại. Dùng low-cardinality key values cho metrics; giá trị high-cardinality chỉ thêm vào trace khi có lý do và không chứa dữ liệu nhạy cảm.
+Spring Boot uses Micrometer Observation for metrics and tracing. Spring MVC requests are instrumented automatically when observability is configured. Business stages can be instrumented with Observation or tracing APIs matching your stack. Use low-cardinality key values for metrics; add high-cardinality values to traces only when justified and free of sensitive data.
 
-## Profiling CPU và allocation bằng Java Flight Recorder
+## Profiling CPU and Allocations with Java Flight Recorder
 
-Khi metrics cho thấy endpoint tiêu tốn CPU hoặc allocation cao, Java Flight Recorder (JFR) giúp tìm method và call stack gây ra chi phí. JFR thu thập event về execution samples, allocation, GC, thread, lock và I/O. Có thể dùng JDK Mission Control (JMC) để xem recording hoặc dùng `jfr` command line.
+When metrics reveal high CPU or allocations on an endpoint, Java Flight Recorder (JFR) helps identify the offending methods and call stacks. JFR collects events for execution samples, allocations, GC, threads, locks, and I/O. You can inspect recordings in JDK Mission Control (JMC) or via the `jfr` CLI.
 
-### Ghi một profile ngắn
+### Capture a Short Profile
 
-Tìm PID của JVM rồi chạy recording có thời lượng giới hạn:
+Find the JVM PID and start a time-bounded recording:
 
 ```bash
 jcmd <pid> JFR.start name=orders-api settings=profile duration=2m filename=orders-api.jfr
 ```
 
-`profile` thu thập nhiều dữ liệu hơn cấu hình mặc định và có overhead lớn hơn. Chỉ ghi trong khoảng ngắn, dưới workload đại diện. Với recording liên tục hoặc production cần overhead thấp, xem xét `default.jfc` và chính sách vận hành phù hợp.
+The `profile` preset collects richer data than the default configuration and carries higher overhead. Record only over short windows under representative load. For continuous or production recordings requiring low overhead, consider `default.jfc` and appropriate operational policies.
 
-Đọc summary và một số event:
+Inspect the summary and selected events:
 
 ```bash
 jfr summary orders-api.jfr
 jfr print --events jdk.ExecutionSample,jdk.ObjectAllocationSample,jdk.GarbageCollection orders-api.jfr
 ```
 
-JMC giúp mở file `.jfr`, xem hot methods, call tree, allocation profile, GC và thread/lock events. Đừng kết luận chỉ từ một stack sample; xác nhận bằng nhiều lần capture và so sánh với request metrics.
+JMC opens `.jfr` files to display hot methods, call trees, allocation profiles, GC activity, and thread/lock events. Never draw conclusions from a single stack sample; confirm across multiple captures and correlate with request metrics.
 
-### Đọc kết quả theo giả thuyết
+### Interpret Results Hypothesis by Hypothesis
 
-| Dấu hiệu trong recording | Có thể chỉ ra | Hướng kiểm tra tiếp |
+| Symptom in Recording | What It May Indicate | Next Thing to Check |
 | --- | --- | --- |
-| Nhiều CPU samples ở Jackson/HAL serializer | Serialize body hoặc hypermedia model tốn CPU. | So sánh payload size, link count, embedded depth và media type. |
-| Nhiều samples trong assembler/mapping | Mapping DTO, tạo affordance hoặc policy evaluation tốn CPU. | Đo stage timer và kiểm tra logic lặp trong assembler. |
-| Allocation cao ở `Link`, collection, map hoặc string | Request tạo nhiều object khi dựng representation. | Đo allocation/request, kiểm tra số item/link và cấu trúc trung gian. |
-| GC pause tăng cùng allocation rate | Heap pressure làm tail latency tăng. | Kiểm tra allocation profile, object lifetime và heap usage. |
-| Thread chờ monitor/lock | Contention hoặc critical section tuần tự. | Xem lock owner, synchronized code và shared mutable state. |
-| Thread chờ socket/database | I/O hoặc downstream service chậm. | Xem DB query, connection pool, remote call và network. |
+| Many CPU samples in Jackson/HAL serializer | Serializing body or hypermedia model is CPU-heavy. | Compare payload size, link count, embedded depth, and media type. |
+| Many samples in assembler/mapping | DTO mapping, affordance creation, or policy checks are CPU-heavy. | Measure stage timers and check for repeated logic in assembler. |
+| High allocations in `Link`, collections, maps, or strings | Request allocates many objects building representations. | Measure allocations/request, inspect item/link counts and intermediate structures. |
+| GC pauses rising alongside allocation rate | Heap pressure is inflating tail latency. | Inspect allocation profile, object lifetimes, and heap usage. |
+| Threads waiting on monitors/locks | Contention or serialized critical sections. | Inspect lock owners, synchronized blocks, and shared mutable state. |
+| Threads waiting on sockets/database | Slow I/O or downstream services. | Inspect DB queries, connection pools, remote calls, and network. |
 
-Execution samples chỉ lấy mẫu thread đang chạy code. Nếu thread chờ I/O, lock hoặc socket, cần xem thêm event chờ/blocked thay vì chỉ nhìn hot methods.
+Execution samples only sample threads actively running code. When threads block on I/O, locks, or sockets, inspect wait/blocked events rather than looking only at hot methods.
 
-## Đo response size và link density
+## Measuring Response Size and Link Density
 
-Hypermedia thêm metadata vào payload. Một collection 100 item có thể chứa 100 self links và nhiều action links. Kích thước body phụ thuộc số item, số link, độ dài URI, link title, embedded resource và JSON structure.
+Hypermedia adds metadata to payloads. A 100-item collection can include 100 self links plus multiple action links. Body size depends on item count, link count, URI length, link titles, embedded resources, and JSON structure.
 
-Theo dõi tối thiểu:
+Track at minimum:
 
-- Body bytes trước và sau compression.
-- Số item được trả về.
-- Số link trung bình trên mỗi item và ở cấp collection.
-- Độ sâu và số lượng embedded resource.
-- Số affordance/action link được công bố.
-- Thời gian serialize và thời gian truyền response.
+- Body bytes before and after compression.
+- Number of returned items.
+- Average links per item and at the collection level.
+- Depth and count of embedded resources.
+- Number of advertised affordances/action links.
+- Serialization time and response transfer time.
 
-`Content-Length` có thể không xuất hiện nếu response dùng chunked transfer hoặc được nén ở proxy. Gateway metrics thường phản ánh số byte thực truyền tốt hơn; application metrics có thể đo số byte serialized trước compression. Hãy phân biệt hai con số này.
+`Content-Length` may be absent when responses use chunked transfer encoding or proxy compression. Gateway metrics usually reflect actual wire bytes better; application metrics can measure serialized bytes before compression. Keep those two figures distinct.
 
-Không thêm filter buffer toàn bộ response chỉ để đo byte trong production mà chưa đánh giá tác động. Cách dùng `ContentCachingResponseWrapper` có thể giữ toàn bộ body trong memory và làm thay đổi hành vi streaming. Trong benchmark hoặc test có kiểm soát, có thể đo byte từ HTTP client sau khi nhận response.
+Do not add a filter that buffers entire responses solely to count bytes in production without evaluating impact. Approaches like `ContentCachingResponseWrapper` can hold the entire body in memory and alter streaming behavior. In controlled tests or benchmarks, you can count bytes from the HTTP client after receiving the response.
 
-### So sánh payload có và không có hypermedia
+### Comparing Payloads With and Without Hypermedia
 
-Nếu cần hiểu overhead của link, tạo các biến thể workload có cùng data fields và page size:
+To understand link overhead, construct workload variants with identical data fields and page size:
 
-1. DTO JSON thuần làm baseline.
-2. HAL với collection self link và item self links.
-3. HAL với các action links theo trạng thái.
-4. HAL với embedded resource.
+1. Plain DTO JSON as baseline.
+2. HAL with collection self link and item self links.
+3. HAL with state-based action links.
+4. HAL with embedded resources.
 
-So sánh response bytes, serialization time, allocation/request và end-to-end latency. Đây là phép đo chi phí của các tính năng hypermedia trong workload cụ thể; không phải lý do để xóa link cần thiết cho hợp đồng API.
+Compare response bytes, serialization time, allocations/request, and end-to-end latency. This measures the cost of hypermedia features in a specific workload; it is not an excuse to delete links required by the API contract.
 
-## Phân biệt chi phí tạo link với chi phí truy vấn dữ liệu
+## Separating Link-Building Cost from Data-Query Cost
 
-Việc gọi `linkTo(...)` hoặc `methodOn(...)` không tự động thực hiện SQL query. Nếu profile cho thấy database chiếm phần lớn thời gian, kiểm tra repository, lazy association, service và authorization lookup. Nếu CPU tập trung trong serializer hoặc assembler, tập trung đo những stage đó.
+Calling `linkTo(...)` or `methodOn(...)` does not automatically execute SQL queries. If the profile shows the database dominates request time, inspect repositories, lazy associations, services, and authorization lookups. If CPU concentrates in the serializer or assembler, focus measurements on those stages.
 
-Với collection, số item tăng thường kéo theo số lần mapping và số link tăng. Hãy đo theo page size và xác định chi phí tăng tuyến tính hay tăng nhanh hơn dự kiến. Nếu số query tăng theo item, đó là vấn đề truy cập dữ liệu cần được xử lý ở repository/service layer; không kết luận rằng Link builder gây N+1 chỉ vì vấn đề xuất hiện trong request HATEOAS.
+For collections, more items typically mean more mapping calls and more links. Measure across page sizes and determine whether cost scales linearly or worse than expected. If query count grows with item count, that is a data-access issue to fix in the repository/service layer; do not conclude the link builder causes N+1 merely because the issue surfaces during a HATEOAS request.
 
-## Thiết kế benchmark có kiểm soát
+## Designing Controlled Benchmarks
 
-Một quy trình benchmark endpoint có thể thực hiện như sau:
+An endpoint benchmarking process can run as follows:
 
-1. Chuẩn bị môi trường gần production về JDK, container limit, DB, proxy và compression.
-2. Nạp dataset cố định, xác định cache warm/cold state.
-3. Chọn endpoint và media type cụ thể.
-4. Warm up bằng tải thấp trong một khoảng đã định.
-5. Chạy các mức concurrency và duration giống nhau cho mỗi phiên bản.
-6. Ghi latency percentiles, throughput, error rate, CPU, heap, GC, DB latency và response bytes.
-7. Capture JFR trong một lần chạy đại diện.
-8. Lặp lại nhiều lần và so sánh phân phối, không chọn lần chạy đẹp nhất.
-9. Thay một yếu tố, chạy lại đúng workload và xác nhận cải thiện không làm giảm tính đúng đắn.
+1. Prepare an environment close to production in JDK, container limits, DB, proxy, and compression.
+2. Load a fixed dataset and establish warm/cold cache states.
+3. Select a specific endpoint and media type.
+4. Warm up with light load for a fixed interval.
+5. Run identical concurrency levels and durations for each version.
+6. Record latency percentiles, throughput, error rate, CPU, heap, GC, DB latency, and response bytes.
+7. Capture JFR during a representative run.
+8. Repeat multiple times and compare distributions rather than picking the best run.
+9. Change one factor, rerun the exact workload, and verify improvements do not break correctness.
 
-Giữ nguyên request mix. Ví dụ, không so sánh bản cũ chỉ có GET item với bản mới có GET collection và embedded customer. Kiểm soát cả data distribution, auth role, sort, filter và compression.
+Keep the request mix constant. For instance, do not compare an old build doing only single-item GETs against a new build doing collection GETs with embedded customers. Control data distribution, auth roles, sorting, filtering, and compression.
 
-### JMH hay load test HTTP?
+### JMH or HTTP Load Test?
 
-| Công cụ | Dùng khi nào? | Không trả lời được một mình |
+| Tool | When to Use | What It Cannot Answer Alone |
 | --- | --- | --- |
-| JMH | Đo một method thuần như mapper, converter hoặc hàm tạo relation trong JVM. | Không đại diện đầy đủ cho servlet, network, DB và end-to-end HTTP. |
-| Load test HTTP | Đo endpoint qua server/container với concurrency, network và serializer thực tế. | Không tự xác định method nào trong JVM gây chậm. |
-| JFR/JMC | Tìm CPU hot path, allocation, GC, lock và I/O wait trong lúc workload chạy. | Không thay thế workload tái lập và latency metrics. |
-| Distributed tracing | Tách thời gian theo service/span và downstream calls. | Không thay thế CPU/allocation profiling ở mức method. |
+| JMH | Measuring a pure JVM method such as a mapper, converter, or relation builder. | Does not fully represent servlets, network, DB, or end-to-end HTTP. |
+| HTTP load test | Measuring an endpoint through server/container with real concurrency, network, and serializer. | Does not automatically identify which JVM method is slow. |
+| JFR/JMC | Finding CPU hot paths, allocations, GC, locks, and I/O waits under load. | Does not replace reproducible workloads and latency metrics. |
+| Distributed tracing | Breaking down time by service/span and downstream calls. | Does not replace method-level CPU/allocation profiling. |
 
-Kết hợp các công cụ theo câu hỏi. JMH không phải cách thay thế load test API; JFR không phải công cụ tạo tải.
+Combine tools according to the question. JMH is not a replacement for API load testing; JFR is not a load generator.
 
-## Diễn giải bottleneck và chọn hướng tối ưu
+## Interpreting Bottlenecks and Choosing Optimizations
 
-Sau khi profiling, đối chiếu dấu hiệu với hướng xử lý:
+After profiling, match symptoms to candidate fixes:
 
-| Bottleneck đã xác nhận | Hướng xử lý có thể thử |
+| Confirmed Bottleneck | Candidate Optimization |
 | --- | --- |
-| Database/query time cao | Tối ưu query/index, projection, batch fetch hoặc giảm dữ liệu cần đọc. |
-| Mapping/assembler CPU cao | Loại bỏ mapping lặp, tránh tính toán lại cùng metadata trong một request, dùng DTO rõ ràng. |
-| Policy/authorization checks cao | Gom quyền theo batch hoặc cache quyết định trong phạm vi request nếu semantics cho phép. |
-| HAL serialization cao | Giảm embedded payload không cần thiết, kiểm soát page size, tránh object graph quá sâu và đánh giá serializer config. |
-| Response bytes lớn | Dùng pagination, DTO gọn, compression phù hợp và loại bỏ field không cần công bố. |
-| Allocation/GC cao | Giảm object trung gian, collection tạm và string tạo lặp; xác nhận bằng allocation profile. |
-| Network/downstream wait cao | Kiểm tra connection pool, timeout, DNS, proxy, remote service và payload size. |
-| Tail latency do lock contention | Giảm critical section, tránh khóa dùng chung trong request path và kiểm tra thread dump/JFR lock events. |
+| High database/query time | Optimize queries/indexes, projections, batch fetching, or reduce fetched data. |
+| High mapping/assembler CPU | Eliminate duplicate mapping, avoid recomputing the same metadata per request, use clean DTOs. |
+| Expensive policy/authorization checks | Batch permissions or cache decisions within request scope when semantics permit. |
+| High HAL serialization cost | Trim unnecessary embedded payloads, bound page sizes, avoid deep object graphs, and review serializer config. |
+| Large response bytes | Use pagination, lean DTOs, appropriate compression, and drop unexposed fields. |
+| High allocations/GC | Reduce intermediate objects, temporary collections, and repeated string building; verify with allocation profiles. |
+| High network/downstream wait | Check connection pools, timeouts, DNS, proxies, remote services, and payload size. |
+| Tail latency from lock contention | Shrink critical sections, avoid shared locks on request paths, and inspect thread dumps / JFR lock events. |
 
-Không tối ưu chỉ vì một method xuất hiện nhiều trong profile. Một method có nhiều sample có thể chỉ đơn giản được gọi nhiều lần; cần tính chi phí mỗi request và số lần gọi. Nếu `toModel()` mất 0,1 ms nhưng được gọi 500 lần, tổng chi phí khác với một lần gọi mất 10 ms.
+Do not optimize merely because a method appears frequently in a profile. A method with many samples might simply be called often; compute cost per request and invocation count. If `toModel()` takes 0.1 ms but runs 500 times, total impact differs from a single call taking 10 ms.
 
-## Những lỗi profiling thường gặp
+## Common Profiling Mistakes
 
-| Lỗi | Vì sao gây hiểu sai | Cách làm tốt hơn |
+| Mistake | Why It Misleads | Better Practice |
 | --- | --- | --- |
-| Chỉ đo average latency | Che giấu tail latency. | Ghi p50, p95, p99 cùng throughput và error rate. |
-| Profile ngay sau startup | JIT, connection pool và cache chưa warm. | Tách cold-start test và steady-state test. |
-| Chỉ dùng MockMvc để kết luận network performance | MockMvc không đi qua socket/network thực như client bên ngoài. | Dùng embedded/production-like server và HTTP load test. |
-| Dùng JMH để kết luận endpoint nhanh hơn | JMH bỏ qua HTTP, DB, container và network. | Dùng JMH cho method; dùng load test cho endpoint. |
-| Gắn ID vào metric tag | Tạo cardinality rất lớn và có thể lộ dữ liệu. | Dùng URI template và low-cardinality tags. |
-| Bật profiler nặng trong thời gian dài | Instrumentation có thể làm thay đổi hành vi hệ thống. | Dùng recording ngắn, ghi rõ profiler settings và overhead. |
-| Chỉ nhìn CPU hot methods | Bỏ qua I/O wait, lock và DB latency. | Kết hợp JFR, trace và database metrics. |
-| Đo payload trước compression nhưng gọi đó là wire bytes | Không phản ánh số byte thực truyền. | Ghi rõ serialized bytes và transmitted bytes. |
-| Cache assembled model theo key thiếu context | Có thể trả link/affordance sai user, host hoặc tenant. | Chỉ cache khi key bao phủ mọi biến ảnh hưởng và semantics an toàn. |
-| Tối ưu trước khi có baseline | Không biết thay đổi có cải thiện hay không. | Đo trước, đổi một yếu tố, đo lại cùng workload. |
+| Measuring only average latency | Hides tail latency. | Record p50, p95, p99 alongside throughput and error rate. |
+| Profiling right after startup | JIT, connection pools, and caches are still cold. | Separate cold-start tests from steady-state tests. |
+| Using MockMvc alone to judge network performance | MockMvc bypasses real sockets/networks unlike external clients. | Use an embedded/production-like server and HTTP load tests. |
+| Using JMH to claim an endpoint is faster | JMH skips HTTP, DB, container, and network. | Use JMH for methods; use load tests for endpoints. |
+| Putting IDs into metric tags | Causes huge cardinality and may leak data. | Use URI templates and low-cardinality tags. |
+| Running heavy profilers for long periods | Instrumentation can alter system behavior. | Use short recordings and document profiler settings and overhead. |
+| Looking only at CPU hot methods | Misses I/O waits, locks, and DB latency. | Combine JFR, traces, and database metrics. |
+| Measuring pre-compression payload and calling it wire bytes | Does not reflect actual transmitted bytes. | Distinguish serialized bytes from transmitted bytes. |
+| Caching assembled models with incomplete keys | Can return links/affordances for the wrong user, host, or tenant. | Cache only when keys cover every varying dimension and semantics are safe. |
+| Optimizing before establishing a baseline | Cannot tell whether changes helped. | Measure first, change one factor, re-measure with the same workload. |
 
-## Checklist trước và sau khi tối ưu
+## Pre- and Post-Optimization Checklist
 
-**Trước khi thay đổi:**
+**Before making changes:**
 
-- [ ] Chọn endpoint, media type và request mix.
-- [ ] Ghi phiên bản runtime, cấu hình và dataset.
-- [ ] Warm up và chạy workload ổn định.
-- [ ] Ghi p50/p95/p99, throughput, error rate và response bytes.
-- [ ] Xem trace và JFR để xác định stage/method nghi ngờ.
-- [ ] Đưa ra giả thuyết có thể kiểm chứng.
+- [ ] Choose endpoint, media type, and request mix.
+- [ ] Record runtime versions, configuration, and dataset.
+- [ ] Warm up and run a steady workload.
+- [ ] Record p50/p95/p99, throughput, error rate, and response bytes.
+- [ ] Inspect traces and JFR to identify suspect stages/methods.
+- [ ] Formulate a testable hypothesis.
 
-**Sau khi thay đổi:**
+**After making changes:**
 
-- [ ] Chạy lại cùng workload và điều kiện.
-- [ ] So sánh phân phối latency, throughput và lỗi.
-- [ ] So sánh CPU, allocation, GC và response bytes.
-- [ ] Kiểm tra HAL links, relations, affordances và dữ liệu vẫn đúng.
-- [ ] Kiểm tra authorization và tenant isolation.
-- [ ] Ghi lại thay đổi, số đo và giới hạn của kết quả.
+- [ ] Re-run the exact same workload and conditions.
+- [ ] Compare latency distributions, throughput, and errors.
+- [ ] Compare CPU, allocations, GC, and response bytes.
+- [ ] Verify HAL links, relations, affordances, and data remain accurate.
+- [ ] Verify authorization and tenant isolation.
+- [ ] Document changes, measurements, and limitations of the results.
 
-## Ghi nhớ
+## Takeaways
 
-- Profiling phải bắt đầu từ một câu hỏi và baseline có thể tái lập.
-- Phân biệt client latency, server duration, span duration, CPU, allocation và response bytes.
-- Spring Boot Actuator/Micrometer cung cấp `http.server.requests` để quan sát Spring MVC request.
-- Dùng timer riêng cho assembler hoặc stage quan trọng; không gắn ID vào metric tags.
-- Distributed tracing giúp chia request thành các stage và xác định downstream wait.
-- JFR/JMC giúp tìm hot methods, allocation, GC, lock contention và I/O wait.
-- Đo link count, embedded depth và payload bytes để hiểu overhead của hypermedia.
-- Dùng load test cho endpoint HTTP; dùng JMH cho method thuần; dùng JFR để tìm nguyên nhân trong JVM.
-- Thay đổi một yếu tố và so sánh cùng workload trước/sau.
-- Giữ tính đúng đắn của links, affordances, authorization và representation khi tối ưu hiệu năng.
+- Profiling must start from a question and a reproducible baseline.
+- Distinguish client latency, server duration, span duration, CPU, allocations, and response bytes.
+- Spring Boot Actuator/Micrometer provides `http.server.requests` to observe Spring MVC requests.
+- Use dedicated timers for assemblers or key stages; never put IDs in metric tags.
+- Distributed tracing breaks requests into stages and surfaces downstream waits.
+- JFR/JMC locates hot methods, allocations, GC, lock contention, and I/O waits.
+- Measure link counts, embedded depth, and payload bytes to understand hypermedia overhead.
+- Use load tests for HTTP endpoints, JMH for pure methods, and JFR to diagnose JVM causes.
+- Change one factor at a time and compare before/after under identical workloads.
+- Preserve link, affordance, authorization, and representation correctness while optimizing performance.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot Reference – Metrics and Actuator](https://docs.spring.io/spring-boot/reference/actuator/metrics.html)
 - [Spring Boot Reference – Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html)

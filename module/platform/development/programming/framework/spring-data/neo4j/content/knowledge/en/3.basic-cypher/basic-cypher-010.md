@@ -1,14 +1,14 @@
-# Truy vấn nhiều bước, đường đi và giới hạn số bước duyệt
+# Multi-Step Queries, Paths, and Hop Limits
 
-Trong Neo4j, một truy vấn thường đi theo các mối quan hệ từ node bắt đầu đến những node liên quan. Khi nghiệp vụ cần tìm dữ liệu qua nhiều bước, Cypher cho phép mô tả một đường đi gồm nhiều node và relationship, hoặc dùng mẫu relationship có độ dài thay đổi để duyệt một số bước nhất định. Biết cách giới hạn độ sâu giúp truy vấn thể hiện đúng yêu cầu và tránh tạo ra quá nhiều đường đi không cần thiết.
+In Neo4j, a query typically follows relationships from a starting node to related nodes. When a business requirement needs data across multiple hops, Cypher lets you describe a path made of multiple nodes and relationships, or use a variable-length relationship pattern to traverse a bounded number of steps. Knowing how to limit traversal depth ensures queries express the exact requirement and avoid generating unnecessary paths.
 
-Với Spring Data Neo4j (SDN), các mẫu truy vấn này thường được đặt trong repository bằng `@Query`. Vì vậy, cần hiểu ngữ nghĩa Cypher trước khi ánh xạ kết quả về entity hoặc projection trong Java.
+With Spring Data Neo4j (SDN), these query patterns are often placed in a repository via `@Query`. Therefore, it is important to understand Cypher semantics before mapping results to entities or projections in Java.
 
-## 1. Mô tả đường đi qua nhiều relationship
+## 1. Describing Paths Across Multiple Relationships
 
-Một đường đi trong Neo4j là chuỗi node được nối với nhau bằng relationship. Trong Cypher, pattern thể hiện node bằng dấu ngoặc tròn và relationship bằng dấu gạch ngang, mũi tên hoặc biểu thức relationship đặt trong cặp dấu ngoặc vuông.
+A path in Neo4j is a sequence of nodes connected by relationships. In Cypher, a pattern represents nodes with parentheses and relationships with dashes, arrows, or relationship expressions inside square brackets.
 
-Ví dụ, một khách hàng đặt đơn hàng và đơn hàng chứa sản phẩm:
+For example, a customer places an order and the order contains products:
 
 ```cypher
 MATCH (c:Customer {customerId: $customerId})
@@ -17,14 +17,14 @@ MATCH (c:Customer {customerId: $customerId})
 RETURN c, o, p;
 ```
 
-Pattern trên mô tả hai bước liên tiếp:
+The pattern above describes two consecutive hops:
 
-1. Từ `Customer`, đi theo relationship `PLACED` có hướng đến `Order`.
-2. Từ `Order`, đi theo relationship `CONTAINS` có hướng đến `Product`.
+1. From `Customer`, follow the directed `PLACED` relationship to `Order`.
+2. From `Order`, follow the directed `CONTAINS` relationship to `Product`.
 
-Các biến `c`, `o` và `p` được dùng lại trong `RETURN` để lấy dữ liệu của từng node. Việc ghi rõ label, relationship type và hướng đi giúp truy vấn diễn đạt chính xác cấu trúc đồ thị cần tìm.
+The variables `c`, `o`, and `p` are reused in `RETURN` to retrieve data for each node. Explicitly specifying labels, relationship types, and direction makes the query express the exact graph structure to match.
 
-Ta cũng có thể chia pattern thành nhiều mệnh đề `MATCH`. Các mệnh đề được nối với nhau thông qua biến chung:
+You can also split the pattern across multiple `MATCH` clauses. The clauses are linked through shared variables:
 
 ```cypher
 MATCH (c:Customer {customerId: $customerId})-[:PLACED]->(o:Order)
@@ -32,11 +32,11 @@ MATCH (o)-[:CONTAINS]->(p:Product)
 RETURN DISTINCT p;
 ```
 
-Ở đây, biến `o` nối hai phần pattern. Nếu các pattern không chia sẻ biến và không có điều kiện liên kết, truy vấn có thể tạo tích Descartes giữa các kết quả của chúng. Khi muốn nối các bước duyệt, hãy dùng lại biến node hoặc relationship phù hợp.
+Here, the `o` variable joins the two pattern segments. If patterns do not share a variable and have no joining condition, the query can produce a Cartesian product of their matches. When chaining traversal steps, reuse the appropriate node or relationship variable.
 
-## 2. Lưu toàn bộ đường đi vào một biến
+## 2. Capturing an Entire Path in a Variable
 
-Cypher cho phép gán một đường đi cho biến bằng cú pháp `pathVariable = pathPattern`. Sau đó có thể trả về đường đi hoặc sử dụng các hàm làm việc với đường đi.
+Cypher lets you assign a path to a variable using `pathVariable = pathPattern`. You can then return the path or apply path functions to it.
 
 ```cypher
 MATCH p = (c:Customer {customerId: $customerId})
@@ -45,15 +45,15 @@ MATCH p = (c:Customer {customerId: $customerId})
 RETURN p;
 ```
 
-Trong ví dụ này, `p` là biến đường đi. Các hàm thường dùng gồm:
+In this example, `p` is a path variable. Commonly used functions include:
 
-| Hàm | Giá trị trả về | Mục đích |
+| Function | Return value | Purpose |
 |---|---|---|
-| `length(p)` | Số relationship trong đường đi | Đếm số bước liên kết |
-| `nodes(p)` | Danh sách node trên đường đi | Kiểm tra các thực thể đã đi qua |
-| `relationships(p)` | Danh sách relationship trên đường đi | Kiểm tra loại hoặc thuộc tính liên kết |
+| `length(p)` | Number of relationships in the path | Counts the number of hops |
+| `nodes(p)` | List of nodes along the path | Inspects the entities traversed |
+| `relationships(p)` | List of relationships along the path | Inspects link types or properties |
 
-Ví dụ lấy số bước và tên các node:
+Example retrieving the hop count and node labels:
 
 ```cypher
 MATCH p = (c:Customer {customerId: $customerId})
@@ -63,11 +63,11 @@ RETURN length(p) AS hops,
        [n IN nodes(p) | labels(n)] AS nodeLabels;
 ```
 
-`length(p)` đếm relationship, không đếm node. Một đường đi có hai relationship thông thường đi qua ba node. `nodes(p)` bao gồm cả node đầu và node cuối.
+`length(p)` counts relationships, not nodes. A path with two relationships typically passes through three nodes. `nodes(p)` includes both the start and end nodes.
 
-## 3. Duyệt relationship với độ dài thay đổi
+## 3. Traversing Variable-Length Relationships
 
-Trong nhiều bài toán, số bước không cố định. Ví dụ, một người có thể kết nối với người khác qua một, hai hoặc ba mối quan hệ `KNOWS`. Cypher hỗ trợ mẫu relationship có độ dài thay đổi bằng dấu `*` và giới hạn số bước:
+In many problems, the number of hops is not fixed. For example, one person may connect to another through one, two, or three `KNOWS` relationships. Cypher supports variable-length relationship patterns using `*` and hop bounds:
 
 ```cypher
 MATCH p = (start:Person {employeeId: $employeeId})
@@ -75,27 +75,27 @@ MATCH p = (start:Person {employeeId: $employeeId})
 RETURN p, target, length(p) AS hops;
 ```
 
-`*1..3` nghĩa là đường đi có ít nhất một và nhiều nhất ba relationship thuộc loại `KNOWS`. Một số cách viết phổ biến:
+`*1..3` means the path contains at least one and at most three `KNOWS` relationships. Common variations include:
 
-| Mẫu | Ý nghĩa |
+| Pattern | Meaning |
 |---|---|
-| `[:KNOWS*1]` | Chính xác một relationship `KNOWS` |
-| `[:KNOWS*2..4]` | Từ hai đến bốn relationship |
-| `[:KNOWS*..4]` | Từ một đến bốn relationship |
-| `[:KNOWS*1..]` | Từ một relationship trở lên, không đặt giới hạn trên tường minh |
-| `[:KNOWS*0..3]` | Từ không đến ba relationship |
+| `[:KNOWS*1]` | Exactly one `KNOWS` relationship |
+| `[:KNOWS*2..4]` | From two to four relationships |
+| `[:KNOWS*..4]` | From one to four relationships |
+| `[:KNOWS*1..]` | One or more relationships, with no explicit upper bound |
+| `[:KNOWS*0..3]` | From zero to three relationships |
 
-Khi bỏ giới hạn dưới, cú pháp variable-length relationship truyền thống mặc định bắt đầu từ một bước. Nếu cần cho phép đường đi có độ dài bằng không, phải ghi rõ `0` ở giới hạn dưới.
+When the lower bound is omitted, traditional variable-length relationship syntax defaults to starting at one hop. If zero-length paths should be allowed, explicitly specify `0` as the lower bound.
 
-### Ý nghĩa của đường đi không bước
+### Meaning of a Zero-Hop Path
 
-`*0..3` cho phép kết quả có đường đi độ dài bằng không. Trong trường hợp này, node bắt đầu cũng có thể là node kết thúc mà không cần relationship nào. Điều này có thể phù hợp khi nghiệp vụ chấp nhận thực thể tự thỏa mãn điều kiện kết nối với chính nó.
+`*0..3` allows results with paths of length zero. In that case, the start node can also be the end node without traversing any relationship. This can make sense when business rules treat an entity as reaching itself.
 
-Nếu yêu cầu bắt buộc phải đi qua ít nhất một relationship, hãy dùng `*1..3`. Việc chọn giới hạn dưới tránh trả về trường hợp không có bước duyệt ngoài ý muốn.
+If the requirement strictly requires traversing at least one relationship, use `*1..3`. Choosing the lower bound prevents unexpectedly returning zero-hop matches.
 
-### Lọc node hoặc relationship trên đường đi
+### Filtering Nodes or Relationships Along a Path
 
-Sau khi đặt biến đường đi, có thể sử dụng `nodes(p)` hoặc `relationships(p)` để kiểm tra từng phần tử:
+Once a path variable is bound, you can use `nodes(p)` or `relationships(p)` to inspect each element:
 
 ```cypher
 MATCH p = (start:Person {employeeId: $employeeId})
@@ -104,9 +104,9 @@ WHERE all(n IN nodes(p) WHERE n.active = true)
 RETURN p, target;
 ```
 
-Điều kiện `all()` yêu cầu mọi node trên đường đi, bao gồm node đầu và node cuối, đều có `active = true`. Nếu chỉ cần kiểm tra node đích, có thể viết điều kiện trực tiếp trên `target`, ví dụ `WHERE target.active = true`.
+The `all()` predicate requires every node on the path, including the start and end nodes, to have `active = true`. If you only need to check the target node, write the condition directly on `target`, such as `WHERE target.active = true`.
 
-Có thể lọc thuộc tính relationship theo cùng cách:
+Relationship properties can be filtered the same way:
 
 ```cypher
 MATCH p = (start:Person {employeeId: $employeeId})
@@ -115,11 +115,11 @@ WHERE all(r IN relationships(p) WHERE r.confirmed = true)
 RETURN p;
 ```
 
-Truy vấn này chỉ giữ những đường đi mà mọi relationship trên đường đi đều có `confirmed = true`. Nếu property không tồn tại hoặc không thỏa điều kiện, đường đi không đáp ứng biểu thức `all()`.
+This query keeps only paths where every relationship along the path has `confirmed = true`. If the property is missing or does not satisfy the condition, the path fails the `all()` predicate.
 
-## 4. Tìm đường đi ngắn nhất
+## 4. Finding the Shortest Path
 
-Một số nghiệp vụ cần tìm đường đi có ít relationship nhất giữa hai node, chẳng hạn tìm số kết nối trung gian tối thiểu giữa hai người. Cypher cung cấp `shortestPath()` để tìm một đường đi ngắn nhất và `allShortestPaths()` để lấy tất cả đường đi có cùng độ dài ngắn nhất.
+Some business cases need the path with the fewest relationships between two nodes, such as finding the minimum number of intermediate connections between two people. Cypher provides `shortestPath()` to find a single shortest path and `allShortestPaths()` to retrieve all paths tied for the shortest length.
 
 ```cypher
 MATCH (source:Person {employeeId: $sourceId})
@@ -128,26 +128,26 @@ MATCH p = shortestPath((source)-[:KNOWS*1..6]->(target))
 RETURN p, length(p) AS hops;
 ```
 
-Đường đi được tìm trong phạm vi pattern đã chỉ định: chỉ đi theo `KNOWS`, đúng hướng mũi tên và tối đa sáu relationship. Nếu có nhiều đường đi cùng độ dài ngắn nhất, `shortestPath()` trả về một đường đi ngắn nhất; dùng `allShortestPaths()` khi cần tất cả các đường đi ngắn nhất.
+The path is searched within the specified pattern scope: following only `KNOWS`, in the arrow's direction, and up to six relationships. If multiple paths share the shortest length, `shortestPath()` returns one of them; use `allShortestPaths()` when you need all shortest paths.
 
-Không nên dùng shortest path chỉ vì muốn giảm số kết quả. Hãy dùng nó khi yêu cầu nghiệp vụ thực sự là tìm đường đi ít bước nhất. Nếu cần mọi đường đi thỏa điều kiện, hãy dùng pattern thông thường và đặt giới hạn độ sâu phù hợp.
+Do not use shortest path merely to reduce result volume. Use it when the business requirement specifically asks for the fewest-hop path. If all qualifying paths are needed, use a normal pattern with an appropriate depth limit.
 
-## 5. Giới hạn độ sâu để kiểm soát truy vấn
+## 5. Limiting Depth to Control Queries
 
-Độ sâu duyệt là số relationship tối đa được đi qua từ node bắt đầu. Với cú pháp variable-length relationship, giới hạn trên được đặt sau dấu `..`, ví dụ `*1..4` cho phép tối đa bốn bước.
+Traversal depth is the maximum number of relationships crossed from the start node. With variable-length syntax, the upper bound goes after `..`, for example `*1..4` allows up to four hops.
 
-Giới hạn độ sâu có tác dụng rõ rệt khi một node có nhiều relationship. Mỗi bước tiếp theo có thể mở rộng sang nhiều node khác; số đường đi cần xét vì thế có thể tăng nhanh theo độ sâu và số liên kết trung bình của mỗi node.
+Depth limits have a pronounced impact when nodes have many relationships. Each additional hop can fan out to many more nodes; the number of paths to evaluate can therefore grow rapidly with depth and average branching factor per node.
 
-Một số nguyên tắc khi thiết kế truy vấn:
+Key principles when designing traversal queries:
 
-1. Xác định node bắt đầu bằng label và property có tính chọn lọc, chẳng hạn `Person` cùng `employeeId`.
-2. Chỉ duyệt relationship type cần thiết và chọn đúng hướng đi.
-3. Đặt giới hạn trên theo phạm vi nghiệp vụ, ví dụ chỉ tìm trong ba hoặc bốn bước kết nối.
-4. Chỉ trả về dữ liệu cần dùng. Nếu chỉ cần node đích, trả về `target` thay vì toàn bộ `p`.
-5. Dùng `DISTINCT` khi muốn loại node đích trùng nhau do có nhiều đường đi khác nhau.
-6. Kiểm tra kế hoạch và số liệu thực thi bằng `EXPLAIN` hoặc `PROFILE` trên dữ liệu gần với thực tế.
+1. Anchor the start node using a selective label and property, such as `Person` with `employeeId`.
+2. Traverse only the needed relationship types and specify the right direction.
+3. Set an upper bound matching the business scope, such as searching within three or four hops.
+4. Return only the data you need. If only the target node is required, return `target` rather than the entire path `p`.
+5. Use `DISTINCT` when you want to deduplicate target nodes reached via multiple distinct paths.
+6. Verify the execution plan and metrics with `EXPLAIN` or `PROFILE` against realistic data.
 
-Ví dụ, truy vấn sau giới hạn tìm người trong tối đa ba kết nối từ một người cụ thể:
+For example, the following query restricts searching to people within at most three connections from a given person:
 
 ```cypher
 MATCH (start:Person {employeeId: $employeeId})
@@ -155,13 +155,13 @@ MATCH (start:Person {employeeId: $employeeId})
 RETURN DISTINCT target.employeeId, target.name;
 ```
 
-`DISTINCT` ở đây loại các dòng trùng khi một người có thể được tiếp cận qua nhiều đường đi. Nếu mục tiêu là phân tích từng đường đi, hãy bỏ `DISTINCT` và trả về biến đường đi `p`.
+`DISTINCT` here removes duplicate rows when a person can be reached through multiple paths. If the goal is to analyze each path individually, omit `DISTINCT` and return the path variable `p`.
 
-`LIMIT` không thay thế giới hạn độ sâu. `LIMIT 20` giới hạn số dòng được trả về, nhưng không có nghĩa là Cypher chỉ duyệt tối đa 20 relationship hoặc tối đa 20 node. Muốn kiểm soát số bước, hãy đặt giới hạn trực tiếp trong pattern, ví dụ `*1..3`.
+`LIMIT` is no substitute for a depth limit. `LIMIT 20` caps the number of returned rows, not the traversal depth—Cypher may still explore beyond 20 relationships or nodes. To control hop count, place the bound directly in the relationship pattern, such as `*1..3`.
 
-## 6. Kết hợp nhiều bước duyệt trong Spring Data Neo4j
+## 6. Combining Multi-Step Traversals in Spring Data Neo4j
 
-SDN cho phép khai báo Cypher tùy chỉnh bằng `@Query` trong repository. Ví dụ, repository sau tìm những người có thể tiếp cận từ một nhân viên qua tối đa ba relationship `KNOWS`:
+SDN lets you declare custom Cypher with `@Query` in repositories. For example, the repository below finds people reachable from an employee within at most three `KNOWS` relationships:
 
 ```java
 import java.util.List;
@@ -182,25 +182,25 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-Truy vấn dùng tham số `employeeId` để xác định node bắt đầu. `RETURN DISTINCT target` giúp SDN ánh xạ các node đích thành danh sách `Person` mà không lặp một người nhiều lần khi có nhiều đường đi dẫn đến cùng node.
+The query uses the `employeeId` parameter to locate the start node. `RETURN DISTINCT target` lets SDN map target nodes into a `Person` list without duplicating someone reachable via multiple paths.
 
-Nếu service cần thực hiện nhiều truy vấn đọc/ghi như một đơn vị nghiệp vụ, có thể đặt lời gọi repository trong phương thức service được quản lý transaction bằng `@Transactional`. Còn với truy vấn duyệt đường đi chỉ đọc như ví dụ trên, việc đặt giới hạn độ sâu và chọn đúng dữ liệu trả về vẫn là trách nhiệm thiết kế truy vấn.
+If a service needs to execute multiple read/write queries as one business unit, place the repository calls inside a service method managed with `@Transactional`. For read-only traversal queries like the example above, setting depth limits and returning only the required data remains a query design responsibility.
 
-## 7. Những lỗi thường gặp
+## 7. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to fix |
 |---|---|---|
-| Dùng `*` mà không xác định phạm vi độ sâu | Có thể tạo ra lượng đường đi lớn và tốn tài nguyên | Đặt giới hạn trên theo yêu cầu nghiệp vụ |
-| Dùng `*0..N` khi phải có ít nhất một kết nối | Có thể nhận đường đi độ dài bằng không | Dùng `*1..N` |
-| Nhầm `LIMIT` với giới hạn số bước | Số dòng trả về bị giới hạn nhưng phạm vi duyệt vẫn có thể rộng | Giới hạn ngay trong relationship pattern |
-| Quên hướng relationship | Truy vấn có thể không tìm thấy đường đi theo hướng dữ liệu thực tế | Kiểm tra hướng được tạo và dùng đúng mũi tên; dùng pattern không hướng khi nghiệp vụ cho phép cả hai chiều |
-| Dùng nhiều `MATCH` không có biến nối chung | Có thể tạo tích Descartes và tăng mạnh số kết quả | Dùng chung biến node hoặc relationship giữa các pattern |
-| Trả về toàn bộ path dù chỉ cần node cuối | Tăng lượng dữ liệu truyền và xử lý ở ứng dụng | Chỉ `RETURN target` hoặc các property cần thiết |
-| Dùng `shortestPath()` khi cần mọi đường đi | Bỏ qua các đường đi khác có thể quan trọng với nghiệp vụ | Dùng pattern thường hoặc `allShortestPaths()` đúng mục tiêu |
+| Using `*` without specifying a depth range | Can generate huge numbers of paths and consume heavy resources | Set an upper bound matching business requirements |
+| Using `*0..N` when at least one link is required | Can return zero-length paths | Use `*1..N` |
+| Confusing `LIMIT` with hop count limits | Returned rows are capped, but traversal scope can still be huge | Bound hops directly inside the relationship pattern |
+| Ignoring relationship direction | Query may fail to find paths matching stored data direction | Check stored direction and use the proper arrow; use undirected patterns when business rules allow both directions |
+| Using multiple `MATCH` clauses with no shared variable | Can produce a Cartesian product and spike result counts | Share a node or relationship variable across pattern clauses |
+| Returning the full path when only the end node is needed | Increases network transfer and application processing | Return only `target` or the needed properties |
+| Using `shortestPath()` when all paths are needed | Drops other paths that may matter to business logic | Use a standard pattern or `allShortestPaths()` as appropriate |
 
-## 8. Thực hành: tìm người trong tối đa ba kết nối
+## 8. Hands-On Practice: Finding People Within Three Connections
 
-Tạo một đồ thị nhỏ để mô phỏng mạng lưới quen biết:
+Create a small graph simulating an acquaintance network:
 
 ```cypher
 CREATE
@@ -214,31 +214,31 @@ CREATE
   (lan)-[:KNOWS]->(hoa);
 ```
 
-Thử các truy vấn sau:
+Try the following queries:
 
 ```cypher
-// A. Tìm người kết nối trực tiếp với Lan
+// A. Find people directly connected to Lan
 MATCH (lan:Person {employeeId: 'P-01'})-[:KNOWS*1]->(target:Person)
 RETURN target.name;
 
-// B. Tìm người trong tối đa hai bước từ Lan
+// B. Find people within at most two hops from Lan
 MATCH p = (lan:Person {employeeId: 'P-01'})-[:KNOWS*1..2]->(target:Person)
 RETURN target.name, length(p) AS hops;
 
-// C. Chỉ giữ đường đi mà mọi node đều active
+// C. Keep only paths where every node is active
 MATCH p = (lan:Person {employeeId: 'P-01'})-[:KNOWS*1..3]->(target:Person)
 WHERE all(n IN nodes(p) WHERE n.active = true)
 RETURN target.name, length(p) AS hops;
 
-// D. Tìm một đường đi ngắn nhất đến Hoa
+// D. Find a shortest path to Hoa
 MATCH (lan:Person {employeeId: 'P-01'}),
       (hoa:Person {employeeId: 'P-03'})
 MATCH p = shortestPath((lan)-[:KNOWS*1..3]->(hoa))
 RETURN p, length(p) AS hops;
 ```
 
-Hãy giải thích vì sao truy vấn A tìm được Minh và Hoa, truy vấn B có thể tìm Hoa qua một hoặc hai bước, còn truy vấn C loại đường đi có node không active. Truy vấn D chọn một đường đi ngắn nhất trong phạm vi tối đa ba relationship. Từ kết quả đó, thử thay đổi giới hạn trên và quan sát số đường đi hoặc node đích được trả về.
+Explain why query A finds Minh and Hoa, query B can reach Hoa in one or two hops, and query C drops paths containing an inactive node. Query D selects one shortest path within at most three relationships. From those results, try changing the upper bound and observing how the number of paths or target nodes returned changes.
 
-## Kết luận
+## Summary
 
-Cypher biểu diễn truy vấn nhiều bước bằng cách nối các node và relationship trong pattern. Biến đường đi giúp truy cập toàn bộ path, đếm số relationship và kiểm tra node hoặc relationship trên đường đi. Với quan hệ có độ dài thay đổi, cú pháp `*min..max` cho phép kiểm soát số bước duyệt; `shortestPath()` phù hợp khi cần đường đi ngắn nhất. Khi tích hợp với Spring Data Neo4j, hãy neo truy vấn vào node bắt đầu phù hợp, giới hạn độ sâu, trả về đúng dữ liệu cần dùng và kiểm tra hiệu năng bằng kế hoạch thực thi.
+Cypher expresses multi-step queries by chaining nodes and relationships inside patterns. Path variables let you access the full path, count relationships, and inspect nodes or relationships along the path. For variable-length relationships, `*min..max` syntax controls traversal depth; `shortestPath()` fits cases needing the shortest path. When integrating with Spring Data Neo4j, anchor the query on an appropriate start node, bound traversal depth, return only the data you need, and verify performance using execution plans.

@@ -1,42 +1,42 @@
-# Khi nào cần kết hợp nhiều EnvironmentRepository
+# When to Combine Multiple EnvironmentRepositories
 
-Spring Cloud Config Server lấy cấu hình thông qua một `EnvironmentRepository`. Backend đơn có thể đọc từ Git, filesystem, Vault hoặc một nguồn được hỗ trợ khác. Trong hệ thống nhiều ứng dụng, một backend duy nhất đôi khi không đáp ứng được tất cả nhu cầu: cấu hình chung nằm trong Git, cấu hình riêng của một nhóm nằm ở repository khác, còn bí mật được quản lý trong secret store. Khi đó, Config Server có thể kết hợp nhiều `EnvironmentRepository` thành một kết quả `Environment` thông qua **composite environment repository**.
+Spring Cloud Config Server retrieves configuration through an `EnvironmentRepository`. A single backend can read from Git, the filesystem, Vault, or another supported source. In a multi-application system, a single backend sometimes cannot satisfy every need: shared configuration lives in Git, a team's specific configuration sits in another repository, and secrets are managed in a secret store. In that case, Config Server can combine multiple `EnvironmentRepository` instances into a single `Environment` result via a **composite environment repository**.
 
-Composite repository phù hợp khi các nguồn cấu hình cần được phân phối qua cùng một API và cùng bộ ba application, profile, label. Tuy nhiên, càng kết hợp nhiều backend thì thứ tự ưu tiên, khả năng truy cập, xử lý lỗi và quyền sở hữu cấu hình càng cần được xác định rõ.
+A composite repository fits when configuration sources need to be distributed through the same API and the same application, profile, and label tuple. However, the more backends you combine, the more clearly priority order, accessibility, error handling, and configuration ownership must be defined.
 
-## 1. EnvironmentRepository là gì?
+## 1. What Is an EnvironmentRepository?
 
-`EnvironmentRepository` là thành phần phía Config Server chịu trách nhiệm tìm cấu hình cho một yêu cầu. Client gửi application, profile và label; repository dùng các thông tin này để tìm các property source phù hợp và trả về một `Environment`.
+`EnvironmentRepository` is the server-side component in Config Server responsible for looking up configuration for a request. The client sends an application, profile, and label; the repository uses this information to locate matching property sources and return an `Environment`.
 
-Một số backend thường gặp:
+Some common backends:
 
-| Backend | Nguồn dữ liệu | Trường hợp sử dụng |
+| Backend | Data Source | Use Case |
 | --- | --- | --- |
-| Git | Repository Git | Cấu hình có lịch sử commit, review và phát hành theo branch/tag |
-| Native | File system hoặc classpath | Cấu hình cục bộ, môi trường phát triển hoặc cấu hình được mount vào server |
-| Vault | Secret store HashiCorp Vault | Bí mật, credential và dữ liệu cần kiểm soát truy cập tập trung |
-| JDBC | Cơ sở dữ liệu quan hệ | Cấu hình được quản trị qua bảng dữ liệu |
-| SVN | Repository Subversion | Hệ thống còn sử dụng quy trình quản lý cấu hình bằng SVN |
+| Git | Git repository | Configuration with commit history, reviews, and branch/tag-based releases |
+| Native | Filesystem or classpath | Local configuration, development environments, or configuration mounted into the server |
+| Vault | HashiCorp Vault secret store | Secrets, credentials, and data requiring centralized access control |
+| JDBC | Relational database | Configuration managed via database tables |
+| SVN | Subversion repository | Systems still using SVN-based configuration management workflows |
 
-Mỗi backend có cách xác thực, cách chọn revision và yêu cầu vận hành riêng. Composite repository cho phép nhiều backend cùng đóng góp property source vào một phản hồi thay vì bắt tất cả dữ liệu phải nằm trong cùng một loại lưu trữ.
+Each backend has its own authentication mechanism, revision selection, and operational requirements. A composite repository allows multiple backends to contribute property sources to a single response instead of forcing all data into the same storage type.
 
-## 2. Khi nào nên kết hợp nhiều repository?
+## 2. When Should You Combine Multiple Repositories?
 
-Kết hợp nhiều `EnvironmentRepository` hữu ích khi có một ranh giới rõ ràng giữa các nhóm cấu hình:
+Combining multiple `EnvironmentRepository` instances is useful when there is a clear boundary between configuration groups:
 
-1. **Cấu hình dùng chung và cấu hình theo nhóm dịch vụ:** một Git repository lưu giá trị chung; repository khác lưu cấu hình riêng của nhóm thanh toán hoặc kiểm kê.
-2. **Cấu hình ứng dụng và cấu hình tại môi trường triển khai:** Git lưu cấu hình có thể review; native repository cung cấp một số giá trị được mount tại máy chủ hoặc container.
-3. **Cấu hình thông thường và bí mật:** Git lưu timeout, feature flag hoặc endpoint không nhạy cảm; Vault cung cấp password, token hoặc credential.
-4. **Di chuyển backend theo giai đoạn:** một nguồn mới có thể được đưa vào composite trong lúc hệ thống chuyển dần khỏi backend cũ, nếu thứ tự ưu tiên và hành vi trùng khóa đã được kiểm soát.
-5. **Phân chia quyền sở hữu:** các nhóm có thể quản trị repository riêng với quyền đọc và vòng đời thay đổi khác nhau, trong khi ứng dụng vẫn truy vấn qua một Config Server.
+1. **Shared configuration and service-team configuration:** one Git repository stores shared values; another repository stores configuration specific to the billing or inventory team.
+2. **Application configuration and deployment-environment configuration:** Git stores reviewable configuration; a native repository supplies certain values mounted on the host or container.
+3. **Regular configuration and secrets:** Git stores timeouts, feature flags, or non-sensitive endpoints; Vault supplies passwords, tokens, or credentials.
+4. **Phased backend migration:** a new source can be added to the composite while the system gradually migrates off the old backend, provided precedence and key-collision behavior are controlled.
+5. **Ownership separation:** teams can manage separate repositories with different read permissions and change lifecycles, while applications still query through a single Config Server.
 
-Không nên thêm backend chỉ để gom thêm một tệp cấu hình nhỏ nếu lợi ích không bù được chi phí vận hành. Mỗi repository mới tạo thêm dependency về mạng, xác thực, tính sẵn sàng, giám sát và xử lý lỗi. Nếu một nguồn có thể được tổ chức rõ ràng trong repository hiện có mà không làm mất ranh giới bảo mật hoặc vòng đời, một backend đơn giản thường dễ vận hành hơn.
+Do not add a backend just to include one small configuration file if the benefit does not outweigh the operational cost. Every new repository introduces dependencies on networking, authentication, availability, monitoring, and error handling. If a source can be organized cleanly in an existing repository without breaking security or lifecycle boundaries, a single backend is usually easier to operate.
 
-## 3. Bật composite environment repository
+## 3. Enabling the Composite Environment Repository
 
-Để dùng danh sách repository tổng hợp, Config Server kích hoạt profile `composite` và khai báo từng backend trong `spring.cloud.config.server.composite`.
+To use a composite repository list, Config Server activates the `composite` profile and declares each backend under `spring.cloud.config.server.composite`.
 
-Ví dụ kết hợp hai Git repository và một native repository:
+Example combining two Git repositories and one native repository:
 
 ```yaml
 server:
@@ -64,21 +64,21 @@ spring:
               - file:/etc/config-server/defaults
 ```
 
-Trong ví dụ:
+In this example:
 
-- Repository Git thứ nhất cung cấp cấu hình riêng cho nhóm billing.
-- Repository Git thứ hai cung cấp cấu hình dùng chung.
-- Native repository cung cấp các giá trị mặc định có sẵn trên filesystem của Config Server.
-- `type` chỉ rõ loại `EnvironmentRepository` mà mỗi phần tử sử dụng.
-- Các thuộc tính còn lại được cấu hình theo backend tương ứng, chẳng hạn `uri`, `default-label`, `clone-on-start` hoặc `search-locations`.
+- The first Git repository provides configuration specific to the billing team.
+- The second Git repository provides shared configuration.
+- The native repository provides default values available on Config Server's filesystem.
+- `type` specifies the `EnvironmentRepository` type used by each entry.
+- The remaining properties are configured per backend, such as `uri`, `default-label`, `clone-on-start`, or `search-locations`.
 
-Profile `composite` cho Config Server biết cần tạo composite repository. Mỗi phần tử trong danh sách được khởi tạo theo loại backend đã khai báo. Hãy bảo đảm dependency tương ứng đã có trong ứng dụng server và cấu hình của từng backend hợp lệ.
+The `composite` profile tells Config Server to create a composite repository. Each item in the list is initialized according to its declared backend type. Ensure the corresponding dependency is present in the server application and each backend's configuration is valid.
 
-## 4. Thứ tự repository quyết định ưu tiên
+## 4. Repository Order Determines Precedence
 
-Khi nhiều repository cùng cung cấp một khóa, thứ tự của các nguồn quyết định giá trị nào được ưu tiên trong kết quả composite. Theo cách sắp xếp thông thường của composite repository, property source từ repository đứng trước có ưu tiên cao hơn property source từ repository đứng sau.
+When multiple repositories provide the same key, the order of the sources determines which value takes precedence in the composite result. In the standard composite repository ordering, property sources from an earlier repository have higher precedence than property sources from a later repository.
 
-Giả sử ba repository trả về:
+Suppose three repositories return:
 
 ```yaml
 # billing-config.git
@@ -104,15 +104,15 @@ acme:
       max-attempts: 3
 ```
 
-Với thứ tự khai báo billing, shared, native như ví dụ trước, giá trị `connect-timeout` từ repository billing đứng trước sẽ được ưu tiên. `currency` vẫn đến từ repository shared vì billing không khai báo khóa đó. `retry.max-attempts` đến từ native vì hai nguồn đứng trước không cung cấp khóa này.
+With the billing, shared, native declaration order in the previous example, the `connect-timeout` value from the earlier billing repository takes precedence. `currency` still comes from the shared repository because billing does not declare that key. `retry.max-attempts` comes from native because the two earlier sources do not provide this key.
 
-Thứ tự ưu tiên chỉ có ý nghĩa khi các repository cùng cung cấp một khóa. Nó không có nghĩa toàn bộ nội dung của repository đứng trước xóa các khóa chỉ tồn tại trong repository phía sau. Các khóa không trùng vẫn có thể được hợp nhất vào `Environment`.
+Precedence order only matters when repositories provide the same key. It does not mean the entire content of an earlier repository wipes out keys that only exist in a later repository. Non-overlapping keys can still be merged into the `Environment`.
 
-Để tránh nhầm lẫn, hãy dùng một khóa thử nghiệm có giá trị khác nhau ở mỗi repository, gọi API Config Server và kiểm tra thứ tự `propertySources` cùng giá trị tương ứng. Không nên suy luận ưu tiên chỉ từ tên repository hoặc cấu trúc Git.
+To avoid confusion, use a test key with different values in each repository, call the Config Server API, and inspect the `propertySources` order along with the corresponding values. Do not infer precedence solely from repository names or Git structure.
 
-## 5. Giữ ranh giới theo application bằng pattern
+## 5. Keeping Application Boundaries with Patterns
 
-Trong hệ thống nhiều nhóm, không phải repository nào cũng cần phục vụ mọi application. Composite repository hỗ trợ cấu hình pattern để giới hạn những ứng dụng mà một repository áp dụng. Ví dụ, một repository chỉ phục vụ các ứng dụng có tên bắt đầu bằng `billing-`:
+In a multi-team system, not every repository needs to serve every application. Composite repositories support pattern configuration to restrict which applications a repository applies to. For example, a repository only serves applications whose names start with `billing-`:
 
 ```yaml
 spring:
@@ -129,26 +129,26 @@ spring:
             uri: https://git.example.com/platform/shared-config.git
 ```
 
-Pattern giúp chọn repository theo application name. Khi nhiều pattern có thể khớp cùng một ứng dụng, cần kiểm tra quy tắc matching và kết quả thực tế của phiên bản đang dùng. Không dùng pattern như một ranh giới bảo mật: quyền đọc repository vẫn phải được thiết lập ở Git/Vault và Config Server phải được bảo vệ bằng xác thực, phân quyền và mạng.
+Patterns help select repositories by application name. When multiple patterns can match the same application, verify the matching rules and actual results of the version in use. Do not treat patterns as a security boundary: repository read permissions must still be configured in Git/Vault, and Config Server must be protected with authentication, authorization, and network controls.
 
-## 6. Label và khả năng tương thích giữa các nguồn
+## 6. Labels and Compatibility Across Sources
 
-Với Git backend, label thường là branch, tag hoặc commit. Khi một request composite mang label, các Git repository tham gia cần có khả năng giải quyết label đó. Nếu một repository không có branch/tag được yêu cầu hoặc không thể checkout revision, toàn bộ request có thể gặp lỗi.
+With the Git backend, a label is usually a branch, tag, or commit. When a composite request carries a label, the participating Git repositories must be able to resolve that label. If one repository does not have the requested branch/tag or cannot check out the revision, the entire request may fail.
 
-Do đó, khi kết hợp nhiều Git repository, nên thống nhất chiến lược label:
+Therefore, when combining multiple Git repositories, standardize your label strategy:
 
-- Tạo cùng tên branch hoặc tag phát hành ở các repository cần phát hành đồng bộ.
-- Ghi nhận commit SHA riêng của từng repository nếu cần tái lập chính xác toàn bộ tập cấu hình.
-- Kiểm tra quyền đọc và khả năng checkout label ở tất cả repository trước khi rollout.
-- Xác định cách xử lý khi một repository cập nhật chậm hơn các repository còn lại.
+- Create the same release branch or tag name across repositories that need synchronized releases.
+- Record each repository's individual commit SHA if you need to reproduce the exact full configuration set.
+- Verify read permissions and label checkout capability on all repositories before rollout.
+- Define how to handle a repository that updates more slowly than the remaining repositories.
 
-Không phải backend nào cũng có khái niệm label giống Git. Native repository chủ yếu đọc từ vị trí cấu hình đã khai báo; Vault hoặc JDBC có cách phân vùng dữ liệu riêng. Vì vậy, cần kiểm tra semantics của từng backend thay vì giả định label có ý nghĩa giống nhau ở mọi nguồn.
+Not every backend shares Git's concept of a label. The native repository primarily reads from declared config locations; Vault or JDBC has its own way of partitioning data. Therefore, check each backend's semantics instead of assuming a label means the same thing across all sources.
 
-## 7. Điều gì xảy ra khi một repository bị lỗi?
+## 7. What Happens When One Repository Fails?
 
-Theo mặc định, composite repository thường coi lỗi từ một repository thành phần là lỗi của yêu cầu tổng hợp. Ví dụ, Git shared hoạt động nhưng Git billing không truy cập được thì request composite có thể thất bại, dù một phần cấu hình vẫn đọc được.
+By default, a composite repository typically treats an error from one member repository as a failure of the composite request. For example, if the shared Git repository works but the billing Git repository is unreachable, the composite request may fail even though part of the configuration can still be read.
 
-Trong các phiên bản hỗ trợ, có thể cấu hình `spring.cloud.config.server.fail-on-composite-error: false` để cho phép bỏ qua lỗi từ một repository thành phần và tiếp tục với các nguồn còn lại:
+In supported versions, you can configure `spring.cloud.config.server.fail-on-composite-error: false` to allow ignoring an error from one member repository and continuing with the remaining sources:
 
 ```yaml
 spring:
@@ -158,13 +158,13 @@ spring:
         fail-on-composite-error: false
 ```
 
-Đây là lựa chọn có ảnh hưởng trực tiếp đến tính đầy đủ của cấu hình. Nếu repository billing chứa timeout hoặc endpoint bắt buộc, bỏ qua lỗi của nó có thể khiến ứng dụng nhận giá trị mặc định từ repository khác hoặc thiếu thuộc tính cần thiết. Khi cân nhắc chế độ tiếp tục một phần, cần xác định rõ backend nào có thể bỏ qua, khóa nào bắt buộc, cách phát hiện response thiếu nguồn và cách cảnh báo.
+This choice directly affects configuration completeness. If the billing repository holds a required timeout or endpoint, ignoring its error could cause the application to receive a default value from another repository or miss a required property. When considering partial-continuation mode, clearly identify which backends can be skipped, which keys are required, how to detect responses missing a source, and how to alert on them.
 
-Không nên coi `fail-on-composite-error: false` là cơ chế tự động fallback an toàn. Nó có thể giúp một số ứng dụng vẫn nhận được cấu hình trong tình huống suy giảm, nhưng cũng có thể che giấu lỗi backend và làm thay đổi giá trị cuối cùng. Hãy kiểm thử với đúng phiên bản Spring Cloud Config và dùng validation ở Config Client để từ chối cấu hình thiếu các thuộc tính bắt buộc.
+Do not treat `fail-on-composite-error: false` as a safe automatic fallback mechanism. It can help some applications still receive configuration during degraded conditions, but it can also mask backend failures and alter final values. Test against your exact Spring Cloud Config version and use validation on the Config Client to reject configurations missing required properties.
 
-## 8. Bảo mật khi kết hợp Git và secret store
+## 8. Security When Combining Git and a Secret Store
 
-Một lý do quan trọng để dùng composite là tách cấu hình thường khỏi bí mật. Ví dụ, Git có thể chứa:
+A major reason to use a composite repository is to separate regular configuration from secrets. For example, Git can hold:
 
 ```yaml
 acme:
@@ -173,94 +173,94 @@ acme:
     connect-timeout: 4s
 ```
 
-Vault hoặc secret manager cung cấp password và token cho ứng dụng. Cách tổ chức này giúp credential có chính sách truy cập, audit và xoay vòng riêng. Tuy nhiên, sau khi Config Server tổng hợp các nguồn, phản hồi API vẫn có thể chứa dữ liệu nhạy cảm. Composite không tự động che hoặc bảo vệ bí mật.
+Vault or a secret manager supplies passwords and tokens for the application. This organization gives credentials their own access policies, auditing, and rotation. However, once Config Server aggregates the sources, the API response can still contain sensitive data. Composite does not automatically mask or protect secrets.
 
-Các nguyên tắc cần giữ:
+Principles to maintain:
 
-- Cấp quyền đọc riêng cho từng repository và secret path.
-- Dùng TLS và xác thực giữa Config Client với Config Server, cũng như giữa Config Server với backend.
-- Không commit password, token hoặc private key trong Git.
-- Không đưa giá trị bí mật vào log, trace, response mẫu hoặc báo cáo chẩn đoán.
-- Giới hạn endpoint Config Server theo application và nhóm client được phép truy cập.
-- Kiểm tra chính sách masking và quyền truy cập của Actuator/endpoint quản trị.
+- Grant separate read permissions for each repository and secret path.
+- Use TLS and authentication between Config Client and Config Server, as well as between Config Server and backends.
+- Never commit passwords, tokens, or private keys to Git.
+- Never include secret values in logs, traces, sample responses, or diagnostic reports.
+- Restrict Config Server endpoints by application and authorized client group.
+- Review masking policies and access permissions on Actuator/management endpoints.
 
-Nếu nhiều nhóm dùng chung một Config Server nhưng có quyền bí mật khác nhau, cần xác minh khả năng phân quyền ở tầng Config Server hoặc triển khai các server/repository tách biệt. Việc ghép nhiều backend vào một response không tự tạo ra ranh giới truy cập theo từng client.
+If multiple teams share one Config Server but have different secret permissions, verify authorization capabilities at the Config Server layer or deploy separate servers/repositories. Merging multiple backends into a single response does not automatically create per-client access boundaries.
 
-## 9. Kiểm tra response composite
+## 9. Inspecting the Composite Response
 
-Sau khi khởi động Config Server, gọi endpoint cho một application đại diện:
+After starting Config Server, call the endpoint for a representative application:
 
 ```bash
 curl -i "http://localhost:8888/billing-api/prod/main"
 ```
 
-Kiểm tra các trường metadata và `propertySources`:
+Check the metadata fields and `propertySources`:
 
-1. `name`, `profiles` và `label` có đúng với request không?
-2. `propertySources` có chứa nguồn từ tất cả backend dự kiến không?
-3. Tên property source có giúp xác định repository hoặc vị trí nguồn không?
-4. Với khóa trùng, repository nào đứng trước và giá trị nào được chọn?
-5. Nếu một backend bị ngắt, HTTP response và log có thể hiện lỗi hoặc nguồn bị bỏ qua không?
-6. `version` có được cung cấp không; nếu có nhiều Git repository, cần ghi nhận revision của từng nguồn nếu metadata cho phép.
+1. Do `name`, `profiles`, and `label` match the request?
+2. Does `propertySources` include sources from all expected backends?
+3. Do property source names help identify the repository or source location?
+4. For overlapping keys, which repository comes first and which value is selected?
+5. If a backend is disconnected, do the HTTP response and logs reflect the error or skipped source?
+6. Is `version` provided; if there are multiple Git repositories, record each source's revision if metadata allows.
 
-Ví dụ kiểm tra khóa trùng bằng `jq`:
+Example inspecting overlapping keys with `jq`:
 
 ```bash
 curl -sS "http://localhost:8888/billing-api/prod/main" \
   | jq '.propertySources[] | {name, value: .source["acme.billing.connect-timeout"]}'
 ```
 
-Lệnh này hiển thị nguồn nào cung cấp `acme.billing.connect-timeout` và giá trị tại từng nguồn. Chỉ chia sẻ output đã loại bỏ thông tin nhạy cảm.
+This command shows which source provides `acme.billing.connect-timeout` and the value at each source. Only share output after stripping sensitive information.
 
-## 10. Quy trình kiểm thử lỗi một backend
+## 10. Procedure for Testing a Single Backend Failure
 
-Trong môi trường thử nghiệm riêng, có thể xác minh hành vi composite theo trình tự:
+In an isolated test environment, you can verify composite behavior in sequence:
 
-1. Khởi tạo ít nhất hai repository có cùng một khóa nhưng giá trị khác nhau.
-2. Gọi endpoint khi cả hai backend hoạt động; xác nhận thứ tự property source và giá trị ưu tiên.
-3. Ngắt một backend bằng cách dừng dịch vụ thử nghiệm hoặc thu hồi credential thử nghiệm.
-4. Gọi lại endpoint và ghi HTTP status, lỗi trong log, property source còn lại và giá trị cuối cùng.
-5. Lặp lại với `fail-on-composite-error` ở chế độ mặc định và chế độ bỏ qua lỗi nếu phiên bản hỗ trợ.
-6. Khôi phục backend, xác nhận request tiếp theo có đầy đủ property source.
-7. Khởi động Config Client mới và kiểm tra validation để chắc chắn ứng dụng không khởi động với cấu hình bắt buộc bị thiếu.
+1. Set up at least two repositories with the same key but different values.
+2. Call the endpoint while both backends are healthy; confirm property source order and winning value.
+3. Disconnect one backend by stopping the test service or revoking the test credential.
+4. Call the endpoint again and record the HTTP status, errors in logs, remaining property sources, and final value.
+5. Repeat with `fail-on-composite-error` in default mode and in error-ignoring mode if supported by your version.
+6. Restore the backend and confirm the next request contains all property sources.
+7. Start a new Config Client and verify validation to ensure the application refuses to start with missing required configuration.
 
-Không thực hiện thao tác ngắt mạng hoặc thu hồi credential trên repository production. Dùng dữ liệu không nhạy cảm, backend riêng và log đã che thông tin xác thực.
+Do not perform network disconnections or credential revocations on production repositories. Use non-sensitive data, dedicated backends, and logs with credentials masked.
 
-## 11. Những đánh đổi khi vận hành composite
+## 11. Trade-offs of Operating Composite
 
-| Khía cạnh | Lợi ích | Chi phí/rủi ro |
+| Aspect | Benefit | Cost / Risk |
 | --- | --- | --- |
-| Tách nguồn dữ liệu | Mỗi loại cấu hình dùng backend phù hợp | Nhiều kết nối, credential và chính sách vận hành |
-| Thứ tự ưu tiên | Có thể ghi đè giá trị chung bằng cấu hình chuyên biệt | Dễ gây nhầm lẫn nếu khóa trùng mà không có quy ước |
-| Nhiều Git repository | Nhóm có quyền sở hữu và lịch sử thay đổi riêng | Đồng bộ label/revision phức tạp hơn |
-| Bỏ qua lỗi một nguồn | Có thể duy trì một phần chức năng | Cấu hình trả về có thể thiếu hoặc đổi giá trị ngoài dự kiến |
-| Tách secret store | Tăng khả năng audit và xoay vòng bí mật | Config Server vẫn cần quyền truy cập bí mật và phải bảo vệ response |
+| Separating data sources | Each configuration type uses an appropriate backend | More connections, credentials, and operational policies |
+| Precedence order | Shared values can be overridden by specialized config | Easy to cause confusion when keys overlap without conventions |
+| Multiple Git repositories | Teams have separate ownership and change history | More complex label/revision synchronization |
+| Ignoring a single source error | Can preserve partial functionality | Returned config may be incomplete or change values unexpectedly |
+| Separating secret store | Improves secret auditing and rotation | Config Server still needs secret access and must protect responses |
 
-Composite cũng làm tăng độ trễ request nếu nhiều backend phải được truy cập hoặc refresh. Cần đo thời gian phản hồi, số lần fetch, lỗi từng backend và tỷ lệ response thiếu nguồn. Đặt timeout, retry và circuit breaker theo khả năng của từng backend, nhưng tránh retry dồn dập làm tăng tải khi một repository đang lỗi.
+Composite also increases request latency if multiple backends must be accessed or refreshed. Measure response times, fetch counts, per-backend errors, and the rate of responses missing sources. Configure timeouts, retries, and circuit breakers according to each backend's capacity, while avoiding aggressive retries that amplify load when a repository is failing.
 
-## 12. Khi nào nên dùng composite và khi nào nên tách Config Server?
+## 12. When to Use Composite vs. Separate Config Servers
 
-Dùng composite khi các nguồn cần được hợp nhất cho cùng nhóm client, có thể áp dụng chung chính sách xác thực và có thứ tự ưu tiên rõ ràng. Dùng Config Server hoặc deployment tách biệt khi các nhóm ứng dụng cần ranh giới truy cập khác nhau, có yêu cầu cô lập sự cố hoặc có vòng đời phát hành độc lập đến mức việc hợp nhất gây khó kiểm soát.
+Use composite when sources need to be merged for the same group of clients, can share an authentication policy, and have a clear precedence order. Use separate Config Servers or deployments when application groups need different access boundaries, require fault isolation, or have independent release lifecycles to the point where merging becomes hard to control.
 
-Trước khi thêm repository, hãy trả lời:
+Before adding a repository, answer:
 
-- Nguồn mới cung cấp khóa hoặc loại dữ liệu nào?
-- Có khóa nào trùng với nguồn hiện tại không, và nguồn nào phải thắng?
-- Label, profile và application được ánh xạ thế nào ở backend mới?
-- Điều gì xảy ra nếu backend mới offline hoặc trả về dữ liệu thiếu?
-- Ai sở hữu credential, review thay đổi và xử lý sự cố?
-- Client nào được phép nhận dữ liệu từ nguồn này?
+- Which keys or data types does the new source provide?
+- Do any keys overlap with existing sources, and which source must win?
+- How are labels, profiles, and applications mapped in the new backend?
+- What happens if the new backend is offline or returns incomplete data?
+- Who owns the credentials, reviews changes, and handles incidents?
+- Which clients are allowed to receive data from this source?
 
-## 13. Checklist triển khai
+## 13. Implementation Checklist
 
-- [ ] Đã xác định lý do nghiệp vụ cần nhiều `EnvironmentRepository`.
-- [ ] Đã bật profile `composite` và thêm dependency cho từng backend.
-- [ ] Đã khai báo URI, search path, label và credential riêng cho từng nguồn.
-- [ ] Đã xác định thứ tự ưu tiên và kiểm tra khóa trùng bằng response thực tế.
-- [ ] Đã thống nhất label/revision cho các Git repository cần phát hành đồng bộ.
-- [ ] Đã quyết định cách xử lý khi một backend lỗi; không bật bỏ qua lỗi nếu chưa đánh giá cấu hình thiếu.
-- [ ] Đã kiểm tra quyền đọc, TLS, secret store và bảo vệ response.
-- [ ] Đã thử backend offline, response thiếu nguồn và validation ở Config Client.
-- [ ] Đã thiết lập log, metric và cảnh báo theo từng backend.
+- [ ] Business reason for needing multiple `EnvironmentRepository` instances is defined.
+- [ ] `composite` profile is enabled and dependencies for each backend are added.
+- [ ] Separate URI, search path, label, and credentials are declared for each source.
+- [ ] Precedence order is defined and overlapping keys are verified with actual responses.
+- [ ] Labels/revisions are standardized across Git repositories requiring synchronized releases.
+- [ ] Behavior when a backend fails is decided; error-ignoring is not enabled without assessing missing config.
+- [ ] Read permissions, TLS, secret store, and response protection are verified.
+- [ ] Offline backend, missing-source response, and Config Client validation are tested.
+- [ ] Per-backend logs, metrics, and alerts are set up.
 
-Kết hợp nhiều `EnvironmentRepository` giúp Config Server tập hợp cấu hình từ những nơi có vòng đời và mục đích khác nhau. Lợi ích chỉ bền vững khi nhóm kiểm soát được thứ tự ưu tiên, khả năng tương thích label, hành vi lỗi và quyền truy cập. Một composite repository được thiết kế tốt sẽ làm rõ nguồn gốc của từng giá trị và giúp việc phân phối cấu hình giữa nhiều ứng dụng Spring Boot nhất quán hơn.
+Combining multiple `EnvironmentRepository` instances lets Config Server gather configuration from places with different lifecycles and purposes. The benefit only holds when the team controls precedence order, label compatibility, failure behavior, and access permissions. A well-designed composite repository makes the origin of every value clear and keeps configuration distribution across multiple Spring Boot applications consistent.

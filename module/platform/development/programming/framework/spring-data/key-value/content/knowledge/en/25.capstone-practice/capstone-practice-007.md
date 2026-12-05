@@ -1,46 +1,46 @@
-# Mô phỏng mất cập nhật khi nhiều luồng cùng sửa dữ liệu
+# Simulating Lost Updates Under Concurrent Data Modifications
 
-Một lỗi đồng thời phổ biến trong ứng dụng lưu trữ là **lost update**: hai luồng cùng đọc một giá trị cũ, mỗi luồng tính ra kết quả mới từ snapshot đó, rồi lần ghi sau ghi đè kết quả của lần ghi trước. Cả hai lệnh ghi có thể thành công, nhưng một thay đổi nghiệp vụ đã bị mất.
+A common concurrency bug in storage-backed applications is a **lost update**: two threads read the same stale value, each computes a new result from that snapshot, and the later write overwrites the earlier write's result. Both write commands may succeed, yet one business change is lost.
 
-Trong Spring Data KeyValue, tình huống này có thể xuất hiện khi hai request cùng đọc một entity qua repository hoặc KeyValueTemplate, thay đổi một thuộc tính rồi gọi `update`. Một thao tác `put` riêng lẻ có thể an toàn ở mức cấu trúc Map, nhưng chuỗi **đọc → tính toán → ghi** không tự trở thành một thao tác nguyên tử.
+In Spring Data KeyValue, this situation can arise when two requests concurrently read an entity through a repository or KeyValueTemplate, modify a property, and call `update`. A single `put` operation may be safe at the Map structure level, but the **read → compute → write** sequence does not automatically become an atomic operation.
 
-Bài thực hành xây dựng một kho tồn với số lượng ban đầu 100. Hai luồng cùng đặt giữ 10 sản phẩm. Kết quả đúng phải là 80; nếu cả hai cùng ghi từ snapshot 100, kết quả cuối có thể là 90. Sau khi tái hiện lỗi bằng test đồng bộ có chủ đích, bạn sẽ so sánh khóa trong một tiến trình với cơ chế compare-and-set nguyên tử tại storage.
+This practice exercise builds an inventory store with an initial quantity of 100. Two threads concurrently reserve 10 items each. The right result must be 80; if both write from the 100 snapshot, the final result may be 90. After reproducing the bug with a deterministic concurrency test, you will compare single-process locking against atomic compare-and-set at the storage layer.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích lost update bằng một lịch thực thi cụ thể.
-- Phân biệt thread-safe operation với atomic read-modify-write.
-- Dùng CountDownLatch để tái hiện race condition một cách lặp lại được.
-- Kiểm tra lost update qua Spring Context và MapKeyValueAdapter thật.
-- Hiểu vì sao hai lệnh update đều thành công nhưng một thay đổi vẫn bị mất.
-- Áp dụng khóa trong một tiến trình và nêu rõ giới hạn của nó.
-- Thiết kế optimistic compare-and-set dựa trên version ở storage có hỗ trợ atomicity.
-- Viết kiểm thử chứng minh cả lỗi lẫn biện pháp khắc phục.
+- Explain a lost update using a concrete execution schedule.
+- Distinguish a thread-safe operation from an atomic read-modify-write.
+- Use CountDownLatch to reproduce a race condition deterministically.
+- Verify lost updates through a Spring Context and a real MapKeyValueAdapter.
+- Understand why both update commands succeed while one change is still lost.
+- Apply single-process locking and state its limitations clearly.
+- Design version-based optimistic compare-and-set on storage supporting atomicity.
+- Write tests demonstrating both the bug and its mitigation.
 
-## 1. Bối cảnh nghiệp vụ: hai yêu cầu giữ hàng
+## 1. Business Context: Two Reservation Requests
 
-Giả sử keyspace `stock-items` có một entity:
+Suppose the `stock-items` keyspace has an entity:
 
-| Thuộc tính | Giá trị ban đầu |
+| Property | Initial Value |
 |---|---:|
 | ID | SKU-1 |
 | quantity | 100 |
 | version | 0 |
 
-Hai request đến gần như cùng lúc:
+Two requests arrive nearly simultaneously:
 
-- Request A giữ 10 sản phẩm.
-- Request B giữ 10 sản phẩm.
+- Request A reserves 10 items.
+- Request B reserves 10 items.
 
-Nếu xử lý tuần tự, trạng thái sẽ là:
+If processed sequentially, the state will be:
 
 \[
 100 - 10 - 10 = 80
 \]
 
-Nhưng nếu cả hai cùng đọc quantity = 100 trước khi ghi, mỗi luồng tính ra 90:
+However, if both read quantity = 100 before writing, each thread computes 90:
 
 \[
 A: 100 - 10 = 90
@@ -50,20 +50,20 @@ A: 100 - 10 = 90
 B: 100 - 10 = 90
 \]
 
-Sau đó hai luồng lần lượt ghi giá trị 90. Giá trị cuối là 90 thay vì 80. Cả hai request có thể nhận phản hồi thành công dù hệ thống chỉ ghi nhận một lần giữ hàng.
+Then the two threads sequentially write 90. The final value is 90 instead of 80. Both requests can receive success responses even though the system recorded only one reservation.
 
-### Lịch thực thi gây mất cập nhật
+### Execution Schedule Causing Lost Update
 
-| Thời điểm | Luồng A | Luồng B | quantity trong Map |
+| Time | Thread A | Thread B | quantity in Map |
 |---|---|---|---:|
-| T0 | Đọc entity | — | 100 |
-| T1 | — | Đọc entity | 100 |
-| T2 | Tính 100 - 10 = 90 | — | 100 |
-| T3 | — | Tính 100 - 10 = 90 | 100 |
-| T4 | Ghi 90 | — | 90 |
-| T5 | — | Ghi 90 | 90 |
+| T0 | Read entity | — | 100 |
+| T1 | — | Read entity | 100 |
+| T2 | Compute 100 - 10 = 90 | — | 100 |
+| T3 | — | Compute 100 - 10 = 90 | 100 |
+| T4 | Write 90 | — | 90 |
+| T5 | — | Write 90 | 90 |
 
-*Hai lần ghi đều thành công; kết quả của một lần cập nhật bị ghi đè.*
+*Both writes succeed; the result of one update is overwritten.*
 
 ~~~mermaid
 sequenceDiagram
@@ -74,18 +74,18 @@ sequenceDiagram
     S-->>A: quantity=100, version=0
     B->>S: findById(SKU-1)
     S-->>B: quantity=100, version=0
-    A->>A: Tính quantity=90
-    B->>B: Tính quantity=90
+    A->>A: Compute quantity=90
+    B->>B: Compute quantity=90
     A->>S: update(SKU-1, quantity=90)
-    S-->>A: Ghi thành công
+    S-->>A: Write succeeded
     B->>S: update(SKU-1, quantity=90)
-    S-->>B: Ghi thành công
-    Note over S: Giá trị cuối 90, thay vì 80
+    S-->>B: Write succeeded
+    Note over S: Final value 90, instead of 80
 ~~~
 
-## 2. Chuẩn bị entity và repository
+## 2. Preparing the Entity and Repository
 
-Entity dùng keyspace riêng và có thuộc tính version để quan sát số lần cập nhật:
+The entity uses a dedicated keyspace and has a version property to observe update counts:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -99,7 +99,7 @@ public class StockItem {
 
     private int quantity;
 
-    // Trường version do ứng dụng quản lý trong bài thực hành.
+    // Application-managed version field in this practice exercise.
     private long version;
 
     protected StockItem() {
@@ -125,7 +125,7 @@ public class StockItem {
 }
 ~~~
 
-Entity không cung cấp setter. Khi cập nhật, chương trình tạo một snapshot mới thay vì sửa object đang được giữ trong Map. Cách làm này giúp bài thực hành tập trung vào xung đột giữa các lần đọc/ghi, tránh việc hai luồng vô tình cùng sửa một object mutable thông qua reference dùng chung.
+The entity provides no setters. When updating, the program creates a new snapshot rather than mutating the object held inside the Map. This keeps the exercise focused on conflicts between read/write operations and avoids having two threads accidentally mutate a single mutable object via a shared reference.
 
 Repository:
 
@@ -137,11 +137,11 @@ public interface StockItemRepository
 }
 ~~~
 
-Repository cung cấp `findById`, `save` và các thao tác CRUD. Trong bài mô phỏng, phần ghi dùng `KeyValueOperations.update(id, entity)` để thể hiện rõ thao tác ghi vào keyspace sau khi hai luồng đã đọc cùng snapshot.
+The repository provides `findById`, `save`, and CRUD operations. In this simulation, writes use `KeyValueOperations.update(id, entity)` to make the write to the keyspace explicit after both threads have read the same snapshot.
 
-## 3. Tạo Spring Context dùng MapKeyValueAdapter thật
+## 3. Creating a Spring Context Using the Real MapKeyValueAdapter
 
-Dùng cấu hình Map repositories để Spring tạo repository proxy và KeyValueTemplate:
+Use Map repositories configuration so Spring creates the repository proxy and KeyValueTemplate:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -155,17 +155,17 @@ public class InventoryTestConfiguration {
 }
 ~~~
 
-Integration test sẽ inject:
+The integration test will inject:
 
-- `StockItemRepository` để đọc entity.
-- `KeyValueOperations` để gọi update theo ID tường minh.
-- `KeyValueAdapter` để xác nhận cấu hình đang dùng MapKeyValueAdapter thật nếu cần.
+- `StockItemRepository` to read the entity.
+- `KeyValueOperations` to call update explicitly by ID.
+- `KeyValueAdapter` to confirm the configuration uses the real MapKeyValueAdapter if needed.
 
-Không mock repository trong bài thực hành này. Mục đích là quan sát lost update qua đường đi thực tế từ repository/template tới Map adapter.
+Do not mock the repository in this practice exercise. The goal is to observe lost updates along the real path from repository/template to the Map adapter.
 
-## 4. Xây dựng thao tác giữ hàng
+## 4. Building the Reservation Operation
 
-Thuật toán nghiệp vụ cơ bản đọc entity, kiểm tra số lượng, tạo snapshot mới rồi ghi lại:
+The basic business algorithm reads the entity, checks quantity, creates a new snapshot, and writes it back:
 
 ~~~java
 import org.springframework.data.keyvalue.core.KeyValueOperations;
@@ -183,7 +183,7 @@ public class InventoryService {
     public StockItem reserve(String id, int amount) {
         if (amount <= 0) {
             throw new IllegalArgumentException(
-                "Số lượng giữ phải lớn hơn 0"
+                "Reservation amount must be greater than 0"
             );
         }
 
@@ -206,34 +206,34 @@ public class InventoryService {
 }
 ~~~
 
-Hai ngoại lệ nghiệp vụ có thể được khai báo đơn giản:
+The two business exceptions can be declared simply:
 
 ~~~java
 public class StockItemNotFoundException extends RuntimeException {
     public StockItemNotFoundException(String id) {
-        super("Không tìm thấy mặt hàng: " + id);
+        super("Item not found: " + id);
     }
 }
 
 public class InsufficientStockException extends RuntimeException {
     public InsufficientStockException(String id) {
-        super("Không đủ tồn kho cho mặt hàng: " + id);
+        super("Insufficient stock for item: " + id);
     }
 }
 ~~~
 
-Thuật toán trên đúng khi các yêu cầu được xử lý tuần tự. Nó chưa có cơ chế bảo vệ khoảng thời gian từ lúc đọc entity đến lúc ghi entity. Hai request có thể cùng vượt qua kiểm tra số lượng dựa trên cùng một snapshot.
+The algorithm above works when requests are processed sequentially. It lacks any mechanism protecting the window between reading the entity and writing the entity. Two requests can both pass the quantity check based on the same snapshot.
 
-## 5. Tái hiện lost update bằng CountDownLatch
+## 5. Reproducing Lost Updates with CountDownLatch
 
-Để kiểm thử race condition ổn định, không nên dựa vào `Thread.sleep` và hy vọng hai thread chạy đúng thời điểm. Dùng hai CountDownLatch:
+To test race conditions reliably, do not rely on `Thread.sleep` and hope two threads interleave at the right moment. Use two CountDownLatches:
 
-- `bothRead` chỉ được mở khi cả hai luồng đã đọc và tính xong từ snapshot.
-- `allowWrites` giữ cả hai luồng lại cho tới khi test xác nhận chúng đã cùng đọc dữ liệu cũ.
+- `bothRead` opens only when both threads have read and computed from the snapshot.
+- `allowWrites` holds both threads until the test confirms both have read the stale data.
 
-Như vậy, test điều khiển được interleaving gây lỗi.
+This gives the test deterministic control over the faulty interleaving.
 
-### Integration test
+### Integration Test
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -298,12 +298,12 @@ class LostUpdateIntegrationTest {
                 snapshot.getVersion() + 1
             );
 
-            // Báo cho test rằng luồng này đã đọc và tính từ snapshot cũ.
+            // Signal to the test that this thread has read and computed from the stale snapshot.
             bothRead.countDown();
 
             if (!allowWrites.await(5, TimeUnit.SECONDS)) {
                 throw new IllegalStateException(
-                    "Hết thời gian chờ cho phép ghi"
+                    "Timed out waiting for permission to write"
                 );
             }
 
@@ -317,10 +317,10 @@ class LostUpdateIntegrationTest {
 
             assertTrue(
                 bothRead.await(5, TimeUnit.SECONDS),
-                "Cả hai luồng phải đọc xong trước khi cho phép ghi"
+                "Both threads must finish reading before allowing writes"
             );
 
-            // Cả hai đã giữ snapshot quantity=100 và cùng tính ra 90.
+            // Both hold snapshot quantity=100 and both computed 90.
             allowWrites.countDown();
 
             first.get(5, TimeUnit.SECONDS);
@@ -333,7 +333,7 @@ class LostUpdateIntegrationTest {
             assertEquals(1, result.getVersion());
             assertNotEquals(80, result.getQuantity());
         } finally {
-            // Không để thread bị treo nếu assertion hoặc Future thất bại.
+            // Prevent threads from hanging if an assertion or Future fails.
             allowWrites.countDown();
             executor.shutdownNow();
         }
@@ -348,7 +348,7 @@ class LostUpdateIntegrationTest {
 
         Callable<Void> reserveTen = () -> {
             if (!start.await(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Không nhận được tín hiệu bắt đầu");
+                throw new IllegalStateException("Did not receive start signal");
             }
             synchronizedInventory.reserve("SKU-1", 10);
             return null;
@@ -375,44 +375,44 @@ class LostUpdateIntegrationTest {
 }
 ~~~
 
-Kết quả mong đợi của test mô phỏng:
+Expected results of the simulation test:
 
-| Assertion | Giá trị |
+| Assertion | Value |
 |---|---:|
-| Tồn kho ban đầu | 100 |
-| Số lượng mỗi luồng giữ | 10 |
-| Tồn kho đúng nếu tuần tự | 80 |
-| Tồn kho thực tế sau lost update | 90 |
-| Version cuối | 1 |
+| Initial stock | 100 |
+| Quantity reserved per thread | 10 |
+| Correct stock if sequential | 80 |
+| Actual stock after lost update | 90 |
+| Final version | 1 |
 
-Version chỉ tăng từ snapshot 0 lên 1 ở cả hai luồng. Lần ghi sau thay thế entity trước bằng một object cũng mang version 1. Điều này cho thấy **chỉ lưu một trường version không tự phát hiện xung đột**.
+Version incremented only from snapshot 0 to 1 in both threads. The second write replaced the first entity with an object also carrying version 1. This shows that **simply storing a version field does not automatically detect conflicts**.
 
-Test điều khiển cả hai luồng đọc trước khi ghi nên không phụ thuộc scheduler có tình cờ tạo ra race hay không. Nó mô phỏng rõ hai lần update dựa trên cùng một trạng thái ban đầu.
+The test forces both threads to read before writing, so it does not depend on whether the OS scheduler happens to trigger a race. It cleanly models two updates based on the same initial state.
 
-## 6. Vì sao Map thread-safe vẫn có thể mất cập nhật?
+## 6. Why Can a Thread-Safe Map Still Lose Updates?
 
-Cần phân biệt hai khái niệm:
+Two concepts must be distinguished:
 
-- **Thread-safe primitive:** thao tác đơn như đọc một key hoặc put một value không làm hỏng cấu trúc dữ liệu khi nhiều thread cùng gọi.
-- **Atomic read-modify-write:** toàn bộ chuỗi đọc giá trị, tính toán và ghi giá trị mới được thực hiện như một đơn vị không thể bị xen ngang.
+- **Thread-safe primitive:** a single operation such as reading a key or putting a value does not corrupt internal data structures when called concurrently by multiple threads.
+- **Atomic read-modify-write:** the entire sequence of reading a value, computing, and writing the new value executes as an uninterruptible unit.
 
-Một Map đồng thời có thể bảo vệ thao tác put riêng lẻ. Nhưng hai luồng vẫn có thể cùng đọc 100, cùng tính 90 rồi lần lượt put 90. Không có thao tác ghi nào thất bại, nhưng một lần giảm số lượng đã bị mất.
+A concurrent Map can protect individual put operations. Yet two threads can still both read 100, both compute 90, and sequentially put 90. Neither write fails, yet one decrement is lost.
 
-Trong bài này, `operations.update(id, entity)` ghi entity mới vào key tương ứng. KeyValueOperations không tự biến chuỗi `findById → tính toán → update` thành compare-and-set. Hành vi thread-safe của primitive cũng phụ thuộc adapter và storage backend cụ thể.
+In this exercise, `operations.update(id, entity)` writes a new entity at the corresponding key. KeyValueOperations does not automatically turn `findById → compute → update` into a compare-and-set. The thread-safety behavior of primitives also depends on the specific adapter and storage backend.
 
-### Ba điều không nên nhầm
+### Three Things Not to Confuse
 
-| Khái niệm | Bảo đảm |
+| Concept | Guarantee |
 |---|---|
-| Thread-safe Map | Các thao tác Map riêng lẻ tuân theo bảo đảm đồng thời của implementation |
-| Atomic update | Đọc, kiểm tra và ghi có điều kiện là một thao tác nguyên tử |
-| Transaction | Một nhóm thao tác có ranh giới commit/rollback theo transaction manager và resource |
+| Thread-safe Map | Individual Map operations follow the implementation's concurrency guarantees |
+| Atomic update | Read, check, and conditional write form a single atomic operation |
+| Transaction | A group of operations has commit/rollback boundaries governed by the transaction manager and resource |
 
-Không suy ra atomicity nghiệp vụ chỉ từ việc backend dùng ConcurrentHashMap hoặc từ việc service được gắn `@Transactional`.
+Do not infer business-level atomicity merely because the backend uses ConcurrentHashMap or because a service method is annotated with `@Transactional`.
 
-## 7. Biện pháp 1: khóa trong một tiến trình
+## 7. Mitigation 1: Single-Process Locking
 
-Với ứng dụng chạy một instance và tất cả đường ghi đều đi qua cùng một service bean, có thể dùng synchronized để tuần tự hóa thao tác giữ hàng:
+For an application running as a single instance where all write paths go through the same service bean, you can use synchronized to serialize reservations:
 
 ~~~java
 import org.springframework.data.keyvalue.core.KeyValueOperations;
@@ -430,7 +430,7 @@ public class SynchronizedInventoryService {
     public synchronized StockItem reserve(String id, int amount) {
         if (amount <= 0) {
             throw new IllegalArgumentException(
-                "Số lượng giữ phải lớn hơn 0"
+                "Reservation amount must be greater than 0"
             );
         }
 
@@ -453,37 +453,37 @@ public class SynchronizedInventoryService {
 }
 ~~~
 
-Khi hai thread gọi cùng một singleton service instance, chỉ một thread đi vào method tại một thời điểm. Request thứ hai đọc sau khi request đầu đã ghi, do đó hai lần giữ hàng tạo ra quantity 80.
+When two threads call the same singleton service instance, only one thread enters the method at a time. The second request reads after the first request has written, so two reservations yield quantity 80.
 
-Có thể kiểm thử service này bằng hai Future chạy đồng thời và xác nhận:
+You can test this service with two concurrent Futures and verify:
 
-- quantity cuối bằng 80.
-- version cuối bằng 2.
-- Không có request nào ghi từ snapshot version 0 sau khi request kia đã hoàn tất.
+- Final quantity equals 80.
+- Final version equals 2.
+- Neither request writes from snapshot version 0 after the other has finished.
 
-### Giới hạn của synchronized
+### Limitations of synchronized
 
-- Chỉ khóa trong cùng một JVM.
-- Chỉ bảo vệ các lời gọi đi qua cùng object monitor.
-- Không bảo vệ thao tác ghi trực tiếp qua repository/template khác.
-- Không đồng bộ nhiều instance ứng dụng.
-- Một synchronized method khóa toàn bộ instance, có thể làm giảm throughput nếu nhiều key độc lập.
+- Locks only within the same JVM.
+- Protects only calls going through the same monitor object.
+- Does not protect direct writes through another repository or template.
+- Does not synchronize across multiple application instances.
+- A synchronized method locks the entire instance, which can reduce throughput when many independent keys exist.
 
-Khóa trong bộ nhớ phù hợp cho bài thực hành hoặc ứng dụng đơn tiến trình với phạm vi kiểm soát rõ. Nó không phải giải pháp đồng bộ phân tán.
+In-memory locks suit practice exercises or single-process applications with clear control boundaries. They are not a distributed synchronization solution.
 
-## 8. Biện pháp 2: compare-and-set theo version
+## 8. Mitigation 2: Version-Based Compare-and-Set
 
-Với hệ thống có nhiều writer hoặc nhiều instance, storage cần cung cấp thao tác ghi có điều kiện nguyên tử.
+For systems with multiple writers or multiple instances, storage must provide an atomic conditional write operation.
 
-Ý tưởng:
+Idea:
 
-1. Đọc entity có version hiện tại, ví dụ 4.
-2. Tính entity mới với version 5.
-3. Yêu cầu storage chỉ ghi nếu version hiện tại vẫn là 4.
-4. Nếu một writer khác đã đổi version, thao tác thất bại.
-5. Caller đọc lại và thử lại hoặc trả conflict.
+1. Read the entity with its current version, e.g. 4.
+2. Compute the new entity with version 5.
+3. Ask storage to write only if the current version is still 4.
+4. If another writer has changed the version, the operation fails.
+5. The caller re-reads and retries, or returns a conflict.
 
-Hợp đồng có thể được biểu diễn bằng một abstraction riêng:
+The contract can be expressed as a dedicated abstraction:
 
 ~~~java
 public interface VersionedStockStore {
@@ -496,9 +496,9 @@ public interface VersionedStockStore {
 }
 ~~~
 
-Service dùng kết quả boolean để phát hiện xung đột:
+The service uses the boolean outcome to detect conflicts:
 
-Đoạn mã dưới đây minh họa luồng điều phối. `loadStock`, `versionedStore` và `ConcurrentStockUpdateException` là collaborator/kiểu riêng của ứng dụng cần được định nghĩa và inject; chúng không thuộc API chuẩn của Spring Data KeyValue.
+The snippet below illustrates the orchestration flow. `loadStock`, `versionedStore`, and `ConcurrentStockUpdateException` are application-specific collaborators/types that must be defined and injected; they are not part of the standard Spring Data KeyValue API.
 
 ~~~java
 public StockItem reserveWithRetry(
@@ -534,7 +534,7 @@ public StockItem reserveWithRetry(
 }
 ~~~
 
-Trong ví dụ này, `replaceIfVersionMatches` phải được storage thực hiện nguyên tử. Không triển khai nó bằng hai lệnh rời nhau kiểu:
+In this example, `replaceIfVersionMatches` must be executed atomically by storage. Do not implement it as two separate commands like:
 
 ~~~text
 if (get(id).version == expectedVersion) {
@@ -542,121 +542,120 @@ if (get(id).version == expectedVersion) {
 }
 ~~~
 
-Một writer khác vẫn có thể ghi giữa lệnh get và put. Khi đó kiểm tra version không còn bảo vệ được dữ liệu.
+Another writer can still write between the get and put calls. In that case, the version check no longer protects the data.
 
-### Ví dụ primitive nguyên tử ở các storage
+### Examples of Atomic Storage Primitives
 
-- Với ConcurrentMap do adapter sở hữu, có thể dùng `compute` trên đúng key để so sánh version và thay value trong cùng phép tính nguyên tử.
-- Với relational database, dùng câu lệnh cập nhật có điều kiện như `UPDATE ... WHERE id = ? AND version = ?`; số hàng được cập nhật cho biết compare-and-set thành công hay không.
-- Với Redis, dùng Lua script hoặc primitive transaction/conditional write phù hợp để kiểm tra version và ghi trong một thao tác nguyên tử.
+- With an adapter-owned ConcurrentMap, you can use `compute` on the exact key to compare the version and replace the value within the same atomic computation.
+- With a relational database, use a conditional update statement such as `UPDATE ... WHERE id = ? AND version = ?`; the updated row count tells whether compare-and-set succeeded.
+- With Redis, use a Lua script or appropriate transaction/conditional-write primitive to check the version and write in a single atomic operation.
 
-Đây là khả năng riêng của backend. Interface KeyValueAdapter chuẩn không cung cấp một hợp đồng compare-and-set tổng quát cho mọi adapter.
+This is a backend-specific capability. The standard KeyValueAdapter interface does not provide a universal compare-and-set contract across all adapters.
 
-### Vai trò của trường version và @Version
+### Role of the version Field and @Version
 
-Trường version hữu ích để phát hiện snapshot cũ, nhưng **chỉ có trường version hoặc thêm annotation @Version không tự bảo đảm optimistic locking**. Adapter phải thực hiện so sánh và ghi một cách nguyên tử, đồng thời báo xung đột khi version không khớp.
+A version field is useful for detecting stale snapshots, but **having a version field or adding the @Version annotation does not automatically guarantee optimistic locking**. The adapter must perform the comparison and write atomically, and report conflicts when versions do not match.
 
-MapKeyValueAdapter mặc định với thao tác update kiểu put không tự cung cấp compare-and-set theo version cho chuỗi read-modify-write ở trên. Nếu cần bảo vệ bằng optimistic locking, hãy dùng adapter/storage có hỗ trợ và kiểm thử chính xác hành vi xung đột.
+The default MapKeyValueAdapter with put-style update operations does not automatically provide version-based compare-and-set for the read-modify-write sequence above. If optimistic locking protection is required, use an adapter/storage that supports it and test conflict behavior explicitly.
 
-## 9. So sánh các chiến lược
+## 9. Comparing Strategies
 
-| Chiến lược | Phạm vi bảo vệ | Điểm mạnh | Giới hạn |
+| Strategy | Protection Scope | Strengths | Limitations |
 |---|---|---|---|
-| Không khóa | Không bảo vệ chuỗi read-modify-write | Đơn giản, throughput cao khi không tranh chấp | Có thể mất cập nhật |
-| synchronized | Một object trong một JVM | Dễ hiểu, dễ áp dụng | Không bảo vệ nhiều instance hoặc writer ngoài service |
-| Lock theo key trong JVM | Một key trong một tiến trình | Các key khác nhau vẫn có thể xử lý song song | Không phải distributed lock |
-| Atomic compare-and-set | Theo khả năng atomic của backend | Phát hiện writer đã thay đổi version | Cần adapter/storage hỗ trợ primitive nguyên tử |
-| Transaction/optimistic locking của database | Theo transaction manager và database | Phù hợp với dữ liệu bền vững và nhiều writer | Phải cấu hình đúng; có thể cần retry |
+| No locking | Does not protect read-modify-write | Simple, high throughput when uncontended | Can lose updates |
+| synchronized | One object in one JVM | Easy to understand and apply | Does not protect multiple instances or writers outside the service |
+| Per-key lock in JVM | One key in one process | Different keys can still run in parallel | Not a distributed lock |
+| Atomic compare-and-set | Per backend atomic capabilities | Detects when another writer changed version | Requires adapter/storage supporting atomic primitives |
+| Database transaction / optimistic locking | Per transaction manager and database | Suitable for durable data and multiple writers | Must be configured properly; may require retries |
 
-Chọn chiến lược dựa trên nơi chạy ứng dụng, số writer, yêu cầu nhất quán và khả năng thực tế của adapter. Không có một annotation hoặc loại Map nào tự giải quyết mọi tình huống đồng thời.
+Choose a strategy based on where the application runs, writer count, consistency requirements, and the actual capabilities of the adapter. No single annotation or Map type solves every concurrency scenario automatically.
 
-## 10. Bài tập mở rộng
+## 10. Extension Exercises
 
-Sau khi tái hiện được lost update, thực hiện các phần sau:
+After reproducing the lost update, complete the following parts:
 
-### Bài tập A — Xác nhận lỗi có thể lặp lại
+### Exercise A — Confirm Reproducibility of the Bug
 
-- Giữ hai CountDownLatch để bảo đảm hai thread cùng đọc snapshot.
-- Chạy hai lần giữ hàng, mỗi lần 10 đơn vị.
-- Xác nhận cả hai thao tác update hoàn thành.
-- Xác nhận kết quả là 90 thay vì 80.
-- Xác nhận version cuối là 1 thay vì 2.
+- Keep both CountDownLatches so both threads read the same snapshot.
+- Run two reservations of 10 units each.
+- Verify that both update operations complete.
+- Verify that the result is 90 instead of 80.
+- Verify that the final version is 1 instead of 2.
 
-### Bài tập B — Sửa bằng khóa trong một tiến trình
+### Exercise B — Fix with Single-Process Locking
 
-- Gọi cùng thao tác qua SynchronizedInventoryService.
-- Gửi hai lời gọi đồng thời.
-- Xác nhận kết quả là 80 và version là 2.
-- Gọi thêm nhiều key khác nhau để quan sát việc synchronized method tuần tự hóa toàn bộ service instance.
+- Call the same operation via SynchronizedInventoryService.
+- Submit two concurrent calls.
+- Verify that the result is 80 and version is 2.
+- Call across multiple different keys to observe how a synchronized method serializes the entire service instance.
 
-### Bài tập C — Thiết kế compare-and-set
+### Exercise C — Design Compare-and-Set
 
-- Định nghĩa VersionedStockStore.
-- Xây dựng implementation dùng primitive atomic của storage.
-- Khi version không khớp, không ghi đè entity mới hơn.
-- Thử lại với snapshot mới hoặc trả ConcurrentStockUpdateException.
-- Kiểm thử hai writer cùng expectedVersion: chỉ một writer được phép thành công.
+- Define VersionedStockStore.
+- Build an implementation using storage atomic primitives.
+- When the version mismatches, do not overwrite the newer entity.
+- Retry with the fresh snapshot or throw ConcurrentStockUpdateException.
+- Test two writers with the same expectedVersion: only one writer may succeed.
 
-### Bài tập D — Kiểm tra giới hạn nhiều instance
+### Exercise D — Examine Multi-Instance Limits
 
-- Mô tả điều gì xảy ra nếu hai JVM dùng hai lock synchronized riêng.
-- Chỉ ra vì sao mỗi JVM đều nghĩ rằng nó đang giữ lock độc quyền.
-- Chọn một cơ chế atomic tại storage dùng chung hoặc distributed coordination phù hợp.
-- Không dùng Map cục bộ để kết luận hệ thống nhiều instance đã được bảo vệ.
+- Describe what happens if two JVMs use two separate synchronized locks.
+- Explain why each JVM thinks it holds an exclusive lock.
+- Choose an atomic mechanism on shared storage or an appropriate distributed coordination mechanism.
+- Do not use a local Map to conclude that a multi-instance system is protected.
 
-## 11. Tiêu chí nghiệm thu capstone
+## 11. Capstone Acceptance Criteria
 
-| Tiêu chí | Kết quả cần đạt |
+| Criterion | Required Outcome |
 |---|---|
-| Spring Context | Repository proxy và MapKeyValueAdapter thật được tạo |
-| Dữ liệu ban đầu | SKU-1 có quantity 100, version 0 |
-| Tái hiện race | Hai thread cùng đọc snapshot trước khi ghi |
-| Lost update | Hai lần giữ 10 cho kết quả 90, version 1 |
-| Phân tích | Giải thích đúng lịch đọc-tính-ghi và lần cập nhật bị mất |
-| Khóa cục bộ | Hai lần giữ qua cùng synchronized service cho kết quả 80, version 2 |
-| CAS design | So sánh version và ghi phải nguyên tử tại backend |
-| Kiểm thử | Có timeout, giải phóng latch trong finally và dọn dữ liệu |
-| Phạm vi bảo đảm | Nêu rõ khóa JVM không bảo vệ nhiều instance |
-| Giới hạn adapter | Không khẳng định MapKeyValueAdapter mặc định cung cấp optimistic CAS |
+| Spring Context | Repository proxy and real MapKeyValueAdapter are created |
+| Initial data | SKU-1 has quantity 100, version 0 |
+| Race reproduction | Both threads read the snapshot before writing |
+| Lost update | Two reservations of 10 yield 90, version 1 |
+| Analysis | Accurately explains the read-compute-write schedule and which update was lost |
+| Local lock | Two reservations through the same synchronized service yield 80, version 2 |
+| CAS design | Version comparison and write must be atomic at the backend |
+| Testing | Uses timeouts, releases latches in finally, and cleans up data |
+| Guarantee scope | Clearly states JVM locks do not protect multiple instances |
+| Adapter limits | Does not claim default MapKeyValueAdapter provides optimistic CAS |
 
-Bài capstone hoàn tất khi bạn có thể chạy test tái hiện lỗi, giải thích được vì sao test luôn điều khiển hai luồng đọc cùng snapshot, rồi chứng minh một chiến lược sửa lỗi bằng test độc lập.
+The capstone is complete when you can run the bug-reproduction test, explain why the test deterministically forces both threads to read the same snapshot, and prove a mitigation strategy with an independent test.
 
-## 12. Những lỗi thường gặp khi mô phỏng concurrency
+## 12. Common Mistakes When Simulating Concurrency
 
-**Dùng Thread.sleep để tạo race.** Kết quả phụ thuộc scheduler và có thể không tái hiện được. Dùng CountDownLatch, CyclicBarrier hoặc công cụ đồng bộ tương đương.
+**Using Thread.sleep to create a race.** Results depend on the scheduler and may not reproduce reliably. Use CountDownLatch, CyclicBarrier, or equivalent synchronization tools.
 
-**Chỉ kiểm tra hai Future đều hoàn thành.** Hai thao tác thành công không chứng minh dữ liệu đúng. Hãy đọc trạng thái cuối và đối chiếu với kết quả tuần tự mong đợi.
+**Checking only that both Futures complete.** Two successful operations do not prove data correctness. Read the final state and compare it against the expected sequential result.
 
-**Chỉ thêm trường version.** Nếu không so sánh và ghi version nguyên tử, hai writer vẫn có thể ghi cùng version mới.
+**Adding only a version field.** Without atomic version comparison and write, two writers can still write the same new version.
 
-**Cho rằng ConcurrentHashMap giải quyết lost update.** Primitive Map an toàn không đồng nghĩa read-modify-write an toàn.
+**Assuming ConcurrentHashMap solves lost updates.** Thread-safe Map primitives do not mean read-modify-write is safe.
 
-**Dùng synchronized rồi cho rằng cluster đã an toàn.** Monitor chỉ có ý nghĩa trong cùng JVM và cùng instance được chia sẻ.
+**Using synchronized and assuming the cluster is safe.** Monitors only apply within the same JVM and the same shared instance.
 
-**Kiểm tra version rồi put bằng hai lệnh riêng.** Đây vẫn là check-then-act và có race giữa hai bước.
+**Checking version then putting in two separate commands.** This is still check-then-act and has a race between the two steps.
 
-**Dựa vào @Transactional với Map adapter.** MapKeyValueAdapter không tự cung cấp transaction rollback hoặc compare-and-set chỉ vì method có annotation.
+**Relying on @Transactional with the Map adapter.** MapKeyValueAdapter does not magically gain transaction rollback or compare-and-set just because a method carries the annotation.
 
-**Quên giải phóng latch khi test thất bại.** Đặt release latch và shutdown executor trong finally để tránh thread treo.
+**Forgetting to release latches when a test fails.** Put latch releases and executor shutdown inside finally to prevent hanging threads.
 
-**Dùng lại object mutable vừa đọc.** Hai luồng có thể chia sẻ reference. Tạo snapshot mới giúp mô phỏng rõ việc thay thế value và tránh side effect do mutate chung.
+**Reusing a mutable object just read.** Two threads may share the reference. Creating a new snapshot clearly models value replacement and avoids side effects from shared mutation.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-1. Lost update xảy ra khi nào?
-2. Vì sao hai thao tác put riêng lẻ thành công vẫn có thể làm mất một cập nhật?
-3. CountDownLatch giúp test tái hiện race condition ổn định ra sao?
-4. Với quantity ban đầu 100, hai lần giữ 10, vì sao kết quả có thể là 90?
-5. Trường version tăng từ 0 lên 1 ở cả hai luồng nói lên điều gì?
-6. synchronized bảo vệ trong phạm vi nào?
-7. Vì sao compare-and-set phải được thực thi nguyên tử tại storage?
-8. @Version có tự bảo đảm optimistic locking cho mọi KeyValueAdapter không?
-9. Vì sao một lock trong JVM không bảo vệ được hai application instance?
-10. Khi nào nên trả conflict thay vì retry?
+1. When does a lost update occur?
+2. Why can two individually successful put operations still lose an update?
+3. How does CountDownLatch help tests reproduce race conditions deterministically?
+4. With initial quantity 100 and two reservations of 10, why can the result be 90?
+5. What does it mean when the version field increments from 0 to 1 in both threads?
+6. Within what scope does synchronized protect?
+7. Why must compare-and-set be executed atomically by storage?
+8. Does @Version automatically guarantee optimistic locking for every KeyValueAdapter?
+9. Why does an in-JVM lock fail to protect two application instances?
+10. When should you return a conflict instead of retrying?
 
-**Gợi ý trả lời:** lost update xảy ra khi nhiều writer cùng dựa trên snapshot cũ; atomic put không bao trọn read-calculate-write; latch chặn hai writer cho đến khi cả hai đọc xong; mỗi luồng đều tính 90 nên lần ghi cuối vẫn là 90; cả hai cùng tăng version từ 0 lên 1 cho thấy không phát hiện xung đột; synchronized bảo vệ cùng object monitor trong một JVM; compare-and-set phải kết hợp check và write; @Version chỉ có hiệu lực nếu persistence implementation hỗ trợ; mỗi JVM có monitor riêng; retry có giới hạn, còn conflict phù hợp khi không thể hoặc không nên thử lại.
+**Answer hints:** a lost update happens when multiple writers base updates on the same stale snapshot; atomic puts do not span read-calculate-write; latches block writers until both have finished reading; both threads compute 90 so the last write remains 90; both incrementing version from 0 to 1 shows no conflict was detected; synchronized protects the same object monitor within one JVM; compare-and-set must combine check and write; @Version takes effect only if the persistence implementation supports it; each JVM has its own monitor; retries should be bounded, while returning conflict is appropriate when retrying is impossible or undesirable.
 
-## Kết luận
+## Conclusion
 
-Lost update xuất hiện khi nhiều luồng cùng đọc một snapshot rồi ghi các giá trị mới được tính từ snapshot cũ. Với Spring Data KeyValue, `findById` và `update` là các thao tác riêng; MapKeyValueAdapter không tự biến chuỗi read-modify-write thành một cập nhật nguyên tử. Hãy tái hiện lỗi bằng CountDownLatch, xác nhận kết quả sai bằng assertion, rồi chọn khóa cục bộ cho một tiến trình hoặc compare-and-set nguyên tử tại backend khi cần bảo vệ nhiều writer. Trường version chỉ giúp ích khi storage thật sự kiểm tra và cập nhật nó theo một thao tác nguyên tử.
-
+Lost updates happen when multiple threads read the same snapshot and write new values computed from that stale snapshot. With Spring Data KeyValue, `findById` and `update` are separate operations; MapKeyValueAdapter does not automatically turn a read-modify-write sequence into an atomic update. Reproduce the bug with CountDownLatch, confirm the wrong result with assertions, and then choose local locking for a single process or atomic compare-and-set at the backend when protecting multiple writers. A version field helps only when storage actually checks and updates it in a single atomic operation.

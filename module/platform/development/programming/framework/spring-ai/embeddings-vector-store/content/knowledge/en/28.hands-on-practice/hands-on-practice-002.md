@@ -1,23 +1,23 @@
-# Nhập bộ tài liệu Markdown và PDF có nguồn dẫn, số trang và phiên bản
+# Ingesting Markdown and PDF Document Sets with Citations, Page Numbers, and Versioning
 
-Trong module **SPRING_AI_EMBEDDINGS_VECTOR_STORE**, Spring AI sử dụng **EmbeddingModel** để chuyển nội dung thành vector và **VectorStore** để lưu trữ, lọc và tìm kiếm theo mức tương đồng ngữ nghĩa. Bài thực hành này xây dựng một pipeline nhập hai loại tài liệu phổ biến là Markdown và PDF. Mỗi chunk được lưu cùng thông tin nguồn, vị trí trong tài liệu và phiên bản để kết quả truy xuất có thể dẫn lại chính xác đến tệp gốc.
+In the **SPRING_AI_EMBEDDINGS_VECTOR_STORE** module, Spring AI uses **EmbeddingModel** to convert content into vectors and **VectorStore** to store, filter, and search by semantic similarity. This hands-on practice builds an ingestion pipeline for two common document formats: Markdown and PDF. Each chunk is stored with its source information, position within the document, and version so retrieved results can trace accurately back to the original file.
 
-Một hệ thống RAG chỉ trả lời đúng nội dung là chưa đủ. Người đọc cần biết câu trả lời đến từ tài liệu nào, phiên bản nào và ở đâu trong tài liệu. Với PDF, vị trí thường là số trang. Với Markdown, tài liệu không có khái niệm trang ổn định nên cần lưu đường dẫn heading và khoảng dòng hoặc anchor. Nếu không giữ các thông tin này từ lúc trích xuất, ứng dụng rất khó khôi phục chúng chính xác sau khi nội dung đã bị chia nhỏ và đưa vào VectorStore.
+In a RAG system, answering the content correctly is not enough. Readers need to know which document the answer came from, which version, and where in the document it appears. For PDFs, the position is typically the page number. For Markdown, documents have no stable page concept, so you need to store the heading path and line range or anchor. If this information is not preserved during extraction, the application can barely reconstruct it accurately once the content has been split and placed into the VectorStore.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Sau bài thực hành, pipeline có thể:
+After completing this practice, the pipeline can:
 
-1. Nhận một thư mục tài liệu Markdown và PDF.
-2. Tạo một định danh ổn định cho mỗi nguồn và một phiên bản bất biến cho mỗi lần thay đổi nội dung.
-3. Trích xuất PDF theo từng trang; trích xuất Markdown theo heading và vị trí dòng.
-4. Chia nội dung thành chunk nhưng giữ lại locator của đoạn nguồn.
-5. Gắn metadata vào từng Document trước khi gọi VectorStore.
-6. Tạo embedding và lưu vector cùng nội dung, metadata và định danh chunk.
-7. Truy xuất các chunk phù hợp và hiển thị citation có tên tài liệu, phiên bản, trang hoặc heading/dòng.
-8. Nhập phiên bản mới mà không trộn lẫn kết quả cũ và mới hoặc làm mất khả năng truy vết.
+1. Accept a directory of Markdown and PDF documents.
+2. Generate a stable identifier for each source and an immutable version for each content change.
+3. Extract PDFs page by page; extract Markdown by headings and line positions.
+4. Split content into chunks while preserving the source segment's locator.
+5. Attach metadata to each Document before calling VectorStore.
+6. Generate embeddings and store vectors together with content, metadata, and chunk identifiers.
+7. Retrieve relevant chunks and display citations containing document name, version, and page or heading/line numbers.
+8. Ingest a new version without mixing old and new results or losing traceability.
 
-Một cấu trúc thư mục minh họa:
+An illustrative directory structure:
 
 ~~~text
 knowledge/
@@ -29,40 +29,40 @@ knowledge/
     architecture.pdf
 ~~~
 
-Markdown và PDF trong ví dụ là tài liệu nguồn. Ứng dụng không nên phụ thuộc vào tên tệp để xác định quyền truy cập hoặc phiên bản. Hãy quản lý các thuộc tính đó trong một source catalog hoặc manifest có kiểm soát.
+Markdown and PDF files in this example are source documents. The application should not rely on filenames to determine access permissions or versions. Manage those attributes in a controlled source catalog or manifest.
 
-## 2. Thiết kế metadata và quy tắc định vị nguồn
+## 2. Designing Metadata and Source Locator Rules
 
-Metadata là phần quan trọng nhất để tạo citation đáng tin cậy. Hãy xác định một hợp đồng metadata trước khi xây parser và chunker.
+Metadata is the most critical piece for producing trustworthy citations. Define a metadata contract before building parsers and chunkers.
 
-| Trường metadata | Ý nghĩa | Ví dụ |
+| Metadata Field | Meaning | Example |
 | --- | --- | --- |
-| source_id | Định danh ổn định của tài liệu qua các phiên bản | doc-ops-1042 |
-| source_title | Tên hiển thị của tài liệu | Incident Response Guide |
-| source_type | Loại nguồn | pdf hoặc markdown |
-| source_uri | Tham chiếu nội bộ đến nguồn | source://operations/incident-response |
-| source_version | Phiên bản bất biến của nội dung | v3 hoặc mã revision |
-| content_sha256 | Hash nội dung nguồn đã chuẩn hóa | SHA-256 dạng hex |
-| tenant_id | Phạm vi dữ liệu | tenant-a |
-| page_number | Số trang vật lý trong PDF, bắt đầu từ 1 | 12 |
-| printed_page_label | Nhãn trang in trong tài liệu nếu xác định được | 10 |
-| heading_path | Đường dẫn heading trong Markdown | Vận hành > Khôi phục |
-| line_start / line_end | Khoảng dòng trong Markdown | 80 / 112 |
-| chunk_index | Vị trí chunk trong locator hiện tại | 2 |
-| chunk_id | Định danh ổn định của chunk | SHA-256 hoặc UUID xác định |
-| parser_version | Phiên bản bộ trích xuất | pdf-parser-2 |
-| chunker_version | Phiên bản quy tắc chia chunk | token-chunker-3 |
-| embedding_model | Model đã tạo vector | Tên model và revision |
-| embedding_dimensions | Số chiều vector | 1536 |
-| ingest_batch_id | Đợt nhập dữ liệu | batch-2026-11-01-01 |
+| source_id | Stable identifier of the document across versions | doc-ops-1042 |
+| source_title | Display name of the document | Incident Response Guide |
+| source_type | Source format | pdf or markdown |
+| source_uri | Internal reference to the source | source://operations/incident-response |
+| source_version | Immutable version of the content | v3 or revision ID |
+| content_sha256 | Hash of the normalized source content | Hex-encoded SHA-256 |
+| tenant_id | Data scope | tenant-a |
+| page_number | Physical page number in the PDF, 1-based | 12 |
+| printed_page_label | Printed page label in the document if identifiable | 10 |
+| heading_path | Heading path in Markdown | Operations > Recovery |
+| line_start / line_end | Line range in Markdown | 80 / 112 |
+| chunk_index | Chunk position within the current locator | 2 |
+| chunk_id | Stable identifier of the chunk | SHA-256 or deterministic UUID |
+| parser_version | Extractor version | pdf-parser-2 |
+| chunker_version | Chunking rules version | token-chunker-3 |
+| embedding_model | Model that generated the vector | Model name and revision |
+| embedding_dimensions | Vector dimensionality | 1536 |
+| ingest_batch_id | Ingestion batch identifier | batch-2026-11-01-01 |
 
-Không phải mọi trường đều phải được trả ra cho người dùng. Một số trường như tenant ID, URI nội bộ, đường dẫn lưu trữ và hash chỉ phục vụ vận hành. Khi hiển thị citation, ứng dụng nên lấy tên nguồn và liên kết an toàn từ source catalog sau khi kiểm tra quyền truy cập.
+Not every field needs to be returned to users. Some fields like tenant ID, internal URI, storage path, and hashes are for operations only. When displaying citations, the application should fetch the source title and a safe link from the source catalog after checking access permissions.
 
-### Quy tắc locator cho PDF
+### Locator Rules for PDF
 
-PDF được trích xuất theo từng trang. Mỗi đoạn văn bản sau bước trích xuất phải giữ số trang vật lý trong tệp, tính từ 1. Không dùng số trang in ở chân trang làm khóa định vị duy nhất vì tài liệu có thể có trang bìa, trang đánh số La Mã hoặc số trang in bắt đầu từ một vị trí khác.
+PDFs are extracted page by page. Every text segment after extraction must retain the physical page number in the file, starting from 1. Do not use the printed footer page number as the sole locator key because documents may have cover pages, Roman-numeral front matter, or printed numbering that starts from a different offset.
 
-Ví dụ metadata:
+Example metadata:
 
 ~~~yaml
 source_type: pdf
@@ -72,13 +72,13 @@ page_number: 12
 printed_page_label: "10"
 ~~~
 
-Nếu một trang PDF được chia thành nhiều chunk, mọi chunk đều giữ cùng page_number và có chunk_index riêng. Đối với chunk đi qua ranh giới trang, citation phải thể hiện page_start và page_end; trong bài thực hành này ta chọn chia độc lập theo từng trang để locator luôn đơn giản và chính xác.
+If a single PDF page is split into multiple chunks, all chunks keep the same page_number and get their own chunk_index. For chunks that cross page boundaries, the citation must represent page_start and page_end; in this practice, we choose to split independently per page so the locator stays simple and exact.
 
-PDF scan có thể không chứa lớp văn bản. Khi đó cần OCR trước khi chunking. Ghi nhận parser/OCR version và trạng thái OCR trong manifest để có thể giải thích vì sao nội dung trích xuất khác giữa các lần nhập. Không tự suy ra số trang từ số đoạn OCR.
+Scanned PDFs may lack a text layer. In that case, run OCR before chunking. Record the parser/OCR version and OCR status in the manifest so you can explain why extracted content differs across ingestion runs. Never infer page numbers from the number of OCR segments.
 
-### Quy tắc locator cho Markdown
+### Locator Rules for Markdown
 
-Markdown không có số trang ổn định. Citation nên dùng heading path và khoảng dòng của nội dung gốc. Nếu tài liệu được quản lý bằng Git, có thể kèm commit hoặc revision để người đọc mở đúng phiên bản.
+Markdown does not have stable page numbers. Citations should use the heading path and line range of the original content. If the document is managed in Git, you can include the commit or revision so readers open the exact version.
 
 ~~~yaml
 source_type: markdown
@@ -89,45 +89,45 @@ line_start: 80
 line_end: 112
 ~~~
 
-Parser nên đọc cấu trúc Markdown để nhận biết heading và source span. Nếu chunker chia nhỏ một section, cần tính line_start và line_end riêng cho từng chunk dựa trên source span của đoạn văn. Chỉ lưu heading của cả section mà không lưu vị trí chunk sẽ làm citation quá rộng. Nếu parser không cung cấp vị trí dòng đáng tin cậy, hãy dùng heading path và anchor ổn định, đồng thời ghi rõ rằng citation không có số dòng.
+The parser should inspect Markdown structure to recognize headings and source spans. If the chunker splits a section further, compute separate line_start and line_end values for each chunk based on the paragraph's source span. Storing only the section's heading without the chunk's position makes citations too broad. If the parser cannot provide reliable line positions, use the heading path and a stable anchor, and state clearly that the citation omits line numbers.
 
-## 3. Quản lý định danh và phiên bản tài liệu
+## 3. Managing Document Identity and Versioning
 
-Tách định danh tài liệu khỏi phiên bản:
+Separate document identity from version:
 
-- **source_id** giữ nguyên khi cùng một tài liệu được cập nhật.
-- **source_version** thay đổi khi nội dung hoặc cách biểu diễn nguồn được phát hành thành phiên bản mới.
-- **content_sha256** xác nhận nội dung đầu vào của phiên bản.
-- **chunk_id** xác định một chunk trong một phiên bản và locator cụ thể.
+- **source_id** stays the same when the same document is updated.
+- **source_version** changes when the source content or its representation is released as a new version.
+- **content_sha256** verifies the input content of the version.
+- **chunk_id** identifies a chunk within a specific version and locator.
 
-Nếu nguồn đến từ Git, commit hash có thể là source_version. Nếu nguồn đến từ hệ thống quản lý tài liệu, dùng revision ID do hệ thống đó cấp. Với tệp không có revision, có thể dùng SHA-256 của nội dung byte hoặc nội dung chuẩn hóa theo một quy tắc được ghi lại. Không dùng thời điểm ingest làm phiên bản nội dung vì cùng một tệp có thể bị nhập lại nhiều lần mà không thay đổi.
+If the source comes from Git, the commit hash can serve as source_version. If it comes from a document management system, use the revision ID issued by that system. For files without a revision, you can use the SHA-256 of the raw bytes or content normalized according to a documented rule. Do not use the ingestion timestamp as the content version because the same file may be re-ingested multiple times without changes.
 
-Một chunk ID có thể được tạo từ tổ hợp tenant, source_id, source_version, locator, chunk_index và hash của nội dung chunk. Cách này giúp retry cùng một phiên bản tạo ra cùng ID, đồng thời tránh ghi đè nhầm chunk của phiên bản khác. Hàm hash phải dùng biểu diễn đầu vào canonical, có dấu phân tách rõ ràng và không nhập nhằng thứ tự trường.
+A chunk ID can be derived from the combination of tenant, source_id, source_version, locator, chunk_index, and a hash of the chunk text. This ensures retries of the same version produce the same ID while avoiding accidental overwrites of chunks from another version. The hash function must use a canonical input representation with explicit delimiters and unambiguous field ordering.
 
-Nên quản lý trạng thái phiên bản trong manifest:
+Manage version status in a manifest:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| STAGING | Đã tạo phiên bản và đang trích xuất/chia chunk |
-| INDEXING | Đang tạo embedding và ghi VectorStore |
-| VALIDATED | Đã kiểm tra số trang, chunk, metadata và khả năng truy xuất |
-| ACTIVE | Phiên bản được phép dùng cho truy vấn hiện hành |
-| RETIRED | Phiên bản cũ đã ngừng phục vụ nhưng còn được giữ theo chính sách |
-| FAILED | Đợt nhập thất bại và cần được làm sạch hoặc tiếp tục phục hồi |
+| STAGING | Version created and currently being extracted/chunked |
+| INDEXING | Generating embeddings and writing to VectorStore |
+| VALIDATED | Verified page counts, chunks, metadata, and searchability |
+| ACTIVE | Version permitted for serving live queries |
+| RETIRED | Older version no longer served but retained per policy |
+| FAILED | Ingestion run failed and requires cleanup or recovery |
 
-Không đánh dấu ACTIVE ngay khi bắt đầu ghi vector. Chỉ chuyển trạng thái sau khi toàn bộ tài liệu đã được xử lý, số lượng chunk được đối chiếu và các kiểm tra bắt buộc đều đạt. Source catalog là nơi xác định phiên bản đang hoạt động; metadata trong VectorStore giúp lọc và truy vết nhưng không nên là nguồn duy nhất quyết định quyền truy cập.
+Do not mark a version ACTIVE as soon as vector writes begin. Only transition status after the entire document has been processed, chunk counts are reconciled, and all required checks pass. The source catalog is the source of truth for which version is active; metadata in VectorStore supports filtering and traceability, but should not be the sole authority for access control.
 
-## 4. Chuẩn bị parser cho Markdown và PDF
+## 4. Preparing Parsers for Markdown and PDF
 
-Pipeline nên có một giao diện chung trả về các đoạn văn bản cùng locator. Mỗi định dạng có parser riêng:
+The pipeline should expose a unified interface returning text segments alongside their locators. Each format has its own parser:
 
-- Markdown parser đọc heading, paragraph, code block và source span; giữ heading path và line range.
-- PDF parser đọc từng trang độc lập, giữ page number; nếu cần OCR, xử lý theo từng trang và lưu trạng thái OCR.
-- Cả hai parser đều chuẩn hóa encoding, loại bỏ nội dung rỗng và giữ tên nguồn cùng phiên bản ở lớp metadata chung.
+- The Markdown parser reads headings, paragraphs, code blocks, and source spans; it preserves heading paths and line ranges.
+- The PDF parser reads each page independently and retains the page number; if OCR is needed, it processes page by page and records OCR status.
+- Both parsers normalize encoding, drop empty content, and keep source name and version in a shared metadata layer.
 
-Có thể dùng các reader phù hợp trong hệ sinh thái Spring AI hoặc adapter dựa trên thư viện Markdown/PDF. Điểm bắt buộc là adapter phải trả được locator gốc. Nếu reader chỉ trả văn bản phẳng, hãy bổ sung parser có source span trước khi đưa dữ liệu vào bước chia chunk.
+You can use appropriate readers in the Spring AI ecosystem or adapters built on Markdown/PDF libraries. The mandatory requirement is that the adapter must return the original locator. If a reader only returns flat text, add a parser that preserves source spans before feeding data into the chunking step.
 
-Một mô hình dữ liệu tối thiểu:
+A minimal data model:
 
 ~~~java
 import java.util.Map;
@@ -156,13 +156,13 @@ public record SourceDescriptor(
 }
 ~~~
 
-Ví dụ một parser PDF trả về một ExtractedSegment cho mỗi trang:
+Example of a PDF parser returning one ExtractedSegment per page:
 
 ~~~java
 List<ExtractedSegment> extractPdfPages(Path pdfFile) {
     List<ExtractedSegment> pages = new ArrayList<>();
-    // Dùng PDF reader hoặc PDFBox để trích xuất từng trang.
-    // pageNumber phải là chỉ số vật lý 1-based trong file.
+    // Use a PDF reader or PDFBox to extract each page.
+    // pageNumber must be the 1-based physical index in the file.
     for (int pageNumber = 1; pageNumber <= pageCount(pdfFile); pageNumber++) {
         String text = extractPageText(pdfFile, pageNumber);
         if (text != null && !text.isBlank()) {
@@ -175,23 +175,23 @@ List<ExtractedSegment> extractPdfPages(Path pdfFile) {
 }
 ~~~
 
-Các hàm pageCount và extractPageText đại diện cho adapter của thư viện PDF được chọn. Khi dùng PDF reader trả sẵn Document theo trang, vẫn cần kiểm tra metadata page number của reader và chuẩn hóa về quy ước 1-based của ứng dụng. Không giả định mọi thư viện đều dùng cùng tên trường hoặc cùng cách đánh số trang.
+The pageCount and extractPageText functions represent the adapter for the chosen PDF library. Even when using a PDF reader that returns per-page Documents directly, inspect the reader's page number metadata and normalize it to the application's 1-based convention. Never assume every library uses the same field name or page numbering scheme.
 
-Với Markdown, parser nên trả một ExtractedSegment cho mỗi section hoặc đoạn có source span. Ví dụ locator của một section có thể chứa heading_path, line_start và line_end. Nếu một section quá dài, chunker sẽ chia nhỏ và tính locator cụ thể cho từng phần. Giữ nguyên thứ tự heading để tránh mất ngữ cảnh của tiêu đề cha.
+For Markdown, the parser should return one ExtractedSegment per section or paragraph with a source span. For instance, a section's locator can include heading_path, line_start, and line_end. If a section is too long, the chunker splits it further and computes specific locators for each part. Preserve heading order so parent heading context is not lost.
 
-## 5. Chia chunk nhưng giữ locator
+## 5. Chunking While Preserving Locators
 
-Chia chunk sau khi đã xác định ranh giới trang PDF hoặc source span Markdown. Với PDF, không ghép văn bản của trang 12 và trang 13 vào cùng một chunk nếu ứng dụng cần citation một trang chính xác. Với Markdown, có thể chia trong một section, nhưng mỗi chunk phải giữ line range hoặc anchor của phần văn bản đó.
+Chunk after determining PDF page boundaries or Markdown source spans. For PDFs, do not merge text from page 12 and page 13 into the same chunk if the application requires exact single-page citations. For Markdown, you can split within a section, but each chunk must retain the line range or anchor of that text segment.
 
-Các thông số cần quản lý:
+Parameters to manage:
 
-- chunk size tính theo token phù hợp với tokenizer của model;
-- overlap đủ để giữ ngữ cảnh nhưng không làm tăng chi phí không cần thiết;
-- chunker version để tái tạo kết quả khi quy tắc thay đổi;
-- giới hạn kích thước tối thiểu để tránh tạo embedding cho đoạn quá ngắn hoặc chỉ chứa ký tự nhiễu;
-- giới hạn tối đa số chunk trên mỗi tài liệu để phát hiện tệp bất thường.
+- chunk size measured in tokens matching the model's tokenizer;
+- overlap large enough to preserve context without inflating cost unnecessarily;
+- chunker version to reproduce results when rules change;
+- minimum size threshold to avoid embedding overly short or noisy snippets;
+- maximum chunk count per document to detect anomalous files.
 
-Mã tạo Document minh họa cách hợp nhất metadata nguồn, locator và chunk:
+Document creation code illustrating how to merge source metadata, locators, and chunks:
 
 ~~~java
 import java.util.ArrayList;
@@ -261,14 +261,14 @@ public final class SourceIngestionService {
         }
 
         if (!documents.isEmpty()) {
-            // VectorStore gọi EmbeddingModel để tạo vector rồi lưu Document.
+            // VectorStore calls EmbeddingModel to generate vectors and then stores the Documents.
             vectorStore.add(documents);
         }
     }
 
     private String stableChunkId(SourceDescriptor source, ChunkPart part) {
-        // Tạo SHA-256 từ tenant, source, version, locator, index và hash nội dung.
-        // Hàm canonicalize/hash được triển khai theo quy tắc của ứng dụng.
+        // Compute SHA-256 from tenant, source, version, locator, index, and content hash.
+        // canonicalize/hash functions are implemented according to the application's rules.
         return sha256Hex(canonicalize(source, part));
     }
 
@@ -307,46 +307,46 @@ public final class SourceIngestionService {
 }
 ~~~
 
-Đây là khung tích hợp: ứng dụng cần triển khai Chunker, parser và hàm SHA-256 theo tokenizer, thư viện và quy tắc locator đã chọn. Trong triển khai thật, hãy xác thực metadata locator trước khi ghi; các trường như tenant_id, source_id và source_version phải do server/source catalog cấp, không nhận tùy ý từ nội dung tệp hoặc request của người dùng.
+This is an integration skeleton: the application must implement Chunker, the parsers, and the SHA-256 function according to the chosen tokenizer, libraries, and locator rules. In real deployments, validate locator metadata before writing; fields such as tenant_id, source_id, and source_version must be issued by the server/source catalog, never accepted arbitrarily from file contents or user requests.
 
-Khi dùng Document constructor có ID tường minh, cần kiểm tra API của phiên bản Spring AI đang dùng. Nếu VectorStore backend tự sinh ID hoặc không hỗ trợ ID do ứng dụng chỉ định, lưu chunk_id trong metadata và duy trì bảng manifest ánh xạ chunk_id với ID thực tế của VectorStore. Không giả định mọi backend có cùng semantics upsert.
+When using the Document constructor with an explicit ID, check the API of the Spring AI version you are using. If a VectorStore backend generates IDs itself or does not support application-supplied IDs, store chunk_id in metadata and maintain a manifest table mapping chunk_id to the actual VectorStore ID. Never assume all backends share the same upsert semantics.
 
-## 6. Ghi VectorStore theo batch và kiểm soát tính toàn vẹn
+## 6. Batch Writing to VectorStore and Controlling Integrity
 
-Một tài liệu lớn có thể tạo hàng trăm hoặc hàng nghìn chunk. Không nên giữ toàn bộ nội dung và vector trong bộ nhớ nếu corpus lớn. Có thể xử lý theo batch giới hạn, ví dụ vài chục đến vài trăm Document tùy giới hạn request, token và năng lực provider. Kích thước batch cần được đo bằng throughput, tỷ lệ lỗi, bộ nhớ và giới hạn model.
+A large document can produce hundreds or thousands of chunks. Do not hold all contents and vectors in memory for large corpora. Process in bounded batches—for example, a few dozen to a few hundred Documents depending on request limits, token limits, and provider capacity. Tune batch size by measuring throughput, error rate, memory usage, and model limits.
 
-Quy trình ingest nên có manifest ghi nhận:
+The ingestion workflow should keep a manifest recording:
 
-- source_id, source_version và content_sha256;
-- parser_version, chunker_version, embedding_model và dimension;
-- số trang hoặc section đã trích xuất;
-- số chunk dự kiến, số chunk đã ghi và số chunk lỗi;
-- ingest_batch_id, thời điểm bắt đầu/kết thúc và trạng thái.
+- source_id, source_version, and content_sha256;
+- parser_version, chunker_version, embedding_model, and dimensions;
+- number of pages or sections extracted;
+- expected chunk count, written chunk count, and failed chunk count;
+- ingest_batch_id, start/end timestamps, and status.
 
-Mỗi batch nên được ghi nhận thành công sau khi VectorStore xác nhận thao tác. Nếu timeout khiến kết quả ghi không rõ ràng, hãy đối chiếu chunk_id hoặc ID đã ghi trước khi retry. ID xác định giúp retry có thể nhận diện cùng một chunk; tuy nhiên, việc ghi lặp có tạo bản sao hay ghi đè còn tùy backend. Phải kiểm tra semantics của VectorStore cụ thể và không coi add luôn là upsert.
+Each batch should be marked successful only after the VectorStore confirms the operation. If a timeout leaves the write outcome ambiguous, reconcile the written chunk_ids or IDs before retrying. Deterministic IDs help retries recognize the same chunk; however, whether repeated writes create duplicates or overwrite depends on the backend. Verify the specific VectorStore's semantics and never treat add as guaranteed upsert.
 
-Không chuyển phiên bản sang ACTIVE khi chỉ một phần batch đã ghi thành công. Nếu ingest thất bại giữa chừng, giữ trạng thái FAILED hoặc INDEXING để có thể tiếp tục theo manifest, hoặc xóa các chunk thuộc ingest_batch_id rồi chạy lại theo quy trình idempotent. Không xóa dữ liệu của phiên bản đang hoạt động khi phiên bản mới chưa được xác thực.
+Do not promote a version to ACTIVE when only part of the batches succeeded. If ingestion fails midway, keep the status as FAILED or INDEXING so you can resume from the manifest, or delete chunks belonging to ingest_batch_id and re-run using an idempotent flow. Never delete the active version's data before the new version has been validated.
 
-## 7. Truy xuất và dựng citation
+## 7. Retrieving and Building Citations
 
-Khi truy vấn, VectorStore trả về các Document phù hợp cùng metadata. Ứng dụng cần chuyển metadata thành một đối tượng citation có cấu trúc trước khi tạo câu trả lời.
+When queried, VectorStore returns matching Documents along with their metadata. The application needs to convert that metadata into a structured citation object before generating an answer.
 
-Quy tắc hiển thị:
+Display rules:
 
-- PDF: tên tài liệu, phiên bản và số trang vật lý; có thể hiển thị thêm nhãn trang in.
-- Markdown: tên tài liệu, phiên bản hoặc commit, heading path và line range nếu có.
-- Không có locator đáng tin cậy: chỉ hiển thị nguồn ở mức tài liệu và đánh dấu rằng không có vị trí cụ thể.
-- Không có metadata nguồn: đưa kết quả vào hàng chờ kiểm tra hoặc loại khỏi luồng tạo câu trả lời có citation.
+- PDF: document title, version, and physical page number; optionally also show the printed page label.
+- Markdown: document title, version or commit, heading path, and line range if available.
+- Without a reliable locator: display only document-level attribution and mark that no specific position is available.
+- Without source metadata: route the result to an inspection queue or exclude it from citation-backed answer generation.
 
-Ví dụ kết quả citation:
+Example citation output:
 
 ~~~text
-[C1] Incident Response Guide.pdf, phiên bản v3, trang PDF 12
+[C1] Incident Response Guide.pdf, version v3, PDF page 12
 [C2] vector-search.md, revision git:8a4c21d,
-     mục "Vector Search > Metadata Filter", dòng 80-112
+     section "Vector Search > Metadata Filter", lines 80-112
 ~~~
 
-Một luồng xử lý đơn giản:
+A straightforward processing flow:
 
 ~~~java
 List<Document> matches = vectorStore.similaritySearch(userQuery);
@@ -356,7 +356,7 @@ for (int i = 0; i < matches.size(); i++) {
     Document document = matches.get(i);
     Map<String, Object> metadata = document.getMetadata();
 
-    // Kiểm tra tenant, quyền truy cập và phiên bản ACTIVE trước khi sử dụng.
+    // Verify tenant, access permissions, and ACTIVE version before use.
     authorizationService.assertReadable(metadata, authenticatedPrincipal);
 
     String citationId = "C" + (i + 1);
@@ -370,33 +370,33 @@ String context = evidence.stream()
         .collect(Collectors.joining("\n\n"));
 ~~~
 
-Các kiểu RetrievedEvidence, Citation, citationFactory và authorizationService là thành phần của ứng dụng. Ví dụ minh họa thứ tự xử lý: truy xuất, kiểm tra quyền và phiên bản, tạo citation ID, sau đó mới xây context gửi cho chat model. Nếu cần filter theo tenant hoặc source_version ngay trong truy vấn, hãy tạo filter từ principal và source catalog phía server; không dùng filter do client tự khai báo làm bằng chứng phân quyền.
+Types such as RetrievedEvidence, Citation, citationFactory, and authorizationService are application components. The example illustrates the processing order: retrieve, check permissions and version, generate citation IDs, and only then build the context sent to the chat model. If you need to filter by tenant or source_version during the query itself, construct the filter server-side from the principal and source catalog; never treat client-supplied filters as authorization proof.
 
-Chat model có thể được yêu cầu trả về các citation ID như C1 hoặc C2. Sau khi nhận câu trả lời, backend phải kiểm tra mọi ID được trích dẫn có nằm trong tập evidence đã gửi hay không. Backend tự dựng danh sách nguồn cuối cùng từ metadata đã xác thực. Không để model tự tạo URL, tên tệp, số trang hoặc phiên bản vì các giá trị đó có thể bị bịa.
+The chat model can be instructed to return citation IDs such as C1 or C2. After receiving the response, the backend must verify that every cited ID belongs to the evidence set that was provided. The backend builds the final source list itself from verified metadata. Never let the model invent URLs, filenames, page numbers, or versions, as those values may be hallucinated.
 
-Với tài liệu nhạy cảm, citation không nên làm lộ đường dẫn filesystem hoặc URL lưu trữ có token. Dùng endpoint tham chiếu do ứng dụng kiểm soát; endpoint đó kiểm tra lại quyền khi người dùng mở nguồn.
+For sensitive documents, citations should not expose filesystem paths or storage URLs containing tokens. Use application-controlled reference endpoints that re-verify permissions when the user opens the source.
 
-## 8. Nhập phiên bản mới mà không làm mất khả năng truy vết
+## 8. Ingesting a New Version Without Losing Traceability
 
-Giả sử tài liệu incident-response.pdf được cập nhật từ v3 lên v4. Không ghi đè metadata version của các chunk cũ vì khi cần kiểm tra câu trả lời trước đây, ứng dụng phải biết nội dung nào đã được sử dụng.
+Suppose incident-response.pdf is updated from v3 to v4. Do not overwrite the version metadata of old chunks, because when auditing past answers, the application must know what content was actually used.
 
-Quy trình thay phiên bản:
+Version replacement workflow:
 
-1. Tạo manifest mới với cùng source_id, source_version mới và content_sha256 mới; trạng thái STAGING.
-2. Trích xuất PDF theo trang hoặc Markdown theo heading/dòng; ghi parser_version.
-3. Chunk nội dung, tạo chunk_id theo version mới và ghi số lượng dự kiến.
-4. Ghi vector theo batch; cập nhật số lượng thành công và lỗi vào manifest.
-5. Kiểm tra số trang/section, locator, metadata bắt buộc, số chunk và khả năng tìm kiếm.
-6. Chuyển phiên bản mới sang ACTIVE và cập nhật source catalog trong một thao tác có kiểm soát.
-7. Chuyển phiên bản cũ sang RETIRED; giữ lại theo thời hạn lưu trữ và chỉ xóa sau khi không còn yêu cầu truy vết.
+1. Create a new manifest with the same source_id, the new source_version, and the new content_sha256; status STAGING.
+2. Extract the PDF by page or Markdown by heading/line; record parser_version.
+3. Chunk the content, generate chunk_ids under the new version, and record the expected chunk count.
+4. Write vectors in batches; update success and failure counts in the manifest.
+5. Validate page/section counts, locators, required metadata, chunk count, and searchability.
+6. Transition the new version to ACTIVE and update the source catalog in a controlled operation.
+7. Transition the old version to RETIRED; retain it per the retention policy and delete it only when traceability is no longer required.
 
-Nếu backend không hỗ trợ giao dịch bao trùm cả manifest và VectorStore, hãy dùng trạng thái chuyển tiếp và cơ chế phục hồi. Ví dụ, source catalog chỉ trỏ đến version mới sau khi mọi batch đã xác nhận. Truy vấn trong thời gian chuyển đổi chỉ đọc version ACTIVE đã công bố. Cần xác định cách xử lý request đang chạy khi active version thay đổi.
+If the backend does not support transactions spanning both the manifest and VectorStore, use transitional states and recovery mechanisms. For example, point the source catalog to the new version only after all batches confirm. Queries during cutover read only the published ACTIVE version. Define how in-flight requests are handled when the active version changes.
 
-Khi parser hoặc chunker thay đổi nhưng nội dung nguồn không đổi, cân nhắc tạo pipeline revision mới. Metadata parser_version và chunker_version giúp giải thích vì sao số chunk, ranh giới và citation khác nhau. Nếu embedding model hoặc dimension thay đổi, tạo generation tách biệt để không trộn vector thuộc các không gian embedding khác nhau.
+When the parser or chunker changes while source content stays the same, consider creating a new pipeline revision. The parser_version and chunker_version metadata help explain why chunk counts, boundaries, and citations differ. If the embedding model or dimensions change, create a separate generation so vectors from incompatible embedding spaces are never mixed.
 
-## 9. Kiểm tra dữ liệu trong PGvector
+## 9. Inspecting Data in PGvector
 
-Nếu dùng schema PGvector có cột metadata dạng JSON/JSONB, có thể kiểm tra phân bố chunk theo nguồn và phiên bản. Thay tên bảng/cột theo cấu hình thực tế:
+If using a PGvector schema with a JSON/JSONB metadata column, you can inspect chunk distribution by source and version. Adjust table/column names to match your actual configuration:
 
 ~~~sql
 SELECT
@@ -412,7 +412,7 @@ GROUP BY
 ORDER BY source_id, source_version;
 ~~~
 
-Tìm PDF chunk thiếu page number:
+Find PDF chunks missing a page number:
 
 ~~~sql
 SELECT COUNT(*) AS missing_pdf_page
@@ -421,7 +421,7 @@ WHERE metadata ->> 'source_type' = 'pdf'
   AND metadata ->> 'page_number' IS NULL;
 ~~~
 
-Tìm Markdown chunk thiếu locator:
+Find Markdown chunks missing a locator:
 
 ~~~sql
 SELECT COUNT(*) AS missing_markdown_locator
@@ -431,42 +431,42 @@ WHERE metadata ->> 'source_type' = 'markdown'
   AND metadata ->> 'line_start' IS NULL;
 ~~~
 
-Các truy vấn này là kiểm tra cấu trúc metadata, không thay thế kiểm tra nội dung. Một page_number tồn tại vẫn có thể sai nếu parser đánh số từ 0 hoặc dùng số trang in. Cần đối chiếu một số chunk với tệp nguồn thực tế. Với bảng lớn, cân nhắc index cho các trường metadata thường lọc và kiểm tra query plan trước khi chạy truy vấn thống kê toàn bảng trong giờ cao điểm.
+These queries check metadata structure, not content accuracy. A present page_number can still be wrong if the parser uses 0-based indexing or printed page numbers. Spot-check several chunks against the actual source files. For large tables, consider indexing frequently filtered metadata fields and inspect the query plan before running full-table aggregation queries during peak hours.
 
-## 10. Kiểm thử thực hành
+## 10. Practical Testing
 
-Chuẩn bị tối thiểu một file Markdown có nhiều heading và một PDF có ít nhất ba trang. Tạo các chuỗi canary giả lập riêng biệt trong từng nguồn, chẳng hạn MARKDOWN-CANARY-82A1 và PDF-CANARY-91B4. Không dùng dữ liệu khách hàng hoặc bí mật thật làm dữ liệu kiểm thử.
+Prepare at least one Markdown file with multiple headings and one PDF with at least three pages. Create distinct synthetic canary strings in each source, such as MARKDOWN-CANARY-82A1 and PDF-CANARY-91B4. Never use real customer data or live secrets as test data.
 
-| Kịch bản | Thao tác | Kết quả mong đợi |
+| Scenario | Action | Expected Result |
 | --- | --- | --- |
-| Markdown nhiều section | Nhập tệp có heading cấp 1, 2 và nhiều đoạn văn | Mỗi chunk giữ heading path và line range tương ứng |
-| PDF nhiều trang | Nhập PDF có nội dung khác nhau ở trang 1, 2 và 3 | Chunk giữ page_number vật lý 1-based |
-| Trang PDF scan | Nhập PDF không có text layer | OCR được chạy hoặc tài liệu bị đánh dấu không trích xuất được; không tạo chunk rỗng |
-| Chunk overlap | Chia section/trang dài với overlap | Chunk liền kề có ngữ cảnh chồng lặp nhưng locator vẫn thuộc đúng section/trang |
-| Citation | Hỏi nội dung chỉ có trong một trang PDF hoặc một heading Markdown | Citation trỏ đến đúng tài liệu, version và locator |
-| Cùng nội dung, hai tenant | Nhập hai bản sao ở tenant khác nhau | Truy vấn của mỗi tenant chỉ nhận tài liệu được phép |
-| Nhập lại cùng version | Chạy lại cùng một ingest batch | Không tạo bản sao ngoài ý muốn; manifest phản ánh cùng tập chunk |
-| Cập nhật tài liệu | Đổi nội dung, tăng source_version và nhập lại | Version mới được xác thực trước khi active; version cũ còn truy vết được |
-| Parser thay đổi | Chạy lại cùng nguồn với parser_version mới | Manifest cho biết pipeline revision và số chunk mới |
-| Thiếu metadata | Cố ý bỏ page_number hoặc heading_path trong fixture | Validation từ chối publish version hoặc đưa chunk vào hàng chờ sửa |
+| Multi-section Markdown | Ingest a file with level-1, level-2 headings and multiple paragraphs | Each chunk keeps its corresponding heading path and line range |
+| Multi-page PDF | Ingest a PDF with distinct content on pages 1, 2, and 3 | Chunks keep 1-based physical page_number |
+| Scanned PDF page | Ingest a PDF without a text layer | OCR runs or the document is flagged as unextractable; no empty chunks created |
+| Chunk overlap | Split a long section/page with overlap | Adjacent chunks share overlapping context while locators remain within the right section/page |
+| Citation | Ask about content present on only one PDF page or Markdown heading | Citation points to the exact document, version, and locator |
+| Same content, two tenants | Ingest two copies under different tenants | Each tenant's queries receive only authorized documents |
+| Re-ingesting same version | Re-run the same ingest batch | No unintended duplicates; manifest reflects the same chunk set |
+| Updating a document | Modify content, bump source_version, and re-ingest | New version is validated before becoming active; old version remains traceable |
+| Parser change | Re-run the same source with a new parser_version | Manifest records the new pipeline revision and chunk count |
+| Missing metadata | Intentionally omit page_number or heading_path in a fixture | Validation rejects publishing the version or routes chunks to a repair queue |
 
-Sau khi nhập, kiểm tra trực tiếp một vài chunk từ mỗi trang PDF và mỗi section Markdown. Mở nguồn đúng version, xác nhận văn bản chunk thực sự nằm trong locator được ghi. Sau đó chạy truy vấn, kiểm tra citation ID và xác nhận backend chỉ dựng citation từ metadata của các Document đã được kiểm tra quyền.
+After ingestion, inspect a few chunks directly from each PDF page and each Markdown section. Open the exact version of the source and verify that the chunk text actually resides at the recorded locator. Then run queries, check citation IDs, and confirm the backend builds citations solely from metadata of authorized Documents.
 
-## 11. Tiêu chí hoàn thành bài thực hành
+## 11. Practice Completion Criteria
 
-- [ ] Nhập được ít nhất một file Markdown và một file PDF.
-- [ ] Mỗi nguồn có source_id, source_version và content_sha256.
-- [ ] PDF được trích xuất theo trang và page_number được chuẩn hóa 1-based.
-- [ ] Markdown giữ heading path và line range hoặc anchor ổn định.
-- [ ] Chunk không mất locator của nguồn gốc.
-- [ ] Mỗi Document lưu source metadata, parser/chunker version và embedding model.
-- [ ] chunk_id ổn định trong cùng một version và phân biệt được các version.
-- [ ] VectorStore nhận Document và tạo embedding thành công.
-- [ ] Truy vấn trả về citation có tên nguồn, version và locator hợp lệ.
-- [ ] Backend kiểm tra quyền và phiên bản trước khi đưa nội dung vào prompt hoặc trả citation.
-- [ ] Nhập phiên bản mới không làm mất khả năng truy vết phiên bản cũ.
-- [ ] Có manifest để đối chiếu số trang, số chunk, batch thành công và lỗi.
+- [ ] At least one Markdown file and one PDF file are ingested.
+- [ ] Every source has source_id, source_version, and content_sha256.
+- [ ] PDFs are extracted by page and page_number is normalized to 1-based.
+- [ ] Markdown retains heading path and line range or a stable anchor.
+- [ ] Chunks never lose the locator of their origin.
+- [ ] Every Document stores source metadata, parser/chunker version, and embedding model.
+- [ ] chunk_id is stable within a version and distinguishes across versions.
+- [ ] VectorStore accepts Documents and generates embeddings successfully.
+- [ ] Queries return citations with valid source name, version, and locator.
+- [ ] Backend verifies permissions and version before adding content to prompts or returning citations.
+- [ ] Ingesting a new version preserves traceability of older versions.
+- [ ] A manifest exists to reconcile page counts, chunk counts, successful batches, and errors.
 
-## Kết luận
+## Conclusion
 
-Muốn có citation đáng tin cậy, phải giữ nguồn và locator từ lúc trích xuất chứ không thể khôi phục chính xác sau khi chỉ còn văn bản chunk. PDF cần page number vật lý; Markdown cần heading path cùng line range hoặc anchor. source_id và source_version giúp quản lý vòng đời tài liệu, còn chunk_id và manifest giúp ingest có thể đối chiếu và phục hồi. Khi các metadata này đi cùng Document vào Spring AI VectorStore, ứng dụng có thể truy xuất ngữ nghĩa và tạo câu trả lời có nguồn dẫn kiểm chứng được.
+To produce reliable citations, source identity and locators must be preserved from extraction time—they cannot be accurately reconstructed after only chunk text remains. PDFs require physical page numbers; Markdown requires heading paths with line ranges or anchors. source_id and source_version manage the document lifecycle, while chunk_id and the manifest make ingestion reconcilable and recoverable. When this metadata travels alongside each Document into Spring AI VectorStore, the application can perform semantic retrieval and generate answers with verifiable citations.

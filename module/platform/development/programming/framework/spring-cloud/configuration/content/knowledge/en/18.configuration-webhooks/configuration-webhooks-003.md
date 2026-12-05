@@ -1,44 +1,44 @@
-# Ánh xạ tệp thay đổi sang ứng dụng bị ảnh hưởng
+# Mapping changed files to affected applications
 
-Khi cấu hình được lưu trong Git, một lần push có thể thay đổi nhiều tệp cùng lúc. Config Server cần biết những ứng dụng nào bị ảnh hưởng để phát sự kiện refresh đến đúng nhóm Config Client. Spring Cloud Config Monitor hỗ trợ tiếp nhận webhook từ hệ thống quản lý Git, phân tích danh sách đường dẫn tệp được thêm, sửa hoặc xóa, rồi ánh xạ các đường dẫn đó thành tên ứng dụng cần refresh.
+When configuration is stored in Git, a single push can modify multiple files at once. Config Server needs to know which applications are affected in order to publish a refresh event to the right group of Config Clients. Spring Cloud Config Monitor supports receiving webhooks from Git management systems, parsing the list of added, modified, or removed file paths, and mapping those paths to the application names that need to refresh.
 
-Ánh xạ này thường dựa trên quy ước tên tệp của Config Repository. Tệp riêng như cấu hình của một dịch vụ có thể chỉ kích hoạt ứng dụng đó; tệp chung như application.yml có thể ảnh hưởng đến mọi ứng dụng. Với cấu trúc repository tùy chỉnh, một tệp dùng chung cho nhiều dịch vụ hoặc tên ứng dụng khác tên cấu hình từ xa, cần thiết kế bộ ánh xạ rõ ràng và kiểm tra trước khi bật webhook production.
+This mapping typically relies on the Config Repository's file naming conventions. A service-specific file such as one service's configuration can trigger only that application; a shared file such as `application.yml` can affect every application. With custom repository layouts, a file shared across multiple services, or an application name that differs from the remote configuration name, you need to design an explicit mapping and test it before enabling production webhooks.
 
-## 1. Luồng từ Git webhook đến Config Client
+## 1. Flow from Git webhook to Config Client
 
-Spring Cloud Config Monitor cung cấp endpoint nhận webhook, thường là POST /monitor. Sau khi nhận payload, monitor extractor đọc các đường dẫn file thay đổi và xác định application đích. Config Server phát sự kiện refresh qua Spring Cloud Bus; các client được nhắm mục tiêu nhận sự kiện và tự đọc lại cấu hình từ Config Server.
+Spring Cloud Config Monitor provides a webhook receiver endpoint, typically POST `/monitor`. After receiving the payload, the monitor extractor reads the changed file paths and determines the target applications. Config Server publishes a refresh event over Spring Cloud Bus; targeted clients receive the event and re-read their configuration from Config Server.
 
     flowchart LR
-        G[Git push / merge] --> W[Webhook của Git provider]
+        G[Git push / merge] --> W[Git provider webhook]
         W --> M[Config Server /monitor]
-        M --> X[Trích xuất đường dẫn file]
-        X --> A[Ánh xạ sang application]
+        M --> X[Extract file paths]
+        X --> A[Map to application]
         A --> B[Spring Cloud Bus event]
         B --> C1[Client order-service]
         B --> C2[Client payment-service]
         B --> C3[Client catalog-service]
-        C1 --> S[Config Server: đọc lại Environment]
+        C1 --> S[Config Server: re-read Environment]
         C2 --> S
         C3 --> S
 
-Các thành phần có trách nhiệm riêng:
+Each component has a distinct responsibility:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Git provider | Gửi webhook sau push, merge hoặc thay đổi ref |
-| Config Monitor | Đọc payload và trích xuất các đường dẫn file thay đổi |
-| Path-to-application mapping | Xác định application bị ảnh hưởng từ tên hoặc đường dẫn file |
-| Config Server | Phát sự kiện refresh có phạm vi đích |
-| Spring Cloud Bus | Phân phối sự kiện đến các instance phù hợp |
-| Config Client | Đọc lại cấu hình theo application, profile và label của chính nó |
+| Git provider | Sends webhook after a push, merge, or ref change |
+| Config Monitor | Reads the payload and extracts changed file paths |
+| Path-to-application mapping | Determines affected applications from filenames or file paths |
+| Config Server | Publishes a scoped refresh event |
+| Spring Cloud Bus | Distributes the event to matching instances |
+| Config Client | Re-reads configuration according to its own application, profile, and label |
 
-Webhook chỉ mang thông tin về thay đổi và các đường dẫn liên quan. Nó không phải bản sao cấu hình mới và không thay thế Config Server. Client vẫn cần kết nối được Config Server để lấy Environment mới.
+A webhook only carries information about the change and the associated paths. It is not a copy of the new configuration and does not replace Config Server. Clients still need connectivity to Config Server to retrieve the new Environment.
 
-## 2. Bật webhook monitor trên Config Server
+## 2. Enabling webhook monitor on Config Server
 
-Config Server cần có module Spring Cloud Config Monitor để nhận webhook. Khi muốn phân phối sự kiện đến các client, server cũng cần tham gia Spring Cloud Bus với binder tương ứng, chẳng hạn RabbitMQ hoặc Kafka.
+Config Server requires the Spring Cloud Config Monitor module to receive webhooks. When you want to distribute events to clients, the server must also join Spring Cloud Bus with the corresponding binder, such as RabbitMQ or Kafka.
 
-Ví dụ dependency Maven cho Config Server dùng RabbitMQ:
+Maven dependencies example for Config Server using RabbitMQ:
 
     <dependencies>
         <dependency>
@@ -59,9 +59,9 @@ Ví dụ dependency Maven cho Config Server dùng RabbitMQ:
         </dependency>
     </dependencies>
 
-Config Server và các client cần dùng phiên bản Spring Cloud tương thích với Spring Boot. Nếu hạ tầng chọn Kafka, thay Bus AMQP starter bằng Bus Kafka starter ở các ứng dụng tham gia cùng Bus.
+Config Server and clients must use Spring Cloud versions compatible with Spring Boot. If the infrastructure uses Kafka, replace the Bus AMQP starter with the Bus Kafka starter across applications participating in the same Bus.
 
-Config Server cần cấu hình Git backend như bình thường và kết nối cùng broker với các client:
+Config Server needs its Git backend configured as usual and must connect to the same broker as the clients:
 
     spring:
       application:
@@ -83,13 +83,13 @@ Config Server cần cấu hình Git backend như bình thường và kết nối
         ssl:
           enabled: true
 
-Các giá trị credential trong ví dụ là tên biến minh họa. Trong triển khai thật, cấp username, password và certificate từ secret manager hoặc nền tảng triển khai; không lưu bí mật dạng rõ trong Git.
+The credential values in the example are illustrative variable names. In real deployments, supply usernames, passwords, and certificates from a secret manager or deployment platform; do not store plaintext secrets in Git.
 
-Config Monitor cung cấp endpoint /monitor để nhận payload webhook. Đây là endpoint monitor, không phải endpoint Actuator refresh của một client. Endpoint /actuator/busrefresh là cách phát sự kiện Bus thủ công; webhook monitor là cách phát sự kiện tự động sau khi nhận thông báo từ Git provider.
+Config Monitor provides the `/monitor` endpoint to receive webhook payloads. This is a monitor endpoint, not a client's Actuator refresh endpoint. `/actuator/busrefresh` is a manual way to publish a Bus event; webhook monitor is an automated way to publish an event after receiving a notification from the Git provider.
 
-## 3. Cấu hình Bus trên các Config Client
+## 3. Configuring Bus on Config Clients
 
-Mỗi client cần tham gia cùng Bus destination và cùng loại binder để nhận sự kiện. Ví dụ client dùng RabbitMQ:
+Each client must join the same Bus destination and binder type to receive events. Client example using RabbitMQ:
 
     spring:
       application:
@@ -111,56 +111,56 @@ Mỗi client cần tham gia cùng Bus destination và cùng loại binder để 
         ssl:
           enabled: true
 
-Áp dụng cấu hình tương ứng cho từng client tham gia. Các giá trị cần nhất quán trong cùng phạm vi Bus gồm:
+Apply equivalent configuration to each participating client. Settings that must remain consistent within the same Bus scope include:
 
-- Loại binder: RabbitMQ hoặc Kafka.
-- Địa chỉ broker hoặc cluster.
-- Destination, ví dụ config-events.
-- Cơ chế xác thực, quyền publish/consume và TLS.
-- Phạm vi môi trường: dev, staging và production nên được tách theo chính sách vận hành.
+- Binder type: RabbitMQ or Kafka.
+- Broker or cluster addresses.
+- Destination, for example `config-events`.
+- Authentication mechanism, publish/consume permissions, and TLS.
+- Environment isolation: dev, staging, and production should be separated according to operational policy.
 
-Client cần có Config Client starter và Bus starter. Khi nhận sự kiện refresh, client dùng application name, profile và label riêng để đọc lại cấu hình. Vì thế, một sự kiện có thể làm mới nhiều profile hoặc label của cùng một ứng dụng nếu chúng cùng khớp phạm vi application được nhắm mục tiêu.
+Clients need the Config Client starter and the Bus starter. When receiving a refresh event, a client uses its own application name, profile, and label to re-read configuration. Consequently, a single event can refresh multiple profiles or labels of the same application if they fall within the targeted application scope.
 
-## 4. Quy ước tên tệp mặc định và ứng dụng đích
+## 4. Default file naming conventions and target applications
 
-Với Config Repository theo quy ước tên tệp phổ biến, tên tệp thường cho biết application. Ví dụ:
+In a Config Repository following common naming conventions, the filename typically indicates the application. For example:
 
-| Tệp thay đổi | Application được ánh xạ | Phạm vi refresh thường gặp |
+| Changed file | Mapped application | Typical refresh scope |
 |---|---|---|
-| order-service.yml | order-service | Các instance của order-service |
-| order-service-prod.yml | order-service | Các instance order-service; client tự đọc profile đang cấu hình |
-| payment-service.properties | payment-service | Các instance của payment-service |
-| payment-service-dev.yml | payment-service | Các instance payment-service |
-| application.yml | Tất cả ứng dụng | Mọi client tham gia và được sự kiện nhắm tới |
-| application-prod.yml | Tất cả ứng dụng | Thường là refresh toàn bộ ứng dụng; profile được phân giải lại ở từng client |
+| order-service.yml | order-service | Instances of `order-service` |
+| order-service-prod.yml | order-service | `order-service` instances; each client reads its configured profile |
+| payment-service.properties | payment-service | Instances of `payment-service` |
+| payment-service-dev.yml | payment-service | Instances of `payment-service` |
+| application.yml | All applications | Every participating client targeted by the event |
+| application-prod.yml | All applications | Typically a system-wide refresh; profiles are re-resolved per client |
 
-Với quy ước mặc định, tệp application dùng chung có thể ảnh hưởng đến mọi ứng dụng vì nhiều client đều kế thừa các key từ nguồn này. Tệp riêng theo ứng dụng cho phép thu hẹp phạm vi refresh.
+Under default conventions, a shared `application` file can affect every application because many clients inherit keys from this source. Application-specific files allow narrowing the refresh scope.
 
-Tên file profile-specific như order-service-prod.yml vẫn gắn với application order-service. Profile trong tên tệp cho biết dữ liệu nào có thể thay đổi; cơ chế monitor mặc định chủ yếu ánh xạ sự kiện theo application. Không nên mặc định webhook chỉ refresh instance đang chạy profile prod. Nếu cần giới hạn chính xác theo profile hoặc label, cần cơ chế định tuyến sự kiện riêng và kiểm thử rõ ràng.
+Profile-specific filenames such as `order-service-prod.yml` still map to the `order-service` application. The profile in the filename indicates which data may have changed; the default monitor mechanism primarily maps events by application. Do not assume the webhook will only refresh instances running the `prod` profile. If exact filtering by profile or label is needed, a dedicated event routing mechanism and thorough testing are required.
 
-## 5. Tệp dùng chung và phạm vi ảnh hưởng
+## 5. Shared files and impact scope
 
-Một tệp có thể được nhiều ứng dụng sử dụng theo nhiều cách:
+A single file can be used by multiple applications in several ways:
 
-- Tệp application.yml hoặc application-prod.yml là cấu hình chung theo quy ước Config Server.
-- Một ứng dụng có thể dùng spring.cloud.config.name để lấy bộ cấu hình có tên khác spring.application.name.
-- Nhiều ứng dụng có thể cùng tham chiếu một cấu hình nền hoặc cùng đọc một key từ backend.
-- Một repository có thể dùng search paths hoặc thư mục con để tổ chức tệp.
+- `application.yml` or `application-prod.yml` is shared configuration under Config Server conventions.
+- An application may use `spring.cloud.config.name` to load a configuration set whose name differs from `spring.application.name`.
+- Multiple applications may reference a common base configuration or read the same key from the backend.
+- A repository may use search paths or subdirectories to organize files.
 
-Với tệp chung theo quy ước application, monitor có thể phát sự kiện refresh cho tất cả ứng dụng. Đây là phạm vi rộng và có thể làm nhiều client cùng truy cập Config Server, vì vậy nên tránh thay đổi không cần thiết trong tệp chung.
+For shared files following the `application` convention, monitor can publish a refresh event to all applications. This is a wide scope and can cause many clients to hit Config Server simultaneously, so unnecessary changes in shared files should be avoided.
 
-Với một file chia sẻ tự đặt tên như shared-messaging.yml, không nên giả định extractor mặc định hiểu rằng order-service, payment-service và catalog-service đều phụ thuộc vào file đó. Tên file không nhất thiết tương ứng một application. Hãy dùng một trong các cách:
+For a custom-named shared file like `shared-messaging.yml`, do not assume the default extractor knows that `order-service`, `payment-service`, and `catalog-service` all depend on that file. The filename does not necessarily correspond to an application. Use one of the following approaches:
 
-1. Đưa giá trị dùng chung vào application.yml nếu đúng với quy ước và phạm vi toàn hệ thống.
-2. Duy trì mapping tường minh từ shared file sang danh sách application bị ảnh hưởng.
-3. Viết PropertyPathNotificationExtractor tùy chỉnh để chuyển đổi đường dẫn file thành tập application đích.
-4. Phát một sự kiện refresh toàn phạm vi nếu không thể xác định chính xác các ứng dụng phụ thuộc và chi phí refresh toàn bộ là chấp nhận được.
+1. Place shared values in `application.yml` if appropriate for the convention and system-wide scope.
+2. Maintain an explicit mapping from the shared file to the list of affected applications.
+3. Write a custom `PropertyPathNotificationExtractor` to translate file paths into a set of target applications.
+4. Publish a broad refresh event if dependent applications cannot be determined precisely and the cost of a full refresh is acceptable.
 
-## 6. Payload webhook và danh sách file thay đổi
+## 6. Webhook payloads and changed-file lists
 
-Mỗi Git provider có định dạng payload riêng. Một sự kiện push thường chứa danh sách commit; trong từng commit có thể có các danh sách file added, modified và removed. Một số provider gửi danh sách thay đổi ở cấu trúc khác hoặc biểu diễn rename thành một lần xóa và một lần thêm.
+Each Git provider has its own payload format. A push event usually contains a list of commits; each commit may include `added`, `modified`, and `removed` file lists. Some providers send change lists in a different structure or represent renames as one deletion and one addition.
 
-Ví dụ payload rút gọn để minh họa dữ liệu cần trích xuất:
+Simplified payload example to illustrate the data to extract:
 
     {
       "commits": [
@@ -172,13 +172,13 @@ Ví dụ payload rút gọn để minh họa dữ liệu cần trích xuất:
       ]
     }
 
-Đây là ví dụ cấu trúc khái niệm; payload thực tế cần theo đúng Git provider và extractor được sử dụng. Config Monitor có các extractor cho một số provider phổ biến như GitHub, GitLab, Bitbucket và Gitea. Nếu payload của hệ thống không được nhận diện, cần bổ sung extractor phù hợp hoặc chuyển đổi payload tại gateway trước khi gửi đến monitor.
+This is a conceptual structure example; actual payloads must match the Git provider and the extractor in use. Config Monitor includes extractors for several popular providers such as GitHub, GitLab, Bitbucket, and Gitea. If your system's payload is not recognized, add an appropriate extractor or transform the payload at a gateway before sending it to monitor.
 
-Khi một push chứa nhiều commit, cần xét tất cả đường dẫn added, modified và removed. Gộp các application đích thành tập hợp để một ứng dụng chỉ nhận một sự kiện cho một lần xử lý webhook. Thay đổi xóa file cũng cần kích hoạt refresh vì giá trị trước đó có thể biến mất khỏi Environment.
+When a push contains multiple commits, consider all `added`, `modified`, and `removed` paths. Deduplicate target applications into a set so each application receives only one event per webhook handling. File deletions must also trigger refreshes because previous values may disappear from the Environment.
 
-## 7. Từ đường dẫn file sang application đích
+## 7. From file paths to target applications
 
-Có thể mô tả thuật toán ánh xạ ở mức khái niệm như sau:
+The mapping algorithm can be described conceptually as follows:
 
     function mapChangedPathsToApplications(paths):
         targets = empty set
@@ -203,23 +203,23 @@ Có thể mô tả thuật toán ánh xạ ở mức khái niệm như sau:
 
         return targets
 
-Hàm trên là thuật toán minh họa, không phải mã triển khai của Spring Cloud Config Monitor. Extractor mặc định và cách nhận diện profile suffix phụ thuộc phiên bản và loại payload. Hãy kiểm tra kết quả thực tế của monitor trước khi áp dụng mapping cho repository có quy ước phức tạp.
+The function above is an illustrative algorithm, not the implementation code of Spring Cloud Config Monitor. The default extractor and how profile suffixes are recognized depend on the version and payload type. Verify monitor's actual output before applying a mapping to a repository with complex conventions.
 
-Ví dụ bảng mapping do tổ chức tự quản lý:
+Example organization-managed mapping table:
 
-| Đường dẫn trong Git | Ứng dụng đích |
+| Path in Git | Target applications |
 |---|---|
 | config/order-service.yml | order-service |
 | config/payment-service-prod.yml | payment-service |
 | shared/observability.yml | order-service, payment-service, catalog-service |
-| shared/security-policy.yml | Tất cả ứng dụng có dùng policy này |
-| application.yml | Tất cả ứng dụng Config Client |
+| shared/security-policy.yml | All applications using this policy |
+| application.yml | All Config Client applications |
 
-Nếu sử dụng thư mục con, cần quyết định mapping dựa trên basename, path prefix hay cả hai. Ví dụ hai thư mục có thể cùng chứa file application.yml nhưng chỉ phục vụ một nhóm dịch vụ. Trong trường hợp đó, ánh xạ mặc định theo tên file có thể quá rộng; custom extractor nên xem cả path prefix.
+If subdirectories are used, decide whether mapping is based on basename, path prefix, or both. For example, two directories might each contain an `application.yml` file serving only a specific group of services. In that case, default mapping by filename alone can be too broad; a custom extractor should inspect the path prefix as well.
 
-## 8. Tên cấu hình từ xa khác tên ứng dụng runtime
+## 8. Remote configuration name differing from runtime application name
 
-Một trường hợp cần chú ý là client có:
+A notable case is when a client configures:
 
     spring:
       application:
@@ -228,32 +228,32 @@ Một trường hợp cần chú ý là client có:
         config:
           name: order-service
 
-Ứng dụng runtime có tên checkout-api nhưng yêu cầu Config Server lấy bộ cấu hình order-service. Bus định danh và định tuyến sự kiện thường gắn với identity của ứng dụng đang chạy, trong khi tên file trong repository lại gắn với config name.
+The runtime application is named `checkout-api`, yet it requests Config Server to load the `order-service` configuration set. The Bus typically ties identity and event routing to the running application's identity, whereas repository filenames tie to the config name.
 
-Nếu webhook extractor suy ra target order-service từ order-service.yml, nhưng Bus client có identity checkout-api, sự kiện có thể không đến client như mong muốn. Cần xác định rõ:
+If the webhook extractor infers the target `order-service` from `order-service.yml`, while the Bus client has identity `checkout-api`, the event may fail to reach the client as intended. Clearly define:
 
-- Tên ứng dụng runtime dùng trong Bus identity.
-- Tên cấu hình từ xa mà client yêu cầu.
-- Đường dẫn file thay đổi trong Git.
-- Mapping từ config name sang một hoặc nhiều Bus application target.
+- The runtime application name used for Bus identity.
+- The remote configuration name requested by the client.
+- The changed file path in Git.
+- The mapping from config name to one or more Bus application targets.
 
-Với hệ thống dùng config name khác runtime name, hãy cấu hình mapping tùy chỉnh hoặc thống nhất naming convention để webhook target đúng Bus identity. Kiểm tra trên staging bằng log event và một thay đổi cấu hình không nhạy cảm.
+For systems where the config name differs from the runtime name, configure a custom mapping or standardize naming conventions so webhooks target the right Bus identity. Verify in staging using event logs and a non-sensitive configuration change.
 
-## 9. Cấu hình extractor tùy chỉnh khi naming convention không đủ
+## 9. Custom extractor configuration when naming conventions are not enough
 
-Khi repository dùng thư mục con, shared files hoặc một config name được nhiều service sử dụng, extractor mặc định có thể không biểu diễn đúng quan hệ phụ thuộc. Có thể mở rộng cơ chế notification extraction bằng một implementation PropertyPathNotificationExtractor phù hợp với phiên bản Spring Cloud Config đang dùng.
+When a repository uses subdirectories, shared files, or a config name shared by multiple services, the default extractor may not accurately express dependency relationships. You can extend notification extraction with a `PropertyPathNotificationExtractor` implementation compatible with your Spring Cloud Config version.
 
-Thiết kế extractor nên:
+Extractor design should:
 
-- Nhận diện đúng provider payload hoặc nhận danh sách path đã được chuẩn hóa.
-- Chuẩn hóa dấu phân cách đường dẫn và loại bỏ path traversal hoặc dữ liệu không hợp lệ.
-- Phân biệt tệp application chung, tệp riêng theo application và tệp dùng chung tùy chỉnh.
-- Ánh xạ một path sang một hoặc nhiều Bus application target.
-- Loại trùng target khi một push thay đổi nhiều file cùng ứng dụng.
-- Xử lý added, modified, removed và rename nhất quán.
-- Không lấy tên ứng dụng tùy ý từ payload rồi phát sự kiện mà không kiểm tra allowlist.
+- Properly recognize the provider payload or accept a normalized list of paths.
+- Normalize path separators and reject path traversal or invalid data.
+- Distinguish shared `application` files, service-specific files, and custom shared files.
+- Map a path to one or more Bus application targets.
+- Deduplicate targets when a push touches multiple files for the same application.
+- Handle `added`, `modified`, `removed`, and renames consistently.
+- Never take arbitrary application names from the payload and emit events without allowlist validation.
 
-Ví dụ mapping có thể được quản lý như dữ liệu cấu hình:
+Example mapping managed as configuration data:
 
     webhook:
       path-mapping:
@@ -266,118 +266,118 @@ Ví dụ mapping có thể được quản lý như dữ liệu cấu hình:
           - payment-service
           - catalog-service
 
-Đây là cấu trúc quy ước do ứng dụng tự định nghĩa, không phải thuộc tính built-in của Config Server. Cần viết extractor đọc mapping này và phát event đúng destination. Nếu mapping thay đổi, phải kiểm thử để bảo đảm không bỏ sót ứng dụng phụ thuộc.
+This is an application-defined convention structure, not a built-in Config Server property. You need to write an extractor that reads this mapping and publishes events to the right destinations. If the mapping changes, test to ensure no dependent application is missed.
 
-## 10. Kiểm tra webhook endpoint
+## 10. Testing the webhook endpoint
 
-Sau khi cấu hình monitor và Bus, có thể thử gửi payload từ Git provider vào Config Server. Endpoint thường là:
+After configuring monitor and the Bus, you can test sending a payload from the Git provider to Config Server. The endpoint is typically:
 
     POST https://config-server.internal/monitor
 
-Không nên giả định một JSON tùy ý sẽ được extractor hiểu. Hãy dùng tính năng test webhook của provider hoặc payload mẫu chính thức tương ứng với extractor. Nếu dùng curl để thử, lấy payload từ một lần push thử nghiệm và gửi nguyên dạng với Content-Type phù hợp.
+Do not assume an arbitrary JSON will be understood by the extractor. Use the provider's webhook test feature or an official sample payload matching the extractor. If testing with `curl`, capture a payload from a test push and send it verbatim with the appropriate `Content-Type`.
 
-Một quy trình kiểm tra:
+A testing procedure:
 
-1. Tạo commit thay đổi một key không nhạy cảm trong order-service-prod.yml.
-2. Push commit lên đúng branch hoặc label mà Config Server đang phục vụ.
-3. Xác nhận Git provider gửi webhook đến /monitor và nhận phản hồi thành công.
-4. Kiểm tra log Config Server để biết payload được nhận và application đích được trích xuất.
-5. Kiểm tra broker có event tương ứng.
-6. Kiểm tra log Config Client order-service để xác nhận event được nhận.
-7. Gọi Config Server Environment endpoint để xác nhận client có thể lấy giá trị mới.
-8. Kiểm tra bean hoặc endpoint nghiệp vụ để xác nhận giá trị được áp dụng.
+1. Create a commit changing a non-sensitive key in `order-service-prod.yml`.
+2. Push the commit to the exact branch or label served by Config Server.
+3. Confirm the Git provider sends the webhook to `/monitor` and receives a success response.
+4. Inspect Config Server logs to confirm the payload was received and the target application extracted.
+5. Check the broker for the corresponding event.
+6. Check `order-service` Config Client logs to confirm the event was received.
+7. Query Config Server's Environment endpoint to verify the client can fetch the new value.
+8. Inspect a bean or business endpoint to verify the value is applied.
 
-Với một thay đổi trong application.yml, thử xác minh nhiều ứng dụng nhận sự kiện. Với file riêng, xác minh ứng dụng không liên quan không bị refresh nếu mapping được thiết kế chọn lọc.
+With a change in `application.yml`, verify that multiple applications receive the event. With an application-specific file, verify that unrelated applications are not refreshed if the mapping is selective.
 
-## 11. Branch, profile và label ảnh hưởng thế nào?
+## 11. How branch, profile, and label affect behavior
 
-Webhook thường được phát sau một push hoặc merge trên branch cụ thể. Config Server có thể phục vụ branch, tag hoặc label khác nhau tùy cấu hình của client. Việc một file thay đổi trên branch không được client sử dụng không nhất thiết có nghĩa client đó cần nạp lại cấu hình.
+Webhooks are usually emitted after a push or merge on a specific branch. Config Server can serve different branches, tags, or labels depending on client settings. A file changing on a branch not used by a client does not necessarily mean that client needs to reload configuration.
 
-Để tránh refresh không cần thiết:
+To prevent unnecessary refreshes:
 
-- Chỉ cấu hình Git provider gửi webhook từ branch được dùng làm nguồn cấu hình của môi trường đó.
-- Nếu nhiều môi trường dùng branch/label riêng, tách webhook hoặc mapping theo repository/ref khi provider hỗ trợ.
-- Nhớ rằng monitor mapping mặc định thường nhắm theo application, không phải lúc nào cũng nhắm chính xác theo profile hoặc label.
-- Nếu cần định tuyến theo branch/profile/label, bổ sung logic kiểm tra ref trong payload và mapping sự kiện; xác minh đúng semantics của provider.
+- Configure the Git provider to send webhooks only from branches used as configuration sources for that environment.
+- If multiple environments use separate branches/labels, separate webhooks or mappings by repository/ref when supported by the provider.
+- Remember that default monitor mapping typically targets by application, not always precisely by profile or label.
+- If routing by branch/profile/label is required, add logic to inspect the `ref` in the payload and map events accordingly; verify exact provider semantics.
 
-Khi client nhận event, client tự yêu cầu cấu hình theo profile và label đang chạy. Vì thế một event application-level có thể làm nhiều instance của cùng application đọc lại các ref khác nhau. Đây là lý do phải xác định rõ phạm vi refresh trước khi dùng một repository cho nhiều môi trường.
+When a client receives an event, it requests configuration for its currently running profile and label. Therefore, an application-level event can cause multiple instances of the same application to re-read different refs. That is why refresh scope must be clearly defined before sharing one repository across multiple environments.
 
-## 12. Bảo mật webhook và sự kiện refresh
+## 12. Securing webhooks and refresh events
 
-Endpoint /monitor có thể dẫn tới việc nhiều ứng dụng nạp cấu hình mới. Nếu người ngoài có thể gửi payload giả, họ có thể kích hoạt refresh ngoài kế hoạch hoặc gây tải lớn lên Config Server, broker và client.
+The `/monitor` endpoint can cause many applications to load new configuration. If outsiders can send forged payloads, they can trigger unscheduled refreshes or place heavy load on Config Server, the broker, and clients.
 
-Các biện pháp cần có:
+Required safeguards:
 
-- Chỉ cho Git provider hoặc gateway được phép gọi endpoint monitor.
-- Dùng HTTPS/TLS và xác minh chữ ký webhook hoặc shared secret theo cơ chế của provider.
-- Xác thực chữ ký trên raw request body trước khi tin các đường dẫn trong payload.
-- Giới hạn IP nguồn nếu provider có dải IP ổn định và quy trình cập nhật dải IP rõ ràng.
-- Rate limit, giới hạn kích thước body và từ chối payload sai định dạng.
-- Allowlist repository, branch/ref và application có quyền kích hoạt.
-- Không cho payload chỉ định URL, shell command hoặc tên target tùy ý.
-- Ghi audit repository, ref, commit, danh sách path, target và thời điểm; không ghi secret.
-- Bảo vệ broker bằng TLS, credential riêng và quyền publish/consume tối thiểu.
+- Allow only authorized Git providers or gateways to call the monitor endpoint.
+- Use HTTPS/TLS and verify webhook signatures or shared secrets according to the provider's mechanism.
+- Verify signatures over the raw request body before trusting paths in the payload.
+- Restrict source IPs if the provider has stable IP ranges and a clear IP-range update process.
+- Apply rate limiting, body size limits, and reject malformed payloads.
+- Allowlist repositories, branches/refs, and applications permitted to trigger refreshes.
+- Never allow payloads to specify arbitrary URLs, shell commands, or arbitrary target names.
+- Audit repository, ref, commit, path list, targets, and timestamps; do not log secrets.
+- Secure the broker with TLS, dedicated credentials, and least-privilege publish/consume permissions.
 
-Không giả định việc endpoint có mặt đồng nghĩa chữ ký webhook đã được xác minh. Kiểm tra rõ nơi thực hiện signature validation: gateway, security filter hoặc thành phần tích hợp của hệ thống. Nếu thiếu bước xác minh, payload có thể bị giả mạo.
+Do not assume the presence of the endpoint means webhook signatures are verified. Explicitly verify where signature validation occurs: gateway, reverse proxy, or an integration component of the system. Without this verification step, payloads can be spoofed.
 
-## 13. Chống sự kiện lặp và kiểm soát tải
+## 13. Deduplicating events and controlling load
 
-Git provider có thể retry webhook khi timeout hoặc không nhận được phản hồi. Một lần push cũng có thể chứa nhiều commit và nhiều file. Vì vậy:
+Git providers may retry webhooks upon timeouts or missing responses. A single push can also contain multiple commits and multiple files. Therefore:
 
-- Dùng delivery ID hoặc commit/ref metadata để nhận biết webhook trùng khi provider cung cấp.
-- Gộp path thành tập hợp application đích trước khi phát sự kiện.
-- Xử lý sự kiện theo hướng idempotent: refresh lặp lại không được tạo tác dụng phụ nghiệp vụ.
-- Giới hạn số event trong một khoảng thời gian và tránh phát một event riêng cho mỗi file.
-- Theo dõi thời gian xử lý webhook, số target, số event publish và lỗi broker.
-- Với thay đổi hàng loạt, cân nhắc refresh theo nhóm hoặc theo đợt để tránh nhiều client đồng thời gọi Config Server.
+- Use the delivery ID or commit/ref metadata to detect duplicate webhooks when provided.
+- Aggregate paths into a set of target applications before publishing events.
+- Handle events idempotently: repeated refreshes must not cause business side effects.
+- Rate-limit events over a time window and avoid emitting a separate event per file.
+- Track webhook processing latency, target count, published event count, and broker errors.
+- For bulk changes, consider rolling or batched refreshes to prevent many clients from hitting Config Server simultaneously.
 
-Webhook trả phản hồi thành công không có nghĩa mọi client đã hoàn tất refresh. Nên ghi nhận trạng thái phát event và theo dõi client nhận event, thay vì coi HTTP response của Git provider là bằng chứng cuối cùng.
+A webhook returning a success response does not mean every client has completed refreshing. Record event publication status and monitor clients receiving events instead of treating the Git provider's HTTP response as final proof.
 
-## 14. Sự cố thường gặp
+## 14. Common issues
 
-| Hiện tượng | Nguyên nhân có thể có | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Git provider nhận 404 tại /monitor | Thiếu Config Monitor hoặc URL/path sai | Kiểm tra dependency, context path và reverse proxy |
-| Webhook nhận 401/403 | Chữ ký, authentication hoặc quyền không đúng | Kiểm tra cơ chế xác thực và policy tại gateway/server |
-| Webhook thành công nhưng không có client refresh | Server không phát Bus event hoặc thiếu Bus binder | Kiểm tra dependency, kết nối broker và log publish |
-| Sai ứng dụng bị refresh | Path extractor suy ra app name không đúng | Kiểm tra filename, profile suffix và mapping tùy chỉnh |
-| Tệp shared không refresh đủ client | Extractor mặc định không biết dependency graph | Bổ sung path-to-application mapping |
-| File application.yml gây refresh quá rộng | Đây là nguồn cấu hình chung | Xem lại phạm vi thay đổi hoặc tách cấu hình theo ứng dụng |
-| Client nhận event nhưng không lấy được config | Config Server URL, Git ref hoặc network client-to-server lỗi | Kiểm tra request Environment từ chính môi trường client |
-| Client lấy giá trị cũ | Config Server chưa cập nhật clone/cache hoặc branch không đúng | Kiểm tra commit, label, fetch policy và property sources |
-| Client refresh nhưng bean không đổi | Bean không hỗ trợ rebind/refresh scope | Kiểm tra Environment, bean lifecycle và hành vi runtime |
-| Webhook bị lặp | Provider retry hoặc nhiều commit/file tạo event trùng | Kiểm tra delivery ID, deduplication và batch target |
+| Git provider receives 404 at `/monitor` | Missing Config Monitor or wrong URL/path | Check dependencies, context path, and reverse proxy |
+| Webhook receives 401/403 | Invalid signature, authentication, or permissions | Check auth mechanism and policy at gateway/server |
+| Webhook succeeds but no client refreshes | Server not emitting Bus event or missing Bus binder | Check dependencies, broker connection, and publish logs |
+| Wrong application refreshes | Path extractor inferred incorrect app name | Check filename, profile suffix, and custom mapping |
+| Shared file does not refresh enough clients | Default extractor lacks dependency graph | Add path-to-application mapping |
+| `application.yml` causes overly broad refresh | It is a shared configuration source | Review change scope or split config by application |
+| Client receives event but cannot fetch config | Config Server URL, Git ref, or client-to-server network error | Test Environment request from the client's environment |
+| Client fetches stale values | Config Server has not updated clone/cache or wrong branch | Check commit, label, fetch policy, and property sources |
+| Client refreshes but bean does not change | Bean does not support rebind/refresh scope | Check Environment, bean lifecycle, and runtime behavior |
+| Webhook repeats | Provider retry or multiple commits/files producing duplicate events | Check delivery ID, deduplication, and target batching |
 
-## 15. Quy trình vận hành thay đổi cấu hình
+## 15. Configuration change operations workflow
 
-Một quy trình có kiểm soát có thể đi theo các bước:
+A controlled workflow can follow these steps:
 
-1. Review thay đổi cấu hình và xác định các file được thêm, sửa hoặc xóa.
-2. Xác định ứng dụng phụ thuộc vào từng file; kiểm tra file chung và mapping tùy chỉnh.
-3. Merge hoặc push vào branch/ref đã được phê duyệt.
-4. Git provider gửi webhook đến endpoint /monitor đã xác thực.
-5. Config Monitor trích xuất path và xác định tập application đích.
-6. Config Server phát refresh event qua Bus.
-7. Các client nhận event và đọc lại cấu hình theo profile/label riêng.
-8. Kiểm tra Environment, bean và hành vi ứng dụng ở các client mục tiêu.
-9. Theo dõi client ngoài phạm vi để bảo đảm không bị refresh ngoài dự kiến.
-10. Nếu có lỗi, rollback commit hoặc label rồi phát webhook/refresh event mới theo quy trình.
+1. Review configuration changes and identify added, modified, or removed files.
+2. Identify applications depending on each file; check shared files and custom mappings.
+3. Merge or push to an approved branch/ref.
+4. Git provider sends webhook to the authenticated `/monitor` endpoint.
+5. Config Monitor extracts paths and determines the target application set.
+6. Config Server publishes a refresh event over the Bus.
+7. Clients receive the event and re-read configuration for their own profile/label.
+8. Verify Environment, beans, and application behavior on target clients.
+9. Monitor out-of-scope clients to ensure no unexpected refreshes occurred.
+10. If errors occur, roll back the commit or label and issue a new webhook/refresh event per procedure.
 
-Với thay đổi ảnh hưởng toàn hệ thống, nên triển khai vào thời điểm có thể theo dõi và chuẩn bị rollback. Với file riêng của một dịch vụ, dùng mapping hẹp để tránh refresh toàn bộ client. Với file shared tùy chỉnh, duy trì dependency map như một phần được review cùng repository.
+For system-wide changes, deploy during an observable window with rollback prepared. For service-specific files, use narrow mappings to avoid refreshing all clients. For custom shared files, maintain the dependency map as an artifact reviewed alongside the repository.
 
-## 16. Checklist thiết kế mapping
+## 16. Mapping design checklist
 
-- [ ] Tên file tuân theo quy ước application/profile rõ ràng.
-- [ ] File application chung được nhận diện là phạm vi ảnh hưởng toàn cục.
-- [ ] File riêng theo service được ánh xạ đúng Bus application identity.
-- [ ] Tệp shared tùy chỉnh có dependency map hoặc extractor riêng.
-- [ ] Đã xét cả added, modified, removed và rename.
-- [ ] Đã xử lý nhiều commit và loại trùng application target.
-- [ ] Đã kiểm tra trường hợp spring.cloud.config.name khác spring.application.name.
-- [ ] Đã xác định branch/ref nào được phép kích hoạt webhook.
-- [ ] Payload được xác thực chữ ký/shared secret và giới hạn kích thước/tần suất.
-- [ ] Config Server và clients cùng kết nối đúng Bus destination.
-- [ ] Đã thử webhook trên staging và xác minh event đến đúng client.
-- [ ] Có log/audit và phương án rollback.
+- [ ] Filenames follow clear application/profile conventions.
+- [ ] Shared `application` files are recognized as having global impact scope.
+- [ ] Service-specific files map to the exact Bus application identity.
+- [ ] Custom shared files have a dedicated dependency map or custom extractor.
+- [ ] `added`, `modified`, `removed`, and renames are all handled.
+- [ ] Multiple commits are processed and application targets are deduplicated.
+- [ ] Cases where `spring.cloud.config.name` differs from `spring.application.name` are verified.
+- [ ] Allowed branches/refs for triggering webhooks are defined.
+- [ ] Payloads are verified via signature/shared secret with size and rate limits.
+- [ ] Config Server and clients connect to the exact same Bus destination.
+- [ ] Webhooks are tested in staging and events verified on the right clients.
+- [ ] Logging/auditing and a rollback plan are in place.
 
-Ánh xạ đường dẫn file sang application là bước quyết định phạm vi của một lần refresh tự động. Quy ước tên file chuẩn giúp xử lý các tệp riêng và tệp application chung; repository có shared files, thư mục tùy chỉnh hoặc config name khác runtime name cần mapping bổ sung. Khi kết hợp extractor đúng, webhook được xác thực, Bus được cấu hình đồng nhất và kết quả được kiểm tra ở từng client, một thay đổi Git có thể kích hoạt refresh đúng nhóm ứng dụng với khả năng truy vết và kiểm soát rõ ràng.
+Mapping file paths to applications determines the scope of an automated refresh. Standard naming conventions handle per-service files and shared `application` files; repositories with shared files, custom directories, or config names differing from runtime names require additional mapping. Combining an accurate extractor, authenticated webhooks, consistent Bus configuration, and per-client verification allows a Git change to refresh the right group of applications with clear traceability and control.

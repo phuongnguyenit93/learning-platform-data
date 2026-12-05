@@ -1,12 +1,12 @@
-# Lỗi định danh, khóa trùng và không tìm thấy dữ liệu vừa lưu
+# Identifier Errors, Duplicate Keys, and Saved Data Not Found
 
-Khi một entity đã được lưu nhưng không tìm thấy khi đọc lại, nguyên nhân thường nằm ở hợp đồng định danh hoặc phạm vi lưu trữ. Spring Data KeyValue xác định vị trí một entry bằng cặp **keyspace + ID**. Nếu ID không được mapping đúng, giá trị ID thay đổi, keyspace lúc ghi khác keyspace lúc đọc hoặc hai entity dùng chung một cặp khóa, kết quả có thể là ghi đè, lỗi khóa trùng hoặc `Optional.empty()`.
+When an entity has been saved but cannot be found when read back, the cause usually lies in the identifier contract or the storage scope. Spring Data KeyValue locates an entry by the pair **keyspace + ID**. If the ID is not mapped properly, the ID value changes, the keyspace at write time differs from the keyspace at read time, or two entities share the same key pair, the result can be an overwrite, a duplicate key error, or `Optional.empty()`.
 
-Một điểm cần hiểu rõ là `repository.save(entity)` không phải lúc nào cũng là thao tác insert. Spring Data kiểm tra entity có mới hay không rồi chọn `insert` hoặc `update`. Khi chẩn đoán, hãy kiểm tra ID, keyspace và nhánh save trước khi kết luận adapter làm mất dữ liệu.
+A key point to understand is that `repository.save(entity)` is not always an insert operation. Spring Data checks whether the entity is new and then chooses `insert` or `update`. When diagnosing, inspect the ID, keyspace, and save branch before concluding that the adapter lost data.
 
-## 1. Cặp keyspace và ID xác định vị trí entity
+## 1. The Keyspace and ID Pair Locates the Entity
 
-Spring Data KeyValue phân nhóm dữ liệu theo keyspace. Mỗi entity trong keyspace được định vị bằng ID:
+Spring Data KeyValue groups data by keyspace. Each entity inside a keyspace is located by its ID:
 
 ~~~text
 products
@@ -17,9 +17,9 @@ customers
 └── p-100 -> Customer
 ~~~
 
-ID `p-100` có thể xuất hiện ở cả `products` và `customers` vì hai entry thuộc hai keyspace khác nhau. Nhưng nếu hai entity cùng ghi vào keyspace `products` với ID `p-100`, chúng đang cạnh tranh cùng một vị trí.
+ID `p-100` can appear in both `products` and `customers` because the two entries belong to different keyspaces. However, if two entities both write to the `products` keyspace with ID `p-100`, they are competing for the same slot.
 
-Keyspace mặc định được suy ra từ kiểu entity nếu không khai báo riêng. Có thể đặt tên tường minh bằng `@KeySpace`:
+The default keyspace is derived from the entity type if not declared explicitly. You can specify a name explicitly using `@KeySpace`:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -55,18 +55,18 @@ public class Product {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `@KeySpace("products")` xác định vùng lưu trữ của Product.
-- `@Id` đánh dấu thuộc tính làm ID.
-- ID phải có giá trị ổn định và duy nhất trong keyspace đó.
-- Kiểu ID trong repository phải khớp kiểu thuộc tính ID.
+- `@KeySpace("products")` specifies the storage region for `Product`.
+- `@Id` marks the property as the ID.
+- The ID must have a stable value that is unique within that keyspace.
+- The ID type in the repository must match the type of the ID property.
 
-Với Spring Data KeyValue, hãy dùng `org.springframework.data.annotation.Id` để khai báo ID cho mapping của Spring Data. Không dựa vào một annotation có cùng tên từ persistence API khác nếu mapping context của KeyValue không nhận diện annotation đó.
+With Spring Data KeyValue, use `org.springframework.data.annotation.Id` to declare the ID for Spring Data mapping. Do not rely on an identically named annotation from another persistence API if the KeyValue mapping context does not recognize that annotation.
 
-## 2. Repository generic phải khớp kiểu ID của entity
+## 2. Repository Generic Must Match the Entity's ID Type
 
-Nếu thuộc tính ID là String, repository nên khai báo `KeyValueRepository<Product, String>`:
+If the ID property is `String`, the repository should declare `KeyValueRepository<Product, String>`:
 
 ~~~java
 import org.springframework.data.keyvalue.repository.KeyValueRepository;
@@ -76,9 +76,9 @@ public interface ProductRepository
 }
 ~~~
 
-Nếu entity dùng `UUID`, repository tương ứng phải khai báo `KeyValueRepository<Product, UUID>`. Không khai báo String chỉ vì request HTTP truyền ID dưới dạng chuỗi rồi giả định Map adapter sẽ tự chuyển đổi mọi giá trị.
+If the entity uses `UUID`, the corresponding repository must declare `KeyValueRepository<Product, UUID>`. Do not declare `String` just because HTTP requests pass IDs as strings and assume the Map adapter will automatically convert every value.
 
-Map sử dụng quy tắc so sánh khóa của Java. Các giá trị sau là những khóa khác nhau:
+Maps use Java's key equality rules. The following values are distinct keys:
 
 ~~~java
 Object first = "42";
@@ -87,98 +87,98 @@ Object second = 42L;
 System.out.println(first.equals(second)); // false
 ~~~
 
-Vì vậy, `findById("42")` không tìm thấy entry đã được ghi bằng ID kiểu `Long` có giá trị 42. Hãy chuyển đổi ID một lần tại biên ứng dụng và dùng cùng kiểu ở mọi đường ghi, đọc, cập nhật và xóa.
+Therefore, `findById("42")` will not find an entry written with a `Long` ID of value 42. Convert the ID once at the application boundary and use the same type across all write, read, update, and delete paths.
 
-## 3. Kiểm tra cách Spring Data nhận diện entity mới
+## 3. Checking How Spring Data Detects New Entities
 
-Khi gọi `save(entity)`, implementation repository dùng `EntityInformation.isNew(entity)` để quyết định thao tác:
+When `save(entity)` is called, the repository implementation uses `EntityInformation.isNew(entity)` to decide which operation to run:
 
-- Entity mới: gọi `KeyValueOperations.insert(entity)`.
-- Entity đã tồn tại theo chiến lược nhận diện: gọi `KeyValueOperations.update(id, entity)`.
+- New entity: calls `KeyValueOperations.insert(entity)`.
+- Existing entity according to the detection strategy: calls `KeyValueOperations.update(id, entity)`.
 
-Spring Data hỗ trợ các chiến lược nhận diện entity mới sau:
+Spring Data supports the following new-entity detection strategies:
 
-| Chiến lược | Điều kiện được xem là entity mới |
+| Strategy | Condition Considered a New Entity |
 |---|---|
-| Kiểm tra `@Version` | Thuộc tính version kiểu wrapper là `null`; kiểu primitive có giá trị mặc định 0 |
-| Kiểm tra `@Id` | Nếu không có version property, ID kiểu wrapper là `null`; ID primitive có giá trị mặc định 0 |
-| `Persistable.isNew()` | Entity tự cung cấp kết quả qua phương thức `isNew()` |
+| `@Version` inspection | Wrapper version property is `null`; primitive type has default value 0 |
+| `@Id` inspection | If no version property exists, wrapper ID is `null`; primitive ID has default value 0 |
+| `Persistable.isNew()` | Entity supplies the result itself via the `isNew()` method |
 
-Nếu entity có `@Version`, Spring Data xét version trước ID. Vì vậy một entity có ID được gán sẵn nhưng version vẫn là `null` có thể được xem là entity mới. Ngược lại, entity có ID khác null và không có version thường được xem là đã tồn tại.
+If an entity has `@Version`, Spring Data checks the version before the ID. Thus an entity with a pre-assigned ID whose version is still `null` can be considered a new entity. Conversely, an entity with a non-null ID and no version is typically considered existing.
 
-Nếu entity triển khai `Persistable`, Spring Data ủy quyền quyết định cho `isNew()` của entity. Khi đó, hãy bảo đảm trạng thái new/existing do ứng dụng trả về khớp với vòng đời thật của entity; một kết quả sai có thể khiến `save()` đi nhầm nhánh insert hoặc update.
+If an entity implements `Persistable`, Spring Data delegates the decision to the entity's `isNew()`. In that case, ensure the new/existing state returned by the application matches the entity's actual lifecycle; a wrong return value can send `save()` down the wrong insert or update branch.
 
-Đây là lý do `save()` không thể được hiểu đơn giản là “ID có rồi thì insert” hoặc “ID chưa có trong Map thì tự insert”. Hãy kiểm tra chiến lược nhận diện entity của mô hình đang dùng.
+This is why `save()` cannot simply be assumed to mean "if ID is present, insert" or "if ID is not yet in the Map, auto-insert". Inspect the entity detection strategy of the model in use.
 
-## 4. Phân biệt save, insert và update
+## 4. Distinguishing save, insert, and update
 
-Ba thao tác có mục đích khác nhau:
+The three operations serve different purposes:
 
-| API | Vai trò | Hành vi cần nhớ |
+| API | Role | Behavior to Remember |
 |---|---|---|
-| `repository.save(entity)` | Lưu theo trạng thái entity | Tự chọn insert hoặc update dựa trên `isNew` |
-| `operations.insert(entity)` | Thêm entity mới | Có thể sinh ID nếu cần và mapping có ID property phù hợp |
-| `operations.insert(id, entity)` | Thêm với ID chỉ định | ID không được null; nếu key đã tồn tại trong keyspace thì phát sinh lỗi khóa trùng |
-| `operations.update(id, entity)` | Ghi cập nhật theo ID chỉ định | Dùng ID truyền vào để định vị entry |
+| `repository.save(entity)` | Save according to entity state | Chooses insert or update based on `isNew` |
+| `operations.insert(entity)` | Insert a new entity | Can generate an ID if needed and mapping has a suitable ID property |
+| `operations.insert(id, entity)` | Insert with specified ID | ID must not be null; if the key already exists in the keyspace, a duplicate key error is thrown |
+| `operations.update(id, entity)` | Write update under specified ID | Uses the supplied ID to locate the entry |
 
-Ví dụ repository với ID được gán trước:
+Repository example with a pre-assigned ID:
 
 ~~~java
-Product product = new Product("p-100", "Bàn phím");
+Product product = new Product("p-100", "Keyboard");
 Product saved = productRepository.save(product);
 ~~~
 
-Nếu entity không có version property và ID đã khác null, chiến lược mặc định thường xem entity là đã tồn tại và đi theo nhánh update. Nếu yêu cầu nghiệp vụ là chỉ tạo mới và phải từ chối ID đã dùng, hãy gọi thao tác insert-only ở tầng phù hợp thay vì dựa vào `save()`:
+If the entity has no version property and the ID is already non-null, the default strategy usually treats the entity as existing and takes the update branch. If the business requirement is create-only and must reject an already-used ID, call an insert-only operation at the appropriate layer instead of relying on `save()`:
 
 ~~~java
-operations.insert("p-100", new Product("p-100", "Bàn phím"));
+operations.insert("p-100", new Product("p-100", "Keyboard"));
 ~~~
 
-Trong `KeyValueTemplate`, insert kiểm tra ID đã tồn tại trong keyspace trước khi ghi; nếu đã có entry, thao tác insert phát sinh `DuplicateKeyException`. Hành vi này khác với `save()`, vốn có thể đi vào nhánh update khi entity được nhận diện là không mới.
+In `KeyValueTemplate`, insert checks whether the ID already exists in the keyspace before writing; if an entry is already present, the insert operation throws `DuplicateKeyException`. This behavior differs from `save()`, which can enter the update branch when the entity is recognized as not new.
 
-Không dùng `save()` như một cơ chế bảo đảm create-only. Nếu nghiệp vụ cần chống tạo trùng, hãy chọn insert-only và vẫn xử lý lỗi cạnh tranh tại adapter/backend vì một lần kiểm tra tồn tại riêng trước khi insert không thay thế thao tác insert nguyên tử.
+Do not use `save()` as a create-only guarantee. If the business logic needs duplicate prevention, choose insert-only and still handle concurrency errors at the adapter/backend because a separate existence check before insert does not replace an atomic insert operation.
 
-## 5. ID được sinh tự động và trường hợp bỏ qua giá trị trả về
+## 5. Auto-Generated IDs and Ignoring the Return Value
 
-`KeyValueOperations.insert(entity)` yêu cầu entity có thuộc tính ID mà `IdentifierGenerator` có thể cấp giá trị nếu ID chưa được gán. Phương thức trả về entity đã insert; hãy giữ giá trị trả về, đặc biệt khi mô hình entity bất biến hoặc mapping tạo một instance mới:
+`KeyValueOperations.insert(entity)` requires the entity to have an ID property to which `IdentifierGenerator` can assign a value if the ID is not yet set. The method returns the inserted entity; retain the return value, especially when the entity model is immutable or mapping creates a new instance:
 
 ~~~java
-Product draft = new Product(null, "Bàn phím");
+Product draft = new Product(null, "Keyboard");
 
 Product saved = operations.insert(draft);
 
 if (saved.getId() == null) {
-    throw new IllegalStateException("Entity chưa có ID sau insert");
+    throw new IllegalStateException("Entity does not have an ID after insert");
 }
 
 Product loaded = productRepository.findById(saved.getId())
     .orElseThrow();
 ~~~
 
-Khả năng sinh ID phụ thuộc kiểu thuộc tính và `IdentifierGenerator` được cấu hình. Nếu dùng kiểu ID tùy chỉnh, hãy kiểm tra generator có thể tạo đúng kiểu đó hoặc cung cấp implementation phù hợp.
+ID generation capability depends on the property type and the configured `IdentifierGenerator`. If using a custom ID type, check that the generator can produce that type or provide a suitable implementation.
 
-Một lỗi phổ biến là bỏ qua entity trả về rồi tiếp tục đọc bằng ID null:
+A common mistake is ignoring the returned entity and then continuing to read with a null ID:
 
 ~~~java
 operations.insert(draft);
 
-// Sai: draft có thể không phải instance mang ID đã sinh
+// Wrong: draft may not be the instance carrying the generated ID
 productRepository.findById(draft.getId());
 ~~~
 
-Hãy dùng entity trả về từ `insert` hoặc `save` làm nguồn ID. Nếu ID được gán tường minh, kiểm tra giá trị trước khi ghi và dùng chính giá trị đó cho thao tác đọc sau này.
+Use the entity returned from `insert` or `save` as the source of the ID. If the ID is assigned explicitly, verify the value before writing and use that exact value for subsequent reads.
 
-## 6. Vì sao insert có thể báo khóa trùng?
+## 6. Why Can insert Throw a Duplicate Key Error?
 
-Lỗi `DuplicateKeyException` ở thao tác insert cho biết keyspace đã có entry mang ID đó. Các nguyên nhân thường gặp:
+A `DuplicateKeyException` on an insert operation indicates that the keyspace already contains an entry with that ID. Common causes:
 
-- Hai request cùng tạo một ID.
-- ID được gán cố định trong fixture hoặc dữ liệu seed rồi test chạy lại trên cùng store.
-- Bộ sinh ID không bảo đảm duy nhất trong phạm vi keyspace.
-- Hai kiểu entity dùng chung `@KeySpace` nhưng không có quy tắc ID chung.
-- Dữ liệu cũ chưa được dọn khi chạy lại tác vụ khởi tạo.
+- Two requests generate the same ID concurrently.
+- A fixed ID is assigned in a fixture or seed data and tests re-run against the same store.
+- The ID generator does not guarantee uniqueness within the keyspace scope.
+- Two entity types share the same `@KeySpace` without a shared ID scheme.
+- Old data was not cleaned up when re-running an initialization job.
 
-Ví dụ hai kiểu entity cùng keyspace:
+Example of two entity types sharing a keyspace:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -197,82 +197,82 @@ class ServicePlan {
 }
 ~~~
 
-Nếu Product và ServicePlan cùng dùng ID `item-1`, chúng có thể đụng cùng vị trí trong keyspace catalog. Tách keyspace nếu chúng có vòng đời độc lập, hoặc tạo ID duy nhất trên toàn keyspace nếu chủ đích là lưu chung.
+If `Product` and `ServicePlan` both use ID `item-1`, they can collide on the same slot in the `catalog` keyspace. Separate their keyspaces if they have independent lifecycles, or generate globally unique IDs across the entire keyspace if sharing is intentional.
 
-Không nên bắt `DuplicateKeyException` rồi âm thầm chuyển sang update. Điều đó có thể ghi đè dữ liệu của request khác. Nếu nghiệp vụ cho phép upsert, hãy thể hiện rõ semantics đó trong service và kiểm tra quyền cập nhật.
+Do not catch `DuplicateKeyException` and silently fall back to update. Doing so can overwrite another request's data. If the business logic allows upsert, express those semantics explicitly in the service and check update permissions.
 
-## 7. Vì sao vừa lưu xong nhưng findById không thấy?
+## 7. Why Does findById Fail Immediately After Saving?
 
-Nếu `save` hoặc `insert` không ném lỗi nhưng truy vấn không tìm thấy, hãy kiểm tra các nhóm nguyên nhân sau:
+If `save` or `insert` does not throw an error but querying finds nothing, inspect the following cause groups:
 
-| Nguyên nhân | Dấu hiệu | Cách kiểm tra |
+| Cause | Symptom | How to Check |
 |---|---|---|
-| ID được sinh nhưng caller dùng ID cũ/null | Entity trả về có ID khác object ban đầu | Dùng entity trả về từ save/insert |
-| ID có kiểu khác | Giá trị hiển thị giống nhau nhưng runtime type khác | Log giá trị và `id.getClass()`; đồng bộ kiểu ID |
-| Keyspace khác nhau | Ghi bằng một entity type, đọc bằng type khác có keyspace khác | Kiểm tra `@KeySpace` và type truyền vào |
-| ID truyền vào khác ID trong entity | Template ghi bằng ID ngoài nhưng thuộc tính `@Id` mang giá trị khác | Bảo đảm ID truyền vào và ID entity trùng nhau |
-| ID bị thay đổi sau khi lưu | Entry vẫn ở khóa cũ nhưng caller đọc bằng khóa mới | Xem ID là bất biến sau insert |
-| Repository dùng adapter khác | Ghi và đọc qua hai template/store instance khác nhau | Kiểm tra wiring và bean repository/template |
-| Dữ liệu bị ghi đè hoặc xóa | `findById` trả rỗng sau một thao tác khác | Kiểm tra duplicate ID, update, delete và lifecycle event |
+| ID was generated, but caller uses old/null ID | Returned entity has a different ID from the input object | Use the entity returned from save/insert |
+| ID has a different type | Displayed value looks the same, but runtime type differs | Log the value and `id.getClass()`; align ID types |
+| Different keyspace | Written with one entity type, read with another type having a different keyspace | Check `@KeySpace` and the passed-in type |
+| Passed ID differs from entity's ID | Template writes with external ID while `@Id` property holds another value | Ensure passed ID and entity ID match |
+| ID mutated after saving | Entry remains under the old key while caller reads under the new key | Treat ID as immutable after insert |
+| Repository uses a different adapter | Write and read go through two different template/store instances | Check wiring and repository/template beans |
+| Data overwritten or deleted | `findById` returns empty after another operation | Check duplicate IDs, updates, deletes, and lifecycle events |
 
-`findById(id, type)` dùng cả ID lẫn kiểu entity để phân giải keyspace. Vì vậy, chỉ kiểm tra chuỗi ID trong log là chưa đủ. Cần xác nhận đúng runtime type của ID, đúng entity type và đúng keyspace.
+`findById(id, type)` uses both the ID and the entity type to resolve the keyspace. Therefore, checking only the ID string in logs is not enough. You must verify the exact runtime type of the ID, the exact entity type, and the exact keyspace.
 
-Ví dụ ghi và đọc nên dùng cùng một repository:
+Write and read examples should use the same repository:
 
 ~~~java
 Product saved = productRepository.save(
-    new Product("p-200", "Chuột không dây")
+    new Product("p-200", "Wireless Mouse")
 );
 
 Product loaded = productRepository.findById(saved.getId())
     .orElseThrow(() -> new IllegalStateException(
-        "Không tìm thấy sản phẩm vừa lưu: " + saved.getId()
+        "Saved product not found: " + saved.getId()
     ));
 
 System.out.println(loaded.getName());
 ~~~
 
-Nếu đoạn code tối thiểu này hoạt động nhưng ứng dụng thực tế không tìm thấy, hãy lần theo service, mapper, adapter và bean repository đang được inject ở mỗi đường gọi.
+If this minimal snippet works while the real application fails to find the entity, trace the services, mappers, adapters, and repository beans injected along each call path.
 
-## 8. Không đồng nhất keyspace của adapter với kiểu entity của template
+## 8. Mismatch Between Adapter Keyspace and Template Entity Type
 
-Ở cấp adapter, thao tác thường nhận keyspace dạng String. Ở cấp `KeyValueOperations`, thao tác nhận `Class<?>` và template tự phân giải keyspace từ metadata.
+At the adapter level, operations typically accept a keyspace as a `String`. At the `KeyValueOperations` level, operations accept `Class<?>` and the template resolves the keyspace from metadata.
 
-Ví dụ:
+Example:
 
 ~~~java
-operations.insert(new Product("p-300", "Màn hình"));
+operations.insert(new Product("p-300", "Monitor"));
 
 Optional<Product> found =
     operations.findById("p-300", Product.class);
 ~~~
 
-Hai lời gọi dùng cùng entity type nên template phân giải cùng keyspace. Nếu gọi:
+Both calls use the same entity type, so the template resolves the same keyspace. If you call:
 
 ~~~java
 operations.findById("p-300", Customer.class);
 ~~~
 
-template sẽ tìm trong keyspace của Customer, không phải tự suy ra rằng cần tìm Product dựa trên ID. Kết quả rỗng trong trường hợp này không chứng minh dữ liệu Product đã mất.
+the template searches in the `Customer` keyspace rather than inferring from the ID that it should look up a `Product`. An empty result in this case does not prove `Product` data was lost.
 
-Khi dùng `@KeySpace` chung cho lớp cha và lớp con, API template còn áp dụng quy tắc kiểu có thể gán được. `findAll(BaseType.class)` có thể trả các instance subtype trong keyspace đó; `findAll(SubType.class)` chỉ trả các instance có thể gán cho subtype được yêu cầu. Kiểm tra class thực tế của entity khi truy vấn theo hierarchy.
+When sharing `@KeySpace` across a superclass and subclass, the template API also applies assignability rules. `findAll(BaseType.class)` can return subtype instances in that keyspace; `findAll(SubType.class)` only returns instances assignable to the requested subtype. Check the actual runtime class of the entity when querying across a hierarchy.
 
-## 9. Chẩn đoán theo từng bước
+## 9. Step-by-Step Diagnosis
 
-Khi dữ liệu vừa lưu không được tìm thấy, thực hiện theo trình tự sau:
+When newly saved data cannot be found, follow this sequence:
 
-1. **Giữ lại entity trả về:** log ID từ kết quả `save` hoặc `insert`, không chỉ log object đầu vào.
-2. **Kiểm tra kiểu ID:** ghi giá trị, runtime class và cách chuẩn hóa ID.
-3. **Kiểm tra mapping:** xác nhận `@Id` được Spring Data nhận diện và chỉ có một thuộc tính định danh có chủ đích.
-4. **Kiểm tra trạng thái entity:** xác định `isNew` dựa trên version, ID hay `Persistable`.
-5. **Kiểm tra keyspace:** xác định keyspace của entity type tại cả thao tác ghi và đọc.
-6. **Kiểm tra nhánh save:** biết thao tác đi vào insert hay update; kiểm tra DuplicateKeyException nếu insert.
-7. **Đọc lại qua cùng repository:** thử `existsById`, `findById`, `count` và `findAll` trong cùng application context.
-8. **Kiểm tra adapter/template:** bảo đảm repository ghi và reader dùng cùng store instance hoặc cùng backend.
-9. **Kiểm tra thao tác sau ghi:** tìm update, delete, clear, cleanup job hoặc event listener có thể đã thay đổi dữ liệu.
-10. **Tạo test cô lập:** dùng adapter mới, ID xác định và một keyspace rõ ràng để tái hiện lỗi.
+1. **Retain the returned entity:** log the ID from the result of `save` or `insert`, not only the input object.
+2. **Verify ID type:** record the value, runtime class, and ID normalization rules.
+3. **Check mapping:** confirm `@Id` is recognized by Spring Data and there is only one intended identifier property.
+4. **Check entity state:** determine `isNew` based on version, ID, or `Persistable`.
+5. **Check keyspace:** determine the keyspace of the entity type on both write and read operations.
+6. **Check save branch:** identify whether the operation took the insert or update path; check for `DuplicateKeyException` if inserting.
+7. **Read back through the same repository:** try `existsById`, `findById`, `count`, and `findAll` within the same application context.
+8. **Inspect adapter/template:** ensure the writer repository and reader use the same store instance or same backend.
+9. **Check post-write operations:** look for updates, deletes, clears, cleanup jobs, or event listeners that may have modified the data.
+10. **Create an isolated test:** use a fresh adapter, deterministic IDs, and an explicit keyspace to reproduce the bug.
 
-Có thể ghi log chẩn đoán có cấu trúc:
+You can write structured diagnostic logs:
 
 ~~~java
 log.debug(
@@ -284,36 +284,36 @@ log.debug(
 );
 ~~~
 
-Tên keyspace trong log cần lấy từ metadata hoặc cấu hình thực tế của entity, không nên hard-code một giá trị nếu entity sử dụng keyspace động.
+The keyspace name in the log should come from metadata or the entity's actual configuration rather than hard-coding a value if the entity uses dynamic keyspaces.
 
-## 10. Lưu ý khi nâng cấp hoặc đổi mô hình định danh
+## 10. Notes When Upgrading or Changing the Identifier Model
 
-Thay đổi tên lớp entity, package hoặc giá trị `@KeySpace` có thể làm keyspace được phân giải khác trước. Thay đổi kiểu ID hoặc quy tắc chuẩn hóa cũng có thể khiến code mới tìm bằng khóa khác với khóa đã ghi trước đó.
+Changing an entity's class name, package, or `@KeySpace` value can cause the keyspace to resolve differently than before. Changing the ID type or normalization rules can also cause new code to look up a different key than the one previously written.
 
-Ví dụ:
+Example:
 
-- Trước đây entity dùng keyspace mặc định theo tên class.
-- Sau nâng cấp, class được đổi tên hoặc chuyển sang `@KeySpace("products-v2")`.
-- Dữ liệu cũ vẫn nằm ở keyspace cũ nếu adapter/backend không có migration tự động.
-- Repository mới đọc keyspace mới và trả về `Optional.empty()`.
+- Previously the entity used the default keyspace derived from the class name.
+- After an upgrade, the class was renamed or switched to `@KeySpace("products-v2")`.
+- Old data remains in the old keyspace if the adapter/backend has no automatic migration.
+- The new repository reads the new keyspace and returns `Optional.empty()`.
 
-Tương tự, chuyển ID từ `Long` sang `String` có thể khiến `42L` và `"42"` trở thành hai khóa khác nhau. Hãy lập kế hoạch migration thay vì giả định Spring Data tự đổi keyspace hoặc chuyển đổi toàn bộ ID đã lưu.
+Similarly, switching an ID from `Long` to `String` can make `42L` and `"42"` two distinct keys. Plan a migration instead of assuming Spring Data will automatically rename keyspaces or convert all stored IDs.
 
-Một quy trình nâng cấp an toàn nên có:
+A safe upgrade procedure should include:
 
-1. Chốt quy tắc keyspace và ID mới.
-2. Đọc dữ liệu từ keyspace/ID cũ.
-3. Chuyển đổi và kiểm tra va chạm trước khi ghi.
-4. Ghi sang keyspace hoặc ID mới.
-5. Đối chiếu số lượng và các bản ghi mẫu.
-6. Chuyển reader sang định dạng mới.
-7. Chỉ xóa dữ liệu cũ sau khi xác nhận có thể rollback hoặc đã có backup phù hợp.
+1. Finalize the new keyspace and ID rules.
+2. Read data from the old keyspace/ID.
+3. Convert and check for collisions before writing.
+4. Write to the new keyspace or ID.
+5. Reconcile record counts and sample records.
+6. Switch readers to the new format.
+7. Delete old data only after confirming rollback capability or having a suitable backup.
 
-Với Map adapter thuần bộ nhớ, dữ liệu không tồn tại qua restart nếu không có cơ chế persistence riêng; migration chỉ có thể xử lý dữ liệu còn trong store của tiến trình hoặc nguồn dữ liệu khác đã được bảo toàn.
+For a pure in-memory Map adapter, data does not survive restarts without a separate persistence mechanism; migration can only process data still in the process's store or from another preserved data source.
 
-## 11. Kiểm thử ID và khóa trùng
+## 11. Testing IDs and Duplicate Keys
 
-Bài test cơ bản nên xác nhận ID trả về có thể đọc lại:
+A basic test should confirm that the returned ID can be read back:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -340,7 +340,7 @@ class ProductIdentityTest {
 }
 ~~~
 
-Nếu cần kiểm tra insert-only và duplicate ID, dùng template/operations:
+If you need to test insert-only behavior and duplicate IDs, use template/operations:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -359,36 +359,36 @@ class DuplicateProductIdTest {
 
     @Test
     void insertRejectsAnExistingKey() {
-        operations.insert("p-501", new Product("p-501", "Loa"));
+        operations.insert("p-501", new Product("p-501", "Speaker"));
 
         assertThatThrownBy(() ->
-            operations.insert("p-501", new Product("p-501", "Tai nghe"))
+            operations.insert("p-501", new Product("p-501", "Headphones"))
         ).isInstanceOf(DuplicateKeyException.class);
     }
 }
 ~~~
 
-Các test này cần store cô lập hoặc dữ liệu được dọn giữa các lần chạy. Bổ sung trường hợp hai entity cùng keyspace, hai keyspace khác nhau, ID khác runtime type, generated ID và keyspace thay đổi sau migration.
+These tests need an isolated store or data cleaned between runs. Add test cases for two entities in the same keyspace, two different keyspaces, IDs with different runtime types, generated IDs, and keyspaces changed after migration.
 
-## 12. Checklist trước khi kết luận lỗi
+## 12. Checklist Before Concluding a Bug
 
-- [ ] Entity có đúng `org.springframework.data.annotation.Id`.
-- [ ] Kiểu ID của entity khớp generic ID của repository.
-- [ ] ID ổn định, không null sau insert và không bị đổi sau khi lưu.
-- [ ] Dùng entity trả về từ `save` hoặc `insert` khi ID có thể được sinh.
-- [ ] Hiểu `isNew` chọn insert/update theo `@Version`, `@Id` hoặc `Persistable`.
-- [ ] Dùng insert-only khi nghiệp vụ cần từ chối khóa đã tồn tại.
-- [ ] Không giả định `save` luôn kiểm tra duplicate như insert.
-- [ ] Kiểm tra cặp keyspace + ID và các entity dùng chung keyspace.
-- [ ] Dùng cùng keyspace và kiểu entity khi đọc lại.
-- [ ] Kiểm tra repository/template có dùng cùng adapter/store.
-- [ ] Kiểm tra update, delete, clear hoặc cleanup chạy sau thao tác ghi.
-- [ ] Có migration khi thay keyspace, kiểu ID hoặc quy tắc chuẩn hóa.
-- [ ] Có integration test cho save/read, generated ID và duplicate insert.
+- [ ] Entity has the proper `org.springframework.data.annotation.Id`.
+- [ ] Entity ID type matches the repository's generic ID type.
+- [ ] ID is stable, non-null after insert, and not mutated after saving.
+- [ ] The entity returned from `save` or `insert` is used when IDs can be generated.
+- [ ] `isNew` selection of insert/update via `@Version`, `@Id`, or `Persistable` is understood.
+- [ ] Insert-only is used when business logic requires rejecting existing keys.
+- [ ] It is not assumed that `save` always checks for duplicates like insert does.
+- [ ] The keyspace + ID pair and entities sharing a keyspace are verified.
+- [ ] The same keyspace and entity type are used when reading back.
+- [ ] The repository/template is verified to use the same adapter/store.
+- [ ] Updates, deletes, clears, or cleanup jobs running after writes are checked.
+- [ ] A migration plan exists when changing keyspace, ID type, or normalization rules.
+- [ ] Integration tests cover save/read, generated IDs, and duplicate inserts.
 
-Khi chẩn đoán đúng cặp keyspace và ID, đồng thời hiểu nhánh insert/update của `save()`, bạn có thể phân biệt lỗi mapping, khóa trùng, đọc sai phạm vi và dữ liệu bị ghi đè. Hãy giữ ID ổn định, dùng cùng kiểu dữ liệu ở mọi thao tác và kiểm thử riêng hành vi create-only nếu nghiệp vụ yêu cầu không cho phép ghi đè.
+By properly diagnosing the keyspace and ID pair while understanding the insert/update branches of `save()`, you can distinguish mapping errors, duplicate keys, wrong-scope reads, and overwritten data. Keep IDs stable, use the same data type across every operation, and explicitly test create-only behavior if business rules disallow overwriting.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data KeyValue — Core Concepts](https://docs.spring.io/spring-data/keyvalue/reference/repositories/core-concepts.html)
 - [Spring Data KeyValue — KeyValue Operations](https://docs.spring.io/spring-data/keyvalue/reference/keyvalue.html)
@@ -396,4 +396,3 @@ Khi chẩn đoán đúng cặp keyspace và ID, đồng thời hiểu nhánh ins
 - [KeyValueOperations API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/KeyValueOperations.html)
 - [SimpleKeyValueRepository API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/repository/support/SimpleKeyValueRepository.html)
 - [IdentifierGenerator API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/IdentifierGenerator.html)
-

@@ -1,14 +1,14 @@
-# Nhóm POSIX và thuộc tính memberUid
+# POSIX Groups and the memberUid Attribute
 
-Trong chương **Người dùng và nhóm** của **SPRING_DATA_LDAP**, không phải mọi nhóm LDAP đều lưu thành viên dưới dạng Distinguished Name (**DN**). Nhóm theo mô hình **POSIX**, thường được biểu diễn bằng `objectClass=posixGroup`, dùng thuộc tính nhiều giá trị **`memberUid`** để liệt kê **tên đăng nhập** của thành viên. Đây là điểm khác biệt quan trọng so với `groupOfNames` dùng `member` chứa DN hoặc `groupOfUniqueNames` dùng `uniqueMember`.
+In the **Users and Groups** chapter of **SPRING_DATA_LDAP**, not all LDAP groups store members as Distinguished Names (**DN**). Groups following the **POSIX** model, typically represented with `objectClass=posixGroup`, use the multi-valued **`memberUid`** attribute to list members' **usernames**. This is a major difference compared to `groupOfNames`, which uses `member` containing DNs, or `groupOfUniqueNames`, which uses `uniqueMember`.
 
-Trong ứng dụng Java, Spring Data LDAP có thể ánh xạ `posixGroup` thành entity và `LdapRepository`; Spring LDAP `LdapTemplate` hỗ trợ truy vấn nhóm theo `memberUid`, tìm nhóm theo `gidNumber` và cập nhật một thành viên mà không ghi đè toàn bộ danh sách. Người học cũng cần hiểu rằng **primary group của người dùng POSIX thường được xác định qua `gidNumber` trên account**, nên chỉ truy vấn `memberUid` có thể trả về **danh sách nhóm chưa đầy đủ**.
+In Java applications, Spring Data LDAP can map `posixGroup` to an entity and `LdapRepository`; Spring LDAP's `LdapTemplate` supports querying groups by `memberUid`, finding groups by `gidNumber`, and updating a single member without overwriting the entire list. You also need to understand that **a POSIX user's primary group is usually determined by `gidNumber` on the account**, so querying `memberUid` alone can return an **incomplete group list**.
 
-**Mục tiêu:** đọc đúng schema POSIX, phân biệt `uid`/`uidNumber`/`gidNumber`/`memberUid`, xác định cả primary và supplementary groups, tổ chức truy vấn repository/`LdapTemplate`, thêm/xóa thành viên an toàn, tránh LDAP injection và kiểm thử với directory có dữ liệu thật.
+**Objectives:** read the POSIX schema accurately, distinguish `uid`/`uidNumber`/`gidNumber`/`memberUid`, identify both primary and supplementary groups, structure repository/`LdapTemplate` queries, add/remove members safely, prevent LDAP injection, and test against a directory with realistic data.
 
-## 1. Nhìn lại entry LDAP và các kiểu nhóm
+## 1. Reviewing LDAP Entries and Group Types
 
-LDAP tổ chức entry trong cây thư mục. Mỗi entry có **DN** chỉ vị trí và các thuộc tính được kiểm soát bởi **schema** và **`objectClass`**. Với cây minh họa:
+LDAP organizes entries in a directory tree. Each entry has a **DN** specifying its location and attributes governed by **schema** and **`objectClass`**. With an illustrative tree:
 
 ```text
 dc=example,dc=org
@@ -22,32 +22,32 @@ dc=example,dc=org
     └── cn=hr
 ```
 
-Nhóm `cn=engineering,ou=groups,dc=example,dc=org` có thể mang `objectClass=posixGroup`. Hai nhóm có tên giống nhau nhưng nằm ở OU khác sẽ có **DN khác nhau**. Việc tìm nhóm theo `cn` chỉ có một kết quả khi ứng dụng xác định phạm vi tìm kiếm và chính sách duy nhất.
+The group `cn=engineering,ou=groups,dc=example,dc=org` can carry `objectClass=posixGroup`. Two groups with the same name in different OUs will have **different DNs**. Searching a group by `cn` returns a single result only when the application defines the search scope and uniqueness policy.
 
-Các mô hình nhóm thường gặp:
+Common group models:
 
-| Mô hình | `objectClass` thường dùng | Thuộc tính chứa thành viên | Giá trị mẫu |
+| Model | Common `objectClass` | Membership attribute | Sample values |
 | --- | --- | --- | --- |
-| **POSIX group** | `posixGroup` | `memberUid` | `lan`, `nam` — **tên đăng nhập** |
-| **DN-based group** | `groupOfNames` | `member` | `uid=lan,ou=people,dc=example,dc=org` — **DN** |
-| **DN-based unique group** | `groupOfUniqueNames` | `uniqueMember` | DN, có thể kèm thông tin định danh theo cú pháp thuộc tính |
-| **Nhóm theo schema riêng** | Tùy directory, ví dụ objectClass do nhà cung cấp mở rộng | Tùy quy tắc server | Không được giả định có `memberUid` hay `memberOf` |
+| **POSIX group** | `posixGroup` | `memberUid` | `lan`, `nam` — **usernames** |
+| **DN-based group** | `groupOfNames` | `member` | `uid=lan,ou=people,dc=example,dc=org` — **DNs** |
+| **DN-based unique group** | `groupOfUniqueNames` | `uniqueMember` | DNs, optionally with identifier metadata per attribute syntax |
+| **Custom-schema group** | Directory-dependent, e.g. vendor-extended objectClass | Per server rules | Do not assume `memberUid` or `memberOf` exists |
 
-**Kết luận đầu tiên:** không thể viết một truy vấn tìm nhóm thành viên kiểu `(member=uid=lan,...)` rồi dùng nguyên xi cho `posixGroup`. Thuộc tính đặt tên thành viên, cú pháp giá trị và cơ chế duy trì quan hệ khác nhau. Đặc biệt, `memberOf` thường là thuộc tính liên kết ngược hoặc tính toán bởi server (nếu hỗ trợ), **không phải** thuộc tính bắt buộc của chuẩn `posixGroup`.
+**First takeaway:** you cannot write a group membership query like `(member=uid=lan,...)` and reuse it unchanged for `posixGroup`. The membership attribute name, value syntax, and relationship maintenance mechanism are all different. In particular, `memberOf` is typically a reverse-link or server-computed attribute (if supported), **not** a required attribute of the standard `posixGroup`.
 
-## 2. posixGroup trong schema RFC 2307
+## 2. posixGroup in the RFC 2307 Schema
 
-RFC 2307 định nghĩa một cách ánh xạ thông tin tài khoản và nhóm kiểu UNIX sang LDAP. Các directory triển khai schema RFC 2307 hoặc biến thể tương thích có thể cung cấp `posixGroup` với các thuộc tính quan trọng:
+RFC 2307 defines a way to map UNIX-style account and group information to LDAP. Directories implementing the RFC 2307 schema or compatible variants can provide `posixGroup` with key attributes:
 
-| Thuộc tính | Ý nghĩa | Thông thường |
+| Attribute | Meaning | Typical status |
 | --- | --- | --- |
-| `cn` | Tên nhóm, ví dụ `engineering` | Thuộc tính bắt buộc của `posixGroup` |
-| `gidNumber` | Group ID dạng số dùng trong mô hình POSIX | Thuộc tính bắt buộc của `posixGroup` |
-| `memberUid` | Danh sách tên đăng nhập thuộc nhóm, có thể nhiều giá trị | Tùy chọn; có thể không tồn tại |
-| `description` | Mô tả nhóm | Tùy chọn |
-| `userPassword` | Thuộc tính tùy schema, không dùng làm cơ sở xác thực nhóm trong bài toán thông thường | Không cần đọc hoặc ghi cho use case tra cứu membership |
+| `cn` | Group name, e.g. `engineering` | Required attribute of `posixGroup` |
+| `gidNumber` | Numeric Group ID used in the POSIX model | Required attribute of `posixGroup` |
+| `memberUid` | List of usernames belonging to the group, multi-valued | Optional; may be absent |
+| `description` | Group description | Optional |
+| `userPassword` | Schema-dependent attribute, not used as a group auth basis in typical use cases | No need to read or write for membership lookup use cases |
 
-Ví dụ LDIF cho một nhóm:
+LDIF example for a group:
 
 ```ldif
 dn: cn=engineering,ou=groups,dc=example,dc=org
@@ -60,25 +60,25 @@ memberUid: nam
 description: Engineering supplementary group
 ```
 
-Trong entry này:
+In this entry:
 
-- DN `cn=engineering,ou=groups,dc=example,dc=org` là tên và vị trí **entry nhóm**.
-- `cn=engineering` là **RDN** của nhóm, không phải DN thành viên.
-- `gidNumber=21000` là mã nhóm trong mô hình POSIX; đây **không** phải UID người dùng.
-- Hai giá trị `memberUid: lan` và `memberUid: nam` chỉ **login name**. Chúng không có tiền tố `uid=`, `ou=people` hay suffix `dc=...`.
-- Entry có thể có **0 hoặc nhiều** giá trị `memberUid`. Một nhóm không liệt kê thành viên bổ sung vẫn có thể hợp lệ nếu `cn` và `gidNumber` thỏa schema.
+- The DN `cn=engineering,ou=groups,dc=example,dc=org` is the name and location of the **group entry**.
+- `cn=engineering` is the group's **RDN**, not a member DN.
+- `gidNumber=21000` is the group ID in the POSIX model; this is **not** a user UID.
+- The two values `memberUid: lan` and `memberUid: nam` indicate **login names**. They have no `uid=`, `ou=people`, or `dc=...` suffix.
+- The entry may have **0 or more** `memberUid` values. A group listing no supplementary members can still be valid if `cn` and `gidNumber` satisfy the schema.
 
-**`memberUid` là thuộc tính nhiều giá trị, không phải một chuỗi phân tách bằng dấu phẩy.** Trong LDIF, mỗi giá trị xuất hiện trên một dòng riêng có cùng tên thuộc tính; khi ánh xạ Java nên dùng kiểu collection/set phù hợp. Danh sách không có thứ tự nghiệp vụ được bảo đảm.
+**`memberUid` is a multi-valued attribute, not a comma-separated string.** In LDIF, each value appears on a separate line with the same attribute name; when mapping in Java, use an appropriate collection/set type. The list has no guaranteed business ordering.
 
-### 2.1. GID có bắt buộc duy nhất không?
+### 2.1. Is GID Required to Be Unique?
 
-Ứng dụng quản trị POSIX thường **nên áp dụng chính sách duy nhất cho `gidNumber` trong namespace liên quan**, bởi hai nhóm có cùng GID có thể gây nhầm lẫn khi tra quyền trên máy UNIX. Tuy nhiên, không được mặc định LDAP schema đơn thuần đã áp đặt unique constraint cho mọi entry theo `gidNumber`. Tương tự, `cn` và `uid` có thể trùng ở các OU/naming context khác nhau nếu server/chính sách không cấm.
+POSIX administration applications **should enforce a uniqueness policy for `gidNumber`** within the relevant namespace, because two groups sharing the same GID can cause confusion when resolving permissions on UNIX hosts. However, never assume the bare LDAP schema alone enforces a unique constraint on `gidNumber` across all entries. Likewise, `cn` and `uid` may collide across different OUs/naming contexts unless forbidden by server configuration or policy.
 
-Khi triển khai provisioning, hãy kiểm tra cả **quy tắc cấp GID của tổ chức** lẫn dữ liệu hiện có, xử lý race condition/xung đột và không tự sinh GID ngẫu nhiên từ tên nhóm.
+When implementing provisioning, check both **the organization's GID allocation rules** and existing data, handle race conditions/conflicts, and never derive GIDs randomly from group names.
 
-## 3. posixAccount: người dùng được liên kết bằng uid và gidNumber
+## 3. posixAccount: Users Linked by uid and gidNumber
 
-Mô hình POSIX thường sử dụng thuộc tính thuộc `posixAccount` trên entry người dùng:
+The POSIX model typically places `posixAccount` attributes on the user entry:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -96,23 +96,23 @@ homeDirectory: /home/lan
 loginShell: /bin/bash
 ```
 
-Các trường phân biệt:
+Fields to distinguish:
 
-| Thuộc tính account | Ví dụ | Dùng làm gì? |
+| Account attribute | Example | What is it used for? |
 | --- | --- | --- |
-| `uid` | `lan` | **Tên đăng nhập**; `memberUid` thường tham chiếu giá trị này |
-| `uidNumber` | `11001` | Mã người dùng số theo POSIX |
-| `gidNumber` | `21000` | **Primary GID** của người dùng |
-| `homeDirectory` | `/home/lan` | Đường dẫn home directory trong môi trường UNIX/Linux |
-| `loginShell` | `/bin/bash` | Shell đăng nhập, nếu chính sách môi trường cho phép |
+| `uid` | `lan` | **Username**; `memberUid` typically references this value |
+| `uidNumber` | `11001` | Numeric user ID under POSIX |
+| `gidNumber` | `21000` | User's **Primary GID** |
+| `homeDirectory` | `/home/lan` | Home directory path in UNIX/Linux environments |
+| `loginShell` | `/bin/bash` | Login shell, if permitted by environment policy |
 
-Trong RFC 2307, `posixAccount` có những thuộc tính bắt buộc như `uid`, `uidNumber`, `gidNumber`, `cn` và `homeDirectory`. Khi phối hợp với `inetOrgPerson` để lưu người dùng, entry còn phải đáp ứng các yêu cầu bắt buộc từ objectClass cấu trúc, chẳng hạn `sn`. Schema thực tế của directory có thể khác hoặc sử dụng biến thể RFC 2307bis; luôn kiểm tra schema được bật.
+In RFC 2307, `posixAccount` has required attributes such as `uid`, `uidNumber`, `gidNumber`, `cn`, and `homeDirectory`. When combined with `inetOrgPerson` to store users, the entry must also satisfy required attributes of the structural objectClass, such as `sn`. The actual directory schema may differ or use the RFC 2307bis variant; always inspect the enabled schema.
 
-### 3.1. Primary group khác supplementary group
+### 3.1. Primary Group Differs from Supplementary Group
 
-Đây là ranh giới quan trọng nhất khi đọc POSIX membership:
+This is the most important boundary when reading POSIX membership:
 
-**Primary group** của người dùng được xác định từ `posixAccount.gidNumber`. Ví dụ:
+A user's **Primary group** is determined from `posixAccount.gidNumber`. For example:
 
 ```text
 uid=lan:
@@ -124,9 +124,9 @@ cn=engineering:
     memberUid=[lan, nam]
 ```
 
-Lan có primary GID `21000` và nhóm `engineering` cũng có GID `21000`, do đó ứng dụng POSIX có thể xem `engineering` là **nhóm chính** của Lan. Quan hệ này tồn tại **ngay cả khi** entry `engineering` không có dòng `memberUid: lan`.
+Lan has primary GID `21000` and the `engineering` group also has GID `21000`, so POSIX applications treat `engineering` as Lan's **primary group**. This relationship exists **even if** the `engineering` entry does not have a `memberUid: lan` line.
 
-**Supplementary groups** thường được biểu diễn bằng việc tên đăng nhập xuất hiện trong các giá trị `memberUid` của những nhóm khác. Ví dụ:
+**Supplementary groups** are typically represented by the username appearing in the `memberUid` values of other groups. For example:
 
 ```ldif
 dn: cn=ops,ou=groups,dc=example,dc=org
@@ -137,16 +137,16 @@ gidNumber: 22000
 memberUid: lan
 ```
 
-Lan có thể là:
+Lan can be:
 
-- **Primary member** của `engineering` vì `gidNumber` trên account là `21000`.
-- **Supplementary member** của `ops` vì `memberUid` của `ops` có giá trị `lan`.
+- A **Primary member** of `engineering` because `gidNumber` on the account is `21000`.
+- A **Supplementary member** of `ops` because `ops`'s `memberUid` includes `lan`.
 
-Không phải mọi nhóm chứa tên Lan trong `memberUid` đều là primary group. Và không phải mọi primary membership đều được ghi vào `memberUid`.
+Not every group containing Lan in `memberUid` is a primary group. And not every primary membership is listed in `memberUid`.
 
-### 3.2. Tại sao chỉ tìm memberUid có thể thiếu kết quả?
+### 3.2. Why Searching Only memberUid Can Miss Results
 
-Giả sử nhóm `engineering` có:
+Suppose group `engineering` has:
 
 ```ldif
 cn: engineering
@@ -154,32 +154,32 @@ gidNumber: 21000
 memberUid: nam
 ```
 
-Lan vẫn có thể thuộc `engineering` theo **primary GID**, dù truy vấn `(memberUid=lan)` **không khớp** entry này. Một API “liệt kê tất cả nhóm của Lan” nếu chỉ search `memberUid=lan` sẽ **bỏ sót engineering**.
+Lan can still belong to `engineering` via **primary GID**, even though querying `(memberUid=lan)` **does not match** this entry. An API to "list all of Lan's groups" that only searches `memberUid=lan` will **miss engineering**.
 
-Cách đúng khi use case cần cả nhóm chính và nhóm bổ sung:
+The right approach when a use case requires both primary and supplementary groups:
 
-1. Tra cứu user có `uid=lan` trong đúng phạm vi account.
-2. Đọc `gidNumber` của user để xác định primary GID.
-3. Tìm group có `gidNumber` tương ứng trong phạm vi nhóm được quản lý.
-4. Tìm các `posixGroup` có `memberUid=lan`.
-5. **Hợp nhất và loại trùng** theo danh tính nhóm đáng tin cậy; kiểm soát các trường hợp trùng GID, nhiều domain và dữ liệu thiếu.
+1. Look up the user with `uid=lan` within the proper account scope.
+2. Read the user's `gidNumber` to determine the primary GID.
+3. Find the group with the matching `gidNumber` within the managed group scope.
+4. Find `posixGroup` entries with `memberUid=lan`.
+5. **Merge and deduplicate** by a trusted group identifier; handle duplicate GIDs, multiple domains, and missing data.
 
-Lưu ý đây là quy tắc áp dụng **khi hệ thống dùng POSIX schema/group semantics nói trên**. Cơ chế ánh xạ identity của SSSD/NSS, Active Directory, LDAP proxy hoặc tổ chức có thể bổ sung quy định khác; không gắn cứng mọi directory vào một mô hình duy nhất.
+Note that this rule applies **when the system uses the POSIX schema/group semantics described above**. Identity-mapping mechanisms in SSSD/NSS, Active Directory, LDAP proxies, or organizational policies may add other rules; never hardcode every directory into a single model.
 
 ```mermaid
 flowchart TD
-    U["Người dùng uid=lan"] --> P["posixAccount.gidNumber=21000"]
-    U --> S["Tìm các nhóm có memberUid=lan"]
-    P --> PG["Tìm posixGroup.gidNumber=21000"]
-    S --> SG["Nhóm bổ sung: ops, ..."]
-    PG --> M["Hợp nhất danh sách nhóm"]
+    U["User uid=lan"] --> P["posixAccount.gidNumber=21000"]
+    U --> S["Find groups with memberUid=lan"]
+    P --> PG["Find posixGroup.gidNumber=21000"]
+    S --> SG["Supplementary groups: ops, ..."]
+    PG --> M["Merge group lists"]
     SG --> M
-    M --> V["Kiểm tra trùng/thiếu, trả danh sách nhóm"]
+    M --> V["Check duplicates/missing, return group list"]
 ```
 
-## 4. memberUid không phải DN và không được tự duy trì bằng LDAP
+## 4. memberUid Is Not a DN and Is Not Auto-Maintained by LDAP
 
-So sánh trực tiếp giá trị:
+Compare the values directly:
 
 ```text
 POSIX:
@@ -189,26 +189,26 @@ DN-based:
     member: uid=lan,ou=people,dc=example,dc=org
 ```
 
-Chính sự khác biệt này quyết định cách search, modify và đồng bộ:
+This very difference determines how you search, modify, and synchronize:
 
-| Tình huống | `posixGroup.memberUid` | `groupOfNames.member` |
+| Scenario | `posixGroup.memberUid` | `groupOfNames.member` |
 | --- | --- | --- |
-| Giá trị thành viên | Login name như `lan` | DN đầy đủ của entry |
-| Tìm nhóm chứa Lan | `(memberUid=lan)` | Filter trên DN của Lan |
-| Đổi RDN/đổi OU của Lan | Chưa chắc cần sửa `memberUid` nếu `uid` giữ nguyên | Có thể phải đối soát DN đang được tham chiếu |
-| Đổi giá trị `uid` từ `lan` sang `lan.nguyen` | **Cần đối soát và cập nhật `memberUid`** ở các nhóm liên quan | DN thành viên cũng có thể thay đổi; phụ thuộc naming/rename và server |
-| Tài khoản bị xóa | `memberUid: lan` có thể trở thành **giá trị mồ côi** | DN trong group có thể thành tham chiếu không tồn tại, tùy cơ chế server |
-| Mô hình nested group | Không có ngữ nghĩa nhóm lồng nhau chuẩn chỉ từ `memberUid` | Cũng cần schema và chính sách riêng |
+| Member value | Login name such as `lan` | Full DN of the entry |
+| Finding groups containing Lan | `(memberUid=lan)` | Filter on Lan's DN |
+| Changing Lan's RDN/OU | May not need to edit `memberUid` if `uid` stays unchanged | May require reconciling the referenced DN |
+| Changing `uid` from `lan` to `lan.nguyen` | **Must reconcile and update `memberUid`** across relevant groups | Member DN may also change; depends on naming/rename and server |
+| Account deleted | `memberUid: lan` can become an **orphaned value** | DN in group may become a dangling reference, depending on server mechanisms |
+| Nested group model | No standard nested group semantics from `memberUid` alone | Also requires dedicated schema and policies |
 
-**LDAP server không mặc định kiểm tra `memberUid: lan` có một entry `uid=lan` tương ứng.** Dù thao tác thêm giá trị thành công, điều đó không chứng minh tài khoản tồn tại hoặc đúng người. Việc đổi username, xóa tài khoản và đồng bộ nhóm cần một quy trình đối soát riêng; các plugin/overlay của một số server có thể cung cấp xử lý bổ sung nhưng không phải mặc định của schema POSIX.
+**The LDAP server does not by default verify that `memberUid: lan` has a corresponding `uid=lan` entry.** Even if adding the value succeeds, that does not prove the account exists or points to the right person. Renaming usernames, deleting accounts, and syncing groups require a separate reconciliation workflow; plugins/overlays on certain servers can provide extra handling, but it is not part of the default POSIX schema.
 
-Ngoài ra, tính so khớp hoa/thường, Unicode, ký tự cho phép và chuẩn hóa tên đăng nhập cần dựa trên **LDAP attribute matching rule, schema và chính sách hệ thống**. Đừng tự ép chữ thường hoặc so sánh chuỗi bằng quy tắc SQL mà không kiểm chứng cách directory đối chiếu `memberUid`.
+Furthermore, case sensitivity, Unicode handling, allowed characters, and username normalization must follow the **LDAP attribute matching rules, schema, and system policies**. Do not force lowercase or compare strings using SQL rules without verifying how the directory matches `memberUid`.
 
-## 5. Đọc posixGroup bằng Spring Data LDAP repository
+## 5. Reading posixGroup with a Spring Data LDAP Repository
 
-Giả sử ứng dụng Spring Boot kết nối tới một directory với base DN `dc=example,dc=org`, nhóm nằm dưới `ou=groups`.
+Assume a Spring Boot application connects to a directory with base DN `dc=example,dc=org`, and groups reside under `ou=groups`.
 
-### 5.1. Cấu hình endpoint và base DN
+### 5.1. Endpoint and Base DN Configuration
 
 ```yaml
 spring:
@@ -219,9 +219,9 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ```
 
-`spring.ldap.urls` là **LDAP endpoint**, còn `spring.ldap.base` là **base chung của `ContextSource`**. Một truy vấn relative base `ou=groups` tương ứng nhánh `ou=groups,dc=example,dc=org`, không phải hostname của server. Tài khoản Bind chỉ nên có quyền đọc các entry/thuộc tính cần thiết; LDAPS phải xác minh CA và hostname. Nếu dùng StartTLS thì phải hoàn tất nâng cấp trước simple Bind.
+`spring.ldap.urls` is the **LDAP endpoint**, while `spring.ldap.base` is the **shared base of `ContextSource`**. A relative base query `ou=groups` corresponds to the branch `ou=groups,dc=example,dc=org`, not the server hostname. The Bind account should only have read access to required entries/attributes; LDAPS must verify the CA and hostname. If using StartTLS, the upgrade must complete before simple Bind.
 
-### 5.2. Entity cho nhóm POSIX
+### 5.2. Entity for a POSIX Group
 
 ```java
 import java.util.Set;
@@ -253,9 +253,9 @@ public class PosixGroupEntry {
 }
 ```
 
-Ví dụ khai báo `memberUid` là `Set<String>` để phản ánh thuộc tính **đa trị**, còn `gidNumber` dưới dạng `String` nhằm giữ cách đọc thuộc tính LDAP trước khi chuyển sang kiểu số và validate theo chính sách. Trong phiên bản thư viện và schema thực tế, cần kiểm tra cơ chế ODM mapping, giá trị null/collection rỗng và khả năng cập nhật collection. Đừng coi `@Id` là GID: `@Id Name dn` lưu **DN của entry**, có thể thay đổi khi group bị rename/move.
+The example declares `memberUid` as `Set<String>` to reflect the **multi-valued** attribute, and `gidNumber` as `String` to preserve how the LDAP attribute is read before converting to numeric types and validating against policy. With your actual library version and schema, verify ODM mapping behavior, null/empty collection handling, and collection update support. Do not mistake `@Id` for the GID: `@Id Name dn` stores the **entry's DN**, which can change when a group is renamed or moved.
 
-### 5.3. Repository tìm theo thuộc tính nhóm
+### 5.3. Repository Querying by Group Attributes
 
 ```java
 import java.util.List;
@@ -268,13 +268,13 @@ public interface PosixGroupRepository
 }
 ```
 
-Các method repository giúp tìm entry đã ánh xạ. Nên trả `List` nếu ứng dụng chưa được bảo đảm uniqueness theo phạm vi LDAP. Phạm vi `@Entry(base = "ou=groups")` chỉ bao phủ nhánh nhóm được khai báo; khi directory có nhiều OU/naming context, không mặc định một repository sẽ tìm được tất cả.
+Repository methods locate mapped entries. Return `List` if uniqueness across the LDAP scope is not guaranteed by the application. The `@Entry(base = "ou=groups")` scope only covers the declared group branch; when a directory has multiple OUs or naming contexts, do not assume a single repository will find everything.
 
-Nếu cần query theo giá trị `memberUid`, có thể chọn custom repository implementation hoặc `LdapTemplate` để kiểm soát rõ base, scope, filter, số lượng kết quả và projection. Không để controller thao tác trực tiếp với `PosixGroupEntry` hoặc `Name` nếu API chỉ cần một DTO nhóm.
+If you need to query by `memberUid`, choose a custom repository implementation or `LdapTemplate` to explicitly control base, scope, filter, result limits, and projection. Do not expose `PosixGroupEntry` or `Name` directly in controllers if the API only needs a group DTO.
 
-## 6. Truy vấn nhóm bổ sung theo memberUid bằng LdapTemplate
+## 6. Querying Supplementary Groups by memberUid with LdapTemplate
 
-`LdapTemplate` thuận tiện khi search một thuộc tính đa trị theo từng giá trị. LDAP equality filter `(memberUid=lan)` khớp nhóm có **ít nhất một giá trị `memberUid` bằng `lan`** theo matching rule của server.
+`LdapTemplate` is convenient when searching a multi-valued attribute by individual value. The LDAP equality filter `(memberUid=lan)` matches groups having **at least one `memberUid` value equal to `lan`** per the server's matching rule.
 
 ```java
 import java.util.List;
@@ -320,13 +320,13 @@ public class PosixGroupSearchAdapter {
 }
 ```
 
-Ví dụ cấu hình `ContextSource.base=dc=example,dc=org` và dùng relative base `ou=groups`. Query được builder tạo bằng tên thuộc tính do code kiểm soát và giá trị `uid` được escape theo quy tắc LDAP filter; không ghép raw filter từ input. `.attributes("cn", "gidNumber")` chỉ lấy thông tin nhóm cần cho DTO, **không tải toàn bộ danh sách `memberUid`** có thể rất lớn.
+The example assumes `ContextSource.base=dc=example,dc=org` and uses relative base `ou=groups`. The query is constructed by the builder using code-controlled attribute names and `uid` values escaped according to LDAP filter rules; never assemble raw filters from user input. `.attributes("cn", "gidNumber")` fetches only the group fields needed for the DTO, **avoiding loading the entire `memberUid` list**, which can be very large.
 
-**Giới hạn quan trọng:** `supplementaryGroupsOf("lan")` chỉ đọc các nhóm liệt kê `memberUid=lan`. Phương thức này không đủ để khẳng định “đây là tất cả nhóm của Lan” vì primary group có thể không liệt kê `memberUid`.
+**Key limitation:** `supplementaryGroupsOf("lan")` only reads groups listing `memberUid=lan`. This method is insufficient to claim "these are all of Lan's groups" because the primary group may not list `memberUid`.
 
-### 6.1. Tìm nhóm chính bằng gidNumber
+### 6.1. Finding the Primary Group via gidNumber
 
-Để tìm primary group, trước hết tra account `uid=lan` và lấy `gidNumber`. Tùy schema, repository cho người dùng có thể khai báo:
+To find the primary group, first look up account `uid=lan` and read `gidNumber`. Depending on the schema, a user repository can be declared as:
 
 ```java
 import javax.naming.Name;
@@ -360,13 +360,13 @@ interface PosixAccountRepository
 }
 ```
 
-Với một account có `gidNumber=21000`, tìm `PosixGroupEntry` có `gidNumber=21000` thông qua `PosixGroupRepository.findByGidNumber("21000")`. Nếu group trả về `cn=engineering`, nó là ứng viên primary group theo mô hình POSIX được chọn.
+For an account with `gidNumber=21000`, look up the `PosixGroupEntry` with `gidNumber=21000` via `PosixGroupRepository.findByGidNumber("21000")`. If it returns `cn=engineering`, that is the candidate primary group under the chosen POSIX model.
 
-Tuy nhiên, trong directory chứa nhiều tenant/domain hoặc GID trùng, có thể xuất hiện **nhiều entry** cùng `gidNumber`. Khi đó không được âm thầm lấy phần tử đầu tiên: cần giải quyết đúng domain/namespace và chính sách duy nhất đã cam kết. Nếu user không có `gidNumber` hoặc không có `posixAccount`, cũng không nên tự tạo primary group giả định.
+However, in directories spanning multiple tenants/domains or with duplicate GIDs, **multiple entries** may share the same `gidNumber`. In that situation, never silently take the first element: resolve the proper domain/namespace and agreed uniqueness policy. If a user lacks `gidNumber` or `posixAccount`, do not synthesize an assumed primary group either.
 
-### 6.2. Hợp nhất cả hai loại membership ở tầng ứng dụng
+### 6.2. Merging Both Membership Types at the Application Layer
 
-Một hợp đồng nghiệp vụ có thể được định nghĩa như sau:
+A business contract can be defined as follows:
 
 ```java
 import java.util.List;
@@ -382,21 +382,21 @@ record MembershipResult(
 ) {}
 ```
 
-Adapter thực thi hợp đồng này có thể:
+An adapter implementing this contract can:
 
-1. Xác minh UID và tìm đúng một account trong scope người dùng.
-2. Đọc `gidNumber` và tìm nhóm có GID tương ứng.
-3. Truy vấn các nhóm có `memberUid` khớp UID.
-4. Loại trùng theo **DN nhóm/định danh tin cậy**, không chỉ theo `cn` khi có nhiều OU.
-5. Trả dữ liệu có phân biệt **primary** với **supplementary**; nếu source/search chưa đầy đủ thì báo lỗi hoặc trạng thái không đầy đủ theo chính sách.
+1. Validate the UID and locate exactly one account within the user scope.
+2. Read `gidNumber` and locate the group with the matching GID.
+3. Query groups whose `memberUid` matches the UID.
+4. Deduplicate by **group DN/trusted identifier**, rather than only by `cn` when multiple OUs exist.
+5. Return data distinguishing **primary** from **supplementary**; if the source/search is incomplete, report an error or incomplete status according to policy.
 
-Với các API quyết định quyền truy cập, không được coi query thất bại, result bị cắt do size limit hoặc referral chưa được xử lý là “người dùng không thuộc nhóm”.
+For APIs making access-control decisions, never treat failed queries, results truncated by size limits, or unhandled referrals as "the user belongs to no groups".
 
-## 7. Thêm và xóa một giá trị memberUid mà không làm mất thành viên khác
+## 7. Adding and Removing a Single memberUid Value Without Losing Other Members
 
-Nếu ứng dụng được quyền quản lý membership, thao tác thích hợp thường là **LDAP Modify** trên entry `posixGroup` hiện hữu. `memberUid` là thuộc tính đa trị; đừng tự tạo toàn bộ Set từ một snapshot cũ rồi ghi đè bằng `REPLACE_ATTRIBUTE` khi chỉ muốn thêm/xóa một người.
+If the application is authorized to manage membership, the appropriate operation is typically **LDAP Modify** on an existing `posixGroup` entry. `memberUid` is a multi-valued attribute; do not rebuild the whole Set from a stale snapshot and overwrite it with `REPLACE_ATTRIBUTE` when you only want to add or remove one user.
 
-### 7.1. Thêm thành viên bổ sung
+### 7.1. Adding a Supplementary Member
 
 ```java
 import javax.naming.Name;
@@ -412,7 +412,7 @@ public class PosixGroupMembershipWriter {
         this.ldapTemplate = ldapTemplate;
     }
 
-    // groupRelativeDn là DN tin cậy đã được adapter xác minh.
+    // groupRelativeDn is a trusted DN verified by the adapter.
     public void addSupplementaryMember(
             Name groupRelativeDn, String validatedUid) {
         ModificationItem add = new ModificationItem(
@@ -435,63 +435,63 @@ public class PosixGroupMembershipWriter {
 }
 ```
 
-Trong ví dụ, `groupRelativeDn` phải đúng phạm vi tương đối của `ContextSource` (ví dụ `cn=ops,ou=groups` với base `dc=example,dc=org`). **Không nhận nguyên DN tùy ý từ HTTP client** và đẩy thẳng vào `modifyAttributes`. Nên đọc DN thực tế của group, kiểm tra group nằm trong OU được phép và xác minh caller có quyền thao tác.
+In this example, `groupRelativeDn` must match the relative scope of `ContextSource` (e.g., `cn=ops,ou=groups` with base `dc=example,dc=org`). **Never accept an arbitrary DN directly from an HTTP client** and pass it straight into `modifyAttributes`. Look up the group's actual DN, verify the group lies in an authorized OU, and confirm the caller has permission to perform the operation.
 
-`ADD_ATTRIBUTE` thêm một giá trị vào thuộc tính đa trị; `REMOVE_ATTRIBUTE` với giá trị cụ thể chỉ xóa giá trị đó theo ngữ nghĩa LDAP Modify. Nếu giá trị đã có khi thêm, server có thể trả `attributeOrValueExists` (LDAP mã 20); nếu giá trị không tồn tại khi xóa, có thể trả `noSuchAttribute` (mã 16). Ứng dụng cần định nghĩa hành vi idempotent mong muốn và xử lý xung đột, **không tự coi mọi ngoại lệ là thao tác đã thành công**.
+`ADD_ATTRIBUTE` appends a single value to the multi-valued attribute; `REMOVE_ATTRIBUTE` with a specific value removes only that value per LDAP Modify semantics. If the value already exists when adding, the server may return `attributeOrValueExists` (LDAP code 20); if the value does not exist when removing, it may return `noSuchAttribute` (code 16). Applications must define the desired idempotency behavior and handle conflicts rather than **blindly treating all exceptions as success**.
 
-Nếu xóa giá trị `memberUid` cuối cùng, server có thể loại bỏ hẳn thuộc tính `memberUid`. Điều này thường phù hợp với `posixGroup` vì `memberUid` là tùy chọn; vẫn phải kiểm tra schema/ACL và chính sách directory thực tế.
+If you remove the last `memberUid` value, the server may drop the `memberUid` attribute completely. This is generally valid for `posixGroup` because `memberUid` is optional; still, verify the actual directory's schema, ACLs, and policies.
 
-### 7.2. Những bước bảo vệ trước khi Modify
+### 7.2. Safeguards Before Modifying
 
-Quy trình nghiệp vụ điển hình:
+Typical business workflow:
 
 ```mermaid
 flowchart TD
-    A["API yêu cầu thêm/xóa memberUid"] --> B["Authentication + Authorization"]
-    B --> C["Kiểm tra UID, quyền và phạm vi nhóm"]
-    C --> D["Tìm đúng account và posixGroup"]
-    D --> E["Lấy DN nhóm thực tế, kiểm tra schema"]
-    E --> F["LDAP Modify một giá trị memberUid"]
-    F --> G{"Thao tác thành công?"}
-    G -->|Có| H["Đọc/đối soát membership, audit"]
-    G -->|Không| I["Phân loại lỗi, retry có kiểm soát nếu phù hợp"]
+    A["API request to add/remove memberUid"] --> B["Authentication + Authorization"]
+    B --> C["Validate UID, permissions, and group scope"]
+    C --> D["Locate exact account and posixGroup"]
+    D --> E["Get actual group DN, verify schema"]
+    E --> F["LDAP Modify single memberUid value"]
+    F --> G{"Operation succeeded?"}
+    G -->|Yes| H["Read/reconcile membership, audit"]
+    G -->|No| I["Classify error, controlled retry if appropriate"]
 ```
 
-Chi tiết cần cân nhắc:
+Details to consider:
 
-- **Sự tồn tại của account:** vì `memberUid` chỉ là chuỗi, server không nhất thiết kiểm tra UID được tham chiếu có tồn tại. Ứng dụng provisioning nên kiểm tra đúng account và namespace, tránh thành viên mồ côi.
-- **Quyền:** chỉ tài khoản service được cấp quyền cần thiết mới nên Modify `memberUid`; ACL LDAP và phân quyền API đều bắt buộc.
-- **Tính nhất quán:** LDAP Modify trên một entry được server xử lý như một thao tác, nhưng không tạo transaction ACID bao trùm nhiều group, account và database. Khi phải sửa nhiều nhóm, cần audit, retry/idempotency và đối soát.
-- **Race condition:** read-then-write có thể bị thay đổi đồng thời. Thay **một giá trị** thường an toàn hơn ghi đè toàn thuộc tính, nhưng vẫn cần chính sách xử lý xung đột/thử lại.
-- **Nguồn dữ liệu gốc:** nếu group membership do IAM hoặc hệ thống đồng bộ sở hữu, ứng dụng khác không nên tự ghi LDAP, ngay cả khi có quyền kỹ thuật.
+- **Account existence:** because `memberUid` is just a string, the server does not necessarily check whether the referenced UID exists. Provisioning applications should verify the target account and namespace to prevent orphaned members.
+- **Permissions:** only a service account granted the necessary privileges should Modify `memberUid`; both LDAP ACLs and API-level authorization are mandatory.
+- **Consistency:** LDAP Modify on a single entry is processed as a single operation by the server, yet it does not create an ACID transaction spanning multiple groups, accounts, and databases. When updating multiple groups, ensure auditing, retry/idempotency, and reconciliation.
+- **Race conditions:** read-then-write is vulnerable to concurrent changes. Modifying **one value** is generally safer than overwriting the entire attribute, yet conflict/retry policies are still required.
+- **Source of truth:** if group membership is owned by an IAM or sync system, other applications should not write directly to LDAP, even if they technically have permissions.
 
-### 7.3. Đổi UID và ảnh hưởng tới các nhóm
+### 7.3. Changing UID and Its Impact on Groups
 
-Giả sử tên tài khoản đổi từ `lan` sang `lan.nguyen` và user entry được cập nhật/rename phù hợp. Các group POSIX vẫn có thể chứa `memberUid: lan`. Một quy trình đổi UID phải:
+Suppose an account name changes from `lan` to `lan.nguyen` and the user entry is updated/renamed accordingly. POSIX groups may still contain `memberUid: lan`. A UID-change workflow must:
 
-1. Xác định tất cả nhóm POSIX có `memberUid=lan` trong **toàn bộ phạm vi thuộc quyền quản lý**.
-2. Xác định chính sách giữ alias cũ hay đổi sang UID mới (cẩn thận với thuộc tính `uid` đa trị).
-3. Cập nhật từng group theo quy trình được phê duyệt, kiểm tra xung đột và đối soát sau cập nhật.
-4. Điều chỉnh các cache hoặc hệ thống phụ thuộc vào username, kể cả cấu hình NSS/SSSD và quyền ứng dụng liên quan.
-5. Xác minh primary GID của account **không bị nhầm** với membership dựa trên `memberUid`.
+1. Identify all POSIX groups containing `memberUid=lan` across **the entire managed scope**.
+2. Decide on the policy for keeping the old alias versus switching to the new UID (mind multi-valued `uid` attributes).
+3. Update each group through an approved workflow, checking for conflicts and reconciling afterward.
+4. Refresh caches or systems relying on username, including NSS/SSSD configurations and related application permissions.
+5. Verify the account's primary GID is **not confused** with `memberUid`-based membership.
 
-**Không giả định `LdapTemplate.rename(...)` của user sẽ tự đổi `memberUid` ở mọi group.** Đây là chuỗi username, không phải DN backlink mà server nào cũng theo dõi khi rename.
+**Do not assume `LdapTemplate.rename(...)` on a user will automatically update `memberUid` across all groups.** This is a username string, not a DN backlink tracked by every server on rename.
 
-## 8. memberUid và group membership trong Spring Security LDAP
+## 8. memberUid and Group Membership in Spring Security LDAP
 
-Spring Security LDAP hỗ trợ xác thực và ánh xạ nhóm thành authority của ứng dụng, nhưng cần cấu hình đúng schema. Nhiều ví dụ DN-based group dùng filter:
+Spring Security LDAP supports authentication and mapping groups to application authorities, but requires matching the schema configuration. Many DN-based group examples use the filter:
 
 ```text
 (uniqueMember={0})
 ```
 
-Ở đây `{0}` thường đại diện DN đầy đủ của user trong `DefaultLdapAuthoritiesPopulator`. Với nhóm POSIX, filter cần dựa trên **username**:
+Here `{0}` usually represents the user's full DN in `DefaultLdapAuthoritiesPopulator`. For POSIX groups, the filter needs to be based on **username**:
 
 ```text
 (memberUid={1})
 ```
 
-Trong cơ chế group search filter của `DefaultLdapAuthoritiesPopulator`, `{1}` biểu thị username của người được xác thực. Ví dụ cấu hình khái niệm:
+In `DefaultLdapAuthoritiesPopulator`'s group search filter mechanism, `{1}` represents the authenticated user's username. Conceptual configuration example:
 
 ```java
 import org.springframework.ldap.core.ContextSource;
@@ -510,31 +510,31 @@ public class PosixAuthorityMapping {
 }
 ```
 
-Đây là phần **cấu hình ánh xạ group**, chưa phải `SecurityFilterChain` hoặc toàn bộ xác thực LDAP. Cần kiểm tra phiên bản Spring Security, cấu hình `ContextSource.base` và cơ chế dùng populator trong authentication provider của dự án. Quan trọng:
+This covers only the **group mapping configuration**, not the `SecurityFilterChain` or full LDAP authentication setup. Check your Spring Security version, `ContextSource.base` configuration, and how the populator is wired into the project's authentication provider. Importantly:
 
-- Filter trên **`memberUid`** chỉ tìm **supplementary membership được liệt kê**, không tự bao gồm primary group theo `posixAccount.gidNumber`.
-- Việc biến `cn=ops` thành role/authority phải theo **allowlist hoặc quy tắc ánh xạ rõ ràng**; một group LDAP không tự động là quyền quản trị của ứng dụng.
-- Không dựa vào `memberOf` nếu server không cung cấp mapping đó cho `posixGroup`.
-- Không dùng việc tìm thấy `memberUid` để **xác minh mật khẩu**. Authentication bằng Bind (hoặc cơ chế được phê duyệt) và authorization/group lookup là hai bước khác nhau.
-- Nếu quyền truy cập phụ thuộc primary group, ứng dụng phải bổ sung phép tra `gidNumber` hoặc dùng hệ thống identity đã xử lý đầy đủ semantics POSIX; không mặc định populator tự làm.
+- Filtering on **`memberUid`** only finds **listed supplementary memberships**, not automatically the primary group via `posixAccount.gidNumber`.
+- Turning `cn=ops` into a role/authority must follow an **explicit allowlist or mapping rule**; an LDAP group does not automatically constitute an application admin role.
+- Do not rely on `memberOf` if the server does not provide that mapping for `posixGroup`.
+- Never use the presence of `memberUid` to **verify passwords**. Authentication via Bind (or an approved mechanism) and authorization/group lookup are two separate steps.
+- If access permissions depend on the primary group, the application must additionally look up `gidNumber` or use an identity system that handles full POSIX semantics; do not assume the populator handles it automatically.
 
-Với môi trường Linux, hệ thống **NSS/SSSD** có thể ánh xạ LDAP group thành nhóm hệ điều hành; kết quả của `id` hoặc `getent group` còn phụ thuộc cấu hình nguồn identity, cache, chính sách nhóm và độ trễ cập nhật. Spring Security LDAP không tự thừa hưởng toàn bộ semantics và cache của NSS.
+On Linux environments, **NSS/SSSD** can map LDAP groups into OS groups; the output of `id` or `getent group` also depends on identity source configuration, caching, group policies, and update lag. Spring Security LDAP does not automatically inherit NSS's semantics or cache.
 
-## 9. An toàn filter, DN và danh tính nhóm
+## 9. Filter Safety, DN Safety, and Group Identity
 
-### 9.1. Filter injection
+### 9.1. Filter Injection
 
-Một cách tìm nhóm **không an toàn**:
+An **unsafe** way to query groups:
 
 ```java
-String filter = "(memberUid=" + userInput + ")"; // Không nên
+String filter = "(memberUid=" + userInput + ")"; // Do not do this
 ```
 
-Ký tự như `*`, `(`, `)`, `\` và byte NUL có ý nghĩa trong cú pháp filter LDAP. Dùng `LdapQueryBuilder`, `EqualsFilter` hoặc cơ chế bind tham số của API LDAP để escape theo RFC 4515. Thuộc tính tìm kiếm như `memberUid` phải là tên hằng số/allowlist do ứng dụng chọn, không lấy trực tiếp từ request.
+Characters such as `*`, `(`, `)`, `\`, and NUL bytes carry special meaning in LDAP filter syntax. Use `LdapQueryBuilder`, `EqualsFilter`, or LDAP API parameter escaping per RFC 4515. Search attributes like `memberUid` must come from constants/allowlists chosen by the application, never directly from user requests.
 
-### 9.2. DN injection và nhầm phạm vi
+### 9.2. DN Injection and Scope Confusion
 
-Nếu cần xây DN cho nhóm, dùng `LdapNameBuilder`:
+When you need to construct a group DN, use `LdapNameBuilder`:
 
 ```java
 import javax.naming.Name;
@@ -544,26 +544,26 @@ Name relativeGroupDn = LdapNameBuilder.newInstance()
     .add("ou", "groups")
     .add("cn", "ops")
     .build();
-// cn=ops,ou=groups (tương đối với dc=example,dc=org)
+// cn=ops,ou=groups (relative to dc=example,dc=org)
 ```
 
-Ví dụ chỉ đúng nếu group thực sự có RDN `cn=ops` ở nhánh `ou=groups`. Với entry đã tồn tại, nên dùng **DN thực tế tìm được từ directory**, thay vì đoán DN từ `cn`. Không cho caller chọn arbitrary base DN, OU hay host khi thực hiện sửa nhóm. DN escaping (RFC 4514) là vấn đề khác filter escaping (RFC 4515).
+This example is only valid if the group genuinely has RDN `cn=ops` under `ou=groups`. For existing entries, use **the actual DN retrieved from the directory** rather than guessing the DN from `cn`. Never let callers supply arbitrary base DNs, OUs, or hosts when modifying groups. DN escaping (RFC 4514) is separate from filter escaping (RFC 4515).
 
-### 9.3. Tính toàn vẹn và quyền tối thiểu
+### 9.3. Integrity and Least Privilege
 
-Các nguyên tắc:
+Core principles:
 
-1. **LDAPS hoặc StartTLS đã xác minh:** yêu cầu TLS cho simple Bind và Modify; kiểm tra CA, hostname và không fallback sang kết nối không mã hóa.
-2. **Tách tài khoản đọc/ghi:** account chỉ đọc group không được cấp quyền tự sửa `memberUid`; account quản lý membership chỉ sửa OU/thuộc tính đã được phê duyệt.
-3. **Chọn đúng miền quản lý:** `uid=lan` có thể trùng giữa nhiều domain. Hợp đồng nghiệp vụ phải ràng buộc namespace trước khi tạo membership.
-4. **Audit:** ghi sự kiện thêm/xóa group membership theo ID nghiệp vụ có kiểm soát, không ghi mật khẩu hoặc toàn bộ thuộc tính cá nhân.
-5. **Không phỏng đoán quyền:** tên group LDAP hay gidNumber không tự cấp một permission cho API; mapping tới roles phải được kiểm soát.
+1. **Verified LDAPS or StartTLS:** require TLS for simple Bind and Modify; validate the CA and hostname, and never fall back to unencrypted connections.
+2. **Separate read/write accounts:** accounts that only read groups must not have permission to modify `memberUid`; membership management accounts should only modify approved OUs and attributes.
+3. **Choose the right management domain:** `uid=lan` can collide across multiple domains. Business contracts must constrain the namespace before modifying membership.
+4. **Audit:** log group membership add/remove events using controlled business IDs without logging passwords or full personal attributes.
+5. **Do not guess permissions:** an LDAP group name or gidNumber does not automatically grant an API permission; mapping to roles must be explicitly controlled.
 
-## 10. Tra cứu bằng ldapsearch và công cụ POSIX
+## 10. Querying with ldapsearch and POSIX Tools
 
-Ví dụ với OpenLDAP `ldapsearch` trên endpoint LDAPS:
+Examples with OpenLDAP `ldapsearch` against an LDAPS endpoint:
 
-### 10.1. Đọc group và các giá trị memberUid
+### 10.1. Reading a Group and Its memberUid Values
 
 ```bash
 ldapsearch -x -H ldaps://directory.example.org:636 \
@@ -573,7 +573,7 @@ ldapsearch -x -H ldaps://directory.example.org:636 \
   dn cn gidNumber memberUid
 ```
 
-Nếu server trả:
+If the server returns:
 
 ```ldif
 dn: cn=engineering,ou=groups,dc=example,dc=org
@@ -583,9 +583,9 @@ memberUid: lan
 memberUid: nam
 ```
 
-thì `memberUid` là hai giá trị riêng, **không** phải DN của Lan/Nam. Nếu nhóm không có `memberUid`, lệnh có thể không in dòng nào cho thuộc tính đó; không kết luận nhóm không tồn tại.
+then `memberUid` holds two separate values, **not** Lan/Nam's DNs. If the group has no `memberUid`, the command may print no lines for that attribute; do not conclude the group does not exist.
 
-### 10.2. Tìm mọi supplementary group được liệt kê cho user
+### 10.2. Finding All Listed Supplementary Groups for a User
 
 ```bash
 ldapsearch -x -H ldaps://directory.example.org:636 \
@@ -595,11 +595,11 @@ ldapsearch -x -H ldaps://directory.example.org:636 \
   dn cn gidNumber
 ```
 
-Đây là tương đương ý tưởng của truy vấn `LdapTemplate` ở mục 6. Kết quả còn phụ thuộc ACL, phạm vi base và việc directory đã hoàn tất search. Không có kết quả khớp không chứng minh Lan không có **primary group**.
+This is conceptually equivalent to the `LdapTemplate` query in section 6. Results also depend on ACLs, base scope, and whether the directory completed the search. No matching results does not prove Lan has no **primary group**.
 
-### 10.3. Tìm primary group bằng gidNumber
+### 10.3. Finding the Primary Group via gidNumber
 
-Đầu tiên đọc account:
+First read the account:
 
 ```bash
 ldapsearch -x -H ldaps://directory.example.org:636 \
@@ -609,7 +609,7 @@ ldapsearch -x -H ldaps://directory.example.org:636 \
   dn uid uidNumber gidNumber
 ```
 
-Giả sử kết quả có `gidNumber: 21000`, tìm group:
+Assuming the result returns `gidNumber: 21000`, query the group:
 
 ```bash
 ldapsearch -x -H ldaps://directory.example.org:636 \
@@ -619,42 +619,42 @@ ldapsearch -x -H ldaps://directory.example.org:636 \
   dn cn gidNumber
 ```
 
-Hai lệnh cần chạy trong **cùng namespace danh tính và chính sách account/group** để liên kết có ý nghĩa. Nếu có nhiều nhóm cùng GID hoặc group nằm ở naming context khác, phải xử lý rõ.
+Both commands must run within **the same identity namespace and account/group policy** for the link to be valid. If multiple groups share the same GID or a group resides in another naming context, handle it explicitly.
 
-### 10.4. Vì sao getent và id có thể khác truy vấn trực tiếp?
+### 10.4. Why getent and id May Differ from Direct Queries
 
-Trên Linux đã cấu hình NSS/SSSD để dùng nguồn LDAP phù hợp:
+On Linux configured with NSS/SSSD using the corresponding LDAP source:
 
 ```bash
 getent group engineering
 id lan
 ```
 
-`getent group` thường cho biết thông tin group theo nguồn NSS, gồm group name/GID và các supplementary member được biểu diễn; **không bảo đảm liệt kê tất cả primary group members**. `id lan` có thể tổng hợp primary và supplementary groups theo logic NSS. Kết quả còn chịu tác động cache, cấu hình domain, mapping và phiên bản dịch vụ. Vì vậy, khi debug khác biệt giữa Linux và Spring LDAP, hãy đối chiếu source LDAP, scope, attribute matching, cấu hình NSS/SSSD và thời điểm refresh cache.
+`getent group` typically returns group info from the NSS source, including group name/GID and represented supplementary members; **it is not guaranteed to list all primary group members**. `id lan` can aggregate primary and supplementary groups per NSS logic. Output is also affected by caching, domain configuration, mappings, and service versions. Therefore, when debugging differences between Linux and Spring LDAP, compare the LDAP source, search scope, attribute matching, NSS/SSSD configuration, and cache refresh timing.
 
-## 11. Những tình huống lỗi cần phân biệt
+## 11. Error Scenarios to Distinguish
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 | --- | --- | --- |
-| Tìm `memberUid=lan` không thấy primary group | Account có `gidNumber` trỏ tới nhóm, nhưng nhóm không liệt kê `lan` | Tra `posixAccount.gidNumber` rồi tìm `posixGroup.gidNumber` |
-| Nhóm có memberUid nhưng app không tìm thấy user | Giá trị chỉ là username, không có đảm bảo tham chiếu entry; user ở OU khác hoặc đã xóa | Kiểm tra namespace, UID, search base, ACL và đồng bộ |
-| `findByCn` trả nhiều entry | Tên nhóm trùng ở các OU/domain | Ràng buộc phạm vi, xử lý dữ liệu không duy nhất |
-| Hai nhóm có cùng `gidNumber` | Chính sách cấp GID không được kiểm soát | Đối soát namespace, không tự chọn group đầu tiên |
-| Add memberUid thất bại với LDAP mã 20 | Giá trị đã tồn tại theo matching rule server | Thiết kế idempotency/đọc lại trước kết luận |
-| Remove memberUid thất bại với LDAP mã 16 | Giá trị cần xóa không tồn tại | Quy định xóa lặp là no-op hay conflict, đối soát |
-| LDAP mã 50 khi Modify | Bind account không đủ quyền | Kiểm tra ACL và account dịch vụ; không đổi sang admin chung |
-| LDAP mã 65 khi Add group | ObjectClass/thuộc tính bắt buộc vi phạm schema | Kiểm tra `posixGroup`, `cn`, `gidNumber` và schema thật |
-| UID đổi nhưng group vẫn chứa tên cũ | `memberUid` không tự đổi theo rename user | Rà soát nhóm, thực hiện migration/đối soát |
-| Group search chậm | Nhiều group, filter không có chỉ mục, scope quá rộng | Chọn OU hẹp, chỉ mục `memberUid`/`gidNumber` theo directory và giới hạn search |
-| Linux `id` khác Spring LDAP | NSS/SSSD dùng cache, primary GID, nguồn khác hoặc policy ánh xạ | Đối chiếu primary/supplementary, cache và LDAP source |
-| Nhóm không có `memberOf` hoặc user không có `memberOf` | POSIX `memberUid` không bắt buộc có backlink này | Truy vấn đúng `memberUid`, không giả định server hỗ trợ memberOf |
-| Lọc theo memberUid trả partial result | Referral, size/time limit hoặc ACL | Không tuyên bố danh sách nhóm đã đầy đủ |
+| Searching `memberUid=lan` misses primary group | Account has `gidNumber` pointing to the group, but the group does not list `lan` | Look up `posixAccount.gidNumber`, then search `posixGroup.gidNumber` |
+| Group has `memberUid` but app cannot find the user | Value is just a username with no entry referential guarantee; user is in another OU or deleted | Check namespace, UID, search base, ACLs, and sync state |
+| `findByCn` returns multiple entries | Group name collides across OUs/domains | Constrain scope and handle non-unique data |
+| Two groups share the same `gidNumber` | Uncontrolled GID assignment policy | Reconcile namespace; do not silently pick the first group |
+| Add `memberUid` fails with LDAP code 20 | Value already exists per server matching rules | Implement idempotency or re-read before concluding |
+| Remove `memberUid` fails with LDAP code 16 | Value to remove does not exist | Decide whether repeated removal is no-op or conflict; reconcile |
+| LDAP code 50 on Modify | Bind account lacks permissions | Check ACLs and service account; do not switch to a broad admin account |
+| LDAP code 65 on Add group | Required objectClass/attribute violates schema | Check `posixGroup`, `cn`, `gidNumber`, and actual schema |
+| UID changed but group still holds old name | `memberUid` does not auto-update on user rename | Audit groups and run migration/reconciliation |
+| Slow group search | Many groups, unindexed filter, overly broad scope | Narrow OU, index `memberUid`/`gidNumber` on the directory, and bound searches |
+| Linux `id` differs from Spring LDAP | NSS/SSSD uses caches, primary GID, another source, or mapping policies | Compare primary/supplementary groups, caches, and LDAP source |
+| Group or user lacks `memberOf` | POSIX `memberUid` does not require this backlink | Query `memberUid` properly instead of assuming server `memberOf` support |
+| Filtering by `memberUid` returns partial results | Referrals, size/time limits, or ACLs | Never claim the group list is complete |
 
-LDAP result code **0** với Search trả rỗng khác mã **32** khi base DN không tồn tại và khác lỗi mạng/TLS không có response. Với tác vụ nhạy cảm liên quan quyền, phải bảo toàn phân biệt này trong adapter và service.
+LDAP result code **0** with an empty Search result differs from code **32** when the base DN does not exist, and differs from network/TLS errors with no response. For security-sensitive operations related to authorization, preserve this distinction in adapters and services.
 
-## 12. Kiểm thử với directory và phân quyền nhóm
+## 12. Testing with a Directory and Group Permissions
 
-Để kiểm tra semantics POSIX, nên dựng test directory có:
+To verify POSIX semantics, set up a test directory containing:
 
 ```text
 ou=people:
@@ -665,57 +665,57 @@ ou=people:
 ou=groups:
   cn=engineering (gidNumber=21000, memberUid=nam)
   cn=ops         (gidNumber=22000, memberUid=lan, memberUid=nam)
-  cn=hr          (gidNumber=23000, không có memberUid)
+  cn=hr          (gidNumber=23000, no memberUid)
 ```
 
-Bộ dữ liệu cố ý làm rõ:
+This dataset intentionally highlights:
 
-- **Lan** có primary group `engineering` dù không được liệt kê `memberUid` ở đó; Lan là supplementary member của `ops`.
-- **Nam** có primary group `hr` (không có `memberUid`), đồng thời là supplementary member của `engineering` và `ops`.
-- **Bình** có primary group `engineering` dù không được nêu trong `memberUid` của bất kỳ nhóm nào.
+- **Lan** has primary group `engineering` even without being listed in its `memberUid`; Lan is a supplementary member of `ops`.
+- **Nam** has primary group `hr` (which has no `memberUid`), while also being a supplementary member of `engineering` and `ops`.
+- **Binh** has primary group `engineering` despite not appearing in `memberUid` of any group.
 
-| Ca kiểm thử | Thao tác | Kết quả cần xác minh |
+| Test case | Action | Expected verification |
 | --- | --- | --- |
-| Đọc `posixGroup` | Repository `findByCn("ops")` | `cn`, `gidNumber` và Set `memberUid` được ánh xạ đúng |
-| Tìm supplementary của Lan | Query `(memberUid=lan)` | Có `ops`, không tự nhận `engineering` theo thuộc tính memberUid |
-| Tìm primary của Lan | Đọc `gidNumber=21000` và tìm group có GID đó | Có `engineering` dù không có `memberUid: lan` |
-| Tìm toàn bộ nhóm của Nam | Hợp nhất `gidNumber` và `memberUid` | Có `hr`, `engineering` và `ops`, phân biệt vai trò |
-| Thêm thành viên | LDAP Modify ADD `memberUid: binh` vào `ops` | Chỉ thêm Bình, không làm mất Lan và Nam |
-| Xóa thành viên | LDAP Modify REMOVE `memberUid: nam` | Chỉ loại Nam khỏi `ops`; primary group Nam không tự đổi |
-| Add lần hai | Thêm trùng `memberUid` | Xử lý mã lỗi/trạng thái server theo hợp đồng idempotency |
-| Đổi username | Thay `uid=lan` theo quy trình được phê duyệt | Group chứa username cũ được đối soát; không giả định tự sửa |
-| Tham chiếu mồ côi | `memberUid: ghost` không có account | App phát hiện/đánh dấu; không coi là account đã tồn tại |
-| Trùng GID | Thêm group khác có `gidNumber=21000` trong test nếu server cho | Service không âm thầm chọn group đầu tiên |
-| Thiếu quyền Modify | Bind bằng account chỉ đọc | Server từ chối, app không thay quyền bằng bypass |
-| Filter injection | UID có ký tự đặc biệt theo schema | Builder escape đúng, không mở rộng truy vấn bất ngờ |
-| Search limit/referral | Thu nhỏ sizeLimit hoặc thêm naming context | Không đánh dấu COMPLETE khi kết quả chưa đủ |
-| TLS không tin cậy | Cấu hình CA/hostname sai | Kết nối thất bại an toàn, không downgrade |
+| Read `posixGroup` | Repository `findByCn("ops")` | `cn`, `gidNumber`, and `memberUid` Set map accurately |
+| Find Lan's supplementary groups | Query `(memberUid=lan)` | Returns `ops`; does not include `engineering` via `memberUid` |
+| Find Lan's primary group | Read `gidNumber=21000` and find group with that GID | Returns `engineering` despite missing `memberUid: lan` |
+| Find all of Nam's groups | Merge `gidNumber` and `memberUid` | Returns `hr`, `engineering`, and `ops`, distinguishing roles |
+| Add member | LDAP Modify ADD `memberUid: binh` to `ops` | Adds only Binh without losing Lan or Nam |
+| Remove member | LDAP Modify REMOVE `memberUid: nam` | Removes only Nam from `ops`; Nam's primary group stays unchanged |
+| Add a second time | Add duplicate `memberUid` | Handle server error/status per idempotency contract |
+| Change username | Update `uid=lan` per approved workflow | Groups holding old username are reconciled; no auto-fix assumed |
+| Orphaned reference | `memberUid: ghost` with no account | App detects/flags it; does not treat it as an existing account |
+| Duplicate GID | Add another group with `gidNumber=21000` in test if server allows | Service does not silently pick the first group |
+| Missing Modify permissions | Bind with a read-only account | Server rejects; app does not bypass permissions |
+| Filter injection | UID containing schema-allowed special characters | Builder escapes properly; query does not expand unexpectedly |
+| Search limit/referral | Shrink sizeLimit or add another naming context | Does not mark COMPLETE when results are incomplete |
+| Untrusted TLS | Misconfigure CA/hostname | Connection fails securely without downgrading |
 
-**Unit test** thích hợp để kiểm tra cách hợp nhất primary và supplementary groups, quyền thao tác và quyết định xử lý xung đột. **Integration test** với LDAP server mới chứng minh được filter, base DN, schema, attribute đa trị, ACL, Modify và matching rule thật. Một mock `LdapRepository` trả về đúng List không đủ để kết luận hệ thống POSIX membership hoạt động.
+**Unit tests** are well suited for testing primary/supplementary group merging, permission checks, and conflict-resolution logic. **Integration tests** against an LDAP server are needed to verify filters, base DNs, schema, multi-valued attributes, ACLs, Modify operations, and real matching rules. A mocked `LdapRepository` returning a hardcoded List is insufficient to conclude POSIX membership works end-to-end.
 
-### 12.1. Hợp đồng kết quả phải nói rõ mức độ đầy đủ
+### 12.1. Result Contracts Must State Completeness Guarantees
 
-Một dịch vụ chỉ quản lý `ou=groups` của một domain có thể trả “nhóm của user **trong domain này**”. Nếu hệ thống có nhiều OU hoặc nhiều server, cần định nghĩa rõ:
+A service managing only `ou=groups` for a single domain can return "user's groups **within this domain**". If the system has multiple OUs or multiple servers, clearly define:
 
-1. Phạm vi account và group bắt buộc tìm.
-2. Quy tắc liên kết primary GID và danh sách supplementary.
-3. Cách xử lý UID/GID trùng và account không tồn tại.
-4. Ý nghĩa khi LDAP Search rỗng, timeout, thiếu quyền hoặc gặp referral chưa xử lý.
-5. Có cho phép trả kết quả một phần hay phải từ chối quyết định phân quyền/đồng bộ khi không xác minh đủ.
+1. Mandatory account and group search scope.
+2. Rules linking primary GID and supplementary lists.
+3. Handling for duplicate UIDs/GIDs and missing accounts.
+4. Semantics when LDAP Search returns empty, times out, lacks permissions, or encounters unhandled referrals.
+5. Whether partial results are allowed or authorization/sync decisions must fail closed when verification is incomplete.
 
-Không dựa vào một `List<Group>` được trả thành công nếu bên dưới đang nuốt `PartialResultException` hoặc bỏ qua size/time limit; điều đó có thể làm cấp/thu hồi quyền sai.
+Never rely on a successfully returned `List<Group>` if lower layers swallowed `PartialResultException` or ignored size/time limits; that can lead to granting or revoking permissions incorrectly.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. **`memberUid` chứa DN hay username?** Theo mô hình `posixGroup` RFC 2307, nó chứa **tên đăng nhập**, ví dụ `lan`, không phải `uid=lan,ou=people,...`.
-2. **`gidNumber` của `posixGroup` và `uidNumber` của user có cùng ý nghĩa không?** Không. GID là định danh nhóm; UID số là định danh người dùng.
-3. **Một user có primary group nhưng không xuất hiện trong `memberUid` của nhóm đó được không?** Có. Primary membership thường được xác định qua `posixAccount.gidNumber`.
-4. **`(memberUid=lan)` có đủ để tìm mọi group của Lan không?** Không nếu cần tính cả primary group. Phải tra thêm `gidNumber` trên account và group.
-5. **Vì sao `memberUid` không tự đổi khi user được rename từ `lan` thành `lan.nguyen`?** Vì giá trị chỉ là một username, không phải backlink DN được server mặc định tự cập nhật.
-6. **Có nên `REPLACE_ATTRIBUTE` toàn bộ memberUid để thêm một người không?** Thường không. Dùng Modify ADD/REMOVE một giá trị để tránh mất thành viên khác, kèm xử lý concurrent update.
-7. **`memberOf` có bắt buộc trên mọi `posixAccount` không?** Không. Phụ thuộc schema, plugin và directory; dùng truy vấn `memberUid`/`gidNumber` đúng hệ thống.
-8. **Vì sao cần kiểm tra cả ACL và quyền ứng dụng?** LDAP ACL kiểm soát thao tác với directory; application authorization quyết định ai được gọi use case; hai lớp bổ sung cho nhau.
-9. **Có phải GID luôn duy nhất vì schema LDAP đã bảo đảm?** Không được mặc định. Cần chính sách uniqueness trong namespace và kiểm tra dữ liệu thực.
-10. **Mỗi thành viên bổ sung phải có một entry DN trong group POSIX không?** Không. `memberUid` chứa chuỗi login name; tồn tại và danh tính account cần được kiểm chứng riêng.
+1. **Does `memberUid` store a DN or a username?** Under the RFC 2307 `posixGroup` model, it stores a **username**, such as `lan`, not `uid=lan,ou=people,...`.
+2. **Do `posixGroup`'s `gidNumber` and a user's `uidNumber` mean the same thing?** No. GID identifies a group; numeric UID identifies a user.
+3. **Can a user have a primary group without appearing in that group's `memberUid`?** Yes. Primary membership is typically determined via `posixAccount.gidNumber`.
+4. **Is `(memberUid=lan)` sufficient to find all of Lan's groups?** No, if primary groups must be included. You must also look up `gidNumber` on the account and group.
+5. **Why doesn't `memberUid` update automatically when a user is renamed from `lan` to `lan.nguyen`?** Because the value is simply a username string, not a DN backlink automatically updated by the server.
+6. **Should you `REPLACE_ATTRIBUTE` on the entire `memberUid` to add one person?** Usually no. Use Modify ADD/REMOVE on a single value to avoid losing other members, alongside concurrent update handling.
+7. **Is `memberOf` required on every `posixAccount`?** No. It depends on schema, plugins, and the directory; query `memberUid`/`gidNumber` according to your system.
+8. **Why check both ACLs and application permissions?** LDAP ACLs control operations on the directory; application authorization decides who can invoke the use case; the two layers complement each other.
+9. **Is GID always unique because the LDAP schema guarantees it?** Never assume so. You need a namespace uniqueness policy and real data checks.
+10. **Must every supplementary member have a DN entry in a POSIX group?** No. `memberUid` holds login name strings; account existence and identity must be verified separately.
 
-**Ghi nhớ:** **`posixGroup`** là mô hình nhóm POSIX với `cn`, `gidNumber` và thuộc tính đa trị `memberUid`. **`memberUid` trỏ bằng username, không phải DN**; **primary group** dựa trên `posixAccount.gidNumber` và có thể không xuất hiện trong `memberUid`. Khi dùng Spring Data LDAP/Spring LDAP, hãy ánh xạ collection đúng schema, truy vấn `memberUid` bằng filter an toàn, liên kết GID trong đúng namespace, cập nhật từng giá trị có kiểm soát, và kiểm thử đầy đủ cả nhóm chính lẫn nhóm bổ sung trước khi sử dụng membership để ra quyết định quyền truy cập.
+**Key takeaway:** **`posixGroup`** is the POSIX group model with `cn`, `gidNumber`, and multi-valued `memberUid`. **`memberUid` points via username, not DN**; the **primary group** is based on `posixAccount.gidNumber` and may not appear in `memberUid`. When using Spring Data LDAP/Spring LDAP, map collections strictly to the schema, query `memberUid` with safe filters, correlate GIDs within the right namespace, perform controlled single-value updates, and thoroughly test both primary and supplementary groups before using membership for access-control decisions.

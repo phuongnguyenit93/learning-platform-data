@@ -1,155 +1,155 @@
-# Công bố gói và quản lý quyền truy cập bằng `cf enable-service-access`
+# Publishing Plans and Managing Access with `cf enable-service-access`
 
-## Catalog có service plan chưa có nghĩa mọi org đều dùng được
+## Having a Service Plan in the Catalog Does Not Mean Every Org Can Use It
 
-Khi tích hợp một service broker với Cloud Foundry, Cloud Controller lấy catalog từ broker và lưu các service offering cùng service plan để hiển thị trong Marketplace. Tuy nhiên, việc một plan đã có trong catalog không đồng nghĩa mọi tổ chức (org) đều được phép nhìn thấy hoặc provision plan đó.
+When integrating a service broker with Cloud Foundry, Cloud Controller fetches the catalog from the broker and stores the service offerings and service plans to display in the Marketplace. However, the presence of a plan in the catalog does not automatically mean every organization (org) is allowed to see or provision that plan.
 
-Với **standard service broker**, Cloud Foundry tạo các service plan ở trạng thái private theo mặc định. Quản trị viên phải chủ động cấp quyền truy cập cho toàn bộ deployment hoặc một tập org cụ thể bằng lệnh `cf enable-service-access`. Cơ chế này giúp nhà vận hành kiểm soát plan nào được cung cấp cho nhóm khách hàng nào, ví dụ chỉ cho org `payments` dùng plan có mã hóa nâng cao hoặc chỉ cho org `development` dùng plan thử nghiệm.
+With a **standard service broker**, Cloud Foundry creates service plans as private by default. Administrators must proactively grant access to the entire deployment or a specific set of orgs using `cf enable-service-access`. This mechanism enables operators to control which plans are offered to which customer groups—for example, allowing only the `payments` org to use a plan with advanced encryption or allowing only the `development` org to use a trial plan.
 
-Trong module `SPRING_CLOUD_SERVICE_BROKER`, broker công bố catalog theo Open Service Broker API (OSB API) và Spring Cloud Open Service Broker. Cloud Foundry dùng catalog đó để biết service và plan tồn tại; Cloud Controller quản lý quyền hiển thị/sử dụng plan. Hai lớp này phối hợp với nhau nhưng có trách nhiệm riêng: thay đổi catalog là thay đổi danh mục dịch vụ, còn `cf enable-service-access` là thay đổi phạm vi org được phép sử dụng plan.
+In the `SPRING_CLOUD_SERVICE_BROKER` module, the broker publishes its catalog according to the Open Service Broker API (OSB API) and Spring Cloud Open Service Broker. Cloud Foundry uses that catalog to know which services and plans exist; Cloud Controller manages plan visibility and usage permissions. These two layers work together yet have distinct responsibilities: changing the catalog modifies the service directory, whereas `cf enable-service-access` changes the scope of orgs permitted to use a plan.
 
-## Standard broker và space-scoped broker
+## Standard Broker vs. Space-Scoped Broker
 
-Cloud Foundry phân biệt hai loại service broker:
+Cloud Foundry distinguishes two types of service brokers:
 
-| Loại broker | Phạm vi công bố plan | Cách quản lý visibility |
+| Broker Type | Plan Publication Scope | Visibility Management |
 |---|---|---|
-| Standard broker | Có thể cung cấp plan cho tất cả org hoặc giới hạn ở một số org. | Admin quản lý service plan access riêng bằng `cf enable-service-access` và `cf disable-service-access`. Plan mới mặc định private. |
-| Space-scoped broker | Chỉ cung cấp plan cho người dùng trong space nơi broker được đăng ký. | Visibility không được quản lý riêng bằng service access; người dùng trong space đó có thể truy cập plan của broker. |
+| Standard broker | Can offer plans to all orgs or restrict to specific orgs. | Admins manage service plan access separately via `cf enable-service-access` and `cf disable-service-access`. New plans default to private. |
+| Space-scoped broker | Offers plans only to users in the space where the broker is registered. | Visibility is not managed separately via service access; users in that space can access the broker's plans. |
 
-Bài này tập trung vào standard broker và quyền truy cập service plan. Với space-scoped broker, quyền truy cập gắn với phạm vi space; không áp dụng máy móc quy trình bật visibility dành cho standard broker.
+This lesson focuses on standard brokers and service plan access. For space-scoped brokers, access is bound to the space scope; do not mechanically apply the visibility-enabling procedure intended for standard brokers.
 
-Việc đăng ký broker là bước riêng. Khi đăng ký standard broker, Cloud Controller gọi endpoint catalog của broker, xác thực và lưu catalog. Sau đó admin mới cấp quyền sử dụng plan. Nếu service hoặc plan chưa được broker công bố trong catalog, `cf enable-service-access` không thể tự tạo service hay plan đó.
+Registering the broker is a separate step. When a standard broker is registered, Cloud Controller calls the broker's catalog endpoint, authenticates, and saves the catalog. Only then does the admin grant permission to use plans. If a service or plan has not been published by the broker in its catalog, `cf enable-service-access` cannot create that service or plan on its own.
 
-## Quyền truy cập service plan có ba trạng thái
+## Service Plan Access Has Three States
 
-Cloud Foundry biểu diễn quyền truy cập bằng ba trạng thái:
+Cloud Foundry represents access permissions with three states:
 
-| Giá trị `access` | Ý nghĩa | Ai có thể sử dụng plan? |
+| `access` Value | Meaning | Who Can Use the Plan? |
 |---|---|---|
-| `all` | Plan public. | Người dùng ở tất cả org. |
-| `limited` | Plan được giới hạn theo org. | Người dùng thuộc những org được liệt kê. |
-| `none` | Plan private. | Không org nào được cấp quyền sử dụng plan. |
+| `all` | Public plan. | Users in all orgs. |
+| `limited` | Plan restricted by org. | Users belonging to the listed orgs. |
+| `none` | Private plan. | No org has been granted access to use the plan. |
 
-Một plan mới từ standard broker có trạng thái `none` cho đến khi admin cấp quyền. Khi một org có quyền với plan, người dùng trong org đó nhìn thấy plan trong `cf marketplace`; người có vai trò Space Developer trong space tương ứng có thể provision service instance từ plan.
+A new plan from a standard broker starts in state `none` until an admin grants access. Once an org has access to a plan, users in that org see the plan in `cf marketplace`; users with the Space Developer role in the corresponding space can provision a service instance from that plan.
 
-Quyền truy cập plan không thay thế quyền quản lý ứng dụng hoặc service instance. Người dùng vẫn cần vai trò Cloud Foundry phù hợp trong space để tạo và quản lý instance. Ngược lại, có vai trò Space Developer cũng không giúp họ provision một plan đang private hoặc không được cấp cho org.
+Plan access does not replace application or service instance management permissions. Users still need the appropriate Cloud Foundry role in the space to create and manage instances. Conversely, having the Space Developer role does not allow them to provision a plan that is private or not granted to their org.
 
-## Điều kiện để dùng `cf enable-service-access`
+## Prerequisites for Using `cf enable-service-access`
 
-Các lệnh quản lý service plan access trong Cloud Foundry yêu cầu người dùng đăng nhập với quyền **admin**. Một Space Developer hoặc Org Manager thông thường không thể tự mở plan cho org bằng các lệnh này.
+Commands that manage service plan access in Cloud Foundry require logging in with **admin** privileges. A regular Space Developer or Org Manager cannot open a plan for an org with these commands.
 
-Trước khi bật quyền, admin cần xác nhận:
+Before enabling access, the admin must verify:
 
-1. Service broker đã được đăng ký trong đúng Cloud Foundry foundation.
-2. Cloud Controller đã lấy catalog thành công và service offering/plan cần bật đã xuất hiện.
-3. Tên service, broker và plan được xác định chính xác.
-4. Org đích đã tồn tại và đúng với phạm vi phân phối dự kiến.
-5. Chính sách thương mại, quota, dữ liệu và khả năng vận hành cho phép org đó sử dụng plan.
+1. The service broker is registered in the right Cloud Foundry foundation.
+2. Cloud Controller has successfully fetched the catalog and the target service offering/plan appears.
+3. The service, broker, and plan names are identified accurately.
+4. The target org exists and matches the intended distribution scope.
+5. Commercial, quota, data, and operational policies permit that org to use the plan.
 
-Đăng nhập và kiểm tra target:
+Log in and verify the target:
 
 ```bash
 cf login -a https://api.example.cf.example
 cf target
 ```
 
-Các lệnh dưới đây phải chạy trong đúng foundation. Khi thao tác access, Cloud Foundry yêu cầu admin; việc target org/space cho các lệnh quản lý access không thay thế quyền admin.
+The commands below must run against the right foundation. When modifying access, Cloud Foundry requires admin rights; targeting an org/space for access management commands does not substitute for admin privileges.
 
-## Cú pháp `cf enable-service-access`
+## `cf enable-service-access` Syntax
 
-Cú pháp của Cloud Foundry CLI:
+Cloud Foundry CLI syntax:
 
 ```bash
 cf enable-service-access SERVICE [-b BROKER] [-p PLAN] [-o ORG]
 ```
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| `SERVICE` | Tên service offering trong catalog. |
-| `-b BROKER` | Chỉ định broker cung cấp service khi tên service bị trùng giữa nhiều broker. |
-| `-p PLAN` | Chỉ định một service plan cần cấp quyền. |
-| `-o ORG` | Chỉ định org được cấp quyền. |
+| `SERVICE` | Service offering name in the catalog. |
+| `-b BROKER` | Specifies the broker providing the service when service names collide across multiple brokers. |
+| `-p PLAN` | Specifies a single service plan to grant access to. |
+| `-o ORG` | Specifies the org granted access. |
 
-`-p` và `-o` quyết định phạm vi cấp quyền. Nếu bỏ cả hai, lệnh cấp quyền cho tất cả plan của service đến tất cả org. Đây là thao tác có phạm vi rộng; admin cần kiểm tra kỹ trước khi chạy.
+`-p` and `-o` control the access scope. Omitting both grants access for all plans of the service to all orgs. This is a broad-scope operation; admins must check carefully before running it.
 
-### Bật tất cả plan cho tất cả org
+### Enable All Plans for All Orgs
 
 ```bash
 cf enable-service-access acme-postgresql
 ```
 
-Lệnh này làm tất cả plan của service `acme-postgresql` khả dụng cho tất cả org trong foundation. Trạng thái access tương ứng là `all`.
+This command makes all plans of the `acme-postgresql` service available to all orgs in the foundation. The resulting access state is `all`.
 
-### Bật một plan cho tất cả org
+### Enable One Plan for All Orgs
 
 ```bash
 cf enable-service-access acme-postgresql -p standard
 ```
 
-Chỉ plan `standard` được bật cho tất cả org. Các plan khác của service không tự động được bật bởi lệnh này.
+Only the `standard` plan is enabled for all orgs. Other plans of the service are not automatically enabled by this command.
 
-### Bật tất cả plan cho một org
+### Enable All Plans for One Org
 
 ```bash
 cf enable-service-access acme-postgresql -o payments
 ```
 
-Tất cả plan của service được cấp cho người dùng trong org `payments`; các org khác không tự động nhận quyền này. Trạng thái access của plan là `limited`.
+All plans of the service are granted to users in the `payments` org; other orgs do not automatically receive this access. The plan access state becomes `limited`.
 
-### Bật một plan cho một org
+### Enable One Plan for One Org
 
 ```bash
 cf enable-service-access acme-postgresql -p enterprise -o payments
 ```
 
-Chỉ org `payments` được sử dụng plan `enterprise`. Đây là cách phù hợp khi cần phân phối plan theo hợp đồng hoặc theo nhóm khách hàng.
+Only the `payments` org can use the `enterprise` plan. This is appropriate when distributing plans per contract or customer group.
 
-### Xử lý tên service bị trùng
+### Handling Duplicate Service Names
 
-Nếu nhiều broker cùng công bố service có tên `postgresql`, cần chỉ rõ broker:
+If multiple brokers publish a service named `postgresql`, specify the broker:
 
 ```bash
 cf enable-service-access postgresql -b acme-database-broker -p enterprise -o payments
 ```
 
-Tùy chọn `-b` giúp Cloud Foundry xác định đúng service offering. Nếu tên service không bị trùng, có thể bỏ `-b`. Cần dùng đúng tên broker đã đăng ký trong foundation.
+The `-b` option helps Cloud Foundry pinpoint the exact service offering. If service names are unique, `-b` may be omitted. Be sure to use the exact broker name registered in the foundation.
 
-## Kiểm tra quyền bằng `cf service-access`
+## Checking Permissions with `cf service-access`
 
-Sau khi thay đổi, admin nên kiểm tra trạng thái thực tế thay vì chỉ dựa vào thông báo `OK` của lệnh.
+After making changes, admins should check the actual state rather than relying solely on the command's `OK` message.
 
-Cú pháp:
+Syntax:
 
 ```bash
 cf service-access [-b BROKER] [-e SERVICE] [-o ORG]
 ```
 
-Ví dụ xem toàn bộ quyền service plan:
+Example viewing all service plan permissions:
 
 ```bash
 cf service-access
 ```
 
-Lọc theo broker:
+Filter by broker:
 
 ```bash
 cf service-access -b acme-database-broker
 ```
 
-Lọc theo service:
+Filter by service:
 
 ```bash
 cf service-access -e acme-postgresql
 ```
 
-Lọc các plan mà một org được phép sử dụng:
+Filter plans that an org is permitted to use:
 
 ```bash
 cf service-access -o payments
 ```
 
-Kết quả thường có các cột broker, service, plan, access và orgs. Ví dụ minh họa:
+Output typically includes columns for broker, service, plan, access, and orgs. Illustrative example:
 
 ```text
 broker                 service          plan        access    orgs
@@ -158,15 +158,15 @@ acme-database-broker   acme-postgresql  enterprise  limited   payments
 acme-database-broker   acme-postgresql  trial       none
 ```
 
-Hãy đọc kết quả như sau:
+Interpret the output as follows:
 
-- `standard` có `access=all`: mọi org có thể thấy và sử dụng plan.
-- `enterprise` có `access=limited` và org `payments`: chỉ người dùng trong org đó được cấp quyền.
-- `trial` có `access=none`: plan chưa được mở cho org nào.
+- `standard` has `access=all`: every org can see and use the plan.
+- `enterprise` has `access=limited` and org `payments`: only users in that org are granted access.
+- `trial` has `access=none`: the plan is not yet open to any org.
 
-## Xác minh từ góc nhìn người dùng org
+## Verifying from an Org User's Perspective
 
-`cf service-access` cho admin thấy chính sách tổng thể. Để xác nhận người dùng thực sự nhìn thấy plan, hãy kiểm tra bằng một tài khoản thuộc org đích.
+`cf service-access` shows the admin the overall policy. To confirm users actually see the plan, test with an account belonging to the target org.
 
 ```bash
 cf login -a https://api.example.cf.example
@@ -174,60 +174,60 @@ cf target -o payments -s development
 cf marketplace
 ```
 
-Marketplace hiển thị các service và plan khả dụng trong org đang target. Có thể so sánh với một org không được cấp quyền để xác nhận plan giới hạn không bị lộ ra ngoài phạm vi.
+The marketplace lists the services and plans available in the currently targeted org. You can compare with an unpermitted org to verify the restricted plan is not exposed outside its scope.
 
-Nếu cần kiểm tra khả năng provision, dùng một service instance thử nghiệm trong môi trường phù hợp:
+If you need to test provisioning capability, use a test service instance in a suitable environment:
 
 ```bash
 cf create-service acme-postgresql enterprise test-db
 cf service test-db
 ```
 
-Provision là thao tác tạo tài nguyên thật và có thể phát sinh chi phí. Chỉ chạy kiểm thử này khi có môi trường thử nghiệm, quota và quyền phù hợp; việc kiểm tra Marketplace thường đủ để xác minh visibility ban đầu.
+Provisioning creates real resources and can incur costs. Run this test only when you have a test environment, quota, and appropriate permissions; checking the Marketplace is usually sufficient to verify initial visibility.
 
-## Thu hồi quyền bằng `cf disable-service-access`
+## Revoking Access with `cf disable-service-access`
 
-Admin có thể thu hồi quyền bằng lệnh tương ứng:
+Admins can revoke access with the corresponding command:
 
 ```bash
 cf disable-service-access SERVICE [-b BROKER] [-p PLAN] [-o ORG]
 ```
 
-Ví dụ thu hồi một plan khỏi một org:
+Example revoking one plan from one org:
 
 ```bash
 cf disable-service-access acme-postgresql -p enterprise -o payments
 ```
 
-Thu hồi toàn bộ plan của service khỏi một org:
+Revoking all plans of a service from one org:
 
 ```bash
 cf disable-service-access acme-postgresql -o payments
 ```
 
-Thu hồi một plan khỏi tất cả org:
+Revoking one plan from all orgs:
 
 ```bash
 cf disable-service-access acme-postgresql -p enterprise
 ```
 
-Thu hồi tất cả plan của service khỏi tất cả org:
+Revoking all plans of a service from all orgs:
 
 ```bash
 cf disable-service-access acme-postgresql
 ```
 
-Lệnh không có `-p` hoặc `-o` có phạm vi rộng nhất đối với service được chỉ định. Trước khi chạy trong production, hãy xem `cf service-access` và xác nhận phạm vi ảnh hưởng.
+Running without `-p` or `-o` has the broadest scope for the specified service. Before running in production, inspect `cf service-access` and confirm the blast radius.
 
-### Giới hạn khi chuyển từ public sang limited
+### Limitation When Switching from Public to Limited
 
-Cloud Foundry có một giới hạn quan trọng: không thể thu hồi riêng quyền của một org đối với plan đang được bật cho tất cả org (`access=all`). Nếu muốn chuyển plan từ public sang chỉ một số org, phải:
+Cloud Foundry has an important limitation: you cannot selectively revoke a single org's access to a plan that is currently enabled for all orgs (`access=all`). To switch a plan from public to only certain orgs, you must:
 
-1. Tắt quyền của plan trên phạm vi tất cả org.
-2. Bật lại quyền cho từng org được phép.
-3. Kiểm tra kết quả bằng `cf service-access`.
+1. Disable access for the plan across all orgs.
+2. Re-enable access individually for each allowed org.
+3. Verify the result with `cf service-access`.
 
-Ví dụ chuyển plan `enterprise` từ public sang chỉ org `payments` và `finance`:
+Example switching the `enterprise` plan from public to only the `payments` and `finance` orgs:
 
 ```bash
 cf disable-service-access acme-postgresql -p enterprise
@@ -236,101 +236,101 @@ cf enable-service-access acme-postgresql -p enterprise -o finance
 cf service-access -e acme-postgresql
 ```
 
-Thực hiện thay đổi trong một cửa sổ vận hành đã thống nhất vì giữa bước disable và các bước enable lại, plan tạm thời không khả dụng cho mọi org. Không thể dùng một lệnh `disable` theo org để loại trừ riêng một org khỏi plan đang public.
+Perform this change during an agreed operational window because between the disable step and the re-enable steps, the plan is temporarily unavailable to all orgs. You cannot use a per-org `disable` command to exclude a single org from a public plan.
 
-## Service access ảnh hưởng đến điều gì?
+## What Does Service Access Affect?
 
-Service access quyết định org nào có thể nhìn thấy và provision plan trong Marketplace. Nó là chính sách phân phối plan ở Cloud Controller, không phải một lệnh thao tác trực tiếp lên tài nguyên provider.
+Service access determines which orgs can see and provision plans in the Marketplace. It is a plan distribution policy in Cloud Controller, not an operation directly acting on provider resources.
 
-| Hành động | Tác động |
+| Action | Impact |
 |---|---|
-| `cf enable-service-access` | Mở khả năng nhìn thấy và provision plan trong phạm vi được cấp. |
-| `cf disable-service-access` | Ngăn org tương ứng tiếp tục sử dụng plan theo chính sách access. |
-| Thay đổi catalog của broker | Thêm, sửa hoặc loại service/plan metadata mà broker công bố. |
-| `cf delete-service-broker` | Xóa broker và catalog service/plan khỏi Marketplace; có thể bị chặn nếu còn service instance. |
-| `cf delete-service` | Yêu cầu deprovision một service instance cụ thể theo vòng đời OSB. |
+| `cf enable-service-access` | Enables visibility and provisioning of a plan within the granted scope. |
+| `cf disable-service-access` | Prevents the corresponding org from continuing to use the plan per access policy. |
+| Changing broker catalog | Adds, updates, or removes service/plan metadata published by the broker. |
+| `cf delete-service-broker` | Removes the broker and its service/plan catalog from the Marketplace; may be blocked if service instances remain. |
+| `cf delete-service` | Requests deprovisioning a specific service instance according to the OSB lifecycle. |
 
-Tắt service access không phải thao tác deprovision. Không dùng `cf disable-service-access` để xóa database hoặc thu hồi các instance hiện có; quản lý vòng đời tài nguyên đã provision vẫn phải đi qua các thao tác service instance phù hợp. Tương tự, xóa broker không phải cách thu hồi quyền plan thông thường và có thể làm mất khả năng quản lý các instance còn tồn tại.
+Disabling service access is not a deprovision operation. Do not use `cf disable-service-access` to delete databases or reclaim existing instances; managing provisioned resource lifecycles must still go through appropriate service instance operations. Similarly, deleting a broker is not the normal way to revoke plan access and can break management of remaining instances.
 
-## Phân biệt quyền service plan với quyền trong org/space
+## Distinguishing Service Plan Access from Org/Space Permissions
 
-Cloud Foundry có nhiều lớp quyền khác nhau:
+Cloud Foundry enforces several distinct permission layers:
 
-1. **Broker registration:** admin đăng ký broker để Cloud Controller gọi catalog và các endpoint OSB.
-2. **Service plan access:** admin dùng `cf enable-service-access` để cấp quyền cho org sử dụng plan.
-3. **Org/space role:** người dùng cần vai trò thích hợp, ví dụ Space Developer, để provision instance trong space.
-4. **Instance/binding permissions:** quyền thao tác trên instance và binding sau khi tài nguyên đã được tạo.
+1. **Broker registration:** admin registers the broker so Cloud Controller calls the catalog and OSB endpoints.
+2. **Service plan access:** admin uses `cf enable-service-access` to grant an org permission to use a plan.
+3. **Org/space role:** user needs an appropriate role, such as Space Developer, to provision instances in a space.
+4. **Instance/binding permissions:** permissions to operate on instances and bindings after resources are created.
 
-Một người dùng có thể là Space Developer nhưng không nhìn thấy plan vì org chưa được cấp service access. Ngược lại, org đã có access nhưng người dùng không có vai trò Space Developer trong space thì vẫn không thể tự provision instance tại đó.
+A user may be a Space Developer yet fail to see a plan because the org has not been granted service access. Conversely, the org may have access, yet a user without the Space Developer role in the space still cannot provision instances there.
 
-Service access cũng khác với service instance sharing. Nếu muốn chia sẻ một instance đã tồn tại giữa các space hoặc org, cần dùng capability và quy trình sharing riêng; chỉ bật service access cho plan không tự chia sẻ một instance hiện có.
+Service access also differs from service instance sharing. If you want to share an existing instance across spaces or orgs, use dedicated sharing capabilities and procedures; merely enabling service access for a plan does not share an existing instance.
 
-## Vai trò của Spring Cloud Open Service Broker
+## Role of Spring Cloud Open Service Broker
 
-Spring Cloud Open Service Broker giúp ứng dụng triển khai các endpoint OSB như catalog, provision, update, bind và deprovision. Trong tích hợp Cloud Foundry:
+Spring Cloud Open Service Broker helps applications implement OSB endpoints such as catalog, provision, update, bind, and deprovision. In Cloud Foundry integration:
 
-- Broker công bố service offering và plan trong catalog.
-- Cloud Controller đăng ký broker, lấy catalog và lưu service/plan metadata.
-- Admin Cloud Foundry quyết định plan nào public, private hoặc limited theo org.
-- Người dùng trong org được cấp quyền nhìn thấy plan qua `cf marketplace` và có thể provision nếu có role phù hợp.
+- The broker publishes service offerings and plans in its catalog.
+- Cloud Controller registers the broker, fetches the catalog, and stores service/plan metadata.
+- Cloud Foundry admins decide which plans are public, private, or limited by org.
+- Users in authorized orgs see plans via `cf marketplace` and can provision if they hold the appropriate role.
 
-Ứng dụng Spring không nên nhầm `cf enable-service-access` với một endpoint của broker. Đây là lệnh quản trị Cloud Foundry CLI tác động lên access control do Cloud Controller quản lý. Broker có thể quản lý metadata và tính năng plan, nhưng không tự cấp quyền org trong Cloud Foundry chỉ bằng cách trả một trường tùy ý trong OSB catalog.
+A Spring application should not confuse `cf enable-service-access` with a broker endpoint. It is a Cloud Foundry CLI administrative command acting on access control managed by Cloud Controller. The broker can manage metadata and plan capabilities, but it cannot automatically grant org access in Cloud Foundry simply by returning an arbitrary field in the OSB catalog.
 
-Khi thêm một plan mới vào catalog standard broker, hãy dự kiến rằng plan đó vẫn private cho đến khi admin bật access. Khi đổi tên service hoặc plan, cần kiểm tra catalog đã được Cloud Controller đồng bộ và dùng đúng tên hiển thị trong CLI. Nếu có nhiều broker cung cấp tên service giống nhau, luôn chỉ rõ `-b` để tránh thay đổi nhầm offering.
+When adding a new plan to a standard broker's catalog, expect that plan to remain private until an admin enables access. When renaming a service or plan, confirm Cloud Controller has synchronized the catalog and use the exact name displayed in the CLI. If multiple brokers provide the same service name, always specify `-b` to avoid modifying the wrong offering.
 
-## Quy trình vận hành đề xuất
+## Recommended Operational Procedure
 
-Một quy trình có thể áp dụng khi phát hành plan mới:
+A workflow you can follow when releasing a new plan:
 
-1. Hoàn thiện service/plan metadata trong broker và kiểm tra endpoint catalog.
-2. Đăng ký hoặc cập nhật standard broker trong Cloud Foundry để Cloud Controller lấy catalog.
-3. Dùng admin account chạy `cf service-access` để xác nhận plan mới ở trạng thái private.
-4. Xác định org được phép dùng plan dựa trên chính sách sản phẩm, chi phí và quota.
-5. Chạy `cf enable-service-access SERVICE -p PLAN -o ORG` cho từng org cần cấp.
-6. Chạy `cf service-access` để kiểm tra access thành `limited` và danh sách org đúng.
-7. Đăng nhập bằng user thuộc org đích, kiểm tra `cf marketplace`.
-8. Nếu cần, provision instance thử nghiệm và kiểm tra operation qua `cf service`.
-9. Ghi lại người phê duyệt, broker, service, plan, org, thời điểm và kết quả.
-10. Định kỳ rà soát access và thu hồi quyền không còn cần thiết bằng `cf disable-service-access`.
+1. Finalize service/plan metadata in the broker and test the catalog endpoint.
+2. Register or update the standard broker in Cloud Foundry so Cloud Controller fetches the catalog.
+3. With an admin account, run `cf service-access` to confirm the new plan starts in private state.
+4. Determine which orgs are permitted to use the plan based on product policy, cost, and quotas.
+5. Run `cf enable-service-access SERVICE -p PLAN -o ORG` for each org to authorize.
+6. Run `cf service-access` to verify access became `limited` and the org list is accurate.
+7. Log in as a user belonging to a target org and check `cf marketplace`.
+8. If needed, provision a test instance and monitor the operation via `cf service`.
+9. Record the approver, broker, service, plan, org, timestamp, and outcome.
+10. Periodically audit access and revoke unneeded permissions with `cf disable-service-access`.
 
-Với plan public cho mọi org, cần có phê duyệt rõ vì một lệnh không có `-o` có thể mở toàn bộ plan của service ra cả foundation. Với plan giới hạn, duy trì danh sách org được cấp và kiểm tra lại sau khi đổi tên org, service hoặc broker.
+For plans made public to all orgs, obtain explicit approval because a command without `-o` opens the service's plans across the entire foundation. For limited plans, maintain the list of authorized orgs and re-verify after renaming orgs, services, or brokers.
 
-## Các lỗi thường gặp
+## Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Service không xuất hiện trong Marketplace | Broker chưa đăng ký, catalog lỗi hoặc service chưa được Cloud Controller lấy. | Kiểm tra registration và catalog trước khi bật access. |
-| Service có nhưng plan không xuất hiện | Plan của standard broker đang private hoặc org chưa được cấp quyền. | Dùng `cf service-access`, sau đó bật đúng plan/org. |
-| `cf enable-service-access` bị từ chối | Người gọi không có quyền admin. | Dùng tài khoản admin được ủy quyền. |
-| Lệnh báo service không rõ ràng | Nhiều broker cung cấp cùng tên service. | Thêm `-b BROKER`. |
-| Org đích vẫn không thấy plan | Bật nhầm tên org, plan hoặc foundation; người dùng đang target org khác. | Kiểm tra `cf target`, `cf service-access -o ORG` và đăng nhập bằng user org đích. |
-| Không thể disable plan cho một org | Plan đang có access `all`. | Disable trên toàn bộ org rồi enable lại cho các org được phép. |
-| Người dùng thấy plan nhưng không tạo được instance | Thiếu role Space Developer, quota hoặc điều kiện khác của org/space. | Kiểm tra role, quota và lỗi provision riêng. |
-| Tắt service access nhưng instance vẫn còn | Access control không phải deprovision. | Quản lý instance hiện có bằng lifecycle operation phù hợp. |
+| Service does not appear in Marketplace | Broker not registered, catalog error, or service not yet fetched by Cloud Controller. | Check registration and catalog before enabling access. |
+| Service exists but plan does not appear | Standard broker plan is private or org has not been granted access. | Run `cf service-access`, then enable the right plan/org. |
+| `cf enable-service-access` rejected | Caller lacks admin privileges. | Use an authorized admin account. |
+| Command reports ambiguous service | Multiple brokers provide the same service name. | Add `-b BROKER`. |
+| Target org still does not see plan | Wrong org, plan, or foundation enabled; user targeting a different org. | Check `cf target`, `cf service-access -o ORG`, and log in with a user in the target org. |
+| Cannot disable plan for one org | Plan currently has `all` access. | Disable across all orgs, then re-enable for allowed orgs. |
+| User sees plan but cannot create instance | Missing Space Developer role, quota, or other org/space precondition. | Check role, quota, and specific provision error. |
+| Disabled service access but instances remain | Access control is not deprovisioning. | Manage existing instances via proper lifecycle operations. |
 
-## Checklist trước khi cấp quyền plan
+## Pre-Enablement Checklist for Plan Access
 
-1. Đã xác nhận broker là standard hay space-scoped.
-2. Service và plan đã xuất hiện trong catalog Cloud Foundry.
-3. Người chạy lệnh có quyền admin.
-4. Đã xác nhận đúng foundation, broker, service, plan và org.
-5. Đã hiểu phạm vi mặc định khi bỏ `-p` hoặc `-o`.
-6. Dùng `-b` nếu tên service bị trùng giữa nhiều broker.
-7. Đã xem trạng thái hiện tại bằng `cf service-access`.
-8. Đã cấp quyền đúng phạm vi all hoặc limited.
-9. Đã xác minh từ tài khoản người dùng thuộc org đích bằng `cf marketplace`.
-10. Đã phân biệt service access với org/space role và service instance sharing.
-11. Đã có kế hoạch thu hồi quyền và hiểu giới hạn chuyển public sang limited.
-12. Đã lưu audit record cho thay đổi access.
+1. Confirmed whether the broker is standard or space-scoped.
+2. Service and plan already appear in Cloud Foundry's catalog.
+3. Operator running the command has admin privileges.
+4. Verified exact foundation, broker, service, plan, and org.
+5. Understood default scope when omitting `-p` or `-o`.
+6. Used `-b` if the service name collides across multiple brokers.
+7. Inspected current state with `cf service-access`.
+8. Granted access for the right `all` or `limited` scope.
+9. Verified from a user account in the target org via `cf marketplace`.
+10. Distinguished service access from org/space roles and service instance sharing.
+11. Planned revocation and understood the limitation of switching from public to limited.
+12. Stored an audit record for the access change.
 
-## Kết luận
+## Conclusion
 
-Cloud Foundry tách việc công bố service plan khỏi việc cấp quyền sử dụng plan. Spring Cloud Open Service Broker cung cấp catalog; Cloud Controller lưu catalog và áp dụng chính sách service access. Với standard broker, admin dùng `cf enable-service-access` để mở plan cho mọi org, một org, hoặc một plan cụ thể; `cf service-access` giúp kiểm tra trạng thái `all`, `limited` và `none`. Hiểu rõ phạm vi `-p`, `-o`, `-b`, quyền admin và giới hạn khi thu hồi access giúp nhà vận hành phân phối plan đúng tổ chức mà không nhầm lẫn với việc tạo hoặc xóa service instance.
+Cloud Foundry separates publishing service plans from granting permission to use those plans. Spring Cloud Open Service Broker provides the catalog; Cloud Controller stores the catalog and enforces service access policies. With standard brokers, admins use `cf enable-service-access` to open plans for all orgs, a specific org, or a specific plan; `cf service-access` checks `all`, `limited`, and `none` states. Understanding the scope of `-p`, `-o`, `-b`, admin privileges, and limitations when revoking access helps operators distribute plans to the right organizations without confusing access control with creating or deleting service instances.
 
-## Tài liệu tham khảo
+## References
 
-- [Cloud Foundry Docs – Managing access to Service Plans](https://docs.cloudfoundry.org/services/access-control.html): trạng thái access, quyền admin, cách bật/tắt theo plan và org, cùng giới hạn khi plan đang public.
-- [Cloud Foundry CLI Reference – enable-service-access](https://cli.cloudfoundry.org/en-US/v7/enable-service-access.html): cú pháp `SERVICE`, `-b`, `-p`, `-o`.
-- [Cloud Foundry CLI Reference – service-access](https://cli.cloudfoundry.org/en-US/v7/service-access.html): cú pháp và bộ lọc trạng thái service access.
-- [Cloud Foundry Docs – Managing Service Brokers](https://docs.cloudfoundry.org/services/managing-service-brokers.html): đăng ký broker, standard broker và space-scoped broker.
-- [Cloud Foundry Docs – Managing service instances with the cf CLI](https://docs.cloudfoundry.org/devguide/services/managing-services.html): Marketplace và thao tác provision service instance.
+- [Cloud Foundry Docs – Managing access to Service Plans](https://docs.cloudfoundry.org/services/access-control.html): access states, admin permissions, enabling/disabling by plan and org, and the limitation when a plan is public.
+- [Cloud Foundry CLI Reference – enable-service-access](https://cli.cloudfoundry.org/en-US/v7/enable-service-access.html): syntax for `SERVICE`, `-b`, `-p`, `-o`.
+- [Cloud Foundry CLI Reference – service-access](https://cli.cloudfoundry.org/en-US/v7/service-access.html): syntax and filters for service access state.
+- [Cloud Foundry Docs – Managing Service Brokers](https://docs.cloudfoundry.org/services/managing-service-brokers.html): registering brokers, standard brokers, and space-scoped brokers.
+- [Cloud Foundry Docs – Managing service instances with the cf CLI](https://docs.cloudfoundry.org/devguide/services/managing-services.html): Marketplace and service instance provisioning operations.

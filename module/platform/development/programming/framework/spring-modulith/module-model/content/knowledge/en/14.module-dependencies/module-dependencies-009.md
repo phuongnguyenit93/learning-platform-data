@@ -1,12 +1,12 @@
-# Static model khác hành vi runtime ra sao?
+# How Does the Static Model Differ from Runtime Behavior?
 
-Trong Spring Modulith, mô hình module tĩnh mô tả cấu trúc và các quan hệ phụ thuộc có thể suy ra từ mã nguồn, package và metadata của ứng dụng. Hành vi runtime mô tả những gì thực sự xảy ra khi Spring tạo `ApplicationContext`, khởi tạo bean, xử lý request, phát sự kiện và thực thi giao dịch. Hai góc nhìn liên quan chặt chẽ nhưng trả lời những câu hỏi khác nhau.
+In Spring Modulith, the static module model describes the structure and dependency relationships that can be inferred from the application's source code, packages, and metadata. Runtime behavior describes what actually happens when Spring creates the `ApplicationContext`, instantiates beans, handles requests, publishes events, and executes transactions. The two perspectives are closely related yet answer different questions.
 
-Hiểu rõ ranh giới này giúp đọc đúng kết quả `ApplicationModules.verify()`, thiết kế kiểm thử kiến trúc và bổ sung kiểm thử tích hợp cho những hành vi chỉ xuất hiện khi ứng dụng chạy.
+Understanding this boundary helps interpret `ApplicationModules.verify()` results accurately, design architecture tests, and supplement them with integration tests for behaviors that only emerge when the application runs.
 
-## 1. Mô hình tĩnh mô tả điều gì?
+## 1. What does the static model describe?
 
-Spring Modulith có thể phân tích codebase để tạo một biểu diễn trong bộ nhớ về cách ứng dụng được chia thành module. Điểm bắt đầu thường là lớp Spring Boot chính:
+Spring Modulith can analyze the codebase to build an in-memory representation of how the application is divided into modules. The starting point is usually the main Spring Boot class:
 
 ```java
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
@@ -14,17 +14,17 @@ ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 modules.forEach(System.out::println);
 ```
 
-`ApplicationModules` sử dụng package của lớp ứng dụng, cấu trúc package, các kiểu Java và metadata liên quan để xác định module, API được công khai và những quan hệ phụ thuộc có thể phát hiện. Theo mặc định, các package con trực tiếp của package chứa lớp ứng dụng được xem là module; các cấu hình như `@ApplicationModule`, named interface và `allowedDependencies` điều chỉnh cách mô hình được hình thành.
+`ApplicationModules` uses the application class's package, package structure, Java types, and related metadata to determine modules, exposed APIs, and detectable dependency relationships. By default, direct subpackages of the package containing the application class are treated as modules; configurations such as `@ApplicationModule`, named interfaces, and `allowedDependencies` adjust how the model is formed.
 
-Mô hình này có thể trả lời những câu hỏi kiến trúc như:
+This model can answer architectural questions such as:
 
-- Ứng dụng có những module nào và package gốc của mỗi module ở đâu?
-- Module nào tham chiếu API hoặc kiểu dữ liệu được công khai bởi module khác?
-- Module nào đang phụ thuộc vào package nội bộ mà module khác không công khai?
-- Các quan hệ phụ thuộc có tạo thành chu trình hay vi phạm `allowedDependencies` không?
-- Một module có khai báo đúng những named interface mà module khác được phép sử dụng không?
+- Which modules exist in the application and where is each module's root package?
+- Which module references APIs or data types exposed by another module?
+- Which module is depending on an internal package that another module has not exposed?
+- Do dependency relationships form cycles or violate `allowedDependencies`?
+- Does a module properly declare the named interfaces that other modules are permitted to use?
 
-`ApplicationModules.verify()` kiểm tra các quy tắc kiến trúc trên mô hình đã phân tích. Những quy tắc chính gồm không có chu trình ở cấp module, chỉ truy cập API package được phép của module khác và tuân thủ các phụ thuộc đã khai báo khi sử dụng `allowedDependencies`.
+`ApplicationModules.verify()` checks architectural rules against the analyzed model. Key rules include having no cycles at the module level, accessing only permitted API packages of other modules, and complying with declared dependencies when using `allowedDependencies`.
 
 ```java
 class ModuleArchitectureTests {
@@ -36,40 +36,40 @@ class ModuleArchitectureTests {
 }
 ```
 
-Đây là kiểm tra cấu trúc mã. Nó không cần gửi request HTTP, chạy toàn bộ nghiệp vụ, kết nối tới database hay thực thi từng nhánh điều kiện để xác định module phụ thuộc nhau ra sao.
+This is a code structure check. It does not need to send HTTP requests, execute full business workflows, connect to a database, or run every conditional branch to determine how modules depend on one another.
 
-## 2. Hành vi runtime mô tả điều gì?
+## 2. What does runtime behavior describe?
 
-Runtime bắt đầu khi ứng dụng được khởi động. Spring Boot tạo `ApplicationContext`, đánh giá các điều kiện cấu hình, đăng ký bean, áp dụng proxy và khởi tạo những thành phần cần thiết. Sau đó, request, message hoặc application event có thể kích hoạt các phương thức cụ thể.
+Runtime begins when the application boots. Spring Boot creates the `ApplicationContext`, evaluates configuration conditions, registers beans, applies proxies, and initializes required components. Afterward, requests, messages, or application events can trigger specific methods.
 
-Hành vi runtime phụ thuộc vào những yếu tố mà mô hình tĩnh không thể khẳng định chỉ từ một cạnh phụ thuộc:
+Runtime behavior depends on factors that the static model cannot assert from a dependency edge alone:
 
-- Profile, property và điều kiện như `@Profile`, `@ConditionalOnProperty` quyết định bean nào thực sự được đăng ký.
-- Luồng xử lý quyết định phương thức nào được gọi, theo thứ tự nào và trong điều kiện nào.
-- Proxy của Spring áp dụng transaction, security, caching hoặc retry tại thời điểm gọi.
-- Application event chỉ được xử lý khi được phát hành và listener phù hợp được kích hoạt.
-- Async execution, transaction commit, lỗi listener và retry ảnh hưởng đến kết quả thực tế.
-- Database, HTTP service, message broker và các hệ thống ngoài có trạng thái, độ trễ và lỗi riêng.
+- Profiles, properties, and conditions such as `@Profile` and `@ConditionalOnProperty` decide which beans are actually registered.
+- Execution flows decide which methods are invoked, in what order, and under which conditions.
+- Spring proxies apply transactions, security, caching, or retries at invocation time.
+- Application events are only processed when published and when matching listeners are triggered.
+- Async execution, transaction commits, listener failures, and retries affect actual outcomes.
+- Databases, HTTP services, message brokers, and external systems have their own state, latency, and failures.
 
-Vì vậy, có một cạnh phụ thuộc trong mô hình tĩnh không có nghĩa phương thức ở module đích sẽ được gọi trong mọi lần chạy. Ngược lại, một tương tác được tạo động qua reflection, tra cứu bean bằng tên hoặc giao tiếp với hệ thống ngoài có thể không hiện thành cạnh phụ thuộc Java thông thường trong mô hình.
+Therefore, having a dependency edge in the static model does not mean a method in the target module will be called on every run. Conversely, an interaction created dynamically through reflection, bean lookup by name, or communication with external systems may not appear as a standard Java dependency edge in the model.
 
-## 3. So sánh hai góc nhìn
+## 3. Comparing the two perspectives
 
-| Khía cạnh | Mô hình module tĩnh | Hành vi runtime |
+| Aspect | Static module model | Runtime behavior |
 |---|---|---|
-| Dữ liệu đầu vào | Package, bytecode, kiểu, annotation và metadata | `ApplicationContext`, bean instance, cấu hình đang hoạt động và dữ liệu thực tế |
-| Câu hỏi chính | Code được phép phụ thuộc vào module nào? | Khi chạy, thành phần nào thực sự được tạo và tương tác? |
-| Quan hệ | Quan hệ kiến trúc suy ra từ cấu trúc và tham chiếu | Lời gọi phương thức, event delivery, transaction và tương tác hệ thống |
-| Điều kiện | Không thực thi toàn bộ nhánh điều kiện nghiệp vụ | Phụ thuộc profile, property, điều kiện bean và luồng xử lý |
-| Thời điểm kiểm tra | Thường ở test hoặc build; có thể kiểm tra lại khi startup | Khi tạo context và trong quá trình ứng dụng hoạt động |
-| Công cụ phù hợp | `ApplicationModules`, `verify()`, kiểm thử kiến trúc | Spring integration test, module integration test, kiểm thử event và quan sát runtime |
-| Giới hạn | Không chứng minh nghiệp vụ chạy đúng hoặc hệ thống ngoài sẵn sàng | Một lần chạy hoặc một bộ test không bao phủ mọi đường đi và mọi cấu hình |
+| Input data | Packages, bytecode, types, annotations, and metadata | `ApplicationContext`, bean instances, active configuration, and live data |
+| Primary question | Which modules is the code allowed to depend on? | At runtime, which components are actually created and interact? |
+| Relationships | Architectural relationships inferred from structure and references | Method calls, event delivery, transactions, and system interactions |
+| Conditions | Does not execute all business conditional branches | Depends on profiles, properties, bean conditions, and execution flows |
+| Verification timing | Typically during tests or builds; can also be rechecked at startup | During context creation and while the application operates |
+| Suitable tools | `ApplicationModules`, `verify()`, architecture tests | Spring integration tests, module integration tests, event tests, and runtime observability |
+| Limitations | Does not prove business logic runs correctly or external systems are available | A single run or test suite does not cover every execution path and configuration |
 
-Không nên dùng một góc nhìn để thay thế hoàn toàn góc nhìn còn lại. Mô hình tĩnh giúp giữ ranh giới kiến trúc ổn định; kiểm thử và quan sát runtime xác nhận các thành phần thực sự phối hợp đúng khi ứng dụng hoạt động.
+You should not use one perspective to completely replace the other. The static model helps keep architectural boundaries stable; runtime testing and observability confirm that components actually collaborate properly when the application runs.
 
-## 4. Ví dụ: phụ thuộc bean trực tiếp
+## 4. Example: direct bean dependency
 
-Giả sử module `orders` gọi module `inventory` thông qua một Spring bean:
+Suppose the `orders` module calls the `inventory` module through a Spring bean:
 
 ```java
 package com.acme.shop.orders;
@@ -92,15 +92,15 @@ class OrderManagement {
 }
 ```
 
-Nếu `InventoryManagement` là kiểu được công khai từ module `inventory`, mô hình có thể ghi nhận quan hệ `orders` phụ thuộc `inventory`. Đây là một quan hệ kiến trúc cần được xem xét ngay cả khi phương thức `complete()` chỉ được gọi trong một luồng hiếm gặp.
+If `InventoryManagement` is a type exposed by the `inventory` module, the model can record that `orders` depends on `inventory`. This is an architectural relationship that must be accounted for even if the `complete()` method is only called in a rare flow.
 
-Khi chạy, Spring phải cung cấp một bean phù hợp cho constructor. Nếu bean bị loại khỏi context bởi profile hoặc điều kiện cấu hình, ứng dụng có thể không khởi động được. Nếu bean được tạo thành công, lời gọi `reserve()` chỉ xảy ra khi luồng thực thi đi tới `complete()`.
+At runtime, Spring must supply a matching bean for the constructor. If the bean is excluded from the context by a profile or configuration condition, the application may fail to start. If the bean is created successfully, the call to `reserve()` only occurs when the execution flow reaches `complete()`.
 
-Như vậy, mô hình tĩnh cho biết sự phụ thuộc tồn tại trong code; runtime quyết định bean có được tạo và lời gọi có thực sự xảy ra hay không.
+Thus, the static model tells you that the dependency exists in the code; runtime determines whether the bean is created and whether the call actually happens.
 
-## 5. Ví dụ: event làm đảo chiều giữa phụ thuộc và luồng xử lý
+## 5. Example: events reverse dependency direction and processing flow
 
-Event giúp module phát sự kiện mà không cần biết module nào sẽ tiếp nhận. Xét module `orders` công bố event `OrderCompleted` trong API của mình:
+Events let a module publish an event without needing to know which modules will receive it. Consider the `orders` module exposing the `OrderCompleted` event in its API:
 
 ```java
 package com.acme.shop.orders;
@@ -111,7 +111,7 @@ public record OrderCompleted(UUID orderId) {
 }
 ```
 
-Module `orders` phát event sau khi hoàn tất thay đổi trạng thái đơn hàng:
+The `orders` module publishes the event after completing an order state change:
 
 ```java
 package com.acme.shop.orders;
@@ -137,7 +137,7 @@ class OrderManagement {
 }
 ```
 
-Module `inventory` lắng nghe event đó:
+The `inventory` module listens to that event:
 
 ```java
 package com.acme.shop.inventory;
@@ -151,43 +151,43 @@ class InventoryOnOrderCompleted {
 
     @ApplicationModuleListener
     void on(OrderCompleted event) {
-        // Cập nhật tồn kho cho đơn hàng đã hoàn tất.
+        // Update inventory for the completed order.
     }
 }
 ```
 
-Ví dụ này cho thấy hai hướng cần phân biệt:
+This example highlights two directions that must be distinguished:
 
-1. **Hướng phụ thuộc trong mô hình tĩnh:** `inventory` tham chiếu kiểu `OrderCompleted` do `orders` công khai, nên `inventory` phụ thuộc vào hợp đồng event của `orders`.
-2. **Hướng luồng sự kiện khi chạy:** `orders` phát `OrderCompleted`, sau đó listener trong `inventory` nhận và xử lý event.
+1. **Dependency direction in the static model:** `inventory` references the `OrderCompleted` type exposed by `orders`, so `inventory` depends on `orders`'s event contract.
+2. **Event flow direction at runtime:** `orders` publishes `OrderCompleted`, and then the listener in `inventory` receives and processes the event.
 
 ```text
-Mô hình phụ thuộc tĩnh:
-inventory ───── phụ thuộc kiểu OrderCompleted ─────> orders
+Static dependency model:
+inventory ───── depends on OrderCompleted type ─────> orders
 
-Luồng event runtime:
+Runtime event flow:
 orders ───── publish OrderCompleted ─────> inventory listener
 ```
 
-Mũi tên trong hai dòng biểu diễn hai khái niệm khác nhau. Mũi tên thứ nhất chỉ module có tham chiếu tới hợp đồng của module nào. Mũi tên thứ hai chỉ nơi phát và nơi nhận event. Nếu đọc dependency graph như một sơ đồ tuần tự runtime, ta có thể kết luận sai hướng phụ thuộc.
+The arrows in the two lines represent two different concepts. The first arrow shows which module references which module's contract. The second arrow shows where the event is published and where it is received. If you read a dependency graph as a runtime sequence diagram, you can reach the wrong conclusion about dependency direction.
 
-`@ApplicationModuleListener` là cách khai báo listener theo mô hình tích hợp module của Spring Modulith. Annotation này kết hợp xử lý bất đồng bộ, listener gắn với transaction và một transaction riêng cho listener. Event Publication Registry có thể ghi nhận publication cho các listener giao dịch, đánh dấu hoàn tất khi xử lý thành công và giữ lại publication chưa hoàn tất để phục vụ cơ chế khôi phục phù hợp.
+`@ApplicationModuleListener` is Spring Modulith's way of declaring a listener for module integration. This annotation combines asynchronous processing, a transaction-bound listener, and a separate transaction for the listener. The Event Publication Registry can record publications for transactional listeners, mark them complete upon successful processing, and retain incomplete publications for appropriate recovery mechanisms.
 
-Một event được khai báo không có nghĩa listener đã xử lý thành công. Runtime còn phụ thuộc vào transaction của bên phát, thời điểm commit, cấu hình async, listener có được đăng ký hay không, lỗi trong listener và cấu hình lưu publication.
+A declared event does not mean the listener has processed it successfully. Runtime behavior also depends on the publisher's transaction, commit timing, async configuration, whether the listener is registered, errors in the listener, and publication persistence configuration.
 
-## 6. `verify()` và runtime verifier có vai trò khác nhau
+## 6. `verify()` and the runtime verifier have different roles
 
-Lệnh sau thường được dùng trong kiểm thử kiến trúc:
+The following call is commonly used in architecture tests:
 
 ```java
 ApplicationModules.of(ShopApplication.class).verify();
 ```
 
-Nó phân tích codebase và báo lỗi nếu cấu trúc module vi phạm các quy tắc đã bật. Lệnh này không tự khởi động một Spring `ApplicationContext` đầy đủ và không xác nhận mọi bean có thể khởi tạo trong môi trường triển khai.
+It analyzes the codebase and reports errors if module structure violates enabled rules. This call does not boot a full Spring `ApplicationContext` by itself and does not confirm that every bean can be instantiated in the deployment environment.
 
-Spring Modulith cũng cung cấp runtime support thông qua dependency `spring-modulith-runtime`. Khi bật `spring.modulith.runtime.verification-enabled=true`, `RuntimeApplicationModuleVerifier` có thể kiểm tra cách sắp xếp module trong lúc ứng dụng khởi động và làm ứng dụng dừng nếu phát hiện vi phạm. Cấu hình này đưa việc xác minh kiến trúc vào startup, nhưng bản chất kiểm tra vẫn dựa trên mô hình module và các quy tắc kiến trúc.
+Spring Modulith also provides runtime support via the `spring-modulith-runtime` dependency. When `spring.modulith.runtime.verification-enabled=true` is enabled, `RuntimeApplicationModuleVerifier` can check module arrangement during application startup and halt the application if violations are detected. This configuration brings architectural verification into startup, yet the check itself is still based on the module model and architectural rules.
 
-Ví dụ Gradle:
+Gradle example:
 
 ```groovy
 dependencies {
@@ -195,53 +195,53 @@ dependencies {
 }
 ```
 
-Ví dụ `application.properties`:
+`application.properties` example:
 
 ```properties
 spring.modulith.runtime.verification-enabled=true
 ```
 
-Runtime support còn có `ApplicationModuleInitializer`. Spring Modulith chạy các initializer theo thứ tự dựa trên cấu trúc phụ thuộc module. Thứ tự khởi tạo này sử dụng dependency model để điều phối startup; nó không phải bản ghi về thứ tự các phương thức nghiệp vụ được gọi trong suốt vòng đời ứng dụng.
+Runtime support also includes `ApplicationModuleInitializer`. Spring Modulith runs initializers in an order based on the module dependency structure. This initialization order uses the dependency model to coordinate startup; it is not a record of the order in which business methods are invoked during the application's lifecycle.
 
-## 7. Chọn loại kiểm tra phù hợp
+## 7. Choosing the right type of check
 
-| Mục tiêu | Cách kiểm tra nên dùng | Điều cần xác nhận |
+| Goal | Recommended check | What to confirm |
 |---|---|---|
-| Không cho module truy cập package nội bộ | `ApplicationModules.of(...).verify()` | Mô hình không có vi phạm quyền truy cập |
-| Ngăn chu trình phụ thuộc | Kiểm thử kiến trúc | Dependency graph ở cấp module là đồ thị có hướng không chu trình |
-| Giới hạn module được phép phụ thuộc | `allowedDependencies` và `verify()` | Mọi cạnh đều nằm trong danh sách được phép |
-| Kiểm tra bean được tạo theo profile | Spring integration test với profile tương ứng | Context khởi tạo thành công và bean mong đợi tồn tại |
-| Kiểm tra luồng gọi service | Integration test gọi use case thực tế | Kết quả nghiệp vụ và tương tác giữa các bean đúng |
-| Kiểm tra event listener | Module integration test phát event và xác nhận kết quả sau xử lý | Listener được đăng ký, transaction được commit và xử lý hoàn tất |
-| Kiểm tra khôi phục event lỗi | Kiểm thử Event Publication Registry | Publication lỗi hoặc chưa hoàn tất được quan sát và xử lý theo chính sách |
-| Tìm hiểu tương tác khi ứng dụng đang chạy | Runtime observability và tracing | Luồng tương tác thực tế, thời gian xử lý và lỗi phát sinh |
+| Prevent modules from accessing internal packages | `ApplicationModules.of(...).verify()` | The model has no access permission violations |
+| Prevent dependency cycles | Architecture tests | The module-level dependency graph is a directed acyclic graph |
+| Restrict allowed module dependencies | `allowedDependencies` and `verify()` | Every edge is in the permitted list |
+| Check beans created per profile | Spring integration test with the matching profile | Context starts successfully and expected beans exist |
+| Check service call flows | Integration test invoking actual use cases | Business outcomes and interactions between beans are correct |
+| Check event listeners | Module integration test publishing events and asserting post-processing results | Listener is registered, transaction commits, and processing completes |
+| Check recovery of failed events | Event Publication Registry tests | Failed or incomplete publications are observed and handled per policy |
+| Understand interactions while running | Runtime observability and tracing | Actual interaction flow, processing duration, and emerging errors |
 
-Với module integration test, Spring Modulith hỗ trợ `@ApplicationModuleTest` để khởi động phạm vi module cần kiểm tra. Đây là lớp kiểm tra bổ sung cho `verify()`: test có thể quan sát bean và tương tác thực trong Spring context. Khi kiểm tra `@ApplicationModuleListener`, cần thiết kế test phù hợp với thời điểm commit transaction và xử lý bất đồng bộ; chỉ publish event rồi assert ngay có thể tạo ra kết quả không ổn định.
+For module integration tests, Spring Modulith provides `@ApplicationModuleTest` to bootstrap the module scope under test. This is a complementary verification layer to `verify()`: tests can observe actual beans and interactions within the Spring context. When testing `@ApplicationModuleListener`, design tests to account for transaction commit timing and asynchronous processing; merely publishing an event and asserting immediately can yield flaky results.
 
-## 8. Quy trình kết hợp hai góc nhìn
+## 8. Workflow combining the two perspectives
 
-Một quy trình thực tế có thể tiến hành theo thứ tự sau:
+A practical workflow can proceed in the following order:
 
-1. **Xác định ranh giới:** dùng `ApplicationModules.of(ShopApplication.class)` để xem các module, package API và phụ thuộc được phát hiện.
-2. **Đặt quy tắc:** khai báo named interface và `allowedDependencies` để giới hạn hợp đồng giữa các module.
-3. **Khóa kiến trúc:** chạy `verify()` trong test hoặc build để phát hiện truy cập nội bộ, phụ thuộc ngoài danh sách và chu trình.
-4. **Kiểm tra context:** viết integration test cho các profile và cấu hình quan trọng để xác nhận bean thực sự được đăng ký.
-5. **Kiểm tra tương tác:** kiểm thử lời gọi service, event, transaction và các kết quả quan sát được ở runtime.
-6. **Theo dõi khi triển khai:** dùng log, metric, trace và Event Publication Registry khi phù hợp để tìm các tương tác hoặc lỗi chỉ xuất hiện trong môi trường thật.
+1. **Identify boundaries:** use `ApplicationModules.of(ShopApplication.class)` to inspect detected modules, API packages, and dependencies.
+2. **Set rules:** declare named interfaces and `allowedDependencies` to constrain contracts between modules.
+3. **Lock down architecture:** run `verify()` in tests or builds to catch internal access, unlisted dependencies, and cycles.
+4. **Verify context:** write integration tests for key profiles and configurations to confirm beans are actually registered.
+5. **Verify interactions:** test service calls, events, transactions, and observable runtime outcomes.
+6. **Monitor in deployment:** use logs, metrics, traces, and the Event Publication Registry where appropriate to catch interactions or errors that only appear in real environments.
 
-Nếu một kiểm thử tĩnh thất bại, hãy sửa cấu trúc hoặc hợp đồng module trước khi thêm ngoại lệ. Nếu mô hình tĩnh hợp lệ nhưng runtime thất bại, hãy kiểm tra cấu hình Spring, điều kiện tạo bean, transaction, async execution và các phụ thuộc bên ngoài. Cách phân loại này giúp xác định đúng lớp vấn đề.
+If a static test fails, fix the module structure or contract before adding exceptions. If the static model is valid but runtime fails, inspect Spring configuration, bean creation conditions, transactions, async execution, and external dependencies. This separation helps pinpoint the right layer of the problem.
 
-## 9. Những kết luận không nên rút ra
+## 9. Conclusions you should not draw
 
-- **“`verify()` thành công nghĩa là ứng dụng chạy được.”** Không đúng. Nó xác nhận các quy tắc kiến trúc được kiểm tra, không xác nhận toàn bộ Spring context, database hoặc hệ thống ngoài.
-- **“Có cạnh phụ thuộc nghĩa là module đích luôn được gọi.”** Không đúng. Cạnh thể hiện quan hệ được suy ra từ code và metadata; lời gọi còn phụ thuộc đường thực thi.
-- **“Không có cạnh nghĩa là runtime không thể tương tác.”** Không chắc chắn. Reflection, tra cứu bean động, message broker và HTTP có thể tạo tương tác không được biểu diễn như tham chiếu kiểu Java trực tiếp.
-- **“Runtime verifier kiểm thử mọi luồng nghiệp vụ.”** Không đúng. Runtime verifier kiểm tra module arrangement trong lúc startup; integration test và quan sát runtime vẫn cần thiết.
-- **“Event flow và dependency direction luôn cùng chiều.”** Không đúng. Listener thường phụ thuộc vào kiểu event được module phát công khai, trong khi event chạy từ publisher tới listener.
+- **"`verify()` passing means the application can run."** Incorrect. It confirms the checked architectural rules, not the entire Spring context, database, or external systems.
+- **"Having a dependency edge means the target module is always called."** Incorrect. Edges represent relationships inferred from code and metadata; calls still depend on execution paths.
+- **"No edge means no runtime interaction is possible."** Not guaranteed. Reflection, dynamic bean lookups, message brokers, and HTTP can create interactions not represented as direct Java type references.
+- **"The runtime verifier tests all business flows."** Incorrect. The runtime verifier checks module arrangement during startup; integration tests and runtime observability are still required.
+- **"Event flow and dependency direction always point the same way."** Incorrect. Listeners typically depend on the event type exposed by the publisher module, whereas events flow from publisher to listener.
 
-Khi đọc một dependency graph, hãy luôn xác định nó đang mô tả quan hệ phụ thuộc kiến trúc hay luồng thực thi. Sau đó dùng đúng loại kiểm tra để xác nhận điều mà mô hình đó không thể chứng minh.
+When reading a dependency graph, always determine whether it describes architectural dependency relationships or execution flow. Then use the appropriate kind of check to verify what that model alone cannot prove.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith – Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith – Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

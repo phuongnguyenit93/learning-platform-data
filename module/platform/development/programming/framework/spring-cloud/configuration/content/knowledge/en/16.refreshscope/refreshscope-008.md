@@ -1,14 +1,14 @@
-# Tính nhất quán khi nhiều luồng đọc cấu hình đang thay đổi
+# Consistency When Multiple Threads Read Changing Configuration
 
-Một ứng dụng Spring Boot có thể phục vụ hàng trăm request đồng thời trong lúc cấu hình được refresh từ Spring Cloud Config. Khi một thay đổi cập nhật nhiều thuộc tính liên quan, chẳng hạn `capacity` và `refill-period` của rate limiter, các luồng đang chạy cần có một cách đọc nhất quán. Nếu một request đọc một nửa giá trị cũ và một nửa giá trị mới, hành vi có thể sai dù từng giá trị riêng lẻ đều hợp lệ.
+A Spring Boot application can serve hundreds of concurrent requests while configuration is being refreshed from Spring Cloud Config. When a change updates multiple related properties—such as `capacity` and `refill-period` of a rate limiter—running threads need a consistent view. If a request reads half of the old values and half of the new values, behavior can be wrong even when each individual value is valid.
 
-Spring Cloud Context cung cấp cơ chế refresh Environment và các bean thuộc `@RefreshScope`. Tuy nhiên, refresh không phải một giao dịch nguyên tử bao trùm mọi bean, mọi request và mọi instance. Muốn bảo đảm một thao tác đọc dùng cùng một phiên bản cấu hình, cần thiết kế snapshot bất biến, thay thế snapshot theo một thao tác nguyên tử và xác định rõ ranh giới nhất quán.
+Spring Cloud Context provides mechanisms to refresh the Environment and `@RefreshScope` beans. However, a refresh is not an atomic transaction spanning every bean, every request, and every instance. To guarantee an operation reads from a single configuration version, design immutable snapshots, replace snapshots in an atomic operation, and clearly define consistency boundaries.
 
-Bài viết giải thích các tình huống cạnh tranh khi refresh, vòng đời target của `@RefreshScope`, cách công bố cấu hình mới an toàn bằng `AtomicReference`, cách giữ một snapshot trong suốt request, và cách kiểm thử nhiều luồng đọc trong lúc cập nhật.
+This article explains race conditions during refresh, `@RefreshScope` target lifecycles, how to safely publish new configuration using `AtomicReference`, how to capture one snapshot per request, and how to test multiple reader threads during updates.
 
-## 1. Vấn đề khi nhiều luồng đọc cùng lúc
+## 1. The Problem When Multiple Threads Read Concurrently
 
-Giả sử dịch vụ đơn hàng có chính sách giới hạn request gồm hai thuộc tính:
+Suppose the order service has a request-limiting policy consisting of two properties:
 
 ```yaml
 api:
@@ -18,7 +18,7 @@ api:
     revision: rate-limit-v1
 ```
 
-Nhóm vận hành muốn thay đổi thành:
+The operations team wants to change this to:
 
 ```yaml
 api:
@@ -28,40 +28,40 @@ api:
     revision: rate-limit-v2
 ```
 
-Hai giá trị tạo thành một chính sách. Capacity 100 đi cùng refill period 1 phút; capacity 50 đi cùng refill period 10 giây. Nếu code đọc hai thuộc tính ở hai thời điểm khác nhau trong khi refresh xảy ra, nó có thể quan sát một tổ hợp chưa từng được phát hành.
+These two values form a single policy. Capacity 100 pairs with a 1-minute refill period; capacity 50 pairs with a 10-second refill period. If code reads the two properties at two different moments while a refresh occurs, it can observe a combination that was never published.
 
-Ví dụ luồng thực thi:
+Example execution flow:
 
 ```text
-Thread A: đọc capacity = 100
-Thread B: refresh Environment sang capacity=50, refill-period=10s
-Thread A: đọc refill-period = 10s
-Thread A: thực thi policy (100, 10s)
+Thread A: read capacity = 100
+Thread B: refresh Environment to capacity=50, refill-period=10s
+Thread A: read refill-period = 10s
+Thread A: apply policy (100, 10s)
 ```
 
-Tổ hợp `(100, 10s)` không thuộc phiên bản cấu hình cũ cũng không thuộc phiên bản mới. Đây là hiện tượng đọc hỗn hợp (mixed snapshot).
+The combination `(100, 10s)` belongs neither to the old configuration version nor to the new version. This is a torn/mixed snapshot read.
 
-Không phải mọi lần đọc property đều tạo ra lỗi. Nếu một thuộc tính độc lập và được đọc một lần, giá trị cũ hoặc mới có thể đều chấp nhận được. Rủi ro xuất hiện khi nhiều giá trị có quan hệ với nhau, khi một request đọc cấu hình nhiều lần, hoặc khi các thành phần cần cùng sử dụng một phiên bản policy.
+Not every property read causes a bug. If a property is independent and read once, either the old or new value may be acceptable. Risk arises when multiple values are interdependent, when a request reads configuration multiple times, or when components must share the same policy version.
 
-## 2. Refresh không phải giao dịch nguyên tử trên toàn ứng dụng
+## 2. Refresh Is Not an Application-Wide Atomic Transaction
 
-Spring Cloud Context có thể làm mới Environment, phát sự kiện thay đổi thuộc tính, rebind một số bean và invalidate target của các bean thuộc `@RefreshScope`. Những thao tác này không tạo thành một giao dịch nguyên tử bao trùm tất cả luồng đang chạy.
+Spring Cloud Context can refresh the Environment, emit property change events, rebind certain beans, and invalidate targets of `@RefreshScope` beans. These actions do not form an atomic transaction spanning all running threads.
 
-Một số tình huống cần phân biệt:
+Several scenarios must be distinguished:
 
-- Environment đã được cập nhật, nhưng một bean thông thường vẫn giữ bản sao cấu hình cũ.
-- Một bean mutable được cập nhật qua nhiều field hoặc setter; code đọc đồng thời không có bảo đảm rằng nhiều lần đọc sẽ thấy cùng một phiên bản.
-- Target của một bean `@RefreshScope` bị loại khỏi cache, nhưng request đang thực thi có thể vẫn đang dùng target cũ.
-- Một request gọi proxy nhiều lần ở những thời điểm khác nhau có thể đi qua các target khác nhau nếu refresh xảy ra giữa các lần gọi.
-- Nhiều instance nhận refresh event ở các thời điểm khác nhau; không có cam kết tất cả cùng đổi cấu hình tại một thời điểm toàn cục.
+- The Environment is updated, yet a regular bean still retains a copy of the old configuration.
+- A mutable bean is updated across multiple fields or setters; concurrent readers have no guarantee that multiple reads will see the same version.
+- The target of an `@RefreshScope` bean is evicted from cache, yet in-flight requests may still be using the old target.
+- A single request calling a proxy multiple times at different moments can hit different targets if a refresh occurs between calls.
+- Multiple instances receive refresh events at different times; there is no guarantee they all switch configuration at one global instant.
 
-Do đó, không nên diễn giải thành công của endpoint refresh là bằng chứng mọi request đã chuyển sang cùng một phiên bản cấu hình.
+Therefore, do not interpret a successful refresh endpoint response as proof that every request has switched to the same configuration version.
 
-## 3. Vòng đời target của @RefreshScope
+## 3. Target Lifecycle of `@RefreshScope`
 
-`@RefreshScope` tạo một scoped proxy cho bean. Proxy giữ quyền truy cập đến target hiện tại; target được lưu trong scope cache. Khi refresh scope, các target đang cache bị invalidate và callback hủy tài nguyên được gọi nếu có. Lần gọi tiếp theo qua proxy sẽ tạo target mới và bind các giá trị từ Environment hiện tại.
+`@RefreshScope` creates a scoped proxy for a bean. The proxy grants access to the current target; the target is stored in the scope cache. When the scope is refreshed, cached targets are invalidated and resource destruction callbacks are invoked if present. The next call through the proxy creates a new target and binds values from the current Environment.
 
-Ví dụ:
+Example:
 
 ```java
 @Component
@@ -80,21 +80,21 @@ public class OrderPolicy {
 }
 ```
 
-`OrderPolicy` được inject vào service thông qua proxy. Khi scope được refresh, target mới sẽ được tạo ở lần truy cập kế tiếp.
+`OrderPolicy` is injected into services through a proxy. When the scope is refreshed, a new target will be created on the next access.
 
-Cơ chế này giúp thay target bean mà không cần restart toàn bộ JVM, nhưng cần lưu ý:
+This mechanism lets you swap bean targets without restarting the whole JVM, yet keep these points in mind:
 
-- Request đang giữ reference tới target cũ có thể tiếp tục thực thi bằng target đó.
-- Nếu một request gọi nhiều method qua proxy, refresh có thể xảy ra giữa các lần gọi.
-- Nếu target quản lý tài nguyên như connection, executor hoặc client có trạng thái, callback hủy target cần được thiết kế để không đóng tài nguyên khi còn thao tác đang dùng.
-- Nhiều bean refresh scope được invalidate không đồng nghĩa tất cả target mới được tạo cùng lúc.
-- `@RefreshScope` không tự cung cấp một snapshot nhất quán cho toàn bộ object graph hoặc toàn bộ request.
+- In-flight requests holding a reference to the old target can continue executing with that target.
+- If a single request makes multiple method calls through the proxy, a refresh can occur between calls.
+- If the target manages resources such as connections, executors, or stateful clients, target destruction callbacks must be designed not to close resources while operations are still using them.
+- Invalidating multiple refresh-scoped beans does not mean all new targets are created at the same instant.
+- `@RefreshScope` does not by itself provide a consistent snapshot across an entire object graph or an entire request.
 
-Với bean chỉ cung cấp một cấu hình bất biến và method trả về một snapshot duy nhất, proxy thường là ranh giới phù hợp. Nếu request cần nhiều thành phần cùng đọc một phiên bản policy, hãy capture snapshot một lần ở ranh giới request và truyền nó xuyên suốt quá trình xử lý.
+For a bean that only supplies immutable configuration and a method returning a single snapshot, the proxy is often an appropriate boundary. If a request needs multiple components to read the same policy version, capture the snapshot once at the request boundary and pass it through processing.
 
-## 4. Vì sao bean cấu hình mutable có thể tạo trạng thái trung gian?
+## 4. Why Mutable Configuration Beans Can Produce Intermediate State
 
-Một bean cấu hình mutable có thể trông như sau:
+A mutable configuration bean might look like this:
 
 ```java
 @Component
@@ -122,17 +122,17 @@ public class MutableRateLimitProperties {
 }
 ```
 
-Nếu các thuộc tính được cập nhật riêng lẻ, hai getter được gọi ở hai thời điểm khác nhau có thể quan sát các giá trị thuộc hai lần cập nhật. Việc đánh dấu từng field là `volatile` chỉ cải thiện khả năng nhìn thấy giá trị của từng field; nó không biến cập nhật nhiều field thành một thao tác nguyên tử.
+If properties are updated individually, two getters called at different times can observe values from two different updates. Marking each field `volatile` only improves per-field visibility; it does not turn multi-field updates into an atomic operation.
 
-Tương tự, gọi `Environment.getProperty(...)` nhiều lần không tạo ra một transaction đọc snapshot. Nếu Environment hoặc nguồn cấu hình liên quan thay đổi giữa các lần đọc, ứng dụng không nên mặc định các kết quả thuộc cùng một phiên bản.
+Similarly, calling `Environment.getProperty(...)` multiple times does not create a snapshot-read transaction. If the Environment or underlying configuration source changes between reads, the application must not assume results belong to the same version.
 
-Với nhóm thuộc tính có quan hệ, nên bind thành một object bất biến rồi thay toàn bộ reference khi có phiên bản mới. Nhờ đó, luồng đọc chỉ cần lấy reference một lần và sử dụng các field của cùng một object.
+For related properties, bind them into an immutable object and swap the entire reference when a new version is ready. Reader threads then fetch the reference once and use fields from that single object.
 
-## 5. Mô hình snapshot bất biến
+## 5. The Immutable Snapshot Pattern
 
-Một snapshot là một object đại diện cho toàn bộ bộ giá trị cần dùng trong một thao tác. Nên dùng record hoặc class bất biến, không cung cấp setter và không sửa field sau khi tạo.
+A snapshot is an object representing the entire set of values needed for an operation. Use a record or immutable class with no setters and no field mutations after construction.
 
-Ví dụ:
+Example:
 
 ```java
 import java.time.Duration;
@@ -145,31 +145,31 @@ public record RateLimitPolicy(
     public RateLimitPolicy {
         if (capacity < 1) {
             throw new IllegalArgumentException(
-                    "capacity phải lớn hơn 0");
+                    "capacity must be greater than 0");
         }
         if (refillPeriod == null
                 || refillPeriod.isZero()
                 || refillPeriod.isNegative()) {
             throw new IllegalArgumentException(
-                    "refillPeriod phải lớn hơn 0");
+                    "refillPeriod must be greater than 0");
         }
         if (revision == null || revision.isBlank()) {
             throw new IllegalArgumentException(
-                    "revision không được để trống");
+                    "revision must not be blank");
         }
     }
 }
 ```
 
-Tạo snapshot mới sau khi đã bind và validate tất cả thuộc tính. Nếu bất kỳ giá trị nào không hợp lệ, không công bố snapshot đó. Snapshot hiện tại tiếp tục được dùng cho đến khi có phiên bản hợp lệ được thay thế.
+Construct the new snapshot only after binding and validating all properties. If any value is invalid, do not publish that snapshot. The current snapshot remains in use until a valid replacement is published.
 
-Trường `revision` có thể là mã phiên bản cấu hình do pipeline phát hành, Git commit hoặc generation number do ứng dụng quản lý. Nó giúp log và metric chỉ ra request đã dùng bộ cấu hình nào mà không cần ghi các giá trị nhạy cảm.
+The `revision` field can be a pipeline-issued config version ID, a Git commit, or an application-managed generation number. It helps logs and metrics indicate which config set a request used without recording sensitive values.
 
-## 6. Công bố snapshot bằng AtomicReference
+## 6. Publishing Snapshots with `AtomicReference`
 
-`AtomicReference` cho phép thay reference hiện tại bằng một thao tác nguyên tử. Luồng đọc nhận toàn bộ object cũ hoặc toàn bộ object mới; nó không thể nhận một nửa field của mỗi object nếu object bất biến và reader giữ cùng reference.
+`AtomicReference` allows replacing the current reference in a single atomic operation. Reader threads observe either the entire old object or the entire new object; they cannot observe half the fields from each object if the object is immutable and readers keep the same reference.
 
-Ví dụ một provider:
+Example provider:
 
 ```java
 package com.example.orders.config;
@@ -206,7 +206,7 @@ public class RateLimitPolicyProvider {
             return;
         }
 
-        // Bind và validate xong rồi mới công bố snapshot.
+        // Bind and validate first before publishing the snapshot.
         RateLimitPolicy candidate = loadAndValidate();
         current.set(candidate);
     }
@@ -215,22 +215,22 @@ public class RateLimitPolicyProvider {
         return Binder.get(environment)
                 .bind("api.rate-limit", RateLimitPolicy.class)
                 .orElseThrow(() -> new IllegalStateException(
-                        "Thiếu cấu hình api.rate-limit"));
+                        "Missing api.rate-limit configuration"));
     }
 }
 ```
 
-Trong ví dụ, event listener chỉ phản ứng với các key thuộc nhóm `api.rate-limit`. Nó bind toàn bộ nhóm thành một record và constructor của record thực hiện validation. Chỉ khi quá trình bind và validation thành công, `current.set(candidate)` mới thay reference hiện tại.
+In this example, the event listener reacts only to keys under `api.rate-limit`. It binds the whole group into a record, and the record's constructor performs validation. Only when binding and validation succeed does `current.set(candidate)` swap the active reference.
 
-Có thể bỏ import không dùng trong đoạn minh họa khi đưa vào dự án thực tế. Dependency và cách đăng ký `EnvironmentChangeEvent` phải phù hợp với Spring Cloud Context đang sử dụng. Nếu hệ thống cần kiểm soát chặt thứ tự cập nhật, hãy đặt thao tác tạo snapshot trong một thành phần refresh chuyên trách và gọi sau khi Environment đã được cập nhật.
+Unused imports in illustrative snippets can be trimmed when integrating into a real project. Dependencies and `EnvironmentChangeEvent` registration must match your Spring Cloud Context version. If the system needs strict control over update ordering, place snapshot creation in a dedicated refresh coordinator invoked after the Environment has been updated.
 
-Nếu bind hoặc validate thất bại, không thay reference hiện tại. Ứng dụng tiếp tục sử dụng snapshot gần nhất đã được xác nhận hợp lệ, đồng thời cần báo lỗi rõ ràng qua log/metric và đánh dấu lần refresh thất bại. Không nên âm thầm coi Environment mới là trạng thái đã được áp dụng trong khi provider vẫn dùng snapshot cũ.
+If binding or validation fails, do not replace the current reference. The application continues using the last known valid snapshot, while clearly reporting the error via logs/metrics and marking the refresh attempt as failed. Never silently treat the new Environment as applied while the provider is still serving the old snapshot.
 
-## 7. Capture snapshot một lần cho mỗi request
+## 7. Capturing the Snapshot Once per Request
 
-Dù provider dùng AtomicReference, request vẫn cần đọc reference một lần. Nếu gọi `currentSnapshot()` nhiều lần trong cùng một luồng xử lý, refresh có thể xảy ra giữa các lần đọc và request có thể dùng hai revision khác nhau.
+Even when the provider uses `AtomicReference`, each request must still read the reference once. Calling `currentSnapshot()` multiple times within the same execution flow allows a refresh between reads, causing the request to use two different revisions.
 
-Ví dụ:
+Example:
 
 ```java
 @Service
@@ -259,70 +259,70 @@ public class OrderRequestService {
     private OrderResult createOrder(
             OrderCommand command,
             String configRevision) {
-        // Xử lý nghiệp vụ; revision có thể được gắn vào trace metadata.
+        // Business processing; revision can be attached to trace metadata.
         return new OrderResult("accepted", configRevision);
     }
 }
 ```
 
-Request capture snapshot ở đầu thao tác và truyền nó vào các thành phần cần dùng. Dù refresh diễn ra giữa lúc kiểm tra quota và tạo đơn, toàn bộ thao tác vẫn có thể ghi nhận cùng revision. Nếu một nghiệp vụ kéo dài qua nhiều bước hoặc nhiều message, hãy quyết định snapshot được giữ trong suốt workflow hay mỗi bước dùng cấu hình mới; hai lựa chọn có semantics khác nhau.
+The request captures the snapshot at the start of the operation and passes it to downstream components. Even if a refresh occurs between checking quota and creating the order, the entire operation records the same revision. If a business process spans multiple steps or messages, decide whether the snapshot is held for the whole workflow or each step uses updated configuration; the two options have different semantics.
 
-Không nên để từng component tự gọi provider và lấy snapshot riêng nếu các component cần nhất quán trong cùng một request. Truyền snapshot như tham số tường minh giúp ranh giới phiên bản dễ hiểu và dễ kiểm thử.
+Do not let each component independently call the provider and grab its own snapshot if components must stay consistent within a single request. Passing the snapshot as an explicit parameter makes version boundaries clear and testable.
 
-## 8. Atomic swap không tự giải quyết mọi trạng thái có thể thay đổi
+## 8. Atomic Swap Does Not Automatically Resolve All Mutable State
 
-Snapshot bất biến giải quyết tính nhất quán của các giá trị cấu hình được đọc cùng nhau. Nó không tự quyết định cách chuyển trạng thái nghiệp vụ từ policy cũ sang policy mới.
+An immutable snapshot solves consistency for configuration values read together. It does not by itself define how business state transitions from the old policy to the new policy.
 
-Ví dụ rate limiter có các bucket đang giữ token. Khi capacity giảm từ 100 xuống 50, có nhiều chính sách khả dĩ:
+For example, a rate limiter has buckets holding tokens. When capacity drops from 100 to 50, several policies are possible:
 
-- Reset bucket về capacity mới.
-- Giữ số token hiện tại nhưng giới hạn tối đa ở capacity mới.
-- Giữ bucket cũ đến khi hết chu kỳ rồi áp dụng policy mới.
-- Chỉ áp dụng policy mới cho client key được tạo sau refresh.
+- Reset buckets to the new capacity.
+- Keep current token counts, capped at the new capacity.
+- Keep old buckets until the current window ends, then apply the new policy.
+- Apply the new policy only to client keys created after refresh.
 
-Mỗi lựa chọn có tác động khác nhau đến lưu lượng. Cần tách **policy snapshot** khỏi **state bucket**, rồi định nghĩa rõ cách state chuyển đổi khi revision thay đổi.
+Each choice affects traffic differently. Separate the **policy snapshot** from **bucket state**, then explicitly define how state transitions when the revision changes.
 
-Nếu bucket được lưu trong bộ nhớ từng JVM, mỗi instance có state riêng. Atomic swap trong một instance không tạo quota thống nhất toàn cluster. Nếu cần giới hạn toàn cụm, sử dụng gateway hoặc kho trạng thái phân tán và thiết kế cập nhật policy theo cơ chế của hệ thống đó.
+If buckets live in each JVM's memory, each instance has independent state. An atomic swap in one instance does not enforce a cluster-wide quota. If cluster-wide limits are required, use a gateway or distributed state store and design policy updates according to that system's mechanisms.
 
-## 9. Nhất quán giữa nhiều bean
+## 9. Consistency Across Multiple Beans
 
-Một số nghiệp vụ cần nhiều bean dùng cùng một revision. Ví dụ một bean kiểm tra hạn mức và một bean tính phí cùng đọc `billing.policy`. Nếu mỗi bean refresh độc lập, một request có thể gặp tình huống bean A đã dùng revision mới trong khi bean B vẫn dùng revision cũ.
+Some business flows require multiple beans to use the same revision. For instance, a quota-checking bean and a fee-calculation bean both read `billing.policy`. If each bean refreshes independently, a request can observe bean A already on the new revision while bean B is still on the old revision.
 
-Có ba hướng thiết kế:
+There are three design approaches:
 
-1. **Gom các thuộc tính liên quan vào một policy aggregate**: một object bất biến chứa toàn bộ giá trị cần đồng bộ; các component nhận cùng snapshot.
-2. **Capture ở ranh giới workflow**: controller, message handler hoặc application service lấy snapshot một lần rồi truyền xuống các tầng.
-3. **Dùng version/generation**: mọi snapshot có cùng revision; component có thể từ chối hoặc retry nếu phát hiện revision không tương thích.
+1. **Group related properties into one policy aggregate**: a single immutable object contains all values that must stay synchronized; components receive the same snapshot.
+2. **Capture at the workflow boundary**: controllers, message handlers, or application services grab the snapshot once and pass it down to lower layers.
+3. **Use version/generation identifiers**: every snapshot carries a revision; components can reject or retry if they detect incompatible revisions.
 
-Không nên dùng nhiều bean `@RefreshScope` riêng biệt như một giao dịch đa bean. Scope refresh có thể invalidate nhiều target, nhưng không cung cấp một điểm commit nguyên tử cho toàn bộ object graph.
+Do not treat multiple separate `@RefreshScope` beans as a multi-bean transaction. Refresh scope can invalidate multiple targets, yet it does not provide an atomic commit point across the whole object graph.
 
-Nếu bắt buộc nhiều thành phần cùng chuyển phiên bản đồng thời trong một JVM, có thể tạo một aggregate snapshot duy nhất và atomically swap reference của aggregate đó. Khi một thao tác bắt đầu, nó lấy aggregate reference một lần và dùng toàn bộ các policy con từ cùng phiên bản.
+If multiple components must switch versions simultaneously inside one JVM, construct a single aggregate snapshot and atomically swap that aggregate's reference. When an operation starts, it grabs the aggregate reference once and uses all child policies from that same version.
 
-## 10. Giới hạn nhất quán giữa các instance
+## 10. Consistency Limits Across Instances
 
-Spring Cloud Bus có thể phát sự kiện refresh đến nhiều instance, nhưng việc phân phối sự kiện là bất đồng bộ. Mỗi instance nhận, nạp và công bố cấu hình vào thời điểm riêng. Vì vậy, trong một khoảng chuyển tiếp, instance A có thể dùng revision mới trong khi instance B vẫn dùng revision cũ.
+Spring Cloud Bus can broadcast refresh events to multiple instances, yet event delivery is asynchronous. Each instance receives, loads, and publishes configuration at its own pace. Therefore, during a transition window, instance A may serve the new revision while instance B still serves the old revision.
 
-Bus giúp truyền sự kiện; nó không tạo một giao dịch commit đồng thời trên toàn bộ cluster. Nếu cần quan sát và quản lý quá trình chuyển đổi:
+Bus distributes events; it does not create a simultaneous commit transaction across the whole cluster. If you need to observe and manage the transition:
 
-- Gắn revision hoặc generation vào mỗi snapshot.
-- Log revision khi một instance công bố policy mới.
-- Expose metric số instance đang dùng từng revision.
-- Theo dõi thời gian từ lúc phát refresh đến lúc từng instance xác nhận.
-- Chỉ coi rollout hoàn tất khi đủ instance đã báo revision đích.
-- Có kế hoạch rollback nếu một số instance không thể nạp hoặc validate revision mới.
+- Attach a revision or generation ID to every snapshot.
+- Log the revision when an instance publishes a new policy.
+- Expose a metric showing how many instances run each revision.
+- Track elapsed time from triggering refresh until each instance confirms.
+- Consider rollout complete only once all target instances report the target revision.
+- Prepare a rollback plan if some instances fail to load or validate the new revision.
 
-Với thay đổi không tương thích, có thể dùng quy trình hai pha: phát hành phiên bản cấu hình tương thích ngược trước, nâng cấp ứng dụng, rồi mới chuyển sang policy mới. Nếu yêu cầu mọi request toàn cụm phải dùng cùng revision ngay tại một thời điểm, cần một cơ chế điều phối mạnh hơn như quiesce traffic, routing theo revision hoặc một hệ thống policy trung tâm có semantics đồng bộ rõ ràng.
+For incompatible changes, use a two-phase rollout: deploy a backward-compatible configuration version first, upgrade applications, and only then switch to the new policy. If every cluster-wide request must strictly use the same revision at an exact point in time, you need stronger coordination such as traffic quiescing, revision-based routing, or a centralized policy system with explicit synchronization semantics.
 
-## 11. Kiểm thử tính nhất quán với nhiều luồng
+## 11. Testing Multi-Threaded Consistency
 
-Một test hữu ích nên kiểm tra invariant của snapshot thay vì chỉ xác nhận endpoint refresh trả HTTP 200.
+A useful test verifies snapshot invariants rather than merely checking that the refresh endpoint returns HTTP 200.
 
-Ví dụ policy có hai phiên bản hợp lệ:
+Suppose a policy has two valid versions:
 
-- Revision `v1`: capacity 100, refill period 60 giây.
-- Revision `v2`: capacity 50, refill period 10 giây.
+- Revision `v1`: capacity 100, refill period 60 seconds.
+- Revision `v2`: capacity 50, refill period 10 seconds.
 
-Hai tổ hợp chéo `(100, 10s)` và `(50, 60s)` không hợp lệ. Có thể stress test việc nhiều reader lấy snapshot trong khi writer thay đổi reference:
+The two cross combinations `(100, 10s)` and `(50, 60s)` are invalid. You can stress-test multiple readers fetching snapshots while a writer swaps the reference:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -395,61 +395,60 @@ class PolicySnapshotConcurrencyTest {
 }
 ```
 
-Test minh họa chứng minh reader lấy một reference duy nhất sẽ nhận một trong hai snapshot hoàn chỉnh. Nó không kiểm thử toàn bộ Spring Cloud refresh pipeline; integration test cần bổ sung bước cập nhật Environment, phát `EnvironmentChangeEvent` hoặc gọi refresh endpoint, sau đó xác nhận provider công bố revision mới.
+This illustrative test proves that readers acquiring a single reference observe one of the two complete snapshots. It does not exercise the full Spring Cloud refresh pipeline; integration tests should add updating the Environment, emitting `EnvironmentChangeEvent` or calling the refresh endpoint, and verifying the provider publishes the new revision.
 
-Một test tích hợp nên có các bước:
+An integration test should include these steps:
 
-1. Khởi động ứng dụng với revision v1.
-2. Gửi nhiều request đồng thời và ghi nhận revision snapshot từng request.
-3. Cập nhật nguồn cấu hình sang v2.
-4. Kích hoạt refresh.
-5. Xác nhận request đã capture v1 có thể hoàn tất với v1 theo thiết kế.
-6. Xác nhận request bắt đầu sau khi v2 được công bố chỉ dùng v2.
-7. Cố tình cung cấp cấu hình không hợp lệ và xác nhận snapshot gần nhất vẫn được giữ.
-8. Kiểm tra metric/log cho biết instance đã chuyển revision hay chưa.
+1. Start the application with revision v1.
+2. Send multiple concurrent requests and record each request's snapshot revision.
+3. Update the configuration source to v2.
+4. Trigger refresh.
+5. Verify requests that already captured v1 complete with v1 as designed.
+6. Verify requests starting after v2 is published use only v2.
+7. Deliberately supply invalid configuration and confirm the last valid snapshot is retained.
+8. Check metrics/logs indicating whether the instance switched revisions.
 
-## 12. Xử lý lỗi khi tạo snapshot mới
+## 12. Handling Errors When Creating a New Snapshot
 
-Một lần refresh có thể thất bại do thiếu key, sai kiểu dữ liệu hoặc vi phạm ràng buộc. Nếu provider thay từng field trước khi phát hiện lỗi, trạng thái đang dùng có thể bị hỏng.
+A refresh can fail due to missing keys, wrong data types, or constraint violations. If a provider mutates individual fields before detecting an error, active state can become corrupted.
 
-Quy trình an toàn là:
+A safe sequence is:
 
-1. Đọc tất cả key cần thiết từ Environment mới.
-2. Bind vào object tạm thời.
-3. Validate mọi ràng buộc và quan hệ giữa các field.
-4. Gắn revision/generation.
-5. Chỉ sau khi tất cả bước thành công mới atomically swap reference.
-6. Nếu thất bại, giữ snapshot hiện tại, phát metric/log cảnh báo và yêu cầu rollback hoặc sửa cấu hình.
+1. Read all required keys from the new Environment.
+2. Bind into a temporary object.
+3. Validate all constraints and cross-field relationships.
+4. Attach the revision/generation.
+5. Only after all steps succeed, atomically swap the reference.
+6. On failure, keep the current snapshot, emit alert metrics/logs, and require rollback or configuration fixes.
 
-Không nên cập nhật `AtomicReference` trước rồi mới validate. Cũng không nên trả trạng thái refresh thành công nếu provider không thể công bố snapshot mới theo chính sách của ứng dụng. Cần phân biệt refresh Environment thành công với refresh policy aggregate thành công.
+Never update the `AtomicReference` first and validate afterward. Also never report refresh success if the provider failed to publish the new snapshot according to application policy. Distinguish successful Environment refresh from successful policy aggregate refresh.
 
-Nếu dùng `EnvironmentChangeEvent` listener, hãy chú ý event được phát trong chu trình refresh và thứ tự listener của ứng dụng. Với logic cần chạy sau khi toàn bộ bước refresh hoàn tất, có thể tạo một orchestration service riêng để gọi refresh và công bố snapshot theo trình tự rõ ràng, thay vì dựa vào thứ tự tình cờ giữa nhiều listener.
+If using an `EnvironmentChangeEvent` listener, pay attention to when the event fires in the refresh lifecycle and the listener ordering in your application. For logic that must run after all refresh steps finish, create a dedicated orchestration service to invoke refresh and publish snapshots in a deterministic order rather than relying on incidental ordering across multiple listeners.
 
-## 13. Các lỗi thiết kế thường gặp
+## 13. Common Design Pitfalls
 
-| Cách làm | Vấn đề | Cách cải thiện |
+| Practice | Problem | Improvement |
 | --- | --- | --- |
-| Đọc từng key từ Environment ở nhiều thời điểm | Có thể kết hợp giá trị từ hai revision | Bind và capture một snapshot bất biến |
-| Cập nhật nhiều field mutable trực tiếp | Reader có thể thấy trạng thái trung gian | Tạo object mới rồi atomically swap reference |
-| Cho mỗi bean tự lấy snapshot | Một request có thể dùng nhiều revision | Capture ở ranh giới request/workflow |
-| Cho rằng @RefreshScope refresh toàn bộ object graph | Scope không cung cấp transaction đa bean | Gom thuộc tính liên quan vào aggregate |
-| Cho rằng refresh endpoint thành công nghĩa là tất cả request đã đổi | Request đang chạy có thể vẫn dùng target cũ | Ghi revision và theo dõi trạng thái từng instance |
-| Reset mọi state mà không đánh giá | Có thể tạo burst token hoặc thay đổi quota đột ngột | Định nghĩa chính sách chuyển state |
-| Dùng AtomicReference cho từng field riêng | Không bảo đảm snapshot nhiều field | Dùng một reference cho cả aggregate |
-| Chỉ test refresh HTTP status | Không phát hiện mixed snapshot hoặc lỗi hành vi | Stress test reader/writer và integration test |
+| Reading individual keys from Environment at different times | Can mix values from two revisions | Bind and capture one immutable snapshot |
+| Mutating multiple mutable fields directly | Readers can observe intermediate state | Construct a new object and atomically swap the reference |
+| Letting each bean fetch its own snapshot | One request can use multiple revisions | Capture at the request/workflow boundary |
+| Assuming `@RefreshScope` refreshes an entire object graph | Scope does not provide multi-bean transactions | Group related properties into an aggregate |
+| Assuming refresh endpoint success means all requests switched | Running requests may still use old targets | Record revisions and monitor per-instance status |
+| Resetting all state without evaluation | Can cause token bursts or abrupt quota shifts | Define a state transition policy |
+| Using `AtomicReference` per individual field | Does not guarantee multi-field consistency | Use one reference for the entire aggregate |
+| Testing only refresh HTTP status | Misses mixed snapshots or behavioral bugs | Stress-test readers/writers and write integration tests |
 
-## 14. Nguyên tắc vận hành
+## 14. Operational Principles
 
-- Gom các thuộc tính có quan hệ thành một policy aggregate bất biến.
-- Bind và validate toàn bộ candidate trước khi công bố.
-- Dùng một thao tác atomic swap để thay snapshot hiện tại.
-- Mỗi request hoặc workflow capture snapshot đúng một lần nếu cần nhất quán xuyên suốt.
-- Dùng `@RefreshScope` cho bean phù hợp với vòng đời tạo lại; không coi nó là giao dịch nguyên tử trên toàn ứng dụng.
-- Phân biệt cấu hình đã nạp trong Environment với policy snapshot mà component thực thi đang dùng.
-- Gắn revision/generation vào snapshot và quan sát tiến độ refresh từng instance.
-- Quy định cách chuyển trạng thái phụ thuộc cấu hình như bucket, cache, pool hoặc client.
-- Kiểm thử concurrency, cấu hình lỗi và refresh bất đồng bộ trước khi áp dụng production.
-- Không log secret; bảo vệ endpoint refresh và endpoint chẩn đoán.
+- Group related properties into an immutable policy aggregate.
+- Bind and validate the entire candidate before publishing.
+- Use a single atomic swap to replace the active snapshot.
+- Each request or workflow captures the snapshot once if end-to-end consistency is required.
+- Use `@RefreshScope` for beans suited to recreation lifecycles; do not treat it as an application-wide atomic transaction.
+- Distinguish configuration loaded in the Environment from the policy snapshot used by executing components.
+- Attach revision/generation to snapshots and observe per-instance refresh progress.
+- Specify transition rules for config-dependent state such as buckets, caches, pools, or clients.
+- Test concurrency, invalid configuration, and asynchronous refresh before production rollout.
+- Never log secrets; secure refresh and diagnostic endpoints.
 
-Tính nhất quán khi refresh là vấn đề về ranh giới đọc và công bố cấu hình. `@RefreshScope` hỗ trợ tạo lại target bean sau khi scope được invalidate, nhưng không tự bảo đảm mọi luồng, mọi bean hoặc mọi instance cùng đổi tại một thời điểm. Một snapshot bất biến được công bố bằng `AtomicReference`, kết hợp với việc capture snapshot ở ranh giới request, giúp mỗi thao tác sử dụng một bộ giá trị hoàn chỉnh. Khi bổ sung revision, validation, kiểm thử concurrency và giám sát từng instance, nhóm có thể thay đổi cấu hình động mà vẫn giải thích được request đã chạy theo phiên bản policy nào.
-
+Consistency during refresh is a matter of read boundaries and configuration publication. `@RefreshScope` helps recreate target beans after scope invalidation, yet does not by itself guarantee all threads, beans, or instances switch at a single instant. An immutable snapshot published via `AtomicReference`, paired with capturing the snapshot at request boundaries, ensures each operation uses one complete set of values. Adding revisions, validation, concurrency tests, and per-instance monitoring lets teams change configuration dynamically while still explaining exactly which policy version each request ran under.

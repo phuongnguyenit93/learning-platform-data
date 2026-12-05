@@ -1,21 +1,21 @@
-# Ảnh hưởng của referral và server capability khi rename/move trong Spring LDAP
+# Impact of Referrals and Server Capabilities When Renaming/Moving in Spring LDAP
 
-Trong một dịch vụ thư mục LDAP, đổi tên entry (`rename`) và chuyển entry sang nhánh khác (`move`) thường trông đơn giản: cung cấp DN cũ và DN mới cho `LdapTemplate.rename(oldDn, newDn)`. Tuy nhiên, thao tác chỉ thành công khi **máy chủ đang xử lý yêu cầu có thể thực hiện phép đổi DN trong phạm vi dữ liệu mà nó quản lý**. Khi cây thư mục được chia thành nhiều naming context, nhiều backend hoặc nhiều máy chủ, **referral** và **server capability** trở thành những yếu tố quyết định.
+In an LDAP directory service, renaming an entry (`rename`) and moving an entry to another branch (`move`) often look simple: pass the old DN and new DN to `LdapTemplate.rename(oldDn, newDn)`. However, the operation succeeds only when **the server handling the request can perform the DN change within the scope of data it manages**. When a directory tree spans multiple naming contexts, backends, or servers, **referrals** and **server capabilities** become decisive factors.
 
-Bài học này tập trung vào cách nhận biết ranh giới đó, cấu hình xử lý referral trong Spring LDAP/JNDI và kiểm tra khả năng của máy chủ trước khi đổi tên hoặc di chuyển entry. Mục tiêu là xây dựng tính năng quản trị thư mục dự đoán được kết quả, phân loại đúng lỗi và tránh giả định rằng mọi phép đổi DN đều được LDAP hỗ trợ.
+This lesson focuses on recognizing those boundaries, configuring referral handling in Spring LDAP/JNDI, and checking server capabilities before renaming or moving entries. The goal is to build directory management features with predictable behavior, accurate error classification, and no false assumptions that LDAP supports every DN change.
 
-## 1. Hiểu chính xác thao tác rename/move
+## 1. Understanding the Rename/Move Operation Precisely
 
-Theo LDAPv3 (RFC 4511), đổi tên và di chuyển được thực hiện thông qua **Modify DN**, với các trường quan trọng:
+Under LDAPv3 (RFC 4511), renaming and moving are performed via **Modify DN**, with key fields:
 
-| Trường trong ModifyDNRequest | Ý nghĩa |
+| Field in ModifyDNRequest | Meaning |
 | --- | --- |
-| `entry` | DN hiện tại của entry cần đổi tên hoặc chuyển vị trí |
-| `newrdn` | RDN mới, ví dụ `uid=an` hoặc `uid=an.nguyen` |
-| `deleteoldrdn` | Có loại bỏ giá trị thuộc tính thuộc RDN cũ hay không |
-| `newSuperior` (tùy chọn) | DN của entry cha mới nếu di chuyển sang nhánh khác |
+| `entry` | Current DN of the entry to rename or move |
+| `newrdn` | New RDN, e.g., `uid=an` or `uid=an.nguyen` |
+| `deleteoldrdn` | Whether to remove attribute values belonging to the old RDN |
+| `newSuperior` (optional) | DN of the new parent entry if moving to another branch |
 
-Ví dụ cây thư mục:
+Directory tree example:
 
 ~~~text
 dc=example,dc=org
@@ -24,71 +24,71 @@ dc=example,dc=org
 └── ou=alumni
 ~~~
 
-Hai yêu cầu có ý nghĩa khác nhau:
+Two requests with different meanings:
 
-- **Rename cùng cha:** `uid=an,ou=people,dc=example,dc=org` thành `uid=an.nguyen,ou=people,dc=example,dc=org`. Chỉ đổi RDN.
-- **Move sang cha mới:** `uid=an,ou=people,dc=example,dc=org` thành `uid=an,ou=alumni,dc=example,dc=org`. Phần RDN vẫn giữ nguyên, `newSuperior` thay đổi.
+- **Rename under same parent:** `uid=an,ou=people,dc=example,dc=org` to `uid=an.nguyen,ou=people,dc=example,dc=org`. Only changes the RDN.
+- **Move to a new parent:** `uid=an,ou=people,dc=example,dc=org` to `uid=an,ou=alumni,dc=example,dc=org`. The RDN remains unchanged; `newSuperior` changes.
 
-Một thao tác có thể **vừa đổi RDN vừa chuyển cha**. Theo giao thức, entry được đổi DN có thể có entry con: yêu cầu có thể ảnh hưởng đến **cả subtree**, nếu server triển khai và cho phép thao tác đó.
+A single operation can **both change the RDN and move the parent**. Per the protocol, the entry whose DN changes may have child entries: the request can affect **the entire subtree**, provided the server implements and permits that operation.
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng gọi LdapTemplate.rename"] --> B["JNDI gửi LDAP Modify DN"]
-    B --> C{"Máy chủ quản lý được DN cũ và cha mới?"}
-    C -->|Có| D{"Schema, ACL, tính năng và ràng buộc có cho phép?"}
-    D -->|Có| E["Đổi DN và trả kết quả thành công"]
-    D -->|Không| F["Trả lỗi LDAP phù hợp"]
-    C -->|Không| G["Có thể trả referral hoặc lỗi phạm vi/multiple DSAs"]
-    G --> H["Client cần diễn giải topology và chính sách referral"]
+    A["Application calls LdapTemplate.rename"] --> B["JNDI sends LDAP Modify DN"]
+    B --> C{"Server manages old DN and new parent?"}
+    C -->|Yes| D{"Do schema, ACLs, features, and constraints allow it?"}
+    D -->|Yes| E["Change DN and return success"]
+    D -->|No| F["Return appropriate LDAP error"]
+    C -->|No| G["May return referral or scope/multiple DSAs error"]
+    G --> H["Client must interpret topology and referral policy"]
 ~~~
 
-**Giới hạn nền tảng:** RFC 4511 nêu rõ client không được kỳ vọng có thể tùy ý chuyển entry hoặc subtree **giữa các server hay giữa các naming context**. Một lời gọi `rename` của Spring LDAP không tự tạo giao dịch chuyển dữ liệu qua hai máy chủ.
+**Fundamental limitation:** RFC 4511 explicitly states that clients must not expect to arbitrarily move entries or subtrees **between servers or between naming contexts**. A single Spring LDAP `rename` call does not automatically create a cross-server data-migration transaction.
 
-## 2. Referral là gì và vì sao ảnh hưởng đến move?
+## 2. What Is a Referral and Why Does It Affect Moves?
 
-**Referral** là cơ chế để một LDAP server hướng client đến một LDAP endpoint khác khi dữ liệu hoặc nhánh được tham chiếu nằm ở nơi khác. Phản hồi có thể chứa một hay nhiều LDAP URL, ví dụ:
+A **Referral** is a mechanism by which an LDAP server directs a client to another LDAP endpoint when the referenced data or branch resides elsewhere. The response can include one or more LDAP URLs, such as:
 
 ~~~text
 ldap://ldap-branch.example.org/ou=people,dc=branch,dc=example,dc=org
 ~~~
 
-Giả sử hệ thống có:
+Suppose the system has:
 
 ~~~text
 Server A (dc=example,dc=org)
 ├── ou=people
 │   └── uid=an
-└── ou=external  --> referral tới Server B
+└── ou=external  --> referral to Server B
 
 Server B (dc=branch,dc=example,dc=org)
 └── ou=external
 ~~~
 
-Nếu client yêu cầu chuyển `uid=an` từ `ou=people` của Server A đến nhánh được quản lý ở Server B, vấn đề không đơn thuần là “tìm được Server B ở đâu”. **Server A có quyền và cơ chế thực hiện move xuyên phạm vi hay không** mới là điều quyết định. Việc tự động đi theo một URL referral không biến thao tác Modify DN ban đầu thành một giao dịch chuyển entry giữa hai server.
+If a client requests moving `uid=an` from `ou=people` on Server A to a branch managed on Server B, the issue is not merely "finding where Server B is." **Whether Server A has the authority and mechanism to execute a cross-scope move** is what decides the outcome. Automatically following a referral URL does not turn the original Modify DN operation into a cross-server entry transfer.
 
-Cần phân biệt:
+Key distinctions:
 
-| Khái niệm | Bản chất | Ảnh hưởng đến rename/move |
+| Concept | Nature | Impact on rename/move |
 | --- | --- | --- |
-| **Referral** | Chỉ dẫn đến server/DN khác | Có thể khiến client kết nối endpoint được giới thiệu, nhưng không bảo đảm hỗ trợ move xuyên server |
-| **Alias** | Entry trỏ tới một tên khác trong thư mục | Modify DN **không dereference alias** để tìm `entry` hoặc `newSuperior` theo RFC 4511 |
-| **Replication** | Nhiều server lưu bản sao của một phạm vi dữ liệu | Bản sao có thể hỗ trợ đọc nhưng không nhất thiết nhận ghi; cần xác định điểm ghi |
-| **Naming context / suffix** | Phạm vi tên mà một backend/server quản lý | Di chuyển qua ranh giới này có thể bị chặn dù hai DN dùng chung tên miền DNS |
-| **Connection failover** | Đổi endpoint khi endpoint trước không khả dụng | Không đồng nghĩa với referral và không mở rộng khả năng Modify DN |
+| **Referral** | Pointer to another server/DN | May cause the client to connect to the referred endpoint, but does not guarantee cross-server move support |
+| **Alias** | Entry pointing to another name in the directory | Modify DN **does not dereference aliases** when resolving `entry` or `newSuperior` per RFC 4511 |
+| **Replication** | Multiple servers holding copies of a data scope | Replicas may serve reads without necessarily accepting writes; identify the write target |
+| **Naming context / suffix** | Naming scope managed by a backend/server | Moving across this boundary may be blocked even if both DNs share a DNS domain |
+| **Connection failover** | Switching endpoints when a prior endpoint is unavailable | Not equivalent to referrals and does not expand Modify DN capabilities |
 
-Với **named subordinate referral**, RFC 3296 còn đưa ra hướng xử lý cụ thể: nếu `newSuperior` là referral object hoặc nằm bên dưới referral object, server **nên** trả `affectsMultipleDSAs`. Điều này giải thích vì sao một yêu cầu move có thể bị từ chối ngay cả khi client đọc được URL của nhánh đích.
+For **named subordinate referrals**, RFC 3296 also specifies handling behavior: if `newSuperior` is a referral object or lies beneath a referral object, the server **should** return `affectsMultipleDSAs`. This explains why a move request can be rejected even when the client can read the destination branch's URL.
 
-## 3. Cấu hình referral trong Spring LDAP và JNDI
+## 3. Referral Configuration in Spring LDAP and JNDI
 
-Spring LDAP sử dụng `ContextSource` để tạo kết nối JNDI. Cấu hình `referral` của `LdapContextSource` (kế thừa `AbstractContextSource`) được chuyển thành thuộc tính JNDI `Context.REFERRAL` (`java.naming.referral`).
+Spring LDAP uses `ContextSource` to create JNDI connections. The `referral` configuration on `LdapContextSource` (inherited from `AbstractContextSource`) maps to the JNDI property `Context.REFERRAL` (`java.naming.referral`).
 
-| Giá trị | Hành vi cơ bản của JNDI | Khi dùng với rename/move |
+| Value | Basic JNDI behavior | When used with rename/move |
 | --- | --- | --- |
-| `ignore` | Không tự theo referral; với LDAPv3, nhà cung cấp JNDI tích hợp của Java thường gửi ManageDsaIT để xử lý referral entry như entry thông thường | Hữu ích khi phải thấy rõ ranh giới quản lý; không có nghĩa mọi lời gọi sẽ thành công |
-| `follow` | JNDI cố gắng tự theo URL referral | Có thể kết nối server khác và gặp lỗi xác thực/TLS/khác naming context; không bảo đảm move xuyên server |
-| `throw` | JNDI phát sinh `ReferralException` để caller chủ động quyết định cách xử lý | Phù hợp khi cần chủ động xác định endpoint, chính sách và từ chối chuyển hướng không mong muốn |
+| `ignore` | Does not automatically follow referrals; for LDAPv3, Java's built-in JNDI provider typically sends ManageDsaIT to treat referral entries like regular entries | Useful when administrative boundaries must remain visible; does not mean every call will succeed |
+| `follow` | JNDI attempts to follow referral URLs automatically | May connect to another server and hit auth/TLS/naming-context errors; does not guarantee cross-server moves |
+| `throw` | JNDI throws `ReferralException` so the caller explicitly decides how to proceed | Suitable when you need to explicitly inspect endpoints, apply policies, and reject unintended redirects |
 
-Trong JNDI LDAP provider thông dụng, mặc định là `ignore`. Một cấu hình Spring LDAP minh họa:
+In standard JNDI LDAP providers, the default is `ignore`. An illustrative Spring LDAP configuration:
 
 ~~~java
 import org.springframework.ldap.core.support.LdapContextSource;
@@ -97,14 +97,14 @@ LdapContextSource contextSource = new LdapContextSource();
 contextSource.setUrl("ldaps://ldap1.example.org:636");
 contextSource.setBase("dc=example,dc=org");
 
-// Chọn rõ chính sách xử lý referral trước khi context được khởi tạo:
+// Explicitly choose referral handling policy before initializing the context:
 contextSource.setReferral("throw");
 
-// Trong ứng dụng Spring thực tế, cung cấp bind DN/credential
-// từ cấu hình an toàn và để Spring khởi tạo bean ContextSource.
+// In a real Spring application, supply bind DN/credentials
+// from secure configuration and let Spring initialize the ContextSource bean.
 ~~~
 
-Nếu khai báo bằng Spring XML, thuộc tính cấu hình có thể viết:
+If declared in Spring XML, the configuration attribute can be written as:
 
 ~~~xml
 <ldap:context-source
@@ -115,31 +115,31 @@ Nếu khai báo bằng Spring XML, thuộc tính cấu hình có thể viết:
     password="${directory.bind-password}" />
 ~~~
 
-Phần XML này giả định ứng dụng đã bật Spring LDAP namespace và có cấu hình an toàn cho các property; các giá trị `directory.bind-dn`/`directory.bind-password` là tên property minh họa.
+This XML snippet assumes the application has enabled the Spring LDAP namespace and securely configured properties; `directory.bind-dn`/`directory.bind-password` are illustrative property names.
 
-**Hai lưu ý quan trọng:**
+**Two important notes:**
 
-1. `LdapTemplate` chuyển nhiều ngoại lệ JNDI sang hệ ngoại lệ Spring LDAP. Do đó, khi gọi `LdapTemplate.rename(...)`, đừng mặc định có thể bắt `javax.naming.ReferralException` trực tiếp giống như khi tự thao tác với `DirContext`. Nếu thật sự cần **tự theo từng referral**, phải thiết kế rõ cách lấy referral context, xác thực lại và xử lý lỗi ở tầng JNDI phù hợp.
-2. `LdapTemplate.setIgnorePartialResultException(true)` là tùy chọn hỗ trợ một số **tình huống search** gặp partial results/referral, đặc biệt trong một số triển khai Active Directory. Nó **không phải** công tắc cho phép bỏ qua lỗi `rename` hay biến một move không hỗ trợ thành thành công.
+1. `LdapTemplate` translates many JNDI exceptions into Spring LDAP's exception hierarchy. Therefore, when calling `LdapTemplate.rename(...)`, do not assume you can catch `javax.naming.ReferralException` directly as when using `DirContext` manually. If you truly need to **follow referrals manually**, design explicit referral context acquisition, re-authentication, and error handling at the appropriate JNDI layer.
+2. `LdapTemplate.setIgnorePartialResultException(true)` is an option supporting certain **search scenarios** that encounter partial results/referrals, especially in some Active Directory deployments. It is **not** a switch to ignore `rename` errors or turn an unsupported move into a success.
 
-Không bật `follow` một cách tự động cho mọi yêu cầu ghi mà chưa đánh giá endpoint được referral giới thiệu. Cần kiểm tra máy chủ đích tin cậy, DNS, đường truyền TLS, chứng chỉ, quyền bind và chính sách không tiết lộ credential cho đích lạ. Giới hạn số lần theo referral để tránh vòng chuyển hướng.
+Never enable `follow` automatically for all write requests without evaluating the referred endpoint. Verify trusted destination hosts, DNS, TLS transport, certificates, bind permissions, and policies preventing credential leakage to untrusted targets. Limit referral hop counts to avoid redirect loops.
 
-## 4. Server capability: server thực sự hỗ trợ thao tác gì?
+## 4. Server Capability: What Operations Does the Server Actually Support?
 
-LDAP có **giao thức** Modify DN, nhưng từng máy chủ/backend có thể đặt ra những giới hạn khác nhau về cấu trúc cây, schema, ACL, phân vùng dữ liệu và số lượng entry con. Khả năng hỗ trợ **rename cùng cha**, **move sang cha khác cùng suffix**, **move nguyên subtree** và **move xuyên naming context** không nhất thiết giống nhau.
+LDAP defines the Modify DN **protocol**, yet each server/backend may impose different limits regarding tree structure, schema, ACLs, data partitioning, and child entry counts. Support for **same-parent rename**, **same-suffix move**, **entire-subtree move**, and **cross-naming-context move** is not necessarily uniform.
 
-Có thể bắt đầu kiểm tra từ **root DSE** (base DN rỗng, scope `base`). Root DSE có các thuộc tính vận hành như:
+You can start inspecting from the **root DSE** (empty base DN, `base` scope). The root DSE contains operational attributes such as:
 
-| Thuộc tính | Thông tin |
+| Attribute | Information |
 | --- | --- |
-| `namingContexts` | Những naming context/suffix mà server công bố |
-| `supportedLDAPVersion` | Các phiên bản LDAP được công bố |
-| `supportedControl` | OID các LDAP control được hỗ trợ |
-| `supportedExtension` | OID các extended operation được hỗ trợ |
-| `supportedFeatures` | OID các feature được công bố |
-| `supportedSASLMechanisms` | Cơ chế SASL hỗ trợ, hữu ích khi đánh giá xác thực |
+| `namingContexts` | Naming contexts/suffixes advertised by the server |
+| `supportedLDAPVersion` | Advertised LDAP versions |
+| `supportedControl` | OIDs of supported LDAP controls |
+| `supportedExtension` | OIDs of supported extended operations |
+| `supportedFeatures` | OIDs of advertised features |
+| `supportedSASLMechanisms` | Supported SASL mechanisms, useful when evaluating authentication |
 
-Lệnh đọc minh họa (trên máy có `ldapsearch` và endpoint thử nghiệm):
+Illustrative read command (on a machine with `ldapsearch` and a test endpoint):
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -149,28 +149,28 @@ ldapsearch -LLL -x \
   supportedExtension supportedFeatures
 ~~~
 
-Các thuộc tính root DSE là **operational attributes**, thường phải yêu cầu **tường minh theo tên**. Trên một số server, khả năng nhìn thấy giá trị còn phụ thuộc cấu hình hoặc quyền. Vì vậy, không thấy một giá trị trong phản hồi chưa đủ chứng minh server không hỗ trợ mọi tính năng liên quan.
+Root DSE attributes are **operational attributes** and usually must be requested **explicitly by name**. On some servers, visibility also depends on configuration or permissions. Hence, not seeing a value in the response is insufficient to prove the server lacks all related features.
 
-Đặc biệt, **không có một cờ root DSE phổ quát mang ý nghĩa “có thể move tùy ý giữa mọi suffix/server”**. `supportedFeatures` hoặc `supportedControl` chỉ phản ánh các OID cụ thể. Muốn xác nhận việc đổi DN thực tế, cần đọc tài liệu đúng **sản phẩm + phiên bản + backend**, sau đó thử các tình huống hợp lệ trong môi trường kiểm thử.
+In particular, **there is no universal root DSE flag meaning "can arbitrarily move across any suffix/server."** `supportedFeatures` or `supportedControl` only reflect specific OIDs. To confirm actual DN modification behavior, consult the documentation for your exact **product + version + backend**, then test valid scenarios in a staging environment.
 
-### Trường hợp Active Directory
+### Active Directory Case
 
-Active Directory hỗ trợ Modify DN với các ràng buộc riêng. Chuyển object **giữa các domain** khác với đổi OU **trong cùng domain**: theo tài liệu giao thức Microsoft, cross-domain move yêu cầu LDAP control chuyên dụng `LDAP_SERVER_CROSSDOM_MOVE_TARGET_OID` và các điều kiện về domain controller, role, object và quyền. Điều này **không được cung cấp tự động** chỉ bằng `LdapTemplate.rename(oldDn, newDn)` thông thường; AD LDS cũng không hỗ trợ cross-domain move theo cơ chế đó.
+Active Directory supports Modify DN with its own constraints. Moving an object **between domains** differs from changing OUs **within the same domain**: per Microsoft protocol documentation, cross-domain moves require the dedicated LDAP control `LDAP_SERVER_CROSSDOM_MOVE_TARGET_OID` and specific conditions on domain controllers, roles, objects, and permissions. This **is not provided automatically** by a regular `LdapTemplate.rename(oldDn, newDn)` call; AD LDS also does not support cross-domain moves via that mechanism.
 
-Không áp dụng quy tắc riêng của Active Directory như thể đó là quy tắc chung của OpenLDAP, 389 Directory Server hoặc các LDAP server khác.
+Do not apply Active Directory-specific rules as if they were universal rules for OpenLDAP, 389 Directory Server, or other LDAP servers.
 
-## 5. Đánh giá trước khi rename/move
+## 5. Pre-Evaluation Before Renaming/Moving
 
-Trước khi chuyển một entry, thực hiện các kiểm tra sau với server sẽ nhận yêu cầu ghi:
+Before moving an entry, perform the following checks against the server receiving the write request:
 
-1. **Tính DN và phạm vi:** DN cũ, RDN mới và DN cha mới có đúng schema và thuộc cùng phạm vi mà server cho phép xử lý không? Nếu `ContextSource` thiết lập base DN thì DN truyền cho `LdapTemplate` là tương đối với base này.
-2. **Sự tồn tại:** entry nguồn có tồn tại, entry cha đích có tồn tại và DN đích có bị trùng không?
-3. **Quyền:** bind account có quyền cần thiết với entry cũ, cha cũ, cha mới và các thuộc tính bị tác động không?
-4. **Ràng buộc schema và cấu trúc:** lớp object có được phép nằm dưới kiểu parent mới, RDN mới có hợp lệ, và server có cho move subtree không?
-5. **Ranh giới server:** DN đích là nhánh thực do server quản lý hay referral đến DSA khác? Có yêu cầu control hoặc API riêng cho server không?
-6. **Hậu quả tham chiếu:** nhóm, ACL, ứng dụng hay hệ thống khác có lưu DN cũ không? Việc rewrite các tham chiếu này tùy sản phẩm/cấu hình và không thể giả định được xử lý hết.
+1. **DN validity and scope:** Do the old DN, new RDN, and new parent DN satisfy the schema and fall within the same scope the server is allowed to process? If `ContextSource` sets a base DN, DNs passed to `LdapTemplate` are relative to that base.
+2. **Existence:** Does the source entry exist, does the destination parent entry exist, and is the destination DN free of collisions?
+3. **Permissions:** Does the bind account have the necessary permissions on the old entry, old parent, new parent, and affected attributes?
+4. **Schema and structural constraints:** Is the object class permitted under the new parent type, is the new RDN valid, and does the server allow subtree moves?
+5. **Server boundaries:** Is the destination DN a real branch managed by the server or a referral to another DSA? Does it require server-specific controls or APIs?
+6. **Reference consequences:** Do groups, ACLs, applications, or other systems store the old DN? Rewriting those references depends on product/configuration and cannot be assumed automatic.
 
-Ví dụ minh họa **move trong cùng một naming context**, với `ContextSource` có base `dc=example,dc=org` và cả `ou=people` lẫn `ou=alumni` đều do cùng server quản lý:
+Illustrative example of a **move within the same naming context**, where `ContextSource` has base `dc=example,dc=org` and both `ou=people` and `ou=alumni` are managed by the same server:
 
 ~~~java
 import javax.naming.Name;
@@ -200,136 +200,136 @@ public class DirectoryMoveService {
             .add("uid", safeUid)
             .build();
 
-        // Gửi một yêu cầu Modify DN; server quyết định có cho phép hay không.
+        // Send a Modify DN request; the server decides whether to permit it.
         ldapTemplate.rename(oldDn, newDn);
     }
 
     private static String requireUid(String uid) {
         if (uid == null || uid.isBlank()) {
-            throw new IllegalArgumentException("uid không được rỗng");
+            throw new IllegalArgumentException("uid must not be blank");
         }
         return uid;
     }
 }
 ~~~
 
-`LdapNameBuilder` xây dựng DN theo từng thành phần và xử lý escape giá trị RDN. Tuy nhiên, **nó không bảo đảm UID hợp lệ theo quy tắc nghiệp vụ hay chống mọi rủi ro phân quyền**. Trong ứng dụng thật, cần kiểm tra UID theo chính sách, giới hạn nhánh đích được phép và bảo vệ thao tác bằng kiểm tra quyền.
+`LdapNameBuilder` constructs the DN component by component and handles RDN value escaping. However, **it does not ensure a UID complies with business rules or guard against authorization risks**. In a real application, validate UIDs against policy, restrict allowed destination branches, and protect the operation with authorization checks.
 
-Một lời gọi `LdapTemplate.rename` không bảo đảm rằng server khác có thể tự tiếp nhận entry. Nếu muốn di chuyển từ `dc=example,dc=org` sang `dc=other,dc=org`, không thể chỉ đổi `newDn` trong ví dụ rồi coi đó là quy trình di chuyển đa hệ thống.
+A single `LdapTemplate.rename` call does not guarantee that another server can automatically accept the entry. If moving from `dc=example,dc=org` to `dc=other,dc=org`, you cannot simply swap `newDn` in the example and treat it as a multi-system migration workflow.
 
-## 6. Phân tích lỗi: referral hay server capability?
+## 6. Error Analysis: Referral or Server Capability?
 
-LDAP server trả về result code; Spring LDAP/JNDI có thể chuyển nó thành ngoại lệ. Những trường hợp sau giúp phân biệt nguyên nhân, thay vì sửa bừa cấu hình referral:
+The LDAP server returns a result code; Spring LDAP/JNDI may translate it into an exception. The following cases help distinguish root causes instead of blindly tweaking referral configuration:
 
-| Kết quả LDAP | Nguyên nhân khả dĩ | Bước kiểm tra |
+| LDAP result | Possible cause | Verification step |
 | --- | --- | --- |
-| `referral` | DN hoặc nhánh thuộc endpoint được giới thiệu | Xem LDAP URL, naming context, chính sách `referral`, endpoint và xác thực |
-| `affectsMultipleDSAs` | Yêu cầu ảnh hưởng tới nhiều DSA; đích là hoặc nằm dưới referral object theo tình huống RFC 3296 | Xác minh ranh giới server/naming context; không tự retry sang server khác |
-| `unwillingToPerform` | Server từ chối theo chính sách hoặc hạn chế triển khai | Đọc thông báo chẩn đoán và tài liệu vendor; kiểm tra giới hạn move |
-| `noSuchObject` | Entry nguồn hoặc cha đích không tồn tại/tên không khớp | Lookup đúng DN và xem `matchedDN` nếu được trả về |
-| `entryAlreadyExists` | DN mới đã được chiếm | Kiểm tra entry đích và quy tắc đặt tên, không ghi đè |
-| `insufficientAccessRights` | Tài khoản bind thiếu quyền cần thiết | Kiểm tra ACL trên source, target parent và policy liên quan |
-| `namingViolation`, `objectClassViolation` | Tên hoặc vị trí mới vi phạm schema | Kiểm tra RDN, loại object, `nameForms`/quy tắc cha con khi áp dụng |
-| `constraintViolation` hoặc lỗi triển khai khác | Một ràng buộc của server/backend bị vi phạm, tùy trường hợp | Kiểm tra chính xác result code, thông báo server và tài liệu của sản phẩm |
+| `referral` | DN or branch belongs to a referred endpoint | Inspect LDAP URL, naming contexts, `referral` policy, endpoint, and auth |
+| `affectsMultipleDSAs` | Request spans multiple DSAs; target is or lies under a referral object per RFC 3296 | Verify server/naming-context boundaries; do not blindly retry on another server |
+| `unwillingToPerform` | Server rejected due to policy or implementation limits | Read diagnostic message and vendor docs; check move constraints |
+| `noSuchObject` | Source entry or target parent does not exist / name mismatch | Look up exact DN and inspect `matchedDN` if returned |
+| `entryAlreadyExists` | New DN is already occupied | Inspect destination entry and naming rules; do not overwrite |
+| `insufficientAccessRights` | Bind account lacks required permissions | Check ACLs on source, target parent, and related policies |
+| `namingViolation`, `objectClassViolation` | New name or position violates schema | Check RDN, object class, `nameForms`/parent-child rules where applicable |
+| `constraintViolation` or other server error | A server/backend constraint was violated, depending on case | Inspect exact result code, server message, and product documentation |
 
-Không kết luận `referral` là lý do duy nhất khiến move thất bại: cùng một yêu cầu có thể vướng **ACL, schema, backend và policy**, trong khi một lời gọi tìm kiếm thông thường vẫn đọc được entry.
+Do not conclude `referral` is the only reason a move fails: the exact same request can hit **ACLs, schema, backend limits, and policies**, even while a regular search can still read the entry.
 
-Đặc biệt, thử chuyển entry sang nhánh khác rồi nhận `affectsMultipleDSAs` **không có nghĩa** phải bật `Context.REFERRAL=follow`. Client cần quyết định liệu phép chuyển có được hỗ trợ hay phải áp dụng một quy trình di trú riêng.
+Specifically, receiving `affectsMultipleDSAs` when trying to move an entry to another branch **does not mean** you should enable `Context.REFERRAL=follow`. The client must determine whether the transfer is supported or requires a dedicated migration workflow.
 
-## 7. Những tình huống thực tế
+## 7. Real-World Scenarios
 
-### 7.1. Đổi tên trong một OU
+### 7.1. Renaming Within an OU
 
 ~~~text
 uid=an,ou=people,dc=example,dc=org
     -> uid=an.nguyen,ou=people,dc=example,dc=org
 ~~~
 
-Thường là trường hợp đơn giản nhất nếu server cho phép sửa RDN. Cần lưu ý `deleteoldrdn`, schema của `uid` và các ứng dụng tham chiếu DN cũ. Spring LDAP gọi `rename` thông qua JNDI; cách `deleteoldrdn` được thiết lập còn phụ thuộc JNDI provider và cấu hình. Không tự suy rằng mọi server giữ hoặc xóa giá trị RDN cũ giống nhau.
+Usually the simplest case if the server permits editing the RDN. Watch `deleteoldrdn`, the schema of `uid`, and applications referencing the old DN. Spring LDAP invokes `rename` via JNDI; how `deleteoldrdn` is set also depends on the JNDI provider and configuration. Do not assume every server keeps or removes the old RDN value identically.
 
-### 7.2. Chuyển user từ people sang alumni trong cùng suffix
+### 7.2. Moving a User from people to alumni Within the Same Suffix
 
 ~~~text
 uid=an,ou=people,dc=example,dc=org
     -> uid=an,ou=alumni,dc=example,dc=org
 ~~~
 
-Nếu cùng backend/server có quyền ghi và cha đích tồn tại, Modify DN có thể thực hiện yêu cầu. Nhưng schema, ACL hoặc chính sách vendor vẫn có thể từ chối. Kiểm tra lại cả DN cũ và DN mới, nhất là khi có replica hay cập nhật đồng thời.
+If both reside in the same writable backend/server and the target parent exists, Modify DN can fulfill the request. However, schema, ACLs, or vendor policies can still reject it. Re-check both the old DN and new DN, especially with replicas or concurrent updates.
 
-### 7.3. Chuyển sang nhánh do server khác quản lý
+### 7.3. Moving to a Branch Managed by Another Server
 
 ~~~text
 uid=an,ou=people,dc=example,dc=org       (Server A)
     -> uid=an,ou=staff,dc=branch,dc=org    (Server B)
 ~~~
 
-Đây có thể là bài toán **di trú dữ liệu**, không phải rename thông thường. Nếu sản phẩm LDAP không có cơ chế move xuyên server được hỗ trợ chính thức, quy trình có thể cần:
+This may be a **data migration** problem rather than a standard rename. If the LDAP product has no officially supported cross-server move mechanism, the workflow may require:
 
-1. Xác định mapping schema, parent, thuộc tính bắt buộc và quyền ở server đích.
-2. Tạo entry mới trên server đích theo cơ chế provisioning được phê duyệt; xử lý thuộc tính không thể xuất/nhập trực tiếp.
-3. Xác nhận entry đích, định danh, trạng thái ứng dụng và các nhóm/tham chiếu liên quan.
-4. Chuyển hướng client hoặc cập nhật tham chiếu DN theo kế hoạch.
-5. Chỉ gỡ entry nguồn sau khi xác nhận quá trình chuyển đổi đáp ứng yêu cầu.
+1. Mapping schema, parent, mandatory attributes, and permissions on the destination server.
+2. Creating the new entry on the destination server via an approved provisioning workflow; handling attributes that cannot be directly exported/imported.
+3. Verifying the destination entry, identity, application state, and related groups/references.
+4. Redirecting clients or updating DN references according to plan.
+5. Deleting the source entry only after confirming the transition meets requirements.
 
-Các bước `create -> verify -> update references -> delete` **không nguyên tử** giữa hai server; nếu lỗi giữa chừng có thể tồn tại bản sao hoặc tham chiếu chưa cập nhật. Cần cơ chế khôi phục, idempotency và nhật ký tiến trình. Không giả định có thể sao chép nguyên vẹn mật khẩu, thuộc tính do server quản lý, UUID, ACL hay thông tin đăng nhập.
+The `create -> verify -> update references -> delete` steps are **not atomic** across two servers; a mid-flight failure can leave duplicate entries or stale references. Recovery mechanisms, idempotency, and progress logs are needed. Do not assume you can copy passwords, server-managed attributes, UUIDs, ACLs, or credentials intact.
 
-## 8. Kiểm thử xác nhận giới hạn server
+## 8. Testing to Confirm Server Limits
 
-Trên LDAP test server có topology đại diện, hãy chuẩn bị các entry mẫu và chạy thử:
+On an LDAP test server with a representative topology, prepare sample entries and run trials:
 
-| Ca thử | Điều kiện | Quan sát cần ghi |
+| Test case | Condition | Observations to record |
 | --- | --- | --- |
-| Rename cùng OU | Entry nguồn tồn tại, RDN đích chưa dùng | Thành công/thất bại; DN sau đổi; giá trị RDN cũ |
-| Move sang OU cùng suffix | Cha đích tồn tại và cùng backend | Có hỗ trợ `newSuperior` không; ACL/schema; entry con nếu có |
-| Move sang cha không tồn tại | DN đích có parent không có thật | Result code và `matchedDN` nếu có |
-| Move sang referral subtree | Parent là/bên dưới referral entry | `referral` hoặc `affectsMultipleDSAs` và hành vi JNDI |
-| Move sang suffix hoặc server khác | Hai naming context khác nhau | Server có từ chối hay có API/control đặc thù |
-| Gặp referral với ba cấu hình | Lần lượt `ignore`, `throw`, `follow` | Hành vi client, target URL, quyền bind, lỗi thực tế |
-| Đọc qua replica sau đổi DN | Server có replication | DN cũ/mới có thể hiển thị khác thời điểm; xác định điểm đọc |
+| Rename within same OU | Source entry exists, target RDN unused | Success/failure; DN after change; old RDN value |
+| Move to OU in same suffix | Target parent exists in same backend | Whether `newSuperior` is supported; ACLs/schema; child entries if any |
+| Move to non-existent parent | Target DN has a non-existent parent | Result code and `matchedDN` if present |
+| Move to referral subtree | Parent is or lies under a referral entry | `referral` or `affectsMultipleDSAs` and JNDI behavior |
+| Move to another suffix or server | Two distinct naming contexts | Whether server rejects or requires a specific API/control |
+| Encountering referral under three configs | `ignore`, `throw`, `follow` in turn | Client behavior, target URL, bind permissions, actual errors |
+| Reading via replica after DN change | Server uses replication | Old/new DNs may appear at different times; identify read target |
 
-Ở bước kiểm chứng, lookup trực tiếp tại DN cũ và DN mới để quan sát. `NameNotFoundException` từ lookup cũ là một tín hiệu DN cũ không còn **tại điểm đọc đó**, còn lỗi kết nối/quyền không chứng minh entry đã biến mất. Nếu LDAP được phân tán, đọc ngay ở replica có thể còn dữ liệu cũ do độ trễ đồng bộ.
+During verification, look up the old DN and new DN directly to observe state. `NameNotFoundException` from looking up the old DN is a signal that the old DN is no longer present **at that read point**, whereas connection/permission errors do not prove the entry disappeared. In distributed LDAP setups, reading immediately from a replica may still return stale data due to replication lag.
 
-Với từng lỗi, ghi lại tên operation, **result code**, diagnostic message đã loại bỏ dữ liệu nhạy cảm, endpoint xử lý và phạm vi DN. Tránh ghi password, session secret hoặc cả nội dung entry vào log. Khi cần retry, phân biệt lỗi mạng tạm thời với thao tác không hỗ trợ; retry liên tục `affectsMultipleDSAs` thường không giải quyết được ranh giới topology.
+For each error, log the operation name, **result code**, diagnostic message stripped of sensitive data, target endpoint, and DN scope. Avoid logging passwords, session secrets, or full entry contents. When retrying, distinguish transient network errors from unsupported operations; repeatedly retrying `affectsMultipleDSAs` generally will not overcome a topology boundary.
 
-## 9. Bài tập vận dụng
+## 9. Practice Exercise
 
-Một hệ thống Spring LDAP có hai nhánh:
+A Spring LDAP system has two branches:
 
 ~~~text
 Server A:
   dc=example,dc=org
   ├── ou=people
   │   └── uid=an
-  └── ou=archive (referral tới Server B)
+  └── ou=archive (referral to Server B)
 
 Server B:
   dc=archive,dc=org
   └── ou=archive
 ~~~
 
-Hãy trả lời:
+Answer the following:
 
-1. Nếu gọi `ldapTemplate.rename("uid=an,ou=people", "uid=an,ou=archive")` trên Server A, vì sao không thể chắc chắn thao tác thành công chỉ vì tên OU đích tồn tại dưới dạng referral?
-2. Nếu server trả `affectsMultipleDSAs`, chuyển `referral` từ `ignore` sang `follow` có đảm bảo giải quyết được không?
-3. Nếu root DSE công bố `supportedLDAPVersion: 3`, có thể suy ra server hỗ trợ mọi kiểu move không?
-4. Vì sao `LdapTemplate.setIgnorePartialResultException(true)` không phải phương án sửa lỗi rename?
-5. Trong trường hợp phải tạo entry ở Server B rồi xóa entry Server A, cần xác nhận và chuẩn bị khôi phục điều gì trước bước xóa nguồn?
+1. If calling `ldapTemplate.rename("uid=an,ou=people", "uid=an,ou=archive")` on Server A, why can you not be sure the operation will succeed just because the target OU exists as a referral?
+2. If the server returns `affectsMultipleDSAs`, does switching `referral` from `ignore` to `follow` guarantee resolving the issue?
+3. If the root DSE advertises `supportedLDAPVersion: 3`, can you infer that the server supports every type of move?
+4. Why is `LdapTemplate.setIgnorePartialResultException(true)` not a fix for rename failures?
+5. When you must create the entry on Server B and then delete the entry on Server A, what must be verified and prepared for recovery before the source deletion step?
 
-**Gợi ý:** (1) referral cung cấp vị trí server khác, không cấp khả năng chuyển entry xuyên ranh giới; (2) không, lỗi phản ánh phạm vi DSA; (3) không, LDAPv3 có cú pháp Modify DN nhưng server có quyền từ chối theo topology/chính sách; (4) cờ này phục vụ trường hợp partial search results; (5) xác nhận entry đích, quyền, schema, thuộc tính và các tham chiếu nghiệp vụ, đồng thời chuẩn bị xử lý trạng thái chuyển đổi dở dang.
+**Hints:** (1) a referral provides another server's location, not the ability to transfer entries across boundaries; (2) no, the error reflects DSA scope; (3) no, LDAPv3 defines Modify DN syntax, yet servers may reject operations based on topology/policy; (4) that flag handles partial search results; (5) verify the destination entry, permissions, schema, attributes, and business references, while preparing to handle partially completed states.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-- `LdapTemplate.rename(oldDn, newDn)` sử dụng khả năng **Modify DN** do LDAP server/JNDI cung cấp. Rename cùng OU, move cùng suffix và move xuyên server có các điều kiện hỗ trợ khác nhau.
-- **Referral thông báo nơi cần tìm dữ liệu**; nó không tạo phép chuyển entry nguyên tử giữa hai máy chủ.
-- `LdapContextSource.setReferral("ignore" | "follow" | "throw")` quyết định cách JNDI phản ứng với referral. Chọn dựa trên topology, bảo mật, quyền và khả năng kiểm soát endpoint đích.
-- Đọc **root DSE** và tài liệu server giúp định hướng; khả năng move cụ thể phải được xác nhận trên đúng sản phẩm, backend và phiên bản. Không có cờ LDAP phổ quát xác nhận mọi kiểu move.
-- Phân biệt `referral`, `affectsMultipleDSAs`, lỗi schema/ACL và lỗi kết nối để quyết định sửa cấu hình, đổi thiết kế hay thực hiện quy trình di trú riêng.
+- `LdapTemplate.rename(oldDn, newDn)` relies on **Modify DN** capabilities provided by the LDAP server/JNDI. Renaming within an OU, moving within a suffix, and moving across servers have different support conditions.
+- **Referrals indicate where data resides**; they do not create an atomic cross-server entry transfer.
+- `LdapContextSource.setReferral("ignore" | "follow" | "throw")` determines how JNDI reacts to referrals. Choose based on topology, security, permissions, and control over target endpoints.
+- Reading the **root DSE** and server documentation provides guidance; actual move capabilities must be verified on the exact product, backend, and version. There is no universal LDAP flag confirming every move type.
+- Distinguish `referral`, `affectsMultipleDSAs`, schema/ACL errors, and connection errors to decide whether to adjust configuration, change design, or execute a dedicated migration workflow.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 4511 — LDAPv3, mục 4.9 Modify DN](https://www.rfc-editor.org/rfc/rfc4511.html#section-4.9)
-- [RFC 3296 — Named Subordinate References, mục 5.6.2](https://www.rfc-editor.org/rfc/rfc3296.html#section-5.6.2)
-- [RFC 4512 — Root DSE và các thuộc tính công bố khả năng](https://www.rfc-editor.org/rfc/rfc4512.html#section-5.1)
+- [RFC 4511 — LDAPv3, Section 4.9 Modify DN](https://www.rfc-editor.org/rfc/rfc4511.html#section-4.9)
+- [RFC 3296 — Named Subordinate References, Section 5.6.2](https://www.rfc-editor.org/rfc/rfc3296.html#section-5.6.2)
+- [RFC 4512 — Root DSE and capability-advertising attributes](https://www.rfc-editor.org/rfc/rfc4512.html#section-5.1)
 - [Oracle JNDI Tutorial — Referrals in the JNDI](https://docs.oracle.com/javase/jndi/tutorial/ldap/referral/jndi.html)
 - [Spring LDAP — AbstractContextSource.setReferral](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/AbstractContextSource.html)
 - [Spring LDAP — LdapTemplate.rename](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html)

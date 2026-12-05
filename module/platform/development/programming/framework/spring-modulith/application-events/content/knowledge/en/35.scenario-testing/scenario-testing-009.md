@@ -1,50 +1,50 @@
-# Timeout trong scenario
+# Timeouts in scenarios
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, một application event có thể kích hoạt listener đồng bộ hoặc bất đồng bộ, cập nhật trạng thái module và phát ra event tiếp theo. Khi kiểm thử luồng này bằng Spring Modulith Scenario API, test thường phải chờ một kết quả xuất hiện sau stimulus ban đầu. **Timeout trong scenario** xác định khoảng thời gian tối đa mà test chấp nhận chờ kết quả đó.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, an application event can trigger synchronous or asynchronous listeners, update module state, and emit follow-up events. When testing this flow with the Spring Modulith Scenario API, a test often must wait for an outcome to appear after the initial stimulus. **Timeouts in scenarios** define the maximum duration a test is willing to wait for that outcome.
 
-Timeout giúp test kết thúc có giới hạn khi event không đến, listener lỗi hoặc hệ thống xử lý chậm. Đặt timeout đúng giúp phân biệt lỗi chức năng với độ trễ thực tế, giảm test treo và tránh dùng `Thread.sleep` cố định. Tuy nhiên, timeout của Scenario chỉ giới hạn thời gian chờ trong test; nó không hủy listener, rollback công việc đã commit hoặc dừng một tác vụ bất đồng bộ đang chạy.
+Timeouts keep tests bounded when events fail to arrive, listeners throw errors, or the system processes slowly. Choosing the right timeout separates functional failures from real latency, reduces hanging tests, and avoids fixed `Thread.sleep` calls. However, a Scenario timeout only limits how long the test waits; it does not cancel a listener, roll back committed work, or stop a running asynchronous task.
 
-## 1. Vì sao scenario cần timeout?
+## 1. Why do scenarios need timeouts?
 
-Một scenario thường gồm stimulus và outcome:
+A scenario typically consists of a stimulus and an outcome:
 
-1. Test phát một application event hoặc gọi một component của module.
-2. Listener xử lý stimulus, có thể sau commit hoặc trên executor riêng.
-3. Listener cập nhật dữ liệu hoặc phát event tiếp theo.
-4. Scenario chờ kết quả và xác minh nó.
+1. The test publishes an application event or invokes a module component.
+2. Listeners process the stimulus, potentially after commit or on a dedicated executor.
+3. Listeners update data or emit follow-up events.
+4. Scenario waits for the outcome and verifies it.
 
-Ví dụ, test phát `OrderConfirmed` và chờ `InventoryReserved`. Nếu listener không chạy, exception xảy ra, transaction chưa commit hoặc event kết quả không được phát, test có thể chờ mãi nếu không có giới hạn.
+For example, a test publishes `OrderConfirmed` and waits for `InventoryReserved`. If the listener never runs, throws an exception, the source transaction never commits, or the resulting event is never emitted, the test could wait forever without a limit.
 
-Timeout đặt một deadline cho kỳ vọng:
+A timeout sets a deadline on the expectation:
 
-- Event mong đợi phải đến trước deadline.
-- Hoặc trạng thái module phải đạt điều kiện trước deadline.
-- Với kiểm thử phủ định, event không được xuất hiện trong toàn bộ khoảng chờ.
+- The expected event must arrive before the deadline.
+- Or the module state must meet the condition before the deadline.
+- For negative tests, the event must not appear throughout the entire wait window.
 
-Khi deadline hết, Scenario kết thúc với kết quả timeout tương ứng. Điều này làm cho lỗi có thể quan sát được và ngăn test suite bị treo vô hạn.
+Once the deadline expires, Scenario finishes with a corresponding timeout failure. This makes failures observable and prevents the test suite from hanging indefinitely.
 
-## 2. Timeout của Scenario khác timeout nào?
+## 2. How Scenario timeouts differ from other timeouts
 
-Một hệ thống event có nhiều lớp timeout. Không nên dùng một giá trị cho tất cả.
+An event-driven system has multiple timeout layers. Do not use a single value for all of them.
 
-| Timeout | Phạm vi | Ý nghĩa |
+| Timeout | Scope | Meaning |
 |---|---|---|
-| Scenario timeout | Một kỳ vọng trong Scenario API | Thời gian tối đa chờ event hoặc state condition |
-| JUnit test timeout | Toàn bộ test method | Giới hạn tổng thời gian một test được phép chạy |
-| Listener/service timeout | Xử lý nghiệp vụ hoặc lời gọi downstream | Giới hạn thời gian một thao tác trong ứng dụng |
-| HTTP/client timeout | Một request mạng | Giới hạn thời gian chờ phản hồi từ dịch vụ ngoài |
-| Broker/consumer timeout | Transport và consumer | Phụ thuộc broker, acknowledgement và cấu hình client |
-| Build/test task timeout | Tiến trình kiểm thử hoặc CI job | Giới hạn thời gian của một nhóm test hoặc toàn pipeline |
+| Scenario timeout | One expectation in the Scenario API | Maximum time to wait for an event or state condition |
+| JUnit test timeout | The entire test method | Total time limit a test method is allowed to run |
+| Listener/service timeout | Business processing or downstream calls | Time limit for an operation inside the application |
+| HTTP/client timeout | A network request | Time limit waiting for a response from an external service |
+| Broker/consumer timeout | Transport and consumer | Depends on broker, acknowledgements, and client configuration |
+| Build/test task timeout | Test runner or CI job | Time limit for a test suite or entire pipeline |
 
-Scenario timeout nên ngắn hơn JUnit timeout một khoảng đủ để test thực hiện cleanup và tạo thông báo lỗi. Nếu JUnit timeout ngắn hơn, JUnit có thể kết thúc test trước khi Scenario báo rõ kỳ vọng event nào đã hết hạn.
+The Scenario timeout should be shorter than the JUnit timeout by enough margin for cleanup and clear error reporting. If the JUnit timeout is shorter, JUnit may terminate the test before Scenario reports which event expectation expired.
 
-Scenario timeout không phải là timeout của listener. Khi test hết thời gian chờ, listener có thể vẫn đang chạy hoặc có thể phát event sau đó. Vì vậy, cần thiết kế cleanup và test isolation để tác vụ đến muộn không ảnh hưởng test kế tiếp.
+A Scenario timeout is not a listener timeout. When a test times out, the listener may still be executing or may emit an event afterward. Therefore, design cleanup and test isolation so late-arriving work does not affect subsequent tests.
 
-## 3. Đặt timeout riêng cho một scenario
+## 3. Setting a timeout on an individual scenario
 
-Spring Modulith cho phép cấu hình thời gian chờ ngay trong chuỗi Scenario. Với một event mong đợi, dùng `andWaitAtMost(Duration)` trước khi khai báo event type cần chờ.
+Spring Modulith lets you configure wait times directly in the Scenario fluent chain. For an expected event, call `andWaitAtMost(Duration)` before declaring the event type to wait for.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.time.Duration;
@@ -76,19 +76,19 @@ class InventoryScenarioTests {
 }
 ~~~
 
-Trong ví dụ, Scenario chờ tối đa ba giây để tìm một `InventoryReserved` có cùng order ID. Nếu event phù hợp đến trước deadline, callback xác minh được thực hiện. Nếu không có event phù hợp trong khoảng thời gian đó, scenario thất bại vì timeout.
+In this example, Scenario waits up to three seconds for an `InventoryReserved` event with the matching order ID. If a matching event arrives before the deadline, the verification callback runs. If no matching event arrives within that window, the scenario fails with a timeout.
 
-Hãy dùng predicate trong `matching` khi cùng một test context có thể phát nhiều event cùng type. Nếu chỉ chờ theo class, một event không liên quan có thể làm test thành công nhầm.
+Use a `matching` predicate whenever the same test context can publish multiple events of the same type. Waiting by class alone risks an unrelated event making the test pass by mistake.
 
-`Duration.ofSeconds(3)` chỉ là giá trị minh họa. Hãy chọn thời gian theo đặc tính listener, executor và môi trường test.
+`Duration.ofSeconds(3)` is only illustrative. Choose durations according to your listener, executor, and test environment characteristics.
 
-## 4. Timeout cho kỳ vọng event không xuất hiện
+## 4. Timeouts for expecting an event not to arrive
 
-Một số test cần xác minh rằng một event **không** được phát. Ví dụ, khi đơn hàng bị từ chối, hệ thống không được phát `ShipmentRequested`.
+Some tests need to verify that an event is **not** published. For example, when an order is rejected, the system must not emit `ShipmentRequested`.
 
-Để chứng minh event không xuất hiện, Scenario phải chờ hết khoảng thời gian đã định. Nếu event phù hợp xuất hiện trong thời gian đó, test thất bại ngay; nếu không xuất hiện đến hết deadline, kỳ vọng phủ định được xem là thỏa mãn.
+To prove an event does not appear, Scenario must wait for the entire configured window. If a matching event arrives during that window, the test fails immediately; if none arrives before the deadline, the negative expectation succeeds.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -103,15 +103,15 @@ void rejectedOrderDoesNotRequestShipment(Scenario scenario) {
 }
 ~~~
 
-Với `notToArrive()`, test chạy trong toàn bộ khoảng chờ. Đây là khác biệt quan trọng so với kỳ vọng event phải đến: kỳ vọng dương kết thúc ngay khi event phù hợp xuất hiện; kỳ vọng âm chỉ có thể kết luận sau khi hết thời gian quan sát.
+With `notToArrive()`, the test runs for the full wait duration. This is a key difference from positive event expectations: positive expectations finish as soon as a matching event arrives; negative expectations can only conclude after the observation window expires.
 
-Không nên dùng timeout quá ngắn cho test phủ định. Listener có thể chạy bất đồng bộ và event không mong muốn có thể xuất hiện sau một khoảng trễ. Chọn khoảng chờ đủ bao phủ đường xử lý mà test muốn kiểm tra.
+Avoid setting too short a timeout for negative tests. Listeners may run asynchronously and an unwanted event might appear after a slight delay. Pick a wait window long enough to cover the processing path under test.
 
-## 5. Timeout khi chờ state change
+## 5. Timeouts when waiting for state changes
 
-Không phải mọi outcome đều là event mới. Một listener có thể cập nhật read model hoặc trạng thái của module mà không phát event tiếp theo. Scenario có thể chờ kết quả đọc từ một component được expose.
+Not every outcome is a new event. A listener may update a read model or module state without publishing a follow-up event. Scenario can wait on read results from an exposed component.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -130,15 +130,15 @@ void reservationBecomesVisibleWithinDeadline(
 }
 ~~~
 
-Trong ví dụ, Scenario thăm dò kết quả của `findReservation` cho đến khi giá trị được xem là kết quả đủ điều kiện hoặc deadline hết. Mặc định, Scenario xem giá trị khác null, Optional có giá trị và boolean true là tín hiệu kết quả có ý nghĩa. Nếu điều kiện nghiệp vụ phức tạp hơn, dùng overload nhận predicate để xác định rõ trạng thái được chấp nhận.
+In this example, Scenario polls the result of `findReservation` until a qualifying result appears or the deadline expires. By default, Scenario treats a non-null value, a present `Optional`, and boolean `true` as signals of a meaningful result. For more complex business conditions, use the overload taking a predicate to define the accepted state explicitly.
 
-Không nên dùng một giá trị luôn khác null nếu nó đã tồn tại trước stimulus và không chứng minh được cập nhật mới. Hãy kiểm tra version, trạng thái hoặc timestamp phù hợp để xác nhận thay đổi phát sinh từ event vừa gửi.
+Avoid using a value that is already non-null before the stimulus and therefore proves no new update occurred. Check a version, status, or timestamp that verifies the change originated from the event just published.
 
-## 6. Tùy biến điều kiện chờ bằng customize
+## 6. Customizing wait conditions with customize
 
-Ngoài timeout chuyên biệt, Scenario cho phép tùy biến ConditionFactory của Awaitility bằng `customize(...)`. Cách này hữu ích khi cần điều chỉnh nhiều thuộc tính chờ, chẳng hạn thời gian tối đa hoặc khoảng polling.
+Beyond dedicated timeout methods, Scenario lets you customize Awaitility's `ConditionFactory` via `customize(...)`. This helps when adjusting multiple wait properties, such as maximum duration or polling interval.
 
-Ví dụ đặt giới hạn hai giây:
+Example setting a two-second limit:
 
 ~~~java
 scenario.publish(new OrderConfirmed(orderId))
@@ -152,62 +152,62 @@ scenario.publish(new OrderConfirmed(orderId))
     );
 ~~~
 
-`andWaitAtMost(Duration)` diễn đạt trực tiếp nhu cầu đặt deadline cho một kỳ vọng event. `customize(...)` phù hợp khi cần cấu hình ConditionFactory chi tiết hơn. Không cần dùng cả hai cùng lúc nếu chúng đặt các giới hạn chồng chéo mà không có mục đích rõ ràng.
+`andWaitAtMost(Duration)` directly expresses setting a deadline for an event expectation. `customize(...)` fits when finer-grained `ConditionFactory` configuration is needed. Do not use both at once if they specify overlapping limits without a clear purpose.
 
-API cụ thể cần tương thích với phiên bản Spring Modulith và Awaitility mà dự án đang dùng. Hãy ưu tiên API Scenario được cung cấp bởi dependency hiện tại.
+Specific APIs must match the Spring Modulith and Awaitility versions used in the project. Prefer the Scenario API provided by your current dependency.
 
-## 7. Timeout mặc định cho nhiều scenario
+## 7. Default timeouts across multiple scenarios
 
-Nếu nhiều test có cùng ngân sách chờ, có thể chuẩn hóa bằng `ScenarioCustomizer` được đăng ký như JUnit extension. Customizer cung cấp cấu hình mặc định cho các Scenario trong test class.
+When many tests share the same wait budget, you can standardize defaults using a `ScenarioCustomizer` registered as a JUnit extension. The customizer supplies default configuration for Scenarios in a test class.
 
-Cách này hữu ích khi:
+This helps when:
 
-- Nhiều module có cùng đặc tính xử lý bất đồng bộ.
-- CI có tốc độ ổn định và đội ngũ muốn chuẩn hóa thời gian chờ.
-- Cần áp dụng polling interval hoặc điều kiện Awaitility thống nhất.
-- Muốn điều chỉnh mặc định tại một nơi thay vì lặp cấu hình trong mọi test.
+- Multiple modules share similar asynchronous processing characteristics.
+- CI speed is predictable and the team wants standardized wait durations.
+- A uniform polling interval or Awaitility condition should apply.
+- You want defaults configurable in one place instead of repeating setup in every test.
 
-Không nên áp dụng một timeout toàn cục quá ngắn cho tất cả luồng. Listener gửi email, cập nhật database và gọi dịch vụ ngoài có thời gian xử lý khác nhau. Giữ timeout mặc định hợp lý, sau đó override cho scenario có yêu cầu đặc biệt.
+Avoid imposing an overly short global timeout across all flows. Listeners sending email, updating databases, and calling external services have different latencies. Keep a reasonable default timeout and override it for scenarios with special requirements.
 
-Với một test quan trọng, đặt timeout ngay cạnh kỳ vọng giúp người đọc hiểu test chờ bao lâu và vì sao.
+For critical tests, placing the timeout right next to the expectation helps readers understand how long the test waits and why.
 
-## 8. Chọn giá trị timeout hợp lý
+## 8. Choosing reasonable timeout values
 
-Timeout nên dựa trên thời gian xử lý quan sát được trong môi trường test, cộng thêm biên độ cho scheduler, thread contention và tải CI.
+Timeouts should be based on observed processing times in the test environment plus headroom for schedulers, thread contention, and CI load.
 
-Một cách tiếp cận:
+One practical approach:
 
-1. Đo thời gian hoàn tất của listener khi workload ổn định.
-2. Xem phân vị cao như p95 hoặc p99 thay vì chỉ lấy average.
-3. Xem sự khác biệt giữa máy local và CI.
-4. Cộng khoảng dự phòng hợp lý.
-5. Giữ timeout nhỏ hơn giới hạn tổng của test suite.
-6. Điều chỉnh khi dependency hoặc kiến trúc xử lý thay đổi.
+1. Measure listener completion times under steady workload.
+2. Inspect high percentiles like p95 or p99 rather than only the average.
+3. Account for differences between local machines and CI runners.
+4. Add a reasonable safety margin.
+5. Keep the timeout below the total test suite limit.
+6. Adjust when dependencies or processing architecture change.
 
-Ví dụ, nếu listener thường hoàn tất trong 100–300 ms và p99 dưới 700 ms trong CI, timeout hai hoặc ba giây có thể là điểm khởi đầu. Nếu listener phải khởi tạo container hoặc thực hiện I/O chậm, cần đánh giá riêng. Đây chỉ là minh họa; không có timeout chuẩn cho mọi dự án.
+For instance, if a listener normally completes in 100–300 ms and p99 is under 700 ms in CI, a two- or three-second timeout may be a good starting point. If a listener starts a container or performs slow I/O, evaluate it separately. These numbers are only illustrative; no single timeout fits every project.
 
-Timeout quá ngắn tạo test flaky vì test thất bại do tải máy hoặc scheduling. Timeout quá dài làm feedback chậm và che giấu listener bị kẹt. Mục tiêu là đủ dài để bao phủ biến thiên bình thường nhưng đủ ngắn để phát hiện bất thường kịp thời.
+Too short a timeout produces flaky tests failing due to machine load or scheduling. Too long a timeout slows down feedback and masks hung listeners. The goal is being long enough to absorb normal variance while short enough to surface anomalies promptly.
 
-## 9. Timeout không thay thế điều kiện hoàn tất
+## 9. Timeouts do not replace completion conditions
 
-Một scenario cần chờ đúng điều kiện nghiệp vụ. Timeout chỉ trả lời “chờ tối đa bao lâu”, không trả lời “điều gì được xem là thành công”.
+A scenario must wait for the right business condition. A timeout only answers "how long to wait at most," not "what counts as success."
 
-Ví dụ, chờ bất kỳ `InventoryReserved` nào có thể không đủ nếu event thuộc một đơn hàng khác. Cần matching theo order ID hoặc correlation ID. Với state change, cần kiểm tra status/version thực sự đạt giá trị mong đợi.
+For example, waiting for any `InventoryReserved` event may not suffice if the event belongs to a different order. Filter with `matching` by order ID or correlation ID. For state changes, verify the status/version actually reached the expected value.
 
-Các điều kiện nên xác định rõ:
+Conditions to define clearly:
 
-- Event type cần nhận.
-- Aggregate hoặc business ID liên quan.
-- Correlation ID nếu có nhiều luồng cùng chạy.
-- Version hoặc sequence nếu cần kiểm soát thứ tự.
-- Trạng thái cuối cùng cần đạt.
-- Có chấp nhận event lặp hoặc kết quả trung gian không.
+- Target event type to receive.
+- Related aggregate or business ID.
+- Correlation ID when multiple flows run concurrently.
+- Version or sequence when ordering needs verification.
+- Final state to reach.
+- Whether duplicate events or intermediate results are acceptable.
 
-Nếu điều kiện quá rộng, test có thể xanh dù luồng nghiệp vụ sai. Nếu điều kiện quá hẹp, test có thể timeout dù listener đã phát event đúng nhưng predicate không khớp.
+If the condition is too loose, the test may pass despite a broken business flow. If the condition is too strict, the test may time out even though the listener emitted a valid event that failed to match the predicate.
 
-## 10. Không dùng Thread.sleep để chờ event
+## 10. Do not use Thread.sleep to wait for events
 
-Một cách thường thấy là:
+A common pattern is:
 
 ~~~java
 publish(event);
@@ -215,64 +215,64 @@ Thread.sleep(1000);
 assertThat(repository.findById(orderId)).isPresent();
 ~~~
 
-Cách này có hai vấn đề. Nếu listener hoàn tất sau 20 ms, test vẫn lãng phí gần một giây. Nếu listener cần hơn một giây trong CI, test thất bại dù hệ thống có thể hoàn tất bình thường.
+This has two problems. If the listener finishes in 20 ms, the test still wastes nearly a full second. If the listener takes over a second on CI, the test fails even though the system would finish normally.
 
-Scenario API kết hợp cơ chế chờ theo điều kiện giúp test kết thúc ngay khi outcome xuất hiện hoặc khi timeout hết. Nó thể hiện rõ kỳ vọng và giảm phụ thuộc vào một khoảng sleep cố định.
+The Scenario API combined with conditional waiting ends the test as soon as the outcome appears or the timeout expires. It clearly communicates intent and eliminates dependence on arbitrary fixed sleep intervals.
 
-Dùng `Thread.sleep` không phải cơ chế đồng bộ test đáng tin cậy. Nếu cần kiểm tra một khoảng thời gian event không xuất hiện, dùng `notToArrive()` với timeout rõ ràng để thể hiện đúng ý định.
+`Thread.sleep` is not a reliable test synchronization mechanism. When verifying that an event does not appear during a time window, use `notToArrive()` with an explicit timeout to state that intent clearly.
 
-## 11. Phân biệt timeout với lỗi listener
+## 11. Distinguishing timeouts from listener failures
 
-Khi Scenario timeout, điều đó chỉ nói rằng điều kiện mong đợi chưa được quan sát trước deadline. Nguyên nhân có thể khác nhau:
+When a Scenario times out, it only means the expected condition was not observed before the deadline. The underlying cause may vary:
 
-- Event đầu vào không được publish.
-- Transaction stimulus chưa commit theo cách test mong đợi.
-- Listener không được đăng ký hoặc không thuộc module context.
-- Listener ném exception.
-- Listener đang chờ executor hoặc queue.
-- Dependency database hoặc API bị chậm.
-- Event đầu ra được phát nhưng predicate không khớp.
-- State query không trả về giá trị được chấp nhận.
-- Timeout quá ngắn so với môi trường chạy.
+- The input event was never published.
+- The stimulus transaction did not commit as the test expected.
+- The listener was not registered or fell outside the module context.
+- The listener threw an exception.
+- The listener is waiting on an executor or queue.
+- A database or external API dependency is slow.
+- The outgoing event was emitted, yet the predicate did not match.
+- The state query does not return an accepted value.
+- The timeout is too short for the execution environment.
 
-Timeout không tự cho biết nguyên nhân. Khi test thất bại, hãy kiểm tra exception, log listener, publication state, executor queue và điều kiện matching. Nếu cần, thêm assertion hoặc trace metadata để xác định event ID và correlation ID.
+A timeout by itself does not reveal the root cause. When a test fails, inspect exceptions, listener logs, publication state, executor queues, and matching criteria. If needed, add assertions or trace metadata exposing event IDs and correlation IDs.
 
-Không tăng timeout ngay lập tức nếu chưa hiểu nguyên nhân. Tăng từ hai lên ba mươi giây có thể làm test xanh nhưng che giấu lỗi listener hoặc dependency.
+Do not raise the timeout immediately before understanding the cause. Bumping from two seconds to thirty seconds may turn the test green while hiding a listener or dependency bug.
 
-## 12. Event đến sau deadline
+## 12. Events arriving after the deadline
 
-Một event có thể được phát sau khi Scenario đã timeout. Điều này có thể xảy ra nếu listener bị chậm nhưng vẫn tiếp tục chạy, hoặc downstream phản hồi muộn.
+An event can still be published after Scenario times out. This happens when a slow listener continues executing or a downstream call responds late.
 
-Do đó:
+Consequently:
 
-- Timeout không phải lệnh cancel listener.
-- Timeout không rollback transaction đã commit.
-- Timeout không xóa publication đang chờ trong Event Publication Registry.
-- Timeout không bảo đảm không có side effect sau khi test kết thúc.
-- Test cần cleanup dữ liệu và cô lập tác vụ bất đồng bộ có thể đến muộn.
+- A timeout is not a listener cancellation command.
+- A timeout does not roll back an already committed transaction.
+- A timeout does not delete pending publications from the Event Publication Registry.
+- A timeout does not guarantee zero side effects after the test ends.
+- Tests must clean up data and isolate asynchronous tasks that might arrive late.
 
-Nếu event đến muộn, có thể test sau bị ảnh hưởng nếu dùng chung business ID hoặc dữ liệu. Dùng ID duy nhất cho mỗi test, cleanup theo ID và tránh chia sẻ state giữa test cases.
+If an event arrives late, subsequent tests may be affected if business IDs or data are shared. Use unique IDs per test, clean up by ID, and avoid sharing state across test cases.
 
-Với side effect bên ngoài như email hoặc broker, ưu tiên fake adapter hoặc môi trường test cô lập. Không để test timeout tạo message còn tồn tại trong broker dùng chung rồi tác động đến test khác.
+For external side effects such as email or brokers, prefer fake adapters or isolated test environments. Never let a timed-out test leave stray messages in a shared broker that interfere with another test.
 
-## 13. Tương tác với transaction và AFTER_COMMIT
+## 13. Interaction with transactions and AFTER_COMMIT
 
-Scenario stimulus được thực thi qua transaction callback để bảo đảm event được publish trong transaction phù hợp với transactional event listener. Cơ chế này có thể bắt đầu transaction mới ngay cả khi test method đang chạy trong transaction. Vì vậy, thay đổi dữ liệu phát sinh từ stimulus có thể đã commit và không tự rollback theo transaction của test method.
+Scenario executes the stimulus inside a transaction callback so events are published within a transaction compatible with transactional event listeners. This mechanism may start a new transaction even if the test method already runs inside a transaction. As a result, data changes made by the stimulus may commit and will not automatically roll back with the test method's transaction.
 
-Điều này quan trọng khi kiểm thử listener dùng `@TransactionalEventListener(phase = AFTER_COMMIT)`:
+This matters when testing listeners using `@TransactionalEventListener(phase = AFTER_COMMIT)`:
 
-- Event chỉ được xử lý sau khi transaction stimulus commit.
-- Scenario chờ outcome sau stimulus và có thể quan sát listener bất đồng bộ.
-- Nếu test timeout, transaction stimulus có thể đã commit.
-- Cleanup cần được đăng ký hoặc thực hiện rõ ràng, kể cả khi scenario thất bại.
+- The event is processed only after the stimulus transaction commits.
+- Scenario waits for the post-stimulus outcome and can observe asynchronous listeners.
+- If the test times out, the stimulus transaction may already have committed.
+- Cleanup must be registered or performed explicitly, even when the scenario fails.
 
-Dùng callback cleanup của Scenario nếu phù hợp với dữ liệu test. Không giả định rollback tự động sẽ xóa mọi thay đổi được tạo trong transaction stimulus.
+Use Scenario's cleanup callback when appropriate for test data. Do not assume automatic rollback will erase every mutation performed inside the stimulus transaction.
 
-## 14. JUnit timeout và Scenario timeout phối hợp
+## 14. Coordinating JUnit timeouts and Scenario timeouts
 
-Có thể dùng JUnit `@Timeout` như một lớp bảo vệ tổng thời gian test method. Tuy nhiên, Scenario timeout nên quản lý kỳ vọng event/state cụ thể.
+JUnit `@Timeout` can act as an outer safeguard on total test method duration. However, Scenario timeouts should govern specific event/state expectations.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 import java.time.Duration;
@@ -298,44 +298,44 @@ class InventoryScenarioTimeoutTests {
 }
 ~~~
 
-Scenario có tối đa ba giây cho kỳ vọng event; JUnit có giới hạn tổng tám giây để bao phủ stimulus, assertion và cleanup. Cần chọn các giá trị theo thời gian thực tế của test.
+Scenario has up to three seconds for the event expectation; JUnit sets an eight-second overall cap covering stimulus, assertions, and cleanup. Pick values based on actual test execution time.
 
-Không đặt JUnit timeout bằng hoặc nhỏ hơn Scenario timeout nếu test còn cần khởi tạo context, chạy stimulus và cleanup. Khi JUnit timeout xảy ra trước, thông tin lỗi có thể kém cụ thể và cleanup có thể không hoàn tất theo cách mong muốn.
+Do not set the JUnit timeout equal to or shorter than the Scenario timeout when the test still needs context initialization, stimulus execution, and cleanup. When JUnit times out first, diagnostics are less specific and cleanup may not run as intended.
 
-## 15. Polling interval và tải của test
+## 15. Polling intervals and test load
 
-Scenario sử dụng cơ chế chờ theo điều kiện. Polling quá thường xuyên có thể tạo truy vấn lặp lên database hoặc gọi getter liên tục; polling quá thưa làm test phát hiện kết quả muộn hơn dù event đã hoàn tất.
+Scenario uses conditional waiting. Polling too frequently can generate repeated database queries or constant getter calls; polling too infrequently delays detection even after an event has finished.
 
-Khi chờ state change:
-- Supplier nên nhẹ, nhanh và không có side effect.
-- Truy vấn nên dùng index phù hợp.
-- Tránh gọi API ngoài trong mỗi lần polling.
-- Chỉ tăng polling interval khi có bằng chứng truy vấn quá dày.
-- Không dùng polling để thay thế event-driven assertion nếu event là kết quả mong đợi trực tiếp.
+When waiting for state changes:
+- Keep the supplier lightweight, fast, and free of side effects.
+- Ensure queries use appropriate indexes.
+- Avoid calling external APIs on every poll cycle.
+- Increase the polling interval only when there is evidence of excessive query load.
+- Do not use polling as a substitute for event-driven assertions when an event is the direct expected outcome.
 
-Khi chờ event publication, framework có thể quan sát event thông qua cơ chế Scenario/AssertablePublishedEvents. Predicate matching nên thuần và nhanh, không gọi dịch vụ hoặc thay đổi trạng thái.
+When waiting for event publications, the framework observes events via Scenario/`AssertablePublishedEvents`. Matching predicates should be pure and fast, without calling services or mutating state.
 
-## 16. Chẩn đoán timeout trong Scenario
+## 16. Diagnosing timeouts in Scenario
 
-Khi test timeout, kiểm tra theo thứ tự:
+When a test times out, check in order:
 
-1. **Stimulus:** event hoặc component invocation có thực sự được thực thi không?
-2. **Transaction:** transaction stimulus có commit để transactional listener chạy không?
-3. **Listener registration:** listener có nằm trong application module context và được phát hiện không?
-4. **Execution:** listener có được gọi không, executor có task backlog không?
-5. **Failure:** listener có exception hoặc retry không?
-6. **Outcome:** event kết quả có được publish hoặc state có được cập nhật không?
-7. **Matching:** predicate có lọc nhầm event đúng không?
-8. **Deadline:** timeout có đủ cho workload và môi trường CI không?
-9. **Cleanup:** listener hoặc message đến muộn có làm ảnh hưởng test khác không?
+1. **Stimulus:** was the event or component invocation actually executed?
+2. **Transaction:** did the stimulus transaction commit so transactional listeners could run?
+3. **Listener registration:** is the listener inside the application module context and discovered?
+4. **Execution:** was the listener invoked, or does the executor have a backlog?
+5. **Failure:** did the listener throw an exception or enter retry?
+6. **Outcome:** was the resulting event published or state updated?
+7. **Matching:** did the predicate filter out a valid event?
+8. **Deadline:** is the timeout sufficient for the workload and CI environment?
+9. **Cleanup:** could a late listener or message be interfering from another test?
 
-Nên đưa event type, event ID, aggregate ID, correlation ID và thời gian chờ vào log test khi có thể. Không ghi payload nhạy cảm chỉ để chẩn đoán.
+Include event type, event ID, aggregate ID, correlation ID, and wait duration in test logs when possible. Never log sensitive payloads purely for diagnostics.
 
-Nếu listener được quản lý bởi Event Publication Registry, kiểm tra publication chưa hoàn tất và lỗi tương ứng. Registry cung cấp tín hiệu về việc giao event đến listener; nó không thay thế việc kiểm tra executor, downstream hoặc logic nghiệp vụ.
+If the listener is managed by the Event Publication Registry, inspect incomplete publications and their errors. The registry provides a signal about event delivery to listeners; it does not replace checking executors, downstreams, or business logic.
 
-## 17. Ví dụ: kiểm tra event không đến trong một khoảng thời gian
+## 17. Example: verifying an event does not arrive within a window
 
-Giả sử đơn hàng bị từ chối thì không được tạo yêu cầu giao hàng. Test cần chờ đủ khoảng thời gian để xác minh không có `ShipmentRequested` phù hợp.
+Suppose a rejected order must not create a shipment request. The test must wait long enough to confirm no matching `ShipmentRequested` arrives.
 
 ~~~java
 @Test
@@ -350,49 +350,49 @@ void rejectedOrderMustNotStartShipment(Scenario scenario) {
 }
 ~~~
 
-Kết quả này chỉ chứng minh không có event phù hợp trong một giây quan sát. Nó không chứng minh event không bao giờ được phát trong tương lai. Nếu nghiệp vụ yêu cầu một điều kiện lâu dài, cần kiểm tra state machine hoặc invariant tương ứng thay vì chỉ dựa vào một khoảng chờ ngắn.
+This result only proves no matching event arrived during the one-second observation window. It does not prove an event could never be emitted in the future. If business rules require a long-term invariant, verify the corresponding state machine or domain invariants rather than relying solely on a short wait.
 
-## 18. Những lỗi thường gặp
+## 18. Common pitfalls
 
-**Không đặt timeout.** Một listener không bao giờ phát event có thể khiến test chờ quá lâu hoặc bị giới hạn ở cấp build.
+**Not setting a timeout.** A listener that never emits an event can cause tests to wait far too long or hit build-level limits.
 
-**Timeout quá ngắn.** Test thất bại ngẫu nhiên trên CI do tải máy, JIT hoặc scheduler.
+**Too short a timeout.** Tests fail intermittently on CI due to machine load, JIT warmup, or thread scheduling.
 
-**Timeout quá dài.** Feedback chậm và lỗi listener bị phát hiện muộn.
+**Too long a timeout.** Feedback slows down and listener bugs take longer to notice.
 
-**Chờ sai event.** Test chờ event type đúng nhưng không matching theo business ID, khiến event của test khác làm test xanh.
+**Waiting for the wrong event.** A test waits for the right event type without matching on business ID, allowing another test's event to pass it.
 
-**Dùng notToArrive với khoảng chờ không hợp lý.** Event đến chậm hơn khoảng quan sát vẫn có thể tạo side effect sau khi test đã qua.
+**Using `notToArrive` with an unreasonable window.** Events arriving slightly slower than the observation window can still cause side effects after the test passes.
 
-**Nhầm Scenario timeout với cancellation.** Listener vẫn có thể tiếp tục sau khi test hết thời gian chờ.
+**Confusing Scenario timeout with cancellation.** Listeners may continue running even after the test's wait expires.
 
-**Dùng Thread.sleep.** Test vừa chậm vừa không ổn định khi tốc độ xử lý thay đổi.
+**Using `Thread.sleep`.** Tests become both slow and unstable as processing speeds vary.
 
-**Bỏ qua transaction commit.** Listener sau commit không chạy vì stimulus chưa tạo transaction commit như dự kiến.
+**Overlooking transaction commits.** Post-commit listeners do not run because the stimulus did not produce a committed transaction as expected.
 
-**Không cleanup.** Dữ liệu hoặc tác vụ bất đồng bộ còn lại ảnh hưởng test khác.
+**Skipping cleanup.** Leftover data or late asynchronous tasks corrupt subsequent tests.
 
-**Tăng timeout để che lỗi.** Listener bị kẹt, dependency lỗi hoặc predicate sai vẫn còn nguyên.
+**Increasing timeouts to hide bugs.** Hung listeners, failing dependencies, or broken predicates remain unfixed.
 
-## 19. Checklist timeout cho Scenario API
+## 19. Timeout checklist for the Scenario API
 
-- [ ] Mỗi kỳ vọng bất đồng bộ có timeout rõ ràng hoặc default đã được kiểm soát.
-- [ ] Timeout phù hợp với latency quan sát được và môi trường CI.
-- [ ] Scenario timeout nhỏ hơn JUnit test timeout và còn thời gian cleanup.
-- [ ] Event type được xác định rõ.
-- [ ] Predicate matching theo business ID/correlation ID khi cần.
-- [ ] Kỳ vọng phủ định dùng `notToArrive()` và chờ đủ khoảng thời gian.
-- [ ] State change dùng predicate thể hiện đúng trạng thái mong đợi.
-- [ ] Supplier dùng để polling nhẹ và không có side effect.
-- [ ] Không dùng `Thread.sleep` để chờ listener.
-- [ ] Hiểu rằng timeout không cancel listener hoặc rollback transaction đã commit.
-- [ ] Có cleanup cho dữ liệu và tác vụ đến muộn.
-- [ ] Khi timeout, có thể tra cứu log, publication state và executor/dependency.
-- [ ] Không tăng timeout chỉ để che một lỗi chưa được chẩn đoán.
-- [ ] Đã kiểm tra API Scenario theo phiên bản Spring Modulith đang sử dụng.
+- [ ] Every asynchronous expectation has an explicit timeout or a controlled default.
+- [ ] Timeouts fit observed latencies and the CI environment.
+- [ ] Scenario timeout is shorter than the JUnit test timeout, leaving room for cleanup.
+- [ ] Expected event types are clearly specified.
+- [ ] Matching predicates filter by business ID/correlation ID where needed.
+- [ ] Negative expectations use `notToArrive()` and wait the full observation window.
+- [ ] State changes use predicates expressing the true expected state.
+- [ ] Polling suppliers are lightweight and side-effect-free.
+- [ ] `Thread.sleep` is never used to wait for listeners.
+- [ ] The team understands timeouts do not cancel listeners or roll back committed transactions.
+- [ ] Cleanup handles both data and late-arriving asynchronous work.
+- [ ] On timeout, logs, publication state, and executor/dependency status can be inspected.
+- [ ] Timeouts are never raised solely to mask an undiagnosed bug.
+- [ ] Scenario API usage matches the Spring Modulith version in use.
 
-## 20. Nguyên tắc sử dụng timeout trong scenario
+## 20. Guidelines for using timeouts in scenarios
 
-Timeout trong Spring Modulith Scenario API giới hạn thời gian chờ một event hoặc state change sau stimulus. Dùng `andWaitAtMost(Duration)` cho một kỳ vọng cụ thể, `customize(...)` khi cần điều chỉnh ConditionFactory và `ScenarioCustomizer` khi muốn chuẩn hóa mặc định cho một nhóm test. Với kỳ vọng event không xuất hiện, `notToArrive()` phải chờ hết khoảng thời gian đã định.
+Timeouts in the Spring Modulith Scenario API bound how long a test waits for an event or state change after a stimulus. Use `andWaitAtMost(Duration)` for a specific expectation, `customize(...)` when tuning `ConditionFactory`, and `ScenarioCustomizer` to standardize defaults across a test group. For absent-event expectations, `notToArrive()` must wait for the entire configured duration.
 
-Hãy chọn timeout theo latency thực tế, phân biệt nó với JUnit và service timeout, matching đúng event và chuẩn bị cleanup cho công việc đến muộn. Khi timeout xảy ra, điều tra transaction, listener, executor, publication và predicate trước khi tăng thời gian chờ. Như vậy scenario test vừa có giới hạn rõ ràng vừa phản ánh đúng hành vi bất đồng bộ của application events.
+Choose timeouts based on real latency, distinguish them from JUnit and service timeouts, match the right events, and prepare cleanup for late work. When a timeout occurs, investigate transactions, listeners, executors, publications, and predicates before raising the wait limit. That way, scenario tests remain both well-bounded and faithful to the asynchronous behavior of application events.

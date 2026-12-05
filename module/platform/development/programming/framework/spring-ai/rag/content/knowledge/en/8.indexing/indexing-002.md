@@ -1,53 +1,53 @@
-# Ghi theo batch và kiểm tra số tài liệu đã được lưu
+# Batch Writing and Verifying Persisted Document Counts
 
-Trong ứng dụng Retrieval-Augmented Generation (RAG) bằng Spring AI, sau khi tài liệu đã được đọc, chuẩn hóa, chia thành chunk và tạo metadata, pipeline cần ghi các chunk vào vector store để phục vụ truy xuất. Ghi từng chunk một thường tạo nhiều request, làm tăng độ trễ và chi phí giao tiếp. Ghi toàn bộ dữ liệu trong một request lại có thể vượt giới hạn payload, số vector, thời gian xử lý hoặc giới hạn của embedding provider.
+In a Retrieval-Augmented Generation (RAG) application built with Spring AI, after documents are read, normalized, split into chunks, and enriched with metadata, the pipeline needs to write those chunks to a vector store for retrieval. Writing one chunk at a time usually creates many requests, increasing latency and communication overhead. Writing all data in a single request, on the other hand, can exceed payload size limits, vector count limits, processing timeouts, or embedding provider limits.
 
-Ghi theo batch giúp cân bằng thông lượng và tài nguyên. Tuy nhiên, một lời gọi ghi thành công chưa đủ chứng minh mọi document đã được lưu đúng. Ứng dụng cần biết số chunk dự kiến, số chunk được chấp nhận, số bản ghi thực sự có trong index, những batch nào thất bại và cách xử lý khi request timeout nhưng backend có thể đã ghi dữ liệu.
+Batch writing balances throughput and resource usage. However, a successful write call alone does not prove that every document was properly saved. The application needs to know the expected chunk count, accepted chunk count, number of records actually present in the index, which batches failed, and how to handle requests that time out when the backend may already have persisted the data.
 
-Spring AI cung cấp abstraction `VectorStore` để thêm danh sách `Document`. Cách chia batch, giới hạn embedding, cơ chế upsert, tính nhất quán và API đếm bản ghi phụ thuộc vào vector store cùng provider được chọn. Bài học này trình bày cách tổ chức ghi batch, kiểm soát lỗi và đối soát số document đã lưu trong một pipeline ingestion có thể vận hành và điều tra được.
+Spring AI provides the `VectorStore` abstraction for adding a list of `Document` objects. Batching behavior, embedding limits, upsert semantics, consistency guarantees, and record-counting APIs depend on the chosen vector store and provider. This lesson covers organizing batch writes, controlling errors, and reconciling persisted document counts in an operable, debuggable ingestion pipeline.
 
-## 1. Batch nằm ở đâu trong luồng lập chỉ mục?
+## 1. Where Does Batching Fit in the Indexing Flow?
 
-Một tài liệu nguồn thường được chia thành nhiều chunk. Mỗi chunk trở thành một `Document` mang nội dung, ID và metadata. Vector store có thể tạo embedding cho các document rồi lưu vector, nội dung và metadata vào index.
+A source document is typically split into multiple chunks. Each chunk becomes a `Document` carrying content, an ID, and metadata. The vector store may generate embeddings for the documents and store the vectors, text, and metadata in the index.
 
 ```mermaid
 flowchart TD
-    A[Tài liệu nguồn] --> B[Reader và chuẩn hóa]
-    B --> C[Chunking và metadata]
-    C --> D[Kiểm tra hợp đồng chunk]
-    D --> E[Chia danh sách thành batch]
+    A[Source document] --> B[Reader and normalization]
+    B --> C[Chunking and metadata]
+    C --> D[Validate chunk contract]
+    D --> E[Partition list into batches]
     E --> F[VectorStore.add(batch)]
-    F --> G[Embedding và ghi index]
-    G --> H[Đối soát kết quả từng batch]
-    H --> I[Kiểm tra số bản ghi đã lưu]
-    I --> J[Đánh dấu ingestion hoàn tất]
+    F --> G[Embedding and index write]
+    G --> H[Reconcile per-batch results]
+    H --> I[Verify persisted record count]
+    I --> J[Mark ingestion complete]
 ```
 
-Có ba đơn vị cần phân biệt:
+Three units should be distinguished:
 
-- **Tài liệu nguồn:** file hoặc bản ghi nghiệp vụ mà người dùng tải lên hay hệ thống đồng bộ.
-- **Chunk/Document:** đơn vị nội dung được embedding và lưu trong vector store. Một tài liệu nguồn có thể tạo ra nhiều chunk.
-- **Batch:** nhóm nhiều chunk được gửi trong một lần ghi. Batch là đơn vị vận chuyển và xử lý, không nhất thiết là một đơn vị giao dịch nguyên tử.
+- **Source document:** the file or business record uploaded by a user or synced by a system.
+- **Chunk/Document:** the unit of content embedded and stored in the vector store. One source document can produce many chunks.
+- **Batch:** a group of chunks sent in a single write call. A batch is a transport and processing unit, not necessarily an atomic transaction unit.
 
-Ví dụ, 120 file PDF có thể tạo ra 3.600 chunk. Nếu mỗi batch chứa 100 chunk, pipeline cần gửi 36 batch. Khi kiểm tra số bản ghi trong vector store, con số cần đối chiếu là 3.600 chunk (hoặc số chunk hợp lệ sau validation), không phải 120 file PDF.
+For example, 120 PDF files might produce 3,600 chunks. If each batch holds 100 chunks, the pipeline needs to send 36 batches. When checking the record count in the vector store, the number to reconcile is 3,600 chunks (or the count of valid chunks after validation), not 120 PDF files.
 
-## 2. Ghi danh sách Document bằng Spring AI
+## 2. Writing Document Lists with Spring AI
 
-`VectorStore` cung cấp thao tác thêm một danh sách `Document`. Ở mức sử dụng cơ bản:
+`VectorStore` provides an operation to add a list of `Document` objects. At a basic usage level:
 
 ```java
 List<Document> chunks = documentPipeline.createChunks(sourceDocuments);
 vectorStore.add(chunks);
 ```
 
-Lời gọi `add` nhận một danh sách document. Tùy implementation, Spring AI vector store có thể gọi embedding model và gửi dữ liệu đến backend theo cách riêng. Với tập dữ liệu lớn, ứng dụng nên chủ động chia danh sách thành batch có kích thước phù hợp, thay vì phụ thuộc vào việc một implementation tự xử lý mọi giới hạn.
+The `add` call takes a list of documents. Depending on the implementation, the Spring AI vector store may call the embedding model and send data to the backend in its own way. For large datasets, the application should proactively partition the list into appropriately sized batches rather than relying on an implementation to handle all limits automatically.
 
-Ví dụ chia danh sách ở tầng ứng dụng:
+Example of partitioning the list at the application layer:
 
 ```java
 static <T> List<List<T>> partition(List<T> items, int batchSize) {
     if (batchSize <= 0) {
-        throw new IllegalArgumentException("batchSize phải lớn hơn 0");
+        throw new IllegalArgumentException("batchSize must be greater than 0");
     }
 
     List<List<T>> batches = new ArrayList<>();
@@ -64,67 +64,67 @@ for (List<Document> batch : batches) {
 }
 ```
 
-Đây là ví dụ chia batch trong bộ nhớ. Giá trị 100 chỉ để minh họa; batch size cần được xác định bằng giới hạn và kết quả đo của hệ thống. Với tập dữ liệu rất lớn, không nên giữ toàn bộ file, text và danh sách chunk trong bộ nhớ rồi mới chia. Có thể tạo chunk theo luồng hoặc theo từng tài liệu, đưa vào hàng đợi và ghi batch dần.
+This is an example of in-memory batching. The value 100 is illustrative only; batch size should be determined by system limits and benchmark measurements. For very large datasets, avoid holding every file, extracted text, and chunk list in memory before splitting. Instead, stream or process document by document, enqueue chunks, and write batches incrementally.
 
-### 2.1. Batch ở tầng ứng dụng và batch của provider
+### 2.1. Application-level batching vs. provider batching
 
-Một pipeline có thể có nhiều lớp batch độc lập:
+A pipeline can have multiple independent batching layers:
 
-| Lớp | Dữ liệu được gom | Giới hạn cần quan tâm |
+| Layer | Grouped Data | Limits to Watch |
 |---|---|---|
-| Ingestion worker | Chunk chờ lập chỉ mục | Bộ nhớ, số tác vụ đồng thời và thời gian xử lý |
-| Embedding model | Văn bản cần tạo vector | Số input, token mỗi input, token tổng và giới hạn request |
-| Vector store adapter | Vector, text và metadata cần ghi | Số bản ghi, payload bytes, kích thước request và rate limit |
-| Backend storage | Bản ghi được ghi vào index | Throughput, shard/partition, write capacity và consistency |
+| Ingestion worker | Chunks queued for indexing | Memory, concurrency count, and processing time |
+| Embedding model | Text awaiting vectorization | Input count, tokens per input, total tokens, and request limits |
+| Vector store adapter | Vectors, text, and metadata to write | Record count, payload bytes, request size, and rate limits |
+| Backend storage | Records written to the index | Throughput, shards/partitions, write capacity, and consistency |
 
-Batch 100 document ở tầng ứng dụng không có nghĩa embedding provider cũng nhận đúng 100 input trong một request. Adapter có thể chia tiếp theo giới hạn của model hoặc backend. Ngược lại, một batch ít document nhưng chứa nhiều đoạn text dài vẫn có thể vượt giới hạn token hoặc payload.
+A batch of 100 documents at the application layer does not mean the embedding provider receives all 100 inputs in one request. The adapter may sub-batch according to model or backend limits. Conversely, a batch with few documents containing long text segments can still exceed token or payload limits.
 
-Không nên chỉ cấu hình theo số lượng document. Cần theo dõi cả tổng token, tổng byte và kích thước metadata. Với tài liệu có độ dài khác nhau, có thể dùng giới hạn kép: tối đa số document và tối đa ước lượng payload/token cho mỗi batch.
+Do not configure purely by document count. Monitor total tokens, total bytes, and metadata size as well. For documents of varying lengths, use a dual limit: maximum document count and maximum estimated payload/token budget per batch.
 
-## 3. Chọn batch size phù hợp
+## 3. Choosing an Appropriate Batch Size
 
-Batch size ảnh hưởng trực tiếp đến thông lượng, độ trễ, bộ nhớ và khả năng phục hồi khi lỗi.
+Batch size directly affects throughput, latency, memory usage, and failure recovery.
 
-**Batch quá nhỏ** làm tăng số request, chi phí kết nối, overhead xác thực và thời gian hoàn tất ingestion. **Batch quá lớn** làm tăng bộ nhớ, kích thước payload, thời gian một request, nguy cơ timeout và lượng dữ liệu cần xử lý lại khi thất bại.
+**Batches that are too small** increase request count, connection overhead, authentication overhead, and total ingestion duration. **Batches that are too large** increase memory consumption, payload size, single-request duration, timeout risk, and the amount of data needing reprocessing on failure.
 
-Nên chọn giá trị ban đầu từ giới hạn thấp nhất trong các hệ thống liên quan, sau đó đo tải thực tế. Ví dụ:
+Start from the lowest limit among the involved systems, then measure under realistic load. For example:
 
-| Cấu hình thử | Số document mỗi batch | Mục đích |
+| Test Config | Documents per Batch | Purpose |
 |---|---:|---|
-| A | 25 | Baseline nhỏ, dễ quan sát lỗi |
-| B | 50 | Kiểm tra thông lượng khi tăng kích thước |
-| C | 100 | Đánh giá hiệu quả với batch lớn hơn |
+| A | 25 | Small baseline, easy to observe errors |
+| B | 50 | Test throughput as size increases |
+| C | 100 | Evaluate efficiency with larger batches |
 
-Các giá trị này chỉ là điểm thử nghiệm, không phải khuyến nghị cố định. Cần đọc giới hạn chính thức của embedding model và vector database đang dùng. Đo thời gian trung bình, p95/p99, tỷ lệ lỗi, token, payload, bộ nhớ và tốc độ ghi thành công.
+These values are test starting points, not fixed recommendations. Check the official limits of your embedding model and vector database. Measure average latency, p95/p99, error rates, tokens, payload size, memory, and successful write rate.
 
-### 3.1. Các yếu tố cần tính đến
+### 3.1. Factors to consider
 
-- **Giới hạn embedding:** số văn bản trong một lần gọi, token tối đa trên mỗi văn bản và tổng token mỗi request.
-- **Giới hạn vector store:** số vector tối đa mỗi lần upsert, payload tối đa và timeout của API.
-- **Độ dài chunk:** 100 chunk ngắn khác đáng kể 100 chunk dài.
-- **Metadata:** metadata lớn làm tăng kích thước request và chi phí lưu trữ.
-- **Tính đồng thời:** nhiều worker ghi song song có thể vượt rate limit dù batch riêng lẻ hợp lệ.
-- **Khả năng retry:** batch lớn thất bại khiến phạm vi cần xác minh hoặc gửi lại lớn hơn.
-- **Độ trễ hiển thị:** một số backend cần thời gian để bản ghi mới xuất hiện trong truy vấn hoặc count API.
+- **Embedding limits:** number of texts per call, max tokens per text, and total tokens per request.
+- **Vector store limits:** max vectors per upsert, max payload size, and API timeouts.
+- **Chunk length:** 100 short chunks differ significantly from 100 long chunks.
+- **Metadata:** large metadata increases request size and storage cost.
+- **Concurrency:** multiple parallel workers can exceed rate limits even when individual batches are valid.
+- **Retryability:** large failed batches widen the scope that must be verified or resent.
+- **Visibility delay:** some backends take time before new records appear in queries or count APIs.
 
-### 3.2. Điều chỉnh bằng phép đo
+### 3.2. Tuning through measurement
 
-Tăng batch size từng bước trong môi trường kiểm thử có dữ liệu đại diện. Nếu throughput không tăng nhưng p95 hoặc lỗi tăng, kích thước lớn hơn không mang lại lợi ích. Nếu embedding provider giới hạn theo token, cần nhóm các chunk theo cả số lượng và token ước lượng thay vì chỉ dùng `List.subList` với số phần tử cố định.
+Increase batch size incrementally in a test environment with representative data. If throughput stops rising while p95 latency or error rate climbs, larger batches offer no benefit. If the embedding provider enforces token limits, group chunks by both count and estimated tokens rather than only slicing fixed counts via `List.subList`.
 
-Khi tài liệu có kích thước rất khác nhau, có thể tạo batch đến khi đạt một trong hai giới hạn: đủ số document hoặc vượt ngưỡng token/payload dự kiến. Phải kiểm tra riêng trường hợp một document đơn lẻ đã vượt giới hạn; batcher không thể làm cho input đó hợp lệ chỉ bằng cách đặt batch size bằng một.
+When documents vary widely in size, build batches until hitting either threshold: max document count or estimated token/payload budget. Separately guard against a single document that already exceeds limits; a batcher cannot make an oversized input valid just by setting batch size to one.
 
-## 4. Chuẩn bị dữ liệu trước khi ghi
+## 4. Preparing Data Before Writing
 
-Không đưa chunk vào batch nếu chưa kiểm tra hợp đồng dữ liệu. Tối thiểu, mỗi chunk cần:
+Do not place chunks into a batch without validating the data contract. At minimum, each chunk requires:
 
-- ID không rỗng và duy nhất trong phạm vi index.
-- Nội dung không null và đáp ứng điều kiện lập chỉ mục.
-- `document_id` và `document_version` để truy về tài liệu nguồn.
-- Metadata vị trí như trang, section hoặc chunk index nếu cần citation.
-- Metadata phân quyền như tenant và access group nếu kho tri thức có phân vùng truy cập.
-- Kích thước phù hợp giới hạn embedding và storage.
+- A non-empty ID that is unique within the index scope.
+- Non-null content meeting indexing criteria.
+- `document_id` and `document_version` to trace back to the source document.
+- Positional metadata such as page, section, or chunk index if citations are needed.
+- Authorization metadata such as tenant and access group if the knowledge base enforces access partitioning.
+- Size within embedding and storage limits.
 
-Ví dụ validation trước khi chia batch:
+Example pre-batch validation:
 
 ```java
 void validateIndexDocuments(List<Document> documents) {
@@ -132,39 +132,39 @@ void validateIndexDocuments(List<Document> documents) {
 
     for (Document document : documents) {
         if (document.getId() == null || document.getId().isBlank()) {
-            throw new IllegalArgumentException("Document thiếu ID");
+            throw new IllegalArgumentException("Document is missing ID");
         }
         if (!ids.add(document.getId())) {
-            throw new IllegalArgumentException("Document ID bị trùng");
+            throw new IllegalArgumentException("Duplicate Document ID");
         }
         if (document.getText() == null || document.getText().isBlank()) {
-            throw new IllegalArgumentException("Document không có nội dung");
+            throw new IllegalArgumentException("Document has no content");
         }
         if (!document.getMetadata().containsKey("document_id")) {
-            throw new IllegalArgumentException("Thiếu document_id");
+            throw new IllegalArgumentException("Missing document_id");
         }
     }
 }
 ```
 
-Đây là kiểm tra minh họa. Tùy loại nguồn, có thể yêu cầu thêm phiên bản, tenant, source URI và vị trí. Không ghi nội dung nhạy cảm vào exception hoặc log. Với dữ liệu phân quyền, nếu metadata cần thiết bị thiếu hoặc không hợp lệ thì dừng trước khi ghi; không để vector không có filter bảo vệ xuất hiện trong index.
+This is an illustrative check. Depending on source type, you may also require version, tenant, source URI, and position. Do not write sensitive content into exceptions or logs. For access-controlled data, halt before writing if required metadata is missing or invalid; never allow unprotected vectors without filter fields into the index.
 
-## 5. Ghi batch có theo dõi tiến độ
+## 5. Batch Writing with Progress Tracking
 
-Khi ingestion chạy trên hàng nghìn hoặc hàng triệu chunk, cần theo dõi trạng thái từng batch. Một bản ghi tiến độ có thể lưu:
+When ingestion spans thousands or millions of chunks, track per-batch status. A progress record can store:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `ingestion_id` | Nhận diện toàn bộ lần nạp |
-| `batch_id` | Nhận diện batch trong lần nạp |
-| `document_count` | Số chunk gửi trong batch |
-| `first_document_id`, `last_document_id` | Phạm vi ID để điều tra, nếu có ý nghĩa |
-| `status` | `PENDING`, `WRITING`, `SUCCEEDED`, `FAILED` hoặc `UNKNOWN` |
-| `attempt` | Số lần thử |
-| `started_at`, `completed_at` | Thời gian xử lý |
-| `error_code` | Mã lỗi đã chuẩn hóa, không chứa bí mật |
+| `ingestion_id` | Identifies the entire ingestion run |
+| `batch_id` | Identifies the batch within the run |
+| `document_count` | Number of chunks sent in the batch |
+| `first_document_id`, `last_document_id` | ID range for investigation, if meaningful |
+| `status` | `PENDING`, `WRITING`, `SUCCEEDED`, `FAILED`, or `UNKNOWN` |
+| `attempt` | Attempt count |
+| `started_at`, `completed_at` | Processing timestamps |
+| `error_code` | Standardized error code containing no secrets |
 
-Một cách điều phối đơn giản:
+A simple orchestration pattern:
 
 ```java
 for (int index = 0; index < batches.size(); index++) {
@@ -182,76 +182,76 @@ for (int index = 0; index < batches.size(); index++) {
 }
 ```
 
-`batchTracker` và `classify` là thành phần do ứng dụng định nghĩa. Ví dụ thể hiện cách ghi nhận tiến độ, chưa bao gồm retry, backoff hoặc phân loại trường hợp timeout chưa rõ kết quả. Trong hệ thống thực tế, trạng thái batch cần được lưu bền vững để worker có thể tiếp tục sau khi tiến trình khởi động lại.
+`batchTracker` and `classify` are application-defined components. This example shows progress recording and does not yet include retries, backoff, or handling timeouts with unknown outcomes. In production systems, batch state must be persisted durably so workers can resume after a process restart.
 
-Không nên chỉ lưu một bộ đếm `processed++`. Một batch có thể thất bại sau khi một số bản ghi đã được ghi, hoặc request có thể timeout dù backend đã xử lý xong. Trạng thái `UNKNOWN` giúp biểu diễn trường hợp chưa thể kết luận thay vì đánh dấu thành công hoặc thất bại một cách võ đoán.
+Do not track only a `processed++` counter. A batch can fail after some records are written, or a request can time out even though the backend finished processing it. The `UNKNOWN` state models cases where the outcome cannot yet be determined instead of arbitrarily marking success or failure.
 
-## 6. Xử lý lỗi, retry và tính idempotent
+## 6. Error Handling, Retries, and Idempotency
 
-Ghi batch qua mạng có thể gặp lỗi xác thực, rate limit, timeout, lỗi embedding, lỗi schema metadata hoặc lỗi storage. Mỗi loại cần cách xử lý khác nhau.
+Batch writes over a network can encounter auth errors, rate limits, timeouts, embedding failures, metadata schema errors, or storage failures. Each category requires different handling.
 
-| Loại lỗi | Ví dụ | Hướng xử lý |
+| Error Category | Example | Handling Strategy |
 |---|---|---|
-| Lỗi dữ liệu | Text rỗng, metadata sai kiểu, ID trùng | Đưa batch hoặc document vào trạng thái lỗi dữ liệu; sửa nguồn trước khi thử lại |
-| Lỗi xác thực/quyền | API key hết hạn, thiếu quyền ghi | Dừng worker và sửa cấu hình/permission |
-| Rate limit | HTTP 429 hoặc quota | Giảm concurrency, chờ theo hướng dẫn provider rồi retry có giới hạn |
-| Lỗi tạm thời | Mạng gián đoạn, dịch vụ quá tải | Retry với exponential backoff và jitter |
-| Timeout chưa rõ kết quả | Client không nhận phản hồi | Đối soát ID trong backend trước khi quyết định gửi lại |
-| Lỗi cấu hình | Kích thước vector không khớp collection | Dừng batch và sửa cấu hình/index |
-| Lỗi vĩnh viễn của một document | Nội dung vượt giới hạn hoặc không hỗ trợ | Cách ly document đó, không retry vô hạn |
+| Data error | Empty text, wrong metadata type, duplicate ID | Put batch or document into data-error state; fix source before retrying |
+| Auth/permission error | Expired API key, missing write permissions | Stop worker and fix configuration/permissions |
+| Rate limit | HTTP 429 or quota exceeded | Reduce concurrency, wait per provider guidance, then bounded retry |
+| Transient error | Network blip, overloaded service | Retry with exponential backoff and jitter |
+| Ambiguous timeout | Client received no response | Reconcile IDs in backend before deciding to resend |
+| Configuration error | Vector dimension mismatch with collection | Stop batch and fix configuration/index |
+| Permanent single-document error | Content exceeds limits or unsupported | Quarantine that document; do not retry indefinitely |
 
-### 6.1. Vì sao cần ID ổn định?
+### 6.1. Why are stable IDs required?
 
-Một request có thể được backend ghi thành công nhưng phản hồi bị mất trên đường về. Worker thấy timeout và gửi lại batch. Nếu mỗi lần ghi tạo ID ngẫu nhiên mới, dữ liệu có thể bị nhân đôi. Nếu dùng ID ổn định và backend hỗ trợ upsert theo ID, lần ghi lại có thể cập nhật cùng bản ghi thay vì tạo bản sao.
+A request may be written successfully by the backend while the response is lost on the return path. The worker sees a timeout and resends the batch. If each write generates a new random ID, data can be duplicated. Using stable IDs with a backend that supports ID-based upserts allows the retry to update the same record instead of creating duplicates.
 
-ID chunk nên được tạo từ tài liệu, phiên bản và định danh đoạn, ví dụ:
+Chunk IDs should be derived from the document, version, and segment identifier, for example:
 
 ```text
 policy-hr-042:v7:section-4.2:chunk-0003
 ```
 
-Đây chỉ là quy ước minh họa. Cần bảo đảm ID không tiết lộ thông tin nhạy cảm, không vượt giới hạn backend và ổn định qua retry của cùng một nội dung. Nếu thay đổi thuật toán chunking, phiên bản pipeline hoặc content hash có thể cần được đưa vào ID hoặc version metadata.
+This is only an illustrative convention. Ensure IDs do not expose sensitive data, stay within backend length/character limits, and remain deterministic across retries of the same content. If the chunking algorithm changes, the pipeline version or content hash may need to be included in the ID or version metadata.
 
-### 6.2. Retry có giới hạn
+### 6.2. Bounded retries
 
-Retry nên áp dụng cho lỗi có khả năng tạm thời, có số lần tối đa, thời gian chờ tăng dần và jitter để nhiều worker không cùng gửi lại một lúc. Không retry vô hạn lỗi dữ liệu hoặc lỗi xác thực. Khi gặp rate limit, tuân theo `Retry-After` nếu provider trả về và giảm tốc độ gửi.
+Retries should target potentially transient errors, with a max attempt count, increasing wait times, and jitter so multiple workers do not retry simultaneously. Do not retry data errors or authentication errors indefinitely. On rate limits, honor `Retry-After` if returned by the provider and throttle send rates.
 
-Không nên bao một vòng retry lớn quanh toàn bộ ingestion nếu không có checkpoint. Nếu batch thứ 35 thất bại sau khi 34 batch đã thành công, pipeline nên tiếp tục từ batch cần xử lý sau khi đối soát, không phải tạo lại toàn bộ 34 batch trước đó.
+Do not wrap the entire ingestion in one coarse retry loop without checkpoints. If batch 35 fails after 34 batches succeeded, the pipeline should resume from the unresolved batch after reconciliation rather than regenerating all 34 prior batches.
 
-### 6.3. Batch không mặc nhiên là giao dịch nguyên tử
+### 6.3. Batches are not inherently atomic transactions
 
-Một lời gọi `vectorStore.add(batch)` không bảo đảm mọi backend ghi toàn bộ batch hoặc không ghi gì. Có implementation có thể trả lỗi ở cấp request, có backend hỗ trợ kết quả từng item, có backend chỉ xác nhận thao tác đã được chấp nhận. Hãy kiểm tra semantics của adapter cụ thể.
+A `vectorStore.add(batch)` call does not guarantee every backend writes all-or-nothing. Some implementations fail at the request level, some backends return per-item results, and some only acknowledge that the operation was accepted. Check the specific adapter's semantics.
 
-Nếu backend không cung cấp kết quả từng item, cần đối soát theo ID hoặc metadata sau lỗi để xác định bản ghi nào đã tồn tại. Không kết luận toàn batch chưa được lưu chỉ vì client nhận exception.
+If the backend does not report per-item results, reconcile by ID or metadata after an error to determine which records exist. Never assume an entire batch was not saved solely because the client caught an exception.
 
-## 7. Kiểm tra số document đã được lưu
+## 7. Verifying Persisted Document Counts
 
-Đây là bước xác nhận quan trọng sau ghi batch. Cần phân biệt ít nhất ba con số:
+This is a critical verification step after batch writing. Distinguish at least three counts:
 
-1. **Expected:** số chunk hợp lệ mà pipeline dự kiến lập chỉ mục.
-2. **Submitted/accepted:** số chunk đã được gửi hoặc được API xác nhận tiếp nhận.
-3. **Persisted/visible:** số bản ghi thực sự được backend lưu và có thể quan sát qua API kiểm tra hoặc truy vấn.
+1. **Expected:** the number of valid chunks the pipeline intends to index.
+2. **Submitted/accepted:** the number of chunks sent or acknowledged by the API.
+3. **Persisted/visible:** the number of records actually saved by the backend and observable via inspection or query APIs.
 
-Ba con số này có thể khác nhau. Một API thành công có thể chỉ xác nhận request đã được nhận; backend có thể xử lý bất đồng bộ. Một count API có thể cập nhật chậm do eventual consistency. Nếu dữ liệu đã có từ trước và thao tác là upsert, số bản ghi trong index không tăng bằng số chunk gửi vào.
+These three numbers can differ. A successful API response may only confirm request receipt; the backend may process asynchronously. A count API may lag due to eventual consistency. If records already existed and the operation is an upsert, the index count will not grow by the number of submitted chunks.
 
-### 7.1. Không có một API count chung cho mọi VectorStore
+### 7.1. There is no single universal count API across every VectorStore
 
-Abstraction `VectorStore` của Spring AI tập trung vào các thao tác làm việc với document như thêm, xóa và tìm kiếm tương đồng. Không nên giả định mọi implementation đều cung cấp một phương thức `count()` có cùng semantics.
+Spring AI's `VectorStore` abstraction focuses on document operations such as add, delete, and similarity search. Do not assume every implementation provides a `count()` method with identical semantics.
 
-Để kiểm tra số lượng, dùng khả năng quan sát phù hợp của backend:
+To verify counts, use the appropriate backend observability mechanism:
 
-- API thống kê/count của vector database.
-- Query theo `ingestion_id`, `document_id` hoặc `document_version` nếu backend hỗ trợ filter/count.
-- Bảng quản lý index hoặc repository riêng do ứng dụng duy trì.
-- Kiểm tra tồn tại theo danh sách ID qua API native hoặc adapter kiểm tra do ứng dụng xây dựng.
+- The vector database's statistics/count API.
+- Querying by `ingestion_id`, `document_id`, or `document_version` if the backend supports metadata filter/count.
+- An index management table or dedicated repository maintained by the application.
+- Checking existence for a list of IDs via a native API or an application-built verification adapter.
 
-Không dùng `similaritySearch` với một câu hỏi tùy ý rồi coi số kết quả trả về là tổng số bản ghi. Tìm kiếm tương đồng bị giới hạn bởi top K, điểm tương đồng và filter; nó không phải phép đếm toàn bộ index.
+Do not run `similaritySearch` with an arbitrary query and treat the returned result count as the total record count. Similarity search is constrained by top-K, similarity thresholds, and filters; it is not a full index count.
 
-### 7.2. Đối chiếu theo ingestion ID
+### 7.2. Reconciling by ingestion ID
 
-Gắn cùng một `ingestion_id` vào metadata của mọi chunk thuộc một lần nạp. Sau khi ghi, có thể dùng API native của backend để đếm số bản ghi mang `ingestion_id` đó. Cách này hữu ích khi một index chứa dữ liệu từ nhiều lần nạp hoặc nhiều tài liệu.
+Attach the same `ingestion_id` to the metadata of every chunk in a run. After writing, use the backend's native API to count records carrying that `ingestion_id`. This is useful when an index holds data from multiple runs or multiple documents.
 
-Ví dụ hợp đồng kiểm tra do ứng dụng định nghĩa:
+Example of an application-defined verification contract:
 
 ```java
 public interface IndexInspector {
@@ -261,9 +261,9 @@ public interface IndexInspector {
 }
 ```
 
-`IndexInspector` không phải API chuẩn của Spring AI; đây là port nội bộ để adapter vector database triển khai bằng API count hoặc query native. Nếu backend không hỗ trợ count theo metadata, adapter có thể kiểm tra theo ID hoặc dựa trên bảng theo dõi trạng thái đã được đồng bộ đáng tin cậy.
+`IndexInspector` is not a standard Spring AI API; it is an internal port implemented by a vector database adapter using native count or query APIs. If the backend does not support metadata-filtered counts, the adapter can verify by ID or rely on a reliably synchronized state-tracking table.
 
-### 7.3. Ví dụ đối soát số lượng
+### 7.3. Count reconciliation example
 
 ```java
 long expected = indexedChunks.size();
@@ -271,29 +271,29 @@ long persisted = indexInspector.countByIngestionId(ingestionId);
 
 if (persisted != expected) {
     throw new IndexingVerificationException(
-        "Số chunk trong index không khớp với số dự kiến"
+        "Chunk count in index does not match expected count"
     );
 }
 ```
 
-Đoạn mã giả định `ingestion_id` chỉ đại diện cho tập chunk của lần nạp đang kiểm tra và backend đã đạt thời điểm có thể đọc nhất quán. Nếu index có thể chứa dữ liệu trước đó với cùng ID ingestion do retry, hoặc thao tác upsert, cần xác định expected theo tập ID duy nhất thay vì cộng số lần gửi.
+This snippet assumes `ingestion_id` exclusively represents the chunk set of the run under verification and that the backend has reached a consistent-read state. If the index may contain prior records with the same ingestion ID due to retries or upserts, compute `expected` over the set of unique IDs rather than summing submission attempts.
 
-Với backend eventual consistency, thực hiện kiểm tra sau khoảng chờ hoặc polling có giới hạn. Không dùng vòng lặp chờ vô hạn. Ghi lại thời gian từ lúc API chấp nhận request đến lúc count hoặc query nhìn thấy bản ghi; đây cũng là một chỉ số vận hành quan trọng.
+For eventually consistent backends, verify after a wait interval or bounded polling. Never use an unbounded wait loop. Record the time from API acceptance until counts or queries observe the records; this is also an important operational metric.
 
-## 8. Kiểm tra ID và metadata, không chỉ kiểm tra tổng số
+## 8. Verifying IDs and Metadata, Not Just Totals
 
-Tổng số bản ghi bằng expected chưa đủ chứng minh dữ liệu đúng. Ví dụ, index có 100 bản ghi nhưng một số chunk bị ghi trùng ID, một số chunk khác bị thiếu; tổng số vẫn có thể bằng 100 nếu dữ liệu cũ chưa được xóa.
+Matching the total record count to `expected` is not enough to prove data correctness. For example, an index might contain 100 records where some chunks were duplicated under different IDs and others are missing; the total could still equal 100 if old data was not cleaned up.
 
-Một quy trình đối soát mạnh hơn có thể kiểm tra:
+A stronger reconciliation workflow can verify:
 
-- Số ID duy nhất trong danh sách đầu vào.
-- Số ID được backend xác nhận hoặc tìm thấy.
-- Tập ID thiếu và ID thừa so với batch dự kiến.
-- `ingestion_id`, `document_id`, `document_version` và tenant của các bản ghi.
-- Metadata vị trí cần thiết cho citation.
-- Hash nội dung nếu hệ thống cần xác nhận dữ liệu không bị ghi nhầm.
+- Number of unique IDs in the input list.
+- Number of IDs confirmed or found by the backend.
+- Missing IDs and extra IDs compared to the planned batch.
+- `ingestion_id`, `document_id`, `document_version`, and tenant on stored records.
+- Positional metadata needed for citations.
+- Content hashes if the system needs to confirm data was not miswritten.
 
-Ví dụ so sánh tập ID:
+Example of comparing ID sets:
 
 ```java
 Set<String> expectedIds = indexedChunks.stream()
@@ -310,120 +310,120 @@ if (!missingIds.isEmpty()) {
 }
 ```
 
-Đây là ví dụ dùng một port kiểm tra do ứng dụng định nghĩa. Backend có thể giới hạn số ID trong một truy vấn, vì vậy `findExistingIds` cũng có thể cần chia thành batch. Không log toàn bộ nội dung hoặc metadata nhạy cảm của các ID bị thiếu; lưu ID và mã lỗi theo chính sách truy cập.
+This example uses an application-defined inspection port. Backends may cap the number of IDs per query, so `findExistingIds` may itself need batching. Do not log full content or sensitive metadata for missing IDs; store IDs and error codes under access policies.
 
-## 9. Xử lý cập nhật và upsert
+## 9. Handling Updates and Upserts
 
-Khi tài liệu được cập nhật, pipeline thường tạo chunk mới và ghi lại. Nếu vector store hỗ trợ upsert theo ID, ghi cùng ID có thể thay thế bản ghi hiện tại; nếu ID thay đổi, dữ liệu cũ có thể vẫn còn và xuất hiện trong retrieval.
+When a document is updated, the pipeline usually generates new chunks and writes them again. If the vector store supports ID-based upsert, writing with the same ID can replace the existing record; if IDs change, old data may remain and surface during retrieval.
 
-Một chiến lược có thể dùng:
+One usable strategy:
 
-1. Xác định `document_id` và phiên bản mới.
-2. Tạo chunk với ID ổn định trong phạm vi phiên bản.
-3. Ghi chunk vào index mới hoặc vùng dữ liệu phiên bản mới.
-4. Đối soát ID, metadata và số lượng.
-5. Chuyển trạng thái phiên bản mới thành active.
-6. Xóa hoặc vô hiệu hóa chunk của phiên bản cũ theo chính sách lưu giữ.
+1. Identify the `document_id` and new version.
+2. Generate chunks with stable IDs scoped to the version.
+3. Write chunks into a new index or versioned data partition.
+4. Reconcile IDs, metadata, and counts.
+5. Flip the new version status to active.
+6. Delete or deactivate chunks of the old version per retention policy.
 
-Với hệ thống cần tránh khoảng trống khi cập nhật, có thể dùng collection/version alias hoặc cơ chế active-version ở metadata. Chi tiết phụ thuộc backend. Không nên xóa dữ liệu cũ trước khi dữ liệu mới được xác minh nếu thao tác đó có thể làm kho tri thức mất khả năng phục vụ.
+For systems that must avoid availability gaps during updates, use collection/version aliases or an active-version metadata flag. Details depend on the backend. Avoid deleting old data before the new data is verified if doing so could leave the knowledge base unable to serve queries.
 
-Nếu cập nhật cùng ID theo upsert, hãy nhớ số lượng index có thể giữ nguyên dù nội dung đã đổi. Do đó, kiểm tra `persisted == expected` chỉ phù hợp khi biết rõ semantics của lần nạp. Để xác nhận nội dung mới, cần kiểm tra version/hash hoặc đọc lại các ID đại diện.
+If updating via upsert under the same IDs, remember the index count may stay unchanged even when content changes. Therefore, checking `persisted == expected` is only valid when the run's semantics are clear. To confirm updated content, check version/hash fields or read back representative IDs.
 
-## 10. Kiểm soát concurrency và thông lượng
+## 10. Controlling Concurrency and Throughput
 
-Ghi nhiều batch song song có thể tăng throughput, nhưng concurrency quá cao dễ gây rate limit, nghẽn connection pool, tăng độ trễ và tạo áp lực lên embedding provider. Nên bắt đầu với số worker nhỏ, đo tải rồi tăng dần.
+Writing multiple batches in parallel can boost throughput, but excessive concurrency easily triggers rate limits, exhausts connection pools, raises latency, and strains the embedding provider. Start with a small worker count, measure load, and scale up gradually.
 
-Các nguyên tắc vận hành:
+Operational principles:
 
-- Giới hạn số batch đang ghi đồng thời.
-- Áp dụng backpressure khi queue tăng nhanh hơn tốc độ xử lý.
-- Tách giới hạn concurrency của embedding provider và vector database nếu hai dịch vụ có quota khác nhau.
-- Dùng connection pool và timeout phù hợp với request batch.
-- Không giữ transaction của database nghiệp vụ mở trong lúc chờ embedding hoặc vector store.
-- Ghi checkpoint sau mỗi batch được xác minh để có thể tiếp tục sau restart.
+- Cap the number of batches writing concurrently.
+- Apply backpressure when queues grow faster than processing speed.
+- Separate concurrency limits for the embedding provider and the vector database if the two services have different quotas.
+- Use connection pools and timeouts sized for batch requests.
+- Never hold a business database transaction open while waiting on embedding or vector store calls.
+- Write checkpoints after each verified batch so work can resume after a restart.
 
-Nếu dùng message queue, một worker có thể nhận batch, ghi index rồi đánh dấu message hoàn tất. Cần thiết kế theo hướng at-least-once: message có thể được giao lại, do đó ID ổn định và thao tác idempotent là điều kiện quan trọng.
+If using a message queue, a worker can consume a batch, write to the index, and then acknowledge the message. Design for at-least-once delivery: messages may be redelivered, making stable IDs and idempotent operations essential.
 
-## 11. Quan sát và báo cáo trạng thái indexing
+## 11. Observing and Reporting Indexing Status
 
-Một lần ingestion nên có correlation ID xuyên suốt reader, chunking, embedding và ghi vector store. Những chỉ số hữu ích:
+Each ingestion run should carry a correlation ID across the reader, chunking, embedding, and vector store write stages. Useful metrics include:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `documents_expected` | Số chunk hợp lệ dự kiến ghi |
-| `documents_submitted` | Số chunk đã gửi đến vector store |
-| `documents_persisted` | Số chunk được xác nhận có trong index |
-| `batches_total` / `batches_succeeded` / `batches_failed` | Tiến độ ghi theo batch |
-| `batch_latency_ms` | Thời gian xử lý mỗi batch |
-| `embedding_tokens` | Token đã dùng cho embedding nếu provider cung cấp |
-| `payload_bytes` | Kích thước request ghi |
-| `retry_count` | Số lần retry |
-| `reconciliation_missing` | Số ID chưa tìm thấy khi đối soát |
-| `visibility_delay_ms` | Thời gian từ lúc gửi đến lúc đọc thấy bản ghi |
+| `documents_expected` | Valid chunks expected to be written |
+| `documents_submitted` | Chunks sent to the vector store |
+| `documents_persisted` | Chunks confirmed present in the index |
+| `batches_total` / `batches_succeeded` / `batches_failed` | Batch write progress |
+| `batch_latency_ms` | Processing time per batch |
+| `embedding_tokens` | Tokens consumed for embedding if reported by provider |
+| `payload_bytes` | Write request payload size |
+| `retry_count` | Number of retries |
+| `reconciliation_missing` | Number of IDs not found during reconciliation |
+| `visibility_delay_ms` | Time from submission until records become readable |
 
-Không ghi toàn bộ nội dung chunk, prompt hoặc thông tin nhạy cảm vào log. Dùng `ingestion_id`, `batch_id`, document ID đã được kiểm soát, mã lỗi và số liệu tổng hợp để điều tra. Nếu cần lưu mẫu dữ liệu, hãy che thông tin và giới hạn người có quyền truy cập.
+Do not log full chunk content, prompts, or sensitive details. Use `ingestion_id`, `batch_id`, controlled document IDs, error codes, and aggregate metrics for investigation. If sample data must be saved, mask sensitive fields and restrict access.
 
-Một trạng thái ingestion có thể được mô hình hóa:
+Ingestion status can be modeled as:
 
-| Trạng thái | Điều kiện |
+| Status | Condition |
 |---|---|
-| `PENDING` | Đã tạo yêu cầu nhưng chưa ghi batch |
-| `RUNNING` | Có batch đang xử lý |
-| `PARTIAL` | Một số batch thành công, một số thất bại hoặc chưa rõ kết quả |
-| `VERIFYING` | Các batch đã gửi và đang đối soát với index |
-| `COMPLETED` | Tập ID và metadata đạt tiêu chí xác minh |
-| `FAILED` | Lỗi không thể tiếp tục theo chính sách |
-| `NEEDS_RECONCILIATION` | Không thể kết luận chính xác số bản ghi hoặc nội dung đã lưu |
+| `PENDING` | Request created but no batch written yet |
+| `RUNNING` | At least one batch is processing |
+| `PARTIAL` | Some batches succeeded while others failed or have unknown outcomes |
+| `VERIFYING` | All batches submitted and currently reconciling with the index |
+| `COMPLETED` | ID set and metadata meet verification criteria |
+| `FAILED` | Unrecoverable error under policy |
+| `NEEDS_RECONCILIATION` | Exact count or persisted content cannot yet be confirmed |
 
-Chỉ chuyển sang `COMPLETED` khi điều kiện xác minh được đáp ứng. Nếu backend chỉ xác nhận request đã tiếp nhận nhưng chưa có cách kiểm tra persistence, cần đặt tên trạng thái phản ánh mức xác nhận thực tế thay vì tuyên bố đã lưu hoàn tất.
+Only transition to `COMPLETED` when verification criteria are met. If the backend only acknowledges request receipt and offers no persistence check, name the status to reflect actual confirmation level rather than claiming full persistence.
 
-## 12. Các lỗi thường gặp và cách điều tra
+## 12. Common Issues and How to Investigate
 
-| Biểu hiện | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Ghi batch thường xuyên timeout | Batch quá lớn, payload nặng hoặc backend quá tải | Đo payload, batch latency, p95 và giới hạn provider |
-| Số bản ghi ít hơn expected | Batch thất bại một phần, chạm giới hạn chunk hoặc filter count sai | Đối chiếu batch tracker và tập ID |
-| Số bản ghi nhiều hơn expected | Retry tạo ID mới, dữ liệu cũ chưa xóa hoặc count tính cả lần nạp khác | Lọc theo ingestion/version và kiểm tra ID duy nhất |
-| Request thành công nhưng query chưa thấy dữ liệu | Backend xử lý bất đồng bộ hoặc index chưa refresh | Đo visibility delay và kiểm tra semantics provider |
-| Retry tạo duplicate | ID không ổn định hoặc backend không upsert theo ID | Kiểm tra ID, API upsert và chính sách retry |
-| Một batch lỗi làm dừng cả ingestion | Không có checkpoint hoặc phân loại lỗi | Kiểm tra trạng thái từng batch và cơ chế tiếp tục |
-| Count đúng nhưng retrieval sai | Nội dung, embedding hoặc metadata sai | Kiểm tra text, version, filter và truy vấn đại diện |
-| Chi phí embedding tăng bất thường | Nạp trùng, chunk quá nhỏ hoặc retry lặp | Đối chiếu checksum, ID, token và retry count |
+| Batch writes frequently time out | Batch too large, heavy payload, or overloaded backend | Measure payload, batch latency, p95, and provider limits |
+| Fewer records than expected | Partial batch failure, chunk limit hit, or wrong count filter | Cross-check batch tracker and ID sets |
+| More records than expected | Retries created new IDs, old data unpurged, or count includes other runs | Filter by ingestion/version and check unique IDs |
+| Request succeeds but queries miss data | Backend processes asynchronously or index not yet refreshed | Measure visibility delay and check provider semantics |
+| Retries create duplicates | Unstable IDs or backend does not upsert by ID | Inspect ID generation, upsert API, and retry policy |
+| One failed batch halts entire ingestion | Missing checkpoints or error classification | Check per-batch state and resume logic |
+| Count matches but retrieval is wrong | Wrong text, embeddings, or metadata | Inspect text, version, filters, and representative queries |
+| Unusual spike in embedding cost | Duplicate ingestion, overly tiny chunks, or repeated retries | Compare checksums, IDs, token usage, and retry counts |
 
-Khi điều tra, hãy lần theo một `ingestion_id`: số chunk đầu vào, batch plan, trạng thái từng batch, request đã gửi, kết quả backend, tập ID tồn tại và truy vấn kiểm tra. Cách này giúp phân biệt lỗi chia batch, lỗi ghi, độ trễ hiển thị và lỗi dữ liệu.
+When investigating, trace a single `ingestion_id`: input chunk count, batch plan, per-batch status, sent requests, backend responses, existing ID set, and verification queries. This distinguishes batching bugs, write errors, visibility lag, and data defects.
 
-## 13. Quy trình triển khai đề xuất
+## 13. Recommended Implementation Workflow
 
-Khi triển khai ghi batch cho Spring AI RAG, có thể thực hiện theo trình tự:
+When implementing batch writes for Spring AI RAG, follow this sequence:
 
-1. Xác định số chunk hợp lệ sau validation và gắn `ingestion_id`.
-2. Tạo ID chunk ổn định theo tài liệu và phiên bản.
-3. Xác định giới hạn token, số input, payload và concurrency của các provider.
-4. Chọn batch size ban đầu và chia danh sách theo số lượng cùng kích thước dữ liệu.
-5. Ghi từng batch qua `VectorStore.add` và lưu trạng thái bền vững.
-6. Phân loại lỗi, retry có giới hạn và đánh dấu `UNKNOWN` khi kết quả timeout chưa rõ.
-7. Sau khi ghi, dùng API count hoặc kiểm tra ID phù hợp với backend để đối soát.
-8. Xác nhận metadata, phiên bản và một số truy vấn retrieval đại diện.
-9. Chỉ đánh dấu ingestion hoàn tất khi tiêu chí xác minh đã đạt.
+1. Determine valid chunk count after validation and attach `ingestion_id`.
+2. Generate stable chunk IDs from document and version.
+3. Identify token, input-count, payload, and concurrency limits across providers.
+4. Choose an initial batch size and partition by both item count and data size.
+5. Write each batch via `VectorStore.add` and persist progress state durably.
+6. Classify errors, apply bounded retries, and mark `UNKNOWN` on ambiguous timeouts.
+7. After writing, reconcile using a backend-appropriate count or ID-check API.
+8. Verify metadata, versions, and representative retrieval queries.
+9. Mark ingestion complete only after verification criteria pass.
 
-Hãy ghi lại batch size, phiên bản Spring AI, embedding model, vector store provider, parser version và cấu hình chunking. Khi thay đổi một trong các yếu tố này, throughput, số chunk và hành vi lưu trữ có thể thay đổi.
+Record batch size, Spring AI version, embedding model, vector store provider, parser version, and chunking configuration. Changing any of these factors can alter throughput, chunk count, and storage behavior.
 
-## 14. Bài tập thực hành
+## 14. Hands-on Exercise
 
-Giả sử một lần nạp tạo ra 2.450 chunk từ 75 tài liệu nguồn. Hệ thống định ghi 100 chunk mỗi batch vào vector store.
+Suppose an ingestion run produces 2,450 chunks from 75 source documents. The system plans to write 100 chunks per batch into the vector store.
 
-Hãy thiết kế và kiểm tra các tình huống:
+Design and test these scenarios:
 
-1. Tính số batch cần gửi và số chunk trong batch cuối.
-2. Chọn metadata cần có để đếm chính xác chunk của lần ingestion này.
-3. Xác định cách tạo ID ổn định để retry không tạo bản sao.
-4. Xử lý trường hợp batch thứ 8 timeout nhưng backend có thể đã ghi thành công.
-5. Đối chiếu expected count với count theo `ingestion_id` hoặc tập ID trong backend.
-6. Phân biệt trường hợp count chưa cập nhật do eventual consistency với trường hợp thiếu bản ghi thực sự.
-7. Thiết kế trạng thái ingestion khi 24 batch đã xác minh thành công và batch cuối vẫn chưa rõ kết quả.
+1. Calculate the number of batches to send and the chunk count in the final batch.
+2. Select the metadata needed to accurately count chunks belonging to this ingestion run.
+3. Define stable ID generation so retries do not create duplicates.
+4. Handle the case where batch 8 times out even though the backend may have succeeded.
+5. Reconcile the expected count against the count by `ingestion_id` or ID set in the backend.
+6. Distinguish a lagging count due to eventual consistency from genuinely missing records.
+7. Design the ingestion state when 24 batches are verified successful and the final batch still has an unknown outcome.
 
-Sau đó thử thay batch size từ 100 lên 50 trong môi trường kiểm thử. So sánh throughput, p95 latency, số lần retry, payload, token embedding và thời gian để toàn bộ bản ghi có thể truy vấn được. Chọn cấu hình dựa trên số liệu thay vì chỉ dựa vào tổng thời gian của một lần chạy.
+Then try changing the batch size from 100 to 50 in a test environment. Compare throughput, p95 latency, retry count, payload size, embedding tokens, and time until all records become queryable. Choose the configuration based on measurements rather than a single run's total wall-clock time.
 
-## Kết luận
+## Conclusion
 
-Ghi theo batch giúp ứng dụng Spring AI RAG lập chỉ mục hiệu quả hơn, nhưng batch size phải phù hợp với giới hạn embedding, payload, vector store và khả năng phục hồi. Hãy kiểm tra dữ liệu trước khi ghi, dùng ID ổn định, theo dõi trạng thái từng batch, retry có giới hạn và đối soát kết quả sau khi backend đã có thể quan sát bản ghi. Số document được gửi không đồng nghĩa số chunk đã lưu; cần kiểm tra count hoặc tập ID bằng cơ chế phù hợp với provider, đồng thời xác nhận metadata và khả năng truy xuất trước khi đánh dấu ingestion hoàn tất.
+Batch writing helps Spring AI RAG applications index more efficiently, but batch size must align with embedding limits, payload budgets, vector store constraints, and recovery capabilities. Validate data before writing, use stable IDs, track per-batch state, apply bounded retries, and reconcile results once the backend makes records observable. Submitted document count does not equal persisted chunk count; verify counts or ID sets using provider-appropriate mechanisms and confirm metadata and retrievability before marking ingestion complete.

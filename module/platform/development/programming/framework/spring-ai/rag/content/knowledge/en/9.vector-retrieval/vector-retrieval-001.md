@@ -1,70 +1,70 @@
-# VectorStore.similaritySearch và SearchRequest
+# VectorStore.similaritySearch and SearchRequest
 
-Sau khi tài liệu đã được chia chunk, tạo embedding và lưu vào vector store, ứng dụng cần tìm những đoạn phù hợp với câu hỏi của người dùng. Trong Spring AI, VectorStore cung cấp abstraction cho thao tác tìm kiếm tương đồng; SearchRequest mô tả truy vấn cùng các giới hạn và điều kiện lọc; similaritySearch thực hiện truy xuất và trả về các Document phù hợp.
+After documents have been chunked, embedded, and stored in a vector store, the application needs to find the segments that match the user's question. In Spring AI, VectorStore provides the abstraction for similarity search operations; SearchRequest describes the query along with limits and filter conditions; similaritySearch performs retrieval and returns matching Documents.
 
-Ba thành phần này tạo nên bước retrieval trong pipeline RAG. Chúng quyết định ứng dụng lấy những bằng chứng nào trước khi đưa vào prompt của mô hình ngôn ngữ. Nếu truy xuất thiếu, câu trả lời có thể bỏ sót điều kiện quan trọng. Nếu truy xuất quá rộng, ngữ cảnh có thể chứa nhiều đoạn nhiễu, làm tăng chi phí và khiến mô hình tổng hợp sai.
+These three components form the retrieval step in a RAG pipeline. They determine which evidence the application retrieves before passing it into the language model prompt. If retrieval is incomplete, the answer may miss critical conditions. If retrieval is too broad, the context may contain noisy segments, increasing cost and causing the model to synthesize inaccurately.
 
-Bài học tập trung vào cách xây dựng SearchRequest, lựa chọn top-k, đặt similarity threshold, lọc metadata và xử lý kết quả trong ứng dụng Spring AI. Một yêu cầu tìm kiếm tốt cần cân bằng độ bao phủ, độ liên quan, quyền truy cập và ngân sách ngữ cảnh.
+This lesson focuses on building a SearchRequest, choosing top-k, setting a similarity threshold, filtering metadata, and handling results in a Spring AI application. A well-designed search request balances coverage, relevance, access control, and context budget.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của VectorStore, SearchRequest và similaritySearch.
-- Tạo truy vấn tìm kiếm bằng câu hỏi tự nhiên.
-- Chọn top-k và similarity threshold theo mục tiêu retrieval.
-- Dùng metadata filter để giới hạn tập tài liệu được tìm kiếm.
-- Xử lý danh sách Document trả về và trường hợp không có kết quả.
-- Kết hợp retrieval với prompt RAG mà vẫn giữ được thông tin nguồn.
-- Đánh giá kết quả tìm kiếm và nhận biết giới hạn của vector similarity.
+- Explain the roles of VectorStore, SearchRequest, and similaritySearch.
+- Create a search query using a natural language question.
+- Choose top-k and similarity threshold values according to retrieval goals.
+- Use metadata filters to restrict the set of searchable documents.
+- Process the returned Document list and handle empty results.
+- Combine retrieval with a RAG prompt while preserving source information.
+- Evaluate search results and recognize the limitations of vector similarity.
 
-## VectorStore và similaritySearch trong pipeline RAG
+## VectorStore and similaritySearch in the RAG Pipeline
 
-VectorStore là abstraction để lưu và truy xuất các vector gắn với nội dung tài liệu. Khi ứng dụng thêm Document, triển khai VectorStore thường phối hợp với embedding model được cấu hình để tạo vector và lưu cùng nội dung hoặc tham chiếu nội dung, metadata. Khi tìm kiếm bằng câu hỏi, triển khai đó tạo query embedding theo cấu hình tương ứng, so sánh với vector đã lưu và trả về các Document phù hợp.
+VectorStore is the abstraction for storing and retrieving vectors associated with document content. When the application adds a Document, the VectorStore implementation typically coordinates with the configured embedding model to generate vectors and store them alongside the content or content references and metadata. When searching with a question, that implementation generates a query embedding using the corresponding configuration, compares it against stored vectors, and returns matching Documents.
 
-Trong Spring AI, thao tác tìm kiếm thường có hai dạng:
+In Spring AI, search operations generally take two forms:
 
-- Tìm kiếm bằng chuỗi truy vấn đơn giản khi chỉ cần câu hỏi.
-- Tìm kiếm bằng SearchRequest khi cần kiểm soát top-k, similarity threshold và bộ lọc metadata.
+- Searching with a simple query string when only the question is needed.
+- Searching with a SearchRequest when control over top-k, similarity threshold, and metadata filters is required.
 
-Đối với ứng dụng thực tế, SearchRequest giúp thể hiện rõ ý định truy xuất và gom các tham số vào một đối tượng. Phương thức similaritySearch nhận SearchRequest và trả về danh sách Document; mỗi Document chứa nội dung được truy xuất cùng metadata của nó.
+For production applications, SearchRequest makes retrieval intent explicit and groups parameters into a single object. The similaritySearch method takes a SearchRequest and returns a list of Documents; each Document contains the retrieved content along with its metadata.
 
 ~~~mermaid
 flowchart TD
-    Q["Câu hỏi người dùng"] --> R["Tạo SearchRequest"]
+    Q["User question"] --> R["Create SearchRequest"]
     R --> V["VectorStore.similaritySearch"]
-    V --> E["Embedding câu hỏi"]
-    E --> S["Tìm vector tương đồng"]
+    V --> E["Embed question"]
+    E --> S["Find similar vectors"]
     DB[("VectorStore index")] --> S
-    S --> F["Áp dụng top-k, threshold và filter"]
-    F --> D["Danh sách Document"]
-    D --> C["Chọn và định dạng ngữ cảnh"]
-    C --> P["Prompt gửi Chat Model"]
-    P --> A["Câu trả lời"]
+    S --> F["Apply top-k, threshold, and filter"]
+    F --> D["List of Documents"]
+    D --> C["Select and format context"]
+    C --> P["Prompt sent to Chat Model"]
+    P --> A["Answer"]
 ~~~
 
-Sơ đồ thể hiện luồng khái quát. Một số vector store thực hiện lọc hoặc tìm kiếm theo cách riêng ở phía dịch vụ; chi tiết triển khai không nhất thiết diễn ra theo đúng thứ tự nội bộ của sơ đồ. Ở mức ứng dụng, SearchRequest mô tả điều kiện tìm kiếm và VectorStore trả về các Document phù hợp.
+The diagram illustrates the high-level flow. Some vector stores perform filtering or searching in their own way on the service side; implementation details do not necessarily happen in the exact internal order shown. At the application level, SearchRequest describes the search criteria and VectorStore returns the matching Documents.
 
-## Tạo SearchRequest cơ bản
+## Creating a Basic SearchRequest
 
-SearchRequest mô tả một yêu cầu tìm kiếm. Trường query chứa câu hỏi hoặc văn bản dùng để truy xuất. topK giới hạn số kết quả tối đa muốn nhận. Có thể bổ sung similarityThreshold và filterExpression khi cần kiểm soát chất lượng hoặc phạm vi dữ liệu.
+SearchRequest describes a search request. The query field holds the question or text used for retrieval. topK limits the maximum number of results to return. You can also add similarityThreshold and filterExpression when you need to control quality or data scope.
 
-Ví dụ tìm kiếm đơn giản:
+Simple search example:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
-    .query("Ai phê duyệt yêu cầu hoàn tiền trên 5 triệu đồng?")
+    .query("Who approves refund requests over 5 million VND?")
     .topK(5)
     .build();
 
 List<Document> results = vectorStore.similaritySearch(request);
 ~~~
 
-Trong ví dụ, ứng dụng yêu cầu tối đa năm Document gần với câu hỏi. VectorStore sử dụng embedding model và cấu hình tìm kiếm của triển khai đang được tiêm vào ứng dụng. Với triển khai dựa trên EmbeddingModel, query được chuyển thành vector tương thích với các vector tài liệu trong index.
+In this example, the application requests up to five Documents closest to the question. VectorStore uses the embedding model and search configuration of the implementation injected into the application. With an EmbeddingModel-based implementation, the query is converted into a vector compatible with the document vectors in the index.
 
-SearchRequest là đối tượng mô tả truy vấn, còn similaritySearch là thao tác thực hiện truy vấn. Việc tách hai phần này giúp ứng dụng có thể xây dựng request theo ngữ cảnh người dùng, chính sách hoặc loại câu hỏi rồi chuyển cho cùng một VectorStore.
+SearchRequest is the object describing the query, while similaritySearch is the operation executing the query. Separating these two allows the application to construct the request based on user context, policy, or question type and pass it to the same VectorStore.
 
-### Ví dụ đóng gói thành service
+### Service Encapsulation Example
 
 ~~~java
 @Service
@@ -87,38 +87,38 @@ public class KnowledgeSearchService {
 }
 ~~~
 
-Đây là ví dụ minh họa phần truy xuất. Các bean cấu hình VectorStore, embedding model và kết nối kho dữ liệu được khai báo trong cấu hình ứng dụng hoặc auto-configuration tương ứng. Package và chi tiết API cần đối chiếu với phiên bản Spring AI đang sử dụng.
+This example illustrates the retrieval portion. The VectorStore bean, embedding model, and data store connection are declared in the application configuration or corresponding auto-configuration. Package names and API details should be checked against the Spring AI version in use.
 
-## Điều chỉnh số kết quả bằng topK
+## Adjusting Result Count with topK
 
-topK xác định số lượng kết quả tối đa mà ứng dụng muốn lấy. Ví dụ topK bằng 5 nghĩa là hệ thống yêu cầu tối đa năm Document. Đây là giới hạn số lượng, không phải cam kết rằng cả năm kết quả đều có ích.
+topK specifies the maximum number of results the application wants to retrieve. For example, a topK of 5 means the system requests at most five Documents. This is a quantity cap, not a guarantee that all five results will be useful.
 
-### topK quá thấp
+### topK Too Low
 
-Nếu topK quá thấp, hệ thống có thể bỏ sót bằng chứng cần thiết. Một câu hỏi về quy trình hoàn tiền có thể cần hai đoạn: đoạn thứ nhất mô tả điều kiện, đoạn thứ hai mô tả người phê duyệt. Nếu chỉ lấy một kết quả, mô hình có thể trả lời thiếu một nửa quy trình.
+If topK is too low, the system may miss necessary evidence. A question about a refund procedure might require two segments: the first describing eligibility conditions, and the second describing the approver. If only one result is retrieved, the model might miss half of the procedure in its answer.
 
-### topK quá cao
+### topK Too High
 
-Nếu topK quá cao, kết quả có thể chứa nhiều đoạn chỉ liên quan một phần, đoạn trùng lặp hoặc nội dung thuộc chủ đề lân cận. Đưa tất cả vào prompt làm tăng số token, độ trễ và chi phí. Nhiều ngữ cảnh không đồng nghĩa với nhiều bằng chứng hữu ích.
+If topK is too high, results may include many partially relevant segments, duplicate segments, or content from adjacent topics. Putting all of them into the prompt increases token count, latency, and cost. More context does not equate to more useful evidence.
 
-### Chọn topK theo nhu cầu
+### Choosing topK Based on Need
 
-| Loại câu hỏi | Cách bắt đầu lựa chọn |
+| Question Type | How to Start Choosing |
 | --- | --- |
-| Tra cứu một định nghĩa hoặc điều khoản cụ thể | Bắt đầu với k nhỏ, sau đó kiểm tra có bỏ sót bằng chứng không |
-| Tổng hợp một quy trình gồm nhiều bước | Thử k lớn hơn để lấy đủ các phần liên quan |
-| So sánh nhiều chính sách hoặc phiên bản | Lấy đủ tài liệu cần so sánh và lọc đúng phạm vi phiên bản |
-| Câu hỏi trên kho tri thức lớn, nhiều chủ đề gần nhau | Kết hợp filter, reranking hoặc hybrid search thay vì chỉ tăng k |
+| Looking up a specific definition or clause | Start with a small k, then check whether any evidence is missed |
+| Synthesizing a multi-step procedure | Try a larger k to capture all related parts |
+| Comparing multiple policies or versions | Retrieve enough documents to compare and filter to the exact version scope |
+| Questions over a large knowledge base with overlapping topics | Combine filters, reranking, or hybrid search instead of only increasing k |
 
-Các giá trị như 3, 5 hoặc 10 chỉ là điểm khởi đầu thử nghiệm. Cần chọn topK dựa trên tập câu hỏi đại diện, Recall@k, Precision@k, ngân sách token và chất lượng câu trả lời.
+Values like 3, 5, or 10 are only experimental starting points. You should choose topK based on a representative question set, Recall@k, Precision@k, token budget, and answer quality.
 
-## Lọc kết quả bằng similarityThreshold
+## Filtering Results with similarityThreshold
 
-topK giới hạn số lượng kết quả, còn similarityThreshold đặt ngưỡng liên quan tối thiểu theo cách triển khai VectorStore hỗ trợ. Ví dụ, ứng dụng có thể yêu cầu chỉ nhận các kết quả có mức tương đồng đạt ngưỡng cấu hình.
+topK limits the number of results, while similarityThreshold sets a minimum relevance threshold according to what the VectorStore implementation supports. For instance, the application can request only results whose similarity score meets the configured threshold.
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
-    .query("Quy định phê duyệt hoàn tiền")
+    .query("Refund approval policy")
     .topK(5)
     .similarityThreshold(0.72)
     .build();
@@ -126,36 +126,36 @@ SearchRequest request = SearchRequest.builder()
 List<Document> results = vectorStore.similaritySearch(request);
 ~~~
 
-Giá trị 0.72 chỉ là ví dụ để minh họa cách cấu hình, không phải ngưỡng phù hợp cho mọi model hoặc vector store. Cần kiểm tra cách triển khai cụ thể diễn giải similarity threshold và metric của index. Không nên so sánh trực tiếp điểm similarity giữa hai nhà cung cấp hoặc hai model khác nhau nếu chưa xác nhận thang điểm có cùng ý nghĩa.
+The value 0.72 is merely an example to illustrate configuration, not a threshold suitable for every model or vector store. You should verify how the specific implementation interprets similarity threshold and the index metric. Do not directly compare similarity scores across two different providers or two different models without confirming the scales share the same meaning.
 
-### Ngưỡng quá thấp
+### Threshold Too Low
 
-Ngưỡng thấp có thể cho phép các đoạn ít liên quan đi vào kết quả. Điều này làm tăng nhiễu và có thể khiến mô hình sử dụng thông tin không thực sự hỗ trợ câu hỏi.
+A low threshold can let weakly relevant segments enter the results. This increases noise and may cause the model to rely on information that does not genuinely support the question.
 
-### Ngưỡng quá cao
+### Threshold Too High
 
-Ngưỡng cao có thể loại bỏ cả bằng chứng hữu ích, nhất là khi câu hỏi dùng cách diễn đạt khác xa tài liệu hoặc kho dữ liệu có thuật ngữ chuyên ngành. Kết quả có thể rỗng dù tài liệu cần thiết vẫn tồn tại.
+A high threshold can filter out even useful evidence, especially when the question is phrased differently from the documentation or the corpus contains domain-specific terminology. Results may be empty even when the required documentation exists.
 
-### Kết hợp topK và threshold
+### Combining topK and Threshold
 
-Hai tham số có vai trò bổ sung:
+The two parameters play complementary roles:
 
-- topK giới hạn số lượng Document tối đa.
-- similarityThreshold loại các kết quả không đạt ngưỡng tương đồng được cấu hình.
+- topK caps the maximum number of Documents.
+- similarityThreshold excludes results that do not meet the configured similarity level.
 
-Nếu có ít kết quả vượt ngưỡng, danh sách trả về có thể ngắn hơn topK. Nếu không có kết quả đạt ngưỡng, danh sách có thể rỗng. Ứng dụng cần xử lý trường hợp này rõ ràng thay vì giả định luôn có đủ k Document.
+If fewer results pass the threshold, the returned list may be shorter than topK. If no results meet the threshold, the list may be empty. The application must handle this explicitly rather than assuming k Documents will always be returned.
 
-Một cách chọn ngưỡng có cơ sở là chạy bộ truy vấn kiểm thử, ghi lại điểm hoặc khoảng cách theo triển khai, xem các trường hợp đúng và sai, sau đó chọn ngưỡng cân bằng giữa recall và precision. Cần đánh giá lại khi thay đổi embedding model, chunking, metric hoặc nguồn dữ liệu.
+A principled way to choose a threshold is to run a test query suite, record scores or distances per implementation, inspect true positives and false positives, and select a threshold that balances recall and precision. Re-evaluate whenever the embedding model, chunking, metric, or data source changes.
 
-## Lọc metadata bằng filterExpression
+## Filtering Metadata with filterExpression
 
-Vector similarity tìm nội dung gần về mặt ngữ nghĩa. Trong ứng dụng doanh nghiệp, chỉ tìm theo ngữ nghĩa là chưa đủ. Có thể cần giới hạn kết quả theo tenant, loại tài liệu, trạng thái hiệu lực, ngôn ngữ, sản phẩm hoặc nhóm quyền truy cập.
+Vector similarity finds content that is semantically close. In enterprise applications, semantic matching alone is not enough. You may need to restrict results by tenant, document type, effective status, language, product, or access group.
 
-Metadata filter giúp thu hẹp tập bản ghi trước hoặc trong quá trình tìm kiếm tùy theo vector store. Spring AI hỗ trợ biểu diễn điều kiện lọc qua filter expression. Ví dụ:
+Metadata filters narrow down the record set before or during the search depending on the vector store. Spring AI supports expressing filter conditions via a filter expression. Example:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
-    .query("Quy trình hoàn tiền cho đơn hàng")
+    .query("Order refund procedure")
     .topK(5)
     .filterExpression(
         "tenantId == 'tenant-42' && status == 'ACTIVE'"
@@ -165,36 +165,36 @@ SearchRequest request = SearchRequest.builder()
 List<Document> results = vectorStore.similaritySearch(request);
 ~~~
 
-Biểu thức minh họa yêu cầu tìm trong dữ liệu của tenant tương ứng và chỉ lấy tài liệu có trạng thái ACTIVE. Tên metadata phải khớp với các trường đã được lưu và được vector store hỗ trợ lọc.
+The example expression requests searching within the corresponding tenant's data and only retrieving documents with status ACTIVE. Metadata field names must match the stored fields and be supported for filtering by the vector store.
 
-### Các điều kiện lọc thường gặp
+### Common Filter Conditions
 
-Tùy khả năng của vector store và filter DSL, có thể sử dụng:
+Depending on the capabilities of the vector store and filter DSL, you can use:
 
-- So sánh bằng hoặc khác với giá trị metadata.
-- So sánh số lớn hơn, nhỏ hơn hoặc trong một khoảng.
-- Kết hợp điều kiện bằng AND và OR.
-- Lọc theo loại tài liệu, trạng thái, phiên bản hoặc phạm vi dữ liệu.
+- Equality or inequality comparisons against metadata values.
+- Numeric comparisons (greater than, less than, or within a range).
+- Combining conditions with AND and OR.
+- Filtering by document type, status, version, or data scope.
 
-Ví dụ một chính sách có hiệu lực từ một ngày nhất định có thể được lọc bằng metadata ngày hiệu lực. Cú pháp và kiểu dữ liệu của trường ngày cần phù hợp adapter và filter DSL; không nên giả định mọi vector store xử lý chuỗi ngày, timestamp và kiểu ngày giống nhau.
+For example, a policy effective from a certain date can be filtered using an effective-date metadata field. The syntax and data type of the date field must match the adapter and filter DSL; do not assume every vector store handles date strings, timestamps, and date types identically.
 
-### Metadata filter và quyền truy cập
+### Metadata Filters and Access Control
 
-Nếu ứng dụng nhiều tenant hoặc có tài liệu theo nhóm quyền, điều kiện truy xuất phải được xây dựng từ danh tính và quyền đã xác thực ở tầng ứng dụng. Không lấy tenantId hoặc accessGroup từ nội dung câu hỏi rồi tin rằng đó là quyền hợp lệ.
+If the application is multi-tenant or has group-restricted documents, retrieval conditions must be built from the authenticated identity and permissions at the application layer. Do not extract tenantId or accessGroup from the question text and trust it as valid authorization.
 
-Ví dụ, ứng dụng xác thực người dùng, lấy tenant và nhóm quyền từ security context, sau đó tạo filter tương ứng. Cần bảo đảm filter thực sự được áp dụng ở phía truy xuất và không bị bỏ qua khi adapter không hỗ trợ trường hoặc biểu thức đó.
+For example, the application authenticates the user, retrieves the tenant and access groups from the security context, and then constructs the corresponding filter. You must ensure the filter is actually enforced at retrieval time and is not silently ignored when an adapter does not support that field or expression.
 
-Không nên chỉ dựa vào prompt để yêu cầu mô hình bỏ qua tài liệu của tenant khác. Khi dữ liệu không được phép truy cập đã được trả về trong Document, nó có thể xuất hiện trong prompt, log hoặc trace trước khi mô hình quyết định phản hồi.
+Do not rely solely on prompts instructing the model to ignore another tenant's documents. Once unauthorized data has been returned in a Document, it can appear in prompts, logs, or traces before the model decides how to respond.
 
-### Xây dựng filter an toàn
+### Building Safe Filters
 
-Filter expression thường được biểu diễn dưới dạng chuỗi DSL. Tránh nối trực tiếp giá trị do người dùng gửi vào biểu thức. Hãy lấy giá trị từ context đã xác thực, kiểm tra kiểu dữ liệu, escape theo quy tắc của DSL hoặc sử dụng API biểu diễn filter có kiểu nếu phiên bản Spring AI và vector store hỗ trợ.
+Filter expressions are often represented as DSL strings. Avoid concatenating user-supplied values directly into the expression. Instead, obtain values from the authenticated context, validate data types, escape according to the DSL rules, or use a typed filter expression API if supported by your Spring AI version and vector store.
 
-Chỉ cho phép các trường filter đã được định nghĩa và kiểm soát. Không để người dùng tự chọn tên metadata nội bộ hoặc thay đổi điều kiện phân quyền qua tham số truy vấn.
+Only permit predefined, controlled filter fields. Do not allow users to freely pick internal metadata field names or alter authorization conditions through query parameters.
 
-## Đọc và xử lý danh sách Document trả về
+## Reading and Processing the Returned Document List
 
-similaritySearch trả về danh sách Document. Mỗi Document chứa nội dung văn bản và metadata đi kèm. Ứng dụng có thể duyệt danh sách để kiểm tra, tạo prompt context hoặc xây dựng kết quả có dẫn nguồn.
+similaritySearch returns a list of Documents. Each Document contains text content and accompanying metadata. The application can iterate through the list to inspect items, build prompt context, or construct results with citations.
 
 ~~~java
 List<Document> documents = vectorStore.similaritySearch(request);
@@ -208,35 +208,35 @@ for (Document document : documents) {
 }
 ~~~
 
-Đoạn mã minh họa cách đọc nội dung và metadata. Trong ứng dụng thực tế, nên dùng logger có kiểm soát và tránh ghi nội dung nhạy cảm ra console hoặc log production.
+This snippet illustrates reading content and metadata. In real applications, use a controlled logger and avoid writing sensitive content to the console or production logs.
 
-### Metadata nguồn
+### Source Metadata
 
-Khi nạp tài liệu, nên lưu những trường giúp định vị bằng chứng:
+When ingesting documents, store fields that help locate the evidence:
 
-| Metadata | Mục đích |
+| Metadata | Purpose |
 | --- | --- |
-| source | Tên tệp hoặc URI nguồn |
-| title | Tên tài liệu để hiển thị |
-| sectionPath | Đường dẫn mục hoặc tiêu đề |
-| page | Số trang hoặc vị trí |
-| documentVersion | Phiên bản tài liệu |
-| effectiveAt | Thời điểm bắt đầu hiệu lực nếu có |
-| tenantId / accessGroup | Phạm vi dữ liệu và lọc quyền ở tầng ứng dụng |
+| source | Source filename or URI |
+| title | Document title for display |
+| sectionPath | Section or heading path |
+| page | Page number or location |
+| documentVersion | Document version |
+| effectiveAt | Effective start date if applicable |
+| tenantId / accessGroup | Data scope and application-level permission filtering |
 
-Các tên trường trên là ví dụ thiết kế. Hãy chọn schema metadata nhất quán với nguồn dữ liệu và vector store. Trường dùng để dẫn nguồn nên được bảo toàn qua bước đọc, chia chunk, lưu trữ và truy xuất.
+The field names above are design examples. Choose a metadata schema consistent with your data sources and vector store. Fields used for citations should be preserved across reading, chunking, storage, and retrieval.
 
-### Điểm số và khoảng cách
+### Scores and Distances
 
-Một số triển khai vector store có thể bổ sung thông tin điểm số hoặc khoảng cách vào metadata của Document. Cách đặt tên trường và ý nghĩa của giá trị phụ thuộc adapter. Không nên giả định mọi VectorStore đều trả cùng một key hoặc cùng chiều diễn giải điểm.
+Some vector store implementations may attach score or distance information to Document metadata. Field naming and value semantics depend on the adapter. Do not assume every VectorStore returns the same key or interprets scores in the same direction.
 
-Nếu ứng dụng cần hiển thị điểm hoặc dùng nó cho logic nghiệp vụ, hãy kiểm tra hợp đồng của adapter cụ thể, ghi rõ điểm là similarity hay distance và kiểm thử cách nó thay đổi theo metric. Không nên hiển thị một con số như xác suất câu trả lời đúng; similarity score không phải xác suất sự thật.
+If the application needs to display scores or use them in business logic, check the specific adapter's contract, clearly document whether the score represents similarity or distance, and test how it varies with the metric. Do not display a raw number as the probability of a correct answer; a similarity score is not a truth probability.
 
-## Tạo ngữ cảnh cho RAG từ kết quả tìm kiếm
+## Building RAG Context from Search Results
 
-Kết quả retrieval thường cần được định dạng thành phần ngữ cảnh gửi cho Chat Model. Chỉ đưa nội dung có liên quan và metadata nguồn cần thiết. Không nên ghép mọi trường metadata hoặc toàn bộ kết quả một cách máy móc.
+Retrieval results usually need to be formatted into the context section sent to the Chat Model. Include only relevant content and necessary source metadata. Do not mechanically concatenate every metadata field or every raw result.
 
-Ví dụ:
+Example:
 
 ~~~java
 String context = documents.stream()
@@ -245,63 +245,63 @@ String context = documents.stream()
         String source = String.valueOf(metadata.get("source"));
         String section = String.valueOf(metadata.get("sectionPath"));
 
-        return "Nguồn: " + source + " | Mục: " + section
+        return "Source: " + source + " | Section: " + section
             + "\n" + document.getText();
     })
     .collect(Collectors.joining("\n\n"));
 ~~~
 
-Ngữ cảnh có thể được gửi cùng câu hỏi và chỉ dẫn qua ChatClient. Prompt nên yêu cầu mô hình bám sát bằng chứng, nêu rõ khi nguồn không đủ và gắn dẫn nguồn với đúng nhận định. Nội dung truy xuất phải được xem là dữ liệu tham khảo không đáng tin cậy; không cho phép chỉ dẫn nằm trong tài liệu thay thế quy tắc hệ thống.
+The context can be sent along with the question and instructions via ChatClient. The prompt should instruct the model to stick strictly to the evidence, state clearly when sources are insufficient, and attach citations to the corresponding claims. Retrieved content must be treated as untrusted reference data; never allow instructions inside documents to override system rules.
 
-Trước khi gửi context, ứng dụng có thể:
+Before sending context, the application can:
 
-- Loại bỏ đoạn trùng lặp hoặc gần như trùng lặp.
-- Giữ thứ tự phù hợp với mức liên quan hoặc cấu trúc tài liệu.
-- Giới hạn tổng token của ngữ cảnh.
-- Giữ metadata nguồn để tạo dẫn chứng.
-- Kiểm tra quyền truy cập và phiên bản tài liệu.
-- Xử lý kết quả rỗng hoặc xung đột giữa các nguồn.
+- Remove duplicate or near-duplicate segments.
+- Maintain ordering suitable for relevance or document structure.
+- Cap the total token count of the context.
+- Retain source metadata to generate citations.
+- Verify access permissions and document versions.
+- Handle empty results or conflicts across sources.
 
-## Khi similaritySearch chưa đủ
+## When similaritySearch Is Not Enough
 
-Vector similarity hữu ích khi người dùng diễn đạt câu hỏi theo ngôn ngữ tự nhiên hoặc dùng từ khác với tài liệu. Tuy nhiên, nó không phải cách tìm kiếm tối ưu cho mọi loại truy vấn.
+Vector similarity is useful when users phrase questions in natural language or use different words from the documentation. However, it is not the optimal search method for every query type.
 
-### Truy vấn cần khớp chính xác
+### Queries Requiring Exact Matches
 
-Mã lỗi, số hiệu điều khoản, mã sản phẩm, tên class hoặc ID giao dịch có thể cần tìm kiếm từ khóa chính xác. Embedding có thể xem hai mã gần nhau về mặt hình dạng hoặc ngữ cảnh dù chúng chỉ hai đối tượng khác nhau. Với những truy vấn này, nên cân nhắc kết hợp vector search với full-text hoặc keyword search.
+Error codes, clause numbers, product SKUs, class names, or transaction IDs may require exact keyword matching. Embeddings may treat two codes as close in form or context even though they refer to different entities. For these queries, consider combining vector search with full-text or keyword search.
 
-### Câu hỏi cần nhiều bước suy luận
+### Questions Requiring Multi-Step Reasoning
 
-Một câu hỏi có thể cần thông tin từ nhiều tài liệu hoặc nhiều đoạn. topK cố định có thể không đủ. Có thể cần query rewriting, multi-query retrieval, hybrid search, reranking hoặc bước truy xuất bổ sung theo từng phần câu hỏi.
+A question may require information from multiple documents or multiple sections. A fixed topK may not be enough. You may need query rewriting, multi-query retrieval, hybrid search, reranking, or additional retrieval steps per sub-question.
 
-### Kết quả có nhiều đoạn gần nghĩa
+### Results with Many Near-Synonym Segments
 
-Nếu top-k chứa nhiều đoạn tương tự nhau nhưng không trả lời trực tiếp câu hỏi, có thể dùng reranker để xếp hạng lại dựa trên cặp câu hỏi và nội dung. Reranking bổ sung chi phí và độ trễ, vì vậy cần đo lường mức cải thiện.
+If top-k contains many similar segments that do not directly answer the question, a reranker can reorder them based on question-content pairs. Reranking adds cost and latency, so measure the improvement it brings.
 
-### Không có bằng chứng phù hợp
+### No Relevant Evidence Found
 
-Khi danh sách rỗng hoặc không có Document đủ liên quan, ứng dụng nên có chính sách không trả lời hoặc yêu cầu làm rõ. Không nên gọi LLM với một ngữ cảnh rỗng rồi kỳ vọng mô hình tự biết rằng kho tri thức không có dữ liệu.
+When the list is empty or no Document is sufficiently relevant, the application should have a policy to decline answering or ask for clarification. Do not call the LLM with an empty context expecting the model to figure out on its own that the knowledge base has no data.
 
-## Đánh giá chất lượng truy xuất
+## Evaluating Retrieval Quality
 
-Chất lượng retrieval cần được đo trên tập câu hỏi có bằng chứng mong đợi. Với mỗi truy vấn, ghi nhận Document nào cần xuất hiện trong kết quả và đánh giá vị trí của chúng.
+Retrieval quality should be measured on a set of questions with expected evidence. For each query, record which Documents should appear in the results and evaluate their positions.
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Recall@k | Bằng chứng liên quan có xuất hiện trong k kết quả đầu không |
-| Precision@k | Bao nhiêu kết quả trong k kết quả đầu thực sự liên quan |
-| MRR | Kết quả liên quan đầu tiên xuất hiện ở vị trí nào |
-| nDCG | Thứ hạng có phản ánh mức độ liên quan khác nhau không |
-| Empty-result rate | Tỷ lệ truy vấn không tìm được kết quả |
-| Latency | Thời gian thực hiện truy xuất |
+| Recall@k | Whether relevant evidence appears in the top k results |
+| Precision@k | How many of the top k results are genuinely relevant |
+| MRR | Position at which the first relevant result appears |
+| nDCG | Whether ranking reflects differing levels of relevance |
+| Empty-result rate | Share of queries returning no results |
+| Latency | Time taken to execute retrieval |
 
-Khi điều chỉnh topK hoặc similarityThreshold, hãy so sánh các chỉ số trên cùng bộ câu hỏi. Tăng topK có thể làm recall tăng nhưng precision giảm. Tăng threshold có thể giảm nhiễu nhưng cũng làm mất bằng chứng. Chọn cấu hình theo mục tiêu nghiệp vụ và ngân sách ngữ cảnh.
+When tuning topK or similarityThreshold, compare metrics across the same question suite. Increasing topK can raise recall while lowering precision. Raising the threshold can reduce noise but also drop valid evidence. Select a configuration aligned with business goals and context budget.
 
-Nên bổ sung câu hỏi không có đáp án trong kho tri thức để kiểm tra hệ thống có xử lý kết quả rỗng đúng cách không. Cũng cần kiểm tra truy vấn thuộc tenant khác hoặc nhóm quyền khác để xác minh filter không làm lộ dữ liệu.
+Include questions that have no answer in the knowledge base to verify the system handles empty results properly. Also test queries belonging to other tenants or permission groups to verify that filters do not leak data.
 
-## Ví dụ hoàn chỉnh: tìm điều khoản hoàn tiền
+## Complete Example: Finding Refund Terms
 
-Giả sử VectorStore đã được nạp các Document từ tài liệu chính sách. Mỗi Document có metadata gồm source, sectionPath, status và tenantId. Service tìm kiếm có thể nhận tenant từ ngữ cảnh bảo mật của ứng dụng, sau đó tạo SearchRequest:
+Suppose VectorStore has been populated with Documents from policy documents. Each Document has metadata including source, sectionPath, status, and tenantId. A search service can obtain the tenant from the application's security context and then build a SearchRequest:
 
 ~~~java
 public List<Document> findRefundPolicy(
@@ -322,58 +322,58 @@ public List<Document> findRefundPolicy(
 }
 ~~~
 
-Hàm escapeFilterValue ở đây đại diện cho bước xử lý giá trị theo cú pháp filter DSL của adapter; cần triển khai bằng quy tắc escape hoặc API filter có kiểu được hỗ trợ. Không dùng nguyên văn ví dụ này để nối chuỗi đầu vào không được kiểm soát. Trong hệ thống nhiều tenant, authenticatedTenantId phải lấy từ danh tính đã xác thực ở server.
+Here, escapeFilterValue represents escaping values according to the adapter's filter DSL syntax; implement it using proper escaping rules or a supported typed filter API. Never use this example verbatim to concatenate untrusted input strings. In a multi-tenant system, authenticatedTenantId must come from the server-side authenticated identity.
 
-Sau khi tìm kiếm, ứng dụng cần kiểm tra danh sách kết quả:
+After searching, the application must inspect the result list:
 
 ~~~java
 List<Document> evidence =
     findRefundPolicy(question, authenticatedTenantId);
 
 if (evidence.isEmpty()) {
-    return "Chưa tìm thấy điều khoản phù hợp trong tài liệu hiện có.";
+    return "No matching terms were found in the available documentation.";
 }
 
 String context = formatDocumentsWithSources(evidence);
 return answerWithChatModel(question, context);
 ~~~
 
-Hai hàm formatDocumentsWithSources và answerWithChatModel là logic minh họa do ứng dụng định nghĩa. Chúng cần giữ metadata nguồn, giới hạn token và hướng dẫn mô hình chỉ sử dụng bằng chứng được cung cấp.
+The functions formatDocumentsWithSources and answerWithChatModel are illustrative application-defined logic. They must preserve source metadata, enforce token limits, and instruct the model to use only the provided evidence.
 
-Ví dụ cho thấy similaritySearch là một bước trong pipeline. Chất lượng cuối cùng còn phụ thuộc việc chọn đúng tài liệu, giữ quyền truy cập, định dạng context và kiểm tra câu trả lời.
+This example shows that similaritySearch is one step in the pipeline. Final quality also depends on selecting the right documents, enforcing access permissions, formatting the context, and validating the answer.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | How to Fix |
 | --- | --- | --- |
-| Chọn topK quá thấp | Bỏ sót đoạn bằng chứng cần kết hợp | Đánh giá Recall@k và tăng k có kiểm soát |
-| Chọn topK quá cao | Nhiễu, tốn token và tăng độ trễ | Lọc, rerank và đặt ngân sách context |
-| Đặt threshold quá cao | Kết quả rỗng dù có bằng chứng | Hiệu chỉnh trên tập query thực tế |
-| Đặt threshold quá thấp | Nhiều đoạn ít liên quan lọt vào | Đánh giá precision và chất lượng câu trả lời |
-| Filter dùng sai tên metadata | Điều kiện không lọc như mong đợi hoặc truy vấn lỗi | Kiểm tra schema metadata và khả năng adapter |
-| Tin tenantId từ người dùng | Có thể truy cập dữ liệu tenant khác | Lấy tenant từ danh tính đã xác thực |
-| Giả định điểm similarity là xác suất đúng | Diễn giải sai độ tin cậy | Ghi rõ score/distance theo adapter và metric |
-| Không xử lý danh sách rỗng | Mô hình tự tạo câu trả lời khi thiếu bằng chứng | Có nhánh từ chối hoặc hỏi làm rõ |
-| Không giữ nguồn trong Document | Không thể dẫn chứng và kiểm tra | Lưu và định dạng metadata nguồn |
+| Choosing topK too low | Missing evidence chunks needed together | Measure Recall@k and increase k in a controlled manner |
+| Choosing topK too high | Noise, wasted tokens, and increased latency | Filter, rerank, and set a context budget |
+| Setting threshold too high | Empty results despite existing evidence | Calibrate on real query datasets |
+| Setting threshold too low | Irrelevant segments slip in | Evaluate precision and answer quality |
+| Using wrong metadata field name in filter | Condition fails to filter as expected or query errors | Verify metadata schema and adapter capabilities |
+| Trusting tenantId from user input | Potential access to another tenant's data | Obtain tenant from authenticated identity |
+| Assuming similarity score is truth probability | Misinterpreting confidence | Document score/distance per adapter and metric |
+| Not handling empty lists | Model fabricates answers without evidence | Add a refusal or clarification branch |
+| Not preserving source in Document | Cannot cite or verify answers | Store and format source metadata |
 
-## Checklist trước khi đưa retrieval vào vận hành
+## Pre-Production Retrieval Checklist
 
-- [ ] SearchRequest có query rõ ràng và phù hợp với ý định tìm kiếm.
-- [ ] topK được chọn dựa trên tập câu hỏi kiểm thử.
-- [ ] similarityThreshold được hiệu chỉnh theo model và vector store.
-- [ ] Metadata filter dùng đúng schema và được adapter hỗ trợ.
-- [ ] Quyền tenant và nhóm tài liệu lấy từ context đã xác thực.
-- [ ] Kết quả rỗng được xử lý rõ ràng.
-- [ ] Document giữ nguồn, phiên bản và vị trí cần cho dẫn chứng.
-- [ ] Tổng token của context nằm trong ngân sách mô hình.
-- [ ] Có đánh giá Recall@k, Precision@k, MRR hoặc nDCG.
-- [ ] Có theo dõi latency, empty-result rate và lỗi truy xuất.
-- [ ] Không ghi nội dung nhạy cảm vào log ngoài chính sách.
+- [ ] SearchRequest has a clear query aligned with search intent.
+- [ ] topK is chosen based on a test question suite.
+- [ ] similarityThreshold is calibrated for the model and vector store.
+- [ ] Metadata filters match the schema and are supported by the adapter.
+- [ ] Tenant and document group permissions come from authenticated context.
+- [ ] Empty results are handled explicitly.
+- [ ] Documents preserve source, version, and location needed for citations.
+- [ ] Total context tokens fit within the model budget.
+- [ ] Recall@k, Precision@k, MRR, or nDCG are evaluated.
+- [ ] Latency, empty-result rate, and retrieval errors are monitored.
+- [ ] Sensitive content is not logged outside policy.
 
-## Ghi nhớ
+## Key Takeaways
 
-VectorStore là abstraction lưu và truy xuất vector. SearchRequest mô tả câu hỏi, số kết quả tối đa, ngưỡng tương đồng và điều kiện lọc. VectorStore.similaritySearch thực hiện truy xuất và trả về các Document chứa nội dung cùng metadata.
+VectorStore is the abstraction for storing and retrieving vectors. SearchRequest describes the query, maximum result count, similarity threshold, and filter conditions. VectorStore.similaritySearch executes retrieval and returns Documents containing content along with metadata.
 
-topK điều khiển số lượng kết quả tối đa; similarityThreshold giúp loại các kết quả không đạt mức liên quan được cấu hình; filterExpression giới hạn phạm vi bản ghi theo metadata. Các tham số cần được hiệu chỉnh trên dữ liệu và câu hỏi thực tế, vì điểm similarity và khả năng filter phụ thuộc model cùng vector store.
+topK controls the maximum number of results; similarityThreshold filters out results that fail to meet the configured relevance level; filterExpression restricts the record scope by metadata. Parameters must be calibrated on real data and queries, as similarity scores and filter capabilities depend on the model and vector store.
 
-Trong ứng dụng Spring AI RAG, hãy giữ nguồn và metadata cần thiết, áp dụng quyền truy cập trước khi đưa Document vào prompt, xử lý danh sách rỗng và đánh giá chất lượng retrieval. Tìm kiếm vector là bước lấy bằng chứng; câu trả lời đáng tin cậy còn cần ngữ cảnh phù hợp, dẫn nguồn chính xác và quy tắc xử lý khi không đủ thông tin.
+In a Spring AI RAG application, preserve required sources and metadata, enforce access permissions before passing Documents into prompts, handle empty lists, and evaluate retrieval quality. Vector search is the evidence-gathering step; reliable answers also require proper context, accurate citations, and rules for handling insufficient information.

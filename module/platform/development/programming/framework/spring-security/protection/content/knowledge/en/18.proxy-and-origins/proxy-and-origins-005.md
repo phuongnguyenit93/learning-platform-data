@@ -1,45 +1,45 @@
-# ForwardedHeaderFilter hoặc cấu hình container trong Servlet
+# ForwardedHeaderFilter or container configuration in Servlet
 
-> **Chương:** Proxy và nguồn gốc  
-> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — áp dụng CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session trong Spring Security, với các góc nhìn Servlet và Reactive.  
-> **Trọng tâm bài:** Lựa chọn và cấu hình **một cách xử lý forwarded headers đáng tin cho Spring MVC/Servlet**: dùng Spring Framework `ForwardedHeaderFilter` hay cơ chế native của servlet container, điển hình là Tomcat `RemoteIpValve`. Đánh giá hậu quả đối với URL công khai, redirect, login, OAuth2, HSTS, cookie, CSRF và chọn security chain.
+> **Chapter:** Proxy and origins  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — applying CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and session protection in Spring Security, with Servlet and Reactive perspectives.  
+> **Lesson focus:** Choosing and configuring **one trusted forwarded-header handling approach for Spring MVC/Servlet**: using Spring Framework's `ForwardedHeaderFilter` or the servlet container's native mechanism, typically Tomcat's `RemoteIpValve`. Assessing consequences for public URLs, redirects, login, OAuth2, HSTS, cookies, CSRF, and security chain selection.
 
-## 1. Mục tiêu học tập
+## 1. Learning outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao `HttpServletRequest` ở backend thường thấy `http://app.internal:8080` trong khi browser truy cập `https://portal.example.test`.
-2. Phân biệt tác dụng của **`ForwardedHeaderFilter`**, **`RemoteIpValve`/cơ chế native container** và **các bộ lọc Spring Security**.
-3. Chọn `server.forward-headers-strategy: framework`, `native` hoặc `none` theo topology và cấu hình trust boundary.
-4. Biết lúc nào cần `ForwardedHeaderFilter#setRemoveOnly(true)`, cấu hình thứ tự filter và tránh biến đổi metadata hai lần.
-5. Đánh giá `Forwarded` RFC 7239, `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port`, `X-Forwarded-Prefix`, `X-Forwarded-For` theo mức hỗ trợ từng chiến lược.
-6. Thiết lập trusted proxies/container settings thay vì lấy IP từ header tự khai rồi cấp quyền.
-7. Viết test Servlet kiểm tra scheme, host, port, `isSecure()` và redirect, đồng thời biết vì sao test đó **không thay thế** test chống header spoofing qua edge.
-8. Chẩn đoán lỗi HSTS, CSRF, login redirect, OAuth2 redirect URI, cookie, CORS hoặc security matcher khi dùng reverse proxy.
+1. Explain why backend `HttpServletRequest` commonly sees `http://app.internal:8080` while the browser accesses `https://portal.example.test`.
+2. Distinguish the effects of **`ForwardedHeaderFilter`**, **`RemoteIpValve`/native container mechanisms**, and **Spring Security filters**.
+3. Choose `server.forward-headers-strategy: framework`, `native`, or `none` based on topology and trust boundary setup.
+4. Know when `ForwardedHeaderFilter#setRemoveOnly(true)` is needed, configure filter ordering, and avoid transforming metadata twice.
+5. Evaluate `Forwarded` RFC 7239, `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port`, `X-Forwarded-Prefix`, and `X-Forwarded-For` by support level across strategies.
+6. Configure trusted proxies/container settings rather than reading IPs from self-declared headers to grant privileges.
+7. Write Servlet tests checking scheme, host, port, `isSecure()`, and redirects, while understanding why those tests **do not replace** anti-header-spoofing tests through the edge.
+8. Diagnose HSTS, CSRF, login redirect, OAuth2 redirect URI, cookie, CORS, or security matcher failures behind a reverse proxy.
 
-**Điều kiện an toàn tiên quyết:** Bất kể chọn framework hay native, **chỉ trusted proxy mới được cung cấp forwarding metadata tới ứng dụng**. `ForwardedHeaderFilter` và `RemoteIpValve` không thay thế host validation, network boundary hoặc xác thực người dùng.
+**Security prerequisite:** Regardless of choosing framework or native, **only trusted proxies may supply forwarding metadata to the application**. `ForwardedHeaderFilter` and `RemoteIpValve` do not replace host validation, network boundaries, or user authentication.
 
-## 2. Vấn đề: request thật và request backend thấy khác nhau
+## 2. Problem: real requests differ from what the backend sees
 
-Giả sử người dùng mở:
+Suppose a user opens:
 
 ```text
 https://portal.example.test/app/orders/42
 ```
 
-Sơ đồ triển khai:
+Deployment diagram:
 
 ```mermaid
 flowchart LR
     B["Browser\nhttps://portal.example.test/app/orders/42"] -->|"HTTPS :443"| P["Reverse proxy / Load balancer\nTLS termination"]
     P -->|"HTTP :8080\n/app/orders/42 -> /orders/42"| S["Spring Boot MVC\nServlet container"]
-    S --> F{"Chiến lược xử lý forwarded headers"}
+    S --> F{"Forwarded header strategy"}
     F -->|"framework"| H["ForwardedHeaderFilter"]
-    F -->|"native"| V["Container RemoteIpValve / tương đương"]
-    F -->|"none"| N["Giữ metadata backend"]
+    F -->|"native"| V["Container RemoteIpValve / equivalent"]
+    F -->|"none"| N["Keep backend metadata"]
 ```
 
-Trên socket backend, một request có thể có:
+On the backend socket, a request may look like:
 
 ```http
 GET /orders/42 HTTP/1.1
@@ -51,17 +51,17 @@ X-Forwarded-Prefix: /app
 X-Forwarded-For: 198.51.100.25
 ```
 
-Nếu **chưa** có xử lý metadata chuyển tiếp, một số phương thức Servlet có thể trả về:
+Without forwarding metadata handling, Servlet methods may return:
 
 ```text
 request.getScheme()     = "http"
 request.isSecure()      = false
 request.getServerName() = "app.internal"
 request.getServerPort() = 8080
-request.getRemoteAddr() = địa chỉ của proxy cuối
+request.getRemoteAddr() = address of the last proxy
 ```
 
-Điều người dùng thực sự thấy:
+What the user actually sees:
 
 ```text
 scheme      = https
@@ -70,68 +70,68 @@ public port = 443
 base path   = /app
 ```
 
-Cần khôi phục thông tin public cho **đúng mục đích**, như tạo `Location`, OAuth callback hoặc phát HSTS. Nhưng đồng thời phải **không tin header do client Internet có thể tự gán**.
+Public details must be restored for the **right purposes**, such as generating `Location`, OAuth callbacks, or emitting HSTS. Simultaneously, **never trust headers that Internet clients can inject themselves**.
 
-### 2.1. Những khái niệm dễ bị trộn
+### 2.1. Concepts easily confused
 
-| Khái niệm | Ví dụ | Cần lưu ý |
+| Concept | Example | Note |
 |---|---|---|
-| Public origin | `https://portal.example.test` | Scheme + hostname + port; **không gồm path** |
-| Public base URL | `https://portal.example.test/app` | Có thể gồm prefix triển khai |
-| Backend origin | `http://app.internal:8080` | Không được rò vào redirect/email/callback |
-| Remote TCP peer | IP proxy kết nối tới backend | Không mặc nhiên là IP người dùng cuối |
-| `X-Forwarded-For` | `198.51.100.25` hoặc chuỗi nhiều hop | Chỉ đáng tin qua trusted-proxy policy |
-| `Host` | Host/authority request gửi tới hop hiện tại | Phải được edge xác thực và ánh xạ vhost |
-| `Origin` | Nguồn trang web khởi tạo request | Dùng cho CORS/nguồn gốc, **khác target host** |
+| Public origin | `https://portal.example.test` | Scheme + hostname + port; **excludes path** |
+| Public base URL | `https://portal.example.test/app` | May include deployment prefix |
+| Backend origin | `http://app.internal:8080` | Must not leak into redirects/emails/callbacks |
+| Remote TCP peer | Proxy IP connecting to backend | Not automatically the end-user IP |
+| `X-Forwarded-For` | `198.51.100.25` or multi-hop chain | Trusted only through a trusted-proxy policy |
+| `Host` | Host/authority sent to current hop | Must be validated by edge and mapped to vhost |
+| `Origin` | Web source initiating the request | Used for CORS/origin checks, **differs from target host** |
 
-Origin `https://portal.example.test` khác `http://portal.example.test`. `https://portal.example.test:8443` cũng khác origin cổng 443; cookie không được scope theo TCP port nhưng redirect, CORS và OAuth callback có thể phụ thuộc cổng.
+Origin `https://portal.example.test` differs from `http://portal.example.test`. `https://portal.example.test:8443` also differs from the port 443 origin; cookies are not scoped by TCP port, yet redirects, CORS, and OAuth callbacks can depend on port.
 
-## 3. Hai con đường chính trong Servlet
+## 3. Two main paths in Servlet
 
-### 3.1. `ForwardedHeaderFilter` của Spring Framework
+### 3.1. Spring Framework's `ForwardedHeaderFilter`
 
-`ForwardedHeaderFilter` là **Servlet Filter** bọc request/response để các thành phần phía sau quan sát scheme, host, port, security state và xử lý một số redirect theo thông tin forwarded.
+`ForwardedHeaderFilter` is a **Servlet Filter** wrapping the request/response so downstream components see scheme, host, port, security state, and handle certain redirects per forwarded metadata.
 
-Đặc điểm:
+Characteristics:
 
-- Chạy trong **Servlet filter chain**, nên vị trí của filter trước các thành phần sử dụng scheme/host là quan trọng.
-- Có hỗ trợ header chuẩn `Forwarded` và các header `X-Forwarded-*` theo Spring Framework; chi tiết `X-Forwarded-Prefix` cần được kiểm thử với mapping thực tế.
-- Không tự nhận biết mọi IP/proxy nào đáng tin; chỉ xử lý dữ liệu **đã qua hạ tầng kiểm soát**.
-- Có chế độ **remove-only** để xóa header khỏi pipeline downstream mà không áp dụng giá trị.
-- Không thay `SecurityFilterChain`, `CsrfFilter`, authorization hoặc authentication.
+- Runs inside the **Servlet filter chain**, so placing the filter ahead of scheme/host-dependent components matters.
+- Supports standard `Forwarded` and `X-Forwarded-*` headers per Spring Framework; `X-Forwarded-Prefix` behavior should be tested against actual mappings.
+- Does not independently recognize which IPs/proxies are trusted; processes only data **already gated by controlled infrastructure**.
+- Supports **remove-only** mode to strip headers from the downstream pipeline without applying values.
+- Does not replace `SecurityFilterChain`, `CsrfFilter`, authorization, or authentication.
 
-### 3.2. Cơ chế native của container, ví dụ Tomcat `RemoteIpValve`
+### 3.2. Native container mechanisms, e.g., Tomcat `RemoteIpValve`
 
-`RemoteIpValve` là thành phần **Tomcat Valve**, hoạt động trong pipeline container, trước hoặc bên ngoài nhiều Servlet Filter. Nó có thể:
+`RemoteIpValve` is a **Tomcat Valve** operating in the container pipeline, before or outside many Servlet Filters. It can:
 
-- Sử dụng `X-Forwarded-For` để điều chỉnh địa chỉ remote theo chính sách trusted/internal proxies.
-- Sử dụng protocol header để phản ánh HTTPS/HTTP public theo cấu hình container.
-- Tùy phiên bản và cấu hình, xử lý host/port forwarding liên quan.
-- Tích hợp tốt với những yêu cầu ghi log remote IP hoặc xử lý ở tầng container.
+- Use `X-Forwarded-For` to adjust the remote address according to trusted/internal proxy policies.
+- Use a protocol header to reflect public HTTPS/HTTP per container configuration.
+- Depending on version and config, handle related host/port forwarding.
+- Integrate well with container-level remote IP logging or handling requirements.
 
-**Không được suy “native” hỗ trợ đầy đủ mọi loại header giống framework.** Tomcat có cấu hình header/trusted proxies riêng; `Forwarded` theo RFC 7239, `X-Forwarded-Prefix` và cách xử lý host/port có thể khác. Cần kiểm chứng bằng test thay vì chỉ nhìn tên property.
+**Never assume "native" supports every header identically to framework.** Tomcat has its own header/trusted-proxy configuration; RFC 7239 `Forwarded`, `X-Forwarded-Prefix`, and host/port handling can differ. Verify with tests instead of merely reading property names.
 
-### 3.3. Bảng so sánh để ra quyết định
+### 3.3. Comparison table for decision-making
 
-| Tiêu chí | Spring `ForwardedHeaderFilter` | Container native / Tomcat `RemoteIpValve` |
+| Criterion | Spring `ForwardedHeaderFilter` | Native container / Tomcat `RemoteIpValve` |
 |---|---|---|
-| Tầng chạy | Servlet Filter | Pipeline container / Valve |
-| Tích hợp Spring Boot | `forward-headers-strategy: framework` | `forward-headers-strategy: native` |
-| Nguồn metadata | `Forwarded`, nhiều `X-Forwarded-*` | Header theo cấu hình và container |
-| Trust proxy IP ngay trong thành phần | **Không phải cơ chế kiểm tra trusted CIDR** | Có thể cấu hình internal/trusted proxy patterns |
-| Xử lý client IP hiệu dụng | Không dùng filter như một trusted-client-IP resolver | Là một chức năng của Tomcat RemoteIpValve |
-| Path prefix public | Có hỗ trợ framework với các quy ước phù hợp | Không mặc định hỗ trợ giống Spring |
-| Trình tự áp dụng | Phải đủ sớm trước Spring Security/handler cần URL | Container xử lý trước Servlet filters tương ứng |
-| Remove-only | Có `setRemoveOnly(true)` | Không cùng API; xử lý theo container/proxy |
-| Hành vi redirect | Có wrapper xử lý một số redirect | Dựa vào giá trị container và response logic |
-| Rủi ro lớn | Tin header giả nếu edge chưa sanitize; filter đăng ký sai thứ tự | Trusted-proxy config sai; container/header support khác giả định |
-| Phù hợp khi | Spring kiểm soát URL/public prefix, hạ tầng đã sanitize | Muốn native remote IP handling và trust setup rõ ở container |
+| Execution layer | Servlet Filter | Container pipeline / Valve |
+| Spring Boot integration | `forward-headers-strategy: framework` | `forward-headers-strategy: native` |
+| Metadata sources | `Forwarded`, various `X-Forwarded-*` | Headers per container config |
+| Built-in proxy IP trust | **Not a trusted-CIDR validator** | Can configure internal/trusted proxy patterns |
+| Effective client IP resolution | Do not use filter as a trusted-client-IP resolver | Core feature of Tomcat RemoteIpValve |
+| Public path prefix | Framework support with matching conventions | Not supported like Spring by default |
+| Application ordering | Must run early before Spring Security/URL-building handlers | Container processes before Servlet filters |
+| Remove-only | Has `setRemoveOnly(true)` | No identical API; handled by container/proxy |
+| Redirect behavior | Wrapper adjusts certain redirects | Relies on container values and response logic |
+| Major risk | Trusts spoofed headers if edge fails to sanitize; misordered filter | Wrong trusted-proxy config; container/header support differs from assumptions |
+| Best fit when | Spring controls URLs/public prefixes and infra sanitizes headers | Native remote IP handling and clear container trust setup are desired |
 
-**Lựa chọn an toàn:** Chọn **một** chiến lược chịu trách nhiệm biến đổi request metadata, thống nhất với edge, rồi kiểm chứng trên environment thực. Không bật cả filter lẫn valve cho cùng metadata chỉ vì muốn “tăng bảo mật”.
+**Safe choice:** Pick **one** strategy responsible for transforming request metadata, align it with the edge, and verify in a real environment. Never enable both filter and valve for the same metadata thinking it "increases security".
 
-## 4. Trust boundary là điều kiện trước khi chọn chiến lược
+## 4. The trust boundary comes before choosing a strategy
 
-Một HTTP client bên ngoài hoàn toàn có thể thử:
+An external HTTP client can easily try:
 
 ```http
 GET /reset HTTP/1.1
@@ -142,75 +142,75 @@ X-Forwarded-Proto: https
 X-Forwarded-Host: evil.example
 ```
 
-Nếu proxy chuyển tiếp nguyên header hoặc backend cho phép gọi trực tiếp, một thành phần xử lý forwarding có thể chấp nhận thông tin **chưa được xác thực**.
+If the proxy forwards headers verbatim or the backend permits direct calls, any forwarding component may accept **unverified** information.
 
-### 4.1. Chuỗi xử lý đúng
+### 4.1. Correct processing flow
 
 ```mermaid
 flowchart TD
-    U["Client Internet chưa tin cậy"] --> E["Trusted edge\nxác minh Host/TLS/route"]
-    E --> A["Strip/overwrite incoming Forwarded và X-Forwarded-*"]
-    A --> P["Gắn public host/proto/port/prefix và client IP theo policy"]
-    P --> N["Chỉ cho trusted proxy kết nối backend"]
+    U["Untrusted Internet client"] --> E["Trusted edge\nverifies Host/TLS/route"]
+    E --> A["Strip/overwrite incoming Forwarded and X-Forwarded-*"]
+    A --> P["Attach public host/proto/port/prefix and client IP per policy"]
+    P --> N["Allow only trusted proxies to connect to backend"]
     N --> C{"Servlet strategy"}
     C --> F["ForwardedHeaderFilter"]
     C --> V["Native container valve"]
     F --> S["Spring Security + MVC"]
     V --> S
-    U -. "Direct-origin bypass bị chặn" .-> N
+    U -. "Direct-origin bypass blocked" .-> N
 ```
 
-Bốn điều kiện kiểm chứng:
+Four verification conditions:
 
-1. **Edge kiểm soát public Host** bằng vhost/allowlist và xử lý SNI theo thiết kế; không phản chiếu tùy ý `Host` hoặc `X-Forwarded-Host` từ Internet.
-2. **Edge strip hoặc overwrite** mọi forwarding metadata mà backend dùng, gồm `Forwarded` chuẩn, `X-Forwarded-*` và các biến thể vendor/custom thực tế.
-3. **Backend chặn direct-origin access** bằng firewall/security group, Kubernetes NetworkPolicy, service identity hoặc mTLS nếu cần.
-4. **Các proxy nhiều hop có hợp đồng rõ** về bên nào authoritative cho external scheme/host/port/client IP và cách mỗi hop thêm/sửa/giữ giá trị.
+1. **Edge controls public Host** via vhost/allowlist and SNI per design; never echo arbitrary `Host` or `X-Forwarded-Host` from the Internet.
+2. **Edge strips or overwrites** every forwarding metadata header consumed by the backend, including standard `Forwarded`, `X-Forwarded-*`, and actual vendor/custom variants.
+3. **Backend blocks direct-origin access** via firewall/security group, Kubernetes NetworkPolicy, service identity, or mTLS if needed.
+4. **Multi-hop proxies share an explicit contract** stating which hop is authoritative for external scheme/host/port/client IP and how each hop adds/modifies/preserves values.
 
-Một filter chỉ làm biến đổi request **không bảo đảm** bốn điều kiện này.
+A request-transforming filter alone **does not guarantee** these four conditions.
 
-### 4.2. Nhiều proxy: không “lấy XFF đầu tiên” một cách mù quáng
+### 4.2. Multiple proxies: never blindly "take the first XFF"
 
 ```text
 Browser -> CDN -> LB -> ingress -> Tomcat
 ```
 
-`X-Forwarded-For` có thể chứa nhiều phần tử. Nếu client gửi sẵn `X-Forwarded-For: 127.0.0.1` và edge không strip mà append, Tomcat có thể thấy một chuỗi chứa IP giả.
+`X-Forwarded-For` can hold multiple elements. If a client prepends `X-Forwarded-For: 127.0.0.1` and the edge appends instead of stripping, Tomcat may see a chain containing a forged IP.
 
-Khi xác định client IP, cần bắt đầu từ **remote TCP peer đáng tin**, xét các hop theo policy trusted/internal proxies và nguồn header đã được xác nhận. Trong cơ chế Tomcat, quy tắc nội bộ và trusted proxies được cấu hình theo regex/IP, không thể thay bằng việc tìm `127.0.0.1`/`10.` trong chuỗi rồi cấp quyền admin.
+When resolving client IP, start from the **trusted remote TCP peer**, inspect hops per trusted/internal proxy policy and confirmed header source. In Tomcat's mechanism, internal and trusted proxy rules are configured via regex/IPs, never replaced by searching for `127.0.0.1`/`10.` in the string to grant admin access.
 
-**Ngay cả effective client IP đáng tin vẫn không phải danh tính người dùng.** Authentication/authorization phải dựa vào principal và quyền thích hợp; IP restriction chỉ là lớp bổ sung.
+**Even a trusted effective client IP is not a user identity.** Authentication/authorization must rely on an appropriate principal and permissions; IP restrictions are only supplemental.
 
-## 5. Cấu hình Spring Boot: `framework`, `native`, `none`
+## 5. Spring Boot configuration: `framework`, `native`, `none`
 
-Spring Boot cung cấp property:
+Spring Boot provides the property:
 
 ```yaml
 server:
   forward-headers-strategy: framework
 ```
 
-Trong Spring Boot 3.x, các giá trị sử dụng phổ biến là:
+In Spring Boot 3.x, common values are:
 
-| Giá trị | Khi nào cân nhắc | Phải kiểm chứng |
+| Value | When to consider | Must verify |
 |---|---|---|
-| `none` | Không có forwarded metadata đáng tin hoặc muốn tự xác định canonical URL | Ứng dụng không vô tình tin header ở thành phần khác |
-| `framework` | Proxy đã sanitize, Spring Framework cần khôi phục scheme/host/port/prefix | Filter/Transformer đăng ký đúng; forwarded semantics & redirect |
-| `native` | Container có cơ chế đáng tin phù hợp và cần native remote IP/protocol handling | Container config, trusted-proxy policy, header/port/host support |
+| `none` | No trusted forwarded metadata or canonical URLs managed explicitly | App does not accidentally trust headers elsewhere |
+| `framework` | Proxy sanitizes headers; Spring Framework restores scheme/host/port/prefix | Filter/Transformer registered properly; forwarded semantics & redirects |
+| `native` | Container offers trusted handling and native remote IP/protocol handling is needed | Container config, trusted-proxy policy, header/port/host support |
 
-Đây là **lựa chọn chiến lược**, không phải ba lớp cần bật cùng lúc. Tùy phiên bản Spring Boot, web server, môi trường cloud và auto-configuration, giá trị mặc định có thể khác; đừng dựa vào một giả định “Boot luôn bật forwarding”.
+These are **mutually exclusive strategies**, not three layers to enable together. Depending on Spring Boot version, web server, cloud environment, and auto-configuration, defaults may differ; never assume "Boot always enables forwarding".
 
-### 5.1. Cấu hình cho ứng dụng Servlet dùng `ForwardedHeaderFilter`
+### 5.1. Configuration for a Servlet app using `ForwardedHeaderFilter`
 
 ```yaml
-# application.yml - minh họa khi edge đã sanitize headers.
+# application.yml - illustrative when edge already sanitizes headers.
 server:
   forward-headers-strategy: framework
 ```
 
-Spring Boot sẽ áp dụng cơ chế framework tương ứng cho Servlet; thông thường là `ForwardedHeaderFilter`. **Không khai báo thêm cùng một filter** nếu auto-configuration đã đăng ký nó.
+Spring Boot applies the matching framework mechanism for Servlet, typically `ForwardedHeaderFilter`. **Do not declare the same filter a second time** if auto-configuration already registers it.
 
-Ví dụ chuỗi proxy cấp:
+Example headers supplied by proxy:
 
 ```http
 X-Forwarded-Proto: https
@@ -219,20 +219,20 @@ X-Forwarded-Port: 443
 X-Forwarded-Prefix: /app
 ```
 
-Bạn cần kiểm chứng:
+Verify that:
 
-- Servlet thấy `getScheme() == "https"` và `isSecure() == true`.
-- `getServerName()` là host public đã được proxy xác minh.
-- `getServerPort()` nhận cổng public đúng, kể cả 8443 nếu dịch vụ dùng cổng tùy chỉnh.
-- Redirect `Location` không lộ `app.internal:8080` hoặc nhân đôi `/app`.
-- Security matcher và CSRF token flow không bị ảnh hưởng ngoài thiết kế.
+- Servlet sees `getScheme() == "https"` and `isSecure() == true`.
+- `getServerName()` is the public host verified by the proxy.
+- `getServerPort()` receives the right public port, including 8443 if using a custom port.
+- `Location` redirects do not leak `app.internal:8080` or duplicate `/app`.
+- Security matchers and CSRF token flows are unaffected outside intended design.
 
-### 5.2. Cấu hình cho Tomcat native
+### 5.2. Configuration for native Tomcat
 
-Ví dụ Spring Boot dùng Tomcat nhúng:
+Example using embedded Tomcat with Spring Boot:
 
 ```yaml
-# application.yml - minh họa native container.
+# application.yml - native container illustration.
 server:
   forward-headers-strategy: native
   tomcat:
@@ -242,52 +242,52 @@ server:
       protocol-header-https-value: https
 ```
 
-Cấu hình này **chưa đủ để chứng minh an toàn trong production**. Cần kiểm tra `internal-proxies`/`trusted-proxies` và cơ chế hạn chế network sources theo topology thực tế. Các property host/port/header khác phụ thuộc phiên bản Boot và container; nếu dùng cổng public không mặc định hoặc prefix rewrite, cần xác minh giá trị cuối thay vì tin cấu hình đã bao phủ.
+This config **is not enough to prove production safety**. Inspect `internal-proxies`/`trusted-proxies` and network-source restrictions matching the actual topology. Other host/port/header properties depend on Boot and container versions; when using non-default public ports or prefix rewrites, verify final outputs rather than assuming config covers them.
 
-Điểm cần nhớ:
+Points to remember:
 
-- `RemoteIpValve` xử lý remote address/protocol theo cấu hình, không phải một `CsrfFilter`.
-- Hành vi có thể khác `ForwardedHeaderFilter` đối với `Forwarded` chuẩn hoặc `X-Forwarded-Prefix`.
-- Trusted-proxy regex sai rộng có thể khiến nguồn không tin cậy được nâng lên thành proxy.
-- Nếu đường đi là CDN → LB → ingress, hãy đối chiếu chuỗi XFF thực và peer IP ở từng hop khi viết chính sách trusted proxies.
-- Không đặt `forward-headers-strategy: framework` song song với native valve trùng chức năng mà không có lý do và test.
+- `RemoteIpValve` handles remote address/protocol per configuration; it is not a `CsrfFilter`.
+- Behavior can differ from `ForwardedHeaderFilter` for standard `Forwarded` or `X-Forwarded-Prefix`.
+- An overly broad trusted-proxy regex can promote untrusted sources into proxies.
+- On a CDN → LB → ingress path, cross-check the actual XFF chain and peer IP at each hop when writing trusted proxy rules.
+- Never run `forward-headers-strategy: framework` alongside a redundant native valve without rationale and tests.
 
-### 5.3. Ví dụ native trusted proxy cần gắn với hạ tầng
+### 5.3. Native trusted proxy settings must match infrastructure
 
-Tomcat `RemoteIpValve` có các thuộc tính như `internalProxies` và `trustedProxies`; đây là **regex biểu diễn địa chỉ proxy đáng tin theo cú pháp Tomcat**, không phải một danh sách CIDR tùy ý. Nếu đặt chúng quá rộng, có thể chấp nhận proxy giả. Nếu quá hẹp, forwarded headers hợp lệ không được xử lý.
+Tomcat `RemoteIpValve` provides attributes such as `internalProxies` and `trustedProxies`; these are **regular expressions matching trusted proxy addresses in Tomcat syntax**, not arbitrary CIDR lists. Setting them too broad accepts spoofed proxies; too narrow prevents valid forwarded headers from being processed.
 
-Ví dụ mô tả (không phải chuỗi regex dùng ngay):
+Descriptive example (not a ready-to-use regex string):
 
 ```text
 Trusted inbound source to Tomcat: ingress service identity or exact ingress IP set
-Trusted upstream hops:         LB/CDN IP ranges được vận hành xác minh
-Untrusted clients:             không được kết nối trực tiếp Tomcat
-Incoming XFF:                 được sanitize ở internet edge
+Trusted upstream hops:         LB/CDN IP ranges verified by operations
+Untrusted clients:             blocked from connecting directly to Tomcat
+Incoming XFF:                 sanitized at the Internet edge
 ```
 
-**Không chép regex tin toàn bộ `10.*` hoặc “mọi proxy” mà chưa xác minh deployment.** Trong cluster, một workload nội bộ không thuộc ingress cũng có thể nằm trong dải RFC1918. Đối với những quyết định quyền nhạy cảm, bảo vệ ở network/service identity là bắt buộc.
+**Never copy a regex trusting all `10.*` or "every proxy" without verifying deployment.** Inside a cluster, a non-ingress internal workload may also sit inside RFC1918 ranges. For sensitive authorization decisions, network/service-identity protection is mandatory.
 
-### 5.4. Khi chọn `none`
+### 5.4. When choosing `none`
 
 ```yaml
 server:
   forward-headers-strategy: none
 ```
 
-Không có forwarded transformation theo chiến lược này, nên ứng dụng có thể vẫn thấy host/port nội bộ. Nếu application cần tạo URL tuyệt đối, có thể cấu hình một **canonical public base URL** đã phê duyệt, ví dụ:
+No forwarded transformation occurs under this strategy, so the app may still see the internal host/port. If the application needs absolute URLs, configure an approved **canonical public base URL**, e.g.:
 
 ```yaml
 app:
   public-base-url: "https://portal.example.test/app"
 ```
 
-Đây là giải pháp hợp lý cho một số tác vụ email/callback, nhưng không tự sửa toàn bộ redirect tự sinh hoặc các component dựa trên `isSecure()`. Đồng thời phải chắc rằng container/filter/custom code khác không còn tin header chưa được làm sạch.
+This is sensible for tasks like emails/callbacks, though it does not automatically fix all framework-generated redirects or components checking `isSecure()`. Also verify no other container/filter/custom code still trusts unsanitized headers.
 
-## 6. Tự đăng ký `ForwardedHeaderFilter`: làm sao tránh sai thứ tự?
+## 6. Registering `ForwardedHeaderFilter` manually: avoiding ordering mistakes
 
-Ở Spring Boot, **ưu tiên property** `server.forward-headers-strategy: framework` nếu đáp ứng nhu cầu. Chỉ tự đăng ký filter khi môi trường yêu cầu kiểm soát rõ việc tạo và thứ tự, và **không có một filter forwarding trùng chức năng đã đăng ký**.
+In Spring Boot, **prefer the property** `server.forward-headers-strategy: framework` if it meets your needs. Register the filter manually only when the environment requires explicit creation and ordering control, and **no duplicate forwarding filter is already registered**.
 
-### 6.1. Ví dụ cho ứng dụng Servlet Boot tự quản lý filter
+### 6.1. Example for a Boot Servlet app managing the filter manually
 
 ```java
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
@@ -303,92 +303,92 @@ FilterRegistrationBean<ForwardedHeaderFilter>
     FilterRegistrationBean<ForwardedHeaderFilter> registration =
         new FilterRegistrationBean<>(filter);
 
-    // Minh họa: xử lý trước các filters dùng scheme/host.
+    // Illustrative: run ahead of filters using scheme/host.
     registration.setOrder(Ordered.HIGHEST_PRECEDENCE);
     return registration;
 }
 ```
 
-**Điều kiện dùng ví dụ:**
+**Conditions for this example:**
 
-- Giả định đây là **cách đăng ký forwarding duy nhất** trong Servlet pipeline; không đồng thời dùng Boot `framework` auto-registration hoặc native valve cùng chức năng.
-- `Ordered.HIGHEST_PRECEDENCE` là yêu cầu thứ tự trong ví dụ; khi đưa vào hệ thống thật phải xác minh filter registration, dispatcher types và tương tác với các filter của Spring Security.
-- Filter tự đăng ký **không phân biệt IP proxy đáng tin**. Edge vẫn phải sanitize headers và backend phải chặn request đi vòng.
-- Không đăng ký filter ở controller-level; Servlet filters cần chạy trước những component sử dụng URL metadata.
+- Assumes this is the **sole forwarding registration** in the Servlet pipeline; do not combine with Boot `framework` auto-registration or an equivalent native valve.
+- `Ordered.HIGHEST_PRECEDENCE` shows ordering intent; in production, verify filter registration, dispatcher types, and interaction with Spring Security filters.
+- A manually registered filter **does not distinguish trusted proxy IPs**. The edge must still sanitize headers and the backend must block bypass requests.
+- Do not register the filter at controller level; Servlet filters must run ahead of components using URL metadata.
 
-### 6.2. Một tình huống sai thứ tự
+### 6.2. An ordering failure scenario
 
-Nếu một filter/`DelegatingFilterProxy` đã sử dụng `request.isSecure()` hoặc `request.getServerName()` **trước khi** `ForwardedHeaderFilter` bọc request, thành phần đó có thể tạo redirect hoặc đánh giá HTTPS sai dù handler phía sau nhìn thấy host đúng.
+If a filter/`DelegatingFilterProxy` reads `request.isSecure()` or `request.getServerName()` **before** `ForwardedHeaderFilter` wraps the request, that component can generate wrong redirects or HTTPS evaluations even though downstream handlers see the right host.
 
-Cần kiểm tra **thứ tự thực trong ứng dụng**, không chỉ thứ tự khai báo `@Bean`. Đặc biệt:
+Inspect **actual runtime ordering**, not just `@Bean` declaration order. Specifically:
 
-- Filter do servlet container đăng ký khác filter được Boot đăng ký.
-- Spring Security có `DelegatingFilterProxy` dẫn tới `FilterChainProxy`.
-- Error/async dispatch có thể có đường thực thi khác.
-- Native valve chạy ở tầng khác với Servlet filters.
+- Container-registered filters differ from Boot-registered filters.
+- Spring Security uses `DelegatingFilterProxy` delegating to `FilterChainProxy`.
+- Error/async dispatches may follow different execution paths.
+- Native valves run at a different layer than Servlet filters.
 
-### 6.3. Trường hợp không nên tự thêm filter
+### 6.3. When not to add the filter manually
 
-Nếu application dùng:
+If the application already sets:
 
 ```yaml
 server:
   forward-headers-strategy: framework
 ```
 
-mà lại tự khai báo một `ForwardedHeaderFilter` khác, các component có thể chạy hai lần hoặc phụ thuộc nhau khó chẩn đoán. Hãy chọn **property framework hoặc manual registration**, không dùng cả hai trừ khi có lý do được kiểm chứng.
+and you also declare another `ForwardedHeaderFilter`, components may run twice or interact unpredictably. Pick **either the framework property or manual registration**, never both unless backed by a verified reason.
 
-Nếu đang dùng `native`, một filter framework sau đó có thể diễn giải lại metadata và sinh host/port/prefix không khớp với kết quả native. Không dùng cách “kết hợp để tăng an toàn”.
+If using `native`, a downstream framework filter can reinterpret metadata and produce host/port/prefix mismatches against native output. Never "combine both for extra safety".
 
-## 7. `setRemoveOnly(true)` dùng khi nào?
+## 7. When to use `setRemoveOnly(true)`?
 
-`ForwardedHeaderFilter` có chế độ chỉ **loại header forwarded**, không sử dụng chúng để sửa scheme/host/port:
+`ForwardedHeaderFilter` offers a mode that **strips forwarded headers only** without modifying scheme/host/port:
 
 ```java
 ForwardedHeaderFilter filter = new ForwardedHeaderFilter();
 filter.setRemoveOnly(true);
 ```
 
-Tình huống phù hợp:
+Suitable scenarios:
 
-- Ứng dụng **không muốn tin** bất kỳ forwarded metadata nào từ request này.
-- Đã có canonical public URL/transport policy được cấu hình theo cách khác.
-- Muốn phòng ngừa downstream components đọc raw `Forwarded`/`X-*` sau filter.
+- The application **intentionally distrusts** any forwarded metadata on these requests.
+- Canonical public URLs/transport policies are already configured another way.
+- You want to prevent downstream components from reading raw `Forwarded`/`X-*` after the filter.
 
-Tuy nhiên, `removeOnly` có giới hạn nghiêm trọng:
+However, `removeOnly` has serious limitations:
 
-1. Nó **không tự xác minh upstream** và không chặn TCP direct-origin bypass.
-2. Nó **không khôi phục external URL** nếu bạn vẫn cần tạo absolute redirect theo request.
-3. Nếu **native valve hoặc filter khác đã đọc metadata trước đó**, giá trị giả có thể đã ảnh hưởng request attributes/redirect trước khi bị xóa.
-4. Nó chỉ loại nhóm header mà implementation nhận diện; custom code đọc một header vendor-specific khác vẫn cần đánh giá riêng.
-5. Nếu bạn chọn chiến lược native trusted proxies, không đặt một remove-only filter sau đó với giả định nó sẽ sửa sai cấu hình trusted range của native.
+1. It **does not verify upstreams** and cannot block TCP direct-origin bypasses.
+2. It **does not restore external URLs** if you still need request-derived absolute redirects.
+3. If a **native valve or earlier filter already read metadata**, forged values may already have affected request attributes/redirects before removal.
+4. It strips only header names recognized by its implementation; custom code reading another vendor-specific header must be audited separately.
+5. If you chose native trusted proxies, never append a remove-only filter afterward assuming it fixes misconfigured native trusted ranges.
 
-**Khuyến nghị thiết kế:** Xử lý strip/overwrite tại trusted edge **trước mọi lớp tiêu thụ header**. `removeOnly` là lựa chọn ứng dụng có chủ đích, không phải thay thế ranh giới hạ tầng.
+**Design recommendation:** Strip/overwrite at the trusted edge **ahead of every header consumer**. `removeOnly` is a deliberate application safeguard, not a substitute for an infrastructure boundary.
 
-## 8. Thực hành Nginx: sản xuất metadata đáng tin cho Servlet
+## 8. Nginx in practice: producing trusted metadata for Servlet
 
-Giả sử:
+Assumptions:
 
-- Browser truy cập `https://portal.example.test/app/**` trên HTTPS 443.
-- Nginx là edge trực tiếp nhận Internet, terminate TLS và rewrite `/app/**` thành `/**`.
-- Tomcat/Spring Boot nằm trên `spring.internal:8080`, **không public trực tiếp**.
-- Chứng chỉ, default-vhost deny cho host lạ, firewall/security group và rate limit được cấu hình bởi đội vận hành.
+- Browsers access `https://portal.example.test/app/**` over HTTPS 443.
+- Nginx is the direct edge receiving Internet traffic, terminating TLS, and rewriting `/app/**` to `/**`.
+- Tomcat/Spring Boot runs on `spring.internal:8080`, **not directly public**.
+- Certificates, default-vhost deny for unknown hosts, firewalls/security groups, and rate limits are configured by operations.
 
 ```nginx
 server {
     listen 443 ssl;
     server_name portal.example.test;
 
-    # TLS config và default vhost deny phải có riêng.
+    # TLS config and default deny vhost must be configured separately.
 
     location /app/ {
-        # /app/orders -> /orders khi gửi tới upstream.
+        # /app/orders -> /orders when sent upstream.
         proxy_pass http://spring.internal:8080/;
 
-        # Giá trị từ vhost đã xác minh, không từ header client.
+        # Value from verified vhost, not from client header.
         proxy_set_header Host portal.example.test;
 
-        # Loại header Forwarded chuẩn nếu dùng X-* authoritative.
+        # Strip standard Forwarded header when using authoritative X-*.
         proxy_set_header Forwarded "";
 
         proxy_set_header X-Forwarded-Proto https;
@@ -396,55 +396,55 @@ server {
         proxy_set_header X-Forwarded-Port 443;
         proxy_set_header X-Forwarded-Prefix /app;
 
-        # Edge trực tiếp: thay giá trị XFF do client tự gửi.
+        # Direct edge: replace client-sent XFF value.
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Real-IP $remote_addr;
     }
 }
 ```
 
-**Phạm vi ví dụ:** Cấu hình chỉ minh họa cách cấp metadata. `server_name` đơn lẻ không chứng minh host lạ đã bị từ chối; cần có default server/vhost policy tương ứng. Không copy nguyên mẫu khi Nginx ở sau CDN vì `$remote_addr` khi ấy có thể là IP CDN.
+**Example scope:** This config only illustrates emitting metadata. `server_name` alone does not prove unknown hosts are rejected; a matching default server/vhost policy is required. Never copy verbatim when Nginx sits behind a CDN, where `$remote_addr` becomes the CDN IP.
 
-### 8.1. Khi thêm CDN hoặc LB trước Nginx
+### 8.1. When adding a CDN or LB in front of Nginx
 
 ```text
 Browser -> CDN TLS -> Load balancer -> Nginx -> Tomcat
 ```
 
-Thay đổi cần thiết:
+Required updates:
 
-1. Xác minh IP/identity của CDN và các hop trung gian; LB không tự tin mọi request từ Internet.
-2. Cấu hình real-IP/trusted-proxy policy tại hop phù hợp.
-3. Chỉ giữ `X-Forwarded-Proto=https` **từ upstream trusted**; không ghi đè nó thành HTTP chỉ vì kết nối nội bộ không mã hóa.
-4. Không dùng `$proxy_add_x_forwarded_for` tại edge đầu tiên khi incoming XFF chưa được làm sạch.
-5. Tránh vừa giữ RFC `Forwarded` từ một hop vừa tạo `X-*` mâu thuẫn.
-6. Test lại filter/valve và security chain sau thay đổi infrastructure.
+1. Verify CDN and intermediate hop IPs/identities; the LB must not trust arbitrary Internet requests.
+2. Configure real-IP/trusted-proxy policy at the proper hop.
+3. Preserve `X-Forwarded-Proto=https` **only from trusted upstreams**; never overwrite it to HTTP merely because an internal hop is unencrypted.
+4. Never use `$proxy_add_x_forwarded_for` at the first edge when incoming XFF has not been cleaned.
+5. Avoid keeping RFC `Forwarded` from one hop while emitting conflicting `X-*` headers.
+6. Re-test filters/valves and security chains after infrastructure changes.
 
-Mỗi lần chuyển CDN/Ingress hoặc thay đổi TLS termination có thể đổi **nguồn đáng tin của metadata**. Đây là security-relevant change, không chỉ là chuyện DevOps.
+Any CDN/Ingress swap or TLS termination change can shift the **trusted source of metadata**. This is a security-relevant change, not purely DevOps.
 
-### 8.2. Cổng ngoài 8443
+### 8.2. External port 8443
 
-Nếu public URL là `https://portal.example.test:8443/app`, cần xuất đúng public port:
+If the public URL is `https://portal.example.test:8443/app`, emit the exact public port:
 
 ```nginx
-# Mảnh cấu hình bên trong vhost HTTPS :8443:
+# Config fragment inside the HTTPS :8443 vhost:
 proxy_set_header Host portal.example.test:8443;
 proxy_set_header X-Forwarded-Host portal.example.test;
 proxy_set_header X-Forwarded-Proto https;
 proxy_set_header X-Forwarded-Port 8443;
 ```
 
-Framework hoặc container có thể ưu tiên port trong host theo cách khác; không gửi các header mâu thuẫn. Kiểm thử `Location` và OAuth2 redirect URI thực tế. `https://portal.example.test:8443` **khác origin** với HTTPS port 443.
+Framework or container may prioritize port-in-host differently; never send conflicting headers. Test actual `Location` and OAuth2 redirect URIs. `https://portal.example.test:8443` is a **different origin** from HTTPS port 443.
 
-## 9. Khi nào `Forwarded` chuẩn và `X-*` khác nhau?
+## 9. When do standard `Forwarded` and `X-*` differ?
 
-`Forwarded` theo RFC 7239 có tham số như:
+RFC 7239 `Forwarded` uses parameters like:
 
 ```http
 Forwarded: for=198.51.100.25;proto=https;host="portal.example.test:8443"
 ```
 
-Trong khi họ `X-*` có thể tách thành:
+Whereas the `X-*` family separates them:
 
 ```http
 X-Forwarded-For: 198.51.100.25
@@ -453,121 +453,121 @@ X-Forwarded-Host: portal.example.test
 X-Forwarded-Port: 8443
 ```
 
-Những khác biệt cần quan tâm:
+Key differences to watch:
 
-| Thuộc tính | Lưu ý đối với strategy |
+| Attribute | Strategy note |
 |---|---|
-| RFC `Forwarded` có dấu chấm phẩy và quoting | Parser chuẩn khác cách split các header X-* |
-| `host` có thể gồm cổng | Đừng tự nối port hai lần |
-| IPv6 literal | Cú pháp host/for có thể gồm dấu ngoặc vuông/quoted string |
-| Nhiều proxies | Có thể có các phần tử phân tách bằng dấu phẩy |
-| `X-Forwarded-Prefix` | Header quy ước, không phải phần RFC 7239; container native có thể xử lý khác |
-| `X-Forwarded-For` | Dùng nhiều trong container native remote-IP handling; cần trust proxy config |
-| Header mâu thuẫn | Component/framework có thể chọn precedence khác nhau |
+| RFC `Forwarded` uses semicolons and quoting | Standard parser differs from splitting X-* headers |
+| `host` may include port | Never append ports twice manually |
+| IPv6 literals | Host/for syntax can include brackets/quoted strings |
+| Multiple proxies | Comma-separated elements may appear |
+| `X-Forwarded-Prefix` | Convention header, not part of RFC 7239; native containers may treat it differently |
+| `X-Forwarded-For` | Widely used in container-native remote-IP handling; needs trusted-proxy config |
+| Conflicting headers | Components/frameworks may choose different precedence |
 
-**Không để edge pass cả hai họ với nội dung không nhất quán.** Lớp A có thể kiểm Host theo `Forwarded` trong khi lớp B sinh redirect từ `X-Forwarded-Host` — đó là nguồn host poisoning hoặc parser differential.
+**Never let the edge pass both families with inconsistent contents.** Layer A might check Host via `Forwarded` while Layer B builds redirects from `X-Forwarded-Host`—a classic source of host poisoning or parser differentials.
 
-### 9.1. Một lỗi parsing thủ công
+### 9.1. A manual parsing bug
 
 ```java
-// PHẢN VÍ DỤ: không dùng cách này để xác định client IP đáng tin.
+// ANTI-PATTERN: never resolve trusted client IP this way.
 String clientIp = request.getHeader("X-Forwarded-For")
     .split(",")[0].trim();
 ```
 
-Sai vì phần tử đầu có thể do client đặt, và mã còn lỗi khi header thiếu. Dùng trusted-proxy mechanism của container/proxy với các hop được xác minh; không tự parse RFC `Forwarded` hoặc XFF rồi dùng làm authentication factor.
+Wrong because the client can set the first element, and the code also throws when the header is absent. Use container/proxy trusted-proxy mechanisms with verified hops; never hand-parse RFC `Forwarded` or XFF as an authentication factor.
 
-## 10. Tác động đến Spring Security
+## 10. Impact on Spring Security
 
-Forwarded handling là phần **giao tiếp với hạ tầng**, nhưng lựa chọn framework/native có thể ảnh hưởng những cơ chế bảo vệ browser phía sau.
+Forwarded handling sits at the **infrastructure boundary**, yet choosing framework vs. native affects downstream browser defenses.
 
-### 10.1. Redirect login và OAuth2/OIDC callback
+### 10.1. Login redirects and OAuth2/OIDC callbacks
 
-Browser mở `https://portal.example.test/app/private`. Nếu Tomcat chỉ biết `http://spring.internal:8080/private`, form-login entry point hoặc OAuth2 redirect generation có thể tạo:
+The browser opens `https://portal.example.test/app/private`. If Tomcat sees only `http://spring.internal:8080/private`, form-login entry points or OAuth2 redirect builders may emit:
 
 ```http
 Location: http://spring.internal:8080/login
 ```
 
-Kỳ vọng là URL public đúng:
+Expected is the valid public URL:
 
 ```http
 Location: https://portal.example.test/app/login
 ```
 
-Với OAuth2/OIDC, redirect URI thường được suy từ base URL, ví dụ:
+With OAuth2/OIDC, redirect URIs are typically derived from base URLs, e.g.:
 
 ```text
 {baseUrl}/login/oauth2/code/{registrationId}
 ```
 
-Sai scheme/host/port/prefix có thể gây `redirect_uri mismatch` tại identity provider. **Không sửa bằng mở wildcard redirect URIs**; cần xác định trusted external URL và đăng ký callback chính xác. Với liên kết reset password/activation, có thể ưu tiên canonical base URL tường minh để tránh Host poisoning.
+Wrong scheme/host/port/prefix causes `redirect_uri mismatch` at the identity provider. **Never fix by opening wildcard redirect URIs**; establish the trusted external URL and register exact callbacks. For password reset/activation links, prefer an explicit canonical base URL to prevent Host poisoning.
 
-### 10.2. HTTPS detection và HSTS
+### 10.2. HTTPS detection and HSTS
 
-Spring Security có thể phát `Strict-Transport-Security` khi request được xem là HTTPS theo cấu hình headers. Nếu backend chỉ thấy HTTP vì không xử lý proxy metadata, HSTS có thể không xuất hiện tại nơi mong đợi. Ngược lại, nếu tin `X-Forwarded-Proto: https` giả, việc request bị hiểu là HTTPS có thể sai.
+Spring Security can emit `Strict-Transport-Security` when requests are considered HTTPS per header config. If the backend sees HTTP due to missing proxy metadata, HSTS may be absent where expected. Conversely, trusting forged `X-Forwarded-Proto: https` misleads HTTPS checks.
 
-HSTS có thể được sở hữu tại **TLS edge** hoặc bởi Spring Security trên request HTTPS đã được nhận diện chính xác. Kiểm thử public response và xác định một chính sách rõ. Không dùng HSTS thay CSRF, và không tắt HTTPS enforcement chỉ để loại redirect loop.
+HSTS can be owned by the **TLS edge** or by Spring Security on properly recognized HTTPS requests. Test public responses and define clear ownership. Never use HSTS instead of CSRF, and never disable HTTPS enforcement merely to break redirect loops.
 
-### 10.3. Cookie/session sau TLS termination
+### 10.3. Cookies/sessions after TLS termination
 
-Browser chỉ nhìn thấy HTTPS public; backend có thể chạy HTTP nội bộ. Cookie auth cần các thuộc tính phù hợp:
+The browser sees only public HTTPS; the backend may run internal HTTP. Auth cookies require appropriate attributes:
 
-- `Secure`: cookie chỉ được gửi qua kết nối an toàn theo browser policy.
-- `HttpOnly`: giảm việc JavaScript đọc cookie trực tiếp.
-- `SameSite`: hạn chế một số request cross-site; không thay CSRF token.
-- `Domain`/`Path`: kiểm soát phạm vi browser gửi cookie; prefix public `/app` có thể ảnh hưởng Path cần thiết.
-- Session fixation protection, logout và CSRF token lifecycle vẫn cần kiểm thử.
+- `Secure`: cookie is sent only over secure connections per browser policy.
+- `HttpOnly`: reduces direct JavaScript cookie reads.
+- `SameSite`: restricts certain cross-site requests; does not replace CSRF tokens.
+- `Domain`/`Path`: governs browser cookie scope; public `/app` prefix may affect the required Path.
+- Session fixation protection, logout, and CSRF token lifecycle still need testing.
 
-Không đồng nhất `isSecure()` với cấu hình cookie trong mọi framework: có thể có chính sách Secure explicit. Kiểm tra `Set-Cookie` **trên response công khai**, không chỉ giá trị request tại controller.
+Do not equate `isSecure()` with cookie flags across all frameworks: explicit Secure policies may exist. Inspect `Set-Cookie` **on the public response**, not merely request values inside controllers.
 
-### 10.4. CSRF và browser cookie
+### 10.4. CSRF and browser cookies
 
-**`ForwardedHeaderFilter` không phải `CsrfFilter`.** Dù public URL là HTTPS và `isSecure()` trả true, POST/PUT/PATCH/DELETE sử dụng session cookie hoặc JWT cookie vẫn cần CSRF token phù hợp.
+**`ForwardedHeaderFilter` is not `CsrfFilter`.** Even when the public URL is HTTPS and `isSecure()` returns true, POST/PUT/PATCH/DELETE using session cookies or JWT cookies still require matching CSRF tokens.
 
-Ví dụ:
+Examples:
 
-| Request | Forwarding đúng có giải quyết CSRF không? |
+| Request | Does proper forwarding solve CSRF? |
 |---|---|
-| `POST /web/orders` với session cookie và thiếu CSRF token | **Không**; CSRF phải chặn |
-| `POST /auth/logout` dùng browser session | **Không**; kiểm tra CSRF theo cấu hình |
-| `POST /api/m2m/orders` bearer-only, không cookie fallback | Có thể miễn CSRF trong chain riêng, độc lập forwarding |
-| `POST /integrations/webhook` có chữ ký HMAC | Có thể miễn hẹp khi verifier hoạt động, độc lập forwarding |
+| `POST /web/orders` with session cookie and missing CSRF token | **No**; CSRF must block |
+| `POST /auth/logout` using browser session | **No**; enforce CSRF per configuration |
+| `POST /api/m2m/orders` bearer-only, no cookie fallback | Can exempt CSRF in a dedicated chain, independent of forwarding |
+| `POST /integrations/webhook` with HMAC signature | Narrow exemption when verifier runs, independent of forwarding |
 
-Một POST web 403 CSRF sau khi đổi proxy có thể do cookie Path sai, token bị mất, proxy rewrite làm route vào chain khác, hoặc token lifecycle thay đổi. Đừng tắt CSRF để “chữa” metadata.
+A 403 CSRF error on web POSTs after a proxy change can stem from wrong cookie Path, dropped tokens, proxy rewrites routing into another chain, or token lifecycle shifts. Never disable CSRF to "fix" metadata.
 
-### 10.5. CORS `Origin` không phải forwarded host
+### 10.5. CORS `Origin` is not forwarded host
 
-SPA ở `https://app.example.test` gọi API `https://api.example.test`:
+SPA at `https://app.example.test` calling API `https://api.example.test`:
 
 ```http
 Origin: https://app.example.test
 Host: api.example.test
 ```
 
-`Origin` là **nguồn web** dùng cho CORS; `Host`/`X-Forwarded-Host` là **đích request**. Không làm CORS allowlist động từ forwarded host. OPTIONS preflight có thể không kèm credential; cần CORS processing đúng trước authentication nơi phù hợp.
+`Origin` is the **web source** for CORS; `Host`/`X-Forwarded-Host` is the **request target**. Never construct dynamic CORS allowlists from forwarded hosts. OPTIONS preflights often lack credentials; ensure proper CORS processing before authentication where needed.
 
-CORS không thay CSRF với session cookie: một trang không đọc được response vẫn có thể gây một số request cross-site làm thay đổi trạng thái.
+CORS does not replace CSRF for session cookies: a page unable to read responses can still submit state-changing cross-site requests.
 
-### 10.6. HTTP firewall và security matchers
+### 10.6. HTTP firewall and security matchers
 
-Servlet `StrictHttpFirewall` có thể từ chối path/method/encoding bất thường trước khi các bước bảo vệ khác xử lý. Nhưng nó **không tự xác minh nguồn forwarded headers**.
+Servlet `StrictHttpFirewall` can reject unusual paths/methods/encodings before downstream protections run. However, it **does not verify the source of forwarded headers**.
 
-Path rewrite `/app/api/web/orders` → `/api/web/orders` có thể ảnh hưởng matcher trong `SecurityFilterChain`; `X-Forwarded-Prefix` còn có thể được framework sử dụng cho URL generation. Hãy kiểm chứng path mà Spring Security matcher thấy theo servlet mapping/context path, không suy từ URL public hoặc tên header.
+A path rewrite `/app/api/web/orders` → `/api/web/orders` can affect `SecurityFilterChain` matchers; `X-Forwarded-Prefix` can also be used by frameworks for URL generation. Verify the path seen by Spring Security matchers per servlet mapping/context path rather than inferring from public URLs or header names.
 
-`SecurityFilterChain` chọn **chain đầu tiên khớp**, bất kể chiến lược forwarded handling. Đừng để route browser cookie đi vào bearer-only chain có `csrf.disable()` vì matcher quá rộng.
+`SecurityFilterChain` selects the **first matching chain**, regardless of forwarding strategy. Never let cookie-based browser routes fall into a bearer-only chain with `csrf.disable()` via overly broad matchers.
 
-## 11. Kiểm thử Servlet: phải kiểm tra cả filter behavior lẫn edge
+## 11. Servlet testing: test both filter behavior and edge
 
-Có ba lớp test cần tách:
+Separate three test layers:
 
-1. **Framework test:** `ForwardedHeaderFilter` khôi phục scheme/host/port từ metadata đã có đúng không?
-2. **Container integration:** Embedded/external Tomcat `RemoteIpValve` có xử lý remote address/protocol và trusted proxies đúng không?
-3. **Edge/network:** Client Internet giả forwarding headers có bị loại/ghi đè/từ chối, và backend có bị chặn direct access không?
+1. **Framework test:** Given metadata, does `ForwardedHeaderFilter` restore the right public scheme/host/port?
+2. **Container integration:** Does embedded/external Tomcat `RemoteIpValve` handle remote address/protocol and trusted proxies properly?
+3. **Edge/network:** Are Internet-client forged forwarding headers stripped/overwritten/rejected, and is direct backend access blocked?
 
-**Một test MockMvc với header do test tự gắn không chứng minh proxy đã sanitize header.** Nó chứng minh framework sẽ tin header khi được cung cấp.
+**A MockMvc test supplying its own headers does not prove the proxy sanitized headers.** It proves the framework will trust headers when supplied.
 
-### 11.1. Controller quan sát request (chỉ dành cho test)
+### 11.1. Request-observing probe controller (test-only)
 
 ```java
 import java.util.Map;
@@ -590,9 +590,9 @@ class ServletRequestProbe {
 }
 ```
 
-**Không expose probe công khai ở production.** Remote IP và hạ tầng nội bộ có thể là thông tin nhạy cảm; fixture nên chạy trong môi trường test hoặc chịu authorization phù hợp.
+**Never expose probes publicly in production.** Remote IPs and internal topology can be sensitive; run fixtures only in test environments or behind proper authorization.
 
-### 11.2. Test `ForwardedHeaderFilter` bằng MockMvc
+### 11.2. Testing `ForwardedHeaderFilter` with MockMvc
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -625,24 +625,24 @@ class ForwardedHeaderFilterTest {
 }
 ```
 
-Kết quả kỳ vọng minh họa behavior của filter trong phiên bản tương thích. Test dùng `standaloneSetup` với **filter được gắn thủ công**; nó không kiểm chứng auto-configuration của Boot, không thực thi tất cả Spring Security filters và không mô phỏng một trusted proxy thật.
+Expected results illustrate filter behavior in compatible versions. This test uses `standaloneSetup` with a **manually attached filter**; it does not verify Boot auto-configuration, does not execute full Spring Security filters, and does not simulate a real trusted proxy.
 
-### 11.3. Test remove-only
+### 11.3. Testing remove-only
 
-Với test riêng mà mục tiêu là **không tin** forwarded headers:
+In a dedicated test where the goal is **not trusting** forwarded headers:
 
 ```java
 ForwardedHeaderFilter filter = new ForwardedHeaderFilter();
 filter.setRemoveOnly(true);
 ```
 
-Kiểm thử gửi `X-Forwarded-Proto: https` vào request HTTP và xác minh downstream không bị chuyển thành secure chỉ vì header. Đồng thời xác minh forwarded headers đã bị filter loại khỏi request downstream theo implementation.
+Send `X-Forwarded-Proto: https` on an HTTP request and verify downstream is not switched to secure solely because of the header. Also verify forwarded headers are stripped from downstream requests per implementation.
 
-Nếu native valve đã xử lý header trước filter, remove-only **không sửa được** metadata đã bị áp dụng. Vì vậy test remove-only trong MockMvc không thay kiểm chứng toàn pipeline.
+If a native valve already processed headers before the filter, remove-only **cannot undo** already-applied metadata. Thus MockMvc remove-only tests do not replace full-pipeline checks.
 
-### 11.4. Test Tomcat native bằng embedded server thật
+### 11.4. Testing native Tomcat with a real embedded server
 
-`MockMvc` chạy kiểu standalone không thực thi Tomcat `RemoteIpValve`. Với `server.forward-headers-strategy=native`, phải dùng integration test khởi động web server thực:
+Standalone `MockMvc` does not run Tomcat's `RemoteIpValve`. With `server.forward-headers-strategy=native`, write an integration test starting a real web server:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -663,27 +663,27 @@ class TomcatNativeForwardingIT {
 
     @Test
     void proxyForwardingIsValidatedThroughActualTomcat() {
-        // Dùng HTTP client test gửi request tới cổng 'port';
-        // xác minh ServletRequestProbe nhận scheme/isSecure/remoteAddr
-        // theo remote IP thật và trusted/internal proxy config.
-        // Test thêm: header giả từ nguồn không trusted không có hiệu lực.
+        // Use a test HTTP client to send requests to 'port';
+        // verify ServletRequestProbe receives scheme/isSecure/remoteAddr
+        // per actual remote IP and trusted/internal proxy config.
+        // Also test: forged headers from untrusted sources have no effect.
     }
 }
 ```
 
-Đây là **khung integration test**, chưa chứa HTTP client hoặc network fixture thực. Không thể chứng minh trusted ranges chỉ bằng cách gửi request từ loopback, vì môi trường loopback có thể được Tomcat coi là proxy internal. Cần test với source/topology đại diện staging hoặc proxy container thực.
+This is an **integration test skeleton**, omitting the actual HTTP client and network fixture. You cannot prove trusted ranges merely by sending requests from loopback, because Tomcat may treat loopback as an internal proxy. Test with sources/topologies representing staging or real container proxies.
 
-Các assert tối thiểu:
+Minimum assertions:
 
-- Trusted proxy đưa `proto=https` và external port đúng → request metadata được diễn giải theo thiết kế.
-- Peer không thuộc trusted list đưa header giả → không được tin như proxy.
-- `X-Forwarded-For` có phần tử giả `127.0.0.1` → effective client IP không bị kéo về loopback.
-- `Forwarded` RFC 7239 hoặc `X-Forwarded-Prefix` chỉ được kỳ vọng nếu native stack thực sự hỗ trợ.
-- Kết quả không thay đổi bất ngờ khi đổi Tomcat/Boot version.
+- Trusted proxy sends `proto=https` and valid external port → request metadata interpreted as designed.
+- Non-trusted peer sends forged headers → not trusted as a proxy.
+- `X-Forwarded-For` containing forged `127.0.0.1` → effective client IP is not pulled to loopback.
+- RFC 7239 `Forwarded` or `X-Forwarded-Prefix` expected only if the native stack actually supports them.
+- Behavior stays consistent across Tomcat/Boot version bumps.
 
-### 11.5. Test security chain và CSRF là test riêng
+### 11.5. Security chain and CSRF tests are separate tests
 
-Ví dụ POST browser dùng session cookie:
+Example browser POST using a session cookie:
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -711,17 +711,17 @@ void browserPostWithValidCsrfCanProceed() throws Exception {
 }
 ```
 
-`securityMockMvc` ở đây giả định được tạo với Spring Security filters và handler nghiệp vụ phù hợp; status 201 là hợp đồng giả định của handler. `with(user())` dùng để kiểm tra CSRF/authorization, **không chứng minh cookie fallback ở API bearer-only**. Nếu cần test fallback, tạo session thực hợp lệ rồi gọi bearer route chỉ với cookie, không dùng security test helper chèn principal trực tiếp.
+`securityMockMvc` here is assumed to include Spring Security filters and the matching business handler; status 201 is an assumed handler contract. `with(user())` tests CSRF/authorization, **not absence of cookie fallback on bearer-only APIs**. To test fallback, establish a real valid session and call the bearer route with cookie only, without security test helpers injecting principals directly.
 
-## 12. Kiểm thử qua proxy thật: chứng minh trust boundary
+## 12. Testing through a real proxy: proving the trust boundary
 
-Ví dụ chỉ dùng staging/hạ tầng thuộc quyền quản lý:
+Example strictly for authorized staging/managed infrastructure:
 
 ```bash
-# Dương: kiểm tra URL public, Location, Set-Cookie, HSTS.
+# Positive: check public URL, Location, Set-Cookie, HSTS.
 curl -i 'https://portal.example.test/app/login'
 
-# Âm: client cố giả nguồn và scheme/host public.
+# Negative: client attempts to spoof source and public scheme/host.
 curl -i \
   -H 'Forwarded: for=127.0.0.1;proto=http;host=evil.example' \
   -H 'X-Forwarded-For: 127.0.0.1' \
@@ -732,111 +732,111 @@ curl -i \
   'https://portal.example.test/app/login'
 ```
 
-Một proxy có thể **từ chối** request có forwarding headers đáng ngờ hoặc **ghi đè** chúng bằng dữ liệu authoritative; cả hai đều là kết quả có thể hợp lệ theo policy. Không được để:
+A proxy may **reject** requests with suspicious forwarding headers or **overwrite** them with authoritative data; both can be valid per policy. Never allow:
 
-- `Location` hoặc reset link trỏ đến `evil.example`.
-- Spring hiểu public scheme là `http` chỉ vì client gửi proto giả.
-- Rate limiter/IP allowlist coi request là `127.0.0.1`.
-- Prefix giả làm đổi URL hoặc dẫn request vào vùng security chain sai.
-- Port public bị thay thành 8080 do client khai.
-- Request bỏ qua edge và vào thẳng Tomcat từ Internet.
+- `Location` or reset links pointing to `evil.example`.
+- Spring interpreting public scheme as `http` solely due to client-sent fake proto.
+- Rate limiters/IP allowlists treating the request as `127.0.0.1`.
+- Spoofed prefixes altering URLs or routing requests into the wrong security chain.
+- Public port overwritten to client-declared `8080`.
+- Requests bypassing the edge and hitting Tomcat directly from the Internet.
 
-### 12.1. Kiểm thử đúng nguồn IP quan trọng hơn giá trị XFF đẹp
+### 12.1. Testing real IP sources matters more than clean-looking XFF values
 
-Để test native trust policy, cần có topology cho phép quan sát:
+To test native trust policies, use an observable topology:
 
 ```text
 Trusted ingress IP -> Tomcat
-Untrusted test source -> Tomcat (chỉ trong mạng test có kiểm soát)
+Untrusted test source -> Tomcat (strictly inside a controlled test network)
 ```
 
-Khi nguồn trusted gửi metadata hợp lệ, container có thể dùng nó. Khi nguồn untrusted cố gửi cùng metadata, container không được nâng nguồn đó thành trusted proxy. Không tự nhận rằng hai request từ cùng loopback IP đã chứng minh được phân biệt nguồn.
+When the trusted source sends valid metadata, the container may honor it. When the untrusted source sends the same metadata, the container must not promote it into a trusted proxy. Never claim two requests from the same loopback IP prove source differentiation.
 
-### 12.2. Ma trận hồi quy
+### 12.2. Regression matrix
 
-| Tình huống | Kết quả kỳ vọng |
+| Scenario | Expected result |
 |---|---|
-| Framework filter + header trusted | Scheme/host/port public đúng |
-| Native Tomcat + proxy trusted | Protocol/remote IP theo policy |
-| `Forwarded` và `X-*` mâu thuẫn | Edge chuẩn hóa/từ chối, không parser differential |
-| Client giả `X-Forwarded-Host` | Không tạo redirect/reset link tới host giả |
-| Client giả `X-Forwarded-Proto` | Không ảnh hưởng HTTPS/security decision |
-| Client giả `X-Forwarded-For` | Không bypass allowlist/rate-limit |
-| Direct access tới backend | Network controls chặn |
-| OAuth2 callback qua proxy | Redirect URI đúng public host, port, prefix |
-| Browser cookie `Secure` qua TLS edge | `Set-Cookie` đúng, phiên hoạt động |
-| HSTS ở public HTTPS | Header được phát ở tầng đã thiết kế |
-| Browser POST thiếu CSRF token | Bị CSRF chặn, không thay đổi dữ liệu |
-| Browser POST có token đúng | Qua CSRF, tới nghiệp vụ khi có quyền |
-| Bearer-only API chỉ có session cookie hợp lệ | Không fallback xác thực bằng cookie |
-| OPTIONS CORS preflight | Theo allowlist origin/method/header phù hợp |
-| Request URL encoding bất thường | HTTP firewall/routing chặn hoặc xử lý theo chính sách |
-| Path rewrite `/app/**` | Authorization và CSRF matcher nhìn thấy đúng path |
-| Thay Boot/Tomcat/Ingress version | Tất cả test trên tiếp tục đạt |
+| Framework filter + trusted headers | Accurate public scheme/host/port |
+| Native Tomcat + trusted proxy | Protocol/remote IP match policy |
+| Conflicting `Forwarded` and `X-*` | Edge normalizes/rejects, no parser differential |
+| Client spoofs `X-Forwarded-Host` | No redirects/reset links generated to spoofed host |
+| Client spoofs `X-Forwarded-Proto` | No impact on HTTPS/security decisions |
+| Client spoofs `X-Forwarded-For` | Does not bypass allowlist/rate-limit |
+| Direct access to backend | Blocked by network controls |
+| OAuth2 callback through proxy | Redirect URI matches public host, port, prefix |
+| Browser `Secure` cookie via TLS edge | Accurate `Set-Cookie`, session works |
+| HSTS on public HTTPS | Header emitted at designed layer |
+| Browser POST missing CSRF token | Blocked by CSRF, no data mutation |
+| Browser POST with valid token | Passes CSRF, reaches business logic if authorized |
+| Bearer-only API with valid session cookie only | No cookie authentication fallback |
+| OPTIONS CORS preflight | Matches origin/method/header allowlist |
+| Request with unusual URL encoding | HTTP firewall/routing blocks or handles per policy |
+| Path rewrite `/app/**` | Authorization and CSRF matchers see expected path |
+| Boot/Tomcat/Ingress version bump | All tests above continue passing |
 
-## 13. Những lỗi chẩn đoán hay gặp
+## 13. Common diagnostic failures
 
-### 13.1. Vẫn redirect về HTTP dù đã bật `framework`
+### 13.1. Still redirecting to HTTP despite enabling `framework`
 
-Kiểm tra:
+Check:
 
-1. App thật sự là Servlet hay đang chạy stack Reactive?
-2. Property được nạp ở profile/environment đúng chưa?
-3. Auto-config có đăng ký filter đúng không, hay có filter trùng?
-4. Edge có gửi `Forwarded: proto` hoặc `X-Forwarded-Proto` nhất quán?
-5. Request có qua trusted edge hay gọi backend trực tiếp?
-6. Filter tạo redirect có chạy trước `ForwardedHeaderFilter` không?
+1. Is the app truly Servlet or running on the Reactive stack?
+2. Is the property loaded under the active profile/environment?
+3. Did auto-config register the filter cleanly, or are there duplicate filters?
+4. Is the edge sending consistent `Forwarded: proto` or `X-Forwarded-Proto`?
+5. Did the request pass through the trusted edge or hit the backend directly?
+6. Does the redirect-producing filter run before `ForwardedHeaderFilter`?
 
-Không bật `csrf.disable()` hoặc nới HTTPS enforcement để chữa sai scheme.
+Never enable `csrf.disable()` or relax HTTPS enforcement to fix wrong schemes.
 
-### 13.2. Native Tomcat xác định sai client IP
+### 13.2. Native Tomcat resolves the wrong client IP
 
-Kiểm tra `RemoteIpValve`, `remoteIpHeader`, `internalProxies`/`trustedProxies`, nguồn TCP và XFF sau khi edge sanitize. Nếu toàn bộ request bị ghi nhận là ingress IP có thể là thiếu trust; nếu Internet bị ghi là loopback có thể là tin quá rộng hoặc parser sai.
+Inspect `RemoteIpValve`, `remoteIpHeader`, `internalProxies`/`trustedProxies`, TCP source, and XFF after edge sanitization. If all requests log as the ingress IP, trust may be missing; if Internet requests log as loopback, trust ranges may be too broad or parsing may be flawed.
 
-Không dùng `X-Forwarded-For.split(",")[0]` trong controller để “bù” cho native setup.
+Never use `X-Forwarded-For.split(",")[0]` inside controllers to "compensate" for native setup.
 
-### 13.3. `ForwardedHeaderFilter` và `RemoteIpValve` cùng chạy
+### 13.3. `ForwardedHeaderFilter` and `RemoteIpValve` run together
 
-Biểu hiện có thể là scheme/port bị áp hai lần, host/URI không nhất quán hoặc chỉ một phần metadata được biến đổi. Kiểm tra cả Boot property, bean/filter registrations, container valves và custom configuration; chọn một path sở hữu metadata có chủ đích.
+Symptoms include double-applied scheme/port, inconsistent host/URI, or partially transformed metadata. Check Boot properties, bean/filter registrations, container valves, and custom configs; assign intentional metadata ownership to one path.
 
-### 13.4. OAuth redirect URI thiếu `:8443` hoặc `/app`
+### 13.4. OAuth redirect URI missing `:8443` or `/app`
 
-Có thể framework/native không hỗ trợ hoặc không nhận đúng port/prefix, hoặc proxy rewrite không tương ứng. Kiểm tra `Forwarded: host="portal.example.test:8443"`/`X-Forwarded-Port`, `X-Forwarded-Prefix`, URI builder và callback registered ở IdP.
+Framework/native may not support or receive the right port/prefix, or proxy rewrites may misalign. Check `Forwarded: host="portal.example.test:8443"`/`X-Forwarded-Port`, `X-Forwarded-Prefix`, URI builders, and callbacks registered at the IdP.
 
-Không thêm `:8443`/`/app` thủ công vào chuỗi đã có prefix; có thể sinh `:8443:8443` hoặc `/app/app`.
+Never manually append `:8443`/`/app` to strings that already have them; that produces `:8443:8443` or `/app/app`.
 
-### 13.5. Login được nhưng session cookie không gửi lại
+### 13.5. Login succeeds but session cookie is not sent back
 
-Kiểm tra browser request URL public, `Set-Cookie` response, `Secure`/`HttpOnly`/`SameSite`/`Domain`/`Path`, context path, TLS termination và login/logout/CSRF token lifecycle. `ForwardedHeaderFilter` đúng không bảo đảm mọi cookie flags đều đúng; chính sách cookie cần cấu hình và test riêng.
+Check browser public request URL, `Set-Cookie` response, `Secure`/`HttpOnly`/`SameSite`/`Domain`/`Path`, context path, TLS termination, and login/logout/CSRF token lifecycle. A working `ForwardedHeaderFilter` does not guarantee every cookie flag is right; cookie policy requires dedicated configuration and testing.
 
-### 13.6. HSTS không có mặc dù browser thấy HTTPS
+### 13.6. HSTS absent even though browser sees HTTPS
 
-HSTS có thể chỉ được cấu hình ở edge, hoặc Spring Security không thấy `isSecure()==true`, hoặc header writer không chạy ở chain được chọn. Kiểm tra public response và tầng sở hữu HSTS, không chỉ header trả từ port nội bộ.
+HSTS may be configured only at the edge, or Spring Security may not see `isSecure()==true`, or the header writer may not run in the selected chain. Inspect public responses and the HSTS-owning layer, not just headers returned from the internal port.
 
-### 13.7. Browser nhận CORS error khi đổi reverse proxy
+### 13.7. Browser gets CORS errors when changing reverse proxies
 
-Origin của frontend có thể thay đổi scheme/port sau redirect, hoặc preflight bị chặn. CORS allowlist cần dùng `Origin` thực của caller; `X-Forwarded-Host` không phải Origin. CORS và CSRF là hai vấn đề khác nhau, dù có thể xảy ra cùng lúc.
+The frontend origin may have changed scheme/port after a redirect, or preflight may be blocked. CORS allowlists need the actual caller `Origin`; `X-Forwarded-Host` is not Origin. CORS and CSRF are distinct issues even when occurring together.
 
-### 13.8. CSRF 403 chỉ xuất hiện qua đường public
+### 13.8. CSRF 403 appears only through the public path
 
-Có thể browser cookie không gửi vì path/scheme, CSRF header bị proxy làm mất, hoặc path rewrite đổi security matcher/chain. Xác minh filter từ chối, token repository và request path tại Servlet; không tắt CSRF cả chain để né lỗi proxy.
+Browser cookies may be withheld due to path/scheme, CSRF headers may be stripped by the proxy, or path rewrites may switch the security matcher/chain. Identify the rejecting filter, token repository, and Servlet request path; never disable CSRF across a chain to dodge proxy bugs.
 
-## 14. Bài tập tình huống
+## 14. Case study
 
-Một dự án Spring Boot Servlet chạy Tomcat sau Nginx:
+A Spring Boot Servlet project runs Tomcat behind Nginx:
 
 ```text
 Browser -> HTTPS Nginx -> HTTP Tomcat :8080
 ```
 
-Nhóm A cấu hình:
+Team A configures:
 
 ```yaml
 server:
   forward-headers-strategy: native
 ```
 
-Nhóm B lại thêm:
+Team B also adds:
 
 ```java
 @Bean
@@ -845,7 +845,7 @@ ForwardedHeaderFilter forwardedHeaderFilter() {
 }
 ```
 
-Nginx vừa dùng:
+Meanwhile Nginx uses:
 
 ```nginx
 proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -853,59 +853,59 @@ proxy_set_header X-Forwarded-Host $http_x_forwarded_host;
 proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
 ```
 
-Tomcat có direct port được test từ mạng Internet. Các triệu chứng:
+Tomcat has a direct port reachable from the Internet. Symptoms:
 
-- OAuth2 redirect URI có khi dùng HTTP, có khi dùng HTTPS.
-- Email reset password có thể trỏ tới host không được cho phép.
-- IP allowlist có thể bị bypass với `X-Forwarded-For: 127.0.0.1`.
-- Người dùng thỉnh thoảng bị logout do cookie path/redirect sai.
+- OAuth2 redirect URIs sometimes use HTTP and sometimes HTTPS.
+- Password reset emails can point to unauthorized hosts.
+- IP allowlists can be bypassed with `X-Forwarded-For: 127.0.0.1`.
+- Users are occasionally logged out due to wrong cookie paths/redirects.
 
-### 14.1. Câu hỏi
+### 14.1. Questions
 
-1. Có mấy lớp đang diễn giải forwarding metadata và vì sao rủi ro?
-2. Cấu hình Nginx sai ở đâu?
-3. `native` có tự đảm bảo rằng forwarded headers đến từ proxy đáng tin không?
-4. Các lỗi OAuth, host poisoning, IP và cookie cần kiểm thử như thế nào?
-5. Nên chọn một chiến lược nào và đảm bảo điều kiện gì trước khi triển khai?
+1. How many layers are interpreting forwarding metadata, and why is that risky?
+2. Where is the Nginx configuration wrong?
+3. Does `native` automatically guarantee forwarded headers came from a trusted proxy?
+4. How should OAuth, host poisoning, IP, and cookie issues be tested?
+5. Which single strategy should be chosen, and what prerequisites must hold before deployment?
 
-### 14.2. Phân tích tham khảo
+### 14.2. Reference analysis
 
-1. Container native và `ForwardedHeaderFilter` đều có thể diễn giải forwarded metadata. Không nên để chúng chồng chức năng khi không có thiết kế/kiểm thử.
-2. Nginx phản chiếu `$http_x_forwarded_host`/`$http_x_forwarded_proto` do client tự khai, và append XFF đầu vào chưa sanitize. Cần strip/overwrite tại edge.
-3. `native` là lựa chọn xử lý container, không tự hoàn thành network trust boundary. Trusted/internal proxies cần cấu hình đúng và backend phải không public trực tiếp.
-4. Test âm Host/XFF/proto spoofing qua edge; test dương public redirect/OAuth URI, cookie `Secure/Path`, HSTS, IP hiệu dụng theo trusted chain và CSRF browser POST thiếu/sai/đúng token. Test direct-origin bypass tại network layer.
-5. Chọn **framework** nếu Spring cần xử lý `Forwarded`/prefix và edge đã sanitize; hoặc **native** nếu Tomcat remote-IP/trusted proxy handling phù hợp hơn. Không có lựa chọn chung cho mọi deployment. Dù chọn gì, phải chặn direct access và kiểm tra public scheme/host/port/path trong production-like test.
+1. Both native container and `ForwardedHeaderFilter` can interpret forwarding metadata. Never overlap their roles without explicit design and testing.
+2. Nginx echoes client-declared `$http_x_forwarded_host`/`$http_x_forwarded_proto` and appends onto unsanitized incoming XFF. Strip/overwrite at the edge.
+3. `native` is a container-processing choice, not a complete network trust boundary. Trusted/internal proxies must be configured accurately and the backend must not be directly public.
+4. Negative tests via edge for Host/XFF/proto spoofing; positive tests for public redirects/OAuth URIs, `Secure/Path` cookies, HSTS, effective IP per trusted chain, and browser cookie POST CSRF missing/invalid/valid tokens. Test direct-origin bypass at the network layer.
+5. Choose **framework** if Spring needs to handle `Forwarded`/prefixes and the edge sanitizes; or **native** if Tomcat remote-IP/trusted-proxy handling fits better. No one-size-fits-all choice exists across deployments. Either way, block direct access and test public scheme/host/port/path in production-like tests.
 
-**Bài học:** “Có filter” không đồng nghĩa “đã xác minh header”. Quy tắc tin cậy nằm ở **đường đi và quyền đặt metadata**, không nằm ở việc một lớp Java đọc nó trước hay sau.
+**Lesson:** "Having a filter" does not mean "headers are verified". Trust rules live in the **traffic path and metadata authority**, not in whether one Java class reads headers earlier or later.
 
-## 15. Checklist trước khi merge và triển khai
+## 15. Pre-merge and pre-deployment checklist
 
-- [ ] Đã ghi rõ public URL và backend URL, TLS termination, proxy path rewrite.
-- [ ] Đã phân biệt `Host`/`Origin`/`Forwarded`/`X-Forwarded-*`, remote IP và principal.
-- [ ] Edge xác minh Host/vhost, strip/overwrite forwarding metadata do client không tin cậy.
-- [ ] Backend không nhận kết nối direct-origin không được phép; có firewall/NetworkPolicy/service identity phù hợp.
-- [ ] Chuỗi trusted proxies rõ khi có CDN/LB/ingress nhiều hop.
-- [ ] Không lấy IP đầu tiên trong `X-Forwarded-For` làm authentication/authorization.
-- [ ] Chọn đúng một `server.forward-headers-strategy`: `none`, `framework` hoặc `native` theo deployment.
-- [ ] `ForwardedHeaderFilter` không bị đăng ký trùng với Boot auto-config/native valve.
-- [ ] Nếu tự đăng ký Servlet filter, đã kiểm tra thứ tự so với Spring Security và các filters tạo redirect.
-- [ ] Nếu dùng `setRemoveOnly(true)`, hiểu rằng filter **không khôi phục external URL** và không sửa metadata đã được native đọc trước.
-- [ ] Nếu dùng Tomcat native, đã cấu hình/test `internalProxies`/`trustedProxies` và remote-IP/protocol headers đúng topology.
-- [ ] Đã kiểm chứng mức hỗ trợ `Forwarded`, `X-Forwarded-Host`/`Port`/`Prefix` ở chiến lược/container thực tế.
-- [ ] Header chuẩn và X-* không mâu thuẫn; không tự parse IPv6/quoted strings bằng split đơn giản.
-- [ ] External HTTPS và port 443/8443 được nhận đúng; redirect không chứa host/port nội bộ.
-- [ ] Prefix public `/app` không bị mất hoặc lặp, security matcher nhìn thấy đúng path.
-- [ ] Login redirect, OAuth2/OIDC callback và absolute reset links dùng public host đã được kiểm soát.
-- [ ] HSTS và các security headers được kiểm tra tại tầng sở hữu, không mặc định được phát.
-- [ ] Cookie session có `Secure`/`HttpOnly`/`SameSite`/`Domain`/`Path` theo policy và được browser gửi đúng.
-- [ ] Browser dùng cookie vẫn có CSRF cho unsafe requests; `permitAll` không tự miễn token.
-- [ ] CORS preflight xử lý theo caller `Origin` và allowlist, không dựa vào forwarded host.
-- [ ] HTTP firewall/path rewrite/chain selection đã được kiểm tra với request thực.
-- [ ] MockMvc kiểm tra framework filter semantics; **integration Tomcat thật** kiểm tra native valve.
-- [ ] Đã có test âm qua edge cho spoofing `Forwarded`, host/proto/port/prefix/XFF.
-- [ ] Đã có test âm chặn bypass backend và nguồn không trusted.
-- [ ] Chưa dùng 200/302/403 đơn lẻ làm bằng chứng; đã kiểm tra Location, Set-Cookie, source filter và side effects.
-- [ ] Log/traces không chứa cookie, raw access token, CSRF token hoặc secrets.
-- [ ] Đã định nghĩa trigger review lại khi nâng Boot/Tomcat/Spring Framework, thêm CDN hoặc đổi ingress/TLS.
+- [ ] Public URL and backend URL, TLS termination, and proxy path rewrites are documented.
+- [ ] `Host`/`Origin`/`Forwarded`/`X-Forwarded-*`, remote IP, and principal are distinguished.
+- [ ] Edge validates Host/vhost and strips/overwrites untrusted client forwarding metadata.
+- [ ] Backend accepts no unauthorized direct-origin connections; proper firewall/NetworkPolicy/service identity is enforced.
+- [ ] Trusted proxy chain is clear across multi-hop CDN/LB/ingress topologies.
+- [ ] First IP in `X-Forwarded-For` is never used for authentication/authorization.
+- [ ] Exactly one `server.forward-headers-strategy` (`none`, `framework`, or `native`) is chosen per deployment.
+- [ ] `ForwardedHeaderFilter` is not registered twice alongside Boot auto-config or a native valve.
+- [ ] If registering the Servlet filter manually, ordering relative to Spring Security and redirect-generating filters is verified.
+- [ ] If using `setRemoveOnly(true)`, it is understood the filter **does not restore external URLs** and cannot undo metadata already read by native components.
+- [ ] If using native Tomcat, `internalProxies`/`trustedProxies` and remote-IP/protocol headers are configured and tested for the topology.
+- [ ] Support for `Forwarded` and `X-Forwarded-Host`/`Port`/`Prefix` is verified on the actual strategy/container.
+- [ ] Standard and X-* headers do not conflict; never hand-parse IPv6/quoted strings with naive splits.
+- [ ] External HTTPS and ports 443/8443 are recognized properly; redirects omit internal hosts/ports.
+- [ ] Public `/app` prefix is neither lost nor duplicated; security matchers see the expected path.
+- [ ] Login redirects, OAuth2/OIDC callbacks, and absolute reset links use controlled public hosts.
+- [ ] HSTS and security headers are verified at their owning layer rather than assumed present.
+- [ ] Session cookies carry `Secure`/`HttpOnly`/`SameSite`/`Domain`/`Path` per policy and are sent cleanly by browsers.
+- [ ] Cookie-using browsers retain CSRF for unsafe requests; `permitAll` never exempts tokens automatically.
+- [ ] CORS preflight handles caller `Origin` and allowlists rather than relying on forwarded hosts.
+- [ ] HTTP firewall/path rewrites/chain selection are tested with real requests.
+- [ ] MockMvc verifies framework filter semantics; **real Tomcat integration tests** verify native valves.
+- [ ] Negative tests through the edge cover spoofing `Forwarded`, host/proto/port/prefix/XFF.
+- [ ] Negative tests verify blocking direct backend access and untrusted sources.
+- [ ] Single 200/302/403 status codes are never treated as sufficient proof; Location, Set-Cookie, rejecting filter, and side effects are checked.
+- [ ] Logs/traces omit cookies, raw access tokens, CSRF tokens, and secrets.
+- [ ] Review triggers are defined when upgrading Boot/Tomcat/Spring Framework, adding CDNs, or changing ingress/TLS.
 
-**Ghi nhớ:** `ForwardedHeaderFilter` và container-native `RemoteIpValve` đều giúp Servlet ứng dụng hiểu request **được proxy chuyển tiếp**, nhưng chúng hoạt động ở những tầng khác nhau và có giới hạn khác nhau. **Không chạy trùng, không tin header từ Internet và không bỏ qua trusted-proxy configuration.** Hãy chọn một chiến lược, bảo vệ ranh giới mạng, chuẩn hóa metadata tại edge, rồi kiểm thử public URL, login/OAuth, cookie, HSTS, CORS, CSRF và authorization ở đường đi thật.
+**Remember:** Both `ForwardedHeaderFilter` and container-native `RemoteIpValve` help Servlet applications understand **proxied** requests, yet they operate at different layers with different limits. **Never run both redundantly, never trust Internet headers, and never skip trusted-proxy configuration.** Pick one strategy, guard the network boundary, normalize metadata at the edge, and test public URLs, login/OAuth, cookies, HSTS, CORS, CSRF, and authorization on the real path.

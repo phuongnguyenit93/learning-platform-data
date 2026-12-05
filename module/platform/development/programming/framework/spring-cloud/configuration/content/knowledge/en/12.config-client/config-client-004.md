@@ -1,34 +1,34 @@
-# Ánh xạ `spring.application.name` và cấu hình name, profile, label
+# Mapping `spring.application.name` and Configuring name, profile, label
 
-Spring Cloud Config Client cần gửi đúng ba thông tin để Config Server tìm bộ cấu hình từ xa: tên cấu hình (application name), profile và label. Ba thông tin này tạo thành địa chỉ logic của một bộ cấu hình. Nếu tên ứng dụng sai, client có thể nhận cấu hình của dịch vụ khác; nếu profile sai, giá trị theo môi trường có thể bị thiếu; nếu label sai, client có thể đọc nhầm phiên bản cấu hình.
+Spring Cloud Config Client must send the correct three pieces of information so Config Server can find the remote configuration set: configuration name (application name), profile, and label. These three values form the logical address of a configuration set. If the application name is wrong, the client may receive another service's configuration; if the profile is wrong, environment-specific values may be missing; if the label is wrong, the client may read the wrong configuration version.
 
-Trong cấu hình Spring Boot, `spring.application.name` thường là tên ứng dụng mặc định mà Config Client dùng để tìm cấu hình. Client cũng có các thuộc tính riêng `spring.cloud.config.name`, `spring.cloud.config.profile` và `spring.cloud.config.label` để điều khiển chính xác request. Cần hiểu sự khác nhau giữa tên ứng dụng đang chạy và tên cấu hình được yêu cầu, đồng thời đặt các giá trị định tuyến ở thời điểm đủ sớm để Config Data có thể tải cấu hình.
+In Spring Boot configuration, `spring.application.name` is usually the default application name Config Client uses to look up configuration. The client also has dedicated properties `spring.cloud.config.name`, `spring.cloud.config.profile`, and `spring.cloud.config.label` to precisely control the request. You must understand the difference between the running application name and the requested configuration name, and place routing values early enough for Config Data to load configuration.
 
-## 1. Ba thành phần định tuyến cấu hình
+## 1. The Three Configuration Routing Components
 
-Config Server cung cấp endpoint Environment phổ biến:
+Config Server exposes the common Environment endpoint:
 
 ```text
 /{application}/{profile}/{label}
 ```
 
-| Thành phần | Thuộc tính phía client | Ví dụ | Vai trò |
+| Component | Client-side property | Example | Role |
 |---|---|---|---|
-| Application name | `spring.cloud.config.name` hoặc mặc định từ `spring.application.name` | `order-service` | Chọn bộ cấu hình theo ứng dụng |
-| Profile | `spring.cloud.config.profile` hoặc mặc định từ active profiles | `prod` | Chọn cấu hình theo môi trường hoặc nhóm hành vi |
-| Label | `spring.cloud.config.label` | `release-2026.11` | Chọn phiên bản cấu hình trong backend |
+| Application name | `spring.cloud.config.name` or defaults from `spring.application.name` | `order-service` | Selects the configuration set by application |
+| Profile | `spring.cloud.config.profile` or defaults from active profiles | `prod` | Selects configuration by environment or behavior group |
+| Label | `spring.cloud.config.label` | `release-2026.11` | Selects the configuration version in the backend |
 
-Ví dụ request được tạo từ ba giá trị:
+Example request built from the three values:
 
 ```text
 GET http://config-server:8888/order-service/prod/release-2026.11
 ```
 
-Config Server dùng application và profile để tìm các property source phù hợp, sau đó đọc label được yêu cầu. Với Git backend, label thường là branch, tag hoặc Git ref. Với JDBC hay backend khác, label có thể là một mã phiên bản do tổ chức quy ước.
+Config Server uses application and profile to locate matching property sources, then reads the requested label. With a Git backend, label is typically a branch, tag, or Git ref. With JDBC or another backend, label may be an organization-defined version identifier.
 
-## 2. `spring.application.name` xác định tên ứng dụng mặc định
+## 2. `spring.application.name` Determines the Default Application Name
 
-Trong một ứng dụng Spring Boot, khai báo:
+In a Spring Boot application, declare:
 
 ```yaml
 spring:
@@ -36,7 +36,7 @@ spring:
     name: order-service
 ```
 
-Khi Config Client không có cấu hình tên riêng, `spring.application.name` được dùng làm application name để yêu cầu Config Server. Vì vậy, nếu client có tên `order-service`, Config Server sẽ tìm các tệp như:
+When Config Client has no separate name configured, `spring.application.name` is used as the application name to query Config Server. Therefore, if the client is named `order-service`, Config Server will look for files such as:
 
 ```text
 application.yml
@@ -45,15 +45,15 @@ order-service.yml
 order-service-prod.yml
 ```
 
-Các tệp `application*.yml` thường chứa cấu hình chung; các tệp bắt đầu bằng `order-service` chứa cấu hình riêng cho ứng dụng đó. Profile trong request quyết định các tệp profile-specific được xem xét.
+The `application*.yml` files usually contain shared configuration; files starting with `order-service` contain configuration specific to that application. The profile in the request determines which profile-specific files are considered.
 
-Tên ứng dụng nên ổn định, dễ nhận biết và thống nhất giữa cấu hình client, log, service discovery và giám sát. Tránh để mỗi môi trường tự đặt một tên khác nhau nếu chúng vẫn là cùng một dịch vụ; dùng profile để phân biệt môi trường.
+The application name should be stable, recognizable, and consistent across client configuration, logs, service discovery, and monitoring. Avoid giving each environment a different name if they are still the same service; use profiles to distinguish environments.
 
-## 3. Phân biệt tên ứng dụng chạy với `spring.cloud.config.name`
+## 3. Distinguishing the Running Application Name from `spring.cloud.config.name`
 
-`spring.cloud.config.name` cho phép client yêu cầu một tên cấu hình từ xa khác với tên ứng dụng đang chạy. Điều này hữu ích khi nhiều ứng dụng dùng chung một bộ cấu hình hoặc khi tên artifact/service khác với tên đã quy ước trong Config Repository.
+`spring.cloud.config.name` allows the client to request a remote configuration name different from the running application name. This is useful when multiple applications share a configuration set or when the artifact/service name differs from the naming convention in the Config Repository.
 
-Ví dụ ứng dụng đang chạy có tên `orders-api`, nhưng bộ cấu hình trong Git được đặt theo tên `order-service`:
+For example, the running application is named `orders-api`, while the configuration set in Git is named `order-service`:
 
 ```yaml
 spring:
@@ -64,15 +64,15 @@ spring:
       name: order-service
 ```
 
-Khi đó:
+In this case:
 
-- Tên ứng dụng trong Spring vẫn là `orders-api`.
-- Config Client yêu cầu cấu hình theo tên `order-service`.
-- Config Server tìm `order-service.yml`, `order-service-prod.yml` hoặc các nguồn tương ứng với profile được yêu cầu.
+- The application name in Spring remains `orders-api`.
+- Config Client requests configuration under the name `order-service`.
+- Config Server looks for `order-service.yml`, `order-service-prod.yml`, or sources corresponding to the requested profile.
 
-`spring.cloud.config.name` chỉ điều khiển tên dùng để lấy cấu hình từ xa; nó không đổi `spring.application.name` của ứng dụng. Nếu không khai báo `spring.cloud.config.name`, client dùng `spring.application.name` làm tên cấu hình mặc định.
+`spring.cloud.config.name` only controls the name used to fetch remote configuration; it does not change the application's `spring.application.name`. If `spring.cloud.config.name` is not declared, the client uses `spring.application.name` as the default configuration name.
 
-Một ví dụ khác là hai ứng dụng nhỏ dùng chung một bộ cấu hình nền:
+Another example is two small applications sharing a base configuration set:
 
 ```yaml
 spring:
@@ -92,13 +92,13 @@ spring:
       name: order-service
 ```
 
-Hai tiến trình vẫn có tên ứng dụng riêng để quan sát và vận hành, nhưng cùng yêu cầu cấu hình tên `order-service`. Chỉ nên chia sẻ theo cách này khi hai ứng dụng thực sự tương thích về key, kiểu dữ liệu và vòng đời cấu hình.
+The two processes keep their own application names for observability and operations, while both request configuration named `order-service`. Only share configuration this way when both applications are genuinely compatible in keys, data types, and configuration lifecycle.
 
-## 4. Profile được chọn từ đâu?
+## 4. Where Is the Profile Selected From?
 
-Spring Boot dùng `spring.profiles.active` để xác định profile đang hoạt động. Nếu Config Client không khai báo `spring.cloud.config.profile`, client thường sử dụng các active profiles làm profile yêu cầu Config Server. Nếu không có profile nào được kích hoạt, Spring sử dụng profile mặc định `default`.
+Spring Boot uses `spring.profiles.active` to determine the active profiles. If Config Client does not declare `spring.cloud.config.profile`, the client normally uses the active profiles as the profile requested from Config Server. If no profile is activated, Spring uses the default profile `default`.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -108,22 +108,22 @@ spring:
     active: prod
 ```
 
-Client yêu cầu cấu hình với profile `prod`. Config Server có thể trả về các nguồn như `application-prod.yml` và `order-service-prod.yml` cùng các nguồn không gắn profile.
+The client requests configuration with profile `prod`. Config Server can return sources such as `application-prod.yml` and `order-service-prod.yml` alongside non-profile-specific sources.
 
-Có thể đặt active profile bằng biến môi trường hoặc tham số dòng lệnh:
+You can set the active profile via an environment variable or command-line argument:
 
 ```powershell
 $env:SPRING_PROFILES_ACTIVE = "prod"
 .\mvnw.cmd spring-boot:run
 ```
 
-Hoặc:
+Or:
 
 ```bash
 java -jar order-service.jar --spring.profiles.active=prod
 ```
 
-Nếu muốn chỉ định profile gửi đến Config Server một cách tường minh, có thể dùng `spring.cloud.config.profile`:
+If you want to specify the profile sent to Config Server explicitly, you can use `spring.cloud.config.profile`:
 
 ```yaml
 spring:
@@ -134,11 +134,11 @@ spring:
       profile: prod
 ```
 
-`spring.cloud.config.profile` là profile dành cho yêu cầu Config Server; `spring.profiles.active` điều khiển profile hoạt động của ứng dụng Spring Boot. Trong trường hợp đặt cả hai, cần hiểu rõ mục đích và xác minh request thực tế. Tránh đặt hai giá trị khác nhau nếu không có nhu cầu rõ ràng, vì điều đó dễ làm client nhận cấu hình theo một profile nhưng các bean local lại được cấu hình theo profile khác.
+`spring.cloud.config.profile` is the profile for the Config Server request; `spring.profiles.active` controls the active profile of the Spring Boot application. If you set both, understand the purpose clearly and verify the actual request. Avoid setting two different values unless there is a clear need, as it can easily cause the client to fetch configuration for one profile while local beans are configured for another.
 
-### 4.1. Nhiều profile
+### 4.1. Multiple profiles
 
-Spring Boot có thể chạy với nhiều active profiles, ví dụ:
+Spring Boot can run with multiple active profiles, for example:
 
 ```yaml
 spring:
@@ -146,13 +146,13 @@ spring:
     active: prod,observability
 ```
 
-Config Client có thể gửi danh sách profile tương ứng để Config Server kết hợp cấu hình. Thứ tự và cách xử lý các nguồn profile cần được kiểm tra qua response Environment; không giả định hai profile sẽ có cùng độ ưu tiên ở mọi backend hoặc mọi cách cấu hình.
+Config Client can send the corresponding profile list so Config Server combines the configurations. The order and handling of profile sources should be verified via the Environment response; do not assume two profiles will have the same precedence across every backend or configuration setup.
 
-Profile nên biểu diễn môi trường hoặc một nhóm hành vi có ý nghĩa, chẳng hạn `dev`, `test`, `prod`, `observability`. Không nên tạo profile mới chỉ để phân biệt từng máy hoặc từng instance nếu các instance cần cùng bộ cấu hình.
+Profiles should represent an environment or a meaningful group of behaviors, such as `dev`, `test`, `prod`, `observability`. Do not create a new profile just to distinguish individual machines or instances when instances need the same configuration set.
 
-## 5. Label chọn phiên bản cấu hình
+## 5. Label Selects the Configuration Version
 
-Label được khai báo bằng `spring.cloud.config.label`:
+Label is declared via `spring.cloud.config.label`:
 
 ```yaml
 spring:
@@ -161,7 +161,7 @@ spring:
       label: release-2026.11
 ```
 
-Với Git backend, label thường là branch, tag hoặc commit ref. Ví dụ:
+With a Git backend, label is usually a branch, tag, or commit ref. For example:
 
 ```yaml
 spring:
@@ -170,7 +170,7 @@ spring:
       label: main
 ```
 
-hoặc:
+or:
 
 ```yaml
 spring:
@@ -179,13 +179,13 @@ spring:
       label: release-2026.11
 ```
 
-Nếu không khai báo label, Config Server có thể dùng `default-label` được cấu hình ở backend. Để triển khai có thể tái lập, production thường nên dùng một tag hoặc ref phát hành đã được kiểm soát thay vì phụ thuộc vào nhánh phát triển luôn thay đổi.
+If no label is declared, Config Server may use the `default-label` configured on the backend. For reproducible deployments, production should usually use a controlled release tag or ref instead of relying on an ever-changing development branch.
 
-Label phải tồn tại trong đúng backend mà request được định tuyến tới. Nếu dùng nhiều Git repository, Config Server trước tiên chọn repository theo application/profile rồi mới tìm label trong repository đó. Một tag có ở repository này không có nghĩa nó tồn tại ở repository khác.
+The label must exist in the exact backend to which the request is routed. If using multiple Git repositories, Config Server first selects the repository by application/profile and then looks up the label in that repository. A tag existing in one repository does not mean it exists in another.
 
-## 6. Cấu hình Config Client bằng Config Data API
+## 6. Configuring Config Client with the Config Data API
 
-Với Spring Boot 2.4 trở lên, cách phổ biến là dùng Config Data API qua `spring.config.import`. Ví dụ đầy đủ:
+With Spring Boot 2.4 and above, the common approach is to use the Config Data API via `spring.config.import`. Complete example:
 
 ```yaml
 server:
@@ -205,7 +205,7 @@ spring:
       label: release-2026.11
 ```
 
-Trong ví dụ này, client yêu cầu bộ cấu hình:
+In this example, the client requests the configuration set:
 
 ```text
 application = order-service
@@ -213,9 +213,9 @@ profile     = prod
 label       = release-2026.11
 ```
 
-Vì application name, profile và label đều được khai báo tường minh, người vận hành có thể đối chiếu trực tiếp với URL Environment của Config Server. Trong cấu hình thông thường, có thể bỏ `spring.cloud.config.name` và `spring.cloud.config.profile` nếu muốn dùng giá trị mặc định từ `spring.application.name` và active profiles.
+Because application name, profile, and label are all declared explicitly, operators can cross-check directly against the Config Server Environment URL. In typical configurations, you can omit `spring.cloud.config.name` and `spring.cloud.config.profile` if you want to use the defaults from `spring.application.name` and active profiles.
 
-Nếu Config Server bắt buộc để ứng dụng hoạt động, dùng import không có `optional:` như ví dụ trên. Nếu môi trường local có cấu hình dự phòng đầy đủ và chấp nhận khởi động khi Config Server tạm thời không truy cập được, có thể dùng:
+If Config Server is mandatory for the application to operate, use an import without `optional:` as in the example above. If the local environment has complete fallback configuration and starting up when Config Server is temporarily unreachable is acceptable, you can use:
 
 ```yaml
 spring:
@@ -223,13 +223,13 @@ spring:
     import: "optional:configserver:http://localhost:8888"
 ```
 
-`optional:` chỉ thay đổi hành vi khi không lấy được nguồn cấu hình; nó không sửa được sai application/profile/label và không bảo đảm các property bắt buộc đã có giá trị. Cần kiểm tra fallback để ứng dụng không khởi động trong trạng thái thiếu cấu hình quan trọng.
+`optional:` only changes behavior when the configuration source cannot be retrieved; it cannot fix a wrong application/profile/label and does not guarantee required properties have values. Test fallbacks so the application does not start up missing critical configuration.
 
-## 7. Đặt thông tin định tuyến ở thời điểm đủ sớm
+## 7. Placing Routing Information Early Enough
 
-Config Client phải biết Config Server URL, application name, profile và label trước khi có thể yêu cầu cấu hình. Vì vậy, các thuộc tính điều khiển việc tìm cấu hình nên có sẵn trong cấu hình local không phụ thuộc vào chính remote configuration đang được tìm.
+Config Client must know the Config Server URL, application name, profile, and label before it can request configuration. Therefore, properties controlling configuration lookup should be available in local configuration independent of the remote configuration being fetched.
 
-Một cấu hình bootstrap theo Config Data thường đặt trong `application.yml`:
+A Config Data configuration is typically placed in `application.yml`:
 
 ```yaml
 spring:
@@ -243,7 +243,7 @@ spring:
       label: release-2026.11
 ```
 
-Các giá trị này cũng có thể được cấp từ biến môi trường, system property hoặc command-line khi triển khai. Ví dụ:
+These values can also be supplied via environment variables, system properties, or command-line arguments at deployment time. Example:
 
 ```bash
 SPRING_APPLICATION_NAME=order-service
@@ -251,13 +251,13 @@ SPRING_CLOUD_CONFIG_PROFILE=prod
 SPRING_CLOUD_CONFIG_LABEL=release-2026.11
 ```
 
-Không nên chỉ đặt `spring.cloud.config.name`, profile hoặc label trong tệp remote rồi kỳ vọng client dùng chúng để tìm chính tệp remote đầu tiên. Đó là vòng phụ thuộc: client cần các giá trị này để tạo request trước khi đọc được response từ server.
+Do not place `spring.cloud.config.name`, profile, or label only in a remote file and expect the client to use them to find that very first remote file. That is a circular dependency: the client needs these values to build the request before reading the response from the server.
 
-Các project dùng cơ chế bootstrap cũ có thể đặt thông tin kết nối và định tuyến trong `bootstrap.yml` cùng bootstrap starter tương ứng. Hãy dùng một cách cấu hình phù hợp với phiên bản Spring Boot/Spring Cloud của dự án; không trộn bootstrap context cũ và Config Data API nếu chưa xác định rõ thứ tự nạp.
+Projects using the legacy bootstrap mechanism can put connection and routing details in `bootstrap.yml` with the corresponding bootstrap starter. Use one configuration approach suitable for your project's Spring Boot/Spring Cloud version; do not mix legacy bootstrap context and Config Data API without clearly verifying loading order.
 
-## 8. Ví dụ ánh xạ tên service và tên cấu hình khác nhau
+## 8. Example Mapping Different Service Name and Configuration Name
 
-Giả sử ứng dụng runtime tên `checkout-api`, nhưng nhóm cấu hình đã chuẩn hóa tên trong repository thành `order-service`. Cấu hình client:
+Suppose the runtime application is named `checkout-api`, while the configuration team standardized the name in the repository as `order-service`. Client configuration:
 
 ```yaml
 spring:
@@ -272,32 +272,32 @@ spring:
       label: release-2026.11
 ```
 
-Client sẽ yêu cầu:
+The client will request:
 
 ```text
 GET http://localhost:8888/order-service/prod/release-2026.11
 ```
 
-Config Server tìm các tệp phù hợp với `order-service`, profile `prod` và label `release-2026.11`. Trong khi đó, tên ứng dụng runtime vẫn là `checkout-api`, nên các thành phần như log, metric hoặc service discovery có thể tiếp tục dùng tên đó.
+Config Server looks up files matching `order-service`, profile `prod`, and label `release-2026.11`. Meanwhile, the runtime application name remains `checkout-api`, so components like logs, metrics, or service discovery can continue using that name.
 
-Để xác minh, gọi trực tiếp endpoint Environment:
+To verify, call the Environment endpoint directly:
 
 ```bash
 curl -i "http://localhost:8888/order-service/prod/release-2026.11"
 ```
 
-Kiểm tra các trường `name`, `profiles`, `label`, `version` và danh sách `propertySources`. Nếu `name` trong response không phải `order-service`, hãy kiểm tra lại thuộc tính `spring.cloud.config.name` và cấu hình được client nạp ở giai đoạn sớm.
+Inspect the `name`, `profiles`, `label`, `version` fields and the `propertySources` list. If `name` in the response is not `order-service`, re-check the `spring.cloud.config.name` property and the configuration loaded early by the client.
 
-## 9. Kiểm tra request thực tế và giá trị phía client
+## 9. Verifying Actual Requests and Client-Side Values
 
-Có thể dùng các cách sau để xác nhận client đang gửi đúng thông tin:
+You can use the following steps to confirm the client is sending the right information:
 
-1. Đọc log khởi động của Config Client để kiểm tra địa chỉ Config Server và quá trình nạp Config Data.
-2. Gọi endpoint Environment trực tiếp với application/profile/label mong muốn rồi so sánh metadata và property sources.
-3. Dùng Spring Boot Actuator `env` trong môi trường được bảo vệ để kiểm tra property source phía client.
-4. Kiểm tra `@ConfigurationProperties` đã bind đúng key và kiểu dữ liệu.
+1. Read Config Client startup logs to check the Config Server address and Config Data loading process.
+2. Call the Environment endpoint directly with the expected application/profile/label, then compare metadata and property sources.
+3. Use Spring Boot Actuator `env` in a protected environment to inspect client-side property sources.
+4. Verify `@ConfigurationProperties` bound the expected keys and data types.
 
-Ví dụ expose endpoint `env` ở môi trường phát triển:
+Example exposing the `env` endpoint in a development environment:
 
 ```yaml
 management:
@@ -310,36 +310,36 @@ management:
       show-values: when-authorized
 ```
 
-Yêu cầu thông tin của một key:
+Query information for a key:
 
 ```bash
 curl "http://localhost:8080/actuator/env/orders.timeout"
 ```
 
-Endpoint này có thể tiết lộ cấu hình nội bộ. Chỉ expose trong mạng được kiểm soát, yêu cầu xác thực/phân quyền phù hợp và che giá trị nhạy cảm. Không bật hiển thị toàn bộ secret trong production chỉ để tiện debug.
+This endpoint can expose internal configuration. Expose it only within a controlled network, require appropriate authentication/authorization, and mask sensitive values. Do not enable showing all secrets in production just for debugging convenience.
 
-## 10. Lỗi thường gặp khi ánh xạ name, profile và label
+## 10. Common Errors When Mapping name, profile, and label
 
-| Hiện tượng | Nguyên nhân có thể có | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Client nhận cấu hình của ứng dụng khác | `spring.application.name` hoặc `spring.cloud.config.name` sai | Kiểm tra tên trong cấu hình local và trường `name` của response |
-| Không nhận cấu hình riêng của ứng dụng | Tên request không khớp tên tệp trong repository | So sánh `spring.cloud.config.name` với tên file như `order-service-prod.yml` |
-| Nhận cấu hình sai môi trường | Active profile hoặc `spring.cloud.config.profile` không đúng | Kiểm tra `spring.profiles.active`, profile gửi lên và trường `profiles` |
-| Không tìm thấy phiên bản cấu hình | Label không tồn tại trong repository được chọn | Kiểm tra `spring.cloud.config.label`, branch/tag và `default-label` |
-| Client chạy profile khác với profile lấy cấu hình | `spring.cloud.config.profile` và `spring.profiles.active` không thống nhất | Xác định rõ có chủ đích tách hai profile hay không; kiểm tra Environment của client |
-| Client không thể lấy remote config khi startup | Sai `spring.config.import`, URL, DNS hoặc Config Server chưa sẵn sàng | Kiểm tra log và gọi endpoint Config Server từ môi trường của client |
-| Thay đổi cấu hình không xuất hiện | Client vẫn dùng label cũ hoặc Config Server chưa đọc ref mới | Xác nhận label/commit và cách backend cập nhật repository |
+| Client receives another application's configuration | Wrong `spring.application.name` or `spring.cloud.config.name` | Check names in local configuration and the response `name` field |
+| Does not receive application-specific configuration | Request name does not match filenames in the repository | Compare `spring.cloud.config.name` with filenames like `order-service-prod.yml` |
+| Receives configuration for the wrong environment | Active profile or `spring.cloud.config.profile` is incorrect | Check `spring.profiles.active`, the sent profile, and the `profiles` field |
+| Configuration version not found | Label does not exist in the selected repository | Check `spring.cloud.config.label`, branch/tag, and `default-label` |
+| Client runs a different profile than the one used to fetch config | `spring.cloud.config.profile` and `spring.profiles.active` are inconsistent | Clarify whether separating the two profiles is intentional; inspect client Environment |
+| Client cannot fetch remote config at startup | Wrong `spring.config.import`, URL, DNS, or Config Server not ready | Check logs and call the Config Server endpoint from the client's environment |
+| Configuration changes do not appear | Client still uses an old label or Config Server has not read the new ref | Verify label/commit and how the backend updates the repository |
 
-## 11. Quy trình chọn và phát hành bộ định tuyến cấu hình
+## 11. Workflow for Selecting and Releasing the Configuration Routing Set
 
-Trước mỗi lần triển khai, có thể kiểm tra theo trình tự:
+Before each deployment, check in order:
 
-1. **Xác định tên runtime:** chọn `spring.application.name` ổn định cho dịch vụ.
-2. **Xác định tên cấu hình:** chỉ đặt `spring.cloud.config.name` khi tên bộ cấu hình từ xa khác tên runtime hoặc cần dùng chung một bộ cấu hình.
-3. **Chọn profile:** xác định profile ứng dụng đang chạy và profile Config Server cần phục vụ; giữ chúng đồng bộ nếu không có lý do tách biệt.
-4. **Chọn label:** ghim vào branch/tag/ref phù hợp với môi trường; ghi nhận commit/version khi cần truy vết.
-5. **Kiểm tra endpoint:** gọi `/{application}/{profile}/{label}` trực tiếp và xác nhận metadata cùng property sources.
-6. **Kiểm tra client:** xác nhận remote sources đã được nạp, local override đúng chính sách và bean bind đúng kiểu.
-7. **Ghi nhận triển khai:** lưu application name, config name, profile, label và commit được dùng để có thể tái lập hoặc rollback.
+1. **Determine runtime name:** choose a stable `spring.application.name` for the service.
+2. **Determine configuration name:** only set `spring.cloud.config.name` when the remote configuration set name differs from the runtime name or when sharing a configuration set is needed.
+3. **Select profile:** identify the running application profile and the Config Server profile to serve; keep them aligned unless there is a reason to separate them.
+4. **Select label:** pin to a branch/tag/ref appropriate for the environment; record the commit/version for traceability.
+5. **Test the endpoint:** call `/{application}/{profile}/{label}` directly and verify metadata and property sources.
+6. **Verify the client:** confirm remote sources were loaded, local overrides follow policy, and beans bind to the right types.
+7. **Record deployment:** save application name, config name, profile, label, and commit used for reproducibility or rollback.
 
-Tên, profile và label là hợp đồng định tuyến giữa Config Client và Config Server. Khi chúng được khai báo rõ ràng, đặt đúng thời điểm và xác minh bằng response Environment, mỗi ứng dụng Spring Boot có thể lấy đúng bộ cấu hình theo môi trường và phiên bản đã được kiểm soát.
+Name, profile, and label form the routing contract between Config Client and Config Server. When declared clearly, placed at the right time, and verified via the Environment response, every Spring Boot application can retrieve the exact configuration set for its controlled environment and version.

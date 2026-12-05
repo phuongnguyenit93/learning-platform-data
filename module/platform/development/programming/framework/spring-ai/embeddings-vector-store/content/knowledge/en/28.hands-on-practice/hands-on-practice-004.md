@@ -1,56 +1,56 @@
-# Thử nghiệm kích thước đoạn, mô hình, topK và ngưỡng tương đồng
+# Experimenting with Chunk Size, Models, topK, and Similarity Thresholds
 
-## Bối cảnh và mục tiêu thực hành
+## Context and Practice Objectives
 
-Trong module `SPRING_AI_EMBEDDINGS_VECTOR_STORE`, Spring AI hỗ trợ tạo embedding bằng `EmbeddingModel`, lưu vector qua `VectorStore` và truy xuất nội dung theo mức tương đồng ngữ nghĩa. Chất lượng tìm kiếm phụ thuộc vào nhiều quyết định liên quan với nhau: tài liệu được chia thành các chunk như thế nào, mô hình embedding biểu diễn văn bản ra sao, hệ thống lấy bao nhiêu kết quả và loại bỏ những kết quả có điểm tương đồng thấp ở ngưỡng nào.
+In the `SPRING_AI_EMBEDDINGS_VECTOR_STORE` module, Spring AI supports generating embeddings with `EmbeddingModel`, storing vectors via `VectorStore`, and retrieving content by semantic similarity. Search quality depends on several interrelated decisions: how documents are split into chunks, how the embedding model represents text, how many results the system requests, and at what threshold low-similarity results are filtered out.
 
-Bài thực hành này xây dựng một thí nghiệm có thể lặp lại để so sánh bốn nhóm tham số:
+This hands-on practice builds a repeatable experiment to compare four parameter groups:
 
-- **Kích thước đoạn và overlap:** quyết định lượng ngữ cảnh nằm trong mỗi vector và mức trùng lặp giữa các đoạn.
-- **Mô hình embedding:** ảnh hưởng đến cách biểu diễn ngữ nghĩa, số chiều vector, chi phí và độ trễ.
-- **topK:** số kết quả tối đa được yêu cầu từ vector store.
-- **Ngưỡng tương đồng:** mức điểm tối thiểu để một kết quả được giữ lại, theo semantics của vector store đang dùng.
+- **Chunk size and overlap:** determine how much context sits inside each vector and the degree of overlap between segments.
+- **Embedding model:** affects semantic representation, vector dimensions, cost, and latency.
+- **topK:** maximum number of results requested from the vector store.
+- **Similarity threshold:** minimum score required to retain a result, according to the semantics of the vector store in use.
 
-Kết quả mong đợi là một cấu hình có bằng chứng: nhóm truy vấn nào được cải thiện, chất lượng tăng hoặc giảm bao nhiêu, độ trễ và chi phí thay đổi thế nào, và cấu hình đó có phù hợp với mục tiêu sản phẩm hay không. Không có một bộ tham số tối ưu cho mọi kho dữ liệu; lựa chọn phải dựa trên tập truy vấn đại diện và cách đánh giá nhất quán.
+The expected outcome is an evidence-backed configuration: which query groups improved, how much quality rose or fell, how latency and cost changed, and whether that configuration fits product goals. There is no single optimal parameter set for every dataset; choices must be based on a representative query set and a consistent evaluation method.
 
-Sau bài thực hành, người học có thể tạo tập đánh giá retrieval, lập chỉ mục cho từng cấu hình, chạy các lượt tìm kiếm có kiểm soát, tính các chỉ số Precision@k/Recall@k/MRR/nDCG, so sánh chi phí và chọn cấu hình phù hợp.
+After completing this practice, you can build a retrieval evaluation set, create indexes per configuration, run controlled searches, compute Precision@k/Recall@k/MRR/nDCG metrics, compare costs, and choose an appropriate configuration.
 
-## 1. Chuẩn bị dữ liệu và môi trường
+## 1. Preparing the Dataset and Environment
 
-### 1.1. Chọn một tập tài liệu đại diện
+### 1.1. Selecting a Representative Document Set
 
-Tạo một corpus nhỏ nhưng phản ánh cấu trúc dữ liệu mà ứng dụng sẽ xử lý. Ví dụ, một kho tri thức nội bộ có thể gồm:
+Create a small corpus that reflects the structure of data your application will process. For example, an internal knowledge base might include:
 
-- Tài liệu hướng dẫn triển khai.
-- Tài liệu API và cấu hình.
-- Hướng dẫn xử lý sự cố.
-- Quy trình vận hành.
-- Câu hỏi thường gặp và các phiên bản tài liệu có nội dung gần nhau.
+- Deployment guides.
+- API and configuration documentation.
+- Troubleshooting guides.
+- Operational procedures.
+- FAQs and document versions with closely related content.
 
-Nên có tài liệu dài, tài liệu ngắn, bảng, đoạn mã, tiêu đề, danh sách và những đoạn có thuật ngữ giống nhau nhưng ý nghĩa khác nhau. Nếu toàn bộ corpus chỉ gồm những đoạn văn ngắn, thí nghiệm kích thước chunk sẽ khó phản ánh hành vi thực tế.
+Include long documents, short documents, tables, code snippets, headings, lists, and passages that share terminology but differ in meaning. If the entire corpus consists only of short paragraphs, chunk-size experiments will poorly reflect real behavior.
 
-Mỗi tài liệu cần có định danh ổn định, chẳng hạn `sourceId`, cùng phiên bản hoặc dấu thời gian nội dung. Lưu lại văn bản nguồn và vị trí của các đoạn để có thể liên hệ kết quả truy xuất với bằng chứng gốc. Khi nội dung thay đổi, cập nhật phiên bản corpus và chạy lại quy trình đánh giá.
+Each document needs a stable identifier, such as `sourceId`, along with a content version or timestamp. Retain the source text and segment positions so retrieved results can be mapped back to original evidence. When content changes, bump the corpus version and re-run the evaluation pipeline.
 
-Không đưa dữ liệu bí mật hoặc dữ liệu cá nhân vào tập thử nghiệm nếu chưa có quyền và biện pháp bảo vệ phù hợp. Có thể dùng dữ liệu tổng hợp hoặc dữ liệu đã được phép sử dụng để kiểm thử.
+Do not place confidential or personal data into the test set without proper authorization and safeguards. Use synthetic data or data cleared for testing.
 
-### 1.2. Tạo tập truy vấn và nhãn liên quan
+### 1.2. Creating a Query Set and Relevance Labels
 
-Tập đánh giá cần chứa câu hỏi mà người dùng có thể thực sự đặt ra. Mỗi câu hỏi phải được gắn với một hoặc nhiều đoạn bằng chứng liên quan. Nên bao gồm:
+The evaluation set should contain questions users would actually ask. Each question must be linked to one or more relevant evidence spans. You should include:
 
-- Truy vấn dùng đúng thuật ngữ trong tài liệu.
-- Truy vấn diễn đạt lại bằng từ đồng nghĩa hoặc ngôn ngữ tự nhiên.
-- Truy vấn ngắn, thiếu ngữ cảnh hoặc có lỗi chính tả thường gặp.
-- Truy vấn cần tổng hợp thông tin từ nhiều đoạn.
-- Truy vấn có nhiều tài liệu gần giống nhau.
-- Truy vấn không có câu trả lời trong corpus.
-- Truy vấn có metadata filter, ví dụ giới hạn theo sản phẩm, phiên bản hoặc tenant.
+- Queries using exact terms from the documents.
+- Queries paraphrased with synonyms or natural language.
+- Short, under-specified queries or ones with common typos.
+- Queries requiring synthesis across multiple passages.
+- Queries matching several very similar documents.
+- Queries with no answer in the corpus.
+- Queries with metadata filters, such as restricting by product, version, or tenant.
 
-Ví dụ một mẫu đánh giá:
+Example evaluation sample:
 
 ~~~json
 {
   "queryId": "q-017",
-  "query": "Làm sao cấu hình bộ lọc metadata khi tìm kiếm vector?",
+  "query": "How do I configure a metadata filter when searching vectors?",
   "relevantEvidence": [
     {
       "sourceId": "guide-vector-search",
@@ -72,124 +72,124 @@ Ví dụ một mẫu đánh giá:
 }
 ~~~
 
-Trong ví dụ, mức liên quan có thể dùng thang 0–3: 0 là không liên quan, 1 là liên quan ít, 2 là phù hợp và 3 là rất phù hợp. `startOffset` và `endOffset` mô tả khoảng nội dung bằng chứng trong tài liệu nguồn. Cách gắn nhãn theo khoảng nội dung giúp đánh giá được các chunk khác nhau sau mỗi lần thay đổi kích thước hoặc overlap.
+In the example, relevance can use a 0–3 scale: 0 is irrelevant, 1 is marginally relevant, 2 is relevant, and 3 is highly relevant. `startOffset` and `endOffset` describe the evidence span inside the source document. Labeling by text span allows evaluating different chunks each time chunk size or overlap changes.
 
-Nhãn cần được rà soát bởi người hiểu nội dung. Nếu chỉ gắn nhãn tên tài liệu, một chunk bất kỳ từ tài liệu đó có thể bị tính là liên quan dù nó không chứa câu trả lời. Với các truy vấn quan trọng, hãy đánh dấu đúng đoạn bằng chứng và thống nhất quy tắc xử lý khi hai người đánh giá bất đồng.
+Labels should be reviewed by someone who understands the content. If you only label the document name, an arbitrary chunk from that document could be counted as relevant even if it lacks the answer. For critical queries, mark the exact evidence span and agree on a resolution rule when two annotators disagree.
 
-### 1.3. Tách tập điều chỉnh và tập kiểm tra cuối
+### 1.3. Separating Tuning and Final Test Sets
 
-Chia truy vấn thành hai nhóm:
+Split queries into two groups:
 
-- **Validation set:** dùng để thử tham số, chọn chunk size, model, topK và threshold.
-- **Holdout test set:** chỉ chạy sau khi đã chọn cấu hình, dùng để kiểm tra khả năng tổng quát hóa.
+- **Validation set:** used to tune parameters and select chunk size, model, topK, and threshold.
+- **Holdout test set:** run only after selecting a configuration, to verify generalization.
 
-Nếu liên tục điều chỉnh cấu hình theo cùng một tập truy vấn rồi báo cáo kết quả trên chính tập đó, cấu hình có thể bị tối ưu quá mức cho tập mẫu. Nên giữ holdout riêng, bao gồm các nhóm truy vấn và tài liệu chưa dùng trong quá trình điều chỉnh.
+If you repeatedly tune configurations against the same query set and report final numbers on that same set, the configuration can overfit the sample. Keep the holdout set separate, including query groups and documents not used during tuning.
 
-### 1.4. Cố định môi trường
+### 1.4. Fixing the Environment
 
-Ghi lại các thông tin sau trước khi chạy:
+Record the following details before running:
 
-- Phiên bản ứng dụng, Spring AI và adapter vector store.
-- Nhà cung cấp, model ID, revision hoặc deployment của embedding model.
-- Số chiều vector và các tham số tạo embedding.
-- Phiên bản parser, preprocessing và chunker.
-- Corpus version, query set version và nhãn đánh giá.
-- Cấu hình PostgreSQL/PGvector hoặc vector store khác, metric khoảng cách và index.
-- Tài nguyên chạy, khu vực triển khai và thời điểm đo.
+- Application, Spring AI, and vector store adapter versions.
+- Embedding model provider, model ID, revision, or deployment.
+- Vector dimensions and embedding generation parameters.
+- Parser, preprocessing, and chunker versions.
+- Corpus version, query set version, and relevance labels.
+- PostgreSQL/PGvector or other vector store configuration, distance metric, and index.
+- Runtime resources, deployment region, and measurement timestamp.
 
-Đảm bảo các thử nghiệm dùng cùng một snapshot corpus, cùng metadata filter và cùng quy tắc đánh giá. Khi so sánh hai mô hình, mỗi vector store phải được cấu hình với đúng mô hình dùng để tạo vector tài liệu và vector truy vấn của index đó.
+Ensure experiments use the exact same corpus snapshot, metadata filters, and evaluation rules. When comparing two models, each vector store must be configured with the exact model used to generate the document and query vectors for that index.
 
-## 2. Xác định các biến thí nghiệm
+## 2. Defining Experiment Variables
 
-Một thí nghiệm tốt thay đổi những yếu tố đã xác định, đồng thời giữ các yếu tố khác ổn định. Bốn nhóm tham số có vai trò khác nhau:
+A good experiment varies well-defined factors while holding others steady. The four parameter groups play distinct roles:
 
-| Biến | Giá trị thử nghiệm minh họa | Ảnh hưởng cần quan sát |
+| Variable | Illustrative Test Values | Effects to Observe |
 |---|---|---|
-| Kích thước chunk | 256, 512, 768 token | Ngữ cảnh mỗi đoạn, số lượng vector, khả năng tìm đúng bằng chứng |
-| Overlap | 10%, 15%, 20% kích thước chunk | Mức giữ ngữ cảnh qua ranh giới, số đoạn trùng lặp |
-| Embedding model | Model A, Model B | Relevance, độ trễ, chi phí, số chiều và yêu cầu lưu trữ |
-| topK | 3, 5, 10, 20 | Recall, Precision, lượng ngữ cảnh và thời gian xử lý |
-| Similarity threshold | Ví dụ 0.55, 0.65, 0.75, 0.85 | Số kết quả được giữ, tỷ lệ truy vấn không có kết quả và relevance |
+| Chunk size | 256, 512, 768 tokens | Context per passage, vector count, ability to locate exact evidence |
+| Overlap | 10%, 15%, 20% of chunk size | Context preservation across boundaries, duplicate passage count |
+| Embedding model | Model A, Model B | Relevance, latency, cost, dimensions, and storage requirements |
+| topK | 3, 5, 10, 20 | Recall, Precision, context volume, and processing time |
+| Similarity threshold | e.g. 0.55, 0.65, 0.75, 0.85 | Retained result count, no-result query rate, and relevance |
 
-Các con số chỉ là điểm bắt đầu. Chọn kích thước chunk theo giới hạn token của mô hình, đặc điểm tài liệu và chiến lược chunking hiện có. Nếu tokenizer của các mô hình khác nhau, cần ghi rõ cách đo token; không nên so sánh một chunk 500 ký tự với một chunk 500 token như thể chúng tương đương.
+These numbers are only starting points. Choose chunk size based on model token limits, document characteristics, and your chunking strategy. If models use different tokenizers, document how tokens are counted; never compare a 500-character chunk with a 500-token chunk as if they were equivalent.
 
-### 2.1. Kích thước chunk và overlap
+### 2.1. Chunk Size and Overlap
 
-Chunk quá nhỏ có thể mất ngữ cảnh cần thiết, khiến một thuật ngữ hoặc bước hướng dẫn bị tách khỏi phần giải thích. Chunk quá lớn có thể chứa nhiều chủ đề, làm giảm độ tập trung của embedding và tăng lượng văn bản đưa vào bước sinh câu trả lời.
+Chunks that are too small can lose essential context, separating a term or procedural step from its explanation. Chunks that are too large can pack multiple topics together, diluting embedding focus and inflating the text passed to answer generation.
 
-Overlap giúp giữ một phần nội dung ở hai phía của ranh giới chunk. Overlap quá thấp có thể làm mất mối liên hệ giữa các câu; overlap quá cao tạo nhiều chunk gần trùng nhau, tăng dung lượng index và khiến topK chứa các bản sao ngữ cảnh.
+Overlap helps retain part of the content across both sides of a chunk boundary. Overlap that is too low can break connections between sentences; overlap that is too high creates nearly duplicate chunks, bloats index size, and fills topK with redundant context.
 
-Khi thử nghiệm, hãy ghi cả kích thước và overlap. Ví dụ:
+When testing, record both size and overlap. For example:
 
-| Cấu hình | Chunk size | Overlap |
+| Configuration | Chunk size | Overlap |
 |---|---:|---:|
-| C1 | 256 token | 26 token |
-| C2 | 512 token | 51 token |
-| C3 | 768 token | 77 token |
+| C1 | 256 tokens | 26 tokens |
+| C2 | 512 tokens | 51 tokens |
+| C3 | 768 tokens | 77 tokens |
 
-Có thể làm tròn overlap theo quy tắc của chunker. Quan trọng là dùng cùng tokenizer, cách xử lý tiêu đề, bảng và mã nguồn trong các lần chạy cùng một nhóm thí nghiệm.
+Overlap can be rounded according to your chunker's rules. What matters is keeping the same tokenizer and the same handling of headings, tables, and code blocks across runs within an experiment group.
 
-### 2.2. Mô hình embedding
+### 2.2. Embedding Model
 
-Mỗi mô hình có thể khác nhau về chất lượng biểu diễn, số chiều, tốc độ, giới hạn token, cách xử lý ngôn ngữ và chi phí. Với corpus tiếng Việt, hãy đưa vào tập đánh giá các truy vấn tiếng Việt tự nhiên, truy vấn có thuật ngữ tiếng Anh và truy vấn pha trộn hai ngôn ngữ nếu đó là cách người dùng thực tế tìm kiếm.
+Models can differ in representation quality, dimensionality, speed, token limits, language handling, and cost. For a Vietnamese corpus, include natural Vietnamese queries, queries with English technical terms, and mixed-language queries in the evaluation set if that reflects how real users search.
 
-Khi đổi mô hình:
+When switching models:
 
-1. Tạo index riêng cho model revision và số chiều mới.
-2. Tạo lại embedding cho toàn bộ tài liệu bằng mô hình đó.
-3. Đảm bảo truy vấn cũng được embedding bởi cùng mô hình và cấu hình.
-4. Không ghi vector từ các mô hình khác nhau vào cùng một không gian vector nếu chúng không tương thích.
-5. Đo thời gian ingest, chi phí embedding và dung lượng index cùng với chất lượng truy xuất.
+1. Create a separate index for the new model revision and dimensions.
+2. Re-embed all documents using that model.
+3. Ensure queries are also embedded with the same model and configuration.
+4. Never write vectors from different models into the same vector space if they are incompatible.
+5. Measure ingestion time, embedding cost, and index size alongside retrieval quality.
 
-Không so sánh trực tiếp điểm similarity thô của hai mô hình như thể cùng một thang đo. Hai mô hình hoặc hai adapter có thể phân bố score khác nhau. Hãy so sánh chất lượng xếp hạng và hiệu quả truy xuất trước, sau đó hiệu chỉnh threshold riêng cho từng cấu hình.
+Do not compare raw similarity scores from two models directly as if they shared the same scale. Two models or adapters can have different score distributions. Compare ranking quality and retrieval effectiveness first, then calibrate thresholds separately per configuration.
 
-### 2.3. topK và ngưỡng tương đồng
+### 2.3. topK and Similarity Threshold
 
-`topK` giới hạn số kết quả tối đa mà truy vấn yêu cầu. Tăng topK thường có thể cải thiện Recall vì hệ thống có cơ hội trả về thêm tài liệu liên quan, nhưng cũng có thể làm giảm Precision và tăng độ trễ hoặc lượng ngữ cảnh đưa vào bước sau.
+`topK` caps the maximum number of results a query requests. Increasing topK generally improves Recall by giving the system more room to return relevant documents, but can reduce Precision and increase latency or downstream context volume.
 
-Similarity threshold lọc những kết quả có điểm thấp hơn ngưỡng. Ngưỡng cao thường làm danh sách ngắn và tập trung hơn, nhưng có thể loại bỏ tài liệu hữu ích. Ngưỡng thấp giữ lại nhiều kết quả hơn, kể cả kết quả nhiễu.
+The similarity threshold filters out results scoring below the cutoff. Higher thresholds usually yield shorter, more focused lists, but can drop useful documents. Lower thresholds retain more results, including noise.
 
-Hai tham số này tương tác với nhau: topK là giới hạn số lượng, threshold là điều kiện chấp nhận theo score. Nếu threshold quá cao, hệ thống có thể trả ít hơn topK hoặc không trả kết quả. Nếu threshold thấp, topK trở thành giới hạn chính của danh sách.
+These two parameters interact: topK is a count limit, while threshold is a score acceptance condition. If the threshold is too high, the system may return fewer than topK results or none at all. If the threshold is low, topK becomes the primary cap on the list.
 
-Cần kiểm tra semantics của score và threshold trong vector store đang dùng. Một adapter có thể chuyển khoảng cách thành điểm tương đồng; metric cosine, inner product hoặc Euclidean có cách diễn giải khác nhau. Không mặc định rằng cùng một giá trị threshold có ý nghĩa như nhau giữa mọi backend.
+Verify score and threshold semantics in the vector store you are using. An adapter may convert distance into a similarity score; cosine, inner product, and Euclidean metrics have different interpretations. Never assume the same threshold value means the same thing across backends.
 
-## 3. Thiết kế kế hoạch thử nghiệm
+## 3. Designing the Experiment Plan
 
-Không nên chạy mọi tổ hợp ngay từ đầu nếu số lượng mô hình, chunk size, topK và threshold lớn. Ví dụ 3 chunk size × 2 model × 4 topK × 4 threshold đã tạo 96 cấu hình, chưa tính overlap. Hãy chia thí nghiệm thành các vòng để giảm chi phí và dễ giải thích kết quả.
+Avoid running every combination upfront when the number of models, chunk sizes, topK values, and thresholds is large. For example, 3 chunk sizes × 2 models × 4 topK × 4 thresholds already yields 96 configurations, even before overlap. Split experiments into rounds to reduce cost and make results easier to explain.
 
-### Vòng A — Chọn chiến lược chunking
+### Round A — Selecting the Chunking Strategy
 
-Giữ cố định một embedding model, topK và threshold ban đầu. Thử các cặp chunk size/overlap trên cùng corpus và query set.
+Hold one embedding model, topK, and initial threshold fixed. Test chunk size/overlap pairs on the same corpus and query set.
 
-Mục tiêu:
+Goals:
 
-- Xác định chunk có đủ ngữ cảnh để trả lời truy vấn hay không.
-- Quan sát số chunk và dung lượng index.
-- Đo Recall@k, MRR hoặc nDCG.
-- Kiểm tra các truy vấn cần bằng chứng nằm qua ranh giới đoạn.
-- Theo dõi tỷ lệ kết quả trùng hoặc nhiều chunk từ cùng một tài liệu.
+- Determine whether chunks hold enough context to answer queries.
+- Observe chunk count and index size.
+- Measure Recall@k, MRR, or nDCG.
+- Check queries requiring evidence that spans passage boundaries.
+- Monitor duplicate results or multiple chunks from the same document.
 
-Chọn hai hoặc ba cấu hình tốt nhất để đưa sang vòng tiếp theo.
+Select the best two or three configurations to carry into the next round.
 
-### Vòng B — So sánh embedding model
+### Round B — Comparing Embedding Models
 
-Giữ cố định một hoặc hai chiến lược chunking đã chọn. Tạo index riêng cho từng mô hình và chạy cùng tập truy vấn.
+Hold the selected one or two chunking strategies fixed. Create a separate index per model and run the same query set.
 
-Mục tiêu:
+Goals:
 
-- So sánh relevance trên cùng truy vấn và nhãn.
-- Đo thời gian ingest và thời gian embedding truy vấn.
-- Đo số token/request và chi phí theo bảng giá của nhà cung cấp.
-- Kiểm tra riêng truy vấn tiếng Việt, thuật ngữ kỹ thuật và truy vấn đa ngôn ngữ.
-- Ghi nhận dimensions và dung lượng lưu trữ.
+- Compare relevance on the same queries and labels.
+- Measure ingestion time and query embedding latency.
+- Measure token/request counts and cost per provider pricing.
+- Check Vietnamese queries, technical terminology, and multilingual queries separately.
+- Record dimensions and storage footprint.
 
-Sau vòng này, chọn mô hình theo chất lượng, chi phí, độ trễ và khả năng vận hành. Không chọn chỉ vì một chỉ số relevance tăng nhẹ nếu chi phí hoặc độ trễ vượt mục tiêu sản phẩm.
+After this round, pick a model balancing quality, cost, latency, and operability. Do not pick a model solely for a tiny relevance bump if cost or latency breaks product targets.
 
-### Vòng C — Hiệu chỉnh topK và threshold
+### Round C — Calibrating topK and Threshold
 
-Với mỗi mô hình/chunking được giữ lại, thử ma trận topK và threshold nhỏ hơn. Ví dụ:
+For each retained model/chunking setup, run a smaller matrix of topK and threshold. For example:
 
-| Lượt | topK | Threshold |
+| Run | topK | Threshold |
 |---|---:|---:|
 | T1 | 3 | 0.60 |
 | T2 | 5 | 0.60 |
@@ -198,46 +198,46 @@ Với mỗi mô hình/chunking được giữ lại, thử ma trận topK và th
 | T5 | 5 | 0.80 |
 | T6 | 10 | 0.70 |
 
-Đây là ma trận minh họa. Hãy điều chỉnh threshold theo phân bố score của chính mô hình và vector store. Với mỗi cấu hình, đo số kết quả thực tế, tỷ lệ truy vấn không có kết quả, Precision@k, Recall@k và MRR/nDCG.
+This matrix is illustrative. Tune thresholds to the score distribution of your specific model and vector store. For each configuration, measure actual result count, no-result query rate, Precision@k, Recall@k, and MRR/nDCG.
 
-Nếu hệ thống cần một kết quả cho mọi truy vấn, cần xác định fallback rõ ràng khi không có kết quả vượt threshold: trả trạng thái không tìm thấy, dùng truy vấn mở rộng, hoặc chuyển sang luồng tìm kiếm khác. Không tự động hạ threshold trong im lặng vì có thể đưa kết quả không liên quan vào ngữ cảnh.
+If the system needs a response for every query, define an explicit fallback when no result clears the threshold: return a not-found status, expand the query, or fall back to another search path. Never lower the threshold silently, as that can inject irrelevant results into the context.
 
-### Vòng D — Xác nhận trên holdout
+### Round D — Confirming on Holdout
 
-Đóng băng cấu hình tốt nhất và chạy một lần trên holdout set. So sánh với baseline, phân tích các truy vấn thất bại và xác nhận rằng cải thiện không chỉ xuất hiện trên validation set. Lưu cấu hình, kết quả và phiên bản dữ liệu để có thể tái lập.
+Freeze the best configuration and run it once on the holdout set. Compare against the baseline, analyze failed queries, and confirm improvements generalize beyond the validation set. Archive the configuration, results, and data versions for reproducibility.
 
-## 4. Chuẩn bị index riêng cho từng cấu hình
+## 4. Preparing Separate Indexes per Configuration
 
-Mỗi cấu hình cần một định danh dễ truy vết. Có thể tạo tên index theo các trường rút gọn, ví dụ:
+Each configuration needs a traceable identifier. You can name indexes using compact fields, for example:
 
 ~~~text
 retrieval_<corpusVersion>_<modelRevision>_<chunkSize>_<overlap>
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~text
 retrieval_corpus-v3_model-a_512_51
 retrieval_corpus-v3_model-b_512_51
 ~~~
 
-Không nhất thiết phải tạo một database riêng cho từng cấu hình. Có thể dùng schema/table hoặc collection riêng tùy backend, miễn là dữ liệu và cấu hình không bị trộn lẫn. Nếu thay đổi số chiều vector, cấu trúc cột hoặc index có thể cần được tạo lại theo yêu cầu của backend.
+You do not necessarily need a separate database per configuration. You can use distinct schemas/tables or collections depending on the backend, provided data and configurations are never mixed. If vector dimensions change, columns or indexes may need to be recreated per backend requirements.
 
-Mỗi chunk nên lưu metadata đủ để phân tích:
+Each chunk should store enough metadata for analysis:
 
-- `sourceId`: định danh tài liệu nguồn.
-- `sourceVersion`: phiên bản nội dung.
-- `chunkIndex`: thứ tự chunk trong tài liệu.
-- `startOffset`, `endOffset`: vị trí bằng chứng trong văn bản chuẩn hóa.
-- `chunkerVersion`: phiên bản thuật toán chia đoạn.
-- `modelRevision`: mô hình đã tạo vector.
-- Các trường nghiệp vụ dùng cho filter, ví dụ loại tài liệu hoặc tenant.
+- `sourceId`: source document identifier.
+- `sourceVersion`: content version.
+- `chunkIndex`: chunk order within the document.
+- `startOffset`, `endOffset`: evidence span inside normalized text.
+- `chunkerVersion`: chunking algorithm version.
+- `modelRevision`: model that generated the vector.
+- Business fields used for filtering, such as document type or tenant.
 
-Khi thay đổi chunking, tạo lại các chunk và index tương ứng. Khi thay đổi model, tạo lại toàn bộ vector của index đó bằng model mới. Không trộn vector của hai model vào cùng index chỉ vì số chiều tình cờ bằng nhau; cùng số chiều không chứng minh hai vector thuộc cùng không gian ngữ nghĩa.
+When chunking changes, regenerate chunks and the corresponding index. When the model changes, regenerate all vectors in that index using the new model. Never mix vectors from two models in the same index just because their dimensions happen to match; equal dimensionality does not imply shared semantic space.
 
-## 5. Chạy truy vấn bằng Spring AI
+## 5. Running Queries with Spring AI
 
-Ở mức truy vấn, Spring AI cung cấp `VectorStore` và `SearchRequest`. Ví dụ dưới đây minh họa cách truyền query, topK và similarity threshold:
+At the query layer, Spring AI provides `VectorStore` and `SearchRequest`. The example below illustrates passing query, topK, and similarity threshold:
 
 ~~~java
 public List<Document> search(
@@ -256,9 +256,9 @@ public List<Document> search(
 }
 ~~~
 
-API builder có thể thay đổi theo phiên bản Spring AI; đối chiếu phiên bản dependency của ứng dụng khi tích hợp. `vectorStore` trong ví dụ phải gắn với index và embedding model tương ứng với cấu hình đang thử nghiệm. Không dùng cùng một bean được cấu hình cho Model A để truy vấn index đã được tạo bằng Model B.
+Builder APIs may vary across Spring AI versions; check your application's dependency version during integration. `vectorStore` in this example must be bound to the index and embedding model corresponding to the configuration under test. Never use a bean configured for Model A to query an index built with Model B.
 
-Khi ingest, mỗi chunk được chuyển thành `Document` cùng metadata rồi thêm vào đúng vector store. Ví dụ khái niệm:
+During ingestion, each chunk is converted into a `Document` with metadata and added to the matching vector store. Conceptual example:
 
 ~~~java
 List<Document> documents = chunks.stream()
@@ -278,53 +278,53 @@ List<Document> documents = chunks.stream()
 vectorStore.add(documents);
 ~~~
 
-Đoạn mã giả định ứng dụng đã có kiểu `Chunk` với các accessor tương ứng và một `VectorStore` được cấu hình đúng. Tùy phiên bản Spring AI, constructor hoặc builder của `Document` có thể khác; điều cần giữ là metadata của chunk phải được lưu cùng nội dung để đánh giá và truy vết.
+This snippet assumes the application has a `Chunk` type with matching accessors and a properly configured `VectorStore`. Depending on the Spring AI version, the `Document` constructor or builder may differ; what matters is storing chunk metadata alongside content for evaluation and traceability.
 
-Nếu cần lọc metadata, thêm filter expression vào `SearchRequest` theo cú pháp mà vector store adapter hỗ trợ. Giữ cùng filter trong mọi lượt so sánh tương ứng. Filter khác nhau làm thay đổi tập ứng viên nên có thể khiến kết quả thí nghiệm không còn so sánh trực tiếp được.
+If metadata filtering is needed, add a filter expression to `SearchRequest` using syntax supported by your vector store adapter. Keep the same filter across corresponding comparison runs. Different filters change the candidate set and can make experimental results incomparable.
 
-## 6. Tính các chỉ số đánh giá
+## 6. Computing Evaluation Metrics
 
-Gọi `Retrieved(q, k)` là danh sách k kết quả được trả về cho truy vấn `q`, và `Relevant(q)` là tập bằng chứng liên quan đã gán nhãn.
+Let `Retrieved(q, k)` be the list of k results returned for query `q`, and `Relevant(q)` be the set of labeled relevant evidence.
 
 ### Precision@k
 
-Tỷ lệ kết quả trong top k được đánh giá là liên quan:
+Fraction of results in top k judged as relevant:
 
-`Precision@k = số kết quả liên quan trong top k / k`
+`Precision@k = number of relevant results in top k / k`
 
-Precision cao nghĩa là danh sách có ít kết quả nhiễu. Nếu hệ thống trả ít hơn k kết quả do threshold, cần thống nhất cách tính: có thể tính trên số kết quả thực tế và báo thêm result count, hoặc tính theo k với các vị trí còn thiếu xem như không liên quan. Không thay đổi quy tắc giữa các cấu hình.
+High Precision means the list has little noise. If the system returns fewer than k results due to a threshold, standardize the calculation: either divide by the actual result count and report result count alongside it, or divide by k treating missing slots as non-relevant. Never change rules between configurations.
 
 ### Recall@k
 
-Tỷ lệ bằng chứng liên quan được tìm thấy trong top k:
+Fraction of relevant evidence found within top k:
 
-`Recall@k = số bằng chứng liên quan được tìm thấy / tổng số bằng chứng liên quan`
+`Recall@k = relevant evidence found / total relevant evidence`
 
-Recall quan trọng khi ứng dụng cần thu thập đủ thông tin từ nhiều phần tài liệu. Nếu nhãn ở cấp khoảng văn bản, một chunk được tính là tìm thấy khi khoảng nội dung của nó giao với khoảng bằng chứng theo quy tắc đã định. Cần tránh tính nhiều chunk trùng nhau như nhiều bằng chứng độc lập nếu chúng chỉ bao phủ cùng một đoạn.
+Recall matters when the application must gather complete information across multiple document sections. When labels are at the text-span level, a chunk counts as a hit when its content range intersects an evidence span per a defined rule. Avoid counting multiple overlapping chunks as multiple independent hits if they merely cover the same span.
 
-### MRR và nDCG
+### MRR and nDCG
 
-MRR (Mean Reciprocal Rank) đo thứ hạng của kết quả liên quan đầu tiên. Nếu kết quả liên quan đầu tiên đứng ở vị trí 1, reciprocal rank là 1; nếu đứng ở vị trí 4, giá trị là 1/4. MRR là trung bình trên toàn bộ truy vấn, truy vấn không tìm thấy kết quả liên quan có giá trị 0.
+MRR (Mean Reciprocal Rank) measures the rank of the first relevant result. If the first relevant result is at rank 1, reciprocal rank is 1; if at rank 4, it is 1/4. MRR is the mean across all queries, with queries finding no relevant result scoring 0.
 
-nDCG@k phù hợp khi nhãn có nhiều mức liên quan. Nó đánh giá việc xếp hạng các kết quả rất phù hợp lên cao hơn các kết quả chỉ liên quan ít, có chiết khấu theo vị trí. Dùng cùng thang relevance và cách tính IDCG trong mọi lượt thử.
+nDCG@k fits multi-level relevance labels. It rewards ranking highly relevant results above marginally relevant ones, discounted by position. Use the same relevance scale and IDCG formula across all runs.
 
-### Chỉ số vận hành
+### Operational Metrics
 
-Chất lượng retrieval không phải tiêu chí duy nhất. Thu thập thêm:
+Retrieval quality is not the only criterion. Collect additionally:
 
-| Nhóm | Chỉ số |
+| Group | Metrics |
 |---|---|
-| Kết quả | Số kết quả thực tế, tỷ lệ truy vấn không có kết quả, số chunk trùng, số nguồn tài liệu khác nhau |
-| Chất lượng | Precision@k, Recall@k, HitRate@k, MRR, nDCG@k |
-| Độ trễ | Thời gian embedding query, thời gian vector search, tổng latency p50/p95 |
-| Chi phí | Thời gian ingest, số token embedding, số request, chi phí mô hình, dung lượng index |
-| Ổn định | Lỗi provider, timeout, retry, lỗi filter và lỗi truy vấn |
+| Results | Actual result count, no-result query rate, duplicate chunks, distinct source count |
+| Quality | Precision@k, Recall@k, HitRate@k, MRR, nDCG@k |
+| Latency | Query embedding time, vector search time, total p50/p95 latency |
+| Cost | Ingestion duration, embedding tokens, request count, model cost, index size |
+| Stability | Provider errors, timeouts, retries, filter errors, and query failures |
 
-Không chỉ lấy trung bình toàn bộ tập. Phân tích theo nhóm truy vấn để phát hiện cấu hình tốt với truy vấn ngắn nhưng kém với truy vấn cần nhiều đoạn, hoặc tốt với tiếng Việt nhưng yếu với thuật ngữ tiếng Anh.
+Do not look only at averages across the entire set. Break down by query category to spot configurations that do well on short queries but poorly on multi-passage queries, or strong on Vietnamese yet weak on English terminology.
 
-## 7. Tạo bảng kết quả và chọn cấu hình
+## 7. Building the Results Table and Choosing a Configuration
 
-Mỗi lần chạy nên ghi một dòng kết quả với các trường:
+Each run should record a result row with these fields:
 
 ~~~text
 runId
@@ -350,83 +350,82 @@ indexSize
 notes
 ~~~
 
-Ví dụ bảng minh họa dưới đây chỉ thể hiện cách đọc kết quả, không phải benchmark của một nhà cung cấp cụ thể:
+The illustrative table below shows how to read results, not a benchmark of any specific provider:
 
-| Cấu hình | Recall@10 | nDCG@10 | No-result rate | p95 (ms) | Chi phí tương đối |
+| Configuration | Recall@10 | nDCG@10 | No-result rate | p95 (ms) | Relative Cost |
 |---|---:|---:|---:|---:|---:|
 | A: chunk 256, Model A | 0.72 | 0.68 | 8% | 420 | 1.0x |
 | B: chunk 512, Model A | 0.81 | 0.77 | 5% | 450 | 1.2x |
 | C: chunk 768, Model A | 0.78 | 0.73 | 6% | 470 | 1.3x |
 | D: chunk 512, Model B | 0.84 | 0.80 | 4% | 510 | 1.8x |
 
-Trong ví dụ, D có relevance cao nhất nhưng chi phí và p95 cũng cao hơn. B có thể là lựa chọn tốt nếu ngân sách và latency quan trọng; D có thể phù hợp cho luồng truy vấn có yêu cầu chất lượng cao. Quyết định cần dựa trên SLO và ngân sách thực tế, không chỉ chọn giá trị lớn nhất của một metric.
+In this example, D achieves the highest relevance but also higher cost and p95. B may be the better choice if budget and latency matter; D may fit high-quality query flows. Decisions must rest on real SLOs and budgets rather than picking the maximum of a single metric.
 
-Một cách chọn thực tế:
+A practical selection workflow:
 
-1. Loại cấu hình vi phạm giới hạn cứng về p95, chi phí, kích thước index hoặc tỷ lệ không có kết quả.
-2. Trong các cấu hình còn lại, so sánh Recall/nDCG và các nhóm truy vấn quan trọng.
-3. Xem xét Precision và số lượng chunk đưa vào bước sinh để tránh tăng nhiễu hoặc token context.
-4. Chọn cấu hình cân bằng chất lượng, độ trễ và chi phí.
-5. Xác nhận lựa chọn trên holdout set và lưu cấu hình triển khai.
+1. Eliminate configurations that violate hard limits on p95, cost, index size, or no-result rate.
+2. Among remaining candidates, compare Recall/nDCG and key query categories.
+3. Review Precision and the number of chunks passed to generation to avoid adding noise or context tokens.
+4. Pick a configuration balancing quality, latency, and cost.
+5. Confirm the choice on the holdout set and archive the deployment configuration.
 
-Nếu hai cấu hình có chất lượng gần nhau, ưu tiên cấu hình đơn giản hơn, dễ vận hành và có chi phí thấp hơn, trừ khi có yêu cầu nghiệp vụ khác.
+If two configurations have nearly identical quality, prefer the simpler, easier-to-operate, and lower-cost option unless business requirements dictate otherwise.
 
-## 8. Phân tích lỗi để biết cần điều chỉnh gì
+## 8. Error Analysis to Guide Tuning
 
-Khi một truy vấn thất bại, đừng chỉ tăng topK hoặc giảm threshold ngay lập tức. Kiểm tra các nguyên nhân theo thứ tự:
+When a query fails, do not immediately raise topK or lower the threshold. Inspect root causes in order:
 
-- **Không có chunk chứa bằng chứng:** xem lại parser, preprocessing, chunk size và overlap. Có thể văn bản quan trọng bị bỏ khi trích xuất hoặc bị chia tách.
-- **Chunk có bằng chứng nhưng không được xếp hạng cao:** xem xét embedding model, ngôn ngữ, thuật ngữ, cách chuẩn hóa và chất lượng nội dung.
-- **Chunk liên quan có điểm thấp hơn threshold:** kiểm tra phân bố score và hiệu chỉnh threshold riêng cho cấu hình.
-- **Có kết quả liên quan nhưng nằm ngoài topK:** tăng topK có thể cải thiện Recall, nhưng phải đo tác động tới Precision, latency và lượng context.
-- **Nhiều kết quả gần trùng nhau:** xem lại overlap, chunking, deduplication và cách giới hạn số chunk trên mỗi tài liệu.
-- **Trả về tài liệu sai phạm vi:** kiểm tra metadata filter và ranh giới tenant/quyền truy cập; đây là lỗi tính đúng đắn cần xử lý trước khi tối ưu relevance.
-- **Không có kết quả cho truy vấn không có đáp án:** đây có thể là hành vi mong muốn. Không ép hệ thống trả tài liệu bằng cách hạ threshold thiếu kiểm soát.
+- **No chunk contains the evidence:** review parser, preprocessing, chunk size, and overlap. Critical text may have been dropped during extraction or split apart.
+- **Evidence chunk exists but ranks low:** examine the embedding model, language, terminology, normalization, and content quality.
+- **Relevant chunk scores below threshold:** inspect score distribution and calibrate the threshold specifically for that configuration.
+- **Relevant result exists outside topK:** raising topK can improve Recall, but measure its impact on Precision, latency, and context size.
+- **Many near-duplicate results:** review overlap, chunking, deduplication, and per-document chunk caps.
+- **Out-of-scope document returned:** check metadata filters and tenant/permission boundaries; this is a correctness bug to fix before optimizing relevance.
+- **No results for an unanswerable query:** this can be the desired behavior. Do not force the system to return documents by lowering the threshold recklessly.
 
-Tạo một báo cáo lỗi có queryId, cấu hình, các kết quả topK, sourceId, khoảng bằng chứng, score theo adapter và nhận xét của người đánh giá. Không ghi nội dung nhạy cảm hoặc toàn bộ vector vào log dùng chung.
+Create an error report containing queryId, configuration, topK results, sourceId, evidence span, adapter score, and reviewer notes. Never write sensitive content or raw vectors into shared logs.
 
-## 9. Các lỗi thí nghiệm thường gặp
+## 9. Common Experimental Pitfalls
 
-- **Thay nhiều yếu tố cùng lúc nhưng không lưu cấu hình:** không xác định được nguyên nhân làm kết quả tăng hoặc giảm.
-- **Dùng chung index cho các mô hình khác nhau:** vector có thể thuộc các không gian biểu diễn không tương thích.
-- **Không tái lập index sau khi đổi chunking:** dữ liệu lưu không phản ánh cấu hình đang được ghi trong báo cáo.
-- **So sánh threshold thô giữa các model:** phân bố score có thể khác nhau; cần hiệu chỉnh theo từng model/backend.
-- **Đánh giá theo tên tài liệu thay vì đoạn bằng chứng:** một chunk không chứa thông tin vẫn có thể bị tính là liên quan.
-- **Dùng cùng tập validation để chọn và báo cáo cuối:** kết quả có thể bị tối ưu quá mức theo tập đó.
-- **Chỉ đo Recall:** topK lớn có thể tăng Recall nhưng đưa nhiều kết quả nhiễu và tăng chi phí bước sinh.
-- **Chỉ đo latency trung bình:** p95/p99 mới thể hiện những truy vấn chậm mà người dùng dễ nhận thấy.
-- **Không ghi phiên bản corpus và model:** kết quả cũ không thể tái lập sau khi dữ liệu hoặc nhà cung cấp thay đổi.
-- **Bỏ qua truy vấn không có đáp án:** hệ thống có thể trả nhiều kết quả yếu dù không có bằng chứng phù hợp.
+- **Changing multiple factors at once without logging configuration:** impossible to tell what caused quality to rise or fall.
+- **Sharing one index across different models:** vectors may belong to incompatible representation spaces.
+- **Failing to rebuild the index after changing chunking:** stored data does not match the configuration recorded in the report.
+- **Comparing raw thresholds across models:** score distributions differ; calibrate per model/backend.
+- **Judging by document name instead of evidence span:** a chunk lacking the answer could still be counted as relevant.
+- **Using the same validation set to both tune and report final numbers:** results can overfit that set.
+- **Measuring only Recall:** a large topK can boost Recall while injecting noisy results and raising generation cost.
+- **Measuring only average latency:** p95/p99 expose the slow queries users actually notice.
+- **Omitting corpus and model versions:** past results cannot be reproduced after data or provider updates.
+- **Skipping unanswerable queries:** the system may return weak matches even when no valid evidence exists.
 
-## 10. Bài tập hoàn thành
+## 10. Completion Exercise
 
-Thực hiện một vòng thí nghiệm với corpus và query set đã chuẩn bị:
+Execute one experimental cycle with your prepared corpus and query set:
 
-1. Tạo baseline bằng chunk size 512 token, overlap khoảng 10%, một model embedding, topK 5 và threshold khởi điểm phù hợp backend.
-2. Thử ít nhất ba cấu hình chunk size/overlap, giữ nguyên model và tham số tìm kiếm.
-3. Chọn hai cấu hình chunking và so sánh ít nhất hai embedding model bằng index riêng.
-4. Với cấu hình tốt nhất, chạy ma trận topK gồm 3, 5, 10 và 20.
-5. Hiệu chỉnh ít nhất ba ngưỡng similarity trên validation set; báo cáo số kết quả thực tế và tỷ lệ không có kết quả.
-6. Tính Precision@k, Recall@k, MRR hoặc nDCG trên cùng tập nhãn.
-7. Đo p50/p95 latency, thời gian ingest, chi phí embedding và dung lượng index.
-8. Chạy cấu hình đã chọn trên holdout set và so sánh với baseline.
-9. Viết nhận xét cho ít nhất năm truy vấn thất bại hoặc có thay đổi thứ hạng đáng kể.
-10. Đề xuất cấu hình triển khai cùng điều kiện cần theo dõi sau phát hành.
+1. Establish a baseline with chunk size 512 tokens, ~10% overlap, one embedding model, topK 5, and a backend-appropriate starting threshold.
+2. Test at least three chunk size/overlap configurations while holding model and search parameters constant.
+3. Pick two chunking configurations and compare at least two embedding models using separate indexes.
+4. For the best setup, run a topK matrix of 3, 5, 10, and 20.
+5. Calibrate at least three similarity thresholds on the validation set; report actual result counts and no-result rates.
+6. Compute Precision@k, Recall@k, MRR, or nDCG on the same label set.
+7. Measure p50/p95 latency, ingestion duration, embedding cost, and index size.
+8. Run the chosen configuration on the holdout set and compare against the baseline.
+9. Write notes on at least five failed queries or queries with major rank shifts.
+10. Propose a deployment configuration along with post-release monitoring conditions.
 
-Bài nộp nên có bảng cấu hình, bảng metric, phiên bản dữ liệu, biểu đồ nếu cần, phân tích trade-off và giải thích tại sao chọn cấu hình cuối. Một kết quả tốt phải cho biết chất lượng được đo trên tập nào, điều kiện nào được giữ cố định và giới hạn nào còn tồn tại.
+Your submission should include configuration tables, metric tables, data versions, charts if helpful, a trade-off analysis, and rationale for the final choice. A solid report states which dataset quality was measured on, which conditions were held constant, and what limitations remain.
 
-## 11. Tiêu chí tự đánh giá
+## 11. Self-Assessment Criteria
 
-- Có corpus và query set phiên bản hóa, nhãn liên quan ở cấp bằng chứng.
-- Có baseline được lưu trước khi thay đổi tham số.
-- Mỗi mô hình có index tương thích và được embedding bằng đúng model spec.
-- Chunk size và overlap được thử có kiểm soát.
-- topK và threshold được đánh giá riêng và kết hợp.
-- Metric được tính theo cùng quy tắc trên mọi cấu hình.
-- Có phân tích nhóm truy vấn và truy vấn không có kết quả.
-- Có đo latency, chi phí ingest/embedding và dung lượng lưu trữ.
-- Holdout set được giữ riêng đến bước xác nhận cuối.
-- Có giải thích lựa chọn dựa trên mục tiêu chất lượng, chi phí và độ trễ.
+- A versioned corpus and query set exist with span-level relevance labels.
+- A baseline is saved before varying parameters.
+- Each model has a compatible index and is embedded using the exact model spec.
+- Chunk size and overlap are tested in a controlled manner.
+- topK and threshold are evaluated both independently and together.
+- Metrics are computed by the same rules across all configurations.
+- Analysis covers query categories and no-result queries.
+- Latency, ingestion/embedding cost, and storage footprint are measured.
+- The holdout set stays untouched until final verification.
+- Selection rationale is grounded in quality, cost, and latency goals.
 
-Khi hoàn thành, người học có thể giải thích bằng số liệu vì sao chọn kích thước chunk, embedding model, topK và similarity threshold cho một workload cụ thể. Quy trình này giúp tối ưu retrieval một cách có kiểm soát, duy trì khả năng tái lập và phát hiện suy giảm chất lượng khi dữ liệu, mô hình hoặc cấu hình vector store thay đổi.
-
+Upon completion, you can justify with data why a particular chunk size, embedding model, topK, and similarity threshold fit a given workload. This workflow helps optimize retrieval systematically, preserve reproducibility, and catch quality regressions when data, models, or vector store settings change.

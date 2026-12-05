@@ -1,6 +1,6 @@
-# JUnit Jupiter, SpringExtension và TestContext Framework
+# JUnit Jupiter, SpringExtension, and the TestContext Framework
 
-Một bài kiểm thử Spring Security có thể viết rất ngắn:
+A Spring Security test can be written very concisely:
 
 ```java
 @Test
@@ -11,21 +11,21 @@ void adminCanAccess() throws Exception {
 }
 ```
 
-Tuy nhiên, đoạn này chỉ hoạt động đúng khi **JUnit Jupiter phát hiện và thực thi test**, **SpringExtension kết nối JUnit với Spring TestContext Framework**, và **Spring Security Test tạo bối cảnh xác thực** cho lời gọi đang kiểm thử. Nếu bài test được chạy nhưng Spring context hoặc security filter chain không tham gia, kết quả HTTP có thể khiến ta hiểu sai mức độ an toàn của ứng dụng.
+However, this snippet only works properly when **JUnit Jupiter discovers and executes the test**, **SpringExtension connects JUnit to the Spring TestContext Framework**, and **Spring Security Test creates the authentication context** for the call under test. If the test runs without the Spring context or security filter chain participating, the HTTP result can mislead you about the application's level of security.
 
-Bài học thuộc chương **Phụ thuộc và phiên bản** của mô-đun **SPRING_SECURITY_TESTING**. Phạm vi mô-đun là kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên ứng dụng **Servlet** và **Reactive**, sử dụng `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, JWT/OAuth2/OIDC giả lập cùng các trường hợp được phép và bị từ chối. Để thực hành các kỹ thuật này, trước hết cần nắm rõ cách **hạ tầng chạy test**, **Spring context** và **Spring Security Test** liên kết với nhau.
+This lesson belongs to the **Dependencies and Versions** chapter of the **SPRING_SECURITY_TESTING** module. The scope of this module is verifying authentication, authorization, and HTTP protection using `spring-security-test` on **Servlet** and **Reactive** applications, using `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, mocked JWT/OAuth2/OIDC, along with permitted and denied cases. To practice these techniques, you must first understand how **the test runner infrastructure**, **the Spring context**, and **Spring Security Test** connect together.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt JUnit Platform, JUnit Jupiter, `SpringExtension`, TestContext Framework và Spring Security Test.
-2. Khai báo các dependency và đăng ký `SpringExtension` đúng cách, hoặc nhận biết khi Spring Boot đã đăng ký sẵn.
-3. Giải thích chính xác thứ tự chạy `@BeforeEach`, test, `@AfterEach`, các callback TestContext và thời điểm `@WithMockUser` tạo `SecurityContext`.
-4. Viết test method security sử dụng `@SpringJUnitConfig`, test Servlet bằng `MockMvc` và test Reactive bằng `WebTestClient`.
-5. Nhận biết các tình huống gây lỗi do context cache, test slice, listener, cấu hình filter chain hoặc sai phiên bản thư viện.
+1. Distinguish JUnit Platform, JUnit Jupiter, `SpringExtension`, the TestContext Framework, and Spring Security Test.
+2. Declare dependencies and register `SpringExtension` properly, or recognize when Spring Boot already registers it for you.
+3. Explain the exact execution order of `@BeforeEach`, the test, `@AfterEach`, TestContext callbacks, and when `@WithMockUser` populates `SecurityContext`.
+4. Write method security tests using `@SpringJUnitConfig`, Servlet tests with `MockMvc`, and Reactive tests with `WebTestClient`.
+5. Recognize error scenarios caused by context caching, test slices, listeners, filter chain configuration, or mismatched library versions.
 
-## 2. Bức tranh tổng thể: ai chịu trách nhiệm gì?
+## 2. The Big Picture: Who Is Responsible for What?
 
 ```mermaid
 flowchart TD
@@ -37,7 +37,7 @@ flowchart TD
     F --> G[TestContext: ApplicationContext + DI + cache]
     F --> H[TestExecutionListeners]
     H --> I[Spring Security WithSecurityContextTestExecutionListener]
-    I --> J[SecurityContext từ @WithMockUser]
+    I --> J[SecurityContext from @WithMockUser]
     G --> K[MockMvc / WebTestClient / service bean]
     J --> K
     K --> L[SecurityFilterChain / SecurityWebFilterChain / Method Security]
@@ -45,26 +45,26 @@ flowchart TD
     M --> D
 ```
 
-| Thành phần | Nằm ở đâu? | Nhiệm vụ | Không tự đảm nhiệm |
+| Component | Where Is It? | Responsibility | Does Not Handle on Its Own |
 |---|---|---|---|
-| **JUnit Platform** | JUnit | Khởi động, khám phá và giao bài test cho các engine phù hợp | Không tạo Spring context |
-| **JUnit Jupiter** | JUnit | API `@Test`, lifecycle `@BeforeEach`, assertions, `TestEngine`, extension model | Không dựng bean Security |
-| **`SpringExtension`** | `spring-test` | Cầu nối các callback Jupiter với `TestContextManager` | Không tự cấu hình toàn bộ hệ thống web/security |
-| **Spring TestContext Framework** | `spring-test` | Tải/cached `ApplicationContext`, dependency injection, test transactions, listeners, profiles | Không cung cấp mọi mock security principal |
-| **Spring Security Test** | `spring-security-test` | `@WithMockUser`, `@WithUserDetails`, request post-processor, security mutator, authentication assertions | Không phát hiện/chạy JUnit test; không thay thế runtime security chain |
-| **Spring Security runtime** | `spring-security-core/web/config`, các module OAuth2 khi cần | Quyết định request hoặc method có được truy cập hay không | Không tạo mock principal cho test |
-| **Spring Boot Test** | Các Spring Boot test module/starter | Tự cấu hình test context, slice, `MockMvc` hoặc `WebTestClient` theo ứng dụng | Không bảo đảm mọi slice nạp đúng security rule bạn đang muốn thử |
+| **JUnit Platform** | JUnit | Bootstrapping, discovering, and handing tests to the appropriate engines | Does not create a Spring context |
+| **JUnit Jupiter** | JUnit | `@Test` API, `@BeforeEach` lifecycle, assertions, `TestEngine`, extension model | Does not build Security beans |
+| **`SpringExtension`** | `spring-test` | Bridges Jupiter callbacks with `TestContextManager` | Does not auto-configure the entire web/security stack |
+| **Spring TestContext Framework** | `spring-test` | Loads/caches `ApplicationContext`, dependency injection, test transactions, listeners, profiles | Does not provide all mock security principals |
+| **Spring Security Test** | `spring-security-test` | `@WithMockUser`, `@WithUserDetails`, request post-processors, security mutators, authentication assertions | Does not discover/run JUnit tests; does not replace the runtime security chain |
+| **Spring Security runtime** | `spring-security-core/web/config`, OAuth2 modules when needed | Decides whether a request or method is allowed | Does not create mock principals for tests |
+| **Spring Boot Test** | Spring Boot test modules/starters | Auto-configures the test context, slices, `MockMvc`, or `WebTestClient` per application | Does not guarantee every slice loads the exact security rules you want to test |
 
-Một cách nhớ bằng câu hỏi:
+One way to remember via questions:
 
-- **Ai chạy test?** JUnit Jupiter, do Platform và build tool kích hoạt.
-- **Ai dựng các bean cần kiểm thử?** Spring TestContext, được kết nối qua `SpringExtension`.
-- **Ai tạo người dùng đăng nhập giả lập?** Spring Security Test.
-- **Ai quyết định `200`, `401`, `403` hay `302`?** Hệ thống security và HTTP configuration thực sự có mặt trong context đang chạy.
+- **Who runs the test?** JUnit Jupiter, triggered by the Platform and build tool.
+- **Who creates the beans under test?** Spring TestContext, connected via `SpringExtension`.
+- **Who creates the mocked logged-in user?** Spring Security Test.
+- **Who decides `200`, `401`, `403`, or `302`?** The actual security and HTTP configuration present in the running context.
 
-## 3. JUnit Platform và JUnit Jupiter trong một dự án Spring
+## 3. JUnit Platform and JUnit Jupiter in a Spring Project
 
-JUnit 5 trở đi tổ chức hệ sinh thái theo **Platform**, **Jupiter** và **Vintage**. JUnit Jupiter cung cấp API viết test và engine chạy Jupiter tests; Platform dùng các `TestEngine` để phát hiện và thực thi test. Vintage Engine chỉ cần thiết nếu dự án còn test JUnit 3/4, không phải phụ thuộc bắt buộc cho bài test mới.
+From JUnit 5 onward, the ecosystem is organized into **Platform**, **Jupiter**, and **Vintage**. JUnit Jupiter provides the test-writing API and the engine to run Jupiter tests; Platform uses `TestEngine` implementations to discover and execute tests. The Vintage Engine is only needed if the project still has JUnit 3/4 tests, not as a required dependency for new tests.
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -88,26 +88,26 @@ class PlainJupiterTest {
 }
 ```
 
-Đoạn trên cần **JUnit Jupiter**, nhưng **không cần SpringExtension** vì không dùng `ApplicationContext`, dependency injection hay Spring-managed proxy.
+The snippet above needs **JUnit Jupiter**, but **does not need `SpringExtension`** because it does not use `ApplicationContext`, dependency injection, or Spring-managed proxies.
 
-### 3.1. Các annotation JUnit Jupiter thường gặp
+### 3.1. Common JUnit Jupiter Annotations
 
-| Annotation/API | Tác dụng | Ví dụ liên quan đến Spring Security |
+| Annotation/API | Purpose | Spring Security-Related Example |
 |---|---|---|
-| `@Test` | Đánh dấu một test case | Một ca được cấp quyền, một ca bị từ chối |
-| `@BeforeEach` | Chuẩn bị trước mỗi test | Reset dữ liệu test, chuẩn bị request fixtures |
-| `@AfterEach` | Dọn tài nguyên do test cấp phát | Dọn state ngoài Spring context |
-| `@BeforeAll` / `@AfterAll` | Chuẩn bị/dọn một lần cho lớp test | Khởi tạo tài nguyên bên ngoài |
-| `@ParameterizedTest` | Chạy cùng logic với nhiều dữ liệu | Ma trận role/authority và status |
-| `@Nested` | Gom các test theo ngữ cảnh | Nhóm test anonymous, user, admin |
-| `assertThrows(...)` | Khẳng định ngoại lệ | Kiểm tra `AccessDeniedException` của method security |
-| `@ExtendWith(...)` | Đăng ký extension | Đăng ký `SpringExtension` khi không có annotation tổng hợp |
+| `@Test` | Marks a test case | One permitted case, one denied case |
+| `@BeforeEach` | Prepares before each test | Resetting test data, preparing request fixtures |
+| `@AfterEach` | Cleans up resources allocated by the test | Cleaning state outside the Spring context |
+| `@BeforeAll` / `@AfterAll` | One-time setup/teardown for the test class | Initializing external resources |
+| `@ParameterizedTest` | Runs the same logic with multiple inputs | Role/authority and status matrix |
+| `@Nested` | Groups tests by context | Anonymous, user, and admin test groups |
+| `assertThrows(...)` | Asserts an exception is thrown | Checking `AccessDeniedException` in method security |
+| `@ExtendWith(...)` | Registers an extension | Registering `SpringExtension` when no composed annotation is used |
 
-Không nhầm `org.junit.jupiter.api.Test` với `org.junit.Test` của JUnit 4. `@RunWith(SpringRunner.class)` là cách tích hợp JUnit 4; với JUnit Jupiter dùng `@ExtendWith(SpringExtension.class)` hoặc annotation Spring tổng hợp tương ứng.
+Do not confuse `org.junit.jupiter.api.Test` with JUnit 4's `org.junit.Test`. `@RunWith(SpringRunner.class)` is the JUnit 4 integration style; with JUnit Jupiter, use `@ExtendWith(SpringExtension.class)` or a corresponding composed Spring annotation.
 
-### 3.2. Maven/Gradle phải thực sự kích hoạt JUnit Platform
+### 3.2. Maven/Gradle Must Actually Enable JUnit Platform
 
-Với Gradle Groovy DSL:
+With Gradle Groovy DSL:
 
 ```groovy
 tasks.named('test', Test) {
@@ -115,7 +115,7 @@ tasks.named('test', Test) {
 }
 ```
 
-Với Gradle Kotlin DSL:
+With Gradle Kotlin DSL:
 
 ```kotlin
 tasks.test {
@@ -123,26 +123,26 @@ tasks.test {
 }
 ```
 
-Maven dùng **Maven Surefire Plugin** phiên bản có hỗ trợ JUnit Platform để chạy các test được tìm thấy trong Maven `test` phase. Trong dự án Spring Boot dùng parent/plugin management phù hợp, cấu hình JUnit/Jupiter và plugin thường đã được cung cấp hoặc quản lý. Trong dự án Framework thuần, bạn cần chủ động cấu hình phiên bản engine/launcher và plugin.
+Maven uses a version of **Maven Surefire Plugin** that supports JUnit Platform to run tests discovered during Maven's `test` phase. In a Spring Boot project using an appropriate parent/plugin management, JUnit/Jupiter and plugin configuration are typically already provided or managed. In a plain Framework project, you must explicitly configure the engine/launcher versions and plugin.
 
-## 4. `SpringExtension`: cầu nối giữa Jupiter và TestContext
+## 4. `SpringExtension`: The Bridge Between Jupiter and TestContext
 
-`SpringExtension` nằm trong package:
+`SpringExtension` resides in the package:
 
 ```java
 org.springframework.test.context.junit.jupiter.SpringExtension
 ```
 
-Nó triển khai các extension callback của JUnit Jupiter và ủy quyền cho `TestContextManager`. Khi đó, Spring có thể:
+It implements JUnit Jupiter extension callbacks and delegates to `TestContextManager`. This allows Spring to:
 
-- Tạo hoặc lấy lại `ApplicationContext` đã cache cho test có cấu hình tương thích.
-- Inject bean vào lớp test và hỗ trợ resolve các tham số test phù hợp.
-- Áp dụng các `TestExecutionListener` để xử lý dependency injection, giao dịch test và bối cảnh bảo mật.
-- Thực hiện các callback trước/sau test method hoặc trước/sau khi thực thi chính thân method.
+- Create or reuse a cached `ApplicationContext` for tests with compatible configurations.
+- Inject beans into the test class and support resolving eligible test parameters.
+- Apply `TestExecutionListener` implementations to handle dependency injection, test transactions, and security contexts.
+- Execute callbacks before/after test methods or immediately before/after executing the test method body itself.
 
-### 4.1. Đăng ký thủ công khi dùng Spring Framework
+### 4.1. Manual Registration When Using Spring Framework
 
-Ví dụ dùng `@ExtendWith` kết hợp `@ContextConfiguration`:
+Example using `@ExtendWith` combined with `@ContextConfiguration`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -181,18 +181,18 @@ class ServiceTest {
 }
 ```
 
-Nếu bỏ `@ExtendWith(SpringExtension.class)` ở ví dụ thuần JUnit này, JUnit vẫn có thể phát hiện `@Test` nhưng Spring **không được kết nối** để inject `@Autowired`; bài test có thể nhận `null` hoặc không có Spring context như mong đợi.
+If you omit `@ExtendWith(SpringExtension.class)` in this plain JUnit example, JUnit can still discover `@Test` but Spring **is not connected** to inject `@Autowired`; the test may receive `null` or lack the expected Spring context.
 
-### 4.2. Annotation tổng hợp giúp cấu hình ngắn hơn
+### 4.2. Composed Annotations for Shorter Configuration
 
-Với Spring Framework, đoạn trên có thể thay hai annotation:
+With Spring Framework, the two annotations above:
 
 ```java
 @ExtendWith(SpringExtension.class)
 @ContextConfiguration(classes = ServiceTest.Config.class)
 ```
 
-bằng một annotation:
+can be replaced by a single annotation:
 
 ```java
 @SpringJUnitConfig(classes = ServiceTest.Config.class)
@@ -204,11 +204,11 @@ Import:
 import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
 ```
 
-`@SpringJUnitConfig` kết hợp đăng ký `SpringExtension` và `@ContextConfiguration`. Khi cần `WebApplicationContext` cho Servlet/MVC, có `@SpringJUnitWebConfig` là annotation tổng hợp tương ứng với web context. Trong ứng dụng Spring Boot, thường dùng `@SpringBootTest`, `@WebMvcTest` hoặc `@WebFluxTest` thay vì tự khai báo cấu hình TestContext từ đầu.
+`@SpringJUnitConfig` combines `SpringExtension` registration and `@ContextConfiguration`. When a `WebApplicationContext` is needed for Servlet/MVC, `@SpringJUnitWebConfig` is the corresponding composed annotation for web contexts. In Spring Boot applications, `@SpringBootTest`, `@WebMvcTest`, or `@WebFluxTest` are typically used instead of manually declaring TestContext configuration from scratch.
 
-### 4.3. Các annotation Boot đã kết nối SpringExtension
+### 4.3. Boot Annotations Already Connected to SpringExtension
 
-Trong các lớp test Spring Boot, thông thường:
+In Spring Boot test classes, it is common to see:
 
 ```java
 @SpringBootTest
@@ -221,21 +221,21 @@ class MvcSliceTest { /* ... */ }
 class WebFluxSliceTest { /* ... */ }
 ```
 
-Các annotation test Spring Boot tích hợp Spring TestContext và JUnit Jupiter. Không cần thêm `@ExtendWith(SpringExtension.class)` chỉ để một test Boot kiểu này được inject bean. Tuy nhiên, các test slice **nạp tập bean giới hạn**, nên phải xác minh cấu hình Security mà test cần có thật sự được nạp.
+Spring Boot test annotations integrate Spring TestContext and JUnit Jupiter. You do not need to add `@ExtendWith(SpringExtension.class)` just to get beans injected into Boot tests like these. However, test slices **load a limited set of beans**, so you must verify that the Security configuration needed by the test is actually loaded.
 
-Tên import annotation của Spring Boot có thể khác giữa **Boot 3.x** và **Boot 4.x** do cách tổ chức module/test starter. Luôn dùng tài liệu đúng phiên bản thay vì cố giữ package cũ sau khi nâng cấp.
+Import names for Spring Boot annotations may differ between **Boot 3.x** and **Boot 4.x** due to module/test starter organization changes. Always use version-matched documentation rather than trying to keep old packages after an upgrade.
 
-## 5. TestContext Framework xử lý những gì?
+## 5. What Does the TestContext Framework Handle?
 
-TestContext Framework không phải là `ApplicationContext` duy nhất. Nó là hạ tầng quản lý context và vòng đời kiểm thử, thường gồm:
+The TestContext Framework is not just a single `ApplicationContext`. It is the infrastructure managing context and test lifecycle, typically comprising:
 
-- **`TestContextManager`:** điều phối các sự kiện theo vòng đời test.
-- **`TestContext`:** nắm metadata của test và cung cấp quyền truy cập context hiện hành.
-- **Context loaders/bootstrappers:** xác định cách tải Spring `ApplicationContext`.
-- **`TestExecutionListener`:** móc thêm hành vi trước/sau test, như dependency injection hoặc tạo security context.
-- **Context cache:** tái sử dụng context có cấu hình tương thích để tránh khởi động Spring nhiều lần.
+- **`TestContextManager`:** coordinates events across the test lifecycle.
+- **`TestContext`:** holds test metadata and provides access to the active context.
+- **Context loaders/bootstrappers:** determine how to load the Spring `ApplicationContext`.
+- **`TestExecutionListener`:** hooks additional behavior before/after tests, such as dependency injection or creating a security context.
+- **Context cache:** reuses contexts with compatible configurations to avoid restarting Spring repeatedly.
 
-Ví dụ về metadata thường ảnh hưởng đến cấu hình context:
+Example of metadata that typically affects context configuration:
 
 ```java
 @SpringBootTest
@@ -244,26 +244,26 @@ Ví dụ về metadata thường ảnh hưởng đến cấu hình context:
     "feature.reports.enabled=true"
 })
 class ReportIntegrationTest {
-    // Tải context theo profile và property chỉ định.
+    // Loads context according to the specified profile and properties.
 }
 ```
 
-Hai lớp test có context configuration giống nhau có cơ hội dùng lại context. Đổi profile, property, classes được import hoặc một số customizer có thể tạo **khóa cache khác** và buộc Spring tải một context khác.
+Two test classes with identical context configurations have the opportunity to reuse the context. Changing profiles, properties, imported classes, or certain customizers can produce a **different cache key** and force Spring to load another context.
 
-### 5.1. Cache context, cô lập dữ liệu và `@DirtiesContext`
+### 5.1. Context Caching, Data Isolation, and `@DirtiesContext`
 
-Context cache giúp test nhanh hơn, nhưng cũng khiến các bean singleton và trạng thái trong context có thể được dùng lại giữa những bài test. Vì vậy:
+Context caching makes tests faster, but also allows singleton beans and context state to be reused across tests. Therefore:
 
-1. Nên thiết kế bean, fixture và dữ liệu test để **không làm bẩn trạng thái dùng chung**.
-2. Khi thực sự thay đổi chính context (ví dụ cấu hình hoặc trạng thái singleton không thể reset an toàn), cân nhắc `@DirtiesContext` để buộc Spring bỏ context khỏi cache.
-3. Không đánh dấu `@DirtiesContext` trên tất cả test theo thói quen: việc dựng lại context liên tục khiến suite chậm.
-4. Test có `@Transactional` có thể được Spring TestContext quản lý giao dịch và rollback mặc định trong trường hợp thread-bound transaction phù hợp; **không mặc định** áp dụng sự bảo đảm đó cho mọi luồng Reactive, thread khác hoặc HTTP server thật.
+1. Design beans, fixtures, and test data so they **do not pollute shared state**.
+2. When a test genuinely alters the context itself (such as configuration or singleton state that cannot be safely reset), consider `@DirtiesContext` to force Spring to evict the context from the cache.
+3. Do not annotate every test with `@DirtiesContext` out of habit: repeatedly rebuilding contexts makes the suite slow.
+4. Tests with `@Transactional` can have transactions managed and rolled back by default by Spring TestContext in eligible thread-bound transaction cases; **do not assume** that guarantee applies to Reactive streams, other threads, or real HTTP servers.
 
-`@WithMockUser` tạo bối cảnh xác thực **cho bài test** theo cơ chế listener, không phải thao tác thay đổi bean singleton và thường không đòi hỏi `@DirtiesContext`.
+`@WithMockUser` creates an authentication context **for the test** via the listener mechanism; it does not mutate singleton beans and generally does not require `@DirtiesContext`.
 
-### 5.2. TestContextListener và custom listeners
+### 5.2. TestContextListeners and Custom Listeners
 
-Một số test dùng `@TestExecutionListeners` để tự đăng ký listener:
+Some tests use `@TestExecutionListeners` to register listeners manually:
 
 ```java
 @TestExecutionListeners(
@@ -272,37 +272,37 @@ Một số test dùng `@TestExecutionListeners` để tự đăng ký listener:
 )
 ```
 
-`MERGE_WITH_DEFAULTS` giữ lại các listener mặc định và thêm listener tùy chỉnh. Ngược lại, thay thế toàn bộ listener mặc định mà không hiểu hệ quả có thể làm mất dependency injection, transaction management hoặc **listener thiết lập `SecurityContext`**.
+`MERGE_WITH_DEFAULTS` preserves default listeners while adding the custom listener. Conversely, replacing all default listeners without understanding the consequences can drop dependency injection, transaction management, or **the listener that sets up `SecurityContext`**.
 
-Trước khi tự quản lý listener, hãy kiểm tra xem Spring/Spring Security đã đăng ký listener cần thiết hay chưa; thông thường khi test có SpringExtension và `spring-security-test` đúng classpath, các listener của Spring Security được tải theo cơ chế mặc định.
+Before managing listeners manually, check whether Spring/Spring Security has already registered the needed listeners; normally when a test has `SpringExtension` and `spring-security-test` properly on the classpath, Spring Security's listeners are loaded via the default mechanism.
 
-## 6. Vòng đời một test Jupiter có SpringExtension
+## 6. Lifecycle of a Jupiter Test with SpringExtension
 
-Để hiểu vì sao `SecurityContext` có hoặc không có ở `@BeforeEach`, cần phân biệt hai loại callback:
+To understand why `SecurityContext` is or is not present in `@BeforeEach`, distinguish two kinds of callbacks:
 
-- **Callback JUnit Jupiter:** `@BeforeEach`, `@Test`, `@AfterEach`.
-- **Callback Spring TestContext:** `beforeTestMethod`, `beforeTestExecution`, `afterTestExecution`, `afterTestMethod`.
+- **JUnit Jupiter callbacks:** `@BeforeEach`, `@Test`, `@AfterEach`.
+- **Spring TestContext callbacks:** `beforeTestMethod`, `beforeTestExecution`, `afterTestExecution`, `afterTestMethod`.
 
-Thứ tự khái quát cho **một test method**:
+General sequence for **a single test method**:
 
-| Thứ tự | Sự kiện | Cơ chế |
+| Order | Event | Mechanism |
 |---|---|---|
-| 1 | Chuẩn bị test instance, inject các dependency | `SpringExtension` → TestContext |
-| 2 | `beforeTestMethod` | TestContext listeners, **trước** `@BeforeEach` |
+| 1 | Prepare test instance, inject dependencies | `SpringExtension` → TestContext |
+| 2 | `beforeTestMethod` | TestContext listeners, **before** `@BeforeEach` |
 | 3 | `@BeforeEach` | JUnit Jupiter |
-| 4 | `beforeTestExecution` | TestContext listeners, **sau** `@BeforeEach`, ngay trước thân test |
-| 5 | `@Test` | JUnit Jupiter thực thi test |
-| 6 | `afterTestExecution` | TestContext listeners, **trước** `@AfterEach` |
+| 4 | `beforeTestExecution` | TestContext listeners, **after** `@BeforeEach`, right before the test body |
+| 5 | `@Test` | JUnit Jupiter executes the test |
+| 6 | `afterTestExecution` | TestContext listeners, **before** `@AfterEach` |
 | 7 | `@AfterEach` | JUnit Jupiter |
-| 8 | `afterTestMethod` | TestContext listeners, **sau** `@AfterEach` |
+| 8 | `afterTestMethod` | TestContext listeners, **after** `@AfterEach` |
 
-Ở cấp lớp còn có `beforeTestClass`, `afterTestClass` và các hook `@BeforeAll`/`@AfterAll` của JUnit. Tùy test instance lifecycle và extension bổ sung, quá trình tạo test instance có khác biệt; bảng trên mô tả **mối quan hệ giữa các callback quanh mỗi method**.
+At the class level, there are also `beforeTestClass`, `afterTestClass`, and JUnit's `@BeforeAll`/`@AfterAll` hooks. Depending on the test instance lifecycle and additional extensions, test instance creation may vary; the table above describes **the relationship between callbacks around each method**.
 
-### 6.1. `@WithMockUser` chuẩn bị `SecurityContext` khi nào?
+### 6.1. When Does `@WithMockUser` Prepare `SecurityContext`?
 
-Spring Security Test cung cấp `WithSecurityContextTestExecutionListener`. Nó nhận các annotation như `@WithMockUser`, tạo một `Authentication` theo annotation và đặt vào `SecurityContext` để logic được test nhìn thấy.
+Spring Security Test provides `WithSecurityContextTestExecutionListener`. It inspects annotations such as `@WithMockUser`, constructs an `Authentication` per the annotation, and places it into `SecurityContext` so the code under test sees it.
 
-**Mặc định**, `@WithMockUser` dùng `setupBefore = TestExecutionEvent.TEST_METHOD`, nghĩa là context được thiết lập ở sự kiện `beforeTestMethod` **trước `@BeforeEach`**:
+**By default**, `@WithMockUser` uses `setupBefore = TestExecutionEvent.TEST_METHOD`, meaning the context is set up on the `beforeTestMethod` event **before `@BeforeEach`**:
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -320,8 +320,8 @@ class ExampleWithSpringTestContext {
         Authentication authentication =
                 SecurityContextHolder.getContext().getAuthentication();
 
-        // Với @WithMockUser mặc định và Spring TestContext hoạt động:
-        // authentication có thể đã được thiết lập ở thời điểm này.
+        // With default @WithMockUser and active Spring TestContext:
+        // authentication may already be populated at this point.
     }
 
     @Test
@@ -334,9 +334,9 @@ class ExampleWithSpringTestContext {
 }
 ```
 
-**Lưu ý:** khung code trên nhằm minh họa vòng đời; để chạy độc lập, lớp test cần `@SpringJUnitConfig`, `@SpringBootTest` hoặc `@ExtendWith(SpringExtension.class)` kèm context configuration phù hợp. Chỉ thêm dependency `spring-security-test` và annotation `@WithMockUser` vào một test Jupiter thuần **chưa đủ** để kích hoạt TestContext listener.
+**Note:** the code skeleton above illustrates the lifecycle; to run standalone, the test class needs `@SpringJUnitConfig`, `@SpringBootTest`, or `@ExtendWith(SpringExtension.class)` with appropriate context configuration. Simply adding the `spring-security-test` dependency and `@WithMockUser` annotation to a plain Jupiter test is **not enough** to trigger the TestContext listener.
 
-Nếu cần thiết lập context **sau `@BeforeEach`**, bạn có thể chọn:
+If you need the context prepared **after `@BeforeEach`**, you can select:
 
 ```java
 import org.springframework.security.test.context.support.TestExecutionEvent;
@@ -348,13 +348,13 @@ import org.springframework.security.test.context.support.TestExecutionEvent;
     setupBefore = TestExecutionEvent.TEST_EXECUTION
 )
 void contextPreparedImmediatelyBeforeTestBody() {
-    // TestContext listener chuẩn bị context tại beforeTestExecution.
+    // TestContext listener prepares context at beforeTestExecution.
 }
 ```
 
-Trong trường hợp này, đừng kỳ vọng `@BeforeEach` đã nhìn thấy mock authentication từ annotation; thời điểm thiết lập là **sau** `@BeforeEach`. Đây là một lỗi thường gặp khi test fixture đọc `SecurityContextHolder` quá sớm.
+In this case, do not expect `@BeforeEach` to already see the mock authentication from the annotation; setup occurs **after** `@BeforeEach`. This is a common pitfall when test fixtures read `SecurityContextHolder` too early.
 
-### 6.2. `@WithMockUser` có thể đặt ở class hoặc method
+### 6.2. `@WithMockUser` Can Be Placed at Class or Method Level
 
 ```java
 @WithMockUser(username = "defaultUser", roles = "USER")
@@ -369,22 +369,22 @@ class ReportsTest {
 }
 ```
 
-Đặt annotation ở class áp dụng mock user mặc định cho các test method phù hợp; annotation ở method có thể ghi đè. Điều này có ích để giảm lặp trong bộ test quyền, nhưng nên đặt tên test rõ ràng để không bỏ sót các trường hợp anonymous/denied.
+Placing the annotation on the class applies a default mock user to eligible test methods; a method-level annotation can override it. This helps reduce repetition in authorization test suites, though test names should be kept clear so anonymous/denied cases are not overlooked.
 
-### 6.3. Những giới hạn của mock authentication
+### 6.3. Limitations of Mock Authentication
 
-`@WithMockUser` **không** gọi endpoint đăng nhập, không kiểm tra mật khẩu bằng `PasswordEncoder`, không giải mã chữ ký JWT và không gọi nhà cung cấp OIDC. Nó tạo authentication phục vụ kiểm thử **hành vi sau khi người dùng đã được xác thực**.
+`@WithMockUser` **does not** call a login endpoint, check passwords with `PasswordEncoder`, decode JWT signatures, or call an OIDC provider. It creates an authentication to test **behavior after the user has been authenticated**.
 
-- `roles = "ADMIN"` tạo authority `ROLE_ADMIN`, phù hợp với `hasRole("ADMIN")`.
-- `authorities = "SCOPE_reports.read"` tạo đúng chuỗi authority, thường dùng với rule `hasAuthority("SCOPE_reports.read")`.
-- Nếu cần principal thật từ `UserDetailsService`, cân nhắc `@WithUserDetails`.
-- Nếu principal chứa tenant, claim hoặc kiểu authentication đặc thù, cân nhắc `@WithSecurityContext` với factory tùy chỉnh.
+- `roles = "ADMIN"` generates the `ROLE_ADMIN` authority, matching `hasRole("ADMIN")`.
+- `authorities = "SCOPE_reports.read"` creates that exact authority string, commonly used with `hasAuthority("SCOPE_reports.read")`.
+- If a real principal from `UserDetailsService` is needed, consider `@WithUserDetails`.
+- If the principal contains a tenant, claims, or a custom authentication type, consider `@WithSecurityContext` with a custom factory.
 
-## 7. Ví dụ đầy đủ: kiểm thử method security nhờ SpringExtension
+## 7. Complete Example: Testing Method Security via SpringExtension
 
-Ví dụ này không cần web server. Nó kiểm chứng Spring proxy có thực sự áp dụng `@PreAuthorize` lên một bean trong `ApplicationContext`.
+This example requires no web server. It verifies whether the Spring proxy actually applies `@PreAuthorize` on a bean inside `ApplicationContext`.
 
-Giả định các dependency runtime của ứng dụng đã có Spring Context, Spring Security Config và Core; các dependency test có JUnit Jupiter, `spring-test`, `spring-security-test`. Trong dự án Boot, các starter sẽ đưa vào các module runtime tương ứng.
+Assume the application's runtime dependencies already include Spring Context, Spring Security Config, and Core; the test dependencies include JUnit Jupiter, `spring-test`, and `spring-security-test`. In a Boot project, starters bring in the corresponding runtime modules.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -437,21 +437,21 @@ class MethodSecurityTest {
 }
 ```
 
-Tại sao ví dụ này có giá trị?
+Why is this example valid?
 
-1. `@SpringJUnitConfig` đăng ký `SpringExtension` và chỉ định Spring configuration.
-2. `@Configuration` cùng `@Bean` tạo `ReportService` **do Spring quản lý**.
-3. `@EnableMethodSecurity` bật cơ chế áp dụng rule `@PreAuthorize` lên Spring-managed bean.
-4. `@WithMockUser` tạo authentication với authority cụ thể **trước khi gọi method**.
-5. JUnit `assertThrows` xác minh lời gọi bị từ chối khi thiếu scope.
+1. `@SpringJUnitConfig` registers `SpringExtension` and specifies the Spring configuration.
+2. `@Configuration` together with `@Bean` creates a **Spring-managed** `ReportService`.
+3. `@EnableMethodSecurity` enables applying `@PreAuthorize` rules on Spring-managed beans.
+4. `@WithMockUser` creates an authentication with the specific authority **before invoking the method**.
+5. JUnit's `assertThrows` verifies the call is denied when the scope is missing.
 
-Nếu tự tạo `new ReportService()` trong test rồi gọi trực tiếp, lời gọi đó **không đi qua Spring proxy** và rule method security có thể không được áp dụng. Test như vậy không chứng minh `@PreAuthorize` hoạt động.
+If you manually instantiate `new ReportService()` in the test and call it directly, that call **bypasses the Spring proxy** and method security rules may not be applied. Such a test does not prove `@PreAuthorize` works.
 
-## 8. JUnit + Spring TestContext trong bài test HTTP Servlet
+## 8. JUnit + Spring TestContext in HTTP Servlet Tests
 
-Với ứng dụng Spring MVC, `MockMvc` kiểm thử đường đi qua Spring MVC và, khi cấu hình đúng, qua **Spring Security filter chain**. `@SpringBootTest` tạo context ứng dụng, còn `@AutoConfigureMockMvc` cung cấp client test MVC.
+In a Spring MVC application, `MockMvc` tests the path through Spring MVC and, when properly configured, through the **Spring Security filter chain**. `@SpringBootTest` creates the application context, while `@AutoConfigureMockMvc` provides the MVC test client.
 
-Ví dụ **Spring Boot 3.x** giả định `GET /api/admin/reports` yêu cầu `ROLE_ADMIN`, người không đủ quyền nhận `403` và controller trả `200` khi được phép:
+**Spring Boot 3.x** example assuming `GET /api/admin/reports` requires `ROLE_ADMIN`, unauthorized users receive `403`, and the controller returns `200` when permitted:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -487,13 +487,13 @@ class AdminReportHttpTest {
 }
 ```
 
-Khi chuyển sang Spring Boot 4.x, sử dụng các **test starter** phù hợp với Boot 4 (ví dụ MVC test và Security test starter) và kiểm tra lại **package import** của `@AutoConfigureMockMvc`. Khái niệm TestContext và `@WithMockUser` vẫn cần thiết dù packaging thay đổi.
+When moving to Spring Boot 4.x, use the **test starters** matching Boot 4 (such as the MVC test and Security test starters) and recheck the **package import** of `@AutoConfigureMockMvc`. The TestContext and `@WithMockUser` concepts remain essential even when packaging changes.
 
-### 8.1. Vì sao `SpringExtension` chưa đủ để bảo đảm HTTP security?
+### 8.1. Why `SpringExtension` Alone Is Not Enough to Guarantee HTTP Security
 
-`SpringExtension` chỉ nối test tới Spring context; nó không tự lắp security filter vào mọi cấu hình `MockMvc`.
+`SpringExtension` only connects the test to the Spring context; it does not automatically wire security filters into every `MockMvc` setup.
 
-Nếu tự xây dựng `MockMvc` từ một `WebApplicationContext`, cần đảm bảo security filter chain và integration setup phù hợp:
+If manually building `MockMvc` from a `WebApplicationContext`, ensure the security filter chain and integration setup are applied:
 
 ```java
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
@@ -504,11 +504,11 @@ MockMvc mvc = webAppContextSetup(webApplicationContext)
         .build();
 ```
 
-Với `MockMvcBuilders.standaloneSetup(controller)`, filter chain **không tự xuất hiện**. Một test `@WithMockUser` chạy xanh trong standalone setup có thể chỉ chứng minh controller hoạt động, chưa chứng minh endpoint được Spring Security bảo vệ.
+With `MockMvcBuilders.standaloneSetup(controller)`, the filter chain **does not appear automatically**. A passing `@WithMockUser` test in standalone setup may only prove the controller works, without proving the endpoint is protected by Spring Security.
 
-### 8.2. Annotation cấp method và thông tin cấp request
+### 8.2. Method-Level Annotations vs. Per-Request Credentials
 
-`@WithMockUser` tạo bối cảnh xác thực gắn với vòng đời test method. Nếu muốn thử nhiều danh tính **trong cùng một test**, Spring Security Test cung cấp request post-processor:
+`@WithMockUser` creates an authentication context tied to the test method lifecycle. If you want to test multiple identities **within a single test**, Spring Security Test provides a request post-processor:
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -525,15 +525,15 @@ void compareRolesWithinOneTest() throws Exception {
 }
 ```
 
-Cả hai cách cần môi trường HTTP được tích hợp Security đúng. `user()` chỉ tạo principal/authorities của request; nó không kiểm thử password login. Nếu endpoint sử dụng CSRF cho `POST` hoặc các method thay đổi dữ liệu, kết hợp thêm `csrf()` và một ca thiếu/sai token theo chính sách của ứng dụng.
+Both approaches require an HTTP environment properly integrated with Security. `user()` only creates the request's principal/authorities; it does not test password login. If the endpoint uses CSRF for `POST` or other state-changing methods, combine with `csrf()` and a missing/invalid token case per application policy.
 
-## 9. JUnit + TestContext trong ứng dụng Reactive
+## 9. JUnit + TestContext in Reactive Applications
 
-Với WebFlux, luồng request chạy trên Reactor và `SecurityContext` được truyền qua **Reactor Context**. Vì vậy, không nên suy luận rằng mọi bước Reactive đều đọc cùng `ThreadLocal SecurityContextHolder` như Servlet.
+With WebFlux, request flows execute on Reactor and `SecurityContext` is propagated via the **Reactor Context**. Therefore, do not assume every Reactive step reads the same `ThreadLocal SecurityContextHolder` as Servlet.
 
-Spring Security Test có hỗ trợ riêng cho Reactive: các test context listener phù hợp và những `WebTestClient` mutator như `mockUser()`, `mockJwt()`, `mockOAuth2Login()`, `mockOidcLogin()`.
+Spring Security Test has dedicated Reactive support: appropriate test context listeners and `WebTestClient` mutators such as `mockUser()`, `mockJwt()`, `mockOAuth2Login()`, and `mockOidcLogin()`.
 
-Khi dựng client theo `ApplicationContext` có reactive security chain:
+When building a client against an `ApplicationContext` with a reactive security chain:
 
 ```java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.springSecurity;
@@ -544,7 +544,7 @@ WebTestClient client = WebTestClient.bindToApplicationContext(context)
         .build();
 ```
 
-Sau đó kiểm thử một principal giả lập theo request:
+Then test a mocked per-request principal:
 
 ```java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockUser;
@@ -558,21 +558,21 @@ void adminCanReadReactiveReport() {
 }
 ```
 
-Đây là ví dụ gắn vào **client đã được khởi tạo và liên kết với security chain**; endpoint, quyền và cấu hình WebFlux do ứng dụng cung cấp. Khi kiểm thử JWT Resource Server, thay bằng `mockJwt()` cùng authorities phù hợp. Những mutator này tập trung vào **phân quyền sau xác thực**, không tự xác minh chữ ký hoặc issuer của token thật.
+This example attaches to **an already-initialized client bound to the security chain**; endpoints, permissions, and WebFlux configuration are provided by the application. When testing a JWT Resource Server, switch to `mockJwt()` with the appropriate authorities. These mutators focus on **post-authentication authorization**, without verifying signatures or issuers of real tokens.
 
-### 9.1. `@WithMockUser` có dùng được với Reactive không?
+### 9.1. Can `@WithMockUser` Be Used with Reactive?
 
-Có thể sử dụng các annotation test security trong môi trường Reactive nếu **TestContext và listener Reactive security** được cấu hình phù hợp. Spring Security cung cấp cơ chế truyền authentication vào Reactor Context cho các bài test hỗ trợ Reactive. Tuy nhiên, để kiểm thử request `WebTestClient`, cách dùng `client.mutateWith(mockUser(...))` hoặc `mockJwt()` thường thể hiện rõ danh tính gắn với từng request và tránh nhầm với `ThreadLocal`.
+Security test annotations can be used in a Reactive environment if **TestContext and the Reactive security listener** are configured appropriately. Spring Security provides a mechanism to propagate authentication into the Reactor Context for Reactive-enabled tests. However, for `WebTestClient` request testing, `client.mutateWith(mockUser(...))` or `mockJwt()` usually states the identity bound to each request more clearly and avoids `ThreadLocal` confusion.
 
-Nếu `@WithMockUser` hoạt động trên MVC nhưng request Reactive vẫn thiếu authentication, hãy kiểm tra **client setup**, **reactive security filter chain** và **Reactive TestExecutionListener** thay vì chỉ cố gắng gọi `SecurityContextHolder.setContext` trên test thread.
+If `@WithMockUser` works in MVC yet Reactive requests still lack authentication, inspect **client setup**, **the reactive security filter chain**, and **the Reactive TestExecutionListener** rather than trying to call `SecurityContextHolder.setContext` on the test thread.
 
-## 10. Khai báo dependency cho Jupiter, Spring Test và Security Test
+## 10. Declaring Dependencies for Jupiter, Spring Test, and Security Test
 
-Trong Spring Boot, thường **không tự pin** phiên bản JUnit, `spring-test` hoặc `spring-security-test` độc lập với các dependency runtime. Để Spring Boot BOM chọn tập phiên bản phù hợp và chỉ bổ sung những starter/test libraries cần thiết.
+In Spring Boot, you typically **do not manually pin** JUnit, `spring-test`, or `spring-security-test` versions independently of runtime dependencies. Let the Spring Boot BOM pick a compatible version set and only add the needed starters/test libraries.
 
 ### 10.1. Spring Boot 3.x — Maven
 
-Ví dụ ứng dụng MVC:
+MVC application example:
 
 ```xml
 <dependencies>
@@ -598,7 +598,7 @@ Ví dụ ứng dụng MVC:
 </dependencies>
 ```
 
-`spring-boot-starter-test` tập hợp JUnit Jupiter, Spring Test và các thư viện test thông dụng; `spring-security-test` bổ sung phần mock authentication và security testing. Nếu ứng dụng là WebFlux, thay `spring-boot-starter-web` bằng `spring-boot-starter-webflux`.
+`spring-boot-starter-test` brings together JUnit Jupiter, Spring Test, and common test libraries; `spring-security-test` adds mock authentication and security testing support. If the application is WebFlux, replace `spring-boot-starter-web` with `spring-boot-starter-webflux`.
 
 ### 10.2. Spring Boot 3.x — Gradle Kotlin DSL
 
@@ -617,11 +617,11 @@ tasks.test {
 }
 ```
 
-Giả định dự án đã áp dụng plugin Boot và BOM/dependency management phù hợp. Không đưa `spring-security-test` vào `implementation` nếu chỉ dùng cho mã test. Trong Gradle Groovy DSL, dùng `testImplementation 'org.springframework.security:spring-security-test'` thay cho cú pháp Kotlin.
+Assumes the project already applies the Boot plugin and appropriate BOM/dependency management. Do not put `spring-security-test` in `implementation` if it is only used by test code. In Gradle Groovy DSL, use `testImplementation 'org.springframework.security:spring-security-test'` instead of Kotlin syntax.
 
 ### 10.3. Spring Boot 4.x
 
-Spring Boot 4.x tách các **test starter** theo stack và tính năng. Ví dụ với ứng dụng MVC, dùng bộ dependency test phù hợp:
+Spring Boot 4.x separates **test starters** by stack and capability. For example, for an MVC application, use the appropriate test dependencies:
 
 ```kotlin
 dependencies {
@@ -635,16 +635,16 @@ dependencies {
 }
 ```
 
-Với WebFlux, chọn `spring-boot-starter-webflux` và `spring-boot-starter-webflux-test`. Bộ test starter vẫn dựa trên các API Spring Test, Security Test và JUnit, nhưng classpath/annotation package có thể khác Boot 3.x. Dùng tài liệu Boot 4 đúng phiên bản để kiểm tra import.
+With WebFlux, choose `spring-boot-starter-webflux` and `spring-boot-starter-webflux-test`. The test starters still build upon Spring Test, Security Test, and JUnit APIs, though classpath/annotation packages may differ from Boot 3.x. Use version-matched Boot 4 docs to verify imports.
 
-### 10.4. Spring Framework không dùng Boot
+### 10.4. Non-Boot Spring Framework
 
-Khi không dùng Boot, khai báo trực tiếp `spring-test`, `spring-security-test` và Jupiter, đồng thời **quản lý phiên bản** bằng Framework/Security BOM hoặc dependency constraints tương thích:
+Without Boot, declare `spring-test`, `spring-security-test`, and Jupiter directly, and **manage versions** with compatible Framework/Security BOMs or dependency constraints:
 
 ```kotlin
 dependencies {
-    // Các runtime dependency của Spring Framework và Spring Security
-    // đã được dự án khai báo ở cấu hình riêng.
+    // Spring Framework and Spring Security runtime dependencies
+    // are already declared by the project in their own configuration.
 
     testImplementation("org.springframework:spring-test")
     testImplementation("org.springframework.security:spring-security-test")
@@ -656,83 +656,83 @@ tasks.test {
 }
 ```
 
-Đây chỉ là **các dependency liên quan đến kiểm thử**, chưa phải một file build độc lập. Cần thêm Spring Context/Web, Security Config/Web và dependency management tương ứng với ứng dụng.
+This shows only **test-related dependencies**, not a standalone build file. You must add Spring Context/Web, Security Config/Web, and dependency management matching your application.
 
-## 11. Phân biệt `@SpringBootTest`, web slice và test thuần
+## 11. Distinguishing `@SpringBootTest`, Web Slices, and Plain Tests
 
-Chọn loại test quyết định mức độ Spring/TestContext chuẩn bị:
+Choosing the test type determines how much Spring/TestContext prepares:
 
-| Loại test | Hạ tầng được nạp | Nên dùng để kiểm tra |
+| Test Type | Infrastructure Loaded | Best Used to Verify |
 |---|---|---|
-| JUnit thuần, không SpringExtension | Không cần `ApplicationContext` | Logic Java độc lập, utility |
-| `@SpringJUnitConfig` | Một Spring context theo cấu hình được chỉ định | Service, method security trên bean proxy |
-| `@WebMvcTest` | Lát cắt web MVC và test infrastructure | Controller, MVC mapping, authorization khi security configuration phù hợp được nạp |
-| `@WebFluxTest` | Lát cắt WebFlux | Handler/controller Reactive và policy trong context của slice |
-| `@SpringBootTest` | Context rộng hơn, gần cấu hình ứng dụng | Luồng kết hợp service, filter, cấu hình phân quyền |
-| `@SpringBootTest(webEnvironment = RANDOM_PORT)` | Chạy HTTP server trên cổng ngẫu nhiên | Integration test qua network boundary thật |
+| Plain JUnit, no SpringExtension | No `ApplicationContext` needed | Standalone Java logic, utilities |
+| `@SpringJUnitConfig` | A Spring context from specified config | Services, method security on proxied beans |
+| `@WebMvcTest` | Web MVC slice and test infrastructure | Controllers, MVC mapping, authorization when appropriate security config is loaded |
+| `@WebFluxTest` | WebFlux slice | Reactive handlers/controllers and policy in the slice context |
+| `@SpringBootTest` | Broader context, close to application config | Combined service, filter, and authorization config flows |
+| `@SpringBootTest(webEnvironment = RANDOM_PORT)` | Starts an HTTP server on a random port | Integration tests across a real network boundary |
 
-`@SpringBootTest` mặc định không nhất thiết mở HTTP server thực; với `MockMvc`, test thường chạy trên hạ tầng mô phỏng Servlet. Ngược lại, `RANDOM_PORT` chạy server thật và có thể tác động đến transaction boundaries, cookie/session hoặc cách authentication được truyền.
+Default `@SpringBootTest` does not necessarily start a real HTTP server; with `MockMvc`, tests typically run on simulated Servlet infrastructure. By contrast, `RANDOM_PORT` runs a real server and can affect transaction boundaries, cookies/sessions, or how authentication is passed.
 
-**Không tự suy ra một test slice đã có mọi filter của ứng dụng.** Nếu test bảo mật phản ánh sai quy tắc production, kiểm tra các `@Import`, cấu hình `SecurityFilterChain`/`SecurityWebFilterChain`, bean được mock và chế độ auto-configuration.
+**Never assume a test slice automatically includes all application filters.** If a security test reflects production rules inaccurately, check `@Import` annotations, `SecurityFilterChain`/`SecurityWebFilterChain` configuration, mocked beans, and auto-configuration mode.
 
-## 12. Lỗi thường gặp và cách chẩn đoán
+## 12. Common Mistakes and Diagnostics
 
-| Triệu chứng | Khả năng gây ra | Việc nên kiểm tra |
+| Symptom | Likely Cause | What to Check |
 |---|---|---|
-| `@Test` không được phát hiện | Dùng nhầm JUnit 4 annotation, thiếu Jupiter engine/launcher hoặc chưa bật Platform | Import `org.junit.jupiter.api.Test`, `useJUnitPlatform()`, Maven Surefire |
-| `@Autowired` vẫn `null` trong test thuần Jupiter | Chưa đăng ký `SpringExtension` hoặc test không có Spring context | Dùng `@SpringJUnitConfig` hay annotation test Boot phù hợp |
-| `@WithMockUser` không đặt authentication | Spring TestContext listener chưa hoạt động; thiếu dependency; listeners bị thay thế | `spring-security-test`, `SpringExtension`, `@TestExecutionListeners` |
-| `@BeforeEach` không nhìn thấy mock user | `setupBefore = TEST_EXECUTION` thiết lập context sau `@BeforeEach` | Chọn `TEST_METHOD` mặc định nếu fixture cần authentication sớm |
-| Test `@PreAuthorize` luôn cho phép | Gọi đối tượng `new` thay vì bean proxy hoặc thiếu `@EnableMethodSecurity` | Inject bean từ Spring và kiểm tra proxy/config |
-| `MockMvc` trả `200` dù thiếu quyền | Security filter chain chưa tham gia request hoặc đang cho phép route | `springSecurity()`, security auto-configuration, policy loaded |
-| Anonymous trả `302` thay `401` | Form login redirect thay vì HTTP Basic/Bearer entry point | Authentication entry point thực tế |
-| `POST` trả `403` mặc dù đủ role | CSRF có thể đang từ chối | Thử token hợp lệ/không hợp lệ, kiểm tra CSRF policy |
-| WebFlux không có principal dù test thread có `SecurityContextHolder` | Reactive pipeline dùng Reactor Context | Reactive security setup và `mockUser()`/`mockJwt()` |
-| Lỗi `NoSuchMethodError` hoặc `NoClassDefFoundError` | Có thể do lệch phiên bản Framework/Security/JUnit | Maven dependency tree hoặc Gradle dependencyInsight |
-| Test suite chậm sau khi thêm `@DirtiesContext` | Context cache bị vô hiệu hóa thường xuyên | Chỉ dirty context khi cần, reset state test phù hợp |
+| `@Test` is not discovered | Wrong JUnit 4 annotation used, missing Jupiter engine/launcher, or Platform not enabled | `org.junit.jupiter.api.Test` import, `useJUnitPlatform()`, Maven Surefire |
+| `@Autowired` remains `null` in a plain Jupiter test | `SpringExtension` not registered or test has no Spring context | Use `@SpringJUnitConfig` or the appropriate Boot test annotation |
+| `@WithMockUser` does not set authentication | Spring TestContext listener not active; missing dependency; default listeners replaced | `spring-security-test`, `SpringExtension`, `@TestExecutionListeners` |
+| `@BeforeEach` does not see the mock user | `setupBefore = TEST_EXECUTION` sets up context after `@BeforeEach` | Use default `TEST_METHOD` if the fixture needs authentication early |
+| `@PreAuthorize` test always allows access | Calling a `new` object instead of a proxied bean, or missing `@EnableMethodSecurity` | Inject the bean from Spring and verify proxy/config |
+| `MockMvc` returns `200` despite missing permissions | Security filter chain did not participate in request or route is permitted | `springSecurity()`, security auto-configuration, loaded policy |
+| Anonymous returns `302` instead of `401` | Form login redirect instead of HTTP Basic/Bearer entry point | Actual authentication entry point |
+| `POST` returns `403` despite sufficient role | CSRF may be rejecting the request | Test valid/invalid tokens and inspect CSRF policy |
+| WebFlux has no principal even though test thread has `SecurityContextHolder` | Reactive pipeline uses Reactor Context | Reactive security setup and `mockUser()`/`mockJwt()` |
+| `NoSuchMethodError` or `NoClassDefFoundError` | Possible Framework/Security/JUnit version mismatch | Maven dependency tree or Gradle dependencyInsight |
+| Test suite slows down after adding `@DirtiesContext` | Context cache is invalidated too frequently | Dirty context only when needed; reset test state cleanly |
 
-### 12.1. Lệnh kiểm tra nhanh
+### 12.1. Quick Diagnostic Commands
 
 ```bash
-# Maven: toàn bộ dependency trong phạm vi test
+# Maven: all dependencies in the test scope
 ./mvnw dependency:tree -Dscope=test
 
-# Gradle: phiên bản thư viện được chọn cho test
+# Gradle: library versions selected for tests
 ./gradlew dependencies --configuration testRuntimeClasspath
 ./gradlew dependencyInsight --dependency spring-security-test --configuration testRuntimeClasspath
 ./gradlew dependencyInsight --dependency spring-test --configuration testRuntimeClasspath
 
-# Chạy test
+# Run tests
 ./mvnw test
 ./gradlew test
 ```
 
-Với PowerShell/CMD trên Windows, dùng wrapper `.\mvnw.cmd` hoặc `.\gradlew.bat` tương ứng. Nếu `spring-security-test` không cùng dòng với `spring-security-core`/`spring-security-web`, hoặc `spring-test` lệch Spring Framework runtime, cần căn chỉnh lại bằng BOM của Boot (hoặc Framework/Security BOM khi không dùng Boot).
+With PowerShell/CMD on Windows, use the `.\mvnw.cmd` or `.\gradlew.bat` wrappers respectively. If `spring-security-test` is not on the same line as `spring-security-core`/`spring-security-web`, or `spring-test` drifts from Spring Framework runtime, realign via the Boot BOM (or Framework/Security BOMs when not using Boot).
 
-## 13. Bài tập thực hành: từ JUnit thuần đến test có SecurityContext
+## 13. Practice Exercise: From Plain JUnit to Tests with SecurityContext
 
-Giả sử ứng dụng có `ReportService.read()` yêu cầu `SCOPE_reports.read`; Servlet endpoint `GET /api/reports` yêu cầu `ROLE_ADMIN`; Reactive endpoint `GET /api/export` yêu cầu `SCOPE_reports.export`.
+Suppose an application has `ReportService.read()` requiring `SCOPE_reports.read`; Servlet endpoint `GET /api/reports` requiring `ROLE_ADMIN`; and Reactive endpoint `GET /api/export` requiring `SCOPE_reports.export`.
 
-Làm tuần tự:
+Proceed sequentially:
 
-1. **Bài 1 — Jupiter thuần:** viết `@Test` dùng `assertEquals` cho một hàm xử lý dữ liệu không có Spring. Giải thích tại sao test không cần `SpringExtension`.
-2. **Bài 2 — TestContext:** tạo `@SpringJUnitConfig` chứa bean `ReportService`, inject bean và dùng `@WithMockUser` để có một ca được phép, một ca `AccessDeniedException`. Bảo đảm `@EnableMethodSecurity` thực sự hoạt động.
-3. **Bài 3 — Lifecycle:** tạo `@BeforeEach` ghi lại principal; so sánh thời điểm thấy authentication giữa `TEST_METHOD` và `TEST_EXECUTION`. Không chia sẻ `SecurityContext` tự tạo giữa các test để tránh rò rỉ.
-4. **Bài 4 — HTTP Servlet:** với `MockMvc` tích hợp filter chain, kiểm tra anonymous, role không đủ và role đủ. Nếu dùng CSRF cho request thay đổi dữ liệu, thêm trường hợp token không hợp lệ và token hợp lệ.
-5. **Bài 5 — Reactive:** dùng `WebTestClient` đã gắn reactive security chain, so sánh `mockUser()` hoặc `mockJwt()` có và thiếu authority. Xác định sự khác nhau giữa authentication trong Reactor Context và ThreadLocal.
-6. **Bài 6 — Runtime validation:** nếu ứng dụng dùng JWT Resource Server hoặc OIDC, nêu riêng điều mà các ca mock authentication **chưa kiểm chứng**: chữ ký, decoder, issuer/audience, OAuth2/OIDC handshake.
+1. **Exercise 1 — Plain Jupiter:** write a `@Test` using `assertEquals` for a data-processing function without Spring. Explain why the test does not need `SpringExtension`.
+2. **Exercise 2 — TestContext:** create a `@SpringJUnitConfig` containing a `ReportService` bean, inject the bean, and use `@WithMockUser` for one allowed case and one `AccessDeniedException` case. Ensure `@EnableMethodSecurity` is genuinely active.
+3. **Exercise 3 — Lifecycle:** create a `@BeforeEach` that records the principal; compare when authentication becomes visible between `TEST_METHOD` and `TEST_EXECUTION`. Do not share a manually created `SecurityContext` across tests to avoid leaks.
+4. **Exercise 4 — HTTP Servlet:** with `MockMvc` integrated with the filter chain, test anonymous, insufficient role, and sufficient role. If using CSRF on state-changing requests, add invalid token and valid token cases.
+5. **Exercise 5 — Reactive:** using a `WebTestClient` bound to the reactive security chain, compare `mockUser()` or `mockJwt()` with and without the required authority. Identify the difference between authentication in Reactor Context and `ThreadLocal`.
+6. **Exercise 6 — Runtime validation:** if the application uses a JWT Resource Server or OIDC, explicitly list what the mock authentication cases **have not verified**: signatures, decoder, issuer/audience, and OAuth2/OIDC handshakes.
 
-**Tiêu chí đạt:** với từng test, người học chỉ rõ **ai chạy test (JUnit)**, **ai cung cấp Spring context (TestContext/SpringExtension)**, **ai tạo danh tính giả lập (Spring Security Test)** và **phần cấu hình bảo mật nào đưa ra quyết định**.
+**Passing criteria:** for each test, the learner clearly identifies **who runs the test (JUnit)**, **who provides the Spring context (TestContext/SpringExtension)**, **who creates the mocked identity (Spring Security Test)**, and **which part of the security configuration makes the decision**.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
 - [JUnit Jupiter User Guide](https://docs.junit.org/current/user-guide/): Platform, Jupiter, extensions, lifecycle.
-- [Spring Framework — TestContext Framework](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework.html): `TestContextManager`, context cache, `TestExecutionListener`.
+- [Spring Framework — TestContext Framework](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework.html): `TestContextManager`, context caching, `TestExecutionListener`.
 - [Spring Framework — JUnit Jupiter integration](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/support-classes.html): `SpringExtension`, `@SpringJUnitConfig`.
-- [Spring Framework — Context caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): cache key và `@DirtiesContext`.
+- [Spring Framework — Context caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): cache keys and `@DirtiesContext`.
 - [Spring Security — Testing](https://docs.spring.io/spring-security/reference/servlet/test/index.html): `@WithMockUser`, SecurityContext listeners, MockMvc testing.
 - [Spring Security — Running a Test as a User](https://docs.spring.io/spring-security/reference/servlet/test/method.html): `@WithMockUser`, `@WithUserDetails`, `setupBefore`.
-- [Spring Security — Reactive Test Support](https://docs.spring.io/spring-security/reference/reactive/test/index.html): Reactive testing và `WebTestClient` mutators.
-- [Spring Boot — Testing](https://docs.spring.io/spring-boot/reference/testing/index.html): `@SpringBootTest`, test slices, auto-configuration và starter test.
+- [Spring Security — Reactive Test Support](https://docs.spring.io/spring-security/reference/reactive/test/index.html): Reactive testing and `WebTestClient` mutators.
+- [Spring Boot — Testing](https://docs.spring.io/spring-boot/reference/testing/index.html): `@SpringBootTest`, test slices, auto-configuration, and test starters.
 
-> **Ghi nhớ để áp dụng:** một bài test Spring Security cần được kiểm chứng ở **hai lớp độc lập**: cơ chế chạy và thiết lập test (`JUnit Jupiter → SpringExtension → TestContext`) phải hoạt động; đồng thời các request/service call phải thực sự đi qua chính sách Security đang muốn thử. Thiếu một trong hai thì kết quả test có thể không trả lời đúng câu hỏi bảo mật.
+> **Key takeaway to apply:** a Spring Security test must be verified at **two independent layers**: the test runner and setup mechanism (`JUnit Jupiter → SpringExtension → TestContext`) must work; at the same time, requests/service calls must actually pass through the Security policy you intend to test. Missing either one means the test result may fail to answer the right security question.

@@ -1,48 +1,48 @@
-# Dự án thực hành 008: Kiểm tra event chỉ phát sau transaction commit
+# Practice Project 008: Verifying That Events Fire Only After Transaction Commit
 
-> **Chương:** Dự án thực hành  
-> **Phạm vi:** Spring Modulith Verification & Testing — kiểm chứng ranh giới transaction của sự kiện giữa các module, dữ liệu đã commit và hành vi khi rollback.
+> **Chapter:** Practice Project  
+> **Scope:** Spring Modulith Verification & Testing — verifying event transaction boundaries across modules, committed data visibility, and rollback behavior.
 
-## 1. Bài toán và tiêu chí hoàn thành
+## 1. Problem Statement and Completion Criteria
 
-Một hệ thống bán hàng có module **orders** xác nhận đơn hàng trong transaction. Sau khi đơn hàng được xác nhận thành công, một module khác có thể gửi thông báo, ghi audit hoặc cập nhật read model dựa trên sự kiện `OrderConfirmed`. Nếu transaction thất bại, các tác vụ này tuyệt đối không được xử lý đơn hàng như thể đã xác nhận.
+In a sales system, the **orders** module confirms an order inside a transaction. After the order is confirmed successfully, another module may send notifications, record an audit log, or update a read model based on the `OrderConfirmed` event. If the transaction fails, those tasks must absolutely never process the order as if it were confirmed.
 
-Dự án đặt ra bốn kết quả có thể kiểm chứng:
+The project defines four verifiable outcomes:
 
-| Tình huống | Sự kiện được gọi publish? | Listener `AFTER_COMMIT` được chạy? | Dữ liệu xác nhận tồn tại bền vững? |
+| Scenario | Was Event Published? | Did `AFTER_COMMIT` Listener Run? | Is Confirmation Data Durably Persisted? |
 |---|---|---|---|
-| Đang ở trong transaction, chưa commit | Có | **Chưa** | Chưa thể kết luận từ giao dịch khác |
-| Transaction commit thành công | Có | **Có** | Có |
-| Transaction rollback | Có thể có, trước rollback | **Không** | Không |
-| Publish bên ngoài transaction | Có | **Không**, với `fallbackExecution=false` | Không liên quan |
+| Inside transaction, before commit | Yes | **Not yet** | Not visible from another transaction |
+| Transaction commits successfully | Yes | **Yes** | Yes |
+| Transaction rolls back | Possibly, before rollback | **No** | No |
+| Published outside a transaction | Yes | **No**, with `fallbackExecution=false` | Not applicable |
 
-**Điều kiện đạt:** JUnit 5 chạy xanh cho commit, rollback, exception và publish ngoài transaction; test cũng xác nhận listener nhìn thấy trạng thái đã commit từ **một transaction độc lập**. Đó là bằng chứng mạnh hơn việc chỉ đếm số lần gọi listener.
+**Passing criteria:** JUnit 5 runs green for commit, rollback, exception, and out-of-transaction publishing; the test also confirms the listener sees the committed state from **an independent transaction**. That is stronger evidence than merely counting listener invocations.
 
-## 2. Xác định đúng thời điểm: publish khác với xử lý event
+## 2. Pinpointing Timing: Publishing vs. Event Handling
 
-Với Spring Framework, lời gọi `ApplicationEventPublisher.publishEvent(event)` có thể diễn ra **ngay trong transaction nghiệp vụ**. Lời gọi đó thông báo sự kiện đến hạ tầng xử lý event, nhưng listener gắn `@TransactionalEventListener(phase = AFTER_COMMIT)` sẽ **chờ transaction commit thành công** rồi mới thực hiện phương thức.
+In Spring Framework, calling `ApplicationEventPublisher.publishEvent(event)` can happen **right inside the business transaction**. That call notifies the event infrastructure, whereas a listener annotated with `@TransactionalEventListener(phase = AFTER_COMMIT)` **waits for the transaction to commit successfully** before executing its method.
 
 ~~~text
 T0  BEGIN TRANSACTION
-T1  Đọc/cập nhật orders; gọi publishEvent(OrderConfirmed)
-T2  PublishedEvents có thể thấy OrderConfirmed; AFTER_COMMIT listener chưa chạy
-T3  COMMIT thành công; dữ liệu order đã bền vững
-T4  AFTER_COMMIT listener chạy (đồng bộ nếu không có @Async)
+T1  Read/update orders; call publishEvent(OrderConfirmed)
+T2  PublishedEvents can see OrderConfirmed; AFTER_COMMIT listener has not run yet
+T3  COMMIT succeeds; order data is durable
+T4  AFTER_COMMIT listener runs (synchronous without @Async)
 
-Nếu ROLLBACK tại T3: bỏ qua AFTER_COMMIT listener.
+If ROLLBACK at T3: skip AFTER_COMMIT listener.
 ~~~
 
-Trong bài này, câu “event chỉ phát sau commit” được kiểm chứng theo nghĩa **không thực hiện hiệu ứng của consumer trước khi commit**. Không nên diễn giải sai rằng Spring hoãn chính lời gọi `publishEvent(...)` đến sau commit. Nếu yêu cầu là **gửi thông điệp ra Kafka/RabbitMQ** một cách tin cậy, cần thiết kế thêm transactional outbox/event publication registry; chỉ gắn annotation cho listener chưa giải quyết mất thông điệp khi tiến trình chết.
+In this lesson, "events fire only after commit" is verified in the sense that **consumer effects are never executed before commit**. Do not mistakenly think Spring defers the `publishEvent(...)` call itself until after commit. If the requirement is to **publish messages to Kafka/RabbitMQ** reliably, you need a transactional outbox / event publication registry; merely annotating a listener does not prevent message loss on process crash.
 
-Một số cơ chế dễ nhầm:
+Mechanisms commonly confused:
 
-- `@EventListener`: xử lý đồng bộ khi publish (nếu không cấu hình async), kể cả trước commit.
-- `@TransactionalEventListener`: mặc định `AFTER_COMMIT`, xử lý sau commit thành công; không có transaction thì bỏ qua nếu không bật `fallbackExecution`.
-- `@ApplicationModuleListener` của Spring Modulith: kết hợp `@Async`, `@TransactionalEventListener` và `@Transactional(propagation = REQUIRES_NEW)`. Vì bất đồng bộ, consumer có thể hoàn thành **muộn hơn** thời điểm service trả về.
+- `@EventListener`: executes synchronously on publish (unless configured async), even before commit.
+- `@TransactionalEventListener`: defaults to `AFTER_COMMIT`, executes after successful commit; skipped if there is no active transaction unless `fallbackExecution` is enabled.
+- Spring Modulith's `@ApplicationModuleListener`: combines `@Async`, `@TransactionalEventListener`, and `@Transactional(propagation = REQUIRES_NEW)`. Because it is asynchronous, the consumer may complete **later** than when the service returns.
 
-## 3. Chuẩn bị dự án và ranh giới module
+## 3. Preparing the Project and Module Boundaries
 
-Ví dụ dùng Java 17+, Spring Boot 3.x/4.x tương thích với bản Spring Modulith của dự án, JUnit Jupiter, Spring Data JPA và H2. Dùng dependency management/BOM Spring Modulith của project đang có để quản lý phiên bản; các khai báo Gradle sau là phần phụ thuộc cần thiết:
+The example uses Java 17+, Spring Boot 3.x/4.x compatible with your project's Spring Modulith version, JUnit Jupiter, Spring Data JPA, and H2. Use your existing project's Spring Modulith dependency management/BOM to manage versions; the following Gradle declarations list the required dependencies:
 
 ~~~groovy
 dependencies {
@@ -59,7 +59,7 @@ tasks.named('test') {
 }
 ~~~
 
-Cấu trúc ví dụ: application class ở package gốc `com.example.shop`, bài test và những bean cần quan sát đặt dưới module `orders`. Giữ **CommitProbe** trong cùng module chỉ để làm phòng thí nghiệm; khi chuyển listener thực sang module `notification`, hãy test module consumer hoặc test toàn ứng dụng để cả producer và consumer đều được khởi tạo.
+Example layout: the application class is in the root package `com.example.shop`, while the test and observed beans sit under the `orders` module. Keeping **CommitProbe** in the same module is strictly for this lab; when moving the real listener to a `notification` module, test the consumer module or the full application so both producer and consumer are booted.
 
 ~~~text
 com.example.shop
@@ -75,7 +75,7 @@ src/test/java/com/example/shop/orders/
     OrderCommitBoundaryTests.java
 ~~~
 
-File `ShopApplication.java`:
+`ShopApplication.java`:
 
 ~~~java
 package com.example.shop;
@@ -93,7 +93,7 @@ public class ShopApplication {
 }
 ~~~
 
-Trong `src/test/resources/application.properties`, dùng schema H2 riêng cho bài test:
+In `src/test/resources/application.properties`, use an isolated H2 schema for the test:
 
 ~~~properties
 spring.datasource.url=jdbc:h2:mem:after_commit_lab;DB_CLOSE_DELAY=-1
@@ -102,9 +102,9 @@ spring.jpa.hibernate.ddl-auto=create-drop
 spring.jpa.open-in-view=false
 ~~~
 
-## 4. Cài đặt producer và transaction nghiệp vụ
+## 4. Implementing the Producer and Business Transaction
 
-Event chỉ chứa ID và không mang theo JPA entity đang gắn với persistence context. Consumer sau commit có thể tự đọc lại dữ liệu đã được lưu.
+The event carries only an ID and never attaches a JPA entity bound to a persistence context. Post-commit consumers can query persisted state themselves.
 
 **`orders/OrderConfirmed.java`**
 
@@ -199,11 +199,11 @@ public class OrderService {
 }
 ~~~
 
-Hai phương thức `public @Transactional` được gọi từ bean khác qua Spring proxy. Trong test, `confirm(id)` tham gia transaction do `TransactionTemplate` mở; event publish trước khi transaction ngoài cùng kết thúc. Đây chính là điều cần chứng minh.
+Both `public @Transactional` methods are called from another bean through a Spring proxy. In the test, `confirm(id)` joins the transaction opened by `TransactionTemplate`; the event is published before the outermost transaction finishes. That is precisely what needs to be proven.
 
-## 5. Listener đo được cả thời điểm chạy và dữ liệu đã commit
+## 5. A Listener Measuring Both Execution Timing and Committed Data
 
-Chỉ kiểm tra `probe.called(id)` **sau** lệnh commit chưa đủ: một listener cấu hình sai thành `BEFORE_COMMIT` vẫn có thể làm assertion “đã được gọi” đi qua. Probe bên dưới cố ý mở một **transaction REQUIRES_NEW** để đọc trạng thái đơn hàng tại đúng thời điểm listener chạy.
+Checking `probe.called(id)` **after** commit is not enough: a listener misconfigured as `BEFORE_COMMIT` can still pass a "was called" assertion. The probe below intentionally opens a **`REQUIRES_NEW` transaction** to read the order's state at the exact moment the listener runs.
 
 **`orders/CommitProbe.java`**
 
@@ -258,11 +258,11 @@ public class CommitProbe {
 }
 ~~~
 
-Ở H2 với mức isolation mặc định `READ_COMMITTED`, transaction mới **không nhìn thấy** cập nhật chưa commit của transaction gốc. Vì vậy, assertion `sawCommittedState(id)` phân biệt được `BEFORE_COMMIT` với `AFTER_COMMIT`, kể cả khi cả hai đều chạy trước khi lệnh `executeWithoutResult` trả về.
+In H2 with the default `READ_COMMITTED` isolation level, a new transaction **cannot see** uncommitted updates from the source transaction. Therefore, `sawCommittedState(id)` distinguishes `BEFORE_COMMIT` from `AFTER_COMMIT`, even when both execute before `executeWithoutResult` returns.
 
-Probe dùng bộ nhớ và thuộc bài lab. Với listener thực ghi database, cần transaction riêng cho phần ghi sau commit (ví dụ `@ApplicationModuleListener`); không dựa vào transaction cũ vì lúc này commit đã kết thúc.
+The probe uses in-memory state and belongs to this lab. For a real listener writing to the database, you need a separate post-commit transaction (such as `@ApplicationModuleListener`); never rely on the old transaction because the commit has already completed.
 
-## 6. JUnit: ba phép thử tại đúng ranh giới commit
+## 6. JUnit: Four Checks Right at the Commit Boundary
 
 **`src/test/java/com/example/shop/orders/OrderCommitBoundaryTests.java`**
 
@@ -303,21 +303,21 @@ class OrderCommitBoundaryTests {
     void publishesInsideTransaction_butDeliversOnlyAfterCommit(
         PublishedEvents published
     ) {
-        UUID id = orders.create(); // create() đã commit khi trả về
+        UUID id = orders.create(); // create() has already committed upon return
 
         transactions.executeWithoutResult(tx -> {
             orders.confirm(id);
 
-            // Publisher đã phát event khi transaction còn mở.
+            // Publisher already emitted the event while the transaction is still open.
             assertThat(published.ofType(OrderConfirmed.class)
                     .matching(OrderConfirmed::orderId, id))
                 .hasSize(1);
 
-            // Consumer AFTER_COMMIT chưa được phép chạy.
+            // AFTER_COMMIT consumer must not run yet.
             assertThat(probe.called(id)).isFalse();
         });
 
-        // Template trả về sau khi commit và các callback đồng bộ hoàn tất.
+        // Template returns after commit and synchronous callbacks finish.
         assertThat(probe.called(id)).isTrue();
         assertThat(probe.sawCommittedState(id)).isTrue();
         assertThat(repository.findById(id).orElseThrow().isConfirmed()).isTrue();
@@ -355,43 +355,43 @@ class OrderCommitBoundaryTests {
         UUID id = UUID.randomUUID();
         publisher.publishEvent(new OrderConfirmed(id));
 
-        // fallbackExecution mặc định là false.
+        // fallbackExecution defaults to false.
         assertThat(probe.called(id)).isFalse();
     }
 }
 ~~~
 
-**Vì sao test này xác định được commit thật?**
+**Why does this test verify a real commit?**
 
-1. `orders.create()` hoàn thành transaction tạo đơn **trước** khi test bắt đầu kiểm tra xác nhận; dữ liệu gốc có thể truy vấn lại.
-2. `TransactionTemplate` tạo ranh giới commit do test điều khiển. `OrderService.confirm()` dùng propagation mặc định `REQUIRED`, tham gia transaction đang mở.
-3. Khi còn ở trong callback, `PublishedEvents` đã thấy event nhưng `CommitProbe` chưa chạy. Sau khi callback kết thúc thành công, Spring commit transaction rồi gọi listener `AFTER_COMMIT`.
-4. Bên trong listener, `REQUIRES_NEW` đọc được `confirmed=true` **từ transaction khác**. Nếu đổi annotation của probe thành `BEFORE_COMMIT`, giá trị này sẽ là `false` (với isolation đã nêu) và test commit phải thất bại.
-5. Ở nhánh rollback và exception, `confirmed` vẫn `false`; không có callback `AFTER_COMMIT`.
+1. `orders.create()` completes its order-creation transaction **before** the test begins verifying confirmation; the baseline row can be queried independently.
+2. `TransactionTemplate` creates a test-controlled commit boundary. `OrderService.confirm()` uses default `REQUIRED` propagation and joins the open transaction.
+3. While still inside the callback, `PublishedEvents` already sees the event, yet `CommitProbe` has not run. After the callback exits cleanly, Spring commits the transaction and then invokes the `AFTER_COMMIT` listener.
+4. Inside the listener, `REQUIRES_NEW` reads `confirmed=true` **from a different transaction**. Changing the probe's annotation to `BEFORE_COMMIT` makes this read `false` (under the noted isolation) and fails the commit test.
+5. In the rollback and exception branches, `confirmed` remains `false`; no `AFTER_COMMIT` callback runs.
 
-Không gắn `@Transactional` lên class hoặc method JUnit này: Spring Test thường rollback transaction của test khi kết thúc; việc gọi service bên trong test chưa tạo ra commit mà bạn muốn kiểm chứng.
+Do not annotate this JUnit class or method with `@Transactional`: Spring Test normally rolls back the test transaction when it finishes, so calling the service inside it would not produce the commit you want to verify.
 
-## 7. Đọc bằng chứng và kiểm tra phép thử âm
+## 7. Interpreting Evidence and Running Negative Probes
 
-| Assertion | Chứng minh được điều gì? | Không chứng minh được điều gì? |
+| Assertion | What It Proves | What It Does Not Prove |
 |---|---|---|
-| `PublishedEvents` có `OrderConfirmed` trong callback | Producer đã gọi publish | Listener đã được chạy |
-| `probe.called(id) == false` trước commit | Listener chưa chạy sớm | Listener sau đó chắc chắn sẽ chạy |
-| `probe.called(id) == true` sau commit | Listener đã chạy | Listener chạy ở `AFTER_COMMIT` hay `BEFORE_COMMIT` |
-| `probe.sawCommittedState(id) == true` | Dữ liệu được transaction độc lập đọc sau commit | Event chắc chắn được gửi tin cậy sang broker ngoài tiến trình |
-| Rollback không gọi probe và không lưu dữ liệu | Listener không xử lý transaction hỏng | Cơ chế retry của listener async |
+| `PublishedEvents` contains `OrderConfirmed` inside callback | Producer called publish | Listener ran |
+| `probe.called(id) == false` before commit | Listener did not run prematurely | Listener will definitely run later |
+| `probe.called(id) == true` after commit | Listener ran | Listener ran at `AFTER_COMMIT` vs. `BEFORE_COMMIT` |
+| `probe.sawCommittedState(id) == true` | Data read by an independent transaction after commit | Event was reliably sent to an out-of-process broker |
+| Rollback neither invokes probe nor saves data | Listener does not process failed transactions | Async listener retry mechanism |
 
-Để tự đánh giá chất lượng test, thử **mutation** trên một bản nháp mã nguồn:
+To self-evaluate test quality, try **mutations** on a scratch copy:
 
-- Đổi `@TransactionalEventListener` thành `@EventListener`: test commit phải thất bại ngay tại assertion “chưa gọi”.
-- Đổi phase thành `BEFORE_COMMIT`: probe có thể được gọi khi commit bắt đầu, nhưng **không thấy dữ liệu committed từ transaction độc lập**; assertion `sawCommittedState` phải thất bại.
-- Bỏ `@Transactional` khỏi `OrderService.confirm` nhưng vẫn gọi trong `TransactionTemplate`: test có thể **vẫn xanh** vì transaction ngoài đang mở. Cần test bổ sung gọi service trực tiếp để kiểm chứng annotation ở service, hoặc kiểm tra transaction bằng instrumentation riêng. Đừng hiểu bộ test hiện tại bao phủ mọi cách gọi.
+- Change `@TransactionalEventListener` to `@EventListener`: the commit test must fail immediately at the "not called yet" assertion.
+- Change phase to `BEFORE_COMMIT`: the probe may run as commit begins, yet **cannot see committed data from an independent transaction**; the `sawCommittedState` assertion must fail.
+- Remove `@Transactional` from `OrderService.confirm` while still calling it inside `TransactionTemplate`: the test may **stay green** because the outer transaction is open. Add a test calling the service directly to verify the service's annotation, or check transactions via dedicated instrumentation. Do not assume the current suite covers all invocation paths.
 
-Nếu test mutation vẫn xanh sau khi đổi phase, hãy kiểm tra lại listener thực sự được đưa vào `@ApplicationModuleTest` hay chưa và transaction độc lập có dùng chung persistence context với transaction gốc hay không.
+If the mutation test remains green after changing the phase, verify whether the listener is actually loaded in `@ApplicationModuleTest` and whether the independent transaction shares a persistence context with the original transaction.
 
-## 8. Mở rộng sang `@ApplicationModuleListener` bất đồng bộ
+## 8. Extending to Asynchronous `@ApplicationModuleListener`
 
-Sau khi kiểm tra ranh giới commit bằng listener đồng bộ, thêm một consumer bất đồng bộ để kiểm tra hành vi Spring Modulith thực tế. Trong bài lab này, consumer vẫn ở `orders` để được bootstrap bởi `@ApplicationModuleTest` mặc định.
+After verifying commit boundaries with a synchronous listener, add an asynchronous consumer to verify real Spring Modulith behavior. In this lab, the consumer stays inside `orders` so it is bootstrapped by default `@ApplicationModuleTest`.
 
 **`orders/AsyncAudit.java`**
 
@@ -420,16 +420,16 @@ public class AsyncAudit {
 }
 ~~~
 
-Vì `@ApplicationModuleListener` chạy bất đồng bộ, **không** viết assertion `assertThat(asyncAudit.processed(id)).isTrue()` ngay sau `orders.confirm(id)`: callback có thể chưa hoàn tất dù commit đã xong. Thay bằng `Scenario` của Spring Modulith:
+Because `@ApplicationModuleListener` executes asynchronously, **never** write `assertThat(asyncAudit.processed(id)).isTrue()` immediately after `orders.confirm(id)`: the callback may not have finished even though the commit completed. Use Spring Modulith's `Scenario` instead:
 
 ~~~java
-// Thêm import vào OrderCommitBoundaryTests:
+// Add import to OrderCommitBoundaryTests:
 import org.springframework.modulith.test.Scenario;
 
-// Thêm field:
+// Add field:
 @Autowired AsyncAudit asyncAudit;
 
-// Thêm phương thức test:
+// Add test method:
 @Test
 void asyncConsumerEventuallyProcessesCommittedEvent(Scenario scenario) {
     UUID id = orders.create();
@@ -445,41 +445,41 @@ void asyncConsumerEventuallyProcessesCommittedEvent(Scenario scenario) {
 }
 ~~~
 
-`Scenario.stimulate(...)` mở transaction cho kích thích và **commit trước khi chờ** kết quả; tránh viết test mong mọi thay đổi bị test rollback tự động. Vì bài này mỗi test tạo ID mới và không có consumer nào tái sử dụng ID, trạng thái bộ nhớ không làm lẫn kết quả. Với test dùng DB lâu dài, chủ động dọn dữ liệu hoặc dùng cơ chế `andCleanup(...)` phù hợp.
+`Scenario.stimulate(...)` opens a transaction for the stimulus and **commits before waiting** for outcomes; avoid writing tests expecting changes to be rolled back automatically by the test. Because each test here generates a fresh ID and no consumer reuses IDs, in-memory state does not bleed across tests. For long-lived DB tests, clean up rows explicitly or use appropriate `andCleanup(...)` hooks.
 
-Khi tách `AsyncAudit` sang module **notification**, cần đặt test integration trong package consumer và bật `@ApplicationModuleTest(mode = BootstrapMode.DIRECT_DEPENDENCIES)` **nếu** consumer khai báo phụ thuộc vào module producer. Chế độ đó nạp module hiện tại và các module mà nó phụ thuộc, không tự động nạp mọi module lắng nghe event nếu test đang nằm ở producer.
+When extracting `AsyncAudit` into a **notification** module, place the integration test in the consumer's package and enable `@ApplicationModuleTest(mode = BootstrapMode.DIRECT_DEPENDENCIES)` **if** the consumer declares a dependency on the producer module. That mode boots the current module and its dependencies; it does not automatically boot event-listening modules if the test lives in the producer.
 
-## 9. Các nhánh transaction dễ làm test báo sai
+## 9. Transaction Branches That Commonly Mislead Tests
 
-**Transaction lồng nhau:** `REQUIRED` thường nhập vào transaction đang tồn tại; chỉ commit transaction **ngoài cùng** mới kích hoạt `AFTER_COMMIT`. Nếu producer dùng `REQUIRES_NEW`, event của nó gắn với transaction mới, nên có thể được xử lý trước khi transaction ngoài commit. Quyết định này phải phù hợp với ranh giới nghiệp vụ.
+**Nested transactions:** `REQUIRED` normally joins an existing transaction; only committing the **outermost** transaction triggers `AFTER_COMMIT`. If a producer uses `REQUIRES_NEW`, its event binds to the inner transaction and may fire before the outer transaction commits. Align this choice with business boundaries.
 
-**Gọi cùng class:** gọi `this.confirm(id)` từ một phương thức cùng class sẽ tránh Spring AOP proxy, khiến `@Transactional` trên `confirm` không có hiệu lực riêng. Test nên gọi service qua bean được inject, giống cách thực tế.
+**Same-class calls:** calling `this.confirm(id)` from another method in the same class bypasses the Spring AOP proxy, so `@Transactional` on `confirm` has no independent effect. Tests should invoke the service through the injected bean, matching production.
 
-**Event không gắn transaction:** với `@TransactionalEventListener` mặc định, không có transaction thì event bị bỏ qua. Không bật `fallbackExecution=true` chỉ để làm test “xanh”, vì như vậy sẽ thay đổi yêu cầu sau commit.
+**Non-transactional events:** with default `@TransactionalEventListener`, events without an active transaction are ignored. Never turn on `fallbackExecution=true` just to turn a test "green," as that alters the after-commit requirement.
 
-**Async race:** `Thread.sleep(...)` không biến kiểm thử bất đồng bộ thành tất định. Dùng `Scenario`/Awaitility chờ điều kiện có timeout và chỉ kiểm tra dữ liệu hay side effect quan sát được.
+**Async races:** `Thread.sleep(...)` does not make asynchronous tests deterministic. Use `Scenario`/Awaitility to wait on bounded conditions and assert only observable state or side effects.
 
-**Đọc dữ liệu trong callback:** ngay sau commit, tài nguyên transaction gốc có thể vẫn gắn với thread; truy cập DB qua giao dịch cũ có thể gây hiểu nhầm. Mẫu `REQUIRES_NEW` trong probe bắt buộc tạo phạm vi đọc độc lập; với production listener cần cân nhắc idempotency và việc xử lý lại khi lỗi.
+**Reading data inside callbacks:** right after commit, original transaction resources may still be bound to the thread; accessing the DB via the old transaction can be misleading. The `REQUIRES_NEW` pattern in the probe enforces an isolated read scope; for production listeners, design for idempotency and failure retries.
 
-## 10. Ranh giới module, database và độ tin cậy giao event
+## 10. Module Boundaries, Databases, and Event Delivery Reliability
 
-Spring Modulith tổ chức module theo package. Event `OrderConfirmed` nên thuộc API công khai của module `orders`, consumer không import entity/repository nội bộ của producer. Nếu chuyển consumer sang module `notification`, chỉ truyền định danh qua event, để consumer truy vấn qua API được công khai hoặc tự lưu dữ liệu phục vụ module mình.
+Spring Modulith organizes modules by package. The `OrderConfirmed` event should belong to the `orders` module's public API, with consumers never importing internal producer entities or repositories. When moving the consumer to a `notification` module, pass only identifiers in the event so the consumer queries via exposed APIs or maintains its own module-local data.
 
-`@ApplicationModuleTest` kiểm thử hành vi của module được bootstrap và có thể tự động kiểm chứng ranh giới kiến trúc. Tuy nhiên, thành công của test commit/rollback **không chứng minh** delivery an toàn trước crash: một tiến trình có thể dừng sau khi DB commit nhưng trước khi async listener thực thi.
+`@ApplicationModuleTest` tests the behavior of bootstrapped modules and can automatically verify architectural boundaries. However, passing commit/rollback tests **do not prove** crash-safe delivery: a process can terminate after the DB commits yet before the async listener runs.
 
-Với chức năng không được phép mất event, thêm **Spring Modulith Event Publication Registry** cùng storage phù hợp (JPA/JDBC/MongoDB tùy dự án). Registry ghi nhận publication cho transactional listener trong transaction gốc và theo dõi trạng thái xử lý; thiết kế khả năng resubmit và idempotent consumer để tránh tác dụng trùng khi giao lại. Kiểm thử lớp này cần thêm kịch bản listener ném lỗi và quan sát bản ghi publication chưa hoàn thành, rồi thực hiện resubmit theo API của phiên bản đang dùng. Bài hiện tại tập trung vào **commit boundary**, không giả vờ rằng test bộ nhớ đã chứng minh cơ chế retry bền vững.
+For workflows where events must never be lost, add **Spring Modulith's Event Publication Registry** with appropriate storage (JPA/JDBC/MongoDB depending on the project). The registry records publications for transactional listeners inside the source transaction and tracks completion; design resubmission and idempotent consumers to avoid duplicate effects on redelivery. Testing this layer requires scenarios where listeners throw exceptions, observing incomplete publication records, and triggering resubmission using your version's API. This lesson focuses on the **commit boundary** and does not claim in-memory tests prove durable retries.
 
-Với yêu cầu “đẩy Kafka chỉ sau commit”, cần tách rõ ba điều: transaction lưu đơn hàng, việc ghi outbox/registry trong cùng transaction, và việc gửi broker sau khi commit. Khi tự viết `@TransactionalEventListener(AFTER_COMMIT)` gửi broker mà không có outbox, crash vẫn có thể làm mất message.
+For requirements like "push to Kafka only after commit," separate three things: the transaction saving the order, writing the outbox/registry in the same transaction, and sending to the broker after commit. Writing a bare `@TransactionalEventListener(AFTER_COMMIT)` that sends directly to a broker without an outbox can still lose messages on crash.
 
-## 11. Chạy kiểm thử, quality gate và tiêu chí nghiệm thu
+## 11. Running Tests, Quality Gate, and Acceptance Criteria
 
-Trong dự án Gradle đã cấu hình Spring Boot cùng Spring Modulith BOM tương thích, chạy:
+In a Gradle project configured with Spring Boot and a compatible Spring Modulith BOM, run:
 
 ~~~bash
 ./gradlew test --tests '*OrderCommitBoundaryTests'
 ~~~
 
-Để khóa thêm ranh giới dependency giữa các module trong CI, có thể viết một architecture test riêng (đặt trong package gốc của ứng dụng):
+To lock down cross-module dependency boundaries in CI, add a separate architecture test (placed in the application's root package):
 
 ~~~java
 package com.example.shop;
@@ -495,8 +495,8 @@ class ModuleArchitectureTests {
 }
 ~~~
 
-Nhiệm vụ được nghiệm thu khi: (1) test commit chứng minh **chưa xử lý trước commit, đã xử lý sau commit và thấy dữ liệu committed từ transaction độc lập**; (2) test rollback và exception bảo đảm không xử lý, dữ liệu không đổi; (3) test không có transaction thể hiện đúng `fallbackExecution=false`; (4) test `Scenario` chứng minh async consumer hoàn thành eventual; (5) architecture test không phát hiện dependency trái quy tắc; (6) CI chạy JUnit và build thất bại khi bất kỳ assertion nào sai.
+The task is accepted when: (1) commit tests prove **not processed before commit, processed after commit, and committed state observed from an independent transaction**; (2) rollback and exception tests ensure no processing and unchanged data; (3) the non-transactional test demonstrates `fallbackExecution=false`; (4) the `Scenario` test proves the async consumer completes eventually; (5) the architecture test finds no invalid dependencies; (6) CI runs JUnit and fails the build when any assertion fails.
 
-**Câu hỏi tự kiểm tra:** Nếu đổi listener từ `AFTER_COMMIT` sang `BEFORE_COMMIT`, assertion nào phát hiện? Nếu listener được chuyển sang module **notification** mà test vẫn chỉ bootstrap **orders**, vì sao test có thể “xanh” dù production consumer không hề được tạo? Nếu event được gửi broker sau commit, còn khoảng thời gian nào vẫn có thể mất thông điệp?
+**Self-check questions:** If you switch the listener from `AFTER_COMMIT` to `BEFORE_COMMIT`, which assertion catches it? If the listener moves to the **notification** module while the test still boots only **orders**, why might the test stay "green" even though the production consumer was never created? If an event is sent to a broker after commit, during what window can messages still be lost?
 
-**Tài liệu chuẩn để tra cứu:** [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html), [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html), [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html).
+**Official references:** [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html), [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html), [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html).

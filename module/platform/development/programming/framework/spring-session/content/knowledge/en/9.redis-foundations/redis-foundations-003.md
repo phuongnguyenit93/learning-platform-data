@@ -1,57 +1,57 @@
-# RedisSessionRepository và tra cứu phiên theo định danh
+# RedisSessionRepository and Session Lookup by Identifier
 
-Spring Session có thể lưu trạng thái phiên HTTP trong Redis để nhiều instance ứng dụng Spring cùng đọc và cập nhật dữ liệu. Khi đã có session ID, repository cung cấp cách tra cứu trực tiếp phiên tương ứng bằng `findById(id)`. `RedisSessionRepository` là implementation đơn giản của hợp đồng `SessionRepository`, phù hợp với nhu cầu tạo, lưu, đọc và xóa phiên theo định danh.
+Spring Session can store HTTP session state in Redis so multiple Spring application instances can read and update the same data. Once a session ID is known, the repository provides a direct way to look up the corresponding session using `findById(id)`. `RedisSessionRepository` is a straightforward implementation of the `SessionRepository` contract, suited for creating, saving, reading, and deleting sessions by identifier.
 
-Tra cứu theo ID khác với tra cứu theo principal. `findById` cần biết chính xác session ID; nó không tìm tất cả phiên của một username và không quét các thuộc tính để tìm người dùng. Nếu nghiệp vụ cần tra cứu theo principal hoặc một chỉ mục, cần chọn repository có hỗ trợ index như `RedisIndexedSessionRepository`. Phân biệt hai kiểu truy vấn giúp chọn đúng implementation, tránh tự quét key Redis và giữ cho mã ứng dụng độc lập với cấu trúc lưu trữ nội bộ.
+Lookup by ID differs from lookup by principal. `findById` requires the exact session ID; it does not find all sessions belonging to a username and does not scan attributes to locate a user. If business logic requires querying by principal or an index, choose an index-capable repository such as `RedisIndexedSessionRepository`. Distinguishing these two query patterns helps you pick the right implementation, avoid manually scanning Redis keys, and keep application code independent of internal storage structures.
 
-## 1. Vai trò của RedisSessionRepository
+## 1. Role of RedisSessionRepository
 
-`SessionRepository<S extends Session>` là hợp đồng lưu trữ phiên của Spring Session. `RedisSessionRepository` triển khai hợp đồng này bằng Redis. Ứng dụng sử dụng API repository để làm việc với session object, trong khi implementation chịu trách nhiệm chuyển dữ liệu thành cấu trúc Redis, áp dụng thời hạn và khôi phục phiên khi có request tiếp theo.
+`SessionRepository<S extends Session>` is Spring Session's session storage contract. `RedisSessionRepository` implements this contract using Redis. The application uses the repository API to work with session objects, while the implementation handles translating data into Redis structures, applying expiration, and restoring the session on subsequent requests.
 
-Các thao tác chính của `SessionRepository` gồm:
+The primary `SessionRepository` operations are:
 
-| Phương thức | Ý nghĩa | Kết quả khi gọi |
+| Method | Meaning | Result when called |
 | --- | --- | --- |
-| `createSession()` | Tạo một phiên mới với ID do Spring Session quản lý | Trả về session object mới |
-| `save(session)` | Lưu phiên mới hoặc cập nhật phiên đã tồn tại | Hoàn tất thao tác lưu |
-| `findById(id)` | Tra cứu phiên theo session ID chính xác | Trả về session hoặc `null` nếu không có phiên hợp lệ |
-| `deleteById(id)` | Xóa phiên theo session ID | Hoàn tất thao tác xóa |
+| `createSession()` | Creates a new session with a Spring Session-managed ID | Returns a new session object |
+| `save(session)` | Saves a new session or updates an existing session | Completes the save operation |
+| `findById(id)` | Looks up a session by its exact session ID | Returns the session or `null` if no valid session exists |
+| `deleteById(id)` | Deletes a session by session ID | Completes the delete operation |
 
-API này là blocking. `findById` trả về đối tượng session trực tiếp chứ không trả `Mono` hay `Flux`. Nếu ứng dụng dùng WebFlux, cần cân nhắc repository reactive tương ứng thay vì gọi API blocking trên event-loop.
+This API is blocking. `findById` returns a session object directly rather than returning a `Mono` or `Flux`. If your application uses WebFlux, consider the corresponding reactive repository instead of calling a blocking API on the event loop.
 
-`RedisSessionRepository` phù hợp khi ứng dụng chủ yếu cần lấy một phiên đã biết ID, ví dụ trong quá trình Spring Session khôi phục `HttpSession` từ cookie. Nó cũng có thể được dùng trong tác vụ quản trị nếu tác vụ đã có session ID hợp lệ và được kiểm soát quyền truy cập. Repository không tự biến session ID thành thông tin danh tính người dùng; ID chỉ là khóa tra cứu.
+`RedisSessionRepository` is appropriate when the application mainly needs to retrieve a session whose ID is already known, such as when Spring Session restores an `HttpSession` from a cookie. It can also be used in administrative tasks when the task already has a valid session ID and access control is enforced. The repository does not turn a session ID into user identity information on its own; the ID is strictly a lookup key.
 
-## 2. Session ID được tạo và dùng để tra cứu như thế nào?
+## 2. How Session IDs Are Created and Used for Lookup
 
-Session ID là định danh opaque do cơ chế quản lý phiên tạo ra. Trình duyệt thường nhận ID qua cookie, ví dụ cookie `SESSION`, rồi gửi lại trong request tiếp theo. Spring Session dùng `SessionRepositoryFilter` để đọc ID thông qua `HttpSessionIdResolver`, gọi repository để tải phiên, sau đó bọc request/response để ứng dụng tiếp tục sử dụng Servlet API quen thuộc.
+A session ID is an opaque identifier generated by the session management mechanism. The browser typically receives the ID in a cookie, such as the `SESSION` cookie, and sends it back on subsequent requests. Spring Session uses `SessionRepositoryFilter` to read the ID via `HttpSessionIdResolver`, call the repository to load the session, and then wrap the request/response so the application continues using the familiar Servlet API.
 
-Luồng cơ bản:
+Basic flow:
 
 ```mermaid
 sequenceDiagram
-    participant Browser as Trình duyệt
+    participant Browser as Browser
     participant Filter as SessionRepositoryFilter
     participant Repo as RedisSessionRepository
     participant Redis as Redis
-    Browser->>Filter: Request có cookie SESSION
-    Filter->>Filter: Đọc session ID
+    Browser->>Filter: Request with SESSION cookie
+    Filter->>Filter: Read session ID
     Filter->>Repo: findById(sessionId)
-    Repo->>Redis: Đọc dữ liệu phiên theo ID
-    Redis-->>Repo: Dữ liệu phiên hoặc không tồn tại
-    Repo-->>Filter: Session hoặc null
-    Filter->>Filter: Bọc request bằng HttpSession tương ứng
-    Filter-->>Browser: Response và cookie khi cần
+    Repo->>Redis: Read session data by ID
+    Redis-->>Repo: Session data or not found
+    Repo-->>Filter: Session or null
+    Filter->>Filter: Wrap request with corresponding HttpSession
+    Filter-->>Browser: Response and cookie when needed
 ```
 
-Khi request chưa có session ID hoặc ID không tìm được phiên hợp lệ, ứng dụng có thể tiếp tục mà chưa có session. Nếu một thành phần gọi `request.getSession()` hoặc `getSession(true)`, Spring Session tạo phiên mới. Nếu chỉ muốn kiểm tra phiên đã tồn tại, dùng `request.getSession(false)` để không tạo phiên ngoài ý muốn.
+When a request has no session ID or the ID does not match a valid session, the application can proceed without a session. If a component calls `request.getSession()` or `getSession(true)`, Spring Session creates a new session. If you only want to check whether a session already exists, use `request.getSession(false)` so you do not create unwanted sessions.
 
-Ví dụ, một người dùng đăng nhập ở instance A. Trình duyệt nhận cookie chứa ID. Request tiếp theo có thể được load balancer chuyển tới instance B. Vì cả hai instance dùng cùng Redis repository và cùng namespace, instance B có thể tra cứu cùng session theo ID mà không cần dữ liệu phiên trong bộ nhớ instance A.
+For example, a user logs in on instance A. The browser receives a cookie containing the ID. The next request may be routed by the load balancer to instance B. Because both instances share the same Redis repository and namespace, instance B can look up the same session by ID without needing session state in instance A's memory.
 
-## 3. Tra cứu bằng findById
+## 3. Looking Up with findById
 
-`findById` là phép tra cứu theo định danh chính xác. Kết quả có thể không tồn tại nếu ID chưa từng được tạo, đã bị xóa, đã hết hạn hoặc không còn được repository nhận diện. Không nên xem `null` là lỗi kết nối Redis; lỗi hạ tầng thường được biểu diễn bằng exception. Cần phân biệt “không có phiên” với “không thể truy cập kho dữ liệu”.
+`findById` is an exact-identifier lookup. No result may exist if the ID was never created, was deleted, has expired, or is no longer recognized by the repository. Do not treat `null` as a Redis connection error; infrastructure failures are typically represented by exceptions. Distinguish "no session exists" from "unable to reach the data store."
 
-Ví dụ service chỉ đọc phiên và chuyển thành kết quả tối thiểu:
+Example of a service that only reads a session and maps it to a minimal result:
 
 ```java
 import java.util.Optional;
@@ -77,79 +77,79 @@ public class SessionLookupService {
 }
 ```
 
-Service trên minh họa việc phụ thuộc vào abstraction `SessionRepository` thay vì gọi trực tiếp Redis. Trong ứng dụng thật, kiểu bean được inject phải là repository mà cấu hình Spring Session đang sử dụng. Nếu context có nhiều repository bean, cần chỉ rõ bean phù hợp bằng qualifier hoặc cấu hình rõ ràng để tránh inject nhầm implementation.
+This service illustrates depending on the `SessionRepository` abstraction rather than calling Redis directly. In a real application, the injected bean type must be the repository used by your Spring Session configuration. If multiple repository beans exist in the context, specify the intended bean using a qualifier or explicit configuration to avoid injecting the wrong implementation.
 
-Khi cần hiển thị thông tin phiên, chỉ chuyển các metadata cần thiết sang DTO, chẳng hạn thời điểm tạo, lần truy cập gần nhất và thời gian không hoạt động tối đa nếu phiên bản Spring Session đang dùng cung cấp các accessor tương ứng. Không trả toàn bộ session attributes ra API vì chúng có thể chứa `SecurityContext`, token hoặc dữ liệu nội bộ. Session ID cũng là thông tin nhạy cảm dạng bearer; tránh hiển thị ID thô cho người dùng hoặc ghi nó vào log.
+When displaying session information, transfer only necessary metadata to a DTO, such as creation time, last accessed time, and max inactive interval if the Spring Session version in use provides those accessors. Never return all session attributes via an API because they may contain `SecurityContext`, tokens, or internal data. A session ID is also sensitive bearer material; avoid displaying raw IDs to users or writing them to logs.
 
-Một endpoint tra cứu phiên cần kiểm soát quyền. Nếu client gửi session ID bất kỳ và ứng dụng trả về thông tin phiên, đây có thể trở thành lỗ hổng truy cập đối tượng trực tiếp (IDOR) hoặc giúp dò phiên. Đối với chức năng “phiên của tôi”, hãy lấy principal từ `SecurityContext` và xác minh session được tra cứu thuộc principal đó. Đối với tác vụ quản trị, yêu cầu role phù hợp, audit thao tác và giới hạn dữ liệu trả về.
+A session lookup endpoint must enforce authorization. If a client can send any arbitrary session ID and the application returns session details, that can become an Insecure Direct Object Reference (IDOR) vulnerability or enable session enumeration. For "my sessions" features, obtain the principal from `SecurityContext` and verify the looked-up session belongs to that principal. For administrative tasks, require appropriate roles, audit the action, and limit the returned data.
 
-## 4. RedisSessionRepository và RedisIndexedSessionRepository
+## 4. RedisSessionRepository and RedisIndexedSessionRepository
 
-Spring Session Data Redis có các implementation với khả năng khác nhau. Hai tên thường gặp là `RedisSessionRepository` và `RedisIndexedSessionRepository`.
+Spring Session Data Redis provides implementations with different capabilities. Two common names are `RedisSessionRepository` and `RedisIndexedSessionRepository`.
 
-| Đặc điểm | `RedisSessionRepository` | `RedisIndexedSessionRepository` |
+| Characteristic | `RedisSessionRepository` | `RedisIndexedSessionRepository` |
 | --- | --- | --- |
-| Hợp đồng chính | `SessionRepository` | `FindByIndexNameSessionRepository` |
-| Tra cứu theo session ID | Có, qua `findById` | Có, qua `findById` |
-| Tra cứu theo principal index | Không cung cấp API index | Có, qua `findByIndexNameAndIndexValue` |
-| Mục tiêu | Lưu và đọc phiên theo ID | Lưu phiên và duy trì index phục vụ tra cứu theo thuộc tính được hỗ trợ |
-| Chi phí quản lý dữ liệu | Đơn giản hơn, ít cấu trúc index hơn | Có thêm công việc duy trì index và xử lý vòng đời index |
+| Primary contract | `SessionRepository` | `FindByIndexNameSessionRepository` |
+| Lookup by session ID | Yes, via `findById` | Yes, via `findById` |
+| Lookup by principal index | No index API provided | Yes, via `findByIndexNameAndIndexValue` |
+| Purpose | Save and read sessions by ID | Save sessions and maintain indexes for lookups by supported attributes |
+| Data management overhead | Simpler, fewer index structures | Extra work to maintain indexes and manage index lifecycles |
 
-Nếu ứng dụng chỉ cần khôi phục phiên từ cookie, `findById` là thao tác cốt lõi. Nếu cần “tìm mọi phiên của user X”, cần repository indexed và principal index được cấu hình/duy trì đúng. Không nên gọi `findById(username)` với hy vọng repository sẽ tìm theo username; session ID và principal name là hai loại định danh khác nhau.
+If the application only needs to restore sessions from a cookie, `findById` is the core operation. If it needs to "find all sessions for user X," you need an indexed repository with principal indexing configured and maintained properly. Do not call `findById(username)` expecting the repository to search by username; session ID and principal name are two distinct identifiers.
 
-Tùy phiên bản Spring Session và cách cấu hình Spring Boot, cấu hình Redis mặc định có thể tạo `RedisIndexedSessionRepository`. Vì vậy, không nên giả định thêm dependency Redis là ứng dụng đang sử dụng `RedisSessionRepository` đơn giản. Hãy kiểm tra bean repository thực tế và loại interface mà bean triển khai. Nếu chủ đích dùng repository không index, cấu hình nó một cách tường minh theo tài liệu phiên bản đang dùng và bảo đảm chỉ có một repository quản lý cùng loại session.
+Depending on the Spring Session version and Spring Boot setup, the default Redis configuration may create a `RedisIndexedSessionRepository`. Therefore, do not assume that merely adding the Redis dependency means the application uses the simple `RedisSessionRepository`. Inspect the actual repository bean and the interfaces it implements. If you intentionally want the non-indexed repository, configure it explicitly according to your version's documentation and ensure only one repository manages that session type.
 
-Không tự chuyển đổi bằng cách khai báo thêm một repository thứ hai trong khi `SessionRepositoryFilter` đã được cấu hình với repository khác. Hai repository riêng biệt có thể lưu cùng session ID vào các cấu trúc khác nhau, dẫn đến request tạo phiên ở nơi này nhưng tác vụ tra cứu lại tìm ở nơi khác.
+Do not attempt to switch by declaring a second repository while `SessionRepositoryFilter` is already configured with another repository. Two separate repositories can store the same session ID in different structures, causing requests to create sessions in one place while lookup tasks search in another.
 
-## 5. Cấu hình Redis và namespace
+## 5. Configuring Redis and Namespaces
 
-Trong Spring Boot, dependency Spring Session Data Redis và Redis client phù hợp cho phép cấu hình repository dùng Redis. Ví dụ cấu hình kết nối và thời hạn phiên:
+In Spring Boot, the Spring Session Data Redis dependency and an appropriate Redis client allow configuring a Redis-backed repository. Example connection and session timeout configuration:
 
 ```properties
 spring.data.redis.host=localhost
 spring.data.redis.port=6379
 
-# Namespace để phân biệt dữ liệu session của ứng dụng
+# Namespace to separate the application's session data
 spring.session.redis.namespace=portal:sessions
 
-# Thời gian không hoạt động tối đa của session
+# Maximum inactive interval of the session
 spring.session.timeout=30m
 ```
 
-Tên property và cơ chế auto-configuration có thể thay đổi theo phiên bản Spring Boot. Cần dùng đúng property prefix của phiên bản dự án và xác minh repository bean được tạo. Namespace giúp tách dữ liệu phiên của các ứng dụng hoặc môi trường dùng chung một Redis. Mọi instance của cùng ứng dụng phải dùng cùng namespace, serializer và cấu hình tương thích.
+Property names and auto-configuration mechanisms may vary by Spring Boot version. Use the exact property prefix for your project version and verify which repository bean is created. A namespace separates session data for applications or environments sharing a Redis instance. All instances of the same application must share the same namespace, serializer, and compatible settings.
 
-Trong một cấu hình Servlet, `SessionRepositoryFilter` là thành phần kết nối Servlet API với repository. Spring Boot và Spring Session có thể tự đăng ký filter khi dependency và cấu hình phù hợp. Không tự đăng ký filter thứ hai nếu filter đã được auto-configuration tạo. Nếu tự cấu hình repository, cần bảo đảm filter nhận đúng bean đó.
+In a Servlet configuration, `SessionRepositoryFilter` is the component that connects the Servlet API to the repository. Spring Boot and Spring Session can automatically register the filter when the right dependencies and configuration are present. Do not manually register a second filter if auto-configuration already creates one. If you configure the repository manually, ensure the filter receives that exact bean.
 
-Redis có thể được triển khai riêng cho session hoặc dùng chung với các workload khác. Nếu dùng chung, đặt namespace rõ ràng, cấp quyền truy cập phù hợp, giới hạn bộ nhớ và eviction policy theo yêu cầu. Không để Redis tự loại bỏ session đang còn hiệu lực theo một eviction policy không phù hợp, vì ứng dụng có thể đăng xuất người dùng bất ngờ. Với hệ thống quan trọng, theo dõi memory pressure, latency, connection pool và persistence/replication theo yêu cầu vận hành.
+Redis can be deployed exclusively for sessions or shared with other workloads. When shared, set a clear namespace, grant appropriate access permissions, and configure memory limits and eviction policies as required. Do not let Redis evict active sessions due to an inappropriate eviction policy, as that can unexpectedly log users out. For critical systems, monitor memory pressure, latency, connection pools, and persistence/replication per operational requirements.
 
-## 6. Dữ liệu phiên, serialization và vòng đời lưu
+## 6. Session Data, Serialization, and Save Lifecycle
 
-Repository chuyển đối tượng session thành dữ liệu có thể lưu trong Redis. Dữ liệu thường bao gồm session ID, creation time, last accessed time, max inactive interval và các session attributes. Cách biểu diễn cụ thể là chi tiết nội bộ của implementation; ứng dụng nên dùng API repository thay vì tự đọc/ghi hash hoặc key theo một schema tự suy đoán.
+The repository converts the session object into data that can be stored in Redis. This data typically includes the session ID, creation time, last accessed time, max inactive interval, and session attributes. The exact representation is an internal implementation detail; applications should use the repository API rather than reading/writing hashes or keys against a guessed schema.
 
-Session attributes phải có thể serialize/deserialize bởi cấu hình serializer của repository. Vì vậy, tránh lưu object phức tạp phụ thuộc classloader, entity ORM còn gắn với persistence context, connection, stream hoặc object không tương thích giữa các phiên bản ứng dụng. Ưu tiên lưu ID, chuỗi, số, giá trị nhỏ và DTO ổn định. Nếu cần lưu object tự định nghĩa, quản lý phiên bản schema và bảo đảm các instance đang chạy song song có thể đọc dữ liệu được ghi bởi phiên bản còn lại.
+Session attributes must be serializable and deserializable by the repository's configured serializer. Therefore, avoid storing complex objects tied to classloaders, ORM entities still attached to a persistence context, connections, streams, or objects incompatible across application versions. Prefer storing IDs, strings, numbers, small values, and stable DTOs. If you must store custom objects, manage schema versions and ensure instances running side by side can read data written by the other version.
 
-Khi ứng dụng thay đổi thuộc tính phiên, Spring Session có thể ghi dữ liệu theo flush mode và save mode được cấu hình. Một số cấu hình lưu ngay khi thay đổi, cấu hình khác lưu khi request hoàn tất. Điều này ảnh hưởng thời điểm dữ liệu có thể được đọc từ instance khác và cách xử lý request đồng thời. Không giả định mọi lần `setAttribute` đều đã được Redis xác nhận ngay lập tức; cần hiểu chế độ flush/save đang dùng.
+When the application modifies session attributes, Spring Session writes data according to the configured flush mode and save mode. Some configurations save immediately on change, while others save when the request completes. This affects when data becomes visible to other instances and how concurrent requests behave. Do not assume every `setAttribute` call is immediately committed to Redis; understand the active flush/save mode.
 
-`findById` là thao tác đọc một snapshot của session tại thời điểm repository thực hiện truy vấn. Request khác có thể cập nhật hoặc xóa phiên ngay sau đó. Nếu tác vụ cần thay đổi session, phải cân nhắc tính đồng thời và dùng repository API theo đúng vòng đời; không dựa vào snapshot cũ để ghi đè các thay đổi mới.
+`findById` reads a snapshot of the session at the time the repository executes the query. Another request can update or delete the session immediately afterward. If a task needs to modify a session, account for concurrency and use the repository API in line with its lifecycle; do not overwrite newer changes using a stale snapshot.
 
-## 7. TTL và phiên hết hạn
+## 7. TTL and Session Expiration
 
-Spring Session sử dụng `maxInactiveInterval` để xác định thời gian không hoạt động tối đa. Redis repository phối hợp metadata phiên với TTL/expiration để dữ liệu hết hạn được xử lý. Một phiên có thể không còn hợp lệ theo logic của Spring Session ngay cả khi một số dữ liệu phụ trợ chưa được Redis dọn vật lý ngay lập tức. Vì vậy, không dùng việc nhìn thấy một key trong Redis làm bằng chứng duy nhất rằng session còn hợp lệ.
+Spring Session uses `maxInactiveInterval` to determine the maximum inactivity window. The Redis repository coordinates session metadata with TTL/expiration so expired data is handled. A session can already be logically invalid according to Spring Session even if some auxiliary data has not yet been physically removed by Redis. Thus, do not treat the presence of a key in Redis as sole proof that a session is still valid.
 
-Các khái niệm cần phân biệt:
+Concepts to distinguish:
 
-- **Idle timeout:** khoảng thời gian không có hoạt động phù hợp trước khi phiên hết hạn.
-- **Redis TTL:** thời gian còn lại trước khi Redis tự hết hạn một key cụ thể. TTL của các key phụ trợ có thể khác cách diễn đạt timeout ở tầng session.
-- **Cookie lifetime:** thời gian trình duyệt giữ cookie. Cookie còn tồn tại không chứng minh session phía server còn hiệu lực.
-- **Absolute lifetime:** giới hạn tổng tuổi thọ phiên kể từ mốc nghiệp vụ, ví dụ lúc đăng nhập. Cần triển khai chính sách riêng nếu yêu cầu này tồn tại.
+- **Idle timeout:** The period without qualifying activity before a session expires.
+- **Redis TTL:** The remaining time before Redis automatically expires a specific key. Auxiliary keys may have TTLs expressed differently from session-level timeouts.
+- **Cookie lifetime:** How long the browser keeps a cookie. A surviving cookie does not prove the server-side session is still valid.
+- **Absolute lifetime:** A limit on total session lifespan starting from a business event, such as login time. Implement a separate policy if this requirement exists.
 
-Khi gọi `findById`, repository có thể trả `null` nếu phiên không còn hợp lệ hoặc không tìm thấy. Không tự gia hạn phiên chỉ vì một tác vụ quản trị tra cứu ID; việc gia hạn phải theo quy tắc truy cập và timeout của repository. Cũng không dùng `findById` định kỳ để giữ tất cả phiên sống vô thời hạn.
+When calling `findById`, the repository may return `null` if the session is no longer valid or cannot be found. Do not renew a session merely because an administrative task looked up its ID; renewals should follow the repository's access and timeout rules. Also do not call `findById` periodically just to keep all sessions alive indefinitely.
 
-Nếu cần kiểm tra TTL khi vận hành, hãy sử dụng công cụ Redis với quyền truy cập phù hợp và namespace chính xác. Tránh `KEYS *` trên Redis production vì có thể chặn server khi tập key lớn. `SCAN` có thể hữu ích để quan sát có giới hạn, nhưng cấu trúc key và cách expire là nội bộ của phiên bản Spring Session; không viết mã nghiệp vụ dựa trên tên key nội bộ. Không xóa key trực tiếp để thu hồi phiên nếu repository có API `deleteById`.
+If you need to inspect TTLs during operations, use Redis tools with appropriate access permissions and the exact namespace. Avoid `KEYS *` on production Redis because it can block the server on large keysets. `SCAN` can be useful for bounded inspection, but key naming and expiration mechanics are internal to the Spring Session version; do not write business code against internal key names. Do not delete keys directly to revoke a session when the repository provides `deleteById`.
 
-## 8. Tìm, kiểm tra và xóa phiên theo ID
+## 8. Finding, Inspecting, and Deleting Sessions by ID
 
-Một luồng quản trị có thể gồm ba bước: xác minh quyền truy cập, đọc phiên theo ID và xóa phiên nếu chính sách cho phép. Ví dụ pseudocode service xóa một phiên đã được kiểm soát:
+An administrative flow may consist of three steps: verifying access permissions, reading the session by ID, and deleting the session if policy allows. Pseudocode example for a controlled session revocation service:
 
 ```java
 public boolean revokeSession(String sessionId) {
@@ -158,36 +158,36 @@ public boolean revokeSession(String sessionId) {
         return false;
     }
 
-    // Trước khi xóa, ứng dụng phải xác minh quyền quản trị
-    // hoặc quyền của principal sở hữu session.
+    // Before deleting, the application must verify administrative permissions
+    // or ownership by the principal that owns the session.
     sessionRepository.deleteById(sessionId);
     return true;
 }
 ```
 
-Đây là minh họa luồng đồng bộ; trong ứng dụng thực tế, service nên nhận thông tin principal/quyền từ ngữ cảnh bảo mật và không cho caller tùy ý xóa ID của người khác. Giữa `findById` và `deleteById`, session có thể bị xóa hoặc hết hạn bởi request khác. Vì vậy, kết quả đọc không phải khóa giao dịch. Thiết kế thao tác xóa theo hướng idempotent và xử lý trạng thái đã biến mất như một kết quả hợp lệ theo nghiệp vụ.
+This illustrates a synchronous flow; in a real application, the service should obtain principal/permission details from the security context and prevent callers from arbitrarily deleting someone else's ID. Between `findById` and `deleteById`, the session could be deleted or expired by another request. Thus, the read result is not a transactional lock. Design deletion to be idempotent and treat an already-missing session as a valid business outcome.
 
-Nếu cần đăng xuất phiên hiện tại của trình duyệt, dùng cơ chế logout của Spring Security hoặc `HttpSession.invalidate()` trong đúng ngữ cảnh request. Xóa một ID từ tác vụ ngoài request không tự xóa cookie trong trình duyệt; cookie cũ có thể vẫn được gửi, nhưng server phải từ chối vì repository không còn phiên. Để người dùng nhận được response xóa cookie, cần phối hợp thao tác phía server với response logout.
+If you need to log out the browser's current session, use Spring Security's logout mechanism or `HttpSession.invalidate()` within the proper request context. Deleting an ID from an out-of-band task does not automatically remove the cookie from the browser; the old cookie may still be sent, though the server must reject it because the repository no longer holds the session. For the user to receive a cookie-clearing response, coordinate server-side revocation with the logout response.
 
-Đối với người dùng muốn đăng xuất tất cả thiết bị, repository không index không thể tìm tất cả session chỉ từ principal một cách hiệu quả qua API `findById`. Cần dùng indexed repository hoặc một cơ chế ánh xạ do ứng dụng quản lý. Không quét toàn bộ key Redis rồi giải mã từng phiên như một giải pháp mặc định.
+When a user wants to log out of all devices, a non-indexed repository cannot efficiently find all sessions from just a principal via `findById`. You need an indexed repository or an application-managed mapping. Do not scan all Redis keys and deserialize every session as a default solution.
 
-## 9. Kiểm thử tra cứu phiên theo ID
+## 9. Testing Session Lookup by ID
 
-Kiểm thử nên bao gồm vòng đời đầy đủ, không chỉ kiểm tra một lần đọc thành công:
+Tests should cover the full lifecycle, not just a single successful read:
 
-| Kịch bản | Kết quả cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Tạo phiên mới và lưu | Repository lưu được phiên với ID do framework quản lý |
-| Tra cứu bằng ID vừa tạo | `findById(id)` trả về phiên tương ứng |
-| Tra cứu ID không tồn tại | Trả `null` hoặc kết quả không tồn tại theo hợp đồng |
-| Cập nhật thuộc tính và lưu | Lần đọc tiếp theo thấy dữ liệu mới theo flush/save mode |
-| Xóa bằng ID | Tra cứu sau xóa không còn trả phiên hợp lệ |
-| Hết timeout | Repository không trả phiên đã hết hạn |
-| ID sai hoặc cookie không hợp lệ | Request không được xem là phiên đã xác thực |
-| Hai instance dùng chung Redis | Phiên tạo ở instance A đọc được ở instance B |
-| Redis lỗi hoặc timeout | Lỗi hạ tầng được xử lý riêng với trường hợp không tìm thấy phiên |
+| Create and save a new session | Repository saves the session with a framework-managed ID |
+| Look up by the newly created ID | `findById(id)` returns the corresponding session |
+| Look up a nonexistent ID | Returns `null` or missing result per contract |
+| Update attributes and save | Subsequent read sees the updated data per flush/save mode |
+| Delete by ID | Lookup after deletion no longer returns a valid session |
+| Timeout elapsed | Repository does not return expired sessions |
+| Wrong ID or invalid cookie | Request is not treated as an authenticated session |
+| Two instances sharing Redis | Session created on instance A can be read on instance B |
+| Redis failure or timeout | Infrastructure error is handled separately from session-not-found |
 
-Ví dụ kiểm thử repository ở mức hợp đồng có thể viết như sau (tùy kiểu session cụ thể và phiên bản API):
+Contract-level repository test example (depending on specific session type and API version):
 
 ```java
 Session session = sessionRepository.createSession();
@@ -203,33 +203,33 @@ sessionRepository.deleteById(id);
 assertNull(sessionRepository.findById(id));
 ```
 
-Trong kiểm thử tích hợp, sử dụng Redis thật hoặc Testcontainers để xác minh serialization, TTL và hành vi repository. Mock `SessionRepository` chỉ kiểm tra logic service; nó không chứng minh dữ liệu thực sự được ghi vào Redis. Với nhiều instance, khởi chạy hai application context dùng chung Redis: tạo phiên ở context A, lấy ID, đọc ở context B, xóa ở A rồi xác minh B không còn đọc được phiên.
+In integration tests, use a real Redis instance or Testcontainers to verify serialization, TTL, and repository behavior. Mocking `SessionRepository` only tests service logic; it does not prove data is actually written to Redis. For multi-instance verification, start two application contexts sharing Redis: create a session in context A, capture the ID, read it in context B, delete it in A, and verify B can no longer read the session.
 
-Khi kiểm thử qua HTTP, dùng cookie do response tạo ra thay vì tự đoán session ID. Đăng nhập hoặc tạo session ở request đầu, lấy `Set-Cookie`, gửi lại cookie trong request kế tiếp và xác minh cùng phiên được khôi phục. Kiểm tra thêm logout và gửi lại cookie cũ để bảo đảm phiên đã bị thu hồi.
+When testing over HTTP, use the cookie returned by the response rather than guessing a session ID. Log in or create a session on the first request, extract `Set-Cookie`, send that cookie back on the next request, and verify the same session is restored. Also test logging out and resending the old cookie to ensure the session was revoked.
 
-## 10. Lỗi thường gặp và cách chẩn đoán
+## 10. Common Issues and Diagnostics
 
-**`findById` luôn trả `null`.** Kiểm tra ID lấy từ cookie có đúng không, request đã tới `SessionRepositoryFilter` chưa, repository bean đang dùng có trỏ tới đúng Redis/database không, namespace giữa các instance có trùng nhau không và session đã hết hạn chưa. Không dùng username thay cho session ID.
+**`findById` always returns `null`.** Check whether the ID extracted from the cookie is correct, whether requests reach `SessionRepositoryFilter`, whether the active repository bean points to the right Redis/database, whether namespaces match across instances, and whether the session has expired. Do not pass a username instead of a session ID.
 
-**Phiên đọc được ở instance A nhưng không thấy ở B.** So sánh Redis endpoint, database index, namespace, serializer và phiên bản Spring Session giữa các node. Xác nhận request ở B dùng đúng cookie/ID mới. Nếu một node dùng repository khác hoặc namespace khác, hai node sẽ không nhìn thấy cùng dữ liệu.
+**Session is readable on instance A but missing on B.** Compare the Redis endpoint, database index, namespace, serializer, and Spring Session version across nodes. Confirm requests to B carry the correct/latest cookie ID. If one node uses a different repository or namespace, the nodes will not see the same data.
 
-**Tra cứu trả lỗi kết nối Redis.** Phân biệt exception kết nối, timeout, lỗi xác thực Redis hoặc lỗi deserialize với kết quả `null`. Kiểm tra mạng, TLS, credentials, connection pool, Redis availability và log repository. Không chuyển mọi exception thành `Optional.empty()` vì điều đó che giấu sự cố hạ tầng.
+**Lookup throws Redis connection errors.** Distinguish connection exceptions, timeouts, Redis authentication errors, or deserialization errors from a `null` result. Check network, TLS, credentials, connection pool, Redis availability, and repository logs. Do not convert every exception into `Optional.empty()` because that hides infrastructure outages.
 
-**Dữ liệu attribute bị lỗi sau deploy.** Kiểm tra class đã đổi package/serialVersionUID hoặc cấu trúc object không tương thích giữa các phiên bản. Giảm dữ liệu phức tạp trong session, dùng DTO ổn định và có kế hoạch tương thích khi rolling deployment.
+**Attribute data fails after deployment.** Check if classes changed package/`serialVersionUID` or if object structures are incompatible across versions. Minimize complex objects in sessions, use stable DTOs, and plan compatibility for rolling deployments.
 
-**Phiên còn key trong Redis sau khi logout.** Kiểm tra thao tác logout có gọi invalidate/delete qua Spring Session hay chỉ xóa cookie. Xem TTL và cơ chế dọn key phụ trợ của implementation. Không kết luận session còn hợp lệ chỉ từ việc nhìn thấy một key nội bộ.
+**Session keys remain in Redis after logout.** Check whether logout calls invalidate/delete through Spring Session or merely clears the cookie. Review TTLs and auxiliary key cleanup mechanisms for your implementation. Do not conclude a session is still valid solely from seeing an internal key.
 
-**Tìm tất cả phiên của người dùng bằng RedisSessionRepository.** Đây là nhầm lẫn giữa truy vấn theo ID và truy vấn theo index. Chọn `RedisIndexedSessionRepository` cùng principal index nếu cần tra cứu theo người dùng, hoặc xây dựng index nghiệp vụ có vòng đời và kiểm thử rõ ràng.
+**Trying to find all user sessions with `RedisSessionRepository`.** This confuses ID lookup with index lookup. Choose `RedisIndexedSessionRepository` with principal indexing if you need per-user queries, or build a business index with an explicit lifecycle and thorough tests.
 
-## 11. Nguyên tắc vận hành an toàn
+## 11. Safe Operational Principles
 
-- Để Spring Session sinh và quản lý session ID; không tự tạo ID hoặc sửa cookie để giả lập phiên.
-- Dùng `findById` khi đã có ID chính xác; không dùng username, email hay user ID thay cho session ID.
-- Không công khai endpoint tra cứu ID nếu chưa xác minh quyền sở hữu hoặc quyền quản trị.
-- Không trả toàn bộ session attributes, `SecurityContext` hoặc session ID thô cho client.
-- Dùng `deleteById` hoặc cơ chế logout/invalidate của Spring Session thay vì xóa Redis key nội bộ.
-- Giữ namespace và serializer thống nhất giữa mọi instance dùng chung Redis.
-- Theo dõi TTL, memory, latency, kết nối và lỗi serialization; phân biệt phiên không tồn tại với Redis unavailable.
-- Chọn indexed repository khi cần truy vấn theo principal; repository tra cứu theo ID không cung cấp truy vấn đó.
+- Let Spring Session generate and manage session IDs; do not invent IDs or alter cookies to spoof sessions.
+- Use `findById` when you have the exact ID; do not substitute username, email, or user ID for a session ID.
+- Never expose an ID lookup endpoint without verifying ownership or administrative authorization.
+- Never return all session attributes, `SecurityContext`, or raw session IDs to clients.
+- Use `deleteById` or Spring Security/Spring Session logout/invalidate mechanisms instead of deleting internal Redis keys directly.
+- Keep namespaces and serializers consistent across every instance sharing Redis.
+- Monitor TTLs, memory, latency, connectivity, and serialization errors; distinguish missing sessions from Redis unavailability.
+- Choose an indexed repository when querying by principal; the ID-lookup repository does not provide that query.
 
-`RedisSessionRepository` cung cấp một con đường đơn giản để lưu và khôi phục phiên theo session ID. Khi ứng dụng dùng đúng repository, namespace, TTL và kiểm soát quyền tra cứu, nhiều instance có thể đọc cùng một phiên từ Redis. Việc tách bạch tra cứu theo ID với tra cứu theo principal giúp hệ thống tránh quét dữ liệu nội bộ, bảo vệ session ID và chọn đúng cấu trúc repository cho từng nhu cầu.
+`RedisSessionRepository` provides a simple path to store and restore sessions by session ID. When an application uses the proper repository, namespace, TTL, and lookup authorization checks, multiple instances can read the same session from Redis. Separating ID lookups from principal lookups helps the system avoid scanning internal data, protect session IDs, and select the right repository structure for each use case.

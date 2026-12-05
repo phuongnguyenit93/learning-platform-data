@@ -1,62 +1,62 @@
-# Đo tải với schema, ACL và khối lượng dữ liệu thực tế
+# Load Testing with Realistic Schema, ACLs, and Data Volume
 
-> **Chương:** Hiệu năng  
-> **Module:** SPRING_DATA_LDAP — truy cập dịch vụ thư mục LDAP qua Spring Data LDAP repository và Spring LDAP LdapTemplate; ánh xạ entry phân cấp sang Java, hiểu DN, objectClass, schema, truy vấn repository/LdapTemplate, CRUD, filter an toàn, bảo mật kết nối và kiểm thử với directory.
+> **Chapter:** Performance  
+> **Module:** Spring Data LDAP — accessing LDAP directory services via Spring Data LDAP repositories and Spring LDAP `LdapTemplate`; mapping hierarchical entries to Java, understanding DN, `objectClass`, schema, repository/`LdapTemplate` queries, CRUD, safe filters, connection security, and directory testing.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Thiết kế môi trường load test phản ánh đúng directory server, schema, index, ACL và bind identity của ứng dụng.
-2. Tạo dữ liệu kiểm thử có quy mô, phân bố và độ chọn lọc gần với dữ liệu vận hành.
-3. Xây dựng workload gồm lookup, subtree search, membership query, paging và write.
-4. Đo throughput, p50/p95/p99 latency, error rate, result count và tài nguyên phía client/server.
-5. Phân biệt độ trễ LDAP server với thời gian chờ connection pool, mapping và xử lý ở ứng dụng Spring.
-6. Đánh giá tác động của schema, index, ACL, referrals, size/time limit và replication.
-7. Tăng tải theo từng giai đoạn, tìm saturation point và xác định giới hạn an toàn.
-8. Lập baseline, regression gate và báo cáo có thể tái lập.
+1. Design a load-testing environment accurately reflecting your application's directory server, schema, indexes, ACLs, and bind identity.
+2. Generate test datasets with scale, distribution, and selectivity close to production data.
+3. Construct workloads covering lookups, subtree searches, membership queries, paging, and writes.
+4. Measure throughput, p50/p95/p99 latency, error rates, result counts, and client/server resources.
+5. Distinguish LDAP server latency from connection pool wait time, mapping, and Spring application processing.
+6. Evaluate the effects of schemas, indexes, ACLs, referrals, size/time limits, and replication.
+7. Ramp load in stages, locate the saturation point, and determine safe operating limits.
+8. Establish baselines, regression gates, and reproducible reports.
 
-## 1. Vì sao phải đo với schema, ACL và dữ liệu thực tế?
+## 1. Why Must You Test with Realistic Schema, ACLs, and Data?
 
-Một phép đo LDAP chỉ có giá trị khi môi trường test đại diện cho cách ứng dụng sẽ chạy. Kết quả từ một directory nhỏ, không có ACL và chỉ chứa vài trăm entry thường không dự báo được hành vi ở production.
+An LDAP measurement is only valid when the test environment represents how the application will run. Results from a small directory without ACLs containing only a few hundred entries rarely predict production behavior.
 
-Ba yếu tố ảnh hưởng trực tiếp tới kết quả:
+Three factors directly shape results:
 
-- **Schema và index:** quyết định attribute nào hợp lệ, matching rule nào được dùng và server có thể tối ưu filter ra sao.
-- **ACL:** quyết định entry/attribute nào bind identity được phép nhìn thấy; kiểm tra quyền cũng tiêu tốn tài nguyên và có thể làm thay đổi số kết quả trả về.
-- **Khối lượng và phân bố dữ liệu:** quyết định search có chọn lọc hay phải duyệt nhiều entry, kích thước response, số page và bộ nhớ client.
+- **Schema and indexes:** determine which attributes are valid, which matching rules apply, and how the server can optimize filters.
+- **ACLs:** determine which entries/attributes the bind identity can see; permission checks also consume resources and can change returned entry counts.
+- **Data volume and distribution:** determine whether a search is selective or scans many entries, response size, page count, and client memory.
 
-Ngoài ba yếu tố đó, cần giữ tương đồng về directory product/version, topology, TLS, connection pool, referral policy, giới hạn server và cách ứng dụng gửi request.
+Beyond these three factors, keep parity across directory product/version, topology, TLS, connection pooling, referral policies, server limits, and how the application issues requests.
 
-Ví dụ, cùng filter:
+For example, the same filter:
 
 ```text
 (&(objectClass=inetOrgPerson)(departmentNumber=FIN-01))
 ```
 
-có thể trả 20 entry trong test và 200.000 entry ở môi trường thật. Nếu attribute departmentNumber có index ở test nhưng không có index ở production, latency có thể khác rất lớn. Nếu test bind bằng administrator còn production dùng service account có ACL hạn chế, số entry quan sát được và chi phí authorization cũng khác nhau.
+might return 20 entries in test and 200,000 entries in production. If `departmentNumber` is indexed in test but unindexed in production, latency can differ dramatically. If tests bind as an administrator while production uses a restricted-ACL service account, both visible entry counts and authorization cost will differ.
 
-**Không dùng kết quả test để kết luận năng lực production nếu test không tái hiện được các điều kiện ảnh hưởng tới query plan và quyền truy cập.**
+**Never use test results to claim production capacity if tests omit conditions affecting query plans and access rights.**
 
-## 2. Mô hình môi trường kiểm thử
+## 2. Test Environment Model
 
-### 2.1. Các thành phần cần giữ tương đồng
+### 2.1. Components to Keep Consistent
 
-| Thành phần | Cần cố định hoặc ghi lại | Vì sao quan trọng |
+| Component | Must Fix or Document | Why It Matters |
 | --- | --- | --- |
-| Directory server | Sản phẩm, phiên bản, build, cấu hình | Query engine, ACL và paging khác nhau |
-| Schema | Object classes, attribute syntax, matching rules, MUST/MAY | Ảnh hưởng dữ liệu hợp lệ và filter |
-| Index | Attribute được index, kiểu index, trạng thái rebuild | Ảnh hưởng độ chọn lọc và chi phí search |
-| Topology | Single node, replica, referral, naming context | Ảnh hưởng latency, consistency và partial result |
-| TLS | LDAPS/StartTLS, cipher, certificate chain | Có chi phí handshake và xác minh |
-| Bind identity | Cùng loại service account và ACL | Quyền ảnh hưởng kết quả và chi phí operation |
-| Limits | Size limit, time limit, page size, server limits | Có thể cắt kết quả hoặc làm request thất bại |
-| Client | JDK, Spring LDAP, pool, timeout, mapper | Ảnh hưởng connection và thời gian xử lý |
-| Network | RTT, bandwidth, packet loss, vị trí client | LDAP là giao thức request/response qua mạng |
+| Directory server | Product, version, build, config | Query engines, ACLs, and paging differ |
+| Schema | Object classes, attribute syntax, matching rules, MUST/MAY | Affects valid data and filters |
+| Indexes | Indexed attributes, index types, rebuild state | Affects selectivity and search cost |
+| Topology | Single node, replicas, referrals, naming contexts | Affects latency, consistency, and partial results |
+| TLS | LDAPS/StartTLS, ciphers, certificate chains | Adds handshake and verification overhead |
+| Bind identity | Matching service account type and ACLs | Permissions affect results and operation cost |
+| Limits | Size limit, time limit, page size, server limits | Can truncate results or fail requests |
+| Client | JDK, Spring LDAP, pool, timeouts, mappers | Affects connection handling and processing time |
+| Network | RTT, bandwidth, packet loss, client placement | LDAP is a network request/response protocol |
 
-Không nhất thiết mọi test phải chạy trên bản sao production đầy đủ. Nhưng nếu môi trường khác, báo cáo phải nêu rõ khác biệt và giới hạn của kết luận.
+Not every test needs a full-scale production clone. However, whenever environments differ, reports must clearly state differences and limits on conclusions.
 
-### 2.2. Phân biệt ba tầng phép đo
+### 2.2. Distinguish Three Measurement Layers
 
 ```mermaid
 flowchart TD
@@ -71,51 +71,51 @@ flowchart TD
     E --> J["Directory server metrics and logs"]
 ```
 
-- **End-to-end:** từ lúc load generator gửi request đến khi nhận response; phản ánh trải nghiệm caller.
-- **Application LDAP operation:** thời gian Spring service gọi LdapOperations, gồm borrow context, network, server và mapping tùy điểm đặt timer.
-- **Directory server:** thời gian server xử lý operation, queue, ACL, index lookup, backend/storage và trả response.
+- **End-to-end:** from when the load generator sends a request until it receives the response; reflects caller experience.
+- **Application LDAP operation:** duration of the Spring service calling `LdapOperations`, covering context borrow, network, server, and mapping depending on timer placement.
+- **Directory server:** time spent by the server handling the operation, queueing, ACLs, index lookup, backend/storage, and returning responses.
 
-Đặt timer ở nhiều ranh giới giúp xác định latency nằm ở pool, ứng dụng, mạng hay server. Nếu chỉ đo end-to-end, không thể biết nguyên nhân request chậm nằm ở đâu.
+Placing timers at multiple boundaries isolates whether latency sits in the pool, application, network, or server. Measuring end-to-end alone cannot reveal where slowness originates.
 
-## 3. Xây dựng dataset đại diện
+## 3. Building a Representative Dataset
 
-### 3.1. Bắt đầu từ cardinality và quan hệ thực tế
+### 3.1. Start from Realistic Cardinalities and Relationships
 
-Ghi lại số lượng và phân bố của các loại entry. Bảng dưới đây là ví dụ để lập kế hoạch, không phải quy mô bắt buộc:
+Record counts and distributions for each entry type. The table below is a planning example, not mandatory sizes:
 
-| Thành phần | Dataset nhỏ | Dataset vừa | Dataset lớn |
+| Component | Small Dataset | Medium Dataset | Large Dataset |
 | --- | ---: | ---: | ---: |
-| People | 10.000 | 100.000 | 1.000.000 |
-| Groups | 500 | 5.000 | 30.000 |
-| OU / organizational units | 20 | 100 | 500 |
-| Membership edges | 30.000 | 500.000 | 5.000.000 |
-| Attributes đa giá trị | 5% entry | 10% entry | 15% entry |
+| People | 10,000 | 100,000 | 1,000,000 |
+| Groups | 500 | 5,000 | 30,000 |
+| OUs / organizational units | 20 | 100 | 500 |
+| Membership edges | 30,000 | 500,000 | 5,000,000 |
+| Multi-valued attributes | 5% of entries | 10% of entries | 15% of entries |
 
-Chọn mức nhỏ để kiểm tra logic, mức vừa để tìm regression và mức lớn để quan sát saturation. Nếu production có nhiều triệu entry hoặc hàng chục triệu membership edges, dataset lớn phải tiến gần quy mô đó.
+Use small datasets to verify logic, medium to catch regressions, and large to observe saturation. If production holds millions of entries or tens of millions of membership edges, the large dataset should approach that scale.
 
-### 3.2. Phân bố phải giống dữ liệu thật
+### 3.2. Distribution Must Resemble Real Data
 
-Chỉ tăng số entry bằng cách lặp cùng một record không tạo được workload đại diện. Hãy tái tạo:
+Simply multiplying entries by repeating the exact same record does not create a representative workload. Reproduce:
 
-- Số lượng entry theo từng OU và naming context;
-- Số người trong mỗi phòng ban/tenant;
-- Phân bố group size: nhiều group nhỏ và một số group rất lớn;
-- Tỷ lệ attribute optional bị thiếu;
-- Attribute nhiều giá trị như telephoneNumber, member, uniqueMember;
-- Độ dài và ký tự đặc biệt trong cn, uid, DN;
-- Tỷ lệ query match 0, 1, vài chục và hàng nghìn kết quả;
-- Tỷ lệ filter phổ biến và filter hiếm;
-- Số lượng nested group, độ sâu và số nhánh;
-- Entry inactive/disabled nếu ứng dụng cần lọc chúng;
-- Phân bố giá trị skewed, ví dụ một department chiếm tỷ lệ lớn.
+- Entry counts per OU and naming context;
+- People per department/tenant;
+- Group size distribution: many small groups plus a few very large groups;
+- Ratio of missing optional attributes;
+- Multi-valued attributes like `telephoneNumber`, `member`, `uniqueMember`;
+- Lengths and special characters in `cn`, `uid`, and DN;
+- Ratio of queries matching 0, 1, dozens, and thousands of entries;
+- Ratio of hot/common filters vs. rare filters;
+- Nested group counts, depths, and fan-out;
+- Inactive/disabled entries if the app must filter them;
+- Skewed value distributions, such as one dominant department.
 
-Đặc biệt, hãy giữ cả query phổ biến lẫn query hiếm. Một filter trả một entry và một filter trả hàng chục nghìn entry tạo tải hoàn toàn khác nhau.
+In particular, mix both frequent and rare queries. A filter matching 1 entry and a filter matching tens of thousands create completely different load profiles.
 
-### 3.3. Tạo dữ liệu có thể tái lập
+### 3.3. Reproducible Data Generation
 
-Dùng generator có seed cố định và quy tắc tạo DN/attribute rõ ràng. Ghi seed, phiên bản generator và số lượng entry nạp vào báo cáo.
+Use a generator with a fixed seed and explicit DN/attribute rules. Record the seed, generator version, and loaded entry counts in the report.
 
-Ví dụ một phần LDIF fixture:
+Snippet of an illustrative LDIF fixture:
 
 ```ldif
 dn: uid=user-000001,ou=people,dc=example,dc=org
@@ -139,36 +139,36 @@ member: uid=user-000001,ou=people,dc=example,dc=org
 member: uid=user-000002,ou=people,dc=example,dc=org
 ```
 
-Đây là fixture minh họa. Khi nạp dataset lớn, nên chia file theo OU hoặc batch, theo dõi số entry nạp thành công và xác minh số lượng sau import. Không để lỗi schema hoặc duplicate DN làm dataset thiếu mà load test vẫn tiếp tục.
+This is an illustrative fixture. When importing large datasets, split files by OU or batch, track successfully loaded entries, and verify final counts post-import. Never let schema errors or duplicate DNs leave a partial dataset while load testing proceeds anyway.
 
-### 3.4. Tránh dataset làm sai kết luận
+### 3.4. Avoid Dataset Pitfalls That Skew Conclusions
 
-- Không dùng dữ liệu production có PII nếu chưa có quy trình bảo vệ/ẩn danh được phê duyệt.
-- Không chỉ benchmark trên cache nóng; cần đo cả warm-cache và cold/restart scenarios khi phù hợp.
-- Không để test data generator và load generator tranh CPU/disk với directory trong lúc đo.
-- Không dùng một DN duy nhất cho mọi virtual user nếu mục tiêu là mô phỏng phân bố truy vấn thật.
-- Không để dataset thay đổi giữa các lần so sánh baseline nếu không ghi rõ.
-- Không nạp index mới hoặc chạy rebuild index trong giai đoạn đo steady-state.
+- Never use production data containing PII without an approved protection/anonymization process.
+- Never benchmark solely on hot caches; measure both warm-cache and cold/restart scenarios when relevant.
+- Keep data generators and load generators from competing with the directory for CPU/disk during measurement.
+- Never let all virtual users query a single DN when the goal is simulating real query distributions.
+- Never mutate the dataset silently between baseline comparisons.
+- Never add new indexes or run index rebuilds during steady-state measurement windows.
 
-## 4. Schema và index: xác minh trước khi chạy tải
+## 4. Schema and Indexes: Verify Before Generating Load
 
-### 4.1. Schema quyết định semantics của dữ liệu
+### 4.1. Schema Governs Data Semantics
 
-Trước load test, xác minh:
+Before load testing, verify:
 
-- objectClass của từng loại entry;
-- Attribute bắt buộc (MUST) và tùy chọn (MAY);
-- Syntax và matching rule của attribute;
-- Attribute đơn trị hay đa trị;
-- Attribute case-ignore hay case-exact theo schema;
-- Quy tắc DN và naming context;
-- Operational attributes có được request rõ ràng không.
+- `objectClass` of each entry type;
+- Required (`MUST`) and optional (`MAY`) attributes;
+- Attribute syntax and matching rules;
+- Single-valued vs. multi-valued attributes;
+- Case-ignore vs. case-exact behavior per schema;
+- DN and naming context rules;
+- Whether operational attributes are requested explicitly.
 
-Nếu test schema khác production, có thể có khác biệt về filter, equality, substring và ordering match. Một query thành công trên schema test không chứng minh query hợp lệ trên directory đích.
+If test schema differs from production, equality, substring, and ordering matches can behave differently. A query succeeding on a test schema does not prove it is valid on the target directory.
 
-### 4.2. Index phải tương ứng workload
+### 4.2. Indexes Must Match the Workload
 
-Các filter thường dùng có thể cần index theo khả năng của server:
+Frequently used filters may require indexes per server capabilities:
 
 ```text
 (objectClass=inetOrgPerson)
@@ -178,117 +178,117 @@ Các filter thường dùng có thể cần index theo khả năng của server:
 (member=uid=user-000001,ou=people,dc=example,dc=org)
 ```
 
-Không có quy tắc chung rằng cứ thêm index cho mọi attribute là tốt. Index tiêu tốn storage, bộ nhớ và làm tăng chi phí ghi/update. Loại index và cách cấu hình phụ thuộc sản phẩm directory.
+There is no universal rule that indexing every attribute is good. Indexes consume storage, memory, and increase write/update overhead. Index types and configuration depend on the directory product.
 
-Quy trình:
+Workflow:
 
-1. Liệt kê filter thật từ application telemetry đã được loại bỏ PII.
-2. Xác định attribute và matching rule trong từng filter.
-3. Kiểm tra index hiện có bằng công cụ quản trị của directory server.
-4. Đo query trước và sau thay đổi index trên cùng dataset.
-5. Theo dõi cả search latency lẫn write latency, disk và memory.
-6. Ghi lại cấu hình index trong báo cáo để lần sau có thể tái lập.
+1. Extract real filters from PII-scrubbed application telemetry.
+2. Identify attributes and matching rules in each filter.
+3. Inspect existing indexes using directory server administration tools.
+4. Measure queries before and after index changes on the exact same dataset.
+5. Track search latency as well as write latency, disk, and memory.
+6. Document the index configuration in the report for reproducibility.
 
-Không suy ra query plan chỉ từ việc attribute có index. Một filter AND có thể dùng index khác nhau tùy độ chọn lọc, optimizer và cách server kết hợp candidate set.
+Never assume a query plan just because an attribute has an index. An AND filter may pick different indexes depending on selectivity, optimizer behavior, and how the server intersects candidate sets.
 
-## 5. ACL và bind identity phải giống ứng dụng thật
+## 5. ACLs and Bind Identity Must Match the Real Application
 
-### 5.1. Vì sao ACL ảnh hưởng hiệu năng?
+### 5.1. Why Do ACLs Affect Performance?
 
-Directory có thể kiểm tra quyền ở nhiều cấp:
+A directory can enforce permissions at multiple levels:
 
-- Quyền search trên container/base;
-- Quyền duyệt entry con;
-- Quyền đọc entry;
-- Quyền đọc attribute;
-- Quyền dùng attribute trong filter;
-- Quyền xem operational attribute;
-- Quyền theo referral/naming context.
+- Search permission on container/base;
+- Browse permission on child entries;
+- Entry read permission;
+- Attribute read permission;
+- Permission to evaluate attributes inside filters;
+- Permission to view operational attributes;
+- Permissions across referrals/naming contexts.
 
-Khi ACL thay đổi, server có thể trả ít entry hơn, che giấu attribute hoặc từ chối operation. Vì vậy chỉ so latency mà không so kết quả là chưa đủ.
+When ACLs change, the server may return fewer entries, hide attributes, or reject operations. Comparing latency without verifying results is therefore insufficient.
 
-### 5.2. Dùng đúng service account
+### 5.2. Use Realistic Service Accounts
 
-Nếu ứng dụng production dùng cn=app-reader,..., load test cũng phải dùng account có ACL tương đương. Không dùng directory administrator để benchmark rồi kết luận ứng dụng sẽ đạt cùng throughput.
+If production uses `cn=app-reader,...`, load tests must use an account with equivalent ACLs. Never benchmark as directory administrator and assume the app will achieve the same throughput.
 
-Tách profile test theo identity nếu có nhiều luồng:
+Separate test profiles per identity when multiple flows exist:
 
-| Identity | Workload | Quyền cần mô phỏng |
+| Identity | Workload | Permissions to Simulate |
 | --- | --- | --- |
-| app-reader | User lookup, search people, read group | Search/read trong base và attribute allowlist |
-| app-writer | Update profile fields | Modify đúng attribute/OU |
-| directory-sync | Bulk read hoặc paging | Read các attribute cần cho đồng bộ |
-| end-user | User-bound operation nếu có | ACL cá nhân của user |
+| `app-reader` | User lookup, people search, group read | Search/read within base and attribute allowlist |
+| `app-writer` | Profile field updates | Modify rights on target attributes/OUs |
+| `directory-sync` | Bulk reads or paging | Read access to sync-required attributes |
+| `end-user` | User-bound operations if any | End-user personal ACLs |
 
-### 5.3. Đo correctness cùng với latency
+### 5.3. Verify Correctness Alongside Latency
 
-Với mỗi workload, ghi nhận:
+For each workload, record:
 
-- Expected result count hoặc range;
+- Expected result count or range;
 - Actual result count;
 - LDAP result code/exception category;
-- Có partial result/referral hay không;
-- Có thiếu attribute bắt buộc hay không;
-- Có duplicate DN hoặc mapping error hay không.
+- Presence of partial results or referrals;
+- Any missing required attributes;
+- Any duplicate DNs or mapping errors.
 
-Ví dụ: latency giảm 40% nhưng chỉ vì ACL khiến 30% entry không còn hiển thị thì đó không phải tối ưu hợp lệ. Một phép đo performance phải giữ semantic của query không đổi.
+For example, a 40% latency drop caused solely by ACLs hiding 30% of entries is not a valid optimization. Performance measurements must keep query semantics intact.
 
-**Không tắt ACL trong load test để làm số đẹp hơn.** Nếu cần tách chi phí ACL, chạy một thí nghiệm riêng có kiểm soát và ghi rõ đó không phải workload production.
+**Never disable ACLs in load tests just to get better numbers.** If you need to isolate ACL cost, run a dedicated controlled experiment and explicitly mark it as non-production workload.
 
-## 6. Xây dựng workload gần với request thực tế
+## 6. Constructing Workloads Close to Real Traffic
 
-### 6.1. Liệt kê operation trước khi chọn tỷ lệ
+### 6.1. Catalog Operations Before Picking Ratios
 
-Một workload Spring Data LDAP có thể gồm:
+A Spring Data LDAP workload might include:
 
-| Operation | Ví dụ | Đặc tính tải |
+| Operation | Example | Load Characteristics |
 | --- | --- | --- |
-| Exact lookup | Tìm một user theo uid | Kết quả nhỏ, thường latency thấp |
-| Subtree search | Tìm nhân viên theo phòng ban | Phụ thuộc selectivity và index |
-| Group membership | Tìm group có member chứa DN user | Multi-valued attribute, cardinality biến động |
-| Read by DN | Đọc một entry đã biết | Ít candidate nhưng phụ thuộc network/bind |
-| Paged search | Đọc toàn bộ người trong OU | Nhiều round-trip, cookie và dữ liệu |
-| Modify attribute | Cập nhật số điện thoại | Write latency và replication |
-| Negative lookup | Tìm user không tồn tại | Có thể phải xác nhận không match |
-| Access denied | Search/read ngoài ACL | Đo error path, không tính là success |
+| Exact lookup | Find one user by `uid` | Small result, typically low latency |
+| Subtree search | Find employees by department | Depends on selectivity and indexes |
+| Group membership | Find groups whose `member` contains user DN | Multi-valued attributes, varying cardinality |
+| Read by DN | Read a known entry | Few candidates, sensitive to network/bind |
+| Paged search | Read all users in an OU | Multiple round trips, cookies, and data transfer |
+| Modify attribute | Update phone number | Write latency and replication |
+| Negative lookup | Look up non-existent user | May need to confirm zero matches |
+| Access denied | Search/read outside ACL | Measures error path; never count as success |
 
-### 6.2. Workload mix là giả định phải được xác nhận
+### 6.2. Workload Mix Is a Hypothesis to Validate
 
-Ví dụ ban đầu cho một ứng dụng danh bạ:
+Initial example for a directory application:
 
-| Operation | Tỷ lệ ví dụ |
+| Operation | Example Share |
 | --- | ---: |
 | Exact user lookup | 45% |
-| Search theo department | 20% |
+| Department search | 20% |
 | Read group membership | 15% |
 | Read profile by DN | 10% |
 | Update profile attribute | 5% |
 | Negative lookup / denied test | 5% |
 
-Các tỷ lệ này chỉ là điểm bắt đầu. Hãy lấy từ access log/metrics đã ẩn danh hoặc từ use case thực tế. Không đưa raw DN, UID, email hay filter có PII vào metric label.
+These ratios are only a starting point. Derive real mixes from anonymized access logs/metrics or real use cases. Never put raw DNs, UIDs, emails, or PII filters into metric labels.
 
-### 6.3. Giữ selectivity của filter
+### 6.3. Preserve Filter Selectivity
 
-Nếu query production thường trả 1–5 entry, load generator cần chọn dữ liệu sao cho phần lớn request có cardinality tương tự. Đồng thời tạo một phần query trả nhiều kết quả để phát hiện giới hạn.
+If production queries typically return 1–5 entries, the load generator must pick test inputs so most requests hit similar cardinalities. Also include a fraction of broad queries returning many results to uncover limits.
 
-Ghi nhận cardinality bucket, ví dụ:
+Track cardinality buckets, such as:
 
 - 0;
 - 1;
 - 2–10;
 - 11–100;
 - 101–1000;
-- trên 1000.
+- over 1000.
 
-Bucket giúp phát hiện workload thay đổi mà không tạo metric có label theo từng user.
+Buckets reveal workload shifts without creating per-user metric labels.
 
-## 7. Instrumentation ở tầng Spring LDAP
+## 7. Instrumentation at the Spring LDAP Layer
 
-### 7.1. Đo operation bằng Micrometer
+### 7.1. Timing Operations with Micrometer
 
-Đặt timer quanh operation LdapOperations. Tag phải có cardinality thấp, không chứa DN, UID, email, filter raw hoặc tenant ID không giới hạn.
+Wrap `LdapOperations` calls with a timer. Tags must stay low-cardinality and never include raw DNs, UIDs, emails, raw filters, or unbounded tenant IDs.
 
-Ví dụ service tìm một user:
+Example user-lookup service:
 
 ```java
 package com.example.directory.performance;
@@ -358,7 +358,7 @@ public class MeasuredPersonReader {
     }
 
     private static String classifyOutcome(RuntimeException ex) {
-        // Ánh xạ sang một tập nhãn hữu hạn, không dùng message hoặc DN.
+        // Map to a finite tag set; never use messages or DNs.
         return "error";
     }
 
@@ -370,50 +370,50 @@ public class MeasuredPersonReader {
 }
 ```
 
-Ví dụ minh họa điểm đặt timer ở application boundary. Thời gian này có thể bao gồm borrow context, network round-trip, server processing, result conversion và mapping. Muốn tách các phần đó, cần metric ở pool/client/server tương ứng.
+This example shows timer placement at the application boundary. Measured duration can include context borrowing, network round trip, server processing, result conversion, and mapping. Separating those components requires pool, client, and server metrics.
 
-Trong code production, classifyOutcome nên phân loại vào tập nhãn hữu hạn như success, denied, timeout, unavailable, limit và error; không gắn exception message, DN hoặc filter vào tag.
+In production code, `classifyOutcome` should map exceptions into a finite set of tags such as `success`, `denied`, `timeout`, `unavailable`, `limit`, and `error`; never put exception messages, DNs, or filters in tags.
 
-### 7.2. Những metric nên thu thập
+### 7.2. Metrics to Collect
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Request count | Tổng operation đã chạy |
-| Throughput | Operation/second |
-| p50 / p95 / p99 latency | Phân bố thời gian phản hồi |
-| Error rate | Tỷ lệ lỗi theo operation và outcome |
-| Result count | Số entry trả về theo bucket |
-| Pool active/idle/waiters | Tình trạng connection pool |
-| Connection create/borrow/return | Chi phí và sức ép connection |
-| LDAP result code | Nhóm kết quả server trả về |
-| Partial/referral count | Search chưa bao phủ đầy đủ |
-| Client CPU/heap/GC | Chi phí mapping và giữ kết quả |
-| Server CPU/memory/IO | Tài nguyên xử lý directory |
-| Network bytes/RTT | Chi phí truyền dữ liệu |
-| Replication lag | Độ trễ giữa primary và replica nếu có |
+| Request count | Total executed operations |
+| Throughput | Operations/second |
+| p50 / p95 / p99 latency | Response time distribution |
+| Error rate | Failure rate by operation and outcome |
+| Result count | Returned entries by bucket |
+| Pool active/idle/waiters | Connection pool health |
+| Connection create/borrow/return | Connection overhead and pressure |
+| LDAP result codes | Server outcome categories |
+| Partial/referral counts | Incomplete search coverage |
+| Client CPU/heap/GC | Mapping and result retention cost |
+| Server CPU/memory/IO | Directory processing resources |
+| Network bytes/RTT | Data transfer overhead |
+| Replication lag | Primary-to-replica delay if applicable |
 
-Không chỉ xem average latency. Một hệ thống có average 30 ms nhưng p99 2 giây vẫn có thể gây timeout cho người dùng.
+Do not rely solely on average latency. A system averaging 30 ms with a 2-second p99 still triggers user-facing timeouts.
 
-### 7.3. Không tạo metric cardinality cao
+### 7.3. Avoid High-Cardinality Metrics
 
-Không dùng các giá trị sau làm tag:
+Never use the following as metric tags:
 
-- DN đầy đủ;
-- UID, email, employee number;
-- Raw LDAP filter;
-- Group membership list;
-- Request ID;
-- Tên tenant tùy ý nếu số lượng tenant không giới hạn.
+- Full DNs;
+- UIDs, emails, employee numbers;
+- Raw LDAP filters;
+- Group membership lists;
+- Request IDs;
+- Arbitrary tenant names when tenant counts are unbounded.
 
-Dùng tag cố định như operation, identity_profile, scope, outcome và bucket cardinality. Nếu cần truy vết request riêng, dùng trace/log có kiểm soát và redaction.
+Use bounded tags such as `operation`, `identity_profile`, `scope`, `outcome`, and cardinality buckets. For tracing individual requests, use controlled traces/logs with redaction.
 
-## 8. Connection pool, concurrency và giới hạn server
+## 8. Connection Pools, Concurrency, and Server Limits
 
-### 8.1. Pool không làm server xử lý nhanh hơn vô hạn
+### 8.1. Pooling Does Not Speed Up the Server Indefinitely
 
-Pool giảm chi phí tạo context/kết nối mới, nhưng pool quá nhỏ tạo wait queue; pool quá lớn có thể vượt connection limit, tăng context switch, memory và áp lực trên directory server.
+Pooling avoids repeatedly opening connections/contexts, yet too small a pool creates wait queues while too large a pool can breach connection limits, increase context switching, memory usage, and pressure on the directory server.
 
-Cần đo:
+Measure:
 
 - Pool max active;
 - Idle/min idle;
@@ -421,101 +421,101 @@ Cần đo:
 - Connection creation rate;
 - Validation failures;
 - LDAP server concurrent connection count;
-- Operation throughput khi tăng pool size.
+- Operation throughput as pool size varies.
 
-Thay đổi một yếu tố mỗi lần. Nếu tăng pool size và concurrency đồng thời, khó xác định yếu tố nào tạo ra khác biệt.
+Change one factor at a time. Raising pool size and concurrency simultaneously makes it impossible to tell which change drove the difference.
 
-### 8.2. Tăng concurrency theo bậc
+### 8.2. Step Up Concurrency in Stages
 
-Ví dụ thử nghiệm:
+Example test progression:
 
-| Giai đoạn | Concurrent users | Mục tiêu |
+| Stage | Concurrent Users | Goal |
 | --- | ---: | --- |
-| Smoke | 1–2 | Xác minh query và dữ liệu đúng |
-| Baseline | 5 | Đo latency khi tải nhẹ |
-| Step 1 | 10 | Quan sát scaling ban đầu |
-| Step 2 | 25 | Tìm queue/pool contention |
-| Step 3 | 50 | Quan sát saturation gần ngưỡng |
-| Step 4 | 100 | Xác định giới hạn trong môi trường test |
-| Stress | Tăng tiếp có kiểm soát | Tìm điểm suy giảm và recovery |
+| Smoke | 1–2 | Verify queries and data correctness |
+| Baseline | 5 | Measure light-load latency |
+| Step 1 | 10 | Observe initial scaling |
+| Step 2 | 25 | Spot queue/pool contention |
+| Step 3 | 50 | Observe near-threshold saturation |
+| Step 4 | 100 | Identify test environment limits |
+| Stress | Controlled further ramp | Find degradation point and recovery |
 
-Các con số là ví dụ. Chọn mức theo traffic dự kiến, tài nguyên server và giới hạn an toàn. Không nhảy thẳng tới concurrency rất cao.
+Numbers are examples. Pick levels matching expected traffic, server capacity, and safety bounds. Never jump straight to extreme concurrency.
 
-### 8.3. Connection pool và danh tính
+### 8.3. Connection Pools and Identity Isolation
 
-Không gộp context của nhiều bind identity vào cùng một pool không có cơ chế phân vùng đã kiểm chứng. Reader, writer và user-bound context cần profile riêng. Nếu dùng user bind, xác minh pool không trả context của user A cho user B.
+Never mix contexts from different bind identities inside one pool without a verified partitioning mechanism. Reader, writer, and user-bound contexts need separate profiles. When using user binds, verify the pool never hands User A's context to User B.
 
-Khi rotate secret, đo và kiểm tra cách pool drain/recreate connection. Một pool vẫn giữ connection đã bind bằng secret cũ có thể làm kết quả kiểm thử không phản ánh cấu hình hiện tại.
+During secret rotation, measure and verify how the pool drains/recreates connections. A pool retaining connections bound with old secrets can prevent test results from reflecting the active configuration.
 
-## 9. Paging và workload có kết quả lớn
+## 9. Paging and Large-Result Workloads
 
-LDAP paged results control (RFC 2696) cho phép client lấy kết quả theo từng page. Nó giảm lượng dữ liệu phải giữ cùng lúc ở client và hỗ trợ duyệt tập kết quả lớn, nhưng mỗi page tạo thêm round-trip.
+LDAP paged results control (RFC 2696) lets clients retrieve results page by page. It caps how much data the client holds at once and enables large traversals, though each page incurs an extra round trip.
 
-Khi benchmark paging, ghi lại:
+When benchmarking paging, record:
 
 - Page size;
-- Tổng entry dự kiến và thực tế;
-- Số page;
-- Tổng thời gian toàn bộ traversal;
-- Latency từng page;
-- Cookie còn lại hay đã hết;
-- Partial result/referral;
-- Server-side time/size limit;
-- Heap và network bytes ở client.
+- Expected vs. actual total entries;
+- Page count;
+- Total traversal duration;
+- Per-page latency;
+- Whether cookies remained or exhausted cleanly;
+- Partial results/referrals;
+- Server-side time/size limits;
+- Client heap and network bytes.
 
-Không chỉ đo page đầu rồi kết luận toàn bộ search nhanh. Với bulk sync, metric quan trọng thường là tổng thời gian hoàn thành snapshot và số entry/second.
+Do not measure only the first page and conclude the whole search is fast. For bulk syncs, key metrics are total snapshot completion duration and entries/second.
 
-### Page size không có một giá trị tối ưu chung
+### There Is No Single Optimal Page Size
 
-- Page nhỏ: ít dữ liệu mỗi response nhưng nhiều round-trip.
-- Page lớn: ít round-trip hơn nhưng response lớn, tăng heap/network và có thể gặp server limit.
-- Page size phải được thử với entry size thực tế và network latency thật.
+- Small pages: less payload per response, more round trips.
+- Large pages: fewer round trips, larger responses, higher heap/network cost, and risk of hitting server limits.
+- Page size must be tested with realistic entry sizes and real network latency.
 
-Paging không tự bảo đảm snapshot isolation trong lúc directory thay đổi. Nếu dữ liệu được cập nhật trong khi client đi qua nhiều page, kết quả có thể không phản ánh một thời điểm duy nhất. Benchmark và đồng bộ dữ liệu phải có chiến lược watermark/change tracking hoặc reconciliation phù hợp.
+Paging does not automatically provide snapshot isolation while the directory changes. If entries update while the client steps through pages, results may not reflect a single point in time. Benchmarks and data syncs need appropriate watermarks/change tracking or reconciliation.
 
-Nếu server trả referral hoặc partial result, không tính traversal là hoàn tất. Hãy xác minh cookie và trạng thái page cuối theo API/provider đang dùng.
+If the server returns referrals or partial results, never count the traversal as complete. Verify cookies and final page status per your API/provider.
 
-## 10. Search limits, referrals và replication
+## 10. Search Limits, Referrals, and Replication
 
-### 10.1. Size/time limit
+### 10.1. Size/Time Limits
 
-Directory server có thể áp dụng size limit hoặc time limit. Một search bị cắt ở 1.000 entry không thể được báo cáo như thể đã trả toàn bộ 20.000 entry.
+Directory servers can enforce size or time limits. A search truncated at 1,000 entries cannot be reported as returning all 20,000 entries.
 
-Ghi lại:
+Record:
 - Client count limit;
 - Server size/time limit;
 - LDAP result code;
-- Số entry thực tế nhận được;
-- Có partial result hay exception không.
+- Actual entries received;
+- Any partial results or exceptions.
 
-Không tắt giới hạn production chỉ để benchmark; hãy kiểm tra workload với giới hạn vận hành dự kiến.
+Never disable production limits just to benchmark; test workloads under expected operational limits.
 
-### 10.2. Referrals và naming contexts
+### 10.2. Referrals and Naming Contexts
 
-Nếu search đi qua referral, client có thể phải kết nối sang server/naming context khác. Điều này làm thay đổi latency và có thể cần credentials/ACL khác.
+If a search hits referrals, the client may have to connect to other servers/naming contexts, altering latency and potentially requiring different credentials/ACLs.
 
-Chạy riêng các scenario:
-- Referral disabled/returned;
-- Referral followed nếu ứng dụng cho phép;
-- Naming context nằm trên cùng server;
-- Naming context nằm trên server khác.
+Run scenarios separately:
+- Referrals disabled/returned;
+- Referrals followed if allowed by the app;
+- Naming context hosted on the same server;
+- Naming context hosted on a different server.
 
-Không cộng latency của các scenario này thành một số duy nhất nếu production có policy referral khác.
+Do not blend latencies across these scenarios into one number if production enforces a specific referral policy.
 
-### 10.3. Replica và read-after-write
+### 10.3. Replicas and Read-After-Write
 
-Nếu đọc từ replica, replication lag có thể khiến write vừa thành công nhưng read tiếp theo chưa thấy thay đổi. Load test cần xác định:
-- Write chạy trên primary hay replica;
-- Read chạy trên node nào;
-- Replication lag trong steady-state;
-- Read-after-write có yêu cầu strong consistency không;
-- Failover có làm thay đổi latency/error rate không.
+When reading from replicas, replication lag can cause a read immediately after a successful write to miss the update. Load tests should determine:
+- Whether writes hit primary or replica;
+- Which nodes handle reads;
+- Steady-state replication lag;
+- Whether read-after-write requires strong consistency;
+- Whether failovers alter latency/error rates.
 
-Không so một lần chạy single-node với một lần chạy multi-replica rồi kết luận khác biệt chỉ do code ứng dụng.
+Never compare a single-node run against a multi-replica run and attribute differences solely to application code.
 
-## 11. Quy trình chạy load test có thể tái lập
+## 11. Repeatable Load-Testing Workflow
 
-Một lần đo nên có các giai đoạn rõ ràng:
+Each test run should follow clear phases:
 
 ```mermaid
 flowchart LR
@@ -530,236 +530,236 @@ flowchart LR
     I --> J["Analyze + compare"]
 ```
 
-### Bước 1 — Chuẩn bị
+### Step 1 — Preparation
 
-- Ghi version directory, JDK, Spring LDAP và ứng dụng;
-- Ghi schema, index, ACL, bind identity, topology và server limits;
-- Nạp dataset và xác minh entry counts;
-- Kiểm tra filter, result count và expected authorization;
-- Kiểm tra TLS và pool;
-- Đồng bộ clock của load generator, app và directory server.
+- Document directory, JDK, Spring LDAP, and application versions;
+- Document schema, indexes, ACLs, bind identities, topology, and server limits;
+- Import dataset and verify entry counts;
+- Verify filters, result counts, and expected authorization;
+- Verify TLS and pooling;
+- Synchronize clocks across load generator, app, and directory server.
 
-### Bước 2 — Smoke test
+### Step 2 — Smoke Test
 
-Chạy một vài request cho từng operation. Xác minh:
-- Query đúng base/scope/filter;
-- Result count đúng;
-- ACL đúng;
-- Write chỉ tác động fixture;
-- Không có mapping error;
-- Không có referral/partial result ngoài dự kiến.
+Run a few requests for each operation. Confirm:
+- Queries use intended base/scope/filters;
+- Result counts are right;
+- ACLs behave properly;
+- Writes touch only test fixtures;
+- No mapping errors occur;
+- No unexpected referrals/partial results appear.
 
-Không bắt đầu tải lớn nếu smoke test chưa đúng.
+Never launch heavy load before the smoke test passes cleanly.
 
-### Bước 3 — Warm-up
+### Step 3 — Warm-Up
 
-Warm-up giúp JVM JIT, connection pool, TLS session và server cache ổn định. Không lấy warm-up làm số đo steady-state.
+Warm-up stabilizes JVM JIT, connection pools, TLS sessions, and server caches. Never include warm-up data in steady-state measurements.
 
-Ghi riêng cold-start nếu production cần biết thời gian phục hồi sau restart.
+Measure cold-start separately if production needs restart recovery benchmarks.
 
-### Bước 4 — Baseline
+### Step 4 — Baseline
 
-Chạy tải thấp và đủ thời gian để lấy baseline:
+Run low load long enough to capture baseline metrics:
 - Throughput;
 - p50/p95/p99;
 - Error rate;
 - Result cardinality;
 - Client/server CPU;
-- Pool wait và connection count.
+- Pool wait and connection counts.
 
-### Bước 5 — Ramp-up và steady-state
+### Step 5 — Ramp-Up and Steady-State
 
-Tăng concurrency theo từng bậc. Sau mỗi bậc:
-- Chờ metric ổn định;
-- Ghi throughput/latency/error;
-- Kiểm tra pool và server resource;
-- Xác minh result count;
-- Dừng nếu vượt safety threshold.
+Step up concurrency in stages. After each step:
+- Wait for metrics to stabilize;
+- Record throughput/latency/errors;
+- Inspect pool and server resources;
+- Verify result counts;
+- Stop if safety thresholds are breached.
 
-Steady-state phải đủ dài để phát hiện queue tích lũy, GC, connection leak và server resource pressure. Một đợt test ngắn vài giây thường không phát hiện được các vấn đề này.
+Steady-state must run long enough to expose growing queues, GC pressure, connection leaks, and server resource exhaustion. Brief tests lasting a few seconds rarely catch these issues.
 
-### Bước 6 — Stress, spike và soak
+### Step 6 — Stress, Spike, and Soak
 
-- **Stress:** tăng tải đến khi SLO không còn đạt hoặc tài nguyên bão hòa.
-- **Spike:** tăng tải đột ngột để xem queue và recovery.
-- **Soak:** giữ tải ổn định lâu để tìm leak, connection exhaustion, heap growth và replication drift.
+- **Stress:** push load until SLOs fail or resources saturate.
+- **Spike:** apply sudden load bursts to observe queueing and recovery.
+- **Soak:** sustain steady load over long periods to catch leaks, connection exhaustion, heap growth, and replication drift.
 
-Không phải release nào cũng cần chạy mọi loại test; chọn theo thay đổi và rủi ro.
+Not every release needs all three; choose based on changes and risk.
 
-### Bước 7 — Recovery
+### Step 7 — Recovery
 
-Giảm tải về mức thấp và quan sát:
-- Queue có thoát hết không;
-- Pool có phục hồi không;
-- Error rate có trở về baseline không;
-- Server có còn CPU/IO pressure không;
-- Replica có bắt kịp không.
+Drop load back to low levels and observe:
+- Whether queues drain completely;
+- Whether pools recover;
+- Whether error rates return to baseline;
+- Whether server CPU/IO pressure subsides;
+- Whether replicas catch up.
 
-Khả năng phục hồi cũng là một phần của capacity.
+Recovery behavior is part of capacity planning.
 
-## 12. Định nghĩa ngưỡng pass/fail
+## 12. Defining Pass/Fail Thresholds
 
-Không có một ngưỡng latency đúng cho mọi LDAP deployment. Đặt SLO dựa trên yêu cầu nghiệp vụ và baseline của môi trường.
+No single latency threshold fits all LDAP deployments. Set SLOs from business requirements and environment baselines.
 
-Ví dụ policy test (chỉ minh họa):
+Example test policy (illustrative only):
 
-| Chỉ số | Ngưỡng ví dụ |
+| Metric | Example Threshold |
 | --- | --- |
-| p95 exact lookup | Dưới 150 ms |
-| p99 exact lookup | Dưới 400 ms |
-| Error rate ở steady-state | Dưới 0,5% |
-| Unexpected partial result | 0 |
+| p95 exact lookup | Under 150 ms |
+| p99 exact lookup | Under 400 ms |
+| Steady-state error rate | Under 0.5% |
+| Unexpected partial results | 0 |
 | Missing required attributes | 0 |
 | Result count mismatch | 0 |
-| Pool borrow timeout | 0 |
-| Write correctness | 100% fixture đúng |
-| Recovery sau stress | Trở về baseline trong 2 phút |
+| Pool borrow timeouts | 0 |
+| Write correctness | 100% fixture accuracy |
+| Post-stress recovery | Return to baseline within 2 minutes |
 
-Không sao chép các ngưỡng ví dụ vào production mà không đánh giá RTT, server, dataset, SLO và timeout thực tế.
+Never copy illustrative thresholds to production without evaluating real RTT, servers, datasets, SLOs, and timeouts.
 
-### So sánh regression
+### Regression Comparisons
 
-Khi so phiên bản A và B:
-- Dùng cùng dataset seed;
-- Cùng workload mix;
-- Cùng bind identity/ACL;
-- Cùng server node/topology;
-- Cùng pool size/timeouts;
-- Cùng thời lượng warm-up và steady-state;
-- Chạy nhiều lần nếu kết quả có biến động;
-- So p95/p99 và error rate, không chỉ average;
-- Ghi confidence/variability nếu có.
+When comparing version A against version B:
+- Use the same dataset seed;
+- Same workload mix;
+- Same bind identity/ACLs;
+- Same server node/topology;
+- Same pool sizes/timeouts;
+- Same warm-up and steady-state durations;
+- Repeat runs if variance is high;
+- Compare p95/p99 and error rates, not averages alone;
+- Record confidence/variability when available.
 
-Nếu thay đổi index hoặc ACL, đó là thay đổi điều kiện thử nghiệm; phải báo riêng và không quy toàn bộ kết quả cho code.
+If indexes or ACLs changed, test conditions changed; report that separately instead of attributing everything to application code.
 
-## 13. Phân tích bottleneck
+## 13. Bottleneck Analysis
 
-| Dấu hiệu | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Likely Cause | How to Investigate |
 | --- | --- | --- |
-| Latency tăng, pool wait tăng, server nhàn | Pool quá nhỏ hoặc connection không được trả | Active/idle/waiters, close lifecycle |
-| Pool wait thấp, server CPU cao | Query/index/ACL hoặc concurrency quá lớn | Server operation stats, index diagnostics |
-| CPU server thấp, latency cao | Network RTT, TLS, referral hoặc backend IO | Network trace, server logs, storage metrics |
-| Exact lookup nhanh, subtree search chậm | Filter kém chọn lọc hoặc thiếu index | Query selectivity, index config |
-| Search latency ổn, end-to-end chậm | Mapping, serialization, application queue hoặc GC | App profiler, heap, GC, thread pool |
-| p50 ổn nhưng p99 tăng mạnh | Queueing, lock contention, GC pause, hot partition | Histograms, thread dump, GC logs |
-| Error 49 tăng | Bind credential/rotation hoặc account state | Bind metrics, secret version |
-| Error 50 tăng | ACL không phù hợp với workload | Bind identity và ACL logs |
-| Partial result/referral tăng | Naming context/topology hoặc referral policy | Referral logs, search completion |
-| Kết quả ít hơn dự kiến | ACL, filter, replica lag hoặc dataset lỗi | Expected count, bind identity, replication |
-| Write chậm khi tăng index | Index maintenance và write amplification | Write latency, index/storage metrics |
-| Latency tăng theo thời gian soak | Leak, pool exhaustion, heap growth hoặc server resource leak | Connection count, GC, open context, server resource |
+| Latency rises, pool wait rises, server idle | Pool too small or connections leaked | Check active/idle/waiters and close lifecycle |
+| Pool wait low, server CPU high | Expensive queries/indexes/ACLs or excessive concurrency | Inspect server op stats and index diagnostics |
+| Server CPU low, latency high | Network RTT, TLS, referrals, or backend IO | Check network traces, server logs, storage metrics |
+| Exact lookup fast, subtree search slow | Low-selectivity filter or missing index | Check query selectivity and index config |
+| Search latency steady, end-to-end slow | Mapping, serialization, app queues, or GC | Use app profiler, heap, GC, thread pool stats |
+| p50 steady yet p99 spikes | Queueing, lock contention, GC pauses, hot partitions | Inspect histograms, thread dumps, GC logs |
+| Error 49 rises | Bind credentials/rotation or account state | Check bind metrics and secret versions |
+| Error 50 rises | ACLs mismatch workload | Inspect bind identity and ACL logs |
+| Partial results/referrals rise | Naming context/topology or referral policy | Check referral logs and search completion |
+| Fewer results than expected | ACLs, filters, replica lag, or broken dataset | Check expected counts, bind identity, replication |
+| Writes slow down after adding indexes | Index maintenance and write amplification | Measure write latency and index/storage metrics |
+| Latency drifts up during soak test | Leaks, pool exhaustion, heap growth, or server leaks | Track connection counts, GC, open contexts, server resources |
 
-Không tối ưu dựa trên một metric đơn lẻ. Ví dụ tăng pool có thể giảm pool wait nhưng làm server bão hòa và p99 xấu hơn.
+Never optimize from a single metric. Enlarging the pool might cut pool wait while saturating the server and worsening p99.
 
-## 14. Capacity, backpressure và retry
+## 14. Capacity, Backpressure, and Retries
 
-Khi xác định được saturation point, đặt giới hạn ứng dụng thấp hơn điểm đó để còn headroom cho burst và hoạt động nền.
+Once you find the saturation point, set application limits below it to leave headroom for bursts and background work.
 
-- Giới hạn concurrent LDAP operations;
-- Dùng bounded executor/queue;
-- Đặt connect/read/search timeout;
-- Giới hạn result size và page size;
-- Không retry vô hạn;
-- Chỉ retry operation idempotent hoặc có cơ chế chống ghi lặp;
-- Exponential backoff có jitter để tránh retry storm;
-- Phân biệt lỗi transient với invalid credentials/ACL;
-- Tách workload bulk sync khỏi request latency-sensitive;
-- Có circuit breaker hoặc load shedding theo policy ứng dụng nếu cần.
+- Bound concurrent LDAP operations;
+- Use bounded executors/queues;
+- Configure connect/read/search timeouts;
+- Bound result size and page size;
+- Never retry infinitely;
+- Retry only idempotent operations or use duplicate-write protection;
+- Use exponential backoff with jitter to prevent retry storms;
+- Distinguish transient errors from invalid credentials/ACL errors;
+- Isolate bulk sync workloads from latency-sensitive requests;
+- Apply circuit breakers or load shedding per application policy when needed.
 
-Một retry cho operation bị code 49 hoặc 50 không giúp phục hồi. Nó chỉ tăng tải và làm log nhiễu hơn. Với timeout của write, cần xác minh trạng thái trước khi retry vì server có thể đã áp dụng thay đổi nhưng response bị mất.
+Retrying an operation that failed with code 49 or 50 will never succeed. It only adds load and log noise. On write timeouts, verify state before retrying because the server may already have committed the change while the response was lost.
 
-## 15. Báo cáo kết quả
+## 15. Reporting Results
 
-Mỗi lần chạy nên lưu một report có đủ ngữ cảnh:
+Save a full-context report for every run:
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
-| Run ID | ldap-load-2026-11-26-a |
+| Run ID | `ldap-load-2026-11-26-a` |
 | Directory | Product/version/build |
 | Topology | Primary + 2 read replicas |
-| Schema/index | Schema revision và index profile |
-| ACL identity | app-reader-v3 / app-writer-v2 |
-| Dataset | 100.000 people, 5.000 groups, seed 42 |
+| Schema/indexes | Schema revision and index profile |
+| ACL identity | `app-reader-v3` / `app-writer-v2` |
+| Dataset | 100,000 people, 5,000 groups, seed 42 |
 | Client | JDK/Spring LDAP/app build |
 | Pool | Max active, min idle, borrow timeout |
-| Workload | Operation mix và selectivity |
-| Concurrency | Ramp schedule và peak |
-| Warm-up | Thời lượng |
-| Steady-state | Thời lượng |
+| Workload | Operation mix and selectivity |
+| Concurrency | Ramp schedule and peak |
+| Warm-up | Duration |
+| Steady-state | Duration |
 | Throughput | Operations/second |
-| Latency | p50/p95/p99 từng operation |
-| Errors | Rate và LDAP result categories |
-| Correctness | Result count, partial result, write verification |
+| Latency | p50/p95/p99 per operation |
+| Errors | Rates and LDAP result categories |
+| Correctness | Result counts, partial results, write verification |
 | Resources | App/server CPU, heap, GC, IO, connections |
-| Deviations | Khác biệt với production |
-| Conclusion | Pass/fail, bottleneck và hành động tiếp theo |
+| Deviations | Differences from production |
+| Conclusion | Pass/fail, bottlenecks, and next actions |
 
-Không chỉ lưu ảnh dashboard. Lưu raw histogram/time series và cấu hình test để lần chạy sau so sánh được.
+Do not save dashboard screenshots alone. Store raw histograms/time series and test configs so future runs can compare apples to apples.
 
-## 16. Những lỗi thường gặp
+## 16. Common Pitfalls
 
-| Cách làm sai | Vì sao sai | Cách làm đúng |
+| Mistake | Why It Is Wrong | Right Approach |
 | --- | --- | --- |
-| Test với vài trăm entry rồi ngoại suy production | Không phản ánh cardinality/selectivity | Tạo nhiều dataset size và phân bố thực tế |
-| Dùng administrator bind | ACL và result set khác ứng dụng | Dùng service account/ACL tương đương |
-| Tắt ACL để tăng tốc | Thay đổi semantics và chi phí thực tế | Giữ ACL, đo riêng nếu cần nghiên cứu |
-| Chỉ đo average latency | Che giấu tail latency | Báo p50/p95/p99 và histogram |
-| Chỉ đo page đầu | Không đo tổng traversal | Đo toàn bộ cookie/page sequence |
-| Tính partial result là success | Kết quả thiếu nhưng số liệu đẹp | Ghi result code và completeness |
-| Tăng pool vô hạn | Có thể làm directory quá tải | Tìm pool/concurrency tối ưu theo saturation |
-| Không warm-up | Trộn JIT/cache startup với steady-state | Tách warm-up và cold-start test |
-| Dùng raw DN làm metric tag | Cardinality bùng nổ và lộ PII | Dùng operation/outcome/cardinality bucket |
-| Chỉ load test server, bỏ qua Spring | Bỏ qua pool, mapping, GC và serialization | Đo cả end-to-end và app boundary |
-| Chạy data import trong lúc benchmark | CPU/IO contention làm sai kết quả | Tách preparation và measurement |
-| Retry mọi lỗi | Tăng tải, che lỗi auth/ACL | Phân loại error và retry có giới hạn |
+| Testing with a few hundred entries and extrapolating | Ignores cardinality and selectivity | Build multi-scale datasets with realistic distributions |
+| Binding as administrator | ACLs and result sets differ from the app | Use an equivalent service account and ACLs |
+| Disabling ACLs for speed | Alters semantics and real server cost | Keep ACLs on; isolate ACL cost only in separate studies |
+| Measuring only average latency | Hides tail latency | Report p50/p95/p99 and histograms |
+| Measuring only the first page | Misses full traversal cost | Measure the entire cookie/page sequence |
+| Counting partial results as success | Incomplete data yields misleadingly nice numbers | Record result codes and completeness |
+| Raising pool size unboundedly | Can overload the directory | Tune pool/concurrency from saturation curves |
+| Skipping warm-up | Mixes JIT/cache cold starts into steady-state | Separate warm-up and cold-start tests |
+| Using raw DNs as metric tags | Explodes cardinality and leaks PII | Use operation/outcome/cardinality buckets |
+| Load-testing only the server, skipping Spring | Ignores pooling, mapping, GC, and serialization | Measure both end-to-end and app boundaries |
+| Running data imports during benchmarks | CPU/IO contention corrupts numbers | Separate preparation from measurement |
+| Retrying every error | Amplifies load and hides auth/ACL bugs | Classify errors and bound retries |
 
-## 17. Checklist trước khi công bố kết quả
+## 17. Pre-Publication Results Checklist
 
-- [ ] Directory product/version và topology đã được ghi lại.
-- [ ] Schema/object classes/attribute syntax/matching rules tương ứng môi trường mục tiêu.
-- [ ] Index profile được xác minh và không thay đổi giữa các run so sánh.
-- [ ] ACL và bind identity tương đương ứng dụng thật.
-- [ ] Dataset có cardinality, skew và quan hệ group/OU đại diện.
-- [ ] Dataset seed và generator version được lưu.
-- [ ] Workload mix và filter selectivity phản ánh use case.
-- [ ] Query base/scope/filter/attributes được cố định.
-- [ ] Paging đo hết toàn bộ kết quả.
-- [ ] Size/time limits, referrals và partial result được ghi nhận.
-- [ ] Warm-up, baseline, ramp, steady-state và recovery được tách.
-- [ ] Throughput, p50/p95/p99, error rate và result count được đo.
-- [ ] Pool wait, connection count, client/server CPU, heap/GC và IO được thu thập.
-- [ ] Không dùng DN, UID, email hoặc raw filter làm metric tag.
-- [ ] Write test chỉ thay đổi fixture và có xác minh kết quả.
-- [ ] Có ngưỡng pass/fail dựa trên SLO.
-- [ ] Có report, raw metrics và cấu hình để tái lập.
+- [ ] Directory product/version and topology documented.
+- [ ] Schema, object classes, attribute syntax, and matching rules match target environment.
+- [ ] Index profile verified and held constant across compared runs.
+- [ ] ACLs and bind identity match the real application.
+- [ ] Dataset exhibits representative cardinality, skew, and group/OU relationships.
+- [ ] Dataset seed and generator version recorded.
+- [ ] Workload mix and filter selectivity reflect real use cases.
+- [ ] Query base, scope, filters, and attributes pinned.
+- [ ] Paging measured across full result sets.
+- [ ] Size/time limits, referrals, and partial results recorded.
+- [ ] Warm-up, baseline, ramp, steady-state, and recovery phases separated.
+- [ ] Throughput, p50/p95/p99, error rate, and result counts captured.
+- [ ] Pool wait, connection counts, client/server CPU, heap/GC, and IO collected.
+- [ ] DNs, UIDs, emails, and raw filters excluded from metric tags.
+- [ ] Write tests mutate only fixtures and verify outcomes.
+- [ ] Pass/fail gates grounded in SLOs.
+- [ ] Report, raw metrics, and configs archived for reproducibility.
 
-## 18. Câu hỏi tự đánh giá
+## 18. Self-Assessment Questions
 
-**Câu 1.** Vì sao load test phải dùng cùng loại bind identity và ACL với ứng dụng?  
-**Đáp án:** ACL có thể thay đổi entry/attribute nhìn thấy, operation được phép và chi phí kiểm tra quyền. Administrator account không đại diện cho service account của ứng dụng.
+**Question 1.** Why must load tests use the same bind identity type and ACLs as the application?  
+**Answer:** ACLs can alter visible entries/attributes, permitted operations, and permission-check costs. An administrator account does not represent the application's service account.
 
-**Câu 2.** Vì sao dataset lớn nhưng tất cả entry giống nhau vẫn có thể cho kết quả sai lệch?  
-**Đáp án:** Nó không tái tạo skew, selectivity, group size, optional attributes và phân bố OU của dữ liệu thật.
+**Question 2.** Why can a large dataset where every entry is identical still yield misleading results?  
+**Answer:** It fails to reproduce real data skew, selectivity, group sizes, optional attributes, and OU distributions.
 
-**Câu 3.** Average latency thấp có đủ chứng minh hệ thống đáp ứng SLO không?  
-**Đáp án:** Không. Cần xem p95/p99, error rate, throughput và correctness để phát hiện tail latency.
+**Question 3.** Is low average latency enough to prove the system meets its SLO?  
+**Answer:** No. You must inspect p95/p99, error rates, throughput, and correctness to catch tail latency issues.
 
-**Câu 4.** Index có luôn làm LDAP nhanh hơn không?  
-**Đáp án:** Không. Index tăng chi phí storage và write/update; phải đo theo workload và matching rule cụ thể.
+**Question 4.** Do indexes always make LDAP faster?  
+**Answer:** No. Indexes add storage and write/update costs; evaluate them against specific workloads and matching rules.
 
-**Câu 5.** Đo paging chỉ ở page đầu có đủ không?  
-**Đáp án:** Không. Cần đo toàn bộ traversal, số page, tổng thời gian, result completeness và resource usage.
+**Question 5.** Is timing only the first page sufficient for paged searches?  
+**Answer:** No. Measure the full traversal, page count, total duration, result completeness, and resource usage.
 
-**Câu 6.** Search trả ít entry hơn sau khi bật ACL có phải là tối ưu hiệu năng không?  
-**Đáp án:** Không nếu kết quả nghiệp vụ phải đầy đủ. Cần xác minh ACL không làm mất dữ liệu mà caller được phép đọc.
+**Question 6.** If a search returns fewer entries after enabling ACLs, is that a performance optimization?  
+**Answer:** No, if business logic requires full results. Verify ACLs do not hide entries the caller is permitted to read.
 
-**Câu 7.** Vì sao tăng pool size có thể làm p99 xấu hơn?  
-**Đáp án:** Nhiều connection đồng thời có thể làm directory bão hòa CPU/IO hoặc chạm giới hạn connection; giảm pool wait không đảm bảo server xử lý nhanh hơn.
+**Question 7.** Why can increasing pool size worsen p99 latency?  
+**Answer:** More concurrent connections can saturate directory CPU/IO or hit connection limits; cutting pool wait does not guarantee faster server execution.
 
-**Câu 8.** Khi nào retry LDAP write là nguy hiểm?  
-**Đáp án:** Khi client timeout nhưng server có thể đã commit thay đổi. Cần xác minh trạng thái hoặc dùng operation idempotent/cơ chế chống lặp trước khi retry.
+**Question 8.** When is retrying an LDAP write dangerous?  
+**Answer:** When the client timed out after the server may already have committed the change. Verify state or use idempotent/deduplicated operations before retrying.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring LDAP — Configuration and ContextSource](https://docs.spring.io/spring-ldap/reference/configuration.html)
 - [Spring LDAP — LdapOperations API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapOperations.html)
@@ -770,4 +770,3 @@ Không chỉ lưu ảnh dashboard. Lưu raw histogram/time series và cấu hìn
 - [RFC 2696 — LDAP Control Extension for Simple Paged Results Manipulation](https://www.rfc-editor.org/rfc/rfc2696.html)
 - [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html)
 - [OpenLDAP Administrator's Guide](https://www.openldap.org/doc/admin/)
-

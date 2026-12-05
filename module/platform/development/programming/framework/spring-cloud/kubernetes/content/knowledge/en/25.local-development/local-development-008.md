@@ -1,62 +1,62 @@
-# Quan sát log, event và trạng thái rollout
+# Observing Logs, Events, and Rollout Status
 
-## 1. Ba nguồn bằng chứng trả lời ba câu hỏi khác nhau
+## 1. Three Sources of Evidence Answering Three Different Questions
 
-Trong chương **Phát triển cục bộ** của module **SPRING_CLOUD_KUBERNETES**, quan sát giúp xác định lỗi nằm ở JVM, ở Kubernetes hay ở đường tích hợp giữa hai bên. Khi ứng dụng không đọc được ConfigMap, DiscoveryClient không tìm thấy instance hoặc bản triển khai mới chưa phục vụ, một dòng log riêng lẻ thường chưa đủ để kết luận.
+In the **Local Development** chapter of the **SPRING_CLOUD_KUBERNETES** module, observability helps determine whether an issue lives in the JVM, in Kubernetes, or in the integration layer between them. When an application fails to read a ConfigMap, `DiscoveryClient` finds no instances, or a new release is not serving traffic yet, a single log line is rarely enough to draw a conclusion.
 
-Bài học này hướng dẫn một quy trình có thể áp dụng trên kind, minikube hoặc cụm phát triển tương đương: xác định đúng workload, đọc trạng thái, thu thập event và log, rồi kiểm chứng lại rollout cùng hành vi ứng dụng.
+This lesson walks through a workflow applicable to kind, minikube, or an equivalent development cluster: identify the right workload, inspect status, gather events and logs, and re-verify both the rollout and application behavior.
 
-| Nguồn | Câu hỏi chính | Ví dụ bằng chứng |
+| Source | Primary question | Example evidence |
 | --- | --- | --- |
-| Log container | Tiến trình đã làm gì, gặp lỗi nào? | Spring không tạo được bean, client nhận HTTP 403, request thất bại |
-| Kubernetes Event | Thành phần Kubernetes đã quan sát hoặc thực hiện việc gì? | Không schedule được Pod, pull image thất bại, probe không đạt |
-| Trạng thái tài nguyên và rollout | Trạng thái thực tế đã tiến tới cấu hình mong muốn đến đâu? | ReplicaSet mới chưa đủ Pod available, rollout chưa hoàn tất |
+| Container logs | What did the process do and what error did it encounter? | Spring failed to create a bean, client received HTTP 403, request failed |
+| Kubernetes Events | What did Kubernetes components observe or do? | Unable to schedule Pod, image pull failed, probe failed |
+| Resource and rollout status | How far has actual state progressed toward desired state? | New ReplicaSet lacks available Pods, rollout not yet complete |
 
-Một thông báo refresh bên trong Spring là sự kiện của ứng dụng; nó không tự trở thành Kubernetes Event. Tương tự, Kubernetes có thể báo container đã chạy nhưng không biết ứng dụng đang dùng sai giá trị cấu hình.
+A refresh message inside Spring is an application event; it does not automatically become a Kubernetes Event. Likewise, Kubernetes can report a running container without knowing that the application is using stale or wrong configuration values.
 
 ~~~mermaid
 flowchart TD
-    S["Triệu chứng: bản mới chưa phục vụ"] --> D["Xác định context, Deployment và revision"]
-    D --> R["Đọc Deployment → ReplicaSet → Pod"]
-    R --> E["Đọc Events của tài nguyên liên quan"]
-    R --> L["Đọc log đúng Pod, container và lần chạy"]
-    E --> T["Ghép timeline và kiểm tra giả thuyết"]
+    S["Symptom: new release not serving"] --> D["Identify context, Deployment, and revision"]
+    D --> R["Read Deployment → ReplicaSet → Pod"]
+    R --> E["Read Events of related resources"]
+    R --> L["Read logs for exact Pod, container, and run"]
+    E --> T["Build timeline and test hypothesis"]
     L --> T
-    T --> V["Sửa nguyên nhân và xác nhận rollout + hành vi"]
+    T --> V["Fix root cause and confirm rollout + behavior"]
 ~~~
 
-Mục tiêu không phải thu thập càng nhiều dữ liệu càng tốt. Mục tiêu là nối được **thay đổi nào → đối tượng nào → triệu chứng nào → bằng chứng nào**.
+The goal is not to collect as much data as possible. The goal is to link **which change → which object → which symptom → which evidence**.
 
-## 2. Chuẩn bị phạm vi quan sát
+## 2. Preparing the Observation Scope
 
-### 2.1. Hợp đồng của workload thực hành
+### 2.1. Contract of the Practice Workload
 
-Các lệnh dưới đây dùng một ứng dụng Spring đã triển khai trong cụm lab với các giá trị:
+The commands below use a Spring application deployed in a lab cluster with these values:
 
-| Thông tin | Giá trị minh họa |
+| Information | Illustrative value |
 | --- | --- |
 | Namespace | `sck-lab` |
 | Deployment | `sck-demo` |
-| Label trên Pod | `app=sck-demo` |
-| Container ứng dụng | `app` |
-| Cổng HTTP | 8080, có tên `http` |
-| Endpoint readiness | `/actuator/health/readiness` |
-| Service, nếu đã tạo | `sck-demo` |
+| Pod label | `app=sck-demo` |
+| Application container | `app` |
+| HTTP port | 8080, named `http` |
+| Readiness endpoint | `/actuator/health/readiness` |
+| Service, if created | `sck-demo` |
 
-Bạn có thể dùng ứng dụng của mình; hãy thay các giá trị theo manifest thực tế. Không cần một mã Java nghiệp vụ cụ thể để học cách quan sát.
+You can use your own application; substitute values matching your actual manifest. Specific business Java code is not required to learn how to observe workloads.
 
-Phần tạo lỗi ở cuối bài yêu cầu ứng dụng có Spring Boot Actuator, health probe được bật và đang hoạt động trên cổng 8080:
+The fault-injection exercise near the end of this lesson requires the application to have Spring Boot Actuator with health probes enabled and running on port 8080:
 
 ~~~properties
 management.endpoints.web.exposure.include=health,info
 management.endpoint.health.probes.enabled=true
 ~~~
 
-Đường `/__lab_readiness_missing__` phải không được ứng dụng xử lý và trả HTTP 404. Cụm cần đủ tài nguyên cho hai Pod ổn định và một Pod tăng thêm khi rolling update. Chỉ thực hiện phần tạo lỗi trên workload lab riêng.
+The path `/__lab_readiness_missing__` must be unhandled by the application and return HTTP 404. The cluster needs enough resources for two steady-state Pods plus one surge Pod during a rolling update. Run the fault-injection exercise only on a dedicated lab workload.
 
-### 2.2. Đặt biến và xác nhận đúng cụm
+### 2.2. Setting Variables and Confirming the Right Cluster
 
-Các ví dụ dùng PowerShell:
+The examples use PowerShell:
 
 ~~~powershell
 $KubeContext = 'kind-sck-local'
@@ -66,9 +66,9 @@ $Selector = 'app=sck-demo'
 $ContainerName = 'app'
 ~~~
 
-Nếu dùng minikube, thay `$KubeContext` bằng tên context của profile, chẳng hạn `sck-local`. Mở terminal mới thì đặt lại các biến.
+If using minikube, replace `$KubeContext` with your profile's context name, such as `sck-local`. When opening a new terminal, set these variables again.
 
-Kiểm tra:
+Verify:
 
 ~~~powershell
 kubectl config get-contexts
@@ -77,11 +77,11 @@ kubectl --context $KubeContext -n $LabNamespace get pods -l $Selector -o wide --
 (Get-Date).ToUniversalTime().ToString('o')
 ~~~
 
-Ghi giờ bắt đầu theo UTC để ghép với timestamp của log. Context và namespace cần xuất hiện trong ghi chép điều tra; một lỗi “không tìm thấy Pod” có thể chỉ do đang nhìn sai cụm.
+Record the start time in UTC to correlate with log timestamps. Context and namespace should appear in your investigation notes; a "Pod not found" error can simply mean looking at the wrong cluster.
 
-### 2.3. Phân biệt quyền của người quan sát với quyền ứng dụng
+### 2.3. Separating Observer Permissions from Application Permissions
 
-Kiểm tra một số quyền của danh tính đang chạy kubectl:
+Check relevant permissions for the identity running `kubectl`:
 
 ~~~powershell
 kubectl --context $KubeContext -n $LabNamespace auth can-i get deployments.apps
@@ -90,15 +90,15 @@ kubectl --context $KubeContext -n $LabNamespace auth can-i get pods --subresourc
 kubectl --context $KubeContext -n $LabNamespace auth can-i list events
 ~~~
 
-Đọc log cần quyền trên subresource `pods/log`. Theo dõi tài nguyên có thể cần thêm `watch`; xem event còn phụ thuộc API event mà client sử dụng.
+Reading logs requires permission on the `pods/log` subresource. Watching resources can additionally require `watch`; viewing events also depends on the event API used by the client.
 
-Các quyền này thuộc người quan sát. Quyền ứng dụng đọc ConfigMap, Secret, Service hoặc EndpointSlice thuộc ServiceAccount của Pod và phải được kiểm tra riêng. Không cấp quyền quản trị cụm cho ứng dụng chỉ để việc chẩn đoán dễ hơn.
+These permissions belong to the human observer. The application's permissions to read ConfigMaps, Secrets, Services, or EndpointSlices belong to the Pod's ServiceAccount and must be checked separately. Do not grant cluster admin privileges to the application just to make diagnostics easier.
 
-## 3. Chụp trạng thái trước khi thay đổi hệ thống
+## 3. Capturing State Before Changing the System
 
-### 3.1. Đi từ Deployment xuống đúng Pod
+### 3.1. Walking Down from Deployment to the Exact Pod
 
-Bắt đầu bằng ảnh chụp tổng thể:
+Start with a high-level snapshot:
 
 ~~~powershell
 kubectl --context $KubeContext -n $LabNamespace get deployment $DeploymentName -o wide
@@ -107,9 +107,9 @@ kubectl --context $KubeContext -n $LabNamespace get pods -l $Selector -o wide
 kubectl --context $KubeContext -n $LabNamespace describe deployment $DeploymentName
 ~~~
 
-Deployment quản lý ReplicaSet; ReplicaSet quản lý Pod. Trong một rolling update, Pod của bản cũ và bản mới có thể tồn tại đồng thời. Label ứng dụng thường chọn cả hai nhóm, còn `pod-template-hash` giúp phân biệt template.
+A Deployment manages ReplicaSets; a ReplicaSet manages Pods. During a rolling update, Pods from both the old and new revisions can exist concurrently. Application labels typically match both sets, whereas `pod-template-hash` distinguishes templates.
 
-Từ danh sách Pod, chọn chính xác Pod cần điều tra:
+From the Pod list, pick the exact Pod to investigate:
 
 ~~~powershell
 $PodName = 'sck-demo-<replicaset-hash>-<pod-suffix>'
@@ -117,9 +117,9 @@ kubectl --context $KubeContext -n $LabNamespace get pod $PodName -o jsonpath='{.
 kubectl --context $KubeContext -n $LabNamespace describe pod $PodName
 ~~~
 
-Thay chuỗi minh họa bằng tên thực tế. Không lấy tùy tiện phần tử đầu tiên của danh sách vì nó có thể là một Pod cũ đang khỏe.
+Replace the placeholder string with the real name. Do not blindly grab the first item in the list, as it may be a healthy old Pod.
 
-Kiểm tra danh tính và image mà không xuất toàn bộ manifest:
+Inspect identity and image details without dumping the entire manifest:
 
 ~~~powershell
 $PodState = kubectl --context $KubeContext -n $LabNamespace get pod $PodName -o json | ConvertFrom-Json
@@ -129,89 +129,89 @@ $PodState.spec.containers | Select-Object name, image
 $PodState.status.containerStatuses | Select-Object name, imageID, ready, restartCount
 ~~~
 
-`image` là cấu hình mong muốn; `imageID` cho biết định danh image mà runtime ghi nhận. Tag có thể được dùng lại, vì vậy chỉ thấy cùng tag chưa chứng minh hai Pod chạy cùng nội dung.
+`image` is the desired configuration; `imageID` reveals the image identifier recorded by the runtime. Tags can be reused, so seeing the same tag alone does not prove two Pods are running identical contents.
 
-### 3.2. Đọc trạng thái container thay vì chỉ nhìn cột STATUS
+### 3.2. Reading Container Status Instead of Just the STATUS Column
 
 ~~~powershell
 $PodState.status.containerStatuses | Select-Object name, state, lastState, restartCount | ConvertTo-Json -Depth 8
 ~~~
 
-| Dấu hiệu | Điều có thể kết luận | Điều chưa thể kết luận |
+| Signal | What can be concluded | What cannot yet be concluded |
 | --- | --- | --- |
-| Pod phase `Running` | Pod đã được gán node và có container đang chạy hoặc trong quá trình khởi động/restart | Ứng dụng sẵn sàng phục vụ |
-| `Ready=false` | Điều kiện sẵn sàng chưa đạt | JVM chắc chắn đã chết |
-| `CrashLoopBackOff` | Một container đang bị lùi thời gian thử chạy lại sau lỗi lặp lại | Nguyên nhân gốc là gì |
-| `restartCount` tăng | Container trong Pod đó đã restart | Đây là một đợt rollout mới |
-| `lastState.terminated.reason=OOMKilled` | Runtime ghi nhận lần kết thúc trước liên quan OOM | Cách sửa chỉ là tăng heap |
-| `exitCode=137` | Tiến trình đã kết thúc theo mã đó | Chắc chắn OOM nếu chưa có bằng chứng khác |
+| Pod phase `Running` | Pod is bound to a node and has a container running or starting/restarting | Application is ready to serve traffic |
+| `Ready=false` | Readiness conditions are not met | JVM is definitely dead |
+| `CrashLoopBackOff` | A container is backing off between retries after repeated failures | What the root cause is |
+| `restartCount` increasing | A container inside that Pod has restarted | This is a new rollout |
+| `lastState.terminated.reason=OOMKilled` | Runtime recorded the previous termination as OOM-related | Simply increasing heap will fix it |
+| `exitCode=137` | Process exited with that code | Definitely OOM without other evidence |
 
-Kubernetes phân biệt phase của Pod, state của container và các condition; cột `STATUS` của kubectl là phần hiển thị tiện dụng, không phải một field duy nhất có thể thay thế tất cả các thông tin trên. Xem [vòng đời Pod](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/).
+Kubernetes separates Pod phase, container state, and conditions; `kubectl`'s `STATUS` column is a convenience summary, not a single field replacing all of those details. See [Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/).
 
-Đừng restart hoặc xóa Pod ngay khi thấy lỗi. Những thao tác đó có thể thay đối tượng đang điều tra và làm mất log chưa được lưu ở hệ thống tập trung.
+Do not immediately restart or delete a Pod when an error appears. Doing so swaps out the object under investigation and can lose logs not yet shipped to centralized logging.
 
-## 4. Đọc log đúng nguồn, đúng khoảng thời gian
+## 4. Reading Logs from the Right Source and Time Window
 
-### 4.1. Một Pod và một container
+### 4.1. One Pod and One Container
 
 ~~~powershell
 kubectl --context $KubeContext -n $LabNamespace logs $PodName -c $ContainerName --tail=200 --since=15m --timestamps=true
 ~~~
 
-Đặt rõ container khi Pod có sidecar. Một container proxy khỏe không chứng minh JVM khỏe, và log của init container không nằm trong log container ứng dụng.
+Specify the container explicitly when a Pod has sidecars. A healthy proxy container does not prove the JVM is healthy, and init container logs do not appear in the application container's logs.
 
-Theo dõi tiếp:
+Stream continuously:
 
 ~~~powershell
 kubectl --context $KubeContext -n $LabNamespace logs $PodName -c $ContainerName --follow --tail=100 --timestamps=true
 ~~~
 
-Dừng bằng `Ctrl+C`. Thao tác này dừng việc đọc log của terminal, không dừng ứng dụng.
+Stop with `Ctrl+C`. This stops the terminal's log stream, not the application.
 
-Nếu container vừa restart:
+If the container just restarted:
 
 ~~~powershell
 kubectl --context $KubeContext -n $LabNamespace logs $PodName -c $ContainerName --previous --tail=200 --timestamps=true
 ~~~
 
-`--previous` đọc log instance container đã kết thúc trước đó trong **cùng Pod**, nếu còn. Nó không tìm log của Pod thuộc revision cũ đã bị xóa. Nếu chưa từng có instance trước hoặc log không còn, lỗi trả về là thông tin cần ghi nhận.
+`--previous` reads logs from the previously terminated container instance in the **same Pod**, if still retained. It does not search logs from deleted Pods of an older revision. If no previous instance existed or logs were purged, the returned error is itself a fact to note.
 
-### 4.2. Nhiều replica và nhiều revision
+### 4.2. Multiple Replicas and Multiple Revisions
 
 ~~~powershell
 kubectl --context $KubeContext -n $LabNamespace logs -l $Selector -c $ContainerName --since=10m --tail=200 --timestamps=true --prefix=true --max-log-requests=10
 ~~~
 
-Prefix giúp nhận diện Pod/container ở từng dòng. Đặt `--tail` tường minh vì truy vấn bằng selector có mặc định số dòng khác truy vấn một Pod.
+Prefixing identifies the Pod/container on every line. Specify `--tail` explicitly because selector queries have a different default line limit than single-Pod queries.
 
-Để theo dõi các Pod được chọn tại lúc bắt đầu:
+To follow Pods matched at the moment the command starts:
 
 ~~~powershell
 kubectl --context $KubeContext -n $LabNamespace logs -l $Selector -c $ContainerName --follow --tail=100 --timestamps=true --prefix=true --max-log-requests=10
 ~~~
 
-Không giả định một phiên follow sẽ tự gắn vào mọi Pod mới sinh trong toàn bộ rollout. Kiểm tra lại danh sách Pod và chạy lại lệnh khi đối tượng thay đổi. Kết quả gộp từ nhiều luồng cũng không phải một timeline được sắp xếp toàn cục.
+Do not assume a single `--follow` session automatically attaches to every new Pod spawned throughout a rollout. Recheck the Pod list and rerun the command as targets change. Merged output from multiple streams is also not a globally ordered timeline.
 
-Tham số và hành vi đọc log được mô tả tại [kubectl logs](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_logs/).
+Log flags and behavior are documented at [kubectl logs](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_logs/).
 
-### 4.3. Init container, sidecar và khoảng trống log
+### 4.3. Init Containers, Sidecars, and Log Gaps
 
-Liệt kê các init container nếu có:
+List init containers if any exist:
 
 ~~~powershell
 $PodState.spec.initContainers | Select-Object name, image
 $PodState.status.initContainerStatuses | ConvertTo-Json -Depth 8
 ~~~
 
-Sau đó dùng tên chính xác với `kubectl logs <tên-pod> -c <tên-init-container>`, kèm context và namespace như các lệnh trước.
+Then pass the exact name to `kubectl logs <pod-name> -c <init-container-name>`, along with the context and namespace as before.
 
-Không có log ứng dụng có thể là kết quả đúng: image chưa pull được, volume chưa mount được hoặc init container chưa hoàn tất nên JVM chưa chạy. Khi đó, chuyển sang trạng thái và event trước khi sửa cấu hình logging.
+Having no application logs can be an accurate observation: the image hasn't been pulled, a volume hasn't mounted, or an init container hasn't finished yet, so the JVM hasn't started. In that case, pivot to status and events before tweaking logging configuration.
 
-Log chuẩn của container thường đi qua stdout/stderr. Tệp log riêng bên trong container không tự xuất hiện trong `kubectl logs`. Log cục bộ còn chịu cơ chế rotation và vòng đời node/Pod; nếu cần lưu bền vững hoặc tra cứu lịch sử dài, dùng hệ thống thu thập log phù hợp. Xem [kiến trúc logging của Kubernetes](https://kubernetes.io/docs/concepts/cluster-administration/logging/).
+Standard container logs go through stdout/stderr. Log files written internally inside the container do not automatically appear in `kubectl logs`. Local node logs are also subject to rotation and Pod/node lifecycles; if you need durable storage or long-term history, use an appropriate log aggregation system. See [Kubernetes Logging Architecture](https://kubernetes.io/docs/concepts/cluster-administration/logging/).
 
-## 5. Đọc Event để biết Kubernetes đang làm gì
+## 5. Reading Events to Know What Kubernetes Is Doing
 
-### 5.1. Quan sát cả namespace rồi thu hẹp
+### 5.1. Inspecting the Namespace Then Narrowing Down
 
 ~~~powershell
 kubectl --context $KubeContext -n $LabNamespace get events --sort-by=.metadata.creationTimestamp
@@ -219,52 +219,52 @@ kubectl --context $KubeContext -n $LabNamespace events --types=Warning
 kubectl --context $KubeContext -n $LabNamespace events --for "pod/$PodName"
 ~~~
 
-Để theo dõi trong lúc tái hiện:
+To watch while reproducing:
 
 ~~~powershell
 kubectl --context $KubeContext -n $LabNamespace events --for "pod/$PodName" --watch
 ~~~
 
-Nếu phiên bản kubectl không có subcommand `events`, dùng `get events` và `describe`. Xác nhận tùy chọn của client bằng `kubectl events --help`.
+If your `kubectl` version lacks the `events` subcommand, use `get events` and `describe`. Verify your client's options with `kubectl events --help`.
 
-Lọc theo Deployment chỉ cho event gắn trực tiếp với Deployment đó; nó không tự thu thập đệ quy mọi event của ReplicaSet và Pod. Vì vậy cần đi theo quan hệ sở hữu đã xác định ở phần trước. Tham khảo [kubectl events](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_events/).
+Filtering by Deployment only shows events attached directly to that Deployment; it does not recursively collect every ReplicaSet and Pod event. That is why you follow the ownership chain identified earlier. Refer to [kubectl events](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_events/).
 
-Khi cần gắn chặt với một đời Pod, lọc UID:
+When tying strictly to one Pod incarnation, filter by UID:
 
 ~~~powershell
 $PodUid = $PodState.metadata.uid
 kubectl --context $KubeContext -n $LabNamespace get events --field-selector "involvedObject.uid=$PodUid" --sort-by=.metadata.creationTimestamp
 ~~~
 
-Lệnh này dùng các field của tài nguyên Event mà `kubectl get events` truy vấn theo cách thông thường. UID giúp phân biệt đối tượng đã bị xóa rồi được tạo lại với cùng tên.
+This command queries Event fields supported by `kubectl get events`. The UID distinguishes objects that were deleted and recreated with the same name.
 
-### 5.2. Diễn giải reason cùng message và đối tượng
+### 5.2. Interpreting Reason Together with Message and Involved Object
 
-| Event reason thường gặp | Hướng kiểm tra |
+| Common event reason | What to check |
 | --- | --- |
-| `FailedScheduling` | Requests, tài nguyên node, taint, affinity và giới hạn scheduling |
-| `FailedCreate` trên ReplicaSet | Quota, policy hoặc quyền khiến Pod chưa được tạo |
-| `FailedMount` | Volume, tên ConfigMap/Secret, nguồn lưu trữ và message chi tiết |
-| `Failed` hoặc `BackOff` liên quan pull image | Image/tag, registry, xác thực và kết nối từ node |
-| `Unhealthy` | Loại probe, URL, cổng và nội dung lỗi probe |
-| `BackOff` khi restart container | Last State và log `--previous` |
-| `ScalingReplicaSet` | Controller đang thay đổi số replica ở ReplicaSet nào |
+| `FailedScheduling` | Requests, node capacity, taints, affinity, and scheduling constraints |
+| `FailedCreate` on ReplicaSet | Quotas, policies, or permissions preventing Pod creation |
+| `FailedMount` | Volumes, ConfigMap/Secret names, storage sources, and detailed message |
+| `Failed` or `BackOff` for image pull | Image/tag, registry, auth, and connectivity from the node |
+| `Unhealthy` | Probe type, URL, port, and probe failure message |
+| `BackOff` on container restart | Last State and `--previous` logs |
+| `ScalingReplicaSet` | Which ReplicaSet the controller is scaling |
 
-Reason không đủ để định danh lỗi. Hai event có reason `BackOff` có thể nói về pull image hoặc restart container, tùy message. Một event `Warning` đã xảy ra trước đó cũng có thể đã được khắc phục; hãy đối chiếu trạng thái hiện tại.
+The reason alone is not enough to identify an error. Two events with reason `BackOff` might refer to image pulling or container restarts depending on the message. An earlier `Warning` event may also have resolved by now; cross-check against current status.
 
-`Normal` không có nghĩa là vô ích. Chuỗi schedule → pull → create → start giúp chỉ ra Kubernetes đã đi được tới đâu trước khi lỗi ứng dụng xuất hiện.
+`Normal` events are not useless. The schedule → pull → create → start sequence shows how far Kubernetes progressed before an application error occurred.
 
-### 5.3. Event không phải nhật ký đầy đủ của hệ thống
+### 5.3. Events Are Not a Complete System Log
 
-Một record event có thể được gộp qua nhiều lần lặp. Hãy đọc số lần, thời điểm đầu/cuối hoặc thông tin series khi API cung cấp chúng. Sắp xếp theo `metadata.creationTimestamp` chỉ sắp xếp thời điểm tạo record, không biến các lần lặp thành những dòng độc lập.
+A single event record can aggregate multiple occurrences. Read the count, first/last timestamps, or series fields when provided by the API. Sorting by `metadata.creationTimestamp` only sorts record creation time and does not split repeated occurrences into separate lines.
 
-Event được giữ trong một khoảng thời gian hữu hạn do cụm quyết định. Không có event không chứng minh rằng không từng có lỗi, và Event không thay thế audit log hoặc log nghiệp vụ.
+Events are retained for a finite TTL configured by the cluster. An absence of events does not prove an error never happened, and Events do not replace audit logs or business logs.
 
-Khi ghép timeline, phân biệt ba mốc: thời điểm ứng dụng ghi log, thời điểm thành phần Kubernetes quan sát lỗi và thời điểm bạn lấy dữ liệu. Với log nhiều Pod, giữ cả timestamp và nguồn để tránh suy diễn thứ tự từ vị trí dòng trên màn hình.
+When assembling a timeline, distinguish three timestamps: when the app logged an entry, when a Kubernetes component observed an error, and when you fetched the data. With multi-Pod logs, preserve both timestamps and source identifiers instead of inferring chronological order from terminal line positions.
 
-## 6. Hiểu trạng thái rollout trước khi kết luận thành công
+## 6. Understanding Rollout Status Before Declaring Success
 
-### 6.1. Đọc các bộ đếm và condition
+### 6.1. Reading Counters and Conditions
 
 ~~~powershell
 $DeploymentState = kubectl --context $KubeContext -n $LabNamespace get deployment $DeploymentName -o json | ConvertFrom-Json
@@ -274,20 +274,20 @@ $DeploymentState.status | Select-Object observedGeneration, replicas, updatedRep
 $DeploymentState.status.conditions | Format-Table type, status, reason, message -Wrap
 ~~~
 
-| Field | Cách đọc |
+| Field | How to read it |
 | --- | --- |
-| `spec.replicas` | Số replica mong muốn |
-| `status.updatedReplicas` | Số replica dùng Pod template hiện tại |
-| `status.readyReplicas` | Số replica đang Ready, có thể gồm bản cũ |
-| `status.availableReplicas` | Số replica đã đáp ứng điều kiện available, xét `minReadySeconds` |
-| `metadata.generation` | Thế hệ cấu hình mong muốn của Deployment |
-| `status.observedGeneration` | Thế hệ mà controller đã quan sát để cập nhật trạng thái |
+| `spec.replicas` | Desired replica count |
+| `status.updatedReplicas` | Replicas running the current Pod template |
+| `status.readyReplicas` | Ready replicas, which may include the old revision |
+| `status.availableReplicas` | Replicas meeting availability conditions, factoring in `minReadySeconds` |
+| `metadata.generation` | Desired configuration generation of the Deployment |
+| `status.observedGeneration` | Generation last observed by the controller when updating status |
 
-Nếu `observedGeneration` còn thấp hơn `generation`, đừng dùng status cũ để kết luận cho cấu hình vừa gửi. Revision, generation và image tag là ba khái niệm khác nhau; scale số replica có thể đổi generation mà không tạo một revision Pod template mới.
+If `observedGeneration` is still lower than `generation`, do not use stale status to draw conclusions about a change you just submitted. Revision, generation, and image tag are three distinct concepts; scaling replica counts can bump `generation` without creating a new Pod template revision.
 
-Một Deployment có `Available=True` có thể vẫn đang phục vụ bằng Pod cũ trong lúc Pod mới lỗi. `Progressing=True` cũng cần đọc kèm reason để phân biệt đang tiến triển với đã hoàn tất.
+A Deployment with `Available=True` may still be serving via old Pods while new Pods fail. `Progressing=True` must also be read alongside its `reason` to distinguish actively progressing from already completed.
 
-Ví dụ condition rút gọn:
+Abbreviated condition example:
 
 ~~~text
 TYPE          STATUS   REASON
@@ -295,9 +295,9 @@ Available     True     MinimumReplicasAvailable
 Progressing   False    ProgressDeadlineExceeded
 ~~~
 
-Diễn giải: workload vẫn đạt mức available tối thiểu, nhưng rollout không tiến triển đúng hạn. Không thể kết luận bản mới đã được triển khai thành công. Xem [trạng thái và condition của Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
+Interpretation: the workload still meets minimum availability, yet the rollout failed to progress within the deadline. You cannot conclude the new release rolled out successfully. See [Deployment Status and Conditions](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
 
-### 6.2. Chờ rollout với thời hạn rõ ràng
+### 6.2. Waiting on a Rollout with Explicit Timeouts
 
 ~~~powershell
 kubectl --context $KubeContext -n $LabNamespace rollout status "deployment/$DeploymentName" --timeout=180s
@@ -305,66 +305,66 @@ $RolloutExitCode = $LASTEXITCODE
 $RolloutExitCode
 ~~~
 
-Ghi nhận exit code ngay sau lệnh. Nếu khác 0, quay lại describe, Pod, event và log; không tiếp tục quy trình như thể rollout đã thành công.
+Check the exit code immediately after the command. If non-zero, return to `describe`, Pods, events, and logs; do not continue the workflow as if the rollout succeeded.
 
-Phân biệt:
+Distinguish:
 
-| Giới hạn | Ai sử dụng? | Ý nghĩa |
+| Limit | Used by | Meaning |
 | --- | --- | --- |
-| `--timeout=180s` | Tiến trình kubectl | Sau khoảng chờ này, client dừng đợi nếu chưa đạt kết quả |
-| `spec.progressDeadlineSeconds` | Deployment controller | Khoảng thời gian không tiến triển trước khi báo rollout bị đình trệ |
-| `spec.minReadySeconds` | Deployment controller | Thời gian Pod cần giữ Ready để được tính là available |
+| `--timeout=180s` | `kubectl` process | Client stops waiting after this duration if not complete yet |
+| `spec.progressDeadlineSeconds` | Deployment controller | Time allowed without progress before marking rollout stalled |
+| `spec.minReadySeconds` | Deployment controller | Duration a Pod must stay Ready before counting as available |
 
-Client timeout không hủy rollout. Vượt progress deadline không tự động rollback; controller vẫn có thể tiếp tục điều hòa và rollout có thể phục hồi khi nguyên nhân được giải quyết. Deadline theo dõi tiến triển, không nên hiểu thành giới hạn tổng thời gian tuyệt đối cho mọi rollout. Xem [API Deployment](https://kubernetes.io/docs/reference/kubernetes-api/apps/deployment-v1/).
+A client timeout does not cancel the rollout. Exceeding the progress deadline does not trigger an automatic rollback; the controller can keep reconciling and the rollout can recover once the underlying cause is fixed. The deadline tracks progress and should not be mistaken for a hard total-time limit on every rollout. See [Deployment API](https://kubernetes.io/docs/reference/kubernetes-api/apps/deployment-v1/).
 
-### 6.3. Gắn kết quả với đúng revision
+### 6.3. Tying Results to the Exact Revision
 
 ~~~powershell
 kubectl --context $KubeContext -n $LabNamespace rollout history "deployment/$DeploymentName"
 ~~~
 
-Lấy revision từ Deployment đã được controller xử lý:
+Read the revision processed by the Deployment controller:
 
 ~~~powershell
 $DeploymentState = kubectl --context $KubeContext -n $LabNamespace get deployment $DeploymentName -o json | ConvertFrom-Json
 $DeploymentState.metadata.annotations.'deployment.kubernetes.io/revision'
 ~~~
 
-Nếu cần theo dõi một revision đã xác định, ví dụ revision 3:
+If you need to watch a specific revision, such as revision 3:
 
 ~~~powershell
 $Revision = 3
 kubectl --context $KubeContext -n $LabNamespace rollout status "deployment/$DeploymentName" --revision=$Revision --timeout=180s
 ~~~
 
-Thay 3 bằng revision thực tế. Mặc định, `rollout status` theo rollout mới nhất và có thể chuyển sang revision mới nếu một thay đổi khác xảy ra. `--revision` giúp phát hiện việc revision đang theo dõi bị thay thế. Tham khảo [kubectl rollout status](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_rollout/kubectl_rollout_status/).
+Replace 3 with the actual revision. By default, `rollout status` tracks the latest rollout and may switch to a newer revision if another change occurs. `--revision` detects when the revision you were tracking gets superseded. Refer to [kubectl rollout status](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_rollout/kubectl_rollout_status/).
 
-Sau một thay đổi, annotation revision có thể chưa kịp cập nhật. Đối chiếu generation, observedGeneration và ReplicaSet thay vì đọc ngay giá trị annotation cũ rồi gán nó cho rollout mới.
+Right after a change, the revision annotation may lag slightly before updating. Cross-check `generation`, `observedGeneration`, and ReplicaSets instead of immediately reading an old annotation value and attributing it to the new rollout.
 
-## 7. Quan sát các lỗi tích hợp Spring Cloud Kubernetes
+## 7. Observing Spring Cloud Kubernetes Integration Failures
 
-### 7.1. Không đọc được ConfigMap hoặc Secret
+### 7.1. Failure to Read ConfigMaps or Secrets
 
-Một chuỗi bằng chứng có thể là:
+An illustrative evidence chain might be:
 
 ~~~text
-Event: container đã được tạo và bắt đầu chạy
-Log ứng dụng: yêu cầu đọc ConfigMap trả HTTP 403
-Log ứng dụng: khởi tạo Spring context thất bại
-Pod: restartCount tăng
-Deployment: updated replica chưa available
+Event: container was created and started running
+App log: ConfigMap read request returned HTTP 403
+App log: Spring context initialization failed
+Pod: restartCount incremented
+Deployment: updated replica not yet available
 ~~~
 
-Đây là tình huống minh họa, không phải chuỗi log bắt buộc của mọi phiên bản.
+This is an illustrative scenario, not a verbatim log sequence across every version.
 
-Kiểm tra danh tính và tài nguyên được yêu cầu:
+Check the identity and requested resources:
 
 ~~~powershell
 $PodState.spec.serviceAccountName
 kubectl --context $KubeContext -n $LabNamespace get rolebindings
 ~~~
 
-Nếu được phép impersonate, có thể kiểm tra quyền của ServiceAccount đã xác nhận:
+If impersonation is permitted, check the permissions of the identified ServiceAccount:
 
 ~~~powershell
 $ServiceAccountName = $PodState.spec.serviceAccountName
@@ -372,17 +372,17 @@ kubectl --context $KubeContext -n $LabNamespace auth can-i get configmaps --as="
 kubectl --context $KubeContext -n $LabNamespace auth can-i list configmaps --as="system:serviceaccount:$($LabNamespace):$($ServiceAccountName)"
 ~~~
 
-Chọn verb theo request lỗi; quyền `get` không bảo đảm quyền `list` hoặc `watch`. Nếu danh tính quan sát không được impersonate, lỗi của lệnh này chưa kết luận được quyền của ứng dụng. Đối chiếu [quyền ServiceAccount trong Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/security-service-accounts.html).
+Match the verb to the failing request; `get` permission does not guarantee `list` or `watch`. If the observer lacks impersonation permission, an error from this command does not settle what permissions the app actually has. Check [Spring Cloud Kubernetes ServiceAccount permissions](https://docs.spring.io/spring-cloud-kubernetes/reference/security-service-accounts.html).
 
-Một số chế độ đọc cấu hình có thể cho phép ứng dụng tiếp tục với nguồn khác khi không tải được ConfigMap. Khi đó, rollout thành công vẫn chưa chứng minh cấu hình Kubernetes đã được dùng. Kiểm tra tên nguồn, namespace, chính sách fail-fast và một dấu hiệu cấu hình không nhạy cảm theo [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html).
+Some configuration loading modes let the application continue with other sources if a ConfigMap fails to load. In that case, a successful rollout still does not prove Kubernetes configuration was used. Verify source name, namespace, fail-fast policy, and a non-sensitive configuration marker per [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html).
 
-Không dump Secret, token ServiceAccount hoặc toàn bộ Environment để chứng minh cấu hình đã vào. Hãy quan sát sự tồn tại hoặc mã phiên bản cấu hình không nhạy cảm do ứng dụng chủ động công bố.
+Do not dump Secrets, ServiceAccount tokens, or the entire `Environment` to prove configuration loaded. Instead, observe the presence of non-sensitive configuration markers intentionally exposed by the application.
 
-### 7.2. DiscoveryClient không trả instance hoặc lời gọi bị lỗi
+### 7.2. DiscoveryClient Returns No Instances or Calls Fail
 
-Trước hết xác định caller nằm trong IDE hay trong Pod. Truy cập API server thành công không chứng minh caller có route tới địa chỉ Pod nhận từ discovery.
+First establish whether the caller runs in the IDE or inside a Pod. Successfully reaching the API server does not prove the caller has a route to Pod IPs returned by discovery.
 
-Kiểm tra lớp Kubernetes:
+Check the Kubernetes layer:
 
 ~~~powershell
 kubectl --context $KubeContext -n $LabNamespace get service sck-demo
@@ -390,39 +390,39 @@ kubectl --context $KubeContext -n $LabNamespace get pods -l $Selector --show-lab
 kubectl --context $KubeContext -n $LabNamespace get endpointslices -l kubernetes.io/service-name=sck-demo -o yaml
 ~~~
 
-Đối chiếu selector, cổng, địa chỉ backend và condition `ready` trong EndpointSlice; xem [EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
+Inspect selectors, ports, backend addresses, and the `ready` condition inside the EndpointSlice; see [EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
 
-Sau đó mới kiểm tra namespace, bộ lọc service, quyền đọc tài nguyên và cơ chế endpoint mà DiscoveryClient đang dùng. Một client dùng Endpoints và một client bật EndpointSlice có yêu cầu API/RBAC khác nhau; xem [DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+Next inspect the namespace, service filters, resource read permissions, and endpoint mode `DiscoveryClient` uses. A client using `Endpoints` and one with `EndpointSlice` enabled have different API/RBAC requirements; see [DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Nếu Spring Cloud LoadBalancer thông báo không có instance, xem đó là triệu chứng phía client: cần chứng minh dữ liệu discovery đầu vào và cách chọn service ID trước khi thay thuật toán cân bằng tải. Không suy từ log load balancer rằng Deployment backend chắc chắn đã hỏng.
+If Spring Cloud LoadBalancer reports no instances, treat it as a client-side symptom: verify discovery input data and service ID selection before swapping load-balancing algorithms. Do not conclude from load-balancer logs alone that the backend Deployment is broken.
 
-### 7.3. Configuration Watcher có log nhưng ứng dụng chưa đổi cấu hình
+### 7.3. Configuration Watcher Logs Activity, Yet Application Config Unchanged
 
-Quan sát theo chuỗi:
+Trace the sequence:
 
-1. ConfigMap/Secret đúng nguồn đã thay đổi.
-2. Watcher quan sát đúng namespace và chọn nguồn đó.
-3. Watcher tìm đúng các instance cần thông báo.
-4. Thông báo refresh đến được từng instance.
-5. Ứng dụng đọc lại nguồn phù hợp và hành vi thay đổi như kỳ vọng.
+1. The targeted ConfigMap/Secret actually changed.
+2. The watcher watches the right namespace and matches that source.
+3. The watcher discovers the right instances to notify.
+4. Refresh notifications reach every instance.
+5. The application reloads the matching source and behavior changes as expected.
 
-Nếu đã triển khai watcher, lấy đúng tên Deployment và selector từ manifest của nó rồi đọc log theo cùng quy trình nhiều replica ở phần 4. So sánh timestamp log watcher với log của **từng** instance ứng dụng.
+If a watcher is deployed, get its exact Deployment name and selector from its manifest and read logs using the multi-replica workflow in Section 4. Compare watcher log timestamps against the logs of **each** application instance.
 
-Cơ chế HTTP của Configuration Watcher sử dụng discovery để gửi yêu cầu refresh tới các instance phù hợp. Quy tắc chọn nguồn và cách cấu hình cần đối chiếu đúng phiên bản ở [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+Configuration Watcher's HTTP mode uses discovery to send refresh requests to matching instances. Source selection rules and configuration options must be checked against your exact version at [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Thay đổi dữ liệu ConfigMap thường không làm Pod template thay đổi, nên không nhất thiết có revision Deployment mới. ResourceVersion mới chỉ chứng minh đối tượng Kubernetes đổi, chưa chứng minh bean đã nhận cấu hình.
+Changing ConfigMap data normally does not change the Pod template, so a new Deployment revision is not necessarily created. A new `resourceVersion` only proves the Kubernetes object changed, not that beans received the updated configuration.
 
-Nếu ứng dụng lấy cấu hình từ biến môi trường của container, thay ConfigMap không cập nhật environment của tiến trình đang chạy. Cần tạo lại container bằng quy trình phù hợp; xem [các cách sử dụng ConfigMap](https://kubernetes.io/docs/concepts/configuration/configmap/). Đừng dùng một rollout không đổi làm bằng chứng rằng refresh đã thành công.
+If the application gets configuration from container environment variables, editing the ConfigMap never updates a running process's environment. Containers must be recreated via an appropriate workflow; see [ConfigMap usage modes](https://kubernetes.io/docs/concepts/configuration/configmap/). Never treat an unchanged rollout as proof that a refresh succeeded.
 
-## 8. Thực hành: rollout kẹt trong khi ứng dụng vẫn có Pod khỏe
+## 8. Hands-On: Rollout Stuck While Healthy Pods Still Serve
 
-Bài thực hành tạo lỗi readiness để quan sát một tình huống dễ bị bỏ sót: JVM mới vẫn chạy, log khởi động có vẻ bình thường, nhưng Kubernetes chưa đưa Pod mới vào trạng thái sẵn sàng.
+This exercise induces a readiness failure to observe an easily overlooked scenario: the new JVM still starts, startup logs look fine, yet Kubernetes never marks the new Pod ready.
 
-### 8.1. Thiết lập baseline trên workload lab
+### 8.1. Establishing a Baseline on the Lab Workload
 
-Trước khi thay đổi, ghi lại số replica, strategy, deadline và readiness hiện tại. Nếu workload do GitOps hoặc công cụ khác điều hòa, thực hiện bài tập trong bản sao lab để các thay đổi không bị ghi đè giữa chừng.
+Before making changes, record the current replica count, strategy, deadline, and readiness setup. If the workload is reconciled by GitOps or another controller, run this exercise on a lab copy so changes are not overwritten mid-test.
 
-Tạo `observation-policy-patch.yaml`:
+Create `observation-policy-patch.yaml`:
 
 ~~~yaml
 spec:
@@ -437,16 +437,16 @@ spec:
       maxUnavailable: 0
 ~~~
 
-Áp dụng:
+Apply:
 
 ~~~powershell
 kubectl --context $KubeContext -n $LabNamespace patch deployment $DeploymentName --type=merge --patch-file=observation-policy-patch.yaml
 kubectl --context $KubeContext -n $LabNamespace rollout status "deployment/$DeploymentName" --timeout=180s
 ~~~
 
-Chỉ tiếp tục khi baseline khỏe, hai replica đạt available và readiness đang trỏ đúng endpoint. Nếu thao tác này thất bại, điều tra baseline trước.
+Continue only when the baseline is healthy, two replicas are available, and readiness points to the right endpoint. If this step fails, troubleshoot the baseline first.
 
-Ghi revision có Pod template khỏe:
+Record the revision with the healthy Pod template:
 
 ~~~powershell
 $BaselineDeployment = kubectl --context $KubeContext -n $LabNamespace get deployment $DeploymentName -o json | ConvertFrom-Json
@@ -455,27 +455,27 @@ $HealthyRevision
 kubectl --context $KubeContext -n $LabNamespace rollout history "deployment/$DeploymentName" --revision=$HealthyRevision
 ~~~
 
-Revision này được dùng làm đích phục hồi. Không để một người hoặc một automation khác cập nhật Deployment trong lúc thực hiện.
+This revision will be your recovery target. Ensure no other person or automation updates the Deployment during this exercise.
 
-### 8.2. Mở các cửa sổ quan sát
+### 8.2. Opening Observation Windows
 
-Trong terminal thứ nhất:
+In the first terminal:
 
 ~~~powershell
 kubectl --context $KubeContext -n $LabNamespace get pods -l $Selector -w -o wide
 ~~~
 
-Trong terminal thứ hai:
+In the second terminal:
 
 ~~~powershell
 kubectl --context $KubeContext -n $LabNamespace events --watch
 ~~~
 
-Đặt lại các biến trong từng terminal. Terminal thứ ba dùng để tạo thay đổi và lấy ảnh chụp trạng thái. Phiên theo dõi không thay thế ảnh chụp cuối cùng khi kết luận.
+Set the variables again in each terminal. Use a third terminal to apply changes and capture state snapshots. Streaming watch sessions do not replace final snapshots when drawing conclusions.
 
-### 8.3. Làm readiness trỏ vào đường dẫn không tồn tại
+### 8.3. Pointing Readiness to a Nonexistent Path
 
-Tạo `bad-readiness-patch.yaml`:
+Create `bad-readiness-patch.yaml`:
 
 ~~~yaml
 spec:
@@ -492,20 +492,20 @@ spec:
             failureThreshold: 3
 ~~~
 
-Trong baseline của bài, readiness dùng HTTP GET và container tên `app`. Nếu workload của bạn có cấu hình probe khác, dùng bản sao phù hợp trước khi áp dụng patch.
+In this lesson's baseline, readiness uses HTTP GET and the container is named `app`. If your workload uses a different probe setup, adapt a copy before applying the patch.
 
 ~~~powershell
 kubectl --context $KubeContext -n $LabNamespace patch deployment $DeploymentName --type=strategic --patch-file=bad-readiness-patch.yaml
 kubectl --context $KubeContext -n $LabNamespace rollout status "deployment/$DeploymentName" --timeout=30s
 ~~~
 
-Strategic merge ghép danh sách container theo `name` nên patch này sửa container `app` và giữ các container khác. Dùng tệp patch cũng tránh lỗi escape chuỗi JSON giữa các shell; xem [kubectl patch](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_patch/).
+Strategic merge matches container entries by `name`, updating the `app` container while keeping others intact. Using a patch file also avoids JSON string-escaping issues across shells; see [kubectl patch](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_patch/).
 
-Khoảng chờ 30 giây chỉ dành cho client; chưa đủ để mặc định kết luận đã vượt deadline 120 giây ở controller.
+The 30-second wait is solely for the client; it is not long enough to assume the controller's 120-second deadline has elapsed.
 
-### 8.4. Ghép các nguồn bằng chứng
+### 8.4. Correlating the Evidence Sources
 
-Lấy trạng thái mới:
+Fetch the new state:
 
 ~~~powershell
 kubectl --context $KubeContext -n $LabNamespace get replicasets -l $Selector -o wide
@@ -513,7 +513,7 @@ kubectl --context $KubeContext -n $LabNamespace get pods -l $Selector -o wide
 kubectl --context $KubeContext -n $LabNamespace describe deployment $DeploymentName
 ~~~
 
-Chọn Pod của ReplicaSet mới, cập nhật `$PodName`, rồi đọc:
+Pick the Pod from the new ReplicaSet, update `$PodName`, and read:
 
 ~~~powershell
 kubectl --context $KubeContext -n $LabNamespace describe pod $PodName
@@ -521,18 +521,18 @@ kubectl --context $KubeContext -n $LabNamespace logs $PodName -c $ContainerName 
 kubectl --context $KubeContext -n $LabNamespace events --for "pod/$PodName"
 ~~~
 
-Trong điều kiện baseline không có lỗi khác, có thể thấy:
+Assuming no other baseline errors, you should see:
 
-| Nguồn | Bằng chứng kỳ vọng |
+| Source | Expected evidence |
 | --- | --- |
-| Pod cũ | Hai Pod vẫn Ready |
-| Pod mới | Container chạy nhưng readiness không đạt |
-| Log Spring của Pod mới | Ứng dụng khởi động được, không nhất thiết có stack trace |
-| Event của Pod mới | Readiness probe nhận HTTP 404 |
-| ReplicaSet | Có nhóm cũ và nhóm mới |
-| Rollout | Chờ Pod mới available, chưa hoàn tất |
+| Old Pods | Two Pods remain Ready |
+| New Pod | Container runs, but readiness fails |
+| Spring logs of new Pod | Application starts cleanly; not necessarily any stack trace |
+| Events of new Pod | Readiness probe receives HTTP 404 |
+| ReplicaSets | Both old and new groups present |
+| Rollout | Waiting for new Pod to become available; incomplete |
 
-Với hai replica mong muốn, `maxSurge=1` và `maxUnavailable=0`, ảnh chụp có thể có ba Pod: hai cũ available và một mới chưa Ready. Các giá trị minh họa:
+With two desired replicas, `maxSurge=1`, and `maxUnavailable=0`, a snapshot may show three Pods: two old available Pods and one new unready Pod. Illustrative numbers:
 
 ~~~text
 spec.replicas:             2
@@ -542,22 +542,22 @@ status.readyReplicas:      2
 status.availableReplicas:  2
 ~~~
 
-Đây là ảnh chụp một thời điểm, không phải mọi lần chạy đều phải hiện đúng cùng số ở mọi giây. Nó cho thấy vì sao “vẫn có hai Pod Ready” chưa đủ để chứng minh rollout bản mới hoàn tất.
+This is a point-in-time snapshot; not every run displays identical numbers every second. It demonstrates why "two Pods are still Ready" does not prove the new rollout finished.
 
-Readiness thất bại tự nó không yêu cầu kubelet restart container. Nếu liveness và startup vẫn khỏe, restartCount có thể giữ nguyên. Startup/liveness thất bại có hệ quả khác; xem [các loại probe](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
+Readiness failure alone does not cause kubelet to restart the container. As long as liveness and startup stay healthy, `restartCount` can remain unchanged. Startup/liveness failures have different consequences; see [probe types](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
 
-Sau khi không có tiến triển đủ lâu, kiểm tra lại condition:
+After enough time passes without progress, inspect conditions again:
 
 ~~~powershell
 kubectl --context $KubeContext -n $LabNamespace rollout status "deployment/$DeploymentName" --timeout=180s
 kubectl --context $KubeContext -n $LabNamespace describe deployment $DeploymentName
 ~~~
 
-Có thể thấy `Progressing=False`, reason `ProgressDeadlineExceeded` trong khi `Available=True` vẫn tồn tại nhờ Pod cũ. Đừng xóa các Pod cũ để “ép” bản mới nhận traffic; hãy sửa readiness.
+You can observe `Progressing=False` with reason `ProgressDeadlineExceeded` while `Available=True` persists thanks to the old Pods. Do not delete old Pods to "force" the new release to take traffic; fix the readiness probe.
 
-### 8.5. Phục hồi và xác nhận
+### 8.5. Recovering and Confirming
 
-Sau khi đã thu thập bằng chứng, phục hồi Pod template đã ghi nhận:
+After gathering evidence, restore the recorded Pod template:
 
 ~~~powershell
 kubectl --context $KubeContext -n $LabNamespace rollout undo "deployment/$DeploymentName" --to-revision=$HealthyRevision
@@ -565,27 +565,27 @@ kubectl --context $KubeContext -n $LabNamespace rollout status "deployment/$Depl
 kubectl --context $KubeContext -n $LabNamespace get pods -l $Selector -o wide
 ~~~
 
-`rollout undo` phụ thuộc lịch sử revision còn được giữ; xem [kubectl rollout undo](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_rollout/kubectl_rollout_undo/).
+`rollout undo` depends on retained revision history; see [kubectl rollout undo](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_rollout/kubectl_rollout_undo/).
 
-Undo phục hồi Pod template, không hoàn tác mọi thay đổi của Deployment và không phục hồi nội dung ConfigMap/Secret bên ngoài. Số replica, policy quan sát hoặc dữ liệu cấu hình được đổi riêng phải được khôi phục riêng nếu cần. Không mặc định revision hiện tại sau phục hồi sẽ mang số cũ.
+Undo restores the Pod template; it does not revert all Deployment fields and does not revert external ConfigMap/Secret contents. Replica counts, observation policies, or configuration data changed separately must be restored separately if needed. Do not assume the restored revision keeps the old revision number.
 
-Kiểm tra readiness đã đúng và thử một endpoint nghiệp vụ của ứng dụng. Nếu Service chỉ phục vụ Pod cũ trước đó, chỉ kiểm tra HTTP thành công trong lúc rollout kẹt sẽ bỏ sót lỗi; sau phục hồi cần xác nhận cả revision/template đang chạy.
+Verify readiness is accurate and test a business endpoint. If the Service was only serving old Pods earlier, checking HTTP success during a stalled rollout would miss the failure; after recovery, confirm both the running revision/template and behavior.
 
-Cuối bài, dừng các terminal watch bằng `Ctrl+C`, đưa cấu hình workload về trạng thái mong muốn đã ghi ở baseline và bỏ các patch gây lỗi khỏi quy trình apply thường ngày.
+At the end of the exercise, stop the watch terminals with `Ctrl+C`, return the workload configuration to the documented baseline state, and remove the fault-inducing patches from regular apply workflows.
 
-## 9. Ghi log Spring đủ để liên kết các bằng chứng
+## 9. Writing Spring Logs Sufficient to Link Evidence
 
-### 9.1. Ghi thông tin nhận dạng có chủ đích
+### 9.1. Logging Identity Information Deliberately
 
-Một dòng log tốt phục vụ điều tra nên cho biết:
+A useful diagnostic log line should convey:
 
-- Tên ứng dụng và build đang chạy.
-- Pod, namespace hoặc thông tin đủ để nối với metadata Kubernetes.
-- Thành phần đang xử lý: config, discovery, refresh hoặc nghiệp vụ.
-- Kết quả và mã tương quan khi có.
-- Thông báo lỗi đủ chẩn đoán, đã loại dữ liệu nhạy cảm.
+- Application name and running build.
+- Pod, namespace, or enough fields to link back to Kubernetes metadata.
+- Subsystem involved: config, discovery, refresh, or business logic.
+- Outcome and correlation ID when available.
+- A diagnostic error message stripped of sensitive data.
 
-Có thể đưa metadata vào Pod bằng Downward API:
+Metadata can be passed into the Pod via the Downward API:
 
 ~~~yaml
 env:
@@ -601,9 +601,9 @@ env:
     value: "dev-002"
 ~~~
 
-Đây là đoạn đặt dưới container trong manifest, không phải một tài nguyên độc lập. `APP_BUILD` cần được quy trình build/deploy gán đúng; một giá trị tự khai báo không thay thế image digest.
+This snippet sits under a container in the manifest, not as a standalone resource. `APP_BUILD` must be set accurately by the build/deploy pipeline; a self-declared value does not replace an image digest.
 
-Ví dụ lớp Java bổ sung vào package của ứng dụng Spring Boot:
+Example Java class added to your Spring Boot application's package:
 
 ~~~java
 package com.example.sckdemo;
@@ -634,97 +634,97 @@ public class ObservationConfiguration {
 }
 ~~~
 
-Dòng này hỗ trợ liên kết lần chạy JVM với workload. Nó không chứng minh nguồn cấu hình Kubernetes đã được đọc hoặc ứng dụng đã sẵn sàng phục vụ; các phép kiểm tra đó cần bằng chứng riêng.
+This line helps link a JVM run to its workload. It does not prove Kubernetes configuration sources were read or that the application is ready to serve; those checks need separate evidence.
 
-### 9.2. Bật mức log có giới hạn
+### 9.2. Enabling Scoped Log Levels
 
-Cấu hình khởi đầu:
+Starter configuration:
 
 ~~~properties
 logging.level.root=INFO
 logging.level.org.springframework.cloud.kubernetes=DEBUG
 ~~~
 
-Chỉ bật DEBUG của package liên quan trong thời gian tái hiện lỗi. Xác nhận tên logger ở phiên bản đang dùng và đưa lại mức bình thường khi đã đủ bằng chứng. Việc thêm cấu hình log vào Pod template có thể tự tạo rollout mới; ghi nhận thay đổi này trong timeline.
+Enable DEBUG on the relevant package only while reproducing an issue. Verify logger names in your active version and revert to normal levels once evidence is collected. Adding logging configuration to the Pod template triggers a new rollout of its own; note that change in your timeline.
 
-Spring Boot hỗ trợ cấu hình mức log theo logger và mặc định có console logging; xem [logging của Spring Boot](https://docs.spring.io/spring-boot/reference/features/logging.html).
+Spring Boot supports per-logger level configuration and enables console logging by default; see [Spring Boot Logging](https://docs.spring.io/spring-boot/reference/features/logging.html).
 
-Không bật TRACE toàn bộ HTTP client hoặc in request header để tìm lỗi 403; cách đó có thể đưa token, cookie hoặc Secret vào log. Thường thông tin method, resource, namespace, status code và danh tính workload đã đủ để bắt đầu kiểm tra quyền.
+Do not turn on full HTTP client TRACE logging or dump request headers to hunt down a 403 error; that can leak tokens, cookies, or Secrets into logs. Usually method, resource, namespace, status code, and workload identity are plenty to begin permission checks.
 
-## 10. Quy trình chẩn đoán dùng trong vòng lặp phát triển
+## 10. Diagnostic Workflow for the Development Loop
 
-### 10.1. Thứ tự kiểm tra khi bản mới chưa phục vụ
+### 10.1. Inspection Order When a New Release Is Not Serving
 
-1. **Chốt phạm vi:** context, namespace, Deployment, thời điểm và thay đổi gần nhất.
-2. **Chốt đối tượng:** revision/template, ReplicaSet, Pod UID, container và imageID.
-3. **Đọc trạng thái:** scheduling, container state, restartCount, readiness và condition Deployment.
-4. **Đọc event:** bắt đầu với đối tượng lỗi, mở rộng lên ReplicaSet/Deployment khi cần.
-5. **Đọc log:** container hiện tại; thêm `--previous` nếu container đã restart.
-6. **Đặt giả thuyết:** tài nguyên nào, request nào hoặc probe nào đang thất bại.
-7. **Thay đổi có mục đích:** sửa một nguyên nhân đã có bằng chứng, ghi lại thời điểm.
-8. **Kiểm chứng:** rollout đúng revision, Pod khỏe, hành vi nghiệp vụ và tích hợp đúng.
+1. **Lock scope:** context, namespace, Deployment, timestamp, and most recent change.
+2. **Lock target objects:** revision/template, ReplicaSet, Pod UID, container, and `imageID`.
+3. **Read status:** scheduling, container state, `restartCount`, readiness, and Deployment conditions.
+4. **Read events:** start with the failing object, expand up to ReplicaSet/Deployment as needed.
+5. **Read logs:** current container; add `--previous` if the container restarted.
+6. **Form a hypothesis:** which resource, request, or probe is failing.
+7. **Make a targeted change:** fix one evidence-backed cause and record the timestamp.
+8. **Verify:** rollout completes on the right revision, Pod is healthy, and business/integration behavior is correct.
 
-Nếu Pod chưa được tạo, ưu tiên Deployment/ReplicaSet và event; không tiếp tục chạy logs trên một tên Pod không tồn tại. Nếu JVM chưa chạy, event về image/volume/init container thường hữu ích hơn việc đổi log level Spring.
+If no Pod has been created yet, focus on the Deployment/ReplicaSet and events; do not keep running `logs` against a nonexistent Pod name. If the JVM has not started, image/volume/init-container events are far more informative than tuning Spring log levels.
 
-### 10.2. Bảng định hướng nhanh
+### 10.2. Quick Triage Table
 
-| Triệu chứng | Bằng chứng đầu tiên | Bước kiểm tra tiếp |
+| Symptom | First evidence to check | Next step |
 | --- | --- | --- |
-| Chưa có Pod mới | Condition Deployment và describe ReplicaSet | Quota, policy, trạng thái controller |
-| Pod Pending | Describe Pod và FailedScheduling | Requests, node, affinity/taint |
-| Image không chạy | Waiting reason và event pull | Tag, registry, quyền pull, image đã load vào node |
-| Container restart | Last State và log previous | Lỗi khởi động, OOM, probe hoặc kết thúc tiến trình |
-| JVM chạy, Pod chưa Ready | Event probe và cấu hình readiness | Cổng, URL, bảo vệ endpoint và tình trạng ứng dụng |
-| Client nhận 403 khi đọc API | Log có verb/resource/namespace | ServiceAccount và quyền tương ứng |
-| Discovery trả rỗng | Log caller và trạng thái backend | Service selector, namespace, bộ lọc và quyền API |
-| Refresh chỉ tác động một replica | Log watcher cùng từng Pod | Danh sách instance, kết nối và nguồn cấu hình |
-| Rollout báo thành công, giá trị vẫn sai | Marker cấu hình và hành vi ứng dụng | Nguồn cấu hình, ưu tiên và cơ chế cập nhật |
-| Watch/log không có dữ liệu | Lệnh, selector và quyền quan sát | Đúng context, đúng Pod/container, lịch sử còn được giữ |
+| No new Pod created | Deployment conditions and ReplicaSet describe | Quotas, policies, controller status |
+| Pod Pending | Pod describe and `FailedScheduling` | Requests, nodes, affinity/taints |
+| Image fails to run | Waiting reason and pull events | Tag, registry, pull credentials, image loaded onto node |
+| Container restarts | Last State and `--previous` logs | Startup errors, OOM, probes, or process exit |
+| JVM running, Pod not Ready | Probe events and readiness config | Port, URL, endpoint security, and app state |
+| Client receives 403 calling API | Logs showing verb/resource/namespace | ServiceAccount and corresponding permissions |
+| Discovery returns empty | Caller logs and backend status | Service selector, namespace, filters, and API permissions |
+| Refresh affects only one replica | Watcher logs and per-Pod logs | Instance list, connectivity, and config sources |
+| Rollout reports success, values still wrong | Config markers and app behavior | Config sources, precedence, and update mechanics |
+| Watch/logs yield no data | Command, selector, and observer permissions | Exact context, Pod/container, retained history |
 
-Nếu nghi thiếu CPU hoặc memory, `kubectl top pods` chỉ hữu ích khi cụm đã có metrics API hoạt động. Không có metrics không làm mất giá trị của Events, Last State và các giới hạn tài nguyên trong manifest.
+If you suspect CPU or memory exhaustion, `kubectl top pods` is only useful when the cluster has an active metrics API. Lacking metrics does not diminish the value of Events, Last State, and manifest resource limits.
 
-### 10.3. Mẫu ghi nhận kết quả điều tra
+### 10.3. Investigation Summary Template
 
 ~~~text
 Context / namespace:
 Deployment / revision / generation:
-Thay đổi gần nhất và thời điểm UTC:
+Most recent change and UTC timestamp:
 Pod name / UID / container:
 Image / imageID:
 
-Triệu chứng:
-Event liên quan, số lần và thời điểm:
-Trạng thái container hiện tại / lần trước:
-Log liên quan, nguồn và timestamp:
+Symptom:
+Related events, count, and timestamps:
+Current / previous container state:
+Related logs, source, and timestamp:
 
-Giả thuyết:
-Bằng chứng ủng hộ:
-Bằng chứng còn thiếu:
-Thay đổi đã thực hiện:
+Hypothesis:
+Supporting evidence:
+Missing evidence:
+Change applied:
 
-Kết quả rollout và revision đã xác nhận:
-Kết quả health:
-Kết quả hành vi nghiệp vụ / config / discovery / refresh:
-Giới hạn của kết luận:
+Confirmed rollout and revision result:
+Health result:
+Business / config / discovery / refresh behavior result:
+Limits of conclusion:
 ~~~
 
-Mẫu này giúp người khác kiểm tra lại lập luận mà không cần đọc toàn bộ terminal. Chỉ đính kèm đoạn log liên quan, đã loại dữ liệu nhạy cảm; nếu chia sẻ bản xuất manifest, rà soát cả giá trị environment được khai báo trực tiếp.
+This template lets others review your reasoning without reading your entire terminal scrollback. Attach only relevant log snippets stripped of sensitive data; if sharing manifest exports, also scrub inline environment variable values.
 
-## 11. Tiêu chí hoàn thành
+## 11. Completion Criteria
 
-Bạn hoàn thành bài học khi thực hiện được những việc sau trên workload lab:
+You have completed this lesson when you can perform the following on your lab workload:
 
-- [ ] Chỉ đúng context, namespace, Deployment và Pod cần quan sát.
-- [ ] Phân biệt được revision, ReplicaSet, Pod UID và lần chạy container.
-- [ ] Đọc log có timestamp và nhận diện nguồn khi có nhiều replica.
-- [ ] Dùng được `--previous` và giải thích trường hợp không có log trước.
-- [ ] Tìm được event của Pod lỗi và biết khi nào phải xem thêm ReplicaSet.
-- [ ] Phân biệt được `Running`, `Ready`, `Available` và rollout hoàn tất.
-- [ ] Giải thích được client timeout khác progress deadline như thế nào.
-- [ ] Tái hiện lỗi readiness, chứng minh bản cũ vẫn khỏe nhưng bản mới chưa available.
-- [ ] Phục hồi Pod template khỏe và kiểm chứng lại rollout cùng hành vi ứng dụng.
-- [ ] Phân biệt được lỗi RBAC của workload với lỗi quyền quan sát của người chạy kubectl.
-- [ ] Biết rằng log watcher hoặc rollout thành công chưa đủ chứng minh refresh cấu hình.
-- [ ] Giữ log và bằng chứng đủ dùng mà không để lộ Secret.
+- [ ] Point to the exact context, namespace, Deployment, and Pod to observe.
+- [ ] Distinguish revision, ReplicaSet, Pod UID, and container incarnation.
+- [ ] Read timestamped logs and identify sources across multiple replicas.
+- [ ] Use `--previous` and explain cases where no prior logs exist.
+- [ ] Locate events for a failing Pod and know when to inspect the ReplicaSet as well.
+- [ ] Distinguish `Running`, `Ready`, `Available`, and a completed rollout.
+- [ ] Explain how a client timeout differs from `progressDeadlineSeconds`.
+- [ ] Reproduce a readiness failure, proving old Pods stay healthy while the new revision is not available.
+- [ ] Restore a healthy Pod template and re-verify both rollout and application behavior.
+- [ ] Separate workload RBAC errors from `kubectl` observer permission errors.
+- [ ] Recognize that watcher logs or a successful rollout alone do not prove configuration refresh.
+- [ ] Retain sufficient logs and evidence without exposing Secrets.
 
-Một kết luận tốt có thể viết: “Revision mới tạo được JVM nhưng chưa available vì readiness nhận HTTP 404; hai Pod cũ vẫn phục vụ. Sau khi phục hồi probe đúng, rollout hoàn tất và endpoint nghiệp vụ hoạt động.” Kết luận đó nêu rõ đối tượng, nguyên nhân, bằng chứng và kết quả kiểm chứng.
+A solid conclusion reads: "The new revision starts the JVM but never becomes available because readiness receives HTTP 404; two old Pods continue serving. After restoring the probe path, the rollout completes and business endpoints work." That conclusion states the target object, root cause, evidence, and verification outcome clearly.

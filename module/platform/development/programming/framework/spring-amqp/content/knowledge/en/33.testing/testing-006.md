@@ -1,20 +1,20 @@
-# LatchCountDownAndCallRealMethodAnswer và chờ kết quả không đồng bộ
+# LatchCountDownAndCallRealMethodAnswer and Waiting for Asynchronous Outcomes
 
-> **Chương:** Kiểm thử. **Phạm vi:** trong **SPRING_AMQP**, ứng dụng gửi message bằng `RabbitTemplate`, định tuyến qua exchange/queue/binding và xử lý bằng `@RabbitListener`. Bài này tập trung vào cách **đợi listener bất đồng bộ chạy thật** bằng `LatchCountDownAndCallRealMethodAnswer` của `spring-rabbit-test`, thay cho `Thread.sleep(...)`; đồng thời phân biệt việc *listener đã được gọi*, *nghiệp vụ thành công* và *broker đã xác nhận giao nhận*.
+> **Chapter:** Testing. **Scope:** in **SPRING_AMQP**, applications send messages via `RabbitTemplate`, route through exchanges/queues/bindings, and process them with `@RabbitListener`. This lesson focuses on **waiting for an asynchronous listener to actually execute** using `LatchCountDownAndCallRealMethodAnswer` from `spring-rabbit-test` instead of `Thread.sleep(...)`, while distinguishing between *the listener was invoked*, *the business logic succeeded*, and *the broker acknowledged delivery*.
 
-## 1. Bài toán: test kết thúc trước khi listener kịp chạy
+## 1. The Problem: The Test Finishes Before the Listener Runs
 
-Giả sử `OrderPublisher` gửi event `order.created` đến direct exchange `orders.events` với routing key `created`. Exchange định tuyến event sang queue `orders.jobs`, còn một Spring `@RabbitListener` chạy trên thread của listener container để cập nhật trạng thái đơn hàng.
+Suppose `OrderPublisher` sends event `order.created` to direct exchange `orders.events` with routing key `created`. The exchange routes the event to queue `orders.jobs`, and a Spring `@RabbitListener` runs on the listener container thread to update the order status.
 
-Một bài kiểm thử ngây thơ thường có dạng:
+A naive test often looks like this:
 
 ```java
-// Ví dụ CHƯA ĐÚNG về đồng bộ giữa hai thread:
+// INCORRECT example of synchronizing across two threads:
 rabbitTemplate.convertAndSend("orders.events", "created", "order-42");
 verify(orderListener).handle("order-42", "created");
 ```
 
-Ngay sau `convertAndSend(...)`, thread JUnit có thể tiến tới `verify(...)` trong khi consumer **chưa nhận** message. Kết quả là test có lúc pass, có lúc fail tùy lịch thread, thời gian vận chuyển message và tải máy chạy CI. Việc gửi thành công cũng không có nghĩa listener đã xử lý xong.
+Immediately after `convertAndSend(...)`, the JUnit thread can advance to `verify(...)` while the consumer **has not yet received** the message. As a result, the test sometimes passes and sometimes fails depending on thread scheduling, message transit time, and CI load. A successful send also does not mean the listener finished processing.
 
 ```mermaid
 sequenceDiagram
@@ -24,92 +24,92 @@ sequenceDiagram
     participant L as Listener container thread
     T->>P: convertAndSend(order-42)
     P->>Q: basic.publish
-    P-->>T: Trả về
-    T->>T: verify(listener) có thể chạy QUÁ SỚM
-    Q-->>L: Giao message
+    P-->>T: Returns
+    T->>T: verify(listener) may run TOO EARLY
+    Q-->>L: Delivers message
     L->>L: @RabbitListener.handle(...)
 ```
 
-**Cách đúng:** tạo một tín hiệu đồng bộ đếm số lượt listener đã được gọi. `LatchCountDownAndCallRealMethodAnswer` kết hợp Mockito `Answer` và `CountDownLatch` để **gọi method thật**, giảm latch sau các lượt invocation và cho thread test **đợi có timeout**. Sau khi đợi, test tiếp tục kiểm chứng tham số, exception và side effect thật.
+**The right approach:** create a synchronization signal counting how many times the listener was invoked. `LatchCountDownAndCallRealMethodAnswer` combines a Mockito `Answer` and a `CountDownLatch` to **invoke the real method**, count down the latch per invocation, and let the test thread **wait with a timeout**. After waiting, the test proceeds to verify arguments, exceptions, and real side effects.
 
-## 2. Vai trò của `spring-rabbit-test` và bốn thành phần
+## 2. Role of `spring-rabbit-test` and Its Four Components
 
-`spring-rabbit-test` là module hỗ trợ test của Spring AMQP, cung cấp `@RabbitListenerTest`, `RabbitListenerTestHarness`, các Mockito `Answer` và `TestRabbitTemplate`.
+`spring-rabbit-test` is Spring AMQP's test support module, providing `@RabbitListenerTest`, `RabbitListenerTestHarness`, Mockito `Answer` utilities, and `TestRabbitTemplate`.
 
-| Thành phần | Package / API chính | Trách nhiệm |
+| Component | Package / Key API | Responsibility |
 | --- | --- | --- |
-| `@RabbitListenerTest` | `org.springframework.amqp.rabbit.test.RabbitListenerTest` | Thay listener post-processor bằng test harness; bật spy hoặc capture advice |
-| `RabbitListenerTestHarness` | `org.springframework.amqp.rabbit.test.RabbitListenerTestHarness` | Lấy spy theo listener `id`, tạo Answer đúng delegate, thu invocation data |
-| `LatchCountDownAndCallRealMethodAnswer` | `org.springframework.amqp.rabbit.test.mockito` | Mockito Answer cho **method trả về `void`**, gọi method thật và giảm latch |
-| Mockito `doAnswer(...).when(spy)...` | `org.mockito.Mockito` | Gắn Answer vào method trên spy |
-| `answer.await(seconds)` | `boolean await(int timeout)` | Đợi latch về 0 trong số **giây** quy định |
-| `answer.getExceptions()` | `Collection<Exception>`, có thể nullable | Đọc exception của method thật đã được Answer ghi nhận |
+| `@RabbitListenerTest` | `org.springframework.amqp.rabbit.test.RabbitListenerTest` | Replaces the listener post-processor with the test harness; enables spy or capture advice |
+| `RabbitListenerTestHarness` | `org.springframework.amqp.rabbit.test.RabbitListenerTestHarness` | Retrieves spies by listener `id`, creates properly delegated Answers, collects invocation data |
+| `LatchCountDownAndCallRealMethodAnswer` | `org.springframework.amqp.rabbit.test.mockito` | Mockito Answer for **`void`-returning methods**, invokes the real method and counts down a latch |
+| Mockito `doAnswer(...).when(spy)...` | `org.mockito.Mockito` | Attaches the Answer to a method on the spy |
+| `answer.await(seconds)` | `boolean await(int timeout)` | Waits for the latch to reach 0 within the given number of **seconds** |
+| `answer.getExceptions()` | `Collection<Exception>`, possibly nullable | Reads exceptions thrown by the real method and recorded by the Answer |
 
-**Lưu ý về API:** Javadoc hiện hành ghi rõ `await(int timeout)` nhận số **giây** và ném `InterruptedException`. `getLatch()` trả `CountDownLatch` nếu cần dùng API JDK trực tiếp; `getExceptions()` có từ Spring AMQP **2.2.3**. Constructor thủ công `new LatchCountDownAndCallRealMethodAnswer(count, delegate)` có tồn tại, nhưng **khi test `@RabbitListener` qua harness phải ưu tiên `harness.getLatchAnswerFor(id, count)`** để có delegate đúng. <https://docs.spring.io/spring-amqp/reference/testing.html>
+**API note:** current Javadoc states `await(int timeout)` takes **seconds** and throws `InterruptedException`. `getLatch()` returns the underlying `CountDownLatch` if you need direct JDK APIs; `getExceptions()` has been available since Spring AMQP **2.2.3**. The manual constructor `new LatchCountDownAndCallRealMethodAnswer(count, delegate)` exists, but **when testing `@RabbitListener` via the harness, always prefer `harness.getLatchAnswerFor(id, count)`** so the right delegate is wired. <https://docs.spring.io/spring-amqp/reference/testing.html>
 
-### 2.1. Vì sao không chỉ dùng Mockito `verify(timeout(...))`?
+### 2.1. Why Not Just Use Mockito `verify(timeout(...))`?
 
-Mockito có hỗ trợ:
+Mockito supports:
 
 ```java
 verify(spy, timeout(10_000).times(2))
     .handle(anyString(), anyString());
 ```
 
-Kỹ thuật này có ích nếu chỉ muốn đợi số lần invocation. Nhưng `LatchCountDownAndCallRealMethodAnswer` là lựa chọn trực tiếp trong Spring AMQP khi cần đồng thời:
+This technique helps when you only want to wait for an invocation count. However, `LatchCountDownAndCallRealMethodAnswer` is the direct Spring AMQP tool when you simultaneously need to:
 
-- **Gọi implementation thật** thay vì biến listener thành mock không thực hiện logic.
-- Đợi **đủ N lượt** gọi trong một thời hạn xác định.
-- Nhận `getExceptions()` của method thật để biết lỗi không chỉ qua log/container.
-- Sau khi đợi, dùng Mockito `verify(...)` khẳng định **đúng payload và routing key**.
+- **Invoke the real implementation** instead of turning the listener into a no-op stub.
+- Wait for **at least N invocations** within a bounded deadline.
+- Retrieve `getExceptions()` from the real method rather than spotting failures only in logs/containers.
+- After waiting, use Mockito `verify(...)` to assert the **exact payload and routing key**.
 
-Không coi latch là công cụ đo độ trễ end-to-end; nó là **tín hiệu đồng bộ cho test**, không phải publisher confirm, consumer ACK hay transaction manager.
+Never treat a latch as an end-to-end latency benchmark; it is a **test synchronization signal**, not a publisher confirm, consumer ACK, or transaction manager.
 
-### 2.2. Vì sao `Thread.sleep(2000)` thường là anti-pattern?
+### 2.2. Why Is `Thread.sleep(2000)` Usually an Anti-Pattern?
 
-| Chờ bằng `Thread.sleep` | Chờ bằng latch + timeout |
+| Waiting with `Thread.sleep` | Waiting with Latch + Timeout |
 | --- | --- |
-| Luôn đợi đủ 2 giây dù listener đã xong sau 20 ms | Trả về ngay khi đạt đủ lượt |
-| Trên CI chậm có thể quá ngắn, vẫn flake | Có deadline rõ và phản hồi pass/fail |
-| Không chỉ ra listener đã được gọi bao nhiêu lần | `count` mô tả chính xác số invocation mong đợi |
-| Không xác nhận side effect hay exception | Có thể kết hợp `verify` và `getExceptions` |
-| Dễ lãng phí thời gian ở hàng trăm test | Thường giảm thời gian test khi xử lý nhanh |
+| Always waits the full 2 seconds even if the listener finished in 20 ms | Returns immediately once the expected count is reached |
+| Can be too short on slow CI and still flake | Has a clear deadline and pass/fail feedback |
+| Does not indicate how many times the listener ran | `count` specifies the exact expected invocation count |
+| Does not verify side effects or exceptions | Combines cleanly with `verify` and `getExceptions` |
+| Wastes substantial time across hundreds of tests | Typically speeds up suites when processing is fast |
 
-Đợi bằng latch cũng có thể timeout khi broker/consumer gặp lỗi; đó là **thất bại cần điều tra**, không phải lý do tăng timeout vô hạn.
+Waiting on a latch can also time out when the broker or consumer hits a fault; that is a **failure to investigate**, not a reason to raise timeouts indefinitely.
 
-## 3. Các điều kiện để harness hoạt động
+## 3. Conditions for the Harness to Work
 
-`@RabbitListenerTest` thay `RabbitListenerAnnotationBeanPostProcessor` tiêu chuẩn bằng `RabbitListenerTestHarness`. Annotation này có `@EnableRabbit`, giúp đăng ký xử lý `@RabbitListener` trong test context.
+`@RabbitListenerTest` replaces the standard `RabbitListenerAnnotationBeanPostProcessor` with `RabbitListenerTestHarness`. This annotation includes `@EnableRabbit`, enabling `@RabbitListener` processing in the test context.
 
-| Điều kiện | Vì sao |
+| Condition | Why |
 | --- | --- |
-| Có dependency `spring-rabbit-test` ở **test scope** | Class harness và Answer không nằm trong `spring-rabbit` runtime thông thường |
-| Mockito/JUnit ở test classpath | Harness tạo Mockito spy; test dùng `doAnswer`/`verify` |
-| Listener có **`id` tường minh** | Harness tra spy/delegate theo listener ID, không theo queue name |
-| Method `@RabbitListener` **không final** | Final method không thể được spy/advised theo giới hạn của harness |
-| Listener bean được tạo trong context có `@RabbitListenerTest` | Nếu listener đã xử lý bởi post-processor tiêu chuẩn, `harness.getSpy(id)` có thể không tồn tại |
-| `spy=true` | Đây là tùy chọn mặc định, cần để `getSpy(...)` và `doAnswer(...)` hoạt động |
-| Bean/template/container kết nối cùng broker/vhost | Producer gửi vào đúng queue mà listener đang tiêu thụ |
-| Tạo Answer và gắn stub **trước khi publish** | Nếu message tới quá sớm, spy có thể đã xử lý nhưng latch chưa đếm |
-| Test có deadline hợp lý | Test bị kẹt không chờ mãi làm treo CI |
+| `spring-rabbit-test` dependency in **test scope** | Harness and Answer classes are not in normal `spring-rabbit` runtime |
+| Mockito/JUnit on the test classpath | Harness creates Mockito spies; tests use `doAnswer`/`verify` |
+| Listener has an **explicit `id`** | Harness looks up spies/delegates by listener ID, not queue name |
+| `@RabbitListener` method is **non-final** | Final methods cannot be spied/advised due to harness limitations |
+| Listener bean is created in the context with `@RabbitListenerTest` | If processed by the standard post-processor, `harness.getSpy(id)` may be missing |
+| `spy=true` | Default setting, required for `getSpy(...)` and `doAnswer(...)` to work |
+| Beans/template/container connect to the same broker/vhost | Producer sends to the exact queue the listener consumes |
+| Create Answer and attach stub **before publishing** | If messages arrive early, the spy may run before the latch is attached |
+| Test has a reasonable deadline | Hung tests do not block CI forever |
 
-Hai thuộc tính chính của annotation:
+Two main annotation attributes:
 
 ```java
-@RabbitListenerTest(spy = true, capture = false) // Mặc định
+@RabbitListenerTest(spy = true, capture = false) // Default
 
-// Hoặc để thu dữ liệu lời gọi:
+// Or to capture invocation data:
 @RabbitListenerTest(spy = false, capture = true)
 
-// Có thể dùng cả hai:
+// Can enable both:
 @RabbitListenerTest(spy = true, capture = true)
 ```
 
-**Chỉ gắn annotation thực sự cần thiết lên một class cấu hình trong test context.** Tránh để hai cấu hình test độc lập cùng đăng ký những post-processor không rõ thứ tự. `spy=false` sẽ không cung cấp Mockito spy cho `getLatchAnswerFor(...)` theo mẫu bài này; dùng `capture=true` để quan sát invocation bằng cơ chế khác.
+**Only attach the annotation actually needed on a single configuration class in the test context.** Avoid having two independent test configurations register competing post-processors in an unclear order. `spy=false` will not supply a Mockito spy for `getLatchAnswerFor(...)` as shown in this lesson; use `capture=true` to observe invocations via the capture mechanism instead.
 
-## 4. Khai báo dependency cho test
+## 4. Declaring Test Dependencies
 
-Với Maven đã quản lý phiên bản Spring AMQP qua Spring Boot BOM hoặc Spring AMQP BOM:
+With Maven managing Spring AMQP versions via the Spring Boot BOM or Spring AMQP BOM:
 
 ```xml
 <dependency>
@@ -125,32 +125,32 @@ Với Maven đã quản lý phiên bản Spring AMQP qua Spring Boot BOM hoặc 
 </dependency>
 ```
 
-Với Gradle có version management tương ứng:
+With Gradle and matching version management:
 
 ```groovy
 testImplementation 'org.springframework.amqp:spring-rabbit-test'
 testImplementation 'org.springframework.boot:spring-boot-starter-test'
 ```
 
-Phần runtime ứng dụng vẫn cần dependency RabbitMQ/Spring AMQP phù hợp (`spring-boot-starter-amqp` với Boot 3.x hoặc starter RabbitMQ tương ứng với Boot 4.x). **Không hardcode version `spring-rabbit-test` khác dòng với `spring-rabbit`.** Ví dụ bài này hướng tới API `spring-rabbit-test` **3.2/4.x**; nhóm package `org.springframework.amqp.rabbit.test.*` giữ vai trò như tài liệu chính thức.
+The application runtime still needs the appropriate RabbitMQ/Spring AMQP dependency (`spring-boot-starter-amqp` for Boot 3.x or the matching RabbitMQ starter for Boot 4.x). **Never hardcode a `spring-rabbit-test` version from a different line than `spring-rabbit`.** Examples here target `spring-rabbit-test` **3.2/4.x** APIs; packages under `org.springframework.amqp.rabbit.test.*` match the official docs.
 
-### Kiểm thử có cần RabbitMQ thật không?
+### Do Tests Need Real RabbitMQ?
 
-**Bài thực hành chính có.** `RabbitTemplate.convertAndSend(...)` sẽ đi qua broker và container nhận message trên thread riêng. Có thể dùng một RabbitMQ instance cô lập do Testcontainers cung cấp hoặc broker dành riêng cho test. **`@RabbitListenerTest` tự nó không giả lập RabbitMQ** và không khởi chạy broker.
+**For the main hands-on example, yes.** `RabbitTemplate.convertAndSend(...)` goes through the broker and the container receives messages on its own thread. You can use an isolated RabbitMQ instance provided by Testcontainers or a dedicated test broker. **`@RabbitListenerTest` by itself does not simulate RabbitMQ** and does not start a broker.
 
-`TestRabbitTemplate` là công cụ khác cho kiểm thử **không cần broker**: nó tìm listener container và gọi listener ngay trên **test thread**, chỉ hỗ trợ định tuyến cơ bản theo queue name. Nếu dùng `TestRabbitTemplate`, phép thử không còn xác minh mạng, exchange/binding thực hay cơ chế bất đồng bộ giống broker; vì vậy không dùng nó để chứng minh hành vi timing của producer → broker → consumer.
+`TestRabbitTemplate` is a separate tool for **brokerless** testing: it finds the listener container and invokes the listener directly on the **test thread**, supporting only basic routing by queue name. Using `TestRabbitTemplate` means the test no longer verifies networking, real exchanges/bindings, or broker-like async timing; therefore, do not use it to prove producer → broker → consumer timing behavior.
 
-## 5. Ví dụ tích hợp hoàn chỉnh: gửi hai event, đợi hai lần xử lý thật
+## 5. Complete Integration Example: Send Two Events, Await Two Real Executions
 
-Ví dụ sử dụng **JUnit 5 + Spring Boot + Mockito/AssertJ + RabbitMQ thật**. Mục đích là chứng minh listener thực hiện nghiệp vụ và nhận đúng tham số sau khi message đi qua broker.
+This example uses **JUnit 5 + Spring Boot + Mockito/AssertJ + real RabbitMQ**. The goal is to prove the listener executes business logic and receives the exact arguments after messages traverse the broker.
 
-**Topology của bài thử:**
+**Test topology:**
 
-- Exchange: `test.orders.events`, kiểu `direct`.
-- Queue: `AnonymousQueue` với tên ngẫu nhiên, tránh đụng các test song song.
-- Binding: `created` từ exchange tới queue.
-- Listener ID: `ordersLatchListener`, là khóa để `RabbitListenerTestHarness` tìm spy.
-- Listener method: `void handle(String, String)`, lưu payload vào một recorder thread-safe.
+- Exchange: `test.orders.events`, `direct` type.
+- Queue: `AnonymousQueue` with a random name, avoiding collisions in parallel tests.
+- Binding: `created` from the exchange to the queue.
+- Listener ID: `ordersLatchListener`, the key `RabbitListenerTestHarness` uses to look up the spy.
+- Listener method: `void handle(String, String)`, saving payloads into a thread-safe recorder.
 
 ```mermaid
 sequenceDiagram
@@ -174,13 +174,13 @@ sequenceDiagram
     and Test thread
         T->>H: answer.await(10)
     end
-    H-->>T: true khi đủ 2 lượt
-    T->>T: verify spy, kiểm tra exceptions và recorder
+    H-->>T: true once 2 calls finish
+    T->>T: verify spy, check exceptions and recorder
 ```
 
-### 5.1. Cấu hình test và listener
+### 5.1. Test Configuration and Listener
 
-Trong ví dụ này, tất cả các thành phần được đặt trong **một test class** để dễ hình dung; khi triển khai dự án thật có thể tách listener, recorder và cấu hình thành các class riêng. `@SpringBootConfiguration` + `@EnableAutoConfiguration` cung cấp RabbitMQ connection factory/template/admin, còn `@RabbitListenerTest` kích hoạt test harness.
+In this example, all components sit inside **one test class** for clarity; in a real project you can split the listener, recorder, and configuration into separate classes. `@SpringBootConfiguration` + `@EnableAutoConfiguration` provide the RabbitMQ connection factory/template/admin, while `@RabbitListenerTest` activates the test harness.
 
 ```java
 import java.util.List;
@@ -231,7 +231,7 @@ class OrderListenerLatchIT {
         LatchCountDownAndCallRealMethodAnswer answer =
             harness.getLatchAnswerFor("ordersLatchListener", 2);
 
-        // QUAN TRỌNG: gắn Answer trước khi gửi message.
+        // IMPORTANT: attach the Answer before sending messages.
         doAnswer(answer).when(listenerSpy)
             .handle(anyString(), anyString());
 
@@ -240,18 +240,18 @@ class OrderListenerLatchIT {
         rabbitTemplate.convertAndSend(
             "test.orders.events", "created", "A-02");
 
-        // Số 10 tính theo GIÂY; false nghĩa là chưa đạt đủ count.
+        // 10 is in SECONDS; false means the count was not reached.
         assertThat(answer.await(10))
-            .as("Listener phải xử lý 2 lượt trong vòng 10 giây")
+            .as("Listener must process 2 invocations within 10 seconds")
             .isTrue();
 
-        // Latch đủ số lượt KHÔNG tự chứng minh method thành công.
+        // Latch reaching count does NOT by itself prove the method succeeded.
         assertThat(answer.getExceptions()).isNullOrEmpty();
 
         verify(listenerSpy, times(1)).handle("A-01", "created");
         verify(listenerSpy, times(1)).handle("A-02", "created");
 
-        // Chứng minh method thật đã thực sự gọi recorder.
+        // Prove the real method actually called the recorder.
         assertThat(seenOrders.snapshot())
             .containsExactlyInAnyOrder("A-01", "A-02");
     }
@@ -297,7 +297,7 @@ class OrderListenerLatchIT {
             this.recorder = recorder;
         }
 
-        // Cần id rõ ràng và method KHÔNG final.
+        // Requires an explicit id and a NON-final method.
         @RabbitListener(
             id = "ordersLatchListener",
             queues = "#{testOrdersQueue.name}")
@@ -323,51 +323,51 @@ class OrderListenerLatchIT {
 }
 ```
 
-**Yêu cầu để chạy ví dụ:**
+**Requirements to run this example:**
 
-- Broker RabbitMQ thử nghiệm phải lắng nghe cấu hình kết nối của Spring Boot (`spring.rabbitmq.host`/`port`, username và password đối với Boot 3.x).
-- `spring-boot-starter-test`, `spring-rabbit-test` và runtime RabbitMQ/Spring AMQP tương thích có trên classpath.
-- Spring Boot auto-config phải được phép tạo `RabbitTemplate`, `RabbitAdmin` và listener container. `RabbitAdmin` tạo `AnonymousQueue`, exchange và binding khi connection được thiết lập. Nếu dự án tắt auto declaration (`spring.rabbitmq.dynamic=false`) thì phải provision topology trước.
-- `AnonymousQueue` tạo queue không durable, exclusive/auto-delete với tên ngẫu nhiên; nó phù hợp với **integration test**, không phải ví dụ cho queue durable production.
-- Nếu nhiều test class chạy cùng lúc, cần cô lập exchange/queue/vhost phù hợp hoặc dùng tên exchange riêng. Queue có tên ngẫu nhiên tránh tranh consumer giữa các test, nhưng vẫn có thể có cạnh tranh ở resource broker chung.
-- `CopyOnWriteArrayList` là công cụ đơn giản cho test; khi xử lý production, side effect thường là giao dịch database hoặc gọi dịch vụ bên ngoài, phải kiểm tra chúng bằng bằng chứng thật.
+- The test RabbitMQ broker must listen on Spring Boot's connection properties (`spring.rabbitmq.host`/`port`, username and password for Boot 3.x).
+- `spring-boot-starter-test`, `spring-rabbit-test`, and compatible RabbitMQ/Spring AMQP runtime libraries must be on the classpath.
+- Spring Boot auto-config must be enabled to create `RabbitTemplate`, `RabbitAdmin`, and listener containers. `RabbitAdmin` declares the `AnonymousQueue`, exchange, and binding once the connection opens. If auto-declaration is disabled (`spring.rabbitmq.dynamic=false`), provision the topology beforehand.
+- `AnonymousQueue` creates a non-durable, exclusive/auto-delete queue with a random name; it fits **integration tests**, not production durable queues.
+- If multiple test classes run concurrently, isolate exchanges/queues/vhosts properly or use unique exchange names. Random queue names avoid consumer stealing between tests, though shared broker resources can still contend.
+- `CopyOnWriteArrayList` is a simple test helper; in production, side effects are typically database transactions or external calls that must be verified with real evidence.
 
-Để dùng RabbitMQ trong CI, có thể cho test khởi tạo RabbitMQ bằng **Testcontainers** và truyền host/port vào Spring bằng `@DynamicPropertySource`. Phần đó là lớp setup môi trường độc lập với cách dùng `LatchCountDownAndCallRealMethodAnswer`, không bắt buộc cho từng test method.
+To run RabbitMQ in CI, tests can launch RabbitMQ via **Testcontainers** and pass host/port into Spring using `@DynamicPropertySource`. That environment setup is orthogonal to using `LatchCountDownAndCallRealMethodAnswer` and does not need to be repeated per test method.
 
-### 5.2. Từng dòng quan trọng trong test
+### 5.2. Key Lines in the Test Explained
 
-| Đoạn lệnh | Chính xác điều gì xảy ra? |
+| Statement | What Exactly Happens? |
 | --- | --- |
-| `harness.getSpy("ordersLatchListener")` | Lấy Mockito spy theo **listener ID**; không phải tên queue |
-| `harness.getLatchAnswerFor(id, 2)` | Tạo Answer có delegate đúng để gọi method thực; latch bắt đầu với count 2 |
-| `doAnswer(answer).when(spy).handle(...)` | Gắn Answer cho đúng overload và đúng số/thứ tự tham số |
-| `rabbitTemplate.convertAndSend(...)` | Publish vào exchange; **không tự đợi listener xử lý** |
-| `answer.await(10)` | Đợi tối đa 10 giây để nhận đủ hai invocation |
-| `answer.getExceptions()` | Đọc exception mà Answer bắt được khi gọi thực |
-| `verify(spy).handle("A-01", "created")` | Khẳng định đúng payload và routing key đã đi tới listener |
-| `seenOrders.snapshot()` | Khẳng định logic thật đã chạy thay vì chỉ đếm invocation |
+| `harness.getSpy("ordersLatchListener")` | Gets the Mockito spy by **listener ID**, not queue name |
+| `harness.getLatchAnswerFor(id, 2)` | Creates an Answer wired with the proper delegate to invoke the real method; latch starts at 2 |
+| `doAnswer(answer).when(spy).handle(...)` | Attaches the Answer for the exact overload and argument count/types |
+| `rabbitTemplate.convertAndSend(...)` | Publishes to the exchange; **does not wait for the listener** |
+| `answer.await(10)` | Waits up to 10 seconds to observe two invocations |
+| `answer.getExceptions()` | Reads exceptions captured by the Answer during real execution |
+| `verify(spy).handle("A-01", "created")` | Confirms the exact payload and routing key reached the listener |
+| `seenOrders.snapshot()` | Confirms real logic executed instead of merely counting invocations |
 
-Nếu dùng `verify(spy, times(2)).handle(anyString(), anyString())` thay cho verify từng payload, test chỉ biết có **hai lời gọi**, không đảm bảo hai event **khác nhau**. Với queue có redelivery, một event có thể bị xử lý hai lần và làm latch về 0 dù event thứ hai chưa từng tới listener.
+If you used `verify(spy, times(2)).handle(anyString(), anyString())` instead of verifying each payload, the test only knows **two calls** occurred, not that two **distinct** events arrived. On a queue with redelivery, one event could be processed twice and satisfy the latch even though the second event never arrived.
 
-## 6. Vì sao phải dùng `getLatchAnswerFor(...)` chứ không tự `new Answer`?
+## 6. Why Use `getLatchAnswerFor(...)` Instead of `new Answer`?
 
-Theo Javadoc, `LatchCountDownAndCallRealMethodAnswer` là một `Mockito Answer` có constructor nhận `count` và **delegate**. Harness sử dụng một **spy proxy** bao quanh listener, nên “real method” cần được gọi trên đúng listener thật (delegate), không tùy tiện gọi trên spy/proxy rồi tạo vòng gọi đệ quy.
+According to Javadoc, `LatchCountDownAndCallRealMethodAnswer` is a `Mockito Answer` whose constructor accepts `count` and a **delegate**. The harness wraps the listener in a **spy proxy**, so the "real method" must be invoked on the actual underlying listener (the delegate) rather than arbitrarily calling back into the spy/proxy and causing infinite recursion.
 
-Sơ đồ quan hệ:
+Relationship diagram:
 
 ```text
 @RabbitListener annotated bean
   └── RabbitListenerTestHarness
-        ├── getSpy(listenerId)  ---> Mockito spy trên proxy
-        ├── getDelegate(id)     ---> listener object thực
+        ├── getSpy(listenerId)  ---> Mockito spy on proxy
+        ├── getDelegate(id)     ---> real listener object
         └── getLatchAnswerFor(id, count)
-              └── Answer được cấu hình delegate đúng
-                    ├── gọi real listener method
-                    ├── ghi nhận exception (nếu có)
-                    └── đếm latch
+              └── Answer configured with proper delegate
+                    ├── calls real listener method
+                    ├── records exceptions (if any)
+                    └── counts down latch
 ```
 
-**Mẫu nên dùng:**
+**Recommended pattern:**
 
 ```java
 OrderListener spy = harness.getSpy("ordersLatchListener");
@@ -377,29 +377,29 @@ LatchCountDownAndCallRealMethodAnswer answer =
 doAnswer(answer).when(spy).handle(anyString(), anyString());
 ```
 
-**Không nên dùng trong harness:**
+**Avoid with harness spies:**
 
 ```java
-// Sai hướng dẫn đối với harness spy:
+// Wrong approach for a harness spy:
 // LatchCountDownAndCallRealMethodAnswer answer =
 //     new LatchCountDownAndCallRealMethodAnswer(2, spy);
 // doAnswer(answer).when(spy).handle(anyString(), anyString());
 ```
 
-Khi viết Answer tùy chỉnh cho harness, tài liệu khuyên subclass `ForwardsInvocations`, lấy actual listener qua `harness.getDelegate(id)` và gọi `super.answer(invocation)`. Tuy nhiên, bài này không cần tự viết Answer, vì `getLatchAnswerFor` đã thực hiện đúng wiring và tránh lỗi proxy/delegate.
+When writing a custom Answer for the harness, docs recommend subclassing `ForwardsInvocations`, retrieving the real listener via `harness.getDelegate(id)`, and calling `super.answer(invocation)`. In this lesson, however, you do not need a custom Answer because `getLatchAnswerFor` handles the wiring properly and avoids proxy/delegate mistakes.
 
-**Đặc biệt lưu ý Mockito spy:** cú pháp `when(spy.handle(...)).thenAnswer(...)` có thể **gọi method thật ngay trong lúc stubbing**, tạo side effect trước khi publish. Với listener `void`, cú pháp `doAnswer(answer).when(spy).handle(...)` là cách đúng, không thực thi method thật tại thời điểm gắn stub.
+**Important Mockito spy pitfall:** syntax like `when(spy.handle(...)).thenAnswer(...)` can **invoke the real method during stubbing**, causing side effects before publishing. For `void` listeners, `doAnswer(answer).when(spy).handle(...)` is the right syntax because it does not run the real method while stubbing.
 
-## 7. `await` và `CountDownLatch`: hiểu điều được bảo đảm
+## 7. `await` and `CountDownLatch`: Understanding What Is Guaranteed
 
-`LatchCountDownAndCallRealMethodAnswer` lưu một `CountDownLatch` nội bộ. Khi một invocation phù hợp được Answer xử lý, latch giảm một. Phương thức `await(int timeout)` **chặn thread test** tối đa `timeout` giây, trả:
+`LatchCountDownAndCallRealMethodAnswer` holds an internal `CountDownLatch`. Each time a matching invocation is handled by the Answer, the latch decrements by one. `await(int timeout)` **blocks the test thread** for up to `timeout` seconds and returns:
 
-- `true` nếu đủ lượt count down **trước khi timeout**;
-- `false` nếu quá thời hạn nhưng latch vẫn còn lượt chưa hoàn tất;
-- `InterruptedException` nếu test thread bị interrupt trong khi chờ.
+- `true` if enough count-downs occurred **before the timeout**;
+- `false` if the deadline expired with remaining counts;
+- `InterruptedException` if the test thread is interrupted while waiting.
 
 ```java
-// Đợi N lời gọi listener đã được Answer đếm.
+// Wait for N listener calls counted by the Answer.
 LatchCountDownAndCallRealMethodAnswer answer =
     harness.getLatchAnswerFor("ordersLatchListener", 2);
 
@@ -407,11 +407,11 @@ doAnswer(answer).when(listenerSpy).handle(anyString(), anyString());
 
 sendTwoMessages();
 
-boolean finished = answer.await(10); // 10 GIÂY
+boolean finished = answer.await(10); // 10 SECONDS
 assertThat(finished).isTrue();
 ```
 
-Một cách chờ tương đương ở cấp JDK:
+An equivalent JDK-level wait:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -420,33 +420,33 @@ boolean finished = answer.getLatch().await(10, TimeUnit.SECONDS);
 assertThat(finished).isTrue();
 ```
 
-**Không gọi cả hai kiểu `await` trong cùng test vì tưởng chúng đếm hai giai đoạn khác nhau.** Cả hai cùng đợi **một latch**. Sau khi count đã về 0, gọi `await` lại trả `true` ngay; nó không tự tạo chu kỳ test mới.
+**Do not call both `await` styles in the same test thinking they wait on two separate phases.** Both wait on the **same latch**. Once the count hits 0, calling `await` again immediately returns `true`; it does not reset for a new cycle.
 
-### 7.1. Điều có và chưa có sau khi `await` trả `true`
+### 7.1. What Is and Is Not Guaranteed After `await` Returns `true`
 
-| Điều muốn chứng minh | `await(10) == true` đủ chưa? | Cần kiểm chứng thêm |
+| Claim to Prove | Is `await(10) == true` Enough? | Additional Verification Needed |
 | --- | --- | --- |
-| Đã quan sát ít nhất N invocation mà Answer đếm | **Có**, theo CountDownLatch | Đảm bảo Answer gắn đúng listener/method |
-| Listener nhận đúng **N message khác nhau** | **Chưa** | Mockito verify theo message ID/payload; dedup khi cần |
-| Method thật không ném exception | **Chưa** | `answer.getExceptions()` (nullable) và business assertion |
-| Có side effect nghiệp vụ mong muốn | **Chưa** | Kiểm tra recorder, database, HTTP mock, output event |
-| Consumer ACK đã tới RabbitMQ | **Chưa** | Quan sát ack/queue state hoặc kiểm thử end-to-end phù hợp |
-| Broker đã lưu message durable/confirmed | **Chưa** | Publisher confirm, routing, durable topology, integration test riêng |
-| Retry/DLX đã thực thi đúng | **Chưa** | Test retry, requeue, DLQ với broker thật và policy rõ ràng |
-| Không có message nào xử lý trùng | **Chưa** | Verify theo event ID và business idempotency |
+| At least N invocations counted by the Answer occurred | **Yes**, per `CountDownLatch` | Ensure Answer was attached to the right listener/method |
+| Listener received **N distinct messages** | **Not yet** | Mockito `verify` per message ID/payload; dedup when needed |
+| Real method threw no exceptions | **Not yet** | `answer.getExceptions()` (nullable) and business assertions |
+| Desired business side effect occurred | **Not yet** | Assert recorder, database, HTTP mock, or output events |
+| Consumer ACK reached RabbitMQ | **Not yet** | Observe ack/queue state or appropriate E2E tests |
+| Broker persisted/confirmed message durably | **Not yet** | Publisher confirms, routing, durable topology, separate integration tests |
+| Retry/DLX behaved properly | **Not yet** | Test retries, requeues, and DLQ with real broker and explicit policy |
+| No message processed twice | **Not yet** | Verify by event ID and business idempotency |
 
-Điểm này đặc biệt quan trọng khi listener làm việc với database: `handle(...)` có thể đã chạy xong nhưng **DB transaction commit do proxy bao ngoài thực hiện sau đó**, hoặc container còn cần gửi ACK. Đừng lấy latch làm điểm chứng minh transaction đã commit hay message bị xóa khỏi queue.
+This distinction is critical when listeners interact with a database: `handle(...)` may return while an **outer `@Transactional` proxy commits the DB transaction afterward**, or the container still needs to send the ACK. Never treat the latch reaching 0 as proof that the transaction committed or the message left the queue.
 
-### 7.2. Lý do không đợi bằng `while` và polling thủ công
+### 7.2. Why Not Wait with `while` and Manual Polling?
 
 ```java
-// KHÔNG NÊN: vòng đợi không giới hạn, dễ treo CI.
+// AVOID: unbounded wait loop, easily hangs CI.
 while (seenOrders.snapshot().size() < 2) {
     // busy-wait
 }
 ```
 
-Nếu bắt buộc chờ dữ liệu có trạng thái ngoài listener, sử dụng một cơ chế có **deadline**, ví dụ Awaitility hoặc CompletableFuture:
+If you must wait on external state outside the listener, use a mechanism with a **deadline**, such as Awaitility or `CompletableFuture`:
 
 ```java
 import static org.awaitility.Awaitility.await;
@@ -457,55 +457,55 @@ await().atMost(Duration.ofSeconds(10))
         assertThat(repository.countProcessedOrders()).isEqualTo(2));
 ```
 
-Ví dụ Awaitility là **minh họa một điều kiện nghiệp vụ khác**, không thay thế trực tiếp `harness.getLatchAnswerFor(...)` khi mục tiêu test là spy listener. `repository` ở đây là đối tượng do ứng dụng cung cấp; muốn chạy cần dependency Awaitility tương thích.
+This Awaitility example **illustrates a different business condition**, not a direct replacement for `harness.getLatchAnswerFor(...)` when testing a listener spy. Here `repository` is an application-provided bean and requires a compatible Awaitility dependency.
 
-### 7.3. Thread-safety và khả năng nhìn thấy dữ liệu
+### 7.3. Thread-Safety and Data Visibility
 
-`CountDownLatch` có **memory-consistency effects**: những thao tác diễn ra **trước `countDown()`** trên thread listener trở nên nhìn thấy đối với thread đã `await()` thành công theo quy tắc happens-before của JDK.
+`CountDownLatch` provides **memory-consistency effects**: actions occurring **before `countDown()`** on the listener thread are visible to a thread that successfully returns from `await()` under the JDK happens-before rule.
 
-Trong ví dụ mục 5, `recorder.record(orderId)` xảy ra trong method thật trước khi Answer đếm latch; test đợi latch rồi xem `snapshot()`. Sử dụng collection thread-safe (`CopyOnWriteArrayList`, `ConcurrentLinkedQueue`...) cũng giúp tránh race khi listener đồng thời xử lý nhiều message.
+In section 5, `recorder.record(orderId)` happens inside the real method before the Answer counts down; the test awaits the latch and then inspects `snapshot()`. Using thread-safe collections (`CopyOnWriteArrayList`, `ConcurrentLinkedQueue`, etc.) also avoids data races when listeners process multiple messages concurrently.
 
-Tuy nhiên, bảo đảm bộ nhớ của CountDownLatch **không mở rộng tới các tác vụ bất đồng bộ mà listener chỉ mới lên lịch**. Nếu listener gọi `executor.submit(...)` rồi trả về trước khi task thực hiện, latch có thể về 0 trong khi task phụ còn đang chạy; cần đợi **đúng completion của task phụ**.
+However, `CountDownLatch`'s memory guarantee **does not extend to asynchronous tasks that the listener merely schedules**. If a listener calls `executor.submit(...)` and returns before the task finishes, the latch hits 0 while the background task is still running; you must await the **actual completion of the background task**.
 
-## 8. Lỗi thường gặp: listener bất đồng bộ bên trong
+## 8. Common Bug: Internally Asynchronous Listeners
 
-Xét listener sau:
+Consider this listener:
 
 ```java
 @RabbitListener(id = "asyncOrderListener", queues = "orders.async")
 public void handle(String orderId) {
     executor.execute(() -> orderService.process(orderId));
-    // Method trả về NGAY, task phụ vẫn chạy.
+    // Method returns IMMEDIATELY, background task still runs.
 }
 ```
 
-Với method trả `void` như trên, `LatchCountDownAndCallRealMethodAnswer` đếm **lượt gọi `handle(...)`**, không tự biết khi nào `orderService.process(...)` chạy xong. Nguy hiểm hơn, nếu container ở `AcknowledgeMode.AUTO`, nó có thể ACK delivery sau khi `handle` trả về thành công dù business task phụ còn đang chờ.
+With a `void` method like this, `LatchCountDownAndCallRealMethodAnswer` counts **calls to `handle(...)`**, without knowing when `orderService.process(...)` finishes. Worse, if the container uses `AcknowledgeMode.AUTO`, it can ACK the delivery once `handle` returns even though the background business task is still pending.
 
-**Nếu yêu cầu là “chờ nghiệp vụ async thực sự hoàn tất”, phải đồng bộ ở nơi nghiệp vụ hoàn tất:**
+**If the requirement is "wait until async business work truly finishes", synchronize where the business work finishes:**
 
 ```java
-// Ví dụ service test có tín hiệu sau khi business work thành công.
+// Example test service signaling after business work succeeds.
 CountDownLatch businessFinished = new CountDownLatch(1);
 
 doAnswer(invocation -> {
-    // Gọi implementation thật trên spy, không gọi lại spy bằng tay.
+    // Call real implementation on spy; do not re-invoke spy manually.
     Object result = invocation.callRealMethod();
     businessFinished.countDown();
     return result;
 }).when(orderService).process(anyString());
 
-// Sau khi publish, đợi cả listener invocation và business completion:
+// After publishing, wait for both listener invocation and business completion:
 assertThat(listenerAnswer.await(10)).isTrue();
 assertThat(businessFinished.await(10, TimeUnit.SECONDS)).isTrue();
 ```
 
-Trong đoạn ví dụ này, `orderService` phải là **Mockito spy có implementation thật** để `invocation.callRealMethod()` thực hiện nghiệp vụ. Nếu dùng mock không có code thật thì signal chỉ chứng minh callback stub đã chạy, không phải business DB thật. Đặt count down **sau** real method giúp tín hiệu biểu thị kết thúc bình thường; nếu method ném exception, test sẽ timeout và cần kiểm tra lỗi. Mỗi phép thử phải làm rõ đâu là unit test và đâu là integration test.
+In this snippet, `orderService` must be a **Mockito spy backed by a real implementation** so `invocation.callRealMethod()` runs real business code. On a mock with no real code, the signal only proves the stub callback ran, not real business DB work. Placing `countDown()` **after** `callRealMethod()` makes the signal represent normal completion; if the method throws, the test times out and you investigate the failure. Every test must clarify whether it is a unit test or an integration test.
 
-Với các phiên bản Spring AMQP hỗ trợ `@RabbitListener` trả về `CompletableFuture` hoặc kiểu reactive phù hợp, nên **trả completion về container** để settlement gắn với kết quả async, thay vì fire-and-forget. Khi đó test có thể đợi future/completion thực sự hoặc quan sát side effect sau khi future thành công.
+In Spring AMQP versions supporting `@RabbitListener` returning `CompletableFuture` or compatible reactive types, **return completion to the container** so settlement ties to the async outcome instead of firing and forgetting. Tests can then await the real future/completion or assert side effects after the future resolves.
 
-### 8.1. Method listener không trả `void`
+### 8.1. Non-`void` Listener Methods
 
-`LatchCountDownAndCallRealMethodAnswer` được thiết kế cho **void-returning method**. Nếu listener trả về `String` để làm request–reply:
+`LatchCountDownAndCallRealMethodAnswer` is designed for **void-returning methods**. If a listener returns a `String` for request–reply:
 
 ```java
 @RabbitListener(id = "replyOrderListener", queues = "orders.request")
@@ -514,21 +514,21 @@ public String handle(String orderId) {
 }
 ```
 
-thì sử dụng cách kiểm thử phù hợp hơn:
+prefer more suitable testing approaches:
 
-- `RabbitTemplate.convertSendAndReceive(...)` đợi reply, rồi assert nội dung reply và verify spy.
-- `@RabbitListenerTest(spy=false, capture=true)` và `harness.getNextInvocationDataFor(...)` để đợi invocation, xem arguments/result/throwable.
-- `harness.getLambdaAnswerFor(id, true, callback)` nếu cần Mockito Answer tùy biến vẫn gọi method thật và xử lý return value.
+- `RabbitTemplate.convertSendAndReceive(...)` awaits the reply, then assert the reply content and verify the spy.
+- `@RabbitListenerTest(spy=false, capture=true)` and `harness.getNextInvocationDataFor(...)` to await the invocation and inspect arguments/result/throwable.
+- `harness.getLambdaAnswerFor(id, true, callback)` if you need a custom Mockito Answer that still invokes the real method and handles the return value.
 
-**Không gắn `LatchCountDownAndCallRealMethodAnswer` vào method có return value rồi coi việc trả `null` như reply nghiệp vụ bình thường.** Bạn có thể làm hỏng test request–reply hoặc làm listener trả reply sai định dạng.
+**Do not attach `LatchCountDownAndCallRealMethodAnswer` to a value-returning method and treat returning `null` as a normal business reply.** You can break request–reply tests or cause the listener to emit invalid replies.
 
-## 9. Đọc exception của listener bằng `getExceptions()`
+## 9. Reading Listener Exceptions via `getExceptions()`
 
-Ngay cả khi latch đã đếm đủ số lượt, method thật có thể ném exception. Javadoc của Answer từ Spring AMQP **2.2.3** cung cấp `getExceptions()` để đọc các exception được ghi lại.
+Even when the latch reaches its count, the real method might throw an exception. The Answer Javadoc since Spring AMQP **2.2.3** provides `getExceptions()` to inspect captured exceptions.
 
 ```java
-// Trong test riêng, listener có nhánh ném IllegalArgumentException
-// khi nhận payload không hợp lệ.
+// In a separate test, the listener has a branch throwing IllegalArgumentException
+// when receiving an invalid payload.
 OrderListener spy = harness.getSpy("ordersLatchListener");
 LatchCountDownAndCallRealMethodAnswer answer =
     harness.getLatchAnswerFor("ordersLatchListener", 1);
@@ -541,26 +541,26 @@ assertThat(answer.await(10)).isTrue();
 assertThat(answer.getExceptions()).isNotNull().isNotEmpty();
 ```
 
-**Điều kiện của ví dụ:** listener thực tế phải có code ném exception khi nhận `"INVALID"`; listener ở mục 5 hiện chỉ ghi recorder nên **không ném lỗi**. Để chạy bài kiểm thử lỗi, thay listener bằng một test fixture riêng hoặc thêm nhánh validate trong một test context cô lập. Giữ thời gian chờ và số lần requeue có giới hạn để không tạo retry storm.
+**Precondition for this example:** the real listener must contain logic throwing an exception on `"INVALID"`; the section 5 listener only writes to the recorder and **does not throw**. To test error paths, swap in a dedicated test fixture listener or add a validation branch in an isolated test context. Keep wait durations and requeue counts bounded so you do not trigger a retry storm.
 
-### Đừng dùng `getExceptions()` để thay thế kiểm thử broker error handling
+### Do Not Use `getExceptions()` as a Substitute for Testing Broker Error Handling
 
-`getExceptions()` trả về lỗi được **Mockito Answer** ghi lại trong đường spy test. Điều này không đủ để chứng minh listener container đã chuyển lỗi qua retry advice, reject/requeue, DLX hay error handler như production. Tùy cách Answer chuyển tiếp/ghi nhận exception, đường xử lý tại spy có thể không trùng hoàn toàn đường xử lý của listener thật không bị instrument.
+`getExceptions()` returns exceptions captured by the **Mockito Answer** on the test spy path. That is insufficient to prove the listener container routed the error through retry advice, reject/requeue, DLX, or an error handler as in production. Depending on how the Answer forwards/records exceptions, the spy path may differ slightly from an uninstrumented production listener.
 
-Để kiểm thử **retry/DLQ/ack** cần một test độc lập cho:
+Testing **retry/DLQ/ack** requires an independent test verifying:
 
-1. Listener thực ném exception (không mock/stub che mất lỗi).
-2. `defaultRequeueRejected`, retry interceptor và DLX/delivery-limit được cấu hình rõ.
-3. Message được consumer nhận lại hoặc đi tới DLQ đúng kỳ vọng.
-4. Thời gian/giới hạn retry có thể quan sát bằng logs, queue state hoặc test-specific metrics.
+1. The real listener throws the exception (no mock/stub hiding the error).
+2. `defaultRequeueRejected`, retry interceptors, and DLX/delivery-limits are explicitly configured.
+3. The message is redelivered to the consumer or routed to the DLQ as expected.
+4. Retry counts/timings are observable via logs, queue state, or test metrics.
 
-Nếu chỉ cần xác minh *listener business method ném đúng exception*, unit test method hoặc capture advice là đủ và dễ lý giải hơn việc kiểm tra side effect broker qua một Mockito Answer.
+If you only need to verify *that the listener business method throws the expected exception*, a method unit test or capture advice is sufficient and clearer than checking broker side effects through a Mockito Answer.
 
-## 10. Phương án khác: `capture=true` và `getNextInvocationDataFor(...)`
+## 10. Alternative: `capture=true` and `getNextInvocationDataFor(...)`
 
-Ngoài spy, `RabbitListenerTestHarness` có chế độ **capture advice**. Nó ghi lại arguments, result và throwable của listener invocation, rồi đưa vào một blocking queue. Thread test có thể đợi dữ liệu theo listener ID mà **không cần cấu hình Mockito Answer**.
+Besides spies, `RabbitListenerTestHarness` has a **capture advice** mode. It records arguments, results, and throwables of listener invocations into a blocking queue. The test thread can await data by listener ID **without configuring a Mockito Answer**.
 
-Đặt annotation trên **cấu hình của test case capture** (không đặt đồng thời một cấu hình thứ hai có `@RabbitListenerTest` khác cho cùng context):
+Place the annotation on the **capture test case's configuration** (do not register a second `@RabbitListenerTest` configuration on the same context):
 
 ```java
 import org.springframework.amqp.rabbit.test.RabbitListenerTest;
@@ -569,11 +569,11 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 @RabbitListenerTest(spy = false, capture = true)
 class CaptureOnlyListenerTestConfig {
-    // @RabbitListener beans được test context đăng ký như bình thường.
+    // @RabbitListener beans are registered normally by the test context.
 }
 ```
 
-Sau khi listener có `@RabbitListener(id = "ordersLatchListener", ...)` và được kích hoạt trong context có capture advice, test có thể chờ một invocation:
+Once a listener declares `@RabbitListener(id = "ordersLatchListener", ...)` and runs inside a capture-enabled context, the test can wait for an invocation:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -583,29 +583,29 @@ RabbitListenerTestHarness.InvocationData data =
     harness.getNextInvocationDataFor(
         "ordersLatchListener", 10, TimeUnit.SECONDS);
 
-assertThat(data).as("Listener phải được gọi").isNotNull();
+assertThat(data).as("Listener must be invoked").isNotNull();
 assertThat(data.getArguments()[0]).isEqualTo("A-01");
-assertThat(data.getResult()).isNull();      // Listener void.
-assertThat(data.getThrowable()).isNull();   // Không ném lỗi.
+assertThat(data.getResult()).isNull();      // void listener.
+assertThat(data.getThrowable()).isNull();   // Did not throw.
 ```
 
-Nếu listener trả giá trị reply, `data.getResult()` có thể chứa reply. Nếu method ném exception, `data.getThrowable()` có thể chứa throwable để điều tra. Đây là cách thuận tiện khi muốn **ghi nhận đầu vào/đầu ra và lỗi**, không chỉ đếm số lần method chạy.
+If the listener returns a reply, `data.getResult()` holds the reply value. If the method throws, `data.getThrowable()` holds the throwable for inspection. This is convenient when you want to **record inputs/outputs and errors**, not merely count method executions.
 
-| Tiêu chí | Spy + `LatchCountDownAndCallRealMethodAnswer` | Capture advice |
+| Criterion | Spy + `LatchCountDownAndCallRealMethodAnswer` | Capture Advice |
 | --- | --- | --- |
-| Cấu hình annotation | `@RabbitListenerTest(spy=true)` | `@RabbitListenerTest(spy=false,capture=true)` |
-| Lấy kết quả | `getSpy(id)`, `getLatchAnswerFor(id,N)` | `getNextInvocationDataFor(id, timeout, unit)` |
-| Mục tiêu | Đợi **N invocation** và verify Mockito | Đợi **từng invocation**, đọc args/result/throwable |
-| Có thể inspect exception | `answer.getExceptions()` | `data.getThrowable()` |
-| Phải gắn Mockito stubbing? | **Có** — `doAnswer(answer).when(spy)...` | **Không** |
-| Phù hợp method có return value | Không phải use case chính | **Có**, xem `getResult()` |
-| Chặn test thread | `answer.await(seconds)` | `getNextInvocationDataFor(id, wait, unit)` |
+| Annotation config | `@RabbitListenerTest(spy=true)` | `@RabbitListenerTest(spy=false,capture=true)` |
+| Retrieving outcome | `getSpy(id)`, `getLatchAnswerFor(id,N)` | `getNextInvocationDataFor(id, timeout, unit)` |
+| Goal | Wait for **N invocations** and Mockito verify | Wait for **each invocation**, read args/result/throwable |
+| Can inspect exceptions | `answer.getExceptions()` | `data.getThrowable()` |
+| Requires Mockito stubbing? | **Yes** — `doAnswer(answer).when(spy)...` | **No** |
+| Suits value-returning methods | Not the main use case | **Yes**, inspect `getResult()` |
+| Blocks test thread | `answer.await(seconds)` | `getNextInvocationDataFor(id, wait, unit)` |
 
-Có thể bật **`spy=true, capture=true`** khi cần cả hai khả năng, nhưng phải kiểm soát xem hai cơ chế đang ghi nhận những giai đoạn nào và tránh nhầm dữ liệu invocation từ test trước. Với listener trả `CompletableFuture`, capture có thể thấy **đối tượng future** mà method trả về; nếu muốn khẳng định future đã hoàn thành, vẫn cần đợi kết quả của future hoặc side effect.
+You can enable **`spy=true, capture=true`** when you need both capabilities, but manage which stage each mechanism observes and avoid reading leftover invocation records from earlier tests. For listeners returning `CompletableFuture`, capture sees the **future object** returned by the method; to prove the future completed, still await the future's resolution or side effects.
 
-### 10.1. `LambdaAnswer` khi cần xử lý giá trị trả về
+### 10.1. `LambdaAnswer` When Handling Return Values
 
-`spring-rabbit-test` còn cung cấp `LambdaAnswer<T>`. Với harness, dùng:
+`spring-rabbit-test` also provides `LambdaAnswer<T>`. With the harness, use:
 
 ```java
 import org.springframework.amqp.rabbit.test.mockito.LambdaAnswer;
@@ -619,75 +619,74 @@ LambdaAnswer<String> answer =
 doAnswer(answer).when(replySpy).handle(anyString());
 ```
 
-`replySpy` ở đây phải là spy của một listener **trả `String`**, không phải listener `void` trong mục 5. Mục đích của ví dụ là cho thấy API tương ứng; việc kiểm thử request–reply đơn giản thường nên dùng `RabbitTemplate.convertSendAndReceive(...)` và assert reply trực tiếp.
+Here `replySpy` must be a spy of a **`String`-returning listener**, not the `void` listener from section 5. This example simply illustrates the API; straightforward request–reply tests should normally use `RabbitTemplate.convertSendAndReceive(...)` and assert the reply directly.
 
-**Lưu ý về isolation:** ví dụ capture-only và LambdaAnswer là **những lựa chọn thay thế** cho ví dụ latch ở mục 5. Nếu sao chép tất cả vào cùng một test context mà không tổ chức riêng, có thể gặp trùng listener ID, bean test infrastructure hoặc stubbing từ test khác.
+**Isolation note:** the capture-only and `LambdaAnswer` examples are **alternatives** to the latch example in section 5. Copying all of them into the same test context without isolating them can cause duplicate listener IDs, colliding test infrastructure beans, or cross-test stubbing leaks.
 
-## 11. Kết hợp với kiểm thử exchange, queue, binding và tính tin cậy
+## 11. Combining with Exchange, Queue, Binding, and Reliability Tests
 
-Đợi listener là **một mốc** của kiểm thử Spring AMQP. Những yêu cầu tin cậy khác cần thêm tín hiệu đúng tầng, không thể dựa toàn bộ vào latch.
+Waiting for the listener is **one milestone** in Spring AMQP testing. Other reliability guarantees require layer-appropriate signals rather than relying solely on a latch.
 
-| Mục tiêu kiểm thử | Công cụ/điểm quan sát chính | Tại sao latch chưa đủ? |
+| Testing Goal | Key Tool / Observation Point | Why a Latch Alone Is Insufficient |
 | --- | --- | --- |
-| Route đúng qua direct exchange | Publish routing key, verify `@Header(AmqpHeaders.RECEIVED_ROUTING_KEY)`, topology broker | Latch không nói message đến từ binding nào |
-| Publisher confirm ACK | Correlated confirms và `CorrelationData.getFuture()` | Listener invocation không chứng minh producer quan sát được confirm |
-| Unroutable message | `mandatory=true` + returns / `ReturnedMessage` | Latch timeout có thể do nhiều nguyên nhân khác, không chỉ routing |
-| Consumer chạy business method | `LatchCountDownAndCallRealMethodAnswer` + recorder/DB assertion | Latch có thể đếm invocation ném exception |
-| Manual ACK | Channel/`AcknowledgeMode.MANUAL` và queue state/delivery | Latch không xác nhận broker nhận consumer ACK |
-| Retry hữu hạn | Retry interceptor, counter theo event ID, thời gian/backoff | Latch đếm **attempt**, không tự đếm unique event |
-| Dead-letter | Queue DLX/DLQ, reject policy và message bên queue lỗi | Latch không kiểm tra routing vào DLQ |
-| Transactional outbox | DB rows, publisher confirm, trạng thái outbox | Latch không đảm bảo DB và broker nhất quán |
-| Redelivery idempotent | Unique event ID / inbox DB | Hai lần listener được gọi có thể là cùng message |
+| Routing properly via direct exchange | Publish routing key, verify `@Header(AmqpHeaders.RECEIVED_ROUTING_KEY)`, broker topology | Latch does not tell which binding delivered the message |
+| Publisher confirm ACK | Correlated confirms and `CorrelationData.getFuture()` | Listener invocation does not prove producer observed confirm |
+| Unroutable messages | `mandatory=true` + returns / `ReturnedMessage` | Latch timeout can stem from many causes besides routing |
+| Consumer executes business method | `LatchCountDownAndCallRealMethodAnswer` + recorder/DB assertions | Latch can count invocations that threw exceptions |
+| Manual ACK | Channel/`AcknowledgeMode.MANUAL` and queue state/deliveries | Latch does not verify broker received consumer ACK |
+| Bounded retries | Retry interceptor, per-event-ID counter, timing/backoff | Latch counts **attempts**, not unique logical events |
+| Dead-lettering | DLX/DLQ queues, reject policy, messages inside dead-letter queue | Latch does not verify DLQ routing |
+| Transactional outbox | DB rows, publisher confirms, outbox state | Latch does not guarantee DB and broker consistency |
+| Idempotent redelivery | Unique event ID / inbox DB table | Two listener invocations may be the exact same message |
 
-Ví dụ một luồng kiểm thử độ tin cậy:
+Example reliability verification flow:
 
 ```mermaid
 flowchart TD
-    A[Publish event E42] --> B[Broker nhận và route?]
-    B -->|Không| X[Kiểm tra confirm / return / binding]
-    B -->|Có| C[Listener được gọi?]
-    C -->|Không| Y[Kiểm tra consumers / queue / connection]
-    C -->|Có| D[Method thật thành công?]
-    D -->|Không| Z[Kiểm tra getExceptions, retry, DLQ]
-    D -->|Có| E[Business DB commit thành công?]
-    E -->|Không| W[Kiểm tra transaction / downstream]
-    E -->|Có| F[Đã settle và xử lý duplicate an toàn?]
+    A[Publish event E42] --> B[Broker accepts and routes?]
+    B -->|No| X[Check confirm / return / binding]
+    B -->|Yes| C[Listener invoked?]
+    C -->|No| Y[Check consumers / queue / connection]
+    C -->|Yes| D[Real method succeeded?]
+    D -->|No| Z[Check getExceptions, retry, DLQ]
+    D -->|Yes| E[Business DB commit succeeded?]
+    E -->|No| W[Check transaction / downstream]
+    E -->|Yes| F[Settled and duplicate-safe?]
 ```
 
-**Không suy diễn exactly-once:** nếu consumer commit DB xong nhưng connection mất trước ACK, broker có thể redeliver. Một test dùng latch count 2 có thể pass nhờ **hai lần xử lý E42** thay vì E42 và E43. Cần lưu event ID ổn định, kiểm chứng payload từng lần và dùng idempotency cho side effect.
+**Never infer exactly-once:** if a consumer commits to the DB and loses connection before ACK, the broker can redeliver. A test with latch count 2 might pass due to **two executions of E42** instead of E42 and E43. Always keep stable event IDs, verify each payload, and enforce idempotency on side effects.
 
-### 11.1. Test lỗi xử lý với DLQ: định hướng thiết lập
+### 11.1. Error Testing with DLQ: Setup Guidelines
 
-Khi muốn kiểm tra listener lỗi không làm requeue vô hạn:
+When verifying that a failing listener does not requeue infinitely:
 
-1. Tạo queue input `orders.jobs` với `x-dead-letter-exchange` trỏ đến `orders.dlx`, binding queue lỗi `orders.failed` qua routing key phù hợp.
-2. Cấu hình container `defaultRequeueRejected=false` hoặc dùng exception loại bỏ có chủ đích sau khi hết retry. Không trộn với retry vô hạn trong cùng test.
-3. Publish payload lỗi duy nhất, ví dụ `INVALID-E42`.
-4. Quan sát một invocation lỗi **bằng cơ chế không thay đổi exception propagation**, rồi đợi message xuất hiện ở DLQ với timeout.
-5. Xác nhận metadata (ví dụ `x-death`), payload và số lần thử; dọn dữ liệu thử nghiệm an toàn.
+1. Declare input queue `orders.jobs` with `x-dead-letter-exchange` pointing to `orders.dlx`, binding error queue `orders.failed` with the right routing key.
+2. Configure the container with `defaultRequeueRejected=false` or throw a fatal rejection exception after exhausting retries. Never mix infinite requeue into the same test.
+3. Publish a single invalid payload with a unique ID, e.g. `INVALID-E42`.
+4. Observe the failing invocation **with a mechanism that does not alter exception propagation**, then await the message in the DLQ with a timeout.
+5. Assert metadata (such as `x-death`), payload, and attempt count; clean up test data safely.
 
-`LatchCountDownAndCallRealMethodAnswer` giúp một số test quan sát invocation, nhưng **không nên là bằng chứng duy nhất cho error handler hoặc DLQ**. Khi test mục tiêu là DLQ, ưu tiên kiểm tra broker queue state và test fixture giữ nguyên đường ném exception thật.
+`LatchCountDownAndCallRealMethodAnswer` helps observe invocations in some tests, but **should not be the sole evidence for error handlers or DLQs**. When the test target is the DLQ, prioritize inspecting broker queue state and keep test fixtures preserving real exception propagation.
 
-## 12. Chẩn đoán test không ổn định (flaky test)
+## 12. Diagnosing Flaky Tests
 
-Nếu `answer.await(10)` trả `false`, hãy phân loại theo quan sát thay vì tăng timeout lên 120 giây:
+If `answer.await(10)` returns `false`, categorize by observation instead of bumping the timeout to 120 seconds:
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Causes | How to Check |
 | --- | --- | --- |
-| `harness.getSpy(id) == null` | ID sai, listener thiếu `id`, `@RabbitListenerTest` chưa kích hoạt, method final | Kiểm tra annotation trên config, ID và class/method không final |
-| `doAnswer(...)` không match | Sai overload, số tham số, matcher `anyString()` không match null | Xem method signature và headers được resolve thực tế |
-| Answer không giảm count | Stub gắn sau khi message đã xử lý hoặc listener không được gọi | Đăng ký Answer trước publish, kiểm tra listener startup |
-| Listener container không chạy | Broker down, credential/vhost sai, queue không tồn tại, quyền thiếu | Container registry, logs, Management UI consumer count |
-| Producer publish nhưng queue không có message | Routing key/exchange/binding sai, queue name khác | Xem broker topology và mandatory returns |
-| Latch về 0 nhưng recorder thiếu event | Spy có thể không gọi method thật, business async chưa xong hoặc test race | Dùng `getLatchAnswerFor`, kiểm tra exception và business completion |
-| Đủ 2 invocation nhưng chỉ 1 event ID | Redelivery, listener retry, producer gửi trùng | Verify payload từng event, message ID và dedup |
-| Test pass local, fail CI | Container broker chưa sẵn sàng, CI quá tải, test chạy song song, timeout quá thấp | Readiness, random queue, isolate vhost/test context, timeout hợp lý |
-| Test sau bị ảnh hưởng bởi test trước | Mockito stubbing/counters còn lại trong cached Spring context | Dùng test fixture độc lập hoặc refresh context có chọn lọc |
-| Message vào DLQ bất ngờ | Error handler/requeue policy của test và production khác | Kiểm tra retry, `defaultRequeueRejected`, `x-death` |
+| `harness.getSpy(id) == null` | Wrong ID, listener lacks `id`, `@RabbitListenerTest` inactive, final method | Check config annotation, ID, and non-final class/method |
+| `doAnswer(...)` does not match | Wrong overload, argument count, `anyString()` does not match null | Inspect method signature and resolved headers |
+| Answer never decrements count | Stub attached after message was already processed, or listener never called | Register Answer before publishing; check listener startup |
+| Listener container not running | Broker down, wrong credentials/vhost, missing queue, missing permissions | Container registry, logs, Management UI consumer count |
+| Producer publishes but queue stays empty | Wrong routing key/exchange/binding, different queue name | Inspect broker topology and mandatory returns |
+| Latch hits 0 but recorder misses events | Spy did not invoke real method, async business work unfinished, or test race | Use `getLatchAnswerFor`, inspect exceptions and business completion |
+| 2 invocations observed, only 1 event ID | Redelivery, listener retry, duplicate producer publish | Verify each event payload, message ID, and dedup |
+| Later test affected by earlier test | Residual Mockito stubbing/counters in cached Spring context | Isolate test fixtures or selectively refresh context |
+| Message unexpectedly lands in DLQ | Test vs. production error handler/requeue policy mismatch | Inspect retries, `defaultRequeueRejected`, `x-death` |
 
-### 12.1. Kiểm tra listener đã đăng ký và đang chạy
+### 12.1. Checking Whether the Listener Is Registered and Running
 
-`RabbitListenerEndpointRegistry` giúp xem listener container có tồn tại theo ID:
+`RabbitListenerEndpointRegistry` lets you verify that a listener container exists by ID:
 
 ```java
 import org.springframework.amqp.rabbit.listener.RabbitListenerEndpointRegistry;
@@ -696,60 +695,60 @@ import org.springframework.amqp.rabbit.listener.MessageListenerContainer;
 MessageListenerContainer container =
     registry.getListenerContainer("ordersLatchListener");
 
-assertThat(container).as("Đã đăng ký listener container").isNotNull();
-assertThat(container.isRunning()).as("Listener container đang chạy").isTrue();
+assertThat(container).as("Listener container registered").isNotNull();
+assertThat(container.isRunning()).as("Listener container running").isTrue();
 ```
 
-`container.isRunning()` là tín hiệu hữu ích nhưng **không bảo đảm** container đã hoàn tất mọi bước subscribe, consumer có quyền đọc queue, hoặc broker đã giao message. Nếu cần, quan sát thêm consumer startup logs, Management UI consumer count hoặc kiểm tra một message thử nghiệm.
+`container.isRunning()` is a helpful signal, yet **does not guarantee** the container finished subscribing, the consumer has read permissions on the queue, or the broker already delivered messages. When needed, inspect consumer startup logs, Management UI consumer counts, or send a probe test message.
 
-### 12.2. Không cho test chia sẻ queue sản xuất
+### 12.2. Never Let Tests Share Production Queues
 
-Tránh:
+Avoid:
 
 ```java
 @RabbitListener(id = "testListener", queues = "orders.jobs")
 public void testListener(String payload) { /* ... */ }
 ```
 
-nếu `orders.jobs` cũng được một replica ứng dụng khác tiêu thụ. Hai listener trên cùng queue thông thường **cạnh tranh** message; test có thể không nhận được message mình gửi vì consumer khác đã xử lý. Dùng `AnonymousQueue`, queue có prefix test riêng, hoặc virtual host RabbitMQ riêng để cô lập.
+if `orders.jobs` is also consumed by another application replica. Two consumers on the same queue normally **compete** for messages; the test might miss its own message because another consumer processed it. Use `AnonymousQueue`, test-prefixed queues, or a dedicated RabbitMQ virtual host for isolation.
 
-### 12.3. Quản lý test context và spy giữa các test
+### 12.3. Managing Test Contexts and Spies Across Tests
 
-`@SpringBootTest` thường cache `ApplicationContext` giữa các test có cùng cấu hình. Nếu một test đã `doAnswer(...)` vào spy mà test tiếp theo không bỏ stubbing, kết quả có thể phụ thuộc thứ tự chạy.
+`@SpringBootTest` normally caches the `ApplicationContext` across tests sharing the same configuration. If one test calls `doAnswer(...)` on a spy and the next test does not clear stubbing, results can depend on execution order.
 
-Một số cách:
+Mitigations:
 
-- Thiết kế mỗi test dùng listener ID/queue riêng và reset data trước mỗi test một cách có kiểm soát.
-- Nếu có thể, đặt scenario thành **một test tích hợp độc lập**, thay vì nhiều test phụ thuộc chung một queue/spy.
-- Cân nhắc `@DirtiesContext` khi cần cô lập hoàn toàn bean và listener container; đánh đổi là chi phí khởi tạo lại Spring context cao.
-- Tránh `Mockito.reset(spy)` đúng lúc container vẫn đang thực hiện message, vì có thể đổi stubbing trong khi background thread đang chạy.
-- Không tái sử dụng cùng một `LatchCountDownAndCallRealMethodAnswer` cho các lượt kiểm thử độc lập; `CountDownLatch` không reset lại được sau khi đã về 0.
+- Give each test its own listener ID/queue and reset data cleanly before each test.
+- Where possible, structure scenarios as **self-contained integration tests**, instead of multiple tests sharing a single queue/spy.
+- Consider `@DirtiesContext` when complete bean and listener container isolation is required, trading off higher Spring context startup cost.
+- Avoid `Mockito.reset(spy)` while a container may still be processing messages, as it mutates stubbing underneath active background threads.
+- Never reuse the same `LatchCountDownAndCallRealMethodAnswer` instance across independent runs; `CountDownLatch` cannot be reset after reaching 0.
 
-### 12.4. Không dùng test synchronous giả để kết luận async hoạt động
+### 12.4. Never Use Fake Synchronous Tests to Conclude Async Works
 
-`TestRabbitTemplate` tìm message listener trong container và **gọi trực tiếp trên thread JUnit** khi gửi theo queue name. Test có thể pass ngay, nhưng không chứng minh listener thread scheduling, reconnect, prefetch, routing của exchange hoặc broker ACK.
+`TestRabbitTemplate` finds the message listener in the container and **invokes it directly on the JUnit thread** when sending by queue name. Tests pass immediately, yet prove nothing about listener thread scheduling, reconnects, prefetch, exchange routing, or broker ACKs.
 
-Với logic đơn giản, test kiểu này vẫn rất có giá trị vì nhanh và không phụ thuộc broker. Nhưng khi yêu cầu là **“chờ kết quả không đồng bộ sau RabbitTemplate.publish”**, hãy kiểm tra với **broker thật hoặc môi trường mô phỏng có behavior tương đương**, và dùng harness + latch để đồng bộ.
+For simple logic, such tests remain valuable because they are fast and brokerless. However, when the requirement is **"await asynchronous execution after `RabbitTemplate.publish`"**, test with a **real broker or equivalent environment** and synchronize using the harness + latch.
 
-## 13. Bài thực hành từng bước
+## 13. Step-by-Step Practice Exercises
 
-### 13.1. Bài A — Hai message hợp lệ tới đúng listener
+### 13.1. Exercise A — Two Valid Messages Reach the Right Listener
 
-**Mục tiêu:** vận dụng trọn bộ `harness.getSpy` → `getLatchAnswerFor(id, 2)` → `doAnswer` → `convertAndSend` → `await(10)` → `verify`.
+**Goal:** exercise the full chain `harness.getSpy` → `getLatchAnswerFor(id, 2)` → `doAnswer` → `convertAndSend` → `await(10)` → `verify`.
 
-Thực hiện:
+Steps:
 
-1. Khởi động RabbitMQ cô lập cho test, dùng cấu hình tích hợp ở mục 5.
-2. Chạy `waitsForTwoListenerInvocations()`, kiểm tra JUnit pass với `A-01` và `A-02`.
-3. Thay đổi một expected value từ `"A-01"` sang `"A-99"` ở `verify(...)`; bài test **phải fail** dù latch vẫn về 0.
-4. Thêm event `A-03` và đổi count thành 3; kiểm chứng ba event thực sự khác nhau.
-5. Kiểm tra thời gian test: với broker/consumer hoạt động tốt, `await(10)` **không bắt buộc chờ đủ 10 giây**.
+1. Start an isolated RabbitMQ broker for tests using the integration setup from section 5.
+2. Run `waitsForTwoListenerInvocations()` and verify JUnit passes with `A-01` and `A-02`.
+3. Change one expected value from `"A-01"` to `"A-99"` in `verify(...)`; the test **must fail** even though the latch reached 0.
+4. Add event `A-03` and change count to 3; prove all three events are truly distinct.
+5. Check test runtime: with a healthy broker/consumer, `await(10)` **does not wait the full 10 seconds**.
 
-**Tiêu chí pass:** `await` trả `true`, `getExceptions()` không có exception, đúng ba lần gọi theo payload, recorder phản ánh đúng ba event.
+**Pass criteria:** `await` returns `true`, `getExceptions()` is empty, exact three payload invocations verified, recorder reflects all three events.
 
-### 13.2. Bài B — Timeout có ý nghĩa gì?
+### 13.2. Exercise B — What Does a Timeout Mean?
 
-Tạo test độc lập với một queue riêng; đặt count 3 nhưng **chỉ gửi 2 message**. Mong đợi:
+Create an isolated test with its own queue; set count to 3 but **send only 2 messages**. Expect:
 
 ```java
 LatchCountDownAndCallRealMethodAnswer answer =
@@ -758,20 +757,20 @@ LatchCountDownAndCallRealMethodAnswer answer =
 doAnswer(answer).when(spy)
     .handle(anyString(), anyString());
 
-// Chỉ gửi A-01 và A-02.
+// Send only A-01 and A-02.
 send("A-01");
 send("A-02");
 
 assertThat(answer.await(2)).isFalse();
 ```
 
-**Điều kiện:** code `send(...)` là helper do test tự định nghĩa, queue mới phải không có message cũ/duplicate và không có retry làm tăng invocation count ngoài hai lượt. Bài này cố tình cho thấy latch yêu cầu **đủ số lần**; nếu chỉ 2 invocation, chờ 2 giây phải trả false thay vì treo mãi.
+**Conditions:** `send(...)` is a test-defined helper, and the fresh queue has no stale/duplicate messages and no retries inflating invocation counts beyond two. This exercise deliberately shows the latch requires **the exact count**; with only 2 invocations, waiting 2 seconds must return false rather than hanging indefinitely.
 
-**Không nên xây production test theo cách “hy vọng sẽ timeout” nếu có nguồn message khác:** message ngoài test, redelivery hoặc parallel test có thể làm latch về 0 bất ngờ. Tạo queue riêng, test instance riêng và fixture được dọn sạch.
+**Do not design production tests around "hoping for a timeout" if external message sources exist:** stray messages, redeliveries, or parallel tests could unexpectedly drive the latch to 0. Use isolated queues, dedicated test instances, and clean fixtures.
 
-### 13.3. Bài C — Exception trong method thật
+### 13.3. Exercise C — Exception in the Real Method
 
-Đổi listener ở một test fixture mới:
+Swap the listener in a new test fixture:
 
 ```java
 @RabbitListener(id = "failingListener", queues = "#{failingTestQueue.name}")
@@ -783,83 +782,83 @@ public void handle(String payload) {
 }
 ```
 
-Gắn `LatchCountDownAndCallRealMethodAnswer` count 1 và gửi `INVALID` vào queue. Đợi với deadline, sau đó dùng `answer.getExceptions()` để xác minh lỗi được ghi nhận. **Không** suy ra message tự vào DLQ: bài D kiểm tra riêng đường đi broker.
+Attach a `LatchCountDownAndCallRealMethodAnswer` with count 1 and send `INVALID` to the queue. Wait with a deadline, then use `answer.getExceptions()` to verify the error was recorded. **Do not** infer the message went to the DLQ: Exercise D tests the broker path separately.
 
-### 13.4. Bài D — Kiểm tra policy retry và DLQ thật
+### 13.4. Exercise D — Verifying Real Retry Policy and DLQ
 
-Tạo input queue có DLX, queue lỗi và binding. Cấu hình retry hữu hạn hoặc `defaultRequeueRejected=false` rồi:
+Declare an input queue with a DLX, an error queue, and bindings. Configure bounded retries or `defaultRequeueRejected=false`, then:
 
-1. Gửi một message lỗi có ID duy nhất.
-2. Đợi **message xuất hiện tại queue lỗi** bằng API RabbitTemplate/management test utility có timeout.
-3. Assert payload và thông tin death/routing phù hợp.
-4. Kiểm tra không còn vòng requeue liên tục và tổng số attempt phù hợp policy.
+1. Send a single invalid message with a unique ID.
+2. Wait for **the message to appear in the error queue** using a timeout-bounded `RabbitTemplate`/management test utility.
+3. Assert the payload and death/routing headers match.
+4. Confirm there is no continuous requeue loop and total attempts match the policy.
 
-**Tiêu chí pass:** kết quả broker phản ánh chính sách retry/DLX, không chỉ có một Mockito exception. Nếu dùng TestRabbitTemplate không có broker, không thể đánh giá đường đi DLX thực tế.
+**Pass criteria:** broker state reflects the retry/DLX policy, not merely a Mockito exception. Using brokerless `TestRabbitTemplate` cannot evaluate real DLX routing.
 
-### 13.5. Bài E — Business task còn chạy sau listener
+### 13.5. Exercise E — Business Task Continues After Listener Returns
 
-Cho `handle(...)` chỉ submit một tác vụ xử lý dài, rồi trả về ngay. Sử dụng Answer latch count 1. Test phải nhận ra:
+Have `handle(...)` merely submit a long-running task and return immediately. Use an Answer latch with count 1. The test should recognize:
 
-- `answer.await(10) == true` có thể xảy ra **trước** khi side effect của task phụ hoàn tất.
-- Kiểm tra nghiệp vụ lúc này có thể chưa thấy dữ liệu; đây **không** phải lỗi của latch.
-- Muốn test đúng, đợi `CompletableFuture`, một `CountDownLatch` đặt ở cuối task phụ, hoặc polling có deadline dựa trên trạng thái business.
-- Nếu đây là listener production, xem xét tránh fire-and-forget và gắn settlement với kết quả hoàn tất thực sự.
+- `answer.await(10) == true` can happen **before** the background task's side effects complete.
+- Checking business state right then may not find the data yet; this is **not** a bug in the latch.
+- To test properly, await the `CompletableFuture`, a `CountDownLatch` placed at the end of the background task, or bounded polling against business state.
+- If this were a production listener, consider avoiding fire-and-forget and tying settlement to actual completion.
 
-### 13.6. Bài F — Kiểm tra redelivery không tạo trùng side effect
+### 13.6. Exercise F — Verifying Redelivery Does Not Duplicate Side Effects
 
-Dùng listener ghi event ID vào bảng `processed_events` với unique key rồi thực hiện side effect trong **cùng DB transaction**. Mô phỏng broker giao lại cùng event ID hoặc producer publish lại do mất confirm.
+Use a listener that inserts the event ID into a `processed_events` table with a unique key and applies the business side effect in the **same DB transaction**. Simulate the broker redelivering the same event ID or the producer republishing after a lost confirm.
 
-| Thứ cần kiểm tra | Kỳ vọng |
+| What to Check | Expectation |
 | --- | --- |
-| Invocation count | Có thể >1 vì delivery lặp |
-| Unique event ID | Chỉ 1 event logic |
-| Side effect nghiệp vụ | Được commit **một lần** |
-| Latch count 2 | Có thể đúng vì 2 attempt, **không chứng minh exactly once** |
-| DB/consumer ACK | Cần kiểm tra riêng theo transaction và listener container |
+| Invocation count | Can be >1 due to repeated deliveries |
+| Unique event ID | Only 1 logical event |
+| Business side effect | Committed **once** |
+| Latch count 2 | Can be valid for 2 attempts; **does not prove exactly-once** |
+| DB/consumer ACK | Must be verified separately per transaction and listener container |
 
-Lưu ý `verify(spy, times(2))` chứng minh method được gọi hai lần, nhưng **không** nói side effect thành công đúng một lần. Đó là trách nhiệm của logic idempotency và test dữ liệu nghiệp vụ.
+Note that `verify(spy, times(2))` proves the method ran twice, **not** that the side effect succeeded once. That responsibility belongs to idempotency logic and business-data assertions.
 
-## 14. Checklist trước khi đánh dấu test hoàn tất
+## 14. Checklist Before Marking Tests Complete
 
-| Hạng mục | Câu hỏi xác minh |
+| Item | Verification Question |
 | --- | --- |
-| Đúng dependency | `spring-rabbit-test` cùng version Spring AMQP, Mockito và JUnit có trên test classpath? |
-| Harness | `@RabbitListenerTest(spy=true)` ở đúng test configuration? |
-| Listener | Có `@RabbitListener(id="...")`, method không final, đúng parameter signature? |
-| Spy | `harness.getSpy(id)` trả non-null? |
-| Answer | Tạo bằng `harness.getLatchAnswerFor(id, count)`, không tự forward sai delegate? |
-| Thời điểm gắn stub | `doAnswer(...)` chạy **trước** khi gửi message? |
-| Topology | Exchange/queue/binding đúng, có broker, routing key khớp, vhost đúng? |
-| Timeout | `await(int)` dùng đơn vị giây, có deadline không quá thấp? |
-| Business verification | Có assert exception và side effect thật ngoài latch? |
-| Duplicate | Có kiểm chứng **payload/event ID**, không chỉ đếm số invocation? |
-| Ack/retry/DLQ | Có test riêng cho settlement/transaction/requeue/DLX nếu nghiệp vụ đòi hỏi? |
-| Isolation | Queue/vhost test riêng, không tranh với consumer production/parallel test? |
-| CI stability | Có broker readiness, cấu hình kết nối rõ và timeout dựa trên điều kiện thực? |
-| Context cleanup | Spy/counters không bị reuse vô ý giữa các test? |
+| Right dependencies | Are `spring-rabbit-test` matching Spring AMQP, Mockito, and JUnit on the test classpath? |
+| Harness | Is `@RabbitListenerTest(spy=true)` on the proper test configuration? |
+| Listener | Does it have `@RabbitListener(id="...")`, a non-final method, and the right parameter signature? |
+| Spy | Does `harness.getSpy(id)` return non-null? |
+| Answer | Was it created with `harness.getLatchAnswerFor(id, count)` rather than forwarding to a wrong delegate? |
+| Stub timing | Does `doAnswer(...)` run **before** sending messages? |
+| Topology | Are exchange/queue/binding right, broker running, routing keys matching, and vhost correct? |
+| Timeout | Does `await(int)` use seconds with a deadline that isn't too tight? |
+| Business verification | Are exceptions and real side effects asserted beyond the latch? |
+| Duplicates | Are **payloads/event IDs** verified instead of just invocation counts? |
+| Ack/retry/DLQ | Are there dedicated tests for settlement/transactions/requeue/DLX if business rules require them? |
+| Isolation | Are test queues/vhosts isolated from production or parallel-test consumers? |
+| CI stability | Are broker readiness, explicit connection config, and condition-based timeouts in place? |
+| Context cleanup | Are spies/counters prevented from accidental cross-test reuse? |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Tại sao lời gọi `rabbitTemplate.convertAndSend(...)` không khiến `verify(listener)` ngay sau đó luôn đúng?
-2. `LatchCountDownAndCallRealMethodAnswer` có gọi implementation thật của listener không? Trong trường hợp dùng `@RabbitListenerTest`, nên lấy Answer bằng cách nào?
-3. `answer.await(10)` đợi bao lâu, trả về giá trị gì, và khi nào có thể ném exception?
-4. Vì sao cần `@RabbitListener(id = "...")` và method không được final để harness spy/advice hoạt động?
-5. Nếu latch count 2 đã về 0, làm sao xác nhận có **hai event khác nhau** chứ không phải redelivery cùng event?
-6. `answer.getExceptions()` giúp kiểm tra điều gì? Có đủ chứng minh message đã vào DLQ không?
-7. Khi nào nên dùng `@RabbitListenerTest(spy=false,capture=true)` và `getNextInvocationDataFor` thay cho latch Answer?
-8. Tại sao `TestRabbitTemplate` nhanh nhưng không chứng minh asynchronous listener behavior đi qua broker?
-9. Vì sao listener trả về `CompletableFuture` hoặc gọi executor cần một điểm đợi khác để xác nhận **completion**?
-10. Những dấu hiệu nào khiến test pass local nhưng fail CI, và điều chỉnh cấu hình nào đúng hơn việc thêm `Thread.sleep`?
+1. Why doesn't calling `rabbitTemplate.convertAndSend(...)` guarantee that `verify(listener)` immediately afterward always passes?
+2. Does `LatchCountDownAndCallRealMethodAnswer` invoke the listener's real implementation? When using `@RabbitListenerTest`, how should you obtain the Answer?
+3. How long does `answer.await(10)` wait, what does it return, and when can it throw an exception?
+4. Why are `@RabbitListener(id = "...")` and a non-final method required for harness spy/advice to work?
+5. If a count-2 latch reaches 0, how do you verify **two distinct events** arrived rather than a redelivery of the same event?
+6. What does `answer.getExceptions()` help verify? Is it enough to prove the message entered the DLQ?
+7. When should you prefer `@RabbitListenerTest(spy=false,capture=true)` and `getNextInvocationDataFor` over a latch Answer?
+8. Why is `TestRabbitTemplate` fast yet unable to prove asynchronous listener behavior across a broker?
+9. Why does a listener returning `CompletableFuture` or calling an executor need a separate wait point to confirm **completion**?
+10. What symptoms cause tests to pass locally yet fail in CI, and what configuration/synchronization fixes are better than adding `Thread.sleep`?
 
-## 16. Tài liệu tham khảo chính thức
+## 16. Official References
 
-- [Spring AMQP — Testing Support](https://docs.spring.io/spring-amqp/reference/testing.html): `spring-rabbit-test`, `@RabbitListenerTest`, `RabbitListenerTestHarness`, `LatchCountDownAndCallRealMethodAnswer`, `LambdaAnswer`, `TestRabbitTemplate` và capture advice.
-- [Spring AMQP — LatchCountDownAndCallRealMethodAnswer Javadoc](https://docs.spring.io/spring-amqp/api/org/springframework/amqp/rabbit/test/mockito/LatchCountDownAndCallRealMethodAnswer.html): constructor, `answer`, `await(int)`, `getLatch()`, `getExceptions()`.
+- [Spring AMQP — Testing Support](https://docs.spring.io/spring-amqp/reference/testing.html): `spring-rabbit-test`, `@RabbitListenerTest`, `RabbitListenerTestHarness`, `LatchCountDownAndCallRealMethodAnswer`, `LambdaAnswer`, `TestRabbitTemplate`, and capture advice.
+- [Spring AMQP — LatchCountDownAndCallRealMethodAnswer Javadoc](https://docs.spring.io/spring-amqp/api/org/springframework/amqp/rabbit/test/mockito/LatchCountDownAndCallRealMethodAnswer.html): constructors, `answer`, `await(int)`, `getLatch()`, `getExceptions()`.
 - [Spring AMQP — RabbitListenerTestHarness Javadoc](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/amqp/rabbit/test/RabbitListenerTestHarness.html): `getSpy`, `getDelegate`, `getLatchAnswerFor`, `getNextInvocationDataFor`.
-- [Spring AMQP — RabbitListenerTest Javadoc](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/amqp/rabbit/test/RabbitListenerTest.html): `spy`, `capture` và giới hạn listener.
-- [Spring AMQP — Annotation-driven Listener Endpoints](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/enable.html): `@RabbitListener`, listener container, ack mode và xử lý lỗi.
-- [Java SE — CountDownLatch](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CountDownLatch.html): `await`, `countDown`, timeout, interruption và memory-consistency effects.
-- [Mockito — Documentation](https://site.mockito.org/): spy, `doAnswer`, `verify`, matcher và asynchronous verification.
-- [Spring Boot — Testing with Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): khởi động broker cô lập, truyền địa chỉ động vào Spring context.
+- [Spring AMQP — RabbitListenerTest Javadoc](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/amqp/rabbit/test/RabbitListenerTest.html): `spy`, `capture`, and listener restrictions.
+- [Spring AMQP — Annotation-driven Listener Endpoints](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/enable.html): `@RabbitListener`, listener containers, ack modes, and error handling.
+- [Java SE — CountDownLatch](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CountDownLatch.html): `await`, `countDown`, timeouts, interruption, and memory-consistency effects.
+- [Mockito — Documentation](https://site.mockito.org/): spies, `doAnswer`, `verify`, matchers, and asynchronous verification.
+- [Spring Boot — Testing with Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): starting isolated brokers and passing dynamic addresses into the Spring context.
 
-**Ghi nhớ:** `LatchCountDownAndCallRealMethodAnswer` giúp thread JUnit **đợi đủ số lần method `@RabbitListener` được gọi**, trong khi vẫn chạy **logic thật** của listener qua harness. Cách dùng đáng tin cậy là `getSpy(id)` → `getLatchAnswerFor(id, N)` → `doAnswer(...)` **trước publish** → `await(timeout)` → `getExceptions()` → `verify(...)` → kiểm tra **side effect nghiệp vụ**. Latch giải quyết đồng bộ của bài test; nó **không thay thế** publisher confirm, consumer ACK, retry/DLQ, transaction hoặc kiểm thử idempotency của hệ thống Spring AMQP.
+**Takeaway:** `LatchCountDownAndCallRealMethodAnswer` lets the JUnit thread **wait for the expected number of `@RabbitListener` invocations** while still executing the listener's **real logic** through the harness. The reliable pattern is `getSpy(id)` → `getLatchAnswerFor(id, N)` → `doAnswer(...)` **before publish** → `await(timeout)` → `getExceptions()` → `verify(...)` → assert **business side effects**. The latch solves test synchronization; it **does not replace** publisher confirms, consumer ACKs, retries/DLQs, transactions, or idempotency testing in a Spring AMQP system.

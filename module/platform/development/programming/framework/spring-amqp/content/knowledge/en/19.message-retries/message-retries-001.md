@@ -1,112 +1,112 @@
-# Phân biệt thử kết nối lại, thử gửi lại và thử xử lý lại thông điệp trong Spring AMQP
+# Distinguishing Reconnect, Resend, and Reprocess of Messages in Spring AMQP
 
-Trong ứng dụng dùng **RabbitMQ với Spring AMQP**, từ *retry* có thể chỉ ba hành động khác nhau:
+In an application using **RabbitMQ with Spring AMQP**, the word *retry* can refer to three different actions:
 
-1. **Thử kết nối lại (*reconnect*)**: khôi phục kết nối TCP/AMQP và consumer/channel sau khi broker hoặc mạng gặp sự cố.
-2. **Thử gửi lại (*republish/resend*)**: publisher phát lại **một sự kiện** vì lần gửi trước thất bại hoặc chưa biết chắc kết quả.
-3. **Thử xử lý lại (*reprocess/reconsume*)**: consumer thực hiện lại nghiệp vụ đối với một message vì lần xử lý trước chưa hoàn tất thành công.
+1. **Reconnect**: restoring the TCP/AMQP connection and consumers/channels after a broker or network failure.
+2. **Resend / republish**: the publisher re-emits **an event** because the previous send failed or its outcome is uncertain.
+3. **Reprocess / reconsume**: the consumer re-executes business logic for a message because the previous processing attempt did not complete successfully.
 
-Cả ba cùng có thể xuất hiện trong một sự cố nhưng **không có cùng tác động**. Reconnect tự nó không phát lại một sự kiện chưa được gửi; resending có thể tạo message trùng; reprocessing có thể lặp side effect như ghi hóa đơn, gửi email hoặc cập nhật số dư.
+All three can occur during a single incident, yet they **do not have the same effect**. Reconnecting by itself does not republish an unsent event; resending can create duplicate messages; reprocessing can repeat side effects such as recording an invoice, sending an email, or updating a balance.
 
-Bài học thuộc chương **Thử lại thông điệp**. Từ `RabbitTemplate`, `@RabbitListener`, exchange–queue–binding cho tới publisher confirms, consumer acknowledgements, dead-letter và giao dịch, bạn sẽ học cách **xác định đúng lớp gặp lỗi**, chọn cơ chế thử lại thích hợp, giới hạn số lần thử và bảo đảm khả năng quan sát.
+This lesson belongs to the **Message Retries** chapter. From `RabbitTemplate`, `@RabbitListener`, and exchange–queue–binding topology to publisher confirms, consumer acknowledgements, dead-lettering, and transactions, you will learn how to **identify the exact layer that failed**, choose the appropriate retry mechanism, bound the number of attempts, and ensure observability.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt reconnect, resend và reprocess bằng **ngữ cảnh lỗi, người thực hiện và điều kiện kết thúc**.
-- Hiểu khi nào kết quả publish hoặc xử lý có trạng thái **UNKNOWN**, không thể suy ra thành công/thất bại chỉ từ timeout.
-- Thiết lập retry/backoff phía publisher và listener một cách có kiểm soát.
-- Phân biệt **local retry**, **broker redelivery** và **republish qua retry queue**.
-- Sử dụng event ID ổn định, publisher confirm/return, consumer ACK, idempotency và DLQ trong một kiến trúc xử lý bất đồng bộ tin cậy.
+- Distinguish reconnect, resend, and reprocess by **failure context, actor, and termination condition**.
+- Understand when a publish or processing outcome is **UNKNOWN**, where success or failure cannot be inferred from a timeout alone.
+- Configure publisher-side and listener-side retry/backoff in a controlled way.
+- Distinguish **local retry**, **broker redelivery**, and **republishing via a retry queue**.
+- Use stable event IDs, publisher confirms/returns, consumer ACKs, idempotency, and DLQs in a reliable asynchronous processing architecture.
 
-## 1. Ba vòng thử lại nằm ở đâu?
+## 1. Where Do the Three Retry Loops Sit?
 
 ```mermaid
 flowchart LR
     P["Publisher<br/>RabbitTemplate"] --> C["Connection / channel"]
     C -->|"basic.publish"| EX["Exchange"]
-    EX -->|"binding phù hợp"| Q["Queue"]
+    EX -->|"matching binding"| Q["Queue"]
     Q -->|"basic.deliver"| L["Consumer<br/>@RabbitListener"]
     L --> DB["Database / external API"]
-    C -. "1. Reconnect: mở lại<br/>connection/channel" .-> C
-    P -. "2. Resend: phát lại event<br/>với cùng event ID" .-> EX
-    L -. "3. Reprocess: chạy lại<br/>handler / redelivery" .-> L
+    C -. "1. Reconnect: reopen<br/>connection/channel" .-> C
+    P -. "2. Resend: republish event<br/>with the same event ID" .-> EX
+    L -. "3. Reprocess: rerun<br/>handler / redelivery" .-> L
 ```
 
-Ba vòng thử lại khác nhau về điều kiện kích hoạt:
+The three retry loops differ in what triggers them:
 
-| Khía cạnh | Reconnect | Resend / republish | Reprocess / reconsume |
+| Aspect | Reconnect | Resend / republish | Reprocess / reconsume |
 | --- | --- | --- | --- |
-| **Ai thực hiện?** | Connection factory, client, listener container | Publisher hoặc outbox worker | Consumer, retry interceptor hoặc broker qua redelivery |
-| **Kích hoạt** | Connection/channel mất, broker chưa sẵn sàng | Publish lỗi, NACK, return, timeout/unknown confirm | Handler lỗi, NACK/requeue, retry advice, DLX/retry queue |
-| **Đơn vị được thử lại** | **Transport/resource**: kết nối và đăng ký consumer | **Thông điệp phát hành**: một lần publish mới | **Nghiệp vụ xử lý** của một delivery hoặc message |
-| **Cần ACK/confirm nào?** | Không xác nhận message chỉ vì đã kết nối lại | Publisher confirm/return cho **từng lần publish** | Consumer ACK/NACK sau xử lý |
-| **Rủi ro chính** | Kết nối khôi phục nhưng công việc chưa được phát/ACK | Sự kiện bị publish trùng | Side effect nghiệp vụ lặp lại |
-| **Cách bảo vệ** | Recovery/backoff, health, readiness | Outbox, ID ổn định, phân loại lỗi, confirm | Retry hữu hạn, idempotency, DLQ, transaction phù hợp |
+| **Who performs it?** | Connection factory, client, listener container | Publisher or outbox worker | Consumer, retry interceptor, or broker via redelivery |
+| **Trigger** | Connection/channel lost, broker unavailable | Publish error, NACK, return, timeout/unknown confirm | Handler error, NACK/requeue, retry advice, DLX/retry queue |
+| **Unit being retried** | **Transport/resource**: connection and consumer registration | **Published message**: a new publish attempt | **Business processing** of a delivery or message |
+| **Which ACK/confirm is needed?** | Does not confirm a message merely because it reconnected | Publisher confirm/return for **each publish attempt** | Consumer ACK/NACK after processing |
+| **Primary risk** | Connection recovers while work has not been published/ACKed | Event published multiple times | Repeated business side effects |
+| **Safeguard** | Recovery/backoff, health, readiness | Outbox, stable ID, error classification, confirms | Bounded retry, idempotency, DLQ, appropriate transactions |
 
-**Kết luận:** “RabbitMQ đã tự reconnect” **không đồng nghĩa** message trước đó đã được phát lại; “publisher đã resend” **không đồng nghĩa** consumer được yêu cầu chạy lại bản delivery cũ. Phải theo dõi cả ba trạng thái một cách độc lập.
+**Conclusion:** “RabbitMQ has automatically reconnected” **does not mean** the previous message was republished; “the publisher has resent” **does not mean** the consumer was asked to rerun the old delivery. All three states must be tracked independently.
 
-### 1.1. Không nhầm với ACK và confirm
+### 1.1. Do Not Confuse Them with ACK and Confirm
 
-- **Publisher confirm**: broker thông báo kết quả xử lý một lần publish trên publish channel.
-- **Publisher return**: với `mandatory=true`, broker trả message không định tuyến được từ exchange hợp lệ theo điều kiện tương ứng.
-- **Consumer ACK/NACK**: consumer/container xác nhận hoặc từ chối một **delivery** trên channel nhận.
-- **Kết quả nghiệp vụ**: email đã gửi, DB đã commit, đơn đã được tạo... không được quyết định chỉ bởi ACK hay confirm.
+- **Publisher confirm**: the broker reports the handling result of a single publish on the publish channel.
+- **Publisher return**: with `mandatory=true`, the broker returns an unroutable message from a valid exchange under the corresponding conditions.
+- **Consumer ACK/NACK**: the consumer/container acknowledges or rejects a **delivery** on the receiving channel.
+- **Business outcome**: email sent, DB committed, order created... is not determined solely by an ACK or confirm.
 
-Confirm ACK không chứng minh listener đã chạy; consumer ACK không chứng minh publisher chưa gửi trùng. Tầng nào retry phải quan sát tín hiệu của tầng đó.
+A confirm ACK does not prove the listener ran; a consumer ACK does not prove the publisher did not send duplicates. Whichever layer retries must observe the signals of that layer.
 
-## 2. Reconnect: khôi phục đường truyền, không tự hoàn thành message
+## 2. Reconnect: Restoring Transport, Not Completing Messages Automatically
 
-### 2.1. Khi nào cần reconnect?
+### 2.1. When Is Reconnect Needed?
 
-Một số nguyên nhân phổ biến:
+Common causes include:
 
-- Broker chưa sẵn sàng khi ứng dụng khởi động.
-- Mất mạng, DNS thay đổi, TCP reset hoặc heartbeat timeout.
-- Broker restart, failover hoặc node chứa connection bị dừng.
-- TLS handshake, credential hoặc virtual host sai.
-- Broker đóng channel vì lỗi giao thức, ví dụ publish vào exchange thiếu (`404 NOT_FOUND`) hoặc declare queue không tương đương (`406 PRECONDITION_FAILED`).
+- The broker is not ready yet when the application starts.
+- Network loss, DNS changes, TCP resets, or heartbeat timeouts.
+- Broker restarts, failover, or the node holding the connection stops.
+- TLS handshake, credentials, or virtual host errors.
+- The broker closes the channel due to a protocol error, such as publishing to a missing exchange (`404 NOT_FOUND`) or declaring a queue with incompatible arguments (`406 PRECONDITION_FAILED`).
 
-Không phải trường hợp nào cũng có thể phục hồi bằng cách đợi. **Broker tạm mất kết nối** có thể tự khôi phục; **credential sai hoặc exchange thiếu** cần sửa cấu hình hoặc khai báo tài nguyên trước. Nếu cứ reconnect và lặp lại yêu cầu sai, bạn chỉ tạo thêm tải và log.
+Not every case can be recovered by waiting. **A temporary broker disconnect** can recover on its own; **invalid credentials or a missing exchange** requires fixing configuration or declaring resources first. Reconnecting and repeating a broken request only generates extra load and logs.
 
-### 2.2. Vai trò của CachingConnectionFactory và listener container
+### 2.2. Role of CachingConnectionFactory and the Listener Container
 
-Spring AMQP thường quản lý connection/channel thông qua `CachingConnectionFactory`. `RabbitTemplate` lấy tài nguyên khi gửi; listener container giữ consumer và tìm cách tái thiết lập sau khi connection mất theo chính sách của container.
+Spring AMQP typically manages connections/channels through `CachingConnectionFactory`. `RabbitTemplate` acquires resources when sending; the listener container keeps consumers active and attempts to re-establish them after a connection loss according to the container's policy.
 
 ```mermaid
 sequenceDiagram
     participant L as @RabbitListener container
     participant CF as CachingConnectionFactory
     participant MQ as RabbitMQ broker
-    L->>CF: Xin connection/channel, đăng ký consumer
+    L->>CF: Request connection/channel, register consumer
     CF->>MQ: AMQP connection + basic.consume
     MQ-->>L: basic.deliver evt-101
-    Note over L,MQ: Broker/mạng gián đoạn trước consumer ACK
-    MQ--xCF: Connection bị mất
-    L->>CF: Khởi tạo lại sau backoff
-    CF->>MQ: Connection/channel mới, basic.consume
-    MQ-->>L: Có thể redeliver delivery chưa ACK
+    Note over L,MQ: Broker/network disruption before consumer ACK
+    MQ--xCF: Connection lost
+    L->>CF: Reinitialize after backoff
+    CF->>MQ: New connection/channel, basic.consume
+    MQ-->>L: May redeliver unACKed delivery
 ```
 
-Cần phân biệt hai việc ở cuối sơ đồ:
+Two things at the end of the diagram must be distinguished:
 
-1. Container **đăng ký lại consumer** là *reconnect/recovery*.
-2. Broker có thể **giao lại message chưa ACK** là *redelivery/reprocessing*. Đây là kết quả của trạng thái consumer ACK, không phải tác dụng “gửi lại mọi message” của việc mở connection.
+1. The container **re-registering the consumer** is *reconnect/recovery*.
+2. The broker possibly **redelivering an unACKed message** is *redelivery/reprocessing*. This is a consequence of the consumer ACK state, not a “resend all messages” effect of opening a connection.
 
-Với Spring quản lý các resource này, đừng tự bật nhiều cơ chế recovery chồng lấn của RabbitMQ Java client rồi mặc định chúng sẽ phối hợp an toàn. Hãy kiểm tra phiên bản, chủ sở hữu cơ chế recovery và chính sách của container.
+When Spring manages these resources, do not blindly enable multiple overlapping recovery mechanisms from the RabbitMQ Java client and assume they will coordinate safely. Always verify the version, which component owns recovery, and the container's policy.
 
-### 2.3. Reconnect không biết trạng thái của lần publish trước
+### 2.3. Reconnect Does Not Know the Outcome of the Previous Publish
 
-Giả sử publisher gọi `RabbitTemplate.send(...)`; TCP connection mất trước khi app nhận publisher confirm. Sau reconnect, ứng dụng **không thể suy ra**:
+Suppose the publisher calls `RabbitTemplate.send(...)`; the TCP connection drops before the app receives the publisher confirm. After reconnecting, the application **cannot infer** whether:
 
-- broker chưa nhận message;
-- broker đã nhận nhưng chưa ghi xong;
-- broker đã nhận/định tuyến thành công nhưng confirm bị mất.
+- the broker never received the message;
+- the broker received it but did not finish persisting it;
+- the broker received and routed it successfully, but the confirm was lost.
 
-Đây là **unknown outcome**. Nếu ứng dụng phát lại, có thể tạo thêm bản message. Cần lưu event ID và trạng thái publish trong một kho bền (khi nghiệp vụ yêu cầu), không chỉ gọi reconnect rồi kết luận công việc đã hoàn tất.
+This is an **unknown outcome**. If the application republishes, it may create an additional message copy. You need to store the event ID and publish status in a durable store (when required by the business), rather than merely reconnecting and concluding the work is done.
 
-### 2.4. Cấu hình kết nối cơ sở
+### 2.4. Basic Connection Configuration
 
-Ví dụ Spring Boot:
+Spring Boot example:
 
 ```yaml
 spring:
@@ -120,60 +120,60 @@ spring:
     requested-heartbeat: 30s
 ```
 
-Hai timeout ở trên phục vụ **kết nối và phát hiện kết nối mất**, không phải số lần thử gửi message. Tên property và hành vi cụ thể phải được xác nhận theo Spring Boot đang chạy.
+The two timeouts above govern **connecting and detecting dead connections**, not the number of message send attempts. Exact property names and behavior must be verified against the Spring Boot version in use.
 
-Các container còn có chính sách khôi phục consumer hoặc retry khởi tạo khi queue tạm không tồn tại. Chúng **khác** với `spring.rabbitmq.listener.simple.retry.*` là nhóm cấu hình retry **xử lý delivery**.
+Containers also have consumer recovery or startup retry policies when a queue temporarily does not exist. Those are **different** from `spring.rabbitmq.listener.simple.retry.*`, which configures **delivery processing** retries.
 
-### 2.5. Reconnect không giải quyết những lỗi nào?
+### 2.5. Which Errors Does Reconnect Not Solve?
 
-| Lỗi | Vì sao reconnect không đủ? | Cách xử lý |
+| Error | Why is reconnect insufficient? | How to handle |
 | --- | --- | --- |
-| Sai mật khẩu hoặc thiếu quyền vhost | Mở lại connection vẫn bị từ chối | Sửa secret/permission |
-| Publish vào exchange chưa tồn tại | Broker đóng channel với `404` ở lần publish sai | Khai báo exchange hoặc sửa tên/vhost |
-| Queue được declare với arguments xung đột | `PRECONDITION_FAILED` tiếp tục xảy ra | Migration hoặc sửa topology |
-| JSON hỏng trong queue | Connection không thay đổi body | Kiểm tra converter/contract, cách ly |
-| DB consumer timeout | Reconnect RabbitMQ không giúp DB hồi phục | Retry nghiệp vụ có backoff |
-| Publisher confirm mất | Khôi phục kết nối không biết chắc publish cũ đã tới | Outbox/truy vết, retry an toàn khi cần |
+| Wrong password or missing vhost permissions | Reopening the connection is still rejected | Fix secret/permissions |
+| Publishing to a nonexistent exchange | Broker closes the channel with `404` on the invalid publish | Declare the exchange or fix name/vhost |
+| Queue declared with conflicting arguments | `PRECONDITION_FAILED` keeps occurring | Migrate or fix topology |
+| Malformed JSON in the queue | Connection does not alter the body | Check converter/contract, quarantine |
+| Consumer DB timeout | Reconnecting RabbitMQ does not recover the DB | Business retry with backoff |
+| Lost publisher confirm | Restoring the connection does not tell whether the old publish arrived | Outbox/tracking, safe retry when needed |
 
-## 3. Resend: thử gửi lại từ publisher
+## 3. Resend: Retrying from the Publisher
 
-`RabbitTemplate.convertAndSend(...)` hoặc `send(...)` thực hiện một **lần publish**. Nếu publisher quyết định thử lại cùng sự kiện, nó thực hiện **lần publish mới**. RabbitMQ không tự khử trùng lặp chỉ vì hai message có cùng `messageId`.
+`RabbitTemplate.convertAndSend(...)` or `send(...)` performs a **publish attempt**. If the publisher decides to retry the same event, it performs a **new publish attempt**. RabbitMQ does not automatically deduplicate simply because two messages share the same `messageId`.
 
-### 3.1. Những lý do cần cân nhắc resend
+### 3.1. Reasons to Consider Resending
 
-- Không lấy được channel/connection trước khi gửi.
-- Broker không truy cập được hoặc có lỗi mạng tạm thời.
+- Unable to acquire a channel/connection before sending.
+- Broker unreachable or temporary network error.
 - Publisher confirm NACK.
-- Publisher confirm timeout hoặc connection shutdown khiến kết quả chưa xác định.
-- Message được **publisher return** vì exchange không có binding tới queue, sau khi đã sửa routing.
-- Công việc chưa được publish, đang nằm trong outbox do worker chưa chạy.
+- Publisher confirm timeout or connection shutdown leaving the outcome undetermined.
+- The message was **publisher-returned** because the exchange had no binding to a queue, after routing has been fixed.
+- Work has not been published yet and sits in an outbox because the worker has not run.
 
-Không phải tất cả các trường hợp đều nên thử lại ngay. Ví dụ `404 NOT_FOUND` khi gửi vào một exchange thiếu, `ACCESS_REFUSED` hoặc `312 NO_ROUTE` cần sửa topology/permission; phát lại cùng địa chỉ sai chỉ lặp lại lỗi.
+Not all cases should be retried immediately. For example, `404 NOT_FOUND` when sending to a missing exchange, `ACCESS_REFUSED`, or `312 NO_ROUTE` requires fixing topology/permissions; republishing to the same broken address only repeats the error.
 
-### 3.2. Quan sát confirm, return và kết quả UNKNOWN
+### 3.2. Observing Confirms, Returns, and UNKNOWN Outcomes
 
 ```mermaid
 flowchart TD
-    P["Publisher phát eventId=evt-101"] --> SEND["RabbitTemplate.send"]
-    SEND --> RESULT{"Kết quả publish"}
-    RESULT -->|"Confirm ACK, không return"| OK["Ghi nhận broker đã chấp nhận<br/>theo tiêu chí publish"]
-    RESULT -->|"Return / NO_ROUTE"| ROUTE["Sửa binding/routing<br/>trước khi replay"]
-    RESULT -->|"NACK"| FAILED["Xác minh nguyên nhân,<br/>cân nhắc resend"]
-    RESULT -->|"Timeout / mất connection"| UNKNOWN["Trạng thái UNKNOWN:<br/>broker có thể đã nhận"]
-    RESULT -->|"Channel.close 404"| CONFIG["Lỗi topology:<br/>sửa exchange/vhost"]
-    UNKNOWN --> OUTBOX["Lưu trạng thái outbox,<br/>replay có ID ổn định"]
+    P["Publisher emits eventId=evt-101"] --> SEND["RabbitTemplate.send"]
+    SEND --> RESULT{"Publish outcome"}
+    RESULT -->|"Confirm ACK, no return"| OK["Record broker acceptance<br/>per publish criteria"]
+    RESULT -->|"Return / NO_ROUTE"| ROUTE["Fix binding/routing<br/>before replay"]
+    RESULT -->|"NACK"| FAILED["Verify cause,<br/>consider resend"]
+    RESULT -->|"Timeout / connection lost"| UNKNOWN["UNKNOWN state:<br/>broker may have received it"]
+    RESULT -->|"Channel.close 404"| CONFIG["Topology error:<br/>fix exchange/vhost"]
+    UNKNOWN --> OUTBOX["Persist outbox state,<br/>replay with stable ID"]
     FAILED --> OUTBOX
     ROUTE --> OUTBOX
     CONFIG --> OUTBOX
 ```
 
-**Cần chú ý thứ tự tín hiệu:** Message `mandatory` không có route có thể được trả bằng `basic.return` nhưng vẫn có **publisher confirm ACK**, vì broker đã xử lý lần publish. Ngược lại, publish vào exchange không tồn tại thường gây **đóng channel `404`**, không phải một `basic.return` NO_ROUTE thông thường.
+**Note the signal ordering:** An unroutable `mandatory` message may be returned via `basic.return` yet still receive a **publisher confirm ACK**, because the broker processed the publish. Conversely, publishing to a nonexistent exchange typically triggers **`channel.close` `404`**, not a normal `basic.return` NO_ROUTE.
 
-Khi publisher chưa nhận confirm do connection mất, retry không thể đảm bảo exactly-once; muốn an toàn cần **chịu được bản trùng**.
+When a publisher misses a confirm due to connection loss, retrying cannot guarantee exactly-once delivery; safety requires **tolerating duplicates**.
 
-### 3.3. Ví dụ publisher ghi event ID ổn định
+### 3.3. Example of a Publisher Recording a Stable Event ID
 
-Ví dụ publisher gửi một event string có `messageId` đồng nhất với ID sự kiện. Dùng `CorrelationData` để theo dõi confirm của riêng lần publish:
+Example of a publisher sending a string event whose `messageId` matches the event ID. Use `CorrelationData` to track the confirm for that specific publish attempt:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -211,17 +211,17 @@ public class OrderPublisher {
                 message,
                 correlation);
 
-        // Đã yêu cầu publish, KHÔNG đồng nghĩa đã nhận confirm.
+        // Publish requested; does NOT mean confirm has been received.
         return correlation;
     }
 }
 ```
 
-Ở đây `messageId` biểu diễn **event logic**, còn mỗi lần resend là một **publish attempt**. Khi ghi metrics nên phân biệt hai ID đó. Nếu cần tách `attemptId` và `eventId`, tạo attempt ID riêng trong log/correlation để truy vết, nhưng **không thay event ID** mỗi lần thử lại.
+Here `messageId` represents the **logical event**, while each resend is a **publish attempt**. Metrics should distinguish those two IDs. If you need to separate `attemptId` and `eventId`, generate a separate attempt ID in logs/correlation for tracing, but **do not change the event ID** on each retry.
 
-Ví dụ chỉ mô tả việc gửi; phải cấu hình correlated publisher confirms, returns và mandatory thích hợp rồi có thành phần theo dõi kết quả. Đừng chỉ gọi `publish(...)` và đánh dấu sự kiện đã phát thành công trong database.
+The example only illustrates sending; you must configure correlated publisher confirms, returns, and mandatory properly, and have a component that tracks the results. Do not simply call `publish(...)` and immediately mark the event as successfully published in the database.
 
-### 3.4. Cấu hình publisher confirms/returns
+### 3.4. Configuring Publisher Confirms/Returns
 
 ```yaml
 spring:
@@ -232,9 +232,9 @@ spring:
       mandatory: true
 ```
 
-Với cấu hình này, ứng dụng có thể theo dõi kết quả confirm từ `CorrelationData` và returned message khi không có route. Cần **xử lý** tín hiệu chứ không chỉ bật property.
+With this configuration, the application can observe the confirm result from `CorrelationData` and returned messages when no route exists. You must **handle** these signals rather than merely enabling the properties.
 
-Một ví dụ chờ confirm hữu hạn trong luồng kiểm thử:
+An example of waiting for a confirm with a bounded timeout in a test flow:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -256,13 +256,13 @@ if (attempt.getReturned() != null) {
 }
 ```
 
-Đây là **đoạn minh họa được chạy trong method test có exception handling phù hợp**, giả định `publisher` đã được khởi tạo và confirms được bật. Trong sản phẩm, tránh chặn một thread cho mỗi event nếu throughput cao; dùng callback/future bất đồng bộ với timeout và trạng thái outbox rõ ràng.
+This is an **illustrative snippet run inside a test method with appropriate exception handling**, assuming `publisher` is initialized and confirms are enabled. In production, avoid blocking a thread per event under high throughput; use asynchronous callbacks/futures with timeouts and explicit outbox states.
 
-Nếu `get(...)` timeout, **không đánh dấu chắc chắn thất bại**. Lưu trạng thái UNKNOWN; nếu nghiệp vụ yêu cầu tiếp tục, replay có kiểm soát và idempotency.
+If `get(...)` times out, **do not mark it as a definite failure**. Store an UNKNOWN state; if the business requires continuing, replay with controls and idempotency.
 
-### 3.5. Template-level retry khác với replay một event bền vững
+### 3.5. Template-Level Retry Differs from Durable Event Replay
 
-Spring AMQP/Spring Boot có thể bật **`RabbitTemplate` retry** cho lỗi thao tác gửi tạm thời, ví dụ:
+Spring AMQP/Spring Boot can enable **`RabbitTemplate` retry** for transient send-operation failures, for example:
 
 ```yaml
 spring:
@@ -276,23 +276,23 @@ spring:
         max-interval: 2s
 ```
 
-Nhóm này điều khiển **thử lại lời gọi template khi gặp lỗi phù hợp**, không thay thế việc chờ **publisher confirm bất đồng bộ** hay lưu một event vào outbox. Một lời gọi template trả về bình thường vẫn có thể bị lỗi publish sau đó ở mức channel/confirm.
+This group controls **retrying the template call upon eligible errors**, and does not replace awaiting **asynchronous publisher confirms** or persisting an event in an outbox. A template call that returns normally can still fail to publish later at the channel/confirm level.
 
-**Không bật retry mù quáng** với message có side effect khi kết quả publish không rõ: một lần thử gửi lại có thể nhân đôi sự kiện trên broker. Dùng event ID ổn định và consumer idempotency ngay cả khi đã bật confirms.
+**Do not enable blind retries** for messages with side effects when the publish outcome is unclear: a resend attempt can duplicate the event on the broker. Use stable event IDs and consumer idempotency even when confirms are enabled.
 
-### 3.6. Transactional outbox khi event phải chắc chắn được phát
+### 3.6. Transactional Outbox When Events Must Be Emitted Reliably
 
-Nếu nghiệp vụ vừa commit database vừa publish event, có khoảng lỗi:
+If business logic both commits to the database and publishes an event, there is a failure gap:
 
 ```text
 BEGIN DB TRANSACTION
   INSERT orders ...
 COMMIT DB
-  -> RabbitMQ tạm unavailable
-  -> event không được phát
+  -> RabbitMQ temporarily unavailable
+  -> event is never published
 ```
 
-**Transactional outbox** thay đổi thành:
+**Transactional outbox** changes this to:
 
 ```text
 BEGIN DB TRANSACTION
@@ -302,59 +302,59 @@ COMMIT DB
 
 Outbox worker:
   -> publish(eventId, payload)
-  -> theo dõi publisher confirm/return
-  -> đánh dấu SENT khi đạt tiêu chí
-  -> nếu ERROR/UNKNOWN: giữ record để đối soát hoặc retry
+  -> track publisher confirm/return
+  -> mark SENT when criteria are met
+  -> if ERROR/UNKNOWN: keep record for reconciliation or retry
 ```
 
-Outbox giải quyết việc **không làm mất ý định phát event sau DB commit**, nhưng không tạo exactly-once tại RabbitMQ. Nếu đã publish rồi mất confirm, worker có thể phát lại cùng event. Consumer cần xử lý **event ID idempotent**.
+Outbox solves **not losing the intent to emit an event after DB commit**, but it does not provide exactly-once delivery in RabbitMQ. If it publishes and then loses the confirm, the worker may republish the same event. Consumers must handle **event ID idempotency**.
 
-## 4. Reprocess: thử xử lý lại ở phía consumer
+## 4. Reprocess: Retrying Processing on the Consumer Side
 
-Khi RabbitMQ đã giao một message cho `@RabbitListener`, việc “thử lại” có hai cơ chế chính:
+Once RabbitMQ has delivered a message to `@RabbitListener`, “retrying” has two main mechanisms:
 
-1. **Local retry ở listener:** code xử lý lại **cùng delivery** nhiều lần trong một process, thường qua Spring Retry advice. Trong quá trình này broker có thể vẫn xem delivery là **unacked**.
-2. **Broker redelivery hoặc message được phát lại:** consumer NACK/requeue, mất channel trước ACK hoặc message được đưa qua retry topology rồi giao lại. Khi đó có **delivery mới**; có thể bởi consumer khác.
+1. **Local retry at the listener:** code re-processes **the same delivery** multiple times within one process, typically via Spring Retry advice. During this time, the broker may still treat the delivery as **unacked**.
+2. **Broker redelivery or republished message:** the consumer NACKs/requeues, loses the channel before ACK, or routes the message through a retry topology and gets it delivered again. That produces a **new delivery**, possibly to a different consumer.
 
 ```mermaid
 flowchart TB
-    Q["Queue có event evt-101"] --> DEL["Delivery #1 tới listener"]
+    Q["Queue holds event evt-101"] --> DEL["Delivery #1 to listener"]
     DEL --> RUN{"Business handler"}
-    RUN -->|"Transient error"| LOCAL["Spring Retry tại consumer<br/>thử lại trên cùng delivery"]
+    RUN -->|"Transient error"| LOCAL["Spring Retry at consumer<br/>retries on same delivery"]
     LOCAL --> RUN
-    RUN -->|"Thành công"| ACK["basic.ack"]
-    LOCAL -->|"Hết lần thử"| REJECT["Reject/NACK"]
+    RUN -->|"Success"| ACK["basic.ack"]
+    LOCAL -->|"Attempts exhausted"| REJECT["Reject/NACK"]
     REJECT -->|"requeue=true"| Q
-    REJECT -->|"requeue=false và có DLX"| DLQ["DLX / DLQ"]
-    DEL -->|"Connection chết trước ACK"| REC["Broker redeliver sau recovery"]
+    REJECT -->|"requeue=false with DLX"| DLQ["DLX / DLQ"]
+    DEL -->|"Connection dies before ACK"| REC["Broker redelivers after recovery"]
     REC --> Q
 ```
 
-### 4.1. Local retry và broker redelivery không giống nhau
+### 4.1. Local Retry and Broker Redelivery Are Not the Same
 
-| Nội dung | Local retry (Spring Retry) | Broker redelivery |
+| Item | Local retry (Spring Retry) | Broker redelivery |
 | --- | --- | --- |
-| Ai chạy? | Listener container/advice trong process | RabbitMQ giao lại một delivery |
-| Có chuyển message khỏi queue và publish mới? | Không, chỉ thử lại handler theo retry policy | Có delivery mới từ broker; không nhất thiết publish message mới |
-| Trong lúc thử lại | Delivery thường vẫn unacked | Một delivery cũ bị requeue hoặc channel đóng, sau đó broker giao lại |
-| Có thể đổi consumer? | Thường vẫn trong cùng đường xử lý cục bộ | Có thể giao tới consumer khác |
-| Dấu hiệu | Spring Retry attempt/context | `redelivered` và broker delivery metrics |
-| Kiểm soát delay | Backoff của interceptor | Requeue thường không tạo delay hữu hạn; cần retry topology hoặc cách khác |
-| Rủi ro | Chiếm thread/prefetch slot, thử nhiều lần | Requeue nóng, message trùng side effect |
+| Who runs it? | Listener container/advice in-process | RabbitMQ delivers a delivery again |
+| Moves message out of queue and republishes? | No, only retries the handler per retry policy | New delivery from the broker; not necessarily a newly published message |
+| During retries | Delivery typically remains unacked | An old delivery is requeued or channel closed, then broker delivers again |
+| Can switch consumers? | Usually stays within the same local processing path | Can be delivered to another consumer |
+| Signal | Spring Retry attempt/context | `redelivered` flag and broker delivery metrics |
+| Delay control | Interceptor backoff | Requeue normally creates no bounded delay; needs retry topology or another mechanism |
+| Risk | Occupies threads/prefetch slots, many attempts | Tight requeue loop, duplicated side effects |
 
-**Requeue không tự tạo backoff.** Khi exception lặp lại và `defaultRequeueRejected=true`, message có thể chạy vòng nhiều lần rất nhanh. Hãy dùng retry hữu hạn, DLQ/quarantine hoặc retry queue có delay.
+**Requeue does not create backoff by itself.** When an exception repeats and `defaultRequeueRejected=true`, a message can loop very rapidly. Use bounded retries, DLQ/quarantine, or a delayed retry queue.
 
-### 4.2. AUTO của Spring, MANUAL và NONE
+### 4.2. Spring's AUTO, MANUAL, and NONE
 
-- **`AcknowledgeMode.AUTO`**: listener thành công thì Spring gửi ACK; khi lỗi, container/error handler quyết định reject/NACK/requeue theo cấu hình.
-- **`AcknowledgeMode.MANUAL`**: ứng dụng tự xác nhận trên đúng channel và `deliveryTag`; phải chọn thời điểm sau khi business effect đã an toàn.
-- **`AcknowledgeMode.NONE`**: tương ứng broker auto-ack/no-ack; delivery không chờ consumer ACK. **Không** thể kỳ vọng một exception Java sẽ khiến broker tự giao lại theo cơ chế unacked.
+- **`AcknowledgeMode.AUTO`**: when the listener succeeds, Spring sends ACK; on error, the container/error handler decides reject/NACK/requeue per configuration.
+- **`AcknowledgeMode.MANUAL`**: the application explicitly acknowledges on the right channel and `deliveryTag`; it must choose a point after business effects are safe.
+- **`AcknowledgeMode.NONE`**: corresponds to broker auto-ack/no-ack; deliveries do not wait for consumer ACK. You **cannot** expect a Java exception to make the broker redeliver as unacked.
 
-**AUTO của Spring không phải RabbitMQ `autoAck=true`.** Để kiểm soát xử lý lại sau consumer crash, cần AUTO/MANUAL và chính sách ACK/retry phù hợp.
+**Spring's AUTO is not RabbitMQ's `autoAck=true`.** To control reprocessing after a consumer crash, you need AUTO/MANUAL and proper ACK/retry policies.
 
-### 4.3. Cấu hình retry cục bộ trong Spring Boot
+### 4.3. Configuring Local Retry in Spring Boot
 
-Ví dụ cơ sở cho `SimpleRabbitListenerContainerFactory` khi ứng dụng sử dụng Spring Boot properties tương ứng:
+Baseline example for `SimpleRabbitListenerContainerFactory` when the application uses the corresponding Spring Boot properties:
 
 ```yaml
 spring:
@@ -374,55 +374,55 @@ spring:
           max-interval: 4s
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `max-attempts: 3` thường tính **cả lần xử lý ban đầu**, không phải ba lần cộng thêm.
-- `initial-interval`/`multiplier`/`max-interval` xác định backoff.
-- Trong khi retry cục bộ, consumer vẫn chiếm tài nguyên và delivery chưa được xác nhận.
-- Nếu mọi lần thử đều lỗi, chính sách recoverer/requeue/reject quyết định bước tiếp theo.
-- `default-requeue-rejected: false` **không tự tạo DLQ**; queue phải có DLX và binding tương ứng.
+- `max-attempts: 3` generally includes **the initial processing attempt**, not three additional retries.
+- `initial-interval`/`multiplier`/`max-interval` define the backoff.
+- During local retries, the consumer still holds resources and the delivery remains unacknowledged.
+- If all attempts fail, the recoverer/requeue/reject policy decides the next step.
+- `default-requeue-rejected: false` **does not create a DLQ automatically**; the queue must have a DLX and corresponding binding.
 
-**Cảnh báo:** Đây là cấu hình minh họa để hiểu cơ chế. Retry mặc định không nhất thiết phân loại đúng transient/permanent. Khi vận hành thật, nên xây classifier để **không thử lại malformed JSON, schema không tương thích hoặc lỗi domain vĩnh viễn**, và phải xác nhận các property thực sự áp dụng lên listener factory đang dùng.
+**Warning:** This is an illustrative configuration to explain the mechanics. Default retry does not necessarily classify transient vs. permanent errors properly. In production, build a classifier so you **do not retry malformed JSON, incompatible schemas, or permanent domain errors**, and verify that the properties actually apply to the listener factory in use.
 
-Nếu `@RabbitListener` chỉ định một factory do bạn tự tạo, properties Boot cho factory mặc định **không chắc đã được áp dụng**; cấu hình retry trên đúng factory đó.
+If `@RabbitListener` specifies a custom factory you created yourself, Boot properties for the default factory **may not be applied**; configure retry directly on that factory.
 
-### 4.4. Chọn retry loại lỗi nào?
+### 4.4. Which Errors Should Be Retried?
 
-| Lỗi trong listener | Có thể retry cùng payload? | Vì sao? |
+| Error in listener | Can retry the same payload? | Why? |
 | --- | --- | --- |
-| DB connection timeout tạm thời | Có, với backoff giới hạn | Hạ tầng có thể hồi phục |
-| HTTP 503 từ service bên ngoài | Có, nếu lời gọi idempotent hoặc được bảo vệ | Phụ thuộc có thể hồi phục |
-| DB deadlock transient | Có thể | Thử lại transaction phù hợp có thể thành công |
-| JSON sai cấu trúc | Thường không | Byte không tự thay đổi sau một lần chờ |
-| `schemaVersion` không hỗ trợ | Không đến khi deploy consumer mới | Contract không tương thích |
-| Đơn hàng vi phạm quy tắc vĩnh viễn | Thường không | Nghiệp vụ vẫn từ chối |
-| Lỗi code (`NullPointerException` do bug) | Không coi retry là cách sửa chính | Cần sửa phần mềm |
-| Event đã xử lý trước đó | Không cần lặp side effect | Nhận biết qua idempotency, sau đó ACK an toàn |
+| Temporary DB connection timeout | Yes, with bounded backoff | Infrastructure may recover |
+| HTTP 503 from external service | Yes, if call is idempotent or guarded | Dependency may recover |
+| Transient DB deadlock | Possible | Retrying an appropriate transaction may succeed |
+| Malformed JSON | Usually no | Bytes do not fix themselves after waiting |
+| Unsupported `schemaVersion` | Not until a new consumer is deployed | Incompatible contract |
+| Order permanently violates business rules | Usually no | Business logic will keep rejecting it |
+| Code bug (`NullPointerException` due to bug) | Do not rely on retry as a primary fix | Software fix is needed |
+| Event already processed earlier | No need to repeat side effects | Detect via idempotency, then ACK safely |
 
-### 4.5. Listener và idempotency
+### 4.5. Listeners and Idempotency
 
-Nếu delivery được redeliver sau khi DB commit nhưng trước ACK, listener có thể chạy nghiệp vụ lần hai. Điều an toàn cần xây:
+If a delivery is redelivered after a DB commit but before ACK, the listener may run the business logic a second time. The safe pattern to build is:
 
 ```text
 eventId = evt-101
 BEGIN DB TRANSACTION
-  Nếu eventId đã có trong processed_events:
-      không thực hiện side effect lặp lại
-  Ngược lại:
-      áp dụng nghiệp vụ
-      INSERT processed_events(eventId) với UNIQUE constraint
+  If eventId already exists in processed_events:
+      do not repeat side effects
+  Otherwise:
+      apply business logic
+      INSERT processed_events(eventId) with UNIQUE constraint
 COMMIT
--> Listener kết thúc thành công
--> Container gửi ACK
+-> Listener finishes successfully
+-> Container sends ACK
 ```
 
-**Chỉ `SELECT exists` rồi `INSERT` không đủ để chống race** nếu hai delivery cùng event ID xử lý đồng thời. Dùng ràng buộc unique và transaction phù hợp hoặc thao tác atomic/upsert có kiểm soát. Với email hay API ngoài DB, cần khóa idempotency hỗ trợ bởi hệ thống đích hoặc cơ chế outbox riêng.
+**Merely doing `SELECT exists` followed by `INSERT` is not enough to prevent races** if two deliveries with the same event ID are processed concurrently. Use a unique constraint and an appropriate transaction or controlled atomic/upsert operation. For emails or APIs outside the DB, you need an idempotency key supported by the target system or a separate outbox mechanism.
 
-## 5. Ví dụ Spring AMQP: publish, consume và xử lý lỗi có giới hạn
+## 5. Spring AMQP Example: Bounded Publish, Consume, and Error Handling
 
-Ví dụ xây một topic exchange `orders.events`, queue `orders.processing` và dead-letter route. Java dùng Java 17+ và Spring AMQP. Phần repository nghiệp vụ/idempotency là trách nhiệm ứng dụng, không được giả định framework tự tạo.
+This example sets up a topic exchange `orders.events`, queue `orders.processing`, and a dead-letter route. Java uses Java 17+ and Spring AMQP. Business/idempotency repositories are the application's responsibility and are not assumed to be auto-created by the framework.
 
-### 5.1. Khai báo topology
+### 5.1. Topology Declaration
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -469,15 +469,15 @@ public class OrdersMessagingTopology {
 }
 ```
 
-**Các bean chỉ mô tả topology.** Cần `RabbitAdmin` hoặc quy trình khai báo khác chạy với đúng user/vhost để tạo exchange, queue, binding thật sự. Đặt DLX nhưng không có queue/binding phù hợp có thể khiến message bị reject không requeue mà không nằm ở DLQ bạn mong đợi.
+**Beans only describe the topology.** You need `RabbitAdmin` or another declaration process running with the right user/vhost to actually create the exchange, queues, and bindings. Setting a DLX without a matching queue/binding can cause rejected non-requeued messages to not land in the DLQ you expect.
 
-Trong production, ưu tiên cân nhắc chính sách DLX bằng RabbitMQ policy để giảm nhu cầu thay đổi queue arguments cố định; cần đánh giá queue type và bảo đảm dead-letter của broker.
+In production, prefer considering RabbitMQ policies for DLX settings to reduce the need to alter fixed queue arguments; evaluate queue types and the broker's dead-letter guarantees.
 
-### 5.2. Publisher có ID ổn định
+### 5.2. Publisher with a Stable ID
 
-Publisher phần 3 có thể gửi tới topology `OrdersMessagingTopology.EXCHANGE` / `ROUTING_KEY`. Khi phát lại, gọi lại `publish(eventId, orderId)` với **cùng event ID**, không sinh event ID mới cho mỗi lần retry cùng sự kiện.
+The publisher from section 3 can send to `OrdersMessagingTopology.EXCHANGE` / `ROUTING_KEY`. When replaying, call `publish(eventId, orderId)` again with the **same event ID** rather than generating a new event ID for each retry of the same event.
 
-Nếu muốn minh họa phần nghiệp vụ riêng, một event có thể có schema JSON như sau:
+To illustrate a separate business payload, an event could have a JSON schema like this:
 
 ```json
 {
@@ -488,9 +488,9 @@ Nếu muốn minh họa phần nghiệp vụ riêng, một event có thể có s
 }
 ```
 
-Trong môi trường thật, producer/consumer cần thống nhất `contentType`, converter và validation. Ví dụ publish string ở phần 3 dùng body là `orderId`; JSON trên là **mẫu hợp đồng khác**, không nên mong listener String tự đọc JSON thành order ID mà không có bước chuyển đổi.
+In a real environment, producer and consumer must agree on `contentType`, converter, and validation. The string publish example in section 3 uses `orderId` as the body; the JSON above is **a different contract example**, and you should not expect a String listener to automatically parse JSON into an order ID without a conversion step.
 
-### 5.3. Listener có phân loại lỗi và ID sự kiện
+### 5.3. Listener with Error Classification and Event ID
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -520,168 +520,168 @@ public class OrdersConsumer {
                     "Invalid order event contract");
         }
 
-        // Domain service phải áp dụng idempotency bằng transaction
-        // và ràng buộc dữ liệu phù hợp, không chỉ kiểm tra in-memory.
+        // Domain service must enforce idempotency using transactions
+        // and proper data constraints, not merely an in-memory check.
         domain.processIdempotently(eventId, orderId);
-        // AUTO: Spring container ACK khi listener hoàn tất thành công.
+        // AUTO: Spring container ACKs when the listener completes normally.
     }
 }
 
-// Hợp đồng cần được hiện thực bởi bean service nghiệp vụ.
+// Contract to be implemented by a business service bean.
 interface OrdersDomainService {
     void processIdempotently(String eventId, String orderId);
 }
 ```
 
-Trong ứng dụng thật:
+In a real application:
 
-- Nếu DB/service tạm thời không hoạt động, domain service ném exception để retry policy xem xét.
-- Nếu message đã xử lý theo event ID, domain service bỏ qua side effect và trả về thành công để listener ACK.
-- Nếu contract sai vĩnh viễn, ứng dụng từ chối không requeue.
-- Dù vậy, **một retry advice generic có thể vẫn thử lại lỗi permanent** trước khi recover; cần classifier/cấu hình phù hợp nếu muốn bỏ qua ngay.
-- Code minh họa chỉ chạy được khi bạn có bean triển khai `OrdersDomainService`; không dùng interface giả làm một implementation.
+- If the DB/service is temporarily down, the domain service throws an exception for the retry policy to evaluate.
+- If the message was already processed for that event ID, the domain service skips side effects and returns normally so the listener ACKs.
+- If the contract is permanently invalid, the application rejects without requeuing.
+- Even so, **a generic retry advice might still retry permanent errors** before recovering; use an appropriate classifier/configuration if you want to skip them immediately.
+- The illustrative code only runs when you provide a bean implementing `OrdersDomainService`; do not treat a mock interface as a real implementation.
 
-### 5.4. Phân loại bằng một chính sách rõ ràng
+### 5.4. Classifying Errors with an Explicit Policy
 
-Một classifier ở mức nghiệp vụ nên tách:
+A business-level classifier should separate:
 
 ```text
 TransientInfrastructureException
   -> local retry: 3 attempts, 500 ms -> 1 s -> 2 s
-  -> nếu vẫn lỗi: retry queue có delay hoặc DLQ + alert
+  -> if still failing: delayed retry queue or DLQ + alert
 
 InvalidEventException / unsupported schema
-  -> không retry local
-  -> reject không requeue
-  -> DLQ / quarantine (nếu topology phù hợp)
+  -> no local retry
+  -> reject without requeue
+  -> DLQ / quarantine (if topology supports it)
 
 AlreadyProcessedEvent
-  -> không chạy lại side effect
-  -> hoàn tất listener, ACK
+  -> do not re-run side effects
+  -> complete listener, ACK
 ```
 
-Điều quan trọng không phải class exception nào “đẹp”, mà là **nhóm lỗi có khả năng tự hồi phục không**. Một exception Java có thể bọc nhiều cause; hệ thống nên phân loại từ nguyên nhân thật, có giới hạn và có metrics.
+What matters is not how “clean” the exception class name looks, but **whether the failure category can recover on its own**. A Java exception can wrap multiple causes; the system should classify based on the real root cause, with bounds and metrics.
 
-## 6. Retry queue, dead-letter và delayed reprocessing
+## 6. Retry Queue, Dead-Letter, and Delayed Reprocessing
 
-Local retry có lợi khi lỗi rất ngắn; nhưng nếu đợi nhiều phút để DB khôi phục, giữ một consumer thread và delivery unacked có thể gây tắc nghẽn. Một phương án là chuyển message sang **retry queue có TTL/DLX**, sau đó đưa về queue xử lý.
+Local retry works well for very brief failures; however, waiting minutes for a DB to recover while holding a consumer thread and an unacked delivery can cause bottlenecks. One option is moving the message to a **retry queue with TTL/DLX**, then routing it back to the processing queue.
 
 ```mermaid
 flowchart LR
-    MAIN["orders.processing"] -->|"xử lý thất bại<br/>sau retry cục bộ"| RETRY["orders.retry.30s<br/>TTL theo queue"]
-    RETRY -->|"TTL hết + DLX"| MAIN
-    MAIN -->|"quá số lần thử<br/>hoặc lỗi permanent"| DLQ["orders.processing.dlq"]
+    MAIN["orders.processing"] -->|"processing failed<br/>after local retries"| RETRY["orders.retry.30s<br/>per-queue TTL"]
+    RETRY -->|"TTL expired + DLX"| MAIN
+    MAIN -->|"max attempts exceeded<br/>or permanent error"| DLQ["orders.processing.dlq"]
 ```
 
-### 6.1. Đặc điểm quan trọng
+### 6.1. Key Characteristics
 
-- Retry queue là **topology và cơ chế chuyển tiếp message**, không tự có khi bạn bật `spring.rabbitmq.listener.simple.retry.enabled`.
-- TTL là thời gian chờ message trong queue; DLX/routing đưa message quay về queue xử lý nếu cấu hình đúng.
-- Nên đặt **số lần thử tối đa** và có đường DLQ cuối. Một vòng DLX → retry → DLX không giới hạn có thể làm broker bận liên tục.
-- Nếu dùng xếp hàng nhiều mức delay (ví dụ 5s, 30s, 2m), cần xác định chiến lược chọn queue sau mỗi failure.
-- TTL per-message có thể gặp hiện tượng **head-of-line blocking** trong các cấu hình queue. Dùng các retry queue tách mức delay hoặc giải pháp trì hoãn được hỗ trợ, kiểm chứng theo queue type/version.
-- Header `x-death` được broker bổ sung trong dead-letter flow có ích để quan sát, nhưng không nên dựa duy nhất vào nó như **nguồn sự thật bất biến về attempt count** qua mọi quá trình republish/migration.
+- A retry queue is a **topology and message-forwarding mechanism**; it is not created automatically when you enable `spring.rabbitmq.listener.simple.retry.enabled`.
+- TTL is how long the message waits in the queue; DLX/routing brings the message back to the processing queue when configured properly.
+- Set a **maximum attempt limit** and a final DLQ path. An unbounded DLX → retry → DLX loop can keep the broker busy continuously.
+- If using multiple delay tiers (e.g., 5s, 30s, 2m), define a strategy for selecting the queue after each failure.
+- Per-message TTL can suffer from **head-of-line blocking** in certain queue configurations. Use separate retry queues per delay tier or a supported delay solution, verified against your queue type and version.
+- The `x-death` header added by the broker in dead-letter flows is useful for observability, but should not be relied on exclusively as an **immutable source of truth for attempt count** across all republishes/migrations.
 
-### 6.2. Retry queue và ACK phải đi cùng nhau
+### 6.2. Retry Queues and ACK Must Work Together
 
-Khi consumer quyết định **tự publish một bản message sang retry queue** rồi ACK bản cũ, tồn tại cửa sổ mất dữ liệu:
+When a consumer decides to **explicitly publish a copy to a retry queue** and then ACK the original, a data-loss window exists:
 
 ```text
-Consume từ orders.processing
-  -> Publish sang orders.retry
-  -> ACK bản cũ
+Consume from orders.processing
+  -> Publish to orders.retry
+  -> ACK original message
 
-Nếu publish retry thất bại nhưng vẫn ACK bản cũ:
-  -> message có thể mất khỏi cả hai queue.
+If publishing the retry fails yet the original is still ACKed:
+  -> the message can be lost from both queues.
 ```
 
-Muốn xây retry bằng cách **republish từ consumer**, hãy theo dõi publisher confirm/return hoặc cơ chế giao nhận đáng tin cậy phù hợp trước khi ACK bản cũ; vẫn tính tới trường hợp kết quả publish chưa xác định có thể tạo bản trùng. Lựa chọn dễ hiểu khác là để broker dead-letter qua DLX/TTL theo topology, song cần biết **các bảo đảm dead-letter khác nhau theo queue type và cấu hình RabbitMQ**.
+To build retries by **republishing from the consumer**, track publisher confirms/returns or use an appropriate reliable delivery mechanism before ACKing the original; still account for unknown publish outcomes possibly creating duplicates. Another straightforward option is letting the broker dead-letter via DLX/TTL topology, while recognizing that **dead-letter guarantees differ by RabbitMQ queue type and configuration**.
 
-Đừng trộn `basicNack(requeue=true)` với cơ chế trì hoãn mà tưởng RabbitMQ sẽ tự đợi 30 giây; requeue thường có thể được giao lại rất nhanh.
+Do not mix `basicNack(requeue=true)` with a delay mechanism expecting RabbitMQ to wait 30 seconds on its own; requeued messages can often be redelivered very quickly.
 
-### 6.3. Dùng DLQ đúng vai trò
+### 6.3. Using a DLQ for Its Proper Role
 
-Một DLQ giúp:
+A DLQ helps:
 
-- cách ly message không thể xử lý ngay;
-- giữ payload/metadata để phân tích nguyên nhân;
-- cảnh báo tỷ lệ lỗi tăng;
-- cho phép quy trình replay có phê duyệt, versioning và idempotency.
+- isolate messages that cannot be processed right now;
+- preserve payload/metadata for root-cause analysis;
+- alert on rising error rates;
+- enable replay workflows with approval, versioning, and idempotency.
 
-DLQ **không tự động chữa** message. Khi phát lại từ DLQ vào main queue, đó thường là **một lần publish mới của message tương đương**, khác về ngữ nghĩa với broker redelivery sau channel disconnect. Phải giữ event ID, trace history và đánh dấu replay.
+A DLQ **does not automatically heal** messages. When replaying from a DLQ back to the main queue, it is usually **a new publish of an equivalent message**, semantically distinct from broker redelivery after a channel disconnect. Preserve the event ID, trace history, and mark it as a replay.
 
-## 7. Chiến lược retry toàn hệ thống không được nhân số lần thử ngoài ý muốn
+## 7. System-Wide Retry Strategy Without Unintended Attempt Multiplication
 
-Một pipeline có thể áp dụng đồng thời:
+A pipeline may simultaneously apply:
 
-- 3 lần thử `RabbitTemplate` vì lỗi gửi.
-- 3 lần local retry trong listener.
-- 2 lần redelivery từ queue.
-- 1 lần replay từ DLQ do vận hành.
+- 3 `RabbitTemplate` attempts on send errors.
+- 3 local retries inside the listener.
+- 2 broker redeliveries from the queue.
+- 1 operational replay from the DLQ.
 
-Khi những tầng này lồng nhau, **tác dụng nghiệp vụ có thể được thực hiện nhiều lần hơn mong đợi**. Nếu ba publish attempts đều được broker chấp nhận nhưng producer tưởng một số lần thất bại, có thể có nhiều bản event; mỗi bản lại được consumer retry.
+When these layers nest, **business effects can execute far more times than expected**. If three publish attempts are all accepted by the broker while the producer thinks some failed, multiple event copies can exist; each copy is then retried by the consumer.
 
-Ví dụ lý thuyết: tối đa 3 bản message tới queue × 3 lần local xử lý mỗi bản × 2 lần broker delivery mỗi bản = **18 lần gọi handler** cho cùng event logic trong một chuỗi điều kiện xấu. Đây không phải con số mặc định của Spring, mà là minh họa rằng retry nhiều tầng có thể **nhân số lần side effect**.
+Theoretical example: up to 3 message copies in the queue × 3 local processing attempts each × 2 broker deliveries each = **18 handler invocations** for the same logical event under a bad chain of conditions. This is not a Spring default, but illustrates how multi-layer retries can **multiply side effects**.
 
-### 7.1. Định nghĩa ngân sách retry
+### 7.1. Defining a Retry Budget
 
-Mỗi luồng nên có giới hạn:
+Every flow should have bounds:
 
-| Tầng | Câu hỏi thiết kế | Chỉ số theo dõi |
+| Layer | Design questions | Observed metrics |
 | --- | --- | --- |
-| Reconnect | Sau bao lâu báo unhealthy? Khi nào tạm dừng publish? | Connection/channel failures, recovery duration |
-| Publisher resend | Max attempts, backoff, xử lý UNKNOWN thế nào? | Publish attempts, confirm timeout/NACK/return, outbox age |
-| Consumer local retry | Lỗi transient nào được thử, bao lâu giữ delivery unacked? | Retry count, handler latency, unacked |
-| Broker delayed retry | Mức delay, tổng attempts và TTL/queue topology? | Retry queue depth, x-death/attempt tracking |
-| DLQ replay | Ai phê duyệt, sửa dữ liệu hay code trước khi replay? | Replay count, DLQ age, duplicate count |
+| Reconnect | How soon to report unhealthy? When to pause publishing? | Connection/channel failures, recovery duration |
+| Publisher resend | Max attempts, backoff, how to handle UNKNOWN? | Publish attempts, confirm timeout/NACK/return, outbox age |
+| Consumer local retry | Which transient errors to retry, how long to hold delivery unacked? | Retry count, handler latency, unacked |
+| Broker delayed retry | Delay tiers, total attempts, and TTL/queue topology? | Retry queue depth, x-death/attempt tracking |
+| DLQ replay | Who approves, fix data or code before replaying? | Replay count, DLQ age, duplicate count |
 
-Giữ SLA tổng: một API cần trả phản hồi trong 300 ms không nên tự chặn 30 giây để retry AMQP. Đối với workflow dài, trả job ID hoặc lưu outbox thay vì giữ request thread chờ broker.
+Respect the end-to-end SLA: an API that must respond in 300 ms should not block for 30 seconds retrying AMQP. For long-running workflows, return a job ID or write to an outbox instead of holding a request thread waiting on the broker.
 
-### 7.2. Exponential backoff và jitter
+### 7.2. Exponential Backoff and Jitter
 
-Một công thức backoff thường dùng:
+A common backoff formula:
 
 \[
 d_n = \min(d_{\max}, d_0 \cdot m^{\,n-1})
 \]
 
-Trong đó `d_0` là khoảng chờ ban đầu, `m` là hệ số nhân, `d_max` là trần. Ví dụ `d_0 = 500ms`, `m = 2`, `d_max = 4s`:
+Where `d_0` is the initial interval, `m` is the multiplier, and `d_max` is the cap. For example, `d_0 = 500ms`, `m = 2`, `d_max = 4s`:
 
-| Lần đợi giữa attempts | Delay |
+| Wait between attempts | Delay |
 | --- | --- |
-| Sau attempt 1 | 500 ms |
-| Sau attempt 2 | 1 s |
-| Sau attempt 3 | 2 s |
-| Sau attempt 4 | 4 s |
-| Các lần sau | Tối đa 4 s |
+| After attempt 1 | 500 ms |
+| After attempt 2 | 1 s |
+| After attempt 3 | 2 s |
+| After attempt 4 | 4 s |
+| Subsequent waits | Up to 4 s |
 
-Thêm **jitter** giúp tránh hàng trăm instance đồng loạt retry cùng lúc khi broker/service vừa hồi phục. Spring AMQP/Retry có nhiều cách cấu hình backoff tùy version; phải kiểm chứng chính sách thực tế, không giả định mọi Spring Boot property đều có sẵn jitter.
+Adding **jitter** prevents hundreds of instances from retrying in lockstep as soon as the broker or downstream service recovers. Spring AMQP/Retry offer various ways to configure backoff depending on the version; verify the actual policy rather than assuming every Spring Boot property provides jitter out of the box.
 
-**Không retry không giới hạn.** Khi hết retry budget, giữ lại công việc hoặc đưa vào DLQ/quarantine với alert và thao tác recovery rõ ràng.
+**Never retry indefinitely.** Once the retry budget is exhausted, persist the work or move it to a DLQ/quarantine with alerts and a clear recovery procedure.
 
-## 8. Kiểm thử ba vòng thử lại một cách tách biệt
+## 8. Testing the Three Retry Loops in Isolation
 
-Dùng môi trường RabbitMQ/vhost thử nghiệm, ví dụ `/orders`. Không tái hiện bằng cách tắt broker production hoặc xóa queue đang chứa dữ liệu thật.
+Use a test RabbitMQ environment/vhost, such as `/orders`. Do not reproduce failures by shutting down a production broker or deleting queues holding live data.
 
-### 8.1. Bảng kịch bản
+### 8.1. Scenario Matrix
 
-| Kịch bản | Tác động thử nghiệm | Kết quả cần quan sát |
+| Scenario | Test action | Expected observation |
 | --- | --- | --- |
-| **Reconnect sau broker restart** | Restart broker thử nghiệm lúc consumer đang chạy | Connection/channel hồi phục, consumer đăng ký lại; delivery chưa ACK có thể redeliver |
-| **Sai mật khẩu** | Đặt credential sai | Không tự khỏi nhờ retry; báo cấu hình |
-| **Exchange thiếu** | Publish vào tên exchange không tồn tại | `channel.close(404 NOT_FOUND)`; không nhầm với NO_ROUTE |
-| **Publisher timeout confirm** | Gây mất connection khi publish hoặc mô phỏng timeout | Kết quả UNKNOWN; outbox giữ event ID, có thể replay trùng |
-| **Publisher return** | Exchange có thật nhưng routing key không khớp binding, `mandatory=true` | Return/NO_ROUTE, có thể kèm confirm ACK |
-| **Consumer lỗi transient** | Giả lập DB timeout cho 2 lần đầu | Local retry có backoff rồi xử lý thành công |
-| **Consumer lỗi vĩnh viễn** | Body sai schema hoặc event ID thiếu | Không retry nóng; reject/DLQ nếu đã cấu hình |
-| **Requeue nóng** | Bật requeue cho handler luôn throw | Delivery lặp nhanh; chứng minh vì sao cần limit/delay |
-| **Crash trước ACK** | Đóng consumer sau side effect trước ACK | Redelivery; idempotency tránh tác dụng lặp |
-| **Delayed retry** | Chuyển message qua retry queue 30s | Message quay lại sau delay, quá giới hạn thì DLQ |
-| **Manual replay DLQ** | Phát lại event sau khi sửa lỗi | Được theo dõi như publish attempt mới; event ID giữ ổn định |
+| **Reconnect after broker restart** | Restart test broker while consumer is running | Connection/channel recover, consumer re-registers; unACKed deliveries may redeliver |
+| **Wrong password** | Configure invalid credentials | Does not self-heal via retries; reports configuration failure |
+| **Missing exchange** | Publish to a nonexistent exchange name | `channel.close(404 NOT_FOUND)`; not confused with NO_ROUTE |
+| **Publisher confirm timeout** | Drop connection during publish or simulate timeout | UNKNOWN outcome; outbox retains event ID, duplicate-safe replay possible |
+| **Publisher return** | Valid exchange but routing key matches no binding, `mandatory=true` | Return/NO_ROUTE, possibly alongside confirm ACK |
+| **Consumer transient error** | Simulate DB timeout for the first 2 attempts | Local retry with backoff then succeeds |
+| **Consumer permanent error** | Malformed schema body or missing event ID | No tight retry loop; rejected/DLQ if configured |
+| **Tight requeue loop** | Enable requeue for a handler that always throws | Rapid delivery loop; demonstrates why limits/delay are needed |
+| **Crash before ACK** | Stop consumer after side effect before ACK | Redelivery; idempotency prevents duplicate effects |
+| **Delayed retry** | Route message through a 30s retry queue | Message returns after delay; goes to DLQ once limit is exceeded |
+| **Manual DLQ replay** | Replay event after fixing the bug | Tracked as a new publish attempt; event ID stays stable |
 
-### 8.2. Quan sát RabbitMQ
+### 8.2. Observing RabbitMQ
 
-Với quyền quản trị broker:
+With broker admin permissions:
 
 ```bash
 rabbitmqctl list_exchanges -p /orders name type durable
@@ -694,70 +694,70 @@ rabbitmqctl list_connections name user vhost state channels
 rabbitmqctl list_channels connection number consumer_count messages_unacknowledged
 ```
 
-Theo dõi Spring application logs và RabbitMQ Management UI để phân biệt:
+Inspect Spring application logs and the RabbitMQ Management UI to distinguish:
 
-- **Reconnection**: connection/channel mới, listener đăng ký lại.
-- **Resend**: một lần `basic.publish` mới; có thể xuất hiện hai message cùng `messageId`.
-- **Local retry**: nhiều lần gọi business handler nhưng không có publish mới và không nhất thiết có broker delivery mới.
-- **Redelivery**: delivery mới với cờ `redelivered` khi áp dụng; không dùng cờ này làm bằng chứng tuyệt đối rằng event chưa từng được xử lý.
-- **Dead-letter/replay**: message chuyển qua queue khác hoặc được publish mới; ghi lại đường đi, attempt count.
+- **Reconnection**: new connection/channel, listener re-registration.
+- **Resend**: a new `basic.publish`; two messages with the same `messageId` may appear.
+- **Local retry**: multiple business handler invocations without a new publish and not necessarily a new broker delivery.
+- **Redelivery**: a new delivery with the `redelivered` flag when applicable; do not treat this flag as absolute proof that the event was never processed.
+- **Dead-letter/replay**: message moved to another queue or newly published; record the path and attempt count.
 
-### 8.3. Event ID và correlation ID để truy dấu
+### 8.3. Event ID and Correlation ID for Tracing
 
-Một bộ trường hữu ích trong log/metrics:
+A useful set of fields in logs/metrics:
 
 ```text
-eventId       = evt-101              # cùng sự kiện logic
-publishAttempt = 2                   # lần gửi thứ hai của publisher
-correlationId = evt-101-attempt-2     # ánh xạ confirm lần gửi
-queue         = orders.processing
-deliveryTag   = 37                   # chỉ có nghĩa trên channel hiện tại
-redelivered   = true                 # tín hiệu broker về delivery
-handlerAttempt = 3                   # lần local retry trong process
-errorCategory = TRANSIENT_DB
+eventId        = evt-101              # same logical event
+publishAttempt = 2                    # publisher's second send attempt
+correlationId  = evt-101-attempt-2    # maps confirm for this send attempt
+queue          = orders.processing
+deliveryTag    = 37                   # meaningful only on the current channel
+redelivered    = true                 # broker signal about delivery
+handlerAttempt = 3                    # local retry attempt in-process
+errorCategory  = TRANSIENT_DB
 ```
 
-Đừng gắn một `deliveryTag` vào event ID như định danh toàn hệ thống: tag được tái sử dụng theo vòng đời channel. Ngược lại, một event ID có thể xuất hiện ở **nhiều lần publish** và nhiều delivery; đó là cơ sở cho idempotency.
+Do not bind a `deliveryTag` to an event ID as a system-wide identifier: tags are reused per channel lifecycle. Conversely, one event ID can appear across **multiple publishes** and multiple deliveries; that is the foundation for idempotency.
 
-## 9. Những hiểu nhầm dễ gây mất dữ liệu hoặc lặp side effect
+## 9. Misconceptions That Cause Data Loss or Duplicate Side Effects
 
-| Khẳng định sai | Vì sao sai? | Cách hiểu đúng |
+| False claim | Why it is wrong | Correct understanding |
 | --- | --- | --- |
-| “Reconnect sẽ tự gửi lại message chưa có confirm.” | Reconnect chỉ khôi phục transport | Publisher/outbox phải chủ động theo dõi và resend |
-| “`convertAndSend` không ném exception là đã vào queue.” | Publish/confirm bất đồng bộ; routing có thể fail | Xử lý confirm, return, mandatory và channel shutdown |
-| “Confirm timeout nghĩa broker chắc chắn chưa nhận.” | Confirm có thể bị mất sau khi broker đã nhận | Đánh dấu UNKNOWN, replay với ID ổn định |
-| “RabbitMQ tự khử trùng lặp theo `messageId`.” | Trường messageId là metadata | Consumer tự triển khai idempotency |
-| “Spring AUTO là broker auto-ack.” | Spring AUTO gửi ACK sau xử lý | Broker no-ack tương ứng Spring NONE |
-| “Listener retry là một lần publish mới.” | Retry cục bộ gọi lại handler trên delivery hiện tại | Phân biệt local retry và broker redelivery |
-| “NACK requeue sẽ đợi vài giây.” | Requeue thường có thể giao lại tức thì | Dùng backoff cục bộ hoặc retry queue có delay |
-| “DLX/DLQ tự có khi bật retry.” | Broker cần topology và policy | Khai báo DLX/DLQ/binding rõ ràng |
-| “Cứ throw exception là không mất message.” | Error handler có thể reject không requeue; NONE không chờ ACK | Kiểm tra ACK mode, retry, DLX và thực nghiệm |
-| “Sau DB commit nhưng trước ACK không có rủi ro.” | Delivery có thể được giao lại | Commit idempotent và event ID ổn định |
-| “Retry nhiều tầng luôn tăng độ tin cậy.” | Có thể nhân attempts, kéo dài SLA, quá tải | Đặt retry budget, classifier, metrics |
-| “Nhận lại từ DLQ là broker redelivery cùng delivery.” | Thường là publish mới, routing mới | Theo dõi replay riêng, bảo toàn event ID |
+| “Reconnect automatically resends unconfirmed messages.” | Reconnect only restores transport | Publisher/outbox must actively track and resend |
+| “`convertAndSend` not throwing means it entered the queue.” | Publish/confirm is async; routing can fail | Handle confirms, returns, mandatory, and channel shutdowns |
+| “Confirm timeout means the broker definitely never received it.” | The confirm could be lost after broker acceptance | Mark UNKNOWN, replay with a stable ID |
+| “RabbitMQ deduplicates by `messageId` automatically.” | `messageId` is just metadata | Consumers must implement idempotency |
+| “Spring AUTO is broker auto-ack.” | Spring AUTO sends ACK after processing | Broker no-ack corresponds to Spring NONE |
+| “Listener retry is a new publish.” | Local retry re-invokes handler on current delivery | Distinguish local retry from broker redelivery |
+| “NACK requeue waits a few seconds.” | Requeue can redeliver almost immediately | Use local backoff or a delayed retry queue |
+| “DLX/DLQ exists automatically when retry is enabled.” | The broker needs topology and policies | Declare DLX/DLQ/bindings explicitly |
+| “Throwing an exception guarantees no message loss.” | Error handlers may reject without requeue; NONE does not await ACK | Check ACK mode, retry, DLX, and test empirically |
+| “Nothing can go wrong after DB commit before ACK.” | The delivery may be redelivered | Use idempotent commits and stable event IDs |
+| “Multi-layer retries always improve reliability.” | Can multiply attempts, blow SLAs, overload systems | Set retry budgets, classifiers, metrics |
+| “Replaying from DLQ is a broker redelivery of the same delivery.” | Usually a new publish with new routing | Track replay separately, preserve event ID |
 
-## 10. Checklist thiết kế ba vòng thử lại
+## 10. Design Checklist for the Three Retry Loops
 
-- [ ] Phân biệt mục tiêu: đang khôi phục **connection**, **publish** hay **business processing**?
-- [ ] Nhận diện loại lỗi: transient, permanent, topology/permission hoặc UNKNOWN outcome.
-- [ ] Không retry vô hạn lỗi credential, exchange thiếu, schema sai hoặc rule nghiệp vụ vĩnh viễn.
-- [ ] Đối chiếu `ConnectionFactory`, listener container recovery và Spring Boot retry properties; tránh cơ chế chồng lấn không rõ.
-- [ ] Bật/tiêu thụ publisher confirms và returns khi cần; không đánh dấu SENT chỉ vì `send()` trả về.
-- [ ] Với publish UNKNOWN, giữ event ID và bản ghi outbox/trạng thái cần đối soát.
-- [ ] Tránh gửi trùng tác dụng nghiệp vụ bằng consumer idempotency/unique constraint hoặc khóa nghiệp vụ.
-- [ ] Chọn listener local retry có giới hạn và backoff, chỉ cho lỗi có khả năng hồi phục.
-- [ ] Phân biệt local retry, broker requeue/redelivery và republish qua retry queue.
-- [ ] Không lạm dụng `basicNack(requeue=true)` cho lỗi vĩnh viễn.
-- [ ] Với retry queue, cấu hình TTL/DLX và đường DLQ cuối; có giới hạn attempts.
-- [ ] Khi republish từ consumer, không ACK bản gốc trước khi có cơ sở chắc chắn về publish mới.
-- [ ] Phân biệt Spring `AcknowledgeMode.AUTO` với broker auto-ack/`NONE`.
-- [ ] Đặt tổng retry budget, jitter nếu phù hợp, concurrency và SLA; tránh retry storm.
-- [ ] Quan sát event ID, publish attempt, handler attempt, confirm, return, ready/unacked, redelivery và DLQ.
-- [ ] Kiểm thử mất connection trước confirm, consumer crash trước ACK, malformed message và DLQ replay.
+- [ ] Distinguish the goal: are you recovering **connection**, **publish**, or **business processing**?
+- [ ] Identify error categories: transient, permanent, topology/permission, or UNKNOWN outcome.
+- [ ] Do not endlessly retry bad credentials, missing exchanges, invalid schemas, or permanent business rule errors.
+- [ ] Cross-check `ConnectionFactory`, listener container recovery, and Spring Boot retry properties; avoid unclear overlapping mechanisms.
+- [ ] Enable/consume publisher confirms and returns when needed; do not mark SENT just because `send()` returned.
+- [ ] For UNKNOWN publishes, preserve the event ID and outbox/state record for reconciliation.
+- [ ] Prevent duplicate business effects using consumer idempotency/unique constraints or business keys.
+- [ ] Choose bounded listener local retry with backoff, only for recoverable errors.
+- [ ] Distinguish local retry, broker requeue/redelivery, and republishing via a retry queue.
+- [ ] Do not abuse `basicNack(requeue=true)` for permanent errors.
+- [ ] For retry queues, configure TTL/DLX and a final DLQ path with bounded attempts.
+- [ ] When republishing from a consumer, do not ACK the original before having sufficient assurance of the new publish.
+- [ ] Distinguish Spring `AcknowledgeMode.AUTO` from broker auto-ack/`NONE`.
+- [ ] Set an overall retry budget, jitter where appropriate, concurrency, and SLA; avoid retry storms.
+- [ ] Observe event ID, publish attempt, handler attempt, confirm, return, ready/unacked, redelivery, and DLQ.
+- [ ] Test connection loss before confirm, consumer crash before ACK, malformed messages, and DLQ replay.
 
-**Ghi nhớ:** **Reconnect** sửa đường truyền; **resend** phát thêm một lần publish; **reprocess** thực hiện lại logic nghiệp vụ. Ba cơ chế có thể diễn ra nối tiếp nhưng **không bảo đảm nhau**. Xử lý bất đồng bộ đáng tin cậy bằng Spring AMQP đòi hỏi exchange–queue–binding đúng, publisher confirms/returns, consumer ACK/NACK, retry/backoff hữu hạn, dead-letter, event ID ổn định, idempotency và trạng thái bền vững khi kết quả chưa xác định.
+**Remember:** **Reconnect** repairs the transport; **resend** emits another publish attempt; **reprocess** re-executes business logic. The three mechanisms can occur in sequence, yet they **do not guarantee one another**. Reliable asynchronous processing with Spring AMQP requires proper exchange–queue–binding topology, publisher confirms/returns, consumer ACK/NACK, bounded retry/backoff, dead-lettering, stable event IDs, idempotency, and durable state when outcomes are uncertain.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring AMQP — Resilience: Recovering from Errors and Broker Failures](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html)
 - [Spring AMQP — Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html)
@@ -769,4 +769,3 @@ errorCategory = TRANSIENT_DB
 - [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx)
 - [RabbitMQ — Time-to-Live](https://www.rabbitmq.com/docs/ttl)
 - [RabbitMQ — Connections](https://www.rabbitmq.com/docs/connections)
-

@@ -1,49 +1,49 @@
-# ChatMemory.CONVERSATION_ID và tham số ngữ cảnh của Advisor trong Spring AI
+# ChatMemory.CONVERSATION_ID and Advisor Context Parameters in Spring AI
 
-## 1. Vì sao một câu hỏi phải đi kèm định danh hội thoại?
+## 1. Why Must a Question Carry a Conversation Identifier?
 
-Mô hình ngôn ngữ không tự biết yêu cầu hiện tại thuộc cuộc trò chuyện nào. Nếu một ứng dụng cung cấp chatbot cho nhiều người, câu hỏi “Vậy cách thứ hai thì sao?” chỉ có ý nghĩa khi ứng dụng đọc đúng các thông điệp người dùng và trợ lý đã trao đổi trong **chính cuộc hội thoại đó**. Trong Spring AI, giá trị `conversationId` thường đóng vai trò khóa để `ChatMemory` tìm và cập nhật lịch sử.
+A language model does not automatically know which conversation the current request belongs to. If an application serves a chatbot to multiple users, the question “So what about the second approach?” only makes sense when the application reads the exact messages exchanged between the user and the assistant in **that specific conversation**. In Spring AI, the `conversationId` value typically acts as the key for `ChatMemory` to look up and update history.
 
-Ví dụ:
+Example:
 
 ```text
-Hội thoại A
-User:      Tôi đang tìm cách lưu lịch sử bằng JDBC.
-Assistant: Bạn có thể dùng ChatMemoryRepository phù hợp.
-User:      Vậy nó lưu dữ liệu trong bảng nào?
+Conversation A
+User:      I am looking for a way to store history with JDBC.
+Assistant: You can use an appropriate ChatMemoryRepository.
+User:      So which table does it store data in?
 
-Hội thoại B
-User:      Tôi đang dùng Vector Store để truy hồi tài liệu.
-Assistant: Hãy đặt bộ lọc phạm vi dữ liệu khi tìm kiếm.
-User:      Vậy nó lưu dữ liệu trong bảng nào?
+Conversation B
+User:      I am using Vector Store to retrieve documents.
+Assistant: Make sure to set a data-scope filter when searching.
+User:      So which table does it store data in?
 ```
 
-Hai câu cuối giống nhau về mặt văn bản nhưng nhắc đến hai chủ đề khác nhau. Nếu ứng dụng lấy lịch sử theo khóa sai, mô hình có thể trả lời lạc đề hoặc vô tình tiết lộ nội dung của người dùng khác.
+The final two questions are textually identical yet refer to two different topics. If the application retrieves history with the wrong key, the model can answer off-topic or accidentally disclose another user's content.
 
-Trong module **SPRING_AI_MEMORY_ADVISORS**, thuộc chương **API bộ nhớ**, chúng ta học cách dùng `ChatMemory`, `ChatMemoryRepository` và Memory Advisor kết hợp `ChatClient` để quản lý lịch sử, giới hạn cửa sổ ngữ cảnh, mở rộng truy hồi dài hạn bằng Vector Store, đồng thời kiểm soát quyền riêng tư, chi phí và tính nhất quán. Chủ đề cụ thể của bài này là **`ChatMemory.CONVERSATION_ID` và cách đưa tham số ngữ cảnh vào Advisor theo từng lượt gọi**.
+In the **SPRING_AI_MEMORY_ADVISORS** module, under the **Memory API** chapter, we learn how to use `ChatMemory`, `ChatMemoryRepository`, and Memory Advisors with `ChatClient` to manage history, constrain the context window, extend long-term retrieval with a Vector Store, and control privacy, cost, and consistency. The specific focus of this lesson is **`ChatMemory.CONVERSATION_ID` and how to pass context parameters to Advisors per call**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `conversationId`, tham số Advisor, nội dung prompt và dữ liệu lưu trong repository.
-2. Giải thích lý do dùng hằng `ChatMemory.CONVERSATION_ID` thay vì tự viết tên khóa ở nhiều nơi.
-3. Truyền `conversationId` trên từng request của `ChatClient` bằng `.advisors(spec -> spec.param(...))`.
-4. Hiểu luồng Memory Advisor dùng khóa này để đọc lịch sử, ghép prompt, gọi mô hình và lưu lượt tương tác.
-5. Tổ chức định danh hội thoại an toàn cho nhiều người dùng, nhiều tenant và nhiều request đồng thời.
-6. Chẩn đoán các trường hợp “mất trí nhớ”, trộn hội thoại, ghi trùng lịch sử hoặc vượt giới hạn token.
+1. Distinguish `conversationId`, Advisor parameters, prompt content, and data stored in a repository.
+2. Explain why to use the `ChatMemory.CONVERSATION_ID` constant instead of hardcoding key names in multiple places.
+3. Pass `conversationId` on each `ChatClient` request via `.advisors(spec -> spec.param(...))`.
+4. Understand the Memory Advisor flow that uses this key to read history, assemble the prompt, invoke the model, and store the interaction turn.
+5. Structure conversation identifiers safely for multiple users, multiple tenants, and concurrent requests.
+6. Diagnose cases of “amnesia”, mixed conversations, duplicate history writes, or exceeding token limits.
 
-## 2. Ba khái niệm cần tách bạch ngay từ đầu
+## 2. Three Concepts to Separate from the Start
 
-| Khái niệm | Nơi sử dụng | Chức năng | Có mặc nhiên được gửi đến mô hình? |
+| Concept | Where It Is Used | Function | Sent to the Model by Default? |
 | --- | --- | --- | --- |
-| `conversationId` | Ứng dụng và `ChatMemory` | Định danh một chuỗi trao đổi cần đọc/ghi lịch sử | Không. Nó là khóa định tuyến bộ nhớ; chỉ xuất hiện trong prompt nếu ứng dụng chủ động đưa vào. |
-| `ChatMemory.CONVERSATION_ID` | API của Spring AI | Hằng khóa chuẩn để Memory Advisor tìm giá trị `conversationId` trong tham số ngữ cảnh | Bản thân hằng không phải nội dung prompt. |
-| **Advisor parameter/context** | Chuỗi xử lý `ChatClient` và Advisor | Mang metadata theo lời gọi, chẳng hạn ID hội thoại | Không mặc nhiên. Advisor phải quyết định cách sử dụng. |
-| `UserMessage` / `SystemMessage` | Prompt gửi mô hình | Chuyển câu hỏi và chỉ dẫn cần thiết | Có, khi chúng là thành phần của prompt đã được xây. |
-| `ChatMemoryRepository` | Tầng lưu trữ | Lưu và truy xuất thông điệp theo khóa | Không; chỉ các thông điệp được chọn và thêm vào prompt mới tới mô hình. |
+| `conversationId` | Application and `ChatMemory` | Identifies an exchange thread for reading/writing history | No. It is a memory routing key; it only appears in the prompt if the application explicitly puts it there. |
+| `ChatMemory.CONVERSATION_ID` | Spring AI API | Standard key constant for a Memory Advisor to locate the `conversationId` value in context parameters | The constant itself is not prompt content. |
+| **Advisor parameter/context** | `ChatClient` and Advisor pipeline | Carries per-call metadata, such as the conversation ID | Not by default. The Advisor decides how to use it. |
+| `UserMessage` / `SystemMessage` | Prompt sent to the model | Conveys the question and required instructions | Yes, when they are part of the constructed prompt. |
+| `ChatMemoryRepository` | Storage layer | Saves and retrieves messages by key | No; only messages selected and added to the prompt reach the model. |
 
-Đặc biệt, câu lệnh:
+Specifically, the call:
 
 ```java
 .advisors(spec -> spec.param(
@@ -52,17 +52,17 @@ Sau bài này, bạn có thể:
 ))
 ```
 
-có nghĩa **“cung cấp giá trị này cho Advisor của lời gọi hiện tại”**. Nó **không** tương đương với:
+means **“provide this value to the Advisors for the current call”**. It is **not** equivalent to:
 
 ```java
 .user("conversationId=" + conversationId + "; " + question)
 ```
 
-Ở ví dụ thứ hai, `conversationId` chỉ là một chuỗi trong lời nói người dùng. Memory Advisor không nên dựa vào chuỗi đó để xác định kho hội thoại, và việc đưa ID vào nội dung gửi mô hình còn tăng nguy cơ lộ metadata nội bộ.
+In the second example, `conversationId` is merely a substring inside the user's utterance. A Memory Advisor should not rely on that string to locate the conversation store, and embedding the ID in text sent to the model also increases the risk of leaking internal metadata.
 
-## 3. Hằng ChatMemory.CONVERSATION_ID là gì?
+## 3. What Is the ChatMemory.CONVERSATION_ID Constant?
 
-Trong API Spring AI, `ChatMemory.CONVERSATION_ID` là khóa dùng để truyền định danh cuộc hội thoại cho các thành phần xử lý bộ nhớ. Cách dùng phổ biến là gắn hằng này với giá trị string cụ thể thông qua `ChatClient`.
+In the Spring AI API, `ChatMemory.CONVERSATION_ID` is the key used to pass the conversation identifier to memory-handling components. The standard usage is associating this constant with a concrete string value through `ChatClient`.
 
 ```java
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -70,7 +70,7 @@ import org.springframework.ai.chat.memory.ChatMemory;
 String conversationId = "conversation-7f42";
 
 String answer = chatClient.prompt()
-        .user("Nhắc lại chủ đề tôi vừa hỏi.")
+        .user("Repeat the topic I just asked about.")
         .advisors(spec -> spec.param(
                 ChatMemory.CONVERSATION_ID,
                 conversationId
@@ -79,19 +79,19 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-### Phân biệt tên khóa và giá trị khóa
+### Distinguishing Key Name and Key Value
 
-- `ChatMemory.CONVERSATION_ID`: tên tham số mà Memory Advisor biết để đọc. Dùng hằng tránh lỗi gõ sai và giảm phụ thuộc vào chuỗi được viết rải rác.
-- `conversationId`: giá trị cụ thể, do ứng dụng xác định cho từng hội thoại, ví dụ `conversation-7f42`.
-- `ChatMemory`: thành phần dùng ID đó để tìm thông điệp, về mặt logic tương đương `chatMemory.get(conversationId)`.
-- `ChatMemoryRepository`: cách dữ liệu thực sự được lưu và đọc phía sau `ChatMemory`.
+- `ChatMemory.CONVERSATION_ID`: the parameter name that Memory Advisors know to read. Using the constant avoids typos and reduces reliance on scattered string literals.
+- `conversationId`: the concrete value determined by the application for each conversation, such as `conversation-7f42`.
+- `ChatMemory`: the component that uses that ID to look up messages, logically equivalent to `chatMemory.get(conversationId)`.
+- `ChatMemoryRepository`: how data is actually persisted and read behind `ChatMemory`.
 
-Mô hình hóa bằng sơ đồ:
+Conceptual diagram:
 
 ```text
 ChatMemory.CONVERSATION_ID  ->  "conversation-7f42"
         ^                             ^
-     tên tham số                    giá trị
+   parameter name                   value
         \_____________________________/
                         |
               Advisor parameters
@@ -103,20 +103,20 @@ ChatMemory.CONVERSATION_ID  ->  "conversation-7f42"
             ChatMemoryRepository
 ```
 
-Không nên đồng nhất `conversationId` với ID của người dùng. Một người dùng có thể mở nhiều hội thoại; nếu dùng mỗi `userId` làm khóa, tất cả những chủ đề khác nhau của người đó có thể bị trộn vào cùng lịch sử.
+Do not equate `conversationId` with a user's ID. One user can open multiple conversations; using only `userId` as the key would mix all of that user's unrelated topics into the same history.
 
-## 4. Tham số ngữ cảnh của Advisor được truyền ở đâu?
+## 4. Where Are Advisor Context Parameters Passed?
 
-Một lời gọi `ChatClient` có ít nhất hai nhóm thông tin:
+A `ChatClient` call carries at least two groups of information:
 
-1. **Nội dung nghiệp vụ gửi mô hình**: chỉ dẫn hệ thống, câu hỏi hiện tại và dữ liệu tham khảo đã được chọn.
-2. **Thông tin điều khiển của ứng dụng**: định danh hội thoại, một số tham số cần cho Advisor, dữ liệu phục vụ đo lường hoặc chính sách truy hồi.
+1. **Business content sent to the model**: system instructions, the current question, and selected reference data.
+2. **Application control metadata**: conversation identifier, parameters needed by Advisors, instrumentation metadata, or retrieval policies.
 
-API `.advisors(...)` cho phép cấu hình tham số trên **một lượt gọi**. Trong ví dụ dưới đây, `ChatMemory.CONVERSATION_ID` sẽ được Memory Advisor dùng làm khóa đọc/ghi lịch sử:
+The `.advisors(...)` API lets you configure parameters on a **single call**. In the example below, `ChatMemory.CONVERSATION_ID` will be used by the Memory Advisor as the key to read/write history:
 
 ```java
 String answer = chatClient.prompt()
-        .user("Giải thích MessageWindowChatMemory.")
+        .user("Explain MessageWindowChatMemory.")
         .advisors(advisor -> advisor.param(
                 ChatMemory.CONVERSATION_ID,
                 "thread-001"
@@ -125,11 +125,11 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-Các Advisor khác có thể đọc những tham số riêng mà chúng hỗ trợ. Ví dụ một Advisor do ứng dụng tự phát triển có thể dùng khóa `app.traceId` để liên kết log hoặc khóa `app.knowledgeScope` để quyết định phạm vi tài liệu cần truy hồi:
+Other Advisors can read their own supported parameters. For example, a custom application Advisor might use `app.traceId` to correlate logs or `app.knowledgeScope` to determine the document retrieval scope:
 
 ```java
 String answer = chatClient.prompt()
-        .user("Tóm tắt tài liệu liên quan đến ChatMemory.")
+        .user("Summarize documents related to ChatMemory.")
         .advisors(spec -> spec
                 .param(ChatMemory.CONVERSATION_ID, conversationId)
                 .param("app.traceId", traceId)
@@ -138,11 +138,11 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-**Chú ý:** `app.traceId` và `app.knowledgeScope` ở trên là **tên do ứng dụng tự đặt**, không phải tham số mặc định mà mọi Advisor của Spring AI đều hiểu. Chúng chỉ có tác dụng khi ứng dụng có Advisor hoặc mã xử lý được cấu hình để đọc chúng. Việc đặt một tham số vào context **không tự bật tính năng** hay biến tham số thành dữ liệu đã được lưu trong `ChatMemory`.
+**Note:** `app.traceId` and `app.knowledgeScope` above are **application-defined names**, not default parameters understood by every Spring AI Advisor. They only take effect when your application has an Advisor or handler configured to read them. Placing a parameter into context **does not automatically enable a feature** or turn the parameter into data persisted in `ChatMemory`.
 
-### Phạm vi của tham số là theo lời gọi
+### Parameter Scope Is Per-Call
 
-Một `ChatClient` có thể dùng chung cho nhiều request, nhưng mỗi request phải cung cấp đúng ID:
+A single `ChatClient` can be shared across many requests, but each request must supply the right ID:
 
 ```java
 String reply(String conversationId, String question) {
@@ -157,56 +157,56 @@ String reply(String conversationId, String question) {
 }
 ```
 
-Không nên lấy ID của request A rồi gắn cứng vào cấu hình client dùng chung cho tất cả người dùng. `ChatClient` được tái sử dụng, còn **ID hội thoại là dữ liệu thay đổi theo từng request**.
+Never take request A's ID and hardcode it into the shared client configuration used by all users. `ChatClient` is reused, whereas **conversation ID is per-request data**.
 
-## 5. Memory Advisor đọc tham số để làm gì?
+## 5. What Does the Memory Advisor Do with the Parameter?
 
-Với một Memory Advisor hỗ trợ `ChatMemory`, luồng logic điển hình là:
+With a Memory Advisor supporting `ChatMemory`, the typical logical flow is:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant U as Người dùng
+    participant U as User
     participant S as Service/API
     participant C as ChatClient
     participant A as Memory Advisor
     participant M as ChatMemory
     participant R as ChatMemoryRepository
     participant L as ChatModel
-    U->>S: Gửi question và threadId
-    S->>S: Xác thực, kiểm tra quyền truy cập
+    U->>S: Send question and threadId
+    S->>S: Authenticate and check access permission
     S->>C: .user(question) + param(CONVERSATION_ID, id)
-    C->>A: Chuyển request và Advisor context
-    A->>A: Lấy conversationId từ context
+    C->>A: Pass request and Advisor context
+    A->>A: Extract conversationId from context
     A->>M: get(conversationId)
-    M->>R: Đọc lịch sử hội thoại
-    R-->>M: Các message đã lưu
-    M-->>A: Lịch sử theo chính sách cửa sổ
-    A->>L: Prompt có lịch sử và câu hỏi mới
-    L-->>A: Phản hồi mô hình
-    A->>M: Cập nhật các message cần lưu
-    M->>R: Ghi trạng thái bộ nhớ
-    A-->>C: Kết quả
-    C-->>S: Nội dung phản hồi
-    S-->>U: Câu trả lời
+    M->>R: Read conversation history
+    R-->>M: Stored messages
+    M-->>A: History per window policy
+    A->>L: Prompt with history and new question
+    L-->>A: Model response
+    A->>M: Update messages to save
+    M->>R: Persist memory state
+    A-->>C: Result
+    C-->>S: Response content
+    S-->>U: Answer
 ```
 
-Sơ đồ trình bày **quan hệ logic**. Thứ tự chính xác của việc thêm message đầu vào, ghi phản hồi, xử lý lỗi và streaming có thể khác nhau giữa các Advisor hoặc phiên bản Spring AI. Cần kiểm chứng implementation nếu ứng dụng cần bảo đảm giao dịch hoặc lưu được từng trạng thái trung gian.
+The diagram shows the **logical relationships**. The exact ordering of adding the input message, writing the response, handling errors, and streaming can differ across Advisors or Spring AI versions. Inspect the implementation if your application requires transactional guarantees or capturing intermediate states.
 
-### Điểm then chốt
+### Key Points
 
-- Advisor nhận `conversationId` thông qua **ngữ cảnh của lượt gọi**.
-- `ChatMemory` dùng ID đó để đọc/ghi message theo một hội thoại.
-- Advisor chọn lịch sử và ghép vào prompt; mô hình chỉ nhìn thấy phần ngữ cảnh được gửi đến nó.
-- `ChatMemoryRepository` chịu trách nhiệm lưu trữ theo implementation được cấu hình.
-- Cùng ID ở lượt sau giúp nối tiếp hội thoại; khác ID phải đọc lịch sử khác.
-- Hằng `ChatMemory.CONVERSATION_ID` **không tự thực hiện xác thực/phân quyền** và **không tự quyết định loại repository**.
+- The Advisor receives `conversationId` via the **call's context**.
+- `ChatMemory` uses that ID to read/write messages for a single conversation.
+- The Advisor selects history and assembles it into the prompt; the model only sees the context sent to it.
+- `ChatMemoryRepository` handles storage according to the configured implementation.
+- Using the same ID on the next turn continues the conversation; a different ID reads a different history.
+- The `ChatMemory.CONVERSATION_ID` constant **does not perform authentication/authorization** and **does not choose the repository type**.
 
-## 6. Ví dụ đầy đủ: ChatClient, ChatMemory và MessageChatMemoryAdvisor
+## 6. Complete Example: ChatClient, ChatMemory, and MessageChatMemoryAdvisor
 
-Đoạn mã minh họa theo API của dòng **Spring AI 1.x**. Ví dụ giả định các dependency phù hợp đã có, và Spring Boot đã cung cấp `ChatClient.Builder` qua cấu hình model.
+This snippet follows the **Spring AI 1.x** API family. It assumes appropriate dependencies are present and Spring Boot provides `ChatClient.Builder` via model configuration.
 
-### 6.1. Cấu hình repository, bộ nhớ và Advisor
+### 6.1. Configuring Repository, Memory, and Advisor
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -238,8 +238,8 @@ class ChatMemoryConfiguration {
     ChatClient chatClient(ChatClient.Builder builder, ChatMemory memory) {
         return builder
                 .defaultSystem("""
-                        Bạn là trợ lý hướng dẫn Spring AI.
-                        Giải thích bằng tiếng Việt, tránh suy đoán khi thiếu dữ liệu.
+                        You are a Spring AI instructional assistant.
+                        Explain in English, and avoid guessing when data is missing.
                         """)
                 .defaultAdvisors(
                         MessageChatMemoryAdvisor.builder(memory).build()
@@ -249,15 +249,15 @@ class ChatMemoryConfiguration {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `InMemoryChatMemoryRepository` phù hợp thực hành một tiến trình; dữ liệu không tồn tại khi tiến trình kết thúc và không tự chia sẻ giữa nhiều instance.
-- `MessageWindowChatMemory` quản lý cửa sổ hội thoại; `maxMessages(12)` giới hạn theo số message, **không phải số lượt trao đổi hay số token**.
-- `MessageChatMemoryAdvisor` gắn vào `ChatClient` và bổ sung lịch sử dưới dạng các thông điệp theo vai trò.
-- `defaultSystem(...)` thiết lập chỉ dẫn hệ thống; không nên tự đồng nhất chỉ dẫn mặc định này với một message đã được ghi trong repository.
-- Đây là cấu hình bộ nhớ, nhưng **ID cụ thể** vẫn phải được cung cấp ở từng lời gọi.
+- `InMemoryChatMemoryRepository` is suitable for single-process practice; data does not survive process termination and is not automatically shared across instances.
+- `MessageWindowChatMemory` manages the conversation window; `maxMessages(12)` limits by message count, **not exchange turns or tokens**.
+- `MessageChatMemoryAdvisor` attaches to `ChatClient` and adds history as role-typed messages.
+- `defaultSystem(...)` sets the system instruction; do not equate this default instruction with a message persisted in the repository.
+- This is the memory configuration, yet the **specific ID** must still be supplied on each call.
 
-### 6.2. Service truyền conversationId đúng vị trí
+### 6.2. Service Passing conversationId in the Right Place
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -273,7 +273,7 @@ public class LearningAssistantService {
         this.chatClient = chatClient;
     }
 
-    // Chỉ gọi sau khi tầng nghiệp vụ kiểm tra quyền truy cập conversationId.
+    // Only call after the business layer has verified access to conversationId.
     public String reply(String conversationId, String question) {
         if (conversationId == null || conversationId.isBlank()) {
             throw new IllegalArgumentException("conversationId is required");
@@ -294,35 +294,35 @@ public class LearningAssistantService {
 }
 ```
 
-Đoạn kiểm tra `null` hoặc chuỗi rỗng chỉ giúp phát hiện đầu vào thiếu. **Nó chưa xác minh quyền sở hữu hội thoại.** Trong ứng dụng thực, tầng API/service phải kiểm tra danh tính và quyền truy cập vào ID trước khi gọi method này.
+The `null` or blank check only catches missing input. **It does not verify conversation ownership.** In real applications, the API/service layer must verify identity and permission for the ID before invoking this method.
 
-### 6.3. Gọi thử với hai hội thoại
+### 6.3. Testing with Two Conversations
 
 ```java
-service.reply("thread-A", "Tôi muốn lưu lịch sử chatbot tư vấn học tập.");
-service.reply("thread-A", "Vậy tôi nên chọn ChatMemoryRepository nào?");
+service.reply("thread-A", "I want to store learning-advisor chatbot history.");
+service.reply("thread-A", "So which ChatMemoryRepository should I choose?");
 
-service.reply("thread-B", "Vậy tôi nên chọn ChatMemoryRepository nào?");
+service.reply("thread-B", "So which ChatMemoryRepository should I choose?");
 ```
 
-Ở lượt thứ hai của `thread-A`, Advisor có thể lấy lịch sử `thread-A` và giúp mô hình hiểu bối cảnh “chatbot tư vấn học tập”. Lượt của `thread-B` có ID khác, vì thế phải sử dụng lịch sử riêng của B. Nếu B chưa có thông tin trước đó, mô hình có thể hỏi thêm thay vì tự viện dẫn yêu cầu của A.
+On the second turn of `thread-A`, the Advisor can fetch `thread-A` history and help the model understand the “learning-advisor chatbot” context. `thread-B` has a different ID, so it uses B's own history. If B has no prior context, the model may ask for clarification instead of inventing A's requirements.
 
-## 7. Theo dõi một conversationId qua nhiều lượt
+## 7. Tracking a conversationId Across Multiple Turns
 
-Giả sử một repository ban đầu chưa có dữ liệu và cửa sổ đủ lớn. Bảng sau mô tả kết quả kỳ vọng trong luồng gọi thành công thông thường:
+Assume an initially empty repository and a sufficiently large window. The following table describes expected outcomes in a normal successful call flow:
 
-| Lượt | Giá trị `CONVERSATION_ID` | Lịch sử Advisor đọc | Nội dung mới | Bộ nhớ sau lượt |
+| Turn | `CONVERSATION_ID` Value | History Read by Advisor | New Content | Memory After Turn |
 | --- | --- | --- | --- | --- |
-| A1 | `thread-A` | Rỗng | User A1, Assistant A1 | A1 |
-| A2 | `thread-A` | A1 | User A2, Assistant A2 | A1 + A2, nếu còn trong cửa sổ |
-| B1 | `thread-B` | Rỗng | User B1, Assistant B1 | B1, chỉ thuộc B |
-| A3 | `thread-A` | A1 + A2 (nếu còn) | User A3, Assistant A3 | A1 + A2 + A3 theo chính sách cửa sổ |
+| A1 | `thread-A` | Empty | User A1, Assistant A1 | A1 |
+| A2 | `thread-A` | A1 | User A2, Assistant A2 | A1 + A2, if still in window |
+| B1 | `thread-B` | Empty | User B1, Assistant B1 | B1, belonging only to B |
+| A3 | `thread-A` | A1 + A2 (if retained) | User A3, Assistant A3 | A1 + A2 + A3 per window policy |
 
-Hãy chú ý rằng “A1” trong bảng là **cặp message của một lượt**, không phải một message duy nhất.
+Note that “A1” in the table represents **a turn's message pair**, not a single message.
 
-### Dùng ChatMemory để kiểm tra khi phát triển
+### Using ChatMemory to Inspect During Development
 
-`ChatMemory` cung cấp API ở mức thao tác theo ID. Ví dụ:
+`ChatMemory` exposes ID-level operations. For example:
 
 ```java
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -347,40 +347,40 @@ class MemoryInspector {
 }
 ```
 
-Trong môi trường thực hành, `memory.get(conversationId)` hữu ích để xác định các message có được lưu không. Tuy nhiên:
+In a practice environment, `memory.get(conversationId)` helps confirm whether messages were saved. However:
 
-- Không mở API đọc toàn bộ history cho client nếu chưa có kiểm tra quyền.
-- Không log nguyên văn nội dung nhạy cảm chỉ để debug; có thể log số message, thời điểm và mã tương quan đã được xử lý an toàn.
-- `clear(id)` là thao tác thay đổi dữ liệu; chỉ dùng khi người dùng có quyền xóa hoặc quy trình lưu giữ cho phép. Nếu hệ thống còn lưu summary hoặc vector memory riêng, phải xử lý xóa dữ liệu tương ứng theo chính sách.
-- Không gọi `memory.add(...)` thủ công cho cùng lượt khi Advisor đã quản lý việc ghi, trừ khi đã có thiết kế cụ thể nhằm tránh ghi trùng.
+- Do not expose an API reading full history to clients without authorization checks.
+- Do not log verbatim sensitive content just for debugging; log message counts, timestamps, and safely sanitized correlation IDs.
+- `clear(id)` mutates data; only invoke it when the user has deletion permission or retention workflows allow it. If the system also maintains separate summaries or vector memories, handle deletion there according to policy.
+- Do not call `memory.add(...)` manually for the same turn when an Advisor already manages writes, unless you have an explicit design preventing duplicate writes.
 
-## 8. Chọn conversationId đúng phạm vi người dùng và tenant
+## 8. Choosing conversationId with Proper User and Tenant Scope
 
-Trong ứng dụng thật, một ID có thể được gửi qua URL hoặc request body:
+In real applications, an ID may arrive via URL or request body:
 
 ```http
 POST /api/conversations/cc31f218/messages
 Content-Type: application/json
 Authorization: Bearer <access-token>
 
-{"question":"Nhắc lại câu trả lời trước giúp tôi."}
+{"question":"Please repeat the previous answer for me."}
 ```
 
-**Mã hội thoại không tự xác nhận quyền truy cập.** Backend phải kiểm tra token/phiên và đối chiếu quyền sở hữu hội thoại trước khi sử dụng ID để đọc lịch sử.
+**A conversation ID does not verify access permission.** The backend must validate the token/session and verify conversation ownership before using the ID to read history.
 
-Một cách tổ chức:
+One way to structure this:
 
-1. Backend xác thực người gọi và xác định `userId` / `tenantId` đáng tin.
-2. Backend kiểm tra `threadId` có tồn tại và người gọi được phép đọc/ghi.
-3. Backend ánh xạ sang một khóa bộ nhớ nội bộ duy nhất; với ứng dụng nhiều tenant, có thể đặt namespace/khóa phức hợp bảo đảm không trùng.
-4. Backend truyền khóa nội bộ qua `ChatMemory.CONVERSATION_ID`.
-5. Advisor đọc/ghi dữ liệu thuộc đúng phạm vi đã được duyệt.
+1. Backend authenticates the caller and resolves a trusted `userId` / `tenantId`.
+2. Backend checks that `threadId` exists and the caller is permitted to read/write it.
+3. Backend maps it to a unique internal memory key; for multi-tenant apps, a composite key or namespace ensures zero collisions.
+4. Backend passes the internal key via `ChatMemory.CONVERSATION_ID`.
+5. The Advisor reads/writes data strictly within the approved scope.
 
-Ví dụ một lớp nghiệp vụ có bước phân quyền tách biệt:
+Example of a business class with a dedicated authorization step:
 
 ```java
-// Pseudocode nghiệp vụ: conversationAccess và memoryKeyFactory là
-// các thành phần do ứng dụng hiện thực, không phải API Spring AI.
+// Business pseudocode: conversationAccess and memoryKeyFactory are
+// application-implemented components, not Spring AI APIs.
 String reply(AuthenticatedUser currentUser,
              String threadId,
              String question) {
@@ -402,271 +402,271 @@ String reply(AuthenticatedUser currentUser,
 }
 ```
 
-Đoạn này minh họa **vị trí của kiểm tra quyền**; không thể chạy độc lập nếu chưa triển khai các thành phần của ứng dụng. Không tự động xem khóa nội bộ “đã có namespace” là đủ bảo mật: tất cả các đường đọc/ghi/xóa, bao gồm truy hồi từ Vector Store, vẫn phải tuân theo chính sách kiểm soát truy cập.
+This snippet illustrates **where authorization checks belong**; it cannot run standalone without implementing your application components. Do not assume an internal “namespaced” key alone is sufficient security: all read/write/delete paths, including Vector Store retrieval, must still obey access-control policies.
 
-### User ID, session ID và conversation ID khác nhau thế nào?
+### How Do User ID, Session ID, and Conversation ID Differ?
 
-| Loại ID | Thường định danh | Có nên dùng trực tiếp làm `conversationId`? |
+| ID Type | Typically Identifies | Should It Be Used Directly as `conversationId`? |
 | --- | --- | --- |
-| `userId` | Người dùng | Không nên khi một người có nhiều cuộc trò chuyện cần tách. |
-| `tenantId` | Tổ chức/khách hàng doanh nghiệp | Không đủ; mọi thành viên của tenant có thể bị trộn lịch sử. |
-| `sessionId` đăng nhập | Phiên xác thực | Chỉ phù hợp nếu nghiệp vụ thực sự muốn bộ nhớ theo phiên và đã kiểm soát quy tắc đổi phiên. |
-| `threadId` / `conversationId` | Một chuỗi hội thoại | Phù hợp nếu duy nhất, được xác thực quyền sở hữu và ánh xạ ổn định. |
-| `requestId` | Một request cụ thể | Không phù hợp để nối tiếp hội thoại nếu mỗi lượt tạo ID mới. Dùng cho tracing/idempotency. |
+| `userId` | A user | Not when a user has multiple separate conversations. |
+| `tenantId` | An organization / enterprise customer | Insufficient; all members of the tenant would share mixed history. |
+| Login `sessionId` | An authentication session | Only suitable if business rules strictly want per-session memory and session-rotation rules are handled. |
+| `threadId` / `conversationId` | A conversation thread | Suitable if unique, ownership-verified, and stably mapped. |
+| `requestId` | A single specific request | Unsuitable for continuing a conversation if generated per turn. Use for tracing/idempotency. |
 
-ID càng dễ đoán không đồng nghĩa dữ liệu càng dễ bị lộ nếu phân quyền đúng; tuy vậy nên dùng ID khó đoán và **đặc biệt** bảo đảm authorization ở server. Không đưa email, số điện thoại hoặc thông tin nhạy cảm thô vào ID nếu có thể tránh.
+Guessable IDs do not necessarily leak data when authorization is enforced properly; nevertheless, use unpredictable IDs and **especially** enforce server-side authorization. Avoid placing raw emails, phone numbers, or sensitive information inside IDs whenever possible.
 
-## 9. Tham số Advisor không phải là bộ nhớ ngữ nghĩa hay biến toàn cục
+## 9. Advisor Parameters Are Neither Semantic Memory Nor Global Variables
 
-Dễ nhầm lẫn ba lớp metadata:
+Three metadata layers are easy to confuse:
 
-- **Per-call Advisor parameters:** dữ liệu đi cùng một lần gọi `ChatClient`; ví dụ `ChatMemory.CONVERSATION_ID`.
-- **Persistent ChatMemory data:** các message theo hội thoại, được repository lưu theo chính sách.
-- **Semantic memory trong Vector Store:** các mẩu thông tin được embedding và truy hồi theo ngữ nghĩa, thường có metadata nguồn, thời gian, tenant, quyền truy cập.
+- **Per-call Advisor parameters:** data accompanying one `ChatClient` call; e.g., `ChatMemory.CONVERSATION_ID`.
+- **Persistent ChatMemory data:** messages per conversation, stored by the repository per policy.
+- **Semantic memory in a Vector Store:** embedded snippets retrieved by meaning, usually carrying source, timestamp, tenant, and access-control metadata.
 
-Khi muốn dùng cùng khóa hội thoại cho truy hồi ngữ nghĩa, ứng dụng có thể cung cấp ID/phạm vi đến một Advisor hoặc pipeline retrieval tùy biến. Tuy nhiên, việc truyền `ChatMemory.CONVERSATION_ID` vào `ChatClient` **không tự khiến Vector Store lưu, đọc hoặc lọc dữ liệu theo ID đó**. Đó là hành vi cần được thiết kế và cấu hình riêng.
+When you want to use the same conversation key for semantic retrieval, the application can supply the ID/scope to a custom Advisor or retrieval pipeline. However, passing `ChatMemory.CONVERSATION_ID` to `ChatClient` **does not automatically make a Vector Store save, read, or filter data by that ID**. That behavior must be explicitly designed and configured.
 
-Ví dụ logic kết hợp:
+Example combined logic:
 
 ```mermaid
 flowchart LR
-    U[Request đã xác thực] --> V[Kiểm tra quyền và ánh xạ conversationId]
+    U[Authenticated request] --> V[Check permissions and map conversationId]
     V --> C[ChatClient: Advisor context]
-    C --> M[Memory Advisor: ChatMemory theo conversationId]
-    C --> R[Retrieval Advisor riêng: Vector Store có lọc phạm vi]
-    M --> P[Ghép ngữ cảnh phù hợp]
+    C --> M[Memory Advisor: ChatMemory by conversationId]
+    C --> R[Separate Retrieval Advisor: scoped Vector Store]
+    M --> P[Assemble appropriate context]
     R --> P
     P --> L[ChatModel]
     L --> O[Assistant response]
-    O --> S[Memory Advisor ghi message theo conversationId]
+    O --> S[Memory Advisor saves messages by conversationId]
 ```
 
-Các bản tóm tắt và kết quả vector search là **dữ liệu tham khảo**. Chúng không tự trở thành chỉ dẫn hệ thống hoặc sự thật chắc chắn. Nếu nhiều nguồn mâu thuẫn, cần ưu tiên dữ kiện cập nhật, có nguồn và được phép sử dụng.
+Summaries and vector search results are **reference data**. They do not automatically become system instructions or guaranteed facts. If multiple sources conflict, prioritize fresh, authoritative, and permitted facts.
 
-## 10. Ảnh hưởng của message window đến dữ liệu theo ID
+## 10. Effect of the Message Window on ID-Scoped Data
 
-`MessageWindowChatMemory` giới hạn số thông điệp được giữ cho mỗi hội thoại theo cấu hình. Với `maxMessages(12)`, mỗi lượt thường có một `UserMessage` và một `AssistantMessage`, nhưng có thể có cả thông điệp khác; vì vậy **12 messages không đồng nghĩa đúng 6 lượt hay một giới hạn token cố định**.
+`MessageWindowChatMemory` limits how many messages are retained per conversation according to its configuration. With `maxMessages(12)`, each turn typically has one `UserMessage` and one `AssistantMessage`, though other message types can exist; thus **12 messages does not strictly equal 6 turns or a fixed token budget**.
 
 ```text
 conversationId = "thread-A"
 
-Từng có: [U1, A1, U2, A2, U3, A3, U4, A4, U5, A5, ...]
-Bộ nhớ đang giữ: tập message còn lại theo chính sách cửa sổ
-Prompt gửi model: chỉ các message mà Advisor đã chọn/ghép
+Previously had: [U1, A1, U2, A2, U3, A3, U4, A4, U5, A5, ...]
+Currently retained in memory: remaining messages per window policy
+Prompt sent to model: only the messages selected/assembled by the Advisor
 ```
 
-Khi người dùng hỏi lại quyết định từ rất lâu trước đó, mô hình có thể không nhìn thấy thông tin vì message đã bị loại khỏi cửa sổ. Đây là **giới hạn chính sách bộ nhớ**, không nhất thiết là truyền sai `CONVERSATION_ID`.
+When a user asks about a decision from much earlier, the model may not see that detail because the message was evicted from the window. This is a **memory policy limit**, not necessarily an incorrect `CONVERSATION_ID`.
 
-Để điều chỉnh:
+To tune this:
 
-- Đo lượng token thực tế của câu hỏi, system instructions, lịch sử và tài liệu truy hồi.
-- Chọn cửa sổ message hợp lý; chừa ngân sách đầu ra và overhead cho tool/multimodal nếu có.
-- Cân nhắc tóm tắt hoặc truy hồi dài hạn bằng Vector Store với quy tắc lưu/xóa và lọc quyền.
-- Kiểm tra hành vi của repository: dữ liệu bị cắt khỏi bộ nhớ hiện tại có thể không còn trong kho của chiến lược cửa sổ; đừng mặc định có bản lịch sử vô hạn để phục hồi.
-- Không coi thay đổi `conversationId` là cách “đổi cửa sổ”; đổi ID thường có nghĩa chuyển sang **một cuộc hội thoại khác**.
+- Measure actual token counts for the question, system instructions, history, and retrieved documents.
+- Choose a sensible message window; leave output headroom and overhead for tools/multimodal content if used.
+- Consider summarization or long-term Vector Store retrieval with retention/deletion rules and authorization filters.
+- Check repository behavior: data trimmed from active memory may no longer exist in a windowed strategy's store; do not assume an infinite history exists to recover from.
+- Never treat changing `conversationId` as a way to “resize the window”; changing the ID normally means switching to **a different conversation**.
 
-## 11. Lỗi thường gặp khi truyền tham số Advisor
+## 11. Common Mistakes When Passing Advisor Parameters
 
-### 11.1. Truyền sai tên khóa
+### 11.1. Passing the Wrong Key Name
 
 ```java
-// Sai nếu Memory Advisor không nhận khóa tên "conversationId" do bạn tự đặt:
+// Wrong if the Memory Advisor does not recognize your custom key name "conversationId":
 .advisors(a -> a.param("conversationId", conversationId))
 ```
 
-Nếu Advisor mong đợi khóa `ChatMemory.CONVERSATION_ID`, một chuỗi tùy ý có thể không được nhận diện. Kết quả tùy implementation: lỗi, dùng fallback hoặc không nạp đúng lịch sử.
+If an Advisor expects `ChatMemory.CONVERSATION_ID`, an arbitrary string may go unrecognized. Depending on the implementation, this causes an error, uses a fallback, or fails to load the right history.
 
-**Nên viết:**
+**Write instead:**
 
 ```java
 .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
 ```
 
-Đối với các khóa tham số riêng của ứng dụng, hãy định nghĩa hằng và thống nhất giữa nơi cung cấp với Advisor tiêu thụ; không giả định Spring AI tự hiểu khóa mới.
+For application-specific parameter keys, define constants and keep providers and consuming Advisors consistent; do not assume Spring AI automatically understands custom keys.
 
-### 11.2. Dùng chung một ID cho mọi request
+### 11.2. Sharing One ID Across All Requests
 
 ```java
-// Không dùng trong hệ thống nhiều hội thoại:
+// Do not use in a multi-conversation system:
 .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, "default"))
 ```
 
-Nếu nhiều người hoặc nhiều topic cùng dùng một khóa, lịch sử sẽ cùng một vùng bộ nhớ. Trường hợp này có thể lộ dữ liệu hoặc làm câu trả lời sai bối cảnh.
+If multiple users or topics share one key, their history lands in the same memory space. This can leak data or produce off-context answers.
 
-Cách đúng là truyền ID của **hội thoại đã được xác thực quyền**, không chọn ID dựa trên giá trị cố định dùng chung toàn ứng dụng.
+The right approach is passing the ID of **an authorized conversation**, not choosing a hardcoded application-wide default value.
 
-### 11.3. Không truyền ID ở lượt tiếp theo
+### 11.3. Omitting the ID on the Next Turn
 
-Nếu lượt đầu dùng `thread-A` nhưng lượt hai vô tình dùng `thread-B` hoặc không cung cấp ID, lịch sử có thể không nối tiếp. Khi không thấy câu trước, hãy kiểm tra ID của từng request trước khi kết luận model “quên”.
+If turn one uses `thread-A` but turn two accidentally uses `thread-B` or omits the ID, history will not continue. When the prior turn is missing, inspect each request's ID before concluding the model “forgot”.
 
-Một số cấu hình Advisor có thể dùng ID mặc định/fallback nếu không cung cấp tham số. Không nên xây chức năng phân tách hội thoại dựa trên giả định fallback này: **luôn truyền ID tường minh** và kiểm tra hành vi thực tế trong phiên bản đang chạy.
+Some Advisor configurations may fall back to a default ID if no parameter is supplied. Never build conversation isolation relying on that fallback assumption: **always pass the ID explicitly** and verify actual behavior in your running version.
 
-### 11.4. Đưa ID vào UserMessage thay vì Advisor context
+### 11.4. Putting the ID in UserMessage Instead of Advisor Context
 
 ```java
-// Đưa ID vào prompt không phải cách thiết lập bộ nhớ:
+// Putting the ID in the prompt is not how you configure memory:
 .user("thread-A: " + question)
 ```
 
-Model có thể đọc chữ `thread-A` nhưng API bộ nhớ không có nghĩa vụ tách lịch sử từ chuỗi đó. Cách truyền đúng là `.advisors(spec -> spec.param(...))`.
+The model might read the text `thread-A`, but the memory API has no obligation to parse history from that string. The proper mechanism is `.advisors(spec -> spec.param(...))`.
 
-### 11.5. Quên gắn Memory Advisor
+### 11.5. Forgetting to Attach the Memory Advisor
 
-Có thể bạn đã truyền tham số đúng nhưng `ChatClient` chưa được gắn `MessageChatMemoryAdvisor` hoặc Advisor tương đương. Khi đó tham số không tự kích hoạt đọc/ghi bộ nhớ.
+You may pass the parameter properly while `ChatClient` lacks `MessageChatMemoryAdvisor` or an equivalent Advisor. In that case, the parameter does not automatically trigger memory reads/writes.
 
 ```java
-// Chỉ truyền param không biến ChatClient thành một hệ thống có memory:
+// Passing param alone does not turn ChatClient into a memory-enabled system:
 chatClient.prompt()
         .user(question)
         .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, id))
         .call();
 ```
 
-Hãy xác minh cấu hình `.defaultAdvisors(MessageChatMemoryAdvisor.builder(memory).build())` hoặc cách đăng ký Advisor phù hợp.
+Verify `.defaultAdvisors(MessageChatMemoryAdvisor.builder(memory).build())` or the appropriate Advisor registration.
 
-### 11.6. Tự lưu trùng khi Advisor đã ghi bộ nhớ
+### 11.6. Duplicate Writes When the Advisor Already Saves Memory
 
-Nếu bạn gọi `chatMemory.add(conversationId, ...)` trước/sau `chatClient.prompt()` trong khi Memory Advisor cũng lưu cùng message, lịch sử có thể chứa các lượt lặp. Định rõ **một đơn vị chịu trách nhiệm ghi** và chỉ thao tác bổ sung khi có thiết kế dữ liệu rõ ràng.
+If you call `chatMemory.add(conversationId, ...)` before/after `chatClient.prompt()` while the Memory Advisor also records the same messages, history can contain repeated turns. Designate **one component responsible for writes** and only add extra calls when backed by an explicit data design.
 
-### 11.7. Nhầm request ID với conversation ID
+### 11.7. Confusing Request ID with Conversation ID
 
-`requestId` dùng cho quan sát và chống trùng khi retry; nếu mỗi request tạo một giá trị mới làm `conversationId`, hệ thống sẽ luôn đọc lịch sử rỗng. Ngược lại, dùng một conversation ID cố định như request ID không hỗ trợ phân biệt các lần gọi để xử lý idempotency.
+`requestId` is used for observability and retry deduplication; generating a new value per request as `conversationId` causes the system to always read an empty history. Conversely, reusing a fixed `conversationId` as a `requestId` fails to distinguish individual calls for idempotency.
 
-### 11.8. Gửi ID hợp lệ về cú pháp nhưng không có quyền
+### 11.8. Sending a Syntactically Valid ID Without Authorization
 
-Mọi chuỗi có thể là ID hợp lệ về định dạng, nhưng vẫn có thể thuộc hội thoại của người khác. Chống IDOR bằng phân quyền tại server; kiểm tra tenant và chủ sở hữu trước khi gọi Advisor. Không xem tính ngẫu nhiên của UUID hoặc việc đặt ID trong metadata là một biện pháp phân quyền đầy đủ.
+Any string can be well-formed yet still belong to someone else's conversation. Prevent IDOR with server-side authorization; verify tenant and owner before invoking Advisors. Do not treat UUID randomness or hiding IDs in metadata as complete access control.
 
-## 12. Xử lý đồng thời, lỗi và retry
+## 12. Handling Concurrency, Errors, and Retries
 
-Nhiều vấn đề về tính nhất quán không xuất phát từ tên khóa `CONVERSATION_ID` mà từ thứ tự vận hành.
+Many consistency issues stem not from the `CONVERSATION_ID` key name, but from execution ordering.
 
-### 12.1. Hai request cùng conversationId
+### 12.1. Two Requests with the Same conversationId
 
-Giả sử A1 và A2 đến gần như cùng lúc:
+Suppose A1 and A2 arrive nearly simultaneously:
 
 ```text
-A1: get(thread-1) -> lịch sử H
-A2: get(thread-1) -> lịch sử H
+A1: get(thread-1) -> history H
+A2: get(thread-1) -> history H
 A1: model -> response-1
 A2: model -> response-2
-A2: lưu trước
-A1: lưu sau
+A2: saves first
+A1: saves second
 ```
 
-A2 có thể đã trả lời mà chưa nhìn thấy câu hỏi A1. Tùy cách lưu repository, thứ tự sau cùng cũng có thể khác mong đợi. Chỉ dùng cùng `conversationId` **không tự tạo transaction xuyên suốt đọc–gọi model–ghi**.
+A2 may answer without having seen A1's question. Depending on how the repository saves data, the final ordering can also diverge from expectations. Simply sharing `conversationId` **does not automatically create a transaction spanning read → model call → write**.
 
-Với nghiệp vụ cần thứ tự chặt, cân nhắc:
+For workflows requiring strict ordering, consider:
 
-- Hàng đợi hoặc lock theo hội thoại để tuần tự hóa các lượt.
-- Version/checkpoint để phát hiện request dựa trên lịch sử cũ.
-- Cơ chế retry hoặc giải quyết xung đột theo đặc thù nghiệp vụ.
-- Ghi nhận ID lượt và trạng thái trả lời riêng với dữ liệu transcript khi cần audit.
+- A per-conversation queue or lock to serialize turns.
+- Versions/checkpoints to detect requests based on stale history.
+- Retry or conflict-resolution mechanisms suited to the business logic.
+- Recording turn IDs and response status separately from transcript data when auditing is needed.
 
-### 12.2. Lỗi model hoặc ghi bộ nhớ
+### 12.2. Model or Memory Write Errors
 
-Trong một request, có thể gặp lỗi đọc repository, timeout từ provider, lỗi lưu response hoặc bị ngắt luồng stream. Việc user input đã được ghi hay chưa, AssistantMessage có được lưu không và khi nào ghi phụ thuộc Advisor/phiên bản và cách xử lý lỗi.
+During a request, repository reads, provider timeouts, response saves, or stream interruptions can occur. Whether user input was already written, whether `AssistantMessage` is saved, and when writes occur depend on the Advisor/version and error handling.
 
-Không giả định một lượt gọi không thành công luôn **hoàn toàn không có thay đổi** trong kho nhớ. Khi cần bảo đảm mạnh, hãy kiểm thử và thiết kế trạng thái lượt, ví dụ `RECEIVED`, `GENERATING`, `COMPLETED`, `FAILED` ở tầng nghiệp vụ; đây là mô hình minh họa, không phải trạng thái mặc định của Spring AI.
+Do not assume an unsuccessful call always leaves **zero changes** in the memory store. When strong guarantees are required, test and design turn states—such as `RECEIVED`, `GENERATING`, `COMPLETED`, `FAILED`—at the business layer; this is an illustrative model, not default Spring AI states.
 
-### 12.3. Retry gây trùng
+### 12.3. Retries Causing Duplicates
 
-Nếu client retry sau timeout, cùng câu hỏi có thể được ghi nhiều lần vào một conversation. `ChatMemory.CONVERSATION_ID` chỉ giúp chọn đúng hội thoại; để phân biệt hai attempt của cùng một request, nên dùng `requestId` hoặc idempotency key được kiểm tra bởi tầng nghiệp vụ.
+If a client retries after a timeout, the same question may be written multiple times to one conversation. `ChatMemory.CONVERSATION_ID` only selects the right conversation; to distinguish two attempts of the same request, use a `requestId` or idempotency key checked at the business layer.
 
 ### 12.4. Streaming
 
-Khi `ChatClient` trả stream, một số token có thể đến client trước khi quá trình hoàn tất. Việc Memory Advisor ghi hoàn chỉnh response, ghi một phần hay không ghi sau khi stream bị hủy cần được xác định bằng hành vi implementation cụ thể. Hãy thiết kế quan sát và kiểm thử riêng cho các trường hợp stream thành công, stream bị client hủy và lỗi provider.
+When `ChatClient` returns a stream, tokens may reach the client before completion. Whether the Memory Advisor records the complete response, a partial response, or nothing after stream cancellation depends on concrete implementation behavior. Design observability and tests specifically for successful streams, client-canceled streams, and provider errors.
 
-## 13. Chi phí, bảo mật và bảo vệ dữ liệu
+## 13. Cost, Security, and Data Protection
 
-`conversationId` quyết định phạm vi dữ liệu được truy vấn, vì thế nó liên quan trực tiếp đến quyền riêng tư và chi phí:
+`conversationId` defines the queried data scope, so it directly affects privacy and cost:
 
-| Mối quan tâm | Nguy cơ | Kiểm soát đề xuất |
+| Concern | Risk | Recommended Control |
 | --- | --- | --- |
-| Sai hội thoại | Lịch sử của người khác được đưa vào prompt | Xác thực/ủy quyền trước khi gọi, phân vùng tenant và kiểm tra ownership. |
-| ID mặc định dùng chung | Trộn ngữ cảnh nhiều request | Luôn cung cấp ID cụ thể theo hội thoại. |
-| Lưu dữ liệu nhạy cảm | Token, thông tin cá nhân hoặc nội dung nội bộ tồn tại quá lâu | Lọc dữ liệu, kiểm soát lưu giữ, quyền đọc/xóa, mã hóa khi thích hợp. |
-| Lịch sử dài | Tốn token, tăng độ trễ và chi phí | Cửa sổ thông điệp, token budgeting, tóm tắt/truy hồi chọn lọc. |
-| Truy hồi Vector Store quá rộng | Dữ liệu ngoài tenant/hội thoại có thể bị tìm thấy | Áp dụng metadata filter hoặc cơ chế phân quyền tương đương tại truy hồi. |
-| Log toàn bộ Advisor context | Lộ ID hoặc dữ liệu điều khiển của hệ thống | Log metadata tối thiểu, mask/hash ID khi phù hợp, không ghi secret. |
-| Cùng ID có nhiều request đồng thời | Lịch sử sai thứ tự | Điều phối thứ tự, phát hiện xung đột và xử lý retry. |
+| Wrong conversation | Another user's history injected into the prompt | Authenticate/authorize before calling, partition tenants, and check ownership. |
+| Shared default ID | Mixing context across multiple requests | Always supply an explicit per-conversation ID. |
+| Storing sensitive data | Tokens, personal info, or internal content retained too long | Filter data, enforce retention controls, read/delete permissions, and encrypt where appropriate. |
+| Long history | High token usage, increased latency and cost | Message windows, token budgeting, summarization/selective retrieval. |
+| Overly broad Vector Store retrieval | Cross-tenant/cross-conversation data may be surfaced | Apply metadata filters or equivalent authorization controls during retrieval. |
+| Logging full Advisor context | Exposing internal IDs or control metadata | Log minimal metadata, mask/hash IDs as appropriate, never log secrets. |
+| Multiple concurrent requests for the same ID | Out-of-order history | Serialize ordering, detect conflicts, and handle retries. |
 
-Cần chú ý rằng `conversationId` không phải secret hay mật khẩu. Nó là khóa dữ liệu nội bộ. Dù không nên công khai các khóa nội bộ một cách không cần thiết, **bảo vệ dữ liệu phải dựa trên xác thực và phân quyền**, không dựa trên việc giữ kín tên hằng hay giá trị ID.
+Note that `conversationId` is not a secret or password; it is an internal data key. While internal keys should not be exposed unnecessarily, **data protection must rely on authentication and authorization**, not on keeping constant names or ID values secret.
 
-Khi phải xóa dữ liệu, việc xóa `ChatMemory` theo ID chưa chắc đồng nghĩa với xóa các bản tóm tắt, bản sao lưu hoặc embedding trong Vector Store. Chính sách xóa cần bao trùm toàn bộ nơi dữ liệu được sao chép/lập chỉ mục theo yêu cầu của hệ thống.
+When data must be deleted, clearing `ChatMemory` by ID does not necessarily delete summaries, backups, or Vector Store embeddings. Deletion policies must cover every place data is copied or indexed per system requirements.
 
-## 14. Quy trình kiểm tra “trợ lý không nhớ hội thoại”
+## 14. Checklist for Debugging “The Assistant Forgot the Conversation”
 
-Khi người dùng báo “trợ lý quên lời tôi vừa nói”, dùng chuỗi câu hỏi chẩn đoán theo đúng trình tự luồng dữ liệu:
+When users report “the assistant forgot what I just said”, walk through diagnostic questions in exact data-flow order:
 
-| Câu hỏi kiểm tra | Kết quả cần quan sát | Gợi ý khi sai |
+| Diagnostic Question | Expected Observation | Hint When Wrong |
 | --- | --- | --- |
-| Request đã xác định đúng `conversationId` chưa? | ID tường minh và nhất quán giữa các lượt | ID bị tạo mới mỗi lần, dùng nhầm request ID, fallback hoặc khác namespace. |
-| Đã xác thực quyền của ID chưa? | Người dùng/tenant chỉ truy cập hội thoại được phép | Lỗi phân quyền, trộn dữ liệu hoặc lộ ID. |
-| `ChatClient` có Memory Advisor không? | Advisor được gắn ở client đang dùng | Request chạy qua client không có bộ nhớ. |
-| Khóa param có đúng `ChatMemory.CONVERSATION_ID`? | Memory Advisor nhận được giá trị mong muốn | Dùng khóa tự viết hoặc không truyền param. |
-| `ChatMemory.get(id)` trả lại gì? | Các message mong đợi còn trong bộ nhớ | Lỗi repository, khác ID, restart hoặc cửa sổ đã cắt. |
-| Ngữ cảnh cuối cùng gửi model chứa gì? | Chỉ lịch sử đúng hội thoại và câu hỏi hiện tại | Advisor khác sửa prompt, ghép trùng hoặc chọn sai message. |
-| Có lưu assistant response thành công không? | Lượt sau có cặp message phù hợp | Lỗi ghi, timeout, stream hủy, retry. |
-| Token budget có đủ không? | Prompt không bị cắt sai hoặc vượt context | Message quá dài, cần giảm/tóm tắt ngữ cảnh. |
+| Did the request specify the right `conversationId`? | Explicit and consistent ID across turns | New ID generated every turn, wrong request ID used, fallback, or mismatched namespace. |
+| Was permission for that ID verified? | User/tenant accesses only authorized conversations | Authorization bug, mixed data, or leaked ID. |
+| Does `ChatClient` have a Memory Advisor? | Advisor attached to the active client | Request ran through a client without memory. |
+| Is the param key `ChatMemory.CONVERSATION_ID`? | Memory Advisor receives the expected value | Custom hardcoded key or omitted param. |
+| What does `ChatMemory.get(id)` return? | Expected messages still in memory | Repository failure, wrong ID, restart, or window eviction. |
+| What does the final context sent to the model contain? | Only the right conversation's history and current question | Another Advisor altered the prompt, duplicate assembly, or wrong messages selected. |
+| Was the assistant response saved successfully? | Next turn has the matching message pair | Write failure, timeout, canceled stream, or retry. |
+| Is the token budget sufficient? | Prompt not mis-truncated or exceeding context | Overly long messages; reduce or summarize context. |
 
-Để debug an toàn, có thể lưu correlation ID của request, số lượng message đọc/ghi, loại Advisor, mã lỗi và latency. Không nên bật log toàn bộ prompt/response chứa dữ liệu cá nhân trong môi trường production chỉ để tìm lỗi.
+For safe debugging, record request correlation IDs, read/write message counts, Advisor type, error codes, and latency. Never enable full prompt/response logging containing personal data in production just to troubleshoot.
 
-## 15. Bài thực hành: kiểm soát context của ba cuộc hội thoại
+## 15. Practice Lab: Controlling Context Across Three Conversations
 
-Hãy dùng cấu hình ở mục 6 rồi thực hiện các bước sau với repository phục vụ mục đích học tập.
+Use the configuration from section 6 and run these steps with a learning-oriented repository.
 
-### Bước 1. Lượt đầu của hội thoại A
-
-```java
-service.reply("demo-A", "Tôi đang nghiên cứu ChatMemoryRepository lưu bằng JDBC.");
-```
-
-Kỳ vọng: chưa có lịch sử A trước khi gọi; sau lượt thành công, bộ nhớ có những message thích hợp cho A.
-
-### Bước 2. Lượt tiếp nối với cùng ID
+### Step 1. First Turn of Conversation A
 
 ```java
-service.reply("demo-A", "Vậy cách này có hoạt động sau khi restart không?");
+service.reply("demo-A", "I am studying JDBC-backed ChatMemoryRepository.");
 ```
 
-Kỳ vọng: câu trả lời dựa trên ngữ cảnh “repository JDBC” nếu lịch sử còn được lưu và ghép vào prompt. Nội dung thực tế phụ thuộc mô hình, nhưng ID phải dẫn đến đúng bộ nhớ.
+Expectation: no history exists for A before the call; after a successful turn, memory holds the appropriate messages for A.
 
-### Bước 3. Cùng câu hỏi nhưng khác ID
+### Step 2. Follow-Up Turn with the Same ID
 
 ```java
-service.reply("demo-B", "Vậy cách này có hoạt động sau khi restart không?");
+service.reply("demo-A", "So will this approach work after a restart?");
 ```
 
-Kỳ vọng: không lấy lịch sử của A. Model có thể yêu cầu nói rõ “cách này” là cách nào nếu B chưa có bối cảnh.
+Expectation: the answer builds on the “JDBC repository” context if history was saved and injected into the prompt. Actual wording depends on the model, but the ID must route to the right memory.
 
-### Bước 4. Thử ngắt và khởi động lại
+### Step 3. Same Question, Different ID
 
-Với `InMemoryChatMemoryRepository`, khởi động lại tiến trình rồi gọi `demo-A`. Lịch sử cũ không được giữ qua restart. Để có khả năng tồn tại bền vững, cần một `ChatMemoryRepository` phù hợp với môi trường triển khai; chỉ thay định danh không giải quyết vấn đề này.
+```java
+service.reply("demo-B", "So will this approach work after a restart?");
+```
 
-### Bước 5. Kiểm tra cửa sổ
+Expectation: does not fetch A's history. The model may ask what “this approach” refers to since B has no prior context.
 
-Gửi thêm đủ lượt với `demo-A` để vượt `maxMessages(12)`. Dùng `memory.get("demo-A")` trong mã kiểm tra nội bộ để quan sát các message còn lại. Xác minh việc cắt lịch sử là hành vi chính sách, không phải lỗi đổi ID.
+### Step 4. Test Stopping and Restarting
 
-### Bước 6. Kiểm thử phân quyền và concurrent calls
+With `InMemoryChatMemoryRepository`, restart the process and call `demo-A`. Previous history does not survive restarts. To achieve durable persistence, you need a `ChatMemoryRepository` suited to your deployment environment; changing the identifier alone will not solve this.
 
-- Mô phỏng người dùng không sở hữu `demo-A` nhưng cố gửi ID đó: backend phải từ chối trước khi Advisor chạy.
-- Gửi hai câu hỏi đồng thời vào `demo-A`: quan sát thứ tự phản hồi và lịch sử thực tế; xác định có cần tuần tự hóa.
-- Retry một câu hỏi bằng request ID giống nhau: xác định hệ thống có cơ chế tránh ghi trùng nếu nghiệp vụ yêu cầu.
-- Nếu có Vector Store, thử một truy vấn ngữ nghĩa với metadata lọc khác tenant để kiểm chứng cách ly dữ liệu.
+### Step 5. Inspect the Window
 
-### Câu hỏi tự đánh giá
+Send enough additional turns to `demo-A` to exceed `maxMessages(12)`. Use `memory.get("demo-A")` in internal test code to inspect remaining messages. Verify that history trimming is policy behavior, not an ID-switching bug.
 
-1. Vì sao viết `ChatMemory.CONVERSATION_ID` an toàn về mặt nhất quán API hơn tự viết chuỗi khóa ở nhiều nơi?
-2. `.advisors(a -> a.param(...))` khác `.user("conversationId=...")` ở điểm nào?
-3. Một `ChatClient` dùng chung cho 1.000 người dùng có cần 1.000 `ChatClient` instance riêng không? Điều gì bắt buộc phải khác ở mỗi lời gọi?
-4. Khi `ChatMemory.get(id)` trả rỗng, có những nguyên nhân nào ngoài việc truyền sai ID?
-5. Chỉ truyền `ChatMemory.CONVERSATION_ID` có tự bật ghi nhớ ngữ nghĩa trên Vector Store không?
-6. Vì sao `conversationId` không thể thay thế xác thực và phân quyền?
-7. Vì sao hai request đồng thời dùng cùng ID vẫn có thể tạo lịch sử không đúng thứ tự?
-8. Hệ thống phải kiểm tra những nơi lưu dữ liệu nào khi người dùng yêu cầu xóa bộ nhớ hoàn toàn?
+### Step 6. Test Authorization and Concurrent Calls
 
-## 16. Những nguyên tắc nên nhớ
+- Simulate a user who does not own `demo-A` attempting to send that ID: the backend must reject it before any Advisor runs.
+- Send two concurrent questions to `demo-A`: observe response ordering and actual history; decide if serialization is required.
+- Retry a question with the same request ID: determine whether the system prevents duplicate writes if required by business rules.
+- If a Vector Store is configured, test a semantic query with a different tenant metadata filter to verify data isolation.
 
-Trong Spring AI, **`ChatMemory.CONVERSATION_ID` là tên khóa để truyền định danh hội thoại cho Memory Advisor trong ngữ cảnh của từng lời gọi `ChatClient`**. Giá trị của khóa quyết định tập message mà `ChatMemory` sẽ đọc/ghi, còn `ChatMemoryRepository` quyết định cách lưu trữ vật lý.
+### Self-Assessment Questions
 
-Hãy luôn truyền ID hội thoại tường minh, gắn đúng Memory Advisor, xác minh quyền truy cập trước khi gọi, phân biệt tham số Advisor với nội dung prompt và quan sát trạng thái lịch sử trước/sau lượt. Khi ứng dụng mở rộng, cần quản lý cửa sổ và ngân sách token, tránh retry trùng, điều phối request cùng hội thoại và giữ nhất quán chính sách quyền riêng tư giữa ChatMemory, các bản tóm tắt và Vector Store.
+1. Why is `ChatMemory.CONVERSATION_ID` safer for API consistency than writing raw key strings in multiple places?
+2. How does `.advisors(a -> a.param(...))` differ from `.user("conversationId=...")`?
+3. Does one `ChatClient` shared across 1,000 users require 1,000 separate `ChatClient` instances? What must differ on each call?
+4. When `ChatMemory.get(id)` returns empty, what causes exist besides passing the wrong ID?
+5. Does passing `ChatMemory.CONVERSATION_ID` alone enable semantic memory on a Vector Store?
+6. Why can `conversationId` never replace authentication and authorization?
+7. Why can two concurrent requests using the same ID still produce out-of-order history?
+8. Which data locations must a system inspect when a user requests complete memory deletion?
+
+## 16. Principles to Remember
+
+In Spring AI, **`ChatMemory.CONVERSATION_ID` is the parameter key for passing the conversation identifier to Memory Advisors within the context of each `ChatClient` call**. The key's value determines which set of messages `ChatMemory` reads and writes, while `ChatMemoryRepository` determines physical storage.
+
+Always pass the conversation ID explicitly, attach the right Memory Advisor, verify access permissions before calling, distinguish Advisor parameters from prompt content, and inspect history state before and after turns. As your application scales, manage windows and token budgets, prevent duplicate retries, coordinate concurrent requests on the same conversation, and keep privacy policies consistent across `ChatMemory`, summaries, and Vector Stores.

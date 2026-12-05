@@ -1,54 +1,54 @@
-# Resource identifier — định danh tài nguyên
+# Resource Identifier
 
-Trong REST, tài nguyên được nhận diện bằng một định danh, thường là URI (Uniform Resource Identifier). Client dùng URI để tham chiếu đến tài nguyên mà nó muốn đọc hoặc tương tác. Ví dụ, `/orders/42` có thể là URI của một đơn hàng; `/orders` có thể là URI của tập hợp đơn hàng.
+In REST, a resource is identified by an identifier, typically a URI (Uniform Resource Identifier). Clients use the URI to reference the resource they want to read or interact with. For example, `/orders/42` can be the URI of an order; `/orders` can be the URI of the orders collection.
 
-Định danh tài nguyên là nền tảng của kiến trúc REST và của hypermedia. Khi URI được thiết kế rõ ràng, server có thể cung cấp các biểu diễn khác nhau của cùng tài nguyên, còn client có thể theo liên kết do server trả về để khám phá tài nguyên liên quan. Spring HATEOAS hỗ trợ tạo những liên kết này dựa trên mapping của controller, giúp URI không bị lặp lại thành chuỗi rời rạc trong mã ứng dụng.
+Resource identification is the foundation of REST architecture and hypermedia. When URIs are designed clearly, the server can serve different representations of the same resource, and clients can follow links returned by the server to discover related resources. Spring HATEOAS supports creating these links based on controller mappings, avoiding scattered, duplicated URI strings throughout application code.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tài nguyên, định danh tài nguyên, biểu diễn và khóa dữ liệu nội bộ.
-- Thiết kế URI dễ hiểu, ổn định và phản ánh đúng tài nguyên.
-- Chọn định danh tự nhiên, định danh thay thế hoặc UUID theo yêu cầu nghiệp vụ.
-- Tổ chức URI cho collection, item và tài nguyên con.
-- Tạo liên kết đến tài nguyên bằng Spring HATEOAS.
-- Nhận biết các rủi ro khi định danh bị thay đổi, bị lộ thông tin hoặc bị dùng sai như cơ chế phân quyền.
+- Distinguish between resources, resource identifiers, representations, and internal data keys.
+- Design understandable, stable URIs that accurately reflect the resource.
+- Choose natural identifiers, surrogate identifiers, or UUIDs according to business requirements.
+- Organize URIs for collections, items, and sub-resources.
+- Create links to resources using Spring HATEOAS.
+- Recognize risks when identifiers change, leak information, or are misused as an authorization mechanism.
 
-## Tài nguyên được nhận diện như thế nào?
+## How Are Resources Identified?
 
-Tài nguyên (resource) là một khái niệm mà hệ thống muốn cung cấp qua giao diện REST. Đó có thể là một đối tượng đơn lẻ như đơn hàng, một tập hợp như danh sách đơn hàng, hoặc một khái niệm nghiệp vụ như hóa đơn và khoản thanh toán.
+A resource is a concept that a system wants to expose through its REST interface. It can be a single object such as an order, a collection such as a list of orders, or a business concept such as an invoice and payment.
 
-URI xác định tài nguyên. Khi client gửi request đến URI đó, server xử lý request và có thể trả về một biểu diễn (representation) của tài nguyên. Biểu diễn thường là JSON, XML hoặc một định dạng hypermedia như HAL JSON. URI và biểu diễn có vai trò khác nhau:
+The URI identifies the resource. When a client sends a request to that URI, the server handles the request and can return a representation of the resource. Representations are typically JSON, XML, or a hypermedia format such as HAL JSON. URIs and representations serve different roles:
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Answers the question | Example |
 | --- | --- | --- |
-| Tài nguyên | Hệ thống đang cung cấp khái niệm nào? | Đơn hàng số 42 |
-| URI | Client tham chiếu đến tài nguyên ở đâu? | `/orders/42` |
-| Biểu diễn | Tài nguyên được mô tả bằng dữ liệu nào? | JSON chứa mã, trạng thái và tổng tiền |
-| Định dạng biểu diễn | Dữ liệu được mã hóa theo quy tắc nào? | `application/hal+json` |
-| Khóa lưu trữ | Cơ sở dữ liệu dùng giá trị nào để tìm bản ghi? | `order_pk = 91827` |
+| Resource | Which concept is the system exposing? | Order number 42 |
+| URI | Where does the client reference the resource? | `/orders/42` |
+| Representation | Which data describes the resource? | JSON containing ID, status, and total amount |
+| Representation format | Which rules encode the data? | `application/hal+json` |
+| Storage key | Which value does the database use to locate the record? | `order_pk = 91827` |
 
-Một tài nguyên có thể có nhiều biểu diễn. Cùng URI `/orders/42`, client có thể nhận HAL JSON hoặc một biểu diễn khác tùy theo `Accept` và khả năng server hỗ trợ. Việc đổi định dạng biểu diễn không nhất thiết tạo ra tài nguyên mới.
+A resource can have multiple representations. At the same URI `/orders/42`, a client may receive HAL JSON or another representation depending on `Accept` and what the server supports. Changing the representation format does not necessarily create a new resource.
 
-Định danh tài nguyên cũng không bắt buộc phải trùng khóa chính của bảng cơ sở dữ liệu. Ví dụ, đơn hàng có khóa nội bộ `91827`, nhưng API công bố mã đơn hàng `ORD-2026-0042` hoặc UUID. Server ánh xạ định danh công khai về đối tượng nội bộ trong quá trình xử lý request. Cách tách biệt này giúp cấu trúc lưu trữ có thể thay đổi mà hợp đồng URI vẫn ổn định.
+A resource identifier also does not have to match the primary key of a database table. For example, an order may have internal key `91827`, while the API exposes order code `ORD-2026-0042` or a UUID. The server maps the public identifier to the internal object while processing the request. This separation allows storage structures to change while the URI contract remains stable.
 
-## URI và URL
+## URI and URL
 
-URI là định danh tài nguyên. URL (Uniform Resource Locator) là một dạng URI chỉ ra cách định vị tài nguyên. Trong API HTTP, các liên kết thường là URL tuyệt đối hoặc URI tham chiếu tương đối có thể phân giải thành URL.
+A URI is a resource identifier. A URL (Uniform Resource Locator) is a type of URI that specifies how to locate a resource. In HTTP APIs, links are usually absolute URLs or relative URI references that can be resolved into URLs.
 
-Một URI HTTP có thể gồm các phần:
+An HTTP URI can consist of the following parts:
 
 ```text
 https://api.example.com/v1/orders/42?expand=items#summary
 |---- scheme ---| |---- authority ----| |-- path --| |query| |fragment|
 ```
 
-- **Scheme:** cách truy cập tài nguyên, thường là `https`.
-- **Authority:** host và có thể gồm port, ví dụ `api.example.com`.
-- **Path:** đường dẫn định danh tài nguyên hoặc một phần cấu trúc tài nguyên, ví dụ `/v1/orders/42`.
-- **Query:** các tham số bổ sung cho request, thường dùng để lọc, sắp xếp, phân trang hoặc yêu cầu tùy chọn biểu diễn.
-- **Fragment:** phần định vị nội bộ trong một biểu diễn hoặc tài liệu; fragment không được gửi trong HTTP request đến server.
+- **Scheme:** how the resource is accessed, typically `https`.
+- **Authority:** the host and optionally the port, for example `api.example.com`.
+- **Path:** the path identifying the resource or part of the resource hierarchy, for example `/v1/orders/42`.
+- **Query:** additional request parameters, commonly used for filtering, sorting, pagination, or requesting representation options.
+- **Fragment:** an internal locator within a representation or document; fragments are not sent in HTTP requests to the server.
 
-Trong thiết kế API, path thường thể hiện danh tính của collection hoặc item. Query thường thể hiện cách truy vấn collection hoặc yêu cầu một góc nhìn cụ thể. Ví dụ:
+In API design, the path typically expresses the identity of a collection or item. The query typically expresses how to filter the collection or request a specific view. For example:
 
 ```text
 GET /orders/42
@@ -56,15 +56,15 @@ GET /orders?status=PENDING_PAYMENT
 GET /orders?page=0&size=20&sort=createdAt,desc
 ```
 
-Request đầu tham chiếu một đơn hàng cụ thể. Hai request sau truy vấn tập hợp đơn hàng với điều kiện lọc hoặc phân trang khác nhau. Query không nên trở thành nơi chứa một tập hợp dài các thuộc tính định danh cốt lõi của item nếu một URI item rõ ràng phù hợp hơn.
+The first request references a specific order. The next two query the orders collection with different filtering or pagination conditions. Queries should not become a dumping ground for a long list of core item-identifying attributes when a clear item URI is more appropriate.
 
-## Nguyên tắc thiết kế URI tài nguyên
+## Principles for Designing Resource URIs
 
-URI là một phần của hợp đồng API. Client có thể lưu, chia sẻ, ghi log hoặc theo các liên kết URI trong thời gian dài. Vì vậy, hãy thiết kế URI có ý nghĩa, nhất quán và có thể duy trì.
+A URI is part of the API contract. Clients may store, share, log, or follow URI links over long periods. Therefore, design URIs to be meaningful, consistent, and maintainable.
 
-### Dùng danh từ để biểu diễn tài nguyên
+### Use Nouns to Represent Resources
 
-Path thường nên đặt tên theo danh từ số nhiều cho collection và định danh item cho phần tử:
+Paths should generally be named with plural nouns for collections and item identifiers for individual elements:
 
 ```text
 /orders
@@ -75,24 +75,24 @@ Path thường nên đặt tên theo danh từ số nhiều cho collection và �
 /products/sku-ABC-001
 ```
 
-Các URI trên thể hiện tài nguyên. HTTP method mô tả thao tác trên tài nguyên:
+These URIs represent resources. HTTP methods describe operations on the resources:
 
-| Request | Ý nghĩa thường gặp |
+| Request | Common meaning |
 | --- | --- |
-| `GET /orders` | Đọc collection đơn hàng |
-| `POST /orders` | Tạo một đơn hàng mới trong collection |
-| `GET /orders/42` | Đọc đơn hàng có định danh 42 |
-| `PUT /orders/42` | Thay thế biểu diễn của đơn hàng theo hợp đồng API |
-| `PATCH /orders/42` | Cập nhật một phần đơn hàng |
-| `DELETE /orders/42` | Xóa hoặc yêu cầu xóa đơn hàng theo chính sách API |
+| `GET /orders` | Read the orders collection |
+| `POST /orders` | Create a new order in the collection |
+| `GET /orders/42` | Read the order with identifier 42 |
+| `PUT /orders/42` | Replace the order representation per the API contract |
+| `PATCH /orders/42` | Partially update the order |
+| `DELETE /orders/42` | Delete or request deletion of the order per API policy |
 
-Không cần tạo path riêng cho mọi động từ như `/getOrders`, `/createOrder` hoặc `/deleteOrder`. Dùng HTTP method đúng ngữ nghĩa giúp giao diện nhất quán và các thành phần HTTP trung gian hiểu request tốt hơn.
+You do not need to create separate paths for every verb like `/getOrders`, `/createOrder`, or `/deleteOrder`. Using HTTP methods with proper semantics keeps the interface consistent and helps HTTP intermediaries understand requests better.
 
-Một số hành động nghiệp vụ không phù hợp với thao tác CRUD đơn giản vẫn có thể được mô hình hóa thành tài nguyên. Ví dụ, thanh toán có thể là tài nguyên `/payments`, hoặc một thao tác thanh toán có thể được công bố qua affordance trỏ đến endpoint phù hợp. Chọn mô hình dựa trên ngữ nghĩa nghiệp vụ và hợp đồng cần cung cấp, không chỉ dựa trên tên method trong service.
+Some business actions that do not fit simple CRUD operations can still be modeled as resources. For example, a payment can be a `/payments` resource, or a payment action can be advertised via an affordance pointing to the appropriate endpoint. Choose the model based on business semantics and the contract you need to provide, not merely on service method names.
 
-### Dùng cấu trúc phân cấp khi quan hệ có ý nghĩa
+### Use Hierarchy When Relationships Are Meaningful
 
-URI lồng nhau có thể biểu diễn quan hệ giữa tài nguyên cha và tài nguyên con:
+Nested URIs can express relationships between parent and child resources:
 
 ```text
 /customers/7/orders
@@ -101,77 +101,77 @@ URI lồng nhau có thể biểu diễn quan hệ giữa tài nguyên cha và t�
 /orders/42/items/3
 ```
 
-Cấu trúc này có thể hữu ích khi item con chỉ có ý nghĩa trong phạm vi cha hoặc khi API muốn diễn đạt rõ ngữ cảnh truy cập. Tuy nhiên, không nên lồng sâu chỉ để phản chiếu cấu trúc bảng hoặc object graph nội bộ.
+This structure can be useful when a child item only makes sense within a parent's scope or when the API wants to state the access context explicitly. However, avoid deep nesting just to mirror database table structures or internal object graphs.
 
-Hãy cân nhắc: đơn hàng số 42 có định danh độc lập hay chỉ có thể được xác định thông qua khách hàng? Nếu đơn hàng có URI độc lập `/orders/42`, client có thể tham chiếu nó từ nhiều ngữ cảnh. Link relation có thể nối `/customers/7` đến `/orders/42` mà không bắt client phải giữ toàn bộ đường dẫn lồng nhau.
+Consider: does order 42 have an independent identifier, or can it only be identified through the customer? If an order has an independent URI `/orders/42`, clients can reference it from many contexts. Link relations can connect `/customers/7` to `/orders/42` without forcing clients to maintain full nested paths.
 
-### Duy trì tính ổn định của định danh
+### Maintain Identifier Stability
 
-URI công khai nên ổn định trong suốt vòng đời tài nguyên. Nếu tên hiển thị, email, trạng thái hoặc chủ sở hữu thay đổi, URI không nên tự thay đổi theo trừ khi chính định danh nghiệp vụ đó được thiết kế để thay đổi.
+Public URIs should remain stable throughout a resource's lifecycle. If a display name, email, status, or owner changes, the URI should not change along with it unless the business identifier itself is designed to change.
 
-Ví dụ, không nên dùng tên khách hàng làm định danh chính:
+For example, do not use a customer's name as the primary identifier:
 
 ```text
 /customers/Nguyen-Van-An
 ```
 
-Tên có thể trùng, thay đổi dấu, thay đổi cách viết hoặc được cập nhật. Có thể dùng định danh ổn định hơn:
+Names can collide, change diacritics, change spelling, or be updated. You can use a more stable identifier instead:
 
 ```text
 /customers/8f2c6d80-6c6d-4a22-9c4d-7d4d20a0d101
 ```
 
-Tên khách hàng vẫn có thể nằm trong biểu diễn để hiển thị. Nếu API bắt buộc hỗ trợ URI cũ sau khi đổi định danh, cần có quy tắc alias hoặc redirect rõ ràng và kiểm thử chúng.
+The customer's name can still appear in the representation for display. If an API must support an old URI after an identifier change, define explicit alias or redirect rules and test them.
 
-### Giữ path dễ đọc và nhất quán
+### Keep Paths Readable and Consistent
 
-Một số quy ước hữu ích:
+Some helpful conventions:
 
-- Chọn một quy tắc số ít hoặc số nhiều cho collection và giữ nhất quán.
-- Dùng chữ thường trong path để tránh nhầm lẫn vì path có thể được xử lý phân biệt chữ hoa/chữ thường bởi server hoặc proxy.
-- Dùng dấu gạch ngang để tách từ trong slug khi cần, ví dụ `/purchase-orders`.
-- Hạn chế đưa dấu cách, ký tự có ý nghĩa đặc biệt hoặc chuỗi khó encode vào path.
-- Không đưa tên bảng, tên class Java, tên service hoặc cấu trúc package vào URI công khai.
-- Giữ URI ngắn vừa đủ; độ sâu path nên phản ánh quan hệ tài nguyên thật sự.
+- Choose either singular or plural for collections and stay consistent.
+- Use lowercase in paths to avoid confusion, since paths may be treated case-sensitively by servers or proxies.
+- Use hyphens to separate words in slugs when needed, such as `/purchase-orders`.
+- Avoid putting spaces, special syntactic characters, or hard-to-encode strings in paths.
+- Do not include table names, Java class names, service names, or package structures in public URIs.
+- Keep URIs reasonably short; path depth should reflect genuine resource relationships.
 
-URI path là chuỗi có quy tắc encoding. Các ký tự dành riêng như `/`, `?`, `#` và `%` có ý nghĩa cú pháp. Nếu một định danh chứa các ký tự này, phải encode đúng theo từng thành phần URI. Không nối chuỗi đầu vào tùy ý vào URL vì có thể tạo URI sai hoặc thay đổi cấu trúc path/query ngoài dự kiến.
+URI paths are strings subject to encoding rules. Reserved characters such as `/`, `?`, `#`, and `%` carry syntactic meaning. If an identifier contains such characters, encode each URI component properly. Never concatenate arbitrary input strings directly into URLs, as that can produce malformed URIs or unexpectedly alter path/query structure.
 
-## Chọn loại định danh
+## Choosing an Identifier Type
 
-Định danh công khai có thể là khóa tự nhiên, khóa thay thế hoặc UUID. Không có một lựa chọn đúng cho mọi hệ thống; cần xem xét tính ổn định, khả năng đọc, tính duy nhất, bảo mật và yêu cầu tích hợp.
+Public identifiers can be natural keys, surrogate keys, or UUIDs. No single choice fits every system; consider stability, readability, uniqueness, security, and integration requirements.
 
-| Loại định danh | Ví dụ | Ưu điểm | Hạn chế |
+| Identifier type | Example | Advantages | Limitations |
 | --- | --- | --- | --- |
-| Khóa tự nhiên | Mã SKU, mã đơn hàng công khai | Có ý nghĩa nghiệp vụ, dễ trao đổi | Có thể đổi quy tắc, cần bảo đảm duy nhất |
-| Số tuần tự | `42`, `1008` | Ngắn, dễ đọc, hiệu quả lưu trữ | Có thể đoán được và để lộ quy mô hoặc thứ tự |
-| UUID | `8f2c6d80-...` | Xác suất trùng rất thấp, dễ tạo phân tán | Dài, khó đọc và sao chép |
-| Slug | `spring-hateoas-guide` | Dễ đọc, phù hợp tài nguyên công khai | Có thể đổi, trùng tên hoặc cần chuẩn hóa |
+| Natural key | SKU code, public order code | Business-meaningful, easy to communicate | Rules may change, uniqueness must be guaranteed |
+| Sequential number | `42`, `1008` | Short, readable, storage-efficient | Predictable, may reveal scale or ordering |
+| UUID | `8f2c6d80-...` | Extremely low collision probability, easy to generate distributedly | Long, hard to read and copy |
+| Slug | `spring-hateoas-guide` | Readable, good for public resources | May change, collide, or require normalization |
 
-### Khóa tự nhiên
+### Natural Keys
 
-Khóa tự nhiên lấy từ miền nghiệp vụ, chẳng hạn mã ISBN của sách, mã SKU của sản phẩm hoặc mã hóa đơn. Chọn loại này khi mã đã có quy tắc ổn định, duy nhất và được dùng rộng rãi trong các tích hợp.
+Natural keys come from the business domain, such as a book's ISBN, a product SKU, or an invoice code. Choose this type when the code already has stable rules, is unique, and is widely used across integrations.
 
-Trước khi đưa khóa tự nhiên vào URI, cần trả lời:
+Before putting a natural key in a URI, answer:
 
-- Mã có thể thay đổi khi doanh nghiệp đổi quy tắc không?
-- Mã có thể được tái sử dụng sau khi tài nguyên bị xóa không?
-- Mã có phân biệt chữ hoa/chữ thường không?
-- Có ký tự cần encode không?
-- Mã có chứa thông tin cá nhân hoặc thông tin nội bộ không?
+- Can the code change when business rules change?
+- Can the code be reused after a resource is deleted?
+- Is the code case-sensitive?
+- Does it contain characters that require encoding?
+- Does the code contain personal or internal information?
 
-Nếu mã có thể thay đổi, có thể dùng nó như thuộc tính tra cứu thay vì định danh chính của tài nguyên. Một định danh thay thế ổn định thường phù hợp hơn cho URI công khai.
+If the code can change, you can treat it as a lookup attribute instead of the resource's primary identifier. A stable surrogate identifier is usually better suited for public URIs.
 
-### Khóa thay thế và số tuần tự
+### Surrogate Keys and Sequential Numbers
 
-Khóa thay thế là giá trị được tạo riêng để định danh bản ghi, không mang ý nghĩa nghiệp vụ. Số tuần tự dễ sử dụng và ngắn, nhưng có thể cho phép người dùng suy ra số lượng tài nguyên hoặc thử lần lượt các ID.
+Surrogate keys are values generated solely to identify records, carrying no business meaning. Sequential numbers are simple and short, but they can allow users to infer resource volume or enumerate IDs sequentially.
 
-Việc một URI khó đoán không thay thế được xác thực và phân quyền. API phải kiểm tra người gọi có quyền truy cập tài nguyên cụ thể hay không, bất kể định danh là `42` hay một chuỗi ngẫu nhiên dài.
+An unpredictable URI is no substitute for authentication and authorization. The API must verify whether the caller has permission to access a specific resource regardless of whether the identifier is `42` or a long random string.
 
-### UUID và định danh phân tán
+### UUIDs and Distributed Identifiers
 
-UUID phù hợp khi nhiều service hoặc node cần tạo định danh mà không cần hỏi một bộ cấp số tuần tự trung tâm. UUID cũng giảm khả năng người dùng đoán ID kế tiếp, nhưng không phải bí mật và không phải access token.
+UUIDs fit well when multiple services or nodes need to generate identifiers without consulting a central sequence generator. UUIDs also make it harder for users to guess the next ID, though they are neither secrets nor access tokens.
 
-Ví dụ UUID trong Java:
+Example of UUID in Java:
 
 ```java
 import java.util.UUID;
@@ -180,74 +180,74 @@ UUID orderId = UUID.randomUUID();
 String publicId = orderId.toString();
 ```
 
-Nếu dùng UUID trong URI, cần nhất quán cách biểu diễn và cách parse. Không nên thay định dạng UUID giữa các phiên bản mà không có chiến lược tương thích.
+If you use UUIDs in URIs, keep their representation and parsing consistent. Do not change UUID formats across versions without a compatibility strategy.
 
-### Định danh kết hợp tenant
+### Tenant-Scoped Identifiers
 
-Trong hệ thống đa tenant, tài nguyên có thể được truy cập qua URI có ngữ cảnh tenant:
+In multi-tenant systems, resources can be accessed via tenant-scoped URIs:
 
 ```text
 /tenants/acme/orders/42
 ```
 
-Hoặc hệ thống có thể giữ URI `/orders/42` và lấy tenant từ thông tin xác thực hoặc context request. Lựa chọn phụ thuộc vào mô hình tài nguyên và hợp đồng công khai. Dù chọn cách nào, server phải kiểm tra tài nguyên thuộc tenant mà người gọi được phép truy cập. Không tin cậy tenant ID chỉ vì client gửi nó trong path.
+Alternatively, the system can keep the URI `/orders/42` and obtain the tenant from authentication claims or request context. The choice depends on the resource model and public contract. Either way, the server must verify that the resource belongs to a tenant the caller is authorized to access. Do not trust a tenant ID simply because the client sent it in the path.
 
-## Collection, item và tài nguyên con
+## Collections, Items, and Sub-resources
 
-Một cấu trúc API phổ biến có collection và item:
+A common API structure has collections and items:
 
 ```text
 /orders             collection
 /orders/42          item
-/orders/42/items    collection con
-/orders/42/items/3  item con
+/orders/42/items    child collection
+/orders/42/items/3  child item
 ```
 
-Collection có thể hỗ trợ lọc, tìm kiếm, sắp xếp và phân trang bằng query parameters. Ví dụ:
+Collections can support filtering, searching, sorting, and pagination via query parameters. For example:
 
 ```text
 GET /orders?status=PAID&sort=createdAt,desc&page=0&size=20
 ```
 
-Các tham số này thay đổi tập kết quả hoặc cách trình bày collection. Chúng không nhất thiết tạo ra một tài nguyên nghiệp vụ mới có vòng đời độc lập.
+These parameters alter the result set or how the collection is presented. They do not necessarily create a new business resource with an independent lifecycle.
 
-Nếu một kết quả tìm kiếm cần được lưu, chia sẻ hoặc tham chiếu lâu dài, ứng dụng có thể mô hình hóa nó thành tài nguyên riêng, ví dụ `/saved-searches/abc123`. Khi đó, kết quả tìm kiếm có định danh và vòng đời rõ ràng thay vì phụ thuộc vào một query dài.
+If a search result needs to be saved, shared, or referenced long-term, the application can model it as its own resource, such as `/saved-searches/abc123`. In that case, the search result has a clear identifier and lifecycle instead of relying on a long query string.
 
-### URI lồng nhau và URI độc lập
+### Nested URIs vs. Standalone URIs
 
-Chọn URI lồng nhau khi ngữ cảnh cha là một phần thiết yếu của cách định danh tài nguyên con. Chọn URI độc lập khi tài nguyên con có thể được tham chiếu từ nhiều nơi hoặc có vòng đời riêng.
+Choose a nested URI when parent context is an essential part of identifying the child resource. Choose a standalone URI when the child resource can be referenced from multiple places or has its own lifecycle.
 
-Một thiết kế có thể cung cấp cả hai URI nếu có nhu cầu rõ ràng:
+A design can provide both URIs if there is a clear need:
 
 ```text
 /orders/42/items/3
 /order-items/3
 ```
 
-Nếu hai URI đại diện cùng một tài nguyên, hãy xác định URI chuẩn (canonical URI), relation nào dẫn đến nó và cách xử lý URI thay thế. Tránh để hai endpoint trả về các biểu diễn mâu thuẫn hoặc áp dụng quy tắc cập nhật khác nhau cho cùng tài nguyên.
+If two URIs represent the same resource, define the canonical URI, which relation leads to it, and how alternative URIs are handled. Avoid letting two endpoints return conflicting representations or apply different update rules for the same resource.
 
-## URI ổn định và khả năng tiến hóa API
+## Stable URIs and API Evolvability
 
-Định danh là một phần của hợp đồng bên ngoài. Khi đã phát hành URI, client có thể lưu nó trong cơ sở dữ liệu, bookmark, cache, log hoặc message queue. Vì vậy, đổi URI có thể ảnh hưởng đến các hệ thống ngoài phạm vi triển khai server.
+Identifiers are part of the external contract. Once a URI is published, clients may store it in databases, bookmarks, caches, logs, or message queues. Therefore, changing URIs can impact systems outside server deployment control.
 
-Một số cách quản lý thay đổi:
+Ways to manage change:
 
-- Dùng định danh ổn định độc lập với tên hiển thị hoặc vị trí lưu trữ.
-- Tách version API khỏi định danh nội bộ của tài nguyên. Nếu dùng prefix `/v1`, xác định rõ version áp dụng cho hợp đồng hay endpoint.
-- Khi cần chuyển URI, công bố link mới và duy trì alias hoặc redirect theo chính sách tương thích.
-- Cập nhật client để theo link từ response thay vì tự dựng URL.
-- Không tái sử dụng URI của tài nguyên đã xóa cho một tài nguyên khác nếu điều đó có thể làm client cũ hiểu sai tham chiếu.
-- Dùng link relation và canonical link để công bố URI chính thức khi có nhiều đường truy cập.
+- Use stable identifiers independent of display names or storage locations.
+- Separate API versioning from internal resource identifiers. If using a `/v1` prefix, clearly specify whether versioning applies to the contract or endpoints.
+- When a URI must move, publish the new link and maintain aliases or redirects according to your compatibility policy.
+- Update clients to follow links from responses rather than constructing URLs manually.
+- Do not reuse a deleted resource's URI for another resource if doing so could cause older clients to misinterpret the reference.
+- Use link relations and canonical links to advertise the official URI when multiple access paths exist.
 
-URI có thể là ổn định trong khi biểu diễn thay đổi theo thời gian. Ví dụ `/orders/42` vẫn định danh cùng một đơn hàng, nhưng `status`, `total` hoặc các liên kết khả dụng thay đổi khi đơn hàng đi qua các trạng thái nghiệp vụ.
+A URI can remain stable while its representation changes over time. For example, `/orders/42` still identifies the same order, while `status`, `total`, or available links change as the order moves through business states.
 
-## Định danh tài nguyên trong Spring HATEOAS
+## Resource Identifiers in Spring HATEOAS
 
-Spring HATEOAS giúp controller và assembler tạo liên kết dựa trên mapping đã khai báo. Cách làm này giảm lỗi do viết tay path và giúp ứng dụng điều chỉnh cấu trúc URI tại một nơi.
+Spring HATEOAS helps controllers and assemblers build links from declared mappings. This reduces errors from hand-written paths and lets the application adjust URI structure in one place.
 
-### Dùng `linkTo` và `methodOn`
+### Using `linkTo` and `methodOn`
 
-Giả sử controller cung cấp collection và item:
+Suppose a controller provides a collection and an item endpoint:
 
 ```java
 import java.util.Optional;
@@ -296,13 +296,13 @@ class OrderController {
 }
 ```
 
-Đoạn mã giả định `OrderService.findById` trả về `Optional<Order>` và `findAll` trả về danh sách đơn hàng. `@PathVariable` nhận giá trị định danh từ path. `methodOn(OrderController.class).one(id)` tạo lời gọi mô phỏng để Spring HATEOAS đọc mapping và tham số của method; method controller không được thực thi như một request thật trong bước tạo link. `withSelfRel()` đánh dấu liên kết đến chính item, còn `withRel("collection")` mô tả liên kết đến collection.
+This snippet assumes `OrderService.findById` returns `Optional<Order>` and `findAll` returns a list of orders. `@PathVariable` binds the identifier from the path. `methodOn(OrderController.class).one(id)` creates a proxy invocation so Spring HATEOAS can inspect the method's mapping and parameters; the controller method is not executed as a real request during link creation. `withSelfRel()` marks the link to the item itself, while `withRel("collection")` describes the link to the collection.
 
-Khi mapping thay đổi từ `/orders/{id}` sang một cấu trúc khác, link được tạo từ controller mapping sẽ theo cấu trúc mới. Client tiêu thụ relation `self` hoặc `collection` không cần biết đường dẫn cụ thể đã thay đổi như thế nào.
+When the mapping changes from `/orders/{id}` to another structure, links generated from the controller mapping automatically follow the new structure. Clients consuming the `self` or `collection` relations do not need to know how the concrete path changed.
 
-### Định danh UUID trong controller
+### UUID Identifiers in Controllers
 
-Nếu ứng dụng dùng UUID làm định danh công khai, controller có thể khai báo kiểu tham số `UUID`:
+If the application uses UUIDs as public identifiers, the controller can declare a `UUID` parameter type:
 
 ```java
 import java.util.UUID;
@@ -315,40 +315,40 @@ EntityModel<Order> one(@PathVariable UUID id) {
 }
 ```
 
-Spring MVC có thể chuyển đổi path variable sang UUID. Service sẽ ánh xạ public ID về đối tượng miền hoặc khóa lưu trữ nội bộ. Nên trả status code phù hợp nếu định dạng ID không hợp lệ hoặc không tìm thấy tài nguyên; không để lỗi chuyển đổi hoặc truy vấn bị biến thành lỗi server không rõ nguyên nhân.
+Spring MVC can convert the path variable to a `UUID`. The service maps the public ID to the domain object or internal storage key. Return an appropriate status code if the ID format is invalid or the resource is not found; do not let conversion or lookup failures turn into unexplained server errors.
 
-### Tập trung quy tắc tạo link bằng assembler
+### Centralizing Link-Building Rules with an Assembler
 
-Khi nhiều endpoint cần tạo cùng loại representation, `RepresentationModelAssembler` giúp tập trung cách ánh xạ tài nguyên sang `EntityModel`. Assembler có thể gắn link `self`, link collection và các liên kết đến tài nguyên liên quan. Điều này giúp mọi response dùng cùng relation và quy tắc định danh.
+When multiple endpoints need to create the same kind of representation, `RepresentationModelAssembler` centralizes how a resource is mapped to an `EntityModel`. The assembler can attach the `self` link, collection link, and links to related resources. This keeps all responses using the same relations and identifier rules.
 
-Không nên để assembler tự xây URL bằng cách nối chuỗi ID vào path. Dùng `linkTo(methodOn(...))` hoặc cơ chế xây URI phù hợp để framework xử lý mapping và encoding. Khi tạo link có query parameter, hãy dùng builder có hỗ trợ encode tham số thay vì ghép chuỗi trực tiếp.
+Avoid letting the assembler build URLs by concatenating IDs into path strings. Use `linkTo(methodOn(...))` or an appropriate URI builder so the framework handles mappings and encoding. When creating links with query parameters, use a builder that properly encodes parameters rather than concatenating strings directly.
 
-### URI tham chiếu và host của ứng dụng
+### Reference URIs and Application Host
 
-Link trong response có thể là URI tương đối hoặc tuyệt đối. URI tương đối như `/orders/42` thường được client phân giải dựa trên URI của response. URI tuyệt đối có scheme và host, hữu ích khi API cần công bố địa chỉ đầy đủ hoặc được truy cập qua gateway.
+Links in responses can be relative or absolute URIs. Relative URIs such as `/orders/42` are typically resolved by the client against the response URI. Absolute URIs include scheme and host, which is useful when the API needs to publish full addresses or is accessed through a gateway.
 
-Trong môi trường có reverse proxy hoặc API gateway, ứng dụng phải được cấu hình đúng để tạo host, scheme và prefix bên ngoài. Nếu không, server có thể phát ra link nội bộ như `http://localhost:8080/orders/42` hoặc link dùng HTTP trong khi client truy cập HTTPS. Hãy kiểm tra cấu hình forwarded headers và proxy theo môi trường triển khai; không lấy host tùy ý từ header không đáng tin cậy.
+In environments with reverse proxies or API gateways, the application must be configured properly to emit the external host, scheme, and prefix. Otherwise, the server might emit internal links such as `http://localhost:8080/orders/42` or HTTP links while clients connect over HTTPS. Verify forwarded headers and proxy configuration for your deployment environment; never accept arbitrary hosts from untrusted headers.
 
-## Bảo mật và quyền riêng tư của định danh
+## Security and Privacy of Identifiers
 
-Định danh công khai cần được xem là dữ liệu có thể bị người khác biết. Một URI không phải bí mật và việc biết URI không đồng nghĩa người gọi có quyền truy cập tài nguyên.
+Public identifiers should be treated as information others may learn. A URI is not a secret, and knowing a URI does not mean the caller has permission to access the resource.
 
-Các lưu ý quan trọng:
+Important considerations:
 
-- **Không dựa vào độ khó đoán của ID để phân quyền.** ID tuần tự hay UUID đều phải đi kèm kiểm tra quyền truy cập ở server.
-- **Tránh ID chứa dữ liệu cá nhân.** Không đưa email, số điện thoại, số giấy tờ hoặc thông tin nhạy cảm vào path.
-- **Tránh lộ dữ liệu nội bộ.** Không dùng trực tiếp số thứ tự bản ghi nếu nó làm lộ thông tin kinh doanh không cần công bố.
-- **Chống truy cập ngang quyền (IDOR/BOLA).** Với mỗi request có ID, xác minh người gọi có quyền thao tác đúng tài nguyên đó và đúng tenant hay không.
-- **Không dùng URI làm token xác thực.** Nếu một liên kết có khả năng cấp quyền truy cập tạm thời, cần thiết kế token riêng, giới hạn phạm vi và thời hạn, đồng thời bảo vệ khỏi rò rỉ qua log hoặc referrer.
-- **Chuẩn hóa và encode đầu vào.** Không nối path segment trực tiếp từ dữ liệu chưa kiểm soát; kiểm tra định dạng ID và dùng URI builder.
+- **Do not rely on ID unpredictability for authorization.** Sequential IDs and UUIDs alike must be accompanied by server-side access control checks.
+- **Avoid IDs containing personal data.** Do not put emails, phone numbers, document numbers, or sensitive details in paths.
+- **Avoid leaking internal data.** Do not expose raw record sequence numbers directly if they reveal business metrics you do not intend to publish.
+- **Prevent horizontal privilege escalation (IDOR/BOLA).** For every request with an ID, verify that the caller is allowed to access that specific resource and tenant.
+- **Do not use URIs as authentication tokens.** If a link grants temporary access, design a dedicated token with scoped permissions and expiration, and protect it from leaking via logs or referrers.
+- **Validate and encode inputs.** Never concatenate path segments directly from untrusted data; validate ID formats and use URI builders.
 
-Ví dụ, hai khách hàng có thể cùng gọi `GET /orders/42`. Server phải xác minh đơn hàng 42 thuộc phạm vi mà từng người được phép xem. Nếu không, việc đoán hoặc thay ID trong URL có thể làm lộ dữ liệu của người khác.
+For example, two customers may both call `GET /orders/42`. The server must verify whether order 42 belongs to the scope each caller is permitted to view. Otherwise, guessing or swapping IDs in the URL can expose another user's data.
 
-## Kiểm thử định danh và liên kết
+## Testing Identifiers and Links
 
-Kiểm thử URI không chỉ xác minh endpoint trả về status `200`. Cần kiểm tra định danh được phân giải đúng, liên kết trỏ đến tài nguyên đúng và hợp đồng vẫn ổn định khi mapping thay đổi.
+Testing URIs is not just verifying that an endpoint returns status `200`. You should verify that identifiers resolve properly, links point to the right resources, and the contract remains intact when mappings change.
 
-Ví dụ với Spring MVC Test:
+Example with Spring MVC Test:
 
 ```java
 @Test
@@ -361,37 +361,37 @@ void orderHasStableSelfLink() throws Exception {
 }
 ```
 
-Trong ứng dụng thực tế, nên tránh cố định host nếu host thay đổi theo môi trường. Ví dụ trên kiểm tra phần path cuối của URI; có thể bổ sung việc phân tích URI để xác minh scheme, host hoặc prefix theo hợp đồng triển khai. Dữ liệu test phải được chuẩn bị để ID 42 ánh xạ đúng đơn hàng.
+In real applications, avoid hardcoding the host if it varies by environment. The example above checks the trailing path segment of the URI; you can add URI parsing assertions to verify scheme, host, or prefix according to your deployment contract. Test data must be set up so ID 42 maps to the expected order.
 
-Các trường hợp nên kiểm thử:
+Cases worth testing:
 
-1. ID hợp lệ trả đúng tài nguyên.
-2. ID sai định dạng trả lỗi client phù hợp, ví dụ `400 Bad Request`.
-3. ID đúng định dạng nhưng không tồn tại trả `404 Not Found`.
-4. Người dùng không có quyền không thể truy cập tài nguyên bằng cách thay ID.
-5. Link `self` trỏ về đúng item và link collection trỏ đến đúng collection.
-6. URI được encode đúng khi ID hoặc query có ký tự đặc biệt.
-7. Link được tạo đúng sau khi mapping controller hoặc cấu hình proxy thay đổi.
-8. Alias hoặc redirect của URI cũ hoạt động theo chính sách tương thích đã công bố.
+1. Valid ID returns the expected resource.
+2. Malformed ID returns an appropriate client error, such as `400 Bad Request`.
+3. Well-formed but nonexistent ID returns `404 Not Found`.
+4. Unauthorized users cannot access resources by substituting IDs.
+5. `self` link points to the right item and collection link points to the right collection.
+6. URIs are properly encoded when IDs or queries contain special characters.
+7. Links are generated accurately after controller mappings or proxy settings change.
+8. Legacy URI aliases or redirects work according to the published compatibility policy.
 
-## Những sai lầm thường gặp
+## Common Mistakes
 
-**Dùng khóa chính cơ sở dữ liệu làm định danh công khai mà không cân nhắc.** Khóa nội bộ có thể thay đổi khi chuyển hệ thống, để lộ thứ tự dữ liệu hoặc gắn API quá chặt với cấu trúc lưu trữ. Hãy chọn định danh công khai dựa trên yêu cầu vòng đời và tích hợp.
+**Using database primary keys as public identifiers without thought.** Internal keys can change during system migrations, reveal data ordering, or couple the API too tightly to storage structure. Choose public identifiers based on lifecycle and integration requirements.
 
-**Dùng tên hoặc thuộc tính có thể thay đổi làm URI chính.** Tên hiển thị và email có thể thay đổi hoặc trùng nhau. Hãy ưu tiên định danh ổn định; dùng tên làm dữ liệu biểu diễn hoặc tiêu chí tìm kiếm.
+**Using mutable names or attributes as the primary URI.** Display names and emails can change or collide. Prefer stable identifiers; use names as representation data or search criteria.
 
-**Nhồi mọi điều kiện lọc vào path.** Path nên nhận diện tài nguyên và quan hệ tài nguyên. Query phù hợp hơn cho lọc, phân trang, sắp xếp và tùy chọn truy vấn collection.
+**Stuffing every filter condition into the path.** Paths should identify resources and resource relationships. Queries are better suited for filtering, pagination, sorting, and collection query options.
 
-**Lồng URI quá sâu theo cấu trúc cơ sở dữ liệu.** API mô hình hóa tài nguyên và quan hệ nghiệp vụ, không phơi bày nguyên trạng schema lưu trữ.
+**Nesting URIs too deeply to match database structure.** APIs model business resources and relationships, not raw storage schemas.
 
-**Nghĩ UUID bảo đảm an toàn.** UUID khó đoán hơn số tuần tự nhưng vẫn có thể bị lộ qua log, lịch sử trình duyệt hoặc response. Xác thực và phân quyền vẫn là bắt buộc.
+**Assuming UUIDs guarantee security.** UUIDs are harder to guess than sequential numbers, yet they can still leak through logs, browser history, or responses. Authentication and authorization remain mandatory.
 
-**Viết URL bằng cách nối chuỗi.** Việc nối chuỗi có thể tạo lỗi slash, encoding, query hoặc host. Hãy dùng link builder và URI builder của framework.
+**Building URLs by string concatenation.** String concatenation invites slash, encoding, query, and host bugs. Use the framework's link builders and URI builders.
 
-**Giả định một tài nguyên chỉ có một biểu diễn.** Cùng một URI có thể phục vụ nhiều media type. Phân biệt định danh tài nguyên với định dạng biểu diễn và dùng content negotiation phù hợp.
+**Assuming a resource has only one representation.** The same URI can serve multiple media types. Distinguish resource identity from representation format and use content negotiation properly.
 
-## Kết luận
+## Conclusion
 
-Resource identifier là nền tảng để client tham chiếu tài nguyên trong REST. URI công khai cần phản ánh tài nguyên và quan hệ có ý nghĩa, giữ ổn định qua vòng đời, tách biệt hợp lý khỏi khóa lưu trữ và không mang thông tin nhạy cảm. Collection, item và tài nguyên con nên được tổ chức theo ngữ nghĩa nghiệp vụ; query parameters dùng cho truy vấn collection và tùy chọn biểu diễn.
+Resource identifiers are the foundation for clients to reference resources in REST. Public URIs should reflect meaningful resources and relationships, stay stable across their lifecycle, remain cleanly decoupled from storage keys, and avoid sensitive information. Collections, items, and sub-resources should be organized according to business semantics; query parameters handle collection queries and representation options.
 
-Trong Spring HATEOAS, hãy tạo liên kết dựa trên mapping controller hoặc assembler thay vì nối chuỗi URI. Khi kiểm thử, xác minh cả việc phân giải ID, relation, URI đích, phân quyền và khả năng duy trì liên kết khi API thay đổi. Một hệ thống định danh được thiết kế tốt giúp client tham chiếu tài nguyên đáng tin cậy và cho phép server tiến hóa cách triển khai nội bộ.
+In Spring HATEOAS, build links from controller mappings or assemblers instead of concatenating URI strings. In testing, verify ID resolution, relations, target URIs, authorization, and link preservation when the API evolves. A well-designed identification scheme lets clients reference resources reliably while allowing the server to evolve its internal implementation.

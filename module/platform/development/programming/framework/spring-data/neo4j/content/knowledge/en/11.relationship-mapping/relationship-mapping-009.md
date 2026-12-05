@@ -1,16 +1,16 @@
-# Nhiều đường liên kết tới cùng node và vấn đề trùng đối tượng
+# Multiple link paths to the same node and object duplication issues
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong Neo4j, một node có thể được tiếp cận qua nhiều relationship hoặc nhiều đường đi khác nhau. Chẳng hạn, một khách hàng có thể nhìn thấy cùng một sản phẩm qua đơn hàng đã mua và danh sách yêu thích. Dù có nhiều đường đi, sản phẩm đó vẫn là một node duy nhất trong graph.
+In Neo4j, a node can be reached through multiple relationships or multiple different paths. For example, a customer can see the same product through a placed order and through a wishlist. Even with multiple paths, that product is still a single node in the graph.
 
-Khi truy vấn bằng Cypher và ánh xạ kết quả thành entity Java với Spring Data Neo4j (SDN), cần phân biệt node, relationship, path và record. Nếu một truy vấn trả về nhiều record cho cùng node gốc, danh sách entity có thể lặp đối tượng gốc hoặc mỗi bản ghi chỉ chứa một phần quan hệ. Nếu nhiều nhánh truy vấn được kết hợp không đúng cách, kết quả còn có thể bị nhân bản do tích Descartes.
+When querying with Cypher and mapping results into Java entities with Spring Data Neo4j (SDN), you must distinguish between node, relationship, path, and record. If a query returns multiple records for the same root node, the entity list may repeat the root object or each record may only contain a subset of relationships. If multiple query branches are combined improperly, results can also be multiplied by a Cartesian product.
 
-Bài học này trình bày cách nhận diện các dạng trùng, dùng `DISTINCT` và `collect()` đúng chỗ, gom kết quả thành một record cho mỗi node gốc, ánh xạ các relationship riêng biệt và kiểm thử object graph sau khi đọc dữ liệu.
+This lesson explains how to identify forms of duplication, use `DISTINCT` and `collect()` in the right places, aggregate results into one record per root node, map distinct relationships separately, and test the object graph after reading data.
 
-## 1. Phân biệt node, relationship, path và record
+## 1. Distinguishing node, relationship, path, and record
 
-Xét graph thương mại điện tử sau:
+Consider the following e-commerce graph:
 
 ```mermaid
 graph LR
@@ -20,93 +20,93 @@ graph LR
     C -->|RECOMMENDED| P
 ```
 
-Cùng một node `Product` có thể được tìm thấy qua ba đường đi:
+The same `Product` node can be found via three paths:
 
-- Khách hàng đặt một đơn hàng, đơn hàng chứa sản phẩm.
-- Khách hàng thêm sản phẩm vào danh sách yêu thích.
-- Hệ thống đề xuất sản phẩm cho khách hàng.
+- The customer placed an order, and the order contains the product.
+- The customer added the product to their wishlist.
+- The system recommended the product to the customer.
 
-Ba đường đi không tạo ra ba node sản phẩm. Chúng là ba cách tiếp cận cùng một node, có thể đi qua những relationship khác nhau.
+Three paths do not create three product nodes. They are three ways of reaching the same node, possibly traversing different relationships.
 
-Cần phân biệt bốn khái niệm:
+Four concepts must be distinguished:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Node | Thực thể được lưu trong graph | Một `Product` có `id = "P-100"` |
-| Relationship | Một cạnh có hướng, kiểu và có thể có thuộc tính | `WISHLISTED` từ khách hàng đến sản phẩm |
-| Path | Một chuỗi node và relationship nối tiếp nhau | `Customer → Order → Product` |
-| Record | Một dòng trong kết quả truy vấn Cypher | Một tổ hợp giá trị `customer`, `order`, `product` |
+| Node | Entity stored in the graph | A `Product` with `id = "P-100"` |
+| Relationship | A directed, typed edge that may carry properties | `WISHLISTED` from customer to product |
+| Path | A contiguous sequence of nodes and relationships | `Customer → Order → Product` |
+| Record | One row in a Cypher query result | One combination of `customer`, `order`, `product` values |
 
-Một node có thể xuất hiện trong nhiều path. Một relationship cũng có thể xuất hiện trong nhiều path. Tuy nhiên, mỗi lần một path hoặc một tổ hợp khớp được trả về, Cypher có thể tạo một record riêng. Vì vậy, số record không đồng nghĩa với số node duy nhất.
+A node can appear in multiple paths. A relationship can also appear in multiple paths. However, each time a path or matching combination is returned, Cypher can produce a separate record. Therefore, the number of records does not equal the number of unique nodes.
 
-Ở tầng Java, entity là object đại diện cho node. Relationship properties có thể được biểu diễn bằng một object riêng đại diện cho cạnh. Không nên đánh đồng số object trong một collection với số node hoặc số relationship trong graph nếu truy vấn chưa được gom và khử trùng phù hợp.
+At the Java layer, an entity is an object representing a node. Relationship properties can be represented by a separate object representing the edge. Do not equate the number of objects in a collection with the number of nodes or relationships in the graph unless the query has been properly aggregated and deduplicated.
 
-## 2. Vì sao kết quả Cypher có thể lặp node gốc?
+## 2. Why can Cypher results repeat the root node?
 
-Giả sử một bộ phim có nhiều diễn viên. Truy vấn sau tìm bộ phim và từng relationship `ACTED_IN`:
+Suppose a movie has multiple actors. The following query retrieves the movie and each `ACTED_IN` relationship:
 
 ```cypher
 MATCH (m:Movie {title: $title})<-[r:ACTED_IN]-(p:Person)
 RETURN m, r, p
 ```
 
-Nếu bộ phim có năm diễn viên, truy vấn trả về năm record. Trong mỗi record, `m` vẫn là cùng một node phim, nhưng `r` và `p` thay đổi:
+If the movie has five actors, the query returns five records. In every record, `m` is still the same movie node, while `r` and `p` change:
 
 | Record | `m` | `r` | `p` |
 |---|---|---|---|
-| 1 | The Graph | ACTED_IN của diễn viên A | A |
-| 2 | The Graph | ACTED_IN của diễn viên B | B |
-| 3 | The Graph | ACTED_IN của diễn viên C | C |
-| 4 | The Graph | ACTED_IN của diễn viên D | D |
-| 5 | The Graph | ACTED_IN của diễn viên E | E |
+| 1 | The Graph | ACTED_IN of actor A | A |
+| 2 | The Graph | ACTED_IN of actor B | B |
+| 3 | The Graph | ACTED_IN of actor C | C |
+| 4 | The Graph | ACTED_IN of actor D | D |
+| 5 | The Graph | ACTED_IN of actor E | E |
 
-Nếu repository ánh xạ từng record thành một `Movie` trong `List<Movie>`, danh sách có thể chứa nhiều kết quả mang cùng node gốc. Mỗi kết quả còn chỉ có một phần dữ liệu quan hệ của bộ phim. Đây là vấn đề hình dạng kết quả truy vấn, không phải Neo4j đã tạo thêm các node phim.
+If the repository maps each record into a `Movie` inside `List<Movie>`, the list can contain multiple results carrying the same root node. Each result would also only contain a portion of the movie's relationship data. This is a query result shape issue, not Neo4j creating extra movie nodes.
 
-SDN xử lý kết quả custom query theo record. Với một entity gốc cần được nạp cùng các nhánh quan hệ, nên trả về đầy đủ dữ liệu của entity đó trong một record. Tài liệu SDN minh họa cách gom relationship và node liên quan bằng `collect()` để tạo một record cho mỗi root node.
+SDN processes custom query results record by record. For a root entity that needs to be loaded together with its relationship branches, return the complete data for that entity in a single record. SDN documentation illustrates aggregating related relationships and nodes using `collect()` to produce one record per root node.
 
-## 3. Gom relationship và node bằng collect()
+## 3. Aggregating relationships and nodes with collect()
 
-Có thể sửa truy vấn ví dụ trên bằng cách gom các relationship và node diễn viên:
+The example query above can be rewritten by collecting the relationships and actor nodes:
 
 ```cypher
 MATCH (m:Movie {title: $title})<-[r:ACTED_IN]-(p:Person)
 RETURN m, collect(r), collect(p)
 ```
 
-Kết quả lúc này gồm một record cho bộ phim được tìm thấy:
+The result now consists of one record for the matched movie:
 
-- `m`: node phim gốc.
-- `collect(r)`: danh sách các relationship `ACTED_IN`.
-- `collect(p)`: danh sách node diễn viên.
+- `m`: the root movie node.
+- `collect(r)`: the list of `ACTED_IN` relationships.
+- `collect(p)`: the list of actor nodes.
 
-SDN có thể dùng record chứa đầy đủ các node và relationship này để dựng object graph cho `Movie`. Khi truy vấn có thể khớp cùng một node hoặc relationship qua nhiều path, hãy cân nhắc dùng `DISTINCT` trong từng collection:
+SDN can use this record containing the full set of nodes and relationships to build the object graph for `Movie`. When a query may match the same node or relationship across multiple paths, consider using `DISTINCT` inside each collection:
 
 ```cypher
 MATCH (m:Movie {title: $title})<-[r:ACTED_IN]-(p:Person)
 RETURN m, collect(DISTINCT r), collect(DISTINCT p)
 ```
 
-Hai collection có vai trò khác nhau:
+The two collections serve different roles:
 
-- `collect(DISTINCT p)` giữ một lần mỗi node diễn viên, dựa trên danh tính node trong graph.
-- `collect(DISTINCT r)` giữ từng relationship riêng biệt. Hai relationship khác nhau vẫn được giữ dù chúng có cùng node nguồn và node đích.
+- `collect(DISTINCT p)` retains each actor node once, based on graph node identity.
+- `collect(DISTINCT r)` retains each individual relationship. Two distinct relationships are still preserved even if they share the same source and target nodes.
 
-Không nên thay `collect(DISTINCT r)` bằng cách chỉ gom node đích nếu nghiệp vụ cần thông tin của từng cạnh. Một diễn viên có thể đảm nhận nhiều vai trong cùng bộ phim; mỗi relationship có thể mang danh sách vai diễn khác nhau dù cùng trỏ đến một node `Person`.
+Do not replace `collect(DISTINCT r)` by collecting only target nodes if business logic needs per-edge details. One actor may play multiple roles in the same movie; each relationship may carry a different list of roles even though they point to the same `Person` node.
 
-Nếu muốn truy vấn nhiều kiểu relationship cùng trỏ đến cùng kiểu node, có thể khớp các kiểu đó trong một mẫu:
+If you want to query multiple relationship types pointing to the same node type, you can match those types in one pattern:
 
 ```cypher
 MATCH (m:Movie {title: $title})<-[r:DIRECTED|REVIEWED|ACTED_IN]-(p:Person)
 RETURN m, collect(DISTINCT r), collect(DISTINCT p)
 ```
 
-Cách này gom các quan hệ có cùng node đích kiểu `Person` vào một kết quả gắn với bộ phim. Mô hình entity cần khai báo các relationship tương ứng rõ ràng để SDN ánh xạ đúng từng kiểu.
+This collects relationships sharing the `Person` target node type into a single result attached to the movie. The entity model must clearly declare the corresponding relationships so SDN maps each type properly.
 
-## 4. Dùng DISTINCT khi chỉ cần node duy nhất
+## 4. Using DISTINCT when only unique nodes are needed
 
-Nếu màn hình chỉ cần danh sách sản phẩm duy nhất mà khách hàng đã gặp qua các đường đi khác nhau, không cần giữ chi tiết từng relationship, có thể dùng `UNION` hoặc `DISTINCT`.
+If a screen only needs a unique list of products a customer encountered across different paths, without preserving details of each relationship, you can use `UNION` or `DISTINCT`.
 
-Ví dụ dùng `UNION` để hợp nhất hai cách tìm sản phẩm:
+Example using `UNION` to combine two ways of finding products:
 
 ```cypher
 MATCH (c:Customer {id: $customerId})-[:WISHLISTED]->(p:Product)
@@ -118,9 +118,9 @@ MATCH (c:Customer {id: $customerId})-[:PLACED]->(:Order)-[:CONTAINS]->(p:Product
 RETURN p
 ```
 
-`UNION` loại bỏ các dòng trùng trong kết quả hợp nhất. Nếu một sản phẩm vừa nằm trong danh sách yêu thích vừa xuất hiện trong đơn hàng, node đó chỉ được trả về một lần.
+`UNION` eliminates duplicate rows across the combined result. If a product is both in the wishlist and in an order, that node is returned only once.
 
-Nếu có thể diễn đạt các đường đi trong cùng một truy vấn, dùng `WITH` và `collect(DISTINCT ...)` để gom theo node gốc:
+If the paths can be expressed in a single query, use `WITH` and `collect(DISTINCT ...)` to aggregate by root node:
 
 ```cypher
 MATCH (c:Customer {id: $customerId})-[:WISHLISTED|RECOMMENDED]->(p:Product)
@@ -128,27 +128,27 @@ WITH c, collect(DISTINCT p) AS products
 RETURN c, products
 ```
 
-Trong ví dụ này, mỗi khách hàng có một collection sản phẩm duy nhất từ hai kiểu relationship. Nếu truy vấn còn cần trả về metadata của từng cạnh, hãy gom relationship riêng:
+In this example, each customer gets one unique product collection from two relationship types. If the query also needs to return metadata from each edge, collect the relationships separately:
 
 ```cypher
 MATCH (c:Customer {id: $customerId})-[r:WISHLISTED|RECOMMENDED]->(p:Product)
 RETURN c, collect(DISTINCT r), collect(DISTINCT p)
 ```
 
-Hãy chọn cách khử trùng theo đúng ý nghĩa kết quả:
+Choose the deduplication approach according to the exact result semantics:
 
-| Mục tiêu | Cách xử lý |
+| Goal | Approach |
 |---|---|
-| Một dòng cho mỗi node sản phẩm | `RETURN DISTINCT p` |
-| Một dòng cho mỗi node gốc và collection sản phẩm | `RETURN c, collect(DISTINCT p)` |
-| Giữ đầy đủ các cạnh và node đích | Gom cả `collect(DISTINCT r)` và `collect(DISTINCT p)` |
-| Giữ riêng từng đường đi | Trả về path hoặc dữ liệu mô tả path; không khử trùng chỉ theo node |
+| One row per product node | `RETURN DISTINCT p` |
+| One row per root node and product collection | `RETURN c, collect(DISTINCT p)` |
+| Preserve all edges and target nodes | Collect both `collect(DISTINCT r)` and `collect(DISTINCT p)` |
+| Keep each path distinct | Return the path or path-describing data; do not deduplicate solely by node |
 
-`DISTINCT` chỉ loại bỏ giá trị trùng theo những biểu thức được chọn trong record. Nếu record chứa thêm loại quan hệ hoặc thuộc tính khác nhau, cùng một node vẫn có thể xuất hiện ở nhiều record vì toàn bộ record không giống nhau.
+`DISTINCT` only eliminates duplicate values based on the selected expressions in the record. If a record also includes different relationship types or properties, the same node can still appear across multiple records because the full records are not identical.
 
-## 5. Tránh tích Descartes khi truy vấn nhiều nhánh
+## 5. Avoiding Cartesian products when querying multiple branches
 
-Một lỗi phổ biến là MATCH nhiều nhánh độc lập trong cùng một truy vấn:
+A common mistake is matching multiple independent branches in the same query:
 
 ```cypher
 MATCH (m:Movie {title: $title})<-[a:ACTED_IN]-(actor:Person)
@@ -156,9 +156,9 @@ MATCH (m)<-[d:DIRECTED]-(director:Person)
 RETURN m, a, actor, d, director
 ```
 
-Giả sử phim có năm relationship `ACTED_IN` và hai relationship `DIRECTED`. Hai nhánh được kết hợp có thể tạo ra mười record (5 × 2). Mỗi diễn viên bị lặp lại theo số đạo diễn, mỗi đạo diễn bị lặp theo số diễn viên. Nếu tiếp tục nối thêm nhánh `REVIEWED`, số tổ hợp trung gian còn tăng nữa.
+Suppose the movie has five `ACTED_IN` relationships and two `DIRECTED` relationships. Combining the two branches can produce ten records (5 × 2). Each actor is repeated for every director, and each director is repeated for every actor. If you keep adding a `REVIEWED` branch, the number of intermediate combinations multiplies further.
 
-Có thể tách từng nhánh thành subquery và gom kết quả độc lập:
+You can isolate each branch into a subquery and aggregate results independently:
 
 ```cypher
 MATCH (m:Movie {title: $title})
@@ -184,34 +184,34 @@ RETURN m,
        directors
 ```
 
-Mỗi subquery gom một nhánh trước khi kết quả được kết hợp với nhánh còn lại. `OPTIONAL MATCH` giữ node phim ngay cả khi không có diễn viên hoặc đạo diễn; `collect()` trên các giá trị không khớp trả về collection rỗng.
+Each subquery aggregates one branch before its result is combined with the remaining branch. `OPTIONAL MATCH` retains the movie node even when there are no actors or directors; `collect()` over unmatched values returns an empty collection.
 
-Mẫu này hữu ích cho custom projection hoặc DTO chứa nhiều collection độc lập. Khi dùng kết quả để hydrate trực tiếp một `@Node` entity, cần giữ cấu trúc record và tên/kiểu dữ liệu phù hợp với mapping mà SDN mong đợi. Hãy kiểm tra bằng integration test cho đúng phiên bản SDN đang dùng; không mặc định rằng mọi alias collection đều tự động khớp với mọi trường `@Relationship`.
+This pattern is useful for custom projections or DTOs containing multiple independent collections. When using the result to directly hydrate a `@Node` entity, keep the record structure and column names/types compatible with the mapping SDN expects. Verify with integration tests for your exact SDN version; do not assume every collection alias automatically matches every `@Relationship` field.
 
-## 6. Nhiều path sâu hơn: gom node và relationship từ path
+## 6. Deeper paths: collecting nodes and relationships from paths
 
-Với truy vấn duyệt graph nhiều tầng, một node có thể xuất hiện trong nhiều path. Ví dụ, một người có thể kết nối đến cùng một người khác qua nhiều chuỗi quan hệ bạn bè. SDN không ánh xạ đối tượng path một cách tự động chỉ vì query trả về một biến path. Cần trích xuất node và relationship khỏi path.
+In multi-hop graph traversal queries, a node can appear in multiple paths. For example, a person can connect to the same target person through multiple chains of friendships. SDN does not automatically map a path object simply because a query returns a path variable. You must extract nodes and relationships from the path.
 
-Ví dụ trả về root cùng các danh sách node và relationship trên các path:
+Example returning the root along with lists of nodes and relationships along the paths:
 
 ```cypher
 MATCH p = (root:Person {id: $personId})-[:KNOWS*1..3]-(other:Person)
 RETURN root, collect(nodes(p)), collect(relationships(p))
 ```
 
-Các biểu thức `nodes(p)` và `relationships(p)` trả về danh sách theo từng path. Việc gom chúng tạo cấu trúc danh sách lồng nhau; SDN hỗ trợ xử lý các danh sách node/relationship lồng nhau trong custom query khi record chứa đủ dữ liệu cần để dựng entity.
+The `nodes(p)` and `relationships(p)` expressions return lists per path. Collecting them creates nested list structures; SDN supports processing nested lists of nodes/relationships in custom queries when the record contains sufficient data to construct the entity.
 
-Nếu cần loại bỏ node hoặc relationship trùng giữa các path ngay trong database, có thể thu thập các path rồi làm phẳng và khử trùng bằng `reduce()`. Cách này phức tạp hơn và cần cân nhắc bộ nhớ vì database phải giữ tập path để xử lý. Một phương án khác là trả danh sách lồng nhau để phần ánh xạ phía client xử lý. Hãy chọn theo kích thước dữ liệu và đo cả chi phí database lẫn chi phí ứng dụng.
+If duplicate nodes or relationships across paths must be removed directly in the database, you can collect the paths and then flatten and deduplicate using `reduce()`. That approach is more complex and requires memory consideration because the database must hold the path set for processing. Another option is returning nested lists for client-side mapping to handle. Choose based on data size and measure both database cost and application cost.
 
-Với truy vấn sâu, luôn giới hạn độ dài path nếu nghiệp vụ cho phép. Mẫu không giới hạn độ sâu trên graph lớn có thể tạo ra số lượng path tăng rất nhanh, kéo theo collection rất lớn và tốn bộ nhớ.
+For deep queries, always bound path length whenever business rules allow. Unbounded depth patterns on large graphs can generate rapidly growing path counts, resulting in huge collections and high memory consumption.
 
-## 7. Ánh xạ cùng node qua nhiều relationship trong SDN
+## 7. Mapping the same node via multiple relationships in SDN
 
-SDN ánh xạ node entity và relationship theo metadata khai báo trong domain model. Khi một node có thể được tiếp cận qua nhiều relationship, cần xác định liệu ứng dụng muốn lưu tham chiếu đến node, hay muốn giữ từng relationship như một đối tượng riêng.
+SDN maps node entities and relationships according to metadata declared in the domain model. When a node can be reached through multiple relationships, determine whether the application wants to store references to the node, or keep each relationship as a separate object.
 
-### Chỉ cần node đích
+### Only the target node is needed
 
-Nếu chỉ cần danh sách người mà một bộ phim có liên quan, có thể khai báo trường quan hệ trực tiếp:
+If you only need the list of people associated with a movie, declare the relationship field directly:
 
 ```java
 @Node("Movie")
@@ -223,17 +223,17 @@ public class Movie {
     @Relationship(type = "ACTED_IN", direction = Direction.INCOMING)
     private Set<Person> actors = new LinkedHashSet<>();
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Trường `actors` phù hợp khi điều ứng dụng cần là tập node `Person` duy nhất. Nếu cùng một người xuất hiện qua nhiều path và nghiệp vụ không quan tâm từng path hoặc từng cạnh riêng, tập node là biểu diễn đơn giản.
+The `actors` field fits when what the application needs is a unique set of `Person` nodes. If the same person appears via multiple paths and business logic does not care about individual paths or edges, a set of nodes is a simple representation.
 
-Tuy nhiên, nếu hai relationship đến cùng một người có thuộc tính khác nhau, chỉ lưu `Set<Person>` sẽ không mô tả được đầy đủ dữ liệu của từng cạnh. Khi đó, cần mô hình hóa relationship properties.
+However, if two relationships to the same person carry different properties, storing only `Set<Person>` cannot fully describe the data on each edge. In that case, model relationship properties.
 
-### Cần giữ từng relationship riêng biệt
+### Each individual relationship must be preserved
 
-Ví dụ một người có thể đảm nhận nhiều vai trong cùng một bộ phim. Mỗi relationship `ACTED_IN` có thể chứa danh sách vai diễn:
+For example, one person may play multiple roles in the same movie. Each `ACTED_IN` relationship can store a list of roles:
 
 ```java
 @Node("Movie")
@@ -245,7 +245,7 @@ public class Movie {
     @Relationship(type = "ACTED_IN", direction = Direction.INCOMING)
     private List<CastMember> cast = new ArrayList<>();
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 
 @RelationshipProperties
@@ -259,7 +259,7 @@ public class CastMember {
     @TargetNode
     private Person person;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 
 @Node("Person")
@@ -270,48 +270,48 @@ public class Person {
 
     private String name;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Trong mô hình này:
+In this model:
 
-- `Movie` là node gốc.
-- `CastMember` đại diện cho từng relationship `ACTED_IN`.
-- `@RelationshipId` nhận diện relationship riêng biệt.
-- `roles` là thuộc tính của relationship.
-- `@TargetNode` trỏ đến node `Person`.
+- `Movie` is the root node.
+- `CastMember` represents each `ACTED_IN` relationship.
+- `@RelationshipId` identifies each individual relationship.
+- `roles` is a property of the relationship.
+- `@TargetNode` points to the `Person` node.
 
-Dùng `List<CastMember>` khi mỗi cạnh là một dữ kiện độc lập cần được giữ. Nếu dùng `Set`, quy tắc `equals()` và `hashCode()` của lớp relationship phải phản ánh đúng danh tính relationship; nếu chỉ dựa trên node đích, hai cạnh khác nhau đến cùng người có thể bị xem là bằng nhau và bị loại khỏi tập hợp Java.
+Use `List<CastMember>` when each edge is an independent fact that must be preserved. If using `Set`, the `equals()` and `hashCode()` rules of the relationship class must accurately reflect relationship identity; if based only on the target node, two different edges to the same person could be treated as equal and dropped by the Java set.
 
-Với relationship properties, không khử trùng chỉ dựa trên node đích khi mỗi cạnh mang ý nghĩa riêng. Hai relationship có thể cùng trỏ đến một node nhưng có `roles`, `since`, `source` hoặc trạng thái khác nhau.
+With relationship properties, do not deduplicate solely by target node when each edge carries its own meaning. Two relationships can point to the same node while having different `roles`, `since`, `source`, or status values.
 
-## 8. Danh tính entity và equals/hashCode
+## 8. Entity identity and equals/hashCode
 
-Một node Neo4j có danh tính lưu trữ riêng. Trong entity SDN, trường `@Id` đại diện cho định danh mà ứng dụng dùng để nhận diện entity theo cấu hình mapping. Khi so sánh cùng một entity được lấy từ hai truy vấn hoặc hai transaction, không nên dựa vào phép so sánh tham chiếu Java `==` để xác định chúng có phải cùng node hay không.
+A Neo4j node has its own storage identity. In an SDN entity, the `@Id` field represents the identifier the application uses to recognize the entity according to its mapping configuration. When comparing the same entity retrieved from two queries or two transactions, do not rely on Java reference equality `==` to determine whether they represent the same node.
 
-Nếu domain model cần so sánh entity, hãy định nghĩa `equals()` và `hashCode()` theo định danh ổn định, phù hợp với vòng đời của entity. Tránh dùng thuộc tính có thể thay đổi như tên, trạng thái hoặc danh sách relationship làm khóa so sánh. Với entity mới chưa có ID, cần thiết kế quy tắc equality phù hợp để tránh hai object chưa được lưu bị xem là bằng nhau chỉ vì cùng có ID `null`.
+If the domain model needs to compare entities, define `equals()` and `hashCode()` using a stable identifier appropriate for the entity lifecycle. Avoid using mutable properties such as name, status, or relationship lists as comparison keys. For new entities without an ID yet, design appropriate equality rules so two unsaved objects are not treated as equal merely because both have a `null` ID.
 
-Cũng cần phân biệt:
+Also distinguish:
 
-- Hai object Java có thể đại diện cùng một node nếu cùng định danh persistent.
-- Hai relationship khác nhau có thể nối cùng một cặp node.
-- Hai path khác nhau có thể đi qua cùng một node hoặc relationship.
-- Hai record có thể chứa cùng node nhưng khác relationship hoặc thuộc tính.
+- Two Java objects can represent the same node if they share the same persistent identifier.
+- Two different relationships can connect the same pair of nodes.
+- Two different paths can pass through the same node or relationship.
+- Two records can contain the same node with different relationships or properties.
 
-Do đó, hãy khử trùng ở đúng tầng. Dùng `DISTINCT` trong Cypher để kiểm soát kết quả truy vấn, dùng `@RelationshipProperties` để giữ danh tính của cạnh, và dùng `equals/hashCode` theo ID ổn định khi domain logic cần so sánh entity.
+Therefore, deduplicate at the right layer. Use `DISTINCT` in Cypher to control query results, use `@RelationshipProperties` to preserve edge identity, and use `equals/hashCode` on stable IDs when domain logic needs entity comparison.
 
-## 9. Kiểm thử để phát hiện trùng đối tượng
+## 9. Testing to detect duplicate objects
 
-Một integration test nên tạo dữ liệu có chủ đích để kiểm tra các tình huống dễ lỗi:
+An integration test should intentionally construct data to verify error-prone scenarios:
 
-1. Một node gốc có nhiều relationship cùng kiểu đến nhiều node đích.
-2. Cùng một node đích được tiếp cận qua hai relationship type khác nhau.
-3. Hai relationship riêng biệt cùng nối một cặp node và có thuộc tính khác nhau.
-4. Một truy vấn nhiều nhánh có số lượng kết quả tiềm năng là tích của các collection.
-5. Một node không có relationship ở một nhánh được `OPTIONAL MATCH`.
+1. A root node with multiple relationships of the same type to multiple target nodes.
+2. The same target node reached via two different relationship types.
+3. Two distinct relationships connecting the same pair of nodes with different properties.
+4. A multi-branch query whose potential unaggregated row count is the product of the collections.
+5. A node having no relationships on one branch matched with `OPTIONAL MATCH`.
 
-Ví dụ kiểm thử với repository trả về bộ phim và danh sách diễn viên:
+Example test with a repository returning a movie and its cast list:
 
 ```java
 @DataNeo4jTest
@@ -322,65 +322,65 @@ class MovieRepositoryTest {
 
     @Test
     void shouldMapOneMovieWithAllActors() {
-        // Tạo một Movie và nhiều Person liên kết bằng ACTED_IN.
-        // Gọi custom query đã gom relationship và node bằng collect().
-        // Xác nhận chỉ có một Movie gốc trong kết quả.
-        // Xác nhận đủ các diễn viên và relationship cần thiết.
+        // Create one Movie and multiple Person nodes linked by ACTED_IN.
+        // Call the custom query that aggregates relationships and nodes with collect().
+        // Verify there is only one root Movie in the result.
+        // Verify all required actors and relationships are present.
     }
 }
 ```
 
-Khi có relationship properties, kiểm tra thêm số lượng relationship và ID của từng relationship. Nếu hai cạnh cùng trỏ đến một `Person`, hãy xác nhận cả hai cạnh vẫn có mặt với thuộc tính riêng. Với truy vấn nhiều path, kiểm tra danh sách node duy nhất và danh sách relationship duy nhất theo đúng yêu cầu nghiệp vụ.
+When relationship properties exist, also assert the relationship count and the ID of each relationship. If two edges point to the same `Person`, verify both edges remain present with their own properties. For multi-path queries, verify the unique node list and unique relationship list according to business requirements.
 
-Một số assertion hữu ích:
+Useful assertions include:
 
-- Số entity gốc trả về đúng với số node gốc mong đợi.
-- ID của entity gốc không bị lặp trong kết quả.
-- Mỗi node đích cần thiết xuất hiện đúng số lần.
-- Mỗi relationship độc lập vẫn được giữ, kể cả khi cùng node đích.
-- Không có collection bị nhân số phần tử do tích Descartes.
-- Nhánh không có dữ liệu trả về collection rỗng nếu dùng `OPTIONAL MATCH`.
+- The number of returned root entities matches the expected number of root nodes.
+- Root entity IDs are not duplicated in the result.
+- Each required target node appears the expected number of times.
+- Every independent relationship is preserved, even when sharing the same target node.
+- No collection has its element count multiplied by a Cartesian product.
+- Branches without data return empty collections when using `OPTIONAL MATCH`.
 
-## 10. Nguyên tắc hiệu năng và thiết kế truy vấn
+## 10. Performance and query design principles
 
-**Gom dữ liệu ở database khi hợp lý.** `collect()` giúp trả một record cho mỗi root node, giảm việc lặp root ở phía ứng dụng. Nhưng collection lớn cũng tiêu tốn bộ nhớ database và client. Chỉ gom những nhánh cần thiết cho ca sử dụng.
+**Aggregate data in the database when appropriate.** `collect()` helps return one record per root node, reducing root duplication on the application side. However, large collections also consume database and client memory. Only collect the branches needed for the use case.
 
-**Tránh tích Descartes.** Tách các nhánh độc lập thành subquery và aggregate từng nhánh. Đừng dựa vào `DISTINCT` ở cuối để che một truy vấn đã tạo ra hàng triệu tổ hợp trung gian.
+**Avoid Cartesian products.** Split independent branches into subqueries and aggregate each branch. Do not rely on a trailing `DISTINCT` to mask a query that already generated millions of intermediate combinations.
 
-**Chọn đúng mức khử trùng.** Dùng `DISTINCT node` khi cần node duy nhất; dùng `DISTINCT relationship` khi cần giữ mỗi cạnh đúng một lần; không loại bỏ relationship chỉ vì chúng cùng node nguồn và node đích.
+**Choose the right deduplication level.** Use `DISTINCT node` when unique nodes are needed; use `DISTINCT relationship` when each edge must appear once; do not discard relationships simply because they share the same source and target nodes.
 
-**Giới hạn path.** Với truy vấn duyệt nhiều tầng, dùng độ sâu hữu hạn khi nghiệp vụ cho phép. Đường đi không giới hạn có thể sinh nhiều path lặp hoặc tổ hợp rất lớn.
+**Bound paths.** For multi-hop traversal queries, use finite depth whenever business rules permit. Unbounded paths can generate many repeating paths or huge combinations.
 
-**Chỉ trả dữ liệu cần thiết.** Nếu màn hình chỉ cần tên sản phẩm và số lần xuất hiện, dùng projection/DTO thay vì hydrate toàn bộ object graph.
+**Return only required data.** If a screen only needs product names and occurrence counts, use a projection/DTO instead of hydrating the entire object graph.
 
-**Đo bằng kế hoạch thực thi.** Dùng `EXPLAIN` để xem kế hoạch và `PROFILE` để quan sát số dòng, operator và lượng dữ liệu thực tế. Kiểm tra số record trước và sau khi aggregate để nhận ra việc nhân dòng.
+**Measure with execution plans.** Use `EXPLAIN` to inspect the plan and `PROFILE` to observe row counts, operators, and actual data volume. Compare record counts before and after aggregation to catch row multiplication.
 
-## 11. Lỗi thường gặp
+## 11. Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to fix |
 |---|---|---|
-| Trả `root, relationship, target` thành nhiều record cho cùng root | Danh sách entity có root lặp hoặc quan hệ chỉ được nạp từng phần | Gom relationship và target bằng `collect()` để có một record mỗi root |
-| Dùng `DISTINCT target` dù mỗi relationship có thuộc tính riêng | Mất thông tin của những cạnh khác nhau cùng trỏ đến target | Gom cả relationship và node đích riêng biệt |
-| MATCH nhiều nhánh độc lập trong cùng record | Tạo tích Descartes và lặp phần tử trong collection | Aggregate từng nhánh trong subquery |
-| Trả về path mà kỳ vọng SDN tự hiểu toàn bộ object graph | Path không tự động được hydrate thành entity graph | Trích xuất `nodes(path)` và `relationships(path)` rồi gom chúng |
-| Dùng `Set<Target>` để lưu nhiều cạnh đến cùng target | Không giữ được từng relationship như dữ kiện riêng | Dùng `@RelationshipProperties` và collection các relationship object |
-| equals/hashCode của relationship chỉ dựa trên target | Các relationship khác nhau có thể bị Set loại bỏ | Dùng danh tính relationship hoặc dùng List khi cần giữ từng cạnh |
-| Chỉ kiểm thử một đường đi đơn giản | Không phát hiện trùng do nhiều path hoặc nhiều nhánh | Tạo fixture có node đích dùng chung và nhiều relationship |
+| Returning `root, relationship, target` as multiple records for the same root | Entity list has repeated roots or relationships are only partially loaded | Aggregate relationships and targets with `collect()` to get one record per root |
+| Using `DISTINCT target` even though each relationship has its own properties | Loses data from distinct edges pointing to the same target | Collect both relationships and target nodes separately |
+| Matching multiple independent branches in the same record | Creates a Cartesian product and duplicates elements in collections | Aggregate each branch inside a subquery |
+| Returning a path expecting SDN to infer the entire object graph automatically | Paths are not automatically hydrated into an entity graph | Extract `nodes(path)` and `relationships(path)` and collect them |
+| Using `Set<Target>` to store multiple edges to the same target | Fails to preserve each relationship as an independent fact | Use `@RelationshipProperties` and a collection of relationship objects |
+| Relationship equals/hashCode relies only on target | Different relationships may be dropped by the Set | Use relationship identity or use List when each edge must be retained |
+| Testing only a single simple path | Fails to catch duplication from multiple paths or branches | Create fixtures with shared target nodes and multiple relationships |
 
-## 12. Tự kiểm tra
+## 12. Self-check
 
-1. Vì sao một node có thể xuất hiện trong nhiều record Cypher dù graph chỉ lưu một node?
-2. SDN cần hình dạng kết quả như thế nào khi custom query hydrate một root cùng nhiều relationship?
-3. `collect(DISTINCT p)` và `collect(DISTINCT r)` khác nhau ở điểm nào?
-4. Khi nào `UNION` phù hợp để hợp nhất các node đích từ nhiều đường đi?
-5. Vì sao hai nhánh MATCH độc lập có thể tạo tích Descartes?
-6. Khi hai relationship cùng trỏ đến một node nhưng có thuộc tính khác nhau, nên ánh xạ bằng kiểu entity nào?
-7. Vì sao không nên dùng `==` để kiểm tra hai object có đại diện cùng node Neo4j hay không?
-8. Làm thế nào để kiểm thử rằng kết quả không lặp root nhưng vẫn giữ đủ relationship?
+1. Why can a node appear in multiple Cypher records even though the graph stores only one node?
+2. What result shape does SDN expect when a custom query hydrates one root together with multiple relationships?
+3. How do `collect(DISTINCT p)` and `collect(DISTINCT r)` differ?
+4. When is `UNION` suitable for merging target nodes from multiple paths?
+5. Why can two independent MATCH branches create a Cartesian product?
+6. When two relationships point to the same node but carry different properties, what entity type should be used to map them?
+7. Why should you not use `==` to check whether two objects represent the same Neo4j node?
+8. How can you test that results do not repeat the root while still preserving all relationships?
 
-Hãy tạo một bộ phim có nhiều diễn viên, trong đó một người đảm nhận hai vai diễn. Chạy truy vấn trả về `m, r, p` để quan sát số record, sau đó chuyển sang `collect(DISTINCT r)` và `collect(DISTINCT p)`. So sánh số node, số relationship và kết quả ánh xạ qua repository. Tiếp tục tạo hai nhánh độc lập để quan sát tích Descartes rồi tách chúng thành các subquery aggregate riêng.
+Create a movie with multiple actors, where one person plays two roles. Run a query returning `m, r, p` to observe the record count, then switch to `collect(DISTINCT r)` and `collect(DISTINCT p)`. Compare the node count, relationship count, and mapping result via the repository. Next, create two independent branches to observe a Cartesian product and then split them into separate aggregating subqueries.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — Custom queries: Queries with relationships](https://docs.spring.io/spring-data/neo4j/reference/appendix/custom-queries.html)
 - [Spring Data Neo4j — Object Mapping](https://docs.spring.io/spring-data/neo4j/reference/object-mapping.html)

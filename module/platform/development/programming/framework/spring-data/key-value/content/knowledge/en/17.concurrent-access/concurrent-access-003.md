@@ -1,58 +1,58 @@
-# Mất cập nhật khi nhiều luồng cùng sửa một đối tượng
+# Lost Updates When Multiple Threads Modify the Same Object
 
-Khi nhiều luồng cùng đọc rồi cập nhật một entity, mỗi thao tác riêng lẻ có thể hoàn tất bình thường nhưng kết quả cuối vẫn sai. Tình huống này gọi là **lost update** (mất cập nhật): một lần ghi dựa trên dữ liệu cũ ghi đè kết quả mà luồng khác vừa lưu.
+When multiple threads concurrently read and update an entity, each individual operation may complete normally yet the final result is still wrong. This situation is called a **lost update**: a write based on stale data overwrites the result that another thread just saved.
 
-Với Spring Data KeyValue, repository và `KeyValueTemplate` cung cấp API đọc/ghi entity qua adapter. Việc dùng một Map có hỗ trợ truy cập đồng thời có thể bảo vệ cấu trúc Map trước một số thao tác cạnh tranh, nhưng không tự biến chuỗi đọc–sửa–ghi thành một thao tác nguyên tử. Muốn tránh lost update, ứng dụng cần chọn cơ chế đồng bộ phù hợp với phạm vi chạy và bảo đảm của adapter/backend.
+With Spring Data KeyValue, repositories and `KeyValueTemplate` provide APIs to read/write entities through an adapter. Using a Map that supports concurrent access can protect the Map structure against certain competing operations, but it does not automatically make a read-modify-write sequence into an atomic operation. To avoid lost updates, the application must choose a synchronization mechanism matching the execution scope and the guarantees of the adapter/backend.
 
-## Lost update xảy ra như thế nào?
+## How Does a Lost Update Occur?
 
-Giả sử kho hàng có một sản phẩm với số lượng ban đầu là 10. Hai yêu cầu đồng thời muốn trừ hàng:
+Suppose a warehouse has a product with an initial quantity of 10. Two concurrent requests want to deduct stock:
 
-- Luồng A trừ 2 sản phẩm.
-- Luồng B trừ 3 sản phẩm.
+- Thread A deducts 2 items.
+- Thread B deducts 3 items.
 
-Nếu hai luồng cùng đọc giá trị 10 trước khi luồng nào ghi lại, trình tự có thể xảy ra như sau:
+If both threads read the value 10 before either writes back, the sequence can happen as follows:
 
-| Thời điểm | Luồng A | Luồng B | Giá trị đang lưu |
+| Step | Thread A | Thread B | Stored value |
 |---|---|---|---:|
-| 1 | Đọc quantity = 10 |  | 10 |
-| 2 |  | Đọc quantity = 10 | 10 |
-| 3 | Tính 10 - 2 = 8 |  | 10 |
-| 4 |  | Tính 10 - 3 = 7 | 10 |
-| 5 | Ghi quantity = 8 |  | 8 |
-| 6 |  | Ghi quantity = 7 | 7 |
+| 1 | Read quantity = 10 |  | 10 |
+| 2 |  | Read quantity = 10 | 10 |
+| 3 | Compute 10 - 2 = 8 |  | 10 |
+| 4 |  | Compute 10 - 3 = 7 | 10 |
+| 5 | Write quantity = 8 |  | 8 |
+| 6 |  | Write quantity = 7 | 7 |
 
-Kết quả cuối là 7, trong khi kết quả nghiệp vụ đúng phải là 5. Cập nhật của luồng A đã bị lần ghi của luồng B ghi đè.
+The final result is 7, whereas the correct business result should be 5. Thread A's update was overwritten by Thread B's write.
 
 ~~~mermaid
 sequenceDiagram
-    participant A as Luồng A
+    participant A as Thread A
     participant S as KeyValue store
-    participant B as Luồng B
-    A->>S: Đọc quantity = 10
-    B->>S: Đọc quantity = 10
-    A->>A: Tính 10 - 2 = 8
-    B->>B: Tính 10 - 3 = 7
-    A->>S: Ghi quantity = 8
-    B->>S: Ghi quantity = 7
-    Note over S: Kết quả 7; cập nhật của A bị mất
+    participant B as Thread B
+    A->>S: Read quantity = 10
+    B->>S: Read quantity = 10
+    A->>A: Compute 10 - 2 = 8
+    B->>B: Compute 10 - 3 = 7
+    A->>S: Write quantity = 8
+    B->>S: Write quantity = 7
+    Note over S: Final result 7; A's update is lost
 ~~~
 
-Đây là lỗi ở cấp nghiệp vụ, không nhất thiết là lỗi ghi dữ liệu của Map. Cả hai lần ghi đều có thể thành công theo hợp đồng của API, nhưng ứng dụng đã không phối hợp các thao tác dựa trên cùng một phiên bản dữ liệu.
+This is a business-level bug, not necessarily a Map write error. Both writes may succeed according to the API contract, yet the application failed to coordinate operations based on the same data version.
 
-## Phân biệt an toàn cấu trúc Map và an toàn thao tác nghiệp vụ
+## Distinguishing Map Structure Safety from Business Operation Safety
 
-Hai khái niệm này thường bị nhầm lẫn:
+These concepts are often confused:
 
-| Khái niệm | Điều được bảo vệ | Điều không tự được bảo vệ |
+| Concept | What is protected | What is NOT automatically protected |
 |---|---|---|
-| Thread-safe Map | Cấu trúc Map và các thao tác đơn lẻ theo hợp đồng implementation | Chuỗi đọc entity, tính giá trị mới rồi ghi lại |
-| Atomic operation theo key | Một thao tác cập nhật key được thực hiện như một đơn vị nguyên tử | Quy tắc nghiệp vụ liên quan đến nhiều key |
-| Lock quanh read-modify-write | Các luồng cùng tuân thủ lock không chen vào cùng đoạn cập nhật | Writer bỏ qua lock hoặc instance khác không dùng chung lock |
-| Optimistic concurrency | Phát hiện một bản ghi đã đổi kể từ lúc đọc nếu backend hỗ trợ kiểm tra nguyên tử | Tự động giải quyết xung đột hoặc transaction nhiều key |
-| Transaction | Nhóm thao tác được backend bảo đảm theo hợp đồng transaction | Bảo đảm không được backend cung cấp hoặc không nằm trong transaction |
+| Thread-safe Map | Map structure and individual operations per implementation contract | The sequence of reading an entity, computing a new value, and writing back |
+| Per-key atomic operation | A single key update executed as an atomic unit | Business rules spanning multiple keys |
+| Lock around read-modify-write | Threads adhering to the lock cannot interleave in the same update section | Writers bypassing the lock or other instances not sharing the lock |
+| Optimistic concurrency | Detects that a record changed since read if the backend supports atomic checking | Automatic conflict resolution or multi-key transactions |
+| Transaction | Group of operations guaranteed by the backend per transaction contract | Guarantees not provided by the backend or operations outside the transaction |
 
-Ví dụ, `ConcurrentHashMap` hỗ trợ thao tác đồng thời trên map tốt hơn `HashMap`, nhưng đoạn mã sau vẫn có thể mất cập nhật:
+For example, `ConcurrentHashMap` supports concurrent map operations better than `HashMap`, yet the following code can still lose updates:
 
 ~~~java
 Inventory current = map.get(id);
@@ -60,27 +60,27 @@ Inventory changed = current.decrease(2);
 map.put(id, changed);
 ~~~
 
-Giữa `get` và `put`, một luồng khác có thể đọc cùng giá trị cũ và ghi một kết quả khác. Thread safety của từng lời gọi không làm cho cả chuỗi trở thành nguyên tử.
+Between `get` and `put`, another thread can read the same old value and write a different result. Thread safety of individual calls does not make the entire sequence atomic.
 
-Với `MapKeyValueAdapter`, cần phân biệt khả năng đồng thời của Map nền với ngữ nghĩa của các thao tác thông qua `KeyValueTemplate`. Adapter hoặc Map nền có thể bảo vệ thao tác truy cập cấu trúc, nhưng ứng dụng không nên mặc định rằng `findById` cộng với thay đổi object và `update` được khóa như một đơn vị. Hãy kiểm tra implementation và phiên bản đang dùng trước khi dựa vào một bảo đảm cụ thể.
+With `MapKeyValueAdapter`, you must distinguish the concurrency capabilities of the underlying Map from the semantics of operations through `KeyValueTemplate`. The adapter or underlying Map may protect structural access operations, but the application should not assume `findById` plus object mutation and `update` are locked as a single unit. Check the implementation and version in use before relying on a specific guarantee.
 
-## Vì sao read-modify-write dễ mất cập nhật?
+## Why Is Read-Modify-Write Prone to Lost Updates?
 
-Một luồng thường thực hiện ba bước:
+A thread typically executes three steps:
 
-1. **Read:** lấy entity hiện tại từ kho.
-2. **Modify:** tính trạng thái mới trong bộ nhớ.
-3. **Write:** ghi entity đã thay đổi trở lại kho.
+1. **Read:** fetch the current entity from the store.
+2. **Modify:** compute the new state in memory.
+3. **Write:** write the modified entity back to the store.
 
-Nếu hai luồng chạy ba bước này xen kẽ, cả hai có thể tính từ cùng một trạng thái cũ. Lần ghi sau cùng có thể thay thế toàn bộ object hoặc value trước đó, kể cả những trường mà luồng ghi sau không chủ ý thay đổi.
+If two threads interleave these three steps, both can compute from the same stale state. The final write may replace the entire previous object or value, including fields that the later-writing thread did not intend to change.
 
-Vấn đề còn có thể xuất hiện khi hai luồng cập nhật hai thuộc tính khác nhau của cùng entity. Nếu mỗi luồng đọc một bản sao đầy đủ rồi ghi lại toàn bộ object, lần ghi sau có thể làm mất thay đổi thuộc tính mà luồng kia vừa thực hiện.
+The issue can also appear when two threads update two different properties of the same entity. If each thread reads a full copy and writes back the entire object, the later write can lose the property change the other thread just performed.
 
-Với object mutable được giữ trong bộ nhớ, việc nhiều luồng cùng giữ tham chiếu đến một instance còn có thể dẫn đến data race ngay khi thay đổi field, trước cả lúc gọi `update`. Không nên dùng việc chia sẻ một object reference như cơ chế đồng bộ.
+With mutable objects held in memory, multiple threads holding references to a single instance can also lead to data races as soon as fields are modified, even before `update` is called. Sharing a single object reference should not be used as a synchronization mechanism.
 
-## Cách 1: Khóa quanh toàn bộ thao tác read-modify-write
+## Approach 1: Lock Around the Entire Read-Modify-Write Operation
 
-Nếu ứng dụng chạy trong một JVM và mọi cập nhật cho một ID đều đi qua cùng service, có thể dùng lock theo ID. Lock phải bao trùm cả đọc, tính toán và ghi:
+If the application runs in a single JVM and all updates for an ID go through the same service, per-ID locking can be used. The lock must cover reading, computing, and writing:
 
 ~~~java
 import java.util.concurrent.locks.Lock;
@@ -124,13 +124,13 @@ public class InventoryService {
 }
 ~~~
 
-Ví dụ dùng một mảng lock cố định (striped locks). Nhiều ID có thể dùng chung một lock nếu hash rơi vào cùng stripe; điều này làm giảm mức song song nhưng tránh phải giữ một lock object cho từng ID. Cần kiểm tra ID và số lượng đầu vào, đồng thời bảo đảm tất cả luồng cập nhật cùng một ID đều đi qua cùng cơ chế khóa.
+This example uses a fixed array of locks (striped locks). Multiple IDs may share a lock if their hashes fall into the same stripe; this reduces parallelism slightly but avoids keeping a lock object per ID. Validate input IDs and amounts, and ensure all threads updating the same ID go through the same locking mechanism.
 
-Lock trong ví dụ chỉ có hiệu lực trong một tiến trình. Nếu ứng dụng có nhiều instance, mỗi instance có mảng lock riêng; hai instance vẫn có thể cùng đọc và ghi một key. Trong trường hợp đó cần cơ chế phối hợp ở backend hoặc distributed lock được thiết kế đúng.
+The locks in this example are only effective within a single process. If the application has multiple instances, each instance has its own lock array; two instances can still read and write the same key simultaneously. In that case, backend coordination or a properly designed distributed lock is required.
 
-## Cách 2: Dùng thao tác nguyên tử theo key
+## Approach 2: Use Per-Key Atomic Operations
 
-Nếu đang thao tác trực tiếp với `ConcurrentMap`, phương thức như `compute` có thể thực hiện việc đọc value hiện tại, tính value mới và thay thế entry theo một thao tác nguyên tử trên key:
+If working directly with a `ConcurrentMap`, methods like `compute` can read the current value, compute the new value, and replace the entry as a single atomic operation per key:
 
 ~~~java
 import java.util.concurrent.ConcurrentHashMap;
@@ -147,21 +147,21 @@ inventories.compute(productId, (id, current) -> {
 });
 ~~~
 
-Để cách này an toàn và dễ hiểu, `Inventory.decrease` nên trả về một object mới thay vì sửa object mutable đang được chia sẻ. Phép `compute` của `ConcurrentHashMap` điều phối cập nhật mapping cho key đó; nó không biến các thao tác ở một `KeyValueTemplate` riêng biệt thành một API `compute`.
+For this approach to be safe and straightforward, `Inventory.decrease` should return a new object rather than mutating a shared mutable object. `ConcurrentHashMap.compute` coordinates mapping updates for that key; it does not turn operations on a separate `KeyValueTemplate` into a `compute` API.
 
-`KeyValueOperations` không cung cấp một hợp đồng chung cho mọi adapter về thao tác read-modify-write nguyên tử. Nếu cần dùng atomic update, hãy kiểm tra backend có API tương ứng hay không và tích hợp qua adapter hoặc repository extension phù hợp. Không truy cập Map nội bộ của adapter bằng reflection hoặc giả định cấu trúc nội bộ là API công khai.
+`KeyValueOperations` does not provide a uniform contract across all adapters for atomic read-modify-write operations. If atomic updates are needed, check whether the backend has a corresponding API and integrate via an appropriate adapter or repository extension. Do not access the adapter's internal Map via reflection or treat internal structures as public API.
 
-## Cách 3: Optimistic concurrency với version
+## Approach 3: Optimistic Concurrency with Versioning
 
-Khi xung đột không thường xuyên, có thể dùng optimistic concurrency: mỗi entity mang một version; khi đọc, ứng dụng ghi nhớ version hiện tại; lúc cập nhật, backend chỉ chấp nhận ghi nếu version vẫn bằng giá trị đã đọc.
+When conflicts are infrequent, optimistic concurrency can be used: each entity carries a version; upon reading, the application records the current version; upon updating, the backend only accepts the write if the version still matches the value read.
 
-Quy trình khái quát:
+General workflow:
 
-1. Đọc entity với version (v).
-2. Tính entity mới và version (v+1).
-3. Yêu cầu backend thay thế value chỉ khi version lưu trữ vẫn là (v).
-4. Nếu version đã đổi, từ chối cập nhật và trả conflict.
-5. Ứng dụng đọc lại, tính lại hoặc yêu cầu caller xử lý xung đột.
+1. Read the entity with version (v).
+2. Compute the new entity and version (v+1).
+3. Request the backend to replace the value only if the stored version is still (v).
+4. If the version changed, reject the update and return a conflict.
+5. The application re-reads, recomputes, or asks the caller to handle the conflict.
 
 ~~~text
 replaceIfVersionMatches(
@@ -172,62 +172,62 @@ replaceIfVersionMatches(
 )
 ~~~
 
-Đây là pseudocode mô tả hợp đồng mong muốn, không phải tên một phương thức chuẩn của `KeyValueOperations`. Backend phải thực hiện kiểm tra version và ghi mới trong cùng một thao tác nguyên tử. Nếu chỉ đọc version ở ứng dụng rồi gọi `update` thông thường, hai luồng vẫn có thể cùng vượt qua kiểm tra và gây lost update.
+This is pseudocode describing the desired contract, not a standard method name of `KeyValueOperations`. The backend must perform the version check and the new write within a single atomic operation. If you only read the version in the application and then call a normal `update`, two threads can still both pass the check and cause a lost update.
 
-Spring Data có annotation `@Version` cho metadata phiên bản, nhưng không nên mặc định mọi `KeyValueAdapter` đều thực thi optimistic locking chỉ vì entity có annotation này. Hãy xác minh tài liệu và implementation của adapter cụ thể, bao gồm loại exception khi version xung đột và liệu kiểm tra có nguyên tử ở backend hay không.
+Spring Data provides the `@Version` annotation for version metadata, but do not assume every `KeyValueAdapter` enforces optimistic locking merely because the entity has this annotation. Verify the documentation and implementation of the specific adapter, including the exception type on version conflict and whether the check is atomic in the backend.
 
-## Cách 4: Pessimistic lock hoặc tuần tự hóa cập nhật
+## Approach 4: Pessimistic Locks or Serialized Updates
 
-Với dữ liệu có tranh chấp cao hoặc invariant nghiệp vụ nghiêm ngặt, có thể cần khóa ở backend hoặc tuần tự hóa mọi lệnh thay đổi:
+For high-contention data or strict business invariants, backend locking or serialization of all mutation commands may be required:
 
-- **Distributed lock:** các instance cùng xin một khóa theo key từ một hệ thống khóa dùng chung. Cần có lease/timeout, xử lý instance chết và fencing token nếu thao tác cũ có thể tiếp tục sau khi lease hết hạn.
-- **Backend transaction/row lock:** nếu backend hỗ trợ transaction và khóa bản ghi, thực hiện đọc, kiểm tra và ghi trong cùng transaction.
-- **Single-writer/queue:** đưa các lệnh cập nhật cùng một key qua một hàng đợi hoặc worker duy nhất để xử lý theo thứ tự.
+- **Distributed lock:** instances acquire a per-key lock from a shared locking system. Leases/timeouts, dead instance handling, and fencing tokens are needed if stale operations could continue after lease expiration.
+- **Backend transaction/row lock:** if the backend supports transactions and record locking, perform reading, checking, and writing within the same transaction.
+- **Single-writer/queue:** route update commands for the same key through a queue or single worker to process sequentially.
 
-Không phải mọi kho key-value đều hỗ trợ transaction, khóa hoặc compare-and-set. `KeyValueTemplate` là abstraction truy cập dữ liệu; nó không tự cung cấp các bảo đảm phân tán mà backend không có.
+Not every key-value store supports transactions, locking, or compare-and-set. `KeyValueTemplate` is a data access abstraction; it does not independently provide distributed guarantees that the backend lacks.
 
-## Chọn cơ chế theo môi trường
+## Choosing a Mechanism by Environment
 
-| Tình huống | Cơ chế có thể phù hợp | Giới hạn cần nhớ |
+| Scenario | Potentially suitable mechanism | Limitations to remember |
 |---|---|---|
-| Một JVM, tất cả cập nhật đi qua một service | Lock theo ID hoặc striped lock | Không bảo vệ writer bỏ qua service |
-| Một key trong ConcurrentMap và cập nhật đơn giản | `compute` hoặc thao tác atomic tương đương | Chỉ nguyên tử theo phạm vi key và implementation |
-| Nhiều instance, xung đột ít | Optimistic version/CAS ở backend | Backend phải kiểm tra và ghi nguyên tử |
-| Nhiều instance, xung đột cao | Distributed lock hoặc single-writer | Cần xử lý lease, timeout, failover và thứ tự |
-| Nhiều thay đổi cần cùng thành công/thất bại | Transaction do backend hỗ trợ | Không suy ra transaction từ API repository/template |
+| Single JVM, all updates go through one service | Per-ID lock or striped lock | Does not protect writers bypassing the service |
+| Single key in ConcurrentMap and simple update | `compute` or equivalent atomic operation | Atomic only within key and implementation scope |
+| Multiple instances, low contention | Optimistic version/CAS in backend | Backend must check and write atomically |
+| Multiple instances, high contention | Distributed lock or single-writer | Must handle leases, timeouts, failover, and ordering |
+| Multiple changes must succeed/fail together | Backend-supported transaction | Do not infer transactions from repository/template APIs |
 
-Nếu dữ liệu chỉ dùng trong một tiến trình và có thể tái tạo, Map adapter có thể đủ cho ví dụ hoặc thử nghiệm. Nếu nhiều instance cùng cập nhật dữ liệu nghiệp vụ, Map riêng trong từng tiến trình không phải kho chia sẻ; cần backend tập trung hoặc cơ chế đồng bộ phân tán.
+If data is only used within a single process and can be recreated, the Map adapter may suffice for examples or testing. If multiple instances concurrently update business data, separate Maps in each process are not a shared store; a centralized backend or distributed synchronization mechanism is required.
 
-## Những điều cần tránh
+## Things to Avoid
 
-1. Không giả định `ConcurrentHashMap` làm cho mọi chuỗi `get`–sửa–`put` trở nên nguyên tử.
-2. Không giữ một entity mutable rồi cho nhiều luồng cùng thay đổi field mà không đồng bộ.
-3. Không chỉ khóa bước ghi; lock phải bao trùm cả lần đọc và tính toán nếu dùng read-modify-write.
-4. Không dùng `synchronized` hoặc `ReentrantLock` cục bộ để bảo vệ dữ liệu được nhiều JVM cùng truy cập.
-5. Không tự xây optimistic locking bằng hai lời gọi riêng biệt (đọc version rồi ghi) nếu backend không có conditional write nguyên tử.
-6. Không tự động retry vô hạn khi xung đột; retry cần giới hạn, backoff và bảo đảm thao tác có thể tính lại an toàn.
-7. Không giả định `@Version` được mọi adapter thực thi giống nhau.
+1. Do not assume `ConcurrentHashMap` makes every `get`-modify-`put` sequence atomic.
+2. Do not hold a mutable entity and let multiple threads modify its fields without synchronization.
+3. Do not lock only the write step; the lock must cover reading and computing as well when using read-modify-write.
+4. Do not use local `synchronized` or `ReentrantLock` to protect data accessed concurrently by multiple JVMs.
+5. Do not build optimistic locking with two separate calls (read version then write) if the backend lacks an atomic conditional write.
+6. Do not automatically retry indefinitely on conflict; retries need limits, backoff, and assurance that the operation can be safely recomputed.
+7. Do not assume `@Version` is enforced identically by all adapters.
 
-Đặc biệt, retry một lệnh trừ hàng cần tính lại từ giá trị mới nhất. Không gửi lại một object đã tính từ snapshot cũ, nếu không retry vẫn có thể ghi đè dữ liệu mới.
+In particular, retrying a stock deduction command must recompute from the latest value. Do not resubmit an object already computed from a stale snapshot, or the retry can still overwrite newer data.
 
-## Kiểm thử lost update
+## Testing Lost Updates
 
-Kiểm thử concurrency cần chủ động tạo ra interleaving để tái hiện lỗi. Một cách là dùng hai thread và barrier/latch để buộc cả hai đọc cùng một giá trị ban đầu trước khi cho phép ghi. Sau đó xác minh kết quả cuối bằng tổng các thay đổi nghiệp vụ.
+Concurrency tests should actively force interleaving to reproduce bugs. One approach is using two threads and a barrier/latch to force both to read the same initial value before allowing writes. Then verify the final result equals the sum of business changes.
 
-Với ví dụ số lượng ban đầu 10, hai thao tác trừ 2 và 3 phải cho kết quả 5 nếu cả hai được áp dụng. Nếu kết quả là 7 hoặc 8, ít nhất một cập nhật đã bị mất.
+In the initial quantity 10 example, two operations subtracting 2 and 3 must yield 5 if both are applied. If the result is 7 or 8, at least one update was lost.
 
-Các kịch bản nên kiểm tra:
+Scenarios worth testing:
 
-- Hai luồng cùng sửa một ID.
-- Hai luồng sửa hai ID khác nhau để xác nhận khóa không chặn toàn bộ kho không cần thiết.
-- Một luồng đọc trong khi luồng khác cập nhật.
-- Một writer bỏ qua service lock để xác nhận giới hạn của khóa cục bộ.
-- Hai instance cùng cập nhật nếu môi trường triển khai có nhiều replica.
-- Optimistic conflict và số lần retry tối đa.
-- Lỗi xảy ra giữa lúc tính toán và ghi.
+- Two threads modifying the same ID.
+- Two threads modifying different IDs to confirm the lock does not unnecessarily block the entire store.
+- One thread reading while another thread updates.
+- A writer bypassing the service lock to confirm the limits of local locks.
+- Two instances updating simultaneously if the deployment environment has multiple replicas.
+- Optimistic conflicts and maximum retry counts.
+- Errors occurring between computation and writing.
 
-Ngoài giá trị cuối, hãy kiểm tra invariant nghiệp vụ, ví dụ số lượng không âm hoặc số dư không bị trừ hai lần. Một bài kiểm thử chỉ xác nhận phương thức không ném exception chưa đủ chứng minh không mất cập nhật.
+Beyond the final value, verify business invariants—such as non-negative quantities or balances not being deducted twice. A test that only checks that a method throws no exceptions is insufficient to prove no updates were lost.
 
-## Kết luận
+## Conclusion
 
-Lost update xảy ra khi nhiều luồng cùng tính toán từ một trạng thái cũ rồi ghi đè kết quả của nhau. Thread-safe Map chỉ bảo vệ các thao tác mà implementation cam kết; nó không tự làm nguyên tử chuỗi read-modify-write qua Repository hoặc `KeyValueTemplate`. Trong một JVM có thể khóa toàn bộ đoạn đọc–sửa–ghi; với thao tác Map trực tiếp có thể dùng atomic per-key operation; khi nhiều instance cùng truy cập cần optimistic CAS, distributed lock, transaction hoặc single-writer mà backend thực sự hỗ trợ. Hãy kiểm thử bằng cách chủ động tạo tranh chấp và xác minh invariant nghiệp vụ.
+Lost updates happen when multiple threads compute from a stale state and overwrite each other's results. A thread-safe Map only protects operations promised by its implementation; it does not automatically make read-modify-write sequences through a Repository or `KeyValueTemplate` atomic. Within a single JVM, the entire read-modify-write section can be locked; with direct Map operations, atomic per-key operations can be used; when multiple instances access concurrently, optimistic CAS, distributed locks, transactions, or a single-writer actually supported by the backend are required. Test by actively inducing contention and verifying business invariants.

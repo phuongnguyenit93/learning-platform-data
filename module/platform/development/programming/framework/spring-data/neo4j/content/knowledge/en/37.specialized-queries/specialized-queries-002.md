@@ -1,14 +1,14 @@
-# Truy vấn không gian, khoảng cách và hệ tọa độ
+# Spatial Queries, Distance, and Coordinate Reference Systems
 
-Bài học này thuộc chương **Truy vấn chuyên biệt** của module **SPRING_DATA_NEO4J**. Neo4j lưu được giá trị không gian `POINT` trực tiếp trên node và relationship. Spring Data Neo4j ánh xạ các điểm này thành kiểu Java phù hợp, còn Cypher cung cấp các hàm để tính khoảng cách và kiểm tra một điểm có nằm trong vùng hay không.
+This lesson belongs to the **Specialized Queries** chapter of the **SPRING_DATA_NEO4J** module. Neo4j stores `POINT` spatial values directly on nodes and relationships. Spring Data Neo4j maps these points to appropriate Java types, while Cypher provides functions to calculate distances and check whether a point falls within a region.
 
-Các truy vấn không gian thường gặp trong ứng dụng là tìm địa điểm gần một tọa độ, lọc địa điểm trong bán kính, tìm node trong một vùng bản đồ và sắp xếp kết quả theo khoảng cách. Để kết quả đúng, ứng dụng phải thống nhất hệ tọa độ (CRS), thứ tự kinh độ/vĩ độ, số chiều và đơn vị đo ngay từ lúc nhận dữ liệu.
+Common spatial queries in applications include finding places near a coordinate, filtering places within a radius, finding nodes within a map region, and sorting results by distance. To get accurate results, the application must standardize the Coordinate Reference System (CRS), longitude/latitude order, dimensionality, and measurement units right from data ingestion.
 
-## 1. Giá trị POINT trong Neo4j
+## 1. POINT Values in Neo4j
 
-Neo4j hỗ trợ kiểu không gian `POINT` với hai hoặc ba tọa độ. Mỗi điểm luôn gắn với một Coordinate Reference System (CRS), xác định các tọa độ có ý nghĩa gì và đơn vị được hiểu như thế nào.
+Neo4j supports the `POINT` spatial type with two or three coordinates. Every point is always associated with a Coordinate Reference System (CRS), which defines what the coordinates mean and how units are interpreted.
 
-`POINT` có thể được lưu thành property của node hoặc relationship. Ví dụ node `Place` có property `location`:
+A `POINT` can be stored as a property on a node or relationship. For example, a `Place` node with a `location` property:
 
 ~~~cypher
 CREATE (:Place {
@@ -17,38 +17,38 @@ CREATE (:Place {
 })
 ~~~
 
-Neo4j tự suy ra CRS WGS-84 2D khi `point()` nhận các khóa `longitude` và `latitude`. Giá trị `location` được lưu dưới dạng `POINT`, không phải chuỗi `"105.8342,21.0278"` hay một list số thông thường.
+Neo4j automatically infers the WGS-84 2D CRS when `point()` receives `longitude` and `latitude` keys. The `location` value is stored as a `POINT`, not a string `"105.8342,21.0278"` or an ordinary list of numbers.
 
-Một `POINT` có các thành phần chính:
+A `POINT` has these main components:
 
-- Tọa độ `x`, `y` và có thể có `z`.
-- CRS xác định ý nghĩa của các tọa độ.
-- SRID (Spatial Reference Identifier) là mã số của CRS.
+- Coordinates `x`, `y`, and optionally `z`.
+- CRS defining the meaning of the coordinates.
+- SRID (Spatial Reference Identifier) as the numeric code of the CRS.
 
-Không nên lưu tọa độ thành hai property số riêng nếu use case cần truy vấn khoảng cách hoặc vùng không gian. Lưu thành `POINT` giúp Cypher dùng hàm không gian và point index.
+Do not store coordinates as two separate numeric properties if the use case requires distance or spatial region queries. Storing as `POINT` enables Cypher to use spatial functions and point indexes.
 
-## 2. Bốn hệ tọa độ được Neo4j hỗ trợ
+## 2. The Four Coordinate Reference Systems Supported by Neo4j
 
-Neo4j hỗ trợ bốn CRS, chia thành hệ địa lý (geographic) và hệ tọa độ Descartes (Cartesian):
+Neo4j supports four CRSs, divided into geographic and Cartesian coordinate systems:
 
-| CRS | SRID | Số chiều | Tọa độ | Đơn vị |
+| CRS | SRID | Dimensions | Coordinates | Units |
 |---|---:|---:|---|---|
-| WGS-84 2D | `4326` | 2 | Kinh độ, vĩ độ | Độ thập phân; khoảng cách trả về mét |
-| WGS-84 3D | `4979` | 3 | Kinh độ, vĩ độ, độ cao | Độ thập phân và mét; khoảng cách trả về mét |
-| Cartesian 2D | `7203` | 2 | `x`, `y` | Không quy định; kết quả cùng đơn vị với tọa độ |
-| Cartesian 3D | `9157` | 3 | `x`, `y`, `z` | Không quy định; kết quả cùng đơn vị với tọa độ |
+| WGS-84 2D | `4326` | 2 | Longitude, latitude | Decimal degrees; distance returned in meters |
+| WGS-84 3D | `4979` | 3 | Longitude, latitude, height | Decimal degrees and meters; distance returned in meters |
+| Cartesian 2D | `7203` | 2 | `x`, `y` | Unspecified; results use the same unit as coordinates |
+| Cartesian 3D | `9157` | 3 | `x`, `y`, `z` | Unspecified; results use the same unit as coordinates |
 
-### WGS-84 cho vị trí trên Trái Đất
+### WGS-84 for Positions on Earth
 
-Với vị trí địa lý, WGS-84 2D là lựa chọn thông dụng:
+For geographic positions, WGS-84 2D is the common choice:
 
 ~~~cypher
 RETURN point({longitude: 105.8342, latitude: 21.0278}) AS location
 ~~~
 
-Trong WGS-84, trục `x` tương ứng với longitude (kinh độ), trục `y` tương ứng với latitude (vĩ độ). Khi viết map cho `point()`, nên dùng tên `longitude` và `latitude` thay vì `x` và `y` để tránh đảo tọa độ.
+In WGS-84, the `x` axis corresponds to longitude, and the `y` axis corresponds to latitude. When writing a map for `point()`, use the names `longitude` and `latitude` instead of `x` and `y` to avoid swapping coordinates.
 
-WGS-84 3D bổ sung `height`:
+WGS-84 3D adds `height`:
 
 ~~~cypher
 RETURN point({
@@ -58,37 +58,37 @@ RETURN point({
 }) AS location3d
 ~~~
 
-`height` được tính bằng mét so với ellipsoid WGS-84. Vĩ độ hợp lệ nằm trong khoảng từ -90 đến 90 độ; kinh độ nằm trong khoảng từ -180 đến 180 độ. Nên xác thực dữ liệu đầu vào ở ứng dụng trước khi lưu, thay vì phụ thuộc vào hành vi chuẩn hóa của database.
+`height` is measured in meters relative to the WGS-84 ellipsoid. Valid latitude ranges from -90 to 90 degrees; longitude ranges from -180 to 180 degrees. Validate input data in the application before saving, rather than relying on database normalization behavior.
 
-### Cartesian cho mặt phẳng hoặc mô hình 3D
+### Cartesian for Planar or 3D Models
 
-Cartesian phù hợp với tọa độ trong mặt phẳng, sơ đồ nhà máy, bản đồ nội bộ hoặc mô hình không gian ba chiều:
+Cartesian is suitable for planar coordinates, factory floor plans, indoor maps, or three-dimensional spatial models:
 
 ~~~cypher
 RETURN point({x: 120.5, y: 42.0}) AS floorPosition,
        point({x: 12.0, y: 8.0, z: 3.5}) AS machinePosition
 ~~~
 
-Neo4j không gán đơn vị vật lý cho `x`, `y`, `z` Cartesian. Nếu ứng dụng quy ước tọa độ là mét thì khoảng cách trả về là mét; nếu tọa độ là centimet thì kết quả cũng là centimet. Quy ước đơn vị phải nhất quán trong toàn bộ property.
+Neo4j does not assign a physical unit to Cartesian `x`, `y`, `z`. If the application convention defines coordinates in meters, the returned distance is in meters; if coordinates are in centimeters, the result is also in centimeters. Unit conventions must remain consistent across the entire property.
 
-Không trộn WGS-84 với Cartesian hoặc 2D với 3D trong cùng phép tính. Hai điểm khác CRS hoặc khác số chiều không thể được so sánh không gian trực tiếp; `point.distance()` và `point.withinBBox()` trả `null` khi các điểm không tương thích. Neo4j không tự chuyển đổi hệ tọa độ cho ứng dụng.
+Do not mix WGS-84 with Cartesian or 2D with 3D in the same calculation. Two points with different CRSs or different dimensions cannot be spatially compared directly; `point.distance()` and `point.withinBBox()` return `null` when points are incompatible. Neo4j does not automatically transform coordinate reference systems for the application.
 
-## 3. Chọn kiểu Java để ánh xạ điểm
+## 3. Choosing a Java Type to Map Points
 
-Spring Data Neo4j hỗ trợ các kiểu sau:
+Spring Data Neo4j supports the following types:
 
-| Kiểu Java | CRS được ánh xạ | Ghi chú |
+| Java Type | Mapped CRS | Notes |
 |---|---|---|
-| `org.springframework.data.geo.Point` | WGS-84 2D / SRID 4326 | Kiểu chung của Spring Data; dùng cho điểm địa lý 2D |
-| `org.neo4j.driver.types.Point` | Điểm native Neo4j | Giữ thông tin SRID và số chiều; phù hợp với derived finder `Near` |
-| `GeographicPoint2d` | WGS-84 2D / SRID 4326 | Kiểu SDN tường minh cho điểm địa lý 2D |
-| `GeographicPoint3d` | WGS-84 3D / SRID 4979 | Kiểu SDN tường minh cho điểm địa lý 3D |
-| `CartesianPoint2d` | Cartesian 2D / SRID 7203 | Kiểu SDN tường minh cho tọa độ phẳng 2D |
-| `CartesianPoint3d` | Cartesian 3D / SRID 9157 | Kiểu SDN tường minh cho tọa độ phẳng 3D |
+| `org.springframework.data.geo.Point` | WGS-84 2D / SRID 4326 | Spring Data common type; used for 2D geographic points |
+| `org.neo4j.driver.types.Point` | Native Neo4j point | Preserves SRID and dimensionality; suitable for `Near` derived finders |
+| `GeographicPoint2d` | WGS-84 2D / SRID 4326 | Explicit SDN type for 2D geographic points |
+| `GeographicPoint3d` | WGS-84 3D / SRID 4979 | Explicit SDN type for 3D geographic points |
+| `CartesianPoint2d` | Cartesian 2D / SRID 7203 | Explicit SDN type for 2D planar coordinates |
+| `CartesianPoint3d` | Cartesian 3D / SRID 9157 | Explicit SDN type for 3D planar coordinates |
 
-Các kiểu `GeographicPoint2d`, `GeographicPoint3d`, `CartesianPoint2d` và `CartesianPoint3d` nằm trong package `org.springframework.data.neo4j.types`. Nếu dùng `Neo4jPoint` làm kiểu thuộc tính tổng quát, không trộn các điểm khác CRS hoặc số chiều trên cùng một property của cùng label. Nên chọn kiểu concrete để thể hiện rõ mô hình dữ liệu.
+The `GeographicPoint2d`, `GeographicPoint3d`, `CartesianPoint2d`, and `CartesianPoint3d` types reside in the `org.springframework.data.neo4j.types` package. If using `Neo4jPoint` as a general property type, do not mix points with different CRSs or dimensions on the same property of the same label. Prefer concrete types to clearly express the data model.
 
-Lưu ý thứ tự tham số khi tạo điểm:
+Note the parameter order when creating points:
 
 ~~~java
 import org.neo4j.driver.Values;
@@ -100,11 +100,11 @@ Point driverPoint = Values.point(4326, 105.8342, 21.0278).asPoint();
 GeographicPoint2d sdnPoint = new GeographicPoint2d(21.0278, 105.8342);
 ~~~
 
-`Values.point(srid, x, y)` nhận `x` trước rồi `y`, vì vậy với WGS-84 phải truyền longitude trước latitude. Ngược lại, constructor `GeographicPoint2d` nhận latitude trước longitude. Đây là nguồn gây lỗi phổ biến khi tọa độ trông vẫn hợp lệ nhưng vị trí bị chuyển sang nơi khác.
+`Values.point(srid, x, y)` takes `x` first and then `y`, so for WGS-84 you must pass longitude before latitude. Conversely, the `GeographicPoint2d` constructor takes latitude before longitude. This is a common source of bugs where coordinates still look valid but the position ends up somewhere else entirely.
 
-## 4. Khai báo entity có property location
+## 4. Declaring an Entity with a Location Property
 
-Ví dụ dùng kiểu native `org.neo4j.driver.types.Point` để tận dụng derived finder `Near`:
+Example using the native `org.neo4j.driver.types.Point` type to leverage `Near` derived finders:
 
 ~~~java
 package com.example.graph.domain;
@@ -150,11 +150,11 @@ public class Place {
 }
 ~~~
 
-Spring Data Neo4j chuyển đổi `Point` sang property không gian của Neo4j khi lưu entity và chuyển ngược khi đọc. Nếu ứng dụng không cần derived finder, có thể chọn kiểu SDN `GeographicPoint2d` hoặc `CartesianPoint2d` để thể hiện CRS rõ ngay trong domain model.
+Spring Data Neo4j converts `Point` to a Neo4j spatial property when saving the entity and converts it back when reading. If the application does not need derived finders, you can choose SDN's `GeographicPoint2d` or `CartesianPoint2d` to make the CRS explicit directly in the domain model.
 
-## 5. Tạo điểm WGS-84 trong Java
+## 5. Creating WGS-84 Points in Java
 
-Với Neo4j Java Driver, dùng `Values.point()` để tạo giá trị point có SRID rõ ràng:
+With the Neo4j Java Driver, use `Values.point()` to create a point value with an explicit SRID:
 
 ~~~java
 import org.neo4j.driver.Values;
@@ -178,11 +178,11 @@ public final class GeoPoints {
 }
 ~~~
 
-Không tạo một `Point` WGS-84 bằng SRID Cartesian `7203`. SRID không chỉ là metadata trang trí; nó quyết định cách Neo4j hiểu tọa độ và tính khoảng cách.
+Do not create a WGS-84 `Point` with the Cartesian SRID `7203`. The SRID is not merely decorative metadata; it determines how Neo4j interprets coordinates and calculates distances.
 
-## 6. Derived query tìm địa điểm gần một điểm
+## 6. Derived Queries for Finding Places Near a Point
 
-Spring Data Neo4j hỗ trợ từ khóa `Near` trong derived finder khi property trong entity có kiểu `org.neo4j.driver.types.Point`:
+Spring Data Neo4j supports the `Near` keyword in derived finders when the entity property has the type `org.neo4j.driver.types.Point`:
 
 ~~~java
 package com.example.graph.repository;
@@ -214,13 +214,13 @@ public interface PlaceRepository extends Neo4jRepository<Place, String> {
 }
 ~~~
 
-Các biến thể có ý nghĩa:
+Meaning of the variants:
 
-- `findByLocationNear(point)`: tìm các địa điểm và sắp xếp theo khoảng cách tới điểm đầu vào tăng dần.
-- `findByLocationNear(point, maxDistance)`: chỉ lấy các điểm trong khoảng cách tối đa.
-- `findByLocationNear(point, distanceRange)`: giới hạn kết quả trong một khoảng cách từ min đến max.
+- `findByLocationNear(point)`: finds places and sorts them by ascending distance to the input point.
+- `findByLocationNear(point, maxDistance)`: retrieves only points within the maximum distance.
+- `findByLocationNear(point, distanceRange)`: limits results to a distance range from min to max.
 
-Ví dụ gọi repository với bán kính 5 km:
+Example calling the repository with a 5 km radius:
 
 ~~~java
 import java.util.List;
@@ -237,11 +237,11 @@ Distance radius = new Distance(5, Metrics.KILOMETERS);
 List<Place> nearby = placeRepository.findByLocationNear(origin, radius);
 ~~~
 
-`Distance` và `Metrics` cho phép biểu diễn giới hạn bằng kilomet hoặc mile. Với WGS-84, Neo4j tính khoảng cách bằng mét; SDN xử lý metric của `Distance` khi tạo truy vấn. Không truyền một số `5` trần nếu nghiệp vụ muốn diễn đạt 5 km, vì số đó không nói rõ đơn vị.
+`Distance` and `Metrics` allow expressing limits in kilometers or miles. For WGS-84, Neo4j computes distances in meters; SDN handles the `Distance` metric when generating the query. Do not pass a bare number `5` if the business logic intends 5 km, as that number does not specify the unit.
 
-## 7. Derived query tìm điểm trong vùng
+## 7. Derived Queries for Finding Points Within a Region
 
-SDN hỗ trợ từ khóa `Within` cho các hình dạng không gian `Circle`, `Box` và `BoundingBox`:
+SDN supports the `Within` keyword for `Circle`, `Box`, and `BoundingBox` spatial shapes:
 
 ~~~java
 import java.util.List;
@@ -258,19 +258,19 @@ Circle area = new Circle(center, new Distance(3, Metrics.KILOMETERS));
 List<Place> places = placeRepository.findByLocationWithin(area);
 ~~~
 
-Method repository tương ứng:
+Corresponding repository method:
 
 ~~~java
 List<Place> findByLocationWithin(Circle circle);
 ~~~
 
-Ở đây `Circle` là kiểu hình học của Spring Data Commons; center là `org.springframework.data.geo.Point`. Với kiểu này, `x` là longitude và `y` là latitude khi được SDN ánh xạ thành WGS-84 2D.
+Here `Circle` is a Spring Data Commons geometry type; the center is `org.springframework.data.geo.Point`. With this type, `x` is longitude and `y` is latitude when mapped by SDN to WGS-84 2D.
 
-Đối với một vùng hình chữ nhật, có thể dùng `Box` hoặc SDN `BoundingBox`. Nếu có `Polygon`, SDN cung cấp `BoundingBox.of(polygon)` để tạo bounding rectangle. Bounding box chỉ là hình chữ nhật bao quanh polygon, không phải phép kiểm tra điểm nằm chính xác bên trong biên polygon. Nếu nghiệp vụ cần kiểm tra hình dạng phức tạp, hãy dùng Cypher hoặc xử lý hình học chuyên biệt phù hợp.
+For a rectangular region, you can use `Box` or SDN's `BoundingBox`. If you have a `Polygon`, SDN provides `BoundingBox.of(polygon)` to create a bounding rectangle. A bounding box is only the enclosing rectangle around the polygon, not an exact point-in-polygon boundary check. If the business logic requires checking complex shapes, use Cypher or appropriate specialized geometry processing.
 
-## 8. Tính khoảng cách bằng point.distance()
+## 8. Calculating Distance with point.distance()
 
-Cypher có hàm `point.distance(from, to)` để tính khoảng cách giữa hai điểm cùng CRS và cùng số chiều:
+Cypher has the `point.distance(from, to)` function to calculate the distance between two points of the same CRS and dimensionality:
 
 ~~~cypher
 WITH
@@ -279,9 +279,9 @@ WITH
 RETURN point.distance(origin, destination) AS distanceMeters
 ~~~
 
-Với WGS-84, hàm trả khoảng cách địa lý theo mét. Tính toán 2D sử dụng công thức haversine trên mô hình Trái Đất hình cầu. Với WGS-84 3D, Neo4j kết hợp khoảng cách bề mặt với chênh lệch độ cao bằng công thức Pythagoras; cách tính này phù hợp với các điểm gần bề mặt Trái Đất nhưng không phải phép đo chính xác cho khoảng cách giữa các vệ tinh ở độ cao rất lớn.
+For WGS-84, the function returns the geographic distance in meters. The 2D calculation uses the haversine formula on a spherical Earth model. For WGS-84 3D, Neo4j combines surface distance with height difference using the Pythagorean theorem; this works well for points near Earth's surface but is not an accurate measurement for distances between satellites at very high altitudes.
 
-Với Cartesian, hàm trả khoảng cách Euclidean theo đơn vị của tọa độ:
+For Cartesian, the function returns Euclidean distance in the units of the coordinates:
 
 ~~~cypher
 WITH
@@ -290,13 +290,13 @@ WITH
 RETURN point.distance(a, b) AS distance
 ~~~
 
-Kết quả là 5.0 đơn vị Cartesian. Nếu `x` và `y` là mét thì kết quả là mét; nếu là pixel hoặc centimet thì kết quả giữ đơn vị đó.
+The result is 5.0 Cartesian units. If `x` and `y` are meters, the result is meters; if they are pixels or centimeters, the result keeps that unit.
 
-Không dùng toán tử so sánh trực tiếp như `p.location < otherPoint` để tìm điểm gần hơn. Dùng `point.distance()` hoặc các điều kiện bounding box được hỗ trợ.
+Do not use direct comparison operators like `p.location < otherPoint` to find closer points. Use `point.distance()` or supported bounding box predicates.
 
-## 9. Truy vấn bán kính bằng @Query
+## 9. Radius Queries with @Query
 
-Khi cần kiểm soát rõ Cypher, thêm phương thức `@Query` vào `PlaceRepository` và truyền point cùng bán kính qua parameter:
+When explicit Cypher control is needed, add a `@Query` method to `PlaceRepository` and pass the point and radius as parameters:
 
 ~~~java
 import org.springframework.data.neo4j.repository.query.Query;
@@ -314,20 +314,20 @@ List<Place> findWithinRadius(
 );
 ~~~
 
-Ví dụ gọi:
+Call example:
 
 ~~~java
 Point origin = GeoPoints.wgs84(105.8342, 21.0278);
 List<Place> places = placeRepository.findWithinRadius(origin, 5000.0);
 ~~~
 
-Trong ví dụ này, `radiusMeters` được quy định bằng mét vì điểm đầu vào thuộc WGS-84. Nếu muốn API nhận kilomet, hãy đổi đơn vị rõ ràng ở service trước khi gọi repository hoặc dùng derived finder với `Distance` và `Metrics.KILOMETERS`.
+In this example, `radiusMeters` is specified in meters because the input point uses WGS-84. If you want the API to accept kilometers, convert units explicitly in the service before calling the repository, or use a derived finder with `Distance` and `Metrics.KILOMETERS`.
 
-Parameter binding giữ dữ liệu tọa độ tách khỏi câu Cypher. Không ghép longitude, latitude hoặc bán kính thành chuỗi query bằng phép nối string.
+Parameter binding keeps coordinate data separate from the Cypher query. Never concatenate longitude, latitude, or radius into a query string via string concatenation.
 
-## 10. Truy vấn bounding box bằng point.withinBBox()
+## 10. Bounding Box Queries with point.withinBBox()
 
-`point.withinBBox(point, lowerLeft, upperRight)` kiểm tra điểm có nằm trong hộp giới hạn hay không. Hai góc phải cùng CRS và cùng số chiều với điểm cần kiểm tra.
+`point.withinBBox(point, lowerLeft, upperRight)` checks whether a point lies inside a bounding box. Both corners must have the same CRS and dimensionality as the point being checked.
 
 ~~~cypher
 WITH
@@ -338,7 +338,7 @@ WHERE point.withinBBox(p.location, lowerLeft, upperRight)
 RETURN p
 ~~~
 
-Có thể dùng hàm này trong repository custom query:
+This function can be used in a custom repository query:
 
 ~~~java
 import org.springframework.data.neo4j.repository.query.Query;
@@ -355,13 +355,13 @@ List<Place> findWithinBounds(
 );
 ~~~
 
-Với tọa độ địa lý, `lowerLeft` là góc tây nam và `upperRight` là góc đông bắc. Neo4j xử lý trường hợp bounding box cắt qua kinh tuyến 180 độ; nếu latitude của lower-left nằm phía bắc latitude của upper-right, vùng kết quả là rỗng.
+For geographic coordinates, `lowerLeft` is the southwest corner and `upperRight` is the northeast corner. Neo4j handles cases where a bounding box crosses the 180th meridian; if the lower-left latitude is north of the upper-right latitude, the result region is empty.
 
-Nếu một trong các điểm là `null` hoặc CRS không tương thích, hàm có thể trả `null`. Trong điều kiện `WHERE`, giá trị `null` không được xem là `true`, vì vậy record sẽ không được chọn. Hãy xác thực tọa độ và CRS trước khi chạy query.
+If any of the points is `null` or the CRSs are incompatible, the function can return `null`. In a `WHERE` clause, `null` is not treated as `true`, so the record will not be selected. Validate coordinates and CRSs before running the query.
 
-## 11. Kết hợp truy vấn không gian với điều kiện graph
+## 11. Combining Spatial Queries with Graph Conditions
 
-Một điểm mạnh của Neo4j là có thể kết hợp điều kiện vị trí với quan hệ graph. Ví dụ tìm địa điểm trong bán kính 2 km có loại `Restaurant` và có liên kết tới một khu vực:
+A major strength of Neo4j is combining location filters with graph relationships. For example, finding places within a 2 km radius of category `Restaurant` that are connected to an area:
 
 ~~~cypher
 MATCH (p:Place)-[:LOCATED_IN]->(area:Area)
@@ -371,13 +371,13 @@ RETURN p, area
 ORDER BY point.distance(p.location, $origin)
 ~~~
 
-Điều kiện không gian giới hạn vị trí, còn traversal lọc theo cấu trúc graph. Có thể mở rộng thêm điều kiện như trạng thái hoạt động, loại dịch vụ, rating hoặc quan hệ với người dùng.
+The spatial condition restricts the location, while traversal filters by graph structure. You can further extend conditions such as operational status, service type, rating, or user relationships.
 
-Nếu truy vấn trả entity có relationship, hãy bảo đảm phần `RETURN` chứa đủ node và relationship để SDN hydrate domain object đúng cách. Khi chỉ cần danh sách địa điểm cùng khoảng cách, cân nhắc trả DTO/projection thay vì tải toàn bộ graph.
+If the query returns entities with relationships, make sure the `RETURN` clause includes all necessary nodes and relationships so SDN can properly hydrate domain objects. When you only need a list of places with their distances, consider returning a DTO/projection instead of loading the entire graph.
 
-## 12. Point index và tối ưu truy vấn
+## 12. Point Indexes and Query Optimization
 
-Với dữ liệu lớn, tạo point index cho property được dùng thường xuyên trong điều kiện không gian:
+For large datasets, create a point index on properties frequently used in spatial predicates:
 
 ~~~cypher
 CREATE POINT INDEX place_location_index IF NOT EXISTS
@@ -385,23 +385,23 @@ FOR (p:Place)
 ON (p.location)
 ~~~
 
-Point index hỗ trợ các predicate không gian như:
+Point indexes support spatial predicates such as:
 
-- So sánh point bằng nhau.
-- Kiểm tra point trong bounding box bằng `point.withinBBox()`.
-- Tìm theo khoảng cách bằng `point.distance(property, center) <= distance`.
+- Point equality comparisons.
+- Checking whether a point is inside a bounding box with `point.withinBBox()`.
+- Distance lookups with `point.distance(property, center) <= distance`.
 
-Neo4j cũng có thể tạo point index trên property của relationship. Index chỉ được dùng khi truy vấn có dạng phù hợp với predicate được hỗ trợ và optimizer chọn index đó.
+Neo4j can also create point indexes on relationship properties. An index is only used when the query matches a supported predicate form and the optimizer selects that index.
 
-Sau khi tạo index, kiểm tra trạng thái:
+After creating the index, check its state:
 
 ~~~cypher
 SHOW INDEXES
 ~~~
 
-Index ở trạng thái `POPULATING` chưa thể phục vụ query. Chỉ khi trạng thái là `ONLINE`, index mới sẵn sàng sử dụng.
+An index in the `POPULATING` state cannot serve queries yet. Only when the state is `ONLINE` is the index ready for use.
 
-Để xác minh query có dùng point index hay không:
+To verify whether a query uses a point index:
 
 ~~~cypher
 EXPLAIN
@@ -410,23 +410,23 @@ WHERE point.distance(p.location, point({longitude: 105.8342, latitude: 21.0278})
 RETURN p
 ~~~
 
-`EXPLAIN` hiển thị kế hoạch mà không thực thi truy vấn. `PROFILE` thực thi query và cung cấp số liệu thực tế. Hãy kiểm tra operator trong execution plan, số row được đọc và lượng dữ liệu mở rộng sau traversal. Không giả định rằng cứ có index là mọi truy vấn không gian sẽ tự động dùng index.
+`EXPLAIN` shows the plan without executing the query. `PROFILE` executes the query and provides actual metrics. Check the operators in the execution plan, the number of rows read, and the volume of data expanded during traversal. Do not assume that merely having an index means every spatial query will automatically use it.
 
-Một số nguyên tắc hiệu năng:
+Several performance principles:
 
-1. Lưu tọa độ thành `POINT`, không tính khoảng cách bằng công thức thủ công trên hai property số.
-2. Tạo point index trên label/property được dùng trong truy vấn thường xuyên.
-3. Dùng điều kiện radius hoặc bounding box ngay tại database để giảm số node trước khi hydrate entity.
-4. Chỉ trả những node, relationship hoặc projection mà use case cần.
-5. Kết hợp điều kiện thuộc tính có selectivity tốt và traversal hợp lý.
-6. Dùng `EXPLAIN`/`PROFILE` với dữ liệu có quy mô gần production.
-7. Theo dõi index state sau migration hoặc triển khai schema mới.
+1. Store coordinates as `POINT` rather than calculating distances with manual formulas over two numeric properties.
+2. Create a point index on labels/properties used in frequent queries.
+3. Apply radius or bounding box filters directly in the database to reduce node counts before entity hydration.
+4. Return only the nodes, relationships, or projections the use case needs.
+5. Combine selective property predicates with sensible traversals.
+6. Use `EXPLAIN`/`PROFILE` on production-scale data.
+7. Monitor index state after migrations or new schema deployments.
 
-## 13. Polygon và bounding box
+## 13. Polygons and Bounding Boxes
 
-Spring Data Commons có kiểu `Polygon`, còn SDN cung cấp `BoundingBox.of(polygon)` để chuyển polygon thành hình chữ nhật bao quanh. Đây là cách thuận tiện cho truy vấn sơ bộ theo vùng:
+Spring Data Commons provides the `Polygon` type, and SDN provides `BoundingBox.of(polygon)` to convert a polygon into an enclosing rectangle. This is a convenient way to run a preliminary region filter:
 
-Giả sử `polygon` đã được tạo từ các đỉnh theo đúng thứ tự và `placeRepository` là repository ở phần trước:
+Assuming `polygon` has been constructed from vertices in the proper order and `placeRepository` is the repository from earlier:
 
 ~~~java
 import java.util.List;
@@ -440,46 +440,46 @@ BoundingBox box = BoundingBox.of(polygon);
 List<Place> candidates = placeRepository.findByLocationWithin(box);
 ~~~
 
-`BoundingBox` trả về góc dưới trái và trên phải. Nó không biểu diễn toàn bộ đường biên polygon. Nếu cần loại bỏ các điểm nằm trong hình chữ nhật nhưng ngoài polygon, cần thêm bước kiểm tra hình học chính xác bằng thư viện không gian hoặc custom logic phù hợp.
+`BoundingBox` returns the lower-left and upper-right corners. It does not represent the entire polygon boundary. If you need to exclude points that lie inside the rectangle but outside the polygon, add an exact geometric check step using a spatial library or appropriate custom logic.
 
-Đối với vùng địa lý đi qua kinh tuyến 180 độ, cần kiểm tra cách xây dựng polygon và bounding box. `point.withinBBox()` có quy tắc xử lý antimeridian riêng; không tự giả định một hình chữ nhật longitude luôn đi từ giá trị nhỏ sang lớn theo số học thông thường.
+For geographic regions crossing the 180th meridian, verify how the polygon and bounding box are constructed. `point.withinBBox()` has specific antimeridian handling rules; do not assume a longitude rectangle always runs from a numerically smaller value to a larger one.
 
-## 14. Phân biệt khoảng cách địa lý và khoảng cách theo mạng lưới
+## 14. Distinguishing Geographic Distance from Network Distance
 
-`point.distance()` tính khoảng cách đường chim bay giữa hai điểm. Nó không tính khoảng cách đi theo đường bộ, thời gian lái xe, tuyến đi bộ hoặc đường đi qua các node trong graph.
+`point.distance()` calculates straight-line ("as the crow flies") distance between two points. It does not calculate road distance, driving time, walking routes, or paths through nodes in the graph.
 
-Ví dụ hai nhà hàng cách nhau 500 mét theo WGS-84 không có nghĩa người dùng chỉ cần đi bộ 500 mét. Sông, cầu, đường một chiều, đường cấm hoặc mạng lưới giao thông có thể làm đường đi thực tế dài hơn nhiều.
+For example, two restaurants 500 meters apart in WGS-84 does not mean a user only needs to walk 500 meters. Rivers, bridges, one-way streets, restricted roads, or the traffic network can make the actual route much longer.
 
-Chọn cách tính theo nhu cầu:
+Choose the calculation method according to need:
 
-| Nhu cầu | Cách xử lý |
+| Need | Approach |
 |---|---|
-| Tìm địa điểm gần tọa độ nhất | `point.distance()` hoặc finder `Near` |
-| Lọc điểm trong bán kính | `point.distance() <= radius` hoặc `Near` với `Distance` |
-| Lọc điểm trong hình chữ nhật | `point.withinBBox()` hoặc finder `Within` |
-| Tìm trong polygon chính xác | Spatial library hoặc custom geometry logic sau bước lọc sơ bộ |
-| Tìm đường đi qua các tuyến đường/relationship | Traversal Cypher hoặc thuật toán đường đi trong graph |
-| Tìm tuyến đường tối ưu theo trọng số | Neo4j Graph Data Science hoặc dịch vụ routing chuyên dụng |
+| Find places closest to a coordinate | `point.distance()` or `Near` finder |
+| Filter points within a radius | `point.distance() <= radius` or `Near` with `Distance` |
+| Filter points within a rectangle | `point.withinBBox()` or `Within` finder |
+| Find inside an exact polygon | Spatial library or custom geometry logic after preliminary filtering |
+| Find paths across routes/relationships | Cypher traversal or graph path algorithms |
+| Find optimal weighted routes | Neo4j Graph Data Science or a dedicated routing service |
 
-Không dùng khoảng cách Euclidean trên longitude/latitude theo độ để thay thế khoảng cách địa lý. Một độ kinh độ không có cùng độ dài ở mọi vĩ độ, trong khi một độ vĩ độ cũng không tương đương một mét cố định.
+Do not use Euclidean distance over longitude/latitude degrees as a substitute for geographic distance. One degree of longitude does not have the same length at all latitudes, and one degree of latitude does not correspond to a fixed number of meters.
 
-## 15. Các lỗi thường gặp về CRS và tọa độ
+## 15. Common CRS and Coordinate Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Địa điểm xuất hiện ở vị trí sai | Đảo longitude và latitude | Với WGS-84, dùng longitude trước latitude; kiểm tra cả constructor Java |
-| Khoảng cách lớn bất thường | Dùng độ như thể là mét hoặc dùng Cartesian thay WGS-84 | Chọn CRS đúng và xác định đơn vị tọa độ |
-| `point.distance()` trả `null` | Hai điểm khác CRS hoặc khác số chiều | Chuẩn hóa CRS và 2D/3D trước khi truy vấn |
-| Query không tìm thấy điểm trong vùng | Lower-left/upper-right sai thứ tự hoặc CRS khác nhau | Kiểm tra góc tây nam, đông bắc và SRID |
-| Derived finder `Near` không hoạt động như kỳ vọng | Property không dùng native Neo4j Driver `Point` | Dùng `org.neo4j.driver.types.Point` cho derived `Near` hoặc viết `@Query` |
-| Điểm 3D không khớp truy vấn 2D | WGS-84 3D và WGS-84 2D là hai CRS khác nhau | Dùng cùng dimension hoặc chuyển đổi rõ ràng ngoài database |
-| Index không được sử dụng | Index chưa `ONLINE` hoặc predicate không được hỗ trợ | Kiểm tra `SHOW INDEXES`, dùng predicate được point index hỗ trợ và xem `PROFILE` |
-| Tính đường đi sai | Nhầm khoảng cách đường chim bay với đường đi trên mạng | Dùng graph traversal hoặc routing algorithm |
-| Dữ liệu cùng property có CRS lẫn lộn | Không có quy ước thống nhất khi ingest | Chọn một CRS/dimension cho mỗi property và validate dữ liệu |
+| Places appear in the wrong location | Swapped longitude and latitude | For WGS-84, pass longitude before latitude; also check Java constructors |
+| Unusually large distances | Treating degrees as meters or using Cartesian instead of WGS-84 | Choose the right CRS and confirm coordinate units |
+| `point.distance()` returns `null` | Points have different CRSs or different dimensions | Standardize CRS and 2D/3D before querying |
+| Query finds no points inside region | Lower-left/upper-right out of order or mismatched CRS | Check southwest/northeast corners and SRID |
+| `Near` derived finder does not work as expected | Property does not use native Neo4j Driver `Point` | Use `org.neo4j.driver.types.Point` for derived `Near` or write `@Query` |
+| 3D points do not match 2D queries | WGS-84 3D and WGS-84 2D are distinct CRSs | Use the same dimensionality or convert explicitly outside the database |
+| Index is not used | Index is not yet `ONLINE` or predicate is unsupported | Check `SHOW INDEXES`, use predicates supported by point index, and inspect `PROFILE` |
+| Incorrect route distance | Confusing straight-line distance with network path distance | Use graph traversal or a routing algorithm |
+| Data on the same property has mixed CRSs | No unified convention during ingestion | Choose one CRS/dimension per property and validate input data |
 
-## 16. Kiểm thử truy vấn không gian
+## 16. Testing Spatial Queries
 
-Một integration test nên xác minh cả mapping, CRS và kết quả truy vấn. Ví dụ chuẩn bị một vài địa điểm có tọa độ WGS-84:
+An integration test should verify mapping, CRS, and query results. For example, preparing several places with WGS-84 coordinates:
 
 ~~~java
 import java.util.List;
@@ -505,33 +505,33 @@ List<Place> result = placeRepository.findByLocationNear(
 );
 ~~~
 
-Test cần xác nhận:
+Tests should verify:
 
-- `location` được lưu và đọc lại dưới dạng `POINT` có SRID 4326.
-- Tọa độ trả về giữ đúng longitude và latitude.
-- Finder `Near` trả kết quả theo khoảng cách tăng dần.
-- Điểm ngoài bán kính không xuất hiện.
-- Query với CRS không khớp không âm thầm được xem là một phép tính hợp lệ.
-- Point index đã `ONLINE` trước khi đánh giá hiệu năng.
+- `location` is saved and read back as a `POINT` with SRID 4326.
+- Returned coordinates preserve the exact longitude and latitude.
+- The `Near` finder returns results sorted by ascending distance.
+- Points outside the radius are excluded.
+- Queries with mismatched CRSs are not silently treated as valid calculations.
+- The point index is `ONLINE` before evaluating performance.
 
-Ngoài test repository, nên có test cho hàm tạo điểm Java để phát hiện lỗi đảo trục. Một test nhỏ xác nhận `Point.x()` là longitude và `Point.y()` là latitude có thể ngăn lỗi vị trí khó phát hiện ở production.
+In addition to repository tests, write unit tests for your Java point factory helper to catch axis-swap mistakes. A small test asserting that `Point.x()` is longitude and `Point.y()` is latitude can prevent hard-to-spot location bugs in production.
 
-## 17. Nguyên tắc cần nhớ
+## 17. Key Principles to Remember
 
-- Lưu tọa độ dưới dạng Neo4j `POINT` nếu cần truy vấn không gian.
-- WGS-84 2D dùng SRID 4326; WGS-84 3D dùng 4979; Cartesian 2D/3D dùng 7203/9157.
-- WGS-84 nhận longitude trước latitude trong `point()` và `Values.point()`; `GeographicPoint2d` nhận latitude trước longitude.
-- Khoảng cách WGS-84 trả về mét; khoảng cách Cartesian dùng đơn vị của tọa độ.
-- Hai điểm cần cùng CRS và cùng số chiều để tính khoảng cách hoặc kiểm tra vùng.
-- Spring Data Neo4j hỗ trợ `Near` và `Within`; derived `Near` được tài liệu hóa cho property dùng native Driver `Point`.
-- Dùng `point.distance()` cho bán kính và thứ tự gần nhất; dùng `point.withinBBox()` cho vùng chữ nhật.
-- Tạo point index cho property được truy vấn nhiều và xác nhận index ở trạng thái `ONLINE`.
-- `point.distance()` là khoảng cách đường chim bay, không phải khoảng cách tuyến đường.
-- Kiểm thử thứ tự tọa độ, CRS, đơn vị và execution plan trước khi triển khai dữ liệu lớn.
+- Store coordinates as Neo4j `POINT` values whenever spatial queries are needed.
+- WGS-84 2D uses SRID 4326; WGS-84 3D uses 4979; Cartesian 2D/3D use 7203/9157.
+- WGS-84 takes longitude before latitude in `point()` and `Values.point()`; `GeographicPoint2d` takes latitude before longitude.
+- WGS-84 distances return meters; Cartesian distances use the coordinate unit.
+- Two points must share the same CRS and dimensionality to compute distance or check region containment.
+- Spring Data Neo4j supports `Near` and `Within`; derived `Near` is documented for properties using native Driver `Point`.
+- Use `point.distance()` for radius and nearest ordering; use `point.withinBBox()` for rectangular bounds.
+- Create a point index on heavily queried properties and verify the index is `ONLINE`.
+- `point.distance()` computes straight-line distance, not route distance.
+- Test coordinate order, CRS, units, and execution plans before deploying large datasets.
 
-Khi xây dựng truy vấn không gian trong Spring Data Neo4j, hãy chọn CRS phù hợp với dữ liệu nguồn, giữ một quy ước tọa độ duy nhất và dùng đúng finder hoặc hàm Cypher cho nhu cầu. Kết hợp mapping `POINT`, truy vấn `Near`/`Within`, point index và kiểm thử CRS sẽ giúp ứng dụng tìm kiếm vị trí chính xác và hiệu quả.
+When building spatial queries in Spring Data Neo4j, choose the CRS that matches your source data, maintain a single coordinate convention, and use the right finder or Cypher function for the requirement. Combining `POINT` mapping, `Near`/`Within` queries, point indexes, and CRS testing will help your application perform accurate and efficient location searches.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j 8.2 – Spatial types](https://docs.spring.io/spring-data/neo4j/reference/appendix/spatial-types.html)
 - [Spring Data Neo4j 8.1.2 – Neo4jPoint API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/types/Neo4jPoint.html)

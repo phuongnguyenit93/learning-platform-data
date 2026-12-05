@@ -1,41 +1,41 @@
-# Test listener trong module
+# Testing listeners in a module
 
-## Mục tiêu
+## Objectives
 
-Application event listener thường chứa logic quan trọng: cập nhật projection, tạo tác vụ tiếp theo, đồng bộ dữ liệu hoặc điều phối một phần quy trình nghiệp vụ. Một unit test gọi trực tiếp method listener có thể kiểm tra logic bên trong, nhưng chưa chứng minh listener được Spring phát hiện, được nối với đúng module, chạy đúng transaction boundary và nhận event theo cách ứng dụng thực sự vận hành.
+Application event listeners often contain critical logic: updating projections, creating follow-up tasks, synchronizing data, or orchestrating part of a business workflow. A unit test calling a listener method directly can test internal logic, yet it does not prove Spring discovered the listener, wired it into the right module, ran it at the right transaction boundary, or delivered events as the running application does.
 
-Spring Modulith cung cấp `@ApplicationModuleTest` để khởi tạo ngữ cảnh kiểm thử theo ranh giới module. Kết hợp với `Scenario`, test có thể kích hoạt hành vi trong module và chờ event tiếp theo xuất hiện, phù hợp với listener bất đồng bộ và luồng event nhiều bước.
+Spring Modulith provides `@ApplicationModuleTest` to initialize a test context aligned with module boundaries. Combined with `Scenario`, a test can stimulate behavior inside the module and wait for downstream events to arrive, making it a strong fit for asynchronous listeners and multi-step event flows.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn đúng phạm vi Spring context cho test của một module.
-- Kiểm thử listener bằng `@ApplicationModuleTest` và `Scenario`.
-- Xác minh event đầu vào tạo ra thay đổi nghiệp vụ hoặc event đầu ra mong đợi.
-- Kiểm thử listener đồng bộ, bất đồng bộ và xử lý sau commit.
-- Phân biệt unit test listener với module integration test.
-- Kiểm tra duplicate, lỗi listener, transaction và tính cô lập của test.
+- Pick the right Spring context scope for a module's tests.
+- Test listeners using `@ApplicationModuleTest` and `Scenario`.
+- Verify that an input event produces the expected business state change or output event.
+- Test synchronous, asynchronous, and after-commit listeners.
+- Distinguish listener unit tests from module integration tests.
+- Test duplicates, listener failures, transactions, and test isolation.
 
-## 1. Vì sao cần test listener ở cấp module?
+## 1. Why test listeners at the module level?
 
-Giả sử module Kho nhận `OrderPlaced` để giữ hàng. Listener có thể gọi `InventoryService`, cập nhật database và phát `InventoryReserved`. Có nhiều điều cần được xác minh cùng lúc:
+Suppose the Inventory module receives `OrderPlaced` to reserve stock. The listener may call `InventoryService`, update the database, and publish `InventoryReserved`. Several things must be verified together:
 
-- Spring có khởi tạo đúng module Kho và phát hiện listener không?
-- Event có được chuyển tới đúng listener không?
-- Listener có gọi đúng nghiệp vụ và cập nhật dữ liệu đúng không?
-- Event đầu ra có được phát sau khi bước xử lý thành công không?
-- Transaction rollback có ngăn side effect không?
-- Listener bất đồng bộ có hoàn tất trong thời hạn kiểm thử không?
-- Module có vô tình phụ thuộc vào implementation nội bộ của module khác không?
+- Does Spring instantiate the Inventory module properly and detect the listener?
+- Is the event dispatched to the right listener?
+- Does the listener invoke the right business logic and update data accurately?
+- Is the output event published after the processing step succeeds?
+- Does a transaction rollback prevent side effects?
+- Does an asynchronous listener finish within the test timeout?
+- Does the module accidentally depend on internal implementations of another module?
 
-Unit test thuần có thể kiểm tra một class bằng mock, nhưng thường không khởi tạo Spring event infrastructure, transaction listener hay cấu hình module. Module test bổ sung lớp kiểm chứng này trong một Spring context có phạm vi giới hạn.
+Pure unit tests can check a single class with mocks, but they typically do not initialize Spring's event infrastructure, transactional listeners, or module configuration. Module tests add this verification layer inside a scoped Spring context.
 
-Không phải mọi listener đều cần full application context. Chọn phạm vi nhỏ nhất có thể chứng minh hành vi cần kiểm tra; chỉ mở rộng bootstrap khi listener thực sự phụ thuộc module khác.
+Not every listener needs a full application context. Pick the smallest scope that proves the behavior under test; only widen bootstrapping when the listener genuinely depends on other modules.
 
-## 2. Chuẩn bị module test
+## 2. Preparing a module test
 
-Trong dự án dùng Spring Modulith, test support thường được cung cấp qua dependency `spring-modulith-starter-test` phù hợp với phiên bản Spring Modulith của ứng dụng.
+In Spring Modulith projects, test support is typically provided via the `spring-modulith-starter-test` dependency matching the application's Spring Modulith version.
 
-Ví dụ khai báo dependency Maven:
+Example Maven dependency declaration:
 
 ```xml
 <dependency>
@@ -45,13 +45,13 @@ Ví dụ khai báo dependency Maven:
 </dependency>
 ```
 
-Nếu dự án dùng Gradle, thêm artifact tương ứng với cấu hình test của dự án và để dependency management/BOM quản lý version đồng bộ. Không trộn các version Spring Modulith khác nhau giữa runtime và test support.
+If the project uses Gradle, add the corresponding artifact to the test configuration and let dependency management/the BOM align versions consistently. Never mix different Spring Modulith versions between runtime and test support.
 
-### Đặt test trong package của module
+### Placing tests in the module's package
 
-`@ApplicationModuleTest` cần xác định module đang được kiểm thử. Đặt class test trong package thuộc module, thường là package gốc của module hoặc package con phù hợp với cấu trúc ứng dụng.
+`@ApplicationModuleTest` needs to identify the module under test. Place the test class inside a package belonging to the module, typically the module's root package or an appropriate subpackage matching the application layout.
 
-Ví dụ cấu trúc:
+Example layout:
 
 ```text
 com.example.shop
@@ -66,34 +66,34 @@ com.example.shop
     OrderPlaced.java
 ```
 
-Test listener của module `inventory` có thể đặt trong `com.example.shop.inventory` hoặc package con của nó. Nếu test đặt ngoài package module, Spring Modulith có thể không xác định được module mong muốn hoặc bootstrap phạm vi không như dự kiến.
+Listener tests for the `inventory` module can reside in `com.example.shop.inventory` or a subpackage of it. If placed outside the module package, Spring Modulith may fail to resolve the desired module or bootstrap an unintended scope.
 
 ### Bootstrap mode
 
-`@ApplicationModuleTest` hỗ trợ các phạm vi bootstrap khác nhau. Các mode phổ biến:
+`@ApplicationModuleTest` supports different bootstrap scopes. Common modes:
 
-| Mode | Phạm vi khởi tạo | Khi nên dùng |
+| Mode | Initialization scope | When to use |
 | --- | --- | --- |
-| `STANDALONE` | Chỉ module đang test và cấu hình cần thiết của nó. | Kiểm tra module cô lập; các dependency ngoài ranh giới cần được thay thế hoặc cấu hình riêng. |
-| `DIRECT_DEPENDENCIES` | Module đang test cùng các module mà nó phụ thuộc trực tiếp. | Kiểm tra listener cần gọi API công khai của module lân cận. |
-| `ALL_DEPENDENCIES` | Module đang test cùng toàn bộ dependency module theo đồ thị phụ thuộc. | Chỉ dùng khi hành vi cần kiểm tra thực sự đi qua nhiều module. |
+| `STANDALONE` | Only the module under test and its required configuration. | Testing the module in isolation; out-of-boundary dependencies must be substituted or configured explicitly. |
+| `DIRECT_DEPENDENCIES` | The module under test along with modules it directly depends on. | Testing listeners that need to call public APIs of neighboring modules. |
+| `ALL_DEPENDENCIES` | The module under test along with all dependent modules across the dependency graph. | Use only when the behavior under test genuinely spans multiple modules. |
 
-Ví dụ chọn mode tường minh:
+Example explicitly choosing a mode:
 
 ```java
 @ApplicationModuleTest(mode = ApplicationModuleTest.BootstrapMode.DIRECT_DEPENDENCIES)
 class InventoryEventListenerTests {
-    // Test thuộc module inventory.
+    // Test belonging to the inventory module.
 }
 ```
 
-Tên mode và hành vi bootstrap cần khớp phiên bản Spring Modulith mà dự án đang sử dụng. Nếu test chỉ cần module Kho, chọn `STANDALONE`; nếu listener gọi module Đơn hàng qua API công khai, có thể chọn `DIRECT_DEPENDENCIES`. Tránh dùng `ALL_DEPENDENCIES` theo thói quen vì Spring context lớn làm test chậm và che khuất dependency không cần thiết.
+Mode names and bootstrap behavior must match the Spring Modulith version your project uses. If the test only needs the Inventory module, choose `STANDALONE`; if the listener calls the Orders module via its public API, `DIRECT_DEPENDENCIES` can be appropriate. Avoid choosing `ALL_DEPENDENCIES` out of habit because a large Spring context slows tests down and obscures unnecessary dependencies.
 
-## 3. Listener mẫu cần kiểm thử
+## 3. Sample listener to test
 
-Giả sử module Kho nhận event `OrderPlaced`, giữ hàng và phát `InventoryReserved` khi thành công.
+Suppose the Inventory module receives `OrderPlaced`, reserves stock, and emits `InventoryReserved` upon success.
 
-Event đầu vào:
+Input event:
 
 ```java
 public record OrderPlaced(
@@ -104,7 +104,7 @@ public record OrderPlaced(
 public record OrderLine(String sku, int quantity) {}
 ```
 
-Event đầu ra:
+Output event:
 
 ```java
 public record InventoryReserved(
@@ -139,13 +139,13 @@ class InventoryEventListener {
 }
 ```
 
-`@ApplicationModuleListener` là lựa chọn phù hợp cho listener module cần xử lý bất đồng bộ sau commit theo semantics của Spring Modulith. Listener được kiểm thử ở cấp module nên test nên kích hoạt event qua event infrastructure thay vì chỉ gọi `on(...)` trực tiếp.
+`@ApplicationModuleListener` is an appropriate choice for module listeners that need asynchronous after-commit processing per Spring Modulith semantics. When testing a listener at the module level, trigger the event through the event infrastructure rather than only calling `on(...)` directly.
 
-## 4. Dùng `@ApplicationModuleTest` và `Scenario`
+## 4. Using `@ApplicationModuleTest` and `Scenario`
 
-`Scenario` là API kiểm thử của Spring Modulith giúp kích hoạt hành vi và chờ một event khác xuất hiện. Cách này đặc biệt hữu ích khi listener bất đồng bộ: test không cần đoán thời điểm listener chạy bằng `Thread.sleep()`.
+`Scenario` is Spring Modulith's testing API for stimulating behavior and waiting for another event to arrive. This is especially helpful when listeners are asynchronous: tests do not have to guess when the listener runs using `Thread.sleep()`.
 
-Ví dụ:
+Example:
 
 ```java
 @ApplicationModuleTest
@@ -169,9 +169,9 @@ class InventoryEventListenerTests {
 }
 ```
 
-Test phát event đầu vào và chờ `InventoryReserved` xuất hiện. Việc chờ event đầu ra cho phép listener có thời gian chạy bất đồng bộ và làm test thất bại nếu event mong đợi không xuất hiện trong giới hạn chờ của Scenario.
+The test publishes the input event and waits for `InventoryReserved` to appear. Waiting for the output event gives the listener time to run asynchronously and fails the test if the expected event does not arrive within Scenario's wait timeout.
 
-Nếu muốn kiểm tra toàn bộ hành vi từ application service, hãy kích hoạt service thay vì publish event trực tiếp:
+If you want to verify the entire flow starting from an application service, stimulate the service instead of publishing the event directly:
 
 ```java
 @ApplicationModuleTest
@@ -196,19 +196,19 @@ class OrderToInventoryModuleTests {
 }
 ```
 
-Ví dụ thứ hai kiểm tra luồng bắt đầu từ use case, qua transaction publish event, rồi tới listener của module Kho. Đây là cách hữu ích khi cần chứng minh event chỉ được phát từ một thay đổi nghiệp vụ đã commit.
+The second example verifies the flow starting from the use case, through the event-publishing transaction, to the Inventory module's listener. This is useful when proving an event is published only from a committed business change.
 
-### Chờ đúng event cần quan sát
+### Waiting for the specific event to observe
 
-Nếu một listener phát nhiều event cùng loại, nên dùng khả năng lọc/matching mà Scenario API của phiên bản dự án cung cấp, hoặc gắn định danh tương quan vào event để phân biệt. Không nên chỉ chờ “có một event cùng type” rồi mặc định đó là event của test hiện tại.
+If a listener emits multiple events of the same type, use the filtering/matching capabilities provided by your project's Scenario API version, or attach a correlation identifier to events to distinguish them. Do not merely wait for "some event of this type" and assume it belongs to the current test.
 
-Giữ test độc lập bằng ID riêng cho mỗi test. Nếu test có thể chạy song song, tránh dùng một event ID cố định hoặc dữ liệu database dùng chung.
+Keep tests independent using unique IDs per test. If tests can run in parallel, avoid fixed event IDs or shared database records.
 
-## 5. Kiểm tra trạng thái dữ liệu sau khi listener chạy
+## 5. Checking data state after the listener runs
 
-Event đầu ra chứng minh một bước giao tiếp đã xảy ra, nhưng chưa chắc chứng minh toàn bộ trạng thái persistence đúng. Với listener cập nhật database, nên kiểm tra kết quả qua repository hoặc query API công khai của module.
+An output event proves a communication step occurred, yet does not necessarily prove the full persisted state is right. For listeners that update a database, verify the outcome via the module's repository or public query API.
 
-Ví dụ:
+Example:
 
 ```java
 @ApplicationModuleTest
@@ -238,15 +238,15 @@ class InventoryEventListenerTests {
 }
 ```
 
-Ví dụ dùng repository của chính module Kho để kiểm tra trạng thái. Khi test module khác, ưu tiên gọi API/query contract được công khai thay vì truy cập repository hoặc bảng nội bộ của module Kho.
+This example uses the Inventory module's own repository to check state. When testing another module, prefer calling an exposed API/query contract rather than accessing Inventory's internal repository or tables.
 
-Không nên chỉ kiểm tra event đầu ra nếu listener có thể phát event trước khi persistence commit. Hãy đặt publication trong transaction phù hợp và kiểm tra trạng thái sau khi Scenario xác nhận event đã tới; với yêu cầu nghiêm ngặt, xác minh cả commit boundary bằng integration test.
+Do not inspect only the output event if a listener might emit the event before persistence commits. Place publication inside the appropriate transaction and verify state after Scenario confirms the event arrived; for strict requirements, verify the commit boundary with integration tests as well.
 
-## 6. Test listener đồng bộ và bất đồng bộ
+## 6. Testing synchronous and asynchronous listeners
 
-### Listener đồng bộ
+### Synchronous listeners
 
-Với `@EventListener` đồng bộ, listener thường được gọi trong thread publish event nếu không có async executor hoặc cơ chế chuyển thread khác. Unit test có thể gọi publisher và kiểm tra kết quả ngay sau khi dispatch hoàn tất.
+With synchronous `@EventListener`, the listener normally runs on the event-publishing thread if no async executor or thread-switching mechanism is present. Tests can call the publisher and assert outcomes right after dispatch completes.
 
 ```java
 @ApplicationModuleTest
@@ -267,22 +267,22 @@ class SynchronousListenerTests {
 }
 ```
 
-Nếu listener dùng `@TransactionalEventListener`, transaction phase có thể khiến xử lý chỉ diễn ra sau commit. Khi đó test phải tạo transaction và commit rõ ràng; không áp dụng giả định đồng bộ đơn giản ở trên.
+If the listener uses `@TransactionalEventListener`, its transaction phase may cause execution only after commit. In that case, the test must create and commit a transaction explicitly; do not apply the simple synchronous assumption above.
 
-### Listener bất đồng bộ
+### Asynchronous listeners
 
-Với `@ApplicationModuleListener`, tránh assert ngay sau `publishEvent` vì listener có thể chưa chạy xong. Dùng `Scenario` để chờ event đầu ra hoặc một điều kiện hoàn tất có timeout. Nếu kiểm tra trạng thái database, hãy chờ mốc xác nhận phù hợp rồi mới đọc.
+With `@ApplicationModuleListener`, avoid asserting immediately after `publishEvent` because the listener may not have finished running. Use `Scenario` to wait for an output event or a completion condition with a timeout. When checking database state, wait for the appropriate confirmation point before reading.
 
-Không dùng `Thread.sleep(500)` để “cho listener đủ thời gian”. Test sẽ flaky trên CI hoặc máy tải cao. Chờ một điều kiện cụ thể bằng Scenario, latch, future hoặc Awaitility.
+Never use `Thread.sleep(500)` to "give the listener enough time." Tests will flake under CI load or slower machines. Wait on a concrete condition via Scenario, a latch, a future, or Awaitility.
 
-### Listener sau commit
+### After-commit listeners
 
-Kiểm thử cả hai nhánh:
+Test both branches:
 
-- Transaction publisher commit: listener được phép xử lý event.
-- Transaction publisher rollback: listener sau commit không được xử lý event của transaction bị rollback.
+- Publisher transaction commits: the listener is allowed to process the event.
+- Publisher transaction rolls back: the after-commit listener must not process the event from the rolled-back transaction.
 
-Ví dụ ý tưởng kiểm thử rollback:
+Conceptual rollback test example:
 
 ```java
 @Test
@@ -292,18 +292,18 @@ void doesNotRunAfterPublishingTransactionRollsBack() {
         status.setRollbackOnly();
     });
 
-    // Xác minh listener không tạo reservation cho orderId này.
+    // Verify the listener did not create a reservation for this orderId.
     assertThat(reservations.findByOrderId(orderId)).isEmpty();
 }
 ```
 
-Đây là skeleton: transaction manager, listener phase và test boundary phải khớp cấu hình thực tế. Nếu có executor bất đồng bộ, cần dùng điều kiện chờ/quan sát phù hợp để tránh assertion chạy trước khi hệ thống hoàn tất các công việc liên quan.
+This is a skeleton: the transaction manager, listener phase, and test boundary must match actual configuration. When an async executor is involved, use appropriate waiting/observation conditions so assertions do not execute before related work completes.
 
-## 7. Dùng `@RecordApplicationEvents` để kiểm tra event
+## 7. Using `@RecordApplicationEvents` to inspect events
 
-Spring Test cung cấp `@RecordApplicationEvents` và `ApplicationEvents` để ghi nhận application event được publish trong test. Cách này hữu ích khi muốn xác nhận event đầu ra, số lượng event hoặc payload.
+Spring Test provides `@RecordApplicationEvents` and `ApplicationEvents` to record application events published during a test. This is useful when asserting output events, event counts, or payloads.
 
-Ví dụ:
+Example:
 
 ```java
 @RecordApplicationEvents
@@ -326,15 +326,15 @@ class InventoryPublicationTests {
 }
 ```
 
-`ApplicationEvents` phù hợp để quan sát publication trong phạm vi test. Với listener async, cần kiểm tra semantics ghi nhận event của phiên bản Spring Test và chờ listener hoàn tất trước khi assert. Nếu mục tiêu là đồng bộ hóa với luồng xử lý bất đồng bộ, `Scenario` thường diễn đạt ý định chờ rõ ràng hơn.
+`ApplicationEvents` fits observing publications within test scope. For async listeners, verify the event-recording semantics of your Spring Test version and wait for listeners to complete before asserting. When the goal is synchronizing with asynchronous processing, `Scenario` usually expresses wait intent more clearly.
 
-Không dùng event recording thay cho kiểm tra trạng thái persistence khi listener có side effect. Event được publish không chứng minh transaction ghi dữ liệu đã commit.
+Do not use event recording as a substitute for checking persisted state when the listener has side effects. A published event does not prove the data-writing transaction committed.
 
-## 8. Kiểm thử listener gọi module khác
+## 8. Testing listeners that call other modules
 
-Listener có thể cần dữ liệu hoặc API từ module khác. `@ApplicationModuleTest` cho phép chọn bootstrap mode để đưa các dependency cần thiết vào context.
+A listener may need data or APIs from another module. `@ApplicationModuleTest` lets you choose a bootstrap mode to include required dependencies in the context.
 
-Ví dụ listener module Thanh toán cần gọi API công khai của module Đơn hàng:
+Example where a Payments module listener needs to call the Orders module's public API:
 
 ```java
 @ApplicationModuleTest(mode = ApplicationModuleTest.BootstrapMode.DIRECT_DEPENDENCIES)
@@ -352,27 +352,27 @@ class PaymentEventListenerTests {
 }
 ```
 
-Test nên dùng implementation thật của module dependency nếu mục tiêu là kiểm tra tương tác module. Với hệ thống ngoài như payment gateway, email provider hoặc broker, có thể thay thế adapter ở ranh giới đó bằng fake/test double để test không gọi dịch vụ thật.
+Tests should use the real implementation of dependent modules if the goal is checking module interaction. For external systems like payment gateways, email providers, or brokers, substitute the boundary adapter with a fake/test double so tests do not hit live services.
 
-Không mock repository nội bộ của module đang được kiểm thử trong mọi test. Làm vậy có thể khiến test chỉ xác minh lời gọi method mà bỏ qua mapping, query, transaction và persistence. Mock phù hợp ở ranh giới ngoài hoặc khi unit test một collaborator riêng.
+Do not mock the internal repository of the module under test in every test. Doing so makes tests verify only method calls while skipping mapping, queries, transactions, and persistence. Mocks belong at external boundaries or when unit-testing an individual collaborator.
 
-### Kiểm tra ranh giới module
+### Verifying module boundaries
 
-Module test kiểm tra hành vi listener; kiểm tra kiến trúc module là một mục tiêu khác. Có thể dùng `ApplicationModules` trong một architecture test riêng để xác minh dependency không vượt qua ranh giới đã khai báo. Không nên suy luận rằng một module test chạy thành công là mọi dependency rule đều hợp lệ.
+Module tests verify listener behavior; verifying module architecture is a separate goal. Use `ApplicationModules` in a dedicated architecture test to verify dependencies do not cross declared boundaries. Never conclude that a passing module test implies all dependency rules are satisfied.
 
-## 9. Kiểm thử duplicate, retry và lỗi listener
+## 9. Testing duplicates, retries, and listener failures
 
-Event listener có thể được gọi lại khi publication chưa hoàn tất được resubmit, hoặc khi hạ tầng giao event theo at-least-once. Vì vậy, test listener cần kiểm tra idempotency nếu side effect có thể bị lặp.
+Event listeners can be invoked again when incomplete publications are resubmitted or when infrastructure delivers events with at-least-once semantics. Therefore, listener tests must check idempotency if side effects could be duplicated.
 
-Các tình huống nên có:
+Scenarios to include:
 
-- Cùng event ID được xử lý hai lần nhưng reservation chỉ được tạo một lần.
-- Listener ném exception; publication được giữ ở trạng thái chưa hoàn tất theo cấu hình registry.
-- Sau khi dependency phục hồi, retry/resubmission hoàn tất mà không lặp side effect.
-- Event không hợp lệ được quarantine hoặc trả về kết quả nghiệp vụ theo policy.
-- Ghi failure record thất bại thì listener không được nuốt exception và kết thúc sai.
+- The same event ID is processed twice, yet only one reservation is created.
+- The listener throws an exception; the publication remains incomplete per registry configuration.
+- Once the dependency recovers, retry/resubmission completes without duplicating side effects.
+- An invalid event is quarantined or yields a business outcome per policy.
+- If recording a failure record fails, the listener must not swallow the exception and exit cleanly by mistake.
 
-Ví dụ kiểm tra duplicate ở cấp handler:
+Handler-level duplicate test example:
 
 ```java
 @Test
@@ -385,72 +385,72 @@ void duplicateEventDoesNotCreateSecondReservation() {
 }
 ```
 
-Đây là ví dụ minh họa yêu cầu idempotency; để kiểm tra concurrency và unique constraint, cần integration test với database thay vì chỉ gọi method hai lần tuần tự. Nếu listener được quản lý bởi Event Publication Registry, kiểm tra thêm trạng thái publication/resubmission theo cấu hình ứng dụng.
+This illustrates the idempotency requirement; verifying concurrency and unique constraints requires an integration test with a real database rather than calling the method twice sequentially. If the listener is managed by the Event Publication Registry, also check publication/resubmission state according to application configuration.
 
-## 10. Test data, transaction và cô lập test
+## 10. Test data, transactions, and test isolation
 
-Test listener thường dùng database và executor. Dữ liệu test phải được cô lập để test chạy độc lập và có thể chạy song song.
+Listener tests commonly use a database and an executor. Test data must be isolated so tests run independently and safely in parallel.
 
-Các nguyên tắc:
+Principles:
 
-- Tạo ID riêng cho từng test, không dùng ID cố định có thể xung đột.
-- Dọn dữ liệu hoặc dùng database/schema riêng theo test context.
-- Xác định rõ transaction của test và transaction của listener async.
-- Không giả định rollback của test sẽ rollback transaction listener đã commit riêng.
-- Không chia sẻ mutable static fixture giữa các test.
-- Dùng `@DirtiesContext` có chọn lọc; không dùng để che giấu rò rỉ state hoặc cấu hình sai.
-- Khi cần kiểm tra constraint/locking, dùng database thật tương thích hoặc Testcontainers.
+- Generate unique IDs per test rather than hardcoded IDs that can collide.
+- Clean up data or use separate databases/schemas per test context.
+- Clearly distinguish the test's transaction from the async listener's transaction.
+- Never assume rolling back the test's transaction rolls back a separately committed listener transaction.
+- Never share mutable static fixtures across tests.
+- Use `@DirtiesContext` selectively; never use it to mask state leaks or misconfiguration.
+- When verifying constraints/locking, use a compatible real database or Testcontainers.
 
-### Test context và thời gian chạy
+### Test context and runtime
 
-Spring context khởi tạo tốn thời gian. Giữ package và bootstrap mode hẹp giúp test nhanh hơn. Các test có cùng cấu hình context có thể tái sử dụng context cache; thay đổi quá nhiều bean/configuration cho mỗi test làm cache giảm hiệu quả.
+Booting a Spring context takes time. Keeping packages and bootstrap modes narrow makes tests faster. Tests with identical context configurations can reuse the context cache; varying too many beans/configurations per test reduces cache effectiveness.
 
-Không khởi tạo toàn bộ ứng dụng chỉ để test một listener đơn giản. Ngược lại, không cắt context quá nhỏ nếu mục tiêu là xác minh wiring, transaction và event infrastructure thật.
+Do not boot the whole application just to test a simple listener. Conversely, do not trim the context too small if the goal is verifying real wiring, transactions, and event infrastructure.
 
-## 11. Ma trận kiểm thử listener trong module
+## 11. Matrix for testing listeners in a module
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Event hợp lệ được publish | Listener được phát hiện và thực hiện đúng hành vi. |
-| Listener phát event tiếp theo | Event đầu ra có đúng type và payload. |
-| Listener ghi database | Trạng thái persistence đúng sau khi xử lý hoàn tất. |
-| Publisher transaction commit | Listener after-commit được kích hoạt. |
-| Publisher transaction rollback | Listener after-commit không tạo side effect. |
-| Listener bất đồng bộ | Test chờ hoàn tất bằng Scenario/condition thay vì sleep. |
-| Listener gọi module dependency | API công khai của dependency hoạt động trong bootstrap mode đã chọn. |
-| Listener nhận event trùng | Side effect không bị lặp. |
-| Listener ném exception | Publication/error state phản ánh đúng policy. |
-| Listener retry thành công | Side effect hoàn tất idempotent và publication được xử lý xong. |
-| Payload/version không hợp lệ | Validation và failure route đúng. |
-| Test chạy song song | Không có fixture, database row hoặc probe dùng chung gây race. |
+| Valid event is published | Listener is discovered and performs the right behavior. |
+| Listener emits follow-up event | Output event has the right type and payload. |
+| Listener writes to database | Persisted state is accurate after processing finishes. |
+| Publisher transaction commits | After-commit listener is triggered. |
+| Publisher transaction rolls back | After-commit listener produces no side effects. |
+| Asynchronous listener | Test waits for completion with Scenario/condition instead of sleep. |
+| Listener calls dependent module | Dependency's public API works under the chosen bootstrap mode. |
+| Listener receives duplicate event | Side effects are not duplicated. |
+| Listener throws exception | Publication/error state reflects policy accurately. |
+| Listener retry succeeds | Side effects complete idempotently and publication finishes. |
+| Invalid payload/version | Validation and failure routing behave properly. |
+| Parallel test execution | No shared fixtures, database rows, or probes cause races. |
 
-## 12. Những lỗi thường gặp
+## 12. Common pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ gọi trực tiếp method listener | Không kiểm tra Spring wiring và event dispatch. | Dùng `@ApplicationModuleTest` và publish event qua Scenario. |
-| Dùng full application context cho mọi test | Test chậm và dependency không cần thiết bị kéo vào. | Chọn bootstrap mode theo module đang kiểm tra. |
-| Assert ngay sau publish với listener async | Test đọc dữ liệu trước khi listener hoàn tất. | Chờ event/condition bằng Scenario hoặc công cụ đồng bộ hóa. |
-| Dùng `Thread.sleep()` | Test flaky theo tốc độ máy/CI. | Chờ điều kiện cụ thể với timeout. |
-| Nhầm event đã publish với dữ liệu đã commit | Bỏ sót lỗi transaction/persistence. | Kiểm tra trạng thái qua repository sau khi listener hoàn tất. |
-| Không test rollback | Listener có thể chạy sai khi transaction publisher không commit. | Kiểm thử commit và rollback rõ ràng. |
-| Mock mọi dependency nội bộ | Test không phát hiện lỗi wiring hoặc contract giữa module. | Dùng module dependency thật khi mục tiêu là integration. |
-| Không test duplicate | Retry/resubmission tạo side effect lặp. | Kiểm thử idempotency và unique constraint. |
-| Dùng bootstrap mode quá rộng | Test che khuất module dependency không mong muốn. | Giữ context ở phạm vi nhỏ nhất phù hợp. |
+| Only calling listener method directly | Skips Spring wiring and event dispatch checks. | Use `@ApplicationModuleTest` and publish events via `Scenario`. |
+| Using full application context for every test | Slow tests and unnecessary dependencies pulled in. | Select bootstrap mode based on the module under test. |
+| Asserting right after publishing for async listeners | Test reads data before the listener finishes. | Wait on events/conditions via `Scenario` or synchronization tools. |
+| Using `Thread.sleep()` | Tests flake depending on machine/CI speed. | Wait on concrete conditions with a timeout. |
+| Confusing published event with committed data | Misses transaction/persistence bugs. | Check state via repository after the listener completes. |
+| Skipping rollback tests | Listeners may run erroneously when publisher transaction fails. | Explicitly test both commit and rollback. |
+| Mocking every internal dependency | Tests miss wiring or cross-module contract errors. | Use real dependent modules when integration is the goal. |
+| Skipping duplicate tests | Retries/resubmissions cause duplicate side effects. | Test idempotency and unique constraints. |
+| Using an overly broad bootstrap mode | Tests mask unintended module dependencies. | Keep the context at the smallest appropriate scope. |
 
-## 13. Quy trình áp dụng
+## 13. Application workflow
 
-Khi viết test listener cho một module Spring Modulith:
+When writing listener tests for a Spring Modulith module:
 
-1. Xác định module sở hữu listener và đặt test trong package module đó.
-2. Chọn `@ApplicationModuleTest` cùng bootstrap mode phù hợp.
-3. Dùng `Scenario` để publish event hoặc kích hoạt application service và chờ event tiếp theo.
-4. Kiểm tra cả event đầu ra lẫn trạng thái persistence cần thiết.
-5. Với listener async/after-commit, tạo transaction boundary đúng và chờ hoàn tất bằng điều kiện có timeout.
-6. Dùng `@RecordApplicationEvents` khi cần kiểm tra event được publish trong phạm vi test.
-7. Kiểm thử dependency module qua API công khai; chỉ thay thế adapter của hệ thống ngoài khi phù hợp.
-8. Kiểm tra duplicate, retry, lỗi listener và transaction rollback.
-9. Cô lập test data, probe và executor để test chạy ổn định khi song song.
-10. Giữ riêng architecture test để kiểm tra dependency rule giữa các module.
+1. Identify the module owning the listener and place tests in that module's package.
+2. Choose `@ApplicationModuleTest` with the appropriate bootstrap mode.
+3. Use `Scenario` to publish events or stimulate application services and wait for follow-up events.
+4. Verify both output events and required persisted state.
+5. For async/after-commit listeners, set proper transaction boundaries and wait for completion with a bounded condition.
+6. Use `@RecordApplicationEvents` when inspecting events published within test scope.
+7. Test dependent modules via public APIs; substitute only external system adapters where appropriate.
+8. Test duplicates, retries, listener failures, and transaction rollbacks.
+9. Isolate test data, probes, and executors so parallel runs stay stable.
+10. Keep architecture tests separate to enforce module dependency rules.
 
-Test listener trong module cần chứng minh hành vi trong đúng ranh giới và transaction context mà ứng dụng sử dụng. Khi kết hợp `@ApplicationModuleTest`, `Scenario`, kiểm tra persistence và các trường hợp lỗi, nhóm phát triển có thể phát hiện sớm listener bị thiếu wiring, xử lý sai event hoặc không an toàn khi retry mà vẫn giữ test nhanh và tập trung.
+Listener tests within a module must prove behavior within the exact boundaries and transaction context the application uses. By combining `@ApplicationModuleTest`, `Scenario`, persistence checks, and failure cases, development teams catch missing listener wiring, mishandled events, or unsafe retries early while keeping tests fast and focused.

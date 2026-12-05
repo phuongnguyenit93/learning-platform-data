@@ -1,12 +1,12 @@
-# DN tuyệt đối và DN tương đối với base được cấu hình
+# Absolute DNs and DNs Relative to a Configured Base
 
-Trong **SPRING_DATA_LDAP**, ứng dụng truy cập directory LDAP bằng Spring Data LDAP repository hoặc `LdapTemplate`. Mỗi entry nằm trong cây phân cấp, có **Distinguished Name (DN)** xác định vị trí; việc ánh xạ sang đối tượng Java, tìm kiếm, đọc và cập nhật đều cần dùng DN nhất quán. Một lỗi rất thường gặp là truyền **DN đầy đủ** vào API đang chờ **DN tương đối với base đã cấu hình**: đường dẫn bị ghép lặp, truy vấn không tìm thấy entry, hoặc thao tác nhầm nhánh.
+In **Spring Data LDAP**, an application accesses an LDAP directory using a Spring Data LDAP repository or `LdapTemplate`. Each entry resides in a hierarchical tree with a **Distinguished Name (DN)** identifying its location; mapping to Java objects, searching, reading, and updating all require consistent DN usage. A very common mistake is passing a **full DN** to an API expecting a **DN relative to the configured base**: the path gets duplicated, queries fail to find the entry, or operations target the wrong branch.
 
-Bài học giải thích cách đọc DN, phân biệt Relative Distinguished Name (RDN) với DN tương đối, hiểu base DN của `LdapContextSource`, viết code dựng DN và truy vấn an toàn, cũng như kiểm thử để phát hiện lỗi ghép DN trước khi ứng dụng kết nối tới directory thực tế.
+This lesson explains how to read DNs, distinguish a Relative Distinguished Name (RDN) from a relative DN, understand the base DN of `LdapContextSource`, write safe code to build DNs and queries, and write tests to catch DN composition errors before the application connects to an actual directory.
 
-## 1. DN biểu diễn vị trí của entry trong cây LDAP
+## 1. DNs Represent an Entry's Location in the LDAP Tree
 
-Giả sử directory có các entry:
+Suppose the directory has the following entries:
 
 ```text
 dc=org
@@ -18,22 +18,22 @@ dc=org
         └── cn=developers
 ```
 
-Đường dẫn DN đầy đủ của Lan là:
+Lan's full DN path is:
 
 ```text
 uid=lan,ou=people,dc=example,dc=org
 ```
 
-Đọc DN từ **trái sang phải**: RDN cụ thể nhất đứng trước, theo sau là các RDN của entry cha và các cấp cao hơn. Trong ví dụ:
+Read a DN from **left to right**: the most specific RDN comes first, followed by the RDNs of the parent entry and higher levels. In the example:
 
-- `uid=lan` là **RDN** (*Relative Distinguished Name*) của entry so với entry cha `ou=people,...`.
-- `ou=people` là RDN của container chứa người dùng.
-- `dc=example,dc=org` là hậu tố tên của directory, thường được ứng dụng dùng làm **base DN**.
-- Chuỗi `uid=lan,ou=people,dc=example,dc=org` là **DN đầy đủ** để xác định entry trong cây tên ví dụ.
+- `uid=lan` is the **RDN** (*Relative Distinguished Name*) of the entry relative to its parent entry `ou=people,...`.
+- `ou=people` is the RDN of the container holding user entries.
+- `dc=example,dc=org` is the naming suffix of the directory, typically used by the application as the **base DN**.
+- The string `uid=lan,ou=people,dc=example,dc=org` is the **full DN** identifying the entry in the example naming tree.
 
-Một RDN có thể chứa nhiều cặp thuộc tính/giá trị (multi-valued RDN), chẳng hạn `cn=Lan+uid=lan`; vì vậy không nên nghĩ mọi RDN luôn chỉ chứa một dấu `=`. Một DN là **chuỗi các RDN**, không phải đường dẫn file với dấu `/` ở đầu.
+An RDN can contain multiple attribute/value pairs (multi-valued RDN), such as `cn=Lan+uid=lan`; therefore, do not assume every RDN always contains only one `=` sign. A DN is a **sequence of RDNs**, not a file path with a leading `/`.
 
-Ví dụ LDAP entry ở dạng LDIF:
+Example LDAP entry in LDIF format:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -47,55 +47,55 @@ sn: Nguyen
 mail: lan@example.org
 ```
 
-Các lớp `objectClass`/schema quy định thuộc tính hợp lệ của entry; **DN xác định vị trí và tên của entry**, còn những thuộc tính như `cn`, `mail` là dữ liệu. Trường `uid` xuất hiện cả ở RDN và trong thuộc tính entry vì được dùng để đặt tên; không phải mọi thuộc tính của entry đều nằm trong DN.
+`objectClass` classes/schema define the valid attributes of an entry; the **DN determines the entry's location and name**, whereas attributes such as `cn` and `mail` are data. The `uid` field appears in both the RDN and the entry's attributes because it is used for naming; not every attribute of an entry appears in its DN.
 
-## 2. “Tuyệt đối” và “tương đối” luôn cần một mốc so sánh
+## 2. "Absolute" and "Relative" Always Require a Reference Point
 
-Trong ứng dụng, cách nói **DN tuyệt đối** thường có nghĩa là **DN đầy đủ trong cây namespace đang xét**, ví dụ `uid=lan,ou=people,dc=example,dc=org`. **DN tương đối** là phần DN còn lại sau khi bỏ base của context mà ứng dụng đã chọn.
+In applications, referring to an **absolute DN** usually means the **full DN within the naming tree under consideration**, for example `uid=lan,ou=people,dc=example,dc=org`. A **relative DN** is the remaining part of the DN after stripping the base of the context chosen by the application.
 
-Ví dụ với cùng một entry:
+Example with the same entry:
 
-| Base DN mà kết nối chọn | DN cần truyền tương đối với base | DN đầy đủ của entry |
+| Base DN Selected by Connection | DN to Pass Relative to Base | Full DN of Entry |
 |---|---|---|
 | `dc=example,dc=org` | `uid=lan,ou=people` | `uid=lan,ou=people,dc=example,dc=org` |
 | `ou=people,dc=example,dc=org` | `uid=lan` | `uid=lan,ou=people,dc=example,dc=org` |
-| `uid=lan,ou=people,dc=example,dc=org` | DN rỗng `""` | `uid=lan,ou=people,dc=example,dc=org` |
+| `uid=lan,ou=people,dc=example,dc=org` | Empty DN `""` | `uid=lan,ou=people,dc=example,dc=org` |
 
-Có thể hình dung công thức:
+You can visualize the formula:
 
 ```text
-DN đầy đủ = DN tương đối + base DN
+Full DN = Relative DN + base DN
 
-Ví dụ:
+Example:
 uid=lan,ou=people + dc=example,dc=org
   = uid=lan,ou=people,dc=example,dc=org
 ```
 
-Đây là phép **ghép các thành phần RDN** theo thứ tự, không nên thực hiện bằng nối chuỗi tùy ý trong chương trình.
+This is an ordered **composition of RDN components**, and should not be performed via arbitrary string concatenation in code.
 
-Điểm cần phân biệt:
+Key distinctions:
 
-1. **RDN** là một thành phần tên tương đối với entry cha, như `uid=lan`.
-2. **DN tương đối với base** có thể chứa **nhiều RDN**, như `uid=lan,ou=people`.
-3. **DN đầy đủ** không tự gắn nhãn “absolute” trong cú pháp. Cùng một chuỗi DN có thể là tên đầy đủ để kết nối tới một naming context, nhưng là tên tương đối khi xét từ một context cao hơn. Khi làm việc với Spring LDAP, phải nêu rõ **base được cấu hình**.
+1. An **RDN** is a single name component relative to the immediate parent entry, such as `uid=lan`.
+2. A **DN relative to the base** can contain **multiple RDNs**, such as `uid=lan,ou=people`.
+3. A **full DN** is not syntactically labeled "absolute". The same DN string may act as a full name when connecting to one naming context, yet be a relative name when viewed from a higher context. When working with Spring LDAP, you must explicitly know the **configured base**.
 
-LDAP root DSE có DN rỗng `""` ở cấp giao thức. Tuy nhiên, nếu `LdapContextSource` đã cấu hình base `dc=example,dc=org`, thì nhiều lời gọi `LdapTemplate` với DN tương đối rỗng lại chỉ tới **entry tại base đã cấu hình**, chứ không tự nhiên là root DSE của server. Đừng đánh đồng hai ngữ cảnh này.
+The LDAP root DSE has an empty DN `""` at the protocol level. However, if `LdapContextSource` has configured the base `dc=example,dc=org`, many `LdapTemplate` calls with an empty relative DN will refer to the **entry at the configured base**, not automatically to the server's root DSE. Do not conflate these two contexts.
 
-## 3. Base DN của Spring LDAP được áp dụng ở đâu?
+## 3. Where Is Spring LDAP's Base DN Applied?
 
-`LdapContextSource` là thành phần tạo JNDI context cho `LdapTemplate` và các thành phần Spring Data LDAP sử dụng cùng context. Khi ứng dụng cấu hình:
+`LdapContextSource` is the component that creates the JNDI context for `LdapTemplate` and Spring Data LDAP components sharing the same context. When an application configures:
 
 ```java
 LdapContextSource source = new LdapContextSource();
 source.setUrl("ldaps://ldap.example.org:636");
 source.setBase("dc=example,dc=org");
-// userDn và password được cung cấp từ hệ thống cấu hình/bí mật;
-// Spring quản lý khởi tạo bean ContextSource trong ứng dụng thực tế.
+// userDn and password are provided from the configuration/secrets system;
+// Spring manages ContextSource bean initialization in a real application.
 ```
 
-thì `dc=example,dc=org` trở thành **mốc DN** cho các thao tác LDAP sử dụng context này.
+then `dc=example,dc=org` becomes the **DN anchor** for LDAP operations using this context.
 
-Ví dụ cấu hình quen thuộc trong Spring Boot:
+A familiar Spring Boot configuration example:
 
 ```yaml
 spring:
@@ -106,38 +106,38 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ```
 
-Ở đây:
+Here:
 
-- `spring.ldap.base` là base để Spring LDAP giải quyết **DN tương đối trong các thao tác**.
-- `spring.ldap.username` là định danh bind dùng cho xác thực. Nếu directory chấp nhận DN dạng này, giá trị là **DN đầy đủ của tài khoản bind**; không được tự bỏ hậu tố base chỉ vì application base đã cấu hình.
-- `ldap.example.org` là host giả định; ứng dụng thực tế dùng endpoint, TLS và account do hệ thống directory cung cấp.
+- `spring.ldap.base` is the base used by Spring LDAP to resolve **relative DNs in operations**.
+- `spring.ldap.username` is the bind identity used for authentication. If the directory accepts this DN format, the value is the **full DN of the bind account**; do not omit the base suffix just because the application base is configured.
+- `ldap.example.org` is a placeholder host; a real application uses the endpoint, TLS, and account provided by the directory system.
 
-Giả sử base là `dc=example,dc=org`, mối quan hệ giữa tham số API và entry thực tế:
+Assuming the base is `dc=example,dc=org`, the relationship between API parameters and the actual entry is:
 
-| Thao tác với `LdapTemplate` | DN/base truyền vào | Đích thực tế |
+| Operation with `LdapTemplate` | Passed DN/base | Actual Target |
 |---|---|---|
 | `lookup(...)` | `uid=lan,ou=people` | `uid=lan,ou=people,dc=example,dc=org` |
 | `lookup(...)` | `ou=people` | `ou=people,dc=example,dc=org` |
 | `lookup(...)` | `""` | `dc=example,dc=org` |
-| `search(...)` với `base("ou=people")` | `ou=people` làm gốc tìm kiếm | Tìm trong nhánh `ou=people,dc=example,dc=org` |
+| `search(...)` with `base("ou=people")` | `ou=people` as search base | Searches under branch `ou=people,dc=example,dc=org` |
 
-**Cạm bẫy:** nếu truyền `uid=lan,ou=people,dc=example,dc=org` như một **DN tương đối** trong context đã có base `dc=example,dc=org`, tên có thể bị giải quyết thành đường dẫn với hậu tố base lặp:
+**Pitfall:** if you pass `uid=lan,ou=people,dc=example,dc=org` as a **relative DN** in a context whose base is already `dc=example,dc=org`, the name may resolve to a path with a duplicated base suffix:
 
 ```text
 uid=lan,ou=people,dc=example,dc=org,dc=example,dc=org
 ```
 
-Khi đó directory có thể báo không tìm thấy đối tượng hoặc lỗi tên, dù entry thực sự tồn tại. Phải thống nhất trước tại **ranh giới API**: hàm nhận DN đầy đủ hay DN tương đối với base của context? Không tự ý trộn hai loại.
+The directory may then report that the object was not found or throw a naming error, even though the entry actually exists. You must establish a clear contract at the **API boundary**: does the method expect a full DN or a DN relative to the context base? Never mix the two arbitrarily.
 
-## 4. Dựng DN bằng LdapNameBuilder thay vì nối chuỗi
+## 4. Building DNs with LdapNameBuilder Instead of String Concatenation
 
-Khi xây dựng DN trong Java, nên sử dụng các kiểu và tiện ích hiểu cấu trúc tên LDAP:
+When constructing DNs in Java, use types and utilities that understand LDAP name structure:
 
-- `javax.naming.Name` là giao diện JNDI biểu diễn tên.
-- `javax.naming.ldap.LdapName` là cách biểu diễn DN theo cú pháp LDAP.
-- `org.springframework.ldap.support.LdapNameBuilder` giúp tạo `Name` từ RDN, tự escape giá trị đặc biệt theo quy tắc DN.
+- `javax.naming.Name` is the JNDI interface representing a name.
+- `javax.naming.ldap.LdapName` is the representation of a DN following LDAP syntax.
+- `org.springframework.ldap.support.LdapNameBuilder` builds a `Name` from RDNs and automatically escapes special values according to DN rules.
 
-Giả sử base của context là `dc=example,dc=org`; ta chỉ dựng **phần tương đối** cho người dùng:
+Suppose the context base is `dc=example,dc=org`; we only build the **relative part** for the user:
 
 ```java
 import javax.naming.Name;
@@ -153,7 +153,7 @@ System.out.println(relativeDn);
 // uid=lan,ou=people
 ```
 
-Nếu cần biểu diễn **DN đầy đủ** cho log đã làm sạch, tài liệu hoặc thao tác bên ngoài context:
+If a **full DN** representation is needed for sanitized logs, documentation, or operations outside the context:
 
 ```java
 Name fullDn = LdapNameBuilder.newInstance("dc=example,dc=org")
@@ -165,20 +165,20 @@ System.out.println(fullDn);
 // uid=lan,ou=people,dc=example,dc=org
 ```
 
-Với giá trị nhận từ người dùng, **không** tạo DN bằng:
+For user-supplied values, **do not** construct a DN like this:
 
 ```java
-// Không an toàn: đầu vào có thể thêm các thành phần RDN ngoài ý muốn.
+// Unsafe: input may inject unintended RDN components.
 String unsafeDn = "uid=" + userInput + ",ou=people";
 ```
 
-Ví dụ, một `uid` có dấu phẩy như `"lan,team"` phải được escape như **giá trị của cùng một RDN**, không được khiến dấu phẩy bị hiểu thành ranh giới RDN mới. `LdapNameBuilder.add("uid", userInput)` mã hóa giá trị cho mục đích này.
+For example, a `uid` containing a comma such as `"lan,team"` must be escaped as **the value of the same RDN**, rather than letting the comma be interpreted as a new RDN boundary. `LdapNameBuilder.add("uid", userInput)` encodes the value for this purpose.
 
-**DN escaping khác LDAP filter escaping**. Dùng `LdapNameBuilder` khi tạo tên entry; dùng `LdapQueryBuilder` hoặc `LdapEncoder` phù hợp khi tạo giá trị trong LDAP filter. Không lấy chuỗi DN đã escape để nhét tùy tiện vào filter, và không nối filter từ dữ liệu người dùng.
+**DN escaping is different from LDAP filter escaping.** Use `LdapNameBuilder` when creating entry names; use `LdapQueryBuilder` or the appropriate `LdapEncoder` when creating values inside LDAP filters. Do not blindly embed a DN-escaped string into a filter, and do not concatenate filters from user input.
 
-## 5. Đọc một entry theo DN tương đối
+## 5. Reading an Entry by Relative DN
 
-Tại tầng ứng dụng, ví dụ service sau nhận `uid` từ logic nghiệp vụ, dựng DN tương đối rồi dùng `LdapTemplate.lookup(...)`. Với base `dc=example,dc=org`, phương thức đọc `uid=lan,ou=people,dc=example,dc=org`:
+At the application layer, for instance, the following service receives a `uid` from business logic, builds a relative DN, and calls `LdapTemplate.lookup(...)`. With base `dc=example,dc=org`, the method reads `uid=lan,ou=people,dc=example,dc=org`:
 
 **`PersonDirectory.java`**
 
@@ -202,7 +202,7 @@ public class PersonDirectory {
 
     public String findFullName(String uid) {
         if (uid == null || uid.isBlank()) {
-            throw new IllegalArgumentException("uid không được rỗng");
+            throw new IllegalArgumentException("uid must not be blank");
         }
 
         Name relativeDn = LdapNameBuilder.newInstance("ou=people")
@@ -212,7 +212,7 @@ public class PersonDirectory {
         return ldapTemplate.lookup(relativeDn, attrs -> {
             Attribute cn = attrs.get("cn");
             if (cn == null || cn.size() == 0) {
-                throw new InvalidAttributeValueException("Thiếu thuộc tính cn");
+                throw new InvalidAttributeValueException("Missing cn attribute");
             }
             return (String) cn.get();
         });
@@ -220,13 +220,13 @@ public class PersonDirectory {
 }
 ```
 
-`lookup` truy cập **một DN cụ thể**, khác với `search` là tìm nhiều entry theo base/scope/filter. Nếu entry không tồn tại, ứng dụng phải xử lý ngoại lệ phù hợp (thường thuộc nhóm `NameNotFoundException` đã được Spring LDAP chuyển đổi), không mặc định nhận `null`.
+`lookup` accesses **one specific DN**, unlike `search` which finds multiple entries by base/scope/filter. If the entry does not exist, the application must handle the appropriate exception (typically `NameNotFoundException` translated by Spring LDAP) rather than assuming it will receive `null`.
 
-Trong ví dụ này, DN đưa vào `lookup` **không chứa** `dc=example,dc=org` vì `LdapContextSource` đã cung cấp phần đó. Khi đổi base kết nối thành `ou=people,dc=example,dc=org`, chỉ nên truyền `uid=lan` ở lời gọi tương đương, thay vì giữ nguyên `uid=lan,ou=people`.
+In this example, the DN passed to `lookup` **does not contain** `dc=example,dc=org` because `LdapContextSource` already supplies that part. When changing the connection base to `ou=people,dc=example,dc=org`, you should pass only `uid=lan` in the equivalent call instead of keeping `uid=lan,ou=people`.
 
-## 6. Search base tương đối và phạm vi tìm kiếm
+## 6. Relative Search Base and Search Scope
 
-Một truy vấn không nhất thiết biết DN của entry; khi đó ứng dụng chọn **search base** nằm bên dưới base kết nối, rồi đặt `scope` và `filter`:
+A query does not necessarily know an entry's DN in advance; in that case, the application chooses a **search base** under the connection base, then sets `scope` and `filter`:
 
 ```java
 import java.util.List;
@@ -235,7 +235,7 @@ import org.springframework.ldap.query.LdapQuery;
 import org.springframework.ldap.query.SearchScope;
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
 
-// ldapTemplate đã được Spring cấu hình với base dc=example,dc=org.
+// ldapTemplate has been configured by Spring with base dc=example,dc=org.
 LdapQuery ldapQuery = query()
         .base("ou=people")
         .searchScope(SearchScope.ONELEVEL)
@@ -248,60 +248,60 @@ List<String> names = ldapTemplate.search(ldapQuery, attrs -> {
 });
 ```
 
-`base("ou=people")` trong ví dụ là **tương đối** với `dc=example,dc=org`. Ba mức phạm vi thường gặp:
+`base("ou=people")` in the example is **relative** to `dc=example,dc=org`. Three common scope levels:
 
-| Scope | Được tìm dưới search base? | Ví dụ với base `ou=people,dc=example,dc=org` |
+| Scope | Searched Under Search Base? | Example with Base `ou=people,dc=example,dc=org` |
 |---|---|---|
-| `OBJECT` | Chỉ entry tại base | Chỉ entry `ou=people` |
-| `ONELEVEL` | Các entry con trực tiếp, không gồm base | `uid=lan`, `uid=binh` trong `ou=people` |
-| `SUBTREE` | Entry base và mọi cấp con | Cả `ou=people` và các entry bên dưới ở mọi độ sâu |
+| `OBJECT` | Only the entry at the base | Only the `ou=people` entry |
+| `ONELEVEL` | Immediate child entries, excluding the base | `uid=lan`, `uid=binh` inside `ou=people` |
+| `SUBTREE` | The base entry and all descendant levels | Both `ou=people` and entries beneath it at any depth |
 
-`where("uid").is("lan")` giúp tạo LDAP filter và escape giá trị; nó **không thay thế** cho cách dựng DN an toàn khi code cần gọi `lookup`. Lưu ý nếu người dùng được quyền thay đổi search base thì phải kiểm tra nhánh được phép, không cho họ tùy ý mở rộng tìm kiếm đến mọi vùng directory.
+`where("uid").is("lan")` builds the LDAP filter and escapes the value; it **does not replace** safe DN construction when code needs to call `lookup`. Note that if users are allowed to vary the search base, you must validate permitted branches so they cannot arbitrarily widen searches across the entire directory.
 
-Trong ứng dụng dùng repository, các lớp ánh xạ ODM như `@Entry`, `@Id`, `@Attribute` giúp mô tả entry Java. `@Entry(base = "ou=people")` mô tả vùng phù hợp **bên dưới base của context**. Đường dẫn DN trong đối tượng và cách repository đặt base vẫn phải theo quy ước của Spring LDAP; không tự cộng `@Entry.base`, `ContextSource.base` và hậu tố DN thêm lần nữa. Khi viết custom repository hoặc chuyển entity giữa các context, cần kiểm tra rõ DN tại từng ranh giới.
+In repository-based applications, ODM mapping annotations such as `@Entry`, `@Id`, and `@Attribute` describe the Java entry. `@Entry(base = "ou=people")` describes the target area **under the context base**. The DN path in the object and how the repository sets its base must follow Spring LDAP conventions; do not add `@Entry.base`, `ContextSource.base`, and the DN suffix together again. When writing custom repositories or transferring entities between contexts, verify the DN explicitly at every boundary.
 
-## 7. Nhận DN từ kết quả tìm kiếm: tránh mất mốc base
+## 7. Receiving DNs from Search Results: Avoiding Loss of Base Reference
 
-Một entry có thể được tham chiếu ở nhiều tầng:
+An entry can be referenced at multiple levels:
 
 ```text
-DN đầy đủ trên directory:
+Full DN in directory:
 uid=lan,ou=people,dc=example,dc=org
 
-DN tương đối với ContextSource.base = dc=example,dc=org:
+DN relative to ContextSource.base = dc=example,dc=org:
 uid=lan,ou=people
 
-DN tương đối với search base = ou=people:
+DN relative to search base = ou=people:
 uid=lan
 ```
 
-Tùy API, thông tin DN có thể được trả lại theo các mốc khác nhau:
+Depending on the API, DN information may be returned against different reference points:
 
-- Ở **giao thức LDAP**, `SearchResultEntry.objectName` mang tên DN của entry.
-- Với **JNDI**, `SearchResult.getName()` có thể là tên tương đối so với context của truy vấn; cần chú ý cả `isRelative()` và `getNameInNamespace()` khi provider hỗ trợ.
-- Trong **Spring LDAP**, `ContextMapper`/`DirContextOperations` giúp truy cập DN gắn với context đã ánh xạ. Phải kiểm tra hợp đồng DN của tầng đang dùng trước khi ghi lại vào repository khác hoặc tạo URL cho hệ thống bên ngoài.
-- `AttributesMapper` chỉ nhận `Attributes`, **không nhận trực tiếp DN** của entry. Nếu DTO cần DN, dùng loại mapper/API hỗ trợ ngữ cảnh DN.
+- At the **LDAP protocol** level, `SearchResultEntry.objectName` carries the entry's DN.
+- In **JNDI**, `SearchResult.getName()` may be a name relative to the query's context; check both `isRelative()` and `getNameInNamespace()` when supported by the provider.
+- In **Spring LDAP**, `ContextMapper`/`DirContextOperations` provides access to the DN attached to the mapped context. You must check the DN contract of the layer you are using before writing it back to another repository or generating URLs for external systems.
+- `AttributesMapper` only receives `Attributes` and **does not directly receive the entry's DN**. If a DTO requires the DN, use a mapper/API that supports the DN context.
 
-**Không lấy `uid` rồi suy ra đầy đủ DN** trừ khi bạn biết chắc entry luôn ở đúng `ou=people` và không có tên ghép hoặc thay đổi vị trí. Cùng `uid=lan` có thể xuất hiện tại `ou=people` và `ou=contractors`; chỉ `uid` không phải khóa toàn cục.
+**Do not take `uid` and infer the full DN** unless you are certain the entry always resides directly in `ou=people` with no composite names or relocations. The same `uid=lan` can exist in both `ou=people` and `ou=contractors`; `uid` alone is not a global key.
 
-Để trao đổi một DN qua các dịch vụ khác nhau, hãy ghi rõ:
+To exchange a DN across different services, explicitly specify:
 
-1. Đây là **DN đầy đủ** hay **DN tương đối**?
-2. Nếu tương đối, **base DN** nào được dùng?
-3. Dữ liệu thuộc directory/naming context nào?
+1. Is this a **full DN** or a **relative DN**?
+2. If relative, which **base DN** is used?
+3. Which directory/naming context does the data belong to?
 
-Nếu giao diện API chỉ có một trường `dn` nhưng không quy định ba điểm trên, việc chuyển cấu hình sang một base khác rất dễ gây lỗi.
+If an API interface only has a `dn` field without defining these three points, switching configuration to a different base can easily cause failures.
 
-## 8. Đổi tên hoặc chuyển entry làm thay đổi DN
+## 8. Renaming or Moving an Entry Changes Its DN
 
-DN dùng vị trí trong cây làm một phần định danh; nó có thể **thay đổi khi rename/move**. Ví dụ:
+Because a DN uses tree position as part of its identifier, it can **change on rename/move**. For example:
 
 ```text
-Trước: uid=lan,ou=people,dc=example,dc=org
-Sau:   uid=lan2,ou=people,dc=example,dc=org
+Before: uid=lan,ou=people,dc=example,dc=org
+After:  uid=lan2,ou=people,dc=example,dc=org
 ```
 
-Với base `dc=example,dc=org`, `LdapTemplate.rename(...)` nhận **hai tên tương đối**:
+With base `dc=example,dc=org`, `LdapTemplate.rename(...)` takes **two relative names**:
 
 ```java
 Name oldDn = LdapNameBuilder.newInstance("ou=people")
@@ -315,27 +315,27 @@ Name newDn = LdapNameBuilder.newInstance("ou=people")
 ldapTemplate.rename(oldDn, newDn);
 ```
 
-Đây là ví dụ về đổi RDN dưới cùng một parent. Khi di chuyển sang nhánh khác, cần quyền ghi và khả năng hỗ trợ thao tác đổi DN của server; không phải topology LDAP nào cũng cho phép chuyển entry giữa naming context/server. Sau khi đổi DN, các liên kết hoặc cache lưu DN cũ cũng cần được xử lý theo nghiệp vụ.
+This is an example of changing an RDN under the same parent. Moving an entry to another branch requires write permissions and server support for DN modification operations; not every LDAP topology allows moving entries across naming contexts or servers. After changing a DN, links or caches storing the old DN must also be updated according to business rules.
 
-**DN không nhất thiết là định danh bất biến** của người dùng. Nếu hệ thống cần ID giữ nguyên qua rename/move, hãy xem xét thuộc tính định danh ổn định do directory cung cấp (ví dụ `entryUUID` hoặc `objectGUID`, tùy server/schema), có quy tắc rõ cho từng backend. Không mặc định các thuộc tính đó hiện diện hoặc tương đương giữa tất cả LDAP directory.
+**A DN is not necessarily an immutable identifier** for a user. If the system requires an ID that remains constant across rename/move operations, consider a stable identifier attribute provided by the directory (such as `entryUUID` or `objectGUID`, depending on the server/schema), with clear rules for each backend. Do not assume those attributes are present or equivalent across all LDAP directories.
 
-## 9. Các lỗi phổ biến và cách xác định nguyên nhân
+## 9. Common Errors and Root-Cause Diagnosis
 
-| Biểu hiện | Nguyên nhân có thể xảy ra | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `lookup` báo không tìm thấy dù entry có tồn tại | Đã truyền DN đầy đủ vào API đòi DN tương đối nên bị ghép lặp base | Ghi lại base kết nối và DN tham số; dựng DN tương đối chuẩn |
-| Tìm được dữ liệu ở nhánh `people` nhưng không thấy ở `groups` | Search base bị giới hạn ở `ou=people` hoặc scope quá hẹp | Xem lại search base và `OBJECT`/`ONELEVEL`/`SUBTREE` |
-| Một DN hoạt động ở máy A nhưng lỗi ở máy B | Hai `ContextSource` sử dụng base khác nhau, hoặc topology khác | Chuẩn hóa quy ước API DN và cấu hình context của từng nguồn |
-| Chuỗi `uid` có dấu phẩy khiến kết quả sai | Nối chuỗi DN từ đầu vào chưa escape | Dùng `LdapNameBuilder.add(attribute, value)` |
-| Search theo `uid` có kết quả nhưng lookup theo DN thất bại | Entry không ở nhánh giả định, hoặc DN tham chiếu đã đổi | Lấy vị trí entry thực tế từ ngữ cảnh tìm kiếm |
-| Đổi DN làm lookup cũ hỏng | DN thay đổi theo rename/move | Cập nhật tham chiếu và cân nhắc ID bất biến |
-| `attrs.get("dn")` trả `null` | DN không tự động là một LDAP attribute của entry | Dùng API trả DN hoặc `ContextMapper` phù hợp |
+| `lookup` reports not found even though entry exists | A full DN was passed to an API expecting a relative DN, causing base duplication | Log the connection base and DN argument; build a proper relative DN |
+| Data found under `people` branch but missing under `groups` | Search base is restricted to `ou=people` or scope is too narrow | Review search base and `OBJECT`/`ONELEVEL`/`SUBTREE` |
+| A DN works on machine A but fails on machine B | Two `ContextSource` instances use different bases, or topologies differ | Standardize the DN API contract and each source's context configuration |
+| A `uid` containing a comma causes incorrect results | String concatenation of DN from unescaped input | Use `LdapNameBuilder.add(attribute, value)` |
+| Search by `uid` returns results but lookup by DN fails | Entry is not in the assumed branch, or referenced DN has changed | Obtain the entry's actual location from the search context |
+| Changing a DN breaks old lookups | The DN changed after a rename/move | Update references and consider an immutable ID |
+| `attrs.get("dn")` returns `null` | The DN is not automatically an LDAP attribute of the entry | Use a DN-returning API or an appropriate `ContextMapper` |
 
-Lỗi trong thao tác LDAP còn có thể đến từ quyền đọc, schema, naming context, referral và kết nối TLS. Vì vậy **đúng DN** là điều kiện cần, chưa đủ để khẳng định một thao tác thành công.
+Errors in LDAP operations can also stem from read permissions, schema, naming contexts, referrals, and TLS connections. Therefore, **having the right DN** is a necessary condition, though not sufficient on its own to guarantee an operation succeeds.
 
-## 10. Kiểm thử việc dựng DN
+## 10. Testing DN Construction
 
-Bạn có thể kiểm thử quy tắc DN độc lập với LDAP server. Ví dụ với JUnit 5:
+You can test DN construction rules independently of an LDAP server. Example with JUnit 5:
 
 **`DistinguishedNameTest.java`**
 
@@ -382,33 +382,33 @@ class DistinguishedNameTest {
 }
 ```
 
-Kiểm thử trên chứng minh cách dựng tên và escape dấu phẩy; nó **không** chứng minh server có entry tương ứng.
+The test above verifies name construction and comma escaping; it does **not** prove the server holds a corresponding entry.
 
-Với kiểm thử tích hợp trên LDAP test directory, nên xác minh:
+For integration tests against an LDAP test directory, verify the following:
 
-1. Bind một entry mẫu tại `uid=lan,ou=people,dc=example,dc=org`.
-2. Dùng `ContextSource.base = dc=example,dc=org` rồi gọi `lookup` với `uid=lan,ou=people`: nhận đúng entry.
-3. Dùng `search(base("ou=people"), scope ONELEVEL)`: chỉ nhận các entry con trực tiếp dự kiến.
-4. Thử cấu hình base là `ou=people,dc=example,dc=org` và lookup bằng `uid=lan`: kết quả phải tương đương.
-5. Cố tình truyền DN đầy đủ vào lời gọi yêu cầu DN tương đối trong môi trường thử nghiệm và đối chiếu lỗi để nhận diện vấn đề ghép base.
-6. Thử rename trong môi trường test có đủ quyền và xác minh tên cũ không còn truy cập như trước.
+1. Bind a sample entry at `uid=lan,ou=people,dc=example,dc=org`.
+2. With `ContextSource.base = dc=example,dc=org`, call `lookup` with `uid=lan,ou=people`: receive the expected entry.
+3. Use `search(base("ou=people"), scope ONELEVEL)`: receive only the expected immediate child entries.
+4. Try configuring the base as `ou=people,dc=example,dc=org` and look up with `uid=lan`: the result should be equivalent.
+5. Intentionally pass a full DN to a call expecting a relative DN in a test environment and inspect the error to recognize base-duplication issues.
+6. Test renaming in a test environment with sufficient permissions and verify the old name is no longer accessible as before.
 
-Khi dùng nhiều backend LDAP, lặp các kiểm thử trên cho từng naming context thực tế; DN có thể đúng cú pháp nhưng không nằm trong vùng mà server hiện tại quản lý.
+When using multiple LDAP backends, repeat the tests above for each actual naming context; a DN may be syntactically valid yet lie outside the region managed by the current server.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Với base `dc=example,dc=org`, bạn phải truyền DN nào vào `lookup` để đọc `uid=lan,ou=people,dc=example,dc=org`?
-2. Khi đổi base thành `ou=people,dc=example,dc=org`, giá trị tương đối thay đổi như thế nào?
-3. RDN `uid=lan` khác gì DN tương đối `uid=lan,ou=people`?
-4. Tại sao `query().base("")` trong ứng dụng đã cấu hình base không mặc nhiên là truy vấn root DSE?
-5. Vì sao cần `LdapNameBuilder` khi giá trị `uid` có dấu phẩy hoặc ký tự đặc biệt?
-6. Sau khi rename một entry, lý do nào khiến DN không nên là định danh bất biến cho API công khai?
+1. With base `dc=example,dc=org`, which DN must you pass to `lookup` to read `uid=lan,ou=people,dc=example,dc=org`?
+2. When changing the base to `ou=people,dc=example,dc=org`, how does the relative value change?
+3. How does the RDN `uid=lan` differ from the relative DN `uid=lan,ou=people`?
+4. Why does `query().base("")` in an application with a configured base not automatically query the root DSE?
+5. Why is `LdapNameBuilder` needed when a `uid` value contains commas or special characters?
+6. After renaming an entry, why should a DN not be used as an immutable identifier in a public API?
 
-**Ghi nhớ:** DN đầy đủ xác định vị trí entry trong namespace; DN tương đối chỉ có nghĩa khi đã biết **base**. Trong Spring Data LDAP/Spring LDAP, `ContextSource.base` là mốc quan trọng cho `lookup`, `search` và các thao tác tên. Hãy dựng DN từ các RDN bằng công cụ chuyên dụng, quy định rõ loại DN tại ranh giới API và kiểm thử cùng cấu hình base thực tế.
+**Key Takeaway:** A full DN identifies an entry's location in the namespace; a relative DN only has meaning once the **base** is known. In Spring Data LDAP/Spring LDAP, `ContextSource.base` is the key reference point for `lookup`, `search`, and naming operations. Build DNs from RDNs using dedicated tools, define the DN type clearly at API boundaries, and test against the actual base configuration.
 
-### Tài liệu tham khảo
+### References
 
-- IETF [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): khái niệm DIT, entry, DN, RDN và naming context.
-- IETF [RFC 4514 — LDAP: String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): cách biểu diễn và escape DN.
+- IETF [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): DIT, entry, DN, RDN, and naming context concepts.
+- IETF [RFC 4514 — LDAP: String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): DN string representation and escaping rules.
 - Oracle Java SE: [`LdapName`](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/ldap/LdapName.html), [`Rdn`](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/ldap/Rdn.html).
 - Spring LDAP API: [`LdapNameBuilder`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/support/LdapNameBuilder.html), [`LdapContextSource`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/LdapContextSource.html), [`LdapTemplate`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html).

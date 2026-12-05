@@ -1,139 +1,139 @@
-# Vì sao leader election không tự bảo đảm thực thi đúng một lần
+# Why leader election does not guarantee exactly-once execution
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chương **Bầu leader** của module **SPRING_CLOUD_KUBERNETES**, bài học này giải thích giới hạn của việc chọn một Pod điều phối công việc. Sau bài học, bạn có thể:
+In the **Leader Election** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson explains the limits of electing one Pod to coordinate work. After this lesson, you can:
 
-- Phân biệt một leader đang được ghi nhận với một tác động nghiệp vụ được ghi nhận đúng một lần.
-- Phân tích lỗi khi Pod chết, mất kết nối, tạm dừng lâu hoặc không nhận được phản hồi.
-- Kết hợp leader election với khóa nghiệp vụ, transaction, idempotency, outbox và fencing.
-- Chọn phép kiểm chứng dựa trên dữ liệu cuối cùng, thay vì chỉ đếm log bầu leader.
+- Distinguish an active recorded leader from a business side effect committed exactly once.
+- Analyze failures when Pods die, lose connectivity, pause for long durations, or miss responses.
+- Combine leader election with business keys, transactions, idempotency, outbox, and fencing.
+- Choose verification checks based on final persisted data rather than counting leader election logs.
 
-Kiến thức đầu vào: ứng dụng Spring Boot có nhiều replica, callback thay đổi leadership, transaction cơ sở dữ liệu và tác vụ nền.
+Prerequisites: a multi-replica Spring Boot application, leadership-change callbacks, database transactions, and background tasks.
 
-## 1. Hai câu hỏi thuộc hai phạm vi khác nhau
+## 1. Two questions belonging to two different scopes
 
-Leader election trả lời câu hỏi: **instance nào hiện được cơ chế điều phối cho phép đảm nhận một vai trò?**
+Leader election answers the question: **which instance is currently permitted by the coordination mechanism to assume a role?**
 
-Thực thi đúng một lần cần trả lời câu hỏi khác: **với một thao tác nghiệp vụ cụ thể, tác động nào đã được commit, và mọi lần thử lại có làm phát sinh tác động mới không?**
+Exactly-once execution must answer a different question: **for a specific business operation, which effect has been committed, and will any retry produce a new effect?**
 
-Giả sử ba Pod cùng cung cấp dịch vụ tạo báo cáo ngày cho từng khách hàng. Chọn được Pod A làm leader giúp hạn chế việc cả ba Pod cùng quét danh sách báo cáo đến hạn. Tuy nhiên, cơ chế đó chưa lưu kết luận rằng báo cáo của khách hàng X cho ngày D đã được tạo thành công.
+Suppose three Pods serve a daily customer report generation service. Electing Pod A as leader prevents all three Pods from scanning the list of due reports simultaneously. However, that mechanism does not store the conclusion that customer X's report for date D was successfully created.
 
-Hai mệnh đề sau không tương đương:
+The following two statements are not equivalent:
 
 ```text
-Tại thời điểm t, bộ điều phối ghi nhận một leader cho vai trò R.
+At time t, the coordinator records one leader for role R.
 
-Trong toàn bộ thời gian sống của thao tác K,
-hệ thống chỉ commit một tác động hợp lệ cho K.
+Across the entire lifetime of operation K,
+the system commits only one valid effect for K.
 ```
 
-Ngay cả khi giả định không bao giờ có hai leader cùng hoạt động, leader A vẫn có thể tạo tác động, chết trước khi ghi nhận hoàn tất, rồi leader B thử lại cùng thao tác. Trùng lặp nối tiếp đã đủ bác bỏ suy luận “một leader nên đúng một lần”; không cần xảy ra split brain.
+Even assuming two leaders are never active at the same time, leader A can still create an effect, crash before recording completion, and then leader B retries the same operation. Sequential duplication alone is enough to refute the inference "one leader implies exactly once"; split brain is not even required.
 
-### Các mức bảo đảm cần gọi đúng tên
+### Guarantee levels to name accurately
 
-| Khái niệm | Điều được bảo đảm trong phạm vi đã định nghĩa | Điều còn phải xử lý |
+| Concept | Guaranteed within defined scope | Still needs handling |
 | --- | --- | --- |
-| At-most-once | Không vượt quá một lần thử hoặc một lần áp dụng tác động, tùy hợp đồng | Có thể bỏ mất công việc |
-| At-least-once | Công việc được thử lại cho đến khi thành công, nếu các điều kiện phục hồi được đáp ứng | Có thể lặp lần gọi và lần chạy |
-| Exactly-once effect | Một thao tác có đúng một tác động được commit trong một phạm vi nhất quán cụ thể | Phải chứng minh cả chống lặp và khả năng hoàn tất |
-| Idempotency | Lặp cùng một yêu cầu hợp lệ không tạo thêm tác động quan sát được | Không tự bảo đảm có ai sẽ thử lại |
-| Leader election | Điều phối quyền đảm nhận một vai trò | Không thay thế nhật ký nghiệp vụ, transaction hoặc chống ghi từ chủ cũ |
+| At-most-once | Does not exceed one attempt or one applied effect, depending on contract | May lose work |
+| At-least-once | Work is retried until succeeding, if recovery conditions are met | May repeat calls and executions |
+| Exactly-once effect | An operation has exactly one committed effect within a specific consistency boundary | Must prove both deduplication and completion capability |
+| Idempotency | Repeating the same valid request produces no additional observable effect | Does not by itself ensure anyone will retry |
+| Leader election | Coordinates authority to assume a role | Does not replace business logs, transactions, or stale-owner write rejection |
 
-Trong bài này, “đúng một lần” tập trung vào **tác động đã commit**, không yêu cầu JVM chỉ đi vào một phương thức đúng một lần. Một phương thức có thể được gọi nhiều lần nhưng chỉ một lần làm thay đổi dữ liệu nghiệp vụ.
+In this lesson, "exactly once" focuses on the **committed effect**, without requiring the JVM to enter a method strictly once. A method may be invoked multiple times while altering business data only once.
 
-## 2. Spring Cloud Kubernetes cung cấp phần nào?
+## 2. What part does Spring Cloud Kubernetes provide?
 
-Để tránh trộn API giữa các nhánh phiên bản, ví dụ callback ở bài này dùng cách triển khai Fabric8/ConfigMap được mô tả trong tài liệu Spring Cloud Kubernetes 3.3.x. Artifact là `spring-cloud-kubernetes-fabric8-leader`; ứng dụng nhận `OnGrantedEvent` và `OnRevokedEvent`. Tên ConfigMap được cấu hình qua `spring.cloud.kubernetes.leader.config-map-name`. [Tài liệu Leader Election 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/leader-election.html).
+To avoid mixing APIs across release branches, callback examples in this lesson use the Fabric8/ConfigMap implementation described in the Spring Cloud Kubernetes 3.3.x documentation. The artifact is `spring-cloud-kubernetes-fabric8-leader`; the application receives `OnGrantedEvent` and `OnRevokedEvent`. The ConfigMap name is configured via `spring.cloud.kubernetes.leader.config-map-name`. [Leader Election 3.3 documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/leader-election.html).
 
-Bản ghi điều phối này không phải transaction chung với bảng báo cáo, message broker hay máy chủ HTTP bên ngoài. Việc đổi người giữ vai trò và việc tạo kết quả nghiệp vụ là hai luồng trạng thái độc lập.
+This coordination record does not form a distributed transaction with the reports table, message broker, or external HTTP server. Changing the role holder and producing business outcomes are two independent state flows.
 
-Khi đọc tài liệu hoặc ứng dụng khác dùng Lease, cần xác định đúng thư viện, phiên bản, resource khóa và mô hình hết hạn. Không áp các thời hạn của một thuật toán Lease vào mọi cách triển khai ConfigMap. Các lập luận về commit, retry và idempotency ở bài này vẫn áp dụng dù resource điều phối là gì.
+When reading other documentation or applications using Lease, verify the exact library, version, lock resource, and expiration model. Do not apply a Lease algorithm's timeouts to every ConfigMap implementation. The reasoning on commits, retries, and idempotency in this lesson still applies regardless of the coordination resource.
 
-Tài liệu chính thức của Kubernetes `client-go` cũng nêu giới hạn rằng leader election không bảo đảm chỉ một client thực sự hành động như leader, tức chưa cung cấp fencing. Đây là một minh họa cho giới hạn điều phối, không phải khẳng định Spring đang gọi thư viện Go này. [Tài liệu client-go leaderelection](https://pkg.go.dev/k8s.io/client-go/tools/leaderelection).
+The official Kubernetes `client-go` documentation also notes the limitation that leader election does not guarantee only one client actually acts as leader—meaning it does not provide fencing on its own. This illustrates the coordination boundary, not a claim that Spring calls this Go library. [client-go leaderelection documentation](https://pkg.go.dev/k8s.io/client-go/tools/leaderelection).
 
-## 3. Những cửa sổ lỗi mà bầu leader không đóng được
+## 3. Failure windows that leader election cannot close
 
-### 3.1. Tác động đã xảy ra, dấu hoàn tất chưa được lưu
+### 3.1. Effect occurred, completion marker not yet saved
 
-Giả sử tác vụ gửi một thông báo đến dịch vụ bên ngoài:
+Suppose a task sends a notification to an external service:
 
-1. A là leader và lấy thao tác `notify:X:D`.
-2. A gọi dịch vụ; dịch vụ đã ghi nhận và gửi thông báo.
-3. A chết trước khi cập nhật trạng thái hoàn tất trong cơ sở dữ liệu của ứng dụng.
-4. B trở thành leader và thấy thao tác vẫn chưa xong.
-5. B gửi lại thông báo.
+1. A is leader and picks up operation `notify:X:D`.
+2. A calls the service; the service records and sends the notification.
+3. A crashes before updating the completion status in the application's database.
+4. B becomes leader and sees the operation is still unfinished.
+5. B sends the notification again.
 
 ```mermaid
 sequenceDiagram
     participant A as Pod A
-    participant S as Dịch vụ nhận
-    participant DB as Nhật ký công việc
+    participant S as Target service
+    participant DB as Job log
     participant B as Pod B
-    A->>S: Gửi thao tác K
-    S->>S: Commit tác động của K
-    S-->>A: Thành công
-    Note over A,DB: A chết trước khi đánh dấu hoàn tất
-    B->>DB: Đọc công việc chưa hoàn tất
-    DB-->>B: K còn cần xử lý
-    B->>S: Thử lại K
-    Note over S: Cần idempotency tại bên nhận để tránh lặp tác động
+    A->>S: Send operation K
+    S->>S: Commit effect of K
+    S-->>A: Success
+    Note over A,DB: A crashes before marking complete
+    B->>DB: Read incomplete jobs
+    DB-->>B: K still needs processing
+    B->>S: Retry K
+    Note over S: Receiver-side idempotency needed to avoid duplicate effect
 ```
 
-Đổi thứ tự thành “đánh dấu xong trước, gọi dịch vụ sau” tạo cửa sổ ngược lại: A có thể chết sau khi đánh dấu nhưng trước khi gửi. B bỏ qua thao tác và công việc bị mất.
+Reversing the order to "mark done first, call service later" creates the opposite window: A can crash after marking done but before sending. B skips the operation and work is lost.
 
-**Đánh dấu trước dễ mất việc; đánh dấu sau dễ lặp việc.** Muốn đóng cửa sổ này cần transaction chung hoặc một giao thức phục hồi được bên nhận hỗ trợ.
+**Marking first risks losing work; marking afterward risks duplicating work.** Closing this window requires a shared transaction or a recovery protocol supported by the receiver.
 
-### 3.2. Timeout không chứng minh thao tác thất bại
+### 3.2. Timeout does not prove the operation failed
 
-Một HTTP timeout chỉ cho biết phía gọi chưa nhận được kết quả trong thời hạn. Có ít nhất hai khả năng:
+An HTTP timeout only indicates the caller did not receive a result within the deadline. There are at least two possibilities:
 
-- Yêu cầu chưa được bên nhận xử lý.
-- Bên nhận đã commit nhưng phản hồi bị chậm hoặc bị mất.
+- The request was never processed by the receiver.
+- The receiver committed, but the response was delayed or lost.
 
-Nếu retry ngay với một định danh mới, trường hợp thứ hai có thể tạo tác động lần nữa. Nếu không retry, trường hợp thứ nhất có thể bị bỏ quên. Hệ thống cần giữ định danh thao tác cũ và có cách truy vấn hoặc đối soát kết quả chưa rõ.
+If you retry immediately with a new identifier, the second case can create the effect a second time. If you do not retry, the first case can be forgotten. The system must preserve the original operation identifier and have a way to query or reconcile ambiguous results.
 
-Lỗi này xuất hiện ngay trong một nhiệm kỳ leader và cũng có thể xuất hiện khi quyền điều phối chuyển từ A sang B.
+This failure occurs within a single leader tenure and can also occur when coordination transfers from A to B.
 
-### 3.3. Leader cũ vẫn còn công việc đang chạy
+### 3.3. The old leader still has work running
 
-Xét một thuật toán có thời hạn giữ quyền, hoặc một tình huống controller đã chuyển quyền sau khi xác định A không còn hợp lệ:
+Consider an algorithm with timed leadership holds, or a situation where the controller reassigned leadership after determining A was no longer valid:
 
-| Thời điểm minh họa | Pod A | Pod B | Nơi nhận tác động |
+| Illustrative timestamp | Pod A | Pod B | Effect target |
 | --- | --- | --- | --- |
-| t0 | Có quyền điều phối, bắt đầu công việc | Chờ | Chưa có tác động |
-| t1 | Bị tạm dừng lâu hoặc mất kết nối tới API server | Tiếp tục quan sát | Có thể vẫn truy cập được từ A |
-| t2 | Chưa quan sát được mất quyền | Đủ điều kiện nhận quyền theo thuật toán đang dùng | Nhận yêu cầu từ B |
-| t3 | Tiếp tục chạy phần việc cũ | Đang xử lý công việc mới | Có thể nhận yêu cầu từ cả A và B |
+| t0 | Holds coordination rights, starts work | Waiting | No effect yet |
+| t1 | Long pause or loses connection to API server | Continues observing | May still be reachable from A |
+| t2 | Has not yet observed leadership loss | Eligible to acquire leadership per algorithm | Receives requests from B |
+| t3 | Continues executing old work | Processing new work | May receive requests from both A and B |
 
-Bảng này mô tả một cửa sổ rủi ro, không ấn định thời gian chuyển quyền cho mọi implementation. Mất đường tới Kubernetes API server cũng không đồng nghĩa mất đường tới PostgreSQL, broker hoặc dịch vụ HTTP.
+This table describes a risk window, not fixed handover timings across all implementations. Losing connectivity to the Kubernetes API server does not mean losing connectivity to PostgreSQL, a broker, or an HTTP service.
 
-Callback thu hồi quyền không thể được xử lý trong một JVM đang dừng. Khi callback chạy, một yêu cầu HTTP trước đó có thể đã rời khỏi tiến trình. Hủy `Future` hoặc interrupt thread không thu hồi được một tác động đã commit ở hệ thống khác.
+A leadership-revocation callback cannot be processed inside a stalled JVM. By the time the callback runs, a prior HTTP request may already have left the process. Cancelling a `Future` or interrupting a thread cannot roll back an effect already committed in another system.
 
-### 3.4. Kiểm tra quyền trước khi ghi vẫn có khoảng trống
+### 3.4. Check-then-write still leaves a gap
 
-Ví dụ sau chưa đủ để bảo vệ kết quả:
+The following example is not enough to protect outcomes:
 
 ```java
 if (leadershipGate.mayStartWork()) {
-    // Có thể mất quyền hoặc bị tạm dừng ngay tại đây.
+    // Leadership can be lost or process paused right here.
     remoteClient.apply(operation);
 }
 ```
 
-Đây là khoảng trống giữa lúc kiểm tra và lúc sử dụng quyền. Kiểm tra lần thứ hai chỉ tạo một khoảng trống mới, nhỏ hơn nhưng vẫn tồn tại. Muốn loại một chủ cũ tại thời điểm ghi, nơi nhận ghi phải tham gia kiểm tra quyền hoặc token phù hợp.
+This is the time-of-check to time-of-use gap. A second check only creates a new, smaller gap that still exists. To reject an old owner at write time, the write receiver must participate in checking appropriate authority or tokens.
 
-### 3.5. Một leader vẫn có thể bỏ sót lịch
+### 3.5. Even one leader can miss scheduled runs
 
-Nếu mỗi Pod chỉ chạy “công việc của ngày hiện tại” khi cron kích hoạt, khoảng thời gian không có leader có thể khiến một ngày không được xử lý. Bầu được leader mới không tự phát lại những lần cron đã qua.
+If each Pod only runs "today's work" when cron fires, a leaderless interval can cause a day to go unprocessed. Electing a new leader does not replay missed cron ticks automatically.
 
-Vì vậy, chống lặp chỉ là một nửa yêu cầu. Nửa còn lại là lưu được danh sách công việc cần làm, phát hiện việc còn thiếu và thử lại sau khi hệ thống phục hồi.
+Therefore, deduplication is only half the requirement. The other half is persisting the list of required jobs, detecting missing ones, and retrying once the system recovers.
 
-## 4. Callback leadership nên dùng để quản lý vòng đời
+## 4. Leadership callbacks should manage lifecycle
 
-Ứng dụng nên dùng callback để bật hoặc tắt việc **nhận thêm công việc mới**. Không chạy một batch dài trực tiếp bên trong listener. Với nhiều vai trò, cần lọc đúng role; API sự kiện có `getRole()` và `getContext()`. [API AbstractLeaderEvent](https://docs.spring.io/spring-integration/api/org/springframework/integration/leader/event/AbstractLeaderEvent.html).
+The application should use callbacks to enable or disable **accepting new work**. Do not run a long batch directly inside the listener. With multiple roles, filter for the right role; the event API provides `getRole()` and `getContext()`. [AbstractLeaderEvent API](https://docs.spring.io/spring-integration/api/org/springframework/integration/leader/event/AbstractLeaderEvent.html).
 
-Ví dụ cổng cục bộ cho đúng vai trò `daily-report`:
+Example local gate for the exact `daily-report` role:
 
 ```java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -169,51 +169,51 @@ public class LeadershipGate {
 }
 ```
 
-Cổng này chỉ phản ánh trạng thái mà tiến trình đã quan sát. Scheduler hoặc worker dùng nó để quyết định có nhận thêm công việc không; kết quả nghiệp vụ vẫn phải được bảo vệ bên dưới. Ví dụ cũng giả định listener được xử lý theo thứ tự thông thường, không tùy ý chuyển các sự kiện sang executor có thể đảo thứ tự.
+This gate only reflects state observed by the process. The scheduler or worker uses it to decide whether to accept more work; business outcomes must still be protected downstream. The example also assumes listeners execute in normal delivery order without arbitrarily dispatching events to an executor that could reorder them.
 
-Khi được cấp quyền, worker khởi động hoặc đánh thức vòng quét công việc còn thiếu. Khi mất quyền hoặc shutdown, worker đóng cổng, yêu cầu dừng ở ranh giới an toàn và chờ có giới hạn cho việc đang chạy. Phần việc chưa rõ kết quả phải còn dấu vết để phục hồi.
+When granted leadership, the worker starts or wakes the scan loop for missing work. When losing leadership or shutting down, the worker closes the gate, requests stoppage at safe boundaries, and waits with a bound for running work. Work with unclear outcomes must leave traces for recovery.
 
-Nếu A mất quyền rồi được cấp lại, hãy phân biệt hai thế hệ chạy trong ứng dụng. Một cờ boolean trở lại `true` không chứng minh task thuộc thế hệ cũ được phép tiếp tục. Có thể dùng mã thế hệ cục bộ hoặc cancellation token riêng cho mỗi vòng chạy, nhưng chúng vẫn không phải fencing ở cơ sở dữ liệu hay dịch vụ từ xa.
+If A loses leadership and later regains it, distinguish the two execution generations inside the application. A boolean flipping back to `true` does not prove a task from the old generation is allowed to resume. You can use a local generation number or per-run cancellation token, though they are still not fencing at the database or remote service.
 
-## 5. Định danh thao tác phải tồn tại qua mọi nhiệm kỳ
+## 5. Operation identity must survive across all tenures
 
-Mỗi thao tác cần một **operation key ổn định**, được suy ra từ nghiệp vụ hoặc được cấp một lần rồi lưu bền vững. Với báo cáo ngày:
+Each operation needs a **stable operation key**, derived from business data or assigned once and persisted durably. For daily reports:
 
 ```text
 daily-report:<tenant-id>:<business-date>
 ```
 
-Ví dụ:
+Example:
 
 ```text
 daily-report:9eedc6c7-f8a9-4a9c-95cd-7d9ca128e038:2026-11-23
 ```
 
-Pod A, Pod B và mọi lần retry đều phải dùng cùng khóa cho cùng một báo cáo. Không dùng tên Pod, thời điểm retry hoặc UUID mới cho mỗi lần gọi làm khóa chống lặp. Những giá trị đó chỉ nhận diện lần thử.
+Pod A, Pod B, and every retry must use the same key for the same report. Do not use Pod name, retry timestamp, or a fresh UUID per invocation as the deduplication key. Those values only identify an attempt.
 
-Cần quy định thêm:
+You must also specify:
 
-- Ngày nghiệp vụ thuộc múi giờ nào; tính một lần rồi lưu cùng công việc.
-- Dữ liệu đầu vào đã chốt tại thời điểm nào; retry phải tham chiếu cùng snapshot.
-- Cùng khóa nhưng khác dữ liệu đầu vào là lỗi hợp đồng, không phải yêu cầu hợp lệ mới.
-- Khóa và kết quả được giữ bao lâu để bao phủ cả retry tự động, replay thủ công và thời gian phục hồi.
-- Thao tác sửa báo cáo có định danh nghiệp vụ riêng và quy tắc phiên bản rõ ràng.
+- Which time zone the business date belongs to; compute once and store with the job.
+- When input data was snapshotted; retries must reference the same snapshot.
+- Same key with different input data is a contract error, not a valid new request.
+- How long keys and results are retained to cover automatic retries, manual replays, and recovery windows.
+- Report correction operations have their own business identifiers and clear versioning rules.
 
-Không tự thêm phiên bản cấu hình mới vào khóa chỉ vì ConfigMap vừa thay đổi. Một thay đổi cấu hình không đương nhiên cho phép thực hiện lại tác động cũ. Nếu có quyền tạo bản điều chỉnh, hãy mô hình hóa đó thành thao tác mới có liên kết tới bản trước.
+Do not append a new configuration version to the key merely because a ConfigMap changed. A configuration change does not automatically authorize re-applying old effects. If issuing an amendment is permitted, model it as a new operation linked to the prior one.
 
-Một tập `Set<String>` trong RAM không đáp ứng yêu cầu này: nó biến mất khi restart và không được chia sẻ giữa các Pod. Nhật ký cần nằm ở kho bền vững mà các bên cùng truy cập theo một quy tắc nhất quán.
+An in-RAM `Set<String>` does not satisfy this requirement: it disappears on restart and is not shared across Pods. The log must live in durable storage accessed by all parties under consistent rules.
 
-## 6. Ví dụ: một tác động trong cùng transaction PostgreSQL
+## 6. Example: single effect inside one PostgreSQL transaction
 
-Ví dụ sau tạo một báo cáo, ghi nhận khóa đã xử lý và tạo ý định phát sự kiện trong **cùng một cơ sở dữ liệu**. Đây là thiết kế minh họa do bài học đề xuất; leader chỉ giảm số worker tranh chấp.
+The following example creates a report, records the processed key, and creates an event-emission intent in **the same database**. This is an illustrative design proposed by the lesson; the leader only reduces worker contention.
 
-### 6.1. Điều kiện áp dụng
+### 6.1. Preconditions
 
-- Ứng dụng có Spring JDBC, PostgreSQL driver và transaction manager quản lý cùng `DataSource`.
-- Mỗi cặp khách hàng/ngày có một snapshot `itemCount` đã chốt, được lưu bền vững trước khi gọi service.
-- Mọi đường tạo báo cáo đều đi qua cùng ràng buộc dữ liệu.
-- Ví dụ dùng isolation `READ COMMITTED`; lỗi kết nối hoặc lỗi transaction được retry từ bên ngoài với cùng operation key.
-- Chưa có HTTP call hoặc publish trực tiếp tới broker trong transaction này.
+- The application has Spring JDBC, the PostgreSQL driver, and a transaction manager managing the same `DataSource`.
+- Each customer/date pair has a finalized `itemCount` snapshot persisted before calling the service.
+- All report-creation paths go through the same data constraints.
+- The example uses `READ COMMITTED` isolation; connection or transaction errors are retried externally with the same operation key.
+- No direct HTTP call or broker publish happens inside this transaction.
 
 Schema:
 
@@ -241,11 +241,11 @@ CREATE TABLE outbox_event (
 );
 ```
 
-`processed_operation` là dấu hoàn tất của đơn vị công việc. Mặc dù hàng được insert đầu tiên trong phương thức, nó chỉ trở thành dấu hoàn tất bền vững khi **toàn bộ transaction commit**. Không commit riêng hàng này trước khi tạo báo cáo.
+`processed_operation` is the completion marker for the unit of work. Although the row is inserted first in the method, it becomes a durable completion marker only when **the entire transaction commits**. Do not commit this row separately before creating the report.
 
-PostgreSQL cho phép xử lý xung đột khóa duy nhất bằng `INSERT ... ON CONFLICT ... DO NOTHING`. Ví dụ dùng cơ chế đó thay cho thao tác “SELECT xem có chưa, rồi mới INSERT”, vốn có thể bị hai Pod cùng vượt qua. [PostgreSQL INSERT](https://www.postgresql.org/docs/current/sql-insert.html).
+PostgreSQL handles unique-key conflicts via `INSERT ... ON CONFLICT ... DO NOTHING`. The example uses this instead of "SELECT to check if missing, then INSERT," which two Pods can both pass concurrently. [PostgreSQL INSERT](https://www.postgresql.org/docs/current/sql-insert.html).
 
-### 6.2. Service nghiệp vụ
+### 6.2. Business service
 
 ```java
 import java.sql.Date;
@@ -318,57 +318,57 @@ public class DailyReportService {
 }
 ```
 
-Giá trị trả về `true` có nghĩa lần gọi này tạo báo cáo; `false` nghĩa báo cáo tương ứng đã tồn tại với cùng đầu vào. Nếu bảng dấu hoàn tất có hàng nhưng không có báo cáo, truy vấn phải báo lỗi để lộ vi phạm bất biến, không im lặng coi là thành công.
+A return value of `true` means this call created the report; `false` means the corresponding report already existed with the same input. If the completion table has a row without a matching report row, the query must fail to surface the invariant violation rather than silently treating it as success.
 
-Scheduler gọi `DailyReportService` qua bean được inject. Trong chế độ proxy thông thường của Spring, tự gọi phương thức `@Transactional` bằng `this.createReport(...)` không kích hoạt transaction advice như một lời gọi đi qua proxy. [Spring Framework: Using @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
+The scheduler invokes `DailyReportService` via the injected bean. In Spring's standard proxy mode, calling a `@Transactional` method on oneself via `this.createReport(...)` does not trigger transaction advice like a call through the proxy. [Spring Framework: Using @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
 
-Nếu A và B cùng insert một khóa, ràng buộc duy nhất phân xử tại cơ sở dữ liệu. B có thể phải chờ transaction của A. Nếu A rollback, B có thể insert và làm việc; nếu A commit, B đi nhánh đã tồn tại. Không cần hai Pod thống nhất một cờ trong RAM.
+If A and B insert the same key simultaneously, the unique constraint arbitrates at the database. B may wait on A's transaction. If A rolls back, B can insert and proceed; if A commits, B takes the already-exists branch. Two Pods do not need to synchronize a flag in RAM.
 
-### 6.3. Những điểm chết và kết quả mong muốn
+### 6.3. Failure points and expected outcomes
 
-| Điểm phát sinh lỗi | Trạng thái bền vững | Cách lần thử sau xử lý |
+| Failure point | Durable state | How subsequent retry handles it |
 | --- | --- | --- |
-| Trước khi mở transaction | Chưa có gì | Tạo bình thường |
-| Sau insert dấu nhưng trước insert báo cáo | Transaction chưa commit; các thay đổi phải rollback khi transaction thất bại | Insert lại cùng khóa |
-| Sau insert báo cáo nhưng trước commit | Chưa có kết quả commit | Retry cả transaction |
-| Commit thành công nhưng phản hồi về worker bị mất | Đã có dấu, báo cáo và outbox | Gặp khóa cũ, xác nhận đầu vào rồi bỏ qua |
-| Sau commit nhưng trước publish sự kiện | Báo cáo và outbox đã tồn tại | Relay tiếp tục đọc outbox |
+| Before opening transaction | Nothing yet | Creates normally |
+| After inserting marker but before inserting report | Transaction uncommitted; changes roll back when transaction fails | Re-inserts same key |
+| After inserting report but before commit | No committed outcome yet | Retries whole transaction |
+| Commit succeeds but response to worker is lost | Marker, report, and outbox already exist | Sees existing key, validates input, and skips |
+| After commit but before publishing event | Report and outbox already exist | Relay continues reading outbox |
 
-Khóa duy nhất và transaction giúp chứng minh **không có hai tác động commit cho cùng khóa trong thiết kế này**. Để nói “đúng một lần” còn phải có nguồn công việc bền vững, retry và điều kiện phục hồi để công việc chưa hoàn tất cuối cùng được chạy.
+Unique keys and transactions prove **no two effects commit for the same key in this design**. To claim "exactly once," you also need a durable work source, retries, and recovery conditions so incomplete work eventually runs.
 
-Không xóa dấu chống lặp trong khi vẫn cho phép replay các thao tác cũ. Nếu cần lưu trữ hoặc dọn dữ liệu, chính sách phải bảo toàn khả năng nhận diện kết quả đã có.
+Do not purge deduplication markers while still allowing replays of old operations. If archiving or pruning data is needed, the retention policy must preserve recognition of existing outcomes.
 
 
-## 7. Khi tác động nằm ngoài cơ sở dữ liệu
+## 7. When effects lie outside the database
 
-### 7.1. Outbox lưu ý định, không tự bảo đảm giao nhận một lần
+### 7.1. Outbox records intent, not automatic once-only delivery
 
-Trong ví dụ trên, báo cáo và hàng outbox cùng commit. Một relay độc lập đọc sự kiện chưa phát, publish tới broker rồi đánh dấu `published_at`.
+In the example above, the report and outbox row commit together. An independent relay reads unpublished events, publishes to the broker, and marks `published_at`.
 
-Relay vẫn có cửa sổ lỗi:
+The relay still has a failure window:
 
-1. Broker đã nhận sự kiện.
-2. Relay chết trước khi đánh dấu đã phát.
-3. Relay khác đọc lại hàng và publish cùng sự kiện lần nữa.
+1. Broker receives the event.
+2. Relay crashes before marking it published.
+3. Another relay reads the row again and publishes the same event again.
 
-Vì vậy, relay cần giữ nguyên `event_key` qua mọi lần phát. Consumer dùng khóa đó trong một bảng inbox hoặc nhật ký đã xử lý. Việc ghi inbox và cập nhật nghiệp vụ của consumer cũng cần nằm trong cùng transaction nếu cùng cơ sở dữ liệu.
+Therefore, the relay must preserve `event_key` across all deliveries. The consumer uses that key in an inbox or processed-events table. Recording the inbox entry and applying the consumer's business update must also sit in the same transaction if using the same database.
 
 ```text
 Producer DB:
-  báo cáo + outbox                     -- một transaction
+  report + outbox                      -- one transaction
 
 Relay:
-  phát event_key, có thể phát lại       -- không giả định một lần gửi
+  publishes event_key, may redeliver   -- do not assume single send
 
 Consumer DB:
-  inbox(event_key UNIQUE) + tác động    -- một transaction khác
+  inbox(event_key UNIQUE) + effect     -- another transaction
 ```
 
-Nếu consumer tiếp tục gọi HTTP hoặc gửi email, transaction inbox của nó chưa bao phủ tác động đó. Cần xét tiếp hợp đồng của bước ngoài cơ sở dữ liệu; không gắn nhãn “exactly-once toàn hệ thống” chỉ vì đã thêm outbox ở producer.
+If the consumer goes on to call HTTP or send an email, its inbox transaction does not cover that external effect. You must inspect the contract of the step outside the database; do not label the system "end-to-end exactly-once" merely because a producer outbox was added.
 
-### 7.2. Idempotency key phải được bên nhận thực thi
+### 7.2. Idempotency keys must be enforced by the receiver
 
-Đối với HTTP, ứng dụng có thể gửi một định danh ổn định nếu dịch vụ đích hỗ trợ:
+For HTTP, the application can send a stable identifier if the target service supports it:
 
 ```http
 POST /notifications
@@ -378,82 +378,82 @@ Content-Type: application/json
 {"tenantId":"9eedc6c7-f8a9-4a9c-95cd-7d9ca128e038","businessDate":"2026-11-23"}
 ```
 
-Đây là ví dụ hợp đồng của một API giả định, không phải header tự động có hiệu lực với mọi server. Bên nhận phải bảo đảm các yêu cầu đồng thời cùng khóa không cùng tạo tác động, lưu kết quả ổn định và kiểm tra trường hợp cùng khóa nhưng khác payload.
+This is an example contract of a hypothetical API, not a header that automatically works with every server. The receiver must ensure concurrent requests with the same key do not both apply effects, persist a stable result, and detect same-key-different-payload mismatches.
 
-Trước khi dựa vào cơ chế này, cần hiểu phạm vi khóa, thời gian lưu khóa, hành vi khi yêu cầu đang xử lý và khả năng tra cứu kết quả. Thời gian retry tối đa của bên gọi phải phù hợp với thời gian bên nhận còn nhớ khóa.
+Before relying on this mechanism, understand key scope, key retention duration, behavior while a request is in progress, and result lookup capability. The caller's maximum retry window must fit within how long the receiver remembers keys.
 
-Nếu bên nhận không hỗ trợ idempotency hoặc tra cứu đáng tin cậy, ứng dụng không thể dùng leader election để loại bỏ sự mơ hồ sau timeout. Cần lưu trạng thái “chưa xác định”, đối soát bằng mã giao dịch nghiệp vụ và có quy trình xử lý ngoại lệ. Không đổi ngay thành “thất bại” rồi tạo một thao tác mới.
+If the receiver does not support idempotency or reliable lookups, the application cannot use leader election to eliminate ambiguity after a timeout. Persist an "indeterminate" state, reconcile via business transaction IDs, and provide an exception-handling procedure. Do not immediately flip it to "failed" and create a brand-new operation.
 
-## 8. Fencing loại yêu cầu từ chủ cũ
+## 8. Fencing rejects requests from an old owner
 
-Idempotency và fencing xử lý hai vấn đề khác nhau:
+Idempotency and fencing solve two different problems:
 
-- **Idempotency** nhận diện cùng một thao tác để không tạo tác động lần nữa.
-- **Fencing** ngăn chủ thuộc nhiệm kỳ cũ tiếp tục ghi sau khi chủ mới đã được công nhận tại tài nguyên đích.
+- **Idempotency** recognizes the same operation so it does not produce effects again.
+- **Fencing** blocks an owner from an old tenure from continuing to write after a new owner has been recognized at the target resource.
 
-Một thiết kế fencing thường cấp một token tăng đơn điệu cho mỗi nhiệm kỳ hợp lệ, chẳng hạn A có token 41 và B có token 42. Các số này chỉ là ví dụ của một giao thức cần xây dựng, không phải token mặc định do Spring Cloud Kubernetes phát.
+A fencing design typically issues a monotonically increasing token per valid tenure, such as A having token 41 and B having token 42. These numbers are only examples of a protocol to build, not default tokens emitted by Spring Cloud Kubernetes.
 
-Bên nhận lưu mốc token đã chấp nhận và áp dụng quy tắc:
+The receiver stores the accepted token watermark and applies the rule:
 
 ```text
-Trong cùng cơ chế khóa/transaction của tài nguyên đích:
+Inside the target resource's locking/transaction mechanism:
 
-nếu token < mốc đã ghi nhận:
-    từ chối yêu cầu từ chủ cũ
-ngược lại:
-    cập nhật mốc nếu cần
-    kiểm tra operation key
-    áp dụng tác động nếu thao tác chưa hoàn tất
+if token < recorded watermark:
+    reject request from old owner
+else:
+    update watermark if needed
+    check operation key
+    apply effect if operation not yet completed
 ```
 
-Khi B đăng ký token 42 tại bên nhận trước khi làm công việc của nhiệm kỳ mới, một yêu cầu trễ mang token 41 bị từ chối. Yêu cầu trùng mang token 42 vẫn cần operation key; fencing không chống lặp trong cùng nhiệm kỳ và không tự sắp thứ tự các yêu cầu thuộc nhiệm kỳ đó.
+Once B registers token 42 at the receiver before performing the new tenure's work, a late request carrying token 41 is rejected. Duplicate requests carrying token 42 still need an operation key; fencing does not deduplicate within the same tenure and does not automatically order requests within that tenure.
 
-Thiết kế này chỉ có ý nghĩa nếu đáp ứng đủ các điều kiện sau:
+This design is meaningful only if all of the following hold:
 
-1. Cấp token gắn với việc giành quyền hợp lệ; chủ cũ không được tự xin token cao hơn rồi giả làm chủ mới.
-2. Nơi nhận kiểm tra token cùng với thao tác ghi một cách nguyên tử, không “đọc token rồi ghi sau” bằng hai thao tác rời.
-3. Mọi đường ghi quan trọng đều đi qua kiểm tra; không để một API phụ bỏ qua fencing.
-4. Có ranh giới kích hoạt rõ ràng: bên nhận phải ghi nhận nhiệm kỳ mới trước khi coi việc loại chủ cũ có hiệu lực ở đó.
+1. Token issuance is bound to valid leadership acquisition; an old owner cannot ask for a higher token and impersonate a new owner.
+2. The receiver validates the token atomically with the write, not "read token then write later" as two separate operations.
+3. Every critical write path goes through the check; no side API bypasses fencing.
+4. There is a clear activation boundary: the receiver must record the new tenure before blocking the old owner takes effect there.
 
-Trước ranh giới đó, một yêu cầu cũ vẫn có thể được bên nhận chấp nhận. Nếu có nhiều nơi nhận độc lập, kích hoạt ở một nơi chưa đồng nghĩa kích hoạt ở tất cả. Đây là phần phải chứng minh trong thiết kế, không thể suy ra từ một log “B became leader”.
+Before that boundary, an old request can still be accepted by the receiver. If there are multiple independent receivers, activation at one does not mean activation at all of them. This must be proven in the design, not inferred from a log line saying "B became leader."
 
-Tên Pod, UUID, thời điểm theo đồng hồ cục bộ hoặc một biến `AtomicLong` riêng trong JVM không tạo ra epoch toàn cục hợp lệ. Cũng không coi `resourceVersion` tự động là fencing cho ứng dụng: thứ tự phiên bản resource, quan hệ với nhiệm kỳ và kiểm tra nguyên tử tại nơi ghi là các hợp đồng khác nhau. Xem ngữ nghĩa metadata trong [Kubernetes API Concepts: Resource versions](https://kubernetes.io/docs/reference/using-api/api-concepts/#resource-versions).
+Pod names, UUIDs, local-clock timestamps, or a per-JVM `AtomicLong` do not create a valid global epoch. Also do not treat `resourceVersion` as automatic application fencing: resource version ordering, relationship to tenures, and atomic validation at write time are separate contracts. See metadata semantics in [Kubernetes API Concepts: Resource versions](https://kubernetes.io/docs/reference/using-api/api-concepts/#resource-versions).
 
-Với báo cáo độc lập chỉ cần tạo một hàng cho một khóa, unique constraint và transaction có thể đã đủ bảo vệ tác động. Fencing hữu ích hơn khi một leader phải liên tục thay đổi cùng tài nguyên dùng chung và các ghi cũ có thể phá trạng thái mới.
+For an independent report that only needs to insert one row per key, a unique constraint and transaction may already suffice to protect the effect. Fencing is more useful when a leader must repeatedly mutate the same shared resource and stale writes can corrupt newer state.
 
-## 9. Khả năng phục hồi và vận hành trên Kubernetes
+## 9. Recoverability and operations on Kubernetes
 
-### 9.1. Lưu công việc cần làm, không chỉ lưu việc đã xong
+### 9.1. Store work that needs doing, not just completed work
 
-Nhật ký chống lặp chỉ trả lời việc nào đã hoàn tất. Hệ thống còn cần biết việc nào đáng lẽ phải tồn tại.
+A deduplication log only answers which work has completed. The system also needs to know which work ought to exist.
 
-Một luồng phục hồi phù hợp với ví dụ báo cáo:
+A recovery flow suitable for the reporting example:
 
-1. Lưu các kỳ báo cáo đến hạn cùng khách hàng, ngày nghiệp vụ và snapshot đầu vào.
-2. Leader quét cả kỳ hiện tại lẫn các kỳ còn thiếu trong khoảng phục hồi được hỗ trợ.
-3. Worker gọi service với khóa ổn định.
-4. Nếu chết sau commit nhưng trước khi cập nhật trạng thái công việc, lần thử sau nhận kết quả đã có và hoàn tất phần bookkeeping.
-5. Theo dõi tuổi công việc chưa hoàn tất; retry có backoff và đường xử lý khi hết ngân sách retry.
+1. Persist due report periods along with customer, business date, and input snapshot.
+2. The leader scans both the current period and missing periods within the supported recovery window.
+3. Workers invoke the service with the stable key.
+4. If crashing after commit but before updating job status, the next attempt sees the existing outcome and completes the bookkeeping.
+5. Track age of incomplete jobs; retry with backoff and have a path when retry budget is exhausted.
 
-Nếu dùng trạng thái `RUNNING` hoặc cơ chế claim công việc, phải định nghĩa cách thu hồi claim của worker đã chết. Không để một cờ `RUNNING` tồn tại vĩnh viễn chặn mọi lần thử sau.
+If using a `RUNNING` status or job claiming mechanism, define how to reclaim claims from dead workers. Do not let a permanent `RUNNING` flag block all future attempts.
 
-**Safety** là không commit tác động trùng hoặc cho phép ghi cũ phá trạng thái. **Liveness** là công việc hợp lệ cuối cùng tiến tới hoàn tất khi các phụ thuộc phục hồi. Thỏa mãn một phía chưa chứng minh phía còn lại.
+**Safety** means not committing duplicate effects or letting stale writes corrupt state. **Liveness** means valid work eventually makes progress to completion when dependencies recover. Satisfying one side does not prove the other.
 
-### 9.2. Thời hạn điều phối không phải transaction timeout
+### 9.2. Coordination deadlines are not transaction timeouts
 
-Giảm thời gian chuyển leader có thể cải thiện tốc độ phục hồi nhưng cũng làm hệ thống nhạy hơn với độ trễ API server hoặc các lần tạm dừng. Tăng thời gian giữ quyền có thể giảm dao động nhưng làm lâu hơn trước khi chủ mới được nhận quyền.
+Shortening leader handover time can improve recovery speed, yet also makes the system more sensitive to API server latency or pauses. Extending hold duration can reduce flapping, yet delays when a new owner receives authority.
 
-Chọn tham số theo đúng thuật toán và phiên bản đang chạy. Không có một con số TTL nào tự chứng minh đúng một lần. Transaction timeout, HTTP timeout, deadline của task và thời gian shutdown là các giới hạn khác nhau.
+Choose parameters matching the active algorithm and version. No TTL number by itself proves exactly-once execution. Transaction timeouts, HTTP timeouts, task deadlines, and shutdown durations are distinct bounds.
 
-Khi nhận tín hiệu mất quyền, dừng nhận việc mới, kiểm tra cancellation ở ranh giới từng đơn vị công việc và giữ đường phục hồi cho kết quả chưa rõ. Một lần shutdown có kiểm soát giúp giảm cửa sổ lỗi nhưng không thay thế cơ chế chống lặp khi tiến trình bị dừng đột ngột.
+When receiving a leadership-loss signal, stop accepting new work, check cancellation at unit-of-work boundaries, and keep a recovery path for indeterminate results. A controlled shutdown narrows failure windows, yet does not replace deduplication when a process stops abruptly.
 
-### 9.3. RBAC và phạm vi khóa cần khớp giữa các replica
+### 9.3. RBAC and lock scope must match across replicas
 
-Các ứng viên phải dùng cùng namespace, tên resource và vai trò điều phối cho cùng công việc. Hai nhóm dùng khóa khác nhau có thể đều có leader hợp lệ nhưng cùng ghi vào một tập dữ liệu.
+Candidates must use the same namespace, resource name, and coordination role for the same job. Two groups using different locks can both have valid leaders while writing to the same dataset.
 
-Dùng ServiceAccount riêng và Role theo namespace, cấp đúng resource và verb mà implementation cần. Quyền cập nhật ConfigMap/Lease không đồng nghĩa quyền ghi dữ liệu nghiệp vụ. Nếu giới hạn `get/update` bằng `resourceNames`, lưu ý top-level `create` không được giới hạn theo tên theo cùng cách; có thể tạo trước resource khóa bằng quy trình triển khai nếu implementation hỗ trợ. [Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+Use a dedicated ServiceAccount and namespace-scoped Role granting the exact resources and verbs the implementation needs. Permission to update a ConfigMap/Lease does not mean permission to write business data. If restricting `get/update` with `resourceNames`, note top-level `create` cannot be restricted by name the same way; you can pre-create the lock resource during deployment if the implementation supports it. [Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Ví dụ lệnh quan sát cho cách triển khai ConfigMap, với các tên minh họa đã được thay bằng tên thực tế của môi trường:
+Example observation commands for a ConfigMap deployment, with illustrative names replaced by actual environment names:
 
 ```bash
 kubectl -n reports get configmap daily-report-leader -o yaml
@@ -461,42 +461,42 @@ kubectl -n reports get configmap daily-report-leader -o yaml
 kubectl auth can-i update configmaps/daily-report-leader --as=system:serviceaccount:reports:report-worker -n reports
 ```
 
-Lệnh `--as` cần quyền impersonation của người kiểm tra. Kết quả kiểm tra một verb chưa chứng minh toàn bộ quyền mà client cần đã đủ. Đối với implementation dùng Lease, kiểm tra đúng resource thuộc API group `coordination.k8s.io`.
+The `--as` flag requires impersonation permission for the inspector. Checking a single verb does not prove the entire permission set required by the client is sufficient. For implementations using Lease, check the exact resource in the `coordination.k8s.io` API group.
 
-### 9.4. Sức khỏe Pod và quan sát tác động
+### 9.4. Pod health and observing effects
 
-Một Pod khỏe và sẵn sàng nhận HTTP không đồng nghĩa được phép chạy tác vụ leader. Ngược lại, follower vẫn có thể phục vụ đọc hoặc API thông thường. Readiness cũng không tự dừng scheduler và không thu hồi được một yêu cầu đang thực thi.
+A Pod being healthy and ready to receive HTTP does not mean it is authorized to run leader tasks. Conversely, followers can still serve reads or regular APIs. Readiness also does not automatically stop schedulers and cannot retract an in-flight request.
 
-Log cần phân biệt:
+Logs should distinguish:
 
-- `operation_key`: một thao tác nghiệp vụ xuyên suốt các lần thử.
-- `attempt_id`: từng lần thử, có thể thay đổi.
-- `pod_uid`, vai trò và thế hệ chạy: nguồn thực thi.
-- Kết quả: tạo mới, đã tồn tại, rollback, chưa xác định hoặc bị fencing từ chối.
+- `operation_key`: one business operation across all attempts.
+- `attempt_id`: each individual attempt, which can change.
+- `pod_uid`, role, and execution generation: execution origin.
+- Outcome: created, already existed, rolled back, indeterminate, or rejected by fencing.
 
-Theo dõi cả số lần đổi leader, lỗi gia hạn/đọc khóa, độ tuổi công việc tồn, số lần chống lặp có hiệu lực, số yêu cầu bị từ chối và backlog outbox. Không dùng operation key làm nhãn metric có số lượng giá trị không giới hạn; đưa nó vào log hoặc trace.
+Monitor leader switches, lock renewal/read failures, pending job age, deduplication hits, rejected requests, and outbox backlog. Do not put operation keys as metric labels with unbounded cardinality; place them in logs or traces.
 
-Năm log “bắt đầu xử lý” có thể chỉ tương ứng một tác động commit. Một log “thành công” cũng có thể che một tác động bị lặp ở bên ngoài. Bằng chứng phải lấy từ bảng nghiệp vụ và trạng thái ở nơi nhận.
+Five "started processing" log lines can correspond to just one committed effect. A "succeeded" log can also mask a duplicated external effect. Evidence must come from business tables and target-system state.
 
-## 10. Thực hành kiểm chứng bằng các điểm lỗi
+## 10. Hands-on verification with fault injection points
 
-Chuẩn bị môi trường thử có ba replica, PostgreSQL dùng chung, nguồn công việc bền vững và một dịch vụ nhận giả lập có nhật ký tác động. Các lỗi dưới đây là tình huống cần chủ động tạo trong môi trường thử, không phải kết quả đã được chạy sẵn.
+Prepare a test environment with three replicas, shared PostgreSQL, a durable job source, and a mock receiving service with an effect log. The faults below are scenarios to actively inject in the test environment, not pre-run output.
 
-| Thí nghiệm | Cách tạo tình huống | Điều cần quan sát |
+| Experiment | How to create the scenario | What to observe |
 | --- | --- | --- |
-| Retry cùng khóa | Gọi service nhiều lần với cùng snapshot | Một báo cáo, một dấu hoàn tất, một hàng outbox |
-| Tranh chấp giữa Pod | Cho nhiều lời gọi đồng thời đi qua bean service với cùng khóa | Chỉ một lần trả tạo mới; các lần còn lại nhận đã có |
-| Chết giữa transaction | Dừng tiến trình sau insert dấu, trước commit | Không có dấu hoàn tất mồ côi được commit; retry tạo được báo cáo |
-| Mất phản hồi commit | Làm worker không nhận được kết quả sau khi DB đã commit | Retry nhận dữ liệu đã có, không tạo thêm báo cáo |
-| Lỗi sau publish | Dừng relay sau broker acknowledge, trước đánh dấu outbox | Có thể có nhiều lần giao nhưng consumer chỉ commit một tác động |
-| HTTP kết quả chưa rõ | Server giả lập commit rồi không trả response | Retry giữ nguyên idempotency key; server ghi một tác động |
-| Leader cũ quay lại | Trong mô hình có chuyển quyền theo hết hạn, trì hoãn A để B nhận quyền, rồi cho A tiếp tục | Tác động trùng bị chặn; nếu có fencing, yêu cầu cũ bị từ chối sau ranh giới kích hoạt |
-| Không có leader qua một kỳ | Dừng các ứng viên qua thời điểm đến hạn rồi khôi phục | Vòng quét tìm lại kỳ thiếu và hoàn tất nó |
-| Cùng khóa, khác đầu vào | Gửi lại ngày/khách hàng cũ với `itemCount` khác | Báo lỗi hợp đồng, không ghi đè kết quả cũ |
+| Retry same key | Call service multiple times with same snapshot | One report, one completion marker, one outbox row |
+| Cross-Pod contention | Send concurrent calls through the service bean with same key | Only one call returns created; others see already exists |
+| Crash mid-transaction | Stop process after inserting marker, before commit | No orphaned completion marker committed; retry creates report |
+| Lost commit response | Prevent worker from receiving response after DB commits | Retry sees existing data, creates no extra report |
+| Failure after publish | Stop relay after broker ack, before marking outbox | Multiple deliveries may occur yet consumer commits one effect |
+| Ambiguous HTTP outcome | Mock server commits then drops response | Retry preserves idempotency key; server records one effect |
+| Old leader returns | In an expiry-based handover model, stall A so B wins leadership, then resume A | Duplicate effect blocked; with fencing, stale request rejected past activation boundary |
+| No leader across a period | Stop candidates across due timestamp then restore | Scan loop finds missed period and completes it |
+| Same key, different input | Resubmit old date/customer with different `itemCount` | Raises contract error, does not overwrite old outcome |
 
-Thí nghiệm timeout nên kiểm soát rõ hai nhánh “chưa commit” và “đã commit nhưng mất phản hồi”. Chỉ tăng độ trễ ngẫu nhiên dễ khiến bạn không biết mình vừa kiểm tra nhánh nào.
+Timeout experiments should explicitly isolate the two branches: "not committed" and "committed but response lost." Simply adding random latency makes it easy to lose track of which branch was just tested.
 
-Với bộ dữ liệu thử chỉ gồm một thao tác, có thể kiểm tra:
+With a test dataset of a single operation, you can verify:
 
 ```sql
 SELECT operation_key, item_count
@@ -509,37 +509,37 @@ SELECT event_key, published_at
 FROM outbox_event;
 ```
 
-Với nhiều thao tác, lọc theo khóa mục tiêu và kiểm tra cả những khóa kỳ vọng nhưng chưa xuất hiện. Ràng buộc duy nhất có thể ngăn hàng trùng, nhưng không chỉ ra một công việc hoàn toàn bị bỏ sót.
+With multiple operations, filter by target keys and also check for expected keys that are missing. Unique constraints prevent duplicate rows, yet do not reveal an entirely missed job.
 
-Tiêu chí đạt phải nêu rõ phạm vi: một báo cáo commit cho khóa K; một tác động ở consumer cho event K; hoặc một thông báo được dịch vụ giả lập ghi nhận cho idempotency key K. Không gộp các phạm vi này thành một kết luận chung khi mới kiểm tra một bảng.
+Acceptance criteria must state the scope explicitly: one committed report for key K; one consumer effect for event K; or one notification recorded by the mock service for idempotency key K. Do not collapse these scopes into a single general claim when only one table was checked.
 
-## 11. Chọn tính năng cần cho triển khai
+## 11. Choosing features needed for deployment
 
-| Tình huống | Cơ chế nền tảng phù hợp | Vai trò của leader election |
+| Scenario | Appropriate platform mechanism | Role of leader election |
 | --- | --- | --- |
-| Chỉ một instance cần quét danh sách đến hạn để giảm tải | Nguồn công việc bền vững và service idempotent | Chọn người quét, giảm tranh chấp |
-| Nhiều worker xử lý các việc độc lập từ queue | Giao nhận, retry và chống lặp theo từng message/thao tác | Có thể không cần một leader chung |
-| Một tác động chỉ nằm trong PostgreSQL | Unique constraint và transaction | Hỗ trợ điều phối, không phải lớp bảo vệ cuối |
-| Gửi sự kiện sau khi ghi dữ liệu | Transactional outbox và consumer idempotent | Có thể điều phối relay, vẫn phải chấp nhận phát lại |
-| Gọi dịch vụ bên ngoài | Idempotency tại bên nhận, tra cứu và đối soát | Không thay thế hợp đồng của dịch vụ đích |
-| Chủ cũ có thể ghi đè trạng thái mới | Fencing được nơi nhận thực thi, kết hợp operation key | Cung cấp vòng đời điều phối để tích hợp giao thức |
-| Công việc định kỳ phù hợp mô hình Job | CronJob/Job và nghiệp vụ có khả năng chạy lại | Có thể bỏ scheduler leader trong ứng dụng |
+| Only one instance needs to scan due list to reduce load | Durable job source and idempotent service | Pick the scanner, reduce contention |
+| Multiple workers process independent items from a queue | Per-message/operation delivery, retry, and deduplication | A single global leader may be unnecessary |
+| Effect lives solely inside PostgreSQL | Unique constraint and transaction | Assists coordination, not the final protection layer |
+| Emit events after writing data | Transactional outbox and idempotent consumer | Can coordinate relay, still must tolerate redelivery |
+| Call external service | Receiver-side idempotency, lookup, and reconciliation | Does not replace the target service's contract |
+| Old owner might overwrite newer state | Receiver-enforced fencing combined with operation key | Provides coordination lifecycle to integrate the protocol |
+| Periodic task fits the Job model | CronJob/Job and re-runnable business logic | Can drop in-app leader scheduler |
 
-CronJob cũng không phải chứng minh đúng một lần: tài liệu Kubernetes nêu khả năng một thời điểm có hai Job hoặc không có Job và yêu cầu công việc có tính idempotent. Job cũng có thể khởi chạy cùng chương trình hai lần dù đặt parallelism và completions bằng một. [CronJob limitations](https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/#job-creation), [Jobs: Handling Pod and container failures](https://kubernetes.io/docs/concepts/workloads/controllers/job/#handling-pod-and-container-failures).
+CronJob also does not prove exactly-once execution: Kubernetes documentation notes the possibility of two Jobs or zero Jobs at a given time and requires Jobs to be idempotent. A Job can also launch the same program twice even with parallelism and completions set to one. [CronJob limitations](https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/#job-creation), [Jobs: Handling Pod and container failures](https://kubernetes.io/docs/concepts/workloads/controllers/job/#handling-pod-and-container-failures).
 
-Trong phạm vi tích hợp Spring với Kubernetes, DiscoveryClient và Spring Cloud LoadBalancer phục vụ tìm/chọn đích gọi; ConfigMap và Secret cung cấp dữ liệu cấu hình; Configuration Watcher hỗ trợ phản ứng với thay đổi cấu hình. Những chức năng đó không tạo transaction nghiệp vụ hay nhật ký chống lặp. Chỉ thêm thành phần giải quyết một nhu cầu cụ thể của triển khai.
+Within Spring's Kubernetes integration, `DiscoveryClient` and Spring Cloud LoadBalancer serve finding/selecting call targets; ConfigMap and Secret supply configuration data; Configuration Watcher helps react to config changes. Those features do not create business transactions or deduplication logs. Only add components that solve a concrete deployment need.
 
-## 12. Những điều phải chứng minh trước khi tuyên bố đúng một lần
+## 12. What must be proven before claiming exactly-once
 
-Một thiết kế có cơ sở cần trả lời được các câu hỏi:
+A well-founded design must answer these questions:
 
-1. Đơn vị nghiệp vụ cần bảo vệ là gì và operation key nào đại diện cho nó?
-2. Tác động nào nằm trong cùng transaction; tác động nào nằm ngoài?
-3. Khi tác động đã commit nhưng phản hồi bị mất, lần retry lấy lại kết quả bằng cách nào?
-4. Ràng buộc nào phân xử hai lời gọi cùng khóa ngay tại nơi ghi?
-5. Khi leader cũ quay lại, quyền ghi của nó được giới hạn ở đâu?
-6. Ai phát hiện và thử lại công việc bị bỏ dở hoặc bị lỡ lịch?
-7. Khi khóa chống lặp hết hạn hoặc dữ liệu được dọn, replay cũ sẽ được xử lý thế nào?
-8. Thử nghiệm đã xác minh dữ liệu ở nơi nhận, hay mới kiểm tra log leadership?
+1. What is the business unit being protected and which operation key represents it?
+2. Which effects fall inside the same transaction; which lie outside?
+3. When an effect commits but the response is lost, how does a retry retrieve the outcome?
+4. Which constraint arbitrates two concurrent calls with the same key right at the write target?
+5. When the old leader returns, where are its write rights bounded?
+6. Who detects and retries interrupted or missed-schedule work?
+7. When deduplication keys expire or data is pruned, how will old replays be handled?
+8. Did testing verify data at the receiver, or only check leadership logs?
 
-Leader election có giá trị khi cần một người điều phối. Bảo đảm cho kết quả đến từ định danh thao tác, trạng thái bền vững, ranh giới commit và quy tắc của nơi thực sự tạo tác động.
+Leader election is valuable when one coordinator is needed. Guarantees on outcomes come from operation identities, durable state, commit boundaries, and the rules of the system actually applying the effect.

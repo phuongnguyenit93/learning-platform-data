@@ -1,137 +1,137 @@
-# Cache, informer và phạm vi sử dụng theo loại client
+# Caches, Informers, and Usage Scope by Client Type
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Trong chương **Hiệu năng và độ bền** của module **SPRING_CLOUD_KUBERNETES**, bài này giải thích vì sao cùng một lời gọi `DiscoveryClient.getInstances("inventory")` có thể đọc dữ liệu trong bộ nhớ, gọi Kubernetes API hoặc gọi một Discovery Server. Hiểu đường đi thực tế giúp chọn cache đúng chỗ, giới hạn dữ liệu phải theo dõi và dự đoán điều gì xảy ra khi Pod hoặc kết nối tới control plane thay đổi.
+In the **Performance and Resilience** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson explains why the same call to `DiscoveryClient.getInstances("inventory")` might read from in-memory data, call the Kubernetes API, or call a Discovery Server. Understanding the actual execution path helps you place caches appropriately, limit the data being watched, and predict what happens when Pods or connectivity to the control plane change.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt informer cache, cache danh sách instance của Spring Cloud LoadBalancer và cấu hình đã nạp vào Spring Environment.
-- So sánh Fabric8, Kubernetes Java Client và HTTP DiscoveryClient theo vị trí truy vấn, cache và RBAC.
-- Giải thích initial sync, LIST/WATCH, reconnect, resync và nguy cơ dùng endpoint cũ.
-- Thiết kế phạm vi namespace, tài nguyên và quyền truy cập phù hợp với nhu cầu discovery hoặc cập nhật ConfigMap/Secret.
-- Lập phép đo kiểm tra cả chi phí API lẫn tốc độ loại bỏ instance không còn phục vụ.
+- Distinguish the informer cache, Spring Cloud LoadBalancer's instance list cache, and configuration loaded into the Spring Environment.
+- Compare Fabric8, Kubernetes Java Client, and HTTP DiscoveryClient by query location, cache, and RBAC.
+- Explain initial sync, LIST/WATCH, reconnect, resync, and the risk of using stale endpoints.
+- Design namespace scope, resources, and access permissions aligned with discovery or ConfigMap/Secret update needs.
+- Set up measurements that evaluate both API cost and how quickly non-serving instances are removed.
 
-**Mốc triển khai:** các đối chiếu implementation và ví dụ cấu hình dưới đây dùng **Spring Cloud Kubernetes 3.3.3**, discovery dựa trên **Endpoints**, cùng Spring Cloud Commons 4.3.x trong một release train tương thích. Đây là mốc để kiểm chứng hành vi, không phải khuyến nghị nâng/hạ phiên bản dự án. Khi dùng nhánh khác, đối chiếu lại implementation, metadata cấu hình và BOM; không suy ra cơ chế cache chỉ từ tên thư viện client.
+**Baseline version:** the implementation comparisons and configuration examples below use **Spring Cloud Kubernetes 3.3.3**, **Endpoints**-based discovery, and Spring Cloud Commons 4.3.x within a compatible release train. This is a baseline for verifying behavior, not a recommendation to upgrade or downgrade a project's version. When using another branch, re-check the implementation, configuration metadata, and BOM; do not infer caching behavior solely from the client library name.
 
-Kiến thức cần có: Kubernetes Service, Pod readiness, namespace, ServiceAccount/RoleBinding và cách thêm starter qua Spring Cloud BOM. Bạn không cần tự viết informer để sử dụng discovery được Spring Cloud Kubernetes tự cấu hình.
+Prerequisites: Kubernetes Services, Pod readiness, namespaces, ServiceAccount/RoleBinding, and adding starters via the Spring Cloud BOM. You do not need to write informers manually to use discovery auto-configured by Spring Cloud Kubernetes.
 
-## 1. Bắt đầu từ đường đi của một yêu cầu
+## 1. Start from the Path of a Request
 
-Giả sử `orders` cần gọi `inventory`. Có hai câu hỏi độc lập:
+Suppose `orders` needs to call `inventory`. There are two independent questions:
 
-1. **Chọn địa chỉ:** lấy danh sách instance nào và chọn địa chỉ nào?
-2. **Gửi yêu cầu:** kết nối HTTP tới địa chỉ được chọn có thành công không?
+1. **Address selection:** which instance list is fetched and which address is chosen?
+2. **Sending the request:** does the HTTP connection to the chosen address succeed?
 
-Cache discovery tác động trực tiếp tới câu hỏi thứ nhất. Một danh sách đọc rất nhanh vẫn có thể chứa Pod IP đã bị thay thế; một danh sách mới cũng không bảo đảm yêu cầu nghiệp vụ thành công.
+The discovery cache directly affects the first question. A list read very quickly can still contain a Pod IP that has already been replaced; conversely, a fresh list does not guarantee the business request will succeed.
 
 ```mermaid
 flowchart LR
-    R[orders nhận yêu cầu] --> LB[Spring Cloud LoadBalancer]
-    LB --> C{Có cache instance?}
-    C -->|Có dữ liệu còn hiệu lực| S[Chọn ServiceInstance]
-    C -->|Không có| D[DiscoveryClient]
-    D --> P{Implementation và phiên bản}
-    P --> F[Truy vấn Kubernetes API]
-    P --> I[Đọc informer cache cục bộ]
-    P --> H[Gọi HTTP Discovery Server]
+    R[orders receives request] --> LB[Spring Cloud LoadBalancer]
+    LB --> C{Instance cache available?}
+    C -->|Valid data exists| S[Select ServiceInstance]
+    C -->|None| D[DiscoveryClient]
+    D --> P{Implementation and version}
+    P --> F[Query Kubernetes API]
+    P --> I[Read local informer cache]
+    P --> H[Call HTTP Discovery Server]
     F --> S
     I --> S
     H --> S
-    S --> B[Gọi inventory]
+    S --> B[Call inventory]
 ```
 
-Sơ đồ mô tả các khả năng kiến trúc. Việc một nhánh thực sự được dùng phụ thuộc starter, auto-configuration và chuỗi `ServiceInstanceListSupplier` đang chạy.
+This diagram illustrates architectural possibilities. Which branch is actually taken depends on the starter, auto-configuration, and active `ServiceInstanceListSupplier` chain.
 
-Ví dụ suy luận: nếu tăng tải nghiệp vụ từ 100 lên 1.000 yêu cầu/giây mà số GET/LIST tới Kubernetes API cũng tăng gần tương ứng, hãy tìm đường truy vấn trực tiếp chưa được cache. Nếu API traffic gần như giữ nguyên nhưng heap tăng theo số Service/endpoint trong cluster, hãy kiểm tra phạm vi informer và số bản sao cache.
+Reasoning example: if business traffic increases from 100 to 1,000 requests/second and GET/LIST calls to the Kubernetes API increase roughly in proportion, look for an uncached direct query path. If API traffic stays nearly constant while heap grows with the number of Services/endpoints in the cluster, inspect the informer scope and the number of cache copies.
 
-## 2. Các lớp trạng thái thường bị gọi chung là cache
+## 2. State Layers Commonly Grouped Under "Cache"
 
-| Lớp | Nội dung được giữ | Cách thay đổi | Câu hỏi khi chẩn đoán |
+| Layer | Held contents | How it changes | Diagnostic question |
 | --- | --- | --- | --- |
-| Informer cache | Bản sao resource như Service, Endpoints trong tiến trình | Đồng bộ ban đầu rồi nhận thay đổi qua watch | Cache đã sync chưa, watch còn hoạt động không? |
-| Cache của LoadBalancer | Danh sách `ServiceInstance` theo service ID | Hết hạn hoặc cơ chế làm mới/loại bỏ của supplier thực tế | Danh sách cũ còn sống ở lớp này bao lâu? |
-| Spring Environment và bean cấu hình | Giá trị đã đọc từ nguồn cấu hình | Nạp lại nguồn và refresh/rebind hoặc khởi động lại phù hợp | Bean sử dụng đã nhận giá trị mới chưa? |
-| Cache nghiệp vụ tự xây dựng | Giá, tồn kho hoặc kết quả xử lý | Quy tắc của ứng dụng | Có vô tình nhầm với trạng thái discovery không? |
+| Informer cache | In-process copy of resources such as Services and Endpoints | Initial sync followed by updates via watch | Has the cache synced, and is the watch still active? |
+| LoadBalancer cache | List of `ServiceInstance` keyed by service ID | Expiration or refresh/eviction mechanism of the active supplier | How long does a stale list stay alive in this layer? |
+| Spring Environment and config beans | Values read from configuration sources | Source reload and appropriate refresh/rebind or restart | Have consuming beans received the new value? |
+| Custom business cache | Prices, inventory, or processing results | Application rules | Is it accidentally confused with discovery state? |
 
-Các lớp này có khóa, vòng đời và tiêu chí đúng khác nhau. Tăng TTL cache nghiệp vụ không sửa được watch discovery bị mất. Giảm TTL LoadBalancer cũng không khởi động lại informer đang lỗi RBAC.
+These layers have different keys, lifecycles, and correctness criteria. Increasing a business cache TTL will not fix a broken discovery watch. Decreasing LoadBalancer TTL will not restart an informer failing on RBAC.
 
-Đặc biệt, informer cache không cần `@EnableCaching` hay một `CacheManager` của Spring để tồn tại. Một cấu hình `spring.cache.*` cũng không mặc nhiên điều khiển bộ nhớ mà thư viện Kubernetes client dùng cho informer.
+Specifically, an informer cache does not require `@EnableCaching` or a Spring `CacheManager` to exist. Likewise, `spring.cache.*` settings do not automatically control the memory used by the Kubernetes client library for informers.
 
-## 3. Informer hoạt động như thế nào?
+## 3. How Does an Informer Work?
 
-### 3.1. Đồng bộ bản sao thay vì đọc toàn bộ mỗi lần
+### 3.1. Syncing a Local Copy Instead of Reading Everything Every Time
 
-Mô hình phổ biến là đọc tập resource ban đầu, giữ trạng thái cùng `resourceVersion`, sau đó nhận thay đổi qua WATCH để cập nhật bản sao. Khi lịch sử watch không còn khả dụng, client phải phục hồi trạng thái, thường bằng cách list lại rồi tiếp tục watch. Kubernetes có thể trả `410 Gone` cho phiên bản quá cũ; `resourceVersion` là giá trị opaque, không phải timestamp để ứng dụng tự trừ hoặc so sánh số học. Xem [Kubernetes API Concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/).
+The standard model reads an initial set of resources, stores state along with `resourceVersion`, and then receives changes over WATCH to update the local copy. When watch history is no longer available, the client must recover state, typically by relisting and then resuming the watch. Kubernetes may return `410 Gone` for a version that is too old; `resourceVersion` is an opaque value, not a timestamp for applications to subtract or compare numerically. See [Kubernetes API Concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/).
 
 ```mermaid
 sequenceDiagram
-    participant A as Ứng dụng
-    participant I as Informer và cache
+    participant A as Application
+    participant I as Informer and cache
     participant K as Kubernetes API
-    I->>K: LIST trong phạm vi được cấu hình
-    K-->>I: Trạng thái ban đầu và resourceVersion
-    I->>I: Nạp cache, hoàn tất initial sync
-    I->>K: WATCH từ resourceVersion phù hợp
-    A->>I: getInstances qua lister
-    I-->>A: Snapshot hiện có
-    K-->>I: Resource được thêm, sửa hoặc xóa
-    I->>I: Cập nhật cache
-    Note over I,K: Nếu watch gián đoạn, client reconnect hoặc đồng bộ lại
+    I->>K: LIST within configured scope
+    K-->>I: Initial state and resourceVersion
+    I->>I: Populate cache, complete initial sync
+    I->>K: WATCH from appropriate resourceVersion
+    A->>I: getInstances via lister
+    I-->>A: Current snapshot
+    K-->>I: Resource added, modified, or deleted
+    I->>I: Update cache
+    Note over I,K: If watch is interrupted, client reconnects or resynchronizes
 ```
 
-Đây là mô hình giải thích LIST/WATCH truyền thống; chi tiết khởi tạo stream có thể thay đổi theo phiên bản client và Kubernetes API. Không viết mã nghiệp vụ phụ thuộc vào số lượng kết nối hay trình tự callback chính xác của sơ đồ.
+This is the traditional LIST/WATCH explanatory model; stream initialization details can vary by client library and Kubernetes API version. Do not write business code that depends on exact connection counts or the exact callback sequence shown in the diagram.
 
-### 3.2. Ba thuật ngữ phải tách riêng
+### 3.2. Three Terms That Must Be Separated
 
-- **Initial sync:** informer đã nạp được trạng thái khởi đầu. Nó trả lời câu hỏi ứng dụng có thể bắt đầu đọc một tập dữ liệu có ý nghĩa hay chưa.
-- **Relist:** đọc lại resource từ API để phục hồi hoặc tái lập trạng thái khi cần.
-- **Resync:** tùy implementation, đưa các object đã biết qua luồng xử lý lại. Không được coi chu kỳ resync là cam kết cứ mỗi chu kỳ sẽ tải mới mọi object từ API.
+- **Initial sync:** the informer has loaded its starting state. It answers whether the application can begin reading a meaningful dataset.
+- **Relist:** re-reading resources from the API to recover or rebuild state when needed.
+- **Resync:** depending on implementation, passing already-known objects back through the processing pipeline. Do not treat a resync period as a guarantee that all objects are re-downloaded from the API on every interval.
 
-`hasSynced()` không chứng minh dữ liệu luôn mới về sau. Một cache đã sync có thể tiếp tục chứa trạng thái cuối cùng trong khi đường kết nối bị lỗi. Tương tự, namespace yên lặng không có sự kiện mới cũng không chứng minh watch đã chết; cần quan sát lỗi, reconnect và trạng thái kết nối.
+`hasSynced()` does not prove data will remain fresh afterward. A synced cache can continue holding the last known state while the connection is broken. Similarly, a quiet namespace with no new events does not prove a watch is dead; observe errors, reconnects, and connection state.
 
-Về thiết kế, hãy coi informer là một bản sao **nhất quán cuối cùng**. Nếu hai resource thay đổi gần nhau, không giả định hai cache cập nhật cùng thời điểm như một giao dịch. Handler tự viết nên xử lý lặp an toàn, thực hiện công việc nặng qua hàng đợi có giới hạn và đọc lại trạng thái hiện tại khi xử lý. Tránh tạo informer hoặc client mới cho từng HTTP request.
+By design, treat an informer as an **eventually consistent** copy. If two resources change close together, do not assume both caches update atomically as a transaction. Custom handlers should be idempotent, offload heavy work via a bounded queue, and re-read current state when processing. Avoid creating new informers or clients per HTTP request.
 
-### 3.3. Shared informer chia sẻ trong phạm vi nào?
+### 3.3. What Scope Does a Shared Informer Share?
 
-Từ `shared` thường chỉ việc dùng chung một cơ chế theo dõi/cache phù hợp trong một tiến trình và factory, không tạo một cache dùng chung tự động cho mọi Pod. Cần kiểm tra tài nguyên, namespace và selector thực tế có cùng phạm vi hay không trước khi kết luận hai người tiêu thụ dùng chung một watch.
+The word `shared` usually refers to sharing a matching watch/cache mechanism within a single process and factory, not automatically creating a cache shared across all Pods. Verify whether actual resources, namespaces, and selectors share the same scope before concluding two consumers share one watch.
 
-Nếu 40 replica đều bật discovery trực tiếp với informer, hãy dự trù 40 tập trạng thái cục bộ. Tăng số replica của ứng dụng có thể tăng cả heap tổng lẫn fan-out sự kiện từ API, ngay cả khi mỗi lần `getInstances()` không gọi mạng.
+If 40 replicas each enable direct discovery with an informer, budget for 40 local state copies. Scaling application replicas can increase both aggregate heap and event fan-out from the API, even when individual `getInstances()` calls make no network requests.
 
-## 4. Phạm vi theo từng loại client
+## 4. Scope by Client Type
 
-### 4.1. Bảng đối chiếu cho mốc 3.3.3
+### 4.1. Comparison Table for the 3.3.3 Baseline
 
-| Lựa chọn discovery | Đường đọc chính trong ví dụ Endpoints | Cache/watch nằm ở đâu? | Hệ quả cần đo |
+| Discovery option | Primary read path in Endpoints example | Where does cache/watch live? | Consequences to measure |
 | --- | --- | --- | --- |
-| Fabric8, starter `spring-cloud-starter-kubernetes-fabric8` | Discovery implementation truy vấn qua Fabric8 client | Không tự suy ra informer cache cho discovery chỉ vì Fabric8 hỗ trợ informer | Tần suất truy vấn API có thể tăng theo số lần discovery được gọi |
-| Kubernetes Java Client, starter `spring-cloud-starter-kubernetes-client` | `KubernetesInformerDiscoveryClient` đọc Service/Endpoints qua lister | Informer/cache trong Pod ứng dụng | Chi phí đồng bộ ban đầu, bộ nhớ và độ trễ nhận sự kiện |
-| HTTP, starter `spring-cloud-starter-kubernetes-discoveryclient` | Ứng dụng hỏi Spring Cloud Kubernetes Discovery Server | Truy cập Kubernetes và trạng thái liên quan ở phía server; cache phía ứng dụng là lớp riêng | Độ trễ HTTP, khả dụng server và số yêu cầu từ mọi ứng dụng |
+| Fabric8, starter `spring-cloud-starter-kubernetes-fabric8` | Discovery implementation queries via Fabric8 client | Do not infer an informer cache for discovery just because Fabric8 supports informers | API query frequency can grow with discovery call frequency |
+| Kubernetes Java Client, starter `spring-cloud-starter-kubernetes-client` | `KubernetesInformerDiscoveryClient` reads Services/Endpoints via listers | Informer/cache inside the application Pod | Initial sync cost, memory, and event propagation latency |
+| HTTP, starter `spring-cloud-starter-kubernetes-discoveryclient` | Application queries Spring Cloud Kubernetes Discovery Server | Kubernetes access and related state on the server side; application-side cache is a separate layer | HTTP latency, server availability, and request load from all applications |
 
-Phần Fabric8 ở bảng được kiểm chứng từ [KubernetesDiscoveryClient 3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-fabric8-discovery/src/main/java/org/springframework/cloud/kubernetes/fabric8/discovery/KubernetesDiscoveryClient.java); phần Kubernetes Java Client từ [KubernetesInformerDiscoveryClient 3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-client-discovery/src/main/java/org/springframework/cloud/kubernetes/client/discovery/KubernetesInformerDiscoveryClient.java). Các starter và vị trí cấu hình cho HTTP client được mô tả trong [DiscoveryClient reference 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html).
+The Fabric8 row in the table is verified from [KubernetesDiscoveryClient 3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-fabric8-discovery/src/main/java/org/springframework/cloud/kubernetes/fabric8/discovery/KubernetesDiscoveryClient.java); the Kubernetes Java Client row from [KubernetesInformerDiscoveryClient 3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-client-discovery/src/main/java/org/springframework/cloud/kubernetes/client/discovery/KubernetesInformerDiscoveryClient.java). Starters and configuration locations for the HTTP client are described in [DiscoveryClient reference 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html).
 
-### 4.2. Fabric8: năng lực của thư viện khác với đường chạy discovery
+### 4.2. Fabric8: Library Capabilities Differ from the Discovery Execution Path
 
-Fabric8 có API phục vụ watch/informer, nhưng ứng dụng chỉ hưởng cache đó khi đường chạy thực sự sử dụng nó. Ở implementation Endpoints đang xét, `getInstances()` lấy endpoints và đọc Service qua client. Thêm cấu hình chờ informer không tự biến đường gọi này thành đọc cache.
+Fabric8 provides watch/informer APIs, but an application only benefits from that cache when the execution path actually uses it. In the Endpoints implementation examined here, `getInstances()` fetches endpoints and reads Services via the client. Adding informer wait settings does not automatically turn this call path into a cache read.
 
-Với ứng dụng dùng Fabric8 ở mốc này, cache LoadBalancer có thể giảm số lần truy vấn discovery từ các lời gọi qua LoadBalancer. Một endpoint chẩn đoán tự gọi `DiscoveryClient` vẫn có thể đi thẳng tới API và bỏ qua cache đó. Do vậy, luôn đo đúng đường gọi mà tải sản xuất sử dụng.
+For an application using Fabric8 at this baseline, LoadBalancer caching can reduce discovery query counts for calls routed through LoadBalancer. A diagnostic endpoint calling `DiscoveryClient` directly may still go straight to the API and bypass that cache. Always measure the exact call path used by production traffic.
 
-### 4.3. Kubernetes Java Client: lister đọc bản sao cục bộ
+### 4.3. Kubernetes Java Client: Listers Read a Local Copy
 
-Trong đường Endpoints của mốc này, auto-configuration tạo informer cho Service/Endpoints và lister tương ứng. Có thể đối chiếu [KubernetesClientInformerAutoConfiguration 3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-client-discovery/src/main/java/org/springframework/cloud/kubernetes/client/discovery/KubernetesClientInformerAutoConfiguration.java).
+In the Endpoints path at this baseline, auto-configuration creates informers for Services/Endpoints and corresponding listers. You can cross-check [KubernetesClientInformerAutoConfiguration 3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-client-discovery/src/main/java/org/springframework/cloud/kubernetes/client/discovery/KubernetesClientInformerAutoConfiguration.java).
 
-Không nên mở rộng nhận xét đó thành “mọi thao tác của ứng dụng đều không gọi API”. Chẳng hạn, bật bổ sung metadata Pod có thể tạo thêm truy cập lấy Pod; ConfigMap/Secret và health contributor cũng có đường đọc riêng. Khi lập ngân sách API, liệt kê các tính năng đang bật thay vì chỉ đếm `getInstances()`.
+Do not overgeneralize that to "no application operation ever calls the API." For example, enabling Pod metadata enrichment can add Pod lookups; ConfigMaps/Secrets and health contributors also have separate read paths. When building an API budget, list all enabled features rather than counting only `getInstances()`.
 
-Một cache đã có dữ liệu giúp giảm phụ thuộc tức thời vào control plane cho các lần đọc sau. Nó không cung cấp dữ liệu bền qua restart Pod và không bảo đảm việc chọn địa chỉ vẫn đúng trong một sự cố mạng kéo dài.
+A populated cache reduces immediate reliance on the control plane for subsequent reads. It does not persist data across Pod restarts and does not guarantee address selection remains accurate during an extended network outage.
 
-### 4.4. HTTP client: dời điểm truy cập, thêm một dependency
+### 4.4. HTTP Client: Move the Access Point, Add a Dependency
 
-Ứng dụng chỉ dùng HTTP discovery có thể không cần quyền Kubernetes API **cho riêng chức năng discovery**. Namespace và bộ lọc discovery phải cấu hình ở Discovery Server. Nếu chính ứng dụng còn đọc ConfigMap/Secret qua API, quyền của những chức năng đó vẫn cần được xét riêng.
+An application using only HTTP discovery may not need Kubernetes API permissions **for discovery alone**. Discovery namespaces and filters must be configured on the Discovery Server. If the application itself also reads ConfigMaps/Secrets via the API, permissions for those features still need separate evaluation.
 
-Ví dụ hai phía, dùng server 3.3.3 tương ứng:
+Two-sided example, using the corresponding 3.3.3 server:
 
 ```yaml
-# Phía ứng dụng HTTP discovery
+# HTTP discovery application side
 spring:
   cloud:
     kubernetes:
@@ -140,7 +140,7 @@ spring:
 ```
 
 ```yaml
-# Đoạn env trong Deployment của Discovery Server
+# Env snippet in the Discovery Server Deployment
 env:
   - name: SPRING_CLOUD_KUBERNETES_DISCOVERY_ALL_NAMESPACES
     value: "false"
@@ -148,29 +148,29 @@ env:
     value: shop
 ```
 
-Service `discovery-server` và port `80` là giả định của ví dụ, phải khớp manifest thực tế. Tập trung discovery có thể giảm số tiến trình trực tiếp giữ kết nối Kubernetes, nhưng mọi ứng dụng lại phụ thuộc vào server, đường mạng tới server và khả năng xử lý tải tập trung của nó. Đừng triển khai server chỉ để mặc định rằng cache sẽ tốt hơn.
+The `discovery-server` Service and port `80` are example assumptions that must match actual manifests. Centralizing discovery can reduce the number of processes directly holding Kubernetes connections, yet every application now depends on the server, the network path to it, and its capacity to handle centralized load. Do not deploy the server simply assuming caching will automatically be better.
 
-## 5. Giới hạn phạm vi trước khi tăng cache
+## 5. Limit Scope Before Growing Caches
 
-Chi phí giữ trạng thái có thể ước lượng bằng mô hình:
+The cost of holding state can be estimated with the model:
 
 ```text
-Bộ nhớ tổng gần đúng
-  ≈ số replica × tổng(object được giữ × kích thước object trong heap)
-    + index, hàng đợi và cấu trúc phụ trợ
+Approximate total memory
+  ≈ replica count × sum(retained objects × heap size per object)
+    + indexes, queues, and supporting structures
 
-Chi phí khởi động gần đúng
-  ≈ dữ liệu đồng bộ ban đầu × số replica khởi động cùng lúc
+Approximate startup cost
+  ≈ initial sync payload × replicas starting concurrently
 
-Chi phí sự kiện gần đúng
-  ≈ tốc độ thay đổi trong phạm vi × số người theo dõi phù hợp
+Approximate event cost
+  ≈ change rate in scope × matching watchers
 ```
 
-Đây là mô hình lập giả thuyết, không phải công thức tính RAM chính xác. JSON truyền trên mạng và Java object trong heap có kích thước khác nhau; số object không phản ánh đầy đủ số địa chỉ chứa trong một Endpoints.
+This is a hypothesis-building model, not an exact RAM calculation formula. Wire JSON and Java objects in the heap differ in size; object count does not fully reflect the number of addresses packed inside an Endpoints object.
 
-Ví dụ tự xây dựng: một ứng dụng chỉ cần namespace `shop`, nhưng cấu hình theo dõi 15 namespace có quy mô tương đương. Nếu mỗi namespace chứa 400 object quan tâm và có 30 replica, phạm vi rộng có thể khiến tổng số bản sao logic tăng từ khoảng `400 × 30 = 12.000` lên `15 × 400 × 30 = 180.000`. Selector, index và implementation có thể thay đổi số thực tế; phép tính giúp giải thích vì sao cần đo phạm vi.
+Constructed example: an application only needs the `shop` namespace, yet is configured to watch 15 namespaces of similar scale. If each namespace holds 400 objects of interest and there are 30 replicas, the broader scope can raise the total number of logical copies from roughly `400 × 30 = 12,000` to `15 × 400 × 30 = 180,000`. Selectors, indexes, and implementation details can change actual numbers; the calculation illustrates why scope must be measured.
 
-### 5.1. Namespace, nhãn và SpEL có tác dụng khác nhau
+### 5.1. Namespaces, Labels, and SpEL Have Different Effects
 
 ```yaml
 spring:
@@ -185,23 +185,23 @@ spring:
           discovery-scope: storefront
 ```
 
-Namespace giới hạn tập địa chỉ mà ứng dụng cần thấy. Nhãn biểu diễn nhóm Service theo mục đích. SpEL cung cấp lọc theo thuộc tính nhưng thường được đánh giá sau khi đã lấy object.
+Namespaces bound the set of addresses the application needs to see. Labels express Service groupings by purpose. SpEL provides attribute-based filtering but is typically evaluated after objects have already been fetched.
 
-**Điểm phụ thuộc implementation:** trong đường informer mặc định của Kubernetes Java Client 3.3.3 đang xét, informer nạp Service theo namespace rồi discovery kiểm tra nhãn trên dữ liệu lister. Vì vậy, không khẳng định `service-labels` luôn làm nhỏ informer cache hoặc giảm lưu lượng WATCH. Ngược lại, các hàm Fabric8 tương ứng có đường gửi label filter tới API; xem [Fabric8KubernetesDiscoveryClientUtils 3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-fabric8-discovery/src/main/java/org/springframework/cloud/kubernetes/fabric8/discovery/Fabric8KubernetesDiscoveryClientUtils.java).
+**Implementation-dependent note:** in the default Kubernetes Java Client 3.3.3 informer path examined here, the informer loads Services by namespace and discovery then checks labels against lister data. Therefore, do not claim `service-labels` always shrinks the informer cache or reduces WATCH traffic. Conversely, the corresponding Fabric8 utilities have a path that sends label filters to the API; see [Fabric8KubernetesDiscoveryClientUtils 3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-fabric8-discovery/src/main/java/org/springframework/cloud/kubernetes/fabric8/discovery/Fabric8KubernetesDiscoveryClientUtils.java).
 
-Khi muốn chứng minh bộ lọc tiết kiệm tài nguyên, kiểm tra selector trên yêu cầu LIST/WATCH và số object thực sự trong cache. Danh sách kết quả discovery ngắn hơn chưa đủ làm bằng chứng.
+To prove a filter saves resources, inspect the selectors on LIST/WATCH requests and the actual object count in cache. A shorter discovery result list alone is insufficient proof.
 
-Không bật đồng thời nhiều chế độ namespace rồi dựa vào một thứ tự ưu tiên nhớ từ phiên bản khác. Trong ví dụ, đặt rõ `all-namespaces: false` và chỉ liệt kê namespace cần thiết.
+Do not enable multiple namespace modes simultaneously and rely on a precedence order remembered from another version. In the example, explicitly set `all-namespaces: false` and list only the required namespaces.
 
-### 5.2. EndpointSlice là lựa chọn resource, không phải công tắc cache
+### 5.2. EndpointSlice Is a Resource Choice, Not a Cache Switch
 
-Ở cấu hình discovery hỗ trợ, `spring.cloud.kubernetes.discovery.use-endpoint-slices=true` chuyển sang đường EndpointSlice; phải kiểm tra implementation tương ứng và quyền `discovery.k8s.io/endpointslices`. EndpointSlice chia tập endpoint thành nhiều object nhằm hỗ trợ quy mô lớn. Việc chuyển đổi không xóa nhu cầu đo số địa chỉ, payload và tốc độ hội tụ. Xem [EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
+In supported discovery configurations, `spring.cloud.kubernetes.discovery.use-endpoint-slices=true` switches to the EndpointSlice path; verify the corresponding implementation and `discovery.k8s.io/endpointslices` permissions. EndpointSlice splits endpoint sets across multiple objects to support large scale. Switching does not remove the need to measure address counts, payloads, and convergence speed. See [EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
 
-Đừng chỉ thay tên resource trong Role rồi coi triển khai đã chuyển hoàn toàn. Kiểm tra cấu hình có được bind, class discovery/supplier nào được tạo và yêu cầu API nào thực sự xuất hiện. Bài thực hành sau giữ Endpoints để so sánh các biến một cách nhất quán.
+Do not simply change the resource name in a Role and consider the migration complete. Verify that the configuration binds, which discovery/supplier classes are created, and which API requests actually occur. The hands-on section below keeps Endpoints to compare variables consistently.
 
-## 6. Chờ cache sẵn sàng và xử lý lúc khởi động
+## 6. Waiting for Cache Readiness and Startup Handling
 
-Với Kubernetes Java Client 3.3.3, có thể thể hiện chính sách khởi động rõ ràng:
+With Kubernetes Java Client 3.3.3, you can express an explicit startup policy:
 
 ```yaml
 spring:
@@ -212,29 +212,29 @@ spring:
         cache-loading-timeout-seconds: 60
 ```
 
-`wait-cache-ready` và timeout trên được công bố trong [Common application properties 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/appendix.html). Chúng liên quan việc chờ cache ban đầu ở implementation sử dụng chúng; không phải TTL và không phải giới hạn tuổi dữ liệu khi ứng dụng đã chạy.
+`wait-cache-ready` and the timeout above are documented in [Common application properties 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/appendix.html). They govern waiting for the initial cache in implementations that use them; they are not a TTL and not an age limit once the application is running.
 
-Khi hết hạn mà cache chưa sẵn sàng, đường khởi tạo có thể làm startup thất bại nếu bắt buộc chờ thành công. Tắt yêu cầu này cho phép đi tiếp sau khi chờ thất bại, nhưng không sinh ra danh sách endpoint hợp lệ. Đối chiếu [logic khởi tạo informer 3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-client-discovery/src/main/java/org/springframework/cloud/kubernetes/client/discovery/KubernetesDiscoveryClientUtils.java).
+When the timeout expires before the cache is ready, the initialization path may fail startup if waiting is required to succeed. Disabling this requirement allows startup to proceed after a wait failure, but does not produce a valid endpoint list. Cross-check [informer initialization logic 3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-client-discovery/src/main/java/org/springframework/cloud/kubernetes/client/discovery/KubernetesDiscoveryClientUtils.java).
 
-Hãy phân biệt ba tình huống vận hành:
+Distinguish three operational situations:
 
-| Tình huống | Rủi ro | Chính sách cần quyết định |
+| Situation | Risk | Policy decision needed |
 | --- | --- | --- |
-| Pod mới, chưa từng sync được | Danh sách rỗng hoặc không đầy đủ ngay từ đầu | Chưa nhận lưu lượng cần discovery; sửa kết nối/quyền trước |
-| Pod đang chạy, watch gián đoạn | Vẫn đọc nhanh nhưng trạng thái có thể cũ dần | Theo dõi mất cập nhật và giới hạn chấp nhận theo SLO |
-| Service thực sự không có endpoint ready | Cache có thể hoàn toàn đúng khi trả rỗng | Trả lỗi phù hợp, fallback có ý nghĩa hoặc chờ phục hồi có giới hạn |
+| New Pod, never synced yet | Empty or incomplete list from the start | Do not accept traffic requiring discovery yet; fix connectivity/permissions first |
+| Running Pod, watch interrupted | Still reads fast, but state may grow stale | Monitor lost updates and set acceptable staleness limits per SLO |
+| Service genuinely has no ready endpoints | Cache may be completely accurate returning empty | Return an appropriate error, meaningful fallback, or bounded wait for recovery |
 
-Startup probe giúp dành thời gian cho quá trình khởi động; readiness xác định Pod có nhận lưu lượng hay không. Liveness nên phản ánh khả năng tiến trình tự tiếp tục làm việc. Gắn mọi lỗi API tạm thời vào liveness có thể tạo đợt restart đồng loạt, kéo theo nhiều lần đồng bộ ban đầu hơn. Ý nghĩa các probe được giải thích trong [Kubernetes probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
+A startup probe gives startup time to complete; readiness determines whether the Pod receives traffic. Liveness should reflect whether the process itself can continue operating. Tying every transient API error to liveness can trigger simultaneous restart waves, causing even more initial syncs. Probe semantics are explained in [Kubernetes probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
 
-Ứng dụng cần tự xác định readiness phù hợp nếu muốn ràng buộc bằng trạng thái discovery; chỉ khai báo HTTP path probe không tự tạo phép kiểm tra tuổi cache.
+Applications must define appropriate readiness checks if they want to tie readiness to discovery state; merely declaring an HTTP probe path does not automatically create a cache-age check.
 
-## 7. Quyết định có cần cache LoadBalancer
+## 7. Deciding Whether LoadBalancer Caching Is Needed
 
-Spring Cloud LoadBalancer có lớp cache danh sách instance riêng, TTL cấu hình bằng `spring.cloud.loadbalancer.cache.ttl`; tài liệu Commons 4.3 nêu TTL mặc định 35 giây. Nếu DiscoveryClient đã cache, cần cân nhắc tắt cache LoadBalancer để tránh giữ thêm một snapshot. Xem [LoadBalancer caching 4.3](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/loadbalancer.html#loadbalancer-caching).
+Spring Cloud LoadBalancer has its own instance list cache, with TTL configured via `spring.cloud.loadbalancer.cache.ttl`; Commons 4.3 docs state a default TTL of 35 seconds. If DiscoveryClient already caches, consider disabling LoadBalancer caching to avoid holding an extra snapshot. See [LoadBalancer caching 4.3](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/loadbalancer.html#loadbalancer-caching).
 
-### 7.1. Trường hợp informer đã cung cấp dữ liệu cục bộ
+### 7.1. When an Informer Already Supplies Local Data
 
-Cấu hình khởi điểm cho **Kubernetes Java Client với đường informer đã xác nhận**:
+Starting configuration for **Kubernetes Java Client with a verified informer path**:
 
 ```yaml
 spring:
@@ -244,11 +244,11 @@ spring:
         enabled: false
 ```
 
-Lý do thiết kế là giảm một lớp có thể giữ địa chỉ cũ sau khi informer đã nhận thay đổi. Hãy xác nhận chuỗi supplier thực tế: cấu hình riêng cho từng client hoặc supplier tự tạo có thể làm đường chạy khác với auto-configuration mặc định.
+The design rationale is to remove a layer that could retain stale addresses after the informer has received updates. Confirm the actual supplier chain: per-client configurations or custom suppliers can make the execution path differ from default auto-configuration.
 
-### 7.2. Trường hợp discovery cần gọi mạng
+### 7.2. When Discovery Requires Network Calls
 
-Với Fabric8 ở mốc đang xét hoặc HTTP client gọi server, có thể thử một TTL ngắn rồi đo tải và độ trễ hội tụ:
+With Fabric8 at this baseline or an HTTP client calling a server, you can test a short TTL and then measure load and convergence latency:
 
 ```yaml
 spring:
@@ -259,46 +259,46 @@ spring:
         ttl: 5s
 ```
 
-`5s` là giá trị thử nghiệm, không phải giá trị tối ưu chung. Nếu mỗi cache giữ một service đang được gọi liên tục, 60 replica với TTL 5 giây có thể tạo cỡ 12 lượt nạp danh sách/giây trong mô hình lý tưởng. Không đồng nhất con số này với 12 Kubernetes API request: mỗi lượt nạp có thể phát sinh nhiều API request hoặc chỉ là một HTTP request tới server.
+`5s` is an experimental value, not a universal optimum. If each cache holds a service receiving continuous traffic, 60 replicas with a 5-second TTL can generate roughly 12 list refreshes/second in an ideal model. Do not equate this figure with 12 Kubernetes API requests: each refresh may generate multiple API requests or just one HTTP request to a server.
 
-Ví dụ độ cũ: Pod A bị loại lúc `t0`; informer phản ánh thay đổi lúc `t1`; LoadBalancer vừa cache snapshot cũ trước `t1`. Nó vẫn có thể chọn A đến khi snapshot hết hiệu lực hoặc bị loại bỏ theo cơ chế thực tế. Do đó:
+Staleness example: Pod A is removed at `t0`; the informer reflects the change at `t1`; LoadBalancer happened to cache the old snapshot just before `t1`. It can still pick A until the snapshot expires or is invalidated according to the active mechanism. Therefore:
 
 ```text
-Độ trễ ứng dụng ngừng chọn địa chỉ cũ
-  ≈ độ trễ nhận thay đổi ở nguồn discovery
-    + thời gian snapshot phía trên còn được sử dụng
-    + thời gian lập lịch và chọn instance
+Delay until application stops picking stale address
+  ≈ latency to receive change at discovery source
+    + remaining lifetime of the upstream snapshot
+    + scheduling and instance selection time
 ```
 
-Đây là mô hình suy luận, không phải giới hạn cứng. Watch mất kết nối có thể kéo dài thành phần đầu; event invalidation hoặc cấu hình supplier có thể rút ngắn thành phần thứ hai.
+This is a reasoning model, not a hard bound. A disconnected watch can lengthen the first term; event-based invalidation or supplier configuration can shorten the second term.
 
-Catalog Watch phát heartbeat là cơ chế khác với stream Kubernetes WATCH nuôi informer. Không dùng `catalog-services-watch-delay` làm TTL cache hay khoảng thời gian bảo đảm endpoint mới xuất hiện. Với HTTP discovery, catalog watch còn có cấu hình riêng ở cả client và server; khi cần dùng, đối chiếu đúng phiên bản trước khi bật.
+Catalog Watch heartbeat emission is a separate mechanism from the Kubernetes WATCH stream feeding informers. Do not use `catalog-services-watch-delay` as a cache TTL or as a guaranteed interval for new endpoints appearing. With HTTP discovery, catalog watch also has separate configuration on both client and server; when needed, verify against the exact version before enabling.
 
-## 8. ConfigMap, Secret và Configuration Watcher
+## 8. ConfigMap, Secret, and Configuration Watcher
 
-Discovery theo dõi địa chỉ phục vụ; Configuration Watcher theo dõi thay đổi nguồn cấu hình và phát thông báo refresh. Một cache Service/Endpoints không tự cập nhật Spring Environment.
+Discovery tracks serving addresses; Configuration Watcher tracks configuration source changes and emits refresh notifications. A Service/Endpoints cache does not automatically update the Spring Environment.
 
-Với ConfigMap/Secret được mount, file trong container có thể cập nhật trước hoặc sau thời điểm ứng dụng nhận thông báo. Cấu hình qua biến môi trường không tự thay đổi trong tiến trình đang chạy; mount bằng `subPath` cũng không nhận cập nhật ConfigMap như mount volume thông thường. Xem [ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
+For mounted ConfigMaps/Secrets, files inside the container may update before or after the application receives a notification. Configuration injected via environment variables does not change automatically in a running process; mounting via `subPath` also does not receive ConfigMap updates like a normal volume mount. See [ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-Trong **Configuration Watcher 3.3**, cần phân biệt:
+In **Configuration Watcher 3.3**, distinguish:
 
-- Nhãn `spring.cloud.kubernetes.config: "true"` hoặc `spring.cloud.kubernetes.secret: "true"` dùng để quyết định nguồn nào kích hoạt thông báo.
-- Cơ chế lọc informer của watcher là thiết lập riêng; tài liệu 3.3 mô tả `SPRING_CLOUD_KUBERNETES_CONFIG_INFORMER_ENABLED=TRUE` cùng nhãn `spring.cloud.kubernetes.config.informer.enabled: "true"`.
-- Namespace watcher được cấu hình bằng `SPRING_CLOUD_KUBERNETES_RELOAD_NAMESPACES_0` và các phần tử tiếp theo, không lấy từ danh sách namespace discovery của ứng dụng khác.
+- Labels `spring.cloud.kubernetes.config: "true"` or `spring.cloud.kubernetes.secret: "true"` determine which sources trigger notifications.
+- The watcher's informer filtering mechanism is a separate setting; 3.3 docs describe `SPRING_CLOUD_KUBERNETES_CONFIG_INFORMER_ENABLED=TRUE` along with the label `spring.cloud.kubernetes.config.informer.enabled: "true"`.
+- Watcher namespaces are configured via `SPRING_CLOUD_KUBERNETES_RELOAD_NAMESPACES_0` and subsequent entries, not inherited from another application's discovery namespace list.
 
-Nguồn đối chiếu: [Configuration Watcher 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html). Không mang nguyên các thiết lập này sang phiên bản khác mà chưa kiểm tra.
+Reference: [Configuration Watcher 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html). Do not carry these exact settings to another version without checking.
 
-Một quy trình cập nhật cần kiểm tra toàn bộ chuỗi: nguồn đổi → watcher nhận sự kiện → thông báo đến đúng ứng dụng/replica → ứng dụng đọc lại giá trị mới → bean sử dụng phản ánh giá trị đó. Đo thời gian đầu cuối thay vì chỉ đếm log sự kiện.
+An update workflow must verify the full chain: source changes → watcher receives event → notification reaches the right application/replicas → application reloads new value → consuming beans reflect that value. Measure end-to-end duration rather than just counting event logs.
 
-Ví dụ giả định: nhóm mong cấu hình có hiệu lực trong 20 giây nhưng file mount đôi khi cần 12 giây mới đổi. Gửi refresh ngay khi watcher nhận sự kiện có thể khiến ứng dụng đọc lại file cũ. Cần chọn delay dựa trên quan sát cụm, kiểm tra giá trị được dùng và có đường khôi phục khi refresh không đạt yêu cầu.
+Hypothetical example: the team expects configuration to take effect within 20 seconds, yet mounted files sometimes take 12 seconds to update. Sending refresh immediately when the watcher receives the event can cause applications to re-read the old file. Choose the delay based on cluster observation, verify the active value in use, and provide a recovery path when refresh falls short.
 
-Tính năng reload nội bộ với `spring.cloud.kubernetes.reload.*` đã được đánh dấu deprecated; [PropertySource Reload 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/propertysource-reload.html) hướng tới Configuration Watcher làm phương án thay thế. Không bật thêm reload nội bộ chỉ với mục đích “có informer”, vì nó mở một vòng đời theo dõi và refresh khác.
+In-process reload via `spring.cloud.kubernetes.reload.*` has been marked deprecated; [PropertySource Reload 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/propertysource-reload.html) points to Configuration Watcher as the replacement. Do not also enable in-process reload just to "have an informer," as it opens an additional watch and refresh lifecycle.
 
-Đối với Secret, tránh bật đọc/watch hàng loạt nếu ứng dụng chỉ cần một file mount và chấp nhận rollout khi đổi. Selector giúp giới hạn dữ liệu được yêu cầu trong một đường chạy, nhưng không thay thế phân quyền. Không ghi giá trị Secret vào log hoặc endpoint chẩn đoán cache.
+For Secrets, avoid enabling bulk read/watch if the application only needs a mounted file and tolerates a rollout on change. Selectors help limit requested data within a given path, but do not replace authorization. Never write Secret values to logs or cache diagnostic endpoints.
 
-## 9. RBAC phải khớp tài nguyên thực sự truy cập
+## 9. RBAC Must Match Resources Actually Accessed
 
-Ví dụ dưới đây dành cho ứng dụng `orders` ở namespace `shop`, discovery dùng Service/Endpoints. Nó tách quyền discovery và quyền đọc Pod theo tên để phục vụ phần tích hợp thông tin Pod nếu cần:
+The example below is for the `orders` application in the `shop` namespace, with discovery using Services/Endpoints. It separates discovery permissions from Pod read-by-name permissions to support Pod info integration if needed:
 
 ```yaml
 apiVersion: v1
@@ -335,13 +335,13 @@ roleRef:
   name: orders-discovery-reader
 ```
 
-Deployment của `orders` phải đặt `spec.template.spec.serviceAccountName: orders-discovery`. Nếu theo dõi namespace khác, tạo binding/quyền phù hợp ở namespace đích; việc thêm tên namespace vào cấu hình không tự cấp quyền.
+The `orders` Deployment must set `spec.template.spec.serviceAccountName: orders-discovery`. If watching other namespaces, create appropriate roles/bindings in the target namespaces; adding a namespace name to config does not automatically grant permissions.
 
-Role này không bao gồm ConfigMap/Secret. Khi chuyển sang EndpointSlice, bổ sung quyền phù hợp cho resource đó sau khi kiểm tra đường chạy. Khi bật tính năng cần list/watch Pod, quyền `get` Pod ở đây cũng chưa đủ.
+This Role excludes ConfigMaps/Secrets. When switching to EndpointSlice, add the appropriate permissions for that resource after checking the execution path. When enabling features that list/watch Pods, `get` on Pods here is also insufficient.
 
-`get`, `list`, `watch` là các quyền khác nhau. Một thử nghiệm GET thành công không chứng minh informer khởi tạo và theo dõi được. Kubernetes RBAC không xem label selector của ứng dụng là ranh giới bảo mật; các hạn chế bằng `resourceNames` đối với LIST/WATCH còn cần field selector phù hợp từ client. Xem [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+`get`, `list`, and `watch` are distinct permissions. A successful GET test does not prove an informer can initialize and watch. Kubernetes RBAC does not treat application label selectors as security boundaries; `resourceNames` restrictions on LIST/WATCH also require matching field selectors from the client. See [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Lệnh kiểm tra từ tài khoản quản trị được phép impersonate:
+Verification commands from an admin account permitted to impersonate:
 
 ```powershell
 kubectl auth can-i get services --namespace shop --as system:serviceaccount:shop:orders-discovery
@@ -351,17 +351,17 @@ kubectl auth can-i list endpoints --namespace shop --as system:serviceaccount:sh
 kubectl auth can-i watch endpoints --namespace shop --as system:serviceaccount:shop:orders-discovery
 ```
 
-Nếu tài khoản đang dùng không có quyền impersonate, lỗi của các lệnh `--as` không phải kết luận về quyền của ServiceAccount. Nhờ người quản trị kiểm tra hoặc sử dụng ngữ cảnh kiểm chứng được cấp hợp lệ.
+If the current account lacks impersonation permission, errors from `--as` commands are not conclusions about the ServiceAccount's permissions. Ask an administrator to check or use a properly authorized verification context.
 
-## 10. Thực hành: đo chi phí và độ trễ hội tụ
+## 10. Hands-On: Measuring Cost and Convergence Latency
 
-### 10.1. Điều kiện của bài thực hành
+### 10.1. Lab Prerequisites
 
-Dùng cluster thử nghiệm có namespace `shop`, Deployment `inventory` ban đầu 3 replica ready và một Service `inventory` chọn đúng các Pod đó, port có tên `http`. Có ứng dụng Spring Boot `orders` với web MVC và Actuator. Đây là các điều kiện môi trường cần chuẩn bị; các đoạn dưới bổ sung phần quan sát discovery, không phải manifest đầy đủ cho toàn bộ hệ thống.
+Use a test cluster with namespace `shop`, an `inventory` Deployment initially at 3 ready replicas, and an `inventory` Service selecting those Pods with a port named `http`. Have a Spring Boot `orders` application with Web MVC and Actuator. These are environmental prerequisites to prepare; the snippets below add discovery observability and are not complete manifests for the whole system.
 
-Thông qua BOM tương thích, chọn **một** starter discovery: Kubernetes Java Client hoặc Fabric8. Nếu kiểm tra đường LoadBalancer, thêm `org.springframework.cloud:spring-cloud-starter-loadbalancer` và HTTP client được tích hợp. Không thêm cả hai loại Kubernetes discovery starter để làm phép so sánh trong cùng một tiến trình.
+Using a compatible BOM, choose **one** discovery starter: Kubernetes Java Client or Fabric8. If testing the LoadBalancer path, add `org.springframework.cloud:spring-cloud-starter-loadbalancer` and an integrated HTTP client. Do not include both Kubernetes discovery starters to compare them in the same process.
 
-Thiết lập ban đầu cho lượt **Kubernetes Java Client 3.3.3**:
+Initial setup for the **Kubernetes Java Client 3.3.3** run:
 
 ```yaml
 spring:
@@ -386,11 +386,11 @@ spring:
         enabled: false
 ```
 
-Giữ cấu hình thử nghiệm trong nguồn cấu hình phù hợp của dự án. Chỉ bật ConfigMap/Secret/Watcher khi đo chức năng đó để tránh cộng chi phí từ các tính năng ngoài phép thử.
+Keep test configuration in an appropriate project config source. Only enable ConfigMap/Secret/Watcher when measuring those features to avoid mixing costs from out-of-scope features.
 
-### 10.2. Endpoint đọc snapshot discovery
+### 10.2. Discovery Snapshot Reader Endpoint
 
-Đặt controller này trong package được ứng dụng quét; ứng dụng đã bật discovery và có starter tương ứng:
+Place this controller in a package scanned by the application, with discovery enabled and the corresponding starter present:
 
 ```java
 package example.orders;
@@ -421,15 +421,15 @@ public class DiscoverySnapshotController {
 }
 ```
 
-Endpoint này chỉ phục vụ thử nghiệm nội bộ, không chứa giá trị Secret và không nên mở công khai danh sách địa chỉ nội bộ. Nó **gọi trực tiếp DiscoveryClient**, vì vậy không đo TTL của LoadBalancer.
+This endpoint is for internal testing only, contains no Secret values, and should not publicly expose internal address lists. It **calls DiscoveryClient directly**, so it does not measure LoadBalancer TTL.
 
-Terminal thứ nhất:
+First terminal:
 
 ```powershell
 kubectl -n shop port-forward deployment/orders 8080:8080
 ```
 
-Terminal thứ hai, lấy mẫu ra màn hình:
+Second terminal, sampling to stdout:
 
 ```powershell
 1..100 | ForEach-Object {
@@ -442,74 +442,74 @@ Terminal thứ hai, lấy mẫu ra màn hình:
 }
 ```
 
-Không mong danh sách luôn giữ nguyên thứ tự. Khi so sánh, coi mỗi `host:port` là một phần tử của tập và loại bỏ khác biệt chỉ do sắp xếp.
+Do not expect the list order to remain fixed. When comparing, treat each `host:port` as a set element and ignore ordering-only differences.
 
-### 10.3. Ba lượt kiểm chứng độc lập
+### 10.3. Three Independent Verification Runs
 
-**Lượt A — trạng thái ổn định.** Đợi cache sync, ghi mức API traffic nền, sau đó gọi endpoint chẩn đoán nhiều lần. Với đường Java informer, dự kiến đọc Service/Endpoints lặp lại chủ yếu sử dụng cache; vẫn có WATCH và các hoạt động nền khác. Nếu GET/LIST tăng mạnh theo tần suất gọi, kiểm tra implementation và tính năng bổ sung.
+**Run A — steady state.** Wait for cache sync, record baseline API traffic, then call the diagnostic endpoint repeatedly. With the Java informer path, repeated Service/Endpoints reads are expected to mostly use the cache; WATCH and other background activities still occur. If GET/LIST spikes with call frequency, inspect the implementation and enabled features.
 
-**Lượt B — thay đổi endpoint.** Trong cluster thử nghiệm, có thể scale `inventory` từ 3 xuống 2 rồi khôi phục:
+**Run B — endpoint changes.** In the test cluster, scale `inventory` from 3 down to 2 and then restore:
 
 ```powershell
 kubectl -n shop scale deployment/inventory --replicas=2
 kubectl -n shop get endpoints inventory --watch
-# Sau khi đã quan sát đủ, kết thúc watch bằng Ctrl+C.
+# After observing sufficiently, stop the watch with Ctrl+C.
 kubectl -n shop scale deployment/inventory --replicas=3
 kubectl -n shop rollout status deployment/inventory
 ```
 
-Trong lúc watch chạy, tiếp tục lấy mẫu ở terminal khác. Đo từ thời điểm thay đổi xuất hiện ở resource của cluster đến thời điểm tập instance tại ứng dụng phản ánh nó. Ghi rõ cách đồng bộ đồng hồ và độ phân giải lấy mẫu; đừng quy toàn bộ thời gian scale/termination cho cache.
+While the watch runs, continue sampling in another terminal. Measure from the moment the change appears in the cluster resource to the moment the application's instance set reflects it. Note clock synchronization and sampling resolution; do not attribute the entire scale/termination duration to the cache.
 
-**Lượt C — đường LoadBalancer thực tế.** Gọi endpoint nghiệp vụ của `orders` vốn dùng HTTP client có tích hợp LoadBalancer và ghi địa chỉ downstream được chọn qua log/trace. Thử cache tắt và cache TTL 5 giây, mỗi lần chỉ đổi một biến. Đừng chỉ chạy lại endpoint snapshot rồi kết luận TTL không có tác dụng.
+**Run C — actual LoadBalancer path.** Call a business endpoint on `orders` that uses a LoadBalancer-integrated HTTP client and log/trace the selected downstream address. Test cache disabled and cache TTL 5 seconds, changing one variable per run. Do not simply re-run the snapshot endpoint and conclude TTL has no effect.
 
-Để so sánh Fabric8 ở mốc này, triển khai một lượt riêng với starter Fabric8 và cùng phạm vi namespace. Tách số lần gọi discovery khỏi số lần API request; kết quả cần thể hiện cả GET/LIST và WATCH, không chỉ độ trễ HTTP của endpoint chẩn đoán.
+To compare Fabric8 at this baseline, deploy a separate run with the Fabric8 starter and the same namespace scope. Separate discovery call counts from API request counts; results should show both GET/LIST and WATCH, not just HTTP latency of the diagnostic endpoint.
 
-### 10.4. Bảng ghi nhận
+### 10.4. Recording Table
 
-| Đại lượng | Vì sao cần | Cách đọc kết quả |
+| Metric | Why needed | How to read results |
 | --- | --- | --- |
-| Thời gian từ startup đến initial sync | Phát hiện chi phí nạp cache và lỗi quyền | Tách startup lạnh khỏi trạng thái ổn định |
-| GET/LIST/WATCH theo resource và người gọi | Nhận biết truy vấn trực tiếp, fan-out và reconnect | Dùng audit/telemetry sẵn có; kiểm tra quyền xem dữ liệu |
-| Heap/RSS và GC | Nhận biết chi phí giữ object | So sánh cùng phạm vi, cùng số replica và tải |
-| Thời gian bỏ endpoint cũ | Đo rủi ro dùng snapshot cũ | Báo p95/p99 qua nhiều lần thay đổi |
-| Tỷ lệ lỗi khi rollout | Đánh giá tác động nghiệp vụ | Đối chiếu với địa chỉ được chọn, readiness và timeout |
+| Time from startup to initial sync | Detect cache loading cost and permission errors | Separate cold startup from steady state |
+| GET/LIST/WATCH by resource and caller | Identify direct queries, fan-out, and reconnects | Use available audit/telemetry; check data-access permissions |
+| Heap/RSS and GC | Identify object retention overhead | Compare at same scope, replica count, and load |
+| Time to drop stale endpoints | Measure stale snapshot risk | Report p95/p99 across multiple changes |
+| Error rate during rollout | Assess business impact | Correlate with selected address, readiness, and timeouts |
 
-Không giả định mọi phiên bản đều xuất cùng một metric informer có sẵn. Nếu bổ sung metric tùy biến, định nghĩa rõ ý nghĩa và tránh tag theo Pod IP hoặc resourceVersion gây số chuỗi thời gian quá lớn.
+Do not assume every version exports the same built-in informer metrics. If adding custom metrics, clearly define their meaning and avoid tags like Pod IP or resourceVersion that cause high time-series cardinality.
 
-## 11. Khi API gián đoạn: cache giúp được đến đâu?
+## 11. When the API Is Interrupted: How Far Does Cache Help?
 
-Tình huống giả định: `orders` đã sync, sau đó mất đường tới API trong 90 giây nhưng vẫn kết nối được tới `inventory`. Một số yêu cầu có thể tiếp tục phục vụ nhờ địa chỉ trong cache. Nếu `inventory` đồng thời rollout, danh sách cũ sẽ ngày càng kém tin cậy.
+Hypothetical scenario: `orders` has already synced, then loses connectivity to the API for 90 seconds while still able to reach `inventory`. Some requests can continue to be served using cached addresses. If `inventory` rolls out during that window, the stale list becomes increasingly unreliable.
 
-Trong môi trường thử nghiệm được phép, mô phỏng mất kết nối bằng cơ chế mạng của môi trường rồi quan sát riêng: ứng dụng đang chạy, Pod mới khởi động và quá trình phục hồi watch. Không xóa Service hay sửa DNS chỉ để giả lập lỗi API, vì khi đó bạn đã thay đổi một thành phần khác.
+In an authorized test environment, simulate connection loss using the environment's network controls and observe separately: running applications, newly starting Pods, and watch recovery. Do not delete Services or alter DNS just to fake an API outage, because that changes a different component.
 
-Phép thử nên trả lời:
+The test should answer:
 
-1. Cache cũ còn được sử dụng hay đường gọi bắt đầu lỗi ngay?
-2. Pod mới có initial sync được không, và trạng thái readiness thể hiện thế nào?
-3. Có reconnect/relist liên tục làm tải control plane tăng khi mạng trở lại không?
-4. Sau khi phục hồi, endpoint bị xóa trong thời gian mất kết nối có được loại bỏ không?
-5. Lỗi nghiệp vụ có vượt ngân sách đã chấp nhận không?
+1. Is the stale cache still used or do call paths start failing immediately?
+2. Can new Pods complete initial sync, and how does readiness status behave?
+3. Are there repeated reconnects/relists driving up control plane load when connectivity returns?
+4. After recovery, are endpoints deleted during the outage removed?
+5. Do business errors exceed the accepted error budget?
 
-Giữ timeout và retry có giới hạn theo ngữ nghĩa thao tác. Cache không làm một lệnh tạo đơn hàng trở nên an toàn để retry nhiều lần; muốn retry thao tác ghi cần cơ chế chống trùng phù hợp. Tránh tự thêm vòng retry vô hạn bên ngoài cơ chế reconnect của client.
+Keep timeouts and retries bounded according to operation semantics. A cache does not make an order-creation command safe to retry repeatedly; retrying writes requires proper idempotency mechanisms. Avoid adding unbounded outer retry loops around the client's reconnect mechanism.
 
-## 12. Chọn tính năng thực sự cần cho triển khai
+## 12. Choosing Features Actually Needed for Deployment
 
-| Nhu cầu | Lựa chọn khởi điểm để đánh giá | Điều kiện cần kiểm chứng |
+| Need | Starting option to evaluate | Conditions to verify |
 | --- | --- | --- |
-| Chỉ gọi một Service ổn định theo tên | Kubernetes DNS và Service | Không cần chọn Pod hoặc metadata riêng trong Java |
-| Cần chọn instance bằng Spring Cloud | Một discovery implementation và LoadBalancer phù hợp | Vị trí cache, đường supplier, độ trễ loại endpoint |
-| Nhiều replica, phạm vi theo dõi lớn | Thu hẹp namespace/resource trước; cân nhắc HTTP Discovery Server nếu có lý do vận hành | Chi phí tập trung, khả dụng và phân quyền server |
-| Chỉ nhận cấu hình khi rollout | Mount hoặc inject cấu hình theo thiết kế triển khai | Không cần một vòng watch/refresh liên tục |
-| Cần ConfigMap/Secret có hiệu lực động | Configuration Watcher và cách refresh được hỗ trợ | Nguồn mới, thông báo, bean và mọi replica đều hội tụ |
+| Only call a stable Service by name | Kubernetes DNS and Service | No need to select Pods or custom metadata in Java |
+| Need instance selection via Spring Cloud | Appropriate discovery implementation and LoadBalancer | Cache location, supplier path, endpoint removal latency |
+| Many replicas, large watch scope | Narrow namespaces/resources first; consider HTTP Discovery Server if operationally justified | Centralization cost, availability, and server permissions |
+| Receive config only at rollout | Mount or inject config per deployment design | No need for a continuous watch/refresh loop |
+| Need dynamic ConfigMap/Secret updates | Configuration Watcher and supported refresh method | New source, notifications, beans, and all replicas converge |
 
-Chế độ `SERVICE` của Kubernetes LoadBalancer vẫn thực hiện tìm Service theo logic của tích hợp; đừng coi việc chuyển sang `SERVICE` là tự động bỏ mọi truy cập Kubernetes API. Nếu chỉ cần gọi DNS Service bằng HTTP client thông thường, đó là một kiến trúc khác và có thể không cần Spring Cloud Kubernetes discovery. Xem [LoadBalancer for Kubernetes 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/load-balancer.html).
+Kubernetes LoadBalancer's `SERVICE` mode still performs Service lookup per the integration's logic; do not treat switching to `SERVICE` as automatically eliminating all Kubernetes API access. If you only need to call a Service DNS name using a standard HTTP client, that is a different architecture and may not need Spring Cloud Kubernetes discovery at all. See [LoadBalancer for Kubernetes 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/load-balancer.html).
 
-Quyết định cuối cùng nên ghi lại bốn điều: dữ liệu nào được giữ, ai cập nhật nó, phạm vi resource/namespace nào được phép đọc và ứng dụng chịu được dữ liệu cũ trong bao lâu. Khi bốn điều này rõ ràng, việc chỉnh TTL, chọn informer hoặc triển khai watcher sẽ có mục tiêu đo lường cụ thể.
+The final decision should document four things: what data is retained, who updates it, which resource/namespace scope may be read, and how long the application tolerates stale data. Once these four items are clear, tuning TTLs, choosing informers, or deploying a watcher will have concrete measurement targets.
 
-## 13. Tự kiểm tra hiểu biết
+## 13. Self-Check Questions
 
-- Nếu `getInstances()` rất nhanh trong lúc API mất kết nối, có thể kết luận endpoint còn đúng không? **Không; cần phân biệt tốc độ đọc với độ mới của snapshot.**
-- Nếu giảm TTL LoadBalancer mà endpoint snapshot trực tiếp không đổi, có phải cấu hình chắc chắn sai không? **Không; hai phép đo đang đi qua hai lớp khác nhau.**
-- Nếu nhãn làm kết quả discovery ít đi, có thể kết luận informer dùng ít RAM hơn không? **Chưa; phải xác nhận nơi áp dụng selector và object thực sự được giữ.**
-- Nếu discovery informer đã hoạt động, Secret đổi có tự refresh bean không? **Không; cần một luồng đọc và áp dụng cấu hình phù hợp.**
-- Nếu cache Java informer đã có trong tiến trình, còn cần xét RBAC không? **Có; initial sync, reconnect và các tính năng đọc resource khác vẫn cần quyền tương ứng.**
+- If `getInstances()` is very fast during an API outage, can you conclude endpoints are still accurate? **No; distinguish read speed from snapshot freshness.**
+- If lowering LoadBalancer TTL does not change the direct snapshot endpoint, is the configuration definitely wrong? **No; the two measurements traverse different layers.**
+- If labels shrink discovery results, can you conclude the informer uses less RAM? **Not yet; verify where the selector is applied and which objects are actually retained.**
+- If the discovery informer is working, will changing a Secret automatically refresh beans? **No; an appropriate config read and apply flow is required.**
+- If the Java informer cache is already in-process, does RBAC still matter? **Yes; initial sync, reconnects, and features reading other resources still require appropriate permissions.**

@@ -1,35 +1,35 @@
-# Xác minh đích redirect và dữ liệu saved request
+# Validating Redirect Destinations and Saved Request Data
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Người dùng mở một trang cần đăng nhập, bị chuyển tới form login, đăng nhập thành công và muốn quay lại trang ban đầu. Đây là một trải nghiệm phổ biến của ứng dụng Spring Security. Tuy nhiên, đường đi này kéo theo **hai loại dữ liệu dễ bị nhầm là đáng tin**: đích redirect sau xác thực và **saved request** được lưu trước xác thực.
+A user visits a protected page, gets redirected to the login form, signs in successfully, and expects to return to the original page. This is a common Spring Security experience. However, this flow introduces **two pieces of data easily mistaken as trusted**: the post-authentication redirect target and the **saved request** captured prior to authentication.
 
-Một ứng dụng có thể xác thực đúng mật khẩu, chống CSRF và bảo vệ session nhưng vẫn tạo **open redirect** nếu cho phép tham số returnUrl, Referer hoặc một URL được ghi vào session quyết định đích điều hướng mà không kiểm tra. Lỗi nghiêm trọng hơn xuất hiện nếu URL chứa mã xác thực, token, dữ liệu cá nhân hoặc có thể bị điều khiển qua Host/Forwarded headers ở reverse proxy.
+An application can verify passwords accurately, prevent CSRF, and protect sessions yet still suffer **open redirect** vulnerabilities if returnUrl parameters, Referer headers, or session-stored URLs control navigation without validation. Even more serious issues arise when URLs contain auth codes, tokens, or personal data, or when they can be manipulated via Host/Forwarded headers at a reverse proxy.
 
-Bài thuộc chương **Đăng nhập và đăng xuất** trong module **SPRING_SECURITY_HTTP_PROTECTION**. Mục tiêu của module là cấu hình các lớp bảo vệ HTTP và trình duyệt trong Spring Security — CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và session — cho cả **Servlet** và **Reactive**, đồng thời chẩn đoán các xung đột khi triển khai.
+This lesson belongs to the **Login and Logout** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module. The module's goal is configuring HTTP and browser protection layers in Spring Security — CSRF, CORS, security headers, CSP, HSTS, HTTP firewalls, and sessions — across both **Servlet** and **Reactive**, while troubleshooting deployment conflicts.
 
-Sau khi học, bạn có thể:
+After this lesson, you can:
 
-1. Diễn giải **ExceptionTranslationFilter, AuthenticationEntryPoint, RequestCache, SavedRequestAwareAuthenticationSuccessHandler** và **RequestCacheAwareFilter** trong Servlet.
-2. Phân biệt **URL được lưu, response redirect và request browser thực sự phát sau redirect**; nhận biết vì sao POST/body không được tự động phát lại.
-3. Xác định những trường trong saved request có thể bắt nguồn từ **client chưa xác thực**.
-4. Chống **open redirect, URL parsing bypass, Host header poisoning, query-string leakage và login CSRF**.
-5. Thiết kế **allowlist đích điều hướng** với origin cố định, path rõ ràng, query có kiểm soát và fallback an toàn.
-6. Cấu hình **HttpSessionRequestCache**, request matcher và login success handler trong Spring Security Servlet.
-7. Hiểu cơ chế tương đương **ServerRequestCache/WebSessionServerRequestCache** và redirect success handler trong WebFlux.
-8. Phân biệt saved request sau login với **OAuth2/OIDC state, authorization request repository, redirect_uri và post-logout redirect**.
-9. Viết kiểm thử MockMvc, WebTestClient và browser test cho ranh giới redirect/session/CSRF/proxy.
-10. Chẩn đoán trường hợp login xong về nhầm trang, redirect ra website lạ, mất query, vòng lặp login, 403 hoặc URL nội bộ bị lộ.
+1. Explain **ExceptionTranslationFilter, AuthenticationEntryPoint, RequestCache, SavedRequestAwareAuthenticationSuccessHandler**, and **RequestCacheAwareFilter** in Servlet.
+2. Distinguish **the saved URL, the redirect response, and the browser's actual post-redirect request**; explain why POST/bodies are not automatically replayed.
+3. Identify fields inside a saved request that originate from an **unauthenticated client**.
+4. Defend against **open redirects, URL parsing bypasses, Host header poisoning, query-string leakage, and login CSRF**.
+5. Design a **redirect target allowlist** with fixed origins, explicit paths, controlled queries, and safe fallbacks.
+6. Configure **HttpSessionRequestCache**, request matchers, and login success handlers in Spring Security Servlet.
+7. Understand the Reactive/WebFlux equivalents: **ServerRequestCache/WebSessionServerRequestCache** and redirect success handlers.
+8. Distinguish post-login saved requests from **OAuth2/OIDC state, authorization request repositories, redirect_uri, and post-logout redirects**.
+9. Write MockMvc, WebTestClient, and browser tests covering redirect/session/CSRF/proxy boundaries.
+10. Diagnose landing on the wrong page after login, redirects to external websites, lost query params, login loops, 403s, or leaked internal URLs.
 
-## 1. Vấn đề thực tế: login xong quay về đâu?
+## 1. The Practical Problem: Where to Return After Login?
 
-Một ứng dụng có URL bảo vệ:
+An application has a protected URL:
 
 ~~~text
 https://accounts.example.com/app/orders
 ~~~
 
-Người chưa đăng nhập truy cập URL này. Spring Security có thể chuyển người đó tới trang login rồi đưa họ quay lại sau xác thực:
+An unauthenticated user visits this URL. Spring Security can send them to the login page and return them afterward:
 
 ~~~mermaid
 sequenceDiagram
@@ -37,25 +37,25 @@ sequenceDiagram
     participant S as Spring Security
     participant R as Session / RequestCache
 
-    B->>S: GET /app/orders (chưa đăng nhập)
-    S->>R: Lưu request cần xác thực
+    B->>S: GET /app/orders (unauthenticated)
+    S->>R: Save request requiring authentication
     S-->>B: 302 Location: /login
     B->>S: GET /login
     S-->>B: HTML form + CSRF token
-    B->>S: POST /login + credential + CSRF token
-    S->>S: Authentication thành công
-    S->>R: Đọc saved request
+    B->>S: POST /login + credentials + CSRF token
+    S->>S: Authentication succeeds
+    S->>R: Read saved request
     S-->>B: 302 Location: /app/orders
     B->>S: GET /app/orders
-    S->>S: Kiểm tra session và authorization
-    S-->>B: Nội dung chỉ khi user có quyền
+    S->>S: Verify session and authorization
+    S-->>B: Content only if user is authorized
 ~~~
 
-Đó là **hành vi điều hướng sau login**, không phải một cơ chế cấp quyền mới. URL /app/orders vẫn phải được Spring Security và tầng nghiệp vụ kiểm tra quyền sau khi redirect.
+This is **post-login navigation behavior**, not a new authorization grant. `/app/orders` must still be checked by Spring Security and business authorization after the redirect.
 
-### 1.1. Nếu đích redirect do attacker kiểm soát?
+### 1.1. What If an Attacker Controls the Redirect Target?
 
-Giả sử ứng dụng tự thêm:
+Suppose the app adds:
 
 ~~~http
 POST /login HTTP/1.1
@@ -65,101 +65,101 @@ Content-Type: application/x-www-form-urlencoded
 username=learner&password=...&returnTo=https%3A%2F%2Foutside.test%2Fsignin
 ~~~
 
-Nếu thành công rồi trả:
+If login succeeds and returns:
 
 ~~~http
 HTTP/1.1 302 Found
 Location: https://outside.test/signin
 ~~~
 
-thì người dùng có thể được điều hướng ra website bên ngoài ngay sau khi đăng nhập. Đây là một dạng **open redirect** nếu ứng dụng không có chính sách cho phép đích đó.
+the user is navigated to an external site right after signing in. This is an **open redirect** whenever the app has no policy allowing that target.
 
-Rủi ro có thể gồm phishing dưới tên miền uy tín, làm người dùng hiểu nhầm bước xác thực, hoặc hỗ trợ những chuỗi tấn công khác. **Open redirect không tự chứng minh cookie HttpOnly của ứng dụng bị gửi sang outside.test**: browser chỉ gửi cookie theo Domain/Path/SameSite/Secure. Tuy nhiên, nếu URL, Referer hoặc query mang thông tin nhạy cảm, redirect vẫn có thể gây lộ dữ liệu trong một số luồng.
+Risks include phishing piggybacking on a trusted domain, confusing users about the authentication step, or enabling chained attacks. **An open redirect does not automatically mean the app's HttpOnly cookie is sent to outside.test**: browsers only send cookies matching Domain/Path/SameSite/Secure. Still, if URLs, Referers, or query params carry sensitive info, redirects can cause data leakage in certain flows.
 
-### 1.2. Saved request không phải “quyền quay lại bất kỳ nơi nào”
+### 1.2. A Saved Request Is Not "Permission to Return Anywhere"
 
-**Saved request** là bản mô tả request người dùng muốn thực hiện trước khi bị yêu cầu xác thực. Nó được lưu nhằm khôi phục trải nghiệm điều hướng, **không phải xác nhận URL hoặc các tham số đó an toàn**.
+A **saved request** describes the request the user attempted before being asked to authenticate. It is stored to restore navigation UX, **not to certify that the URL or its parameters are safe**.
 
-Nguyên tắc trung tâm:
+Core principle:
 
-> **Dữ liệu được đưa vào session sau khi nhận từ client vẫn cần được kiểm tra theo ranh giới tin cậy ban đầu.** “Nằm trong session” không tự biến một URL do client ảnh hưởng thành URL đáng tin.
+> **Data placed into a session after arriving from a client still requires validation at the original trust boundary.** "Sitting inside a session" never turns a client-influenced URL into a trusted URL.
 
-### 1.3. Hai câu hỏi độc lập
+### 1.3. Two Independent Questions
 
-- **Được điều hướng tới đích này không?** Xác minh origin, path, scheme, query, business context và mục đích sau login.
-- **Được xem tài nguyên tại đích đó không?** Authorization vẫn phải được kiểm tra trên request GET mới, không dựa vào việc login success handler đã redirect.
+- **Is navigation to this destination allowed?** Verify origin, path, scheme, query, business context, and post-login intent.
+- **Is viewing the resource at that destination allowed?** Authorization must still run on the fresh GET request, never relying on the login success handler having redirected there.
 
-Một user được phép đăng nhập nhưng không có quyền xem đơn hàng của người khác **phải nhận 403/404 theo policy** tại /app/orders/{id}, dù URL nằm trong saved request của chính session đó.
+A user allowed to log in yet lacking permission to view someone else's order **must receive 403/404 per policy** on `/app/orders/{id}`, even if that URL came from their own session's saved request.
 
-## 2. Saved request trong Spring Security Servlet hoạt động ra sao?
+## 2. How Do Saved Requests Work in Spring Security Servlet?
 
-### 2.1. Các thành phần cần nhận diện
+### 2.1. Components to Recognize
 
-| Thành phần | Vai trò | Không nên nhầm với |
+| Component | Role | Do NOT confuse with |
 | --- | --- | --- |
-| **ExceptionTranslationFilter** | Chuyển tình huống cần authentication/access denied thành quy trình entry point phù hợp. | AuthenticationManager hoặc authorization policy. |
-| **AuthenticationEntryPoint** | Khởi động luồng xác thực, thường redirect đến /login khi request từ browser chưa xác thực. | Login success handler. |
-| **RequestCache** | Lưu, tìm, bỏ request được ghi nhớ theo cơ chế đã chọn. | Cache HTTP response hoặc CDN. |
-| **HttpSessionRequestCache** | Một implementation RequestCache lưu saved request trong HttpSession. | Session authentication state. |
-| **SavedRequest / DefaultSavedRequest** | Mô tả request cũ và URL redirect được hình thành từ request đó. | Request đã được browser gửi lại. |
-| **SavedRequestAwareAuthenticationSuccessHandler** | Sau login thành công, có thể chọn URL từ saved request để redirect. | Trình thực thi POST/body cũ. |
-| **SimpleUrlAuthenticationSuccessHandler** | Điều hướng theo default target, tham số target hoặc Referer khi được cấu hình. | Bộ xác minh URL đích tự động cho mọi nguồn dữ liệu. |
-| **RequestCacheAwareFilter** | Có thể nhận diện request quay lại và cung cấp wrapper với thông tin cached theo cấu hình. | Replay engine cho mọi HTTP method. |
-| **RedirectStrategy** | Thực hiện redirect HTTP. | URL allowlist/authorization. |
-| **SecurityContextRepository** | Lưu thông tin Authentication sau khi login. | Kho saved request hoặc token CSRF. |
+| **ExceptionTranslationFilter** | Translates authentication-required / access-denied exceptions into the matching entry point flow. | AuthenticationManager or authorization policies. |
+| **AuthenticationEntryPoint** | Starts the authentication flow, typically redirecting unauthenticated browser requests to /login. | Login success handler. |
+| **RequestCache** | Saves, retrieves, and removes remembered requests per chosen strategy. | HTTP response caching or CDNs. |
+| **HttpSessionRequestCache** | A RequestCache implementation storing saved requests in HttpSession. | Session authentication state. |
+| **SavedRequest / DefaultSavedRequest** | Describes the original request and the redirect URL built from it. | The request subsequently re-sent by the browser. |
+| **SavedRequestAwareAuthenticationSuccessHandler** | After login succeeds, may pick the URL from the saved request for redirection. | A replay engine for old POST/bodies. |
+| **SimpleUrlAuthenticationSuccessHandler** | Redirects to a default target, target parameter, or Referer when configured. | An automatic URL validator for any input source. |
+| **RequestCacheAwareFilter** | Recognizes returning requests and can wrap requests with cached info per config. | A replay engine for all HTTP methods. |
+| **RedirectStrategy** | Executes the HTTP redirect. | URL allowlisting/authorization. |
+| **SecurityContextRepository** | Persists Authentication after login. | Saved request storage or CSRF tokens. |
 
-Spring Security có thể tự lắp ráp các thành phần này qua DSL; không nên vừa thay một thành phần rồi mặc nhiên cho rằng các thành phần còn lại đã dùng đúng cấu hình mới.
+Spring Security wires these automatically via its DSL; never replace one piece and assume the rest automatically obey the new assumptions.
 
-### 2.2. Luồng Servlet theo từng bước
+### 2.2. Step-by-Step Servlet Flow
 
 ~~~text
 1. GET /app/orders
-   ├─ Chưa có authenticated principal
-   └─ Access policy yêu cầu login
+   ├─ No authenticated principal
+   └─ Access policy requires login
 
 2. ExceptionTranslationFilter
-   ├─ Có thể gọi RequestCache.saveRequest(...)
-   └─ AuthenticationEntryPoint trả redirect /login
+   ├─ May call RequestCache.saveRequest(...)
+   └─ AuthenticationEntryPoint returns redirect /login
 
 3. HttpSessionRequestCache
-   └─ Lưu DefaultSavedRequest theo session
+   └─ Stores DefaultSavedRequest in session
 
 4. POST /login
-   ├─ CsrfFilter xác minh CSRF token (nếu bật)
+   ├─ CsrfFilter verifies CSRF token (if enabled)
    ├─ Authentication filter / AuthenticationManager
-   └─ Authentication success handler chạy khi đăng nhập thành công
+   └─ Authentication success handler runs on login success
 
 5. SavedRequestAwareAuthenticationSuccessHandler
-   ├─ Đọc saved request
-   ├─ Nếu có điều kiện override/default target thì theo cấu hình
-   └─ Nếu chọn saved request, gửi HTTP redirect tới URL lưu
+   ├─ Reads saved request
+   ├─ Applies override/default target if configured
+   └─ If selecting saved request, sends HTTP redirect to stored URL
 
-6. Browser theo Location
-   └─ Phát GET mới tới đích, mang cookie nếu được phép
+6. Browser follows Location
+   └─ Sends a new GET to the target with eligible cookies
 
 7. Security filters + resource authorization
-   └─ Kiểm tra quyền đối với request mới
+   └─ Checks permissions on the new request
 ~~~
 
-**Chi tiết có thể khác theo phiên bản, matcher, filter chain và authentication mechanism.** Ví dụ access denied của một user đã authenticated không nhất thiết được đưa về login bằng cùng cách với anonymous. Một API thường nên trả **401/403**, không redirect HTML login như browser navigation.
+**Exact details vary by version, matchers, filter chains, and authentication mechanisms.** For example, access denied for an already-authenticated user does not route back to login the same way as an anonymous request. APIs typically return **401/403**, not HTML login redirects like browser navigation.
 
-### 2.3. SavedRequest thường chứa gì?
+### 2.3. What Does a SavedRequest Typically Contain?
 
-Tùy implementation/phiên bản, request đã lưu có thể chứa:
+Depending on implementation and version, a saved request can contain:
 
-- URL đầy đủ hoặc các thành phần **scheme, host, port, request URI, query string**.
+- Full URL or components: **scheme, host, port, request URI, query string**.
 - HTTP method.
-- Một số request parameters và metadata/header liên quan.
-- Thông tin Servlet path/context path.
-- Locale/cookie/headers được capture bởi implementation.
+- Selected request parameters and related metadata/headers.
+- Servlet path / context path info.
+- Locale/cookies/headers captured by the implementation.
 
-Một **DefaultSavedRequest** không chỉ là chuỗi path bất biến. Điều nguy hiểm là các trường được snapshot **từ request của client trước xác thực**, nên có thể bị ảnh hưởng bởi query string, Host, Forwarded headers, route và cookie/header policy.
+A **DefaultSavedRequest** is not just an immutable path string. Crucially, its fields are snapshotted **from an unauthenticated client request**, so they can be influenced by query strings, Host, Forwarded headers, routing, and cookie/header policies.
 
-**Không dùng saved request như object đã được kiểm chứng danh tính, quyền, sự đồng ý hoặc tính toàn vẹn nghiệp vụ.**
+**Never treat a saved request as an object verified for identity, permissions, consent, or business integrity.**
 
-### 2.4. Saved request không phát lại POST body
+### 2.4. Saved Requests Do Not Replay POST Bodies
 
-Ví dụ user đang điền biểu mẫu thanh toán nhưng session hết hạn:
+Suppose a user submits a checkout form after their session expired:
 
 ~~~http
 POST /checkout HTTP/1.1
@@ -168,19 +168,19 @@ Content-Type: application/json
 {"orderId":123,"confirm":true}
 ~~~
 
-Nếu request này bị yêu cầu login, **không nên kỳ vọng SavedRequestAwareAuthenticationSuccessHandler sẽ tự gửi lại POST JSON sau login**. Redirect HTTP thông thường dẫn browser đến một URL, thường thông qua GET khi đi theo redirect login success. Server không tự tái tạo một mutation có thể gây thanh toán hai lần.
+If this triggers login, **do not expect SavedRequestAwareAuthenticationSuccessHandler to re-submit the JSON POST after login**. Standard HTTP redirects guide the browser to a URL, typically via GET following login success. The server does not automatically replay a mutation that could double-charge an order.
 
-Cách làm an toàn hơn:
+Safer approach:
 
-1. Giữ **bản nháp** theo quy trình được thiết kế, không lưu credential hoặc secret trong saved request.
-2. Sau login, redirect đến trang **xem lại /checkout/review** bằng GET.
-3. Tái kiểm tra **authorization**, giá/giỏ hàng, CSRF token và session mới.
-4. Yêu cầu **người dùng xác nhận lại** mutation bằng POST với CSRF token hợp lệ.
-5. Với thanh toán/đặt đơn, dùng **idempotency key** hoặc bảo vệ giao dịch khỏi xử lý lặp.
+1. Persist a **draft** through a designed workflow without storing credentials or secrets in the saved request.
+2. Post-login, redirect via GET to a **review page /checkout/review**.
+3. Re-verify **authorization**, pricing/cart state, fresh CSRF token, and the new session.
+4. Require the **user to confirm the mutation again** with a fresh POST and valid CSRF token.
+5. For payments/orders, use an **idempotency key** or duplicate-submission protection.
 
-Ngay cả khi một request wrapper có thể khôi phục một số parameters cho request GET trùng khớp, điều đó **không biến request cache thành hàng đợi lệnh nghiệp vụ**.
+Even when a request wrapper restores certain parameters for a matching GET, that **never turns the request cache into a business command queue**.
 
-### 2.5. Browser fragment không nằm trong HTTP request
+### 2.5. Browser Fragments Are Not Sent in HTTP Requests
 
 URL:
 
@@ -188,17 +188,17 @@ URL:
 https://accounts.example.com/app/orders#tab=history
 ~~~
 
-Phần sau ký tự **#** là fragment thường do browser quản lý, **không được gửi trong HTTP request-target** tới server. Server-side RequestCache vì thế không thể đáng tin cậy lưu fragment từ request ban đầu chỉ bằng HTTP request mà nó nhận.
+The part after **#** is a fragment managed client-side by the browser and **is not sent in the HTTP request-target** to the server. Server-side RequestCache therefore cannot reliably capture fragments solely from incoming HTTP requests.
 
-Nếu SPA cần giữ route fragment, dùng state/navigation do frontend kiểm soát với allowlist và cơ chế chống tampering/collision phù hợp; đừng giả định fragment đã nằm trong DefaultSavedRequest.
+If an SPA must preserve route fragments, use frontend-controlled state/navigation with allowlists and anti-tampering/collision handling; never assume fragments live inside DefaultSavedRequest.
 
-## 3. Một nguồn dữ liệu không tin cậy có thể đi qua nhiều bước
+## 3. Untrusted Input Can Travel Through Multiple Hops
 
-### 3.1. Trust boundary của URL nguồn
+### 3.1. Trust Boundary of the Source URL
 
 ~~~mermaid
 flowchart LR
-    U["Untrusted request: Host/path/query"] --> C["SavedRequest trong HttpSession"]
+    U["Untrusted request: Host/path/query"] --> C["SavedRequest in HttpSession"]
     C --> H["Authentication success handler"]
     H --> R["Location header"]
     R --> B["Browser navigation"]
@@ -209,61 +209,61 @@ flowchart LR
     F --> R
 ~~~
 
-Điều quan trọng không phải chỉ là **đường dẫn đang ở đâu** mà là **ai có thể ảnh hưởng đến giá trị đó**. Session có thể bảo vệ nó khỏi việc user trực tiếp sửa trên một request khác, nhưng nguồn gốc ban đầu vẫn là client request.
+What matters is not **where the string is stored** right now, but **who could influence that value**. The session prevents another external request from mutating it directly, yet its original source was still an unauthenticated client request.
 
-### 3.2. Phân loại nguồn thường gặp
+### 3.2. Classifying Common Sources
 
-| Nguồn của đích redirect | Mức tin cậy mặc định | Vấn đề chính |
+| Source of redirect target | Default trust level | Core concern |
 | --- | --- | --- |
-| **Giá trị cố định từ cấu hình server** | Tương đối tin cậy nếu cấu hình được kiểm soát. | Sai origin/deploy env hoặc đường dẫn không còn hợp lệ. |
-| **SavedRequest.getRedirectUrl()** | **Cần validate** theo chính sách. | Nguồn URL được hình thành từ request trước auth. |
+| **Fixed value from server configuration** | Trusted if config is controlled. | Wrong deployment env origin or stale route. |
+| **SavedRequest.getRedirectUrl()** | **Must validate** per policy. | URL built from a pre-auth request. |
 | **returnTo / next / redirect_url query param** | **Untrusted**. | Open redirect, query injection, external schemes. |
-| **targetUrlParameter của success handler** | **Untrusted** nếu lấy trực tiếp từ request. | Có thể được ưu tiên hơn saved request theo cấu hình. |
-| **Referer header** | **Untrusted**. | Có thể thiếu, bị thay đổi hoặc giả bằng nonbrowser client. |
-| **Host / X-Forwarded-Host / Forwarded** | Chỉ tin sau trusted proxy/host validation. | Host header poisoning, dựng absolute URL sai. |
-| **Tenant slug / workspace ID từ URL** | Dữ liệu nghiệp vụ cần xác minh. | Điều hướng tới tenant khác hoặc tạo link gây nhầm. |
-| **OAuth2 redirect_uri / state** | Theo quy tắc giao thức/registration riêng. | Không thể lấy một URL login callback tùy ý thay registered redirect URI. |
-| **Fragment hoặc state SPA trong browser** | Untrusted cho quyết định bảo mật server. | Client-controlled navigation, XSS/URL parsing. |
+| **Success handler targetUrlParameter** | **Untrusted** if read straight from request. | May take precedence over saved request per config. |
+| **Referer header** | **Untrusted**. | Can be absent, altered, or spoofed by non-browser clients. |
+| **Host / X-Forwarded-Host / Forwarded** | Trusted only after proxy/host validation. | Host header poisoning, bogus absolute URLs. |
+| **URL tenant slug / workspace ID** | Business input requiring verification. | Cross-tenant navigation or confusing links. |
+| **OAuth2 redirect_uri / state** | Separate protocol/registration rules. | Arbitrary return URLs cannot override registered redirect URIs. |
+| **Browser fragment or SPA state** | Untrusted for server security decisions. | Client-controlled navigation, XSS/URL parsing. |
 
-### 3.3. Tính “internal” của URL không đủ
+### 3.3. Being "Internal" Is Not Enough
 
-Một URL **cùng origin** vẫn có thể không được phép dùng làm đích sau login:
+A **same-origin** URL can still be inappropriate as a post-login target:
 
 ~~~text
-/app/orders               → trang người dùng thông thường
-/admin/users              → trang quản trị; phải authz riêng
-/logout                   → không nên là đích redirect tùy ý
-/login                    → có thể tạo vòng lặp login
-/oauth2/authorization/... → có thể khởi động luồng SSO mới
-/actuator/...             → không phải trang giao diện người dùng
-/api/delete?confirm=true  → action-bearing URL nguy hiểm nếu server xử lý GET sai
+/app/orders               → normal user page
+/admin/users              → admin page; requires separate authz
+/logout                   → should not be an arbitrary redirect target
+/login                    → risks a login loop
+/oauth2/authorization/... → could launch a new SSO flow
+/actuator/...             → not a user UI page
+/api/delete?confirm=true  → dangerous action-bearing URL if GET was misused
 ~~~
 
-Allowlist cần xét **mục đích điều hướng**, không chỉ kiểm tra rằng hostname khớp. Authorization vẫn là rào chắn riêng; hạn chế redirect giúp giảm bề mặt gây nhầm lẫn, loop và chuỗi tấn công.
+Allowlists must check **navigation suitability**, not only hostname matching. Authorization remains an independent barrier; restricting redirects reduces confusion, loops, and attack chains.
 
-## 4. Các cách open redirect và làm sai đích saved request
+## 4. Open Redirect Vectors and Saved-Request Manipulation
 
-### 4.1. Redirect tới URL tuyệt đối khác origin
+### 4.1. Redirecting to an Absolute Cross-Origin URL
 
 ~~~text
 ?returnTo=https://outside.test/phishing
 ~~~
 
-Nếu backend chuyển nguyên chuỗi này thành Location, user rời khỏi domain sau login.
+If the backend puts this string straight into Location, the user leaves the domain right after login.
 
-**Phòng vệ:** không đưa input trực tiếp vào Location. Dùng route cố định hoặc validate **scheme+host+port+path** với cấu hình trusted.
+**Defense:** never pass raw input into Location. Use fixed routes or validate **scheme+host+port+path** against trusted configuration.
 
-### 4.2. URL bắt đầu bằng hai dấu gạch chéo
+### 4.2. URLs Starting with Double Slashes
 
 ~~~text
 ?returnTo=//outside.test/signin
 ~~~
 
-Chuỗi bắt đầu **//** có thể là **network-path reference**: browser hiểu host là outside.test và lấy scheme từ trang hiện tại. Chỉ kiểm tra “bắt đầu bằng /” **không đủ** để kết luận redirect là internal.
+A string starting with **//** can be a **network-path reference**: browsers interpret the host as outside.test while inheriting the current page's scheme. Checking only "starts with /" **is not enough** to guarantee an internal redirect.
 
-### 4.3. Backslash, percent encoding và nhiều lớp decoding
+### 4.3. Backslashes, Percent Encoding, and Multi-Layer Decoding
 
-Ví dụ nguy hiểm nếu validation và redirect library hiểu URL khác nhau:
+Dangerous examples if validators and redirect libraries parse URLs differently:
 
 ~~~text
 /\outside.test
@@ -273,40 +273,40 @@ Ví dụ nguy hiểm nếu validation và redirect library hiểu URL khác nhau
 /app/%2e%2e/admin
 ~~~
 
-Không khẳng định mọi payload trên đều được browser/server cụ thể chấp nhận. Ý nghĩa là **các tầng URL parser, proxy, HTTP firewall và browser có thể diễn giải/chuẩn hóa khác nhau**. Một validator tự viết kiểu substring hoặc startsWith dễ bỏ sót.
+Do not assume every specific browser/server accepts all payloads above. The point is that **URL parsers, proxies, HTTP firewalls, and browsers can normalize/interpret paths differently**. Hand-rolled substring or `startsWith` validators miss edge cases easily.
 
-Phòng vệ ưu tiên:
+Preferred defenses:
 
-- **Route ID/enum cố định** thay vì URL tùy ý.
-- URI parser chuẩn kết hợp **allowlist chính xác**.
-- Chỉ dùng path an toàn có định dạng canonical đã xác định.
-- Không giải mã nhiều lần hoặc nối chuỗi rồi validate ở một dạng và redirect bằng dạng khác.
-- Kiểm thử thực tế trên browser/proxy/runtime dùng trong production.
+- **Fixed route IDs/enums** instead of arbitrary URLs.
+- Standard URI parsers paired with **exact allowlists**.
+- Only safe paths in verified canonical form.
+- Never decode multiple times or validate one representation while redirecting with another.
+- Test against the real browsers, proxies, and runtimes used in production.
 
-### 4.4. Host header poisoning trong saved request
+### 4.4. Host Header Poisoning in Saved Requests
 
-Một request có header Host bị kiểm soát tại một tầng cấu hình sai:
+A request with a manipulated Host header reaching a misconfigured layer:
 
 ~~~http
 GET /app/orders HTTP/1.1
 Host: outside.test
 ~~~
 
-Nếu server dựng absolute saved URL từ host mà nó nhận, bản ghi có thể chứa:
+If the server builds an absolute saved URL from the received Host, the cached record can contain:
 
 ~~~text
 http://outside.test/app/orders
 ~~~
 
-Sau khi login, success handler có thể đưa URL này vào Location nếu không có kiểm tra đích và ranh giới proxy.
+After login, the success handler may put this URL into Location unless destinations and proxy boundaries are validated.
 
-Một trường hợp khác: client giả **X-Forwarded-Host** hoặc **Forwarded: host=...**. Nếu backend tin forwarded headers không do proxy đáng tin tạo, URL được tính ra có thể mang domain của attacker.
+Another variant: a client spoofs **X-Forwarded-Host** or **Forwarded: host=...**. If the backend trusts forwarded headers not originating from trusted proxies, computed URLs can carry the attacker's domain.
 
-**Không dùng request.getServerName() hoặc giá trị Host của request chưa xác minh làm allowlist nguồn**. Chọn **public origin từ cấu hình triển khai** và giới hạn Host/Forwarded ở edge.
+**Never use `request.getServerName()` or unverified request Host values as an allowlist source**. Configure the **public origin from deployment settings** and enforce Host/Forwarded sanitization at the edge.
 
-### 4.5. Tham số targetUrlParameter
+### 4.5. The targetUrlParameter Setting
 
-Một success handler được tùy chỉnh như sau có thể tạo rủi ro:
+Configuring a success handler like this creates risk:
 
 ~~~java
 SavedRequestAwareAuthenticationSuccessHandler handler =
@@ -314,21 +314,21 @@ SavedRequestAwareAuthenticationSuccessHandler handler =
 handler.setTargetUrlParameter("returnTo");
 ~~~
 
-Đây **chưa phải cấu hình an toàn nếu request.getParameter("returnTo") do client quyết định**. Tùy logic handler, targetUrlParameter có thể được ưu tiên khi có giá trị. Không tự coi việc setter do Spring Security cung cấp là bằng chứng URL đã được allowlist.
+This **is not safe if `request.getParameter("returnTo")` is client-controlled**. Depending on handler logic, `targetUrlParameter` can override the saved request whenever present. Never treat a Spring Security setter as proof that URLs are allowlisted.
 
-### 4.6. Dùng Referer như URL quay về
+### 4.6. Using Referer as the Return URL
 
-Trong một số login handler, developer bật:
+In some handlers, developers enable:
 
 ~~~java
 handler.setUseReferer(true);
 ~~~
 
-**Referer không phải nguồn xác thực đích**. Browser có thể không gửi Referer do Referrer-Policy, có thể thay đổi bởi luồng chuyển trang, và HTTP client ngoài browser có thể tự đặt header. Nếu dùng để cải thiện UX, phải qua **cùng đích allowlist**; với kịch bản nhạy cảm nên không dùng Referer để chọn redirect sau login.
+**Referer is not a trusted target source**. Browsers may omit Referer per Referrer-Policy, intermediate redirects alter it, and non-browser HTTP clients can set it arbitrarily. If used for UX, pass it through the **exact same destination allowlist**; for sensitive flows, avoid using Referer for post-login redirects altogether.
 
-### 4.7. URL/query mang token nhạy cảm
+### 4.7. URLs/Queries Carrying Sensitive Tokens
 
-URL đã được saved có thể chứa:
+A saved URL could contain:
 
 ~~~text
 /app/activate?token=secret
@@ -337,23 +337,23 @@ URL đã được saved có thể chứa:
 /app/report?apiKey=secret
 ~~~
 
-Nếu những URL này đi qua login success, browser history, Location, logs, analytics, trace hoặc referrer policy có thể giữ lại bí mật. **Không nên cache/copy một cách rộng các login callbacks, reset links, authorization code hoặc credential-bearing queries.**
+If these URLs flow through login success, browser history, Location, logs, analytics, traces, or referrers may retain secrets. **Do not broadly cache/copy login callbacks, reset links, authorization codes, or credential-bearing queries.**
 
-Ưu tiên tránh secrets trong URL khi có thể; với các flow buộc dùng token trong URL, áp dụng thời hạn/mục đích/chống replay, bảo vệ Referrer-Policy, log scrubbing và **không sao chép sang mục đích redirect khác**.
+Keep secrets out of URLs whenever possible; for protocols requiring URL tokens, enforce short lifetimes, purpose binding, anti-replay, Referrer-Policy protection, log scrubbing, and **never copy them into unrelated redirects**.
 
-### 4.8. URL nội bộ không đồng nghĩa quyền truy cập hợp lệ
+### 4.8. Internal URLs Do Not Grant Access Rights
 
-Giả sử request được lưu là **GET /admin/users**. User đăng nhập thành công nhưng không có vai trò admin. Spring Security **vẫn phải từ chối trang quản trị** sau redirect theo authorization rules.
+Suppose the saved request is **GET /admin/users**. A user logs in cleanly yet lacks the admin role. Spring Security **must still deny the admin page** after the redirect per authorization rules.
 
-Success handler không được coi sự tồn tại của saved request hoặc authentication thành công là quyền nâng cấp truy cập.
+Success handlers must never treat the presence of a saved request or successful authentication as a privilege escalation.
 
-## 5. Chính sách đích redirect trước khi viết code
+## 5. Define Redirect Policy Before Writing Code
 
-Không có một regular expression đơn lẻ thay thế việc định nghĩa **đích nào thực sự được phép**. Chính sách an toàn cần tách **source policy**, **URL validation**, **business constraints** và **fallback**.
+No single regular expression replaces defining **which destinations are genuinely permitted**. A sound policy separates **source policy**, **URL validation**, **business constraints**, and **fallback**.
 
-### 5.1. Ưu tiên route ID thay vì URL tùy ý
+### 5.1. Prefer Route IDs Over Arbitrary URLs
 
-Nếu ứng dụng chỉ cần quay về ba trang, đừng nhận một chuỗi URL tự do:
+If an app only needs to return to three pages, never accept a raw URL string:
 
 ~~~text
 postLoginTarget=home
@@ -361,35 +361,35 @@ postLoginTarget=orders
 postLoginTarget=profile
 ~~~
 
-Server ánh xạ:
+The server maps them:
 
-| ID đã biết | Đích cố định do server kiểm soát |
+| Known ID | Server-controlled fixed destination |
 | --- | --- |
 | **home** | /app |
 | **orders** | /app/orders |
 | **profile** | /app/profile |
-| Thiếu hoặc không hợp lệ | /app |
+| Missing or invalid | /app |
 
-Client chỉ được chọn từ một tập hữu hạn, không đưa URL trực tiếp vào Location. Route sau redirect vẫn cần **authorization**; ID "orders" không phải quyền đọc mọi đơn hàng.
+Clients pick strictly from a finite set rather than putting URLs into Location. The post-redirect route still requires **authorization**; ID "orders" does not grant access to everyone's orders.
 
-### 5.2. Khi cần URI: kiểm tra từng thành phần
+### 5.2. When URIs Are Needed: Validate Every Component
 
-Đối với URL tuyệt đối:
+For absolute URLs:
 
-1. Parse bằng **URI parser**, không nối chuỗi hay chỉ dùng contains/startsWith.
-2. Chỉ cho phép scheme cần thiết, thường **https** trong production.
-3. So sánh **host chính xác với allowlist từ cấu hình server**, không lấy expected host từ request Host.
-4. Kiểm tra **port**, userinfo, opaque URI, fragment và scheme nguy hiểm như javascript:, data:, file:.
-5. Chỉ cho phép **path canonical và có mục đích điều hướng**.
-6. Bỏ query hoặc allowlist key/value, giới hạn chiều dài và số tham số.
-7. Không validate một dạng URI rồi redirect dạng khác sau decoding/normalization.
-8. Chỉ chuyển Location thành **URL/path an toàn do server dựng lại**.
-9. Nếu không đạt bất cứ kiểm tra nào, dùng **fallback cố định**.
-10. Khi mở rộng nhiều origin, allowlist phải đến từ **trusted configuration** và từng destination có quyền sử dụng rõ ràng.
+1. Parse with a **standard URI parser**, never string concatenation or `contains`/`startsWith`.
+2. Allow only required schemes, typically **https** in production.
+3. Match **exact host against a server-configured allowlist**, never expected host from the request's Host header.
+4. Validate **port**, rejecting userinfo, opaque URIs, fragments, and dangerous schemes like `javascript:`, `data:`, `file:`.
+5. Allow only **canonical paths intended for navigation**.
+6. Strip queries or allowlist specific keys/values with bounded length and parameter counts.
+7. Never validate one URI representation and redirect with another after decoding/normalization.
+8. Write **a clean URL/path reconstructed by the server** into Location.
+9. If any check fails, use a **fixed fallback**.
+10. When supporting multiple origins, keep allowlists in **trusted configuration** with clear usage boundaries per destination.
 
-Đối với path tương đối, **không mặc định chấp nhận mọi chuỗi bắt đầu bằng /**. Phải xét network-path reference dạng //host, backslash, control characters, encoding, context path và sự khác nhau giữa URI parsers.
+For relative paths, **never accept every string starting with `/`**. Account for `//host` network-path references, backslashes, control characters, encodings, context paths, and URI parser differences.
 
-### 5.3. Origin đáng tin từ cấu hình triển khai
+### 5.3. Trusted Origins from Deployment Configuration
 
 ~~~yaml
 app:
@@ -402,48 +402,48 @@ app:
       - /app/profile
 ~~~
 
-Đây là **YAML minh họa application config**, Spring Security không tự đọc các fields này. Ứng dụng phải bind/validate chúng nếu dùng.
+This is **illustrative application config YAML**; Spring Security does not read these properties automatically. Bind and validate them explicitly if used.
 
-**Không dùng request.getServerName() để hình thành trusted origin allowlist.** Host có thể bị ảnh hưởng bởi request hoặc proxy. Staging và production cần **cấu hình public origin tách biệt**, không đổi thành tin mọi host cho tiện kiểm thử.
+**Never use `request.getServerName()` to construct a trusted origin allowlist.** Hosts can be influenced by requests or proxies. Keep **separate public-origin configs** for staging and production rather than switching to trust-all hosts for test convenience.
 
-### 5.4. Query string cần hợp đồng riêng
+### 5.4. Query Strings Need Their Own Contract
 
-Nếu cần quay lại trang tìm kiếm:
+If returning to a search page:
 
 ~~~text
 /app/orders?status=pending&page=2
 ~~~
 
-có thể chỉ chấp nhận **status** thuộc tập hữu hạn và **page** là số nguyên trong phạm vi. Bỏ key lạ, chuẩn hóa rồi encode lại bằng URI builder. Không copy token, code, session ID, apiKey hoặc redirect_uri từ query cũ.
+accept only **status** from a fixed enum and **page** as a bounded integer. Drop unknown keys, normalize, and re-encode via a URI builder. Never copy tokens, codes, session IDs, apiKeys, or redirect_uris from old queries.
 
-Nếu cần giữ trạng thái phức tạp, cân nhắc **opaque navigation-state ID** gắn với session và TTL thay vì URL chứa mọi dữ liệu. Với ứng dụng bảo mật cao, chỉ cho phép **path không query** là lựa chọn đơn giản nhất.
+For complex state, prefer a short-lived **opaque navigation-state ID** bound to the session instead of packing data into URLs. For high-security apps, allowing **paths without queries** is the cleanest rule.
 
-### 5.5. Method và session là hai tiêu chí chính sách
+### 5.5. Method and Session Are Policy Criteria
 
-Chỉ lưu **GET tới các trang hiển thị** theo policy. Không lưu POST/PUT/PATCH/DELETE rồi tự phát lại request sau login. GET phải tuân thủ HTTP safe-method semantics; một GET có side effect nghiệp vụ cũng cần sửa.
+Save only **GET requests to display pages** per policy. Never save POST/PUT/PATCH/DELETE and auto-replay them after login. GET routes must obey HTTP safe-method semantics; fix any GET route that mutates business state.
 
-Saved request gắn với vòng đời session/cache, có thể mất khi cookie bị chặn, session hết hạn, đổi session ID/strategy, logout, Spring Session eviction hoặc nhiều tab cùng lưu. **Không có saved request là tình huống bình thường**, cần fallback.
+Saved requests tie to session/cache lifecycles and can vanish when cookies are blocked, sessions expire, session IDs rotate, users log out, Spring Session evicts entries, or tabs overwrite each other. **A missing saved request is normal** and must hit the fallback cleanly.
 
-### 5.6. Cùng origin không phải lúc nào cũng được phép
+### 5.6. Same Origin Is Not Always Permitted
 
 ~~~text
-/app/orders               → trang giao diện phù hợp
-/admin/users              → quyền admin riêng, không nên tự chọn là target
-/logout                   → không phải đích bất kỳ
-/login                    → có nguy cơ redirect loop
-/oauth2/authorization/x   → khởi động login flow mới
-/actuator/...             → không phải navigation target
+/app/orders               → suitable UI page
+/admin/users              → separate admin privilege; avoid auto-selecting as target
+/logout                   → not an arbitrary target
+/login                    → risks redirect loop
+/oauth2/authorization/x   → launches a new login flow
+/actuator/...             → not a navigation target
 ~~~
 
-Một đích trùng hostname với ứng dụng vẫn có thể sai về mục đích hoặc dẫn tới hành vi ngoài dự kiến. Allowlist path và authorization phải được đánh giá độc lập.
+A same-hostname target can still be wrong for post-login UX or cause unintended behavior. Evaluate path allowlists and authorization independently.
 
-## 6. Servlet: RequestCache và success handler có hai chiến lược
+## 6. Servlet: Two Strategies for RequestCache and Success Handlers
 
-**Chiến lược A** bỏ tính năng quay lại URL trước login, luôn chuyển tới route cố định. **Chiến lược B** giữ saved request nhưng chỉ lưu những route đã chọn và xác minh URL trước redirect.
+**Strategy A** drops returning to pre-login URLs and always sends users to a fixed route. **Strategy B** keeps saved requests while caching only selected routes and validating URLs before redirecting.
 
-Không ghép cả hai cấu hình thành nhiều SecurityFilterChain trùng matcher; hãy chọn một phương án cho ứng dụng.
+Do not register both configurations as overlapping SecurityFilterChains; pick one strategy for the app.
 
-### 6.1. Phương án A — luôn tới /app
+### 6.1. Option A — Always Redirect to /app
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -473,14 +473,14 @@ class FixedSuccessServletSecurityConfig {
 }
 ~~~
 
-- **defaultSuccessUrl("/app", true)** chọn đích cố định kể cả khi có saved request.
-- **requestCache disable** loại bỏ nhu cầu lưu URL gốc phục vụ login.
-- POST /login vẫn cần CSRF token với cấu hình đang bật; permitAll chỉ ảnh hưởng authorization.
-- Nếu dùng **loginPage("/login")**, ứng dụng cung cấp GET /login cùng template/token hợp lệ.
-- URL /app sau redirect vẫn phải kiểm tra quyền theo SecurityFilterChain.
-- Cấu hình không tự loại bỏ open redirect tại các controller khác, ví dụ /go?next=... .
+- **defaultSuccessUrl("/app", true)** enforces the fixed target even if a saved request existed.
+- **requestCache disable** removes storing pre-login URLs altogether.
+- POST /login still requires a CSRF token with CSRF enabled; permitAll only affects authorization.
+- When using **loginPage("/login")**, provide GET /login with a valid template/token.
+- `/app` after redirect is still checked for permissions by SecurityFilterChain.
+- This config does not eliminate open redirects in other custom controllers like `/go?next=...`.
 
-### 6.2. Phương án B — chỉ lưu GET vào route cố định
+### 6.2. Option B — Save Only GETs to Fixed Routes
 
 ~~~java
 import java.util.Set;
@@ -523,18 +523,18 @@ class RestrictedSavedRequestConfiguration {
 }
 ~~~
 
-Policy này chỉ lưu ba GET routes không có query. Không nhận wildcard /app/** vì có thể chứa các đường không muốn dùng làm redirect. Tầng HTTP firewall/proxy phải thống nhất về URL normalization. Nếu muốn deep links có query/order ID, cần một policy có type/allowlist và kiểm thử riêng.
+This policy saves only three queryless GET routes. Avoid `/app/**` wildcards, which may include unsuitable targets. HTTP firewall/proxy normalization must agree. For deep links with query/order IDs, add typed/allowlisted policies and dedicated tests.
 
-Lưu request có thể tạo **anonymous HttpSession**. Đừng cấu hình không cho tạo session nếu ứng dụng cần saved request trước login mà chưa có session; thay vào đó đánh giá chi phí session, TTL và giới hạn lạm dụng ở edge.
+Saving requests can create an **anonymous HttpSession**. Do not disable session creation if pre-login saved requests are needed without an existing session; instead, manage session costs, TTLs, and edge abuse limits.
 
-### 6.3. Nối RequestCache vào HttpSecurity
+### 6.3. Wiring RequestCache into HttpSecurity
 
 ~~~java
-// Trong cấu hình SecurityFilterChain sử dụng bean đã tạo:
+// Inside SecurityFilterChain using the bean created above:
 http.requestCache(cache -> cache.requestCache(restrictedRequestCache));
 ~~~
 
-Nếu sử dụng custom success handler, phải đưa **cùng instance RequestCache** vào handler. Chỉ cấu hình cache hẹp chưa phải xác minh toàn diện saved URL trước khi phát Location, bởi các thành phần host/scheme có thể chịu ảnh hưởng proxy cấu hình sai.
+If using a custom success handler, pass **the exact same RequestCache instance** to the handler. Narrowing the cache alone does not fully validate the saved URL before writing Location, because host/scheme values can still be skewed by misconfigured proxies.
 
 ### 6.4. SavedRequestAwareAuthenticationSuccessHandler
 
@@ -550,38 +550,38 @@ handler.setRequestCache(restrictedRequestCache);
 handler.setDefaultTargetUrl("/app");
 ~~~
 
-Handler có thể chọn **saved.getRedirectUrl()** khi có saved request và không có cấu hình khác ưu tiên. **defaultTargetUrl** chỉ là fallback, không đồng nghĩa “bỏ qua saved request”.
+This handler picks **saved.getRedirectUrl()** when present unless overridden by configuration. **defaultTargetUrl** is only a fallback, not "ignore saved requests."
 
-Muốn luôn về fixed route:
+To always go to the fixed route:
 
 ~~~java
 handler.setAlwaysUseDefaultTargetUrl(true);
 ~~~
 
-### 6.5. targetUrlParameter và Referer có thể bị điều khiển
+### 6.5. targetUrlParameter and Referer Can Be Manipulated
 
 ~~~java
-// KHÔNG bật các lựa chọn này khi chưa có chính sách validate.
+// DO NOT enable these options without a validation policy.
 handler.setTargetUrlParameter("next");
 handler.setUseReferer(true);
 ~~~
 
-Một query parameter **next** được client gửi tới POST /login có thể được ưu tiên so với saved request tùy success handler. Referer có thể thiếu do Referrer-Policy, hoặc bị giả trong HTTP client ngoài browser. Không coi các setter của Spring Security là URL sanitizer.
+A client-supplied **next** query parameter on POST /login can take precedence over saved requests depending on the success handler. Referer can be omitted via Referrer-Policy or spoofed by non-browser HTTP clients. Never treat Spring Security setters as URL sanitizers.
 
-### 6.6. Spring Security 6 và tham số continue
+### 6.6. Spring Security 6 and the continue Parameter
 
-Một số cấu hình/phiên bản Spring Security 6 dùng cơ chế **matching-request parameter** (thường tên **continue**) để tránh truy cập saved request trong session ở mọi request.
+Certain Spring Security 6 configurations/versions use a **matching-request parameter** (typically named **continue**) to avoid checking session saved requests on every request.
 
-Phân biệt:
+Distinguish clearly:
 
-- **continue** có thể là dấu hiệu để RequestCacheAwareFilter kiểm tra một saved request đang chờ, **không phải URL đích được allowlist**.
-- **SavedRequest.getRedirectUrl()** là URL mà success handler có thể chọn.
-- **setMatchingRequestParameterName** không đồng nghĩa với **setTargetUrlParameter**.
-- Khi custom redirect/matcher/cache, cần kiểm thử save → login → redirect → cleanup theo **phiên bản Spring Security thực tế**. Không tự nối ?continue hoặc nhầm nó với một security token.
+- **continue** signals RequestCacheAwareFilter to check a pending saved request; **it is not an allowlisted target URL**.
+- **SavedRequest.getRedirectUrl()** is the URL the success handler may select.
+- **setMatchingRequestParameterName** is not **setTargetUrlParameter**.
+- When customizing redirects/matchers/caches, test save → login → redirect → cleanup against your **exact Spring Security version**. Never append `?continue` manually or mistake it for a security token.
 
-## 7. Servlet: success handler chỉ redirect tới saved request đã xác minh
+## 7. Servlet: Success Handler Redirecting Only to Verified Saved Requests
 
-Mẫu dưới đây giữ UX quay về trang cũ nhưng **chỉ cho ba path nội bộ được duyệt**. URL được đọc từ RequestCache, kiểm tra origin và path, rồi **chuyển thành path cố định do server kiểm soát**.
+The example below keeps return-to UX **strictly for three approved internal paths**. It reads the URL from RequestCache, validates origin and path, and **redirects using a server-controlled literal path**.
 
 ### 7.1. VerifiedSavedRequestSuccessHandler
 
@@ -625,7 +625,7 @@ public final class VerifiedSavedRequestSuccessHandler
 
         SavedRequest saved = requestCache.getRequest(request, response);
 
-        // Không tái dùng request cũ cho lần đăng nhập tiếp theo.
+        // Never reuse an old saved request on a subsequent login.
         requestCache.removeRequest(request, response);
 
         HttpSession session = request.getSession(false);
@@ -636,11 +636,11 @@ public final class VerifiedSavedRequestSuccessHandler
 
         String safePath = selectSafePath(saved);
 
-        // Chuyển POST /login thành điều hướng GET tới trang đích.
+        // Convert POST /login into a GET navigation to the target page.
         response.setStatus(HttpServletResponse.SC_SEE_OTHER);
         response.setHeader("Cache-Control", "no-store");
 
-        // Chỉ path literal, không còn query hoặc URL chưa được xác minh.
+        // Literal path only; no unverified query or external URL.
         response.setHeader(
                 "Location", request.getContextPath() + safePath);
     }
@@ -677,11 +677,11 @@ public final class VerifiedSavedRequestSuccessHandler
 }
 ~~~
 
-Ví dụ cố ý chỉ cho **HTTPS accounts.example.com ở port mặc định**, không chấp nhận URL có query/fragment/userinfo hoặc path được encoded bất thường. Nếu staging dùng localhost/port khác, phải chuyển sang **trusted configuration per environment**, không thay bằng Host header của request.
+This example intentionally permits only **HTTPS accounts.example.com on the default port**, rejecting URLs with queries, fragments, userinfo, or unusual encodings. If staging uses localhost or another port, drive it via **per-environment trusted configuration**, never from the request's Host header.
 
-**Lưu ý**: Response được tạo dưới dạng 303 và path từ allowlist, không chuyển thẳng saved URI thành Location. Điều này giảm rủi ro open redirect nhưng **không thay authorization** ở route sau login.
+**Note:** The response emits 303 and an allowlisted literal path rather than copying the saved URI directly into Location. This mitigates open redirects, yet **does not replace authorization** on the post-login route.
 
-### 7.2. Gắn handler vào cùng RequestCache
+### 7.2. Wiring the Handler with the Same RequestCache
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -721,120 +721,120 @@ class VerifiedReturnToServletSecurityConfig {
 }
 ~~~
 
-Cần bean RequestCache từ mục 6.2 và GET /login/AuthenticationProvider hợp lệ. Đây là **phương án thay thế** fixed target mục 6.1, không khai báo hai chain trùng matcher trong cùng ứng dụng.
+Requires the RequestCache bean from section 6.2 and valid GET /login plus AuthenticationProvider. This is an **alternative** to the fixed target in section 6.1; never declare two overlapping chains in the same app.
 
-### 7.3. 303 khác 307/308
+### 7.3. 303 Differs from 307/308
 
-**303 See Other** sau POST login hướng user agent đến một retrieval request, thường **GET**. **302** là phương án redirect phổ biến của formLogin; browser thường chuyển từ POST sang GET.
+**303 See Other** after POST login directs the user agent to a retrieval request, typically **GET**. **302** is formLogin's common redirect; browsers normally convert POST to GET.
 
-**307 Temporary Redirect** và **308 Permanent Redirect** giữ method/body theo semantics. Chúng thường **không phù hợp** khi mục tiêu sau POST login là dashboard, đặc biệt nếu Location có thể bị tác động từ dữ liệu không tin cậy: body chứa credential có thể bị gửi tới đích không mong muốn.
+**307 Temporary Redirect** and **308 Permanent Redirect** preserve method and body by specification. They are usually **inappropriate** when the post-login target is a dashboard, especially if Location could ever be influenced by untrusted data: a credential-bearing POST body might be re-sent to an unintended target.
 
-### 7.4. Chủ động xóa saved request và lỗi auth cũ
+### 7.4. Proactively Clearing Saved Requests and Old Auth Errors
 
-Success handler trên chỉ dùng cached URL để quyết định **literal path**, nên sau khi đọc nó sẽ gọi removeRequest. Điều này giảm stale navigation ở lần login tiếp theo và không cần RequestCacheAwareFilter khôi phục saved parameters cho request mới.
+The success handler above uses the cached URL solely to choose a **literal path**, so it calls `removeRequest` right after reading it. That avoids stale navigation on future logins without relying on RequestCacheAwareFilter to restore saved parameters.
 
-Với success handler mặc định, RequestCacheAwareFilter có thể tiếp tục làm việc với saved request khi browser quay lại URL khớp theo cơ chế cache. **Hai chiến lược cleanup khác nhau cần test rõ**, không vừa yêu cầu khôi phục parameters vừa xóa cache ngay theo một cách vô tình.
+With the default success handler, RequestCacheAwareFilter can continue inspecting saved requests when the browser hits a matching URL per cache mechanics. **Test cleanup behavior explicitly** rather than mixing parameter restoration with eager deletion unintentionally.
 
-Xóa saved request **không đồng nghĩa xóa HttpSession**. Session còn chứa authentication, CSRF hoặc dữ liệu nghiệp vụ theo vòng đời riêng.
+Removing a saved request **does not clear HttpSession**. The session continues managing authentication, CSRF, and business state per their own lifecycles.
 
-### 7.5. Deep link tới /app/orders/123
+### 7.5. Deep Links to /app/orders/123
 
-Nếu sản phẩm cần quay về một order cụ thể:
+If the product must return to a specific order:
 
-- Validate **order ID** theo định dạng UUID/number có độ dài giới hạn.
-- Dựng URI bằng **server-side route builder** từ các thành phần đã chuẩn hóa.
-- Không chấp nhận arbitrary path/query hoặc URL ngoài chỉ vì route bắt đầu bằng /app.
-- GET route mới vẫn phải kiểm tra user có quyền xem order đó.
-- Khi user chuyển account hoặc tenant, không suy quyền từ saved URL thuộc session trước.
-- Nếu order không còn, trả 404/403 theo policy hoặc hướng user về trang an toàn.
+- Validate the **order ID** strictly as a bounded UUID/integer format.
+- Build the URI via a **server-side route builder** from normalized components.
+- Never allow arbitrary paths/queries or external URLs just because a route starts with `/app`.
+- The subsequent GET route must still check whether the user is authorized to view that order.
+- When a user switches accounts or tenants, never infer permissions from a prior session's saved URL.
+- If the order no longer exists, return 404/403 per policy or guide the user to a safe page.
 
-Nếu không cần deep link, đừng mở rộng allowlist chỉ để giảm số click.
+If deep linking is unnecessary, do not broaden allowlists merely to save a click.
 
-## 8. Hạn chế dữ liệu ngay từ thời điểm lưu saved request
+## 8. Restricting Data Already When Saving the Request
 
-Kiểm tra Location ở success handler là cần thiết, nhưng một RequestCache quá rộng vẫn có thể **giữ URL hoặc metadata nhạy cảm trong HttpSession**.
+Validating Location in the success handler is essential, yet an overly broad RequestCache can still **persist sensitive URLs or metadata inside HttpSession**.
 
-### 8.1. Các loại request thường không nên lưu
+### 8.1. Requests That Should Normally Never Be Saved
 
-- POST/PUT/PATCH/DELETE thay đổi trạng thái.
-- **/login, /logout, /csrf**, authentication endpoints kỹ thuật.
-- OAuth2/OIDC callback có **code/state**, hoặc URL chứa token.
-- Reset password, invitation, magic-link, email verification chứa secret.
-- API endpoints do SPA gọi bằng fetch và mong đợi JSON 401/403.
-- Upload, request body nhạy cảm, tác vụ giao dịch và các thao tác không thể replay.
-- WebSocket/SSE/long-polling hoặc những URL không có ý nghĩa browser navigation.
-- Đường dẫn tự do do client cung cấp mà không có policy.
+- State-changing POST/PUT/PATCH/DELETE calls.
+- **/login, /logout, /csrf**, and technical authentication endpoints.
+- OAuth2/OIDC callbacks carrying **code/state**, or token-bearing URLs.
+- Password reset, invitation, magic-link, and email verification links carrying secrets.
+- API endpoints called via fetch by SPAs expecting JSON 401/403.
+- Uploads, sensitive request bodies, transactions, and non-replayable operations.
+- WebSocket/SSE/long-polling endpoints or URLs meaningless for browser navigation.
+- Arbitrary client-supplied paths lacking a policy.
 
-Ưu tiên **top-level GET navigation tới route đã duyệt**. Accept: text/html hoặc Sec-Fetch-* chỉ là tín hiệu hỗ trợ, không phải bằng chứng xác thực với HTTP client ngoài browser.
+Prefer **top-level GET navigations to approved routes**. `Accept: text/html` or `Sec-Fetch-*` are helpful hints, never authentication proof against non-browser HTTP clients.
 
-### 8.2. Chi phí anonymous session
+### 8.2. Anonymous Session Cost
 
-Lưu một GET protected có thể tạo **anonymous HttpSession**, làm tăng chi phí Spring Session/Redis khi bị tự động truy cập hàng loạt.
+Saving a protected GET can create an **anonymous HttpSession**, inflating Spring Session/Redis overhead under automated scanning.
 
-Cần đánh giá:
+Evaluate:
 
-1. Session TTL và memory/capacity.
-2. RequestMatcher thật hẹp.
-3. Rate limit riêng cho các protected navigation entry points khi cần.
-4. Không giữ nhiều saved requests tùy ý hoặc chứa request body.
-5. Theo dõi session creation, eviction, request-cache hit/miss.
-6. Không log raw Cookie/Authorization/secret query.
-7. Fallback khi session không còn hợp lệ.
+1. Session TTL and memory/capacity bounds.
+2. A tightly scoped RequestMatcher.
+3. Dedicated rate limits on protected navigation entry points if needed.
+4. Never storing arbitrary numbers of saved requests or request bodies.
+5. Monitoring session creation, evictions, and request-cache hits/misses.
+6. Never logging raw Cookie, Authorization, or secret queries.
+7. Clean fallbacks when sessions expire or vanish.
 
-**RequestCache không phải rate limiter**; chống lạm dụng lưu lượng cần lớp riêng ở edge/application.
+**RequestCache is not a rate limiter**; traffic abuse needs separate edge/application controls.
 
-### 8.3. Nhiều tab có thể ghi đè saved request
+### 8.3. Multiple Tabs Can Overwrite Saved Requests
 
 ~~~text
 Tab A: GET /app/orders     → saved request A
 Tab B: GET /app/profile    → saved request B
-Tab A: POST /login         → có thể quay về B thay vì A
+Tab A: POST /login         → may return to B instead of A
 ~~~
 
-Tùy cache implementation, một session có thể giữ một saved request nổi bật, và tab sau ghi đè tab trước. Đây là vấn đề **UX/state collision**, không phải bằng chứng được nâng quyền.
+Depending on cache implementation, a single session holds one primary saved request, so the second tab overwrites the first. This is a **UX/state collision**, not privilege escalation.
 
-Nếu cần nhiều concurrent flows:
+If concurrent flows are required:
 
-- Gắn **navigation intent ID** ngắn hạn với session và TTL.
-- Lưu route ID/path đã allowlist, không arbitrary URL.
-- Không dùng intent ID làm quyền truy cập tài nguyên.
-- Có fallback khi intent hết hạn hoặc không thuộc session.
-- Test account switch, multi-tab, login/logout lặp lại.
+- Bind a short-lived **navigation intent ID** to the session with a TTL.
+- Store only allowlisted route IDs/paths, never arbitrary URLs.
+- Never treat an intent ID as resource authorization.
+- Provide a fallback when an intent expires or does not belong to the session.
+- Test account switching, multi-tab behavior, and repeated login/logout cycles.
 
-### 8.4. Session fixation và cache lifecycle
+### 8.4. Session Fixation and Cache Lifecycle
 
-Sau login, session ID có thể được đổi để chống session fixation. Việc saved request còn hay mất phụ thuộc session strategy và cách lưu; không khẳng định mọi implementation luôn preserve cache attributes.
+After login, the session ID may rotate to prevent session fixation. Whether saved requests survive depends on the session strategy and storage mechanism; never assume every implementation preserves cache attributes identically.
 
-Logout thường invalidate session nếu chính sách yêu cầu. Saved request của phiên cũ không nên còn quyết định đích sau khi user đăng nhập bằng tài khoản khác.
+Logout normally invalidates the session per policy. A prior session's saved request must never dictate navigation after signing into a different account.
 
-Với **Spring Session/Redis**, kiểm tra session consistency và TTL nhiều instance. **Saved request mất** không chứng minh credential sai; success handler chỉ cần fallback an toàn.
+With **Spring Session/Redis**, test multi-instance session consistency and TTLs. A **missing saved request** never means credentials were wrong; the success handler simply falls back safely.
 
-### 8.5. Saved request không thay CSRF hay idempotency
+### 8.5. Saved Requests Do Not Replace CSRF or Idempotency
 
-Nếu user đang thực hiện POST /checkout, lưu request rồi replay mutation sau login có thể gây giao dịch lặp hoặc dùng CSRF token cũ. Nên quay về **GET /checkout/review**, xác minh dữ liệu/quyền/token mới và để user POST xác nhận lần nữa.
+If a user's session expired during POST `/checkout`, saving and replaying the mutation post-login risks duplicate transactions or stale CSRF tokens. Return to **GET /checkout/review**, re-verify data, permissions, and the new token, and let the user confirm with a fresh POST.
 
-Sau auth change, CSRF token cũ có thể được Spring Security dọn; client phải lấy token hợp lệ từ repository mới. **Saved request không phải token CSRF, không phải bằng chứng đồng ý thực hiện giao dịch và không phải authorization grant.**
+After auth changes, Spring Security may clear the old CSRF token; the client must fetch a valid token from the updated repository. **A saved request is not a CSRF token, not proof of transaction consent, and not an authorization grant.**
 
-## 9. Reactive/WebFlux: ServerRequestCache và redirect sau authentication
+## 9. Reactive/WebFlux: ServerRequestCache and Post-Auth Redirects
 
-Trong **WebFlux**, Spring Security dùng **SecurityWebFilterChain**, **ServerHttpSecurity**, **ServerRequestCache**, **WebSession** và **ServerAuthenticationSuccessHandler**. Trust boundary không đổi: saved destination có thể bắt nguồn từ request của client chưa xác thực.
+In **WebFlux**, Spring Security uses **SecurityWebFilterChain**, **ServerHttpSecurity**, **ServerRequestCache**, **WebSession**, and **ServerAuthenticationSuccessHandler**. The trust boundary stays identical: saved destinations may originate from unauthenticated client requests.
 
-### 9.1. So sánh Servlet và Reactive
+### 9.1. Comparing Servlet and Reactive
 
-| Servlet | Reactive/WebFlux | Vai trò |
+| Servlet | Reactive/WebFlux | Role |
 | --- | --- | --- |
-| HttpSecurity / SecurityFilterChain | ServerHttpSecurity / SecurityWebFilterChain | Cấu hình bảo vệ HTTP. |
-| HttpSessionRequestCache | WebSessionServerRequestCache | Lưu request/URI theo session. |
-| RequestCache | ServerRequestCache | Quản lý saved requests. |
-| AuthenticationSuccessHandler | ServerAuthenticationSuccessHandler | Tạo response khi login thành công. |
-| SavedRequestAwareAuthenticationSuccessHandler | RedirectServerAuthenticationSuccessHandler với ServerRequestCache phù hợp | Điều hướng tới saved URI hoặc fallback. |
-| HttpSession | WebSession | Session state theo stack. |
-| RedirectStrategy | ServerRedirectStrategy | Thực hiện HTTP redirect. |
-| CsrfFilter | CsrfWebFilter | Bảo vệ unsafe request. |
+| HttpSecurity / SecurityFilterChain | ServerHttpSecurity / SecurityWebFilterChain | Configures HTTP security. |
+| HttpSessionRequestCache | WebSessionServerRequestCache | Stores request/URI per session. |
+| RequestCache | ServerRequestCache | Manages saved requests. |
+| AuthenticationSuccessHandler | ServerAuthenticationSuccessHandler | Produces post-login success response. |
+| SavedRequestAwareAuthenticationSuccessHandler | RedirectServerAuthenticationSuccessHandler with matching ServerRequestCache | Redirects to saved URI or fallback. |
+| HttpSession | WebSession | Stack-specific session state. |
+| RedirectStrategy | ServerRedirectStrategy | Executes HTTP redirects. |
+| CsrfFilter | CsrfWebFilter | Protects unsafe requests. |
 
-Không mang HttpServletRequest, HttpSession hoặc OncePerRequestFilter vào WebFlux. Không gọi block() hoặc subscribe() thủ công trong reactive authentication success handler.
+Never bring HttpServletRequest, HttpSession, or OncePerRequestFilter into WebFlux. Never call `block()` or manual `subscribe()` inside a reactive authentication success handler.
 
-### 9.2. Cấu hình WebFlux không dùng saved request
+### 9.2. WebFlux Configuration Without Saved Requests
 
 ~~~java
 import java.net.URI;
@@ -879,11 +879,11 @@ class FixedRedirectReactiveSecurityConfig {
 }
 ~~~
 
-Ví dụ dùng **URI literal /app** trong success response và không cần lưu saved request. Sau redirect, authentication và authorization vẫn được kiểm tra cho route /app. Cần có authentication manager/login page phù hợp, và đối chiếu cú pháp DSL theo phiên bản Spring Security được dùng.
+This example sets the **literal URI `/app`** in the success response with saved requests disabled. After redirect, authentication and authorization still apply to `/app`. Ensure a matching authentication manager/login page exists, and verify DSL syntax against your Spring Security version.
 
-### 9.3. Khi cần lưu saved URI trong WebSession
+### 9.3. When Saving URIs in WebSession Is Needed
 
-Spring Security Reactive có **WebSessionServerRequestCache**, kết hợp với **RedirectServerAuthenticationSuccessHandler**:
+Spring Security Reactive provides **WebSessionServerRequestCache**, paired with **RedirectServerAuthenticationSuccessHandler**:
 
 ~~~java
 import org.springframework.security.web.server.authentication
@@ -899,72 +899,72 @@ RedirectServerAuthenticationSuccessHandler success =
 
 success.setRequestCache(savedCache);
 
-// Minh họa cấu hình cùng instance:
+// Illustrative wiring using the same instance:
 // http.requestCache(cache -> cache.requestCache(savedCache));
 // http.formLogin(form -> form.authenticationSuccessHandler(success));
 ~~~
 
-**Đây không phải ví dụ allowlist an toàn đầy đủ.** Nếu RedirectServerAuthenticationSuccessHandler chọn URI từ ServerRequestCache, policy phải xác minh scheme, host, port, path, query và fallback trước khi cho phép URI đó xuất hiện trong Location.
+**This is not a complete safe allowlist example.** If RedirectServerAuthenticationSuccessHandler selects a URI from ServerRequestCache, policy must validate scheme, host, port, path, query, and fallback before placing it into Location.
 
-Một custom ServerAuthenticationSuccessHandler có thể dùng **ServerRequestCache.getRedirectUri(exchange)**, xử lý Mono<URI> rồi chuyển tới một **URI mới từ allowlist** qua ServerRedirectStrategy. Khi hiện thực cần quản lý cache cleanup/lifecycle theo phiên bản và không cho URL client đi thẳng vào redirect.
+A custom ServerAuthenticationSuccessHandler can call **ServerRequestCache.getRedirectUri(exchange)**, process `Mono<URI>`, and redirect to a **fresh allowlisted URI** via ServerRedirectStrategy. Manage cache cleanup/lifecycle per framework version and never let raw client URLs pass straight to Location.
 
-### 9.4. Pseudocode validation Reactive
+### 9.4. Reactive Validation Pseudocode
 
 ~~~text
 onAuthenticationSuccess(exchange):
     savedUriMono = requestCache.getRedirectUri(exchange)
 
     return savedUriMono
-        → nếu có: validateUri(savedUri, publicOrigin, allowedPaths)
-        → nếu không hợp lệ hoặc thiếu: URI /app
-        → chỉ dùng URI/path được server dựng lại
-        → quản lý cached request theo cơ chế repository
+        → if present: validateUri(savedUri, publicOrigin, allowedPaths)
+        → if invalid or missing: URI /app
+        → use only server-reconstructed URI/path
+        → manage cached request cleanup per repository mechanism
         → redirectStrategy.sendRedirect(exchange, safeUri)
-        → hoàn tất Mono<Void>
+        → complete Mono<Void>
 ~~~
 
-Đây là **mô tả luồng**, không phải Java biên dịch. Không gọi subscribe() trong handler để gửi một redirect tách khỏi reactive pipeline; cần compose publisher và xử lý lỗi/cancellation theo API framework.
+This is a **flow description**, not compilable Java. Never call `subscribe()` inside the handler to fire a detached redirect outside the reactive pipeline; compose publishers properly and handle errors/cancellations per framework API.
 
-### 9.5. Reactive saved request và WebSession lifecycle
+### 9.5. Reactive Saved Requests and WebSession Lifecycle
 
-- WebSession có thể hết hạn, bị thay hoặc bị invalidate sau logout.
-- Một tab có thể ghi đè navigation state của tab khác.
-- Request được cache không tự được xác thực/quyền hóa.
-- Không tự replay POST/body đã gửi trước login.
-- Cần query/path allowlist cả khi saved URI nằm trong WebSession.
-- Spring Session Reactive hoặc nhiều instances yêu cầu session storage đúng.
-- Nếu proxy tính scheme/host sai, phải sửa trusted forwarding và public-origin config thay vì nới wildcard host.
+- WebSession can expire, rotate, or be invalidated upon logout.
+- One tab can overwrite another tab's navigation state.
+- Cached requests are not pre-authenticated or pre-authorized.
+- Never replay pre-login POST/bodies automatically.
+- Apply query/path allowlists even when the saved URI lives inside WebSession.
+- Spring Session Reactive or multi-instance clusters require shared session storage.
+- If proxies skew scheme/host, fix trusted forwarding and public-origin config instead of opening wildcard hosts.
 
-## 10. SPA, REST API và browser navigation không giống nhau
+## 10. SPAs, REST APIs, and Browser Navigation Are Not the Same
 
-Một SPA thường gọi POST /login bằng fetch. Khi backend trả 302 tới /app, **fetch có thể theo redirect ở tầng network**, nhưng **không làm browser chuyển document** như form submission.
+An SPA normally calls POST /login via fetch. When the backend returns 302 to `/app`, **fetch follows the redirect at the network layer**, yet **does not navigate the browser document** like a form submission.
 
-### 10.1. Bẫy 302 → final 200
+### 10.1. The 302 → Final 200 Trap
 
 ~~~text
 fetch POST /login
     → 302 Location: /app
-    → fetch tự theo redirect
-    → GET /app nhận HTML 200
-    → SPA nhìn response.ok = true
-    → Router vẫn đang ở /login
+    → fetch follows redirect automatically
+    → GET /app returns 200 HTML
+    → SPA sees response.ok = true
+    → Router is still stuck on /login
 ~~~
 
-Nếu redirect tới origin khác, CORS có thể từ chối cho JavaScript đọc response dù server đã xử lý authentication. Không kết luận từ fetch error rằng session chưa được tạo; xác minh principal ở endpoint hợp lệ.
+If redirected cross-origin, CORS may block JavaScript from reading the response even though authentication succeeded. Never conclude from a fetch error that no session was created; verify the principal at a dedicated endpoint.
 
-### 10.2. Hợp đồng SPA dễ kiểm soát
+### 10.2. Controllable SPA Contract
 
-| Endpoint | Contract minh họa | Vai trò |
+| Endpoint | Illustrative contract | Role |
 | --- | --- | --- |
-| GET /csrf | Token JSON, no-store. | Lấy token cho session hiện tại. |
-| POST /login | 204/JSON thành công, 401 lỗi credential. | Thay đổi authentication, không trả arbitrary redirect. |
-| GET /api/me | Principal đã đăng nhập. | Xác minh danh tính/tenant sau login. |
-| GET /api/navigation | Route ID đã allowlist, nếu cần. | Gợi ý navigation, không cấp quyền. |
-| POST /logout | 204 hoặc hợp đồng đã định. | Session/token cleanup, frontend tự điều hướng. |
+| GET /csrf | JSON token, no-store. | Fetches token for current session. |
+| POST /login | 204/JSON on success, 401 on bad credentials. | Updates authentication without arbitrary redirects. |
+| GET /api/me | Authenticated principal. | Confirms post-login identity/tenant. |
+| GET /api/navigation | Allowlisted route ID, if needed. | Suggests navigation without granting permissions. |
+| POST /logout | 204 or defined contract. | Session/token cleanup; frontend navigates itself. |
 
-Sau login, frontend nên xác minh **GET /api/me**, lấy CSRF token mới nếu token trước login đã bị dọn, rồi chọn **route ID** đã biết. Không dùng một trường nextUrl tự do từ response để gán window.location.
+After login, the frontend should verify **GET /api/me**, fetch a fresh CSRF token if the pre-login one was cleared, and navigate to a known **route ID**. Never assign an unvalidated `nextUrl` string from a response straight to `window.location`.
 
-### 10.3. Frontend kiểm soát route ID
+### 10.3. Frontend Enforcing Route IDs
 
 ~~~javascript
 const routeMap = Object.freeze({
@@ -982,7 +982,7 @@ function safeRoute(id) {
 
 async function afterLogin(loginResponse) {
   if (!loginResponse.ok) {
-    throw new Error("Đăng nhập chưa được xác nhận");
+    throw new Error("Login not confirmed");
   }
 
   const meResponse = await fetch("/api/me", {
@@ -990,81 +990,81 @@ async function afterLogin(loginResponse) {
     cache: "no-store"
   });
   if (!meResponse.ok) {
-    throw new Error("Không xác minh được phiên đăng nhập");
+    throw new Error("Unable to verify login session");
   }
 
   updatePrincipalState(await meResponse.json());
   await fetchNewCsrfToken();
 
-  // targetId được tạo/kiểm tra theo contract ứng dụng.
+  // targetId is generated/validated per application contract.
   navigateTo(safeRoute(getTargetId()));
 }
 ~~~
 
-Các hàm **updatePrincipalState, fetchNewCsrfToken, getTargetId, navigateTo** là hàm ứng dụng tự triển khai. Khi cần quay về /app/orders/123, nên validate order ID theo format, rồi để **GET route sau login** kiểm tra quyền thật.
+**updatePrincipalState, fetchNewCsrfToken, getTargetId, and navigateTo** are application-implemented functions. When returning to `/app/orders/123`, validate the order ID format and rely on the **post-login GET route** for real authorization.
 
-### 10.4. Mở deep link rồi login trên SPA
+### 10.4. Opening a Deep Link Then Logging In on an SPA
 
 ~~~text
 GET /app/orders/123
-  → SPA nhận biết cần login
-  → Lưu route intent tạm thời theo tab, có validation
-  → POST /login + CSRF token hợp lệ
-  → GET /api/me xác minh principal
-  → GET /csrf lấy token mới
-  → Kiểm tra route intent còn phù hợp và cùng origin
-  → SPA router chuyển tới /app/orders/123
-  → Backend kiểm tra user có quyền xem order 123
+  → SPA detects login is needed
+  → Saves validated route intent per tab temporarily
+  → POST /login + valid CSRF token
+  → GET /api/me verifies principal
+  → GET /csrf fetches fresh token
+  → Checks route intent is still valid and same-origin
+  → SPA router navigates to /app/orders/123
+  → Backend checks whether user may view order 123
 ~~~
 
-Intent trong sessionStorage là dữ liệu client, **không phải authorization grant**. Nó có thể stale sau account switch, bị sửa bởi script trong origin hoặc bị mất khi đóng tab; thiết kế phải có fallback và không tin client state.
+Intent stored in sessionStorage is client data, **not an authorization grant**. It can grow stale after account switches, be tampered with by same-origin scripts, or disappear when closing tabs; provide clean fallbacks and never trust client state.
 
-### 10.5. redirect: manual không phải cách vượt CORS
+### 10.5. redirect: manual Is Not a CORS Workaround
 
-Với fetch cross-origin, redirect: manual có thể cho **opaqueredirect** khiến JavaScript không đọc được Location theo mong muốn. Không sửa bằng cách phản chiếu Origin hoặc tắt credential safeguards.
+On cross-origin fetches, `redirect: manual` yields an **opaqueredirect** that hides Location from JavaScript. Never "fix" that by reflecting Origin or weakening credential protections.
 
-Với SPA, **204 hoặc JSON route ID đã kiểm soát** thường rõ ràng hơn. Với HTML form login truyền thống, 302/303 redirect vẫn phù hợp nếu target được xác minh.
+For SPAs, **204 or a controlled JSON route ID** is usually clearest. For traditional HTML form login, 302/303 redirects remain appropriate once targets are validated.
 
-## 11. Proxy, firewall, CORS, CSP và HSTS quanh redirect
+## 11. Proxies, Firewalls, CORS, CSP, and HSTS Around Redirects
 
-### 11.1. Reverse proxy có thể dựng sai scheme/host
+### 11.1. Reverse Proxies Can Skew Scheme/Host
 
 ~~~text
 Browser -- HTTPS accounts.example.com --> Gateway
-Gateway -- HTTP nội bộ --> Spring
+Gateway -- internal HTTP --> Spring
 ~~~
 
-Nếu backend chỉ thấy http://internal:8080, saved URL có thể sai origin/scheme. Nếu backend tin **Forwarded/X-Forwarded-Host** từ client không qua trusted proxy chain, attacker có thể làm sai Host và redirect URI.
+If the backend only sees `http://internal:8080`, saved URLs can capture the wrong origin/scheme. If the backend trusts **Forwarded/X-Forwarded-Host** from clients outside a trusted proxy chain, attackers can forge Host and skew redirect URIs.
 
-Cần cả hai:
+Both are required:
 
-1. **Trusted proxy configuration**: gateway xóa/ghi đè forwarded headers từ client; network boundary không cho bypass edge khi backend dựa vào đó.
-2. **Configured public-origin allowlist**: validate saved URI với host/scheme/port cố định, không lấy expected host từ request.
-3. **URL normalization nhất quán** giữa gateway, servlet container, WebFlux và firewall.
-4. **Kiểm thử qua đúng proxy thật**, không chỉ localhost.
-5. **Redirect fallback** an toàn nếu saved URL mang internal host hoặc không đạt validation.
+1. **Trusted proxy configuration**: gateway strips/overwrites client forwarded headers; network boundaries block direct backend bypasses.
+2. **Configured public-origin allowlist**: validate saved URIs against fixed host/scheme/port rather than reading expected hosts from requests.
+3. **Consistent URL normalization** across gateways, servlet containers, WebFlux, and firewalls.
+4. **Testing through the real proxy**, not just localhost.
+5. **Safe fallback redirect** whenever saved URLs contain internal hosts or fail validation.
 
-### 11.2. CORS không chặn top-level redirect
+### 11.2. CORS Does Not Stop Top-Level Redirects
 
-Một backend có allowlist CORS chặt vẫn có thể trả:
+A backend with a strict CORS allowlist can still emit:
 
 ~~~http
 Location: https://outside.test/phishing
 ~~~
 
-Top-level browser navigation có semantics khác với fetch reading. **Không dùng CORS như bộ xác minh Location**. Ngược lại, fetch qua SPA có thể báo CORS error do redirect tới host lạ, dù authentication đã xảy ra.
+Top-level browser navigation follows different rules from fetch response reading. **Never use CORS as a Location validator**. Conversely, an SPA fetch may report a CORS error if redirected to a foreign host even after authentication already succeeded.
 
-### 11.3. CSP giúp giảm bề mặt, không thay validator
+### 11.3. CSP Reduces Surface Area Without Replacing Validators
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self'; form-action 'self'; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'
 ~~~
 
-**form-action** giới hạn đích form trên HTML document; **connect-src** giới hạn fetch/XHR; **frame-ancestors** giảm clickjacking. Chúng **không phải URL allowlist phía server**, cũng không nên được xem là bảo đảm chặn mọi redirect được phát sau login.
+**form-action** restricts form destinations on that HTML document; **connect-src** restricts fetch/XHR; **frame-ancestors** mitigates clickjacking. They **are not server-side URL allowlists**, nor should they be treated as guarantees blocking every post-login redirect.
 
-Policy phải đặt **trên HTML document** cần được bảo vệ, không chỉ JSON API khác origin.
+Place policies **on the HTML document** needing protection, not only on a cross-origin JSON API.
 
-### 11.4. HSTS, cookie flags và Referrer-Policy
+### 11.4. HSTS, Cookie Flags, and Referrer-Policy
 
 ~~~http
 Strict-Transport-Security: max-age=31536000
@@ -1072,90 +1072,90 @@ Referrer-Policy: strict-origin-when-cross-origin
 Set-Cookie: __Host-APPSESSION=opaque; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-- **HSTS** giúp browser dùng HTTPS cho host đã biết policy, không xác minh Location.
-- **Secure/HttpOnly/SameSite** bảo vệ cookie theo các khía cạnh khác nhau, không ngăn navigation tới outside.test.
-- **Referrer-Policy** giới hạn dữ liệu Referer trong những tình huống điều hướng; với trang có secret trong URL, cân nhắc no-referrer và tránh copy token vào redirect.
-- **Cache-Control: no-store** cho response login/CSRF nhạy cảm giảm lưu trữ không mong muốn, không thay origin validation.
+- **HSTS** tells policy-aware browsers to use HTTPS, not validate Location.
+- **Secure/HttpOnly/SameSite** protect cookies in different ways without stopping navigation to outside.test.
+- **Referrer-Policy** limits Referer leakage across navigations; for pages with URL secrets, consider `no-referrer` and never copy tokens into redirects.
+- **Cache-Control: no-store** on sensitive login/CSRF responses prevents unwanted caching without replacing origin validation.
 
-Không bật HSTS includeSubDomains khi chưa kiểm kê hỗ trợ HTTPS của các subdomain. Cookie của accounts.example.com **không tự động được gửi tới outside.test**, nhưng open redirect vẫn có thể hỗ trợ phishing hoặc rò secret do URL/query/referrer không phù hợp.
+Never enable HSTS `includeSubDomains` before confirming HTTPS across every subdomain. Cookies for `accounts.example.com` **are not automatically sent to outside.test**, yet open redirects still enable phishing or secret leakage via URLs/queries/referrers.
 
-### 11.5. HTTP firewall và URL canonicalization
+### 11.5. HTTP Firewalls and URL Canonicalization
 
-Nếu gateway hiểu /app/orders nhưng Servlet/URI parser lại hiểu một request được encode thành //outside.test hoặc /admin, validator có thể bị bypass. Cần thống nhất normalization của encoded separators, backslash, path traversal, context path và HTTP methods.
+If a gateway reads `/app/orders` while a Servlet/URI parser reads an encoded request as `//outside.test` or `/admin`, validators can be bypassed. Align normalization of encoded separators, backslashes, path traversals, context paths, and HTTP methods.
 
-**Đừng nới StrictHttpFirewall vô điều kiện** chỉ để một saved URL hoạt động. Sửa đúng route policy và proxy parsing, đồng thời kiểm thử những request nguy hiểm bị chặn trước authentication.
+**Never blindly relax StrictHttpFirewall** just to make one saved URL work. Fix route policies and proxy parsing properly, and test that dangerous requests get rejected pre-authentication.
 
-## 12. OAuth2/OIDC và logout redirect không phải một loại
+## 12. OAuth2/OIDC and Logout Redirects Are Different Categories
 
-### 12.1. Saved request khác OAuth2 state
+### 12.1. Saved Requests Differ from OAuth2 State
 
 ~~~text
 User GET /app/orders
-  → RequestCache có thể lưu destination cho sau login
+  → RequestCache may save destination for after login
 
-OAuth2/OIDC login được khởi tạo
-  → AuthorizationRequestRepository lưu authorization request/state
-  → Provider xác thực user
-  → Callback xác minh code/state/PKCE/nonce theo giao thức
+OAuth2/OIDC login initiated
+  → AuthorizationRequestRepository saves authorization request/state
+  → Provider authenticates user
+  → Callback verifies code/state/PKCE/nonce per protocol
 
-Authentication thành công
-  → Success redirect có thể quay về saved request nếu hợp lệ
+Authentication succeeds
+  → Success redirect may return to saved request if valid
 ~~~
 
-**RequestCache** giúp UX quay về tài nguyên ban đầu; **OAuth2 state** ràng buộc callback với authorization request. Chúng không thay nhau. PKCE/nonce/issuer/audience validation cũng không bị thay bởi một URL trong session.
+**RequestCache** restores UX to the original resource; **OAuth2 state** binds callbacks to authorization requests. They never replace each other. Nor can a session URL substitute for PKCE/nonce/issuer/audience validation.
 
-### 12.2. redirect_uri của OAuth2 phải được kiểm soát riêng
+### 12.2. OAuth2 redirect_uri Must Be Controlled Separately
 
-**redirect_uri** là callback đã định nghĩa theo client registration/provider policy. Không lấy returnTo/next/SavedRequest.getRedirectUrl từ user rồi gán làm OAuth2 redirect_uri để nhận authorization code.
+**redirect_uri** is the callback registered per client registration/provider policy. Never take `returnTo`/`next`/`SavedRequest.getRedirectUrl` from a user and pass it as OAuth2 `redirect_uri` to receive authorization codes.
 
-Callback có **code và state** trong query không nên bị ghi vào saved request dùng cho post-login UX hoặc được phản chiếu sang một URL ngoài.
+Callbacks carrying **code and state** in queries must never be cached as post-login UX saved requests or reflected to external URLs.
 
-### 12.3. FormLogin handler không bao trùm mọi SSO success handler
+### 12.3. FormLogin Handlers Do Not Cover All SSO Success Handlers
 
-Ứng dụng có thể dùng formLogin, oauth2Login, SAML, remember-me hoặc MFA completion; mỗi flow có success handler/callback khác nhau. Chỉ harden formLogin.successHandler **không chứng minh OAuth2/OIDC/SSO redirect đã an toàn**.
+Applications may use formLogin, oauth2Login, SAML, remember-me, or MFA completion; each flow has its own success handler/callback. Hardening only `formLogin.successHandler` **does not prove OAuth2/OIDC/SSO redirects are safe**.
 
-Nên có **dịch vụ chọn safe destination chung**, dùng config allowlist/fallback, sau đó tích hợp tại từng auth flow phù hợp. Nhưng mỗi giao thức vẫn cần xác minh state/PKCE/nonce/signature/correlation đúng cách.
+Build a **shared safe-destination selector** backed by allowlist/fallback configuration and integrate it across every auth flow, while each protocol still enforces its own state/PKCE/nonce/signature/correlation checks.
 
-### 12.4. Logout redirect là hợp đồng khác
+### 12.4. Logout Redirects Are a Separate Contract
 
-Local logout có thể trả redirect về trang signed-out, hoặc đi qua IdP để thực hiện OIDC RP-Initiated Logout. **post_logout_redirect_uri** theo provider registration không được lấy tự do từ:
+Local logout may redirect to a signed-out page or initiate OIDC RP-Initiated Logout via the IdP. **post_logout_redirect_uri** per provider registration must never come freely from:
 
 ~~~text
 /logout?returnTo=https://outside.test
 ~~~
 
-Không biến returnTo thành đích sau logout ở IdP ngoài allowlist. Local app session có thể đã kết thúc dù IdP SSO session còn; phải nói rõ phạm vi.
+Never let `returnTo` drive an un-allowlisted IdP post-logout redirect. Local app sessions can terminate while IdP SSO sessions remain active; make that scope explicit.
 
-### 12.5. Login CSRF và open redirect có thể kết hợp
+### 12.5. Login CSRF and Open Redirects Can Combine
 
-POST /login dựa vào cookie/session vẫn cần CSRF protection; OAuth2 callback vẫn cần state/PKCE/nonce; success redirect cần origin/path validation; resource API cần authorization. **Mỗi lớp giải quyết một rủi ro khác nhau** và không được thay thế bằng một saved request.
+Cookie/session-based POST /login still needs CSRF protection; OAuth2 callbacks still need state/PKCE/nonce; success redirects need origin/path validation; resource APIs need authorization. **Each layer addresses a distinct risk** and cannot be replaced by a saved request.
 
-## 13. Kiểm thử MockMvc: lưu request, xác minh đích và kiểm tra quyền
+## 13. MockMvc Testing: Saving Requests, Validating Targets, and Checking Authorization
 
-Các bài test quan trọng phải sử dụng **cùng HttpSession xuyên qua request được lưu và POST login**. Chỉ gọi POST /login với with(csrf()) mà không có protected GET trước đó không chứng minh saved request được xử lý đúng.
+Meaningful tests must carry **the same HttpSession across the saved request and POST login**. Simply calling POST /login with `with(csrf())` without a prior protected GET never proves saved requests work safely.
 
-### 13.1. Ma trận expected behavior
+### 13.1. Expected Behavior Matrix
 
-| Kịch bản | Kỳ vọng | Điều phải chứng minh |
+| Scenario | Expectation | What must be proven |
 | --- | --- | --- |
-| GET /app/orders trước login ở HTTPS public host. | Sau login tới /app/orders. | Route hợp lệ được lưu và chọn. |
-| GET /app/profile trước login. | Sau login tới /app/profile. | Cache/handler nhất quán. |
-| Không có saved request. | Tới /app. | Fallback. |
-| Host = outside.test. | Bị edge chặn hoặc về /app. | Không redirect ngoài allowlist. |
-| Scheme HTTP khi policy chỉ HTTPS. | Về /app. | Không hạ cấp. |
-| GET /app/orders?token=secret. | Về /app. | Matcher không lưu query. |
-| GET /admin/users. | Về /app. | Route không nằm trong navigation allowlist. |
-| POST nghiệp vụ trước login. | Không replay POST. | Không khôi phục mutation/body. |
-| Login có next=//outside.test. | Không ảnh hưởng Location. | Không tin targetUrlParameter. |
-| Referer: https://outside.test. | Không ảnh hưởng Location. | Không tin header. |
-| Browser logout rồi login mới. | Không dùng intent của session cũ. | Cleanup cache. |
-| Tab A/B lưu hai routes. | Không redirect ngoài allowlist. | Multi-tab collision không thành bypass. |
-| Route đã được lưu nhưng user thiếu quyền. | GET sau redirect vẫn bị từ chối. | Authorization tách khỏi navigation. |
-| Proxy/Host tạo internal URL. | Fallback hoặc sửa trusted forwarding. | Không đưa internal host vào Location. |
+| GET /app/orders pre-login on HTTPS public host. | Post-login redirects to /app/orders. | Valid route saved and chosen. |
+| GET /app/profile pre-login. | Post-login redirects to /app/profile. | Cache/handler consistency. |
+| No saved request. | Redirects to /app. | Fallback works. |
+| Host = outside.test. | Blocked at edge or falls back to /app. | No redirect outside allowlist. |
+| HTTP scheme when policy mandates HTTPS. | Falls back to /app. | No downgrade. |
+| GET /app/orders?token=secret. | Falls back to /app. | Matcher excludes queries. |
+| GET /admin/users. | Falls back to /app. | Route excluded from navigation allowlist. |
+| Business POST pre-login. | POST is not replayed. | No auto-replay of mutations/bodies. |
+| Login with `next=//outside.test`. | Does not affect Location. | targetUrlParameter untrusted. |
+| `Referer: https://outside.test`. | Does not affect Location. | Header untrusted. |
+| Browser logs out then logs in again. | Does not use prior session's intent. | Cache cleanup works. |
+| Tabs A/B save two routes. | Never redirects outside allowlist. | Multi-tab collision cannot bypass rules. |
+| Route saved yet user lacks permission. | Post-redirect GET is still denied. | Authorization stays separate from navigation. |
+| Proxy/Host creates internal URL. | Falls back or fixed via trusted forwarding. | Internal hosts never appear in Location. |
 
-### 13.2. Test với cùng anonymous session
+### 13.2. Testing with the Same Anonymous Session
 
-Ví dụ giả định sử dụng **VerifiedReturnToServletSecurityConfig** và **RestrictedSavedRequestConfiguration** ở mục 6–7, một user test **learner/test-secret** tồn tại, các route /app/** yêu cầu Authentication và success handler trả **303**.
+Example assuming **VerifiedReturnToServletSecurityConfig** and **RestrictedSavedRequestConfiguration** from sections 6–7, test user **learner/test-secret**, `/app/**` requiring Authentication, and the success handler returning **303**:
 
 ~~~java
 import java.net.URI;
@@ -1221,11 +1221,11 @@ class SavedRedirectMvcTest {
 }
 ~~~
 
-**Điều kiện:** Dự án test thực phải có AuthenticationProvider/fixture tương ứng. Request đầu tiên phải tạo saved request trong HttpSession; nếu cấu hình không tạo session, assertion và test harness cần sửa chứ không tự coi null là cache thành công. **with(csrf())** giúp request vượt CSRF layer, không mô phỏng trọn browser cookie lifecycle hay việc rotate CSRF token sau login.
+**Prerequisites:** The test project must supply matching AuthenticationProvider/fixtures. The first request must create a saved request in HttpSession; if config suppresses sessions, update assertions/harness rather than treating null as cache success. **with(csrf())** passes the CSRF layer without simulating full browser cookie lifecycles or post-login CSRF token rotation.
 
-### 13.3. Host khác được chặn hoặc fallback
+### 13.3. Foreign Hosts Rejected or Fallback
 
-Trong môi trường test nơi application nhận request với Host khác:
+In a test environment where the app receives a different Host:
 
 ~~~java
 MvcResult first = mvc.perform(get(URI.create(
@@ -1245,11 +1245,11 @@ mvc.perform(post("/login")
     .andExpect(header().string("Location", "/app"));
 ~~~
 
-Test này chứng minh **fallback của custom handler**. Trong production, **Host validation tại edge** nên chặn request outside.test trước khi RequestCache tạo entry; nếu vậy test integration tại edge kỳ vọng **reject sớm** chứ không cố ép vào form login.
+This tests the **custom handler fallback**. In production, **edge Host validation** should reject `outside.test` before RequestCache even writes an entry; edge integration tests should expect **early rejection** rather than reaching form login.
 
-### 13.4. Test query được loại bỏ
+### 13.4. Testing Query Stripping
 
-Policy RequestMatcher ở mục 6.2 yêu cầu getQueryString() == null:
+Section 6.2's RequestMatcher requires `getQueryString() == null`:
 
 ~~~java
 MvcResult first = mvc.perform(get(URI.create(
@@ -1257,13 +1257,13 @@ MvcResult first = mvc.perform(get(URI.create(
     .andExpect(status().is3xxRedirection())
     .andReturn();
 
-// Tiếp tục POST /login với anonymous session hợp lệ từ test harness.
-// Expected Location: /app, không được có token=secret.
+// Continue with POST /login using a valid anonymous session from the test harness.
+// Expected Location: /app, never containing token=secret.
 ~~~
 
-Nếu request không được cache và cũng không tạo session, test cần cấp anonymous session/CSRF token đúng theo form login của ứng dụng. **Đừng nhầm null session với thất bại của handler**: đây là một trong những trường hợp fallback được thiết kế.
+If the request is uncached and creates no session, supply an anonymous session/CSRF token matching the app's login flow. **Do not confuse a null session with handler failure**: that is an intended fallback case.
 
-### 13.5. POST không được phát lại
+### 13.5. POST Must Not Replay
 
 ~~~java
 mvc.perform(post("/app/orders")
@@ -1272,21 +1272,21 @@ mvc.perform(post("/app/orders")
     .andExpect(status().isForbidden());
 ~~~
 
-Khi CSRF bật và token thiếu, test này thường bị **CsrfFilter từ chối trước RequestCache**; nó chưa chứng minh RequestMatcher không lưu POST. Cần thêm unit test RequestMatcher hoặc integration test POST có CSRF token hợp lệ rồi kiểm tra saved state không được dùng cho auto replay.
+With CSRF active and no token, **CsrfFilter rejects before RequestCache**; this alone does not prove RequestMatcher avoids saving POSTs. Add a RequestMatcher unit test or an integration test with a valid CSRF token on POST confirming saved state triggers no auto-replay.
 
-Đối với một giao dịch như thanh toán, chỉ cho **GET /checkout/review** sau login, và bắt người dùng xác nhận một **POST mới với CSRF token hiện hành** và idempotency protection.
+For transactions like checkout, redirect post-login strictly to **GET /checkout/review** and require a **fresh confirming POST with a current CSRF token** and idempotency protection.
 
-### 13.6. Redirect success không cấp quyền
+### 13.6. Successful Redirects Do Not Grant Authorization
 
-Sau khi redirect tới /app/orders/{id}, test cần gửi **GET mới mang session authenticated** và xác nhận AuthorizationFilter/controller vẫn kiểm tra quyền. Nếu user không có quyền với order 123, response có thể là 403/404 theo policy dù saved URL đã hợp lệ về navigation.
+After redirecting to `/app/orders/{id}`, send a **new GET with the authenticated session** and assert AuthorizationFilter/controllers still check permissions. If the user cannot access order 123, the response must be 403/404 per policy even though the saved URL passed navigation validation.
 
-Thử thêm case session hết hạn, logout, account switch và multi-tab để phát hiện stale cache. Không log session ID/CSRF token thật.
+Test expired sessions, logouts, account switches, and multi-tab cases to catch stale cache bugs. Never log real session IDs or CSRF tokens.
 
-## 14. WebTestClient và kiểm thử trình duyệt qua proxy
+## 14. WebTestClient and Browser Testing Through Proxies
 
-### 14.1. WebFlux fixed success test
+### 14.1. WebFlux Fixed Success Test
 
-Giả sử WebFlux app dùng **fixed success URI /app** từ mục 9.2, form login có fixture user hợp lệ:
+Assuming the WebFlux app uses **fixed success URI /app** from section 9.2 with a valid fixture user:
 
 ~~~java
 import static org.springframework.security.test.web.reactive.server
@@ -1295,7 +1295,7 @@ import static org.springframework.security.test.web.reactive.server
 import org.springframework.http.MediaType;
 import org.springframework.web.reactive.function.BodyInserters;
 
-// Đoạn test sau cần WebTestClient đã bind ứng dụng.
+// Requires WebTestClient bound to the application.
 webTestClient
     .mutateWith(csrf())
     .post().uri("/login")
@@ -1308,42 +1308,42 @@ webTestClient
     .expectHeader().valueEquals("Location", "/app");
 ~~~
 
-Đoạn code giả định login success handler trả **303**, không phải redirect mặc định; test không chứng minh WebSession cache, cookie hoặc proxy logic.
+This snippet assumes the login success handler returns **303**, not default redirects; it does not prove WebSession caching, cookies, or proxy rules.
 
-### 14.2. Kiểm thử WebFlux saved request thực
+### 14.2. Testing Real WebFlux Saved Requests
 
 ~~~text
-GET /app/orders chưa đăng nhập
-  → WebSessionServerRequestCache lưu request/URI
+GET /app/orders unauthenticated
+  → WebSessionServerRequestCache saves request/URI
 
-POST /login có CSRF + credential hợp lệ cùng WebSession
-  → Authentication thành công
-  → Custom saved URI validator chọn path /app/orders
+POST /login with valid CSRF + credentials in same WebSession
+  → Authentication succeeds
+  → Custom saved-URI validator picks /app/orders
 
-GET /app/orders với cookie authenticated
-  → Authorization kiểm tra quyền thực
+GET /app/orders with authenticated cookie
+  → Authorization enforces real permissions
 ~~~
 
-Test thêm saved URI host ngoài, query chứa secret, token cũ, WebSession expiration, nhiều tab và reverse proxy. **mockUser()** cho từng request không thay integration test qua form login thực và cookie jar.
+Also test external-host saved URIs, secret-bearing queries, stale tokens, WebSession expiration, multiple tabs, and reverse proxies. Per-request **`mockUser()`** does not replace end-to-end tests with real form login and cookie jars.
 
-### 14.3. Browser DevTools: kiểm tra redirect chain
+### 14.3. Browser DevTools: Inspecting the Redirect Chain
 
-Trong **Network → Preserve log**:
+In **Network → Preserve log**:
 
-1. Mở protected GET route trong browser profile test sạch.
-2. Kiểm tra redirect tới login và session cookie được tạo theo policy.
-3. POST /login với CSRF token hợp lệ.
-4. Xem status **302/303** và **Location** chính xác.
-5. Quan sát browser theo redirect bằng một **GET mới**, không phát lại POST credential.
-6. Xác minh GET route cuối vẫn yêu cầu authz.
-7. Thử returnTo, Referer và Host giả trong môi trường được phép.
-8. Kiểm tra không có token/code/PII trong Location hoặc Referer.
-9. Mở nhiều tab để phát hiện saved request collision.
-10. Thử session expiry/logout/login lại và xác minh fallback/cleanup.
+1. Open a protected GET route in a clean test browser profile.
+2. Verify redirect to login and session cookie issuance per policy.
+3. Submit POST /login with a valid CSRF token.
+4. Inspect status **302/303** and exact **Location**.
+5. Confirm the browser follows the redirect with a **new GET**, never replaying the credential POST.
+6. Confirm the final GET route still enforces authz.
+7. Test `returnTo`, `Referer`, and spoofed `Host` in authorized environments.
+8. Confirm no tokens, codes, or PII appear in Location or Referer.
+9. Test multiple tabs to observe saved-request collisions.
+10. Test session expiry, logout, and re-login to verify fallbacks/cleanup.
 
-Với SPA, quan sát fetch response và router riêng; network-level redirect **không tự điều hướng document**. Nếu cookie bị chặn do SameSite/Secure/Path/Domain, có thể xuất hiện loop login ngay cả khi URL allowlist đúng.
+For SPAs, inspect fetch responses and router state separately; network-level redirects **do not navigate the document**. Blocked cookies from SameSite/Secure/Path/Domain issues can cause login loops even when URL allowlists are right.
 
-### 14.4. OPTIONS không phải saved navigation
+### 14.4. OPTIONS Is Not Saved Navigation
 
 ~~~bash
 curl -i -X OPTIONS "https://api.example.com/login" \
@@ -1352,364 +1352,363 @@ curl -i -X OPTIONS "https://api.example.com/login" \
   -H "Access-Control-Request-Headers: content-type,x-csrf-token"
 ~~~
 
-CORS preflight thường không mang session cookie và không nên được lưu để redirect sau login. curl không thực thi browser SOP/CORS/SameSite/CSP và có thể tự khai Host/Origin/Forwarded, nên cần browser test thực cho journey navigation.
+CORS preflights usually carry no session cookies and must never be saved for post-login redirection. curl does not enforce browser SOP/CORS/SameSite/CSP and can spoof Host/Origin/Forwarded headers, so use real browser tests for navigation journeys.
 
-### 14.5. Kiểm thử Host/Forwarded qua edge
+### 14.5. Testing Host/Forwarded Through the Edge
 
-Trong staging có quyền kiểm thử:
+In an authorized staging environment:
 
-- Host không thuộc public host allowlist bị chặn tại gateway.
-- Forwarded/X-Forwarded-Host client tự khai không làm thay Location.
-- Backend dựng đúng HTTPS public scheme hoặc fallback.
-- Context path/prefix rewriting không tạo double slash/network-path URL.
-- HSTS/CSP/Referrer-Policy còn đúng khi qua proxy.
-- URL mã hóa bất thường bị HTTP firewall từ chối.
-- Không có open redirect tại login, logout, /go?next hoặc SSO callbacks.
+- Hosts outside the public host allowlist are blocked at the gateway.
+- Client-supplied `Forwarded`/`X-Forwarded-Host` headers never alter Location.
+- The backend builds accurate HTTPS public schemes or falls back cleanly.
+- Context-path/prefix rewriting never produces double-slash/network-path URLs.
+- HSTS/CSP/Referrer-Policy stay intact through the proxy.
+- Unusually encoded URLs are rejected by the HTTP firewall.
+- No open redirects exist on login, logout, `/go?next`, or SSO callbacks.
 
-Nếu edge chặn trước Spring, **đó là kết quả phòng vệ tốt**. Không thay gateway để “cho test chạy tới handler” trong production.
+If the edge blocks malicious requests before Spring, **that is strong defense**. Never weaken gateways in production just to "let tests hit the handler."
 
-## 15. Chẩn đoán saved request và redirect sau login
+## 15. Troubleshooting Saved Requests and Post-Login Redirects
 
-| Triệu chứng | Lớp cần kiểm tra | Cách sửa |
+| Symptom | Layer to inspect | Fix |
 | --- | --- | --- |
-| Login xong luôn về /app. | RequestCache disabled, matcher không lưu, session mất. | Kiểm tra policy và fallback. |
-| Location dẫn tới outside.test. | next/Referer/Host/Forwarded hoặc saved URI không validate. | Origin/path allowlist, trusted proxy. |
-| Location bắt đầu //host. | Chỉ dùng startsWith("/") để xác minh. | Route literal/URI parsing chuẩn. |
-| Saved URL dùng HTTP/internal host. | Forwarded headers hoặc proxy scheme sai. | Trusted forwarding, configured public origin. |
-| Query chứa code/token trong Location. | Cache query nhạy cảm, raw URL được copy. | Bỏ sensitive paths/query, scrub logs. |
-| Redirect loop /login. | Auth path được lưu, session cookie không gửi, chain sai. | Exclude login, kiểm tra cookie/session. |
-| POST cũ không được replay. | RequestCache chỉ hỗ trợ navigation. | GET review + POST xác nhận mới. |
-| Redirect tới trang admin nhưng bị 403. | Principal không có quyền. | Giữ authorization, không nới quyền. |
-| Redirect 307 làm POST tới dashboard. | Sai redirect status semantics. | 303/302 theo POST/Redirect/GET. |
-| GET saved URL không được nhớ. | RequestMatcher chỉ lưu path khác, query khác. | Kiểm tra method/path/query. |
-| Saved request mất sau login. | Session lifecycle/fixation/TTL. | Fallback và test session strategy. |
-| Tới trang của tab khác. | Saved-request collision nhiều tab. | Flow-scoped intent hoặc fallback. |
-| GET /csrf 401 trước login. | CSRF endpoint bị authorization chặn. | Cho anonymous lấy token theo policy. |
-| POST /login 403. | CSRF token thiếu/sai. | Xác minh token/session, không tắt CSRF. |
-| Login POST 302 nhưng SPA không chuyển route. | Fetch không làm top-level navigation. | 204/JSON route ID. |
-| SPA báo CORS sau redirect. | Actual response/redirect host thiếu CORS. | Kiểm tra network, API contract. |
-| OAuth2 login về sai trang. | Success handler của OAuth2 khác formLogin. | Apply chung URL policy đúng flow. |
-| OAuth2 callback mất state. | Nhầm RequestCache với authorization request store. | Xác minh state/PKCE/nonce riêng. |
-| Logout ở app nhưng IdP vẫn có session. | Local logout khác IdP logout. | OIDC logout theo provider policy. |
-| Lưu saved request tạo nhiều session. | Cache matcher quá rộng hoặc bot traffic. | Hẹp routes, TTL, rate limiting. |
-| Proxy và Spring hiểu path khác. | Normalization/HTTP firewall mismatch. | Chuẩn hóa đồng nhất, test encoding. |
-| Saved request hợp lệ nhưng GET sau login 404. | Tài nguyên đã bị xóa hoặc route thay đổi. | Xử lý 404/fallback UX, không bypass authz. |
-| Saved URL của user cũ dùng với account mới. | Stale session/intents sau switch. | Cleanup, xác minh principal và resource. |
+| Always lands on /app after login. | RequestCache disabled, matcher skipped saving, or session lost. | Check policy and fallback. |
+| Location points to outside.test. | Unvalidated next/Referer/Host/Forwarded or saved URI. | Enforce origin/path allowlists and trusted proxies. |
+| Location starts with //host. | Validated only with `startsWith("/")`. | Use literal routes and proper URI parsing. |
+| Saved URL uses HTTP or internal host. | Wrong forwarded headers or proxy scheme. | Configure trusted forwarding and public origin. |
+| Query in Location contains code/token. | Sensitive queries cached or raw URLs copied. | Exclude sensitive paths/queries; scrub logs. |
+| /login redirect loop. | Auth path cached, session cookie blocked, or wrong chain. | Exclude login from cache; inspect cookies/sessions. |
+| Old POST not replayed. | RequestCache only supports navigation. | Use GET review + fresh confirming POST. |
+| Redirected to admin page then got 403. | Principal lacks permissions. | Keep authorization strict; never weaken roles. |
+| 307 redirect sends POST to dashboard. | Wrong redirect status semantics. | Use 303/302 for POST/Redirect/GET. |
+| Saved GET URL not remembered. | RequestMatcher expects different path or queryless URL. | Check method/path/query matcher rules. |
+| Saved request vanishes after login. | Session lifecycle/fixation/TTL. | Use clean fallback and test session strategy. |
+| Redirects to another tab's page. | Multi-tab saved-request collision. | Use flow-scoped intents or fallbacks. |
+| Pre-login GET /csrf returns 401. | Authorization blocks CSRF endpoint. | Allow anonymous token access per policy. |
+| POST /login returns 403. | Missing/wrong CSRF token. | Verify token/session; never disable CSRF. |
+| Login POST 302s, yet SPA stays on route. | Fetch does not trigger top-level navigation. | Use 204/JSON route IDs. |
+| SPA reports CORS error after redirect. | Actual response or redirect host lacks CORS. | Inspect Network tab and align API contract. |
+| OAuth2 login lands on wrong page. | OAuth2 success handler differs from formLogin. | Apply shared URL policy across flows. |
+| OAuth2 callback loses state. | Confused RequestCache with authorization request store. | Verify state/PKCE/nonce separately. |
+| App logs out yet IdP keeps session. | Local logout differs from IdP logout. | Implement OIDC logout per provider policy. |
+| Saving requests spawns excessive sessions. | Overbroad cache matcher or bot traffic. | Tighten routes, TTLs, and rate limits. |
+| Proxy and Spring parse paths differently. | Normalization/HTTP firewall mismatch. | Align canonicalization and test encodings. |
+| Valid saved request gives 404 post-login. | Resource deleted or route changed. | Handle 404/fallback UX without bypassing authz. |
+| Old user's saved URL used on new account. | Stale session/intents after switching. | Clean up state; verify principal and resource. |
 
-### 15.1. Trình tự điều tra
+### 15.1. Investigation Order
 
-1. Ghi nhận **method/path/query/origin** của request trước login.
-2. Kiểm tra RequestCache có lưu vào **đúng session** không.
-3. Xác minh CSRF token và cookie được gửi khi POST /login.
-4. Xác định handler nào thực sự chạy: formLogin, OAuth2, SSO hay custom.
-5. Tìm **nguồn đích**: default, saved request, next parameter hoặc Referer.
-6. So với public-origin/path allowlist độc lập Host.
-7. Kiểm tra status/Location và **HTTP method của request browser tiếp theo**.
-8. Đảm bảo cached request được consume/clear đúng.
-9. Gửi GET cuối với session authenticated để xác minh authorization.
-10. Với SPA, phân biệt fetch redirect và router.
-11. Với SSO, kiểm tra callback/state và post-logout redirect registration riêng.
-12. Với proxy, kiểm tra CORS/CSP/HSTS/firewall, sửa đúng tầng mà không tắt CSRF.
+1. Record the pre-login request's **method, path, query, and origin**.
+2. Check whether RequestCache wrote into **the right session**.
+3. Verify CSRF token and cookie accompanied POST /login.
+4. Identify which handler ran: formLogin, OAuth2, SSO, or custom.
+5. Trace the **destination source**: default, saved request, `next` param, or Referer.
+6. Validate against a Host-independent public-origin/path allowlist.
+7. Inspect status, Location, and the **HTTP method of the browser's next request**.
+8. Ensure cached requests are consumed/cleared properly.
+9. Send the final GET with the authenticated session to verify authorization.
+10. For SPAs, separate fetch redirects from client router transitions.
+11. For SSO, check callbacks/state and post-logout redirect registrations independently.
+12. For proxies, inspect CORS/CSP/HSTS/firewalls and fix the exact layer without disabling CSRF.
 
-## 16. Bài tập tình huống: phân loại trusted redirect và saved request
+## 16. Case Studies: Classifying Trusted Redirects and Saved Requests
 
-### Tình huống A — Login thành công rồi bị đưa ra website lạ
+### Scenario A — Sent to an External Site Right After Login
 
-User mở form login với next=https://outside.test/signin. Sau khi nhập password hợp lệ, backend trả 302 Location trỏ tới URL trên. Có vấn đề gì?
+A user opens the login form with `next=https://outside.test/signin`. After valid password entry, the backend returns 302 Location pointing to that URL. What is the issue?
 
-**Đáp án:** Có nguy cơ **open redirect** vì một URL do client cung cấp điều khiển Location. Dùng fixed safe route hoặc route ID/path allowlist; không trả nguyên next. Đây không tự chứng minh cookie HttpOnly của ứng dụng bị gửi ra outside.test, nhưng có nguy cơ phishing và các chuỗi tấn công khác.
+**Answer:** **Open redirect** risk because a client-supplied URL controls Location. Use a fixed safe route or route ID/path allowlist; never return raw `next`. While this does not automatically send the app's HttpOnly cookies to `outside.test`, it enables phishing and chained attacks.
 
-### Tình huống B — URL bắt đầu bằng dấu gạch chéo
+### Scenario B — URL Starting with a Slash
 
-Developer chỉ kiểm tra next.startsWith("/"). Attacker gửi //outside.test/login. Đó có phải internal path không?
+A developer only checks `next.startsWith("/")`. An attacker submits `//outside.test/login`. Is that guaranteed to be an internal path?
 
-**Đáp án:** Không chắc; **//outside.test** có thể được browser diễn giải thành network-path reference tới một hostname khác. Không chỉ kiểm tra startsWith("/"). Ưu tiên exact-route allowlist hoặc chuẩn hóa và parse URI theo policy.
+**Answer:** Not guaranteed; **`//outside.test`** can be parsed by browsers as a network-path reference to a different hostname. Never rely solely on `startsWith("/")`. Prefer exact-route allowlists or strict URI parsing and normalization per policy.
 
-### Tình huống C — Host prefix đánh lừa
+### Scenario C — Tricked by Host Prefix
 
-Validator cho phép bất kỳ host nào startsWith("accounts.example.com"). URL https://accounts.example.com.outside.test/phish được chấp nhận. Tại sao?
+A validator permits any host matching `startsWith("accounts.example.com")`. The URL `https://accounts.example.com.outside.test/phish` slips through. Why?
 
-**Đáp án:** So sánh tiền tố hostname sai. Phải parse URI và so **host chính xác**, scheme/port phù hợp, không so chuỗi URL bắt đầu bằng trusted hostname.
+**Answer:** Incorrect hostname prefix matching. Parse the URI and match the **exact host** plus scheme/port, never string prefixes against trusted hostnames.
 
-### Tình huống D — HTTP 307 sau POST login
+### Scenario D — HTTP 307 After POST Login
 
-POST /login thành công, server trả 307 Location: https://outside.test/continue do cấu hình sai. Rủi ro hơn 303 ở đâu?
+POST /login succeeds and the server returns `307 Location: https://outside.test/continue` due to misconfiguration. Why is this worse than 303?
 
-**Đáp án:** 307 theo HTTP semantics giữ **method và body** khi theo redirect. Request credential POST có thể bị chuyển sang đích ngoài nếu client tuân thủ. Với login POST → trang GET, dùng 303 (hoặc 302 theo contract hiện có) và luôn validate đích.
+**Answer:** By HTTP semantics, 307 preserves **method and body** when following redirects. Credential-bearing POST bodies can be forwarded to the external target by compliant clients. For login POST → GET pages, use 303 (or 302 per contract) and always validate the destination.
 
-### Tình huống E — Saved request nằm trong HttpSession nên đáng tin?
+### Scenario E — Is a Saved Request Trusted Because It Lives in HttpSession?
 
-Attacker tác động tới URL GET ban đầu, Spring ghi vào HttpSession, sau login success handler dùng lại nguyên saved URI. Developer nói session làm URL đáng tin. Đúng không?
+An attacker crafts an initial GET URL, Spring saves it in HttpSession, and the post-login handler redirects straight to the saved URI. A developer argues the session makes the URL trustworthy. Correct?
 
-**Đáp án:** Không. Session chỉ là nơi lưu, **không thay nguồn gốc dữ liệu**. URL có thể bắt nguồn từ Host/path/query do client ảnh hưởng; cần validate trước Location.
+**Answer:** No. The session is only storage; **it does not change the data's origin**. The URL may reflect client-influenced Host/path/query values and must be validated before Location.
 
-### Tình huống F — Host header poisoning
+### Scenario F — Host Header Poisoning
 
-Một gateway chuyển Host từ HTTP client vào backend không kiểm soát. SavedRequest chứa https://outside.test/app/orders. Hướng phòng vệ?
+A gateway forwards client Host headers unchecked to the backend. SavedRequest captures `https://outside.test/app/orders`. How to defend?
 
-**Đáp án:** Validate Host ở edge, làm sạch Forwarded/X-Forwarded-Host theo trusted proxy chain và so saved URI với public-origin config. Không lấy request.getServerName làm trusted allowlist.
+**Answer:** Validate Host at the edge, sanitize `Forwarded`/`X-Forwarded-Host` at the trusted proxy chain, and validate saved URIs against public-origin config. Never build allowlists from `request.getServerName`.
 
-### Tình huống G — Reverse proxy đổi HTTPS thành HTTP nội bộ
+### Scenario G — Reverse Proxy Converts HTTPS to Internal HTTP
 
-Browser mở HTTPS accounts.example.com nhưng Spring nhìn thấy http://internal:8080. Validator production reject saved URI và user luôn về /app. Có nên cho phép tất cả HTTP hosts?
+Browsers visit HTTPS `accounts.example.com`, while Spring sees `http://internal:8080`. The production validator rejects saved URIs so users always land on `/app`. Should all HTTP hosts be allowed?
 
-**Đáp án:** Không. Sửa **trusted forwarded scheme/host configuration** và public-origin mapping. Fallback /app là một phòng vệ hợp lý khi saved URI sai; không nới arbitrary host để chữa lỗi proxy.
+**Answer:** No. Fix **trusted forwarded scheme/host configuration** and public-origin mapping. Falling back to `/app` when a saved URI fails checks is sound defense; never open arbitrary hosts to work around proxy misconfigurations.
 
-### Tình huống H — Tham số next được ưu tiên hơn saved request
+### Scenario H — next Parameter Takes Precedence Over Saved Request
 
-Spring handler đã có RequestCache hẹp, nhưng developer bật setTargetUrlParameter("next") và không validate. Attacker gửi next ngoài origin. RequestCache matcher có cứu được không?
+A Spring handler uses a narrow RequestCache, yet a developer enables `setTargetUrlParameter("next")` without validation. Attackers send external `next` URLs. Can the RequestCache matcher stop it?
 
-**Đáp án:** Không đủ. Target URL parameter có thể là nguồn khác được handler ưu tiên. Phải bỏ tham số tự do hoặc dùng route ID/validator chung cho mọi nguồn.
+**Answer:** No. `targetUrlParameter` introduces a separate source that handlers may prioritize. Remove arbitrary parameters or route all sources through a shared route ID/validator.
 
-### Tình huống I — Dùng Referer để quay lại trang
+### Scenario I — Using Referer to Return to Previous Page
 
-Handler dùng Referer làm URL thành công. Referer bị thiếu hoặc bị một HTTP client giả. Có thể coi Referer là proof-of-origin không?
+A handler uses Referer as the success URL. Referer is missing or spoofed by an HTTP client. Can Referer serve as proof of origin?
 
-**Đáp án:** Không. Referer có thể bị policy cắt hoặc không gửi; nonbrowser client có thể giả. Nếu dùng cho UX phải validate, tốt hơn dùng saved navigation intent đã kiểm soát.
+**Answer:** No. Referer may be stripped by policies or omitted, and non-browser clients can spoof it. If used for UX, validate it strictly; better yet, use controlled saved navigation intents.
 
-### Tình huống J — Query mang reset token
+### Scenario J — Query Carries Reset Token
 
-User mở /password/reset?token=secret, bị đưa tới login, saved request lưu cả query rồi redirect sau login. Nguy cơ gì?
+A user opens `/password/reset?token=secret`, gets sent to login, and RequestCache saves the full query and redirects there post-login. What is the risk?
 
-**Đáp án:** Token có thể bị lưu hoặc phản chiếu vào Location, history, logs, analytics và referrer. Loại secret-bearing paths/query khỏi RequestCache; các token recovery có vòng đời/mục đích riêng.
+**Answer:** The token can be persisted or leaked into Location, browser history, logs, analytics, and referrers. Exclude secret-bearing paths/queries from RequestCache; recovery tokens have dedicated lifetimes and flows.
 
-### Tình huống K — Không tự phát lại POST /checkout
+### Scenario K — Not Replaying POST /checkout
 
-User POST /checkout khi session đã hết, login xong browser đi tới GET /checkout/review, không thực hiện giao dịch. Đó có phải RequestCache hỏng?
+A user POSTs `/checkout` with an expired session, logs in, and lands on `GET /checkout/review` without executing the payment. Is RequestCache broken?
 
-**Đáp án:** Không. Đây là cách an toàn: saved request không phải transaction replay engine. User xem lại dữ liệu rồi gửi **POST mới** với CSRF token, quyền và idempotency.
+**Answer:** No. That is the safe pattern: saved requests are not transaction replay engines. The user reviews details and submits a **fresh POST** with a valid CSRF token, permissions, and idempotency.
 
-### Tình huống L — GET trước login chứa side effect
+### Scenario L — Pre-Login GET Has Side Effects
 
-Một hệ thống dùng GET /api/pay?confirm=true để thực hiện thanh toán. SavedRequestAware handler redirect GET đó sau login. Vấn đề nằm ở đâu?
+A system executes payments via `GET /api/pay?confirm=true`. SavedRequestAware handler redirects to that GET post-login. Where is the root bug?
 
-**Đáp án:** HTTP method sai semantics: **GET phải safe**. Sửa endpoint để mutation dùng POST/unsafe method cùng CSRF/authorization; không chỉ cố vá RequestCache.
+**Answer:** Broken HTTP method semantics: **GET must be safe**. Fix the endpoint to perform mutations over POST/unsafe methods with CSRF and authorization rather than trying to patch RequestCache alone.
 
-### Tình huống M — Saved route là /admin/users
+### Scenario M — Saved Route Is /admin/users
 
-Một user thường chưa login truy cập /admin/users, đăng nhập thành công, handler redirect về /admin/users rồi nhận 403. Có phải bug cần cấp quyền admin không?
+An unauthenticated standard user hits `/admin/users`, logs in, gets redirected to `/admin/users`, and receives 403. Is that a bug requiring admin access?
 
-**Đáp án:** Không. Saved URL không tạo quyền; authorization vẫn phải từ chối. Có thể chọn fallback do route không nằm trong navigation allowlist để UX tốt hơn, nhưng **không nới quyền**.
+**Answer:** No. Saved URLs grant no permissions; authorization must still deny access. For cleaner UX, exclude admin paths from the navigation allowlist so fallback triggers, while **never weakening permissions**.
 
-### Tình huống N — Default target và always-use-default
+### Scenario N — Default Target vs Always Use Default
 
-Handler được setDefaultTargetUrl("/app"), nhưng sau login vẫn về saved /app/orders. Developer cho rằng setDefaultTargetUrl bắt buộc luôn về /app. Đúng không?
+A handler sets `setDefaultTargetUrl("/app")`, yet post-login still returns to saved `/app/orders`. A developer expected `setDefaultTargetUrl` to force `/app` always. Correct?
 
-**Đáp án:** Không. Default target thường là **fallback**. Muốn bỏ saved request, dùng **alwaysUseDefaultTargetUrl=true** hoặc phương án request cache disabled, và kiểm thử với chính handler/DSL version.
+**Answer:** No. Default target is normally a **fallback**. To ignore saved requests, use **`alwaysUseDefaultTargetUrl=true`** or disable request caching, and verify with your exact handler/DSL version.
 
-### Tình huống O — Saved request không tồn tại
+### Scenario O — No Saved Request Exists
 
-User mở trực tiếp /login và đăng nhập thành công; cache không có request trước đó. App trả 500 vì getRequest trả null. Thiết kế đúng không?
+A user visits `/login` directly and signs in; no prior saved request exists. The app throws 500 dereferencing null `getRequest()`. Sound design?
 
-**Đáp án:** Không. **Không có saved request là hợp lệ**; luôn có route fallback như /app, không dereference null.
+**Answer:** No. **Having no saved request is normal**; always fall back safely to `/app` without dereferencing null.
 
-### Tình huống P — Hai tab cùng browser
+### Scenario P — Two Tabs in the Same Browser
 
-Tab A mở /app/orders, tab B mở /app/profile, rồi tab A login và được đưa tới profile. Có chứng minh account bị chiếm không?
+Tab A visits `/app/orders`, Tab B visits `/app/profile`, then Tab A logs in and lands on `/app/profile`. Does this prove account compromise?
 
-**Đáp án:** Không. Có thể là **saved-request collision** trong cùng session. Cần kiểm thử UI, xác định chính sách cache; nếu cần từng tab, dùng intent ID ngắn hạn có validation, không nhầm với quyền truy cập.
+**Answer:** No. It is a **saved-request collision** inside the shared session. Review UX expectations and cache policy; if per-tab flows matter, use validated short-lived intent IDs rather than confusing it with permissions.
 
-### Tình huống Q — Session hết hạn khi nhập password
+### Scenario Q — Session Expires While Typing Password
 
-Saved request được lưu trong HttpSession nhưng session timeout trước khi POST /login. Sau login chỉ còn fallback /app. Có nên cố lấy đích cũ từ cookie tùy ý?
+A saved request sits in HttpSession, which times out before POST `/login`. Post-login falls back to `/app`. Should we read the old target from an arbitrary client cookie instead?
 
-**Đáp án:** Không mặc định. Cần safe fallback; nếu thiết kế state client, phải allowlist và ràng buộc TTL/session/flow phù hợp. Không dùng cookie chứa raw external URL làm bằng chứng tin cậy.
+**Answer:** Not by default. Keep a safe fallback; if using client-side state, strictly allowlist values and bind TTL/session/flow lifecycles without treating cookies holding raw external URLs as trusted.
 
-### Tình huống R — Spring Security 6 continue parameter
+### Scenario R — Spring Security 6 continue Parameter
 
-Developer thấy query ?continue và coi value là trang phải redirect. Có đúng nghĩa của matching-request parameter không?
+A developer sees `?continue` in a query and treats its value as the redirect URL. Does that match the matching-request parameter's meaning?
 
-**Đáp án:** Không. Một số cấu hình dùng continue như **tín hiệu kiểm tra saved request** nhằm tối ưu session access; nó không phải authorization token hoặc targetUrlParameter. Kiểm tra cơ chế theo phiên bản thay vì cho nó quyết định URL.
+**Answer:** No. Certain configurations use `continue` as a **signal to check saved requests** to optimize session reads; it is neither an authorization token nor a `targetUrlParameter`. Check your version's behavior instead of letting it choose arbitrary URLs.
 
-### Tình huống S — SPA fetch theo 302 nhưng router vẫn ở login
+### Scenario S — SPA Fetch Follows 302 Yet Router Stays on Login
 
-POST /login bằng fetch, server redirect 302 tới /app, response cuối 200 HTML. SPA không tự đổi route. Có cần tắt CORS để router chạy?
+POST /login via fetch hits a 302 redirect to `/app` and finishes with 200 HTML, yet the SPA router never updates. Should CORS be disabled so the router switches?
 
-**Đáp án:** Không. **Fetch redirect không tự điều hướng top-level document**. Thiết kế API trả 204/JSON và SPA tự navigate tới route ID hợp lệ sau khi xác minh principal, không sửa bằng cách tắt CORS.
+**Answer:** No. **Fetch redirects do not navigate top-level documents**. Return 204/JSON from the login API and let the SPA navigate to a validated route ID after verifying the principal, rather than disabling CORS.
 
-### Tình huống T — OIDC state là route quay về?
+### Scenario T — OIDC state as Return Route?
 
-Team lấy OAuth2 state làm chuỗi URL returnTo và dùng nó trực tiếp sau callback. Đây có đúng chức năng state không?
+A team puts the `returnTo` URL inside OAuth2 `state` and redirects straight to it after the callback. Is that what `state` is for?
 
-**Đáp án:** Không. **state** là cơ chế tương quan bảo mật của authorization request; return route là UX navigation riêng. Không dùng state thay saved-request validation, cũng không biến OAuth2 state thành untrusted external URL.
+**Answer:** No. **state** is a security correlation mechanism for authorization requests; return routes are separate UX navigation. Never replace saved-request validation with `state`, nor let OAuth2 state become an untrusted external redirect target.
 
-### Tình huống U — OAuth2 redirect_uri lấy từ query next
+### Scenario U — OAuth2 redirect_uri Taken from next Query
 
-Ứng dụng cho caller đặt redirect_uri của OAuth2 login bằng query next. Có thể dẫn tới callback ngoài danh sách đã đăng ký không?
+An app lets callers override OAuth2 `redirect_uri` using query `next`. Can this send authorization codes outside registered callbacks?
 
-**Đáp án:** Có nguy cơ nghiêm trọng. **redirect_uri** cần theo registration/provider policy; không dùng next/SavedRequest từ client để nhận authorization code. Validation của OAuth2 flow độc lập với allowlist post-login navigation.
+**Answer:** Serious risk. **redirect_uri** must adhere strictly to registration/provider policy; never use client-supplied `next`/SavedRequest as a code callback. OAuth2 flow validation is separate from post-login navigation allowlists.
 
-### Tình huống V — OIDC post_logout_redirect_uri
+### Scenario V — OIDC post_logout_redirect_uri
 
-Sau logout local, app lấy returnTo tùy ý từ query để gửi sang IdP làm post_logout_redirect_uri. Có hợp lệ không?
+After local logout, an app grabs an arbitrary `returnTo` query param and sends it to the IdP as `post_logout_redirect_uri`. Valid?
 
-**Đáp án:** Không nên. Đích sau IdP logout phải thuộc các URI cho phép/đã đăng ký theo provider policy; không nhận arbitrary URL. Local app session và IdP session là các phạm vi khác nhau.
+**Answer:** No. Post-logout targets at the IdP must belong to allowlisted/registered URIs per provider policy; never accept arbitrary URLs. Local app sessions and IdP sessions remain distinct scopes.
 
-### Tình huống W — WebFlux dùng HttpSessionRequestCache
+### Scenario W — WebFlux Using HttpSessionRequestCache
 
-Một Reactive app cố inject HttpSessionRequestCache và Servlet AuthenticationSuccessHandler vào SecurityWebFilterChain. Có vấn đề?
+A Reactive app tries to inject HttpSessionRequestCache and a Servlet AuthenticationSuccessHandler into SecurityWebFilterChain. What is wrong?
 
-**Đáp án:** Sai stack. Dùng **ServerRequestCache/WebSessionServerRequestCache**, ServerAuthenticationSuccessHandler và reactive Mono pipeline. Không block event loop hoặc trộn Servlet APIs.
+**Answer:** Wrong stack. Use **ServerRequestCache/WebSessionServerRequestCache**, ServerAuthenticationSuccessHandler, and reactive Mono pipelines. Never block the event loop or mix Servlet APIs.
 
-### Tình huống X — Fragment không xuất hiện trong saved request
+### Scenario X — Fragment Missing from Saved Request
 
-User mở /app/orders#details rồi login; server không phục hồi #details. Có phải session bị mất?
+A user opens `/app/orders#details` and logs in; the server does not restore `#details`. Was the session lost?
 
-**Đáp án:** Không chắc. Browser **không gửi URL fragment trong HTTP request**. Nếu SPA cần giữ fragment/route state, phải thiết kế client-side navigation intent có validation và fallback.
+**Answer:** Not necessarily. Browsers **do not send URL fragments in HTTP requests**. If an SPA needs fragment/route state preserved, implement validated client-side navigation intents with clean fallbacks.
 
-### Tình huống Y — URI chứa percent-encoded traversal
+### Scenario Y — URI Contains Percent-Encoded Traversal
 
-URL được đưa vào saved cache là /app/%2e%2e/admin hoặc có double encoding. Validator chỉ xem chuỗi bắt đầu bằng /app. Có đủ an toàn không?
+A URL enters the saved cache as `/app/%2e%2e/admin` or with double encoding. A validator checks only `startsWith("/app")`. Secure enough?
 
-**Đáp án:** Không. Các tầng browser, proxy, URI parser và firewall có thể normalize khác nhau. Dùng **exact paths hoặc typed route builder**, đồng nhất decoding/canonicalization và giữ HTTP firewall, không chuyển raw URL thẳng sang Location.
+**Answer:** No. Browsers, proxies, URI parsers, and firewalls normalize differently. Use **exact paths or typed route builders**, align decoding/canonicalization, keep the HTTP firewall enabled, and never pass raw URLs into Location.
 
-### Tình huống Z — GET saved request nhưng user thiếu quyền sau login
+### Scenario Z — Valid Saved GET, Yet User Lost Permissions Post-Login
 
-Saved request hợp lệ về scheme/host/path, user đã đăng nhập đúng nhưng quyền đã bị thu hồi trước khi request mới được gửi. Server nên làm gì?
+A saved request passes scheme/host/path checks, and the user logs in cleanly, though their permissions were revoked before the final request arrived. What should the server do?
 
-**Đáp án:** **Authorization luôn kiểm tra ở request mới**. Trả 403/404 theo policy hoặc một UX fallback được kiểm soát; không cấp quyền chỉ vì saved request được ghi khi user còn anonymous.
+**Answer:** **Authorization always runs on the new request**. Return 403/404 per policy or a controlled fallback UX; never grant access merely because the saved request was captured while anonymous.
 
-## 17. Checklist triển khai an toàn
+## 17. Secure Implementation Checklist
 
-### 17.1. Phân loại nguồn redirect
+### 17.1. Classifying Redirect Sources
 
-- [ ] Liệt kê tất cả endpoint tạo **Location** sau login, logout, account linking, SSO và khôi phục.
-- [ ] Biết đích được chọn từ **fixed route, saved request, targetUrlParameter, Referer hay next/returnTo**.
-- [ ] Không dùng trực tiếp giá trị **query, header hoặc cookie do client khai** làm Location.
-- [ ] Public origin đến từ **trusted application configuration**.
-- [ ] Không lấy request.getServerName() hoặc X-Forwarded-Host chưa tin cậy để tạo allowlist.
-- [ ] Mọi authentication success handler có đích redirect đều dùng policy tương ứng.
-- [ ] Không chỉ kiểm tra formLogin nếu ứng dụng còn OAuth2/OIDC/SAML/SSO hoặc MFA.
-- [ ] Ưu tiên **route ID/enum** thay vì URL tự do khi yêu cầu UX cho phép.
-- [ ] Có **fallback cố định** khi saved request thiếu, hết hạn hoặc không an toàn.
-- [ ] Route được chọn để điều hướng không thay thế authorization.
+- [ ] Inventory every endpoint emitting **Location** after login, logout, account linking, SSO, or recovery.
+- [ ] Know whether targets come from **fixed routes, saved requests, targetUrlParameter, Referer, or next/returnTo**.
+- [ ] Never copy **client-supplied query params, headers, or cookies** directly into Location.
+- [ ] Source public origins strictly from **trusted application configuration**.
+- [ ] Never build allowlists from `request.getServerName()` or untrusted `X-Forwarded-Host`.
+- [ ] Enforce the URL policy across every redirecting authentication success handler.
+- [ ] Audit OAuth2/OIDC/SAML/SSO and MFA flows alongside formLogin.
+- [ ] Prefer **route IDs/enums** over free-form URLs wherever UX permits.
+- [ ] Keep a **fixed safe fallback** when saved requests are absent, expired, or invalid.
+- [ ] Never treat navigation target selection as authorization.
 
-### 17.2. Xác minh URL và canonicalization
+### 17.2. URL Validation and Canonicalization
 
-- [ ] Parse URI bằng parser chuẩn và đánh giá **scheme, host, port, userinfo**.
-- [ ] Production yêu cầu HTTPS theo public-origin policy.
-- [ ] So sánh hostname **chính xác**, không startsWith trên chuỗi URL.
-- [ ] Reject network-path reference dạng **//outside.test**.
-- [ ] Reject scheme nguy hiểm, opaque URI và fragment ngoài chính sách.
-- [ ] Chỉ cho phép **exact paths** hoặc typed route builder có kiểm chứng.
-- [ ] Tránh encoded slash/backslash, path traversal và double decoding.
-- [ ] Proxy, firewall, server và redirect writer dùng chính sách normalization nhất quán.
-- [ ] Nếu cần query, allowlist tên/tham số, giá trị, độ dài và encode lại.
-- [ ] Không copy token, authorization code, password-reset secret, session ID hoặc apiKey vào URL.
-- [ ] Không validate một biểu diễn URI rồi redirect nguyên biểu diễn raw khác.
-- [ ] Chỉ đưa **URI/path mới do server dựng từ dữ liệu đã duyệt** vào Location.
+- [ ] Parse URIs with a standard parser, inspecting **scheme, host, port, and userinfo**.
+- [ ] Require HTTPS in production per public-origin policy.
+- [ ] Compare **exact** hostnames rather than string `startsWith` checks.
+- [ ] Reject network-path references like **//outside.test**.
+- [ ] Reject dangerous schemes, opaque URIs, and disallowed fragments.
+- [ ] Permit only **exact paths** or verified typed route builders.
+- [ ] Block encoded slashes/backslashes, path traversal, and double decoding.
+- [ ] Align URL normalization across proxies, firewalls, servers, and redirect writers.
+- [ ] If queries are needed, allowlist parameter names, values, and lengths, then re-encode cleanly.
+- [ ] Never copy tokens, authorization codes, password-reset secrets, session IDs, or apiKeys into URLs.
+- [ ] Never validate one URI form while redirecting with another unnormalized raw form.
+- [ ] Emit only **newly server-constructed safe URIs/paths** into Location.
 
-### 17.3. Servlet RequestCache và success handler
+### 17.3. Servlet RequestCache and Success Handlers
 
-- [ ] SecurityFilterChain xử lý đúng protected GET, GET /login và POST /login.
-- [ ] Nếu sản phẩm không cần return URL, dùng fixed success path và tắt request cache phù hợp.
-- [ ] Nếu cần saved request, dùng **HttpSessionRequestCache** có RequestMatcher hẹp.
-- [ ] Chỉ lưu **GET trang hiển thị**, không lưu POST/PUT/PATCH/DELETE cho navigation.
-- [ ] Không lưu auth callbacks, reset links và sensitive query.
-- [ ] RequestCache bean trong chain và success handler là **cùng instance**.
-- [ ] SavedRequest.getRedirectUrl được validate **ngay trước redirect**.
-- [ ] Hiểu defaultTargetUrl là fallback và alwaysUseDefaultTargetUrl có thể bỏ saved request.
-- [ ] targetUrlParameter/Referer không override policy bằng dữ liệu client.
-- [ ] Matching request parameter **continue** không bị dùng như returnTo.
-- [ ] Saved request được consume/clear theo đúng lifecycle.
-- [ ] Không xóa toàn bộ session chỉ để dọn cached URL.
-- [ ] Redirect sau POST login dùng 302/303 theo contract, tránh 307/308 gửi lại credential body.
-- [ ] Authorization cho route sau redirect vẫn được kiểm tra.
+- [ ] SecurityFilterChain properly routes protected GETs, GET /login, and POST /login.
+- [ ] If return URLs are unneeded, use a fixed success path and disable request caching.
+- [ ] If saved requests are needed, configure **HttpSessionRequestCache** with a tight RequestMatcher.
+- [ ] Save only **GET display pages**, never POST/PUT/PATCH/DELETE for navigation.
+- [ ] Exclude auth callbacks, reset links, and sensitive queries from caching.
+- [ ] Ensure the SecurityFilterChain and success handler share **the exact same RequestCache instance**.
+- [ ] Validate `SavedRequest.getRedirectUrl` **right before redirecting**.
+- [ ] Understand `defaultTargetUrl` as fallback vs `alwaysUseDefaultTargetUrl` overriding saved requests.
+- [ ] Prevent `targetUrlParameter`/`Referer` from overriding policy with client data.
+- [ ] Never misuse the RequestCache matching parameter **continue** as `returnTo`.
+- [ ] Consume/clear saved requests per lifecycle without wiping the entire session unnecessarily.
+- [ ] Use 302/303 redirects after POST login per contract; avoid 307/308 re-sending credential bodies.
+- [ ] Verify authorization still runs on the post-redirect route.
 
 ### 17.4. Reactive/WebFlux
 
-- [ ] Dùng **ServerHttpSecurity/SecurityWebFilterChain**, không trộn Servlet classes.
-- [ ] Biết ứng dụng dùng ServerRequestCache nào và nơi WebSession lưu state.
-- [ ] Fixed URI là giải pháp mặc định khi không cần saved navigation.
-- [ ] Saved URI từ WebSessionServerRequestCache được xác minh trước Location.
-- [ ] ServerAuthenticationSuccessHandler dùng **Mono pipeline**, không block hoặc subscribe thủ công.
-- [ ] Kiểm thử redirect strategy, cache cleanup và session expiration trên đúng framework version.
-- [ ] OAuth2/SSO reactive success path cũng tuân theo allowlist.
-- [ ] Cookie WebSession và trusted forwarding được kiểm tra qua gateway.
-- [ ] WebTestClient có test session continuity nếu sản phẩm dùng saved request.
+- [ ] Use **ServerHttpSecurity/SecurityWebFilterChain**; never mix Servlet classes.
+- [ ] Know which ServerRequestCache is active and where WebSession stores state.
+- [ ] Default to fixed URIs whenever saved navigation is unnecessary.
+- [ ] Validate saved URIs from WebSessionServerRequestCache before writing Location.
+- [ ] Implement ServerAuthenticationSuccessHandler using **Mono pipelines** without `block()` or manual `subscribe()`.
+- [ ] Test redirect strategy, cache cleanup, and session expiration on your target framework version.
+- [ ] Enforce the allowlist across OAuth2/SSO reactive success paths too.
+- [ ] Verify WebSession cookies and trusted forwarding behind gateways.
+- [ ] Include WebTestClient session-continuity tests when using saved requests.
 
-### 17.5. Session, CSRF, dữ liệu và quyền
+### 17.5. Sessions, CSRF, Data, and Authorization
 
-- [ ] Saved request không được coi là Authentication, CSRF token hay authorization grant.
-- [ ] Không tự phát lại POST body/mutation sau khi user login.
-- [ ] Login POST có CSRF token hợp lệ khi dùng cookie/session.
-- [ ] Client lấy token CSRF phù hợp session mới sau authentication change.
-- [ ] Session fixation/session ID rotation và cache lifecycle đã được kiểm thử.
-- [ ] Session expiry/eviction tạo fallback, không trả 500 hoặc điều hướng sai.
-- [ ] Logout dọn session/saved state theo chính sách; không dùng target của account trước.
-- [ ] Multi-tab không tạo redirect ra ngoài allowlist hoặc quyền cross-account.
-- [ ] Route sau redirect vẫn kiểm tra resource ownership và tenant authorization.
-- [ ] Với thanh toán/đặt đơn, dùng GET review rồi POST xác nhận mới + idempotency.
-- [ ] RequestCache không tạo anonymous sessions không giới hạn; có timeout và chống abuse.
-- [ ] Không ghi toàn bộ saved request, Cookie, Authorization hoặc secret URL vào logs.
+- [ ] Never treat saved requests as Authentication, CSRF tokens, or authorization grants.
+- [ ] Never auto-replay pre-login POST bodies or mutations.
+- [ ] Enforce valid CSRF tokens on cookie/session-based login POSTs.
+- [ ] Clients fetch fresh CSRF tokens matching the new session after auth changes.
+- [ ] Test session fixation / session ID rotation alongside cache lifecycles.
+- [ ] Session expiry/eviction falls back cleanly instead of throwing 500 or misdirecting.
+- [ ] Logout clears session/saved state per policy so prior account targets never linger.
+- [ ] Multi-tab flows cannot trigger external redirects or cross-account access.
+- [ ] Post-redirect routes verify resource ownership and tenant authorization.
+- [ ] Payments/orders route to GET review followed by a fresh confirming POST + idempotency.
+- [ ] RequestCache does not spawn unbounded anonymous sessions; enforce timeouts and rate limits.
+- [ ] Never log full saved requests, Cookies, Authorizations, or secret-bearing URLs.
 
-### 17.6. OAuth2/OIDC, SSO và logout
+### 17.6. OAuth2/OIDC, SSO, and Logout
 
-- [ ] Phân biệt **RequestCache** với **AuthorizationRequestRepository/state**.
-- [ ] OAuth2 redirect_uri theo client registration/provider policy, không nhận arbitrary next.
-- [ ] State/PKCE/nonce/issuer/audience validation không bị bỏ qua vì custom redirect.
-- [ ] OAuth2 login success handler được review riêng với form login.
-- [ ] SAML/SSO/MFA/account-linking redirects được xem xét khi dùng.
-- [ ] OIDC post_logout_redirect_uri thuộc allowlist/registered URIs của provider.
-- [ ] Không lấy logout returnTo do client đặt làm IdP redirect tự do.
-- [ ] OAuth2 callback chứa code/state không được cache làm trang return-to.
-- [ ] Local logout khác IdP logout; UX không tuyên bố quá phạm vi thực thi.
-- [ ] Account switch không tái dùng intent thuộc principal hoặc tenant cũ mà bỏ kiểm tra quyền.
+- [ ] Keep **RequestCache** distinct from **AuthorizationRequestRepository/state**.
+- [ ] Keep OAuth2 `redirect_uri` strictly tied to client registration/provider policy rather than arbitrary `next`.
+- [ ] Never bypass state/PKCE/nonce/issuer/audience checks for custom redirects.
+- [ ] Review OAuth2 login success handlers separately from form login.
+- [ ] Audit SAML/SSO/MFA/account-linking redirects where used.
+- [ ] Keep OIDC `post_logout_redirect_uri` within provider-registered/allowlisted URIs.
+- [ ] Never forward client-supplied logout `returnTo` freely to the IdP.
+- [ ] Exclude OAuth2 callbacks carrying code/state from return-to caching.
+- [ ] Distinguish local logout from IdP logout; never overstate logout scope in UX.
+- [ ] Account switches never carry over prior principal/tenant intents without permission checks.
 
-### 17.7. Proxy, browser và headers
+### 17.7. Proxies, Browsers, and Headers
 
-- [ ] Edge xác minh Host/SNI và chỉ nhận public hosts đã cấu hình.
-- [ ] Forwarded/X-Forwarded-Host/Proto được làm sạch tại **trusted proxy boundary**.
-- [ ] Backend không bị client bypass edge trong khi dựa vào forwarded policy.
-- [ ] Saved Location không chuyển sang HTTP hoặc host nội bộ.
-- [ ] Context path, encoded path và proxy rewriting không làm lệch canonicalization.
-- [ ] HTTP firewall vẫn chặn URL/method bất thường.
-- [ ] CORS không bị dùng thay redirect allowlist.
-- [ ] CSP form-action/connect-src được đặt trên HTML frontend phù hợp.
-- [ ] HSTS và session-cookie Secure/HttpOnly/SameSite hoạt động trên HTTPS.
-- [ ] Referrer-Policy giảm tiết lộ URL query nhạy cảm qua điều hướng.
-- [ ] Cache-Control phù hợp cho login/CSRF/error responses.
-- [ ] Network DevTools cho thấy đúng Location, redirect status và GET tiếp theo.
+- [ ] Edge validates Host/SNI and admits only configured public hosts.
+- [ ] `Forwarded`/`X-Forwarded-Host`/`Proto` headers are sanitized at the **trusted proxy boundary**.
+- [ ] Clients cannot bypass the edge to reach the backend directly when relying on edge forwarding.
+- [ ] Saved Location never downgrades to HTTP or exposes internal hosts.
+- [ ] Context paths, encoded paths, and proxy rewrites preserve consistent canonicalization.
+- [ ] HTTP firewalls still reject abnormal URLs and methods.
+- [ ] CORS is never used as a redirect allowlist.
+- [ ] CSP `form-action`/`connect-src` are set on the frontend HTML document.
+- [ ] HSTS and Secure/HttpOnly/SameSite session cookies work cleanly over HTTPS.
+- [ ] Referrer-Policy minimizes leakage of sensitive URL queries across navigations.
+- [ ] Cache-Control appropriately covers login/CSRF/error responses.
+- [ ] Browser Network DevTools confirm exact Location, redirect status, and subsequent GET.
 
-### 17.8. Kiểm thử hồi quy
+### 17.8. Regression Testing
 
-- [ ] Saved GET hợp lệ quay lại đúng route sau login.
-- [ ] Không có saved request thì về default safe target.
-- [ ] Host/scheme/port ngoài allowlist bị từ chối hoặc fallback.
-- [ ] Network-path URL, host prefix, backslash, percent encoding, traversal bị loại.
-- [ ] targetUrlParameter và Referer không thể override chính sách.
-- [ ] Secret query không xuất hiện trong Location, referrer hoặc logs.
-- [ ] POST không được replay tự động sau login.
-- [ ] Authorization ở GET sau redirect vẫn hoạt động.
-- [ ] POST /login thiếu/sai CSRF không bị xem là login thành công.
-- [ ] Session expiry và logout không để stale target sang lần login sau.
-- [ ] Multi-tab và account switch không gây cross-account authorization bypass.
-- [ ] MockMvc test thực giữ cùng session qua save → login → redirect.
-- [ ] WebTestClient kiểm tra redirect fixed path và WebSession khi cần.
-- [ ] Browser test phân biệt fetch redirect với document navigation.
-- [ ] Proxy integration test Host/Forwarded/CORS/CSP/HSTS/firewall.
-- [ ] OAuth2/OIDC callback/redirect URI và logout URI được kiểm tra độc lập.
-- [ ] Test chỉ dùng tài khoản/môi trường được phép, không lộ credential thật.
+- [ ] Valid saved GET returns to the expected route post-login.
+- [ ] Absent saved request falls back to the safe default target.
+- [ ] Disallowed host/scheme/port is rejected or hits fallback.
+- [ ] Network-path URLs, host prefixes, backslashes, percent encodings, and traversals are rejected.
+- [ ] `targetUrlParameter` and `Referer` cannot override policy.
+- [ ] Secret queries never appear in Location, referrers, or logs.
+- [ ] POSTs never auto-replay after login.
+- [ ] Authorization runs on the post-redirect GET.
+- [ ] Missing/wrong CSRF on POST /login never yields a successful login.
+- [ ] Session expiry and logout never leave stale targets for subsequent logins.
+- [ ] Multi-tab and account switches cause no cross-account authorization bypasses.
+- [ ] Real MockMvc tests preserve the same session across save → login → redirect.
+- [ ] WebTestClient tests fixed-path redirects and WebSession continuity where needed.
+- [ ] Browser tests distinguish fetch redirects from document navigation.
+- [ ] Proxy integration tests cover Host/Forwarded/CORS/CSP/HSTS/firewalls.
+- [ ] OAuth2/OIDC callback/redirect URIs and logout URIs are tested independently.
+- [ ] Tests use authorized accounts/environments only without exposing real credentials.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-1. **Saved request là dữ liệu hỗ trợ UX**, không tự trở nên đáng tin chỉ vì nằm trong HttpSession/WebSession.
-2. Trên Servlet, những thành phần chính là **ExceptionTranslationFilter, AuthenticationEntryPoint, HttpSessionRequestCache, SavedRequestAwareAuthenticationSuccessHandler và RequestCacheAwareFilter**.
-3. Redirect sau login **không tự phát lại POST body hoặc giao dịch**. Nên quay về GET review, rồi user chủ động POST mới với CSRF/idempotency.
-4. Các nguồn như **next/returnTo, targetUrlParameter, Referer, Host, Forwarded và saved URI** cần validation nếu ảnh hưởng tới Location.
-5. **Fixed route** ít rủi ro nhất khi không cần deep link. Nếu cần deep link, dùng typed route/allowlist origin-path-query và fallback.
-6. **//outside.test, host-prefix, encoded path và double decoding** chứng minh vì sao startsWith trên URL string không đủ.
-7. **defaultTargetUrl** khác **alwaysUseDefaultTargetUrl**; tham số **continue** của RequestCache không phải đích redirect hoặc token bảo mật.
-8. Servlet nên lưu **GET navigation phù hợp** và custom success handler dựng lại **literal safe path** rồi cleanup cache.
-9. WebFlux dùng **ServerRequestCache, WebSessionServerRequestCache và ServerAuthenticationSuccessHandler** theo reactive pipeline, không trộn Servlet APIs.
-10. Với SPA, **fetch redirect không tự thay document**. Contract 204/JSON route ID cùng navigation client được kiểm soát thường rõ hơn.
-11. **CSRF, session fixation, OAuth2 state/PKCE/nonce, authorization và logout** là các lớp bảo vệ độc lập với URL allowlist.
-12. **CORS, CSP, HSTS, HttpOnly, SameSite và HTTP firewall** không thay validation đích redirect; Host/Forwarded cần trusted proxy chain.
-13. **Test cốt lõi**: saved GET hợp lệ quay về đúng trang, URI độc hại bị loại, POST không replay, stale state được clear, tài nguyên cuối vẫn kiểm tra quyền.
+1. **Saved requests are UX navigation aids**, never becoming trustworthy merely by sitting inside HttpSession/WebSession.
+2. In Servlet, key components are **ExceptionTranslationFilter, AuthenticationEntryPoint, HttpSessionRequestCache, SavedRequestAwareAuthenticationSuccessHandler, and RequestCacheAwareFilter**.
+3. Post-login redirects **never replay POST bodies or transactions automatically**. Route to a GET review page and require a fresh user-confirmed POST with CSRF/idempotency.
+4. Sources like **next/returnTo, targetUrlParameter, Referer, Host, Forwarded, and saved URIs** require validation whenever they affect Location.
+5. **Fixed routes** carry the lowest risk when deep linking is unneeded. Where deep linking is needed, use typed routes or origin-path-query allowlists with fallbacks.
+6. **//outside.test, host-prefix tricks, encoded paths, and double decoding** show why `startsWith` on URL strings is insufficient.
+7. **defaultTargetUrl** differs from **alwaysUseDefaultTargetUrl**; RequestCache's **continue** parameter is neither a redirect target nor a security token.
+8. Servlet should cache only **eligible GET navigations**, with a custom success handler emitting a **reconstructed literal safe path** and cleaning up the cache.
+9. WebFlux uses **ServerRequestCache, WebSessionServerRequestCache, and ServerAuthenticationSuccessHandler** in reactive pipelines without mixing Servlet APIs.
+10. For SPAs, **fetch redirects do not navigate the document**. A 204/JSON route-ID contract paired with controlled client routing is clearer.
+11. **CSRF, session fixation, OAuth2 state/PKCE/nonce, authorization, and logout** remain independent layers alongside URL allowlists.
+12. **CORS, CSP, HSTS, HttpOnly, SameSite, and HTTP firewalls** do not replace redirect-target validation; Host/Forwarded require a trusted proxy chain.
+13. **Core tests:** valid saved GET returns cleanly, malicious URIs are rejected, POSTs never replay, stale state clears, and final resources still enforce authorization.
 
-## Tài liệu tham khảo định hướng
+## Guiding References
 
-Đối chiếu **Spring Security Reference/Javadoc theo phiên bản thực tế**, đặc biệt API RequestCache, URI matching và success handlers:
+Consult the **Spring Security Reference/Javadoc matching your exact version**, especially RequestCache, URI matching, and success handler APIs:
 
 - [Spring Security Reference — Servlet Architecture](https://docs.spring.io/spring-security/reference/servlet/architecture.html)
 - [Spring Security Reference — Servlet Form Login](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/form.html)
@@ -1721,10 +1720,4 @@ Saved request hợp lệ về scheme/host/path, user đã đăng nhập đúng n
 - [OWASP — Unvalidated Redirects and Forwards Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html)
 - [OWASP — OAuth2 Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html)
 
-**Nguyên tắc kết thúc bài:** Chỉ tin một đích điều hướng khi **nguồn của nó được hiểu rõ, URI đã được xác minh bằng chính sách độc lập, Location chứa giá trị an toàn do server dựng lại và tài nguyên đích vẫn chịu authorization**.
-
-
-
-
-
-
+**Closing principle:** Trust a navigation target only when **its origin is understood, the URI passes an independent validation policy, Location carries a server-reconstructed safe value, and the target resource still enforces authorization**.

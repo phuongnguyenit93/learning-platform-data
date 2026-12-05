@@ -1,25 +1,25 @@
-# Link builder và proxy
+# Link builder and proxies
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể dùng link builder của Spring HATEOAS để tạo href theo mapping của controller và request hiện tại, giải thích vì sao link có thể sai host hoặc scheme khi ứng dụng chạy sau reverse proxy, cấu hình xử lý forwarded headers trong Spring MVC hoặc WebFlux và kiểm thử link theo địa chỉ công khai mà client thực sự sử dụng.
+After this lesson, you will be able to use Spring HATEOAS's link builder to generate hrefs from controller mappings and the current request, explain why links can have the wrong host or scheme when running behind a reverse proxy, configure forwarded header handling in Spring MVC or WebFlux, and test links against the public address clients actually use.
 
-## 1. Link builder giải quyết vấn đề gì?
+## 1. What problem does the link builder solve?
 
-Một ứng dụng REST cần công bố các liên kết đến tài nguyên và thao tác liên quan. Nếu tự ghép URL bằng chuỗi, mã nguồn sẽ phụ thuộc vào cấu trúc đường dẫn:
+A REST application needs to publish links to resources and related operations. If URLs are manually concatenated as strings, the source code becomes coupled to the path structure:
 
 ```java
 String href = "/orders/" + order.getId();
 ```
 
-Cách này dễ sai khi mapping thay đổi, controller có context path hoặc endpoint có query parameter. Nó cũng không phản ánh host và scheme của request hiện tại.
+This easily breaks when mappings change, when a controller has a context path, or when an endpoint uses query parameters. It also fails to reflect the host and scheme of the current request.
 
-Spring HATEOAS cung cấp link builder để tạo liên kết từ mapping của Spring MVC hoặc WebFlux. Với Spring MVC, API thường dùng là `WebMvcLinkBuilder`, đặc biệt là hai phương thức:
+Spring HATEOAS provides link builders to generate links from Spring MVC or WebFlux mappings. For Spring MVC, the commonly used API is `WebMvcLinkBuilder`, particularly two methods:
 
-- `methodOn(...)` tạo tham chiếu đến phương thức controller để Spring HATEOAS đọc mapping và tham số.
-- `linkTo(...)` tạo link builder từ mapping đó và ngữ cảnh request hiện tại.
+- `methodOn(...)` creates a reference to a controller method so Spring HATEOAS can read its mapping and arguments.
+- `linkTo(...)` creates a link builder from that mapping and the current request context.
 
-Ví dụ:
+Example:
 
 ```java
 Link self = linkTo(methodOn(OrderController.class)
@@ -27,11 +27,11 @@ Link self = linkTo(methodOn(OrderController.class)
         .withSelfRel();
 ```
 
-Href được xây dựng từ mapping của `getOrder` cùng ID của đơn hàng. Khi mapping được thay đổi, link builder sẽ sử dụng mapping mới khi ứng dụng được biên dịch và triển khai lại.
+The href is built from the mapping of `getOrder` together with the order ID. When the mapping changes, the link builder uses the new mapping once the application is rebuilt and redeployed.
 
-## 2. Tạo link từ controller mapping
+## 2. Creating links from controller mappings
 
-Giả sử controller có mapping ở cấp lớp và cấp phương thức:
+Suppose a controller has class-level and method-level mappings:
 
 ```java
 @RestController
@@ -60,7 +60,7 @@ public class OrderController {
 }
 ```
 
-Assembler tạo các link tương ứng:
+The assembler creates the corresponding links:
 
 ```java
 @Component
@@ -82,7 +82,7 @@ public class OrderModelAssembler
 }
 ```
 
-Các import chính:
+Key imports:
 
 ```java
 import java.util.UUID;
@@ -97,21 +97,21 @@ import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.methodOn;
 ```
 
-Trong ví dụ, `self` trỏ đến một đơn hàng, còn `collection` trỏ đến danh sách đơn hàng. Các link được tạo từ mapping controller thay vì từ những chuỗi URL cố định.
+In this example, `self` points to a single order, while `collection` points to the list of orders. Links are generated from controller mappings rather than hardcoded URL strings.
 
-Lời gọi `methodOn(...)` là một cơ chế tham chiếu phương thức để xây link; nó không thực thi request HTTP và không chạy logic nghiệp vụ của endpoint như một lời gọi từ client.
+The `methodOn(...)` call is a method-referencing mechanism for link construction; it does not execute an HTTP request and does not run the endpoint's business logic as a client call would.
 
-## 3. Link builder sử dụng ngữ cảnh request
+## 3. Link builders use the request context
 
-Khi tạo absolute href, Spring HATEOAS cần biết scheme, host, port và context path của request. Trong ứng dụng Servlet, link builder dựa vào thông tin request hiện tại để tạo URI.
+When generating an absolute href, Spring HATEOAS needs the scheme, host, port, and context path of the request. In Servlet applications, the link builder relies on current request information to construct the URI.
 
-Ví dụ client gọi:
+For example, a client calls:
 
 ```http
 GET https://api.example.com/orders/42
 ```
 
-Response có thể chứa:
+The response might contain:
 
 ```json
 {
@@ -123,11 +123,11 @@ Response có thể chứa:
 }
 ```
 
-Điều này giúp link được công bố theo địa chỉ mà client dùng để truy cập API. Khi ứng dụng chạy trực tiếp, request thường đã mang host và scheme công khai. Khi ứng dụng chạy phía sau reverse proxy, request mà ứng dụng nhận có thể khác với request ban đầu của client.
+This ensures links are advertised using the address the client used to access the API. When the application runs directly, the request already carries the public host and scheme. When the application runs behind a reverse proxy, the request received by the application may differ from the original client request.
 
-## 4. Vì sao reverse proxy có thể làm sai href?
+## 4. Why can a reverse proxy produce wrong hrefs?
 
-Trong môi trường production, kiến trúc triển khai thường có proxy hoặc load balancer đứng trước ứng dụng:
+In production environments, deployment architectures typically place a proxy or load balancer in front of the application:
 
 ```mermaid
 flowchart LR
@@ -138,44 +138,44 @@ flowchart LR
     P -->|Response to client| C
 ```
 
-Client có thể truy cập bằng HTTPS và host công khai:
+A client may connect over HTTPS using a public host:
 
 ```text
 https://api.example.com/orders/42
 ```
 
-Trong khi proxy chuyển tiếp đến ứng dụng bằng HTTP và host nội bộ:
+While the proxy forwards to the application over HTTP with an internal host:
 
 ```text
 http://orders-service:8080/orders/42
 ```
 
-Nếu Spring chỉ nhìn thấy request nội bộ, link builder có thể tạo href như:
+If Spring only sees the internal request, the link builder may generate an href like:
 
 ```text
 http://orders-service:8080/orders/42
 ```
 
-Client bên ngoài không truy cập được địa chỉ này. Một số hệ quả thường gặp:
+External clients cannot reach this address. Common consequences include:
 
-- Link có scheme `http` dù client đang dùng `https`.
-- Href chứa hostname hoặc port nội bộ.
-- Link thiếu public context path nếu proxy thêm prefix trước khi chuyển request.
-- Client bị chuyển hướng sang địa chỉ backend hoặc gặp lỗi khi theo link.
+- Links have an `http` scheme even though the client used `https`.
+- Hrefs contain internal hostnames or ports.
+- Links lack a public context path if the proxy adds or strips a prefix before forwarding.
+- Clients get redirected to a backend address or fail when following the link.
 
-Đây không phải lỗi riêng của `linkTo`. Link builder sử dụng request context mà Spring cung cấp; nếu request context không phản ánh địa chỉ công khai thì href được tạo ra cũng có thể sai.
+This is not a bug in `linkTo` itself. The link builder uses the request context provided by Spring; if the request context does not reflect the public address, generated hrefs can also be wrong.
 
-## 5. Forwarded headers truyền thông tin public
+## 5. Forwarded headers carry public metadata
 
-Reverse proxy có thể gửi metadata về request ban đầu qua các forwarded headers. Hai nhóm thường gặp là:
+Reverse proxies can transmit metadata about the original request via forwarded headers. Two common groups are:
 
-**Header chuẩn `Forwarded`:**
+**Standard `Forwarded` header:**
 
 ```http
 Forwarded: proto=https;host=api.example.com
 ```
 
-**Các header dạng `X-Forwarded-*`:**
+**`X-Forwarded-*` headers:**
 
 ```http
 X-Forwarded-Proto: https
@@ -184,28 +184,28 @@ X-Forwarded-Port: 443
 X-Forwarded-Prefix: /gateway
 ```
 
-Các giá trị này cho ứng dụng biết scheme, host, port và có thể cả prefix công khai mà client đã sử dụng. Header cụ thể được gửi phụ thuộc cấu hình reverse proxy và nền tảng triển khai. Không phải hệ thống nào cũng gửi tất cả các header.
+These values inform the application of the scheme, host, port, and potentially the public prefix used by the client. Which specific headers are sent depends on the reverse proxy configuration and deployment platform. Not every system sends all headers.
 
-Khi được cấu hình xử lý forwarded headers, Spring có thể điều chỉnh request context để các thành phần tạo URI, bao gồm Spring HATEOAS, nhìn thấy thông tin bên ngoài thay vì thông tin kết nối nội bộ.
+When configured to process forwarded headers, Spring can adjust the request context so URI-building components—including Spring HATEOAS—see external metadata rather than internal connection details.
 
-Nếu proxy công bố API tại `https://api.example.com/gateway` rồi chuyển request đến ứng dụng tại `http://orders-service:8080`, thông tin prefix cũng cần được chuyển tiếp và xử lý nếu href cần chứa `/gateway`.
+If a proxy exposes the API at `https://api.example.com/gateway` and forwards requests to the application at `http://orders-service:8080`, prefix information must also be forwarded and processed if hrefs need to include `/gateway`.
 
-## 6. Cấu hình xử lý forwarded headers trong Spring MVC
+## 6. Configuring forwarded header handling in Spring MVC
 
-Trong ứng dụng Servlet, Spring Framework cung cấp `ForwardedHeaderFilter`. Filter này xử lý các header như `Forwarded` và `X-Forwarded-*`, rồi điều chỉnh thông tin request mà ứng dụng nhìn thấy.
+In Servlet applications, Spring Framework provides `ForwardedHeaderFilter`. This filter processes headers such as `Forwarded` and `X-Forwarded-*` and adjusts the request information seen by the application.
 
-Với ứng dụng Spring Boot, có thể cấu hình chiến lược xử lý forwarded headers qua thuộc tính cấu hình của server. Ví dụ với YAML:
+In Spring Boot applications, you can configure the forwarded header strategy through server configuration properties. For example, in YAML:
 
 ```yaml
 server:
   forward-headers-strategy: framework
 ```
 
-Chiến lược `framework` yêu cầu Spring Framework xử lý forwarded headers. Tùy phiên bản Spring Boot, servlet container và môi trường triển khai, có thể có lựa chọn để container xử lý native hoặc tắt việc xử lý. Hãy đối chiếu tài liệu phiên bản đang dùng và bảo đảm chỉ có một lớp chịu trách nhiệm xử lý các header đó.
+The `framework` strategy tells Spring Framework to handle forwarded headers. Depending on your Spring Boot version, servlet container, and deployment environment, options may exist to let the container handle them natively or disable processing. Check the documentation for your version and ensure only one layer is responsible for processing those headers.
 
-Nếu tự cấu hình Spring MVC mà không dựa vào auto-configuration của Boot, đăng ký `ForwardedHeaderFilter` trong filter chain và đặt nó trước những filter hoặc thành phần cần sử dụng URL đã được điều chỉnh. Tránh đăng ký trùng filter nếu Boot hoặc container đã cấu hình xử lý forwarded headers.
+If configuring Spring MVC manually without relying on Boot auto-configuration, register `ForwardedHeaderFilter` in the filter chain ahead of filters or components that rely on the adjusted URL. Avoid registering duplicate filters if Boot or the container already configures forwarded header handling.
 
-Sau khi cấu hình, assembler có thể tiếp tục dùng link builder như bình thường:
+Once configured, assemblers can continue using the link builder as usual:
 
 ```java
 Link self = linkTo(methodOn(OrderController.class)
@@ -213,39 +213,39 @@ Link self = linkTo(methodOn(OrderController.class)
         .withSelfRel();
 ```
 
-Không cần ghép thêm host public vào mỗi link. Link builder sử dụng request context đã được xử lý để tạo href phù hợp.
+There is no need to concatenate the public host onto each link. The link builder uses the processed request context to generate an appropriate href.
 
-## 7. Cấu hình trong Spring WebFlux
+## 7. Configuration in Spring WebFlux
 
-Ứng dụng WebFlux có cơ chế xử lý forwarded headers riêng thông qua `ForwardedHeaderTransformer`. Khi dùng Spring Boot WebFlux, cấu hình server và auto-configuration có thể đăng ký transformer phù hợp theo chiến lược forwarded headers.
+WebFlux applications have their own forwarded header handling mechanism via `ForwardedHeaderTransformer`. When using Spring Boot WebFlux, server configuration and auto-configuration can register the appropriate transformer based on the forwarded headers strategy.
 
-Về cách sử dụng link, hãy chọn API link builder đúng với stack ứng dụng:
+When creating links, choose the link builder API matching your application stack:
 
-- Spring MVC dùng `WebMvcLinkBuilder`.
-- Spring WebFlux dùng `WebFluxLinkBuilder` và cách xử lý bất đồng bộ tương ứng.
+- Spring MVC uses `WebMvcLinkBuilder`.
+- Spring WebFlux uses `WebFluxLinkBuilder` and the corresponding asynchronous handling.
 
-Không nên dùng `WebMvcLinkBuilder` trong ứng dụng WebFlux chỉ vì tên API tương tự. Cả hai stack cần được cấu hình để URI cơ sở phản ánh scheme, host và prefix mà proxy công bố.
+Do not use `WebMvcLinkBuilder` in a WebFlux application just because the API names look similar. Both stacks must be configured so base URIs reflect the scheme, host, and prefix exposed by the proxy.
 
-## 8. Ranh giới tin cậy của forwarded headers
+## 8. Trust boundary for forwarded headers
 
-Forwarded headers có thể ảnh hưởng đến host và scheme trong href. Vì vậy, chỉ nên tin các giá trị do reverse proxy đáng tin cậy thiết lập.
+Forwarded headers can affect the host and scheme in hrefs. Therefore, only trust values set by a trusted reverse proxy.
 
-Nếu ứng dụng nhận trực tiếp header do client gửi và sử dụng nó để tạo absolute href, kẻ tấn công có thể cung cấp host giả. Response khi đó có thể chứa link trỏ đến một domain không mong muốn. Các link này có thể gây nhầm lẫn, tạo nguy cơ phishing hoặc ảnh hưởng đến các luồng xử lý dựa trên URL.
+If an application directly accepts client-supplied headers and uses them to build absolute hrefs, an attacker could supply a spoofed host. Responses could then contain links pointing to an unintended domain. These links can cause confusion, create phishing risks, or affect URL-based workflows.
 
-Ở biên mạng, reverse proxy cần:
+At the network edge, the reverse proxy must:
 
-1. Xóa hoặc ghi đè forwarded headers do client bên ngoài gửi vào.
-2. Tự thiết lập giá trị `Forwarded` hoặc `X-Forwarded-*` dựa trên request thực tế.
-3. Chỉ cho phép ứng dụng nhận traffic từ proxy đáng tin cậy nếu kiến trúc yêu cầu.
-4. Đồng bộ cách xử lý scheme, host, port và prefix với cấu hình ứng dụng.
+1. Strip or overwrite forwarded headers sent by external clients.
+2. Set `Forwarded` or `X-Forwarded-*` values itself based on the actual incoming request.
+3. Only allow the application to receive traffic from trusted proxies if required by the architecture.
+4. Align scheme, host, port, and prefix handling with the application configuration.
 
-`ForwardedHeaderFilter` và `ForwardedHeaderTransformer` xử lý header; chúng không tự xác minh rằng người gửi header là proxy đáng tin cậy. Việc thiết lập ranh giới tin cậy phải được thực hiện trong cấu hình mạng và proxy.
+`ForwardedHeaderFilter` and `ForwardedHeaderTransformer` process headers; they do not inherently verify that the sender of a header is a trusted proxy. Enforcing the trust boundary must be done in network and proxy configuration.
 
-## 9. Kiểm thử link sau proxy
+## 9. Testing links behind a proxy
 
-Một unit test chỉ gọi assembler có thể không mô phỏng đầy đủ request context và forwarded headers. Nên có integration test qua filter chain để kiểm tra href cuối cùng trong response.
+A unit test that only invokes an assembler may not fully simulate the request context and forwarded headers. Add integration tests running through the filter chain to verify the final hrefs in responses.
 
-Ví dụ với MockMvc, khi ứng dụng đã đăng ký `ForwardedHeaderFilter`:
+Example with MockMvc when the application has registered `ForwardedHeaderFilter`:
 
 ```java
 mockMvc.perform(get("/orders/{id}", orderId)
@@ -256,42 +256,41 @@ mockMvc.perform(get("/orders/{id}", orderId)
             .value("https://api.example.com/orders/" + orderId));
 ```
 
-Kết quả mong đợi là href dùng scheme và host công khai. Nếu ứng dụng được công bố dưới prefix, hãy kiểm thử thêm header prefix theo cấu hình proxy và xác nhận link chứa đúng prefix.
+The expected result is an href using the public scheme and host. If the application is published under a prefix, also test the prefix header matching your proxy configuration and verify that the link includes the exact prefix.
 
-Cần lưu ý rằng test này chỉ xác minh cách ứng dụng xử lý header khi filter được cài trong test. Nó không thay thế việc kiểm tra cấu hình reverse proxy thực tế. Trong môi trường staging hoặc production, hãy xác nhận proxy gửi đúng header và loại bỏ header giả do client cung cấp.
+Keep in mind that this test only verifies how the application processes headers when the filter is active in the test. It does not replace testing the actual reverse proxy configuration. In staging or production environments, verify that the proxy sends the right headers and strips spoofed headers supplied by clients.
 
-Các tình huống nên kiểm thử:
+Scenarios worth testing:
 
-- Request trực tiếp trong môi trường phát triển tạo link phù hợp với host và port phát triển.
-- Request qua proxy tạo absolute href với HTTPS và hostname công khai.
-- Context path hoặc forwarded prefix được giữ đúng nếu ứng dụng được public dưới một prefix.
-- Header không hợp lệ hoặc không đáng tin cậy không được phép điều khiển host public của link.
-- Link `self`, link collection và link hành động đều dùng cùng một base URI đúng.
+- Direct requests in development produce links matching the development host and port.
+- Requests through a proxy produce absolute hrefs with HTTPS and the public hostname.
+- Context paths or forwarded prefixes are preserved properly if the application is published under a prefix.
+- Invalid or untrusted headers cannot control the public host in links.
+- `self`, collection, and action links all share the same accurate base URI.
 
-## 10. Các lỗi cấu hình thường gặp
+## 10. Common Configuration Mistakes
 
-**Không bật forwarded header processing.** Link builder nhìn thấy host và scheme nội bộ, khiến href không truy cập được từ client bên ngoài.
+**Not enabling forwarded header processing.** The link builder sees the internal host and scheme, leaving hrefs unreachable by external clients.
 
-**Proxy không ghi đè header đầu vào.** Client có thể giả mạo `Forwarded` hoặc `X-Forwarded-Host`. Proxy cần xóa và thiết lập lại các giá trị này.
+**Proxy not overwriting incoming headers.** Clients can spoof `Forwarded` or `X-Forwarded-Host`. Proxies must strip and rewrite these values.
 
-**Thiếu forwarded prefix.** Nếu proxy public API dưới `/gateway`, nhưng ứng dụng không nhận hoặc không xử lý prefix, link có thể bỏ mất phần đường dẫn công khai.
+**Missing forwarded prefix.** If a proxy publishes the API under `/gateway` while the application neither receives nor processes the prefix, links may drop the public path segment.
 
-**Cấu hình xử lý trùng lặp.** Nếu proxy, container và Spring cùng chỉnh sửa forwarded headers theo cách không thống nhất, scheme, host hoặc prefix có thể bị nhân đôi hoặc sai.
+**Duplicate processing configuration.** If the proxy, container, and Spring each modify forwarded headers inconsistently, scheme, host, or prefix can be duplicated or corrupted.
 
-**Hard-code host trong assembler.** Địa chỉ cố định hoạt động ở một môi trường nhưng sai ở môi trường khác. Hãy để link builder dựa trên request context đã được cấu hình đúng.
+**Hardcoding the host in assemblers.** Fixed addresses work in one environment and break in others. Let the link builder rely on a properly configured request context.
 
-**Chỉ kiểm tra URL trên máy local.** Link có thể đúng khi chạy trực tiếp nhưng sai sau ingress, load balancer hoặc API gateway. Cần kiểm thử qua đúng đường đi triển khai.
+**Testing URLs only on localhost.** Links may work when called directly yet break behind an ingress, load balancer, or API gateway. Test through the full deployment path.
 
-## 11. Nguyên tắc triển khai
+## 11. Implementation Principles
 
-- Dùng `linkTo(methodOn(...))` cho endpoint được quản lý bởi controller.
-- Giữ logic tạo link trong assembler khi nhiều response cùng dùng một representation.
-- Cấu hình forwarded headers theo đúng stack MVC hoặc WebFlux và phiên bản Spring đang dùng.
-- Chỉ tin forwarded headers từ proxy được quản lý và tin cậy.
-- Đưa public scheme, host và prefix vào kiểm thử integration.
-- Không gắn cứng URL nội bộ hoặc URL của một môi trường vào mã nguồn tạo link.
+- Use `linkTo(methodOn(...))` for endpoints managed by controllers.
+- Keep link-building logic inside assemblers when multiple responses share a representation.
+- Configure forwarded headers according to your MVC or WebFlux stack and Spring version.
+- Only trust forwarded headers from managed, trusted proxies.
+- Include public scheme, host, and prefix in integration tests.
+- Never hardcode internal URLs or single-environment URLs in link-building code.
 
-## Kết luận
+## Conclusion
 
-Spring HATEOAS tạo link dựa trên mapping controller và request context. Khi ứng dụng chạy sau reverse proxy, request nội bộ có thể mang HTTP và hostname backend dù client truy cập bằng HTTPS và hostname public. Cấu hình xử lý `Forwarded` hoặc `X-Forwarded-*` trong Spring MVC/WebFlux giúp request context phản ánh địa chỉ công khai để link builder tạo href đúng. Hãy cấu hình proxy ghi đè header từ client, chỉ tin nguồn chuyển tiếp đáng tin cậy và kiểm thử link qua toàn bộ đường đi triển khai.
-
+Spring HATEOAS builds links from controller mappings and the request context. When an application runs behind a reverse proxy, internal requests may carry HTTP and a backend hostname even though clients connect over HTTPS and a public hostname. Configuring `Forwarded` or `X-Forwarded-*` processing in Spring MVC/WebFlux allows the request context to reflect the public address so link builders generate accurate hrefs. Configure proxies to overwrite client headers, trust only reliable forwarding sources, and test links across the full deployment path.

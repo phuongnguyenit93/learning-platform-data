@@ -1,204 +1,204 @@
-# Phạm vi thao tác repository/template có kích hoạt callback
+# Repository/Template Operation Scope That Triggers Callbacks
 
-## 1. Mục tiêu và phạm vi
+## 1. Purpose and Scope
 
-Trong chương **Vòng đời và callback** của module **Spring Data Commons**, bài này trả lời câu hỏi: một thao tác truy cập dữ liệu cụ thể có thực sự đi qua entity callback hay không?
+In the **Lifecycle and Callbacks** chapter of the **Spring Data Commons** module, this lesson answers the question: does a specific data-access operation actually pass through entity callbacks?
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Phân loại thao tác lưu entity, đọc entity và cập nhật trực tiếp bằng query.
-- Giải thích vì sao repository và template đều có thể đi qua callback.
-- Nhận diện các đường bypass khi dùng modifying query, custom mapper hoặc driver trực tiếp.
-- Phân biệt callback của lần ghi với callback phát sinh từ một lần đọc kiểm tra.
-- Xác minh phạm vi theo store, loại kết quả và API đồng bộ/reactive.
+- Classify entity save operations, entity reads, and direct query-based updates.
+- Explain why both repositories and templates can pass through callbacks.
+- Identify bypass paths when using modifying queries, custom mappers, or direct drivers.
+- Distinguish callbacks from a write operation from callbacks triggered by a verification read.
+- Verify scope by store, result type, and synchronous/reactive API.
 
-Nguyên tắc quan trọng là **callback gắn với đường xử lý của store**, không gắn tự động với mọi phương thức có tên `save`, `update`, `find` hoặc `delete`.
+The key principle is that **callbacks bind to the store's processing path**, not automatically to every method named `save`, `update`, `find`, or `delete`.
 
-Spring Data Commons cung cấp cơ chế callback, còn module store quyết định checkpoint và cách gọi. Tài liệu [Entity Callbacks](https://docs.spring.io/spring-data/commons/reference/entity-callbacks.html) mô tả việc tích hợp callback theo loại entity và sự tách biệt giữa API đồng bộ với reactive.
+Spring Data Commons provides the callback mechanism, while store modules determine checkpoints and invocation behavior. The [Entity Callbacks](https://docs.spring.io/spring-data/commons/reference/entity-callbacks.html) documentation describes callback integration by entity type and the separation between synchronous and reactive APIs.
 
-## 2. Lần theo đường thực thi thay vì chỉ nhìn tên phương thức
+## 2. Follow the Execution Path Rather Than Just Method Names
 
-Một đường ghi entity thường có hình dạng:
+An entity write path typically has this shape:
 
 ```text
 repository.save(entity)
-    -> implementation của repository
-    -> thao tác entity của store
+    -> repository implementation
+    -> store entity operation
     -> BeforeConvert
-    -> mapping dữ liệu ghi
+    -> map write data
     -> BeforeSave
-    -> driver ghi dữ liệu
+    -> driver writes data
     -> AfterSave
 ```
 
-Template có thể đi thẳng vào phần giữa của đường xử lý này:
+A template can enter directly into the middle of this processing path:
 
 ```text
 template.save(entity)
-    -> thao tác entity của store
-    -> cùng các checkpoint được module hỗ trợ
+    -> store entity operation
+    -> same module-supported checkpoints
 ```
 
-Do đó, “chỉ repository mới kích hoạt callback” là cách hiểu sai. Đồng thời, cũng không được kết luận “mọi lời gọi template đều kích hoạt callback”, vì template còn có API count, update theo query hoặc truy cập collection.
+Therefore, "only repositories trigger callbacks" is a misconception. At the same time, you must not conclude "every template call triggers callbacks," because templates also offer count APIs, query-based updates, or collection access.
 
-Một đường cập nhật khác có thể là:
+Another update path might look like:
 
 ```text
 template.update(query, updateDefinition)
-    -> ánh xạ tên trường và giá trị của query/update
-    -> driver thực hiện update
-    -> trả số bản ghi bị ảnh hưởng
+    -> map field names and values of query/update
+    -> driver executes update
+    -> returns affected record count
 ```
 
-Đường này không nhất thiết có một entity đầy đủ để truyền qua các callback ghi.
+This path does not necessarily have a full entity to pass through write callbacks.
 
-Việc sử dụng mapping metadata hoặc custom converter khi xử lý giá trị query cũng không chứng minh rằng `EntityCallback` đã được gọi. Chuyển đổi kiểu và vòng đời entity là hai cơ chế khác nhau.
+Using mapping metadata or custom converters when processing query values also does not prove that `EntityCallback` was invoked. Type conversion and entity lifecycle are two distinct mechanisms.
 
-## 3. Phân loại thao tác trước khi lập bảng callback
+## 3. Classify Operations Before Building a Callback Matrix
 
-| Nhóm thao tác | Dữ liệu đầu vào hoặc đầu ra | Callback cần xem xét |
+| Operation Group | Input or Output Data | Callbacks to Consider |
 | --- | --- | --- |
-| Ghi một entity qua API được store hỗ trợ | Domain object để chuyển thành dữ liệu ghi | BeforeConvert, BeforeSave, AfterSave |
-| Đọc và materialize domain object | Entity được dựng từ document/row | AfterConvert |
-| Count hoặc exists chuẩn của store | Số lượng hoặc boolean | Không có entity tương ứng để chạy callback đọc theo từng bản ghi |
-| Update bằng query và tập giá trị cập nhật | Predicate cùng Update/SQL | Không tự có chuỗi callback ghi entity |
-| Delete | Entity, id hoặc predicate tùy API | Cơ chế delete riêng theo store |
-| Projection, DTO hoặc scalar | Kiểu kết quả có thể khác domain type | Phụ thuộc mapping và type thực tế |
-| Bulk/batch | Nhiều operation, có thể thuộc nhiều nhóm trên | Phải phân loại từng operation |
-| Native driver hoặc truy cập SQL trực tiếp | Dữ liệu thấp hơn tầng entity | Không tự đi qua hạ tầng callback entity của Spring Data |
+| Write a single entity via store-supported API | Domain object to convert to write data | BeforeConvert, BeforeSave, AfterSave |
+| Read and materialize domain object | Entity constructed from document/row | AfterConvert |
+| Standard store count or exists | Count or boolean | No per-record entity to run read callbacks on |
+| Update via query and update values | Predicate plus Update/SQL | Does not inherently run entity write callback chain |
+| Delete | Entity, ID, or predicate depending on API | Store-specific delete mechanism |
+| Projection, DTO, or scalar | Result type may differ from domain type | Depends on mapping and actual type |
+| Bulk/batch | Multiple operations, potentially spanning groups above | Must classify each operation |
+| Native driver or direct SQL access | Data below the entity layer | Does not automatically pass through Spring Data entity callback infrastructure |
 
-Bảng này là cách đặt câu hỏi, không phải cam kết rằng tất cả store có cùng tập callback.
+This table is a way to ask questions, not a guarantee that all stores share the same callback set.
 
-Cũng cần phân biệt count được database tính với việc ứng dụng tải entity rồi gọi `list.size()`. Trường hợp thứ hai đã có một lần đọc entity và có thể đã chạy callback đọc trước khi đếm trong bộ nhớ.
+Also distinguish database-computed counts from loading entities into the application and calling `list.size()`. The second case involves an entity read and may have executed read callbacks before counting in memory.
 
-## 4. MongoDB: repository và template có những đường nào?
+## 4. MongoDB: Which Paths Do Repositories and Templates Have?
 
-Các ví dụ dưới đây xét entity domain và callback MongoDB đồng bộ đã được đăng ký vào hạ tầng thực tế.
+The examples below assume domain entities and synchronous MongoDB callbacks registered in actual infrastructure.
 
-| Thao tác | Phạm vi callback cần kỳ vọng |
+| Operation | Expected Callback Scope |
 | --- | --- |
-| `MongoRepository.save(entity)` theo implementation chuẩn | Chuỗi callback ghi của đường lưu entity |
-| `MongoTemplate.insert(entity)` hoặc `save(entity)` | Các checkpoint ghi mà template tích hợp |
-| `findById` hoặc `findOne` có kết quả được materialize thành domain object | AfterConvert cho object đọc được và callback có type phù hợp |
-| `findAll` trả domain objects | Callback đọc ở quá trình materialize các kết quả |
-| `count`, `exists` chuẩn | Không chạy AfterConvert cho từng document chỉ để tính số hoặc boolean |
-| `updateFirst`, `updateMulti` với Query và UpdateDefinition | Không có chuỗi BeforeConvert/BeforeSave/AfterSave của một entity save |
-| Native `MongoCollection` | Không tự gọi entity callback của Spring Data |
-| Aggregation hoặc projection | Kiểm tra loại kết quả và đường mapping cụ thể |
+| `MongoRepository.save(entity)` via standard implementation | Write callback chain of the entity save path |
+| `MongoTemplate.insert(entity)` or `save(entity)` | Write checkpoints integrated by the template |
+| `findById` or `findOne` with result materialized into domain object | AfterConvert for loaded object and type-compatible callbacks |
+| `findAll` returning domain objects | Read callbacks while materializing results |
+| Standard `count`, `exists` | Does not run AfterConvert per document just to compute count or boolean |
+| `updateFirst`, `updateMulti` with Query and UpdateDefinition | No BeforeConvert/BeforeSave/AfterSave chain of an entity save |
+| Native `MongoCollection` | Does not automatically invoke Spring Data entity callbacks |
+| Aggregation or projection | Inspect result type and specific mapping path |
 
-Tài liệu [MongoDB Lifecycle Events và Entity Callbacks](https://docs.spring.io/spring-data/mongodb/reference/mongodb/lifecycle-events.html) mô tả các checkpoint của quá trình ghi và materialize dữ liệu.
+The [MongoDB Lifecycle Events and Entity Callbacks](https://docs.spring.io/spring-data/mongodb/reference/mongodb/lifecycle-events.html) documentation describes checkpoints during write and data materialization.
 
-Đối với `updateFirst` và `updateMulti`, mã nguồn `MongoTemplate` nhánh 4.5.x cho thấy đường ánh xạ query/update rồi gọi driver, khác với chuỗi lưu entity. Xem [MongoTemplate 4.5.x](https://github.com/spring-projects/spring-data-mongodb/blob/4.5.x/spring-data-mongodb/src/main/java/org/springframework/data/mongodb/core/MongoTemplate.java).
+For `updateFirst` and `updateMulti`, `MongoTemplate` source in branch 4.5.x shows a path mapping query/update and calling the driver, distinct from the entity save chain. See [MongoTemplate 4.5.x](https://github.com/spring-projects/spring-data-mongodb/blob/4.5.x/spring-data-mongodb/src/main/java/org/springframework/data/mongodb/core/MongoTemplate.java).
 
-### 4.1. Có entityClass chưa có nghĩa có entity instance
+### 4.1. Having `entityClass` Does Not Mean Having an Entity Instance
 
-Lời gọi:
+The call:
 
 ```java
 template.updateFirst(query, update, Customer.class);
 ```
 
-có tham số `Customer.class` để xác định metadata, collection và cách ánh xạ. Nó không có nghĩa framework phải đọc từng `Customer` từ database rồi gọi callback trước khi update.
+takes `Customer.class` to determine metadata, collection, and how to map fields. It does not mean the framework must read each `Customer` from the database and invoke callbacks before updating.
 
-Đây là sự khác biệt giữa **biết kiểu entity** và **thực hiện vòng đời của một entity instance**.
+This is the difference between **knowing the entity type** and **executing an entity instance's lifecycle**.
 
-### 4.2. Không lấy callback đọc làm bằng chứng callback ghi
+### 4.2. Do Not Treat a Read Callback as Proof of a Write Callback
 
-Nếu thực hiện:
+If you run:
 
 ```text
 updateFirst(...)
 findById(...)
 ```
 
-thì callback đọc quan sát được ở bước sau không chứng minh bước update đã chạy callback ghi.
+the read callback observed in the second step does not prove the update step ran write callbacks.
 
-Tương tự, một API kết hợp cập nhật và trả object có thể có bước mapping kết quả. Cần tách câu hỏi “có materialize kết quả không?” khỏi câu hỏi “có dùng chuỗi save entity không?”.
+Similarly, an API combining an update with returning an object may include a result-mapping step. Separate the question "does it materialize the result?" from "does it use the entity save chain?".
 
-### 4.3. Delete cần được xem riêng
+### 4.3. Delete Must Be Examined Separately
 
-Không sử dụng `BeforeSave` làm callback “trước mọi thay đổi database”, bao gồm cả xóa.
+Do not treat `BeforeSave` as a callback "before every database change", including deletes.
 
-Một store có thể cung cấp sự kiện xóa theo query hoặc callback delete theo aggregate. Việc có `BeforeDeleteEvent` trong một API không chứng minh rằng mọi interface callback delete của store khác cũng được hỗ trợ.
+A store may provide query-based delete events or aggregate delete callbacks. Having `BeforeDeleteEvent` in one API does not prove every delete callback interface exists in other stores.
 
-## 5. Bulk không phải một loại vòng đời duy nhất
+## 5. Bulk Is Not a Single Uniform Lifecycle
 
-Có hai cách suy luận cần tránh:
-
-```text
-bulk -> luôn bỏ qua mọi callback
-bulk -> luôn chạy callback như save từng entity
-```
-
-Cần phân biệt operation bên trong batch.
-
-Ví dụ cụ thể: implementation `DefaultBulkOperations` của MongoDB nhánh 4.5.x có gọi callback cho đường insert/replace có source object, trong khi đường update/upsert bằng query dùng write model khác. Xem [DefaultBulkOperations 4.5.x](https://github.com/spring-projects/spring-data-mongodb/blob/4.5.x/spring-data-mongodb/src/main/java/org/springframework/data/mongodb/core/DefaultBulkOperations.java).
-
-Vì vậy, khi khảo sát một batch, hãy ghi rõ:
-
-| Thành phần trong batch | Câu hỏi cần trả lời |
-| --- | --- |
-| Insert domain object | Có BeforeConvert và callback ghi phù hợp không? |
-| Replace bằng domain object | Replacement có được xử lý qua entity callback không? |
-| Update bằng Query/Update | Có source entity hay chỉ có mô tả cập nhật? |
-| Remove bằng query | Có cơ chế delete nào, và dữ liệu nào được cung cấp? |
-
-Thời điểm callback cũng có thể khác với suy nghĩ “tất cả chỉ chạy khi execute”: ở implementation được dẫn, xử lý trước chuyển đổi của insert có thể xảy ra lúc thêm operation.
-
-Khi batch lỗi một phần, cần xem kết quả và luồng lỗi thực tế trước khi suy ra số callback sau ghi.
-
-`BulkOperations` còn có những giới hạn khác với thao tác đơn lẻ, chẳng hạn các tính năng cần kết quả riêng cho từng operation. Xem [BulkOperations API](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/core/BulkOperations.html). Không chọn bulk chỉ dựa trên hình thức gọi ít phương thức hơn.
-
-## 6. JDBC: aggregate operation và query trực tiếp
-
-Spring Data JDBC có vòng đời của aggregate root trong những thao tác được hỗ trợ.
-
-| Đường thao tác | Phạm vi cần xét |
-| --- | --- |
-| Repository save hoặc `JdbcAggregateTemplate` lưu aggregate | Các callback của quá trình lưu aggregate |
-| Đọc aggregate bằng mapping mặc định | Callback sau khi dựng aggregate |
-| SELECT trong `@Query` dùng mapping mặc định | Có thể tham gia callback đọc theo đường mapping của module |
-| `@Modifying` với UPDATE/DELETE | Thực thi trực tiếp, không có entity callback tương ứng |
-| Custom RowMapper hoặc ResultSetExtractor theo cơ chế tùy biến query | Không tự giữ nguyên chuỗi callback/event mặc định |
-| Truy cập trực tiếp bằng JdbcTemplate | Không tự trở thành aggregate lifecycle operation |
-
-Tài liệu [JDBC Lifecycle Events](https://docs.spring.io/spring-data/relational/reference/jdbc/events.html) xác định callback/event theo aggregate root và phân biệt các đường lưu/xóa với query method.
-
-### 6.1. Không hiểu nhầm câu “query không có callback”
-
-Cần nói rõ loại callback và loại query:
-
-- SELECT có materialize aggregate qua mapping được hỗ trợ có thể đi qua callback đọc.
-- UPDATE/DELETE trực tiếp không có nghĩa từng aggregate bị ảnh hưởng được tải lên để chạy callback ghi/xóa.
-- Một query trả số lượng không materialize đầy đủ các aggregate được đếm.
-
-Vì vậy, không được dùng giới hạn của modifying query để kết luận mọi `@Query` SELECT đều bỏ qua `AfterConvert`.
-
-### 6.2. Custom mapper thay đổi trách nhiệm của đường đọc
-
-Spring Data JDBC cho phép custom `RowMapper` hoặc `ResultSetExtractor`. Tài liệu nêu rằng sử dụng những cơ chế tùy biến này cho query sẽ vô hiệu chuỗi entity callbacks và lifecycle events mặc định của mapping kết quả; custom mapping có thể tự tích hợp nếu cần.
-
-Ngoài ra, modifying query chạy trực tiếp trên database, nên auditing không tự cập nhật các trường nếu query không xử lý chúng. Xem [JDBC Query Methods](https://docs.spring.io/spring-data/relational/reference/jdbc/query-methods.html).
-
-Điểm cần rút ra là: giữ kiểu trả về `Customer` không đủ để chứng minh vẫn giữ cùng pipeline mapping. Cách tạo ra object đó cũng quyết định callback có được gọi hay không.
-
-## 7. R2DBC: phân biệt thao tác entity với modifying query
-
-R2DBC sử dụng entity callbacks reactive, gồm các checkpoint trước chuyển đổi, trước lưu, sau lưu và sau khi đọc entity. Xem [R2DBC EntityCallbacks](https://docs.spring.io/spring-data/relational/reference/r2dbc/entity-callbacks.html).
-
-Hai cách cập nhật cần được phân biệt:
+Two assumptions to avoid:
 
 ```text
-Cập nhật từ entity:
-entity -> callback trước chuyển đổi/lưu -> ghi -> callback sau lưu
-
-Cập nhật theo query:
-query + tập giá trị cập nhật -> SQL UPDATE -> số row bị ảnh hưởng
+bulk -> always skips all callbacks
+bulk -> always runs callbacks like single-entity save
 ```
 
-Một phương thức repository sử dụng `@Modifying` và `@Query` không tự materialize những entity bị ảnh hưởng.
+You must distinguish operations inside the batch.
 
-Ví dụ khai báo cho một repository R2DBC đã có model và schema tương ứng:
+Specifically: MongoDB's `DefaultBulkOperations` implementation in branch 4.5.x invokes callbacks for insert/replace paths that have a source object, whereas query-based update/upsert paths use a different write model. See [DefaultBulkOperations 4.5.x](https://github.com/spring-projects/spring-data-mongodb/blob/4.5.x/spring-data-mongodb/src/main/java/org/springframework/data/mongodb/core/DefaultBulkOperations.java).
+
+Therefore, when inspecting a batch, explicitly note:
+
+| Component in Batch | Question to Answer |
+| --- | --- |
+| Insert domain object | Are BeforeConvert and appropriate write callbacks present? |
+| Replace with domain object | Is the replacement processed through entity callbacks? |
+| Update with Query/Update | Is there a source entity or only update descriptors? |
+| Remove by query | Which delete mechanism exists, and what data is provided? |
+
+Callback timing can also differ from thinking "everything only runs at execute": in the referenced implementation, pre-conversion handling for inserts can happen when adding the operation.
+
+When a batch partially fails, inspect actual results and error flows before inferring post-write callback counts.
+
+`BulkOperations` also has other limitations compared to single operations, such as features requiring per-operation results. See [BulkOperations API](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/core/BulkOperations.html). Do not pick bulk solely because it looks like fewer method calls.
+
+## 6. JDBC: Aggregate Operations and Direct Queries
+
+Spring Data JDBC has an aggregate root lifecycle across supported operations.
+
+| Operation Path | Scope to Consider |
+| --- | --- |
+| Repository save or `JdbcAggregateTemplate` saving aggregate | Callbacks of the aggregate save process |
+| Reading aggregate via default mapping | Callback after constructing the aggregate |
+| SELECT in `@Query` using default mapping | May participate in read callbacks via the module's mapping path |
+| `@Modifying` with UPDATE/DELETE | Executes directly; no corresponding entity callbacks |
+| Custom RowMapper or ResultSetExtractor via query customization | Does not automatically preserve default callback/event chain |
+| Direct access via JdbcTemplate | Does not automatically become an aggregate lifecycle operation |
+
+The [JDBC Lifecycle Events](https://docs.spring.io/spring-data/relational/reference/jdbc/events.html) documentation defines callbacks/events per aggregate root and distinguishes save/delete paths from query methods.
+
+### 6.1. Do Not Misread "Queries Have No Callbacks"
+
+Be explicit about callback type and query type:
+
+- SELECTs that materialize aggregates via supported mapping can pass through read callbacks.
+- Direct UPDATE/DELETE does not mean each affected aggregate is loaded to run write/delete callbacks.
+- A query returning a count does not materialize all counted aggregates.
+
+Thus, do not use modifying-query limitations to conclude every `@Query` SELECT skips `AfterConvert`.
+
+### 6.2. Custom Mappers Change Read-Path Responsibility
+
+Spring Data JDBC allows custom `RowMapper` or `ResultSetExtractor`. Documentation states that using these customization hooks on a query disables the default entity callbacks and lifecycle events chain for result mapping; custom mapping can integrate manually if needed.
+
+Additionally, modifying queries execute directly against the database, so auditing does not automatically update fields if the query does not handle them. See [JDBC Query Methods](https://docs.spring.io/spring-data/relational/reference/jdbc/query-methods.html).
+
+The takeaway is that keeping return type `Customer` is not enough to prove the same mapping pipeline is preserved. How that object is constructed also determines whether callbacks are invoked.
+
+## 7. R2DBC: Distinguishing Entity Operations from Modifying Queries
+
+R2DBC uses reactive entity callbacks, including checkpoints before conversion, before save, after save, and after reading an entity. See [R2DBC EntityCallbacks](https://docs.spring.io/spring-data/relational/reference/r2dbc/entity-callbacks.html).
+
+Two update approaches must be distinguished:
+
+```text
+Entity-based update:
+entity -> before-convert/before-save callbacks -> write -> after-save callback
+
+Query-based update:
+query + update values -> SQL UPDATE -> affected row count
+```
+
+A repository method using `@Modifying` and `@Query` does not automatically materialize affected entities.
+
+Sample declaration for an R2DBC repository with existing model and schema:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -214,71 +214,71 @@ Mono<Integer> renameDirectly(
         @Param("name") String name);
 ```
 
-Đây là khai báo phương thức bên trong interface repository. Số trả về là số row bị ảnh hưởng, không phải các entity đã đi qua callback.
+This is a method declaration inside a repository interface. The returned number is the count of affected rows, not entities that passed through callbacks.
 
-Tài liệu [R2DBC Modifying Queries](https://docs.spring.io/spring-data/relational/reference/r2dbc/query-methods.html#r2dbc.modifying-queries) nêu rõ modifying query không gọi events/callbacks; trường auditing cũng không tự được cập nhật nếu query không cập nhật chúng.
+The [R2DBC Modifying Queries](https://docs.spring.io/spring-data/relational/reference/r2dbc/query-methods.html#r2dbc.modifying-queries) documentation explicitly states that modifying queries do not invoke events/callbacks; auditing fields are also not automatically updated unless the query updates them.
 
-### 7.1. Publisher chưa được subscribe chưa chứng minh đã thực hiện thao tác
+### 7.1. An Unsubscribed Publisher Does Not Prove the Operation Executed
 
-Với API R2DBC, các statement thực sự được gửi khi publisher được subscribe. Xem [Persisting Entities](https://docs.spring.io/spring-data/relational/reference/r2dbc/entity-persistence.html).
+With the R2DBC API, statements are actually sent when the publisher is subscribed. See [Persisting Entities](https://docs.spring.io/spring-data/relational/reference/r2dbc/entity-persistence.html).
 
-Một phép kiểm tra chỉ tạo publisher rồi đọc bộ đếm callback có thể chưa đi qua operation nào.
+A test that only creates a publisher and then reads callback counters may not have executed any operation yet.
 
-Khi kiểm tra, phải chờ pipeline hoàn thành hoặc quan sát lỗi của nó. Không thêm `subscribe()` riêng bên trong callback để làm bộ đếm “có vẻ chạy”, vì như vậy có thể tách công việc khỏi pipeline persistence.
+When testing, await pipeline completion or observe its error. Do not add a separate `subscribe()` inside a callback just to make counters "seem to run", as that can detach work from the persistence pipeline.
 
-### 7.2. Đúng loại callback
+### 7.2. Right Callback Type
 
-Callback MongoDB đồng bộ không chạy thay cho callback của `ReactiveMongoTemplate`. Callback JDBC đồng bộ cũng không thay thế callback của R2DBC dù cùng thao tác với một database quan hệ.
+Synchronous MongoDB callbacks do not run in place of `ReactiveMongoTemplate` callbacks. Synchronous JDBC callbacks also do not replace R2DBC callbacks even when working against a relational database.
 
-Khi callback không chạy, kiểm tra package/interface và kiểu API trước khi kết luận store đã bỏ qua checkpoint.
+When a callback does not run, verify package/interface and API style before concluding the store skipped the checkpoint.
 
-## 8. Kết quả query ảnh hưởng đến phạm vi callback đọc
+## 8. Query Results Affect Read Callback Scope
 
-### 8.1. Domain object và kết quả scalar
+### 8.1. Domain Objects vs. Scalar Results
 
-Đọc một entity qua mapper mặc định khác với đọc một số hoặc boolean:
+Reading an entity via the default mapper differs from reading a number or boolean:
 
 ```text
-SELECT các cột để dựng Customer
-    -> có domain object để xét callback đọc
+SELECT columns to construct Customer
+    -> domain object exists to evaluate read callbacks
 
 SELECT COUNT(...)
-    -> kết quả số
-    -> không có từng Customer để chạy AfterConvert
+    -> numeric result
+    -> no individual Customer instances to run AfterConvert on
 ```
 
-Không xem `AfterConvert<Customer>` như một bộ lọc tự động áp dụng vào mọi phép đếm hoặc kiểm tra tồn tại.
+Do not treat `AfterConvert<Customer>` as an automatic filter applied to every count or existence check.
 
-Nếu kiểm soát phạm vi tenant hoặc điều kiện truy cập dữ liệu là yêu cầu của query, chúng cần được thể hiện trong đường truy vấn phù hợp. Sửa object sau khi đọc không thay thế điều kiện của count/exists.
+If tenant scoping or data access conditions are query requirements, express them in the appropriate query path. Modifying objects after reading does not replace count/exists predicates.
 
-### 8.2. DTO và projection
+### 8.2. DTOs and Projections
 
-Một callback có generic type `Customer` không tự áp dụng cho mọi DTO chứa một số thuộc tính giống `Customer`.
+A callback with generic type `Customer` does not automatically apply to every DTO containing some `Customer`-like properties.
 
-Với projection, cần xác định:
+With projections, determine:
 
-- Store dựng domain object trước hay map trực tiếp sang kiểu kết quả?
-- Callback được gọi với object có kiểu gì?
-- Generic type của callback có tương thích với object đó không?
-- Custom mapping có thay đổi hành vi mặc định không?
+- Does the store build the domain object first or map directly to the result type?
+- Which object type is passed to the callback?
+- Is the callback's generic type compatible with that object?
+- Does custom mapping alter default behavior?
 
-Không khẳng định mọi projection đều chạy hoặc đều bỏ qua callback. Cần kiểm tra đúng loại projection và implementation.
+Do not assert that all projections run or all projections skip callbacks. Inspect the specific projection type and implementation.
 
-### 8.3. Pagination và stream
+### 8.3. Pagination and Streams
 
-Một `Page<Customer>` có thể được tạo từ query lấy nội dung và query count. Callback đọc của entity không tự chạy cho các row chỉ được count.
+A `Page<Customer>` can be built from a content query and a count query. Entity read callbacks do not automatically run for rows that are only counted.
 
-Với `Slice`, stream hoặc reactive query, có thể có đọc thêm, prefetch hay hủy luồng. Vì vậy, số object cuối cùng được người dùng nhìn thấy không phải lúc nào cũng đủ để suy ra số lần materialize.
+With `Slice`, streams, or reactive queries, extra reads, prefetching, or stream cancellation can occur. Therefore, the final count of objects seen by the consumer is not always sufficient to deduce materialization counts.
 
-Đặt phép quan sát ở đúng tầng callback nếu mục tiêu là đo số lần callback chạy, thay vì suy luận từ số phần tử hiển thị.
+Place observation at the callback layer itself if the goal is measuring callback invocation counts, rather than inferring from displayed element counts.
 
-## 9. Ví dụ MongoDB: đếm callback theo từng operation
+## 9. MongoDB Example: Counting Callbacks per Operation
 
-Ví dụ sau dùng Java 17 trở lên. Nó dành cho môi trường thực hành riêng đã cấu hình MongoDB, repository và component scanning. Các lớp là những khai báo riêng trong cùng package.
+The following example uses Java 17 or newer. It is intended for a standalone practice environment already configured with MongoDB, repositories, and component scanning. The classes are separate declarations in the same package.
 
-Mục tiêu là quan sát **đường thực thi**, không tạo một cơ chế giám sát production.
+The goal is observing the **execution path**, not building a production monitoring mechanism.
 
-### 9.1. Model và repository
+### 9.1. Model and Repository
 
 ```java
 package com.example.callbackscope;
@@ -303,7 +303,7 @@ public interface CallbackCustomerRepository
 }
 ```
 
-### 9.2. Probe có generic type rõ ràng
+### 9.2. Probe with Explicit Generic Type
 
 ```java
 package com.example.callbackscope;
@@ -399,11 +399,11 @@ public class CallbackProbe
 }
 ```
 
-Bộ đếm dùng `AtomicInteger` để tránh mất cập nhật đơn lẻ. Tuy nhiên, `reset` và `snapshot` không tạo một phép đo nhất quán cho nhiều operation đang chạy đồng thời. Kịch bản dưới đây cần chạy tuần tự, không có lưu lượng khác dùng cùng probe.
+The counters use `AtomicInteger` to avoid losing individual updates. However, `reset` and `snapshot` do not form a consistent measurement across multiple concurrent operations. The scenario below must run sequentially with no other traffic sharing the probe.
 
-### 9.3. Thực hiện mỗi đường thao tác riêng
+### 9.3. Executing Each Operation Path Separately
 
-Đoạn sau giả định đã nhận được các bean `repository`, `template` và `probe` tương ứng:
+The snippet below assumes the corresponding `repository`, `template`, and `probe` beans have been obtained:
 
 ```java
 import java.util.Objects;
@@ -413,7 +413,7 @@ import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
 
-// 1. Lưu entity.
+// 1. Save entity.
 probe.reset();
 
 CallbackCustomer saved = repository.save(
@@ -421,14 +421,14 @@ CallbackCustomer saved = repository.save(
 
 System.out.println(probe.snapshot());
 
-// 2. Đọc một entity đang tồn tại.
+// 2. Read an existing entity.
 probe.reset();
 
 repository.findById(saved.id()).orElseThrow();
 
 System.out.println(probe.snapshot());
 
-// 3. Count và exists.
+// 3. Count and exists.
 probe.reset();
 
 repository.count();
@@ -436,7 +436,7 @@ repository.existsById(saved.id());
 
 System.out.println(probe.snapshot());
 
-// 4. Update trực tiếp theo query.
+// 4. Direct query-based update.
 probe.reset();
 
 Query byId = Query.query(
@@ -449,7 +449,7 @@ template.updateFirst(
 
 System.out.println(probe.snapshot());
 
-// 5. Quan sát document thô, không đọc qua entity mapper.
+// 5. Inspect raw document without reading through entity mapper.
 Document raw = Objects.requireNonNull(
         template.getCollection("callback_customers")
                 .find(new Document("_id", saved.id()))
@@ -459,106 +459,106 @@ System.out.println(raw.getString("name"));
 System.out.println(probe.snapshot());
 ```
 
-Id `scope-demo-1` được chọn dưới dạng chuỗi không có định dạng ObjectId, để phép đọc bằng driver thô không phải tự chuyển kiểu định danh.
+The ID `scope-demo-1` is chosen as a string without ObjectId formatting so raw driver reads do not need to convert identifier types.
 
-Trong điều kiện các operation thành công, một callback bean như trên và không có operation phát sinh thêm, kết quả mong đợi:
+Assuming all operations succeed, a single callback bean as above, and no extra operations occur, the expected outcome is:
 
-| Bước | BeforeConvert | BeforeSave | AfterSave | AfterConvert |
+| Step | BeforeConvert | BeforeSave | AfterSave | AfterConvert |
 | --- | --- | --- | --- | --- |
-| Save một entity | 1 | 1 | 1 | 0 |
-| FindById có một kết quả | 0 | 0 | 0 | 1 |
-| Count và exists chuẩn | 0 | 0 | 0 | 0 |
-| UpdateFirst theo query | 0 | 0 | 0 | 0 |
-| Đọc document bằng driver thô, tiếp sau bước update | Vẫn 0 | Vẫn 0 | Vẫn 0 | Vẫn 0 |
+| Save one entity | 1 | 1 | 1 | 0 |
+| FindById with one result | 0 | 0 | 0 | 1 |
+| Standard count and exists | 0 | 0 | 0 | 0 |
+| UpdateFirst by query | 0 | 0 | 0 | 0 |
+| Read document via raw driver following update | Still 0 | Still 0 | Still 0 | Still 0 |
 
-Giá trị `name` trong document thô sau update được kỳ vọng giữ khoảng trắng ở hai đầu: `"  Binh  "`. Callback chuẩn hóa của đường save đã không xử lý lần update trực tiếp này.
+The `name` value in the raw document after update is expected to retain leading/trailing spaces: `"  Binh  "`. The normalization callback on the save path did not process this direct update.
 
-Đây là lý do phải kiểm tra cả callback lẫn dữ liệu thật. Chỉ thấy database có giá trị mới chưa chứng minh cơ chế chuẩn hóa hoặc auditing đã chạy.
+This is why you must verify both callbacks and actual data. Merely seeing a new value in the database does not prove normalization or auditing ran.
 
-Các con số trong bảng là kỳ vọng của kịch bản giới hạn trên, không phải cam kết đúng một lần cho mọi operation, mọi phiên bản hoặc mọi cấu hình.
+The numbers in the table are expectations for the constrained scenario above, not an exactly-once guarantee for every operation, version, or configuration.
 
-## 10. Repository fragment và template tự tạo có thể đổi phạm vi
+## 10. Repository Fragments and Custom Templates Can Change Scope
 
-Một phương thức trong repository fragment có thể:
+A method in a repository fragment can:
 
 ```text
-A. Gọi template.save(entity)
-B. Gọi template.updateFirst(query, update, Type.class)
-C. Gọi trực tiếp driver
+A. Call template.save(entity)
+B. Call template.updateFirst(query, update, Type.class)
+C. Call the driver directly
 ```
 
-Cả ba đều có thể được gọi từ cùng một repository interface, nhưng không có cùng đường callback.
+All three can be exposed from the same repository interface, yet they do not share the same callback path.
 
-Nếu refactor từ A sang B để giảm số lần đọc/ghi, cần xem đó là thay đổi về hành vi lifecycle, ngoài thay đổi hiệu năng.
+If refactoring from A to B to reduce reads/writes, treat it as a lifecycle-behavior change in addition to a performance change.
 
-Template được tạo thủ công cũng cần được nối với callback infrastructure phù hợp. Callback là bean trong một context không tự chứng minh mọi template tự tạo đều nhìn thấy nó.
+Manually constructed templates must also be wired with appropriate callback infrastructure. A callback existing as a bean in a context does not prove every manually created template sees it.
 
-Khi dùng nhiều database hoặc nhiều template, ghi rõ operation đang chạy qua instance nào. Một probe hoạt động với template chính chưa xác minh được template còn lại.
+When using multiple databases or multiple templates, document which instance each operation runs through. A probe working on the primary template does not verify the remaining template.
 
-## 11. Điều kiện để callback có cơ hội chạy
+## 11. Conditions Required for a Callback to Have a Chance to Run
 
-Có thể lần theo chuỗi điều kiện:
+You can trace the chain of conditions:
 
 ```text
-Đúng store và đúng API đồng bộ/reactive?
-    -> callback đã đăng ký với hạ tầng đang dùng?
-    -> generic type phù hợp với object thực tế?
-    -> operation có đi qua checkpoint?
-    -> luồng đã thực sự được thực thi?
-    -> có kết quả/entity để xử lý ở checkpoint đó?
+Right store and right sync/reactive API?
+    -> Is callback registered with the active infrastructure?
+    -> Does generic type match the actual object?
+    -> Does the operation pass through the checkpoint?
+    -> Was the stream/path actually executed?
+    -> Is there a result/entity to process at that checkpoint?
 ```
 
-Một callback đọc không chạy khi không có entity được trả về không nhất thiết là lỗi. Một callback sau ghi không chạy nếu lỗi đã chặn operation trước đó cũng không đồng nghĩa callback bị mất đăng ký.
+A read callback not running when no entity is returned is not necessarily an error. A post-write callback not running when an error blocked the operation earlier also does not mean the callback lost registration.
 
-Không xem tên lifecycle event giống tên callback là bằng chứng thay thế. Event listener và entity callback có cơ chế tích hợp khác nhau; cấu hình publication của events cần được phân biệt với cấu hình callbacks.
+Do not treat a lifecycle event name resembling a callback name as a substitute proof. Event listeners and entity callbacks have distinct integration mechanisms; event publication configuration must be kept distinct from callback configuration.
 
-## 12. Hệ quả đối với auditing, validation và bất biến dữ liệu
+## 12. Implications for Auditing, Validation, and Data Invariants
 
-Nếu một quy tắc chỉ nằm trong callback, phạm vi bảo vệ của nó là những đường thực thi thực sự gọi callback đó.
+If a rule lives only inside a callback, its protection scope equals the execution paths that actually invoke that callback.
 
-Ví dụ:
+For example:
 
-- Callback chuẩn hóa tên chạy với save entity nhưng có thể bị bỏ qua bởi update theo query.
-- Auditing được tích hợp qua callback không tự cập nhật timestamp ở modifying query.
-- Kiểm tra trong AfterConvert không thay đổi predicate của count hoặc exists.
-- Native driver có thể ghi dữ liệu mà callback Spring Data không quan sát được.
+- A name-normalization callback runs on entity save yet may be skipped by query-based updates.
+- Callback-integrated auditing does not automatically update timestamps on modifying queries.
+- Checks inside AfterConvert do not alter count or exists predicates.
+- Native drivers can write data that Spring Data callbacks never observe.
 
-Khi cần dùng cả entity save và update trực tiếp, có thể tổ chức quy tắc như sau:
+When both entity saves and direct updates are needed, rules can be organized as follows:
 
-1. Đặt quy tắc nghiệp vụ dùng chung trong thành phần phù hợp.
-2. Áp dụng nó tường minh ở những đường cập nhật không có callback.
-3. Dùng ràng buộc database cho điều kiện cần được bảo vệ ở cấp lưu trữ.
-4. Kiểm tra các đường dữ liệu khác nhau bằng kịch bản tích hợp tương ứng.
+1. Place shared business rules in an appropriate component.
+2. Apply them explicitly on update paths that lack callbacks.
+3. Use database constraints for conditions that must be enforced at the storage level.
+4. Test different data paths with corresponding integration scenarios.
 
-Không khắc phục bằng cách tự gọi tùy tiện một callback rồi cho rằng đã tái tạo toàn bộ pipeline của store. Callback có thể phụ thuộc checkpoint, thứ tự, entity trả về và biểu diễn dữ liệu mà hạ tầng chuẩn bị.
+Do not work around this by arbitrarily calling a callback manually and assuming you recreated the store's entire pipeline. Callbacks may depend on checkpoints, ordering, returned entities, and data representations prepared by infrastructure.
 
-Cũng không dùng AfterSave như bằng chứng transaction đã commit hoặc như một cam kết gửi thông báo đúng một lần. Retry, subscription lặp lại và luồng lỗi có thể làm thay đổi số lần thực thi.
+Also do not use AfterSave as proof the transaction committed or as an exactly-once notification guarantee. Retries, repeated subscriptions, and error flows can change execution counts.
 
-## 13. Lập bảng phạm vi cho ứng dụng thực tế
+## 13. Building a Scope Matrix for a Real Application
 
-Một bảng hữu ích cần chỉ ra API và đường mapping cụ thể:
+A useful table identifies concrete APIs and mapping paths:
 
-| Operation thực tế | Store/API | Có entity instance không? | Checkpoint dự kiến | Bằng chứng cần thu thập |
+| Actual Operation | Store/API | Is There an Entity Instance? | Expected Checkpoint | Evidence to Collect |
 | --- | --- | --- | --- | --- |
-| Lưu khách hàng | Repository save chuẩn | Có | Callback ghi | Probe và dữ liệu thô |
-| Đổi tên bằng query | Template update | Không có entity đầy đủ để lưu | Không dùng chuỗi save entity | Probe riêng cho update |
-| Đọc chi tiết | Query trả domain type | Có khi tìm thấy | Callback đọc phù hợp | Type kết quả và probe |
-| Đếm kết quả | Count query | Không materialize từng entity | Không có callback đọc cho từng bản ghi | Count path riêng |
-| Import theo batch | Bulk operation cụ thể | Tùy từng model | Theo insert/replace/update | Kiểm tra từng nhánh và phiên bản |
-| SQL với custom mapper | JDBC query tùy biến | Do mapper tạo | Không mặc định giữ lifecycle chuẩn | Hợp đồng custom mapper |
+| Save customer | Standard repository save | Yes | Write callbacks | Probe and raw data |
+| Rename by query | Template update | No full entity to save | Does not use entity save chain | Dedicated probe for update |
+| Read details | Query returning domain type | Yes when found | Matching read callback | Result type and probe |
+| Count results | Count query | Does not materialize entities | No per-record read callback | Dedicated count path |
+| Batch import | Specific bulk operation | Depends on model | Per insert/replace/update | Test each branch and version |
+| SQL with custom mapper | Customized JDBC query | Built by mapper | Does not preserve standard lifecycle by default | Custom mapper contract |
 
-Trước khi xác nhận một dòng, ghi rõ phiên bản store và callback đang quan sát. Nếu kết luận dựa vào implementation, cần giữ phạm vi phiên bản của kết luận đó.
+Before confirming a row, record the store version and callbacks under observation. If a conclusion rests on implementation details, keep the conclusion scoped to that version.
 
-## 14. Bài thực hành
+## 14. Practice Exercise
 
-Chọn một store đang sử dụng và thực hiện:
+Pick one store in use and perform the following:
 
-1. Liệt kê các operation repository, template và native API mà ứng dụng thật sự gọi.
-2. Nhóm chúng theo entity operation, query trực tiếp, đọc domain object và kết quả scalar.
-3. Đăng ký probe callback có generic type rõ ràng.
-4. Kiểm tra từng operation riêng, không trộn lần ghi với lần đọc xác minh.
-5. Với reactive API, chờ publisher hoàn thành trước khi đọc kết quả quan sát.
-6. Kiểm tra một đường bypass có chủ đích và giải thích cách quy tắc nghiệp vụ được bảo vệ ở đường đó.
-7. Nếu dùng bulk, custom mapper hoặc projection, thêm kịch bản riêng cho đúng loại operation/kết quả.
+1. List the repository, template, and native API operations the application actually invokes.
+2. Group them into entity operations, direct queries, domain-object reads, and scalar results.
+3. Register a callback probe with an explicit generic type.
+4. Test each operation separately without mixing writes with verification reads.
+5. With reactive APIs, await publisher completion before reading observed results.
+6. Test an intentional bypass path and explain how business rules are protected on that path.
+7. If using bulk, custom mappers, or projections, add dedicated scenarios for each operation/result type.
 
-Bài thực hành đạt yêu cầu khi bạn mô tả được **đường thực thi**, **checkpoint có hoặc không được gọi**, **kiểu object đi qua callback** và **ảnh hưởng lên dữ liệu thật**, thay vì chỉ dựa vào tên repository hoặc template.
+The exercise meets the standard when you can describe **the execution path**, **which checkpoints are or are not invoked**, **the object types passing through callbacks**, and **the impact on actual data**, rather than relying only on repository or template names.

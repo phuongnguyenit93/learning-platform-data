@@ -1,101 +1,101 @@
-# Ràng buộc module khi truy cập repository
+# Module Boundaries When Accessing Repositories
 
-Giả sử module `ordering` tạo đơn hàng và cần giữ một số sản phẩm. Cách viết nhanh là inject `StockRepository` từ module `inventory`, gọi `findBySku(...)`, giảm `available`, rồi lưu lại. Code có thể biên dịch, test CRUD có thể xanh, nhưng ranh giới kiến trúc đã bị phá: **Ordering đang tự quyết định cách cập nhật dữ liệu mà Inventory sở hữu**. Khi Inventory đổi schema, cách khóa bản ghi hoặc quy tắc giữ hàng, Ordering phải thay đổi theo; tệ hơn, hai module có thể cùng sửa tồn kho mà không bảo vệ một invariant thống nhất.
+Suppose the `ordering` module creates an order and needs to reserve several items. A quick shortcut is injecting `StockRepository` from the `inventory` module, calling `findBySku(...)`, decrementing `available`, and saving it back. The code may compile and CRUD tests may pass, yet the architectural boundary is broken: **Ordering is deciding how to update data owned by Inventory**. Whenever Inventory changes its schema, locking strategy, or reservation rules, Ordering has to change too; worse, two modules can mutate stock simultaneously without enforcing a single unified invariant.
 
-Trong **Spring Modulith**, một application module nên công bố **hành vi nghiệp vụ hoặc truy vấn có chủ đích**, còn repository, entity mapping và transaction của phần dữ liệu nó sở hữu được giữ bên trong. Tuy nhiên, chỉ tách package không đủ: cần xác minh dependency Java, kiểm tra các đường SQL/JDBC không tạo phụ thuộc kiểu, và chạy test database thật để chứng minh invariant vẫn đúng khi nhiều module phối hợp.
+In **Spring Modulith**, an application module should expose **intentional business behaviors or queries**, while repositories, entity mappings, and transactions over the data it owns stay internal. Simply splitting packages is not enough, however: you must verify Java dependencies, ensure SQL/JDBC paths do not introduce hidden coupling, and run real-database tests proving invariants hold when modules collaborate.
 
-Bài học **“Ràng buộc module khi truy cập repository”** thuộc chương **Database testing** của **SPRING_MODULITH_VERIFICATION_TESTING**. Chúng ta sẽ thiết kế quyền truy cập repository, kiểm chứng với `ApplicationModules.verify()` và `@ApplicationModuleTest`, bổ sung database/event/integration tests và đưa các quy tắc quan trọng vào quality gate CI để phát hiện phụ thuộc sai cùng hồi quy.
+The lesson **“Module Boundaries When Accessing Repositories”** belongs to the **Database testing** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**. We will design repository access boundaries, verify them with `ApplicationModules.verify()` and `@ApplicationModuleTest`, add database/event/integration tests, and wire key rules into CI quality gates to catch invalid dependencies and regressions.
 
-## 1. Kết quả cần đạt
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **quyền truy cập Java** với **quyền truy cập API ở cấp application module**.
-2. Chỉ ra module nào **sở hữu dữ liệu, invariant và repository**, module nào chỉ là consumer.
-3. Chuyển một phụ thuộc `OtherModuleRepository` thành **lệnh/query qua hợp đồng công khai**.
-4. Cấu hình `@NamedInterface`, `@ApplicationModule(allowedDependencies = ...)` và dùng `ApplicationModules.verify()` chặn import sai.
-5. Nhận biết những phụ thuộc ẩn mà phép kiểm tra cấu trúc có thể bỏ sót: native SQL, JDBC, bảng chia sẻ, ORM association, reflection và integration hạ tầng.
-6. Dùng `@ApplicationModuleTest` với fixture và PostgreSQL/Testcontainers để xác nhận hành vi qua boundary.
-7. Viết kiểm thử transaction, concurrency, event và contract khi module đích đổi repository hoặc schema.
-8. Thiết kế quality gate CI và checklist review một yêu cầu truy cập dữ liệu xuyên module.
+1. Distinguish **Java access visibility** from **API access at the application-module level**.
+2. Identify which module **owns the data, invariants, and repositories**, and which modules are merely consumers.
+3. Refactor an `OtherModuleRepository` dependency into **commands/queries over a published contract**.
+4. Configure `@NamedInterface` and `@ApplicationModule(allowedDependencies = ...)` and use `ApplicationModules.verify()` to block invalid imports.
+5. Recognize hidden dependencies that structural checks can miss: native SQL, JDBC, shared tables, ORM associations, reflection, and infrastructure integration.
+6. Use `@ApplicationModuleTest` with fixtures and PostgreSQL/Testcontainers to verify behavior across boundaries.
+7. Write transaction, concurrency, event, and contract tests when a target module changes its repository or schema.
+8. Design CI quality gates and review checklists for cross-module data access requests.
 
-## 2. Một repository thuộc về ai?
+## 2. Who Does a Repository Belong To?
 
-Trong Spring Data, `JpaRepository`, `CrudRepository` hoặc custom repository giúp đọc/ghi dữ liệu. Nhưng trong một modular monolith, câu hỏi đầu tiên không phải “repository nằm ở package nào?” mà là:
+In Spring Data, `JpaRepository`, `CrudRepository`, or custom repositories handle reads and writes. Yet in a modular monolith, the first question is not “which package holds the repository?”—it is:
 
-> **Module nào được quyền thực hiện quyết định nghiệp vụ mà thao tác đọc/ghi này phục vụ?**
+> **Which module is authorized to make the business decision served by this read or write?**
 
-Ví dụ:
+Examples:
 
-| Dữ liệu/quy tắc | Module sở hữu | Những module khác có thể cần | Điều không nên cho phép |
+| Data / rule | Owning module | What other modules may need | What should not be allowed |
 | --- | --- | --- | --- |
-| Tồn khả dụng, phiếu giữ hàng | `inventory` | `ordering` yêu cầu giữ/nhả hàng | `ordering` sửa trực tiếp `StockRepository` |
-| Vòng đời đơn hàng | `ordering` | `billing` nhận trạng thái đặt/hủy | `billing` cập nhật `OrderEntity.status` |
-| Giao dịch thu/hoàn tiền | `billing` | `ordering` cần biết kết quả nghiệp vụ | `ordering` tự gọi `PaymentJpaRepository.save(...)` |
-| Giá đang được bán | `pricing` | `ordering` cần báo giá trước khi chốt | `ordering` đọc `PromotionRuleEntity` để tự tính ưu đãi |
-| Mẫu và lịch sử thông báo | `notification` | Các module phát sự kiện nghiệp vụ | Module phát event sửa trực tiếp bảng `notification_outbox` |
+| Available stock, reservation holds | `inventory` | `ordering` requests holding/releasing stock | `ordering` mutating `StockRepository` directly |
+| Order lifecycle | `ordering` | `billing` receives placed/cancelled states | `billing` updating `OrderEntity.status` |
+| Charge/refund transactions | `billing` | `ordering` needs business outcome | `ordering` calling `PaymentJpaRepository.save(...)` |
+| Active selling prices | `pricing` | `ordering` needs quotes before checkout | `ordering` reading `PromotionRuleEntity` to compute discounts itself |
+| Notification templates and history | `notification` | Modules emitting domain events | Event-emitting modules directly editing `notification_outbox` |
 
-**Repository là chi tiết triển khai của chủ sở hữu**, không phải hợp đồng giao tiếp mặc định giữa các module. Module khác có thể dùng dữ liệu thông qua API query, bản chụp (snapshot), read model hoặc sự kiện; việc **dùng một thông tin** không đồng nghĩa với quyền **sửa nguồn dữ liệu** ấy.
+**A repository is an implementation detail of its owner**, not the default communication contract between modules. Other modules can consume data via query APIs, snapshots, read models, or events; **reading information** does not grant permission to **mutate the source of truth**.
 
-### 2.1. Tách quyền đọc và quyền ghi
+### 2.1. Separating Read Access and Write Access
 
-Ranh giới dữ liệu không chỉ có hai lựa chọn “cấm hoàn toàn” và “đọc/ghi tự do”.
+Data boundaries are not limited to “total ban” versus “free read/write.”
 
-- **Command API:** consumer yêu cầu module sở hữu thực hiện một thay đổi nghiệp vụ, ví dụ `reserve(sku, quantity)`.
-- **Query API:** consumer yêu cầu một góc nhìn đã công bố, ví dụ `getAvailability(sku)`.
-- **Event/read model:** consumer nhận dữ kiện từ module sở hữu rồi lưu bản sao phù hợp với nhu cầu của mình.
-- **Database access trực tiếp:** một số hệ thống có báo cáo hoặc analytics được cấp phép đọc bảng; nếu tồn tại, phải xem đó là **ngoại lệ có chủ đích và có hợp đồng dữ liệu**, không mặc định mọi module được đọc/ghi tùy ý.
+- **Command API:** a consumer asks the owning module to perform a domain state change, e.g., `reserve(sku, quantity)`.
+- **Query API:** a consumer requests a published view, e.g., `getAvailability(sku)`.
+- **Events/read models:** a consumer receives facts from the owning module and maintains a projection tailored to its own needs.
+- **Direct database access:** some systems authorize reporting or analytics to read tables; if this exists, treat it as an **intentional exception with an explicit data contract**, never as blanket permission for every module to read or write at will.
 
-Việc công bố `StockRepository` toàn bộ để consumer chỉ gọi một phương thức `countAvailable(...)` trao cho caller **nhiều khả năng hơn cần thiết** và làm caller lệ thuộc vào model persistence.
+Exposing the entire `StockRepository` just so a consumer can call `countAvailable(...)` grants the caller **far more capability than needed** and couples it to the persistence model.
 
-### 2.2. Quy tắc sở hữu không đòi hỏi database vật lý riêng
+### 2.2. Ownership Rules Do Not Require Separate Physical Databases
 
-Spring Modulith thường dùng một ứng dụng Spring Boot và có thể dùng **chung datasource**. Chẳng hạn:
+Spring Modulith typically runs as one Spring Boot application and may use a **shared datasource**. For example:
 
 ```text
 PostgreSQL / commerce_db
-  ├── inventory_stock        -- logic thuộc Inventory
-  ├── stock_reservation      -- logic thuộc Inventory
-  ├── sales_order            -- logic thuộc Ordering
-  └── payment_transaction    -- logic thuộc Billing
+  ├── inventory_stock        -- logically owned by Inventory
+  ├── stock_reservation      -- logically owned by Inventory
+  ├── sales_order            -- logically owned by Ordering
+  └── payment_transaction    -- logically owned by Billing
 ```
 
-Cùng một database **không** có nghĩa tất cả bảng là tài nguyên chung. Quyền sở hữu vẫn có thể được bảo vệ bằng package/API, review SQL, ranh giới transaction, schema/role database và test tích hợp. Ngược lại, tách thành nhiều database vật lý cũng **không tự giải quyết** sai sót nếu module này vẫn gọi thẳng HTTP/SDK triển khai của module khác mà không có hợp đồng nghiệp vụ rõ.
+Sharing a single database **does not** make every table a shared resource. Ownership can still be protected via packages/APIs, SQL reviews, transaction boundaries, database schemas/roles, and integration tests. Conversely, splitting into separate physical databases **does not fix poor boundaries** if one module still calls another module's internal HTTP/SDK endpoints without a clear domain contract.
 
-## 3. Ba lớp ràng buộc cần phối hợp
+## 3. Three Layers of Enforcement Working Together
 
-Khi nói “Ordering không được truy cập repository của Inventory”, cần xem ba lớp khác nhau:
+When we say “Ordering must not access Inventory's repository,” three distinct layers matter:
 
-| Lớp kiểm soát | Đối tượng | Cơ chế | Giới hạn |
+| Control layer | Subject | Mechanism | Limitations |
 | --- | --- | --- | --- |
-| **Java/package** | Khả năng tham chiếu kiểu/method | `private`, package-private, `public`; package structure | Java `public` không đồng nghĩa API module được phép |
-| **Spring Modulith architecture** | Dependency giữa application modules | Closed module, `@NamedInterface`, `allowedDependencies`, `verify()` | Không tự phân tích mọi SQL string hoặc database privilege |
-| **Database/integration** | Hàng dữ liệu, schema, transaction và side effect | Constraint, query, quyền DB, integration tests, event tests | Không tự chứng minh dependency Java đã hợp lệ |
+| **Java/package** | Ability to reference types/methods | `private`, package-private, `public`; package layout | Java `public` does not mean an allowed module API |
+| **Spring Modulith architecture** | Dependencies between application modules | Closed modules, `@NamedInterface`, `allowedDependencies`, `verify()` | Does not automatically inspect every SQL string or DB privilege |
+| **Database/integration** | Rows, schemas, transactions, and side effects | Constraints, queries, DB roles, integration tests, event tests | Does not automatically prove Java dependencies are valid |
 
-Nếu một `StockRepository` là Java `public` vì có nhiều lớp **nội bộ Inventory** dùng nó, code Ordering có thể import được trong Java, nhưng Spring Modulith vẫn có thể kết luận đó là **vi phạm ranh giới module đóng**. Ngược lại, code Ordering có thể không import repository mà chạy SQL string trực tiếp; khi đó đồ thị dependency Java không đủ để phát hiện sai phạm.
+If `StockRepository` is Java `public` because several classes **inside Inventory** use it, Ordering code can import it in Java, yet Spring Modulith can still flag it as a **closed-module boundary violation**. Conversely, Ordering code might avoid importing the repository and execute raw SQL strings instead; in that case, the Java dependency graph alone cannot catch the violation.
 
-### 3.1. Tình huống dễ nhầm
+### 3.1. A Common Point of Confusion
 
 ```java
 // ordering/internal/PlaceOrderService.java
 import com.example.shop.inventory.internal.StockRepository;
 ```
 
-Nếu kiểu đích đủ `public`, Java có thể chấp nhận import. Nhưng nếu `inventory` là `CLOSED` và package `internal` không được công bố, thì theo chính sách kiến trúc **Ordering không có quyền phụ thuộc vào kiểu đó**.
+If the target type is `public`, Java compiles the import. Yet if `inventory` is `CLOSED` and the `internal` package is not exposed, architecturally **Ordering has no right to depend on that type**.
 
-Ngược lại:
+Conversely:
 
 ```java
-// Về mặt kiểu Java chỉ phụ thuộc JdbcTemplate.
+// At the Java type level, this only depends on JdbcTemplate.
 jdbc.update("UPDATE inventory_stock SET available = available - ? WHERE sku = ?",
             quantity, sku);
 ```
 
-Đoạn code không import class Inventory, nên **`ApplicationModules.verify()` không nhất thiết phát hiện** quan hệ SQL tới bảng của Inventory. Cần review query, phân quyền database phù hợp hoặc quy tắc kiến trúc bổ sung, cùng test kiểm tra ownership.
+This snippet imports no Inventory classes, so **`ApplicationModules.verify()` will not necessarily detect** the SQL reference to Inventory's table. Query reviews, appropriate database permissions or supplementary architectural rules, and ownership tests are needed.
 
-## 4. Phản mẫu: module khác inject repository trực tiếp
+## 4. Anti-Pattern: Another Module Injecting a Repository Directly
 
-Giả sử ban đầu có:
+Suppose an initial layout has:
 
 ```text
 com/example/shop/
@@ -108,10 +108,10 @@ com/example/shop/
     └── PlaceOrderService.java
 ```
 
-Và:
+And:
 
 ```java
-// Ví dụ sai về quyền sở hữu, không dùng trong production.
+// Ownership anti-pattern, do not use in production.
 package com.example.shop.ordering;
 
 import com.example.shop.inventory.StockEntity;
@@ -130,34 +130,34 @@ class PlaceOrderService {
     void place(String sku, int qty) {
         StockEntity stock = stocks.findById(sku).orElseThrow();
         if (stock.getAvailable() < qty) {
-            throw new IllegalStateException("Không đủ hàng");
+            throw new IllegalStateException("Insufficient stock");
         }
         stock.setAvailable(stock.getAvailable() - qty);
         stocks.save(stock);
-        // ... lưu order ...
+        // ... save order ...
     }
 }
 ```
 
-Lỗi thiết kế:
+Design flaws:
 
-1. `ordering` biết entity, mapping và repository của `inventory`.
-2. Quy tắc “không giữ vượt tồn” bị chuyển sang caller, trong khi nhiều caller khác có thể xử lý không nhất quán.
-3. Hai transaction cùng đọc tồn `1` có thể đều chấp nhận giữ `1`, tùy cách cập nhật/khóa.
-4. Thay `StockEntity` bằng một cơ chế lưu khác sẽ buộc Ordering sửa.
-5. Caller có thể gọi `deleteAll()`, `save(...)`, `findAll()` vượt xa use case đặt đơn.
+1. `ordering` knows `inventory`'s entity, mapping, and repository.
+2. The rule “never reserve beyond available stock” leaks to the caller, while other callers may enforce it inconsistently.
+3. Two concurrent transactions reading stock `1` can both accept reserving `1`, depending on update/locking strategy.
+4. Replacing `StockEntity` with another storage mechanism forces Ordering to change.
+5. The caller can invoke `deleteAll()`, `save(...)`, `findAll()` far beyond placing orders.
 
-Trong ví dụ này, cả entity và repository đang nằm **ở package gốc** `inventory`. Theo quy ước module đóng, package gốc là API mặc định, nên Spring Modulith **không nhất thiết coi những kiểu đó là phần nội bộ**. Đó chính là lý do phải **thiết kế package và API đúng**: không thể chỉ trông chờ `verify()` sửa một API đã được công bố quá rộng.
+In this example, both entity and repository sit **in the root package** `inventory`. Under closed-module conventions, the root package is the default API, so Spring Modulith **does not necessarily treat those types as internal**. That is why **proper package and API design** is essential: you cannot rely on `verify()` to fix an over-exposed API.
 
-### 4.1. Tại sao đổi repo thành một interface cùng tên không đủ?
+### 4.1. Why Moving the Repo into an Identical Interface Is Not Enough
 
-Giả sử chuyển `StockRepository` vào package `inventory.api` rồi khai báo named interface. Nếu interface vẫn extends `JpaRepository<StockEntity, String>`, nó tiếp tục xuất bản entity và các method ghi không cần thiết. Tên package thay đổi nhưng **năng lực được trao** và **phụ thuộc vào persistence** vẫn quá lớn.
+Suppose you move `StockRepository` into `inventory.api` and mark it as a named interface. If the interface still extends `JpaRepository<StockEntity, String>`, it still exposes the entity and unnecessary write methods. The package name changed, yet the **granted capabilities** and **persistence coupling** remain too broad.
 
-Hợp đồng tốt là **ý định nghiệp vụ**: `InventoryReservations.reserve(...)`, không phải “cho Ordering dùng API SQL/JPA của Inventory”.
+A good contract expresses **business intent**: `InventoryReservations.reserve(...)`, not “let Ordering use Inventory's SQL/JPA API.”
 
-## 5. Thiết kế đúng: API nghiệp vụ trước, repository phía sau
+## 5. Proper Design: Business API First, Repository Behind It
 
-Đề xuất cây package:
+Recommended package tree:
 
 ```text
 com/example/shop/
@@ -190,11 +190,11 @@ com/example/shop/
     └── internal/StockSummaryService.java
 ```
 
-Trong cấu trúc này, các package gốc `inventory`, `ordering`, `reporting` là các application module theo cách phát hiện thông dụng của Spring Modulith. `inventory.internal` và `inventory.internal.persistence` là **implementation detail**. `inventory.reservations` và `inventory.availability` chỉ trở thành giao diện công khai khi được **chủ động công bố**.
+In this structure, the root packages `inventory`, `ordering`, and `reporting` are application modules under Spring Modulith's standard detection. `inventory.internal` and `inventory.internal.persistence` are **implementation details**. `inventory.reservations` and `inventory.availability` become public interfaces only when **explicitly published**.
 
-### 5.1. Hai loại consumer có hai hợp đồng
+### 5.1. Two Consumer Types Get Two Contracts
 
-`ordering` cần **lệnh** giữ hàng, còn `reporting` chỉ cần **truy vấn** số lượng; chúng không nên được cấp cùng một repository đầy đủ.
+`ordering` needs a reservation **command**, while `reporting` only needs a quantity **query**; neither should be handed the same full repository.
 
 ```mermaid
 flowchart LR
@@ -205,18 +205,18 @@ flowchart LR
     I --> DB[("inventory_stock")]
 ```
 
-Một named interface không phải là REST endpoint hay một microservice. Nó là **bề mặt kiểu/package** được Spring Modulith dùng để mô hình hóa dependency hợp lệ trong cùng ứng dụng.
+A named interface is not a REST endpoint or a microservice. It is a **type/package surface** used by Spring Modulith to model valid dependencies within the same application.
 
-## 6. Viết hợp đồng lệnh và truy vấn nhỏ
+## 6. Writing Small Command and Query Contracts
 
-Trong `inventory/reservations/package-info.java`:
+In `inventory/reservations/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("reservations")
 package com.example.shop.inventory.reservations;
 ```
 
-Lệnh:
+Command:
 
 ```java
 // inventory/reservations/ReserveStock.java
@@ -225,7 +225,7 @@ package com.example.shop.inventory.reservations;
 public record ReserveStock(String sku, int quantity) {
     public ReserveStock {
         if (sku == null || sku.isBlank() || quantity <= 0) {
-            throw new IllegalArgumentException("SKU/số lượng không hợp lệ");
+            throw new IllegalArgumentException("Invalid SKU/quantity");
         }
     }
 }
@@ -237,7 +237,7 @@ package com.example.shop.inventory.reservations;
 
 public class InsufficientStock extends RuntimeException {
     public InsufficientStock(String sku) {
-        super("Không đủ tồn khả dụng cho " + sku);
+        super("Insufficient available stock for " + sku);
     }
 }
 ```
@@ -251,9 +251,9 @@ public interface InventoryReservations {
 }
 ```
 
-Để tránh che khuất chủ đề repository boundary, ví dụ tối giản này dùng `reserve` với nghĩa **giảm tồn khả dụng theo một lệnh được chấp nhận**. Một hệ thống giữ hàng đầy đủ thường cần thêm phiếu giữ, `reservationId`, hết hạn, nhả hàng và idempotency; không được xem interface tối giản là mô hình production hoàn chỉnh.
+To avoid obscuring the repository boundary topic, this minimal example uses `reserve` to mean **decrement available stock on an accepted command**. A complete reservation system typically also needs reservation tickets, `reservationId`, expiration, release flows, and idempotency; do not treat this minimal interface as a complete production model.
 
-Trong `inventory/availability/package-info.java`:
+In `inventory/availability/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("availability")
@@ -278,23 +278,23 @@ public interface StockAvailability {
 }
 ```
 
-Hai giao diện trên trả **DTO hoặc kết quả nghiệp vụ**, không trả `JpaRepository`, `EntityManager`, `StockRow` hay Hibernate proxy. `reporting` có thể dùng `AvailabilityView` nhưng không được `save(...)` tồn kho.
+Both interfaces return **DTOs or domain results**, never `JpaRepository`, `EntityManager`, `StockRow`, or Hibernate proxies. `reporting` can consume `AvailabilityView` without ever being able to call `save(...)` on stock.
 
-### 6.1. API công khai phải có semantics rõ
+### 6.1. Public APIs Must Have Clear Semantics
 
-Ngay cả một interface nhỏ vẫn cần trả lời:
+Even a small interface must answer:
 
-- `findBySku(...)` trả `Optional.empty()` khi SKU không tồn tại hay khi dữ liệu chưa được đồng bộ?
-- `reserve(...)` có ném `InsufficientStock` nếu SKU không tồn tại, hay một lỗi khác?
-- Khi hai yêu cầu cạnh tranh, cách nào đảm bảo không quá tồn?
-- Khi DB timeout nhưng thay đổi đã commit, caller có thể retry an toàn không?
-- Số lượng biểu diễn từng SKU, từng kho hay từng lô? Có ràng buộc tenant/vị trí không?
+- Does `findBySku(...)` return `Optional.empty()` when the SKU does not exist or when data is not yet synced?
+- Does `reserve(...)` throw `InsufficientStock` if the SKU does not exist, or a distinct error?
+- When two requests compete, how is overselling prevented?
+- If the DB times out after a change committed, can the caller retry safely?
+- Does the quantity represent per-SKU, per-warehouse, or per-batch? Are there tenant/location constraints?
 
-Nếu khác biệt đó có ý nghĩa, hợp đồng cần bổ sung kiểu dữ liệu hoặc điều kiện rõ. Không xuất bản repository chỉ để consumer tự suy ra semantics từ bảng.
+Whenever such distinctions matter, enrich the contract with explicit types or preconditions. Never publish a repository expecting consumers to infer semantics from table columns.
 
-## 7. Repository giữ ở internal; service sở hữu transaction
+## 7. Keep Repositories Internal; Services Own Transactions
 
-Một lớp entity có thể được giữ trong `inventory.internal.persistence`:
+An entity class can remain inside `inventory.internal.persistence`:
 
 ```java
 // inventory/internal/persistence/StockRow.java
@@ -323,7 +323,7 @@ public class StockRow {
 }
 ```
 
-Ví dụ dùng JPA repository:
+Example JPA repository:
 
 ```java
 // inventory/internal/persistence/StockJpaRepository.java
@@ -349,9 +349,9 @@ public interface StockJpaRepository extends JpaRepository<StockRow, String> {
 }
 ```
 
-`StockRow` và `StockJpaRepository` ở đây được khai báo Java `public` để minh họa rằng **Java public vẫn không đủ để cho một module khác truy cập nội bộ**. Trong dự án thật, có thể giảm visibility nếu các class cùng package cho phép; điều đó tăng mức bảo vệ của compiler.
+`StockRow` and `StockJpaRepository` are declared Java `public` here to show that **Java `public` still does not authorize another module to access internals**. In a real project, visibility can be narrowed further if co-located classes permit, adding compiler-level protection.
 
-Service dùng repository bên trong module:
+Service using the repository internally within the module:
 
 ```java
 // inventory/internal/StockReservationService.java
@@ -386,9 +386,9 @@ class StockReservationService implements InventoryReservations {
 }
 ```
 
-Trong ví dụ PostgreSQL đơn giản, `UPDATE ... WHERE available >= :qty` là **một cập nhật có điều kiện**, tránh mẫu đọc-tính-lưu dễ phát sinh lost update. Nhưng cần test với database/isolation production để xác nhận hành vi đồng thời; với quy trình phiếu giữ nhiều bước, update tồn và insert reservation phải nằm trong giao dịch phù hợp.
+In this simple PostgreSQL example, `UPDATE ... WHERE available >= :qty` is **a conditional update**, avoiding read-compute-save patterns prone to lost updates. Still, test against the production database/isolation level to confirm concurrency behavior; in a multi-step reservation workflow, stock updates and reservation inserts must share an appropriate transaction.
 
-### 7.1. Những gì caller được nhìn thấy
+### 7.1. What the Caller Sees
 
 ```java
 // ordering/internal/PlaceOrderService.java
@@ -409,20 +409,20 @@ class PlaceOrderService {
 
     void place(String sku, int quantity) {
         inventory.reserve(new ReserveStock(sku, quantity));
-        // Ordering xử lý/lưu đơn theo transaction và hợp đồng đã thiết kế.
+        // Ordering processes/persists the order per designed transaction and contract.
     }
 }
 ```
 
-Caller không có `StockJpaRepository`, `StockRow`, `JpaTransactionManager` hay câu SQL tồn kho trong signature. Nó chỉ biết **một yêu cầu nghiệp vụ và kết quả/lỗi công khai**.
+The caller sees no `StockJpaRepository`, `StockRow`, `JpaTransactionManager`, or stock SQL in its signatures. It knows only **a business request and published outcomes/errors**.
 
-**Lưu ý tích hợp:** Nếu giữ hàng xong nhưng lưu đơn thất bại, hệ thống phải xác định transaction chung hay bù trừ nhả hàng; hai lời gọi nằm trong cùng JVM không tự bảo đảm atomicity cho mọi loại datasource/resource.
+**Integration note:** If stock reservation succeeds but saving the order fails, the system must define either a shared transaction or compensating release; two calls in the same JVM do not automatically guarantee atomicity across all datasource/resource types.
 
-## 8. Giới hạn dependency trong Spring Modulith
+## 8. Restricting Dependencies in Spring Modulith
 
-### 8.1. Cấu hình source module
+### 8.1. Configuring the Source Module
 
-Đặt trong `ordering/package-info.java`:
+Place in `ordering/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -431,7 +431,7 @@ Caller không có `StockJpaRepository`, `StockRow`, `JpaTransactionManager` hay 
 package com.example.shop.ordering;
 ```
 
-Và trong `reporting/package-info.java`:
+And in `reporting/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -440,35 +440,35 @@ Và trong `reporting/package-info.java`:
 package com.example.shop.reporting;
 ```
 
-Phần `inventory::reservations` được tạo bởi **định danh module `inventory` + named interface `reservations`**. Đây không phải đường dẫn Java đầy đủ. `allowedDependencies` chỉ nói **source module được phép tham chiếu API nào của target**, nó không tự tạo bean, endpoint mạng hay cấp quyền SQL.
+The `inventory::reservations` syntax combines **module identifier `inventory` + named interface `reservations`**. It is not a full Java package path. `allowedDependencies` only states **which target APIs the source module may reference**; it does not create beans, network endpoints, or SQL permissions.
 
-### 8.2. Hai điều kiện đồng thời
+### 8.2. Two Conditions Required Simultaneously
 
-Để một tham chiếu hợp lệ trong thiết kế có giới hạn:
+For a reference to be valid in a restricted design:
 
-1. Module đích **công bố** kiểu cần dùng (package gốc hoặc named interface có chủ đích).
-2. Module nguồn **được cho phép** phụ thuộc vào giao diện đó theo chính sách `allowedDependencies`, nếu đã giới hạn.
+1. The target module **exposes** the referenced type (root package or an intentional named interface).
+2. The source module **is permitted** to depend on that interface under `allowedDependencies`, when constrained.
 
-Vì vậy:
+Therefore:
 
-| Cạnh phụ thuộc | Kết quả kiến trúc mong muốn | Lý do |
+| Dependency edge | Desired architectural verdict | Reason |
 | --- | --- | --- |
-| `ordering → inventory.reservations.InventoryReservations` | Hợp lệ | Được công bố và được cho phép |
-| `reporting → inventory.availability.StockAvailability` | Hợp lệ | Named interface chỉ đọc |
-| `ordering → inventory.internal.persistence.StockJpaRepository` | Vi phạm | Tham chiếu nội bộ, không thuộc `inventory::reservations` |
-| `ordering → inventory.availability.StockAvailability` | Vi phạm theo danh sách này | Caller chỉ có quyền `inventory::reservations` |
-| `reporting → inventory.internal.persistence.StockRow` | Vi phạm | Consumer phụ thuộc persistence nội bộ |
-| `reporting → ordering.internal.OrderRepository` | Vi phạm nếu không công bố | Xâm nhập nội bộ module khác |
+| `ordering → inventory.reservations.InventoryReservations` | Valid | Exposed and permitted |
+| `reporting → inventory.availability.StockAvailability` | Valid | Read-only named interface |
+| `ordering → inventory.internal.persistence.StockJpaRepository` | Violation | Internal reference, outside `inventory::reservations` |
+| `ordering → inventory.availability.StockAvailability` | Violation under this list | Caller is only allowed `inventory::reservations` |
+| `reporting → inventory.internal.persistence.StockRow` | Violation | Consumer depends on internal persistence |
+| `reporting → ordering.internal.OrderRepository` | Violation if unexposed | Intrudes into another module's internals |
 
-Giới hạn quyền phụ thuộc qua named interface giúp một module **không tự nhiên có quyền dùng tất cả API của module khác** chỉ vì cần một lời gọi.
+Scoping permissions via named interfaces prevents a module from **automatically gaining access to every API of another module** just because it needs one call.
 
-### 8.3. Không làm module OPEN chỉ để import repository
+### 8.3. Do Not Make a Module `OPEN` Just to Import Repositories
 
-Một module kiểu `OPEN` có thể nới kiểm tra truy cập package bên trong. Điều này đôi khi hữu ích trong quá trình di trú, nhưng không nên dùng để hợp thức hóa việc gọi repository chéo module. Nếu có ngoại lệ tạm thời, cần ghi lý do, chủ sở hữu, consumer bị ảnh hưởng và điều kiện đưa module về cấu trúc đóng.
+An `OPEN` module relaxes access checks on internal packages. While occasionally useful during migrations, it should never be used to legitimize cross-module repository calls. Any temporary exception should document its rationale, owner, affected consumers, and exit criteria back to closed structure.
 
-## 9. `ApplicationModules.verify()` kiểm tra được điều gì?
+## 9. What Can `ApplicationModules.verify()` Check?
 
-Viết một bài test kiến trúc độc lập với database:
+Write a database-independent architecture test:
 
 ```java
 // src/test/java/com/example/shop/ModularityTests.java
@@ -486,16 +486,16 @@ class ModularityTests {
 }
 ```
 
-Trong ứng dụng có các module được phát hiện đúng và quy tắc đóng gói như ví dụ, `verify()` giúp phát hiện các vi phạm kiến trúc điển hình:
+In an application with properly detected modules and encapsulation rules as shown, `verify()` catches typical architectural violations:
 
-1. Phụ thuộc vòng giữa application module.
-2. Tham chiếu tới kiểu ở package không được công bố của closed module khác.
-3. Phụ thuộc vượt `allowedDependencies` đã được khai báo ở source module.
+1. Dependency cycles between application modules.
+2. References to types in unexposed packages of another closed module.
+3. Dependencies exceeding `allowedDependencies` declared on the source module.
 
-### 9.1. Tạo một vi phạm có thể tái hiện
+### 9.1. Creating a Reproducible Violation
 
 ```java
-// ordering/internal/WrongDependency.java -- ví dụ cố ý sai.
+// ordering/internal/WrongDependency.java -- deliberately invalid example.
 package com.example.shop.ordering.internal;
 
 import com.example.shop.inventory.internal.persistence.StockJpaRepository;
@@ -509,14 +509,14 @@ class WrongDependency {
 }
 ```
 
-Vì `StockJpaRepository` là Java `public`, ví dụ có thể biên dịch nếu dependency build bình thường. Nhưng Ordering đã tham chiếu `inventory.internal.persistence`, không thuộc API được công bố; **bài kiểm thử kiến trúc cần báo lỗi**. Một field/constructor thật giúp tạo dependency kiểu rõ ràng; chỉ thêm một import không được sử dụng có thể không tạo quan hệ trong bytecode.
+Because `StockJpaRepository` is Java `public`, this compiles cleanly under a normal build. Yet Ordering now references `inventory.internal.persistence`, outside any published API; **the architecture test must fail**. A real field/constructor establishes a concrete type dependency in bytecode; an unused import alone may leave no bytecode reference.
 
-Sửa bằng cách inject `InventoryReservations`, chuyển thao tác cập nhật về Inventory. **Không** thêm `inventory.internal` vào named interface hoặc mở toàn bộ Inventory chỉ để test xanh.
+Fix it by injecting `InventoryReservations` and keeping stock mutation inside Inventory. **Never** add `inventory.internal` to a named interface or open all of Inventory just to make the test pass.
 
-### 9.2. Một trường hợp `verify()` có thể xanh nhưng kiến trúc vẫn tệ
+### 9.2. A Case Where `verify()` Passes Yet Architecture Is Still Poor
 
 ```java
-// Inventory đặt repository ở package gốc và công bố như API mặc định.
+// Inventory places repository in root package and exposes it as default API.
 package com.example.shop.inventory;
 
 public interface StockRepository
@@ -524,29 +524,29 @@ public interface StockRepository
             StockEntity, String> {}
 ```
 
-Nếu module nguồn được phép phụ thuộc vào **API gốc** của Inventory, quan hệ kiểu có thể hợp lệ theo quy tắc cấu trúc, nhưng thiết kế vẫn công khai persistence và quyền ghi quá rộng. Điều này cần **review bề mặt API**: `verify()` kiểm tra chính sách nhóm đã mô tả, không tự đánh giá một repository có nên là API nghiệp vụ hay không.
+If a source module is allowed to depend on Inventory's **root API**, the type reference may pass structural rules while still exposing persistence and overly broad write access. This requires **API surface review**: `verify()` enforces the declared module rules, not whether a repository ought to be a business API.
 
-### 9.3. Giới hạn quan trọng của `verify()`
+### 9.3. Important Limitations of `verify()`
 
-`verify()` không tự chứng minh:
+`verify()` does not automatically prove:
 
-- SQL string/JdbcTemplate trong Ordering không đụng bảng Inventory.
-- Hai module không chia sẻ database view, stored procedure hoặc schema migration gây coupling.
-- Hibernate không tạo query làm lộ trạng thái module khác theo một con đường động.
-- Code dùng reflection, bean name/string hoặc external SDK không vượt ranh giới ngữ nghĩa.
-- `StockJpaRepository.decrementWhenEnough()` thật sự chống oversell.
-- Một listener không phát sinh tác dụng phụ hai lần sau retry.
+- SQL strings/`JdbcTemplate` in Ordering do not touch Inventory tables.
+- Two modules do not share coupling via database views, stored procedures, or schema migrations.
+- Hibernate does not issue queries exposing another module's state along a dynamic path.
+- Code using reflection, bean names/strings, or external SDKs respects semantic boundaries.
+- `StockJpaRepository.decrementWhenEnough()` actually prevents overselling.
+- Listeners do not trigger duplicate side effects on retry.
 
-Vì vậy cần **architecture test + database/transaction test + contract/event/integration test**. Không dùng một lớp bảo vệ để thay thế toàn bộ lớp khác.
+Hence you need **architecture tests + database/transaction tests + contract/event/integration tests**. Never use one defense layer to replace all others.
 
-## 10. Phụ thuộc ẩn qua SQL và database chung
+## 10. Hidden Dependencies via SQL and Shared Databases
 
-### 10.1. Cross-module SQL không cần import
+### 10.1. Cross-Module SQL Without Imports
 
-Phản mẫu:
+Anti-pattern:
 
 ```java
-// ordering/internal/PlaceOrderService.java -- PHẢN MẪU.
+// ordering/internal/PlaceOrderService.java -- ANTI-PATTERN.
 class PlaceOrderService {
     private final JdbcTemplate jdbc;
 
@@ -560,26 +560,26 @@ class PlaceOrderService {
 }
 ```
 
-Java chỉ thấy `JdbcTemplate`; dependency nghiệp vụ lại nằm ở tên bảng `inventory_stock`. Điều này có thể bỏ qua kiểm tra kiểu giữa application module, và còn bỏ qua cả điều kiện `available >= quantity`. Cần chuyển logic về `InventoryReservations.reserve(...)`.
+Java sees only `JdbcTemplate`; the domain dependency hides in the table name `inventory_stock`. This bypasses inter-module type checks and also omits the `available >= quantity` guard. Move the logic into `InventoryReservations.reserve(...)`.
 
-**Lưu ý:** `JdbcTemplate` bản thân nó không xấu. Dùng `JdbcTemplate` **bên trong Inventory** để thực thi persistence hoặc **trong test** để seed/assert dữ liệu là hợp lệ nếu tuân thủ quyền sở hữu. Vấn đề nằm ở **ai quyết định cập nhật dữ liệu nào**.
+**Note:** `JdbcTemplate` itself is not bad. Using `JdbcTemplate` **inside Inventory** to implement persistence or **inside tests** to seed/assert data is valid when respecting ownership. The issue is **who decides which data gets updated**.
 
-### 10.2. Biện pháp bổ sung
+### 10.2. Complementary Safeguards
 
-- **Review SQL/query:** những bảng nào module đang đọc/ghi? Có tên bảng thuộc module khác không?
-- **Phân quyền database:** khi hạ tầng cho phép, dùng schema/role với quyền ghi giới hạn theo ownership; trong một ứng dụng dùng một connection pool/role, cách này có thể khó áp dụng triệt để.
-- **Schema contract:** nếu báo cáo phải đọc dữ liệu nhiều module, thiết kế view/read model hoặc query API được quản trị.
-- **Integration test:** chạy một use case qua API chính thức rồi xác minh bảng của module đích thay đổi đúng, không có cập nhật bất ngờ.
-- **Công cụ kiến trúc bổ sung:** quy ước/code review/ArchUnit rule riêng cho tổ chức nếu đủ dữ kiện để phát hiện mẫu truy cập đáng ngờ; không xem regex tên bảng là bằng chứng tuyệt đối.
+- **SQL/query review:** which tables does a module read/write? Are any owned by another module?
+- **Database privileges:** when infrastructure permits, use schemas/roles with write permissions scoped by ownership; in a single-pool/single-role app this can be harder to enforce completely.
+- **Schema contracts:** if reporting must read across modules, design governed views/read models or query APIs.
+- **Integration tests:** run a use case through official APIs and verify target module tables update properly with no unexpected cross-writes.
+- **Additional architecture checks:** team conventions, code reviews, or custom ArchUnit rules if reliable enough to flag suspicious access patterns; do not treat table-name regexes as absolute proof.
 
-Một database role chung có toàn quyền truy cập sẽ **không** cưỡng chế được ownership ở cấp SQL. Khi đó quy tắc kiến trúc và review phải chặt, hoặc cân nhắc thiết kế quyền/schema tách biệt phù hợp.
+A single shared database role with full permissions **cannot** enforce ownership at the SQL layer. In that setup, architectural discipline and reviews must be strict, or else consider appropriate schema/role separation.
 
-## 11. Liên kết entity JPA xuyên module: coupling khó nhận ra
+## 11. Cross-Module JPA Entity Associations: Subtle Coupling
 
-Một phản mẫu khác là entity của Ordering giữ tham chiếu trực tiếp tới entity của Inventory:
+Another anti-pattern is an Ordering entity holding a direct reference to an Inventory entity:
 
 ```java
-// ordering/internal/OrderLine.java -- phản mẫu.
+// ordering/internal/OrderLine.java -- anti-pattern.
 @Entity
 class OrderLine {
     @ManyToOne(fetch = FetchType.LAZY)
@@ -587,45 +587,45 @@ class OrderLine {
 }
 ```
 
-Giả sử `StockRow` ở `inventory.internal.persistence`. Lúc này module Ordering đã phụ thuộc kiểu JPA nội bộ của Inventory, dù không inject repository trực tiếp. Hệ quả có thể gồm:
+Assuming `StockRow` lives in `inventory.internal.persistence`, Ordering now depends on Inventory's internal JPA type without injecting its repository. Consequences can include:
 
-- Coupling vào mapping, tên bảng và vòng đời entity của Inventory.
-- Lazy loading gây SQL ngầm, `LazyInitializationException` hoặc N+1 query.
-- Thay schema, thay khóa hoặc tách datastore khiến Ordering phải sửa.
-- Dữ liệu đơn hàng và dữ liệu tồn kho bị ép chung một aggregate graph không phù hợp.
+- Coupling to Inventory's mapping, table names, and entity lifecycle.
+- Lazy loading triggering hidden SQL, `LazyInitializationException`, or N+1 queries.
+- Schema changes, key changes, or splitting datastores breaking Ordering.
+- Order data and stock data forced into an unnatural shared aggregate graph.
 
-### 11.1. Ưu tiên tham chiếu bằng giá trị/hợp đồng
+### 11.1. Prefer References by Value / Contract
 
 ```java
-// ordering/internal/OrderLine.java -- minh họa model riêng.
+// ordering/internal/OrderLine.java -- illustrative isolated model.
 @Entity
 class OrderLine {
     @Id
     private UUID id;
     private String sku;
     private int quantity;
-    // Có thể lưu giá đã chốt hay reservationId theo ngữ nghĩa Ordering.
+    // May store locked-in price or reservationId per Ordering semantics.
 }
 ```
 
-`OrderLine` giữ **SKU hoặc reservation ID** làm tham chiếu nghiệp vụ, không trực tiếp quản lý `StockRow`. Khi cần trạng thái tồn mới nhất, Ordering gọi query API phù hợp; khi cần giữ hàng, gọi command API.
+`OrderLine` holds a **SKU or reservation ID** as a business reference instead of directly managing `StockRow`. When fresh stock status is needed, Ordering calls the appropriate query API; when reserving stock, it calls the command API.
 
-Tách entity graph không có nghĩa mọi dữ liệu trùng lặp đều sai. **Ảnh chụp giá/tên sản phẩm trong đơn** có thể là dữ liệu do Ordering sở hữu theo vòng đời đơn; nó không tự thay đổi khi Catalog điều chỉnh thông tin hiện tại.
+Separating entity graphs does not mean all data duplication is wrong. **Snapshots of item prices/names in an order** are legitimately owned by Ordering for the order lifecycle and should not mutate silently when Catalog later updates current catalog prices.
 
-### 11.2. Foreign key giữa bảng của hai module có bị cấm?
+### 11.2. Are Cross-Module Foreign Keys Forbidden?
 
-Không có quy tắc tuyệt đối. Một foreign key xuyên bảng/module có thể hỗ trợ toàn vẹn tham chiếu khi chúng dùng chung database, nhưng cũng tạo **phụ thuộc lifecycle/migration/transaction** giữa các vùng trách nhiệm. Hãy đánh giá:
+There is no absolute rule. A cross-table/module foreign key can support referential integrity in a shared database, yet also introduces **lifecycle/migration/transaction coupling** between areas of responsibility. Evaluate:
 
-1. Có cần database bảo đảm quan hệ này ngay tại commit không?
-2. Bảng đích có thể được xóa/migrate độc lập hay không?
-3. Cách cập nhật schema ở hai module được điều phối như thế nào?
-4. Nếu tách database về sau, hợp đồng/invariant sẽ được bảo vệ bằng gì?
+1. Must the database enforce this relationship immediately on commit?
+2. Could the target table be dropped or migrated independently?
+3. How are schema updates across the two modules coordinated?
+4. If databases are split later, what will enforce the contract/invariant?
 
-Đừng chỉ tạo FK xuyên module vì ORM làm điều đó thuận tay. Nhưng cũng đừng bỏ ràng buộc toàn vẹn quan trọng mà chưa thiết kế cơ chế khác thay thế.
+Do not add cross-module FKs merely because ORM makes it convenient—nor drop vital integrity constraints without designing an alternative mechanism.
 
-## 12. `@ApplicationModuleTest`: test qua API, không bypass repository
+## 12. `@ApplicationModuleTest`: Testing Through the API Without Bypassing Repositories
 
-Đặt test ở package `com.example.shop.inventory` để kiểm tra hành vi module Inventory:
+Place the test in package `com.example.shop.inventory` to test Inventory module behavior:
 
 ```java
 package com.example.shop.inventory;
@@ -676,43 +676,43 @@ class InventoryModuleDatabaseTests {
 }
 ```
 
-Ví dụ file fixture `src/test/resources/fixtures/inventory/stock-three.sql`:
+Example fixture file `src/test/resources/fixtures/inventory/stock-three.sql`:
 
 ```sql
--- Chỉ dùng trong database/schema kiểm thử được kiểm soát.
+-- Only use inside a controlled test database/schema.
 DELETE FROM inventory_stock;
 INSERT INTO inventory_stock(sku, available) VALUES ('SKU-A', 3);
 ```
 
-Đoạn này là **bài test minh họa** và cần lớp production/DB schema đầy đủ. `@Sql` phải trỏ đúng test resource, datasource được cấu hình, migration đã tạo bảng, và các test dùng cùng bảng phải được cô lập. Nếu có bảng con foreign key tới `inventory_stock`, script cleanup phải xóa đúng thứ tự; không dùng `DELETE` toàn bảng khi chạy song song trên cùng schema.
+This is an **illustrative test** requiring complete production classes and DB schemas. `@Sql` must point to an existing test resource, the datasource must be configured, migrations must have created the table, and tests sharing the table must be isolated. If child tables have foreign keys to `inventory_stock`, cleanup scripts must delete in dependency order; avoid blanket `DELETE` statements when running in parallel against the same schema.
 
-### 12.1. Tại sao assert bằng JDBC trong test mà production phải qua API?
+### 12.1. Why Assert via JDBC in Tests While Production Must Use the API?
 
-Trong test của **module sở hữu**, `JdbcTemplate` có thể dùng để seed dữ liệu và đọc trạng thái nhằm xác minh hành vi. Đây là **test infrastructure**, không phải lời mời Ordering truy cập trực tiếp bảng Inventory trong production.
+Inside tests of the **owning module**, `JdbcTemplate` can seed fixtures and inspect state to verify behavior. This is **test infrastructure**, not an invitation for Ordering to access Inventory tables directly in production.
 
-Hãy phân biệt:
+Keep the distinction clear:
 
-- Test chuẩn bị tiền điều kiện `available = 3`.
-- Test gọi **API công khai** `InventoryReservations.reserve(...)`.
-- Test đọc DB xác nhận hậu điều kiện `available = 1`.
+- The test prepares precondition `available = 3`.
+- The test calls the **public API** `InventoryReservations.reserve(...)`.
+- The test queries the DB to verify postcondition `available = 1`.
 
-Không thay lời gọi API bằng `StockJpaRepository.decrementWhenEnough(...)` trong bài kiểm thử muốn chứng minh **contract của module**. Nếu muốn kiểm thử câu query riêng, tạo repository slice test trong Inventory với mục đích rõ.
+Do not replace the API call with `StockJpaRepository.decrementWhenEnough(...)` in a test intended to prove **the module contract**. To test a specific query in isolation, write a focused repository slice test inside Inventory.
 
 ### 12.2. `STANDALONE`, `DIRECT_DEPENDENCIES`, `ALL_DEPENDENCIES`
 
-| Bootstrap mode | Phạm vi | Khi phù hợp |
+| Bootstrap mode | Scope | When appropriate |
 | --- | --- | --- |
-| `STANDALONE` (mặc định phổ biến) | Module đang test | Inventory tự thực thi repository của mình |
-| `DIRECT_DEPENDENCIES` | Module và những module nó phụ thuộc trực tiếp | Ordering + Inventory thực qua `InventoryReservations` |
-| `ALL_DEPENDENCIES` | Cả các module phụ thuộc bắc cầu | Test nhiều tầng có chủ đích |
+| `STANDALONE` (common default) | Module under test | Inventory exercising its own repository |
+| `DIRECT_DEPENDENCIES` | Module and its direct dependencies | Ordering + real Inventory via `InventoryReservations` |
+| `ALL_DEPENDENCIES` | Includes transitive dependencies | Intentional multi-layer tests |
 
-`@ApplicationModuleTest` **không** tự tạo một database vật lý riêng cho mỗi module và **không** tự loại bỏ các transaction không đúng. Nó kiểm soát phạm vi module/bean của Spring test context, còn schema/fixture/transaction do cấu hình test đảm nhận.
+`@ApplicationModuleTest` **does not** spin up a separate physical database per module and **does not** automatically prevent improper transactions. It controls module/bean scope in the Spring test context, while schemas, fixtures, and transactions remain controlled by test configuration.
 
-## 13. Dùng PostgreSQL/Testcontainers để kiểm tra boundary với database thật
+## 13. Using PostgreSQL/Testcontainers to Verify Boundaries Against a Real Database
 
-Một test mock có thể chứng minh Ordering gọi `InventoryReservations`, nhưng không chứng minh Inventory ghi dữ liệu đúng khi PostgreSQL thực thi câu `UPDATE`.
+A mock test can prove Ordering calls `InventoryReservations`, but cannot prove Inventory persists data properly when PostgreSQL executes the `UPDATE`.
 
-Kết nối một PostgreSQL container trong test (ví dụ Spring Boot 3.1+ với tích hợp `spring-boot-testcontainers` và Testcontainers phù hợp):
+Connecting a PostgreSQL container in tests (e.g., Spring Boot 3.1+ with `spring-boot-testcontainers` and matching Testcontainers):
 
 ```java
 package com.example.shop.inventory;
@@ -732,15 +732,15 @@ class InventoryPostgresTests {
     static PostgreSQLContainer<?> postgres =
         new PostgreSQLContainer<>("postgres:16-alpine");
 
-    // Bổ sung @Test, fixture, InventoryReservations và assertions như mục 12.
+    // Add @Test, fixtures, InventoryReservations, and assertions as in Section 12.
 }
 ```
 
-Đây là **khung cấu hình**, không phải một test có assertion; cần thêm PostgreSQL JDBC driver, module Testcontainers, JUnit Jupiter, database runtime, schema migration và các bean production. Chọn image DB đúng version/mở rộng so với production, không mặc định `postgres:16` phù hợp mọi hệ thống.
+This is a **configuration skeleton**, not a test with assertions yet; add the PostgreSQL JDBC driver, Testcontainers modules, JUnit Jupiter, container runtime, schema migrations, and production beans. Choose a DB image matching production versions/extensions rather than assuming `postgres:16` fits every system.
 
-Với hệ thống không dùng `@ServiceConnection`, có thể cấp datasource URL, username/password qua `@DynamicPropertySource`. **Testcontainers chỉ chạy engine database**; nó không tự tạo đúng bảng hoặc seed fixture. Nên chạy Flyway/Liquibase migration đã được quản lý trong ứng dụng.
+When not using `@ServiceConnection`, supply datasource URL, username, and password via `@DynamicPropertySource`. **Testcontainers only runs the database engine**; it does not create tables or seed fixtures automatically. Run the application's managed Flyway/Liquibase migrations.
 
-### 13.1. Một schema tối thiểu cho ví dụ
+### 13.1. A Minimal Schema for the Example
 
 ```sql
 CREATE TABLE inventory_stock (
@@ -750,95 +750,95 @@ CREATE TABLE inventory_stock (
 );
 ```
 
-`CHECK (available >= 0)` là tuyến phòng thủ dữ liệu. Tuy nhiên test phải xác nhận **service** thực hiện update có điều kiện: nếu code dùng read-modify-write không an toàn, CHECK constraint đơn độc có thể không phát hiện hai yêu cầu đều báo thành công trong một race.
+`CHECK (available >= 0)` is a data guardrail. Still, tests must verify the **service** performs a conditional update: if code uses an unsafe read-modify-write, the CHECK constraint alone may fail to catch two concurrent requests both reporting success during a race.
 
-### 13.2. Kiểm thử đồng thời
+### 13.2. Concurrency Testing
 
-Với tồn `1`, hai request độc lập cùng `reserve("SKU-A", 1)`:
+With stock `1`, two independent requests both call `reserve("SKU-A", 1)`:
 
-1. Seed tồn `1` và **commit fixture trước khi các thread bắt đầu**.
-2. Mỗi worker thread gọi `InventoryReservations` qua Spring bean/proxy, sử dụng transaction/connection phù hợp.
-3. Dùng latch/barrier khởi chạy gần đồng thời.
-4. Assert **chính xác một yêu cầu thành công** trong thiết kế có semantics từ chối ngay, yêu cầu còn lại nhận `InsufficientStock`.
-5. Đọc DB sau khi hai transaction hoàn tất; tồn cuối `0`, không âm.
+1. Seed stock `1` and **commit the fixture before threads start**.
+2. Each worker thread calls `InventoryReservations` through the Spring bean/proxy using its own transaction/connection.
+3. Use a latch/barrier to start near-simultaneously.
+4. Assert **exactly one request succeeds** under fail-fast semantics, while the other receives `InsufficientStock`.
+5. Query the DB after both transactions finish; final stock is `0`, never negative.
 
-Một test concurrency có `@Transactional` ở thread JUnit nhưng fixture chưa commit có thể khiến worker thread **không thấy dữ liệu đầu vào**. Khi cần kiểm chứng transaction thật, không nên bọc test bằng test-managed transaction theo thói quen.
+A concurrency test with `@Transactional` on the JUnit thread where the fixture has not committed can leave worker threads **unable to see input rows**. When verifying real transactions, avoid wrapping the test in a test-managed transaction out of habit.
 
-**Một lượt test hai thread không là chứng minh hình thức về mọi interleaving.** Hãy kết hợp constraint, SQL atomic update/locking, kiểm thử lặp có kiểm soát và engine production-type.
+**A single two-thread run is not a formal proof over all interleavings.** Combine constraints, atomic SQL updates/locking, controlled repeated runs, and a production-type engine.
 
-## 14. Kiểm thử khi thay repository implementation
+## 14. Testing When Replacing Repository Implementations
 
-Lợi ích lớn của ranh giới module là **thay implementation nhưng giữ contract**. Ví dụ Inventory chuyển từ Spring Data JPA sang `JdbcTemplate`, jOOQ hoặc một cơ chế lưu khác; Ordering vẫn gọi:
+A major benefit of module boundaries is **swapping implementations while keeping the contract**. Suppose Inventory moves from Spring Data JPA to `JdbcTemplate`, jOOQ, or another persistence mechanism; Ordering still calls:
 
 ```java
 inventory.reserve(new ReserveStock("SKU-A", 2));
 ```
 
-Nếu lớp API và semantics không đổi, Ordering không phải biết Inventory dùng `JpaRepository` hay SQL:
+If the API surface and semantics remain unchanged, Ordering does not need to know whether Inventory uses `JpaRepository` or raw SQL:
 
 ```mermaid
 flowchart TD
-    O["ordering → InventoryReservations"] --> A["API ổn định"]
-    A --> J["JPA implementation (trước)"]
-    A --> K["JDBC implementation (sau)"]
+    O["ordering → InventoryReservations"] --> A["Stable API"]
+    A --> J["JPA implementation (before)"]
+    A --> K["JDBC implementation (after)"]
     J --> D[("inventory_stock")]
     K --> D
 ```
 
-Đồ thị biểu diễn **hai khả năng triển khai thay thế**, không phải yêu cầu chạy đồng thời cả hai implementation làm bean cùng loại. Khi chuyển đổi:
+The diagram shows **two alternative implementation options**, not a requirement to run both implementations simultaneously as beans of the same type. During a migration:
 
-- Bảo đảm chỉ có bean implementation phù hợp được inject.
-- Giữ lỗi nghiệp vụ công khai (`InsufficientStock`) và semantics kết quả.
-- Chạy lại module test trên database production-type.
-- Chạy lại consumer contract test từ Ordering và test tích hợp nếu behavior transaction đổi.
-- Chạy `ApplicationModules.verify()` để chặn import implementation cũ từ module khác.
+- Ensure only the intended implementation bean is wired.
+- Preserve published domain errors (`InsufficientStock`) and outcome semantics.
+- Re-run module tests against a production-type database.
+- Re-run consumer contract tests from Ordering and integration tests if transaction behavior changed.
+- Run `ApplicationModules.verify()` to prevent imports of old internal implementation classes from other modules.
 
-### 14.1. Hợp đồng có thể bị phá dù chữ ký không đổi
+### 14.1. Contracts Can Break Even When Signatures Stay Identical
 
-Nếu implementation mới trả thành công trước khi dữ liệu thật sự được commit, hoặc bỏ tính idempotent, caller vẫn biên dịch nhưng cam kết nghiệp vụ đã thay đổi. Vì vậy test **chỉ kiểm tra chữ ký hoặc verify() xanh** là không đủ.
+If the new implementation returns success before data is durably committed, or drops idempotency, callers still compile yet the business guarantee has changed. Therefore, tests **checking only signatures or passing `verify()`** are insufficient.
 
-### 14.2. Migration schema cần được test
+### 14.2. Schema Migrations Must Be Tested
 
-Khi chuyển repository, có thể đổi tên cột, khóa, chỉ mục hoặc serialization. Chạy migration trên database trống và — với thay đổi rủi ro — thử **upgrade từ dữ liệu ở schema cũ**. Một test chỉ dùng Hibernate `ddl-auto=create-drop` không chứng minh Flyway/Liquibase migration production có thể nâng cấp dữ liệu thật.
+Changing repositories may rename columns, keys, indexes, or serialization formats. Run migrations on an empty database and—for risky changes—test **upgrading from data in the old schema**. A test using only Hibernate `ddl-auto=create-drop` does not prove production Flyway/Liquibase migrations can upgrade real data.
 
-## 15. Transaction và consistency xuyên module
+## 15. Cross-Module Transactions and Consistency
 
-Một module sở hữu repository cũng nên sở hữu **ranh giới nhất quán của thao tác đó**. Với lệnh giữ hàng:
+A module that owns a repository should also own the **consistency boundary of that operation**. For a stock reservation command:
 
 ```text
 Inventory.reserve()
-  ├── kiểm tra requestId nếu có
-  ├── cập nhật tồn khả dụng
-  ├── ghi reservation (trong hệ thống đầy đủ)
-  └── commit hoặc rollback toàn bộ thay đổi cần nguyên tử
+  ├── check requestId if applicable
+  ├── update available stock
+  ├── insert reservation (in a full system)
+  └── commit or roll back all atomic changes together
 ```
 
-Khi Ordering gọi API, có hai kiểu phối hợp cần phân biệt:
+When Ordering calls the API, distinguish two coordination styles:
 
-| Kiểu | Khả năng nhất quán | Vấn đề phải thiết kế/test |
+| Style | Consistency capability | Aspects to design and test |
 | --- | --- | --- |
-| Cùng một transaction manager/datasource, lời gọi đồng bộ cùng transaction | Có thể tham gia một physical transaction | Propagation, rollback, deadlock, thứ tự thao tác |
-| Hai datasource hoặc broker/HTTP | Không tự có atomicity từ `@Transactional` | State trung gian, bù trừ, outbox, retry và idempotency |
+| Same transaction manager/datasource, synchronous call in same transaction | Can share a single physical transaction | Propagation, rollback, deadlocks, operation ordering |
+| Two datasources or broker/HTTP | No automatic atomicity from `@Transactional` | Intermediate states, compensation, outbox, retries, and idempotency |
 
-### 15.1. `@Transactional` không tự sửa ownership
+### 15.1. `@Transactional` Does Not Fix Ownership
 
-Một transaction mở từ Ordering và trực tiếp cập nhật bảng Inventory vẫn là **thiết kế sai chủ sở hữu**, dù database rollback đúng khi lỗi. Quy tắc “ai được ghi dữ liệu” và quy tắc “thay đổi nào là nguyên tử” có liên quan nhưng không giống nhau.
+A transaction opened in Ordering that directly updates Inventory tables is still **broken ownership design**, even if the database rolls back cleanly on failure. The rules of “who may write data” and “which changes are atomic” are related, not identical.
 
-### 15.2. Test rollback và sau commit
+### 15.2. Testing Rollback and Post-Commit Behavior
 
-Để kiểm tra transaction service thật:
+To test real service transactions:
 
-- Gọi bean managed qua proxy, tạo lỗi giữa hai bước lưu, rồi đọc state **sau khi service transaction kết thúc**.
-- Không bọc test trong `@Transactional` nếu muốn xác minh service tự commit/rollback và listener `AFTER_COMMIT`.
-- Với JPA, phân biệt `flush()` và `commit()`; không chỉ đọc entity còn trong persistence context cấp một.
-- Nếu test dùng transaction rollback để dọn fixture, nhớ rằng thay đổi từ `REQUIRES_NEW`, thread khác, broker hoặc tài nguyên ngoài database có thể **không** bị rollback cùng test.
+- Call the managed bean via its proxy, induce a failure between two persistence steps, then read state **after the service transaction ends**.
+- Do not wrap the test in `@Transactional` when verifying the service's own commit/rollback and `AFTER_COMMIT` listeners.
+- With JPA, distinguish `flush()` from `commit()`; do not inspect only entities sitting in the first-level persistence context.
+- If a test uses transaction rollback to clean fixtures, remember that changes from `REQUIRES_NEW`, other threads, brokers, or non-DB resources may **not** roll back with the test.
 
-### 15.3. Event sau commit
+### 15.3. Post-Commit Events
 
-Khi Inventory phát `StockReserved`, consumer có thể cập nhật read model hoặc khởi động công việc khác. Một event công khai là **hợp đồng dữ liệu**, không phải `StockRow` được serialize.
+When Inventory emits `StockReserved`, consumers can update read models or initiate downstream work. A public event is a **data contract**, not a serialized `StockRow`.
 
 ```java
-// inventory/events/StockReserved.java -- cần @NamedInterface("events") nếu công bố.
+// inventory/events/StockReserved.java -- requires @NamedInterface("events") if exposed.
 package com.example.shop.inventory.events;
 
 import java.util.UUID;
@@ -846,34 +846,34 @@ import java.util.UUID;
 public record StockReserved(UUID reservationId, String sku, int quantity) {}
 ```
 
-Các bài event/integration test phải xác minh:
+Event/integration tests must verify:
 
-1. Chỉ có sự kiện đúng nghĩa sau khi thao tác được chấp nhận.
-2. Nếu transaction rollback, consumer sau commit không coi giữ hàng thành công.
-3. Listener xử lý sự kiện lặp an toàn.
-4. Đổi schema/implementation repository không làm payload vô tình chứa JPA entity nội bộ.
+1. Valid events appear only after the operation is accepted.
+2. If the transaction rolls back, post-commit consumers do not treat the hold as succeeded.
+3. Listeners handle duplicate event deliveries safely.
+4. Repository schema/implementation changes do not accidentally leak internal JPA entities into payloads.
 
-Named interface chỉ công bố kiểu, **không** tự bảo đảm event được giao exactly-once hoặc transaction xuyên broker. Cấu hình publication registry/retry cần được test theo môi trường của ứng dụng.
+A named interface only exposes types; it **does not** guarantee exactly-once delivery or distributed transactions across brokers. Configure and test publication registries/retries according to the application's environment.
 
-## 16. Ngoại lệ: báo cáo và truy vấn xuyên nhiều module
+## 16. Exception: Reporting and Queries Across Multiple Modules
 
-Trong thực tế, một báo cáo có thể phải tổng hợp `sales_order`, `inventory_stock` và `payment_transaction`. Có ba cách cân nhắc:
+In practice, a report may aggregate `sales_order`, `inventory_stock`, and `payment_transaction`. Three options to weigh:
 
-1. **Query API:** báo cáo gọi từng module lấy DTO đã công bố rồi tổng hợp. Tốt khi khối lượng vừa phải, cần quyền sở hữu rõ.
-2. **Read model/projection:** các module phát sự kiện hoặc cấp dữ liệu theo hợp đồng, reporting sở hữu bảng/materialized view phục vụ truy vấn. Tốt khi query phức tạp và có thể chấp nhận độ trễ cập nhật có kiểm soát.
-3. **SQL cross-module read có chủ đích:** trong một modular monolith, có thể tồn tại báo cáo đọc các bảng chung bằng một query tối ưu. Nếu chọn, cần công nhận đó là **phụ thuộc vào schema của nhiều module**, xác định owner, quyền read-only, migration compatibility và kiểm thử contract.
+1. **Query APIs:** reporting calls each module to fetch published DTOs and aggregates them. Good for moderate volume and strict ownership.
+2. **Read model / projection:** modules emit events or expose contract feeds, and reporting owns query-optimized tables/materialized views. Good for complex queries with acceptable controlled update lag.
+3. **Intentional cross-module read-only SQL:** within a modular monolith, a report may run one optimized query across shared tables. If chosen, explicitly acknowledge it as **coupling to multiple modules' schemas**, assign owners, enforce read-only privileges, maintain migration compatibility, and write contract tests.
 
-Không nên xóa ranh giới module chỉ vì dashboard cần join nhiều bảng. Nhưng cũng không nên buộc tất cả báo cáo qua hàng chục API đồng bộ khi yêu cầu về hiệu năng và tính nhất quán không phù hợp; hãy thiết kế một đường truy vấn có quyền sở hữu và chi phí được hiểu rõ.
+Do not erase module boundaries just because a dashboard joins several tables. Equally, do not force every heavy report through dozens of synchronous APIs when performance and consistency needs disagree; design a query path with explicit ownership and understood tradeoffs.
 
-### 16.1. Khi nào nên gộp module?
+### 16.1. When Should Modules Be Merged?
 
-Nếu `ordering` và `inventory` **luôn** phải truy cập cùng entity và bảo vệ một invariant không thể phân chia, có thể cần xem lại ranh giới: liệu đây có thật sự là hai năng lực độc lập hay chỉ là hai package kỹ thuật của một aggregate? Việc gộp dựa trên **trách nhiệm và tính nhất quán**, không phải chỉ để tránh một lỗi `allowedDependencies`.
+If `ordering` and `inventory` **always** have to mutate the exact same entities to enforce an indivisible invariant, revisit the boundary: are these truly two independent capabilities, or merely two technical packages of a single aggregate? Merge decisions should rest on **responsibilities and consistency boundaries**, not merely silencing an `allowedDependencies` error.
 
-Nếu hai module có trách nhiệm rõ ràng, ưu tiên hợp đồng nghiệp vụ hơn là cho phép import repository chéo.
+When two modules have distinct responsibilities, prefer business contracts over allowing cross-module repository imports.
 
-## 17. Test tích hợp consumer–provider đúng chiều
+## 17. Properly Directed Consumer–Provider Integration Tests
 
-Test Ordering với Inventory thật có thể dùng bootstrap mode:
+Testing Ordering with real Inventory can use bootstrap mode:
 
 ```java
 // src/test/java/com/example/shop/ordering/OrderingInventoryTests.java
@@ -888,79 +888,79 @@ class OrderingInventoryTests {
 
     @Test
     void placingOrderUsesPublishedInventoryContract() {
-        // Arrange: seed tồn và các dữ liệu Ordering cần.
-        // Act: gọi API Ordering để đặt đơn.
-        // Assert: đơn và tồn đúng trạng thái,
-        //         lỗi hết hàng không tạo đơn sai.
+        // Arrange: seed stock and Ordering prerequisites.
+        // Act: call Ordering API to place an order.
+        // Assert: order and stock reflect valid states,
+        //         out-of-stock errors do not create confirmed orders.
     }
 }
 ```
 
-Đây là **khung cấu hình**, không được coi là test hoàn chỉnh nếu chưa có fixture, API gọi và assertion thật. Nếu Ordering còn phụ thuộc Pricing/Catalog, `DIRECT_DEPENDENCIES` cũng có thể khởi động các module đó theo đồ thị đã khai báo; cần chuẩn bị test infrastructure phù hợp. Không mở rộng mọi test sang `ALL_DEPENDENCIES` chỉ để khỏi thiết kế test double.
+This is a **configuration skeleton**, not a complete test until fixtures, API calls, and assertions are added. If Ordering also depends on Pricing/Catalog, `DIRECT_DEPENDENCIES` may boot those modules per the declared graph; supply appropriate test infrastructure for them. Do not default every test to `ALL_DEPENDENCIES` just to avoid designing test doubles.
 
-### 17.1. Ma trận test cần có
+### 17.1. Essential Test Matrix
 
-| Loại test | Hành vi/ranh giới cần kiểm tra | Dữ liệu/hạ tầng |
+| Test type | Behavior / boundary verified | Data / infrastructure |
 | --- | --- | --- |
-| Architecture | Ordering không import `StockJpaRepository`, không cycle, đúng allowedDependencies | Không cần database |
-| Inventory module | `reserve(...)` trừ tồn đúng và từ chối khi thiếu | DB fixture, migration |
-| Repository slice | Native SQL/JPQL/query và mapping của Inventory | Engine phù hợp |
-| Concurrency | Hai yêu cầu tranh cùng tồn cuối không cùng thành công | PostgreSQL/Testcontainers, transaction riêng |
-| Ordering consumer | Xử lý kết quả và lỗi `InventoryReservations` đúng | Fake/mock cho unit, hoặc Inventory thật khi integration |
-| Transaction | Lỗi giữa update/insert không để state nửa vời | DB thật và commit/rollback |
-| Event | Payload công khai, AFTER_COMMIT, retry/idempotency | Event infrastructure phù hợp |
-| Cross-module reporting | Read model hoặc query contract không phụ thuộc sai schema | Integration/contract test |
+| Architecture | Ordering does not import `StockJpaRepository`, no cycles, valid `allowedDependencies` | No database needed |
+| Inventory module | `reserve(...)` decrements stock properly and rejects shortages | DB fixtures, migrations |
+| Repository slice | Inventory's native SQL/JPQL/queries and mappings | Appropriate engine |
+| Concurrency | Two requests contending for the last unit cannot both succeed | PostgreSQL/Testcontainers, separate transactions |
+| Ordering consumer | Properly handles `InventoryReservations` outcomes and errors | Fakes/mocks for unit tests, or real Inventory for integration |
+| Transaction | Failure between update/insert leaves no partial state | Real DB and commits/rollbacks |
+| Event | Public payloads, `AFTER_COMMIT`, retries/idempotency | Appropriate event infrastructure |
+| Cross-module reporting | Read models or query contracts avoid unintended schema coupling | Integration/contract tests |
 
-**Mục tiêu kiểm thử** quyết định dùng mock, H2 hay PostgreSQL. Mock làm test nghiệp vụ nhanh nhưng không chứng minh SQL; H2 chạy SQL thật nhưng không tương đương hoàn toàn với PostgreSQL; Testcontainers sử dụng engine thật mà vẫn cần migration, fixture và isolation phù hợp.
+The **test goal** determines whether to use mocks, H2, or PostgreSQL. Mocks keep business tests fast without proving SQL; H2 runs real SQL without full parity with PostgreSQL; Testcontainers provides a real engine while still needing migrations, fixtures, and proper isolation.
 
-## 18. Quality gate CI cho quyền truy cập repository
+## 18. CI Quality Gates for Repository Access
 
-Một pipeline có thể được cấu trúc:
+A pipeline can be structured as:
 
 ```text
 Pull request
    |
    +-- Compile + unit tests
-   |     -> Quyết định nghiệp vụ, các lỗi caller xử lý
+   |     -> Business decisions, caller error handling
    |
    +-- ModularityTests
    |     -> ApplicationModules.verify()
-   |     -> Không import internal, không cycle, không vượt allowedDependencies
+   |     -> No internal imports, no cycles, no disallowed dependencies
    |
    +-- API review / ownership check
-   |     -> Không xuất bản JpaRepository, entity hay transaction helper ngoài ý muốn
-   |     -> Kiểm tra SQL/JDBC vượt quyền sở hữu bảng
+   |     -> No unintended exposure of JpaRepository, entities, or transaction helpers
+   |     -> Check SQL/JDBC against table ownership violations
    |
    +-- @ApplicationModuleTest + PostgreSQL/Testcontainers
-   |     -> Migration, query, constraint, transaction, concurrency
+   |     -> Migrations, queries, constraints, transactions, concurrency
    |
    +-- Contract / event / integration tests
-   |     -> Consumer hiểu đúng kết quả/lỗi, listener và read model đúng
+   |     -> Consumers interpret results/errors properly; listeners and read models accurate
    |
-   +-- Các gate bắt buộc đạt → đủ điều kiện xem xét merge
+   +-- Required gates pass → eligible for merge review
 ```
 
-### 18.1. Một số tiêu chí chặn merge
+### 18.1. Merge-Blocking Criteria Examples
 
-- `ApplicationModules.verify()` báo một tham chiếu từ Ordering vào `inventory.internal`.
-- Module mới công bố `JpaRepository` của mình thành API mà không có lý do và review.
-- SQL production của một module ghi bảng do module khác sở hữu.
-- Migration PostgreSQL không chạy trên database sạch hoặc không nâng cấp được dữ liệu cũ ở các tình huống đã xác định.
-- Test concurrent reservation cho phép hai yêu cầu đều thành công khi chỉ còn một đơn vị.
-- API đổi semantics làm consumer không xử lý đúng lỗi hoặc trạng thái.
-- Event listener xử lý lặp tạo tác dụng phụ trùng, hoặc dùng entity nội bộ làm payload.
+- `ApplicationModules.verify()` reports a reference from Ordering into `inventory.internal`.
+- A module newly exposes its `JpaRepository` as an API without justification and review.
+- Production SQL in one module writes to tables owned by another module.
+- PostgreSQL migrations fail on a clean database or fail to upgrade legacy data in defined scenarios.
+- Concurrency tests allow two reservation requests to both succeed when only one unit remains.
+- API semantic changes break consumer error or state handling.
+- Duplicate event deliveries cause duplicate side effects, or payloads expose internal entities.
 
-Nếu dùng Maven, `./mvnw -B test` có thể chạy JUnit gồm bài kiểm tra kiến trúc khi được cấu hình đúng; test dùng container có thể được phân vào stage riêng. Gradle dùng task tương ứng. Phải xác nhận test runner **thực sự phát hiện và chạy test**, kết quả đỏ làm job thất bại và CI có container runtime cho các test cần PostgreSQL.
+With Maven, `./mvnw -B test` can run JUnit suites including architecture tests when configured; container tests can live in a dedicated stage. Gradle uses corresponding tasks. Confirm the test runner **genuinely discovers and runs tests**, failures fail the job, and CI provides a container runtime for PostgreSQL tests.
 
-### 18.2. Đừng tạo “gate chỉ xanh trên giấy”
+### 18.2. Do Not Build “Paper-Only Gates”
 
-Một bài `ModularityTests` bị skip bởi profile/tag hoặc một job integration test được đánh dấu không bắt buộc không thực sự bảo vệ kiến trúc. Tương tự, test dùng mock repository nhưng được đặt tên `RealDatabaseIntegrationTest` không làm nó thành kiểm thử dữ liệu thật.
+A `ModularityTests` skipped by a profile/tag or an integration job marked optional does not actually protect architecture. Likewise, naming a mocked test `RealDatabaseIntegrationTest` does not turn it into real-data verification.
 
-Gate hiệu quả cần **phạm vi rõ, đầu vào xác định, lỗi có thể tái hiện và kết quả gắn với quyết định merge**.
+Effective gates have **clear scope, deterministic inputs, reproducible failures, and direct impact on merge decisions**.
 
-## 19. Bài thực hành: ai được phép dùng repository của ai?
+## 19. Hands-On Exercise: Who May Use Whose Repository?
 
-Ứng dụng đặt vé sự kiện có:
+An event-ticketing application has:
 
 ```text
 booking/
@@ -975,68 +975,68 @@ reporting/
     internal/RevenueReportService.java
 ```
 
-Chính sách nghiệp vụ:
+Business policy:
 
-- `seating` sở hữu ghế, trạng thái khả dụng và invariant **không có hai phiếu giữ hợp lệ cho cùng ghế/suất diễn**.
-- `booking` sở hữu trạng thái đặt/hủy vé, nhưng phải yêu cầu giữ ghế qua Seating.
-- `payment` sở hữu giao dịch thu/hoàn tiền và idempotency.
-- `reporting` cần tổng hợp số vé và doanh thu, không trực tiếp thay đổi các bảng giao dịch.
+- `seating` owns seats, availability, and the invariant **no two valid holds for the same seat/show**.
+- `booking` owns ticket booking/cancellation state, and must request holds through Seating.
+- `payment` owns charge/refund transactions and idempotency.
+- `reporting` aggregates ticket counts and revenue without directly mutating transaction tables.
 
-### 19.1. Các đề xuất cần đánh giá
+### 19.1. Proposals to Evaluate
 
-1. Booking inject `SeatHoldJpaRepository`, kiểm tra ghế rảnh rồi tự insert.
-2. Booking gọi `SeatHolds.hold(...)`, nhận `SeatHoldReceipt`.
-3. Payment import `booking.internal.BookingJpaRepository` để đổi trạng thái vé sau thanh toán.
-4. Reporting gọi `BookingQueries` và `PaymentSummaries` đã được công bố.
-5. Reporting chạy SQL `SELECT` join bảng Booking và Payment vì dashboard có truy vấn nặng.
-6. Booking giữ entity `SeatHoldRow` của Seating bằng `@ManyToOne`.
-7. Payment nghe `BookingPlaced` công khai và lưu yêu cầu thanh toán do Payment sở hữu.
+1. Booking injects `SeatHoldJpaRepository`, checks seat availability, and inserts rows itself.
+2. Booking calls `SeatHolds.hold(...)` and receives `SeatHoldReceipt`.
+3. Payment imports `booking.internal.BookingJpaRepository` to flip ticket status after payment.
+4. Reporting calls published `BookingQueries` and `PaymentSummaries`.
+5. Reporting runs a SQL `SELECT` joining Booking and Payment tables because dashboard queries are heavy.
+6. Booking holds Seating's `SeatHoldRow` entity via `@ManyToOne`.
+7. Payment listens to public `BookingPlaced` events and persists payment requests owned by Payment.
 
-### 19.2. Phương án đối chiếu
+### 19.2. Reference Evaluation
 
-| Đề xuất | Đánh giá | Hướng xử lý |
+| Proposal | Assessment | Recommended action |
 | --- | --- | --- |
-| (1) Inject Seating repository | **Bác bỏ** | Chuyển về command API; Seating bảo vệ race và transaction |
-| (2) Dùng `SeatHolds` | **Phù hợp** | Named interface có contract lỗi/idempotency và test |
-| (3) Payment cập nhật Booking repository | **Bác bỏ** | Thiết kế API/sự kiện công khai để phản hồi trạng thái đúng quyền sở hữu |
-| (4) Reporting dùng query APIs | **Phù hợp** | Chỉ cấp dữ liệu tối thiểu cần cho báo cáo |
-| (5) SQL join read-only | **Cần quyết định có chủ đích** | Đánh giá read model, hiệu năng, quyền DB và schema contract; không được ghi chéo |
-| (6) JPA association tới SeatHoldRow | **Bác bỏ theo thiết kế này** | Giữ `holdId` hoặc snapshot, không phụ thuộc entity nội bộ |
-| (7) Payment lắng nghe event | **Phù hợp nếu semantics đúng** | Named interface công khai, test transaction/retry/idempotency |
+| (1) Inject Seating repository | **Reject** | Route through command API; Seating guards races and transactions |
+| (2) Use `SeatHolds` | **Appropriate** | Named interface with error/idempotency contracts and tests |
+| (3) Payment updates Booking repository | **Reject** | Design public APIs/events to report status while preserving ownership |
+| (4) Reporting uses query APIs | **Appropriate** | Expose only minimal data needed for reports |
+| (5) Read-only SQL join | **Needs deliberate decision** | Evaluate read models, performance, DB privileges, and schema contracts; never cross-write |
+| (6) JPA association to SeatHoldRow | **Reject under this design** | Store `holdId` or snapshot instead of coupling to internal entity |
+| (7) Payment listens to events | **Appropriate if semantics fit** | Public named interface, test transactions/retries/idempotency |
 
-### 19.3. Bài tập code và test
+### 19.3. Coding and Testing Tasks
 
-1. Tạo `seating.api` với `@NamedInterface("api")` và hợp đồng `SeatHolds`.
-2. Khai báo Booking chỉ được phụ thuộc `"seating::api"`.
-3. Viết `ApplicationModules.of(TicketsApplication.class).verify()`.
-4. Cố ý tạo field kiểu `seating.internal.SeatHoldJpaRepository` trong Booking và quan sát kiểm thử kiến trúc; sửa bằng `SeatHolds`.
-5. Viết `@ApplicationModuleTest` cho Seating với PostgreSQL và fixture ghế còn trống/đã giữ.
-6. Test hai transaction cạnh tranh trên cùng một ghế, bảo đảm không có hai phiếu giữ hợp lệ.
-7. Test Booking xử lý lỗi ghế bận mà không tạo booking được coi là đã xác nhận.
-8. Test Payment nhận event hai lần không tạo hai khoản thu.
-9. Đề xuất gate review SQL/reporting nếu dự án vẫn phải cho phép một read-only query trực tiếp.
+1. Create `seating.api` with `@NamedInterface("api")` and the `SeatHolds` contract.
+2. Restrict Booking to depend only on `"seating::api"`.
+3. Write `ApplicationModules.of(TicketsApplication.class).verify()`.
+4. Intentionally add a field of type `seating.internal.SeatHoldJpaRepository` in Booking and observe the architecture test fail; fix it with `SeatHolds`.
+5. Write an `@ApplicationModuleTest` for Seating with PostgreSQL and fixtures for available/held seats.
+6. Test two competing transactions on the same seat, ensuring no two valid holds exist.
+7. Test Booking handling a busy-seat error without creating a confirmed booking.
+8. Test Payment receiving an event twice without creating two charges.
+9. Propose an SQL/reporting review gate if the project must still allow one direct read-only query.
 
-**Tự phản biện:** Nếu một repository `public` có thể import nhưng `verify()` báo sai, hãy sửa **dependency và cách công bố API**, không tắt rule. Nếu `verify()` xanh vì repository nằm ở package gốc module đích, hãy hỏi liệu **bề mặt API đang quá rộng**. Nếu SQL cross-module không bị `verify()` phát hiện, hãy bổ sung kiểm soát dữ liệu thay vì giả định công cụ đã kiểm thử toàn bộ.
+**Self-check:** If a `public` repository is importable yet `verify()` fails, fix the **dependency and API exposure** rather than disabling the rule. If `verify()` passes because the repository sits in the target module's root package, ask whether **the API surface is too wide**. If cross-module SQL slips past `verify()`, add data controls rather than assuming the tool checked everything.
 
-## 20. Checklist trước khi cho một module truy cập dữ liệu module khác
+## 20. Checklist Before Allowing a Module to Access Another Module's Data
 
-- [ ] Xác định **module sở hữu** bảng, entity, repository và invariant.
-- [ ] Mô tả use case khiến caller cần dữ liệu hoặc hành vi đó.
-- [ ] Caller cần **lệnh**, **truy vấn**, **sự kiện** hay **read model**?
-- [ ] Không cho caller inject repository chỉ để “tiện” kiểm tra và cập nhật state.
-- [ ] API công khai trả DTO/value object/kết quả nghiệp vụ, không làm lộ JPA entity/`JpaRepository`.
-- [ ] Repository và persistence mapping được giữ trong package nội bộ của module sở hữu.
-- [ ] Có `@NamedInterface` cho package công bố và `allowedDependencies` phản ánh đúng caller/target.
-- [ ] Tránh phụ thuộc vòng; phân biệt hướng import kiểu sự kiện và hướng sự kiện lúc chạy.
-- [ ] Không dùng JPA association xuyên module tới entity nội bộ khi có thể tham chiếu bằng ID/snapshot.
-- [ ] Mọi SQL/JDBC production được review theo bảng và quyền sở hữu, kể cả không có import Java chéo.
-- [ ] Foreign key hoặc report join xuyên module được quyết định có chủ đích và có kế hoạch migration.
-- [ ] `ApplicationModules.verify()` có trong CI và thất bại khi import nội bộ/chu trình sai.
-- [ ] `@ApplicationModuleTest` gọi qua API module, không bypass repository để chứng minh contract.
-- [ ] Những query/migration/transaction quan trọng có test trên database production-type.
-- [ ] Concurrency tests bảo vệ invariant; test không dùng transaction bao ngoài làm sai kết luận.
-- [ ] Consumer contract tests bảo vệ lỗi và kết quả khi module đích thay persistence implementation.
-- [ ] Event/integration tests kiểm tra payload, commit, retry và idempotency.
-- [ ] Quality gate bắt buộc được test runner thực thi và tác động đến quyết định merge.
+- [ ] Identify the **owning module** for tables, entities, repositories, and invariants.
+- [ ] Describe the use case requiring that data or behavior.
+- [ ] Does the caller need a **command**, **query**, **event**, or **read model**?
+- [ ] Never let callers inject another module's repository merely for “convenience” in checking and updating state.
+- [ ] Public APIs return DTOs/value objects/domain results rather than leaking JPA entities/`JpaRepository`.
+- [ ] Repositories and persistence mappings reside inside the owning module's internal packages.
+- [ ] Use `@NamedInterface` on exposed packages and ensure `allowedDependencies` matches caller/target intent.
+- [ ] Avoid dependency cycles; distinguish compile-time event type imports from runtime event direction.
+- [ ] Avoid cross-module JPA associations to internal entities when referencing by ID/snapshot suffices.
+- [ ] Review all production SQL/JDBC statements for table ownership, even without cross-module Java imports.
+- [ ] Decide cross-module foreign keys or reporting joins intentionally with migration plans.
+- [ ] Run `ApplicationModules.verify()` in CI and fail builds on internal imports or cycles.
+- [ ] `@ApplicationModuleTest` calls through module APIs instead of bypassing repositories when verifying contracts.
+- [ ] Critical queries/migrations/transactions are tested on a production-type database.
+- [ ] Concurrency tests enforce invariants without wrapping tests in transactions that skew results.
+- [ ] Consumer contract tests protect errors and outcomes when the target module swaps persistence implementations.
+- [ ] Event/integration tests verify payloads, commits, retries, and idempotency.
+- [ ] Mandatory quality gates actually execute in the test runner and govern merge decisions.
 
-**Ghi nhớ:** **Quyền sở hữu repository là ranh giới của quyết định nghiệp vụ, không chỉ là vị trí của một interface Java.** Module tiêu thụ chỉ nên yêu cầu hành vi hoặc thông tin thông qua hợp đồng công khai; module sở hữu giữ quyền cập nhật dữ liệu và bảo vệ invariant. Dùng Spring Modulith để phát hiện phụ thuộc kiểu sai, kết hợp kiểm thử database thật và review các đường SQL/JPA ẩn, rồi đưa chúng vào CI để thay đổi schema hoặc implementation không âm thầm phá ranh giới giữa các module.
+**Takeaway:** **Repository ownership defines the boundary of business decisions, not merely the location of a Java interface.** Consuming modules should request behaviors or data through published contracts; owning modules retain write authority and protect invariants. Use Spring Modulith to catch invalid type dependencies, combine real-database tests with reviews of hidden SQL/JPA paths, and enforce them in CI so schema or implementation changes never silently erode module boundaries.

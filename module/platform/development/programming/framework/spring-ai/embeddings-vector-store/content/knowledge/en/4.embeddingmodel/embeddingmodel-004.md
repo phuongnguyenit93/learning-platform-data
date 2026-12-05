@@ -1,26 +1,26 @@
-# EmbeddingOptions và sự khác nhau giữa tùy chọn mặc định với từng yêu cầu
+# EmbeddingOptions and the Difference Between Default and Per-Request Options
 
-Một ứng dụng Spring AI thường tạo embedding cho rất nhiều tài liệu và câu hỏi. Trong phần lớn trường hợp, ứng dụng muốn mọi lần gọi đều dùng cùng một mô hình và cùng quy tắc biểu diễn vector. Tuy nhiên, đôi khi một luồng xử lý cần truyền tùy chọn riêng cho một yêu cầu, chẳng hạn chọn model hoặc số chiều embedding mà provider hỗ trợ. Spring AI biểu diễn các thiết lập này qua `EmbeddingOptions` và các lớp tùy chọn chuyên biệt của từng nhà cung cấp.
+A Spring AI application typically generates embeddings for many documents and queries. In most cases, the application wants every call to use the same model and the same vector representation rules. However, sometimes a pipeline needs to pass custom options for a single request, such as selecting a model or output embedding dimensionality supported by the provider. Spring AI expresses these settings via `EmbeddingOptions` and provider-specific option classes.
 
-Trong module **SPRING_AI_EMBEDDINGS_VECTOR_STORE**, việc hiểu rõ tùy chọn mặc định và tùy chọn theo từng yêu cầu giúp cấu hình `EmbeddingModel` có chủ đích, kiểm soát hành vi khi gọi API và giữ dữ liệu embedding tương thích với `VectorStore`. Một thay đổi nhỏ như đổi model hoặc số chiều có thể làm thay đổi không gian vector và ảnh hưởng đến toàn bộ dữ liệu đã lập chỉ mục.
+In the **SPRING_AI_EMBEDDINGS_VECTOR_STORE** module, understanding default options versus per-request options helps you configure `EmbeddingModel` intentionally, control API call behavior, and keep embedding data compatible with `VectorStore`. A small change such as switching models or dimensions can alter the vector space and affect all indexed data.
 
-## 1. EmbeddingOptions là gì?
+## 1. What Is EmbeddingOptions?
 
-`EmbeddingOptions` là abstraction mô tả những tùy chọn được dùng khi yêu cầu một mô hình tạo embedding. Nó giúp Spring AI truyền các thiết lập liên quan đến quá trình embedding qua API chung. Những thuộc tính phổ biến có thể gồm tên model và số chiều đầu ra; các thuộc tính thực tế phụ thuộc vào abstraction và provider cụ thể.
+`EmbeddingOptions` is the abstraction describing the options used when requesting a model to generate embeddings. It enables Spring AI to pass settings related to the embedding process through a common API. Common properties may include the model name and output dimensions; the actual properties depend on the specific abstraction and provider.
 
-Một số nhà cung cấp có lớp options riêng, mở rộng hoặc bổ sung các tham số mà API của họ hỗ trợ. Ví dụ, tích hợp OpenAI có thể cung cấp `OpenAiEmbeddingOptions` để biểu diễn model, dimensions và các trường riêng của API. Các provider khác có thể có kiểu options và tập thuộc tính khác nhau.
+Some providers offer their own options class, extending or adding parameters supported by their API. For example, the OpenAI integration provides `OpenAiEmbeddingOptions` to represent model, dimensions, and API-specific fields. Other providers may have different option types and property sets.
 
-Cần phân biệt ba khái niệm:
+Distinguish three concepts:
 
-- **`EmbeddingModel`:** thành phần thực hiện yêu cầu embedding và trả về kết quả.
-- **`EmbeddingOptions`:** tập tùy chọn được truyền cùng yêu cầu, ở mức abstraction chung.
-- **Provider-specific options:** tùy chọn chuyên biệt của một integration, dùng khi cần điều khiển khả năng riêng của nhà cung cấp.
+- **`EmbeddingModel`:** the component that executes embedding requests and returns results.
+- **`EmbeddingOptions`:** the set of options passed with a request at the general abstraction level.
+- **Provider-specific options:** specialized options for an integration, used when controlling provider-specific capabilities.
 
-`EmbeddingOptions` không phải là nơi lưu nội dung văn bản và cũng không phải cấu hình của kho vector. Nội dung được gửi đến `EmbeddingModel`; tùy chọn quyết định cách provider xử lý yêu cầu; vector trả về sau đó mới được ứng dụng đưa vào `VectorStore` hoặc sử dụng trong bước tiếp theo.
+`EmbeddingOptions` is not where text content is stored, nor is it the configuration of the vector store. Content is sent to `EmbeddingModel`; options determine how the provider processes the request; the returned vectors are then passed by the application into `VectorStore` or used in subsequent steps.
 
-## 2. Tùy chọn mặc định của EmbeddingModel
+## 2. Default EmbeddingModel Options
 
-Tùy chọn mặc định là thiết lập mà ứng dụng muốn áp dụng cho các lần gọi embedding thông thường. Trong Spring Boot, các giá trị này thường được cấu hình trong namespace của provider đang sử dụng. Ví dụ với OpenAI:
+Default options are the settings an application intends to apply to ordinary embedding calls. In Spring Boot, these values are typically configured under the active provider's namespace. For example, with OpenAI:
 
 ```yaml
 spring:
@@ -32,17 +32,17 @@ spring:
         dimensions: 1536
 ```
 
-Trong ví dụ dành cho Spring AI 2.x, model và dimensions là lựa chọn mặc định cho tích hợp OpenAI. Với Spring AI 1.x, các property này thường nằm dưới `spring.ai.openai.embedding.options`, chẳng hạn `spring.ai.openai.embedding.options.model` và `spring.ai.openai.embedding.options.dimensions`. Khi nâng cấp lên 2.x, cấu trúc property đã được chuyển lên `spring.ai.openai.embedding.model` và `spring.ai.openai.embedding.dimensions`; hãy kiểm tra upgrade notes của đúng phiên bản trước khi đổi cấu hình. Nếu provider hoặc model không hỗ trợ chọn số chiều, không thể ép thay đổi kích thước đầu ra chỉ bằng cách thêm một property.
+In this Spring AI 2.x example, `model` and `dimensions` are the default choices for the OpenAI integration. In Spring AI 1.x, these properties typically resided under `spring.ai.openai.embedding.options`, such as `spring.ai.openai.embedding.options.model` and `spring.ai.openai.embedding.options.dimensions`. When upgrading to 2.x, the property structure moved to `spring.ai.openai.embedding.model` and `spring.ai.openai.embedding.dimensions`; check the upgrade notes for your exact version before changing configuration. If a provider or model does not support choosing dimensionality, you cannot force a different output size simply by adding a property.
 
-Khi ứng dụng gọi phương thức đơn giản như `embeddingModel.embed(text)` hoặc `embeddingModel.embed(documents)`, Spring AI tạo request với options rỗng ở mức lời gọi tắt; implementation của provider áp dụng cấu hình mặc định của model. Đây là lựa chọn phù hợp với pipeline nạp tài liệu và truy vấn thông thường, nơi mọi vector cần được tạo theo cùng một cấu hình.
+When the application calls a simple method such as `embeddingModel.embed(text)` or `embeddingModel.embed(documents)`, Spring AI creates a request with empty call-level options; the provider implementation applies the model's default configuration. This is the right approach for standard document ingestion and query pipelines, where all vectors must be generated under the same configuration.
 
-Tùy chọn mặc định nên được xem là một phần của cấu hình triển khai. Khi thay model hoặc dimensions, cần đánh giá tác động tới vector đã lưu, schema của backend và kết quả truy xuất. Vì thế, nên quản lý những thay đổi này như một thay đổi phiên bản của embedding pipeline thay vì chỉnh một giá trị tùy ý trong môi trường đang chạy.
+Default options should be treated as part of deployment configuration. When changing the model or dimensions, evaluate the impact on stored vectors, backend schema, and retrieval results. Therefore, manage these changes as versioned updates to the embedding pipeline rather than arbitrarily tweaking values in a running environment.
 
-## 3. Tùy chọn riêng cho từng yêu cầu
+## 3. Per-Request Options
 
-Spring AI cho phép truyền options cùng một `EmbeddingRequest`. Khi đó, yêu cầu chứa nội dung cần embedding và tập tùy chọn áp dụng cho lần gọi đó. Với tích hợp OpenAI, runtime options trong request có thể ghi đè các giá trị mặc định của model. Cách này hữu ích khi một ứng dụng có nhiều luồng embedding, cần thử nghiệm model khác nhau hoặc cần sử dụng khả năng riêng của provider trong một tác vụ cụ thể.
+Spring AI allows passing options alongside an `EmbeddingRequest`. In that case, the request carries the content to embed and the set of options applicable to that specific call. With the OpenAI integration, runtime options in the request can override default model values. This is useful when an application has multiple embedding flows, needs to experiment with different models, or needs provider-specific capabilities for a particular task.
 
-Ví dụ khái quát với API options của OpenAI:
+A general example using OpenAI's options API:
 
 ```java
 import java.util.List;
@@ -51,7 +51,7 @@ import org.springframework.ai.embedding.EmbeddingRequest;
 import org.springframework.ai.embedding.EmbeddingResponse;
 import org.springframework.ai.openai.OpenAiEmbeddingOptions;
 
-String text = "Tài liệu hướng dẫn sử dụng kho vector.";
+String text = "Vector store usage guide documentation.";
 
 var requestOptions = OpenAiEmbeddingOptions.builder()
     .model("text-embedding-3-small")
@@ -66,113 +66,113 @@ EmbeddingRequest request = new EmbeddingRequest(
 EmbeddingResponse response = embeddingModel.call(request);
 ```
 
-Đoạn mã minh họa hình dạng của một yêu cầu có options riêng. Package và tên builder ở đây theo tích hợp OpenAI; API cụ thể vẫn cần được xác nhận theo phiên bản Spring AI đang dùng. Trong ứng dụng thực tế, `embeddingModel` là bean được inject và cấu hình bằng Spring.
+This snippet illustrates the shape of a request with custom options. The package and builder names here follow the OpenAI integration; exact API details should still be confirmed against the Spring AI version in use. In real applications, `embeddingModel` is a Spring-configured and injected bean.
 
-Khi cần dùng options mặc định, gọi API đơn giản thường ngắn gọn hơn. Khi cần tùy chọn theo yêu cầu, tạo `EmbeddingRequest` rõ ràng để người đọc thấy model hoặc tham số nào được áp dụng. Không nên xây dựng một request riêng cho mọi đoạn văn nếu tất cả đều dùng cùng một cấu hình mặc định; điều đó làm tăng mã cần quản lý mà không đem lại lợi ích.
+When default options suffice, calling the simpler API is more concise. When per-request options are needed, construct `EmbeddingRequest` explicitly so readers can see which model or parameters are applied. Do not build a custom request for every paragraph if they all share the same default configuration; that adds code to maintain without providing any benefit.
 
-## 4. So sánh mặc định và theo từng yêu cầu
+## 4. Comparing Default and Per-Request Options
 
-| Khía cạnh | Tùy chọn mặc định | Tùy chọn theo từng yêu cầu |
+| Aspect | Default Options | Per-Request Options |
 |---|---|---|
-| Phạm vi | Áp dụng cho các lần gọi thông thường của model/integration đã cấu hình | Gắn với một `EmbeddingRequest` cụ thể |
-| Nơi khai báo | Cấu hình ứng dụng, thường là `application.yml` hoặc profile | Khi tạo request trong mã ứng dụng |
-| Cách gọi thường gặp | `embeddingModel.embed(text)` | `embeddingModel.call(request)` |
-| Mục đích | Giữ hành vi nhất quán cho pipeline chính | Điều khiển một luồng hoặc yêu cầu đặc biệt |
-| Quản lý thay đổi | Theo cấu hình môi trường và phiên bản pipeline | Theo logic tạo request và khả năng provider hỗ trợ |
-| Rủi ro chính | Thay đổi có thể ảnh hưởng hàng loạt lần gọi và dữ liệu mới | Có thể tạo vector khác cấu hình của index hiện tại hoặc gây khó theo dõi nếu dùng tùy tiện |
+| Scope | Applies to standard calls of the configured model/integration | Bound to a specific `EmbeddingRequest` |
+| Where declared | Application configuration, usually `application.yml` or profiles | When constructing the request in application code |
+| Typical invocation | `embeddingModel.embed(text)` | `embeddingModel.call(request)` |
+| Purpose | Keep behavior consistent for the main pipeline | Control a special flow or individual request |
+| Change management | Via environment configuration and pipeline versioning | Via request-building logic and provider-supported capabilities |
+| Primary risk | Changes can affect bulk calls and newly ingested data | Can produce vectors incompatible with the current index or hinder traceability if used indiscriminately |
 
-Không nên hiểu tùy chọn theo yêu cầu luôn ghi đè mọi giá trị mặc định theo cùng một quy tắc cho tất cả provider. Tích hợp OpenAI công bố cơ chế runtime options để ghi đè cấu hình mặc định; các integration khác có thể hỗ trợ tập trường hoặc quy tắc hợp nhất khác nhau. Hãy kiểm tra tài liệu và thử nghiệm đúng provider, nhất là khi chỉ truyền một phần options.
+Do not assume per-request options always override every default value under the exact same rules across all providers. The OpenAI integration documents a runtime-options mechanism that overrides default configuration; other integrations may support different field sets or merging rules. Check the documentation and test the specific provider, especially when passing only partial options.
 
-Để tránh mơ hồ, nếu một request cần model hoặc dimensions cụ thể, hãy khai báo rõ các giá trị quan trọng trong request. Không dựa vào giả định rằng trường bị bỏ trống chắc chắn kế thừa từ cấu hình mặc định, trừ khi tài liệu của integration xác nhận hành vi đó.
+To avoid ambiguity, if a request requires a specific model or dimensionality, declare the critical values explicitly in the request. Do not rely on the assumption that an omitted field will definitely inherit from default configuration unless the integration's documentation confirms that behavior.
 
-## 5. Các loại tùy chọn thường gặp
+## 5. Common Option Types
 
 ### Model
 
-Model xác định mô hình tạo embedding. Những model khác nhau có thể khác về ngôn ngữ hỗ trợ, chất lượng, độ trễ, giới hạn đầu vào, chi phí và không gian vector. Tên model thường là thuộc tính quan trọng nhất cần quản lý ổn định trong pipeline.
+`Model` specifies the embedding model. Different models vary in supported languages, quality, latency, input limits, cost, and vector space. The model name is usually the most important attribute to keep stable across the pipeline.
 
-Khi nạp tài liệu, model dùng để tạo vector phải tương thích với model dùng để biến câu hỏi thành vector truy vấn. Nếu hai phía dùng model khác nhau, khoảng cách vector có thể không còn mang ý nghĩa phù hợp, kể cả khi số chiều đầu ra bằng nhau.
+During document ingestion, the model used to generate vectors must be compatible with the model used to turn questions into query vectors. If the two sides use different models, vector distances may lose meaningfulness even when output dimensions are equal.
 
 ### Dimensions
 
-Dimensions là số phần tử trong vector embedding. Một số API cho phép yêu cầu số chiều đầu ra trong một tập giá trị được hỗ trợ. Số chiều ảnh hưởng trực tiếp đến kích thước lưu trữ, bộ nhớ chỉ mục và khả năng tương thích với cột vector của backend.
+`Dimensions` specifies the number of elements in an embedding vector. Some APIs allow requesting an output dimensionality from a supported set of values. Dimensionality directly affects storage size, index memory, and compatibility with the backend's vector column.
 
-Với OpenAI, tùy chọn `dimensions` chỉ được hỗ trợ bởi các model thuộc dòng `text-embedding-3` trở lên. Không nên mặc định property này có tác dụng với mọi model embedding.
+With OpenAI, the `dimensions` option is only supported by models in the `text-embedding-3` family and newer. Do not assume this property works with every embedding model.
 
-Ví dụ, nếu cột PGvector được tạo cho vector 1536 chiều thì vector 1024 chiều không thể ghi vào cột đó như thể chúng cùng cấu trúc. Nếu provider hỗ trợ giảm số chiều, phải cấu hình schema và index tương ứng, đồng thời tạo embedding cho dữ liệu theo đúng số chiều đã chọn.
+For example, if a PGvector column was created for 1536-dimensional vectors, 1024-dimensional vectors cannot be written into that column as if they had the same structure. If a provider supports reducing dimensions, the schema and index must be configured accordingly, and data must be embedded using that exact chosen dimensionality.
 
-### Thuộc tính riêng của provider
+### Provider-Specific Properties
 
-Provider có thể hỗ trợ các tham số bổ sung như encoding format, user identifier, input type, task type, deployment hoặc endpoint. Những thuộc tính này không nhất thiết tồn tại trong `EmbeddingOptions` chung. Chỉ sử dụng chúng khi integration đang dùng công khai hỗ trợ và tài liệu xác nhận ý nghĩa.
+Providers may support additional parameters such as encoding format, user identifier, input type, task type, deployment, or endpoint. These properties do not necessarily exist in the generic `EmbeddingOptions`. Use them only when the integration in use publicly supports them and the documentation confirms their semantics.
 
-Không đưa property riêng của một provider vào cấu hình chung của ứng dụng chỉ vì nó hữu ích trong một tình huống. Nếu ứng dụng cần chuyển đổi provider, hãy giữ phần logic nghiệp vụ độc lập và đặt tham số riêng ở cấu hình hoặc adapter của integration tương ứng.
+Do not place a provider-specific property into shared application configuration merely because it is useful in one scenario. If the application needs to switch providers, keep business logic independent and place provider-specific parameters inside the corresponding integration's configuration or adapter.
 
-## 6. Batch và tính nhất quán giữa các lần gọi
+## 6. Batching and Consistency Across Calls
 
-Embedding thường được tạo theo lô để giảm số lần gọi mạng và tận dụng giới hạn batch của provider. Một yêu cầu có thể chứa nhiều đoạn văn bản; provider trả về một embedding tương ứng cho mỗi phần tử đầu vào. Khi dùng batch, cần đảm bảo ánh xạ giữa văn bản đầu vào và kết quả trả về được giữ đúng thứ tự theo hợp đồng API.
+Embeddings are commonly generated in batches to reduce network round-trips and take advantage of provider batch limits. A single request can contain multiple text segments; the provider returns one corresponding embedding for each input element. When batching, ensure the mapping between input texts and returned results preserves ordering per the API contract.
 
-Batch size cần căn cứ vào giới hạn số phần tử, tổng token, kích thước payload, timeout và rate limit của provider. Batch quá lớn có thể bị từ chối hoặc tăng thời gian chờ; batch quá nhỏ làm tăng số lần gọi và overhead. Những giới hạn này là đặc tính của provider và model, không thể suy ra chỉ từ `EmbeddingOptions` chung.
+Batch size should be based on element count limits, total tokens, payload size, timeouts, and provider rate limits. Oversized batches can be rejected or increase wait times; undersized batches increase call count and overhead. These limits are characteristics of the provider and model and cannot be inferred from generic `EmbeddingOptions` alone.
 
-Trong một pipeline nhất quán, nên cố định model và dimensions cho từng tập dữ liệu/index. Nếu có nhiều model phục vụ các mục đích khác nhau, nên tách index hoặc namespace và lưu thông tin phiên bản pipeline trong metadata hay hệ thống quản lý dữ liệu. Cách làm này giúp biết vector được tạo từ model nào, cấu hình nào và có thể tái tạo khi cần.
+In a consistent pipeline, pin the model and dimensions for each dataset/index. If multiple models serve different purposes, separate indices or namespaces and store pipeline version details in metadata or your data management system. This makes it clear which model and configuration generated each vector and enables regeneration when needed.
 
-## 7. Kết hợp options với VectorStore
+## 7. Combining Options with VectorStore
 
-`EmbeddingModel` chịu trách nhiệm tạo vector; `VectorStore` chịu trách nhiệm lưu và truy xuất vector cùng tài liệu/metadata. Hai thành phần có liên hệ qua số chiều và không gian embedding. `VectorStore` không tự biết một vector được tạo bằng model hay options nào nếu ứng dụng không quản lý thông tin đó.
+`EmbeddingModel` is responsible for generating vectors; `VectorStore` is responsible for storing and retrieving vectors alongside documents/metadata. The two components are linked through dimensionality and the embedding space. `VectorStore` does not automatically know which model or options produced a vector unless the application manages that metadata.
 
-Luồng nạp dữ liệu và truy vấn cần dùng cấu hình embedding tương thích:
+The ingestion and query flows must use compatible embedding configurations:
 
 ```mermaid
 flowchart TD
-    A[Cấu hình model và dimensions] --> B[EmbeddingModel]
-    B --> C[Vector của tài liệu]
+    A[Model and dimensions configuration] --> B[EmbeddingModel]
+    B --> C[Document vector]
     C --> D[VectorStore]
-    E[Câu hỏi người dùng] --> F[EmbeddingModel với cấu hình tương thích]
-    F --> G[Vector truy vấn]
+    E[User question] --> F[EmbeddingModel with compatible configuration]
+    F --> G[Query vector]
     G --> D
-    D --> H[Kết quả tìm kiếm]
+    D --> H[Search results]
 ```
 
-Giả sử hệ thống đã lưu một triệu đoạn tài liệu bằng `text-embedding-3-small` với 1536 dimensions. Nếu một request đột ngột tạo vector truy vấn bằng model khác hoặc dùng dimensions khác, kết quả tìm kiếm có thể sai về ngữ nghĩa hoặc không tương thích về cấu trúc. Cần giữ cùng cấu hình embedding cho dữ liệu trong cùng index, hoặc chủ động chuyển đổi toàn bộ pipeline và dữ liệu sang một phiên bản mới.
+Suppose the system has stored one million document chunks using `text-embedding-3-small` with 1536 dimensions. If a request suddenly generates a query vector with a different model or different dimensions, search results may be semantically wrong or structurally incompatible. Keep the same embedding configuration for all data within the same index, or intentionally migrate the entire pipeline and data to a new version.
 
-Khi thay đổi model hoặc dimensions, một quy trình chuyển đổi có kiểm soát thường gồm:
+When changing models or dimensions, a controlled migration workflow typically includes:
 
-1. Chọn model và dimensions mới; kiểm tra giới hạn, chất lượng, chi phí và khả năng hỗ trợ của provider.
-2. Tạo index hoặc vùng lưu trữ mới có schema phù hợp.
-3. Tạo lại embedding cho dữ liệu nguồn bằng cấu hình mới và nạp vào index mới.
-4. Chạy bộ câu hỏi đánh giá, so sánh chất lượng truy xuất, độ trễ và chi phí.
-5. Chuyển luồng truy vấn sang index mới sau khi xác minh; lưu lại phiên bản cấu hình để có thể truy vết.
+1. Select the new model and dimensions; verify limits, quality, cost, and provider support.
+2. Create a new index or storage area with the appropriate schema.
+3. Re-embed source data with the new configuration and ingest it into the new index.
+4. Run an evaluation question set, comparing retrieval quality, latency, and cost.
+5. Switch the query flow to the new index after verification; record the configuration version for traceability.
 
-## 8. Thực hành chọn phạm vi options
+## 8. Choosing the Right Option Scope in Practice
 
-Hãy ưu tiên tùy chọn mặc định khi toàn bộ ứng dụng dùng một model và một kích thước vector cho cùng tập dữ liệu. Cách này giúp cấu hình đơn giản, dễ quan sát và tránh vô tình tạo ra các nhóm vector không tương thích.
+Prefer default options when the entire application uses one model and one vector size for the same dataset. This keeps configuration simple, observable, and prevents accidentally creating incompatible groups of vectors.
 
-Chỉ truyền options theo từng yêu cầu khi có lý do rõ ràng, ví dụ:
+Pass per-request options only when there is a clear reason, for example:
 
-- Một tác vụ thử nghiệm cần so sánh hai model trên cùng tập câu hỏi.
-- Một luồng độc lập dùng model khác và lưu kết quả sang index riêng.
-- Một provider cho phép chọn dimensions theo request và ứng dụng đã thiết kế schema tương ứng.
-- Một integration hỗ trợ thuộc tính riêng cần thiết cho một loại dữ liệu cụ thể.
+- An experimental task comparing two models on the same set of questions.
+- An independent pipeline using a different model and writing results to a separate index.
+- A provider allowing per-request dimensions selection where the application has designed schemas accordingly.
+- An integration supporting a specialized property required for a specific data type.
 
-Nếu ứng dụng chạy nhiều model, hãy làm rõ model nào phục vụ nạp dữ liệu, model nào phục vụ truy vấn và index nào tương ứng. Có thể đóng gói lựa chọn này trong các service hoặc bean được đặt tên rõ ràng thay vì truyền options tùy ý ở nhiều nơi trong mã nguồn.
+If the application runs multiple models, make explicit which model serves ingestion, which serves querying, and which index each maps to. You can encapsulate these choices in clearly named services or beans rather than scattering ad-hoc options throughout the codebase.
 
-## 9. Kiểm tra và chẩn đoán
+## 9. Verification and Diagnostics
 
-Khi cấu hình embedding, nên kiểm tra các điểm sau:
+When configuring embeddings, check the following:
 
-1. Xác nhận model ID và provider đang được sử dụng ở môi trường hiện tại.
-2. Ghi nhận dimensions thực tế từ kết quả embedding và so sánh với schema của `VectorStore`.
-3. Thử gọi phương thức dùng mặc định, sau đó thử request có options riêng để xác nhận integration áp dụng các giá trị như mong đợi.
-4. Kiểm tra giới hạn input, batch size, rate limit, timeout và cách xử lý lỗi của provider.
-5. Đảm bảo tài liệu và câu hỏi truy vấn dùng cùng cấu hình embedding cho một index.
-6. Đánh giá chất lượng truy xuất bằng tập câu hỏi có kết quả mong đợi, thay vì chỉ xác nhận API trả về vector thành công.
+1. Confirm the active model ID and provider in the current environment.
+2. Observe actual dimensions from embedding results and compare them against the `VectorStore` schema.
+3. Test calling a method using default options, then test a request with explicit options to confirm the integration applies values as expected.
+4. Check input limits, batch size, rate limits, timeouts, and provider error handling.
+5. Ensure documents and query questions use the same embedding configuration for a given index.
+6. Evaluate retrieval quality using a test set of questions with expected results rather than only checking that the API returns vectors successfully.
 
-Một số lỗi thường gặp gồm model ID không hợp lệ, provider không hỗ trợ dimensions yêu cầu, thiếu credential, vượt giới hạn batch hoặc vector có số chiều khác schema. Nếu request-level options không có tác dụng như dự kiến, kiểm tra xem phương thức đang gọi có nhận `EmbeddingRequest` hay chỉ sử dụng default options, đồng thời xác nhận implementation có hỗ trợ trường đó hay không.
+Common errors include invalid model IDs, providers not supporting the requested dimensions, missing credentials, exceeding batch limits, or vectors having a different dimensionality than the schema. If request-level options do not take effect as expected, check whether the method being called accepts an `EmbeddingRequest` or only uses default options, and verify that the implementation supports that field.
 
-## 10. Kết luận
+## 10. Conclusion
 
-`EmbeddingOptions` mô tả cách một yêu cầu tạo embedding được thực hiện. Tùy chọn mặc định phù hợp với pipeline chính cần tính nhất quán và thường được khai báo trong cấu hình provider của Spring Boot. Tùy chọn theo từng yêu cầu được truyền qua `EmbeddingRequest` khi một luồng cần hành vi riêng và provider hỗ trợ. Dù chọn cách nào, model và dimensions phải nhất quán giữa bước nạp tài liệu, bước tạo vector truy vấn và schema của `VectorStore`. Quản lý options có phiên bản và đánh giá trước khi thay đổi giúp hệ thống tìm kiếm ngữ nghĩa duy trì chất lượng, khả năng tương thích và chi phí dự đoán được.
+`EmbeddingOptions` describes how an embedding generation request is executed. Default options suit primary pipelines requiring consistency and are typically declared in Spring Boot provider configuration. Per-request options are passed through `EmbeddingRequest` when a flow needs distinct behavior and the provider supports it. Either way, model and dimensions must remain consistent across document ingestion, query vector generation, and the `VectorStore` schema. Versioning options and evaluating before making changes helps semantic search systems maintain quality, compatibility, and predictable costs.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring AI Embeddings Model API](https://docs.spring.io/spring-ai/reference/api/embeddings.html)
 - [Spring AI OpenAI Embeddings](https://docs.spring.io/spring-ai/reference/api/embeddings/openai-embeddings.html)

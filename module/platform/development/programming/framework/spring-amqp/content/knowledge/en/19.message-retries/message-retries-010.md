@@ -1,157 +1,157 @@
-# RepublishMessageRecovererWithConfirms và độ tin cậy khi chuyển lỗi
+# `RepublishMessageRecovererWithConfirms` and Reliability When Forwarding Errors
 
-Một listener Spring AMQP đọc sự kiện `order.created`, gọi dịch vụ nghiệp vụ và gặp lỗi liên tiếp. Sau số lần retry cho phép, ứng dụng muốn đưa message vào một **error queue** để điều tra hoặc xử lý sau. Thao tác tưởng đơn giản:
+A Spring AMQP listener reads an `order.created` event, invokes a business service, and hits consecutive failures. After exhausting allowed retries, the application wants to send the message to an **error queue** for investigation or later processing. An operation that looks simple:
 
 ```java
 rabbitTemplate.send("orders.error.exchange", "order.failed", failedMessage);
 ```
 
-lại có một rủi ro: lời gọi publish trả về **không chứng minh broker đã nhận và định tuyến message lỗi thành công**. Nếu consumer ACK bản gốc ngay lúc đó, trong khi bản sao gửi tới error queue chưa tới nơi, message có thể bị mất khỏi cả hai luồng.
+carries a real risk: the send call returning **does not prove the broker received and routed the failed message successfully**. If the consumer ACKs the original right then while the copy sent to the error queue never arrived, the message can be lost from both paths.
 
-Spring AMQP cung cấp **`RepublishMessageRecovererWithConfirms`** để giảm rủi ro này: sau khi chính sách retry cạn, recoverer **republish** message lỗi và **đợi publisher confirmation** trước khi hoàn tất. Với `ConfirmType.CORRELATED`, nó còn kiểm tra publisher return để phát hiện message **không route được**. Tuy nhiên, **republish và ACK message gốc vẫn không phải một transaction nguyên tử**; phải thiết kế cả nhánh thành công, thất bại và kết quả không chắc chắn.
+Spring AMQP provides **`RepublishMessageRecovererWithConfirms`** to reduce this risk: once the retry policy exhausts, the recoverer **republishes** the failed message and **waits for publisher confirmation** before completing. With `ConfirmType.CORRELATED`, it also checks publisher returns to detect **unroutable** messages. However, **republish and ACKing the original message still do not form an atomic transaction**; you must design for success, failure, and uncertain outcomes.
 
-Bài thuộc chương **Thử lại thông điệp** của module **SPRING_AMQP**: học cách xây dựng xử lý bất đồng bộ tin cậy bằng `RabbitTemplate`, `@RabbitListener`, exchange, queue, binding, publisher confirms/returns, consumer ACK, retry, dead-letter, transaction và giám sát. Chủ đề xuyên suốt là **độ tin cậy khi chuyển message lỗi sau khi retry hết lượt**.
+This lesson belongs to the **Message Retries** chapter of the **SPRING_AMQP** module: learn how to build reliable asynchronous processing using `RabbitTemplate`, `@RabbitListener`, exchanges, queues, bindings, publisher confirms/returns, consumer ACKs, retries, dead-lettering, transactions, and monitoring. The central theme is **reliability when forwarding failed messages after retries exhaust**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt broker dead-lettering với việc ứng dụng chủ động republish message lỗi.
-2. Giải thích vai trò của `MessageRecoverer`, stateless retry interceptor và `RepublishMessageRecovererWithConfirms`.
-3. Phân biệt xác nhận `SIMPLE`, `CORRELATED`, publisher ACK/NACK, publisher return và timeout.
-4. Dự đoán điều gì xảy ra với **delivery ban đầu** khi republish có hoặc không có confirm.
-5. Tạo Spring Boot demo chuyển message thất bại sang error queue có publisher confirms và một queue fallback.
-6. Nhận biết các **cửa sổ lỗi** có thể gây mất message hoặc message trùng.
-7. Thiết kế observability, idempotency, outbox, retry giới hạn và quy trình replay có kiểm soát.
+1. Distinguish broker dead-lettering from application-driven republishing of failed messages.
+2. Explain the roles of `MessageRecoverer`, stateless retry interceptors, and `RepublishMessageRecovererWithConfirms`.
+3. Distinguish `SIMPLE` vs. `CORRELATED` confirms, publisher ACK/NACK, publisher returns, and timeouts.
+4. Predict what happens to the **original delivery** when republishing with or without confirms.
+5. Build a Spring Boot demo forwarding failed messages to an error queue with publisher confirms and a fallback queue.
+6. Recognize **failure windows** that can cause message loss or duplicates.
+7. Design observability, idempotency, outboxes, bounded retries, and controlled replay workflows.
 
-## 1. Ba giai đoạn: xử lý, thử lại, phục hồi
+## 1. Three Phases: Processing, Retrying, Recovering
 
-Một luồng tiêu thụ thường có các giai đoạn:
+A consumption pipeline typically has three phases:
 
-1. **Receive:** RabbitMQ giao message qua queue/consumer đến listener container.
-2. **Retry:** handler ném exception, interceptor thử lại theo chính sách, có thể chờ backoff.
-3. **Recovery:** sau khi retry exhausted, recoverer chọn hành động cuối — reject để broker dead-letter, log/discard, requeue, hoặc republish sang luồng lỗi.
+1. **Receive:** RabbitMQ delivers the message via queue/consumer to the listener container.
+2. **Retry:** handler throws an exception; the interceptor retries per policy, optionally waiting for backoff.
+3. **Recovery:** after retries exhaust, the recoverer picks the terminal action — reject for broker dead-lettering, log/discard, requeue, or republish to an error flow.
 
 ```mermaid
 flowchart LR
     P["Order Producer<br/>RabbitTemplate"] -->|"order.created"| X{"orders.events"}
     X --> Q[("orders.input.q")]
     Q --> L["@RabbitListener<br/>business handler"]
-    L -->|"Thất bại"| R{"Retry interceptor<br/>bounded attempts"}
-    R -->|"Còn lượt"| L
-    R -->|"Hết lượt"| C["RepublishMessageRecovererWithConfirms"]
-    C -->|"Publish + chờ confirm"| E{"orders.errors.exchange"}
+    L -->|"Fails"| R{"Retry interceptor<br/>bounded attempts"}
+    R -->|"Attempts left"| L
+    R -->|"Exhausted"| C["RepublishMessageRecovererWithConfirms"]
+    C -->|"Publish + wait confirm"| E{"orders.errors.exchange"}
     E -->|"order.failed"| EQ[("orders.errors.q")]
-    C -. "hoàn tất thành công" .-> ACK["Container ACK<br/>delivery gốc"]
+    C -. "completed normally" .-> ACK["Container ACK<br/>original delivery"]
 ```
 
-Đường đứt diễn tả hành vi **khi recoverer hoàn thành bình thường và listener container dùng acknowledge mode phù hợp**. Nó không có nghĩa broker tự chuyển bản gốc sang DLQ: trong trường hợp này **ứng dụng tạo một lần publish mới**.
+The dashed line shows behavior **when the recoverer finishes normally and the listener container uses a matching acknowledge mode**. It does not mean the broker moves the original to a DLQ: here **the application executes a brand-new publish**.
 
-### 1.1. Tại sao không chỉ gọi RepublishMessageRecoverer?
+### 1.1. Why Not Just Call `RepublishMessageRecoverer`?
 
-Spring AMQP có `RepublishMessageRecoverer` từ lâu để chuyển message lỗi sang một exchange chỉ định, thường kèm metadata mô tả exception. Nó giúp giữ message lỗi cho việc phân tích.
+Spring AMQP has long offered `RepublishMessageRecoverer` to forward failed messages to a designated exchange, usually attaching exception metadata. It helps preserve failed messages for analysis.
 
-Nhưng bản thông thường không bắt buộc phải đợi kết quả publisher confirm trước khi recoverer return. Khi recoverer return bình thường, listener container có thể xử lý delivery gốc như thành công và ACK. Nếu bản publish lỗi chưa được broker xác nhận, đây là một khoảng hở về độ tin cậy.
+However, the standard variant does not necessarily wait for publisher confirm outcomes before returning. Once the recoverer returns normally, the listener container can treat the original delivery as handled and ACK it. If the error publish has not yet been confirmed by the broker, that leaves a reliability gap.
 
-**`RepublishMessageRecovererWithConfirms`** là lớp kế thừa bổ sung chặng **đợi confirms/returns** trước khi coi recovery hoàn tất. Nó được Spring AMQP giới thiệu từ **2.3.3**; các API trong bài dùng cú pháp hiện hành của Spring AMQP 4.x.
+**`RepublishMessageRecovererWithConfirms`** is a subclass adding a step to **await confirms/returns** before considering recovery complete. It was introduced in Spring AMQP **2.3.3**; the APIs in this lesson use current Spring AMQP 4.x syntax.
 
-### 1.2. Các chiến lược cuối retry khác nhau
+### 1.2. Different Post-Retry Terminal Strategies
 
-| Recoverer/cách làm | Hành động sau khi retry cạn | Đặc điểm |
+| Recoverer / approach | Action after retries exhaust | Characteristics |
 |---|---|---|
-| Default recoverer của cấu hình retry thông thường | Có thể log và tiêu thụ lỗi theo cách mặc định | Không mặc định là “đưa message vào DLQ” |
-| `RejectAndDontRequeueRecoverer` | Yêu cầu reject, không requeue | Broker có thể dead-letter **message gốc** khi queue có DLX |
-| `ImmediateRequeueMessageRecoverer` | Yêu cầu requeue ngay | Có thể dẫn đến redelivery nóng nếu lỗi không biến mất |
-| `RepublishMessageRecoverer` | Chủ động phát message lỗi tới exchange/routing key | Không buộc chờ broker confirm cho bản republish |
-| **`RepublishMessageRecovererWithConfirms`** | Republish **và chờ publisher confirm**; với `CORRELATED` có thể phát hiện return | Giảm nguy cơ ACK bản gốc quá sớm nhưng không loại bỏ mọi cửa sổ lỗi |
+| Default recoverer of standard retry configs | May log and swallow the error by default | Does not mean “send message to DLQ” by default |
+| `RejectAndDontRequeueRecoverer` | Requests reject without requeue | Broker can dead-letter **the original message** when the queue has a DLX |
+| `ImmediateRequeueMessageRecoverer` | Requests immediate requeue | Can cause tight redelivery loops if the error persists |
+| `RepublishMessageRecoverer` | Actively publishes the failed message to an exchange/routing key | Does not force waiting for broker confirm on the republish |
+| **`RepublishMessageRecovererWithConfirms`** | Republishes **and awaits publisher confirm**; with `CORRELATED`, can detect returns | Reduces premature ACK of the original, yet does not eliminate all failure windows |
 
-Không lựa chọn nào tự biến thao tác tiêu thụ, publish và ghi database thành **exactly-once transaction**.
+No single choice turns consuming, publishing, and database writes into an **exactly-once transaction**.
 
-## 2. Republish khác broker dead-letter ra sao?
+## 2. How Does Republishing Differ from Broker Dead-Lettering?
 
-Hai cơ chế có thể đưa message đến các queue chứa lỗi, nhưng nguồn tạo hành động khác nhau.
+Both mechanisms can put messages into failure queues, yet the actor executing the move differs.
 
-| Khía cạnh | **Broker DLX / dead-letter** | **Application republish recoverer** |
+| Aspect | **Broker DLX / dead-letter** | **Application republish recoverer** |
 |---|---|---|
-| Ai định tuyến message lỗi? | RabbitMQ sau điều kiện dead-letter | Code Spring AMQP dùng `RabbitTemplate` |
-| Điều kiện kích hoạt | Reject/NACK không requeue, TTL, overflow, delivery limit phù hợp | Retry interceptor gọi recoverer sau khi hết lượt |
-| Có lần publish riêng từ ứng dụng? | Không theo cơ chế client republish | **Có** |
-| Thông tin exception Java | Broker không tự biết stack trace Java | Recoverer có thể thêm header về exception |
-| Xác nhận đường chuyển | Theo cơ chế dead-letter và queue type/broker config | Có thể đợi publisher confirms/returns bằng recoverer with confirms |
-| Trạng thái message gốc | Bị loại khỏi source queue theo điều kiện broker | Container xử lý ACK/NACK sau kết quả recoverer |
-| Nguy cơ khi lỗi | DLX thiếu binding, đích không sẵn sàng; bảo đảm theo queue type | Republish thất bại, confirm timeout, ACK gốc chưa gửi hoặc mất |
+| Who routes the failed message? | RabbitMQ upon dead-letter condition | Spring AMQP code using `RabbitTemplate` |
+| Trigger condition | Reject/NACK without requeue, TTL, overflow, matching delivery limit | Retry interceptor invokes recoverer after attempts exhaust |
+| Separate client-side publish? | No client republish | **Yes** |
+| Java exception details | Broker has no native knowledge of Java stack traces | Recoverer can attach exception headers |
+| Transfer confirmation | Governed by dead-letter mechanics and queue type/broker config | Can await publisher confirms/returns via recoverer with confirms |
+| Original message state | Removed from source queue per broker conditions | Container settles ACK/NACK after recoverer result |
+| Failure risk | Missing DLX binding, unavailable target; guarantees vary by queue type | Failed republish, confirm timeout, original ACK unsent or lost |
 
-**Điểm rất quan trọng:** khi `RepublishMessageRecovererWithConfirms` republish **thành công** và recoverer return bình thường, container AUTO thường ACK **message gốc**. RabbitMQ **không tiếp tục dead-letter message gốc** chỉ vì source queue có khai báo DLX.
+**Crucial point:** when `RepublishMessageRecovererWithConfirms` republishes **successfully** and returns normally, the `AUTO` container usually ACKs **the original message**. RabbitMQ **does not also dead-letter the original message** simply because the source queue declares a DLX.
 
-Một DLX trên source queue vẫn có thể hữu ích làm **tuyến fallback** khi recoverer **ném exception** và container reject original không requeue, nhưng đây là một nhánh khác, không phải cùng hành động republish.
+A DLX on the source queue can still serve as a **fallback route** if the recoverer **throws an exception** and the container rejects the original without requeue—but that is a separate branch, not part of the same republish action.
 
 ```mermaid
 flowchart TD
-    O[("Source queue<br/>delivery gốc")] --> L["Retry + Recoverer"]
-    L -->|"Republish ACK + route OK"| ERR[("Error queue<br/>bản mới")]
-    L -->|"Return bình thường"| AC["Container ACK original"]
-    L -->|"Republish NACK / return / timeout"| EX["Recoverer ném exception"]
-    EX -->|"Container reject original<br/>requeue=false, có DLX"| FALL[("Fallback DLQ<br/>broker dead-letter")]
-    EX -->|"Không có DLX / lỗi broker"| U["Cần điều tra;<br/>có nguy cơ mất hoặc requeue"]
+    O[("Source queue<br/>original delivery")] --> L["Retry + Recoverer"]
+    L -->|"Republish ACK + route OK"| ERR[("Error queue<br/>new copy")]
+    L -->|"Normal return"| AC["Container ACKs original"]
+    L -->|"Republish NACK / return / timeout"| EX["Recoverer throws exception"]
+    EX -->|"Container rejects original<br/>requeue=false, with DLX"| FALL[("Fallback DLQ<br/>broker dead-letter")]
+    EX -->|"No DLX / broker error"| U["Needs investigation;<br/>risk of loss or requeue"]
 ```
 
-Sơ đồ giả định listener container ở **AUTO** và cấu hình xử lý exception khi recoverer thất bại đã được lựa chọn như ví dụ bên dưới. Với MANUAL, transaction hoặc policies khác, kết quả phải được kiểm tra theo hợp đồng của cấu hình đó.
+The diagram assumes the listener container is in **`AUTO`** mode and failure handling when the recoverer fails is configured as in the example below. With `MANUAL`, transactions, or other policies, outcomes must be verified against that configuration's contract.
 
-## 3. Publisher confirms và returns: hai câu hỏi khác nhau
+## 3. Publisher Confirms and Returns: Two Separate Questions
 
-Đối với bản republish lỗi, cần trả lời đồng thời:
+For the failed-message republish, you must answer both simultaneously:
 
-1. **Broker có xác nhận lần publish?** → Publisher confirm ACK/NACK.
-2. **Message có queue đích hay bị trả về?** → Publisher return khi `mandatory=true` và returns được bật.
+1. **Did the broker confirm the publish?** → Publisher confirm ACK/NACK.
+2. **Does the message reach a destination queue or bounce back?** → Publisher return when `mandatory=true` and returns are enabled.
 
-Một exchange tồn tại nhưng **không có binding phù hợp** có thể phát publisher confirm **ACK** vì broker đã xử lý publish, đồng thời trả message về với `replyText=NO_ROUTE`. Nếu chỉ kiểm tra ACK, message có thể **không nằm trong error queue**.
+An existing exchange with **no matching binding** can still emit a publisher confirm **ACK** because the broker processed the publish, while returning the message with `replyText=NO_ROUTE`. If you only check ACK, the message may **never enter the error queue**.
 
-### 3.1. Các kết quả quan trọng
+### 3.1. Key Outcomes
 
-| Lần publish sang error exchange | Confirm | Return | Recovery cần hiểu |
+| Publish to error exchange | Confirm | Return | How recovery should interpret it |
 |---|---|---|---|
-| Exchange có binding đúng, broker chấp nhận | ACK | Không | Có căn cứ coi republish đã được broker xác nhận theo semantics của queue/exchange |
-| Exchange tồn tại, key không khớp, mandatory bật | Có thể ACK | **Có, thường NO_ROUTE** | **Không** được coi là chuyển thành công vào error queue |
-| Broker NACK lần publish | **NACK** | Có thể không | Recoverer cần báo thất bại |
-| Không nhận được confirm trong deadline | **Không chắc chắn** | Có thể chưa có | Có thể broker đã nhận; không được suy rằng chắc chắn chưa publish |
-| Exchange không tồn tại | Lỗi channel/negative outcome tùy thời điểm | Không phải trường hợp NO_ROUTE điển hình | Lỗi cấu hình/topology cần điều tra |
-| Confirm ACK nhưng error consumer sau đó lỗi | ACK | Không | Publisher confirm không bảo đảm handler error queue đã xử lý xong |
+| Exchange has valid binding, broker accepts | ACK | None | Reasonable basis to treat republish as broker-confirmed per queue/exchange semantics |
+| Exchange exists, routing key misses, `mandatory` enabled | May ACK | **Yes, typically `NO_ROUTE`** | Must **not** be treated as successfully moved to error queue |
+| Broker NACKs the publish | **NACK** | Likely none | Recoverer must report failure |
+| No confirm within deadline | **Uncertain** | May not have arrived | Broker may already have received it; do not assume definitely unpublished |
+| Exchange does not exist | Channel error / negative outcome depending on timing | Not a typical `NO_ROUTE` | Configuration/topology error needing investigation |
+| Confirm ACK yet error consumer later fails | ACK | None | Publisher confirm does not guarantee the error queue handler finished |
 
-### 3.2. CORRELATED và SIMPLE
+### 3.2. `CORRELATED` vs. `SIMPLE`
 
-`RepublishMessageRecovererWithConfirms` hỗ trợ cả hai kiểu confirm:
+`RepublishMessageRecovererWithConfirms` supports both confirm types:
 
-| ConfirmType | Cách kiểm tra của recoverer | Mạnh ở đâu? | Giới hạn |
+| `ConfirmType` | How the recoverer checks | Strength | Limitation |
 |---|---|---|---|
-| **`CORRELATED`** | Gắn thông tin tương quan với lần republish, đợi confirm; phát hiện return nếu bật đúng cấu hình | Biết ACK/NACK và có thể biết message không route được | Không bảo đảm consumer xử lý; timeout còn mơ hồ |
-| **`SIMPLE`** | Gọi `waitForConfirmsOrDie()` trên channel | Chờ channel confirm theo cơ chế đơn giản | Không thay thế đầy đủ khả năng ghép publisher return của `CORRELATED` |
-| Không dùng confirms | Không đợi broker xác nhận | Cấu hình đơn giản | Dễ coi recovery thành công quá sớm |
+| **`CORRELATED`** | Attaches correlation data to the republish, awaits confirm; detects returns if configured properly | Knows ACK/NACK and can detect unroutable messages | Does not guarantee consumer processing; timeouts stay ambiguous |
+| **`SIMPLE`** | Calls `waitForConfirmsOrDie()` on the channel | Simple channel-level confirm wait | Does not replicate `CORRELATED`'s publisher-return correlation |
+| No confirms | Does not wait for broker confirmation | Simpler config | Easily treats recovery as successful too early |
 
-Với mục tiêu **chuyển lỗi tới một queue xác định**, `CORRELATED` cộng `mandatory=true` và publisher returns thường là lựa chọn đáng cân nhắc vì phát hiện được đường **unroutable**.
+When the goal is **delivering errors to a specific queue**, `CORRELATED` plus `mandatory=true` and publisher returns is usually the choice to evaluate because it detects **unroutable** publishes.
 
-### 3.3. Các exception đáng nhận diện
+### 3.3. Notable Exceptions
 
-Theo Spring AMQP:
+Per Spring AMQP:
 
-- `AmqpNackReceivedException`: broker gửi negative acknowledgement cho lần republish trong chế độ correlated.
-- `AmqpMessageReturnedException`: message được broker trả về vì không định tuyến được theo điều kiện publisher return.
-- Timeout confirm hoặc lỗi connection/channel: recoverer không có kết luận thành công và có thể ném exception tương ứng.
+- `AmqpNackReceivedException`: broker sent a negative acknowledgement for the republish in correlated mode.
+- `AmqpMessageReturnedException`: message was returned by the broker because it was unroutable under publisher-return conditions.
+- Confirm timeout or connection/channel errors: recoverer cannot conclude success and throws a corresponding exception.
 
-Không nên bắt mọi exception rồi log và **return bình thường**, vì container có thể xem message ban đầu đã được recovery thành công và ACK nó.
+Never catch all exceptions, log, and **return normally**, because the container can treat the original message as successfully recovered and ACK it.
 
-### 3.4. setConfirmTimeout làm gì?
+### 3.4. What Does `setConfirmTimeout` Do?
 
-Recoverer có:
+The recoverer exposes:
 
 ```java
 recoverer.setConfirmTimeout(10_000L);
 ```
 
-Đơn vị là **mili giây**, mặc định API là **10 giây**. Deadline này giới hạn thời gian recoverer đợi kết quả xác nhận, **không** là TTL của message, không giới hạn thời gian handler nghiệp vụ và không bảo đảm broker hoàn toàn không nhận publish nếu hết hạn.
+The unit is **milliseconds**, and the API default is **10 seconds**. This deadline bounds how long the recoverer waits for confirmation results; it is **not** a message TTL, does not cap business handler runtime, and does not guarantee the broker never received the publish if the wait expires.
 
-Nếu hết hạn ở 10 giây, kết luận đúng là **“không có xác nhận chắc chắn trong 10 giây”**, chứ không phải “error message chắc chắn chưa tới broker”.
+If 10 seconds elapses, the accurate conclusion is **“no definitive confirmation within 10 seconds”**, not “the error message definitely never reached the broker”.
 
-## 4. Thứ tự thực hiện và vị trí ACK message gốc
+## 4. Execution Order and Where the Original Message Gets ACKed
 
-Xét một consumer `AUTO` có retry interceptor:
+Consider an `AUTO` consumer with a retry interceptor:
 
 ```mermaid
 sequenceDiagram
@@ -163,85 +163,85 @@ sequenceDiagram
     participant E as Error exchange / queue
     Q->>L: Deliver(original, tag=5)
     L->>R: Invoke listener
-    loop Handler fails, còn retry budget
+    loop Handler fails, retry budget remains
         R->>H: Process message
         H-->>R: Exception
     end
-    R->>C: Retry exhausted → recover(original, exception)
+    R->>C: Retries exhausted -> recover(original, exception)
     C->>E: Republish error copy
     E-->>C: Publisher confirm ACK / return?
-    alt ACK và không return
-        C-->>R: Recovery hoàn tất
-        R-->>L: Xử lý kết thúc bình thường
+    alt ACK and no return
+        C-->>R: Recovery complete
+        R-->>L: Execution finishes normally
         L-->>Q: ACK original
     else NACK, return, timeout, exception
-        C-->>R: Recovery thất bại (throw)
+        C-->>R: Recovery failed (throw)
         R-->>L: Exception
-        L-->>Q: Theo error handling/requeue/DLX
+        L-->>Q: Follow error handling/requeue/DLX
     end
 ```
 
-**Đây là độ tin cậy bổ sung thật sự của lớp `WithConfirms`:** thay vì “đã gọi publish”, nó chờ broker có phản hồi phù hợp trước khi nhường cho container hoàn thành delivery gốc.
+**This is the genuine extra reliability of the `WithConfirms` class:** instead of stopping at “publish was called”, it waits for a proper broker response before letting the container settle the original delivery.
 
-Tuy nhiên, hai bước sau vẫn tách biệt:
+Even so, two steps remain separate:
 
-1. Broker xác nhận publish **bản lỗi**.
-2. Consumer/container ACK **delivery gốc**.
+1. Broker confirms publishing **the error copy**.
+2. Consumer/container ACKs **the original delivery**.
 
-Nếu process chết **giữa hai bước**, bản lỗi có thể đã vào error queue, nhưng message gốc chưa ACK và sẽ được broker giao lại sau reconnect. Kết quả có thể là **hai bản lỗi của cùng một event**.
+If the process dies **between those two steps**, the error copy may already sit in the error queue while the original remains unACKed and gets redelivered after reconnect. The result can be **two error copies of the same event**.
 
-### 4.1. Bảo đảm thực tế
+### 4.1. Realistic Guarantees
 
-Có thể kỳ vọng:
+You can expect:
 
-- Giảm rủi ro **ACK original trước khi biết lỗi republish**.
-- Phát hiện NACK, return hoặc timeout và cho container có cơ hội xử lý delivery gốc theo chính sách.
-- Giữ metadata lỗi và nguồn gốc message trong bản republish.
-- Cho phép quan sát chuyển lỗi bằng publisher confirms/returns.
+- Reduced risk of **ACKing the original before knowing the republish failed**.
+- Detection of NACKs, returns, or timeouts, giving the container a chance to handle the original per policy.
+- Preservation of failure metadata and original source info on the republished message.
+- Observability of error forwarding via publisher confirms/returns.
 
-**Không thể kỳ vọng:**
+**You cannot expect:**
 
-- Một transaction nguyên tử giữa source queue và error queue chỉ từ confirms.
-- Exactly-once transfer hoặc exactly-once business processing.
-- Broker confirm thay thế consumer ACK của error worker.
-- Mọi loại mất mạng/timeout cho biết chắc broker đã hay chưa nhận message.
-- Một error queue không bền vững tự trở thành bền vững chỉ vì publisher ACK.
+- An atomic transaction between source queue and error queue from confirms alone.
+- Exactly-once transfer or exactly-once business processing.
+- Broker confirms replacing error-worker consumer ACKs.
+- Network drops or timeouts to tell you definitively whether the broker received the message.
+- A non-durable error queue to become durable just because publisher ACK is enabled.
 
-### 4.2. Bảng cửa sổ lỗi
+### 4.2. Failure-Window Matrix
 
-| Thời điểm xảy ra sự cố | Hậu quả có thể xảy ra | Cách giảm rủi ro |
+| When failure occurs | Possible consequence | Mitigation |
 |---|---|---|
-| Trước khi republish | Original còn unacked hoặc được xử lý lỗi theo container | Requeue/recovery fallback có kiểm soát |
-| Trong lúc publish, chưa có confirm | Không biết bản lỗi đã được broker nhận hay chưa | Timeout + exception, giữ ID ổn định, idempotency |
-| Broker NACK | Republish chưa được xác nhận thành công | Không coi recovery là completed |
-| Broker return NO_ROUTE | Không có queue đích theo điều kiện return | Mandatory/returns, sửa binding và cảnh báo |
-| Error queue có message nhưng original chưa ACK | Có thể **hai bản** sau redelivery original | Dedupe theo event ID/recovery key |
-| Original đã ACK, error queue sau đó bị mất do cấu hình/durability | Dữ liệu lỗi không được bảo vệ như kỳ vọng | Durable queue, persistent message, publisher confirms, HA policies |
-| Container bỏ qua exception recoverer | Original có thể bị ACK/loại bỏ theo đường sai | Không nuốt exception; test trạng thái thất bại |
-| DLX fallback cũng sai routing | Message gốc có thể mất dấu | Tách biệt fallback, test topology và alert |
+| Before republish | Original stays unacked or handled per container error policy | Controlled requeue/recovery fallback |
+| Mid-publish, before confirm | Unknown whether broker received the error copy | Timeout + exception, stable ID, idempotency |
+| Broker NACK | Republish was not confirmed successfully | Do not treat recovery as completed |
+| Broker returns `NO_ROUTE` | No destination queue under return rules | Mandatory/returns, fix binding and alert |
+| Error queue has copy yet original unACKed | Possible **two copies** after original redelivery | Deduplicate by event ID / recovery key |
+| Original ACKed, error queue later loses data due to durability config | Failure data not preserved as expected | Durable queues, persistent messages, publisher confirms, HA policies |
+| Container ignores recoverer exception | Original may be ACKed/dropped on the wrong branch | Never swallow exceptions; test failure paths |
+| Fallback DLX is also misrouted | Original message can lose its trail | Separate fallback, test topology, and alert |
 
-## 5. Chọn stateless retry hay stateful retry?
+## 5. Choosing Stateless Retry or Stateful Retry?
 
-Spring AMQP cung cấp retry interceptor, recoverer được gọi khi retry policy exhausted.
+Spring AMQP provides retry interceptors; the recoverer runs when the retry policy exhausts.
 
-**Stateless retry** thử lại trong cùng lời gọi xử lý của listener, thuận tiện khi xử lý độc lập và **không có transaction ngoài cùng phải rollback trên mỗi lần retry**.
+**Stateless retry** retries within the same listener invocation, convenient when runs are independent and **no outer transaction must roll back on every retry**.
 
-**Stateful retry** giữ trạng thái retry xuyên qua delivery và thích hợp hơn trong một số tình huống transaction bao ngoài, nhưng cần cơ chế nhận diện message ổn định (thường `messageId`). Nếu thiếu message ID hoặc mapping sai, chính sách stateful có thể xử lý tình huống khác kỳ vọng.
+**Stateful retry** retains retry state across deliveries and fits better in some outer-transaction scenarios, yet requires stable message identification (usually `messageId`). If `messageId` is missing or mapped poorly, stateful policy may behave unexpectedly.
 
-| Tiêu chí | Stateless retry | Stateful retry |
+| Criterion | Stateless retry | Stateful retry |
 |---|---|---|
-| Tính đơn giản | Dễ xây cho lab, mỗi lần delivery xử lý trong một scope | Cần message identity và lifecycle retry state |
-| Transaction ngoài handler | Không nên dùng nếu transaction bao ngoài buộc rollback mỗi lần | Thường thích hợp hơn |
-| Backoff | Có thể cấu hình | Có thể cấu hình |
-| Recoverer khi cạn | Có | Có |
-| Chống xử lý trùng sau reconnect | **Không** | **Không tự thay thế idempotency** |
-| Cửa sổ republish rồi mất ACK | Vẫn có | Vẫn có |
+| Simplicity | Easy for labs; each delivery executes in one scope | Requires message identity and retry state lifecycle |
+| Outer transaction around handler | Unsuitable if the outer transaction must roll back every time | Often more suitable |
+| Backoff | Configurable | Configurable |
+| Recoverer on exhaustion | Yes | Yes |
+| Prevents duplicate processing after reconnect | **No** | **Does not replace idempotency** |
+| Republish-then-lost-ACK window | Still exists | Still exists |
 
-Trong bài lab, ta chọn **stateless retry** để tập trung vào publisher confirms của recoverer. Khi chuyển vào production có database transaction, hãy đánh giá stateful retry, idempotency và transaction boundaries thay vì copy cấu hình nguyên xi.
+In this lab, we pick **stateless retry** to focus on the recoverer's publisher confirms. When moving to production with database transactions, evaluate stateful retry, idempotency, and transaction boundaries instead of copying settings blindly.
 
-### 5.1. maxRetries khác maxAttempts giữa thế hệ API
+### 5.1. `maxRetries` vs. `maxAttempts` Across API Generations
 
-Trong Spring AMQP 4.2 dùng Spring Framework 7 retry abstractions, builder có:
+In Spring AMQP 4.2 using Spring Framework 7 retry abstractions, the builder uses:
 
 ```java
 RetryInterceptorBuilder.stateless()
@@ -251,41 +251,41 @@ RetryInterceptorBuilder.stateless()
         .build();
 ```
 
-`maxRetries(2)` đặt tối đa hai lượt retry **sau lần xử lý đầu**, nghĩa là tối đa khoảng **ba lần gọi handler** khi tất cả đều thất bại. Các tài liệu/phiên bản Spring AMQP cũ có API `maxAttempts(3)` — số này tính cả lần gọi đầu. **Chọn đúng API theo version đang biên dịch**, không thay tên cơ học.
+`maxRetries(2)` sets at most two retries **after the initial attempt**, meaning at most **three handler invocations** when all fail. Older Spring AMQP docs/versions had `maxAttempts(3)`—which counted the initial attempt too. **Pick the exact API matching the version you compile against**, rather than mechanically renaming calls.
 
-Backoff `500, 2.0, 2000` có nghĩa thời gian nghỉ ban đầu khoảng 500 ms, nhân 2 qua các lần và không vượt 2.000 ms. Đó là local retry, có thể giữ thread consumer trong thời gian đợi; nếu một dependency hỏng hàng phút, cần cân nhắc circuit breaker hoặc retry queue/broker theo lịch.
+Backoff `500, 2.0, 2000` means an initial wait around 500 ms, doubling up to 2,000 ms. That is local retry and can hold consumer threads while waiting; if a dependency fails for minutes, consider a circuit breaker or broker retry queue/schedule.
 
-## 6. Ví dụ Spring Boot: republish sang error queue với CORRELATED confirms
+## 6. Spring Boot Example: Republishing to an Error Queue with `CORRELATED` Confirms
 
-Bài lab minh họa toàn bộ chuỗi:
+This lab demonstrates the full chain:
 
-- Producer dùng `RabbitTemplate` gửi message chuỗi tới direct exchange.
-- Main queue cung cấp delivery cho `@RabbitListener`.
-- Listener cố ý ném lỗi với event ID bắt đầu `fail-`.
-- Retry interceptor thử lại có giới hạn.
-- `RepublishMessageRecovererWithConfirms` chuyển lỗi tới error exchange và **đợi confirm**.
-- Error queue giữ message để người học quan sát.
-- Main queue có một **broker DLX fallback riêng** để quan sát nhánh recoverer không thể republish.
+- Producer uses `RabbitTemplate` to send string messages to a direct exchange.
+- Main queue delivers to `@RabbitListener`.
+- Listener intentionally throws errors for event IDs starting with `fail-`.
+- Retry interceptor runs bounded retries.
+- `RepublishMessageRecovererWithConfirms` forwards failures to the error exchange and **awaits confirm**.
+- Error queue holds messages for inspection.
+- Main queue has a **separate broker DLX fallback** to observe the path when the recoverer cannot republish.
 
-### 6.1. Chuẩn bị RabbitMQ
+### 6.1. Preparing RabbitMQ
 
-Với Docker trên máy thực hành:
+With Docker on a lab machine:
 
 ```bash
 docker run -d --rm --name rabbitmq-republish-lab -p 5672:5672 -p 15672:15672 -e RABBITMQ_DEFAULT_USER=demo -e RABBITMQ_DEFAULT_PASS=demo-local-only rabbitmq:4-management
 ```
 
-Cổng và đăng nhập:
+Ports and login:
 
 - RabbitMQ AMQP: `localhost:5672`.
 - Management UI: `http://localhost:15672`.
 - Lab username/password: `demo` / `demo-local-only`.
 
-Đây là cấu hình demo một node, không phải mô hình HA. Không dùng credentials demo hoặc mở cổng quản trị rộng trong production.
+This is a single-node demo setup, not HA. Never use demo credentials or expose wide-open management ports in production.
 
-### 6.2. Chọn dependencies phù hợp
+### 6.2. Choosing Matching Dependencies
 
-Với **Spring Boot 4.2.x + Spring AMQP 4.2.x + RabbitMQ AMQP 0-9-1**, sử dụng:
+With **Spring Boot 4.2.x + Spring AMQP 4.2.x + RabbitMQ AMQP 0-9-1**, use:
 
 ```groovy
 dependencies {
@@ -294,11 +294,11 @@ dependencies {
 }
 ```
 
-Với **Spring Boot 3.x hoặc 4.0–4.1**, starter RabbitMQ AMQP 0-9-1 thường có tên `spring-boot-starter-amqp`. Trong Boot 4.2, tên đó dành cho tích hợp AMQP 1.0; muốn dùng `RabbitTemplate` của RabbitMQ AMQP 0-9-1 thì chọn `spring-boot-starter-rabbitmq`.
+With **Spring Boot 3.x or 4.0–4.1**, the RabbitMQ AMQP 0-9-1 starter was typically named `spring-boot-starter-amqp`. In Boot 4.2, that name targets AMQP 1.0 integration; to use RabbitMQ AMQP 0-9-1's `RabbitTemplate`, select `spring-boot-starter-rabbitmq`.
 
-**Lưu ý phiên bản retry:** Spring AMQP 4.x mới dùng các retry abstractions của Spring Framework 7 cho một số interceptor; ví dụ dưới đây dùng `org.springframework.amqp.rabbit.config.StatelessRetryOperationsInterceptor` của Spring AMQP 4.2. Với Spring AMQP 3.x, kiểu interceptor và builder/dependency liên quan Spring Retry có thể khác. Đừng trộn import của hai thế hệ.
+**Retry version note:** Spring AMQP 4.x uses Spring Framework 7 retry abstractions for certain interceptors; the example below uses `org.springframework.amqp.rabbit.config.StatelessRetryOperationsInterceptor` from Spring AMQP 4.2. In Spring AMQP 3.x, interceptor types and Spring Retry builders/dependencies differ. Never mix imports from both generations.
 
-### 6.3. application.yml
+### 6.3. `application.yml`
 
 ```yaml
 spring:
@@ -322,17 +322,17 @@ spring:
         acknowledge-mode: auto
 ```
 
-Ba cấu hình cần đi cùng nhau trong bài lab:
+Three settings work together in this lab:
 
-- `publisher-confirm-type: correlated`: connection factory bật correlated publisher confirmations.
-- `publisher-returns: true`: nhận các message bị broker trả về theo cơ chế return.
-- `template.mandatory: true`: yêu cầu return khi exchange tồn tại nhưng không có route phù hợp; thiếu nó có thể tạo **ACK nhưng message không đến error queue** mà recoverer không phát hiện.
+- `publisher-confirm-type: correlated`: enables correlated publisher confirmations on the connection factory.
+- `publisher-returns: true`: receives messages returned by the broker via publisher returns.
+- `template.mandatory: true`: requests returns when the exchange exists yet no route matches; omitting it can result in **ACK while the message never reaches the error queue** and the recoverer never notices.
 
-**Chú ý:** nếu tự tạo `RabbitTemplate` thay thế bean tự cấu hình của Boot, phải chắc rằng template **thực tế được recoverer dùng** cũng có mandatory=true và connection factory hỗ trợ correlated confirms/returns. Chỉ thay property trên một template khác không đủ.
+**Note:** if you declare a custom `RabbitTemplate` replacing Boot's auto-configured bean, ensure the template **actually used by the recoverer** also has `mandatory=true` and a connection factory supporting correlated confirms/returns. Setting properties on a different template bean is not enough.
 
-### 6.4. Khai báo topology: ba đường đi rõ ràng
+### 6.4. Declaring Topology: Three Explicit Paths
 
-Tạo file `RetryRoutes.java` trong package được Spring Boot quét:
+Create `RetryRoutes.java` in a package scanned by Spring Boot:
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -355,7 +355,7 @@ public class RetryRoutes {
     public static final String ERROR_QUEUE = "retry.orders.error.q";
     public static final String ERROR_KEY = "order.failed";
 
-    // Dành cho trường hợp application republish không hoàn tất.
+    // Used when application republish fails to complete.
     public static final String FALLBACK_DLX = "retry.orders.fallback.dlx";
     public static final String FALLBACK_QUEUE = "retry.orders.fallback.q";
     public static final String FALLBACK_KEY = "recoverer.failed";
@@ -419,26 +419,26 @@ public class RetryRoutes {
 }
 ```
 
-Sơ đồ topology:
+Topology diagram:
 
 ```mermaid
 flowchart LR
     P["RabbitTemplate<br/>producer"] -->|"order.created"| M{"retry.orders.events"}
     M --> Q[("retry.orders.input.q")]
     Q --> L["@RabbitListener<br/>retry interceptor"]
-    L -->|"recoverer republish<br/>sau retry exhausted"| E{"retry.orders.error.exchange"}
+    L -->|"recoverer republishes<br/>after retries exhausted"| E{"retry.orders.error.exchange"}
     E -->|"order.failed"| EQ[("retry.orders.error.q")]
-    Q -. "Container reject original<br/>và broker DLX fallback" .-> D{"retry.orders.fallback.dlx"}
+    Q -. "Container rejects original<br/>and broker DLX fallback" .-> D{"retry.orders.fallback.dlx"}
     D -. "recoverer.failed" .-> FQ[("retry.orders.fallback.q")]
 ```
 
-**Phân biệt error queue và fallback queue:** error queue nhận bản republish có metadata exception của ứng dụng; fallback queue chỉ có thể nhận original qua broker DLX nếu container xử lý thất bại bằng reject không requeue, và broker/route còn hoạt động. Khi thành công, original được ACK và **không** dead-letter tới fallback.
+**Distinguish error queue from fallback queue:** the error queue receives the application's republished copy with exception metadata; the fallback queue only receives the original via broker DLX if the container rejects without requeue and the broker/route works. On success, the original is ACKed and **never** dead-lettered to fallback.
 
-Trong production, để điều chỉnh DLX mà không phải redeclare queue với x-arguments khác nhau, cân nhắc policy RabbitMQ khi thuộc tính hỗ trợ policy.
+In production, to adjust DLX without redeclaring queues with different `x-arguments`, consider RabbitMQ policies where supported.
 
-### 6.5. Cấu hình recoverer và retry interceptor
+### 6.5. Configuring the Recoverer and Retry Interceptor
 
-Tạo file `ErrorRecoveryConfiguration.java`:
+Create `ErrorRecoveryConfiguration.java`:
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -465,7 +465,7 @@ public class ErrorRecoveryConfiguration {
                 RetryRoutes.ERROR_KEY,
                 CachingConnectionFactory.ConfirmType.CORRELATED);
 
-        // Chỉ giới hạn thời gian chờ kết quả confirm.
+        // Only bounds how long to wait for confirm result.
         recoverer.setConfirmTimeout(10_000L);
         return recoverer;
     }
@@ -494,26 +494,26 @@ public class ErrorRecoveryConfiguration {
 
         factory.setAdviceChain(retryAdvice);
 
-        // Chỉ demo: recoverer thất bại -> exception đi ra container;
-        // reject original, broker có thể dùng fallback DLX.
+        // Demo only: recoverer fails -> exception escapes to container;
+        // reject original so broker can use fallback DLX.
         factory.setDefaultRequeueRejected(false);
         return factory;
     }
 }
 ```
 
-**Giải thích bốn điểm quyết định:**
+**Four key decisions explained:**
 
-1. `RepublishMessageRecovererWithConfirms` dùng chính `RabbitTemplate` đã cấu hình correlated confirms và returns.
-2. `maxRetries(2)` giới hạn retry của handler; khi vẫn thất bại, `recoverer(...)` được gọi. Không viết vòng `while(true)` retry riêng.
-3. `setAdviceChain(retryAdvice)` đưa interceptor vào **listener container factory**. Đừng chỉ tạo bean interceptor rồi mong rằng mọi listener đều tự dùng nó.
-4. `setDefaultRequeueRejected(false)` được chọn để minh họa **fallback broker DLX khi recoverer ném exception**. Nó ảnh hưởng cả các exception khác thoát lên container; production phải phân loại lỗi và thiết kế rõ ràng, không copy cờ này vô điều kiện.
+1. `RepublishMessageRecovererWithConfirms` uses the `RabbitTemplate` configured with correlated confirms and returns.
+2. `maxRetries(2)` caps handler retries; once still failing, `recoverer(...)` runs. Do not write a custom `while(true)` retry loop.
+3. `setAdviceChain(retryAdvice)` attaches the interceptor to the **listener container factory**. Never create an interceptor bean alone expecting every listener to pick it up automatically.
+4. `setDefaultRequeueRejected(false)` illustrates **broker DLX fallback when the recoverer throws**. It also affects other exceptions escaping to the container; production must classify errors and design explicitly rather than copying this flag unconditionally.
 
-**Quan trọng về ACK mode:** ví dụ dùng `AUTO`. Khi recoverer return bình thường, container ACK original. Nếu thay bằng `MANUAL`, bạn phải xây dựng và kiểm thử cơ chế ACK riêng; không có bảo đảm rằng recoverer tự ACK mọi delivery của handler MANUAL.
+**Important note on ACK mode:** the example uses `AUTO`. When the recoverer returns normally, the container ACKs the original. If switching to `MANUAL`, build and thoroughly test your own ACK mechanism; there is no guarantee the recoverer auto-ACKs deliveries in a `MANUAL` handler.
 
-### 6.6. Listener cố ý thất bại với event ID dạng fail-*
+### 6.6. Listener Intentionally Failing on `fail-*` Event IDs
 
-Tạo file `RetryOrderListener.java`:
+Create `RetryOrderListener.java`:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -540,13 +540,13 @@ public class RetryOrderListener {
 }
 ```
 
-Trong bài lab, một event `fail-100` sẽ thất bại đủ số lần và đi vào recoverer. Một event `evt-101` xử lý thành công, không cần recoverer.
+In the lab, `fail-100` fails all attempts and reaches the recoverer. `evt-101` succeeds without invoking the recoverer.
 
-Trong code thật, listener cần gọi service có transaction/idempotency và phân loại lỗi transient vs permanent. `IllegalStateException` luôn ném lại ở đây chỉ để mô phỏng một poison message có thể quan sát.
+In real code, the listener should invoke a transactional/idempotent service and classify transient vs. permanent failures. Always throwing `IllegalStateException` here simply simulates an observable poison message.
 
-### 6.7. Producer và HTTP endpoint
+### 6.7. Producer and HTTP Endpoint
 
-Tạo `RetryDemoPublisher.java`:
+Create `RetryDemoPublisher.java`:
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -569,7 +569,7 @@ public class RetryDemoPublisher {
 }
 ```
 
-Tạo `RetryDemoController.java`:
+Create `RetryDemoController.java`:
 
 ```java
 import org.springframework.http.ResponseEntity;
@@ -594,9 +594,9 @@ public class RetryDemoController {
 }
 ```
 
-Đặt các lớp trong cùng package được `@SpringBootApplication` quét rồi khởi động broker và Spring Boot application.
+Place these classes in a package scanned by `@SpringBootApplication`, then start the broker and Spring Boot application.
 
-### 6.8. Gửi hai message để so sánh
+### 6.8. Sending Two Messages to Compare
 
 ```bash
 curl -X POST http://localhost:8080/lab/retry/evt-101
@@ -604,195 +604,195 @@ curl -X POST http://localhost:8080/lab/retry/evt-101
 curl -X POST http://localhost:8080/lab/retry/fail-100
 ```
 
-Kỳ vọng:
+Expected outcomes:
 
-| Event | Handler | Retry | Kết quả cuối nếu broker/topology bình thường |
+| Event | Handler | Retry | Final outcome if broker/topology healthy |
 |---|---|---|---|
-| `evt-101` | Thành công | Không cần retry | Container ACK original; không có error copy |
-| `fail-100` | Luôn ném exception | Thử lại có giới hạn | Recoverer republish tới `retry.orders.error.q`, chờ correlated confirm và sau đó container ACK original |
-| Error exchange tồn tại, binding thiếu | Handler thất bại như trên | Hết retry | Publisher return; recoverer throw; nhánh container failure/fallback có thể được kích hoạt |
-| Broker không thể xác nhận republish | Handler thất bại như trên | Hết retry | Timeout/NACK/connection exception; không coi recovery là hoàn tất |
+| `evt-101` | Succeeds | No retry needed | Container ACKs original; no error copy |
+| `fail-100` | Always throws | Bounded retries | Recoverer republishes to `retry.orders.error.q`, awaits correlated confirm, then container ACKs original |
+| Error exchange exists, binding missing | Handler fails as above | Retries exhausted | Publisher return; recoverer throws; container failure/fallback branch can trigger |
+| Broker cannot confirm republish | Handler fails as above | Retries exhausted | Timeout/NACK/connection exception; recovery is NOT treated as complete |
 
-HTTP 202 trong demo **chỉ nói endpoint đã gọi API gửi** và chưa theo dõi publisher confirm của lần gửi ban đầu. Nó không chứng minh listener đã retry xong hoặc error queue đã có message.
+HTTP 202 in the demo **only means the endpoint called the send API** without awaiting the initial send's publisher confirm. It does not prove the listener finished retrying or the error queue received a message.
 
-### 6.9. Quan sát trong Management UI
+### 6.9. Observing in the Management UI
 
-Truy cập `http://localhost:15672`, kiểm tra:
+Open `http://localhost:15672` and inspect:
 
-- `retry.orders.input.q`: ready/unacknowledged sau khi xử lý.
-- `retry.orders.error.q`: body của event lỗi và message properties/headers do recoverer gắn thêm.
-- `retry.orders.fallback.q`: trong nhánh chính thường trống.
-- Exchange/bindings: confirm ACK chỉ có ý nghĩa đặt trong context topology chính xác.
-- App logs: số `HANDLER_ATTEMPT`, exception, tình trạng recoverer và lỗi confirm/return nếu có.
+- `retry.orders.input.q`: ready/unacknowledged after processing.
+- `retry.orders.error.q`: body of the failed event and message properties/headers attached by the recoverer.
+- `retry.orders.fallback.q`: normally empty on the primary path.
+- Exchanges/bindings: confirm ACKs only make sense within accurate topology context.
+- App logs: `HANDLER_ATTEMPT` counts, exceptions, recoverer status, and any confirm/return errors.
 
-Đừng cố dùng số dòng log làm định danh delivery. Retry trong cùng lời gọi và redelivery sau reconnect là hai cơ chế khác nhau; chúng có thể tạo nhiều log cho cùng event ID.
+Never try to use log line numbers as delivery identifiers. Retries within one invocation and redeliveries after reconnect are distinct mechanisms that can produce multiple logs for the same event ID.
 
-## 7. Metadata exception của bản republish
+## 7. Exception Metadata on Republished Messages
 
-`RepublishMessageRecoverer` và lớp `WithConfirms` có thể gắn thêm headers mô tả lỗi và nơi phát message ban đầu. Những header thường đáng quan sát gồm:
+`RepublishMessageRecoverer` and the `WithConfirms` subclass can attach headers describing the failure and original publication source. Useful headers to watch include:
 
-| Thông tin | Mục đích |
+| Information | Purpose |
 |---|---|
-| Header mô tả exception message | Biết vì sao handler thất bại |
-| Header loại exception / stack trace khi được cấu hình | Hỗ trợ điều tra lỗi Java mà không cần chạy lại |
-| `x-original-exchange` | Truy nguồn exchange mà message đã đến |
-| Header original routing key | Biết routing key trước khi republish |
-| Message ID / business `eventId` | Nhận diện cùng sự kiện xuyên các attempt |
-| Custom headers/schema version | Phân loại để quyết định sửa, replay hay quarantine |
+| Exception message header | Explains why the handler failed |
+| Exception type / stack trace header when enabled | Aids debugging Java errors without re-running |
+| `x-original-exchange` | Traces the exchange the message came from |
+| Original routing key header | Shows the routing key before republish |
+| Message ID / business `eventId` | Identifies the same event across attempts |
+| Custom headers / `schemaVersion` | Classifies whether to fix, replay, or quarantine |
 
-Tài liệu Spring AMQP 4.2 có lưu ý: **stack trace không còn được bật kèm theo mặc định** do kích thước và thông tin nhạy cảm. Nếu thực sự cần, có thể bật tính năng `includeStackTrace(true)` trên recoverer **khi API phiên bản hỗ trợ**; phải đánh giá giới hạn frame size và chính sách bảo mật.
+Spring AMQP 4.2 docs note: **stack traces are no longer included by default** due to message size and sensitive data. When truly needed, you can enable `includeStackTrace(true)` on the recoverer **where supported by your version's API**; evaluate frame size limits and security policies.
 
-Trong các phiên bản khác nhau, **tên và nội dung header có thể thay đổi**; tránh viết consumer error queue phụ thuộc mù quáng vào một chuỗi tên header thay vì dùng hằng/API tương ứng với Spring AMQP đang dùng.
+Across versions, **header names and contents can change**; avoid writing error-queue consumers that blindly hardcode header string literals instead of using constants/APIs matching your Spring AMQP version.
 
-### 7.1. Metadata exception không nên chứa secret
+### 7.1. Exception Metadata Must Not Contain Secrets
 
-Stack trace, SQL, URL hoặc payload có thể chứa PII/token. Khi đưa exception vào header:
+Stack traces, SQL, URLs, or payloads can contain PII or tokens. When placing exception info in headers:
 
-- Hạn chế log full stack trace trong mỗi message.
-- Không đặt raw access token, password hay connection URL vào exception message.
-- Giới hạn frame/header size theo broker/client.
-- Cấu hình queue retention, truy cập và audit cho khu vực error/quarantine.
-- Giữ event ID và code lỗi ngắn gọn để phân tích nhanh.
+- Avoid logging full stack traces on every message.
+- Never put raw access tokens, passwords, or connection URLs into exception messages.
+- Enforce broker/client frame and header size limits.
+- Configure queue retention, access control, and auditing on error/quarantine areas.
+- Keep event IDs and concise error codes for rapid triage.
 
-**Header không thay thế business event ID.** Để replay một event, cần biết bản gốc thuộc nghiệp vụ nào và đã được áp dụng thành công trước đó hay chưa.
+**Headers do not replace a business event ID.** To replay an event, you must know which business action the original belonged to and whether it already succeeded earlier.
 
-### 7.2. Persistence và message bị republish
+### 7.2. Persistence and Republished Messages
 
-Khi consumer nhận message, broker chuyển delivery mode sang received delivery mode trong message properties của Spring. Recoverer có cơ chế cấu hình delivery mode cho bản republish nếu chưa có; giá trị mặc định thông thường của `MessageProperties` là **PERSISTENT**.
+When a consumer receives a message, the broker maps delivery mode into Spring's received delivery mode property. Recoverers have mechanisms to set delivery mode on republished messages if unset; the typical default in `MessageProperties` is **PERSISTENT**.
 
-Tuy nhiên:
+However:
 
-- PERSISTENT message không tự làm một **non-durable queue** trở nên durable.
-- Durable queue cũng không đủ nếu message được gửi với non-persistent delivery mode.
-- Confirms tăng khả năng biết broker đã xử lý publish theo semantics của đích; không thay thế backup, HA, disk và chính sách lưu trữ.
-- Khi dùng quorum queue, cần xét quorum availability và dead-letter semantics riêng.
+- A `PERSISTENT` message does not make a **non-durable queue** durable.
+- A durable queue is not enough if messages are sent with non-persistent delivery mode.
+- Confirms indicate the broker processed the publish per destination semantics; they do not replace backups, HA, disks, and storage policies.
+- When using quorum queues, evaluate quorum availability and quorum-specific dead-letter semantics.
 
-Với dữ liệu lỗi quan trọng, dùng error queue bền vững và chính sách retention/replication phù hợp.
+For critical failed data, use durable error queues and matching retention/replication policies.
 
-## 8. Kiểm thử đường lỗi mà không đánh đồng các tình huống
+## 8. Testing Error Paths Without Conflating Scenarios
 
-Mục tiêu là **kiểm tra đúng từng tín hiệu**, không chỉ kiểm tra “có message trong queue hay không”.
+The goal is to **verify each signal individually**, not merely check “is there a message in a queue?”.
 
-### 8.1. Happy-path của recovery
+### 8.1. Recovery Happy Path
 
-1. Main exchange/queue có binding đúng.
-2. Error exchange/queue có binding chính xác với `order.failed`.
-3. Gửi `fail-200`.
-4. Handler lỗi, interceptor thử lại theo budget.
-5. Recoverer republish, chờ confirm.
-6. Error queue có message, original đã được container ACK.
+1. Main exchange/queue have valid bindings.
+2. Error exchange/queue have a valid binding for `order.failed`.
+3. Send `fail-200`.
+4. Handler fails; interceptor retries within budget.
+5. Recoverer republishes and awaits confirm.
+6. Error queue holds the message; original was ACKed by the container.
 
-Đây là bài kiểm tra cần trước khi triển khai. Quan sát đủ source queue, error queue, header lỗi và log confirms nếu có.
+This test is essential before deployment. Inspect source queue, error queue, error headers, and confirm logs where available.
 
-### 8.2. Test NO_ROUTE: xóa binding của error queue
+### 8.2. Testing `NO_ROUTE`: Deleting the Error Queue Binding
 
-**Chỉ trong broker lab tách biệt**, bỏ binding từ `retry.orders.error.exchange` đến `retry.orders.error.q`, nhưng **giữ exchange tồn tại**. Sau đó gửi `fail-201`.
+**Only in an isolated lab broker**, delete the binding from `retry.orders.error.exchange` to `retry.orders.error.q`, while **keeping the exchange itself**. Then send `fail-201`.
 
-Theo correlated returns/mandatory, message error republish có thể bị broker trả lại với `NO_ROUTE` dù publisher confirm ACK. Recoverer phát hiện return và ném `AmqpMessageReturnedException`; đây là **failure** của recovery, không phải thành công.
+With correlated returns and `mandatory`, the error republish can be returned by the broker with `NO_ROUTE` even alongside a publisher confirm ACK. The recoverer detects the return and throws `AmqpMessageReturnedException`; this is a recovery **failure**, not success.
 
-Nếu listener container đã cấu hình reject không requeue và source queue có fallback DLX, original **có thể** được broker chuyển tới `retry.orders.fallback.q`. Luôn kiểm tra thực tế: mất broker/channel hoặc fallback binding sai vẫn có thể khiến kết quả khác.
+If the listener container configures reject without requeue and the source queue has a fallback DLX, the original **can** be moved by the broker to `retry.orders.fallback.q`. Always verify empirically: broker/channel drops or broken fallback bindings can change the result.
 
-### 8.3. Test publisher NACK
+### 8.3. Testing Publisher NACK
 
-Publisher NACK khó tái tạo quyết định chỉ bằng việc chỉnh routing key; `NO_ROUTE` thông thường là publisher return **kèm ACK**, không phải NACK. Dùng môi trường test có cơ chế kiểm soát broker/proxy hoặc mô phỏng recoverer khi cần xác minh đường `AmqpNackReceivedException`.
+Publisher NACK is hard to trigger deterministically merely by altering routing keys; `NO_ROUTE` normally triggers a publisher return **with ACK**, not NACK. Use a test setup with a controllable broker/proxy or mock the recoverer when verifying the `AmqpNackReceivedException` branch.
 
-Tuyệt đối không suy luận “binding sai sẽ tạo NACK” rồi viết logic retry chỉ bắt NACK.
+Never assume “a missing binding produces a NACK” and write retry logic catching only NACKs.
 
-### 8.4. Test confirm timeout / kết quả UNKNOWN
+### 8.4. Testing Confirm Timeout / `UNKNOWN` Outcome
 
-Trong lab/staging, mô phỏng mất mạng hoặc broker chậm ngay sau khi recoverer bắt đầu gửi; quan sát timeout theo `setConfirmTimeout(...)` và nhánh container xử lý exception.
+In lab/staging, simulate network loss or broker stalls right after the recoverer begins publishing; observe the timeout per `setConfirmTimeout(...)` and the container's exception-handling branch.
 
-Đừng cho rằng timeout nghĩa là **chưa có bản republish**: broker có thể đã nhận message, chỉ là confirm chưa tới consumer process. Khi reconnect, original có thể redeliver và phát thêm bản lỗi.
+Never assume a timeout means **no republish happened**: the broker may have received the message while the confirm was lost before reaching the consumer process. Upon reconnect, the original may redeliver and emit a second failed copy.
 
-### 8.5. Test crash sau confirm nhưng trước original ACK
+### 8.5. Testing Crash After Confirm Before Original ACK
 
-Đây là cửa sổ mất tính nguyên tử quan trọng. Có thể mô phỏng trong test tích hợp bằng cách điều khiển thời điểm dừng consumer/container sau khi recovery đã được broker xác nhận nhưng trước khi ACK original được broker ghi nhận.
+This is a critical non-atomicity window. Simulate it in an integration test by stopping the consumer/container right after recovery is confirmed by the broker yet before the original ACK is recorded by the broker.
 
-Kỳ vọng có thể là:
+Expected outcome can be:
 
-- Error queue đã có bản `fail-202`.
-- Original chưa ACK nên được giao lại sau reconnect.
-- Nó tiếp tục thất bại, recoverer republish thêm bản `fail-202`.
-- Error queue chứa hai bản cho cùng event ID.
+- Error queue already holds `fail-202`.
+- Original remained unACKed and redelivers after reconnect.
+- It fails again, and the recoverer republishes another `fail-202`.
+- Error queue holds two copies for the same event ID.
 
-**Thử nghiệm này chứng minh nhu cầu idempotency**, không phải lỗi của confirms.
+**This test proves the need for idempotency**, not a flaw in confirms.
 
-## 9. Vì sao recoverer trả về bình thường là tín hiệu mạnh?
+## 9. Why Is a Recoverer Returning Normally Such a Strong Signal?
 
-Trong listener container AUTO, cơ chế xử lý thường dựa vào việc listener/retry advice có kết thúc bình thường hay ném exception.
+In an `AUTO` listener container, settlement usually hinges on whether the listener/retry advice exits normally or throws an exception.
 
-- Recoverer **return bình thường**: retry interceptor coi recovery đã xử lý, container có thể ACK original.
-- Recoverer **ném exception**: lỗi đi lên container, áp dụng retry/error handling/requeue/reject của delivery gốc theo cấu hình.
-- Lỗi trước khi handler được gọi (conversion/argument resolution) có thể được xử lý bởi container error handler theo nhánh khác; không giả định mọi lỗi đều vào retry advice.
+- Recoverer **returns normally**: retry interceptor considers recovery done; container can ACK the original.
+- Recoverer **throws an exception**: error bubbles to the container, triggering retry/error handling/requeue/reject for the original delivery per configuration.
+- Errors before the handler runs (conversion/argument resolution) may go to the container error handler via another branch; never assume every error passes through retry advice.
 
-**Đừng biến recoverer thành đoạn mã “best effort” bắt hết exception rồi return**:
+**Never turn a recoverer into “best-effort” code that catches all exceptions and returns**:
 
 ```java
-// Phản ví dụ: có thể làm container ACK original dù publish lỗi.
+// Anti-example: can cause the container to ACK the original even though publishing failed.
 try {
     rabbitTemplate.send(ERROR_EXCHANGE, ERROR_KEY, message);
 } catch (Exception publishError) {
     log.error("Failed to republish", publishError);
-    // Nuốt lỗi -> phía container có thể xem là recovered.
+    // Swallowing error -> container may treat as recovered.
 }
 ```
 
-Nếu xây recoverer tùy biến, phải quy định rõ điều kiện return/throw và lựa chọn kết quả của original. Lớp `RepublishMessageRecovererWithConfirms` cung cấp hành vi chờ xác nhận để tránh tự viết nhầm bước quan trọng này.
+When writing a custom recoverer, define strict return/throw conditions and how the original settles. `RepublishMessageRecovererWithConfirms` handles waiting for confirmation so you do not misimplement this critical step yourself.
 
-### 9.1. ACK original còn phụ thuộc container mode
+### 9.1. Original ACK Also Depends on Container Mode
 
-| Container mode | Sau recoverer return bình thường |
+| Container mode | After recoverer returns normally |
 |---|---|
-| `AUTO` | Container thường ACK original theo cơ chế thành công |
-| `MANUAL` | Handler hoặc cơ chế được hỗ trợ phải đảm bảo ACK/NACK; không copy mô hình AUTO mà kỳ vọng recoverer tự xác nhận |
-| `NONE` | Broker không chờ ACK của consumer; không dùng để bảo đảm giữ original khi republish lỗi |
+| `AUTO` | Container normally ACKs original under success semantics |
+| `MANUAL` | Handler or supported mechanism must ensure ACK/NACK; do not copy `AUTO` expecting the recoverer to confirm ACKs automatically |
+| `NONE` | Broker does not wait for consumer ACK; unsuitable for protecting the original when republish fails |
 
-Vì vậy, với recoverer cần **bảo vệ đường chuyển lỗi**, ví dụ mặc định dùng `AUTO` để tận dụng trình tự “recoverer confirm → container ACK original”. Với `MANUAL`, phải thiết kế thêm và kiểm chứng rất kỹ quyền sở hữu channel/delivery tag, rủi ro double ACK và tình huống handler không được gọi.
+Thus, when a recoverer must **protect error forwarding**, the example defaults to `AUTO` to leverage the “recoverer confirms → container ACKs original” sequence. With `MANUAL`, design and thoroughly test channel/`deliveryTag` ownership, double-ACK risks, and cases where the handler is never invoked.
 
-### 9.2. NACK/requeue sau recoverer lỗi là quyết định nghiệp vụ
+### 9.2. NACK/Requeue After Recoverer Failure Is a Business Decision
 
-Nếu republish thất bại, có nhiều cách để giữ original:
+If republishing fails, there are several ways to keep the original:
 
-1. **Requeue** original, sau đó thử lại sau khi hạ tầng khôi phục. Cần backoff/giới hạn để tránh hot redelivery.
-2. **Reject không requeue + broker DLX fallback**. Hữu ích khi fallback topology chắc chắn khác tuyến lỗi republish và broker vẫn có thể xử lý dead-letter.
-3. **Stop/pause listener** và xử lý vận hành, để original không bị tiếp tục xử lý mù quáng; phải xét unacked và shutdown behavior.
-4. **Ghi trạng thái vào hệ thống bền vững** trước khi ACK theo kiến trúc riêng (outbox/inbox), rồi chuyển lỗi ở một worker khác.
+1. **Requeue** the original and retry after infrastructure recovers. Needs backoff/limits to avoid hot redelivery.
+2. **Reject without requeue + broker DLX fallback**. Useful when fallback topology is strictly independent of the broken republish path and the broker can still dead-letter.
+3. **Stop/pause the listener** and intervene operationally so the original is not blindly churned; evaluate unacked counts and shutdown behavior.
+4. **Persist state to a durable store** before ACKing under your own architecture (outbox/inbox), then forward errors from another worker.
 
-Ví dụ dùng nhánh 2 để quan sát, **không cam kết đây là lựa chọn phù hợp mọi production**. Nếu recoverer thất bại vì cả broker unavailable, fallback DLX trên broker đó cũng có thể không hoạt động đúng kỳ vọng ngay lúc ấy.
+The example uses option 2 for observation; **do not assume it suits every production outage**. If the recoverer failed because the entire broker became unavailable, the fallback DLX on that same broker may not work at that moment either.
 
-## 10. Kiểm soát trùng và idempotency khi chuyển lỗi
+## 10. Controlling Duplicates and Idempotency When Forwarding Errors
 
-Giả sử original có `eventId=evt-300`. Sau retry exhausted:
+Suppose the original carries `eventId=evt-300`. After retries exhaust:
 
 ```text
 Delivery 1:
   republish(evt-300) -> broker ACK
-  process crash trước khi ACK original
+  process crashes before ACKing original
 
-Delivery 2 (redelivery original):
+Delivery 2 (redelivery of original):
   republish(evt-300) -> broker ACK
-  container ACK original thành công
+  container ACKs original successfully
 
-Error queue có thể chứa:
-  error-copy-1 của evt-300
-  error-copy-2 của evt-300
+Error queue may hold:
+  error-copy-1 of evt-300
+  error-copy-2 of evt-300
 ```
 
-**Điều không được làm:** dùng `deliveryTag` hay số thứ tự callback confirm làm khóa để nhận diện bản lỗi trùng. Delivery tag đổi theo channel/redelivery, còn publisher confirm correlation thuộc từng publish attempt.
+**What you must not do:** use `deliveryTag` or confirm callback sequence numbers to deduplicate failed copies. Delivery tags change across channels/redeliveries, and publisher confirm correlation applies per publish attempt.
 
-### 10.1. Hai loại ID
+### 10.1. Two Types of IDs
 
-| ID | Ý nghĩa | Khi chuyển lỗi/retry |
+| ID | Meaning | During error forwarding / retry |
 |---|---|---|
-| `eventId` | Danh tính nghiệp vụ của một event | **Giữ ổn định** |
-| `publishAttemptId` | Danh tính một lần publish/recover | Có thể tạo mới mỗi lần |
-| `messageId` | AMQP property do producer đặt theo hợp đồng | Nên ổn định hoặc được mapping rõ |
-| `deliveryTag` | ID delivery trên channel consumer | Không dùng để dedupe xuyên redelivery |
-| `CorrelationData.id` | Liên hệ publisher confirm với attempt | Không đồng nhất với eventId nếu có retry |
+| `eventId` | Business identity of an event | **Keep stable** |
+| `publishAttemptId` | Identity of one publish/recovery attempt | Can be generated fresh each time |
+| `messageId` | AMQP property set by producer per contract | Should stay stable or be mapped clearly |
+| `deliveryTag` | Delivery ID on consumer channel | Never use for cross-redelivery deduplication |
+| `CorrelationData.id` | Links publisher confirm to an attempt | Distinct from `eventId` when retries happen |
 
-Trong error queue, có thể bổ sung `eventId`, error category và logical recovery ID để operator biết hai bản lỗi thuộc cùng sự kiện. Khi phát lại, dùng một hệ thống **idempotent consumer** để không tạo tác dụng phụ lặp.
+In the error queue, attach `eventId`, error category, and a logical recovery ID so operators recognize two error copies belong to the same event. When replaying, use an **idempotent consumer** so business side effects do not repeat.
 
-### 10.2. Một mẫu xử lý chống trùng
+### 10.2. A Deduplication Pattern
 
 ```sql
 CREATE TABLE processed_events (
@@ -801,101 +801,101 @@ CREATE TABLE processed_events (
 );
 ```
 
-Trong handler business:
+Inside the business handler:
 
 ```text
 BEGIN DB TRANSACTION
-  INSERT processed_events(event_id) với unique constraint
+  INSERT processed_events(event_id) with unique constraint
 
-  nếu đã xử lý:
-      bỏ qua tác dụng phụ trùng
-  nếu mới:
-      áp dụng nghiệp vụ + cập nhật trạng thái
+  if already processed:
+      skip duplicate side effects
+  if new:
+      apply business logic + update state
 COMMIT
 
-Handler trả về bình thường -> container ACK
+Handler returns normally -> container ACKs
 ```
 
-Dùng transaction cho dấu đã xử lý và thay đổi nghiệp vụ; không dựa vào một `HashSet` trong RAM. Đối với error queue/quarantine, consumer/worker xử lý replay cũng cần trạng thái duy nhất hoặc chính sách duplicate rõ ràng.
+Use transactions for the processed marker and business updates; never rely on an in-RAM `HashSet`. For error/quarantine queues, replay workers also need unique state tracking or an explicit duplicate policy.
 
-### 10.3. Transactional outbox hỗ trợ gì?
+### 10.3. How Does Transactional Outbox Help?
 
-Nếu Order Service cần ghi đơn và phát event:
+If Order Service writes an order and emits an event:
 
-- Ghi bản ghi nghiệp vụ + outbox event trong **một database transaction**.
-- Một worker publish từ outbox, theo dõi confirms/returns và retry khi kết quả không chắc chắn.
-- Consumer xử lý event idempotent.
-- Khi consumer không thể xử lý sau bounded retries, recoverer chuyển message sang error queue với confirms.
+- Persist the business record + outbox event in **one database transaction**.
+- A worker publishes from the outbox, tracks confirms/returns, and retries uncertain outcomes.
+- Consumers handle events idempotently.
+- When consumers fail after bounded retries, the recoverer forwards messages to the error queue with confirms.
 
-Outbox giúp tránh **DB commit nhưng event chưa được phát**. Recoverer with confirms giúp tránh **ACK original khi chưa có kết quả chuyển lỗi**. Hai cơ chế giải quyết **hai cửa sổ lỗi khác nhau** và không cộng lại thành exactly-once tự động.
+Outbox prevents **DB commit with no event published**. Recoverer with confirms prevents **original ACK before error-forwarding results are known**. The two mechanisms cover **different failure windows** and do not add up to automatic exactly-once delivery.
 
-## 11. Transaction, confirm và độ bền dữ liệu
+## 11. Transactions, Confirms, and Data Durability
 
-### 11.1. Publisher confirm không phải transaction
+### 11.1. A Publisher Confirm Is Not a Transaction
 
-Publisher confirm là tín hiệu broker trả về về **một lần publish**, không phải transaction hai pha giữa:
+A publisher confirm is the broker's signal about **a single publish**, not a two-phase transaction spanning:
 
-- Message đang unacked ở source queue.
-- Message mới được publish sang error queue.
-- Database của handler.
-- External API hoặc email service.
+- The unacked message in the source queue.
+- The newly published message in the error queue.
+- The handler's database.
+- External APIs or email services.
 
-Ngay cả khi cả source và error queue nằm trên cùng broker, việc chuyển bằng client publish rồi ACK original vẫn là **hai hành động logic**. Nếu muốn một ranh giới commit khác, phải đánh giá RabbitMQ channel transactions và semantics Spring AMQP tương ứng; không mặc định bản republish có cùng transaction với consumer chỉ vì cùng `ConnectionFactory`.
+Even when both source and error queues live on the same broker, forwarding via client publish followed by original ACK remains **two logical actions**. To get a different commit boundary, evaluate RabbitMQ channel transactions and Spring AMQP transaction semantics; never assume a republish shares a transaction with the consumer merely because they share a `ConnectionFactory`.
 
-### 11.2. Durable không có nghĩa “không bao giờ mất”
+### 11.2. Durable Does Not Mean “Never Lost”
 
-Độ tin cậy còn phụ thuộc:
+Reliability also depends on:
 
-- Queue có durable hay không.
-- Delivery mode persistent/non-persistent của message.
-- Queue type (classic/quorum) và bảo đảm ghi/replication của broker.
-- Khả năng route đúng queue với returns/mandatory.
-- Broker cluster/network partition và recovery.
-- TTL, max-length, overflow hoặc operator policy có thể loại bỏ message sau khi publish.
+- Whether queues are durable.
+- Persistent vs. non-persistent delivery mode of messages.
+- Queue type (classic/quorum) and broker write/replication guarantees.
+- Accurate routing to destination queues via returns/`mandatory`.
+- Broker cluster/network partitions and recovery.
+- TTL, `max-length`, overflow, or operator policies that can drop messages after publishing.
 
-Một `publisher confirm ACK` là điều kiện quan trọng nhưng **không đồng nghĩa error event được giữ vô hạn hoặc đã được xử lý**. Đặt retention, monitoring và khả năng replay phù hợp với yêu cầu nghiệp vụ.
+A `publisher confirm ACK` is an important safeguard, yet **does not mean error events are retained forever or already processed**. Configure retention, monitoring, and replay capabilities matching business requirements.
 
-### 11.3. Quorum queue và dead-letter strategy
+### 11.3. Quorum Queues and Dead-Letter Strategies
 
-Với quorum queue, các tính năng như delivery limit, dead-letter strategy và quorum availability có cơ chế riêng. Không suy từ một bài lab classic/durable queue rằng mọi queue type đều có độ bền giống nhau.
+With quorum queues, features like delivery limits, dead-letter strategies, and quorum availability have specific rules. Never generalize from a classic/durable queue lab that all queue types share identical durability guarantees.
 
-Nếu dùng **broker dead-letter** thay republish, cần kiểm tra điều kiện và bảo đảm dead-letter của queue type cụ thể. Nếu dùng **recoverer with confirms**, vẫn phải hiểu xác nhận của broker với message mới và rủi ro tách ACK original như trên.
+If using **broker dead-lettering** instead of republishing, verify dead-letter conditions and guarantees for your exact queue type. If using **recoverer with confirms**, you still must account for broker confirms on the new message and the separate original-ACK window described above.
 
-## 12. Quan sát và cảnh báo trong production
+## 12. Observability and Alerting in Production
 
-Một đường chuyển lỗi đáng tin cậy phải cho phép trả lời:
+A reliable error-forwarding path must let you answer:
 
-- Message có thất bại nghiệp vụ không?
-- Retry được thực hiện bao nhiêu lần, mỗi lần vì sao lỗi?
-- Recoverer có thực sự được gọi không?
-- Republish có được broker ACK?
-- Có publisher return `NO_ROUTE` không?
-- Original đã được ACK, requeue hay dead-letter fallback?
-- Error queue có bản lỗi và có worker điều tra không?
-- Có nhiều bản lỗi của cùng một event không?
+- Did the message fail business processing?
+- How many retries ran, and why did each fail?
+- Was the recoverer actually invoked?
+- Did the broker ACK the republish?
+- Were there any `NO_ROUTE` publisher returns?
+- Was the original ACKed, requeued, or routed to fallback dead-letter?
+- Does the error queue contain failed messages, and is a worker/process inspecting them?
+- Are there multiple failed copies for the same event?
 
-### 12.1. Metrics nên có
+### 12.1. Metrics to Track
 
-| Chỉ số | Cách diễn giải |
+| Metric | Interpretation |
 |---|---|
-| `listener_failures_total` | Số handler attempt thất bại |
-| `retry_exhausted_total` | Số event/delivery cạn retry budget |
-| `recovery_republish_attempts_total` | Có bao nhiêu lần recoverer cố publish error copy |
-| `recovery_confirm_acks_total` | Bao nhiêu lần broker ACK error republish |
-| `recovery_confirm_nacks_total` | Broker NACK |
-| `recovery_returns_total` | Message bị trả lại, đặc biệt NO_ROUTE |
-| `recovery_confirm_timeouts_total` | Lần republish chưa có kết quả chắc chắn trong deadline |
-| `error_queue_depth` | Số message lỗi chờ điều tra |
-| `fallback_queue_depth` | Số original được broker chuyển fallback |
-| `redelivery_rate` | Delivery gốc có xuất hiện lại sau crash/ACK loss không? |
-| `oldest_error_message_age` | Có message lỗi bị bỏ quên quá lâu không? |
-| `duplicate_event_ids_total` | Có bản lỗi hoặc tác dụng phụ trùng không? |
+| `listener_failures_total` | Failed handler attempts |
+| `retry_exhausted_total` | Events/deliveries exhausting retry budget |
+| `recovery_republish_attempts_total` | How many times the recoverer tried publishing an error copy |
+| `recovery_confirm_acks_total` | How many error republishes the broker ACKed |
+| `recovery_confirm_nacks_total` | Broker NACKs |
+| `recovery_returns_total` | Returned messages, especially `NO_ROUTE` |
+| `recovery_confirm_timeouts_total` | Republishes lacking definitive confirmation by deadline |
+| `error_queue_depth` | Failed messages awaiting investigation |
+| `fallback_queue_depth` | Originals moved to fallback by broker |
+| `redelivery_rate` | Are original deliveries reappearing after crashes/ACK loss? |
+| `oldest_error_message_age` | Are failed messages being neglected too long? |
+| `duplicate_event_ids_total` | Are duplicate error copies or side effects occurring? |
 
-Tên metric trong bảng là **gợi ý để instrument**, không phải tất cả đều được Spring AMQP tự tạo sẵn. Có thể dùng Micrometer, Spring Boot Actuator, RabbitMQ Management/Prometheus và structured logs tùy hệ thống.
+Metric names in the table are **instrumentation suggestions**, not built-in defaults emitted by Spring AMQP. Use Micrometer, Spring Boot Actuator, RabbitMQ Management/Prometheus, and structured logs as appropriate.
 
-### 12.2. Structured log hữu ích
+### 12.2. Useful Structured Logs
 
-Một log recovery nên có:
+A recovery log entry should include:
 
 ```json
 {
@@ -909,141 +909,141 @@ Một log recovery nên có:
 }
 ```
 
-Đây là schema log **minh họa**, không phải format mặc định của Spring AMQP.
+This is an **illustrative** log schema, not a default Spring AMQP format.
 
-Không log toàn bộ JSON nhạy cảm hoặc stack trace vô hạn. Tùy nhu cầu, gắn `traceId`/`correlationId` và mã lỗi đã chuẩn hóa. Khi cần điều tra payload, sử dụng queue/quarantine với quyền truy cập và retention phù hợp.
+Never log full sensitive JSON payloads or unbounded stack traces. Include `traceId`/`correlationId` and standardized error codes as needed. When inspecting payloads, use quarantine queues with proper access controls and retention.
 
-### 12.3. Cây chẩn đoán
+### 12.3. Diagnostic Tree
 
 ```text
-Message lỗi sau retry exhausted
+Message fails after retries exhausted
 |
-+-- Recoverer có được gọi?
++-- Was the recoverer invoked?
 |     |
-|     +-- Không → kiểm tra containerFactory, adviceChain, lỗi conversion
+|     +-- No -> check containerFactory, adviceChain, conversion errors
 |     |
-|     +-- Có
+|     +-- Yes
 |          |
-|          +-- Confirm ACK và không return?
-|          |       → kiểm tra error queue, message persistence, consumer khác
+|          +-- Confirm ACK and no return?
+|          |       -> check error queue, message persistence, other consumers
 |          |
 |          +-- Return NO_ROUTE?
-|          |       → kiểm tra exchange, binding, mandatory, vhost
+|          |       -> check exchange, binding, mandatory, vhost
 |          |
 |          +-- Confirm NACK?
-|          |       → kiểm tra broker/connection/channel, log cause
+|          |       -> check broker/connection/channel, log cause
 |          |
 |          +-- Confirm timeout?
-|                  → trạng thái không chắc chắn; kiểm tra error queue
-|                    và khả năng duplicate sau original redelivery
+|                  -> uncertain state; check error queue
+|                    and possible duplicates after original redelivery
 |
-+-- Original đã ACK hay fallback?
-      → theo dõi source queue, messages_unacknowledged,
-        DLX fallback, consumer recovery và queue policies
++-- Was original ACKed or sent to fallback?
+      -> monitor source queue, messages_unacknowledged,
+        fallback DLX, consumer recovery, and queue policies
 ```
 
-### 12.4. Tránh “khắc phục” bằng retry nóng
+### 12.4. Avoid “Fixing” via Hot Retries
 
-Nếu error exchange sai binding, việc requeue original ngay trong vòng kín chỉ lặp lại lỗi nhiều lần. Cách xử lý an toàn hơn có thể là:
+If an error exchange has a broken binding, immediately requeuing the original in a tight loop only repeats the failure. Safer actions include:
 
-- Dừng/pause listener để sửa topology.
-- Dùng broker fallback DLQ hoặc parking-lot queue đã kiểm thử.
-- Giới hạn số lần thử, có backoff/jitter.
-- Cảnh báo operator khi publisher return/timeout tăng.
-- Đảm bảo replay được duyệt và có idempotency.
+- Stopping/pausing the listener to repair topology.
+- Using a verified broker fallback DLQ or parking-lot queue.
+- Bounding attempts with backoff/jitter.
+- Alerting operators when publisher returns/timeouts climb.
+- Ensuring replays are approved and idempotent.
 
-## 13. Các hiểu lầm thường gặp
+## 13. Common Misconceptions
 
-| Hiểu lầm | Giải thích đúng |
+| Misconception | Accurate explanation |
 |---|---|
-| “Recoverer gọi `RabbitTemplate.send` xong là message đã vào error queue.” | Phải xét confirm và khả năng return |
-| “Publisher ACK chắc chắn có một queue đã nhận message.” | Exchange có thể ACK nhưng return NO_ROUTE khi không có binding |
-| “`SIMPLE` và `CORRELATED` giống nhau mọi mặt.” | CORRELATED cho phép ghép kết quả và phát hiện return trong recoverer |
-| “Confirm timeout nghĩa broker chưa nhận bản lỗi.” | Kết quả không chắc chắn, có thể broker đã nhận |
-| “Bật `WithConfirms` bảo đảm exactly-once transfer.” | Republish và ACK original không nguyên tử, có thể duplicate |
-| “Recoverer republish xong thì broker DLX cũng nhận bản gốc.” | Với AUTO/recoverer return bình thường, container ACK original, không broker DLX |
-| “Có source DLX là đủ nếu error exchange sai.” | Fallback phụ thuộc container reject đúng và topology DLX còn hoạt động |
-| “Mọi lỗi trước listener đều chạy qua retry interceptor.” | Lỗi conversion sớm có thể do container error handler xử lý |
-| “Tăng maxRetries vô hạn giúp không mất message.” | Gây hot retry, giữ thread và che sự cố topology |
-| “`MANUAL` sẽ tự ACK sau recoverer thành công.” | MANUAL cần thiết kế trách nhiệm ACK riêng |
-| “Confirmed republish có nghĩa error worker đã xử lý.” | Confirm chỉ là chặng publish từ ứng dụng tới broker |
-| “Error queue durable bảo đảm không có message bị mất.” | Cần xét persistence, queue policies, replication, TTL và overflow |
-| “Có hai bản error message chứng tỏ broker gửi nhầm.” | Original có thể redeliver nếu republish ACK rồi process mất original ACK |
-| “Delivery tag dùng làm dedupe key.” | Tag chỉ có phạm vi channel, cần event ID ổn định |
-| “Republish là broker dead-letter.” | Một bên là client publish, một bên là điều kiện và hành động của broker |
+| “Once the recoverer calls `RabbitTemplate.send`, the message is in the error queue.” | Must check confirms and possible returns |
+| “Publisher ACK proves a queue received the message.” | Exchange can ACK while returning `NO_ROUTE` if no binding matches |
+| “`SIMPLE` and `CORRELATED` are identical in every respect.” | `CORRELATED` correlates outcomes and detects returns in the recoverer |
+| “Confirm timeout means the broker never received the error copy.” | Outcome is uncertain; the broker may already have received it |
+| “Enabling `WithConfirms` guarantees exactly-once transfer.” | Republish and original ACK are non-atomic; duplicates can happen |
+| “After the recoverer republishes, broker DLX also gets the original.” | Under `AUTO` with normal recoverer return, container ACKs original—no broker DLX |
+| “Having a source DLX is enough if the error exchange breaks.” | Fallback relies on container rejecting properly and working DLX topology |
+| “Every error before the listener runs through the retry interceptor.” | Early conversion failures can be handled by the container error handler |
+| “Setting `maxRetries` infinitely prevents message loss.” | Causes hot retries, ties up threads, and masks topology faults |
+| “`MANUAL` mode auto-ACKs after the recoverer succeeds.” | `MANUAL` requires explicit ACK ownership design |
+| “Confirmed republish means the error worker processed it.” | Confirm only covers publishing from the app to the broker |
+| “A durable error queue guarantees zero message loss.” | Still depends on persistence, queue policies, replication, TTL, and overflow |
+| “Two error copies prove the broker double-delivered.” | Original can redeliver if republish was ACKed yet process lost the original ACK |
+| “Delivery tag works as a deduplication key.” | Tags are channel-scoped; use a stable event ID |
+| “Republishing is broker dead-lettering.” | One is client publishing; the other is a broker condition and action |
 
-## 14. Bài tập thực hành
+## 14. Hands-On Exercises
 
-### Bài 1 — Vẽ đường chuyển lỗi
+### Exercise 1 — Trace the Error-Forwarding Path
 
-Từ `RabbitTemplate.convertAndSend(...)` đến `@RabbitListener`, vẽ đường message khi handler thất bại rồi `RepublishMessageRecovererWithConfirms` được gọi. Đánh dấu hai mốc: **broker confirm error republish** và **consumer ACK original**.
+From `RabbitTemplate.convertAndSend(...)` to `@RabbitListener`, trace the message path when the handler fails and `RepublishMessageRecovererWithConfirms` runs. Mark two checkpoints: **broker confirms error republish** and **consumer ACKs original**.
 
-### Bài 2 — ACK nhưng không có queue đích
+### Exercise 2 — ACK Without a Destination Queue
 
-Error exchange tồn tại nhưng binding `order.failed` bị xóa. Recoverer nhận publisher confirm ACK và publisher return `NO_ROUTE`. Có được coi là recovery thành công không? Lý do `CORRELATED + mandatory + publisher-returns` quan trọng là gì?
+The error exchange exists, yet the `order.failed` binding was removed. The recoverer receives a publisher confirm ACK and a `NO_ROUTE` publisher return. Should this count as a successful recovery? Why is `CORRELATED + mandatory + publisher-returns` critical?
 
-### Bài 3 — Timeout không chắc chắn
+### Exercise 3 — Uncertain Timeout
 
-Recoverer gửi error copy, đợi 10 giây rồi timeout. Một phút sau, operator tìm thấy bản lỗi trong error queue và original đã redeliver. Điều đó có mâu thuẫn không? Thiết kế cách dedupe các bản lỗi của cùng event ID.
+The recoverer sends the error copy, waits 10 seconds, and times out. One minute later, an operator finds the failed copy in the error queue and sees the original redelivered. Is that contradictory? Design deduplication for error copies sharing an event ID.
 
-### Bài 4 — Cửa sổ sau confirm
+### Exercise 4 — Post-Confirm Window
 
-Message `evt-700` được republish và nhận broker ACK, nhưng consumer chết trước khi ACK original. Hãy mô tả chuỗi redelivery và số error copy tối đa có thể xuất hiện nếu sự cố lặp lại nhiều lần. Vì sao không thể giải quyết chỉ bằng publisher confirms?
+Message `evt-700` is republished and receives a broker ACK, yet the consumer dies before ACKing the original. Describe the redelivery sequence and maximum possible error copies if this repeats. Why can't publisher confirms alone solve this?
 
-### Bài 5 — Phân biệt recovery paths
+### Exercise 5 — Distinguishing Recovery Paths
 
-Với topology ở mục 6, khi nào error queue nhận message? Khi nào fallback DLQ có thể nhận original? Vì sao error queue không nhất thiết có `x-death` dù source queue được cấu hình DLX fallback?
+In the topology from section 6, when does the error queue receive a message? When can the fallback DLQ receive the original? Why does the error queue not necessarily contain `x-death` even though the source queue configures a fallback DLX?
 
-### Bài 6 — SIMPLE hay CORRELATED?
+### Exercise 6 — `SIMPLE` or `CORRELATED`?
 
-Viết bảng so sánh cách `WithConfirms` xử lý hai mode khi broker NACK, ACK và khi message return. Vì sao SIMPLE `waitForConfirmsOrDie()` không cung cấp cùng sự phân biệt NO_ROUTE như CORRELATED trong mô hình này?
+Write a comparison table showing how `WithConfirms` handles both modes on broker NACK, ACK, and returned messages. Why does `SIMPLE`'s `waitForConfirmsOrDie()` not provide the same `NO_ROUTE` detection as `CORRELATED` in this model?
 
-### Bài 7 — Chọn retry budget
+### Exercise 7 — Choosing a Retry Budget
 
-Handler gọi một downstream API đang trả HTTP 503 trong 15 phút. Có nên đặt `maxRetries=1000` và backoff ngắn không? Đề xuất giới hạn retry, backoff, circuit breaker, fallback DLQ và cách khôi phục có kiểm soát.
+A handler calls a downstream API returning HTTP 503 for 15 minutes. Should you set `maxRetries=1000` with short backoff? Propose bounded retries, backoff, circuit breakers, fallback DLQ, and controlled recovery.
 
-### Bài 8 — Xử lý exception sai
+### Exercise 8 — Broken Exception Handling
 
-Một custom recoverer bắt `AmqpMessageReturnedException` rồi chỉ log và return. Điều gì có thể xảy ra với original trong container AUTO? Viết lại nguyên tắc return/throw để không coi republish lỗi là hoàn tất.
+A custom recoverer catches `AmqpMessageReturnedException`, logs it, and returns. What can happen to the original in an `AUTO` container? Rewrite the return/throw rule so failed republishes are never treated as complete.
 
-### Bài 9 — Test end-to-end
+### Exercise 9 — End-to-End Tests
 
-Thiết kế test tích hợp gồm: một event thành công, một event lỗi được republish xác nhận, một event lỗi nhưng error binding bị xóa, một lần confirm timeout và một lần consumer mất kết nối sau confirm. Với mỗi test, xác minh source/error/fallback queue, trạng thái ACK và bản trùng.
+Design integration tests covering: a successful event, a failed event with confirmed republish, a failed event with a deleted error binding, a confirm timeout, and a consumer disconnect right after confirm. Verify source/error/fallback queues, ACK states, and duplicates for each.
 
-### Bài 10 — Thiết kế production
+### Exercise 10 — Production Design
 
-Xây hệ thống xử lý đơn hàng với transactional outbox ở producer, publisher confirms/returns, quorum queue khi phù hợp, listener retry giới hạn, `RepublishMessageRecovererWithConfirms`, error/quarantine queue, idempotency và metrics. Chỉ rõ chặng nào được bảo đảm bởi từng cơ chế.
+Design an order-processing system with a producer transactional outbox, publisher confirms/returns, quorum queues where appropriate, bounded listener retries, `RepublishMessageRecovererWithConfirms`, error/quarantine queues, idempotency, and metrics. Specify which stage each mechanism protects.
 
-### Bài 11 — Phân biệt metadata
+### Exercise 11 — Distinguishing Metadata
 
-Một event được gửi hai lần và lỗi hai lần. Giải thích khác biệt giữa `eventId`, `messageId`, `CorrelationData.id`, delivery tag, `x-original-exchange` và exception headers. Đâu là ID dùng để chống tác dụng phụ trùng?
+An event is sent twice and fails twice. Explain the difference between `eventId`, `messageId`, `CorrelationData.id`, delivery tag, `x-original-exchange`, and exception headers. Which ID prevents duplicate side effects?
 
-### Bài 12 — Quy trình replay
+### Exercise 12 — Replay Workflow
 
-Error queue có 300 message từ phiên bản schema cũ. Hãy lập quy trình điều tra, sửa converter hoặc schema, kiểm tra tương thích, replay theo batch có rate limit, đối chiếu idempotency và đo kết quả sau replay. Vì sao không thể đơn giản republish toàn bộ về queue chính không kiểm soát?
+An error queue holds 300 messages from an older schema version. Outline a workflow for investigating, fixing converters/schemas, verifying compatibility, rate-limited batch replay, idempotency checks, and post-replay verification. Why can't you simply dump everything straight back into the main queue?
 
-## 15. Tài liệu đối chiếu
+## 15. Reference Documentation
 
-Những API và semantics trong bài dựa trên tài liệu Spring AMQP/RabbitMQ chính thức. Khi áp dụng, đối chiếu version chính xác của dependency đang chạy:
+APIs and semantics in this lesson draw from official Spring AMQP/RabbitMQ documentation. When applying them, verify against your exact dependency versions:
 
-- [Spring AMQP 4.2 — Resilience: Recovering from Errors and Broker Failures](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): recoverer, retries, confirms/returns và việc ACK original.
+- [Spring AMQP 4.2 — Resilience: Recovering from Errors and Broker Failures](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): recoverers, retries, confirms/returns, and original ACK handling.
 - [Spring AMQP — RepublishMessageRecovererWithConfirms API](https://docs.spring.io/spring-amqp/docs/current/api/org/springframework/amqp/rabbit/retry/RepublishMessageRecovererWithConfirms.html): constructors, `ConfirmType`, `setConfirmTimeout`.
-- [Spring AMQP — RepublishMessageRecoverer API](https://docs.spring.io/spring-amqp/docs/current/api/org/springframework/amqp/rabbit/retry/RepublishMessageRecoverer.html): exception headers, routing key và delivery mode.
-- [Spring AMQP — RetryInterceptorBuilder API](https://docs.spring.io/spring-amqp/docs/current/api/org/springframework/amqp/rabbit/config/RetryInterceptorBuilder.html): `stateless`, `maxRetries`, `backOffOptions` và `recoverer`.
-- [Spring AMQP — Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/template.html): correlated confirms, mandatory và publisher returns.
-- [Spring AMQP — Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): ACK mode, `defaultRequeueRejected`, advice chain và lifecycle.
-- [RabbitMQ — Publisher Confirms and Consumer Acknowledgements](https://www.rabbitmq.com/docs/confirms): phạm vi bảo đảm của hai cơ chế xác nhận.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): broker DLX, routing và các điều kiện dead-letter.
+- [Spring AMQP — RepublishMessageRecoverer API](https://docs.spring.io/spring-amqp/docs/current/api/org/springframework/amqp/rabbit/retry/RepublishMessageRecoverer.html): exception headers, routing key, and delivery mode.
+- [Spring AMQP — RetryInterceptorBuilder API](https://docs.spring.io/spring-amqp/docs/current/api/org/springframework/amqp/rabbit/config/RetryInterceptorBuilder.html): `stateless`, `maxRetries`, `backOffOptions`, and `recoverer`.
+- [Spring AMQP — Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/template.html): correlated confirms, mandatory, and publisher returns.
+- [Spring AMQP — Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): ACK modes, `defaultRequeueRejected`, advice chains, and lifecycle.
+- [RabbitMQ — Publisher Confirms and Consumer Acknowledgements](https://www.rabbitmq.com/docs/confirms): guarantee boundaries of both confirmation mechanisms.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): broker DLX, routing, and dead-letter conditions.
 
-## 16. Ghi nhớ cốt lõi
+## 16. Core Takeaways
 
-- **`RepublishMessageRecovererWithConfirms`** chuyển message lỗi **sau khi retry cạn** và **đợi publisher confirm** trước khi hoàn tất recovery; khác với recoverer chỉ gọi publish.
-- **`CORRELATED` + `publisher-returns=true` + `mandatory=true`** giúp phát hiện cả **broker NACK** lẫn message bị **return do NO_ROUTE**. ACK broker không tự chứng minh có queue đích.
-- **Nếu recoverer hoàn tất bình thường trong container AUTO, original thường được ACK** và không broker-dead-letter chỉ vì source queue có DLX.
-- **Nếu recoverer ném exception**, container cần chính sách xử lý original: requeue giới hạn, reject/DLX fallback hoặc dừng để điều tra. Không nuốt exception để “cho hệ thống chạy tiếp”.
-- **Confirm timeout không có nghĩa publish chắc chắn thất bại.** Có thể broker đã nhận error copy nhưng kết quả bị mất trên đường truyền.
-- **Republish và ACK original không nguyên tử**; crash giữa hai mốc có thể tạo bản error copy trùng. Dedupe bằng **event ID nghiệp vụ ổn định**, không bằng delivery tag.
-- **Lưu message lỗi đáng tin cậy** còn phụ thuộc durable queue, persistent message, topology đúng, broker availability, retention và observability.
-- **Độ tin cậy end-to-end** cần kết hợp publisher confirms/returns, bounded retry, DLQ, idempotency, outbox, database transaction và một quy trình replay an toàn.
+- **`RepublishMessageRecovererWithConfirms`** forwards failed messages **after retries exhaust** and **awaits publisher confirmation** before completing recovery; unlike a recoverer that only fires publish.
+- **`CORRELATED` + `publisher-returns=true` + `mandatory=true`** detects both **broker NACKs** and messages **returned due to `NO_ROUTE`**. Broker ACK alone does not prove a destination queue exists.
+- **If the recoverer finishes normally in an `AUTO` container, the original is usually ACKed** and will not be broker-dead-lettered merely because the source queue has a DLX.
+- **If the recoverer throws an exception**, the container needs a policy for the original: bounded requeue, reject/DLX fallback, or stopping for investigation. Never swallow exceptions just to “keep things running”.
+- **A confirm timeout does not prove the publish failed.** The broker may have received the error copy while the confirmation was lost on the wire.
+- **Republish and original ACK are non-atomic**; crashing between those two points can create duplicate error copies. Deduplicate using a **stable business event ID**, never a delivery tag.
+- **Reliably storing failed messages** also depends on durable queues, persistent messages, accurate topology, broker availability, retention, and observability.
+- **End-to-end reliability** combines publisher confirms/returns, bounded retries, DLQs, idempotency, outboxes, database transactions, and a safe replay workflow.
 
-Khi nắm rõ lúc nào recoverer được phép **return thành công**, lúc nào phải **báo lỗi** và ACK original xảy ra sau đó như thế nào, bạn sẽ thiết kế được luồng xử lý lỗi có thể quan sát, phục hồi và hạn chế mất message mà không đưa ra lời hứa exactly-once vượt quá bảo đảm thực tế của RabbitMQ.
+Once you understand clearly when a recoverer is allowed to **return successfully**, when it must **throw**, and how the original ACK follows afterward, you can build observable, recoverable error-handling flows that minimize message loss without promising exactly-once guarantees beyond what RabbitMQ actually provides.

@@ -1,93 +1,93 @@
-# Danh sách kiểm tra DN, bộ lọc, schema, quyền và cấu hình kết nối
+# Checklist for DNs, Filters, Schemas, Permissions, and Connection Configuration
 
-> **Chương:** Chẩn đoán  
-> **Module:** SPRING_DATA_LDAP — truy cập dịch vụ thư mục LDAP qua Spring Data LDAP bằng mô hình repository và ánh xạ entry phân cấp sang đối tượng Java. Người học hiểu DN, objectClass, schema, truy vấn repository/LdapTemplate, CRUD, filter an toàn, bảo mật kết nối và kiểm thử với directory.
+> **Chapter:** Diagnostics  
+> **Module:** SPRING_DATA_LDAP — accessing LDAP directories via Spring Data LDAP using the repository model and mapping hierarchical entries to Java objects. Learners understand DNs, `objectClass`, schemas, repository/`LdapTemplate` queries, CRUD, safe filters, connection security, and directory testing.
 
-Khi một thao tác Spring Data LDAP thất bại, nguyên nhân có thể nằm ở DN, search base, filter, schema, ACL, bind identity, DNS, TCP, TLS, timeout, referral hoặc connection pool. Các lỗi này đôi khi xuất hiện dưới cùng một thông báo tổng quát như `CommunicationException` hoặc `DataAccessException`, khiến việc sửa sai tầng rất dễ xảy ra.
+When a Spring Data LDAP operation fails, the root cause may lie in the DN, search base, filter, schema, ACLs, bind identity, DNS, TCP, TLS, timeouts, referrals, or connection pool. These errors often surface under the same generic exception such as `CommunicationException` or `DataAccessException`, making it easy to fix the wrong layer.
 
-Cách chẩn đoán hiệu quả là kiểm tra theo từng lớp và giữ nguyên bằng chứng của lần lỗi: endpoint, thời điểm, operation, DN/base, scope, filter đã redact, principal, result code và root cause. Bắt đầu từ một thao tác LDAP nhỏ, độc lập; sau đó mới kiểm tra mapping/repository và luồng nghiệp vụ.
+An effective diagnostic approach inspects one layer at a time while preserving failure evidence: endpoint, timestamp, operation, DN/base, scope, redacted filter, principal, result code, and root cause. Start with a small, standalone LDAP operation; only then examine mapping/repository configuration and business logic.
 
-Bài này cung cấp checklist theo thứ tự từ cấu hình kết nối tới dữ liệu: xác minh DN/base, filter, objectClass/schema, quyền, bind, DNS/TCP/TLS, timeout/pool và referral. Mỗi mục nêu dấu hiệu, cách kiểm tra và hướng khắc phục để người học có thể xử lý sự cố có hệ thống.
+This lesson provides an ordered checklist moving from connection configuration to data: verifying DN/base, filters, `objectClass`/schema, permissions, bind, DNS/TCP/TLS, timeouts/pools, and referrals. Each section highlights symptoms, verification steps, and fixes so learners can troubleshoot systematically.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Thu thập thông tin cần thiết trước khi thay đổi cấu hình LDAP.
-2. Phân biệt lỗi DN, search base, filter và lỗi không tìm thấy kết quả.
-3. Kiểm tra objectClass, attribute type, MUST/MAY và syntax theo schema.
-4. Phân biệt bind failure với thiếu quyền đọc/ghi.
-5. Kiểm tra DNS, port, firewall, TLS certificate và hostname verification.
-6. Phân biệt LDAPS với StartTLS và kiểm tra đúng endpoint.
-7. Cấu hình timeout kết nối, timeout đọc và search time limit ở đúng lớp.
-8. Nhận biết connection pool cạn, context cũ và referral/partial result.
-9. Đọc LDAP result code và exception chain của Spring LDAP.
-10. Dùng ldapsearch, ldapwhoami, openssl, keytool và công cụ hệ điều hành để cô lập lỗi.
-11. Thiết kế log, health check và integration test hỗ trợ điều tra.
-12. Áp dụng runbook mà không làm lộ credential hoặc dữ liệu nhạy cảm.
+1. Collect necessary diagnostic information before changing LDAP configuration.
+2. Distinguish DN, search base, and filter errors from empty search results.
+3. Verify `objectClass`, attribute types, MUST/MAY rules, and schema syntax.
+4. Distinguish bind failures from insufficient read/write permissions.
+5. Check DNS, ports, firewalls, TLS certificates, and hostname verification.
+6. Distinguish LDAPS from StartTLS and verify the right endpoint.
+7. Configure connect timeouts, read timeouts, and search time limits at the right layer.
+8. Recognize connection pool exhaustion, stale contexts, and referrals/partial results.
+9. Interpret LDAP result codes and Spring LDAP exception chains.
+10. Use `ldapsearch`, `ldapwhoami`, `openssl`, `keytool`, and OS utilities to isolate errors.
+11. Design logs, health checks, and integration tests supporting investigations.
+12. Apply a runbook without exposing credentials or sensitive data.
 
-## 2. Quy trình chẩn đoán tổng thể
+## 2. Overall Diagnostic Workflow
 
-Không bắt đầu bằng cách đổi nhiều thuộc tính cấu hình cùng lúc. Chạy theo thứ tự dưới đây để xác định lớp đầu tiên không hoạt động:
+Do not begin by changing multiple configuration properties at once. Follow the sequence below to find the first failing layer:
 
 ~~~mermaid
 flowchart TD
-    A["Ghi nhận lỗi, operation và thời điểm"]
-    B["Kiểm tra URL, base DN, bind principal"]
-    C["DNS và TCP tới đúng host/port"]
+    A["Record error, operation, and timestamp"]
+    B["Check URL, base DN, bind principal"]
+    C["DNS and TCP to exact host/port"]
     D["TLS handshake, trust chain, hostname"]
-    E["Bind thành công với đúng identity"]
-    F["Đọc Root DSE / naming context"]
-    G["Kiểm tra DN và search base"]
-    H["Kiểm tra filter, scope và attribute"]
-    I["Kiểm tra schema và objectClass"]
-    J["Kiểm tra ACL đọc/ghi"]
-    K["Kiểm tra timeout, pool, referral"]
-    L["Xác minh bằng Spring LdapTemplate/repository"]
+    E["Bind succeeds with right identity"]
+    F["Read Root DSE / naming contexts"]
+    G["Check DN and search base"]
+    H["Check filter, scope, and attributes"]
+    I["Check schema and objectClass"]
+    J["Check read/write ACLs"]
+    K["Check timeouts, pool, referrals"]
+    L["Verify via Spring LdapTemplate/repository"]
     A --> B --> C --> D --> E --> F --> G --> H --> I --> J --> K --> L
 ~~~
 
-Nếu lỗi xuất hiện trước bước Bind, chưa cần sửa repository mapping. Nếu CLI bind/search thành công nhưng Spring thất bại, tập trung vào khác biệt giữa CLI và ứng dụng: URL, base, principal, truststore JVM, environment properties, pooling và bean wiring.
+If the failure occurs before Bind, there is no reason to modify repository mappings yet. If CLI bind/search succeeds while Spring fails, focus on differences between CLI and the application: URL, base, principal, JVM truststore, environment properties, pooling, and bean wiring.
 
-### Checklist nhanh trước khi điều tra
+### Quick Pre-Investigation Checklist
 
-- [ ] Ghi chính xác URL LDAP/LDAPS, hostname, port và server/DC được kết nối.
-- [ ] Xác định Spring LDAP, Spring Data LDAP và JDK đang chạy.
-- [ ] Ghi base DN cấu hình trong ContextSource.
-- [ ] Ghi DN đích hoặc search base ở dạng đã redact phù hợp.
-- [ ] Ghi search scope, filter template và attribute projection.
-- [ ] Xác nhận bind principal đang dùng, không ghi password.
-- [ ] Ghi operation: bind, search, lookup, add, modify, delete hay rename.
-- [ ] Lưu result code, exception class và toàn bộ cause chain.
-- [ ] Ghi timeout, pool wait, số lần retry và correlation ID.
-- [ ] Xác định lỗi xảy ra trên tất cả instance hay chỉ một host/replica.
+- [ ] Record the exact LDAP/LDAPS URL, hostname, port, and target server/DC.
+- [ ] Identify running Spring LDAP, Spring Data LDAP, and JDK versions.
+- [ ] Record the base DN configured on `ContextSource`.
+- [ ] Record the target DN or search base appropriately redacted.
+- [ ] Record search scope, filter template, and attribute projection.
+- [ ] Confirm the active bind principal without recording passwords.
+- [ ] Record the operation: bind, search, lookup, add, modify, delete, or rename.
+- [ ] Capture the result code, exception class, and entire cause chain.
+- [ ] Record timeouts, pool wait, retry count, and correlation ID.
+- [ ] Determine whether the error affects all instances or a single host/replica.
 
-## 3. Thu thập bằng chứng trước khi sửa
+## 3. Gathering Evidence Before Making Changes
 
-Một ticket chẩn đoán nên có một bản tóm tắt tối thiểu:
+A diagnostic ticket should contain a minimal summary:
 
-| Dữ liệu | Ví dụ |
+| Field | Example |
 |---|---|
-| Thời điểm | 2026-11-26T14:30:00Z |
+| Timestamp | `2026-11-26T14:30:00Z` |
 | Operation | Search |
-| Endpoint alias | ldap-primary |
+| Endpoint alias | `ldap-primary` |
 | Transport | LDAPS |
-| Base alias | people-base |
-| Scope | ONELEVEL |
-| Filter template | (&(objectClass=inetOrgPerson)(uid={uid})) |
-| Attribute list | uid, cn, mail |
-| Principal | svc-ldap-reader (không ghi secret) |
-| Result code | 32 / noSuchObject |
-| Root cause | javax.naming.NameNotFoundException |
-| Latency | 2.4 s |
-| App instance | ldap-service-2 |
-| Correlation ID | request-... |
+| Base alias | `people-base` |
+| Scope | `ONELEVEL` |
+| Filter template | `(&(objectClass=inetOrgPerson)(uid={uid}))` |
+| Attribute list | `uid`, `cn`, `mail` |
+| Principal | `svc-ldap-reader` (no secret recorded) |
+| Result code | `32 / noSuchObject` |
+| Root cause | `javax.naming.NameNotFoundException` |
+| Latency | `2.4 s` |
+| App instance | `ldap-service-2` |
+| Correlation ID | `request-...` |
 
-Không đưa password, token, userPassword, private key, toàn bộ attribute values hoặc raw filter chứa dữ liệu người dùng vào log. Nếu cần chia sẻ DN, email hoặc UID trong ticket, áp dụng quy tắc redact của tổ chức.
+Never put passwords, tokens, `userPassword`, private keys, full attribute values, or raw filters containing user data into logs. When sharing DNs, emails, or UIDs in tickets, follow organizational redaction policies.
 
-### Ghi nhận exception chain
+### Capturing the Exception Chain
 
-Spring LDAP dịch nhiều NamingException/JNDI exception sang exception thuộc hệ thống DataAccessException của Spring. Khi log, giữ exception gốc và cause chain; không chỉ ghi message ngoài cùng.
+Spring LDAP translates many `NamingException`/JNDI exceptions into Spring's `DataAccessException` hierarchy. When logging, preserve the root exception and cause chain rather than logging only the outermost message.
 
 ~~~java
 try {
@@ -102,48 +102,48 @@ try {
 }
 ~~~
 
-Ví dụ trên cố ý giữ stack trace để điều tra. Trong production, logger và appender phải có policy redact; không serialize toàn bộ request/attributes vào log.
+This example intentionally preserves the stack trace for investigation. In production, loggers and appenders must enforce redaction policies; never serialize full requests or attributes into logs.
 
-Không dựa vào nội dung `diagnosticMessage` để parse logic. RFC 4511 quy định trường này là thông điệp tùy chọn, không chuẩn hóa; server có thể thay result code hoặc nội dung để tránh tiết lộ thông tin. Hãy dùng result code, exception type, matched DN nếu được phép và log phía server làm bằng chứng.
+Never parse `diagnosticMessage` text in application logic. RFC 4511 defines it as an optional, unstandardized string; servers may alter result codes or text to prevent information disclosure. Rely on result codes, exception types, matched DNs where permitted, and server-side logs as evidence.
 
-## 4. Phân loại LDAP result code thường gặp
+## 4. Classifying Common LDAP Result Codes
 
-| Code | Tên | Hướng kiểm tra đầu tiên |
+| Code | Name | First Check |
 |---:|---|---|
-| 3 | timeLimitExceeded | Search quá lâu, filter/scope/index hoặc server load |
-| 4 | sizeLimitExceeded | Số entry vượt limit |
-| 8 | strongerAuthRequired | Server yêu cầu cơ chế xác thực/bảo vệ mạnh hơn |
-| 10 | referral | Operation cần xử lý referral hoặc endpoint khác |
-| 11 | adminLimitExceeded | Vượt administrative policy của server |
-| 13 | confidentialityRequired | Server yêu cầu TLS hoặc bảo vệ confidentiality |
-| 16 | noSuchAttribute | Attribute cần xóa/sửa không tồn tại |
-| 17 | undefinedAttributeType | Attribute không được schema nhận biết |
-| 18 | inappropriateMatching | Matching rule không phù hợp syntax |
-| 19 | constraintViolation | Vi phạm constraint/schema |
-| 20 | attributeOrValueExists | Giá trị đã tồn tại khi ADD |
-| 21 | invalidAttributeSyntax | Giá trị không đúng syntax |
-| 32 | noSuchObject | DN/base/entry không tồn tại hoặc không nhìn thấy |
-| 34 | invalidDNSyntax | DN/RDN không hợp lệ |
-| 48 | inappropriateAuthentication | Cơ chế xác thực không được chấp nhận |
-| 49 | invalidCredentials | Principal/password không hợp lệ hoặc bị policy từ chối |
-| 50 | insufficientAccessRights | Bind thành công nhưng không đủ quyền operation |
-| 51 | busy | Server tạm thời bận |
-| 52 | unavailable | Server hoặc subsystem không khả dụng |
-| 53 | unwillingToPerform | Server từ chối thực hiện theo policy/trạng thái |
-| 64 | namingViolation | Vi phạm quy tắc đặt tên/RDN |
-| 65 | objectClassViolation | Entry thiếu/thừa attribute hoặc objectClass không hợp lệ |
-| 66 | notAllowedOnNonLeaf | Không thể xóa/đổi entry cha khi còn child |
-| 67 | notAllowedOnRDN | Đang xóa giá trị được dùng trong RDN |
-| 68 | entryAlreadyExists | DN đích đã tồn tại |
-| 69 | objectClassModsProhibited | Server không cho sửa objectClass theo cách yêu cầu |
+| 3 | `timeLimitExceeded` | Slow search, filter/scope/indexes, or server load |
+| 4 | `sizeLimitExceeded` | Entry count exceeded limit |
+| 8 | `strongerAuthRequired` | Server requires stronger authentication/protection |
+| 10 | `referral` | Operation needs referral handling or a different endpoint |
+| 11 | `adminLimitExceeded` | Server administrative policy limit exceeded |
+| 13 | `confidentialityRequired` | Server requires TLS or confidentiality protection |
+| 16 | `noSuchAttribute` | Attribute targeted for removal/edit does not exist |
+| 17 | `undefinedAttributeType` | Attribute unrecognized by schema |
+| 18 | `inappropriateMatching` | Matching rule incompatible with attribute syntax |
+| 19 | `constraintViolation` | Constraint or schema policy violated |
+| 20 | `attributeOrValueExists` | Value already present on ADD |
+| 21 | `invalidAttributeSyntax` | Value violates attribute syntax |
+| 32 | `noSuchObject` | DN/base/entry does not exist or is hidden |
+| 34 | `invalidDNSyntax` | Invalid DN/RDN syntax |
+| 48 | `inappropriateAuthentication` | Authentication mechanism not accepted |
+| 49 | `invalidCredentials` | Invalid principal/password or rejected by policy |
+| 50 | `insufficientAccessRights` | Bind succeeded, yet ACL forbids operation |
+| 51 | `busy` | Server temporarily busy |
+| 52 | `unavailable` | Server or subsystem unavailable |
+| 53 | `unwillingToPerform` | Server refuses per policy or state |
+| 64 | `namingViolation` | Naming/RDN rule violation |
+| 65 | `objectClassViolation` | Entry missing/unexpected attributes or invalid `objectClass` |
+| 66 | `notAllowedOnNonLeaf` | Cannot delete/rename parent that still has children |
+| 67 | `notAllowedOnRDN` | Attempting to remove a value used in the RDN |
+| 68 | `entryAlreadyExists` | Target DN already exists |
+| 69 | `objectClassModsProhibited` | Server forbids requested `objectClass` modification |
 
-Result code là điểm bắt đầu, không phải lúc nào cũng xác định duy nhất nguyên nhân. RFC cho phép server thay một số lỗi bằng code khác để tránh tiết lộ thông tin, ví dụ che thiếu quyền bằng noSuchObject. Xem thêm log directory server và thử lại bằng đúng bind identity.
+Result codes are a starting point and do not always uniquely identify one cause. The RFC permits servers to substitute codes to avoid leaking information, such as masking insufficient permissions as `noSuchObject`. Check directory server logs and retry with the exact bind identity.
 
-## 5. Kiểm tra URL và base DN trong ContextSource
+## 5. Checking URL and Base DN in `ContextSource`
 
-Spring LDAP `ContextSource` định nghĩa endpoint, bind identity và base path. Các giá trị này ảnh hưởng trực tiếp cách Spring diễn giải DN trong mọi operation.
+Spring LDAP `ContextSource` defines the endpoint, bind identity, and base path. These directly govern how Spring interprets DNs across all operations.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~java
 @Bean
@@ -159,41 +159,41 @@ LdapContextSource ldapContextSource(
 }
 ~~~
 
-Đây là ví dụ cấu hình; lấy password từ secret manager/environment đã được bảo vệ, không hardcode vào source control. Khi Spring quản lý bean, container tự gọi lifecycle callback của InitializingBean; không cần gọi afterPropertiesSet thủ công trong factory method.
+This is an example configuration; load passwords from a protected secret manager/environment rather than hardcoding in source control. When Spring manages the bean, the container invokes `InitializingBean` lifecycle callbacks automatically; do not call `afterPropertiesSet` manually in `@Bean` factory methods.
 
-### Phân biệt base DN với bind DN
+### Distinguishing Base DN from Bind DN
 
-Giả sử:
+Suppose:
 
-- ContextSource base: `dc=example,dc=org`
-- Search base truyền cho LdapTemplate: `ou=people`
+- `ContextSource` base: `dc=example,dc=org`
+- Search base passed to `LdapTemplate`: `ou=people`
 - Bind DN: `cn=svc-reader,ou=services,dc=example,dc=org`
 
-Khi đã cấu hình base, DN thao tác với Spring LDAP thường là tương đối với base. Không truyền lại toàn bộ DN vào nơi đang mong đợi DN tương đối, nếu không có thể tạo đường dẫn bị lặp.
+Once a base is configured, DNs passed to Spring LDAP operations are typically relative to that base. Do not pass the full DN into APIs expecting a relative DN, or paths get duplicated.
 
-Ngược lại, bind principal trong ContextSource nếu là DN thì phải là DN đầy đủ tính từ gốc DIT, ngay cả khi base đã được cấu hình. Đây là điểm dễ gây lỗi khi một ứng dụng dùng cùng một chuỗi DN cho cả bind user và entry target.
+Conversely, the bind principal in `ContextSource`, when expressed as a DN, must be the full DN from the DIT root even when `base` is configured. Confusing the two often happens when an application uses the same DN string format for both bind users and target entries.
 
-### Checklist base/DN
+### Base/DN Checklist
 
-- [ ] URL đúng scheme, host và port.
-- [ ] Base DN thuộc naming context mà server phục vụ.
-- [ ] Bind DN đầy đủ từ root DIT.
-- [ ] DN truyền vào LdapTemplate là relative hay full đúng với ContextSource.
-- [ ] Không ghép base DN hai lần.
-- [ ] RDN attribute/value tồn tại đúng trong entry.
-- [ ] DN có dấu phẩy, cộng, dấu cách, dấu thăng hoặc ký tự đặc biệt được encode đúng.
-- [ ] Referral/failover không chuyển sang server có naming context khác.
+- [ ] URL uses the right scheme, host, and port.
+- [ ] Base DN belongs to a naming context served by the server.
+- [ ] Bind DN is full from the DIT root.
+- [ ] DNs passed to `LdapTemplate` match relative vs. full expectations of `ContextSource`.
+- [ ] Base DN is never appended twice.
+- [ ] RDN attribute/value actually exists on the entry.
+- [ ] DNs with commas, pluses, spaces, `#`, or special characters are properly encoded.
+- [ ] Referrals/failovers do not switch to a server with a different naming context.
 
-## 6. Chẩn đoán DN và RDN
+## 6. Diagnosing DNs and RDNs
 
-DN là chuỗi có cấu trúc gồm một hoặc nhiều RDN. Không nên tạo DN bằng cách nối chuỗi từ input:
+A DN is a structured string of one or more RDNs. Never construct DNs via string concatenation from user input:
 
 ~~~java
-// Không an toàn khi uid chứa ký tự có ý nghĩa trong DN.
+// Unsafe when uid contains characters with syntactic meaning in a DN.
 String dn = "uid=" + uid + ",ou=people,dc=example,dc=org";
 ~~~
 
-Dùng `LdapNameBuilder` để dựng tên từ từng thành phần:
+Use `LdapNameBuilder` to construct names component by component:
 
 ~~~java
 Name personDn = LdapNameBuilder
@@ -202,32 +202,32 @@ Name personDn = LdapNameBuilder
         .build();
 ~~~
 
-Nếu ContextSource đã đặt base `dc=example,dc=org`, ví dụ trên tạo DN tương đối với base đó. Nếu không đặt base, hãy xây DN đầy đủ theo đúng DIT.
+If `ContextSource` configures base `dc=example,dc=org`, this example builds a DN relative to that base. If no base is set, construct the full DN matching the DIT.
 
-### Các dấu hiệu thường gặp
+### Common Symptoms
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible Cause | Check |
 |---|---|---|
-| invalidDNSyntax (34) | Dấu phẩy, escape hoặc RDN không đúng cú pháp | Parse DN bằng LdapName; xem đúng giá trị sau encode |
-| noSuchObject (32) | Entry hoặc một thành phần của DN không tồn tại | Search từng cấp OU; kiểm tra base |
-| entryAlreadyExists (68) | DN đích đã tồn tại | Lookup DN đích và xác minh identity |
-| notAllowedOnRDN (67) | Xóa attribute value đang tạo RDN | Giữ lại RDN value hoặc rename entry |
-| namingViolation (64) | Vi phạm quy tắc naming server | Kiểm tra schema, RDN attribute và naming policy |
-| notAllowedOnNonLeaf (66) | Xóa/rename parent còn child | Xử lý subtree theo thứ tự phù hợp |
+| `invalidDNSyntax` (34) | Comma, escaping, or malformed RDN syntax | Parse DN with `LdapName`; inspect encoded value |
+| `noSuchObject` (32) | Entry or DN component does not exist | Search each OU level; check base |
+| `entryAlreadyExists` (68) | Target DN already exists | Look up target DN and verify identity |
+| `notAllowedOnRDN` (67) | Deleting attribute value forming the RDN | Keep RDN value or rename the entry |
+| `namingViolation` (64) | Server naming rule violation | Check schema, RDN attribute, and naming policy |
+| `notAllowedOnNonLeaf` (66) | Deleting/renaming a parent with children | Process subtree in proper order |
 
-Không coi mọi lỗi noSuchObject là “user không tồn tại”. Có thể base DN sai, server đang ở replica khác hoặc ACL khiến server không tiết lộ entry.
+Never treat every `noSuchObject` error as "user does not exist". The base DN may be wrong, a different replica may be queried, or ACLs may hide the entry.
 
-## 7. Kiểm tra search base, scope và filter
+## 7. Checking Search Base, Scope, and Filter
 
-Search có ba thành phần độc lập:
+Searches have three independent parts:
 
-1. Base DN: bắt đầu tìm từ đâu.
-2. Scope: chỉ entry, child trực tiếp hay toàn bộ subtree.
-3. Filter: entry nào phù hợp.
+1. Base DN: where to start searching.
+2. Scope: entry itself, direct children, or full subtree.
+3. Filter: which entries match.
 
-Nếu một thành phần sai, search có thể trả rỗng dù dữ liệu vẫn tồn tại.
+If any part is wrong, the search returns empty even though data exists.
 
-Ví dụ query có giới hạn và filter an toàn:
+Example bounded query with safe filters:
 
 ~~~java
 LdapQuery ldapQuery = query()
@@ -241,59 +241,59 @@ List<PersonSummary> results =
         ldapTemplate.search(ldapQuery, personSummaryMapper);
 ~~~
 
-### Checklist filter
+### Filter Checklist
 
-- [ ] Attribute có đúng tên theo schema.
-- [ ] ObjectClass có thực sự được gắn trên entry.
-- [ ] Matching rule phù hợp syntax attribute.
-- [ ] Equality, substring, presence và ordering filter không bị nhầm.
-- [ ] Giá trị input được encode theo filter syntax.
-- [ ] Không nối chuỗi filter trực tiếp từ input.
-- [ ] Search base/scope đủ hẹp và đúng OU.
-- [ ] Query có count/time limit phù hợp.
-- [ ] Chỉ lấy attribute cần thiết.
+- [ ] Attribute names match the schema.
+- [ ] `objectClass` is actually present on target entries.
+- [ ] Matching rules match attribute syntax.
+- [ ] Equality, substring, presence, and ordering filters are not confused.
+- [ ] Input values are encoded under filter syntax.
+- [ ] Filter strings are never concatenated directly from input.
+- [ ] Search base/scope are sufficiently narrow and target the right OU.
+- [ ] Queries define sensible count/time limits.
+- [ ] Only required attributes are requested.
 
-Nếu cần xây filter string thủ công, dùng API như `EqualsFilter`/`AndFilter` hoặc `LdapEncoder.filterEncode(value)`. Không dùng DN encoder để escape filter value; hai ngữ cảnh có grammar khác nhau.
+If building filter strings manually, use `EqualsFilter`/`AndFilter` or `LdapEncoder.filterEncode(value)`. Never use a DN encoder to escape filter values; the two contexts have distinct grammars.
 
-### Phân biệt không có kết quả với base không tồn tại
+### Distinguishing Empty Results from Non-Existent Base
 
-- Search base hợp lệ nhưng filter không khớp: thường trả về tập kết quả rỗng.
-- Search base không tồn tại: thường nhận noSuchObject/NameNotFoundException.
-- Server che thông tin do ACL: có thể trả noSuchObject thay vì insufficientAccessRights.
+- Valid search base with non-matching filter: typically returns an empty result set.
+- Non-existent search base: typically throws `noSuchObject`/`NameNotFoundException`.
+- Server hides info due to ACLs: may return `noSuchObject` instead of `insufficientAccessRights`.
 
-Thử trước một OBJECT-scope lookup trên base DN bằng cùng bind identity, sau đó mở rộng ONELEVEL/SUBTREE và filter từng bước. Không thay đổi tất cả cùng lúc.
+Try an `OBJECT`-scope lookup on the base DN with the same bind identity first, then expand to `ONELEVEL`/`SUBTREE` and add filter clauses step by step. Never change everything at once.
 
-## 8. Kiểm tra schema và objectClass
+## 8. Checking Schema and `objectClass`
 
-Khi Add/Modify bị từ chối, kiểm tra schema trước khi sửa code mapping.
+When Add/Modify is rejected, inspect the schema before changing mapping code.
 
-| Result code | Câu hỏi |
+| Result Code | Question |
 |---|---|
-| undefinedAttributeType (17) | Attribute có được khai báo trong schema đang nạp không? |
-| inappropriateMatching (18) | Filter/matching rule có phù hợp syntax không? |
-| constraintViolation (19) | Có vi phạm constraint hoặc policy của server không? |
-| invalidAttributeSyntax (21) | Giá trị có đúng syntax/format không? |
-| namingViolation (64) | RDN có đúng quy tắc naming không? |
-| objectClassViolation (65) | Thiếu MUST, có MAY không hợp lệ hay structural class sai? |
-| objectClassModsProhibited (69) | Server có cấm thay structural objectClass không? |
+| `undefinedAttributeType` (17) | Is the attribute declared in the loaded schema? |
+| `inappropriateMatching` (18) | Does the filter/matching rule match the syntax? |
+| `constraintViolation` (19) | Is a constraint or server policy violated? |
+| `invalidAttributeSyntax` (21) | Does the value match syntax/format? |
+| `namingViolation` (64) | Does the RDN follow naming rules? |
+| `objectClassViolation` (65) | Missing MUST, invalid MAY, or wrong structural class? |
+| `objectClassModsProhibited` (69) | Does the server forbid altering structural `objectClass`? |
 
-### Kiểm tra objectClass
+### Checking `objectClass`
 
-Đối với entry mới:
+For new entries:
 
-1. Xác định structural objectClass.
-2. Kiểm tra mọi attribute MUST đã có giá trị.
-3. Kiểm tra attribute chỉ được thêm nếu objectClass cho phép.
-4. Kiểm tra auxiliary objectClass đã được schema khai báo và server cho phép.
-5. Kiểm tra syntax và matching rule của từng attribute.
-6. Kiểm tra RDN attribute/value có mặt trong entry.
-7. Xác minh schema được nạp trên đúng server/replica mà ứng dụng đang kết nối.
+1. Identify the structural `objectClass`.
+2. Confirm every MUST attribute has a value.
+3. Confirm additional attributes are permitted by the objectClasses.
+4. Confirm any auxiliary `objectClass` is declared in schema and allowed by the server.
+5. Check syntax and matching rules for each attribute.
+6. Confirm the RDN attribute/value is present in the entry.
+7. Verify the schema is loaded on the exact server/replica the app connects to.
 
-Không giả định `inetOrgPerson` cho phép mọi custom attribute. Nếu ứng dụng cần employeeCode, employeeStatus hoặc appRevision, schema phải khai báo attribute và objectClass phù hợp. Annotation `@Attribute` chỉ ánh xạ field Java; nó không tự cài schema trên directory.
+Never assume `inetOrgPerson` allows arbitrary custom attributes. If the app needs `employeeCode`, `employeeStatus`, or `appRevision`, the schema must declare those attributes and a compatible `objectClass`. The `@Attribute` annotation only maps a Java field; it does not install schema on the directory.
 
-### Tra cứu schema metadata
+### Inspecting Schema Metadata
 
-Có thể đọc Root DSE để tìm naming context và subschema entry:
+Read Root DSE to locate naming contexts and the subschema entry:
 
 ~~~bash
 ldapsearch -LLL -x -H ldaps://ldap.example.org:636 \
@@ -302,44 +302,44 @@ ldapsearch -LLL -x -H ldaps://ldap.example.org:636 \
   namingContexts subschemaSubentry supportedControl supportedExtension
 ~~~
 
-Giá trị `subschemaSubentry` cho biết nơi đọc schema nếu server công bố theo cách chuẩn. Đường dẫn và quyền đọc schema có thể khác nhau giữa OpenLDAP, Active Directory và sản phẩm directory khác. Không giả định một DN schema cụ thể dùng được trên mọi server.
+`subschemaSubentry` indicates where to read the schema when advertised via standard LDAPv3 conventions. Paths and read permissions vary across OpenLDAP, Active Directory, and other directory products. Never assume one schema DN works across every server.
 
-## 9. Kiểm tra quyền và bind identity
+## 9. Checking Permissions and Bind Identity
 
-Bind thành công chỉ chứng minh server chấp nhận phiên xác thực. Nó không chứng minh account có quyền search, đọc attribute, Add, Modify, Delete hoặc đổi DN.
+A successful Bind proves only that the server accepted the authentication session. It does not prove the account has rights to search, read attributes, Add, Modify, Delete, or rename DNs.
 
-Phân biệt:
+Distinguish:
 
-- Authentication: principal/password có được chấp nhận không?
-- Authorization: identity đó được phép thực hiện operation trên entry/attribute nào?
+- Authentication: are principal and password accepted?
+- Authorization: which operations on which entries/attributes may that identity perform?
 
-### Result code liên quan
+### Related Result Codes
 
-- `invalidCredentials (49)`: principal/password sai, account bị khóa/disable, credential hết hạn hoặc policy bind từ chối.
-- `inappropriateAuthentication (48)`: cơ chế xác thực không phù hợp.
-- `insufficientAccessRights (50)`: bind có thể thành công nhưng ACL không cho phép operation.
-- `confidentialityRequired (13)`: server yêu cầu bảo vệ confidentiality, thường cần TLS.
-- `strongerAuthRequired (8)`: server yêu cầu cơ chế xác thực/bảo vệ mạnh hơn.
+- `invalidCredentials` (49): wrong principal/password, locked/disabled account, expired credential, or bind policy rejection.
+- `inappropriateAuthentication` (48): unsuitable authentication mechanism.
+- `insufficientAccessRights` (50): bind succeeded, yet ACLs deny the operation.
+- `confidentialityRequired` (13): server requires confidentiality protection, typically TLS.
+- `strongerAuthRequired` (8): server requires stronger authentication or integrity protection.
 
-### Checklist ACL
+### ACL Checklist
 
-- [ ] Search account có quyền traverse/search ở base OU.
-- [ ] Account có quyền đọc attribute cần projection.
-- [ ] Account có quyền đọc objectClass và attribute cần mapping.
-- [ ] Writer có quyền Add tại parent OU.
-- [ ] Writer có quyền Modify đúng attribute.
-- [ ] Writer có quyền Delete/ModifyDN nếu use case cần.
-- [ ] ACL trên group/member và user entry được kiểm tra riêng.
-- [ ] Đang test bằng đúng bind identity mà ứng dụng sử dụng.
-- [ ] Không dùng Directory Manager/domain admin để che lỗi quyền của service account.
+- [ ] Search account has traverse/search rights on the base OU.
+- [ ] Account has read rights on projected attributes.
+- [ ] Account has read rights on `objectClass` and mapped attributes.
+- [ ] Writer has Add rights under the parent OU.
+- [ ] Writer has Modify rights on the exact attributes.
+- [ ] Writer has Delete/ModifyDN rights if required by the use case.
+- [ ] ACLs on group/`member` and user entries are checked separately.
+- [ ] Testing uses the exact bind identity configured for the application.
+- [ ] Never use Directory Manager/domain admin to mask service-account permission gaps.
 
-Nếu search trả được entry nhưng mapper thiếu attribute, có thể ACL chỉ cho phép đọc một phần attribute. Hãy so sánh kết quả bằng account được phép đọc đầy đủ và account runtime, nhưng không dùng quyền rộng hơn trong production để né ACL.
+If search returns entries yet mappers miss attributes, ACLs may allow reading only a subset of attributes. Compare results between a fully authorized account and the runtime account in a lab, without elevating production permissions to bypass ACLs.
 
-## 10. Kiểm tra DNS và kết nối TCP
+## 10. Checking DNS and TCP Connectivity
 
-Trước khi kiểm tra Spring, xác minh máy chạy ứng dụng có thể phân giải và mở kết nối tới đúng endpoint.
+Before debugging Spring, confirm the application host can resolve and connect to the exact endpoint.
 
-Trên Windows PowerShell:
+In Windows PowerShell:
 
 ~~~powershell
 Resolve-DnsName ldap.example.org
@@ -347,7 +347,7 @@ Test-NetConnection ldap.example.org -Port 636
 Test-NetConnection ldap.example.org -Port 389
 ~~~
 
-Trên Linux/macOS:
+In Linux/macOS:
 
 ~~~bash
 getent hosts ldap.example.org
@@ -355,57 +355,57 @@ nc -vz ldap.example.org 636
 nc -vz ldap.example.org 389
 ~~~
 
-Diễn giải:
+Interpretation:
 
-| Kết quả | Hướng điều tra |
+| Result | Investigation Path |
 |---|---|
-| DNS không phân giải | DNS zone, search suffix, VPN, split DNS, SRV record |
-| Connection refused | Host reachable nhưng port không listen hoặc firewall reject |
-| Timeout | Firewall drop, routing, VPN, server không phản hồi hoặc port sai |
-| TCP thành công nhưng LDAP lỗi | TLS, Bind, protocol, server policy hoặc request |
-| Chỉ một instance lỗi | DNS cache, route, firewall, truststore/JDK hoặc cấu hình instance |
+| DNS fails to resolve | DNS zone, search suffix, VPN, split DNS, SRV records |
+| Connection refused | Host reachable, yet port not listening or firewall rejects |
+| Timeout | Firewall drop, routing, VPN, unresponsive server, or wrong port |
+| TCP succeeds yet LDAP fails | TLS, Bind, protocol, server policy, or request |
+| Fails on only one instance | DNS cache, routing, firewall, truststore/JDK, or instance config |
 
-Nếu ContextSource có nhiều URL failover, kiểm tra từng host. Một host hoạt động không chứng minh tất cả endpoint đều có cùng certificate, naming context, ACL và schema.
+If `ContextSource` lists multiple failover URLs, check each host individually. One working host does not guarantee every endpoint shares the same certificate, naming context, ACLs, and schema.
 
-## 11. Kiểm tra scheme, port và transport
+## 11. Checking Scheme, Port, and Transport
 
-Phân biệt hai cách bảo vệ kết nối:
+Distinguish connection security modes:
 
-| Cách kết nối | URL thường gặp | Luồng |
+| Connection Mode | Typical URL | Flow |
 |---|---|---|
-| LDAP thuần | ldap://host:389 | Kết nối LDAP trực tiếp |
-| LDAPS | ldaps://host:636 | TLS ngay từ khi thiết lập kết nối |
-| StartTLS | ldap://host:389 | Kết nối LDAP rồi nâng cấp bằng StartTLS extended operation |
+| Plain LDAP | `ldap://host:389` | Direct LDAP connection |
+| LDAPS | `ldaps://host:636` | TLS immediately upon connection establishment |
+| StartTLS | `ldap://host:389` | LDAP connection upgraded via StartTLS extended operation |
 
-Không cấu hình `ldap://host:636` chỉ vì server có port 636. Cũng không dùng `ldaps://host:389` nếu endpoint đó không được cấu hình TLS.
+Never configure `ldap://host:636` solely because the server listens on port 636. Likewise, never use `ldaps://host:389` if that endpoint is not configured for implicit TLS.
 
-Với simple bind, không gửi password qua kết nối không được bảo vệ bằng TLS. Nếu server yêu cầu LDAP signing/SASL integrity hoặc channel binding, kiểm tra chính sách của server và cơ chế client hỗ trợ.
+With simple bind, never transmit passwords over connections lacking TLS protection. If the server requires LDAP signing/SASL integrity or channel binding, verify server policy and supported client mechanisms.
 
-## 12. Chẩn đoán TLS certificate và hostname
+## 12. Diagnosing TLS Certificates and Hostnames
 
-Các lỗi TLS thường xuất hiện trước khi LDAP Bind:
+TLS errors typically occur prior to LDAP Bind:
 
-- PKIX path building failed.
-- unable to find valid certification path.
-- certificate expired/not yet valid.
-- No subject alternative DNS name matching.
-- handshake_failure hoặc protocol_version.
-- peer closed connection during handshake.
+- `PKIX path building failed`.
+- `unable to find valid certification path`.
+- `certificate expired` / `not yet valid`.
+- `No subject alternative DNS name matching`.
+- `handshake_failure` or `protocol_version`.
+- `peer closed connection during handshake`.
 
-Kiểm tra lần lượt:
+Check step by step:
 
-1. Certificate còn hiệu lực theo thời gian hệ thống.
-2. Certificate server được ký bởi CA nằm trong truststore của JVM.
-3. Intermediate CA được server gửi đầy đủ hoặc có trong trust chain.
-4. SAN chứa hostname đúng với URL ứng dụng dùng.
-5. EKU/key usage phù hợp server authentication.
-6. JDK hỗ trợ protocol/cipher mà server yêu cầu.
-7. Mỗi endpoint failover có certificate hợp lệ.
-8. Đồng hồ máy chạy ứng dụng và directory server đồng bộ.
+1. Certificate is valid against system clock.
+2. Server certificate is signed by a CA present in the JVM truststore.
+3. Intermediate CAs are sent completely by the server or present in the trust chain.
+4. SAN matches the exact hostname used in the application URL.
+5. EKU/key usage permits server authentication.
+6. The JDK supports the protocol/cipher suite required by the server.
+7. Every failover endpoint presents a valid certificate.
+8. Clocks on the application host and directory server are synchronized.
 
-Ưu tiên dùng FQDN có trong SAN của certificate. Nếu ứng dụng kết nối bằng IP nhưng certificate chỉ có DNS SAN, hostname verification sẽ thất bại. Không sửa bằng cách tắt hostname verification hoặc dùng TrustManager chấp nhận mọi certificate.
+Prefer connecting via an FQDN listed in the certificate's SAN. If the app connects by IP while the certificate contains only a DNS SAN, hostname verification fails. Never fix this by disabling hostname verification or using a trust-all `TrustManager`.
 
-### Kiểm tra certificate từ terminal
+### Checking Certificates from the Terminal
 
 LDAPS:
 
@@ -428,62 +428,62 @@ openssl s_client \
   -verify_return_error
 ~~~
 
-Các lệnh trên giúp xem handshake và certificate chain. Kết quả OpenSSL trên máy developer không thay thế kiểm tra truststore của JVM trong container/host chạy ứng dụng.
+These commands inspect the handshake and certificate chain. OpenSSL results on a developer workstation do not replace checking the JVM truststore inside the application's actual container/host.
 
-Kiểm tra truststore:
+Inspecting the truststore:
 
 ~~~bash
 keytool -list -keystore /secure/path/ldap-truststore.p12 -storetype PKCS12
 ~~~
 
-Không ghi password truststore vào shell history, script chia sẻ hoặc ticket. Dùng prompt/secret manager.
+Never put truststore passwords in shell history, shared scripts, or tickets. Use prompts or a secret manager.
 
-## 13. Bật JSSE debug có kiểm soát
+## 13. Enabling Controlled JSSE Debug Logging
 
-Khi lỗi chỉ xảy ra trong JVM, bật JSSE debug trên một instance test hoặc một lần chạy có kiểm soát:
+When errors occur only inside the JVM, enable JSSE debug logging on a single test instance or controlled run:
 
 ~~~bash
 -Djavax.net.debug=ssl,handshake,trustmanager
 ~~~
 
-Dữ liệu có thể giúp xác định:
+The output helps identify:
 
-- Trust manager chọn trust anchor nào.
-- Certificate chain được server gửi.
+- Which trust anchor the trust manager selected.
+- The certificate chain sent by the server.
 - TLS protocol/cipher negotiation.
-- Handshake dừng ở giai đoạn nào.
-- Hostname verification có thành công không.
+- Where the handshake aborted.
+- Whether hostname verification passed.
 
-JSSE debug tạo log lớn và có thể chứa thông tin hạ tầng nhạy cảm. Chỉ bật tạm thời, giới hạn instance/thời gian, bảo vệ file log và tắt sau khi thu thập đủ bằng chứng. Không bật `all` trong production như cấu hình thường trực.
+JSSE debug produces large logs and may expose sensitive infrastructure details. Enable it temporarily, limit instances and duration, protect log files, and turn it off once evidence is gathered. Never leave `all` enabled permanently in production.
 
 ### StartTLS
 
-Với JNDI, StartTLS dùng extended operation OID `1.3.6.1.4.1.1466.20037` trên LDAP association hiện có, sau đó gọi `StartTlsResponse.negotiate()`. Phải hoàn tất TLS handshake và hostname verification trước khi gửi simple bind credentials. Không tái sử dụng một context đã chuyển đổi TLS sai cách qua connection pool không hỗ trợ trạng thái đó.
+In JNDI, StartTLS uses extended operation OID `1.3.6.1.4.1.1466.20037` over an existing LDAP association, followed by `StartTlsResponse.negotiate()`. Complete the TLS handshake and hostname verification before sending simple bind credentials. Never return an improperly TLS-upgraded context into a connection pool that does not track that state.
 
-## 14. Chẩn đoán LDAP signing và channel binding trên Active Directory
+## 14. Diagnosing LDAP Signing and Channel Binding in Active Directory
 
-Nếu chỉ một số client hoặc JDK/driver bị từ chối sau khi bật policy bảo mật AD, kiểm tra LDAP signing và channel binding.
+If only specific clients or JDK/driver versions are rejected after enabling AD security policies, check LDAP signing and channel binding.
 
-LDAP signing cung cấp integrity/authenticity cho SASL session không dùng TLS; nó không cung cấp confidentiality. TLS bảo vệ confidentiality, integrity và server identity. Channel binding gắn authentication vào TLS session trong các trường hợp SASL phù hợp.
+LDAP signing provides integrity/authenticity for non-TLS SASL sessions; it does not provide confidentiality. TLS protects confidentiality, integrity, and server identity. Channel binding ties authentication to the TLS session in supported SASL flows.
 
-Một số Event ID hữu ích trong Directory Service log:
+Helpful Event IDs in the Directory Service log:
 
-| Event ID | Ý nghĩa khái quát |
+| Event ID | General Meaning |
 |---:|---|
-| 2886 | Cảnh báo cấu hình LDAP signing trên domain controller |
-| 2887 | Tổng hợp bind không đáp ứng signing/TLS được chấp nhận trong khoảng thời gian |
-| 2888 | Tổng hợp bind không đáp ứng policy đã bị từ chối |
-| 2889 | Chi tiết client/identity của bind không đáp ứng signing |
-| 3039 | LDAP over TLS bind có lỗi channel binding validation |
-| 3074/3075 | Sự kiện audit liên quan channel binding, tùy phiên bản/cấu hình |
+| 2886 | Warning about LDAP signing configuration on domain controller |
+| 2887 | Summary of binds failing acceptable signing/TLS over an interval |
+| 2888 | Summary of binds rejected for failing policy |
+| 2889 | Client/identity details of binds failing signing requirements |
+| 3039 | LDAP over TLS bind failed channel binding validation |
+| 3074/3075 | Channel binding audit events, depending on version/configuration |
 
-Event ID, mức diagnostic và policy behavior phụ thuộc Windows Server version và cấu hình. Tra cứu event phía domain controller cùng thời điểm với lỗi client. Không hạ signing/channel binding policy để che lỗi; cập nhật client và cấu hình TLS/SASL phù hợp.
+Event IDs, diagnostic granularity, and policy behavior depend on Windows Server version and settings. Look up domain controller events matching the client failure timestamp. Never weaken signing/channel-binding policies to hide errors; upgrade clients and configure TLS/SASL properly.
 
-## 15. Kiểm tra Bind và credential
+## 15. Checking Bind and Credentials
 
-Dùng công cụ LDAP độc lập để kiểm tra cùng endpoint, principal và cơ chế xác thực.
+Use an independent LDAP tool to test the exact endpoint, principal, and authentication mechanism.
 
-Ví dụ simple bind qua LDAPS:
+Example simple bind over LDAPS:
 
 ~~~bash
 ldapwhoami -x \
@@ -492,23 +492,23 @@ ldapwhoami -x \
   -W
 ~~~
 
-Tùy hệ điều hành, gói OpenLDAP client có thể cung cấp ldapwhoami/ldapsearch. Tham số `-W` yêu cầu nhập password tương tác; tránh đặt password trực tiếp trong command line.
+Depending on OS, OpenLDAP client packages provide `ldapwhoami`/`ldapsearch`. The `-W` flag prompts interactively for the password; avoid putting passwords directly on the command line.
 
-Nếu bind thất bại:
+If Bind fails:
 
-- Kiểm tra DN đầy đủ, chính tả, OU và naming context.
-- Kiểm tra credential secret có bị rotate nhưng ứng dụng vẫn dùng bản cũ.
-- Kiểm tra account locked, disabled, expired hoặc yêu cầu đổi password.
-- Kiểm tra server cho phép simple bind trên endpoint đang dùng.
-- Kiểm tra TLS và LDAP signing/channel binding policy.
-- Kiểm tra principal format: full DN, UPN hay dạng khác theo server.
-- Kiểm tra có nhầm service account với end-user credentials không.
+- Check full DN, spelling, OU, and naming context.
+- Check whether credentials rotated while the application still uses the old secret.
+- Check if the account is locked, disabled, expired, or requires a password change.
+- Check whether the server allows simple bind on that endpoint.
+- Check TLS and LDAP signing/channel binding policies.
+- Check principal format: full DN, UPN, or another server-specific format.
+- Check whether a service account was confused with end-user credentials.
 
-Nếu CLI bind thành công nhưng Spring bind thất bại, so sánh truststore/JDK, URL, principal, authentication mechanism và environment properties. CLI có thể dùng OS trust store trong khi JVM dùng truststore khác.
+If CLI bind succeeds while Spring bind fails, compare truststore/JDK, URL, principal, authentication mechanism, and environment properties. The CLI may use the OS truststore while the JVM uses a separate truststore.
 
-## 16. Kiểm tra Search độc lập sau khi Bind thành công
+## 16. Checking Independent Search After Bind Succeeds
 
-Sau khi bind thành công, đọc Root DSE để xác định server/naming context:
+Once Bind succeeds, read Root DSE to verify server and naming contexts:
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -518,9 +518,9 @@ ldapsearch -LLL -x \
   namingContexts defaultNamingContext subschemaSubentry
 ~~~
 
-Không phải server nào cũng trả mọi attribute được liệt kê; Active Directory có thể cung cấp defaultNamingContext, còn namingContexts là thông tin thường dùng để xác định naming context.
+Not every server returns all listed attributes; Active Directory may expose `defaultNamingContext`, while `namingContexts` is commonly used to discover naming contexts.
 
-Sau đó kiểm tra base DN cụ thể:
+Next, test the specific base DN:
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -530,32 +530,32 @@ ldapsearch -LLL -x \
   -s base "(objectClass=*)" dn objectClass
 ~~~
 
-Nếu base OBJECT search thành công, thử ONELEVEL và filter hẹp. Cách này tách lỗi kết nối/Bind khỏi lỗi base/filter/mapping.
+If the `OBJECT` search on the base succeeds, try `ONELEVEL` and a narrow filter. This isolates connection/Bind errors from base/filter/mapping bugs.
 
-## 17. Kiểm tra timeout ở đúng lớp
+## 17. Checking Timeouts at the Right Layer
 
-Một thao tác có thể chờ ở nhiều giai đoạn:
+An operation can wait across multiple stages:
 
-| Lớp | Ví dụ timeout | Ý nghĩa |
+| Layer | Example Timeout | Meaning |
 |---|---|---|
-| DNS | Resolver timeout | Không tìm được IP |
-| TCP connect | Connection timeout | Không thiết lập được socket |
-| TLS handshake | Handshake/network timeout | Không hoàn tất TLS |
-| LDAP Bind/read | JNDI read timeout | Không nhận response từ server |
-| Search | SearchControls time limit | Server dừng search khi vượt giới hạn |
-| Pool | Max wait | Chờ context/connection được trả lại |
-| HTTP request | Application deadline | Tổng thời gian API cho phép |
+| DNS | Resolver timeout | Could not resolve IP |
+| TCP connect | Connection timeout | Could not establish socket |
+| TLS handshake | Handshake/network timeout | Could not complete TLS |
+| LDAP Bind/read | JNDI read timeout | No response received from server |
+| Search | `SearchControls` time limit | Server aborts search past limit |
+| Pool | Max wait | Waiting for a context/connection to return |
+| HTTP request | Application deadline | Total time allowed by API |
 
-Với JDK LDAP provider, hai environment property thường dùng là:
+For the JDK LDAP provider, two common environment properties are:
 
-- `com.sun.jndi.ldap.connect.timeout`: thời gian thiết lập kết nối, milliseconds.
-- `com.sun.jndi.ldap.read.timeout`: thời gian chờ LDAP response, milliseconds.
+- `com.sun.jndi.ldap.connect.timeout`: connection establishment timeout, in milliseconds.
+- `com.sun.jndi.ldap.read.timeout`: wait timeout for LDAP responses, in milliseconds.
 
-Đây là property riêng của JDK LDAP provider, không phải mọi JNDI provider đều bắt buộc hỗ trợ. Giá trị nên là số milliseconds dạng chuỗi và lớn hơn 0. Đừng nhầm read timeout với search time limit.
+These properties are specific to the JDK LDAP provider and are not guaranteed across every JNDI provider. Values should be positive millisecond integers formatted as strings. Do not confuse read timeout with search time limit.
 
-### Cấu hình trong LdapContextSource
+### Configuring in `LdapContextSource`
 
-Spring LDAP cho phép truyền custom environment properties qua `setBaseEnvironmentProperties`:
+Spring LDAP lets you pass custom environment properties via `setBaseEnvironmentProperties`:
 
 ~~~java
 @Bean
@@ -581,182 +581,182 @@ LdapContextSource ldapContextSource(
 }
 ~~~
 
-Các giá trị 3 giây/5 giây chỉ minh họa. Chọn timeout theo latency baseline, số endpoint failover, pool wait và deadline của request. Nếu có nhiều URL failover, tổng thời gian connect có thể tăng theo số endpoint được thử.
+The 3-second/5-second values are illustrative. Choose timeouts based on baseline latency, failover URL count, pool wait, and request deadlines. With multiple failover URLs, total connect time can multiply by the number of endpoints attempted.
 
-Search time limit có thể đặt riêng qua `SearchControls.setTimeLimit(...)` hoặc query builder. Timeout connect/read không thay thế search limit và ngược lại.
+Search time limit is set separately via `SearchControls.setTimeLimit(...)` or the query builder. Connect/read timeouts do not replace search limits and vice versa.
 
-## 18. Chẩn đoán connection pool
+## 18. Diagnosing the Connection Pool
 
-Khi ứng dụng chậm hoặc thỉnh thoảng timeout dù LDAP server vẫn khỏe, kiểm tra pool:
+When the application slows down or occasionally times out even though the LDAP server is healthy, inspect the pool:
 
-- Số context đang active.
-- Số context idle.
-- Thời gian chờ mượn context.
-- Context bị invalid/closed.
+- Active contexts count.
+- Idle contexts count.
+- Context borrow wait time.
+- Invalid/closed contexts.
 - Validation on borrow/return/idle.
-- Số bind principal khác nhau.
-- Connection age và server idle timeout.
-- Tỷ lệ CommunicationException/AuthenticationException.
+- Number of distinct bind principals.
+- Connection age and server idle timeout.
+- Rate of `CommunicationException`/`AuthenticationException`.
 
-Spring LDAP PoolingContextSource có thể validate DirContext khi borrow, return hoặc idle. Các thuộc tính như `max-active`, `max-total`, `max-wait`, `test-on-borrow` và `test-while-idle` quyết định cách pool vận hành.
+Spring LDAP `PoolingContextSource` can validate `DirContext` instances on borrow, return, or while idle. Properties such as `max-active`, `max-total`, `max-wait`, `test-on-borrow`, and `test-while-idle` govern pool behavior.
 
-Một số mặc định quan trọng trong tài liệu Spring LDAP hiện hành: max-active mặc định 8 cho mỗi loại context; max-total và max-wait mặc định -1, nghĩa là không giới hạn theo cách diễn giải của pool. Cấu hình wait vô hạn có thể làm request treo khi pool cạn. Hãy đặt giới hạn và theo dõi pool exhaustion.
+Important defaults noted in current Spring LDAP documentation: `max-active` defaults to 8 per context type; `max-total` and `max-wait` default to -1, meaning unbounded per the pool's interpretation. Leaving wait unbounded can hang requests indefinitely when the pool runs dry. Set explicit bounds and monitor pool exhaustion.
 
-### Native JNDI pooling và Spring LDAP pooling
+### Native JNDI Pooling vs. Spring LDAP Pooling
 
-Native JNDI pooling có ít tùy chọn validation/maintenance hơn. Spring LDAP cung cấp pool cấu hình chi tiết hơn và khả năng kiểm tra context. Không bật nhiều cơ chế pool chồng lấn nếu chưa hiểu cách chúng tương tác.
+Native JNDI pooling offers fewer validation and maintenance options. Spring LDAP pooling provides finer configuration and context validation. Do not stack multiple pooling mechanisms on top of each other without understanding how they interact.
 
-Nếu ứng dụng dùng StartTLS hoặc thay đổi security state trên context, cần đặc biệt cẩn thận với pooling: JNDI pooling không theo dõi mọi thay đổi state của connection. Không trả context đã thay đổi trạng thái bảo mật vào pool như thể đó là context bình thường.
+If the application uses StartTLS or mutates security state on a context, be extra careful with pooling: JNDI pooling does not track arbitrary connection state changes. Never return a context whose security state was altered back to a pool as if it were a standard context.
 
-Nếu dùng credential theo từng người dùng, kiểm tra cách pool phân tách principal. Không chia sẻ connection đã bind bằng user A cho thao tác của user B.
+When using per-user credentials, verify how the pool segregates principals. Never share a connection bound as User A for User B's operations.
 
-## 19. Chẩn đoán referral và PartialResultException
+## 19. Diagnosing Referrals and `PartialResultException`
 
-LDAP server có thể trả referral khi entry/naming context nằm trên server khác hoặc operation cần được xử lý ở endpoint khác.
+An LDAP server may return referrals when entries/naming contexts reside on another server or operations must be handled at another endpoint.
 
-Spring LDAP ContextSource có chiến lược referral như:
+Spring LDAP `ContextSource` supports referral strategies:
 
-- `ignore`: bỏ qua referral.
-- `follow`: client/provider theo referral.
-- `throw`: ném exception để ứng dụng xử lý.
+- `ignore`: ignore referrals.
+- `follow`: client/provider chases referrals.
+- `throw`: throws an exception for application handling.
 
-Với Active Directory, một số search gặp referral có thể dẫn tới `PartialResultException` nếu provider không xử lý referral như mong đợi. Spring LDAP có thuộc tính `ignorePartialResultException`, nhưng bật nó có thể khiến ứng dụng bỏ qua một phần kết quả.
+With Active Directory, searches encountering referrals can raise `PartialResultException` if the provider does not handle them as expected. Spring LDAP exposes `ignorePartialResultException`, though enabling it can cause the application to silently omit part of the results.
 
-Trước khi thay đổi referral policy:
+Before changing referral policy:
 
-1. Xác định search base có nằm ngoài naming context của server không.
-2. Xem referral URL trả về trỏ tới host/port nào.
-3. Kiểm tra DNS, firewall và TLS certificate của server đích.
-4. Kiểm tra bind identity có quyền trên server đích.
-5. Xác định use case cần toàn bộ kết quả hay chỉ subtree hiện tại.
-6. Chỉ bỏ qua partial result nếu nghiệp vụ chấp nhận thiếu dữ liệu và có metric/audit phù hợp.
+1. Determine whether the search base lies outside the server's naming context.
+2. Inspect which host/port the returned referral URL points to.
+3. Check DNS, firewall, and TLS certificate of the target server.
+4. Check whether the bind identity has permissions on the target server.
+5. Determine whether the use case needs full multi-partition results or only the current subtree.
+6. Only ignore partial results if business requirements tolerate incomplete data and appropriate metrics/auditing exist.
 
-Không đặt ignorePartialResultException=true như cách sửa chung cho mọi lỗi search.
+Never set `ignorePartialResultException=true` as a blanket fix for all search errors.
 
-## 20. Phân biệt lỗi cấu hình với lỗi repository/ODM
+## 20. Distinguishing Configuration Errors from Repository/ODM Errors
 
-Nếu CLI và một thao tác LdapTemplate cơ bản đều thành công nhưng repository thất bại, chuyển sang kiểm tra mapping:
+If CLI tools and a basic `LdapTemplate` operation succeed while repositories fail, inspect mapping next:
 
-- Entity có đúng annotation `@Entry`, `@Id` và `@Attribute` từ Spring LDAP ODM không?
-- ID có kiểu `javax.naming.Name` theo yêu cầu Spring Data LDAP không?
-- ObjectClass khai báo có khớp entry/schema không?
-- Attribute đa trị có được ánh xạ thành collection phù hợp không?
-- Binary attribute có khai báo BINARY đúng không?
-- Converter đọc/ghi đã đăng ký đúng mapping layer chưa?
-- Repository có dùng đúng LdapTemplate/ContextSource không?
-- DN trong entity là full hay relative so với base?
+- Does the entity use `@Entry`, `@Id`, and `@Attribute` from Spring LDAP ODM?
+- Is the ID field of type `javax.naming.Name` as required by Spring Data LDAP?
+- Do declared `objectClass` values match the entry and schema?
+- Are multi-valued attributes mapped to appropriate collections?
+- Are binary attributes annotated with `BINARY` properly?
+- Are read/write converters registered on the right mapping layer?
+- Does the repository target the right `LdapTemplate`/`ContextSource`?
+- Are entity DNs full or relative to base?
 
-Một mapper có thể lỗi do field type/converter dù Bind/Search ở tầng LDAP hoạt động bình thường. Đừng sửa ACL hoặc truststore khi lỗi nằm ở ODM.
+A mapper can fail due to field types or converters even when Bind/Search at the LDAP layer works normally. Never tweak ACLs or truststores when the bug lies in ODM.
 
-## 21. Kiểm tra Spring configuration và dependency
+## 21. Checking Spring Configuration and Dependencies
 
-Các giá trị cần đối chiếu giữa profile local, test, staging và production:
+Values to compare across local, test, staging, and production profiles:
 
-| Thành phần | Cần xác minh |
+| Component | What to Verify |
 |---|---|
-| ContextSource URL | Scheme, host, port, failover URL list |
-| Base DN | Đúng naming context, không lặp base |
-| Bind DN | Principal đầy đủ và đúng authentication mechanism |
-| Secret | Secret version hiện hành, không có whitespace/encoding ngoài ý muốn |
-| Environment properties | Connect/read timeout, referral, TLS strategy |
-| Truststore | JVM process thực tế dùng đúng file/type/CA |
-| LdapTemplate | Đúng ContextSource, scope/count/time defaults |
+| `ContextSource` URL | Scheme, host, port, failover URL list |
+| Base DN | Exact naming context, no duplicated base |
+| Bind DN | Full principal and right authentication mechanism |
+| Secret | Current secret version, no unintended whitespace/encoding |
+| Environment properties | Connect/read timeouts, referral, TLS strategy |
+| Truststore | Exact file/type/CA used by the running JVM process |
+| `LdapTemplate` | Right `ContextSource`, scope/count/time defaults |
 | Pool | Max active, max wait, validation, credential strategy |
-| Repository | Dùng đúng LdapTemplate bean |
-| Runtime | JDK version, Spring LDAP/Spring Data LDAP version |
-| DNS/failover | Mỗi URL được phân giải và truy cập từ đúng host/container |
+| Repository | Uses the right `LdapTemplate` bean |
+| Runtime | JDK version, Spring LDAP/Spring Data LDAP versions |
+| DNS/failover | Each URL resolves and connects from the actual host/container |
 
-Không so cấu hình chỉ bằng file application.yml. Environment variable, secret injection, JVM system properties và profile có thể ghi đè giá trị. Ghi log cấu hình đã resolve theo dạng đã redact khi ứng dụng khởi động.
+Never compare configurations using only `application.yml`. Environment variables, secret injections, JVM system properties, and profiles can override values. Log redacted resolved settings at startup.
 
-## 22. Bảng triệu chứng và hướng điều tra nhanh
+## 22. Quick Symptom and Investigation Table
 
-| Triệu chứng | Kiểm tra trước | Hướng xử lý |
+| Symptom | Check First | Resolution Path |
 |---|---|---|
-| Connection refused | Host/port, listener, firewall | Sửa endpoint/network |
-| Connect timeout | DNS, route, firewall, connect timeout | Sửa network hoặc timeout policy |
-| SSLHandshakeException | Certificate chain, SAN, truststore, protocol | Cài CA đúng, dùng hostname phù hợp, thống nhất TLS |
-| PKIX path building failed | JVM trust anchors/intermediate CA | Bổ sung CA tin cậy vào truststore JVM |
-| Hostname mismatch | URL host và certificate SAN | Dùng FQDN đúng hoặc cấp certificate phù hợp |
-| invalidCredentials (49) | Bind DN, secret, account state | Sửa principal/secret/account policy |
-| confidentialityRequired (13) | Scheme/transport | Dùng LDAPS hoặc StartTLS theo policy |
-| strongerAuthRequired (8) | Bind mechanism/signing | Dùng SASL/TLS phù hợp server |
-| noSuchObject (32) | Base DN, full/relative DN, replica | Sửa base hoặc naming context |
-| invalidDNSyntax (34) | DN escaping/RDN grammar | Dùng LdapNameBuilder |
-| Search trả rỗng | Scope, filter, objectClass, matching rule | Kiểm tra từng thành phần |
-| undefinedAttributeType (17) | Schema attribute | Cài schema/đổi attribute |
-| objectClassViolation (65) | MUST/MAY, structural/auxiliary class | Sửa entry mapping/schema |
-| invalidAttributeSyntax (21) | Format/Java type/encoding | Sửa giá trị và converter |
-| insufficientAccessRights (50) | ACL entry/attribute/operation | Cấp quyền tối thiểu cần thiết |
-| entryAlreadyExists (68) | DN đích | Kiểm tra identity/idempotency |
-| notAllowedOnRDN (67) | Attribute tạo RDN | Không xóa RDN value hoặc rename |
-| PartialResultException | Referral/naming context | Xử lý referral đúng policy |
-| CommunicationException sau idle | Stale pooled context/network idle timeout | Validate/evict connection |
-| Request treo | Pool wait, connect/read/search timeout | Đặt deadline từng lớp |
-| Repository lỗi, CLI thành công | ODM mapping/bean wiring | Kiểm tra entity, converter, template |
+| Connection refused | Host/port, listener, firewall | Fix endpoint/network |
+| Connect timeout | DNS, routing, firewall, connect timeout | Fix network or timeout policy |
+| `SSLHandshakeException` | Certificate chain, SAN, truststore, protocol | Install right CA, match hostname, align TLS |
+| `PKIX path building failed` | JVM trust anchors/intermediate CA | Add trusted CA to JVM truststore |
+| Hostname mismatch | URL host and certificate SAN | Use matching FQDN or issue proper certificate |
+| `invalidCredentials` (49) | Bind DN, secret, account state | Fix principal/secret/account policy |
+| `confidentialityRequired` (13) | Scheme/transport | Use LDAPS or StartTLS per policy |
+| `strongerAuthRequired` (8) | Bind mechanism/signing | Use server-required SASL/TLS |
+| `noSuchObject` (32) | Base DN, full/relative DN, replica | Fix base or naming context |
+| `invalidDNSyntax` (34) | DN escaping/RDN grammar | Use `LdapNameBuilder` |
+| Search returns empty | Scope, filter, `objectClass`, matching rules | Verify each component |
+| `undefinedAttributeType` (17) | Schema attributes | Install schema or fix attribute name |
+| `objectClassViolation` (65) | MUST/MAY, structural/auxiliary classes | Fix entry mapping/schema |
+| `invalidAttributeSyntax` (21) | Format/Java type/encoding | Fix value and converter |
+| `insufficientAccessRights` (50) | Entry/attribute/operation ACLs | Grant minimum required permissions |
+| `entryAlreadyExists` (68) | Target DN | Check identity/idempotency |
+| `notAllowedOnRDN` (67) | Attribute forming RDN | Preserve RDN value or rename |
+| `PartialResultException` | Referrals/naming contexts | Handle referrals per policy |
+| `CommunicationException` after idle | Stale pooled context/network idle timeout | Validate/evict connections |
+| Hanging requests | Pool wait, connect/read/search timeout | Set per-layer deadlines |
+| Repository fails, CLI works | ODM mapping/bean wiring | Check entity, converter, template |
 
-## 23. Runbook chẩn đoán theo từng bước
+## 23. Step-by-Step Diagnostic Runbook
 
-Khi có sự cố production, thực hiện theo checklist:
+During a production incident, follow this checklist:
 
-### Bước 1 — Cô lập phạm vi
+### Step 1 — Isolate Scope
 
-- Xác định một endpoint/operation cụ thể.
-- Xác định một app instance và một LDAP endpoint.
-- Ghi thời điểm, correlation ID và exception chain.
-- Xác định lỗi xảy ra cho mọi user hay một identity.
+- Identify one specific endpoint/operation.
+- Identify one app instance and one LDAP endpoint.
+- Record timestamp, correlation ID, and exception chain.
+- Determine whether the error affects all users or a single identity.
 
-### Bước 2 — Kiểm tra endpoint
+### Step 2 — Check Endpoint
 
-- Resolve DNS từ chính host/container ứng dụng.
-- Test TCP tới đúng port.
-- Kiểm tra failover URL riêng từng host.
-- Không dùng hostname khác khi test TLS.
+- Resolve DNS from the actual application host/container.
+- Test TCP to the exact port.
+- Test failover URLs one host at a time.
+- Never substitute a different hostname when testing TLS.
 
-### Bước 3 — Kiểm tra TLS
+### Step 3 — Check TLS
 
-- Kiểm tra certificate chain, expiry và SAN.
-- Xác nhận JVM truststore.
-- Bật JSSE debug tạm thời nếu cần.
-- Không tắt hostname verification/trust validation.
+- Inspect certificate chain, expiry, and SAN.
+- Confirm the JVM truststore.
+- Enable JSSE debug temporarily if needed.
+- Never disable hostname verification or trust validation.
 
-### Bước 4 — Kiểm tra Bind
+### Step 4 — Check Bind
 
-- Dùng ldapwhoami hoặc ldapsearch với cùng endpoint/principal.
-- Nhập password tương tác.
-- Kiểm tra account state và bind policy.
-- Đối chiếu LDAP signing/channel binding nếu dùng AD.
+- Run `ldapwhoami` or `ldapsearch` with the same endpoint and principal.
+- Enter the password interactively.
+- Inspect account state and bind policy.
+- Check LDAP signing/channel binding if using AD.
 
-### Bước 5 — Kiểm tra base/DN/filter
+### Step 5 — Check Base/DN/Filter
 
-- Đọc Root DSE/namingContexts.
-- OBJECT search trên base.
-- ONELEVEL search với filter hẹp.
-- Kiểm tra DN relative/full và filter escaping.
+- Read Root DSE / `namingContexts`.
+- Run `OBJECT` search on the base.
+- Run `ONELEVEL` search with a narrow filter.
+- Verify relative/full DN and filter escaping.
 
-### Bước 6 — Kiểm tra schema/ACL
+### Step 6 — Check Schema/ACLs
 
-- Xác minh objectClass, MUST/MAY, attribute syntax.
-- Thử read và write bằng đúng service account.
-- Xác minh quyền theo entry và attribute.
+- Verify `objectClass`, MUST/MAY, and attribute syntax.
+- Test reads and writes using the exact service account.
+- Verify permissions per entry and per attribute.
 
-### Bước 7 — Kiểm tra runtime
+### Step 7 — Check Runtime
 
-- Đối chiếu ContextSource, truststore, timeout và referral.
-- Kiểm tra pool wait/validation.
-- So sánh LdapTemplate với repository/ODM.
-- Xác nhận dependency version và runtime JDK.
+- Compare `ContextSource`, truststore, timeouts, and referrals.
+- Check pool waits/validation.
+- Compare `LdapTemplate` against repository/ODM.
+- Confirm dependency versions and runtime JDK.
 
-### Bước 8 — Xác minh và đóng sự cố
+### Step 8 — Verify and Close Incident
 
-- Chạy lại thao tác nhỏ nhất có thể tái hiện.
-- Xác nhận không còn partial result/hidden failure.
-- Ghi root cause và thay đổi đã thực hiện.
-- Thêm test/metric để phát hiện tái diễn.
-- Thu hồi debug logging và quyền tạm thời sau điều tra.
+- Re-run the smallest reproducible operation.
+- Confirm no partial results or hidden failures remain.
+- Document root cause and applied changes.
+- Add tests/metrics to catch regressions.
+- Revoke temporary debug logging and temporary privileges after investigation.
 
-## 24. Logging và metric hỗ trợ chẩn đoán
+## 24. Diagnostic Logging and Metrics
 
-Metric gợi ý:
+Suggested metrics:
 
 - `ldap_connection_attempts_total{endpoint,result}`
 - `ldap_bind_failures_total{reason}`
@@ -769,101 +769,101 @@ Metric gợi ý:
 - `ldap_referrals_total`
 - `ldap_partial_results_total`
 
-Tên trên là gợi ý, không phải metric tự có của Spring LDAP. Không dùng DN, UID, email, filter raw hoặc password làm metric label. Những giá trị đó có thể chứa PII và tạo cardinality rất lớn.
+These names are suggestions, not built-in Spring LDAP metrics. Never put DNs, UIDs, emails, raw filters, or passwords into metric labels; those carry PII and cause high cardinality.
 
-Log có thể ghi:
+Safe fields to log:
 
 - Correlation ID.
-- Endpoint alias, transport và app instance.
+- Endpoint alias, transport, and app instance.
 - Operation type.
-- Base alias, scope và filter template đã redact.
+- Base alias, scope, and redacted filter template.
 - Bind principal alias.
-- Result code, exception class và cause chain.
-- Latency, pool wait, timeout và retry count.
+- Result code, exception class, and cause chain.
+- Latency, pool wait, timeout, and retry count.
 
-Không ghi credential, userPassword, private key, certificate bytes hoặc toàn bộ attributes.
+Never log credentials, `userPassword`, private keys, certificate bytes, or full attribute dumps.
 
-## 25. Kiểm thử chẩn đoán trong môi trường test
+## 25. Diagnostic Testing in Test Environments
 
-Một bộ integration test nên bao phủ:
+An integration test suite should cover:
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| ContextSource URL sai | Lỗi connect rõ ràng |
-| Base DN sai | Phân biệt noSuchObject với search rỗng |
-| Bind DN/password sai | Authentication failure |
-| Bind đúng nhưng ACL thiếu | Search/read/write bị từ chối phù hợp |
-| Filter có ký tự đặc biệt | Được encode đúng |
-| Attribute không có trong schema | Lỗi schema được nhận diện |
-| Thiếu MUST attribute | ObjectClass violation |
-| Giá trị sai syntax | Invalid attribute syntax |
-| Certificate CA không tin cậy | TLS handshake thất bại |
-| Hostname không khớp SAN | Hostname verification thất bại |
-| Referral xuất hiện | Theo policy follow/throw/ignore đã chọn |
-| Pooled connection bị đóng | Validation/eviction hoạt động |
-| Server chậm | Connect/read/search timeout phân biệt được |
-| Partial result | Không bị coi là thành công đầy đủ |
-| Repository mapping sai | Phân biệt được với lỗi kết nối/Bind |
+| Wrong `ContextSource` URL | Clear connection error |
+| Wrong base DN | Distinguish `noSuchObject` from empty search |
+| Wrong bind DN/password | Authentication failure |
+| Valid bind, insufficient ACL | Search/read/write rejected appropriately |
+| Filter with special characters | Encoded properly |
+| Attribute absent from schema | Schema error identified |
+| Missing MUST attribute | `objectClass` violation |
+| Invalid attribute syntax value | Invalid attribute syntax error |
+| Untrusted certificate CA | TLS handshake fails |
+| Hostname mismatches SAN | Hostname verification fails |
+| Referral returned | Follows selected `follow`/`throw`/`ignore` policy |
+| Closed pooled connection | Validation/eviction works |
+| Slow server | Connect/read/search timeouts distinguishable |
+| Partial result | Not treated as full success |
+| Bad repository mapping | Distinguished from connection/Bind errors |
 
-Test TLS cần dùng certificate test có CA và SAN thực tế. Không viết test pass bằng TrustManager chấp nhận mọi certificate.
+TLS tests must use test certificates with realistic CAs and SANs. Never write tests that pass via a trust-all `TrustManager`.
 
-## 26. Bài tập thực hành
+## 26. Practice Lab
 
-**Bối cảnh:** ứng dụng Spring Data LDAP tìm nhân viên trong `ou=people,dc=example,dc=org` nhưng đôi lúc gặp `CommunicationException`, `NameNotFoundException` và `SchemaViolationException`. Một số lần deploy mới còn gặp TLS handshake failure.
+**Context:** A Spring Data LDAP application searches employees under `ou=people,dc=example,dc=org`, yet occasionally encounters `CommunicationException`, `NameNotFoundException`, and `SchemaViolationException`. Recent deployments have also hit TLS handshake failures.
 
-Thực hiện trên LDAP test:
+Execute on a test LDAP directory:
 
-1. Ghi lại ContextSource URL, base DN, bind DN và timeout đã resolve.
-2. Dùng Resolve-DnsName/Test-NetConnection hoặc getent/nc để kiểm tra DNS/TCP.
-3. Dùng openssl s_client kiểm tra LDAPS và StartTLS đúng port.
-4. Dùng keytool kiểm tra truststore JVM và certificate chain.
-5. Bật JSSE debug tạm thời để xác định giai đoạn TLS handshake thất bại.
-6. Dùng ldapwhoami kiểm tra bind với cùng principal.
-7. Đọc Root DSE để xác nhận namingContexts/subschemaSubentry.
-8. OBJECT search trên base, sau đó ONELEVEL search bằng filter cụ thể.
-9. Tạo UID có ký tự đặc biệt hợp lệ và xác nhận filter/DN builder encode đúng.
-10. Cố tình dùng attribute không tồn tại và objectClass thiếu MUST; phân loại result code.
-11. Kiểm tra ACL bằng read-only account và write account riêng.
-12. Mô phỏng referral/PartialResultException và ghi rõ kết quả theo từng referral policy.
-13. Giảm timeout trong test để xác nhận connect/read/search timeout khác nhau.
-14. Mô phỏng pooled connection cũ; xác nhận validation và eviction.
-15. Chạy cùng truy vấn qua LdapTemplate rồi LdapRepository để cô lập lỗi ODM.
-16. Viết bảng triệu chứng → bằng chứng → root cause → remediation.
-17. Thêm metric/log đã redact và viết runbook để một người khác có thể tái hiện chẩn đoán.
+1. Record resolved `ContextSource` URL, base DN, bind DN, and timeouts.
+2. Run `Resolve-DnsName`/`Test-NetConnection` or `getent`/`nc` to check DNS/TCP.
+3. Run `openssl s_client` to test LDAPS and StartTLS on their respective ports.
+4. Run `keytool` to inspect the JVM truststore and certificate chain.
+5. Enable JSSE debug temporarily to identify which TLS handshake phase fails.
+6. Run `ldapwhoami` to verify bind with the same principal.
+7. Read Root DSE to confirm `namingContexts`/`subschemaSubentry`.
+8. Run an `OBJECT` search on the base, then a `ONELEVEL` search with a specific filter.
+9. Create a UID containing valid special characters and verify filter/DN builders encode properly.
+10. Intentionally use a non-existent attribute and an `objectClass` missing a MUST attribute; classify result codes.
+11. Test ACLs using separate read-only and write accounts.
+12. Simulate referrals/`PartialResultException` and record behavior across referral policies.
+13. Lower timeouts in tests to confirm connect/read/search timeouts are distinct.
+14. Simulate a stale pooled connection; verify validation and eviction.
+15. Run the same query via `LdapTemplate` and then `LdapRepository` to isolate ODM errors.
+16. Build a table mapping symptom → evidence → root cause → remediation.
+17. Add redacted metrics/logs and write a runbook so another engineer can reproduce the diagnosis.
 
-**Tiêu chí hoàn thành:** người học xác định được lớp gây lỗi bằng bằng chứng, phân biệt lỗi kết nối/TLS/Bind/DN/filter/schema/ACL/runtime, sửa đúng cấu hình hoặc dữ liệu và kiểm chứng lại bằng cả LDAP CLI lẫn Spring LDAP.
+**Completion criteria:** learners pinpoint the failing layer with evidence, distinguish connectivity/TLS/Bind/DN/filter/schema/ACL/runtime errors, fix the exact config or data issue, and re-verify using both LDAP CLI tools and Spring LDAP.
 
-## 27. Tổng kết và tài liệu tham khảo
+## 27. Summary and References
 
-Chẩn đoán Spring Data LDAP cần đi theo lớp. Xác minh endpoint và TLS trước, sau đó Bind, Root DSE, base/DN, filter, schema, ACL và cuối cùng là pool/referral/ODM. Giữ nguyên result code và cause chain để tránh sửa nhầm tầng.
+Spring Data LDAP diagnostics must proceed layer by layer. Verify endpoint and TLS first, followed by Bind, Root DSE, base/DN, filters, schema, ACLs, and finally pooling/referrals/ODM. Preserve result codes and cause chains to avoid fixing the wrong layer.
 
-Các nguyên tắc cần nhớ:
+Key principles to remember:
 
-- ContextSource base làm DN thao tác trở thành relative; bind DN vẫn phải đúng dạng đầy đủ.
-- Dùng LdapNameBuilder cho DN và Filter API/LdapEncoder cho filter.
-- Search rỗng khác với base DN không tồn tại.
-- Bind thành công không đồng nghĩa có quyền đọc/ghi.
-- Annotation ODM không cài schema trên directory.
-- LDAPS và StartTLS có luồng thiết lập khác nhau; kiểm tra trust chain và hostname.
-- Connect/read timeout khác search time limit.
-- Pool exhaustion và stale context có thể trông giống lỗi network.
-- Referral/PartialResultException có thể làm kết quả không đầy đủ.
-- Không tắt certificate validation, hostname verification hoặc bỏ qua partial result để che lỗi.
-- Log đủ bằng chứng nhưng không ghi credential/PII.
-- Xác minh bằng LDAP CLI độc lập và Spring integration test.
+- `ContextSource` base makes operational DNs relative; bind DNs must still be full DNs.
+- Use `LdapNameBuilder` for DNs and Filter APIs/`LdapEncoder` for filters.
+- Empty search results differ from a non-existent base DN.
+- Successful Bind does not imply read/write permissions.
+- ODM annotations do not install schema on the directory.
+- LDAPS and StartTLS follow different setup paths; verify trust chains and hostnames.
+- Connect/read timeouts differ from search time limits.
+- Pool exhaustion and stale contexts can look like network errors.
+- Referrals/`PartialResultException` can leave results incomplete.
+- Never disable certificate validation, hostname verification, or ignore partial results to hide errors.
+- Log sufficient evidence without exposing credentials or PII.
+- Verify fixes using both independent LDAP CLI tools and Spring integration tests.
 
-Tài liệu tham khảo:
+References:
 
-- [RFC 4511 — LDAPv3 Protocol](https://www.rfc-editor.org/rfc/rfc4511): DN, Search, Bind, referrals và result codes.
-- [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513): simple bind, SASL và yêu cầu bảo vệ credential.
-- [Spring LDAP — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): ContextSource URL/base/bind DN, referral và LdapTemplate defaults.
-- [Spring LDAP — Basic Usage](https://docs.spring.io/spring-ldap/reference/spring-ldap-basic-usage.html): xây DN động bằng LdapNameBuilder và thao tác cơ bản.
-- [Spring LDAP — AbstractContextSource API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/AbstractContextSource.html): base path, bind DN, environment properties và pooling.
-- [Spring LDAP — Pooling Support](https://docs.spring.io/spring-ldap/reference/pooling.html): validation, pool sizing, max wait và context lifecycle.
-- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): search, lookup, exception translation và referral behavior.
-- [Spring LDAP — LdapEncoder API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/support/LdapEncoder.html): filterEncode và nameEncode.
-- [Oracle JNDI LDAP Provider](https://docs.oracle.com/en/java/javase/26/docs/api/java.naming/module-summary.html): connect/read timeout và provider-specific properties.
-- [Oracle JSSE Reference Guide](https://docs.oracle.com/en/java/javase/27/security/java-secure-socket-extension-jsse-reference-guide.html): TLS handshake diagnostics và javax.net.debug.
-- [Java StartTlsResponse API](https://docs.oracle.com/en/java/javase/26/docs/api/java.naming/javax/naming/ldap/StartTlsResponse.html): StartTLS negotiation và hostname verification.
-- [Microsoft Learn — LDAP Signing Overview](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/ldap-signing): LDAP signing, TLS và event diagnostics trên Active Directory.
-- [Microsoft Learn — LDAP Channel Binding](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/ldap-channel-binding): channel binding và event IDs.
+- [RFC 4511 — LDAPv3 Protocol](https://www.rfc-editor.org/rfc/rfc4511): DNs, Search, Bind, referrals, and result codes.
+- [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513): simple bind, SASL, and credential protection requirements.
+- [Spring LDAP — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): `ContextSource` URL/base/bind DN, referrals, and `LdapTemplate` defaults.
+- [Spring LDAP — Basic Usage](https://docs.spring.io/spring-ldap/reference/spring-ldap-basic-usage.html): building dynamic DNs with `LdapNameBuilder` and core operations.
+- [Spring LDAP — AbstractContextSource API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/AbstractContextSource.html): base path, bind DN, environment properties, and pooling.
+- [Spring LDAP — Pooling Support](https://docs.spring.io/spring-ldap/reference/pooling.html): validation, pool sizing, max wait, and context lifecycle.
+- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): search, lookup, exception translation, and referral behavior.
+- [Spring LDAP — LdapEncoder API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/support/LdapEncoder.html): `filterEncode` and `nameEncode`.
+- [Oracle JNDI LDAP Provider](https://docs.oracle.com/en/java/javase/26/docs/api/java.naming/module-summary.html): connect/read timeouts and provider-specific properties.
+- [Oracle JSSE Reference Guide](https://docs.oracle.com/en/java/javase/27/security/java-secure-socket-extension-jsse-reference-guide.html): TLS handshake diagnostics and `javax.net.debug`.
+- [Java StartTlsResponse API](https://docs.oracle.com/en/java/javase/26/docs/api/java.naming/javax/naming/ldap/StartTlsResponse.html): StartTLS negotiation and hostname verification.
+- [Microsoft Learn — LDAP Signing Overview](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/ldap-signing): LDAP signing, TLS, and event diagnostics in Active Directory.
+- [Microsoft Learn — LDAP Channel Binding](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/ldap-channel-binding): channel binding and event IDs.

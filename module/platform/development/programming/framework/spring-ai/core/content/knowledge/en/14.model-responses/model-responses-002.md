@@ -1,12 +1,12 @@
-# Đọc văn bản, metadata và nội dung của AssistantMessage
+# Reading Text, Metadata, and Content of AssistantMessage
 
-Sau khi gọi mô hình bằng Spring AI, phần văn bản do assistant tạo thường nằm trong `AssistantMessage` của một `Generation` thuộc `ChatResponse`. Ứng dụng có thể đọc nội dung bằng `getText()`, xem metadata gắn với message và kiểm tra các tool call nếu mô hình yêu cầu thực thi công cụ. Việc đọc đúng từng lớp giúp ứng dụng không nhầm văn bản trả lời với metadata của generation hoặc metadata tổng thể của lần gọi.
+After calling a model with Spring AI, the assistant-generated text usually resides in the `AssistantMessage` of a `Generation` inside `ChatResponse`. The application can read the content with `getText()`, inspect metadata attached to the message, and check tool calls if the model requests tool execution. Reading each layer properly prevents the application from confusing the reply text with generation metadata or overall call metadata.
 
-Trong `SPRING_AI_CORE`, `ChatModel` và `ChatClient` cung cấp các cách gọi mô hình ở mức trừu tượng khác nhau. Bài này tập trung vào cấu trúc phản hồi ở mức thấp, nơi `AssistantMessage` biểu diễn đầu ra của assistant. Các ví dụ dùng API phổ biến của Spring AI 1.x; một số kiểu metadata và chi tiết provider có thể thay đổi theo phiên bản.
+In `SPRING_AI_CORE`, `ChatModel` and `ChatClient` provide ways to invoke models at different abstraction levels. This lesson focuses on the low-level response structure, where `AssistantMessage` represents the assistant's output. The examples use common Spring AI 1.x APIs; some metadata types and provider details may vary across versions.
 
-## 1. AssistantMessage nằm ở đâu trong phản hồi?
+## 1. Where Does AssistantMessage Live in the Response?
 
-Một lời gọi `ChatModel` thường trả về `ChatResponse`. Bên trong response có một hoặc nhiều `Generation`; mỗi generation chứa output message của assistant và metadata riêng của phương án sinh đó.
+A `ChatModel` call typically returns a `ChatResponse`. Inside the response are one or more `Generation` objects; each generation contains the assistant's output message and metadata specific to that generation candidate.
 
 ```mermaid
 flowchart TD
@@ -16,25 +16,25 @@ flowchart TD
     G --> A[AssistantMessage]
     A --> T[Text: getText]
     A --> MM[Message metadata]
-    A --> TC[Tool calls nếu có]
+    A --> TC[Tool calls if present]
     G --> GM[Generation metadata]
     R --> RM[ChatResponse metadata]
 ```
 
-Các lớp có trách nhiệm khác nhau:
+The classes have distinct responsibilities:
 
-| Thành phần | Nội dung chính | Ví dụ thông tin |
+| Component | Main Content | Example Information |
 |---|---|---|
-| `ChatResponse` | Phản hồi tổng thể của lần gọi model | Danh sách generation, metadata chung |
-| `Generation` | Một phương án sinh cụ thể | Output message và finish reason nếu provider trả về |
-| `AssistantMessage` | Message do assistant tạo | Văn bản, metadata message, tool call |
-| `ToolCall` | Một yêu cầu gọi công cụ nằm trong assistant message | ID, tên tool và đối số |
+| `ChatResponse` | Overall response of the model call | Generation list, shared metadata |
+| `Generation` | A specific generation candidate | Output message and finish reason if returned by the provider |
+| `AssistantMessage` | Message created by the assistant | Text, message metadata, tool calls |
+| `ToolCall` | A tool invocation request inside an assistant message | ID, tool name, and arguments |
 
-Trong trường hợp thông thường, ứng dụng lấy generation đầu tiên bằng `response.getResult()` rồi đọc `generation.getOutput()` để nhận `AssistantMessage`. Nếu cần nhiều phương án, hãy duyệt `response.getResults()` thay vì giả định luôn chỉ có một generation.
+In the typical case, the application gets the first generation via `response.getResult()` and reads `generation.getOutput()` to obtain the `AssistantMessage`. If multiple candidates are needed, iterate over `response.getResults()` instead of assuming there is always only one generation.
 
-## 2. Đọc văn bản bằng getText()
+## 2. Reading Text with getText()
 
-`AssistantMessage` triển khai `Message` và cung cấp nội dung dạng văn bản qua `getText()`. Ví dụ:
+`AssistantMessage` implements `Message` and provides text content via `getText()`. Example:
 
 ```java
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -77,23 +77,23 @@ public class AssistantTextService {
 }
 ```
 
-Luồng đọc dữ liệu là `ChatResponse` → `Generation` → `AssistantMessage` → `getText()`. Việc kiểm tra response và generation trước khi truy cập giúp tránh lỗi null hoặc danh sách rỗng. Trong ứng dụng thật, nên chuyển các tình huống không có nội dung thành lỗi nghiệp vụ hoặc kết quả có trạng thái rõ ràng.
+The data-reading flow is `ChatResponse` → `Generation` → `AssistantMessage` → `getText()`. Validating the response and generation before accessing them helps avoid null errors or empty-list errors. In a real application, convert missing-content cases into business errors or results with clear statuses.
 
-Không nên mặc định mọi assistant message đều chứa văn bản hiển thị cho người dùng. Khi mô hình yêu cầu gọi tool, nội dung text có thể rỗng hoặc chỉ chứa phần giải thích phụ; thông tin quan trọng lúc đó nằm trong danh sách tool call. Với tác vụ đa phương thức hoặc định dạng đặc thù, cần kiểm tra representation và metadata mà provider trả về.
+Do not assume every assistant message contains user-facing text. When the model requests a tool call, the text content may be empty or contain only secondary explanation; the important information at that point is in the tool call list. For multimodal tasks or specialized formats, inspect the representation and metadata returned by the provider.
 
-## 3. Phân biệt message metadata, generation metadata và response metadata
+## 3. Distinguishing Message Metadata, Generation Metadata, and Response Metadata
 
-Spring AI có thể gắn metadata ở nhiều cấp. Cần đọc đúng cấp dữ liệu cần quan sát:
+Spring AI can attach metadata at multiple levels. Read the exact level you need to observe:
 
-| Cấp | Nơi truy cập | Mục đích |
+| Level | Where to Access | Purpose |
 |---|---|---|
-| Message | `assistantMessage.getMetadata()` | Thuộc tính gắn với message assistant; có thể chứa thông tin tùy provider |
-| Generation | `generation.getMetadata()` | Metadata của một phương án sinh, ví dụ finish reason hoặc thông tin liên quan |
-| Response | `response.getMetadata()` | Metadata tổng thể của lần gọi, ví dụ model, token usage hoặc thông tin giới hạn nếu provider cung cấp |
+| Message | `assistantMessage.getMetadata()` | Properties attached to the assistant message; may contain provider-specific info |
+| Generation | `generation.getMetadata()` | Metadata of a generation candidate, such as finish reason or related info |
+| Response | `response.getMetadata()` | Overall metadata of the call, such as model, token usage, or rate limit info if supplied by the provider |
 
-Không nên coi ba nhóm metadata này là một map duy nhất. Một trường chỉ có ở cấp response không nhất thiết xuất hiện trong `AssistantMessage`; finish reason của một generation cũng không nhất thiết là thuộc tính message.
+Do not treat these three metadata groups as a single map. A field that exists only at the response level does not necessarily appear in `AssistantMessage`; similarly, a generation's finish reason is not necessarily a message property.
 
-Ví dụ lấy message metadata:
+Example of retrieving message metadata:
 
 ```java
 import java.util.Map;
@@ -104,22 +104,22 @@ Map<String, Object> messageMetadata = assistantMessage.getMetadata();
 Object providerValue = messageMetadata.get("provider_specific_field");
 ```
 
-`messageMetadata` là map dữ liệu, trong đó key và kiểu value có thể phụ thuộc provider. Không ép kiểu tùy tiện khi chưa kiểm tra kiểu dữ liệu thực tế; cũng không giả định một key riêng của provider luôn tồn tại khi đổi model hoặc adapter.
+`messageMetadata` is a data map whose keys and value types may depend on the provider. Do not cast arbitrarily without checking the actual runtime type; also do not assume a provider-specific key always exists when switching models or adapters.
 
-Với metadata generation và response, API cụ thể có thể cung cấp các accessor có kiểu như finish reason, usage, model hoặc rate limit. Hãy đọc theo kiểu metadata của phiên bản Spring AI đang dùng và xử lý trường không có giá trị. Không dùng metadata chỉ để hiển thị nếu chưa xác minh nó có ý nghĩa giống nhau giữa các provider.
+For generation and response metadata, the specific API may provide typed accessors such as finish reason, usage, model, or rate limit. Read according to the metadata types of your Spring AI version and handle missing values. Do not rely on metadata for display unless you have verified it carries the same meaning across providers.
 
-## 4. Đọc tool call từ AssistantMessage
+## 4. Reading Tool Calls from AssistantMessage
 
-Một `AssistantMessage` có thể mang tool call khi mô hình yêu cầu ứng dụng thực hiện một công cụ. Tool call không phải kết quả cuối cùng và cũng không phải văn bản mà người dùng nhất thiết cần nhìn thấy.
+An `AssistantMessage` can carry tool calls when the model asks the application to execute a tool. A tool call is not the final result and is not necessarily text the user needs to see.
 
-Trong Spring AI 1.x, `AssistantMessage` cung cấp danh sách `ToolCall`. Mỗi phần tử thường có các trường:
+In Spring AI 1.x, `AssistantMessage` provides a list of `ToolCall` objects. Each element typically has the following fields:
 
-- `id`: mã định danh của lần gọi công cụ.
-- `type`: loại yêu cầu tool theo giao thức/provider.
-- `name`: tên tool mà mô hình yêu cầu.
-- `arguments`: đối số do mô hình tạo, thường ở dạng JSON string.
+- `id`: identifier of the tool call.
+- `type`: tool request type according to the protocol/provider.
+- `name`: name of the tool requested by the model.
+- `arguments`: arguments generated by the model, usually as a JSON string.
 
-Ví dụ đọc danh sách tool call:
+Example of reading the tool call list:
 
 ```java
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -131,17 +131,17 @@ for (AssistantMessage.ToolCall toolCall : assistantMessage.getToolCalls()) {
     String toolName = toolCall.name();
     String argumentsJson = toolCall.arguments();
 
-    // Ghi nhận metadata đã được làm sạch hoặc chuyển cho bộ điều phối.
+    // Record sanitized metadata or pass to the orchestrator.
 }
 ```
 
-Tên accessor và cấu trúc `ToolCall` có thể khác giữa các major version. Dùng đúng API của phiên bản Spring AI đang khai báo trong dự án.
+Accessor names and `ToolCall` structure may differ across major versions. Use the exact API of the Spring AI version declared in your project.
 
-Không thực thi trực tiếp tên tool hoặc đối số do model tạo mà không kiểm tra. Backend phải ánh xạ tên tool vào danh sách callback được phép, parse và validate đối số, xác thực danh tính người dùng, kiểm tra quyền trên tài nguyên và giới hạn dữ liệu trả về. Tool calling được điều phối riêng; `getText()` không tự thực thi công cụ.
+Never execute model-generated tool names or arguments directly without validation. The backend must map the tool name against an allowlist of callbacks, parse and validate arguments, authenticate user identity, enforce resource permissions, and restrict returned data. Tool calling is orchestrated separately; `getText()` does not execute tools automatically.
 
-## 5. Đọc nhiều Generation
+## 5. Reading Multiple Generations
 
-Một response có thể chứa nhiều generation tùy cấu hình và provider. Mỗi generation là một phương án đầu ra riêng, không phải một phần văn bản nối tiếp nhau.
+A response can contain multiple generations depending on configuration and provider. Each generation is a separate output candidate, not sequential parts of the same text.
 
 ```java
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -155,51 +155,51 @@ for (Generation generation : response.getResults()) {
 
     String candidate = message.getText();
     if (candidate != null && !candidate.isBlank()) {
-        // Đánh giá hoặc lưu phương án này theo chính sách của ứng dụng.
+        // Evaluate or store this candidate according to application policy.
     }
 }
 ```
 
-Nếu use case chỉ cần một câu trả lời, hãy xác định rõ generation nào được chọn. Trong trường hợp phổ biến, `getResult()` trả generation đầu tiên. Nếu muốn chọn theo điểm đánh giá riêng, cần có tiêu chí và dữ liệu hỗ trợ; không nên chọn phương án chỉ vì nó dài hơn hoặc có vẻ tự tin hơn.
+If the use case only needs one answer, specify clearly which generation is selected. In the common case, `getResult()` returns the first generation. If you want to select by a custom evaluation score, you need clear criteria and supporting data; do not pick a candidate just because it is longer or sounds more confident.
 
-## 6. Kiểm tra nội dung rỗng và lý do kết thúc
+## 6. Checking Empty Content and Finish Reasons
 
-Văn bản rỗng không nhất thiết có nghĩa provider bị lỗi. Một số tình huống có thể gồm:
+Empty text does not necessarily mean the provider failed. Some situations include:
 
-- Assistant message chỉ chứa tool call và không có phần text.
-- Provider trả nội dung theo một representation khác hoặc một phần đa phương thức.
-- Model bị dừng sớm, bị giới hạn token hoặc response không hoàn chỉnh.
-- Adapter không ánh xạ được nội dung mà ứng dụng mong đợi.
+- The assistant message contains only a tool call and no text part.
+- The provider returned content in another representation or a multimodal part.
+- The model stopped early, hit a token limit, or returned an incomplete response.
+- The adapter could not map the content the application expected.
 
-Khi cần phân biệt các trường hợp này, hãy kiểm tra tool calls, generation metadata và response metadata thay vì chỉ nhìn vào `getText()`. Finish reason nếu được provider cung cấp có thể cho biết generation kết thúc bình thường, bị giới hạn token hoặc dừng vì một điều kiện khác. Tên và giá trị finish reason không nhất thiết đồng nhất giữa provider.
+To distinguish these cases, check tool calls, generation metadata, and response metadata instead of looking only at `getText()`. When provided by the provider, the finish reason can indicate whether the generation completed normally, hit a token limit, or stopped for another condition. Finish reason names and values are not guaranteed to be uniform across providers.
 
-Một chiến lược xử lý đơn giản:
+A simple handling strategy:
 
-1. Kiểm tra `ChatResponse` có generation hay không.
-2. Kiểm tra output message có tồn tại không.
-3. Nếu text có nội dung, xử lý theo hợp đồng văn bản.
-4. Nếu text rỗng nhưng có tool call, chuyển sang luồng điều phối tool.
-5. Nếu không có text hoặc tool call, kiểm tra metadata và chuyển thành trạng thái lỗi/không có kết quả phù hợp.
+1. Check whether `ChatResponse` has any generations.
+2. Check whether the output message exists.
+3. If the text has content, process it according to the text contract.
+4. If the text is empty but tool calls exist, route to the tool orchestration flow.
+5. If there is neither text nor tool calls, inspect metadata and map to an appropriate error/empty-result state.
 
-Không nên tự tạo câu trả lời giả khi model không trả nội dung. Nếu sản phẩm cần fallback, hãy dùng một thông báo rõ ràng do ứng dụng kiểm soát.
+Do not fabricate a placeholder answer when the model returns no content. If the product requires a fallback, use a clear, application-controlled message.
 
-## 7. Xử lý nội dung không phải văn bản
+## 7. Handling Non-Text Content
 
-`getText()` chỉ là cách đọc phần văn bản của message. Với model hoặc provider hỗ trợ audio, image hay nội dung đa phương thức, representation đầu ra có thể chứa dữ liệu hoặc metadata riêng. Không giả định mọi đầu ra đều là một chuỗi văn bản thuần.
+`getText()` is only for reading the text portion of a message. For models or providers supporting audio, images, or multimodal content, the output representation may contain separate data or metadata. Do not assume every output is a plain text string.
 
-Khi tích hợp một khả năng đa phương thức:
+When integrating a multimodal capability:
 
-- Kiểm tra API Spring AI và provider cho loại nội dung đầu ra đó.
-- Xác định nội dung được trả dưới dạng message text, media, payload hoặc metadata riêng.
-- Giữ nguyên MIME type và thông tin định dạng nếu cần chuyển tiếp dữ liệu.
-- Kiểm tra kích thước, quyền truy cập và cách lưu trữ trước khi ghi media ra hệ thống.
-- Không ghi payload nhị phân, nội dung audio hoặc dữ liệu nhạy cảm vào log thông thường.
+- Check the Spring AI and provider APIs for that output content type.
+- Determine whether content is returned as message text, media, payload, or separate metadata.
+- Preserve MIME type and format information if data needs to be forwarded.
+- Check size, access permissions, and storage handling before persisting media to the system.
+- Do not write binary payloads, audio content, or sensitive data into standard logs.
 
-Khả năng và API cụ thể phụ thuộc model/provider. Nếu adapter chỉ trả về text trong cấu hình đang dùng, ứng dụng không thể suy ra rằng model đã tạo ra một media object chỉ từ nội dung text.
+Specific capabilities and APIs depend on the model/provider. If the adapter only returns text in your current configuration, the application cannot infer that the model generated a media object from text content alone.
 
-## 8. Tạo đối tượng kết quả nghiệp vụ từ AssistantMessage
+## 8. Building Business Result Objects from AssistantMessage
 
-Không nên để controller phụ thuộc trực tiếp vào toàn bộ cấu trúc nội bộ của Spring AI. Có thể chuyển những trường cần thiết sang DTO riêng của ứng dụng:
+Controllers should not depend directly on Spring AI's entire internal structure. You can map the required fields into an application-specific DTO:
 
 ```java
 public record AssistantReply(
@@ -240,59 +240,59 @@ public class AssistantReplyMapper {
 }
 ```
 
-DTO chỉ nên chứa trường mà API sản phẩm thực sự cần. Không trả message metadata nội bộ, raw tool arguments hoặc thông tin provider cho client bên ngoài nếu không có lý do nghiệp vụ và kiểm soát bảo mật.
+The DTO should only include fields the product API actually needs. Do not expose internal message metadata, raw tool arguments, or provider details to external clients without a business reason and security controls.
 
-## 9. Quan sát và ghi log an toàn
+## 9. Observability and Safe Logging
 
-Metadata giúp theo dõi hành vi model, nhưng nội dung message có thể chứa dữ liệu người dùng. Nên tách telemetry kỹ thuật khỏi log nội dung:
+Metadata helps track model behavior, but message content may contain user data. Separate technical telemetry from content logs:
 
-| Có thể ghi khi phù hợp | Cần hạn chế hoặc che dữ liệu |
+| Appropriate to Log When Suitable | Must Restrict or Mask |
 |---|---|
-| Provider và model ID | Toàn bộ prompt và câu trả lời |
-| Thời gian gọi và trạng thái | Dữ liệu cá nhân, thông tin đơn hàng |
-| Token usage nếu có | Raw tool arguments và tool result |
-| Finish reason nếu có | API key, token và header xác thực |
-| Correlation ID và số lượng tool call | Audio/image payload hoặc dữ liệu nhị phân |
+| Provider and model ID | Full prompts and answers |
+| Call duration and status | Personal data, order details |
+| Token usage if available | Raw tool arguments and tool results |
+| Finish reason if available | API keys, tokens, and auth headers |
+| Correlation ID and tool call count | Audio/image payloads or binary data |
 
-Nếu cần lưu nội dung để điều tra, hãy xác định mục đích, quyền truy cập, thời hạn lưu và cơ chế redaction. Không đưa message metadata chưa được kiểm tra vào log vì một số provider có thể gắn dữ liệu tùy chỉnh không phù hợp để công khai.
+If content must be stored for investigation, define the purpose, access permissions, retention period, and redaction mechanism. Do not dump uninspected message metadata into logs, as some providers attach custom data unsuitable for exposure.
 
-## 10. Kiểm thử cách đọc AssistantMessage
+## 10. Testing AssistantMessage Reading
 
-Nên kiểm thử các trường hợp độc lập mà ứng dụng có thể xử lý xác định:
+Test the independent cases your application can handle deterministically:
 
-1. Response có một generation và assistant text hợp lệ.
-2. Response không có generation.
-3. Generation không có output message.
-4. Assistant text rỗng nhưng có tool call.
-5. Assistant text và tool call cùng tồn tại nếu provider hỗ trợ trường hợp đó.
-6. Có nhiều generation và ứng dụng chọn đúng phương án theo chính sách.
-7. Message metadata thiếu key hoặc chứa kiểu dữ liệu khác dự kiến.
-8. Finish reason hoặc usage không được provider cung cấp.
+1. Response with one generation and valid assistant text.
+2. Response with no generations.
+3. Generation with no output message.
+4. Empty assistant text with a tool call present.
+5. Assistant text and tool call coexisting if supported by the provider.
+6. Multiple generations where the application selects the right candidate per policy.
+7. Message metadata missing keys or containing unexpected value types.
+8. Finish reason or usage not supplied by the provider.
 
-Trong unit test, có thể tạo `AssistantMessage` và response giả để kiểm tra mapper/service mà không cần gọi model thật. Integration test với provider thật nên được tách riêng vì đầu ra có thể không tất định và metadata có thể khác nhau theo model.
+In unit tests, you can construct mock `AssistantMessage` and response objects to test mappers/services without calling a real model. Integration tests with real providers should be kept separate because outputs may be non-deterministic and metadata can vary by model.
 
-Không nên kiểm thử bằng cách yêu cầu một chuỗi văn bản sinh tự do luôn giống hệt. Hãy kiểm tra hợp đồng: có nội dung, đúng định dạng, tool call được xử lý theo quy trình và metadata tùy chọn không làm hỏng luồng nghiệp vụ.
+Do not write tests that assert free-form generated text matches an exact string. Instead, verify the contract: content is present, formatting is valid, tool calls follow the workflow, and optional metadata does not break the business flow.
 
-## 11. Các lỗi thường gặp
+## 11. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Handle |
 |---|---|---|
-| `getText()` trả rỗng | Message có tool call hoặc provider không trả text | Kiểm tra tool calls và metadata trước khi kết luận lỗi |
-| Không tìm thấy usage trong message metadata | Usage thuộc metadata cấp response | Đọc metadata ở đúng cấp của response |
-| Không có finish reason | Provider không trả hoặc adapter không ánh xạ trường đó | Xử lý metadata là tùy chọn và không phụ thuộc vào nó |
-| Có nhiều generation nhưng chỉ đọc một | Code dùng `getResult()` | Duyệt `getResults()` nếu use case cần nhiều phương án |
-| Tool arguments không parse được | Model trả JSON sai định dạng hoặc schema chưa rõ | Parse an toàn, validate và phản hồi lỗi có giới hạn |
-| Log làm lộ dữ liệu | Ghi toàn bộ text, metadata hoặc tool result | Redact và chỉ ghi telemetry cần thiết |
+| `getText()` returns empty | Message contains tool calls or provider returned non-text | Check tool calls and metadata before concluding an error |
+| Usage not found in message metadata | Usage belongs to response-level metadata | Read metadata at the correct response level |
+| Missing finish reason | Provider omitted it or adapter did not map the field | Treat metadata as optional and avoid hard dependencies on it |
+| Multiple generations exist but only one is read | Code uses `getResult()` | Iterate over `getResults()` if the use case needs multiple candidates |
+| Tool arguments fail to parse | Model produced malformed JSON or schema was unclear | Parse safely, validate, and return bounded error responses |
+| Logs leak sensitive data | Logging full text, metadata, or tool results | Redact and log only essential telemetry |
 
-## 12. Quy trình đọc phản hồi
+## 12. Response-Reading Workflow
 
-1. Gọi `ChatModel` và nhận `ChatResponse`.
-2. Kiểm tra danh sách generation và chọn phương án theo chính sách.
-3. Lấy `AssistantMessage` từ `Generation.getOutput()`.
-4. Đọc `getText()` nếu use case cần nội dung văn bản.
-5. Kiểm tra `getToolCalls()` nếu mô hình yêu cầu gọi công cụ.
-6. Đọc message metadata, generation metadata và response metadata ở đúng cấp.
-7. Xác thực nội dung và chuyển đổi sang DTO nghiệp vụ.
-8. Ghi telemetry an toàn, không làm lộ dữ liệu nhạy cảm.
+1. Call `ChatModel` and receive `ChatResponse`.
+2. Check the generation list and select a candidate according to policy.
+3. Extract `AssistantMessage` from `Generation.getOutput()`.
+4. Read `getText()` if the use case requires text content.
+5. Check `getToolCalls()` if the model requested a tool invocation.
+6. Read message metadata, generation metadata, and response metadata at the appropriate levels.
+7. Validate the content and map it into a business DTO.
+8. Record telemetry safely without exposing sensitive data.
 
-`AssistantMessage` là message đầu ra của assistant, nhưng không phải lúc nào cũng chỉ là một đoạn văn bản. Đọc `getText()`, metadata và tool calls theo đúng cấu trúc giúp ứng dụng xử lý cả phản hồi văn bản lẫn các luồng có công cụ, đồng thời giữ được khả năng quan sát và kiểm soát dữ liệu trong tích hợp Spring AI.
+`AssistantMessage` is the assistant's output message, though it is not always just a piece of text. Reading `getText()`, metadata, and tool calls according to the proper structure helps applications handle both text responses and tool-driven workflows while maintaining observability and data control in Spring AI integrations.

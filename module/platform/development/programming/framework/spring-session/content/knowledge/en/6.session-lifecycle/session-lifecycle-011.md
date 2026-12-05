@@ -1,47 +1,47 @@
-﻿# Thu dọn dữ liệu liên quan khi sự kiện đến muộn hoặc không được hỗ trợ
+﻿# Cleaning Up Related Data When Events Arrive Late or Are Unsupported
 
-Spring Session quản lý vòng đời phiên HTTP và có thể phát các sự kiện như tạo, xóa hoặc hết hạn phiên. Ứng dụng thường cần làm thêm việc khi một phiên kết thúc: xóa dữ liệu tạm, giải phóng tài nguyên gắn với phiên, hủy đăng ký nhận thông báo hoặc thu hồi các liên kết phụ. Tuy nhiên, sự kiện vòng đời có thể đến trễ, bị bỏ lỡ hoặc không được repository hỗ trợ đầy đủ. Vì vậy, hệ thống cần một chiến lược thu dọn có thể chạy lặp lại, có thể phục hồi và không phụ thuộc hoàn toàn vào một sự kiện duy nhất.
+Spring Session manages the HTTP session lifecycle and can publish events such as session creation, deletion, or expiration. Applications often need to perform extra work when a session ends: deleting temporary data, releasing session-bound resources, unsubscribing from notifications, or revoking auxiliary links. However, lifecycle events can arrive late, be missed, or lack full support in a given repository. Therefore, the system needs a cleanup strategy that is repeatable, recoverable, and not entirely dependent on a single event.
 
-Trong module Spring Session, phiên có thể được lưu trong Redis hoặc JDBC để nhiều instance cùng truy cập. Các tài nguyên liên quan cũng có thể nằm ở nhiều nơi: cache, bảng nghiệp vụ, kho file tạm, hàng đợi, WebSocket hoặc dịch vụ bên ngoài. Bài học này trình bày cách quản lý các tài nguyên đó khi sự kiện kết thúc phiên không đến đúng thời điểm hoặc không có sẵn.
+In the Spring Session module, sessions can be stored in Redis or JDBC so multiple instances can access them. Related resources may also reside in many places: caches, business tables, temporary file stores, queues, WebSockets, or external services. This lesson explains how to manage those resources when session-ending events do not arrive on time or are unavailable.
 
-## 1. Dữ liệu phiên và dữ liệu liên quan có vòng đời khác nhau
+## 1. Session Data and Related Data Have Different Lifecycles
 
-Bản ghi phiên là dữ liệu Spring Session quản lý trong repository. Dữ liệu liên quan là phần ứng dụng tạo ra để phục vụ một phiên hoặc một thiết bị cụ thể. Ví dụ:
+The session record is the data Spring Session manages in the repository. Related data is what the application creates to serve a specific session or device. For example:
 
-- Cache tạm lưu kết quả tìm kiếm của phiên.
-- Giỏ hàng ẩn danh hoặc trạng thái quy trình nhiều bước.
-- File tải lên tạm thời trước khi người dùng xác nhận.
-- Kết nối WebSocket, subscription hoặc đăng ký nhận thông báo.
-- Khóa phân tán hoặc lease ngắn hạn mà ứng dụng gắn với một phiên.
-- Bản ghi theo dõi thiết bị, lần đăng nhập hoặc tác vụ đang chạy.
+- Temporary cache storing session search results.
+- Anonymous shopping cart or multi-step workflow state.
+- Temporary uploaded files before user confirmation.
+- WebSocket connections, subscriptions, or notification registrations.
+- Distributed locks or short-lived leases that the application attaches to a session.
+- Tracking records for devices, logins, or running tasks.
 
-Không phải mọi dữ liệu của người dùng đều nên bị xóa khi một phiên kết thúc. Hồ sơ, đơn hàng đã xác nhận, hóa đơn, lịch sử giao dịch và các dữ liệu nghiệp vụ lâu dài thường thuộc về tài khoản hoặc nghiệp vụ. Chúng không nên bị xóa chỉ vì một thiết bị đăng xuất hoặc một session hết hạn.
+Not all user data should be deleted when a session ends. Profiles, confirmed orders, invoices, transaction histories, and long-term business data usually belong to the account or business domain. They should not be deleted merely because one device logged out or one session expired.
 
-Hãy phân loại dữ liệu theo phạm vi sở hữu:
+Categorize data by ownership scope:
 
-| Phạm vi | Ví dụ | Khi phiên kết thúc |
+| Scope | Examples | When the Session Ends |
 |---|---|---|
-| Thuộc phiên | Cache tạm, trạng thái wizard, file nháp theo session ID | Có thể xóa hoặc để TTL tự thu dọn |
-| Thuộc thiết bị | Token thiết bị, thông tin trình duyệt được người dùng cho phép lưu | Xử lý theo chính sách thiết bị, có thể tồn tại qua nhiều phiên |
-| Thuộc tài khoản | Hồ sơ, đơn hàng, quyền, lịch sử nghiệp vụ | Giữ theo vòng đời nghiệp vụ; không xóa theo sự kiện của một phiên |
-| Tài nguyên thuê có thời hạn | Lock, lease, subscription tạm | Gia hạn, giải phóng hoặc để lease hết hạn theo cơ chế an toàn |
+| Session-scoped | Temporary cache, wizard state, draft files by session ID | Can be deleted or left for TTL auto-cleanup |
+| Device-scoped | Device token, user-approved browser metadata | Handled per device policy; may persist across multiple sessions |
+| Account-scoped | Profile, orders, permissions, business history | Retained per business lifecycle; never deleted on a single session event |
+| Leased resources | Locks, leases, temporary subscriptions | Renew, release, or let lease expire via a safe mechanism |
 
-Quy tắc thiết kế quan trọng là gắn tài nguyên tạm với định danh phiên cụ thể. Khi cần thu dọn, ứng dụng có thể xóa mọi tài nguyên thuộc session ID đó mà không ảnh hưởng phiên khác của cùng người dùng.
+An essential design rule is attaching temporary resources to a specific session identifier. When cleanup is needed, the application can delete all resources belonging to that session ID without affecting the same user's other sessions.
 
-## 2. Các sự kiện vòng đời trong Spring Session
+## 2. Lifecycle Events in Spring Session
 
-Spring Session có các sự kiện vòng đời thường gặp:
+Spring Session includes these common lifecycle events:
 
-| Sự kiện | Ý nghĩa | Trường hợp sử dụng |
+| Event | Meaning | Use Case |
 |---|---|---|
-| **SessionCreatedEvent** | Một phiên mới được tạo | Ghi nhận thời điểm tạo, tạo metadata hoặc kiểm toán |
-| **SessionDeletedEvent** | Phiên bị xóa chủ động, ví dụ ứng dụng invalidate phiên | Thu dọn tài nguyên khi người dùng đăng xuất hoặc phiên bị thu hồi |
-| **SessionExpiredEvent** | Phiên hết hạn theo thời gian không hoạt động | Thu dọn dữ liệu tạm sau khi phiên hết hạn |
-| **SessionDestroyedEvent** | Lớp sự kiện chung cho các trường hợp phiên bị hủy | Lắng nghe chung cho cả xóa và hết hạn |
+| **SessionCreatedEvent** | A new session was created | Record creation time, create metadata, or audit |
+| **SessionDeletedEvent** | Session was actively deleted, e.g., application invalidated it | Clean up resources when a user logs out or a session is revoked |
+| **SessionExpiredEvent** | Session expired due to inactivity duration | Clean up temporary data after session expiration |
+| **SessionDestroyedEvent** | Base event class for cases where a session is destroyed | Listen uniformly for both deletion and expiration |
 
-**SessionDeletedEvent** và **SessionExpiredEvent** là các loại sự kiện hủy phiên trong hệ sinh thái Spring Session; có thể lắng nghe lớp chung **SessionDestroyedEvent** nếu logic thu dọn giống nhau. Tên, dữ liệu đi kèm và cách phát sự kiện cần được kiểm tra theo phiên bản Spring Session và repository đang dùng.
+**SessionDeletedEvent** and **SessionExpiredEvent** are session-destruction event types in the Spring Session ecosystem; you can listen to the shared **SessionDestroyedEvent** class if cleanup logic is identical. Event names, attached payloads, and publication behavior must be checked against your Spring Session version and active repository.
 
-Ví dụ một listener tối giản:
+Example of a minimal listener:
 
 ~~~java
 @Component
@@ -60,49 +60,49 @@ public class SessionLifecycleListener {
 }
 ~~~
 
-Listener chỉ gửi session ID vào hàng đợi thu dọn. Công việc xóa cache, file hoặc gọi dịch vụ khác được thực hiện ở worker riêng. Cách này giúp không kéo dài request logout hoặc xử lý event trong thread đang nhận thông báo.
+The listener simply pushes the session ID onto a cleanup queue. Actual cache deletion, file removal, or external service calls are executed by a dedicated worker. This avoids prolonging logout requests or running cleanup work directly on the notification-receiving thread.
 
-Không nên mặc định mọi repository đều phát đủ các sự kiện giống nhau. Khả năng phát sự kiện phụ thuộc loại repository, cấu hình và phiên bản. Đặc biệt, sự kiện hết hạn có thể phụ thuộc cơ chế thông báo hết hạn của kho dữ liệu. Hãy xác nhận tính năng này trong tài liệu và kiểm thử của implementation thực tế.
+Do not assume every repository emits the exact same set of events. Event publication depends on repository type, configuration, and version. In particular, expiration events may depend on the datastore's expiration notification mechanism. Verify this capability in the documentation and tests of the actual implementation.
 
-## 3. Vì sao sự kiện có thể đến muộn?
+## 3. Why Can Events Arrive Late?
 
-Thời điểm một phiên hết hạn về mặt logic và thời điểm ứng dụng nhận được sự kiện không nhất thiết trùng nhau.
+The time a session logically expires and the time the application receives the event do not necessarily coincide.
 
-Với Redis, việc hết TTL không có nghĩa một callback được gửi chính xác vào đúng mili giây phiên hết hạn. Redis phát sự kiện expiration theo cơ chế keyspace notification; thời điểm phát phụ thuộc cách Redis phát hiện và xử lý khóa hết hạn. Spring Session Redis cần cấu hình thông báo phù hợp để nhận các sự kiện liên quan. Nếu máy chủ Redis không bật loại thông báo cần thiết hoặc cấu hình repository không sử dụng event support, ứng dụng có thể không nhận được sự kiện như mong đợi.
+With Redis, TTL expiration does not mean a callback is dispatched at the exact millisecond the session expires. Redis emits expiration events via keyspace notifications; emission timing depends on how Redis detects and processes expired keys. Spring Session Redis requires appropriate notification configuration to receive the relevant events. If the Redis server does not enable the required notification flags or the repository configuration disables event support, the application may not receive events as expected.
 
-Ngoài ra, Redis Pub/Sub có tính chất truyền thông báo tức thời. Nếu ứng dụng đang mất kết nối hoặc listener không hoạt động khi thông báo được phát, thông báo có thể bị mất. Không nên xem thông báo Pub/Sub như một hàng đợi bền vững có thể phát lại.
+Furthermore, Redis Pub/Sub delivers notifications ephemerally. If the application is disconnected or a listener is down when a notification is published, that notification can be lost. Never treat Pub/Sub notifications as a durable queue capable of replay.
 
-Với JDBC, việc dọn các phiên hết hạn thường gắn với tác vụ dọn dữ liệu hoặc truy vấn xóa theo thời điểm hết hạn. Một bản ghi được phát hiện và xóa trong lần quét sau có thể được xử lý muộn hơn thời điểm hết hạn thực tế. Tùy repository và phiên bản, việc xóa dữ liệu có thể không phát cùng loại event mà ứng dụng mong đợi.
+With JDBC, cleaning up expired sessions is usually tied to a data cleanup task or a delete query based on the expiration timestamp. A record detected and deleted on the next sweep may be processed later than the actual expiration time. Depending on the repository and version, deleting data may not publish the same event types the application expects.
 
-Một số tình huống khác cũng gây trễ:
+Other situations also cause delays:
 
-- Listener chạy chậm hoặc hàng đợi xử lý đang bị nghẽn.
-- Instance nhận sự kiện khởi động lại hoặc mất kết nối đến broker.
-- Dịch vụ dọn tài nguyên bên ngoài tạm thời không sẵn sàng.
-- Nhiều request đồng thời khiến phiên được gia hạn trong khi tác vụ thu dọn đang được lên lịch.
-- Sự kiện đến sau khi người dùng đã đăng nhập lại bằng một phiên mới.
+- Slow listeners or a congested processing queue.
+- The event-receiving instance restarts or loses connection to the broker.
+- An external resource-cleanup service is temporarily unavailable.
+- Concurrent requests extend the session while a cleanup task is being scheduled.
+- An event arrives after the user has already logged back in with a new session.
 
-Vì thế, event là tín hiệu để bắt đầu thu dọn. Nó không phải bằng chứng tuyệt đối rằng mọi tài nguyên liên quan đã được xóa, cũng không phải cơ chế kiểm soát quyền truy cập.
+Therefore, an event is a signal to initiate cleanup. It is neither absolute proof that all related resources have been deleted nor an access-control mechanism.
 
-## 4. Tách thời điểm hết hạn khỏi thời điểm thu dọn
+## 4. Separating Expiration Time from Cleanup Completion Time
 
-Giả sử một phiên có thời gian không hoạt động tối đa 30 phút. Khi hết thời hạn, repository xem phiên là hết hạn theo quy tắc của nó. Sự kiện có thể được phát sau đó, listener có thể xử lý tiếp sau một khoảng chờ, và dịch vụ lưu file có thể chỉ xóa file ở lần retry kế tiếp.
+Suppose a session has a maximum inactive interval of 30 minutes. Once the deadline passes, the repository treats the session as expired per its rules. The event may be published afterward, the listener may process it after a queue delay, and a file storage service might only delete the file on a subsequent retry.
 
-Do đó cần phân biệt ba mốc:
+Thus, distinguish three milestones:
 
-1. **Phiên hết hạn hoặc bị invalidate:** phiên không còn hợp lệ để ứng dụng tiếp tục sử dụng.
-2. **Sự kiện được phát và tiếp nhận:** ứng dụng biết có một phiên cần được thu dọn.
-3. **Thu dọn hoàn tất:** các tài nguyên liên quan đã được xóa hoặc chuyển sang trạng thái đã xử lý.
+1. **Session expired or invalidated:** the session is no longer valid for the application to continue using.
+2. **Event published and received:** the application knows there is a session requiring cleanup.
+3. **Cleanup completed:** related resources have been deleted or transitioned to a processed state.
 
-Không nên cho phép request truy cập chỉ vì tác vụ thu dọn chưa chạy. Xác thực và authorization phải kiểm tra trạng thái phiên hợp lệ theo cơ chế Spring Security/Spring Session. Thu dọn dữ liệu phụ có thể hoàn tất sau, nhưng quyền truy cập phiên phải bị thu hồi ngay theo luồng invalidate hoặc hết hạn mà repository hỗ trợ.
+Never allow request access simply because the cleanup job has not run yet. Authentication and authorization must check valid session state according to Spring Security/Spring Session mechanics. Auxiliary data cleanup can finish later, while session access privileges must be revoked immediately via the repository-supported invalidation or expiration flow.
 
-Ví dụ, người dùng đăng xuất. Ứng dụng vô hiệu hóa phiên hiện tại và xóa trạng thái xác thực. Nếu tác vụ xóa file nháp bị trễ vài phút, file đó không được phép trở thành dữ liệu có thể truy cập công khai. Endpoint tải file phải kiểm tra quyền sở hữu và trạng thái nghiệp vụ, hoặc file phải được lưu trong vùng riêng tư cho đến khi được xác nhận.
+For example, a user logs out. The application invalidates the current session and clears authentication state. If the draft-file deletion job is delayed by a few minutes, that file must never become publicly accessible data. The file download endpoint must verify ownership and business state, or files must stay in private storage until confirmed.
 
-## 5. Thiết kế thu dọn theo session ID và có tính lặp lại
+## 5. Designing Session-ID-Scoped and Repeatable Cleanup
 
-Một tác vụ thu dọn tốt phải có thể chạy nhiều lần mà kết quả cuối vẫn đúng. Đó là tính idempotent. Ví dụ, xóa cache theo session ID lần thứ hai không nên gây lỗi hoặc xóa dữ liệu của phiên khác.
+A good cleanup task must be able to run multiple times while yielding the same final outcome. That is idempotency. For example, deleting cache entries by session ID a second time must not raise errors or delete another session's data.
 
-Có thể thiết kế worker theo mô hình:
+A worker can be structured along this pattern:
 
 ~~~java
 @Component
@@ -129,60 +129,60 @@ public class SessionCleanupWorker {
 }
 ~~~
 
-Đây là ví dụ khái niệm; trong hệ thống thật, việc đánh dấu và xóa cần xử lý lỗi và cạnh tranh giữa nhiều worker. Nếu worker bị dừng sau khi xóa tài nguyên nhưng trước khi đánh dấu hoàn tất, lần chạy tiếp theo sẽ xóa lại. Vì vậy, thao tác delete phải an toàn khi lặp lại.
+This is a conceptual example; in a real system, marking and deletion must handle failures and contention across multiple workers. If a worker stops after deleting resources but before marking completion, the next run will delete again. Therefore, the delete operation must be safe when repeated.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- Dùng session ID làm khóa phạm vi thu dọn.
-- Xóa theo điều kiện cụ thể, ví dụ **WHERE session_id = ?**, không xóa theo user ID nếu nghiệp vụ chỉ yêu cầu kết thúc một phiên.
-- Không giả định tài nguyên chắc chắn còn tồn tại; delete không tìm thấy bản ghi vẫn có thể là thành công.
-- Đánh dấu hoàn tất sau khi các thao tác bắt buộc đã thành công.
-- Ghi lại lỗi và thử lại thay vì bỏ qua vĩnh viễn.
-- Nếu nhiều worker có thể xử lý cùng event, dùng claim/lease hoặc cơ chế khóa để tránh công việc trùng lặp tốn kém.
+- Use session ID as the cleanup scope key.
+- Delete using a specific condition, such as **WHERE session_id = ?**, rather than deleting by user ID when business rules only require ending one session.
+- Do not assume the resource still exists; a delete finding no matching record can still count as success.
+- Mark completion only after mandatory operations succeed.
+- Log errors and retry instead of silently dropping work permanently.
+- If multiple workers can process the same event, use claims/leases or a locking mechanism to avoid expensive duplicate work.
 
-Khi một người dùng có hai phiên trên laptop và điện thoại, sự kiện của phiên laptop chỉ nên thu dọn tài nguyên của phiên laptop. Nếu xóa cache theo user ID hoặc hủy mọi subscription của tài khoản, phiên điện thoại có thể bị ảnh hưởng ngoài ý muốn.
+When a user has two sessions on a laptop and a phone, an event for the laptop session must clean up only the laptop session's resources. Deleting cache by user ID or canceling all account subscriptions would unintentionally disrupt the phone session.
 
-## 6. Đừng phụ thuộc vào thuộc tính của phiên sau khi phiên đã mất
+## 6. Do Not Depend on Session Attributes After the Session Is Gone
 
-Một lỗi thiết kế phổ biến là đợi SessionDestroyedEvent rồi mới đọc thuộc tính phiên để tìm tên file, mã tác vụ hoặc tài nguyên cần xóa. Khi sự kiện đến muộn, phiên có thể đã bị xóa khỏi repository. Một số event có thể mang theo thông tin phiên hoặc thuộc tính phiên tùy loại và implementation, nhưng không nên giả định điều đó luôn đúng.
+A common design mistake is waiting for SessionDestroyedEvent and then trying to read session attributes to find file names, task IDs, or resources to delete. When the event arrives late, the session may already have been removed from the repository. Some events may carry session metadata or attributes depending on event type and implementation, but never assume that will always hold.
 
-Nếu cần dữ liệu để thu dọn, hãy ghi metadata liên kết trước khi phiên kết thúc. Ví dụ:
+If data is needed for cleanup, record association metadata before the session ends. For example:
 
-- Lưu quan hệ session ID → danh sách file tạm trong bảng metadata riêng.
-- Đặt namespace cache theo session ID.
-- Lưu ID của subscription hoặc tác vụ trong một registry có thời hạn.
-- Lưu thời điểm hết hạn dự kiến và trạng thái cleanup trong bản ghi riêng.
+- Store the `session ID → temporary file list` mapping in a dedicated metadata table.
+- Namespace cache keys by session ID.
+- Store subscription or task IDs in a time-bounded registry.
+- Store expected expiration time and cleanup status in a separate record.
 
-Khi event đến, listener chỉ cần session ID để tra registry. Nếu event không đến, tác vụ quét định kỳ vẫn có thể tìm metadata đã quá hạn và thu dọn. Metadata không nên chứa bí mật xác thực hoặc session cookie.
+When the event arrives, the listener only needs the session ID to query the registry. If the event never arrives, a periodic sweep job can still find overdue metadata and clean it up. Metadata should never contain authentication secrets or session cookies.
 
-Nếu nghiệp vụ cần xóa một tài nguyên bên ngoài mà không thể suy ra từ session ID, hãy lưu khóa tham chiếu của tài nguyên trong registry ngay khi tạo nó. Đừng trông chờ có thể phục hồi toàn bộ thông tin từ phiên đã bị xóa.
+If business logic needs to delete an external resource that cannot be derived from the session ID, store the resource's reference key in the registry as soon as it is created. Never count on recovering full details from an already-deleted session.
 
-## 7. Dùng TTL để thu dọn tự động
+## 7. Using TTL for Automatic Cleanup
 
-TTL là lớp bảo vệ hữu ích cho dữ liệu tạm. Nếu một cache key hoặc file tạm có thời hạn, hệ thống lưu trữ có thể tự loại bỏ nó khi hết hạn mà không cần listener phải chạy đúng thời điểm.
+TTL is a useful safety net for temporary data. If a cache key or temporary file has an expiration, the storage system can remove it automatically when expired without requiring listeners to run on time.
 
-Ví dụ với Redis, có thể đặt TTL cho dữ liệu phụ:
+For example, with Redis, you can set TTL on auxiliary data:
 
 ~~~text
-session-resource:<session-id>:draft -> TTL 30 phút
-session-resource:<session-id>:cache -> TTL 30 phút
+session-resource:<session-id>:draft -> TTL 30 minutes
+session-resource:<session-id>:cache -> TTL 30 minutes
 ~~~
 
-Đây chỉ là cách minh họa namespace; cần dùng session ID đã được bảo vệ và không đưa ID vào log. TTL của tài nguyên phụ phải phù hợp với vòng đời thực tế của phiên.
+This is merely a namespace illustration; use a protected session ID and never put raw IDs in logs. The TTL of auxiliary resources must align with the actual lifecycle of the session.
 
-Có một điểm cần chú ý: session timeout thường là thời gian không hoạt động. Khi người dùng tiếp tục hoạt động, phiên có thể được gia hạn. Nếu TTL của dữ liệu phụ chỉ được đặt một lần khi tạo phiên, dữ liệu phụ có thể hết hạn trong khi phiên vẫn còn sống. Ngược lại, nếu dữ liệu phụ được gia hạn vô hạn, nó có thể tồn tại lâu hơn phiên. Hãy chọn chính sách rõ ràng:
+One nuance to watch: session timeout is usually an inactivity duration. While the user stays active, the session can be extended. If auxiliary data TTL is set only once at session creation, auxiliary data may expire while the session is still alive. Conversely, if auxiliary data is extended indefinitely, it may outlive the session. Choose a clear policy:
 
-- Nếu dữ liệu phụ không cần tồn tại suốt phiên, dùng TTL ngắn độc lập.
-- Nếu cần sống cùng phiên, cập nhật thời hạn của dữ liệu phụ theo hoạt động hoặc dùng registry và cơ chế đối soát.
-- Nếu dữ liệu có giá trị cao hoặc cần audit, dùng bản ghi bền vững với trạng thái và thời hạn riêng, không chỉ dựa vào TTL cache.
+- If auxiliary data does not need to live for the whole session, use a short independent TTL.
+- If it needs to live alongside the session, refresh auxiliary data TTL on activity or use a registry and reconciliation mechanism.
+- If data is high-value or needs auditing, use durable records with explicit status and expiration rather than relying solely on cache TTL.
 
-TTL giảm nhu cầu cleanup tức thời nhưng không thay thế việc kiểm soát quyền truy cập. Một file đã hết TTL vẫn phải được bảo vệ trong thời gian chờ hệ thống xóa thực tế.
+TTL reduces the need for instantaneous cleanup but does not replace access control. A TTL-expired file must still be protected while awaiting physical deletion by the storage system.
 
-## 8. Tác vụ đối soát định kỳ khi event không có hoặc bị mất
+## 8. Periodic Reconciliation Jobs When Events Are Missing or Lost
 
-Khi repository không hỗ trợ event phù hợp hoặc hạ tầng thông báo không đáng tin cậy, cần có một đường thu dọn độc lập. Một scheduled job có thể tìm metadata tài nguyên đã hết hạn rồi xóa theo lô.
+When a repository does not support suitable events or notification infrastructure is unreliable, an independent cleanup path is required. A scheduled job can find expired resource metadata and delete them in batches.
 
-Ví dụ bảng registry:
+Example registry table:
 
 ~~~sql
 CREATE TABLE SESSION_RESOURCE (
@@ -197,23 +197,23 @@ CREATE INDEX IDX_SESSION_RESOURCE_EXPIRY
     ON SESSION_RESOURCE (CLEANUP_STATUS, EXPIRES_AT);
 ~~~
 
-Tác vụ định kỳ chọn các bản ghi chưa hoàn tất có EXPIRES_AT nhỏ hơn thời điểm hiện tại, claim một nhóm bản ghi, xóa tài nguyên liên quan rồi đánh dấu hoàn tất. Cần giới hạn kích thước batch để tránh tạo tải đột biến. Với nhiều instance cùng chạy job, dùng khóa phân tán, FOR UPDATE SKIP LOCKED nếu cơ sở dữ liệu hỗ trợ, hoặc cơ chế claim có lease để tránh nhiều instance cùng xử lý một nhóm.
+The periodic task selects incomplete records where EXPIRES_AT is earlier than the current time, claims a batch of records, deletes the associated resources, and marks them complete. Cap batch sizes to avoid load spikes. When multiple instances run the job, use a distributed lock, FOR UPDATE SKIP LOCKED if supported by the database, or a leased claim mechanism so multiple instances do not process the same batch concurrently.
 
-Không nhất thiết phải truy vấn toàn bộ session repository để tìm mọi phiên hết hạn. Có thể quản lý thời hạn của tài nguyên phụ trong registry riêng. Nếu cần xác minh phiên còn tồn tại, hãy dùng API phù hợp của repository và cân nhắc chi phí đọc; tránh quét toàn bộ kho phiên theo mỗi chu kỳ.
+It is not always necessary to query the entire session repository to find every expired session. You can track auxiliary resource lifetimes in a dedicated registry. If you need to verify whether a session still exists, use the repository's appropriate API and account for read cost; avoid scanning the entire session store on every cycle.
 
-Một chiến lược thực tế thường kết hợp:
-1. Event listener để bắt đầu thu dọn sớm khi nhận được thông báo.
-2. TTL để tự xóa dữ liệu tạm có thể hết hạn độc lập.
-3. Scheduled reconciliation để xử lý event bị mất, listener lỗi hoặc dữ liệu tồn đọng.
-4. Retry queue để xử lý các dịch vụ bên ngoài đang tạm thời không sẵn sàng.
+A practical strategy typically combines:
+1. Event listeners to trigger early cleanup when notifications arrive.
+2. TTL to auto-delete temporary data that can expire independently.
+3. Scheduled reconciliation to handle missed events, listener failures, or lingering data.
+4. A retry queue to handle external services that are temporarily unavailable.
 
-## 9. Hàng đợi bền vững, retry và xử lý trùng lặp
+## 9. Durable Queues, Retries, and Deduplication
 
-Nếu thu dọn chỉ gồm xóa một cache key, listener đồng bộ đơn giản có thể đủ. Nếu cần xóa file từ object storage, thu hồi subscription ở dịch vụ khác hoặc giải phóng tài nguyên quan trọng, không nên thực hiện toàn bộ công việc trong listener của event.
+If cleanup only deletes a cache key, a simple synchronous listener may suffice. If it must delete files from object storage, cancel subscriptions in another service, or release critical resources, avoid executing all that work inside the event listener.
 
-Một listener có thể ghi yêu cầu thu dọn vào hàng đợi bền vững hoặc bảng outbox. Worker độc lập đọc công việc, xử lý rồi đánh dấu trạng thái. Khi thao tác thất bại tạm thời, worker thử lại với backoff và giới hạn số lần thử. Khi vượt ngưỡng, công việc được chuyển sang dead-letter queue hoặc trạng thái cần can thiệp.
+A listener can write a cleanup request to a durable queue or outbox table. An independent worker reads the task, processes it, and marks its status. When an operation fails transiently, the worker retries with backoff and a retry cap. Once the threshold is exceeded, the task moves to a dead-letter queue or an attention-required state.
 
-Luồng khái quát:
+High-level flow:
 
     SessionDeletedEvent / SessionExpiredEvent
                     |
@@ -221,105 +221,105 @@ Luồng khái quát:
              Event listener
                     |
                     v
-          Ghi cleanup request bền vững
+       Write durable cleanup request
                     |
                     v
               Cleanup worker
                     |
              +------+------+
              |             |
-           Thành công     Lỗi tạm thời
+          Success   Transient error
              |             |
              v             v
-         Đánh dấu       Retry có backoff
-         hoàn tất           |
-                             v
-                       Dead-letter / cảnh báo
+       Mark complete  Retry with backoff
+                           |
+                           v
+                   Dead-letter / alert
 
-Spring application event trong một process không tự động là hàng đợi bền vững. Nếu ứng dụng dừng sau khi nhận event nhưng trước khi hoàn tất cleanup, công việc có thể bị mất. Outbox hoặc broker bền vững giúp lưu yêu cầu để worker tiếp tục sau khi khởi động lại.
+In-process Spring application events are not automatically a durable queue. If the application stops after receiving the event but before finishing cleanup, the work can be lost. An outbox or durable broker preserves the request so a worker can resume after restart.
 
-Mỗi yêu cầu cleanup nên có khóa idempotency, chẳng hạn session ID kết hợp loại tài nguyên hoặc mã tác vụ. Nếu một event được gửi hai lần, worker nhận diện yêu cầu đã hoàn tất và bỏ qua phần việc đã xong. Không đánh dấu hoàn tất trước khi tài nguyên bắt buộc được thu dọn.
+Each cleanup request should carry an idempotency key, such as the session ID combined with the resource type or task ID. If an event is delivered twice, the worker recognizes the completed request and skips finished work. Never mark completion before mandatory resources are cleaned up.
 
-## 10. Sự kiện đến muộn sau khi người dùng đăng nhập lại
+## 10. Late Events After the User Logs Back In
 
-Một tình huống dễ gây lỗi là người dùng đăng xuất trên thiết bị A rồi đăng nhập lại hoặc tiếp tục dùng thiết bị B. Sự kiện hủy phiên A có thể được xử lý sau khi phiên B đã hoạt động. Nếu listener xóa dữ liệu theo user ID, nó có thể vô tình xóa trạng thái của phiên mới.
+An error-prone scenario occurs when a user logs out on device A and then logs back in or keeps using device B. The destruction event for session A may be processed after session B is already active. If the listener deletes data by user ID, it may accidentally wipe state belonging to the new session.
 
-Hãy giữ ranh giới:
+Keep the boundaries clear:
 
-- Sự kiện hủy một session ID chỉ thu dọn tài nguyên gắn với session ID đó.
-- Nếu cần thu hồi toàn bộ phiên của tài khoản, đây là một thao tác nghiệp vụ riêng, phải xác định danh sách phiên cần thu hồi và thực hiện theo chính sách.
-- Nếu tài nguyên dùng chung giữa nhiều phiên, chỉ xóa khi không còn phiên hoặc chủ thể nào cần dùng nó.
-- Nếu ID có thể được thay mới sau đăng nhập để bảo vệ session fixation, cập nhật liên kết tài nguyên theo chính sách chuyển phiên rõ ràng.
+- A destruction event for one session ID cleans up only resources tied to that session ID.
+- Revoking all sessions of an account is a separate business operation that must enumerate target sessions and act according to policy.
+- If a resource is shared across multiple sessions, delete it only when no remaining session or owner needs it.
+- If the ID can be rotated after login for session fixation protection, update resource links according to an explicit session-transfer policy.
 
-Ví dụ, người dùng có một giỏ hàng gắn với tài khoản và hai session đang hoạt động. Đăng xuất một phiên không nên xóa giỏ hàng tài khoản. Nếu giỏ hàng là giỏ ẩn danh gắn riêng với session ID, chỉ dữ liệu của session đó được xử lý; việc hợp nhất vào tài khoản khi đăng nhập phải do logic nghiệp vụ đảm nhiệm.
+For example, a user has an account-bound shopping cart and two active sessions. Logging out one session should not delete the account cart. If the cart is an anonymous cart bound solely to a session ID, only that session's data is handled; merging it into the account upon login must be handled by business logic.
 
-Không dùng event cleanup làm cơ chế thu hồi quyền. Khi phiên cũ đã invalidate, request dùng cookie cũ phải bị từ chối theo trạng thái repository và cơ chế bảo mật, bất kể worker đã xóa file tạm hay chưa.
+Never use cleanup events as an access-revocation mechanism. Once the old session is invalidated, requests using the old cookie must be rejected based on repository state and security checks, regardless of whether the worker has deleted temporary files yet.
 
-## 11. Khi repository không phát sự kiện: các phương án thay thế
+## 11. When the Repository Does Not Emit Events: Alternatives
 
-Nếu implementation hoặc cấu hình không phát event hết hạn, có thể chọn một hoặc nhiều cách sau:
+If the implementation or configuration does not publish expiration events, choose one or more of the following options:
 
-| Phương án | Khi phù hợp | Điểm cần lưu ý |
+| Approach | When Suitable | Things to Watch |
 |---|---|---|
-| TTL tại kho tài nguyên | Cache, dữ liệu tạm, file có thể hết hạn độc lập | TTL phải được đồng bộ với chính sách gia hạn phiên nếu cần |
-| Cleanup khi logout | Người dùng chủ động đăng xuất | Không xử lý được trình duyệt đóng đột ngột hoặc phiên hết hạn tự nhiên |
-| Cleanup lười khi truy cập | Dữ liệu có thể kiểm tra và xóa khi người dùng quay lại | Cần có một job đối soát để xử lý người dùng không quay lại |
-| Scheduled reconciliation | Có metadata về tài nguyên và hạn dùng | Cần batch, claim và theo dõi retry |
-| Database cascade hoặc job SQL | Tài nguyên phụ nằm trong cùng cơ sở dữ liệu | Chỉ dùng cascade khi quan hệ sở hữu và chính sách xóa thật sự phù hợp |
-| Broker/outbox bền vững | Cleanup cần gọi nhiều dịch vụ hoặc không được mất yêu cầu | Cần idempotency, retry và dead-letter |
+| TTL on resource store | Caches, temp data, files that can expire independently | TTL must stay aligned with session renewal policy if needed |
+| Cleanup on logout | User explicitly logs out | Does not cover abrupt browser closure or natural session timeout |
+| Lazy cleanup on access | Data can be checked and purged when user returns | Needs a reconciliation job to handle users who never return |
+| Scheduled reconciliation | Metadata exists for resources and expiry times | Needs batching, claiming, and retry tracking |
+| Database cascade or SQL job | Auxiliary resources reside in the same database | Use cascades only when ownership and deletion policies truly match |
+| Durable broker/outbox | Cleanup calls multiple services or cannot drop requests | Needs idempotency, retries, and dead-letter handling |
 
-Không phải phương án nào cũng thay thế hoàn toàn event. Ví dụ, TTL rất tốt cho cache nhưng không thể tự gọi API để hủy subscription ở dịch vụ bên ngoài. Một job đối soát có thể phát hiện bản ghi hết hạn rồi tạo cleanup request cho dịch vụ đó.
+Not every alternative fully replaces events. For instance, TTL works well for caches but cannot call an API to cancel an external service subscription. A reconciliation job can detect expired records and emit cleanup requests to that service.
 
-Với Redis keyspace notifications, hãy xác nhận máy chủ cho phép các loại notification mà Spring Session cần. Một số môi trường quản trị Redis hạn chế CONFIG hoặc đặt notification ở chế độ tắt. Cấu hình tự động của Spring Session có thể có tùy chọn yêu cầu Boot cấu hình notification, bỏ qua cấu hình hoặc để quản trị viên tự thiết lập; tên và giá trị thuộc tính phụ thuộc phiên bản. Không giả định việc thêm module Redis là đủ để event expiration luôn xuất hiện.
+With Redis keyspace notifications, confirm the server permits the notification types Spring Session needs. Some managed Redis environments restrict CONFIG or leave notifications disabled. Spring Session auto-configuration may offer options to tell Boot to configure notifications, skip configuration, or leave setup to administrators; property names and values depend on the version. Do not assume simply adding the Redis module guarantees expiration events will always appear.
 
-## 12. An toàn khi xóa dữ liệu và xử lý lỗi
+## 12. Safety When Deleting Data and Handling Errors
 
-Cleanup thường chạy sau khi request ban đầu đã kết thúc, vì vậy worker phải tự xác minh phạm vi tài nguyên được phép xóa. Không nhận session ID tùy ý từ API công khai rồi xóa dữ liệu chỉ dựa trên giá trị đó.
+Cleanup usually runs after the original request has ended, so the worker must verify the scope of resources permitted for deletion itself. Never accept an arbitrary session ID from a public API and delete data based solely on that value.
 
-Một số nguyên tắc an toàn:
+Safety principles:
 
-- Chỉ listener nội bộ hoặc luồng quản trị tin cậy mới được tạo cleanup request.
-- Xác minh session ID thuộc namespace và module của ứng dụng.
-- Không ghi cookie hoặc session ID đầy đủ vào log; dùng mã tham chiếu đã băm hoặc rút gọn nếu cần đối chiếu.
-- Giới hạn quyền của worker đối với Redis, database và object storage.
-- Tránh xóa theo prefix quá rộng; giới hạn chính xác theo session ID và loại tài nguyên.
-- Ghi audit về yêu cầu cleanup, trạng thái, số lần thử và kết quả.
-- Nếu dữ liệu có yêu cầu lưu giữ pháp lý hoặc kiểm toán, dùng chính sách retention riêng thay vì xóa theo vòng đời phiên.
+- Only internal listeners or trusted admin flows may create cleanup requests.
+- Verify the session ID belongs to the application's namespace and module.
+- Never write full cookies or session IDs to logs; use a hashed or truncated reference if correlation is needed.
+- Restrict worker permissions across Redis, databases, and object storage.
+- Avoid overly broad prefix deletions; scope precisely by session ID and resource type.
+- Audit cleanup requests, statuses, attempt counts, and outcomes.
+- If data has legal or audit retention requirements, apply a separate retention policy instead of deleting along with the session lifecycle.
 
-Nếu repository không sẵn sàng, request logout vẫn cần xử lý theo chính sách bảo mật. Tùy kiến trúc, việc invalidate có thể thất bại nếu không ghi/xóa được session store; ứng dụng phải có cách báo lỗi và ngăn xác nhận logout thành công sai sự thật. Khi cần thu hồi khẩn cấp, có thể bổ sung denylist hoặc trạng thái thu hồi bền vững theo tài khoản/session, nhưng cơ chế đó phải được kiểm tra trong mọi đường xác thực.
+If the repository is unavailable, logout requests must still follow security policy. Depending on architecture, invalidation may fail if the session store cannot be written/deleted; the application must report errors properly and avoid falsely confirming logout success. When emergency revocation is needed, add a durable denylist or account/session revocation state, provided that mechanism is checked on every authentication path.
 
-## 13. Kiểm thử sự kiện trễ, bị mất và lặp lại
+## 13. Testing Delayed, Lost, and Duplicate Events
 
-Một bài kiểm thử chỉ xác nhận listener được gọi một lần là chưa đủ. Hãy kiểm thử các tình huống thực tế:
+A test that only verifies a listener is invoked once is insufficient. Test realistic scenarios:
 
-1. Phát SessionDeletedEvent cho một session và xác nhận tài nguyên của đúng session được xóa.
-2. Phát SessionExpiredEvent trễ sau thời điểm hết hạn và xác nhận cleanup vẫn thành công.
-3. Phát cùng event hai lần và xác nhận thao tác idempotent.
-4. Giả lập worker lỗi sau khi xóa một phần tài nguyên, chạy lại và xác nhận có thể hoàn tất.
-5. Tắt listener hoặc ngắt kết nối nhận event, sau đó chạy scheduled reconciliation và xác nhận tài nguyên tồn đọng được thu dọn.
-6. Tạo hai session cho cùng một user, phát event cho session thứ nhất và xác nhận session thứ hai vẫn còn tài nguyên.
-7. Tạo metadata thiếu hoặc tài nguyên đã bị xóa trước đó và xác nhận worker xử lý an toàn.
-8. Giả lập Redis không phát keyspace expiration event hoặc JDBC chỉ dọn theo batch để xác nhận đường fallback hoạt động.
-9. Kiểm tra rằng request dùng session đã invalidate bị từ chối ngay cả khi cleanup tài nguyên phụ còn đang chờ.
-10. Kiểm tra retry, backoff, dead-letter và cảnh báo khi dịch vụ ngoài không sẵn sàng lâu dài.
+1. Publish SessionDeletedEvent for a session and confirm only that session's resources are deleted.
+2. Publish SessionExpiredEvent delayed past expiration and confirm cleanup still succeeds.
+3. Publish the same event twice and confirm the operation is idempotent.
+4. Simulate worker failure after deleting part of the resources, rerun, and confirm it finishes cleanly.
+5. Disable the listener or disconnect event delivery, then run scheduled reconciliation and confirm leftover resources are cleaned up.
+6. Create two sessions for the same user, publish an event for the first session, and confirm the second session's resources remain intact.
+7. Test missing metadata or previously deleted resources and confirm the worker handles them safely.
+8. Simulate Redis not emitting keyspace expiration events or JDBC cleaning only in batches to confirm the fallback path works.
+9. Verify requests using an invalidated session are rejected even while auxiliary resource cleanup is still pending.
+10. Test retries, backoff, dead-letter handling, and alerts when an external service is unavailable long-term.
 
-Đối với Redis, nên có kiểm thử tích hợp với cấu hình notification tương tự môi trường triển khai. Với JDBC, kiểm thử truy vấn cleanup, chỉ mục theo expiry và xử lý nhiều worker chạy song song. Các bài kiểm thử này giúp phát hiện giả định sai về thời điểm event hoặc khả năng phát event của repository.
+For Redis, write integration tests using notification settings similar to production. For JDBC, test cleanup queries, expiry indexes, and multiple concurrent workers. These tests catch false assumptions about event timing or repository event-publishing capabilities.
 
-## 14. Quan sát và vận hành cleanup
+## 14. Observing and Operating Cleanup
 
-Thu dọn dữ liệu là một luồng nền nên cần metric và log có cấu trúc. Những số liệu hữu ích gồm:
+Data cleanup is a background pipeline and requires structured metrics and logs. Useful metrics include:
 
-- Số event tạo, xóa và hết hạn được nhận theo loại.
-- Độ trễ từ thời điểm hết hạn dự kiến đến khi cleanup hoàn tất.
-- Số yêu cầu đang chờ, đang chạy, retry và dead-letter.
-- Số tài nguyên đã xóa và số tài nguyên không còn tồn tại.
-- Số lỗi theo dịch vụ đích, loại tài nguyên và nguyên nhân.
-- Tuổi của bản ghi cleanup cũ nhất chưa hoàn tất.
+- Counts of created, deleted, and expired events received by type.
+- Latency from expected expiration time to cleanup completion.
+- Pending, running, retrying, and dead-lettered request counts.
+- Deleted resource counts and already-missing resource counts.
+- Error counts by target service, resource type, and cause.
+- Age of the oldest incomplete cleanup record.
 
-Không ghi session ID thô vào log. Dùng một mã tương quan đã băm hoặc một cleanup request ID để nối các bước. Cảnh báo khi backlog tăng liên tục, thời gian cleanup vượt SLA hoặc số lượng tài nguyên hết hạn tồn đọng tăng bất thường.
+Never log raw session IDs. Use a hashed correlation token or a cleanup request ID to link steps. Alert when backlogs grow continuously, cleanup latency exceeds SLA, or overdue uncleaned resources spike abnormally.
 
-Có thể đặt ngưỡng vận hành, ví dụ cảnh báo khi bản ghi cleanup cũ nhất tồn tại quá lâu hoặc số lần retry vượt giới hạn. Ngưỡng cụ thể phụ thuộc khối lượng, mức độ quan trọng của tài nguyên và khả năng của kho lưu trữ.
+Operational thresholds can be set—for example, alerting when the oldest incomplete cleanup record lingers too long or retry counts exceed limits. Specific thresholds depend on volume, resource criticality, and datastore capacity.
 
-## Kết luận
+## Conclusion
 
-Sự kiện vòng đời của Spring Session giúp ứng dụng bắt đầu thu dọn tài nguyên khi phiên bị xóa hoặc hết hạn, nhưng thời điểm và khả năng phát sự kiện phụ thuộc repository, cấu hình và hạ tầng. Redis expiration notification có thể đến trễ hoặc bị mất khi listener không kết nối; JDBC có thể phát hiện phiên hết hạn qua tác vụ dọn dữ liệu theo chu kỳ. Vì vậy, hãy gắn tài nguyên phụ với session ID, lưu metadata cần thiết trước khi phiên biến mất, thiết kế cleanup idempotent, dùng TTL cho dữ liệu tạm và có scheduled reconciliation hoặc hàng đợi bền vững làm đường phục hồi. Giữ quyền truy cập phụ thuộc trạng thái phiên hợp lệ, còn cleanup dữ liệu phụ có thể hoàn tất theo cơ chế eventual consistency an toàn.
+Spring Session lifecycle events help applications kick off resource cleanup when sessions are deleted or expire, yet emission capability and timing depend on the repository, configuration, and infrastructure. Redis expiration notifications can arrive late or be lost when listeners disconnect; JDBC may detect expired sessions through periodic cleanup tasks. Therefore, bind auxiliary resources to the session ID, persist needed metadata before the session vanishes, design idempotent cleanup, apply TTL to temporary data, and maintain scheduled reconciliation or durable queues as recovery paths. Keep access control dependent on valid session state, while auxiliary data cleanup completes safely via eventual consistency.

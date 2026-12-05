@@ -1,65 +1,65 @@
-# Giả lập token khác với kiểm tra chữ ký hoặc introspection thật
+# Mocking Tokens vs. Testing Real Signature Verification or Introspection
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Khi kiểm thử API bảo vệ bằng bearer token, một bài test có thể tạo sẵn người dùng JWT giả lập rồi nhận `200 OK`. Kết quả đó chứng minh ứng dụng cấp quyền đúng cho **danh tính đã được dựng trong test**; nó chưa chứng minh token gửi qua HTTP có chữ ký hợp lệ, chưa hết hạn, đúng issuer hay được authorization server chấp nhận.
+When testing an API protected by bearer tokens, a test can pre-build a mock JWT user and receive `200 OK`. That result proves the application grants access properly for **an identity constructed inside the test**; it does not prove that a token sent over HTTP has a valid signature, is unexpired, comes from the right issuer, or is accepted by the authorization server.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **giả lập JWT/opaque token** với việc gửi bearer token qua quy trình xác thực thực tế.
-- Hiểu điều mà `jwt()`, `mockJwt()`, `opaqueToken()` và `mockOpaqueToken()` thiết lập trong bài test.
-- Viết kiểm thử Servlet với `MockMvc` và Reactive với `WebTestClient` cho cả token giả lập lẫn token thực.
-- Kiểm tra chữ ký JWT, thời hạn, issuer, audience và ánh xạ claim thành authority.
-- Kiểm thử OAuth2 Token Introspection bằng endpoint giả lập, phân biệt phản hồi `active=true` và `active=false`.
-- Biết giới hạn của kiểm thử OAuth2/OIDC login mock và chọn phạm vi tích hợp cần thiết.
+- Distinguish **mocking JWT/opaque tokens** from sending bearer tokens through the real authentication flow.
+- Understand what `jwt()`, `mockJwt()`, `opaqueToken()`, and `mockOpaqueToken()` set up inside a test.
+- Write Servlet tests with `MockMvc` and Reactive tests with `WebTestClient` for both mock tokens and real tokens.
+- Verify JWT signatures, expiration, issuer, audience, and claim-to-authority mapping.
+- Test OAuth2 Token Introspection using a stub endpoint, distinguishing `active=true` and `active=false` responses.
+- Recognize the limits of mock OAuth2/OIDC login tests and choose the required integration scope.
 
-Bài này thuộc module **SPRING_SECURITY_TESTING**, tập trung vào kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên ứng dụng Servlet và Reactive.
+This lesson belongs to the **SPRING_SECURITY_TESTING** module, focusing on verifying authentication, authorization, and HTTP protection with `spring-security-test` on Servlet and Reactive applications.
 
-## 1. Hai câu hỏi khác nhau khi API nhận bearer token
+## 1. Two Distinct Questions When an API Receives a Bearer Token
 
-Giả sử API `GET /api/orders` chỉ chấp nhận access token có quyền `orders.read`. Có hai câu hỏi cần kiểm tra:
+Suppose `GET /api/orders` accepts only access tokens with the `orders.read` permission. Two questions need verification:
 
-1. **Token có được chấp nhận là bằng chứng danh tính hợp lệ không?** Với JWT, server phải kiểm tra chữ ký và các claim xác thực như thời hạn, issuer, audience theo chính sách. Với opaque token, server thường hỏi authorization server qua introspection endpoint để biết token còn hoạt động hay không.
-2. **Danh tính sau xác thực có được phép gọi API không?** Server kiểm tra authorities, scope, role và các điều kiện phân quyền khác.
+1. **Is the token accepted as valid identity proof?** For JWTs, the server must verify the signature and validation claims such as expiration, issuer, and audience per policy. For opaque tokens, the server typically queries the authorization server via an introspection endpoint to determine whether the token is active.
+2. **Is the post-authentication identity permitted to call the API?** The server checks authorities, scopes, roles, and other authorization conditions.
 
-Một bài test chỉ quan tâm câu hỏi thứ hai có thể bỏ qua câu hỏi thứ nhất bằng cách tạo sẵn một đối tượng authentication. Đây là cách làm hữu ích để viết test phân quyền nhanh, nhưng phải gọi đúng tên: **token giả lập** hoặc **authentication giả lập**.
+A test focused only on the second question can skip the first by pre-creating an authentication object. This is a useful way to write fast authorization tests, provided we name it accurately: **mock token** or **mock authentication**.
 
-### 1.1. JWT và opaque token khác nhau ở bước xác minh
+### 1.1. JWTs and Opaque Tokens Differ at the Verification Step
 
-| Đặc điểm | JWT | Opaque access token |
+| Aspect | JWT | Opaque Access Token |
 | --- | --- | --- |
-| Hình dạng | Thường là chuỗi có các phần header, payload và signature được mã hóa dạng Base64URL. | Chuỗi token không có cấu trúc claim mà resource server có thể tự đọc và tin cậy. |
-| Cách resource server xác minh | Giải mã, xác minh chữ ký bằng khóa tin cậy và kiểm tra claim/validator. | Gửi token đến introspection endpoint của authorization server. |
-| Thành phần Spring Security | `JwtDecoder` và `JwtAuthenticationConverter`. | `OpaqueTokenIntrospector`. |
-| Kiểm tra token không hợp lệ | Chữ ký sai, hết hạn, issuer/audience không hợp lệ hoặc claim không đáp ứng chính sách. | Introspection trả `active: false`, endpoint lỗi hoặc phản hồi không hợp lệ. |
-| Dữ liệu quyền | Thường lấy từ claim như `scope`, `scp`, `roles` rồi ánh xạ thành authority. | Lấy từ dữ liệu introspection như `scope`, `username`, `sub`. |
-| Bài test mock phổ biến | `jwt()` / `mockJwt()`. | `opaqueToken()` / `mockOpaqueToken()`. |
+| Format | Usually a Base64URL-encoded string with header, payload, and signature segments. | A token string without self-contained claims that the resource server can read and trust on its own. |
+| How the resource server verifies | Decodes, verifies signature with a trusted key, and runs claim/validator checks. | Sends the token to the authorization server's introspection endpoint. |
+| Spring Security components | `JwtDecoder` and `JwtAuthenticationConverter`. | `OpaqueTokenIntrospector`. |
+| Invalid token checks | Bad signature, expired, invalid issuer/audience, or claims failing policy. | Introspection returns `active: false`, endpoint errors, or invalid responses. |
+| Permission data | Usually extracted from claims like `scope`, `scp`, `roles` and mapped to authorities. | Taken from introspection payload fields like `scope`, `username`, `sub`. |
+| Common mock tests | `jwt()` / `mockJwt()`. | `opaqueToken()` / `mockOpaqueToken()`. |
 
-### 1.2. Luồng xử lý thực tế và luồng mock
+### 1.2. Real Flow vs. Mock Flow
 
 ~~~mermaid
 flowchart TD
     A["Authorization: Bearer ..."] --> B["BearerTokenAuthenticationFilter / WebFilter"]
-    B --> C{"Loại token"}
-    C -->|JWT| D["JwtDecoder: chữ ký + validators"]
+    B --> C{"Token type"}
+    C -->|JWT| D["JwtDecoder: signature + validators"]
     C -->|Opaque| E["OpaqueTokenIntrospector: HTTP introspection"]
-    D --> F{"Token hợp lệ?"}
+    D --> F{"Token valid?"}
     E --> F
-    F -->|Không| X["401 Unauthorized"]
-    F -->|Có| G["Authentication + authorities"]
+    F -->|No| X["401 Unauthorized"]
+    F -->|Yes| G["Authentication + authorities"]
     G --> H["Authorization: scope / role / policy"]
-    H -->|Được phép| I["Controller / Handler"]
-    H -->|Bị từ chối| Y["403 Forbidden"]
-    M["jwt() / mockJwt() / opaqueToken()"] -. "Dựng authentication trong test" .-> G
+    H -->|Allowed| I["Controller / Handler"]
+    H -->|Denied| Y["403 Forbidden"]
+    M["jwt() / mockJwt() / opaqueToken()"] -. "Build authentication in test" .-> G
 ~~~
 
-Đường nét đứt biểu thị cơ chế mock: bài test thiết lập authentication ở phía ứng dụng để kiểm tra các bước sau đó. Nó không thực hiện bước xác minh token ở đầu luồng.
+The dashed line shows the mock mechanism: the test sets up authentication inside the application to test downstream steps. It does not execute the token verification step at the beginning of the pipeline.
 
-## 2. Mock JWT trong Servlet: jwt() kiểm tra điều gì?
+## 2. Mock JWT in Servlet: What Does jwt() Test?
 
-Thư viện `spring-security-test` cung cấp request post-processor `jwt()` cho `MockMvc`. Tiện ích này tạo một JWT và authentication giả lập gắn với request để test có thể kiểm tra URL authorization hoặc logic phía sau.
+`spring-security-test` provides the `jwt()` request post-processor for `MockMvc`. This utility creates a mock JWT and authentication attached to the request so tests can verify URL authorization or downstream logic.
 
-Ví dụ giả định ứng dụng có endpoint yêu cầu `SCOPE_orders.read`:
+Example assuming the application has an endpoint requiring `SCOPE_orders.read`:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -102,41 +102,41 @@ class JwtMockMvcTest {
 }
 ~~~
 
-Ví dụ giả định security configuration có quy tắc `hasAuthority("SCOPE_orders.read")` cho endpoint và controller trả `200` khi được phép.
+The example assumes the security configuration has a `hasAuthority("SCOPE_orders.read")` rule on the endpoint and the controller returns `200` when allowed.
 
-Có hai cách setup thường gặp:
+There are two common setup styles:
 
-- `jwt().jwt(...)` chỉnh sửa các claim của JWT giả lập. Khi dùng cấu hình authority converter mặc định, claim scope có thể được ánh xạ thành authority có tiền tố `SCOPE_`.
-- `jwt().authorities(...)` truyền thẳng authorities cho authentication mock. Cách này hữu ích khi chỉ muốn cô lập quy tắc phân quyền, nhưng bỏ qua bước ánh xạ claim sang authority.
+- `jwt().jwt(...)` customizes claims on the mock JWT. With the default authority converter configuration, the scope claim can be mapped to an authority prefixed with `SCOPE_`.
+- `jwt().authorities(...)` passes authorities directly to the mock authentication. This is handy when isolating authorization rules, though it bypasses claim-to-authority mapping.
 
-**Điều jwt() chứng minh:** với principal/claims/authorities đã dựng, Spring Security áp dụng chính sách truy cập của request như mong đợi.
+**What jwt() proves:** given the constructed principal/claims/authorities, Spring Security enforces the request's access policy as expected.
 
-**Điều jwt() không chứng minh:**
+**What jwt() does not prove:**
 
-- Bearer token được đọc và phân tích đúng từ header HTTP.
-- Chữ ký JWT được xác minh bằng public key đáng tin cậy.
-- Token hết hạn, sai issuer hoặc sai audience bị từ chối.
-- JWK Set được tải/cập nhật đúng hoặc việc xoay khóa hoạt động.
-- Bộ chuyển đổi claim tùy biến của ứng dụng được thực thi, nếu test đã truyền authorities trực tiếp.
-- Authorization server đã thực sự phát hành token đó.
+- That a bearer token is read and parsed properly from the HTTP header.
+- That a JWT signature is verified against a trusted public key.
+- That expired tokens, wrong issuers, or wrong audiences are rejected.
+- That the JWK Set is fetched/refreshed properly or key rotation works.
+- That the application's custom claim converter runs, if the test supplied authorities directly.
+- That the authorization server actually issued that token.
 
-### 2.1. Vì sao mock JWT có thể làm test xanh dù decoder bị cấu hình sai?
+### 2.1. Why Can a Mock JWT Test Pass Even If the Decoder Is Misconfigured?
 
-Trong test trên, `jwt()` tạo authentication giả lập. Nếu bạn cấu hình sai URL JWKS, đặt public key không đúng hoặc decoder không kiểm tra issuer, test phân quyền vẫn có thể xanh vì nó không cần decoder để xác minh bearer token.
+In the test above, `jwt()` constructs a mock authentication. If you misconfigure the JWKS URL, supply the wrong public key, or omit issuer checks in the decoder, the authorization test can still pass because it never asks the decoder to verify a bearer token.
 
-Vì vậy, nên đặt tên test đúng phạm vi:
+Therefore, name tests accurately for their scope:
 
-- `jwtWithRequiredScopeCanReadOrders`: test phân quyền với JWT mock.
-- `signedBearerTokenIsAcceptedByResourceServer`: test đường xác minh JWT thực.
-- `tokenSignedByUnknownKeyIsRejected`: test xác minh chữ ký.
+- `jwtWithRequiredScopeCanReadOrders`: authorization test with a mock JWT.
+- `signedBearerTokenIsAcceptedByResourceServer`: real JWT verification path test.
+- `tokenSignedByUnknownKeyIsRejected`: signature verification test.
 
-Tên test giúp reviewer hiểu bằng chứng nào đang được tạo ra.
+Test names help reviewers understand what evidence is being produced.
 
-## 3. Mock JWT trong Reactive: mockJwt() cũng bỏ qua decoder
+## 3. Mock JWT in Reactive: mockJwt() Also Skips the Decoder
 
-Với WebFlux, `SecurityMockServerConfigurers.mockJwt()` dùng cùng ý tưởng: thiết lập JWT authentication giả lập cho `WebTestClient` gắn vào mock server/application context.
+With WebFlux, `SecurityMockServerConfigurers.mockJwt()` uses the same idea: setting up a mock JWT authentication for a `WebTestClient` bound to a mock server/application context.
 
-Ví dụ ứng dụng WebFlux có endpoint `GET /api/orders` và yêu cầu scope `orders.read`:
+Example WebFlux application with a `GET /api/orders` endpoint requiring the `orders.read` scope:
 
 ~~~java
 import org.junit.jupiter.api.BeforeEach;
@@ -186,23 +186,23 @@ class ReactiveJwtMockTest {
 }
 ~~~
 
-Đây là ví dụ cho một ứng dụng **WebFlux riêng** đã có `SecurityWebFilterChain`. Nó kiểm tra phân quyền Reactive với JWT mock. Nếu muốn kiểm tra chữ ký, thời hạn hoặc issuer của bearer token, phải gửi token qua header `Authorization` để resource server gọi `ReactiveJwtDecoder` thực tế.
+This example is for a **separate WebFlux application** that already defines a `SecurityWebFilterChain`. It tests Reactive authorization with a mock JWT. To test signature, expiration, or issuer validation on a bearer token, send the token in the `Authorization` header so the resource server invokes a real `ReactiveJwtDecoder`.
 
-Không dùng `mockJwt()` để kết luận rằng ứng dụng xác minh JWT thật thành công. Khi `WebTestClient` gọi server ở cổng thật, mock principal trong process test cũng không tự truyền qua mạng; hãy gửi token thật cho server.
+Do not use `mockJwt()` to conclude that the application verifies real JWTs properly. When `WebTestClient` calls a server on a real port, a mock principal in the test process is not transmitted over the network either; send a real token to the server.
 
-## 4. Kiểm tra JWT thật: chữ ký, thời hạn, issuer và audience
+## 4. Testing Real JWTs: Signature, Expiration, Issuer, and Audience
 
-Một test xác minh JWT thực cần đi qua các thành phần sau:
+A real JWT verification test needs to pass through these steps:
 
-1. Gửi header `Authorization: Bearer <token>`.
-2. Bearer token filter lấy token từ request.
-3. `JwtDecoder` xác minh chữ ký bằng khóa tin cậy.
-4. Validators kiểm tra các claim xác thực như `exp`, `nbf`, `iss` và `aud` theo cấu hình.
-5. JWT hợp lệ được chuyển thành `JwtAuthenticationToken`, rồi authorization kiểm tra quyền.
+1. Send the `Authorization: Bearer <token>` header.
+2. The bearer token filter extracts the token from the request.
+3. `JwtDecoder` verifies the signature using a trusted key.
+4. Validators check validation claims such as `exp`, `nbf`, `iss`, and `aud` per configuration.
+5. A valid JWT is converted into a `JwtAuthenticationToken`, and authorization checks permissions.
 
-### 4.1. Cấu hình resource server dùng JWT
+### 4.1. Configuring a JWT Resource Server
 
-Ví dụ cấu hình Servlet:
+Servlet configuration example:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -255,15 +255,15 @@ class JwtResourceServerConfig {
 }
 ~~~
 
-Ví dụ trên dùng public key RSA được cấp cho test context. Trong môi trường thực, public key có thể được lấy từ JWKS endpoint thông qua cấu hình issuer hoặc JWK Set URI. Validator được khai báo rõ để test không vô tình bỏ qua issuer và audience.
+The example above uses an RSA public key supplied to the test context. In real environments, the public key may be fetched from a JWKS endpoint via issuer or JWK Set URI configuration. Validators are declared explicitly so tests do not inadvertently skip issuer and audience checks.
 
-`JwtTimestampValidator` kiểm tra các mốc thời gian như `exp` và `nbf` theo quy tắc của nó. `JwtIssuerValidator` kiểm tra issuer. Validator tùy biến kiểm tra audience `orders-api`. Chữ ký được decoder kiểm tra trước khi token được dùng làm authentication.
+`JwtTimestampValidator` checks timestamps such as `exp` and `nbf` according to its rules. `JwtIssuerValidator` checks the issuer. The custom validator checks the `orders-api` audience. The signature is verified by the decoder before the token becomes an authentication.
 
-### 4.2. Tạo token kiểm thử có chữ ký
+### 4.2. Creating Signed Test Tokens
 
-Đối với test tích hợp, hãy tạo cặp khóa RSA riêng cho môi trường test. Giữ private key trong fixture kiểm thử và cấu hình ứng dụng chỉ tin public key tương ứng. Không dùng khóa production hoặc secret thật trong test.
+For integration tests, generate a dedicated RSA key pair for the test environment. Keep the private key in the test fixture and configure the application to trust only the corresponding public key. Never use production keys or real secrets in tests.
 
-Có thể tạo token ký bằng `JwtEncoder`. Ví dụ helper minh họa:
+You can create signed tokens using `JwtEncoder`. Illustrative helper example:
 
 ~~~java
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
@@ -296,9 +296,9 @@ String createToken(
 }
 ~~~
 
-`JwtEncoder` trong fixture được tạo từ private key test; `JwtDecoder` của ứng dụng chỉ tin public key tương ứng. Để tạo token sai chữ ký, dùng **một cặp khóa khác** để ký nhưng vẫn gửi token đến decoder đang tin public key ban đầu. Token vẫn có cấu trúc hợp lệ nhưng chữ ký không xác minh được.
+The `JwtEncoder` in the fixture is built from the test private key; the application's `JwtDecoder` trusts only the matching public key. To create a token with an invalid signature, sign with **a different key pair** while sending the token to the decoder that trusts the original public key. The token still has valid structure, yet its signature fails verification.
 
-### 4.3. Gửi token qua header để đi qua decoder
+### 4.3. Sending Tokens in the Header to Reach the Decoder
 
 ~~~java
 import static org.springframework.test.web.servlet.request
@@ -363,35 +363,35 @@ class JwtValidationIntegrationTest {
 }
 ~~~
 
-`JwtTestTokens` là fixture tự xây dựng từ `JwtEncoder` và các cặp khóa test; các phương thức phải tạo đúng biến thể tương ứng:
+`JwtTestTokens` is a custom fixture built from `JwtEncoder` and test key pairs; each method must generate the matching variant:
 
-- `validToken()`: ký bằng private key được tin, thời hạn còn hiệu lực, issuer và audience đúng.
-- `signedByDifferentKey()`: ký bằng private key khác.
-- `expiredToken()`: ký bằng khóa được tin nhưng đặt `exp` trong quá khứ.
-- `tokenFromOtherIssuer()`: chữ ký hợp lệ, issuer sai.
-- `tokenForOtherAudience()`: chữ ký hợp lệ, audience không chứa `orders-api`.
+- `validToken()`: signed with the trusted private key, unexpired, valid issuer and audience.
+- `signedByDifferentKey()`: signed with a different private key.
+- `expiredToken()`: signed with the trusted key, with `exp` set in the past.
+- `tokenFromOtherIssuer()`: valid signature, wrong issuer.
+- `tokenForOtherAudience()`: valid signature, audience does not contain `orders-api`.
 
-Như vậy, các test lỗi issuer/audience không bị nhầm thành lỗi chữ ký. Chúng chứng minh từng validator được áp dụng riêng. Nếu ứng dụng cố ý trả mã khác qua authentication entry point tùy biến, hãy điều chỉnh expected status theo hợp đồng thực tế; với cấu hình bearer resource server mặc định, token không hợp lệ thường dẫn đến `401 Unauthorized`.
+This way, issuer/audience failure tests are not confused with signature failures. They prove each validator is enforced individually. If the application intentionally returns another status via a custom authentication entry point, adjust the expected status to match the real contract; with the default bearer resource server config, invalid tokens generally result in `401 Unauthorized`.
 
-### 4.4. Kiểm tra converter ánh xạ scope thành authority
+### 4.4. Testing the Converter That Maps Scopes to Authorities
 
-Chữ ký đúng chưa đủ để request được phép. Token còn cần có claim quyền đúng và converter phải ánh xạ nó theo chính sách.
+A valid signature is not enough for a request to be allowed. The token must also carry the right permission claim and the converter must map it according to policy.
 
-Ví dụ test JWT mock với `.authorities(...)` truyền thẳng authority sẽ **bỏ qua converter**. Nếu mục tiêu là kiểm tra converter tùy biến, hãy unit test converter riêng; sau đó thêm test tích hợp dùng token đã ký và gửi qua bearer filter để kiểm tra kết quả mapping trong toàn luồng.
+For example, a mock JWT test using `.authorities(...)` passes authorities directly and **bypasses the converter**. If your goal is testing a custom converter, unit-test the converter separately; then add an integration test using a signed token sent through the bearer filter to verify the mapping result end-to-end.
 
-| Test | Cách setup | Điều được chứng minh |
+| Test | Setup | What Is Proven |
 | --- | --- | --- |
-| Converter unit test | Tạo `Jwt` trong bộ nhớ và gọi converter. | Claim được ánh xạ thành authority đúng. |
-| Authorization mock test | `jwt().authorities(...)`. | Chính sách truy cập xử lý authority giả lập đúng. |
-| Signed JWT integration test | Bearer header + decoder + converter thật. | Chữ ký/validators, mapping và phân quyền kết hợp đúng. |
+| Converter unit test | Construct a `Jwt` in memory and call the converter. | Claims map to the expected authorities. |
+| Authorization mock test | `jwt().authorities(...)`. | Access policy handles the mock authority properly. |
+| Signed JWT integration test | Bearer header + real decoder + real converter. | Signature/validators, mapping, and authorization work together. |
 
-## 5. Opaque token: mock principal khác với introspection endpoint
+## 5. Opaque Tokens: Mock Principals vs. the Introspection Endpoint
 
-Với opaque token, resource server không tự xác minh chữ ký hoặc đọc claim bên trong. Nó gửi token đến **OAuth2 Token Introspection Endpoint** để hỏi authorization server. Phản hồi thường có trường `active` và có thể chứa `sub`, `scope`, `client_id`, `exp`, `aud` cùng thông tin khác.
+With opaque tokens, the resource server does not verify signatures or inspect embedded claims itself. It sends the token to the **OAuth2 Token Introspection Endpoint** to ask the authorization server. The response usually includes an `active` field and may contain `sub`, `scope`, `client_id`, `exp`, `aud`, and other metadata.
 
-### 5.1. Mock opaque token trong MockMvc
+### 5.1. Mock Opaque Tokens in MockMvc
 
-`opaqueToken()` của Spring Security Test tạo sẵn authentication cho request Servlet. Ví dụ:
+Spring Security Test's `opaqueToken()` creates a pre-authenticated principal for Servlet requests. Example:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -438,11 +438,11 @@ class OpaqueTokenMockMvcTest {
 }
 ~~~
 
-Đây là kiểm thử **phân quyền sau introspection** với authentication giả lập. Nó không gửi request đến introspection endpoint, không kiểm tra client authentication và không xác minh authorization server trả `active: true`.
+This tests **post-introspection authorization** using a mock authentication. It does not send requests to an introspection endpoint, check client authentication, or verify that an authorization server returned `active: true`.
 
-### 5.2. Mock opaque token trong WebFlux
+### 5.2. Mock Opaque Tokens in WebFlux
 
-Trong ứng dụng Reactive, dùng `mockOpaqueToken()` với `WebTestClient` gắn application context:
+In Reactive applications, use `mockOpaqueToken()` with a `WebTestClient` bound to the application context:
 
 ~~~java
 client.mutateWith(mockOpaqueToken()
@@ -453,11 +453,11 @@ client.mutateWith(mockOpaqueToken()
     .expectStatus().isOk();
 ~~~
 
-Ví dụ này giả định biến `client` đã được tạo với `bindToApplicationContext(...)` và `springSecurity()`. Nó có cùng giới hạn với `opaqueToken()` của Servlet: dựng principal và quyền trong test, không gọi introspection server.
+This example assumes `client` was created with `bindToApplicationContext(...)` and `springSecurity()`. It shares the same limit as Servlet's `opaqueToken()`: it builds the principal and authorities inside the test without calling an introspection server.
 
-### 5.3. Kiểm thử introspection thật qua một endpoint HTTP giả lập
+### 5.3. Testing Real Introspection Through a Stub HTTP Endpoint
 
-Để kiểm tra resource server thực sự gửi token đến introspection endpoint, hãy chạy ứng dụng với `OpaqueTokenIntrospector` thật và trỏ endpoint tới một HTTP mock server cục bộ trong test. Ví dụ cấu hình Spring Boot:
+To verify that the resource server actually sends tokens to the introspection endpoint, run the application with a real `OpaqueTokenIntrospector` and point the endpoint to a local mock HTTP server in tests. Example Spring Boot configuration:
 
 ~~~yaml
 spring:
@@ -470,7 +470,7 @@ spring:
           client-secret: test-secret
 ~~~
 
-Security filter chain cần bật opaque token resource server:
+The security filter chain must enable the opaque token resource server:
 
 ~~~java
 @Bean
@@ -486,7 +486,7 @@ SecurityFilterChain apiSecurity(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Mock server có thể trả một phản hồi introspection theo chuẩn, ví dụ:
+The mock server can return a standard introspection response, for example:
 
 ~~~json
 {
@@ -499,7 +499,7 @@ Mock server có thể trả một phản hồi introspection theo chuẩn, ví d
 }
 ~~~
 
-Test gửi bearer token bình thường:
+The test sends a regular bearer token:
 
 ~~~java
 @Test
@@ -508,12 +508,12 @@ void activeOpaqueTokenIsIntrospectedAndAccepted() throws Exception {
             .header("Authorization", "Bearer opaque-token-123"))
         .andExpect(status().isOk());
 
-    // Đồng thời verify mock server nhận POST /introspect,
-    // có token cần introspect và client authentication đúng.
+    // Also verify the mock server received POST /introspect,
+    // with the token to introspect and valid client authentication.
 }
 ~~~
 
-Đối với token không hoạt động, mock endpoint trả:
+For an inactive token, the mock endpoint returns:
 
 ~~~json
 {
@@ -521,7 +521,7 @@ void activeOpaqueTokenIsIntrospectedAndAccepted() throws Exception {
 }
 ~~~
 
-và test kỳ vọng:
+and the test expects:
 
 ~~~java
 @Test
@@ -532,105 +532,105 @@ void inactiveOpaqueTokenIsRejected() throws Exception {
 }
 ~~~
 
-Có thể dùng WireMock, MockWebServer hoặc HTTP stub server tương đương để:
+You can use WireMock, MockWebServer, or an equivalent HTTP stub server to:
 
-- Xác nhận resource server gửi đúng HTTP method/path tới introspection endpoint.
-- Xác nhận token được truyền trong request body theo định dạng introspection.
-- Xác nhận client authentication được gửi theo cấu hình.
-- Trả phản hồi `active: true` và xác minh scope được ánh xạ thành authority.
-- Trả `active: false` hoặc lỗi endpoint để kiểm tra ứng dụng từ chối token theo cách phù hợp.
+- Verify the resource server sends the right HTTP method/path to the introspection endpoint.
+- Verify the token is passed in the request body in standard introspection format.
+- Verify client authentication is sent per configuration.
+- Return `active: true` and verify scopes are mapped to authorities.
+- Return `active: false` or endpoint errors to verify the application rejects tokens appropriately.
 
-Đây là kiểm thử **tích hợp với introspection endpoint giả lập**. Nó chạy HTTP client và `OpaqueTokenIntrospector` của ứng dụng, nhưng không chứng minh authorization server bên ngoài thực sự quản lý trạng thái thu hồi token đúng. Để kiểm chứng nhà cung cấp danh tính thật, cần một bài contract/integration riêng với môi trường test của nhà cung cấp đó.
+This is **integration testing against a stub introspection endpoint**. It exercises the application's HTTP client and `OpaqueTokenIntrospector`, but it does not prove that an external authorization server properly manages token revocation state. To verify a real identity provider, write a dedicated contract/integration test against that provider's test environment.
 
-## 6. OAuth2 Login và OIDC Login mock cũng không xác minh token thật
+## 6. Mock OAuth2 Login and OIDC Login Do Not Verify Real Tokens Either
 
-Các tiện ích `oauth2Login()` và `oidcLogin()` của Spring Security Test giúp thiết lập principal đã đăng nhập để kiểm tra logic phía ứng dụng. Chúng phù hợp khi controller/service dùng các thuộc tính như tên, email, subject hoặc authorities sau khi đăng nhập.
+Spring Security Test's `oauth2Login()` and `oidcLogin()` utilities establish a logged-in principal to test downstream application logic. They work well when controllers/services read attributes such as name, email, subject, or authorities after login.
 
-Chúng không tự thực hiện toàn bộ OAuth2 Authorization Code Flow hoặc OIDC:
+They do not execute the full OAuth2 Authorization Code Flow or OIDC:
 
-- Không chuyển trình duyệt sang authorization endpoint của nhà cung cấp.
-- Không kiểm tra callback, `state` và `nonce` theo một phiên giao dịch thực.
-- Không xác minh chữ ký ID token từ JWKS thật.
-- Không trao đổi authorization code lấy token ở token endpoint thật.
-- Không chứng minh UserInfo endpoint hoặc session/cookie của ứng dụng vận hành đúng.
+- They do not redirect the browser to the provider's authorization endpoint.
+- They do not verify callbacks, `state`, or `nonce` against a real transaction session.
+- They do not verify the ID token signature using a real JWKS.
+- They do not exchange the authorization code for tokens at a real token endpoint.
+- They do not prove the UserInfo endpoint or the application's session/cookies behave properly.
 
-Nếu muốn kiểm tra ứng dụng hiển thị hồ sơ theo principal OIDC, `oidcLogin()` là đủ cho bài test logic sau đăng nhập. Nếu muốn kiểm tra ID token được ký bởi issuer, `nonce`, redirect URI hoặc code exchange, hãy dựng một IdP test/stub phù hợp hoặc dùng môi trường integration của nhà cung cấp.
+If you want to test that the application displays a profile using an OIDC principal, `oidcLogin()` is sufficient for post-login logic tests. If you want to test an ID token signed by an issuer, `nonce`, redirect URI, or code exchange, stand up an appropriate test/stub IdP or use the provider's integration environment.
 
-Cần đặt tên test thể hiện phạm vi:
+Name tests to communicate scope:
 
-| Tên test gợi ý | Phạm vi |
+| Suggested Test Name | Scope |
 | --- | --- |
-| `oidcPrincipalCanReadOwnProfile` | Logic ứng dụng với principal OIDC mock. |
-| `idTokenSignedByTrustedIssuerIsAccepted` | Xác minh ID token theo cấu hình issuer/decoder của ứng dụng. |
-| `authorizationCodeCallbackValidatesStateAndNonce` | Luồng callback/transaction của OAuth2/OIDC. |
+| `oidcPrincipalCanReadOwnProfile` | Application logic with a mock OIDC principal. |
+| `idTokenSignedByTrustedIssuerIsAccepted` | ID token verification under the application's issuer/decoder config. |
+| `authorizationCodeCallbackValidatesStateAndNonce` | OAuth2/OIDC callback/transaction flow. |
 
-## 7. Chọn đúng cách test theo câu hỏi cần trả lời
+## 7. Choosing the Right Testing Approach for Each Question
 
-| Câu hỏi | Cách test phù hợp | Tránh kết luận quá mức |
+| Question | Appropriate Test Approach | Avoid Overclaiming |
 | --- | --- | --- |
-| Người có scope này có gọi được API không? | `jwt()` / `mockJwt()` với scope hoặc authority phù hợp. | Không kết luận chữ ký token được xác minh. |
-| Người không có scope có bị từ chối không? | Cặp mock JWT có/không authority, kiểm tra `403`. | Đảm bảo test không bị chặn vì CSRF hoặc điều kiện khác. |
-| Claim scope có được ánh xạ đúng không? | Unit test `JwtAuthenticationConverter`/authority converter. | Không kết luận filter chain dùng đúng converter nếu chưa tích hợp. |
-| JWT chữ ký sai có bị từ chối không? | Bearer header thật qua `JwtDecoder` với key tin cậy. | Không dùng `jwt()` cho câu hỏi này. |
-| JWT hết hạn/issuer/audience sai có bị từ chối không? | Ký token test có claim sai, gửi qua decoder và validators. | Phải bảo đảm chữ ký vẫn hợp lệ để cô lập validator cần thử. |
-| Opaque token active/inactive xử lý đúng không? | `opaqueToken()` cho phân quyền; HTTP introspection stub cho tích hợp. | Mock principal không gọi introspection endpoint. |
-| Resource server gửi client authentication đúng không? | Introspection stub kiểm tra HTTP request thực tế. | Không kết luận IdP bên ngoài vận hành đúng. |
-| OAuth2/OIDC principal được dùng đúng không? | `oauth2Login()` / `oidcLogin()`. | Không kết luận code flow, state, nonce hoặc chữ ký ID token đã được xác minh. |
-| Token thật từ IdP test có được chấp nhận không? | Integration test với issuer/JWKS/introspection test thực. | Không dùng credential hoặc dữ liệu production trong test. |
+| Can a caller with this scope call the API? | `jwt()` / `mockJwt()` with the matching scope or authority. | Do not claim the token signature was verified. |
+| Is a caller missing the scope denied? | Mock JWT pair with/without authority, checking `403`. | Ensure the test isn't blocked by CSRF or another condition. |
+| Is the scope claim mapped properly? | Unit test `JwtAuthenticationConverter`/authority converter. | Do not claim the filter chain uses the converter without integration. |
+| Is a JWT with a bad signature rejected? | Real bearer header through `JwtDecoder` with trusted key. | Do not use `jwt()` for this question. |
+| Are expired/wrong-issuer/wrong-audience JWTs rejected? | Sign test tokens with invalid claims, pass through decoder and validators. | Keep the signature valid to isolate the validator under test. |
+| Are active/inactive opaque tokens handled properly? | `opaqueToken()` for authorization; HTTP introspection stub for integration. | Mock principals do not call the introspection endpoint. |
+| Does the resource server send proper client auth? | Introspection stub inspecting real HTTP requests. | Do not conclude an external IdP operates properly. |
+| Are OAuth2/OIDC principals used properly? | `oauth2Login()` / `oidcLogin()`. | Do not claim code flow, state, nonce, or ID token signature was verified. |
+| Are real tokens from a test IdP accepted? | Integration test with real test issuer/JWKS/introspection. | Never use production credentials or data in tests. |
 
-## 8. Các lỗi thường gặp khi trộn mock và xác thực thật
+## 8. Common Mistakes When Mixing Mocks and Real Verification
 
-### 8.1. Gửi Authorization: Bearer ... nhưng test vẫn dùng jwt()
+### 8.1. Sending Authorization: Bearer ... While Still Using jwt()
 
-Nếu request vừa có bearer header vừa gắn `jwt()`, bài test có thể đang sử dụng authentication được thiết lập bởi test post-processor. Không nên ghép hai cách nếu mục tiêu là xác minh decoder. Để test token thật, chỉ gửi bearer header và để resource server tự xác thực.
+If a request includes both a bearer header and `jwt()`, the test may be using the authentication injected by the test post-processor. Never combine the two when the goal is verifying the decoder. To test a real token, send only the bearer header and let the resource server authenticate it.
 
-### 8.2. Truyền authorities trực tiếp rồi kết luận claim converter đúng
+### 8.2. Passing Authorities Directly and Concluding the Claim Converter Works
 
-`jwt().authorities(...)` và `opaqueToken().authorities(...)` cho phép chỉ định quyền trực tiếp. Chúng bỏ qua việc ánh xạ claim/scope. Test converter riêng, sau đó test tích hợp với token thật để xác nhận converter được nối vào resource server.
+`jwt().authorities(...)` and `opaqueToken().authorities(...)` specify authorities directly, skipping claim/scope mapping. Test the converter separately, then run an integration test with a real token to confirm the converter is wired into the resource server.
 
-### 8.3. Dùng JWT có chữ ký nhưng decoder không kiểm tra issuer/audience
+### 8.3. Using Signed JWTs While the Decoder Fails to Check Issuer/Audience
 
-Chữ ký hợp lệ chỉ chứng minh token được ký bằng khóa tương ứng. Ứng dụng vẫn có thể cần giới hạn issuer, audience, thời hạn, thuật toán và các claim khác. Hãy cấu hình validators và viết token test có chữ ký hợp lệ nhưng từng claim sai.
+A valid signature only proves the token was signed by the matching key. The application may still need to enforce issuer, audience, expiration, algorithm, and other claims. Configure validators and craft signed test tokens where each claim is individually invalid.
 
-### 8.4. Dùng token ký bằng khóa khác nhưng vô tình kiểm tra sai nguyên nhân
+### 8.4. Signing with Another Key and Accidentally Testing the Wrong Cause
 
-Khi muốn test issuer, hãy ký token bằng khóa được tin và chỉ thay issuer. Khi muốn test audience, chỉ thay audience. Khi muốn test chữ ký, giữ claim hợp lệ và đổi khóa ký. Mỗi test nên thay đổi một điều kiện chính để lỗi có nguyên nhân rõ.
+When testing issuer validation, sign the token with the trusted key and change only the issuer. When testing audience validation, change only the audience. When testing signature verification, keep claims valid and change the signing key. Each test should vary one primary condition so failures have a clear cause.
 
-### 8.5. Mock introspector rồi kết luận HTTP introspection hoạt động
+### 8.5. Mocking the Introspector and Concluding HTTP Introspection Works
 
-Một bean `OpaqueTokenIntrospector` mock trả `OAuth2AuthenticatedPrincipal` không phát sinh request HTTP. Cách này phù hợp cho unit hoặc test phân quyền; nó không kiểm tra endpoint, body, client authentication, timeout hoặc phản hồi introspection. Muốn kiểm tra HTTP client, dùng introspector thật trỏ tới stub server.
+A mock `OpaqueTokenIntrospector` bean returning `OAuth2AuthenticatedPrincipal` generates no HTTP requests. That works for unit or authorization tests; it does not test endpoint URLs, request bodies, client authentication, timeouts, or introspection response parsing. To test the HTTP client, point a real introspector to a stub server.
 
-### 8.6. Cho rằng introspection stub kiểm chứng authorization server thật
+### 8.6. Assuming an Introspection Stub Validates the Real Authorization Server
 
-Stub server chỉ phản hồi theo kịch bản test. Nó kiểm tra client của resource server và cách ứng dụng xử lý response. Quy tắc thu hồi token, lưu trạng thái active, quyền client hoặc sự sẵn sàng của IdP thật cần kiểm tra riêng.
+A stub server only replies according to the test script. It tests the resource server's client and how the application handles responses. Token revocation rules, active-state storage, client permissions, and real IdP availability must be tested separately.
 
-### 8.7. Kỳ vọng 403 cho token không hợp lệ
+### 8.7. Expecting 403 for Invalid Tokens
 
-Token không hợp lệ thường bị từ chối ở bước xác thực và trả `401 Unauthorized`. `403 Forbidden` thường dành cho một authentication hợp lệ nhưng thiếu quyền. Đừng nhầm hai kết quả này khi viết assertion.
+Invalid tokens are typically rejected during authentication and return `401 Unauthorized`. `403 Forbidden` is typically for a valid authentication lacking permissions. Do not confuse these two outcomes in assertions.
 
-### 8.8. Quên rằng WebFlux dùng decoder/introspector Reactive
+### 8.8. Forgetting That WebFlux Uses Reactive Decoders/Introspectors
 
-Trong WebFlux, cần cấu hình và kiểm tra `ReactiveJwtDecoder` hoặc `ReactiveOpaqueTokenIntrospector` theo stack Reactive. Test với `mockJwt()` chỉ xác nhận downstream authorization; nó không kiểm tra reactive decoder hay reactive introspection HTTP client.
+In WebFlux, configure and test `ReactiveJwtDecoder` or `ReactiveOpaqueTokenIntrospector` for the Reactive stack. Tests using `mockJwt()` only verify downstream authorization; they do not test reactive decoders or reactive introspection HTTP clients.
 
-## 9. Bài thực hành tổng hợp
+## 9. Comprehensive Hands-On Exercise
 
-Tạo một resource server test có endpoint `GET /api/orders` yêu cầu `SCOPE_orders.read`. Hoàn thành các bước sau:
+Create a test resource server with `GET /api/orders` requiring `SCOPE_orders.read`. Complete the following steps:
 
-1. **Mock JWT:** dùng `MockMvc` và `jwt()` để kiểm tra scope được phép và scope bị từ chối. Ghi rõ test này không gọi decoder.
-2. **Converter:** unit test claim `scope` thành authority. Thử claim thiếu, nhiều scope, chuỗi rỗng và claim sai định dạng theo hợp đồng ứng dụng.
-3. **JWT thật:** tạo cặp khóa RSA test, cấu hình decoder với public key và gửi bearer token đã ký qua header. Kiểm tra token hợp lệ được chấp nhận.
-4. **Chữ ký:** ký token bằng một private key khác, giữ nguyên issuer/audience/thời hạn hợp lệ, rồi xác minh server từ chối.
-5. **Validators:** tạo token có chữ ký đúng nhưng hết hạn, issuer sai hoặc audience sai. Mỗi test chỉ thay một claim.
-6. **Mock opaque token:** dùng `opaqueToken()` để thử quyền mà không gọi introspection.
-7. **Introspection stub:** chạy HTTP stub trả `active: true` có scope và `active: false`; gửi bearer token qua ứng dụng và xác minh request introspection được phát đi.
-8. **Reactive:** lặp lại một ca JWT mock và một ca JWT thật bằng `WebTestClient` trong ứng dụng WebFlux riêng. Nếu cần opaque token, dùng reactive introspector và stub tương ứng.
+1. **Mock JWT:** use `MockMvc` and `jwt()` to test both allowed and denied scopes. Explicitly note that this test does not invoke the decoder.
+2. **Converter:** unit-test mapping the `scope` claim to authorities. Cover missing claims, multiple scopes, empty strings, and malformed claims per the application contract.
+3. **Real JWT:** generate a test RSA key pair, configure the decoder with the public key, and send a signed bearer token in the header. Verify the valid token is accepted.
+4. **Signature:** sign a token with a different private key while keeping issuer/audience/expiration valid, and verify the server rejects it.
+5. **Validators:** create tokens with a valid signature that are expired, have a wrong issuer, or have a wrong audience. Change only one claim per test.
+6. **Mock opaque token:** use `opaqueToken()` to test permissions without calling introspection.
+7. **Introspection stub:** run an HTTP stub returning `active: true` with scopes and `active: false`; send bearer tokens through the app and verify the introspection request is made.
+8. **Reactive:** repeat one mock JWT case and one real JWT case using `WebTestClient` in a separate WebFlux application. If testing opaque tokens, use a reactive introspector and matching stub.
 
-**Tiêu chí hoàn thành:** bạn có thể chỉ ra rõ test nào chỉ dựng authentication, test nào gọi decoder, test nào gửi request introspection, và test nào kiểm tra chính sách quyền sau xác thực.
+**Completion criteria:** you can clearly point out which test only constructs authentication, which invokes the decoder, which sends an introspection request, and which verifies post-authentication authorization policies.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-`jwt()`, `mockJwt()`, `opaqueToken()` và `mockOpaqueToken()` là những công cụ hiệu quả để tạo danh tính giả lập, kiểm tra authorities và xác minh quyết định phân quyền. Chúng giúp bài test nhanh, ổn định và tập trung vào logic sau xác thực.
+`jwt()`, `mockJwt()`, `opaqueToken()`, and `mockOpaqueToken()` are effective tools for building mock identities, testing authorities, and verifying authorization decisions. They keep tests fast, stable, and focused on post-authentication logic.
 
-Kiểm tra chữ ký JWT cần bearer token đi qua `JwtDecoder` và validators thực tế. Kiểm tra opaque token cần bearer token đi qua `OpaqueTokenIntrospector` và có thể dùng HTTP stub để xác minh request/response introspection. OAuth2/OIDC login mock kiểm tra logic với principal đã đăng nhập; nó không thay thế bài test protocol hoặc xác minh token từ issuer.
+Testing JWT signatures requires sending a bearer token through a real `JwtDecoder` and validators. Testing opaque tokens requires sending a bearer token through an `OpaqueTokenIntrospector` and can use an HTTP stub to verify introspection requests and responses. OAuth2/OIDC login mocks test logic with an already-logged-in principal; they do not replace protocol tests or token verification from an issuer.
 
-Một báo cáo kiểm thử chính xác phải nói rõ **token đã được giả lập hay được xác minh, thành phần nào thực thi việc xác minh và bằng chứng đó bao phủ đến đâu**.
+An accurate test report must state clearly **whether the token was mocked or verified, which component performed the verification, and how far that evidence extends**.

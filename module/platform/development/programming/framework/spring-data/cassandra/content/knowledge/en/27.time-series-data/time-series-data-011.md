@@ -1,51 +1,51 @@
-# Kiểm thử phân bố tải, thay đổi múi giờ và ranh giới ngày
+# Testing Load Distribution, Timezone Changes, and Day Boundaries
 
-## 1. Bài toán: dữ liệu thời gian có thể “đúng lúc ghi” nhưng sai khi đọc
+## 1. The Problem: Time-Series Data Can Be “Right on Write” Yet Wrong on Read
 
-Một nền tảng IoT nhận dữ liệu nhiệt độ từ hàng nghìn cảm biến. Mỗi sự kiện có ID, thời điểm phát sinh và giá trị đo. API có hai yêu cầu:
+An IoT platform ingests temperature readings from thousands of sensors. Each event has an ID, occurrence timestamp, and measured value. The API has two requirements:
 
-- Ghi liên tục với tốc độ cao, không để một cảm biến nóng làm nghẽn phần lớn cụm Cassandra.
-- Hiển thị dữ liệu của **một ngày theo múi giờ người dùng**, kể cả khi ngày đó cắt qua hai ngày UTC hoặc có thay đổi giờ mùa hè (*daylight saving time*, DST).
+- Ingest continuously at high rates without letting one hot sensor bottleneck most of the Cassandra cluster.
+- Display data for **one day in the user's timezone**, even when that day spans two UTC days or crosses a daylight saving time (DST) transition.
 
-Một thiết kế có vẻ ổn khi chạy trên máy lập trình viên vẫn có thể sai ở production:
+A design that looks fine on a developer's laptop can still fail in production:
 
-1. Dùng `LocalDate.now()` theo múi giờ server để chọn partition, khiến writer ở hai vùng ghi vào hai bucket khác nhau.
-2. Query `2026-11-25` theo ngày UTC dù người dùng muốn **ngày 25/11 tại Việt Nam**.
-3. Đọc từ `00:00` tới `23:59:59`, bỏ mất giá trị có mili giây từ `23:59:59.001` đến `23:59:59.999`.
-4. Dùng `plus(Duration.ofDays(1))` để tìm hết ngày tại vùng có DST: ngày chuyển giờ có thể chỉ 23 hoặc đến 25 giờ.
-5. Bucket theo sensor nhưng không chia shard; một sensor có tải gấp nghìn lần các sensor khác tạo hot partition.
-6. Chạy test với khóa ngẫu nhiên đều, kết luận cluster cân bằng, trong khi workload thật có một tenant hoặc sensor chiếm 80% traffic.
+1. Using `LocalDate.now()` in the server's timezone to pick the partition, causing writers in two regions to write into two different buckets.
+2. Querying `2026-11-25` by UTC date even though the user wants **Nov 25 in Vietnam**.
+3. Reading from `00:00` to `23:59:59`, dropping values with milliseconds from `23:59:59.001` to `23:59:59.999`.
+4. Using `plus(Duration.ofDays(1))` to find end-of-day in a DST zone: a transition day can be 23 or 25 hours long.
+5. Bucketing by sensor without sharding; one sensor carrying 1,000× the traffic of others creates a hot partition.
+6. Testing with uniformly random keys and concluding the cluster is balanced, while the real workload has one tenant or sensor driving 80% of traffic.
 
-**Bài học này là về kiểm thử các tính chất đó**, không chỉ về cách tạo bảng time-series.
+**This lesson is about testing those exact properties**, not merely how to create a time-series table.
 
-Trong module `SPRING_DATA_CASSANDRA`, ta kết hợp **Apache Cassandra**, Spring Data entity mapping, repository, `CassandraTemplate`, truy vấn CQL, partition key, consistency level, paging và quan sát hiệu năng để đưa ra quyết định có thể chứng minh bằng test.
+In the `SPRING_DATA_CASSANDRA` module, we combine **Apache Cassandra**, Spring Data entity mapping, repositories, `CassandraTemplate`, CQL queries, partition keys, consistency levels, paging, and performance observability to make decisions verifiable by tests.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài, bạn có thể:
+After this lesson, you can:
 
-- Lập mô hình thời gian tách biệt `Instant`, `LocalDate`, `ZoneId` và bucket key.
-- Thiết kế partition theo **sensor + UTC bucket + shard**, xác định hậu quả của chọn kích thước bucket.
-- Tạo truy vấn một ngày theo giờ địa phương bằng khoảng `[startInclusive, endExclusive)` và quét đúng những UTC buckets giao với khoảng đó.
-- Viết kiểm thử cho ngày thường, đêm giao ngày, chuyển giờ DST, thay đổi múi giờ profile và event tới muộn.
-- Sinh workload skewed/hot-key để kiểm tra phân bố tải, kích thước partition, số shard, read fan-out và tail latency.
-- Kiểm tra độ chính xác mili giây của CQL `timestamp`, duplicate event ID, paging, consistency và các race khi dữ liệu đang được ghi.
-- Phân biệt benchmark client, đo partition distribution và khả năng chịu lỗi của cluster; không kết luận từ một bài test RF=1.
+- Model time cleanly separating `Instant`, `LocalDate`, `ZoneId`, and bucket keys.
+- Design partitions by **sensor + UTC bucket + shard**, identifying the trade-offs of bucket sizing.
+- Build local-day queries using half-open `[startInclusive, endExclusive)` ranges and scan the exact overlapping UTC buckets.
+- Write tests for normal days, midnight boundaries, DST transitions, user profile timezone changes, and late-arriving events.
+- Generate skewed/hot-key workloads to test load distribution, partition sizes, shard counts, read fan-out, and tail latency.
+- Verify CQL `timestamp` millisecond precision, duplicate event IDs, paging, consistency, and races during live writes.
+- Distinguish client benchmarks, partition-distribution measurements, and cluster fault tolerance—never generalizing from a single `RF=1` test.
 
-> Các ví dụ dùng Java 17, Spring Data Cassandra và Java Driver 4.x theo cách thông dụng. Cấu hình cụm, hành vi driver và schema cần được xác minh trên **phiên bản triển khai thực tế**. Bài chưa thực thi Gradle/Docker hay vòng Content QA chuyên môn.
+> Examples use Java 17, Spring Data Cassandra, and Java Driver 4.x in idiomatic ways. Cluster configuration, driver behavior, and schemas must be verified on **your actual target deployment version**. This lesson has not executed Gradle/Docker or a dedicated Content QA pass.
 
-## 2. Định nghĩa thời gian trước khi định nghĩa partition key
+## 2. Define Time Semantics Before Defining the Partition Key
 
-### 2.1. Bốn đại lượng thường bị gộp nhầm
+### 2.1. Four Quantities Often Conflated
 
-| Đại lượng | Ví dụ | Ý nghĩa |
+| Quantity | Example | Meaning |
 | --- | --- | --- |
-| **Thời điểm tuyệt đối** `Instant` | `2026-11-24T17:30:00Z` | Một mốc trên trục thời gian UTC; phù hợp cho `event_at`. |
-| **Ngày lịch** `LocalDate` | `2026-11-25` | Một nhãn ngày không mang múi giờ; ý nghĩa phụ thuộc business zone. |
-| **Múi giờ có quy tắc** `ZoneId` | `Asia/Ho_Chi_Minh`, `Europe/Berlin` | Chứa offset và lịch thay đổi offset trong thời gian. |
-| **UTC bucket key** | `2026-11-24` | Nhãn partition tính từ `event_at` theo UTC, không phải ngày người dùng nhìn thấy. |
+| **Absolute instant** `Instant` | `2026-11-24T17:30:00Z` | A point on the UTC timeline; suited for `event_at`. |
+| **Calendar date** `LocalDate` | `2026-11-25` | A timezone-less date label; meaning depends on the business zone. |
+| **Rule-based timezone** `ZoneId` | `Asia/Ho_Chi_Minh`, `Europe/Berlin` | Holds offsets and historical/future offset transition rules. |
+| **UTC bucket key** | `2026-11-24` | Partition label derived from `event_at` in UTC, not the user-visible local date. |
 
-Cùng một `Instant` có thể thuộc ngày khác nhau tùy `ZoneId`:
+The same `Instant` can fall on different calendar dates depending on `ZoneId`:
 
 ```java
 import java.time.Instant;
@@ -63,39 +63,39 @@ System.out.println(
 // 2026-11-25
 ```
 
-Cassandra `timestamp` lưu một thời điểm (độ chính xác mili giây), **không lưu ZoneId gốc**. Nếu ứng dụng cần nhớ thiết bị đã gửi timestamp kèm offset nào, lưu thêm metadata riêng. Không thể khôi phục chính xác `Asia/Ho_Chi_Minh` hay `Europe/Berlin` từ một `timestamp` đơn lẻ.
+Cassandra `timestamp` stores an instant (millisecond resolution); **it does not store the original `ZoneId`**. If the application must remember which offset a device sent, store separate metadata. You cannot recover `Asia/Ho_Chi_Minh` or `Europe/Berlin` from a lone `timestamp`.
 
-### 2.2. UTC là quy ước lưu trữ; business time zone là quy ước truy vấn
+### 2.2. UTC Is the Storage Convention; Business Timezone Is the Query Convention
 
-Ta chọn trong bài:
+In this lesson we choose:
 
-- `event_at`: `Instant` đã chuẩn hóa tới **mili giây**.
-- `bucket_day`: `event_at` chuyển sang `UTC` rồi lấy `LocalDate`.
-- `requestedDay`: ngày mà người dùng chọn trên màn hình.
-- `requestedZone`: `ZoneId` của ngữ cảnh truy vấn, ví dụ `Asia/Ho_Chi_Minh`.
-- `startInclusive/endExclusive`: hai `Instant` xác định toàn bộ ngày địa phương.
-- `shard`: giá trị ổn định tính từ ID sự kiện, giới hạn theo số shard đã quy định.
+- `event_at`: `Instant` normalized to **milliseconds**.
+- `bucket_day`: `event_at` converted to `UTC` and then `LocalDate`.
+- `requestedDay`: the date selected by the user on screen.
+- `requestedZone`: `ZoneId` of the query context, e.g., `Asia/Ho_Chi_Minh`.
+- `startInclusive/endExclusive`: two `Instant`s bounding the entire local day.
+- `shard`: deterministic value derived from the event ID, bounded by the configured shard count.
 
-**Lợi ích:** Khi người dùng đổi múi giờ trong profile, bản ghi **không cần chuyển sang partition khác**. API chỉ cần tính lại khoảng thời gian UTC tương ứng và chọn các UTC bucket liên quan.
+**Benefit:** When a user changes their profile timezone, stored records **never need to move across partitions**. The API simply recomputes the corresponding UTC interval and selects the overlapping UTC buckets.
 
-**Đánh đổi:** Một ngày địa phương có thể chạm hai, đôi khi nhiều hơn, ngày UTC. API phải fan-out có kiểm soát sang các bucket/shard cần thiết rồi merge kết quả. Không được giả định “một local day = một Cassandra partition”.
+**Trade-off:** A single local day can overlap two (occasionally more) UTC days. The API must fan out with bounds across the required buckets/shards and merge results. Never assume “one local day = one Cassandra partition”.
 
-### 2.3. Không lấy thời gian ingest thay event time một cách vô ý
+### 2.3. Never Substitute Ingest Time for Event Time Accidentally
 
 ```text
-event_at     = thiết bị đo lúc 23:59:59.900
-received_at  = server nhận lúc 00:00:02.100 hôm sau
-bucket_day   = ngày UTC của event_at (theo policy đã chọn)
+event_at     = device measured at 23:59:59.900
+received_at  = server received at 00:00:02.100 next day
+bucket_day   = UTC date of event_at (per chosen policy)
 ```
 
-Nếu writer lấy `LocalDate.now()`, sự kiện đến muộn sẽ bị lưu sai bucket. Nếu nghiệp vụ muốn phân vùng theo **processing time** thay vì event time thì đó là thiết kế khác, phải ghi rõ và test riêng. Không trộn hai chính sách trong cùng một bảng.
+If a writer calls `LocalDate.now()`, late events land in the wrong bucket. If business rules deliberately partition by **processing time** instead of event time, that is a distinct design that must be documented and tested separately—never mix both policies in the same table.
 
-## 3. Schema Cassandra theo truy vấn của sensor và UTC bucket
+## 3. Cassandra Schema by Sensor and UTC Bucket
 
-### 3.1. Keyspace lab
+### 3.1. Lab Keyspace
 
 ```sql
--- Chỉ dành cho lab một node trong data center dc1.
+-- Only for a single-node lab in datacenter dc1.
 CREATE KEYSPACE IF NOT EXISTS learning
 WITH replication = {
     'class': 'NetworkTopologyStrategy',
@@ -103,9 +103,9 @@ WITH replication = {
 };
 ```
 
-Trong production, replication factor phải theo số node, data center và chính sách chịu lỗi thực tế. `RF=1` không chứng minh được read/write quorum của `RF=3` hoặc tình huống node offline.
+In production, replication factor must reflect node count, datacenters, and fault-tolerance policy. `RF=1` proves neither `RF=3` read/write quorums nor offline-node scenarios.
 
-### 3.2. Bảng đọc dữ liệu của một sensor theo khoảng thời gian
+### 3.2. Table for Reading One Sensor over a Time Range
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.telemetry_by_sensor_utc_day (
@@ -130,22 +130,22 @@ CREATE TABLE IF NOT EXISTS learning.telemetry_by_sensor_utc_day (
 AND default_time_to_live = 0;
 ```
 
-Giải thích:
+Breakdown:
 
-| Cột | Vai trò | Lưu ý kiểm thử |
+| Column | Role | Testing Note |
 | --- | --- | --- |
-| `tenant_id` | Thành phần partition key | Phân quyền tenant phải kiểm tra ở application. |
-| `sensor_id` | Thành phần partition key | Tải của sensor nóng không được đánh đồng với tải trung bình tenant. |
-| `bucket_day` | Thành phần partition key | **Ngày UTC của event_at**, không phải ngày local. |
-| `shard` | Thành phần partition key | Phân tải một sensor/day thành nhiều partitions. |
-| `event_at` | Clustering key, giảm dần | Sắp theo thời điểm; CQL `timestamp` chuẩn mili giây. |
-| `event_id` | Clustering key thứ hai | Phân biệt hai event tại cùng mili giây; ID ổn định khi retry. |
-| `event_type`, `reading` | Dữ liệu | Giá trị đo và loại event, không lọc tùy ý bằng `ALLOW FILTERING`. |
-| `received_at` | Metadata ingest | Dùng đo lag/late arrival, không quyết định bucket nếu policy dùng event time. |
+| `tenant_id` | Partition key component | Enforce tenant authorization in the application. |
+| `sensor_id` | Partition key component | Never equate a hot sensor's load with average tenant load. |
+| `bucket_day` | Partition key component | **UTC date of `event_at`**, not local date. |
+| `shard` | Partition key component | Splits one sensor/day across multiple partitions. |
+| `event_at` | Clustering key, descending | Orders by occurrence time; CQL `timestamp` has ms precision. |
+| `event_id` | Second clustering key | Distinguishes same-ms events; stable ID across retries. |
+| `event_type`, `reading` | Payload columns | Measurement and type; never filter arbitrarily with `ALLOW FILTERING`. |
+| `received_at` | Ingest metadata | Used to measure lag/late arrivals; does not decide buckets in event-time policies. |
 
-Vì tập test cần quan sát chính xác boundary mà không bị dữ liệu biến mất, bảng lab dùng `default_time_to_live = 0`. Khi chuyển sang retention 7/30/90 ngày, phải kiểm thử thêm TTL/tombstone và compaction.
+Because boundary tests need exact observation without rows disappearing, the lab table sets `default_time_to_live = 0`. When enabling 7/30/90-day retention, also test TTLs, tombstones, and compaction.
 
-### 3.3. Một CQL INSERT hợp lệ
+### 3.3. A Valid CQL `INSERT`
 
 ```sql
 INSERT INTO learning.telemetry_by_sensor_utc_day (
@@ -164,9 +164,9 @@ INSERT INTO learning.telemetry_by_sensor_utc_day (
 );
 ```
 
-Đây là sự kiện **17:30 UTC ngày 24/11**, tức **00:30 ngày 25/11 tại Việt Nam**. Vì vậy `bucket_day = '2026-11-24'` là **đúng** theo chính sách UTC-bucket, dù trang UI ngày 25/11 sẽ hiển thị nó.
+This is **17:30 UTC on Nov 24**, which is **00:30 on Nov 25 in Vietnam**. Hence `bucket_day = '2026-11-24'` is **correct** under the UTC-bucket policy, even though the Nov 25 UI view will display it.
 
-### 3.4. Query luôn có đủ partition key
+### 3.4. Queries Always Supply the Full Partition Key
 
 ```sql
 SELECT event_at, event_id, event_type, reading, received_at
@@ -180,116 +180,116 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
 LIMIT 100;
 ```
 
-Đây mới là **một phần** của truy vấn “ngày 25/11 tại Việt Nam”: còn cần đọc UTC bucket ngày 25/11, và các `shard` khác nếu có.
+This is only **part** of the “Nov 25 in Vietnam” query: you must also query UTC bucket `2026-11-25`, plus any other `shard` values.
 
-**Không bỏ `bucket_day` hoặc `shard` để Cassandra tự scan nhiều partition**. Ứng dụng phải xác định trước các bucket và số shard, điều phối query rồi merge. Nếu cần truy vấn mọi sensor của tenant theo ngày, đó là một **query pattern khác** và nên có bảng read model được thiết kế riêng.
+**Never omit `bucket_day` or `shard` expecting Cassandra to scan across partitions automatically**. The application must resolve buckets and shard counts upfront, coordinate subqueries, and merge. Querying all sensors in a tenant by day is a **different query pattern** requiring a dedicated read model table.
 
-## 4. Ngày địa phương là một khoảng nửa mở, không phải mốc 23:59:59
+## 4. A Local Day Is a Half-Open Interval, Not a `23:59:59` Endpoint
 
-### 4.1. Quy tắc đúng
+### 4.1. The Right Rule
 
-Với `LocalDate day` và `ZoneId zone`:
+Given `LocalDate day` and `ZoneId zone`:
 
 ```java
 Instant start = day.atStartOfDay(zone).toInstant();
 Instant end = day.plusDays(1).atStartOfDay(zone).toInstant();
 ```
 
-Khoảng truy vấn là:
+The query interval is:
 
 \[
 [start,\ end)
 \]
 
-nghĩa là `event_at >= start` và `event_at < end`.
+meaning `event_at >= start` and `event_at < end`.
 
-Nhờ vậy, một event ở **chính xác thời điểm bắt đầu ngày sau** không bị đếm hai lần, còn event ở `23:59:59.999` của ngày hiện tại vẫn được nhận.
+Thus, an event at **the exact start of the next day** is never double-counted, while an event at `23:59:59.999` of the current day is still included.
 
-### 4.2. Vì sao không dùng BETWEEN end-of-day?
+### 4.2. Why Not Use `BETWEEN` with End-of-Day?
 
 ```sql
--- Không khuyến nghị: end-of-day hardcoded dễ mất mili giây.
+-- Not recommended: hardcoded end-of-day easily drops milliseconds.
 WHERE event_at >= '2026-11-25T00:00:00Z'
   AND event_at <= '2026-11-25T23:59:59Z';
 ```
 
-Câu trên còn sai nếu business day theo `Asia/Ho_Chi_Minh` chứ không phải UTC. Thay vào đó, tính start/end theo `ZoneId`, chuyển thành `Instant` và bind vào CQL với toán tử `>=`/`<`.
+This query is also wrong when the business day uses `Asia/Ho_Chi_Minh` instead of UTC. Instead, compute start/end in `ZoneId`, convert to `Instant`, and bind into CQL using `>=` and `<`.
 
-### 4.3. Ngày 25/11/2026 theo múi giờ Việt Nam
+### 4.3. November 25, 2026 in Vietnam Time
 
-Việt Nam sử dụng `Asia/Ho_Chi_Minh` với offset +07:00 tại thời điểm ví dụ. Khoảng local day:
+Vietnam uses `Asia/Ho_Chi_Minh` (+07:00 offset at this date). Local-day bounds:
 
 ```text
-Ngày được chọn: 2026-11-25, Asia/Ho_Chi_Minh
+Selected date: 2026-11-25, Asia/Ho_Chi_Minh
 
-Bắt đầu: 2026-11-25 00:00 +07:00
-       = 2026-11-24T17:00:00Z
+Start: 2026-11-25 00:00 +07:00
+     = 2026-11-24T17:00:00Z
 
-Kết thúc: 2026-11-26 00:00 +07:00
-        = 2026-11-25T17:00:00Z
+End:   2026-11-26 00:00 +07:00
+     = 2026-11-25T17:00:00Z
 
-Khoảng UTC: [2026-11-24T17:00:00Z,
-             2026-11-25T17:00:00Z)
+UTC range: [2026-11-24T17:00:00Z,
+            2026-11-25T17:00:00Z)
 ```
 
-Một ngày local này giao với **hai bucket UTC**: `2026-11-24` và `2026-11-25`.
+This single local day intersects **two UTC buckets**: `2026-11-24` and `2026-11-25`.
 
-### 4.4. Sơ đồ đọc xuyên ranh giới UTC
+### 4.4. Diagram of Reading Across a UTC Boundary
 
 ```mermaid
 flowchart LR
-    A["Người dùng chọn<br/>2026-11-25 tại Việt Nam"] --> B["ZoneId Asia/Ho_Chi_Minh"]
-    B --> C["Tính [24/11 17:00Z,<br/>25/11 17:00Z)"]
+    A["User selects<br/>2026-11-25 in Vietnam"] --> B["ZoneId Asia/Ho_Chi_Minh"]
+    B --> C["Compute [Nov 24 17:00Z,<br/>Nov 25 17:00Z)"]
     C --> D["UTC bucket 2026-11-24"]
     C --> E["UTC bucket 2026-11-25"]
-    D --> F["Shard 0..N-1<br/>query theo PK"]
+    D --> F["Shard 0..N-1<br/>query by PK"]
     E --> F
-    F --> G["Merge + sort + filter<br/>theo khoảng và event ID"]
+    F --> G["Merge + sort + filter<br/>by range and event ID"]
 ```
 
-Số shard và số bucket quyết định số truy vấn con tiềm năng. Vì vậy phân tải ghi bằng shard phải được cân đối với **read fan-out**.
+Shard count and bucket count determine potential subquery fan-out. Therefore, distributing writes via shards must be balanced against **read fan-out**.
 
-## 5. Thay đổi múi giờ không có nghĩa đổi Instant đã ghi
+## 5. Changing Timezone Does Not Mean Changing the Stored `Instant`
 
-### 5.1. Người dùng chuyển từ Việt Nam sang Berlin
+### 5.1. A User Moves from Vietnam to Berlin
 
-Một event có:
+An event has:
 
 ```text
 event_at = 2026-11-24T23:30:00Z
 ```
 
-Tùy múi giờ hiển thị:
+Depending on display timezone:
 
-- Ở `Asia/Ho_Chi_Minh`: `2026-11-25 06:30`, thuộc **ngày 25/11**.
-- Ở `Europe/Berlin` sau khi đã hết giờ mùa hè: `2026-11-25 00:30`, cũng thuộc ngày 25/11.
-- Ở `America/Los_Angeles`: thời điểm đó thuộc **ngày 24/11** theo local time.
+- In `Asia/Ho_Chi_Minh`: `2026-11-25 06:30`, belonging to **Nov 25**.
+- In `Europe/Berlin` (standard time): `2026-11-25 00:30`, also belonging to **Nov 25**.
+- In `America/Los_Angeles`: falls on **Nov 24** in local time.
 
-**Cùng một event**, nhưng phân loại “ngày trên màn hình” thay đổi theo zone. Trong schema UTC-bucket, khóa partition **không đổi**. Dữ liệu chỉ được **lọc và trình bày khác** theo `ZoneId` của request.
+**Same exact event**, yet its “on-screen date” shifts by zone. Under the UTC-bucket schema, partition keys **never change**. Data is simply **filtered and presented differently** per the request's `ZoneId`.
 
-### 5.2. Chính sách có thể lựa chọn
+### 5.2. Selectable Policies
 
-| Chính sách | Ý nghĩa | Điều phải test |
+| Policy | Meaning | What Must Be Tested |
 | --- | --- | --- |
-| **Đọc theo zone hiện tại của người dùng** | Cùng event có thể đổi local date khi user đổi zone. | Khi đổi profile zone, query trả tập event theo ngày mới; không phải chuyển row. |
-| **Gắn zone lịch sử lúc event phát sinh** | Event giữ ngày nghiệp vụ theo quy tắc ở thời điểm ghi. | Lưu `source_zone_id`/business date hoặc policy version riêng; đọc lại không dựa vào profile hiện tại. |
-| **Ngày kế toán cố định** | Ví dụ mọi tenant chốt theo một zone riêng. | Rule chọn zone/version từ tenant policy, không dùng device/server default. |
-| **Báo cáo theo UTC** | Không lệ thuộc zone người dùng, ổn định qua DST. | Query đúng UTC day và UI gắn nhãn UTC rõ ràng. |
+| **Read in user's current zone** | Same event can shift local date when user changes profile zone. | After profile zone change, query returns the new day's set without moving rows. |
+| **Pin historical zone at event time** | Event retains business date per write-time rule. | Store `source_zone_id`/business date or policy version; reads ignore current profile. |
+| **Fixed accounting day** | All tenants close on one designated zone. | Rule reads zone/version from tenant policy, never device/server defaults. |
+| **UTC reporting** | Independent of user zone; immune to DST. | Query exact UTC day and label UTC clearly in UI. |
 
-Không có một chính sách đúng cho mọi nghiệp vụ. **Điều cần kiểm thử là hợp đồng đã chọn**, không chỉ kiểm tra code có gọi `atZone(...)` hay không.
+No single policy fits every domain. **Test the chosen contract**, not merely whether code calls `atZone(...)`.
 
-### 5.3. Tại sao ZoneId.systemDefault() nguy hiểm?
+### 5.3. Why Is `ZoneId.systemDefault()` Dangerous?
 
 ```java
-// SAI trong code định tuyến partition theo chính sách ổn định:
+// WRONG in partition routing under a stable policy:
 LocalDate bucket = instant.atZone(
     ZoneId.systemDefault()
 ).toLocalDate();
 ```
 
-Kết quả phụ thuộc máy chạy: laptop Việt Nam, pod ở UTC, máy build ở Mỹ có thể chọn các bucket khác nhau. Không dùng `TimeZone.setDefault(...)` trong test tích hợp song song để mô phỏng nhiều zone; trạng thái này thuộc phạm vi JVM và dễ gây flaky tests.
+Results depend on the host: a Vietnam laptop, a UTC pod, and a US build runner can pick different buckets. Never call `TimeZone.setDefault(...)` in parallel integration tests to simulate zones; JVM-global state causes flaky tests.
 
-Thay bằng tham số tường minh:
+Pass an explicit parameter instead:
 
 ```java
 public LocalDate utcBucket(Instant eventAt) {
@@ -301,29 +301,29 @@ public LocalDate businessDay(Instant eventAt, ZoneId businessZone) {
 }
 ```
 
-Test bằng cách truyền các `ZoneId` khác nhau; không cần thay timezone toàn process.
+Test by passing different `ZoneId` instances rather than mutating process-wide timezone settings.
 
-## 6. DST: ngày có thể dài 23 hoặc 25 giờ
+## 6. DST: Days Can Be 23 or 25 Hours Long
 
-### 6.1. Chuyển sang giờ mùa hè tại Berlin
+### 6.1. Daylight Saving Transitions in Berlin
 
-Ở `Europe/Berlin`, năm 2026:
+In `Europe/Berlin`, in 2026:
 
-- Ngày **29/03/2026** chuyển sang DST, nên ngày local kéo dài **23 giờ**.
-- Ngày **25/10/2026** trở về giờ chuẩn, nên ngày local kéo dài **25 giờ**.
+- **2026-03-29** springs forward to DST, so the local day lasts **23 hours**.
+- **2026-10-25** falls back to standard time, so the local day lasts **25 hours**.
 
-Hai ngày đó **không thể** diễn tả bằng “bắt đầu local day + đúng 24 giờ”.
+Those two days **cannot** be expressed as “start of local day + exactly 24 hours”.
 
-| Ngày Berlin | Start UTC | End UTC (exclusive) | Thời lượng |
+| Berlin Date | Start UTC | End UTC (exclusive) | Duration |
 | --- | --- | --- | ---: |
-| 2026-03-28 | `2026-03-27T23:00:00Z` | `2026-03-28T23:00:00Z` | 24 giờ |
-| **2026-03-29** | `2026-03-28T23:00:00Z` | `2026-03-29T22:00:00Z` | **23 giờ** |
-| **2026-10-25** | `2026-10-24T22:00:00Z` | `2026-10-25T23:00:00Z` | **25 giờ** |
-| 2026-10-26 | `2026-10-25T23:00:00Z` | `2026-10-26T23:00:00Z` | 24 giờ |
+| 2026-03-28 | `2026-03-27T23:00:00Z` | `2026-03-28T23:00:00Z` | 24 hours |
+| **2026-03-29** | `2026-03-28T23:00:00Z` | `2026-03-29T22:00:00Z` | **23 hours** |
+| **2026-10-25** | `2026-10-24T22:00:00Z` | `2026-10-25T23:00:00Z` | **25 hours** |
+| 2026-10-26 | `2026-10-25T23:00:00Z` | `2026-10-26T23:00:00Z` | 24 hours |
 
-Các thời điểm là kỳ vọng với quy tắc timezone hiện hành trong Java tzdb cho vùng/ngày đã nêu. Khi quy định múi giờ quốc gia thay đổi hoặc JDK/tzdb được cập nhật, cần kiểm tra lại dữ liệu lịch sử và policy reproducibility.
+These timestamps reflect current Java tzdb rules for that zone and year. Whenever national timezone laws change or JDK/tzdb updates, re-verify historical data and policy reproducibility.
 
-### 6.2. Cách tính đúng, không cộng 24 giờ
+### 6.2. Computing Properly Without Adding 24 Hours
 
 ```java
 import java.time.Duration;
@@ -350,42 +350,42 @@ System.out.println(Duration.between(autumnStart, autumnEnd).toHours());
 // 25
 ```
 
-Nếu `end = start.plus(Duration.ofDays(1))`, ở hai ngày trên sẽ cho **một ranh giới sai** so với local midnight tiếp theo.
+Doing `end = start.plus(Duration.ofDays(1))` on either date produces **the wrong boundary** relative to the next local midnight.
 
-### 6.3. Local time không tồn tại hoặc xuất hiện hai lần
+### 6.3. Non-Existent or Repeated Local Times
 
-Ở Berlin:
+In Berlin:
 
-- `2026-03-29 02:30` là **local wall-clock time không tồn tại** vì đồng hồ nhảy từ 02:00 lên 03:00.
-- `2026-10-25 02:30` xảy ra **hai lần**, tương ứng hai offset khác nhau.
+- `2026-03-29 02:30` is a **non-existent local wall-clock time** because clocks jump from 02:00 to 03:00.
+- `2026-10-25 02:30` occurs **twice**, corresponding to two distinct offsets.
 
-Chỉ lưu chuỗi `"2026-10-25T02:30"` mà không có zone/offset sẽ **mơ hồ**. Để ghi một event đúng, ưu tiên đầu vào có offset hoặc thời điểm tuyệt đối:
+Storing `"2026-10-25T02:30"` without a zone/offset is **ambiguous**. To record events accurately, require inputs with offsets or absolute instants:
 
 ```text
 2026-10-25T02:30:00+02:00 -> 2026-10-25T00:30:00Z
 2026-10-25T02:30:00+01:00 -> 2026-10-25T01:30:00Z
 ```
 
-Chúng có cùng local clock text nhưng là **hai Instant khác nhau**. Với input local date-time không offset, API phải định nghĩa policy: từ chối ambiguous/gap, hoặc yêu cầu caller chọn offset cụ thể. Không âm thầm đoán và làm mất dữ liệu.
+They share identical local clock text yet represent **two different `Instant`s**. For offsetless local date-time inputs, define an explicit API policy: reject ambiguous/gap inputs or require the caller to specify an offset—never guess silently and lose data.
 
-### 6.4. Query boundary không được mất cả “giờ lặp lại”
+### 6.4. Query Boundaries Must Never Drop the “Repeated Hour”
 
-Ngày 25/10/2026 ở Berlin phải trả cả hai event `02:30` trên nếu chúng thuộc ngày đó. Dùng khoảng `[startOfDay(berlin), startOfNextDay(berlin))` theo `Instant` sẽ chứa **cả hai**. Filter chuỗi `"02:00"` theo local time không thể phân biệt chúng.
+Oct 25, 2026 in Berlin must return both `02:30` events above if both occurred that day. Using `[startOfDay(berlin), startOfNextDay(berlin))` over `Instant` captures **both**. Filtering by local string `"02:00"` cannot tell them apart.
 
-## 7. Quyết định shard theo tải thay vì theo thói quen
+## 7. Choosing Shards by Load Rather Than Habit
 
-### 7.1. Tại sao bucket ngày vẫn có thể nóng?
+### 7.1. Why Can Daily Buckets Still Run Hot?
 
-Một partition `(tenant_id, sensor_id, bucket_day)` đủ hợp lý với sensor phát 1 sự kiện/phút (khoảng 1.440 event/ngày). Nhưng một sensor đo liên tục hàng nghìn lần/giây có thể khiến một ngày chứa hàng triệu event. Hậu quả:
+A `(tenant_id, sensor_id, bucket_day)` partition is fine for a sensor emitting 1 event/minute (~1,440 events/day). Yet a sensor sampling thousands of times/second puts millions of events into one day. Consequences:
 
-- Một tập replica phải phục vụ phần lớn writes cho partition đó.
-- Partition lớn làm chậm đọc range/paging, tăng I/O và thời gian compaction.
-- Memory/GC, SSTable reads và tombstone scans có thể tăng.
-- Một sensor quá nóng không được “cân bằng” chỉ bằng việc tăng RF hoặc chuyển `LOCAL_ONE` thành `LOCAL_QUORUM`.
+- One replica set absorbs most writes for that partition.
+- Huge partitions slow range reads/paging and raise I/O and compaction times.
+- Memory/GC pressure, SSTable reads, and tombstone scans increase.
+- A super-hot sensor cannot be “balanced” merely by raising RF or switching `LOCAL_ONE` to `LOCAL_QUORUM`.
 
-Tách thêm `shard` vào **partition key** là một chiến lược phân tán writes, đổi lấy read fan-out. Với dữ liệu time-series, cũng có thể rút bucket từ **ngày sang giờ**; cần đo cả số partitions tạo ra và patterns đọc.
+Adding `shard` to the **partition key** distributes writes at the expense of read fan-out. For time-series, you can also shrink buckets from **daily to hourly**; measure both partition counts and read patterns.
 
-### 7.2. Shard phải tính ổn định từ identity sự kiện
+### 7.2. Shards Must Be Computed Deterministically from Event Identity
 
 ```java
 package com.example.telemetry;
@@ -400,7 +400,7 @@ public final class StableShard {
     public static int of(UUID eventId, int shardCount) {
         if (eventId == null || shardCount <= 0) {
             throw new IllegalArgumentException(
-                "eventId va shardCount phai hop le"
+                "eventId and shardCount must be valid"
             );
         }
 
@@ -412,46 +412,46 @@ public final class StableShard {
 }
 ```
 
-Đây là một thuật toán **ổn định theo UUID bits** cho mục đích minh họa. Nó không dùng tên pod, `ThreadLocalRandom` tại mỗi lần retry hay round-robin như một phần của key. Nếu cùng `eventId` được gửi lại, shard tính ra phải **giống nhau**.
+This is an illustrative **UUID-bit deterministic** algorithm. It never incorporates pod names, `ThreadLocalRandom` per retry, or round-robin counters into the key. Resending the same `eventId` must always yield **the exact same shard**.
 
-Cần biết:
+Keep in mind:
 
-- Nếu event ID có phân bố không đều, shard dựa trên bits cũng có thể bị lệch; phải đo bằng ID distribution thực.
-- `shardCount` là **một phần của phiên bản routing**; thay nó có thể khiến cùng event ID được đặt ở shard khác khi replay.
-- Test phải kiểm tra stability trên nhiều JVM/ngôn ngữ nếu các producer không cùng Java. Dùng test vectors đã cố định.
-- Không dùng `Math.abs(hash) % N` nếu hash có thể là giá trị âm cực tiểu (`Long.MIN_VALUE`).
-- `shard` là key ứng dụng; Cassandra còn hash **toàn partition key** thành token để định tuyến tới node/replica.
+- If event IDs have skewed bit patterns, bit-based sharding can skew too; measure on real ID distributions.
+- `shardCount` is **part of the routing version**; changing it can send the same event ID to a different shard on replay.
+- Test stability across JVMs/languages if producers are polyglot, using fixed test vectors.
+- Never use `Math.abs(hash) % N` because `Math.abs(Long.MIN_VALUE)` stays negative.
+- `shard` is an application key; Cassandra still hashes the **full partition key** into a token to route to nodes/replicas.
 
-### 7.3. Chọn nhiều shard không miễn phí
+### 7.3. More Shards Are Not Free
 
-| Kiểu | Lợi ích | Chi phí đọc/vận hành |
+| Configuration | Benefit | Read / Operational Cost |
 | --- | --- | --- |
-| `shard=0` duy nhất | Một partition mỗi sensor/day, query ít fan-out. | Có thể nóng nếu sensor ghi rất nhiều. |
-| `shardCount=4` | Tải sensor/day chia qua tối đa 4 partitions. | Query cả ngày cần đọc tối đa 4 partition cho mỗi UTC bucket. |
-| `shardCount=16` | Giảm tải trên một partition trong trường hợp ghi phân bố đều. | Fan-out 16×; cache, response merge và deadline phức tạp hơn. |
-| Bucket giờ + ít shard | Giảm kích thước mỗi partition thời gian. | Đọc ngày cần nhiều buckets; event đến muộn phải truy cập bucket cũ. |
+| Single `shard=0` | One partition per sensor/day; minimal read fan-out. | Can run hot if sensor writes heavily. |
+| `shardCount=4` | Splits sensor/day load across up to 4 partitions. | Full-day queries read up to 4 partitions per UTC bucket. |
+| `shardCount=16` | Lowers per-partition write load under uniform hashes. | 16× fan-out; heavier caching, result merging, and deadline pressure. |
+| Hourly bucket + fewer shards | Smaller time partitions. | Daily reads touch more buckets; late events hit older buckets. |
 
-**Không có một số shard “đúng” chung.** Chọn từ số event/giây, bytes/event, read distribution, SLA và kết quả load test trên cluster tương tự production.
+**There is no universal “right” shard count.** Choose from events/sec, bytes/event, read distribution, SLAs, and load tests on a production-like cluster.
 
-### 7.4. Tăng shard count cần chiến lược migration
+### 7.4. Increasing Shard Count Requires a Migration Strategy
 
-Nếu từ ngày 01/12 đổi `N=4` sang `N=8`, các event cũ dùng 4 shards và event mới có thể dùng 8 shards. Một query ngày 30/11 phải biết số shard của ngày đó. Nếu một ngày có cả hai routing versions do rollout nhiều writer, query cần biết các phiên bản có hiệu lực hoặc có data migration/reconciliation.
+If on Dec 01 you change `N=4` to `N=8`, old events live across 4 shards while new events use 8 shards. A Nov 30 query must know that day's shard count. If a single day spans both routing versions during a multi-writer rollout, readers must know active versions or run data migration/reconciliation.
 
-Thiết kế rõ:
+Plan explicitly:
 
-1. Version của routing policy, ngày/epoch áp dụng.
-2. Khả năng đọc cả data cũ và mới.
-3. Idempotency khi retry event cũ qua code mới.
-4. Quy trình đồng bộ producer/consumer và rollback.
-5. Test không bỏ sót event ở ranh giới deploy.
+1. Routing policy version and effective date/epoch.
+2. Ability to read both legacy and new data.
+3. Idempotency when old events replay through new code.
+4. Producer/consumer rollout synchronization and rollback steps.
+5. Tests ensuring zero missed events across deploy boundaries.
 
-Nếu business yêu cầu **một event một hàng**, không thể bỏ qua vấn đề “cùng ID chuyển shard” khi thay `N`.
+If the business requires **one row per event**, you cannot ignore “same ID shifting shards” when changing `N`.
 
-## 8. Java: lập kế hoạch UTC buckets cho một ngày local
+## 8. Java: Planning UTC Buckets for a Local Day
 
-### 8.1. Planner không phụ thuộc clock của server
+### 8.1. A Planner Independent of the Server Clock
 
-Một helper chịu trách nhiệm **chuyển ngày nghiệp vụ thành khoảng Instant và các UTC dates liên quan**:
+A helper responsible for **translating a business date into an `Instant` interval and overlapping UTC dates**:
 
 ```java
 package com.example.telemetry.time;
@@ -489,10 +489,10 @@ public final class UtcDayPlanner {
             .atStartOfDay(zone).toInstant();
 
         if (!start.isBefore(end)) {
-            // Ranh gioi bat thuong theo quy tac zone lich su
-            // (vi du ngay da bi bo qua). Can policy nghiep vu.
+            // Anomalous boundary from historical zone rules
+            // (e.g., skipped calendar day). Requires business policy.
             throw new IllegalArgumentException(
-                "Ngay dia phuong khong co khoang thoi gian hop le"
+                "Local day has no valid time range"
             );
         }
 
@@ -516,11 +516,11 @@ public final class UtcDayPlanner {
 }
 ```
 
-`end.minusNanos(1)` chỉ dùng để xác định **ngày UTC cuối cùng giao với khoảng nửa mở**, không dùng làm giới hạn `<=` cho CQL. Trong query vẫn sử dụng `event_at < endExclusive` để tránh lặp và sai mili giây.
+`end.minusNanos(1)` is used solely to find **the last UTC date overlapping the half-open interval**, never as a `<=` CQL bound. Queries still use `event_at < endExclusive` to avoid duplicates and millisecond rounding bugs.
 
-Vì các luật zone có thể thay đổi qua lịch sử, planner kiểm tra trường hợp local date không có khoảng thời gian sống. Trong ứng dụng có yêu cầu truy vấn ngày từng bị bỏ qua, cần một **policy rõ** (trả empty, báo lỗi, hoặc sử dụng lịch kế toán khác), không tự gán 24 giờ.
+Because zone rules can change historically, the planner guards against local dates with zero duration. In apps that might query a historically skipped calendar day, define an **explicit policy** (return empty, return error, or use an alternate calendar) instead of blindly assuming 24 hours.
 
-### 8.2. Ví dụ minh họa planner
+### 8.2. Planner Usage Example
 
 ```java
 var vn = UtcDayPlanner.forLocalDay(
@@ -538,23 +538,23 @@ System.out.println(vn.utcBuckets());
 // [2026-11-24, 2026-11-25]
 ```
 
-Với Berlin DST, `Window` cũng chứa đúng `start/end` để một ngày 23 giờ hoặc 25 giờ vẫn được bao phủ. **Không cần giả định mỗi ngày có đúng 86.400 giây**.
+For Berlin DST, `Window` likewise carries exact `start/end` bounds so 23-hour and 25-hour days are covered accurately. **No need to assume every day has 86,400 seconds**.
 
-### 8.3. Cẩn trọng với số bucket khi truy vấn khoảng lớn
+### 8.3. Guard Bucket Counts on Multi-Day Range Queries
 
-Helper ở trên dành cho **một local day**. Nếu API cho phép ngày bắt đầu và ngày kết thúc cách nhau nhiều tháng, không nên tạo danh sách mọi bucket rồi lập tức gửi hàng nghìn query đồng thời.
+The helper above handles **one local day**. If an API lets start and end dates sit months apart, never materialize every bucket and fire thousands of concurrent queries at once.
 
-Đặt:
+Enforce:
 
-- Giới hạn khoảng ngày cho interactive API.
-- Giới hạn số buckets × shards × sensors mỗi request.
-- Phân trang ở cấp API hoặc chuyển sang job export.
-- Concurrency cap và cancellation/deadline.
-- Truy vấn bảng aggregated riêng cho dashboard dài hạn.
+- Maximum date span for interactive APIs.
+- Maximum `buckets × shards × sensors` per request.
+- API-level pagination or offloading to export jobs.
+- Concurrency caps and cancellation/deadlines.
+- Dedicated aggregated tables for long-range dashboards.
 
-## 9. Java: xác định bucket và độ chính xác khi ingest
+## 9. Java: Resolving Buckets and Precision on Ingest
 
-### 9.1. DTO event immutable
+### 9.1. Immutable Event DTO
 
 ```java
 package com.example.telemetry.ingest;
@@ -574,7 +574,7 @@ public record TelemetryEvent(
 }
 ```
 
-### 9.2. Routing policy tập trung
+### 9.2. Centralized Routing Policy
 
 ```java
 package com.example.telemetry.ingest;
@@ -593,7 +593,7 @@ public final class TelemetryRouting {
     public TelemetryRouting(int shardCount) {
         if (shardCount <= 0) {
             throw new IllegalArgumentException(
-                "shardCount phai duong"
+                "shardCount must be positive"
             );
         }
         this.shardCount = shardCount;
@@ -617,11 +617,11 @@ public final class TelemetryRouting {
                 || event.eventType() == null
                 || !Double.isFinite(event.reading())) {
             throw new IllegalArgumentException(
-                "Thong tin event bat buoc khong hop le"
+                "Invalid required event fields"
             );
         }
 
-        // Cassandra timestamp co do chinh xac mili giay.
+        // Cassandra timestamp has millisecond precision.
         Instant normalizedAt = Instant.ofEpochMilli(
             event.eventAt().toEpochMilli()
         );
@@ -638,18 +638,18 @@ public final class TelemetryRouting {
 }
 ```
 
-Điều kiện quyết định idempotency:
+Idempotency conditions:
 
-- Retry cùng `eventId` và `eventAt` phải ra **cùng bucket và shard**.
-- Nếu producer thay `eventAt` hoặc cấp `eventId` mới khi retry, hệ thống có thể tạo **hàng thứ hai**.
-- Nếu hai event khác ID có `eventAt` cùng mili giây, clustering key `event_id` giúp phân biệt.
-- Java `Instant` có thể chứa nanoseconds nhưng CQL `timestamp` chỉ lưu milliseconds; chuẩn hóa **trước khi tính bucket, dedup và so sánh**.
-- `reading` là CQL `double`: phù hợp đo cảm biến thông thường nhưng không phù hợp giá trị tiền tệ cần độ chính xác thập phân; khi cần dùng `decimal`/`BigDecimal` theo nghiệp vụ.
-- `receivedAt` phục vụ lag, không làm đổi `utcDay` nếu policy dựa trên event time.
+- Retries with the same `eventId` and `eventAt` must produce **the same bucket and shard**.
+- If a producer changes `eventAt` or mints a new `eventId` on retry, the system can create **a second row**.
+- When two distinct IDs share the same millisecond `eventAt`, clustering key `event_id` separates them.
+- Java `Instant` can hold nanoseconds while CQL `timestamp` stores milliseconds; normalize **before computing buckets, deduplicating, and comparing**.
+- `reading` uses CQL `double`: fine for ordinary sensor metrics, unsuitable for monetary amounts needing exact decimal precision (use `decimal`/`BigDecimal` when required).
+- `receivedAt` measures lag and must not alter `utcDay` under an event-time policy.
 
-### 9.3. Tránh lẫn lộn source timezone string
+### 9.3. Avoid Misreading Source Timezone Strings
 
-Nếu producer gửi:
+If a producer sends:
 
 ```json
 {
@@ -657,7 +657,7 @@ Nếu producer gửi:
 }
 ```
 
-đầu vào phải được parse thành cùng `Instant`:
+parse it into the exact `Instant`:
 
 ```java
 import java.time.OffsetDateTime;
@@ -669,11 +669,11 @@ Instant eventAt = OffsetDateTime.parse(
 // 2026-11-24T17:30:00Z
 ```
 
-Không cắt chuỗi lấy `"2026-11-25"` để định tuyến vào UTC bucket. Nếu producer chỉ gửi `LocalDateTime` không offset/ZoneId, API phải định nghĩa zone hoặc từ chối vì không thể suy ra Instant đáng tin cậy.
+Never slice `"2026-11-25"` out of the string to route into a UTC bucket. If a producer sends only a `LocalDateTime` lacking offset/`ZoneId`, the API must apply an explicit zone policy or reject it because a reliable `Instant` cannot be inferred.
 
-## 10. Spring Data Cassandra: entity mapping giữ nguyên ý nghĩa key
+## 10. Spring Data Cassandra: Entity Mapping Preserving Key Semantics
 
-### 10.1. Entity với composite partition key và clustering
+### 10.1. Entity with Composite Partition Key and Clustering
 
 ```java
 package com.example.telemetry.entity;
@@ -763,9 +763,9 @@ public class TelemetryRow {
 }
 ```
 
-Cần hiểu entity mapping chỉ phản ánh key đã thiết kế; annotation **không tự bảo đảm phân phối tải**. Nếu writer đặt `bucketDay` từ server timezone hoặc `shard` sai, Spring Data vẫn có thể ghi một hàng hợp lệ theo schema nhưng sai mô hình nghiệp vụ.
+Remember that entity mapping only reflects the designed keys; annotations **do not automatically guarantee load distribution**. If a writer computes `bucketDay` from the server timezone or picks the wrong `shard`, Spring Data still writes a schema-valid row that violates the business model.
 
-### 10.2. Lưu qua CassandraTemplate
+### 10.2. Persisting via `CassandraTemplate`
 
 ```java
 package com.example.telemetry.ingest;
@@ -805,11 +805,11 @@ public class TelemetryWriter {
 }
 ```
 
-`TelemetryRouting` nên được cấu hình làm Spring bean theo shard policy của tenant/sensor. Đoạn ví dụ chưa hiển thị bean configuration, validation authorization hoặc retry; những phần này cần bổ sung khi đưa vào ứng dụng.
+`TelemetryRouting` should be wired as a Spring bean configured with the tenant/sensor shard policy. This snippet omits bean configuration, authorization checks, and retries, which belong in the full application.
 
-**Cảnh báo:** `template.insert(row)` thông thường không có nghĩa “chèn nếu event chưa tồn tại”. Cassandra write có semantics upsert theo primary key; khi cần ngăn cùng ID nhưng payload khác, thiết kế `INSERT ... IF NOT EXISTS`/LWT hoặc dedup ở tầng ingest, và đo chi phí.
+**Warning:** plain `template.insert(row)` does not mean “insert only if the event does not exist yet”. Cassandra writes have upsert semantics by primary key; when you must reject the same ID with a different payload, use `INSERT ... IF NOT EXISTS`/LWT or ingestion-layer deduplication and measure its cost.
 
-### 10.3. Repository theo MapId để lấy entity
+### 10.3. `MapId` Repository for Entity Access
 
 ```java
 package com.example.telemetry.repository;
@@ -824,11 +824,11 @@ public interface TelemetryRepository
 }
 ```
 
-Với các field `@PrimaryKeyColumn` trực tiếp, `MapId` là một lựa chọn thể hiện ID gồm nhiều thành phần. Một repository method không có đầy đủ partition key hoặc muốn tự tạo cross-bucket scan cần xem lại query pattern, không đơn giản đổi tên method derived query.
+When `@PrimaryKeyColumn` fields sit directly on the entity, `MapId` is one way to represent the multi-part ID. Any repository method omitting part of the partition key or attempting a cross-bucket scan requires revisiting the query pattern rather than tweaking derived query names.
 
-## 11. Query một ngày địa phương qua nhiều UTC bucket và shard
+## 11. Querying a Local Day Across Multiple UTC Buckets and Shards
 
-### 11.1. Mẫu CQL cho một bucket/shard
+### 11.1. CQL Template for One Bucket/Shard
 
 ```sql
 SELECT event_at, event_id, event_type, reading, received_at
@@ -841,11 +841,11 @@ WHERE tenant_id = ?
   AND event_at < ?;
 ```
 
-Các `?` được bind theo thứ tự: `tenantId`, `sensorId`, `utcDay`, `shard`, `startInstant`, `endInstant`.
+The `?` placeholders bind in order: `tenantId`, `sensorId`, `utcDay`, `shard`, `startInstant`, `endInstant`.
 
-Do query có đủ partition key, Cassandra có thể sử dụng clustering range mà không cần `ALLOW FILTERING`.
+Because the query provides the full partition key, Cassandra uses a clustering range scan without `ALLOW FILTERING`.
 
-### 11.2. Prepared query dùng Java Driver 4.x
+### 11.2. Prepared Query Using Java Driver 4.x
 
 ```java
 package com.example.telemetry.query;
@@ -890,9 +890,9 @@ public final class TelemetryRangeGateway {
 }
 ```
 
-`LOCAL_QUORUM` và `pageSize(100)` chỉ minh họa; chọn theo RF/CL/SLO và đặc điểm tải thực tế. Một câu query thành công có thể cần **nhiều fetch pages** để đọc hết range; một `ResultSet` hoặc `AsyncResultSet.currentPage()` không tự là toàn bộ partition.
+`LOCAL_QUORUM` and `pageSize(100)` are illustrative; pick values based on RF/CL/SLOs and real load characteristics. A single successful query may still require **multiple page fetches** to exhaust the range; one `ResultSet` page or `AsyncResultSet.currentPage()` is not automatically the full partition.
 
-### 11.3. Quy tắc lập kế hoạch query
+### 11.3. Query Planning Rules
 
 ```text
 Input:
@@ -914,27 +914,27 @@ Subqueries:
 Total possible queries = 2 buckets * 4 shards = 8
 ```
 
-Không gửi 8 query đồng thời bằng mọi giá: cần giới hạn in-flight request theo tenant, thời hạn HTTP, số IDs sensor và số buckets. Với một dashboard đọc hàng nghìn sensors, fan-out có thể là hàng vạn truy vấn; hãy xây rollup/bảng theo truy vấn khác.
+Never fire all 8 queries unconditionally at once without controls: enforce per-tenant in-flight caps, HTTP deadlines, sensor ID limits, and bucket caps. For a dashboard scanning thousands of sensors, fan-out can reach tens of thousands of queries—build a rollup or query-specific read table instead.
 
-## 12. Kiểm thử đơn vị phần thời gian: nhanh, xác định, không phụ thuộc DB
+## 12. Unit Testing Time Logic: Fast, Deterministic, No Database Needed
 
-### 12.1. Nguyên tắc xây fixtures
+### 12.1. Fixture Design Principles
 
-Một test tốt **không gọi thời gian hiện tại** để quyết định expected output. Dùng các `Instant.parse(...)` và `LocalDate.of(...)` cố định. Đặt ZoneId tường minh.
+A good test **never reads current wall-clock time** to compute expected outputs. Use fixed `Instant.parse(...)` and `LocalDate.of(...)` literals, and specify `ZoneId` explicitly.
 
-Các mốc cần có:
+Essential edge points:
 
-- Ngay trước UTC midnight: `23:59:59.999Z`.
-- Ngay tại UTC midnight: `00:00:00.000Z`.
-- Ngay trước local midnight Việt Nam: `16:59:59.999Z`.
-- Ngay tại local midnight Việt Nam: `17:00:00.000Z`.
-- Ngày Berlin chuyển DST mùa xuân 29/03/2026.
-- Ngày Berlin trở lại giờ chuẩn 25/10/2026.
-- User đổi ZoneId, nhưng eventAt/bucket UTC không đổi.
-- Sự kiện có nanosecond nhưng Cassandra timestamp chỉ giữ milli.
-- Event tới muộn nhưng `receivedAt` không thay bucket từ `eventAt`.
+- Just before UTC midnight: `23:59:59.999Z`.
+- Exact UTC midnight: `00:00:00.000Z`.
+- Just before Vietnam local midnight: `16:59:59.999Z`.
+- Exact Vietnam local midnight: `17:00:00.000Z`.
+- Berlin spring DST transition day: 2026-03-29.
+- Berlin autumn standard-time transition day: 2026-10-25.
+- User changes `ZoneId` while `eventAt`/UTC bucket remain constant.
+- Events carrying nanoseconds where Cassandra `timestamp` keeps milliseconds.
+- Late events where `receivedAt` does not move the bucket away from `eventAt`.
 
-### 12.2. JUnit 5: ngày Việt Nam giao hai bucket UTC
+### 12.2. JUnit 5: Vietnam Day Crossing Two UTC Buckets
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1003,15 +1003,15 @@ class UtcDayPlannerTest {
 }
 ```
 
-Với cùng loại test, có thể kiểm tra khoảng ngày liền kề không có gap và không overlap:
+With the same test style, verify adjacent days have zero gaps and zero overlaps:
 
 ```text
 end(day D, zone Z) == start(day D+1, zone Z)
 ```
 
-Quy tắc này đúng với cách xác định ranh giới bằng `atStartOfDay` ngay cả khi có DST trong đa số ngày bình thường; đối với local dates từng bị loại bỏ hoàn toàn bởi thay đổi timezone lịch sử, phải áp dụng policy đã định nghĩa.
+This invariant holds for `atStartOfDay` across normal days even with DST; for local dates completely skipped by historical timezone changes, apply your explicitly defined policy.
 
-### 12.3. JUnit 5: kiểm tra ngày Berlin dài 23/25 giờ
+### 12.3. JUnit 5: Testing 23/25-Hour Berlin Days
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1075,13 +1075,13 @@ class DstWindowTest {
 }
 ```
 
-Test dữ liệu DST này nên được giữ như **regression test** qua các lần nâng cấp JDK/tzdb hoặc thay chính sách timezone nghiệp vụ.
+Keep these DST tests as **regression tests** across JDK/tzdb upgrades or business timezone policy changes.
 
-## 13. Kiểm thử giờ địa phương không tồn tại và giờ lặp lại
+## 13. Testing Non-Existent and Repeated Local Times
 
-### 13.1. Kiểm tra valid offsets trước khi parse thành Instant
+### 13.1. Check Valid Offsets Before Parsing into `Instant`
 
-Nếu API nhận `LocalDateTime` cùng tên vùng, cần biết thời điểm ấy hợp lệ/duy nhất hay không. Khi đồng hồ nhảy tới trong mùa xuân, một số phút theo giờ địa phương **không tồn tại**; khi đồng hồ lùi lại, cùng phút có thể xuất hiện **hai lần**.
+If an API accepts a `LocalDateTime` plus a zone name, check whether that local time is valid and unambiguous. When clocks spring forward, certain local minutes **never exist**; when clocks fall back, the same minute occurs **twice**.
 
 ```java
 package com.example.telemetry.time;
@@ -1104,13 +1104,13 @@ public final class LocalTimeValidator {
 
         if (offsets.isEmpty()) {
             throw new IllegalArgumentException(
-                "Local time khong ton tai do chuyen mui gio"
+                "Local time does not exist due to timezone transition"
             );
         }
 
         if (offsets.size() > 1) {
             throw new IllegalArgumentException(
-                "Local time mo ho: can offset cu the"
+                "Ambiguous local time: specific offset required"
             );
         }
 
@@ -1119,9 +1119,9 @@ public final class LocalTimeValidator {
 }
 ```
 
-Nếu chỉ có một valid offset, chuyển bằng `local.atOffset(offset).toInstant()`. Với local datetime có hai offset, caller cần **chọn offset** hoặc gửi `OffsetDateTime`; không tự chọn lần xuất hiện thứ nhất.
+When only one valid offset exists, convert via `local.atOffset(offset).toInstant()`. When two offsets exist, the caller must **choose an offset** or send an `OffsetDateTime`; never silently pick the first occurrence.
 
-### 13.2. Kiểm thử gap và overlap
+### 13.2. Testing Gaps and Overlaps
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1166,11 +1166,11 @@ class AmbiguousLocalTimeTest {
 }
 ```
 
-Test không chỉ kiểm tra số rows mà còn phải kiểm tra **hai Instants khác nhau** được lưu, cùng ngày business Berlin và không bị dedup vì chung chuỗi `"02:30"`.
+Tests must verify not only row counts, but also that **two distinct `Instant`s** are persisted under the same Berlin business date without getting deduplicated due to sharing `"02:30"`.
 
-### 13.3. Test với múi giờ không có DST
+### 13.3. Testing a Non-DST Timezone
 
-`Asia/Ho_Chi_Minh` không có DST tại thời điểm ví dụ năm 2026. Nhưng không từ đó suy ra mọi `ZoneId` hoặc toàn bộ lịch sử của vùng đều có ngày 24 giờ.
+`Asia/Ho_Chi_Minh` has no DST in 2026. Yet never extrapolate from that that all `ZoneId`s or all historical years have 24-hour days.
 
 ```java
 var zone = ZoneId.of("Asia/Ho_Chi_Minh");
@@ -1186,13 +1186,13 @@ assertEquals(
 );
 ```
 
-Test Việt Nam kiểm tra **dịch ngày UTC**; test Berlin kiểm tra **DST**. Hai loại lỗi rất khác nhau.
+Vietnam tests check **UTC date shifts**; Berlin tests check **DST**. These are two very different classes of bugs.
 
-## 14. Kiểm thử đổi ZoneId của người dùng và chính sách lịch sử
+## 14. Testing User `ZoneId` Changes and Historical Policies
 
-### 14.1. Thay đổi múi giờ profile không thay khóa Cassandra
+### 14.1. Profile Timezone Changes Do Not Alter Cassandra Keys
 
-Giả sử một event:
+Suppose an event has:
 
 ```text
 event_at     = 2026-11-25T02:00:00.000Z
@@ -1201,13 +1201,13 @@ shard        = 2
 event_id     = E
 ```
 
-Khi user đổi zone từ `Asia/Ho_Chi_Minh` sang `America/Los_Angeles`:
+When the user switches zones from `Asia/Ho_Chi_Minh` to `America/Los_Angeles`:
 
-- Ở Việt Nam, event thuộc **ngày 25/11**.
-- Ở Los Angeles (PST tại mốc ví dụ), event thuộc **ngày 24/11**.
-- `bucket_day` và `shard` đã lưu **không đổi**.
-- Query ngày 25/11 phải tính lại khoảng UTC theo zone mới; có thể không còn event E.
-- Query ngày 24/11 theo zone mới có thể chứa E.
+- In Vietnam, the event falls on **Nov 25**.
+- In Los Angeles (PST at that date), the event falls on **Nov 24**.
+- Stored `bucket_day` and `shard` **do not change**.
+- Querying Nov 25 recomputes the UTC window under the new zone and no longer includes E.
+- Querying Nov 24 under the new zone now includes E.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1232,77 +1232,77 @@ assertEquals(
 );
 ```
 
-### 14.2. Giữ zone cố định trong một lượt phân trang
+### 14.2. Keep the Zone Fixed Within One Pagination Session
 
-Một lỗi tinh vi:
+A subtle bug:
 
 ```text
 Page 1: user zone = Asia/Ho_Chi_Minh
-  -> [24/11 17:00Z, 25/11 17:00Z)
+  -> [Nov 24 17:00Z, Nov 25 17:00Z)
 
-User đổi profile zone.
+User updates profile zone.
 
 Page 2: user zone = America/Los_Angeles
-  -> khoảng UTC khác hoàn toàn
+  -> completely different UTC range
 ```
 
-Nếu cursor chỉ chứa `page=2` mà không giữ **zone, requestedDay, khoảng thời gian và routing version**, hai trang có thể bỏ sót hoặc trùng event.
+If the cursor carries only `page=2` without preserving **zone, `requestedDay`, time range, and routing version**, consecutive pages skip or duplicate events.
 
-Chính sách an toàn:
+Safe policy:
 
-1. Snapshot tham số `requestedDay`, `ZoneId`, `start/end` và shard policy ở đầu request.
-2. Cursor phải gắn với query identity và authorization context.
-3. Nếu muốn áp dụng zone mới, bắt đầu **một query mới**, không nối paging state cũ.
-4. Không tin client tự đưa zone/cursor chưa được kiểm tra, ký token và giới hạn tuổi thọ.
-5. Cursor không tạo snapshot bất biến; inserts/TTL giữa các lần đọc vẫn có thể đổi tập kết quả.
+1. Snapshot `requestedDay`, `ZoneId`, `start/end`, and shard policy at the start of the query.
+2. Bind cursors to query identity and authorization context.
+3. To apply a new zone, start **a new query** rather than reusing an old paging state.
+4. Never trust client-supplied zones/cursors unchecked; sign tokens and enforce TTLs.
+5. Cursors do not create an immutable snapshot; live inserts/TTLs between pages can still change results.
 
-### 14.3. Khi cần ổn định lịch sử qua cập nhật tzdb
+### 14.3. When Historical Stability Across `tzdb` Updates Is Required
 
-`ZoneId` chứa luật timezone từ tzdb của môi trường chạy. Một chính phủ có thể sửa luật offset; nâng JDK/tzdb có thể đổi cách chuyển một số ngày trong quá khứ/tương lai.
+`ZoneId` embeds timezone rules from the runtime `tzdb`. Governments occasionally alter offset laws; upgrading the JDK/`tzdb` can shift past or future conversions.
 
-Nếu báo cáo kế toán/pháp lý phải tái lập:
+If accounting/legal reports must be reproducible:
 
-- Xác định business date được **chốt khi event xảy ra** hay luôn tính lại bằng rule hiện tại.
-- Nếu phải chốt, lưu `business_date`, `business_zone_id` và policy version trong read model phù hợp.
-- Không sửa partition UTC của một event chỉ vì profile zone đổi.
-- Chạy regression tests fixed Instants khi nâng JDK/tzdb.
-- Có kế hoạch migration/đối soát nếu pháp luật đổi lịch ngày.
+- Decide whether business dates are **frozen at event time** or always recomputed under current rules.
+- If frozen, store `business_date`, `business_zone_id`, and policy version in an appropriate read model.
+- Never alter an event's UTC partition just because a profile zone changed.
+- Run regression tests against fixed `Instant`s whenever upgrading JDK/`tzdb`.
+- Maintain migration/reconciliation plans if laws change calendar boundaries.
 
-Một offset `+07:00` **không thay thế** tên `ZoneId` có lịch sử quy tắc; offset chỉ mô tả một thời điểm.
+A raw offset like `+07:00` **does not replace** a named `ZoneId` with historical transition rules; an offset only describes one instant.
 
-## 15. Kiểm thử 00:00, nanosecond và event tới muộn
+## 15. Testing 00:00, Nanoseconds, and Late Arrivals
 
-### 15.1. Bốn thời điểm sát local midnight Việt Nam
+### 15.1. Four Instants Around Vietnam Local Midnight
 
-| Event UTC | Ngày Việt Nam | Thuộc query 25/11? | UTC bucket |
+| Event UTC | Vietnam Time | In Nov 25 Query? | UTC Bucket |
 | --- | --- | --- | --- |
-| `2026-11-24T16:59:59.999Z` | 24/11 23:59:59.999 | Không | 2026-11-24 |
-| `2026-11-24T17:00:00.000Z` | 25/11 00:00:00.000 | **Có** | 2026-11-24 |
-| `2026-11-25T16:59:59.999Z` | 25/11 23:59:59.999 | **Có** | 2026-11-25 |
-| `2026-11-25T17:00:00.000Z` | 26/11 00:00:00.000 | Không | 2026-11-25 |
+| `2026-11-24T16:59:59.999Z` | Nov 24 23:59:59.999 | No | 2026-11-24 |
+| `2026-11-24T17:00:00.000Z` | Nov 25 00:00:00.000 | **Yes** | 2026-11-24 |
+| `2026-11-25T16:59:59.999Z` | Nov 25 23:59:59.999 | **Yes** | 2026-11-25 |
+| `2026-11-25T17:00:00.000Z` | Nov 26 00:00:00.000 | No | 2026-11-25 |
 
-Một truy vấn `WHERE bucket_day = '2026-11-25'` đơn lẻ **không** trả đủ ngày Việt Nam 25/11.
+A lone query `WHERE bucket_day = '2026-11-25'` **does not** return all of Nov 25 in Vietnam.
 
-### 15.2. Độ chính xác của Cassandra timestamp
+### 15.2. Precision of Cassandra `timestamp`
 
-`Instant` có nanoseconds, trong khi CQL `timestamp` dùng milliseconds. Hai giá trị:
+`Instant` holds nanoseconds while CQL `timestamp` uses milliseconds. Two values:
 
 ```text
 2026-11-25T00:00:00.123456789Z
 2026-11-25T00:00:00.123999999Z
 ```
 
-có thể cùng được lưu thành `2026-11-25T00:00:00.123Z` nếu chuẩn hóa tới milli.
+both serialize as `2026-11-25T00:00:00.123Z` once normalized to milliseconds.
 
-Vì vậy:
+Therefore:
 
-- Chuẩn hóa `eventAt` trước khi tạo key, so sánh duplicate, hoặc đặt query bounds.
-- Có `event_id` để phân biệt events khác nhau nhưng trùng milli.
-- Không dựa vào sự khác nhau ở nanoseconds để coi chúng có clustering key khác khi `event_id` cũng trùng.
-- Test cả mốc trước Unix epoch nếu nghiệp vụ có dữ liệu lịch sử.
-- Dùng cùng policy truncation/rounding ở mọi writer và read-side cursor.
+- Normalize `eventAt` before building keys, deduplicating, or constructing query bounds.
+- Keep `event_id` to distinguish distinct events sharing a millisecond.
+- Never rely on nanosecond differences to assume two events have distinct clustering keys when `event_id` also collides.
+- Test pre-Unix-epoch timestamps if your domain handles historical dates.
+- Use the exact same truncation/rounding policy across all writers and read cursors.
 
-### 15.3. Tách event time với ingestion time
+### 15.3. Separating Event Time from Ingestion Time
 
 ```text
 eventAt    = 2026-11-24T23:59:59.999Z
@@ -1310,64 +1310,64 @@ receivedAt = 2026-11-25T00:00:10.000Z
 bucketDay  = 2026-11-24
 ```
 
-Event đến muộn hơn 10 giây nhưng vẫn được ghi vào bucket UTC 24/11. Test writer trước/sau midnight rồi so `bucketDay` với `eventAt`, **không phải `receivedAt`**.
+The event arrives 10 seconds late yet still writes into UTC bucket `2026-11-24`. Test writers across midnight and verify `bucketDay` matches `eventAt`, **not `receivedAt`**.
 
-Với event được backfill sau nhiều ngày, metadata `receivedAt` là hiện tại nhưng bucket theo event time vẫn thuộc ngày lịch sử. Nếu bảng có TTL, TTL từ lúc ghi không tự khởi đầu tại `eventAt`.
+For events backfilled days later, `receivedAt` reflects today while the event-time bucket remains historical. If the table uses TTL, write-based TTL does not start at `eventAt` automatically.
 
-### 15.4. Replay không tự đồng nghĩa unique insert
+### 15.4. Replay Does Not Automatically Mean Unique Insert
 
-Cùng `eventId`, `eventAt` và routing version giúp retry nhắm đúng primary key; nhưng Cassandra `INSERT` thông thường là upsert. Nếu retry payload khác, dữ liệu có thể bị ghi đè theo write timestamp/LWW. Khi cần một ID bất biến, cần conditional insert/dedup ở tầng ingest và kiểm thử `[applied]`.
+Sharing `eventId`, `eventAt`, and routing version targets the same primary key on retry; still, ordinary Cassandra `INSERT` is an upsert. Replaying with a modified payload overwrites values via write timestamp/LWW. When an ID must stay immutable, use conditional inserts/ingest deduplication and assert `[applied]`.
 
-## 16. Chỉ số phân bố tải: đếm partition, đo replica và đo đọc
+## 16. Load Distribution Metrics: Counting Partitions, Measuring Replicas, and Measuring Reads
 
-### 16.1. Ba tầng đo lường
+### 16.1. Three Measurement Layers
 
-**Tầng ứng dụng:**
+**Application layer:**
 
-- Số event của từng tenant/sensor/UTC bucket/shard.
-- Kích thước bytes và rows của partition; write throughput trên hot key.
+- Event counts per tenant/sensor/UTC bucket/shard.
+- Partition bytes and rows; write throughput on hot keys.
 - p50/p95/p99/max events per partition.
-- Số UTC buckets × shards cần đọc mỗi business day.
+- Number of `UTC buckets × shards` read per business day.
 
-**Tầng Cassandra:**
+**Cassandra layer:**
 
-- Token assignment của toàn partition key trên ring và replica placement theo RF.
-- Node CPU, GC, disk/network, read/write latency, pending compaction.
-- Hot partitions dù dung lượng đĩa mỗi node nhìn có vẻ cân đối.
-- Tombstone scans, SSTable reads và replica timeouts.
+- Token placement of the full partition key around the ring and replica placement per RF.
+- Node CPU, GC, disk/network, read/write latency, pending compactions.
+- Hot partitions even when per-node disk usage looks balanced.
+- Tombstone scans, SSTable reads, and replica timeouts.
 
-**Tầng service:**
+**Service layer:**
 
-- In-flight driver requests, queue depth, bounded concurrency.
-- Read/write p95/p99, error rate, retry count.
-- Số subqueries một page UI, chi phí merge, memory/cursor size.
+- In-flight driver requests, queue depths, bounded concurrency.
+- Read/write p95/p99, error rates, retry counts.
+- Subqueries per UI page, merge cost, memory/cursor sizes.
 
-Không kết luận cluster cân bằng chỉ vì histogram partition trong Java đẹp; token/replica topology và RF vẫn quyết định node nào xử lý. Ngược lại, ổ đĩa các node tương tự không chứng minh không tồn tại hot key.
+Never conclude a cluster is balanced merely because a Java partition histogram looks smooth; token/replica topology and RF govern which nodes do the work. Conversely, equal disk usage across nodes does not prove no hot keys exist.
 
-### 16.2. Những phép đo nên có
+### 16.2. Metrics to Collect
 
-Từ `Map<PartitionKey, Long>` chứa số event:
+From `Map<PartitionKey, Long>` event counts:
 
 - `distinctPartitionCount`.
-- `maxPartitionEvents` và `p95/p99PartitionEvents`.
-- `max / average`, tỷ lệ event thuộc nhóm 1% partition nóng nhất.
-- Histogram từng shard của **sensor nóng nhất**.
-- Tốc độ ghi trong cửa sổ 1 phút/5 phút thay vì chỉ tổng ngày.
-- Read fan-out và p99 khi tăng shard count.
+- `maxPartitionEvents` and `p95/p99PartitionEvents`.
+- `max / average`, and share of events landing in the hottest 1% of partitions.
+- Per-shard histogram for **the hottest sensor**.
+- Write rates over 1-minute/5-minute windows instead of daily totals alone.
+- Read fan-out and p99 as shard count grows.
 
-Tăng shard giúp write phân tán nhưng cũng làm query ngày có nhiều streams phải đọc; cần kiểm tra cả hai chiều.
+More shards spread writes, while also multiplying the streams daily queries must read—measure both sides.
 
-### 16.3. Ước lượng trước khi làm benchmark
+### 16.3. Estimate Before Benchmarking
 
-Một sensor có `1.000 events/s` trong 24 giờ tạo **86.400.000 events/day**. Nếu payload trung bình khoảng 300 bytes ứng dụng, tổng payload đã hơn 25 GB/ngày **trước replication, SSTable overhead và compaction**. Đây là dấu hiệu cần cân nhắc bucket giờ và nhiều shard, không thể mặc định một partition mỗi ngày.
+One sensor at `1,000 events/s` over 24 hours produces **86,400,000 events/day**. With ~300-byte application payloads, raw payload alone exceeds 25 GB/day **before replication, SSTable overhead, and compaction**. That immediately signals the need for hourly buckets and multiple shards, rather than defaulting to one daily partition.
 
-Đây là phép tính minh họa, **không phải benchmark dung lượng Cassandra**. Các giá trị thật còn phụ thuộc compression, kiểu dữ liệu, index, RF và compaction.
+This is an illustrative calculation, **not a Cassandra storage benchmark**. Real footprints depend on compression, data types, indexes, RF, and compaction.
 
-## 17. Sinh workload lệch tải có thể tái hiện
+## 17. Generating Reproducible Skewed Workloads
 
-### 17.1. Một sensor nóng chiếm 80% lưu lượng
+### 17.1. One Hot Sensor Driving 80% of Traffic
 
-Bộ sinh dưới đây dùng ID ổn định, 100.000 events, trong đó 80.000 thuộc một sensor; phần còn lại chia cho 500 sensors.
+The generator below uses deterministic IDs across 100,000 events, with 80,000 belonging to one sensor and the rest spread across 500 sensors.
 
 ```java
 package com.example.telemetry.load;
@@ -1403,7 +1403,7 @@ public final class SkewedFixture {
 
         if (eventCount < 0 || hotPercent < 0
                 || hotPercent > 100 || shards <= 0) {
-            throw new IllegalArgumentException("Fixture sai");
+            throw new IllegalArgumentException("Invalid fixture");
         }
 
         UUID tenant = stableId("tenant-A");
@@ -1445,9 +1445,9 @@ public final class SkewedFixture {
 }
 ```
 
-Fixture này tạo skew có chủ ý; không tuyên bố nó đại diện mọi phân bố production. Dùng đầu vào thực đã ẩn danh để bổ sung những trường hợp ID có entropy không đều.
+This fixture creates intentional skew; do not claim it represents all production distributions. Supplement with anonymized real inputs for IDs with uneven entropy.
 
-### 17.2. Test hot sensor được chia qua 8 shard
+### 17.2. Testing Hot Sensor Spread Across 8 Shards
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1481,63 +1481,63 @@ class ShardDistributionTest {
 
         assertEquals(80_000L, total);
 
-        // N=8: ky vong trung binh 12,5%/shard.
-        // Nguong hoc tap rong 20%; khong phai SLO chung.
+        // N=8: expected average is 12.5%/shard.
+        // Wide learning threshold of 20%; not a general SLO.
         assertTrue(largest <= total / 5);
     }
 }
 ```
 
-Kết quả phân bố phụ thuộc input event ID và thuật toán routing; benchmark thực tế phải kiểm tra histogram và node/replica load, không chỉ một assertion với test fixture cố định.
+Distribution depends on input event IDs and routing logic; real benchmarks must inspect histograms and node/replica load rather than relying on one assertion with a fixed fixture.
 
-### 17.3. So sánh shardCount=1 và shardCount=8
+### 17.3. Comparing `shardCount=1` vs. `shardCount=8`
 
-- N=1: hot sensor có thể dồn 80.000 events vào **một partition/ngày**.
-- N=8: có thể chia hot sensor ra tối đa **tám partition/ngày**.
-- Nhưng query toàn ngày cho sensor đó phải kiểm tra tới 8 shards trên mỗi UTC bucket.
+- `N=1`: the hot sensor concentrates all 80,000 events into **one partition/day**.
+- `N=8`: splits the hot sensor across up to **eight partitions/day**.
+- However, full-day queries for that sensor must check up to 8 shards per UTC bucket.
 
-**Điều cần chứng minh:** max partition size và write p99 giảm **đồng thời** read fan-out/p99 vẫn trong budget.
+**What to prove:** max partition size and write p99 drop **while** read fan-out/p99 remain within budget.
 
-### 17.4. Các kịch bản skew khác
+### 17.4. Other Skew Scenarios
 
-1. **Hot tenant:** 1% tenants tạo 90% lưu lượng.
-2. **Midnight burst:** 50% events vào 10 phút giao ngày.
-3. **Historical backfill:** hàng triệu events về cùng bucket cũ.
-4. **Reconnect:** hàng nghìn thiết bị offline gửi dữ liệu cùng lúc.
-5. **Zone-switch:** nhiều user đổi zone, query đọc tập UTC bucket khác.
-6. **Ordered/low-entropy IDs:** hash shard có thể không phân bố như UUID ngẫu nhiên.
-7. **Read-hot sensor:** writes phân đều nhưng dashboard tập trung vào vài sensor.
-8. **Routing version rollout:** writer N=4 và N=8 cùng tồn tại.
+1. **Hot tenant:** 1% of tenants produce 90% of traffic.
+2. **Midnight burst:** 50% of events arrive in the 10 minutes around midnight.
+3. **Historical backfill:** millions of events target the same old bucket.
+4. **Reconnect:** thousands of offline devices flush buffered data simultaneously.
+5. **Zone-switch:** many users switch zones, shifting queries to different UTC buckets.
+6. **Ordered/low-entropy IDs:** shard hashes may distribute less evenly than random UUIDs.
+7. **Read-hot sensors:** writes are uniform yet dashboards hammer a few sensors.
+8. **Routing version rollout:** `N=4` and `N=8` writers coexist.
 
-Uniform random keys là **baseline**, không phải đại diện production.
+Uniform random keys are a **baseline**, not representative of production.
 
-## 18. Ma trận benchmark và kiểm soát biến
+## 18. Benchmark Matrix and Controlling Variables
 
-| Kịch bản | Biến được kiểm tra | Metric chính |
+| Scenario | Variable Under Test | Key Metrics |
 | --- | --- | --- |
-| **Uniform** | 1.000 sensors, tải đều, shard=1 | Node/replica distribution, p95/p99. |
-| **Hot sensor** | 80% writes trên một sensor | Hot partition và tail latency. |
-| **Shard comparison** | Cùng events với 1/4/8/16 shards | Max partition rows, read fan-out. |
-| **Hour bucket** | Chuyển bucket ngày sang giờ | Partition size và số query đọc ngày. |
-| **Local midnight** | Burst quanh 00:00 Việt Nam | Đúng UTC buckets/range, lỗi thiếu/đúp. |
-| **Berlin DST** | Ngày dài 23/25 giờ, gap/overlap | Ngày và event IDs trả về đúng. |
-| **Late arrival** | 10% events trễ 1 ngày, số ít trễ 30 ngày | Bucket cũ, TTL, compaction. |
-| **Replay** | Retry cùng event identity | Key/routing ổn định, không nhân đôi. |
-| **Read-heavy** | Một dashboard đọc nhiều sensors | Subqueries, paging và p99. |
-| **Failure** | Thử trên cluster nhiều replica | Timeouts, CL và recovery. |
+| **Uniform** | 1,000 sensors, even load, shard=1 | Node/replica distribution, p95/p99. |
+| **Hot sensor** | 80% writes on one sensor | Hot partition and tail latency. |
+| **Shard comparison** | Same events with 1/4/8/16 shards | Max partition rows, read fan-out. |
+| **Hour bucket** | Switch daily buckets to hourly | Partition size and daily read query counts. |
+| **Local midnight** | Burst around 00:00 Vietnam | Accurate UTC buckets/range; missing/duplicate bugs. |
+| **Berlin DST** | 23h/25h days, gaps/overlaps | Accurate dates and returned event IDs. |
+| **Late arrival** | 10% events 1 day late, a few 30 days late | Old buckets, TTL, compaction. |
+| **Replay** | Retries with same event identity | Stable keys/routing, zero duplicates. |
+| **Read-heavy** | Dashboard reading many sensors | Subqueries, paging, and p99. |
+| **Failure** | Multi-replica cluster faults | Timeouts, CL, and recovery. |
 
-### 18.1. Giữ biến nền giống nhau
+### 18.1. Keep Background Variables Constant
 
-Khi so các phương án:
+When comparing options:
 
-- Cùng `event IDs`, event time, payload sizes, tenant/sensor distribution.
-- Cùng Cassandra version, RF, local DC, CL, compression và driver config.
-- Cùng arrival rate, concurrency, timeout/retry policy.
-- Cùng phương pháp warm-up và nhiều lần đo.
-- Ghi **tỷ lệ lỗi** cùng latency: p99 thấp nhưng nhiều requests timeout không phải kết quả tốt.
-- Không dùng cluster RF=1 để suy ra latency/availability của RF=3 multi-DC.
+- Same `event IDs`, event times, payload sizes, and tenant/sensor distributions.
+- Same Cassandra version, RF, local DC, CL, compression, and driver config.
+- Same arrival rate, concurrency, and timeout/retry policies.
+- Same warm-up procedure and multiple runs.
+- Report **error rates** alongside latency: low p99 with high timeouts is not a win.
+- Never extrapolate multi-DC `RF=3` latency/availability from an `RF=1` cluster.
 
-### 18.2. Một bản ghi benchmark nên có
+### 18.2. What a Benchmark Record Should Capture
 
 ```text
 scenario_name
@@ -1559,13 +1559,13 @@ node_cpu / disk / network
 replica_read_write_latency
 ```
 
-Đo theo cửa sổ 1 phút, 5 phút và 1 giờ để không dùng tổng ngày che burst ở midnight.
+Measure in 1-minute, 5-minute, and 1-hour windows so daily averages never mask midnight bursts.
 
-## 19. Kết quả đọc đa bucket/shard: merge và paging
+## 19. Reading Across Multiple Buckets/Shards: Merging and Paging
 
-### 19.1. Thứ tự trong một partition chưa phải thứ tự toàn cục
+### 19.1. Order Inside One Partition Is Not Global Order
 
-Với clustering `event_at DESC, event_id ASC`, mỗi partition có thứ tự theo khóa. Nhưng nếu một ngày local chạm hai UTC buckets và tám shards, ứng dụng cần merge.
+With clustering `event_at DESC, event_id ASC`, each partition is sorted by key. When one local day overlaps two UTC buckets and eight shards, the app must merge.
 
 ```text
 (bucket24, shard0): 23:59Z, 23:30Z
@@ -1574,7 +1574,7 @@ Với clustering `event_at DESC, event_id ASC`, mỗi partition có thứ tự t
 (bucket25, shard1): 00:10Z, 00:02Z
 ```
 
-Đối với tập dữ liệu nhỏ, có thể sort:
+For small datasets, sorting directly works:
 
 ```java
 Comparator<TelemetryRow> newestFirst =
@@ -1583,55 +1583,55 @@ Comparator<TelemetryRow> newestFirst =
         .thenComparing(TelemetryRow::getEventId);
 ```
 
-Với dữ liệu lớn, dùng **k-way merge** với priority queue và fetch pages có giới hạn; không tải toàn bộ buckets vào RAM rồi sort.
+For larger datasets, use a **k-way merge** with a priority queue and bounded page fetches; never load entire buckets into RAM just to sort.
 
-### 19.2. Một page từ một shard không đủ global top-N
+### 19.2. One Page from One Shard Does Not Yield Global Top-N
 
-Giả sử API muốn 50 events mới nhất. Query 50 rows từ shard 0 chưa chắc đủ: shard 1 có thể chứa những events mới hơn.
+Suppose the API wants the 50 latest events. Querying 50 rows from shard 0 is not enough: shard 1 may hold newer events.
 
-Thuật toán gợi ý:
+Suggested algorithm:
 
-1. Tính UTC buckets từ ngày local.
-2. Lấy danh sách shards hợp lệ theo routing version.
-3. Mở các streams `(bucket,shard)` với concurrency bound.
-4. Giữ phần tử đầu mỗi stream theo sort key.
-5. Chọn event tiếp theo bằng priority queue.
-6. Khi current page cạn, fetch trang kế của **đúng stream**.
-7. Dừng ở N rows và lưu cursor nếu muốn tiếp tục.
-8. Nếu stream lỗi, trả error/partial result có nhãn; không âm thầm coi là đầy đủ.
+1. Compute UTC buckets from the local day.
+2. Fetch valid shards per routing version.
+3. Open `(bucket, shard)` streams with bounded concurrency.
+4. Hold each stream's head element per the sort key.
+5. Pick the next event using a priority queue.
+6. When a stream's current page empties, fetch the next page **for that exact stream**.
+7. Stop at N rows and save a cursor if continuation is required.
+8. If a stream fails, return an error or labeled partial result—never silently report it as complete.
 
-### 19.3. Cursor đa stream phức tạp hơn một paging state
+### 19.3. Multi-Stream Cursors Are More Complex Than One Paging State
 
-Paging state của Java Driver gắn với **một query cùng bind values**, không đại diện một câu hỏi đã fan-out sang nhiều partitions. API cursor cần giữ hoặc tham chiếu:
+Java Driver paging state binds to **one query and its bind values**, not a fan-out query across many partitions. An API cursor must preserve or reference:
 
 - `requestedDay`, `ZoneId`/`start/end`.
 - `tenantId`, `sensorId`, authorization context.
-- Routing version, danh sách buckets/shards.
-- Vị trí từng stream/paging state và lookahead rows chưa emit.
-- Tie-breaker của row cuối; giới hạn kích thước/tuổi thọ cursor.
-- Chữ ký hoặc storage bảo vệ token trước khi nhận lại từ client.
+- Routing version, bucket/shard list.
+- Per-stream position/paging state and buffered lookahead rows not yet emitted.
+- Tie-breaker of the last row; cursor size/lifetime caps.
+- Cryptographic signature or server-side store before accepting back from clients.
 
-Không ghép các paging-state bytes tùy ý rồi đoán một cursor chung. Nếu không thể làm an toàn, cung cấp API nhỏ hơn hoặc export job.
+Never stitch raw paging-state bytes arbitrarily to guess a combined cursor. When safe multi-stream continuation isn't feasible, narrow the API or offer an export job.
 
-### 19.4. Paging không tạo snapshot bất biến
+### 19.4. Paging Does Not Create an Immutable Snapshot
 
-Trong lúc lấy trang 2, event mới có thể được chèn vào bucket cũ, hoặc event đang đọc hết TTL. Paging state hay CL=QUORUM không biến nhiều request thành một transaction snapshot.
+While fetching page 2, new events may land in an old bucket, or already-read events may expire via TTL. Neither paging states nor `CL=QUORUM` turn multiple requests into a transactional snapshot.
 
-Hợp đồng API nên phân biệt:
+API contracts should distinguish:
 
-- **Live view**: chấp nhận thay đổi và refresh.
-- **Historical finalized view**: dùng watermark/cutoff và reconciliation.
-- **Reproducible export**: cần nguồn dữ liệu/snapshot bất biến hoặc pipeline khác.
+- **Live view**: accepts shifts and refreshes.
+- **Historical finalized view**: uses watermarks/cutoffs and reconciliation.
+- **Reproducible export**: requires an immutable dataset/snapshot or dedicated pipeline.
 
-## 20. TTL, TWCS và dữ liệu tới muộn: thêm một lớp kiểm thử
+## 20. TTL, TWCS, and Late Arrivals: Another Layer of Testing
 
-### 20.1. Event time khác thời điểm bắt đầu TTL
+### 20.1. Event Time Differs from TTL Start Time
 
-`USING TTL 604800` là **7 ngày tính từ lần ghi**, không tự dùng `event_at` làm thời điểm bắt đầu.
+`USING TTL 604800` is **7 days from write time**, not automatically from `event_at`.
 
-Ví dụ event xảy ra ngày 01/11 nhưng được backfill ngày 25/11 rồi ghi với TTL 7 ngày. Nó có thể sống đến đầu tháng 12, dù retention “7 ngày từ eventAt” đã hết trước ngày backfill.
+Suppose an event occurred on Nov 01, is backfilled on Nov 25, and is written with a 7-day TTL. It can survive into early December even though “7 days from `eventAt`” expired before the backfill.
 
-Nếu chính sách dựa trên event time, tính TTL **còn lại**:
+If policy is anchored to event time, compute **remaining** TTL:
 
 ```java
 import java.time.Duration;
@@ -1645,19 +1645,19 @@ long remainingSeconds =
     Duration.between(now, deadline).getSeconds();
 
 if (remainingSeconds <= 0) {
-    // Event da qua retention deadline:
-    // bo qua hoac dua vao luong audit theo policy.
+    // Event passed retention deadline:
+    // skip or route to audit flow per policy.
 }
 ```
 
-Production cần quy định rounding, min/max TTL, clock skew và trường hợp deadline trong tương lai quá xa. Không mặc định `default_time_to_live=2592000` giải quyết retention tính từ event time cho late writes.
+Production code must specify rounding, min/max TTL bounds, clock skew, and far-future deadlines. Never assume `default_time_to_live=2592000` handles event-time retention for late writes.
 
-### 20.2. TWCS phù hợp với workload nào?
+### 20.2. Which Workloads Fit TWCS?
 
-Với dữ liệu time-series ghi chủ yếu theo thời gian và TTL tương đối đồng nhất, `TimeWindowCompactionStrategy` (TWCS) có thể phù hợp:
+For time-series written mostly chronologically with uniform TTLs, `TimeWindowCompactionStrategy` (TWCS) can fit well:
 
 ```sql
--- CHỈ minh họa; không áp dụng lên production khi chưa đánh giá.
+-- ILLUSTRATIVE ONLY; do not apply to production without evaluation.
 ALTER TABLE learning.telemetry_by_sensor_utc_day
 WITH compaction = {
     'class': 'TimeWindowCompactionStrategy',
@@ -1666,78 +1666,78 @@ WITH compaction = {
 };
 ```
 
-Trước khi chọn, cần kiểm thử:
+Before choosing, test:
 
-- Ghi theo thời gian hay có nhiều **late/out-of-order writes**?
-- TTL đồng đều hay nhiều lớp retention khác nhau?
-- Dữ liệu cũ được backfill nhiều và thường xuyên không?
-- Kích thước partition và SSTable thực tế?
-- Tombstone scans, read amplification và compaction backlog?
-- Tỷ lệ expiry có tập trung thành peak workload không?
+- Chronological writes vs. heavy **late/out-of-order writes**?
+- Uniform TTLs vs. multiple retention tiers?
+- Frequent and heavy historical backfills?
+- Actual partition and SSTable sizes?
+- Tombstone scans, read amplification, and compaction backlogs?
+- Do expirations spike into bursty cleanup workloads?
 
-TWCS **không sửa sai bucket key**, không bảo đảm hết TTL là bytes được purge vật lý ngay, và không phải lời giải mặc định cho mọi bảng có time-series.
+TWCS **does not fix bad bucket keys**, does not guarantee physical disk drops immediately upon TTL expiry, and is not the default answer for every time-series table.
 
-### 20.3. gc_grace, replica offline và compaction
+### 20.3. `gc_grace`, Offline Replicas, and Compaction
 
-Dữ liệu hết TTL không còn là giá trị sống nhưng tombstones/SSTables có thể tồn tại tới khi đủ điều kiện dọn. `gc_grace_seconds`, repair cadence và trạng thái replicas có vai trò trong việc ngăn dữ liệu xóa bị đưa trở lại.
+TTL-expired data stops being live, yet tombstones/SSTables persist until safe cleanup. `gc_grace_seconds`, repair cadence, and replica health prevent deleted data from resurfacing.
 
-Không giảm `gc_grace_seconds` về 0 chỉ để “đo đĩa giảm nhanh”. Kiểm thử tính an toàn của replication/repair cần cluster nhiều replica cùng runbook vận hành, không chỉ một node lab.
+Never drop `gc_grace_seconds` to `0` just to “see disk drop faster”. Testing replication/repair safety requires a multi-replica cluster and operational runbooks, not a single-node lab.
 
-## 21. Consistency, asynchronous I/O và read-after-write trong test
+## 21. Consistency, Asynchronous I/O, and Read-After-Write in Tests
 
-### 21.1. Async không sửa data model
+### 21.1. Async Does Not Fix the Data Model
 
-Spring Data repository, `CassandraTemplate`, Java Driver `executeAsync` và Reactive Cassandra có cách gọi khác nhau nhưng đều tuân thủ:
+Spring Data repositories, `CassandraTemplate`, Java Driver `executeAsync`, and Reactive Cassandra expose different APIs while obeying the same fundamentals:
 
-- Partition key và token routing.
-- Replication factor, replica placement, local data center.
-- Read/write consistency level.
-- Timestamp và last-write-wins khi ghi đè.
-- LWT/optimistic locking nếu yêu cầu conditional update.
+- Partition keys and token routing.
+- Replication factor, replica placement, local datacenter.
+- Read/write consistency levels.
+- Timestamps and last-write-wins on overwrites.
+- LWT/optimistic locking when conditional updates are needed.
 - Paging, read amplification, tombstones.
-- Timeout/retry và idempotency của mutation.
+- Timeouts/retries and mutation idempotency.
 
-Chuyển từ `execute` sang `executeAsync` có thể giảm số thread application bị giữ khi chờ I/O; nó **không làm một hot partition thành lạnh**.
+Switching from `execute` to `executeAsync` frees application threads waiting on I/O; **it never cools down a hot partition**.
 
-### 21.2. Read-after-write cần đúng thứ tự và đúng key
+### 21.2. Read-After-Write Requires the Right Order and Keys
 
-Nếu test “ghi xong đọc thấy event”, các bước tối thiểu:
+When testing “write then read back the event”, minimum steps:
 
-1. Đợi thao tác ghi báo **thành công** theo contract của client.
-2. Bind **đúng cùng partition key và clustering key** khi đọc.
-3. Chọn CL theo mục tiêu. Với RF=3 trong một DC, read/write `LOCAL_QUORUM` có quorum overlap trong các điều kiện bình thường.
-4. Xem xét concurrent writers, write timestamps và khả năng cùng event ID bị ghi nội dung khác.
-5. Trong multi-DC, không suy diễn hai `LOCAL_QUORUM` ở hai DC khác nhau có cùng tính chất như quorum giao nhau trong một DC.
-6. Nếu đọc không thấy row, kiểm tra timezone/bucket/shard trước khi cho rằng Cassandra đã mất dữ liệu.
+1. Wait for the write to report **success** per client contract.
+2. Bind the **exact same partition key and clustering key** when reading.
+3. Choose CL to match goals. With `RF=3` in one DC, `LOCAL_QUORUM` reads and writes overlap under normal conditions.
+4. Watch for concurrent writers, write timestamps, and same-event-ID payload overwrites.
+5. In multi-DC setups, never assume `LOCAL_QUORUM` in two different DCs provides single-DC quorum overlap.
+6. If a row is missing on read, check timezone/bucket/shard before blaming Cassandra for data loss.
 
-**Thất bại do sai khóa** có thể trông rất giống “eventual consistency” nếu application ghi vào UTC bucket 24/11 nhưng reader tìm bucket 25/11.
+**A wrong-key bug** looks uncannily like “eventual consistency” when the writer puts an event in UTC bucket Nov 24 and the reader queries bucket Nov 25.
 
-### 21.3. Timeout không chứng minh rollback
+### 21.3. Timeouts Do Not Prove Rollback
 
-Nếu write timeout, một số replica có thể đã nhận mutation. Retry phải dùng event ID, eventAt và routing version ổn định; nếu upsert với timestamp/TTL khác, vẫn có thể thay giá trị.
+If a write times out, some replicas may still have applied the mutation. Retries must reuse stable event IDs, `eventAt`, and routing versions; upserting with a different timestamp/TTL can still alter values.
 
-Nếu cần một event ID chỉ chấp nhận một nội dung bất biến, thiết kế conditional insert/dedup phù hợp và test `[applied]`. Không đánh đồng với Cassandra counter increment: `total=total+1` không idempotent.
+When an event ID must accept only one immutable payload, design conditional inserts/deduplication and assert `[applied]`. Never confuse this with Cassandra counter increments: `total=total+1` is not idempotent.
 
-## 22. Integration test trên Cassandra thật
+## 22. Integration Tests Against Real Cassandra
 
-### 22.1. Setup và cách kiểm chứng
+### 22.1. Setup and Verification
 
-Dùng keyspace/container hoặc cluster thử nghiệm được phép, với schema phần 3.
+Use an authorized test keyspace/container or cluster with the schema from Section 3.
 
-1. Chuẩn bị ID riêng cho test run, tránh đè lên dữ liệu nhóm khác.
-2. Ghi event qua **cùng routing policy** như production.
-3. Đọc lại theo đủ partition key, không dùng `ALLOW FILTERING` làm đường tắt.
-4. So sánh **tập event IDs**, eventAt và giá trị, không chỉ số đếm.
-5. Đọc tất cả shards đúng một lần và kiểm tra merge ordering.
-6. Kiểm tra hai ngày local liền kề: một event tại boundary chỉ thuộc **một ngày**.
-7. So cùng event qua hai ZoneId có `bucket_day` đã lưu không đổi.
-8. Kiểm tra cùng eventAt milli nhưng event IDs khác nhau.
-9. Ghi lại CL, error types, request timeouts.
-10. Dọn fixture theo quy trình được phép, không chạy DELETE hàng loạt trên bảng production.
+1. Use isolated IDs per test run so concurrent suites do not collide.
+2. Write events through **the exact same routing policy** as production.
+3. Read back with full partition keys, never taking `ALLOW FILTERING` shortcuts.
+4. Compare **sets of event IDs**, `eventAt`, and values—not just row counts.
+5. Read every shard once and verify merge ordering.
+6. Test two adjacent local days: a boundary event belongs to **exactly one day**.
+7. Verify the same event across two `ZoneId`s keeps its stored `bucket_day` unchanged.
+8. Test same-millisecond `eventAt` with distinct event IDs.
+9. Log CL, error classes, and request timeouts.
+10. Clean up fixtures through authorized procedures; never run bulk `DELETE`s on production tables.
 
-### 22.2. Mẫu test expected IDs ở local midnight
+### 22.2. Expected-ID Test Pattern at Local Midnight
 
-Chuẩn bị cùng sensor, các IDs A/B/C/D:
+Prepare events A/B/C/D for the same sensor:
 
 ```text
 A = 2026-11-24T16:59:59.999Z
@@ -1746,125 +1746,125 @@ C = 2026-11-25T16:59:59.999Z
 D = 2026-11-25T17:00:00.000Z
 ```
 
-Khi query ngày 25/11/2026 theo `Asia/Ho_Chi_Minh`, kết quả phải chứa **đúng B và C**, không chứa A hoặc D. Test này bắt được:
+When querying `2026-11-25` in `Asia/Ho_Chi_Minh`, the result must contain **exactly B and C**, excluding A and D. This test catches:
 
-- Dùng UTC day thay cho local business day.
-- Bỏ bucket UTC đầu hoặc cuối.
-- Dùng `<= endExclusive`.
-- Mất precision milliseconds.
-- Merge bị duplicate hoặc thiếu shard.
+- Using UTC date instead of local business date.
+- Omitting the first or last UTC bucket.
+- Using `<= endExclusive`.
+- Losing millisecond precision.
+- Duplicates in merges or missing shards.
 
-### 22.3. Test routing policy khi thay shardCount
+### 22.3. Testing Routing Policy When Changing `shardCount`
 
-Tạo hai cấu hình writer N=4 và N=8, cùng `eventId`. Với một số event IDs, hai cấu hình có thể sinh shard khác nhau. Test phải xác định:
+Configure two writer settings `N=4` and `N=8` with the same `eventId`. For some event IDs, the two settings produce different shards. Tests must verify:
 
-- Policy version nào hợp lệ khi ghi sự kiện cũ?
-- Cùng ID bị replay sau upgrade đi đâu?
-- Reader biết quét shards của phiên bản nào?
-- Migration làm sao để không bỏ sót/nhân đôi dữ liệu?
-- Rollback có thể kích hoạt lại writer cũ không?
+- Which policy version applies to older events?
+- Where does the same ID route if replayed post-upgrade?
+- How do readers know which version's shards to scan?
+- How does migration avoid missing or duplicating data?
+- Can a rollback re-enable the old writer safely?
 
-Không che lỗi bằng cách quét toàn bảng hoặc bật `ALLOW FILTERING`.
+Never mask bugs with full-table scans or `ALLOW FILTERING`.
 
-### 22.4. RF=1 chỉ đủ cho test chức năng
+### 22.4. `RF=1` Suffices Only for Functional Tests
 
-Lab một node chứng minh được **CQL, codec, routing, query boundaries, integration logic**. Nó không chứng minh replication safety, CL availability hay node load balance ở RF=3.
+A single-node lab proves **CQL, codecs, routing, query boundaries, and integration logic**. It does not prove replication safety, CL availability, or node load balance under `RF=3`.
 
-Fault-injection như dừng node hoặc thay routing topology chỉ thực hiện trong **cluster lab** phù hợp và được phép.
+Fault injection like stopping nodes or altering topologies must only run inside an **authorized lab cluster**.
 
-## 23. Kế hoạch test theo bốn giai đoạn
+## 23. Four-Phase Test Plan
 
-### Giai đoạn A — Baseline
+### Phase A — Baseline
 
-- Workload đều trên nhiều sensors.
-- Đo write/read p50/p95/p99, throughput, error rate.
-- Đo partition histogram, size, số row và token/replica load.
-- Đảm bảo fixture tái lập bằng event IDs ổn định.
-- Kiểm tra một query local day thực sự lấy đủ UTC buckets.
+- Uniform load across many sensors.
+- Measure write/read p50/p95/p99, throughput, error rates.
+- Measure partition histograms, sizes, row counts, and token/replica load.
+- Keep fixtures reproducible with deterministic event IDs.
+- Verify a local-day query reads all overlapping UTC buckets.
 
-### Giai đoạn B — Hot partitions và read fan-out
+### Phase B — Hot Partitions and Read Fan-Out
 
-- Chạy cùng tải skew 80% một sensor với shard 1/4/8/16.
-- So bucket ngày với bucket giờ.
-- Đo max partition size, write p99, CPU/network của replica.
-- Đo số subqueries, memory/cursor và read p99.
-- Thêm midnight bursts, reconnect/backfill.
+- Run 80% single-sensor skew with `shard = 1/4/8/16`.
+- Compare daily vs. hourly buckets.
+- Measure max partition size, write p99, replica CPU/network.
+- Measure subquery counts, memory/cursors, and read p99.
+- Add midnight bursts and reconnect/backfill waves.
 
-### Giai đoạn C — Tính đúng lịch và timezone
+### Phase C — Calendar and Timezone Correctness
 
-- Test ngày Việt Nam giao hai UTC days.
-- Test Berlin 23h/25h, gap và overlap.
-- Test UTC midnight và mốc trước/sau local midnight 1 ms.
-- Đổi profile ZoneId, rồi query lại cùng event.
-- Đổi zone giữa page 1/page 2: cursor cũ phải giữ policy hoặc bị yêu cầu restart.
-- Test input OffsetDateTime, timestamp nano và event tới muộn.
-- Regression khi nâng JDK/tzdb nếu có yêu cầu báo cáo lịch sử.
+- Test Vietnam day crossing two UTC days.
+- Test Berlin 23h/25h days, gaps, and overlaps.
+- Test UTC midnight and ±1 ms around local midnight.
+- Change profile `ZoneId` and re-query the same events.
+- Change zone between page 1 and page 2: old cursor must preserve policy or require restart.
+- Test `OffsetDateTime` inputs, nanosecond timestamps, and late arrivals.
+- Run regressions on JDK/`tzdb` upgrades if historical reporting requires reproducibility.
 
-### Giai đoạn D — Recovery và vận hành
+### Phase D — Recovery and Operations
 
-- Gây timeout/network fault **trong môi trường được phép**.
-- Kiểm tra retry giữ nguyên eventId/eventAt/shard version.
-- Test một shard query timeout giữa fan-out.
-- Test CL/RF và replica failure trên cluster thật sự có nhiều replicas.
-- Test TTL, tombstone và compaction với late data.
-- Kiểm tra backpressure/quota khi fan-out vượt budget.
+- Inject timeouts/network faults **in an authorized environment**.
+- Verify retries preserve `eventId`/`eventAt`/shard version.
+- Test one shard timing out mid-fan-out.
+- Test CL/RF and replica failures on a true multi-replica cluster.
+- Test TTL, tombstones, and compaction with late data.
+- Verify backpressure/quotas when fan-out exceeds budget.
 
-### Tiêu chí chấp nhận
+### Acceptance Criteria
 
-| Nhóm | Điều kiện cần chứng minh | Phương pháp |
+| Category | Condition to Prove | Method |
 | --- | --- | --- |
-| **Đúng ngày** | Không thiếu/trùng IDs ở UTC/local midnight và DST fixtures. | So set expected theo `[start,end)`. |
-| **Ổn định routing** | Cùng ID/Instant/policy luôn về cùng key. | Golden vectors qua nhiều writer/versions. |
-| **Shard skew** | Hot sensor không vượt ngưỡng đã review. | Per-shard histogram, benchmark. |
-| **Partition size** | p99/max dưới budget vận hành. | Sampling + Cassandra metrics. |
-| **Read fan-out** | Query count và memory nằm trong budget. | Trace API và merge/cursor tests. |
-| **Latency** | p95/p99 dưới SLO với error rate được chấp thuận. | Load test nhiều lần. |
-| **Recovery** | Timeout không bị hiểu rollback; replay đúng key. | Fault-injection + đối soát. |
-| **Consistency** | CL/RF thực tế theo yêu cầu khả dụng. | Integration multi-node. |
+| **Correct dates** | No missing/duplicate IDs on UTC/local midnight and DST fixtures. | Compare expected sets over `[start,end)`. |
+| **Stable routing** | Same ID/`Instant`/policy always maps to the same key. | Golden vectors across writers/versions. |
+| **Shard skew** | Hot sensor stays within reviewed thresholds. | Per-shard histograms, benchmarks. |
+| **Partition size** | p99/max under operational budget. | Sampling + Cassandra metrics. |
+| **Read fan-out** | Query counts and memory stay within budget. | API tracing + merge/cursor tests. |
+| **Latency** | p95/p99 under SLO at acceptable error rate. | Repeated load tests. |
+| **Recovery** | Timeouts not mistaken for rollback; replays reuse keys. | Fault injection + reconciliation. |
+| **Consistency** | Real CL/RF meets availability needs. | Multi-node integration tests. |
 
-**Không tự gán** p99=100ms hay max partition=100MB làm một “ngưỡng Cassandra” áp dụng chung; chọn từ SLO, cluster và workload thực tế.
+**Never treat** `p99=100ms` or `max partition=100MB` as universal “Cassandra limits”; derive thresholds from actual SLOs, clusters, and workloads.
 
-## 24. Bảng lỗi và quy trình chẩn đoán
+## 24. Troubleshooting Table and Diagnostic Flow
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Event 00:30 Việt Nam bị thiếu | Query chỉ đọc UTC bucket ngày 25, bỏ ngày 24. | Planner với ZoneId, đủ UTC dates. |
-| Event cuối ngày biến mất | Dùng `<=23:59:59`, bỏ millisecond. | Khoảng `[start,end)`. |
-| Event xuất hiện ở hai ngày | Dùng `<=end` và `>=nextStart`. | Kiểm tra end-exclusive. |
-| Berlin thiếu một giờ ở DST | Cộng 24h thay vì next local midnight. | JUnit 23h/25h. |
-| Hai events 02:30 bị gộp | Không lưu offset/Instant, dedup theo local string. | `ZoneRules.getValidOffsets`. |
-| Đổi zone làm paging lỗi | Cursor không gắn với query zone/window. | Snapshot params hoặc restart. |
-| Pods ghi sai bucket | Dùng `systemDefault`/`LocalDate.now`. | Routing từ eventAt UTC. |
-| Sensor nóng làm write timeout | Một partition/day quá lớn/hot. | Hot-key test, shard/hour bucket. |
-| Shards nhiều nhưng read chậm | Fan-out và merge/paging overhead. | Subquery metrics, giới hạn concurrency. |
-| Replay thành row mới | EventAt/ID/shardCount bị đổi. | Stable ID và routing version. |
-| Hai events cùng ms mất một | Clustering chỉ dựa timestamp. | Thêm event ID, chuẩn milli. |
-| Late event bị ghi vào hôm nay | Dùng receivedAt thay eventAt. | Backfill/midnight test. |
-| Query chậm dù async | Tombstones, partition scan, CL/replica. | Cassandra-side metrics. |
-| Read-after-write thiếu event | Sai key, CL, timestamp cạnh tranh. | So bucket/shard trước, rồi replica. |
-| TTL hết mà dung lượng chưa giảm | Tombstone/compaction chưa purge. | Grace, repair, TWCS và backups. |
-| Benchmark đều nhưng production lệch | Fixture chỉ random uniform. | Hot tenant/sensor/burst tests. |
+| 00:30 Vietnam event missing | Query reads only UTC bucket 25, skipping 24. | Planner with `ZoneId`, all UTC dates. |
+| End-of-day event vanishes | Using `<=23:59:59`, dropping milliseconds. | Half-open `[start,end)`. |
+| Event appears in two days | Using `<=end` and `>=nextStart`. | Enforce exclusive end. |
+| Berlin query misses an hour on DST | Adding 24h instead of next local midnight. | 23h/25h JUnit tests. |
+| Two `02:30` events collapsed | Dropped offset/`Instant`, deduped by local string. | `ZoneRules.getValidOffsets`. |
+| Zone switch breaks paging | Cursor omits query zone/window. | Snapshot params or restart. |
+| Pods write to wrong buckets | Using `systemDefault`/`LocalDate.now`. | Route from UTC `eventAt`. |
+| Hot sensor causes write timeouts | Single partition/day too large/hot. | Hot-key test, shards/hourly buckets. |
+| Many shards slow down reads | Fan-out and merge/paging overhead. | Subquery metrics, concurrency caps. |
+| Replay creates a new row | `eventAt`/ID/`shardCount` changed. | Stable IDs and routing versions. |
+| Same-ms pair loses one event | Clustering uses only timestamp. | Add event ID, normalize ms. |
+| Late event lands in today's bucket | Used `receivedAt` instead of `eventAt`. | Backfill/midnight tests. |
+| Queries slow despite async | Tombstones, partition scans, CL/replicas. | Cassandra-side metrics. |
+| Read-after-write misses event | Wrong key, CL, competing timestamps. | Check bucket/shard first, then replicas. |
+| TTL expired yet disk unchanged | Tombstones/compaction haven't purged yet. | Grace, repairs, TWCS, and backups. |
+| Benchmark balanced, production skewed | Fixture used uniform random keys. | Hot tenant/sensor/burst tests. |
 
 ```mermaid
 flowchart TD
-    A["Read thiếu event hoặc tải lệch"] --> B{"Đúng Instant và milli precision?"}
-    B -->|"Không"| C["Chuẩn hóa event time / offset / identity"]
-    B -->|"Có"| D{"UTC bucket và shard ổn định?"}
-    D -->|"Không"| E["Sửa routing, ZoneId, shard policy"]
-    D -->|"Có"| F{"Query chọn đủ UTC buckets/shards?"}
-    F -->|"Không"| G["Sửa [start,end), fan-out, cursor"]
-    F -->|"Có"| H{"Paging/merge/CL có đúng?"}
-    H -->|"Không"| I["Sửa keyset, ordering, error handling"]
-    H -->|"Có"| J["Đo hot partitions, replica load,<br/>tombstones, timeout và p99"]
+    A["Read misses events or load is skewed"] --> B{"Accurate Instant and ms precision?"}
+    B -->|"No"| C["Normalize event time / offset / identity"]
+    B -->|"Yes"| D{"UTC bucket and shard deterministic?"}
+    D -->|"No"| E["Fix routing, ZoneId, shard policy"]
+    D -->|"Yes"| F{"Query covers all UTC buckets/shards?"}
+    F -->|"No"| G["Fix [start,end), fan-out, cursor"]
+    F -->|"Yes"| H{"Paging/merge/CL correct?"}
+    H -->|"No"| I["Fix keyset, ordering, error handling"]
+    H -->|"Yes"| J["Measure hot partitions, replica load,<br/>tombstones, timeouts, and p99"]
 ```
 
-Khi debug production, ghi log correlation ID, bucket UTC, shard, ZoneId và query fingerprint **theo chính sách bảo mật**. Không log nguyên payload, tenant PII hoặc token xác thực.
+When debugging production, log correlation IDs, UTC buckets, shards, `ZoneId`, and query fingerprints **per security policy**. Never log raw payloads, tenant PII, or auth tokens.
 
-## 25. Bài tập thực hành
+## 25. Practice Exercises
 
-### Bài A — Một ngày Việt Nam, hai UTC buckets
+### Exercise A — One Vietnam Day, Two UTC Buckets
 
-Cho:
+Given:
 
 ```text
 E1: 2026-11-24T16:59:59.999Z
@@ -1874,80 +1874,80 @@ E4: 2026-11-25T16:59:59.999Z
 E5: 2026-11-25T17:00:00.000Z
 ```
 
-Yêu cầu tính `bucket_day` UTC, liệt kê event ngày 25/11 tại Việt Nam và vẽ subqueries khi shardCount=4.
+Compute UTC `bucket_day`, list events on Nov 25 in Vietnam, and sketch the subqueries when `shardCount=4`.
 
-**Đáp án kỳ vọng:** E2, E3, E4; E1 và E5 nằm ngoài khoảng.
+**Expected answer:** E2, E3, E4; E1 and E5 fall outside the range.
 
-### Bài B — Berlin DST
+### Exercise B — Berlin DST
 
-Viết JUnit xác nhận:
+Write JUnit tests confirming:
 
-- Ngày 29/03/2026 dài 23 giờ.
-- Ngày 25/10/2026 dài 25 giờ.
-- `02:30` mùa xuân không tồn tại.
-- `02:30` mùa thu có hai offsets.
-- Cả hai Instants `02:30` mùa thu thuộc query ngày 25/10.
+- 2026-03-29 is 23 hours long.
+- 2026-10-25 is 25 hours long.
+- Spring `02:30` does not exist.
+- Autumn `02:30` has two valid offsets.
+- Both autumn `02:30` `Instant`s appear in the Oct 25 query.
 
-### Bài C — Shard hot sensor
+### Exercise C — Sharding a Hot Sensor
 
-Dùng `SkewedFixture.build(100_000,80,N)` với N=1/4/8/16. Đo max rows/partition, p95/p99 distribution, số subqueries đọc ngày local và giải thích vì sao phải đo token/replica metrics.
+Run `SkewedFixture.build(100_000, 80, N)` for `N=1/4/8/16`. Measure max rows/partition, p95/p99 distribution, local-day read subqueries, and explain why token/replica metrics must still be measured.
 
-### Bài D — Đổi profile timezone
+### Exercise D — Profile Timezone Change
 
-Một event `2026-11-25T02:00Z` thuộc ngày 25 ở Việt Nam và ngày 24 ở Los Angeles. Thiết kế API cursor giữ query identity khi user đổi zone giữa hai trang.
+An event `2026-11-25T02:00Z` falls on Nov 25 in Vietnam and Nov 24 in Los Angeles. Design an API cursor preserving query identity when the user switches zones between two pages.
 
-### Bài E — Late event/TTL
+### Exercise E — Late Event / TTL
 
-Event xảy ra ngày 01/11 nhưng được nhập ngày 25/11. Thiết kế retention **7 ngày kể từ event time**, tính TTL còn lại và quyết định xử lý khi đã hết hạn. Không đặt TTL cố định 7 ngày cho mọi backfill.
+An event occurred on Nov 01 and is ingested on Nov 25. Design retention of **7 days from event time**, compute remaining TTL, and decide how to handle expired records. Never apply a fixed 7-day TTL to all backfills.
 
-### Bài F — Paging đa stream
+### Exercise F — Multi-Stream Paging
 
-Có 2 UTC buckets × 8 shards, mỗi stream có 100 events; API cần 50 newest.
+There are 2 UTC buckets × 8 shards, each stream holding 100 events; the API needs the 50 newest.
 
-1. Mô tả k-way merge không tải tất cả vào RAM.
-2. Thiết kế cursor lưu vị trí từng stream và query identity.
-3. Test hai event cùng milli khác ID.
-4. Test insert giữa page 1 và page 2.
-5. Test timeout một shard không được biến thành “đủ dữ liệu”.
+1. Describe a k-way merge without loading everything into RAM.
+2. Design a cursor storing per-stream positions and query identity.
+3. Test two events sharing a millisecond with distinct IDs.
+4. Test an insert arriving between page 1 and page 2.
+5. Test one shard timing out without reporting “complete data”.
 
-## 26. Checklist trước khi triển khai
+## 26. Pre-Deployment Checklist
 
-- [ ] Đã định nghĩa `eventAt` là Instant của sự kiện, khác `receivedAt`.
-- [ ] UTC bucket luôn từ eventAt/UTC, không dùng default timezone của server.
-- [ ] Business day dùng `ZoneId` tường minh và khoảng `[start,end)`.
-- [ ] Test đủ UTC/local midnight và event cách boundary 1 ms.
-- [ ] Test DST 23h/25h cùng local time gap/overlap.
-- [ ] Đầu vào local datetime thiếu offset được xử lý theo policy rõ.
-- [ ] `Instant` được chuẩn hóa phù hợp CQL timestamp mili giây.
-- [ ] Partition key gồm tenant/sensor/bucket/shard và clustering eventAt/eventId.
-- [ ] Bucket size/shardCount dựa trên workload skewed, không chỉ đều ngẫu nhiên.
-- [ ] Shard routing ổn định khi retry và có version/migration.
-- [ ] Query chọn đúng toàn bộ UTC buckets và shards, không `ALLOW FILTERING`.
-- [ ] Read fan-out, page size, memory và concurrency đều có trần.
-- [ ] Cursor gắn với ZoneId, start/end và routing policy.
-- [ ] Merge theo ordering toàn cục có event ID tie-breaker.
-- [ ] Không hứa snapshot bất biến trên nhiều pages khi ghi/TTL còn diễn ra.
-- [ ] Spring Data/driver/ingest jobs dùng **cùng routing helper**.
-- [ ] Test replay/late writes/backfill/TTL và consistency level.
-- [ ] Có node/replica metrics ngoài partition histogram ứng dụng.
-- [ ] Load test bao gồm hot tenant, hot sensor, midnight burst, reconnect/backfill.
-- [ ] Giữ CQL/CL/RF/payload/concurrency đồng nhất khi benchmark.
-- [ ] Có p95/p99 SLO và guardrails partition size/fan-out do vận hành review.
-- [ ] Đánh giá TWCS, tombstone, repair/backup trước khi sửa production.
-- [ ] Thay đổi ZoneId/tzdb có regression test và chính sách lịch sử.
-- [ ] Authorization tenant và logging/PII được kiểm soát.
+- [ ] Defined `eventAt` as the event's `Instant`, separate from `receivedAt`.
+- [ ] UTC buckets always derive from `eventAt`/UTC, never server default timezone.
+- [ ] Business days use explicit `ZoneId` and half-open `[start,end)` intervals.
+- [ ] Tested UTC/local midnight boundaries and events ±1 ms from edges.
+- [ ] Tested 23h/25h DST days plus local-time gaps/overlaps.
+- [ ] Offsetless local-datetime inputs handled under an explicit policy.
+- [ ] `Instant` values normalized to CQL millisecond precision.
+- [ ] Partition keys combine tenant/sensor/bucket/shard with `eventAt`/`eventId` clustering.
+- [ ] Bucket sizes/`shardCount` chosen from skewed workloads, not uniform random alone.
+- [ ] Shard routing is deterministic across retries and versioned for migrations.
+- [ ] Queries select all required UTC buckets and shards without `ALLOW FILTERING`.
+- [ ] Read fan-out, page sizes, memory, and concurrency are bounded.
+- [ ] Cursors bind `ZoneId`, `start/end`, and routing policy.
+- [ ] Merges follow global ordering with event ID tie-breakers.
+- [ ] Never promise immutable snapshots across pages while writes/TTLs run.
+- [ ] Spring Data, driver code, and ingest jobs share **the exact same routing helper**.
+- [ ] Tested replays, late writes, backfills, TTLs, and consistency levels.
+- [ ] Node/replica metrics collected alongside application partition histograms.
+- [ ] Load tests include hot tenants, hot sensors, midnight bursts, and reconnects/backfills.
+- [ ] Kept CQL/CL/RF/payloads/concurrency identical across benchmark runs.
+- [ ] p95/p99 SLOs and partition-size/fan-out guardrails reviewed with operations.
+- [ ] Evaluated TWCS, tombstones, and repairs/backups before modifying production.
+- [ ] `ZoneId`/`tzdb` upgrades covered by regression tests and historical policies.
+- [ ] Tenant authorization and PII-safe logging enforced.
 
-## 27. Tài liệu tham khảo
+## 27. References
 
-Khi triển khai, tra **phiên bản** đang sử dụng:
+When implementing, check **your exact target versions**:
 
-- [Spring Data Cassandra Reference](https://docs.spring.io/spring-data/cassandra/reference/) — entity mapping, repository, CassandraTemplate, CQL và paging.
-- [Apache Cassandra CQL DDL](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/ddl.html) — partition/clustering keys, `date`/`timestamp` và table options.
+- [Spring Data Cassandra Reference](https://docs.spring.io/spring-data/cassandra/reference/) — entity mapping, repositories, `CassandraTemplate`, CQL, and paging.
+- [Apache Cassandra CQL DDL](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/ddl.html) — partition/clustering keys, `date`/`timestamp`, and table options.
 - [Apache Cassandra CQL DML](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/dml.html) — queries, ranges, TTL, conditional mutations.
 - [Apache Cassandra Architecture](https://cassandra.apache.org/doc/latest/cassandra/architecture/overview.html) — partitioning, replication, consistency.
 - [Apache Cassandra Compaction](https://cassandra.apache.org/doc/latest/cassandra/managing/operating/compaction/index.html) — tombstone lifecycle, TWCS.
-- [Java ZoneId API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/ZoneId.html) — vùng múi giờ và lịch offset.
-- [Java LocalDate API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/LocalDate.html) — ngày lịch và start-of-day.
-- [Java Driver 4.x](https://apache.github.io/cassandra-java-driver/) — prepared statements, async paging và client metrics.
+- [Java ZoneId API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/ZoneId.html) — timezone regions and offset rules.
+- [Java LocalDate API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/LocalDate.html) — calendar dates and start-of-day.
+- [Java Driver 4.x](https://apache.github.io/cassandra-java-driver/) — prepared statements, async paging, and client metrics.
 
-**Kết luận:** Kiểm thử time-series trên Spring Data Cassandra phải chứng minh đồng thời **đúng về lịch** và **đủ khả năng chịu tải**. Giữ `Instant` và UTC bucket ổn định, dùng `ZoneId` để tính khoảng ngày nửa mở, kiểm thử DST 23/25 giờ và cả hai đầu ranh giới mili giây. Với sensor nóng, tạo workload lệch tải, so các bucket/shards bằng partition histogram **và** node/replica metrics. Khi dữ liệu có thể đến muộn, replay, hết TTL hoặc được đọc qua nhiều trang, cần kiểm thử routing version, idempotency, consistency, merge/cursor và đối soát.
+**Conclusion:** Testing time-series in Spring Data Cassandra must prove both **calendar correctness** and **load resilience**. Keep `Instant` and UTC buckets stable, use `ZoneId` to build half-open day intervals, and test 23/25-hour DST days plus millisecond bounds on both ends. For hot sensors, generate skewed workloads and compare buckets/shards via both partition histograms **and** node/replica metrics. Whenever data can arrive late, replay, expire via TTL, or paginate across streams, test routing versions, idempotency, consistency, merges/cursors, and reconciliation.

@@ -1,22 +1,22 @@
-# Tạo Catalog bean bằng Java builder
+# Creating a Catalog bean with Java builders
 
-Catalog là danh mục mà service broker công bố cho nền tảng tiêu thụ dịch vụ. Catalog cho biết broker cung cấp những service nào, mỗi service có các plan nào, service có hỗ trợ binding hay không và một số khả năng khác mà nền tảng cần biết trước khi yêu cầu cấp phát tài nguyên. Trong Spring Cloud Open Service Broker, ứng dụng có thể xây dựng mô hình `Catalog`, `ServiceDefinition` và `Plan` bằng Java builder rồi cung cấp catalog đó qua `CatalogService`.
+The catalog is the directory that a service broker publishes to a service-consuming platform. The catalog informs the platform which services the broker provides, what plans each service has, whether a service supports binding, and several other capabilities the platform needs to know before requesting resource provisioning. In Spring Cloud Open Service Broker, an application can build `Catalog`, `ServiceDefinition`, and `Plan` models using Java builders and expose that catalog via `CatalogService`.
 
-Với module `SPRING_CLOUD_SERVICE_BROKER`, catalog là hợp đồng công khai giữa broker và nền tảng như Cloud Foundry hoặc một nền tảng tương thích OSB. Catalog cần phản ánh đúng năng lực mà broker thực sự triển khai. Nếu khai báo một plan hoặc capability mà backend không thể thực hiện, nền tảng có thể gửi các thao tác hợp lệ theo catalog nhưng broker lại không xử lý được ở bước provision, update hoặc binding.
+With the `SPRING_CLOUD_SERVICE_BROKER` module, the catalog serves as the public contract between the broker and a platform such as Cloud Foundry or an OSB-compatible platform. The catalog must accurately reflect the capabilities the broker actually implements. If you declare a plan or capability that the backend cannot execute, the platform may send requests that are valid according to the catalog but fail during provision, update, or binding in the broker.
 
-## 1. Catalog, service definition và plan
+## 1. Catalog, service definition, and plan
 
-OSB API biểu diễn danh mục theo ba cấp chính:
+The OSB API represents the catalog at three primary levels:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| `Catalog` | Tập hợp các service mà broker công bố | Danh mục của broker quản lý database và object storage |
-| `ServiceDefinition` | Một loại dịch vụ có định danh và các capability | PostgreSQL Database, Redis Cache |
-| `Plan` | Một cấu hình hoặc cấp dịch vụ cụ thể thuộc service | Basic, Standard, High Availability |
+| `Catalog` | Collection of services published by the broker | Catalog of a broker managing databases and object storage |
+| `ServiceDefinition` | A service type with an identifier and capabilities | PostgreSQL Database, Redis Cache |
+| `Plan` | A specific configuration or service tier belonging to a service | Basic, Standard, High Availability |
 
-Một service definition thường có các thông tin như `id`, `name`, `description`, `bindable`, `plans`, `tags`, `metadata`, `requires` và những capability liên quan. Mỗi plan có định danh, tên, mô tả, thuộc tính `free` và metadata riêng. Những trường này giúp nền tảng hiển thị lựa chọn cho người dùng và biết các thao tác nào được broker hỗ trợ.
+A service definition typically includes details such as `id`, `name`, `description`, `bindable`, `plans`, `tags`, `metadata`, `requires`, and related capabilities. Each plan has its own identifier, name, description, `free` attribute, and metadata. These fields help the platform display options to users and determine which operations the broker supports.
 
-Ví dụ một catalog có thể được tổ chức như sau:
+For example, a catalog can be structured as follows:
 
 ```text
 Catalog
@@ -31,26 +31,26 @@ Catalog
         └── imageUrl
 ```
 
-`Catalog` không phải nơi lưu trạng thái của từng instance. Nó mô tả những lựa chọn mà broker có thể cung cấp. Trạng thái instance, binding và operation được quản lý ở các thành phần vòng đời riêng. Khi một người dùng chọn service và plan, nền tảng gửi các ID tương ứng trong request provision; broker dùng những ID ổn định đó để xác định cấu hình cần cấp phát.
+`Catalog` is not where the state of individual instances is stored. It describes the offerings the broker can provide. Instance, binding, and operation states are managed in separate lifecycle components. When a user selects a service and a plan, the platform sends the corresponding IDs in the provision request; the broker uses those stable IDs to determine which configuration to allocate.
 
-## 2. Vì sao dùng Java builder
+## 2. Why use Java builders
 
-Builder giúp cấu tạo mô hình lồng nhau mà không phải gọi constructor dài với nhiều tham số. Mỗi đối tượng thể hiện rõ thuộc tính đang cấu hình, và `build()` tạo ra đối tượng hoàn chỉnh để đưa vào catalog.
+Builders allow constructing nested models without calling long constructors with many parameters. Each object clearly shows the properties being configured, and `build()` produces the finished object to place into the catalog.
 
-Một cách tổ chức điển hình là:
+A typical organization is:
 
-1. Tạo từng `Plan` với ID, tên, mô tả và metadata.
-2. Gom các plan vào một `ServiceDefinition`.
-3. Gom các service definition vào `Catalog`.
-4. Đăng ký `Catalog` và `CatalogService` trong Spring application context.
+1. Create each `Plan` with its ID, name, description, and metadata.
+2. Group the plans into a `ServiceDefinition`.
+3. Group the service definitions into a `Catalog`.
+4. Register `Catalog` and `CatalogService` in the Spring application context.
 
-Các class model của Spring Cloud Open Service Broker thường nằm trong package `org.springframework.cloud.servicebroker.model.catalog`; `CatalogService` thuộc nhóm service extension của framework. Tên package và builder API cụ thể cần khớp với phiên bản dependency mà ứng dụng đang sử dụng.
+Spring Cloud Open Service Broker model classes typically reside in the `org.springframework.cloud.servicebroker.model.catalog` package; `CatalogService` belongs to the framework's service extension layer. Exact package names and builder APIs must match the dependency version your application uses.
 
-## 3. Xây dựng Plan bằng builder
+## 3. Building a Plan with builders
 
-Plan xác định một lựa chọn cung cấp dịch vụ. Ví dụ, hai plan `basic` và `high-availability` có thể khác nhau về dung lượng, số replica, backup hoặc cam kết khả dụng. Các thông số cấp phát thực tế cần được ánh xạ nhất quán sang provisioning logic.
+A plan defines a service provisioning option. For instance, two plans `basic` and `high-availability` may differ in storage capacity, replica count, backups, or availability commitments. Actual provisioning parameters must map consistently to provisioning logic.
 
-Ví dụ tạo hai plan:
+Example creating two plans:
 
 ```java
 import org.springframework.cloud.servicebroker.model.catalog.Plan;
@@ -66,13 +66,13 @@ public final class BrokerPlans {
         return Plan.builder()
                 .id("3a1f5d2e-9b42-4f50-a31c-000000000001")
                 .name("basic")
-                .description("Database dùng cho môi trường phát triển và tải nhỏ")
+                .description("Database for development environments and small workloads")
                 .free(true)
                 .metadata(Map.of(
                         "displayName", "Basic",
                         "bullets", java.util.List.of(
                                 "1 database",
-                                "Dung lượng khởi tạo 10 GB")))
+                                "10 GB initial storage")))
                 .build();
     }
 
@@ -80,27 +80,27 @@ public final class BrokerPlans {
         return Plan.builder()
                 .id("3a1f5d2e-9b42-4f50-a31c-000000000002")
                 .name("high-availability")
-                .description("Database có dự phòng cho tải production")
+                .description("Database with redundancy for production workloads")
                 .free(false)
                 .metadata(Map.of(
                         "displayName", "High Availability",
                         "bullets", java.util.List.of(
-                                "Primary và standby",
-                                "Backup theo chính sách vận hành")))
+                                "Primary and standby",
+                                "Backups per operational policy")))
                 .build();
     }
 }
 ```
 
-Các ID ở ví dụ là ID minh họa. Trong hệ thống thật, ID service và plan phải ổn định qua các lần khởi động, triển khai và nâng cấp. Không tạo UUID ngẫu nhiên mỗi lần gọi catalog, vì nền tảng lưu service/plan ID để tham chiếu trong các thao tác tiếp theo. Đổi tên hiển thị thường ít ảnh hưởng hơn đổi ID; đổi ID có thể làm các instance đã tồn tại không còn khớp với định nghĩa catalog hiện tại.
+The IDs in the example are illustrative IDs. In a real system, service and plan IDs must remain stable across startups, deployments, and upgrades. Do not generate random UUIDs on every catalog call, because the platform stores service and plan IDs for reference in subsequent operations. Changing a display name usually has less impact than changing an ID; changing an ID can prevent existing instances from matching the current catalog definition.
 
-Thuộc tính `free` mô tả plan có miễn phí theo thông tin catalog hay không. Nó không thay thế cơ chế quota, kiểm soát chi phí hoặc authorization. Một plan được đánh dấu miễn phí vẫn có thể tiêu thụ tài nguyên hạ tầng và broker vẫn cần áp dụng giới hạn phù hợp.
+The `free` attribute describes whether the plan is free according to catalog information. It does not replace quotas, cost controls, or authorization mechanisms. A plan marked as free still consumes infrastructure resources, and the broker must still enforce appropriate limits.
 
-Metadata thường được nền tảng hoặc giao diện người dùng sử dụng để hiển thị thêm thông tin như tên thân thiện, biểu tượng, mô tả ngắn hoặc các gạch đầu dòng. Metadata không nên là nơi duy nhất chứa cấu hình bảo mật, secret hay tham số bắt buộc để provision. Broker phải có cấu hình nghiệp vụ rõ ràng cho từng plan và kiểm tra ID plan khi nhận request.
+Metadata is typically used by the platform or user interface to display additional details such as friendly names, icons, short descriptions, or bullet points. Metadata should not be the sole place holding security configurations, secrets, or parameters required for provisioning. The broker must maintain explicit business configuration for each plan and validate the plan ID upon receiving requests.
 
-## 4. Xây dựng ServiceDefinition
+## 4. Building ServiceDefinition
 
-`ServiceDefinition` đại diện cho một loại dịch vụ. Nó liên kết một ID service ổn định với danh sách plan và công bố các khả năng như binding hoặc cập nhật plan.
+`ServiceDefinition` represents a type of service. It associates a stable service ID with a list of plans and advertises capabilities such as binding or plan updates.
 
 ```java
 import org.springframework.cloud.servicebroker.model.catalog.ServiceDefinition;
@@ -117,13 +117,13 @@ public final class BrokerServiceDefinitions {
         return ServiceDefinition.builder()
                 .id("8f2f1f8a-5c7b-4d0a-9f30-000000000001")
                 .name("postgresql-database")
-                .description("Dịch vụ cơ sở dữ liệu PostgreSQL do broker quản lý")
+                .description("Broker-managed PostgreSQL database service")
                 .bindable(true)
                 .planUpdateable(true)
                 .tags(List.of("database", "relational", "postgresql"))
                 .metadata(Map.of(
                         "displayName", "PostgreSQL Database",
-                        "longDescription", "Cơ sở dữ liệu quan hệ được cấp phát theo plan",
+                        "longDescription", "Relational database provisioned by plan",
                         "providerDisplayName", "Example Platform Team"))
                 .plans(List.of(
                         BrokerPlans.basic(),
@@ -133,23 +133,23 @@ public final class BrokerServiceDefinitions {
 }
 ```
 
-Các capability phải phản ánh đúng handler mà broker cung cấp:
+Capabilities must accurately reflect the handlers the broker provides:
 
-| Thuộc tính | Ý nghĩa | Điều cần bảo đảm trong broker |
+| Attribute | Meaning | Guarantee required in the broker |
 |---|---|---|
-| `bindable` | Service có hỗ trợ tạo binding hay không | Có triển khai luồng bind/unbind và quản lý thông tin binding tương ứng |
-| `planUpdateable` | Service cho phép cập nhật plan hay không | Có xử lý update và xác định plan chuyển đổi hợp lệ |
-| `instancesRetrievable` | Nền tảng có thể yêu cầu thông tin instance hay không | Có khả năng trả thông tin instance theo hợp đồng được hỗ trợ |
-| `bindingsRetrievable` | Nền tảng có thể truy xuất thông tin binding hay không | Có khả năng truy xuất binding tương ứng |
-| `requires` | Các capability hoặc yêu cầu môi trường mà service cần | Chỉ công bố yêu cầu mà broker và nền tảng tích hợp thực sự đáp ứng |
+| `bindable` | Whether the service supports creating bindings | Implements bind/unbind flows and manages corresponding binding information |
+| `planUpdateable` | Whether the service allows updating plans | Handles updates and validates allowed plan transitions |
+| `instancesRetrievable` | Whether the platform can request instance information | Capable of returning instance details according to the supported contract |
+| `bindingsRetrievable` | Whether the platform can retrieve binding information | Capable of retrieving corresponding bindings |
+| `requires` | Capabilities or environment requirements needed by the service | Advertises only requirements that both the broker and the integrated platform actually satisfy |
 
-Không khai báo `bindable=true` chỉ vì database có username và password. Broker còn phải có quy trình tạo binding, lưu trạng thái binding, cấp thông tin kết nối an toàn và thu hồi quyền khi unbind. Tương tự, `planUpdateable=true` yêu cầu broker thực hiện được cập nhật plan theo chính sách, bao gồm kiểm tra khả năng chuyển đổi và xử lý lỗi.
+Do not declare `bindable=true` just because a database has a username and password. The broker must also have a workflow to create bindings, persist binding state, issue connection details securely, and revoke access on unbind. Similarly, `planUpdateable=true` requires the broker to perform plan updates according to policy, including validating transition eligibility and handling errors.
 
-Tên builder method có thể thay đổi giữa các phiên bản thư viện. Hãy đối chiếu model API của dependency thực tế trước khi sử dụng các capability tùy chọn; không tự thêm thuộc tính mà phiên bản framework hoặc hợp đồng OSB đang triển khai không hỗ trợ.
+Builder method names may vary across library versions. Check the model API of your actual dependencies before using optional capabilities; do not add attributes unsupported by the framework version or the OSB contract being implemented.
 
-## 5. Ghép các service definition thành Catalog
+## 5. Combining service definitions into a Catalog
 
-Sau khi có các service definition, tạo `Catalog` bằng builder:
+Once you have the service definitions, build `Catalog` using its builder:
 
 ```java
 import org.springframework.cloud.servicebroker.model.catalog.Catalog;
@@ -170,13 +170,13 @@ public final class BrokerCatalogFactory {
 }
 ```
 
-Catalog ở ví dụ chỉ có một service definition. Khi broker cung cấp thêm Redis, object storage hoặc message queue, có thể thêm các service definition tương ứng vào danh sách. Mỗi service có ID riêng và có danh sách plan của chính nó.
+The catalog in the example has only one service definition. When the broker adds support for Redis, object storage, or message queues, the corresponding service definitions can be added to the list. Each service has its own ID and its own list of plans.
 
-Một nguyên tắc quan trọng là không để hai service dùng chung một ID hoặc hai plan trong cùng service có ID trùng nhau. ID là khóa mà nền tảng dùng để tham chiếu; tên hiển thị không thay thế được ID. Có thể duy trì ID trong cấu hình có version hoặc một vùng định nghĩa catalog tập trung để tránh vô tình tạo ID mới khi đổi tên class hay package.
+A critical principle is never allowing two services to share an ID or two plans within the same service to have duplicate IDs. IDs are the keys the platform uses for referencing; display names cannot substitute for IDs. You can maintain IDs in versioned configuration or a centralized catalog definition area to avoid accidentally generating new IDs when renaming classes or packages.
 
-## 6. Đăng ký Catalog bean và CatalogService trong Spring
+## 6. Registering the Catalog bean and CatalogService in Spring
 
-Tạo `Catalog` trong một lớp `@Configuration` để Spring quản lý như bean. Sau đó cung cấp `CatalogService` sử dụng bean catalog đó. `CatalogService` là điểm tích hợp mà Spring Cloud Open Service Broker gọi khi nền tảng yêu cầu catalog.
+Create `Catalog` in a `@Configuration` class so Spring manages it as a bean. Then provide a `CatalogService` that uses that catalog bean. `CatalogService` is the integration point that Spring Cloud Open Service Broker calls when the platform requests the catalog.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -200,30 +200,30 @@ public class BrokerCatalogConfiguration {
 }
 ```
 
-Trong cấu hình này:
+In this configuration:
 
-- `brokerCatalog()` tạo một catalog và đăng ký nó trong Spring context.
-- Spring inject cùng bean đó vào phương thức `catalogService(...)`.
-- `CatalogService` trả catalog dưới dạng `Mono<Catalog>`, phù hợp với API reactive của framework.
-- Khi framework xử lý endpoint catalog của OSB, nó gọi `CatalogService` và chuyển model thành response giao thức.
+- `brokerCatalog()` builds a catalog and registers it in the Spring context.
+- Spring injects that same bean into the `catalogService(...)` method.
+- `CatalogService` returns the catalog as a `Mono<Catalog>`, fitting the framework's reactive API.
+- When the framework handles the OSB catalog endpoint, it invokes `CatalogService` and transforms the model into the protocol response.
 
-Đoạn mã minh họa cách tổ chức bean phổ biến. Nếu phiên bản Spring Cloud Open Service Broker đang dùng yêu cầu một cách triển khai `CatalogService` khác hoặc có sẵn auto-configuration cụ thể, hãy tuân theo API của phiên bản đó. Không đăng ký đồng thời nhiều `CatalogService` không có chủ đích, vì Spring có thể không xác định được bean nào cần dùng hoặc ứng dụng có thể công bố catalog ngoài dự kiến.
+This snippet demonstrates a common bean organization pattern. If the version of Spring Cloud Open Service Broker you use requires a different `CatalogService` implementation or provides specific auto-configuration, follow that version's API. Avoid registering multiple `CatalogService` beans unintentionally, as Spring may not know which bean to resolve or the application may publish an unexpected catalog.
 
-Một cách khác là tạo catalog ngay trong `CatalogService`. Tuy nhiên, tách `Catalog` thành bean riêng giúp tái sử dụng trong kiểm thử, kiểm tra cấu hình và các thành phần nội bộ cần đọc catalog. Dù chọn cách nào, cần có một nguồn định nghĩa catalog rõ ràng để tránh nội dung khác nhau giữa catalog endpoint và logic provision.
+Another option is creating the catalog directly inside `CatalogService`. However, separating `Catalog` into its own bean makes it easier to reuse in tests, configuration checks, and internal components that need to read the catalog. Whichever approach you choose, maintain a single clear source of catalog definitions to avoid discrepancies between the catalog endpoint and provisioning logic.
 
-## 7. Catalog tĩnh và catalog động
+## 7. Static catalogs and dynamic catalogs
 
-Catalog tĩnh phù hợp khi danh sách service và plan thay đổi theo phiên bản triển khai. Ứng dụng tạo catalog một lần khi khởi động rồi trả cùng cấu trúc cho các request catalog. Cách này đơn giản, dễ kiểm thử và tránh việc catalog thay đổi giữa hai lần nền tảng đọc.
+A static catalog fits when the list of services and plans changes alongside deployment releases. The application constructs the catalog once at startup and returns the same structure for catalog requests. This approach is simple, easy to test, and prevents the catalog from changing between consecutive platform reads.
 
-Catalog động phù hợp khi broker cần bật/tắt service hoặc plan theo tenant, vùng triển khai, quota hay cấu hình vận hành. Khi đó, `CatalogService` có thể lấy định nghĩa từ repository hoặc một nguồn cấu hình rồi xây dựng `Catalog` tương ứng. Tuy nhiên, cần quản lý tính nhất quán:
+A dynamic catalog fits when the broker needs to enable/disable services or plans by tenant, deployment region, quota, or operational configuration. In that case, `CatalogService` can fetch definitions from a repository or configuration source and construct the corresponding `Catalog`. However, consistency must be managed carefully:
 
-- Cùng một tổ hợp platform/tenant phải nhìn thấy một định nghĩa ổn định trong khoảng thời gian đã xác định.
-- Không loại bỏ plan đang được instance hiện hữu sử dụng nếu chưa có chính sách tương thích và vòng đời rõ ràng.
-- Không truy vấn hệ thống hạ tầng đồng bộ trong mỗi request catalog chỉ để xác định service có tồn tại hay không.
-- Dùng cache có thời hạn hoặc snapshot có version nếu nguồn catalog có độ trễ.
-- Khi catalog thay đổi, ghi nhận phiên bản hoặc thời điểm cập nhật để hỗ trợ điều tra và tương thích.
+- The same platform/tenant combination must see a stable definition over a defined period.
+- Do not remove a plan currently used by existing instances without a clear compatibility and lifecycle policy.
+- Do not synchronously query infrastructure systems on every catalog request just to check whether a service exists.
+- Use time-bounded caching or versioned snapshots if the catalog source has latency.
+- When the catalog changes, record the version or update timestamp to aid investigation and compatibility tracking.
 
-Ví dụ khái niệm cho catalog động:
+Conceptual example for a dynamic catalog:
 
 ```java
 @Bean
@@ -234,34 +234,34 @@ CatalogService dynamicCatalogService(CatalogRepository repository,
 }
 ```
 
-Đây là ví dụ minh họa; kiểu trả về của repository và mapper cần được thiết kế theo API thực tế. Nếu repository là blocking, không nên gọi trực tiếp trên event-loop của ứng dụng reactive. Có thể dùng reactive repository hoặc chuyển công việc blocking sang scheduler phù hợp. Cũng cần tránh để mỗi lần đọc catalog tạo một tập ID mới hoặc làm thay đổi plan một cách không dự đoán được.
+This is an illustrative example; the return types of the repository and mapper must be designed according to the actual API. If the repository is blocking, do not invoke it directly on the reactive application's event loop. You can use a reactive repository or offload blocking work to an appropriate scheduler. Also avoid generating a new set of IDs or unpredictably altering plans on each catalog read.
 
-## 8. Giữ catalog nhất quán với provisioning logic
+## 8. Keeping the catalog consistent with provisioning logic
 
-Catalog chỉ có giá trị khi broker thực hiện được những gì catalog công bố. Nên dùng ID service và plan trong catalog làm khóa tra cứu cho nghiệp vụ provision thay vì viết lại tên plan rải rác ở nhiều nơi.
+The catalog is only valuable when the broker can fulfill what the catalog advertises. Use the service and plan IDs from the catalog as lookup keys for provisioning business logic instead of duplicating plan names across multiple places.
 
-Ví dụ, định nghĩa plan nội bộ có thể ánh xạ sang cấu hình tài nguyên:
+For example, internal plan definitions can map to resource configurations:
 
-| Plan ID | Cấu hình nội bộ ví dụ | Kết quả mong đợi |
+| Plan ID | Example internal configuration | Expected outcome |
 |---|---|---|
-| `...0001` | 1 instance, 10 GB, backup cơ bản | Database cho môi trường phát triển hoặc tải nhỏ |
-| `...0002` | Primary/standby, backup theo lịch | Database có dự phòng cho production |
+| `...0001` | 1 instance, 10 GB, basic backups | Database for development environments or small workloads |
+| `...0002` | Primary/standby, scheduled backups | Redundant database for production |
 
-Khi nhận provision request, broker cần:
+When receiving a provision request, the broker needs to:
 
-1. Kiểm tra `service_id` có trong catalog hiện hành hoặc catalog snapshot được phép hay không.
-2. Tìm `plan_id` trong đúng service definition.
-3. Kiểm tra plan còn được phép cấp phát cho tenant, vùng và trạng thái vận hành hiện tại.
-4. Chuyển plan ID thành cấu hình nghiệp vụ có kiểu rõ ràng.
-5. Gọi application service để cấp phát tài nguyên và lưu lại service ID, plan ID cùng phiên bản định nghĩa cần thiết vào instance state.
+1. Verify whether `service_id` exists in the current catalog or an allowed catalog snapshot.
+2. Locate `plan_id` inside the matching service definition.
+3. Verify the plan is still permitted for provisioning for the tenant, region, and current operational state.
+4. Translate the plan ID into a strongly typed business configuration.
+5. Call the application service to provision the resource and persist the service ID, plan ID, and necessary definition version in instance state.
 
-Không nên lấy `displayName` hoặc description để quyết định loại tài nguyên. Những trường đó phục vụ hiển thị và có thể thay đổi theo ngôn ngữ. Logic provision phải dựa trên ID ổn định và cấu hình được kiểm soát.
+Do not use `displayName` or description to decide the resource type. Those fields exist for display and may vary by language. Provisioning logic must rely on stable IDs and controlled configuration.
 
-Nếu một plan bị ngừng cung cấp, có thể ẩn plan đó khỏi catalog cho yêu cầu tạo mới nhưng vẫn cần giữ khả năng đọc, cập nhật hoặc thu hồi các instance đã tạo theo plan cũ theo chính sách tương thích. Vì vậy, vòng đời catalog cần tính đến dữ liệu instance đang tồn tại, không chỉ danh sách lựa chọn mới.
+If a plan is discontinued, you can hide it from the catalog for new creation requests while still retaining the ability to read, update, or deprovision instances created under the old plan according to your compatibility policy. Therefore, catalog lifecycle management must account for existing instance data, not only the list of new offerings.
 
-## 9. Kiểm tra catalog trước khi công bố
+## 9. Verifying the catalog before publishing
 
-Trước khi broker phục vụ nền tảng, cần xác nhận các bất biến cơ bản của catalog. Có thể viết unit test cho factory hoặc cấu hình bean:
+Before the broker serves a platform, verify the catalog's fundamental invariants. You can write unit tests for the factory or bean configuration:
 
 ```java
 class BrokerCatalogFactoryTest {
@@ -284,31 +284,31 @@ class BrokerCatalogFactoryTest {
 }
 ```
 
-Tên accessor trong test cần khớp model của phiên bản thư viện đang dùng. Mục đích của test là khóa các thuộc tính công khai quan trọng: ID ổn định, danh sách service/plan, thứ tự nếu có ý nghĩa và capability được công bố. Ngoài unit test, nên có kiểm thử HTTP qua endpoint catalog để xác nhận framework serialize model thành JSON OSB như mong đợi.
+Accessor names in tests must match the model of the library version in use. The goal of the test is to lock down key public attributes: stable IDs, service/plan lists, ordering if meaningful, and advertised capabilities. Beyond unit tests, add HTTP tests through the catalog endpoint to verify that the framework serializes the model into OSB JSON as expected.
 
-Các kiểm tra nên bao gồm:
+Checks should include:
 
-- Catalog không rỗng nếu broker được cấu hình phải cung cấp ít nhất một service.
-- ID service và ID plan không rỗng, ổn định và không trùng trong phạm vi tương ứng.
-- Mỗi service có plan hợp lệ theo yêu cầu triển khai.
-- `bindable`, `planUpdateable` và các capability khác khớp với handler thực tế.
-- Metadata có kiểu dữ liệu và kích thước hợp lý, không chứa credential hoặc thông tin nội bộ.
-- Endpoint catalog không làm lộ cấu hình backend, địa chỉ quản trị hoặc secret.
-- Catalog mà endpoint trả về tương thích với service/plan ID mà provisioning logic chấp nhận.
+- The catalog is non-empty if the broker is configured to provide at least one service.
+- Service IDs and plan IDs are non-empty, stable, and unique within their respective scopes.
+- Every service has valid plans meeting deployment requirements.
+- `bindable`, `planUpdateable`, and other capabilities match actual handlers.
+- Metadata has reasonable data types and sizes, containing no credentials or internal information.
+- The catalog endpoint does not expose backend configurations, admin addresses, or secrets.
+- The catalog returned by the endpoint is compatible with the service/plan IDs accepted by the provisioning logic.
 
-## 10. Lỗi thường gặp khi tạo Catalog bằng builder
+## 10. Common mistakes when building a Catalog with builders
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Sinh ID ngẫu nhiên mỗi lần khởi động | Nền tảng nhìn thấy service hoặc plan mới sau mỗi lần deploy | Dùng ID ổn định trong cấu hình |
-| Trùng ID giữa các plan | Nền tảng không phân biệt được lựa chọn hoặc broker ánh xạ sai | Kiểm tra tính duy nhất trong catalog test |
-| Khai báo `bindable=true` nhưng chưa có binding handler | Nền tảng gửi yêu cầu bind mà broker không hỗ trợ đúng | Chỉ công bố capability đã triển khai |
-| Khai báo plan updateable nhưng không xử lý update | Nền tảng có thể yêu cầu chuyển plan nhưng broker không thực hiện được | Đồng bộ catalog với ServiceInstanceService và chính sách update |
-| Đưa thông tin bí mật vào metadata | Dữ liệu nhạy cảm bị công bố cho nền tảng hoặc người dùng | Metadata chỉ chứa thông tin hiển thị công khai |
-| Dùng tên hiển thị để định tuyến provision | Đổi tên hoặc dịch ngôn ngữ làm thay đổi hành vi | Dùng service ID và plan ID ổn định |
-| Catalog động đọc backend blocking trên event-loop | Request catalog làm nghẽn xử lý reactive | Dùng reactive access hoặc scheduler phù hợp và cache |
-| Đăng ký nhiều `CatalogService` ngoài ý muốn | Bean không rõ ràng hoặc catalog trả về không nhất quán | Chỉ định một nguồn catalog có chủ đích |
+| Generating random IDs on every startup | The platform sees a new service or plan after every deployment | Use stable IDs in configuration |
+| Duplicate IDs across plans | The platform cannot distinguish choices or the broker maps incorrectly | Check uniqueness in catalog tests |
+| Declaring `bindable=true` without a binding handler | The platform sends bind requests that the broker cannot handle properly | Advertise only implemented capabilities |
+| Declaring plan updateable without handling updates | The platform may request plan changes that the broker cannot execute | Synchronize the catalog with `ServiceInstanceService` and update policies |
+| Putting secrets into metadata | Sensitive data is exposed to the platform or users | Metadata should contain only public display information |
+| Using display names to route provisioning | Renaming or translating text changes runtime behavior | Use stable service IDs and plan IDs |
+| Dynamic catalog reading blocking backends on the event loop | Catalog requests block reactive processing | Use reactive access or an appropriate scheduler and caching |
+| Unintentionally registering multiple `CatalogService` beans | Ambiguous bean resolution or inconsistent returned catalogs | Designate a single intentional catalog source |
 
-## Kết luận
+## Conclusion
 
-Tạo Catalog bean bằng Java builder là cách rõ ràng để định nghĩa hợp đồng dịch vụ mà Spring Cloud Open Service Broker công bố cho nền tảng. Hãy xây dựng `Plan` trước, ghép chúng vào `ServiceDefinition`, rồi đưa các service definition vào `Catalog`. Đăng ký catalog và `CatalogService` trong Spring context, giữ ID ổn định và chỉ công bố capability mà broker thực sự hỗ trợ. Khi catalog được đồng bộ với logic provision, update và binding, nền tảng có thể lựa chọn service/plan một cách nhất quán và broker có thể quản lý vòng đời tài nguyên dựa trên cùng một định nghĩa.
+Building a Catalog bean using Java builders is a clean way to define the service contract that Spring Cloud Open Service Broker publishes to the platform. Construct `Plan` objects first, assemble them into `ServiceDefinition` instances, and place those service definitions into `Catalog`. Register the catalog and `CatalogService` in the Spring context, keep IDs stable, and advertise only capabilities the broker truly supports. When the catalog stays synchronized with provision, update, and binding logic, the platform can select services and plans consistently and the broker can manage resource lifecycles using the same definition.

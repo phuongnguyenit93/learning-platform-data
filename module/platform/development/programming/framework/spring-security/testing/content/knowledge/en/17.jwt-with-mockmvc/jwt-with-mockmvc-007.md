@@ -1,17 +1,17 @@
-# Kiểm tra claim nghiệp vụ như `tenantId` hoặc `userId`
+# Testing Business Claims Like `tenantId` or `userId`
 
-Trong chương **JWT với MockMvc** của **SPRING_SECURITY_TESTING**, mục tiêu là kiểm chứng ứng dụng Servlet dùng Spring Security có thực sự cho phép hoặc từ chối yêu cầu HTTP theo danh tính và quyền của người gọi. Ngoài `sub`, `scope` hay `roles`, JWT thường mang claim riêng của nghiệp vụ, chẳng hạn `tenantId` (đơn vị thuê/khách hàng) và `userId` (người dùng nội bộ). Một endpoint trả dữ liệu đúng cho người đã đăng nhập vẫn có thể sai nghiêm trọng nếu chấp nhận dữ liệu thuộc tenant hoặc người dùng khác.
+In the **JWT with MockMvc** chapter of **SPRING_SECURITY_TESTING**, the goal is to verify that a Servlet application using Spring Security actually allows or denies HTTP requests based on the caller's identity and permissions. Beyond `sub`, `scope`, or `roles`, JWTs often carry business-specific claims such as `tenantId` (tenant/customer) and `userId` (internal user). An endpoint that returns the right data for a logged-in user can still be severely broken if it accepts data belonging to another tenant or user.
 
-Bài này trình bày cách dựng JWT giả lập bằng **`spring-security-test` và `MockMvc`**, cách gắn kiểm tra claim vào một chính sách phân quyền thực tế, cách viết test hai chiều **được phép/bị từ chối**, và giới hạn giữa kiểm tra phân quyền với kiểm tra chữ ký, thời hạn hay nguồn phát hành token.
+This lesson explains how to construct a mock JWT using **`spring-security-test` and `MockMvc`**, how to wire claim checks into a real authorization policy, how to write two-way **allow/deny** tests, and the boundary between authorization testing and signature, expiration, or issuer verification.
 
-## 1. Phân biệt xác thực, quyền kỹ thuật và quyền nghiệp vụ
+## 1. Distinguishing Authentication, Technical Permissions, and Business Permissions
 
-Xét API:
+Consider the API:
 
-- `GET /api/tenants/{tenantId}/reports`: chỉ thành viên của tenant tương ứng mới được đọc báo cáo.
-- `GET /api/users/{userId}/profile`: chỉ người dùng sở hữu hồ sơ tương ứng mới được đọc.
+- `GET /api/tenants/{tenantId}/reports`: only members of the matching tenant may read reports.
+- `GET /api/users/{userId}/profile`: only the user owning the matching profile may read it.
 
-JWT sau khi được hệ thống tin cậy có thể chứa payload minh họa:
+Once trusted by the system, a JWT might have an illustrative payload like:
 
 ```json
 {
@@ -22,23 +22,23 @@ JWT sau khi được hệ thống tin cậy có thể chứa payload minh họa:
 }
 ```
 
-Ý nghĩa các lớp kiểm tra khác nhau:
+Meaning of the different verification layers:
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ kết quả |
+| Layer | Question to answer | Example outcome |
 | --- | --- | --- |
-| Xác thực | Yêu cầu có danh tính được xác thực không? | Không có Bearer token → thường `401 Unauthorized` trong cấu hình resource server |
-| Quyền kỹ thuật | Danh tính có authority/scope cần thiết không? | Thiếu `SCOPE_reports.read` → `403 Forbidden` |
-| Quyền theo tenant | Claim `tenantId` có khớp tenant đang truy cập không? | JWT `tenant-a`, URL `tenant-b` → `403 Forbidden` |
-| Quyền theo người dùng | Claim `userId` có khớp chủ thể của tài nguyên không? | JWT `user-42`, URL `user-99` → `403 Forbidden` |
-| Giới hạn dữ liệu | Truy vấn thực sự chỉ lấy dữ liệu của tenant/người dùng đã được phép không? | Tìm tài liệu theo **cả** `tenantId` và `documentId` |
+| Authentication | Does the request have an authenticated identity? | No Bearer token → usually `401 Unauthorized` in a resource server configuration |
+| Technical permission | Does the identity have the required authority/scope? | Missing `SCOPE_reports.read` → `403 Forbidden` |
+| Tenant permission | Does the `tenantId` claim match the accessed tenant? | JWT `tenant-a`, URL `tenant-b` → `403 Forbidden` |
+| User permission | Does the `userId` claim match the resource owner? | JWT `user-42`, URL `user-99` → `403 Forbidden` |
+| Data scoping | Does the query actually retrieve only records of the authorized tenant/user? | Fetch document by **both** `tenantId` and `documentId` |
 
-**Một request đã xác thực chưa đồng nghĩa đã được phép xem mọi tài nguyên.** Kiểm thử chỉ dùng `@WithMockUser` hoặc chỉ khẳng định HTTP `200` cho một người dùng đăng nhập sẽ không bắt được lỗi vượt ranh giới tenant. Đồng thời, không mặc định `sub` tương đương `userId`: đó là hai claim riêng, trừ khi hợp đồng token của hệ thống quy định chúng giống nhau.
+**An authenticated request does not automatically mean permission to view every resource.** Testing only with `@WithMockUser` or asserting HTTP `200` for one logged-in user will not catch cross-tenant bypass bugs. Likewise, do not assume `sub` equals `userId`: they are two separate claims unless the system's token contract defines them to be identical.
 
-Trong ví dụ dưới đây, `tenantId` và `userId` được định nghĩa là **chuỗi không rỗng, phân biệt chữ hoa/chữ thường, phải khớp chính xác** với giá trị trên đường dẫn. Hệ thống thật có thể dùng UUID, số nguyên hoặc quan hệ thành viên nhiều tenant; khi đó cần chuyển đổi và kiểm tra theo hợp đồng thực tế, thay vì ép quy tắc ví dụ này cho mọi dự án.
+In the examples below, `tenantId` and `userId` are defined as **non-empty, case-sensitive strings that must match the path value exactly**. Real systems may use UUIDs, integers, or multi-tenant memberships; convert and verify according to the actual contract rather than forcing this example's rules onto every project.
 
-## 2. `jwt()` trong MockMvc kiểm tra điều gì?
+## 2. What Does `jwt()` Test in MockMvc?
 
-Với dependency kiểm thử `spring-security-test`, cú pháp:
+With the `spring-security-test` test dependency, the syntax is:
 
 ```java
 mockMvc.perform(get("/api/tenants/{tenantId}/reports", "tenant-a")
@@ -48,19 +48,19 @@ mockMvc.perform(get("/api/tenants/{tenantId}/reports", "tenant-a")
     .andExpect(status().isOk());
 ```
 
-`jwt()` là `SecurityMockMvcRequestPostProcessors.jwt()`. Nó dựng một đối tượng `Jwt` và cung cấp một `JwtAuthenticationToken` trong ngữ cảnh bảo mật của request test. Nhờ đó, ứng dụng có thể chạy các rule như `authorizeHttpRequests`, `@PreAuthorize` và logic đọc `Authentication`/`Jwt` với claim đã chỉ định.
+`jwt()` is `SecurityMockMvcRequestPostProcessors.jwt()`. It constructs a `Jwt` object and supplies a `JwtAuthenticationToken` in the test request's security context. This lets the application run rules such as `authorizeHttpRequests`, `@PreAuthorize`, and logic reading `Authentication`/`Jwt` with the specified claims.
 
-Điều kiện để kết quả có ý nghĩa:
+Conditions for meaningful results:
 
-1. `MockMvc` phải gắn với Spring Security filter chain. Với Spring Boot, `@SpringBootTest` + `@AutoConfigureMockMvc` là một lựa chọn; với `MockMvcBuilders` dựng thủ công, cần áp dụng `springSecurity()` và cấu hình context phù hợp.
-2. Nếu kiểm tra `@PreAuthorize`, ứng dụng phải bật method security (chẳng hạn `@EnableMethodSecurity`) và gọi controller/service qua Spring proxy.
-3. Test phải đi qua endpoint thực và assertion cả **status** lẫn dữ liệu/hiệu ứng quan trọng khi cần; kiểm tra thuần method sẽ không xác minh hành vi HTTP.
+1. `MockMvc` must be attached to the Spring Security filter chain. With Spring Boot, `@SpringBootTest` + `@AutoConfigureMockMvc` is one option; with manually built `MockMvcBuilders`, apply `springSecurity()` and configure an appropriate context.
+2. If testing `@PreAuthorize`, the application must enable method security (such as `@EnableMethodSecurity`) and invoke controllers/services through Spring proxies.
+3. Tests must go through real endpoints and assert both **status** and important data/side effects when relevant; pure method tests do not verify HTTP behavior.
 
-**Giới hạn quan trọng:** `.with(jwt())` không gửi Bearer JWT được mã hóa/đã ký để pipeline xác thực giải mã. Nó không tự xác minh signature, `iss`, `aud`, `exp`, `nbf`, JWK, `JwtDecoder` hoặc ánh xạ claim của hệ thống phát hành token. Test có thể chủ động cung cấp một claim mà token thực tế không bao giờ được cấp. Để kiểm thử đường đi Bearer token, gửi header `Authorization: Bearer ...` và kiểm soát hoặc tích hợp `JwtDecoder`; để kiểm chứng chữ ký/issuer/audience phải chạy kiểm thử decoder và cấu hình xác thực phù hợp.
+**Important limitation:** `.with(jwt())` does not send a signed/encoded Bearer JWT through the authentication decoding pipeline. It does not verify signatures, `iss`, `aud`, `exp`, `nbf`, JWKs, `JwtDecoder`, or claim mapping from the token issuer. A test can supply a claim that a real token would never be issued with. To test the Bearer token path, send an `Authorization: Bearer ...` header and control or integrate `JwtDecoder`; to verify signature/issuer/audience, run decoder tests with proper validation configuration.
 
-## 3. Một chính sách phân quyền mẫu có thể kiểm thử
+## 3. A Sample Testable Authorization Policy
 
-Để làm rõ hành vi mong đợi, giả sử ứng dụng Spring Security Servlet có cấu hình resource server JWT và method security:
+To clarify expected behavior, suppose a Spring Security Servlet application configures a JWT resource server and method security:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -83,9 +83,9 @@ class SecurityConfig {
 }
 ```
 
-Cấu hình ví dụ giả định ứng dụng đã cung cấp `JwtDecoder` hoặc các thuộc tính cần thiết để resource server tạo bean decoder. Nếu test context không có decoder, phải cấu hình bean/phương án test tương ứng để khởi động; `.with(jwt())` không thay thế yêu cầu khởi tạo filter chain.
+This sample configuration assumes the application already provides a `JwtDecoder` or the properties needed for the resource server to create the decoder bean. If the test context has no decoder, configure a corresponding test bean/strategy so it starts; `.with(jwt())` does not remove the requirement to initialize the filter chain.
 
-**Đưa quyết định phân quyền vào một thành phần riêng:** đọc claim dưới dạng `Object` và chỉ chấp nhận chuỗi đúng kiểu, không rỗng. Cách này làm rõ trường hợp token thiếu claim hoặc chứa kiểu dữ liệu bất thường.
+**Isolating the authorization decision into a dedicated component:** read the claim as an `Object` and accept only a non-empty string of the exact type. This clarifies cases where a token is missing the claim or has an unexpected data type.
 
 ```java
 import org.springframework.security.core.Authentication;
@@ -118,7 +118,7 @@ class ClaimGuard {
 }
 ```
 
-Ví dụ controller áp dụng hai chính sách này:
+Example controller applying both policies:
 
 ```java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -144,16 +144,16 @@ class ResourceController {
 }
 ```
 
-`@P("tenantId")` và `@P("userId")` giúp Spring Security lấy tên tham số trong biểu thức SpEL `#tenantId`, `#userId` mà không phụ thuộc hoàn toàn vào thông tin tên tham số do compiler tạo ra. Trong ứng dụng thực tế, các method controller thường gọi service/repository thay vì trả chuỗi minh họa.
+`@P("tenantId")` and `@P("userId")` help Spring Security resolve parameter names in SpEL expressions `#tenantId`, `#userId` without depending entirely on compiler-generated parameter metadata. In real applications, controller methods typically call services/repositories instead of returning sample strings.
 
-Hai điểm cần giữ đúng:
+Two rules to keep right:
 
-- Claim `tenantId` phải được kiểm tra tại **ranh giới quyền truy cập**; không chấp nhận một header như `X-Tenant-Id` hoặc query parameter do client tự gửi để thay thế danh tính tenant đã được xác minh, trừ khi có cơ chế ủy quyền riêng.
-- Nếu endpoint là `/tenants/{tenantId}/documents/{documentId}`, sau khi xác nhận tenant trên URL khớp JWT, service vẫn phải truy vấn tài liệu theo cả `tenantId` và `documentId`. Việc kiểm tra chỉ URL mà bỏ qua tenant của bản ghi thật có thể gây lộ dữ liệu giữa các tenant.
+- The `tenantId` claim must be verified at the **access boundary**; never accept a client-supplied header like `X-Tenant-Id` or query parameter in place of the verified tenant identity unless an explicit delegation mechanism exists.
+- If an endpoint is `/tenants/{tenantId}/documents/{documentId}`, after confirming the URL tenant matches the JWT, the service must still query the document by both `tenantId` and `documentId`. Checking only the URL while ignoring the actual record's tenant can leak data across tenants.
 
-## 4. Viết kiểm thử MockMvc cho claim nghiệp vụ
+## 4. Writing MockMvc Tests for Business Claims
 
-Bên dưới là bộ kiểm thử JUnit 5 dùng Spring Boot, `MockMvc` và `jwt()`. Các import tĩnh và đoạn test được viết theo Spring Security Servlet. Ví dụ giả định `ResourceController`, `ClaimGuard` và `SecurityConfig` ở trên đã nằm trong component scan của ứng dụng và test context khởi động thành công.
+Below is a JUnit 5 test suite using Spring Boot, `MockMvc`, and `jwt()`. Static imports and test code follow Spring Security Servlet conventions. The example assumes `ResourceController`, `ClaimGuard`, and `SecurityConfig` above are part of the application's component scan and the test context starts cleanly.
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -179,7 +179,7 @@ class BusinessClaimAuthorizationTest {
     MockMvc mockMvc;
 
     @Test
-    void tenantTrungKhop_duocDocBaoCao() throws Exception {
+    void matchingTenant_canReadReport() throws Exception {
         mockMvc.perform(get(REPORT_URL, "tenant-a")
                 .with(jwt().jwt(token -> token
                         .claim("tenantId", "tenant-a")
@@ -189,7 +189,7 @@ class BusinessClaimAuthorizationTest {
     }
 
     @Test
-    void tenantKhac_biCamTruyCap() throws Exception {
+    void differentTenant_isForbidden() throws Exception {
         mockMvc.perform(get(REPORT_URL, "tenant-b")
                 .with(jwt().jwt(token -> token
                         .claim("tenantId", "tenant-a"))))
@@ -197,28 +197,28 @@ class BusinessClaimAuthorizationTest {
     }
 
     @Test
-    void thieuTenantId_biCamTruyCap() throws Exception {
+    void missingTenantId_isForbidden() throws Exception {
         mockMvc.perform(get(REPORT_URL, "tenant-a")
                 .with(jwt()))
             .andExpect(status().isForbidden());
     }
 
     @Test
-    void tenantIdRong_biCamTruyCap() throws Exception {
+    void emptyTenantId_isForbidden() throws Exception {
         mockMvc.perform(get(REPORT_URL, "tenant-a")
                 .with(jwt().jwt(token -> token.claim("tenantId", ""))))
             .andExpect(status().isForbidden());
     }
 
     @Test
-    void tenantIdSaiKieu_biCamTruyCap() throws Exception {
+    void wrongTypeTenantId_isForbidden() throws Exception {
         mockMvc.perform(get(REPORT_URL, "tenant-a")
                 .with(jwt().jwt(token -> token.claim("tenantId", 123))))
             .andExpect(status().isForbidden());
     }
 
     @Test
-    void userIdTrungKhop_duocDocHoSo() throws Exception {
+    void matchingUserId_canReadProfile() throws Exception {
         mockMvc.perform(get(PROFILE_URL, "user-42")
                 .with(jwt().jwt(token -> token
                         .subject("login-identifier")
@@ -228,58 +228,58 @@ class BusinessClaimAuthorizationTest {
     }
 
     @Test
-    void userIdKhac_biCamTruyCap() throws Exception {
+    void differentUserId_isForbidden() throws Exception {
         mockMvc.perform(get(PROFILE_URL, "user-99")
                 .with(jwt().jwt(token -> token.claim("userId", "user-42"))))
             .andExpect(status().isForbidden());
     }
 
     @Test
-    void thieuUserId_duCoSub_vanBiCam() throws Exception {
+    void missingUserId_evenWithSub_isForbidden() throws Exception {
         mockMvc.perform(get(PROFILE_URL, "user-42")
                 .with(jwt().jwt(token -> token.subject("user-42"))))
             .andExpect(status().isForbidden());
     }
 
     @Test
-    void khongDangNhap_biYeuCauXacThuc() throws Exception {
+    void unauthenticated_requiresAuthentication() throws Exception {
         mockMvc.perform(get(REPORT_URL, "tenant-a"))
             .andExpect(status().isUnauthorized());
     }
 }
 ```
 
-Kiểm thử cuối cùng kỳ vọng `401` theo `SecurityConfig` resource server trong ví dụ. Nếu ứng dụng thực tế có nhiều `SecurityFilterChain`, form login, entry point tùy chỉnh, hoặc xử lý exception khác, status có thể khác và phải dựa trên hợp đồng HTTP của ứng dụng. Đối với các request **đã xác thực** nhưng claim không đạt chính sách ở trên, mặc định `@PreAuthorize` từ chối bằng `403`.
+The final test expects `401` per the sample resource server `SecurityConfig`. If a real application has multiple `SecurityFilterChain`s, form login, custom entry points, or different exception handling, the status may differ and must follow the application's HTTP contract. For **authenticated** requests whose claims fail the policy above, `@PreAuthorize` denies with `403` by default.
 
-Một số điều cần nhìn kỹ trong test:
+Key observations in these tests:
 
-- `tenantTrungKhop_duocDocBaoCao` chứng minh claim đúng cho phép đi qua cả filter chain và method security để tới controller.
-- `tenantKhac_biCamTruyCap` kiểm chứng đúng nguy cơ vượt tenant, kể cả khi JWT giả lập là một người dùng hợp lệ.
-- `thieuTenantId_biCamTruyCap` cho thấy không được dùng trạng thái "đã xác thực" để mặc định chấp nhận claim thiếu.
-- `tenantIdSaiKieu_biCamTruyCap` kiểm tra việc từ chối dữ liệu không đúng hợp đồng trước khi so sánh, thay vì dựa vào phép ép kiểu ngầm.
-- `thieuUserId_duCoSub_vanBiCam` đảm bảo mã nguồn không tự động thay `userId` bằng `sub`. Nếu nghiệp vụ chủ động quy định `userId = sub`, cần sửa chính sách và test tương ứng.
+- `matchingTenant_canReadReport` proves the right claim passes both the filter chain and method security to reach the controller.
+- `differentTenant_isForbidden` directly verifies cross-tenant risk, even when the mock JWT represents a valid user.
+- `missingTenantId_isForbidden` ensures "authenticated" status never defaults to accepting a missing claim.
+- `wrongTypeTenantId_isForbidden` checks that out-of-contract data types are rejected before comparison rather than relying on implicit type coercion.
+- `missingUserId_evenWithSub_isForbidden` guarantees the codebase does not silently substitute `sub` for `userId`. If business rules intentionally define `userId = sub`, adjust both the policy and tests accordingly.
 
-## 5. Bảng kịch bản tối thiểu để tránh bỏ sót nhánh
+## 5. Minimum Scenario Table to Avoid Missing Branches
 
-Với chính sách mẫu ở trên, ta có ma trận kiểm thử:
+For the sample policy above, we have the test matrix:
 
-| Request | Claim JWT | Kỳ vọng |
+| Request | JWT claim | Expected |
 | --- | --- | --- |
 | `GET /api/tenants/tenant-a/reports` | `tenantId = tenant-a` | `200` |
 | `GET /api/tenants/tenant-b/reports` | `tenantId = tenant-a` | `403` |
-| `GET /api/tenants/tenant-a/reports` | Không có `tenantId` | `403` |
+| `GET /api/tenants/tenant-a/reports` | No `tenantId` | `403` |
 | `GET /api/tenants/tenant-a/reports` | `tenantId = ""` | `403` |
-| `GET /api/tenants/tenant-a/reports` | `tenantId = 123` (số) | `403` |
+| `GET /api/tenants/tenant-a/reports` | `tenantId = 123` (number) | `403` |
 | `GET /api/users/user-42/profile` | `userId = user-42` | `200` |
 | `GET /api/users/user-99/profile` | `userId = user-42` | `403` |
-| `GET /api/users/user-42/profile` | Chỉ có `sub = user-42` | `403` theo chính sách mẫu |
-| `GET /api/tenants/tenant-a/reports` | Không có xác thực | `401` theo resource server mẫu |
+| `GET /api/users/user-42/profile` | Only `sub = user-42` | `403` per sample policy |
+| `GET /api/tenants/tenant-a/reports` | Unauthenticated | `401` per sample resource server |
 
-Trong project sử dụng object ID dạng UUID hoặc người dùng được cấp quyền vào **nhiều tenant**, cần thay test "khớp chuỗi" bằng các tình huống tương ứng. Ví dụ claim `tenantIds` là danh sách thì phải phân biệt **có phần tử khớp**, **danh sách rỗng**, **phần tử khác**, **claim sai kiểu**, và **claim thiếu**. Không nên tự coi claim chứa một danh sách hay chuỗi phân cách dấu phẩy là hợp lệ nếu nhà phát hành token chưa quy định.
+In projects using UUID object IDs or users granted access to **multiple tenants**, replace the "string equality" test with corresponding scenarios. For example, if the `tenantIds` claim is a list, distinguish **matching element**, **empty list**, **non-matching elements**, **wrong-type claim**, and **absent claim**. Never treat a comma-delimited string or list as valid unless the token issuer defines that schema.
 
-## 6. Kết hợp claim với authority/scope
+## 6. Combining Claims with Authorities/Scopes
 
-Một endpoint thực tế thường yêu cầu **đúng tenant và đúng quyền**, chẳng hạn quyền đọc báo cáo. Có thể thêm điều kiện:
+A real endpoint often requires **both the right tenant and the right permission**, such as report-reading scope. You can add conditions:
 
 ```java
 @PreAuthorize(
@@ -288,7 +288,7 @@ Một endpoint thực tế thường yêu cầu **đúng tenant và đúng quy�
 )
 ```
 
-Khi đó, test cần bao phủ ít nhất hai chiều: authority cho phép nhưng sai tenant; đúng tenant nhưng thiếu authority. Với `jwt()`, có thể thiết lập authority rõ ràng:
+In that case, tests must cover at least two dimensions: permitted authority but wrong tenant; right tenant but missing authority. With `jwt()`, you can set authorities explicitly:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -302,24 +302,24 @@ mockMvc.perform(get("/api/tenants/{tenantId}/reports", "tenant-b")
     .andExpect(status().isForbidden());
 ```
 
-Đây là trường hợp **có scope nhưng sai tenant** và vẫn phải `403`. Tương tự, với đúng `tenantId` nhưng không có `SCOPE_reports.read` thì phải `403` theo biểu thức mới.
+This is the **right scope but wrong tenant** case, which must still return `403`. Similarly, having the right `tenantId` without `SCOPE_reports.read` must return `403` under the updated expression.
 
-**Lưu ý về authority:** dùng `.authorities(...)` là đặt trực tiếp authorities trong `JwtAuthenticationToken` giả lập. Nó không chứng minh bộ chuyển đổi `scope`, `scp`, `roles` thành `GrantedAuthority` của ứng dụng đang hoạt động đúng. Nếu production dùng `JwtAuthenticationConverter` tùy chỉnh, hãy có test riêng cho converter hoặc test đi qua đường xử lý Bearer token và converter thực tế.
+**Note on authorities:** using `.authorities(...)` assigns authorities directly on the mock `JwtAuthenticationToken`. It does not prove that the application's converter from `scope`, `scp`, or `roles` to `GrantedAuthority` works properly. If production uses a custom `JwtAuthenticationConverter`, write separate converter tests or tests exercising the real Bearer token and converter path.
 
-## 7. Kiểm chứng toàn bộ đường xử lý JWT khi cần
+## 7. Verifying the Full JWT Pipeline When Needed
 
-Nhìn vào mục tiêu test trước khi chọn công cụ:
+Look at the test goal before choosing your tool:
 
-| Mục tiêu | Công cụ/chiến lược phù hợp |
+| Goal | Appropriate tool/strategy |
 | --- | --- |
-| Rule `@PreAuthorize` đọc `tenantId`/`userId` đúng hay không | `MockMvc` + `.with(jwt())` + controller/service có Spring Security |
-| Request không có danh tính bị chặn hay không | `MockMvc` không gắn `jwt()`, chạy filter chain thực |
-| Request có Bearer token được giải mã và chuyển thành `Authentication` ra sao | Header `Authorization: Bearer ...`, `JwtDecoder` test double hoặc hệ thống kiểm thử |
-| JWT bị sửa chữ ký, sai `iss`/`aud` hoặc hết hạn có bị từ chối | Kiểm thử decoder/cấu hình xác thực thật, token có các đặc điểm tương ứng |
-| Claim trong token được ánh xạ sang authorities đúng không | Test `JwtAuthenticationConverter` hoặc kiểm thử request qua converter thật |
-| Dữ liệu thật có bị truy xuất chéo tenant không | Integration test controller → service → repository với dữ liệu của ít nhất hai tenant |
+| Does `@PreAuthorize` read `tenantId`/`userId` properly? | `MockMvc` + `.with(jwt())` + controller/service with Spring Security |
+| Are unauthenticated requests blocked? | `MockMvc` without `jwt()`, running the real filter chain |
+| How is a Bearer token request decoded and converted into `Authentication`? | `Authorization: Bearer ...` header, `JwtDecoder` test double or test harness |
+| Are tampered signatures, wrong `iss`/`aud`, or expired JWTs rejected? | Real decoder/validation configuration tests with matching tokens |
+| Are token claims mapped to the right authorities? | Test `JwtAuthenticationConverter` or test requests through the real converter |
+| Can real data be queried across tenants? | Integration test controller → service → repository with data from at least two tenants |
 
-Chẳng hạn, muốn chứng minh header Bearer đi qua cơ chế xác thực, test sẽ có hình thức:
+For instance, to prove that a Bearer header passes through the authentication mechanism, a test takes the form:
 
 ```java
 mockMvc.perform(get("/api/tenants/{tenantId}/reports", "tenant-a")
@@ -327,33 +327,33 @@ mockMvc.perform(get("/api/tenants/{tenantId}/reports", "tenant-a")
     .andExpect(status().isOk());
 ```
 
-Để assertion này đúng, phải cấu hình `JwtDecoder` của test cho phép giải mã `test-token` thành `Jwt` có `tenantId = tenant-a` (hoặc dùng một token hợp lệ với cấu hình issuer/JWK thực tế). **Không gắn thêm `.with(jwt())` vào test đó**, vì nó sẽ đưa xác thực giả trực tiếp vào request và làm khó xác định đường Bearer token thực sự được thực thi. Nếu chỉ mock `JwtDecoder.decode(...)`, test xác minh cách filter chain sử dụng kết quả decoder; nó vẫn chưa chứng minh việc kiểm tra chữ ký bằng khóa thật.
+For this assertion to pass, configure the test `JwtDecoder` to decode `test-token` into a `Jwt` with `tenantId = tenant-a` (or use a valid signed token with real issuer/JWK config). **Do not also attach `.with(jwt())` to that test**, as it injects mock authentication directly into the request and obscures whether the Bearer token path actually ran. Even if you only mock `JwtDecoder.decode(...)`, the test verifies how the filter chain consumes the decoder result; it still does not prove cryptographic signature checking with a real key.
 
-## 8. Những lỗi thường gặp khi kiểm thử claim
+## 8. Common Mistakes When Testing Claims
 
-**Dùng `@WithMockUser` để kiểm thử `Jwt` claim.** `@WithMockUser` tạo authentication giả kiểu username/password cho nhiều ca Spring Security, nhưng không cung cấp `JwtAuthenticationToken` với claim nghiệp vụ. Nếu code yêu cầu `JwtAuthenticationToken`, hãy dùng `jwt()` hoặc tạo đúng authentication của bài test.
+**Using `@WithMockUser` to test `Jwt` claims.** `@WithMockUser` creates username/password-style mock authentication for many Spring Security cases, but does not supply a `JwtAuthenticationToken` with business claims. If code expects `JwtAuthenticationToken`, use `jwt()` or build the matching authentication in the test.
 
-**Dùng claim đúng nhưng không kiểm tra nhánh từ chối.** Một test `200` không thể chứng minh cơ chế cô lập tenant. Cần ít nhất một test từ tenant khác và một test claim thiếu; thêm test sai kiểu nếu policy dựa trên dữ liệu token chưa chuẩn hóa.
+**Testing only the valid claim without testing denial branches.** A single `200` test cannot prove tenant isolation. Include at least one test from a different tenant and one with a missing claim; add wrong-type tests if the policy relies on unnormalized token data.
 
-**Chỉ test service với một chuỗi tenantId đã truyền tay.** Khi đó chưa xác minh controller/filter chain có lấy đúng claim từ Spring Security hay không. Cần kết hợp test HTTP với test chính sách hoặc service khi logic phức tạp.
+**Testing only the service with a hand-passed `tenantId` string.** That fails to verify whether the controller and filter chain actually extract the claim from Spring Security. Combine HTTP tests with policy or service tests when logic is complex.
 
-**Đồng nhất claim nghiệp vụ với dữ liệu client tự khai.** `tenantId` trong body, path hay header có thể được gửi tùy ý. Chỉ sau khi token được xác thực và policy so khớp với tài nguyên phù hợp mới có cơ sở cho phép truy cập.
+**Treating business claims the same as client-supplied data.** A `tenantId` in a body, path, or header can be sent arbitrarily. Only after a token is verified and the policy matches it against the target resource is access justified.
 
-**Từ chối đúng status nhưng vẫn có side effect.** Với lệnh ghi như `POST /api/tenants/{tenantId}/payments`, ngoài `403` còn nên xác nhận repository/service không ghi bản ghi, không phát sự kiện và không gọi hệ thống ngoài. Nếu CSRF được bật, cần cấp CSRF hợp lệ trong test để không nhầm lỗi CSRF với lỗi claim, ví dụ `.with(csrf())` từ `spring-security-test`.
+**Returning the right denial status while still causing side effects.** For mutating operations like `POST /api/tenants/{tenantId}/payments`, besides asserting `403`, confirm the repository/service does not write records, emit events, or call external systems. If CSRF is enabled, supply a valid CSRF token in the test so CSRF errors are not mistaken for claim errors, e.g., `.with(csrf())` from `spring-security-test`.
 
-**Tưởng rằng `jwt()` kiểm tra token bị giả mạo.** Đây là công cụ mô phỏng danh tính sau xác thực, không phải bộ xác minh mật mã. Cần thêm kiểm thử decoder/JWK/issuer/audience/expiry theo cấu hình phát hành token thực.
+**Assuming `jwt()` checks for forged tokens.** It is a post-authentication identity mocking tool, not a cryptographic verifier. Add decoder/JWK/issuer/audience/expiry tests matching your real token issuance setup.
 
-**Chỉ kiểm tra tenantId trên URL.** Với API đọc theo `documentId` hoặc `reportId`, cần áp ràng buộc tenant cả trong truy vấn dữ liệu, ví dụ `findByTenantIdAndId(tenantId, documentId)`. Việc trả `404` thay cho `403` để hạn chế lộ sự tồn tại tài nguyên là quyết định hợp đồng API; test phải phản ánh chính sách đó một cách nhất quán.
+**Checking `tenantId` only in the URL.** For APIs fetching by `documentId` or `reportId`, enforce the tenant constraint in data queries too, such as `findByTenantIdAndId(tenantId, documentId)`. Returning `404` instead of `403` to limit resource existence disclosure is an API contract decision; tests must reflect that policy consistently.
 
-## 9. Checklist khi hoàn thiện bài kiểm thử
+## 9. Checklist When Completing Tests
 
-- Đã biết chính xác claim nào là nguồn quyền và kiểu dữ liệu của từng claim (`String`/UUID/list), cùng quy tắc đối chiếu với tài nguyên.
-- MockMvc thực sự chạy Spring Security; nếu có `@PreAuthorize` thì method security được bật.
-- Có cặp test **cho phép** và **từ chối** cho mỗi loại claim nghiệp vụ.
-- Có ca claim thiếu, rỗng, sai kiểu và claim hợp lệ nhưng không khớp đối tượng truy cập.
-- Nếu endpoint yêu cầu scope/role, đã kiểm thử cả quyền kỹ thuật lẫn quyền tenant/người dùng.
-- Phân biệt rõ `401` chưa xác thực với `403` đã xác thực nhưng không đủ quyền, lưu ý handler tùy biến của hệ thống.
-- Với API ghi hoặc dữ liệu nhiều tenant, đã kiểm tra **side effect** và ranh giới truy vấn dữ liệu.
-- Có test riêng cho decoder, converter và Bearer flow khi yêu cầu bao phủ việc xử lý JWT thực, thay vì suy điều đó từ `.with(jwt())`.
+- Know exactly which claim is the source of permission, its data type (`String`/UUID/list), and the matching rule against the resource.
+- `MockMvc` actually executes Spring Security; if `@PreAuthorize` is used, method security is enabled.
+- Every business claim has both **allow** and **deny** test pairs.
+- Cases cover absent, empty, wrong-type, and valid-but-non-matching claims.
+- If the endpoint requires scopes/roles, both technical permissions and tenant/user permissions are tested.
+- Clearly distinguish `401` unauthenticated from `403` authenticated-but-unauthorized, accounting for custom system handlers.
+- For mutating APIs or multi-tenant data, verify **side effects** and data query boundaries.
+- Maintain separate tests for the decoder, converter, and Bearer flow when coverage of real JWT handling is required, instead of inferring it from `.with(jwt())`.
 
-**Kết quả mong đợi:** một JWT giả lập có `tenantId`/`userId` hợp lệ chỉ được phép truy cập đúng phạm vi nghiệp vụ; mọi trường hợp thiếu claim, sai giá trị hoặc sai kiểu phải bị từ chối một cách xác định. `MockMvc` cùng `spring-security-test` giúp kiểm chứng quyết định HTTP và phân quyền của ứng dụng Servlet; việc xác thực mật mã của token cần được kiểm tra ở một lớp test phù hợp khác.
+**Expected outcome:** a mock JWT with valid `tenantId`/`userId` is granted access only within its proper business scope; any case with missing claims, wrong values, or wrong types is deterministically rejected. `MockMvc` together with `spring-security-test` verifies HTTP and authorization decisions for Servlet applications; cryptographic verification of tokens belongs in another appropriate test layer.

@@ -1,12 +1,12 @@
-# Định nghĩa repository với kiểu entity và kiểu ID
+# Defining a Repository with Entity Type and ID Type
 
-Spring Data KeyValue cho phép khai báo repository bằng một interface có hai tham số kiểu: kiểu entity được quản lý và kiểu ID dùng để định danh entity. Ví dụ, `KeyValueRepository<Product, String>` mô tả repository quản lý đối tượng `Product`, trong đó ID có kiểu `String`.
+Spring Data KeyValue allows you to declare a repository using an interface with two type parameters: the managed entity type and the ID type used to identify the entity. For example, `KeyValueRepository<Product, String>` describes a repository that manages `Product` objects, where the ID has type `String`.
 
-Hai tham số generic này tạo ra hợp đồng kiểu cho các thao tác đọc, lưu và xóa. Để repository hoạt động đúng, kiểu ID trong khai báo cần khớp với thuộc tính định danh của entity, còn entity cần được ánh xạ vào keyspace phù hợp. Spring tạo implementation cho interface thông qua hạ tầng repository và kết nối nó với KeyValueTemplate cùng adapter được cấu hình.
+These two generic parameters establish the type contract for read, save, and delete operations. For the repository to work properly, the ID type in the declaration must match the entity's identifier property, and the entity must be mapped to an appropriate keyspace. Spring creates an implementation for the interface through the repository infrastructure and connects it to `KeyValueTemplate` and the configured adapter.
 
-## 1. Entity có ID và keyspace
+## 1. Entities with an ID and a Keyspace
 
-Một entity KeyValue thường có một thuộc tính định danh được đánh dấu bằng `@Id`. Annotation `@KeySpace` xác định vùng dữ liệu logic mà entity thuộc về.
+A KeyValue entity typically has an identifier property annotated with `@Id`. The `@KeySpace` annotation specifies the logical data region to which the entity belongs.
 
 ~~~java
 import java.math.BigDecimal;
@@ -56,20 +56,20 @@ public class Product {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `Product` là kiểu entity.
-- `id` là thuộc tính định danh và có kiểu `String`.
-- `products` là tên keyspace.
-- Một sản phẩm được định vị bằng cặp keyspace và ID.
+- `Product` is the entity type.
+- `id` is the identifier property and has type `String`.
+- `products` is the keyspace name.
+- A product is located by the pair of keyspace and ID.
 
-ID nên ổn định trong suốt vòng đời bản ghi và duy nhất trong phạm vi keyspace. Nếu hai entity dùng chung keyspace, chúng cũng cần chia sẻ quy tắc định danh để tránh ghi đè cùng một vị trí. Không nên dùng một trường mô tả có thể thay đổi, như tên sản phẩm, làm ID nếu nghiệp vụ cho phép đổi tên.
+The ID should remain stable throughout the record's lifecycle and be unique within the keyspace. If two entities share a keyspace, they must also share an identification convention to avoid overwriting the same slot. You should not use a mutable descriptive field, such as a product name, as the ID if business rules allow renaming.
 
-Spring Data cần có khả năng đọc và ghi thuộc tính ID thông qua mapping metadata. Vì vậy, hãy bảo đảm entity có constructor và accessor phù hợp với cơ chế mapping của phiên bản Spring Data đang dùng. Ví dụ dùng field private cùng constructor không tham số được bảo vệ và getter để minh họa mô hình đơn giản.
+Spring Data needs to be able to read and write the ID property through mapping metadata. Therefore, make sure the entity has constructors and accessors compatible with the mapping mechanism of the Spring Data version in use. The example uses private fields with a protected no-arg constructor and getters to illustrate a simple model.
 
-## 2. Khai báo repository bằng hai kiểu generic
+## 2. Declaring a Repository with Two Generic Types
 
-Định nghĩa repository bằng cách kế thừa `KeyValueRepository<T, ID>`:
+Define a repository by extending `KeyValueRepository<T, ID>`:
 
 ~~~java
 import org.springframework.data.keyvalue.repository.KeyValueRepository;
@@ -79,22 +79,22 @@ public interface ProductRepository
 }
 ~~~
 
-Hai tham số có ý nghĩa:
+The two parameters have the following roles:
 
-| Tham số | Giá trị ví dụ | Vai trò |
+| Parameter | Example Value | Role |
 |---|---|---|
-| `T` | `Product` | Kiểu entity mà repository lưu và truy xuất |
-| `ID` | `String` | Kiểu của giá trị định danh entity |
+| `T` | `Product` | The entity type that the repository stores and retrieves |
+| `ID` | `String` | The type of the entity's identifier value |
 
-Với khai báo này, các API repository được định kiểu theo Product và String. Ví dụ, `findById` nhận một String và trả về `Optional<Product>`; `save` nhận và trả về entity Product.
+With this declaration, the repository APIs are typed to `Product` and `String`. For example, `findById` accepts a `String` and returns `Optional<Product>`; `save` accepts and returns a `Product` entity.
 
-Nếu entity dùng ID kiểu `Long`, khai báo repository tương ứng là `KeyValueRepository<Product, Long>`. Nếu dùng `UUID`, có thể khai báo `KeyValueRepository<Product, UUID>` khi mapping context và adapter được cấu hình hỗ trợ kiểu đó. Không nên khai báo repository với kiểu ID khác thuộc tính được đánh dấu `@Id`, vì điều đó làm hợp đồng API không nhất quán và có thể dẫn đến lỗi chuyển đổi hoặc truy vấn.
+If the entity uses a `Long` ID, the corresponding repository declaration is `KeyValueRepository<Product, Long>`. If it uses `UUID`, you can declare `KeyValueRepository<Product, UUID>` when the mapping context and configured adapter support that type. You should not declare a repository with an ID type different from the property annotated with `@Id`, because doing so makes the API contract inconsistent and may lead to conversion or query errors.
 
-Một interface repository thông thường không cần tự viết class implementation. Spring Data tạo proxy dựa trên metadata entity, generic type và cấu hình repository khi ứng dụng khởi động.
+A typical repository interface does not need a manually written implementation class. Spring Data generates a proxy based on entity metadata, generic types, and repository configuration at application startup.
 
-## 3. Bật hạ tầng repository
+## 3. Enabling the Repository Infrastructure
 
-Với Map-backed store, ứng dụng có thể bật Map repositories bằng `@EnableMapRepositories`:
+For a Map-backed store, an application can enable Map repositories with `@EnableMapRepositories`:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -106,15 +106,15 @@ public class KeyValueRepositoryConfiguration {
 }
 ~~~
 
-Hạ tầng Map repositories quét các interface repository trong phạm vi package cấu hình và tạo bean tương ứng. Nếu repository nằm ngoài package được quét mặc định, cấu hình phạm vi quét tường minh, chẳng hạn bằng `basePackages` hoặc `basePackageClasses` theo API annotation của phiên bản đang dùng.
+The Map repositories infrastructure scans repository interfaces within the configured package scope and creates the corresponding beans. If a repository is outside the default scanned package, configure the scan scope explicitly, such as with `basePackages` or `basePackageClasses` according to the annotation API of the version in use.
 
-Trong ví dụ trên, cấu hình Map repository sử dụng hạ tầng Map adapter mặc định. Nếu ứng dụng tự khai báo adapter hoặc KeyValueTemplate, cần bảo đảm repository được nối với đúng template/operations và không tạo hai cấu hình quét trùng nhau cho cùng interface.
+In the example above, the Map repository configuration uses the default Map adapter infrastructure. If the application declares its own adapter or `KeyValueTemplate`, ensure the repository is wired to the right template/operations and does not create two overlapping scan configurations for the same interface.
 
-Với một adapter KeyValue khác, cần dùng cơ chế cấu hình repository tương ứng với module tích hợp đó. Interface `KeyValueRepository` là hợp đồng repository; bản thân nó không tự chọn Redis, Map hay một kho lưu trữ khác.
+With another KeyValue adapter, you need to use the repository configuration mechanism corresponding to that integration module. The `KeyValueRepository` interface is a repository contract; by itself, it does not select Redis, Map, or another data store.
 
-## 4. Thao tác CRUD qua repository
+## 4. CRUD Operations Through the Repository
 
-Sau khi hạ tầng repository được cấu hình và bean đã được tạo, có thể inject repository vào service bằng constructor injection:
+Once the repository infrastructure is configured and the bean has been created, you can inject the repository into a service using constructor injection:
 
 ~~~java
 import java.util.Optional;
@@ -148,25 +148,25 @@ public class ProductService {
 }
 ~~~
 
-Các thao tác phổ biến được kế thừa từ repository CRUD:
+Common operations inherited from the CRUD repository:
 
-| Thao tác | API | Ý nghĩa |
+| Operation | API | Meaning |
 |---|---|---|
-| Lưu | `save(entity)` | Ghi entity vào keyspace tương ứng theo ID |
-| Tìm một bản ghi | `findById(id)` | Tìm theo ID và trả về `Optional` |
-| Kiểm tra tồn tại | `existsById(id)` | Kiểm tra có bản ghi với ID đó hay không |
-| Đếm | `count()` | Đếm bản ghi trong phạm vi repository |
-| Lấy danh sách | `findAll()` | Đọc các entity trong phạm vi repository |
-| Xóa một bản ghi | `deleteById(id)` | Xóa bản ghi theo ID |
-| Xóa toàn bộ | `deleteAll()` | Xóa dữ liệu thuộc phạm vi repository/keyspace của entity |
+| Save | `save(entity)` | Writes the entity to the corresponding keyspace by ID |
+| Find one record | `findById(id)` | Looks up by ID and returns an `Optional` |
+| Check existence | `existsById(id)` | Checks whether a record with that ID exists |
+| Count | `count()` | Counts records within the repository scope |
+| Retrieve all | `findAll()` | Reads entities within the repository scope |
+| Delete one record | `deleteById(id)` | Deletes a record by ID |
+| Delete all | `deleteAll()` | Deletes data belonging to the entity's repository/keyspace scope |
 
-Phạm vi của `deleteAll()` cần được hiểu theo keyspace mà entity được ánh xạ tới. Nếu nhiều kiểu entity cùng dùng một keyspace, thao tác xóa toàn bộ của repository có thể ảnh hưởng đến dữ liệu của các kiểu đó. Chỉ dùng khi đã xác định rõ phạm vi dữ liệu.
+The scope of `deleteAll()` must be understood in terms of the keyspace to which the entity is mapped. If multiple entity types share a keyspace, a repository's delete-all operation may affect data of those other types. Use it only when the data scope is clearly defined.
 
-`save` là thao tác lưu theo hợp đồng repository. Không nên suy ra rằng mọi adapter đều có cùng cơ chế tạo ID, transaction hoặc kiểm soát đồng thời như một cơ sở dữ liệu quan hệ. Nếu ứng dụng cần sinh ID, hãy chủ động tạo ID hoặc cấu hình cơ chế phù hợp; nếu cần bảo đảm duy nhất nguyên tử, hãy xác minh khả năng của adapter.
+`save` is a save operation under the repository contract. Do not assume that every adapter provides the same ID generation, transaction, or concurrency control mechanisms as a relational database. If the application needs ID generation, generate IDs proactively or configure an appropriate mechanism; if atomic uniqueness guarantees are needed, verify the adapter's capabilities.
 
-## 5. Tạo query method theo tên phương thức
+## 5. Creating Query Methods by Method Name
 
-Ngoài CRUD, Spring Data có thể tạo truy vấn từ tên method repository. Ví dụ:
+In addition to CRUD, Spring Data can derive queries from repository method names. For example:
 
 ~~~java
 import java.util.List;
@@ -182,41 +182,41 @@ public interface ProductRepository
 }
 ~~~
 
-Tên method mô tả thuộc tính cần truy vấn:
+The method names describe the properties to query:
 
-- `findByName` tìm các Product có thuộc tính name phù hợp với tham số.
-- `findByActiveTrue` tìm các Product có thuộc tính active bằng true.
+- `findByName` finds `Product` instances whose `name` property matches the argument.
+- `findByActiveTrue` finds `Product` instances whose `active` property is `true`.
 
-Việc phân tích tên method dựa trên metadata entity và query engine của Spring Data KeyValue. Khả năng thực thi cụ thể còn phụ thuộc adapter, mapping và các toán tử truy vấn mà store hỗ trợ. Với Map adapter, nên kiểm thử query method quan trọng trên phiên bản Spring Data đang sử dụng, đặc biệt với toán tử so sánh, chuỗi, sắp xếp hoặc truy vấn trên thuộc tính lồng nhau.
+Method name parsing relies on entity metadata and the Spring Data KeyValue query engine. Actual execution capabilities also depend on the adapter, mapping, and query operators supported by the store. With the Map adapter, you should test important query methods on the Spring Data version in use, especially for comparison operators, string matching, sorting, or querying on nested properties.
 
-Không nên coi query method là ngôn ngữ truy vấn đầy đủ như SQL. Nếu truy vấn cần join, aggregation hoặc chỉ mục phức tạp, hãy đánh giá liệu KeyValue store có phù hợp hay cần dùng kho dữ liệu khác.
+Do not treat query methods as a full query language like SQL. If queries require joins, aggregations, or complex indexes, evaluate whether a KeyValue store is suitable or if another data store should be used.
 
-## 6. Repository kết nối với template và adapter như thế nào?
+## 6. How Repositories Connect to the Template and Adapter
 
-Repository là API ở tầng ứng dụng. Hạ tầng Spring Data tạo implementation và ủy quyền các thao tác xuống KeyValueTemplate/KeyValueOperations, sau đó adapter thực hiện thao tác trên backing store.
+A repository is an application-layer API. The Spring Data infrastructure creates the implementation and delegates operations down to `KeyValueTemplate`/`KeyValueOperations`, after which the adapter performs operations on the backing store.
 
 ~~~mermaid
 flowchart TD
     A[ProductService] --> B[ProductRepository proxy]
     B --> C[KeyValueTemplate / KeyValueOperations]
     C --> D[KeyValueAdapter]
-    D --> E[(Map hoặc kho lưu trữ khác)]
+    D --> E[(Map or another store)]
     E --> F[Keyspace products, ID]
 ~~~
 
-Các thành phần có vai trò khác nhau:
+The components have distinct roles:
 
-- **Repository:** cung cấp API theo entity và ID, phù hợp với nhu cầu CRUD và query method của ứng dụng.
-- **KeyValueTemplate:** cung cấp API thao tác trực tiếp khi cần kiểm soát chi tiết hơn.
-- **KeyValueOperations:** định nghĩa hợp đồng thao tác KeyValue mà template và repository sử dụng.
-- **KeyValueAdapter:** kết nối hợp đồng KeyValue với cấu trúc lưu trữ cụ thể.
-- **Backing store:** nơi dữ liệu thực sự được giữ, chẳng hạn Map trong bộ nhớ hoặc một kho bên ngoài.
+- **Repository:** provides an API typed by entity and ID, suited to the application's CRUD and query method needs.
+- **KeyValueTemplate:** provides a direct operations API when finer-grained control is needed.
+- **KeyValueOperations:** defines the KeyValue operations contract used by the template and repository.
+- **KeyValueAdapter:** bridges the KeyValue contract to a concrete storage structure.
+- **Backing store:** where data actually resides, such as an in-memory Map or an external store.
 
-Dùng repository khi API CRUD theo entity đáp ứng nhu cầu. Dùng template khi cần thao tác trực tiếp theo keyspace, kiểu entity hoặc query. Không cần tạo một template riêng cho mỗi repository nếu các repository có thể chia sẻ cùng hạ tầng và cùng adapter.
+Use a repository when entity-based CRUD APIs meet your needs. Use the template when you need to operate directly by keyspace, entity type, or query. You do not need to create a separate template for each repository if repositories can share the same infrastructure and adapter.
 
-## 7. Kiểm thử repository cơ bản
+## 7. Basic Repository Testing
 
-Một kiểm thử repository nên xác nhận cả định danh, kiểu entity và hành vi lưu trữ. Ví dụ sau minh họa một bài test với Map-backed repository:
+A repository test should verify the identifier, entity type, and storage behavior. The following example illustrates a test with a Map-backed repository:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -237,7 +237,7 @@ class ProductRepositoryTest {
     void savesAndFindsProductByStringId() {
         Product product = new Product(
             "p-100",
-            "Bàn phím cơ",
+            "Mechanical Keyboard",
             new BigDecimal("1250000"),
             true
         );
@@ -247,48 +247,47 @@ class ProductRepositoryTest {
         Product loaded = products.findById("p-100").orElseThrow();
 
         assertThat(loaded.getId()).isEqualTo("p-100");
-        assertThat(loaded.getName()).isEqualTo("Bàn phím cơ");
+        assertThat(loaded.getName()).isEqualTo("Mechanical Keyboard");
     }
 }
 ~~~
 
-Ví dụ dùng Spring Boot test để minh họa việc lấy repository bean từ application context. Nếu dự án không dùng Spring Boot, có thể dùng test context Spring phù hợp với cấu hình repository. Cần bảo đảm mỗi test có store độc lập hoặc dọn dữ liệu sau khi chạy để tránh kết quả phụ thuộc thứ tự test.
+The example uses a Spring Boot test to illustrate obtaining the repository bean from the application context. If the project does not use Spring Boot, you can use a Spring test context appropriate for the repository configuration. Ensure each test has an independent store or cleans up data after running to avoid test-order-dependent results.
 
-Các tình huống nên kiểm tra:
+Scenarios that should be tested:
 
-1. Lưu entity và tìm lại bằng đúng kiểu ID.
-2. Tìm ID không tồn tại và xác nhận kết quả rỗng.
-3. Cập nhật entity với ID hiện có và kiểm tra dữ liệu sau khi đọc.
-4. Xóa theo ID và xác nhận bản ghi không còn.
-5. Chạy query method với dữ liệu nhiều giá trị khác nhau.
-6. Kiểm tra hành vi khi nhiều entity dùng chung keyspace.
-7. Xác nhận repository được nối với adapter dự kiến.
+1. Save an entity and find it again using the matching ID type.
+2. Search for a non-existent ID and verify an empty result.
+3. Update an entity with an existing ID and check the data after reading.
+4. Delete by ID and verify the record is no longer present.
+5. Run query methods with data containing various values.
+6. Test behavior when multiple entities share a keyspace.
+7. Verify that the repository is wired to the expected adapter.
 
-## 8. Những lỗi khai báo thường gặp
+## 8. Common Declaration Mistakes
 
-**Sai kiểu ID trong generic.** Entity có `@Id Long id` nhưng repository khai báo `KeyValueRepository<Product, String>`. Hãy đồng bộ kiểu ID giữa entity và repository.
+**Wrong ID type in generics.** The entity has `@Id Long id` while the repository declares `KeyValueRepository<Product, String>`. Synchronize the ID type between the entity and the repository.
 
-**Thiếu metadata ID.** Entity không có thuộc tính được nhận diện là ID hoặc mapping không đọc được giá trị ID. Hãy khai báo `@Id` và bảo đảm mapping context nhận diện đúng.
+**Missing ID metadata.** The entity has no property recognized as an ID, or mapping cannot read the ID value. Declare `@Id` and ensure the mapping context recognizes it properly.
 
-**Repository không được quét.** Interface tồn tại nhưng không có bean khi inject. Kiểm tra `@EnableMapRepositories`, package scan và cấu hình adapter/template.
+**Repository not scanned.** The interface exists, but no bean is available for injection. Check `@EnableMapRepositories`, package scanning, and adapter/template configuration.
 
-**Nhầm repository với adapter.** Kế thừa `KeyValueRepository` không tự chọn nơi lưu trữ. Cần có hạ tầng repository và adapter tương ứng.
+**Confusing repository with adapter.** Extending `KeyValueRepository` does not automatically choose the storage backend. The corresponding repository infrastructure and adapter are required.
 
-**Dùng keyspace chung nhưng ID không duy nhất.** Hai loại entity có thể ghi đè cùng vị trí nếu dùng cùng ID trong một keyspace. Hãy tách keyspace hoặc chuẩn hóa ID.
+**Shared keyspace without unique IDs.** Two entity types can overwrite the same slot if they use the same ID in one keyspace. Separate keyspaces or standardize IDs.
 
-**Giả định query method luôn hỗ trợ mọi biểu thức.** Kiểm tra khả năng của query engine và adapter bằng test thay vì giả định mọi toán tử đều có thể chạy.
+**Assuming query methods always support every expression.** Verify the capabilities of the query engine and adapter with tests instead of assuming all operators can run.
 
-## 9. Checklist định nghĩa repository
+## 9. Repository Definition Checklist
 
-- [ ] Entity có thuộc tính ID được mapping nhận diện, thường đánh dấu bằng `@Id`.
-- [ ] Entity được ánh xạ vào keyspace có chủ đích.
-- [ ] Generic đầu tiên của repository là đúng kiểu entity.
-- [ ] Generic thứ hai của repository khớp kiểu thuộc tính ID.
-- [ ] Repository được bật và nằm trong phạm vi package scan.
-- [ ] Repository sử dụng đúng KeyValueTemplate/adapter.
-- [ ] Query method chỉ dùng các thuộc tính tồn tại và được query engine hỗ trợ.
-- [ ] Đã kiểm tra phạm vi của `deleteAll()` khi keyspace được chia sẻ.
-- [ ] Đã viết test cho lưu, tìm, cập nhật, xóa và query.
+- [ ] The entity has an ID property recognized by mapping, typically annotated with `@Id`.
+- [ ] The entity is mapped to an intentional keyspace.
+- [ ] The repository's first generic parameter is the exact entity type.
+- [ ] The repository's second generic parameter matches the ID property type.
+- [ ] The repository is enabled and within the package scan scope.
+- [ ] The repository uses the correct `KeyValueTemplate`/adapter.
+- [ ] Query methods only use existing properties supported by the query engine.
+- [ ] The scope of `deleteAll()` has been checked when a keyspace is shared.
+- [ ] Tests have been written for saving, finding, updating, deleting, and querying.
 
-Khi định nghĩa đúng kiểu entity và kiểu ID, repository trở thành hợp đồng rõ ràng giữa tầng dịch vụ và hạ tầng lưu trữ. Spring Data đảm nhiệm việc tạo implementation và kết nối thao tác với KeyValueTemplate cùng adapter, còn ứng dụng giữ được API có kiểu an toàn theo mô hình dữ liệu của mình.
-
+When the entity type and ID type are defined correctly, the repository becomes a clear contract between the service layer and the storage infrastructure. Spring Data handles creating the implementation and connecting operations to `KeyValueTemplate` and the adapter, while the application retains a type-safe API tailored to its data model.

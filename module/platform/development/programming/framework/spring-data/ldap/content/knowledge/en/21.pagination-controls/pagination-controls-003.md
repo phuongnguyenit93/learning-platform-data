@@ -1,25 +1,25 @@
-# Quản lý cookie giữa các lần đọc trang
+# Managing Cookies Between Page Reads
 
-## 1. Bài toán và mục tiêu
+## 1. Problem Statement and Objectives
 
-Trong **Spring Data LDAP**, dữ liệu thường nằm trong một cây directory với các entry được định danh bằng **DN** (*distinguished name*), mô tả bằng `objectClass` và thuộc tính theo schema. Khi một nhánh như `ou=people,dc=example,dc=org` chứa hàng chục nghìn người dùng, việc tìm kiếm và tải toàn bộ entry trong một lần gọi dễ gặp giới hạn của LDAP server, tốn bộ nhớ và kéo dài thời gian phản hồi.
+In **Spring Data LDAP**, data typically resides in a directory tree with entries identified by a **DN** (*distinguished name*), described by `objectClass` and schema-defined attributes. When a branch such as `ou=people,dc=example,dc=org` contains tens of thousands of users, searching and loading all entries in a single call easily hits LDAP server limits, consumes excessive memory, and degrades response times.
 
-**Simple Paged Results** theo RFC 2696 cho phép yêu cầu server trả các kết quả tìm kiếm theo từng trang. Sau mỗi trang, server có thể trả về một **cookie** để client tiếp tục chính xác chuỗi truy vấn đang thực hiện. Quản lý cookie đúng là trách nhiệm của phía client hoặc cơ chế hỗ trợ trong **Spring LDAP**, chứ không phải một tính năng `Pageable` tự có của mọi `LdapRepository`.
+**Simple Paged Results** per RFC 2696 lets the client ask the server to return search results page by page. After each page, the server can return a **cookie** so the client can continue the exact same search sequence. Managing cookies correctly is the responsibility of the client or the supporting mechanism in **Spring LDAP**, rather than a built-in `Pageable` feature of every `LdapRepository`.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Giải thích cookie LDAP khác gì HTTP cookie, số trang và SQL offset.
-2. Gửi yêu cầu trang đầu, nhận cookie và chuyển **cookie mới nhất** vào yêu cầu trang kế tiếp.
-3. Nhận biết khi nào phải dừng: cookie rỗng hoặc `null` nghĩa là không còn trang tiếp.
-4. Duy trì cùng kết nối LDAP trong một chuỗi đọc trang với `SingleContextSource` hoặc `LdapContext`.
-5. Xử lý cookie không hợp lệ, mất kết nối, thay đổi filter, gián đoạn truy vấn, giới hạn tài nguyên và bảo mật.
-6. Viết vòng lặp phân trang bằng JNDI và Spring LDAP, sau đó kiểm thử trên directory có hỗ trợ paging.
+1. Explain how an LDAP cookie differs from an HTTP cookie, a page number, and a SQL offset.
+2. Send the first page request, receive the cookie, and pass the **latest cookie** into the next page request.
+3. Recognize when to stop: an empty or `null` cookie means no more pages remain.
+4. Maintain the same LDAP connection across a page-reading sequence using `SingleContextSource` or `LdapContext`.
+5. Handle invalid cookies, connection drops, filter changes, query cancellation, resource limits, and security.
+6. Write a pagination loop using JNDI and Spring LDAP, then test against a paging-capable directory.
 
-Ví dụ xuyên suốt:
+Running example:
 
 ```text
-dc=example,dc=org                     <- base DN của kết nối
-└── ou=people                          <- search base (tương đối)
+dc=example,dc=org                     <- connection base DN
+└── ou=people                          <- search base (relative)
     ├── uid=an
     ├── uid=binh
     ├── uid=chi
@@ -32,40 +32,40 @@ LDAP filter: (objectClass=inetOrgPerson)
 Page size: 3
 ```
 
-Ở đây `dc=example,dc=org` là DN gốc, `ou=people` là vùng tìm kiếm, và từng entry có DN như `uid=linh,ou=people,dc=example,dc=org`. Phạm vi tìm kiếm và filter phải được giữ nhất quán khi tiếp tục bằng cookie.
+Here `dc=example,dc=org` is the root DN, `ou=people` is the search region, and each entry has a DN like `uid=linh,ou=people,dc=example,dc=org`. Search scope and filter must remain consistent when continuing with a cookie.
 
-## 2. Cookie LDAP thực sự là gì?
+## 2. What Is an LDAP Cookie Really?
 
-RFC 2696 định nghĩa LDAP control với **OID `1.2.840.113556.1.4.319`**. Control này chứa hai trường:
+RFC 2696 defines an LDAP control with **OID `1.2.840.113556.1.4.319`**. This control contains two fields:
 
-- `size`: trong **request**, số entry client muốn trong một trang; trong **response**, con số ước lượng tổng entry nếu server cung cấp.
-- `cookie`: một chuỗi **byte tùy ý** (*opaque octet string*) do server phát hành để tiếp tục truy vấn.
+- `size`: in a **request**, the number of entries the client wants per page; in a **response**, an estimate of the total entries if the server provides one.
+- `cookie`: an **arbitrary byte sequence** (*opaque octet string*) issued by the server to continue the query.
 
-Client phải xem cookie là **dữ liệu mờ đục**: không tự giải mã ý nghĩa, không sửa, không cộng số trang, không tự sinh cookie mới và không dùng cookie của một truy vấn khác. Cookie có thể liên quan đến trạng thái truy vấn đang được server giữ; **không có bảo đảm** rằng nó là token có thể dùng lại mãi mãi.
+The client must treat the cookie as **opaque data**: never decode its meaning, modify it, add page numbers to it, generate a new cookie itself, or reuse a cookie from another query. The cookie may be tied to query state maintained by the server; there is **no guarantee** that it is a permanently reusable token.
 
-| Khái niệm | Vai trò | Có thay cookie LDAP được không? |
+| Concept | Role | Can it replace an LDAP cookie? |
 | --- | --- | --- |
-| Cookie LDAP | Trạng thái tiếp tục của **một chuỗi tìm kiếm** do server phát hành. | Đây là giá trị phải gửi lại nguyên vẹn. |
-| Số trang `1, 2, 3` | Chỉ là chỉ số hiển thị cho con người. | Không. Không thể suy ra cookie từ số trang. |
-| `LIMIT/OFFSET` của SQL | Cơ chế phân trang của cơ sở dữ liệu quan hệ. | Không; LDAP không có API SQL offset tương đương trong Simple Paged Results. |
-| HTTP `Cookie` header | Cơ chế trạng thái giữa browser và web server. | Không. Cookie RFC 2696 nằm trong **LDAP control**, không phải HTTP header. |
-| `nextCursor` của REST API | Token do ứng dụng thiết kế để trình bày cho client. | Không mặc nhiên; chỉ có thể ánh xạ nếu backend quản lý vòng đời truy vấn LDAP hợp lệ. |
+| LDAP cookie | Continuation state for **one search sequence** issued by the server. | This is the value that must be echoed back verbatim. |
+| Page number `1, 2, 3` | Merely a human-facing display index. | No. You cannot derive a cookie from a page number. |
+| SQL `LIMIT/OFFSET` | Relational database pagination mechanism. | No; LDAP has no SQL offset equivalent in Simple Paged Results. |
+| HTTP `Cookie` header | State mechanism between a browser and a web server. | No. The RFC 2696 cookie lives inside an **LDAP control**, not an HTTP header. |
+| REST API `nextCursor` | An application-designed token presented to clients. | Not by default; it can only map if the backend manages a valid LDAP query lifecycle. |
 
-Cookie LDAP **không phải mật khẩu**, nhưng vẫn cần đối xử như trạng thái phiên nhạy cảm: không in raw bytes vào log, không dùng cookie làm token xác thực và không công khai vô thời hạn trên một URL.
+An LDAP cookie **is not a password**, yet it should still be treated as sensitive session state: do not print raw bytes into logs, do not use the cookie as an authentication token, and do not expose it indefinitely in a URL.
 
-## 3. Chu trình đọc trang và quy tắc của RFC 2696
+## 3. Page-Reading Cycle and RFC 2696 Rules
 
-### 3.1. Trang đầu
+### 3.1. First Page
 
-Client gửi `SearchRequest` với cùng search base, scope, filter, các thuộc tính cần lấy và control:
+The client sends a `SearchRequest` with the search base, scope, filter, requested attributes, and control:
 
 ```text
 Control OID = 1.2.840.113556.1.4.319
 size       = 3
-cookie     = ""  (zero-length; JNDI có thể biểu diễn bằng null ban đầu)
+cookie     = ""  (zero-length; JNDI may represent this initially as null)
 ```
 
-Server trả tối đa số lượng entry theo yêu cầu và một `SearchResultDone` kèm **paged results response control**. Nếu còn dữ liệu, response chứa cookie khác rỗng. Ví dụ chuỗi dưới đây chỉ minh họa, các giá trị `C1`/`C2` **không phải cookie thật**:
+The server returns up to the requested number of entries and a `SearchResultDone` with a **paged results response control**. If more data remains, the response contains a non-empty cookie. The sequence below is illustrative only; `C1`/`C2` **are not real cookies**:
 
 ```text
 Client                         LDAP server
@@ -81,51 +81,51 @@ Client                         LDAP server
   |------------------------------->|
   |       [son], cookie=""        |
   |<-------------------------------|
-  |        DỪNG                 |
+  |        STOP                   |
 ```
 
-Không suy luận rằng trang gồm ít hơn ba entry chắc chắn là trang cuối. **Chỉ dấu kết thúc theo giao thức là cookie rỗng**. Phải đọc response control và kiểm tra cookie sau mỗi trang; không dựa hoàn toàn vào `page.size() < pageSize`.
+Do not infer that a page containing fewer than three entries is necessarily the final page. **The protocol termination signal is an empty cookie**. Always read the response control and check the cookie after every page; do not rely solely on `page.size() < pageSize`.
 
-### 3.2. Trang tiếp theo
+### 3.2. Next Page
 
-Khi server trả cookie `C1`, client gửi lại **chính cookie đó** cùng một truy vấn. Theo RFC 2696, các tham số SearchRequest phải được giữ nguyên, ngoại trừ `messageID`, cookie và có thể thay page size. Với ứng dụng thông thường, giữ **page size cố định** giúp dễ kiểm tra và vận hành.
+When the server returns cookie `C1`, the client sends **that exact cookie** back with the same query. According to RFC 2696, the SearchRequest parameters must stay identical, except for `messageID`, the cookie, and optionally the page size. For typical applications, keeping a **fixed page size** makes testing and operations simpler.
 
-Các yếu tố phải giữ nhất quán bao gồm:
+Parameters that must remain consistent include:
 
-| Tham số | Yêu cầu đối với lần đọc trang kế tiếp |
+| Parameter | Requirement for subsequent page reads |
 | --- | --- |
-| Search base DN | Không tự đổi từ `ou=people` sang `ou=groups`. |
-| Search scope | Giữ nguyên `ONELEVEL_SCOPE`/`SUBTREE_SCOPE` đã chọn. |
-| Filter | Không đổi `(objectClass=inetOrgPerson)` thành filter khác. |
-| Attributes và các search controls | Giữ cùng cách truy vấn, thuộc tính trả về và giới hạn liên quan. |
-| Bind identity và endpoint | Duy trì cùng ngữ cảnh/quyền; với Spring LDAP, phải giữ cùng kết nối bên dưới. |
-| Cookie | Chỉ dùng cookie **mới nhất** từ response của lần tìm vừa hoàn tất. |
+| Search base DN | Do not switch from `ou=people` to `ou=groups`. |
+| Search scope | Keep the chosen `ONELEVEL_SCOPE`/`SUBTREE_SCOPE`. |
+| Filter | Do not change `(objectClass=inetOrgPerson)` to a different filter. |
+| Attributes and search controls | Keep the same query structure, returning attributes, and related limits. |
+| Bind identity and endpoint | Maintain the same context/permissions; with Spring LDAP, keep the same underlying connection. |
+| Cookie | Use only the **latest** cookie from the response of the search just completed. |
 
-Nếu user đổi bộ lọc, vùng tìm kiếm hoặc tiêu chí khác, hãy **bắt đầu chuỗi phân trang mới bằng cookie rỗng**, thay vì tiếp tục từ cookie cũ.
+If the user changes the filter, search region, or other criteria, **start a new pagination sequence with an empty cookie** rather than continuing from the old cookie.
 
-### 3.3. Kết thúc và hủy truy vấn
+### 3.3. Ending and Abandoning a Query
 
-Khi server gửi cookie rỗng, chuỗi đọc đã hoàn tất. Không tái sử dụng cookie đã kết thúc. Một số JNDI API biểu diễn trạng thái này bằng `null`; mã cần coi `null` và mảng byte rỗng là dấu dừng.
+When the server sends an empty cookie, the read sequence is complete. Do not reuse a completed cookie. Some JNDI APIs represent this state as `null`; code should treat both `null` and a zero-length byte array as the stop signal.
 
-RFC 2696 cũng định nghĩa cách **bỏ chuỗi phân trang còn dang dở**: gửi một SearchRequest có cùng truy vấn, với paged results control `size=0` và **cookie mới nhất** đã nhận. Việc này giúp server có cơ hội giải phóng trạng thái. Chỉ gọi `LdapContext.close()` hay đóng HTTP request chưa chắc là thao tác hủy theo đúng giao thức; chi tiết tài nguyên có thể khác nhau giữa các LDAP server.
+RFC 2696 also defines how to **abandon an unfinished pagination sequence**: send a SearchRequest with the same query, a paged results control with `size=0`, and the **latest cookie** received. This gives the server a chance to release state. Simply calling `LdapContext.close()` or closing an HTTP request does not necessarily perform a protocol-level cancellation; resource cleanup details vary across LDAP servers.
 
-## 4. Những quy tắc sống còn của cookie
+## 4. Crucial Cookie Rules
 
-1. **Cookie là opaque bytes:** giữ nguyên chính xác `byte[]` mà server phát hành; tránh parse, chuyển thành số hoặc tự sửa byte.
-2. **Chỉ cookie mới nhất được dùng cho bước tiếp:** gửi lại cookie cũ hoặc dùng cùng cookie hai lần là hành vi không được RFC bảo đảm.
-3. **Không chia sẻ cookie giữa hai truy vấn:** cookie gắn với một tiến trình search cụ thể và không thể hoán đổi giữa những user, filter hay search base khác nhau.
-4. **Duy trì kết nối:** tài liệu Spring LDAP nêu yêu cầu dùng **cùng underlying LDAP connection** cho các trang của một chuỗi. Không giả định cookie còn hiệu lực khi kết nối bị đóng, chuyển LDAP server hoặc lấy connection mới từ pool.
-5. **Không coi cookie là dấu trang dài hạn:** server có thể hết hạn/loại bỏ trạng thái; mất kết nối hoặc khởi động lại server có thể khiến cookie không còn dùng được.
-6. **Không lấy tổng số kết quả từ page size:** `getResultSize()` trong response chỉ là **ước lượng tùy chọn**; server được phép trả `0` khi không biết.
-7. **Không biến lỗi thành hết dữ liệu:** không có response paging control, lỗi `unwillingToPerform` hoặc mất kết nối phải được xử lý như lỗi, không thay bằng `cookie=null` rồi giả vờ hoàn tất.
+1. **Cookies are opaque bytes:** preserve the exact `byte[]` issued by the server; avoid parsing, converting to numbers, or altering bytes.
+2. **Only the latest cookie is used for the next step:** resending an old cookie or reusing the same cookie twice is not guaranteed safe by the RFC.
+3. **Never share cookies across two queries:** a cookie belongs to one specific search progress and cannot be swapped across different users, filters, or search bases.
+4. **Maintain the connection:** Spring LDAP documentation specifies using **the same underlying LDAP connection** across pages of a sequence. Do not assume a cookie remains valid if the connection closes, switches LDAP servers, or borrows a different connection from the pool.
+5. **Do not treat cookies as long-lived bookmarks:** the server can expire/evict state; connection drops or server restarts can invalidate cookies.
+6. **Do not derive total result count from page size:** `getResultSize()` in the response is only an **optional estimate**; the server is allowed to return `0` when unknown.
+7. **Never turn errors into "end of data":** missing response paging controls, `unwillingToPerform` errors, or connection loss must be handled as errors, not replaced with `cookie=null` to pretend completion.
 
-Đáng chú ý: Simple Paged Results **không cung cấp snapshot isolation**. Khi các entry thay đổi giữa hai trang, client có thể thấy entry lặp, bỏ sót hoặc kết quả dịch chuyển. Cookie giúp tiếp tục một truy vấn, **không bảo đảm tất cả trang phản ánh cùng một thời điểm**.
+Notably: Simple Paged Results **does not provide snapshot isolation**. When entries change between two pages, the client may observe duplicate entries, missed entries, or shifted results. Cookies continue a query; they **do not guarantee all pages reflect the exact same point in time**.
 
-## 5. Ví dụ JNDI: quản lý cookie trực tiếp
+## 5. JNDI Example: Managing Cookies Directly
 
-Đây là ví dụ rõ nhất để hiểu cookie, vì các bước nhận/truyền byte được viết tường minh. Dùng Java 17 và interface `javax.naming.ldap.LdapContext` với `PagedResultsControl`, `PagedResultsResponseControl`.
+This is the clearest example for understanding cookies, because receiving and passing bytes is written explicitly. It uses Java 17 and `javax.naming.ldap.LdapContext` with `PagedResultsControl` and `PagedResultsResponseControl`.
 
-### 5.1. Mở một context cho toàn bộ chuỗi trang
+### 5.1. Opening One Context for the Entire Page Sequence
 
 ```java
 package com.example.directory.paging;
@@ -167,13 +167,13 @@ public final class LdapPagingClient {
 }
 ```
 
-Ví dụ `ldapUrl` có dạng `ldaps://ldap.example.org:636/dc=example,dc=org`, trong đó base DN gắn với `PROVIDER_URL` và `ou=people` trong phép tìm bên dưới được tính tương đối. Đây là URL minh họa; thực tế cần cấu hình truststore và chứng chỉ LDAPS đúng cách. Không ghi bind password vào source hoặc log.
+For example, `ldapUrl` takes the form `ldaps://ldap.example.org:636/dc=example,dc=org`, where the base DN is attached to `PROVIDER_URL` and `ou=people` in the search below is evaluated relatively. This URL is illustrative; in production you must properly configure the truststore and LDAPS certificates. Never put the bind password in source code or logs.
 
-Trong bài này, toàn bộ vòng đọc chạy trên **một `LdapContext`**. Nếu đóng context sau trang đầu và tạo context khác cho trang hai, không được coi cookie cũ đương nhiên còn hợp lệ.
+In this example, the entire read loop runs on **a single `LdapContext`**. If you close the context after the first page and open another context for page two, you must not assume the old cookie remains valid.
 
-### 5.2. Đọc, lưu và dùng cookie mới nhất
+### 5.2. Reading, Storing, and Reusing the Latest Cookie
 
-Tạo `LdapPageReader.java`:
+Create `LdapPageReader.java`:
 
 ```java
 package com.example.directory.paging;
@@ -203,10 +203,10 @@ public final class LdapPageReader {
         searchControls.setReturningAttributes(new String[] {"uid"});
 
         List<String> uids = new ArrayList<>();
-        byte[] cookie = null; // Trang đầu: cookie rỗng.
+        byte[] cookie = null; // First page: empty cookie.
 
         do {
-            // Luôn gửi lại cookie vừa nhận ở trang trước.
+            // Always send back the cookie received from the previous page.
             context.setRequestControls(new Control[] {
                 new PagedResultsControl(PAGE_SIZE, cookie, Control.CRITICAL)
             });
@@ -229,16 +229,16 @@ public final class LdapPageReader {
                 results.close();
             }
 
-            // Đọc response control sau khi duyệt hết trang.
+            // Read the response control after iterating through the page.
             PagedResultsResponseControl response =
                 findPagingResponse(context.getResponseControls());
 
             if (response == null) {
                 throw new NamingException(
-                    "LDAP server không trả paged results response control");
+                    "LDAP server did not return paged results response control");
             }
 
-            // Không giải mã cookie hoặc lưu nó vào file/log.
+            // Do not decode the cookie or save it to a file/log.
             cookie = response.getCookie();
 
         } while (cookie != null && cookie.length > 0);
@@ -261,27 +261,27 @@ public final class LdapPageReader {
 }
 ```
 
-Giải thích luồng:
+Flow explanation:
 
-1. `cookie=null` tương ứng cookie rỗng của request đầu.
-2. `PagedResultsControl(PAGE_SIZE, cookie, Control.CRITICAL)` yêu cầu paging; khi server không hỗ trợ control quan trọng này, request phải báo lỗi thay vì lặng lẽ trả quá nhiều kết quả.
-3. `context.search(...)` luôn dùng cùng `SearchControls`, base và filter.
-4. `NamingEnumeration` được duyệt và đóng trước khi lấy response control; giúp đảm bảo xử lý phần kết quả của trang.
-5. `getResponseControls()` được duyệt để tìm đúng `PagedResultsResponseControl`; không suy ra rằng mọi control được server trả đều là paging.
-6. `getCookie()` có thể trả `null`, hoặc byte rỗng ở ranh giới protocol. Vòng lặp dừng khi không còn byte cookie.
-7. `LdapPagingClient` chỉ đóng `LdapContext` sau toàn bộ chuỗi, kể cả khi có ngoại lệ.
+1. `cookie=null` corresponds to the empty cookie of the initial request.
+2. `PagedResultsControl(PAGE_SIZE, cookie, Control.CRITICAL)` requests paging; if the server does not support this critical control, the request must fail loudly rather than silently returning too many results.
+3. `context.search(...)` always uses the same `SearchControls`, base, and filter.
+4. `NamingEnumeration` is iterated and closed before retrieving response controls; this ensures the page's results are fully consumed.
+5. `getResponseControls()` is scanned to locate the `PagedResultsResponseControl`; do not assume every control returned by the server is the paging control.
+6. `getCookie()` may return `null` or a zero-length byte array at the protocol boundary. The loop stops when no cookie bytes remain.
+7. `LdapPagingClient` closes `LdapContext` only after the entire sequence completes, even if an exception occurs.
 
-**Giới hạn của ví dụ:** hàm trả toàn bộ UID trong một `List` để dễ hiểu. Với directory lớn, nên xử lý và ghi kết quả **theo từng trang** thay vì giữ mọi trang trong RAM. Khi dừng trước trang cuối, cân nhắc gửi yêu cầu hủy `size=0` có cookie cuối nếu vẫn còn kết nối, tùy khả năng server và API đang dùng.
+**Limitation of this example:** the method returns all UIDs in a single `List` for clarity. For large directories, process and write results **page by page** rather than holding every page in RAM. When stopping before the final page, consider sending a `size=0` cancellation request with the last cookie if the connection is still open, depending on server and API support.
 
-## 6. Spring LDAP quản lý cookie giúp ta như thế nào?
+## 6. How Does Spring LDAP Manage Cookies for Us?
 
-Spring LDAP cung cấp cơ chế **`DirContextProcessor`** chạy trước và sau thao tác tìm kiếm. Processor cho paging có nhiệm vụ đặt LDAP request control, nhận response control và cập nhật trạng thái cookie giữa các lần gọi.
+Spring LDAP provides the **`DirContextProcessor`** mechanism that runs before and after a search operation. A paging processor sets the LDAP request control, receives the response control, and updates cookie state across calls.
 
-Tuy nhiên, `LdapTemplate` thường lấy/giải phóng context cho **mỗi** thao tác. Nếu gọi nhiều lần `ldapTemplate.search(...)` độc lập mà không giữ một kết nối bên dưới, chuỗi cookie có thể bị gián đoạn.
+However, `LdapTemplate` normally acquires and releases a context for **each** operation. Calling `ldapTemplate.search(...)` multiple times independently without pinning an underlying connection can break the cookie sequence.
 
-### 6.1. Phiên bản Spring LDAP 3.x: PagedResultsDirContextProcessor
+### 6.1. Spring LDAP 3.x: PagedResultsDirContextProcessor
 
-Đây là mẫu cho các dự án sử dụng API `org.springframework.ldap.control.PagedResultsDirContextProcessor` (phổ biến ở Spring LDAP 3.x). Mẫu dùng `SingleContextSource` để giữ cùng kết nối trong phạm vi callback.
+Here is the pattern for projects using `org.springframework.ldap.control.PagedResultsDirContextProcessor` (common in Spring LDAP 3.x). It uses `SingleContextSource` to keep the same connection within the callback scope.
 
 ```java
 package com.example.directory.paging;
@@ -334,18 +334,18 @@ public class SpringLdapPagingReader {
 }
 ```
 
-Ở ví dụ này:
+In this example:
 
-- Processor là **một đối tượng được giữ xuyên suốt vòng lặp**. Sau mỗi trang, nó cập nhật cookie và `hasMore()`; không khởi tạo processor mới sau từng lời gọi search.
-- `SingleContextSource.doWithSingleContext(...)` bảo đảm các lời gọi trong callback dùng cùng context/connection phía dưới và giải phóng tài nguyên khi callback kết thúc.
-- Không lưu processor trong field singleton và chia sẻ giữa các luồng/request. Nó chứa **trạng thái phân trang** của một lần truy vấn.
-- Bước xử lý ở đây vẫn gom toàn bộ kết quả; xử lý từng `onePage` trong vòng lặp giúp tránh giữ kết quả lớn trong bộ nhớ.
+- The processor is **a single object retained across the loop**. After each page, it updates the cookie and `hasMore()`; do not instantiate a new processor after each search call.
+- `SingleContextSource.doWithSingleContext(...)` ensures all calls inside the callback share the same underlying context/connection and releases resources when the callback finishes.
+- Do not store the processor in a singleton field or share it across threads/requests. It holds **pagination state** for a single query run.
+- The processing step here still collects all results; processing each `onePage` inside the loop avoids holding large result sets in memory.
 
-Trong Spring LDAP 3.x, có thể đọc `paging.getCookie()` hoặc `paging.hasMore()` khi cần quan sát trạng thái. Nếu lập trình tay qua các constructor nhận `PagedResultsCookie`, phải truyền **đúng cookie được trả về từ lần trước**, trong cùng ngữ cảnh tìm kiếm. Không trộn cookie của các vòng tìm kiếm khác nhau.
+In Spring LDAP 3.x, you can inspect `paging.getCookie()` or `paging.hasMore()` when observing state. If constructing manually via constructors accepting `PagedResultsCookie`, pass **the exact cookie returned from the previous call** within the same search context. Never mix cookies from different search loops.
 
-### 6.2. Spring LDAP 4.1 trở lên: API ControlExchange
+### 6.2. Spring LDAP 4.1 and Later: ControlExchange API
 
-Trong các phiên bản **Spring LDAP 4.1+**, API `PagedResultsControlExchangeDirContextProcessor` được giới thiệu để thay thế `PagedResultsDirContextProcessor` đã bị đánh dấu deprecated. Đoạn logic trong vòng lặp tương tự:
+In **Spring LDAP 4.1+**, `PagedResultsControlExchangeDirContextProcessor` was introduced to replace the deprecated `PagedResultsDirContextProcessor`. The loop logic is similar:
 
 ```java
 import org.springframework.ldap.control.PagedResultsControlExchangeDirContextProcessor;
@@ -353,7 +353,7 @@ import org.springframework.ldap.control.PagedResultsControlExchangeDirContextPro
 PagedResultsControlExchangeDirContextProcessor paging =
     new PagedResultsControlExchangeDirContextProcessor(100);
 
-// Trong cùng callback SingleContextSource:
+// Inside the same SingleContextSource callback:
 do {
     List<String> onePage = operations.search(
         "ou=people",
@@ -367,16 +367,16 @@ do {
 } while (paging.hasMore());
 ```
 
-Đây là **đoạn thay thế trong method** của ví dụ trước; các biến `operations`, `controls`, `all` vẫn được khai báo ở ngữ cảnh ngoài. Không được coi nó là một file Java độc lập có thể chạy ngay. Khi nâng cấp Spring, kiểm tra API của đúng phiên bản thực tế; không dùng class chỉ xuất hiện ở 4.1+ trong dự án 3.x.
+This is a **drop-in method snippet** for the preceding example; the variables `operations`, `controls`, and `all` remain declared in the surrounding context. Do not treat it as a standalone runnable Java file. When upgrading Spring, verify the API of your exact version; do not use classes introduced only in 4.1+ in a 3.x project.
 
-**Phân biệt hai tầng:** Spring Data LDAP `LdapRepository` phù hợp cho CRUD và derived queries; paging bằng LDAP controls là công việc của **Spring LDAP/JNDI**, không đồng nghĩa với `PageRequest.of(page, size)` hay `findAll(Pageable)` kiểu Spring Data JPA.
+**Distinguishing the two layers:** Spring Data LDAP `LdapRepository` is suitable for CRUD and derived queries; paging with LDAP controls is the job of **Spring LDAP/JNDI**, and is not equivalent to Spring Data JPA's `PageRequest.of(page, size)` or `findAll(Pageable)`.
 
-## 7. Vì sao cookie thường phải đi cùng một kết nối LDAP?
+## 7. Why Must Cookies Usually Stay on One LDAP Connection?
 
-Tài liệu Spring LDAP nêu rõ **paged results cookie cần cùng underlying connection** ở các lần gọi. Lý do thực tế: nhiều LDAP server duy trì trạng thái phiên phân trang hoặc ánh xạ cookie với kết nối/client. Server cũng có thể áp dụng giới hạn cho số chuỗi paging đang mở.
+Spring LDAP documentation explicitly states that **paged results cookies require the same underlying connection** across calls. Practical reason: many LDAP servers maintain paged session state or bind cookies to a connection/client. Servers may also enforce limits on the number of open paging sequences.
 
 ```text
-ĐÚNG CHO MỘT CHUỖI:
+CORRECT FOR A SEQUENCE:
 
   ContextSource -- SingleContextSource (connection A)
                         |
@@ -384,123 +384,123 @@ Tài liệu Spring LDAP nêu rõ **paged results cookie cần cùng underlying c
                         |
                    search page 2 (C1) --> cookie C2
                         |
-                   search page 3 (C2) --> cookie rỗng
+                   search page 3 (C2) --> empty cookie
                         |
-                    đóng context A
+                    close context A
 
-DỄ GÂY LỖI:
+ERROR-PRONE:
 
-  HTTP GET page 1 -> connection A -> cookie C1 -> đóng A
-  HTTP GET page 2 -> connection B -> gửi C1  -> có thể bị từ chối
+  HTTP GET page 1 -> connection A -> cookie C1 -> close A
+  HTTP GET page 2 -> connection B -> send C1    -> may be rejected
 ```
 
-**Không nên đưa raw LDAP cookie vào token `nextPage` của REST API rồi giả định request HTTP sau có thể lấy bất kỳ connection từ pool và tiếp tục.** Ngay cả khi một server cụ thể chấp nhận, giải pháp đó phụ thuộc mạnh vào implementation, trạng thái và vòng đời cookie.
+**Do not put a raw LDAP cookie into a REST API's `nextPage` token and assume the next HTTP request can pick any connection from the pool and continue.** Even if a particular server happens to accept it, that approach depends heavily on implementation, state, and cookie lifecycle.
 
-Nếu ứng dụng thực sự cần nút “Trang tiếp” giữa **các HTTP request độc lập**, phải thiết kế rõ cách quản lý phiên:
+If the application genuinely needs a "Next page" button across **independent HTTP requests**, explicitly design session management:
 
-| Thiết kế | Ưu điểm | Rủi ro và giới hạn |
+| Design | Pros | Risks and limitations |
 | --- | --- | --- |
-| Đọc hết một chuỗi trong một callback, xử lý từng trang. | Dễ bảo đảm cùng kết nối, phù hợp job đồng bộ/export. | Không tạo API phân trang trực tiếp cho từng HTTP request. |
-| Backend giữ một session truy vấn và kết nối gắn với session. | Có thể hỗ trợ HTTP “Next” khi phiên còn sống. | Tốn kết nối, cần timeout/cleanup/giới hạn số session, ảnh hưởng scale-out. |
-| Backend duy trì snapshot kết quả hoặc ID do ứng dụng quản lý. | Client phân trang từ snapshot ứng dụng. | Cần bộ nhớ/lưu trữ và định nghĩa thời hạn/độ mới dữ liệu. |
-| Dùng bookmark/keyset với thuộc tính có thứ tự ổn định, khi server hỗ trợ. | Không phụ thuộc vào cookie LDAP xuyên HTTP request. | Cần thiết kế filter/index/sort và xử lý dữ liệu thay đổi; không tương đương RFC 2696. |
+| Read the whole sequence in one callback, processing page by page. | Easy to guarantee the same connection; ideal for sync/export jobs. | Does not directly expose a per-HTTP-request pagination API. |
+| Backend holds a query session and a connection bound to that session. | Can support HTTP "Next" while the session is alive. | Consumes connections; needs timeouts/cleanup/session limits; impacts scale-out. |
+| Backend retains a result snapshot or application-managed IDs. | Client paginates over the application snapshot. | Requires memory/storage and defining expiration/data freshness. |
+| Use bookmark/keyset on an attribute with stable ordering, when supported by the server. | Does not depend on LDAP cookies across HTTP requests. | Requires careful filter/index/sort design and handling mutable data; not equivalent to RFC 2696. |
 
-Trong thiết kế session phía server, token của REST API nên chỉ là một **session ID khó đoán**, có thời hạn, gắn với user/quyền và dấu vân tay truy vấn; backend giữ cookie cùng connection ở phạm vi được quản lý. Việc giữ nhiều kết nối mở rất tốn tài nguyên, vì vậy cần hạn mức, phát hiện session hết hạn và cơ chế dọn dẹp.
+In a server-side session design, the REST API token should only be an **unpredictable session ID** with a TTL, bound to the user/permissions and a query fingerprint; the backend keeps the cookie alongside the live connection in a managed scope. Keeping many connections open is resource-intensive, so enforce quotas, expired session detection, and cleanup mechanisms.
 
-## 8. Các trường hợp cookie không còn hợp lệ
+## 8. Cases Where Cookies Become Invalid
 
-| Tình huống | Điều có thể xảy ra | Cách xử lý |
+| Situation | What can happen | How to handle |
 | --- | --- | --- |
-| Thay đổi filter/search base/scope | Cookie gắn với kết quả cũ, trạng thái tiếp tục không phù hợp. | Hủy chuỗi cũ nếu có thể, mở chuỗi mới với cookie rỗng. |
-| Đóng/reconnect kết nối LDAP | Server có thể không còn nhận ra cookie hoặc trạng thái phiên. | Không tiếp tục mù quáng; bắt đầu lại truy vấn nếu nghiệp vụ cho phép. |
-| Failover từ server A sang B | Cookie có thể chỉ có ý nghĩa với server A. | Khởi động lại quá trình search hoặc dùng cơ chế bảo đảm tính liên tục riêng của hệ thống. |
-| Cookie đã hết hạn hoặc bị loại bỏ | Server có thể trả `unwillingToPerform` hoặc lỗi khác. | Xem chuỗi bị lỗi, tránh sử dụng cookie cũ; theo dõi server limits. |
-| Dùng lại cookie đã tiêu thụ | Tính hợp lệ không được giao thức bảo đảm. | Luôn cập nhật cookie mới nhất và chỉ dùng theo đúng thứ tự. |
-| Search trả lỗi giữa chuỗi | Trạng thái server có thể không còn resumable. | Coi chuỗi thất bại; thiết kế restart và chống xử lý trùng nếu cần. |
-| Client nhận phản hồi không có paging control | Server không hỗ trợ control hoặc có vấn đề cấu hình. | Báo lỗi rõ, không tự coi là trang cuối. |
-| Truy vấn thay đổi dữ liệu giữa hai trang | Có thể gặp bản ghi lặp hoặc bỏ sót. | Cân nhắc quét lại, đồng bộ tăng dần hoặc kiểm tra tính nhất quán. |
+| Filter/search base/scope changed | Cookie is tied to old results; continuation state no longer matches. | Abandon old sequence if possible, open a new sequence with an empty cookie. |
+| LDAP connection closed/reconnected | Server may no longer recognize the cookie or session state. | Do not continue blindly; restart the query if business logic permits. |
+| Failover from server A to B | Cookie may only be meaningful to server A. | Restart the search process or use system-specific continuity mechanisms. |
+| Cookie expired or evicted | Server may return `unwillingToPerform` or another error. | Treat sequence as failed, avoid reusing old cookies; monitor server limits. |
+| Reusing an already consumed cookie | Validity is not guaranteed by the protocol. | Always update to the latest cookie and use strictly in order. |
+| Search returns an error mid-sequence | Server state may no longer be resumable. | Treat sequence as failed; design restarts and duplicate protection if needed. |
+| Client receives response without paging control | Server does not support the control or has a configuration issue. | Report an explicit error; do not treat it as the final page. |
+| Data changes between two pages | Duplicate or skipped entries may appear. | Consider rescanning, incremental sync, or consistency checks. |
 
-### 8.1. Retry khi mất phản hồi của một trang
+### 8.1. Retrying When a Page Response Is Lost
 
-Giả sử client đã gửi `cookie=C2`, server thực hiện search nhưng kết nối đứt trước khi client nhận cookie `C3`. Client **không biết chắc** server đã tiêu thụ trạng thái `C2` hay chưa. RFC không bảo đảm việc dùng lại cookie cũ sẽ an toàn.
+Suppose the client sent `cookie=C2`, the server executed the search, but the connection dropped before the client received `cookie=C3`. The client **cannot know for sure** whether the server already consumed state `C2`. The RFC does not guarantee that reusing the old cookie is safe.
 
-Với job đồng bộ, chiến lược thực tế là **đánh dấu chuỗi hiện tại thất bại**, tạo kết nối mới và quét lại từ đầu nếu chấp nhận được; dữ liệu xuất nên được xử lý **idempotent** theo DN hoặc khóa nghiệp vụ để tránh nhân đôi. Nếu cần khôi phục có bảo đảm mạnh hơn, hãy thiết kế checkpoint/đối soát riêng thay vì chỉ ghi cookie vào database.
+For sync jobs, a practical strategy is to **mark the current sequence failed**, open a new connection, and rescan from the beginning if acceptable; exported data should be processed **idempotently** by DN or business key to prevent duplicates. If stronger recovery guarantees are needed, build dedicated checkpointing/reconciliation rather than merely persisting cookies in a database.
 
-### 8.2. Không xem paging như snapshot giao dịch
+### 8.2. Do Not Treat Paging as a Transactional Snapshot
 
-Khi Alice bị đổi DN hoặc một entry được thêm/xóa giữa trang 1 và 2, thứ tự/trạng thái kết quả có thể thay đổi. Theo RFC 2696, nếu tập kết quả thay đổi trong quá trình đọc, client có thể nhận entry lặp hoặc không nhận đủ entry.
+When Alice's DN changes or an entry is added/deleted between pages 1 and 2, result ordering/membership can shift. Per RFC 2696, if the result set changes while reading, the client may receive duplicate entries or miss entries.
 
-Do đó:
+Therefore:
 
-- Cookie **không bảo đảm tính nhất quán tại một thời điểm**.
-- `getResultSize()` chỉ là ước lượng, có thể bằng `0` khi server không biết tổng.
-- Thêm sorting control có thể giúp ổn định thứ tự khi server hỗ trợ, nhưng **không tự tạo snapshot isolation**.
-- Nếu cần đồng bộ chắc chắn, cân nhắc cơ chế thay đổi tăng dần do directory cung cấp (nếu có) hoặc đối soát theo chu kỳ.
+- Cookies **do not guarantee point-in-time consistency**.
+- `getResultSize()` is only an estimate and may be `0` when the server does not know the total.
+- Adding a sorting control can help stabilize ordering when supported by the server, but **does not create snapshot isolation**.
+- If strict synchronization is needed, consider directory-provided incremental change mechanisms (if available) or periodic reconciliation.
 
-## 9. Vận hành và bảo mật cookie
+## 9. Operations and Cookie Security
 
-### 9.1. Giới hạn tài nguyên
+### 9.1. Resource Limits
 
-Một chuỗi paged search có thể chiếm tài nguyên phía directory, đặc biệt trên những server cần giữ trạng thái tìm kiếm. Cần quy định:
+A paged search sequence can consume directory-side resources, especially on servers that retain search state. Define:
 
-- Page size hợp lý theo server và dữ liệu, ví dụ thử từ 100 entry rồi đo; không mặc định một kích thước phù hợp mọi nơi.
-- Số trang tối đa, thời gian tối đa và chính sách dừng khi ứng dụng quá tải.
-- Hạn mức đồng thời các phiên đang mở, thời gian hết hạn của phiên do ứng dụng quản lý.
-- Search base cụ thể (`ou=people`) và filter đủ hẹp, hạn chế tải các attribute không cần thiết.
-- Timeout kết nối và đọc của JNDI; `SearchControls.setTimeLimit` là giới hạn tìm kiếm, **không thay thế timeout mạng**.
-- Quy trình hủy chuỗi chưa hoàn tất; có thể gửi page size `0` và cookie cuối nếu còn kết nối.
+- A reasonable page size for your server and data, e.g., test starting from 100 entries and measure; never assume one size fits all.
+- Maximum page count, maximum duration, and stop policies when the application is overloaded.
+- Concurrency quotas for open sessions and expiration times for application-managed sessions.
+- Specific search bases (`ou=people`) and narrow filters, avoiding unnecessary attributes.
+- JNDI connect and read timeouts; `SearchControls.setTimeLimit` is a search limit, **not a replacement for network timeouts**.
+- Cancellation procedures for incomplete sequences; send page size `0` with the last cookie if the connection is still open.
 
-Đừng đặt `SearchControls.setCountLimit` nhỏ hơn tổng dữ liệu muốn đọc rồi kỳ vọng paging tự bỏ qua giới hạn: giới hạn này không phải `pageSize`. Server có thể có giới hạn cứng và chính sách riêng.
+Do not set `SearchControls.setCountLimit` smaller than the total data you want to read and expect paging to ignore it: that limit is not `pageSize`. The server may also enforce hard limits and custom policies.
 
-### 9.2. Cookie và dữ liệu nhạy cảm
+### 9.2. Cookies and Sensitive Data
 
-Raw LDAP cookie là dữ liệu máy chủ cấp phát cho một phiên truy vấn. Không cần đưa nó vào log hoặc phản hồi công khai. Nếu phải truyền qua tầng khác trong hệ thống, sử dụng kênh được bảo vệ, tránh URL dài và có chính sách hết hạn/quyền truy cập; tốt nhất backend tự giữ cookie với context đang sống.
+Raw LDAP cookies are server-allocated data for a query session. Do not put them in logs or public responses. If they must cross internal layers, use protected channels, avoid long URLs, and enforce expiration/access policies; ideally the backend keeps the cookie with the live context.
 
-Mỗi chuỗi paging phải được gắn với tài khoản bind, filter và người dùng được cấp quyền. Không tái sử dụng cookie của người dùng A để phục vụ yêu cầu của người dùng B hoặc kết nối có ACL khác nhau. Với dữ liệu danh tính, dùng LDAPS/StartTLS cùng xác minh chứng chỉ và tài khoản bind có quyền tối thiểu.
+Each paging sequence should be bound to the authorized bind account, filter, and user. Never reuse User A's cookie for User B's request or across connections with different ACLs. For identity data, use LDAPS/StartTLS with certificate verification and a least-privilege bind account.
 
-Gợi ý log:
+Logging recommendation:
 
 ```text
 INFO  ldap-page task=sync-people page=4 entries=100 elapsedMs=92 hasMore=true
 WARN  ldap-page task=sync-people page=5 failure=CommunicationException
 ```
 
-Không cần log `cookie=<bytes>`, thông tin đăng nhập, DN nhạy cảm hoặc filter chứa dữ liệu cá nhân. Để chẩn đoán, ưu tiên số trang theo ứng dụng, độ trễ, số entry và nhóm exception.
+Avoid logging `cookie=<bytes>`, credentials, sensitive DNs, or filters containing personal data. For diagnostics, prefer application page numbers, latency, entry counts, and exception categories.
 
-## 10. Kiểm thử cookie giữa các trang
+## 10. Testing Cookies Across Pages
 
-Một unit test có thể giả lập response để kiểm tra thuật toán “lấy cookie mới nhất rồi dừng ở cookie rỗng”. Tuy nhiên, unit test **không chứng minh** directory hỗ trợ OID paging hoặc giữ kết nối đúng. Integration test cần LDAP server thử nghiệm thực sự hỗ trợ **Simple Paged Results**.
+A unit test can mock responses to verify the algorithm "capture the latest cookie and stop on an empty cookie". However, unit tests **do not prove** that the directory supports the paging OID or properly maintains connections. Integration tests require a real test LDAP server supporting **Simple Paged Results**.
 
-### 10.1. Kịch bản tối thiểu
+### 10.1. Minimal Scenario
 
-Chuẩn bị `ou=people` chứa **7 entry `inetOrgPerson`** có `uid` khác nhau và chọn `pageSize=3`. Khi không có thay đổi dữ liệu trong lúc đọc, kết quả mong đợi:
+Prepare `ou=people` with **7 `inetOrgPerson` entries** having distinct `uid`s and choose `pageSize=3`. When no data changes occur during the read, expected results:
 
-| Lần đọc | Số entry mong đợi | Cookie phản hồi | Quyết định |
+| Read | Expected entry count | Response cookie | Decision |
 | --- | --- | --- | --- |
-| Trang 1 | 3 | Khác rỗng. | Lưu cookie C1 và đọc tiếp. |
-| Trang 2 | 3 | Khác rỗng. | Thay C1 bằng C2 và đọc tiếp. |
-| Trang 3 | 1 | Rỗng hoặc `null`. | Dừng, không có trang 4. |
+| Page 1 | 3 | Non-empty. | Save cookie C1 and continue reading. |
+| Page 2 | 3 | Non-empty. | Replace C1 with C2 and continue reading. |
+| Page 3 | 1 | Empty or `null`. | Stop; there is no page 4. |
 
-Không kiểm tra chuỗi bytes cookie cụ thể, vì nó do server quyết định. Không giả định thứ tự `uid` là thứ tự bảng chữ cái khi chưa dùng sorting có hỗ trợ tương ứng.
+Do not assert specific cookie byte contents, as the server determines them. Do not assume `uid` order is alphabetical unless a supported sorting mechanism is used.
 
-### 10.2. Các ca kiểm thử cần có
+### 10.2. Essential Test Cases
 
-| Test | Mục tiêu |
+| Test | Objective |
 | --- | --- |
-| Trang đầu với cookie rỗng | Server trả trang đầu và response control. |
-| Vòng lặp dùng cookie mới nhất | Không lặp trang đầu, dừng khi cookie rỗng. |
-| Không có kết quả | Chuỗi kết thúc đúng, trả danh sách rỗng. |
-| Server không hỗ trợ control | Với control `CRITICAL`, fail rõ thay vì coi như paging thành công. |
-| Mất connection giữa trang | Chuỗi bị báo thất bại; không giả định resume bằng connection khác. |
-| Đổi filter giữa trang | Client bắt đầu query mới với cookie rỗng. |
-| Bỏ dở giữa chừng | Có cleanup resource và, nếu phù hợp, yêu cầu abandon theo RFC 2696. |
-| Dữ liệu thay đổi trong lúc quét | Tài liệu hóa trường hợp trùng/bỏ sót; không khẳng định snapshot. |
-| Server trả result size = 0 | Vẫn dựa vào cookie để kết thúc; không tự trả “0 kết quả”. |
-| Hai request song song | Cookie/context độc lập, không rò trạng thái giữa hai người dùng. |
+| First page with empty cookie | Server returns first page and response control. |
+| Loop uses latest cookie | Does not repeat first page; stops when cookie is empty. |
+| Zero results | Sequence terminates cleanly, returning an empty list. |
+| Server lacks control support | With `CRITICAL` control, fails explicitly instead of pretending paging succeeded. |
+| Connection lost between pages | Sequence reports failure; does not assume resuming on a different connection. |
+| Filter changed mid-sequence | Client starts a new query with an empty cookie. |
+| Abandoned mid-way | Cleans up resources and, where appropriate, requests abandon per RFC 2696. |
+| Data changes during scan | Document duplicate/missing behavior; do not claim snapshot semantics. |
+| Server returns result size = 0 | Still relies on cookie to terminate; does not prematurely return "0 results". |
+| Two concurrent requests | Independent cookies/contexts; no state leakage between users. |
 
-### 10.3. Kiểm tra trên server thật
+### 10.3. Verifying Against a Real Server
 
-Trong môi trường lab riêng, có thể dùng `ldapsearch` nếu phiên bản client hỗ trợ paging control:
+In a dedicated lab environment, you can use `ldapsearch` if your client version supports the paging control:
 
 ```bash
 ldapsearch -x \
@@ -511,40 +511,40 @@ ldapsearch -x \
   "(objectClass=inetOrgPerson)" uid
 ```
 
-Lệnh chỉ mang tính minh họa. Tùy bản `ldapsearch` và server, cú pháp extension hoặc cách in cookie có thể khác; phải kiểm tra hỗ trợ paging và TLS trong môi trường thực tế. Không ghi bind password vào tham số command line hoặc file script. Với directory test có 7 entry, kiểm tra truy vấn trả đủ 7 UID khi không có thay đổi đồng thời.
+This command is illustrative only. Depending on your `ldapsearch` version and server, extension syntax or cookie printing may differ; verify paging and TLS support in your actual environment. Never hardcode bind passwords in command-line arguments or script files. Against a test directory with 7 entries, verify the query returns all 7 UIDs when no concurrent edits occur.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Cookie là số thứ tự trang.” | Cookie là opaque bytes do server phát hành; không được tự tạo hoặc sửa. |
-| “Trang có ít kết quả nghĩa là hết.” | Phải kiểm tra cookie rỗng hoặc `null` theo protocol. |
-| “Có `Pageable` của Spring Data thì LDAP tự hỗ trợ.” | Simple Paged Results sử dụng LDAP controls qua Spring LDAP/JNDI. |
-| “Có cookie thì đổi filter rồi tiếp tục được.” | Khi thay điều kiện truy vấn, bắt đầu chuỗi mới bằng cookie rỗng. |
-| “Có thể giữ cookie một tuần rồi resume bất kỳ lúc nào.” | Cookie có vòng đời phụ thuộc LDAP server/kết nối/trạng thái phiên. |
-| “Lấy connection mới từ pool vẫn luôn resume được.” | Spring LDAP yêu cầu cùng underlying connection trong chuỗi. |
-| “Cookie bảo đảm không trùng/không thiếu entry.” | Directory thay đổi khi phân trang vẫn có thể gây trùng/bỏ sót. |
-| “Server trả `getResultSize()=0` là không có kết quả.” | Server có thể dùng 0 để báo không biết tổng số entry. |
-| “Không có response control tức là trang cuối.” | Có thể là thiếu hỗ trợ hoặc lỗi; phải báo rõ. |
-| “Chỉ cần lưu cookie xuống DB là có checkpoint bền vững.” | Cookie không thay thế checkpoint nghiệp vụ, connection lifecycle hoặc reconciliation. |
+| "The cookie is a page index." | The cookie is opaque bytes issued by the server; never fabricate or modify it. |
+| "A page with fewer results means we're done." | You must check for an empty or `null` cookie per the protocol. |
+| "Since Spring Data has `Pageable`, LDAP supports it automatically." | Simple Paged Results uses LDAP controls via Spring LDAP/JNDI. |
+| "Once you have a cookie, you can change the filter and continue." | When query criteria change, start a new sequence with an empty cookie. |
+| "You can store a cookie for a week and resume anytime." | Cookies have a lifecycle tied to the LDAP server/connection/session state. |
+| "Grabbing a new connection from the pool always lets you resume." | Spring LDAP requires the same underlying connection for the sequence. |
+| "Cookies guarantee no duplicates or missing entries." | Directory changes during pagination can still cause duplicates or omissions. |
+| "Server returning `getResultSize()=0` means zero results." | The server may use 0 to indicate the total entry count is unknown. |
+| "No response control means it's the last page." | It may mean missing support or an error; report it explicitly. |
+| "Just saving the cookie to a DB gives you a durable checkpoint." | Cookies do not replace business checkpoints, connection lifecycles, or reconciliation. |
 
-## 12. Bài tập áp dụng
+## 12. Practice Exercises
 
-1. Giả sử có 7 entry và page size 3. Mô phỏng cookie `C1`, `C2` và cookie rỗng, giải thích chính xác thời điểm dừng.
-2. Sửa ví dụ `LdapPageReader` để xử lý từng trang bằng callback, không gom tất cả entry vào RAM. Giới hạn số trang và thời gian tổng, đồng thời thiết kế cách hủy khi dừng giữa chừng.
-3. Tạo hai filter `(sn=Nguyen)` và `(sn=Tran)`. Giải thích vì sao không được dùng cookie của filter đầu để tiếp tục filter sau.
-4. Viết integration test với 7 entry và page size 3; xác minh đủ 7 UID khác nhau khi directory ổn định, nhưng không ràng buộc thứ tự hoặc byte cookie.
-5. Thiết kế API `GET /users?cursor=...` mà không lộ cookie LDAP: mô tả backend quản lý connection/session, TTL, quyền và cleanup ra sao; nêu nhược điểm khi nhiều user duyệt chậm.
-6. Directory server restart sau trang 2; ứng dụng chỉ còn cookie `C2`. Hãy thiết kế cách báo lỗi và khôi phục đồng bộ theo DN mà không giả định cookie vẫn hợp lệ.
-7. Giải thích sự khác biệt giữa LDAP `PagedResultsControl` với `SearchControls.setCountLimit` và SQL `LIMIT/OFFSET`.
+1. Suppose there are 7 entries and page size is 3. Trace cookies `C1`, `C2`, and the empty cookie, explaining the exact stopping condition.
+2. Modify the `LdapPageReader` example to process each page via a callback without accumulating all entries in RAM. Enforce max page count and total duration, and design cancellation when stopping early.
+3. Create two filters `(sn=Nguyen)` and `(sn=Tran)`. Explain why you cannot use the cookie from the first filter to continue the second filter.
+4. Write an integration test with 7 entries and page size 3; assert all 7 distinct UIDs are returned when the directory is stable, without asserting ordering or cookie bytes.
+5. Design a `GET /users?cursor=...` API without exposing LDAP cookies: describe how the backend manages connections/sessions, TTL, permissions, and cleanup; list drawbacks when many users browse slowly.
+6. The directory server restarts after page 2; the application only has cookie `C2`. Design error reporting and DN-based sync recovery without assuming the cookie remains valid.
+7. Explain the differences between LDAP `PagedResultsControl`, `SearchControls.setCountLimit`, and SQL `LIMIT/OFFSET`.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- [RFC 2696 — LDAP Simple Paged Results](https://www.rfc-editor.org/rfc/rfc2696): cấu trúc control, cookie, yêu cầu duy trì query, kết thúc và abandon.
-- [Spring LDAP Reference — Processing the DirContext](https://docs.spring.io/spring-ldap/reference/processing-the-dircontext.html): `DirContextProcessor`, paged search, `SingleContextSource` và yêu cầu cùng kết nối.
-- [Spring LDAP API — PagedResultsDirContextProcessor](https://docs.spring.io/spring-ldap/docs/3.3.x/api/org/springframework/ldap/control/PagedResultsDirContextProcessor.html): API processor trên Spring LDAP 3.x.
-- [Spring LDAP API — PagedResultsControlExchangeDirContextProcessor](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/control/PagedResultsControlExchangeDirContextProcessor.html): API mới từ Spring LDAP 4.1.
-- [Spring LDAP API — SingleContextSource](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/SingleContextSource.html): giữ cùng context qua nhiều operation.
-- [Java SE 17 — PagedResultsControl](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/ldap/PagedResultsControl.html): tạo request control JNDI.
-- [Java SE 17 — PagedResultsResponseControl](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/ldap/PagedResultsResponseControl.html): đọc cookie và ước lượng result size.
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): repository, ODM và cách dùng `LdapTemplate` khi cần tính năng ngoài repository.
+- [RFC 2696 — LDAP Simple Paged Results](https://www.rfc-editor.org/rfc/rfc2696): control structure, cookie, query consistency requirements, completion, and abandon.
+- [Spring LDAP Reference — Processing the DirContext](https://docs.spring.io/spring-ldap/reference/processing-the-dircontext.html): `DirContextProcessor`, paged search, `SingleContextSource`, and same-connection requirement.
+- [Spring LDAP API — PagedResultsDirContextProcessor](https://docs.spring.io/spring-ldap/docs/3.3.x/api/org/springframework/ldap/control/PagedResultsDirContextProcessor.html): processor API on Spring LDAP 3.x.
+- [Spring LDAP API — PagedResultsControlExchangeDirContextProcessor](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/control/PagedResultsControlExchangeDirContextProcessor.html): new API starting in Spring LDAP 4.1.
+- [Spring LDAP API — SingleContextSource](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/SingleContextSource.html): maintaining the same context across multiple operations.
+- [Java SE 17 — PagedResultsControl](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/ldap/PagedResultsControl.html): creating the JNDI request control.
+- [Java SE 17 — PagedResultsResponseControl](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/ldap/PagedResultsResponseControl.html): reading the cookie and result size estimate.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): repositories, ODM, and using `LdapTemplate` when features outside repositories are needed.

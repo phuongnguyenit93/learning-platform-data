@@ -1,32 +1,32 @@
-# Giới hạn phân trang, sắp xếp và các chức năng không được suy ra từ JPA
+# Paging and Sorting Limitations and Features Not to Infer from JPA
 
-Khi chuyển từ Spring Data JPA sang **Spring Data LDAP**, nhiều tên API có vẻ quen thuộc: repository, query method, `List<T>`, `Pageable`, `Sort`, `findAll()`. Tuy nhiên, directory LDAP không phải cơ sở dữ liệu quan hệ. Một LDAP search đi qua cây entry theo **base DN**, **scope** và **filter**; server có thể áp dụng size/time limit và các control riêng. Vì vậy, không thể mặc định một repository LDAP hỗ trợ mọi khả năng mà `JpaRepository` cung cấp.
+When moving from Spring Data JPA to **Spring Data LDAP**, many API names look familiar: repository, query method, `List<T>`, `Pageable`, `Sort`, `findAll()`. However, an LDAP directory is not a relational database. An LDAP search traverses an entry tree by **base DN**, **scope**, and **filter**; the server can enforce size/time limits and specialized controls. Therefore, you cannot assume an LDAP repository supports everything `JpaRepository` provides.
 
-Điểm cần nhớ với module **SPRING_DATA_LDAP** là: tài liệu Spring LDAP hiện hành nêu rõ **paging và sorting không được hỗ trợ trực tiếp bởi Spring LDAP repositories**. Khi cần duyệt tập lớn hoặc sắp xếp kết quả, hãy dùng các LDAP control qua **Spring LDAP `LdapTemplate`/`LdapOperations`**, kiểm tra khả năng của directory server và quản lý cookie/kết nối đúng cách. `Pageable`, `Page`, `Slice` hay `Sort` của Spring Data Commons không tự biến thành LDAP paged-results hoặc server-side sort control.
+The key point for the **SPRING_DATA_LDAP** module is: current Spring LDAP documentation explicitly states that **paging and sorting are not directly supported by Spring LDAP repositories**. When you need to traverse large sets or sort results, use LDAP controls via **Spring LDAP `LdapTemplate`/`LdapOperations`**, verify your directory server's capabilities, and manage cookies/connections properly. Spring Data Commons' `Pageable`, `Page`, `Slice`, or `Sort` do not automatically turn into LDAP paged-results or server-side sort controls.
 
-Bài thuộc chương **LDAP Repository**, tập trung vào chủ đề **“Giới hạn phân trang, sắp xếp và các chức năng không được suy ra từ JPA”**. Nội dung đi từ giới hạn của repository đến RFC 2696 paging, RFC 2891 server-side sorting, ví dụ Spring LDAP 4.1+, thiết kế API continuation token, các bẫy khi xử lý dữ liệu lớn và cách kiểm thử.
+This lesson belongs to the **LDAP Repository** chapter and focuses on **"Paging and Sorting Limitations and Features Not to Infer from JPA"**. It covers repository limitations, RFC 2696 paging, RFC 2891 server-side sorting, Spring LDAP 4.1+ examples, continuation-token API design, pitfalls when handling large datasets, and testing strategies.
 
-## 1. Vì sao không thể xem LDAP như JPA?
+## 1. Why Can LDAP Not Be Treated Like JPA?
 
-JPA làm việc với các entity quan hệ và query có thể được thực thi bằng SQL. LDAP search làm việc với entry trong Directory Information Tree (DIT).
+JPA works with relational entities and queries executable via SQL. LDAP search works with entries in a Directory Information Tree (DIT).
 
-| Khía cạnh | Spring Data JPA | Spring Data LDAP |
+| Aspect | Spring Data JPA | Spring Data LDAP |
 |---|---|---|
-| Mô hình dữ liệu | Entity và quan hệ bảng | Entry phân cấp, DN và attribute |
-| Định danh | Thường là khóa chính scalar | DN, thường ánh xạ thành `javax.naming.Name` |
-| Truy vấn | JPQL, Criteria, SQL | LDAP filter, base DN, scope và controls |
-| Phân trang | `Pageable`, `Page`, `Slice` qua query execution | Repository LDAP không hỗ trợ paging trực tiếp; dùng paged-results control qua Spring LDAP |
-| Sắp xếp | `Sort`/`ORDER BY` | Repository LDAP không hỗ trợ sorting trực tiếp; có thể yêu cầu server sort control |
-| Tổng số kết quả | `COUNT` query thường dùng để tạo `Page` | Server có thể không cung cấp estimate; count/search riêng có thể tốn tài nguyên |
-| Quan hệ | Join, lazy/eager, cascade theo mapping | Không có SQL join; DN-valued attribute hoặc group membership cần truy vấn/ánh xạ riêng |
-| Transaction | Có transaction manager và semantics của database | Không suy ra transaction ACID nhiều entry từ repository LDAP |
-| Thay đổi entity | Dirty checking tùy persistence context | Không mặc định có JPA persistence context/dirty checking |
+| Data model | Entities and table relationships | Hierarchical entries, DNs, and attributes |
+| Identifier | Typically a scalar primary key | DN, usually mapped as `javax.naming.Name` |
+| Querying | JPQL, Criteria, SQL | LDAP filter, base DN, scope, and controls |
+| Paging | `Pageable`, `Page`, `Slice` via query execution | LDAP repositories do not directly support paging; use paged-results control via Spring LDAP |
+| Sorting | `Sort`/`ORDER BY` | LDAP repositories do not directly support sorting; may require server sort control |
+| Total result count | `COUNT` query typically used to construct `Page` | Server may not supply an estimate; separate count/search can be expensive |
+| Relationships | Joins, lazy/eager, cascade by mapping | No SQL joins; DN-valued attributes or group memberships need separate queries/mappings |
+| Transactions | Database transaction manager and semantics | Do not infer multi-entry ACID transactions from an LDAP repository |
+| Entity changes | Dirty checking per persistence context | No default JPA persistence context/dirty checking |
 
-Repository abstraction giúp chuẩn hóa cách gọi, nhưng **khả năng thực tế phụ thuộc store module**. Một method có thể hợp lệ về cú pháp Java mà không có nghĩa LDAP repository sẽ thực hiện cùng semantics với JPA.
+Repository abstractions standardize calling patterns, but **actual capabilities depend on the store module**. A method can be valid Java syntax without meaning the LDAP repository implements JPA semantics.
 
-## 2. Những gì Spring LDAP Repository hỗ trợ và không hỗ trợ
+## 2. What Spring LDAP Repositories Support and Do Not Support
 
-Spring LDAP repository được xây trên ODM entity và repository infrastructure của Spring Data. Một repository điển hình:
+A Spring LDAP repository is built on ODM entities and Spring Data repository infrastructure. A typical repository:
 
 ```java
 import java.util.List;
@@ -41,41 +41,41 @@ public interface PersonRepository
 }
 ```
 
-Với Spring LDAP hiện hành:
+With current Spring LDAP:
 
-- Entity phải dùng ODM annotations của Spring LDAP.
-- ID của entity ODM là Distinguished Name, kiểu `javax.naming.Name`.
-- `LdapRepository<T>` có một type parameter cho entity; ID mặc định là `Name`.
-- `LdapRepository` được dùng khi cần hỗ trợ `LdapQuery` parameters trong repository infrastructure.
-- **Paging và sorting không được hỗ trợ trực tiếp bởi Spring LDAP repositories.**
+- Entities must use Spring LDAP ODM annotations.
+- The ID of an ODM entity is a Distinguished Name of type `javax.naming.Name`.
+- `LdapRepository<T>` takes one type parameter for the entity; the ID defaults to `Name`.
+- `LdapRepository` is used when you need `LdapQuery` parameter support in the repository infrastructure.
+- **Paging and sorting are not directly supported by Spring LDAP repositories.**
 
-Các keyword chung như `First`/`Top` hoặc `OrderBy...` có thể xuất hiện trong tài liệu Spring Data Commons, nhưng parser chung không chứng minh store LDAP hỗ trợ từng cách kết hợp. Nếu dự án cần giới hạn một truy vấn repository, hãy xác nhận behavior của đúng phiên bản bằng integration test. Dù một giới hạn `First`/`Top` được hỗ trợ, nó cũng không tạo continuation cookie để lấy page tiếp theo; khi cần kiểm soát rõ ràng, dùng `countLimit` qua `LdapQuery` hoặc search controls.
+Common keywords like `First`/`Top` or `OrderBy...` may appear in Spring Data Commons documentation, but the generic parser does not prove the LDAP store supports every combination. If your project needs to limit a repository query, confirm your exact version's behavior with integration tests. Even if a `First`/`Top` limit is supported, it does not produce a continuation cookie for the next page; when explicit control is needed, use `countLimit` via `LdapQuery` or search controls.
 
-Do đó, không nên thiết kế repository như sau rồi mặc định nó chạy được như JPA:
+Consequently, do not design a repository like this expecting it to run like JPA:
 
 ```java
-// Không coi đây là API paging/sorting được Spring LDAP repository hỗ trợ.
+// Do not assume this paging/sorting API is supported by Spring LDAP repositories.
 Page<DirectoryPerson> findBySn(
         String surname, Pageable pageable);
 
-// Không coi Sort động là tính năng repository LDAP được bảo đảm.
+// Do not assume dynamic Sort is a guaranteed LDAP repository feature.
 List<DirectoryPerson> findBySn(
         String surname, Sort sort);
 ```
 
-Các ví dụ `Pageable`, `Page`, `Slice`, `Sort` trong tài liệu Spring Data Commons mô tả abstraction chung. Tài liệu store-specific của Spring LDAP vẫn là nơi quyết định khả năng thực thi. Không suy diễn rằng một interface kế thừa `PagingAndSortingRepository` sẽ tự có server-side paging hoặc sorting khi backing store không hỗ trợ.
+Examples of `Pageable`, `Page`, `Slice`, and `Sort` in Spring Data Commons documentation describe the shared abstraction. Spring LDAP's store-specific documentation determines actual execution support. Never infer that an interface extending `PagingAndSortingRepository` automatically gains server-side paging or sorting when the backing store lacks support.
 
-## 3. Phân biệt giới hạn số kết quả với phân trang
+## 3. Distinguishing Result Limits from Pagination
 
-Ba khái niệm thường bị nhầm:
+Three concepts are frequently confused:
 
-| Cơ chế | Ý nghĩa | Có lấy được trang tiếp theo? |
+| Mechanism | Meaning | Can Fetch Next Page? |
 |---|---|---|
-| `countLimit`/size limit | Dừng search khi đạt số entry tối đa | Không |
-| Paged Results Control | Server trả kết quả theo từng lô và cấp cookie tiếp tục | Có, nếu server hỗ trợ và cookie còn hiệu lực |
-| Cắt `List` trong Java | Tải kết quả rồi lấy một đoạn bằng `subList` | Chỉ là phân trang phía ứng dụng, không giảm dữ liệu đã tải |
+| `countLimit` / size limit | Stops search once max entry count is reached | No |
+| Paged Results Control | Server returns results in batches and issues a continuation cookie | Yes, if server supports it and cookie remains valid |
+| Slicing a `List` in Java | Loads results and takes a slice via `subList` | Client-side slicing only; does not reduce fetched data |
 
-Ví dụ:
+Example:
 
 ```java
 LdapQuery request = query()
@@ -89,9 +89,9 @@ List<DirectoryPerson> people =
         ldapTemplate.find(request, DirectoryPerson.class);
 ```
 
-`countLimit(100)` giới hạn số entry mà search request được phép trả về. Nó **không có page number, offset hoặc cookie**. Nếu có 1.000 entry phù hợp, query này không cung cấp cách tiếp tục từ entry thứ 101.
+`countLimit(100)` caps the number of entries the search request may return. It **has no page number, offset, or cookie**. If 1,000 entries match, this query gives no way to resume from entry 101.
 
-Tương tự, code sau không phải server-side pagination:
+Likewise, the following code is not server-side pagination:
 
 ```java
 List<DirectoryPerson> all = repository.findBySn("Nguyen");
@@ -102,23 +102,23 @@ int to = Math.min(from + pageSize, all.size());
 List<DirectoryPerson> page = all.subList(from, to);
 ```
 
-Directory server đã phải xử lý và client đã tải toàn bộ kết quả trước khi cắt danh sách. Cách này chỉ chấp nhận được với tập dữ liệu nhỏ, đã có giới hạn rõ và có lý do nghiệp vụ.
+The directory server already had to process — and the client already downloaded — all results before slicing the list. This is acceptable only for small, clearly bounded datasets with a valid business justification.
 
-## 4. Paged Results Control theo RFC 2696
+## 4. Paged Results Control per RFC 2696
 
-LDAP có extension **Simple Paged Results Manipulation**, được mô tả trong RFC 2696. Client gửi:
+LDAP has the **Simple Paged Results Manipulation** extension described in RFC 2696. The client sends:
 
-- Page size mong muốn.
-- Cookie rỗng ở request đầu tiên.
-- Cookie mới nhất server trả về ở request kế tiếp.
+- Desired page size.
+- An empty cookie on the first request.
+- The latest cookie returned by the server on the next request.
 
-Server trả một tập entry cho page hiện tại và một cookie. Cookie là dữ liệu opaque do server tạo; client không được diễn giải nội dung hoặc tự tạo lại nó.
+The server returns a batch of entries for the current page along with a cookie. The cookie is opaque server-generated data; the client must never interpret its contents or fabricate one itself.
 
 ```text
 Request 1: Search + PagedResults(size=100, cookie="")
                  │
                  ▼
-        LDAP server trả 100 entry
+        LDAP server returns 100 entries
                  │
                  └── cookie = C1
                          │
@@ -126,7 +126,7 @@ Request 1: Search + PagedResults(size=100, cookie="")
 Request 2: Search + PagedResults(size=100, cookie=C1)
                  │
                  ▼
-        LDAP server trả 100 entry tiếp theo
+        LDAP server returns next 100 entries
                  │
                  └── cookie = C2
                          │
@@ -134,26 +134,26 @@ Request 2: Search + PagedResults(size=100, cookie=C1)
                        ...
                          │
                          ▼
-        Response cookie rỗng → hết page
+        Response empty cookie → no more pages
 ```
 
-Các quy tắc quan trọng:
+Important rules:
 
-1. Cookie phải được giữ nguyên như server trả về; không giải mã hoặc chỉnh sửa.
-2. Request tiếp theo phải giữ các tham số search ban đầu giống nhau: base, filter, scope và các control liên quan. RFC cho phép đổi page size, nhưng không được đổi các tham số tìm kiếm tùy tiện.
-3. Dùng cookie của response mới nhất, không quay lại cookie cũ.
-4. Khi cookie rỗng, sequence đã hoàn tất và cookie không còn dùng được.
-5. Server có thể từ chối cookie nếu trạng thái paging đã hết hạn hoặc không còn được lưu.
-6. Ước lượng tổng số entry trong response là tùy chọn; giá trị 0 hoặc không có estimate không có nghĩa kết quả rỗng.
-7. Nếu dữ liệu directory thay đổi trong lúc duyệt, client có thể nhận entry lặp hoặc bỏ sót theo giới hạn được RFC mô tả.
+1. The cookie must be preserved verbatim as returned by the server; never decode or modify it.
+2. Subsequent requests must keep the original search parameters identical: base, filter, scope, and related controls. The RFC allows changing page size, but search parameters must not be altered arbitrarily.
+3. Always use the cookie from the latest response; never revert to an older cookie.
+4. Once the cookie is empty, the sequence is complete and the cookie is no longer usable.
+5. The server may reject a cookie if paging state expired or was evicted.
+6. The total entry estimate in the response is optional; `0` or an absent estimate does not mean zero results.
+7. If directory data changes during traversal, the client may see duplicate or skipped entries within the bounds described by the RFC.
 
-Paged results là một **sequence search có trạng thái**, không phải `OFFSET n LIMIT m` như SQL.
+Paged results are a **stateful search sequence**, not SQL `OFFSET n LIMIT m`.
 
-## 5. Dùng PagedResultsControlExchangeDirContextProcessor với Spring LDAP 4.1+
+## 5. Using `PagedResultsControlExchangeDirContextProcessor` with Spring LDAP 4.1+
 
-Spring LDAP 4.1 giới thiệu `PagedResultsControlExchangeDirContextProcessor`, một `DirContextProcessor` chuyên quản lý request/response controls cho paged results.
+Spring LDAP 4.1 introduces `PagedResultsControlExchangeDirContextProcessor`, a `DirContextProcessor` dedicated to managing request/response controls for paged results.
 
-Ví dụ dưới đây minh họa cách đọc toàn bộ các page bằng cùng một LDAP context:
+The example below illustrates reading all pages using the same LDAP context:
 
 ```java
 import java.util.ArrayList;
@@ -223,47 +223,47 @@ public class PagedPeopleReader {
 }
 ```
 
-Điểm cần hiểu trong ví dụ:
+Key details in the example:
 
-- `SearchControls` xác định scope, time limit và attribute cần trả về.
-- `PagedResultsControlExchangeDirContextProcessor(100)` yêu cầu page size 100.
-- `operations.search(..., paging)` gửi search kèm paging control.
-- `paging.hasMore()` kiểm tra server có trả cookie tiếp theo hay không.
-- `SingleContextSource.doWithSingleContext(...)` giữ cùng connection trong toàn bộ vòng lặp.
-- Kết quả được gom thành `List` để minh họa. Nếu tập dữ liệu rất lớn, nên xử lý từng page và ghi vào nơi tiêu thụ thay vì giữ tất cả trong RAM.
+- `SearchControls` configures scope, time limit, and returning attributes.
+- `PagedResultsControlExchangeDirContextProcessor(100)` requests a page size of 100.
+- `operations.search(..., paging)` sends the search with the paging control.
+- `paging.hasMore()` checks whether the server returned a continuation cookie.
+- `SingleContextSource.doWithSingleContext(...)` keeps the same connection across the loop.
+- Results are accumulated into a `List` for illustration. For very large datasets, process each page and stream it to a consumer rather than holding everything in RAM.
 
-`countLimit(0)` trong `SearchControls` không đặt một count limit tổng ở client. Server vẫn có thể áp dụng giới hạn quản trị riêng.
+`countLimit(0)` in `SearchControls` sets no overall client count limit. The server may still enforce its own administrative limit.
 
-### Phiên bản Spring LDAP cũ hơn
+### Older Spring LDAP Versions
 
-`PagedResultsDirContextProcessor` được dùng trong các phiên bản trước Spring LDAP 4.1. Trong API mới, lớp này đã deprecated để chuyển sang `PagedResultsControlExchangeDirContextProcessor`. Hãy đối chiếu version dependency đã resolve trước khi copy import và code. Dù dùng processor nào, nguyên tắc quan trọng vẫn là giữ cùng connection cho toàn bộ sequence.
+`PagedResultsDirContextProcessor` was used in versions prior to Spring LDAP 4.1. In the newer API, it has been deprecated in favor of `PagedResultsControlExchangeDirContextProcessor`. Check your resolved dependency version before copying imports and code. Whichever processor is used, keeping the same connection for the entire sequence remains critical.
 
-## 6. Vì sao paging cần cùng connection?
+## 6. Why Does Paging Require the Same Connection?
 
-`LdapTemplate` thông thường lấy và đóng context sau mỗi operation. Nhưng paged-results cookie có thể gắn với trạng thái phía server của connection/session. Nếu mỗi page dùng một connection khác, server có thể không tiếp tục được sequence.
+`LdapTemplate` normally acquires and closes a context per operation. However, a paged-results cookie may be tied to server-side state on a connection/session. If each page uses a different connection, the server may fail to continue the sequence.
 
-Spring LDAP cung cấp một số cách giữ connection:
+Spring LDAP offers several ways to hold a connection:
 
-- `SingleContextSource` để thực hiện nhiều thao tác trên cùng context.
-- `ContextSourceTransactionManager` kết hợp `TransactionAwareContextSourceProxy` khi kiến trúc dùng transaction support phù hợp.
-- Với Spring LDAP 4.1+, control processor cũng ghi rõ yêu cầu cùng LDAP connection cho các stateful controls.
+- `SingleContextSource` to execute multiple operations on the same context.
+- `ContextSourceTransactionManager` paired with `TransactionAwareContextSourceProxy` when the architecture uses compatible transaction support.
+- With Spring LDAP 4.1+, control processors also document requiring the same LDAP connection for stateful controls.
 
-Không tạo một processor mới cho mỗi page nếu làm mất trạng thái cookie. Không đưa cookie vào một worker khác đang dùng connection khác. Không lưu cookie rồi khởi tạo connection mới sau nhiều phút và mặc định nó vẫn còn hiệu lực.
+Do not instantiate a new processor per page if it loses cookie state. Do not pass a cookie to another worker using a different connection. Do not store a cookie, open a new connection minutes later, and assume it remains valid.
 
-### Cookie không phải offset
+### A Cookie Is Not an Offset
 
-Cookie có thể là một chuỗi byte opaque, không phải số trang. Không được:
+A cookie can be an opaque byte sequence, not a page number. Never:
 
-- Tự cộng/trừ cookie.
-- Dùng cookie của user A cho user B.
-- Đổi base/filter rồi tiếp tục bằng cookie cũ.
-- Dùng cookie sau khi server trả cookie rỗng.
-- Giả định cookie có thể dùng lại sau khi sequence đã kết thúc.
-- Dựa vào cookie như một snapshot bất biến của directory.
+- Increment/decrement a cookie manually.
+- Reuse user A's cookie for user B.
+- Change base/filter and continue with an old cookie.
+- Reuse a cookie after the server returns an empty cookie.
+- Assume a cookie can be replayed after the sequence ends.
+- Treat a cookie as an immutable directory snapshot.
 
-## 7. Thiết kế API phân trang cho ứng dụng web
+## 7. Designing a Pagination API for Web Applications
 
-Một API REST thường muốn trả:
+A REST API often wants to return:
 
 ```json
 {
@@ -273,24 +273,24 @@ Một API REST thường muốn trả:
 }
 ```
 
-LDAP paging không tự cung cấp page number/offset. Với API web, backend cần quản lý trạng thái tiếp tục:
+LDAP paging does not natively supply page numbers/offsets. For web APIs, the backend must manage continuation state:
 
-1. Xác thực caller và xác định tenant/base DN.
-2. Chuẩn hóa filter, scope và sort policy.
-3. Tạo paging sequence trên LDAP connection phù hợp.
-4. Lưu continuation state ở server nếu cần đi qua nhiều HTTP request.
-5. Trả token ứng dụng đã ký hoặc mã tham chiếu ngẫu nhiên tới trạng thái server-side.
-6. Ở request kế tiếp, kiểm tra token gắn với principal, query signature, page size và thời hạn.
-7. Tiếp tục sequence bằng đúng cookie và connection/session được giữ.
-8. Khi hết dữ liệu hoặc token hết hạn, đóng/giải phóng state và connection.
+1. Authenticate the caller and determine the tenant/base DN.
+2. Normalize filter, scope, and sort policy.
+3. Start a paging sequence on an appropriate LDAP connection.
+4. Store continuation state server-side if spanning multiple HTTP requests.
+5. Return a signed application token or random reference ID pointing to server-side state.
+6. On the next request, validate the token against the principal, query signature, page size, and expiration.
+7. Continue the sequence using the exact preserved cookie and connection/session.
+8. When data ends or the token expires, close/release state and the connection.
 
-**Không nhất thiết trả raw LDAP cookie cho browser.** Cookie có thể phụ thuộc session và server implementation. Token ứng dụng nên che giấu chi tiết LDAP và ràng buộc với user/tenant/query để tránh dùng nhầm continuation state.
+**You do not need to expose the raw LDAP cookie to the browser.** Cookies can depend on session and server implementation. Application tokens should hide LDAP details and bind to user/tenant/query to prevent misuse of continuation state.
 
-Nếu triển khai nhiều instance backend, phải thiết kế session affinity hoặc lưu trạng thái điều phối sao cho instance tiếp theo có thể tiếp tục đúng LDAP connection. Một cookie không tự làm cho connection state được chuyển qua instance khác.
+When deploying multiple backend instances, design session affinity or coordinated state routing so the next request continues on the right LDAP connection. A cookie alone does not make connection state portable across instances.
 
-### Cursor API không tương đương PageRequest
+### Cursor APIs Are Not Equivalent to `PageRequest`
 
-`PageRequest.of(3, 50)` có offset 150. LDAP paged results thường dùng cookie tiếp tục. Một API cursor phù hợp hơn có dạng:
+`PageRequest.of(3, 50)` implies offset 150. LDAP paged results use continuation cookies. A more fitting cursor API looks like:
 
 ```java
 public record DirectoryPageRequest(
@@ -305,11 +305,11 @@ public record DirectoryPage<T>(
 ) {}
 ```
 
-Đây chỉ là contract API. Backend phải giữ cookie và connection state đúng quy tắc; không thể chỉ lấy token rồi gọi `findAll()` lại từ đầu.
+This is only the API contract. The backend must properly retain cookies and connection state; it cannot simply receive a token and call `findAll()` from scratch.
 
-## 8. CountLimit, total count và Page<T>
+## 8. `countLimit`, Total Count, and `Page<T>`
 
-Một `Page<T>` thường có:
+A `Page<T>` usually carries:
 
 - Content.
 - Page number.
@@ -317,29 +317,29 @@ Một `Page<T>` thường có:
 - Total elements.
 - Total pages.
 
-Để tạo total count, database thường chạy thêm `COUNT(*)`. LDAP có thể cung cấp estimate trong paged-results response, nhưng RFC 2696 cho phép server không biết hoặc không trả estimate. Vì vậy:
+To compute total count, databases typically run an extra `COUNT(*)`. LDAP may provide an estimate in the paged-results response, yet RFC 2696 permits servers not to know or not to return an estimate. Therefore:
 
-- Không coi estimate là tổng số chính xác được đảm bảo.
-- Không suy ra total pages từ estimate nếu server không trả dữ liệu hợp lệ.
-- Không chạy một search toàn bộ chỉ để đếm nếu số entry lớn.
-- Nếu cần count chính xác, thiết kế một use case riêng và đánh giá chi phí/ACL/giới hạn.
-- Với giao diện, `hasMore`/cursor thường thực tế hơn total page count.
+- Do not treat the estimate as a guaranteed exact total.
+- Do not derive total pages from the estimate if the server does not return valid data.
+- Do not run a full search just to count entries when entry count is large.
+- If an exact count is required, design a dedicated use case and evaluate cost/ACLs/limits.
+- For UIs, `hasMore`/cursors are usually far more practical than total page counts.
 
-`countLimit` của LDAP SearchControls là giới hạn số kết quả của một search request. Nó không thay thế paged-results control và không tạo metadata của `Page<T>`.
+`countLimit` on LDAP `SearchControls` caps results for one search request. It does not replace the paged-results control and does not produce `Page<T>` metadata.
 
-## 9. Sắp xếp: LDAP server-side sort control
+## 9. Sorting: LDAP Server-Side Sort Control
 
-LDAP không có thứ tự mặc định cho search result. Nếu không yêu cầu sort control, không nên giả định entry sẽ luôn trả theo:
+LDAP has no default ordering for search results. Without requesting a sort control, never assume entries will consistently return ordered by:
 
-- DN tăng dần.
-- UID tăng dần.
-- Thứ tự được tạo.
-- Thứ tự lần trước server trả.
-- Thứ tự giống một lần chạy test.
+- Ascending DN.
+- Ascending UID.
+- Creation order.
+- The order returned by the previous server call.
+- The same order as a test run.
 
-**Server-side sorting** được mô tả trong RFC 2891. Client gửi sort key gồm attribute và có thể có ordering rule/reverse order. Server trả response control riêng để báo kết quả sắp xếp.
+**Server-side sorting** is specified in RFC 2891. The client sends sort keys consisting of attribute names and optional ordering rules/reverse flags. The server returns a dedicated response control reporting the sort status.
 
-Ví dụ yêu cầu sắp xếp theo họ, sau đó tên:
+Example requesting sorting by surname, then given name:
 
 ```text
 Sort keys:
@@ -347,18 +347,18 @@ Sort keys:
 2. givenName
 ```
 
-Một số điều kiện:
+Conditions to satisfy:
 
-- Attribute sort phải tồn tại và có ordering matching rule phù hợp.
-- Server phải hỗ trợ sort control.
-- Server có thể giới hạn số sort key hoặc từ chối sort vì tài nguyên.
-- Kết quả sort có response code riêng, có thể lỗi dù search operation vẫn trả entry.
-- Nếu control không critical, server có thể bỏ qua control không hỗ trợ; client phải kiểm tra response để biết có thực sự sorted hay không.
-- Attribute đa trị và entry thiếu sort key có semantics riêng trong RFC; không giả định như sort cột SQL.
+- The sort attribute must exist and have an appropriate ordering matching rule.
+- The server must support the sort control.
+- The server may limit sort keys or reject sorting due to resource limits.
+- Sorting has its own response code, which may fail even while the search operation still returns entries.
+- If the control is non-critical, the server may ignore an unsupported control; the client must inspect the response to know whether results are truly sorted.
+- Multi-valued attributes and entries missing the sort key have specific RFC semantics; do not assume SQL column sorting behavior.
 
-### Spring LDAP 4.1+: SortControlExchange
+### Spring LDAP 4.1+: `SortControlExchange`
 
-Spring LDAP 4.1 cung cấp `SortControlExchange` và `ControlExchangeDirContextProcessor`:
+Spring LDAP 4.1 provides `SortControlExchange` and `ControlExchangeDirContextProcessor`:
 
 ```java
 import javax.naming.ldap.SortControl;
@@ -375,7 +375,7 @@ ControlExchangeDirContextProcessor<SortControl, SortResponseControl>
         new ControlExchangeDirContextProcessor<>(exchange);
 ```
 
-Truyền `sortProcessor` vào overload search của `LdapTemplate`/`LdapOperations` nhận `DirContextProcessor`:
+Pass `sortProcessor` into an `LdapTemplate`/`LdapOperations` search overload accepting `DirContextProcessor`:
 
 ```java
 List<PersonSummary> sortedPeople = ldapTemplate.search(
@@ -394,33 +394,33 @@ if (response == null || !response.isSorted()) {
 }
 ```
 
-Ví dụ trên yêu cầu sort ascending theo các sort key do `SortControlExchange` tạo. Nếu nghiệp vụ cần chiều giảm dần, matching rule cụ thể hoặc sort key phức tạp, cần dùng control phù hợp với API/version của Spring LDAP và kiểm thử trên server đích.
+This example requests ascending sorting on the sort keys built by `SortControlExchange`. If business logic requires descending order, specific matching rules, or complex sort keys, use controls matching your Spring LDAP API/version and test against the target server.
 
-### Không sort bằng Java sau mỗi page
+### Do Not Sort in Java After Each Page
 
-Nếu tải từng page rồi sort mỗi page trong Java, kết quả toàn cục không được sắp xếp:
+If you load each page and sort each page in Java, the global result is not sorted:
 
 ```text
-Page 1: A, C, F  → sort riêng → A, C, F
-Page 2: B, D, E  → sort riêng → B, D, E
+Page 1: A, C, F  → sort locally → A, C, F
+Page 2: B, D, E  → sort locally → B, D, E
 
-Ghép hai page:
+Combine two pages:
 A, C, F, B, D, E
 ```
 
-Kết quả trên không phải thứ tự toàn cục. Nếu cần thứ tự xuyên suốt các page, phải yêu cầu server sort toàn bộ result set bằng sort control kết hợp paged-results control, hoặc dùng một chiến lược khác có thể chứng minh thứ tự toàn cục.
+That result is not globally ordered. If global ordering across pages is needed, ask the server to sort the full result set using the sort control alongside the paged-results control, or use another strategy that can guarantee global ordering.
 
-## 10. Kết hợp sorting và paging
+## 10. Combining Sorting and Paging
 
-Khi gửi sort control cùng paged-results control:
+When sending a sort control alongside a paged-results control:
 
-- Sort key list phải được gửi trên mỗi page request.
-- Sort key không được thay đổi giữa các request của cùng sequence.
-- Server phải sort trên toàn bộ result set trước khi trả page, không chỉ sort từng page.
-- Cookie paging phải tiếp tục trên cùng connection.
-- Cần kiểm tra sort response và paging response.
+- The sort key list must be sent on every page request.
+- Sort keys must not change between requests of the same sequence.
+- The server must sort the entire result set before slicing pages, not just sort per page.
+- Paging cookies must continue on the same connection.
+- Both sort response and paging response must be checked.
 
-Spring LDAP hỗ trợ kết hợp các `DirContextProcessor` bằng `AggregateDirContextProcessor`:
+Spring LDAP supports combining `DirContextProcessor` instances via `AggregateDirContextProcessor`:
 
 ```java
 import javax.naming.ldap.SortControl;
@@ -445,24 +445,24 @@ controls.addDirContextProcessor(paging);
 controls.addDirContextProcessor(sorting);
 ```
 
-Dùng `controls` làm processor cho mỗi search trong cùng một `SingleContextSource` sequence. Sau khi nhận page cuối, kiểm tra sort response từ `sorting.getExchange().getResponse()` và xác minh server đã xác nhận sort.
+Use `controls` as the processor for each search within a `SingleContextSource` sequence. After receiving the final page, inspect the sort response from `sorting.getExchange().getResponse()` and confirm the server verified sorting.
 
-Nếu server không hỗ trợ một trong hai control, hãy xử lý theo policy đã định. Không trả dữ liệu như thể đã được sort và paginate thành công khi server bỏ qua hoặc từ chối control.
+If the server does not support one of the two controls, handle it per defined policy. Never return data as if it were sorted and paginated when the server ignored or rejected a control.
 
-## 11. Sort key, schema và dữ liệu thiếu
+## 11. Sort Keys, Schema, and Missing Data
 
-Sort không chỉ là chỉ định tên attribute. Server cần hiểu cách so sánh giá trị theo schema:
+Sorting is more than specifying an attribute name. The server needs to know how to compare values per schema:
 
-- Attribute có ordering matching rule phù hợp hay không?
-- Có cần case-ignore ordering hay case-exact ordering?
-- Giá trị có phải timestamp, integer, DN hay chuỗi?
-- Attribute có nhiều giá trị không?
-- Entry không có attribute được sort sẽ nằm ở đâu?
-- Server có index hoặc giới hạn sort size không?
+- Does the attribute have a matching ordering matching rule?
+- Is case-ignore ordering or case-exact ordering expected?
+- Are values timestamps, integers, DNs, or strings?
+- Can the attribute be multi-valued?
+- Where do entries missing the sort attribute appear?
+- Does the server have indexes or sort size limits?
 
-Ví dụ `sn` có thể có ordering behavior khác `createTimestamp` hoặc một custom numeric attribute. Nếu sort key không tồn tại hoặc matching rule không phù hợp, server có thể trả lỗi trong sort response control.
+For example, `sn` may have different ordering behavior from `createTimestamp` or a custom numeric attribute. If the sort key does not exist or lacks a suitable matching rule, the server may return an error in the sort response control.
 
-Không cho client truyền tên attribute tùy ý. Hãy ánh xạ API field sang allowlist:
+Never let clients pass arbitrary attribute names. Map API fields through an allowlist:
 
 ```java
 public enum PeopleSortField {
@@ -482,26 +482,26 @@ public enum PeopleSortField {
 }
 ```
 
-Nếu cần chiều sort hoặc nhiều key, xác định rõ danh sách key và hướng sort trong service. Không nối chuỗi từ query parameter thành LDAP control.
+When sort direction or multiple keys are needed, explicitly define the key list and directions in the service. Never concatenate query parameter strings into LDAP controls.
 
-## 12. Các lựa chọn khi không thể dùng repository paging
+## 12. Options When Repository Paging Cannot Be Used
 
-Tùy nhu cầu, có một số cách xử lý:
+Depending on your requirements, several options exist:
 
-| Nhu cầu | Cách phù hợp |
+| Need | Suitable Approach |
 |---|---|
-| Tìm một entry theo DN | `findById(Name)` hoặc `LdapTemplate.lookup` |
-| Tìm theo thuộc tính với kết quả nhỏ | Repository query method trả `Optional<T>`/`List<T>` phù hợp |
-| Giới hạn số entry của một search | `LdapQuery.countLimit(...)` hoặc `SearchControls.setCountLimit(...)` |
-| Duyệt tập lớn theo từng page | `PagedResultsControl` qua `LdapTemplate` |
-| Sắp xếp kết quả trên server | Server-side sort control qua `LdapTemplate` |
-| Kết hợp page và sort | Paged Results + Sort control trên cùng sequence/connection |
-| Tập dữ liệu nhỏ, không cần page server | Lấy đủ kết quả có giới hạn rồi sort trong Java |
-| Browse toàn directory | Use case riêng, quyền riêng, base/scope chặt, paging và audit |
+| Find one entry by DN | `findById(Name)` or `LdapTemplate.lookup` |
+| Search by attribute with small result set | Repository query method returning `Optional<T>`/`List<T>` |
+| Cap entries for a single search | `LdapQuery.countLimit(...)` or `SearchControls.setCountLimit(...)` |
+| Traverse large datasets page by page | `PagedResultsControl` via `LdapTemplate` |
+| Sort results on server | Server-side sort control via `LdapTemplate` |
+| Combine paging and sorting | Paged Results + Sort controls on the same sequence/connection |
+| Small dataset, no server paging needed | Fetch bounded results and sort in Java |
+| Browse entire directory | Dedicated use case, dedicated permissions, strict base/scope, paging, and audit |
 
-### Giới hạn số kết quả với LdapQuery
+### Limiting Result Count with `LdapQuery`
 
-Nếu chỉ cần lấy tối đa một số entry, có thể đặt `countLimit`:
+If you only need up to a fixed number of entries, set `countLimit`:
 
 ```java
 LdapQuery limitedQuery = query()
@@ -515,183 +515,183 @@ List<DirectoryPerson> firstBatch =
         ldapTemplate.find(limitedQuery, DirectoryPerson.class);
 ```
 
-Đây là một search có giới hạn. Nó không cho biết trang tiếp theo bắt đầu ở đâu và không bảo đảm thứ tự nếu không có sort control.
+This is a bounded search. It does not indicate where the next page starts and guarantees no order without a sort control.
 
-## 13. Những chức năng JPA không nên tự suy ra cho LDAP
+## 13. JPA Features Not to Infer for LDAP
 
-| Thói quen từ JPA | Cách hiểu đúng trong LDAP |
+| Habit from JPA | Accurate View in LDAP |
 |---|---|
-| `JpaRepository.findAll(Pageable)` | `LdapRepository` không cung cấp paging trực tiếp theo tài liệu store-specific |
-| `Sort.by("name")` | Không tự chuyển thành LDAP sort control |
-| `Page<T>` có total pages | Paged-results estimate không bảo đảm tổng chính xác |
-| `ORDER BY` trong JPQL | LDAP dùng server-side sort control và matching rule |
-| `@OneToMany`/`@ManyToMany` | LDAP entry có attribute DN/group membership; cần truy vấn/ánh xạ riêng |
-| Lazy loading quan hệ | Không có JPA persistence context để tự nạp relation |
-| Cascade persist/remove | Không giả định ghi/xóa một entry sẽ cascade qua entry liên quan |
-| Dirty checking | Thay đổi Java object không tự được đồng bộ về LDAP |
-| `@Transactional` như database | Không suy ra transaction ACID nhiều LDAP entry |
-| JPQL bulk update/delete | LDAP modify/delete theo entry và quyền ACL; cần xác định từng operation |
-| SQL offset pagination | LDAP paged cookie là continuation state, không phải offset |
-| Thứ tự kết quả ổn định | Search không có sort control thì không bảo đảm thứ tự |
+| `JpaRepository.findAll(Pageable)` | `LdapRepository` does not directly provide paging per store-specific docs |
+| `Sort.by("name")` | Does not automatically translate into an LDAP sort control |
+| `Page<T>` with total pages | Paged-results estimate does not guarantee an exact total |
+| `ORDER BY` in JPQL | LDAP uses server-side sort controls and matching rules |
+| `@OneToMany`/`@ManyToMany` | LDAP entries have DN attributes/group memberships; need separate queries/mappings |
+| Lazy loading relationships | No JPA persistence context to load relations automatically |
+| Cascade persist/remove | Do not assume writing/deleting one entry cascades to related entries |
+| Dirty checking | Mutating a Java object does not auto-sync back to LDAP |
+| `@Transactional` like a database | Do not infer multi-entry LDAP ACID transactions |
+| JPQL bulk update/delete | LDAP modify/delete operates per entry and ACL; define each operation explicitly |
+| SQL offset pagination | LDAP paged cookie is continuation state, not an offset |
+| Stable result ordering | Searches without a sort control guarantee no ordering |
 
-Một query method được đặt tên giống Spring Data chung không có nghĩa mọi semantics database đều tồn tại. Hãy đọc tài liệu của đúng store và viết integration test trên directory thật.
+A query method named like generic Spring Data does not mean all relational database semantics exist. Read the store-specific documentation and write integration tests against a real directory.
 
-## 14. QueryDSL không tự giải quyết paging/sorting
+## 14. QueryDSL Does Not Solve Paging/Sorting on Its Own
 
-Spring LDAP có hỗ trợ QueryDSL predicate để xây điều kiện tìm kiếm. Điều đó hữu ích khi biểu thức filter phức tạp hoặc muốn type-safe hơn.
+Spring LDAP supports QueryDSL predicates for building search criteria. This is useful for complex filter expressions or stronger type safety.
 
-Tuy nhiên:
+However:
 
-- QueryDSL predicate chỉ mô tả điều kiện truy vấn.
-- Nó không tự tạo RFC 2696 paged-results sequence.
-- Nó không tự gửi RFC 2891 sort control.
-- Không suy ra `Pageable`/`Sort` được hỗ trợ chỉ vì repository có QueryDSL extension.
-- Vẫn cần dùng Spring LDAP controls nếu use case cần server-side paging/sorting.
+- A QueryDSL predicate only describes query conditions.
+- It does not automatically create an RFC 2696 paged-results sequence.
+- It does not automatically send an RFC 2891 sort control.
+- Do not infer `Pageable`/`Sort` support merely because a repository has a QueryDSL extension.
+- You still need Spring LDAP controls if the use case requires server-side paging/sorting.
 
-Phân biệt **cách biểu diễn filter** với **cách điều khiển search result**.
+Distinguish **how filters are expressed** from **how search results are controlled**.
 
-## 15. Những lỗi thường gặp khi xử lý kết quả lớn
+## 15. Common Errors When Handling Large Results
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng `Pageable` như JPA | Repository LDAP không có paging semantics tương ứng | Dùng Paged Results Control |
-| Dùng `countLimit` như page size | Chỉ giới hạn một search, không có continuation | Dùng cookie paging |
-| Mỗi page mở connection mới | Server có thể từ chối cookie | Giữ cùng connection bằng `SingleContextSource` hoặc transaction-aware proxy |
-| Tạo processor mới cho mỗi page | Mất trạng thái cookie/control exchange | Dùng cùng processor trong sequence |
-| Đổi filter/base/scope giữa page | Cookie không còn tương ứng query ban đầu | Giữ nguyên search parameters |
-| Tự giải mã cookie | Vi phạm tính opaque | Chỉ giữ và gửi lại cookie |
-| Coi result size estimate là total chính xác | UI hiển thị sai số trang | Dùng `hasMore`, xem estimate là optional |
-| Sort từng page trong Java | Kết quả không được sort toàn cục | Dùng server-side sort control |
-| Không kiểm tra sort response | Server có thể bỏ qua sort | Xác nhận response control |
-| Sort attribute không có ordering rule | Sort thất bại hoặc không đúng kỳ vọng | Kiểm tra schema/matching rule |
-| Lấy tất cả rồi `subList` | Tốn RAM và thời gian, server đã trả toàn bộ | Paging ngay tại LDAP |
-| Browse ở root naming context | Có thể đọc dữ liệu vượt quyền | Giữ base DN/scope theo authorization |
-| Không đóng stream/connection | Rò rỉ tài nguyên | Quản lý lifecycle và try/finally phù hợp |
+| Using `Pageable` like JPA | LDAP repository lacks corresponding paging semantics | Use Paged Results Control |
+| Treating `countLimit` as page size | Caps only one search, no continuation | Use cookie-based paging |
+| Opening a new connection per page | Server may reject the cookie | Keep the same connection via `SingleContextSource` or transaction-aware proxy |
+| Creating a new processor per page | Loses cookie/control exchange state | Reuse the same processor across the sequence |
+| Changing filter/base/scope mid-paging | Cookie no longer matches initial query | Keep search parameters constant |
+| Decoding the cookie yourself | Breaks opacity | Only store and resend the cookie |
+| Treating result size estimate as exact total | UI shows wrong page counts | Use `hasMore`; treat estimate as optional |
+| Sorting each page in Java | Results are not globally sorted | Use server-side sort control |
+| Failing to check sort response | Server may silently ignore sort | Verify response control |
+| Sorting an attribute without ordering rule | Sort fails or behaves unexpectedly | Check schema/matching rule |
+| Fetching everything then calling `subList` | Wastes RAM and time; server returned everything | Paginate directly in LDAP |
+| Browsing from root naming context | Risks reading unauthorized data | Keep base DN/scope within authorization bounds |
+| Failing to close streams/connections | Resource leaks | Manage lifecycle and try/finally properly |
 
-## 16. Hiệu năng và giới hạn server
+## 16. Performance and Server Limits
 
-Paged results không làm cho một truy vấn rộng trở nên rẻ. Server vẫn phải đánh giá filter, ACL, index và sort key.
+Paged results do not make a broad query cheap. The server still evaluates filters, ACLs, indexes, and sort keys.
 
-Trước khi bật paging/sorting:
+Before enabling paging/sorting:
 
-1. Thu hẹp base DN và search scope.
-2. Chọn filter đủ chọn lọc, có `objectClass` phù hợp.
-3. Xác nhận attribute filter/sort có index nếu server hỗ trợ.
-4. Chỉ yêu cầu attribute cần dùng.
-5. Đặt page size vừa phải, đo latency và memory.
-6. Đặt time limit và xử lý size/time limit exception.
-7. Kiểm tra ACL, referral và giới hạn quản trị.
-8. Giới hạn số paging sequence đồng thời để không tiêu tốn session state của server.
-9. Dừng sequence đúng cách khi caller hủy hoặc rời màn hình.
-10. Không chạy sort trên tập quá lớn nếu server không thể đáp ứng.
+1. Narrow the base DN and search scope.
+2. Choose a selective filter with the right `objectClass`.
+3. Confirm filter/sort attributes are indexed if the server supports indexing.
+4. Request only needed attributes.
+5. Choose a moderate page size; measure latency and memory.
+6. Set a time limit and handle size/time limit exceptions.
+7. Check ACLs, referrals, and administrative limits.
+8. Bound concurrent paging sequences so server session state is not exhausted.
+9. Terminate sequences cleanly when callers cancel or leave the screen.
+10. Avoid sorting huge sets if the server cannot sustain it.
 
-Server có thể áp dụng size limit nhỏ hơn page size, từ chối sort vì thiếu quyền hoặc trả unsupported control. Client cần phân biệt search result với response của từng control.
+The server may enforce a size limit smaller than your page size, deny sorting due to permissions, or return unsupported control. Clients must distinguish search results from each control's response.
 
-## 17. Kiểm thử paging và sorting
+## 17. Testing Paging and Sorting
 
-Không chỉ kiểm tra method trả về `List`. Cần xác minh protocol behavior và kết quả trên đúng directory server.
+Do not just test that a method returns a `List`. Verify protocol behavior and results against the actual directory server.
 
-### Unit test
+### Unit Tests
 
-- Page size nằm trong giới hạn cấu hình.
-- Query builder giữ nguyên base, scope và filter.
-- Sort field được map qua allowlist.
-- Sort direction không nhận raw LDAP syntax.
-- API không chấp nhận page size âm hoặc quá lớn.
-- Continuation token gắn với principal và query signature.
-- Hủy sequence giải phóng tài nguyên.
+- Page size is within configured bounds.
+- Query builder preserves base, scope, and filter.
+- Sort fields map through an allowlist.
+- Sort direction rejects raw LDAP syntax.
+- API rejects negative or oversized page sizes.
+- Continuation token is bound to principal and query signature.
+- Canceling a sequence frees resources.
 
-### Integration test
+### Integration Tests
 
-Chuẩn bị ít nhất 250 entry để page size 100 tạo ra nhiều page:
+Seed at least 250 entries so a page size of 100 produces multiple pages:
 
-| Ca test | Kỳ vọng |
+| Test Case | Expectation |
 |---|---|
-| Không có entry phù hợp | Một page rỗng, không có page tiếp |
-| Có 1 entry | Một page, cookie cuối rỗng |
-| Có 250 entry, page size 100 | Ba page (100, 100, 50) nếu server hỗ trợ |
-| Tiếp tục bằng cookie mới nhất | Lấy được page kế tiếp |
-| Tiếp tục bằng cookie cũ | Không giả định được hỗ trợ; xác minh lỗi/behavior server |
-| Thay filter giữa sequence | Sequence phải bị từ chối hoặc khởi tạo mới |
-| Dùng connection khác | Kiểm tra server có từ chối cookie không |
-| Server không hỗ trợ paged control | Xử lý unsupported/ignored theo criticality |
-| Server không hỗ trợ sort | Không báo kết quả đã sorted |
-| Sort response lỗi | Trả lỗi/diagnostic phù hợp |
-| Sort + paging | Kiểm tra thứ tự toàn cục qua ranh giới page |
-| Entry thiếu sort attribute | Xác minh vị trí theo semantics server/RFC |
-| Directory thay đổi khi paging | Không giả định snapshot bất biến |
-| Caller hủy | Đóng context và dừng sequence |
-| ACL che entry/attribute | Không coi dữ liệu thiếu là kết quả đầy đủ |
+| No matching entries | One empty page, no further pages |
+| 1 entry | One page, final empty cookie |
+| 250 entries, page size 100 | Three pages (100, 100, 50) if supported by server |
+| Continuing with latest cookie | Fetches the next page |
+| Continuing with stale cookie | Do not assume support; verify server error/behavior |
+| Changing filter mid-sequence | Sequence must be rejected or restarted |
+| Using a different connection | Verify whether server rejects cookie |
+| Server lacks paged control support | Handle unsupported/ignored per criticality |
+| Server lacks sort support | Do not report results as sorted |
+| Sort response error | Return appropriate error/diagnostic |
+| Sort + paging | Verify global ordering across page boundaries |
+| Entry missing sort attribute | Verify placement per server/RFC semantics |
+| Directory mutates during paging | Do not assume immutable snapshot |
+| Caller cancels | Context closes and sequence stops |
+| ACL hides entry/attribute | Do not treat partial data as complete results |
 
-### Ví dụ dữ liệu test
+### Example Test Data
 
-Tạo entry có họ theo thứ tự không liên tiếp, ví dụ:
+Create entries with out-of-order surnames, for example:
 
 - `uid=u1001`, `sn=Tran`
 - `uid=u1002`, `sn=Nguyen`
 - `uid=u1003`, `sn=Le`
 - `uid=u1004`, `sn=Pham`
 
-Khi sort ascending theo `sn`, kết quả phải là `Le`, `Nguyen`, `Pham`, `Tran` theo matching rule server. Hãy đặt entry ở hai page khác nhau để chứng minh server sort toàn bộ tập trước khi chia page.
+When sorting ascending by `sn`, results must follow `Le`, `Nguyen`, `Pham`, `Tran` per the server's matching rule. Place entries across two different pages to prove the server sorts the entire set before paging.
 
-## 18. Bài tập thực hành
+## 18. Hands-On Exercise
 
-Một API quản trị nhân viên cần hiển thị danh sách active users trong `ou=people`, 100 entry mỗi page, sắp xếp theo họ và tên.
+An employee administration API needs to display active users in `ou=people`, 100 entries per page, sorted by surname and given name.
 
-Yêu cầu:
+Requirements:
 
-1. Tạo repository `PersonRepository extends LdapRepository<DirectoryPerson>` cho truy vấn nghiệp vụ nhỏ.
-2. Không khai báo `Pageable`/`Sort` và kỳ vọng repository tự phân trang.
-3. Viết service dùng `LdapTemplate`/`LdapOperations`.
-4. Tạo `SearchControls` với `SUBTREE_SCOPE`, `timeLimit` và returning attributes.
-5. Dùng `PagedResultsControlExchangeDirContextProcessor(100)`.
-6. Dùng `SortControlExchange("sn", "givenName")`.
-7. Kết hợp hai processor bằng `AggregateDirContextProcessor`.
-8. Thực hiện toàn bộ sequence trong `SingleContextSource`.
-9. Kiểm tra sort response control.
-10. Thiết kế `DirectoryPage<T>` và continuation token ở tầng API.
-11. Ràng buộc token với principal, tenant, base DN, filter và sort keys.
-12. Kiểm thử page cuối, cookie hết hạn, server không hỗ trợ control, ACL và directory thay đổi trong sequence.
+1. Create `PersonRepository extends LdapRepository<DirectoryPerson>` for small business lookups.
+2. Do not declare `Pageable`/`Sort` expecting the repository to paginate automatically.
+3. Write a service using `LdapTemplate`/`LdapOperations`.
+4. Create `SearchControls` with `SUBTREE_SCOPE`, `timeLimit`, and returning attributes.
+5. Use `PagedResultsControlExchangeDirContextProcessor(100)`.
+6. Use `SortControlExchange("sn", "givenName")`.
+7. Combine both processors with `AggregateDirContextProcessor`.
+8. Execute the entire sequence inside `SingleContextSource`.
+9. Verify the sort response control.
+10. Design `DirectoryPage<T>` and a continuation token at the API layer.
+11. Bind the token to principal, tenant, base DN, filter, and sort keys.
+12. Test the final page, expired cookies, unsupported controls, ACLs, and directory changes mid-sequence.
 
-**Câu hỏi tự đánh giá:**
+**Self-assessment questions:**
 
-- Vì sao `countLimit(100)` không tương đương paged results?
-- Vì sao page cookie không phải offset?
-- Tại sao cần cùng connection khi tiếp tục paging?
-- Vì sao `Page<T>` không thể được suy ra từ result size estimate?
-- Vì sao sort từng page trong Java không tạo ra thứ tự toàn cục?
-- Nếu sort control bị server bỏ qua, ứng dụng phải làm gì?
-- Tại sao query method có tên `OrderBy...` vẫn cần kiểm tra store-specific support?
+- Why is `countLimit(100)` not equivalent to paged results?
+- Why is a page cookie not an offset?
+- Why is the same connection needed when continuing paging?
+- Why can `Page<T>` not be inferred from a result size estimate?
+- Why does sorting each page in Java fail to produce global ordering?
+- If the server ignores the sort control, what must the application do?
+- Why does a query method named `OrderBy...` still require checking store-specific support?
 
-## 19. Checklist trước khi phát hành
+## 19. Pre-Release Checklist
 
-- [ ] Đã kiểm tra tài liệu của đúng version Spring Data LDAP/Spring LDAP.
-- [ ] Không giả định `LdapRepository` hỗ trợ `Pageable`, `Page`, `Slice` hoặc `Sort`.
-- [ ] Không coi `countLimit` là paging.
-- [ ] Đã chọn RFC 2696 Paged Results Control nếu cần duyệt tập lớn.
-- [ ] Dùng cookie opaque mới nhất và giữ nguyên search parameters.
-- [ ] Giữ cùng LDAP connection xuyên suốt paging sequence.
-- [ ] Dùng processor/API phù hợp version Spring LDAP; không copy lớp deprecated vào version mới.
-- [ ] Nếu sort, đã kiểm tra server hỗ trợ RFC 2891 sort control.
-- [ ] Sort key được allowlist và có ordering matching rule phù hợp.
-- [ ] Kiểm tra sort response control, không mặc định server đã sắp xếp.
-- [ ] Khi kết hợp sort + paging, gửi sort key ổn định trên mọi page và xác minh thứ tự toàn cục.
-- [ ] Không sort từng page riêng trong Java.
-- [ ] Không tải toàn bộ directory chỉ để cắt page trong memory.
-- [ ] Base DN, scope và filter tuân theo authorization/tenant boundary.
-- [ ] Có timeout, page-size limit, server-limit handling và cancellation.
-- [ ] Continuation token không lộ cookie tùy tiện và được ràng buộc với caller/query.
-- [ ] Có integration test trên đúng sản phẩm/version directory.
+- [ ] Checked documentation for your exact Spring Data LDAP/Spring LDAP version.
+- [ ] Do not assume `LdapRepository` supports `Pageable`, `Page`, `Slice`, or `Sort`.
+- [ ] Do not treat `countLimit` as pagination.
+- [ ] Chose RFC 2696 Paged Results Control when traversing large datasets.
+- [ ] Use the latest opaque cookie and keep search parameters unchanged.
+- [ ] Keep the same LDAP connection across the entire paging sequence.
+- [ ] Use processors/APIs matching your Spring LDAP version; do not copy deprecated classes into newer versions.
+- [ ] If sorting, verified server support for RFC 2891 sort control.
+- [ ] Sort keys are allowlisted and have compatible ordering matching rules.
+- [ ] Inspect the sort response control; never assume the server sorted results.
+- [ ] When combining sort + paging, send consistent sort keys on every page and verify global ordering.
+- [ ] Never sort individual pages in Java.
+- [ ] Never load the whole directory just to slice pages in memory.
+- [ ] Base DN, scope, and filter obey authorization/tenant boundaries.
+- [ ] Timeouts, page-size limits, server-limit handling, and cancellation are implemented.
+- [ ] Continuation tokens do not leak raw cookies and are bound to caller/query.
+- [ ] Integration tests run against the exact target directory product/version.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring LDAP Repositories](https://docs.spring.io/spring-ldap/reference/repositories.html) — lưu ý paging/sorting không được hỗ trợ bởi Spring LDAP repositories.
-- [Spring Data LDAP Configuration](https://docs.spring.io/spring-data/ldap/reference/ldap/configuration.html) — repository setup, ODM và ID kiểu `Name`.
-- [Spring LDAP — Processing the DirContext](https://docs.spring.io/spring-ldap/reference/processing-the-dircontext.html) — `DirContextProcessor` và paged search.
+- [Spring LDAP Repositories](https://docs.spring.io/spring-ldap/reference/repositories.html) — notes that paging/sorting are not supported by Spring LDAP repositories.
+- [Spring Data LDAP Configuration](https://docs.spring.io/spring-data/ldap/reference/ldap/configuration.html) — repository setup, ODM, and `Name`-typed IDs.
+- [Spring LDAP — Processing the DirContext](https://docs.spring.io/spring-ldap/reference/processing-the-dircontext.html) — `DirContextProcessor` and paged search.
 - [Spring LDAP API — PagedResultsControlExchangeDirContextProcessor](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/control/PagedResultsControlExchangeDirContextProcessor.html).
 - [Spring LDAP API — SortControlExchange](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/control/SortControlExchange.html).
 - [Spring LDAP API — ControlExchangeDirContextProcessor](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/control/ControlExchangeDirContextProcessor.html).
 - [RFC 2696 — LDAP Control Extension for Simple Paged Results Manipulation](https://www.rfc-editor.org/rfc/rfc2696).
 - [RFC 2891 — LDAP Control Extension for Server Side Sorting of Search Results](https://www.rfc-editor.org/rfc/rfc2891).
 
-**Kết luận:** Spring Data LDAP repository giúp truy vấn entry theo ODM và method name, nhưng không tự mang theo paging/sorting semantics của JPA. Khi cần phân trang thật, dùng RFC 2696 và cookie tiếp tục trên cùng connection; khi cần thứ tự toàn cục, dùng RFC 2891 sort control và kiểm tra response từ server. Giữ base/scope/ACL chặt chẽ, giới hạn page size, xử lý connection/cookie đúng vòng đời và kiểm thử trên directory đích để ứng dụng không nhầm một danh sách bị cắt hoặc chưa sắp xếp với kết quả hoàn chỉnh.
+**Conclusion:** Spring Data LDAP repositories enable querying entries via ODM and method names, but do not carry JPA's paging/sorting semantics. When true paging is needed, use RFC 2696 and continuation cookies on the same connection; when global ordering is needed, use RFC 2891 sort controls and verify the server response. Keep base/scope/ACLs tight, bound page sizes, manage connection/cookie lifecycles properly, and test against the target directory so your application never mistakes a truncated or unsorted list for complete results.

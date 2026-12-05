@@ -1,118 +1,118 @@
-# Đối chiếu hành vi trên máy chủ giống production
+# Verifying Behavior on Production-Like Servers
 
-Một bài kiểm thử LDAP có thể chạy xanh trên embedded server nhưng vẫn thất bại khi triển khai lên directory thật. Nguyên nhân thường nằm ở khác biệt giữa hai máy chủ: schema, matching rule, ACL, TLS, referral, giới hạn Search, password policy, overlay hoặc replication topology.
+An LDAP test can pass on an embedded server and still fail when deployed against a real directory. The cause usually lies in differences between the two servers: schemas, matching rules, ACLs, TLS, referrals, Search limits, password policies, overlays, or replication topologies.
 
-Với Spring Data LDAP, repository và LdapTemplate gửi LDAP operation qua JNDI/Spring LDAP. Ứng dụng nhìn thấy kết quả do server xử lý và do Bind identity được cấp quyền. Vì vậy, kiểm thử có giá trị cao cần chạy trên máy chủ cùng họ sản phẩm, phiên bản, schema và policy gần với môi trường production. Embedded LDAP vẫn hữu ích cho unit test và kiểm tra mapping cơ bản, nhưng không thể đại diện cho mọi semantics của OpenLDAP, Active Directory hay directory service thương mại.
+With Spring Data LDAP, repositories and `LdapTemplate` issue LDAP operations via JNDI/Spring LDAP. The application sees results shaped by the server's processing and the permissions granted to its Bind identity. Therefore, high-value tests must run against a server matching the product family, version, schema, and policies close to production. Embedded LDAP remains useful for unit tests and basic mapping checks, yet cannot represent every semantic of OpenLDAP, Active Directory, or commercial directory services.
 
-Bài thuộc chương **Kiểm thử** của mô-đun **SPRING_DATA_LDAP**. Chúng ta sẽ xác định mức độ tương đồng cần có, dựng directory test có thể tái tạo, cấu hình Spring Boot kết nối endpoint động, kiểm thử schema/ACL/TLS/referral/limits, đánh giá khác biệt giữa OpenLDAP và Active Directory, mô phỏng replication và tổ chức pipeline an toàn.
+This lesson belongs to the **Testing** chapter of the **SPRING_DATA_LDAP** module. We will define the required level of parity, build a reproducible test directory, configure Spring Boot against dynamic endpoints, test schema/ACLs/TLS/referrals/limits, evaluate OpenLDAP vs. Active Directory differences, simulate replication, and structure a safe pipeline.
 
-> **Nguyên tắc:** “giống production” có nghĩa là tái tạo những đặc tính có thể làm thay đổi hành vi ứng dụng. Dùng dữ liệu synthetic và directory cô lập; không chạy test ghi/xóa trên production thật.
+> **Principle:** "Production-like" means reproducing characteristics that can change application behavior. Use synthetic data and isolated directories; never run write/delete tests against real production.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao embedded LDAP test chưa đủ để chứng minh tương thích production.
-2. Xây dựng ma trận parity cho server version, schema, ACL, TLS, referral và server limits.
-3. Chọn đúng loại test: unit, embedded, container integration, staging acceptance và read-only smoke test.
-4. Dựng LDAP test server từ image/build đã pin version và cấu hình.
-5. Nạp schema, naming context, service account, ACL và fixture theo thứ tự có kiểm soát.
-6. Cấu hình Spring Boot bằng endpoint/port động qua `@DynamicPropertySource`.
-7. Kiểm thử repository, LdapTemplate, DN, objectClass và attribute mapping trên server mục tiêu.
-8. Phát hiện khác biệt về case matching, uniqueness, group schema và filter behavior.
-9. Kiểm thử Bind identity và quyền Read/Add/Modify/Delete thực tế.
-10. Kiểm tra LDAPS/StartTLS, certificate chain, hostname verification và truststore.
-11. Kiểm thử referral, paging, sorting, size/time limit và partial result.
-12. Phân biệt kiểm thử một node với kiểm thử replication topology.
-13. Quản lý fixture, test isolation, cleanup và parallel execution.
-14. Thiết kế test pipeline tái tạo được mà không phụ thuộc production data hoặc credential thật.
+1. Explain why embedded LDAP tests are insufficient to prove production compatibility.
+2. Build a parity matrix covering server version, schema, ACLs, TLS, referrals, and server limits.
+3. Choose the right test type: unit, embedded, container integration, staging acceptance, and read-only smoke test.
+4. Stand up a test LDAP server from a version- and config-pinned image/build.
+5. Load schemas, naming contexts, service accounts, ACLs, and fixtures in a controlled order.
+6. Configure Spring Boot with dynamic endpoints/ports via `@DynamicPropertySource`.
+7. Test repositories, `LdapTemplate`, DNs, `objectClass`, and attribute mapping on the target server.
+8. Catch differences in case matching, uniqueness, group schemas, and filter behavior.
+9. Test Bind identities and real Read/Add/Modify/Delete permissions.
+10. Test LDAPS/StartTLS, certificate chains, hostname verification, and truststores.
+11. Test referrals, paging, sorting, size/time limits, and partial results.
+12. Distinguish single-node testing from replication-topology testing.
+13. Manage fixtures, test isolation, cleanup, and parallel execution.
+14. Design a reproducible test pipeline that never depends on production data or real credentials.
 
-## 2. Vì sao cần máy chủ giống production?
+## 2. Why Do We Need a Production-Like Server?
 
-LDAP protocol chuẩn hóa request/response, nhưng mỗi directory server có schema, matching rule, ACL model, extension, overlay và cấu hình vận hành riêng. Cùng một SearchRequest có thể trả kết quả khác nhau khi:
-- Attribute có matching rule khác.
-- Schema cho phép hoặc từ chối một entry.
-- Bind identity được cấp quyền khác.
-- Server có size/time limit khác.
-- Referral được trả về hoặc tự động theo đuổi.
-- Paging/sort/assertion control không được hỗ trợ hoặc bị giới hạn.
-- Password policy áp dụng quy tắc riêng.
-- Một thao tác Modify bị overlay/plugin tác động.
-- Client đọc từ replica chưa nhận thay đổi mới.
+The LDAP protocol standardizes requests and responses, yet each directory server has its own schemas, matching rules, ACL models, extensions, overlays, and operational settings. The exact same SearchRequest can yield different results when:
+- Attributes have different matching rules.
+- Schemas allow or reject an entry.
+- The Bind identity holds different permissions.
+- The server enforces different size/time limits.
+- Referrals are returned or chased automatically.
+- Paging/sort/assertion controls are unsupported or restricted.
+- Password policies enforce custom rules.
+- Overlays or plugins intercept a Modify operation.
+- Clients read from a replica that has not received recent writes yet.
 
-Một test chỉ xác minh code gọi đúng method không chứng minh server thật chấp nhận operation.
+A test verifying only that code invoked the right method does not prove a real server accepts the operation.
 
-### 2.1. Embedded test và production-like test trả lời câu hỏi khác nhau
+### 2.1. Embedded Tests and Production-Like Tests Answer Different Questions
 
-| Loại môi trường | Phù hợp để kiểm tra | Không chứng minh được |
+| Environment type | Suited for verifying | Does not prove |
 | --- | --- | --- |
-| Mock repository/LdapTemplate | Nhánh logic, xử lý exception, mapping ở mức unit | LDAP protocol, schema, ACL và server behavior |
-| Embedded LDAP | DN cơ bản, Bind/Search/Add/Modify/Delete, ODM mapping nhanh | Hành vi đúng của sản phẩm/version production |
-| Container cùng server family | Schema, ACL, controls, TLS và behavior của build được đóng gói | Replication/topology hoặc policy hạ tầng chưa được dựng |
-| Dedicated integration environment | Kết nối, network, certificate, service account, referral, replica | Không tự động chứng minh mọi trạng thái production |
-| Staging acceptance | Deployment config, secret injection, routing, policy gần production | Không tự động chứng minh mọi trạng thái production |
-| Production smoke test chỉ đọc | DNS/TLS/Bind/Search tối thiểu theo phê duyệt | Không được dùng để test destructive write hoặc fault injection |
+| Mock repository / `LdapTemplate` | Logic branches, exception handling, unit-level mapping | LDAP protocol, schemas, ACLs, and server behavior |
+| Embedded LDAP | Basic DNs, Bind/Search/Add/Modify/Delete, fast ODM mapping | Exact behavior of the production product/version |
+| Same-family server container | Schemas, ACLs, controls, TLS, and behavior of the packaged build | Unmodeled replication/topology or infrastructure policies |
+| Dedicated integration environment | Connectivity, networking, certificates, service accounts, referrals, replicas | Does not automatically prove every production state |
+| Staging acceptance | Deployment config, secret injection, routing, near-production policies | Does not automatically prove every production state |
+| Read-only production smoke test | Approved minimal DNS/TLS/Bind/Search check | Must never be used for destructive writes or fault injection |
 
-Embedded server vẫn rất hữu ích: khởi động nhanh, test cô lập và phản hồi sớm. Hãy dùng nó ở tầng test phù hợp, rồi bổ sung contract/integration test trên server thực tế.
+Embedded servers remain valuable: fast startup, isolated tests, and quick feedback. Use them at the right layer, then supplement with contract/integration tests on real servers.
 
-### 2.2. Chọn mức parity theo rủi ro
+### 2.2. Selecting Parity Depth by Risk
 
-Không phải test nào cũng cần toàn bộ production topology. Ví dụ:
-- Test mapping `@Entry`/`@Attribute` có thể chạy embedded.
-- Test ACL cần server có ACL model và rule tương ứng production.
-- Test password policy cần đúng directory product/config.
-- Test referral cần ít nhất hai naming context/server và routing.
-- Test replication cần topology nhiều node.
-- Test TLS cần certificate chain và hostname verification thật.
-- Test paging cần control và server policy tương ứng.
+Not every test needs the full production topology. For example:
+- `@Entry`/`@Attribute` mapping tests can run embedded.
+- ACL tests need a server with production-equivalent ACL models and rules.
+- Password policy tests need the exact directory product/config.
+- Referral tests need at least two naming contexts/servers and routing.
+- Replication tests need a multi-node topology.
+- TLS tests need real certificate chains and hostname verification.
+- Paging tests need matching controls and server policies.
 
-Đặt yêu cầu parity trước khi viết test để tránh một bộ test chạy xanh nhưng không bao phủ rủi ro quan trọng.
+Set parity requirements before writing tests so you avoid a green suite that misses critical risks.
 
-## 3. Lập ma trận parity với production
+## 3. Building a Production Parity Matrix
 
-Bắt đầu bằng cách ghi lại các thuộc tính ảnh hưởng đến hành vi ứng dụng. Thông tin này cần được đội vận hành/LDAP administrator xác nhận; không suy đoán từ URL hoặc tên server.
+Start by documenting every attribute that affects application behavior. Verify these details with operations/LDAP administrators rather than guessing from URLs or server names.
 
-| Chiều parity | Cần đối chiếu | Vì sao ảnh hưởng |
+| Parity dimension | What to align | Why it matters |
 | --- | --- | --- |
-| Server family | OpenLDAP, Active Directory, 389 Directory Server hoặc sản phẩm đang dùng | Schema, ACL, extension và semantics khác nhau |
-| Server version/build | Major/minor/patch, vendor build, hotfix | Bug fix và default có thể thay đổi |
-| Schema | Core schema, custom schema, objectClass, attribute syntax | Entry có thể Add/Modify thành công ở test nhưng bị production từ chối |
-| Naming context | Base DN, OU, naming context | Search base và DN resolution |
-| Matching rules | Case ignore/exact, substring, ordering, equality | Filter có thể khớp nhiều/ít entry khác nhau |
-| ACL | Bind identity, quyền trên entry/attribute/subtree | Search có thể thiếu attribute hoặc write bị từ chối |
-| Authentication | Simple Bind, SASL, Kerberos, service account policy | Cách xác thực và credential lifecycle |
-| TLS | LDAPS/StartTLS, CA, SAN, protocol/cipher policy | Kết nối test plaintext không phát hiện lỗi trust |
-| Referral | Referral URL, chase policy, credentials forwarding | Search có thể trả partial result hoặc đi sang server khác |
-| Search controls | Paging, sort, assertion, ManageDsaIT nếu dùng | Server có thể không hỗ trợ hoặc giới hạn control |
-| Limits | Size/time/admin limit, connection limit | Result có thể partial hoặc operation bị từ chối |
-| Password policy | Complexity, expiry, lockout, password modify extension | Password test có thể pass ở local nhưng fail production |
-| Overlay/plugin | Referential integrity, memberOf, uniqueness, audit | Side effect server-side thay đổi dữ liệu |
-| Replication | Single node, multi-master, provider/consumer, read routing | Read-after-write có thể trễ hoặc khác node |
-| Network | DNS, firewall, proxy, latency, MTU | Timeout và referral behavior |
-| Pooling | Pool size, validation, idle timeout | Connection stale và giới hạn concurrency |
+| Server family | OpenLDAP, Active Directory, 389 Directory Server, or deployed product | Schemas, ACLs, extensions, and semantics differ |
+| Server version/build | Major/minor/patch, vendor build, hotfixes | Bug fixes and defaults can shift |
+| Schema | Core schema, custom schema, `objectClass`, attribute syntax | Entries that Add/Modify cleanly in tests may fail in production |
+| Naming context | Base DN, OUs, naming contexts | Search base and DN resolution |
+| Matching rules | Case-ignore/exact, substring, ordering, equality | Filters may match more or fewer entries |
+| ACL | Bind identities, entry/attribute/subtree permissions | Searches may miss attributes or writes may be denied |
+| Authentication | Simple Bind, SASL, Kerberos, service account policies | Authentication mechanics and credential lifecycles |
+| TLS | LDAPS/StartTLS, CA, SAN, protocol/cipher policies | Plaintext test connections miss trust errors |
+| Referral | Referral URLs, chase policy, credential forwarding | Searches may return partial results or hit another server |
+| Search controls | Paging, sort, assertion, ManageDsaIT if used | Server may lack support or restrict controls |
+| Limits | Size/time/admin limits, connection limits | Results may be partial or operations rejected |
+| Password policy | Complexity, expiry, lockout, password modify extension | Password tests may pass locally yet fail in production |
+| Overlay/plugin | Referential integrity, `memberOf`, uniqueness, audit | Server-side side effects mutate data |
+| Replication | Single node, multi-master, provider/consumer, read routing | Read-after-write may lag or hit another node |
+| Network | DNS, firewall, proxy, latency, MTU | Timeouts and referral behavior |
+| Pooling | Pool size, validation, idle timeout | Stale connections and concurrency bounds |
 
-### 3.1. Ghi nhận phiên bản cụ thể
+### 3.1. Recording Exact Versions
 
-Tránh ghi chung “OpenLDAP” hoặc “AD”. Hãy ghi:
-- Product và exact version/build đã được administrator xác nhận.
-- Image digest hoặc package build dùng cho integration test.
+Avoid writing generic "OpenLDAP" or "AD". Record:
+- Product and exact version/build confirmed by administrators.
+- Image digest or package build used in integration tests.
 - Schema bundle/version.
 - ACL/config bundle commit.
 - TLS CA/certificate profile.
 - Server control/limit configuration.
 - Test fixture version.
 
-Nếu production đang chạy nhiều version do rolling upgrade, kiểm thử cả hai version trong thời gian chuyển đổi hoặc xác định version nào là compatibility floor.
+If production runs multiple versions during a rolling upgrade, test both during the transition or define the compatibility floor version.
 
-### 3.2. Không sao chép production data để tạo parity
+### 3.2. Never Copy Production Data to Achieve Parity
 
-Parity là parity của server/configuration, không phải sao chép dữ liệu người thật. Dùng UID/email/name synthetic, DN trong naming context test riêng, password test tạo tại runtime, group và membership giả, custom attribute không chứa dữ liệu cá nhân và snapshot cấu hình đã được review, loại bỏ secret.
+Parity means server/configuration parity, not copying real people's data. Use synthetic UIDs/emails/names, DNs in an isolated test naming context, test passwords generated at runtime, fake groups and memberships, custom attributes free of personal data, and reviewed config snapshots stripped of secrets.
 
-Không đưa LDIF dump production vào Git hoặc test artifact. Nếu cần dữ liệu đại diện, tạo synthetic dataset có cùng kiểu dữ liệu, cardinality và quan hệ.
+Never commit production LDIF dumps into Git or test artifacts. If you need representative scale/shape, generate a synthetic dataset with matching data types, cardinality, and relationships.
 
-## 4. Thiết kế test pyramid cho Spring Data LDAP
+## 4. Designing a Test Pyramid for Spring Data LDAP
 
-Một pipeline thực tế nên có nhiều tầng:
+A practical pipeline spans multiple tiers:
 
 ~~~mermaid
 flowchart TD
@@ -123,53 +123,53 @@ flowchart TD
     E --> F["Approved read-only production smoke"]
 ~~~
 
-### 4.1. Unit test
+### 4.1. Unit Tests
 
-Kiểm tra service chọn đúng base/scope/filter, input validation, mapping DTO, exception translation và logic saga/journal. Mock không nên giả lập server semantics quá sâu. Nếu mock trả đúng kết quả bạn mong muốn, test có thể che lỗi server thật.
+Verify the service selects the right base/scope/filter, input validation, DTO mapping, exception translation, and saga/journal logic. Mocks should not over-simulate server semantics. When mocks return whatever you wish, tests can hide real server failures.
 
 ### 4.2. Embedded LDAP
 
-Kiểm tra nhanh:
+Fast verification for:
 - `@Entry`, `@Id`, `@Attribute`.
-- DN build/parse.
+- DN building/parsing.
 - Basic Bind/Search.
 - Add/Modify/Delete.
-- Filter escaping ở các case cơ bản.
+- Filter escaping on baseline cases.
 
-Embedded server phải được coi là một implementation riêng. Không dùng test pass ở embedded để kết luận ACL, TLS, referral, matching rule hoặc password policy production đã đúng.
+Treat the embedded server as its own implementation. Never use passing embedded tests to conclude production ACLs, TLS, referrals, matching rules, or password policies are right.
 
-### 4.3. Container cùng server family
+### 4.3. Same-Family Container
 
-Đây là tầng chính cho contract/integration:
-- Dùng cùng family và version/build mục tiêu.
-- Nạp schema/configuration đã version hóa.
-- Dựng Bind identity và ACL gần production.
-- Dùng LDIF fixture synthetic.
-- Chạy test repository và LdapTemplate bằng đúng application identity.
-- Dừng container sau test.
+This is the primary contract/integration tier:
+- Use the target server family and version/build.
+- Load versioned schemas/configurations.
+- Provision near-production Bind identities and ACLs.
+- Use synthetic LDIF fixtures.
+- Run repository and `LdapTemplate` tests under the exact application identity.
+- Tear down containers after tests.
 
-Với Active Directory, một container OpenLDAP không thể thay thế domain controller. Có thể cần dedicated AD test domain hoặc môi trường lab được quản lý bởi đội IAM.
+For Active Directory, an OpenLDAP container cannot replace a domain controller. You may need a dedicated AD test domain or an IAM-managed lab environment.
 
-### 4.4. Dedicated integration/staging
+### 4.4. Dedicated Integration / Staging
 
-Dùng khi cần kiểm tra TLS certificate và hostname trên network thực, DNS/firewall/routing, referral giữa naming context, replication và read-after-write behavior, connection pool dưới latency thực, password policy và secret manager/workload identity.
+Use when testing TLS certificates and hostnames over real networks, DNS/firewall/routing, cross-context referrals, replication and read-after-write behavior, connection pools under real latency, password policies, and secret managers/workload identities.
 
-Staging cần dữ liệu synthetic và access policy tương tự production. Không cho test harness tự động trỏ sang production khi biến endpoint bị thiếu.
+Staging requires synthetic data and production-like access policies. Never let a test harness fall back to production when an endpoint variable is missing.
 
-## 5. Dựng LDAP test server có thể tái tạo
+## 5. Standing Up a Reproducible Test LDAP Server
 
-Một production-like test environment phải được tạo từ source-of-truth có version:
+A production-like test environment must come from versioned sources of truth:
 - Server image/package version.
 - Schema files.
 - Server configuration.
-- ACL.
-- TLS certificates test.
-- Naming context.
+- ACLs.
+- Test TLS certificates.
+- Naming contexts.
 - Service accounts.
-- Fixture LDIF.
-- Readiness check.
+- LDIF fixtures.
+- Readiness checks.
 
-Cấu trúc thư mục minh họa:
+Illustrative directory layout:
 
 ~~~text
 src/test/
@@ -193,13 +193,13 @@ src/test/
         └── test-ca/
 ~~~
 
-Nếu production là AD, tạo bộ test riêng với schema/OU/ACL của AD. Không cố dùng chung LDIF OpenLDAP rồi thêm điều kiện runtime để che khác biệt.
+If production is AD, maintain a separate AD test set with AD schemas/OUs/ACLs. Avoid forcing one OpenLDAP LDIF across AD with runtime conditionals hiding differences.
 
-### 5.1. Pin image hoặc package
+### 5.1. Pinning Images or Packages
 
-Không dùng tag `latest`. Dùng version cụ thể, tốt hơn là digest bất biến do pipeline quản lý.
+Never use the `latest` tag. Use a specific version, ideally an immutable digest managed by the pipeline.
 
-Ví dụ Docker Compose minh họa:
+Illustrative Docker Compose example:
 
 ~~~yaml
 services:
@@ -220,38 +220,38 @@ services:
       retries: 20
 ~~~
 
-`registry.example.test` và đường dẫn trong container là placeholder của image nội bộ. Mỗi LDAP image có cách mount config, import schema, tạo suffix và healthcheck riêng; hãy thay bằng quy ước của image đã được chọn. Điều quan trọng là image phải pin version và được build từ cùng server family/build mà production dùng.
+`registry.example.test` and the container paths are placeholders for an internal image. Each LDAP image has its own way of mounting config, importing schemas, creating suffixes, and checking health; adapt to your chosen image's conventions. What matters is pinning the version and matching the production server family/build.
 
-Không publish LDAP port ra mọi network interface của máy CI nếu test chỉ cần loopback. Nếu CI dùng Docker network nội bộ, không cần publish port ra host.
+Do not publish LDAP ports on all CI host network interfaces when tests only need loopback. If CI uses an internal Docker network, avoid publishing ports to the host at all.
 
-### 5.2. Thứ tự bootstrap
+### 5.2. Bootstrap Order
 
-Một quy trình bootstrap điển hình:
+A typical bootstrap sequence:
 
-1. Khởi động server.
-2. Chờ LDAP protocol readiness, không chỉ chờ container process running.
-3. Load schema cần thiết.
-4. Tạo naming context/base DN.
-5. Tạo OU phục vụ service account và fixture.
-6. Tạo reader/writer test account.
-7. Áp ACL.
-8. Nạp people/group fixture.
-9. Kiểm tra Bind bằng từng identity.
-10. Chạy test suite.
+1. Start the server.
+2. Wait for LDAP protocol readiness, not merely container process running.
+3. Load required schemas.
+4. Create naming context/base DN.
+5. Create OUs for service accounts and fixtures.
+6. Create reader/writer test accounts.
+7. Apply ACLs.
+8. Load people/group fixtures.
+9. Verify Bind with each identity.
+10. Run the test suite.
 
-Nếu schema load sau khi import entry, các objectClass/attribute tùy chỉnh có thể bị từ chối. Nếu ACL áp trước khi tạo service account, bootstrap có thể cần một administrator bootstrap riêng; credential này chỉ tồn tại trong test harness và không dùng bởi application.
+If schemas load after entries are imported, custom `objectClass`/attributes may be rejected. If ACLs apply before service accounts exist, bootstrap may need a separate bootstrap administrator; this credential exists strictly in the test harness and is never used by the application.
 
-### 5.3. Readiness không chỉ là cổng TCP mở
+### 5.3. Readiness Means More Than an Open TCP Port
 
-Port 389/636 mở chưa chứng minh server đã load schema, naming context đã sẵn sàng, Bind identity đã được tạo, ACL đã được áp, TLS certificate đã được load hoặc fixture import hoàn tất.
+Open ports 389/636 do not prove the server finished loading schemas, naming contexts are ready, Bind identities exist, ACLs are active, TLS certificates are loaded, or fixture imports completed.
 
-Healthcheck nên thực hiện Bind/Search nhẹ bằng account test hoặc một readiness probe được giới hạn. Test không nên bắt đầu chỉ vì container có trạng thái `running`.
+Health checks should execute a lightweight Bind/Search using a test account or scoped readiness probe. Tests must not start merely because the container state says `running`.
 
-## 6. Cấu hình Spring Boot với endpoint động
+## 6. Configuring Spring Boot with Dynamic Endpoints
 
-Không hardcode port container. Test harness có thể cấp host/port thực tế sau khi container khởi động.
+Never hardcode container ports. The test harness should supply the actual host/port after the container starts.
 
-Ví dụ dùng Testcontainers `GenericContainer` làm wrapper cho một image đã được cấu hình sẵn. Image cụ thể và bootstrap script là theo server đã chọn:
+Example using Testcontainers `GenericContainer` wrapping a pre-configured image. Exact image and bootstrap scripts match the selected server:
 
 ~~~java
 @Testcontainers
@@ -285,37 +285,37 @@ class DirectoryRepositoryIT {
     @Autowired
     DirectoryPersonRepository repository;
 
-    // Tests dùng fixture được image/bootstrap tạo trước khi context chạy.
+    // Tests use fixtures created by the image/bootstrap before the context runs.
 }
 ~~~
 
-Các import cần thiết thuộc JUnit 5, Testcontainers, Spring Boot Test và Spring Data LDAP. `LDAP_IMAGE` phải được cung cấp bởi build pipeline với version/digest đã pin. `GenericContainer` chỉ chờ cổng mở; trong dự án thực, nên dùng WaitStrategy/readiness probe kiểm tra LDAP Bind/Search và đảm bảo bootstrap đã hoàn tất trước khi Spring context sử dụng directory.
+Required imports belong to JUnit 5, Testcontainers, Spring Boot Test, and Spring Data LDAP. `LDAP_IMAGE` must be supplied by the build pipeline with a pinned version/digest. `GenericContainer` here only waits for the port; in real projects, use a WaitStrategy/readiness probe testing LDAP Bind/Search to ensure bootstrap completed before the Spring context uses the directory.
 
-Ví dụ giả định bootstrap đã tạo `dc=example,dc=org`, service account `cn=svc-app,...`, ACL và fixture. Password trong snippet là secret giả dành riêng cho test. Không dùng nó trong staging/production.
+The example assumes bootstrap already created `dc=example,dc=org`, service account `cn=svc-app,...`, ACLs, and fixtures. The password in the snippet is a test-only dummy secret. Never use it in staging or production.
 
-### 6.1. TLS test cần cấu hình riêng
+### 6.1. TLS Tests Need Dedicated Configuration
 
-Không đổi `ldaps://` thành `ldap://` chỉ để test chạy dễ hơn nếu production bắt buộc TLS. Với LDAPS:
-- Expose port TLS của server test.
-- Cấp CA test cho JVM truststore.
-- Certificate SAN phải khớp hostname client sử dụng.
-- Giữ hostname verification bật.
-- Test cả certificate hết hạn/CA không tin cậy trong test âm.
-- Không dùng TrustAllStrategy hoặc tắt validation.
+Never downgrade `ldaps://` to `ldap://` just to make tests easier when production requires TLS. For LDAPS:
+- Expose the test server's TLS port.
+- Provide the test CA to the JVM truststore.
+- Certificate SAN must match the hostname the client connects to.
+- Keep hostname verification enabled.
+- Test expired certificates and untrusted CAs in negative tests.
+- Never use `TrustAllStrategy` or disable validation.
 
-Với StartTLS, kiểm thử đúng thứ tự StartTLS handshake rồi Bind. Một kết nối LDAP plaintext trước khi StartTLS thành công có thể làm lộ credential nếu client tiếp tục Bind.
+For StartTLS, test the proper order: StartTLS handshake followed by Bind. A plaintext LDAP connection before StartTLS completes can expose credentials if the client proceeds to Bind.
 
-### 6.2. Không đưa secret vào test report
+### 6.2. Keep Secrets Out of Test Reports
 
-Không log password LDAP, Bind credential, private key/truststore password, full environment dump hoặc LDIF chứa secret.
+Never log LDAP passwords, Bind credentials, private key/truststore passwords, full environment dumps, or LDIFs containing secrets.
 
-Có thể assert endpoint/profile và Bind thành công mà không in password. Secret test nên được tạo riêng cho job và hết hạn sau pipeline.
+You can assert endpoints/profiles and Bind success without printing passwords. Test secrets should be generated per job and expire after the pipeline.
 
-## 7. Fixture và isolation
+## 7. Fixtures and Isolation
 
-Fixture phải phản ánh schema thật nhưng không mang dữ liệu production.
+Fixtures must reflect real schemas without carrying production data.
 
-Ví dụ naming context test:
+Example test naming context:
 
 ~~~text
 dc=example,dc=org
@@ -332,22 +332,22 @@ dc=example,dc=org
     └── cn=svc-writer
 ~~~
 
-### 7.1. Fixture cần kiểm tra gì?
+### 7.1. What Should Fixtures Verify?
 
-- Parent entry tồn tại trước child.
-- `objectClass` đúng schema.
-- Attribute bắt buộc đầy đủ.
-- DN được encode/parse đúng.
-- Group membership tham chiếu DN tồn tại nếu schema/policy yêu cầu.
-- Attribute có matching rule như production.
-- Marker test không thể nhầm với dữ liệu thật.
-- Service account có ACL đúng sau bootstrap.
+- Parent entries exist before children.
+- `objectClass` matches the schema.
+- All required attributes are populated.
+- DNs are encoded/parsed accurately.
+- Group memberships reference existing DNs when required by schema/policy.
+- Attributes have production-matching rules.
+- Test markers cannot be confused with real data.
+- Service accounts have the right ACLs after bootstrap.
 
-Nếu schema production dùng custom objectClass, fixture phải load cùng schema version hoặc một compatibility schema được administrator phê duyệt.
+If the production schema uses custom `objectClass` definitions, fixtures must load the same schema version or an administrator-approved compatibility schema.
 
-### 7.2. Dùng namespace riêng cho mỗi test
+### 7.2. Using an Isolated Namespace per Test
 
-Có thể tạo OU riêng theo test run:
+You can create a dedicated OU per test run:
 
 ~~~text
 ou=run-20261126-8f2a,ou=tests,dc=example,dc=org
@@ -355,27 +355,27 @@ ou=run-20261126-8f2a,ou=tests,dc=example,dc=org
 └── ou=groups
 ~~~
 
-UID trong mỗi run có thể lặp lại vì base DN khác nhau. Nếu server không cho tạo OU test riêng, dùng prefix UID duy nhất và cleanup đúng các DN đã tạo.
+UIDs can repeat across runs because base DNs differ. If the server forbids creating per-test OUs, use unique UID prefixes and clean up only created DNs.
 
-Không cho hai test chạy song song cùng Add/Modify một DN. Nếu cần test concurrency, đó phải là test chủ động phối hợp hai actor trên cùng fixture, không phải race ngẫu nhiên giữa test case độc lập.
+Never let two parallel tests Add/Modify the same DN. When testing concurrency, explicitly coordinate two actors on a dedicated fixture rather than letting independent tests race accidentally.
 
-### 7.3. Cleanup theo ownership
+### 7.3. Ownership-Based Cleanup
 
-Mỗi test ghi lại DN mà nó tạo. Cleanup:
-- Xóa child trước parent.
-- Xóa group membership/entry phụ thuộc theo đúng schema.
-- Chỉ xóa entry có marker/namespace của test run.
-- Không dùng recursive delete trên naming context dùng chung.
-- Báo lỗi nếu cleanup bị ACL từ chối.
-- Nếu container disposable, ưu tiên hủy toàn bộ container sau suite.
+Each test tracks the DNs it created. Cleanup:
+- Deletes children before parents.
+- Removes group memberships/dependent entries per schema.
+- Deletes only entries carrying the test run's marker/namespace.
+- Never runs recursive deletes on a shared naming context.
+- Fails loudly if cleanup is rejected by ACLs.
+- For disposable containers, prefers destroying the entire container after the suite.
 
-Không swallow cleanup error. Directory còn fixture sót lại có thể khiến test sau pass giả hoặc fail không ổn định.
+Never swallow cleanup errors. Leftover fixtures can cause later tests to pass falsely or fail flakily.
 
-## 8. Kiểm thử ODM và repository trên server mục tiêu
+## 8. Testing ODM and Repositories on the Target Server
 
-Test repository cần chạy với đúng ContextSource, LdapTemplate, Bind identity và schema của server test.
+Repository tests must run with the exact `ContextSource`, `LdapTemplate`, Bind identity, and schema of the test server.
 
-### 8.1. Entity mẫu
+### 8.1. Sample Entity
 
 ~~~java
 @Entry(objectClasses = {
@@ -405,7 +405,7 @@ public class DirectoryPerson {
 }
 ~~~
 
-### 8.2. Test round-trip Add/Lookup/Delete
+### 8.2. Round-Trip Add/Lookup/Delete Test
 
 ~~~java
 @SpringBootTest
@@ -439,34 +439,34 @@ class DirectoryPersonRoundTripIT {
 }
 ~~~
 
-Đây là skeleton minh họa; entity cần constructor/accessor và ID generation đúng với mô hình repository của dự án. Test phải chạy bằng Bind identity ứng dụng. Không dùng admin Bind cho test round-trip nếu production application chỉ có quyền writer hạn chế. Nên đặt cleanup trong `@AfterEach` hoặc test fixture manager để entry được dọn cả khi assertion thất bại.
+This is an illustrative skeleton; the entity needs constructors/accessors and ID generation matching your project's repository model. Tests must run under the application's Bind identity. Never use an admin Bind for round-trip tests when the production app has restricted writer rights. Place cleanup in `@AfterEach` or a test fixture manager so entries are deleted even if assertions fail.
 
-### 8.3. Test schema rejection
+### 8.3. Testing Schema Rejections
 
-Tạo một entry thiếu attribute MUST hoặc chứa objectClass không được server hỗ trợ. Kỳ vọng:
-- LDAP server từ chối Add/Modify.
-- Exception được translate thành lỗi phù hợp.
-- Journal ghi confirmed rejection nếu server trả LDAP error response.
-- Không biến lỗi schema thành kết quả Search rỗng.
+Create an entry missing a `MUST` attribute or containing an unsupported `objectClass`. Expectations:
+- The LDAP server rejects Add/Modify.
+- The exception translates into the appropriate error.
+- The journal records a confirmed rejection when the server returns an LDAP error response.
+- Schema errors are never converted into empty Search results.
 
-Không hardcode mã lỗi schema chung cho mọi server nếu test suite hỗ trợ nhiều sản phẩm. Assert error category/diagnostic theo adapter của server và ghi lại product/version.
+Do not hardcode a single schema error code across all servers if the suite targets multiple products. Assert error categories/diagnostics through the server adapter and record the product/version.
 
-## 9. Kiểm thử matching rule và filter semantics
+## 9. Testing Matching Rules and Filter Semantics
 
-Một filter có thể chạy khác nhau giữa server nếu attribute syntax hoặc matching rule khác.
+A filter can behave differently across servers if attribute syntaxes or matching rules differ.
 
-Các ca nên có:
-- So sánh UID phân biệt/không phân biệt hoa thường.
-- Equality trên email.
-- Substring/wildcard.
-- Ordering `>=`/`<=` trên attribute có matching rule phù hợp.
-- Attribute không tồn tại.
-- Multi-valued attribute.
-- Unicode/diacritics nếu ứng dụng hỗ trợ tên quốc tế.
-- Escape các ký tự filter đặc biệt.
-- Attribute có caseIgnoreMatch so với caseExactMatch.
+Cases to include:
+- Case-sensitive vs. case-insensitive UID comparisons.
+- Equality on email.
+- Substring/wildcard searches.
+- Ordering `>=`/`<=` on attributes with suitable matching rules.
+- Missing attributes.
+- Multi-valued attributes.
+- Unicode/diacritics if the app supports international names.
+- Special filter character escaping.
+- Attributes using `caseIgnoreMatch` vs. `caseExactMatch`.
 
-Ví dụ test theo kỳ vọng đã được xác nhận từ schema:
+Example test asserting schema-confirmed expectations:
 
 ~~~java
 @Test
@@ -479,118 +479,118 @@ void equalitySearchUsesProductionMatchingRule() {
     List<DirectoryPerson> result =
             repository.findAll(query);
 
-    // Kỳ vọng phải được xác định từ schema/matching rule của target.
+    // Expectation must come from the target's schema/matching rules.
     assertEquals(expectedCaseMatchCount, result.size());
 }
 ~~~
 
-`expectedCaseMatchCount` là fixture expectation theo server profile, không phải biến có sẵn. Không viết test mong case-insensitive nếu schema production định nghĩa exact matching hoặc ngược lại.
+`expectedCaseMatchCount` is a per-server-profile fixture expectation, not a built-in variable. Never write a test expecting case-insensitive matching when production schema defines exact matching, or vice versa.
 
-### 9.1. Test LDAP injection
+### 9.1. Testing LDAP Injection
 
-Dùng input có ký tự `*`, `(`, `)`, dấu gạch chéo ngược và NUL. So sánh query builder/parameterized filter với việc nối chuỗi thô. Test phải chứng minh input được xử lý như một assertion value, không thể thay đổi cấu trúc filter.
+Use inputs containing `*`, `(`, `)`, backslashes, and NUL. Contrast query builders/parameterized filters against raw string concatenation. Tests must prove inputs are handled as assertion values and cannot alter filter structure.
 
-### 9.2. Test attribute syntax
+### 9.2. Testing Attribute Syntaxes
 
-Một attribute có thể là Directory String, Integer, DN, Generalized Time hoặc binary. Test string đơn giản có thể che việc schema production yêu cầu syntax khác.
+An attribute may be Directory String, Integer, DN, Generalized Time, or binary. Plain string tests can hide production schema requirements for other syntaxes.
 
-Fixture nên có giá trị hợp lệ, giá trị biên, giá trị sai syntax, multi-value nếu schema cho phép và DN reference có escaped comma/plus khi phù hợp.
+Fixtures should include valid values, boundary values, invalid syntaxes, multi-values where schema allows, and DN references with escaped commas/plus signs where applicable.
 
-## 10. Kiểm thử ACL bằng đúng Bind identity
+## 10. Testing ACLs with Real Bind Identities
 
-ACL test cần nhiều identity tách biệt:
+ACL tests require distinct separated identities:
 - Reader.
 - Writer.
-- Compensator/admin automation nếu workflow yêu cầu.
-- Bootstrap administrator chỉ dùng để dựng môi trường test.
+- Compensator/admin automation if workflows require it.
+- Bootstrap administrator strictly for setting up the test environment.
 
-Không dùng Bind DN quản trị để chạy toàn bộ integration suite; điều đó khiến ứng dụng có thể pass dù ACL production sẽ từ chối.
+Never run the entire integration suite as an admin Bind DN; doing so lets tests pass even when production ACLs would deny the app.
 
-### 10.1. Ma trận quyền
+### 10.1. Permission Matrix
 
 | Test actor | Search/Read | Add | Modify | Delete |
 | --- | --- | --- | --- | --- |
-| Application reader | Có trong subtree cần thiết | Không | Không | Không |
-| Application writer | Có các field cần thiết | Có trong OU được cấp | Có attribute được cấp | Không mặc định |
-| Compensator | Read snapshot/ownership | Chỉ khi restore được duyệt | Chỉ attribute cần bù | Chỉ subtree/entry thuộc operation |
-| Bootstrap admin | Chỉ trong setup | Setup | Setup | Setup |
+| Application reader | Yes within needed subtree | No | No | No |
+| Application writer | Yes for needed fields | Yes within granted OU | Yes for granted attributes | Not by default |
+| Compensator | Read snapshot/ownership | Only when restore is approved | Only attributes needing compensation | Only subtrees/entries owned by operation |
+| Bootstrap admin | Setup only | Setup | Setup | Setup |
 
-Ma trận là ví dụ; policy thực tế phải khớp quyền production đã được phê duyệt.
+This matrix is illustrative; actual policies must match approved production permissions.
 
-### 10.2. Test positive và negative
+### 10.2. Positive and Negative Tests
 
-Ví dụ:
-1. Reader Search được `ou=people`.
-2. Reader không thể Modify `mail`.
-3. Writer Add được user trong `ou=people`.
-4. Writer không thể Add vào `ou=service`.
-5. Writer Modify được `title` nhưng không được sửa `userPassword`.
-6. Writer không thể Delete user nếu policy không cấp.
-7. Compensator chỉ xóa entry có provisioning marker đúng.
-8. Mọi identity bị từ chối ở subtree ngoài phạm vi.
+Examples:
+1. Reader can Search `ou=people`.
+2. Reader cannot Modify `mail`.
+3. Writer can Add users in `ou=people`.
+4. Writer cannot Add into `ou=service`.
+5. Writer can Modify `title` yet cannot change `userPassword`.
+6. Writer cannot Delete users unless policy grants it.
+7. Compensator deletes only entries carrying matching provisioning markers.
+8. All identities are denied outside permitted subtrees.
 
-Không chỉ assert thao tác được phép thành công. Negative authorization test quan trọng ngang positive test.
+Do not assert only that allowed operations succeed. Negative authorization tests matter just as much as positive tests.
 
-### 10.3. Phân biệt API authorization và LDAP ACL
+### 10.3. Distinguishing API Authorization from LDAP ACLs
 
-API có thể cho phép một operator yêu cầu reset user, nhưng LDAP Bind identity vẫn cần quyền cụ thể để thực hiện. Ngược lại, Bind identity có quyền Delete không có nghĩa mọi HTTP caller được phép kích hoạt Delete.
+An API may authorize an operator to request a user reset, yet the LDAP Bind identity still needs specific permissions to execute it. Conversely, a Bind identity holding Delete rights does not mean every HTTP caller may trigger Delete.
 
-Kiểm thử cả hai lớp:
-- Application authorization: ai được gọi use case.
-- LDAP ACL: service identity được thao tác gì trên directory.
+Test both layers:
+- Application authorization: who may invoke a use case.
+- LDAP ACL: what the service identity may perform on the directory.
 
-## 11. Kiểm thử TLS và authentication
+## 11. Testing TLS and Authentication
 
-Production-like TLS test cần xác minh handshake thực, không chỉ cấu hình property.
+Production-like TLS tests must verify real handshakes, not just property configuration.
 
 ### 11.1. LDAPS
 
-Kiểm thử:
-- Server certificate còn hiệu lực.
-- Certificate chain tới CA test tin cậy.
-- SAN khớp hostname client sử dụng.
-- JVM truststore có CA đúng.
-- Hostname verification không bị tắt.
-- Bind chỉ diễn ra sau TLS handshake.
-- CA sai hoặc hostname sai làm connection thất bại.
+Verify:
+- Server certificate is within validity period.
+- Certificate chains to the trusted test CA.
+- SAN matches the hostname the client connects to.
+- JVM truststore contains the right CA.
+- Hostname verification is enabled.
+- Bind occurs only after the TLS handshake.
+- Wrong CA or wrong hostname causes connection failure.
 
-Không dùng trust-all manager trong test integration. Nếu test luôn chấp nhận mọi certificate, nó không phát hiện lỗi cấu hình TLS production.
+Never use a trust-all manager in integration tests. If tests accept every certificate unconditionally, they fail to catch production TLS misconfigurations.
 
 ### 11.2. StartTLS
 
-Nếu production dùng StartTLS:
-1. Kết nối LDAP.
-2. Thực hiện StartTLS extended operation.
-3. Xác minh certificate.
-4. Chỉ sau khi TLS thành công mới Bind.
-5. Nếu StartTLS thất bại, đóng connection; không fallback plaintext trừ khi policy production cho phép tường minh.
+If production uses StartTLS:
+1. Connect over LDAP.
+2. Execute the StartTLS extended operation.
+3. Verify the certificate.
+4. Bind only after TLS succeeds.
+5. If StartTLS fails, close the connection; never fall back to plaintext unless production policy explicitly allows it.
 
-Test cả trường hợp server không hỗ trợ StartTLS và CA không tin cậy.
+Test both servers lacking StartTLS support and untrusted CAs.
 
-### 11.3. Authentication policy
+### 11.3. Authentication Policies
 
-Với SASL/Kerberos hoặc cơ chế xác thực khác Simple Bind:
-- Dùng dedicated test realm/domain.
-- Kiểm tra ticket/keytab được cấp đúng.
-- Kiểm tra clock skew.
-- Kiểm tra service principal/SPN.
-- Không copy keytab production.
-- Test credential rotation và expiry trong môi trường riêng.
+For SASL/Kerberos or mechanisms beyond Simple Bind:
+- Use a dedicated test realm/domain.
+- Verify tickets/keytabs are provisioned properly.
+- Test clock skew.
+- Verify service principals/SPNs.
+- Never copy production keytabs.
+- Test credential rotation and expiry in an isolated environment.
 
-Nếu ứng dụng chỉ dùng Simple Bind qua LDAPS, đừng kết luận test SASL đã được bao phủ.
+If the application only uses Simple Bind over LDAPS, do not conclude SASL tests are covered.
 
-## 12. Kiểm thử referral và nhiều naming context
+## 12. Testing Referrals and Multiple Naming Contexts
 
-Một LDAP server có thể trả referral khi Search chạm tới naming context khác. Cấu hình referral của JNDI/Spring LDAP ảnh hưởng việc client chase referral, bỏ qua hay ném partial result.
+An LDAP server may return a referral when a Search touches another naming context. JNDI/Spring LDAP referral settings determine whether clients chase referrals, ignore them, or throw partial results.
 
-Test cần xác định:
-- Referral URL được trả về ở base/scope nào.
-- Client có chase referral không.
-- Credential có được gửi sang referred server không.
-- TLS trust có đúng cho server đích không.
-- Vòng lặp referral có được ngăn không.
-- Referral có làm kết quả partial không.
-- Ứng dụng có phân biệt partial result với empty result không.
+Tests should determine:
+- Which base/scope triggers referral URLs.
+- Whether the client chases referrals.
+- Whether credentials are forwarded to the referred server.
+- Whether TLS trust covers the target server.
+- Whether referral loops are prevented.
+- Whether referrals yield partial results.
+- Whether the application distinguishes partial results from empty results.
 
 ~~~mermaid
 flowchart LR
@@ -602,183 +602,183 @@ flowchart LR
     E --> G["Combined result or error"]
 ~~~
 
-### 12.1. Không giả định credential forwarding an toàn
+### 12.1. Never Assume Credential Forwarding Is Safe
 
-Chase referral có thể tạo kết nối tới endpoint khác. Cần kiểm tra hostname/port nằm trong allowlist, TLS certificate của referred server được xác minh, Bind credential có được forward hay không, referral server có cùng trust boundary không và network policy có cho phép kết nối đó không.
+Chasing referrals opens connections to additional endpoints. Verify hostnames/ports are allowlisted, the referred server's TLS certificate is verified, whether Bind credentials are forwarded, whether the referral server shares the same trust boundary, and whether network policies permit that connection.
 
-Không bật referral chasing rộng chỉ để Search test pass. Chỉ chase các referral cần thiết và được quản lý.
+Never enable broad referral chasing just to make Search tests pass. Chase only necessary, managed referrals.
 
-### 12.2. Test nhiều naming context
+### 12.2. Testing Multiple Naming Contexts
 
-Dựng ít nhất hai server/context trong test topology hoặc môi trường integration được kiểm soát. Tạo referral thật và xác minh ứng dụng xử lý kết quả theo policy. Mock referral URL trong unit test không thay thế integration test.
+Stand up at least two servers/contexts in a test topology or controlled integration environment. Configure real referrals and verify the application handles outcomes per policy. Mocking referral URLs in unit tests does not replace integration tests.
 
-## 13. Kiểm thử limits, paging và controls
+## 13. Testing Limits, Paging, and Controls
 
-Production server có thể áp limit thấp hơn test embedded server.
+Production servers may enforce lower limits than embedded test servers.
 
-### 13.1. Size và time limit
+### 13.1. Size and Time Limits
 
 Test:
-- Search trả ít hơn size limit.
-- Search vượt size limit.
-- Search chậm vượt time limit.
-- Client count limit thấp hơn server limit.
-- Bind identity có policy limit riêng.
-- Partial result có bị framework bỏ qua hoặc chuyển thành exception không.
+- Searches returning fewer entries than the size limit.
+- Searches exceeding the size limit.
+- Slow searches exceeding the time limit.
+- Client count limits lower than server limits.
+- Bind identities carrying custom limit policies.
+- Whether partial results are swallowed by the framework or raised as exceptions.
 
-Không coi danh sách partial là đầy đủ. API tầng trên nên phân biệt complete result, explicit empty result, limit exceeded/partial result và directory unavailable.
+Never treat partial lists as complete. Upper API layers should distinguish complete results, explicit empty results, limit-exceeded/partial results, and directory unavailable.
 
 ### 13.2. Paged Results Control
 
-Nếu ứng dụng dùng RFC 2696:
-- Kiểm tra server hỗ trợ paged results.
-- Kiểm tra page size tối đa.
-- Kiểm tra cookie được giữ giữa các request.
-- Không tái sử dụng cookie sau khi search context đã hết hiệu lực.
-- Kiểm tra cookie gắn với cùng Bind identity/query.
-- Đóng paging sequence đúng cách nếu client/server yêu cầu.
-- Xác minh tổng số entry qua nhiều page.
+If the app uses RFC 2696:
+- Verify the server supports paged results.
+- Verify maximum page size.
+- Verify cookies persist across requests.
+- Never reuse cookies after the search context expires.
+- Verify cookies bind to the same Bind identity/query.
+- Close the paging sequence cleanly if required by client/server.
+- Verify total entry counts across multiple pages.
 
-Một test server không bật paged results không thể chứng minh paging production hoạt động.
+A test server without paged results enabled cannot prove production paging works.
 
-### 13.3. Server-side sorting và assertion
+### 13.3. Server-Side Sorting and Assertions
 
-Nếu dùng server-side sort hoặc Assertion Control, kiểm thử OID control được server hỗ trợ, control critical/non-critical được xử lý như mong muốn, ACL có cho phép operation không, unsupported critical control trả lỗi đúng, assertion false không sửa entry và sort key có matching rule phù hợp.
+When using server-side sort or Assertion Control, test that the control OID is supported by the server, critical/non-critical flags behave as intended, ACLs allow the operation, unsupported critical controls fail cleanly, false assertions leave entries untouched, and sort keys have appropriate matching rules.
 
-Không giả định tất cả LDAP server hỗ trợ cùng controls hoặc cùng policy.
+Never assume all LDAP servers support identical controls or policies.
 
-## 14. Kiểm thử password policy và account lifecycle
+## 14. Testing Password Policies and Account Lifecycles
 
-Password là phần thường khác nhau rõ nhất giữa server.
+Passwords are where servers commonly diverge most sharply.
 
-Các khác biệt:
+Differences include:
 - Password syntax/complexity.
 - Minimum age/history.
 - Expiration.
-- Lockout threshold/duration.
-- Password reset vs user change.
+- Lockout thresholds/durations.
+- Admin password reset vs. user password change.
 - Must-change-at-next-login.
 - Password Modify Extended Operation.
-- Account disabled/locked/expired.
-- Quyền admin reset khác quyền user đổi password.
+- Account disabled/locked/expired states.
+- Admin reset privileges vs. self-service password change privileges.
 
-### 14.1. Dùng test account riêng
+### 14.1. Use Dedicated Test Accounts
 
-Không dùng password người thật. Tạo account disposable và password ngẫu nhiên tại runtime. Đảm bảo password không xuất hiện trong log, LDIF, test report hoặc exception message.
+Never use real users' passwords. Provision disposable accounts and random passwords at runtime. Ensure passwords never appear in logs, LDIFs, test reports, or exception messages.
 
-### 14.2. Test negative policy
+### 14.2. Negative Policy Tests
 
-Thử password yếu, password reuse, expired password hoặc account locked theo policy của test server. Kỳ vọng exception/error code có thể khác theo product; map thành domain error ở adapter thay vì để business layer phụ thuộc mã lỗi riêng của server.
+Test weak passwords, password reuse, expired passwords, and locked accounts per the test server's policy. Expected exception/error codes may vary by product; map them to domain errors in the adapter rather than coupling the business layer to server-specific error codes.
 
-### 14.3. Account disable không có semantics chung
+### 14.3. Account Disabling Has No Universal Semantics
 
-Active Directory có `userAccountControl`; OpenLDAP có thể dựa vào overlay/password policy hoặc schema/policy khác. Test phải xác minh khả năng đăng nhập thật bị từ chối, không chỉ kiểm tra attribute đã thay đổi.
+Active Directory uses `userAccountControl`; OpenLDAP may rely on overlays/password policies or custom schemas/policies. Tests must verify real login attempts are rejected, not merely check that an attribute changed.
 
-Nếu production dùng SSO hoặc authentication gateway, cần test toàn bộ authentication path hoặc adapter thực tế. LDAP entry attribute đơn lẻ không chứng minh user không thể đăng nhập.
+If production uses SSO or an authentication gateway, test the full authentication path or real adapter. A single LDAP attribute change does not prove a user cannot log in.
 
-## 15. Kiểm thử overlay, plugin và uniqueness
+## 15. Testing Overlays, Plugins, and Uniqueness
 
-Server-side extension có thể thay đổi kết quả operation:
-- Referential integrity overlay cập nhật DN reference khi entry bị Rename/Delete.
-- `memberOf` overlay duy trì group backlink.
-- Uniqueness overlay từ chối duplicate attribute.
-- Audit overlay ghi event.
-- Password policy module áp dụng lockout/expiry.
-- Custom plugin thay đổi default hoặc validate attribute.
+Server-side extensions can alter operation outcomes:
+- Referential integrity overlays update DN references when entries are Renamed/Deleted.
+- `memberOf` overlays maintain group backlinks.
+- Uniqueness overlays reject duplicate attributes.
+- Audit overlays record events.
+- Password policy modules enforce lockouts/expiry.
+- Custom plugins inject defaults or validate attributes.
 
-### 15.1. Test overlay như một phần cấu hình
+### 15.1. Testing Overlays as Part of Configuration
 
-Ghi version/config của overlay cùng server image. Test:
-- Add user rồi Add group member.
-- Rename user và xác minh reference theo policy.
-- Delete user và xác minh group member có bị cleanup không.
-- Add duplicate email/UID và xác minh uniqueness.
-- Password policy reject và lockout.
-- Audit record xuất hiện sau write.
+Record overlay versions/configs alongside the server image. Test:
+- Adding a user then adding group membership.
+- Renaming a user and checking references per policy.
+- Deleting a user and checking whether group memberships are cleaned up.
+- Adding duplicate emails/UIDs and verifying uniqueness enforcement.
+- Password policy rejections and lockouts.
+- Audit records appearing after writes.
 
-Không giả định overlay production luôn được bật trong test chỉ vì image cùng family.
+Never assume production overlays are enabled in tests simply because the image shares the same family.
 
-### 15.2. Không để overlay che lỗi ứng dụng
+### 15.2. Never Let Overlays Hide Application Bugs
 
-Nếu overlay tự xóa membership khi Delete user, test ứng dụng vẫn nên xác minh trạng thái group sau compensation. Server-side behavior có thể khác theo naming context hoặc ACL.
+Even if an overlay automatically strips memberships when a user is deleted, application tests should still verify group state after compensation. Server-side behavior can vary by naming context or ACL.
 
-## 16. Kiểm thử replication và consistency
+## 16. Testing Replication and Consistency
 
-Một container đơn không mô phỏng replication. Nếu production có multi-master hoặc provider/consumer replication, cần topology riêng.
+A single container does not simulate replication. If production runs multi-master or provider/consumer replication, use a dedicated topology.
 
-Các tình huống:
-- Write vào node A, read ngay từ node A.
-- Write vào node A, read từ replica B.
+Scenarios:
+- Write to node A, read immediately from node A.
+- Write to node A, read from replica B.
 - Replication lag.
 - Replica unavailable.
-- Conflict do concurrent write trên hai node.
-- Failover giữa request.
-- Referral/traffic routing sang node khác.
-- Operational attribute/version khác nhau.
+- Conflicts from concurrent writes on two nodes.
+- Failover mid-request.
+- Referral/traffic routing to another node.
+- Operational attribute/version differences.
 
-### 16.1. Read-after-write phải biết endpoint
+### 16.1. Read-After-Write Must Be Endpoint-Aware
 
-Nếu Add thành công ở node A nhưng Search được route sang replica B chưa đồng bộ, test có thể thấy entry chưa tồn tại. Đây không nhất thiết chứng minh Add thất bại.
+If Add succeeds on node A while Search routes to an unsynced replica B, tests may observe the entry as missing. That does not prove Add failed.
 
-Journal cần ghi endpoint/node đã gửi write nếu hạ tầng cho phép nhận diện. Reconciliation nên đọc từ authoritative node hoặc endpoint có consistency guarantee phù hợp. Không retry Add mù chỉ vì replica chưa nhìn thấy entry.
+Journals should record which endpoint/node received the write if infrastructure exposes it. Reconciliation should read from an authoritative node or an endpoint with appropriate consistency guarantees. Never blindly retry Add simply because a replica has not converged yet.
 
-### 16.2. Test eventual consistency
+### 16.2. Testing Eventual Consistency
 
-Đo thời gian từ write commit tới khi replica đọc thấy entry, thời gian membership đồng bộ, behavior khi replica lag vượt SLA, behavior khi replica mất kết nối và cách ứng dụng phản hồi trạng thái pending.
+Measure time from write commit until replicas observe the entry, membership sync delay, behavior when replica lag exceeds SLAs, behavior when a replica disconnects, and how the app surfaces pending states.
 
-Không hardcode một thời gian ngắn tùy ý rồi coi mọi replication lag là lỗi. Dùng SLA/contract đã thống nhất với đội directory.
+Never hardcode an arbitrary short timeout and treat any replication lag as a failure. Use SLAs/contracts agreed upon with the directory team.
 
-### 16.3. Test concurrent updates
+### 16.3. Testing Concurrent Updates
 
-Hai writer cập nhật cùng entry có thể tạo last-writer-wins hoặc conflict tùy operation/server. Dùng Assertion Control/version/precondition nếu nghiệp vụ cần bảo vệ. Kiểm thử bằng hai connection độc lập, không chỉ hai thread dùng chung một object Java.
+Two writers updating the same entry can cause last-writer-wins or conflicts depending on the operation/server. Use Assertion Control/versions/preconditions when domain invariants require protection. Test with two independent connections, not just two threads sharing one Java object.
 
-## 17. Test connection pool và lỗi mạng
+## 17. Testing Connection Pools and Network Failures
 
-Production-like network cần mô phỏng:
-- Connect timeout.
-- Read timeout.
-- Server restart.
-- Stale pooled connection.
-- TLS handshake failure.
-- DNS resolution delay/failure.
-- Referral endpoint unavailable.
-- Connection limit reached.
-- Network interruption sau khi server áp dụng write nhưng trước response.
+Production-like networking tests should simulate:
+- Connect timeouts.
+- Read timeouts.
+- Server restarts.
+- Stale pooled connections.
+- TLS handshake failures.
+- DNS resolution delays/failures.
+- Unavailable referral endpoints.
+- Connection limits reached.
+- Network interruption after the server applied a write but before returning the response.
 
-Test write response loss đặc biệt quan trọng: client có thể không biết LDAP đã áp dụng operation chưa. Khi đó trạng thái phải là UNKNOWN và recovery phải đối soát.
+Write response loss tests are especially important: the client may not know whether LDAP applied the operation. That state must be `UNKNOWN` and recovery must reconcile.
 
-Không biến mọi CommunicationException thành “operation failed chắc chắn”. Giữ cause chain, phân loại outcome và kiểm tra trạng thái thực tế trước retry/compensation.
+Never convert every `CommunicationException` into "operation definitely failed". Preserve the cause chain, classify the outcome, and inspect actual state before retrying or compensating.
 
-## 18. So sánh OpenLDAP và Active Directory trong test
+## 18. Comparing OpenLDAP and Active Directory in Tests
 
-Một bộ contract test có thể chạy trên nhiều server profile, nhưng expectation cần có phần chung và phần đặc thù.
+A contract test suite can run across multiple server profiles, with expectations split into shared and server-specific behaviors.
 
-| Chủ đề | OpenLDAP thường gặp | Active Directory thường gặp |
+| Topic | Common in OpenLDAP | Common in Active Directory |
 | --- | --- | --- |
-| Person object | `inetOrgPerson` phổ biến nếu schema được load | `user` theo AD schema |
-| Group object | `groupOfNames`, `groupOfUniqueNames` hoặc schema riêng | `group` |
-| Login attribute | `uid` thường dùng | `sAMAccountName`/UPN |
-| Account enable | Password policy/overlay hoặc custom schema | `userAccountControl` |
-| ACL | `olcAccess`/ACL configuration | AD security descriptors/ACL |
-| Membership | `member` tùy group schema | `member`, linked attribute semantics |
-| Password policy | Overlay/policy module và server config | Domain password policy/fine-grained policy |
-| Naming context | Suffix cấu hình của directory | Domain/Configuration/Schema naming contexts |
-| Referral | Referral configuration | Referral và domain/forest topology |
-| Controls/extensions | Phụ thuộc version/module | Phụ thuộc AD DS version/policy |
+| Person object | `inetOrgPerson` commonly when schema loaded | `user` per AD schema |
+| Group object | `groupOfNames`, `groupOfUniqueNames`, or custom schema | `group` |
+| Login attribute | `uid` commonly used | `sAMAccountName`/UPN |
+| Account enablement | Password policy/overlay or custom schema | `userAccountControl` |
+| ACLs | `olcAccess`/ACL config | AD security descriptors/ACLs |
+| Membership | `member` depending on group schema | `member`, linked attribute semantics |
+| Password policy | Overlay/policy module and server config | Domain password policy / fine-grained policy |
+| Naming contexts | Configured directory suffix | Domain/Configuration/Schema naming contexts |
+| Referrals | Referral config | Referrals and domain/forest topology |
+| Controls/extensions | Depends on version/modules | Depends on AD DS version/policies |
 
-Đây là định hướng so sánh, không phải khẳng định mọi deployment đều dùng cấu hình mặc định. Hãy xác minh schema và policy thực tế của tổ chức.
+This is a comparison guide, not a claim that every deployment uses defaults. Verify your organization's actual schemas and policies.
 
-### 18.1. Chia contract chung và adapter riêng
+### 18.1. Separating Shared Contracts from Server-Specific Adapters
 
-Contract chung có thể kiểm tra Bind thành công bằng service identity, Search trong base được phép, ODM map stable attributes, filter input được escape, Add/Modify/Delete trong subtree test và lỗi được translate thành domain outcome.
+The shared contract can verify Bind with service identity, Search within permitted base, ODM mapping of stable attributes, escaped filter inputs, Add/Modify/Delete in test subtrees, and error translation into domain outcomes.
 
-Adapter-specific test kiểm tra objectClass/attribute riêng, account disable/password policy, ACL syntax/semantics, referral và controls, group membership behavior.
+Adapter-specific tests verify custom `objectClass`/attributes, account disabling/password policies, ACL syntax/semantics, referrals and controls, and group membership behavior.
 
-Không ép một test fixture giống hệt chạy trên mọi directory nếu schema khác nhau. Mục tiêu là cùng một business contract, với adapter và fixture phù hợp từng server.
+Never force one identical fixture across all directories when schemas differ. Aim for the same business contract backed by server-appropriate adapters and fixtures.
 
-## 19. Pipeline CI/CD cho production-like LDAP test
+## 19. CI/CD Pipeline for Production-Like LDAP Tests
 
-Một pipeline gợi ý:
+Recommended pipeline:
 
 ~~~mermaid
 flowchart TD
@@ -793,54 +793,54 @@ flowchart TD
     I --> J["Approved read-only production smoke"]
 ~~~
 
-### 19.1. Fast feedback
+### 19.1. Fast Feedback
 
-Unit/embedded tests chạy mỗi commit để phát hiện lỗi nhanh. Same-family container tests chạy trong CI hoặc pull request theo thời gian pipeline cho phép. Staging acceptance chạy trước release hoặc theo cadence được định nghĩa.
+Unit and embedded tests run on every commit for quick failure detection. Same-family container tests run in CI or pull requests as pipeline budgets allow. Staging acceptance runs before releases or on a defined cadence.
 
-### 19.2. Pin và cache image an toàn
+### 19.2. Pinning and Caching Images Safely
 
-- Pin image digest/version.
-- Quét image theo quy trình supply chain.
-- Không dùng tag mutable `latest`.
-- Cache image theo digest.
-- Ghi lại digest trong test report.
-- Update image có review khi production nâng version.
+- Pin image digests/versions.
+- Scan images under supply-chain security processes.
+- Never use mutable `latest` tags.
+- Cache images by digest.
+- Record digests in test reports.
+- Review image updates whenever production upgrades versions.
 
-### 19.3. Lưu artifact test
+### 19.3. Storing Test Artifacts
 
-Có thể lưu server version/build, image digest, schema/config revision, test result và correlation ID, LDAP result code đã redact, metrics latency/limit và container log đã lọc secret/PII.
+You can store server version/build, image digest, schema/config revisions, test results and correlation IDs, redacted LDAP result codes, latency/limit metrics, and container logs scrubbed of secrets/PII.
 
-Không lưu Bind password, private key, LDIF chứa dữ liệu thật hoặc full directory dump.
+Never store Bind passwords, private keys, LDIFs with real data, or full directory dumps.
 
-### 19.4. Dọn môi trường kể cả khi test fail
+### 19.4. Cleaning Up Environments Even When Tests Fail
 
-Dùng lifecycle hook của Testcontainers/CI để hủy container, network và volume test. Với dedicated shared server, dùng test namespace riêng và cleanup job có ownership guard.
+Use Testcontainers/CI lifecycle hooks to destroy test containers, networks, and volumes. With dedicated shared servers, use isolated test namespaces and ownership-guarded cleanup jobs.
 
-Không để test fail giữa chừng tạo entry vĩnh viễn trong directory dùng chung.
+Never let a mid-run test failure leave permanent entries in a shared directory.
 
-## 20. Production smoke test an toàn
+## 20. Safe Production Smoke Tests
 
-Production smoke test chỉ thực hiện thao tác đã được phê duyệt, thường gồm:
-- DNS resolve endpoint.
-- TLS handshake và certificate validation.
-- Bind bằng health-check identity quyền thấp.
-- Base Search trên một health entry đã định nghĩa.
-- Kiểm tra response time và availability.
-- Kiểm tra naming context/rootDSE nếu policy cho phép.
+Production smoke tests perform only approved operations, typically:
+- DNS resolution of the endpoint.
+- TLS handshake and certificate validation.
+- Bind using a low-privilege health-check identity.
+- Base Search on a defined health entry.
+- Response time and availability checks.
+- Naming context/rootDSE check if policy allows.
 
-Không:
-- Add/Delete user test vào production.
-- Thử password yếu để kích hoạt lockout.
-- Thay đổi group membership.
-- Chạy fault injection/proxy drop response.
-- Đọc hàng loạt attribute nhạy cảm.
-- Dùng Domain Admin/rootdn làm health check.
+Never:
+- Add or delete test users in production.
+- Test weak passwords to trigger lockouts.
+- Modify group memberships.
+- Run fault injection or proxy response drops.
+- Read bulk sensitive attributes.
+- Use Domain Admin/`rootdn` for health checks.
 
-Health-check account chỉ cần quyền tối thiểu trên một entry hoặc subtree probe. Rate limit và timeout phải thấp, không tạo tải đáng kể.
+Health-check accounts need only minimal permissions on one probe entry or subtree. Keep rate limits low and timeouts tight to avoid noticeable load.
 
-## 21. Test report và bằng chứng parity
+## 21. Test Reports and Parity Evidence
 
-Mỗi lần chạy integration test nên lưu một manifest:
+Every integration test run should archive a manifest:
 
 ~~~yaml
 testEnvironment:
@@ -855,134 +855,134 @@ testEnvironment:
   testRunId: "it-20261126-8f2a"
 ~~~
 
-Các giá trị trên chỉ minh họa. CI cần ghi dữ liệu thật từ image/config được khởi chạy. Nếu server version hoặc schema revision không khớp compatibility matrix, report phải đánh dấu môi trường không tương thích thay vì chỉ ghi test pass.
+These values are illustrative. CI must record real metadata from the launched image/config. If server versions or schema revisions mismatch the compatibility matrix, the report must flag an environment mismatch instead of simply reporting green.
 
-### 21.1. Phân loại kết quả
+### 21.1. Result Classification
 
-- **PASS:** test chạy trên parity profile được chấp thuận.
-- **FAIL:** hành vi khác expectation.
-- **SKIPPED:** feature không nằm trong profile này.
-- **NOT_APPLICABLE:** server không hỗ trợ feature và ứng dụng không yêu cầu.
-- **ENVIRONMENT_MISMATCH:** server/schema/ACL/TLS không đúng cấu hình đã khai báo.
-- **INCONCLUSIVE:** server unavailable, partial result hoặc test harness không xác định được outcome.
+- **PASS:** test ran against an approved parity profile.
+- **FAIL:** observed behavior diverged from expectations.
+- **SKIPPED:** feature is excluded from this profile.
+- **NOT_APPLICABLE:** server lacks the feature and application does not require it.
+- **ENVIRONMENT_MISMATCH:** server/schema/ACL/TLS differed from declared configuration.
+- **INCONCLUSIVE:** server unavailable, partial result, or test harness could not determine outcome.
 
-Không gộp SKIPPED/INCONCLUSIVE thành PASS.
+Never collapse `SKIPPED` or `INCONCLUSIVE` into `PASS`.
 
-## 22. Lỗi thường gặp khi đối chiếu production
+## 22. Common Mistakes When Aligning with Production
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ test embedded LDAP | Bỏ sót schema/ACL/server semantics | Bổ sung same-family integration test |
-| Dùng `latest` image | Test thay đổi không kiểm soát | Pin version/digest |
-| Dùng OpenLDAP thay AD | Test sai schema/ACL/password behavior | Dùng AD test domain cho AD production |
-| Chỉ so sánh product name | Bỏ sót patch, overlay và config | Ghi version/build/config revision |
-| Dùng admin Bind cho test | Che lỗi quyền ứng dụng | Test bằng reader/writer identity thực tế |
-| Dùng plaintext LDAP trong test | Không phát hiện TLS/trust failure | Test LDAPS/StartTLS đúng production |
-| Bỏ qua referral | Partial result hoặc credential forwarding ngoài ý muốn | Dựng referral topology và test policy |
-| Không mô phỏng server limits | Search partial bị coi là đầy đủ | Test size/time limit và error handling |
-| Dùng một node cho test replication | Không phát hiện read-after-write lag | Dựng topology nhiều node |
-| Reuse DN giữa test song song | Race, duplicate và cleanup sai | Namespace riêng/test run ID |
-| Import fixture trước schema | Entry bị từ chối hoặc mapping khác | Bootstrap schema trước fixture |
-| Cleanup bằng recursive delete | Xóa entry ngoài test | Cleanup theo ownership và DN cụ thể |
-| Chỉ test positive ACL | Không phát hiện quyền thừa | Thêm negative authorization tests |
-| Tắt hostname verification | Test TLS xanh giả | Kiểm tra SAN/hostname thật |
-| Log environment dump | Lộ secret | Redact và chỉ log metadata |
-| Chạy destructive test trên production | Thay đổi dữ liệu thật | Chỉ test trên disposable/staging |
-| Coi replica chưa thấy entry là Add thất bại | Retry trùng hoặc compensation sai | Đối soát authoritative node |
-| Gộp partial result thành empty list | Che lỗi server | Phân biệt empty/partial/error |
-| Không ghi image/schema revision | Không tái tạo được failure | Lưu parity manifest |
+| Testing only embedded LDAP | Misses schema/ACL/server semantics | Add same-family integration tests |
+| Using `latest` images | Uncontrolled test drift | Pin versions/digests |
+| Substituting OpenLDAP for AD | Wrong schema/ACL/password behavior | Use an AD test domain for AD production |
+| Comparing only product names | Misses patches, overlays, and configs | Record version/build/config revisions |
+| Running tests as admin Bind | Masks missing app permissions | Test with realistic reader/writer identities |
+| Testing with plaintext LDAP | Misses TLS/trust failures | Test LDAPS/StartTLS matching production |
+| Ignoring referrals | Partial results or unintended credential forwarding | Build referral topology and test policies |
+| Failing to simulate server limits | Partial searches treated as complete | Test size/time limits and error handling |
+| Testing replication on a single node | Misses read-after-write lag | Stand up a multi-node topology |
+| Reusing DNs across parallel tests | Races, duplicates, and broken cleanup | Use isolated namespaces / test run IDs |
+| Importing fixtures before schemas | Entries rejected or mapped differently | Bootstrap schemas before fixtures |
+| Cleaning up via recursive delete | Deletes entries outside test scope | Clean up by ownership and explicit DNs |
+| Testing only positive ACLs | Misses overly broad permissions | Add negative authorization tests |
+| Disabling hostname verification | False-green TLS tests | Verify real SANs/hostnames |
+| Logging environment dumps | Leaks secrets | Redact and log metadata only |
+| Running destructive tests on production | Corrupts real data | Test only on disposable/staging servers |
+| Treating un-replicated read as failed Add | Duplicate retries or wrong compensation | Reconcile against authoritative node |
+| Converting partial results to empty lists | Hides server errors | Distinguish empty, partial, and error |
+| Omitting image/schema revisions | Failures become unreproducible | Archive parity manifests |
 
-## 23. Checklist trước khi phát hành
+## 23. Pre-Release Checklist
 
-| Hạng mục | Tiêu chí |
+| Item | Criterion |
 | --- | --- |
-| Server family/version | Khớp compatibility target |
-| Schema | Core/custom schema đúng revision |
-| Naming context | Base DN và OU tương ứng |
-| ACL | Reader/writer/compensator được test riêng |
+| Server family/version | Matches compatibility target |
+| Schema | Core/custom schemas at exact revision |
+| Naming context | Base DN and OUs match |
+| ACLs | Reader/writer/compensator tested independently |
 | TLS | CA, chain, SAN, hostname verification |
-| Authentication | Cơ chế Bind tương ứng production |
-| Referral | Chase/ignore/error policy đã test |
-| Matching rules | Equality/substring/order đã xác minh |
-| Search limits | Size/time/partial result được test |
-| Controls | Paging/sort/assertion được xác minh nếu ứng dụng dùng |
-| Password policy | Negative/expiry/lockout được test nếu ứng dụng quản lý password |
-| Overlay/plugin | Được bật và revision ghi trong manifest |
-| Replication | Topology/lag/failover được test nếu production có replica |
-| Pool/network | Timeout, stale connection, restart và response loss |
+| Authentication | Bind mechanism matches production |
+| Referrals | Chase/ignore/error policies tested |
+| Matching rules | Equality/substring/ordering verified |
+| Search limits | Size/time/partial results tested |
+| Controls | Paging/sort/assertion verified if used |
+| Password policy | Negative/expiry/lockout tested if app manages passwords |
+| Overlay/plugin | Enabled and revisions recorded in manifest |
+| Replication | Topology/lag/failover tested if production uses replicas |
+| Pool/network | Timeouts, stale connections, restarts, and lost responses |
 | Fixtures | Synthetic, schema-valid, isolated |
-| Cleanup | Ownership guard, không recursive delete tùy tiện |
-| CI evidence | Image digest, schema/ACL revision, report |
+| Cleanup | Ownership-guarded, no arbitrary recursive deletes |
+| CI evidence | Image digest, schema/ACL revisions, report |
 | Production smoke | Read-only, least privilege, approved |
 
-## 24. Bài tập thực hành
+## 24. Practice Exercises
 
-**Bài 1 — Parity matrix.** Lập bảng so sánh production và integration server về product/version, schema, base DN, ACL, TLS, referral, controls và replication. Đánh dấu chiều nào chưa được tái tạo.
+**Exercise 1 — Parity matrix.** Compare production and integration servers on product/version, schema, base DN, ACLs, TLS, referrals, controls, and replication. Highlight dimensions not yet reproduced.
 
-**Bài 2 — Container reproducible.** Dựng LDAP container cùng family/version production. Pin image digest, bootstrap schema/base/service account/ACL và fixture synthetic. Chạy test hai lần trên môi trường sạch để xác minh kết quả ổn định.
+**Exercise 2 — Reproducible container.** Stand up an LDAP container matching production's family/version. Pin the image digest and bootstrap schemas/base/service accounts/ACLs and synthetic fixtures. Run tests twice on clean environments to confirm deterministic results.
 
-**Bài 3 — Repository contract.** Chạy cùng test findOne, findAll, Add, Modify, Rename và Delete trên embedded và same-family server. Ghi lại khác biệt thay vì điều chỉnh expectation để test pass giả.
+**Exercise 3 — Repository contract.** Run identical `findOne`, `findAll`, Add, Modify, Rename, and Delete tests on embedded and same-family servers. Document differences instead of weakening assertions to force a pass.
 
-**Bài 4 — ACL matrix.** Dùng reader/writer/compensator identity. Kiểm tra cả operation được phép và operation phải bị từ chối.
+**Exercise 4 — ACL matrix.** Use reader/writer/compensator identities. Verify both permitted operations and operations that must be denied.
 
-**Bài 5 — TLS.** Bật LDAPS với test CA. Chạy test CA đúng, CA sai, hostname sai và certificate hết hạn. Không tắt hostname verification.
+**Exercise 5 — TLS.** Enable LDAPS with a test CA. Test valid CA, untrusted CA, mismatched hostname, and expired certificate without disabling hostname verification.
 
-**Bài 6 — Matching rule.** Tạo UID/email khác chữ hoa thường và kiểm tra equality/substring theo schema production.
+**Exercise 6 — Matching rules.** Create UIDs/emails differing by case and test equality/substring queries per production schema.
 
-**Bài 7 — Referral.** Dựng hai naming context/server, tạo referral và kiểm tra chase policy, TLS, credential forwarding và partial result.
+**Exercise 7 — Referrals.** Provision two naming contexts/servers, add a referral, and verify chase policy, TLS, credential forwarding, and partial results.
 
-**Bài 8 — Limits.** Cấu hình size/time limit thấp. Xác minh ứng dụng không coi partial list là đầy đủ và API trả lỗi phù hợp.
+**Exercise 8 — Limits.** Configure low size/time limits. Confirm the app never treats partial lists as complete and APIs return proper errors.
 
-**Bài 9 — Replication lag.** Dựng hai node hoặc dùng integration lab. Write vào node A, đọc node B trước/sau replication; xác minh recovery không retry Add mù.
+**Exercise 9 — Replication lag.** Set up two nodes or an integration lab. Write to node A, read node B before/after replication; verify recovery does not blindly retry Add.
 
-**Bài 10 — Password policy.** Tạo test account disposable, thử password không đạt policy, expiry và lockout. Không dùng credential production.
+**Exercise 10 — Password policy.** Create a disposable test account and test non-compliant passwords, expiry, and lockouts. Never use production credentials.
 
-**Bài 11 — Network failure.** Drop response sau khi server áp dụng write. Xác minh journal chuyển UNKNOWN và reconciliation đọc đúng authoritative node.
+**Exercise 11 — Network failure.** Drop responses after the server applies a write. Verify the journal transitions to `UNKNOWN` and reconciliation queries the authoritative node.
 
-**Bài 12 — Pipeline evidence.** Xuất parity manifest gồm server version, image digest, schema/ACL/fixture revision, TLS profile, topology và test run ID.
+**Exercise 12 — Pipeline evidence.** Emit a parity manifest containing server version, image digest, schema/ACL/fixture revisions, TLS profile, topology, and test run ID.
 
-## 25. Câu hỏi tự đánh giá
+## 25. Self-Assessment Questions
 
-1. Vì sao embedded LDAP không đủ để chứng minh production compatibility?
-2. Những chiều parity nào có thể làm thay đổi Search result?
-3. Vì sao server version/build cần được pin?
-4. Schema và ACL ảnh hưởng Add/Modify như thế nào?
-5. Vì sao test phải chạy bằng application Bind identity?
-6. Tại sao test reader cần negative Modify/Delete assertions?
-7. Vì sao TLS test phải xác minh hostname?
-8. StartTLS phải diễn ra trước hay sau Bind?
-9. Referral chasing có thể làm credential đi tới server nào?
-10. Size limit có thể tạo partial result ra sao?
-11. Count limit có phải paging không?
-12. Vì sao một node không kiểm thử được replication?
-13. Khi replica chưa thấy Add, vì sao không retry ngay?
-14. Overlay uniqueness có thể làm test khác embedded server thế nào?
-15. Vì sao OpenLDAP fixture không thể dùng nguyên xi trên AD?
-16. Làm thế nào kiểm tra group membership và last-member constraint?
-17. Vì sao password policy cần server thật hoặc server cùng product?
-18. Testcontainer readiness cần kiểm tra gì ngoài TCP port?
-19. Vì sao fixture phải synthetic và namespace riêng?
-20. Cleanup recursive có rủi ro gì?
-21. Khi nào cần staging acceptance thay vì container test?
-22. Production smoke test nên được giới hạn ra sao?
-23. Parity manifest cần lưu những revision nào?
-24. Vì sao INCONCLUSIVE không được báo thành PASS?
+1. Why is embedded LDAP insufficient to prove production compatibility?
+2. Which parity dimensions can alter Search results?
+3. Why must server versions/builds be pinned?
+4. How do schemas and ACLs affect Add/Modify?
+5. Why must tests run under the application's Bind identity?
+6. Why do reader tests need negative Modify/Delete assertions?
+7. Why must TLS tests verify hostnames?
+8. Should StartTLS occur before or after Bind?
+9. Which servers can receive credentials when referral chasing is enabled?
+10. How can size limits produce partial results?
+11. Is count limit the same as paging?
+12. Why can't a single node test replication?
+13. When a replica has not seen an Add yet, why shouldn't you retry immediately?
+14. How can a uniqueness overlay cause tests to diverge from an embedded server?
+15. Why can't an OpenLDAP fixture be used verbatim on AD?
+16. How do you test group memberships and last-member constraints?
+17. Why do password policy tests require a real server or matching product?
+18. What must Testcontainers readiness check beyond an open TCP port?
+19. Why must fixtures be synthetic and placed in isolated namespaces?
+20. What risks come with recursive cleanup?
+21. When do you need staging acceptance in addition to container tests?
+22. How should production smoke tests be constrained?
+23. Which revisions belong in a parity manifest?
+24. Why must `INCONCLUSIVE` never be reported as `PASS`?
 
-**Ghi nhớ:** kiểm thử production-like phải tái tạo đúng server family/version, schema, ACL, TLS, referral, controls, limits và topology có ảnh hưởng đến ứng dụng. Embedded LDAP giúp phản hồi nhanh, còn same-family container và dedicated integration mới kiểm chứng semantics của server mục tiêu. Dùng fixture synthetic, Bind identity least privilege, namespace riêng và cleanup có ownership; chỉ chạy smoke test production ở chế độ read-only được phê duyệt.
+**Key takeaway:** production-like testing must reproduce the exact server family/version, schemas, ACLs, TLS, referrals, controls, limits, and topology that affect your application. Embedded LDAP gives fast feedback, whereas same-family containers and dedicated integration environments validate target server semantics. Use synthetic fixtures, least-privilege Bind identities, isolated namespaces, and ownership-guarded cleanup; run production smoke tests strictly in approved read-only mode.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring LDAP — Testing](https://docs.spring.io/spring-ldap/reference/testing.html): test support, embedded LDAP và cách tổ chức kiểm thử Spring LDAP.
-- [Spring LDAP — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): ContextSource, pooling và cấu hình kết nối.
-- [Spring Data LDAP — Reference](https://docs.spring.io/spring-data/ldap/reference/): repository và ODM.
-- [Testcontainers for Java](https://java.testcontainers.org/): quản lý container disposable trong integration test.
-- [Testcontainers — JUnit 5 integration](https://java.testcontainers.org/test_framework_integration/junit_5/): lifecycle container với JUnit Jupiter.
-- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511.html): Bind, Search, Modify, referral và LDAP result codes.
-- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html): schema, DN, entry và attribute.
-- [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513.html): authentication và transport security.
-- [RFC 4515 — LDAP Search Filters](https://www.rfc-editor.org/rfc/rfc4515.html): filter syntax và escaping.
+- [Spring LDAP — Testing](https://docs.spring.io/spring-ldap/reference/testing.html): test support, embedded LDAP, and organizing Spring LDAP tests.
+- [Spring LDAP — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): `ContextSource`, pooling, and connection configuration.
+- [Spring Data LDAP — Reference](https://docs.spring.io/spring-data/ldap/reference/): repositories and ODM.
+- [Testcontainers for Java](https://java.testcontainers.org/): managing disposable containers in integration tests.
+- [Testcontainers — JUnit 5 integration](https://java.testcontainers.org/test_framework_integration/junit_5/): container lifecycle with JUnit Jupiter.
+- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511.html): Bind, Search, Modify, referrals, and LDAP result codes.
+- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html): schemas, DNs, entries, and attributes.
+- [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513.html): authentication and transport security.
+- [RFC 4515 — LDAP Search Filters](https://www.rfc-editor.org/rfc/rfc4515.html): filter syntax and escaping.
 - [RFC 2696 — LDAP Control Extension for Simple Paged Results Manipulation](https://www.rfc-editor.org/rfc/rfc2696.html): paged results control.
-- [RFC 4528 — LDAP Assertion Control](https://www.rfc-editor.org/rfc/rfc4528.html): conditional update.
+- [RFC 4528 — LDAP Assertion Control](https://www.rfc-editor.org/rfc/rfc4528.html): conditional updates.
 - [RFC 3062 — LDAP Password Modify Extended Operation](https://www.rfc-editor.org/rfc/rfc3062.html): password modify operation.
-- [OpenLDAP Administrator's Guide](https://www.openldap.org/doc/admin26/): schema, ACL, overlays, replication và quản trị.
-- [Microsoft Learn — Active Directory Domain Services](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/active-directory-domain-services): AD DS schema, directory partitions, security and replication.
+- [OpenLDAP Administrator's Guide](https://www.openldap.org/doc/admin26/): schemas, ACLs, overlays, replication, and administration.
+- [Microsoft Learn — Active Directory Domain Services](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/active-directory-domain-services): AD DS schemas, directory partitions, security, and replication.

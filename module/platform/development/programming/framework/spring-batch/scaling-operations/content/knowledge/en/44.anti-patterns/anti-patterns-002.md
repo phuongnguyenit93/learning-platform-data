@@ -1,35 +1,35 @@
-# Anti-pattern: Chia partition chồng lấn trong Spring Batch
+# Anti-pattern: Overlapping Partitions in Spring Batch
 
-## 1. Vấn đề: nhiều worker cùng nhận một phần dữ liệu
+## 1. Problem: Multiple Workers Receive the Same Data Slice
 
-**Chia partition chồng lấn** xảy ra khi từ hai partition trở lên được giao xử lý ít nhất một bản ghi, tệp hoặc đơn vị công việc giống nhau trong cùng phạm vi xử lý. Mỗi worker có thể chạy đúng logic riêng của mình, nhưng cả job vẫn cho ra kết quả sai vì **quy tắc phân công dữ liệu** đã sai.
+**Overlapping partitions** happen when two or more partitions are assigned at least one identical record, file, or unit of work within the same processing scope. Each worker may execute its own logic properly, yet the overall job produces wrong results because **the data assignment rule** is broken.
 
-Trong Spring Batch, hiện tượng này thường xuất hiện khi tăng tải bằng `PartitionStep`, `TaskExecutorPartitionHandler` hoặc remote partitioning. Một `Partitioner` tạo ra các `ExecutionContext` để mô tả vùng dữ liệu của từng worker. Framework quản lý tên partition, trạng thái thực thi, transaction và restart, nhưng **không kiểm tra tự động rằng các vùng dữ liệu trong các context không giao nhau**.
+In Spring Batch, this issue commonly surfaces when scaling out with `PartitionStep`, `TaskExecutorPartitionHandler`, or remote partitioning. A `Partitioner` produces `ExecutionContext` instances describing each worker's data slice. The framework manages partition names, execution state, transactions, and restarts, but **it does not automatically verify that the data ranges in those contexts are disjoint**.
 
-Đây là một anti-pattern đáng chú ý của module `SPRING_BATCH_SCALING_OPERATIONS`: khi mở rộng workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning hoặc xử lý phân tán, độ chính xác của ranh giới dữ liệu quan trọng ngang với throughput. Nếu tăng số thread mà không kiểm chứng tính độc lập của partition, hệ thống có thể chạy nhanh hơn nhưng tạo duplicate, lock contention, kết quả tổng hợp sai và khó restart.
+This is a notable anti-pattern in the `SPRING_BATCH_SCALING_OPERATIONS` module: when scaling large-data workloads with multi-threaded steps, parallel steps, partitioning, or distributed processing, the accuracy of data boundaries is just as important as throughput. Increasing thread counts without verifying partition independence can make the system run faster while creating duplicates, lock contention, inaccurate aggregations, and restart failures.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện các kiểu chồng lấn theo ID, thời gian, file, offset và điều kiện truy vấn.
-- Phát biểu và kiểm tra hai bất biến **không chồng lấn** và **bao phủ đầy đủ**.
-- Viết `Partitioner` chia khoảng khóa theo quy ước **đầu đóng, cuối mở** `[startInclusive, endExclusive)`.
-- Phát hiện chồng lấn trước khi chạy; đối soát sau khi chạy; đánh giá ảnh hưởng tới transaction, retry, restart và tài nguyên.
-- Phân biệt lỗi phân vùng với việc chủ ý xử lý cùng một bản ghi nhiều lần trong những giai đoạn nghiệp vụ khác nhau.
+- Identify overlap patterns across IDs, time windows, files, offsets, and query predicates.
+- State and verify the two invariants: **disjointness** and **full coverage**.
+- Implement a `Partitioner` that splits key ranges using the **half-open interval** convention `[startInclusive, endExclusive)`.
+- Detect overlaps before execution; reconcile results after execution; assess impacts on transactions, retries, restarts, and resources.
+- Distinguish partitioning bugs from intentionally processing the same record multiple times across distinct business stages.
 
-> **Phiên bản:** ví dụ minh họa dùng API **Spring Batch 5.x**, Java 17+ và SQL phổ biến. API Spring Batch 6.x có thay đổi package; cần đối chiếu tài liệu phiên bản thực tế nếu áp dụng trên 6.x.
+> **Version note:** code examples use **Spring Batch 5.x** APIs, Java 17+, and standard SQL. Spring Batch 6.x introduces package changes; check the documentation for your target version if applying on 6.x.
 
-## 2. Dấu hiệu nhận biết và mức độ nguy hiểm
+## 2. Symptoms and Severity
 
-Giả sử bảng `orders` có ID từ `1` đến `10_000`. Ta muốn bốn worker xử lý bốn vùng không trùng nhau. Cách chia sai:
+Suppose the `orders` table has IDs from `1` to `10_000`. We want four workers to process four non-overlapping ranges. A flawed split:
 
-| Partition | Điều kiện lọc | Số ID có thể khớp |
+| Partition | Filter Condition | Matching IDs Possible |
 | --- | --- | ---: |
-| `partition0` | `id >= 1 AND id <= 2500` | 2.500 |
-| `partition1` | `id >= 2500 AND id <= 5000` | 2.501 |
-| `partition2` | `id >= 5000 AND id <= 7500` | 2.501 |
-| `partition3` | `id >= 7500 AND id <= 10000` | 2.501 |
+| `partition0` | `id >= 1 AND id <= 2500` | 2,500 |
+| `partition1` | `id >= 2500 AND id <= 5000` | 2,501 |
+| `partition2` | `id >= 5000 AND id <= 7500` | 2,501 |
+| `partition3` | `id >= 7500 AND id <= 10000` | 2,501 |
 
-Các ID `2500`, `5000` và `7500` thuộc **hai partition**. Nếu mọi ID tồn tại đúng một dòng, tổng số lượt đọc là `10.003` thay vì `10.000`. Đây là lỗi **off-by-one** do cả hai cận đều được tính vào khoảng.
+IDs `2500`, `5000`, and `7500` belong to **two partitions**. If every ID exists once, total reads are `10,003` instead of `10,000`. This is an **off-by-one** bug caused by including both endpoints in the range.
 
 ```text
 ID:           1          2500         5000         7500        10000
@@ -38,49 +38,49 @@ partition1:                 [-------------]
 partition2:                               [-------------]
 partition3:                                             [-------------]
                            ^             ^             ^
-                     ID bị đọc lặp tại các ranh giới
+                     IDs read twice at boundaries
 ```
 
-Tùy nghiệp vụ, tác hại khác nhau:
+Depending on the business logic, the damage varies:
 
-| Kiểu xử lý | Hệ quả nếu một bản ghi có hai owner |
+| Processing Type | Consequence When One Record Has Two Owners |
 | --- | --- |
-| `INSERT` vào bảng có unique key | Một worker có thể gặp lỗi duplicate key |
-| `INSERT` vào bảng không có ràng buộc duy nhất | Ghi trùng dữ liệu, có thể không phát hiện ngay |
-| `UPDATE amount = amount + x` | Cộng tiền hoặc số liệu hai lần, sai kết quả |
-| `UPDATE status = 'DONE'` | Kết quả cuối trông bình thường nhưng đọc/ghi thừa, gây lock contention |
-| Gửi email, gọi API, phát sự kiện | Side effect trùng; transaction DB không tự hoàn tác hệ thống bên ngoài |
-| Hai worker cùng ghi một file output | Có thể ghi xen kẽ, hỏng thứ tự hoặc hỏng nội dung |
-| Tổng hợp số lượng/doanh thu | Double-count các dòng trùng, báo cáo sai |
+| `INSERT` into a table with a unique key | One worker may fail with a duplicate key error |
+| `INSERT` into a table without a unique constraint | Duplicate records written, potentially undetected right away |
+| `UPDATE amount = amount + x` | Amounts or counters added twice, corrupting results |
+| `UPDATE status = 'DONE'` | Final state looks normal, but redundant reads/writes cause lock contention |
+| Sending emails, calling APIs, emitting events | Duplicate side effects; DB transactions do not roll back external systems |
+| Two workers writing to the same output file | Interleaved writes, corrupted order, or corrupted contents |
+| Aggregating counts/revenue | Double-counting duplicate rows, inaccurate reports |
 
-**Một thao tác idempotent có thể che dấu lỗi**: `UPDATE status = 'DONE'` hoặc upsert có thể cho ra trạng thái cuối đúng, nhưng hai worker vẫn tranh chấp tài nguyên và một phần công việc bị thực hiện lặp. Vì vậy, không thể chỉ nhìn trạng thái cuối của bảng đích để kết luận partition không giao nhau.
+**An idempotent operation can mask the bug**: `UPDATE status = 'DONE'` or an upsert can leave the target in the right final state, yet two workers still contend for resources and duplicate work. Therefore, you cannot inspect only the final target table state to conclude partitions do not overlap.
 
-## 3. Hai bất biến thiết kế: không chồng lấn và bao phủ
+## 3. Two Design Invariants: Disjointness and Coverage
 
-Gọi `D` là tập đơn vị dữ liệu *phải xử lý đúng một lần theo kế hoạch* và `P₀, P₁, ..., Pₙ₋₁` là tập dữ liệu được giao cho các partition.
+Let `D` be the set of data units *scheduled to be processed exactly once*, and `P₀, P₁, ..., Pₙ₋₁` be the sets assigned to the partitions.
 
-**Không chồng lấn (disjointness):**
+**Disjointness:**
 
 \[
-P_i \cap P_j = \varnothing \quad \text{với mọi } i \ne j
+P_i \cap P_j = \varnothing \quad \text{for all } i \ne j
 \]
 
-**Bao phủ đầy đủ (coverage):**
+**Full coverage:**
 
 \[
 \bigcup_{i=0}^{n-1} P_i = D
 \]
 
-Hai điều kiện đều cần thiết. Không giao nhau nhưng thiếu một khoảng là lỗi **bỏ sót**; bao phủ đủ nhưng có phần trùng là lỗi **xử lý lặp**. Với các khoảng ID đã sắp theo thứ tự tăng, cách kiểm tra đơn giản là:
+Both conditions are necessary. Disjointness without full coverage causes **omissions**; full coverage with overlaps causes **duplicate processing**. For ID ranges sorted in ascending order, a simple check is:
 
-1. Khoảng đầu bắt đầu bằng cận dưới mong muốn.
-2. Mỗi khoảng có `startInclusive < endExclusive`.
-3. `endExclusive` của khoảng trước **bằng** `startInclusive` của khoảng kế tiếp.
-4. `endExclusive` cuối cùng bằng cận trên mong muốn.
+1. The first range starts at the expected lower bound.
+2. Each range satisfies `startInclusive < endExclusive`.
+3. The `endExclusive` of each range **equals** the `startInclusive` of the next range.
+4. The final `endExclusive` equals the expected upper bound.
 
-Ưu tiên biểu diễn **đầu đóng, cuối mở**: `[startInclusive, endExclusive)`. Ví dụ bốn khoảng đúng:
+Prefer the **half-open interval** representation: `[startInclusive, endExclusive)`. Example of four valid ranges:
 
-| Partition | Khoảng ID | SQL tương ứng |
+| Partition | ID Range | Corresponding SQL |
 | --- | --- | --- |
 | `partition0` | `[1, 2501)` | `id >= 1 AND id < 2501` |
 | `partition1` | `[2501, 5001)` | `id >= 2501 AND id < 5001` |
@@ -89,7 +89,7 @@ Hai điều kiện đều cần thiết. Không giao nhau nhưng thiếu một k
 
 ```mermaid
 flowchart TD
-    A["Domain D: [1, 10001)"] --> B["Partitioner tạo các khoảng liên tiếp"]
+    A["Domain D: [1, 10001)"] --> B["Partitioner creates contiguous ranges"]
     B --> P0["P0: [1, 2501)"]
     B --> P1["P1: [2501, 5001)"]
     B --> P2["P2: [5001, 7501)"]
@@ -98,28 +98,28 @@ flowchart TD
     P1 --> W
     P2 --> W
     P3 --> W
-    W --> R["Ghi kết quả, theo dõi StepExecution"]
+    W --> R["Write results, track StepExecution"]
 ```
 
-Quy tắc `a <= id < b` khiến điểm `b` thuộc **khoảng tiếp theo**, không thuộc khoảng trước. Với ID kiểu số nguyên, đây là cách giảm khả năng viết nhầm `<=` tại ranh giới. Lưu ý khoảng `[1, 2501)` bao gồm ID `2500`; `2501` mới bắt đầu khoảng thứ hai.
+The rule `a <= id < b` makes `b` belong to **the next range**, not the previous one. For integer IDs, this reduces the chance of accidentally writing `<=` at boundaries. Note that `[1, 2501)` includes ID `2500`; `2501` begins the second range.
 
-> Hai bất biến trên kiểm tra **kế hoạch phân công dữ liệu**, không thay thế kiểm tra tính bất biến của tập dữ liệu khi job đang chạy. Ví dụ: nếu mỗi worker truy vấn một snapshot khác nhau trong lúc bản ghi được tạo, sửa hoặc xóa, các khoảng không trùng vẫn có thể không cho kết quả đầy đủ theo cùng một mốc thời gian.
+> These two invariants verify **the data assignment plan**, not that the underlying dataset remains immutable while the job runs. For instance, if each worker queries a different snapshot while rows are being inserted, updated, or deleted, disjoint ranges can still yield incomplete results relative to a single point in time.
 
-## 4. Các nguyên nhân chồng lấn thường gặp
+## 4. Common Causes of Overlap
 
-### 4.1. Lỗi biên: `BETWEEN` và điều kiện `<=`
+### 4.1. Boundary Bugs: `BETWEEN` and `<=` Predicates
 
-`BETWEEN x AND y` trong SQL bao gồm **cả hai đầu**. Đoạn sau gây chồng lấn ở ID `2500`:
+`BETWEEN x AND y` in SQL includes **both endpoints**. The snippet below overlaps at ID `2500`:
 
 ```sql
 -- Partition A
 SELECT * FROM orders WHERE id BETWEEN 1 AND 2500;
 
--- Partition B: SAI vì vẫn lấy id = 2500
+-- Partition B: WRONG because it also selects id = 2500
 SELECT * FROM orders WHERE id BETWEEN 2500 AND 5000;
 ```
 
-Chọn một quy ước thống nhất. Với cận trên mở, truyền hai tham số và dùng **cùng predicate** cho mọi worker:
+Pick one consistent convention. With an exclusive upper bound, pass two parameters and use **the exact same predicate** across all workers:
 
 ```sql
 SELECT id, amount
@@ -129,40 +129,40 @@ WHERE id >= :startInclusive
 ORDER BY id;
 ```
 
-Không trộn các quy ước nửa đóng và đóng hoàn toàn giữa partitioner, reader và điều kiện ghi. Việc đổi cận trên từ `<=` thành `<` trong một nơi nhưng quên đổi trong nơi khác có thể tạo **khoảng trống**.
+Do not mix half-open and closed conventions between the partitioner, reader, and write predicates. Changing the upper bound from `<=` to `<` in one place while forgetting to update another creates **gaps**.
 
-### 4.2. Chia theo trang `OFFSET/LIMIT` trên tập dữ liệu biến động
+### 4.2. `OFFSET/LIMIT` Paging Over a Mutating Dataset
 
-Một worker đọc `OFFSET 0 LIMIT 1000`, worker khác đọc `OFFSET 1000 LIMIT 1000`. Nếu không có `ORDER BY` ổn định hoặc dữ liệu được chèn/xóa/cập nhật khiến thứ tự/tập kết quả thay đổi giữa hai truy vấn, các trang có thể trùng hoặc bỏ sót bản ghi.
+One worker reads `OFFSET 0 LIMIT 1000`, another reads `OFFSET 1000 LIMIT 1000`. Without a deterministic `ORDER BY`, or if rows are inserted/deleted/updated causing order or result membership to shift between queries, pages can overlap or skip records.
 
-Ví dụ: worker A đọc trang đầu theo `created_at`, sau đó một bản ghi mới được chèn ở đầu danh sách. Worker B dùng offset 1000 và gặp lại dòng vốn ở cuối trang A. Với job lớn, ưu tiên phân hoạch theo **khóa bất biến/ID**, hoặc dùng keyset/cursor có watermark và một cách nhìn dữ liệu nhất quán. Chỉ có `ORDER BY` không đủ bảo đảm các trang ổn định nếu dữ liệu vẫn thay đổi.
+For example: worker A reads the first page ordered by `created_at`, then a new record is inserted at the start of the list. Worker B queries offset 1000 and picks up the row that was previously at the tail of page A. For large jobs, prefer partitioning by an **immutable key/ID**, or use keyset/cursor pagination with a watermark and a consistent view of data. `ORDER BY` alone does not guarantee stable pages if data changes concurrently.
 
-### 4.3. Mỗi worker tự tính lại `MIN/MAX` hoặc tự lấy trạng thái `NEW`
+### 4.3. Each Worker Recomputing `MIN/MAX` or Polling `status = 'NEW'`
 
-Giả sử mỗi worker gọi lại `SELECT MIN(id), MAX(id) FROM orders WHERE status='NEW'` rồi tự tạo phạm vi. Khi các worker cập nhật `status` hoặc dữ liệu mới đến, chúng có thể dùng **những snapshot khác nhau**, tạo trùng/gap hoặc làm thay đổi tập mục tiêu trong lúc chạy.
+Suppose every worker independently runs `SELECT MIN(id), MAX(id) FROM orders WHERE status='NEW'` and derives its own range. As workers update `status` or new data arrives, they can observe **different snapshots**, causing overlaps/gaps or shifting the target set mid-run.
 
-Phân biệt hai trường hợp:
+Distinguish two patterns:
 
-- **Partition theo ID cố định:** chốt cận dưới, cận trên và watermark **một lần** ở đầu job rồi truyền vào `ExecutionContext`; nếu cần snapshot nhất quán, phải có cơ chế phù hợp của database hoặc một tập ID đã materialize.
-- **Queue phân phối động:** mọi worker cùng tìm `status='NEW'` cần cơ chế **atomic claim** như cập nhật có điều kiện/row lock (nếu DB hỗ trợ, có thể dùng `FOR UPDATE SKIP LOCKED` trong transaction phù hợp). Đây là kiến trúc lấy việc từ hàng đợi, không được coi là partition theo vùng ID tĩnh.
+- **Static ID partitioning:** lock in the lower bound, upper bound, and watermark **once** at job start and pass them via `ExecutionContext`; if a consistent snapshot is needed, use an appropriate database mechanism or a materialized ID table.
+- **Dynamic work queue:** workers querying `status='NEW'` need an **atomic claim** mechanism such as conditional updates or row locks (if the DB supports it, `FOR UPDATE SKIP LOCKED` inside an appropriate transaction). That is a queue-pull architecture and should not be treated as static ID-range partitioning.
 
-Chốt `MIN/MAX` chỉ chốt *khoảng khóa*; nó không tự tạo snapshot nhất quán nếu bản ghi trong khoảng vẫn thay đổi trong khi job chạy.
+Locking `MIN/MAX` only fixes the *key bounds*; it does not create a consistent snapshot if records inside the range mutate while the job runs.
 
-### 4.4. Trùng file, trùng nguồn hoặc trùng khóa logic
+### 4.4. Duplicate Files, Sources, or Logical Keys
 
-Với file partitioning, nếu hai partition cùng trỏ tới một file, hoặc hai đường dẫn khác nhau thực chất là alias/symlink của cùng resource, cả hai có thể xử lý cùng nội dung. Nếu nhiều file khác nhau chứa cùng khóa nghiệp vụ, **partition theo file vẫn không đồng nghĩa bản ghi logic là duy nhất**.
+In file partitioning, if two partitions point to the same file, or two distinct paths are actually aliases/symlinks to the same resource, both can process the same content. Even if separate files exist, if they share the same business keys, **partitioning by file still does not guarantee unique logical records**.
 
-Trước khi chạy, có thể đối chiếu danh sách canonical URI, file version/checksum, khóa nghiệp vụ, manifest và quy tắc dedup. Không dùng tên file để suy luận rằng nội dung giữa các file chắc chắn không giao nhau.
+Before execution, reconcile canonical URIs, file versions/checksums, business keys, manifests, and deduplication rules. Do not infer from file names alone that file contents are disjoint.
 
-### 4.5. Trùng từ điều kiện thời gian hoặc cách phân vùng hash
+### 4.5. Overlaps from Time Windows or Hash Partitioning
 
-Với window thời gian, hai điều kiện `timestamp <= T` và `timestamp >= T` đều chứa mốc `T`. Dùng `[from, to)` bằng cùng timezone và kiểu dữ liệu nhất quán. Đặc biệt cẩn thận khi chuyển đổi local time, DST, precision microsecond/millisecond và biên cuối ngày; tránh chế tác mốc kiểu `23:59:59.999` vì độ chính xác cột có thể khác kỳ vọng.
+For time windows, `timestamp <= T` and `timestamp >= T` both include instant `T`. Use `[from, to)` with a consistent timezone and data type. Be especially careful with local time conversions, DST, microsecond/millisecond precision, and end-of-day boundaries; avoid fabricating cutoffs like `23:59:59.999` because column precision may differ from expectations.
 
-Với chia theo hash, mỗi bản ghi phải được gán chính xác một bucket qua quy tắc ổn định, ví dụ `Math.floorMod(stableHash(id), partitionCount)`. Các worker phải dùng cùng phiên bản hàm hash và `partitionCount`; không tự thay số bucket giữa một lần restart. Cần kiểm tra cả collision ở khóa nghiệp vụ nếu đó là đơn vị tính duy nhất.
+For hash partitioning, each record must map to exactly one bucket through a stable rule, such as `Math.floorMod(stableHash(id), partitionCount)`. All workers must share the exact same hash function version and `partitionCount`; never change the bucket count mid-restart. Also check for collisions on the business key if that is the uniqueness unit.
 
-## 5. Spring Batch quản lý gì, và không quản lý gì?
+## 5. What Spring Batch Manages vs. What It Does Not
 
-API `Partitioner.partition(int gridSize)` trả về `Map<String, ExecutionContext>`; mỗi key của map là một **tên partition duy nhất**, mỗi value là tham số đầu vào của worker. `gridSize` là gợi ý quy mô, không phải phép kiểm chứng rằng dữ liệu đã được phân đều hoặc các khoảng hợp lệ.
+The `Partitioner.partition(int gridSize)` API returns `Map<String, ExecutionContext>`; each map key is a **unique partition name**, and each value holds a worker's input parameters. `gridSize` is a sizing hint, not a guarantee that data is evenly split or that ranges are valid.
 
 ```java
 public interface Partitioner {
@@ -170,15 +170,15 @@ public interface Partitioner {
 }
 ```
 
-Ví dụ `partition0` và `partition1` có tên khác nhau nhưng cùng giá trị `startInclusive=1`, `endExclusive=2501` thì **Spring Batch vẫn không thể suy ra đây là lỗi nghiệp vụ**. Framework nhận các context như các nhiệm vụ hợp lệ. Trạng thái `COMPLETED` chỉ cho biết một `StepExecution` hoàn tất theo logic của worker, không chứng minh các worker đã chia đúng dữ liệu.
+For example, if `partition0` and `partition1` have distinct names yet carry identical `startInclusive=1`, `endExclusive=2501`, **Spring Batch still cannot infer this is a business error**. The framework accepts both contexts as valid tasks. A `COMPLETED` status only indicates a `StepExecution` finished according to the worker's logic—it does not prove workers divided the data properly.
 
-`StepExecutionSplitter` có cơ chế khôi phục trạng thái các partition cần chạy lại; tuy nhiên việc restart đúng vẫn cần **ánh xạ tên partition → vùng dữ liệu ổn định** giữa các lần chạy. Đổi `gridSize`, đổi hàm hash, thêm file, hoặc tính lại miền ID từ nguồn biến động có thể khiến cách gán dữ liệu không còn tương thích với metadata trước đó.
+`StepExecutionSplitter` provides mechanisms to recover partitions that need to be re-run; however, correct restarts still require a **stable mapping from partition name → data slice** across runs. Changing `gridSize`, changing the hash function, adding files, or recomputing the ID range from a changing source can make assignments incompatible with prior metadata.
 
-Do đó, cần coi thuật toán chia partition là một phần của **hợp đồng dữ liệu**: được kiểm thử, có phiên bản, có log ranh giới, và có thể đối soát với dữ liệu đầu vào.
+Therefore, treat the partitioning algorithm as part of your **data contract**: tested, versioned, with logged boundaries, and reconcilable against input data.
 
-## 6. Cách viết `Partitioner` không chồng lấn
+## 6. How to Write a Non-Overlapping `Partitioner`
 
-Giả sử đã chốt miền ID `[1, 10001)`, và muốn chia theo `gridSize`. Mỗi partition nhận một khoảng không rỗng, các khoảng liên tiếp nhau, và worker đọc theo đúng hai cận được truyền. Đoạn Java sau minh họa lớp `Partitioner` độc lập cho **Spring Batch 5.x**:
+Suppose the ID range `[1, 10001)` has been locked in and needs to be split according to `gridSize`. Each partition receives a non-empty range, ranges are contiguous, and workers read using the exact two bounds passed to them. The following Java code illustrates a standalone `Partitioner` for **Spring Batch 5.x**:
 
 ```java
 import java.util.LinkedHashMap;
@@ -195,7 +195,7 @@ public final class SafeIdRangePartitioner implements Partitioner {
         if (endExclusive <= startInclusive) {
             throw new IllegalArgumentException("Expected a non-empty ID range");
         }
-        // Fail fast nếu phép trừ vượt quá miền long.
+        // Fail fast if subtraction overflows long range.
         Math.subtractExact(endExclusive, startInclusive);
         this.startInclusive = startInclusive;
         this.endExclusive = endExclusive;
@@ -216,7 +216,7 @@ public final class SafeIdRangePartitioner implements Partitioner {
         long cursor = startInclusive;
 
         for (int i = 0; i < count; i++) {
-            // Những partition đầu có thể nhận nhiều hơn 1 ID.
+            // Early partitions may receive 1 extra ID.
             long size = base + (i < remainder ? 1L : 0L);
             long next = Math.addExact(cursor, size);
 
@@ -225,7 +225,7 @@ public final class SafeIdRangePartitioner implements Partitioner {
             ctx.putLong("endExclusive", next);
             result.put("partition" + i, ctx);
 
-            cursor = next; // Start tiếp theo = endExclusive trước đó.
+            cursor = next; // Next start = previous endExclusive.
         }
 
         if (cursor != endExclusive) {
@@ -236,28 +236,28 @@ public final class SafeIdRangePartitioner implements Partitioner {
 }
 ```
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 @Bean
 public Partitioner orderPartitioner() {
-    // Miền khóa đã chốt và được giữ nguyên khi restart.
+    // Key domain locked in and preserved across restarts.
     return new SafeIdRangePartitioner(1L, 10_001L);
 }
 ```
 
-Đoạn này cố ý giả định miền ID không rỗng. Với miền rỗng, hệ thống cần chính sách riêng: bỏ qua bước và ghi nhận không có dữ liệu, thay vì chia cho 0 hoặc tạo partition giả. Miền cực lớn vượt khả năng biểu diễn bởi hiệu hai `long` cũng phải xử lý bằng một chiến lược khác; hàm khởi tạo trên chủ động báo lỗi.
+This snippet intentionally assumes a non-empty ID range. For an empty range, the system needs an explicit policy: skip the step and record no data rather than dividing by zero or creating dummy partitions. Huge ranges whose difference exceeds `long` precision also require a different strategy; the constructor above fails fast.
 
-Thuật toán có các đặc tính:
+Properties of this algorithm:
 
-- `count = min(gridSize, total)` nên không tạo khoảng có độ dài 0 khi số ID ít hơn số thread.
-- `base` và `remainder` phân phối chênh lệch tối đa một ID trên các partition.
-- `cursor` luôn bằng `endExclusive` của partition trước, nên không có overlap/gap về khoảng số.
-- Việc dùng `LinkedHashMap` tạo thứ tự hiển thị ổn định; **chỉ ổn định thứ tự chưa đủ cho restart** nếu miền khóa hoặc số partition thay đổi.
+- `count = min(gridSize, total)` ensures no zero-length ranges are created when there are fewer IDs than threads.
+- `base` and `remainder` distribute IDs with at most a 1-ID difference across partitions.
+- `cursor` always equals the previous partition's `endExclusive`, preventing numeric overlaps or gaps.
+- Using `LinkedHashMap` gives deterministic iteration order; **order stability alone is not enough for restarts** if the key range or partition count changes.
 
-### 6.1. Worker phải dùng đúng ranh giới được truyền
+### 6.1. Workers Must Enforce the Exact Passed Boundaries
 
-Nếu partitioner tạo khoảng đầu đóng cuối mở, reader cũng phải sử dụng `>=` và `<`. Ví dụ reader JDBC dùng `@StepScope` để mỗi `StepExecution` nhận tham số riêng:
+If the partitioner creates half-open ranges, the reader must also use `>=` and `<`. Example of a JDBC reader using `@StepScope` so each `StepExecution` receives its own parameters:
 
 ```java
 import javax.sql.DataSource;
@@ -290,21 +290,21 @@ public JdbcCursorItemReader<Long> orderIdsReader(
 }
 ```
 
-Đây là ví dụ cấu hình reader, chưa phải toàn bộ job. Cần ghép reader vào worker `Step` có processor/writer và transaction manager phù hợp, sau đó đưa worker vào manager `PartitionStep`. Không đánh dấu chính bean `Step` là `@StepScope`; những thành phần có state hoặc late binding mới cần scope phù hợp.
+This is a reader configuration example, not a full job. You must wire this reader into a worker `Step` with an appropriate processor/writer and transaction manager, then attach that worker to a manager `PartitionStep`. Do not mark the `Step` bean itself as `@StepScope`; only stateful or late-bound components need the appropriate scope.
 
-Nếu SQL thực tế còn lọc `status = 'NEW'`, `tenant_id` hay `event_time`, hãy kiểm chứng mọi worker nhận **cùng chính sách lọc** và một tập dữ liệu được chốt phù hợp. `@StepScope` giải quyết việc truyền đúng tham số theo execution; nó **không tự chứng minh các khoảng không giao nhau**.
+If the real SQL also filters by `status = 'NEW'`, `tenant_id`, or `event_time`, verify that every worker receives **the exact same filter policy** and a consistently pinned dataset. `@StepScope` solves per-execution parameter binding; it **does not prove that ranges are disjoint**.
 
-## 7. Phát hiện chồng lấn trước khi chạy job
+## 7. Detecting Overlaps Before Running the Job
 
-### 7.1. Kiểm tra khoảng ngay sau khi tạo
+### 7.1. Validating Ranges Immediately After Creation
 
-Với các khoảng được biểu diễn bằng `[startInclusive, endExclusive)`, hai khoảng `A` và `B` giao nhau khi:
+For ranges expressed as `[startInclusive, endExclusive)`, two ranges `A` and `B` overlap when:
 
 \[
 A.start < B.end \quad \land \quad B.start < A.end
 \]
 
-Hãy kiểm tra tất cả cặp partition trước khi cho phép executor bắt đầu. Nếu có một cặp vi phạm, **fail fast** và không giao công việc cho worker. Với vài nghìn partition, có thể sắp xếp theo `start` rồi kiểm tra các khoảng kề nhau để tránh kiểm tra từng cặp.
+Validate all partition pairs before letting the executor start. If any pair violates this, **fail fast** and dispatch no work to workers. With thousands of partitions, sort by `start` and check adjacent ranges to avoid pairwise comparisons.
 
 Pseudo-code:
 
@@ -319,14 +319,14 @@ for each partition:
 assert cursor == expectedEndExclusive
 ```
 
-Kiểm tra `start == cursor` đồng thời phát hiện cả **chồng lấn** (start quá nhỏ) và **lỗ hổng** (start quá lớn). Đây là kiểm tra mạnh hơn chỉ khẳng định số lượng partition bằng `gridSize`.
+Checking `start == cursor` simultaneously catches both **overlaps** (`start` too small) and **gaps** (`start` too large). This is stronger than merely asserting the partition count equals `gridSize`.
 
-### 7.2. Kiểm tra từ bảng manifest khoảng
+### 7.2. Validating From a Range Manifest Table
 
-Nếu kế hoạch partition được lưu vào một bảng/staging ví dụ `planned_partition(run_id, partition_name, start_id, end_exclusive)`, có thể chạy truy vấn đối chiếu **trước khi** mở các worker:
+If the partition plan is persisted in a staging/manifest table such as `planned_partition(run_id, partition_name, start_id, end_exclusive)`, you can run reconciliation queries **before** launching workers:
 
 ```sql
--- Trả về các cặp khoảng chồng lấn, theo cùng một run_id.
+-- Return overlapping range pairs for the same run_id.
 SELECT a.partition_name AS partition_a,
        b.partition_name AS partition_b
 FROM planned_partition a
@@ -338,7 +338,7 @@ JOIN planned_partition b
 WHERE a.run_id = :runId;
 ```
 
-Kết quả mong đợi là **0 dòng**. Với bảng đã sắp thứ tự, tiếp tục kiểm tra lỗ hổng:
+The expected result is **0 rows**. On the ordered table, next check for gaps:
 
 ```sql
 SELECT partition_name, start_id, end_exclusive,
@@ -350,27 +350,27 @@ WHERE run_id = :runId
 ORDER BY start_id, end_exclusive;
 ```
 
-Kiểm tra trong ứng dụng: các khoảng có `start_id < end_exclusive`; `start_id` của mỗi dòng sau bằng `previous_end`; biên đầu và cuối khớp miền mong muốn. Nếu dùng kiểu phân vùng theo file hoặc hash thì thay phép kiểm tra khoảng số bằng kiểm tra tính duy nhất của **resource identity** hoặc giá trị **owner(record)**.
+Verify in the application: every range satisfies `start_id < end_exclusive`; each subsequent row's `start_id` equals `previous_end`; and the first and last bounds match the target domain. For file or hash partitioning, replace numeric range checks with uniqueness checks on **resource identity** or the **owner(record)** mapping.
 
-### 7.3. Các trường hợp phải thử
+### 7.3. Required Test Cases
 
-Một bộ kiểm tra thuật toán nên bao gồm:
+An algorithm test suite should include:
 
-| Tập đầu vào | `gridSize` | Điều mong đợi |
+| Input Domain | `gridSize` | Expected Behavior |
 | --- | ---: | --- |
-| `[1, 10001)` | 4 | Bốn khoảng đủ 10.000 ID, không giao |
-| `[1, 11)` | 3 | Ba khoảng có kích thước 4, 3, 3 hoặc phân phối hợp lệ tương đương |
-| `[1, 4)` | 8 | Ba khoảng, mỗi khoảng có một ID |
-| `[-5, 5)` | 4 | Xử lý được ID âm và ranh giới 0 |
-| `[10, 11)` | 1 | Một khoảng duy nhất |
-| Miền rỗng | Bất kỳ | Từ chối hoặc xử lý rõ theo chính sách |
-| `gridSize <= 0` | 0/âm | Báo lỗi đầu vào |
+| `[1, 10001)` | 4 | Four ranges covering all 10,000 IDs, disjoint |
+| `[1, 11)` | 3 | Three ranges sized 4, 3, 3 or equivalent valid distribution |
+| `[1, 4)` | 8 | Three ranges, each containing one ID |
+| `[-5, 5)` | 4 | Handles negative IDs and the 0 boundary |
+| `[10, 11)` | 1 | A single range |
+| Empty domain | Any | Rejected or handled explicitly per policy |
+| `gridSize <= 0` | 0/negative | Raises invalid input error |
 
-Các phép thử cần kiểm tra **tập ID thực tế được phân công**, không chỉ số partition và tổng độ dài. Tổng độ dài các khoảng có thể bằng kích thước miền dù một đoạn bị xử lý hai lần và đoạn khác bị bỏ sót, vì vậy phải kiểm tra cả overlap và coverage.
+Tests must assert **the actual set of assigned IDs**, not just partition count and summed lengths. The sum of range lengths can equal the domain size even when one segment is processed twice and another is skipped, so you must test both overlap and coverage.
 
-## 8. Quan sát và đối soát sau khi chạy
+## 8. Post-Run Observability and Reconciliation
 
-Trong Spring Batch, một `JobExecution` sẽ có `StepExecution` cho manager và các worker như `workerStep:partition0`, `workerStep:partition1`. Có thể truy vấn metadata:
+In Spring Batch, a `JobExecution` has `StepExecution` entries for the manager and each worker such as `workerStep:partition0`, `workerStep:partition1`. You can query metadata:
 
 ```sql
 SELECT STEP_NAME, STATUS, READ_COUNT, WRITE_COUNT,
@@ -380,9 +380,9 @@ WHERE JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY STEP_NAME;
 ```
 
-Metadata cho biết công việc đã thực thi và số item đã được đọc/ghi theo từng worker, nhưng **không chứa phép chứng minh về ownership của từng bản ghi**. `READ_COUNT` hoặc `WRITE_COUNT` tăng bất thường là tín hiệu điều tra; số đếm bằng kỳ vọng không đủ chứng minh không có overlap nếu chồng lấn ở một đoạn được bù bằng bỏ sót đoạn khác.
+Metadata shows what executed and how many items each worker read/wrote, but **contains no proof of per-record ownership**. Unexpectedly high `READ_COUNT` or `WRITE_COUNT` is a signal to investigate; matching expected totals does not prove there was no overlap if duplication in one range was offset by missed items in another.
 
-Trong môi trường kiểm chứng, có thể ghi audit riêng `run_id, source_id, partition_name` (mỗi lần xử lý được ghi nhận) để tìm khóa có nhiều owner:
+In verification environments, you can write a dedicated audit log `run_id, source_id, partition_name` (recording each processing event) to detect keys with multiple owners:
 
 ```sql
 SELECT source_id,
@@ -393,71 +393,71 @@ GROUP BY source_id
 HAVING COUNT(DISTINCT partition_name) > 1;
 ```
 
-Audit cần gắn với **transaction và semantics xử lý** đã thống nhất; retry một chunk bị rollback có thể đọc lại item nhưng không nhất thiết là duplicate đã commit. Nếu muốn phát hiện mọi attempt, log attempt riêng với `StepExecutionId`/`partitionName` rồi phân biệt attempt và commit. Tránh ghi thông tin nhạy cảm của record vào log.
+Audit tracking must align with the agreed **transaction and processing semantics**; retrying a rolled-back chunk can re-read items without necessarily committing duplicates. If you want to detect every attempt, log attempts separately with `StepExecutionId`/`partitionName` and distinguish attempts from commits. Avoid logging sensitive record fields.
 
-Theo dõi thêm các chỉ số: số bản ghi đầu vào duy nhất, số bản ghi đích duy nhất, số bản ghi bị trùng ở staging, thời gian theo partition, số lần deadlock/lock wait, retry/skip và throughput theo worker. Nếu tăng song song khiến lock contention hoặc duplicate tăng, ưu tiên điều tra thuật toán chia partition trước khi nâng thread pool.
+Also monitor: unique input record count, unique target record count, duplicate staging counts, per-partition duration, deadlock/lock wait counts, retries/skips, and per-worker throughput. If scaling concurrency increases lock contention or duplicates, inspect the partitioning algorithm before increasing the thread pool.
 
-## 9. Ảnh hưởng tới retry, restart và tính nhất quán
+## 9. Impact on Retries, Restarts, and Consistency
 
-### 9.1. Restart không sửa được partition sai
+### 9.1. Restarts Do Not Fix Broken Partitions
 
-Nếu `partition0` và `partition1` vốn chồng lấn, restart sẽ không tự loại ranh giới trùng. Những partition đã hoàn thành thường không cần chạy lại trên cùng `JobInstance` theo cơ chế restart, nhưng phần dữ liệu bị xử lý hai lần từ lần chạy trước đã có thể ghi ra DB hoặc tác động hệ thống ngoài.
+If `partition0` and `partition1` originally overlapped, restarting will not eliminate the overlapping boundary. Partitions that already completed normally do not re-run on the same `JobInstance` during a restart, but records processed twice in the prior run may already have been written to the DB or triggered external side effects.
 
-Không tùy tiện sửa logic chia range rồi restart trong cùng `JobInstance` mà không đánh giá metadata cũ. Khi đã đổi `gridSize`, thuật toán chia, watermark, tên partition hay tập input, phải xác định cách xử lý các partition đã `COMPLETED` và dữ liệu đã ghi. Có thể cần lập một job sửa sai/reconciliation hoặc mở `JobInstance` mới với input đã chuẩn hóa.
+Do not arbitrarily modify range-splitting logic and restart within the same `JobInstance` without assessing existing metadata. Once you change `gridSize`, the splitting algorithm, watermark, partition names, or input set, you must decide how to handle already `COMPLETED` partitions and previously written data. You may need a corrective/reconciliation job or a new `JobInstance` with normalized inputs.
 
-### 9.2. Transaction không bảo đảm đúng một lần trên toàn job
+### 9.2. Transactions Do Not Guarantee Job-Wide Exactly-Once Semantics
 
-Mỗi worker/chunk có phạm vi transaction riêng. Hai partition cùng đọc một bản ghi có thể dẫn tới:
+Each worker/chunk has its own transaction scope. Two partitions reading the same record can lead to:
 
-- **Tranh chấp khóa:** cả hai update cùng row, làm tăng thời gian chờ hoặc deadlock.
-- **Lost update / double update:** hành vi phụ thuộc mức isolation, SQL và thứ tự commit; phép cộng không idempotent có thể bị áp dụng nhiều lần.
-- **Duplicate side effect:** gọi API hoặc phát message ngoài transaction không được Spring Batch metadata tự động khử trùng.
-- **Số liệu không khớp:** các worker đọc theo snapshot khác nhau; kết quả tổng hợp có thể lệch.
+- **Lock contention:** both update the same row, increasing wait times or deadlocks.
+- **Lost update / double update:** exact behavior depends on isolation level, SQL, and commit ordering; non-idempotent increments can be applied twice.
+- **Duplicate side effects:** API calls or messages outside the transaction are not automatically deduplicated by Spring Batch metadata.
+- **Mismatched metrics:** workers reading at different snapshots cause aggregate results to skew.
 
-Unique constraint ở DB, upsert, idempotency key, outbox và chính sách retry/skip là **lớp bảo vệ bổ sung**. Chúng không thay thế việc sửa thuật toán chia partition. Một lệnh upsert thành công chỉ chứng minh đích có trạng thái phù hợp, không chứng minh nguồn chỉ được xử lý bởi một worker.
+DB unique constraints, upserts, idempotency keys, outboxes, and retry/skip policies are **defense-in-depth layers**. They do not replace fixing the partitioning algorithm. A successful upsert proves the target reached a valid state—not that the source was processed by only one worker.
 
-### 9.3. Kế hoạch restart phải giữ nguyên bản sắc dữ liệu
+### 9.3. Restart Plans Must Preserve Data Identity
 
-Lưu ranh giới và cách ánh xạ partition theo các tham số **bất biến trong cùng một lần xử lý**: ví dụ `batchId`, snapshot watermark, version của thuật toán chia, miền khóa, thứ tự và tên partition. Với remote partitioning, truyền đúng các context đã chốt đến worker; không để từng node tự quét nguồn và tự suy lại ranh giới.
+Persist boundaries and partition mappings using parameters that are **immutable for a given run**: e.g., `batchId`, snapshot watermark, partitioning algorithm version, key domain, order, and partition names. With remote partitioning, transmit the exact pinned contexts to workers; never let individual nodes scan the source and recompute boundaries on their own.
 
-Khi đầu vào có thể thay đổi, cân nhắc snapshot/manifest cố định, staging có khóa run, hoặc cơ chế claim nguyên tử. Việc chọn công nghệ tùy mục tiêu nhất quán, chi phí storage và yêu cầu restart thực tế.
+When inputs can mutate, consider a fixed snapshot/manifest, run-keyed staging, or atomic claiming. The choice depends on consistency goals, storage cost, and real restart requirements.
 
-## 10. Quy trình sửa anti-pattern trong hệ thống đang vận hành
+## 10. Remediation Workflow in a Live System
 
-**Bước 1 — Xác định đơn vị ownership.** Đó là ID bản ghi, cặp `(tenantId, orderId)`, file/version, khoảng thời gian hay thông điệp? Cần diễn đạt bằng một khóa duy nhất đủ để xác định công việc phải xử lý đúng một lần.
+**Step 1 — Define the ownership unit.** Is it a record ID, a `(tenantId, orderId)` pair, a file/version, a time window, or a message? Express it as a unique key sufficient to identify work that must run exactly once.
 
-**Bước 2 — Thu thập kế hoạch partition đang chạy.** Lấy tên worker, cận lọc, SQL, job parameters, số partition và snapshot/version của input từ log hoặc manifest. Nếu cần, ghi riêng một bảng kế hoạch phục vụ đối chiếu.
+**Step 2 — Capture the active partition plan.** Pull worker names, filter bounds, SQL, job parameters, partition counts, and input snapshot/version from logs or manifests. If needed, persist a dedicated plan table for reconciliation.
 
-**Bước 3 — Kiểm tra overlap và gap.** Với khoảng số, dùng công thức ở mục 7. Với file, so trùng canonical URI và identity nội dung; với hash, kiểm chứng `owner(record)` là một hàm xác định duy nhất trên cùng một phiên bản cấu hình.
+**Step 3 — Check for overlaps and gaps.** For numeric ranges, apply the checks in Section 7. For files, compare canonical URIs and content identities; for hashes, verify `owner(record)` is a deterministic single-valued function under the same config version.
 
-**Bước 4 — Sửa tại nguồn sinh partition.** Áp dụng khoảng đầu đóng cuối mở, một mốc snapshot và ranh giới cố định; đưa cùng giới hạn vào `ExecutionContext`. Không chỉ thêm `DISTINCT`/upsert ở writer vì cách đó có thể che dấu lỗi điều phối và vẫn tốn tài nguyên.
+**Step 4 — Fix at the partition generator.** Enforce half-open intervals, a single snapshot point, and fixed bounds; pass identical limits into `ExecutionContext`. Do not merely slap `DISTINCT` or upsert onto the writer, as that masks coordination bugs and still wastes resources.
 
-**Bước 5 — Bổ sung kiểm tra fail fast.** Kiểm chứng các khoảng hoặc danh sách owner **trước khi** giao việc cho executor. Nếu không thể xác định owner tĩnh, dùng cơ chế claim động có transaction/locking rõ ràng.
+**Step 5 — Add fail-fast validation.** Verify ranges or owner assignments **before** dispatching work to the executor. If static ownership cannot be determined, use dynamic claiming with clear transactions/locking.
 
-**Bước 6 — Kiểm chứng dữ liệu và restart.** Chạy trên tập dữ liệu nhỏ có chứa chính các giá trị biên, so sánh output với baseline tuần tự, kiểm tra audit owner và lỗi gián đoạn. Thử restart với input giữ nguyên, rồi thử có thay đổi đầu vào để xác nhận chính sách bảo vệ phát hiện được thay đổi.
+**Step 6 — Verify data and restarts.** Run on a small dataset containing exact boundary values, compare output against a sequential baseline, check owner audits and interruption failures. Test restarting with identical inputs, then test with mutated inputs to confirm protective checks catch the drift.
 
-**Bước 7 — Đo hiệu năng sau khi đúng dữ liệu.** Tăng `gridSize` và pool theo số connection, CPU, network và disk thực tế; theo dõi contention. Sự cân bằng số lượng item giữa các partition không quan trọng bằng **đúng ownership, khả năng restart và throughput tổng thể**.
+**Step 7 — Measure performance after data is right.** Scale `gridSize` and pools based on actual connections, CPU, network, and disk; watch contention. Even item distribution across partitions matters less than **correct ownership, restartability, and overall throughput**.
 
-## 11. Checklist tự kiểm trước production
+## 11. Pre-Production Self-Check Checklist
 
-- [ ] Đơn vị dữ liệu cần xử lý đúng một lần đã có khóa/identity rõ ràng.
-- [ ] Mọi partition thuộc cùng miền/snapshot hoặc manifest đã chốt.
-- [ ] Các khoảng tuân theo cùng quy ước `[startInclusive, endExclusive)`.
-- [ ] Predicate của reader khớp với ranh giới mà `Partitioner` tạo.
-- [ ] Đã kiểm tra **không overlap** và **không gap** trước khi chạy.
-- [ ] Tên partition, miền ID và cơ chế gán file/bucket ổn định khi restart.
-- [ ] Thành phần có trạng thái riêng được tách qua `@StepScope` khi cần.
-- [ ] Writer có ràng buộc dữ liệu và chính sách idempotency/reconciliation phù hợp.
-- [ ] Có phép đối soát số item duy nhất và audit để điều tra duplicate.
-- [ ] Đã chạy thử với dữ liệu biên, dữ liệu biến động, lỗi worker và restart.
+- [ ] The data unit requiring exactly-once processing has an explicit key/identity.
+- [ ] All partitions belong to the same pinned domain/snapshot or manifest.
+- [ ] Ranges follow the same `[startInclusive, endExclusive)` convention.
+- [ ] Reader predicates match the boundaries generated by `Partitioner`.
+- [ ] **No overlaps** and **no gaps** are verified before execution.
+- [ ] Partition names, ID domains, and file/bucket assignments remain stable across restarts.
+- [ ] Stateful components are isolated via `@StepScope` where needed.
+- [ ] Writers enforce data constraints and appropriate idempotency/reconciliation policies.
+- [ ] Unique item reconciliation and duplicate-detection audits are in place.
+- [ ] Tested with boundary values, mutating data, worker failures, and restarts.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Partitioning giúp chạy song song hiệu quả khi **mỗi đơn vị dữ liệu có đúng một owner trong một kế hoạch xử lý**. Spring Batch quản lý các `StepExecution` và hỗ trợ điều phối/restart, còn việc chia đúng ranh giới nằm ở `Partitioner`, câu truy vấn reader và hợp đồng dữ liệu của ứng dụng. Với khoảng số, quy ước `[startInclusive, endExclusive)` cộng kiểm tra overlap/coverage là điểm bắt đầu đáng tin cậy. Với file, thời gian, hash hay nguồn động, cần định nghĩa identity và snapshot/claim tương đương.
+Partitioning enables effective parallel execution when **every data unit has exactly one owner within a processing plan**. Spring Batch manages `StepExecution` instances and coordinates execution/restarts, while defining accurate boundaries rests on `Partitioner`, reader queries, and the application's data contract. For numeric ranges, the `[startInclusive, endExclusive)` convention plus overlap/coverage validation is a reliable starting point. For files, time windows, hashes, or dynamic sources, define equivalent identities and snapshots/claims.
 
-Hãy sửa overlap trước khi tăng số worker: throughput tăng không có giá trị nếu dữ liệu bị xử lý lặp, bỏ sót hoặc khó khôi phục sau lỗi.
+Fix overlaps before adding more workers: higher throughput has no value if data is duplicated, skipped, or hard to recover after failure.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Spring Batch Reference — Scaling and Parallel Processing (Partitioning)](https://docs.spring.io/spring-batch/reference/scalability.html).
 - [Spring Batch 5.2 API — Partitioner](https://docs.spring.io/spring-batch/docs/5.2.6/api/org/springframework/batch/core/partition/support/Partitioner.html).

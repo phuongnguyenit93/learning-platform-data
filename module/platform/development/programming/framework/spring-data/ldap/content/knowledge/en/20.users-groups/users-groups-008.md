@@ -1,8 +1,8 @@
-# Đồng bộ thêm, xóa thành viên mà không làm mất thay đổi đồng thời
+# Synchronizing Member Additions and Removals Without Losing Concurrent Changes
 
-## 1. Bài toán: vì sao một lần cập nhật danh sách thành viên có thể xóa nhầm dữ liệu?
+## 1. The Problem: Why Can Updating a Membership List Accidentally Wipe Data?
 
-Giả sử nhóm LDAP `cn=developers,ou=groups,dc=example,dc=org` có ba thành viên:
+Suppose the LDAP group `cn=developers,ou=groups,dc=example,dc=org` has three members:
 
 ```ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -14,60 +14,60 @@ member: uid=an,ou=people,dc=example,dc=org
 member: uid=minh,ou=people,dc=example,dc=org
 ```
 
-Hai request đến gần như đồng thời:
+Two requests arrive nearly simultaneously:
 
-- Service A thêm Hoa vào nhóm.
-- Service B xóa An khỏi nhóm.
+- Service A adds Hoa to the group.
+- Service B removes An from the group.
 
-Nếu cả hai service đều đọc danh sách hiện tại, chỉnh một bản sao trong Java rồi ghi đè **toàn bộ** attribute `member`, một cập nhật có thể xóa thay đổi của cập nhật còn lại.
+If both services read the current list, mutate a copy in Java, and overwrite the **entire** `member` attribute, one update can silently erase the other's change.
 
 ```text
-Trạng thái ban đầu: {Linh, An, Minh}
+Initial state:     {Linh, An, Minh}
 
-Service A đọc:      {Linh, An, Minh}
-Service B đọc:      {Linh, An, Minh}
+Service A reads:   {Linh, An, Minh}
+Service B reads:   {Linh, An, Minh}
 
-A tính tập mới:     {Linh, An, Minh, Hoa}
-B tính tập mới:     {Linh, Minh}
+A computes new set:{Linh, An, Minh, Hoa}
+B computes new set:{Linh, Minh}
 
-A REPLACE member:   {Linh, An, Minh, Hoa}
-B REPLACE member:   {Linh, Minh}
+A REPLACE member:  {Linh, An, Minh, Hoa}
+B REPLACE member:  {Linh, Minh}
 
-Kết quả cuối:       {Linh, Minh}
-                    Hoa bị mất dù A đã ghi thành công.
+Final result:      {Linh, Minh}
+                   Hoa is lost even though A's write succeeded.
 ```
 
-Vấn đề không nằm ở việc LDAP không hỗ trợ cập nhật đồng thời. Vấn đề là **cách client gửi yêu cầu**: thay toàn bộ tập giá trị từ một snapshot có thể đã cũ.
+The issue is not that LDAP cannot handle concurrent updates. The issue is **how the client sends the request**: replacing the whole value set from a potentially stale snapshot.
 
-Trong module **SPRING_DATA_LDAP**, Spring Data LDAP repository/ODM và Spring LDAP `LdapTemplate` giúp ánh xạ entry, DN, `objectClass` và thao tác group membership. Với attribute đa trị như `member`, cần biểu diễn ý định theo từng giá trị:
+In the **SPRING_DATA_LDAP** module, Spring Data LDAP repositories/ODM and Spring LDAP's `LdapTemplate` handle entry mapping, DNs, `objectClass`, and group membership operations. For a multi-valued attribute like `member`, express intent per individual value:
 
-- Thêm một thành viên: LDAP `ADD_ATTRIBUTE` với đúng DN thành viên.
-- Xóa một thành viên: LDAP `REMOVE_ATTRIBUTE` với đúng DN thành viên.
-- Thay toàn bộ danh sách: `REPLACE_ATTRIBUTE` chỉ khi nghiệp vụ thực sự yêu cầu thay toàn bộ và có chiến lược đồng thời phù hợp.
+- Add one member: LDAP `ADD_ATTRIBUTE` with the exact member DN.
+- Remove one member: LDAP `REMOVE_ATTRIBUTE` with the exact member DN.
+- Replace the whole list: `REPLACE_ATTRIBUTE` only when business logic genuinely requires full replacement alongside an appropriate concurrency strategy.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích lost update khi đọc danh sách group rồi ghi đè toàn bộ.
-2. Phân biệt LDAP Modify `ADD`, `DELETE` và `REPLACE` trên một attribute đa trị.
-3. Gửi một hoặc nhiều `ModificationItem` qua `LdapTemplate.modifyAttributes`.
-4. Dùng `DirContextOperations.addAttributeValue` và `removeAttributeValue` để biểu diễn delta.
-5. Hiểu tính nguyên tử của một LDAP ModifyRequest và giới hạn của nó.
-6. Xử lý giá trị trùng, giá trị không tồn tại, retry sau timeout và thao tác đồng thời.
-7. Thiết kế idempotent sync, checkpoint, audit và reconciliation cho group membership.
-8. Kiểm thử nhiều writer cùng sửa một group trên directory test.
+1. Explain lost updates when reading a group list and overwriting it completely.
+2. Distinguish LDAP Modify `ADD`, `DELETE`, and `REPLACE` on a multi-valued attribute.
+3. Submit one or more `ModificationItem` entries via `LdapTemplate.modifyAttributes`.
+4. Use `DirContextOperations.addAttributeValue` and `removeAttributeValue` to express deltas.
+5. Understand the atomicity of a single LDAP `ModifyRequest` and its limits.
+6. Handle duplicate values, missing values, retries after timeouts, and concurrent operations.
+7. Design idempotent sync, checkpointing, auditing, and reconciliation for group membership.
+8. Test multiple concurrent writers modifying a group against a test directory.
 
-## 2. LDAP group membership là attribute đa trị
+## 2. LDAP Group Membership Is a Multi-Valued Attribute
 
-Một nhóm LDAP thường biểu diễn thành viên bằng một attribute chứa nhiều giá trị:
+An LDAP group typically represents members using a single attribute containing multiple values:
 
-- `groupOfNames` thường dùng attribute `member` chứa DN đầy đủ của từng thành viên.
-- `groupOfUniqueNames` dùng `uniqueMember`; giá trị có cú pháp riêng theo schema.
-- Active Directory thường dùng `member` là linked attribute cho group; còn có quy tắc riêng như primary group và range retrieval.
-- Directory hoặc ứng dụng có thể dùng schema nhóm khác; không giả định mọi group đều có cùng objectClass/attribute.
+- `groupOfNames` normally uses the `member` attribute holding the full DN of each member.
+- `groupOfUniqueNames` uses `uniqueMember`; values follow its schema-specific syntax.
+- Active Directory normally uses `member` as a linked attribute for groups, alongside vendor-specific rules such as primary groups and range retrieval.
+- Directories or applications may use other group schemas; never assume every group shares the same `objectClass` or attribute.
 
-Ví dụ `groupOfNames`:
+Example `groupOfNames`:
 
 ```ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -78,30 +78,30 @@ member: uid=linh,ou=people,dc=example,dc=org
 member: uid=an,ou=people,dc=example,dc=org
 ```
 
-Ở đây `member` là **một attribute với hai giá trị**, không phải hai attribute cùng tên trong một map thông thường. Mỗi giá trị là một DN đầy đủ, có thể phải escape theo RFC 4514 khi xây dựng.
+Here `member` is **one attribute with two values**, not two identically named keys in an ordinary map. Each value is a full DN, which may require escaping per RFC 4514 when constructed.
 
-### 2.1. Group schema có ràng buộc riêng
+### 2.1. Group Schemas Have Their Own Constraints
 
-| Object class | Attribute thành viên | Ghi chú |
+| Object class | Membership attribute | Notes |
 | --- | --- | --- |
-| `groupOfNames` | `member` | Theo schema phổ biến, `member` là MUST và phải có ít nhất một giá trị. |
-| `groupOfUniqueNames` | `uniqueMember` | Dùng unique member DN syntax; cần tuân thủ schema tương ứng. |
-| `posixGroup` | `memberUid` | Thường chứa UID dạng chuỗi, không phải DN đầy đủ. |
-| Active Directory group | `member` | Linked attribute; có các quy tắc riêng theo scope/type và primary group. |
+| `groupOfNames` | `member` | Under the common schema, `member` is MUST and must have at least one value. |
+| `groupOfUniqueNames` | `uniqueMember` | Uses unique member DN syntax; follow the corresponding schema. |
+| `posixGroup` | `memberUid` | Typically holds string UIDs, not full DNs. |
+| Active Directory group | `member` | Linked attribute; subject to scope/type and primary-group rules. |
 
-Ví dụ trong bài dùng `groupOfNames` và DN đầy đủ. Nếu xóa thành viên cuối cùng, server có thể từ chối vì vi phạm `MUST`/schema. Muốn nhóm rỗng, cần chọn object class hoặc mô hình dữ liệu phù hợp đã được quản trị directory phê duyệt; không tắt schema check chỉ để thao tác thành công.
+Examples in this lesson use `groupOfNames` and full DNs. Removing the last member can be rejected by the server for violating `MUST`/schema. If empty groups are needed, choose an object class or data model approved by directory administrators; never disable schema checks just to make an operation succeed.
 
-## 3. Ba phép sửa LDAP khác nhau
+## 3. Three Distinct LDAP Modification Operations
 
-RFC 4511 định nghĩa ModifyRequest với danh sách các thay đổi, mỗi thay đổi có operation và một attribute:
+RFC 4511 defines `ModifyRequest` with a sequence of modifications, each specifying an operation and an attribute:
 
-| JNDI constant | LDAP operation | Ý nghĩa với attribute đa trị |
+| JNDI constant | LDAP operation | Meaning for a multi-valued attribute |
 | --- | --- | --- |
-| `DirContext.ADD_ATTRIBUTE` | `add` | Thêm các giá trị chỉ định; tạo attribute nếu chưa có. |
-| `DirContext.REMOVE_ATTRIBUTE` | `delete` | Xóa các giá trị chỉ định; nếu không nêu giá trị thì xóa toàn attribute. |
-| `DirContext.REPLACE_ATTRIBUTE` | `replace` | Thay toàn bộ tập giá trị hiện có bằng tập mới. |
+| `DirContext.ADD_ATTRIBUTE` | `add` | Adds the specified values; creates the attribute if absent. |
+| `DirContext.REMOVE_ATTRIBUTE` | `delete` | Removes the specified values; if no values are given, deletes the entire attribute. |
+| `DirContext.REPLACE_ATTRIBUTE` | `replace` | Replaces the entire existing value set with the new set. |
 
-Ví dụ trước có `member={Linh, An, Minh}`:
+Given the earlier example with `member={Linh, An, Minh}`:
 
 ```text
 ADD member=Hoa
@@ -114,12 +114,12 @@ REPLACE member={Linh, Minh}
   => {Linh, Minh}
 ```
 
-Kết quả của ADD/REMOVE chỉ tác động tới **giá trị được chỉ định**; các giá trị khác tiếp tục được giữ. Đây là điều làm chúng phù hợp cho thao tác thêm/xóa một thành viên giữa nhiều writer.
+ADD/REMOVE affects only the **specified value**; all other values remain untouched. This is what makes them suitable for adding or removing individual members across multiple writers.
 
-### 3.1. ADD không phải REPLACE
+### 3.1. ADD Is Not REPLACE
 
 ```java
-// Chỉ thêm một thành viên; giữ mọi member khác.
+// Add only one member; preserve all other members.
 ModificationItem addHoa = new ModificationItem(
     DirContext.ADD_ATTRIBUTE,
     new BasicAttribute("member", hoaDn.toString())
@@ -128,19 +128,19 @@ ModificationItem addHoa = new ModificationItem(
 ldapTemplate.modifyAttributes(groupDn, new ModificationItem[] {addHoa});
 ```
 
-Không viết:
+Do not write:
 
 ```java
-// RỦI RO: thay toàn bộ membership bằng snapshot trong Java.
+// RISKY: replaces the entire membership from an in-memory Java snapshot.
 ModificationItem replaceMembers = new ModificationItem(
     DirContext.REPLACE_ATTRIBUTE,
     new BasicAttribute("member", allMembersFromEarlierSearch)
 );
 ```
 
-Nếu một actor khác thêm một DN sau khi snapshot được đọc, `REPLACE_ATTRIBUTE` có thể xóa DN đó khỏi tập.
+If another actor added a DN after the snapshot was read, `REPLACE_ATTRIBUTE` will wipe that DN from the set.
 
-### 3.2. REMOVE một giá trị không phải xóa cả attribute
+### 3.2. REMOVING One Value Is Not Deleting the Whole Attribute
 
 ```java
 ModificationItem removeAn = new ModificationItem(
@@ -149,48 +149,48 @@ ModificationItem removeAn = new ModificationItem(
 );
 ```
 
-Khi `BasicAttribute` có đúng một giá trị, ý định là xóa **giá trị đó** khỏi `member`. Nếu tạo `BasicAttribute("member")` không có value, LDAP delete operation có thể xóa **toàn bộ attribute**; đây không phải cách an toàn để xóa một thành viên cụ thể.
+When `BasicAttribute` contains a specific value, the intent is to delete **only that value** from `member`. If you create `BasicAttribute("member")` with no value, an LDAP delete operation can delete **the entire attribute**—which is never a safe way to remove one specific member.
 
-## 4. Tại sao ADD/REMOVE theo giá trị giảm lost update?
+## 4. Why Value-Level ADD/REMOVE Prevents Lost Updates
 
-Quay lại hai request đồng thời:
+Revisiting the two concurrent requests:
 
 ```text
-Trạng thái ban đầu: {Linh, An, Minh}
+Initial state: {Linh, An, Minh}
 
 A: ADD member=Hoa
 B: REMOVE member=An
 
-Server áp dụng A rồi B:
+Server applies A then B:
   {Linh, An, Minh}
   -> {Linh, An, Minh, Hoa}
   -> {Linh, Minh, Hoa}
 
-Server áp dụng B rồi A:
+Server applies B then A:
   {Linh, An, Minh}
   -> {Linh, Minh}
   -> {Linh, Minh, Hoa}
 
-Kết quả cuối trong cả hai thứ tự:
+Final result in either order:
   {Linh, Minh, Hoa}
 ```
 
-Vì hai request tác động lên **hai giá trị khác nhau** của cùng attribute, ADD Hoa không thay thế tập member và REMOVE An không đụng đến Hoa. Server xử lý mỗi ModifyRequest như một thao tác nguyên tử trên entry.
+Because the two requests act on **two distinct values** of the same attribute, ADD Hoa does not replace the member set and REMOVE An does not touch Hoa. The server processes each `ModifyRequest` as an atomic operation on the entry.
 
-Đây là ưu điểm chính của **delta update**:
+These are the main benefits of **delta updates**:
 
-- Không cần đọc toàn bộ tập thành viên trước khi thêm/xóa một DN.
-- Không gửi lại các giá trị mà request không sở hữu.
-- Giảm khả năng một writer ghi đè thay đổi khác.
-- Ít dữ liệu hơn khi group có nhiều member.
+- No need to read the entire member set before adding/removing one DN.
+- Never resend values that the request does not own.
+- Reduces the chance of one writer overwriting another's change.
+- Less data transferred when groups have many members.
 
-**Giới hạn:** nếu hai writer cùng ADD hoặc một writer ADD trong khi writer kia REMOVE **cùng một DN**, kết quả cuối phụ thuộc thứ tự xử lý. Delta update không tự quyết định nghiệp vụ nào thắng.
+**Limitation:** if two writers both ADD, or one writer ADDs while another REMOVEs **the exact same DN**, the final state depends on execution order. Delta updates alone do not decide which business intent wins.
 
-## 5. Tính nguyên tử của một LDAP ModifyRequest
+## 5. Atomicity of a Single LDAP ModifyRequest
 
-RFC 4511 quy định danh sách modifications trong **một ModifyRequest** được server thực hiện theo thứ tự liệt kê và như **một thao tác nguyên tử**. Nếu server trả response thành công, các thay đổi trong request đã hoàn tất; nếu nhận response lỗi, client có thể kỳ vọng không có phần nào của request được áp dụng.
+RFC 4511 specifies that the list of modifications in **one `ModifyRequest`** is applied by the server in order and as **one atomic operation**. If the server returns success, all changes in the request succeeded; if an error is returned, the client can expect no partial changes were applied.
 
-Ví dụ cần thay thành viên cũ bằng thành viên mới trong **cùng một group entry**:
+For example, replacing an old member with a new member in **the same group entry**:
 
 ```java
 ModificationItem[] replaceOneMember = {
@@ -207,37 +207,37 @@ ModificationItem[] replaceOneMember = {
 ldapTemplate.modifyAttributes(groupDn, replaceOneMember);
 ```
 
-Hai thay đổi nằm trong một ModifyRequest tới cùng DN group. Server áp dụng theo thứ tự: gỡ DN cũ rồi thêm DN mới; kết quả phải thỏa schema của group.
+Both changes live in one `ModifyRequest` targeting the same group DN. The server applies them in order: removing the old DN and then adding the new DN; the resulting entry must satisfy the group's schema.
 
-### 5.1. Atomicity có phạm vi một entry và một request
+### 5.1. Atomicity Is Scoped to One Entry and One Request
 
-Không suy rộng atomicity thành:
+Do not overgeneralize atomicity to:
 
-- Một request HTTP chứa nhiều LDAP group.
-- Một vòng lặp gọi `modifyAttributes` nhiều lần.
-- Cập nhật LDAP group và SQL database.
-- Cập nhật LDAP và publish Kafka.
-- Nhiều directory server/naming context.
+- An HTTP request spanning multiple LDAP groups.
+- A loop calling `modifyAttributes` multiple times.
+- Updating an LDAP group and an SQL database.
+- Updating LDAP and publishing to Kafka.
+- Multiple directory servers or naming contexts.
 
-Nếu service cập nhật 20 group, request thứ 13 có thể thất bại sau khi 12 group đầu đã được sửa. Cần thiết kế workflow có checkpoint, retry, idempotency và reconciliation.
+If a service updates 20 groups, the 13th request can fail after the first 12 groups were already updated. Design workflows with checkpoints, retries, idempotency, and reconciliation.
 
-### 5.2. Không nhận response sau khi gửi request: trạng thái chưa xác định
+### 5.2. Missing Response After Sending Request: Indeterminate Outcome
 
-Nếu TCP bị ngắt hoặc timeout sau khi client gửi ModifyRequest nhưng trước khi nhận ModifyResponse, client **không thể biết** server đã áp dụng hay chưa. RFC 4511 nêu rõ trạng thái không thể xác định khi ModifyResponse không nhận được.
+If TCP drops or times out after the client sends `ModifyRequest` but before receiving `ModifyResponse`, the client **cannot know** whether the server applied it. RFC 4511 explicitly notes the state is indeterminate when `ModifyResponse` is not received.
 
-Không retry một cách mù quáng:
+Never retry blindly:
 
-- ADD có thể trả `attributeOrValueExists` nếu request trước đã thành công.
-- REMOVE có thể trả `noSuchAttribute` nếu giá trị đã bị xóa.
-- Một thao tác khác cùng DN có thể đã xảy ra sau request đầu tiên.
+- ADD may return `attributeOrValueExists` if the previous request succeeded.
+- REMOVE may return `noSuchAttribute` if the value was already deleted.
+- Another operation on the same DN might have occurred after the first request.
 
-Hãy đọc lại trạng thái hiện tại và so với **ý định cuối** trước khi quyết định gửi lại delta.
+Re-read the current state and compare against the **latest desired intent** before deciding whether to resend the delta.
 
-## 6. Cách 1: dùng ModificationItem trực tiếp
+## 6. Approach 1: Using ModificationItem Directly
 
-Đây là cách thể hiện ý định rõ nhất khi chỉ thêm/xóa một member.
+This expresses intent most clearly when adding or removing a single member.
 
-### 6.1. Helper dựng DN an toàn
+### 6.1. Safe DN Helper
 
 ```java
 import javax.naming.Name;
@@ -256,9 +256,9 @@ static Name groupDn(String cn) {
 }
 ```
 
-`ContextSource.base` được giả định là `dc=example,dc=org`, nên các `Name` trên là DN tương đối. Không nối chuỗi DN bằng input thô vì UID/CN có thể chứa dấu phẩy, dấu cộng hoặc ký tự cần escape theo RFC 4514.
+`ContextSource.base` is assumed to be `dc=example,dc=org`, so these `Name` instances are relative DNs. Never concatenate raw input into DN strings because UIDs/CNs may contain commas, plus signs, or characters requiring escaping per RFC 4514.
 
-### 6.2. Thêm một member
+### 6.2. Adding One Member
 
 ```java
 import javax.naming.Name;
@@ -277,9 +277,9 @@ void addMember(LdapTemplate ldap, Name groupDn, Name memberDn) {
 }
 ```
 
-Phép sửa này không cần `lookup` membership trước. LDAP server tự xử lý việc thêm giá trị vào tập hiện tại của entry group.
+This modification does not require an advance `lookup` of existing membership. The LDAP server itself handles adding the value to the group entry's current set.
 
-### 6.3. Xóa một member
+### 6.3. Removing One Member
 
 ```java
 void removeMember(LdapTemplate ldap, Name groupDn, Name memberDn) {
@@ -292,9 +292,9 @@ void removeMember(LdapTemplate ldap, Name groupDn, Name memberDn) {
 }
 ```
 
-Nếu group schema yêu cầu ít nhất một member, xóa thành viên cuối cùng có thể bị từ chối. Service cần xác định policy trước khi gọi thao tác, hoặc dùng group model cho phép tập rỗng.
+If the group schema requires at least one member, deleting the last member may be rejected. Services should check policy before invoking the operation, or use a group model that allows empty sets.
 
-### 6.4. Gộp nhiều thay đổi trên cùng group
+### 6.4. Combining Multiple Changes on the Same Group
 
 ```java
 ModificationItem[] changes = {
@@ -311,11 +311,11 @@ ModificationItem[] changes = {
 ldapTemplate.modifyAttributes(groupDn, changes);
 ```
 
-Đây là một request sửa **một entry group**. Hai thay đổi được xử lý theo thứ tự đã khai báo. Nếu request thất bại vì schema/ACL, server không áp dụng một nửa request rồi giữ nửa còn lại.
+This is a single request modifying **one group entry**. The two changes run in declared order. If the request fails due to schema/ACLs, the server will not apply half the request and keep the other half.
 
-## 7. Cách 2: dùng DirContextOperations để theo dõi delta
+## 7. Approach 2: Using DirContextOperations for Delta Tracking
 
-Spring LDAP cung cấp `DirContextOperations` và `DirContextAdapter` với các API:
+Spring LDAP provides `DirContextOperations` and `DirContextAdapter` with APIs:
 
 - `addAttributeValue(attributeName, value)`.
 - `removeAttributeValue(attributeName, value)`.
@@ -323,9 +323,9 @@ Spring LDAP cung cấp `DirContextOperations` và `DirContextAdapter` với các
 - `getModificationItems()`.
 - `LdapTemplate.modifyAttributes(context)`.
 
-Đối với attribute đa trị, `addAttributeValue`/`removeAttributeValue` thể hiện thay đổi theo giá trị. Trái lại, `setAttributeValues` thể hiện ý định đặt lại **toàn bộ tập**.
+For multi-valued attributes, `addAttributeValue`/`removeAttributeValue` express per-value changes. Conversely, `setAttributeValues` expresses resetting **the entire value set**.
 
-### 7.1. Thêm thành viên bằng context đã lookup
+### 7.1. Adding a Member with a Looked-Up Context
 
 ```java
 import javax.naming.Name;
@@ -338,7 +338,7 @@ void addMemberWithContext(
     DirContextOperations group = ldap.lookupContext(groupDn);
     group.addAttributeValue("member", memberDn.toString());
 
-    // Xem delta trước khi ghi; không log giá trị DN nhạy cảm.
+    // Inspect delta before writing; do not log sensitive DN values.
     var modifications = group.getModificationItems();
     if (modifications.length > 0) {
         ldap.modifyAttributes(group);
@@ -346,9 +346,9 @@ void addMemberWithContext(
 }
 ```
 
-`lookupContext` trả context đã được khởi tạo từ entry hiện có trong update mode theo cấu hình mặc định Spring LDAP. `modifyAttributes(group)` lấy DN và các `ModificationItem` từ context.
+`lookupContext` returns a context initialized from the existing entry in update mode under Spring LDAP's default configuration. `modifyAttributes(group)` extracts the DN and `ModificationItem` array from the context.
 
-### 7.2. Xóa thành viên bằng context
+### 7.2. Removing a Member with Context
 
 ```java
 void removeMemberWithContext(
@@ -364,65 +364,65 @@ void removeMemberWithContext(
 }
 ```
 
-Không gọi `group.update()` để “commit”. `DirContextAdapter.update()` cập nhật snapshot nội bộ và có thể xóa pending modifications; nó không gửi LDAP ModifyRequest. Phải gọi `ldap.modifyAttributes(group)` để ghi.
+Do not call `group.update()` to "commit". `DirContextAdapter.update()` updates the internal snapshot and can clear pending modifications; it does not send an LDAP `ModifyRequest`. You must call `ldap.modifyAttributes(group)` to persist changes.
 
-### 7.3. Khi nào context delta vẫn có thể gặp lost update?
+### 7.3. When Can Context Deltas Still Suffer Lost Updates?
 
-Dirty tracking chỉ tốt nếu adapter gửi delta theo từng giá trị. Nếu service:
+Dirty tracking only helps if the adapter emits per-value deltas. If a service:
 
-1. Lookup toàn bộ `member`.
-2. Chỉnh danh sách trong Java.
-3. Gọi `setAttributeValues("member", fullList)`.
+1. Looks up all `member` values.
+2. Edits the list in Java.
+3. Calls `setAttributeValues("member", fullList)`.
 
-thì vẫn là REPLACE toàn tập và vẫn có lost update.
+that is still a full-set REPLACE and still vulnerable to lost updates.
 
-Ngay cả khi dùng `addAttributeValue`/`removeAttributeValue`, context snapshot có thể cũ và kết quả tính delta có thể gặp cạnh tranh trên **cùng một giá trị**. Nếu yêu cầu là “chỉ sửa khi trạng thái entry vẫn đúng version tôi đã đọc”, cần cơ chế conditional update/assertion nếu server hỗ trợ; dirty tracking tự nó không phải optimistic locking.
+Even with `addAttributeValue`/`removeAttributeValue`, the context snapshot can be stale and delta calculation can race on **the exact same value**. If the requirement is "modify only if the entry still matches the version I read", use conditional updates/assertions where supported by the server; dirty tracking by itself is not optimistic locking.
 
-### 7.4. Khi attribute không được lookup trả về
+### 7.4. When the Attribute Was Not Returned by Lookup
 
-Nếu ACL/projection không trả `member`, adapter không biết tập giá trị gốc. Khi đó `removeAttributeValue` có thể không tạo delta vì giá trị không hiện diện trong snapshot. Nếu chỉ cần gỡ đúng một DN và account có quyền Modify, gửi `ModificationItem(REMOVE_ATTRIBUTE, ...)` trực tiếp có thể phù hợp hơn.
+If ACLs or projections omit `member`, the adapter does not know the original value set. In that case, `removeAttributeValue` may fail to generate a delta because the value is absent from the snapshot. When you only need to remove one specific DN and the account has Modify rights, sending `ModificationItem(REMOVE_ATTRIBUTE, ...)` directly can be more reliable.
 
-Đừng suy ra attribute không tồn tại trên server chỉ vì `getStringAttributes("member")` trả null; có thể bind account không có quyền đọc hoặc query không yêu cầu attribute đó.
+Never infer that an attribute does not exist on the server just because `getStringAttributes("member")` returns null; the bind account might lack read permissions or the query might not have requested that attribute.
 
-## 8. Lỗi trùng và thiếu giá trị
+## 8. Duplicate and Missing Value Errors
 
-LDAP server kiểm tra giá trị theo equality matching rule của attribute.
+The LDAP server validates values using the attribute's equality matching rule.
 
-| Thao tác | Trạng thái hiện tại | Kết quả thường gặp |
+| Operation | Current state | Common outcome |
 | --- | --- | --- |
-| ADD `member=DN-A` | DN-A đã có | `attributeOrValueExists` (LDAP result code 20). |
-| ADD `member=DN-A` | DN-A chưa có | Thêm thành công nếu schema/ACL cho phép. |
-| REMOVE `member=DN-A` | DN-A không có | `noSuchAttribute` (LDAP result code 16). |
-| REMOVE `member=DN-A` | DN-A có và không vi phạm schema | Gỡ giá trị. |
-| REMOVE attribute không chỉ định value | Attribute tồn tại | Xóa toàn attribute; rất nguy hiểm nếu ý định chỉ gỡ một member. |
+| ADD `member=DN-A` | DN-A already present | `attributeOrValueExists` (LDAP result code 20). |
+| ADD `member=DN-A` | DN-A absent | Added successfully if schema/ACLs allow. |
+| REMOVE `member=DN-A` | DN-A absent | `noSuchAttribute` (LDAP result code 16). |
+| REMOVE `member=DN-A` | DN-A present and schema permits | Value removed. |
+| REMOVE attribute without specifying a value | Attribute exists | Deletes the entire attribute; very dangerous if intending to remove only one member. |
 
-### 8.1. Equality matching rule quan trọng
+### 8.1. Equality Matching Rules Matter
 
-LDAP không so sánh mọi giá trị như Java `String.equals`. Matching rule do schema quyết định:
+LDAP does not compare every value with Java's `String.equals`. Matching rules are governed by the schema:
 
-- Có attribute so sánh không phân biệt hoa/thường.
-- DN-valued attribute được so sánh theo quy tắc DN matching.
-- Một số attribute dùng binary/octet-string hoặc matching rule riêng.
+- Some attributes compare case-insensitively.
+- DN-valued attributes follow DN matching rules.
+- Some attributes use binary/octet-string or custom matching rules.
 
-Không tự lowercase DN hoặc UID rồi kết luận chúng tương đương. Hãy dựng DN qua `LdapNameBuilder` và để server thực thi matching rule.
+Do not manually lowercase DNs or UIDs and assume equivalence. Build DNs with `LdapNameBuilder` and let the server enforce matching rules.
 
-### 8.2. Đặt nghĩa cho “đảm bảo có mặt” và “đảm bảo vắng mặt”
+### 8.2. Semantics for "Ensure Present" vs. "Ensure Absent"
 
-Hai API business có thể là:
+Two business APIs might be:
 
-- `ensureMember(group, user)`: sau khi hoàn tất, giá trị DN user phải có trong attribute.
-- `ensureNotMember(group, user)`: sau khi hoàn tất, giá trị DN user phải không còn.
+- `ensureMember(group, user)`: after completion, the user's DN value must be in the attribute.
+- `ensureNotMember(group, user)`: after completion, the user's DN value must be absent.
 
-Chúng khác với lệnh thấp tầng:
+These differ from low-level commands:
 
-- `addMember`: yêu cầu ADD; nếu đã tồn tại, server có thể trả code 20.
-- `removeMember`: yêu cầu REMOVE; nếu không tồn tại, server có thể trả code 16.
+- `addMember`: issues ADD; if already present, the server may return code 20.
+- `removeMember`: issues REMOVE; if absent, the server may return code 16.
 
-Một service có thể coi hai result code đó là **trạng thái mong muốn đã đạt**, nhưng chỉ khi đã kiểm tra chính xác operation, DN, attribute, giá trị và policy. Không catch chung mọi lỗi rồi coi là idempotent success.
+A service may treat those two result codes as **desired state already achieved**, but only after verifying the exact operation, DN, attribute, value, and policy. Never catch all errors broadly and treat them as idempotent success.
 
-## 9. Retry và idempotency khi kết nối bị ngắt
+## 9. Retries and Idempotency When Connections Drop
 
-### 9.1. Tình huống response bị mất
+### 9.1. Lost Response Scenario
 
 ```text
 Client                         LDAP server
@@ -433,32 +433,32 @@ Client                         LDAP server
   |                         Commit entry
   |<--- ModifyResponse success ----X  Network lost
   |
-  | Client timeout: không biết đã ghi?
+  | Client timeout: unsure whether write succeeded?
 ```
 
-Nếu retry ADD ngay:
+If you immediately retry ADD:
 
-- Nếu request trước chưa tới server: retry có thể thêm Hoa.
-- Nếu request trước đã thành công: retry có thể trả `attributeOrValueExists`.
-- Nếu một actor đã gỡ Hoa giữa hai lần: retry có thể thêm Hoa trở lại, trái với ý định mới nhất.
+- If the earlier request never reached the server: retrying adds Hoa.
+- If the earlier request succeeded: retrying may return `attributeOrValueExists`.
+- If another actor removed Hoa in between: retrying could re-add Hoa, violating the latest intent.
 
-### 9.2. Quy trình reconcile trước khi retry
+### 9.2. Reconciliation Workflow Before Retrying
 
 ```text
-1. Nhận timeout / CommunicationException.
-2. Không advance sync checkpoint.
-3. Đọc lại group membership bằng một connection mới.
-4. So sánh trạng thái hiện tại với desired state và source version.
-5. Nếu đã đúng: đánh dấu event đã áp dụng.
-6. Nếu chưa đúng và event vẫn còn hợp lệ: gửi delta tương ứng.
-7. Nếu có event mới hơn: áp dụng thứ tự nghiệp vụ hoặc đưa vào reconciliation.
+1. Receive timeout / CommunicationException.
+2. Do not advance the sync checkpoint.
+3. Re-read group membership over a fresh connection.
+4. Compare current state against desired state and source version.
+5. If already matching: mark event as applied.
+6. If not yet matching and event is still valid: send the corresponding delta.
+7. If a newer event exists: apply business ordering or route to reconciliation.
 ```
 
-Ví dụ, một event cũ yêu cầu ADD Hoa nhưng sau đó có event mới hơn yêu cầu REMOVE Hoa. Consumer không được retry event cũ sau khi đã xử lý event mới hơn.
+For instance, an older event requests ADD Hoa, followed by a newer event requesting REMOVE Hoa. The consumer must not retry the older event after already processing the newer event.
 
-### 9.3. Idempotency key cho event
+### 9.3. Event Idempotency Keys
 
-Event sync có thể mang:
+A sync event may carry:
 
 ```json
 {
@@ -470,13 +470,13 @@ Event sync có thể mang:
 }
 ```
 
-Đây là **schema event do ứng dụng định nghĩa**, không phải format LDAP. Consumer nên lưu event đã xử lý hoặc source version để không áp dụng lặp theo thứ tự sai. Không dùng DN làm idempotency key duy nhất nếu DN có thể thay đổi khi user rename/move.
+This is an **application-defined event schema**, not an LDAP format. Consumers should persist processed event IDs or source versions to avoid out-of-order replays. Never use a DN as the sole idempotency key if DNs can change on user rename/move.
 
-## 10. Hai writer cùng sửa một member: nghiệp vụ quyết định kết quả
+## 10. Two Writers Modifying the Same Member: Business Rules Decide the Winner
 
-ADD/REMOVE theo value giảm lost update giữa các member khác nhau. Nhưng khi cùng một giá trị bị sửa đồng thời:
+Value-level ADD/REMOVE eliminates lost updates between *different* members. When the *same* value is modified concurrently:
 
-### 10.1. Hai request ADD cùng DN
+### 10.1. Two Requests ADDing the Same DN
 
 ```text
 Initial: {Linh, An}
@@ -484,42 +484,42 @@ Initial: {Linh, An}
 A: ADD Hoa
 B: ADD Hoa
 
-Một request được xử lý trước -> thành công.
-Request sau -> thường attributeOrValueExists.
+First request processed -> succeeds.
+Second request -> typically attributeOrValueExists.
 
 Final: {Linh, An, Hoa}
 ```
 
-Nếu mục tiêu là ensure-present, service có thể coi duplicate là đã đạt desired state sau khi xác minh. Nếu event biểu diễn “mỗi lần thêm” có audit riêng, vẫn phải lưu nhận biết event dù membership không đổi.
+If the goal is ensure-present, the service can treat the duplicate error as desired state reached after verification. If each "add event" requires separate auditing, still record the event acknowledgement even though membership did not change.
 
-### 10.2. Một request ADD và một request REMOVE cùng DN
+### 10.2. One ADD Request and One REMOVE Request on the Same DN
 
 ```text
 Initial: {Linh, An}
 
-Thứ tự 1: ADD Hoa -> REMOVE Hoa
+Order 1: ADD Hoa -> REMOVE Hoa
 Final: {Linh, An}
 
-Thứ tự 2: REMOVE Hoa -> ADD Hoa
+Order 2: REMOVE Hoa -> ADD Hoa
 Final: {Linh, An, Hoa}
 ```
 
-Kết quả phụ thuộc thứ tự server xử lý. LDAP không biết business rule như “lệnh của quản trị viên ưu tiên”, “event có timestamp mới hơn thắng” hoặc “deny membership luôn thắng”.
+The outcome depends on server processing order. LDAP has no awareness of business rules like "admin commands take precedence", "newer event timestamp wins", or "deny membership always wins".
 
-Nếu nghiệp vụ cần xác định ai thắng:
+If business rules must determine who wins:
 
-- Serialize các lệnh theo `groupStableId` ở một tầng điều phối có tính nhất quán.
-- Dùng source sequence/version và loại bỏ event cũ.
-- Lưu membership desired state ở một nguồn authoritative và reconcile.
-- Hoặc dùng conditional update/assertion control nếu server hỗ trợ.
+- Serialize commands per `groupStableId` in a consistent orchestration layer.
+- Use source sequence/version numbers and discard stale events.
+- Store authoritative desired membership state centrally and reconcile.
+- Or use conditional updates/assertion control if supported by the server.
 
-Không thể giải quyết xung đột nghiệp vụ chỉ bằng cách chọn ADD thay cho REPLACE.
+You cannot resolve conflicting business intents on the same member merely by choosing ADD over REPLACE.
 
-## 11. Conditional update bằng LDAP Assertion Control
+## 11. Conditional Updates with LDAP Assertion Control
 
-RFC 4528 định nghĩa **Assertion Control**: client gửi một LDAP filter condition cùng update operation. Server chỉ thực hiện operation nếu điều kiện trên entry đích đúng; điều kiện và update được đánh giá như một thao tác nguyên tử.
+RFC 4528 defines **Assertion Control**: the client sends an LDAP filter condition alongside an update operation. The server applies the operation only if the condition holds on the target entry; condition check and update execute as a single atomic step.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
 Modify group entry
@@ -527,57 +527,57 @@ Modify group entry
   Changes:
     ADD member=uid=hoa,ou=people,...
 
-Nếu modifyTimestamp không còn bằng giá trị đã đọc:
-  server trả assertionFailed (122)
-  không áp dụng thay đổi.
+If modifyTimestamp no longer matches the previously read value:
+  server returns assertionFailed (122)
+  change is not applied.
 ```
 
-Điều này có thể hỗ trợ optimistic concurrency cho entry nếu server triển khai control và có thuộc tính/version phù hợp. Tuy nhiên:
+This can support optimistic concurrency on an entry if the server implements the control and exposes a suitable attribute/version. However:
 
-- Không phải mọi LDAP server hỗ trợ RFC 4528.
-- Không phải mọi client API Spring LDAP mức cao đều cung cấp tiện ích cho control này; có thể cần JNDI request controls hoặc extension phù hợp.
-- `modifyTimestamp` có thể có độ phân giải/semantics phụ thuộc server; không tự coi là version counter không trùng.
-- Assertion filter phải kiểm tra đúng điều kiện; nếu dùng một attribute nghiệp vụ, cần kiểm soát ai được thay đổi nó.
+- Not every LDAP server supports RFC 4528.
+- Not all high-level Spring LDAP client APIs expose helpers for this control; JNDI request controls or extensions may be needed.
+- `modifyTimestamp` granularity/semantics depend on the server; do not blindly treat it as a collision-free version counter.
+- The assertion filter must test the exact condition; if using a business attribute, control who can modify it.
 
-Không đưa code assertion control giả định vào production nếu chưa kiểm tra OID, encoding, criticality, server support và JNDI provider. Hãy dùng test tích hợp để xác minh server từ chối stale update bằng code `assertionFailed`.
+Never ship assumed assertion control code to production without verifying OID, encoding, criticality, server support, and JNDI provider behavior. Write integration tests confirming the server rejects stale updates with `assertionFailed`.
 
-### 11.1. Assertion không thay thế delta
+### 11.1. Assertions Do Not Replace Deltas
 
-Nếu chỉ thêm Hoa, vẫn nên gửi `ADD_ATTRIBUTE`. Assertion Control thêm **điều kiện** cho phép update, không biến một REPLACE toàn tập thành thiết kế tốt. Với thao tác một giá trị không xung đột, delta vẫn đơn giản và ít rủi ro hơn.
+When adding only Hoa, still send `ADD_ATTRIBUTE`. Assertion Control adds a **precondition** permitting the update; it does not turn a full-set REPLACE into a good design. For non-conflicting single-value edits, deltas remain simpler and safer.
 
-## 12. Một số khác biệt theo directory
+## 12. Directory-Specific Differences
 
-### 12.1. OpenLDAP với groupOfNames
+### 12.1. OpenLDAP with groupOfNames
 
-- `member` thường chứa DN đầy đủ.
-- Schema `groupOfNames` yêu cầu ít nhất một `member`.
-- ACL có thể giới hạn ai được thêm/gỡ member và ai được đọc membership.
-- Overlay `memberof` (nếu được cấu hình) có thể duy trì reverse membership attribute; đó là cấu hình server, không phải tác dụng tự động của client.
+- `member` normally holds full DNs.
+- `groupOfNames` schema requires at least one `member`.
+- ACLs can restrict who may add/remove members and who may read membership.
+- The `memberof` overlay (if configured) can maintain the reverse membership attribute; that is server configuration, not an automatic client effect.
 
 ### 12.2. Active Directory
 
-- `member` là linked attribute của group; có quy tắc liên kết và replication riêng.
-- Với group lớn, server có thể yêu cầu **range retrieval** khi đọc member; một search thông thường không nhất thiết trả toàn bộ danh sách.
-- `primaryGroupID` là cơ chế riêng cho primary group; không thể chỉ đọc `member` rồi suy ra mọi membership.
-- Một số thuộc tính liên kết có hành vi backlink/forward-link được server quản lý.
-- Phải xét group scope/type, domain boundary và ACL khi thay đổi membership.
+- `member` is a linked group attribute with its own linking and replication rules.
+- For large groups, the server may require **range retrieval** when reading `member`; a standard search does not necessarily return the whole list.
+- `primaryGroupID` is a separate mechanism for primary groups; reading `member` alone will not reveal all memberships.
+- Some linked attributes exhibit server-managed backlink/forward-link behavior.
+- Group scope/type, domain boundaries, and ACLs must all be considered when modifying membership.
 
-Không áp dụng nguyên xi ví dụ `groupOfNames`/`member` của OpenLDAP cho AD mà không xác minh schema và behavior. API Modify vẫn có thể gửi delta, nhưng semantics membership tổng thể của directory phụ thuộc vendor.
+Never copy OpenLDAP `groupOfNames`/`member` examples straight onto AD without verifying schema and behavior. The Modify API still sends deltas, yet overall directory membership semantics are vendor-dependent.
 
-### 12.3. Referral và nhiều replica
+### 12.3. Referrals and Multiple Replicas
 
-Nếu group nằm trong naming context khác hoặc server trả referral:
+If a group resides in another naming context or the server returns a referral:
 
-- Xác định operation được gửi tới server nào.
-- Kiểm tra credential và TLS trên referral endpoint.
-- Không giả định hai replica có read-after-write tức thì.
-- Reconcile trên đúng authoritative source hoặc chấp nhận replication lag theo policy.
+- Identify which server actually receives the operation.
+- Verify credentials and TLS on referral endpoints.
+- Do not assume two replicas provide immediate read-after-write consistency.
+- Reconcile against the authoritative source or tolerate replication lag per policy.
 
-Nếu client đọc từ replica chậm sau khi ghi thành công ở server khác, nó có thể thấy trạng thái cũ. Đừng gửi ADD/REMOVE lặp chỉ vì một replica chưa cập nhật.
+If a client reads from a lagging replica right after a successful write on another server, it may see stale state. Do not resend duplicate ADD/REMOVE operations just because a replica has not caught up yet.
 
-## 13. Đồng bộ hai chiều: tách desired state khỏi delta
+## 13. Two-Way Sync: Separating Desired State from Deltas
 
-Một job đồng bộ có thể nhận sự kiện từ HR, IAM hoặc hệ thống ứng dụng:
+A sync job might consume events from HR, IAM, or an application system:
 
 ```text
 Source of truth
@@ -598,45 +598,45 @@ LDAP group entry
     +--> record result / checkpoint
 ```
 
-Khi có nhiều nguồn cùng sửa:
+When multiple sources write:
 
-- Xác định **authoritative owner** của membership: LDAP, HR, IAM hay một hệ thống trung tâm.
-- Nếu LDAP là source of truth, consumer không nên ghi đè các thay đổi quản trị viên bằng snapshot từ hệ thống khác mà không có quy tắc.
-- Nếu hệ thống ngoài là source of truth, LDAP là projection; cần reconcile từng member theo delta thay vì REPLACE toàn group mỗi lần poll.
-- Ghi nhận nguồn tạo thay đổi, actor, thời điểm và version để điều tra xung đột.
+- Establish the **authoritative owner** of membership: LDAP, HR, IAM, or a central system.
+- If LDAP is the source of truth, consumers must not overwrite admin edits with external snapshots without clear rules.
+- If an external system is the source of truth, LDAP is a projection; reconcile individual members via deltas instead of REPLACE-ing the whole group on every poll.
+- Record change origin, actor, timestamp, and version to investigate conflicts.
 
-### 13.1. Đồng bộ snapshot theo tập mong muốn
+### 13.1. Snapshot Sync Toward a Desired Set
 
-Đôi khi nghiệp vụ thật sự yêu cầu đồng bộ toàn bộ membership từ source of truth. Có thể tính:
+Sometimes business requirements truly call for synchronizing full membership from a source of truth. Compute:
 
 ```text
 toAdd    = desiredMembers - currentMembers
 toRemove = currentMembers - desiredMembers
 ```
 
-Sau đó gửi các ADD/REMOVE theo giá trị. Nhưng **snapshot currentMembers có thể đã cũ** trước khi apply delta. Nếu có writer ngoài source of truth, cần:
+Then send value-level ADD/REMOVE operations. Keep in mind **the `currentMembers` snapshot can become stale** before deltas are applied. If writers exist outside the source of truth:
 
-1. Quy định ai có quyền thay đổi group.
-2. Serialize hoặc conditional update nếu cần.
-3. Dùng delta trên từng member.
-4. Chạy reconciliation định kỳ để sửa drift.
-5. Không xóa thành viên chỉ vì snapshot nguồn thiếu dữ liệu do paging/ACL/timeout.
+1. Define who is allowed to modify groups.
+2. Serialize writes or use conditional updates if needed.
+3. Apply per-member deltas.
+4. Run periodic reconciliation to fix drift.
+5. Never delete members simply because a source snapshot was incomplete due to paging, ACLs, or timeouts.
 
-### 13.2. Đọc đủ membership trước khi reconcile
+### 13.2. Reading Complete Membership Before Reconciling
 
-Với group lớn:
+For large groups:
 
-- Phải xử lý paging/range retrieval theo server.
-- Kiểm tra SearchResultDone và referral.
-- Phân biệt attribute bị ẩn với attribute rỗng.
-- Không coi page thiếu hoặc partial result là snapshot đầy đủ.
-- Chỉ advance checkpoint khi toàn bộ batch được xử lý bền vững.
+- Handle server-side paging or range retrieval.
+- Check `SearchResultDone` and referrals.
+- Distinguish hidden attributes from empty attributes.
+- Never treat an incomplete page or partial result as a full snapshot.
+- Advance checkpoints only after the entire batch is durably processed.
 
-Một snapshot không đầy đủ kết hợp REPLACE toàn tập là một trong những cách nguy hiểm nhất để làm mất membership.
+An incomplete snapshot paired with a full-set REPLACE is one of the fastest ways to accidentally wipe out membership.
 
-## 14. Ví dụ service Java: add/remove với lỗi nghiệp vụ rõ ràng
+## 14. Java Service Example: Add/Remove with Clear Business Errors
 
-Service dưới đây giới hạn tên attribute và xây DN từ UID/Group ID đã được validate. Đây là ví dụ cho schema dùng `member` chứa DN đầy đủ.
+The service below restricts attribute names and builds DNs from validated UID/Group IDs. This example targets schemas using `member` containing full DNs.
 
 ```java
 package com.example.directory;
@@ -702,66 +702,66 @@ public class GroupMembershipService {
 }
 ```
 
-Các giới hạn cần nhớ:
+Limitations to remember:
 
-- Ví dụ giả định user nằm trực tiếp trong `ou=people`; nếu DN thực tế nhiều OU, hãy resolve DN từ repository/search bằng stable ID hoặc directory mapping phù hợp.
-- Validate độ dài/blank chỉ là kiểm tra đầu vào cơ bản, không thay authorization và uniqueness check.
-- `LdapNameBuilder` xử lý biểu diễn RDN; không cho phép caller chọn OU tùy ý.
-- Method để nguyên exception của Spring LDAP cho tầng service/controller phân loại. Production cần map duplicate/missing membership và lỗi ACL/schema thành kết quả nghiệp vụ rõ ràng.
+- This example assumes users reside directly under `ou=people`; if real DNs span multiple OUs, resolve DNs from a repository/search using a stable ID or appropriate directory mapping.
+- Checking blank/length is only basic input validation, not a substitute for authorization and uniqueness checks.
+- `LdapNameBuilder` handles RDN escaping; never let callers pick arbitrary OUs.
+- Methods propagate Spring LDAP exceptions for service/controller layers to classify. Production systems should map duplicate/missing membership and ACL/schema errors into explicit business outcomes.
 
-### 14.1. Không tạo filter từ group/member input
+### 14.1. Never Build Filters from Raw Group/Member Input
 
-Để tìm user/group, dùng `LdapQueryBuilder` hoặc escape filter theo RFC 4515. Đừng viết:
+To look up users/groups, use `LdapQueryBuilder` or RFC 4515 filter escaping. Never write:
 
 ```java
-// KHÔNG an toàn nếu groupCn đến từ request.
+// UNSAFE if groupCn comes from a request.
 String filter = "(cn=" + groupCn + ")";
 ```
 
-DN escaping và filter escaping là hai cú pháp khác nhau. Dùng `LdapNameBuilder` để xây DN; dùng query builder để xây filter.
+DN escaping and filter escaping are two different syntaxes. Use `LdapNameBuilder` for DNs; use a query builder for filters.
 
-## 15. Chẩn đoán lỗi và cách phản ứng
+## 15. Error Diagnosis and Response Handling
 
-| Lỗi/result code | Nguyên nhân thường gặp | Hành động |
+| Error/result code | Common cause | Action |
 | --- | --- | --- |
-| `attributeOrValueExists` (20) | ADD một member đã tồn tại theo matching rule. | Với ensure-present, xác minh state rồi coi là đạt; không nuốt mọi lỗi. |
-| `noSuchAttribute` (16) | REMOVE giá trị không có hoặc attribute không tồn tại. | Đọc lại state, phân biệt đã bị gỡ với DN/attribute sai. |
-| `noSuchObject` (32) | DN group hoặc parent/base sai, entry không tồn tại. | Xác minh group DN, base DN và replica. |
-| `insufficientAccessRights` (50) | Bind account không được phép sửa membership. | Kiểm tra ACL ở group; không dùng admin làm workaround. |
-| `objectClassViolation` (65) | Vi phạm schema, ví dụ xóa member cuối của groupOfNames. | Kiểm tra MUST/MAY và mô hình group. |
-| `constraintViolation` (19) | Policy/server constraint, uniqueness hoặc size limit theo vendor. | Đọc diagnostic nội bộ, đối chiếu policy/schema. |
-| `CommunicationException` | Network/TLS/timeout; có thể response bị mất sau khi server ghi. | Re-read/reconcile trước retry. |
-| `PartialResultException` | Referral/partial search hoặc kết quả không đầy đủ. | Không coi snapshot là đầy đủ; xử lý referral/scope. |
-| Đọc lại thấy state cũ sau success | Replica lag hoặc đọc nhầm server. | Kiểm tra topology, authoritative source và replication. |
+| `attributeOrValueExists` (20) | ADDing a member that already exists per matching rule. | For ensure-present, verify state then treat as satisfied; do not swallow all errors. |
+| `noSuchAttribute` (16) | REMOVing a value or attribute that does not exist. | Re-read state, distinguishing already-removed from wrong DN/attribute. |
+| `noSuchObject` (32) | Wrong group DN or parent/base; entry does not exist. | Verify group DN, base DN, and replica. |
+| `insufficientAccessRights` (50) | Bind account lacks permission to edit membership. | Inspect group ACLs; never work around with an admin account. |
+| `objectClassViolation` (65) | Schema violation, e.g. deleting the last member of `groupOfNames`. | Check MUST/MAY and group model. |
+| `constraintViolation` (19) | Vendor policy/server constraint, uniqueness, or size limit. | Inspect internal diagnostics and policy/schema. |
+| `CommunicationException` | Network/TLS/timeout; response may have been lost after server write. | Re-read/reconcile before retrying. |
+| `PartialResultException` | Referral/partial search or incomplete results. | Do not treat snapshot as complete; handle referrals/scope. |
+| Re-read shows old state after success | Replica lag or reading the wrong server. | Check topology, authoritative source, and replication. |
 
-### 15.1. Phân biệt “member không tồn tại” với “không có quyền đọc”
+### 15.1. Distinguishing "Member Does Not Exist" from "No Read Permission"
 
-Nếu `getStringAttributes("member")` trả null, có thể:
+If `getStringAttributes("member")` returns null, it could mean:
 
-- Group không có attribute đó.
-- Query chỉ yêu cầu các attribute khác.
-- ACL ẩn `member` với principal hiện tại.
-- Server/replica trả kết quả không đầy đủ.
+- The group has no such attribute.
+- The query only requested other attributes.
+- ACLs hide `member` from the current principal.
+- The server/replica returned incomplete results.
 
-Đừng tự động dùng REPLACE rỗng hoặc xóa attribute. Một bind account có quyền Modify nhưng không có quyền Read vẫn có thể thực hiện delta cụ thể theo ACL; phải xác nhận bằng policy và test, không suy đoán.
+Never respond by issuing an empty REPLACE or deleting the attribute. A bind account with Modify rights but without Read rights may still execute specific deltas per ACL; confirm behavior through policy and testing rather than guessing.
 
-### 15.2. Không log toàn bộ membership
+### 15.2. Do Not Log Full Memberships
 
-Danh sách group member có thể tiết lộ danh tính, vai trò và quyền truy cập. Log:
+Group member lists can reveal identities, roles, and access privileges. Log:
 
-- Group stable ID hoặc mã nội bộ đã kiểm soát.
+- Controlled group stable ID or internal code.
 - Operation ADD/REMOVE.
-- Event ID/source version và kết quả.
-- LDAP result code/loại lỗi.
-- Số lượng giá trị thay đổi.
+- Event ID/source version and outcome.
+- LDAP result code/error category.
+- Number of values changed.
 
-Tránh log toàn bộ DN, email, tên người dùng hoặc payload membership nếu không có lý do và quyền truy cập audit phù hợp.
+Avoid logging full DNs, emails, usernames, or membership payloads unless justified and protected with proper audit access controls.
 
-## 16. Integration test: hai writer không ghi đè nhau
+## 16. Integration Test: Two Writers Not Overwriting Each Other
 
-Test cần chạy trên LDAP **test directory** có group và OU fixture, service account được phép Modify. Để chứng minh hành vi, ta thực hiện hai delta độc lập và đọc lại tập membership từ server.
+Tests should run against an LDAP **test directory** with group/OU fixtures and a service account authorized to Modify. To prove behavior, run two independent deltas concurrently and read back the membership set from the server.
 
-### 16.1. Fixture và helper
+### 16.1. Fixture and Helpers
 
 ```java
 package com.example.directory;
@@ -819,7 +819,7 @@ class ConcurrentMembershipDeltaIT {
             ldap.bind(groupDn, null, attrs);
             created = true;
 
-            // Hai writer chờ cùng một latch rồi gửi delta song song.
+            // Two writers wait on the same latch, then send deltas concurrently.
             ModificationItem addHoa = new ModificationItem(
                 DirContext.ADD_ATTRIBUTE,
                 new BasicAttribute("member", hoaDn)
@@ -903,11 +903,11 @@ class ConcurrentMembershipDeltaIT {
 }
 ```
 
-Mapper của test được ép kiểu `AttributesMapper<String[]>` để chọn đúng overload `lookup` đọc `Attributes`. Fixture `linh`/`an` phải tồn tại nếu server có referential integrity kiểm tra DN member. Test chưa được build/chạy trong bước biên soạn này.
+The test mapper is cast to `AttributesMapper<String[]>` to select the `lookup` overload that reads `Attributes`. Fixtures `linh`/`an` must exist if the server enforces referential integrity on member DNs. This test was not built or run during authoring.
 
-### 16.2. Bản mapper rõ ràng hơn cho project
+### 16.2. Cleaner Mapper Form for Projects
 
-Nếu muốn tách mapper khỏi lời gọi lookup, có thể khai báo rõ:
+To separate the mapper from the `lookup` call, declare it explicitly:
 
 ```java
 AttributesMapper<String[]> memberMapper =
@@ -920,89 +920,89 @@ String[] members = ldap.lookup(
 );
 ```
 
-`readMembers` phải xử lý `NamingException` và đóng `NamingEnumeration`; không dùng `toString()` trên cả object `Attribute` vì kết quả đó không phải danh sách DN ổn định để so sánh.
+`readMembers` must handle `NamingException` and close `NamingEnumeration`; never call `toString()` on the `Attribute` object itself because that is not a stable DN list for comparison.
 
-### 16.3. Test thật sự song song
+### 16.3. True Parallel Testing
 
-Để kiểm thử concurrency, chạy hai task đồng thời bằng `ExecutorService`/`CountDownLatch`:
+To test concurrency, run two tasks concurrently via `ExecutorService`/`CountDownLatch`:
 
-1. Cả hai task cùng đợi latch.
-2. Task A gửi `ADD member=Hoa`.
-3. Task B gửi `REMOVE member=An`.
-4. Mở latch để hai task cùng bắt đầu.
-5. Đợi cả hai response.
-6. Đọc lại membership bằng connection mới.
-7. Xác nhận Linh và Hoa còn, An không còn.
+1. Both tasks wait on the latch.
+2. Task A prepares `ADD member=Hoa`.
+3. Task B prepares `REMOVE member=An`.
+4. Release the latch so both tasks execute together.
+5. Wait for both responses.
+6. Re-read membership over a fresh connection.
+7. Assert Linh and Hoa are present, while An is absent.
 
-Kết quả kỳ vọng không phụ thuộc thứ tự vì hai thao tác tác động lên hai DN member khác nhau. Đây là test phù hợp để phát hiện code vô tình dùng REPLACE toàn tập.
+Expected outcome is order-independent because the two operations act on different member DNs. This test catches code that accidentally performs full-set `REPLACE`.
 
-**Lưu ý:** test này kiểm tra tính bảo toàn hai delta độc lập; nó không chứng minh mọi race trên cùng một member có kết quả cố định.
+**Note:** this test validates preservation of two independent deltas; it does not guarantee a deterministic result for every race on the *same* member.
 
-## 17. Các trường hợp test bổ sung
+## 17. Additional Test Cases
 
-| Trường hợp | Thao tác | Kỳ vọng |
+| Case | Operation | Expectation |
 | --- | --- | --- |
-| ADD một DN chưa có | ADD_ATTRIBUTE | Thành công, các member cũ vẫn còn. |
-| ADD DN đã có | ADD_ATTRIBUTE | Duplicate result; state vẫn có một giá trị theo equality rule. |
-| REMOVE DN đang có | REMOVE_ATTRIBUTE | Chỉ DN đó bị gỡ. |
-| REMOVE DN không có | REMOVE_ATTRIBUTE | noSuchAttribute hoặc kết quả theo server; reconcile desired state. |
-| Hai ADD khác DN đồng thời | Hai ModifyRequest | Cả hai DN được giữ. |
-| Hai REMOVE khác DN đồng thời | Hai ModifyRequest | Cả hai DN bị gỡ, trừ ràng buộc schema. |
-| ADD và REMOVE cùng DN | Hai ModifyRequest | Kết quả theo thứ tự server; business rule quyết định. |
-| Hai delta trong một ModifyRequest | ADD + REMOVE | Server áp dụng theo thứ tự, nguyên tử trên entry group. |
-| REPLACE từ stale snapshot | Một writer thêm, writer khác replace | Test chứng minh member mới có thể bị mất. |
-| Xóa member cuối groupOfNames | REMOVE_ATTRIBUTE | Bị schema từ chối nếu vi phạm MUST. |
-| ACL không cho Modify | ADD/REMOVE | insufficientAccessRights. |
-| Timeout sau Modify | Cắt response | Re-read trước retry. |
-| Read ACL không có nhưng Modify được phép | REMOVE trực tiếp | Kiểm tra behavior theo server policy; không suy luận từ snapshot null. |
-| Active Directory group lớn | Range retrieval | Đọc đầy đủ membership theo cơ chế AD. |
+| ADD a new DN | ADD_ATTRIBUTE | Succeeds; existing members remain intact. |
+| ADD an already-present DN | ADD_ATTRIBUTE | Duplicate result; state holds one value per equality rule. |
+| REMOVE a present DN | REMOVE_ATTRIBUTE | Only that DN is removed. |
+| REMOVE an absent DN | REMOVE_ATTRIBUTE | `noSuchAttribute` or server-defined outcome; reconcile desired state. |
+| Two concurrent ADDs for different DNs | Two ModifyRequests | Both DNs are preserved. |
+| Two concurrent REMOVEs for different DNs | Two ModifyRequests | Both DNs are removed, subject to schema constraints. |
+| Concurrent ADD and REMOVE for the same DN | Two ModifyRequests | Result follows server order; business rules decide winner. |
+| Two deltas in one ModifyRequest | ADD + REMOVE | Server applies sequentially, atomically on the group entry. |
+| REPLACE from stale snapshot | One writer adds, another replaces | Test proves the newly added member can be lost. |
+| Remove last member of `groupOfNames` | REMOVE_ATTRIBUTE | Rejected by schema if MUST is violated. |
+| ACL forbids Modify | ADD/REMOVE | `insufficientAccessRights`. |
+| Timeout after Modify | Drop response | Re-read before retrying. |
+| Missing Read ACL while Modify is allowed | Direct REMOVE | Verify behavior per server policy; do not infer from null snapshot. |
+| Large Active Directory group | Range retrieval | Read full membership using AD mechanism. |
 
-## 18. Checklist trước khi đồng bộ membership
+## 18. Pre-Synchronization Checklist
 
-- [ ] Đã xác định group objectClass và attribute thành viên thực tế.
-- [ ] Đã biết DN member có đầy đủ, đúng base và được escape an toàn.
-- [ ] Chỉ thêm một thành viên bằng `ADD_ATTRIBUTE`.
-- [ ] Chỉ xóa một thành viên bằng `REMOVE_ATTRIBUTE` có value cụ thể.
-- [ ] Không dùng `REPLACE_ATTRIBUTE` từ snapshot có thể cũ khi chỉ muốn thay đổi delta.
-- [ ] Hiểu một ModifyRequest nguyên tử trên một entry, không phải transaction nhiều group/hệ thống.
-- [ ] Đã định nghĩa cách xử lý duplicate ADD và missing REMOVE.
-- [ ] Sau timeout, đọc lại/reconcile trước khi retry.
-- [ ] Có source version/event ID để chống event cũ và lặp.
-- [ ] Có quy tắc phân xử khi ADD/REMOVE cùng một member đồng thời.
-- [ ] Đã xem xét Assertion Control nếu cần conditional update và server hỗ trợ.
-- [ ] Đã kiểm tra schema groupOfNames/groupOfUniqueNames/AD group và ràng buộc member cuối.
-- [ ] Không coi snapshot Search là đầy đủ nếu ACL, paging, referral hoặc range retrieval chưa hoàn tất.
-- [ ] Có integration test trên directory riêng với hai writer.
-- [ ] Có audit và metrics không làm lộ toàn bộ membership.
+- [ ] Identified the actual group `objectClass` and membership attribute.
+- [ ] Ensured member DNs are complete, under the right base, and safely escaped.
+- [ ] Adding a single member uses only `ADD_ATTRIBUTE`.
+- [ ] Removing a single member uses only `REMOVE_ATTRIBUTE` with a specific value.
+- [ ] Never using `REPLACE_ATTRIBUTE` from a potentially stale snapshot when only a delta is intended.
+- [ ] Understood that one `ModifyRequest` is atomic per entry, not a transaction across multiple groups/systems.
+- [ ] Defined handling for duplicate ADD and missing REMOVE.
+- [ ] After timeouts, re-read/reconcile before retrying.
+- [ ] Have source versions/event IDs to prevent stale or duplicate event replays.
+- [ ] Have conflict-resolution rules when ADD and REMOVE target the same member concurrently.
+- [ ] Evaluated Assertion Control if conditional updates are needed and supported by the server.
+- [ ] Verified `groupOfNames`/`groupOfUniqueNames`/AD group schemas and last-member constraints.
+- [ ] Never treating Search snapshots as complete if ACLs, paging, referrals, or range retrieval are incomplete.
+- [ ] Have integration tests on an isolated directory with two concurrent writers.
+- [ ] Have auditing and metrics without exposing full membership lists.
 
-## 19. Bài tập vận dụng
+## 19. Practice Exercises
 
-1. Cho `member={Linh, An, Minh}`. Hãy viết ba ModificationItem để thêm Hoa, xóa An và thay toàn bộ tập thành `{Linh, Minh}`. Giải thích operation nào giữ được thay đổi ngoài snapshot.
-2. Mô tả interleaving của hai writer: A thêm Hoa, B xóa An. Vì sao hai delta theo value bảo toàn cả hai ý định?
-3. Thay hai thao tác trên bằng hai lần `REPLACE_ATTRIBUTE` dựa trên cùng snapshot. Viết timeline chứng minh lost update.
-4. Vì sao `DirContext.REMOVE_ATTRIBUTE` với BasicAttribute không có value có thể xóa cả attribute `member`?
-5. LDAP trả `attributeOrValueExists` khi ADD. Trường hợp nào có thể coi là idempotent success, và cần kiểm tra gì trước?
-6. Một request REMOVE bị timeout sau khi gửi. Làm sao xác định server đã xóa member chưa mà không gây lỗi nghiệp vụ khi retry?
-7. Hai writer cùng ADD/REMOVE một DN. Vì sao LDAP không thể biết “lệnh mới hơn” nếu ứng dụng không cung cấp version/ordering?
-8. Thiết kế một event sync có `eventId`, `groupStableId`, `memberStableId`, operation và sourceVersion.
-9. Giải thích atomicity của một ModifyRequest và vì sao không mở rộng sang 20 group hoặc LDAP+SQL.
-10. Thiết kế một test `ExecutorService`/`CountDownLatch` để hai delta khác member chạy đồng thời.
-11. Với `groupOfNames`, vì sao xóa thành viên cuối cùng có thể bị schema từ chối? Đề xuất group model phù hợp nếu cần nhóm rỗng.
-12. Với Active Directory group lớn, tại sao Search một lần có thể không trả toàn bộ `member`? Nêu cách xử lý range retrieval và primary group.
-13. Một adapter `DirContextOperations` không thấy `member` do ACL. Vì sao removeAttributeValue có thể không tạo delta?
-14. Khi nào cần LDAP Assertion Control? Những điều kiện nào cần xác minh về server/client?
+1. Given `member={Linh, An, Minh}`, write three `ModificationItem`s to add Hoa, remove An, and replace the entire set with `{Linh, Minh}`. Explain which operations preserve out-of-snapshot changes.
+2. Describe the interleaving of two writers: A adds Hoa, B removes An. Why do two value-level deltas preserve both intents?
+3. Replace those two operations with two `REPLACE_ATTRIBUTE` calls based on the same snapshot. Write a timeline demonstrating the lost update.
+4. Why can `DirContext.REMOVE_ATTRIBUTE` with a valueless `BasicAttribute` delete the entire `member` attribute?
+5. LDAP returns `attributeOrValueExists` on ADD. Under what circumstances can this be treated as idempotent success, and what must be verified first?
+6. A REMOVE request times out after sending. How do you determine whether the server removed the member without causing business errors on retry?
+7. Two writers concurrently ADD/REMOVE the same DN. Why can't LDAP know "which command is newer" if the application does not supply versioning/ordering?
+8. Design a sync event carrying `eventId`, `groupStableId`, `memberStableId`, operation, and `sourceVersion`.
+9. Explain the atomicity of a single `ModifyRequest` and why it does not extend across 20 groups or LDAP+SQL.
+10. Design an `ExecutorService`/`CountDownLatch` test to run two deltas on different members concurrently.
+11. For `groupOfNames`, why can removing the last member be rejected by the schema? Suggest an appropriate group model if empty groups are required.
+12. For large Active Directory groups, why might a single Search not return all `member` values? Outline how to handle range retrieval and primary groups.
+13. A `DirContextOperations` adapter cannot see `member` due to ACLs. Why might `removeAttributeValue` fail to produce a delta?
+14. When is LDAP Assertion Control useful? What server and client requirements must be verified?
 
-## 20. Tài liệu tham khảo
+## 20. References
 
-- [RFC 4511 — LDAP Protocol, Section 4.6 Modify Operation](https://www.rfc-editor.org/rfc/rfc4511): ADD/DELETE/REPLACE semantics, thứ tự và atomicity của một ModifyRequest.
-- [RFC 4528 — LDAP Assertion Control](https://www.rfc-editor.org/rfc/rfc4528): conditional update, test-and-set/test-and-clear và assertionFailed.
-- [Spring LDAP API — LdapTemplate](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): `modifyAttributes(Name, ModificationItem[])` và `modifyAttributes(DirContextOperations)`.
-- [Spring LDAP API — DirContextOperations](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/DirContextOperations.html): `addAttributeValue`, `removeAttributeValue`, update mode và modification tracking.
-- [Spring LDAP — Simplifying Attribute Access and Manipulation with DirContextAdapter](https://docs.spring.io/spring-ldap/reference/dirobjectfactory.html): đọc/sửa attribute và tạo modification delta.
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): repository và ODM mapping cho entry/group.
-- [Oracle Java SE 17 — DirContext](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/DirContext.html): `ADD_ATTRIBUTE`, `REMOVE_ATTRIBUTE`, `REPLACE_ATTRIBUTE` và JNDI Modify.
-- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): attribute syntax, equality matching rules, objectClass và schema.
-- [RFC 4514 — LDAP Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): biểu diễn/escape DN thành viên.
-- [Microsoft Learn — Active Directory Attribute Range Retrieval](https://learn.microsoft.com/en-us/windows/win32/adsi/attribute-range-retrieval): đọc membership attribute có nhiều giá trị.
-- [Microsoft Learn — Group Objects](https://learn.microsoft.com/en-us/windows/win32/ad/group-objects): các thuộc tính và semantics group trong Active Directory.
-- [OpenLDAP Administrator's Guide — Overlays](https://www.openldap.org/doc/admin26/overlays.html): overlay và behavior phụ trợ có thể ảnh hưởng membership/reference.
+- [RFC 4511 — LDAP Protocol, Section 4.6 Modify Operation](https://www.rfc-editor.org/rfc/rfc4511): ADD/DELETE/REPLACE semantics, ordering, and atomicity of a single `ModifyRequest`.
+- [RFC 4528 — LDAP Assertion Control](https://www.rfc-editor.org/rfc/rfc4528): conditional updates, test-and-set/test-and-clear, and `assertionFailed`.
+- [Spring LDAP API — LdapTemplate](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): `modifyAttributes(Name, ModificationItem[])` and `modifyAttributes(DirContextOperations)`.
+- [Spring LDAP API — DirContextOperations](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/DirContextOperations.html): `addAttributeValue`, `removeAttributeValue`, update mode, and modification tracking.
+- [Spring LDAP — Simplifying Attribute Access and Manipulation with DirContextAdapter](https://docs.spring.io/spring-ldap/reference/dirobjectfactory.html): reading/editing attributes and generating modification deltas.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): repositories and ODM mapping for entries/groups.
+- [Oracle Java SE 17 — DirContext](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/DirContext.html): `ADD_ATTRIBUTE`, `REMOVE_ATTRIBUTE`, `REPLACE_ATTRIBUTE`, and JNDI Modify.
+- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): attribute syntax, equality matching rules, `objectClass`, and schema.
+- [RFC 4514 — LDAP Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): member DN representation and escaping.
+- [Microsoft Learn — Active Directory Attribute Range Retrieval](https://learn.microsoft.com/en-us/windows/win32/adsi/attribute-range-retrieval): reading multi-valued membership attributes.
+- [Microsoft Learn — Group Objects](https://learn.microsoft.com/en-us/windows/win32/ad/group-objects): group attributes and semantics in Active Directory.
+- [OpenLDAP Administrator's Guide — Overlays](https://www.openldap.org/doc/admin26/overlays.html): overlays and auxiliary behavior affecting membership/references.

@@ -1,23 +1,23 @@
-# Không xác định được kiểu miền hoặc kiểu ID của generic
+# Unable to resolve generic domain type or ID type
 
-Khi tạo repository, Spring Data cần biết repository đó quản lý kiểu miền nào và nhận kiểu định danh nào. Một interface trung gian còn chứa `T` hoặc `ID` là điều bình thường trong thiết kế dùng chung, nhưng interface được tạo thành repository bean cụ thể phải cung cấp metadata phù hợp. Nếu chuỗi kế thừa làm mất thông tin kiểu, hoặc một template generic bị tạo bean trực tiếp, lỗi có thể xuất hiện ngay khi khởi tạo repository.
+When creating a repository, Spring Data needs to know which domain type that repository manages and which identifier type it accepts. Having intermediate interfaces that still hold `T` or `ID` is normal in shared designs, but the interface instantiated as a concrete repository bean must provide suitable metadata. If the inheritance chain loses type information, or if a generic template is instantiated directly as a bean, errors can appear right during repository initialization.
 
-Trong chương **Lỗi và chẩn đoán** của module **SPRING_DATA_COMMONS**, bài học này giải thích cách lần theo kiểu miền và kiểu ID qua generic, nhận diện các khai báo làm mất thông tin và sửa đúng tầng. Metadata này là nền cho Repository, CRUD, derived query, QBE, projection và các mở rộng repository; nó không thay thế yêu cầu mapping riêng của từng store.
+In the **Errors and diagnostics** chapter of the **SPRING_DATA_COMMONS** module, this lesson explains how to trace domain and ID types through generics, identify declarations that lose type information, and fix the right layer. This metadata is the foundation for `Repository`, CRUD, derived queries, QBE, projections, and repository extensions; it does not replace store-specific mapping requirements.
 
-## 1. Hai tham số kiểu có vai trò khác nhau
+## 1. The two type parameters have distinct roles
 
-Khai báo repository cơ bản:
+Basic repository declaration:
 
 ```java
 Repository<T, ID>
 ```
 
-Trong đó:
+Where:
 
-- `T` là kiểu miền hoặc aggregate mà repository quản lý.
-- `ID` là kiểu định danh được hợp đồng repository sử dụng.
+- `T` is the domain or aggregate type managed by the repository.
+- `ID` is the identifier type used by the repository contract.
 
-Ví dụ:
+For example:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -29,30 +29,30 @@ public interface CustomerRepository
 }
 ```
 
-Trong ví dụ, `Customer` là lớp miền của ứng dụng và định danh của nó được thiết kế là UUID. Framework có thể lần từ `CustomerRepository` tới `Repository<Customer, UUID>` để xác định hai kiểu đó.
+In this example, `Customer` is the application domain class and its identifier is designed as `UUID`. The framework can trace from `CustomerRepository` to `Repository<Customer, UUID>` to determine those two types.
 
-Tên biến generic không quyết định vai trò. Một interface có thể đặt tên là `ENTITY`, `KEY` hoặc `E`, `K`; điều quan trọng là chúng được truyền đúng vị trí vào `Repository<T, ID>`.
+Generic variable names do not determine roles. An interface can name them `ENTITY`, `KEY` or `E`, `K`; what matters is that they are passed in the right positions to `Repository<T, ID>`.
 
-Tài liệu [định nghĩa repository interface](https://docs.spring.io/spring-data/commons/reference/repositories/definition.html) mô tả yêu cầu repository gắn với domain class và kiểu ID, cùng cách tạo base interface dùng chung.
+The [repository interface definition](https://docs.spring.io/spring-data/commons/reference/repositories/definition.html) documentation describes the requirement for a repository to bind to a domain class and ID type, along with how to create shared base interfaces.
 
-### 1.1. Có hai bước kiểm tra riêng
+### 1.1. There are two separate checks
 
 ```text
-Bước A: metadata suy ra kiểu nào?
+Step A: which types does metadata infer?
     domain = Customer
     ID = UUID
                 |
                 v
-Bước B: store có quản lý Customer và mapping ID tương ứng không?
+Step B: does the store manage Customer and the corresponding ID mapping?
 ```
 
-Bước A đúng không bảo đảm bước B đúng. Một repository có thể xác định rõ domain là một DTO không được JPA quản lý; khi đó lỗi không phải vì tên generic còn chưa ràng buộc.
+Step A succeeding does not guarantee Step B succeeds. A repository may clearly resolve the domain as a DTO not managed by JPA; in that case, the error is not caused by an unbound generic parameter.
 
-Ngược lại, thêm annotation entity lên một lớp không sửa được một nhánh kế thừa đã làm mất toàn bộ thông tin kiểu.
+Conversely, adding an entity annotation to a class will not fix an inheritance branch that has already dropped all type information.
 
-## 2. Lỗi đầu tiên cần kiểm tra: template generic bị tạo bean
+## 2. First error to check: generic template created as a bean
 
-Một base repository dùng chung:
+A shared base repository:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -62,9 +62,9 @@ public interface BaseRepository<T, ID>
 }
 ```
 
-Nếu base này nằm trong phạm vi discovery và được coi là repository cần tạo trực tiếp, framework chưa có một Customer hay Order cụ thể để gán cho T.
+If this base lies within the discovery scope and is treated as a repository to be created directly, the framework does not yet have a concrete `Customer` or `Order` to bind to `T`.
 
-Cách diễn đạt đúng ý định là đánh dấu nó không phải repository bean độc lập:
+The proper way to express intent is to mark it as not being a standalone repository bean:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -76,7 +76,7 @@ public interface BaseRepository<T, ID>
 }
 ```
 
-Repository cuối cùng mới ràng buộc các kiểu:
+The final repository binds the types:
 
 ```java
 import java.util.UUID;
@@ -86,33 +86,33 @@ public interface CustomerRepository
 }
 ```
 
-`@NoRepositoryBean` loại interface template khỏi việc được tạo instance repository trực tiếp; nó không xóa chức năng kế thừa của các repository cụ thể. Xem [NoRepositoryBean API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/NoRepositoryBean.html).
+`@NoRepositoryBean` excludes the template interface from having a repository instance created directly; it does not remove inherited functionality from concrete repositories. See [NoRepositoryBean API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/NoRepositoryBean.html).
 
-### 2.1. Điều annotation này không làm
+### 2.1. What this annotation does not do
 
-Nó không:
+It does not:
 
-- Tự chọn `Customer` thay cho `T` ở repository con.
-- Tự suy ID từ tên field hoặc tên repository.
-- Biến `Object` thành một entity đã mapping.
-- Sửa một khai báo raw type.
-- Làm một store hỗ trợ thêm mọi kiểu repository khác.
+- Automatically choose `Customer` for `T` on child repositories.
+- Automatically infer the ID from field names or repository names.
+- Turn `Object` into a mapped entity.
+- Fix a raw type declaration.
+- Make a store support arbitrary other repository types.
 
-Nếu đặt `@NoRepositoryBean` lên chính repository cần inject, bean đó có thể không được tạo. Việc lỗi khởi tạo biến mất nhưng xuất hiện lỗi thiếu bean không phải là đã sửa metadata đúng.
+If `@NoRepositoryBean` is placed on the repository that actually needs injection, that bean may not be created. Making an initialization error disappear while causing a missing-bean error does not mean metadata was fixed properly.
 
-## 3. Mất thông tin do raw type
+## 3. Information loss due to raw types
 
-### 3.1. Repository cuối cùng dùng raw CrudRepository
+### 3.1. Concrete repository uses raw CrudRepository
 
 ```java
-// Ví dụ sai: thiếu domain và ID.
+// Wrong example: missing domain and ID.
 public interface BrokenCustomerRepository extends CrudRepository {
 }
 ```
 
-Java có thể cho biên dịch với cảnh báo raw type, nhưng chữ ký trên không còn nói repository quản lý Customer với UUID.
+Java may allow compilation with a raw-type warning, but the signature above no longer says the repository manages `Customer` with `UUID`.
 
-Cần khai báo đầy đủ:
+You must declare it completely:
 
 ```java
 public interface CustomerRepository
@@ -120,11 +120,11 @@ public interface CustomerRepository
 }
 ```
 
-Không dùng `@SuppressWarnings("rawtypes")` như một cách sửa repository. Annotation đó chỉ che cảnh báo compiler, không thêm lại metadata.
+Do not use `@SuppressWarnings("rawtypes")` as a way to fix a repository. That annotation only suppresses compiler warnings; it does not restore metadata.
 
-### 3.2. Repository con có tham số nhưng cầu nối ở giữa đã mất
+### 3.2. Child repository has type arguments, but the intermediate bridge is broken
 
-Một lỗi khó nhìn hơn:
+A harder-to-spot error:
 
 ```java
 @NoRepositoryBean
@@ -137,9 +137,9 @@ public interface CustomerRepository
 }
 ```
 
-Nhìn ở repository cuối, Customer và UUID đều đã xuất hiện. Tuy nhiên, hai biến của `BrokenBaseRepository` không được truyền tiếp vào `CrudRepository`; nhánh đi tới `Repository` vẫn bị raw.
+Looking at the final repository, both `Customer` and `UUID` appear. However, the two type variables of `BrokenBaseRepository` are not forwarded to `CrudRepository`; the path reaching `Repository` remains raw.
 
-Cách sửa nằm ở interface trung gian:
+The fix belongs on the intermediate interface:
 
 ```java
 @NoRepositoryBean
@@ -148,11 +148,11 @@ public interface BaseRepository<T, ID>
 }
 ```
 
-Không chỉ kiểm tra dòng `extends` cuối cùng. Phải đi qua mọi interface trung gian cho tới gốc `Repository`.
+Do not inspect only the final `extends` line. Trace through every intermediate interface all the way to the root `Repository`.
 
-## 4. Repository cuối còn type variable chưa được ràng buộc
+## 4. Final repository still has an unbound type variable
 
-### 4.1. Chỉ cố định domain nhưng để ID mở
+### 4.1. Fixing the domain while leaving ID open
 
 ```java
 @NoRepositoryBean
@@ -161,16 +161,16 @@ public interface CustomerTemplate<ID>
 }
 ```
 
-Interface trên có thể là template hợp lệ. Nhưng một interface được scan để tạo bean như sau vẫn chưa chọn ID cụ thể:
+The interface above can be a valid template. However, an interface scanned for bean creation like the following still has not chosen a concrete ID:
 
 ```java
-// Nếu được tạo bean trực tiếp, ID vẫn là biến kiểu.
+// If created as a bean directly, ID is still a type variable.
 public interface IncompleteCustomerRepository<ID>
         extends CustomerTemplate<ID> {
 }
 ```
 
-Cần một repository cụ thể:
+You need a concrete repository:
 
 ```java
 public interface CustomerRepository
@@ -178,17 +178,17 @@ public interface CustomerRepository
 }
 ```
 
-Nếu `IncompleteCustomerRepository` cũng chỉ là tầng trung gian có chủ đích, đánh dấu nó bằng `@NoRepositoryBean` và tiếp tục tạo một interface cuối với ID rõ ràng.
+If `IncompleteCustomerRepository` is also meant only as an intermediate layer, mark it with `@NoRepositoryBean` and proceed to create a final interface with an explicit ID.
 
-### 4.2. Type bound không thay thế kiểu cụ thể của nghiệp vụ
+### 4.2. Type bounds do not replace concrete business types
 
-Ví dụ `ID extends Serializable` chỉ đặt một giới hạn Java cho những loại ID được phép. Nó không xác định rằng ID của Customer là UUID hay Long.
+For example, `ID extends Serializable` only places a Java bound on permitted ID types. It does not specify whether `Customer`'s ID is `UUID` or `Long`.
 
-Tương tự, `T extends BaseEntity` không tự chọn được subclass mà một repository cụ thể cần quản lý. Tùy cơ chế introspection và phiên bản, thông tin chưa được ràng buộc có thể được biểu diễn bằng bound, `Object`, thông tin chưa resolve hoặc một lỗi metadata. Không viết logic chẩn đoán chỉ dựa vào giả định rằng mọi trường hợp thiếu kiểu đều phải cho ra `null`.
+Similarly, `T extends BaseEntity` does not automatically pick the subclass a concrete repository should manage. Depending on the introspection mechanism and version, unbound information may be represented by the bound, `Object`, unresolved metadata, or a metadata error. Do not write diagnostic logic based solely on assuming every missing-type case must yield `null`.
 
-### 4.3. Cố định ID ở tầng trung gian là hợp lệ
+### 4.3. Fixing ID in an intermediate layer is valid
 
-Một cấu trúc nhiều tầng đúng:
+A valid multi-level structure:
 
 ```java
 @NoRepositoryBean
@@ -206,7 +206,7 @@ public interface CustomerRepository
 }
 ```
 
-Có thể lần các phép thế:
+You can trace the substitutions:
 
 ```text
 CustomerRepository
@@ -216,13 +216,13 @@ CustomerRepository
     -> Repository<Customer, UUID>
 ```
 
-Mỗi tầng giữ lại liên kết giữa biến kiểu của mình với tham số của interface cha. Cả hai interface template đều không được tạo bean trực tiếp.
+Each layer preserves the link between its type variables and the parent interface's type parameters. Neither template interface is instantiated directly as a bean.
 
-## 5. Tham số đã resolve nhưng bị truyền nhầm vị trí
+## 5. Type arguments resolve, but in the wrong positions
 
-Không phải lỗi generic nào cũng là thiếu thông tin. Có những khai báo hoàn toàn xác định nhưng xác định sai.
+Not every generic error is missing information. Some declarations are fully resolved, yet resolved backward.
 
-Ví dụ base interface cố ý đặt ID trước domain:
+Example of a base interface intentionally placing ID before domain:
 
 ```java
 @NoRepositoryBean
@@ -231,7 +231,7 @@ public interface IdFirstRepository<ID, T>
 }
 ```
 
-Cách dùng đúng:
+Correct usage:
 
 ```java
 public interface CustomerRepository
@@ -239,7 +239,7 @@ public interface CustomerRepository
 }
 ```
 
-Nếu viết nhầm:
+If written mistakenly as:
 
 ```java
 public interface BrokenCustomerRepository
@@ -247,18 +247,18 @@ public interface BrokenCustomerRepository
 }
 ```
 
-thì phép thế dẫn tới:
+then substitution leads to:
 
 ```text
 domain = UUID
 ID     = Customer
 ```
 
-Đây là metadata sai theo ý định nghiệp vụ, nhưng không nhất thiết là metadata không thể resolve. Store có thể tiếp tục báo rằng UUID không phải domain được quản lý, hoặc phát sinh một lỗi khác tùy module.
+This is wrong metadata relative to business intent, though not necessarily unresolvable metadata. The store may then report that `UUID` is not a managed domain, or raise another error depending on the module.
 
-Khi kiểm tra, hãy ghi ra tên đầy đủ của hai lớp, không chỉ nhìn thấy “có hai class khác Object” rồi kết luận hợp lệ.
+When inspecting, write down the full names of both classes rather than seeing "two non-Object classes" and concluding it is valid.
 
-### 5.1. ID rõ ràng nhưng không khớp mapping
+### 5.1. Explicit ID that does not match the mapping
 
 ```java
 public interface CustomerRepository
@@ -266,15 +266,15 @@ public interface CustomerRepository
 }
 ```
 
-Nếu ID persistence của Customer được thiết kế là UUID, khai báo String cần được đối chiếu lại. Một số đường truy cập có conversion, nhưng conversion không thay cho việc xác định hợp đồng ID nhất quán.
+If `Customer`'s persistence ID is designed as `UUID`, declaring `String` needs to be double-checked. Some access paths perform conversion, but conversion does not replace defining a consistent ID contract.
 
-Với ID tổng hợp, kiểu repository phải tương ứng với mô hình định danh của store, chẳng hạn một lớp khóa được ánh xạ phù hợp. Không mặc định ID luôn là Long chỉ vì một ví dụ CRUD khác dùng Long.
+For composite IDs, the repository type must match the store's identifier model, such as a properly mapped key class. Do not assume ID is always `Long` just because another CRUD example used `Long`.
 
-## 6. Kiểu của phương thức không thay kiểu gốc của repository
+## 6. Method-level types do not replace repository root types
 
-### 6.1. Generic ở cấp phương thức có phạm vi khác
+### 6.1. Method-level generics have a different scope
 
-Một interface bất kỳ có thể khai báo:
+Any interface can declare:
 
 ```java
 public interface LookupService {
@@ -283,13 +283,13 @@ public interface LookupService {
 }
 ```
 
-Các biến T và ID này thuộc từng lần gọi phương thức. Chúng không tự cung cấp metadata `Repository<Customer, UUID>` cho một repository raw hoặc chưa định nghĩa đúng.
+These `T` and `ID` variables belong to each method invocation. They do not automatically supply `Repository<Customer, UUID>` metadata for a raw or improperly defined repository.
 
-Tương tự, một danh sách phương thức có tên `findById`, `save` hoặc `findAll` không tự thay thế mọi yêu cầu khai báo repository của Spring Data.
+Similarly, a list of methods named `findById`, `save`, or `findAll` does not automatically satisfy all Spring Data repository declaration requirements.
 
-### 6.2. Projection không phải domain root mới
+### 6.2. Projections are not a new domain root
 
-Ví dụ repository đúng có thể quản lý Customer và trả một view:
+For example, a valid repository can manage `Customer` and return a view:
 
 ```java
 public interface CustomerRepository
@@ -299,15 +299,15 @@ public interface CustomerRepository
 }
 ```
 
-`CustomerNameView` là kiểu kết quả của query. Root domain vẫn là Customer, ID vẫn là UUID.
+`CustomerNameView` is the query result type. The root domain remains `Customer`, and the ID remains `UUID`.
 
-Nếu đổi tham số đầu của `CrudRepository` thành một DTO chỉ để có response nhỏ, framework có thể resolve được DTO đó nhưng store không quản lý nó như entity. Đây thường là nhầm lẫn giữa kiểu miền và kiểu đọc dữ liệu, không phải lý do thêm annotation mapping ngẫu nhiên lên mọi DTO.
+If you change the first type argument of `CrudRepository` to a DTO just to get a smaller response, the framework may resolve that DTO, yet the store will not manage it as an entity. This is typically a mix-up between domain type and read model type, not a reason to add mapping annotations randomly to every DTO.
 
-### 6.3. Executor bổ sung không tự cung cấp đủ metadata ID
+### 6.3. Additional executors do not provide full ID metadata on their own
 
-`QueryByExampleExecutor<T>` hoặc `QuerydslPredicateExecutor<T>` diễn đạt một khả năng truy vấn và không có tham số ID như `Repository<T, ID>`.
+`QueryByExampleExecutor<T>` or `QuerydslPredicateExecutor<T>` expresses a querying capability and has no ID parameter like `Repository<T, ID>`.
 
-Nếu muốn một repository CRUD kèm QBE, cấu trúc có thể là:
+If you want a CRUD repository with QBE, the structure can be:
 
 ```java
 public interface CustomerRepository
@@ -316,13 +316,13 @@ public interface CustomerRepository
 }
 ```
 
-Đoạn này dùng `QueryByExampleExecutor` từ `org.springframework.data.repository.query`. Store cụ thể vẫn phải hỗ trợ khả năng đó.
+This snippet uses `QueryByExampleExecutor` from `org.springframework.data.repository.query`. The specific store must still support that capability.
 
-Không coi việc chỉ thêm một executor là đã tự khai báo đầy đủ một repository domain/ID theo mọi cơ chế discovery.
+Do not assume adding an executor alone fully declares a domain/ID repository under all discovery mechanisms.
 
-## 7. Khi không muốn kế thừa Repository: metadata tường minh
+## 7. When not extending `Repository`: explicit metadata
 
-Spring Data có `@RepositoryDefinition` để chỉ định domain và ID cho interface không kế thừa các interface repository chuẩn.
+Spring Data provides `@RepositoryDefinition` to specify domain and ID for interfaces that do not extend the standard repository interfaces.
 
 ```java
 import org.springframework.data.repository.RepositoryDefinition;
@@ -339,15 +339,15 @@ public interface ExplicitCustomerRepository {
 }
 ```
 
-`domainClass` và `idClass` có vai trò tương ứng với T và ID của repository. Đây là một cách khai báo có chủ đích được mô tả trong [RepositoryDefinition API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/RepositoryDefinition.html), không phải annotation để che mọi chuỗi kế thừa generic sai.
+`domainClass` and `idClass` play the roles corresponding to `T` and `ID` of a repository. This is an intentional declaration style described in [RepositoryDefinition API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/RepositoryDefinition.html), not an annotation to paper over broken generic inheritance chains.
 
-Interface vẫn phải nằm trong phạm vi repository discovery thích hợp và được factory của store xử lý. Các phương thức được công bố phải có implementation hoặc ngữ nghĩa query phù hợp.
+The interface must still lie within the appropriate repository discovery scope and be handled by the store's factory. Declared methods must have implementations or valid query semantics.
 
-Các ví dụ trong bài là các phương án riêng; không cần tạo đồng thời mọi repository minh họa cùng quản lý Customer trong một ứng dụng.
+The examples in this lesson represent separate options; you do not need to create every illustrative repository managing `Customer` simultaneously in one application.
 
-## 8. Quan sát kiểu đã suy ra bằng API hỗ trợ
+## 8. Inspect inferred types with support APIs
 
-### 8.1. Dùng ResolvableType từ interface khai báo
+### 8.1. Using `ResolvableType` from the declared interface
 
 ```java
 import org.springframework.core.ResolvableType;
@@ -367,18 +367,18 @@ System.out.println("Unresolvable generics: "
         + root.hasUnresolvableGenerics());
 ```
 
-Đối với ví dụ kế thừa đúng, kỳ vọng domain là Customer và ID là UUID. Kết quả này là một phép kiểm tra cấu trúc kiểu, chưa yêu cầu mở kết nối database.
+For the valid inheritance example, the expected domain is `Customer` and the ID is `UUID`. This result is a type-structure check and does not require opening a database connection.
 
-`ResolvableType` cho phép đi qua generic và các supertype; xem [ResolvableType API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/ResolvableType.html).
+`ResolvableType` lets you traverse generics and supertypes; see [ResolvableType API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/ResolvableType.html).
 
-Cần áp dụng cách trên đúng mục tiêu:
+Apply this approach with the right target:
 
-- Dùng interface repository cuối cùng cần được tạo bean.
-- Không lấy một interface cha tùy ý rồi mong nó biết phép thế của mọi lớp con.
-- Với phương án `@RepositoryDefinition` không kế thừa Repository, không kỳ vọng phép `.as(Repository.class)` tự biểu diễn metadata từ annotation.
-- Một kiểu resolve được vẫn có thể là kiểu sai theo nghiệp vụ hoặc không được store quản lý.
+- Use the final repository interface that needs a bean created.
+- Do not take an arbitrary parent interface and expect it to know every subclass's substitution.
+- For the `@RepositoryDefinition` option without extending `Repository`, do not expect `.as(Repository.class)` to reflect metadata from the annotation.
+- A resolvable type can still be the wrong type for business logic or unmanaged by the store.
 
-### 8.2. Dùng metadata của Spring Data
+### 8.2. Using Spring Data's metadata
 
 ```java
 import org.springframework.data.repository.core.RepositoryMetadata;
@@ -392,17 +392,17 @@ System.out.println(metadata.getDomainType().getName());
 System.out.println(metadata.getIdType().getName());
 ```
 
-Factory metadata này giúp quan sát thông tin repository theo cơ chế của Spring Data. Nó cũng có thể phát lỗi nếu khai báo không đáp ứng yêu cầu metadata. API [RepositoryMetadata](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/core/RepositoryMetadata.html) mô tả domain type, ID type và repository interface; [AbstractRepositoryMetadata](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/core/support/AbstractRepositoryMetadata.html) cung cấp phương thức tạo metadata tương ứng.
+This metadata factory lets you observe repository information according to Spring Data's mechanism. It can also raise an error if the declaration fails metadata requirements. The [RepositoryMetadata](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/core/RepositoryMetadata.html) API describes the domain type, ID type, and repository interface; [AbstractRepositoryMetadata](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/core/support/AbstractRepositoryMetadata.html) provides the corresponding metadata factory method.
 
-Không sửa framework để trả `Object.class` chỉ nhằm vượt qua lỗi. Factory của store còn phải dùng domain thực cho mapping, query và CRUD.
+Do not patch the framework to return `Object.class` just to get past an error. The store factory still needs the real domain for mapping, queries, and CRUD.
 
-### 8.3. Không introspect tùy tiện lớp proxy runtime
+### 8.3. Do not arbitrarily introspect runtime proxy classes
 
-Bean repository thường là proxy. `repository.getClass()` có thể là lớp proxy được tạo động, không phải interface nguồn mà người viết cần kiểm tra.
+A repository bean is typically a proxy. `repository.getClass()` can be a dynamically generated proxy class rather than the source interface you want to inspect.
 
-Lấy interface generic đầu tiên của lớp proxy bằng chỉ số cố định cũng dễ sai: proxy có thể triển khai nhiều interface phục vụ hạ tầng. Hãy bắt đầu từ interface repository được đăng ký hoặc metadata do hạ tầng cung cấp.
+Taking the first generic interface of a proxy class by fixed index is also error-prone: a proxy may implement multiple infrastructure interfaces. Start from the registered repository interface or metadata supplied by the infrastructure.
 
-### 8.4. Một kiểm thử cấu trúc nhỏ
+### 8.4. A small structural test
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -422,83 +422,83 @@ class CustomerRepositoryMetadataTest {
 }
 ```
 
-Đoạn test sử dụng cùng các import metadata và UUID ở ví dụ trước. Nó có ích khi dự án có nhiều tầng base repository hoặc thay đổi cách truyền generic. Nó không thay integration test khởi tạo repository thật của store.
+This test uses the same metadata and `UUID` imports as the previous example. It is useful when a project has multiple base repository layers or changes how generics are passed. It does not replace an integration test that initializes the store's real repository.
 
-## 9. Phân biệt với các lỗi ở tầng kế tiếp
+## 9. Distinguish from errors in the next layer
 
-Thông báo bọc ngoài có thể đều xuất hiện dưới dạng lỗi tạo bean. Cần tìm repository được nêu tên và nguyên nhân liên quan sâu hơn, thay vì kết luận từ mỗi chữ “BeanCreation”.
+Outer messages may all appear as bean creation errors. Locate the named repository and the deeper cause rather than concluding from the word "BeanCreation" alone.
 
-| Dấu hiệu | Câu hỏi cần kiểm tra trước |
+| Symptom | Question to check first |
 | --- | --- |
-| Không xác định được domain hoặc ID khi tạo metadata | Template bị scan, raw type, type variable chưa ràng buộc hoặc chuỗi truyền generic sai? |
-| Domain bị suy ra thành Object, bound hoặc kiểu ngoài ý định | Thông tin mất ở tầng nào, có truyền nhầm vị trí không? |
-| Metadata ra đúng Customer nhưng store không quản lý Customer | Mapping, entity scanning, import lớp và persistence unit có đúng không? |
-| Metadata ra UUID làm domain | Có đảo tham số ở interface trung gian không? |
-| Không tìm thấy bean repository | Interface có bị loại discovery, nằm ngoài scope hoặc gắn NoRepositoryBean nhầm không? |
-| Không xác định được module sở hữu repository | Có nhiều store factory và thiếu cách phân biệt module không? |
-| Không tìm thấy property trong tên query | Domain đã xác định nhưng tên thuộc tính hoặc đường dẫn query sai? |
-| Lỗi kiểu ID khi gọi phương thức | Giá trị gọi, contract ID và conversion có tương thích không? |
+| Cannot determine domain or ID when building metadata | Was a template scanned, raw type used, type variable left unbound, or generic forwarding broken? |
+| Domain inferred as `Object`, a bound, or an unintended type | At which layer was information lost, or were arguments swapped? |
+| Metadata resolves `Customer` properly, but store does not manage `Customer` | Are mapping, entity scanning, class imports, and persistence unit correct? |
+| Metadata resolves `UUID` as the domain | Were parameters swapped on an intermediate interface? |
+| Repository bean not found | Was the interface excluded from discovery, outside scope, or mistakenly marked with `NoRepositoryBean`? |
+| Cannot identify module owning the repository | Are multiple store factories present without a way to distinguish modules? |
+| Property not found in query name | Domain is resolved, so are the property name or query path wrong? |
+| ID type error when calling a method | Are the argument value, ID contract, and conversion compatible? |
 
-Không cần sửa schema hoặc dữ liệu trong database để giải quyết một lỗi metadata xảy ra trước khi repository biết domain nào cần quản lý.
+There is no need to alter the database schema or data to solve a metadata error that occurs before the repository even knows which domain it manages.
 
-### 9.1. Import nhầm lớp có cùng tên
+### 9.1. Importing the wrong class with the same name
 
-Một dự án có thể có Customer của domain, DTO Customer và một lớp được sinh trong package khác. Tất cả có thể hiển thị cùng tên ngắn trong IDE.
+A project might have a domain `Customer`, a DTO `Customer`, and a generated class in another package. All of them can show the same simple name in the IDE.
 
-Ghi tên đầy đủ bằng `getName()` giúp xác nhận lớp nào thực sự được truyền. Nếu generic đã trỏ vào sai Customer, thêm entity scan cho package của Customer đúng không tự thay tham số đã khai báo sai.
+Logging the full name via `getName()` confirms which class was actually passed. If generics already point to the wrong `Customer`, adding entity scan for the right `Customer` package will not rewrite the wrongly declared type parameter.
 
-### 9.2. Nhiều module không làm generic biến mất
+### 9.2. Multiple modules do not make generics vanish
 
-Khi có nhiều repository factory, Spring Data có thể dùng chế độ cấu hình chặt hơn để xác định repository thuộc công nghệ lưu trữ nào. Một repository đã resolve đủ Customer và UUID vẫn có thể chưa được phân biệt rõ giữa các module.
+When multiple repository factories exist, Spring Data can use a stricter configuration mode to determine which storage technology a repository belongs to. A repository that already resolves `Customer` and `UUID` fully may still not be clearly distinguished among modules.
 
-Nếu repository chủ đích dùng JPA, một cấu trúc như `JpaRepository<Customer, UUID>` và phạm vi cấu hình phù hợp giúp thể hiện ý định module. Với store khác, dùng cơ chế tương ứng của module đó.
+If the repository is intended for JPA, a declaration like `JpaRepository<Customer, UUID>` and suitable configuration scope help express module intent. For other stores, use that module's corresponding mechanism.
 
-Đây là câu hỏi về binding với store, khác với việc T và ID còn chưa ràng buộc. Không đổi toàn bộ repository sang JPA chỉ để làm một lỗi discovery tạm biến mất khi ứng dụng thực tế dùng kho khác.
+This is a question of store binding, distinct from `T` and `ID` still being unbound. Do not switch every repository to JPA just to make a discovery error temporarily disappear when the application actually uses another store.
 
-## 10. Đừng giải thích mọi lỗi bằng type erasure
+## 10. Do not explain every error with type erasure
 
-Java có type erasure, nhưng nhiều thông tin generic trong khai báo class và interface vẫn được lưu dưới dạng metadata chữ ký để công cụ reflection và framework phân tích.
+Java has type erasure, yet much generic information in class and interface declarations is still preserved in signature metadata for reflection tools and frameworks to analyze.
 
-Vì vậy, framework có thể lần theo:
+Therefore, the framework can trace:
 
 ```text
 CustomerRepository -> BaseRepository<Customer, UUID>
 ```
 
-mà không cần tạo một Customer mẫu hoặc truy vấn database để đoán kiểu.
+without instantiating a sample `Customer` or querying the database to guess types.
 
-Điều khác biệt là giữa:
+The difference is between:
 
-- Tham số kiểu có mặt trong chuỗi khai báo và có thể được thay thế rõ ràng.
-- Thông tin đã bị bỏ bởi raw type hoặc chưa được ràng buộc ở interface mục tiêu.
+- Type parameters present in the declaration chain that can be substituted clearly.
+- Information discarded by raw types or left unbound on the target interface.
 
-Nếu source nhìn đúng nhưng artifact chạy cho metadata khác, lúc đó mới kiểm tra class thực được nạp, phiên bản dependency, bytecode được sinh hoặc công cụ đóng gói có bảo toàn thông tin cần thiết không. Không dùng giả thuyết này thay cho bước kiểm tra `extends CrudRepository<T, ID>` rất thường gặp.
+If the source looks right yet the running artifact yields different metadata, only then check the actual loaded class, dependency version, generated bytecode, or whether packaging tools preserve the necessary signature attributes. Do not use this hypothesis in place of checking the very common `extends CrudRepository<T, ID>`.
 
-Không mặc định reflection trên một object generic bất kỳ sẽ khôi phục được tất cả type argument của từng biến tại mọi điểm gọi. Hãy chọn đúng ngữ cảnh interface hoặc implementation có chữ ký cần phân tích.
+Do not assume reflection on an arbitrary generic object can recover all type arguments of every variable at every call site. Choose the right interface or implementation context whose signature needs analysis.
 
-## 11. Quy trình chẩn đoán theo thứ tự
+## 11. Ordered diagnostic workflow
 
-1. Xác định chính xác repository interface mà hạ tầng đang tạo.
-2. Xác định interface đó là template dùng chung hay repository cụ thể.
-3. Nếu là template, kiểm tra `@NoRepositoryBean` đúng import và đúng vị trí.
-4. Lần toàn bộ đường kế thừa đến `Repository<T, ID>`, tìm raw type và điểm mất liên kết.
-5. Thay thế các biến kiểu bằng tay để biết domain và ID cuối cùng.
-6. Kiểm tra kết quả bằng metadata hoặc ResolvableType khi cần.
-7. So sánh tên lớp đầy đủ với domain và ID mà nghiệp vụ dự định dùng.
-8. Khi generic đã đúng, mới chuyển sang mapping, module binding, query và cấu hình store.
-9. Xác nhận repository cụ thể được tạo và thực hiện một thao tác có ý nghĩa trong integration test phù hợp.
+1. Identify the exact repository interface the infrastructure is creating.
+2. Determine whether that interface is a shared template or a concrete repository.
+3. If it is a template, check `@NoRepositoryBean` with the right import and placement.
+4. Trace the full inheritance path to `Repository<T, ID>`, looking for raw types and broken links.
+5. Substitute type variables by hand to find the final domain and ID.
+6. Verify the result with metadata or `ResolvableType` when needed.
+7. Compare full class names against the domain and ID intended by business logic.
+8. Only once generics are right, move on to mapping, module binding, queries, and store configuration.
+9. Confirm the concrete repository is created and performs a meaningful operation in a suitable integration test.
 
-Một bản ghi chẩn đoán hữu ích có thể gọn như:
+A useful diagnostic note can be as concise as:
 
 ```text
-Repository gặp lỗi: CustomerRepository
-Vai trò: repository cụ thể
-Đường kế thừa: CustomerRepository -> UuidRepository -> BaseRepository
-Domain mong muốn: Customer
-ID mong muốn: UUID
-Điểm mất kiểu: BaseRepository kế thừa raw CrudRepository
-Sửa cấu trúc: truyền lại <T, ID> vào interface cha
-Kiểm chứng tiếp: metadata đúng, sau đó khởi tạo store repository
+Failing repository: CustomerRepository
+Role: concrete repository
+Inheritance path: CustomerRepository -> UuidRepository -> BaseRepository
+Expected domain: Customer
+Expected ID: UUID
+Point of type loss: BaseRepository extends raw CrudRepository
+Structural fix: pass <T, ID> through to the parent interface
+Next verification: metadata matches, then initialize the store repository
 ```
 
-Không cần nới kiểu thành Object, thêm annotation lên mọi lớp hoặc tắt discovery toàn bộ package để chữa triệu chứng. Một repository generic có cấu trúc đúng sẽ làm rõ interface nào chỉ là mẫu, interface nào là bean cụ thể và phép thế nào dẫn đến domain cùng ID mà store thực sự cần quản lý.
+There is no need to widen types to `Object`, annotate every class, or turn off discovery across an entire package just to treat symptoms. A properly structured generic repository makes clear which interface is only a template, which interface is a concrete bean, and which substitutions lead to the domain and ID the store actually needs to manage.

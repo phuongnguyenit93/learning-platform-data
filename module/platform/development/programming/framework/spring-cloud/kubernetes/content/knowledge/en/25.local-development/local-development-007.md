@@ -1,55 +1,55 @@
-# Tạo dữ liệu ConfigMap và Secret phục vụ thử nghiệm
+# Creating ConfigMap and Secret Fixtures for Testing
 
-Trong chương **Phát triển cục bộ** của module **SPRING_CLOUD_KUBERNETES**, dữ liệu thử nghiệm cần dễ tạo lại, dễ phân biệt phiên bản và đủ rõ để biết ứng dụng đang dùng giá trị nào. Bài này xây dựng một bộ ConfigMap và Secret cho ứng dụng Spring, kiểm chứng dữ liệu trong Kubernetes rồi đưa chúng vào một Pod.
+In the **Local Development** chapter of the **SPRING_CLOUD_KUBERNETES** module, test data needs to be easy to recreate, easy to distinguish across versions, and clear enough to show which values the application is using. This lesson builds a set of ConfigMap and Secret fixtures for a Spring application, verifies the data in Kubernetes, and injects them into a Pod.
 
-Bộ dữ liệu này có thể dùng tiếp khi thử cập nhật cấu hình, Configuration Watcher hoặc phân quyền đọc tài nguyên. DiscoveryClient và Spring Cloud LoadBalancer không phải điều kiện để nạp cấu hình; hãy bật từng tính năng Spring Cloud Kubernetes theo nhu cầu của phép thử.
+This dataset can be reused when testing configuration updates, Configuration Watcher, or resource authorization. `DiscoveryClient` and Spring Cloud LoadBalancer are not prerequisites for loading configuration; enable each Spring Cloud Kubernetes feature only as needed by the test.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn đúng dữ liệu cho ConfigMap và Secret, đặt tên resource và key nhất quán.
-- Tạo fixture bằng manifest UTF-8 hoặc sinh manifest từ `kubectl`.
-- Phân biệt `Secret.stringData` với `Secret.data` và phát hiện lỗi thừa xuống dòng.
-- Mount dữ liệu vào ứng dụng Spring Boot bằng `configtree:` mà không cấp quyền gọi API cho ứng dụng.
-- Chứng minh sự khác nhau giữa cập nhật resource, cập nhật dữ liệu được mount và cập nhật giá trị mà bean đang giữ.
-- Tạo tình huống lỗi thiếu resource, thiếu key, sai kiểu dữ liệu; sau đó phục hồi bộ dữ liệu chuẩn.
+- Choose appropriate data for ConfigMaps and Secrets, and name resources and keys consistently.
+- Create fixtures using a UTF-8 manifest or generate manifests with `kubectl`.
+- Distinguish `Secret.stringData` from `Secret.data` and catch trailing-newline mistakes.
+- Mount data into a Spring Boot application using `configtree:` without granting the application API permissions.
+- Demonstrate the difference between updating a resource, updating mounted files, and updating values held by a bean.
+- Induce missing-resource, missing-key, and invalid-type errors, then restore the baseline fixture set.
 
-Fixture là bộ dữ liệu đầu vào đã biết trước, có thể tái tạo cho mỗi lần chạy. Trong bài này, **mọi token đều là chuỗi giả**, không kết nối được tới dịch vụ thật.
+A fixture is a known, reproducible input dataset for each run. In this lesson, **all tokens are dummy strings** that cannot connect to any real service.
 
-## 2. Thiết kế bộ dữ liệu trước khi tạo resource
+## 2. Designing the Dataset Before Creating Resources
 
-Dùng một namespace dành riêng cho bài:
+Use a dedicated namespace for this lesson:
 
-| Thành phần | Giá trị trong lab | Mục đích |
+| Component | Lab value | Purpose |
 | --- | --- | --- |
-| Namespace | `sck-data-lab` | Cô lập dữ liệu thử nghiệm |
-| ConfigMap | `catalog-settings` | Chứa cấu hình công khai |
-| Secret | `catalog-credentials` | Chứa token giả và dấu hiệu phiên bản |
-| Deployment | `catalog-config-probe` | Đọc và báo trạng thái cấu hình |
-| Nhãn chung | `app.kubernetes.io/part-of: sck-data-lab` | Tìm các tài nguyên của lab |
+| Namespace | `sck-data-lab` | Isolate test data |
+| ConfigMap | `catalog-settings` | Store non-sensitive configuration |
+| Secret | `catalog-credentials` | Store dummy token and version marker |
+| Deployment | `catalog-config-probe` | Read and report configuration state |
+| Shared label | `app.kubernetes.io/part-of: sck-data-lab` | Query lab resources together |
 
-Hợp đồng dữ liệu của ứng dụng:
+Application data contract:
 
-| Property Spring | Nguồn | Giá trị ban đầu | Ý nghĩa |
+| Spring property | Source | Initial value | Meaning |
 | --- | --- | --- | --- |
-| `demo.message` | ConfigMap | `Xin chào từ ConfigMap` | Kiểm tra chuỗi Unicode |
-| `demo.limit` | ConfigMap | `"10"` | Kiểm tra chuyển chuỗi sang số |
-| `demo.enabled` | ConfigMap | `"true"` | Kiểm tra chuyển sang boolean |
-| `demo.config.revision` | ConfigMap | `config-v1` | Dấu hiệu phiên bản cấu hình |
-| `demo.partner.url` | ConfigMap | `http://partner-mock:8080` | URL giả, ứng dụng mẫu không gọi |
-| `demo.partner.token` | Secret | `local-only-token-v1` | Dữ liệu giả mô phỏng thông tin xác thực |
-| `demo.secret.revision` | Secret | `secret-v1` | Dấu hiệu phiên bản, không phải bí mật |
+| `demo.message` | ConfigMap | `Hello from ConfigMap — Tiếng Việt` | Test Unicode string handling |
+| `demo.limit` | ConfigMap | `"10"` | Test string-to-integer conversion |
+| `demo.enabled` | ConfigMap | `"true"` | Test boolean conversion |
+| `demo.config.revision` | ConfigMap | `config-v1` | Configuration version marker |
+| `demo.partner.url` | ConfigMap | `http://partner-mock:8080` | Dummy URL; the sample app does not call it |
+| `demo.partner.token` | Secret | `local-only-token-v1` | Dummy data simulating credentials |
+| `demo.secret.revision` | Secret | `secret-v1` | Version marker, not a secret |
 
-`demo.secret.revision` giúp quan sát lần nạp dữ liệu mà không trả token qua HTTP. Marker này chỉ chứng minh marker đã được nạp; nó không thay thế phép thử xác thực với đối tác.
+`demo.secret.revision` lets you observe data loading without returning the token over HTTP. This marker only proves the marker was loaded; it does not replace authentication testing against a partner.
 
-ConfigMap và Secret là tài nguyên có namespace. Khi tham chiếu bằng volume hoặc `valueFrom` trong Pod, resource cần nằm trong cùng namespace với Pod. Hai loại resource có thể có cùng tên, nhưng bài này dùng tên riêng để dễ đọc kết quả.
+ConfigMaps and Secrets are namespaced resources. When referenced via volumes or `valueFrom` in a Pod, the resource must reside in the same namespace as the Pod. Both resource types can share the same name, though this lesson uses distinct names for clarity.
 
-## 3. Hiểu cấu trúc ConfigMap và Secret
+## 3. Understanding ConfigMap and Secret Structure
 
 ### ConfigMap
 
-`data` là ánh xạ từ key tới chuỗi UTF-8. Vì vậy, số và boolean ở lớp dữ liệu Kubernetes phải được đặt trong dấu nháy:
+`data` maps keys to UTF-8 strings. Therefore, numbers and booleans at the Kubernetes data layer must be quoted:
 
 ~~~yaml
 data:
@@ -57,30 +57,30 @@ data:
   demo.enabled: "true"
 ~~~
 
-Spring sẽ chuyển chuỗi sang kiểu phù hợp khi đọc property. Nếu viết `demo.limit: 10` trực tiếp trong `data`, YAML tạo ra số thay vì chuỗi và có thể bị Kubernetes từ chối.
+Spring converts the strings to the target types when reading properties. Writing `demo.limit: 10` unquoted in `data` produces a YAML number rather than a string and can be rejected by Kubernetes.
 
-Key có thể chứa chữ, số, dấu `-`, `_` và `.`. Dấu chấm trong `demo.partner.url` là một phần của tên key; ConfigMap không tự hiểu đó là một object Java. ConfigMap có giới hạn dung lượng 1 MiB và phù hợp với cấu hình nhỏ. Xem [Kubernetes ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
+Keys may contain letters, digits, `-`, `_`, and `.`. The dots in `demo.partner.url` are part of the key name; ConfigMap does not treat them as nested Java objects. ConfigMaps have a 1 MiB size limit and are meant for small configuration payloads. See [Kubernetes ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
 ### Secret
 
-Với Secret loại `Opaque`, có hai cách nhập dữ liệu:
+For `Opaque` Secrets, there are two ways to supply data:
 
-| Field | Nội dung trong manifest | Khi nào dùng |
+| Field | Content in manifest | When to use |
 | --- | --- | --- |
-| `stringData` | Chuỗi thông thường | Viết fixture giả dễ đọc |
-| `data` | Chuỗi base64 của dữ liệu | Dữ liệu đã được công cụ mã hóa base64 |
+| `stringData` | Plain strings | Writing readable dummy fixtures |
+| `data` | Base64-encoded strings | Data already base64-encoded by a tool |
 
-API chuyển `stringData` thành `data`; đọc lại resource không thấy nguyên field `stringData` là hành vi bình thường. Nếu một key có mặt trong cả hai field, `stringData` được ưu tiên. Lab dùng một cách cho mỗi manifest để tránh nhập nhằng.
+The API converts `stringData` into `data`; reading the resource back and no longer seeing `stringData` is normal behavior. If a key appears in both fields, `stringData` takes precedence. The lab uses one field per manifest to avoid ambiguity.
 
-`stringData` không phù hợp với mọi quy trình server-side apply; các lệnh `apply` của lab dùng chế độ client-side thông thường. Xem [quản lý Secret bằng manifest](https://kubernetes.io/docs/tasks/configmap-secret/managing-secret-using-config-file/).
+`stringData` is not suited to all server-side apply workflows; the lab's `apply` commands use standard client-side mode. See [Managing Secrets using Configuration Files](https://kubernetes.io/docs/tasks/configmap-secret/managing-secret-using-config-file/).
 
-Base64 là cách biểu diễn dữ liệu, không phải mã hóa bảo mật. Khả năng bảo vệ Secret còn phụ thuộc phân quyền, cấu hình lưu trữ và cách ứng dụng sử dụng. Vì vậy, bộ fixture chỉ chứa token giả, kể cả khi manifest được lưu cùng tài liệu thực hành.
+Base64 is a data encoding, not security encryption. Secret protection also depends on authorization, storage encryption, and how the application handles values. Accordingly, this fixture set contains only dummy tokens, even when manifests are stored alongside practice docs.
 
-## 4. Tạo bộ fixture bằng manifest
+## 4. Creating the Fixture Set with a Manifest
 
-Cần một cluster thử nghiệm đang hoạt động và `kubectl` truy cập được. Các ví dụ dùng PowerShell.
+You need a running test cluster and reachable `kubectl`. The examples use PowerShell.
 
-Chọn context phù hợp với môi trường của bạn; `kind-sck-dev` dưới đây là ví dụ:
+Select the context matching your environment; `kind-sck-dev` below is an example:
 
 ~~~powershell
 $kubeContext = "kind-sck-dev"
@@ -91,7 +91,7 @@ kubectl --context $kubeContext cluster-info
 kubectl --context $kubeContext get nodes
 ~~~
 
-Lưu nội dung sau thành `fixtures.yaml` bằng UTF-8 trong thư mục thực hành:
+Save the following as UTF-8 in `fixtures.yaml` inside your practice directory:
 
 ~~~yaml
 apiVersion: v1
@@ -109,7 +109,7 @@ metadata:
   labels:
     app.kubernetes.io/part-of: sck-data-lab
 data:
-  demo.message: "Xin chào từ ConfigMap"
+  demo.message: "Hello from ConfigMap — Tiếng Việt"
   demo.limit: "10"
   demo.enabled: "true"
   demo.config.revision: "config-v1"
@@ -128,33 +128,33 @@ stringData:
   demo.secret.revision: "secret-v1"
 ~~~
 
-Kiểm tra cú pháp rồi áp dụng:
+Validate syntax and apply:
 
 ~~~powershell
 kubectl --context $kubeContext apply --dry-run=client -f .\fixtures.yaml
-if ($LASTEXITCODE -ne 0) { throw "Manifest fixture không hợp lệ." }
+if ($LASTEXITCODE -ne 0) { throw "Invalid fixture manifest." }
 
 kubectl --context $kubeContext apply -f .\fixtures.yaml
-if ($LASTEXITCODE -ne 0) { throw "Không tạo được fixture." }
+if ($LASTEXITCODE -ne 0) { throw "Failed to create fixtures." }
 ~~~
 
-Dry-run giúp kiểm tra cấu trúc nhưng không chứng minh workload sẽ đọc được dữ liệu. Việc áp dụng nhiều document cũng không phải một giao dịch nguyên tử: cần kiểm tra cả ConfigMap và Secret sau khi chạy.
+A dry run validates structure but does not prove the workload can read the data. Applying multiple documents is also not an atomic transaction: inspect both the ConfigMap and the Secret afterward.
 
-Giữ `fixtures.yaml` làm nguồn chuẩn. Sau một phép thử phá dữ liệu, dùng lại manifest này để đưa lab về trạng thái mong muốn.
+Keep `fixtures.yaml` as your baseline source. After any destructive test, reapply this manifest to reset the lab to the expected state.
 
-## 5. Đọc lại dữ liệu và xác minh đúng byte
+## 5. Reading Data Back and Verifying Exact Bytes
 
-Trước hết, kiểm tra danh sách resource:
+First, list the resources:
 
 ~~~powershell
 kubectl --context $kubeContext -n $namespace get configmap,secret -l app.kubernetes.io/part-of=sck-data-lab
 ~~~
 
-Đọc ConfigMap và kiểm tra từng giá trị quan trọng:
+Read the ConfigMap and inspect each key value:
 
 ~~~powershell
 $configText = kubectl --context $kubeContext -n $namespace get configmap catalog-settings -o json
-if ($LASTEXITCODE -ne 0) { throw "Không đọc được ConfigMap." }
+if ($LASTEXITCODE -ne 0) { throw "Failed to read ConfigMap." }
 
 $config = ($configText -join [Environment]::NewLine) | ConvertFrom-Json
 
@@ -168,13 +168,13 @@ $config = ($configText -join [Environment]::NewLine) | ConvertFrom-Json
 }
 ~~~
 
-Dấu nháy ở `$config.data.'demo.message'` rất quan trọng: nó truy cập một key chứa dấu chấm, thay vì một chuỗi object lồng nhau.
+The quotes in `$config.data.'demo.message'` are crucial: they access a key containing dots rather than a chain of nested objects.
 
-Với Secret, lấy dữ liệu vào biến rồi chỉ hiển thị tên key và kết quả so sánh:
+For the Secret, store the response in a variable and display only the key names and comparison result:
 
 ~~~powershell
 $secretText = kubectl --context $kubeContext -n $namespace get secret catalog-credentials -o json
-if ($LASTEXITCODE -ne 0) { throw "Không đọc được Secret." }
+if ($LASTEXITCODE -ne 0) { throw "Failed to read Secret." }
 
 $secret = ($secretText -join [Environment]::NewLine) | ConvertFrom-Json
 $encodedToken = $secret.data.'demo.partner.token'
@@ -191,15 +191,15 @@ $decodedToken = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($enc
 Remove-Variable decodedToken, encodedToken, secret, secretText
 ~~~
 
-Kết quả mong đợi là `TokenMatchesFixture = True`. Lệnh giải mã này dành cho token giả trong lab. Với dữ liệu thật, tránh xuất toàn bộ Secret, ghi token vào log hoặc đưa kết quả giải mã vào báo cáo.
+Expected result: `TokenMatchesFixture = True`. This decoding snippet is intended for dummy lab tokens. With real data, avoid printing full Secrets, logging tokens, or putting decoded values into reports.
 
-Lỗi thường gặp là token có thêm ký tự xuống dòng. Chẳng hạn `"local-only-token-v1"` và cùng chuỗi đó cộng `LF` là hai giá trị khác nhau. Khi tạo Secret từ file, nội dung file được dùng theo byte; khi dùng YAML block scalar, `|` và `|-` có cách giữ xuống dòng cuối khác nhau. Xem [quản lý Secret bằng kubectl](https://kubernetes.io/docs/tasks/configmap-secret/managing-secret-using-kubectl/).
+A common mistake is a trailing newline in the token. For example, `"local-only-token-v1"` and the same string plus `LF` are two different values. When creating a Secret from a file, exact file bytes are used; with YAML block scalars, `|` and `|-` handle trailing newlines differently. See [Managing Secrets using kubectl](https://kubernetes.io/docs/tasks/configmap-secret/managing-secret-using-kubectl/).
 
-## 6. Chuẩn bị ứng dụng Spring để quan sát dữ liệu
+## 6. Preparing a Spring Application to Observe Data
 
-Dùng một dự án Spring Boot Maven có Spring Web, Maven Wrapper và `spring-boot-maven-plugin`. Giữ bộ phiên bản phù hợp với module đang học. Ứng dụng mẫu không cần Spring Cloud Kubernetes Config để đọc file được Kubernetes mount.
+Use a Maven Spring Boot project with Spring Web, Maven Wrapper, and `spring-boot-maven-plugin`. Keep the version set aligned with the module you are studying. The sample app does not need Spring Cloud Kubernetes Config to read files mounted by Kubernetes.
 
-Ví dụ lớp chính, đặt trong package phù hợp:
+Example main class, placed in an appropriate package:
 
 ~~~java
 package com.example.configlab;
@@ -236,10 +236,10 @@ public class ConfigProbeApplication {
 
         String token = environment.getRequiredProperty("demo.partner.token");
         if (token.isBlank()) {
-            throw new IllegalStateException("Thiếu token thử nghiệm");
+            throw new IllegalStateException("Missing test token");
         }
         if (limit < 1) {
-            throw new IllegalStateException("demo.limit phải lớn hơn 0");
+            throw new IllegalStateException("demo.limit must be greater than 0");
         }
         this.tokenConfigured = true;
     }
@@ -263,40 +263,40 @@ public class ConfigProbeApplication {
 }
 ~~~
 
-Nếu dự án đã có lớp main, giữ lớp đó và đặt phần endpoint vào một controller được component scan. Ví dụ dùng constructor để chụp giá trị lúc khởi tạo bean; đây là hành vi có chủ đích cho phép thử cập nhật bên dưới.
+If the project already has a main class, keep it and place the endpoint in a component-scanned controller. The example uses the constructor to snapshot values when the bean is initialized; this is intentional to support the update test below.
 
-Endpoint chỉ trả các giá trị công khai, marker và trạng thái có token. Nó không trả token, không gọi `partner-mock` và không chứng minh token được một dịch vụ bên ngoài chấp nhận.
+The endpoint returns only non-sensitive values, markers, and whether a token is configured. It does not return the token, call `partner-mock`, or prove the token is accepted by an external service.
 
-Không đặt các property `demo.*` với giá trị dự phòng trong cấu hình đóng gói cho lab này. Nhờ `getRequiredProperty` và kiểm tra kiểu dữ liệu, fixture thiếu hoặc sai sẽ được phát hiện rõ khi khởi động.
+Do not define fallback `demo.*` values in configuration packaged inside this lab app. Thanks to `getRequiredProperty` and type validation, missing or malformed fixtures are caught clearly at startup.
 
-Build image mẫu:
+Build the sample image:
 
 ~~~powershell
 $image = "docker.io/library/catalog-config-probe:dev-001"
 
 .\mvnw.cmd clean spring-boot:build-image "-Dspring-boot.build-image.imageName=$image" "-Dspring-boot.build-image.publish=false"
-if ($LASTEXITCODE -ne 0) { throw "Build image thất bại." }
+if ($LASTEXITCODE -ne 0) { throw "Image build failed." }
 ~~~
 
-Với kind có cluster tên `sck-dev`:
+For kind with cluster name `sck-dev`:
 
 ~~~powershell
 kind load docker-image $image --name sck-dev
 ~~~
 
-Hoặc với minikube, dùng đúng profile của bạn:
+Or for minikube, use your exact profile:
 
 ~~~powershell
 minikube -p sck-dev image load $image --daemon
 ~~~
 
-Chọn một nhánh tương ứng với cluster đã chọn, kiểm tra lệnh load thành công và bảo đảm image có trên các node có thể nhận Pod. Quy trình tạo OCI image bằng Maven Plugin được mô tả tại [Spring Boot Packaging OCI Images](https://docs.spring.io/spring-boot/maven-plugin/build-image.html).
+Run the branch matching your chosen cluster, confirm the load succeeds, and verify the image exists on nodes eligible to schedule the Pod. Building OCI images with the Maven Plugin is documented at [Spring Boot Packaging OCI Images](https://docs.spring.io/spring-boot/maven-plugin/build-image.html).
 
-## 7. Mount dữ liệu và import bằng configtree
+## 7. Mounting Data and Importing with configtree
 
-Với key phẳng dạng `demo.message`, Kubernetes có thể tạo file tên `demo.message` trong volume. Spring Boot `configtree:` ánh xạ tên file thành property và nội dung file thành giá trị.
+With flat keys like `demo.message`, Kubernetes can materialize a file named `demo.message` in a volume. Spring Boot `configtree:` maps the filename to the property key and the file contents to its value.
 
-Đường đi của dữ liệu trong lab:
+Data flow in this lab:
 
 ~~~mermaid
 flowchart LR
@@ -305,13 +305,13 @@ flowchart LR
     CV --> IMP["Spring Boot configtree import"]
     SV --> IMP
     IMP --> ENV["Spring Environment"]
-    ENV --> BEAN["Giá trị chụp lúc tạo bean"]
-    BEAN --> HTTP["GET /lab/config: marker và trạng thái"]
+    ENV --> BEAN["Values captured at bean creation"]
+    BEAN --> HTTP["GET /lab/config: markers and status"]
 ~~~
 
-Không cần tự giải mã base64 trong ứng dụng khi đọc Secret qua volume: file đã chứa dữ liệu sử dụng được. Base64 xuất hiện ở lớp biểu diễn `Secret.data` của API.
+The application does not need to base64-decode Secrets when reading them via a volume: the mounted file already contains usable plaintext bytes. Base64 appears in the API's `Secret.data` representation.
 
-Lưu manifest sau thành `workload.yaml`:
+Save the following manifest as `workload.yaml`:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -393,48 +393,48 @@ spec:
                 path: demo.secret.revision
 ~~~
 
-Các điểm cần giữ nguyên khi thử:
+Points to keep intact while testing:
 
-- Hai đường dẫn `configtree:` kết thúc bằng `/`, trỏ tới đúng thư mục được mount.
-- Không có `optional:` cho import và không bật `optional` cho volume: fixture là đầu vào bắt buộc.
-- `items` liệt kê rõ key cần dùng; sai tên key sẽ trở thành lỗi có thể quan sát.
-- Mount cả thư mục, không dùng `subPath`, để giữ cơ chế cập nhật volume của Kubernetes.
-- `automountServiceAccountToken: false` phù hợp với ứng dụng chỉ đọc file. Kubelet thiết lập volume từ PodSpec; tiến trình ứng dụng không tự gọi Kubernetes API.
-- `imagePullPolicy: Never` yêu cầu đã nạp image vào node trước đó.
+- Both `configtree:` paths end with `/`, pointing to the mounted directories.
+- Neither `optional:` on the import nor `optional` on the volumes is enabled: the fixtures are required inputs.
+- `items` explicitly lists each required key; a typo in a key name surfaces as an observable error.
+- Mount the whole directory rather than `subPath` to preserve Kubernetes' volume update mechanism.
+- `automountServiceAccountToken: false` suits a file-reading application. Kubelet populates the volumes from the PodSpec; the application process does not call the Kubernetes API.
+- `imagePullPolicy: Never` requires the image to have been loaded onto the node beforehand.
 
-Quy tắc tên file có dấu chấm và import configuration tree được giải thích trong [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.files.configtree).
+Dotted filename conventions and configuration tree imports are explained in [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.files.configtree).
 
-Triển khai:
+Deploy:
 
 ~~~powershell
 kubectl --context $kubeContext apply -f .\workload.yaml
-if ($LASTEXITCODE -ne 0) { throw "Không tạo được workload." }
+if ($LASTEXITCODE -ne 0) { throw "Failed to create workload." }
 
 kubectl --context $kubeContext -n $namespace rollout status deployment/catalog-config-probe --timeout=300s
 kubectl --context $kubeContext -n $namespace get pods -l app=catalog-config-probe -o wide
 ~~~
 
-Lab giả định cổng ứng dụng là 8080 và endpoint thử nghiệm không yêu cầu xác thực. Nếu dự án có Spring Security, context path hoặc cổng khác, cần điều chỉnh endpoint và readiness probe cho khớp.
+The lab assumes port 8080 and unauthenticated access to the test endpoint. If your project uses Spring Security, a context path, or a different port, adjust the endpoint and readiness probe accordingly.
 
-## 8. Xác nhận ứng dụng đã nhận fixture
+## 8. Confirming the Application Received the Fixtures
 
-Giữ lệnh port-forward trong một terminal:
+Keep `port-forward` running in one terminal:
 
 ~~~powershell
 kubectl --context $kubeContext -n $namespace port-forward deployment/catalog-config-probe 8080:8080
 ~~~
 
-Từ terminal khác:
+From another terminal:
 
 ~~~powershell
 Invoke-RestMethod http://localhost:8080/lab/config
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~json
 {
-  "message": "Xin chào từ ConfigMap",
+  "message": "Hello from ConfigMap — Tiếng Việt",
   "limit": 10,
   "enabled": true,
   "configRevision": "config-v1",
@@ -445,38 +445,38 @@ Kết quả mong đợi:
 }
 ~~~
 
-Cần phân biệt ba bằng chứng:
+Distinguish three pieces of evidence:
 
-1. Đọc resource bằng `kubectl` chứng minh dữ liệu hiện đang tồn tại trong API.
-2. Volume và import cấu hình đúng giúp dữ liệu đến được Spring Environment.
-3. Phản hồi endpoint chứng minh bean của instance đang trả lời đã nhận các giá trị tương ứng.
+1. Reading resources with `kubectl` proves the data exists in the API.
+2. Proper volumes and import configuration deliver the data to the Spring `Environment`.
+3. The endpoint response proves the responding instance's bean received the corresponding values.
 
-Thông báo `configmap/... configured` không thay thế bước thứ ba. Ngược lại, một phản hồi từ Pod cũ không phản ánh chắc chắn phiên bản fixture mới nhất trong API.
+A `configmap/... configured` message does not replace the third step. Conversely, a response from an old Pod does not guarantee it reflects the latest fixture version in the API.
 
-## 9. Thử cập nhật ConfigMap và Secret
+## 9. Testing ConfigMap and Secret Updates
 
-Trong `fixtures.yaml`, đổi các giá trị sau:
+In `fixtures.yaml`, update these values:
 
-| Key | Giá trị mới |
+| Key | New value |
 | --- | --- |
-| `demo.message` | `Cấu hình thử nghiệm phiên bản 2` |
+| `demo.message` | `Test configuration version 2` |
 | `demo.limit` | `"25"` |
 | `demo.config.revision` | `config-v2` |
 | `demo.partner.token` | `local-only-token-v2` |
 | `demo.secret.revision` | `secret-v2` |
 
-Giữ các key còn lại. Áp dụng lại:
+Keep the remaining keys. Reapply:
 
 ~~~powershell
 kubectl --context $kubeContext apply -f .\fixtures.yaml
-if ($LASTEXITCODE -ne 0) { throw "Cập nhật fixture thất bại." }
+if ($LASTEXITCODE -ne 0) { throw "Fixture update failed." }
 ~~~
 
-Đọc lại cả hai resource theo cách ở phần 5. Khi so sánh token, đổi giá trị mong đợi thành `local-only-token-v2`. Chỉ tiếp tục khi ConfigMap và Secret đều phản ánh phiên bản mong muốn.
+Re-read both resources as in Section 5. When comparing the token, change the expected string to `local-only-token-v2`. Only continue once both the ConfigMap and Secret reflect the intended versions.
 
-Gọi lại `/lab/config` **trước khi restart**. Với ứng dụng mẫu này, bean vẫn giữ `config-v1` và `secret-v1` vì các field đã được gán trong constructor. Điều đó không có nghĩa thao tác cập nhật resource thất bại.
+Call `/lab/config` again **before restarting**. In this sample application, the bean still retains `config-v1` and `secret-v1` because the fields were assigned in the constructor. That does not mean the resource update failed.
 
-Yêu cầu tạo lại Pod:
+Trigger Pod recreation:
 
 ~~~powershell
 kubectl --context $kubeContext -n $namespace rollout restart deployment/catalog-config-probe
@@ -484,48 +484,48 @@ kubectl --context $kubeContext -n $namespace rollout status deployment/catalog-c
 kubectl --context $kubeContext -n $namespace get pods -l app=catalog-config-probe -o wide
 ~~~
 
-Dừng và mở lại port-forward nếu nó vẫn gắn với Pod cũ. Gọi endpoint để xác nhận `limit = 25`, `configRevision = config-v2` và `secretRevision = secret-v2`.
+Stop and reopen `port-forward` if it is still attached to the old Pod. Call the endpoint to confirm `limit = 25`, `configRevision = config-v2`, and `secretRevision = secret-v2`.
 
-Không cần build lại image cho thay đổi fixture: mã ứng dụng giữ nguyên, đầu vào cấu hình thay đổi.
+You do not need to rebuild the image for fixture changes: application code stayed the same while configuration inputs changed.
 
-### Ba thời điểm cập nhật khác nhau
+### Three Distinct Update Points
 
-| Lớp | Sau khi apply dữ liệu mới |
+| Layer | After applying new data |
 | --- | --- |
-| Resource trong API | Có dữ liệu mới sau khi cập nhật thành công |
-| File trong volume | Được kubelet cập nhật theo cơ chế đồng bộ, có độ trễ |
-| Field đã gán trong bean | Giữ giá trị cũ cho tới khi có cơ chế tạo lại/cập nhật phù hợp |
+| Resource in API | Holds new data once the update succeeds |
+| File in volume | Synced by kubelet asynchronously, with some propagation delay |
+| Field bound in bean | Retains old value until recreated or refreshed via a supported mechanism |
 
-Volume mount ConfigMap và Secret thông thường có thể nhận cập nhật. Mount bằng `subPath` không có cơ chế nhận cập nhật tự động đó. Dữ liệu được đưa vào biến môi trường cũng không tự đổi trong tiến trình đang chạy. Xem [cấu hình Pod từ ConfigMap](https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/) và [đưa Secret vào container](https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/).
+Standard ConfigMap and Secret volume mounts can receive updates. `subPath` mounts do not receive those automatic updates. Data injected into environment variables also never updates in a running process. See [Configure a Pod to Use a ConfigMap](https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/) and [Distribute Credentials Securely Using Secrets](https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/).
 
-Lab không thiết lập refresh bean hoặc Configuration Watcher. Chỉ thêm nhãn vào resource hay chỉ có file mới trên volume chưa tạo ra cơ chế cập nhật field của controller.
+This lab sets up neither bean refresh nor Configuration Watcher. Merely adding labels to a resource or having updated files on a volume does not automatically update fields on a controller.
 
-ConfigMap và Secret là hai resource độc lập. Trong hệ thống cần nhất quán nhiều giá trị, có thể dùng tên resource theo phiên bản rồi cập nhật Pod template trỏ tới bộ đã chuẩn bị xong. Marker của bài giúp phát hiện bộ dữ liệu trộn phiên bản nhưng không tạo ra giao dịch nguyên tử.
+ConfigMaps and Secrets are two independent resources. In systems requiring multi-value atomicity, you can version resource names and update the Pod template to point to the prepared set. This lesson's markers help detect mixed-version datasets, though they do not create an atomic transaction.
 
-## 10. Tạo tình huống lỗi và quan sát đúng lớp
+## 10. Inducing Errors and Observing the Right Layer
 
-Trước mỗi phép thử, ghi lại phiên bản chuẩn đang dùng, rồi chỉ thay một yếu tố. Sau mỗi phép thử, khôi phục `fixtures.yaml` và `workload.yaml` về bộ chuẩn đã chọn, apply lại, restart và chờ rollout.
+Before each experiment, record the baseline version in use, then change only one factor. After each experiment, restore `fixtures.yaml` and `workload.yaml` to the chosen baseline, reapply, restart, and wait for rollout.
 
-| Tình huống | Cách tạo trong lab | Dấu hiệu cần tìm |
+| Scenario | How to induce in lab | Symptom to look for |
 | --- | --- | --- |
-| Sai namespace | Trỏ workload sang namespace khác mà không tạo fixture tương ứng | Pod mới không tìm thấy resource cần mount |
-| Thiếu Secret | Đổi `secretName` trong bản workload thử thành tên không tồn tại | Events báo lỗi mount, chưa có log ứng dụng |
-| Thiếu key | Dùng `kubectl edit secret catalog-credentials` trong đúng context/namespace để xóa key `demo.partner.token` khỏi `data`, rồi tạo Pod mới | Lỗi mount vì `items` yêu cầu key đó |
-| Token rỗng | Đặt `demo.partner.token: ""` trong `stringData` rồi apply và restart | Ứng dụng từ chối khởi động |
-| Số sai định dạng | Đặt `demo.limit: "khong-phai-so"` rồi apply và restart | Lỗi chuyển kiểu trong Spring |
-| Số ngoài miền hợp lệ | Đặt `demo.limit: "0"` rồi apply và restart | Kiểm tra trong constructor từ chối dữ liệu |
-| Chữ tiếng Việt bị lỗi | Lưu fixture bằng encoding không phù hợp | Giá trị đọc từ API đã khác chuỗi mong muốn |
-| API có v2 nhưng HTTP còn v1 | Cập nhật dữ liệu, chưa restart | Bean snapshot còn giữ dữ liệu cũ |
+| Wrong namespace | Point the workload to another namespace without creating matching fixtures | New Pod cannot find the resources to mount |
+| Missing Secret | Change `secretName` in a test workload copy to a nonexistent name | Events report mount errors; no app logs yet |
+| Missing key | Run `kubectl edit secret catalog-credentials` in the right context/namespace to delete `demo.partner.token` from `data`, then create a new Pod | Mount fails because `items` requires that key |
+| Blank token | Set `demo.partner.token: ""` in `stringData`, apply, and restart | Application refuses to start |
+| Malformed number | Set `demo.limit: "not-a-number"`, apply, and restart | Type conversion error in Spring |
+| Out-of-range number | Set `demo.limit: "0"`, apply, and restart | Constructor validation rejects the value |
+| Corrupted Vietnamese / Unicode text | Save the fixture using an incompatible encoding | Value read from API already differs from intended string |
+| API has v2, HTTP still shows v1 | Update data without restarting | Bean snapshot still holds old data |
 
-Khi xóa key bằng `kubectl edit`, thao tác đầy đủ là:
+When deleting a key with `kubectl edit`, the full command is:
 
 ~~~powershell
 kubectl --context $kubeContext -n $namespace edit secret catalog-credentials
 ~~~
 
-Chỉ xóa dòng key đích trong `data` của Secret giả. Với đầu vào `stringData`, việc chỉ bỏ một key khỏi manifest nguồn không nên được dùng làm bằng chứng rằng key trong `data` trên server đã bị xóa; hãy đọc lại resource. Để phục hồi, apply fixture chuẩn có đầy đủ key.
+Delete only the target key line under `data` of the dummy Secret. With `stringData` input, merely removing a key from the source manifest should not be taken as proof that the key in `data` on the server was deleted; read the resource back. To recover, reapply the baseline fixture containing all keys.
 
-Lấy bằng chứng:
+Gather evidence:
 
 ~~~powershell
 kubectl --context $kubeContext -n $namespace describe pods -l app=catalog-config-probe
@@ -533,54 +533,54 @@ kubectl --context $kubeContext -n $namespace get events --sort-by=.metadata.crea
 kubectl --context $kubeContext -n $namespace logs deployment/catalog-config-probe --tail=100
 ~~~
 
-Nếu chưa tạo được container vì mount lỗi, đọc Events trước; có thể chưa có log ứng dụng. Nếu ứng dụng đã chạy rồi thoát, đọc log của đúng Pod, và dùng `--previous` khi cần xem lần chạy container trước.
+If the container could not be created due to a mount error, read Events first; there may be no application logs yet. If the app started and exited, read logs for that specific Pod, and use `--previous` when you need logs from the prior container run.
 
-Workload đã chạy từ trước có thể tiếp tục giữ dữ liệu cũ trong một số tình huống. Để kiểm chứng hành vi thiếu resource/key lúc khởi động, cần quan sát **Pod mới** có tham chiếu bắt buộc. Không suy luận từ việc Pod cũ vẫn trả lời.
+An already-running workload may keep holding old data in several scenarios. To verify missing-resource or missing-key behavior at startup, observe a **new Pod** with required references. Do not draw conclusions from an old Pod still responding.
 
-## 11. Các cách tạo dữ liệu khác bằng kubectl
+## 11. Alternative Ways to Generate Fixtures with kubectl
 
-Manifest là nguồn chuẩn của lab chính. Những lệnh dưới đây chỉ **sinh bản xem trước**, không ghi đè resource đang chạy.
+Manifests are the baseline source for the main lab. The commands below only **generate previews** without overwriting running resources.
 
-### Từ giá trị đơn giản
+### From Literal Values
 
 ~~~powershell
 kubectl --context $kubeContext -n $namespace create configmap catalog-preview --from-literal=demo.limit=10 --from-literal=demo.enabled=true --dry-run=client -o yaml
 ~~~
 
-`--dry-run=client` sinh object ở phía client; `-o yaml` cho phép xem dạng manifest. Bỏ dry-run sẽ trở thành thao tác tạo resource thật và có thể báo `AlreadyExists` nếu tên đã tồn tại. Tham khảo [kubectl create configmap](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_configmap/).
+`--dry-run=client` constructs the object client-side; `-o yaml` displays it in manifest form. Removing dry-run creates a real resource and may report `AlreadyExists` if the name is taken. Refer to [kubectl create configmap](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_configmap/).
 
-### Từ một file cấu hình hoàn chỉnh
+### From a Complete Configuration File
 
-Nếu có file UTF-8 `application.yaml` chứa:
+If you have a UTF-8 file `application.yaml` containing:
 
 ~~~yaml
 demo:
-  message: "Xin chào từ file"
+  message: "Hello from file"
   limit: 10
   enabled: true
 ~~~
 
-Có thể sinh ConfigMap chứa đúng một key `application.yaml`:
+You can generate a ConfigMap with a single `application.yaml` key:
 
 ~~~powershell
 kubectl --context $kubeContext -n $namespace create configmap catalog-file-preview --from-file=application.yaml=.\application.yaml --dry-run=client -o yaml
 ~~~
 
-Đây là cấu trúc **một file**, khác với các key property phẳng của lab chính. Khi mount file đó vào `/etc/lab/config/application.yaml`, Spring Boot có thể import bằng:
+This is a **single-file** structure, distinct from the flat property keys of the main lab. When mounted at `/etc/lab/config/application.yaml`, Spring Boot can import it using:
 
 ~~~properties
 spring.config.import=file:/etc/lab/config/application.yaml
 ~~~
 
-Không dùng `configtree:` với kỳ vọng nó tự parse nội dung một file `application.yaml` thành toàn bộ property bên trong. Configuration tree dùng tên file làm tên property; import `file:` dùng loader của định dạng file. Chọn cách biểu diễn trước, rồi dùng loader tương ứng.
+Do not use `configtree:` expecting it to parse an `application.yaml` file into all its nested properties. Configuration trees use filenames as property names; `file:` imports use the format-specific loader. Choose your representation first, then use the matching loader.
 
-### Sinh Secret giả từ literal
+### Generating a Dummy Secret from a Literal
 
-Để không in toàn bộ manifest Secret ra terminal, giữ kết quả trong biến và chỉ xem cấu trúc:
+To avoid printing the entire Secret manifest to the terminal, capture the output in a variable and inspect only its structure:
 
 ~~~powershell
 $previewText = kubectl --context $kubeContext -n $namespace create secret generic catalog-secret-preview --from-literal=demo.partner.token=local-only-token-v1 --dry-run=client -o json
-if ($LASTEXITCODE -ne 0) { throw "Không sinh được Secret mẫu." }
+if ($LASTEXITCODE -ne 0) { throw "Failed to generate sample Secret." }
 
 $preview = ($previewText -join [Environment]::NewLine) | ConvertFrom-Json
 
@@ -593,21 +593,21 @@ $preview = ($previewText -join [Environment]::NewLine) | ConvertFrom-Json
 Remove-Variable preview, previewText
 ~~~
 
-CLI tạo `data` đã base64 từ literal. Cú pháp `--from-file=key=path` dùng nội dung file thay cho literal; cần kiểm tra newline cuối file. Xem [kubectl create secret generic](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_secret_generic/).
+The CLI generates base64-encoded `data` from the literal. `--from-file=key=path` uses file contents instead of a literal; check for trailing newlines in the file. See [kubectl create secret generic](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_secret_generic/).
 
-Các literal chứa `$` hoặc ký tự đặc biệt phải được quote theo shell. Dù không in output, giá trị truyền trên command line vẫn có thể nằm trong lịch sử terminal; literal minh họa ở đây chỉ là token giả.
+Literals containing `$` or special characters must be quoted per shell rules. Even without printing output, values passed on the command line may remain in shell history; the literal illustrated here is strictly a dummy token.
 
-## 12. Chọn cách ứng dụng nhận dữ liệu
+## 12. Choosing How the Application Receives Data
 
-Dữ liệu đã tạo có thể được tiêu thụ theo nhiều cách:
+Created data can be consumed in several ways:
 
-| Cách nhận | Thành phần thực hiện | Ứng dụng cần quyền gọi Kubernetes API? | Lưu ý cập nhật |
+| Delivery method | Component responsible | Does the app need Kubernetes API permissions? | Update notes |
 | --- | --- | --- | --- |
-| `configMapKeyRef` / `secretKeyRef` vào env | Kubernetes thiết lập env khi tạo container | Không cần cho thao tác này | Tạo lại container để nhận giá trị mới |
-| Volume và Spring Boot `configtree:` | Kubelet mount, Spring đọc cấu hình | Không cần cho thao tác này | File mới không tự thay field đã gán |
-| Spring Cloud Kubernetes PropertySource | Client tích hợp đọc nguồn Kubernetes | Cần quyền khi dùng API | Thiết lập refresh/restart theo tính năng và phiên bản |
+| `configMapKeyRef` / `secretKeyRef` into env | Kubernetes sets env at container creation | Not needed for this operation | Recreate container to pick up new values |
+| Volume and Spring Boot `configtree:` | Kubelet mounts, Spring reads config | Not needed for this operation | Updated files do not auto-mutate bound fields |
+| Spring Cloud Kubernetes `PropertySource` | Integrated client reads Kubernetes resources | Required when using the API | Configure refresh/restart per feature and version |
 
-Ví dụ đưa hai giá trị vào env trong container:
+Example injecting both values into container env:
 
 ~~~yaml
 env:
@@ -623,71 +623,71 @@ env:
         key: demo.partner.token
 ~~~
 
-Đây là đoạn bổ sung cho `containers[].env`, không phải workload độc lập. Với quy tắc ánh xạ property của Spring Boot, tên env trên tương ứng với `demo.message` và `demo.partner.token`.
+This is an addition to `containers[].env`, not a standalone workload. Under Spring Boot's property relaxation rules, these env names map to `demo.message` and `demo.partner.token`.
 
-Nếu thêm env vào workload chính đồng thời giữ import file, cần tính đến độ ưu tiên: biến môi trường có thể ghi đè giá trị từ Config Data. Do đó, thử từng cách riêng hoặc ghi rõ nguồn ghi đè; không giữ một env cũ rồi kết luận file mới bị bỏ qua.
+If you add env vars to the main workload while keeping file imports, account for precedence: environment variables can override values from Config Data. Test each approach separately or note overrides explicitly; do not leave an old env var behind and conclude the updated file was ignored.
 
-### Khi chọn Spring Cloud Kubernetes PropertySource
+### When Choosing Spring Cloud Kubernetes PropertySource
 
-Với bộ fixture hiện tại, tên ứng dụng `catalog-config-probe` khác tên hai resource. Nếu chuyển sang đọc qua API, cần chọn nguồn tường minh:
+With the current fixtures, the application name `catalog-config-probe` differs from both resource names. If switching to API reads, specify the sources explicitly:
 
-| Thuộc tính chọn nguồn | Giá trị của lab |
+| Source-selection property | Lab value |
 | --- | --- |
 | `spring.cloud.kubernetes.config.name` | `catalog-settings` |
 | `spring.cloud.kubernetes.config.namespace` | `sck-data-lab` |
 | `spring.cloud.kubernetes.secrets.name` | `catalog-credentials` |
 | `spring.cloud.kubernetes.secrets.namespace` | `sck-data-lab` |
 
-Trong chế độ Config Data, import `"kubernetes:"` cần starter hỗ trợ tương ứng trên classpath. Cách bật đọc Secret qua API và quyền cần thiết phải theo đúng phiên bản đang dùng. Việc khai báo tên Secret không tự cấp quyền đọc nó.
+In Config Data mode, importing `"kubernetes:"` requires the matching starter on the classpath. How API Secret reading is enabled and what permissions it requires depend on the exact version in use. Declaring a Secret name does not automatically grant permission to read it.
 
-Đọc Secret qua API cần được bật và phân quyền có chủ đích; quyền `list` trên Secret có thể cho phép đọc giá trị của các Secret trong namespace. Tham khảo [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/secrets-propertysource.html).
+Reading Secrets via the API must be explicitly enabled and authorized; `list` permission on Secrets can expose values across Secrets in the namespace. Refer to [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/secrets-propertysource.html).
 
-Các chế độ đọc và cách chọn theo tên/nhãn cũng ảnh hưởng yêu cầu RBAC. Khi sử dụng API, thay cấu hình `automountServiceAccountToken: false` của lab bằng cơ chế xác thực phù hợp, tạo ServiceAccount và Role/RoleBinding cần thiết; không lấy thành công của tài khoản `kubectl` làm bằng chứng ServiceAccount của Pod có quyền. Xem [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html).
+Read modes and name/label selection also affect RBAC requirements. When using the API, replace the lab's `automountServiceAccountToken: false` with appropriate authentication, create the ServiceAccount and required Role/RoleBinding, and never treat `kubectl` account success as proof that the Pod's ServiceAccount has permission. See [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html).
 
-Không đồng thời giữ nhiều cơ chế import với kỳ vọng thứ tự luôn hiển nhiên. Spring Cloud Kubernetes Config Data tuân theo quy tắc precedence của Spring Boot; xem [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
+Do not keep multiple import mechanisms enabled expecting the ordering to always be obvious. Spring Cloud Kubernetes Config Data follows Spring Boot's precedence rules; see [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
 
-## 13. Dùng fixture cho các bài tích hợp tiếp theo
+## 13. Reusing Fixtures for Subsequent Integration Lessons
 
-Bộ dữ liệu nhỏ này có các điểm quan sát tách biệt:
+This small dataset provides separate observation points:
 
-- `configRevision` theo dõi phiên bản cấu hình công khai.
-- `secretRevision` theo dõi marker của bộ thông tin xác thực.
-- `pod` giúp phân biệt instance cũ và mới khi rollout.
-- `tokenConfigured` xác nhận token không rỗng ở lần khởi tạo, không tiết lộ token.
-- Trạng thái Ready và log giúp phân biệt Pod nhận dữ liệu thành công với tiến trình khởi động lỗi.
+- `configRevision` tracks the non-sensitive configuration version.
+- `secretRevision` tracks the credential set marker.
+- `pod` distinguishes old and new instances across rollouts.
+- `tokenConfigured` confirms the token was non-blank at initialization without leaking it.
+- Ready state and logs distinguish a Pod that loaded data cleanly from a failing startup process.
 
-Khi thử Configuration Watcher, hãy xác định rõ resource nào được theo dõi, cơ chế thông báo và hành vi ứng dụng khi nhận thông báo. Watcher không tự làm mọi bean cập nhật được. Controller giữ snapshot như ví dụ cần cơ chế tạo lại/cập nhật phù hợp hoặc restart.
+When testing Configuration Watcher, identify clearly which resource is watched, the notification mechanism, and how the app responds on notification. The watcher does not automatically make every bean refreshable. A controller holding a snapshot like this example needs an appropriate recreation/refresh mechanism or a restart.
 
-Khi thêm DiscoveryClient hoặc Spring Cloud LoadBalancer, tiếp tục dùng marker để xác nhận instance trả lời đang dùng bộ dữ liệu mong muốn. Một lần gọi HTTP không chứng minh tất cả replica đã cập nhật.
+When adding `DiscoveryClient` or Spring Cloud LoadBalancer, keep using markers to confirm the responding instance is running the expected dataset. One HTTP call does not prove all replicas have updated.
 
-Fixture chỉ chứa dữ liệu ứng dụng. Không đặt kubeconfig hoặc token ServiceAccount thật vào Secret này để tiện thử nghiệm. Danh tính gọi Kubernetes API và thông tin xác thực giả của đối tác là hai loại dữ liệu có mục đích khác nhau.
+Fixtures contain only application data. Never put `kubeconfig` files or real ServiceAccount tokens into this Secret for lab convenience. An identity used to call the Kubernetes API and dummy partner credentials serve two separate purposes.
 
-## 14. Tự kiểm chứng và dọn môi trường
+## 14. Self-Verification and Cleanup
 
-Một lần thực hành hoàn chỉnh cần ghi lại được:
+A complete practice run should record:
 
-1. Context và namespace đang dùng, tên hai resource và danh sách key đúng hợp đồng.
-2. Chuỗi Unicode đọc từ ConfigMap đúng nội dung ban đầu.
-3. Token giả giải mã khớp chính xác, không bị thêm newline.
-4. Endpoint trả đúng kiểu dữ liệu, marker và tên Pod; không trả token.
-5. Resource đã lên v2 nhưng bean snapshot còn v1 trước restart; sau rollout, Pod mới trả v2.
-6. Ít nhất một lỗi thuộc lớp mount và một lỗi thuộc lớp khởi động Spring được nhận diện bằng đúng bằng chứng.
-7. Khôi phục fixture chuẩn thành công mà không build lại image.
+1. Active context and namespace, both resource names, and the key list matching the contract.
+2. The Unicode string read from the ConfigMap matches the original content.
+3. The decoded dummy token matches exact bytes with no extra newline.
+4. The endpoint returns the right data types, markers, and Pod name without returning the token.
+5. Resources reached v2 while the bean snapshot stayed v1 before restart; after rollout, the new Pod returns v2.
+6. At least one mount-layer error and one Spring startup error were identified with the right evidence.
+7. Baseline fixtures were restored cleanly without rebuilding the image.
 
-Để giữ một bộ bằng chứng có thể so sánh, ghi giá trị mong đợi, kết quả thực tế, tên Pod và phiên bản fixture. Không ghi dữ liệu Secret đã giải mã vào báo cáo.
+To maintain comparable evidence, record expected values, actual results, Pod name, and fixture version. Never include decoded Secret values in reports.
 
-Khi kết thúc, xóa workload trước:
+When finished, delete the workload first:
 
 ~~~powershell
 kubectl --context $kubeContext delete -f .\workload.yaml --ignore-not-found
 ~~~
 
-Nếu `sck-data-lab` chỉ dùng riêng cho lab, xóa bộ fixture:
+If `sck-data-lab` is used exclusively for this lab, delete the fixtures:
 
 ~~~powershell
 kubectl --context $kubeContext delete -f .\fixtures.yaml --ignore-not-found
 ~~~
 
-`fixtures.yaml` có cả Namespace, nên thao tác cuối cũng xóa những tài nguyên còn nằm trong namespace đó. Nếu dùng namespace chung, chỉ xóa các ConfigMap/Secret và workload thuộc lab thay vì xóa Namespace.
+`fixtures.yaml` includes the Namespace, so this final operation deletes any remaining resources inside that namespace. On a shared namespace, delete only the lab's ConfigMaps, Secrets, and workloads rather than deleting the Namespace.
 
-Giữ lại manifest chứa dữ liệu giả để tái tạo thử nghiệm. Một fixture hữu ích có đầu vào rõ ràng, bằng chứng kiểm chứng được và cách đưa môi trường trở về trạng thái đã biết.
+Keep manifests containing dummy data to reproduce tests. A useful fixture set provides clear inputs, verifiable evidence, and a way to return the environment to a known state.

@@ -1,14 +1,14 @@
-# Tổ chức lớp dịch vụ để tách nghiệp vụ khỏi từng mô hình và kho dữ liệu
+# Organizing the Service Layer to Decouple Business Logic from Models and Data Stores
 
-Một ứng dụng Spring AI thường bắt đầu bằng cách inject trực tiếp EmbeddingModel và VectorStore vào service hoặc controller. Cách này thuận tiện cho prototype, nhưng khi nghiệp vụ phát triển, cùng một service có thể phải biết provider embedding, cách tạo vector, tên collection, metadata filter, cách retry, quy tắc đổi model và chi tiết của database.
+A Spring AI application often starts by injecting `EmbeddingModel` and `VectorStore` directly into a service or controller. This approach is convenient for prototyping, but as business logic grows, the same service may end up having to know about the embedding provider, how vectors are generated, collection names, metadata filters, retry logic, model-switching rules, and database details.
 
-Khi thay embedding provider hoặc vector database, các quyết định hạ tầng lan vào nhiều lớp. Kiểm thử nghiệp vụ cũng khó vì phải dựng model và kho dữ liệu thật. Cách tổ chức phù hợp hơn là đặt lớp dịch vụ ứng dụng ở giữa, mô tả nghiệp vụ bằng các cổng (ports), rồi triển khai các cổng đó bằng adapter sử dụng Spring AI và backend cụ thể.
+When changing the embedding provider or vector database, infrastructure decisions leak across multiple layers. Testing business logic also becomes difficult because real models and data stores must be stood up. A better approach is to place an application service layer in the middle, describe business capabilities using ports, and implement those ports with adapters backed by Spring AI and specific backends.
 
-Mục tiêu là giữ cho nghiệp vụ như lập chỉ mục tài liệu, tìm kiếm tri thức, thay phiên bản nguồn và xóa dữ liệu không phụ thuộc OpenAI, Ollama, PGvector, Qdrant hay Milvus. Spring AI vẫn là công cụ tích hợp quan trọng ở tầng adapter; nó không cần trở thành ngôn ngữ của toàn bộ nghiệp vụ.
+The goal is to keep business workflows—such as document indexing, knowledge search, source versioning, and data deletion—independent of OpenAI, Ollama, PGvector, Qdrant, or Milvus. Spring AI remains an important integration tool at the adapter layer; it does not need to become the language of the entire domain.
 
-## 1. Vấn đề khi service phụ thuộc trực tiếp vào provider và vector store
+## 1. Problems when services depend directly on providers and vector stores
 
-Một service đơn giản có thể trông như sau:
+A simple service might look like this:
 
 ~~~java
 @Service
@@ -36,24 +36,24 @@ public class KnowledgeService {
 }
 ~~~
 
-Ví dụ trên còn có một điểm không nhất quán: phương thức index tự tạo vector nhưng lại gọi add, trong khi add của VectorStore thường tự tạo embedding bằng model được cấu hình bên trong store. Vector vừa tính có thể không được sử dụng. Nếu muốn ghi vector đã tính, cần API upsert với EmbeddedDocument ở store hỗ trợ thao tác này, hoặc để VectorStore sở hữu hoàn toàn bước embedding.
+The example above also has an inconsistency: the `index` method computes a vector itself and then calls `add`, whereas `VectorStore.add` usually generates embeddings using the model configured inside the store. The freshly computed vector may not even be used. If you want to write precomputed vectors, you need an `upsert` API with `EmbeddedDocument` on stores that support this operation, or you should let `VectorStore` fully own the embedding step.
 
-Khi logic ứng dụng phát triển, service thường bắt đầu chứa thêm các quyết định như:
+As application logic evolves, the service often starts accumulating decisions such as:
 
-- Chọn model theo tenant hoặc loại tài liệu.
-- Kiểm tra dimension và embedding profile.
-- Chọn collection hoặc namespace.
-- Tạo metadata filter và tenant scope.
-- Chia batch, retry và xử lý rate limit.
-- Xóa chunk cũ trước khi ghi chunk mới.
-- Đo latency và chi phí của provider.
-- Xử lý khác biệt API giữa các vector database.
+- Choosing a model by tenant or document type.
+- Validating dimensions and embedding profiles.
+- Selecting a collection or namespace.
+- Building metadata filters and tenant scopes.
+- Batching, retrying, and handling rate limits.
+- Deleting old chunks before writing new chunks.
+- Measuring provider latency and cost.
+- Handling API differences across vector databases.
 
-Đây là dấu hiệu service đang gánh cả nghiệp vụ lẫn tích hợp hạ tầng. Khi đổi provider hoặc database, nhiều đoạn nghiệp vụ có nguy cơ phải sửa theo.
+This is a sign that the service is carrying both business logic and infrastructure integration. When switching providers or databases, many parts of the business logic risk needing changes as well.
 
-## 2. Phân chia trách nhiệm giữa các lớp
+## 2. Separating responsibilities across layers
 
-Một cấu trúc có thể áp dụng là Ports and Adapters (Hexagonal Architecture), kết hợp application service và domain model.
+A suitable structure is Ports and Adapters (Hexagonal Architecture), combining application services and a domain model.
 
 ~~~mermaid
 flowchart TB
@@ -97,31 +97,31 @@ flowchart TB
     VS --> STORE
 ~~~
 
-Mỗi lớp có một trách nhiệm cụ thể:
+Each layer has a specific responsibility:
 
-| Lớp | Trách nhiệm | Ví dụ |
+| Layer | Responsibility | Example |
 |---|---|---|
-| Inbound adapter | Chuyển HTTP, message hoặc batch command thành lời gọi use case | REST controller, queue listener |
-| Application service | Điều phối một ca sử dụng và áp dụng transaction/workflow phù hợp | IndexKnowledgeSource, SearchKnowledge |
-| Domain | Mô tả quy tắc nghiệp vụ và các khái niệm độc lập hạ tầng | Chunk identity, source version, access scope |
-| Outbound port | Định nghĩa khả năng mà use case cần từ bên ngoài | EmbeddingPort, VectorSearchPort |
-| Infrastructure adapter | Chuyển port thành lời gọi công nghệ cụ thể | SpringAiEmbeddingAdapter, QdrantVectorAdapter |
-| Configuration | Ghép implementation, model và store thành ứng dụng chạy được | Spring @Configuration, properties, qualifiers |
+| Inbound adapter | Translates HTTP, messages, or batch commands into use case calls | REST controller, queue listener |
+| Application service | Orchestrates a use case and applies appropriate transactions/workflows | IndexKnowledgeSource, SearchKnowledge |
+| Domain | Expresses business rules and infrastructure-independent concepts | Chunk identity, source version, access scope |
+| Outbound port | Defines capabilities that the use case needs from the outside | EmbeddingPort, VectorSearchPort |
+| Infrastructure adapter | Translates a port into technology-specific calls | SpringAiEmbeddingAdapter, QdrantVectorAdapter |
+| Configuration | Wires implementations, models, and stores into a runnable application | Spring @Configuration, properties, qualifiers |
 
-Dependency hướng vào application/domain. Adapter phụ thuộc vào các abstraction mà nó triển khai. Domain không import package của Spring AI, SDK provider hoặc client database.
+Dependencies point inward toward application/domain. Adapters depend on the abstractions they implement. The domain does not import Spring AI packages, provider SDKs, or database clients.
 
-## 3. Bắt đầu từ ca sử dụng, không bắt đầu từ database
+## 3. Start from use cases, not from the database
 
-Một ca sử dụng biểu diễn kết quả mà sản phẩm cần đạt. Ví dụ:
+A use case represents an outcome the product needs to achieve. For example:
 
-- Lập chỉ mục một tài liệu đã được phê duyệt.
-- Tìm kiếm các đoạn tri thức trong phạm vi người dùng được phép.
-- Xóa toàn bộ chunk thuộc một phiên bản nguồn.
-- Tái lập chỉ mục một nguồn khi embedding profile thay đổi.
+- Indexing an approved document.
+- Searching knowledge chunks within the scope permitted for a user.
+- Deleting all chunks belonging to a source version.
+- Re-indexing a source when the embedding profile changes.
 
-Các use case này không cần biết dữ liệu được lưu ở collection nào. Chúng cần những khả năng như tạo embedding, ghi vector, tìm kiếm, kiểm tra quyền và quản lý trạng thái nguồn.
+These use cases do not need to know which collection stores the data. They need capabilities such as generating embeddings, writing vectors, searching, checking permissions, and managing source state.
 
-Một use case có thể được mô tả bằng command và result:
+A use case can be modeled using commands and results:
 
 ~~~java
 public record IndexKnowledgeCommand(
@@ -138,11 +138,11 @@ public record IndexKnowledgeResult(
 ) {}
 ~~~
 
-Trong ứng dụng thực tế, tenantId phải được lấy từ principal đã xác thực hoặc một context đáng tin cậy. Nếu command đến từ queue, worker phải kiểm tra nguồn phát và quyền của message trước khi xử lý.
+In a real-world application, `tenantId` must be obtained from an authenticated principal or a trusted context. If the command arrives from a queue, the worker must verify the message origin and permissions before processing.
 
-## 4. Thiết kế domain model độc lập với Spring AI
+## 4. Designing a domain model independent of Spring AI
 
-Domain model nên giữ các khái niệm có ý nghĩa với nghiệp vụ. Ví dụ, một chunk được tạo từ nguồn tài liệu và có phiên bản rõ ràng:
+The domain model should preserve concepts that are meaningful to the business. For example, a chunk is created from a document source and has an explicit version:
 
 ~~~java
 import java.util.Map;
@@ -159,7 +159,7 @@ public record KnowledgeChunk(
 ) {}
 ~~~
 
-Embedding cũng có thể được mô tả bằng một kiểu nội bộ, gắn với profile đã tạo ra nó:
+An embedding can also be modeled with an internal type, tied to the profile that generated it:
 
 ~~~java
 public record EmbeddingProfile(
@@ -191,17 +191,17 @@ public record EmbeddingVector(
 }
 ~~~
 
-Đây là model minh họa. Với hệ thống cần bất biến chặt hơn, nên dùng kiểu vector có defensive copy cho cả input và output, đồng thời kiểm tra giá trị NaN hoặc infinity.
+This is an illustrative model. For systems requiring stricter immutability, use a vector type with defensive copies for both input and output, while also validating against `NaN` or `infinity` values.
 
-EmbeddingProfile không chỉ là tên model. Hai model có cùng dimension vẫn có thể tạo ra vector space khác nhau. Khi ghi vector, cần lưu model, version, dimension, input mode và các cấu hình ảnh hưởng embedding. Không trộn vector từ hai embedding space chỉ vì số chiều bằng nhau.
+`EmbeddingProfile` is not just a model name. Two models with the same dimensions can still produce different vector spaces. When writing vectors, you must record the model, version, dimensions, input mode, and any configuration affecting the embedding. Never mix vectors from two embedding spaces simply because their dimensions match.
 
-Domain không nên biết org.springframework.ai.document.Document. Adapter sẽ chuyển KnowledgeChunk thành Document và chuyển kết quả tìm kiếm về kiểu nội bộ.
+The domain should not know about `org.springframework.ai.document.Document`. Adapters convert `KnowledgeChunk` into `Document` and convert search results back into internal types.
 
-## 5. Định nghĩa outbound ports
+## 5. Defining outbound ports
 
-Port chỉ mô tả những gì application service cần. Không đưa QdrantClient, PgVectorStore, EmbeddingModel hoặc SDK provider vào chữ ký của port.
+A port only describes what the application service needs. Do not put `QdrantClient`, `PgVectorStore`, `EmbeddingModel`, or provider SDKs in port signatures.
 
-Ví dụ các port:
+Example ports:
 
 ~~~java
 import java.util.List;
@@ -238,7 +238,7 @@ public interface ChunkingPort {
 }
 ~~~
 
-Các kiểu nội bộ đi kèm:
+Accompanying internal types:
 
 ~~~java
 import java.util.Map;
@@ -257,13 +257,13 @@ public record KnowledgeSearchHit(
 ) {}
 ~~~
 
-Không nhất thiết phải tạo port cho mọi class. Chỉ tạo abstraction ở ranh giới có khả năng thay đổi, có yêu cầu kiểm thử độc lập hoặc có nhiều implementation thực sự. Một interface chỉ bọc một class mà không tạo ra ranh giới có ý nghĩa sẽ làm code dài hơn mà không tăng tính linh hoạt.
+You do not need to create a port for every class. Only introduce abstractions at boundaries that are likely to change, require independent testing, or genuinely have multiple implementations. An interface that merely wraps a single class without creating a meaningful boundary makes code longer without increasing flexibility.
 
-## 6. Tách embedding model khỏi nghiệp vụ
+## 6. Decoupling the embedding model from business logic
 
-Spring AI cung cấp EmbeddingModel với các thao tác như embed(String), embed(Document), embed(List<String>) và embedForResponse(...). Interface này tạo ranh giới portable giữa ứng dụng và các embedding provider.
+Spring AI provides `EmbeddingModel` with operations such as `embed(String)`, `embed(Document)`, `embed(List<String>)`, and `embedForResponse(...)`. This interface creates a portable boundary between the application and embedding providers.
 
-Adapter triển khai TextEmbeddingPort có thể inject một EmbeddingModel cụ thể:
+An adapter implementing `TextEmbeddingPort` can inject a specific `EmbeddingModel`:
 
 ~~~java
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -311,9 +311,9 @@ public class SpringAiTextEmbeddingAdapter implements TextEmbeddingPort {
 }
 ~~~
 
-Ví dụ giả định một adapter được cấu hình cho một profile. Nếu ứng dụng hỗ trợ nhiều profile, có thể dùng registry ánh xạ profile ID sang adapter/model đã được cấu hình. Không nhận tên bean hoặc tên model tùy ý từ client để tạo kết nối provider mới theo request.
+This example assumes an adapter is configured for a single profile. If the application supports multiple profiles, you can use a registry mapping a profile ID to a configured adapter/model. Do not accept arbitrary bean names or model names from clients to instantiate new provider connections per request.
 
-Có thể dùng qualifier khi Spring context chứa nhiều EmbeddingModel:
+Qualifiers can be used when the Spring context contains multiple `EmbeddingModel` beans:
 
 ~~~java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -341,13 +341,13 @@ public class EmbeddingConfiguration {
 }
 ~~~
 
-Tên model, dimension và version ở ví dụ phải lấy từ cấu hình đã xác thực của môi trường. Không hard-code thông tin minh họa thành cấu hình production.
+The model name, dimensions, and version in the example must come from verified environment configuration. Do not hard-code illustrative values as production configuration.
 
-## 7. Tách vector database khỏi nghiệp vụ
+## 7. Decoupling the vector database from business logic
 
-VectorIndexPort biểu diễn các thao tác nghiệp vụ cần thiết: ghi hoặc thay thế chunk, tìm kiếm theo vector và xóa theo nguồn. Adapter sẽ chuyển chúng thành API của Spring AI hoặc native database client.
+`VectorIndexPort` represents the required business operations: writing or replacing chunks, searching by vector, and deleting by source. The adapter translates them into Spring AI APIs or native database clients.
 
-Một adapter dùng VectorStore có thể trông như sau:
+An adapter using `VectorStore` might look like this:
 
 ~~~java
 import java.util.List;
@@ -389,63 +389,63 @@ public class SpringAiVectorIndexAdapter {
         ));
     }
 
-    // Ví dụ chỉ minh họa method ghi. Adapter hoàn chỉnh triển khai thêm
-    // search và deleteBySource theo capability của backend.
+    // Example only illustrates the write method. A complete adapter also implements
+    // search and deleteBySource according to the backend's capabilities.
 }
 ~~~
 
-Đây là adapter minh họa cho VectorStore có hỗ trợ upsert với EmbeddedDocument. Không phải mọi implementation VectorStore đều hỗ trợ upsert hoặc search bằng query embedding. Phải kiểm tra capability của store đang dùng. Nếu backend không hỗ trợ, adapter có thể dùng API native hoặc chuyển sang chiến lược store-managed embedding.
+This is an illustrative adapter for a `VectorStore` that supports `upsert` with `EmbeddedDocument`. Not every `VectorStore` implementation supports `upsert` or searching with a query embedding. You must check the capabilities of the store in use. If the backend does not support them, the adapter can use native APIs or switch to a store-managed embedding strategy.
 
-Ví dụ chỉ tập trung vào mapping của thao tác upsert. Trong ứng dụng hoàn chỉnh, đăng ký adapter ở composition root bằng @Bean hoặc component scanning, rồi triển khai đầy đủ search và deleteBySource theo contract của VectorIndexPort.
+The example focuses only on mapping the `upsert` operation. In a complete application, register the adapter at the composition root via `@Bean` or component scanning, and implement `search` and `deleteBySource` according to the `VectorIndexPort` contract.
 
-Adapter không nên âm thầm bỏ qua embedding profile. Nếu index đã chứa vector profile A mà use case gửi profile B, adapter phải từ chối hoặc route sang index tương ứng.
+Adapters should not silently ignore the embedding profile. If an index already contains vectors from profile A and a use case sends profile B, the adapter must reject it or route it to the corresponding index.
 
-## 8. Hai cách phân chia trách nhiệm embedding
+## 8. Two ways to split embedding responsibilities
 
-Spring AI VectorStore có thể tự gọi EmbeddingModel khi thêm Document. Điều này tạo ra hai cách tổ chức hợp lệ, nhưng cần chọn rõ một cách cho mỗi luồng.
+Spring AI `VectorStore` can invoke `EmbeddingModel` automatically when adding a `Document`. This creates two valid ways to organize embedding, though you should clearly pick one approach per flow.
 
-| Cách | Ai tạo embedding? | API ghi | Khi phù hợp |
+| Approach | Who generates the embedding? | Write API | When appropriate |
 |---|---|---|---|
-| Store-managed embedding | VectorStore dùng EmbeddingModel được cấu hình bên trong | VectorStore.add(documents) | Muốn cấu hình đơn giản và một profile cố định |
-| Application-managed embedding | Application gọi TextEmbeddingPort | VectorStore.upsert(EmbeddedDocument) hoặc native API | Cần quản lý profile, batch, cache embedding hoặc pipeline độc lập |
+| Store-managed embedding | VectorStore uses its internally configured EmbeddingModel | VectorStore.add(documents) | Wanting simple configuration and a single fixed profile |
+| Application-managed embedding | Application calls TextEmbeddingPort | VectorStore.upsert(EmbeddedDocument) or native API | Needing profile management, batching, embedding caching, or an independent pipeline |
 
 ### 8.1. Store-managed embedding
 
-Use case chỉ gửi document qua VectorIndexPort. Adapter chuyển thành Document rồi gọi VectorStore.add. VectorStore sử dụng EmbeddingModel mà nó được cấu hình.
+The use case simply sends documents through `VectorIndexPort`. The adapter converts them to `Document` and calls `VectorStore.add`. `VectorStore` uses the `EmbeddingModel` it is configured with.
 
-Ưu điểm của store-managed embedding:
+Advantages of store-managed embedding:
 
-- Ít bước tích hợp.
-- Store quản lý việc tạo embedding khi ghi.
-- Hạn chế nguy cơ ứng dụng tạo vector rồi lại yêu cầu store tạo vector lần nữa.
+- Fewer integration steps.
+- The store manages embedding generation during writes.
+- Reduces the risk of the application generating vectors and then asking the store to generate them again.
 
-Giới hạn của store-managed embedding:
+Limitations of store-managed embedding:
 
-- EmbeddingModel gắn với cấu hình store.
-- Việc đổi model có thể kéo theo cấu hình store và index.
-- Khó quản lý nhiều embedding profile trong cùng một luồng nếu adapter không hỗ trợ route.
+- `EmbeddingModel` is coupled to the store configuration.
+- Changing the model may entail changing store and index configuration.
+- Hard to manage multiple embedding profiles in the same flow if the adapter does not support routing.
 
 ### 8.2. Application-managed embedding
 
-Application gọi TextEmbeddingPort, nhận EmbeddingVector rồi gửi document/vector tới VectorIndexPort. Adapter có thể dùng EmbeddedDocument và VectorStore.upsert nếu backend hỗ trợ.
+The application calls `TextEmbeddingPort`, receives an `EmbeddingVector`, and sends the document/vector to `VectorIndexPort`. The adapter can use `EmbeddedDocument` and `VectorStore.upsert` if the backend supports it.
 
-Ưu điểm của application-managed embedding:
+Advantages of application-managed embedding:
 
-- Application kiểm soát profile và provenance.
-- Có thể cache, batch hoặc tạo embedding trước khi ghi.
-- Có thể tách provider embedding và vector database rõ hơn.
+- The application controls profiles and provenance.
+- Enables caching, batching, or precomputing embeddings before writing.
+- Separates the embedding provider and the vector database more cleanly.
 
-Giới hạn của application-managed embedding:
+Limitations of application-managed embedding:
 
-- Application phải đảm bảo dimension và vector space tương thích.
-- Không phải mọi VectorStore đều hỗ trợ upsert hoặc query bằng vector.
-- Cần xử lý đúng query embedding cùng profile với document embedding.
+- The application must ensure compatible dimensions and vector spaces.
+- Not all `VectorStore` implementations support `upsert` or querying by vector.
+- Must properly ensure query embeddings share the same profile as document embeddings.
 
-Không gọi embed() rồi lại dùng add() nếu store sẽ tự embed lần nữa. Cách đó có thể tạo chi phí provider gấp đôi và thậm chí ghi bằng model khác với model đã dùng ở bước kiểm tra.
+Do not call `embed()` and then call `add()` if the store will embed again. Doing so can double provider costs and even write vectors using a different model from the one used during validation.
 
-## 9. Tổ chức application service cho ingestion
+## 9. Organizing application services for ingestion
 
-Application service điều phối nghiệp vụ: kiểm tra đầu vào, chia chunk, chọn profile, tạo embedding, ghi index và cập nhật trạng thái nguồn.
+The application service orchestrates the business workflow: validating inputs, splitting chunks, resolving the profile, generating embeddings, writing to the index, and updating source status.
 
 ~~~java
 import java.util.List;
@@ -500,13 +500,13 @@ public class IndexKnowledgeSource {
 }
 ~~~
 
-Đây là luồng minh họa đồng bộ. Với tài liệu lớn, nên chia thành batch và xử lý bằng worker. Cần checkpoint để có thể tiếp tục sau lỗi mà không tạo duplicate.
+This is an illustrative synchronous flow. For large documents, split into batches and process with workers. Checkpoints are needed so processing can resume after failures without creating duplicates.
 
-Không nên đặt một transaction database bao trùm lời gọi embedding provider và vector database từ xa. Transaction của relational database không tự rollback được request đã gửi tới provider hoặc vector store. Dùng trạng thái workflow, outbox, idempotency key và bước xác minh để điều phối các hệ thống độc lập.
+Do not wrap remote calls to an embedding provider and vector database inside a single database transaction. A relational database transaction cannot automatically roll back requests already sent to a provider or vector store. Use workflow state, outbox patterns, idempotency keys, and verification steps to coordinate independent systems.
 
-## 10. Tổ chức application service cho retrieval
+## 10. Organizing application services for retrieval
 
-Retrieval service chỉ cần port tìm kiếm. Nó không cần biết Qdrant dùng collection nào hoặc PGvector xây dựng SQL ra sao.
+The retrieval service only needs the search port. It does not need to know which collection Qdrant uses or how PGvector builds SQL.
 
 ~~~java
 import java.util.List;
@@ -552,13 +552,13 @@ public class SearchKnowledge {
 }
 ~~~
 
-SearchScopeResolver phải tạo phạm vi từ principal đã xác thực, tenant context và ACL policy. Không tin tenant ID hoặc filter expression tự do từ client. Mọi nhánh dense, sparse, lexical hoặc reranking đều phải giữ cùng quyền truy cập.
+`SearchScopeResolver` must construct the scope from the authenticated principal, tenant context, and ACL policies. Do not trust a tenant ID or free-form filter expression supplied by the client. Every dense, sparse, lexical, or reranking branch must enforce the same access permissions.
 
-Nếu dùng store-managed embedding, port tìm kiếm có thể nhận query text thay vì EmbeddingVector, còn adapter gọi VectorStoreRetriever. Nếu dùng application-managed embedding, adapter cần hỗ trợ query embedding hoặc native search API. Hai chiến lược không nên trộn lẫn ngẫu nhiên trong cùng một index.
+If using store-managed embedding, the search port can accept query text instead of `EmbeddingVector`, and the adapter can call `VectorStoreRetriever`. If using application-managed embedding, the adapter must support query embeddings or native search APIs. The two strategies should not be mixed arbitrarily within the same index.
 
-## 11. Tách controller khỏi nghiệp vụ
+## 11. Decoupling controllers from business logic
 
-Controller chỉ chuyển HTTP request thành command/query và chuyển kết quả use case thành response. Nó không gọi provider hoặc vector store trực tiếp.
+Controllers only translate HTTP requests into commands/queries and convert use case results into responses. They do not call providers or vector stores directly.
 
 ~~~java
 import java.util.List;
@@ -612,13 +612,13 @@ public class KnowledgeController {
 }
 ~~~
 
-Trong production, controller cần lấy tenant từ security principal thay vì tin request body. DTO chỉ chứa dữ liệu đầu vào mà người dùng được phép cung cấp. Authorization và validation diễn ra trước khi gọi use case.
+In production, controllers must derive the tenant from the security principal instead of trusting the request body. DTOs should only contain input fields that the user is allowed to provide. Authorization and validation happen before calling the use case.
 
-## 12. Chọn model và store bằng cấu hình
+## 12. Selecting models and stores through configuration
 
-Một ứng dụng có thể cần nhiều embedding model hoặc vector store. Không nên rải tên bean, model ID và collection name trong nghiệp vụ.
+An application may require multiple embedding models or vector stores. Avoid scattering bean names, model IDs, and collection names across business logic.
 
-Dùng cấu hình có kiểu:
+Use typed configuration:
 
 ~~~yaml
 app:
@@ -637,7 +637,7 @@ app:
       default-top-k: 10
 ~~~
 
-Cấu hình thực tế có thể ánh xạ thành @ConfigurationProperties:
+Actual configuration can be mapped to `@ConfigurationProperties`:
 
 ~~~java
 import java.util.Map;
@@ -669,32 +669,32 @@ public record KnowledgeProperties(
 }
 ~~~
 
-Composition root của Spring tạo các bean và inject đúng adapter. Có thể dùng @Qualifier, @Primary hoặc một registry có kiểu để phân biệt các implementation. Không chọn bean bằng chuỗi tùy ý trong từng use case.
+Spring's composition root creates the beans and injects the right adapters. You can use `@Qualifier`, `@Primary`, or a typed registry to distinguish implementations. Do not select beans using arbitrary strings inside individual use cases.
 
-Một resolver có thể chọn profile dựa trên use case, tenant plan hoặc loại dữ liệu. Resolver phải áp dụng danh sách profile được cho phép và trả về cấu hình đã được kiểm tra. Không cho request tùy ý thay model provider, endpoint hoặc secret.
+A resolver can choose a profile based on use case, tenant plan, or data type. The resolver must enforce an allowlist of permitted profiles and return validated configuration. Never allow requests to arbitrarily switch model providers, endpoints, or secrets.
 
-## 13. Thay embedding provider mà không thay nghiệp vụ
+## 13. Switching embedding providers without changing business logic
 
-Khi thay OpenAI Embeddings bằng Ollama hoặc provider khác, thay đổi chủ yếu nằm ở cấu hình và adapter.
+When replacing OpenAI Embeddings with Ollama or another provider, changes primarily live in configuration and adapters.
 
-Tuy nhiên, thay provider không có nghĩa các vector cũ và mới tương thích. Cần kiểm tra:
+However, switching providers does not mean old and new vectors are compatible. You must check:
 
-- Dimension có giống nhau không.
-- Embedding space có giống nhau không.
-- Model version và tokenizer có thay đổi không.
-- Input mode cho document/query có tương thích không.
-- Normalization và distance metric có phù hợp không.
-- Vector database có schema hoặc index yêu cầu dimension cố định không.
+- Whether dimensions are the same.
+- Whether the embedding space is the same.
+- Whether the model version and tokenizer have changed.
+- Whether input modes for documents/queries are compatible.
+- Whether normalization and distance metrics align.
+- Whether the vector database has schemas or indexes requiring fixed dimensions.
 
-Nếu embedding space thay đổi, cần tạo index/profile mới và re-embed corpus theo quy trình có kiểm soát. Không ghi vector mới đè vào index cũ chỉ vì dimension giống nhau.
+If the embedding space changes, create a new index/profile and re-embed the corpus through a controlled process. Never overwrite old vectors in an existing index simply because the dimensions match.
 
-Một cách an toàn là lưu embedding_profile trong metadata và dùng profile ID để route search đến đúng index. Trong thời gian migration, có thể duy trì index cũ và mới song song, so sánh kết quả, rồi chuyển traffic sau khi đánh giá đạt yêu cầu.
+A safe approach is to store `embedding_profile` in metadata and use the profile ID to route searches to the right index. During migration, you can maintain the old and new indexes in parallel, compare results, and shift traffic once evaluation meets requirements.
 
-## 14. Thay vector database mà không thay nghiệp vụ
+## 14. Switching vector databases without changing business logic
 
-Nếu application service phụ thuộc VectorIndexPort, có thể thay adapter:
+If application services depend on `VectorIndexPort`, you can swap adapters:
 
-| Nghiệp vụ | Adapter A | Adapter B |
+| Operation | Adapter A | Adapter B |
 |---|---|---|
 | Upsert chunk | PgVectorIndexAdapter | QdrantVectorIndexAdapter |
 | Search vector | PgVectorIndexAdapter | QdrantVectorIndexAdapter |
@@ -702,81 +702,81 @@ Nếu application service phụ thuộc VectorIndexPort, có thể thay adapter:
 | Metadata filter | PostgreSQL predicate | Qdrant payload filter |
 | Index lifecycle | SQL migration | Collection/shard management |
 
-Các backend có khác biệt về filter expression, ID type, upsert, delete visibility, consistency và native search. Adapter phải chuyển semantics rõ ràng. Không giả định một lệnh Spring AI portable có cùng guarantee vận hành ở mọi database.
+Backends differ in filter expressions, ID types, upserts, delete visibility, consistency, and native search. Adapters must translate semantics explicitly. Do not assume a portable Spring AI call provides identical operational guarantees across every database.
 
-Spring AI VectorStore là abstraction hữu ích để dùng các backend khác nhau. Nhưng khi nghiệp vụ cần tính năng riêng như Qdrant named vectors, native hybrid query, Milvus partition key hoặc một transaction strategy của PostgreSQL, có thể mở rộng adapter bằng native client. Không để native type rò ra application/domain.
+Spring AI `VectorStore` is a useful abstraction for working with different backends. However, when business logic requires specialized capabilities such as Qdrant named vectors, native hybrid queries, Milvus partition keys, or a specific PostgreSQL transaction strategy, you can extend the adapter with native clients. Do not let native types leak into application/domain layers.
 
-## 15. Quản lý ID, version và metadata ở một nơi
+## 15. Managing IDs, versions, and metadata in one place
 
-Một lớp dịch vụ nên áp dụng quy tắc ID và metadata thống nhất trước khi gọi adapter.
+A service layer should enforce consistent ID and metadata rules before calling adapters.
 
-Metadata hữu ích cho vận hành:
+Useful operational metadata:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| tenant_id | Phạm vi tenant |
-| source_id | Tài liệu nguồn |
-| source_version | Phiên bản nguồn |
-| chunk_id | Định danh chunk ổn định |
-| chunk_ordinal | Vị trí chunk |
-| content_hash | Phát hiện nội dung không đổi |
-| embedding_profile | Model/profile đã tạo vector |
-| schema_version | Phiên bản cấu trúc metadata |
-| indexed_at | Thời điểm lập chỉ mục |
+| tenant_id | Tenant scope |
+| source_id | Source document |
+| source_version | Source version |
+| chunk_id | Stable chunk identifier |
+| chunk_ordinal | Chunk position |
+| content_hash | Detect unchanged content |
+| embedding_profile | Model/profile that generated the vector |
+| schema_version | Metadata structure version |
+| indexed_at | Indexing timestamp |
 
-Tạo chunk ID ổn định từ tenant, source, source version và chunk ordinal hoặc content hash. Chọn công thức ID phù hợp với giới hạn của backend; một số store yêu cầu UUID. Adapter có thể ánh xạ ID nghiệp vụ sang ID vật lý và lưu khóa gốc trong metadata.
+Generate stable chunk IDs from tenant, source, source version, and chunk ordinal or content hash. Choose an ID formula compatible with backend constraints; some stores require UUIDs. The adapter can map business IDs to physical IDs and store the original key in metadata.
 
-Không để mỗi adapter tự nghĩ một cách tạo ID khác nhau. Nếu đổi backend, ID ổn định giúp migration và đối chiếu dữ liệu dễ hơn.
+Do not let each adapter invent its own ID generation scheme. If you switch backends, stable IDs make migration and data reconciliation much easier.
 
-## 16. Ranh giới transaction và tính nhất quán
+## 16. Transaction boundaries and consistency
 
-Embedding provider và vector database thường là hệ thống từ xa. Không thể giả định một transaction Spring @Transactional bao trùm cả hai.
+Embedding providers and vector databases are typically remote systems. You cannot assume a single Spring `@Transactional` covers both.
 
-Một ingestion workflow an toàn có thể gồm:
+A safe ingestion workflow can include:
 
-1. Ghi nhận source version và trạng thái PENDING.
-2. Tạo chunk với ID ổn định.
-3. Tạo embedding theo profile.
-4. Upsert từng batch.
-5. Ghi checkpoint và số chunk đã hoàn tất.
-6. Xác minh số lượng hoặc đọc lại một số ID theo yêu cầu.
-7. Chuyển source version sang ACTIVE.
-8. Xóa phiên bản cũ sau khi phiên bản mới đã sẵn sàng.
+1. Record the source version and `PENDING` status.
+2. Generate chunks with stable IDs.
+3. Generate embeddings according to the profile.
+4. Upsert in batches.
+5. Record checkpoints and completed chunk counts.
+6. Verify counts or read back a sample of IDs as required.
+7. Transition the source version to `ACTIVE`.
+8. Delete old versions after the new version is ready.
 
-Nếu bước ghi thất bại giữa chừng, retry phải dùng cùng ID để tránh duplicate. Nếu cần bảo đảm phát sự kiện, dùng transactional outbox ở database nghiệp vụ. Worker đọc event, thực hiện indexing idempotent rồi cập nhật trạng thái.
+If a write step fails midway, retries must use the same IDs to avoid duplicates. If event emission needs guarantees, use a transactional outbox in the business database. Workers read events, perform idempotent indexing, and update status.
 
-Khi thay index, dùng generation/version để retrieval chỉ đọc generation đã được publish. Điều này tránh trả kết quả trộn giữa corpus cũ và mới trong lúc backfill.
+When swapping indexes, use generation/version markers so retrieval only reads published generations. This prevents returning mixed results from old and new corpora during backfills.
 
-## 17. Tách policy khỏi adapter
+## 17. Separating policies from adapters
 
-Một số quy tắc có tính nghiệp vụ hoặc bảo mật:
+Certain rules belong to business logic or security:
 
-- Tenant nào được truy cập nguồn nào.
-- Tài liệu nào được phép lập chỉ mục.
-- Metadata nào được phép đưa vào embedding.
-- Người dùng có thể tìm kiếm loại dữ liệu nào.
-- TopK tối đa theo use case.
-- Embedding profile nào được phép dùng cho từng tenant.
-- Khi nào source version được coi là searchable.
+- Which tenant can access which sources.
+- Which documents are allowed to be indexed.
+- Which metadata is allowed to be included in embeddings.
+- Which data types a user can search.
+- Maximum `topK` per use case.
+- Which embedding profiles each tenant is permitted to use.
+- When a source version is considered searchable.
 
-Các policy này nên nằm trong application/domain hoặc một authorization service có hợp đồng rõ. Adapter chỉ thực thi filter và truy vấn mà application yêu cầu.
+These policies should live in the application/domain layer or in an authorization service with a clear contract. Adapters only execute the filters and queries requested by the application.
 
-Không để adapter tự quyết định tenant mặc định hoặc tự mở rộng phạm vi search khi filter bị thiếu. Thiếu scope phải fail closed.
+Never let an adapter choose a default tenant or widen search scope when filters are missing. Missing scope must fail closed.
 
-## 18. Kiểm thử theo từng ranh giới
+## 18. Testing across each boundary
 
-Tách lớp giúp kiểm thử nhanh mà không cần gọi provider hoặc database trong mọi test.
+Layer separation enables fast testing without calling real providers or databases in every test.
 
-| Loại test | Thành phần | Mục tiêu |
+| Test Type | Component | Goal |
 |---|---|---|
-| Unit test domain | Chunk ID, version, embedding profile | Kiểm tra quy tắc và invariant |
-| Application test | IndexKnowledgeSource, SearchKnowledge | Kiểm tra orchestration và thứ tự gọi port |
-| Adapter test | SpringAiTextEmbeddingAdapter | Kiểm tra mapping và xử lý lỗi provider |
-| Vector store integration | PgVectorIndexAdapter hoặc QdrantVectorIndexAdapter | Kiểm tra ID, filter, upsert, search, delete |
-| Contract test | Tất cả implementation của VectorIndexPort | Đảm bảo adapter giữ cùng semantics nghiệp vụ |
-| End-to-end test | API, worker, embedding và vector store | Kiểm tra workflow thực tế |
+| Domain unit test | Chunk ID, version, embedding profile | Verify rules and invariants |
+| Application test | IndexKnowledgeSource, SearchKnowledge | Verify orchestration and port call order |
+| Adapter test | SpringAiTextEmbeddingAdapter | Verify mapping and provider error handling |
+| Vector store integration | PgVectorIndexAdapter or QdrantVectorIndexAdapter | Verify IDs, filters, upsert, search, delete |
+| Contract test | All implementations of VectorIndexPort | Ensure adapters preserve the same business semantics |
+| End-to-end test | API, worker, embedding, and vector store | Verify realistic workflows |
 
-Trong application unit test, thay port bằng fake hoặc mock:
+In application unit tests, replace ports with fakes or mocks:
 
 ~~~java
 class FakeEmbeddingPort implements TextEmbeddingPort {
@@ -805,46 +805,46 @@ class FakeEmbeddingPort implements TextEmbeddingPort {
 }
 ~~~
 
-Fake này chỉ dùng để kiểm tra orchestration, không dùng để đánh giá chất lượng semantic search. Retrieval integration test phải dùng vector store thật hoặc một test adapter có semantics tương đương cho filter và ranking.
+This fake is only for testing orchestration, not for evaluating semantic search quality. Retrieval integration tests must use a real vector store or a test adapter with equivalent semantics for filtering and ranking.
 
-Contract test nên kiểm tra:
+Contract tests should verify:
 
-- Upsert cùng ID có thay thế đúng chunk không.
-- Search có giữ tenant và metadata filter không.
-- Delete theo source không ảnh hưởng tenant hoặc source khác không.
-- Dimension mismatch bị từ chối như thế nào.
-- Search dùng đúng embedding profile không.
-- Retry có tạo duplicate không.
-- Backend trả lỗi timeout hoặc unavailable được chuyển thành application error phù hợp không.
+- Whether upserting with the same ID properly replaces the chunk.
+- Whether search preserves tenant and metadata filters.
+- Whether deleting by source avoids affecting other tenants or sources.
+- How dimension mismatches are rejected.
+- Whether search uses the correct embedding profile.
+- Whether retries create duplicates.
+- Whether backend timeout or unavailable errors are translated into appropriate application errors.
 
-## 19. Xử lý lỗi, retry và circuit breaker
+## 19. Error handling, retries, and circuit breakers
 
-Application service nên hiểu loại lỗi theo nghiệp vụ, không phụ thuộc exception class của một SDK.
+Application services should understand error categories in business terms rather than depending on SDK-specific exception classes.
 
-| Nhóm lỗi | Ví dụ | Hành vi |
+| Error Category | Example | Behavior |
 |---|---|---|
-| Validation | Nội dung rỗng, profile không hợp lệ | Từ chối, không retry |
-| Authorization | Tenant không có quyền | Từ chối, ghi audit |
-| Provider throttling | Rate limit, quota | Retry có backoff/jitter theo giới hạn |
-| Provider unavailable | Timeout, kết nối lỗi | Retry hữu hạn, circuit breaker |
-| Vector store unavailable | Database mất kết nối | Retry idempotent, checkpoint |
-| Schema mismatch | Dimension hoặc metadata schema sai | Dừng và cảnh báo cấu hình |
-| Partial indexing | Một phần batch thành công | Tiếp tục từ checkpoint, đối chiếu ID |
+| Validation | Empty content, invalid profile | Reject, do not retry |
+| Authorization | Tenant lacks permission | Reject, write audit log |
+| Provider throttling | Rate limit, quota | Retry with bounded backoff/jitter |
+| Provider unavailable | Timeout, connection failure | Bounded retries, circuit breaker |
+| Vector store unavailable | Database connection lost | Idempotent retry, checkpoint |
+| Schema mismatch | Wrong dimension or metadata schema | Stop and alert on configuration |
+| Partial indexing | Portion of batch succeeded | Resume from checkpoint, reconcile IDs |
 
-Adapter chuyển lỗi kỹ thuật thành exception hoặc result type thuộc application boundary. Không nuốt lỗi rồi trả về danh sách rỗng, vì application sẽ nhầm lỗi hệ thống với không có kết quả.
+Adapters translate technical errors into exceptions or result types belonging to the application boundary. Never swallow errors and return an empty list, because the application will mistake a system outage for no results.
 
-Retry phải có deadline và giới hạn. Với timeout sau thao tác ghi, không thể luôn biết server đã áp dụng thay đổi hay chưa; dùng ID ổn định và upsert idempotent để đối soát.
+Retries must have deadlines and limits. For timeouts after write operations, you cannot always tell whether the server applied the change; use stable IDs and idempotent upserts to reconcile.
 
-## 20. Mở rộng ingestion và retrieval độc lập
+## 20. Scaling ingestion and retrieval independently
 
-Ingestion và retrieval có đặc tính tải khác nhau:
+Ingestion and retrieval have different load characteristics:
 
-- Ingestion thường có batch, gọi embedding provider, đọc file và ghi vector.
-- Retrieval thường cần latency thấp, giới hạn topK và kiểm soát filter.
-- Re-index có thể tiêu thụ nhiều CPU, network và quota provider.
-- Query embedding có thể cần SLA khác với document embedding.
+- Ingestion typically involves batching, calling embedding providers, reading files, and writing vectors.
+- Retrieval typically requires low latency, bounded `topK`, and controlled filtering.
+- Re-indexing can consume significant CPU, network, and provider quota.
+- Query embeddings may require a different SLA than document embeddings.
 
-Có thể triển khai các application service cùng dùng chung port nhưng chạy trên workload riêng:
+You can deploy application services sharing the same ports while running on separate workloads:
 
 ~~~mermaid
 flowchart LR
@@ -861,89 +861,89 @@ flowchart LR
     V --> DB["Vector database"]
 ~~~
 
-Một số biện pháp mở rộng:
+Scaling measures include:
 
-- Chạy index worker theo queue depth và giới hạn concurrency theo quota provider.
-- Dùng batch embedding khi provider hỗ trợ để giảm số request.
-- Tách connection pool và executor cho ingestion với retrieval.
-- Đặt timeout khác nhau cho query embedding, document embedding và vector search.
-- Giới hạn kích thước batch, topK và số request đồng thời.
-- Cache embedding theo content hash và embedding profile nếu chính sách dữ liệu cho phép.
-- Scale stateless application service theo CPU, request rate và queue depth.
-- Giữ database/index capacity và provider quota trong cùng kế hoạch capacity.
+- Running index workers based on queue depth and bounding concurrency according to provider quotas.
+- Using batch embeddings when supported by the provider to reduce request counts.
+- Separating connection pools and executors for ingestion and retrieval.
+- Setting distinct timeouts for query embeddings, document embeddings, and vector searches.
+- Bounding batch sizes, `topK`, and concurrent requests.
+- Caching embeddings by content hash and embedding profile if data policy allows.
+- Scaling stateless application services by CPU, request rate, and queue depth.
+- Keeping database/index capacity and provider quotas within the same capacity plan.
 
-Tách lớp không tự động làm hệ thống nhanh hơn. Nó tạo ranh giới để scale từng workload và thay adapter mà không phải thay toàn bộ nghiệp vụ.
+Layer separation does not automatically make a system faster. It establishes boundaries so you can scale each workload and swap adapters without rewriting all business logic.
 
-## 21. Quan sát hoạt động xuyên suốt các lớp
+## 21. Observing activity across layers
 
-Mỗi request nên có correlation ID và ghi nhận các bước chính:
+Every request should carry a correlation ID and record key steps:
 
-- Use case và tenant scope đã được xác thực.
-- Embedding profile và model version.
-- Thời gian gọi embedding provider.
-- Số văn bản và token ước tính đã gửi.
-- Batch size, retry count và provider status.
-- Vector backend, collection/index và filter version.
-- Search topK, candidate count và latency.
-- Số chunk đã ghi, số chunk thất bại và checkpoint.
+- Authenticated use case and tenant scope.
+- Embedding profile and model version.
+- Embedding provider call duration.
+- Number of texts and estimated tokens sent.
+- Batch size, retry count, and provider status.
+- Vector backend, collection/index, and filter version.
+- Search `topK`, candidate count, and latency.
+- Number of chunks written, chunks failed, and checkpoint.
 - Embedding/vector schema version.
 
-Metric nên phân biệt lỗi provider với lỗi vector store. Không gắn raw document text, access token hoặc embedding vector vào log. Tenant ID trong telemetry có thể được pseudonymize nếu dữ liệu nhạy cảm.
+Metrics should distinguish provider errors from vector store errors. Never log raw document text, access tokens, or embedding vectors. Tenant IDs in telemetry can be pseudonymized if data is sensitive.
 
-Spring AI cung cấp observability cho các model và vector store interactions. Có thể kết hợp tracing ở adapter với span nghiệp vụ ở application service để nhìn được toàn bộ hành trình mà không đưa chi tiết SDK vào domain.
+Spring AI provides observability for model and vector store interactions. You can combine adapter-level tracing with business spans in application services to see the full journey without leaking SDK details into the domain.
 
-## 22. Lộ trình chuyển từ service trực tiếp sang ports/adapters
+## 22. Migration path from direct services to ports/adapters
 
-Không cần viết lại toàn bộ ứng dụng trong một lần. Có thể chuyển từng luồng:
+You do not need to rewrite the entire application at once. You can migrate one flow at a time:
 
-1. Xác định service hiện tại đang trực tiếp gọi EmbeddingModel và VectorStore ở đâu.
-2. Chọn một use case có ranh giới rõ, ví dụ SearchKnowledge.
-3. Định nghĩa kiểu request/result và port tối thiểu mà use case cần.
-4. Tạo adapter bao quanh implementation Spring AI hiện tại.
-5. Chuyển service sang phụ thuộc port, giữ nguyên hành vi.
-6. Viết unit test application service bằng fake port.
-7. Viết contract/integration test cho adapter.
-8. Chuyển ingestion sang cùng cách tổ chức.
-9. Đưa cấu hình model/store ra composition root.
-10. Sau khi có ranh giới ổn định mới cân nhắc thay provider hoặc database.
+1. Identify where existing services call `EmbeddingModel` and `VectorStore` directly.
+2. Pick a use case with clear boundaries, such as `SearchKnowledge`.
+3. Define request/result types and the minimal port required by the use case.
+4. Create an adapter wrapping the existing Spring AI implementation.
+5. Refactor the service to depend on the port while preserving behavior.
+6. Write unit tests for the application service using fake ports.
+7. Write contract/integration tests for the adapter.
+8. Migrate ingestion to the same structure.
+9. Move model/store configuration to the composition root.
+10. Consider switching providers or databases only after boundaries stabilize.
 
-Nếu service cũ đang dùng VectorStore.add và store-managed embedding, hãy giữ nguyên semantics trong adapter đầu tiên. Không đồng thời đổi provider, dimension, chunking và vector database trong cùng một migration nếu chưa có kế hoạch đánh giá và rollback.
+If the legacy service uses `VectorStore.add` and store-managed embedding, preserve those semantics in the first adapter. Do not simultaneously change provider, dimensions, chunking, and vector database in a single migration without an evaluation and rollback plan.
 
-## 23. Các lỗi thiết kế thường gặp
+## 23. Common design mistakes
 
-| Lỗi | Hậu quả | Cách tổ chức lại |
+| Mistake | Consequence | How to reorganize |
 |---|---|---|
-| Controller gọi EmbeddingModel trực tiếp | HTTP layer phụ thuộc provider | Controller gọi application use case |
-| Domain import Document hoặc SearchRequest | Nghiệp vụ phụ thuộc Spring AI | Dùng domain DTO và mapping trong adapter |
-| Service tự ghép collection name | Khó thay backend, dễ sai tenant scope | Dùng registry/routing port |
-| Tạo vector rồi gọi VectorStore.add | Có thể embed hai lần hoặc dùng sai model | Chọn store-managed hoặc application-managed |
-| Mọi use case inject full VectorStore | Thành phần read-only có quyền mutation | Dùng VectorStoreRetriever hoặc read port |
-| Hard-code model ID trong service | Đổi model phải sửa nghiệp vụ | Profile resolver và cấu hình |
-| Coi cùng dimension là cùng vector space | Search trả kết quả sai nhưng không báo lỗi | Lưu embedding profile/version |
-| Một adapter nuốt lỗi và trả list rỗng | Không phân biệt outage với no result | Chuyển lỗi có phân loại |
-| @Transactional bao quanh remote provider call | Tạo transaction dài nhưng không atomic | Workflow, outbox và checkpoint |
-| Tạo interface cho từng class nhỏ | Tăng phức tạp không cần thiết | Chỉ tạo port tại ranh giới thay đổi |
-| Native API rò vào domain | Đổi backend ảnh hưởng nghiệp vụ | Giữ native client trong adapter |
+| Controller calls EmbeddingModel directly | HTTP layer depends on provider | Controller calls application use case |
+| Domain imports Document or SearchRequest | Business logic depends on Spring AI | Use domain DTOs and map inside adapters |
+| Service constructs collection names manually | Hard to swap backends, easy to break tenant scope | Use a registry/routing port |
+| Generating a vector and then calling VectorStore.add | May embed twice or use the wrong model | Choose store-managed or application-managed |
+| Every use case injects the full VectorStore | Read-only components gain mutation privileges | Use VectorStoreRetriever or a read port |
+| Hard-coding model IDs in services | Changing models requires editing business logic | Profile resolver and configuration |
+| Treating equal dimensions as the same vector space | Search returns wrong results silently | Store embedding profile/version |
+| Adapter swallows errors and returns empty list | Cannot distinguish outage from no results | Translate errors with categorization |
+| @Transactional wrapping remote provider calls | Creates long transactions without atomicity | Workflow, outbox, and checkpoints |
+| Creating an interface for every small class | Adds unnecessary complexity | Only create ports at change boundaries |
+| Native APIs leaking into the domain | Switching backends impacts business logic | Keep native clients inside adapters |
 
-## 24. Checklist kiến trúc
+## 24. Architecture checklist
 
-1. Controller và message listener chỉ chuyển request thành command/query.
-2. Application service điều phối một ca sử dụng cụ thể.
-3. Domain không import Spring AI, provider SDK hoặc vector database client.
-4. Port biểu diễn khả năng cần thiết, không sao chép toàn bộ API của backend.
-5. Adapter Spring AI chuyển EmbeddingModel, Document, SearchRequest và VectorStore sang kiểu nội bộ.
-6. Chọn rõ store-managed hay application-managed embedding cho từng luồng.
-7. Lưu embedding profile, model version, dimension và input mode.
-8. Bảo đảm query và document embedding cùng vector space.
-9. Áp dụng tenant/ACL scope ở application và thực thi filter tại adapter.
-10. Dùng stable ID, version, upsert và checkpoint cho ingestion.
-11. Không giả định transaction Spring bao trùm provider và vector database.
-12. Có unit test use case, adapter integration test và contract test.
-13. Tách workload ingestion với retrieval khi cần scale độc lập.
-14. Có metric/tracing cho provider, vector store và application service.
-15. Có migration, backfill, verification và rollback khi thay model hoặc database.
+1. Controllers and message listeners only translate requests into commands/queries.
+2. Application services orchestrate specific use cases.
+3. Domain does not import Spring AI, provider SDKs, or vector database clients.
+4. Ports express needed capabilities rather than mirroring the entire backend API.
+5. Spring AI adapters translate `EmbeddingModel`, `Document`, `SearchRequest`, and `VectorStore` to internal types.
+6. Explicitly choose store-managed or application-managed embedding for each flow.
+7. Store embedding profile, model version, dimensions, and input mode.
+8. Ensure query and document embeddings share the same vector space.
+9. Apply tenant/ACL scope in the application layer and enforce filters in adapters.
+10. Use stable IDs, versions, upserts, and checkpoints for ingestion.
+11. Do not assume Spring transactions span providers and vector databases.
+12. Maintain use case unit tests, adapter integration tests, and contract tests.
+13. Separate ingestion and retrieval workloads when independent scaling is needed.
+14. Collect metrics/tracing for providers, vector stores, and application services.
+15. Have migration, backfill, verification, and rollback plans when changing models or databases.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI – API Overview](https://docs.spring.io/spring-ai/reference/api/)
 - [Spring AI – Embeddings Model API](https://docs.spring.io/spring-ai/reference/api/embeddings.html)

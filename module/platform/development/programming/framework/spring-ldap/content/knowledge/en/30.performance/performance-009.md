@@ -1,116 +1,116 @@
-# Không tối ưu bằng cách bỏ kiểm tra bảo mật hoặc correctness
+# Do Not Optimize by Skipping Security or Correctness Checks
 
-Một thao tác **Spring LDAP** có thể chạy nhanh hơn sau khi tắt xác minh chứng chỉ TLS, bỏ qua lỗi search, dùng tài khoản LDAP có quyền cao để tránh kiểm tra ACL, cache kết quả membership vô thời hạn hoặc thay `ADD_ATTRIBUTE` bằng `REPLACE_ATTRIBUTE`. Nhưng đó không phải là tối ưu hiệu năng hợp lệ: hệ thống đã thay đổi **hợp đồng bảo mật hoặc tính đúng đắn (correctness)** để đổi lấy con số latency thấp hơn. Những thay đổi ấy có thể làm rò credential, trả kết quả thiếu, cấp quyền sai hoặc ghi đè dữ liệu.
+A **Spring LDAP** operation may run faster after disabling TLS certificate verification, swallowing search errors, using a highly privileged LDAP account to bypass ACL checks, caching membership results indefinitely, or replacing `ADD_ATTRIBUTE` with `REPLACE_ATTRIBUTE`. Yet none of those are valid performance optimizations: the system altered its **security or correctness contract** in exchange for lower latency numbers. Such changes can leak credentials, return incomplete results, grant wrong permissions, or overwrite data.
 
-Bài thuộc chương **Hiệu năng** của module **SPRING_LDAP**. Ta xem cách tối ưu DN, filter, tìm kiếm, thao tác entry qua `LdapTemplate`, `LdapClient` hoặc ODM, cấu hình `ContextSource`, TLS, xác thực, pooling và xử lý lỗi **mà vẫn giữ được các bất biến bảo mật và dữ liệu**. Mục tiêu là giảm chi phí thực sự, không tạo một “benchmark nhanh” bằng cách bỏ công việc bắt buộc.
+This lesson belongs to the **Performance** chapter of the **SPRING_LDAP** module. We examine how to optimize DNs, filters, searches, entry operations via `LdapTemplate`, `LdapClient`, or ODM, `ContextSource` configuration, TLS, authentication, pooling, and error handling **while preserving security and data invariants**. The goal is reducing real cost, not manufacturing a "fast benchmark" by skipping mandatory work.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học cần:
+After this lesson, you should be able to:
 
-1. Xác định **security invariants** và **correctness invariants** trước khi đo tốc độ một truy vấn LDAP.
-2. Nhận diện những “tối ưu giả”: tắt TLS/hostname verification, bỏ authorization, nuốt `PartialResultException`, che `SizeLimitExceededException`, cache sai phạm vi, retry thao tác ghi mù quáng.
-3. Dùng base DN, search scope, filter được escape, thuộc tính trả về và index để cải thiện truy vấn mà không thay đổi tập kết quả cần tìm.
-4. Tối ưu pooling và connection reuse có kiểm soát, đặc biệt phân biệt tài khoản dịch vụ với bind xác thực người dùng và với StartTLS.
-5. Thiết kế giới hạn thời gian, paging, retry, cache và failover giữ nguyên ý nghĩa nghiệp vụ khi LDAP chậm hoặc không khả dụng.
-6. Đo **latency, throughput, error rate và correctness/security** trên cùng bộ tình huống; kiểm thử hồi quy trước khi chấp nhận một thay đổi.
+1. Identify **security invariants** and **correctness invariants** before measuring the speed of an LDAP query.
+2. Recognize "fake optimizations": disabling TLS/hostname verification, skipping authorization, swallowing `PartialResultException`, masking `SizeLimitExceededException`, improperly scoped caching, and blindly retrying writes.
+3. Use base DNs, search scopes, properly escaped filters, returning attributes, and indexes to speed up queries without altering the required result set.
+4. Optimize pooling and connection reuse safely, especially separating service accounts from user authentication binds and StartTLS.
+5. Design timeouts, paging, retries, caching, and failover that preserve business semantics when LDAP is slow or unavailable.
+6. Measure **latency, throughput, error rate, and correctness/security** on the same test suite; run regression tests before accepting any change.
 
-## 2. Hiệu năng chỉ có ý nghĩa khi kết quả còn đúng
+## 2. Performance only matters when results remain correct
 
-Tối ưu có thể làm giảm số lần round-trip, CPU, lượng dữ liệu truyền, thời gian mở context, độ trễ tìm kiếm hoặc tải LDAP server. Nhưng một kết quả nhanh chỉ có giá trị khi:
+Optimizations can cut round trips, CPU, transferred bytes, context-open latency, search latency, or LDAP server load. However, a fast result only has value when:
 
-- Client thực sự giao tiếp với **LDAP server dự kiến**, bằng kết nối được bảo vệ và xác minh.
-- Xác thực và kiểm tra quyền vẫn được thực hiện đúng chính sách.
-- DN, search base, search scope và filter vẫn tìm **đúng phạm vi đối tượng**.
-- Kết quả rỗng chỉ có nghĩa “không có entry phù hợp” khi search đã hoàn tất trong phạm vi được cam kết.
-- Giá trị attribute, group membership và schema vẫn được giữ đúng; không ghi đè cập nhật đồng thời.
-- Thất bại mạng/LDAP không bị chuyển thành `false`, `Optional.empty()`, `[]` hoặc “thành công” để tăng tỷ lệ success giả.
-- Dữ liệu trong cache được dùng đúng danh tính, tenant, quyền, phiên bản và độ mới cho phép.
+- The client genuinely talks to the **intended LDAP server** over a protected and verified connection.
+- Authentication and authorization checks are still enforced per policy.
+- DNs, search bases, search scopes, and filters still match **the exact intended object scope**.
+- An empty result means "no matching entry" only when the search completed across the promised scope.
+- Attribute values, group memberships, and schemas stay accurate; concurrent updates are not overwritten.
+- Network/LDAP failures are not converted into `false`, `Optional.empty()`, `[]`, or "success" to inflate success rates artificially.
+- Cached data is used strictly within allowed identity, tenant, permission, version, and freshness boundaries.
 
-### 2.1. Ba loại chi phí cần phân biệt
+### 2.1. Three cost categories to distinguish
 
 ```text
-Thời gian một request nghiệp vụ
+Duration of a business request
           │
-          ├── Kết nối: DNS + TCP + TLS + bind / lấy context từ pool
-          ├── Truy vấn: server xử lý filter/scope/index + truyền entry
-          ├── Xử lý: mapping, validation, authorization, biến đổi dữ liệu
-          └── Điều phối: queue, retry, paging, cache miss, failover
+          ├── Connection: DNS + TCP + TLS + bind / borrow context from pool
+          ├── Query: server evaluates filter/scope/index + transfers entries
+          ├── Processing: mapping, validation, authorization, data transformation
+          └── Coordination: queuing, retries, paging, cache misses, failover
 ```
 
-Giảm thời gian ở một phần nhưng làm tăng lỗi ở phần khác chưa chắc cải thiện hệ thống. Ví dụ: mở rộng pool quá lớn có thể giảm thời gian chờ ở client nhưng làm LDAP server quá tải; query lấy ít attribute hơn có thể nhanh, nhưng nếu bỏ attribute cần cho authorization thì kết quả sai.
+Cutting time in one part while increasing errors in another does not necessarily improve the system. For example, sizing a pool too large can reduce client wait times while overloading the LDAP server; fetching fewer attributes can run faster, yet dropping an attribute needed for authorization makes the result wrong.
 
-### 2.2. Tập bất biến dùng để đánh giá thay đổi
+### 2.2. Set of invariants for evaluating changes
 
-| Lĩnh vực | Bất biến cần giữ | Điều **không** được coi là tối ưu |
+| Area | Invariant to preserve | What is **not** an optimization |
 | --- | --- | --- |
-| TLS | Xác minh chain, hostname, chính sách TLS và đích kết nối | `TrustManager` tin mọi chứng chỉ; bỏ hostname verification |
-| Authentication | Xác thực đúng danh tính, credential không bị dùng sai context | Bỏ kiểm tra password vì đã có cache cũ |
-| Authorization | Caller chỉ xem/sửa các entry được cấp quyền | Dùng service account admin rồi bỏ kiểm tra quyền ở service |
-| Search correctness | Base, scope và filter phản ánh đúng yêu cầu nghiệp vụ | Thu hẹp scope tùy tiện để trả nhanh nhưng mất người dùng |
-| Completeness | Không gọi kết quả partial/limited là toàn bộ dữ liệu | Nuốt `PartialResultException` hay `SizeLimitExceededException` mà không công bố giới hạn |
-| Data integrity | Modify không làm mất các giá trị khác, tạo/xóa có chính sách xung đột | `REPLACE_ATTRIBUTE` toàn bộ membership chỉ để tránh lỗi trùng |
-| Availability | Lỗi thật được báo; retry có giới hạn và deadline | Trả `200 + []` khi thư mục mất kết nối |
-| Isolation | Context/cache không làm lẫn tenant hoặc người dùng | Pool một context xác thực rồi tái sử dụng cho danh tính khác |
+| TLS | Chain validation, hostname check, TLS policy, and target endpoint | Trust-all `TrustManager`; disabling hostname verification |
+| Authentication | Authenticates exact identity; credentials never leak across contexts | Skipping password checks because of a stale cache |
+| Authorization | Caller sees/modifies only permitted entries | Using an admin service account and skipping service-level checks |
+| Search correctness | Base, scope, and filter match business requirements | Arbitrarily narrowing scope to return fast while dropping users |
+| Completeness | Never treat partial/limited results as complete data | Swallowing `PartialResultException` or `SizeLimitExceededException` without declaring truncation |
+| Data integrity | Modifications preserve other values; adds/deletes handle conflicts properly | `REPLACE_ATTRIBUTE` on entire membership just to avoid duplicate errors |
+| Availability | Real errors are surfaced; retries have bounds and deadlines | Returning `200 + []` when the directory loses connectivity |
+| Isolation | Contexts/caches never cross tenants or users | Pooling an authenticated context and reusing it for another identity |
 
-**Nguyên tắc quyết định:** nếu cách tối ưu mới làm yếu đi một bất biến, nó cần thay đổi rõ ràng về yêu cầu nghiệp vụ và đánh giá rủi ro, **không được lén đưa vào như một cải tiến performance**.
+**Decision rule:** if a proposed optimization weakens an invariant, it requires explicit business sign-off and risk assessment—**never slip it in disguised as a performance improvement**.
 
-## 3. Những tối ưu giả cần nhận diện ngay
+## 3. Fake optimizations to spot immediately
 
-| Cách “tăng tốc” sai | Vì sao nhanh hơn | Rủi ro | Thay thế đúng |
+| Wrong "speedup" | Why it looks faster | Risk | Proper alternative |
 | --- | --- | --- | --- |
-| Tắt certificate hoặc hostname verification cho LDAPS/StartTLS | Tránh bước kiểm tra TLS bị lỗi | Dễ bị kết nối nhầm đích/MITM, lộ credential | Sửa CA/truststore, certificate SAN, hostname và TLS configuration |
-| Tắt TLS, dùng simple bind trên plaintext | Bỏ chi phí mã hóa/handshake | Lộ username/password và dữ liệu LDAP | Dùng LDAPS/StartTLS đúng, tái sử dụng kết nối an toàn khi phù hợp |
-| Dùng tài khoản LDAP admin cho mọi truy vấn | Ít gặp lỗi ACL | Quyền quá rộng; ứng dụng có thể đọc/ghi ngoài phạm vi | Least privilege, tách quyền search/update, kiểm tra quyền caller |
-| Bỏ kiểm tra mật khẩu hoặc lưu “đăng nhập hợp lệ” mãi | Giảm LDAP bind | Tài khoản đã khóa/đổi password vẫn được chấp nhận | Session có hạn, kiểm tra lại theo chính sách và sự kiện thu hồi |
-| Bắt `NamingException` rồi trả danh sách rỗng | Response nhanh và ít lỗi hiển thị | Outage/referral bị hiểu là “không có dữ liệu” | Phân loại exception và biểu diễn trạng thái không đầy đủ |
-| Bật `ignorePartialResultException(true)` cho mọi query | Không phải xử lý lỗi referral | Tập người dùng/group có thể bị thiếu | Scope rõ, referral policy an toàn, coverage riêng |
-| Bỏ qua size/time limit | Ít request bị báo lỗi | Hiểu nhầm danh sách bị cắt là đầy đủ | Paging, index/filter, khai báo limit và trạng thái kết quả |
-| Cache membership/ACL không hết hạn | Không cần query LDAP | Thu hồi quyền chậm, dùng dữ liệu sai user/tenant | Cache ngắn hạn có key/invalidation/nhạy cảm theo nghiệp vụ |
-| Retry vô hạn khi LDAP chậm | Một số request có thể thành công | Retry storm, trễ cao, nguy cơ ghi lặp | Backoff, jitter, số lần thử hữu hạn, deadline và circuit breaker |
-| Ghép filter/DN từ chuỗi để “đỡ overhead” | Bỏ thao tác escaping | LDAP injection hoặc tìm sai DN | Dùng `LdapQueryBuilder`, `LdapNameBuilder` |
+| Disable certificate or hostname verification for LDAPS/StartTLS | Skips failing TLS validation steps | Connects to wrong/MITM endpoint, leaks credentials | Fix CA/truststore, certificate SAN, hostname, and TLS configuration |
+| Disable TLS, use plaintext simple bind | Eliminates encryption/handshake cost | Exposes usernames/passwords and LDAP data | Use proper LDAPS/StartTLS and safe connection reuse where appropriate |
+| Use an admin LDAP account for all queries | Fewer ACL errors | Excessive privilege; app can read/write out of bounds | Least privilege, separate search/update accounts, enforce caller authorization |
+| Skip password checks or cache "valid login" forever | Reduces LDAP binds | Locked/changed-password accounts still accepted | Bounded sessions, policy-based rechecks, and revocation handling |
+| Catch `NamingException` and return an empty list | Fast responses and fewer UI errors | Outage/referral disguised as "no data" | Classify exceptions and surface incomplete state |
+| Enable `ignorePartialResultException(true)` on every query | Avoids handling referral errors | User/group sets may be incomplete | Clear scope, safe referral policy, explicit coverage |
+| Ignore size/time limits | Fewer requests report errors | Truncated lists mistaken for complete sets | Paging, indexes/filters, declared limits, and result status |
+| Cache membership/ACLs with no expiration | Avoids LDAP queries | Slow permission revocation; cross-user/tenant leaks | Short-lived cache with proper keys, invalidation, and sensitivity rules |
+| Retry indefinitely when LDAP is slow | Some requests eventually succeed | Retry storms, high latency, duplicate write risk | Backoff, jitter, bounded retries, deadlines, and circuit breakers |
+| Concatenate filter/DN strings to "save overhead" | Skips escaping | LDAP injection or wrong DN access | Use `LdapQueryBuilder`, `LdapNameBuilder` |
 
-Những sai lầm này thường xuất hiện trong áp lực giảm p95 latency. Cần kiểm chứng **tính đúng của output** cùng lúc với tốc độ; nếu không, hệ thống đã thay đổi sản phẩm chứ không chỉ tối ưu triển khai.
+These mistakes often appear under pressure to lower p95 latency. Verify **output correctness** alongside speed; otherwise, you have changed product behavior rather than merely optimizing implementation.
 
-## 4. Đo baseline trước khi thay đổi
+## 4. Measure a baseline before changing anything
 
-Trước khi chỉnh pool size hoặc caching, xác định chính xác request nào chậm. Một mẫu đo có ích:
+Before tuning pool sizes or caching, pinpoint which requests are slow. A useful measurement checklist:
 
-| Nhóm đo | Metric gợi ý | Vai trò |
+| Category | Suggested metrics | Role |
 | --- | --- | --- |
-| Latency | p50/p95/p99 theo `lookup`, `search`, `authenticate`, `modify` | Xác định thao tác/tail latency gây vấn đề |
-| Throughput | request/giây, LDAP operations/giây | So sánh với tải thật |
-| Kết nối | thời gian lấy context, TCP/TLS handshake, pool wait, connection reuse | Xem overhead của pooling |
-| Tìm kiếm | số entry trả về, số attribute, kích thước payload, search base/scope, số trang | Xác định query lãng phí |
-| Lỗi | `CommunicationException`, `PartialResultException`, `TimeLimitExceededException`, `SizeLimitExceededException` và lỗi ACL | Không che giá trị đo bằng success giả |
-| Retry | số attempt, deadline exceeded, số request nhân lên | Phát hiện retry storm |
-| Cache | hit/miss, tuổi dữ liệu, invalidation lag, tỷ lệ kết quả sai | Chứng minh cache vẫn đúng |
-| Correctness | tập entry mong đợi, membership, tính đầy đủ, số trường bắt buộc | Ngăn thay đổi nhanh nhưng sai |
-| Security | từ chối TLS sai, ACL, tenant isolation, không lộ secret trong log | Chống hồi quy bảo mật |
+| Latency | p50/p95/p99 for `lookup`, `search`, `authenticate`, `modify` | Pinpoints problematic operations/tail latency |
+| Throughput | requests/sec, LDAP operations/sec | Compares against real load |
+| Connections | context borrow time, TCP/TLS handshakes, pool wait, connection reuse | Reveals pooling overhead |
+| Search | returned entries, attribute count, payload bytes, base/scope, page count | Identifies wasteful queries |
+| Errors | `CommunicationException`, `PartialResultException`, `TimeLimitExceededException`, `SizeLimitExceededException`, and ACL errors | Prevents masking measurements with fake successes |
+| Retries | attempt count, deadline exceeded, request amplification | Detects retry storms |
+| Cache | hit/miss, data age, invalidation lag, stale-result rate | Proves cache stays accurate |
+| Correctness | expected entry set, memberships, completeness, required fields | Blocks fast-but-wrong changes |
+| Security | rejecting invalid TLS, ACLs, tenant isolation, no secrets in logs | Guards against security regressions |
 
-### 4.1. Đo theo tình huống, không chỉ trung bình
+### 4.1. Measure by scenario, not just averages
 
-Mỗi bài benchmark nên có cả:
+Every benchmark suite should include:
 
-- Người dùng/entry **có thật** và **không tồn tại**.
-- Query một entry, tìm kiếm trong OU nhỏ, và truy vấn danh sách có nhiều entry.
-- Cache hit, cache miss, sau invalidation và lúc người dùng vừa mất quyền.
-- Ổn định mạng, LDAP chậm, node lỗi, referral sang domain khác.
-- Cùng số lượng client/connection và cùng dữ liệu trước/sau khi tối ưu.
+- Both **existing** and **non-existent** users/entries.
+- Single-entry lookup, small-OU search, and multi-entry list queries.
+- Cache hits, cache misses, post-invalidation, and right after a user loses permissions.
+- Stable network, slow LDAP, node failures, and cross-domain referrals.
+- Identical client/connection counts and identical datasets before and after optimization.
 
-Ví dụ tiêu chí có thể là: “p95 của tìm người dùng giảm trong cùng tập dữ liệu, còn mọi test quyền, TLS, DN và completeness tiếp tục PASS”. Không có một con số p95 mặc định phù hợp cho mọi LDAP server; ngưỡng phải lấy từ SLO, điều kiện mạng và tải thực tế.
+For example, an acceptance criterion might be: "user lookup p95 drops on the same dataset while all permission, TLS, DN, and completeness tests continue to PASS." There is no single universal p95 number for every LDAP server; thresholds must come from real SLOs, network conditions, and workloads.
 
-### 4.2. Không đưa dữ liệu bí mật vào telemetry
+### 4.2. Never put sensitive data into telemetry
 
-Log nên có `operation`, `directoryAlias`, `searchScope`, số lượng entry, thời gian, loại exception và correlation ID. Tránh ghi password, bind secret, token, full DN hoặc filter chứa dữ liệu cá nhân. Nếu cần định danh request để so sánh, dùng ID nội bộ hoặc khóa đã được xử lý theo chính sách dữ liệu.
+Logs should record `operation`, `directoryAlias`, `searchScope`, entry count, duration, exception type, and correlation ID. Avoid logging passwords, bind secrets, tokens, full DNs, or filters containing personal data. If request correlation is needed for comparison, use internal IDs or keys sanitized per data policy.
 
-## 5. Tối ưu truy vấn đúng: base, scope, filter, attribute và index
+## 5. Optimizing queries properly: base, scope, filter, attributes, and indexes
 
-Một truy vấn LDAP nhanh thường nhờ **trả ít dữ liệu cần thiết từ một phạm vi đúng**, không phải nhờ bỏ validation.
+A fast LDAP query usually comes from **returning minimal required data from the right scope**, not from skipping validation.
 
-### 5.1. Chọn search base theo nghiệp vụ
+### 5.1. Choose search base by business domain
 
-Giả sử `ContextSource` đã có base `dc=example,dc=org`. Nếu người dùng nằm trực tiếp dưới `ou=people`, truy vấn `uid` trong OU này thường rẻ hơn tìm toàn bộ `dc=example,dc=org`.
+Suppose `ContextSource` already sets base `dc=example,dc=org`. If users live directly under `ou=people`, querying `uid` in that OU is usually cheaper than searching all of `dc=example,dc=org`.
 
 ```text
 dc=example,dc=org
@@ -123,21 +123,21 @@ dc=example,dc=org
     └── cn=engineering
 ```
 
-Tuy nhiên, nếu nghiệp vụ yêu cầu cả **people lẫn contractors**, thu hẹp base chỉ còn `ou=people` sẽ bỏ sót `uid=lan`. Hiệu năng tốt hơn trong trường hợp đó là **thiết kế hai truy vấn có phạm vi rõ ràng hoặc xây kiến trúc truy vấn đúng nhiều OU**, không biến output thiếu thành output “nhanh”.
+However, if the business requires both **people and contractors**, narrowing the base to `ou=people` alone will drop `uid=lan`. A valid optimization in that case is **designing two clearly scoped queries or structuring a query covering the required OUs**, not turning incomplete output into "fast" output.
 
-### 5.2. Chọn search scope tối thiểu **nhưng đủ**
+### 5.2. Choose the narrowest scope **that is still sufficient**
 
-| Scope | Ý nghĩa | Lựa chọn khi |
+| Scope | Meaning | When to choose |
 | --- | --- | --- |
-| `OBJECT` | Chỉ entry tại base | Cần đọc một đối tượng xác định |
-| `ONELEVEL` | Các entry con trực tiếp của base | Người dùng nằm trực tiếp trong OU, không ở OU con |
-| `SUBTREE` | Base và toàn bộ entry con | Cần tìm xuyên nhiều cấp OU |
+| `OBJECT` | Only the entry at base | Reading one known object |
+| `ONELEVEL` | Direct child entries of base | Users reside directly in the OU, not in nested child OUs |
+| `SUBTREE` | Base and all descendant entries | Must search across nested OUs |
 
-Nếu cấu trúc dữ liệu cho phép, `ONELEVEL` có thể tiết kiệm công việc hơn `SUBTREE`. Nhưng nó không phải thay thế an toàn cho một yêu cầu tìm xuyên OU lồng nhau. Hãy đặt test có entry ở cấp con sâu hơn để phát hiện scope quá hẹp.
+If the data layout allows it, `ONELEVEL` can save work compared to `SUBTREE`. Yet it is never a safe substitute when requirements call for traversing nested OUs. Add tests with entries in deeper OUs to catch overly narrow scopes.
 
-### 5.3. Dùng bộ dựng filter và chỉ lấy attribute cần thiết
+### 5.3. Use filter builders and request only needed attributes
 
-Ví dụ trả một kết quả tối giản cho giao diện tra cứu, không tải các nhóm, ảnh hoặc attribute không dùng đến:
+Example returning a minimal result for a lookup UI without loading groups, photos, or unused attributes:
 
 ```java
 import java.util.List;
@@ -160,15 +160,15 @@ public final class PeopleDirectorySearch {
 
     public List<PersonSummary> findDirectPeople(String uid) {
         if (uid == null || uid.isBlank()) {
-            throw new IllegalArgumentException("uid không được rỗng");
+            throw new IllegalArgumentException("uid must not be blank");
         }
 
         LdapQuery ldapQuery = query()
-                .base("ou=people") // relative với ContextSource base
+                .base("ou=people") // relative to ContextSource base
                 .searchScope(SearchScope.ONELEVEL)
                 .attributes("uid", "cn")
                 .timeLimit(1500)
-                .where("uid").is(uid); // escape giá trị filter
+                .where("uid").is(uid); // escapes filter value
 
         return ldapTemplate.search(ldapQuery,
                 (AttributesMapper<PersonSummary>) attrs -> {
@@ -176,7 +176,7 @@ public final class PeopleDirectorySearch {
                     Attribute cnAttr = attrs.get("cn");
                     if (uidAttr == null || cnAttr == null) {
                         throw new IllegalStateException(
-                                "Entry không đáp ứng hợp đồng attribute");
+                                "Entry does not satisfy attribute contract");
                     }
                     return new PersonSummary(
                             uidAttr.get().toString(),
@@ -186,27 +186,27 @@ public final class PeopleDirectorySearch {
 }
 ```
 
-Đây là ví dụ cho schema/OU nơi `uid` và `cn` có mặt, tài khoản search có quyền đọc hai thuộc tính và user là **con trực tiếp** của `ou=people`. Nếu dữ liệu thực tế nằm trong OU con, phải đổi sang `SUBTREE` hoặc mô hình search khác. Tăng tốc không được đổi định nghĩa “người dùng hợp lệ” của hệ thống.
+This example fits a schema/OU where `uid` and `cn` exist, the search account has read permission for both attributes, and users are **direct children** of `ou=people`. If real data resides in nested OUs, switch to `SUBTREE` or a different search model. Speeding up a query must never alter the system's definition of a "valid user".
 
-**Các lợi ích đúng đắn:**
+**Legitimate gains:**
 
-- `query().where("uid").is(uid)` escape giá trị theo cú pháp filter; không phải tự ghép `"(uid=" + uid + ")"`.
-- `.attributes("uid", "cn")` giảm dữ liệu truyền so với nhận tất cả attributes, **nếu** hai trường đủ cho use case này.
-- `ONELEVEL` giới hạn công việc, nhưng chỉ an toàn vì hợp đồng nói dữ liệu nằm một cấp.
-- `timeLimit(1500)` đặt thời hạn Search; nếu query vượt giới hạn và không đủ kết quả, code phải báo lỗi theo chính sách, không biến thành danh sách đầy đủ.
+- `query().where("uid").is(uid)` escapes values per filter syntax instead of concatenating `"(uid=" + uid + ")"`.
+- `.attributes("uid", "cn")` trims transferred data compared to fetching all attributes, **provided** those two fields suffice for this use case.
+- `ONELEVEL` bounds work, safely only because the contract guarantees single-level storage.
+- `timeLimit(1500)` caps search duration; if the query times out with incomplete results, code must report the error per policy rather than treating it as a full list.
 
-Không truy vấn ít attribute hơn nếu bước tiếp theo cần thông tin để **kiểm tra quyền**, audit hoặc xác nhận trạng thái tài khoản. Nếu use case cần `memberOf` hoặc thuộc tính trạng thái account, phải đưa chúng vào query hoặc một bước truy vấn tương đương và kiểm thử toàn bộ kết quả.
+Never fetch fewer attributes if downstream steps need data for **authorization checks**, auditing, or account-status verification. If the use case needs `memberOf` or an account-status attribute, include them in the query or an equivalent query step and test full results.
 
-### 5.4. Tránh injection cả ở filter và DN
+### 5.4. Prevent injection in both filters and DNs
 
-Hai đoạn dưới không an toàn:
+Both snippets below are unsafe:
 
 ```java
 String filter = "(uid=" + inputUid + ")";
 String relativeDn = "uid=" + inputUid + ",ou=people";
 ```
 
-Giá trị đầu vào có thể chứa ký tự đặc biệt; filter escaping và DN escaping là **hai cú pháp khác nhau**. Nên dùng:
+Input values can contain special characters; filter escaping and DN escaping follow **two different syntaxes**. Use:
 
 ```java
 import javax.naming.Name;
@@ -221,39 +221,39 @@ var filterQuery = query().base("ou=people")
         .where("uid").is(inputUid);
 ```
 
-Việc bỏ escaping để giảm vài thao tác xử lý chuỗi có thể tạo LDAP injection hoặc truy cập nhầm DN; hiệu năng không phải lý do hợp lệ. Cũng cần kiểm tra **chính tên attribute, base DN và scope** do người dùng cung cấp; encoder dành cho **giá trị** không tự biến mọi cấu hình truy vấn thành hợp lệ.
+Skipping escaping to save a few string operations creates LDAP injection or wrong-DN access; performance is never a valid excuse. Also validate **attribute names, base DNs, and scopes** if user-supplied; value encoders do not automatically make arbitrary query structures safe.
 
-### 5.5. Chỉ mục (index) mới là nơi tối ưu query nặng
+### 5.5. Indexing is where heavy queries are truly optimized
 
-Nếu search thường xuyên theo `uid`, `mail` hoặc một attribute định danh, hãy kiểm tra index và query plan/metric của **LDAP server đang dùng**. Thiết kế index phụ thuộc schema, matching rule, tần suất ghi và vendor; thêm quá nhiều index cũng làm tăng chi phí cập nhật.
+If searches frequently target `uid`, `mail`, or an identifier attribute, inspect indexes and query plans/metrics on the **LDAP server in use**. Index design depends on schema, matching rules, write frequency, and vendor; adding excessive indexes also increases update overhead.
 
-Một quá trình tối ưu có cơ sở:
+A grounded optimization workflow:
 
-1. Đo những filter và scope chậm bằng công cụ giám sát server an toàn.
-2. Xem attribute nào được dùng trong equality, substring hoặc ordering filter.
-3. Tham khảo cơ chế index và giới hạn của đúng LDAP server.
-4. Thử thay đổi trên dữ liệu và tải tương tự production; so sánh p95/p99 cùng tải ghi.
-5. Kiểm tra rằng kết quả **không đổi**; index có tác dụng tăng tốc, không thay đổi quy tắc chọn entry.
+1. Identify slow filters and scopes using safe server monitoring tools.
+2. Inspect which attributes appear in equality, substring, or ordering filters.
+3. Consult the exact LDAP server's indexing mechanics and limits.
+4. Test changes on production-like data and load; compare p95/p99 alongside write throughput.
+5. Verify that results **remain identical**; indexes speed up lookups without changing entry-selection rules.
 
-Đừng thay một filter chính xác bằng filter lỏng hơn “để server dùng index” rồi loại bớt dữ liệu ở client nếu điều đó làm rò dữ liệu ngoài phạm vi hoặc tăng băng thông không cần thiết.
+Never replace an exact filter with a looser filter "to hit an index" and filter the rest on the client if doing so leaks out-of-scope data or wastes bandwidth.
 
-## 6. TLS: tối ưu kết nối, không bỏ xác minh
+## 6. TLS: optimize connections, never skip verification
 
-### 6.1. Tối ưu giả: bỏ kiểm tra certificate
+### 6.1. Fake optimization: disabling certificate checks
 
-Nếu LDAPS chậm hoặc báo `SSLHandshakeException`, một “cách sửa” nguy hiểm là dùng `TrustManager` tin mọi certificate hoặc tắt hostname verification. Nó không tăng hiệu năng hợp lệ; nó cho phép ứng dụng tin một đầu cuối không được xác thực, thậm chí khi đang truyền credential.
+If LDAPS is slow or throws `SSLHandshakeException`, a dangerous "fix" is installing a trust-all `TrustManager` or disabling hostname verification. That is not a valid performance improvement; it allows the app to trust unverified endpoints, even while sending credentials.
 
-**Giữ nguyên những yêu cầu sau:**
+**Preserve these requirements:**
 
-- Chỉ tin CA/certificate được tổ chức chấp thuận.
-- Kiểm tra hostname/SAN theo chính sách TLS và provider.
-- Từ chối certificate hết hạn/không hợp lệ; tránh hạ cấp bảo mật nếu handshake thất bại.
-- Truyền simple-bind credential chỉ qua kết nối được bảo vệ khi chính sách yêu cầu TLS.
-- Không gửi credential tới referral endpoint chưa được phê duyệt.
+- Trust only organization-approved CAs/certificates.
+- Enforce hostname/SAN checks per TLS and provider policy.
+- Reject expired/invalid certificates; never downgrade security when handshakes fail.
+- Transmit simple-bind credentials only over protected connections when policy mandates TLS.
+- Never forward credentials to unapproved referral endpoints.
 
-Nếu handshake chiếm tỷ trọng lớn trong latency, hãy đo tỷ lệ **mở kết nối mới** và dùng cơ chế reuse/pooling tương thích với TLS và danh tính. Không bỏ bước xác minh.
+If handshakes dominate latency, measure the **new connection rate** and use reuse/pooling compatible with TLS and identity. Never skip verification.
 
-### 6.2. Ví dụ `LdapContextSource` với timeout và strict error policy
+### 6.2. Example `LdapContextSource` with timeouts and strict error policy
 
 ```java
 import java.util.Map;
@@ -272,7 +272,7 @@ public final class SafeLdapConfiguration {
 
         if (ldapsUrl == null || !ldapsUrl.startsWith("ldaps://")) {
             throw new IllegalArgumentException(
-                    "Ví dụ này yêu cầu LDAPS endpoint được tin cậy");
+                    "This example requires a trusted LDAPS endpoint");
         }
 
         LdapContextSource source = new LdapContextSource();
@@ -282,17 +282,17 @@ public final class SafeLdapConfiguration {
         source.setPassword(servicePassword);
         source.setReferral("ignore");
 
-        // Không bật JNDI native pooling chỉ để làm nhanh.
-        // Cần đánh giá pool, TLS và loại context riêng.
+        // Do not enable native JNDI pooling just for speed.
+        // Pool, TLS, and context types must be evaluated separately.
         source.setPooled(false);
 
-        // Thuộc tính của JNDI LDAP provider phổ biến (Oracle/OpenJDK).
+        // Properties for standard JNDI LDAP providers (Oracle/OpenJDK).
         source.setBaseEnvironmentProperties(Map.of(
                 "com.sun.jndi.ldap.connect.timeout", "2500",
                 "com.sun.jndi.ldap.read.timeout", "4500"
         ));
 
-        // Khi tự tạo ngoài Spring IoC, phải khởi tạo context source.
+        // When instantiating outside Spring IoC, initialize the context source.
         source.afterPropertiesSet();
 
         LdapTemplate template = new LdapTemplate(source);
@@ -304,264 +304,264 @@ public final class SafeLdapConfiguration {
 }
 ```
 
-**Giới hạn của ví dụ:** chỉ kiểm tra tiền tố `ldaps://` không chứng minh endpoint tin cậy hoặc certificate hợp lệ; người triển khai **phải cấu hình truststore/SSL context tin cậy, hostname verification và chính sách TLS** ở JVM/provider. Một URL `ldaps://` không thay thế các kiểm tra đó. Không log `servicePassword`, không commit bí mật vào source, và không dùng nguyên các timeout minh họa cho mọi môi trường.
+**Scope of this example:** checking only the `ldaps://` prefix does not prove an endpoint is trusted or its certificate is valid; deployers **must configure trusted truststores/SSL contexts, hostname verification, and TLS policies** in the JVM/provider. An `ldaps://` URL does not replace those checks. Never log `servicePassword`, never commit secrets to source control, and never copy illustrative timeouts blindly across all environments.
 
-Đặc biệt, `setIgnoreSizeLimitExceededException(false)` thay đổi hành vi mặc định của `LdapTemplate` (mặc định thường là bỏ qua size limit). Đặt false ở đây nhằm minh họa một **hợp đồng cần kết quả đầy đủ**. Với use case cố tình lấy **top N** hoặc danh sách có giới hạn, có thể chọn chính sách khác nhưng API phải khai báo limit/coverage rõ ràng.
+Specifically, `setIgnoreSizeLimitExceededException(false)` overrides `LdapTemplate`'s default (which typically ignores size limits). Setting it to `false` here illustrates a **contract requiring complete results**. For use cases intentionally fetching **top N** or bounded lists, a different policy is valid as long as the API declares its limits and coverage explicitly.
 
-### 6.3. Pooling cần giữ nguyên danh tính và bảo mật kênh
+### 6.3. Pooling must preserve identity and channel security
 
-Pooling có thể tiết kiệm mở TCP/TLS và bind lặp lại, nhưng cũng gây:
+Pooling saves repeated TCP/TLS setups and binds, but introduces:
 
-- **Stale connection**: socket bị server hoặc load balancer đóng khi idle, request sau gặp reset/timeout.
-- **Pool exhaustion**: request đợi connection quá lâu, timeout tổng vượt SLA.
-- **Identity confusion**: context tạo dưới một danh tính bị tái sử dụng cho người khác.
-- **TLS/StartTLS state**: trạng thái bảo mật kênh thay đổi sau khi tạo context có thể không được native JNDI pool quản lý đúng.
+- **Stale connections:** sockets closed while idle by a server or load balancer, causing resets/timeouts on the next request.
+- **Pool exhaustion:** requests waiting too long for connections, breaching overall SLAs.
+- **Identity confusion:** a context created under one identity being reused for another user.
+- **TLS/StartTLS state:** security state altered after context creation may not be tracked properly by native JNDI pooling.
 
-Spring LDAP cung cấp `PoolingContextSource`/hỗ trợ pooling theo phiên bản, có cơ chế validation connection. Tài liệu Spring LDAP và JNDI cảnh báo **không dùng native JNDI pooling với những context sẽ thực hiện StartTLS hoặc thay đổi thuộc tính xác thực sau khi kết nối đã tạo**. `AbstractContextSource.setPooled(true)` bật cơ chế JNDI native pooling, không phải lựa chọn mặc định an toàn cho mọi cấu hình TLS.
+Spring LDAP provides `PoolingContextSource`/version-specific pooling support with connection validation. Both Spring LDAP and JNDI documentation warn **against using native JNDI pooling for contexts that execute StartTLS or change authentication properties after connection creation**. `AbstractContextSource.setPooled(true)` enables native JNDI pooling, which is not a safe default across all TLS setups.
 
-Một chính sách pooling đúng:
+A sound pooling policy:
 
-1. Tách **context của tài khoản dịch vụ cố định** khỏi **context bind xác thực người dùng**.
-2. Dùng pool có validation/invalidation connection khi được thư viện hỗ trợ; kiểm tra idle timeout thực tế của server/LB.
-3. Đặt giới hạn active/idle, thời gian chờ lấy connection và deadline tổng; đo tỷ lệ borrow timeout.
-4. Không giữ/trả context xác thực theo người dùng vào pool dùng chung không kiểm soát.
-5. Chỉ bật reuse cho loại TLS/StartTLS và identity mà tài liệu provider xác nhận hỗ trợ; kiểm thử bảo mật và rotation secret.
+1. Separate **fixed service-account contexts** from **user authentication bind contexts**.
+2. Use a pool with connection validation/invalidation where supported; verify actual server/LB idle timeouts.
+3. Configure active/idle limits, borrow wait timeouts, and overall deadlines; monitor borrow timeout rates.
+4. Never place/return per-user authenticated contexts into an uncontrolled shared pool.
+5. Enable reuse only for TLS/StartTLS modes and identities confirmed supported by provider docs; test security and secret rotation.
 
-**Điểm đặc biệt quan trọng:** `PoolingContextSource` giả định những read-only/read-write context mà nó pool có môi trường xác thực tương ứng ổn định. Khi bọc `ContextSource` dùng `AuthenticationSource` thay đổi theo thread/user, pool có nguy cơ giữ credential của người gọi đầu tiên cho những lần dùng sau; đây là lỗi phân quyền nghiêm trọng, không phải lỗi hiệu năng nhỏ.
+**Crucial point:** `PoolingContextSource` assumes its pooled read-only/read-write contexts share a stable authentication environment. Wrapping a `ContextSource` whose `AuthenticationSource` varies per thread/user risks keeping the first caller's credentials for subsequent requests—a severe authorization bug, not a minor performance issue.
 
-## 7. Không bỏ kiểm tra xác thực và phân quyền để tăng throughput
+## 7. Never skip authentication or authorization checks for throughput
 
-### 7.1. Authentication bind khác LDAP Add
+### 7.1. Authentication bind vs. LDAP Add
 
-“Bind” có hai nghĩa:
+"Bind" has two meanings:
 
-- LDAP **BindRequest** xác thực principal với credential.
-- `LdapTemplate.bind(...)` tạo entry bằng LDAP **AddRequest**.
+- LDAP **BindRequest** authenticates a principal with credentials.
+- `LdapTemplate.bind(...)` creates an entry via an LDAP **AddRequest**.
 
-Không nên cắt bước xác thực hoặc tái sử dụng context đã xác thực của người dùng khác chỉ vì muốn giảm số lần bind. Khi login, cần từ chối password rỗng trước simple bind; một số server có thể cho phép anonymous/unauthenticated bind nếu caller không kiểm soát input.
+Never skip authentication steps or reuse another user's authenticated context just to cut bind counts. At login, reject empty passwords before performing a simple bind; some servers permit anonymous/unauthenticated binds if callers fail to guard inputs.
 
-### 7.2. Quyền của service account không thay thế quyền của caller
+### 7.2. Service account privileges do not replace caller authorization
 
-Giả sử service account có quyền sửa `member` của nhóm LDAP. Điều đó không có nghĩa **mọi HTTP caller** có quyền thêm mình vào nhóm quản trị. Nếu bỏ authorization tại ứng dụng để giảm latency, hệ thống sẽ cho phép thao tác ngoài ý định dù LDAP Add/Modify thành công.
+Suppose the service account has permission to modify `member` on LDAP groups. That does not mean **every HTTP caller** is allowed to add themselves to an admin group. Skipping application-layer authorization to shave latency allows unauthorized actions even though the LDAP Add/Modify succeeds.
 
 ```text
 HTTP caller
      │
      ▼
-Authentication của ứng dụng
+Application authentication
      │
      ▼
-Authorization: caller có quyền thao tác với group này không?
+Authorization: is caller permitted to act on this group?
      │
      ▼
-Service account thực hiện LDAP Modify đúng phạm vi ACL
+Service account runs LDAP Modify within ACL scope
      │
      ▼
-Kiểm chứng kết quả / audit
+Verify result / audit
 ```
 
-**Tối ưu đúng** có thể là: precompute thông tin quyền ít thay đổi theo chính sách, cache kiểm soát và index lookup; **không** xóa bước kiểm tra quyền hay dùng account admin để “khỏi gặp `NoPermissionException`”.
+**Valid optimizations** include precomputing slowly changing permissions per policy, controlled caching, and indexed lookups—**never** deleting permission checks or running as an admin account "to avoid `NoPermissionException`".
 
-### 7.3. Cache phiên đăng nhập không phải cache mật khẩu
+### 7.3. Login session caching is not password caching
 
-Ứng dụng có thể duy trì session hoặc token đã được xác thực theo chính sách thay vì bind lại LDAP với mọi HTTP request. Nhưng cần xác định:
+An application can maintain an authenticated session or token per policy instead of re-binding to LDAP on every HTTP request. However, you must define:
 
-- Thời hạn session, idle timeout và điều kiện thu hồi.
-- Ảnh hưởng khi tài khoản bị khóa, vô hiệu hóa hoặc đổi password.
-- Phương pháp kiểm tra lại group membership hay quyền động.
-- Chính sách bảo vệ token, quản lý thiết bị và phân quyền có tính thời điểm.
+- Session lifetime, idle timeouts, and revocation conditions.
+- Behavior when accounts are locked, disabled, or passwords change.
+- How group memberships or dynamic permissions are re-verified.
+- Token protection, device management, and point-in-time authorization policies.
 
-Không cache `password -> true` vô hạn hoặc lưu password plaintext để giảm tải LDAP. Đặc biệt, không dùng cùng kết quả cache đăng nhập của người A cho người B chỉ vì khóa cache thiếu danh tính.
+Never cache `password -> true` indefinitely or store plaintext passwords to reduce LDAP load. Above all, never share User A's login cache entry with User B due to an under-scoped cache key.
 
-## 8. Không nuốt exception để trả dữ liệu nhanh hơn
+## 8. Never swallow exceptions just to return faster
 
-### 8.1. Ba trạng thái phải phân biệt
+### 8.1. Three states to distinguish
 
 ```text
-Search LDAP
-  ├── Thành công, không có entry phù hợp → [] (trong scope đã tìm)
-  ├── Thành công, có đầy đủ entry      → dữ liệu hợp lệ
-  └── Không thể hoàn tất hoặc kết quả không chắc đủ
+LDAP Search
+  ├── Succeeded, no matching entries → [] (within searched scope)
+  ├── Succeeded, complete entries    → valid data
+  └── Could not complete or completeness uncertain
        ├── PartialResultException   (referral)
        ├── SizeLimitExceededException / TimeLimitExceededException
        ├── CommunicationException / ServiceUnavailableException
-       └── NameNotFoundException do search base sai
+       └── NameNotFoundException due to wrong search base
 ```
 
-Nếu code:
+If code does:
 
 ```java
 try {
     return ldapTemplate.search(query, mapper);
 } catch (RuntimeException ignored) {
-    return java.util.List.of(); // SAI: outage trở thành "không có dữ liệu".
+    return java.util.List.of(); // WRONG: outage turns into "no data".
 }
 ```
 
-thì p95 có thể trông tốt hơn, nhưng **error rate đã bị ngụy trang**. Một tiến trình đồng bộ có thể cho rằng tất cả người dùng đã bị xóa và thực hiện cleanup nguy hiểm.
+p95 may look better, yet **the error rate has been disguised**. A downstream sync process might assume every user was deleted and trigger destructive cleanup.
 
-### 8.2. Hiểu ba cờ “ignore” của `LdapTemplate`
+### 8.2. Understanding `LdapTemplate`'s three "ignore" flags
 
-Theo Javadoc Spring LDAP:
+Per Spring LDAP Javadoc:
 
-| Cờ | Mặc định | Điều cần cân nhắc |
+| Flag | Default | What to consider |
 | --- | --- | --- |
-| `setIgnoreNameNotFoundException` | `false` | Nếu bật có thể che search base/OU không tồn tại |
-| `setIgnorePartialResultException` | `false` | Nếu bật có thể trả dữ liệu trong khi chưa theo hết referral |
-| `setIgnoreSizeLimitExceededException` | `true` | Phù hợp một số query cố ý đặt count limit; không phù hợp khi ngầm hứa kết quả toàn bộ |
+| `setIgnoreNameNotFoundException` | `false` | Enabling can hide non-existent search bases/OUs |
+| `setIgnorePartialResultException` | `false` | Enabling can return data while referrals remain unfollowed |
+| `setIgnoreSizeLimitExceededException` | `true` | Fits queries intentionally setting a count limit; unsafe when promising complete results |
 
-**Không kết luận** bật `ignorePartialResultException(true)` sẽ theo referral thành công. Nó chỉ làm search có thể trả về khi `PartialResultException` bị bỏ qua; caller có thể không biết dữ liệu ở naming context khác đã bị thiếu.
+**Do not assume** setting `ignorePartialResultException(true)` follows referrals successfully. It merely allows the search to return while ignoring `PartialResultException`; callers may remain unaware that data in another naming context is missing.
 
-Khi một endpoint **cố ý** trả “danh sách tối đa 50 entry”, giới hạn là một phần hợp đồng. Khi endpoint hứa “toàn bộ thành viên của nhóm”, **cùng một giới hạn** là mất correctness nếu không công bố incomplete/paging state.
+When an endpoint **intentionally** returns "at most 50 entries", the limit is part of the contract. When an endpoint promises "all group members", **that exact same limit** breaks correctness unless incomplete/paging status is surfaced.
 
-### 8.3. Phân biệt exception LDAP và Spring DAO
+### 8.3. Distinguishing LDAP exceptions from Spring DAO exceptions
 
-Các exception như `org.springframework.ldap.PartialResultException`, `CommunicationException` và `NameNotFoundException` thuộc hệ `org.springframework.ldap.NamingException`, **không tự động thuộc** `org.springframework.dao.DataAccessException`.
+Exceptions such as `org.springframework.ldap.PartialResultException`, `CommunicationException`, and `NameNotFoundException` inherit from `org.springframework.ldap.NamingException`, **not automatically** from `org.springframework.dao.DataAccessException`.
 
-Đừng bắt `DataAccessException` rồi giả định mọi lỗi LDAP đã được xử lý. Nếu adapter tự ánh xạ exception sang hợp đồng DAO, phải làm rõ và giữ nguyên `cause`. Unit test cần chứng minh lỗi mạng không bị đổi thành “không có entry” hoặc “sai mật khẩu”.
+Never catch `DataAccessException` assuming all LDAP failures are covered. If an adapter maps exceptions into a DAO contract, do so explicitly and preserve `cause`. Unit tests must prove network failures do not turn into "no entry found" or "wrong password".
 
-## 9. Paging, count limit và tính đầy đủ
+## 9. Paging, count limits, and completeness
 
-Tải toàn bộ hàng trăm nghìn entry vào một `List` có thể gây áp lực bộ nhớ và mạng; ngược lại, chỉ lấy 100 entry rồi gọi là “tất cả” là sai.
+Loading hundreds of thousands of entries into a single `List` strains memory and the network; conversely, fetching 100 entries and calling it "all" is wrong.
 
-### 9.1. Phân biệt top N và full scan
+### 9.1. Distinguishing top N from a full scan
 
-| Hợp đồng | Chiến lược đúng | Điều phải công bố |
+| Contract | Correct strategy | What must be disclosed |
 | --- | --- | --- |
-| Giao diện chọn gợi ý ≤ 20 người | Query scope/filter hẹp, `countLimit` hợp lý | Giới hạn hiển thị và cách tìm tiếp |
-| Trang danh sách với điều hướng | Paging khi server hỗ trợ | Cookie/hasMore, trạng thái tiếp tục |
-| Export toàn bộ người dùng | Paged results tới khi hoàn tất | Completion, số nguồn/domain, lỗi và consistency |
-| Kiểm kê membership dùng cho phân quyền | Bảo đảm nguồn và phạm vi đủ theo mô hình quyền | Không dùng kết quả partial để kết luận quyền |
+| UI suggestion picker ≤ 20 people | Narrow scope/filter, sensible `countLimit` | Display limit and how to refine search |
+| Navigable list pages | Paging when supported by server | Cookie/`hasMore`, continuation status |
+| Full user export | Paged results until completion | Completion status, source/domain coverage, errors, and consistency |
+| Membership audit for authorization | Ensure complete sources and scope per permission model | Never use partial results for authorization decisions |
 
-LDAP **Simple Paged Results** (RFC 2696) cho phép lấy từng trang qua cookie; muốn nói đã duyệt hết theo cơ chế đó cần hoàn tất đúng quy trình cookie. Lấy hết trang từ một LDAP server **không** có nghĩa đã theo mọi referral sang server khác, và không mặc định là snapshot nhất quán khi dữ liệu thay đổi giữa các trang.
+LDAP **Simple Paged Results** (RFC 2696) fetches pages via cookies; claiming full traversal under that mechanism requires completing the cookie sequence properly. Exhausting pages from one LDAP server **does not** mean referrals to other servers were followed, nor does it guarantee a consistent snapshot when entries mutate between pages.
 
-### 9.2. Stream không tự bảo đảm completeness hoặc đóng tài nguyên
+### 9.2. Streams do not automatically guarantee completeness or resource cleanup
 
-Các API dạng stream (`LdapClient` hoặc `LdapTemplate.searchForStream` ở phiên bản có hỗ trợ) có thể giảm việc gom toàn bộ dữ liệu vào bộ nhớ, nhưng phải kiểm tra **vòng đời tài nguyên** và quy tắc đóng stream/context theo Javadoc phiên bản đang dùng. Việc stream nhanh hơn cũng không làm biến mất size/time limit, paging, referral hay ACL.
+Streaming APIs (`LdapClient` or `LdapTemplate.searchForStream` in supporting versions) can avoid buffering all entries in memory, yet you must check **resource lifecycles** and stream/context closing rules in your version's Javadoc. Faster streaming also does not eliminate size/time limits, paging, referrals, or ACLs.
 
-Khi dùng ODM, mapper có thể truy xuất nhiều attribute hoặc biến đổi object phức tạp. Hãy profile phần mapping, chỉ tải dữ liệu cần thiết, nhưng không bỏ validation, objectClass hoặc thuộc tính dùng để xác thực tính hợp lệ của entry.
+With ODM, mappers may read extra attributes or perform heavy object conversions. Profile mapping costs and fetch only needed fields, without dropping validation, `objectClass`, or attributes required to verify entry validity.
 
-## 10. Cache có điều kiện: giảm LDAP round-trip nhưng giữ correctness
+## 10. Conditional caching: cutting LDAP round trips while preserving correctness
 
-Caching có thể là tối ưu lớn nhất khi nhiều request đọc cùng dữ liệu; nó cũng là nguồn rủi ro lớn nếu dữ liệu liên quan quyền bị cũ.
+Caching can deliver massive gains when many requests read identical data; it is also a major source of risk when permission-sensitive data goes stale.
 
-### 10.1. Đặt câu hỏi trước khi cache
+### 10.1. Questions to ask before caching
 
-- Dữ liệu là **public directory metadata**, thông tin hồ sơ, hay **membership/authorization**?
-- Cache được phép stale trong bao lâu? Một thay đổi group cần có hiệu lực ngay hay sau vài phút?
-- Key có bao gồm **tenant/domain, base DN, scope, filter, identity và quyền của caller** khi cần không?
-- Có invalidation hoặc version khi entry đổi DN, user bị khóa, group bị thay đổi?
-- Kết quả `not found` có thể bị stale vì entry vừa được tạo không?
-- Kết quả partial/error có bị cache như thành công không?
+- Is the data **public directory metadata**, profile fields, or **membership/authorization**?
+- How stale is the cache allowed to be? Must a group change take effect immediately or within minutes?
+- Does the cache key include **tenant/domain, base DN, scope, filter, identity, and caller permissions** where required?
+- Is there invalidation or versioning when entries change DN, users get locked, or groups change?
+- Could a `not found` result become stale right after user provisioning?
+- Could partial/error outcomes get cached as successes?
 
-### 10.2. Bảng quyết định cache
+### 10.2. Cache decision table
 
-| Dữ liệu | Mức rủi ro stale | Chính sách gợi ý |
+| Data | Stale risk | Recommended policy |
 | --- | --- | --- |
-| Tên hiển thị công khai, ít đổi | Thường thấp | TTL có giới hạn, key đúng tenant |
-| Thông tin hồ sơ người dùng | Trung bình | TTL/invalidation, kiểm soát dữ liệu riêng tư |
-| Membership nhóm có quyền cao | Cao | TTL rất ngắn hoặc đọc trực tiếp; thu hồi quyền phải có hiệu lực theo chính sách |
-| Trạng thái khóa/vô hiệu hóa tài khoản | Cao | Không dùng cache cũ để vượt qua chính sách thu hồi |
-| Không có entry (negative cache) | Có thể sai ngay khi provisioning | TTL thận trọng, invalidation khi tạo |
-| Kết quả `PartialResultException`/timeout | Không phải dữ liệu hợp lệ để cache | Không ghi thành cache hit “danh sách rỗng” |
+| Public display name, rarely changed | Typically low | Bounded TTL, tenant-scoped keys |
+| User profile details | Medium | TTL/invalidation, privacy controls |
+| High-privilege group membership | High | Very short TTL or direct read; revocations must honor policy |
+| Account lock/disabled status | High | Never use stale cache to bypass revocation policy |
+| Entry absent (negative cache) | Breaks immediately on provisioning | Conservative TTL, invalidate on creation |
+| `PartialResultException`/timeout results | Not valid data to cache | Never store as an "empty list" cache hit |
 
-**Cache stampede** cũng cần xử lý, ví dụ các request cùng miss một key có thể làm LDAP server chịu tải đột ngột. Có thể dùng single-flight, TTL jitter và giới hạn đồng thời, nhưng không được cho một tenant nhận dữ liệu từ key thuộc tenant khác.
+**Cache stampedes** also need handling, e.g., concurrent misses on one key hammering the LDAP server. Use single-flight coalescing, TTL jitter, and concurrency caps—never let one tenant receive data from another tenant's cache key.
 
-### 10.3. Quyền truy cập trong cache phải là một phần thiết kế
+### 10.3. Access control in the cache must be designed in
 
-Giả sử account dịch vụ có thể nhìn thấy mọi OU, còn caller A chỉ được xem OU phòng ban A. Nếu cache theo `uid` đơn thuần rồi trả lại entry mà service account tìm được, caller B có thể nhận dữ liệu không được phép thấy. Vì vậy:
+Suppose the service account sees all OUs while caller A may view only department A's OU. Caching solely by `uid` and returning entries fetched by the service account could leak restricted data to caller B. Therefore:
 
-- Chỉ cache dữ liệu đã được **phân loại phạm vi công bố** hoặc đã được kiểm tra theo caller.
-- Nếu kết quả phụ thuộc quyền, key/lookup phải xét identity, tenant hoặc permission version theo chính sách.
-- Thay đổi ACL, group hoặc trạng thái tài khoản phải kích hoạt invalidation hoặc giới hạn độ cũ có thể chấp nhận.
-- Kiểm thử truy cập chéo user/tenant và trường hợp revoke quyền.
+- Cache only data whose **visibility scope is defined** or already verified for the caller.
+- When results depend on permissions, include identity, tenant, or permission version in keys/lookups per policy.
+- ACL, group, or account-status changes must trigger invalidation or stay within acceptable staleness bounds.
+- Test cross-user/tenant access and permission revocation scenarios.
 
-Đừng bỏ kiểm tra authorization tại thời điểm đọc cache chỉ vì cache hit nhanh.
+Never skip authorization checks on cache hits simply because cache reads are fast.
 
-## 11. Correctness khi ghi: không đổi hành vi Modify để chạy nhanh hơn
+## 11. Write correctness: never alter Modify semantics to go faster
 
-### 11.1. Thêm một giá trị không phải thay toàn bộ attribute
+### 11.1. Adding a value is not replacing the whole attribute
 
-Ví dụ một nhóm LDAP có:
+Suppose an LDAP group holds:
 
 ```text
 member = {A, B}
 ```
 
-Hai request cùng thêm C và D:
+Two concurrent requests add C and D:
 
 ```text
-Đúng: ADD_ATTRIBUTE member:C, ADD_ATTRIBUTE member:D
-      → nếu hợp lệ, có thể được {A, B, C, D}
+Correct:   ADD_ATTRIBUTE member:C, ADD_ATTRIBUTE member:D
+           → if valid, yields {A, B, C, D}
 
-Nguy hiểm:
-    T1 đọc {A, B} → REPLACE {A, B, C}
-    T2 đọc {A, B} → REPLACE {A, B, D}
-      → cập nhật cuối có thể làm mất C
+Dangerous:
+    T1 reads {A, B} → REPLACE {A, B, C}
+    T2 reads {A, B} → REPLACE {A, B, D}
+           → last write can silently drop C
 ```
 
-Với `LdapTemplate.modifyAttributes(Name, ModificationItem[])`, nên chọn đúng `DirContext.ADD_ATTRIBUTE`, `REMOVE_ATTRIBUTE` hoặc `REPLACE_ATTRIBUTE`. `REPLACE_ATTRIBUTE` thay **toàn bộ tập giá trị được đưa vào cho thuộc tính đó**, không phải thêm một giá trị. Không thay một thuật toán “chậm nhưng đúng” bằng replace thiếu kiểm soát chỉ để giảm số lượt request.
+With `LdapTemplate.modifyAttributes(Name, ModificationItem[])`, choose `DirContext.ADD_ATTRIBUTE`, `REMOVE_ATTRIBUTE`, or `REPLACE_ATTRIBUTE` accurately. `REPLACE_ATTRIBUTE` replaces **the entire value set for that attribute**, not a single value. Never swap a "slower but correct" modification for an unchecked replace just to cut round trips.
 
-### 11.2. Precheck trước Add không loại bỏ race condition
+### 11.2. Prechecks before Add do not eliminate race conditions
 
 ```text
-Request A: lookup DN → chưa có
-Request B: lookup DN → chưa có
+Request A: lookup DN → not found
+Request B: lookup DN → not found
 Request A: LdapTemplate.bind(DN, ...) → success
 Request B: LdapTemplate.bind(DN, ...) → NameAlreadyBoundException (68)
 ```
 
-Server là nơi phân xử Add tại thời điểm ghi. Một bước precheck có thể giúp UI, nhưng **không bảo đảm uniqueness** khi có nhiều writer. Nếu bỏ bắt `NameAlreadyBoundException` để giảm code hoặc gộp thành thành công, ứng dụng có thể nhận nhầm entry do request khác tạo.
+The server arbitrates Add uniqueness at write time. A precheck helps UX, but **does not guarantee uniqueness** under concurrent writers. Skipping `NameAlreadyBoundException` handling to shrink code or treating it as success risks claiming an entry created by a different request.
 
-### 11.3. Mất phản hồi sau ghi không đồng nghĩa lệnh chưa chạy
+### 11.3. Lost response after write does not mean the command didn't run
 
 ```text
-Client → LDAP Add/Modify/Delete → server xử lý thành công
-Client ← phản hồi bị mất / socket timeout
-Client nhận CommunicationException
+Client → LDAP Add/Modify/Delete → server applies successfully
+Client ← response lost / socket timeout
+Client receives CommunicationException
 ```
 
-Nếu retry mù quáng:
+If retried blindly:
 
-- Add có thể nhận `NameAlreadyBoundException` vì entry đã được tạo lần đầu.
-- Modify có thể ghi lại, tạo xung đột hoặc thay thế dữ liệu mới của writer khác.
-- Delete có thể nhận `NameNotFoundException` vì entry đã bị xóa.
+- Add may fail with `NameAlreadyBoundException` because the first attempt already created the entry.
+- Modify may re-apply, conflict, or overwrite newer changes from another writer.
+- Delete may fail with `NameNotFoundException` because the entry is already gone.
 
-Do đó, với write outcome unknown, phải **đối soát trạng thái**, có idempotency key/quy trình riêng khi cần và kiểm tra phiên bản/ownership trước khi retry. Không áp cùng chính sách retry read-only cho những lệnh ghi.
+Therefore, for unknown write outcomes, **reconcile state**, use idempotency keys/workflows where needed, and verify versions/ownership before retrying. Never apply read-only retry policies to write operations.
 
-## 12. Timeout, retry và circuit breaker: bảo vệ cả tốc độ lẫn tính đúng
+## 12. Timeouts, retries, and circuit breakers: protecting both speed and correctness
 
-### 12.1. Chọn đúng loại timeout
+### 12.1. Choosing the right timeouts
 
-| Loại | Mục đích | Lưu ý |
+| Type | Purpose | Caveat |
 | --- | --- | --- |
-| `com.sun.jndi.ldap.connect.timeout` | Giới hạn chờ mở kết nối trong JNDI LDAP provider phổ biến | Không phải deadline của toàn service |
-| `com.sun.jndi.ldap.read.timeout` | Giới hạn chờ phản hồi theo provider | Timeout không chứng minh server chưa ghi |
-| `LdapQueryBuilder.timeLimit(...)` | Giới hạn tìm kiếm (mili giây) | Không thay cho read timeout |
-| HTTP/request deadline | Ngân sách tổng bao gồm pool, bind, query, retry, mapping | Phải tính từ trên xuống |
+| `com.sun.jndi.ldap.connect.timeout` | Caps connection wait in standard JNDI LDAP providers | Not an end-to-end service deadline |
+| `com.sun.jndi.ldap.read.timeout` | Caps response wait at the provider layer | Timeout does not prove the server skipped a write |
+| `LdapQueryBuilder.timeLimit(...)` | Search time limit (milliseconds) | Does not replace read timeout |
+| HTTP/request deadline | Overall budget across pool, bind, query, retries, mapping | Must flow top-down |
 
-Tăng mọi timeout để “giảm tỷ lệ lỗi” có thể làm **p99 latency cao hơn** và giữ connection chờ quá lâu. Hạ timeout xuống quá thấp có thể tạo lỗi giả; cần đo trên tải, kích thước response và điều kiện mạng phù hợp.
+Raising every timeout to "lower error rates" can drive **higher p99 latency** and tie up connections too long. Setting timeouts too low triggers false errors; calibrate against real loads, response sizes, and network conditions.
 
-### 12.2. Retry có điều kiện
+### 12.2. Conditional retries
 
-Một chiến lược hiệu năng đúng thường gồm số lần thử hữu hạn, backoff, jitter, timeout tổng và bộ phân loại lỗi:
+A proper resilience strategy combines bounded attempts, backoff, jitter, an overall timeout, and an error classifier:
 
-| Lỗi | Retry cùng request? | Giải thích |
+| Error | Retry same request? | Explanation |
 | --- | --- | --- |
-| Mạng gián đoạn khi thực hiện **đọc** | Có điều kiện | Có thể hồi phục, nhưng phải theo deadline |
-| Server bận/tạm không khả dụng | Có điều kiện | Tránh làm nặng thêm outage |
-| TLS certificate hoặc hostname không hợp lệ | Không | Phải sửa cấu hình bảo mật |
-| Bind credential sai | Không | Retry có thể gây khóa tài khoản |
-| Thiếu quyền LDAP `50` | Không | Không phải lỗi tạm thời |
-| DN/search base không tồn tại `32` | Thường không | Kiểm tra cấu hình, trạng thái và quy trình provisioning |
-| Referral không theo được do policy | Không retry mù quáng | Sửa coverage/referral policy |
-| Mất phản hồi **sau khi gửi write** | Không tự động | Kết quả ghi chưa xác định |
+| Transient network drop during **reads** | Conditional | Recoverable, must obey overall deadline |
+| Server busy / temporarily unavailable | Conditional | Avoid amplifying an outage |
+| Invalid TLS certificate or hostname | No | Fix security configuration |
+| Wrong bind credentials | No | Retries can trigger account lockouts |
+| LDAP insufficient access rights `50` | No | Not a transient error |
+| Non-existent DN/search base `32` | Usually no | Check configuration, state, and provisioning flow |
+| Unfollowed referral due to policy | Do not retry blindly | Fix coverage/referral policy |
+| Lost response **after sending write** | Not automatically | Write outcome is indeterminate |
 
-Circuit breaker và bulkhead hữu ích khi LDAP chậm kéo dài: chúng giúp hệ thống tránh dồn tải. Nhưng **fallback** khi breaker mở phải tuân thủ ngữ nghĩa bảo mật. Đối với quyết định cấp quyền, “LDAP chưa kiểm tra được” **không phải** “người dùng không cần được kiểm tra”; thường cần từ chối cấp quyền mới hoặc báo không thể xác minh, theo policy đã thiết kế.
+Circuit breakers and bulkheads help during sustained LDAP slowdowns by shedding load. However, **fallbacks** when a breaker opens must preserve security semantics. For authorization decisions, "could not reach LDAP" **does not** mean "the user needs no checks"; usually fail closed or report inability to verify, per designed policy.
 
-## 13. Ví dụ chống anti-pattern: exception không bị nuốt thành kết quả rỗng
+## 13. Anti-pattern counterexample: never swallow exceptions into empty results
 
-Service dưới đây phân biệt “entry không có” và “LDAP không thể được kiểm tra”. Một `lookup` tới DN hợp lệ có thể trả `Optional.empty()` khi `NameNotFoundException` xảy ra; các lỗi mạng được giữ như lỗi hạ tầng.
+The service below distinguishes "entry absent" from "LDAP could not be checked". A `lookup` on a valid DN may return `Optional.empty()` on `NameNotFoundException`; network errors propagate as infrastructure failures.
 
 ```java
 import java.util.Optional;
@@ -584,7 +584,7 @@ public final class SafePersonLookup {
 
     public Optional<String> findCn(String uid) {
         if (uid == null || uid.isBlank()) {
-            throw new IllegalArgumentException("uid không hợp lệ");
+            throw new IllegalArgumentException("Invalid uid");
         }
 
         Name dn = LdapNameBuilder.newInstance("ou=people")
@@ -597,13 +597,13 @@ public final class SafePersonLookup {
                         Attribute value = attrs.get("cn");
                         if (value == null || value.size() == 0) {
                             throw new IllegalStateException(
-                                    "Entry tồn tại nhưng thiếu cn");
+                                    "Entry exists but lacks cn");
                         }
                         return value.get().toString();
                     });
             return Optional.ofNullable(cn);
         } catch (NameNotFoundException ex) {
-            return Optional.empty(); // Theo hợp đồng riêng của lookup.
+            return Optional.empty(); // Per lookup's own contract.
         } catch (CommunicationException | ServiceUnavailableException ex) {
             throw new DirectoryUnavailableException(ex);
         }
@@ -612,43 +612,43 @@ public final class SafePersonLookup {
     public static final class DirectoryUnavailableException
             extends RuntimeException {
         public DirectoryUnavailableException(Throwable cause) {
-            super("LDAP không khả dụng", cause);
+            super("LDAP unavailable", cause);
         }
     }
 }
 ```
 
-Với `search`, cần thêm chính sách riêng cho `PartialResultException`, `TimeLimitExceededException`, `SizeLimitExceededException` và search base không tồn tại. Không dùng kết quả rỗng từ một search bị lỗi làm chứng cứ “không có membership” hoặc “không có tài khoản”.
+For `search`, add explicit policies for `PartialResultException`, `TimeLimitExceededException`, `SizeLimitExceededException`, and missing search bases. Never use an empty result from a failed search as proof of "no membership" or "no account".
 
-## 14. Bộ kiểm thử hồi quy bắt buộc trước khi nhận tối ưu
+## 14. Mandatory regression test suite before accepting optimizations
 
-### 14.1. Ma trận kiểm thử hiệu năng và an toàn
+### 14.1. Performance and safety test matrix
 
-| Mã test | Tình huống | Kết quả cần giữ |
+| Test ID | Scenario | Invariant to preserve |
 | --- | --- | --- |
-| SEC-01 | LDAPS cert do CA tin cậy cấp, SAN đúng | Thành công |
-| SEC-02 | Cert không được tin, hết hạn hoặc hostname sai | Từ chối; không dùng trust-all |
-| SEC-03 | StartTLS thất bại | Không simple bind bằng plaintext |
-| SEC-04 | User A/B có quyền khác nhau | Không lẫn context/cache hoặc trả dữ liệu ngoài quyền |
-| SEC-05 | Account bị khóa hoặc quyền vừa bị thu hồi | Không cấp quyền nhờ cache stale ngoài chính sách |
-| LDAP-01 | Search filter có dấu `*`, `(`, `)`, backslash | Được escape đúng; không LDAP injection |
-| LDAP-02 | DN có dấu phẩy hoặc ký tự cần escape | `LdapNameBuilder` tạo đúng DN |
-| LDAP-03 | Entry nằm trong OU con sâu | Search scope không bỏ sót dữ liệu nghiệp vụ |
-| LDAP-04 | Base hợp lệ, filter không khớp | Trả danh sách rỗng hợp lệ |
-| LDAP-05 | Search base/OU sai | Không lặng lẽ bỏ qua `NameNotFoundException` |
-| LDAP-06 | Có referral sang domain B | Không gọi dữ liệu domain A là toàn bộ dữ liệu |
-| LDAP-07 | Size/time limit bị chạm | Không trả dữ liệu bị cắt như đã đầy đủ |
-| DATA-01 | Hai writer cùng Add DN | Một Add thành công, conflict được nhận diện |
-| DATA-02 | Hai writer cùng thêm group member | Không mất thành viên do REPLACE toàn bộ |
-| DATA-03 | Mất phản hồi sau Add đã thành công | Không retry write mù quáng |
-| PERF-01 | Tải bình thường, cache hit/miss | p95/p99 và số LDAP operations được đo |
-| PERF-02 | Pool stale connection | Connection hỏng được loại bỏ, deadline được tôn trọng |
-| PERF-03 | LDAP outage, nhiều request đồng thời | Retry hạn chế, không tăng tải vô hạn |
-| PERF-04 | Cache invalidation sau đổi quyền | Độ trễ thu hồi phù hợp với policy đã định |
+| SEC-01 | LDAPS cert issued by trusted CA, valid SAN | Succeeds |
+| SEC-02 | Untrusted, expired, or hostname-mismatched cert | Rejected; no trust-all |
+| SEC-03 | StartTLS fails | No plaintext simple bind |
+| SEC-04 | Users A/B have different permissions | No context/cache cross-leak or unauthorized reads |
+| SEC-05 | Account locked or permissions revoked | No access granted from stale cache beyond policy |
+| LDAP-01 | Search filter contains `*`, `(`, `)`, backslash | Escaped properly; no LDAP injection |
+| LDAP-02 | DN contains commas or special characters | `LdapNameBuilder` constructs valid DN |
+| LDAP-03 | Entry resides in a deep child OU | Search scope does not drop business data |
+| LDAP-04 | Valid base, non-matching filter | Returns valid empty list |
+| LDAP-05 | Wrong search base/OU | `NameNotFoundException` is not silently ignored |
+| LDAP-06 | Referral exists to domain B | Domain A data is not labeled as complete dataset |
+| LDAP-07 | Size/time limit reached | Truncated data is not returned as complete |
+| DATA-01 | Two writers concurrently Add same DN | One Add succeeds, conflict detected |
+| DATA-02 | Two writers concurrently add group members | No members lost from full REPLACE |
+| DATA-03 | Lost response after successful Add | No blind write retry |
+| PERF-01 | Normal load, cache hits/misses | p95/p99 and LDAP operation counts measured |
+| PERF-02 | Stale connection in pool | Broken connections evicted, deadlines honored |
+| PERF-03 | LDAP outage, high concurrency | Bounded retries, no unbounded load amplification |
+| PERF-04 | Cache invalidation after permission change | Revocation lag aligns with defined policy |
 
-Một thay đổi chỉ được xem là **cải thiện** khi metric performance tốt lên theo tiêu chí đã đặt **và** các test bảo mật/correctness vẫn đạt.
+A change counts as an **improvement** only when performance metrics improve against defined criteria **and** all security/correctness tests still pass.
 
-### 14.2. Unit test minh họa: lỗi mạng không biến thành “không có người dùng”
+### 14.2. Illustrative unit test: network errors never become "no user"
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -682,11 +682,11 @@ class SafePersonLookupTest {
 }
 ```
 
-Unit test này kiểm chứng **quyết định xử lý lỗi**, không chứng minh timeout thực tế của socket. Cần integration/fault test riêng với LDAP test server hoặc network proxy được phép để kiểm tra connect/read timeout, TLS validation, referral và mất phản hồi sau write.
+This unit test verifies **error-handling intent**, not actual socket timeouts. Separate integration/fault tests against an LDAP test server or permitted network proxy are needed to test connect/read timeouts, TLS validation, referrals, and lost responses after writes.
 
-### 14.3. Test query optimization bằng so sánh tập kết quả
+### 14.3. Testing query optimizations by comparing result sets
 
-Giả sử đang thay query `SUBTREE` toàn thư mục bằng nhiều query có base hẹp hơn. Cần tạo dữ liệu thử có user ở:
+Suppose you replace a directory-wide `SUBTREE` query with multiple narrower-base queries. Create test data with users in:
 
 ```text
 ou=people,dc=example,dc=org
@@ -694,138 +694,138 @@ ou=engineering,ou=people,dc=example,dc=org
 ou=contractors,dc=example,dc=org
 ```
 
-Định nghĩa **tập user mong đợi theo nghiệp vụ** rồi so sánh set/identity ổn định giữa thuật toán cũ và mới. Không chỉ so sánh `size()`: hai danh sách có số phần tử bằng nhau vẫn có thể chứa người khác nhau hoặc bị trùng. Phải xét server referral/replication và các attribute dùng để quyết định điều kiện lọc.
+Define the **business-expected user set** and compare stable sets/identities between the old and new implementations. Never compare `size()` alone: two lists of identical length can contain different people or duplicates. Account for server referrals/replication and attributes used in filter conditions.
 
-### 14.4. Test pooling và cache với danh tính khác nhau
+### 14.4. Testing pooling and caching across distinct identities
 
-- Tạo user A/B có ACL và dữ liệu đọc được khác nhau; interleave các request để phát hiện identity leakage.
-- Thử context sau idle timeout của LDAP server/load balancer; đo tỉ lệ stale connection và hành vi invalidation.
-- Thử thay đổi membership ngay sau cache hit; xác minh giới hạn thời gian dữ liệu cũ được dùng.
-- Thử cache miss đồng thời để đo liệu nhiều request có tạo thành stampede không.
-- Thử logout, khóa account hoặc rotate secret service; bảo đảm không có đường dùng credential/context cũ ngoài chính sách.
+- Create users A/B with different ACLs and readable data; interleave requests to detect identity leakage.
+- Test contexts after the LDAP server/load balancer idle timeout; measure stale-connection rates and invalidation behavior.
+- Modify memberships right after a cache hit; verify the bounded window during which old data can be served.
+- Trigger concurrent cache misses to verify whether requests cause a stampede.
+- Test logout, account lockout, and service secret rotation; ensure no code path uses old credentials/contexts outside policy.
 
-Đây là những kiểm thử **correctness trước, performance sau**. Tắt chúng để benchmark “xanh” sẽ khiến kết quả đo không đáng tin.
+These are **correctness-first, performance-second** tests. Disabling them to get a "green" benchmark invalidates the measurements.
 
-## 15. Quy trình tối ưu 7 bước
+## 15. 7-step optimization workflow
 
-1. **Viết hợp đồng**: truy vấn cần trả dữ liệu gì, trong phạm vi nào, quyền nào, chính sách completeness và staleness nào?
-2. **Đặt SLO/metric**: p95/p99 theo thao tác, tải đỉnh, error rate, số connection và số byte/entry.
-3. **Đo baseline**: lấy workload đại diện, cả trường hợp bình thường và lỗi mạng/referral.
-4. **Định vị nút thắt**: TLS handshake quá nhiều, pool wait, search không có index, filter quá rộng, mapper nặng, cache miss hoặc retry storm.
-5. **Chọn thay đổi có cơ sở**: thu hẹp search **đúng scope**, chỉ yêu cầu attribute cần thiết, index, paging, cache an toàn, validation pool, deadline phù hợp.
-6. **Chạy test correctness + security**: TLS âm tính, ACL/tenant isolation, kết quả đầy đủ, concurrent write, lỗi mạng và cache invalidation.
-7. **So sánh cùng tải và rollout có giám sát**: đo trước/sau, quan sát error/partial ratio và rollback khi bất biến bị phá vỡ.
+1. **Write the contract:** what data must the query return, across what scope, under what permissions, and with what completeness and staleness policies?
+2. **Set SLOs/metrics:** per-operation p95/p99, peak load, error rate, connection counts, and bytes/entries.
+3. **Measure baseline:** capture representative workloads covering both normal runs and network/referral failures.
+4. **Locate the bottleneck:** excessive TLS handshakes, pool wait, unindexed searches, overly broad filters, heavy mappers, cache misses, or retry storms.
+5. **Select grounded changes:** narrow search **within the right scope**, fetch only needed attributes, add indexes, paginate, cache safely, validate pools, and enforce deadlines.
+6. **Run correctness + security tests:** negative TLS tests, ACL/tenant isolation, complete results, concurrent writes, network errors, and cache invalidation.
+7. **Compare under identical load and roll out with monitoring:** measure before/after, watch error/partial ratios, and roll back if invariants break.
 
-Ví dụ biểu đồ quyết định:
+Example decision flowchart:
 
 ```text
-Có vấn đề latency?
+Latency problem?
        │
        ▼
-Đã đo được nút thắt thực?
-       ├── Chưa → profiling/metrics trước
-       └── Có
+Actual bottleneck measured?
+       ├── No  → profiling/metrics first
+       └── Yes
             │
             ▼
-Thay đổi có giữ TLS/auth/ACL, scope, completeness và data integrity?
-       ├── Không → từ chối phương án; chọn cách tối ưu khác
-       └── Có
+Does the change preserve TLS/auth/ACL, scope, completeness, and data integrity?
+       ├── No  → reject approach; choose another optimization
+       └── Yes
             │
             ▼
-Benchmark tốt hơn và security/correctness tests đều PASS?
-       ├── Không → điều tra hoặc rollback
-       └── Có   → triển khai có giám sát
+Benchmark improved AND security/correctness tests all PASS?
+       ├── No  → investigate or roll back
+       └── Yes → roll out with monitoring
 ```
 
-## 16. Tình huống thực tế
+## 16. Practical scenarios
 
-### A. “Tắt xác minh certificate giúp query nhanh hơn”
+### A. "Disabling certificate verification makes queries faster"
 
-**Đánh giá:** Sai hướng. Nếu handshake chậm, đo số connection mới, cấu hình pooling tương thích, đường mạng và TLS session reuse (nếu provider hỗ trợ). Sửa truststore/hostname khi chứng chỉ lỗi. Không được chấp nhận đầu cuối chưa xác thực.
+**Assessment:** Wrong direction. If handshakes are slow, measure new connection rates, configure compatible pooling, check network paths, and evaluate TLS session reuse (if supported by the provider). Fix the truststore/hostname when certificates fail. Never accept unverified endpoints.
 
-### B. “Bỏ qua `PartialResultException` để trang danh sách luôn có dữ liệu”
+### B. "Ignore `PartialResultException` so list pages always return data"
 
-**Đánh giá:** Có thể là quyết định nghiệp vụ **chỉ khi** endpoint thực sự chấp nhận kết quả cục bộ hoặc chưa đầy đủ, có metadata minh bạch và không dùng cho cấp quyền/đối soát. Không thể áp dụng chung cho quy trình đồng bộ toàn forest hay tìm tất cả group.
+**Assessment:** Valid as a business decision **only when** the endpoint explicitly accepts local or incomplete results, exposes clear metadata, and is not used for authorization or reconciliation. Never apply globally to forest-wide syncs or complete group lookups.
 
-### C. “Tăng pool lên vô hạn để giảm pool wait”
+### C. "Make the pool unbounded to eliminate pool waits"
 
-**Đánh giá:** Có thể làm server cạn connection/thread; đồng thời tăng số context stale. Chọn giới hạn active/idle, timeout borrow, validation và load test cả client lẫn server; giữ tách biệt danh tính xác thực.
+**Assessment:** Can exhaust server connections/threads while increasing stale contexts. Set active/idle limits, borrow timeouts, and validation, and load-test both client and server while keeping authentication identities isolated.
 
-### D. “Cache group membership 24 giờ để khỏi hỏi LDAP”
+### D. "Cache group memberships for 24 hours to avoid querying LDAP"
 
-**Đánh giá:** Chỉ hợp lệ nếu chính sách quyền chấp nhận thu hồi chậm tương ứng, điều này thường không phù hợp với quyền nhạy cảm. Cần TTL, invalidation, version/quy tắc recheck và thử tình huống bị thu hồi quyền.
+**Assessment:** Valid only if permission policies tolerate a 24-hour revocation lag, which is rarely acceptable for sensitive privileges. Implement TTLs, invalidation, versioning/recheck rules, and test permission revocation.
 
-### E. “Thay 2 Modify bằng 1 REPLACE để giảm round-trip”
+### E. "Replace 2 Modifies with 1 REPLACE to cut round trips"
 
-**Đánh giá:** Nếu REPLACE được xây từ trạng thái stale hoặc từ tập attribute không đầy đủ, có thể mất update khác. Dùng `ModificationItem` thích hợp hoặc cơ chế concurrency control đáng tin cậy; đo lợi ích sau khi kiểm chứng dữ liệu không bị thay đổi ngoài ý định.
+**Assessment:** If `REPLACE` is built from stale state or partial attributes, concurrent updates can be lost. Use proper `ModificationItem` operations or reliable concurrency controls; measure gains only after verifying data is never unintentionally overwritten.
 
-### F. “LDAP timeout thì trả `[]` cho endpoint phân quyền”
+### F. "Return `[]` on LDAP timeout for an authorization endpoint"
 
-**Đánh giá:** Không được. `[]` thể hiện không có dữ liệu trong một search hợp lệ, còn timeout là không thể xác minh. Cần chính sách lỗi và fail-closed theo nghiệp vụ, không biến outage thành một quyết định quyền có vẻ chắc chắn.
+**Assessment:** Unacceptable. `[]` means no matching entries in a valid search, whereas a timeout means unable to verify. Apply explicit error policies and fail closed per business rules instead of turning an outage into a confident-looking authorization decision.
 
-## 17. Checklist trước khi đưa tối ưu vào production
+## 17. Pre-production checklist for optimizations
 
-- [ ] Phạm vi query, kiểu filter, DN và matching rule được mô tả rõ, không thay đổi trái nghiệp vụ.
-- [ ] TLS/LDAPS hoặc StartTLS được cấu hình đúng, kiểm tra CA/hostname; không trust-all.
-- [ ] Service account dùng least privilege, authorization của HTTP caller vẫn được thực hiện.
-- [ ] Bind xác thực của từng người dùng không bị cache/chia sẻ context sai danh tính.
-- [ ] Pool có giới hạn, validation và timeout; không native pool cho StartTLS/context thay đổi trạng thái nếu không được hỗ trợ.
-- [ ] Search base/scope/attribute chỉ được thu hẹp khi vẫn tìm đúng toàn bộ đối tượng cần thiết.
-- [ ] Filter và DN đều được escape bằng builder thích hợp; có test input đặc biệt.
-- [ ] Query có count/time limit hoặc paging thể hiện rõ completeness và lỗi.
-- [ ] Không bỏ qua referral/partial result âm thầm khi dùng kết quả cho thống kê, đồng bộ hoặc phân quyền.
-- [ ] Cache có key phù hợp identity/tenant/ACL, TTL và invalidation; không cache outage thành kết quả rỗng.
-- [ ] Retry có deadline/backoff, kiểm soát tải và không retry write outcome unknown mù quáng.
-- [ ] Test schema, ACL, concurrent Add/Modify và trạng thái không xác định sau mất kết nối vẫn PASS.
-- [ ] Có baseline và so sánh p50/p95/p99, throughput, error rate cùng correctness/security regressions.
-- [ ] Log/trace không chứa password, token, DN nhạy cảm hoặc filter PII; có correlation ID để điều tra.
+- [ ] Query scope, filter types, DNs, and matching rules are clearly documented and faithful to business rules.
+- [ ] TLS/LDAPS or StartTLS is configured properly with CA/hostname verification; no trust-all.
+- [ ] Service account follows least privilege; HTTP caller authorization remains enforced.
+- [ ] Per-user authentication binds are never cached or shared across wrong-identity contexts.
+- [ ] Pools have bounds, validation, and timeouts; no native pooling for StartTLS or state-mutating contexts unless supported.
+- [ ] Search base/scope/attributes are narrowed only when all required objects are still found accurately.
+- [ ] Filters and DNs are escaped via proper builders; special-character inputs are tested.
+- [ ] Queries with count/time limits or paging explicitly represent completeness and errors.
+- [ ] Referrals/partial results are never silently ignored when used for analytics, sync, or authorization.
+- [ ] Caches use identity/tenant/ACL-aware keys, TTLs, and invalidation; outages are never cached as empty results.
+- [ ] Retries have deadlines/backoff and load limits; unknown-outcome writes are never retried blindly.
+- [ ] Schema, ACL, concurrent Add/Modify, and post-disconnect unknown-state tests all PASS.
+- [ ] Baselines and before/after comparisons cover p50/p95/p99, throughput, error rates, and correctness/security regressions.
+- [ ] Logs/traces omit passwords, tokens, sensitive DNs, and PII filters; correlation IDs are available for investigation.
 
-## 18. Câu hỏi tự đánh giá
+## 18. Self-assessment questions
 
-**Câu 1.** Vì sao `setIgnorePartialResultException(true)` không phải một cách tối ưu tổng quát cho truy vấn đa domain?
+**Question 1.** Why is `setIgnorePartialResultException(true)` not a general-purpose optimization for multi-domain queries?
 
-**Trả lời:** Nó có thể làm search trả kết quả khi referral chưa được theo; danh sách thiếu dữ liệu không được coi là toàn bộ phạm vi nghiệp vụ.
+**Answer:** It lets searches return when referrals have not been followed; incomplete lists must not be treated as covering the full business scope.
 
-**Câu 2.** Nếu `LDAP p95` giảm sau khi giảm scope từ `SUBTREE` xuống `ONELEVEL`, kết quả đã chắc đúng chưa?
+**Question 2.** If `LDAP p95` drops after narrowing scope from `SUBTREE` to `ONELEVEL`, are the results guaranteed correct?
 
-**Trả lời:** Chưa. Nếu có entry trong OU con, `ONELEVEL` bỏ sót chúng. Phải đối chiếu tập kết quả trên dữ liệu đại diện.
+**Answer:** No. If entries live in child OUs, `ONELEVEL` misses them. Result sets must be verified against representative data.
 
-**Câu 3.** Có nên dùng một tài khoản LDAP quyền admin để bỏ hết lỗi ACL, qua đó tăng hiệu năng?
+**Question 3.** Should an admin-privileged LDAP account be used to eliminate ACL errors and improve performance?
 
-**Trả lời:** Không. Đây là mở rộng quyền, không phải tối ưu. Dùng least privilege và phân quyền caller rõ ràng.
+**Answer:** No. That is privilege escalation, not optimization. Use least privilege and explicit caller authorization.
 
-**Câu 4.** Vì sao pooled context dùng cho authentication theo từng người dùng nguy hiểm?
+**Question 4.** Why is pooling per-user authentication contexts dangerous?
 
-**Trả lời:** Context có trạng thái danh tính; pooling không đúng có thể dùng credential của request trước cho request sau và gây rò quyền.
+**Answer:** Contexts carry identity state; improper pooling can reuse a prior request's credentials for a later request and leak permissions.
 
-**Câu 5.** Cache `memberOf` có giúp tăng tốc không? Điều kiện để dùng đúng là gì?
+**Question 5.** Can caching `memberOf` speed things up? What are the conditions to use it safely?
 
-**Trả lời:** Có thể giúp giảm truy vấn, nhưng phải kiểm soát TTL, revocation, key theo identity/tenant, mức độ nhạy cảm quyền và invalidation.
+**Answer:** It can reduce queries, provided you enforce TTLs, revocation handling, identity/tenant-scoped keys, sensitivity rules, and invalidation.
 
-**Câu 6.** Vì sao một `CommunicationException` sau lệnh Add không được retry lập tức?
+**Question 6.** Why must a `CommunicationException` after an Add command not be retried immediately?
 
-**Trả lời:** Server có thể đã thêm entry và phản hồi bị mất. Cần kiểm tra trạng thái/idempotency trước khi thực hiện lại.
+**Answer:** The server may have already added the entry while the response was lost. Check state or idempotency before retrying.
 
-**Câu 7.** Tại sao bật `setIgnoreSizeLimitExceededException(true)` có thể là đúng với `top 20` nhưng sai với `export all`?
+**Question 7.** Why can enabling `setIgnoreSizeLimitExceededException(true)` be right for `top 20` yet wrong for `export all`?
 
-**Trả lời:** Với top 20, giới hạn là hợp đồng đã công bố; với export all, bỏ qua giới hạn có thể làm báo cáo thiếu dữ liệu mà caller tưởng đầy đủ.
+**Answer:** For top 20, the limit is a declared contract; for export all, ignoring the limit can return incomplete reports that callers assume are complete.
 
-**Câu 8.** Tăng pool size có tự động giảm latency không?
+**Question 8.** Does raising pool size automatically lower latency?
 
-**Trả lời:** Không. Pool lớn có thể tăng tải server và số connection stale. Cần đo pool wait, server saturation, validation, giới hạn và tail latency.
+**Answer:** No. A larger pool can increase server load and stale connections. Measure pool wait, server saturation, validation, limits, and tail latency.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
-- [Spring LDAP — Advanced LDAP Queries](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html): `base`, `searchScope`, `attributes`, `countLimit`, `timeLimit` và filter.
-- [Spring LDAP API — `LdapQueryBuilder`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/query/LdapQueryBuilder.html): escaping của giá trị filter và cấu hình truy vấn.
-- [Spring LDAP API — `LdapNameBuilder`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/support/LdapNameBuilder.html): xây DN/RDN an toàn.
-- [Spring LDAP API — `LdapTemplate`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): search, modify và các cờ bỏ qua exception.
-- [Spring LDAP — Pooling Support](https://docs.spring.io/spring-ldap/reference/pooling.html): giới hạn pool, validation, sự cố connection và custom authentication.
-- [Spring LDAP API — `AbstractContextSource`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/AbstractContextSource.html): `setPooled`, `setReferral`, cấu hình context.
-- [Oracle JNDI LDAP — Connection Pooling](https://docs.oracle.com/javase/jndi/tutorial/ldap/connect/pool.html): cảnh báo về pooling với StartTLS và thay đổi trạng thái xác thực.
-- [Spring LDAP — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): `ContextSource`, `LdapTemplate` và `LdapClient`.
-- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): tìm kiếm, Modify, referrals, limits và result codes.
-- [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513): bảo vệ quá trình xác thực LDAP.
-- [RFC 2696 — Simple Paged Results](https://www.rfc-editor.org/rfc/rfc2696): phân trang kết quả LDAP.
+- [Spring LDAP — Advanced LDAP Queries](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html): `base`, `searchScope`, `attributes`, `countLimit`, `timeLimit`, and filters.
+- [Spring LDAP API — `LdapQueryBuilder`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/query/LdapQueryBuilder.html): filter value escaping and query configuration.
+- [Spring LDAP API — `LdapNameBuilder`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/support/LdapNameBuilder.html): safe DN/RDN construction.
+- [Spring LDAP API — `LdapTemplate`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): search, modify, and exception-ignore flags.
+- [Spring LDAP — Pooling Support](https://docs.spring.io/spring-ldap/reference/pooling.html): pool limits, validation, connection failures, and custom authentication.
+- [Spring LDAP API — `AbstractContextSource`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/AbstractContextSource.html): `setPooled`, `setReferral`, and context configuration.
+- [Oracle JNDI LDAP — Connection Pooling](https://docs.oracle.com/javase/jndi/tutorial/ldap/connect/pool.html): warnings about pooling with StartTLS and authentication state changes.
+- [Spring LDAP — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): `ContextSource`, `LdapTemplate`, and `LdapClient`.
+- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): Search, Modify, referrals, limits, and result codes.
+- [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513): securing LDAP authentication.
+- [RFC 2696 — Simple Paged Results](https://www.rfc-editor.org/rfc/rfc2696): LDAP result pagination.
 
-**Ghi nhớ:** Tối ưu Spring LDAP là **giảm chi phí mà vẫn giữ nguyên ý nghĩa và mức bảo vệ của thao tác**. Hãy đo bottleneck thật, thu hẹp truy vấn đúng phạm vi, chọn pool/cache/paging có kiểm soát và giữ đầy đủ TLS, xác thực, phân quyền, exception, completeness và data integrity. Một kết quả nhanh nhưng thiếu dữ liệu hoặc mất an toàn không phải là cải thiện hiệu năng.
+**Key takeaway:** Optimizing Spring LDAP means **cutting overhead while preserving the semantics and protection guarantees of every operation**. Measure real bottlenecks, narrow queries within the true scope, apply pools/caches/paging under strict control, and uphold TLS, authentication, authorization, exception handling, completeness, and data integrity. A fast result that drops data or weakens security is not a performance improvement.

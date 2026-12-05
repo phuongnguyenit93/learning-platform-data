@@ -1,64 +1,64 @@
-# Bật Actuator và lựa chọn endpoint quản trị cần thiết
+# Enabling Actuator and Selecting Essential Management Endpoints
 
-## 1. Actuator giải quyết vấn đề nào trong ứng dụng Spring AI?
+## 1. What Problems Does Actuator Solve in a Spring AI Application?
 
-Một ứng dụng Spring AI có thể hoạt động tốt trong môi trường thử nghiệm nhưng khi vận hành lại xuất hiện các triệu chứng khó chẩn đoán: thời gian phản hồi tăng sau khi đổi model, RAG trả về đoạn tài liệu không liên quan, công cụ đọc trạng thái đơn hàng liên tục timeout, số token tăng bất thường hoặc độ chính xác giảm qua mỗi lần sửa prompt.
+A Spring AI application may work well in a test environment, yet exhibit hard-to-diagnose symptoms in production: response times increase after switching models, RAG returns irrelevant document chunks, the tool that reads order status repeatedly times out, token counts spike abnormally, or accuracy degrades after each prompt revision.
 
-Để phân biệt lỗi của hạ tầng, model, bộ truy xuất và công cụ, nhóm phát triển cần **telemetry**: dữ liệu đo đạc và theo dõi hoạt động của hệ thống. Ba tín hiệu phổ biến là:
+To distinguish between infrastructure, model, retriever, and tool failures, the development team needs **telemetry**: measurement and monitoring data for system operations. The three common signals are:
 
-| Tín hiệu | Trả lời câu hỏi | Ví dụ với Spring AI |
+| Signal | Question Answered | Example in Spring AI |
 |---|---|---|
-| **Metrics** | Trong một khoảng thời gian, có bao nhiêu lần, nhanh/chậm ra sao? | Tỷ lệ lỗi HTTP, p95 latency, số lần gọi model/tool, token nếu có instrumentation |
-| **Traces** | Một request cụ thể đã đi qua những bước nào và tốn thời gian ở đâu? | HTTP → retriever → model → tool → model |
-| **Logs** | Sự kiện nào đã xảy ra và chương trình báo gì? | API timeout, exception khi parse tool response |
+| **Metrics** | Over a time window, how many times and how fast/slow? | HTTP error rate, p95 latency, model/tool call counts, token counts if instrumented |
+| **Traces** | Which steps did a specific request pass through, and where was time spent? | HTTP → retriever → model → tool → model |
+| **Logs** | What events occurred, and what did the application report? | API timeout, exception when parsing tool response |
 
-**Spring Boot Actuator** cung cấp endpoint quản trị và tích hợp với Micrometer để kiểm tra trạng thái, xem metrics và kết nối hệ thống giám sát. Trong chương **Cấu hình telemetry** thuộc module `SPRING_AI_EVALUATION_OBSERVABILITY`, bài này tập trung vào **bật Actuator** và **chỉ mở các endpoint thực sự cần thiết**.
+**Spring Boot Actuator** provides management endpoints and integrates with Micrometer to inspect health, view metrics, and connect to monitoring systems. In the **Telemetry Configuration** chapter of the `SPRING_AI_EVALUATION_OBSERVABILITY` module, this lesson focuses on **enabling Actuator** and **exposing only the endpoints that are truly necessary**.
 
-Đây không phải một bộ đánh giá chất lượng AI. Endpoint `/actuator/health` có thể báo `UP` ngay khi model trả lời sai sự thật. Muốn đánh giá relevance, factual correctness, RAG grounding hay hành vi tool calling, vẫn cần tập ca, nhãn tham chiếu, rubric và traces của ứng dụng.
+This is not an AI quality evaluation suite. The `/actuator/health` endpoint can report `UP` even when the model produces factually incorrect answers. To evaluate relevance, factual correctness, RAG grounding, or tool calling behavior, you still need test cases, reference labels, rubrics, and application traces.
 
-### Sau bài học, người học có thể
+### After This Lesson, Learners Will Be Able To
 
-- Thêm dependency Actuator và Prometheus registry cho dự án Spring Boot dùng Spring AI.
-- Hiểu khác biệt giữa endpoint **được tạo**, **được expose qua HTTP** và **được cấp quyền truy cập**.
-- Lựa chọn `health`, `info`, `metrics`, `prometheus` theo môi trường.
-- Thiết kế liveness/readiness có ý nghĩa, không làm pod restart liên tục khi provider LLM lỗi.
-- Kiểm tra endpoint bằng HTTP và xác định nguyên nhân khi gặp 404/401/403/503.
-- Bảo vệ endpoint quản trị, tránh lộ prompt, secrets và dữ liệu khách hàng trong telemetry.
-- Kết hợp metrics với traces và kết quả evaluation để chẩn đoán regression của prompt, model và pipeline.
+- Add Actuator and Prometheus registry dependencies to a Spring Boot project using Spring AI.
+- Understand the difference between an endpoint being **created**, **exposed over HTTP**, and **authorized for access**.
+- Choose `health`, `info`, `metrics`, and `prometheus` according to the environment.
+- Design meaningful liveness/readiness probes that avoid continuous pod restarts when an LLM provider fails.
+- Verify endpoints via HTTP and identify the root cause when encountering 404/401/403/503.
+- Secure management endpoints and avoid leaking prompts, secrets, and customer data in telemetry.
+- Combine metrics with traces and evaluation results to diagnose regressions in prompts, models, and pipelines.
 
-## 2. Vị trí của Actuator trong kiến trúc observability
+## 2. Actuator's Role in the Observability Architecture
 
-Spring Boot Actuator, Micrometer và Spring AI giữ các vai trò khác nhau:
+Spring Boot Actuator, Micrometer, and Spring AI serve distinct roles:
 
-| Thành phần | Vai trò | Giới hạn |
+| Component | Role | Limitation |
 |---|---|---|
-| **Spring Boot Actuator** | Health, info, metrics và các endpoint quản trị tùy cấu hình | Không tự quyết định câu trả lời RAG đúng hay sai |
-| **Micrometer Metrics** | Thu meter, tổng hợp số liệu, kết nối registry | Không lưu toàn bộ đường đi của mỗi request |
-| **Micrometer Observation** | Ghi nhận các observation từ code/instrumentation | Không tự sinh nhãn vàng để chấm model |
-| **Tracing bridge/exporter** | Đưa trace/span đến backend quan sát | Không xuất hiện chỉ vì mở `/actuator/metrics` |
-| **Spring AI** | Chat model, RAG, tool calling và observations theo thành phần/phiên bản | Không phải mọi model/provider đều trả đủ token usage |
-| **Evaluation runner** | Chạy ca, so kết quả với reference, tính relevance/fact checking/hard gates | Không thay thế hệ thống giám sát hạ tầng |
+| **Spring Boot Actuator** | Health, info, metrics, and configurable management endpoints | Does not decide whether a RAG answer is right or wrong |
+| **Micrometer Metrics** | Collects meters, aggregates measurements, connects to registries | Does not store the full execution path of each request |
+| **Micrometer Observation** | Records observations from code/instrumentation | Does not generate gold labels to score models |
+| **Tracing bridge/exporter** | Ships traces/spans to an observability backend | Does not appear merely by opening `/actuator/metrics` |
+| **Spring AI** | Chat model, RAG, tool calling, and observations by component/version | Not every model/provider returns full token usage |
+| **Evaluation runner** | Runs test cases, compares outputs against references, computes relevance/fact checking/hard gates | Does not replace infrastructure monitoring systems |
 
 ```mermaid
 flowchart TD
-    U["User / Evaluation runner"] --> A["Ứng dụng Spring AI"]
+    U["User / Evaluation runner"] --> A["Spring AI Application"]
     A --> R["Retriever / Vector store"]
     A --> M["Chat model"]
     A --> T["Tool / API"]
     A --> O["Micrometer Observation + Metrics"]
     O --> X["Actuator metrics / prometheus"]
     O --> Z["Tracing bridge / exporter"]
-    X --> D["Giám sát và cảnh báo"]
+    X --> D["Monitoring and alerting"]
     Z --> D
     A --> E["Evaluator: relevance, facts, hard gates"]
     E --> D
 ```
 
-Một meter có thể giúp phát hiện model latency tăng trên nhiều request. Trace giúp tìm ra request nào có retriever chậm hoặc tool retry. Evaluator cho biết câu trả lời có được tài liệu hỗ trợ và đúng yêu cầu nghiệp vụ không. **Ba góc nhìn bổ trợ cho nhau, không thay thế nhau.**
+A meter can help detect rising model latency across many requests. Traces help pinpoint which request had a slow retriever or a tool retry. An evaluator indicates whether an answer is supported by source documents and meets business requirements. **These three perspectives complement one another; they do not replace one another.**
 
-## 3. Thêm dependency Actuator
+## 3. Adding the Actuator Dependency
 
-Với Spring Boot dùng Gradle Groovy:
+For Spring Boot using Gradle Groovy:
 
 ```groovy
 dependencies {
@@ -66,7 +66,7 @@ dependencies {
 }
 ```
 
-Với Maven:
+With Maven:
 
 ```xml
 <dependency>
@@ -75,9 +75,9 @@ Với Maven:
 </dependency>
 ```
 
-Actuator là thành phần của **Spring Boot**. Ứng dụng có Spring AI vẫn dùng starter này cho các endpoint quản trị Spring Boot, không cần tự tạo một HTTP controller để trả health/metrics.
+Actuator is part of **Spring Boot**. An application using Spring AI still relies on this starter for Spring Boot management endpoints rather than building custom HTTP controllers to return health/metrics.
 
-Muốn cho hệ thống Prometheus scrape metrics, cần thêm registry tương thích:
+To allow Prometheus to scrape metrics, add a compatible registry:
 
 ```groovy
 dependencies {
@@ -86,7 +86,7 @@ dependencies {
 }
 ```
 
-Dependency Maven tương ứng:
+The corresponding Maven dependency:
 
 ```xml
 <dependency>
@@ -95,31 +95,31 @@ Dependency Maven tương ứng:
 </dependency>
 ```
 
-**Lưu ý:** việc có dependency registry, việc endpoint `prometheus` được tạo và việc endpoint đó được expose/được phép truy cập là **các điều kiện khác nhau**. Chỉ khai báo `prometheus` trong cấu hình exposure mà không có registry cần thiết có thể dẫn đến HTTP 404.
+**Note:** Having the registry dependency, having the `prometheus` endpoint created, and having that endpoint exposed/accessible are **separate conditions**. Declaring `prometheus` in exposure configuration without the required registry can result in HTTP 404.
 
-Các ví dụ tập trung vào cấu hình Spring Boot/Micrometer thường dùng. Khi dự án nâng Spring Boot hoặc Spring AI, cần kiểm tra compatibility và tên thuộc tính/tên meter theo phiên bản đang triển khai, không coi mọi ví dụ trên Internet là tương đương.
+The examples focus on commonly used Spring Boot/Micrometer configurations. When a project upgrades Spring Boot or Spring AI, verify compatibility and property/meter names against the deployed version rather than treating all online examples as equivalent.
 
-## 4. Ba lớp cần kiểm tra khi endpoint không mở được
+## 4. Three Layers to Check When an Endpoint Cannot Be Reached
 
-Một request đến Actuator đi qua ba quyết định:
+A request to Actuator passes through three decisions:
 
-1. **Endpoint có tồn tại và được enable không?** Chẳng hạn `prometheus` cần registry. Một số endpoint chỉ hiện diện nếu có bean/dependency hỗ trợ.
-2. **Endpoint có được expose qua web không?** Thuộc tính `management.endpoints.web.exposure.include` là danh sách cho phép trên HTTP.
-3. **Client có quyền không?** Spring Security, reverse proxy, firewall, mTLS hoặc network policy có thể từ chối request.
+1. **Does the endpoint exist and is it enabled?** For example, `prometheus` requires its registry. Some endpoints are only present if a supporting bean/dependency exists.
+2. **Is the endpoint exposed over the web?** The `management.endpoints.web.exposure.include` property is the HTTP allowlist.
+3. **Does the client have permission?** Spring Security, a reverse proxy, a firewall, mTLS, or a network policy can reject the request.
 
-| HTTP status thường gặp | Khả năng cần kiểm tra | Hướng xử lý |
+| Common HTTP Status | Likely Causes to Check | Resolution |
 |---|---|---|
-| `404 Not Found` | Thiếu starter, sai path/port, endpoint không hiện diện hoặc không expose | Kiểm tra dependency và cấu hình thực |
-| `401 Unauthorized` | Endpoint yêu cầu xác thực | Dùng danh tính hợp lệ, không tắt security |
-| `403 Forbidden` | Danh tính thiếu vai trò/quyền | Kiểm tra policy của endpoint |
-| `503 Service Unavailable` | Một health status được ánh xạ thành trạng thái không sẵn sàng | Xem health indicators và điều kiện phục vụ |
-| `200 OK` | Request được xử lý thành công | Kiểm tra response có đúng cấu trúc/nội dung không |
+| `404 Not Found` | Missing starter, wrong path/port, endpoint not present or not exposed | Check dependencies and effective configuration |
+| `401 Unauthorized` | Endpoint requires authentication | Use a valid identity; do not disable security |
+| `403 Forbidden` | Identity lacks the required role/permission | Check the endpoint's access policy |
+| `503 Service Unavailable` | A health status is mapped to an unavailable state | Inspect health indicators and serving conditions |
+| `200 OK` | Request processed successfully | Verify whether the response has the expected structure/content |
 
-Mã trạng thái thực tế có thể chịu ảnh hưởng của gateway hoặc security configuration. Không sử dụng bảng này như quy tắc tuyệt đối.
+Actual status codes may also be affected by gateways or security configuration. Do not treat this table as an absolute rule.
 
-### Đường dẫn thường gặp
+### Common Paths
 
-Trong cấu hình web thông thường, Actuator dùng base path `/actuator`:
+In a standard web configuration, Actuator uses the `/actuator` base path:
 
 ```text
 GET /actuator/health
@@ -128,37 +128,37 @@ GET /actuator/metrics
 GET /actuator/prometheus
 ```
 
-Mặc định, Spring Boot thường chỉ expose HTTP health endpoint trong cấu hình cơ bản; không nên giả định mọi endpoint ở bảng đã mở chỉ vì có starter. Port, context path và base path đều có thể thay đổi.
+By default, Spring Boot typically exposes only the HTTP health endpoint in a basic setup; do not assume all endpoints in the table are open just because the starter is present. Port, context path, and base path can all be customized.
 
-## 5. Lựa chọn endpoint theo giá trị và rủi ro
+## 5. Selecting Endpoints by Value and Risk
 
-| Endpoint | Tác dụng | Khi nào cần? | Cách quản lý |
+| Endpoint | Purpose | When Needed? | How to Manage |
 |---|---|---|---|
-| `health` | Trạng thái health indicators | Hầu hết môi trường | Nội dung tối thiểu, chỉ cho probe/client được phép |
-| `info` | Metadata ứng dụng nếu đã cấu hình contributor | Tra phiên bản build/deployment | Kiểm tra kỹ nội dung công bố |
-| `metrics` | Danh sách và số đo Micrometer | Local, staging, vận hành nội bộ | Yêu cầu quyền quản trị |
-| `prometheus` | Cung cấp số đo để scrape | Khi dùng Prometheus | Chỉ scraper/monitoring được phép |
-| `loggers` | Xem/chỉnh mức log khi endpoint hỗ trợ | Điều tra có kiểm soát | Không expose đại trà |
-| `env` và `configprops` | Khảo sát thuộc tính cấu hình | Rất hạn chế | Không mở cho người dùng cuối |
-| `beans`, `conditions`, `mappings` | Xem cấu trúc runtime | Gỡ lỗi chuyên sâu | Mạng nội bộ, tạm thời |
-| `threaddump`, `heapdump` | Chẩn đoán luồng/bộ nhớ | Sự cố đặc biệt | Quyền cao; dữ liệu có thể rất nhạy cảm |
-| `httpexchanges` | Thông tin HTTP exchanges khi được hỗ trợ | Debug HTTP có kiểm soát | Cần repository/điều kiện phù hợp |
-| `shutdown` | Yêu cầu dừng ứng dụng nếu bật | Hầu như không cần | Không expose công khai |
+| `health` | Health indicator status | Most environments | Minimal payload; only for authorized probes/clients |
+| `info` | Application metadata if a contributor is configured | Looking up build/deployment version | Carefully review published contents |
+| `metrics` | Micrometer meter list and measurements | Local, staging, internal operations | Require administrative privileges |
+| `prometheus` | Exposes metrics for scraping | When using Prometheus | Restrict to authorized scrapers/monitoring |
+| `loggers` | View/adjust log levels when supported | Controlled investigations | Do not expose broadly |
+| `env` and `configprops` | Inspect configuration properties | Very restricted | Never open to end users |
+| `beans`, `conditions`, `mappings` | View runtime wiring/structure | Deep debugging | Internal network only, temporary |
+| `threaddump`, `heapdump` | Thread/memory diagnostics | Special incidents | High privilege; data can be highly sensitive |
+| `httpexchanges` | HTTP exchange details when supported | Controlled HTTP debugging | Requires an appropriate repository/conditions |
+| `shutdown` | Requests application shutdown if enabled | Almost never needed | Never expose publicly |
 
-Không phải endpoint nào ở bảng cũng được tạo trong mọi ứng dụng. Ví dụ `httpexchanges` có thể yêu cầu repository thích hợp; `prometheus` cần registry; `shutdown` thường không được bật để truy cập theo cấu hình thông thường.
+Not every endpoint in this table is created in every application. For example, `httpexchanges` may require an appropriate repository; `prometheus` needs a registry; `shutdown` is typically not enabled for access under standard defaults.
 
-**Lựa chọn khởi đầu hợp lý:**
+**A reasonable starting point:**
 
-- Chỉ cần biết hệ thống có hoạt động: `health`.
-- Muốn xác minh phiên bản phát hành: thêm `info` nếu metadata an toàn.
-- Muốn khám phá metric: thêm `metrics` nhưng khóa truy cập.
-- Có Prometheus: thêm `prometheus` và cấu hình mạng/identity của scraper.
+- Only need to know if the system is alive: `health`.
+- Want to verify the release version: add `info` if metadata is safe.
+- Want to inspect metrics interactively: add `metrics`, but lock down access.
+- Using Prometheus: add `prometheus` and configure network/identity rules for the scraper.
 
-Không dùng `exposure.include: "*"` như mặc định ở production. Danh sách endpoint phải được xét lại khi thêm dependency hoặc nâng framework, vì endpoint mới có thể được tạo.
+Do not use `exposure.include: "*"` as a production default. Review the endpoint list whenever adding dependencies or upgrading the framework, as new endpoints may be introduced.
 
-## 6. Ví dụ application.yml cho môi trường đã bảo vệ
+## 6. Example application.yml for a Secured Environment
 
-Ví dụ sau phù hợp cho một ứng dụng nội bộ hoặc staging đã có kiểm soát truy cập:
+The following example is suitable for an internal or staging application that already has access control in place:
 
 ```yaml
 spring:
@@ -181,18 +181,18 @@ management:
       application: spring-ai-evaluation-service
 ```
 
-| Khóa cấu hình | Ý nghĩa |
+| Configuration Key | Meaning |
 |---|---|
-| `spring.application.name` | Tên dịch vụ để theo dõi |
-| `management.endpoints.web.base-path` | Đường dẫn gốc của Actuator |
-| `management.endpoints.web.exposure.include` | Danh sách endpoint có thể truy cập qua web |
-| `management.endpoint.health.show-details: never` | Không trả chi tiết health ra endpoint |
-| `management.endpoint.health.probes.enabled: true` | Bật health groups dành cho liveness/readiness khi tương thích |
-| `management.metrics.tags.application` | Nhãn application có cardinality thấp cho metrics |
+| `spring.application.name` | Service name for tracking |
+| `management.endpoints.web.base-path` | Base path for Actuator |
+| `management.endpoints.web.exposure.include` | List of endpoints accessible over the web |
+| `management.endpoint.health.show-details: never` | Do not return health details in the endpoint response |
+| `management.endpoint.health.probes.enabled: true` | Enable health groups for liveness/readiness when supported |
+| `management.metrics.tags.application` | Low-cardinality application tag for metrics |
 
-**Exposure không phải authentication.** Nếu `metrics`/`prometheus` được expose mà ứng dụng không có lớp bảo vệ, client có đường mạng đến port có thể truy cập số đo. Cần phối hợp Spring Security, network policy hoặc kênh vận hành riêng.
+**Exposure is not authentication.** If `metrics`/`prometheus` are exposed and the application lacks a protection layer, any client with network reachability to the port can read measurements. Combine this with Spring Security, network policies, or a dedicated operations channel.
 
-Nếu production chỉ cần probe và chưa có hệ thống scrape, cấu hình tối thiểu là:
+If production only needs probes and does not yet have a scraping system, the minimal configuration is:
 
 ```yaml
 management:
@@ -205,11 +205,11 @@ management:
       show-details: never
 ```
 
-Khi cần Prometheus, bổ sung registry, exposure và giới hạn truy cập **trong cùng thay đổi có kiểm tra**. Không tự mở metrics chỉ vì dashboard chưa hiện dữ liệu.
+When Prometheus is needed, add the registry, exposure, and access restrictions **together in the same reviewed change**. Never open metrics broadly just because a dashboard is not showing data yet.
 
-## 7. Cấu hình info an toàn
+## 7. Configuring info Safely
 
-Endpoint `info` có thể trả rất ít dữ liệu hoặc một đối tượng rỗng nếu chưa có contributor phù hợp. Có thể cho hiển thị metadata không nhạy cảm:
+The `info` endpoint may return very little data or an empty object if no suitable contributor is active. You can expose non-sensitive metadata:
 
 ```yaml
 info:
@@ -218,29 +218,29 @@ info:
     purpose: evaluation-observability
     release: "2026.11"
 
-# Một số phiên bản Spring Boot cần bật contributor env cho info.*
+# Some Spring Boot versions require enabling the env contributor for info.*
 management:
   info:
     env:
       enabled: true
 ```
 
-Chỉ thêm trường đã duyệt: tên ứng dụng, mã phát hành, loại môi trường ở mức được phép. **Không** cho vào `info` API key của model, access token, URI chứa credentials, số đơn người dùng hoặc raw cấu hình RAG nhạy cảm.
+Only add approved fields: application name, release identifier, and permitted environment tier. **Do not** place model API keys, access tokens, URIs containing credentials, user order counts, or sensitive raw RAG configuration in `info`.
 
-Tùy phiên bản, thuộc tính bật contributor và cách dữ liệu `info.*` được hiển thị có thể khác; hãy xem response thực tế thay vì suy đoán.
+Depending on the version, the property to enable contributors and how `info.*` data is rendered may vary; inspect the actual response instead of guessing.
 
-## 8. Phân chia exposure theo local, staging và production
+## 8. Separating Exposure Across Local, Staging, and Production
 
-| Môi trường | Endpoint thường cần | Yêu cầu bổ sung |
+| Environment | Typical Endpoints Needed | Additional Requirements |
 |---|---|---|
-| **Local** | `health,info,metrics`; `prometheus` khi thử registry | Bind localhost, dữ liệu giả, không log secrets |
-| **Staging** | `health,info,metrics,prometheus` theo hệ thống giám sát | Xác thực và mạng nội bộ, kiểm tra security |
-| **Production** | `health` tối giản; `prometheus` riêng cho scraper; `metrics` nếu cần chẩn đoán | ACL/firewall, TLS, phân quyền, retention |
+| **Local** | `health,info,metrics`; `prometheus` when testing the registry | Bind to localhost, use mock data, do not log secrets |
+| **Staging** | `health,info,metrics,prometheus` per monitoring setup | Authentication and internal network, verify security |
+| **Production** | Minimal `health`; `prometheus` dedicated to scraper; `metrics` only if needed for diagnostics | ACL/firewall, TLS, authorization, retention |
 
-Có thể dùng Spring profiles để thay đổi exposure:
+Spring profiles can be used to vary exposure:
 
 ```yaml
-# Ví dụ nội dung application-local.yml
+# Example content of application-local.yml
 management:
   endpoints:
     web:
@@ -249,7 +249,7 @@ management:
 ```
 
 ```yaml
-# Ví dụ nội dung application-prod.yml nếu chưa dùng Prometheus
+# Example content of application-prod.yml if Prometheus is not yet used
 management:
   endpoints:
     web:
@@ -260,19 +260,19 @@ management:
       show-details: never
 ```
 
-Trong triển khai thật, cần xác minh **profile đang được kích hoạt** và các biến môi trường override. Một cấu hình local bị áp vào production có thể mở quá nhiều endpoint mà người vận hành không nhận ra.
+In real deployments, verify **which profile is active** and check environment variable overrides. A local configuration accidentally applied to production can expose too many endpoints without operators noticing.
 
-Khi nâng version, đọc lại danh sách endpoint hiện diện và xác minh network exposure; không coi việc bảo mật là hoàn tất sau lần đầu cấu hình.
+When upgrading versions, re-check the list of present endpoints and verify network exposure; do not treat security as finished after the initial setup.
 
-## 9. Phân biệt health, liveness và readiness
+## 9. Distinguishing Health, Liveness, and Readiness
 
-Một hệ thống điều phối thường cần biết:
+An orchestration platform typically needs to know:
 
-- **Health:** các health indicator đang báo trạng thái nào?
-- **Liveness:** tiến trình có còn hoạt động đủ để không cần restart không?
-- **Readiness:** instance hiện có sẵn sàng nhận traffic không?
+- **Health:** what status are the health indicators reporting?
+- **Liveness:** is the process still functioning well enough not to require a restart?
+- **Readiness:** is the instance currently ready to receive traffic?
 
-Khi probes được bật và endpoint có mặt:
+When probes are enabled and the endpoints are present:
 
 ```text
 GET /actuator/health
@@ -280,45 +280,45 @@ GET /actuator/health/liveness
 GET /actuator/health/readiness
 ```
 
-| Nhóm | Điều muốn xác định | Sai lầm thường gặp |
+| Group | What It Aims to Determine | Common Mistake |
 |---|---|---|
-| `health` | Sức khỏe kỹ thuật theo các indicator đã cấu hình | Diễn giải UP là chatbot luôn trả đúng |
-| `liveness` | App còn chạy và không cần restart | Cho một dịch vụ LLM bên ngoài quyết định restart liên tục |
-| `readiness` | App có thể nhận traffic theo tiêu chí đã chọn | Xem readiness là chứng nhận mọi tool/model đều sẵn có |
+| `health` | Technical health based on configured indicators | Interpreting `UP` as proof the chatbot always answers correctly |
+| `liveness` | App is alive and does not need restarting | Letting an external LLM service trigger continuous restarts |
+| `readiness` | App can accept traffic under chosen criteria | Treating readiness as a guarantee that all tools/models are available |
 
-Nếu provider LLM tạm ngừng, ứng dụng vẫn có thể xử lý lỗi, trả thông báo phù hợp và không nhất thiết cần restart. Đưa provider vào liveness có thể gây **restart loop** của mọi pod. Readiness được thiết kế theo loại dependency thật sự quyết định khả năng phục vụ và khả năng cô lập lỗi; không tự động đưa mọi hệ thống ngoài vào health group.
+If an LLM provider experiences a temporary outage, the application can still handle errors, return appropriate messages, and does not necessarily need to restart. Putting the provider into liveness can cause a **restart loop** across all pods. Design readiness around the dependencies that genuinely govern serving capability and fault isolation; do not automatically include every external system in health groups.
 
-**Ví dụ body:**
+**Example body:**
 
 ```json
 {"status":"UP"}
 ```
 
-Đây chỉ là trạng thái do các health indicator hiện có báo. Một ứng dụng UP vẫn có thể trả lời sai điều khoản chính sách, bịa số tiền hoặc gọi tool sai. Những lỗi đó phải phát hiện bằng evaluation dataset và tracing.
+This is solely the status reported by existing health indicators. An `UP` application can still misstate policy terms, fabricate dollar amounts, or invoke tools incorrectly. Those failures must be caught with an evaluation dataset and tracing.
 
-### Health probe khi dùng port quản trị riêng
+### Health Probes When Using a Separate Management Port
 
-Nếu management server chạy port 9091 còn API phục vụ port 8080, probe vào 9091 có thể kiểm tra thành công trong khi server phục vụ ứng dụng thực gặp sự cố. Phải thử thiết kế probe trong topology thật; khi cần, cấu hình health path tương ứng trên cổng ứng dụng theo tính năng phiên bản Boot hỗ trợ.
+If the management server runs on port 9091 while the API serves on port 8080, a probe against 9091 can succeed even when the main application server is failing. Test your probe design in the actual topology; when necessary, configure the corresponding health path on the application port according to what your Boot version supports.
 
-## 10. Metrics: khám phá số đo thực tế trước khi viết dashboard
+## 10. Metrics: Inspect Actual Measurements Before Building Dashboards
 
-Actuator qua Micrometer có thể cho thấy các nhóm số đo:
+Through Micrometer, Actuator can expose several categories of metrics:
 
-| Nhóm | Ví dụ | Mục đích |
+| Category | Example | Purpose |
 |---|---|---|
-| HTTP | `http.server.requests` (khi được instrument) | Request, latency, status |
-| JVM | `jvm.memory.used` và các meter GC | Bộ nhớ, garbage collection |
-| CPU/process | System/process meters tùy nền tảng | Theo dõi tài nguyên |
-| AI model | Observations model/token **nếu Spring AI/provider hỗ trợ** | Số gọi, usage, độ trễ |
-| Retrieval | Meter tùy instrumentation của retriever | Độ trễ, lỗi truy xuất |
-| Tools | Meter riêng nếu instrumentation có mặt | Tool latency, error, retry |
-| Evaluation | PASS/FAIL/hard gate do dự án xuất riêng nếu cần | Xu hướng chất lượng, không thay gold evaluator |
+| HTTP | `http.server.requests` (when instrumented) | Requests, latency, status |
+| JVM | `jvm.memory.used` and GC meters | Memory, garbage collection |
+| CPU/process | System/process meters depending on platform | Resource monitoring |
+| AI model | Model/token observations **if supported by Spring AI/provider** | Call count, usage, latency |
+| Retrieval | Meters depending on retriever instrumentation | Retrieval latency, errors |
+| Tools | Dedicated meters if instrumentation is present | Tool latency, error, retry |
+| Evaluation | PASS/FAIL/hard gates emitted separately by the project if needed | Quality trends, does not replace gold evaluator |
 
-Không giả định mọi phiên bản Spring AI đều xuất cùng một meter hoặc tag AI. Provider có thể không cung cấp token usage, hoặc framework chỉ ghi một phần các operation. Hãy **chạy request mẫu** và kiểm tra danh sách metric hiện diện trước khi cấu hình dashboard và alert.
+Do not assume every Spring AI version emits the exact same AI meters or tags. A provider might not return token usage, or the framework might only record a subset of operations. **Run sample requests** and inspect the actual list of available metrics before configuring dashboards and alerts.
 
-### Xem metrics
+### Viewing Metrics
 
-Ở local với Actuator trên port 8080:
+Locally with Actuator on port 8080:
 
 ```bash
 curl -i http://localhost:8080/actuator/health
@@ -326,83 +326,83 @@ curl -i http://localhost:8080/actuator/metrics
 curl -i http://localhost:8080/actuator/metrics/http.server.requests
 ```
 
-Nếu meter chưa xuất hiện, hãy xác minh có request thực, metrics instrumentation và quyền truy cập. Một số meter chỉ được tạo sau lần hoạt động đầu tiên.
+If a meter has not appeared yet, verify that real requests have been made, metrics instrumentation is active, and access is permitted. Some meters are only created after the first execution.
 
-### Tránh metric tags có cardinality cao
+### Avoiding High-Cardinality Metric Tags
 
-Không nên gắn các giá trị như `promptText`, `userId`, `orderId`, `requestId` hoặc mã riêng cho từng ca vào tag của mọi time series. Việc này gây:
+Do not attach values such as `promptText`, `userId`, `orderId`, `requestId`, or per-case identifiers as tags on every time series. Doing so causes:
 
-- Số chuỗi metric tăng rất nhanh.
-- Chi phí lưu trữ và scrape tăng.
-- Dashboard khó tổng hợp.
-- Nguy cơ lộ dữ liệu riêng qua nhãn.
+- Rapid explosion in the number of metric time series.
+- Increased storage and scraping costs.
+- Dashboards that are difficult to aggregate.
+- Risk of leaking private data through labels.
 
-Những tag ít thay đổi như `application`, `environment`, `operation` hoặc nhóm model đã chuẩn hóa phù hợp hơn. Các ID theo từng request, nếu cần, thuộc vùng trace/kết quả đánh giá có quyền truy cập.
+Low-cardinality tags such as `application`, `environment`, `operation`, or normalized model families are more appropriate. Per-request IDs, when needed, belong in access-controlled traces or evaluation result stores.
 
-## 11. Prometheus: cần registry, exposure và quyền scrape
+## 11. Prometheus: Requiring Registry, Exposure, and Scrape Permissions
 
-Để `/actuator/prometheus` hoạt động, cần:
+For `/actuator/prometheus` to work, you need:
 
-1. Registry `micrometer-registry-prometheus` có mặt và tương thích.
-2. Endpoint được enable/available.
-3. `prometheus` nằm trong HTTP exposure allowlist ở môi trường cần.
-4. Prometheus scraper có đúng host, port, path và quyền truy cập.
-5. Network policy và authentication phù hợp để ngăn client không có quyền đọc.
+1. The `micrometer-registry-prometheus` registry present and compatible.
+2. The endpoint enabled/available.
+3. `prometheus` included in the HTTP exposure allowlist for the target environment.
+4. The Prometheus scraper configured with the right host, port, path, and access credentials.
+5. Appropriate network policies and authentication to prevent unauthorized clients from reading it.
 
-Thử ở local:
+Testing locally:
 
 ```bash
 curl -i http://localhost:8080/actuator/prometheus
 ```
 
-Response Prometheus là văn bản metric để scraper đọc. Tên metric trong định dạng Prometheus có thể khác tên meter hiển thị trong `/actuator/metrics` do quy ước chuyển đổi. Không tự suy đoán một công thức tên chung cho mọi loại meter.
+The Prometheus response is plain-text metric output for the scraper to ingest. Metric names in Prometheus format may differ from the meter names shown in `/actuator/metrics` due to naming conversion conventions. Do not guess a universal naming formula across all meter types.
 
-Prometheus thường được cấu hình scrape định kỳ theo chính sách vận hành, không được dùng làm kho lưu raw prompt hoặc completion. Nếu muốn theo dõi chi phí AI, phải có usage thực (khi thu được), mapping giá phù hợp model/thời điểm và công thức tính có nguồn; **không tự điền số tiền ước lượng giả**.
+Prometheus is typically configured for periodic scraping according to operational policies and must not be used as a store for raw prompts or completions. To track AI costs, you need actual usage (when available), accurate price mappings for the model/time period, and a verifiable calculation formula; **never fabricate estimated cost figures**.
 
-## 12. Traces và logs: không tự xuất hiện dưới một Actuator endpoint
+## 12. Traces and Logs: They Do Not Appear Under a Single Actuator Endpoint
 
-Một trace cho request AI có thể gồm:
+A trace for an AI request might look like:
 
 ```text
 HTTP request
   -> chat orchestration
      -> retrieval query
      -> chat model call
-     -> tool invocation (nếu có)
+     -> tool invocation (if any)
      -> chat model response
   -> HTTP response
 ```
 
-**Mở `/actuator/metrics` không tự tạo endpoint `/actuator/traces` chứa distributed traces.** Muốn theo dõi span, ứng dụng thường cần tracing bridge/exporter và backend quan sát được cấu hình phù hợp. Cách cấu hình cụ thể phụ thuộc phiên bản Spring Boot, Micrometer, Spring AI và hệ thống nhận dữ liệu.
+**Exposing `/actuator/metrics` does not automatically create an `/actuator/traces` endpoint containing distributed traces.** To track spans, the application typically needs a tracing bridge/exporter and a properly configured observability backend. Exact configuration details depend on the Spring Boot, Micrometer, and Spring AI versions as well as the ingestion backend.
 
-| Sự kiện | Thuộc tính có ích | Dữ liệu không nên đưa nguyên văn nếu không cần |
+| Event | Useful Attributes | Data to Avoid Including Verbatim Unless Necessary |
 |---|---|---|
-| HTTP | Route chuẩn hóa, status, duration | Cookie, Authorization header |
-| Retriever | Số chunk, elapsed time, index version | Nội dung nguồn riêng chưa được cấp quyền |
-| Model | Model identifier đã chuẩn hóa, trạng thái, duration, usage nếu có | API key, raw prompt/completion có PII |
-| Tool | Tên thao tác, status, lỗi, duration | Credential, toàn bộ payload đơn hàng thật |
-| Evaluation | `runId`, `caseId` giả lập, rubric version, PASS/FAIL | Gold answer khi không cần cho người xem telemetry |
+| HTTP | Normalized route, status, duration | Cookies, Authorization headers |
+| Retriever | Chunk count, elapsed time, index version | Unauthorized private source contents |
+| Model | Normalized model identifier, status, duration, usage if available | API keys, raw prompts/completions containing PII |
+| Tool | Operation name, status, error, duration | Credentials, full real order payloads |
+| Evaluation | `runId`, synthetic `caseId`, rubric version, PASS/FAIL | Gold answers when not needed by telemetry viewers |
 
-Trong Spring AI, khả năng ghi input/output quan sát được có thể phụ thuộc cấu hình và phiên bản. Không mặc định bật thu **raw prompt và raw completion** ở production. Những dữ liệu đó có thể chứa câu hỏi khách hàng, tài liệu truy xuất, kết quả tool và các giá trị nhạy cảm.
+In Spring AI, the ability to record observable inputs/outputs can depend on configuration and version. Do not enable collecting **raw prompts and raw completions** by default in production. That data can contain customer questions, retrieved documents, tool outputs, and sensitive values.
 
-Giữ metrics để xem **xu hướng**, traces để phân tích **lần gọi cụ thể**, logs để xem **sự kiện**, và evaluator để chấm **tính đúng nghiệp vụ**.
+Keep metrics for **trends**, traces for analyzing **individual calls**, logs for **events**, and the evaluator for scoring **business correctness**.
 
-## 13. Bảo vệ Actuator: exposure không thay thế security
+## 13. Securing Actuator: Exposure Does Not Replace Security
 
-Các lớp bảo vệ nên có:
+Recommended defense layers:
 
-1. **Allowlist endpoint:** chỉ expose những endpoint cần thiết.
-2. **Ranh giới mạng:** firewall, private subnet, Kubernetes NetworkPolicy hoặc reverse proxy.
-3. **Authentication:** chỉ hệ thống giám sát và nhân sự được phép mới truy cập.
-4. **Authorization:** phân quyền đọc metrics khác với quyền thay đổi loggers/shutdown.
-5. **Giảm dữ liệu:** hạn chế health details và thông tin trên `info`.
-6. **Audit và retention:** theo dõi thao tác quản trị, bảo vệ log/traces.
+1. **Endpoint allowlist:** expose only the required endpoints.
+2. **Network boundaries:** firewall, private subnet, Kubernetes NetworkPolicy, or reverse proxy.
+3. **Authentication:** only authorized monitoring systems and personnel can access them.
+4. **Authorization:** separate read-only metrics permissions from permissions to modify loggers or trigger shutdown.
+5. **Data minimization:** restrict health details and information exposed via `info`.
+6. **Auditing and retention:** track management operations and protect logs/traces.
 
-Nếu Spring Security có mặt và ứng dụng **không tự cung cấp SecurityFilterChain**, Spring Boot thường có cơ chế bảo mật Actuator mặc định tương ứng. Nhưng khi tự khai báo SecurityFilterChain, cấu hình tự động có thể lùi lại; người phát triển phải kiểm tra endpoint bảo mật bằng chính các matcher và quyền của mình.
+If Spring Security is present and the application **does not define its own SecurityFilterChain**, Spring Boot generally provides corresponding default Actuator security behavior. However, once you declare a custom `SecurityFilterChain`, auto-configuration may step back; developers must explicitly verify endpoint protection with their own matchers and permissions.
 
-### Mã minh họa phân quyền khi Actuator và API dùng cùng port (Servlet)
+### Illustrative Authorization Code When Actuator and API Share the Same Port (Servlet)
 
-Ví dụ dưới đây minh họa hướng cấu hình với Spring Security 6 trên một ứng dụng servlet. Nó **không tự tạo người dùng/role**, không phải cấu hình sản xuất hoàn chỉnh và cần kiểm tra theo phiên bản thư viện:
+The example below illustrates a configuration approach with Spring Security 6 in a servlet application. It **does not create users/roles automatically**, is not a complete production configuration, and must be verified against your library versions:
 
 ```java
 import org.springframework.boot.actuate.autoconfigure.security.servlet.EndpointRequest;
@@ -439,19 +439,19 @@ class ActuatorAccessConfiguration {
 }
 ```
 
-Lưu ý khi áp dụng:
+Notes when applying this:
 
-- Role `OPS` chỉ có hiệu lực nếu cơ chế identity/authentication cấp role ấy.
-- HTTP Basic trong ví dụ chỉ để minh họa; production cần TLS và cơ chế xác thực/quản trị credential phù hợp.
-- Cho `health` qua security chain không đồng nghĩa endpoint nên được mở ra Internet; mạng/proxy vẫn cần giới hạn.
-- Nếu Actuator chạy ở **management port khác**, các security context và cách áp dụng filter chain có thể khác. Phải thử trên topology triển khai thật.
-- Với ứng dụng WebFlux, cấu hình security reactive khác với ví dụ servlet.
+- The `OPS` role only takes effect if your identity/authentication provider grants that role.
+- HTTP Basic in the example is for illustration only; production requires TLS and appropriate authentication/credential management.
+- Allowing `health` through the security chain does not mean the endpoint should be exposed to the public Internet; network/proxy restrictions are still required.
+- If Actuator runs on a **separate management port**, security contexts and filter chain application may differ. Test against your actual deployment topology.
+- For WebFlux applications, reactive security configuration differs from this servlet example.
 
-**Không sửa vấn đề 401/403 bằng cách xóa toàn bộ cơ chế bảo mật**, cũng không lưu mật khẩu thật vào ví dụ cấu hình hoặc lệnh `curl` được commit.
+**Do not fix 401/403 issues by removing all security mechanisms**, and never commit real passwords into configuration examples or `curl` commands.
 
-## 14. Cổng quản trị riêng và rủi ro đi kèm
+## 14. Separate Management Port and Associated Risks
 
-Khi cần cô lập lưu lượng quản trị, có thể sử dụng một port khác:
+When management traffic needs to be isolated, a separate port can be used:
 
 ```yaml
 server:
@@ -466,180 +466,180 @@ management:
         include: health,info,metrics,prometheus
 ```
 
-Với cách triển khai tương ứng, các endpoint thường chuyển sang port quản trị:
+With the corresponding setup, endpoints typically move to the management port:
 
 ```bash
 curl -i http://localhost:9091/actuator/health
 curl -i http://localhost:9091/actuator/prometheus
 ```
 
-Cần ghi nhớ:
+Keep in mind:
 
-- Port 9091 vẫn có thể bị truy cập trái phép nếu firewall/proxy/auth không được cấu hình.
-- Cách Spring Security áp dụng trên management context cần được kiểm tra riêng.
-- Liveness/readiness trên management port không mặc nhiên chứng minh server API ở 8080 phục vụ tốt.
-- Hệ thống Kubernetes/Prometheus cần đúng port, network policy và scrape path.
-- Phải kiểm tra đường dẫn thật sau khi kết hợp context path và base path khác mặc định.
+- Port 9091 can still be accessed without authorization if firewalls/proxies/auth are not configured.
+- How Spring Security applies to the management context must be verified separately.
+- Liveness/readiness on the management port does not automatically prove the API server on 8080 is serving properly.
+- Kubernetes/Prometheus must be configured with the right port, network policy, and scrape path.
+- Verify the effective path when combining non-default context paths and base paths.
 
-Tách port là **công cụ cô lập mạng**, không phải phương án thay thế quyền truy cập.
+Separating ports is a **network isolation mechanism**, not a substitute for access control.
 
-## 15. Quy trình kiểm tra endpoint sau khi triển khai
+## 15. Post-Deployment Endpoint Verification Procedure
 
-### Bước 1 — Kiểm tra startup
+### Step 1 — Verify Startup
 
-Khởi động ứng dụng với dependency đã thêm, xem các lỗi cấu hình, port conflict và dependency. Không cần bật endpoint nhạy cảm chỉ để thấy ứng dụng khởi động.
+Start the application with the added dependencies, watching for configuration errors, port conflicts, and dependency issues. You do not need to enable sensitive endpoints just to confirm startup.
 
-### Bước 2 — Kiểm tra health tối giản
+### Step 2 — Check Minimal Health
 
 ```bash
 curl -i http://localhost:8080/actuator/health
 ```
 
-Kỳ vọng khi cấu hình và môi trường phù hợp: response có trường `status` và không hiển thị bí mật. Nếu health không UP, cần đọc trạng thái theo quyền quản trị và điều tra indicator tương ứng.
+Expected with appropriate configuration and environment: the response contains a `status` field and exposes no secrets. If health is not `UP`, inspect status with administrative privileges and investigate the corresponding indicator.
 
-### Bước 3 — Kiểm tra metrics bằng danh tính có quyền
+### Step 3 — Check Metrics with an Authorized Identity
 
 ```bash
 curl -i http://localhost:8080/actuator/metrics
 ```
 
-Chỉ đọc endpoint này từ môi trường được phép. Nếu 404, kiểm tra exposure/dependency; nếu 401/403, kiểm tra identity và quyền thay vì mở rộng exposure.
+Only query this endpoint from an authorized environment. If you get 404, check exposure/dependencies; if 401/403, check identity and permissions instead of broadening exposure.
 
-### Bước 4 — Kiểm tra Prometheus
+### Step 4 — Check Prometheus
 
 ```bash
 curl -i http://localhost:8080/actuator/prometheus
 ```
 
-Xác nhận registry có mặt, response dạng metrics text và scraper đọc được bằng kênh bảo vệ. Không đưa token vào câu lệnh được lưu hoặc lịch sử shell.
+Confirm the registry is present, the response is in metrics text format, and the scraper can read it over a protected channel. Do not place tokens into saved commands or shell history.
 
-### Bước 5 — Kiểm tra health groups
+### Step 5 — Check Health Groups
 
 ```bash
 curl -i http://localhost:8080/actuator/health/liveness
 curl -i http://localhost:8080/actuator/health/readiness
 ```
 
-Nếu không tồn tại, kiểm tra `management.endpoint.health.probes.enabled`, phiên bản Boot và exposure/context path; không giả định mọi phiên bản đều có cùng cấu hình.
+If they do not exist, check `management.endpoint.health.probes.enabled`, Boot version, and exposure/context path; do not assume all versions share the same defaults.
 
-### Bước 6 — Chạy yêu cầu Spring AI giả lập
+### Step 6 — Run Simulated Spring AI Requests
 
-Gửi một request tra cứu chính sách hoặc tra trạng thái đơn bằng fixture. Quan sát:
+Send a policy lookup or order status query using fixtures. Observe:
 
-- Một số metric HTTP có tăng sau request không?
-- Có meter/model/tool/retrieval nào thật sự được phát sinh không?
-- Có trace nối được các bước nếu tracing đã được cấu hình không?
-- Response và metrics có tránh dữ liệu riêng và secrets không?
+- Do HTTP metrics increment after the request?
+- Are any model/tool/retrieval meters actually produced?
+- Are spans linked together in a trace if tracing is configured?
+- Do responses and metrics avoid private data and secrets?
 
-### Bước 7 — Thử ranh giới bảo mật
+### Step 7 — Test Security Boundaries
 
-Từ một client **không có quyền quản trị**, xác nhận không đọc được `metrics`, `prometheus` khi chỉ dành cho nội bộ, `env`, `configprops`, `heapdump` hoặc `loggers`. Không thử thao tác thay đổi trạng thái hoặc shutdown trên production chỉ để xác minh bảo mật.
+From an **unprivileged** client, confirm it cannot read `metrics`, `prometheus` when restricted to internal use, `env`, `configprops`, `heapdump`, or `loggers`. Never test state-mutating operations or shutdown in production just to verify security.
 
-## 16. Dùng Actuator để phân tích regression Spring AI
+## 16. Using Actuator to Analyze Spring AI Regressions
 
-Giả sử nhóm so sánh hai ứng viên RAG trên **cùng dataset và rubric**:
+Suppose a team compares two RAG candidates on the **same dataset and rubric**:
 
-- **A:** truy xuất 4 chunk, prompt ngắn.
-- **B:** truy xuất 12 chunk, prompt dài hơn, cùng chat model.
+- **A:** retrieves 4 chunks, short prompt.
+- **B:** retrieves 12 chunks, longer prompt, same chat model.
 
-Kết quả minh họa:
+Illustrative results:
 
-| Chỉ tiêu | A | B | Nhận định |
+| Metric | A | B | Assessment |
 |---|---:|---:|---|
-| Factual correctness trên 100 ca | 91/100 | 95/100 | B đúng hơn trên mẫu cố định |
-| Vi phạm hard gate P0 | 0 | 0 | Không có vi phạm P0 trong bộ ca giả định |
-| p95 latency | 1,8 giây | 3,1 giây | B chậm hơn; cần xem spans |
-| Token trung bình | 850 | 1.950 | B dùng context/prompt dài hơn |
-| Chi phí ước lượng | Chưa tính | Chưa tính | Không có bảng giá/usage đủ để tính |
+| Factual correctness over 100 cases | 91/100 | 95/100 | B is more accurate on the fixed sample |
+| P0 hard gate violations | 0 | 0 | No P0 violations in the hypothetical suite |
+| p95 latency | 1.8 s | 3.1 s | B is slower; inspect spans |
+| Average tokens | 850 | 1,950 | B uses longer context/prompt |
+| Estimated cost | Not calculated | Not calculated | Insufficient pricing/usage data to compute |
 
-Đây là **dữ liệu ví dụ**, không phải kết quả đo thực. Không kết luận B tốt hơn toàn diện khi latency tăng đáng kể.
+This is **example data**, not real measurements. Do not conclude B is universally better when latency increases significantly.
 
-Để điều tra:
+To investigate:
 
-1. **Evaluator:** tìm ca FAIL→PASS hoặc PASS→FAIL, xem relevance, fact checking, citation, tool correctness.
-2. **Actuator metrics:** xem HTTP latency, error rate, JVM/CPU/memory và throughput.
-3. **Micrometer/Spring AI observations:** kiểm tra meter thực có của model, retrieval, tool, token.
-4. **Traces:** tìm span nào tăng thời gian, có retry hoặc timeout không.
-5. **Provenance:** xác nhận dataset/reference, phiên bản policy/index/fixture và rubric không bị thay đổi.
-6. **Quyết định phát hành:** cân bằng quality, hard gates, latency và chi phí theo ngưỡng đặt trước.
+1. **Evaluator:** find FAIL→PASS or PASS→FAIL cases; check relevance, fact checking, citation, and tool correctness.
+2. **Actuator metrics:** review HTTP latency, error rate, JVM/CPU/memory, and throughput.
+3. **Micrometer/Spring AI observations:** verify actual meters present for model, retrieval, tool, and tokens.
+4. **Traces:** identify which span increased in duration and whether retries or timeouts occurred.
+5. **Provenance:** confirm that dataset/reference, policy/index/fixture versions, and rubric did not change.
+6. **Release decision:** balance quality, hard gates, latency, and cost against predefined thresholds.
 
-Health báo UP ở cả A và B không mâu thuẫn với điểm fact checking khác nhau. Nó đo tình trạng vận hành, không đo correctness.
+Health reporting `UP` for both A and B does not contradict differing fact-checking scores. It measures operational status, not correctness.
 
-## 17. Lỗi thường gặp và cách tránh
+## 17. Common Pitfalls and How to Avoid Them
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách khắc phục |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| `health` trả 404 | Sai port/path, starter thiếu, endpoint không exposed | Kiểm tra dependency, base path và HTTP exposure |
-| `metrics` trả 404 | Chưa expose hoặc endpoint không khả dụng | Xác minh exposure/auto-configuration |
-| `prometheus` trả 404 | Chưa có registry tương thích hoặc chưa expose | Thêm registry và kiểm tra quyền |
-| `metrics` trả 401/403 | Client chưa xác thực hoặc thiếu role | Cấp quyền tối thiểu, không tắt security |
-| `info` trả `{}` | Không có contributor/metadata phù hợp | Bật contributor có chủ đích, không đưa secrets |
-| Liveness đổi DOWN khi provider LLM lỗi | Liveness phụ thuộc dịch vụ ngoài | Thiết kế lại health groups |
-| Không thấy meter AI | Chưa có invocation/instrumentation hoặc provider chưa trả usage | Chạy request mẫu và kiểm tra phiên bản Spring AI |
-| Label Prometheus tăng vô hạn | Gắn userId, prompt, requestId làm tag | Chỉ gắn nhãn cardinality thấp |
-| Dashboard chi phí sai | Tự ước lượng token hoặc giá thiếu nguồn | Dựa vào usage và price mapping kiểm chứng |
-| Raw prompt hoặc API key xuất hiện trong trace | Instrumentation/logging thu payload quá rộng | Chặn, lọc và kiểm tra telemetry export |
-| Management port truy cập từ Internet | Tách port nhưng không giới hạn mạng | ACL, firewall, auth/mTLS |
-| App UP nhưng RAG sai | Nhầm health với evaluation | Dùng dataset + evaluator + trace |
+| `health` returns 404 | Wrong port/path, missing starter, endpoint not exposed | Check dependencies, base path, and HTTP exposure |
+| `metrics` returns 404 | Not exposed or endpoint unavailable | Verify exposure/auto-configuration |
+| `prometheus` returns 404 | Missing compatible registry or not exposed | Add registry and verify permissions |
+| `metrics` returns 401/403 | Client unauthenticated or missing role | Grant least-privilege access; do not disable security |
+| `info` returns `{}` | No suitable contributor/metadata | Intentionally enable contributor without secrets |
+| Liveness flips to DOWN when LLM provider fails | Liveness depends on external service | Redesign health groups |
+| AI meters missing | No invocations/instrumentation yet or provider omits usage | Run sample requests and check Spring AI version |
+| Prometheus labels grow unbounded | Attaching userId, prompt, requestId as tags | Use only low-cardinality tags |
+| Inaccurate cost dashboard | Guessing tokens or lacking verified pricing | Rely on verified usage and price mappings |
+| Raw prompts or API keys appear in traces | Overly broad instrumentation/logging payload capture | Redact, filter, and audit telemetry exports |
+| Management port reachable from Internet | Separate port without network restrictions | Apply ACLs, firewalls, auth/mTLS |
+| App UP but RAG gives wrong answers | Confusing health with evaluation | Use dataset + evaluator + traces |
 
-## 18. Bài tập thực hành
+## 18. Practical Exercise
 
-Bạn có một ứng dụng Spring AI dùng RAG để trả lời chính sách giao hàng, có tool `get_order_status` chỉ đọc. Mục tiêu:
+You have a Spring AI application using RAG to answer shipping policy questions, along with a read-only `get_order_status` tool. Objectives:
 
-- Có health check cho hệ thống điều phối.
-- Ở staging, nhóm vận hành xem được `metrics` và thử Prometheus.
-- Production chỉ cho Prometheus scraper nội bộ truy cập endpoint thu metrics.
-- Người dùng cuối không được xem cấu hình, heapdump hoặc payload tool.
-- Nhóm đánh giá cần so prompt A/B bằng cùng bộ ca và xem latency, tokens, traces.
+- Provide health checks for the orchestration platform.
+- In staging, the operations team can view `metrics` and test Prometheus.
+- Production allows only the internal Prometheus scraper to access the metrics scrape endpoint.
+- End users must not see configuration, heapdumps, or tool payloads.
+- The evaluation team needs to compare prompt A/B on the same test suite and inspect latency, tokens, and traces.
 
-**Thực hiện:**
+**Tasks:**
 
-1. Chọn dependency và cấu hình local/staging/production theo nhu cầu.
-2. Quyết định endpoint nào cần expose và ai được truy cập từng endpoint.
-3. Chọn cùng port hay management port riêng, giải thích firewall/security.
-4. Bật và thử health/liveness/readiness phù hợp; nêu vì sao provider lỗi không mặc nhiên là liveness failure.
-5. Chạy HTTP checks, phân biệt 404 với 401/403.
-6. Gửi hai ca RAG/tool giả lập, kiểm tra meter thật xuất hiện sau request.
-7. Kiểm tra trace chỉ chứa metadata đã duyệt và không thu secrets.
-8. So prompt A/B theo kết quả evaluation, p95 latency và token usage; nếu thiếu giá, ghi chưa tính chi phí.
+1. Select dependencies and configure local/staging/production environments according to requirements.
+2. Decide which endpoints to expose and who may access each endpoint.
+3. Choose between sharing the port or using a separate management port, explaining firewall/security implications.
+4. Enable and test appropriate health/liveness/readiness probes; explain why a provider outage should not by default be a liveness failure.
+5. Run HTTP checks, distinguishing 404 from 401/403.
+6. Send two simulated RAG/tool cases and verify actual meters appear after requests.
+7. Verify traces contain only approved metadata and do not capture secrets.
+8. Compare prompt A/B by evaluation results, p95 latency, and token usage; if pricing is absent, note cost as uncalculated.
 
-### Câu hỏi tự kiểm
+### Self-Check Questions
 
-**Câu 1:** Thêm `spring-boot-starter-actuator` rồi expose `prometheus` nhưng 404. Cần kiểm tra gì?
+**Question 1:** You added `spring-boot-starter-actuator` and exposed `prometheus`, but get a 404. What should you check?
 
-**Đáp án định hướng:** registry Prometheus, endpoint available/exposed, đúng port/path và proxy/security.
+**Guided Answer:** Prometheus registry, whether the endpoint is available/exposed, correct port/path, and proxy/security rules.
 
-**Câu 2:** `/actuator/health` báo UP có chứng minh assistant trả lời chính sách đúng không?
+**Question 2:** Does `/actuator/health` reporting `UP` prove the assistant answers policy questions accurately?
 
-**Không.** Phải dùng evaluation cases, evidence và evaluator riêng.
+**No.** You must use evaluation cases, evidence, and a dedicated evaluator.
 
-**Câu 3:** Vì sao không nên đưa `caseId` riêng của mỗi request vào label metrics?
+**Question 3:** Why shouldn't each request's unique `caseId` be placed in metric labels?
 
-**Vì** cardinality cao, tăng chi phí time series và có thể rò dữ liệu. Dùng trace/kho kết quả hạn chế quyền cho ID cụ thể.
+**Because** high cardinality increases time-series costs and risks data leakage. Use access-controlled traces or result stores for specific IDs.
 
-**Câu 4:** Có nên mở `env` hoặc `heapdump` để Prometheus đo độ trễ không?
+**Question 4:** Should `env` or `heapdump` be opened so Prometheus can measure latency?
 
-**Không.** Metrics/Prometheus đáp ứng việc đo, còn các endpoint kia mang rủi ro không cần thiết.
+**No.** Metrics/Prometheus cover measurements, while those endpoints introduce unnecessary risk.
 
-## 19. Checklist triển khai
+## 19. Deployment Checklist
 
-- [ ] Đã thêm starter Actuator tương thích với Spring Boot hiện dùng.
-- [ ] Registry Prometheus có mặt khi cần endpoint `prometheus`.
-- [ ] Phân biệt endpoint tồn tại, được expose và client có quyền.
-- [ ] Danh sách exposure là allowlist tối thiểu, không dùng `*` tràn lan.
-- [ ] `health` không tiết lộ chi tiết nội bộ hoặc dữ liệu khách hàng.
-- [ ] Liveness không phụ thuộc bừa vào API LLM bên ngoài.
-- [ ] Readiness có ý nghĩa với khả năng phục vụ của instance.
-- [ ] `metrics`/`prometheus` được bảo vệ qua network và identity phù hợp.
-- [ ] `env`, `configprops`, `heapdump`, `threaddump`, `loggers`, `shutdown` không bị mở ngoài ý muốn.
-- [ ] SecurityFilterChain được kiểm tra nếu ứng dụng có cấu hình tùy biến.
-- [ ] Host/port/base path đã được kiểm thử trong topology triển khai thực.
-- [ ] Dashboard chỉ sử dụng meter/tags thật có trong phiên bản đang chạy.
-- [ ] Metric tags không chứa userId, orderId, raw prompt hoặc các ID cardinality cao.
-- [ ] Traces/logs không mặc định thu raw prompt, completion, token bí mật hoặc headers nhạy cảm.
-- [ ] Có cách nối kết quả evaluation và trace theo identifier an toàn.
-- [ ] Token usage và chi phí có số đo/nguồn giá được xác minh.
-- [ ] So sánh prompt/model/RAG trên cùng dataset/rubric, đồng thời theo dõi latency và error rate.
-- [ ] Kiểm tra lại cấu hình và bảo mật khi nâng Spring Boot/Spring AI.
+- [ ] Added the Actuator starter compatible with the current Spring Boot version.
+- [ ] Prometheus registry is present when the `prometheus` endpoint is needed.
+- [ ] Distinguished between an endpoint existing, being exposed, and a client having permission.
+- [ ] Exposure list is a minimal allowlist, avoiding indiscriminate `*`.
+- [ ] `health` does not leak internal details or customer data.
+- [ ] Liveness does not arbitrarily depend on external LLM APIs.
+- [ ] Readiness meaningfully reflects the instance's serving capability.
+- [ ] `metrics`/`prometheus` are protected via appropriate network and identity controls.
+- [ ] `env`, `configprops`, `heapdump`, `threaddump`, `loggers`, and `shutdown` are not unintentionally exposed.
+- [ ] `SecurityFilterChain` is verified if the application uses custom security configuration.
+- [ ] Host/port/base path have been tested in the actual deployment topology.
+- [ ] Dashboards only use meters/tags actually emitted by the running version.
+- [ ] Metric tags do not include `userId`, `orderId`, raw prompts, or high-cardinality IDs.
+- [ ] Traces/logs do not capture raw prompts, completions, secret tokens, or sensitive headers by default.
+- [ ] There is a safe identifier linking evaluation results and traces.
+- [ ] Token usage and cost rely on verified measurements/pricing sources.
+- [ ] Prompt/model/RAG comparisons use the same dataset/rubric while monitoring latency and error rate.
+- [ ] Configuration and security are re-verified whenever upgrading Spring Boot/Spring AI.
 
-**Kết luận:** bật Actuator không có nghĩa phải mở mọi endpoint quản trị. `health` phục vụ điều phối, `metrics/prometheus` phục vụ giám sát tổng hợp, còn tracing và evaluation chỉ rõ vì sao một lần gọi Spring AI chậm hoặc sai. Khi chọn endpoint tối thiểu, khóa đúng quyền truy cập và liên kết telemetry với kết quả bộ dữ liệu đánh giá, nhóm phát triển mới có cơ sở so sánh chất lượng, độ trễ và chi phí giữa các phiên bản mà không tạo rủi ro bảo mật mới.
+**Conclusion:** Enabling Actuator does not mean opening every management endpoint. `health` serves orchestration, `metrics/prometheus` serve aggregate monitoring, while tracing and evaluation pinpoint why a particular Spring AI call was slow or inaccurate. By selecting minimal endpoints, locking down access permissions, and linking telemetry to evaluation dataset results, the team establishes a sound basis for comparing quality, latency, and cost across releases without introducing new security risks.

@@ -1,53 +1,53 @@
-# Giữ cùng context trong phạm vi giao dịch Spring LDAP
+# Keeping the Same Context Within a Spring LDAP Transaction Scope
 
-Khi một service cập nhật nhiều entry LDAP trong cùng nghiệp vụ, chúng ta thường dùng `@Transactional` để yêu cầu Spring LDAP ghi nhận các thay đổi và **cố gắng bù trừ nếu một bước thất bại**. Nhưng annotation không thể phát huy đúng tác dụng nếu mỗi thao tác lại vô tình lấy một `DirContext` không liên quan hoặc đi thẳng đến `ContextSource` gốc, bỏ qua cơ chế transaction-aware.
+When a service updates multiple LDAP entries within a single business operation, we often use `@Transactional` to tell Spring LDAP to record the changes and **attempt to compensate if a step fails**. However, the annotation cannot work properly if each operation accidentally obtains an unrelated `DirContext` or goes directly to the target `ContextSource`, bypassing the transaction-aware mechanism.
 
-Spring LDAP có một bảo đảm quan trọng: **khi cấu hình compensating transaction đúng, cùng một `DirContext` nền tảng được sử dụng trong suốt transaction; nó không thực sự bị đóng trước khi transaction kết thúc**. Điều này vừa giúp quản lý tài nguyên vừa cho phép các thao tác sửa đổi cùng được ghi nhận để bù trừ. Tuy nhiên, **cùng context không có nghĩa LDAP server cung cấp transaction ACID, snapshot isolation hay khóa toàn bộ các entry**.
+Spring LDAP provides an important guarantee: **when compensating transactions are configured properly, the same underlying `DirContext` is used throughout the transaction; it is not actually closed before the transaction finishes**. This both manages resources and allows modifying operations to be recorded together for compensation. However, **sharing the same context does not mean the LDAP server provides ACID transactions, snapshot isolation, or locks across entries**.
 
-Bài thuộc chương **Giao dịch bù trừ** của module `SPRING_DATA_LDAP`: ứng dụng Java truy cập directory bằng Spring Data LDAP repository và `LdapTemplate`, ánh xạ DN, `objectClass`, schema, tìm kiếm, CRUD, filter an toàn và kết nối TLS. Trọng tâm ở đây là **vòng đời context trong phạm vi giao dịch**, điều kiện để nó được tái sử dụng, cách kiểm tra và những ranh giới không được suy diễn quá mức.
+This lesson belongs to the **Compensating Transactions** chapter of the `SPRING_DATA_LDAP` module: Java applications accessing directories via Spring Data LDAP repositories and `LdapTemplate`, mapping DNs, `objectClass`, schemas, searches, CRUD, safe filters, and TLS connections. The focus here is **context lifecycle within a transaction scope**, the conditions under which it is reused, how to verify it, and the boundaries that must not be over-inferred.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `ContextSource` (nhà cung cấp context), `DirContext` (đối tượng thao tác LDAP) và kết nối TCP/TLS tới directory.
-- Diễn giải việc giữ **cùng transaction-bound `DirContext`** giữa nhiều lần gọi `LdapTemplate` hoặc DAO trong một service method.
-- Cấu hình `ContextSourceTransactionManager` với `ContextSource` gốc và `TransactionAwareContextSourceProxy` cho `LdapTemplate`.
-- Hiểu tại sao `LdapTemplate` vẫn có thể gọi `close()` sau mỗi thao tác nhưng context thật chỉ được giải phóng khi transaction hoàn tất.
-- Nhận diện các nguyên nhân phá vỡ tính liên tục: dùng raw context source, tạo source khác, self-invocation, sai transaction manager, thoát sang thread mới hoặc tách propagation.
-- Áp dụng `@Transactional` tại service boundary để nhiều bước LDAP cùng tham gia cơ chế bù trừ.
-- Kiểm thử cả **khả năng khôi phục trạng thái** và **wiring/vòng đời context** mà không nhầm object proxy với socket vật lý.
-- Đánh giá giới hạn bảo mật, đồng thời, lỗi mạng, read-only context và connection pooling.
+- Distinguish `ContextSource` (the context provider), `DirContext` (the LDAP operations object), and the TCP/TLS connection to the directory.
+- Explain keeping **the same transaction-bound `DirContext`** across multiple `LdapTemplate` or DAO calls inside one service method.
+- Configure `ContextSourceTransactionManager` with the target `ContextSource` and `TransactionAwareContextSourceProxy` for `LdapTemplate`.
+- Understand why `LdapTemplate` can still call `close()` after each operation while the real context is only released when the transaction completes.
+- Identify causes that break continuity: using a raw context source, creating another source, self-invocation, wrong transaction manager, switching threads, or splitting propagation.
+- Apply `@Transactional` at the service boundary so multiple LDAP steps participate in compensation together.
+- Test both **state recovery capability** and **context wiring/lifecycle** without confusing proxy objects with physical sockets.
+- Evaluate limits regarding security, concurrency, network failures, read-only contexts, and connection pooling.
 
-## 2. Ba lớp đối tượng thường bị gọi chung là “connection”
+## 2. Three Object Layers Often Collectively Called "Connection"
 
-Xét ứng dụng có hai thao tác liên tiếp: đọc nhóm `developers` và thêm DN nhân viên Lan vào nhóm `release-approvers`.
+Consider an application with two consecutive operations: reading the `developers` group and adding employee Lan's DN to the `release-approvers` group.
 
 ```mermaid
 flowchart TD
     S["MembershipService"] --> T["LdapTemplate"]
     T --> P["TransactionAwareContextSourceProxy"]
-    P --> R["LdapContextSource gốc"]
+    P --> R["Target LdapContextSource"]
     R --> C["JNDI DirContext"]
     C --> N["LDAP TCP/TLS session"]
     N --> L[("LDAP server")]
 ```
 
-Ba khái niệm cần tách bạch:
+Three concepts must be kept distinct:
 
-| Thành phần | Ví dụ | Trách nhiệm |
+| Component | Example | Responsibility |
 |---|---|---|
-| **`ContextSource`** | `LdapContextSource` | Cấu hình địa chỉ, base DN, bind DN, credentials và cách cấp `DirContext`. |
-| **`DirContext`** | JNDI `javax.naming.directory.DirContext` | Đối tượng Java thực thi `search`, `getAttributes`, `modifyAttributes`, `bind`, `unbind`... |
-| **Transport/session** | Kết nối TCP/TLS tới LDAP server | Mang các request LDAP; lifecycle có thể chịu ảnh hưởng của JNDI, pooling, timeout và server. |
+| **`ContextSource`** | `LdapContextSource` | Configures host URL, base DN, bind DN, credentials, and how `DirContext` instances are issued. |
+| **`DirContext`** | JNDI `javax.naming.directory.DirContext` | Java object executing `search`, `getAttributes`, `modifyAttributes`, `bind`, `unbind`, etc. |
+| **Transport/session** | TCP/TLS connection to the LDAP server | Carries LDAP requests; its lifecycle can be affected by JNDI, pooling, timeouts, and the server. |
 
-Một `ContextSource` có thể cấp nhiều `DirContext` theo thời gian. Một `DirContext` cũng có thể được bọc trong proxy Java. Pool có thể cấp lại kết nối vật lý qua nhiều lượt thao tác. Vì vậy, câu “giữ cùng context” **không đồng nghĩa** kiểm chứng bằng một lần đếm TCP connection hoặc bằng phép `==` trên mọi object proxy được trả ra.
+A `ContextSource` can issue many `DirContext` instances over time. A `DirContext` can also be wrapped in a Java proxy. A pool can reuse physical connections across multiple operations. Therefore, "keeping the same context" **does not equate** to asserting a single TCP connection count or using `==` across every returned proxy object.
 
-Trong tài liệu Spring LDAP transaction, khẳng định chính là **cùng `DirContext` được giữ trong phạm vi một transaction phù hợp**, không phải một contract tổng quát về mọi lớp wrapper, socket, failover hay replication.
+In Spring LDAP transaction documentation, the core guarantee is that **the same `DirContext` is retained within a matching transaction scope**, not a blanket contract across every wrapper layer, socket, failover, or replica.
 
-## 3. Mô hình cây và thao tác nghiệp vụ minh họa
+## 3. Illustrative Tree Model and Business Operation
 
-Giả sử directory có cấu trúc:
+Suppose the directory has the structure:
 
 ```text
 dc=example,dc=org
@@ -59,7 +59,7 @@ dc=example,dc=org
     └── cn=release-approvers
 ```
 
-Các nhóm chứa DN thành viên trong thuộc tính đa trị `member`:
+The groups store member DNs in the multi-valued `member` attribute:
 
 ```ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -76,20 +76,20 @@ cn: release-approvers
 member: uid=minh,ou=people,dc=example,dc=org
 ```
 
-Nghiệp vụ **chuyển Lan từ developers sang release-approvers** gồm:
+The business flow to **transfer Lan from developers to release-approvers** consists of:
 
-1. Kiểm tra nguồn và đích là hai nhóm hợp lệ.
-2. Xóa giá trị `member=LanDN` khỏi nhóm nguồn.
-3. Thêm giá trị `member=LanDN` vào nhóm đích.
-4. Ghi nhận kết quả nghiệp vụ.
+1. Verifying that source and target are valid groups.
+2. Removing the value `member=LanDN` from the source group.
+3. Adding the value `member=LanDN` to the target group.
+4. Recording the business outcome.
 
-Nếu bước 3 lỗi, ta muốn **cố gắng hoàn tác bước 2**. Hai thay đổi liên quan **hai entry khác nhau**, nên không thể giả định chúng tự trở thành một LDAP Modify request nguyên tử.
+If step 3 fails, we want to **attempt to undo step 2**. The two changes touch **two different entries**, so you cannot assume they automatically become a single atomic LDAP Modify request.
 
-Một `@Transactional` ở service boundary có ý nghĩa khi hạ tầng LDAP compensating transaction đã được lắp đúng; nếu không, lời gọi thứ hai có thể thất bại sau khi thay đổi đầu tiên đã tồn tại vĩnh viễn trên server.
+Placing `@Transactional` at the service boundary is meaningful when the LDAP compensating transaction infrastructure is properly wired; otherwise, the second call can fail after the first change has already persisted on the server.
 
-## 4. Không có transaction: context thường có vòng đời theo từng thao tác
+## 4. Outside a Transaction: Contexts Usually Have a Per-Operation Lifecycle
 
-`LdapTemplate` quản lý việc lấy, sử dụng và giải phóng context thay vì bắt người viết code tự đóng tài nguyên. Ngoài một transaction-aware scope, mô hình khái niệm thông thường là:
+`LdapTemplate` manages acquiring, using, and releasing contexts instead of forcing application code to close resources manually. Outside a transaction-aware scope, the typical conceptual model is:
 
 ```mermaid
 sequenceDiagram
@@ -102,37 +102,37 @@ sequenceDiagram
     C-->>T: DirContext A
     T->>D: LDAP Search
     D-->>T: Search result
-    T->>C: Giải phóng/close context A
-    T-->>S: Kết quả
+    T->>C: Release/close context A
+    T-->>S: Result
     S->>T: modifyAttributes(...)
     T->>C: getReadWriteContext()
     C-->>T: DirContext B
     T->>D: LDAP Modify
     D-->>T: Result
-    T->>C: Giải phóng/close context B
+    T->>C: Release/close context B
 ```
 
-Điều này có các hệ quả:
+This has several consequences:
 
-- Mỗi lời gọi không nhất thiết dùng cùng object `DirContext`.
-- Nếu pooling được bật, hai context có thể dùng lại một connection vật lý; **không vì vậy mà chúng thuộc cùng transaction**.
-- `LdapTemplate` giúp dọn tài nguyên sau lời gọi, nhưng không tự biến các lệnh ở hai thời điểm thành một cơ chế bù trừ.
-- Nếu một thao tác ghi đã thành công trên server, lỗi ở lệnh sau không tự động đảo ngược lệnh trước.
+- Each call does not necessarily use the same `DirContext` object.
+- If pooling is enabled, two contexts might reuse one physical connection; **that does not put them in the same transaction**.
+- `LdapTemplate` cleans up resources after each call, but it does not turn commands at two points in time into a compensating mechanism on its own.
+- If one write operation succeeded on the server, a failure in a later command does not automatically reverse the earlier one.
 
-Giữ context trong transaction không phải là “giữ kết nối mở thật lâu bằng tay”; nó là sự phối hợp có quản lý giữa transaction infrastructure và `ContextSource`.
+Keeping a context in a transaction is not "manually holding a connection open for a long time"; it is managed coordination between the transaction infrastructure and `ContextSource`.
 
-## 5. Trong transaction: một DirContext được ràng buộc với phạm vi
+## 5. Inside a Transaction: One DirContext Is Bound to the Scope
 
-Spring LDAP sử dụng `ContextSourceTransactionManager` để quản lý transaction logic và `TransactionAwareContextSourceProxy` để làm cho các context do `LdapTemplate` nhận biết transaction hiện tại.
+Spring LDAP uses `ContextSourceTransactionManager` to manage logical transactions and `TransactionAwareContextSourceProxy` to make contexts acquired by `LdapTemplate` aware of the active transaction.
 
-Khi một public service method được gọi qua Spring transaction proxy:
+When a public service method is called through the Spring transaction proxy:
 
-1. Spring transaction interceptor yêu cầu `ldapTxManager` bắt đầu transaction.
-2. Manager làm việc với **`ContextSource` đích đã cấu hình**, tạo/giữ tài nguyên context cho transaction.
-3. Tài nguyên tương ứng được gắn với ngữ cảnh transaction của thread đang thực thi (thường qua cơ chế của Spring như `TransactionSynchronizationManager`).
-4. Những thao tác `LdapTemplate` đi qua **`TransactionAwareContextSourceProxy`** sẽ dùng lại context gắn với transaction thay vì thực sự đóng context sau mỗi lời gọi.
-5. Các thao tác sửa đổi được interception/ghi nhận để có khả năng bù trừ.
-6. Khi method kết thúc và transaction commit hoặc rollback, manager hoàn tất các bước cần thiết rồi dọn tài nguyên, giải phóng context ở ranh giới cuối.
+1. The Spring transaction interceptor asks `ldapTxManager` to start a transaction.
+2. The manager interacts with the **configured target `ContextSource`**, creating/retaining the context resource for the transaction.
+3. That resource is bound to the executing thread's transaction context (typically via Spring's `TransactionSynchronizationManager`).
+4. `LdapTemplate` operations passing through **`TransactionAwareContextSourceProxy`** reuse the transaction-bound context instead of actually closing it after every call.
+5. Modifying operations are intercepted/recorded to enable compensation.
+6. When the method finishes and the transaction commits or rolls back, the manager completes any pending steps, cleans up resources, and releases the context at the final boundary.
 
 ```mermaid
 sequenceDiagram
@@ -143,15 +143,15 @@ sequenceDiagram
     participant P as TransactionAwareContextSourceProxy
     participant D as LDAP server
     API->>AOP: transferMember(...)
-    Note over AOP,P: ldapTxManager bắt đầu transaction trên raw ContextSource
-    Note over P: Một DirContext gắn với transaction
-    AOP->>S: Gọi service method
+    Note over AOP,P: ldapTxManager starts transaction on target ContextSource
+    Note over P: One DirContext bound to transaction
+    AOP->>S: Call service method
     S->>T: lookup/group query
     T->>P: getReadOnlyContext()
-    P->>D: LDAP Search (context đang giữ)
-    D-->>P: Kết quả
-    T->>P: close() trên wrapper
-    Note over P: Context thật chưa đóng
+    P->>D: LDAP Search (retained context)
+    D-->>P: Result
+    T->>P: close() on wrapper
+    Note over P: Real context not yet closed
     S->>T: modifyAttributes(source)
     T->>P: getReadWriteContext()
     P->>D: DELETE member
@@ -161,52 +161,52 @@ sequenceDiagram
     P->>D: ADD member
     D-->>P: success
     AOP->>P: commit + cleanup
-    Note over P: Giải phóng DirContext sau transaction
-    AOP-->>API: Trả kết quả
+    Note over P: Release DirContext after transaction
+    AOP-->>API: Return result
 ```
 
-Đây là sơ đồ **luồng khái niệm**, không phải trace chính xác từng lời gọi nội bộ của mọi phiên bản. Điểm cần ghi nhớ là **sự ràng buộc tài nguyên được quản lý bởi transaction infrastructure**, không phải do service cố lưu `DirContext` trong field.
+This diagram shows the **conceptual flow**, not an exact trace of every internal call across all versions. The key point to remember is that **resource binding is managed by the transaction infrastructure**, not by a service storing `DirContext` in a field.
 
-### 5.1. DirContextHolder giữ gì?
+### 5.1. What Does DirContextHolder Hold?
 
-Trong package `org.springframework.ldap.transaction.compensating.manager`, class `DirContextHolder` có vai trò giữ context gắn với transaction. Tài liệu API mô tả nó lưu:
+In the `org.springframework.ldap.transaction.compensating.manager` package, `DirContextHolder` holds the context bound to the transaction. The API documentation describes it as holding:
 
-- `DirContext` sẽ được **tái sử dụng trong transaction**.
-- `CompensatingTransactionOperationManager` liên quan, có nhiệm vụ theo dõi các thao tác và dữ liệu phục vụ commit/rollback.
+- The `DirContext` to be **reused within the transaction**.
+- The associated `CompensatingTransactionOperationManager`, responsible for tracking operations and data for commit/rollback.
 
-Mã ứng dụng thông thường **không cần tạo hoặc sửa `DirContextHolder`**. Nó là chi tiết triển khai của Spring LDAP, quan trọng để hiểu cơ chế nhưng không nên biến thành API nghiệp vụ. Cùng package có `TransactionAwareDirContextInvocationHandler`, lớp proxy `DirContext` giúp trì hoãn đóng context trong transaction và ghi nhận các thao tác có thể bù trừ.
+Normal application code **never needs to create or modify `DirContextHolder`**. It is an implementation detail of Spring LDAP—important for understanding the mechanism, but not meant to become a business API. In the same package sits `TransactionAwareDirContextInvocationHandler`, a `DirContext` proxy handler that defers closing the context during a transaction and records compensable operations.
 
-### 5.2. Tại sao LdapTemplate vẫn có thể gọi close?
+### 5.2. Why Can LdapTemplate Still Call close()?
 
-`LdapTemplate` được thiết kế để thực thi từng operation và dọn tài nguyên. `TransactionAwareContextSourceProxy` bọc context bằng cơ chế giao tiếp transaction-aware, cho phép **ngăn việc đóng context thật trong khi transaction vẫn còn hiệu lực**. Vì vậy, việc đóng wrapper do template thực hiện sau một search không phá hủy context mà transaction tiếp tục dùng cho modify.
+`LdapTemplate` is designed to execute each operation and clean up resources. `TransactionAwareContextSourceProxy` wraps the context in a transaction-aware proxy that **prevents closing the underlying real context while the transaction remains active**. Thus, closing the wrapper after a search does not destroy the context that the transaction continues to use for a subsequent modify.
 
-Không suy diễn rằng mọi `close()` trên mọi `DirContext` đều bị bỏ qua: điều đó **chỉ đúng theo cơ chế wrapper/transaction được hỗ trợ**. Tự gọi `close()` trên một raw `DirContext` được lấy bên ngoài proxy có thể kết thúc tài nguyên không do transaction quản lý.
+Do not infer that every `close()` on every `DirContext` is ignored: that behavior **only applies within the supported wrapper/transaction mechanism**. Calling `close()` directly on a raw `DirContext` obtained outside the proxy can terminate a resource not managed by the transaction.
 
-## 6. Cấu hình bắt buộc: target, proxy và transaction manager
+## 6. Required Configuration: Target, Proxy, and Transaction Manager
 
-Một topology đúng cho compensating transaction:
+A correct topology for compensating transactions:
 
 ```mermaid
 flowchart TD
     S["@Transactional service"] --> TM["ContextSourceTransactionManager"]
     S --> LT["LdapTemplate"]
     LT --> PX["TransactionAwareContextSourceProxy"]
-    TM --> RAW["LdapContextSource gốc"]
+    TM --> RAW["Target LdapContextSource"]
     PX --> RAW
     RAW --> LDAP[("LDAP server")]
 ```
 
-| Bean | Phải nhận gì? | Vai trò |
+| Bean | What It Must Receive | Role |
 |---|---|---|
-| `rawLdapContextSource` | URL, base DN, bind DN, secret | Nguồn context thực. |
-| `transactionAwareContextSource` | **Cùng raw source** ở trên | Cấp proxy DirContext biết transaction. |
-| `ldapTxManager` | **Raw source**, không phải transaction-aware proxy | Bắt đầu, kết thúc và quản lý compensating transaction. |
-| `ldapTemplate` | **Transaction-aware proxy** | Mọi search/modify cần tham gia transaction đều qua đây. |
-| `MembershipService` | `LdapTemplate` đúng bean và transaction manager đúng tên | Điều phối nghiệp vụ. |
+| `rawLdapContextSource` | URL, base DN, bind DN, secret | Actual context source. |
+| `transactionAwareContextSource` | **Same raw source** above | Supplies transaction-aware proxy DirContext instances. |
+| `ldapTxManager` | **Raw source**, not the transaction-aware proxy | Starts, ends, and manages the compensating transaction. |
+| `ldapTemplate` | **Transaction-aware proxy** | All searches/modifies participating in the transaction go through here. |
+| `MembershipService` | The right `LdapTemplate` bean and transaction manager name | Business orchestration. |
 
-Cấu hình sai thường không gây lỗi ngay lúc khởi động: ứng dụng có thể vẫn search và modify thành công, nhưng khi bước 2 thất bại, bước 1 **không được bù trừ**.
+Misconfiguration usually does not fail at startup: the application may still search and modify fine, yet when step 2 fails, step 1 **is not compensated**.
 
-### 6.1. Properties cho môi trường ví dụ
+### 6.1. Properties for the Example Environment
 
 ```yaml
 app:
@@ -217,9 +217,9 @@ app:
     bind-password: ${LDAP_BIND_PASSWORD}
 ```
 
-Ví dụ dùng LDAPS để bảo vệ simple bind và dữ liệu directory. Truststore và xác minh chứng chỉ server phải cấu hình phù hợp tại JVM/LDAP client; chỉ dùng `ldaps://` mà tắt hostname validation vẫn không đáp ứng mục tiêu bảo mật. Mật khẩu bind đến từ môi trường quản lý secret, không được commit vào Git.
+The example uses LDAPS to protect simple bind and directory data. Truststore and server certificate verification must be properly configured on the JVM/LDAP client; simply using `ldaps://` while disabling hostname validation fails security goals. The bind password comes from a secret-management environment and must never be committed to Git.
 
-### 6.2. Java configuration minh họa với Spring LDAP 4.1+
+### 6.2. Illustrative Java Configuration with Spring LDAP 4.1+
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -274,21 +274,21 @@ public class LdapTransactionConfiguration {
     PlatformTransactionManager ldapTxManager(
             @Qualifier("rawLdapContextSource") ContextSource target) {
 
-        // Spring LDAP 4.1+: constructor nhận ContextSource đích.
+        // Spring LDAP 4.1+: constructor accepts the target ContextSource.
         return new ContextSourceTransactionManager(target);
     }
 }
 ```
 
-Điểm then chốt: **hai đường dẫn qua manager và template cùng gặp nhau ở một raw `ContextSource`**. Nếu `ldapTemplate` nhận source gốc trực tiếp hoặc manager nhận một source khác, các operation có thể không tham gia cùng cơ chế.
+Key point: **both paths—through the manager and through the template—converge on the same raw `ContextSource`**. If `ldapTemplate` receives the raw source directly or the manager receives a different source, operations will not participate in the same mechanism.
 
-**Lưu ý phiên bản:** constructor `ContextSourceTransactionManager(ContextSource)` xuất hiện ở Spring LDAP 4.1. Với phiên bản cũ hơn, API có thể dùng constructor không tham số và `setContextSource(target)`; setter này được đánh dấu deprecated ở các bản mới. Khi dùng Spring Boot, cũng cần kiểm tra auto-configuration, số lượng bean `ContextSource` và `LdapTemplate` để tránh tạo cấu hình song song không chủ ý.
+**Version note:** the `ContextSourceTransactionManager(ContextSource)` constructor was introduced in Spring LDAP 4.1. In older versions, the API uses the no-arg constructor and `setContextSource(target)`; that setter is marked deprecated in newer releases. With Spring Boot, also inspect auto-configuration and the number of `ContextSource` and `LdapTemplate` beans to avoid unintentionally creating parallel configurations.
 
-## 7. Cùng một transaction qua nhiều service/DAO method
+## 7. Same Transaction Across Multiple Service/DAO Methods
 
-Lý do quan trọng để **không tự giữ `DirContext` trong field của service** là: transaction-aware context có thể dùng chung qua các **component khác nhau**, miễn là chúng được thực thi trong **cùng transaction** và dùng **cùng source được bọc đúng**.
+An important reason **not to store `DirContext` in a service field** is that a transaction-aware context can be shared across **different components**, as long as they execute within the **same transaction** and use the **same properly wrapped source**.
 
-Giả sử ta tách việc tra cứu và cập nhật nhóm:
+Suppose we split group lookup and group updates:
 
 ```text
 MembershipTransferService.transfer(...)
@@ -297,7 +297,7 @@ MembershipTransferService.transfer(...)
     -> MembershipWriteDao.addMember(...)
 ```
 
-Cả hai DAO có thể inject **cùng một `LdapTemplate` bean**:
+Both DAOs can inject **the exact same `LdapTemplate` bean**:
 
 ```java
 import javax.naming.Name;
@@ -327,9 +327,9 @@ class GroupReadDao {
 }
 ```
 
-Ở đây mapper chỉ trả giá trị Boolean để xác định có entry group; trong code thật, có thể dùng `lookup` hoặc query chọn thuộc tính cụ thể để tránh tạo dữ liệu không cần thiết. Với base `OBJECT`, tối đa một entry khớp filter trên DN đã chọn.
+Here the mapper simply returns a Boolean to check whether the group entry exists; in production code, you can use `lookup` or select specific attributes to avoid unnecessary data retrieval. With `OBJECT` scope, at most one entry matches the filter at the chosen DN.
 
-DAO ghi thay đổi **một giá trị thành viên**:
+The write DAO modifies a **single member value**:
 
 ```java
 import javax.naming.Name;
@@ -376,7 +376,7 @@ class GroupWriteDao {
 }
 ```
 
-Service chịu trách nhiệm nghiệp vụ:
+The service coordinates the business workflow:
 
 ```java
 import javax.naming.Name;
@@ -419,47 +419,47 @@ public class MembershipTransferService {
 }
 ```
 
-Một luồng gọi từ **Spring bean khác** tới `transfer(...)` đi qua transaction interceptor:
+A call from **another Spring bean** into `transfer(...)` passes through the transaction interceptor:
 
-- Search, modify nguồn và modify đích được thực hiện trong một transaction scope.
-- `LdapTemplate` lấy các context thông qua proxy transaction-aware.
-- Cùng `DirContext` nền tảng được giữ cho các operation phù hợp; template không tự đóng thật giữa bước 1 và bước 2.
-- Nếu bước 2 ném một runtime exception ra khỏi service, manager cố gắng thực hiện thao tác bù trừ cho bước 1.
+- Search, source modify, and target modify execute within one transaction scope.
+- `LdapTemplate` obtains contexts via the transaction-aware proxy.
+- The same underlying `DirContext` is retained across qualifying operations; the template does not actually close it between step 1 and step 2.
+- If step 2 throws a runtime exception out of the service, the manager attempts to run the compensating action for step 1.
 
-**Giữ cùng context không tự sửa lỗi logic:** nếu nhóm `groupOfNames` chỉ có một `member`, xóa người cuối cùng thường bị schema từ chối. Nếu hai writer cùng thay đổi nhóm, vẫn có xung đột. Không dùng transaction làm lý do bỏ qua validation, quyền LDAP và test cạnh tranh.
+**Keeping the same context does not automatically fix logic errors:** if a `groupOfNames` group has only one `member`, removing the last member is usually rejected by the schema. If two writers modify the group simultaneously, conflicts still occur. Never use transactions as an excuse to skip validation, LDAP permissions, and concurrency tests.
 
-Nếu DN thành viên không còn nằm trong thuộc tính `member`, LDAP server có thể trả `noSuchAttribute` và Spring LDAP chuyển thành `NoSuchAttributeException`. Lỗi này không được che giấu thành thành công chỉ vì các lệnh chạy trong cùng context; cần định nghĩa rõ API đang yêu cầu thực hiện một thay đổi hay bảo đảm trạng thái mục tiêu.
+If the member DN is no longer in the `member` attribute, the LDAP server may return `noSuchAttribute` and Spring LDAP translates it to `NoSuchAttributeException`. Do not mask this error as success merely because the commands ran on the same context; clearly define whether your API requests a state transition or guarantees a target state.
 
-### 7.1. Đọc và ghi cùng một context có nghĩa “read-your-writes” tuyệt đối không?
+### 7.1. Does Reading and Writing on the Same Context Guarantee Absolute "Read-Your-Writes"?
 
-Không. Việc cùng `DirContext` giúp các lệnh của cùng client sử dụng tài nguyên nhất quán về mặt vòng đời và không vô tình đóng context. Nhưng kết quả đọc sau ghi vẫn phụ thuộc **directory server**, topology, referral, replica, cache và quyền của principal.
+No. Sharing a `DirContext` ensures that commands from the same client reuse resources with a consistent lifecycle and do not prematurely close the context. However, read-after-write visibility still depends on the **directory server**, topology, referrals, replicas, caches, and principal permissions.
 
-- Nếu cùng kết nối tới một LDAP node đã áp dụng Modify, search tiếp theo trên node đó thường có thể thấy trạng thái mới.
-- Nếu client bị referral/chuyển sang replica trễ hoặc hạ tầng có cache, không thể khẳng định “mọi nơi đã thấy”.
-- Có cùng context không cung cấp snapshot isolation hoặc khóa chống writer khác chen vào.
+- If connected to the same LDAP node that applied the Modify, a subsequent search on that node can usually see the new state.
+- If the client follows a referral or hits a lagging replica, or if infrastructure caches results, you cannot assert "visible everywhere."
+- Having the same context does not provide snapshot isolation or locks against concurrent writers.
 
-**Không nhầm context reuse với transaction isolation.**
+**Do not confuse context reuse with transaction isolation.**
 
-## 8. Những điều không giữ được cùng context
+## 8. What Breaks Sharing the Same Context
 
-| Cách thực hiện | Nguy cơ | Cách sửa |
+| Practice | Risk | Fix |
 |---|---|---|
-| `LdapTemplate` inject trực tiếp `rawLdapContextSource` | Operation bỏ qua proxy, không được theo dõi bù trừ | Inject `TransactionAwareContextSourceProxy` vào template. |
-| Manager dùng source A, template dùng proxy của source B | Transaction gắn với tài nguyên khác | Đảm bảo target là **cùng object `ContextSource` đã cấu hình**. |
-| Tự `new LdapContextSource()` trong DAO | Tạo factory riêng, không có binding transaction | Dùng Spring-managed bean được inject. |
-| Gọi trực tiếp JNDI `InitialDirContext` trong service | Không đi qua transaction-aware proxy | Đi qua `LdapTemplate` hoặc cơ chế Spring LDAP được hỗ trợ. |
-| Chạy phần hai bằng `@Async` hoặc `new Thread(...)` | Context transaction theo thread không tự truyền sang thread mới | Giữ các bước đồng bộ, hoặc tách thành workflow với trạng thái/compensation rõ ràng. |
-| `@Transactional` trên method tự gọi `this.method()` | Proxy không intercept lời gọi nội bộ | Đặt annotation trên entry point được gọi qua Spring proxy. |
-| `@Transactional` chọn nhầm `JpaTransactionManager` | Transaction SQL không quản lý LDAP `DirContext` | Chỉ rõ `transactionManager = "ldapTxManager"`. |
-| Mỗi DAO tự mở transaction riêng | Bước 1 có thể commit trước khi bước 2 chạy | Đặt transaction ở service boundary và để các thao tác tham gia. |
-| Dùng propagation `REQUIRES_NEW` ở bước hai | Bước hai có transaction riêng, không còn cùng scope | Dùng `REQUIRED` mặc định khi muốn một đơn vị công việc. |
-| Chuyển lời gọi sang process khác qua queue/HTTP | Không chia sẻ context trong process | Thiết kế saga/outbox và đối soát. |
+| `LdapTemplate` injects `rawLdapContextSource` directly | Operations bypass proxy and are not tracked for compensation | Inject `TransactionAwareContextSourceProxy` into the template. |
+| Manager uses source A, template uses proxy of source B | Transaction binds to a different resource | Ensure the target is the **exact same configured `ContextSource` object**. |
+| Calling `new LdapContextSource()` inside a DAO | Creates a separate factory with no transaction binding | Use the injected Spring-managed bean. |
+| Using JNDI `InitialDirContext` directly in a service | Bypasses the transaction-aware proxy | Go through `LdapTemplate` or supported Spring LDAP mechanisms. |
+| Running step 2 with `@Async` or `new Thread(...)` | Thread-bound transaction context does not propagate to new threads | Keep steps synchronous, or split into a workflow with explicit state/compensation. |
+| `@Transactional` on a method called via `this.method()` | Proxy does not intercept internal calls | Place the annotation on the entry point invoked via the Spring proxy. |
+| `@Transactional` selects `JpaTransactionManager` by mistake | SQL transaction does not manage LDAP `DirContext` | Specify `transactionManager = "ldapTxManager"`. |
+| Each DAO opens its own separate transaction | Step 1 can commit before step 2 runs | Place the transaction at the service boundary and let operations join it. |
+| Using `REQUIRES_NEW` propagation on step 2 | Step 2 gets a separate transaction and leaves the scope | Use default `REQUIRED` when a single unit of work is intended. |
+| Offloading calls to another process via queue/HTTP | In-process context cannot be shared | Design a saga/outbox and reconciliation. |
 
-Một application context có nhiều `LdapTemplate` không tự sai; điều quan trọng là **các template dùng đúng proxy cùng target `ContextSource`**, và các thao tác ở đúng transaction scope. Nếu có reader/writer account tách biệt, không nên mặc định một transaction manager và một context có thể gộp hai danh tính thành một đơn vị hoàn tác.
+Having multiple `LdapTemplate` beans in an application context is not inherently wrong; what matters is that **templates use the proper proxy wrapping the same target `ContextSource`**, and operations run within the right transaction scope. If separate reader/writer accounts exist, do not assume a single transaction manager and context can merge two distinct identities into one undo unit.
 
-### 8.1. @Async, thread-bound context và propagation
+### 8.1. @Async, Thread-Bound Context, and Propagation
 
-Spring transaction synchronization trong ứng dụng Java đồng bộ thông thường được liên kết với thread thực thi. Nếu `transfer(...)` gọi một công việc nền:
+Spring transaction synchronization in typical synchronous Java apps is bound to the executing thread. If `transfer(...)` dispatches background work:
 
 ```java
 @Transactional(transactionManager = "ldapTxManager")
@@ -467,24 +467,24 @@ public void transfer(...) {
     writer.removeMember(...);
 
     backgroundExecutor.execute(() -> {
-        writer.addMember(...); // thread khác
+        writer.addMember(...); // different thread
     });
 }
 ```
 
-Thao tác trong `backgroundExecutor` **không tự tham gia** transaction thread ban đầu. Thậm chí nó có thể chạy sau khi transaction ngoài kết thúc. Do đó không thể giả định cả hai lệnh dùng cùng context hoặc được rollback chung.
+The operation inside `backgroundExecutor` **does not automatically join** the original thread's transaction. It might even run after the outer transaction has finished. Consequently, you cannot assume both commands use the same context or roll back together.
 
-Khi cần xử lý bất đồng bộ, hãy tạo **workflow rõ bước**: ghi nhận intent, chạy từng bước có idempotency và có logic bù trừ/đối soát riêng. Không truyền `DirContext` thô giữa các thread.
+When asynchronous processing is needed, build an **explicit multi-step workflow**: persist intent, execute idempotent steps, and implement dedicated compensation/reconciliation logic. Never pass raw `DirContext` instances across threads.
 
-### 8.2. REQUIRED và REQUIRES_NEW
+### 8.2. REQUIRED vs. REQUIRES_NEW
 
-`Propagation.REQUIRED` (mặc định) cho phép method được gọi qua proxy **tham gia transaction hiện tại** nếu manager tương ứng đã có transaction. `REQUIRES_NEW` yêu cầu một transaction mới (và có thể suspend transaction cũ) theo ngữ nghĩa Spring.
+`Propagation.REQUIRED` (the default) lets a proxy-invoked method **join the existing transaction** if the corresponding manager already has one active. `REQUIRES_NEW` requests a new transaction (and may suspend the previous one) per Spring semantics.
 
-Tuy nhiên, khả năng suspend/nested cụ thể và việc duy trì tài nguyên của `ContextSourceTransactionManager` phải được xác minh trên phiên bản đang dùng. **Không dựa vào REQUIRES_NEW để vẫn có cùng `DirContext`**. Khi mục đích là một logical transaction cho tất cả các bước LDAP, cách rõ ràng nhất là một public service method có annotation, còn các DAO chỉ thực hiện thao tác.
+However, exact suspend/nested behavior and resource retention in `ContextSourceTransactionManager` must be verified against your specific version. **Do not rely on `REQUIRES_NEW` to still share the same `DirContext`**. When the goal is a single logical transaction for all LDAP steps, the cleanest design is one annotated public service method while DAOs simply execute operations.
 
-## 9. Tại sao không lưu DirContext vào singleton field?
+## 9. Why Not Store DirContext in a Singleton Field?
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
 @Service
@@ -497,95 +497,95 @@ class BadLdapService {
     }
 
     void change(...) {
-        // Mọi request/thread cùng sử dụng sharedContext.
+        // Every request/thread shares sharedContext.
     }
 }
 ```
 
-Hậu quả:
+Consequences:
 
-- `DirContext` được tạo **ngoài transaction** và không gắn đúng scope.
-- Có nguy cơ chia sẻ context qua nhiều request/thread; JNDI context không nên được xem là thread-safe nếu implementation không cam kết.
-- Context có thể hết hạn, bị server đóng hoặc mang trạng thái bind không đúng.
-- Không có lifecycle rõ, dễ leak resource hoặc đóng context quá sớm.
-- Không bảo đảm ghi nhận thay đổi phục vụ compensation.
+- `DirContext` is created **outside any transaction** and is not bound to any proper scope.
+- Risk of sharing a context across concurrent requests/threads; JNDI contexts must not be assumed thread-safe unless an implementation explicitly guarantees it.
+- The context can expire, be closed by the server, or carry stale bind state.
+- No clear lifecycle, leading to resource leaks or premature closure.
+- No guarantee that changes are recorded for compensation.
 
-Cách đúng: inject `LdapTemplate` hoặc `ContextSource` bean phù hợp, gọi qua API được hỗ trợ. Để transaction infrastructure quản lý việc lấy/giữ/trả context. **Không cache `DirContext` trong biến instance hoặc static** như một cách “tối ưu connection”.
+The right approach: inject the appropriate `LdapTemplate` or `ContextSource` bean and call through supported APIs. Let the transaction infrastructure manage acquiring, retaining, and releasing contexts. **Never cache `DirContext` in an instance or static field** as a "connection optimization."
 
-## 10. Close, pooling và context lifecycle
+## 10. Close, Pooling, and Context Lifecycle
 
-Spring LDAP và JNDI có thể dùng connection pooling. Nhưng **pooling** và **transaction-bound reuse** giải quyết hai vấn đề khác nhau:
+Spring LDAP and JNDI can use connection pooling. However, **pooling** and **transaction-bound reuse** solve two different problems:
 
-| Khả năng | Transaction-aware context | Connection pool |
+| Capability | Transaction-Aware Context | Connection Pool |
 |---|---|---|
-| Phạm vi chính | Một logical transaction | Nhiều lời gọi theo thời gian |
-| Mục đích | Giữ context và ghi nhận operation bù trừ | Giảm chi phí tạo kết nối mới |
-| Khi `close()` được gọi | Wrapper quản lý để không đóng thật giữa transaction | Thường trả tài nguyên về pool tùy implementation |
-| Có tạo rollback không? | Có cơ chế bù trừ khi cấu hình đúng | **Không** |
-| Có tạo ACID isolation không? | **Không** | **Không** |
-| Đảm bảo cùng bind identity? | Trong phạm vi source/strategy phù hợp | Phụ thuộc khóa phân vùng pool và cấu hình |
-| Có thay thế ACL/TLS? | **Không** | **Không** |
+| Primary scope | One logical transaction | Many calls over time |
+| Purpose | Retain context and record compensating operations | Reduce cost of opening new connections |
+| When `close()` is called | Wrapper prevents closing underlying context mid-transaction | Typically returns connection to pool depending on implementation |
+| Provides rollback? | Has compensating mechanism when configured properly | **No** |
+| Provides ACID isolation? | **No** | **No** |
+| Guarantees same bind identity? | Within matching source/strategy scope | Depends on pool partitioning key and config |
+| Replaces ACLs/TLS? | **No** | **No** |
 
-Ở cuối transaction, context thực được đóng hoặc trả về cơ chế quản lý tương ứng. Không được suy ra `close()` nhất định đóng socket vật lý trong mọi cấu hình; pool có thể tái sử dụng socket cho transaction khác.
+At the end of the transaction, the actual context is closed or returned to its pool/manager. Do not assume `close()` always closes the physical socket in every configuration; a pool can reuse the socket for another transaction.
 
-**Không cố tình giữ transaction lâu để “tiết kiệm connection”.** Giữ transaction trong thời gian chờ API từ xa, xử lý CPU dài hoặc đợi thao tác người dùng sẽ chiếm tài nguyên và tăng cửa sổ race, giảm tính ổn định.
+**Never intentionally hold transactions open long to "save connections."** Keeping a transaction active while waiting on remote HTTP APIs, heavy CPU work, or user input ties up resources, widens race windows, and reduces stability.
 
-### 10.1. Tương tác với read-only context
+### 10.1. Interaction with Read-Only Contexts
 
-`ContextSource` thường có `getReadOnlyContext()` và `getReadWriteContext()`. Các phương thức này biểu đạt cách lấy context phục vụ thao tác đọc/ghi, nhưng **không phải hai vai trò ACL tự áp đặt**.
+`ContextSource` usually provides `getReadOnlyContext()` and `getReadWriteContext()`. These methods express acquiring contexts for read vs. write operations, **not two self-enforced ACL roles**.
 
-Trong `AbstractContextSource`, nếu không cấu hình đặc biệt, context đọc và context ghi có thể cùng dùng account đã cấu hình. Spring LDAP transaction-aware infrastructure bảo đảm tái sử dụng context trong phạm vi phù hợp; nhưng không được suy ra nó có thể **trộn tùy tiện hai danh tính LDAP khác nhau**.
+In `AbstractContextSource`, without special configuration, read and write contexts may use the same configured account. Spring LDAP's transaction-aware infrastructure ensures context reuse within an appropriate scope; however, do not assume it can **arbitrarily merge two different LDAP identities**.
 
-Tài liệu Spring LDAP lưu ý cấu hình `anonymousReadOnly=true` không thích hợp với compensating transaction support trong trường hợp được mô tả, vì luồng context đọc vô danh và ghi đã xác thực không đồng nhất. Khi áp dụng bù trừ, thường nên dùng **một bind identity đã xác thực**, đủ quyền đọc trạng thái cần ghi nhận và thực hiện cả sửa đổi lẫn bù trừ.
+Spring LDAP documentation notes that `anonymousReadOnly=true` is incompatible with compensating transaction support in the documented setup, because anonymous read contexts and authenticated write contexts do not align. When applying compensation, typically use **a single authenticated bind identity** with sufficient permissions to read state for recording and to execute both modifications and compensations.
 
-Nếu nghiệp vụ bắt buộc tách reader/writer principal, hãy đánh giá giải pháp phù hợp thay vì kết hợp anonymous read trong cùng transaction rồi giả định các context đều giống nhau.
+If business rules strictly require separate reader/writer principals, evaluate an appropriate solution instead of mixing anonymous reads inside the same transaction and assuming all contexts are identical.
 
-## 11. Đường đọc repository có tự tham gia transaction không?
+## 11. Do Repository Reads Automatically Join the Transaction?
 
-Spring Data LDAP repository xây trên Spring LDAP và ODM. Khi repository được cấu hình dùng `LdapTemplate`/`ContextSource` phù hợp, các thao tác của nó có thể cùng khai thác hạ tầng transaction-aware. Nhưng trong ứng dụng Spring Boot có nhiều bean, **không nên chỉ suy từ tên interface repository rằng nó dùng đúng context source**.
+Spring Data LDAP repositories are built on Spring LDAP and ODM. When a repository is configured to use the proper `LdapTemplate`/`ContextSource`, its operations can leverage the same transaction-aware infrastructure. However, in a Spring Boot app with multiple beans, **never infer solely from the repository interface name that it uses the right context source**.
 
-Những điều cần kiểm tra:
+Things to check:
 
-1. Repository đang được tạo bởi configuration nào, thực sự sử dụng `LdapTemplate` và `ContextSource` nào?
-2. Có `@Primary` hoặc bean auto-configuration khiến Spring chọn nhầm raw source không?
-3. Có code sử dụng `new LdapTemplate(rawSource)` ngay trong service không?
-4. Có method tự gọi, chạy bất đồng bộ hoặc chuyển sang transaction manager khác không?
-5. Nếu code query qua repository rồi modify qua template, hai đường có gắn với **cùng transaction-aware source** hay không?
+1. Which configuration creates the repository, and which `LdapTemplate` and `ContextSource` does it actually use?
+2. Is there a `@Primary` or auto-configured bean causing Spring to pick the raw source by mistake?
+3. Is any code calling `new LdapTemplate(rawSource)` inside a service?
+4. Is there self-invocation, async execution, or switching to another transaction manager?
+5. If code queries via a repository and modifies via a template, are both paths wired to the **same transaction-aware source**?
 
-Với bài tập minh họa cơ chế, dùng **cùng một `LdapTemplate` bean** cho hai DAO sẽ dễ kiểm chứng. Khi chuyển sang mô hình repository + template, hãy bổ sung integration test cho wiring thật, tránh cảm giác an toàn giả khi chỉ thấy `@Transactional` ở service.
+In an exercise demonstrating the mechanism, using the **same `LdapTemplate` bean** across two DAOs makes verification straightforward. When moving to a repository + template model, add integration tests for real bean wiring to avoid a false sense of security from merely seeing `@Transactional` on the service.
 
-## 12. Phân biệt cùng context, cùng kết nối và cùng transaction
+## 12. Distinguishing Same Context, Same Connection, and Same Transaction
 
-Các câu sau có ý nghĩa khác nhau:
+The following statements mean different things:
 
-| Phát biểu | Kết luận chính xác |
+| Statement | Accurate Conclusion |
 |---|---|
-| “Hai DAO inject cùng `LdapTemplate`.” | Cùng template bean, **chưa chứng minh** đang ở trong transaction. |
-| “Cùng dùng `LdapContextSource` gốc.” | Có cùng cấu hình nguồn, **chưa chứng minh** cùng `DirContext`. |
-| “Hai thao tác đi qua `TransactionAwareContextSourceProxy` trong cùng LDAP transaction.” | Đây là điều kiện nền tảng để Spring LDAP **giữ cùng context** và ghi nhận bù trừ. |
-| “Hai thao tác dùng cùng TCP socket.” | Không đủ để kết luận có compensating transaction; pooling cũng dùng lại socket. |
-| “Hai thao tác có `@Transactional`.” | Chưa đủ; phải cùng manager, proxy, thread/scope và wiring. |
-| “Hai Modify diễn ra tuần tự trên cùng context.” | Không tạo server-side atomicity cho hai request. |
-| “Rollback được gọi.” | Không bảo đảm server phục hồi nếu compensation thất bại. |
-| “Search sau modify trả dữ liệu mới.” | Không bảo đảm toàn hệ thống đã thấy dữ liệu: cache/replica có thể trễ. |
+| "Two DAOs inject the same `LdapTemplate`." | Same template bean; **does not prove** they are inside a transaction. |
+| "Both use the target `LdapContextSource`." | Same source configuration; **does not prove** the same `DirContext`. |
+| "Two operations go through `TransactionAwareContextSourceProxy` in the same LDAP transaction." | This is the foundational condition for Spring LDAP to **keep the same context** and record compensation. |
+| "Two operations use the same TCP socket." | Insufficient to conclude there is a compensating transaction; pooling reuses sockets too. |
+| "Two operations have `@Transactional`." | Insufficient; requires the right manager, proxy, thread/scope, and wiring. |
+| "Two Modifies run sequentially on the same context." | Does not create server-side atomicity across two requests. |
+| "Rollback was called." | Does not guarantee server restoration if compensation fails. |
+| "Search after modify returns new data." | Does not guarantee the whole system sees it: caches/replicas may lag. |
 
-**Tính liên tục của `DirContext` là một điều kiện triển khai có ích, không phải định nghĩa của tính nhất quán toàn hệ thống.**
+**`DirContext` continuity is a helpful implementation condition, not a definition of system-wide consistency.**
 
-## 13. Kiểm thử tích hợp: chứng minh luồng cùng transaction và bù trừ
+## 13. Integration Testing: Proving Same-Transaction Flow and Compensation
 
-### 13.1. Vì sao mock không đủ?
+### 13.1. Why Mocks Are Not Enough
 
-Unit test có thể mock `GroupWriteDao` và assert `transfer(...)` gọi đúng hai thao tác. Nhưng nó không chứng minh:
+A unit test can mock `GroupWriteDao` and assert that `transfer(...)` invokes two operations. However, it cannot prove:
 
-- Service method thực sự đi qua Spring transaction proxy.
-- `ContextSourceTransactionManager` dùng cùng target với `TransactionAwareContextSourceProxy`.
-- `LdapTemplate` không bypass proxy.
-- LDAP server đã xử lý request nào.
-- Context được giữ tới cuối transaction và một rollback thực sự phục hồi trạng thái.
+- The service method actually went through the Spring transaction proxy.
+- `ContextSourceTransactionManager` uses the same target as `TransactionAwareContextSourceProxy`.
+- `LdapTemplate` did not bypass the proxy.
+- Which requests the LDAP server actually processed.
+- That the context was retained until transaction end and rollback genuinely restored state.
 
-Muốn kiểm chứng, dùng **LDAP directory thử nghiệm** (embedded/container), bật đúng cấu hình và tạo tình huống lỗi có kiểm soát sau khi bước đầu đã thành công.
+To verify, use a **test LDAP directory** (embedded/containerized), enable the real configuration, and trigger a controlled error after the first step succeeds.
 
-### 13.2. Fixture LDAP tối thiểu
+### 13.2. Minimal LDAP Fixture
 
 ```ldif
 dn: dc=example,dc=org
@@ -635,13 +635,13 @@ cn: release-approvers
 member: uid=minh,ou=people,dc=example,dc=org
 ```
 
-Tài khoản bind của test cần quyền đọc và sửa `member` trên hai nhóm. Dùng CA và credential dành riêng cho test nếu kết nối qua LDAPS. Đừng nạp lại base entry khi test server đã tạo nó sẵn.
+The test bind account needs permission to read and modify `member` on both groups. Use test-specific CAs and credentials if connecting over LDAPS. Do not reload the base entry if the test server already created it.
 
-### 13.3. Test kết quả bù trừ sau bước thứ nhất
+### 13.3. Testing Compensation Outcome After the First Step
 
-Để tạo lỗi sau thao tác xóa, gọi service với **nhóm đích không tồn tại**. Tuy nhiên service mẫu ở mục 7 kiểm tra trước cả hai nhóm, nên nó sẽ dừng **trước khi xóa**. Để kiểm thử compensation thực sự, cần một test-only failure point **sau thao tác thứ nhất** hoặc một phiên bản test của workflow không prevalidate đích.
+To trigger an error after the remove operation, you could call the service with a **missing target group**. However, the sample service in Section 7 pre-validates both groups, so it will stop **before removing**. To truly test compensation, you need a test-only failure point **after the first operation** or a test variant of the workflow without target pre-validation.
 
-Ví dụ service bổ sung cho test:
+Additional service example for testing:
 
 ```java
 import javax.naming.Name;
@@ -664,7 +664,7 @@ class MembershipFailureProbe {
 
         writer.removeMember(sourceGroup, memberFullDn);
 
-        // Lỗi có chủ đích SAU khi LDAP MODIFY đã thành công.
+        // Intentional error AFTER LDAP MODIFY succeeded.
         throw new IllegalStateException(
             "Intentional failure for compensation test"
         );
@@ -672,9 +672,9 @@ class MembershipFailureProbe {
 }
 ```
 
-Mã này chỉ dành cho **test**; không đưa endpoint tùy ý kích hoạt nó vào production.
+This code is strictly for **testing**; never expose an endpoint allowing arbitrary triggers in production.
 
-Với JUnit 5/Spring Boot:
+With JUnit 5/Spring Boot:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -747,52 +747,52 @@ class LdapSameContextIT {
             probe.removeThenFail(source, lan)
         ).isInstanceOf(IllegalStateException.class);
 
-        // Transaction đã kết thúc: directory phải cho thấy Lan
-        // được khôi phục nếu compensation hoạt động đúng.
+        // Transaction finished: directory should show Lan
+        // restored if compensation works properly.
         assertThat(members(source)).contains(lan.toString());
     }
 }
 ```
 
-**Điều test chứng minh:** trong môi trường directory và kết nối ổn định, thay đổi do một transaction-aware template thực hiện đã được ghi nhận, và rollback bù trừ có hiệu lực sau khi method ngoài kết thúc.
+**What this test proves:** given a stable test directory and connection, the change executed by a transaction-aware template was recorded, and compensating rollback took effect after the outer method exited.
 
-**Điều test chưa chứng minh:** rằng mọi object wrapper trả về đều `==` nhau hoặc chỉ có đúng một socket TCP trong hệ thống. Nếu yêu cầu kiểm định riêng tính reuse ở tầng `DirContext`, phải bổ sung instrumentation ở **target context source** hoặc test tương tác nội bộ tương ứng, không chỉ dùng bài test rollback.
+**What this test does not prove:** that every returned wrapper object is `==` identical or that only one TCP socket exists in the system. If you need to verify reuse specifically at the `DirContext` layer, add instrumentation on the **target context source** or corresponding internal interaction tests rather than relying solely on the rollback test.
 
-### 13.4. Quan sát lifecycle context bằng instrumentation
+### 13.4. Observing Context Lifecycle with Instrumentation
 
-Đối với bài kiểm thử chuyên sâu, có thể bọc `ContextSource` gốc bằng một decorator chỉ trong profile test để **đếm lần tạo/cấp `DirContext` thực** và ghi nhận thời điểm `close`. Cả `ContextSourceTransactionManager` và `TransactionAwareContextSourceProxy` phải dùng **cùng decorator object** đó.
+For deeper testing, you can wrap the target `ContextSource` with a test-profile-only decorator to **count real `DirContext` creations/acquisitions** and log `close` timestamps. Both `ContextSourceTransactionManager` and `TransactionAwareContextSourceProxy` must use **that exact same decorator object**.
 
-Kịch bản cần quan sát:
+Scenario to observe:
 
-1. Trước method, kiểm tra số context hiện đang được giữ trong test.
-2. Gọi một service method `@Transactional` thực hiện nhiều `search`/`modifyAttributes` tuần tự.
-3. Kiểm tra số lần raw factory cấp context trong phần transaction, và thời điểm thực sự giải phóng.
-4. Xác nhận wrapper có thể được đóng theo từng operation nhưng raw context không bị đóng sớm.
-5. Sau khi transaction kết thúc, xác minh tài nguyên được giải phóng hoặc trả pool.
+1. Before the method, check how many contexts are currently held in the test.
+2. Call an `@Transactional` service method performing multiple sequential `search`/`modifyAttributes` calls.
+3. Inspect how many times the raw factory issues a context during the transaction, and when it is actually released.
+4. Confirm that the wrapper may be closed per operation while the raw context is not closed prematurely.
+5. After the transaction completes, verify the resource is released or returned to the pool.
 
-Do các phiên bản, chiến lược read/write và pool có thể khác nhau, **không hardcode số lượng TCP connection**. Nếu unit/integration test đo ở mức internal `DirContext`, kết luận nên giới hạn vào phiên bản và cấu hình được thử nghiệm.
+Because versions, read/write strategies, and pools differ, **never hardcode TCP connection counts**. If a unit/integration test measures internal `DirContext` behavior, keep conclusions scoped to the tested version and configuration.
 
-Có thể bổ sung theo dõi trạng thái transaction từ một Spring-managed helper bằng `TransactionSynchronizationManager.isActualTransactionActive()`, nhưng giá trị `true` **chỉ cho thấy transaction được đánh dấu active**; nó không tự chứng minh `LdapTemplate` đã dùng đúng proxy hoặc cùng context.
+You can additionally inspect transaction state from a Spring-managed helper via `TransactionSynchronizationManager.isActualTransactionActive()`, though `true` **only shows a transaction is marked active**; it does not by itself prove `LdapTemplate` used the right proxy or the same context.
 
-### 13.5. Ma trận test các lỗi cấu hình
+### 13.5. Configuration Error Test Matrix
 
-| Test | Bố trí | Kỳ vọng |
+| Test | Setup | Expectation |
 |---|---|---|
-| Transaction-aware đúng | Manager = raw, template = proxy(raw), service qua Spring AOP | Thao tác thành công; rollback bù trừ phục hồi khi lỗi giữa chừng. |
-| Template bypass proxy | Template = raw | Có thể search/modify nhưng **không được phép kết luận** rollback LDAP hoạt động. |
-| Sai transaction manager | `@Transactional` trỏ tới JDBC/JPA manager | Không có transaction LDAP mong muốn. |
-| Service self-invocation | Method có annotation bị gọi qua `this` | Transaction interceptor mặc định không chạy tại method đó. |
-| Hai DAO cùng template transaction-aware | Các lệnh đồng bộ trong một service method | Cùng cơ chế giữ context và ghi nhận modification. |
-| Thread khác cho bước 2 | `@Async`/executor | Không tự tham gia context của thread gốc. |
-| Hai source/identity khác nhau | Reader và writer dùng bean nguồn khác | Không giả định transaction manager gộp được cả hai. |
-| Lỗi LDAP sau bước 1 | Vi phạm ACL/schema hoặc lỗi test chủ động | Kiểm tra rollback và root cause thực tế. |
-| Network đứt khi rollback | Mô phỏng lỗi giao tiếp | Có thể không khôi phục được; đánh dấu outcome chưa rõ. |
+| Proper transaction-aware setup | Manager = raw, template = proxy(raw), service via Spring AOP | Operations succeed; compensating rollback restores state on mid-way failure. |
+| Template bypasses proxy | Template = raw | Can search/modify, but you **cannot conclude** LDAP rollback works. |
+| Wrong transaction manager | `@Transactional` points to JDBC/JPA manager | No desired LDAP transaction. |
+| Service self-invocation | Annotated method called via `this` | Default transaction interceptor does not run for that method. |
+| Two DAOs share transaction-aware template | Synchronous commands in one service method | Same context retention and modification recording mechanism. |
+| Different thread for step 2 | `@Async`/executor | Does not automatically join original thread's context. |
+| Two different sources/identities | Reader and writer use different source beans | Do not assume the transaction manager merges both. |
+| LDAP error after step 1 | ACL/schema violation or intentional test error | Inspect rollback and real root cause. |
+| Network drops during rollback | Simulate communication failure | Cannot guarantee restoration; mark outcome unknown. |
 
-**Không gắn `@Transactional` lên chính test method** khi mục tiêu là kiểm tra ranh giới transaction của service; test transaction bên ngoài có thể khiến thời điểm rollback/cleanup khác dự kiến. Không thử lỗi phá mạng hoặc credential sai trên production directory.
+**Do not put `@Transactional` on the test method itself** when the goal is verifying the service's transaction boundary; an outer test transaction can alter commit/rollback/cleanup timing. Never test network-disruption or invalid-credential failures against a production directory.
 
-## 14. Bù trừ không làm LDAP thành hệ thống ACID
+## 14. Compensation Does Not Turn LDAP into an ACID System
 
-Một transaction client-side có thể ghi nhận:
+A client-side transaction can record:
 
 ```text
 Before:
@@ -807,118 +807,118 @@ If second step fails:
   COMPENSATE by ADD member=Lan to developers
 ```
 
-Nhưng hai request diễn ra thật trên LDAP server, không phải trong vùng chưa commit của database. Writer khác có thể quan sát trạng thái giữa hai bước.
+However, both requests occur live on the LDAP server, not inside an uncommitted database buffer. Another writer can observe the state between the two steps.
 
-| Tính chất | Spring LDAP compensating transaction |
+| Property | Spring LDAP Compensating Transaction |
 |---|---|
-| Một context cho các operation cùng scope | **Có**, khi cấu hình transaction-aware đúng. |
-| Ghi nhận thao tác cần bù trừ | **Có** với các operation được hỗ trợ đi qua proxy. |
-| Atomicity nhiều request/entry tại server | **Không**. |
-| Isolation chống writer khác | **Không**. |
-| Snapshot dữ liệu cố định qua nhiều search | **Không** bảo đảm. |
-| Rollback chắc chắn khi mất mạng | **Không**. |
-| Transaction chung tự động với JDBC/JPA | **Không**; cần kiến trúc phối hợp riêng. |
-| Quyền ghi tự động được cấp cho account | **Không**; LDAP ACL vẫn quyết định. |
+| One context for operations in the same scope | **Yes**, when transaction-aware wiring is correct. |
+| Records operations needing compensation | **Yes**, for supported operations passing through the proxy. |
+| Multi-request/entry atomicity on the server | **No**. |
+| Isolation against other writers | **No**. |
+| Consistent data snapshot across multiple searches | **Not** guaranteed. |
+| Guaranteed rollback on network loss | **No**. |
+| Automatic shared transaction with JDBC/JPA | **No**; requires a dedicated coordination architecture. |
+| Automatic write permission granted to account | **No**; LDAP ACLs still govern access. |
 
-**Một context không có nghĩa một transaction server-side.** Tính nhất quán nghiệp vụ vẫn cần xử lý các invariant trên nhiều entry, tính idempotent, sự cố mạng, tác động từ writer khác và replication lag.
+**One context does not mean one server-side transaction.** Business consistency still requires addressing cross-entry invariants, idempotency, network failures, concurrent writers, and replication lag.
 
-### 14.1. Khi rollback không chắc thành công
+### 14.1. When Rollback Might Not Succeed
 
-Có hai loại “không biết kết quả”:
+There are two kinds of "unknown outcome":
 
-1. **Request chưa có response:** client không biết LDAP server đã thực hiện Modify hay chưa.
-2. **Compensation không có response:** client không biết yêu cầu ngược đã được thực hiện hay bị từ chối.
+1. **Forward request without response:** the client does not know whether the LDAP server executed the Modify.
+2. **Compensation without response:** the client does not know whether the undo request succeeded or was rejected.
 
-Nếu mạng đứt, đừng trả chắc chắn “đã rollback” chỉ vì transaction interceptor phát exception. Nên có log với request ID, trạng thái cần đối soát, quy tắc đọc lại directory từ node phù hợp và cảnh báo vận hành. Không retry vô hạn thao tác ghi khi chưa biết server đã chấp nhận request trước đó chưa.
+If the network drops, never blindly report "rolled back" merely because the transaction interceptor threw an exception. Log with a request ID, record reconciliation state, define rules to re-read the directory from an authoritative node, and alert operators. Never infinitely retry a write operation when you do not know whether the server already accepted the previous request.
 
-### 14.2. Cạnh tranh đồng thời và thay đổi chọn lọc
+### 14.2. Concurrent Contention and Selective Changes
 
-Nếu nhiều writer có thể thêm/xóa membership, dùng `DirContext.ADD_ATTRIBUTE` hoặc `REMOVE_ATTRIBUTE` cho **đúng một giá trị `member`** thường ít có nguy cơ lost update hơn thay toàn bộ tập giá trị bằng `REPLACE_ATTRIBUTE`.
+If multiple writers can add/remove memberships, using `DirContext.ADD_ATTRIBUTE` or `REMOVE_ATTRIBUTE` for **a single `member` value** generally carries less lost-update risk than replacing the entire set with `REPLACE_ATTRIBUTE`.
 
-Khi nghiệp vụ yêu cầu điều kiện chặt (ví dụ chỉ thêm khi nhóm vẫn active), có thể đánh giá **LDAP Assertion Control** (RFC 4528) nếu directory hỗ trợ. Đó là kiểm tra điều kiện ở server cho một operation, không phải thay thế việc giữ context và không biến hai entry thành transaction ACID.
+When business rules require strict preconditions (for example, adding only while a group remains active), evaluate **LDAP Assertion Control** (RFC 4528) if supported by the directory. That checks a server-side condition for a single operation—it does not replace context retention and does not turn two entries into an ACID transaction.
 
-## 15. Bảo mật và giới hạn vận hành
+## 15. Security and Operational Limits
 
-Một `DirContext` được giữ trong transaction cũng gắn với môi trường bảo mật/kết nối cụ thể; cần chú ý:
+A `DirContext` retained during a transaction is also tied to a specific security/connection context; keep in mind:
 
-- **Bind identity:** manager/template cần làm việc với đúng account, đủ quyền thực hiện thao tác và rollback. Quyền sửa có thể khác quyền đọc trạng thái cần ghi nhận.
-- **TLS:** dùng LDAPS hoặc StartTLS được cấu hình và xác minh chứng chỉ đúng; đừng tắt hostname verification.
-- **DN:** DN nhóm có thể tương đối với `ContextSource` base; giá trị `member` theo `groupOfNames` là DN đầy đủ. Dùng `LdapNameBuilder` thay vì ghép chuỗi RDN từ input.
-- **Schema:** `groupOfNames` thường yêu cầu tối thiểu một `member`; xóa người cuối có thể thất bại.
-- **Filter:** dùng `LdapQueryBuilder`/parameter escaping khi query dữ liệu động, không xây filter từ chuỗi input chưa được mã hóa.
-- **ACL ứng dụng:** người dùng API phải được phép quản trị nhóm; việc LDAP service account có quyền sửa chưa đủ.
-- **Thời lượng transaction:** không giữ context qua việc chờ HTTP API khác, chờ người dùng, tác vụ dài hoặc thread khác.
-- **Log:** không ghi mật khẩu, access token, private certificate, toàn bộ entry nhạy cảm hay thông tin nhận dạng không cần thiết.
-- **Pooling:** cấu hình pool phải tương thích với authentication/TLS và vòng đời transaction; đừng trộn connection của danh tính khác.
-- **Rủi ro triển khai:** Spring Boot có thể auto-create `LdapTemplate`/repository source; luôn test wiring thực tế chứ không tin tên bean.
+- **Bind identity:** manager and template must work with the right account, having enough permissions for both forward operations and rollback. Write permissions may differ from read permissions needed to record prior state.
+- **TLS:** use LDAPS or StartTLS properly configured with certificate verification; never disable hostname verification.
+- **DN:** group DNs may be relative to the `ContextSource` base; `member` values in `groupOfNames` are full DNs. Use `LdapNameBuilder` instead of concatenating RDN strings from user input.
+- **Schema:** `groupOfNames` typically requires at least one `member`; removing the last member can fail.
+- **Filters:** use `LdapQueryBuilder`/parameter escaping when querying dynamic data; never construct filters from unescaped input strings.
+- **Application ACLs:** API callers must be authorized to administer the group; having write access on the LDAP service account alone is insufficient.
+- **Transaction duration:** never hold a context open while waiting on external HTTP APIs, user actions, long jobs, or other threads.
+- **Logging:** never log passwords, access tokens, private certificates, full sensitive entries, or unnecessary identifying data.
+- **Pooling:** pool settings must align with authentication/TLS and transaction lifecycles; never mix connections across different identities.
+- **Deployment risks:** Spring Boot can auto-create `LdapTemplate`/repository sources; always test actual bean wiring rather than trusting bean names.
 
-Một ứng dụng quản lý nhóm thường có nhu cầu phân quyền cao. Dù context được dùng chung đúng cách, một lời gọi `modifyAttributes` vẫn có thể bị LDAP server trả mã `insufficientAccessRights (50)`, và lỗi đó cần được phân loại chính xác, không biến thành “không tìm thấy người”.
+A group management application typically has strict authorization needs. Even when the context is shared properly, a `modifyAttributes` call can still be rejected by the LDAP server with `insufficientAccessRights (50)`, and that error must be classified accurately rather than turned into "person not found."
 
-## 16. Bài tập thực hành
+## 16. Hands-On Exercises
 
-### Bài 1 – Phân biệt các lớp tài nguyên
+### Exercise 1 – Distinguish Resource Layers
 
-Giải thích sự khác nhau giữa `ContextSource`, `DirContext` và TCP/TLS session. Vì sao hai DAO cùng inject một `LdapTemplate` chưa đủ để khẳng định chúng đang dùng cùng transaction? Vì sao một connection pool có thể tái sử dụng socket mà vẫn không có rollback?
+Explain the differences between `ContextSource`, `DirContext`, and a TCP/TLS session. Why is two DAOs injecting the same `LdapTemplate` insufficient to prove they are in the same transaction? Why can a connection pool reuse sockets while still providing no rollback?
 
-### Bài 2 – Chọn wiring đúng
+### Exercise 2 – Choose the Right Wiring
 
-Xét hai cấu hình:
+Consider two configurations:
 
-- A: `ContextSourceTransactionManager(raw)` và `LdapTemplate(new TransactionAwareContextSourceProxy(raw))`.
-- B: `ContextSourceTransactionManager(rawA)` và `LdapTemplate(new TransactionAwareContextSourceProxy(rawB))`.
+- A: `ContextSourceTransactionManager(raw)` and `LdapTemplate(new TransactionAwareContextSourceProxy(raw))`.
+- B: `ContextSourceTransactionManager(rawA)` and `LdapTemplate(new TransactionAwareContextSourceProxy(rawB))`.
 
-Cấu hình nào giữ được cùng transaction-bound context theo thiết kế? Vì sao việc hai source có cùng URL và password không chứng minh chúng là cùng target resource?
+Which configuration preserves the same transaction-bound context by design? Why does having the same URL and password on two sources not prove they are the same target resource?
 
-### Bài 3 – Tìm lỗi lifecycle
+### Exercise 3 – Spot the Lifecycle Bug
 
-Một service constructor lấy `DirContext` qua `getReadWriteContext()` và lưu làm field dùng cho mọi request. Hãy liệt kê rủi ro về thread, thời hạn kết nối, transaction, resource leak và quyền. Chuyển thiết kế sang inject `LdapTemplate`.
+A service constructor calls `getReadWriteContext()` to grab a `DirContext` and stores it in a field used across all requests. List the risks regarding threads, connection expiration, transactions, resource leaks, and permissions. Refactor the design to inject `LdapTemplate`.
 
-### Bài 4 – Self-invocation và thread
+### Exercise 4 – Self-Invocation and Threads
 
-Method `transfer()` có `@Transactional`, nhưng được gọi từ method `run()` trong cùng class qua `this.transfer()`. Sau khi sửa thành gọi qua proxy, nhóm phát triển lại đưa bước thêm thành viên sang `@Async`. Hãy chỉ ra hai lý do độc lập làm mất transaction-bound context và cách tổ chức nghiệp vụ phù hợp.
+Method `transfer()` has `@Transactional`, but is called from `run()` in the same class via `this.transfer()`. After fixing it to go through the proxy, the development team moves the add-member step to `@Async`. Identify two independent reasons the transaction-bound context is lost and propose how to structure the business flow properly.
 
-### Bài 5 – Kiểm chứng compensation
+### Exercise 5 – Verify Compensation
 
-Trong directory test, tạo nhóm có Lan và Minh. Gọi một Spring-managed service method thực hiện `REMOVE_ATTRIBUTE(member=LanDN)` rồi cố ý ném `IllegalStateException`. Sau khi lời gọi kết thúc, xác nhận Lan vẫn trong nhóm. Giải thích tại sao bài test này chứng minh hiệu lực bù trừ nhưng chưa chứng minh mọi socket và object proxy đều đồng nhất.
+In a test directory, create a group containing Lan and Minh. Invoke a Spring-managed service method that runs `REMOVE_ATTRIBUTE(member=LanDN)` and then intentionally throws `IllegalStateException`. After the call ends, verify Lan is still in the group. Explain why this test proves compensation effectiveness but does not prove every socket and proxy object is identical.
 
-### Bài 6 – Phân biệt ACID và bảo đảm thực tế
+### Exercise 6 – Distinguish ACID and Real Guarantees
 
-Giả sử cả hai Modify request được gửi trên một `DirContext`. Trong lúc transaction chạy, client thứ hai xóa cùng một membership, rồi client đầu rollback. Những trạng thái nào có thể xảy ra? Vì sao giữ cùng context không tạo isolation và cần thêm chính sách giải quyết xung đột?
+Suppose both Modify requests are sent over one `DirContext`. While the transaction runs, a second client deletes the same membership, and then the first client rolls back. What states can occur? Why does keeping the same context not create isolation, and why is an additional conflict-resolution policy needed?
 
-### Bài 7 – Thiết kế kiểm thử instrumentation
+### Exercise 7 – Design an Instrumentation Test
 
-Mô tả cách tạo một test-only `ContextSource` decorator đếm raw `DirContext` acquisition và close. Hai bean nào phải dùng cùng decorator? Cần đo gì để khẳng định context không bị đóng giữa các operation, và tại sao không nên assert số lượng socket TCP bằng một hằng số?
+Describe how to create a test-only `ContextSource` decorator that counts raw `DirContext` acquisitions and closes. Which two beans must share this decorator? What must you measure to confirm the context is not closed between operations, and why should you not assert a constant TCP socket count?
 
-## 17. Checklist trước khi đưa vào production
+## 17. Pre-Production Checklist
 
-| Câu hỏi | Điều kiện cần xác nhận |
+| Question | Condition to Verify |
 |---|---|
-| Transaction được mở ở đâu? | Public service boundary, gọi qua Spring proxy. |
-| Manager nào được dùng? | `@Transactional(transactionManager="ldapTxManager")` trỏ đúng LDAP manager. |
-| Manager nhận source nào? | `ContextSource` đích gốc. |
-| Template nhận source nào? | `TransactionAwareContextSourceProxy` bọc **đúng** source của manager. |
-| Nhiều DAO có cùng scope? | Dùng template/source transaction-aware và thực thi đồng bộ trong cùng lời gọi. |
-| Có raw JNDI bypass không? | Không có code tự mở `InitialDirContext` cho các bước cần bù trừ. |
-| Có self-invocation hoặc async không? | Không ở các bước bắt buộc chung transaction. |
-| `close()` có bị gọi sai nơi không? | Template/proxy quản lý lifecycle, code không tự giữ context thô. |
-| Quyền và TLS đã đúng? | Account đủ quyền đọc/ghi/bù trừ; server certificate được xác minh. |
-| Đã kiểm thử rollback thực tế? | Có test lỗi giữa chừng và xác nhận trạng thái directory. |
-| Đã kiểm thử sự cố mạng/race? | Có runbook đối soát khi compensation không chắc thành công. |
-| Có nhầm transaction SQL với LDAP không? | Không; manager và workflow đa hệ thống được thiết kế rõ. |
+| Where is the transaction opened? | Public service boundary, invoked through the Spring proxy. |
+| Which manager is used? | `@Transactional(transactionManager="ldapTxManager")` points to the LDAP manager. |
+| Which source does the manager receive? | The target raw `ContextSource`. |
+| Which source does the template receive? | `TransactionAwareContextSourceProxy` wrapping the **exact** same source as the manager. |
+| Do multiple DAOs share the scope? | Use the transaction-aware template/source and execute synchronously within the same call. |
+| Is there any raw JNDI bypass? | No code manually opening `InitialDirContext` for steps needing compensation. |
+| Is there self-invocation or async? | None across steps that must share the transaction. |
+| Is `close()` called in the wrong place? | Template/proxy manages lifecycle; code does not hold raw contexts directly. |
+| Are permissions and TLS correct? | Account has read/write/compensation permissions; server certificate is verified. |
+| Was real rollback tested? | Tested mid-way errors and verified directory state. |
+| Were network/race failures tested? | Reconciliation runbook exists for when compensation cannot be confirmed. |
+| Are SQL and LDAP transactions confused? | No; managers and multi-system workflows are cleanly designed. |
 
-## 18. Kết luận và tài liệu tham khảo
+## 18. Conclusion and References
 
-Đối với Spring LDAP, **giữ cùng `DirContext` trong phạm vi một compensating transaction** là một cơ chế được framework hỗ trợ trực tiếp. Để sử dụng đúng, hãy đặt `@Transactional` tại service boundary, chọn `ContextSourceTransactionManager` cho **raw `ContextSource`**, cấu hình `LdapTemplate` qua **`TransactionAwareContextSourceProxy`** bọc chính source đó, và để Spring quản lý lifecycle. Các DAO dùng chung hạ tầng transaction-aware có thể thực hiện nhiều search/modify trong một logical transaction mà context thật không bị đóng giữa các bước.
+For Spring LDAP, **keeping the same `DirContext` within a compensating transaction scope** is a mechanism directly supported by the framework. To use it properly, place `@Transactional` at the service boundary, point `ContextSourceTransactionManager` at the **raw `ContextSource`**, configure `LdapTemplate` with **`TransactionAwareContextSourceProxy`** wrapping that exact source, and let Spring manage the lifecycle. DAOs sharing this transaction-aware infrastructure can run multiple searches/modifies inside one logical transaction without the real context closing between steps.
 
-Đừng nhầm **context reuse** với quyền LDAP, connection pooling, transaction isolation hoặc rollback ACID. Khi có lỗi mạng, writer khác, nhiều hệ thống hay nhiều thread, vẫn cần kiểm thử, xử lý xung đột và đối soát dữ liệu.
+Never confuse **context reuse** with LDAP permissions, connection pooling, transaction isolation, or ACID rollback. When network failures, other writers, multiple systems, or multiple threads are involved, testing, conflict handling, and data reconciliation remain essential.
 
-Tài liệu để đối chiếu theo phiên bản thư viện:
+References to cross-check by library version:
 
 - [Spring LDAP – Transaction Support](https://docs.spring.io/spring-ldap/reference/transaction-support.html)
 - [Spring LDAP – ContextSourceTransactionManager API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/transaction/compensating/manager/ContextSourceTransactionManager.html)
 - [Spring LDAP – TransactionAwareContextSourceProxy API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/transaction/compensating/manager/TransactionAwareContextSourceProxy.html)
 - [Spring LDAP – DirContextHolder API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/transaction/compensating/manager/DirContextHolder.html)
 - [Spring LDAP – LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html)
-- [Spring Framework – @Transactional và transaction proxy](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html)
+- [Spring Framework – @Transactional and transaction proxies](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html)
 - [RFC 4511 – LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511)
 - [RFC 4528 – LDAP Assertion Control](https://www.rfc-editor.org/rfc/rfc4528)

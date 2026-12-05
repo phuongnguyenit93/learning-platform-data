@@ -1,23 +1,23 @@
-# Đối chiếu ý nghĩa ExampleMatcher với hành vi của store
+# Comparing ExampleMatcher Semantics with Store Behavior
 
-Một `ExampleMatcher` có thể mô tả rất rõ yêu cầu “tên chứa An, bỏ qua hoa/thường”. Tuy nhiên, kết quả tìm kiếm còn phụ thuộc module Spring Data, ánh xạ của kiểu miền, phép so sánh của kho dữ liệu và dữ liệu thực tế. Cùng một cấu hình Java không phải là cam kết rằng mọi store sẽ tạo cùng truy vấn hoặc trả về cùng kết quả trong mọi môi trường.
+An `ExampleMatcher` can clearly describe a requirement like "name contains An, ignoring case." However, search results also depend on the Spring Data module, domain type mapping, data store comparison rules, and actual stored data. The same Java configuration is not a guarantee that every store will generate the same query or return the same results in every environment.
 
-Trong chương **Query by Example** của **SPRING_DATA_COMMONS**, bài học này hướng dẫn đối chiếu hai lớp: **ý nghĩa mà matcher diễn đạt** và **hành vi mà store thực thi**. Cách đối chiếu này giúp áp dụng các abstraction dùng chung của Spring Data đúng khả năng của từng loại kho dữ liệu, thay vì suy ra tính tương thích chỉ từ việc mã Java biên dịch thành công.
+In the **Query by Example** chapter of **SPRING_DATA_COMMONS**, this lesson guides comparing two layers: **the semantics expressed by the matcher** and **the behavior executed by the store**. This comparison helps apply shared Spring Data abstractions accurately to each data store's capabilities instead of inferring compatibility merely from Java code compiling cleanly.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt hợp đồng của API Commons với khả năng của module Spring Data cụ thể.
-- Giải thích khác biệt do collation, giá trị null, trường không tồn tại và ánh xạ dữ liệu.
-- Xác định bằng chứng cần thu thập khi kết quả QBE khác dự kiến.
-- Thiết kế kiểm thử tích hợp xác nhận hành vi tìm kiếm trên store đang dùng.
-- Quyết định khi nào tiếp tục dùng QBE và khi nào cần một cơ chế truy vấn khác.
+- Distinguish the Commons API contract from the capabilities of a specific Spring Data module.
+- Explain differences caused by collation, null values, missing fields, and data mapping.
+- Identify what evidence to gather when QBE results differ from expectations.
+- Design integration tests verifying search behavior against the store in use.
+- Decide when to continue using QBE and when another query mechanism is needed.
 
-## 1. Một truy vấn QBE đi qua những lớp nào?
+## 1. Which Layers Does a QBE Query Pass Through?
 
-Luồng xử lý có thể hình dung như sau:
+The processing flow can be pictured as follows:
 
 ~~~text
-Yêu cầu nghiệp vụ
+Business requirement
       |
       v
 Probe + ExampleMatcher
@@ -26,33 +26,33 @@ Probe + ExampleMatcher
 Example<T>
       |
       v
-Repository và module Spring Data của store
+Repository and the store's Spring Data module
       |
       v
-Truy vấn theo ánh xạ của kiểu miền
+Query per domain type mapping
       |
       v
-Store: dữ liệu, collation, chỉ mục, quy tắc null...
+Store: data, collation, indexes, null rules...
       |
       v
-Kết quả được ánh xạ về đối tượng
+Results mapped back to objects
 ~~~
 
-Mỗi lớp trả lời một câu hỏi khác nhau:
+Each layer answers a different question:
 
-| Lớp | Câu hỏi cần trả lời |
+| Layer | Question to Answer |
 |---|---|
-| Nghiệp vụ | Người dùng muốn “tìm giống” theo nghĩa nào? |
-| Probe | Những thuộc tính nào thực sự đang có giá trị mẫu? |
-| Matcher | Bỏ qua thuộc tính nào, kết hợp điều kiện ra sao, khớp chuỗi thế nào? |
-| Module Spring Data | Có hỗ trợ cấu hình đó không và chuyển nó thành truy vấn bằng cách nào? |
-| Ánh xạ | Đường dẫn Java tương ứng với cột, trường hoặc cấu trúc lưu trữ nào? |
-| Store | Phép so sánh, null, collation và chỉ mục hoạt động ra sao? |
-| Đọc kết quả | Dữ liệu nào được trả về và chuyển thành đối tượng thế nào? |
+| Business | In what sense does the user mean "search like"? |
+| Probe | Which properties actually hold sample values? |
+| Matcher | Which properties to ignore, how to combine conditions, how to match strings? |
+| Spring Data module | Does it support that configuration and how does it translate it into a query? |
+| Mapping | Which column, field, or storage structure corresponds to each Java path? |
+| Store | How do comparisons, nulls, collation, and indexes behave? |
+| Reading results | What data is returned and how is it mapped back to objects? |
 
-Không thể chỉ nhìn matcher để kết luận mọi hành vi phía dưới.
+You cannot look at the matcher alone to deduce every behavior underneath.
 
-Ví dụ:
+For example:
 
 ~~~java
 Customer probe = new Customer();
@@ -68,82 +68,82 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll()
 Example<Customer> example = Example.of(probe, matcher);
 ~~~
 
-Ý định là: xét thuộc tính `displayName`, tìm chuỗi chứa `"An"` và bỏ qua khác biệt hoa/thường. Matcher không trực tiếp chỉ định SQL, cú pháp truy vấn MongoDB, tên chỉ mục hay collation cụ thể.
+The intent is: evaluate `displayName`, find strings containing `"An"`, and ignore case differences. The matcher does not directly specify SQL, MongoDB query syntax, index names, or concrete collations.
 
-## 2. Commons cung cấp ngôn ngữ mô tả, module store cung cấp cách thực hiện
+## 2. Commons Provides the Descriptive Language; Store Modules Provide Execution
 
-`Example`, `ExampleMatcher` và `QueryByExampleExecutor` thuộc phần abstraction dùng chung. Chúng giúp ứng dụng mô tả probe và tiêu chí mà không cần tự viết toàn bộ câu truy vấn.
+`Example`, `ExampleMatcher`, and `QueryByExampleExecutor` belong to the shared abstraction layer. They help applications describe probes and criteria without writing every query manually.
 
-Tuy nhiên, hỗ trợ QBE không chỉ là vấn đề có interface:
+However, QBE support is not just a matter of having an interface:
 
-- Base repository phải cung cấp cách thực thi QBE phù hợp.
-- Kiểu miền phải được store ánh xạ hợp lệ.
-- Những lựa chọn matcher được sử dụng phải nằm trong khả năng của module.
-- Dữ liệu và cấu hình store phải đáp ứng chính sách so sánh mà ứng dụng cần.
+- The base repository must provide a suitable QBE execution implementation.
+- The domain type must be validly mapped by the store.
+- The matcher options used must fall within the module's capabilities.
+- Store data and configuration must satisfy the comparison policy the application requires.
 
-Ví dụ khai báo repository trong hai ứng dụng khác nhau:
+Example repository declarations across two different applications:
 
 ~~~java
-// Ứng dụng dùng Spring Data JPA
+// Application using Spring Data JPA
 public interface CustomerJpaRepository
         extends JpaRepository<CustomerEntity, Long> {
 }
 ~~~
 
 ~~~java
-// Ứng dụng dùng Spring Data MongoDB
+// Application using Spring Data MongoDB
 public interface CustomerMongoRepository
         extends MongoRepository<CustomerDocument, String> {
 }
 ~~~
 
-Hai kiểu miền có thể đại diện cùng khái niệm khách hàng nhưng khác cách ánh xạ và kiểu định danh. Không cần ép chúng thành một lớp chỉ để giữ mã QBE trông giống nhau.
+Both domain types may represent the same customer concept while differing in mapping and identifier type. There is no need to force them into one class just to make QBE code look identical.
 
-Điểm có thể dùng chung là chính sách tìm kiếm, chẳng hạn “tên theo tiền tố, email theo toàn bộ giá trị”. Việc chuyển chính sách đó thành một `Example` và repository phù hợp vẫn phải tôn trọng mô hình của mỗi ứng dụng.
+What can be shared is the search policy, such as "name by prefix, email by full value." Translating that policy into an appropriate `Example` and repository must still respect each application's model.
 
-### 2.1. Biên dịch thành công chưa chứng minh store hỗ trợ
+### 2.1. Successful Compilation Does Not Prove Store Support
 
-`ExampleMatcher.StringMatcher` có lựa chọn `REGEX`. Điều đó không có nghĩa mọi adapter đều thực hiện regex trong QBE.
+`ExampleMatcher.StringMatcher` has a `REGEX` option. That does not mean every adapter executes regex in QBE.
 
-Ví dụ:
+For example:
 
 ~~~java
 ExampleMatcher matcher = ExampleMatcher.matchingAll()
     .withStringMatcher(ExampleMatcher.StringMatcher.REGEX);
 ~~~
 
-Cấu hình Java trên có thể tạo được matcher. Nhưng khi thực thi:
+The Java code above builds a matcher cleanly. Yet at execution time:
 
-- QBE của Spring Data JPA không hỗ trợ `REGEX`.
-- Spring Data MongoDB có hỗ trợ khớp regex trong QBE.
-- Với module khác, phải kiểm tra tập khả năng của chính module đó.
+- Spring Data JPA QBE does not support `REGEX`.
+- Spring Data MongoDB supports regex matching in QBE.
+- For other modules, verify the capability set of that specific module.
 
-Không dựa vào giả định rằng lựa chọn không được hỗ trợ sẽ tự động chuyển thành `contains()` hoặc bị bỏ qua an toàn.
+Do not assume an unsupported option will automatically fall back to `contains()` or be safely ignored.
 
-## 3. Lập bảng đối chiếu trước khi kết luận có lỗi
+## 3. Build a Comparison Table Before Concluding There Is a Bug
 
-Một bảng đối chiếu hữu ích cần tách **ý định**, **cách triển khai** và **kết quả quan sát**.
+A useful comparison table separates **intent**, **implementation**, and **observed outcome**.
 
-| Cấu hình hoặc dữ liệu | Ý định ở mức QBE | Điểm cần đối chiếu với store |
+| Configuration or Data | QBE-Level Intent | What to Compare Against Store |
 |---|---|---|
-| `exact()` | Khớp toàn bộ giá trị chuỗi | Phép bằng có phân biệt hoa/thường, dấu, khoảng trắng cuối hay không? |
-| `startsWith()` | Khớp đầu chuỗi | Module dịch thế nào và chỉ mục có phù hợp không? |
-| `contains()` | Khớp chuỗi con | Có dùng LIKE, regex hoặc cơ chế khác; ký tự đặc biệt được xử lý ra sao? |
-| `ignoreCase()` | Yêu cầu bỏ qua hoa/thường | Store thực hiện bằng hàm, regex, collation hay cơ chế nào? |
-| `caseSensitive()` | Yêu cầu phân biệt hoa/thường | Phép so sánh thực tế có đáp ứng được yêu cầu đó không? |
-| Bỏ qua null | Không dùng giá trị null làm bộ lọc | Probe có thật sự null hay đang có giá trị mặc định? |
-| Bao gồm null | Dùng null trong ví dụ | Store phân biệt null với trường không tồn tại thế nào? |
-| `address.city` | Cấu hình thuộc tính lồng nhau | Đường dẫn có được ánh xạ, có được QBE hỗ trợ và có giá trị probe không? |
-| `matchingAll()` | Kết hợp điều kiện được chọn bằng AND | Những điều kiện nào thật sự được đưa vào truy vấn? |
-| `matchingAny()` | Kết hợp điều kiện được chọn bằng OR | Có điều kiện quá rộng khiến kết quả vượt dự kiến không? |
+| `exact()` | Match full string value | Does equality distinguish case, accents, or trailing spaces? |
+| `startsWith()` | Match string prefix | How does the module translate it and is there a suitable index? |
+| `contains()` | Match substring | Does it use LIKE, regex, or something else; how are special characters handled? |
+| `ignoreCase()` | Request ignoring case | Does the store implement this via functions, regex, collation, or another mechanism? |
+| `caseSensitive()` | Request case-sensitive match | Does the actual comparison satisfy that requirement? |
+| Ignore null | Do not use null values as filters | Is the probe actually null or holding a default value? |
+| Include null | Include nulls in the example | How does the store distinguish null from a missing field? |
+| `address.city` | Nested property config | Is the path mapped, QBE-supported, and populated on the probe? |
+| `matchingAll()` | Combine selected conditions with AND | Which conditions actually entered the query? |
+| `matchingAny()` | Combine selected conditions with OR | Is any condition overly broad causing extra results? |
 
-Bảng này không thay thế tài liệu của module. Nó giúp đặt đúng câu hỏi khi kiểm tra hành vi.
+This table does not replace module documentation. It helps ask the right questions when verifying behavior.
 
-## 4. Khớp chuỗi: cùng ý định, cách dịch khác nhau
+## 4. String Matching: Same Intent, Different Translations
 
-### 4.1. Ví dụ với tên khách hàng
+### 4.1. Example with Customer Name
 
-Giả sử probe chứa:
+Suppose the probe holds:
 
 ~~~java
 probe.setDisplayName("An");
@@ -156,31 +156,31 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll()
     );
 ~~~
 
-Trong một store quan hệ, ý định có thể được diễn đạt bằng phép so sánh tương tự:
+In a relational store, the intent might be expressed using a comparison similar to:
 
 ~~~sql
--- Minh họa ngữ nghĩa, không phải SQL được bảo đảm sinh ra.
+-- Semantic illustration, not guaranteed generated SQL.
 WHERE LOWER(display_name) LIKE LOWER(:prefix)
--- :prefix mang ý nghĩa mẫu bắt đầu bằng "An"
+-- :prefix carries the meaning of a pattern starting with "An"
 ~~~
 
-Trong một store tài liệu, ý định có thể được diễn đạt bằng mẫu regex có neo đầu chuỗi và tùy chọn bỏ qua hoa/thường.
+In a document store, the intent might be expressed using a start-anchored regex pattern with a case-insensitive flag.
 
-Hai cách có thể trả cùng kết quả với dữ liệu ASCII đơn giản, nhưng vẫn khác nhau ở:
+Both approaches may return the same results on simple ASCII data, yet still differ in:
 
-- Quy tắc hoa/thường cho Unicode.
-- Cách xử lý các ký tự đặc biệt.
-- Khả năng dùng chỉ mục.
-- Cách biểu diễn giá trị thiếu hoặc null.
-- Chi phí thực thi với tập dữ liệu lớn.
+- Unicode casing rules.
+- Handling of special characters.
+- Index usability.
+- Representation of missing or null values.
+- Execution cost on large datasets.
 
-Các ví dụ trên chỉ minh họa cách biểu đạt ý định. Muốn biết truy vấn chính xác, cần quan sát adapter và phiên bản đang chạy.
+The examples above only illustrate how intent is expressed. To know the exact query, observe the running adapter and version.
 
-### 4.2. DEFAULT không phải chính sách nghiệp vụ đầy đủ
+### 4.2. DEFAULT Is Not a Complete Business Policy
 
-Nếu không đặt kiểu khớp cụ thể, matcher có thể sử dụng hành vi mặc định của store. Không nên diễn giải `StringMatcher.DEFAULT` thành “mọi store chắc chắn dùng cùng một phép so sánh”.
+If no explicit match mode is set, the matcher may use the store's default behavior. Do not interpret `StringMatcher.DEFAULT` as "every store is guaranteed to use the exact same comparison."
 
-Nếu yêu cầu là tìm toàn bộ email, hãy mô tả rõ:
+If the requirement is matching the full email, state it explicitly:
 
 ~~~java
 .withMatcher(
@@ -189,7 +189,7 @@ Nếu yêu cầu là tìm toàn bộ email, hãy mô tả rõ:
 )
 ~~~
 
-Nếu yêu cầu là tìm tiền tố tên:
+If the requirement is matching a name prefix:
 
 ~~~java
 .withMatcher(
@@ -198,21 +198,21 @@ Nếu yêu cầu là tìm tiền tố tên:
 )
 ~~~
 
-Việc diễn đạt rõ không loại bỏ khác biệt của store, nhưng giảm sự mơ hồ khi đối chiếu.
+Explicit expression does not remove store differences, yet it reduces ambiguity during comparison.
 
-### 4.3. Probe chứa dữ liệu, không chứa cú pháp truy vấn
+### 4.3. Probes Hold Data, Not Query Syntax
 
-Với `contains()`, hãy đặt probe là `"An"`, không tự biến thành `"%An%"`.
+With `contains()`, set the probe to `"An"`; do not manually rewrite it as `"%An%"`.
 
-`"%"`, `"_"`, `"."` hay `"*"` có ý nghĩa khác nhau trong SQL LIKE và regex. Các module có thể xử lý ký tự đặc biệt để thực hiện kiểu khớp đã chọn. Không tự xem ký tự trong probe là toán tử truy vấn.
+`"%"`, `"_"`, `"."`, and `"*"` carry different meanings in SQL LIKE and regex. Modules may escape special characters to implement the chosen match mode. Do not treat characters in the probe as query operators on your own.
 
-Nếu chủ động dùng `REGEX` ở một store hỗ trợ, chuỗi mẫu có thể mang cú pháp regex thật. Khi đó, chính sách cho phép mẫu và chi phí truy vấn phải được xác định riêng; nó không tương đương một ô tìm kiếm chuỗi con thông thường.
+If you intentionally use `REGEX` on a supporting store, the sample string can carry genuine regex syntax. In that case, pattern allowlists and query cost must be governed separately; it is not equivalent to an ordinary substring search box.
 
-## 5. ignoreCase không bảo đảm mọi phép so sánh ngôn ngữ
+## 5. ignoreCase Does Not Guarantee Every Linguistic Comparison
 
-### 5.1. Hoa/thường và collation
+### 5.1. Letter Case and Collation
 
-Xét dữ liệu:
+Consider the data:
 
 ~~~text
 An
@@ -220,30 +220,30 @@ an
 AN
 ~~~
 
-`exact().ignoreCase()` diễn đạt ý định coi khác biệt hoa/thường là không quan trọng. Store có thể thực hiện yêu cầu qua biến đổi chữ, quy tắc so sánh hoặc mẫu truy vấn.
+`exact().ignoreCase()` expresses the intent to treat case differences as insignificant. The store may fulfill that request via case folding, comparison rules, or query patterns.
 
-Ngược lại, `exact().caseSensitive()` không tự thay collation của cột hoặc cơ sở dữ liệu. Nếu adapter tạo phép bằng và phép bằng đó đang dùng collation không phân biệt hoa/thường, kết quả có thể vẫn coi `"An"` và `"an"` là bằng nhau.
+Conversely, `exact().caseSensitive()` does not alter a column's or database's collation on its own. If the adapter emits an equality comparison and that comparison runs under a case-insensitive collation, results may still treat `"An"` and `"an"` as equal.
 
-Vì vậy, khi mã khách hàng bắt buộc phân biệt `"KH-001"` với `"kh-001"`, hợp đồng cần bao gồm cả cấu hình lưu trữ và phép so sánh thực tế. Chỉ nhìn lời gọi `caseSensitive()` là chưa đủ.
+Therefore, when customer codes strictly must distinguish `"KH-001"` from `"kh-001"`, the contract must cover both storage configuration and actual comparison semantics. Looking only at the `caseSensitive()` call is not enough.
 
-### 5.2. Không dấu và Unicode là các yêu cầu riêng
+### 5.2. Accent-Insensitivity and Unicode Are Separate Requirements
 
-Những cặp sau kiểm tra các vấn đề khác nhau:
+The following pairs test different concerns:
 
-| Cặp giá trị | Vấn đề cần kiểm tra |
+| Value Pair | Concern to Test |
 |---|---|
-| `An` và `an` | Hoa/thường |
-| `Da Nang` và `Đà Nẵng` | Dấu và cách so sánh ngôn ngữ |
-| Một chữ có dấu được mã hóa theo hai dạng Unicode | Chuẩn hóa biểu diễn |
-| `An` và `An ` | Khoảng trắng và quy tắc so sánh kiểu dữ liệu |
+| `An` and `an` | Letter case |
+| `Da Nang` and `Đà Nẵng` | Diacritics and linguistic comparison rules |
+| Same accented letter encoded in two Unicode forms | Representation normalization |
+| `An` and `An ` | Whitespace and data-type comparison rules |
 
-Không diễn giải `ignoreCase` thành chức năng bỏ dấu hoặc chuẩn hóa toàn bộ văn bản.
+Do not interpret `ignoreCase` as accent stripping or full-text normalization.
 
-Nếu sản phẩm cần tìm không dấu, hãy thiết kế rõ cách lưu và truy vấn, chẳng hạn một trường tìm kiếm đã chuẩn hóa. Trường đó phải được duy trì nhất quán khi tạo, cập nhật và chuyển đổi dữ liệu cũ.
+If the product needs accent-insensitive search, design storage and querying explicitly, such as a normalized search field. That field must be kept consistent across creation, updates, and legacy data migration.
 
-### 5.3. Lọc và sắp xếp là hai hợp đồng khác nhau
+### 5.3. Filtering and Sorting Are Two Separate Contracts
 
-Tìm bằng `ignoreCase()` không tự tạo cách sắp xếp không phân biệt hoa/thường.
+Searching with `ignoreCase()` does not automatically produce case-insensitive sorting.
 
 ~~~java
 repository.findAll(
@@ -252,13 +252,13 @@ repository.findAll(
 );
 ~~~
 
-Matcher xác định tập bản ghi được chọn. `Sort` mô tả thứ tự, còn store quyết định cách thực hiện so sánh thứ tự theo các khả năng và cấu hình của nó.
+The matcher determines the selected record set. `Sort` describes ordering, while the store decides how to compare for ordering based on its capabilities and configuration.
 
-Hai store có thể chọn cùng một tập khách hàng nhưng sắp xếp khác nhau. Khi kiểm thử matcher, nên so tập định danh; khi kiểm thử thứ tự, cần một kiểm tra riêng với quy tắc sắp xếp rõ ràng.
+Two stores may select the exact same set of customers yet sort them differently. When testing the matcher, compare identifier sets; when testing ordering, write a separate test with explicit sort rules.
 
-## 6. Null trong probe và null trong store không cùng một câu hỏi
+## 6. Null in the Probe vs. Null in the Store Are Different Questions
 
-### 6.1. Bỏ qua null là quyết định khi xây điều kiện
+### 6.1. Ignoring Null Is a Decision When Building Conditions
 
 ~~~java
 Customer probe = new Customer();
@@ -269,20 +269,20 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll()
     .withIgnoreNullValues();
 ~~~
 
-Ở đây, `email = null` có nghĩa không thêm bộ lọc email. Nó không có nghĩa truy vấn chỉ chọn bản ghi có email null.
+Here, `email = null` means do not add an email filter. It does not mean the query only selects records where email is null.
 
-Nếu mọi thuộc tính có ý nghĩa đều bị bỏ qua, probe có thể không còn điều kiện hữu hiệu. Khi đó truy vấn có thể chọn toàn bộ dữ liệu. Ứng dụng cần quy định có cho phép tìm không điều kiện hay phải yêu cầu ít nhất một tiêu chí.
+If every meaningful property is ignored, the probe may end up with no effective conditions. Then the query may select all data. The application must define whether unfiltered searches are allowed or whether at least one criterion is required.
 
-### 6.2. Bao gồm null cần hiểu mô hình lưu trữ
+### 6.2. Including Null Requires Understanding the Storage Model
 
 ~~~java
 ExampleMatcher matcher = ExampleMatcher.matchingAll()
     .withIncludeNullValues();
 ~~~
 
-Khi chọn bao gồm null, cần rà soát tất cả thuộc tính của probe, không chỉ trường mà người dùng đang quan tâm. Các trường chưa được đặt giá trị cũng có thể tham gia điều kiện.
+When choosing include-null, review every property on the probe, not just the field the user currently cares about. Unset fields can also enter the conditions.
 
-Trong cơ sở dữ liệu quan hệ, một cột có thể chứa SQL NULL. Trong kho tài liệu, có thể tồn tại hai trạng thái:
+In a relational database, a column can hold SQL NULL. In a document store, two states can exist:
 
 ~~~json
 { "customerKey": "C01", "email": null }
@@ -292,35 +292,35 @@ Trong cơ sở dữ liệu quan hệ, một cột có thể chứa SQL NULL. Tro
 { "customerKey": "C02" }
 ~~~
 
-Tài liệu thứ nhất có trường `email` với giá trị null; tài liệu thứ hai không có trường đó.
+The first document has the `email` field with value null; the second lacks that field altogether.
 
-Ở mức truy vấn MongoDB gốc, bộ lọc `{ "email": null }` có thể khớp cả hai trạng thái. Nhưng không vì thế mà kết luận mọi truy vấn QBE trên mọi store đều có đúng hành vi ấy. Cần xem module tạo bộ lọc gì và liệu matcher có đủ khả năng biểu đạt yêu cầu “có trường và giá trị là null” hay không.
+At the raw MongoDB query level, a filter `{ "email": null }` can match both states. Yet do not conclude from that alone that every QBE query on every store shares that exact behavior. Inspect what filter the module generates and whether the matcher can express "field exists and equals null."
 
-Nếu nghiệp vụ cần phân biệt null với không tồn tại, truy vấn chuyên biệt của store có thể phù hợp hơn QBE.
+If business logic must distinguish null from missing, a store-specific query may fit better than QBE.
 
-### 6.3. Primitive và constructor làm thay đổi probe
+### 6.3. Primitives and Constructors Alter the Probe
 
 ~~~java
 private boolean active;
 ~~~
 
-Một đối tượng mới có `active = false` nếu không được đặt lại. Đây là một giá trị có thể tham gia điều kiện, dù giao diện chưa chọn trạng thái nào.
+A new object has `active = false` if not reset. That is a value that can enter conditions even though the UI selected no status.
 
-Trong khi đó:
+Meanwhile:
 
 ~~~java
 private Boolean active;
 ~~~
 
-cho phép dùng `null` để biểu diễn không lọc, khi matcher bỏ qua null.
+allows using `null` to represent no filter when the matcher ignores null.
 
-Cũng phải kiểm tra constructor, giá trị khởi tạo của trường và đối tượng con được tạo tự động. Nếu constructor đặt `active = true`, việc không gọi setter không khiến trường này trở về null.
+Also check constructors, field initializers, and automatically instantiated child objects. If a constructor sets `active = true`, skipping the setter does not make that field return to null.
 
-Trước khi kết luận store diễn giải matcher sai, hãy quan sát probe thực tế mà repository nhận.
+Before concluding the store misinterprets the matcher, inspect the actual probe received by the repository.
 
-## 7. Ánh xạ và đường dẫn thuộc tính
+## 7. Mapping and Property Paths
 
-### 7.1. Dùng tên thuộc tính Java
+### 7.1. Use Java Property Names
 
 ~~~java
 .withMatcher(
@@ -329,13 +329,13 @@ Trước khi kết luận store diễn giải matcher sai, hãy quan sát probe 
 )
 ~~~
 
-`displayName` là đường dẫn trong mô hình Java, dù tên lưu trữ có thể là `display_name` hoặc một tên khác do ánh xạ quy định.
+`displayName` is the path in the Java model, even if the storage column is named `display_name` or something else specified by mapping.
 
-Module Spring Data sử dụng metadata để chuyển đường dẫn sang cấu trúc của store. Không thay tên thuộc tính bằng tên cột chỉ vì đã nhìn thấy tên cột trong log SQL.
+The Spring Data module uses metadata to translate the path to the store's structure. Do not replace the property name with a column name simply because you saw the column name in SQL logs.
 
-Tên đường dẫn dạng chuỗi cũng cần được xem lại khi đổi tên trường trong mô hình. Mã Java xung quanh vẫn có thể biên dịch trong khi cấu hình đường dẫn không còn hợp lệ.
+String path names must also be reviewed whenever renaming fields in the model. Surrounding Java code may still compile while path configurations have gone stale.
 
-### 7.2. Thuộc tính lồng nhau không bảo đảm truy vấn được mọi cấu trúc
+### 7.2. Nested Properties Do Not Guarantee Querying Every Structure
 
 ~~~java
 Address address = new Address();
@@ -352,26 +352,26 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll()
     );
 ~~~
 
-Cần kiểm tra:
+Check:
 
-1. `address.city` có phải đường dẫn hợp lệ của kiểu miền không?
-2. Probe có giá trị thành phố thật không?
-3. Store có hỗ trợ cách duyệt cấu trúc đó bằng QBE không?
-4. Cách ánh xạ đối tượng nhúng hoặc quan hệ có tạo đúng điều kiện dự kiến không?
+1. Is `address.city` a valid path on the domain type?
+2. Does the probe actually have a city value?
+3. Does the store support traversing that structure via QBE?
+4. Does the embedded-object or relationship mapping produce the expected condition?
 
-Một thuộc tính đơn lồng nhau không có cùng khả năng với collection hay map. Không suy từ ví dụ `address.city` rằng QBE sẽ diễn đạt được điều kiện “có ít nhất một phần tử orders thỏa cả hai điều kiện” trên mọi store.
+A single nested property does not share the same capabilities as a collection or map. Do not infer from the `address.city` example that QBE will express "there exists at least one element of orders matching both conditions" across every store.
 
-### 7.3. Kiểu dữ liệu và converter cũng tham gia hành vi
+### 7.3. Data Types and Converters Also Affect Behavior
 
-Hai trường có cùng tên Java chưa chắc có cùng biểu diễn lưu trữ. Ví dụ, một trạng thái enum có thể được lưu thành chuỗi, số hoặc giá trị đã chuyển đổi.
+Two fields with the same Java type name do not necessarily share the same storage representation. For example, an enum status might be persisted as a string, an integer, or a converted value.
 
-Với kiểu ngày giờ, số hoặc kiểu giá trị tùy biến, cần kiểm tra cả ánh xạ và converter. QBE chủ yếu dùng so sánh bằng cho các giá trị không phải chuỗi; một giá trị mẫu không tự diễn đạt khoảng thời gian, lớn hơn hoặc nhỏ hơn.
+For date/time, numeric, or custom value types, verify both mapping and converters. QBE mainly uses equality comparisons for non-string values; a single sample value does not automatically express a date range, greater-than, or less-than.
 
-Nếu yêu cầu là “tạo trong tháng này”, không đặt một ngày vào probe rồi kỳ vọng store suy ra cả khoảng ngày.
+If the requirement is "created this month," do not place a single date on the probe hoping the store infers the entire date range.
 
-## 8. Cấu hình chung và cấu hình từng thuộc tính
+## 8. Global Configuration and Per-Property Configuration
 
-Trước khi phân tích store, phải xác định matcher hiệu lực trên từng đường dẫn.
+Before analyzing the store, determine the effective matcher for each path.
 
 ~~~java
 ExampleMatcher matcher = ExampleMatcher.matchingAll()
@@ -388,36 +388,36 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll()
     );
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-| Thuộc tính | Kiểu khớp | Hoa/thường |
+| Property | Match Mode | Case Sensitivity |
 |---|---|---|
-| Chuỗi khác có giá trị trong probe | Chứa | Bỏ qua theo cấu hình chung |
-| `email` | Toàn bộ giá trị | Kế thừa bỏ qua hoa/thường |
-| `accountCode` | Toàn bộ giá trị | Yêu cầu phân biệt theo cấu hình riêng |
+| Other strings populated on probe | Contains | Ignored per global config |
+| `email` | Full value | Inherits ignore case |
+| `accountCode` | Full value | Case-sensitive per property config |
 
-Một cấu hình riêng chỉ ghi đè những lựa chọn mà nó thiết lập. Không nên đọc `withMatcher("email", exact())` thành “xóa toàn bộ cấu hình chung cho email”.
+A per-property configuration overrides only the options it explicitly sets. Do not read `withMatcher("email", exact())` as "clear all global configuration for email."
 
-Ngoài ra, `ExampleMatcher` là bất biến:
+In addition, `ExampleMatcher` is immutable:
 
 ~~~java
 ExampleMatcher matcher = ExampleMatcher.matchingAll();
 
-// Kết quả matcher mới bị bỏ đi.
+// Returned new matcher is discarded.
 matcher.withIgnoreCase();
 ~~~
 
-Cách đúng là giữ kết quả trả về:
+The correct way is keeping the return value:
 
 ~~~java
 matcher = matcher.withIgnoreCase();
 ~~~
 
-Những lỗi này nằm trước bước chuyển sang truy vấn store. Chúng không cần một lời giải thích bằng collation hay chỉ mục.
+These bugs happen before translating into a store query. They do not need an explanation involving collation or indexes.
 
-## 9. Một ví dụ hoàn chỉnh để đối chiếu
+## 9. A Complete Example for Comparison
 
-Giả định kiểu miền `Customer` có các thuộc tính `id`, `customerKey`, `displayName`, `email`, `accountCode`, `active` và getter/setter. `active` dùng `Boolean`; các bộ lọc chưa được chọn được để null.
+Assume the `Customer` domain type has properties `id`, `customerKey`, `displayName`, `email`, `accountCode`, `active`, plus getters/setters. `active` uses `Boolean`; unselected filters are left null.
 
 ~~~java
 import org.springframework.data.domain.Example;
@@ -466,15 +466,15 @@ public final class CustomerSearchExamples {
 }
 ~~~
 
-Ví dụ này quyết định rõ ba việc:
+This example makes three explicit decisions:
 
-- Chuẩn hóa đầu vào trước khi tạo điều kiện.
-- Chỉ dùng các thuộc tính được phép làm bộ lọc.
-- Cấu hình kiểu khớp riêng cho tên và email.
+- Normalize inputs before building conditions.
+- Use only permitted properties as filters.
+- Configure distinct matching modes for name and email.
 
-Hàm `trimToNull` ở đây dùng `trim()`, không phải giải pháp chuẩn hóa toàn bộ khoảng trắng Unicode. Hãy thay đổi chính sách đó nếu miền dữ liệu cần.
+The `trimToNull` helper here uses `trim()`, not a full Unicode whitespace normalizer. Adjust that policy if the data domain requires it.
 
-Lời gọi:
+The call:
 
 ~~~java
 Example<Customer> example = CustomerSearchExamples.create(
@@ -484,36 +484,36 @@ Example<Customer> example = CustomerSearchExamples.create(
 );
 ~~~
 
-được diễn giải ở mức nghiệp vụ là:
+is interpreted at the business level as:
 
 ~~~text
-displayName bắt đầu bằng "an", bỏ qua hoa/thường
-AND email bằng "AN@EXAMPLE.COM", bỏ qua hoa/thường
+displayName starts with "an", ignoring case
+AND email equals "AN@EXAMPLE.COM", ignoring case
 AND active = true
 ~~~
 
-Không có điều kiện theo `id`, `customerKey` hoặc `accountCode`.
+There are no conditions on `id`, `customerKey`, or `accountCode`.
 
-Nếu kết quả sai, có thể lần lượt kiểm tra từng thành phần trên. Việc dùng một probe nhỏ giúp truy ra nguyên nhân dễ hơn so với dùng trực tiếp đối tượng nhận từ toàn bộ biểu mẫu.
+If results are wrong, you can inspect each component above in sequence. Using a minimal probe makes tracing the root cause much easier than passing an object populated from the entire form directly.
 
-## 10. Kiểm chứng hành vi trên store thực
+## 10. Verifying Behavior Against a Real Store
 
-### 10.1. Tách kiểm tra cấu hình và kiểm tra thực thi
+### 10.1. Separate Configuration Checks from Execution Checks
 
-Có hai câu hỏi khác nhau:
+There are two distinct questions:
 
-| Câu hỏi | Loại kiểm tra phù hợp |
+| Question | Appropriate Test Type |
 |---|---|
-| Hàm tạo Example có giữ đúng probe và matcher không? | Kiểm tra mã xây điều kiện |
-| Store có thực hiện đúng yêu cầu tìm kiếm không? | Kiểm thử tích hợp với repository và store thật |
+| Does the Example factory preserve the right probe and matcher? | Condition-builder unit check |
+| Does the store execute the search requirement accurately? | Integration test with repository and real store |
 
-Một mock repository chỉ trả về danh sách đã định sẵn không chứng minh `ignoreCase()` hay `contains()` được store hỗ trợ đúng. Nó chỉ giúp kiểm tra sự tương tác hoặc logic xung quanh lời gọi.
+A mock repository returning a hardcoded list does not prove `ignoreCase()` or `contains()` is properly supported by the store. It only checks interactions or surrounding logic.
 
-Khi thay store hoặc thay phiên bản module, những kiểm tra đi qua adapter và kho dữ liệu mới cung cấp bằng chứng về hành vi truy vấn.
+When changing stores or upgrading module versions, only tests running through the adapter and data store provide evidence of query behavior.
 
-### 10.2. Bộ dữ liệu nhỏ nhưng phân biệt được các giả thuyết
+### 10.2. Small Dataset That Distinguishes Hypotheses
 
-Dùng một bộ dữ liệu có cả bản ghi phải khớp và phải bị loại:
+Use a dataset containing both records that must match and records that must be excluded:
 
 | customerKey | displayName | email | active |
 |---|---|---|---|
@@ -523,22 +523,22 @@ Dùng một bộ dữ liệu có cả bản ghi phải khớp và phải bị lo
 | `C04` | `Anh` | `anh@example.com` | `true` |
 | `C05` | `Binh` | `binh@example.com` | `true` |
 
-Giả sử store hỗ trợ các kiểu khớp đang xét và thực hiện bỏ qua hoa/thường theo cách thông thường với các chuỗi ASCII này:
+Assume the store supports the match modes under test and performs standard case-insensitive matching for these ASCII strings:
 
-| Probe và matcher | Tập khóa kỳ vọng |
+| Probe and Matcher | Expected Key Set |
 |---|---|
-| Tên `an`, `startsWith().ignoreCase()` | `C01, C02, C04` |
-| Tên `an`, `contains().ignoreCase()` | `C01, C02, C03, C04` |
-| Tên `an`, `exact().ignoreCase()` | `C01, C02` |
+| Name `an`, `startsWith().ignoreCase()` | `C01, C02, C04` |
+| Name `an`, `contains().ignoreCase()` | `C01, C02, C03, C04` |
+| Name `an`, `exact().ignoreCase()` | `C01, C02` |
 | Email `AN@EXAMPLE.COM`, `exact().ignoreCase()` | `C01` |
-| Chỉ `active = false` | `C02` |
-| Tên theo tiền tố `an` AND `active = true` | `C01, C04` |
+| Only `active = false` | `C02` |
+| Prefix name `an` AND `active = true` | `C01, C04` |
 
-Sự có mặt của `C03` giúp phân biệt tiền tố với chuỗi con. Sự có mặt của `C05` giúp phát hiện truy vấn vô tình không còn lọc theo tên.
+Having `C03` distinguishes prefix matching from substring matching. Having `C05` catches queries that accidentally stop filtering by name.
 
-### 10.3. Ví dụ kiểm tra kết quả không phụ thuộc thứ tự
+### 10.3. Example Order-Independent Result Assertion
 
-Đoạn minh họa sau giả định `repository` thực thi `QueryByExampleExecutor<Customer>`, dữ liệu trên đã được nạp và bài kiểm thử có thư viện JUnit Jupiter:
+The snippet below assumes `repository` implements `QueryByExampleExecutor<Customer>`, the dataset above is loaded, and the test includes JUnit Jupiter:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -575,71 +575,71 @@ void findsActiveCustomersByNamePrefix() {
 }
 ~~~
 
-Đây là phần thân minh họa trong một lớp kiểm thử tích hợp, không phải một cấu hình khởi động store hoàn chỉnh. Cách khởi tạo repository, ánh xạ kiểu miền và nạp dữ liệu phải theo module của ứng dụng.
+This is an illustrative test method body inside an integration test class, not a complete store bootstrap configuration. Repository setup, domain mapping, and fixture loading must follow the application's module.
 
-So sánh tập khóa giúp kiểm tra điều kiện lọc mà không phụ thuộc thứ tự mặc định. Nếu ứng dụng cần kiểm tra cả thứ tự hoặc số lần xuất hiện của kết quả, hãy dùng một kiểm tra riêng phù hợp.
+Comparing key sets verifies filter conditions without depending on default ordering. If the application also needs to verify ordering or duplicate counts, write a separate test suited to that check.
 
-### 10.4. Thêm các trường hợp phụ thuộc môi trường
+### 10.4. Additional Environment-Dependent Cases
 
-Ngoài bộ kiểm tra ASCII, nên có nhóm tình huống riêng:
+Beyond the ASCII test suite, include a dedicated group of scenarios:
 
-- Hoa/thường trên mã tài khoản khi store dùng collation khác nhau.
-- Thành phố có dấu và không dấu.
-- Chuỗi rỗng, khoảng trắng và khoảng trắng cuối.
-- Giá trị null so với trường không tồn tại trong kho tài liệu.
-- Thuộc tính lồng nhau có giá trị và không có đối tượng cha.
-- Ký tự đặc biệt trong chuỗi tìm kiếm.
-- Kiểu matcher không được module hỗ trợ.
+- Case sensitivity on account codes when stores use different collations.
+- Cities with and without diacritics.
+- Empty strings, whitespace, and trailing spaces.
+- Null values versus missing fields in document stores.
+- Nested properties with a value versus without a parent object.
+- Special characters inside search strings.
+- Matcher modes unsupported by the module.
 
-Không gán sẵn một kết quả “phải giống nhau ở mọi nơi” cho những tình huống mà hợp đồng store khác nhau. Trước hết phải quyết định ứng dụng muốn hành vi nào, rồi cấu hình hoặc chọn truy vấn để đạt hành vi ấy.
+Do not preset an expectation that results "must match everywhere" for scenarios where store contracts differ. First decide which behavior the application wants, then configure or choose queries to achieve that behavior.
 
-## 11. Thu thập bằng chứng khi kết quả khác dự kiến
+## 11. Gathering Evidence When Results Differ from Expectations
 
-Một quá trình điều tra hữu ích đi từ đầu vào tới kết quả:
+A practical investigation moves from input toward output:
 
-1. **Cố định yêu cầu:** ghi lại tiêu chí nghiệp vụ và tập khóa kỳ vọng trên bộ dữ liệu nhỏ.
-2. **Kiểm tra probe:** xác nhận giá trị sau chuẩn hóa, đặc biệt là null, chuỗi trắng và trường có giá trị mặc định.
-3. **Kiểm tra matcher hiệu lực:** xem kiểu khớp, hoa/thường, đường dẫn bỏ qua và `matchingAll/Any`.
-4. **Kiểm tra ánh xạ:** xác nhận tên thuộc tính, đối tượng nhúng, converter và kiểu dữ liệu lưu trữ.
-5. **Quan sát truy vấn:** dùng khả năng logging hoặc công cụ theo dõi phù hợp với module.
-6. **Đối chiếu store:** xem dữ liệu thô, collation và cách phép so sánh được thực hiện.
-7. **Đánh giá chỉ mục:** sau khi đã hiểu kết quả đúng, kiểm tra kế hoạch thực thi và chi phí truy vấn.
+1. **Pin down the requirement:** write down the business criteria and expected key set on a small dataset.
+2. **Inspect the probe:** verify values after normalization, especially nulls, blank strings, and fields with defaults.
+3. **Inspect the effective matcher:** check match mode, case sensitivity, ignored paths, and `matchingAll/Any`.
+4. **Inspect the mapping:** confirm property names, embedded objects, converters, and storage types.
+5. **Observe the query:** use logging or diagnostic tools suited to the module.
+6. **Compare the store:** examine raw data, collation, and how comparisons run.
+7. **Evaluate indexes:** once results are correct, inspect the execution plan and query cost.
 
-Một bản ghi bằng chứng nên có:
+An evidence record should include:
 
-| Thông tin | Mục đích |
+| Information | Purpose |
 |---|---|
-| Phiên bản module Spring Data và store | Xác định môi trường thực thi |
-| Probe sau chuẩn hóa | Biết chính xác giá trị đã truy vấn |
-| Matcher hiệu lực | Biết quy tắc được yêu cầu |
-| Ánh xạ liên quan | Hiểu đường dẫn và kiểu dữ liệu |
-| Truy vấn và giá trị tham số | Kiểm tra cách adapter chuyển đổi |
-| Dữ liệu mẫu | Tái hiện bản ghi khớp và không khớp |
-| Kết quả thực tế và kỳ vọng | Xác định phần hợp đồng bị lệch |
+| Spring Data module and store versions | Identify the execution environment |
+| Normalized probe | Know the exact queried values |
+| Effective matcher | Know the requested rules |
+| Relevant mappings | Understand paths and data types |
+| Query and parameter values | Inspect how the adapter translated it |
+| Sample data | Reproduce matching and non-matching records |
+| Actual vs. expected results | Pinpoint where the contract diverged |
 
-Log truy vấn có thể không hiển thị giá trị tham số nếu chưa bật phần quan sát tương ứng. Đừng đọc một câu SQL có placeholder rồi suy ra giá trị bind mà chưa xác nhận.
+Query logs may omit parameter values unless corresponding observation settings are enabled. Do not read a SQL statement with placeholders and guess bound values without confirming them.
 
-Khi chia sẻ bằng chứng từ dữ liệu thật, chỉ đưa những trường cần thiết và che thông tin cá nhân. Mục tiêu là tái hiện phép so sánh, không phải sao chép toàn bộ hồ sơ khách hàng.
+When sharing evidence from real data, include only necessary fields and mask personal information. The goal is reproducing the comparison, not copying entire customer records.
 
-## 12. Chỉ mục, phân trang và tính nhất quán nằm ngoài matcher
+## 12. Indexes, Pagination, and Consistency Live Outside the Matcher
 
-### 12.1. Cùng kết quả không đồng nghĩa cùng hiệu năng
+### 12.1. Same Results Do Not Imply Same Performance
 
-Hai store có thể cùng trả về `C01, C02, C04` nhưng một nơi dùng chỉ mục hiệu quả, nơi khác phải quét nhiều bản ghi.
+Two stores can both return `C01, C02, C04` while one uses an efficient index and the other scans many records.
 
-Một số yếu tố cần đo:
+Factors to measure include:
 
-| Lựa chọn | Tác động có thể gặp |
+| Option | Potential Impact |
 |---|---|
-| `exact()` | Thường phù hợp tra cứu cụ thể, tùy kiểu so sánh và chỉ mục |
-| `startsWith()` | Có thể tận dụng chỉ mục phù hợp, tùy cách dịch và store |
-| `contains()` hoặc `endsWith()` | Có nguy cơ đọc nhiều dữ liệu vì thiếu tiền tố cố định |
-| `ignoreCase()` | Có thể làm thay đổi biểu thức truy vấn và khả năng dùng chỉ mục |
-| Regex | Phụ thuộc mẫu, cách neo và đặc tính của store |
+| `exact()` | Usually suits specific lookups, depending on comparison type and indexes |
+| `startsWith()` | Can leverage suitable indexes, depending on translation and store |
+| `contains()` or `endsWith()` | Risk reading lots of data due to lacking a fixed prefix |
+| `ignoreCase()` | May alter query expressions and index usability |
+| Regex | Depends on pattern, anchoring, and store characteristics |
 
-Không thể chứng minh hiệu năng chỉ bằng kiểm tra nội dung matcher.
+Performance cannot be proven just by inspecting the matcher configuration.
 
-### 12.2. Phân trang không sửa điều kiện lọc
+### 12.2. Pagination Does Not Fix Filter Conditions
 
 ~~~java
 repository.findAll(
@@ -653,49 +653,49 @@ repository.findAll(
 );
 ~~~
 
-Ví dụ giả định repository có phương thức QBE nhận `Pageable`, chẳng hạn `JpaRepository`, và kiểu miền có thuộc tính `id` dùng được để sắp xếp.
+The example assumes the repository exposes a QBE method accepting `Pageable`, such as `JpaRepository`, and the domain type has a sortable `id` property.
 
-Thứ tự có thêm khóa phân biệt giúp xác định vị trí giữa các bản ghi trùng tên trong một tập dữ liệu cố định. Nó không biến truy vấn thành snapshot bất biến khi dữ liệu đang được thêm hoặc sửa.
+Ordering with a tie-breaker key resolves positions among records sharing the same name within a fixed dataset. It does not turn the query into an immutable snapshot while data is concurrently inserted or modified.
 
-Thông tin tổng số phần tử của một `Page` cũng có thể cần truy vấn đếm riêng tùy cách thực thi. Tính nhất quán giữa các lần đọc phụ thuộc giao dịch và store, không do `ExampleMatcher` quyết định.
+Total-element metadata on a `Page` may also require a separate count query depending on execution. Consistency across reads depends on transactions and the store, not `ExampleMatcher`.
 
-## 13. Khi nào cần một cơ chế truy vấn khác?
+## 13. When Is Another Query Mechanism Needed?
 
-QBE phù hợp với biểu mẫu lọc theo các giá trị mẫu và các quy tắc khớp được module hỗ trợ.
+QBE fits filter forms based on sample values and matching rules supported by the module.
 
-Nên chuyển sang cơ chế khác khi yêu cầu gồm:
+Switch to another mechanism when requirements involve:
 
-- Nhóm điều kiện như `active = true AND (name khớp q OR email khớp q)`.
-- Khoảng số, khoảng ngày hoặc phép so sánh lớn hơn, nhỏ hơn.
-- Điều kiện collection, map hoặc cấu trúc mà QBE không hỗ trợ.
-- Phân biệt sự tồn tại của trường với giá trị null.
-- Regex trên một module không hỗ trợ regex qua QBE.
-- Tìm kiếm toàn văn, xếp hạng độ liên quan hoặc phân tích ngôn ngữ.
-- Phép so sánh đặc thù của store mà matcher không diễn đạt đủ.
+- Condition groups like `active = true AND (name matches q OR email matches q)`.
+- Numeric ranges, date ranges, or greater-than / less-than comparisons.
+- Conditions on collections, maps, or structures unsupported by QBE.
+- Distinguishing field existence from null values.
+- Regex on a module that does not support regex via QBE.
+- Full-text search, relevance ranking, or language analyzers.
+- Store-specific comparisons that the matcher cannot express adequately.
 
-Trong ứng dụng JPA, có thể cân nhắc Specification hoặc truy vấn được khai báo. Trong MongoDB, có thể dùng truy vấn hoặc API tiêu chí phù hợp của module. Lựa chọn cụ thể dựa trên biểu thức cần diễn đạt và khả năng kho dữ liệu.
+In a JPA application, consider Specification or declared queries. In MongoDB, use queries or the module's criteria API. The exact choice rests on the expression to represent and data store capabilities.
 
-Abstraction dùng chung hữu ích khi nó mô tả đủ yêu cầu. Việc chọn API đặc thù cho một yêu cầu vượt phạm vi QBE là một quyết định thiết kế hợp lý.
+A shared abstraction is helpful when it describes the requirement adequately. Choosing a store-specific API for a requirement beyond QBE's scope is a sound design decision.
 
-## 14. Bài tập đối chiếu
+## 14. Comparison Exercise
 
-Với store của ứng dụng, thực hiện các bước sau:
+Against your application's store, carry out these steps:
 
-1. Viết một câu mô tả chính sách cho tên, email, trạng thái và mã tài khoản.
-2. Tạo probe chỉ có các thuộc tính thuộc chính sách đó.
-3. Chạy các tình huống trong bảng dữ liệu ở mục 10; đối chiếu tập khóa kết quả.
-4. Thêm dữ liệu hoa/thường, có dấu, null và chuỗi rỗng để xác định ranh giới hành vi.
-5. Quan sát ít nhất một truy vấn được sinh ra; chỉ ra phần nào tương ứng với mỗi điều kiện trong matcher.
-6. Chọn một tình huống có kết quả phụ thuộc store, rồi ghi rõ chính sách mà ứng dụng thực sự cần.
-7. Kiểm tra liệu QBE có diễn đạt đủ chính sách ấy hay phải dùng truy vấn khác.
+1. Write one sentence describing the policy for name, email, status, and account code.
+2. Create a probe containing only properties belonging to that policy.
+3. Run the scenarios from the dataset table in section 10; compare the resulting key sets.
+4. Add mixed-case, accented, null, and empty-string data to map behavioral boundaries.
+5. Observe at least one generated query; point out which part corresponds to each matcher condition.
+6. Pick one scenario whose result depends on the store, then state explicitly which behavior the application actually needs.
+7. Check whether QBE expresses that policy completely or whether a different query is needed.
 
-Hoàn thành bảng ghi nhận:
+Complete the tracking table:
 
-| Tình huống | Ý nghĩa matcher | Hành vi quan sát | Có đạt yêu cầu nghiệp vụ? | Điều chỉnh |
+| Scenario | Matcher Meaning | Observed Behavior | Meets Business Requirement? | Adjustment |
 |---|---|---|---|---|
-| Tên theo tiền tố, bỏ qua hoa/thường | Ghi trước khi chạy | Ghi tập khóa thực tế | Có/Không | Matcher, dữ liệu hoặc truy vấn |
-| Mã phân biệt hoa/thường | Ghi trước khi chạy | Ghi quy tắc so sánh thực tế | Có/Không | Ánh xạ, collation hoặc truy vấn |
-| Email null | Ghi trước khi chạy | Phân biệt null và thiếu trường nếu có | Có/Không | Chính sách null hoặc API khác |
-| Thành phố không dấu | Ghi trước khi chạy | Ghi kết quả với chuỗi có dấu | Có/Không | Chuẩn hóa hoặc tìm kiếm chuyên biệt |
+| Prefix name, ignore case | Record before running | Record actual key set | Yes/No | Matcher, data, or query |
+| Case-sensitive code | Record before running | Record actual comparison rule | Yes/No | Mapping, collation, or query |
+| Null email | Record before running | Distinguish null vs. missing field if applicable | Yes/No | Null policy or another API |
+| Unaccented city | Record before running | Record results with accented strings | Yes/No | Normalization or dedicated search |
 
-Điều cần hình thành là thói quen nối yêu cầu nghiệp vụ với bằng chứng thực thi: probe cho biết giá trị, matcher cho biết quy tắc, module cho biết khả năng chuyển đổi và store cho biết phép so sánh thực tế. Khi bốn phần đó được đối chiếu rõ ràng, việc dùng Query by Example trở nên có thể giải thích, kiểm chứng và bảo trì khi ứng dụng đổi môi trường lưu trữ.
+What to build is the habit of linking business requirements with execution evidence: the probe reveals the values, the matcher reveals the rules, the module reveals the translation capability, and the store reveals the actual comparison. When those four pieces are compared clearly, using Query by Example becomes explainable, verifiable, and maintainable as the application changes storage environments.

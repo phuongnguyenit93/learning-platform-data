@@ -1,14 +1,14 @@
-# Bean implementation trong internal package
+# Bean Implementations in the Internal Package
 
-Trong một modular monolith, một module thường cần cung cấp dịch vụ cho module khác nhưng vẫn giữ cách triển khai bên trong. Spring cho phép đặt implementation của một Spring bean trong package nội bộ và đăng ký nó bằng component scanning. Spring Modulith tiếp tục xem package con đó là phần triển khai của module; module tiêu thụ nên phụ thuộc vào kiểu API được công khai, thay vì phụ thuộc trực tiếp vào lớp implementation.
+In a modular monolith, a module often needs to provide a service to other modules while keeping its implementation details internal. Spring allows placing a Spring bean's implementation in an internal package and registering it via component scanning. Spring Modulith continues to treat that sub-package as an implementation part of the module; consuming modules should depend on the published API type rather than directly on the implementation class.
 
-Cách tổ chức này giúp nhóm thay đổi thuật toán, adapter hoặc cấu hình bean mà không buộc các module khác biết chi tiết bên trong. Bài học trình bày cách đặt interface và implementation, cách Spring tạo bean, cách module khác tiêm phụ thuộc và cách kiểm chứng ranh giới bằng Spring Modulith.
+This organization allows teams to change algorithms, adapters, or bean configurations without forcing other modules to know internal details. This lesson covers how to place interfaces and implementations, how Spring creates beans, how other modules inject dependencies, and how to verify boundaries with Spring Modulith.
 
-## 1. Phân biệt API của module và package nội bộ
+## 1. Distinguishing the Module API from the Internal Package
 
-Spring Modulith mô hình hóa application module dựa trên package Java. Một module thường có package gốc riêng. Các kiểu public nằm trực tiếp trong package gốc tạo thành API mặc định của module. Các package con được xem là nội bộ, trừ khi chúng được công khai có chủ đích, chẳng hạn bằng named interface.
+Spring Modulith models application modules based on Java packages. A module typically has its own root package. Public types residing directly in the root package form the module's default API. Sub-packages are treated as internal unless intentionally published, such as with a named interface.
 
-Ví dụ, module `pricing` có cấu trúc:
+For example, the `pricing` module has the structure:
 
 ```text
 com.acme.shop
@@ -23,17 +23,17 @@ com.acme.shop
         └── CheckoutService.java
 ```
 
-Trong cấu trúc này:
+In this structure:
 
-- `com.acme.shop.pricing` là package gốc của module `pricing`. `PricingPolicy` là kiểu API mà module khác có thể sử dụng.
-- `com.acme.shop.pricing.internal` chứa implementation và cấu hình riêng của module. Các kiểu ở đây không thuộc API mặc định.
-- `com.acme.shop.order` là module khác. Nó có thể phụ thuộc vào API `PricingPolicy` nếu nghiệp vụ đặt hàng cần chức năng tính giá.
+- `com.acme.shop.pricing` is the root package of the `pricing` module. `PricingPolicy` is the API type that other modules can use.
+- `com.acme.shop.pricing.internal` contains the module's own implementation and configuration. Types here do not belong to the default API.
+- `com.acme.shop.order` is another module. It can depend on the `PricingPolicy` API if the order business logic requires pricing calculations.
 
-Từ `internal` chỉ là quy ước đặt tên package của nhóm. Điều làm package trở thành nội bộ trong mô hình Spring Modulith là vị trí của nó trong cấu trúc module và việc nhóm không công khai package đó như một named interface. Chỉ đặt tên package là `internal` không tự tạo ra một cơ chế bảo mật ở runtime.
+The word `internal` is just a team package naming convention. What makes a package internal in the Spring Modulith model is its position in the module structure and the fact that the team has not published that package as a named interface. Naming a package `internal` alone does not create a runtime security mechanism.
 
-## 2. Đặt interface ở API và implementation ở internal
+## 2. Placing the Interface in the API and the Implementation in Internal
 
-Giả sử module `pricing` cung cấp khả năng tính giá cuối cùng từ giá trị đơn hàng. Khai báo contract trong package gốc:
+Suppose the `pricing` module provides the ability to calculate the final price from an order subtotal. Declare the contract in the root package:
 
 ```java
 package com.acme.shop.pricing;
@@ -46,7 +46,7 @@ public interface PricingPolicy {
 }
 ```
 
-Lớp thực thi nằm trong package `internal`:
+The implementation class resides in the `internal` package:
 
 ```java
 package com.acme.shop.pricing.internal;
@@ -70,15 +70,15 @@ public final class DefaultPricingPolicy implements PricingPolicy {
 }
 ```
 
-`DefaultPricingPolicy` là Spring bean nhờ `@Component`. Lớp này thực thi contract `PricingPolicy`, nhưng được đặt trong package nội bộ. Module khác chỉ cần biết phương thức `calculate` và kiểu dữ liệu công khai mà contract sử dụng.
+`DefaultPricingPolicy` is a Spring bean thanks to `@Component`. This class implements the `PricingPolicy` contract, yet it is placed in the internal package. Other modules only need to know the `calculate` method and the public data types the contract uses.
 
-Khi quy tắc tính giá thay đổi, nhóm có thể thay `DefaultPricingPolicy` bằng implementation khác, ví dụ `PromotionAwarePricingPolicy`, mà không phải sửa module `order`, miễn là contract `PricingPolicy` vẫn đáp ứng nhu cầu của bên gọi.
+When pricing rules change, the team can replace `DefaultPricingPolicy` with another implementation, such as `PromotionAwarePricingPolicy`, without modifying the `order` module, as long as the `PricingPolicy` contract continues to satisfy callers' needs.
 
-## 3. Spring đăng ký bean trong package nội bộ như thế nào?
+## 3. How Does Spring Register Beans in an Internal Package?
 
-Spring Modulith mô hình hóa ranh giới module; Spring Framework chịu trách nhiệm tạo và quản lý bean. Với cấu trúc package ở trên, nếu lớp ứng dụng Spring Boot nằm tại `com.acme.shop`, component scanning mặc định bắt đầu từ package đó và quét các package con. Vì vậy, `DefaultPricingPolicy` trong `com.acme.shop.pricing.internal` được phát hiện và đăng ký làm bean.
+Spring Modulith models module boundaries; Spring Framework is responsible for creating and managing beans. With the package structure above, if the Spring Boot application class is in `com.acme.shop`, default component scanning starts from that package and scans sub-packages. Therefore, `DefaultPricingPolicy` in `com.acme.shop.pricing.internal` is discovered and registered as a bean.
 
-Ví dụ lớp khởi động:
+Example startup class:
 
 ```java
 package com.acme.shop;
@@ -95,15 +95,15 @@ public class ShopApplication {
 }
 ```
 
-`@SpringBootApplication` bao gồm cấu hình component scanning theo package của lớp ứng dụng. Đặt lớp này ở package gốc phù hợp giúp Spring tìm thấy các component trong những module và package con.
+`@SpringBootApplication` includes component scanning configuration based on the application class's package. Placing this class in the appropriate root package allows Spring to discover components across modules and sub-packages.
 
-Điều đó có nghĩa là một bean vẫn có thể được Spring tạo và tiêm vào các bean khác dù lớp implementation nằm trong package nội bộ. Tính nội bộ là quy tắc kiến trúc về cách các module được phép phụ thuộc vào nhau; nó không có nghĩa Spring bỏ qua package đó khi quét component.
+That means a bean can still be created by Spring and injected into other beans even though the implementation class resides in an internal package. Being internal is an architectural rule about how modules are allowed to depend on one another; it does not mean Spring skips that package during component scanning.
 
-Nếu dự án dùng `@ComponentScan` với `basePackages`, include filter hoặc exclude filter tùy chỉnh, hãy kiểm tra cấu hình đó có bao phủ package implementation hay không. Mô hình module được Spring Modulith phân tích và tập bean thực tế được Spring tạo cần thống nhất với nhau.
+If the project uses `@ComponentScan` with custom `basePackages`, include filters, or exclude filters, verify that the configuration covers the implementation package. The module model analyzed by Spring Modulith and the actual set of beans created by Spring must align with each other.
 
-## 4. Module tiêu thụ chỉ tiêm kiểu API
+## 4. Consuming Modules Inject Only the API Type
 
-Module `order` cần tính giá trong quá trình checkout. Service của module này nhận `PricingPolicy` qua constructor:
+The `order` module needs to calculate pricing during checkout. Its service receives `PricingPolicy` via constructor:
 
 ```java
 package com.acme.shop.order.internal;
@@ -128,23 +128,23 @@ public class CheckoutService {
 }
 ```
 
-Spring tìm bean có thể đáp ứng kiểu `PricingPolicy` và tiêm nó vào `CheckoutService`. Trong ví dụ này, `DefaultPricingPolicy` là implementation phù hợp. Module `order` chỉ tham chiếu `com.acme.shop.pricing.PricingPolicy`, nên phụ thuộc kiến trúc của nó hướng tới API công khai của module `pricing`.
+Spring finds a bean that satisfies the `PricingPolicy` type and injects it into `CheckoutService`. In this example, `DefaultPricingPolicy` is the matching implementation. The `order` module only references `com.acme.shop.pricing.PricingPolicy`, so its architectural dependency points to the public API of the `pricing` module.
 
-Khi viết code cho module tiêu thụ, hãy tránh import trực tiếp implementation:
+When writing code for a consuming module, avoid directly importing the implementation:
 
 ```java
-// Không nên: phụ thuộc vào chi tiết triển khai nội bộ.
+// Avoid: depending on internal implementation details.
 import com.acme.shop.pricing.internal.DefaultPricingPolicy;
 
-// Nên: phụ thuộc vào contract công khai.
+// Prefer: depending on the public contract.
 import com.acme.shop.pricing.PricingPolicy;
 ```
 
-Nếu `CheckoutService` nhận `DefaultPricingPolicy` trong constructor, module `order` đã phụ thuộc vào một kiểu nội bộ. Việc lớp đó có modifier `public` trong Java không làm nó trở thành API của Spring Modulith. `public` kiểm soát khả năng truy cập của Java; Spring Modulith áp dụng thêm quy tắc về package và ranh giới module.
+If `CheckoutService` accepts `DefaultPricingPolicy` in its constructor, the `order` module depends on an internal type. Having the `public` modifier in Java does not make that class part of the Spring Modulith API. `public` controls Java language visibility; Spring Modulith applies additional rules for packages and module boundaries.
 
-## 5. Giữ các bean cộng tác bên trong cùng module
+## 5. Keeping Collaborating Beans Inside the Same Module
 
-Một implementation có thể cần thêm nhiều bean nội bộ, chẳng hạn bộ đọc cấu hình thuế hoặc bộ áp dụng khuyến mại. Các collaborator này có thể nằm trong cùng package `internal` và được tiêm qua constructor:
+An implementation may need several additional internal beans, such as a tax rate configuration reader or a promotion applier. These collaborators can reside in the same `internal` package and be injected via constructor:
 
 ```java
 package com.acme.shop.pricing.internal;
@@ -162,7 +162,7 @@ public class TaxRateProvider {
 }
 ```
 
-Đoạn mã tiếp theo minh họa một implementation thay thế cho `DefaultPricingPolicy` ở mục trước. Khi chọn implementation này, hãy bảo đảm chỉ có một bean `PricingPolicy` được đăng ký bằng cách bỏ hoặc vô hiệu hóa bean còn lại:
+The following snippet illustrates an alternative implementation to `DefaultPricingPolicy` from the previous section. When choosing this implementation, ensure only one `PricingPolicy` bean is registered by removing or disabling the other bean:
 
 ```java
 package com.acme.shop.pricing.internal;
@@ -190,13 +190,13 @@ public final class ConfigurablePricingPolicy implements PricingPolicy {
 }
 ```
 
-Các bean trong cùng module có thể cộng tác qua những kiểu nội bộ. Điều cần giữ là module khác không phải import `TaxRateProvider` hoặc `ConfigurablePricingPolicy` để hoàn thành công việc của nó. Chỉ contract cần thiết cho bên gọi mới nên xuất hiện trong API.
+Beans within the same module can collaborate through internal types. What must be preserved is that other modules do not have to import `TaxRateProvider` or `ConfigurablePricingPolicy` to complete their work. Only contracts needed by callers should appear in the API.
 
-Trong một ứng dụng thực tế, không nên đăng ký đồng thời `DefaultPricingPolicy` và `ConfigurablePricingPolicy` như hai bean cùng implement `PricingPolicy` nếu không có cơ chế chọn bean rõ ràng. Ví dụ thứ hai minh họa một implementation thay thế; nhóm có thể bỏ `@Component` ở implementation cũ, dùng `@Primary`, `@Qualifier` hoặc cấu hình bean phù hợp với chính sách lựa chọn đã thiết kế.
+In a real application, you should not simultaneously register `DefaultPricingPolicy` and `ConfigurablePricingPolicy` as two beans implementing `PricingPolicy` without a clear bean selection mechanism. The second example illustrates an alternative implementation; the team can remove `@Component` from the old implementation, use `@Primary`, `@Qualifier`, or configure beans according to the designed selection policy.
 
-## 6. Khi nào cần `@Bean` thay cho `@Component`?
+## 6. When Is `@Bean` Needed Instead of `@Component`?
 
-Nếu implementation cần được tạo bằng factory method, hoặc không thể gắn stereotype trực tiếp lên lớp, module có thể khai báo bean trong một lớp cấu hình nội bộ:
+If an implementation needs to be created by a factory method, or if a stereotype cannot be placed directly on the class, the module can declare the bean in an internal configuration class:
 
 ```java
 package com.acme.shop.pricing.internal;
@@ -215,13 +215,13 @@ class PricingConfiguration {
 }
 ```
 
-Lớp cấu hình và factory method vẫn nằm trong package nội bộ. Phương thức `@Bean` khai báo kiểu trả về là contract `PricingPolicy`, nhờ đó cách cấu hình thể hiện rõ bean mà module cung cấp. `TaxRateProvider` và `ConfigurablePricingPolicy` vẫn là chi tiết triển khai của module `pricing`. Nếu đăng ký `ConfigurablePricingPolicy` bằng factory method này, hãy bỏ `@Component` trên chính lớp đó và vô hiệu hóa `DefaultPricingPolicy` để chỉ còn một bean `PricingPolicy`.
+The configuration class and factory method still reside in the internal package. The `@Bean` method declares its return type as the `PricingPolicy` contract, making it clear what bean the module provides. `TaxRateProvider` and `ConfigurablePricingPolicy` remain implementation details of the `pricing` module. If registering `ConfigurablePricingPolicy` via this factory method, remove `@Component` from the class itself and disable `DefaultPricingPolicy` so only one `PricingPolicy` bean remains.
 
-Chọn `@Component` khi lớp tự mô tả vai trò bean và có thể được component scanning phát hiện. Chọn `@Bean` khi cần kiểm soát cách khởi tạo, cấu hình tham số, hoặc đăng ký một đối tượng từ thư viện bên ngoài. Cả hai cách đều có thể dùng trong package nội bộ; điều quan trọng là giữ API module rõ ràng và bảo đảm cấu hình Spring thực sự được quét.
+Choose `@Component` when the class self-describes its bean role and can be discovered by component scanning. Choose `@Bean` when you need control over instantiation, parameter configuration, or registering an object from an external library. Both approaches can be used in an internal package; what matters is keeping the module API clear and ensuring the Spring configuration is actually scanned.
 
-## 7. Kiểm chứng module không truy cập implementation nội bộ
+## 7. Verifying Modules Do Not Access Internal Implementations
 
-Sau khi sắp xếp API và implementation, hãy dùng Spring Modulith để kiểm tra cấu trúc module. Một bài kiểm tra kiến trúc cơ bản có thể gọi `verify()`:
+After organizing the API and implementation, use Spring Modulith to check the module structure. A basic architectural test can call `verify()`:
 
 ```java
 package com.acme.shop;
@@ -238,9 +238,9 @@ class ModularityTests {
 }
 ```
 
-Nếu một module tham chiếu kiểu trong package nội bộ của module khác, kiểm tra cấu trúc có thể báo vi phạm quyền truy cập API. Bài kiểm tra này giúp phát hiện trường hợp một lập trình viên vô tình import `DefaultPricingPolicy` thay vì `PricingPolicy`.
+If a module references a type in another module's internal package, structural verification can report an API access violation. This test helps catch cases where a developer accidentally imports `DefaultPricingPolicy` instead of `PricingPolicy`.
 
-Ngoài kiểm tra kiến trúc, một bài kiểm tra Spring context có thể xác nhận bean được tạo và contract được tiêm đúng:
+In addition to architectural checks, a Spring context test can confirm that the bean is created and the contract is injected properly:
 
 ```java
 package com.acme.shop;
@@ -267,26 +267,26 @@ class PricingBeanIntegrationTests {
 }
 ```
 
-Ví dụ kiểm tra context cần các import và dependency kiểm thử tương ứng của dự án, chẳng hạn Spring Boot Test và AssertJ. Nó kiểm tra khả năng khởi tạo bean ở runtime; `ApplicationModules.verify()` kiểm tra quy tắc phụ thuộc kiến trúc. Hai loại kiểm tra trả lời hai câu hỏi khác nhau và có thể cùng xuất hiện trong bộ test.
+This context test example requires the project's corresponding testing imports and dependencies, such as Spring Boot Test and AssertJ. It verifies bean instantiation at runtime; `ApplicationModules.verify()` checks architectural dependency rules. The two types of tests answer different questions and can coexist in the test suite.
 
-## 8. Những lỗi tổ chức thường gặp
+## 8. Common Organizational Mistakes
 
-| Cách tổ chức | Vấn đề | Cách xử lý |
+| Practice | Problem | Solution |
 |---|---|---|
-| Đặt implementation trong package gốc của module | Implementation dễ trở thành một phần API mặc định ngoài ý muốn | Đưa implementation vào package nội bộ. |
-| Module tiêu thụ inject lớp implementation cụ thể | Tạo phụ thuộc trực tiếp vào chi tiết triển khai | Inject interface hoặc contract công khai. |
-| Cho rằng package `internal` khiến Spring không tạo bean | Bean có thể không được đăng ký nếu hiểu sai component scanning | Đặt lớp ứng dụng ở package gốc hoặc cấu hình scan phù hợp. |
-| Cho rằng modifier `public` đồng nghĩa với API module | Java visibility không thay thế quy tắc module | Dựa vào package gốc và named interface để thiết kế API. |
-| Để kiểu nội bộ xuất hiện trong chữ ký API | Bên gọi vẫn phải biết một chi tiết nội bộ | Dùng kiểu dữ liệu công khai trong tham số và giá trị trả về. |
-| Đăng ký nhiều implementation cùng contract mà không chọn rõ ràng | Spring có thể không xác định được bean cần tiêm | Dùng một implementation phù hợp hoặc cấu hình `@Primary` / `@Qualifier`. |
+| Placing implementations in the module's root package | The implementation easily becomes an unintended part of the default API | Move the implementation into an internal package. |
+| Consuming module injects a concrete implementation class | Creates a direct dependency on implementation details | Inject the public interface or contract. |
+| Assuming the `internal` package stops Spring from creating beans | Beans may not be registered if component scanning is misunderstood | Place the application class in the root package or configure scanning appropriately. |
+| Assuming the `public` modifier means module API | Java visibility does not replace module rules | Rely on the root package and named interfaces to design the API. |
+| Letting internal types appear in API signatures | Callers still have to know an internal detail | Use public data types in parameters and return values. |
+| Registering multiple implementations of the same contract without explicit selection | Spring may fail to disambiguate which bean to inject | Use a single appropriate implementation or configure `@Primary` / `@Qualifier`. |
 
-## 9. Quy tắc thực hành
+## 9. Practical Guidelines
 
-Khi một module cần cung cấp một Spring bean cho module khác, hãy xác định contract trước, đặt contract trong package API của module, rồi đặt lớp thực thi và các collaborator trong package nội bộ. Để Spring đăng ký bean bằng `@Component` hoặc `@Bean`; module tiêu thụ chỉ inject contract. Cuối cùng, chạy kiểm tra cấu trúc Spring Modulith để bảo vệ ranh giới khi code thay đổi.
+When a module needs to provide a Spring bean to other modules, define the contract first, place the contract in the module's API package, and place the implementation class and collaborators in the internal package. Let Spring register the bean with `@Component` or `@Bean`; consuming modules inject only the contract. Finally, run Spring Modulith structural verification to protect boundaries as the code evolves.
 
-Nếu module cần công khai một nhóm kiểu nằm trong package con riêng, hãy cân nhắc khai báo package đó thành named interface theo mô hình Spring Modulith. Việc công khai package cần là quyết định thiết kế có chủ đích; không nên mở toàn bộ package nội bộ chỉ để giải quyết một lỗi tiêm phụ thuộc.
+If a module needs to expose a group of types in a separate sub-package, consider declaring that package as a named interface per the Spring Modulith model. Publishing a package should be an intentional design decision; avoid opening an entire internal package merely to resolve a dependency injection error.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith – Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith – Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

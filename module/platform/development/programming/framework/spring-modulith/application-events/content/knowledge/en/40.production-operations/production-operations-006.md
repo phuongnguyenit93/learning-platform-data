@@ -1,14 +1,14 @@
-# Replay event production
+# Production Event Replay
 
-## Replay event production là gì?
+## What is production event replay?
 
-Replay event production là thao tác đưa một hoặc nhiều event đã được tạo trước đó trở lại luồng xử lý để khôi phục consumer, sửa projection, hoàn tất publication bị lỗi hoặc xử lý lại dữ liệu sau khi một lỗi vận hành được khắc phục.
+Production event replay is the operation of reintroducing one or more previously produced events back into the processing pipeline to recover consumers, fix projections, complete failed publications, or reprocess data after an operational bug is fixed.
 
-Replay là thao tác có tác động thật. Một event được xử lý lại có thể cập nhật database, tạo shipment, ghi sổ kế toán, gửi email, gọi API bên ngoài hoặc kích hoạt một event tiếp theo. Vì vậy, trước khi replay phải xác định mục tiêu, phạm vi, nguồn dữ liệu, consumer đích và side effect được phép xảy ra.
+Replay has real-world consequences. A reprocessed event can update a database, create a shipment, post ledger entries, send emails, call external APIs, or trigger downstream events. Therefore, before replaying, you must define the goal, scope, data source, target consumers, and permitted side effects.
 
-Trong Spring Modulith, cần phân biệt publication chưa hoàn tất được phục hồi qua Event Publication Registry với việc phát lại lịch sử event đã hoàn tất. Registry theo dõi vòng đời publication theo listener; nó không mặc nhiên là event store lưu toàn bộ lịch sử nghiệp vụ. Replay message từ Kafka, RabbitMQ, DLQ hoặc archive cũng có cơ chế và rủi ro riêng.
+In Spring Modulith, distinguish incomplete publications recovered via the Event Publication Registry from historical replay of completed events. The registry tracks publication lifecycles per listener; it is not by default an event store holding the entire business history. Replaying messages from Kafka, RabbitMQ, a DLQ, or an archive also carries distinct mechanisms and risks.
 
-Một quy trình production an toàn cần trả lời: replay event nào, cho ai, từ mốc nào, với tốc độ bao nhiêu, giữ identity nào, làm sao tránh tác động trùng và khi nào dừng.
+A safe production procedure must answer: which events to replay, for whom, from which point, at what rate, preserving which identities, how to prevent duplicate side effects, and when to stop.
 
 ~~~mermaid
 flowchart TD
@@ -24,165 +24,165 @@ flowchart TD
     H -->|Yes| J[Close replay and record audit]
 ~~~
 
-## Xác định mục tiêu trước khi replay
+## Defining the goal before replaying
 
-Không bắt đầu bằng thao tác reset offset hoặc requeue toàn bộ DLQ. Trước hết phải phân loại mục tiêu vì mỗi mục tiêu có cách chọn dữ liệu và cách kiểm tra kết quả khác nhau.
+Never start by resetting offsets or requeuing an entire DLQ. First classify the objective, because each objective requires a different way of selecting data and verifying results.
 
-| Mục tiêu | Ví dụ | Kết quả cần đạt |
+| Objective | Example | Desired outcome |
 |---|---|---|
-| Resubmit publication lỗi | Listener Spring Modulith thất bại sau commit | Listener hoàn tất publication còn pending |
-| Redrive message lỗi | Message nằm trong retry queue hoặc DLQ | Message được xử lý sau khi nguyên nhân lỗi được khắc phục |
-| Rebuild projection | Read model bị sai hoặc cần thêm field | Projection mới phản ánh đúng lịch sử event |
-| Backfill consumer mới | Một consumer mới cần xử lý event lịch sử | Consumer mới nhận đúng tập event cần thiết |
-| Phục hồi sau outage | Consumer ngừng hoạt động trong một khoảng thời gian | Xử lý hết backlog mà không mất hoặc nhân đôi tác động |
-| Điều tra và sửa dữ liệu | Phát hiện sai mapping hoặc bug xử lý | Dữ liệu được sửa theo kế hoạch có thể đối soát |
+| Resubmit failed publications | Spring Modulith listener failed after commit | Listener completes remaining pending publications |
+| Redrive failed messages | Messages sitting in a retry queue or DLQ | Messages are processed after the root cause is resolved |
+| Rebuild a projection | Read model is corrupted or needs a new field | New projection accurately reflects event history |
+| Backfill a new consumer | A new consumer needs historical events | New consumer receives the exact required event set |
+| Recover after an outage | Consumer was down for a period of time | Backlog drains without losing or duplicating effects |
+| Investigate and fix data | Mapping error or processing bug discovered | Data is corrected under a reconcilable plan |
 
-Không dùng replay để thay thế mọi loại sửa dữ liệu. Nếu event gốc sai về mặt nghiệp vụ, phát một correction event có định danh mới hoặc thực hiện quy trình sửa dữ liệu có audit có thể phù hợp hơn replay nguyên trạng event sai.
+Do not use replay as a substitute for every kind of data repair. If the original event was wrong from a business standpoint, emitting a correction event with a new identity or running an audited data-fix procedure may be more appropriate than replaying the flawed event verbatim.
 
-Cần phân biệt replay event với chạy lại command. Replay tái xử lý sự kiện đã xảy ra; command có thể tạo ra thay đổi nghiệp vụ mới và phát event mới. Không gọi lại endpoint tạo đơn hàng, hoàn tiền hoặc giao hàng chỉ vì muốn phát lại event cũ.
+Distinguish replaying an event from re-executing a command. Replay reprocesses a fact that already happened; a command may create new business mutations and emit new events. Never re-invoke endpoints that create orders, issue refunds, or dispatch shipments just because you want to replay an old event.
 
-## Phân biệt các nguồn replay
+## Distinguishing replay sources
 
-Nguồn dữ liệu quyết định khả năng chọn lọc, thứ tự và độ bền của replay.
+The data source determines selectivity, ordering, and durability for the replay.
 
-| Nguồn | Dữ liệu có thể replay | Cơ chế thường dùng |
+| Source | Replayable data | Common mechanism |
 |---|---|---|
-| Event Publication Registry | Publication còn incomplete theo listener | Resubmission theo API/cấu hình của Spring Modulith |
-| Kafka topic | Record còn trong retention | Consumer group mới, offset reset có kiểm soát hoặc công cụ redrive |
-| RabbitMQ DLQ/retry queue | Message bị reject, hết TTL hoặc chuyển dead-letter | Chuyển tiếp hoặc publish lại message |
-| Transactional outbox | Event đã lưu bền vững chờ publish hoặc cần redrive | Relay đọc lại bản ghi theo trạng thái |
-| Event store/archive | Lịch sử event đã lưu lâu dài | Replay theo event ID, aggregate, thời gian hoặc checkpoint |
-| File/object storage | Batch event đã export | Import có kiểm tra, checkpoint và idempotency |
+| Event Publication Registry | Publications still incomplete per listener | Resubmission via Spring Modulith API/configuration |
+| Kafka topic | Records still within retention | New consumer group, controlled offset reset, or redrive tool |
+| RabbitMQ DLQ/retry queue | Rejected, TTL-expired, or dead-lettered messages | Forwarding or republishing messages |
+| Transactional outbox | Durably saved events awaiting publish or redrive | Relay re-reads records by status |
+| Event store/archive | Long-term persisted event history | Replay by event ID, aggregate, time range, or checkpoint |
+| File/object storage | Exported event batches | Checked import with checkpoints and idempotency |
 
-Không giả định một nguồn có thể cung cấp mọi event lịch sử. Kafka chỉ giữ record trong retention được cấu hình; RabbitMQ queue thường loại message sau acknowledgement; publication registry có thể dọn record hoàn tất theo chính sách lưu trữ. Nếu cần replay dài hạn, phải có event store, archive hoặc nguồn dữ liệu bền vững khác.
+Never assume a single source can supply every historical event. Kafka only retains records within configured retention; RabbitMQ queues typically remove messages upon acknowledgement; the publication registry may purge completed records per retention policy. If long-term replay is required, maintain a dedicated event store, archive, or other durable data source.
 
-## Replay publication chưa hoàn tất với Spring Modulith
+## Replaying incomplete publications with Spring Modulith
 
-Spring Modulith Event Publication Registry ghi nhận publication cho các listener được quản lý, thường gắn với transaction phát event. Publication chưa hoàn tất có thể được quan sát và resubmit theo cơ chế mà phiên bản Spring Modulith và persistence implementation cung cấp.
+The Spring Modulith Event Publication Registry tracks publications for managed listeners, typically tied to the event-publishing transaction. Incomplete publications can be observed and resubmitted using the mechanisms provided by the active Spring Modulith version and persistence implementation.
 
-Trước khi resubmit:
+Before resubmitting:
 
-- Xác định listener và publication target bị lỗi.
-- Kiểm tra nguyên nhân lỗi đã được khắc phục.
-- Xem publication có đang được một instance khác xử lý hay không.
-- Kiểm tra handler có idempotent.
-- Xác định số publication pending và tuổi của publication lâu nhất.
-- Chọn tập publication cần resubmit, tránh kích hoạt toàn bộ backlog ngoài ý muốn.
+- Identify the failing listener and publication target.
+- Verify the root cause of the failure has been fixed.
+- Check whether another instance is already processing the publications.
+- Verify the handler is idempotent.
+- Check the count of pending publications and the age of the oldest publication.
+- Scope which publications to resubmit to avoid unintentionally triggering the entire backlog.
 
-Registry phục vụ theo dõi trạng thái giao event tới listener. Nó không thay thế event store và không bảo đảm mọi event đã hoàn tất đều còn sẵn để replay vô hạn. Khả năng resubmit, lọc theo listener và dọn publication phụ thuộc phiên bản cùng cấu hình thực tế; dùng API chính thức của phiên bản dự án, không thao tác trực tiếp vào bảng nội bộ bằng SQL tùy tiện.
+The registry serves to track event delivery state to listeners. It does not replace an event store and does not guarantee that all completed events remain available for indefinite replay. Resubmission capabilities, per-listener filtering, and publication cleanup depend on the exact version and configuration; use the project version's official API rather than manipulating internal tables with ad-hoc SQL.
 
-Một publication được resubmit có thể làm listener chạy lại với cùng event. Giữ nguyên event ID và áp dụng idempotency ở listener. Nếu listener đã commit side effect nhưng lỗi xảy ra trước khi registry ghi nhận hoàn tất, lần resubmit có thể giao lại event; đây là tình huống cần được thiết kế trước.
+A resubmitted publication can cause the listener to run again with the same event. Keep the original event ID and enforce idempotency inside the listener. If a listener committed side effects but failed before the registry recorded completion, resubmission may redeliver the event; this scenario must be designed for up front.
 
-Không đánh dấu publication hoàn tất thủ công chỉ để xóa pending nếu chưa xác minh side effect đã xảy ra. Làm vậy có thể khiến tác động nghiệp vụ bị mất vĩnh viễn.
+Never manually mark publications as completed just to clear pending rows without verifying side effects occurred. Doing so can permanently lose business effects.
 
-## Replay Kafka an toàn
+## Replaying Kafka safely
 
-Kafka giữ record trong topic theo retention và phân phối theo partition. Offset được quản lý theo consumer group, không phải trạng thái xử lý duy nhất của từng event.
+Kafka stores records in topics per retention settings and distributes them across partitions. Offsets are managed per consumer group, not as a single per-event processing state.
 
-Các cách replay thường gặp:
+Common replay approaches:
 
-- Dùng consumer group mới để đọc lại lịch sử trong retention mà không thay offset của group production.
-- Reset offset của group hiện tại khi consumer đã dừng và có kế hoạch rõ về việc xử lý lại side effect.
-- Đọc một khoảng offset có giới hạn bằng một replay worker riêng.
-- Copy record sang topic replay chuyên biệt khi cần cô lập routing và policy xử lý.
+- Use a new consumer group to re-read history within retention without altering the production group's offsets.
+- Reset offsets of an existing group while consumers are stopped and with a clear plan for reprocessing side effects.
+- Read a bounded offset range using a dedicated replay worker.
+- Copy records into a dedicated replay topic when routing and processing policies must be isolated.
 
-Dùng consumer group mới thường an toàn hơn cho bước kiểm tra hoặc rebuild projection vì không thay đổi tiến độ group đang chạy. Tuy nhiên, consumer mới vẫn có thể tạo side effect nếu kết nối tới hệ thống production. Hãy cấu hình chế độ dry-run hoặc target dữ liệu tách biệt.
+Using a new consumer group is generally safer for validation or rebuilding projections because it does not alter the live group's progress. However, the new consumer can still produce side effects if pointed at production systems. Configure dry-run mode or an isolated target datastore.
 
-Nếu reset offset của group production, dừng consumer hoặc kiểm soát deployment để tránh instance khác cùng commit offset trong lúc reset. Xác định partition và offset bắt đầu/kết thúc, lưu lại offset trước khi thay đổi và có phương án khôi phục.
+If resetting offsets on a production group, stop consumers or control deployments so other instances do not commit offsets concurrently during the reset. Define start/end partitions and offsets, record prior offsets before making changes, and prepare a rollback plan.
 
-Kafka ordering được bảo đảm trong phạm vi partition theo thứ tự record được ghi. Replay nhiều partition đồng thời không tạo ra thứ tự toàn cục. Nếu cần giữ thứ tự theo aggregate, producer nên dùng aggregate ID làm key và replay worker phải giữ thứ tự record trong từng partition hoặc áp dụng kiểm tra aggregate version ở consumer.
+Kafka ordering is guaranteed within a partition in write order. Replaying multiple partitions concurrently does not yield global order. If per-aggregate ordering is needed, producers should key by aggregate ID and replay workers must preserve per-partition order or enforce aggregate version checks on the consumer.
 
-Không giả định record còn tồn tại chỉ vì offset đã biết. Retention, compaction và thao tác quản trị có thể làm mất record cần replay. Kiểm tra earliest/latest offset và dữ liệu thực tế trước khi lập kế hoạch.
+Never assume records still exist simply because offsets are known. Retention, compaction, and administrative actions can delete records needed for replay. Check earliest/latest offsets and actual data before planning.
 
-## Replay RabbitMQ, retry queue và DLQ
+## Replaying RabbitMQ, retry queues, and DLQs
 
-RabbitMQ queue không có cơ chế rewind offset như Kafka. Khi message đã được acknowledge, nó thường bị loại khỏi queue. Muốn replay, cần nguồn lưu khác hoặc đưa message từ DLQ/archive trở lại luồng.
+RabbitMQ queues do not offer Kafka-style offset rewinding. Once a message is acknowledged, it is normally removed from the queue. To replay, you need another store or must move messages from a DLQ/archive back into the stream.
 
-Các cách thường dùng:
+Common approaches:
 
-- Publish lại message từ DLQ sang exchange đích sau khi sửa nguyên nhân lỗi.
-- Dùng retry queue có TTL để thử lại sau một khoảng chờ.
-- Export message sang kho lưu trữ trước khi redrive nếu cần kiểm toán.
-- Dùng công cụ vận hành để chuyển message theo batch có giới hạn.
+- Republish messages from the DLQ to the target exchange after fixing the root cause.
+- Use TTL-backed retry queues to retry after a delay.
+- Export messages to an archive before redriving if auditing is needed.
+- Use operational tooling to move messages in bounded batches.
 
-Trước khi redrive, kiểm tra routing key, exchange, header, content type, schema version và event ID. Nếu message đi qua nhiều lần dead-letter, header x-death có thể chứa lịch sử dead-letter; không xóa metadata này nếu nó cần cho điều tra hoặc policy retry.
+Before redriving, inspect routing keys, exchanges, headers, content types, schema versions, and event IDs. If a message passed through dead-lettering multiple times, the `x-death` header may hold dead-letter history; do not strip this metadata if needed for investigation or retry policies.
 
-Không cấu hình requeue vô hạn cho poison message. Một payload không hợp lệ hoặc lỗi logic không thể tự hết bằng retry liên tục. Giới hạn số lần thử, chuyển DLQ và yêu cầu điều tra.
+Never configure infinite requeues for poison messages. An invalid payload or logic bug will not heal itself through endless retries. Cap attempt counts, route to a DLQ, and require investigation.
 
-Nếu publish lại một message, publisher confirms và mandatory returns giúp kiểm tra broker đã nhận và route message theo policy. Redrive thành công ở mức broker vẫn chưa chứng minh consumer đã xử lý nghiệp vụ.
+When republishing messages, publisher confirms and mandatory returns verify that the broker accepted and routed messages per policy. Broker-level redrive success still does not prove the consumer completed business processing.
 
-## Xác định phạm vi replay
+## Scoping the replay
 
-Phạm vi phải đủ hẹp để giảm nguy cơ side effect ngoài dự kiến. Có thể lọc theo:
+The scope must be narrow enough to minimize unintended side effects. You can filter by:
 
 - Event type.
-- Event ID hoặc danh sách ID.
-- Producer hoặc source.
+- Event ID or list of IDs.
+- Producer or source.
 - Aggregate ID.
 - Tenant.
-- Khoảng occurredAt.
+- `occurredAt` time range.
 - Schema version.
-- Partition và offset.
-- Publication target hoặc consumer name.
-- Trạng thái retry/DLQ.
+- Partition and offset.
+- Publication target or consumer name.
+- Retry/DLQ status.
 
-Ghi lại điều kiện lọc chính xác và số lượng event dự kiến. Với event tài chính hoặc thao tác không thể đảo ngược, nên yêu cầu đối soát danh sách event trước khi chạy.
+Record exact filter criteria and expected event counts. For financial events or irreversible actions, require reviewing and reconciling the event list before running.
 
-Không dùng timestamp duy nhất làm khóa chọn nếu clock có thể lệch hoặc nhiều event cùng thời điểm. Kết hợp event ID, aggregate version, partition/offset hoặc checkpoint ổn định.
+Never rely solely on timestamps as a selection filter if clocks can skew or multiple events share timestamps. Combine event IDs, aggregate versions, partitions/offsets, or stable checkpoints.
 
-Nếu replay theo tenant, xác minh tenant ID nằm trong phần dữ liệu đã được xác thực và consumer không thể bị điều hướng sang tenant khác do metadata sai.
+If replaying by tenant, verify the tenant ID comes from authenticated data and that consumers cannot be misdirected to another tenant due to corrupted metadata.
 
-## Dry run trước khi thực thi
+## Dry run before execution
 
-Dry run đọc và kiểm tra tập event nhưng không gọi side effect nghiệp vụ. Đây là bước để xác nhận selection, schema và kế hoạch vận hành.
+A dry run reads and inspects the event set without invoking business side effects. This step validates selection criteria, schemas, and operational plans.
 
-Dry run nên báo cáo:
+A dry run should report:
 
-- Số event tìm thấy và số event bị loại.
-- Phân bố theo event type, tenant, producer và schema version.
-- Khoảng thời gian hoặc offset được chọn.
-- Event ID trùng hoặc payload có dấu hiệu không nhất quán.
-- Event thiếu schema hoặc không deserialize được.
-- Số event có thể tạo side effect ngoài.
-- Tốc độ dự kiến, thời gian ước lượng và checkpoint đầu/cuối.
-- Các consumer/handler sẽ nhận event.
+- Counts of matched events and excluded events.
+- Breakdown by event type, tenant, producer, and schema version.
+- Selected time window or offset range.
+- Duplicate event IDs or payloads showing inconsistency.
+- Events missing schemas or failing deserialization.
+- Count of events likely to trigger external side effects.
+- Projected throughput, estimated duration, and start/end checkpoints.
+- Which consumers/handlers will receive the events.
 
-Nếu dry run phát hiện payload sai, tenant không khớp hoặc event ngoài phạm vi, dừng và điều tra. Không biến replay thành cách thử xem production có chạy được hay không.
+If a dry run surfaces malformed payloads, mismatched tenants, or out-of-scope events, stop and investigate. Never treat replay as a way to test whether production works.
 
-Với replay lớn, lưu manifest của lần chạy gồm replayRunId, nguồn, bộ lọc, số lượng dự kiến, người yêu cầu, người phê duyệt, thời điểm và phiên bản consumer.
+For large replays, save a run manifest recording `replayRunId`, source, filters, expected count, requester, approver, timestamp, and consumer version.
 
-## Giữ nguyên event identity và metadata gốc
+## Preserving original event identity and metadata
 
-Khi replay, event ID phải giữ nguyên. Consumer dùng event ID để deduplicate; tạo ID mới cho mỗi lần replay khiến cùng một sự kiện có thể tạo tác động lặp.
+During replay, preserve the original event ID. Consumers use event IDs to deduplicate; minting new IDs for each replay allows the same occurrence to trigger repeated effects.
 
-Nên giữ nguyên các dữ liệu lịch sử:
+Preserve historical attributes:
 
-- eventId.
-- eventType và schemaVersion gốc.
-- occurredAt.
-- producer/source gốc.
-- aggregateId và aggregateVersion.
-- causationId và correlationId gốc nếu có.
-- Payload gốc đã được xác minh.
+- `eventId`.
+- Original `eventType` and `schemaVersion`.
+- `occurredAt`.
+- Original producer/source.
+- `aggregateId` and `aggregateVersion`.
+- Original `causationId` and `correlationId`, if present.
+- Verified original payload.
 
-Bổ sung metadata vận hành riêng, ví dụ replayRunId, replayedAt, replayedBy, replayReason, replayAttempt và originalDestination. Không ghi đè occurredAt bằng thời điểm replay vì nó làm sai thời điểm nghiệp vụ đã xảy ra.
+Add separate operational metadata, such as `replayRunId`, `replayedAt`, `replayedBy`, `replayReason`, `replayAttempt`, and `originalDestination`. Never overwrite `occurredAt` with the replay timestamp because doing so falsifies when the business event occurred.
 
-Nếu chữ ký event bao phủ envelope, việc thêm metadata replay có thể làm chữ ký không còn hợp lệ. Hãy thiết kế metadata replay ngoài phần payload đã ký hoặc ký lại bằng một cơ chế có thẩm quyền, đồng thời giữ được bằng chứng về event gốc. Không tự sửa payload hoặc chữ ký của event lịch sử.
+If an event signature covers the envelope, adding replay metadata can invalidate the signature. Design replay metadata outside the signed payload or re-sign via an authoritative mechanism while retaining proof of the original event. Never alter historical event payloads or signatures manually.
 
-## Idempotency và bảo vệ side effect
+## Idempotency and protecting side effects
 
-Replay có thể giao lại event đã xử lý một phần hoặc toàn bộ. Consumer phải chịu được duplicate delivery.
+Replay can redeliver events that were already partially or fully processed. Consumers must tolerate duplicate delivery.
 
-Các biện pháp:
+Safeguards:
 
-- Dùng unique constraint theo consumer và event ID.
-- Ghi nhận processed event trong cùng transaction với thay đổi dữ liệu của consumer.
-- Dùng business key để chống tạo trùng thực thể, ví dụ một shipment cho một order.
-- Gửi idempotency key ổn định tới API bên ngoài nếu API hỗ trợ.
-- Dùng outbox cho tác động tiếp theo cần publish.
-- Xác định side effect nào được phép chạy lại và side effect nào phải bị suppress.
+- Enforce unique constraints keyed by consumer and event ID.
+- Record processed events within the same transaction as consumer data updates.
+- Use business keys to prevent duplicate entity creation (for instance, one shipment per order).
+- Pass stable idempotency keys to external APIs when supported.
+- Use an outbox for follow-on effects that must be published.
+- Explicitly define which side effects are safe to re-run and which must be suppressed.
 
-Ví dụ bảng inbox:
+Example inbox table:
 
 ~~~sql
 CREATE TABLE processed_event (
@@ -193,268 +193,268 @@ CREATE TABLE processed_event (
 );
 ~~~
 
-Consumer cố gắng insert khóa deduplication trước khi áp dụng side effect trong cùng transaction. Nếu insert bị conflict, event đã được xử lý theo scope consumer đó và có thể bỏ qua tác động lần nữa.
+The consumer attempts to insert the deduplication key before applying side effects in the same transaction. If the insert conflicts, the event has already been processed within that consumer's scope and repeat effects can be skipped.
 
-Với hệ thống ngoài database, transaction cục bộ không thể bảo đảm nguyên tử cùng HTTP API. Cần idempotency key ở hệ thống đích, outbox/workflow state hoặc quy trình đối soát trạng thái không chắc chắn.
+For systems outside the database, a local transaction cannot guarantee atomicity with an HTTP API. You need idempotency keys on the target system, outbox/workflow state, or reconciliation procedures for uncertain states.
 
-Không xóa processed-event record trước khi hết mọi cửa sổ retry và replay được cho phép. Nếu replay lịch sử sau nhiều tháng, retention của deduplication cũng phải đáp ứng khoảng thời gian đó hoặc có unique business constraint lâu dài.
+Never purge processed-event records before all allowed retry and replay windows close. If historical replays span months, deduplication retention must cover that span or rely on long-lived unique business constraints.
 
-## Replay projection và replay side effect
+## Replaying projections vs. replaying side effects
 
-Đây là một phân biệt quan trọng. Rebuild read model thường có thể thực hiện trong projection mới hoặc bảng shadow. Gửi lại email, thu tiền, tạo vận đơn hoặc cấp quyền có thể gây tác động không thể đảo ngược.
+This is a vital distinction. Rebuilding a read model can usually happen in a new projection or shadow table. Resending emails, charging cards, creating shipping labels, or granting permissions can trigger irreversible effects.
 
-| Loại consumer | Cách replay khuyến nghị |
+| Consumer type | Recommended replay approach |
 |---|---|
-| Read model/projection | Rebuild vào bảng hoặc index mới, đối soát rồi cutover |
-| Search index/cache | Rebuild có checkpoint, có thể thay index sau khi xác minh |
-| Notification | Suppress gửi ra ngoài hoặc dùng chế độ preview; chỉ phát lại khi có phê duyệt |
-| Billing/payment | Không chạy lại side effect mặc định; dùng ledger đối soát và quy trình correction |
-| Fulfillment/shipping | Kiểm tra trạng thái thực tế ở hệ thống vận hành trước khi tạo lại |
-| Audit/analytics | Replay vào target riêng và giữ provenance |
+| Read model/projection | Rebuild into a new table or index, reconcile, then cut over |
+| Search index/cache | Rebuild with checkpoints, swap index after verification |
+| Notification | Suppress outbound sends or use preview mode; emit only with explicit approval |
+| Billing/payment | Do not re-run side effects by default; use ledger reconciliation and correction workflows |
+| Fulfillment/shipping | Check actual state in operational systems before recreating |
+| Audit/analytics | Replay into a dedicated target while preserving provenance |
 
-Không coi mọi consumer là một projection có thể xóa rồi dựng lại. Mỗi listener cần policy replay riêng được chủ sở hữu nghiệp vụ xác nhận.
+Do not treat every consumer as a projection that can be wiped and rebuilt. Each listener needs its own replay policy confirmed by the business owner.
 
-Với projection, có thể tạo consumer group hoặc bảng mới, replay toàn bộ tập event, kiểm tra số lượng và invariant rồi chuyển traffic đọc sang projection mới. Giữ projection cũ trong thời gian rollback nếu dung lượng cho phép.
+For projections, you can spin up a new consumer group or table, replay the full event set, verify counts and invariants, and switch read traffic to the new projection. Keep the old projection during the rollback window if capacity allows.
 
-## Ordering và aggregate consistency
+## Ordering and aggregate consistency
 
-Replay event cũ có thể làm event đến consumer sai thứ tự so với event mới đang được xử lý trực tiếp.
+Replaying older events can cause events to reach consumers out of order relative to newer live events.
 
-Ví dụ OrderConfirmed version 8 được replay sau OrderCancelled version 9. Consumer không có kiểm tra version có thể làm trạng thái đơn hàng quay ngược.
+For example, `OrderConfirmed` version 8 gets replayed after `OrderCancelled` version 9. A consumer lacking version checks can revert the order state backward.
 
-Các biện pháp:
+Safeguards:
 
-- Replay theo thứ tự aggregate version khi nghiệp vụ yêu cầu.
-- Dùng aggregate ID làm Kafka key để giữ event của aggregate trên cùng partition.
-- Tạm dừng live consumer hoặc route replay sang target riêng khi cần snapshot nhất quán.
-- Consumer từ chối event có version cũ hơn trạng thái đã áp dụng.
-- Consumer incremental kiểm tra version kế tiếp và phát hiện gap.
-- Ghi nhận event bị bỏ qua do stale version để đối soát.
+- Replay in aggregate version order when business rules require it.
+- Use aggregate ID as the Kafka key to keep an aggregate's events on the same partition.
+- Pause live consumers or route replay to a separate target when consistent snapshots are needed.
+- Have consumers reject events with versions older than already-applied state.
+- Have incremental consumers verify expected next versions and detect gaps.
+- Log events skipped due to stale versions for reconciliation.
 
-Không dựa vào occurredAt để xác định thứ tự tuyệt đối. Timestamp có thể trùng hoặc lệch; aggregate version/sequence thường là tín hiệu ordering nghiệp vụ rõ hơn.
+Never rely on `occurredAt` to establish strict ordering. Timestamps can collide or skew; aggregate versions/sequences are usually much clearer business ordering signals.
 
-Nếu replay một khoảng event giữa lịch sử trong khi live traffic vẫn tiếp tục, cần xác định quy tắc merge. Có thể replay tới snapshot watermark rồi chuyển sang live tail, hoặc rebuild trong target riêng rồi cutover sau khi bắt kịp watermark.
+If replaying a historical slice while live traffic continues, define merge rules. Either replay up to a snapshot watermark and switch to the live tail, or rebuild in a separate target and cut over once caught up to the watermark.
 
-## Checkpoint, batch và khả năng tiếp tục
+## Checkpoints, batching, and resumability
 
-Replay lớn cần checkpoint để có thể tiếp tục sau restart mà không bắt đầu lại từ đầu.
+Large replays need checkpoints to resume after restarts without starting over from scratch.
 
-Checkpoint có thể gồm:
+A checkpoint can include:
 - Replay run ID.
-- Source partition và offset hoặc event cursor.
-- Aggregate ID và version nếu xử lý theo aggregate.
+- Source partition and offset or event cursor.
+- Aggregate ID and version if processing per aggregate.
 - Batch sequence.
-- Số event đọc, thành công, bỏ qua và lỗi.
-- Thời điểm checkpoint.
+- Counts of events read, succeeded, skipped, and failed.
+- Checkpoint timestamp.
 - Consumer/schema version.
 
-Checkpoint chỉ nên tiến sau khi batch side effect đã commit. Nếu checkpoint được ghi trước rồi tiến trình dừng trước khi commit dữ liệu, event có thể bị bỏ qua. Nếu dữ liệu commit nhưng checkpoint chưa ghi, batch có thể chạy lại; idempotency phải xử lý trường hợp này.
+Checkpoints should advance only after batch side effects commit. If a checkpoint is written first and the process crashes before committing data, events can be skipped. If data commits but the checkpoint is not saved, the batch may rerun; idempotency must handle this case.
 
-Với Kafka, offset commit và transaction nghiệp vụ ở database là hai hệ thống khác nhau trừ khi dùng một thiết kế giao dịch tích hợp cụ thể. Không giả định commit offset và commit database là một thao tác nguyên tử. Inbox/idempotency là lớp bảo vệ quan trọng.
+With Kafka, offset commits and database business transactions live in separate systems unless a specific integrated transaction design is used. Never assume offset commits and database commits are atomic. Inbox/idempotency provides the essential safety net.
 
-Với batch archive, lưu cursor ổn định và dùng unique event ID để tránh duplicate giữa các batch. Ghi lại checkpoint trước/sau mỗi batch và kiểm tra có khoảng trống hoặc event bị đọc lặp.
+For archive batches, store stable cursors and rely on unique event IDs to prevent duplicates across batches. Record checkpoints before/after each batch and check for gaps or duplicate reads.
 
-## Throttle và backpressure trong production
+## Throttling and backpressure in production
 
-Replay không được làm live traffic mất khả năng phục vụ. Tăng tốc replay quá nhanh có thể gây CPU saturation, connection pool cạn, database lock contention, broker queue tăng hoặc API downstream bị rate limit.
+Replays must never starve live traffic. Ramping replay speed too aggressively can cause CPU saturation, connection pool exhaustion, database lock contention, broker queue buildup, or downstream API rate limiting.
 
-Kiểm soát bằng:
-- Giới hạn event mỗi giây và batch size.
-- Giới hạn consumer concurrency.
-- Pause/resume theo ngưỡng queue depth và resource utilization.
-- Tách replay workload khỏi live workload khi có thể.
-- Dùng rate limit cho HTTP/API bên ngoài.
-- Theo dõi latency và error rate của live traffic.
-- Có kill switch để dừng nhanh.
+Control via:
+- Per-second event rate limits and bounded batch sizes.
+- Consumer concurrency caps.
+- Pause/resume triggers based on queue depth and resource utilization thresholds.
+- Isolating replay workloads from live workloads whenever possible.
+- Rate limits on outbound HTTP/API calls.
+- Monitoring live traffic latency and error rates.
+- Having a kill switch for rapid shutdown.
 
-Bắt đầu với tốc độ thấp, tăng dần khi metric ổn định. Đặt ngưỡng dừng tự động khi backlog live tăng nhanh, p95/p99 vượt SLO, database lock hoặc lỗi downstream vượt mức cho phép.
+Start at a low rate and step up as metrics stabilize. Configure automatic stop thresholds when live backlogs surge, p95/p99 breaches SLO, or database locks/downstream errors cross tolerances.
 
-Không dùng toàn bộ năng lực consumer cho replay nếu hệ thống còn phải xử lý event mới. Dành capacity riêng cho live traffic theo SLO.
+Never dedicate 100% of consumer capacity to replay if the system must still process new events. Reserve capacity for live traffic per SLO.
 
-## Retry, poison event và quarantine
+## Retries, poison events, and quarantine
 
-Một event có thể thất bại vì lỗi tạm thời hoặc lỗi dữ liệu vĩnh viễn.
+An event may fail due to transient issues or permanent data errors.
 
-| Loại lỗi | Cách xử lý |
+| Error type | Handling |
 |---|---|
-| Network/database tạm thời | Retry có backoff và giới hạn |
-| Downstream rate limit | Throttle và retry theo retry-after |
-| Schema không hỗ trợ | Quarantine, nâng cấp consumer hoặc upcast có kiểm soát |
-| Payload không hợp lệ | Dừng event, lưu bằng chứng và điều tra producer |
-| Authorization thất bại | Reject và xử lý theo security policy |
-| Business invariant không còn đúng | Không ép xử lý; đối soát và correction |
-| Cùng event ID nhưng payload khác | Dừng replay và ghi nhận integrity incident |
+| Transient network/database | Retry with backoff and cap |
+| Downstream rate limit | Throttle and honor retry-after |
+| Unsupported schema | Quarantine, upgrade consumer, or apply controlled upcasting |
+| Invalid payload | Halt event, preserve evidence, investigate producer |
+| Authorization failure | Reject and handle per security policy |
+| Broken business invariant | Do not force execution; reconcile and issue correction |
+| Same event ID with differing payload | Stop replay and file an integrity incident |
 
-Không retry vô hạn poison event. Một event lỗi cần được quarantine cùng event ID, source, replayRunId, error category và payload đã được bảo vệ theo chính sách dữ liệu.
+Never retry poison messages infinitely. Failing events must be quarantined with event ID, source, `replayRunId`, error category, and payloads protected per data policy.
 
-Sau khi sửa lỗi, chỉ redrive các event đã được xác minh và còn phù hợp với trạng thái nghiệp vụ. Không tự động phát lại toàn bộ DLQ sau một lần sửa code nếu trong DLQ có nhiều loại lỗi khác nhau.
+After fixing the bug, redrive only verified events still valid against current business state. Never automatically replay the entire DLQ after one code fix if the DLQ holds multiple distinct failure causes.
 
-## Replay và schema evolution
+## Replay and schema evolution
 
-Event lịch sử có thể dùng schema version cũ. Consumer hiện tại cần deserialize và diễn giải được event cũ theo contract đã công bố.
+Historical events may use older schema versions. Current consumers must deserialize and interpret older events per published contracts.
 
-Trước replay:
-- Xác định phân bố schema version.
-- Kiểm tra consumer hỗ trợ các version được chọn.
-- Dùng upcaster hoặc adapter chuyển đổi khi cần.
-- Giữ payload gốc để audit.
-- Không đổi event ID khi upcast.
-- Ghi nhận version sau chuyển đổi trong processing metadata nếu cần.
+Before replaying:
+- Determine the distribution of schema versions.
+- Verify consumers support all selected versions.
+- Use upcasters or conversion adapters where needed.
+- Preserve original payloads for auditing.
+- Do not change event IDs when upcasting.
+- Record the post-conversion version in processing metadata if needed.
 
-Upcast nên là phép chuyển đổi xác định và không tạo side effect. Nếu upcast làm thay đổi ý nghĩa nghiệp vụ, cần review contract và kiểm thử compatibility trước khi replay production.
+Upcasting should be a deterministic, side-effect-free transformation. If upcasting alters business meaning, review contracts and test compatibility before production replay.
 
-Event mới có field tùy chọn có thể được consumer cũ bỏ qua nếu serializer/schema policy cho phép. Ngược lại, consumer mới phải xử lý event cũ thiếu field. Kiểm thử cả hai chiều trước khi replay khối lượng lớn.
+Newer events with optional fields can be ignored by older consumers if serializer/schema policies permit. Conversely, newer consumers must handle older events missing newer fields. Test both directions before large-scale replays.
 
-## An toàn, quyền truy cập và phê duyệt
+## Safety, access control, and approvals
 
-Replay có thể phát lại dữ liệu nhạy cảm hoặc kích hoạt hành động tài chính. Chỉ người và service account có quyền phù hợp mới được chạy replay.
+Replays can reprocess sensitive data or trigger financial actions. Only authorized humans and service accounts should run replays.
 
-Runbook nên quy định:
-- Ai có quyền yêu cầu, phê duyệt và thực thi.
-- Replay scope và consumer target nào được phép.
-- Tenant nào nằm trong phạm vi.
-- Có được chạy side effect bên ngoài không.
-- Cách xử lý dữ liệu cá nhân và payload trong log/archive.
-- Audit log bắt buộc.
-- Cơ chế dừng và liên hệ incident owner.
+Runbooks should specify:
+- Who can request, approve, and execute replays.
+- Which replay scopes and target consumers are permitted.
+- Which tenants are in scope.
+- Whether external side effects are allowed.
+- How personal data and payloads are handled in logs/archives.
+- Mandatory audit logging.
+- Stop mechanisms and incident owner contacts.
 
-Áp dụng nguyên tắc least privilege. Replay worker chỉ cần quyền đọc nguồn, ghi target và phát tới destination đã được cấp; không cần quyền quản trị toàn broker nếu không cần thiết.
+Apply least privilege. Replay workers only need read access to the source, write access to the target, and publish access to designated destinations; they do not need cluster-wide broker admin rights unnecessarily.
 
-Không ghi payload nhạy cảm đầy đủ vào log hoặc replay manifest. Ghi event ID, schema version, checksum, nguồn và trạng thái; payload cần được lưu trong kho có kiểm soát quyền truy cập.
+Never log full sensitive payloads into logs or replay manifests. Record event IDs, schema versions, checksums, sources, and statuses; store payloads in access-controlled storage.
 
-## Runbook replay production
+## Production replay runbook
 
-Một runbook có thể tổ chức thành các giai đoạn sau:
+A runbook can be structured into the following phases:
 
-### 1. Tiếp nhận và phân loại
+### 1. Intake and triage
 
-- Ghi incident/ticket, mục tiêu và owner nghiệp vụ.
-- Xác định đây là registry resubmission, broker redrive, projection rebuild hay historical replay.
-- Xác định side effect có thể xảy ra.
-- Xác định tiêu chí thành công và điều kiện dừng.
+- Record the incident/ticket, objective, and business owner.
+- Classify whether this is registry resubmission, broker redrive, projection rebuild, or historical replay.
+- Identify potential side effects.
+- Define success criteria and stop conditions.
 
-### 2. Chuẩn bị
+### 2. Preparation
 
-- Xác định nguồn dữ liệu, target consumer và bộ lọc.
-- Kiểm tra schema version, event ID và ordering.
-- Xác nhận idempotency và retention.
-- Kiểm tra capacity, backlog live và downstream rate limit.
-- Tạo replay manifest và checkpoint ban đầu.
-- Thực hiện dry run và review số lượng event.
+- Identify data source, target consumers, and filters.
+- Check schema versions, event IDs, and ordering requirements.
+- Verify idempotency and retention.
+- Check capacity, live backlogs, and downstream rate limits.
+- Create the replay manifest and initial checkpoint.
+- Execute a dry run and review event counts.
 
-### 3. Phê duyệt và thực thi
+### 3. Approval and execution
 
-- Nhận phê duyệt theo policy.
-- Bật chế độ dry-run/side-effect suppression nếu cần.
-- Bắt đầu với batch nhỏ và tốc độ thấp.
-- Theo dõi metric sau mỗi batch.
-- Tăng tốc từng bước khi kết quả ổn định.
-- Ghi checkpoint sau khi side effect commit.
+- Obtain approval per policy.
+- Enable dry-run/side-effect suppression mode if applicable.
+- Start with small batches and a low rate.
+- Monitor metrics after every batch.
+- Ramp up rate incrementally once metrics stay steady.
+- Persist checkpoints only after side effects commit.
 
-### 4. Đối soát
+### 4. Reconciliation
 
-- So sánh số event được chọn, đọc, thành công, duplicate, quarantine và bỏ qua.
-- Đối chiếu aggregate count, projection version hoặc ledger invariant.
-- Xác nhận không có event ngoài scope.
-- Xác nhận live traffic vẫn trong SLO.
-- Kiểm tra publication hoặc queue backlog đã về mức mục tiêu.
+- Compare counts of selected, read, succeeded, duplicate, quarantined, and skipped events.
+- Reconcile aggregate counts, projection versions, or ledger invariants.
+- Confirm no out-of-scope events were processed.
+- Confirm live traffic remains within SLO.
+- Verify pending publications or queue backlogs returned to target levels.
 
-### 5. Kết thúc
+### 5. Closure
 
-- Dừng replay worker và thu hồi quyền tạm thời.
-- Lưu manifest, checkpoint, log và kết quả đối soát.
-- Ghi lại event lỗi còn lại cùng owner xử lý.
-- Xác nhận consumer live hoạt động bình thường.
-- Đóng incident theo tiêu chí đã thống nhất.
+- Stop the replay worker and revoke temporary permissions.
+- Archive the manifest, checkpoints, logs, and reconciliation results.
+- Document remaining failed events with assigned remediation owners.
+- Confirm live consumers are operating normally.
+- Close the incident against agreed criteria.
 
-## Observability trong lúc replay
+## Observability during replay
 
-Theo dõi metric theo replayRunId trong log/trace và theo các label có cardinality giới hạn trong metrics.
+Track metrics by `replayRunId` in logs/traces and by bounded-cardinality labels in metrics.
 
-Chỉ số nên có:
-- Event được chọn, đọc, xử lý thành công, duplicate và quarantine.
-- Replay throughput và batch duration.
-- Checkpoint hiện tại và tuổi checkpoint.
-- Consumer lag hoặc queue depth.
-- Retry count và error rate theo category.
-- Publication incomplete và tuổi publication lâu nhất.
-- Database connection/lock, CPU, memory và downstream latency.
-- Live traffic p95/p99 và SLO burn rate.
+Metrics to capture:
+- Counts of events selected, read, succeeded, deduplicated, and quarantined.
+- Replay throughput and batch duration.
+- Current checkpoint and checkpoint age.
+- Consumer lag or queue depth.
+- Retry counts and error rates by category.
+- Incomplete publications and age of the oldest publication.
+- Database connections/locks, CPU, memory, and downstream latency.
+- Live traffic p95/p99 and SLO burn rate.
 
-Không dùng event ID, aggregate ID hoặc replayRunId làm metric label nếu tạo cardinality lớn. Những ID này phù hợp với structured log và trace. Metrics có thể nhóm theo event type, consumer, source, result và schema version.
+Never use event IDs, aggregate IDs, or `replayRunId` as metric labels if they cause high cardinality. Those IDs belong in structured logs and traces. Group metrics by event type, consumer, source, result, and schema version.
 
-Một dashboard replay cần hiển thị cả tiến độ replay và sức khỏe live system. Replay throughput cao không phải thành công nếu nó làm live consumer lag hoặc downstream service quá tải.
+A replay dashboard must display both replay progress and live system health. High replay throughput is not a success if it drives live consumer lag or overloads downstream services.
 
-## Đối soát và tiêu chí hoàn tất
+## Reconciliation and completion criteria
 
-Không kết thúc replay chỉ vì worker đã đọc hết nguồn. Cần chứng minh kết quả cuối đúng.
+Do not conclude a replay merely because the worker finished reading the source. Prove the final state is correct.
 
-Các đối soát hữu ích:
+Useful reconciliations:
 
-- Số event nguồn trong scope bằng tổng thành công, duplicate hợp lệ, skipped có lý do và quarantine.
-- Không có khoảng trống checkpoint ngoài dự kiến.
-- Mỗi aggregate đạt version hoặc trạng thái mục tiêu.
-- Projection mới khớp invariant nghiệp vụ và nguồn chuẩn.
-- Không tạo duplicate business record hoặc side effect ngoài policy.
-- Publication pending và queue backlog đạt ngưỡng mục tiêu.
-- Các event lỗi còn lại có owner và kế hoạch xử lý.
+- In-scope source events equal the sum of succeeded, valid duplicates, justified skips, and quarantined items.
+- No unexpected checkpoint gaps exist.
+- Every aggregate reaches its expected version or target state.
+- Rebuilt projections satisfy business invariants and match authoritative sources.
+- No unintended duplicate business records or out-of-policy side effects were created.
+- Pending publications and queue backlogs meet target thresholds.
+- Remaining failed events have owners and remediation plans.
 
-Với tài chính, đối soát bằng ledger, amount/currency và business key. Với fulfillment, xác minh trạng thái shipment ở hệ thống đích. Với projection, so sánh count, checksum hoặc các invariant trên tập dữ liệu đã chọn.
+For financials, reconcile against ledgers, amounts/currencies, and business keys. For fulfillment, verify shipment status in destination systems. For projections, compare counts, checksums, or invariants across the selected dataset.
 
-## Rollback và dừng replay
+## Rollback and halting a replay
 
-Replay thường không thể rollback toàn bộ side effect như một database transaction duy nhất. Khi có lỗi, ưu tiên dừng tiến trình, giữ checkpoint và xác định chính xác batch đã commit.
+Replays generally cannot roll back all side effects like a single database transaction. When errors occur, prioritize stopping execution, preserving checkpoints, and identifying exactly which batches committed.
 
-Có thể:
-- Pause replay worker.
-- Giữ lại source và manifest.
-- Khôi phục offset/checkpoint chỉ khi hiểu rõ tác động.
-- Xóa projection shadow và rebuild lại nếu target tách biệt.
-- Phát correction event hoặc chạy compensation theo nghiệp vụ nếu side effect đã xảy ra.
-- Không reset trạng thái processed-event một cách tùy tiện để ép replay lại.
+Options include:
+- Pausing the replay worker.
+- Preserving the source and manifest.
+- Restoring offsets/checkpoints only when the impact is fully understood.
+- Dropping and rebuilding shadow projections if targets are isolated.
+- Emitting correction events or running business compensation if side effects already executed.
+- Never resetting processed-event state arbitrarily just to force another replay.
 
-Nếu replay ghi trực tiếp vào projection production, việc quay lui có thể cần restore snapshot hoặc rebuild từ nguồn. Với side effect bên ngoài, phải dùng quy trình compensation riêng; không thể giả định gửi lại event ngược sẽ đảo ngược hành động trước.
+If the replay wrote directly to a live production projection, rolling back may require restoring a snapshot or rebuilding from the source. For external side effects, use dedicated compensation workflows; do not assume emitting a reverse event cleanly undoes a prior action.
 
-Sau khi dừng, ghi lại event ID và batch cuối cùng đã commit, các tác động đã xảy ra và trạng thái downstream để lần tiếp theo tiếp tục an toàn.
+After stopping, record the last committed event ID and batch, executed effects, and downstream state so the next run can resume safely.
 
-## Kiểm thử runbook trước production
+## Testing the runbook before production
 
-Replay quy mô lớn cần được diễn tập trên môi trường staging với dữ liệu đại diện:
+Large-scale replays must be rehearsed in staging with representative data:
 
-- Chạy dry run và xác minh số lượng.
-- Mô phỏng consumer lỗi giữa batch.
-- Restart replay worker và tiếp tục từ checkpoint.
-- Giao lại duplicate event.
-- Kiểm tra event đến sai thứ tự.
-- Thử event schema cũ và payload không hợp lệ.
-- Kiểm tra DLQ/quarantine.
-- Đo tải database và broker khi throttle.
-- Xác nhận live traffic được bảo vệ.
-- Diễn tập pause, resume và compensation.
+- Run a dry run and verify counts.
+- Simulate consumer failure mid-batch.
+- Restart the replay worker and resume from checkpoint.
+- Redeliver duplicate events.
+- Test out-of-order events.
+- Test older schema versions and invalid payloads.
+- Verify DLQ/quarantine behavior.
+- Measure database and broker load under throttling.
+- Confirm live traffic remains protected.
+- Rehearse pause, resume, and compensation.
 
-Không chỉ test happy path. Sự cố thường xảy ra khi tiến trình dừng giữa side effect và checkpoint, khi broker acknowledgement không rõ ràng hoặc khi một event cũ không còn phù hợp với trạng thái hiện tại.
+Do not test only the happy path. Incidents typically strike when a process stops between side effect and checkpoint, when broker acknowledgements are ambiguous, or when an old event no longer aligns with current state.
 
-## Checklist trước khi chạy replay
+## Pre-replay checklist
 
-1. Mục tiêu và owner nghiệp vụ đã rõ.
-2. Đã phân loại đúng nguồn replay.
-3. Consumer target và side effect được xác định.
-4. Bộ lọc, số lượng và khoảng thời gian đã được dry-run.
-5. Event ID và metadata gốc được giữ nguyên.
-6. Consumer idempotent và có unique/business key phù hợp.
-7. Ordering và aggregate version được kiểm soát.
-8. Schema cũ được hỗ trợ hoặc có upcaster.
-9. Checkpoint chỉ tiến sau commit.
-10. Batch size, throughput và concurrency có giới hạn.
-11. Live traffic có capacity và kill switch.
-12. DLQ/quarantine có policy rõ.
-13. Quyền truy cập và phê duyệt được ghi audit.
-14. Tiêu chí đối soát và hoàn tất đã định nghĩa.
-15. Runbook pause/resume/compensation đã được diễn tập.
+1. Objective and business owner are clear.
+2. Replay source is properly classified.
+3. Target consumers and side effects are identified.
+4. Filters, counts, and time windows passed a dry run.
+5. Original event IDs and metadata are preserved.
+6. Consumers are idempotent with proper unique/business keys.
+7. Ordering and aggregate versions are controlled.
+8. Legacy schemas are supported or handled by upcasters.
+9. Checkpoints advance only after commit.
+10. Batch sizes, throughput, and concurrency are bounded.
+11. Live traffic has reserved capacity and a kill switch exists.
+12. DLQ/quarantine policies are defined.
+13. Access permissions and approvals are audited.
+14. Reconciliation and completion criteria are defined.
+15. Pause/resume/compensation runbooks have been rehearsed.
 
-Replay event production là một quy trình vận hành có kiểm soát, không chỉ là gửi lại message. Khi phân biệt đúng registry resubmission, broker redrive và historical replay; giữ nguyên event identity; bảo vệ side effect bằng idempotency; kiểm soát ordering, checkpoint và tốc độ; đồng thời đối soát kết quả trước khi đóng replay, hệ thống có thể phục hồi dữ liệu và consumer an toàn hơn.
+Production event replay is a controlled operational workflow, not simply resending messages. By distinguishing registry resubmission, broker redrive, and historical replay; preserving event identity; protecting side effects via idempotency; controlling ordering, checkpoints, and rate; and reconciling outcomes before closing the replay, systems can recover data and consumers much more safely.
 
-## Tài liệu tham khảo
+## References
 
 - Spring Modulith Reference — Event Publication Registry and Application Events: https://docs.spring.io/spring-modulith/reference/events.html
 - Apache Kafka Documentation — Consumer Groups and Offset Management: https://kafka.apache.org/documentation/#consumerconfigs

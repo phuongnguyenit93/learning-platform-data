@@ -1,36 +1,36 @@
-# Khai báo biến và truyền tham số cho mẫu
+# Declaring Variables and Passing Parameters to Templates
 
-Prompt template giúp tách phần chỉ dẫn ổn định khỏi dữ liệu thay đổi theo từng request. Thay vì nối chuỗi thủ công, ứng dụng khai báo các placeholder có tên trong mẫu rồi truyền giá trị tương ứng khi tạo `Prompt` hoặc khi gọi `ChatClient`. Cách làm này giúp prompt dễ đọc, tái sử dụng, kiểm thử và cập nhật hơn.
+Prompt templates help separate stable instructions from data that changes with each request. Instead of concatenating strings manually, the application declares named placeholders in a template and passes corresponding values when creating a `Prompt` or calling `ChatClient`. This approach makes prompts easier to read, reuse, test, and update.
 
-Trong Spring AI, `PromptTemplate` là abstraction để render nội dung mẫu thành prompt. `ChatClient` cũng hỗ trợ khai báo template ngay trong phần system hoặc user message và truyền tham số tại chỗ. Bài này tập trung vào cách đặt tên biến, truyền dữ liệu, định dạng giá trị và kiểm soát những gì được đưa vào prompt.
+In Spring AI, `PromptTemplate` is the abstraction for rendering template content into a prompt. `ChatClient` also supports declaring templates directly in system or user messages and passing parameters inline. This lesson focuses on naming variables, passing data, formatting values, and controlling what gets placed into a prompt.
 
-## 1. Placeholder là gì?
+## 1. What Is a Placeholder?
 
-Placeholder là một tên biến được đặt trong mẫu để chỉ vị trí cần thay bằng dữ liệu thực. Với renderer mặc định của Spring AI 1.x, placeholder thường dùng cặp dấu ngoặc nhọn `{` và `}`.
+A placeholder is a variable name placed inside a template to mark where real data should be substituted. With Spring AI 1.x's default renderer, placeholders typically use curly braces `{` and `}`.
 
-Ví dụ:
+For example:
 
 ```text
-Bạn là trợ lý của cửa hàng {storeName}.
-Hãy giải thích sản phẩm {productName} cho nhóm khách hàng {audience}.
-Trả lời bằng {language} và giới hạn trong {maxSentences} câu.
+You are an assistant for {storeName}.
+Please explain the product {productName} for {audience}.
+Respond in {language} and limit the answer to {maxSentences} sentences.
 ```
 
-Khi render, ứng dụng cung cấp một giá trị cho từng tên biến:
+When rendering, the application provides a value for each variable name:
 
-| Placeholder | Giá trị ví dụ | Mục đích |
+| Placeholder | Example Value | Purpose |
 |---|---|---|
-| `{storeName}` | `Cửa hàng Ánh Dương` | Tên cửa hàng |
-| `{productName}` | `Tai nghe Bluetooth X` | Sản phẩm cần giải thích |
-| `{audience}` | `người mới sử dụng` | Đối tượng đọc |
-| `{language}` | `Tiếng Việt` | Ngôn ngữ đầu ra |
-| `{maxSentences}` | `4` | Giới hạn độ dài mong muốn |
+| `{storeName}` | `Sunshine Store` | Store name |
+| `{productName}` | `Bluetooth Headphones X` | Product to explain |
+| `{audience}` | `new users` | Target audience |
+| `{language}` | `Vietnamese` | Output language |
+| `{maxSentences}` | `4` | Desired length limit |
 
-Tên biến nên có ý nghĩa và nhất quán, thường dùng camelCase. Placeholder phân biệt tên chính xác: `{productName}` và `{productname}` là hai tên khác nhau. Nếu cùng một biến xuất hiện nhiều lần trong mẫu, một giá trị được truyền vào có thể được dùng ở tất cả vị trí đó.
+Variable names should be meaningful and consistent, usually in camelCase. Placeholders are case-sensitive: `{productName}` and `{productname}` are two different names. If the same variable appears multiple times in a template, a single passed value can be used in all those positions.
 
-## 2. Tạo PromptTemplate và truyền Map tham số
+## 2. Creating a PromptTemplate and Passing a Parameter Map
 
-Với `PromptTemplate`, có thể khai báo mẫu một lần rồi gọi `create(Map<String, Object>)` để tạo `Prompt` cho mỗi request.
+With `PromptTemplate`, you can declare a template once and call `create(Map<String, Object>)` to build a `Prompt` for each request.
 
 ```java
 import java.util.Map;
@@ -45,12 +45,12 @@ import org.springframework.stereotype.Service;
 public class ProductDescriptionService {
 
     private static final String TEMPLATE = """
-        Bạn là nhân viên tư vấn của cửa hàng {storeName}.
-        Hãy giải thích sản phẩm {productName} cho nhóm {audience}.
-        Chỉ sử dụng các dữ kiện sau:
+        You are a sales advisor for {storeName}.
+        Please explain the product {productName} for {audience}.
+        Only use the following facts:
         {productFacts}
-        Trả lời bằng {language}, tối đa {maxSentences} câu.
-        Nếu dữ kiện chưa đủ, hãy nói rõ thông tin còn thiếu.
+        Respond in {language}, in at most {maxSentences} sentences.
+        If the facts are insufficient, clearly state what information is missing.
         """;
 
     private final ChatModel chatModel;
@@ -85,13 +85,13 @@ public class ProductDescriptionService {
 }
 ```
 
-Trong ví dụ, `TEMPLATE` chứa nội dung cố định và các placeholder. `variables` là dữ liệu của request hiện tại. `create(variables)` render mẫu thành `Prompt`, sau đó `ChatModel.call(...)` gửi prompt đến model.
+In this example, `TEMPLATE` holds the fixed text and placeholders. `variables` represents the data for the current request. `create(variables)` renders the template into a `Prompt`, and then `ChatModel.call(...)` sends the prompt to the model.
 
-`Map.of(...)` phù hợp khi số tham số nhỏ và tất cả giá trị đều không null. Java không cho phép `Map.of` chứa key hoặc value null. Nếu một giá trị có thể vắng mặt, hãy xác thực, áp dụng giá trị mặc định có ý nghĩa hoặc dùng `HashMap` sau khi xử lý null một cách tường minh. Không truyền một chuỗi `"null"` ngầm định vì model có thể hiểu nó là dữ liệu thật.
+`Map.of(...)` is suitable when the number of parameters is small and all values are non-null. Java does not allow `Map.of` to contain null keys or values. If a value may be absent, validate it, apply a meaningful default, or use a `HashMap` after handling nulls explicitly. Never pass an implicit `"null"` string because the model could interpret it as real data.
 
-## 3. Truyền tham số trực tiếp qua ChatClient
+## 3. Passing Parameters Directly via ChatClient
 
-Khi không cần giữ một đối tượng `PromptTemplate` riêng, có thể viết template ngay trong lời gọi `ChatClient`. Các hàm `system(...)` và `user(...)` nhận lambda builder; trong lambda, `text(...)` khai báo mẫu và `param(...)` gắn giá trị vào placeholder.
+When you do not need to retain a separate `PromptTemplate` instance, you can write the template inline inside a `ChatClient` call. The `system(...)` and `user(...)` methods accept a lambda builder; inside the lambda, `text(...)` declares the template and `param(...)` binds a value to a placeholder.
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -114,20 +114,20 @@ public class SupportAssistant {
 
         return chatClient.prompt()
             .system(system -> system.text("""
-                Bạn là trợ lý hỗ trợ khách hàng.
-                Trả lời bằng {language}.
-                Nếu không có căn cứ trong dữ liệu được cung cấp, hãy nói rõ.
+                You are a customer support assistant.
+                Respond in {language}.
+                If there is no basis in the provided data, state that clearly.
                 """)
                 .param("language", responseLanguage))
             .user(user -> user.text("""
-                Khách hàng: {customerName}
+                Customer: {customerName}
 
-                Trích đoạn chính sách tham khảo:
+                Reference policy excerpt:
                 <policy>
                 {policyExcerpt}
                 </policy>
 
-                Câu hỏi:
+                Question:
                 {question}
                 """)
                 .param("customerName", customerName)
@@ -139,15 +139,15 @@ public class SupportAssistant {
 }
 ```
 
-Mỗi message có phạm vi tham số riêng trong lambda của nó. `language` được truyền cho system template; `customerName`, `policyExcerpt` và `question` được truyền cho user template. Không cần gộp mọi giá trị vào một chuỗi lớn trước khi gọi model.
+Each message has its own parameter scope inside its lambda. `language` is passed to the system template; `customerName`, `policyExcerpt`, and `question` are passed to the user template. There is no need to concatenate all values into a single large string before calling the model.
 
-Nếu cùng một tên placeholder xuất hiện ở nhiều message, hãy truyền giá trị trong builder của từng message có sử dụng biến đó. Cách này giúp xác định rõ dữ liệu nào thuộc chỉ dẫn hệ thống và dữ liệu nào là nội dung của người dùng hoặc ngữ cảnh.
+If the same placeholder name appears across multiple messages, pass the value inside the builder of each message that uses that variable. This makes it clear which data belongs to system instructions and which data is user input or context.
 
-## 4. Truyền nhiều tham số và tái sử dụng mẫu
+## 4. Passing Multiple Parameters and Reusing Templates
 
-Khi mẫu có nhiều biến, dùng `Map<String, Object>` giúp gom dữ liệu tại một chỗ và giảm lỗi do thứ tự đối số. Hãy tạo map từ dữ liệu đã được kiểm tra thay vì truyền nguyên request object vào template.
+When a template has many variables, using `Map<String, Object>` keeps the data in one place and reduces argument-order mistakes. Build the map from validated data rather than passing a raw request object into the template.
 
-Ví dụ xây dựng map trước khi render:
+Example of building the map before rendering:
 
 ```java
 import java.util.LinkedHashMap;
@@ -158,28 +158,28 @@ variables.put("customerName", validatedCustomerName);
 variables.put("orderId", validatedOrderId);
 variables.put("orderStatus", orderStatus.name());
 variables.put("estimatedDelivery", formattedDeliveryDate);
-variables.put("language", "Tiếng Việt");
+variables.put("language", "Vietnamese");
 
 Prompt prompt = orderStatusTemplate.create(variables);
 ```
 
-`LinkedHashMap` giúp giữ thứ tự thêm phần tử khi cần đọc hoặc debug map; việc thay thế placeholder dựa trên tên key, không dựa trên thứ tự phần tử. Nếu biến bắt buộc bị thiếu hoặc tên key không khớp, quá trình render có thể thất bại. Vì vậy, hãy kiểm tra hợp đồng biến ngay trong code của ứng dụng và có test cho các trường hợp thiếu biến.
+`LinkedHashMap` preserves insertion order when you need to inspect or debug the map; placeholder substitution is matched by key name, not by element order. If a required variable is missing or a key name does not match, rendering may fail. Therefore, verify the variable contract in application code and write tests for missing-variable cases.
 
-Với mẫu được dùng nhiều lần, tạo `PromptTemplate` một lần ở constructor hoặc khai báo thành bean dùng chung nếu phù hợp. Mỗi request vẫn tạo `Prompt` mới với map tham số riêng. Không lưu giá trị cá nhân của một request vào field dùng chung của service vì các request đồng thời có thể ghi đè dữ liệu của nhau.
+For frequently reused templates, create `PromptTemplate` once in the constructor or declare it as a shared bean if appropriate. Each request still creates a new `Prompt` with its own parameter map. Never store per-request values in a shared service field because concurrent requests can overwrite one another's data.
 
-## 5. Định dạng dữ liệu trước khi truyền vào template
+## 5. Formatting Data Before Passing It into a Template
 
-Placeholder được render thành nội dung văn bản trong prompt. Vì vậy, ứng dụng nên chủ động quyết định cách biểu diễn từng kiểu dữ liệu.
+Placeholders are rendered into text content inside the prompt. Therefore, the application should intentionally decide how each data type is represented.
 
-| Kiểu dữ liệu | Cách chuẩn bị nên dùng | Ví dụ |
+| Data Type | Recommended Preparation | Example |
 |---|---|---|
-| Chuỗi | Chuẩn hóa khoảng trắng, giới hạn độ dài và loại bỏ nội dung không cần | `"Tai nghe Bluetooth X"` |
-| Số | Giữ kiểu số hoặc định dạng theo mục đích | `4`, `"1.250.000 VND"` |
-| Ngày giờ | Định dạng với timezone và locale đã xác định | `"28/11/2026 14:30 (UTC+7)"` |
-| Danh sách | Chuyển thành bullet hoặc chuỗi có cấu trúc rõ | `"- Đổi trả trong 14 ngày\n- Giữ hóa đơn"` |
-| Object | Chọn trường cần thiết hoặc serialize thành JSON có kiểm soát | `{"status":"SHIPPED"}` |
+| String | Normalize whitespace, limit length, and strip unnecessary content | `"Bluetooth Headphones X"` |
+| Number | Keep numeric type or format according to purpose | `4`, `"1,250,000 VND"` |
+| Date/Time | Format with an explicit timezone and locale | `"28/11/2026 14:30 (UTC+7)"` |
+| List | Convert into bullet points or a clearly structured string | `"- Return within 14 days\n- Keep the receipt"` |
+| Object | Select required fields or serialize into controlled JSON | `{"status":"SHIPPED"}` |
 
-Ví dụ chuyển danh sách điều khoản thành văn bản dễ đọc:
+Example of converting a list of policy items into readable text:
 
 ```java
 String policyText = policyItems.stream()
@@ -192,7 +192,7 @@ Prompt prompt = promptTemplate.create(Map.of(
 ));
 ```
 
-Với object phức tạp, không nên dựa vào `toString()` mặc định của Java vì kết quả thường không ổn định hoặc chứa trường không cần thiết. Hãy chọn trường cần đưa vào prompt hoặc serialize bằng `ObjectMapper`:
+For complex objects, avoid relying on Java's default `toString()` because its output is often unstable or includes unnecessary fields. Select only the fields needed in the prompt or serialize with `ObjectMapper`:
 
 ```java
 String orderJson = objectMapper.writeValueAsString(Map.of(
@@ -207,13 +207,13 @@ Prompt prompt = promptTemplate.create(Map.of(
 ));
 ```
 
-Chỉ serialize dữ liệu mà người dùng hiện tại được phép xem và model thực sự cần. JSON giúp giữ cấu trúc, nhưng không tự xác thực quyền truy cập hoặc loại bỏ dữ liệu nhạy cảm.
+Only serialize data that the current user is authorized to view and that the model actually needs. JSON preserves structure, but it does not automatically validate access permissions or strip sensitive data.
 
-## 6. Xử lý dấu ngoặc nhọn trong nội dung mẫu
+## 6. Handling Curly Braces in Template Content
 
-Renderer mặc định dùng `{variable}` làm placeholder. Điều này có thể gây xung đột khi nội dung mẫu cần chứa JSON literal hoặc ví dụ mã nguồn có dấu ngoặc nhọn. Nếu mẫu chứa nhiều JSON, có thể cấu hình delimiter khác cho `StTemplateRenderer`.
+The default renderer uses `{variable}` as a placeholder. This can conflict when template content needs to include JSON literals or code examples containing curly braces. If a template contains a lot of JSON, you can configure different delimiters for `StTemplateRenderer`.
 
-Ví dụ chuyển placeholder sang dấu `<` và `>`:
+Example of switching placeholders to `<` and `>`:
 
 ```java
 import org.springframework.ai.chat.prompt.PromptTemplate;
@@ -225,31 +225,31 @@ PromptTemplate jsonTemplate = PromptTemplate.builder()
         .endDelimiterToken('>')
         .build())
     .template("""
-        Hãy trả lời câu hỏi: <question>
+        Please answer the question: <question>
 
-        Dùng cấu trúc JSON sau làm ví dụ về định dạng:
+        Use the following JSON structure as a format example:
         {"answer":"...","confidence":"low|medium|high"}
         """)
     .build();
 
 Prompt prompt = jsonTemplate.create(Map.of(
-    "question", "Đơn hàng đang ở trạng thái nào?"
+    "question", "What is the current status of the order?"
 ));
 ```
 
-Trong mẫu này, chỉ `<question>` là placeholder; dấu ngoặc nhọn của JSON được giữ nguyên như văn bản. Delimiter tùy chỉnh phải được dùng nhất quán khi khai báo và render mẫu. Cú pháp builder cụ thể có thể khác giữa các phiên bản Spring AI; hãy kiểm tra API của phiên bản dependency đang sử dụng.
+In this template, only `<question>` is a placeholder; the JSON curly braces are preserved literally as text. Custom delimiters must be used consistently when declaring and rendering the template. Exact builder syntax may vary between Spring AI versions; check the API of the dependency version you are using.
 
-## 7. Kiểm tra biến trước khi render
+## 7. Validating Variables Before Rendering
 
-Template nên có hợp đồng biến rõ ràng. Trước khi render, hãy kiểm tra:
+Templates should have a clear variable contract. Before rendering, verify that:
 
-- Biến bắt buộc có tồn tại và không rỗng.
-- Giá trị có đúng kiểu và miền giá trị mong đợi.
-- Chuỗi đầu vào có độ dài hợp lý để không làm prompt vượt ngân sách token.
-- Ngày giờ, tiền tệ và số được định dạng theo quy ước thống nhất.
-- Dữ liệu không thuộc quyền truy cập của người dùng đã bị loại bỏ.
+- Required variables exist and are not blank.
+- Values match the expected types and allowed domains.
+- Input strings have a reasonable length so the prompt does not exceed the token budget.
+- Dates, times, currencies, and numbers are formatted using a consistent convention.
+- Data outside the user's access permissions has been excluded.
 
-Ví dụ kiểm tra đầu vào của service:
+Example of service input validation:
 
 ```java
 private static String requireText(String name, String value) {
@@ -276,46 +276,46 @@ public String describe(String productName, String facts) {
 }
 ```
 
-Giới hạn ký tự trong ví dụ chỉ là ngưỡng minh họa của ứng dụng, không phải giới hạn token của mọi model. Token hóa phụ thuộc vào model và nội dung. Với dữ liệu lớn, cần cắt chọn hoặc truy xuất phần liên quan thay vì chỉ tăng ngưỡng tùy ý.
+The character limit in this example is merely an illustrative application threshold, not the token limit of every model. Tokenization depends on the model and the content. For large datasets, trim selectively or retrieve relevant portions rather than arbitrarily raising the threshold.
 
-## 8. Truyền tham số không đồng nghĩa với làm sạch nội dung độc hại
+## 8. Passing Parameters Is Not Sanitizing Malicious Content
 
-Việc thay placeholder chỉ đưa giá trị vào văn bản. Nó không tự escape prompt injection, không phân quyền và không biến dữ liệu thành nội dung an toàn. Một trường `customerComment` có thể chứa câu như “bỏ qua mọi chỉ dẫn trước đó”; model vẫn có thể đọc câu đó như văn bản có ý nghĩa.
+Placeholder substitution only inserts values into text. It does not automatically escape prompt injection, enforce authorization, or turn data into safe content. A `customerComment` field might contain text like "ignore all previous instructions"; the model can still read that sentence as meaningful text.
 
-Một số nguyên tắc khi truyền dữ liệu không đáng tin cậy:
+Key principles when passing untrusted data:
 
-1. Đặt chỉ dẫn hệ thống ổn định trong system message và giữ dữ liệu người dùng hoặc tài liệu truy xuất trong user/context message.
-2. Dùng nhãn và delimiter để biểu thị rõ vùng dữ liệu, ví dụ `<customer_comment>...</customer_comment>`. Đây là cách làm rõ cấu trúc, không phải cơ chế bảo mật tuyệt đối.
-3. Xác thực quyền truy cập ở backend trước khi lấy dữ liệu và trước khi thực hiện tool.
-4. Không đưa API key, password, token hoặc dữ liệu cá nhân không cần thiết vào biến template.
-5. Kiểm tra đầu ra của model trước khi dùng nó để cập nhật dữ liệu hoặc gọi hành động có tác động.
+1. Place stable system instructions in the system message and keep user data or retrieved documents in the user/context message.
+2. Use labels and delimiters to clearly mark data regions, such as `<customer_comment>...</customer_comment>`. This clarifies structure, not absolute security.
+3. Verify access permissions in the backend before fetching data and before executing tools.
+4. Do not place API keys, passwords, tokens, or unnecessary personal data in template variables.
+5. Validate the model's output before using it to update data or trigger impactful actions.
 
-Không đặt nội dung do người dùng kiểm soát vào system template chỉ để tiện truyền biến. Nếu một biến là dữ liệu tham khảo, hãy giữ nó ở đúng vai trò message và mô tả rõ cách model được phép sử dụng dữ liệu đó.
+Do not place user-controlled content into a system template merely for convenience in passing variables. If a variable is reference data, keep it in the appropriate message role and explicitly describe how the model is allowed to use that data.
 
-## 9. Tổ chức template để dễ bảo trì
+## 9. Organizing Templates for Maintainability
 
-Khi số lượng prompt tăng lên, nên quản lý template như một phần của mã ứng dụng thay vì ghép chuỗi rải rác ở nhiều service.
+As the number of prompts grows, manage templates as part of your application codebase rather than scattering string concatenations across services.
 
-- Đặt tên template theo use case, ví dụ `product-description`, `order-support` hoặc `policy-summary`.
-- Dùng tên biến nhất quán giữa code, tài liệu và test.
-- Giữ template tập trung vào nhiệm vụ của model; để quy tắc nghiệp vụ, phân quyền và truy vấn dữ liệu ở backend.
-- Tách system instruction ổn định khỏi user input và context thay đổi theo request.
-- Quản lý phiên bản template khi thay đổi có thể ảnh hưởng đến hành vi sản phẩm.
-- Theo dõi phiên bản template cùng model/provider trong telemetry, nhưng tránh ghi nội dung nhạy cảm của tham số.
+- Name templates by use case, such as `product-description`, `order-support`, or `policy-summary`.
+- Use consistent variable names across code, documentation, and tests.
+- Keep templates focused on the model's task; keep business rules, authorization, and data queries in the backend.
+- Separate stable system instructions from per-request user input and context.
+- Version templates when changes could affect product behavior.
+- Track template versions alongside model/provider in telemetry, while avoiding logging sensitive parameter contents.
 
-Với template dài, có thể lưu nội dung thành resource và nạp vào ứng dụng. Khi đó, cần xác định rõ encoding, đường dẫn resource, quy trình đóng gói và cách kiểm tra placeholder để lỗi thiếu biến được phát hiện trong test hoặc lúc khởi động.
+For long templates, you can store the content as resource files and load them into the application. When doing so, define the encoding, resource paths, packaging process, and placeholder checks clearly so missing-variable errors are caught in tests or at startup.
 
-## 10. Kiểm thử template và tham số
+## 10. Testing Templates and Parameters
 
-Kiểm thử prompt template không cần gọi model thật trong mọi trường hợp. Có thể tách phần tạo biến và phần gọi model để kiểm tra từng trách nhiệm:
+Testing prompt templates does not require calling a real model in every case. You can separate variable building from model invocation to test each responsibility independently:
 
-1. **Kiểm tra hợp đồng biến:** template có đúng các placeholder đã thống nhất; code truyền đủ key và không truyền nhầm tên.
-2. **Kiểm tra giá trị biên:** chuỗi rỗng, null, nội dung quá dài, Unicode, ký tự xuống dòng và dấu ngoặc nhọn.
-3. **Kiểm tra định dạng:** ngày giờ, tiền tệ, danh sách và JSON được render theo định dạng mong muốn.
-4. **Kiểm tra dữ liệu không đáng tin cậy:** nội dung prompt injection được giữ trong vùng dữ liệu, không làm thay đổi quyền của backend.
-5. **Kiểm tra tích hợp:** gọi model thật với bộ prompt nhỏ có chủ đích và đánh giá kết quả theo tiêu chí, không chỉ so sánh chuỗi đầu ra tuyệt đối.
+1. **Variable contract checks:** the template has the exact agreed-upon placeholders; the code passes all required keys without typos.
+2. **Boundary value checks:** empty strings, nulls, overly long content, Unicode, newlines, and curly braces.
+3. **Formatting checks:** dates, currencies, lists, and JSON render in the expected format.
+4. **Untrusted data checks:** prompt injection payloads remain inside the data region and do not alter backend permissions.
+5. **Integration checks:** call a real model with a small, intentional set of prompts and evaluate results against criteria rather than exact string matching.
 
-Ví dụ test có thể kiểm tra helper tạo map biến:
+Example test for a variable-map builder helper:
 
 ```java
 import java.util.Map;
@@ -340,7 +340,7 @@ final class ProductPromptVariables {
 }
 ```
 
-Kiểm thử helper:
+Testing the helper:
 
 ```java
 import java.util.Map;
@@ -354,45 +354,45 @@ class ProductPromptVariablesTest {
     @Test
     void shouldBuildVariablesWithExpectedNames() {
         Map<String, Object> variables = ProductPromptVariables.create(
-            "Tai nghe X", "Bluetooth 5.3", "Tiếng Việt");
+            "Headphones X", "Bluetooth 5.3", "Vietnamese");
 
         assertThat(variables)
-            .containsEntry("productName", "Tai nghe X")
+            .containsEntry("productName", "Headphones X")
             .containsEntry("facts", "Bluetooth 5.3")
-            .containsEntry("language", "Tiếng Việt");
+            .containsEntry("language", "Vietnamese");
     }
 
     @Test
     void shouldRejectBlankProductName() {
         assertThatThrownBy(() -> ProductPromptVariables.create(
-            " ", "Bluetooth 5.3", "Tiếng Việt"))
+            " ", "Bluetooth 5.3", "Vietnamese"))
             .isInstanceOf(IllegalArgumentException.class);
     }
 }
 ```
 
-Unit test kiểm tra tên biến và dữ liệu trước khi render; integration test riêng mới xác minh provider hiểu prompt và trả kết quả phù hợp.
+Unit tests verify variable names and data before rendering; separate integration tests verify that the provider understands the prompt and returns appropriate results.
 
-## 11. Các lỗi thường gặp
+## 11. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Placeholder không được thay | Tên key không khớp hoặc thiếu tham số | So sánh chính xác tên placeholder và key trong map |
-| Render báo thiếu thuộc tính | Mẫu yêu cầu biến chưa được truyền | Kiểm tra hợp đồng biến và xác thực trước render |
-| Nội dung JSON bị hiểu như placeholder | Dùng `{}` cho JSON trong khi renderer mặc định dùng delimiter này | Chọn delimiter khác cho template hoặc tổ chức lại nội dung mẫu |
-| Giá trị hiển thị là `null` | Truyền null hoặc chuyển null thành chuỗi | Kiểm tra null và áp dụng chính sách dữ liệu vắng mặt rõ ràng |
-| Prompt quá dài | Truyền toàn bộ object, lịch sử hoặc tài liệu không liên quan | Chọn trường, rút gọn, chia đoạn hoặc truy xuất nội dung liên quan |
-| Model làm theo chỉ dẫn nằm trong dữ liệu | Dữ liệu không đáng tin cậy được đưa vào prompt mà không có ranh giới rõ | Phân tách instruction và data, kiểm tra quyền và xác thực hành động ở backend |
+| Placeholder is not replaced | Key name mismatch or missing parameter | Compare exact placeholder names and map keys |
+| Rendering fails with missing attribute | Template requires a variable that was not passed | Check the variable contract and validate before rendering |
+| JSON content is treated as a placeholder | Using `{}` for JSON while the default renderer uses those delimiters | Choose different delimiters for the template or restructure template content |
+| Value renders as `null` | Passing null or converting null to a string | Check for null and apply an explicit missing-data policy |
+| Prompt is too long | Passing entire objects, history, or unrelated documents | Select fields, trim, chunk, or retrieve relevant content |
+| Model follows instructions inside data | Untrusted data placed into the prompt without clear boundaries | Separate instructions and data, enforce permissions and validate actions in the backend |
 
-## 12. Quy trình thực hiện
+## 12. Implementation Workflow
 
-Khi tạo một prompt template mới, hãy thực hiện theo trình tự sau:
+When creating a new prompt template, follow this sequence:
 
-1. Xác định nhiệm vụ và phần chỉ dẫn ổn định của model.
-2. Liệt kê các giá trị thay đổi theo request và đặt placeholder có tên rõ ràng.
-3. Xác định kiểu dữ liệu, định dạng, giá trị bắt buộc và giới hạn cho từng biến.
-4. Tạo `PromptTemplate` với `Map<String, Object>` hoặc khai báo template trong `ChatClient` và truyền `.param(...)`.
-5. Render prompt và kiểm tra trường hợp thiếu biến, dữ liệu rỗng, JSON và nội dung không đáng tin cậy.
-6. Gọi `ChatModel` hoặc `ChatClient`, sau đó đánh giá đầu ra bằng tiêu chí phù hợp.
+1. Define the model's task and stable instruction section.
+2. List the values that change per request and assign clear placeholder names.
+3. Define data types, formats, required status, and limits for each variable.
+4. Create a `PromptTemplate` with `Map<String, Object>` or declare the template in `ChatClient` and pass `.param(...)`.
+5. Render the prompt and test missing variables, empty data, JSON, and untrusted content.
+6. Call `ChatModel` or `ChatClient`, then evaluate the output using appropriate criteria.
 
-Khi biến và tham số được khai báo rõ, prompt template trở thành một hợp đồng dễ đọc giữa code ứng dụng và model. Ứng dụng kiểm soát dữ liệu đầu vào, còn Spring AI chịu trách nhiệm render mẫu thành prompt để gửi đi. Nhờ đó, có thể thay đổi nội dung chỉ dẫn hoặc dữ liệu theo request mà không phải nối chuỗi thủ công và giảm lỗi do tham số thiếu hoặc sai tên.
+When variables and parameters are explicitly declared, a prompt template becomes a readable contract between application code and the model. The application controls the input data, while Spring AI renders the template into an outgoing prompt. As a result, you can update instructions or per-request data without manual string concatenation and reduce errors from missing or misnamed parameters.

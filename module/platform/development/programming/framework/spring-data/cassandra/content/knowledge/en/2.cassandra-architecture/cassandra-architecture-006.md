@@ -1,126 +1,126 @@
-# Bloom filter, bộ nhớ đệm và các thành phần đường đọc
+# Bloom Filters, Caches, and Read Path Components
 
-Trong Apache Cassandra, một truy vấn đọc theo **partition key** tưởng như chỉ cần tìm một bản ghi, nhưng dữ liệu của partition đó có thể nằm đồng thời trong **memtable** (bộ nhớ) và nhiều **SSTable** (tệp bất biến trên đĩa). Cassandra phải tìm đúng vị trí dữ liệu, ghép các phiên bản, xử lý giá trị hết hạn hoặc đã xóa, rồi mới trả kết quả. Bloom filter, bộ nhớ đệm và các chỉ mục SSTable giúp giảm số lần tìm kiếm và I/O trong quá trình này.
+In Apache Cassandra, a read query by **partition key** may look like fetching a single record, yet that partition's data can reside simultaneously in a **memtable** (in memory) and across multiple **SSTables** (immutable files on disk). Cassandra must locate the right data positions, merge versions, handle expired or deleted values, and only then return a result. Bloom filters, caches, and SSTable indexes help reduce lookups and I/O along this path.
 
-Với ứng dụng dùng **Spring Data Cassandra**, dù đọc qua `CassandraRepository`, `CassandraTemplate` hay CQL tự viết, việc tra cứu cuối cùng vẫn phải đi qua đường đọc của Cassandra. Hiểu các thành phần bên dưới giúp thiết kế bảng theo truy vấn, chọn partition key hợp lý và chẩn đoán độ trễ thay vì chỉ tối ưu mã Java.
+For applications using **Spring Data Cassandra**, whether reading via `CassandraRepository`, `CassandraTemplate`, or raw CQL, lookups still pass through Cassandra's read path. Understanding the underlying components helps you design query-driven tables, choose sensible partition keys, and diagnose latency instead of only tuning Java code.
 
-## 1. Đặt đường đọc vào đúng ngữ cảnh phân tán
+## 1. Placing the Read Path in Distributed Context
 
-Một thao tác đọc có hai phạm vi khác nhau:
+A read operation spans two distinct scopes:
 
-1. **Đường đọc giữa các nút (distributed read):** Java driver gửi CQL đến một **coordinator**. Coordinator xác định các replica sở hữu partition và gửi yêu cầu đọc đến đủ replica theo **consistency level**. Tùy mức nhất quán, coordinator có thể đối chiếu dữ liệu/digest, hòa giải khác biệt và thực hiện read repair nếu cần.
-2. **Đường đọc bên trong một replica (local read):** Replica tìm dữ liệu trong memtable, bộ nhớ đệm và các SSTable cục bộ; sau đó ghép các phiên bản dữ liệu liên quan để tạo phản hồi.
+1. **Distributed read across nodes:** the Java driver sends CQL to a **coordinator**. The coordinator identifies the replicas owning the partition and dispatches read requests to enough replicas per the **consistency level**. Depending on consistency, the coordinator may compare data/digests, reconcile differences, and perform read repair if needed.
+2. **Local read inside a replica:** the replica looks up data in its memtable, caches, and local SSTables, then merges the relevant data versions to build its response.
 
-**Bloom filter và key/row cache chủ yếu tối ưu đường đọc cục bộ tại replica.** Chúng không quyết định replica nào sở hữu partition và không thay thế consistency level.
+**Bloom filters and key/row caches primarily optimize the local read path on a replica.** They do not decide which replicas own a partition and do not replace consistency levels.
 
-Sơ đồ sau mô tả luồng khái niệm; thứ tự và các nhánh cụ thể thay đổi tùy phiên bản, định dạng SSTable, kiểu truy vấn và trạng thái cache:
+The diagram below illustrates the conceptual flow; exact ordering and branches vary by version, SSTable format, query type, and cache state:
 
 ```mermaid
 flowchart TD
     A["Spring Data Cassandra / Java driver"] --> B["Coordinator"]
-    B --> C["Replica được chọn theo consistency level"]
-    C --> D{"Row cache có dữ liệu phù hợp?"}
-    D -->|Có| E["Dùng dữ liệu cache hợp lệ"]
-    D -->|Không hoặc chưa đủ| F["Thu thập dữ liệu từ memtable và SSTable cần thiết"]
-    F --> G{"Bloom filter của từng SSTable"}
-    G -->|"Chắc chắn không có partition"| H["Bỏ qua SSTable đó"]
-    G -->|"Có thể có partition"| I["Key cache (nếu áp dụng), hoặc partition summary / index"]
-    I --> J["Xác định vị trí dữ liệu; đọc Data.db"]
-    J --> K["Ghép cell, timestamp, tombstone và TTL"]
+    B --> C["Replica selected per consistency level"]
+    C --> D{"Does row cache have matching data?"}
+    D -->|Yes| E["Use valid cached data"]
+    D -->|No or incomplete| F["Gather data from memtable and needed SSTables"]
+    F --> G{"Bloom filter of each SSTable"}
+    G -->|"Definitely absent"| H["Skip that SSTable"]
+    G -->|"Possibly present"| I["Key cache (if applicable), or partition summary / index"]
+    I --> J["Locate data offset; read Data.db"]
+    J --> K["Merge cells, timestamps, tombstones, and TTL"]
     H --> K
-    E --> L["Kết quả đọc cục bộ"]
+    E --> L["Local read result"]
     K --> L
-    L --> M["Coordinator hòa giải phản hồi từ các replica"]
-    M --> N["Kết quả trả về ứng dụng"]
+    L --> M["Coordinator reconciles responses from replicas"]
+    M --> N["Result returned to application"]
 ```
 
-Điểm quan trọng: **memtable chứa những thay đổi chưa flush, nhưng không nhất thiết chứa toàn bộ trạng thái mới nhất của partition**. Ví dụ, memtable có một cập nhật ở cột `status`, còn cột `total` vẫn nằm trong SSTable cũ. Đọc đúng có thể phải kết hợp cả hai.
+Key point: **a memtable contains un-flushed changes, not necessarily the entire latest state of a partition**. For instance, the memtable may hold an update to `status`, while `total` still lives in an older SSTable. Reading accurately can require combining both.
 
-## 2. Bloom filter: loại bỏ SSTable không cần đọc
+## 2. Bloom Filter: Skipping Irrelevant SSTables
 
-### 2.1. Bloom filter trả lời câu hỏi gì?
+### 2.1. What Question Does a Bloom Filter Answer?
 
-Mỗi SSTable có cấu trúc Bloom filter ứng với tập **partition key** mà SSTable đó chứa. Khi đọc một partition, Cassandra dùng filter để quyết định liệu có cần tiếp tục tìm trong SSTable này không.
+Each SSTable has a Bloom filter covering the set of **partition keys** contained in that SSTable. When reading a partition, Cassandra checks the filter to decide whether it needs to look inside that SSTable at all.
 
-| Kết quả Bloom filter | Ý nghĩa | Cassandra làm gì? |
+| Bloom Filter Result | Meaning | What Does Cassandra Do? |
 |---|---|---|
-| **Chắc chắn không có** | Partition key không nằm trong SSTable đó | Bỏ qua bước tra chỉ mục và đọc dữ liệu của SSTable |
-| **Có thể có** | Partition key có thể hiện diện, nhưng chưa được xác nhận | Tiếp tục tra vị trí partition bằng các thành phần khác |
+| **Definitely not present** | The partition key is not in that SSTable | Skips index lookup and data reads for that SSTable |
+| **Possibly present** | The partition key may be present, though not confirmed | Proceeds to locate the partition using other structures |
 
-Bloom filter có thể cho kết quả **dương tính giả (false positive)**: báo «có thể có» dù partition key thực sự không nằm trong SSTable. Khi đó Cassandra tốn thêm công tra cứu, nhưng không trả dữ liệu sai chỉ vì Bloom filter. Với filter vận hành đúng, **không có âm tính giả (false negative)**: một key thực sự có trong SSTable sẽ không bị loại bỏ.
+A Bloom filter can produce a **false positive**: reporting "possibly present" when the partition key is not actually in the SSTable. In that case Cassandra spends extra lookup work, yet never returns incorrect data solely because of the Bloom filter. With a properly functioning filter, there are **no false negatives**: a key truly present in an SSTable will not be skipped.
 
-Bloom filter **không** trả lời liệu một *CQL row* theo clustering key có tồn tại hay không, không lưu giá trị cột, không thay thế primary key và không xác nhận dữ liệu có còn hiệu lực sau tombstone/TTL. Nó sàng lọc ở mức **partition key trong từng SSTable**.
+A Bloom filter **does not** tell whether a specific *CQL row* by clustering key exists, does not store column values, does not replace the primary key, and does not verify whether data remains live after tombstones/TTL. It filters strictly at the level of **partition key per SSTable**.
 
-### 2.2. Ví dụ khi có nhiều SSTable
+### 2.2. Example with Multiple SSTables
 
-Giả sử replica có bốn SSTable, ứng dụng cần partition `customer_id = C42`:
+Suppose a replica has four SSTables and the application requests partition `customer_id = C42`:
 
-| SSTable | Thực tế chứa C42? | Kết quả filter | Hành động |
+| SSTable | Actually Contains C42? | Filter Result | Action |
 |---|---|---|---|
-| S1 | Không | Chắc chắn không | Bỏ qua S1 |
-| S2 | Có | Có thể có | Tra cứu S2 |
-| S3 | Không | Có thể có *(false positive)* | Tra cứu thêm, rồi xác nhận không có |
-| S4 | Có | Có thể có | Tra cứu S4 |
+| S1 | No | Definitely absent | Skip S1 |
+| S2 | Yes | Possibly present | Look up S2 |
+| S3 | No | Possibly present *(false positive)* | Look up further, then confirm absent |
+| S4 | Yes | Possibly present | Look up S4 |
 
-Nếu tắt hoặc cấu hình Bloom filter kém phù hợp, Cassandra có thể phải khảo sát nhiều SSTable hơn. Khi **một partition xuất hiện trong nhiều SSTable**, Bloom filter không thể loại bỏ các SSTable thực sự chứa key đó; compaction, thiết kế partition và đặc tính cập nhật vẫn ảnh hưởng lớn đến chi phí đọc.
+If Bloom filters are disabled or poorly tuned, Cassandra may inspect more SSTables. When **one partition spans many SSTables**, the Bloom filter cannot eliminate the SSTables that genuinely contain that key; compaction, partition design, and update patterns still heavily influence read cost.
 
-### 2.3. Bộ nhớ và xác suất dương tính giả
+### 2.3. Memory and False-Positive Probability
 
-Cấu hình `bloom_filter_fp_chance` xác định mục tiêu xác suất false positive cho filter **mỗi SSTable**. Giá trị nhỏ hơn yêu cầu nhiều bộ nhớ hơn nhưng có thể tránh thêm I/O; giá trị lớn hơn tiết kiệm bộ nhớ nhưng cho phép thêm các lần tra cứu không cần thiết.
+The `bloom_filter_fp_chance` setting specifies the target false-positive probability for **each SSTable**'s filter. Smaller values require more memory while avoiding extra I/O; larger values save memory while permitting more unnecessary lookups.
 
-Với Bloom filter lý tưởng chứa `n` phần tử và xác suất dương tính giả mục tiêu `p`, số bit xấp xỉ:
+For an ideal Bloom filter holding `n` elements with target false-positive probability `p`, the approximate number of bits is:
 
 \[
 m \approx -\frac{n\ln(p)}{(\ln 2)^2}
 \]
 
-Ví dụ với một triệu partition key, `p = 0.01` tương ứng khoảng 9,6 bit/key, tức khoảng 1,2 MiB phần bit của filter. Đây chỉ là **ước lượng toán học**, không phải dự báo chính xác bộ nhớ thực tế của một bảng Cassandra; còn phụ thuộc số SSTable, cấu trúc và chi phí lưu trữ.
+For example, with one million partition keys, `p = 0.01` corresponds to roughly 9.6 bits/key, or about 1.2 MiB for the filter's bit array. This is only a **mathematical estimate**, not an exact prediction of actual memory in a Cassandra table; real usage also depends on SSTable count, structure, and storage overhead.
 
-Theo tài liệu Cassandra 5.0, giá trị mặc định `bloom_filter_fp_chance` phụ thuộc chiến lược compaction: thường là **0,1 với LeveledCompactionStrategy** và **0,01 trong các trường hợp khác**. Hãy kiểm tra schema thực tế của bảng thay vì giả định mọi cluster có cùng mặc định. Bloom filter được lưu trong thành phần `Filter.db` của SSTable và khi dùng sẽ được đưa vào **bộ nhớ off-heap**; không nên coi phần này là chi phí Java heap thông thường.
+Per Cassandra 5.0 documentation, the default `bloom_filter_fp_chance` depends on compaction strategy: typically **0.1 for LeveledCompactionStrategy** and **0.01 in other cases**. Inspect the actual table schema rather than assuming every cluster shares the same default. Bloom filters are stored in the `Filter.db` SSTable component and loaded into **off-heap memory** when used; do not treat this as ordinary Java heap usage.
 
-Ví dụ thay đổi ở cấp bảng:
+Example table-level change:
 
 ```sql
 ALTER TABLE sales.orders_by_customer
 WITH bloom_filter_fp_chance = 0.01;
 ```
 
-Thay đổi trên **không tái tạo tức thì filter của SSTable cũ**. Filter mới được tạo khi SSTable mới được ghi (do flush/compaction hoặc thao tác viết lại phù hợp). Vì vậy, số liệu hiệu năng không nhất thiết thay đổi ngay sau `ALTER TABLE`. Không chủ động chạy compaction/rewrite trên production chỉ để kiểm chứng một giả thuyết mà chưa đánh giá tải I/O và vận hành.
+This change **does not immediately rebuild filters for existing SSTables**. New filters are built when new SSTables are written (via flush/compaction or appropriate rewrite operations). Consequently, performance metrics do not necessarily shift right after `ALTER TABLE`. Never trigger compaction or rewrites in production solely to test a hypothesis without assessing I/O and operational load.
 
-### 2.4. Khi nào nên cân nhắc điều chỉnh?
+### 2.4. When Should You Consider Tuning It?
 
-- **Đọc key không tồn tại nhiều, số SSTable lớn, đĩa có độ trễ cao:** giảm false-positive chance *có thể* tiết kiệm I/O nếu bộ nhớ off-heap đủ.
-- **Ít đọc, hoặc bộ nhớ chật và thiết bị lưu trữ nhanh:** có thể chấp nhận tỷ lệ false positive cao hơn.
-- **Các truy vấn chậm do partition quá lớn, nhiều tombstone hoặc chờ replica qua mạng:** giảm `bloom_filter_fp_chance` thường không chữa đúng nguyên nhân.
+- **Many reads for non-existent keys, high SSTable count, high-latency disks:** lowering false-positive chance *may* save I/O if off-heap memory is sufficient.
+- **Infrequent reads, or tight memory with fast storage:** a higher false-positive ratio may be acceptable.
+- **Queries slow due to oversized partitions, heavy tombstones, or cross-network replica waits:** lowering `bloom_filter_fp_chance` usually does not address the real bottleneck.
 
-Tối ưu Bloom filter phải dựa trên số liệu thực tế, không phải nguyên tắc «càng nhỏ càng tốt».
+Bloom filter tuning must be driven by observed metrics, not a "smaller is always better" rule.
 
-## 3. Các bộ nhớ đệm trong đường đọc
+## 3. Caches on the Read Path
 
-Ba khái niệm dễ bị nhầm là **memtable**, **key cache** và **row cache**:
+Three frequently confused components are the **memtable**, **key cache**, and **row cache**:
 
-| Thành phần | Giữ thông tin gì? | Lợi ích chính | Giới hạn |
+| Component | What Information Does It Hold? | Primary Benefit | Limitations |
 |---|---|---|---|
-| **Memtable** | Mutation chưa flush trong bộ nhớ của replica | Truy cập dữ liệu ghi gần đây không cần đọc tệp cho phần dữ liệu đó | Không bảo đảm chứa toàn bộ trạng thái partition; không phải cache có thể bỏ qua dữ liệu cũ |
-| **Key cache** | Thông tin định vị partition trong SSTable, với định dạng SSTable hỗ trợ | Bỏ qua một phần tra cứu index/summary | Không chứa nội dung row; vẫn cần đọc dữ liệu, không có ích như nhau với mọi định dạng SSTable |
-| **Row cache** | Dữ liệu partition hoặc phần rows được cache theo chính sách bảng | Tránh một số bước truy cập SSTable cho dữ liệu «nóng» | Tốn bộ nhớ hơn; hiệu quả phụ thuộc mẫu đọc, kích thước partition và invalidation khi ghi |
+| **Memtable** | Un-flushed mutations in replica memory | Accesses recently written data without disk reads for those mutations | Not guaranteed to hold full partition state; not a cache that lets you skip older data |
+| **Key cache** | Partition location metadata inside SSTables, for SSTable formats that support it | Skips part of index/summary traversal | Does not hold row contents; still requires reading data, and benefits vary across SSTable formats |
+| **Row cache** | Cached partition data or row slices per table policy | Avoids several SSTable access steps for "hot" data | Consumes more memory; effectiveness depends on read patterns, partition size, and write invalidation |
 
-### 3.1. Key cache: biết dữ liệu nằm ở đâu
+### 3.1. Key Cache: Knowing Where Data Lives
 
-Với định dạng SSTable kiểu **BIG**, khi Bloom filter cho biết một partition *có thể* nằm trong tệp:
+With the **BIG** SSTable format, when the Bloom filter indicates a partition *may* reside in the file:
 
-- **Key-cache hit:** Cassandra lấy được thông tin vị trí từ cache, tránh bước dò partition summary và partition index tương ứng.
-- **Key-cache miss:** Cassandra tra partition summary và partition index để xác định vị trí dữ liệu, rồi có thể đưa thông tin định vị vào cache phục vụ lần sau.
+- **Key-cache hit:** Cassandra retrieves the offset location from the cache, skipping the corresponding partition summary and partition index lookups.
+- **Key-cache miss:** Cassandra scans the partition summary and partition index to find the data offset, and can populate the cache for subsequent reads.
 
-Dù key-cache hit, Cassandra vẫn cần kiểm tra và tải dữ liệu cần thiết từ SSTable nếu chưa được đáp ứng bởi cơ chế khác. **Key cache không phải cache kết quả CQL**.
+Even on a key-cache hit, Cassandra still checks and loads the required data from the SSTable unless already satisfied elsewhere. **Key cache is not a CQL result cache.**
 
-Với Cassandra mới hơn, đặc biệt **SSTable định dạng BTI (Big Trie Index)**, cơ chế chỉ mục khác BIG; không nên mặc định sơ đồ `Summary.db → Index.db` hay lợi ích của key cache áp dụng y hệt. Các cấu hình `key_cache_size` của Cassandra hiện đại cũng ghi rõ phạm vi áp dụng cho định dạng có sử dụng key cache, chẳng hạn BIG.
+In newer Cassandra versions—especially **BTI (Big Trie Index) format SSTables**—indexing works differently from BIG; do not assume the `Summary.db → Index.db` flow or key-cache behavior applies identically. Modern Cassandra `key_cache_size` settings explicitly note their applicability to formats that use the key cache, such as BIG.
 
-### 3.2. Row cache: giữ dữ liệu nóng, nhưng có điều kiện
+### 3.2. Row Cache: Keeping Hot Data, With Conditions
 
-Row cache phù hợp khi có một nhóm partition/rows thường xuyên được đọc lại và tương đối ít bị thay đổi. Một lần cache hit phù hợp có thể tránh nhiều truy cập index và SSTable; đổi lại, lưu nội dung dữ liệu tốn nhiều RAM hơn lưu vị trí partition.
+Row cache suits workloads where a subset of partitions/rows is read frequently and modified relatively rarely. A good cache hit avoids multiple index and SSTable accesses; in trade, caching data contents consumes far more RAM than caching partition offsets.
 
-Trong CQL, tùy chọn `caching` cấp bảng điều khiển hai loại cache:
+In CQL, the table-level `caching` option controls both cache types:
 
 ```sql
 ALTER TABLE sales.orders_by_customer
@@ -130,69 +130,69 @@ WITH caching = {
 };
 ```
 
-- `keys = 'ALL'`: cho phép cache thông tin key đối với cơ chế/định dạng hỗ trợ.
-- `rows_per_partition = 'NONE'`: không dùng row cache cho bảng này; đây là cấu hình phổ biến khi chưa có bằng chứng row cache đem lại lợi ích.
-- `rows_per_partition = 'ALL'`: cho phép cache toàn bộ phần rows phù hợp theo cơ chế của phiên bản, chỉ đáng thử khi dữ liệu thực sự nóng và đủ nhỏ.
+- `keys = 'ALL'`: enables key caching for mechanisms/formats that support it.
+- `rows_per_partition = 'NONE'`: disables row caching for this table; this is the common setting unless evidence proves row caching helps.
+- `rows_per_partition = 'ALL'`: caches eligible row slices per the version's mechanism; worth testing only when data is genuinely hot and compact.
 
-**Cấp bảng chưa phải toàn bộ cấu hình**: hạn mức cache ở cấp node trong `cassandra.yaml` cũng quyết định nó có hoạt động và chứa được bao nhiêu dữ liệu. Tên tham số, đơn vị và giá trị mặc định có thể khác giữa các bản Cassandra; hãy tra đúng phiên bản triển khai.
+**Table settings are not the whole configuration:** node-level cache limits in `cassandra.yaml` also govern whether caching operates and how much data it can retain. Parameter names, units, and defaults can differ across Cassandra versions; check the exact version deployed.
 
-Nếu các partition rất lớn, dữ liệu thường thay đổi hoặc truy vấn thường đọc những phần khác nhau của partition, row cache có thể ngốn bộ nhớ mà hit rate thấp. Cập nhật dữ liệu cũng có thể làm mất hiệu lực các entry cache; không thể coi row cache là ảnh chụp bất biến của dữ liệu.
+If partitions are very large, data mutates frequently, or queries read varying parts of a partition, row cache can burn memory with a low hit rate. Data updates also invalidate cache entries; never treat the row cache as an immutable snapshot.
 
-### 3.3. Cache ở đâu so với Spring Data Cassandra?
+### 3.3. Where Do Caches Sit Relative to Spring Data Cassandra?
 
-`CassandraRepository` và `CassandraTemplate` là API phía ứng dụng; chúng không tự biến truy vấn thành key-cache hit hay row-cache hit. Cần phân biệt:
+`CassandraRepository` and `CassandraTemplate` are application-side APIs; they do not turn queries into key-cache hits or row-cache hits on their own. Distinguish:
 
-- **Cache trong Cassandra node:** Bloom filter, key cache, row cache, bộ nhớ đệm của storage engine.
-- **Cache/metadata của Java driver:** ví dụ prepared statement và metadata kết nối, giúp giảm chi phí phía client/protocol nhưng không thay thế local read.
-- **Cache ứng dụng (nếu tự triển khai):** ví dụ Spring Cache/Redis, có quy tắc hết hạn và nhất quán riêng.
+- **Caches inside Cassandra nodes:** Bloom filters, key cache, row cache, and storage engine buffers.
+- **Java driver caches/metadata:** such as prepared statements and connection metadata, reducing client/protocol overhead without replacing local reads.
+- **Application caches (if added):** such as Spring Cache/Redis, with their own expiration and consistency rules.
 
-Một endpoint Spring trả về nhanh sau khi bật cache ứng dụng không chứng minh Bloom filter của Cassandra hoạt động tốt hơn.
+A Spring endpoint returning faster after enabling application caching does not prove Cassandra's Bloom filters are performing better.
 
-## 4. Các thành phần SSTable cần biết
+## 4. SSTable Components to Know
 
-SSTable là tệp dữ liệu bất biến và các tệp metadata/index đi kèm. Tên dưới đây mô tả **kiểu BIG truyền thống**; ở **BTI**, một số thành phần chỉ mục đổi thành `Partitions.db` và `Rows.db`. Hãy kiểm tra SSTable format thực tế trước khi phân tích đường đọc chi tiết.
+An SSTable consists of immutable data files plus accompanying metadata/index files. The names below describe the **traditional BIG format**; in **BTI**, certain index components become `Partitions.db` and `Rows.db`. Always check the actual SSTable format before analyzing low-level read mechanics.
 
-| Thành phần | Chức năng trong đường đọc |
+| Component | Role on the Read Path |
 |---|---|
-| `Filter.db` | Bloom filter sàng lọc partition key của SSTable |
-| `Summary.db` | Bản lấy mẫu từ partition index; giúp tìm vùng cần tra, không chứa mọi partition key |
-| `Index.db` | Ánh xạ partition key đến vị trí trong `Data.db`; có thể có cấu trúc hỗ trợ tìm hàng trong wide partition |
-| `Data.db` | Chứa dữ liệu partition và các row/cell thực tế |
-| `CompressionInfo.db` | Metadata vị trí các khối nén nếu SSTable có compression |
-| `Statistics.db` | Metadata về SSTable, timestamp, tombstone, clustering, compaction và các thông tin khác |
+| `Filter.db` | Bloom filter screening the SSTable's partition keys |
+| `Summary.db` | Sampled entries from the partition index; narrows the search region without holding every partition key |
+| `Index.db` | Maps partition keys to offsets in `Data.db`; may include structures aiding row lookups in wide partitions |
+| `Data.db` | Holds actual partition data and rows/cells |
+| `CompressionInfo.db` | Compressed chunk offset metadata when SSTable compression is enabled |
+| `Statistics.db` | Metadata about the SSTable, timestamps, tombstones, clustering, compaction, and more |
 
-**Không nên hiểu rằng Cassandra lúc nào cũng mở và đọc tuần tự từng tệp trong bảng trên**. Nhiều cấu trúc có thể nằm sẵn trong bộ nhớ, cache có thể bỏ qua bước tìm kiếm, và định dạng SSTable ảnh hưởng trực tiếp đến đường truy cập.
+**Do not assume Cassandra always opens and reads every file in the table above sequentially.** Many structures may already reside in memory, caches can bypass lookup steps, and the SSTable format directly dictates the access path.
 
-Trong một lần **key-cache miss** với SSTable BIG không bị Bloom filter loại bỏ, cách hình dung hữu ích là:
+During a **key-cache miss** on a BIG SSTable not filtered out by its Bloom filter, a useful mental model is:
 
-1. Tìm mẫu gần partition key cần đọc trong **partition summary**.
-2. Dò **partition index** từ vùng gần đó để xác định offset thực tế.
-3. Dùng metadata nén nếu cần, rồi đọc đoạn thích hợp trong **`Data.db`**.
-4. Chỉ lấy các row/cell phù hợp với điều kiện clustering và phạm vi truy vấn; sau đó xét timestamp, TTL và tombstone khi ghép dữ liệu từ nhiều nơi.
+1. Search near the target partition key in the **partition summary**.
+2. Scan the **partition index** starting from that region to find the exact offset.
+3. Consult compression metadata if needed, then read the relevant chunk in **`Data.db`**.
+4. Extract only rows/cells matching clustering conditions and query bounds; then apply timestamps, TTLs, and tombstones when merging across sources.
 
-Bloom filter chỉ giúp quyết định **có cần thử các bước này cho một SSTable hay không**.
+The Bloom filter only helps decide **whether to attempt these steps for a given SSTable**.
 
-## 5. Tại sao vẫn phải ghép dữ liệu sau khi đã tìm được partition?
+## 5. Why Must Data Still Be Merged After Locating a Partition?
 
-Cassandra sử dụng mô hình lưu trữ kiểu **LSM tree**: ghi thường đi vào memtable trước, sau đó flush thành SSTable; SSTable cũ không bị cập nhật trực tiếp. Một partition có thể có nhiều phiên bản của cùng một cell ở các SSTable khác nhau.
+Cassandra uses an **LSM-tree-style** storage model: writes enter the memtable first and later flush to SSTables; old SSTables are never updated in place. A single partition can have multiple versions of the same cell across different SSTables.
 
-Ví dụ:
+Example:
 
-| Nguồn | Nội dung liên quan đến order `O7` |
+| Source | Content Related to Order `O7` |
 |---|---|
-| SSTable cũ | `status = 'CREATED'`, timestamp 100 |
-| SSTable mới | `status = 'PAID'`, timestamp 200 |
-| Memtable | `delivery_note = 'Giao giờ hành chính'`, timestamp 220 |
+| Old SSTable | `status = 'CREATED'`, timestamp 100 |
+| New SSTable | `status = 'PAID'`, timestamp 200 |
+| Memtable | `delivery_note = 'Deliver during business hours'`, timestamp 220 |
 
-Kết quả đọc phải hợp nhất các mutation hợp lệ, áp dụng quy tắc timestamp và xét cả tombstone/TTL. Cassandra không thể lấy nguyên xi nội dung của một SSTable chỉ vì Bloom filter báo «có thể có».
+The read result must merge valid mutations, apply timestamp rules, and account for tombstones/TTLs. Cassandra cannot return an SSTable's raw contents untouched just because a Bloom filter said "possibly present."
 
-Tombstone tạo thêm công việc: Cassandra có thể cần khảo sát nhiều nguồn để bảo đảm dữ liệu bị xóa không xuất hiện lại từ bản cũ. Truy vấn đọc nhiều partition, partition quá rộng, hoặc số lượng SSTable/tombstone lớn có thể chậm dù cache và Bloom filter hoạt động đúng.
+Tombstones create additional work: Cassandra may have to inspect multiple sources to ensure deleted data does not resurrect from older copies. Queries spanning multiple partitions, overly wide partitions, or large SSTable/tombstone counts can be slow even when caches and Bloom filters work properly.
 
-Compaction giúp gộp SSTable và giảm dữ liệu chồng lấn theo chiến lược được cấu hình; nhờ đó có thể giảm số nguồn cần khảo sát, nhưng compaction tiêu thụ CPU, I/O và có đặc tính riêng với từng workload.
+Compaction merges SSTables and reduces overlapping data according to the configured strategy; this can lower the number of sources inspected, though compaction consumes CPU and I/O with characteristics specific to each workload.
 
-## 6. Ví dụ từ bảng Cassandra đến mã Spring Data
+## 6. Example from Cassandra Table to Spring Data Code
 
-Giả sử hệ thống thương mại cần hiển thị **20 đơn hàng gần nhất của một khách hàng**. Một mô hình bảng theo truy vấn là:
+Suppose an e-commerce system needs to display the **20 most recent orders for a customer**. A query-driven table model is:
 
 ```sql
 CREATE TABLE sales.orders_by_customer (
@@ -213,14 +213,14 @@ WHERE customer_id = 11111111-1111-1111-1111-111111111111
 LIMIT 20;
 ```
 
-Cấu trúc trên có các đặc điểm:
+This structure has the following properties:
 
-- `customer_id` là **partition key**, nên truy vấn một khách hàng đi thẳng đến các replica phụ trách partition đó; Bloom filter ở replica có thể sàng lọc SSTable theo `customer_id`.
-- `created_at` và `order_id` là **clustering columns**, quyết định cách các row được sắp trong partition; Bloom filter **không** sàng lọc riêng theo `created_at`.
-- `LIMIT 20` giới hạn số row kết quả, nhưng không bảo đảm tổng I/O luôn nhỏ nếu có nhiều SSTable, tombstone hoặc partition quá lớn.
-- Nếu một khách hàng phát sinh cực nhiều đơn hàng trong nhiều năm, cần cân nhắc **bucketing** theo tháng/quý kết hợp `customer_id` để kiểm soát kích thước partition; khi đó client phải truy vấn theo bucket.
+- `customer_id` is the **partition key**, so querying one customer routes directly to the replicas responsible for that partition; Bloom filters on each replica can screen SSTables by `customer_id`.
+- `created_at` and `order_id` are **clustering columns**, defining how rows are ordered inside the partition; the Bloom filter **does not** filter separately by `created_at`.
+- `LIMIT 20` caps returned rows, but does not guarantee low total I/O if there are many SSTables, tombstones, or an oversized partition.
+- If a customer accumulates huge order volumes over years, consider **bucketing** by month/quarter alongside `customer_id` to bound partition size; the client must then query per bucket.
 
-Ở tầng Spring Data Cassandra, một truy vấn qua template có thể trông như sau (giả sử `OrderByCustomer` đã được ánh xạ đúng với bảng và khóa chính kết hợp):
+At the Spring Data Cassandra layer, a template query might look like this (assuming `OrderByCustomer` is properly mapped to the table and composite primary key):
 
 ```java
 import java.util.List;
@@ -246,36 +246,36 @@ public class OrderQueryService {
 }
 ```
 
-`CassandraTemplate` tạo/truyền truy vấn thông qua driver; **Cassandra server** vẫn quyết định replica, đọc memtable/SSTable và sử dụng Bloom filter/caches. Nếu ứng dụng cần phân trang, dùng **paging state/cơ chế paging của Cassandra**, không giả định `OFFSET` giống cơ sở dữ liệu quan hệ. Phân trang không thay thế partition key và không giúp tự động sửa thiết kế bảng sai.
+`CassandraTemplate` builds and sends the query via the driver; **Cassandra servers** still resolve replicas, read memtables/SSTables, and use Bloom filters/caches. If the application needs pagination, use Cassandra/driver **paging state**, not relational `OFFSET` semantics. Pagination does not substitute for a partition key and cannot automatically fix a poor table design.
 
-Ví dụ bảng chỉ dùng để minh họa đường đọc; trong hệ thống thật cần xem workload ghi/đọc, phân bố dữ liệu, TTL, chiến lược compaction và replication trước khi chọn cấu hình cache/filter.
+The example table only illustrates the read path; in real systems, evaluate read/write workload, data distribution, TTLs, compaction strategy, and replication before choosing cache/filter settings.
 
-## 7. Quan sát thực tế và chẩn đoán độ trễ
+## 7. Real-World Observability and Diagnosing Latency
 
-Trước khi thay đổi cấu hình, cần tìm xem độ trễ nằm ở **truy vấn/partition**, **đường đọc cục bộ**, hay **mạng/replica**.
+Before changing configuration, determine whether latency stems from **queries/partitions**, the **local read path**, or **network/replicas**.
 
-### 7.1. Số liệu quan trọng
+### 7.1. Key Metrics
 
 ```bash
 nodetool tablestats sales.orders_by_customer
 ```
 
-Tùy phiên bản Cassandra, `tablestats` cung cấp hoặc cho phép sắp xếp theo các chỉ số như:
+Depending on Cassandra version, `tablestats` reports or sorts by metrics such as:
 
-| Chỉ số | Cách đọc và câu hỏi cần hỏi |
+| Metric | How to Read It and Questions to Ask |
 |---|---|
-| `SSTable count` | Có quá nhiều SSTable khiến một partition phải khảo sát nhiều tệp không? |
-| `Bloom filter false positives`, `Bloom filter false ratio` | Filter có dẫn đến nhiều lần tra cứu không cần thiết không? Hãy xem cùng lưu lượng và thời gian đo |
-| `Bloom filter off heap memory used` | Bộ nhớ off-heap dành cho Bloom filter có phù hợp ngân sách RAM không? |
-| `Local read latency` | Độ trễ tại node có tăng không, kể cả khi ứng dụng chưa xét mạng? |
-| `Average/maximum tombstones per slice` | Có đang phải quét nhiều dấu xóa hoặc dữ liệu hết hạn không? |
-| `Compacted partition maximum bytes` | Có dấu hiệu partition quá lớn gây đọc chậm hay áp lực bộ nhớ không? |
+| `SSTable count` | Are too many SSTables forcing a partition lookup across many files? |
+| `Bloom filter false positives`, `Bloom filter false ratio` | Is the filter causing many unnecessary lookups? Evaluate alongside traffic volume and measurement window |
+| `Bloom filter off heap memory used` | Does Bloom filter off-heap usage fit your RAM budget? |
+| `Local read latency` | Is node-level read latency rising even before network overhead? |
+| `Average/maximum tombstones per slice` | Are reads scanning too many deletion markers or expired rows? |
+| `Compacted partition maximum bytes` | Are oversized partitions slowing reads or pressuring memory? |
 
-Các counter tích lũy có thể bị ảnh hưởng bởi thời gian chạy node và thời điểm reset; nên so sánh **delta theo khoảng thời gian** và lượng truy vấn tương ứng. Cache hit/miss có thể quan sát thêm qua metrics/JMX hoặc hệ thống giám sát của cluster.
+Cumulative counters can be skewed by node uptime and reset intervals; compare **deltas over a time window** alongside matching query volume. Cache hit/miss rates can also be observed via metrics/JMX or cluster monitoring tools.
 
-### 7.2. Dùng tracing cho truy vấn đại diện
+### 7.2. Using Tracing on Representative Queries
 
-Trong `cqlsh` có thể bật tracing cho một truy vấn thử nghiệm:
+In `cqlsh`, you can enable tracing for a test query:
 
 ```sql
 TRACING ON;
@@ -288,44 +288,44 @@ LIMIT 20;
 TRACING OFF;
 ```
 
-Trace hỗ trợ nhận biết bước gửi đến replica và một số hoạt động đọc cục bộ. Chỉ nên bật có chọn lọc khi phân tích sự cố; tracing đại trà tạo thêm overhead. Đọc kết quả trong bối cảnh **consistency level**, số replica được liên hệ và workload lúc đo.
+Tracing helps reveal replica dispatch steps and certain local read operations. Enable it selectively during incident analysis; blanket tracing adds overhead. Interpret results in the context of **consistency level**, number of replicas contacted, and live workload during measurement.
 
-### 7.3. Quy trình điều tra gợi ý
+### 7.3. Suggested Investigation Workflow
 
-1. **Kiểm tra truy vấn có giới hạn đúng partition key không.** Truy vấn thiếu key hoặc dùng `ALLOW FILTERING` thường cần một cách tối ưu khác, chứ không phải tinh chỉnh Bloom filter.
-2. **Kiểm tra kích thước và độ nóng của partition.** Cùng partition key nhưng có quá nhiều row hoặc partition bị truy cập dồn dập có thể tạo hotspot.
-3. **Xem local read latency, SSTable count, tombstone và compaction.** Nếu dữ liệu nằm rải ở nhiều SSTable, hãy điều tra chu kỳ flush/compaction và mô hình cập nhật.
-4. **Xem false positives, off-heap memory và cache hit rate.** Chỉ thử đổi `bloom_filter_fp_chance` hoặc row cache khi các số liệu thực sự chỉ ra cơ hội cải thiện.
-5. **Đối chiếu độ trễ phía Spring Data/driver với local read latency.** Nếu local read ổn nhưng request chậm, kiểm tra replica chậm, network, timeout, page size, consistency level và luồng xử lý ứng dụng.
+1. **Check whether the query filters properly by partition key.** Queries missing the key or using `ALLOW FILTERING` generally need a different optimization approach, not Bloom filter tuning.
+2. **Check partition size and hotness.** Even with the right partition key, too many rows or concentrated access can create a hotspot.
+3. **Inspect local read latency, SSTable count, tombstones, and compaction.** If data is scattered across many SSTables, investigate flush/compaction cycles and update patterns.
+4. **Inspect false positives, off-heap memory, and cache hit rate.** Only test changing `bloom_filter_fp_chance` or row cache when metrics clearly indicate room for improvement.
+5. **Compare Spring Data/driver latency against local read latency.** If local reads look healthy while requests are slow, inspect slow replicas, networking, timeouts, page size, consistency level, and application processing.
 
-Đo trên workload gần với thực tế, lưu lại mốc trước/sau và thay đổi từng yếu tố để có thể kết luận nguyên nhân.
+Measure under a realistic workload, record before/after baselines, and change one variable at a time to isolate root causes.
 
-## 8. Các hiểu nhầm thường gặp
+## 8. Common Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| False Claim | Accurate Understanding |
 |---|---|
-| «Bloom filter trả về dữ liệu hoặc xác nhận row tồn tại.» | Filter chỉ loại trừ hoặc giữ lại **ứng viên SSTable theo partition key**; tìm và hợp nhất dữ liệu là bước khác. |
-| «False positive làm Cassandra trả kết quả sai.» | False positive chủ yếu gây **tra cứu/I/O thừa**; Cassandra còn xác minh key trong chỉ mục/dữ liệu. |
-| «Có dữ liệu trong memtable thì không cần SSTable.» | Memtable có thể chỉ chứa một phần mutation; bản cũ hoặc các cột khác vẫn nằm trong SSTable. |
-| «Key cache chứa các đơn hàng đã truy vấn.» | Key cache (khi áp dụng) lưu **thông tin định vị**, không phải danh sách kết quả. |
-| «Bật row cache luôn nhanh hơn.» | Row cache có chi phí bộ nhớ và cập nhật; hiệu quả phụ thuộc hot partitions, kích thước và mẫu truy cập. |
-| «Tất cả Cassandra 5.x đều tìm `Summary.db → Index.db`.» | Đó là cách diễn giải cho định dạng **BIG**; **BTI** có tổ chức chỉ mục khác. |
-| «Sửa `bloom_filter_fp_chance` là toàn bộ SSTable đổi ngay.» | SSTable đã tồn tại chỉ có filter mới khi được viết lại. |
-| «Spring Data Cassandra tự tối ưu mọi truy vấn CQL.» | Repository/template không thay thế việc **thiết kế bảng theo truy vấn** và giới hạn partition. |
+| "Bloom filters return data or confirm a row exists." | Filters only exclude or retain **candidate SSTables by partition key**; locating and merging data happens in subsequent steps. |
+| "A false positive makes Cassandra return wrong results." | False positives primarily cause **extra lookups/I/O**; Cassandra still verifies the key in indexes/data. |
+| "If data is in the memtable, SSTables aren't needed." | A memtable may hold only partial mutations; older versions or other columns remain in SSTables. |
+| "Key cache holds the queried orders." | Key cache (where applicable) stores **offset locations**, not result sets. |
+| "Enabling row cache is always faster." | Row cache carries memory and invalidation costs; benefits depend on hot partitions, size, and access patterns. |
+| "All Cassandra 5.x versions traverse `Summary.db → Index.db`." | That describes the **BIG** format; **BTI** uses a different index organization. |
+| "Changing `bloom_filter_fp_chance` updates all SSTables immediately." | Existing SSTables only get new filters when rewritten. |
+| "Spring Data Cassandra automatically optimizes all CQL queries." | Repositories/templates do not replace **query-driven table design** and bounded partitions. |
 
-## 9. Tự kiểm tra kiến thức
+## 9. Self-Check
 
-1. Nếu Bloom filter nói «không có» partition `P` trong SSTable `S`, Cassandra còn cần tìm `P` trong `S` không? **Không**; đây là kết quả loại trừ chắc chắn của filter hợp lệ.
-2. Nếu Bloom filter nói «có thể có», có được trả row ngay không? **Không**; Cassandra phải tra chỉ mục/dữ liệu và xử lý các phiên bản liên quan.
-3. Vì sao key-cache hit vẫn có I/O? Vì cache chủ yếu lưu **vị trí**, không phải nội dung của partition.
-4. Vì sao giảm false-positive chance chưa chắc chữa được truy vấn chậm? Vì nút thắt có thể là **wide partition, tombstones, compaction, mạng hoặc consistency level**.
-5. Một dịch vụ Spring Data đọc 20 đơn hàng gần nhất cho từng khách: nên bắt đầu tối ưu ở đâu? **Từ truy vấn và partition key**, sau đó đo các bước đọc và cân nhắc cache/filter khi có dữ liệu giám sát.
+1. If a Bloom filter reports partition `P` is "absent" in SSTable `S`, does Cassandra still need to search `P` in `S`? **No**; that is a guaranteed exclusion from a valid filter.
+2. If a Bloom filter reports "possibly present," can rows be returned immediately? **No**; Cassandra must consult indexes/data and reconcile relevant versions.
+3. Why does a key-cache hit still involve I/O? Because the cache primarily stores **locations**, not partition contents.
+4. Why might lowering the false-positive chance not fix a slow query? Because the bottleneck may be **wide partitions, tombstones, compaction, networking, or consistency level**.
+5. A Spring Data service reads the 20 latest orders per customer: where should optimization start? **With the query and partition key**, then measure read stages and consider caches/filters once monitoring data supports it.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Cassandra — Bloom Filters](https://cassandra.apache.org/doc/stable/cassandra/managing/operating/bloom_filters.html): ý nghĩa false positive, off-heap memory, `bloom_filter_fp_chance` và hiệu lực của thay đổi.
-- [Apache Cassandra — Storage Engine](https://cassandra.apache.org/doc/stable/cassandra/architecture/storage-engine.html): memtable, SSTable và thành phần dữ liệu/index, khác biệt BIG/BTI.
-- [Apache Cassandra — Data Definition](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/ddl.html): tùy chọn `caching`, compaction và cấu hình bảng.
-- [Apache Cassandra — cassandra.yaml](https://cassandra.apache.org/doc/latest/cassandra/managing/configuration/cass_yaml_file.html): giới hạn cache ở cấp node và phạm vi áp dụng cho định dạng SSTable.
-- [Apache Cassandra — nodetool tablestats](https://cassandra.apache.org/doc/latest/cassandra/managing/tools/nodetool/tablestats.html): các chỉ số theo bảng.
-- [Apache Cassandra — Read Repair](https://cassandra.apache.org/doc/stable/cassandra/managing/operating/read_repair.html): cách coordinator xử lý khác biệt giữa replica trong đường đọc phân tán.
+- [Apache Cassandra — Bloom Filters](https://cassandra.apache.org/doc/stable/cassandra/managing/operating/bloom_filters.html): meaning of false positives, off-heap memory, `bloom_filter_fp_chance`, and when changes take effect.
+- [Apache Cassandra — Storage Engine](https://cassandra.apache.org/doc/stable/cassandra/architecture/storage-engine.html): memtables, SSTables, data/index components, and BIG vs. BTI differences.
+- [Apache Cassandra — Data Definition](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/ddl.html): `caching`, compaction options, and table configuration.
+- [Apache Cassandra — cassandra.yaml](https://cassandra.apache.org/doc/latest/cassandra/managing/configuration/cass_yaml_file.html): node-level cache limits and SSTable format applicability.
+- [Apache Cassandra — nodetool tablestats](https://cassandra.apache.org/doc/latest/cassandra/managing/tools/nodetool/tablestats.html): per-table metrics.
+- [Apache Cassandra — Read Repair](https://cassandra.apache.org/doc/stable/cassandra/managing/operating/read_repair.html): how coordinators handle replica discrepancies on the distributed read path.

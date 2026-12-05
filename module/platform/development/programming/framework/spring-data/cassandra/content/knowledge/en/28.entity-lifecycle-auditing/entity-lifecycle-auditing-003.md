@@ -1,70 +1,70 @@
-# BeforeConvertCallback và BeforeSaveCallback trong Spring Data Cassandra
+# BeforeConvertCallback and BeforeSaveCallback in Spring Data Cassandra
 
-Khi một entity được lưu qua Spring Data Cassandra, dữ liệu không đi thẳng từ object Java xuống Cassandra. Framework cần xác định metadata bảng, khóa, thuộc tính ánh xạ, kiểu CQL, xây `INSERT` hoặc `UPDATE` rồi mới chuyển statement cho driver. **Entity callbacks** cho phép ứng dụng can thiệp tại những điểm cụ thể trong vòng đời này.
+When an entity is saved through Spring Data Cassandra, data does not travel straight from a Java object down to Cassandra. The framework must resolve table metadata, keys, mapped properties, and CQL types, construct an `INSERT` or `UPDATE`, and then hand the statement to the driver. **Entity callbacks** allow an application to intercept specific checkpoints in this lifecycle.
 
-Hai callback quan trọng nhất trước thao tác ghi là **`BeforeConvertCallback<T>`** và **`BeforeSaveCallback<T>`**. Tên gọi gần giống nhau, nhưng **thời điểm** chúng được gọi khác nhau, và do đó khả năng thay đổi giá trị **thực sự được ghi xuống Cassandra** cũng khác.
+The two most important callbacks before a write operation are **`BeforeConvertCallback<T>`** and **`BeforeSaveCallback<T>`**. Their names look similar, yet the **timing** of when they fire differs—and so does their ability to change the values **actually written to Cassandra**.
 
-- **`BeforeConvertCallback`:** chạy **trước khi entity được chuyển thành statement CQL**. Giá trị entity được thay đổi tại đây có thể được mapping vào câu lệnh chuẩn bị ghi.
-- **`BeforeSaveCallback`:** chạy **sau khi statement đã được tạo**, nhưng trước khi lưu. Callback có thể kiểm tra statement và trả entity; tuy nhiên **sửa entity lúc này không tự thay đổi các giá trị đã nằm trong statement**.
+- **`BeforeConvertCallback`:** runs **before the entity is converted into a CQL statement**. Entity values modified here can be mapped into the statement prepared for writing.
+- **`BeforeSaveCallback`:** runs **after the statement has been built**, yet before saving. The callback can inspect the statement and return the entity; however, **modifying the entity at this stage does not automatically update the values already placed into the statement**.
 
-Bài thuộc chương **Vòng đời và auditing** của module **SPRING_DATA_CASSANDRA**. Chúng ta sẽ xây ví dụ lưu đơn hàng, làm rõ thứ tự callback và auditing, phân biệt synchronous với reactive callbacks, kiểm thử những gì thực sự được ghi, và xử lý các lỗi về ID, TTL, optimistic locking, retry và side effects.
+This lesson belongs to the **Entity Lifecycle and Auditing** chapter of the **SPRING_DATA_CASSANDRA** module. We will build an order-persistence example, clarify callback and auditing order, distinguish synchronous from reactive callbacks, test what actually gets written, and handle issues involving IDs, TTLs, optimistic locking, retries, and side effects.
 
-> **Phiên bản và phạm vi:** Các chữ ký ví dụ sử dụng Spring Data Cassandra dựa trên Java driver 4.x, tương ứng các dòng Spring Data hiện đại (ví dụ 4.x–5.x). Một số chi tiết overload và lifecycle phụ thuộc phiên bản đang chạy; hãy kiểm tra API và integration test của dự án. Các ví dụ giả định keyspace `commerce` đã được tạo phù hợp. Không chạy logic này trực tiếp trên production khi chưa kiểm thử.
+> **Version and scope:** Example signatures use Spring Data Cassandra based on Java driver 4.x, corresponding to modern Spring Data lines (e.g., 4.x–5.x). Some overloads and lifecycle details depend on your running version; check your project's APIs and integration tests. Examples assume the `commerce` keyspace has already been created appropriately. Do not run this logic directly in production without testing.
 
-## 1. Nhìn đúng vòng đời một lần ghi entity
+## 1. Seeing the Write Lifecycle Clearly
 
-Một luồng lưu entity ở mức khái niệm:
+A conceptual entity save flow:
 
 ```mermaid
 flowchart TD
-    A["Service / repository.save(entity)"] --> B["Xác định entity metadata, trạng thái mới/cũ"]
-    B --> C["BeforeConvertCallback: có thể đổi entity"]
-    C --> D["Auditing trên before-convert: created/modified metadata"]
-    D --> E["Cassandra mapping chuyển entity thành INSERT/UPDATE Statement"]
-    E --> F["BeforeSaveCallback: statement đã được tạo"]
-    F --> G["Driver gửi CQL tới Cassandra"]
-    G --> H["Kết quả ACK / lỗi / timeout"]
-    H --> I["Sau ghi, trả entity / callbacks khác theo API"]
+    A["Service / repository.save(entity)"] --> B["Resolve entity metadata, new/existing state"]
+    B --> C["BeforeConvertCallback: can modify entity"]
+    C --> D["Auditing in before-convert: created/modified metadata"]
+    D --> E["Cassandra mapping converts entity into INSERT/UPDATE Statement"]
+    E --> F["BeforeSaveCallback: statement already built"]
+    F --> G["Driver sends CQL to Cassandra"]
+    G --> H["ACK result / error / timeout"]
+    H --> I["Post-write, return entity / other callbacks per API"]
 ```
 
-**Sơ đồ chỉ minh họa thứ tự các checkpoint chính**, không khẳng định đây là mọi phương thức nội bộ hoặc mọi lifecycle event trong từng phiên bản Spring Data. Vị trí tương đối của các callback cùng giai đoạn có thể chịu tác động của `@Order`/`Ordered`.
+**This diagram only illustrates the order of major checkpoints**, not every internal method or lifecycle event across every Spring Data version. Relative positioning of callbacks within the same phase may be affected by `@Order`/`Ordered`.
 
-Điểm quyết định:
+Decision boundary:
 
 ```text
 BeforeConvertCallback
        │
-       ├─ Thay đổi object / trả một object khác
+       ├─ Mutate object / return a different object
        ▼
-  MAPPING THÀNH STATEMENT     ← RANH GIỚI QUAN TRỌNG
+  MAPPING TO STATEMENT       ← CRITICAL BOUNDARY
        │
        ▼
 BeforeSaveCallback
        │
-       ├─ Có thể quan sát / xác nhận entity + statement
-       └─ Sửa object ở đây KHÔNG TỰ TÁC ĐỘNG tới statement đã tạo
+       ├─ Can observe / validate entity + statement
+       └─ Mutating the object here DOES NOT AUTOMATICALLY AFFECT the built statement
        ▼
   Cassandra driver execute
 ```
 
-Không nhầm `BeforeSaveCallback` với “cơ hội cuối cùng để gán một field rồi chắc chắn DB sẽ nhận được”. **Tên “before save” nói về thời điểm so với execution, không nói rằng mapping sẽ tự chạy lại.**
+Do not confuse `BeforeSaveCallback` with "a last chance to set a field and guarantee the DB receives it." **The name "before save" refers to timing relative to execution, not that mapping will automatically run again.**
 
-### 1.1. Bảng so sánh nhanh
+### 1.1. Quick Comparison Table
 
-| Tiêu chí | `BeforeConvertCallback<T>` | `BeforeSaveCallback<T>` |
+| Criterion | `BeforeConvertCallback<T>` | `BeforeSaveCallback<T>` |
 | --- | --- | --- |
-| Giai đoạn | Trước khi tạo CQL statement. | Sau khi mapping đã tạo statement, trước khi execute. |
-| Phương thức | `onBeforeConvert(T, CqlIdentifier)` | `onBeforeSave(T, CqlIdentifier, Statement<?>)` |
-| Nhận statement? | Không. | Có, để quan sát/kiểm tra trong API hiện đại. |
-| Trả về | Entity ban đầu hoặc entity đã được thay đổi. | Entity ban đầu hoặc entity đã được thay đổi. |
-| Sửa mapped field và muốn DB ghi giá trị mới | **Phù hợp.** | **Không phù hợp** nếu chỉ sửa entity sau khi statement tạo. |
-| Kiểm tra statement đã được xây | Chưa có statement. | **Phù hợp**, nhưng đừng dựa vào khả năng sửa tùy ý statement. |
-| Auditing mặc định | Auditing của Cassandra tham gia ở pha này. | Không phải pha điển hình để tạo auditing metadata. |
-| Trách nhiệm | Chuẩn hóa, thiết lập giá trị mặc định, kiểm tra trước mapping. | Kiểm tra invariant cuối, observability metadata, quyết định fail-fast. |
+| Stage | Before building the CQL statement. | After mapping has built the statement, before execution. |
+| Method | `onBeforeConvert(T, CqlIdentifier)` | `onBeforeSave(T, CqlIdentifier, Statement<?>)` |
+| Receives statement? | No. | Yes, for observation/inspection in modern APIs. |
+| Returns | Original entity or modified entity. | Original entity or modified entity. |
+| Modifying a mapped field so DB writes the new value | **Appropriate.** | **Inappropriate** if only mutating the entity after statement creation. |
+| Inspecting the constructed statement | Statement does not exist yet. | **Appropriate**, though do not rely on arbitrarily mutating the statement. |
+| Default auditing | Cassandra auditing participates in this phase. | Not the typical phase for generating auditing metadata. |
+| Responsibility | Normalization, setting defaults, pre-mapping validation. | Final invariant checks, observability metadata, fail-fast decisions. |
 
-## 2. Chữ ký API chính xác và các import
+## 2. Exact API Signatures and Imports
 
-Các callback Cassandra nằm trong package `org.springframework.data.cassandra.core.mapping.event`.
+Cassandra callbacks live in the `org.springframework.data.cassandra.core.mapping.event` package.
 
 ### 2.1. BeforeConvertCallback
 
@@ -81,18 +81,18 @@ public final class OrderBeforeConvert
     public OrderRecord onBeforeConvert(
             OrderRecord entity, CqlIdentifier tableName) {
 
-        // Thời điểm này, mapped Statement chưa được tạo.
+        // At this stage, the mapped Statement has not been created yet.
         return entity;
     }
 }
 ```
 
-Trong contract:
+In this contract:
 
-- `entity` là object mà framework đang chuẩn bị chuyển thành dữ liệu ghi.
-- `tableName` là `CqlIdentifier`, **không phải chuỗi tên bảng thô** do API client đưa vào.
-- Method trả về **một entity hợp lệ** (có thể chính object cũ, hoặc object mới đối với kiểu immutable).
-- Giá trị được trả về là đầu vào cho bước mapping tiếp theo.
+- `entity` is the object the framework is preparing to convert into write data.
+- `tableName` is a `CqlIdentifier`, **not a raw table name string** supplied by an API client.
+- The method returns **a valid entity** (either the same object or a new object for immutable types).
+- The returned value becomes the input for the subsequent mapping step.
 
 ### 2.2. BeforeSaveCallback
 
@@ -112,25 +112,25 @@ public final class OrderBeforeSave
             CqlIdentifier tableName,
             Statement<?> statement) {
 
-        // Statement đã được mapping từ entity ở một bước trước.
+        // The Statement has already been mapped from the entity in a prior step.
         return entity;
     }
 }
 ```
 
-Chú ý **`Statement<?>`** đến từ Java driver package `com.datastax.oss.driver.api.core.cql`. Không nhầm với JDBC `java.sql.Statement`.
+Note that **`Statement<?>`** comes from the Java driver package `com.datastax.oss.driver.api.core.cql`. Do not confuse it with JDBC `java.sql.Statement`.
 
-Các `Statement` của Java driver 4.x thường được xử lý qua **immutable builder/copy-style APIs**. `BeforeSaveCallback` không có kiểu trả về `Statement` để thay thế câu CQL của pipeline. Vì vậy, hãy coi tham số statement là **đối tượng để kiểm tra**, không phải cơ chế chính thức để patch mọi giá trị CQL.
+Java driver 4.x `Statement` instances are typically handled via **immutable builder/copy-style APIs**. `BeforeSaveCallback` does not return a `Statement` to replace the pipeline's CQL statement. Therefore, treat the `statement` parameter as an **object for inspection**, not an official mechanism for patching arbitrary CQL values.
 
-### 2.3. Callback là thành phần Spring, không phải annotation đặt trên method entity
+### 2.3. Callbacks Are Spring Components, Not Annotations on Entity Methods
 
-Đăng ký một `@Component` triển khai interface hoặc một `@Bean` trong `ApplicationContext`. Đừng giả định Spring Data Cassandra có thể tự tìm một phương thức entity tên `onBeforeSave` nếu class không đăng ký callback hợp lệ.
+Register a `@Component` implementing the interface or a `@Bean` in the `ApplicationContext`. Do not assume Spring Data Cassandra will automatically discover an entity method named `onBeforeSave` if the class does not register a valid callback.
 
-Việc có thể lọc callback theo kiểu entity là một lợi ích của generic `BeforeSaveCallback<OrderRecord>`. Tránh callback “catch-all” `<Object>` không cần thiết nếu chỉ muốn xử lý một aggregate cụ thể.
+Being able to filter callbacks by entity type is a benefit of generic `BeforeSaveCallback<OrderRecord>`. Avoid unnecessary "catch-all" `<Object>` callbacks when you only want to handle a specific aggregate.
 
-## 3. Một domain model nhất quán để thực hành
+## 3. A Consistent Domain Model for Practice
 
-Giả sử API quản lý trạng thái đơn hàng. Bảng phục vụ truy vấn bằng `order_id`:
+Suppose an API manages order statuses. A table supporting lookup by `order_id`:
 
 ```sql
 CREATE TABLE commerce.orders_by_id (
@@ -147,9 +147,9 @@ CREATE TABLE commerce.orders_by_id (
 );
 ```
 
-Thiết kế này chỉ phục vụ đường đọc **theo full partition key `order_id`**. Nếu sản phẩm cần liệt kê theo `tenant_id` và ngày, phải thiết kế một bảng truy vấn khác hoặc index được đánh giá riêng; callback không sửa được hạn chế của CQL/query modeling.
+This design serves only the read path **by full partition key `order_id`**. If the product needs to list orders by `tenant_id` and date, you must design another query table or separately evaluated index; callbacks cannot fix CQL/query modeling limitations.
 
-### 3.1. Entity ánh xạ schema
+### 3.1. Entity Mapping the Schema
 
 ```java
 package example.lifecycle;
@@ -242,11 +242,11 @@ public class OrderRecord {
 }
 ```
 
-**Vì sao dùng `@Version Long`?**
+**Why use `@Version Long`?**
 
-Trong ví dụ, service cấp `UUID` trước khi lưu. Với entity không triển khai `Persistable`, `Long version = null` thường giúp Spring Data nhận biết entity mới dù ID đã khác `null`. Điều này cũng đưa **optimistic locking/LWT** vào đường save của framework, **không miễn phí về hiệu năng**. Chúng ta dùng version để làm ví dụ auditing chính xác với ID được gán trước; nếu ứng dụng không cần version, phải lựa chọn chiến lược `isNew` phù hợp và kiểm thử riêng.
+In this example, the service assigns the `UUID` before saving. For entities not implementing `Persistable`, `Long version = null` typically helps Spring Data recognize a new entity even when the ID is already non-null. This also introduces **optimistic locking/LWT** into the framework's save path, which is **not free in performance**. We use `@Version` here to demonstrate accurate auditing with pre-assigned IDs; if an application does not want versioned writes, choose a suitable `isNew` strategy and test it separately.
 
-Không tự gán `version = 0L` cho object mới khi sử dụng chiến lược wrapper version dựa trên `null`, vì có thể khiến framework coi đây là entity đã tồn tại.
+Do not manually assign `version = 0L` on a new object when using a `null`-based wrapper version strategy, as that can cause the framework to treat it as an existing entity.
 
 ### 3.2. Repository
 
@@ -261,11 +261,11 @@ public interface OrderRepository
 }
 ```
 
-Repository và `CassandraTemplate` thực thi các đường lưu entity thích hợp có thể kích hoạt callback tương ứng được đăng ký. **Không giả định raw driver `CqlSession.execute(...)` hoặc `CqlTemplate.execute(...)` tự đi qua entity callback** — chúng làm việc ở mức CQL.
+Repositories and `CassandraTemplate` executing appropriate entity save paths can trigger matching registered callbacks. **Do not assume raw driver `CqlSession.execute(...)` or `CqlTemplate.execute(...)` automatically passes through entity callbacks** — they operate at the CQL level.
 
-## 4. BeforeConvertCallback: chuẩn hóa dữ liệu trước mapping
+## 4. BeforeConvertCallback: Normalizing Data Before Mapping
 
-Giả sử ứng dụng nhận `status = " shipped "` nhưng muốn lưu thêm `status_normalized = "SHIPPED"` để xuất dữ liệu nhất quán.
+Suppose the application receives `status = " shipped "` yet also wants to store `status_normalized = "SHIPPED"` for consistent querying/display.
 
 ```java
 package example.lifecycle;
@@ -301,38 +301,38 @@ public final class OrderNormalizationCallback
 }
 ```
 
-**Tại sao callback này phù hợp?** Vì nó chạy trước khi entity được chuyển thành CQL statement. Trên đường ghi có mapping callback, giá trị `status_normalized` được thiết lập tại đây sẽ được framework đọc và đưa vào mutation tương ứng.
+**Why is this callback suitable?** Because it runs before the entity is converted into a CQL statement. On write paths with mapping callbacks, the `status_normalized` value set here is read by the framework and included in the resulting mutation.
 
-Nếu muốn lưu cả `status` đã chuẩn hóa, có thể gọi `entity.setStatus(normalized)` tại điểm này. Nhưng cần xác định hợp đồng API/domain: không tùy ý viết lại trường do người dùng gửi nếu việc giữ nguyên bản gốc có ý nghĩa kiểm toán.
+If you also want to store the normalized `status`, you can call `entity.setStatus(normalized)` here. However, clarify the API/domain contract first: do not arbitrarily overwrite user-submitted fields if preserving the raw input matters for auditing.
 
-### 4.1. Mục tiêu tốt của BeforeConvertCallback
+### 4.1. Good Uses of BeforeConvertCallback
 
-- Tính một giá trị phái sinh từ các field của chính entity, ví dụ `statusNormalized`.
-- Áp dụng giá trị mặc định ổn định khi chưa có dữ liệu.
-- Kiểm tra invariant **của entity trước mapping**.
-- Chuẩn hóa định dạng trước khi cột được chuyển sang kiểu Cassandra.
-- Với immutable entity, trả về **object mới chứa giá trị đã chuẩn hóa**, không cố sửa final field bằng reflection.
+- Computing a derived value from the entity's own fields, such as `statusNormalized`.
+- Applying deterministic defaults when data is missing.
+- Validating **entity invariants before mapping**.
+- Normalizing formatting before columns are converted to Cassandra types.
+- For immutable entities, returning a **new object containing the normalized values**, rather than trying to mutate final fields via reflection.
 
-### 4.2. Những việc không nên đặt tại đây
+### 4.2. What Not to Put Here
 
-- Đọc thêm một row Cassandra bằng network call để tìm “giá trị còn thiếu”.
-- Gửi email, gọi payment service hoặc ghi bảng lịch sử trực tiếp mà không có idempotency.
-- Tự động thay `orderId` ở mỗi lần lưu/ retry.
-- Cấp version bằng timestamp của máy rồi bỏ qua `@Version`.
-- Quyết định quyền truy cập dựa hoàn toàn vào một trường client có thể tự khai báo.
-- Lấy secret/PII rồi ghi ra log.
+- Reading another Cassandra row over the network to fill in "missing values."
+- Sending emails, calling a payment service, or writing to a history table directly without idempotency.
+- Automatically regenerating `orderId` on every save or retry.
+- Assigning versions from the machine clock while bypassing `@Version`.
+- Deciding access control purely from a self-reported client field.
+- Extracting secrets/PII and writing them to logs.
 
-Callback có thể chạy lại khi service retry. **Giữ nó nhanh, xác định được kết quả (deterministic), và ít side effect nhất có thể**.
+Callbacks can run again when a service retries. **Keep them fast, deterministic, and as free of side effects as possible.**
 
-### 4.3. Không sửa partition key một cách âm thầm
+### 4.3. Never Silently Mutate the Partition Key
 
-Nếu callback thay đổi `order_id` hoặc một thành phần partition key ở lần update, framework có thể ghi sang **partition khác** hoặc thất bại do ánh xạ/logic. Một request “đổi trạng thái đơn” không nên biến thành “tạo một đơn mới theo key khác”.
+If a callback changes `order_id` or a partition key component on an update, the framework may write to a **different partition** or fail due to mapping/logic errors. A "change order status" request must never turn into "create a new order under a different key."
 
-Nếu cần định danh, hãy cấp ID một lần ở tầng command/factory trước save. Với callback cấp ID ở lần tạo, phải chứng minh ID **ổn định qua retry, resubscription và serialization**; việc gọi `UUID.randomUUID()` mỗi lần callback chạy có thể tạo duplicate business row.
+If identifiers are needed, assign the ID once in the command/factory layer before saving. If a callback assigns IDs on creation, you must prove the ID is **stable across retries, resubscriptions, and serialization**; calling `UUID.randomUUID()` every time the callback runs can create duplicate business rows.
 
-## 5. BeforeSaveCallback: quan sát và xác nhận trước execute
+## 5. BeforeSaveCallback: Observing and Validating Before Execution
 
-Khi `BeforeSaveCallback` chạy, statement đã được tạo từ entity. Đây là nơi thích hợp để **xác nhận invariant cuối** hoặc thu thập metadata quan sát ở mức nhẹ.
+When `BeforeSaveCallback` runs, the statement has already been built from the entity. This is an appropriate place to **verify final invariants** or collect lightweight observability metadata.
 
 ```java
 package example.lifecycle;
@@ -366,7 +366,7 @@ public final class OrderBeforeSaveGuard
             throw new IllegalStateException("Unexpected target table");
         }
 
-        // Chỉ quan sát loại statement; không log toàn bộ CQL + values.
+        // Observe only the statement type; do not log full CQL + values.
         String statementType = statement.getClass().getSimpleName();
         if (statementType.isBlank()) {
             throw new IllegalStateException("Missing statement metadata");
@@ -377,9 +377,9 @@ public final class OrderBeforeSaveGuard
 }
 ```
 
-Đoạn kiểm tra `statementType` nhằm minh họa rằng statement **đã tồn tại tại thời điểm này**, không phải một chính sách production buộc phải có. Cần kiểm tra kiểu/binding statement thực tế mà version framework sinh ra; không khóa code vào tên implementation nội bộ có thể thay đổi.
+The `statementType` check illustrates that the statement **already exists at this point**, not a mandatory production policy. Check the actual statement types and bindings produced by your framework version; do not couple code tightly to internal implementation class names that may change.
 
-### 5.1. Anti-pattern: sửa field rồi tưởng statement được xây lại
+### 5.1. Anti-Pattern: Editing a Field Expecting the Statement to Rebuild
 
 ```java
 @Override
@@ -388,53 +388,53 @@ public OrderRecord onBeforeSave(
         CqlIdentifier tableName,
         Statement<?> statement) {
 
-    entity.setStatusNormalized("ARCHIVED"); // QUÁ MUỘN cho mutation đã tạo.
+    entity.setStatusNormalized("ARCHIVED"); // TOO LATE for the already-built mutation.
     return entity;
 }
 ```
 
-Đây là ví dụ **sai mục đích**, chỉ để chỉ ra thứ tự. Khi gọi setter tại `BeforeSaveCallback`, object trong bộ nhớ có thể thay đổi và được propagate, nhưng statement đã được tạo **không được framework tự động mapping lại** chỉ vì callback trả về object ấy.
+This is a **misuse example**, shown strictly to highlight ordering. Calling a setter in `BeforeSaveCallback` may mutate the in-memory object and propagate it to the caller, yet the already-built statement **is not automatically re-mapped by the framework** simply because the callback returned that object.
 
-Hậu quả có thể là:
+The consequence can be:
 
 ```text
-Giá trị statusNormalized trước mapping: "SHIPPED"
-Statement được tạo: status_normalized = "SHIPPED"
-BeforeSaveCallback sửa entity: "ARCHIVED"
-CQL thực thi: vẫn ghi "SHIPPED"
-Object trong Java: có thể hiện "ARCHIVED"
-→ Trạng thái object và DB KHÔNG khớp.
+statusNormalized value before mapping: "SHIPPED"
+Built statement: status_normalized = "SHIPPED"
+BeforeSaveCallback mutates entity: "ARCHIVED"
+Executed CQL: still writes "SHIPPED"
+Java object in memory: may show "ARCHIVED"
+→ In-memory object state and DB state DO NOT match.
 ```
 
-**Cách sửa:** Chuyển logic thay đổi dữ liệu sang `BeforeConvertCallback` hoặc service trước khi save. Sau đó dùng `BeforeSaveCallback` chỉ để kiểm tra.
+**Fix:** Move data-mutation logic into `BeforeConvertCallback` or the service layer prior to save. Keep `BeforeSaveCallback` strictly for inspection/validation.
 
-### 5.2. Có nên sửa trực tiếp Statement<?> không?
+### 5.2. Should You Mutate Statement<?> Directly?
 
-Không nên coi đây là API chuẩn để patch tùy ý nội dung câu CQL:
+Do not treat this as a standard API for arbitrarily patching CQL statement contents:
 
-- Statement API Java driver hiện đại thường dùng các phương thức trả về **bản statement mới** thay vì mutate tại chỗ.
-- `BeforeSaveCallback` trả `T entity`, **không trả Statement<?>` mới để framework thay thế**.
-- Kể cả một implementation/version cho phép sửa một phần mutable state, logic phụ thuộc chi tiết đó dễ vỡ khi nâng cấp.
-- Thay đổi CQL/TTL/consistency thuộc **statement/query options hoặc đường CQL tường minh** phù hợp, thay vì sửa lén ở callback.
+- Modern Java driver Statement APIs generally use methods returning a **new statement copy** rather than mutating in place.
+- `BeforeSaveCallback` returns `T entity`, **not a new `Statement<?>`** for the framework to swap in.
+- Even if a specific implementation/version exposes partial mutable state, logic relying on that detail is brittle across upgrades.
+- Changes to CQL, TTL, or consistency belong in **supported statement/query options or explicit CQL paths**, rather than hidden callback mutations.
 
-Tài liệu API phiên bản mới nhấn mạnh **inspect statement**. Muốn chỉnh những gì thực sự được ghi, ưu tiên **BeforeConvert**, converter/mapping thích hợp hoặc CQL statement được xây theo API được hỗ trợ.
+Recent API documentation emphasizes **inspecting the statement**. To control what is actually written, prefer **BeforeConvert**, appropriate converters/mappings, or CQL statements built through supported APIs.
 
-## 6. Auditing của Spring Data Cassandra chạy ở giai đoạn nào?
+## 6. At Which Stage Does Spring Data Cassandra Auditing Run?
 
-Spring Data có cơ chế **auditing** để gán metadata khi entity được tạo hoặc sửa, ví dụ:
+Spring Data provides an **auditing** mechanism to assign metadata when entities are created or modified, such as:
 
-- `@CreatedDate` — thời điểm tạo.
-- `@LastModifiedDate` — thời điểm sửa.
-- `@CreatedBy` — actor tạo.
-- `@LastModifiedBy` — actor sửa.
+- `@CreatedDate` — creation timestamp.
+- `@LastModifiedDate` — modification timestamp.
+- `@CreatedBy` — creating actor.
+- `@LastModifiedBy` — modifying actor.
 
-Với Cassandra, auditing được tích hợp bằng **`AuditingEntityCallback`**, chạy trong pha **BeforeConvert**, nên giá trị auditing có thể được đưa vào statement sau đó.
+For Cassandra, auditing is integrated via **`AuditingEntityCallback`**, which runs during the **BeforeConvert** phase so auditing values can subsequently be mapped into the statement.
 
-Trong tài liệu chính thức, auditing callback có **order 100**. Callback tùy chỉnh không có thứ tự mặc định thường chạy với **`Ordered.LOWEST_PRECEDENCE`**; vì vậy cần tránh vô thức viết logic phụ thuộc auditing rồi giả định nó chạy trước.
+In official documentation, the auditing callback has **order 100**. Custom callbacks without an explicit order typically run at **`Ordered.LOWEST_PRECEDENCE`**; avoid inadvertently writing logic that depends on auditing while assuming it runs beforehand.
 
-### 6.1. Thứ tự khi có nhiều BeforeConvertCallback
+### 6.1. Ordering When Multiple BeforeConvertCallbacks Exist
 
-Ví dụ khai báo:
+Example declarations:
 
 ```java
 @Component
@@ -443,13 +443,13 @@ class NormalizeBeforeAuditing implements BeforeConvertCallback<OrderRecord> {
     @Override
     public OrderRecord onBeforeConvert(
             OrderRecord entity, CqlIdentifier tableName) {
-        // Chạy sớm hơn auditing order 100 trong cấu hình này.
+        // Runs earlier than auditing order 100 in this configuration.
         return entity;
     }
 }
 ```
 
-Và:
+And:
 
 ```java
 @Component
@@ -458,43 +458,43 @@ class CheckAfterAuditing implements BeforeConvertCallback<OrderRecord> {
     @Override
     public OrderRecord onBeforeConvert(
             OrderRecord entity, CqlIdentifier tableName) {
-        // Có thể quan sát các trường auditing đã được thiết lập
-        // nếu auditing đang bật và entity hợp lệ.
+        // Can observe auditing fields already populated
+        // if auditing is enabled and the entity is valid.
         return entity;
     }
 }
 ```
 
-Thứ tự khái niệm:
+Conceptual sequence:
 
 ```text
-BeforeConvert @Order(50)   -> Chuẩn hóa dữ liệu
-Auditing callback order 100 -> Thiết lập auditing metadata
-BeforeConvert @Order(200)  -> Xác nhận auditing/invariant
-Mapping                       -> Tạo Statement
-BeforeSave @Order(200)      -> Quan sát statement, fail-fast nếu cần
-Execute                       -> Cassandra
+BeforeConvert @Order(50)    -> Normalize data
+Auditing callback order 100 -> Populate auditing metadata
+BeforeConvert @Order(200)   -> Validate auditing/invariants
+Mapping                     -> Build Statement
+BeforeSave @Order(200)      -> Inspect statement, fail-fast if needed
+Execute                     -> Cassandra
 ```
 
-**`@Order(200)` của BeforeSave không chạy cùng “hàng đợi BeforeConvert”.** Hai loại callback ở những checkpoint khác nhau; thứ tự chỉ có ý nghĩa trong nhóm callbacks tương ứng.
+**`@Order(200)` on a `BeforeSaveCallback` does not share the "BeforeConvert queue."** The two callback types operate at distinct checkpoints; order values apply only within their respective callback groups.
 
-Đừng dựa vào thứ tự của hai callback có **cùng order** khi logic phụ thuộc nhau. Thiết lập thứ tự tường minh hoặc gộp logic liên quan trong một callback.
+Never depend on the relative order of two callbacks sharing the **same order** when one relies on the other. Assign explicit order values or combine related logic into one callback.
 
-### 6.2. Auditing không phải nguồn sự thật tuyệt đối về hành động nghiệp vụ
+### 6.2. Auditing Is Not the Absolute Source of Truth for Business Actions
 
-`@CreatedDate`/`@LastModifiedDate` và `@CreatedBy`/`@LastModifiedBy` cho phép lưu **metadata của lần ghi qua Spring Data**, không phải lịch sử mọi sự kiện của cluster:
+`@CreatedDate`/`@LastModifiedDate` and `@CreatedBy`/`@LastModifiedBy` record **metadata from writes routed through Spring Data**, not a complete history of every event in the cluster:
 
-- Raw CQL, driver hoặc hệ thống ghi ngoài Spring Data có thể bỏ qua callback.
-- Một mutation có thể được thử lại sau timeout và metadata có thể được tạo lại.
-- Nhiều bảng truy cập/projection không tự dùng cùng auditing metadata.
-- Cassandra write timestamp và `updated_at` trong entity là hai khái niệm khác nhau.
-- Người dùng đổi trạng thái ngoài hệ thống chưa chắc có cùng principal/actor mà application context đang biết.
+- Raw CQL, driver calls, or external writers outside Spring Data bypass callbacks.
+- A mutation may be retried after a timeout and regenerate metadata.
+- Multiple access tables/projections do not automatically share the same auditing metadata.
+- Cassandra's write timestamp and the entity's `updated_at` are two distinct concepts.
+- A user modifying state externally may not match the principal/actor known to the application context.
 
-Nếu cần **audit trail bất biến** hoặc compliance-grade history, thiết kế bảng sự kiện/history riêng và protocol lưu phù hợp; không coi bốn annotation auditing là toàn bộ nhật ký sự kiện.
+If you need an **immutable audit trail** or compliance-grade history, design a dedicated event/history table and persistence protocol; do not treat the four auditing annotations as a complete event ledger.
 
-## 7. Bật auditing đúng cách trong Spring
+## 7. Properly Enabling Auditing in Spring
 
-Cấu hình imperative:
+Imperative configuration:
 
 ```java
 package example.lifecycle;
@@ -512,49 +512,49 @@ public class CassandraAuditConfig {
 
     @Bean
     AuditorAware<String> auditorAware() {
-        // Demo background worker: dùng actor cố định rõ nguồn gốc.
-        // Production phải truy xuất principal đã xác thực.
+        // Demo background worker: uses a fixed actor with a clear origin.
+        // Production must extract the authenticated principal.
         return () -> Optional.of("system-worker");
     }
 }
 ```
 
-Khi auditing được bật và metadata entity phù hợp, Spring Data có thể gán các trường audit trong `BeforeConvert`.
+When auditing is enabled and entity metadata matches, Spring Data can assign audit fields during `BeforeConvert`.
 
-**Không cần triển khai `AuditorAware` nếu chỉ theo dõi created/modified dates**, nhưng cần provider phù hợp khi muốn theo dõi user/actor. Nếu có nhiều bean `AuditorAware`, hãy chỉ rõ `auditorAwareRef` hoặc chọn cấu hình đơn nghĩa.
+**You do not need to implement `AuditorAware` if you only track created/modified dates**, but you do need an appropriate provider when tracking users/actors. If multiple `AuditorAware` beans exist, specify `auditorAwareRef` or ensure a single unambiguous configuration.
 
-### 7.1. Cấu hình actor trong ứng dụng web
+### 7.1. Configuring the Actor in Web Applications
 
-Không hard-code `"system-worker"` cho mọi request production. Cần lấy actor từ identity/principal được **xác thực**:
+Do not hardcode `"system-worker"` for every production request. Extract the actor from an **authenticated** identity/principal:
 
-- HTTP request: actor từ SecurityContext hoặc cơ chế auth mà ứng dụng đã kiểm chứng.
-- Message consumer: actor từ metadata event đã được kiểm tra/chữ ký/ACL.
-- Job định kỳ: actor hệ thống như `"maintenance-job"` với scope rõ ràng.
-- Multi-tenant: tenant ID phải được phân quyền độc lập, không chỉ lấy từ payload request.
+- HTTP requests: actor from `SecurityContext` or a verified authentication mechanism.
+- Message consumers: actor from verified/signed/ACL-checked event metadata.
+- Scheduled jobs: explicit scoped system actor such as `"maintenance-job"`.
+- Multi-tenant apps: tenant ID must be authorized independently, never trusted blindly from request payloads.
 
-Không tin `createdBy`/`updatedBy` do client gửi như “nguồn đúng” khi callback/auditing có trách nhiệm xác định actor phía server.
+Do not trust client-supplied `createdBy`/`updatedBy` fields as the "source of truth" when server-side callbacks/auditing are responsible for identifying the actor.
 
-### 7.2. @CreatedDate phụ thuộc nhận diện entity mới
+### 7.2. @CreatedDate Depends on New-Entity Detection
 
-Spring Data dùng cơ chế xác định entity mới (entity-state detection). Với một ID được gán trước:
+Spring Data uses an entity-state detection mechanism to identify new entities. With a pre-assigned ID:
 
 ```java
 OrderRecord row = new OrderRecord();
 row.setOrderId(UUID.randomUUID());
 row.setStatus("NEW");
-// version của @Version Long vẫn null.
+// version of @Version Long is still null.
 repository.save(row);
 ```
 
-`@Version Long` với `null` thường giúp framework coi entity là **mới** khi gọi save, ngay cả khi UUID đã được gán. Auditing lúc tạo sẽ xử lý created metadata theo chiến lược đó. Cần nhớ optimistic locking dùng LWT trên đường versioned save, vì vậy có chi phí ghi cao hơn.
+`@Version Long` being `null` generally signals to the framework that the entity is **new** on save, even when the UUID is already set. Auditing on creation will handle created metadata accordingly. Remember that optimistic locking uses LWT on versioned save paths, incurring higher write cost.
 
-Nếu không có `@Version` hoặc `Persistable`, ID khác null có thể khiến framework **coi entity không mới**, từ đó `@CreatedDate` không được thiết lập như mong đợi. Đừng khắc phục bằng cách tự set createdDate trong `BeforeSaveCallback`; kiểm tra chiến lược new detection hoặc chuyển logic gán field tới trước mapping.
+Without `@Version` or `Persistable`, a non-null ID may cause the framework to **treat the entity as existing**, preventing `@CreatedDate` from being populated as expected. Do not work around this by setting `createdDate` in `BeforeSaveCallback`; fix your newness-detection strategy or move field initialization before mapping.
 
-## 8. BeforeConvert và BeforeSave với mutable/immutable entity
+## 8. BeforeConvert and BeforeSave with Mutable/Immutable Entities
 
-Ví dụ ở trên dùng setters (mutable entity). Nhưng nhiều domain model dùng immutable values.
+The examples above use setters (mutable entities). However, many domain models use immutable values.
 
-### 8.1. Mutable entity
+### 8.1. Mutable Entity
 
 ```java
 @Override
@@ -567,11 +567,11 @@ public OrderRecord onBeforeConvert(
 }
 ```
 
-Với mutable entity, callback có thể đổi chính instance rồi trả instance đó. Nhưng phải tránh cùng instance bị **nhiều thread thao tác đồng thời**, đặc biệt trong async/reactive code.
+With a mutable entity, the callback can mutate the instance itself and return it. Still, ensure the same instance is **not mutated concurrently by multiple threads**, especially in async or reactive code.
 
-### 8.2. Immutable entity: trả object mới trước mapping
+### 8.2. Immutable Entity: Returning a New Object Before Mapping
 
-Ví dụ dùng Java record minh họa giá trị immutable ở tầng domain:
+Example using a Java record to illustrate immutable domain values:
 
 ```java
 public record ImmutableOrder(
@@ -607,47 +607,47 @@ public class ImmutableOrderNormalizer
 }
 ```
 
-Đây là **ví dụ Java cho pattern trả object mới**, không phải một entity persistence hoàn chỉnh. Khi áp dụng vào Cassandra phải bổ sung metadata mapping cho kiểu immutable/record, constructor binding, khóa, converter và unit/integration test phù hợp.
+This is a **Java example demonstrating the pattern of returning a new object**, not a complete persisted entity. When applying it to Cassandra, you must add mapping metadata for immutable/record types, constructor binding, keys, converters, and unit/integration tests.
 
-Không trả một object kiểu khác `T` hoặc `null` rồi kỳ vọng framework tự đoán domain entity tiếp theo.
+Never return an object of a type other than `T` or `null` expecting the framework to guess the next domain entity.
 
-### 8.3. Tránh “đã đổi Java nhưng DB vẫn cũ”
+### 8.3. Avoiding "Java Changed Yet DB Stayed Old"
 
-Với immutable entity, sai lầm phổ biến là dùng `BeforeSaveCallback` tạo một bản sao chứa status mới và trả về, rồi không nhận ra statement vẫn chứa dữ liệu từ bản cũ. **Mọi field cần persist đều phải được quyết định trước bước mapping.**
+With immutable entities, a common mistake is using `BeforeSaveCallback` to create and return a copy with the new status without realizing the statement still contains data from the old instance. **Every field to be persisted must be finalized before the mapping step.**
 
-## 9. Lifecycle events và EntityCallbacks không giống nhau
+## 9. Lifecycle Events and EntityCallbacks Are Not the Same
 
-Spring Data Cassandra có các **ApplicationEvent** như `BeforeSaveEvent` và listener `AbstractCassandraEventListener`. Chúng khác với **EntityCallback**.
+Spring Data Cassandra includes **ApplicationEvents** like `BeforeSaveEvent` and the `AbstractCassandraEventListener`. These differ from **EntityCallbacks**.
 
-| Tiêu chí | ApplicationEvent/listener | EntityCallback |
+| Criterion | ApplicationEvent / Listener | EntityCallback |
 | --- | --- | --- |
-| Cơ chế | Spring `ApplicationEventMulticaster`. | Entity callback infrastructure. |
-| Mục tiêu | Quan sát lifecycle; tích hợp event-driven nội bộ. | Can thiệp/biến đổi entity ở checkpoint xác định. |
-| Thứ tự | Phụ thuộc event multicaster và listeners. | Có thứ tự bằng `@Order`/`Ordered`. |
-| Event multicaster async | Có thể chạy listener ở thread khác; khó bảo đảm sửa entity đúng lúc. | Callback được tích hợp vào processing chain, có đường sync/reactive riêng. |
-| Immutable entity | Event-based mutation dễ gây khó khăn. | Callback có thể trả object mới. |
-| Khuyến nghị khi muốn đổi giá trị được persist | Không phải lựa chọn đầu tiên. | **BeforeConvertCallback**. |
+| Mechanism | Spring `ApplicationEventMulticaster`. | Entity callback infrastructure. |
+| Goal | Lifecycle observation; internal event-driven integration. | Intercept/transform entities at defined checkpoints. |
+| Ordering | Depends on event multicaster and listeners. | Ordered via `@Order`/`Ordered`. |
+| Async multicaster | Can run listeners on another thread; hard to guarantee timely entity mutation. | Integrated into processing chain, with separate sync/reactive paths. |
+| Immutable entities | Event-based mutation is awkward. | Callbacks can return a new object. |
+| Recommendation when changing persisted values | Not the primary choice. | **`BeforeConvertCallback`**. |
 
-Trong Spring Data Cassandra, lifecycle events có thể được phát **trước callbacks** tại các checkpoint liên quan; không nên dựa vào listener event để tranh thứ tự với callback và ghi đè dữ liệu.
+In Spring Data Cassandra, lifecycle events can be published **before callbacks** at relevant checkpoints; do not rely on event listeners racing against callbacks to overwrite data.
 
-Nếu team đang có một `AbstractCassandraEventListener.onBeforeSave(...)` rồi thêm `BeforeSaveCallback`, cần biết cả hai đang tồn tại, và thử thứ tự thực tế của phiên bản framework. Đừng nhầm tên `onBeforeSave` của **listener** với interface **BeforeSaveCallback<T>`**.
+If a team already has an `AbstractCassandraEventListener.onBeforeSave(...)` and adds a `BeforeSaveCallback`, recognize both exist and test the exact behavior on your framework version. Do not confuse a listener's `onBeforeSave` method name with the **`BeforeSaveCallback<T>`** interface.
 
-### 9.1. Không phát ApplicationEvent đồng nghĩa với không có callback?
+### 9.1. Does Disabling ApplicationEvents Mean No Callbacks?
 
-Không. Đây là hai cơ chế khác nhau. Cấu hình cho phép tắt lifecycle events của template **không nên được mặc định** là đã vô hiệu mọi entity callback/auditing, hoặc ngược lại. Hãy kiểm chứng chính xác đường lưu và cấu hình version đang chạy.
+No. They are separate mechanisms. Configuration that disables template lifecycle events **must not be assumed** to disable all entity callbacks/auditing, or vice versa. Verify the exact persistence path and configuration on your running version.
 
-Nếu code gọi raw driver `CqlSession.execute`, nó bỏ qua cả mapping events/callbacks của Spring Data; đây là lý do auditing không thể được xem là cơ chế global bắt buộc mọi CQL writer tuân theo.
+If code invokes raw driver `CqlSession.execute`, it bypasses both Spring Data mapping events and callbacks; this is why auditing cannot be viewed as a global mechanism enforced across every CQL writer.
 
-## 10. Synchronous và reactive callback là hai họ interface riêng
+## 10. Synchronous and Reactive Callbacks Are Separate Interface Families
 
-Spring Data Cassandra hỗ trợ cả imperative và reactive APIs. **Synchronous API xem synchronous callbacks; reactive API xem reactive callbacks**.
+Spring Data Cassandra supports both imperative and reactive APIs. **Synchronous APIs invoke synchronous callbacks; reactive APIs invoke reactive callbacks.**
 
-| Đường lưu | Interface thích hợp |
+| Persistence Path | Appropriate Interface |
 | --- | --- |
 | `CassandraRepository.save` / `CassandraTemplate.insert/update` | `BeforeConvertCallback<T>`, `BeforeSaveCallback<T>` |
 | `ReactiveCassandraRepository.save` / `ReactiveCassandraTemplate` | `ReactiveBeforeConvertCallback<T>`, `ReactiveBeforeSaveCallback<T>` |
-| `CqlTemplate.execute` | Không tự đi qua entity mapping callbacks. |
-| `CqlSession.execute/executeAsync` | Không tự đi qua entity mapping callbacks. |
+| `CqlTemplate.execute` | Does not automatically pass through entity mapping callbacks. |
+| `CqlSession.execute/executeAsync` | Does not automatically pass through entity mapping callbacks. |
 
 ### 10.1. ReactiveBeforeConvertCallback
 
@@ -685,7 +685,7 @@ public class ReactiveOrderNormalize
 }
 ```
 
-Reactive callback trả `Publisher<T>`; ở đây `Mono.fromSupplier` hoãn bước xử lý đến khi framework subscribe. Không trả `null` thay cho publisher hoặc tạo một Mono rỗng nếu contract yêu cầu phải phát entity để tiếp tục ghi.
+A reactive callback returns `Publisher<T>`; here `Mono.fromSupplier` defers execution until the framework subscribes. Never return `null` instead of a publisher, or return an empty `Mono` when the contract requires emitting the entity to continue saving.
 
 ### 10.2. ReactiveBeforeSaveCallback
 
@@ -720,20 +720,20 @@ public class ReactiveOrderBeforeSave
 }
 ```
 
-**Không thay mapped field ở đây và nghĩ statement của reactive driver sẽ xây lại.** Nguyên tắc trước/sau mapping giữ nguyên với reactive API.
+**Do not modify a mapped field here assuming the reactive driver statement will rebuild.** The pre/post-mapping rule remains identical in reactive APIs.
 
-### 10.3. Không trộn callback synchronous với reactive rồi mong tất cả đều chạy
+### 10.3. Do Not Mix Sync and Reactive Callbacks Expecting Both to Run
 
-Một ứng dụng có cả `CassandraTemplate` và `ReactiveCassandraTemplate` phải:
+An application using both `CassandraTemplate` and `ReactiveCassandraTemplate` must:
 
-- Đăng ký đúng hai họ callback nếu muốn quy tắc cùng áp dụng.
-- Trích logic thuần như `normalizeStatus(...)` thành hàm dùng chung để tránh lệch nghiệp vụ.
-- Kiểm thử **hai đường lưu riêng**, không chỉ kiểm thử repository blocking rồi kết luận reactive callback đã hoạt động.
-- Không gọi `block()` bên trong reactive callback để chờ CQL/HTTP; nó có thể nghẽn thread xử lý reactive.
+- Register both callback families if the same rules must apply to both paths.
+- Extract pure logic like `normalizeStatus(...)` into a shared function to prevent business drift.
+- Test **both persistence paths separately** rather than testing a blocking repository and assuming the reactive callback works.
+- Never call `block()` inside a reactive callback to wait on CQL/HTTP; doing so can stall reactive threads.
 
-### 10.4. Auditing reactive
+### 10.4. Reactive Auditing
 
-Để bật reactive auditing, dùng `@EnableReactiveCassandraAuditing` và provider `ReactiveAuditorAware<?>` phù hợp. Ví dụ tối giản:
+To enable reactive auditing, use `@EnableReactiveCassandraAuditing` and an appropriate `ReactiveAuditorAware<?>` provider. Minimal example:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -753,28 +753,28 @@ public class ReactiveCassandraAuditConfig {
 }
 ```
 
-Đây chỉ là **actor cho job thử nghiệm**. Với WebFlux, actor thực tế thường cần được tìm qua Reactor context hoặc bảo mật reactive được cấu hình; không giả định `ThreadLocal`/MDC của HTTP thread luôn đi theo mọi callback.
+This is only an **actor for a test worker**. In WebFlux, the real actor typically must be retrieved from the Reactor context or configured reactive security; do not assume `ThreadLocal`/MDC from an HTTP thread follows every callback.
 
-Nếu cùng ứng dụng bật auditing sync và reactive, xác minh bean configuration, auditor providers và đường lưu cụ thể để tránh metadata sai nguồn.
+If the same application enables both sync and reactive auditing, verify bean configurations, auditor providers, and exact persistence paths to avoid wrong metadata sources.
 
-## 11. Null, validation và partial update: chỗ cần rất cẩn thận
+## 11. Nulls, Validation, and Partial Updates: Proceed with Caution
 
-Giả sử một REST PATCH chỉ đổi `status` nhưng DTO vô tình có `amount = null`. Nếu service dựng cả entity rồi gọi `repository.save(entity)`, mapping có thể ghi thêm các field hoặc tạo tombstone do ghi `null`, tùy API/settings.
+Suppose a REST PATCH only updates `status`, yet the DTO accidentally has `amount = null`. If the service constructs a full entity and calls `repository.save(entity)`, mapping may overwrite extra fields or create tombstones by writing `null`, depending on the API and settings.
 
-Một `BeforeConvertCallback` **không biết chắc field nào người dùng chủ ý gửi** nếu tầng API đã làm mất phân biệt:
+A `BeforeConvertCallback` **cannot tell for sure which fields the user intended to send** if the API layer erased the distinction between:
 
-- **Absent**: field không xuất hiện trong PATCH.
-- **Null**: client chủ động muốn bỏ giá trị.
-- **Giá trị có mặt**: muốn ghi giá trị mới.
+- **Absent**: field did not appear in the PATCH payload.
+- **Null**: client explicitly wants to clear the value.
+- **Present value**: client wants to write a new value.
 
-Đừng “chữa” tất cả null trong callback bằng cách nạp giá trị DB hiện có, vì:
+Do not "fix" all nulls inside a callback by querying existing DB values, because:
 
-1. Phát sinh read–modify–write không nguyên tử.
-2. Có race với writer khác.
-3. Có thể phá semantics xóa.
-4. Làm callback blocking và khó retry.
+1. It introduces a non-atomic read–modify–write cycle.
+2. It races with concurrent writers.
+3. It can break deletion semantics.
+4. It makes callbacks blocking and hard to retry safely.
 
-### 11.1. Tốt hơn: command chuyên biệt và CQL tường minh
+### 11.1. Better: Dedicated Commands and Explicit CQL
 
 ```java
 public record ChangeOrderStatus(
@@ -783,7 +783,7 @@ public record ChangeOrderStatus(
 ) {}
 ```
 
-Service có thể dùng `CqlTemplate` với statement:
+The service can use `CqlTemplate` with a statement:
 
 ```sql
 UPDATE commerce.orders_by_id
@@ -791,27 +791,27 @@ SET status = ?, status_normalized = ?
 WHERE order_id = ?;
 ```
 
-Nhưng **raw CQL sẽ không chạy `BeforeConvertCallback`**. Nếu cần cùng quy tắc normalization, service phải dùng **hàm thuần chung** trước khi bind statement.
+However, **raw CQL will not run `BeforeConvertCallback`**. If the same normalization rule is required, the service must call a **shared pure function** before binding the statement.
 
-Tách biệt rõ:
+Separate concerns clearly:
 
-- Logic domain bắt buộc đúng với **mọi writer** → nên nằm trong service/domain/validation và schema/protocol.
-- Logic hỗ trợ **đường mapping entity** → có thể đặt trong callback.
-- Logic **phải chống ghi đè đồng thời** → dùng version/LWT, không dùng callback như một khóa giao dịch.
+- Domain rules that must hold for **every writer** → belong in service/domain/validation layers and schema/protocol design.
+- Logic supporting the **entity mapping path** → can live in callbacks.
+- Logic that **must prevent concurrent overwrites** → use `@Version`/LWT, never treat callbacks as transaction locks.
 
-## 12. Callback không thay đổi luật Cassandra về consistency, TTL và LWT
+## 12. Callbacks Do Not Alter Cassandra Rules for Consistency, TTL, and LWT
 
 ### 12.1. Consistency
 
-Dù callback đã chạy, mutation vẫn phải đạt consistency level do Cassandra statement/driver quyết định, ví dụ `LOCAL_QUORUM` theo RF/topology phù hợp. Callback không biết toàn bộ replica đã hội tụ hay chưa.
+Even after callbacks run, the mutation still must satisfy the consistency level chosen by the Cassandra statement/driver, such as `LOCAL_QUORUM` for the appropriate RF/topology. Callbacks have no visibility into whether all replicas have converged.
 
-Không thay đổi CL trong `BeforeSaveCallback` bằng cách trông chờ có thể sửa trực tiếp statement; hãy cấu hình statement options trên API có hỗ trợ hoặc dùng Java driver đường CQL rõ ràng.
+Do not attempt to change CL inside `BeforeSaveCallback` by expecting direct statement mutation; configure statement options on supported APIs or use explicit Java driver CQL paths.
 
 ### 12.2. TTL
 
-Khi ghi lại một hoặc nhiều cột, TTL của **các giá trị được ghi** có thể thay đổi. Nếu callback chuẩn hóa một giá trị và framework mapping lại toàn entity, những cột khác có thể cũng được gửi trong mutation, tùy thao tác và mapping settings.
+When rewriting one or more columns, the TTL of **written values** can change. If a callback normalizes one value and the framework re-maps the entire entity, other columns may also be included in the mutation depending on the operation and mapping settings.
 
-Ví dụ:
+Example:
 
 ```sql
 UPDATE commerce.orders_by_id USING TTL 3600
@@ -819,13 +819,13 @@ SET status = 'SHIPPED'
 WHERE order_id = 11111111-1111-1111-1111-111111111111;
 ```
 
-Câu này chỉ ghi `status` với TTL 3600 giây; callback không tự quyết định TTL của cột khác. Ngược lại, một entity-level save có thể có phạm vi ghi rộng hơn, cần kiểm tra CQL sinh ra.
+This statement writes only `status` with a 3600-second TTL; callbacks do not independently decide TTLs for other columns. Conversely, an entity-level save can have a broader write scope—inspect the generated CQL.
 
-**Không** sửa `createdAt` trong `BeforeSaveCallback` rồi mong cột `created_at` đã có trong prepared statement đổi theo.
+**Do not** modify `createdAt` inside `BeforeSaveCallback` expecting the `created_at` column already inside a prepared statement to change along with it.
 
-### 12.3. Optimistic locking
+### 12.3. Optimistic Locking
 
-Khi entity dùng `@Version`, Spring Data có thể dùng LWT để bảo vệ ghi khỏi stale entity. Callback không biến một `UPDATE` thường thành `UPDATE ... IF version=?` nếu đường lưu không dùng optimistic protocol.
+When an entity uses `@Version`, Spring Data can use LWT to guard writes against stale entities. Callbacks do not turn a plain `UPDATE` into `UPDATE ... IF version=?` if the save path does not use the optimistic protocol.
 
 ```sql
 UPDATE commerce.orders_by_id
@@ -834,44 +834,44 @@ WHERE order_id = 11111111-1111-1111-1111-111111111111
 IF version = 2;
 ```
 
-Nếu condition không thỏa, **callback có thể đã chạy nhưng mutation không được áp dụng**. Vì thế side effect bên trong callback có thể đã xảy ra **dù DB không đổi** — nguyên nhân lớn để tránh gửi email/webhook trực tiếp tại đây.
+If the condition is not satisfied, **the callback may already have run while the mutation was not applied**. Thus side effects inside a callback can occur **even though the DB did not change** — a major reason never to send emails or webhooks directly from callbacks.
 
-## 13. Exception, retry và hiệu ứng phụ: callback có thể chạy lại
+## 13. Exceptions, Retries, and Side Effects: Callbacks Can Re-Run
 
-Xét một request:
+Consider a request:
 
 ```text
-BeforeConvertCallback đã normalize → Mapping → BeforeSaveCallback
-→ Cassandra nhận mutation → response bị mất → client timeout
-→ Service retry → callbacks chạy lại
+BeforeConvertCallback normalized → Mapping → BeforeSaveCallback
+→ Cassandra receives mutation → response lost → client timeout
+→ Service retries → callbacks run again
 ```
 
-Có thể xảy ra:
+What can happen:
 
-- Lần đầu **đã ghi thành công** nhưng client nhận timeout.
-- Lần retry ghi lại một lần nữa hoặc bị optimistic conflict.
-- `@LastModifiedDate` được gán thời gian mới.
-- Nếu callback phát email, email bị gửi **hai lần**.
-- Nếu callback tự sinh UUID mới, hàng mới có thể được tạo thêm.
-- Nếu callback sửa TTL/time-based field theo `Instant.now()`, lần retry có thể kéo dài vòng đời dữ liệu.
+- The first attempt **succeeded**, yet the client timed out.
+- The retry writes again or hits an optimistic conflict.
+- `@LastModifiedDate` gets assigned a new timestamp.
+- If a callback sends email, the email is sent **twice**.
+- If a callback generates a new UUID, an extra row may be created.
+- If a callback updates a TTL/time-based field with `Instant.now()`, the retry may extend data lifetime.
 
-### 13.1. Định hướng thiết kế callback an toàn
+### 13.1. Guidelines for Safe Callback Design
 
-1. **Deterministic** với cùng entity và cùng context có thể chấp nhận.
-2. **Idempotent** nếu có khả năng retry.
-3. **Không tự tạo side effect ngoài DB** khi không có protocol lưu đảm bảo.
-4. Không tự động gọi repository save một entity khác từ callback — dễ tạo đệ quy, truy vấn ẩn và vòng phụ thuộc.
-5. Không nuốt lỗi; validation thất bại nên trả exception rõ ràng **trước khi gửi CQL**.
-6. Không coi callback invocation là bằng chứng Cassandra đã commit.
+1. **Deterministic** for the same entity and acceptable context.
+2. **Idempotent** whenever retries are possible.
+3. **No external non-DB side effects** without a guaranteed persistence protocol.
+4. Never call `repository.save` on another entity from inside a callback — this easily causes recursion, hidden queries, and circular dependencies.
+5. Do not swallow errors; failed validation should throw a clear exception **before sending CQL**.
+6. Never treat a callback invocation as proof Cassandra committed.
 
-### 13.2. Throw exception ở BeforeSave có nghĩa gì?
+### 13.2. What Does Throwing an Exception in BeforeSave Mean?
 
-Nếu `onBeforeSave` ném exception trong luồng xử lý bình thường, thao tác ghi dự kiến **chưa được gửi bởi bước execute tiếp theo**. Tuy nhiên không khẳng định toàn bộ workflow trước đó chưa có side effect: các callback/lifecycle event trước có thể đã chạy, và các request CQL khác có thể đã được gửi độc lập.
+If `onBeforeSave` throws an exception in normal execution flow, the intended write operation **has not yet been sent by the subsequent execute step**. Even so, do not assume the entire preceding workflow had no side effects: earlier callbacks/lifecycle events may have run, and other CQL requests may already have been dispatched independently.
 
-Không làm:
+Avoid:
 
 ```java
-// Anti-pattern: bắt mọi lỗi rồi coi save đã thành công.
+// Anti-pattern: catching every error and pretending save succeeded.
 try {
     repository.save(row);
 } catch (Exception ignored) {
@@ -879,13 +879,13 @@ try {
 }
 ```
 
-Nếu callback validation thất bại, cần báo lỗi; nếu Cassandra timeout, phải phân biệt **unknown outcome** với lỗi điều kiện LWT và đối soát theo primary key/version.
+If callback validation fails, report the error; if Cassandra times out, distinguish an **unknown outcome** from an LWT condition failure and reconcile by primary key/version.
 
-## 14. Auditing và dữ liệu phân tán: giới hạn cần công khai
+## 14. Auditing and Distributed Data: Explicit Limitations
 
-Metadata auditing trong một row là **trạng thái hiện tại của record**, không phải **chuỗi sự kiện bất biến**.
+Auditing metadata in a row represents the **current state of the record**, not an **immutable event stream**.
 
-Ví dụ current row:
+Example current row:
 
 ```json
 {
@@ -898,32 +898,32 @@ Ví dụ current row:
 }
 ```
 
-Từ row này **không thể suy ra đầy đủ** những trạng thái `CREATED → PAID → PACKED → SHIPPED`, ai duyệt từng bước và event nào bị replay. Nếu ứng dụng có yêu cầu audit lịch sử cần:
+From this row alone, you **cannot reconstruct** the transitions `CREATED → PAID → PACKED → SHIPPED`, who approved each step, or which events were replayed. If the application requires historical auditing, you need:
 
-- Bảng history theo **query và partition key** được thiết kế rõ.
-- Event ID/operation ID để dedupe.
-- Version và điều kiện LWT nếu phải chống ghi đè.
-- Chính sách retention/TTL, sửa/xóa và tuân thủ quyền truy cập.
-- Workflow đối soát khi ghi current và history lệch nhau.
-- Quy tắc bảo vệ dữ liệu cá nhân trong audit payload.
+- A history table designed with clear **queries and partition keys**.
+- Event IDs/operation IDs for deduplication.
+- Versions and LWT conditions if overwrites must be prevented.
+- Retention/TTL, edit/delete, and access-control policies.
+- Reconciliation workflows when current state and history diverge.
+- Rules protecting personal data inside audit payloads.
 
-Không dùng `BeforeSaveCallback` để lén `INSERT` một event history rồi mặc định **hai bảng được ghi nguyên tử**. Nếu parent save thất bại hoặc CAS conflict, event có thể đã được ghi; lúc đó lịch sử phản ánh một thao tác **chưa thực sự được chấp nhận**.
+Do not use `BeforeSaveCallback` to sneak in an `INSERT` to a history table assuming **both tables are written atomically**. If the parent save fails or hits a CAS conflict, the event may already be written, causing history to reflect an operation that **was never actually accepted**.
 
-## 15. Kiểm thử tích hợp: giá trị đổi ở BeforeConvert phải lưu vào DB
+## 15. Integration Testing: Values Changed in BeforeConvert Must Reach the DB
 
-Mock trực tiếp `OrderNormalizationCallback` chỉ chứng minh hàm Java đúng, **không** chứng minh Spring Data đã đăng ký callback và mapping đúng.
+Mocking `OrderNormalizationCallback` directly proves only that your Java method works, **not** that Spring Data registered the callback and mapped the value properly.
 
-Một integration test cần:
+An integration test must verify:
 
-1. Spring context load được callback bean và auditing config.
-2. Bảng CQL tồn tại và mapping cột đúng.
-3. Entity có ID mới và version `null` theo chiến lược đã chọn.
-4. Save qua repository/template **entity-level**, không dùng raw driver để ghi.
-5. Đọc lại từ Cassandra qua repository hoặc CQL.
-6. Xác minh `status_normalized` thực sự được persist và các audit dates hợp lý.
-7. Nếu cần, đo/chứng minh callback order.
+1. The Spring context loads callback beans and auditing configuration.
+2. The CQL table exists and column mappings match.
+3. The entity has a new ID and `version == null` per the chosen strategy.
+4. Persistence uses an **entity-level** repository/template rather than raw driver writes.
+5. Data is read back from Cassandra via repository or CQL.
+6. `status_normalized` is genuinely persisted and audit dates are reasonable.
+7. Where needed, callback ordering is measured/proven.
 
-### 15.1. JUnit 5 với CassandraRepository
+### 15.1. JUnit 5 with CassandraRepository
 
 ```java
 package example.lifecycle;
@@ -951,7 +951,7 @@ class OrderLifecycleIntegrationTest {
         row.setStatus(" shipped ");
         row.setAmount(new BigDecimal("250000.00"));
 
-        // @Version Long = null giúp framework nhận đây là entity mới.
+        // @Version Long = null helps the framework recognize this as a new entity.
         assertNull(row.getVersion());
 
         OrderRecord saved = repository.save(row);
@@ -968,35 +968,35 @@ class OrderLifecycleIntegrationTest {
 }
 ```
 
-Tiền điều kiện:
+Preconditions:
 
-- `@EnableCassandraAuditing` đã bật đúng bean config.
-- `OrderNormalizationCallback` và `OrderBeforeSaveGuard` đã được component-scan.
-- Keyspace/schema `commerce.orders_by_id` tồn tại; tên bảng/column mapping đúng.
-- `CqlSession` đang dùng keyspace `commerce` (hoặc mapping tương đương theo cấu hình).
-- Không có writer khác dùng cùng UUID và mọi dependency phù hợp version.
-- Auditing đang gán ngày tháng theo cách Spring Data được cấu hình.
+- `@EnableCassandraAuditing` is enabled with proper bean configuration.
+- `OrderNormalizationCallback` and `OrderBeforeSaveGuard` are component-scanned.
+- Keyspace/schema `commerce.orders_by_id` exists; table and column names match mapping.
+- `CqlSession` targets the `commerce` keyspace (or equivalent configured mapping).
+- No other writer uses the same UUID, and dependencies have compatible versions.
+- Auditing sets timestamps according to Spring Data configuration.
 
-**Nếu test thất bại vì callback không được gọi**, kiểm tra việc tạo `CassandraTemplate` thủ công không gắn `ApplicationContext`, callback beans không được scan hoặc code dùng raw `CqlTemplate`. Đừng chữa bằng `Thread.sleep` hoặc tự gọi callback từ test rồi coi integration đã PASS.
+**If the test fails because the callback was never called**, check whether `CassandraTemplate` was instantiated manually outside the `ApplicationContext`, whether callback beans missed component scanning, or whether raw `CqlTemplate` was used. Never "fix" it with `Thread.sleep` or by calling the callback manually inside the test and claiming integration passed.
 
-### 15.2. Test xác nhận BeforeSave quá muộn để đổi mapped field
+### 15.2. Test Confirming BeforeSave Is Too Late to Mutate Mapped Fields
 
-Không nên đăng ký một callback sai trên production chỉ để chứng minh lỗi. Trong một test profile riêng có thể:
+Do not register an intentionally broken callback in production just to prove this error. In an isolated test profile you can:
 
-- Tắt/loại callback mutation sai trong production.
-- Đăng ký `BeforeSaveCallback` chỉ đổi `statusNormalized` từ `"SHIPPED"` thành `"NOT_PERSISTED"`.
-- Ghi entity qua template.
-- Đọc lại bằng **query mới** và khẳng định CQL vẫn ghi giá trị đã mapping từ trước, không phải giá trị thay sau mapping.
+- Exclude/disable any broken production mutation callback.
+- Register a `BeforeSaveCallback` that only changes `statusNormalized` from `"SHIPPED"` to `"NOT_PERSISTED"`.
+- Save the entity via the template.
+- Read back with a **fresh query** and confirm CQL still wrote the pre-mapped value rather than the post-mapping edit.
 
-Kết luận test phải dựa vào DB row thật, không chỉ `assertEquals` trên object Java được trả về.
+Test conclusions must rely on the actual DB row, not just `assertEquals` on the returned Java object.
 
-Lưu ý kết quả chi tiết về instance entity trả về có thể khác giữa immutable và mutable mapping. **Bất biến quan trọng là statement đã tạo không tự được xây lại từ setter trong BeforeSave**.
+Note that exact behavior on the returned Java entity instance can differ between immutable and mutable mappings. **The key invariant is that an already-built statement does not rebuild itself from a setter inside BeforeSave.**
 
-## 16. Kiểm thử callback order và auditing
+## 16. Testing Callback Order and Auditing
 
-### 16.1. Phân biệt lời gọi callback với kết quả commit
+### 16.1. Distinguishing Callback Invocations from Commit Outcomes
 
-Một callback có thể tăng counter để quan sát:
+A callback can increment a counter for observation:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -1022,11 +1022,11 @@ class CountingBeforeConvert implements BeforeConvertCallback<OrderRecord> {
 }
 ```
 
-Trong test profile, một lần `repository.save` thường kích hoạt callback trên đường lưu có mapping tương ứng. Nhưng counter chỉ phản ánh **số lần callback chạy**, không phải số mutation đã commit. Retry, save thất bại hoặc các method khác có thể khiến số lần invocation và số row viết không bằng nhau.
+In a test profile, one `repository.save` typically invokes the callback on matching mapping paths. However, the counter only reflects **how many times the callback ran**, not how many mutations committed. Retries, failed saves, or other methods can cause invocation counts and persisted row counts to diverge.
 
-### 16.2. Test auditing order khi nhiều callback
+### 16.2. Testing Auditing Order with Multiple Callbacks
 
-Muốn kiểm tra giá trị `createdAt` do auditing cung cấp có sẵn cho callback khác:
+To verify that `createdAt` populated by auditing is available to another callback:
 
 ```java
 @Component
@@ -1037,8 +1037,8 @@ class AuditFieldsGuard
     @Override
     public OrderRecord onBeforeConvert(
             OrderRecord entity, CqlIdentifier tableName) {
-        // Khi auditing enabled và entity được nhận là mới,
-        // createdAt dự kiến đã được AuditingEntityCallback (order 100) gán.
+        // When auditing is enabled and the entity is detected as new,
+        // createdAt is expected to be set by AuditingEntityCallback (order 100).
         if (entity.getCreatedAt() == null) {
             throw new IllegalStateException("createdAt not initialized");
         }
@@ -1047,25 +1047,25 @@ class AuditFieldsGuard
 }
 ```
 
-Đây là ví dụ **có điều kiện**. Nếu ứng dụng không bật auditing, không dùng `@CreatedDate` hoặc xử lý legacy record với trạng thái new detection khác, guard có thể từ chối save. Chỉ dùng khi đây là invariant **đã được hệ thống bảo đảm**.
+This example is **conditional**. If the application disables auditing, omits `@CreatedDate`, or saves legacy records with a different newness-detection state, the guard could reject saves. Use it only when this invariant is **guaranteed by the system**.
 
-### 16.3. Những tình huống test thêm
+### 16.3. Additional Test Cases
 
-| Trường hợp | Mong đợi |
+| Case | Expectation |
 | --- | --- |
-| Trạng thái có khoảng trắng/chữ thường | BeforeConvert chuẩn hóa giá trị được persist. |
-| Status null | Validation lỗi trước khi gửi CQL. |
-| Entity mới với UUID có sẵn | Auditing nhận đúng “mới” qua `@Version Long=null` hoặc cơ chế `isNew` được chọn. |
-| Entity update với version cũ | LWT/optimistic conflict, callback có thể đã chạy nhưng DB không ghi đè. |
-| Raw CQL update | Entity callback **không** được gọi; dữ liệu phải được chuẩn hóa riêng nếu cần. |
-| Reactive repository save | Chạy **ReactiveBeforeConvert/ReactiveBeforeSave** chứ không trông chờ synchronous callback. |
-| Save retry sau timeout | Không sinh event/ID trùng hoặc có side effect không kiểm soát. |
-| Entity immutable | Callback trả object mới có được mapping đúng. |
-| Multi-tenant | Table name/tenant authorization và principal không bị lấy từ dữ liệu không tin cậy. |
+| Status with spaces/lowercase | `BeforeConvert` normalizes the persisted value. |
+| Null status | Validation fails before sending CQL. |
+| New entity with pre-assigned UUID | Auditing recognizes "new" via `@Version Long=null` or chosen `isNew` strategy. |
+| Entity update with stale version | LWT/optimistic conflict; callback may have run yet DB is not overwritten. |
+| Raw CQL update | Entity callbacks are **not** called; data must be normalized explicitly if needed. |
+| Reactive repository save | Runs **`ReactiveBeforeConvert`/`ReactiveBeforeSave`**, not synchronous callbacks. |
+| Save retried after timeout | No duplicate events/IDs or uncontrolled side effects. |
+| Immutable entity | Callback returning a new object is mapped accurately. |
+| Multi-tenant | Table name/tenant authorization and principal are not taken from untrusted data. |
 
-## 17. Kiểm thử reactive callback bằng StepVerifier
+## 17. Testing Reactive Callbacks with StepVerifier
 
-Với `ReactiveCassandraRepository<OrderRecord, UUID>` riêng trong môi trường reactive:
+With a dedicated `ReactiveCassandraRepository<OrderRecord, UUID>` in a reactive environment:
 
 ```java
 import java.util.UUID;
@@ -1116,102 +1116,102 @@ class ReactiveOrderLifecycleIntegrationTest {
 }
 ```
 
-**Giải thích điểm thời gian:**
+**Timing explanation:**
 
-- Với reactive repository publisher lạnh, tạo biến `pipeline` chưa đồng nghĩa CQL đã chạy.
-- `StepVerifier.verify(...)` thực hiện subscription và đợi tín hiệu.
-- `ReactiveBeforeConvertCallback` được thực thi trong processing chain ở giai đoạn tương ứng, và có thể trả `Mono<OrderRecord>`.
-- Đừng gọi `block()` trong reactive callback.
-- Nếu chỉ đăng ký `BeforeConvertCallback` synchronous, không mặc định nó được gọi trên reactive API.
+- With a cold reactive repository publisher, creating the `pipeline` variable does not mean CQL has executed.
+- `StepVerifier.verify(...)` performs subscription and awaits signals.
+- `ReactiveBeforeConvertCallback` executes inside the processing chain at the appropriate stage and can return `Mono<OrderRecord>`.
+- Never call `block()` inside a reactive callback.
+- Registering only synchronous `BeforeConvertCallback` does not automatically run it on reactive APIs.
 
-Cần profile/context reactive riêng phù hợp nếu cả hai repository imperative/reactive cùng tồn tại; không tự giả định hai cấu hình auditing đã bật và hoạt động chỉ vì annotation nằm trên entity.
+Use an appropriate reactive profile/context when both imperative and reactive repositories coexist; never assume both auditing setups are active and working merely because annotations exist on the entity.
 
-## 18. Bảng lỗi thường gặp và cách sửa
+## 18. Common Errors and Fixes Table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Sửa status trong BeforeSave nhưng DB không đổi | Statement đã mapping trước callback. | Chuyển logic sang BeforeConvert. |
-| BeforeConvert không được gọi | Callback chưa là Spring bean hoặc code dùng raw CQL. | Kiểm tra component scan, context/template API. |
-| Auditing dates không được lưu | Chưa bật auditing, sai annotation hoặc new detection. | Bật auditing, kiểm tra ID/version/Persistable. |
-| `@CreatedDate` không được gán khi UUID đã có | Entity bị coi là không mới khi chỉ xét ID. | `@Version Long` hoặc `Persistable.isNew` theo thiết kế. |
-| Callback đọc thấy null audit fields | Thứ tự trước AuditingEntityCallback hoặc auditing chưa bật. | `@Order` phù hợp, test đúng lifecycle. |
-| `createdBy` luôn là system-worker | AuditorAware demo được giữ nguyên production. | Cung cấp principal đã xác thực và phân biệt system actor. |
-| Callback bị gọi nhiều lần | Retry, nhiều save hoặc reactive resubscription. | Giữ callback deterministic và idempotent. |
-| LWT conflict nhưng email đã gửi | Side effect trong callback trước commit. | Chuyển qua outbox/workflow có idempotency. |
-| Callback đổi partition key | Key không còn đúng, có thể tạo hàng mới. | ID phải ổn định qua vòng đời và retry. |
-| Reactive save không thấy sync callback | Sync và reactive dùng interface riêng. | Đăng ký ReactiveBeforeConvertCallback. |
-| `BeforeSaveCallback` sửa statement không có tác dụng | Statement kiểu immutable/callback không trả statement mới. | Dùng options/mapping/CQL API phù hợp. |
-| Callback blocking làm chậm API | Query/HTTP call trong callback. | Di chuyển ra service/workflow; async reactive khi cần. |
-| Trạng thái Java khác DB | Sửa entity sau mapping. | Đổi ở BeforeConvert và assert DB row. |
-| Validation đổi null thành value không đúng | Callback không biết absent/null của PATCH. | DTO command tách absent/null và partial CQL. |
-| Current row chỉ có updatedBy, thiếu lịch sử | Auditing fields không phải event log. | Tạo history/outbox/projection riêng nếu cần. |
-| Sau timeout có hai bản ghi | ID được sinh lại hoặc retry non-idempotent. | Stable ID, idempotency, đọc đối soát. |
-| TTL thay đổi bất ngờ | Entity save ghi lại nhiều cell hoặc default TTL. | Kiểm tra generated CQL và TTL từng cột. |
+| Status changed in `BeforeSave` yet DB stays unchanged | Statement already mapped before callback. | Move logic to `BeforeConvert`. |
+| `BeforeConvert` is never called | Callback is not a Spring bean or code uses raw CQL. | Check component scanning, context/template API. |
+| Auditing dates are not saved | Auditing not enabled, wrong annotation, or new detection. | Enable auditing; check ID/version/`Persistable`. |
+| `@CreatedDate` not set when UUID already exists | Entity treated as existing when checking ID alone. | `@Version Long` or `Persistable.isNew` per design. |
+| Callback sees null audit fields | Ordered before `AuditingEntityCallback` or auditing off. | Set appropriate `@Order`; test full lifecycle. |
+| `createdBy` is always `system-worker` | Demo `AuditorAware` left in production. | Provide authenticated principal and distinguish system actors. |
+| Callback runs multiple times | Retries, multiple saves, or reactive resubscription. | Keep callbacks deterministic and idempotent. |
+| LWT conflict occurs yet email already sent | Side effect executed in callback before commit. | Move to outbox/workflow with idempotency. |
+| Callback changes partition key | Key becomes inconsistent, potentially creating new rows. | Keep IDs stable across lifecycle and retries. |
+| Reactive save ignores sync callback | Sync and reactive use separate interfaces. | Register `ReactiveBeforeConvertCallback`. |
+| `BeforeSaveCallback` edits statement with no effect | Statements are immutable/callback doesn't return new statement. | Use appropriate options/mapping/CQL APIs. |
+| Blocking callback slows down API | Query/HTTP call inside callback. | Move out to service/workflow; use async reactive if needed. |
+| Java state differs from DB | Entity mutated after mapping. | Mutate in `BeforeConvert` and assert DB row. |
+| Validation turns null into wrong value | Callback cannot distinguish PATCH absent vs. null. | Use command DTOs separating absent/null and partial CQL. |
+| Current row only has `updatedBy`, no history | Auditing fields are not an event log. | Build separate history/outbox/projection if needed. |
+| Timeout leaves two records | ID regenerated or non-idempotent retry. | Stable IDs, idempotency, read reconciliation. |
+| TTL changes unexpectedly | Entity save rewrites multiple cells or default TTL applies. | Inspect generated CQL and per-column TTLs. |
 
-## 19. Checklist trước khi sử dụng hai callback
+## 19. Checklist Before Using Both Callbacks
 
-1. **Đường lưu thực sự là gì?** Repository, CassandraTemplate, ReactiveTemplate hay raw CQL?
-2. **Giai đoạn cần đổi dữ liệu là trước hay sau mapping?** Nếu cần persist, chọn BeforeConvert.
-3. **Generic type `T` của callback chính xác chưa?** Entity root hay toàn bộ `Object`?
-4. **Callback là Spring bean và đúng ApplicationContext chưa?**
-5. **Auditing đã bật và có đúng AuditorAware/ReactiveAuditorAware chưa?**
-6. **Thứ tự `@Order` có mâu thuẫn với auditing (order 100) không?**
-7. **ID/version có khiến entity bị nhận nhầm mới/cũ không?**
-8. **Có sửa partition key hoặc version trong callback không?** Nếu có, vì sao?
-9. **Immutable entity được trả về bằng bản sao đúng mapping chưa?**
-10. **Callback có gọi network, blocking, email hoặc ghi DB khác không?** Nên tránh.
-11. **Có side effect trùng khi retry/timeout/CAS conflict không?**
-12. **Raw CQL writer khác có tuân cùng invariant domain không?**
-13. **Cassandra TTL/consistency và partial update có phù hợp không?**
-14. **Đã test bằng database readback, không chỉ kiểm tra object Java, chưa?**
-15. **Nếu dùng reactive, ai subscribe và callback có phát entity trong Publisher không?**
+1. **What is the actual persistence path?** Repository, `CassandraTemplate`, `ReactiveTemplate`, or raw CQL?
+2. **Does data need to change before or after mapping?** If it must persist, choose `BeforeConvert`.
+3. **Is the callback's generic type `T` accurate?** Specific root entity or broad `Object`?
+4. **Is the callback a Spring bean in the right `ApplicationContext`?**
+5. **Is auditing enabled with the right `AuditorAware`/`ReactiveAuditorAware`?**
+6. **Does `@Order` conflict with auditing (order 100)?**
+7. **Do ID/version settings cause new vs. existing misdetection?**
+8. **Does any callback modify the partition key or version?** If so, why?
+9. **For immutable entities, does returning a copy map properly?**
+10. **Does the callback make network calls, block, send email, or write to another DB?** Avoid doing so.
+11. **Could retries, timeouts, or CAS conflicts trigger duplicate side effects?**
+12. **Do raw CQL writers enforce the same domain invariants?**
+13. **Are Cassandra TTL, consistency, and partial updates handled properly?**
+14. **Have you tested with database readback rather than checking only Java objects?**
+15. **If reactive, who subscribes and does the callback emit the entity in its `Publisher`?**
 
-## 20. Bài tập tình huống
+## 20. Scenario Exercises
 
-**Bài 1 — Giá trị đổi quá muộn.** Một `BeforeSaveCallback` sửa `entity.statusNormalized` từ `NEW` sang `PAID`. Vì sao DB vẫn có thể ghi `NEW`? Sửa ở đâu?
+**Exercise 1 — Value Changed Too Late.** A `BeforeSaveCallback` changes `entity.statusNormalized` from `NEW` to `PAID`. Why might the DB still record `NEW`? Where should you fix it?
 
-**Bài 2 — Chọn callback.** Cần trim và uppercase trạng thái trước khi ghi một row; chọn `BeforeConvertCallback` hay `BeforeSaveCallback`?
+**Exercise 2 — Choosing a Callback.** You need to trim and uppercase a status before writing a row; do you choose `BeforeConvertCallback` or `BeforeSaveCallback`?
 
-**Bài 3 — Kiểm tra statement.** Cần log loại statement/CQL shape nhưng không log PII. Callback nào có tham số `Statement<?>`, và nên tránh log gì?
+**Exercise 3 — Inspecting Statements.** You need to log the statement type/CQL shape without logging PII. Which callback receives a `Statement<?>` parameter, and what should you avoid logging?
 
-**Bài 4 — Auditing order.** Một callback `@Order(50)` đọc `entity.createdAt` và thấy `null`. Tại sao? Viết vị trí thứ tự phù hợp để đọc metadata sau auditing.
+**Exercise 4 — Auditing Order.** A callback with `@Order(50)` reads `entity.createdAt` and sees `null`. Why? Write the proper ordering position to read metadata after auditing.
 
-**Bài 5 — UUID gán trước.** Entity có ID mới nhưng không có version/Persistable, `@CreatedDate` không xuất hiện. Vì sao cơ chế xác định entity mới lại quan trọng?
+**Exercise 5 — Pre-Assigned UUID.** An entity has a newly generated ID without `@Version` or `Persistable`, and `@CreatedDate` does not appear. Why does the new-entity detection mechanism matter?
 
-**Bài 6 — Reactive API.** Application dùng `ReactiveCassandraTemplate` nhưng chỉ đăng ký `BeforeConvertCallback` synchronous. Có thể kỳ vọng nó tự chạy không?
+**Exercise 6 — Reactive APIs.** An application uses `ReactiveCassandraTemplate` yet only registers a synchronous `BeforeConvertCallback`. Can you expect it to run automatically?
 
-**Bài 7 — Retry.** Callback tự `UUID.randomUUID()` khi tạo entity và gửi email trong `onBeforeSave`. Ghi timeout rồi service retry. Những hậu quả có thể xảy ra?
+**Exercise 7 — Retries.** A callback calls `UUID.randomUUID()` on creation and sends an email inside `onBeforeSave`. A write times out and the service retries. What consequences can occur?
 
-**Bài 8 — Raw CQL.** Một worker dùng `CqlTemplate.execute("UPDATE ...")`. Có chắc `@LastModifiedDate` và callback normalization chạy không?
+**Exercise 8 — Raw CQL.** A worker runs `CqlTemplate.execute("UPDATE ...")`. Are `@LastModifiedDate` and normalization callbacks guaranteed to run?
 
-**Bài 9 — Immutable entity.** Callback cần đổi một giá trị trong Java record. Nên thay final field hay tạo record mới rồi return, và phải làm tại checkpoint nào?
+**Exercise 9 — Immutable Entities.** A callback needs to update a value in a Java record. Should it mutate a final field or create and return a new record, and at which checkpoint?
 
-**Bài 10 — Version conflict.** `BeforeConvertCallback` đã chạy, sau đó save `@Version` bị optimistic conflict. Có thể suy ra callback tương đương một business event đã commit không?
+**Exercise 10 — Version Conflict.** `BeforeConvertCallback` ran, and then the `@Version` save hit an optimistic locking conflict. Can you infer that the callback equals a committed business event?
 
-**Bài 11 — PATCH null.** Request chỉ chứa `status` nhưng entity mapping có `amount=null`. Có nên viết callback query DB để lấp `amount` không? Cách thiết kế khác an toàn hơn?
+**Exercise 11 — PATCH Nulls.** A request contains only `status` while the mapped entity has `amount=null`. Should you write a callback that queries the DB to backfill `amount`? What is a safer design?
 
-**Bài 12 — Auditing vs history.** Bảng có `createdBy`, `updatedBy` và dates. Có thể dùng nó làm audit trail đầy đủ mọi state transition không?
+**Exercise 12 — Auditing vs. History.** A table has `createdBy`, `updatedBy`, and dates. Can it serve as a complete audit trail of every state transition?
 
-### Gợi ý đáp án
+### Answer Hints
 
-1. Mapping đã tạo statement trước BeforeSave; sửa entity không làm statement mới tự sinh. Dùng BeforeConvert hoặc service trước mapping.
-2. BeforeConvert, vì cần giá trị mới có mặt trong mutation được tạo.
-3. BeforeSave có `Statement<?>`; tránh log query đầy đủ với bind values, token, PII và secret.
-4. Auditing callback thường order 100, nên callback order 50 có thể chạy trước; dùng một BeforeConvert order lớn hơn 100, với auditing đã bật.
-5. Spring Data có thể xem ID khác null là “không mới”; dùng `@Version Long=null` hoặc `Persistable.isNew` phù hợp, test đúng schema.
-6. Không mặc định. Reactive API dùng ReactiveBeforeConvertCallback/ReactiveBeforeSaveCallback.
-7. ID có thể đổi khiến tạo nhiều row; email có thể gửi trùng dù DB lỗi/timeout; cần stable ID, idempotency và durable side-effect workflow.
-8. Không. Raw CQL bỏ qua entity callbacks/auditing mapping; phải dùng logic chung rõ ràng.
-9. Trả immutable object mới **từ BeforeConvert** để mapper nhận giá trị đã sửa.
-10. Không. Callback chạy trước CQL; LWT có thể từ chối mutation. Business commit phải xác nhận kết quả.
-11. Không nên giấu read–modify–write trong callback. Dùng PATCH command/partial CQL có phân biệt absent/null và version CAS nếu cần.
-12. Không. Đây là metadata trạng thái gần nhất, không phải lịch sử sự kiện bất biến.
+1. Mapping already created the statement before `BeforeSave`; mutating the entity does not regenerate the statement. Use `BeforeConvert` or service logic prior to mapping.
+2. `BeforeConvert`, because the new value must be present in the generated mutation.
+3. `BeforeSave` receives `Statement<?>`; avoid logging full queries with bound values, tokens, PII, and secrets.
+4. The auditing callback typically has order 100, so an order-50 callback runs beforehand; use a `BeforeConvert` with order > 100 while auditing is enabled.
+5. Spring Data may treat a non-null ID as "not new"; use `@Version Long=null` or `Persistable.isNew` appropriately and test against your schema.
+6. Not by default. Reactive APIs use `ReactiveBeforeConvertCallback`/`ReactiveBeforeSaveCallback`.
+7. The ID can change creating multiple rows; emails may send twice even when DB writes fail/time out; you need stable IDs, idempotency, and durable side-effect workflows.
+8. No. Raw CQL bypasses entity mapping callbacks/auditing; share explicit domain logic instead.
+9. Return a new immutable object **from `BeforeConvert`** so the mapper picks up the updated values.
+10. No. Callbacks run before CQL execution; LWT can reject the mutation. Business commits must confirm the execution outcome.
+11. Never hide read–modify–write inside a callback. Use a PATCH command/partial CQL distinguishing absent vs. null, plus version CAS if needed.
+12. No. These represent only the latest state metadata, not an immutable event history.
 
-**Ghi nhớ:** Trong Spring Data Cassandra, **`BeforeConvertCallback` thay đổi dữ liệu trước mapping**, vì vậy có thể ảnh hưởng giá trị được ghi. **`BeforeSaveCallback` chạy sau khi statement đã tạo**, thích hợp để kiểm tra/quan sát nhưng **không tự cập nhật CQL khi chỉ thay đổi entity**. Auditing thuộc pha BeforeConvert và có thứ tự riêng; synchronous và reactive callbacks là hai họ khác nhau. Không xem callback là transaction, nơi phát side effect an toàn hoặc cơ chế kiểm soát đồng thời. Hãy kiểm chứng bằng integration test đọc lại dữ liệu từ Cassandra, giữ ID/version ổn định và xử lý timeout/LWT đúng ngữ nghĩa.
+**Key takeaway:** In Spring Data Cassandra, **`BeforeConvertCallback` modifies data before mapping**, allowing it to affect persisted values. **`BeforeSaveCallback` runs after the statement has already been built**, making it suitable for inspection/observation while **not automatically updating CQL when only the entity changes**. Auditing belongs to the BeforeConvert phase with its own ordering; synchronous and reactive callbacks are distinct interface families. Never treat callbacks as transactions, safe places for side effects, or concurrency controls. Verify behavior with integration tests that read data back from Cassandra, keep IDs/versions stable, and handle timeouts and LWT according to their true semantics.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Spring Data Cassandra — Lifecycle Events và Entity Callbacks](https://docs.spring.io/spring-data/cassandra/reference/cassandra/events.html)
+- [Spring Data Cassandra — Lifecycle Events and Entity Callbacks](https://docs.spring.io/spring-data/cassandra/reference/cassandra/events.html)
 - [Spring Data Cassandra — BeforeConvertCallback API](https://docs.spring.io/spring-data/cassandra/reference/api/java/org/springframework/data/cassandra/core/mapping/event/BeforeConvertCallback.html)
 - [Spring Data Cassandra — BeforeSaveCallback API](https://docs.spring.io/spring-data/cassandra/reference/api/java/org/springframework/data/cassandra/core/mapping/event/BeforeSaveCallback.html)
 - [Spring Data Cassandra — Auditing Configuration](https://docs.spring.io/spring-data/cassandra/reference/cassandra/auditing.html)

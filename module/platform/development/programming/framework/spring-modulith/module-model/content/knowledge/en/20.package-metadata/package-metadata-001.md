@@ -1,23 +1,23 @@
-# `package-info.java` và vai trò trong module model
+# `package-info.java` and Its Role in the Module Model
 
-`package-info.java` là file Java dùng để mô tả package và khai báo annotation ở cấp package. Trong Spring Modulith, file này là nơi thuận tiện để gắn metadata cho application module và các package API của module. Ví dụ, `@ApplicationModule` có thể khai báo quy tắc của module tại package gốc, còn `@NamedInterface` có thể đánh dấu một package con là giao diện được công khai.
+`package-info.java` is a Java file used to document a package and declare package-level annotations. In Spring Modulith, this file is a convenient place to attach metadata to an application module and its API packages. For example, `@ApplicationModule` can declare module rules at the base package, while `@NamedInterface` can mark a subpackage as an exposed interface.
 
-Nhờ package metadata, ý định kiến trúc nằm ngay cạnh mã nguồn mà nó mô tả. Spring Modulith đọc metadata này khi xây dựng module model để xác định module type, allowed dependencies và named interfaces. Tuy nhiên, `package-info.java` không phải module descriptor của Java Platform Module System (JPMS), cũng không tự thay đổi quyền truy cập của Java hay cấu hình Spring bean.
+With package metadata, architectural intent lives right next to the source code it describes. Spring Modulith reads this metadata when building the module model to determine the module type, allowed dependencies, and named interfaces. However, `package-info.java` is not a Java Platform Module System (JPMS) module descriptor, nor does it alter Java access modifiers or Spring bean configuration on its own.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích mục đích của `package-info.java` trong Java.
-- Đặt package-level annotation đúng vị trí và đúng package.
-- Dùng `@ApplicationModule` để khai báo metadata cho module.
-- Dùng `@NamedInterface` để công khai một package con.
-- Phân biệt package metadata với `module-info.java`, Java visibility và runtime behavior.
-- Kiểm tra metadata đã được Spring Modulith nhận diện bằng `ApplicationModules`.
+- Explain the purpose of `package-info.java` in Java.
+- Place package-level annotations in the right location and the right package.
+- Use `@ApplicationModule` to declare metadata for a module.
+- Use `@NamedInterface` to expose a subpackage.
+- Distinguish package metadata from `module-info.java`, Java visibility, and runtime behavior.
+- Verify metadata recognized by Spring Modulith using `ApplicationModules`.
 
-## 1. `package-info.java` là gì?
+## 1. What Is `package-info.java`?
 
-Java cho phép khai báo annotation và tài liệu ở cấp package. Để làm điều đó, một package có thể có file nguồn tên chính xác là `package-info.java`. File này không chứa class hay interface thông thường; nó chứa package declaration, package annotations và thường có Javadoc mô tả package.
+Java allows declaring annotations and documentation at the package level. To do so, a package can contain a source file named exactly `package-info.java`. This file does not contain ordinary classes or interfaces; it contains a package declaration, package annotations, and usually Javadoc describing the package.
 
-Ví dụ, package `com.acme.shop.inventory` có thể có cấu trúc:
+For example, the `com.acme.shop.inventory` package might have the following structure:
 
 ```text
 src/main/java
@@ -29,50 +29,50 @@ src/main/java
         └── StockRepository.java
 ```
 
-Nội dung tối thiểu của `package-info.java`:
+Minimal contents of `package-info.java`:
 
 ```java
 /**
- * Quản lý tồn kho và giữ hàng cho các đơn đặt hàng.
+ * Manages inventory and stock reservations for orders.
  */
 package com.acme.shop.inventory;
 ```
 
-Javadoc ở đầu file mô tả package và có thể được dùng khi tạo tài liệu JavaDoc. Khi cần metadata kiến trúc, bạn đặt package-level annotation trước câu lệnh `package`:
+The Javadoc at the top of the file describes the package and can be used when generating JavaDoc documentation. When architectural metadata is needed, place the package-level annotation before the `package` statement:
 
 ```java
 /**
- * Module sở hữu tồn kho và quy trình giữ hàng.
+ * Module owning inventory and the stock reservation workflow.
  */
 @org.springframework.modulith.ApplicationModule
 package com.acme.shop.inventory;
 ```
 
-Annotation xuất hiện trước package declaration vì nó áp dụng cho chính package được khai báo bên dưới. Tên package phải khớp với package của các source file trong thư mục đó.
+The annotation appears before the package declaration because it applies to the package declared below it. The package name must match the package of the source files in that directory.
 
-## 2. Vì sao Spring Modulith dùng package metadata?
+## 2. Why Does Spring Modulith Use Package Metadata?
 
-Spring Modulith mô hình hóa ứng dụng theo package. Package gốc của một application module là điểm neo để nhận diện module; các package con có thể chứa implementation nội bộ hoặc named interface được công khai.
+Spring Modulith models an application by packages. The base package of an application module serves as the anchor for identifying the module; subpackages can contain internal implementations or exposed named interfaces.
 
-Package metadata cho phép khai báo các quyết định kiến trúc ngay tại vị trí tương ứng:
+Package metadata lets you declare architectural decisions right where they apply:
 
-| Annotation | Vị trí thường dùng | Vai trò trong module model |
+| Annotation | Typical Location | Role in the Module Model |
 |---|---|---|
-| `@ApplicationModule` | `package-info.java` của package gốc module | Khai báo metadata như module type và allowed dependencies |
-| `@NamedInterface` | `package-info.java` của package API con | Đánh dấu package là named interface được module công khai |
-| jMolecules `@Module` | Package gốc module | Có thể được dùng làm dấu hiệu module khi chọn chiến lược `explicitly-annotated` |
+| `@ApplicationModule` | `package-info.java` of the module base package | Declares metadata such as module type and allowed dependencies |
+| `@NamedInterface` | `package-info.java` of an API subpackage | Marks the package as a named interface exposed by the module |
+| jMolecules `@Module` | Module base package | Can be used as a module marker when choosing the `explicitly-annotated` strategy |
 
-Nếu dùng detection strategy mặc định `direct-subpackages`, package con trực tiếp của root package có thể được nhận diện là module mà không cần `@ApplicationModule`. Khi đó, `package-info.java` vẫn hữu ích để bổ sung metadata như `allowedDependencies` hoặc `type`.
+If using the default `direct-subpackages` detection strategy, direct subpackages of the root package can be recognized as modules without needing `@ApplicationModule`. Even then, `package-info.java` remains useful for adding metadata such as `allowedDependencies` or `type`.
 
-Nếu dùng `explicitly-annotated`, package module phải được đánh dấu bằng `@ApplicationModule` hoặc annotation `@Module` của jMolecules để được chọn làm module. Vì thế, sự hiện diện của `package-info.java` có thể mang ý nghĩa quyết định đối với module detection tùy cấu hình của ứng dụng.
+If using `explicitly-annotated`, a module package must be annotated with `@ApplicationModule` or jMolecules `@Module` to be selected as a module. Therefore, the presence of `package-info.java` can be decisive for module detection depending on the application configuration.
 
-## 3. Khai báo metadata module bằng `@ApplicationModule`
+## 3. Declaring Module Metadata with `@ApplicationModule`
 
-Đặt `@ApplicationModule` trong `package-info.java` của package gốc module. Ví dụ, module `inventory` chỉ cho phép phụ thuộc vào module `catalog`:
+Place `@ApplicationModule` in `package-info.java` of the module's base package. For example, the `inventory` module only allows dependencies on the `catalog` module:
 
 ```java
 /**
- * Quản lý tồn kho và giữ hàng.
+ * Manages inventory and stock reservations.
  */
 @org.springframework.modulith.ApplicationModule(
         allowedDependencies = "catalog"
@@ -80,9 +80,9 @@ Nếu dùng `explicitly-annotated`, package module phải được đánh dấu 
 package com.acme.shop.inventory;
 ```
 
-Annotation này gắn metadata với package `com.acme.shop.inventory`. Spring Modulith đọc `allowedDependencies` khi tạo module model và kiểm tra phụ thuộc. Nếu mã trong `inventory` tham chiếu một module khác ngoài `catalog` mà không được cho phép theo quy tắc tương ứng, `ApplicationModules.verify()` có thể báo vi phạm.
+This annotation attaches metadata to the `com.acme.shop.inventory` package. Spring Modulith reads `allowedDependencies` when creating the module model and verifying dependencies. If code in `inventory` references another module besides `catalog` that is not permitted under the corresponding rules, `ApplicationModules.verify()` can report a violation.
 
-Bạn cũng có thể khai báo kiểu module tường minh:
+You can also declare the module type explicitly:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -92,15 +92,15 @@ Bạn cũng có thể khai báo kiểu module tường minh:
 package com.acme.shop.inventory;
 ```
 
-`CLOSED` là kiểu mặc định. Module đóng giới hạn quyền truy cập từ module khác vào package gốc và các named interface được công khai. Dùng `OPEN` khi có lý do chuyển đổi codebase cũ hoặc cần semantics mở rộng package access; việc đó ảnh hưởng đến ranh giới truy cập và cycle detection.
+`CLOSED` is the default type. A closed module restricts access from other modules to its base package and exposed named interfaces. Use `OPEN` when migrating a legacy codebase or when expanded package access semantics are needed; doing so affects access boundaries and cycle detection.
 
-`@ApplicationModule` mô tả quy tắc cho module. Annotation không tự ngăn Java compiler biên dịch một số tham chiếu `public` vi phạm quy tắc kiến trúc. Hãy chạy `ApplicationModules.verify()` trong architecture test để thực thi các quy tắc đó.
+`@ApplicationModule` describes rules for the module. The annotation does not by itself prevent the Java compiler from compiling certain `public` references that violate architectural rules. Run `ApplicationModules.verify()` in an architecture test to enforce those rules.
 
-## 4. Khai báo named interface bằng `@NamedInterface`
+## 4. Declaring Named Interfaces with `@NamedInterface`
 
-Một module có thể công khai một phần API nằm trong package con. Tạo `package-info.java` ngay trong package con đó và gắn `@NamedInterface`.
+A module can expose part of its API located in a subpackage. Create `package-info.java` directly in that subpackage and attach `@NamedInterface`.
 
-Ví dụ, module `inventory` có package `spi` chứa hợp đồng tích hợp:
+For example, the `inventory` module has an `spi` package containing integration contracts:
 
 ```text
 com.acme.shop.inventory
@@ -114,17 +114,17 @@ com.acme.shop.inventory
     └── ReservationResult.java
 ```
 
-Trong `src/main/java/com/acme/shop/inventory/spi/package-info.java`:
+In `src/main/java/com/acme/shop/inventory/spi/package-info.java`:
 
 ```java
 /**
- * Hợp đồng tích hợp được module inventory công khai.
+ * Integration contracts exposed by the inventory module.
  */
 @org.springframework.modulith.NamedInterface("spi")
 package com.acme.shop.inventory.spi;
 ```
 
-Kiểu được công khai trong package:
+The exposed type in the package:
 
 ```java
 package com.acme.shop.inventory.spi;
@@ -135,7 +135,7 @@ public interface StockReservation {
 }
 ```
 
-Module khác có thể khai báo phụ thuộc vào named interface này bằng identifier `inventory::spi`:
+Another module can declare a dependency on this named interface using the `inventory::spi` identifier:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -144,27 +144,27 @@ Module khác có thể khai báo phụ thuộc vào named interface này bằng 
 package com.acme.shop.checkout;
 ```
 
-Phần trước `::` là tên module; phần sau là tên named interface. Package `inventory.spi` được đánh dấu là một giao diện có tên `spi`, vì vậy module tiêu thụ có thể tham chiếu hợp đồng qua named interface thay vì truy cập package nội bộ bất kỳ.
+The part before `::` is the module name; the part after is the named interface name. The `inventory.spi` package is marked as a named interface called `spi`, so consuming modules can reference the contract via the named interface instead of accessing an arbitrary internal package.
 
-`@NamedInterface` cũng có thể đặt trực tiếp trên type khi chỉ muốn gắn một hoặc một nhóm type cụ thể vào named interface. Đánh dấu ở cấp package bằng `package-info.java` phù hợp khi toàn bộ package là một hợp đồng được công khai.
+`@NamedInterface` can also be placed directly on a type when you only want to assign one or a specific group of types to a named interface. Marking at the package level via `package-info.java` is appropriate when the entire package forms an exposed contract.
 
-## 5. Nhiều package có thể có nhiều file `package-info.java`
+## 5. Multiple Packages Can Have Multiple `package-info.java` Files
 
-Mỗi package có thể có file `package-info.java` riêng. File metadata của package gốc và file metadata của package con phục vụ các mục đích khác nhau.
+Each package can have its own `package-info.java` file. The base package's metadata file and a subpackage's metadata file serve different purposes.
 
 ```text
 com.acme.shop.inventory
 ├── package-info.java           <- @ApplicationModule
 ├── InventoryManagement.java
 ├── internal
-│   ├── package-info.java       <- Javadoc/metadata nội bộ nếu cần
+│   ├── package-info.java       <- Internal Javadoc/metadata if needed
 │   └── StockRepository.java
 └── spi
     ├── package-info.java      <- @NamedInterface("spi")
     └── StockReservation.java
 ```
 
-Ví dụ, file ở package gốc:
+For example, the file in the base package:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -173,27 +173,27 @@ Ví dụ, file ở package gốc:
 package com.acme.shop.inventory;
 ```
 
-File ở package `spi`:
+The file in the `spi` package:
 
 ```java
 @org.springframework.modulith.NamedInterface("spi")
 package com.acme.shop.inventory.spi;
 ```
 
-Hai annotation gắn vào hai package khác nhau. `@ApplicationModule` mô tả module `inventory`; `@NamedInterface` đánh dấu package con `inventory.spi` là API được module sở hữu công khai. Không đặt cả hai annotation vào một file rồi kỳ vọng chúng áp dụng cho hai package khác nhau: một `package-info.java` chỉ khai báo một package.
+The two annotations attach to two different packages. `@ApplicationModule` describes the `inventory` module; `@NamedInterface` marks the `inventory.spi` subpackage as an API exposed by the owning module. Do not put both annotations in one file expecting them to apply to two different packages: one `package-info.java` declares only one package.
 
-## 6. Cú pháp package annotation và tên đầy đủ
+## 6. Package Annotation Syntax and Fully Qualified Names
 
-Trong Java, package annotations nằm trước package declaration. Import declaration nằm sau package declaration, nên không thể viết một lệnh `import` thông thường ở đầu `package-info.java` rồi mới dùng tên annotation rút gọn phía trước câu lệnh package.
+In Java, package annotations precede the package declaration. Import declarations follow the package declaration, so you cannot write an ordinary `import` statement at the top of `package-info.java` and then use the short annotation name before the package statement.
 
-Vì vậy, cách rõ ràng và an toàn là dùng tên đầy đủ của annotation:
+Therefore, the clear and safe approach is to use the fully qualified name of the annotation:
 
 ```java
 @org.springframework.modulith.NamedInterface("spi")
 package com.acme.shop.inventory.spi;
 ```
 
-Nếu có nhiều package annotations, đặt chúng liên tiếp trước package declaration:
+If there are multiple package annotations, place them consecutively before the package declaration:
 
 ```java
 @org.springframework.lang.NonNullApi
@@ -201,27 +201,27 @@ Nếu có nhiều package annotations, đặt chúng liên tiếp trước packa
 package com.acme.shop.inventory.spi;
 ```
 
-Ví dụ này đồng thời áp dụng nullability metadata của Spring và named interface metadata cho cùng package. Chỉ thêm annotation mà dự án thực sự sử dụng và đã có dependency phù hợp.
+This example applies both Spring's nullability metadata and named interface metadata to the same package. Only add annotations that the project actually uses and for which the corresponding dependency is present.
 
-## 7. `package-info.java` khác `module-info.java`
+## 7. `package-info.java` vs. `module-info.java`
 
-Hai file có tên gần giống nhưng vai trò khác nhau:
+The two files have similar names but serve different roles:
 
-| Tiêu chí | `package-info.java` | `module-info.java` |
+| Criterion | `package-info.java` | `module-info.java` |
 |---|---|---|
-| Phạm vi | Một Java package | Một Java Platform Module System module |
-| Mục đích | Javadoc và package-level annotations | Khai báo JPMS module, `requires`, `exports`, `opens`, `uses`, `provides` |
-| Spring Modulith | Gắn metadata cho application module và named interface | Không phải cách thông thường để khai báo application module của Spring Modulith |
-| Tác động đến Java visibility | Không tự thay đổi access modifier | Có thể giới hạn khả năng truy cập package qua JPMS exports/opens |
-| Số lượng | Có thể có một file cho mỗi package | Một module descriptor cho một JPMS module |
+| Scope | One Java package | One Java Platform Module System module |
+| Purpose | Javadoc and package-level annotations | Declares a JPMS module, `requires`, `exports`, `opens`, `uses`, `provides` |
+| Spring Modulith | Attaches metadata for application modules and named interfaces | Not the usual way to declare a Spring Modulith application module |
+| Impact on Java visibility | Does not alter access modifiers on its own | Can restrict package accessibility via JPMS exports/opens |
+| Quantity | Can have one file per package | One module descriptor per JPMS module |
 
-Spring Modulith tổ chức module ở cấp ứng dụng dựa trên package và metadata. Bạn không cần tạo `module-info.java` để một package con trực tiếp được nhận diện là application module theo detection strategy mặc định.
+Spring Modulith organizes modules at the application level based on packages and metadata. You do not need to create `module-info.java` for a direct subpackage to be recognized as an application module under the default detection strategy.
 
-## 8. Package metadata không thay thế Java visibility
+## 8. Package Metadata Does Not Replace Java Visibility
 
-`@NamedInterface` đánh dấu một package là API trong mô hình kiến trúc. Nó không biến lớp package-private thành `public`, không làm method private có thể được gọi từ package khác và không thay đổi quy tắc truy cập của Java.
+`@NamedInterface` marks a package as an API in the architectural model. It does not turn a package-private class into `public`, does not make private methods callable from other packages, and does not change Java access rules.
 
-Ví dụ, type cần được module khác import phải có visibility phù hợp:
+For example, a type that needs to be imported by another module must have the appropriate visibility:
 
 ```java
 package com.acme.shop.inventory.spi;
@@ -231,15 +231,15 @@ public interface StockReservation {
 }
 ```
 
-Nếu khai báo interface top-level không có `public`, mã trong package `checkout` không thể import nó theo quy tắc Java, dù package đã được đánh dấu `@NamedInterface("spi")`.
+If the top-level interface is declared without `public`, code in the `checkout` package cannot import it under Java rules, even if the package is annotated with `@NamedInterface("spi")`.
 
-Ngược lại, một lớp `public` trong package `inventory.internal` vẫn có thể được Java compiler cho phép import từ package khác. Nếu module `inventory` là `CLOSED`, Spring Modulith có thể phát hiện và báo vi phạm ranh giới module. Vì vậy, Java visibility và module visibility là hai lớp quy tắc cần được hiểu cùng nhau.
+Conversely, a `public` class in the `inventory.internal` package can still be imported from another package as far as the Java compiler is concerned. If the `inventory` module is `CLOSED`, Spring Modulith can detect and report a module boundary violation. Therefore, Java visibility and module visibility are two layers of rules that must be understood together.
 
-## 9. Metadata được đưa vào module model như thế nào?
+## 9. How Is Metadata Incorporated into the Module Model?
 
-`package-info.java` được biên dịch thành metadata package trong bytecode. Annotation có retention phù hợp có thể được framework đọc khi phân tích package. Spring Modulith dùng metadata này cùng package structure và type references để xây dựng application module arrangement.
+`package-info.java` is compiled into package metadata in bytecode. Annotations with appropriate retention can be read by the framework when analyzing packages. Spring Modulith uses this metadata alongside package structure and type references to build the application module arrangement.
 
-Bạn có thể quan sát kết quả bằng `ApplicationModules`:
+You can observe the result using `ApplicationModules`:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -260,9 +260,9 @@ class ModuleMetadataInspection {
 }
 ```
 
-Đầu ra cho phép kiểm tra logical identifier, package cơ sở và các named interface mà Spring Modulith nhận diện. `verify()` tiếp tục kiểm tra quy tắc module như phụ thuộc, truy cập package và chu trình.
+The output lets you inspect the logical identifier, base package, and named interfaces recognized by Spring Modulith. `verify()` goes on to check module rules such as dependencies, package access, and cycles.
 
-Trong architecture test, dùng lớp ứng dụng chính:
+In an architecture test, use the main application class:
 
 ```java
 import com.acme.shop.ShopApplication;
@@ -278,29 +278,29 @@ class ModularityTests {
 }
 ```
 
-Nếu metadata không được nhận diện, hãy kiểm tra file có đúng tên `package-info.java`, câu lệnh package có đúng với đường dẫn và annotation có nằm trước package declaration hay không. Cũng cần bảo đảm file thuộc source set được biên dịch vào classpath của bài kiểm tra.
+If metadata is not recognized, check whether the file is named `package-info.java`, whether the package statement matches the directory path, and whether the annotation appears before the package declaration. Also ensure the file belongs to a source set compiled onto the test classpath.
 
-## 10. Lỗi thường gặp
+## 10. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| `@ApplicationModule` không được nhận diện | File nằm sai package hoặc package declaration sai | Đặt `package-info.java` trong đúng thư mục và kiểm tra tên package |
-| Named interface không xuất hiện | `@NamedInterface` đặt ở package khác với package chứa API | Đặt annotation trong `package-info.java` của đúng package API |
-| Dùng tên annotation rút gọn không biên dịch | Import không thể đứng trước package declaration | Dùng fully qualified annotation name |
-| Lớp trong named interface không import được | Type top-level không có `public` | Khai báo `public` cho type cần được sử dụng ngoài package |
-| Module khác vẫn truy cập được lớp `public` nội bộ trong IDE | Java compiler không tự hiểu quy tắc module của Spring Modulith | Chạy `ApplicationModules.verify()` để kiểm tra module boundary |
-| Module không được phát hiện khi dùng `explicitly-annotated` | Package module thiếu `@ApplicationModule` hoặc jMolecules `@Module` | Bổ sung annotation phù hợp |
-| Nghĩ rằng `package-info.java` thay thế `module-info.java` | Nhầm package metadata với JPMS descriptor | Chọn cơ chế theo đúng mục tiêu: Spring Modulith module model hay Java platform module |
+| `@ApplicationModule` is not recognized | File is in the wrong package or package declaration is wrong | Place `package-info.java` in the right directory and check the package name |
+| Named interface does not appear | `@NamedInterface` placed in a different package than the API package | Place the annotation in `package-info.java` of the exact API package |
+| Using short annotation name fails to compile | Imports cannot precede the package declaration | Use the fully qualified annotation name |
+| Class in named interface cannot be imported | Top-level type lacks `public` | Declare `public` on types intended for use outside the package |
+| Another module can still access internal `public` classes in the IDE | The Java compiler does not enforce Spring Modulith module rules on its own | Run `ApplicationModules.verify()` to check module boundaries |
+| Module not detected when using `explicitly-annotated` | Module package lacks `@ApplicationModule` or jMolecules `@Module` | Add the appropriate annotation |
+| Thinking `package-info.java` replaces `module-info.java` | Confusing package metadata with a JPMS descriptor | Choose the mechanism for the right goal: Spring Modulith module model or Java platform module |
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-`package-info.java` mô tả một Java package bằng Javadoc và package-level annotations. Trong Spring Modulith, `@ApplicationModule` ở package gốc khai báo metadata module; `@NamedInterface` ở package con đánh dấu API được công khai. Mỗi package có file metadata riêng, và annotation phải đặt trước package declaration. Package metadata được đọc khi xây dựng module model nhưng không thay đổi Java visibility, không tạo Spring bean và không thay thế `module-info.java`. Hãy kết hợp metadata với `ApplicationModules.verify()` để kiểm tra ranh giới kiến trúc.
+`package-info.java` documents a Java package using Javadoc and package-level annotations. In Spring Modulith, `@ApplicationModule` on the base package declares module metadata; `@NamedInterface` on a subpackage marks an exposed API. Each package has its own metadata file, and annotations must precede the package declaration. Package metadata is read when building the module model, but it does not change Java visibility, create Spring beans, or replace `module-info.java`. Combine metadata with `ApplicationModules.verify()` to enforce architectural boundaries.
 
-## Tài liệu tham khảo
+## References
 
-- [Java Language Specification – Package Declarations và Package Annotations](https://docs.oracle.com/javase/specs/jls/se21/html/jls-7.html)
+- [Java Language Specification – Package Declarations and Package Annotations](https://docs.oracle.com/javase/specs/jls/se21/html/jls-7.html)
 - [Java API – Package](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Package.html)
-- [Spring Modulith Fundamentals – Application Modules và Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
+- [Spring Modulith Fundamentals – Application Modules and Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith API – `ApplicationModule`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/ApplicationModule.html)
 - [Spring Modulith API – `NamedInterface`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/NamedInterface.html)
 - [Spring Modulith API – `ApplicationModules`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html)

@@ -1,53 +1,53 @@
-# Constructor, factory và @PersistenceCreator
+# Constructors, Factories, and @PersistenceCreator
 
-Khi Spring Data Neo4j đọc một node và chuyển dữ liệu thành đối tượng Java, framework phải biết cách tạo instance của lớp entity. Với lớp đơn giản, một constructor duy nhất thường đã đủ. Khi lớp có nhiều constructor, dùng constructor bất biến hoặc cung cấp static factory method, ta cần chỉ rõ cách tạo đối tượng dành cho persistence. Annotation `@PersistenceCreator` của Spring Data Commons giúp Spring Data chọn đúng constructor hoặc factory method khi materialize entity.
+When Spring Data Neo4j reads a node and converts data into a Java object, the framework needs to know how to create an instance of the entity class. For simple classes, a single constructor is usually sufficient. When a class has multiple constructors, uses an immutable constructor, or provides a static factory method, you need to specify how to instantiate the object for persistence. Spring Data Commons' `@PersistenceCreator` annotation helps Spring Data pick the right constructor or factory method when materializing entities.
 
-Bài học thuộc module **SPRING_DATA_NEO4J**, nơi ta xây dựng tầng dữ liệu đồ thị qua node entity, relationship, repository và Cypher. Các ví dụ dùng `Person` và `Movie` để giải thích cách SDN khởi tạo entity từ dữ liệu Neo4j, cách phối hợp constructor với property mapping và cách tránh lỗi do tham số constructor không khớp metadata.
+This lesson belongs to the **SPRING_DATA_NEO4J** module, where we build a graph data layer using node entities, relationships, repositories, and Cypher. The examples use `Person` and `Movie` to explain how SDN instantiates entities from Neo4j data, how constructors work with property mapping, and how to avoid errors caused by constructor parameters not matching metadata.
 
-## 1. Vì sao object instantiation quan trọng?
+## 1. Why Object Instantiation Matters
 
-Khi gọi `repository.findById(...)`, SDN thực hiện truy vấn, nhận dữ liệu node cùng các quan hệ cần ánh xạ, sau đó tạo đối tượng Java tương ứng. Quá trình này thường được gọi là *object mapping* hoặc *materialization*.
+When calling `repository.findById(...)`, SDN executes the query, receives node data along with the relationships to be mapped, and creates the corresponding Java object. This process is commonly called *object mapping* or *materialization*.
 
 ```mermaid
 flowchart TD
-    A[Repository đọc dữ liệu Neo4j] --> B[Mapping metadata xác định entity và property]
-    B --> C[Chọn constructor hoặc factory]
-    C --> D[Tạo instance từ tham số đã ánh xạ]
-    D --> E[Điền các property còn lại nếu cần]
-    E --> F[Trả entity cho service]
+    A[Repository reads Neo4j data] --> B[Mapping metadata identifies entity and properties]
+    B --> C[Select constructor or factory]
+    C --> D[Create instance from mapped parameters]
+    D --> E[Populate remaining properties if needed]
+    E --> F[Return entity to service]
 ```
 
-Constructor được chọn ảnh hưởng đến:
+The chosen constructor affects:
 
-- Những property nào phải có dữ liệu ngay tại thời điểm tạo đối tượng.
-- Cách thiết kế entity bất biến với các trường `final`.
-- Việc ánh xạ tên và kiểu tham số từ property của node hoặc relationship.
-- Cách duy trì invariant của domain model, chẳng hạn một `Person` luôn có mã định danh hợp lệ.
+- Which properties must have data at the moment of object creation.
+- How immutable entities are designed with `final` fields.
+- Parameter name and type mapping from node or relationship properties.
+- How domain model invariants are maintained—for example, ensuring a `Person` always has a valid identifier.
 
-Nếu constructor được chọn có tham số mà Spring Data không thể ánh xạ, việc đọc entity có thể thất bại. Nếu framework chọn nhầm constructor ít tham số hơn, một số property có thể bị bỏ qua hoặc phải được gán sau đó bằng setter/field access.
+If the chosen constructor has parameters that Spring Data cannot map, reading the entity may fail. If the framework picks the wrong constructor with fewer parameters, some properties may be skipped or have to be populated afterward via setter or field access.
 
-## 2. Quy tắc chọn constructor của Spring Data
+## 2. Spring Data's Constructor Selection Rules
 
-Spring Data Commons cung cấp cơ chế object mapping dùng chung cho các module Spring Data, trong đó có SDN. Quy tắc tổng quát khi chọn persistence creator là:
+Spring Data Commons provides the shared object mapping mechanism used across Spring Data modules, including SDN. The general rules for selecting a persistence creator are:
 
-1. Nếu lớp có một constructor duy nhất, Spring Data có thể dùng constructor đó mà không cần `@PersistenceCreator`.
-2. Nếu lớp có nhiều constructor, hãy đánh dấu constructor dành cho persistence bằng `@PersistenceCreator` để lựa chọn rõ ràng.
-3. Nếu lớp dùng static factory method để tạo đối tượng khi đọc dữ liệu, có thể đánh dấu factory method đó bằng `@PersistenceCreator`.
-4. Nếu không có persistence creator được chỉ định và lớp có constructor không tham số phù hợp, Spring Data có thể dùng constructor không tham số rồi điền các property có thể ghi sau đó.
+1. If the class has only a single constructor, Spring Data can use that constructor without `@PersistenceCreator`.
+2. If the class has multiple constructors, mark the constructor intended for persistence with `@PersistenceCreator` to make the selection explicit.
+3. If the class uses a static factory method to create objects when reading data, you can mark that factory method with `@PersistenceCreator`.
+4. If no persistence creator is specified and the class has a suitable no-arg constructor, Spring Data can use the no-arg constructor and populate writable properties afterward.
 
-Khi có nhiều lựa chọn, khai báo rõ persistence creator giúp tránh phụ thuộc vào cấu trúc constructor tình cờ của lớp. Mỗi entity nên có một cách tạo đối tượng dành cho persistence dễ nhận biết.
+When multiple options exist, explicitly declaring a persistence creator avoids relying on the accidental constructor layout of the class. Every entity should have an easily identifiable way to instantiate objects for persistence.
 
-`@PersistenceCreator` nằm trong package:
+`@PersistenceCreator` resides in the package:
 
 ```java
 import org.springframework.data.annotation.PersistenceCreator;
 ```
 
-Đây là annotation của Spring Data Commons, không phải annotation JPA và cũng không thuộc package schema của SDN.
+This is a Spring Data Commons annotation, not a JPA annotation, and it does not belong to SDN's schema package.
 
-## 3. Một constructor duy nhất
+## 3. A Single Constructor
 
-Với entity chỉ có một constructor, Spring Data có thể dùng constructor đó để tạo instance. Ví dụ `Person` có mã định danh nghiệp vụ, tên và năm sinh:
+For an entity with only one constructor, Spring Data can use that constructor to create instances. For example, `Person` with a business identifier, name, and birth year:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -82,15 +82,15 @@ public class Person {
 }
 ```
 
-Ở đây constructor là điểm khởi tạo duy nhất. Các trường `final` được gán ngay khi tạo instance nên entity có thể giữ trạng thái bất biến sau khi khởi tạo. `@Id` đến từ Spring Data Commons, còn `@Node` đến từ SDN.
+Here, the constructor is the sole point of initialization. The `final` fields are assigned upon instance creation, so the entity can maintain immutable state after initialization. `@Id` comes from Spring Data Commons, while `@Node` comes from SDN.
 
-Tên tham số constructor cần tương ứng với tên property mà Spring Data ánh xạ. Với Java, hãy bật tùy chọn biên dịch giữ tên tham số (`-parameters`) để framework có thể đọc tên tham số qua reflection. Nếu dự án không giữ tên tham số, có thể cung cấp metadata tên tham số bằng `@ConstructorProperties` của Java Beans.
+Constructor parameter names must correspond to the property names mapped by Spring Data. In Java, enable the compiler option that preserves parameter names (`-parameters`) so the framework can inspect parameter names via reflection. If the project does not preserve parameter names, you can supply parameter name metadata using Java Beans' `@ConstructorProperties`.
 
-Ví dụ trên dùng `personId` làm property ID. Khi tạo đối tượng trong ứng dụng, giá trị đó phải được cấp trước. Nếu dùng ID do SDN sinh, cần thiết kế kiểu ID và chiến lược khởi tạo phù hợp với việc ID có thể chỉ có sau lần lưu đầu tiên.
+The example above uses `personId` as the ID property. When creating the object in the application, that value must be provided upfront. If using an SDN-generated ID, design the ID type and initialization strategy to account for the ID possibly only being available after the first save.
 
-## 4. Nhiều constructor và @PersistenceCreator
+## 4. Multiple Constructors and @PersistenceCreator
 
-Một entity thường có constructor tiện dụng cho nghiệp vụ và constructor đầy đủ để khôi phục từ persistence. Khi đó, đánh dấu constructor đầy đủ bằng `@PersistenceCreator`:
+An entity often has convenience constructors for business logic and a full constructor to rehydrate from persistence. In that case, mark the full constructor with `@PersistenceCreator`:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -119,18 +119,18 @@ public class Person {
 }
 ```
 
-Hai constructor có mục đích khác nhau:
+The two constructors serve different purposes:
 
-- Constructor ba tham số được Spring Data dùng để tái tạo entity từ property đã đọc trong Neo4j.
-- Constructor hai tham số là API tiện dụng cho code nghiệp vụ khi chưa có năm sinh.
+- The three-argument constructor is used by Spring Data to reconstruct the entity from properties read from Neo4j.
+- The two-argument constructor is a convenience API for business code when the birth year is not yet known.
 
-Nếu bỏ `@PersistenceCreator`, lớp có nhiều constructor sẽ khiến việc chọn constructor phụ thuộc vào quy tắc fallback của Spring Data. Đánh dấu tường minh giúp người đọc code biết constructor nào là hợp đồng tạo đối tượng cho persistence.
+If you omit `@PersistenceCreator`, a class with multiple constructors forces constructor selection to depend on Spring Data's fallback rules. Explicit annotation tells readers of the code which constructor is the object creation contract for persistence.
 
-Không nên đánh dấu constructor ít tham số hơn chỉ vì nó thuận tiện cho ứng dụng. Hãy bảo đảm persistence creator nhận đủ property cần thiết để entity ở trạng thái hợp lệ sau khi đọc.
+Do not annotate a constructor with fewer parameters merely because it is convenient for the application. Ensure the persistence creator accepts all properties needed for the entity to be in a valid state after reading.
 
-## 5. Static factory method với @PersistenceCreator
+## 5. Static Factory Methods with @PersistenceCreator
 
-Thay vì gọi constructor trực tiếp, một lớp có thể cung cấp static factory method để tạo entity. Cách này hữu ích khi muốn tên phương thức diễn đạt rõ ý nghĩa khởi tạo, hoặc khi constructor được để private/protected để kiểm soát việc tạo đối tượng.
+Instead of invoking a constructor directly, a class can expose a static factory method to create entities. This is useful when you want the method name to clearly express instantiation intent, or when constructors are kept private/protected to control object creation.
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -168,28 +168,28 @@ public class Movie {
 }
 ```
 
-`rehydrate` được đánh dấu là factory dành cho persistence. `create` là factory nghiệp vụ có thể thực hiện kiểm tra hoặc áp dụng quy tắc tạo mới. Cả hai đều trả về `Movie`, nhưng chỉ `rehydrate` là lựa chọn mà Spring Data dùng để materialize dữ liệu.
+`rehydrate` is marked as the factory for persistence. `create` is a business factory that can perform validation or apply creation rules. Both return `Movie`, but only `rehydrate` is used by Spring Data to materialize stored data.
 
-Factory method phải là static và trả về kiểu entity tương ứng. Các tham số cần ánh xạ được với property của entity. Nên đặt tên phương thức thể hiện mục đích như `rehydrate`, `fromPersistence` hoặc `ofStoredState`, tránh tên chung chung khó hiểu.
+A factory method must be static and return the corresponding entity type. Its parameters must map to the entity's properties. Name the method to reflect its purpose, such as `rehydrate`, `fromPersistence`, or `ofStoredState`, avoiding vague or confusing names.
 
-## 6. Ánh xạ tham số constructor với property
+## 6. Mapping Constructor Parameters to Properties
 
-Spring Data cần biết mỗi tham số constructor tương ứng với property nào. Thông thường, tên và kiểu tham số nên khớp với property của entity.
+Spring Data needs to know which property each constructor parameter corresponds to. Typically, parameter names and types should match the entity's properties.
 
-| Property trong entity | Tham số constructor | Vai trò |
+| Property in entity | Constructor parameter | Role |
 |---|---|---|
-| `personId` | `String personId` | Định danh node |
-| `name` | `String name` | Tên người |
-| `born` | `Integer born` | Năm sinh, có thể null |
-| `actingCredits` | `List<ActingCredit> actingCredits` | Các relationship được ánh xạ nếu entity cần nạp quan hệ này |
+| `personId` | `String personId` | Node identifier |
+| `name` | `String name` | Person's name |
+| `born` | `Integer born` | Birth year, nullable |
+| `actingCredits` | `List<ActingCredit> actingCredits` | Mapped relationships if the entity needs to load this relation |
 
-Ví dụ nếu property Java đổi tên nhưng property lưu trong Neo4j giữ tên cũ, hãy dùng mapping metadata như `@Property` để xác định tên lưu trữ. Tên tham số persistence creator vẫn cần khớp với property Java mà mapping context nhận diện, không phải tùy tiện dùng tên cột hoặc tên property Neo4j.
+For instance, if a Java property is renamed while the property stored in Neo4j keeps the old name, use mapping metadata such as `@Property` to specify the storage name. The persistence creator's parameter name still needs to match the Java property recognized by the mapping context, rather than arbitrarily using column names or Neo4j property names.
 
-### 6.1. Tên tham số không được phát hiện
+### 6.1. Parameter Names Not Detected
 
-Một lỗi thường gặp là constructor dùng tham số `arg0`, `arg1` thay vì tên có ý nghĩa vì compiler không giữ tên tham số. Spring Data có thể không ánh xạ đúng các tham số đó.
+A common issue occurs when constructor parameters show up as `arg0`, `arg1` instead of meaningful names because the compiler did not retain parameter names. Spring Data may fail to map those parameters properly.
 
-Với Maven, có thể cấu hình compiler plugin bật `parameters`:
+With Maven, you can configure the compiler plugin to enable `parameters`:
 
 ```xml
 <plugin>
@@ -201,7 +201,7 @@ Với Maven, có thể cấu hình compiler plugin bật `parameters`:
 </plugin>
 ```
 
-Với Gradle, cấu hình tương ứng cho JavaCompile:
+With Gradle, the corresponding configuration for `JavaCompile`:
 
 ```groovy
 tasks.withType(JavaCompile).configureEach {
@@ -209,7 +209,7 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-Nếu không thể bật `-parameters`, có thể dùng `@ConstructorProperties` để cung cấp tên property theo đúng thứ tự tham số:
+If `-parameters` cannot be enabled, you can use `@ConstructorProperties` to provide property names in exact parameter order:
 
 ```java
 import java.beans.ConstructorProperties;
@@ -222,22 +222,22 @@ public Person(String personId, String name, Integer born) {
 }
 ```
 
-`@ConstructorProperties` không thay thế `@PersistenceCreator` khi lớp có nhiều constructor. Một annotation cung cấp tên property cho tham số; annotation còn lại chọn creator mà Spring Data sử dụng.
+`@ConstructorProperties` does not replace `@PersistenceCreator` when a class has multiple constructors. One annotation supplies property names for parameters; the other selects the creator that Spring Data uses.
 
-## 7. Constructor và entity bất biến
+## 7. Constructors and Immutable Entities
 
-Entity bất biến có các trường không thay đổi sau khi khởi tạo, thường được khai báo `final` và không cung cấp setter. Thiết kế này giúp trạng thái đối tượng dễ suy luận và giảm nguy cơ thay đổi ngoài ý muốn.
+Immutable entities have fields that do not change after initialization, typically declared `final` with no setters. This design makes object state easier to reason about and reduces the risk of unintended mutation.
 
-Để ánh xạ entity bất biến:
+To map immutable entities:
 
-- Đưa các property cần khôi phục vào persistence constructor hoặc factory method.
-- Bảo đảm tên và kiểu tham số khớp metadata của entity.
-- Để Spring Data tạo một instance mới khi cần cập nhật property bất biến.
-- Không giả định field `final` có thể được gán tùy ý sau khi constructor chạy.
+- Pass the properties that need to be restored into the persistence constructor or factory method.
+- Ensure parameter names and types match the entity's metadata.
+- Let Spring Data create a new instance when an immutable property needs to be updated.
+- Do not assume `final` fields can be arbitrarily populated after the constructor runs.
 
-Với entity có một số property mutable, Spring Data có thể điền chúng sau khi gọi constructor thông qua property accessor. Nếu property không có setter, framework có thể cần field access hoặc một cơ chế tạo bản sao như wither tùy cấu trúc lớp. Vì vậy, cách dễ kiểm soát nhất là đưa những property bất biến quan trọng vào constructor.
+For entities that have some mutable properties, Spring Data can populate them after calling the constructor via property accessors. If a property has no setter, the framework may require field access or a copy mechanism like a wither depending on the class structure. Therefore, the most predictable approach is to include important immutable properties in the constructor.
 
-Ví dụ một wither trả về instance mới:
+Example of a wither returning a new instance:
 
 ```java
 public Person withName(String newName) {
@@ -245,13 +245,13 @@ public Person withName(String newName) {
 }
 ```
 
-Wither không phải persistence creator; nó là quy ước giúp framework hoặc code ứng dụng tạo bản sao mới khi cần thay đổi một property bất biến. Chỉ dùng khi mapping và phiên bản Spring Data hỗ trợ kiểu cập nhật đó.
+A wither is not a persistence creator; it is a convention allowing the framework or application code to produce a new copy when an immutable property needs updating. Use it only when your mapping and Spring Data version support that update style.
 
-## 8. Quan hệ và object instantiation
+## 8. Relationships and Object Instantiation
 
-Node entity có thể chứa thuộc tính relationship. Nếu constructor nhận relationship property, Spring Data cần có dữ liệu của quan hệ đó trong kết quả mapping và kiểu tham số phải phù hợp với mô hình SDN.
+A node entity can contain relationship attributes. If a constructor accepts a relationship property, Spring Data needs the data for that relationship in the mapping result, and the parameter type must match the SDN model.
 
-Ví dụ, `Person` có thể chứa danh sách `ActingCredit`:
+For example, `Person` can contain a list of `ActingCredit`:
 
 ```java
 @Node("Person")
@@ -276,7 +276,7 @@ public class Person {
 }
 ```
 
-Lớp relationship properties có thể biểu diễn vai diễn:
+A relationship properties class can represent acting roles:
 
 ```java
 @RelationshipProperties
@@ -292,43 +292,43 @@ public class ActingCredit {
 }
 ```
 
-Khi truy vấn một entity, dữ liệu relationship chỉ được materialize theo phạm vi truy vấn và cách SDN tải quan hệ. Không nên mặc định mọi relationship trong toàn bộ đồ thị đều tự động được nạp. Cần thiết kế truy vấn hoặc fetch depth phù hợp với dữ liệu mà constructor cần.
+When querying an entity, relationship data is materialized only within the query scope and SDN's relationship loading behavior. Do not assume every relationship across the entire graph is automatically loaded. Design queries or fetch depths appropriate for the data the constructor requires.
 
-Nếu constructor bắt buộc một danh sách relationship nhưng truy vấn không trả về dữ liệu quan hệ tương ứng, cần xác định giá trị mặc định và cách mapping xử lý trường hợp thiếu dữ liệu. Với collection, có thể thiết kế entity nhận danh sách rỗng thay vì `null` nếu domain model yêu cầu.
+If a constructor requires a relationship list but the query does not return the corresponding relationship data, define default values and how mapping handles missing data. For collections, you can design the entity to receive an empty list instead of `null` if the domain model requires it.
 
-## 9. Lỗi thường gặp và cách khắc phục
+## 9. Common Errors and Troubleshooting
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Không tạo được entity khi đọc repository | Không có creator phù hợp hoặc tham số không ánh xạ được | Kiểm tra constructor, factory và `@PersistenceCreator` |
-| Nhiều constructor nhưng dùng nhầm constructor | Không chỉ định persistence creator rõ ràng | Đánh dấu đúng constructor hoặc static factory method |
-| Tham số hiện thành `arg0`, `arg1` | Compiler không lưu tên tham số | Bật `-parameters` hoặc dùng `@ConstructorProperties` |
-| Property sau khi đọc bị null | Property không nằm trong creator và không có cách ghi phù hợp | Đưa property vào creator hoặc cung cấp setter/property access phù hợp |
-| Entity bất biến không được cập nhật như mong đợi | Field `final` không thể được điền sau constructor theo cách thông thường | Đưa field vào constructor hoặc thiết kế wither/copy constructor được hỗ trợ |
-| Factory nghiệp vụ bị gọi khi đọc dữ liệu | Factory được chọn không đúng hoặc metadata creator chưa rõ | Đánh dấu duy nhất factory dành cho persistence bằng `@PersistenceCreator` |
-| Relationship collection không có dữ liệu | Truy vấn không tải quan hệ hoặc mapping không khớp | Kiểm tra Cypher, fetch depth và kiểu relationship properties |
+| Cannot instantiate entity when reading from repository | No suitable creator or parameters cannot be mapped | Check constructors, factories, and `@PersistenceCreator` |
+| Multiple constructors exist and the wrong one is chosen | Persistence creator not explicitly specified | Annotate the intended constructor or static factory method |
+| Parameters appear as `arg0`, `arg1` | Compiler does not retain parameter names | Enable `-parameters` or use `@ConstructorProperties` |
+| Property is null after reading | Property is not in the creator and has no suitable write path | Add the property to the creator or provide an appropriate setter/property access |
+| Immutable entity is not updated as expected | `final` field cannot be populated post-constructor in the usual way | Add the field to the constructor or design a supported wither/copy constructor |
+| Business factory is invoked when reading data | Wrong factory selected or creator metadata is unclear | Annotate only the persistence factory with `@PersistenceCreator` |
+| Relationship collection has no data | Query does not load the relationship or mapping mismatches | Check Cypher, fetch depth, and relationship properties types |
 
-Khi gặp lỗi, hãy xem thông báo mapping và xác định lỗi xảy ra ở bước chọn creator, ánh xạ tham số hay điền property sau khi tạo đối tượng. Ba giai đoạn này có nguyên nhân và cách sửa khác nhau.
+When encountering errors, inspect the mapping error message and identify whether the failure occurred during creator selection, parameter mapping, or post-instantiation property population. These three phases have distinct causes and fixes.
 
-## 10. Checklist thiết kế persistence creator
+## 10. Persistence Creator Design Checklist
 
-- Lớp có một constructor duy nhất hoặc đã đánh dấu rõ constructor/factory bằng `@PersistenceCreator`.
-- `@PersistenceCreator` được import từ `org.springframework.data.annotation`.
-- Factory method là static và trả về đúng kiểu entity.
-- Tên tham số constructor/factory khớp tên property Java.
-- Compiler giữ tên tham số bằng `-parameters`, hoặc đã khai báo `@ConstructorProperties` khi cần.
-- Các property bất biến cần thiết được truyền qua constructor.
-- Property còn lại có cơ chế population phù hợp như setter hoặc field access.
-- Các relationship cần thiết có trong phạm vi truy vấn và được ánh xạ bằng kiểu SDN tương ứng.
-- Constructor/factory giữ invariant của domain model và không thực hiện side effect như gọi service hoặc ghi dữ liệu.
+- The class has a single constructor or explicitly marks its constructor/factory with `@PersistenceCreator`.
+- `@PersistenceCreator` is imported from `org.springframework.data.annotation`.
+- Factory methods are static and return the exact entity type.
+- Constructor/factory parameter names match Java property names.
+- The compiler preserves parameter names with `-parameters`, or `@ConstructorProperties` is declared when needed.
+- Required immutable properties are passed through the constructor.
+- Remaining properties have an appropriate population mechanism such as setters or field access.
+- Needed relationships are within query scope and mapped with corresponding SDN types.
+- Constructors/factories preserve domain model invariants and avoid side effects like calling services or writing data.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-1. Viết entity `Person` chỉ có một constructor và giải thích vì sao không cần `@PersistenceCreator`.
-2. Thêm constructor tiện dụng thứ hai, đánh dấu constructor đầy đủ bằng `@PersistenceCreator` và kiểm tra repository đọc entity đúng.
-3. Chuyển constructor persistence thành static factory `rehydrate`, giữ factory `create` cho nghiệp vụ và phân biệt vai trò của hai phương thức.
-4. Tắt `-parameters`, quan sát lỗi ánh xạ tham số rồi khắc phục bằng compiler option hoặc `@ConstructorProperties`.
-5. Thiết kế entity bất biến có relationship properties và xác định dữ liệu nào cần được tải trước khi constructor chạy.
-6. Tạo một property không nằm trong persistence constructor, sau đó thử setter/field access và giải thích cách Spring Data điền property sau khi tạo instance.
+1. Write a `Person` entity with only one constructor and explain why `@PersistenceCreator` is not required.
+2. Add a second convenience constructor, mark the full constructor with `@PersistenceCreator`, and verify that the repository reads the entity properly.
+3. Convert the persistence constructor into a static factory `rehydrate`, keep a `create` factory for business logic, and distinguish the roles of the two methods.
+4. Disable `-parameters`, observe the parameter mapping error, and fix it via compiler options or `@ConstructorProperties`.
+5. Design an immutable entity with relationship properties and identify which data must be loaded before the constructor runs.
+6. Create a property excluded from the persistence constructor, then test setter/field access and explain how Spring Data populates properties after instance creation.
 
-Khi hoàn thành, bạn cần giải thích được Spring Data chọn constructor hoặc factory method như thế nào, vì sao `@PersistenceCreator` quan trọng với lớp có nhiều creator và cách bảo đảm tham số ánh xạ chính xác. Đây là nền tảng để entity Spring Data Neo4j được khôi phục nhất quán từ node và relationship, đồng thời giữ được quy tắc khởi tạo của domain model.
+Upon completion, you should be able to explain how Spring Data selects a constructor or factory method, why `@PersistenceCreator` matters for classes with multiple creators, and how to ensure accurate parameter mapping. This forms the foundation for consistently restoring Spring Data Neo4j entities from nodes and relationships while upholding the domain model's instantiation rules.

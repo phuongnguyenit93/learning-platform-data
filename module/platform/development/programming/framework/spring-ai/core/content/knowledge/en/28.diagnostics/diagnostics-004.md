@@ -1,33 +1,33 @@
-# Chẩn đoán kết quả rỗng, đầu ra bị cắt và chuyển đổi thất bại
+# Diagnosing Empty Results, Truncated Outputs, and Conversion Failures
 
-Trong module **SPRING_AI_CORE**, ứng dụng Spring Boot thường nhận phản hồi từ mô hình qua `ChatModel`, `ChatClient`, `ChatResponse` và các output converter. Một lời gọi không ném exception chưa chắc đã tạo ra kết quả có thể sử dụng: nội dung có thể rỗng, model có thể dừng vì chạm giới hạn token, response có thể chỉ chứa tool call hoặc provider có thể trả nội dung không đúng định dạng mà ứng dụng mong đợi.
+In the **SPRING_AI_CORE** module, Spring Boot applications typically receive model responses through `ChatModel`, `ChatClient`, `ChatResponse`, and output converters. A call that does not throw an exception does not guarantee a usable result: the content might be empty, the model might stop because it hit a token limit, the response might contain only a tool call, or the provider might return content that does not match the format the application expects.
 
-Ba nhóm sự cố cần phân biệt là **kết quả rỗng**, **đầu ra bị cắt** và **chuyển đổi thất bại**. Mỗi nhóm có nguyên nhân và cách khắc phục khác nhau. Kết quả rỗng cần kiểm tra response, finish reason và nhánh xử lý của ứng dụng; đầu ra bị cắt cần xem giới hạn sinh và trạng thái kết thúc; chuyển đổi thất bại cần kiểm tra nội dung thô, schema và quy tắc ánh xạ sang kiểu Java.
+Three incident categories need to be distinguished: **empty results**, **truncated outputs**, and **conversion failures**. Each category has different causes and fixes. Empty results require checking the response, finish reason, and application handling branches; truncated outputs require inspecting generation limits and stop status; conversion failures require checking raw content, schemas, and Java type-mapping rules.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Đọc nội dung, metadata và finish reason trong `ChatResponse`.
-- Phân biệt nội dung rỗng với refusal, tool call, lỗi provider và stream bị hủy.
-- Nhận diện đầu ra bị cắt do giới hạn token hoặc giới hạn của endpoint.
-- Phân biệt kết thúc bình thường với kết thúc do `length` hoặc content filter.
-- Chẩn đoán lỗi JSON, schema mismatch và DTO conversion.
-- Xây dựng validation và fallback an toàn khi kết quả không sử dụng được.
-- Ghi nhận chẩn đoán mà không làm lộ prompt hoặc dữ liệu nhạy cảm.
-- Kiểm thử các trường hợp rỗng, truncated, malformed và conversion failure.
+- Read content, metadata, and finish reasons in `ChatResponse`.
+- Distinguish empty content from refusals, tool calls, provider errors, and canceled streams.
+- Identify output truncated by token limits or endpoint limits.
+- Distinguish normal completion from termination due to `length` or content filters.
+- Diagnose JSON errors, schema mismatches, and DTO conversion issues.
+- Build safe validation and fallback handling when results are unusable.
+- Record diagnostics without leaking prompts or sensitive data.
+- Write tests for empty, truncated, malformed, and conversion failure cases.
 
-## 1. Ba nhóm sự cố và cách tiếp cận
+## 1. Three Incident Categories and Approaches
 
-| Nhóm | Biểu hiện | Câu hỏi đầu tiên |
+| Category | Symptoms | First Question |
 |---|---|---|
-| Kết quả rỗng | `content()` là `null`, chuỗi rỗng hoặc chỉ có whitespace; stream không phát nội dung. | Response có generation không? Finish reason là gì? Có refusal hoặc tool call không? |
-| Đầu ra bị cắt | Câu trả lời dừng giữa câu, JSON thiếu dấu đóng hoặc danh sách chưa hoàn tất. | Model dừng vì `length`, output token budget hay giới hạn endpoint? |
-| Chuyển đổi thất bại | Có nội dung nhưng `.entity(...)`, output converter hoặc Jackson không thể tạo DTO. | Nội dung thô có đúng định dạng/schema và kiểu dữ liệu không? |
+| Empty results | `content()` is `null`, an empty string, or whitespace-only; stream emits no content. | Does the response have a generation? What is the finish reason? Is there a refusal or tool call? |
+| Truncated outputs | Answer stops mid-sentence, JSON lacks closing braces, or a list ends incomplete. | Did the model stop due to `length`, output token budget, or an endpoint limit? |
+| Conversion failures | Content exists, yet `.entity(...)`, the output converter, or Jackson cannot build the DTO. | Does raw content match the expected format/schema and data types? |
 
-Không xử lý cả ba bằng cách retry nguyên request. Retry có thể tạo thêm chi phí và kết quả khác; nếu nguyên nhân là prompt quá dài, max output quá thấp hoặc schema không tương thích thì retry cùng cấu hình thường lặp lại lỗi.
+Do not handle all three by blindly retrying the same request. Retrying can add cost and produce different outputs; if the root cause is an oversized prompt, too low a max output limit, or an incompatible schema, retrying with the same configuration usually repeats the failure.
 
-## 2. Đọc ChatResponse thay vì chỉ lấy content
+## 2. Reading ChatResponse Instead of Only Calling content
 
-`ChatClient.call().content()` thuận tiện khi ứng dụng chỉ cần chuỗi cuối. Khi cần chẩn đoán, hãy đọc `ChatResponse` để xem generation và metadata. Với `ChatModel`, phản hồi có thể được lấy trực tiếp từ `call(Prompt)`:
+`ChatClient.call().content()` is convenient when the application only needs the final string. When diagnostics are needed, inspect `ChatResponse` to view generations and metadata. With `ChatModel`, the response can be obtained directly from `call(Prompt)`:
 
 ```java
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -39,7 +39,7 @@ public void inspectResponse(ChatModel chatModel, String question) {
     ChatResponse response = chatModel.call(new Prompt(question));
 
     if (response == null || response.getResult() == null) {
-        throw new EmptyAiResponseException("Model không trả generation");
+        throw new EmptyAiResponseException("Model returned no generation");
     }
 
     AssistantMessage output = response.getResult().getOutput();
@@ -48,27 +48,27 @@ public void inspectResponse(ChatModel chatModel, String question) {
         ? null
         : response.getMetadata().getFinishReason();
 
-    // Ghi nhận trạng thái đã chuẩn hóa; không ghi toàn bộ prompt/response.
+    // Log normalized status; do not log the full prompt/response.
     inspectTextAndFinishReason(text, finishReason);
 }
 ```
 
-`EmptyAiResponseException` và `inspectTextAndFinishReason(...)` là thành phần do ứng dụng định nghĩa. API metadata cụ thể có thể bổ sung hoặc khác đi theo phiên bản Spring AI/provider integration; hãy kiểm tra đúng dependency đang dùng. Trong các API Spring AI hiện hành, `ChatResponse` cung cấp generation và metadata, còn `AssistantMessage` chứa nội dung assistant cùng thông tin như tool calls khi có.
+`EmptyAiResponseException` and `inspectTextAndFinishReason(...)` are application-defined components. Exact metadata APIs may add fields or vary across Spring AI versions and provider integrations; check the exact dependency version in use. In current Spring AI APIs, `ChatResponse` provides generations and metadata, while `AssistantMessage` holds the assistant text along with information such as tool calls when present.
 
-Metadata có thể chứa model, usage, finish reason và định danh response tùy provider. Không giả định mọi provider đều trả đủ trường hoặc dùng cùng chuỗi finish reason. Adapter nên chuẩn hóa những giá trị đã biết và giữ trạng thái `UNKNOWN` khi không nhận diện được.
+Metadata may contain model, usage, finish reason, and response identifiers depending on the provider. Do not assume every provider returns all fields or uses identical finish reason strings. Adapters should normalize known values and keep an `UNKNOWN` state when a value is unrecognized.
 
-## 3. Phân biệt rỗng, whitespace và không có generation
+## 3. Distinguishing Empty, Whitespace, and Missing Generations
 
-Một response có thể rỗng theo nhiều cách:
+A response can be empty in several ways:
 
-- Không có `ChatResponse` hoặc không có generation.
-- Generation tồn tại nhưng output/message không có.
-- Nội dung là `null`.
-- Nội dung là chuỗi `""`.
-- Nội dung chỉ chứa khoảng trắng hoặc xuống dòng.
-- Assistant không phát text vì response chứa tool call hoặc một loại nội dung khác.
+- No `ChatResponse` or no generation exists.
+- A generation exists, but the output/message is absent.
+- Content is `null`.
+- Content is the empty string `""`.
+- Content contains only spaces or newlines.
+- The assistant emitted no text because the response contains a tool call or another content type.
 
-Không nên gộp các trường hợp này thành một phép kiểm tra `content == null`. Với câu trả lời văn bản thông thường, có thể kiểm tra như sau:
+Do not collapse all these cases into a single `content == null` check. For ordinary text answers, you can check as follows:
 
 ```java
 public boolean hasVisibleText(String content) {
@@ -76,79 +76,79 @@ public boolean hasVisibleText(String content) {
 }
 ```
 
-`String.isBlank()` xem chuỗi rỗng hoặc chỉ có whitespace là không có nội dung hiển thị. Nếu ứng dụng xử lý code, bảng hoặc dữ liệu mà whitespace có ý nghĩa, hãy dùng quy tắc kiểm tra phù hợp thay vì loại bỏ nó một cách mặc định.
+`String.isBlank()` treats empty strings and whitespace-only strings as having no visible content. If your application processes code, tables, or data where whitespace is meaningful, use an appropriate validation rule instead of stripping or rejecting whitespace blindly.
 
-Nếu nội dung rỗng nhưng có tool call, đó có thể là một bước hợp lệ trong vòng đời tool calling. Nếu ứng dụng chỉ mong chờ câu trả lời văn bản cuối mà nhận tool call chưa được xử lý, cần kiểm tra cấu hình tool và cách gọi API. Không tự trả một chuỗi rỗng như thể tác vụ đã thành công.
+If text content is empty while a tool call is present, that may be a valid intermediate step in a tool-calling lifecycle. If the application expected a final text answer and instead received an unhandled tool call, inspect tool configuration and API invocation. Never return an empty string as though the task succeeded.
 
-## 4. Kiểm tra finish reason
+## 4. Checking the Finish Reason
 
-Finish reason cho biết lý do generation kết thúc, nếu provider cung cấp. Một số giá trị thường gặp:
+The finish reason indicates why generation ended, if provided by the provider. Common values include:
 
-| Finish reason thường gặp | Ý nghĩa khái quát | Hướng chẩn đoán |
+| Common Finish Reason | General Meaning | Diagnostic Direction |
 |---|---|---|
-| `stop` | Model kết thúc theo điều kiện dừng bình thường. | Kiểm tra nội dung có thực sự đầy đủ theo yêu cầu không. |
-| `length` | Generation dừng do chạm giới hạn token/độ dài. | Kiểm tra output token budget và độ dài câu trả lời. |
-| `content_filter` | Nội dung bị dừng hoặc lọc theo chính sách provider. | Kiểm tra policy và phản hồi an toàn; không retry để né bộ lọc. |
-| `tool_calls` / tương tự | Model kết thúc lượt bằng yêu cầu gọi công cụ. | Xác minh tool call được xử lý và có lượt model tiếp theo nếu cần. |
-| Không có/không nhận diện | Provider không trả hoặc adapter không ánh xạ được. | Ghi `UNKNOWN`; không suy đoán kết quả hoàn tất. |
+| `stop` | Model finished via a normal stop condition. | Check whether the content actually satisfies all requirements. |
+| `length` | Generation stopped due to hitting the token/length limit. | Check output token budget and response length. |
+| `content_filter` | Content was stopped or filtered by provider policy. | Check policy and safe handling; do not retry to bypass filters. |
+| `tool_calls` / similar | Model ended the turn with a tool invocation request. | Verify the tool call is executed and followed up with another model turn if needed. |
+| Missing / unrecognized | Provider did not return one or the adapter could not map it. | Record `UNKNOWN`; do not assume the result is complete. |
 
-Tên và ý nghĩa finish reason là đặc thù provider/model. Ví dụ trên là các khái niệm thường gặp, không phải enum chuẩn chung bảo đảm có ở mọi adapter. Nên chuẩn hóa bằng một enum nội bộ như `STOP`, `LENGTH`, `CONTENT_FILTER`, `TOOL_CALLS`, `UNKNOWN`, đồng thời lưu raw reason đã được lọc để hỗ trợ điều tra.
+Finish reason names and meanings are provider- and model-specific. The examples above represent common concepts, not a universal enum guaranteed across every adapter. Normalize into an internal enum such as `STOP`, `LENGTH`, `CONTENT_FILTER`, `TOOL_CALLS`, and `UNKNOWN`, while storing a sanitized raw reason to aid investigation.
 
-Một response có finish reason `stop` vẫn có thể không đáp ứng yêu cầu nghiệp vụ, ví dụ model trả một câu ngắn nhưng bỏ sót trường bắt buộc. Ngược lại, `tool_calls` không có nghĩa model thất bại; đó có thể là một bước trung gian. Luôn xét finish reason cùng output type và mục tiêu của tác vụ.
+A response with finish reason `stop` can still fail business requirements—for example, the model returns a short sentence that omits required fields. Conversely, `tool_calls` does not mean the model failed; it may be an intermediate step. Always evaluate finish reason alongside output type and task goals.
 
-## 5. Kết quả rỗng: quy trình chẩn đoán
+## 5. Empty Results: Diagnostic Workflow
 
-Khi ứng dụng nhận kết quả rỗng, kiểm tra theo thứ tự:
+When the application receives an empty result, inspect in order:
 
-1. **Request đã thực sự được gửi chưa?** Xác minh service có gọi model hay đã trả về sớm do validation, cache hoặc policy.
-2. **Có response và generation không?** Kiểm tra `ChatResponse`, số generation và output.
-3. **Có text không?** Phân biệt `null`, empty và blank.
-4. **Có tool call/refusal hoặc loại output khác không?** Text có thể không phải phần duy nhất của response.
-5. **Finish reason là gì?** Kiểm tra `content_filter`, `tool_calls`, `length` hoặc trạng thái không xác định.
-6. **Có stream bị cancel hoặc lỗi trước chunk đầu không?** Kiểm tra signal và trạng thái kết nối client.
-7. **Có bước mapping nào làm mất nội dung không?** Kiểm tra converter, filter, trim hoặc code lấy sai generation.
+1. **Was the request actually sent?** Verify the service called the model rather than returning early due to validation, cache, or policy.
+2. **Are response and generation present?** Check `ChatResponse`, generation count, and output.
+3. **Is text present?** Distinguish `null`, empty, and blank.
+4. **Is there a tool call, refusal, or another output type?** Text might not be the only component of the response.
+5. **What is the finish reason?** Check for `content_filter`, `tool_calls`, `length`, or unknown status.
+6. **Was a stream canceled or errored before the first chunk?** Inspect reactive signals and client connection state.
+7. **Did a mapping step drop the content?** Check converters, filters, trimming, or code reading the wrong generation.
 
-Các nguyên nhân thường gặp:
+Common root causes:
 
-- Provider trả response hợp lệ nhưng không có text cho loại tác vụ đó.
-- Model từ chối hoặc lọc nội dung theo policy.
-- Ứng dụng chỉ đọc text trong khi model trả tool call.
-- Client ngắt kết nối khiến subscriber hủy stream.
-- Adapter/provider gặp lỗi và ứng dụng nuốt exception rồi trả chuỗi mặc định rỗng.
-- Code lấy nhầm `result` hoặc không xử lý trường hợp có nhiều generations.
+- Provider returned a valid response with no text for that task type.
+- Model refused or filtered content under safety policy.
+- Application reads only text while the model returned a tool call.
+- Client disconnected, causing the subscriber to cancel the stream.
+- Adapter/provider threw an error and the application swallowed the exception, returning an empty default string.
+- Code accessed the wrong `result` or failed to handle multiple generations.
 
-Không dùng `orElse("")` hoặc `content == null ? "" : content` để che lỗi mà không ghi nhận trạng thái. Một chuỗi rỗng có thể làm hệ thống downstream hiểu nhầm rằng AI đã trả lời thành công.
+Do not use `orElse("")` or `content == null ? "" : content` to hide failures without recording status. An empty string can mislead downstream systems into thinking the AI answered successfully.
 
-## 6. Đầu ra bị cắt do giới hạn token
+## 6. Truncated Outputs Caused by Token Limits
 
-Một model có giới hạn context và giới hạn token đầu ra. Nếu generation chạm `max output tokens`, provider có thể kết thúc với finish reason tương ứng `length`. Nội dung có thể dừng giữa câu, giữa một phần JSON hoặc trước khi hoàn thành danh sách.
+Models have both a context window limit and an output token limit. If generation hits `max output tokens`, the provider may terminate with a finish reason corresponding to `length`. Output may stop mid-sentence, mid-JSON object, or before finishing a list.
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-- Output token limit đặt quá thấp so với yêu cầu.
-- Prompt yêu cầu quá nhiều nội dung, ví dụ giải thích nhiều chủ đề hoặc tạo danh sách dài.
-- Model phải trả lời kèm nhiều trích dẫn, bảng hoặc structured data.
-- Context đầu vào lớn làm giảm phần ngân sách còn lại trong giới hạn context tổng.
-- Model/provider áp dụng giới hạn output riêng dù ứng dụng yêu cầu giá trị cao hơn.
+- Output token limit is configured too low for the task.
+- Prompt asks for too much content, such as explaining many topics or generating a long list.
+- Model must include many citations, tables, or structured fields.
+- Large input context reduces the remaining budget inside the overall context window.
+- Model/provider enforces its own output cap even if the application requests a higher value.
 
-Không phải mọi response ngắn đều là truncation. Nếu finish reason là `stop`, model có thể đã chủ động kết thúc. Nếu response kết thúc ở `length`, đó là tín hiệu rõ hơn cho việc generation bị giới hạn, nhưng ứng dụng vẫn cần kiểm tra nội dung và metadata.
+Not every short response is truncation. If the finish reason is `stop`, the model may have intentionally ended. If the response ends with `length`, that is a stronger signal that generation was capped, though the application still needs to inspect content and metadata.
 
-## 7. Cách xử lý khi finish reason là length
+## 7. Handling a `length` Finish Reason
 
-Khi output bị cắt, hãy chọn hành động theo loại nội dung:
+When output is truncated, choose an action based on content type:
 
-- Tăng output token budget nếu model/provider cho phép và request vẫn nằm trong context/cost budget.
-- Yêu cầu model trả lời ngắn hơn hoặc chia kết quả thành các phần có giới hạn.
-- Với tài liệu dài, xử lý theo chunk/map-reduce hoặc RAG thay vì yêu cầu một response khổng lồ.
-- Với JSON/DTO, không parse hoặc lưu response chưa hoàn chỉnh như một đối tượng hợp lệ.
-- Có thể yêu cầu tiếp tục từ điểm dừng nếu giao thức và ứng dụng quản lý được phần đã nhận; cần kiểm tra overlap và tránh lặp nội dung.
-- Trả trạng thái “đầu ra chưa hoàn tất” nếu không thể phục hồi an toàn trong cùng request.
+- Increase the output token budget if the model/provider permits it and the request stays within context and cost budgets.
+- Instruct the model to answer more concisely or split the output into bounded parts.
+- For long documents, process via chunking/map-reduce or RAG rather than demanding a massive single response.
+- For JSON/DTOs, never parse or persist an incomplete response as a valid object.
+- You may request continuation from the stopping point if the protocol and application manage already-received content; verify overlap and avoid duplicated text.
+- Return an "incomplete output" status if safe recovery within the same request is impossible.
 
-Không tăng `maxTokens` vô hạn. Cần tính giới hạn context, ngân sách tenant, chi phí, deadline và khả năng provider. Tên option cụ thể như `maxTokens`, `maxCompletionTokens` hoặc thuộc tính riêng khác phụ thuộc model/provider/version; hãy dùng options được adapter đang triển khai hỗ trợ.
+Do not raise `maxTokens` indefinitely. Account for context limits, tenant budgets, cost, deadlines, and provider caps. Specific option names such as `maxTokens`, `maxCompletionTokens`, or provider-specific properties depend on the model, provider, and version; use options supported by the active adapter.
 
-## 8. Phát hiện truncation trong ứng dụng
+## 8. Detecting Truncation in the Application
 
-Có thể chuẩn hóa finish reason và nội dung thành kết quả nội bộ:
+You can normalize finish reason and content into an internal result model:
 
 ```java
 public enum GenerationEnd {
@@ -166,7 +166,7 @@ public record TextGenerationResult(
 ) {}
 ```
 
-`GenerationEnd` và `TextGenerationResult` là kiểu do ứng dụng định nghĩa. Adapter ánh xạ raw finish reason của provider vào enum. Một policy đơn giản cho tác vụ cần văn bản hoàn chỉnh:
+`GenerationEnd` and `TextGenerationResult` are application-defined types. An adapter maps the provider's raw finish reason into the enum. A simple policy for tasks requiring complete text:
 
 ```java
 public TextGenerationResult validateTextResult(
@@ -188,19 +188,19 @@ public TextGenerationResult validateTextResult(
 }
 ```
 
-Ví dụ coi `STOP` là điều kiện hoàn tất cho tác vụ text đơn giản. Trong thực tế, provider có thể không trả finish reason hoặc dùng giá trị khác; khi đó `UNKNOWN` không nên tự động được coi là complete nếu hợp đồng nghiệp vụ yêu cầu xác nhận. Với tool calling, cần một policy riêng để xử lý `TOOL_CALLS` và lượt hội thoại tiếp theo.
+This example treats `STOP` as the completion condition for a straightforward text task. In practice, a provider may omit the finish reason or return a different value; in that case, `UNKNOWN` should not automatically be treated as complete if the business contract requires confirmation. For tool calling, a separate policy is needed to handle `TOOL_CALLS` and subsequent conversation turns.
 
-## 9. Đầu ra streaming bị rỗng hoặc bị ngắt
+## 9. Empty or Interrupted Streaming Output
 
-Với `ChatClient.stream().content()`, ứng dụng nhận `Flux<String>` thay vì một chuỗi hoàn chỉnh. Cần phân biệt:
+With `ChatClient.stream().content()`, the application receives a `Flux<String>` instead of a single complete string. Distinguish among:
 
-- Publisher hoàn tất nhưng không phát chunk nào.
-- Publisher phát chunk rỗng/whitespace.
-- Publisher phát một phần nội dung rồi lỗi.
-- Client hủy subscription trước khi model hoàn tất.
-- Publisher hoàn tất bình thường sau khi phát đủ nội dung.
+- Publisher completes without emitting any chunk.
+- Publisher emits only empty/whitespace chunks.
+- Publisher emits partial content and then errors.
+- Client cancels the subscription before the model finishes.
+- Publisher completes normally after emitting full content.
 
-Ví dụ ghi nhận trạng thái stream:
+Example tracking stream state:
 
 ```java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -237,34 +237,34 @@ public Flux<String> streamAnswer(ChatClient chatClient, String question) {
 }
 ```
 
-`recordEmptyStream`, `recordStreamError` và `recordStreamCancellation` là hàm ghi nhận do ứng dụng định nghĩa. Đoạn mã minh họa không xác định finish reason vì `Flux<String>` chỉ phát content; nếu cần metadata kết thúc, dùng API streaming response/metadata phù hợp với phiên bản adapter hoặc ghi nhận ở tầng provider. Không suy ra stream hoàn tất chỉ vì client đã nhận một chunk.
+`recordEmptyStream`, `recordStreamError`, and `recordStreamCancellation` are application-defined recording methods. This snippet does not read the finish reason because `Flux<String>` only emits text content; if termination metadata is needed, use the streaming response/metadata API appropriate to your adapter version or record it at the provider layer. Never infer stream completion merely because the client received one chunk.
 
-Nếu client disconnect, `CANCEL` có thể được truyền ngược qua reactive pipeline tùy server/adapter. Cần kiểm thử propagation trong cấu hình thực tế. Không ghi cancellation thành provider error hoặc completion thành công.
+If a client disconnects, `CANCEL` may propagate upstream through the reactive pipeline depending on the server and adapter. Test propagation under your real configuration. Never log cancellation as a provider error or as successful completion.
 
-## 10. Chuyển đổi thất bại: phân biệt lỗi parse và lỗi validation
+## 10. Conversion Failures: Separating Parse Errors from Validation Errors
 
-Structured output thường có hai giai đoạn:
+Structured output typically has two stages:
 
-1. **Parse/conversion:** chuyển nội dung model trả về thành đối tượng Java.
-2. **Validation:** kiểm tra đối tượng đã tạo có đáp ứng hợp đồng dữ liệu và quy tắc nghiệp vụ hay không.
+1. **Parse/conversion:** converting model-returned text into a Java object.
+2. **Validation:** verifying that the resulting object satisfies data contracts and business rules.
 
-Ví dụ, JSON có thể parse thành `OrderSummary`, nhưng `total` âm hoặc `status` không hợp lệ. Đó là lỗi validation/nghiệp vụ, không phải lỗi JSON parse.
+For example, JSON may parse cleanly into `OrderSummary`, yet have a negative `total` or an invalid `status`. That is a validation/business error, not a JSON parse error.
 
-| Loại lỗi | Ví dụ | Nơi xử lý |
+| Error Type | Example | Where to Handle |
 |---|---|---|
-| Malformed JSON | Thiếu dấu `}`, dấu nháy không khớp. | JSON parser/converter. |
-| Wrong root type | Model trả array trong khi DTO yêu cầu object. | Converter/schema. |
-| Missing required field | Không có `orderId`. | Bean Validation hoặc schema validation. |
-| Wrong value type | `total` là chuỗi thay vì số. | Deserializer/type mapping. |
-| Unknown enum | `status` không nằm trong enum Java. | Deserializer hoặc validation. |
-| Domain violation | `quantity` âm hoặc ngày kết thúc trước ngày bắt đầu. | Domain/service validation. |
-| Incomplete JSON | Response bị cắt giữa object. | Kiểm tra finish reason trước khi parse; không sửa chữa tùy tiện. |
+| Malformed JSON | Missing `}`, mismatched quotes. | JSON parser/converter. |
+| Wrong root type | Model returns an array when the DTO expects an object. | Converter/schema. |
+| Missing required field | Missing `orderId`. | Bean Validation or schema validation. |
+| Wrong value type | `total` is a string instead of a number. | Deserializer/type mapping. |
+| Unknown enum | `status` is not in the Java enum. | Deserializer or validation. |
+| Domain violation | Negative `quantity` or end date before start date. | Domain/service validation. |
+| Incomplete JSON | Response truncated mid-object. | Check finish reason before parsing; do not patch arbitrarily. |
 
-Việc phân loại rõ giúp ứng dụng biết nên điều chỉnh prompt/schema, tăng token budget, sửa parser hay từ chối dữ liệu.
+Clear categorization helps the application decide whether to adjust prompts/schemas, increase token budgets, fix the parser, or reject the data.
 
-## 11. Chẩn đoán lỗi JSON và DTO conversion
+## 11. Diagnosing JSON and DTO Conversion Errors
 
-Với tác vụ cần JSON, có thể lấy chuỗi thô trước rồi parse tường minh để dễ tách lỗi:
+For tasks expecting JSON, you can retrieve the raw string first and parse explicitly to isolate failures cleanly:
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -275,7 +275,7 @@ public OrderSummary parseOrderSummary(
         ObjectMapper objectMapper) {
 
     if (rawContent == null || rawContent.isBlank()) {
-        throw new EmptyAiResponseException("Không có nội dung JSON");
+        throw new EmptyAiResponseException("No JSON content");
     }
 
     try {
@@ -287,19 +287,19 @@ public OrderSummary parseOrderSummary(
     }
     catch (JsonProcessingException exception) {
         throw new AiOutputConversionException(
-            "Nội dung model không phải JSON hợp lệ", exception
+            "Model content is not valid JSON", exception
         );
     }
 }
 ```
 
-`OrderSummary`, `validateOrderSummary`, `EmptyAiResponseException` và `AiOutputConversionException` là kiểu/hàm do ứng dụng định nghĩa. `JsonProcessingException` là exception của Jackson. Trong ví dụ, validation domain được gọi sau parse; cần để lỗi validation có loại riêng thay vì gộp chung vào `JsonProcessingException`.
+`OrderSummary`, `validateOrderSummary`, `EmptyAiResponseException`, and `AiOutputConversionException` are application-defined types/methods. `JsonProcessingException` is Jackson's exception. In this example, domain validation runs after parsing; keep validation errors in a distinct exception type instead of wrapping them into `JsonProcessingException`.
 
-Nếu dùng `ChatClient.call().entity(OrderSummary.class)`, Spring AI thực hiện bước chuyển đổi theo cấu hình converter của response spec. Cách này ngắn gọn, nhưng khi cần chẩn đoán chi tiết, có thể lấy `.content()` hoặc `ChatResponse` trước, kiểm tra finish reason, sau đó parse và validate tường minh. Không giữ raw response nhạy cảm trong log chỉ để debug.
+When using `ChatClient.call().entity(OrderSummary.class)`, Spring AI handles conversion according to the response spec's converter configuration. This is concise, but when detailed diagnostics are needed, retrieve `.content()` or `ChatResponse` first, check the finish reason, and then parse and validate explicitly. Do not retain sensitive raw responses in logs solely for debugging.
 
-## 12. JSON code fence và văn bản ngoài schema
+## 12. JSON Code Fences and Out-of-Schema Text
 
-Một số model có thể trả JSON nằm trong Markdown code fence:
+Some models may wrap JSON inside a Markdown code fence:
 
 ```text
 ```json
@@ -307,89 +307,89 @@ Một số model có thể trả JSON nằm trong Markdown code fence:
 ```
 ```
 
-Nếu parser mong JSON thuần, phần fence hoặc lời dẫn như “Đây là JSON:” có thể làm parse thất bại. Cách tốt nhất là cấu hình prompt/provider để yêu cầu đúng định dạng và dùng structured output native khi provider hỗ trợ.
+If the parser expects pure JSON, code fences or preamble text such as "Here is the JSON:" will cause parsing to fail. The best fix is configuring the prompt/provider to enforce raw format and using native structured output when supported by the provider.
 
-Không xóa mọi đoạn text bằng regex rộng rồi parse phần còn lại như dữ liệu đáng tin cậy. Nếu ứng dụng cho phép chuẩn hóa code fence, hãy chỉ chấp nhận một wrapper rõ ràng, kiểm tra nội dung bên trong và vẫn chạy schema/domain validation. Với tác vụ quan trọng, nên từ chối format ngoài hợp đồng và ghi nhận conversion failure để điều chỉnh prompt.
+Do not strip arbitrary text with a broad regex and parse the remainder as trusted data. If the application permits unwrapping code fences, allow only an explicit wrapper format, inspect the inner text, and still run full schema/domain validation. For critical workflows, reject out-of-contract formatting and record a conversion failure so the prompt can be tightened.
 
-## 13. Schema mismatch và kiểu dữ liệu
+## 13. Schema Mismatches and Data Types
 
-Schema Java và schema model cần thống nhất về:
+The Java schema and model schema must agree on:
 
-- Tên field và quy tắc đặt tên.
-- Required/optional và nullable.
-- Kiểu số nguyên, số thập phân và đơn vị.
-- Enum values và cách viết hoa/thường.
-- Ngày giờ, timezone và format.
-- Danh sách, object lồng nhau và giới hạn số phần tử.
-- Trường bổ sung không nằm trong DTO.
+- Field names and naming conventions.
+- Required/optional and nullable semantics.
+- Integer, decimal, and unit types.
+- Enum values and casing.
+- Date/time formats and timezones.
+- Lists, nested objects, and element count limits.
+- Extra properties absent from the DTO.
 
-Ví dụ, model có thể trả `"amount": "1.250,50"` trong khi DTO mong `BigDecimal`. Chuỗi đó còn phụ thuộc locale và dấu phân cách; không nên để deserializer tự đoán. Hãy xác định format tiền tệ/decimal trong schema, dùng kiểu dữ liệu rõ ràng và kiểm tra đơn vị.
+For example, a model might return `"amount": "1.250,50"` while the DTO expects `BigDecimal`. Such strings depend on locale and separators; do not let the deserializer guess. Specify numeric/currency formats explicitly in the schema, use unambiguous types, and validate units.
 
-Với enum, nên cung cấp tập giá trị hợp lệ trong prompt/schema nếu có thể. Tuy nhiên, không tin model luôn tuân thủ; parser và validator phải từ chối giá trị ngoài tập. Tránh ánh xạ một giá trị không nhận diện thành enum mặc định nếu điều đó có thể làm sai nghiệp vụ.
+For enums, list valid values in the prompt/schema whenever possible. However, never trust the model to always comply; parsers and validators must reject out-of-set values. Avoid mapping an unrecognized value to a default enum if doing so could corrupt business logic.
 
-## 14. Dùng structured output đúng cách
+## 14. Using Structured Output Properly
 
-Structured output có thể dựa trên output converter hướng dẫn model hoặc chế độ schema native của provider. Native constrained output có thể giảm lỗi định dạng nhưng vẫn không đảm bảo giá trị đúng về mặt sự thật hoặc nghiệp vụ.
+Structured output can rely on converter instructions guiding the model or on a provider's native schema mode. Native constrained output reduces formatting errors, yet still does not guarantee factual or business-level correctness.
 
-Các bước nên thực hiện:
+Recommended steps:
 
-1. Định nghĩa DTO/schema tối thiểu, không có trường thừa.
-2. Ghi rõ field bắt buộc, kiểu dữ liệu, enum và giới hạn.
-3. Dùng `.entity(...)` hoặc output converter tương ứng với phiên bản Spring AI.
-4. Kiểm tra finish reason và dấu hiệu truncation trước khi xem kết quả là hoàn chỉnh.
-5. Chạy Bean Validation và domain validation.
-6. Chỉ sau khi hợp lệ mới lưu hoặc thực hiện hành động.
+1. Define a minimal DTO/schema without extraneous fields.
+2. Specify required fields, data types, enums, and bounds clearly.
+3. Use `.entity(...)` or the output converter appropriate for your Spring AI version.
+4. Check the finish reason and truncation indicators before treating output as complete.
+5. Run Bean Validation and domain validation.
+6. Only persist or trigger actions after validation passes.
 
-Nếu model/provider không hỗ trợ một số ràng buộc JSON Schema, adapter có thể từ chối cấu hình hoặc dùng converter khác. Không giả định mọi keyword schema đều được provider hỗ trợ như nhau.
+If a model/provider does not support certain JSON Schema constraints, the adapter may reject the configuration or fall back to a different converter. Do not assume all schema keywords are supported identically across providers.
 
-## 15. Fallback khi kết quả không sử dụng được
+## 15. Fallbacks When Results Are Unusable
 
-Fallback cần phù hợp với nguyên nhân:
+Fallbacks should match the root cause:
 
-| Nguyên nhân | Fallback phù hợp |
+| Cause | Appropriate Fallback |
 |---|---|
-| Nội dung rỗng không rõ lý do | Ghi nhận lỗi, thử lại có giới hạn nếu request an toàn và còn deadline; nếu không, trả lỗi tạm thời. |
-| Finish reason `length` | Tăng ngân sách output trong giới hạn, rút gọn yêu cầu hoặc chia tác vụ. |
-| Content filter/refusal | Trả thông báo an toàn hoặc hướng dẫn hợp lệ; không retry để né filter. |
-| Tool call chưa được xử lý | Chuyển vào tool execution flow hoặc trả lỗi capability; không xem tool call là text cuối. |
-| JSON malformed | Có thể yêu cầu sửa định dạng một lần với output/schema được giữ rõ; giới hạn retry và chi phí. |
-| Domain validation thất bại | Từ chối kết quả, yêu cầu làm rõ hoặc chuyển review; không tự sửa giá trị quan trọng. |
-| Stream bị cancel | Đánh dấu request gián đoạn; không lưu partial output như kết quả hoàn chỉnh. |
+| Empty content for unclear reasons | Record error, perform bounded retry if request is safe and deadline permits; otherwise return a temporary error. |
+| Finish reason `length` | Increase output budget within limits, tighten scope, or split the task. |
+| Content filter / refusal | Return a safe message or valid guidance; do not retry to evade filters. |
+| Unhandled tool call | Route into the tool execution flow or return a capability error; do not treat tool calls as final text. |
+| Malformed JSON | Optionally issue a single format-repair request with explicit schema; cap retries and cost. |
+| Domain validation failure | Reject result, request clarification, or route for review; do not auto-correct critical values. |
+| Stream canceled | Mark request interrupted; do not persist partial output as complete. |
 
-Một “repair prompt” có thể yêu cầu model chuẩn hóa JSON sai, nhưng đây vẫn là một lần gọi model mới, có chi phí và có thể tạo dữ liệu khác. Không dùng repair tự động để hợp thức hóa thông tin quan trọng như số tiền, quyền truy cập, trạng thái thanh toán hoặc dữ liệu pháp lý nếu chưa có xác minh từ nguồn có thẩm quyền.
+A "repair prompt" can ask the model to fix invalid JSON, yet it remains another model call with real cost and may alter data. Never use automated repair to legitimize critical information such as monetary amounts, access permissions, payment statuses, or legal records without verification from an authoritative source.
 
-## 16. Ghi log và quan sát phục vụ chẩn đoán
+## 16. Logging and Observability for Diagnostics
 
-Nên ghi metadata có cấu trúc:
+Log structured metadata:
 
-- Correlation ID và attempt ID.
-- Provider, model và phiên bản integration nếu biết.
-- Finish reason đã chuẩn hóa và raw reason đã được lọc.
-- Có/không có generation, có/không có text, text length theo ký tự hoặc token estimate.
-- Token usage input/output nếu provider cung cấp.
-- Conversion outcome: success, malformed, schema mismatch hoặc validation failure.
-- Stream outcome: complete, empty, error hoặc cancel.
-- Thời gian model call, TTFC nếu streaming và thời gian tổng.
+- Correlation ID and attempt ID.
+- Provider, model, and integration version if known.
+- Normalized finish reason and sanitized raw reason.
+- Generation presence, text presence, and text length in characters or estimated tokens.
+- Input/output token usage if provided by the provider.
+- Conversion outcome: success, malformed, schema mismatch, or validation failure.
+- Stream outcome: complete, empty, error, or cancel.
+- Model call duration, TTFC (time to first chunk) for streaming, and total latency.
 
-Không ghi toàn bộ prompt, câu trả lời, file upload, API key hoặc raw provider body vào log phổ thông. Nếu cần lưu mẫu phục vụ điều tra, hãy che dữ liệu nhạy cảm, giới hạn quyền truy cập và thời gian lưu. Tránh dùng request ID hoặc nội dung prompt làm metric label vì cardinality cao.
+Do not write full prompts, responses, uploaded files, API keys, or raw provider bodies to general logs. If samples must be retained for investigation, mask sensitive fields, restrict access, and enforce retention limits. Avoid using request IDs or prompt text as metric labels due to high cardinality.
 
-## 17. Kiểm thử kết quả rỗng, truncated và conversion failure
+## 17. Testing Empty, Truncated, and Conversion Failure Cases
 
-Các kiểm thử quan trọng có thể tách khỏi provider thật:
+Key tests can be decoupled from live providers:
 
-| Nhóm | Trường hợp | Điều cần xác minh |
+| Group | Case | What to Verify |
 |---|---|---|
-| Empty response | Không có response/generation/output. | Service không trả thành công với chuỗi rỗng. |
-| Empty text | `null`, `""`, whitespace. | Phân loại theo quy tắc của tác vụ. |
-| Finish reason | `stop`, `length`, content filter, tool calls, unknown. | Ánh xạ đúng trạng thái và fallback. |
-| Truncation | JSON bị cắt giữa object hoặc câu dừng giữa chừng. | Không parse/lưu như kết quả hoàn chỉnh. |
-| Malformed JSON | Dấu nháy hoặc ngoặc sai. | Báo conversion failure có phân loại. |
-| Schema mismatch | Thiếu field, sai kiểu, enum lạ. | Parser/validator từ chối theo hợp đồng. |
-| Domain validation | Số âm, ID không tồn tại, quan hệ ngày sai. | Không thực hiện side effect. |
-| Streaming | Empty, error trước/sau chunk, cancel. | Phân biệt outcome và không lưu partial output như complete. |
-| Fallback | Retry/repair hết giới hạn hoặc hết deadline. | Trả lỗi ổn định, không lặp vô hạn. |
+| Empty response | No response/generation/output. | Service does not return success with an empty string. |
+| Empty text | `null`, `""`, whitespace. | Categorized per task rules. |
+| Finish reason | `stop`, `length`, content filter, tool calls, unknown. | Accurate status mapping and fallback behavior. |
+| Truncation | JSON cut mid-object or sentence cut off mid-thought. | Never parsed or stored as a complete result. |
+| Malformed JSON | Invalid quotes or braces. | Categorized conversion failure reported. |
+| Schema mismatch | Missing field, wrong type, unknown enum. | Parser/validator rejects per contract. |
+| Domain validation | Negative numbers, non-existent IDs, invalid date ordering. | No side effects executed. |
+| Streaming | Empty, error before/after chunks, cancel. | Outcomes distinguished and partial output never saved as complete. |
+| Fallback | Retry/repair exhausted or deadline expired. | Stable error returned without infinite loops. |
 
-Ví dụ test parser với Jackson:
+Example parser test with Jackson:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -412,39 +412,39 @@ class OrderSummaryParserTest {
 }
 ```
 
-Test trên xác minh parser từ chối JSON bị cắt; `OrderSummary` là DTO do ứng dụng định nghĩa. Bổ sung test cho JSON hợp lệ nhưng thiếu trường hoặc vi phạm domain để xác minh giai đoạn validation riêng biệt.
+The test above verifies that the parser rejects truncated JSON; `OrderSummary` is an application-defined DTO. Add tests for syntactically valid JSON with missing fields or domain violations to verify the validation stage separately.
 
-Với `ChatResponse`, có thể tạo fixture/mocks cho response có generation rỗng, finish reason `length` hoặc tool call. Không cần gọi model thật để kiểm tra logic phân loại. Integration test với provider thật chỉ dùng để xác nhận adapter ánh xạ metadata và finish reason đúng với phiên bản đang triển khai.
+With `ChatResponse`, you can build fixtures/mocks for responses with empty generations, `length` finish reasons, or tool calls. You do not need to call a real model to test classification logic. Integration tests against real providers should only verify that the adapter maps metadata and finish reasons accurately for the deployed version.
 
-## 18. Các lỗi thường gặp
+## 18. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `.content()` trả null hoặc rỗng | Không có text generation, output khác dạng hoặc adapter không ánh xạ nội dung. | Kiểm tra `ChatResponse`, generation, tool calls và finish reason. |
-| Model trả câu trả lời dở dang | Output token limit hoặc provider cắt response. | Kiểm tra `length`, token budget và giới hạn endpoint. |
-| JSON parse thất bại | JSON malformed, code fence hoặc lời dẫn ngoài schema. | Kiểm tra raw content đã được bảo vệ, prompt/schema và parser. |
-| DTO tạo được nhưng dữ liệu vô lý | Parse thành công nhưng domain validation thiếu. | Chạy Bean Validation và kiểm tra nguồn dữ liệu có thẩm quyền. |
-| Stream đóng mà không có nội dung | Publisher empty, cancellation hoặc lỗi bị nuốt. | Ghi nhận complete/error/cancel riêng và kiểm tra signal. |
-| Retry vẫn trả kết quả lỗi | Nguyên nhân cấu hình/prompt/schema không thay đổi. | Sửa nguyên nhân; không retry vô hạn. |
-| Tool call bị coi là câu trả lời cuối | Ứng dụng chỉ đọc text. | Xử lý tool calling lifecycle và model follow-up. |
-| Finish reason không có | Provider không trả hoặc adapter không ánh xạ. | Ghi `UNKNOWN`; dùng các tín hiệu khác và không khẳng định hoàn tất. |
+| `.content()` returns null or empty | No text generation, different output type, or adapter failed to map content. | Inspect `ChatResponse`, generation, tool calls, and finish reason. |
+| Model returns an incomplete answer | Output token limit or provider cut off the response. | Check `length`, token budget, and endpoint limits. |
+| JSON parsing fails | Malformed JSON, code fences, or out-of-schema preamble text. | Inspect sanitized raw content, prompt/schema, and parser. |
+| DTO created with nonsensical values | Parsing succeeded, but domain validation is missing. | Run Bean Validation and verify against authoritative data sources. |
+| Stream closes with no content | Empty publisher, cancellation, or swallowed error. | Record complete/error/cancel separately and inspect signals. |
+| Retries still return failures | Underlying config/prompt/schema cause unchanged. | Fix the root cause; do not retry indefinitely. |
+| Tool call treated as final answer | Application reads only text. | Handle tool-calling lifecycle and model follow-up turns. |
+| Missing finish reason | Provider omitted it or adapter did not map it. | Record `UNKNOWN`; use additional signals and avoid assuming completion. |
 
-## 19. Checklist chẩn đoán
+## 19. Diagnostic Checklist
 
-- [ ] Có phân biệt response rỗng với không có generation và output không phải text.
-- [ ] Có đọc `ChatResponse` metadata khi cần chẩn đoán.
-- [ ] Finish reason được chuẩn hóa theo provider và có trạng thái unknown.
-- [ ] `length` được xử lý như dấu hiệu output có thể bị cắt.
-- [ ] Không xem content filter/refusal là lỗi có thể retry để né chính sách.
-- [ ] Tool call được phân biệt với text answer cuối.
-- [ ] Stream complete, empty, error và cancel được ghi nhận riêng.
-- [ ] Không parse hoặc lưu partial JSON như một DTO hoàn chỉnh.
-- [ ] Conversion failure được phân biệt với schema/domain validation failure.
-- [ ] Có kiểm tra kiểu, enum, required fields, đơn vị và miền giá trị.
-- [ ] Retry/repair có giới hạn, deadline và kiểm soát chi phí.
-- [ ] Không thực hiện side effect từ dữ liệu chưa được validate.
-- [ ] Log giữ metadata chẩn đoán nhưng không làm lộ prompt/response nhạy cảm.
-- [ ] Có unit test cho empty, truncated, malformed, schema mismatch và cancellation.
-- [ ] Integration test xác minh finish reason/metadata của provider thực tế.
+- [ ] Empty responses are distinguished from missing generations and non-text outputs.
+- [ ] `ChatResponse` metadata is inspected when diagnostics are needed.
+- [ ] Finish reasons are normalized per provider with an unknown fallback state.
+- [ ] `length` is handled as a signal that output may be truncated.
+- [ ] Content filter/refusal is not treated as an error to retry around policy.
+- [ ] Tool calls are distinguished from final text answers.
+- [ ] Stream complete, empty, error, and cancel outcomes are tracked separately.
+- [ ] Partial JSON is never parsed or saved as a complete DTO.
+- [ ] Conversion failures are separated from schema/domain validation failures.
+- [ ] Types, enums, required fields, units, and value ranges are validated.
+- [ ] Retries/repairs have strict limits, deadlines, and cost controls.
+- [ ] No side effects occur from unvalidated output.
+- [ ] Logs capture diagnostic metadata without exposing sensitive prompts/responses.
+- [ ] Unit tests cover empty, truncated, malformed, schema mismatch, and cancellation scenarios.
+- [ ] Integration tests confirm real provider finish reason and metadata mapping.
 
-Kết quả rỗng, đầu ra bị cắt và chuyển đổi thất bại là ba dạng sự cố khác nhau. Khi đọc cả nội dung lẫn metadata trong `ChatResponse`, phân biệt finish reason, kiểm tra cấu trúc trước khi parse và validate DTO trước khi dùng, ứng dụng Spring AI có thể đưa ra chẩn đoán chính xác, tránh lưu dữ liệu chưa hoàn chỉnh và xử lý fallback an toàn hơn.
+Empty results, truncated outputs, and conversion failures are three distinct failure modes. By inspecting both content and metadata in `ChatResponse`, distinguishing finish reasons, checking structure before parsing, and validating DTOs before use, a Spring AI application can diagnose issues accurately, avoid storing incomplete data, and execute safer fallbacks.

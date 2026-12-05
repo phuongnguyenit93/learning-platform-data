@@ -1,16 +1,16 @@
-# Kiểm tra đường dẫn đầu vào và phạm vi tệp được phép tác động
+# Validating Input Paths and Restricting Permitted File Scope
 
-Một CLI quản lý file thường có các command như `file read`, `file export`, `file delete` hoặc `backup restore`. Nếu command nhận đường dẫn trực tiếp từ người dùng rồi mở file ngay, người dùng có thể truyền `../../...` để thoát khỏi thư mục dự kiến, chọn file cấu hình nhạy cảm hoặc ghi đè dữ liệu nằm ngoài phạm vi được phép.
+A file-management CLI often provides commands such as `file read`, `file export`, `file delete`, or `backup restore`. If a command accepts a path directly from the user and opens the file immediately, a user can pass `../../...` to escape the intended directory, target sensitive configuration files, or overwrite out-of-scope data.
 
-Lỗ hổng này thường được gọi là path traversal. Một đường dẫn trông có vẻ nằm trong thư mục an toàn vẫn có thể trỏ ra ngoài thông qua symbolic link (symlink), đường dẫn tuyệt đối hoặc thay đổi filesystem giữa bước kiểm tra và bước mở file. Ứng dụng Spring Shell cần gom việc kiểm tra đường dẫn vào một service dùng chung, áp dụng cùng chính sách cho mọi command đọc, ghi, đổi tên và xóa file.
+This vulnerability is commonly known as path traversal. A path that appears to stay inside a safe directory can still point outside via symbolic links (symlinks), absolute paths, or filesystem changes between validation time and file-open time. A Spring Shell application should centralize path validation in a shared service, applying the same policy across all read, write, rename, and delete commands.
 
-## 1. Xác định phạm vi file mà CLI được phép truy cập
+## 1. Define the file scope the CLI is permitted to access
 
-Trước khi viết code, hãy xác định thư mục gốc được phép, command nào được đọc/ghi/xóa, có cho phép thư mục con hay symlink không, loại file và kích thước tối đa, cùng quyền của process trên hệ điều hành.
+Before writing code, define the allowed root directory, which commands may read/write/delete, whether subdirectories or symlinks are permitted, allowed file types and maximum sizes, and the OS permissions of the running process.
 
-Ví dụ, một CLI xuất báo cáo chỉ được phép ghi vào `./workspace/reports`. Người dùng có thể chọn tên file bên trong vùng này, nhưng không thể ghi vào `~/.ssh`, thư mục cấu hình ứng dụng hoặc một đường dẫn tùy ý.
+For example, a report-export CLI should only be allowed to write inside `./workspace/reports`. Users may choose a filename within that area, but cannot write to `~/.ssh`, the application's config directory, or an arbitrary path.
 
-Đặt root trong cấu hình:
+Set the root in configuration:
 
 ```yaml
 app:
@@ -19,53 +19,53 @@ app:
     max-read-bytes: 10485760
 ```
 
-Root là cấu hình tin cậy do người vận hành quản lý. Không lấy root từ tham số command của người dùng rồi dùng chính giá trị đó làm giới hạn bảo mật.
+The root is trusted configuration managed by operators. Never take the root from a user-supplied command parameter and treat that same value as the security boundary.
 
-## 2. Path traversal là gì?
+## 2. What is path traversal?
 
-Path traversal xảy ra khi đầu vào đường dẫn làm ứng dụng truy cập vị trí nằm ngoài vùng được phép.
+Path traversal occurs when path input causes the application to access a location outside the allowed area.
 
-| Đầu vào | Rủi ro |
+| Input | Risk |
 | --- | --- |
-| `../../etc/passwd` | Dùng `..` để đi lên thư mục cha |
-| `../config/application.yml` | Đọc cấu hình bên ngoài vùng làm việc |
-| `/home/user/.ssh/id_rsa` | Truyền đường dẫn tuyệt đối |
-| `C:\Users\user\.ssh\id_rsa` | Dùng đường dẫn tuyệt đối trên Windows |
-| `reports/current/../../secret.txt` | Đường dẫn con nhưng thoát root sau khi chuẩn hóa |
-| `reports/link/secret.txt` | Thành phần `link` có thể là symlink trỏ ra ngoài |
+| `../../etc/passwd` | Uses `..` to climb into parent directories |
+| `../config/application.yml` | Reads configuration outside the working area |
+| `/home/user/.ssh/id_rsa` | Supplies an absolute path |
+| `C:\Users\user\.ssh\id_rsa` | Uses an absolute path on Windows |
+| `reports/current/../../secret.txt` | Looks relative at first, but escapes root once normalized |
+| `reports/link/secret.txt` | The `link` component may be a symlink pointing outside |
 
-Không nên chỉ lọc chuỗi `../`. Cách lọc chuỗi dễ bỏ sót dấu phân cách khác nhau giữa hệ điều hành hoặc đường dẫn đã được chuẩn hóa. Hãy phân tích bằng Java NIO `Path` và kiểm tra theo từng thành phần đường dẫn.
+Do not rely on simply filtering out `../`. String-based filtering easily misses OS-specific separators or already-normalized paths. Parse with Java NIO `Path` and validate each path component.
 
-## 3. Phân biệt normalize và toRealPath
+## 3. Distinguishing normalize and toRealPath
 
-Java NIO cung cấp hai thao tác có mục đích khác nhau:
+Java NIO provides two operations with different purposes:
 
-- `Path.normalize()` loại bỏ các thành phần dư thừa theo cú pháp, ví dụ `a/../b` thành `b`. Nó không truy cập filesystem và không phát hiện symlink.
-- `Path.toRealPath()` yêu cầu đường dẫn tồn tại, trả về đường dẫn thực đã phân giải; mặc định nó theo symlink và loại bỏ các thành phần `.`/`..`.
+- `Path.normalize()` removes syntactically redundant elements, such as turning `a/../b` into `b`. It does not touch the filesystem and does not detect symlinks.
+- `Path.toRealPath()` requires the path to exist and returns the resolved real path; by default it follows symlinks and eliminates `.` and `..` elements.
 
-Ví dụ:
+Example:
 
 ```java
 Path root = Path.of("/srv/cli-workspace").toRealPath();
 Path candidate = root.resolve("reports/../private.txt").normalize();
 
 if (!candidate.startsWith(root)) {
-    throw new SecurityException("Đường dẫn nằm ngoài vùng cho phép");
+    throw new SecurityException("Path is outside the allowed area");
 }
 
 Path real = candidate.toRealPath();
 if (!real.startsWith(root)) {
-    throw new SecurityException("Đường dẫn thực nằm ngoài vùng cho phép");
+    throw new SecurityException("Real path is outside the allowed area");
 }
 ```
 
-`normalize()` kiểm tra đường dẫn theo cú pháp. `toRealPath()` kiểm tra filesystem thực tế và giải quyết symlink. Dùng cả hai khi phù hợp; không xem một trong hai là thay thế cho thao tác còn lại.
+`normalize()` checks the path syntactically. `toRealPath()` inspects the real filesystem and resolves symlinks. Use both where appropriate; never treat either one as a substitute for the other.
 
-Khi kiểm tra phạm vi, dùng `Path.startsWith(Path)` thay vì `String.startsWith(...)`. So sánh chuỗi có thể nhầm `/srv/cli-workspace-evil/file.txt` là con của `/srv/cli-workspace`, trong khi `Path.startsWith` so sánh theo thành phần path.
+When checking boundaries, use `Path.startsWith(Path)` instead of `String.startsWith(...)`. String comparison can mistakenly treat `/srv/cli-workspace-evil/file.txt` as a child of `/srv/cli-workspace`, whereas `Path.startsWith` compares path segments.
 
-## 4. Khởi tạo root đã chuẩn hóa
+## 4. Initializing a normalized root
 
-Root phải được phân giải thành đường dẫn tuyệt đối, tồn tại và là thư mục. Thực hiện bước này một lần khi tạo service:
+The root must resolve to an existing absolute directory. Perform this step once when constructing the service:
 
 ```java
 import java.io.IOException;
@@ -91,19 +91,19 @@ public class AllowedFileStore {
         this.maxReadBytes = maxReadBytes;
 
         if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
-            throw new IllegalStateException("Thư mục file root không hợp lệ");
+            throw new IllegalStateException("Invalid root directory");
         }
     }
 }
 ```
 
-Ví dụ trên cho phép cấu hình root là symlink, nhưng lưu lại đích thực sau `toRealPath()`. Nếu chính sách triển khai yêu cầu root không được là symlink, hãy kiểm tra `Files.isSymbolicLink(configured)` trước khi phân giải.
+The example above allows the configured root itself to be a symlink, storing its resolved target via `toRealPath()`. If deployment policy requires that the root never be a symlink, check `Files.isSymbolicLink(configured)` before resolving.
 
-Không tự động chuyển root sang thư mục hiện tại nếu cấu hình sai. Một fallback như vậy có thể khiến CLI đọc hoặc ghi nhầm vùng dữ liệu.
+Never automatically fall back to the current working directory if the configuration is invalid. Such a fallback can cause the CLI to read or write in the wrong data directory.
 
-## 5. Phân tích và từ chối đầu vào nguy hiểm
+## 5. Parsing and rejecting dangerous input
 
-Nhận đường dẫn từ người dùng dưới dạng `String` để service kiểm tra trước khi mở file. Đặt hàm sau bên trong `AllowedFileStore`:
+Accept user-supplied paths as `String` so the service validates them before opening any file. Place the following helper inside `AllowedFileStore`:
 
 ```java
 import java.nio.file.InvalidPathException;
@@ -111,7 +111,7 @@ import java.nio.file.Path;
 
 private Path parseRelativePath(String input) {
     if (input == null || input.isBlank() || input.indexOf('\0') >= 0) {
-        throw new IllegalArgumentException("Đường dẫn không hợp lệ");
+        throw new IllegalArgumentException("Invalid path");
     }
 
     final Path relative;
@@ -119,33 +119,33 @@ private Path parseRelativePath(String input) {
         relative = Path.of(input);
     }
     catch (InvalidPathException ex) {
-        throw new IllegalArgumentException("Đường dẫn không hợp lệ", ex);
+        throw new IllegalArgumentException("Invalid path", ex);
     }
 
     if (relative.isAbsolute()) {
-        throw new SecurityException("Chỉ chấp nhận đường dẫn tương đối");
+        throw new SecurityException("Only relative paths are accepted");
     }
 
     for (Path part : relative) {
         if (part.toString().equals("..")) {
-            throw new SecurityException("Không chấp nhận thành phần '..'");
+            throw new SecurityException("'..' segments are not allowed");
         }
     }
 
     if (relative.getNameCount() == 0) {
-        throw new IllegalArgumentException("Cần chỉ định file");
+        throw new IllegalArgumentException("A file must be specified");
     }
     return relative;
 }
 ```
 
-Từ chối `..` ngay cả khi đường dẫn cuối cùng vẫn nằm trong root giúp chính sách dễ hiểu. Đây là chính sách nghiêm ngặt phù hợp với CLI chỉ cần nhận tên file hoặc đường dẫn con.
+Rejecting `..` even when the final path would remain inside the root keeps the policy easy to reason about. This strict policy fits CLIs that only need to accept filenames or subpaths.
 
-`Path` sử dụng quy tắc của filesystem provider trên hệ điều hành đang chạy. Trên Windows, nó nhận diện drive và UNC path; trên Linux, dấu `\` có thể là ký tự tên file thông thường. Nếu CLI nhận đường dẫn từ manifest được tạo trên hệ điều hành khác, cần định nghĩa rõ định dạng manifest và cách chuyển đổi.
+`Path` follows the filesystem provider rules of the host operating system. On Windows, it recognizes drive letters and UNC paths; on Linux, `\` can be a valid character in a filename. If the CLI accepts paths from manifests generated on a different OS, explicitly define the manifest format and conversion rules.
 
-## 6. Kiểm tra đường dẫn đã tồn tại để đọc
+## 6. Validating existing paths for reading
 
-Đối với file cần đọc, yêu cầu toàn bộ đường dẫn tồn tại, không chứa symlink theo chính sách nghiêm ngặt và là file thường. Đặt các hàm sau bên trong `AllowedFileStore`:
+For files to be read, require that the entire path exist, contain no symlinks under a strict policy, and point to a regular file. Place the following methods inside `AllowedFileStore`:
 
 ```java
 private Path resolveExistingFile(String input) throws IOException {
@@ -153,18 +153,18 @@ private Path resolveExistingFile(String input) throws IOException {
     Path candidate = root.resolve(relative).normalize();
 
     if (!candidate.startsWith(root) || candidate.equals(root)) {
-        throw new SecurityException("Đường dẫn nằm ngoài vùng cho phép");
+        throw new SecurityException("Path is outside the allowed area");
     }
 
     rejectSymbolicLinkComponents(relative);
 
     Path real = candidate.toRealPath();
     if (!real.startsWith(root)) {
-        throw new SecurityException("Đường dẫn thực nằm ngoài vùng cho phép");
+        throw new SecurityException("Real path is outside the allowed area");
     }
 
     if (!Files.isRegularFile(real, LinkOption.NOFOLLOW_LINKS)) {
-        throw new IllegalArgumentException("Đường dẫn không phải file thường");
+        throw new IllegalArgumentException("Path is not a regular file");
     }
     return real;
 }
@@ -174,29 +174,29 @@ private void rejectSymbolicLinkComponents(Path relative) {
     for (Path part : relative) {
         current = current.resolve(part);
         if (Files.isSymbolicLink(current)) {
-            throw new SecurityException("Không chấp nhận symbolic link");
+            throw new SecurityException("Symbolic links are not allowed");
         }
     }
 }
 ```
 
-Kiểm tra từng thành phần giúp từ chối cả symlink ở thư mục cha, không chỉ symlink ở file cuối. Sau đó `toRealPath()` và `startsWith(root)` xác nhận đích thực vẫn ở trong root.
+Inspecting every component rejects symlinks in parent directories as well, not only on the leaf file. Afterward, `toRealPath()` and `startsWith(root)` confirm the real target still resides inside the root.
 
-Ví dụ, nếu `workspace/reports` là symlink trỏ tới `/etc`, thì `workspace/reports/passwd` phải bị từ chối dù chuỗi đầu vào không chứa `..`.
+For example, if `workspace/reports` is a symlink pointing to `/etc`, then `workspace/reports/passwd` must be rejected even though the input string contains no `..`.
 
-## 7. Kiểm tra file mới trước khi ghi
+## 7. Validating new files before writing
 
-File đích chưa tồn tại nên không thể gọi `toRealPath()` trên toàn bộ đường dẫn. Thay vào đó:
+Because the target file does not exist yet, `toRealPath()` cannot be called on the full path. Instead:
 
-1. Phân tích đường dẫn tương đối và chuẩn hóa.
-2. Xác nhận candidate vẫn nằm trong root.
-3. Yêu cầu thư mục cha đã tồn tại.
-4. Từ chối symlink trong các thành phần thư mục cha.
-5. Phân giải thư mục cha bằng `toRealPath()`.
-6. Kiểm tra thư mục cha thực vẫn nằm trong root.
-7. Tạo file bằng chế độ `CREATE_NEW` và `NOFOLLOW_LINKS`.
+1. Parse the relative path and normalize it.
+2. Confirm the candidate remains inside the root.
+3. Require the parent directory to already exist.
+4. Reject symlinks in all parent directory components.
+5. Resolve the parent directory using `toRealPath()`.
+6. Verify the real parent directory remains inside the root.
+7. Create the file using `CREATE_NEW` and `NOFOLLOW_LINKS`.
 
-Ví dụ hàm xác định đường dẫn tạo mới:
+Example method resolving a new file path:
 
 ```java
 private Path resolveNewFile(String input) throws IOException {
@@ -204,12 +204,12 @@ private Path resolveNewFile(String input) throws IOException {
     Path candidate = root.resolve(relative).normalize();
 
     if (!candidate.startsWith(root) || candidate.equals(root)) {
-        throw new SecurityException("Đường dẫn nằm ngoài vùng cho phép");
+        throw new SecurityException("Path is outside the allowed area");
     }
 
     Path parent = candidate.getParent();
     if (parent == null) {
-        throw new IllegalArgumentException("Thiếu thư mục cha");
+        throw new IllegalArgumentException("Missing parent directory");
     }
 
     Path relativeParent = root.relativize(parent);
@@ -217,22 +217,22 @@ private Path resolveNewFile(String input) throws IOException {
 
     Path realParent = parent.toRealPath();
     if (!realParent.startsWith(root)) {
-        throw new SecurityException("Thư mục cha nằm ngoài vùng cho phép");
+        throw new SecurityException("Parent directory is outside the allowed area");
     }
 
     Path target = realParent.resolve(candidate.getFileName());
     if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
-        throw new IllegalArgumentException("File đích đã tồn tại");
+        throw new IllegalArgumentException("Destination file already exists");
     }
     return target;
 }
 ```
 
-Hàm này chỉ cho phép tạo file trong thư mục cha đã tồn tại. Nếu cần tạo thư mục con, hãy tạo từng cấp bằng service riêng và áp dụng cùng quy tắc kiểm tra cho mỗi cấp.
+This method only allows creating files in an already-existing parent directory. If subdirectories need to be created, create one level at a time in a dedicated service method and apply the same checks at each level.
 
-## 8. Ghi file mà không theo symlink ở đích
+## 8. Writing files without following destination symlinks
 
-Sau khi xác định đường dẫn mới, sử dụng `CREATE_NEW` để không ghi đè file đã tồn tại. Thêm `LinkOption.NOFOLLOW_LINKS` để không mở symlink cuối:
+Once the new path is resolved, use `CREATE_NEW` so existing files are not overwritten. Include `LinkOption.NOFOLLOW_LINKS` so a trailing symlink is not opened:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -252,13 +252,13 @@ public void writeNewTextFile(String input, String content) throws IOException {
 }
 ```
 
-`CREATE_NEW` làm thao tác tạo file thất bại nếu tên đích đã tồn tại tại thời điểm mở. Điều này tránh việc một symlink được đặt sẵn ở tên đích bị mở để ghi theo target của nó.
+`CREATE_NEW` causes file creation to fail if the destination name already exists at open time. This prevents a pre-placed symlink at the destination name from being opened for writing through its target.
 
-Nếu sản phẩm cần ghi đè, hãy thiết kế một thao tác riêng với chính sách rõ ràng: kiểm tra file hiện tại, xác định có cho phép thay thế không, ghi file tạm trong cùng thư mục, flush dữ liệu và thay thế bằng thao tác atomic khi filesystem hỗ trợ. Không dùng `CREATE` hoặc `TRUNCATE_EXISTING` tùy tiện trên một path chưa được kiểm chứng.
+If your product needs overwriting, design a separate operation with an explicit policy: inspect the existing file, confirm replacement is permitted, write to a temporary file in the same directory, flush the data, and replace atomically where the filesystem supports it. Never use `CREATE` or `TRUNCATE_EXISTING` indiscriminately on an unverified path.
 
-## 9. Đọc file với giới hạn kích thước
+## 9. Reading files with size limits
 
-Một đường dẫn nằm trong root vẫn có thể trỏ tới file rất lớn. Vì vậy, kiểm tra phạm vi path chưa đủ; cần giới hạn dung lượng đọc để tránh cạn bộ nhớ:
+A path inside the root can still point to a huge file. Path boundary checks alone are not enough; enforce a read size limit to avoid exhausting memory:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -269,18 +269,18 @@ public String readTextFile(String input) throws IOException {
     long size = Files.size(file);
 
     if (size > maxReadBytes) {
-        throw new IllegalArgumentException("File vượt quá dung lượng cho phép");
+        throw new IllegalArgumentException("File exceeds the allowed size limit");
     }
 
     return Files.readString(file, StandardCharsets.UTF_8);
 }
 ```
 
-Nếu file có thể bị thay đổi đồng thời, kích thước có thể đổi giữa lúc kiểm tra và lúc đọc. Với file lớn hoặc môi trường có đối thủ có thể sửa filesystem, đọc qua channel, giới hạn số byte thực tế và xử lý trường hợp file thay đổi trong khi đọc.
+If the file can be modified concurrently, its size may change between check time and read time. For large files or environments where an adversary can modify the filesystem, read through a channel, cap the actual bytes read, and handle files changing mid-read.
 
-## 10. Kiểm tra phạm vi khi xóa hoặc đổi tên
+## 10. Checking scope when deleting or renaming
 
-Command xóa và đổi tên có rủi ro cao hơn command đọc. Dùng cùng hàm phân giải file hiện có, kiểm tra loại file và xác nhận nghiệp vụ trước khi thao tác:
+Delete and rename commands carry higher risk than read commands. Use the same existing-file resolver, check the file type, and verify business rules before acting:
 
 ```java
 public void deleteFile(String input) throws IOException {
@@ -289,71 +289,71 @@ public void deleteFile(String input) throws IOException {
 }
 ```
 
-Với đổi tên, kiểm tra cả source và destination:
+For renames, validate both source and destination:
 
-- Source phải là file thường nằm trong root.
-- Destination phải nằm trong root và tuân theo chính sách ghi đè.
-- Không cho phép chuyển file ra ngoài root bằng destination path.
-- Nếu cần atomic move, source và destination nên nằm trên cùng filesystem; kiểm tra `AtomicMoveNotSupportedException`.
+- The source must be a regular file inside the root.
+- The destination must be inside the root and follow overwrite policies.
+- Never allow moving a file outside the root via the destination path.
+- If an atomic move is required, source and destination should reside on the same filesystem; handle `AtomicMoveNotSupportedException`.
 
-Không nhận một `Path` đã được kiểm tra từ tầng command rồi dùng lại sau thời gian dài. Service thực hiện thao tác phải kiểm tra ngay trước khi truy cập file.
+Never accept a pre-validated `Path` from the command layer and reuse it much later. The service executing the operation must validate right before accessing the file.
 
-## 11. Rủi ro TOCTOU và thay đổi filesystem đồng thời
+## 11. TOCTOU risks and concurrent filesystem changes
 
-TOCTOU (time of check to time of use) xảy ra khi ứng dụng kiểm tra đường dẫn ở thời điểm A, nhưng file hoặc thư mục bị thay đổi trước khi ứng dụng mở ở thời điểm B.
+TOCTOU (time of check to time of use) happens when the application validates a path at time A, yet the file or directory is altered before the application opens it at time B.
 
-Ví dụ:
+Example:
 
-1. CLI kiểm tra `workspace/reports/output.txt` nằm trong root.
-2. Một process khác đổi `workspace/reports` thành symlink trỏ ra ngoài.
-3. CLI gọi `Files.writeString(...)`.
-4. File có thể được ghi vào vị trí mà ứng dụng không dự định.
+1. The CLI verifies `workspace/reports/output.txt` lies inside the root.
+2. Another process replaces `workspace/reports` with a symlink pointing outside.
+3. The CLI calls `Files.writeString(...)`.
+4. The file may be written to an unintended location.
 
-`normalize()`, `toRealPath()` và `NOFOLLOW_LINKS` giảm nhiều rủi ro nhưng không tạo ra một giao dịch filesystem bao trùm tất cả thành phần cha. Trong môi trường mà người dùng không tin cậy có thể sửa thư mục cùng lúc, cần dùng quyền hệ điều hành để ngăn họ thay đổi root, hoặc sử dụng `SecureDirectoryStream` khi filesystem provider hỗ trợ.
+`normalize()`, `toRealPath()`, and `NOFOLLOW_LINKS` reduce much of the risk, but do not create a filesystem transaction spanning every parent component. In environments where untrusted users can modify directories concurrently, use OS permissions to prevent them from modifying the root, or use `SecureDirectoryStream` when supported by the filesystem provider.
 
-`SecureDirectoryStream` cho phép thao tác tương đối với một directory handle đã mở và cung cấp các thao tác an toàn hơn khi filesystem bị thay đổi đồng thời. Không phải provider nào cũng hỗ trợ; kiểm tra khả năng tại runtime và có chính sách fallback an toàn. <Link url="https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/SecureDirectoryStream.html" title="SecureDirectoryStream API — Java 17"/>.
+`SecureDirectoryStream` enables operations relative to an already-open directory handle and provides safer primitives when the filesystem mutates concurrently. Not all providers support it; check capability at runtime and define a safe fallback policy. <Link url="https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/SecureDirectoryStream.html" title="SecureDirectoryStream API — Java 17"/>.
 
-## 12. Giải nén archive và lỗi Zip Slip
+## 12. Archive extraction and Zip Slip
 
-Khi command nhận ZIP để giải nén, tên entry trong archive là dữ liệu không tin cậy. Một entry như `../../outside.txt` có thể khiến file được ghi ra ngoài thư mục đích. Lỗ hổng này thường được gọi là Zip Slip.
+When a command accepts a ZIP archive to extract, entry names inside the archive are untrusted data. An entry like `../../outside.txt` can cause a file to be written outside the target directory. This vulnerability is commonly called Zip Slip.
 
-Với mỗi entry:
+For every entry:
 
-1. Phân tích tên entry thành `Path`.
-2. Từ chối path tuyệt đối và thành phần `..`.
-3. Resolve entry dưới extraction root rồi normalize.
-4. Kiểm tra `startsWith(extractionRoot)`.
-5. Kiểm tra symlink và thư mục cha theo chính sách.
-6. Tạo file mới bằng `CREATE_NEW` và `NOFOLLOW_LINKS`.
-7. Giới hạn số entry, tổng dung lượng giải nén và độ sâu thư mục.
+1. Parse the entry name as a `Path`.
+2. Reject absolute paths and `..` segments.
+3. Resolve the entry under the extraction root and normalize it.
+4. Check `startsWith(extractionRoot)`.
+5. Check symlinks and parent directories per policy.
+6. Create new files using `CREATE_NEW` and `NOFOLLOW_LINKS`.
+7. Cap entry count, total extracted size, and directory nesting depth.
 
-Ví dụ kiểm tra đường dẫn entry:
+Example entry path validation:
 
 ```java
 Path extractionRoot = destination.toRealPath();
 Path entryPath = Path.of(zipEntry.getName());
 
 if (entryPath.isAbsolute()) {
-    throw new SecurityException("Archive chứa đường dẫn tuyệt đối");
+    throw new SecurityException("Archive contains an absolute path");
 }
 
 for (Path part : entryPath) {
     if (part.toString().equals("..")) {
-        throw new SecurityException("Archive chứa path traversal");
+        throw new SecurityException("Archive contains path traversal");
     }
 }
 
 Path output = extractionRoot.resolve(entryPath).normalize();
 if (!output.startsWith(extractionRoot)) {
-    throw new SecurityException("Entry nằm ngoài thư mục giải nén");
+    throw new SecurityException("Entry lies outside the extraction directory");
 }
 ```
 
-Đây mới là bước kiểm tra đường dẫn. Trước khi tạo file, vẫn phải áp dụng kiểm tra symlink và cách ghi an toàn như các mục trước. Không tin cậy tên entry, metadata, kích thước khai báo hoặc số lượng file trong archive.
+This is only the path check. Before creating files, still apply symlink validation and safe file creation as described above. Never trust entry names, metadata, declared sizes, or file counts inside an archive.
 
-## 13. Tích hợp kiểm tra đường dẫn vào command Spring Shell
+## 13. Integrating path validation into Spring Shell commands
 
-Command chỉ nên nhận chuỗi đường dẫn và giao toàn bộ chính sách filesystem cho service:
+The command should accept only a path string and delegate all filesystem policy to the service:
 
 ```java
 import java.io.IOException;
@@ -371,7 +371,7 @@ public class FileCommands {
         this.fileStore = fileStore;
     }
 
-    @ShellMethod(key = "file read", value = "Đọc file trong workspace")
+    @ShellMethod(key = "file read", value = "Read a file inside the workspace")
     public String read(
             @ShellOption(value = "--path") String path) throws IOException {
         try {
@@ -379,42 +379,42 @@ public class FileCommands {
         }
         catch (SecurityException | IllegalArgumentException ex) {
             throw new IllegalArgumentException(
-                    "Không thể đọc file trong workspace: " + ex.getMessage());
+                    "Unable to read file in workspace: " + ex.getMessage());
         }
     }
 }
 ```
 
-Không dùng `@ShellOption` để tự động chuyển thành `Path` rồi bỏ qua validation của service. Giữ đầu vào là `String` giúp service kiểm tra chính sách trước khi thao tác. Nếu nhiều command cần đọc/ghi/xóa, tất cả phải gọi cùng một service thay vì tự xây dựng `root.resolve(...)` riêng.
+Do not use `@ShellOption` to auto-convert directly into `Path` and bypass service validation. Keeping the input as `String` lets the service enforce policy before acting. When multiple commands read/write/delete, all of them must call the same policy service instead of each building its own `root.resolve(...)`.
 
-## 14. Không để thông báo lỗi làm lộ filesystem
+## 14. Do not let error messages expose the filesystem
 
-Thông báo cho người dùng nên giải thích vì sao thao tác bị từ chối mà không tiết lộ đường dẫn tuyệt đối hoặc cấu trúc thư mục nhạy cảm:
+User-facing messages should explain why the operation was rejected without leaking absolute paths or sensitive directory structures:
 
-| Không nên trả về | Nên trả về |
+| Do not return | Return instead |
 | --- | --- |
-| `Access denied: /home/service/.ssh/id_rsa` | `Đường dẫn nằm ngoài workspace được phép` |
-| Stack trace đầy đủ từ `FileSystemException` | `Không thể đọc file; hãy kiểm tra quyền và đường dẫn` |
-| Đường dẫn root tuyệt đối trong mọi lỗi | Tên thao tác và tên file tương đối đã được làm sạch |
+| `Access denied: /home/service/.ssh/id_rsa` | `Path lies outside the permitted workspace` |
+| Full stack trace from `FileSystemException` | `Unable to read file; please verify permissions and path` |
+| Absolute root path in every error | Operation name and sanitized relative filename |
 
-Log nội bộ có thể ghi mã lỗi, command, operation ID và đường dẫn tương đối sau khi kiểm tra. Không ghi nội dung file, token hoặc đường dẫn tuyệt đối của thư mục nhạy cảm nếu không cần thiết.
+Internal logs can record error codes, command names, operation IDs, and validated relative paths. Do not log file contents, tokens, or absolute paths of sensitive directories unnecessarily.
 
-## 15. Phân quyền hệ điều hành và cấu hình thư mục
+## 15. Operating system permissions and directory configuration
 
-Kiểm tra trong Java không thay thế quyền truy cập của hệ điều hành. Process chạy CLI nên có quyền tối thiểu:
+Checks in Java do not replace operating system access controls. The process running the CLI should hold minimal privileges:
 
-- Chỉ cấp read cho command cần đọc.
-- Chỉ cấp write/create cho thư mục xuất dữ liệu.
-- Không chạy CLI bằng tài khoản quản trị nếu không cần.
-- Không đặt workspace trong thư mục chứa secrets hoặc file cấu hình hệ thống.
-- Bảo vệ root và các thư mục cha để người dùng không tin cậy không thể thay symlink hoặc đổi quyền.
-- Khi chạy trong container, mount đúng thư mục dữ liệu và dùng user không phải root.
+- Grant read-only access for read-only commands.
+- Grant write/create access only on data output directories.
+- Never run the CLI under an administrative account unnecessarily.
+- Never place the workspace inside directories containing secrets or system configuration files.
+- Protect the root and parent directories so untrusted users cannot swap symlinks or alter permissions.
+- When running in containers, mount only the required data directory and use a non-root user.
 
-Nếu workspace nằm trên network filesystem hoặc filesystem có semantics đặc biệt, kiểm tra hành vi symlink, atomic move, permission và file locking của môi trường đó.
+If the workspace lives on a network filesystem or a filesystem with special semantics, verify symlink, atomic move, permission, and file-locking behavior in that environment.
 
-## 16. Kiểm thử đường dẫn và phạm vi file
+## 16. Testing paths and file boundaries
 
-Dùng thư mục tạm để kiểm tra service mà không đụng tới file thật của người dùng:
+Use temporary directories to test the service without touching real user files:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -451,55 +451,55 @@ class AllowedFileStoreTests {
 }
 ```
 
-Đoạn test minh họa cách tổ chức; constructor và cấu hình `maxReadBytes` cần khớp với implementation hoàn chỉnh của ứng dụng. Bổ sung test cho đường dẫn tuyệt đối, file không tồn tại, symlink ở file cuối và thư mục cha, file quá lớn, destination đã tồn tại, ZIP entry chứa `..` và thay đổi symlink đồng thời.
+This test snippet illustrates the structure; the constructor and `maxReadBytes` setting should match the application's complete implementation. Add tests for absolute paths, missing files, symlinks on leaf files and parent directories, oversized files, already-existing destinations, ZIP entries containing `..`, and concurrent symlink swaps.
 
-Trên hệ điều hành không hỗ trợ tạo symlink trong test (ví dụ Windows thiếu quyền Developer Mode hoặc privilege phù hợp), đánh dấu test symlink theo điều kiện môi trường và chạy chúng trong một job CI có quyền cần thiết.
+On operating systems that do not allow creating symlinks in tests (e.g., Windows without Developer Mode or appropriate privileges), gate symlink tests conditionally by environment and run them in a CI job with the required permissions.
 
-## 17. Lỗi thường gặp
+## 17. Common mistakes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Chặn `../` nhưng vẫn đọc được file ngoài root | Symlink ở thư mục cha | Kiểm tra từng thành phần và `toRealPath()` |
-| `startsWith` trả kết quả sai | So sánh chuỗi path thay vì đối tượng Path | Dùng `Path.startsWith(Path)` |
-| File mới không qua được `toRealPath()` | File đích chưa tồn tại | Phân giải parent hiện có và kiểm tra file name |
-| Ghi file qua symlink | Dùng `CREATE`/`TRUNCATE_EXISTING` mà không chặn symlink | Dùng `CREATE_NEW` và `NOFOLLOW_LINKS` khi tạo mới |
-| Đường dẫn hợp lệ lúc kiểm tra nhưng thoát root khi ghi | TOCTOU do filesystem thay đổi | Bảo vệ quyền thư mục; dùng `SecureDirectoryStream` nếu provider hỗ trợ |
-| Giải nén ZIP ghi ra ngoài đích | Không kiểm tra tên entry | Kiểm tra mọi entry trước khi tạo file |
-| Đọc file gây cạn bộ nhớ | Không giới hạn kích thước | Kiểm tra và giới hạn số byte thực đọc |
-| Command này an toàn, command khác thì không | Mỗi command tự kiểm tra path | Tập trung policy trong một file service dùng chung |
+| Blocked `../` yet still reads files outside root | Symlink in a parent directory | Check every path component and `toRealPath()` |
+| `startsWith` returns wrong result | Compared string paths instead of `Path` objects | Use `Path.startsWith(Path)` |
+| New file fails `toRealPath()` | Destination file does not exist yet | Resolve existing parent and check filename |
+| Writes through a symlink | Used `CREATE`/`TRUNCATE_EXISTING` without blocking symlinks | Use `CREATE_NEW` and `NOFOLLOW_LINKS` on creation |
+| Path valid at check time yet escapes root on write | TOCTOU from concurrent filesystem mutation | Lock down directory permissions; use `SecureDirectoryStream` if supported |
+| ZIP extraction writes outside destination | Entry names not validated | Validate every entry before creating files |
+| File read exhausts memory | Missing size limit | Check and cap actual bytes read |
+| One command is safe, another is not | Each command checks paths independently | Centralize policy in one shared file service |
 
-## 18. Bài thực hành tổng hợp
+## 18. Comprehensive hands-on exercise
 
-Xây dựng nhóm command quản lý workspace:
+Build a workspace management command group:
 
-1. Cấu hình `app.files.root` và `app.files.max-read-bytes`.
-2. Tạo `AllowedFileStore` lưu root đã phân giải bằng `toRealPath()`.
-3. Viết parser chỉ chấp nhận đường dẫn tương đối và từ chối `..`.
-4. Viết hàm resolve file hiện có, kiểm tra mọi thành phần symlink và xác nhận real path nằm trong root.
-5. Viết hàm resolve file mới, kiểm tra parent hiện có và tạo file bằng `CREATE_NEW`/`NOFOLLOW_LINKS`.
-6. Tạo command `file read`, `file write` và `file delete` dùng chung service.
-7. Giới hạn dung lượng đọc/ghi và loại file được phép.
-8. Tạo command `archive extract` kiểm tra từng ZIP entry, symlink, số file và tổng dung lượng.
-9. Viết test cho traversal, absolute path, symlink, file quá lớn và destination đã tồn tại.
-10. Kiểm tra quyền hệ điều hành của workspace và chạy CLI bằng tài khoản có quyền tối thiểu.
+1. Configure `app.files.root` and `app.files.max-read-bytes`.
+2. Create `AllowedFileStore` storing the root resolved via `toRealPath()`.
+3. Write a parser accepting only relative paths and rejecting `..`.
+4. Implement an existing-file resolver checking every symlink component and confirming the real path sits inside root.
+5. Implement a new-file resolver validating the existing parent and creating files with `CREATE_NEW`/`NOFOLLOW_LINKS`.
+6. Create `file read`, `file write`, and `file delete` commands sharing the service.
+7. Cap read/write sizes and allowed file types.
+8. Create an `archive extract` command validating every ZIP entry, symlinks, file count, and total extracted size.
+9. Write tests for traversal, absolute paths, symlinks, oversized files, and existing destinations.
+10. Verify OS permissions on the workspace and run the CLI with a least-privilege account.
 
-## 19. Tiêu chí hoàn thành
+## 19. Completion criteria
 
-| Năng lực | Tiêu chí |
+| Competency | Criterion |
 | --- | --- |
-| Path parsing | Từ chối path rỗng, tuyệt đối, không hợp lệ và `..` |
-| Canonicalization | Phân biệt `normalize()` và `toRealPath()` |
-| Root boundary | Dùng `Path.startsWith(Path)` để giới hạn trong root |
-| Symlink | Kiểm tra symlink ở file cuối và mọi thư mục cha |
-| New file | Xác thực parent và dùng `CREATE_NEW`/`NOFOLLOW_LINKS` |
-| File operations | Đọc, ghi, xóa, rename đều dùng một policy service |
-| Resource limits | Giới hạn kích thước file và archive extraction |
-| TOCTOU | Hiểu race giữa check/use và biện pháp giảm thiểu |
-| Spring Shell | Command nhận chuỗi path và giao việc kiểm tra cho service |
-| Testing | Có test traversal, absolute path, symlink và boundary |
-| OS permissions | Chạy với quyền tối thiểu và bảo vệ workspace |
+| Path parsing | Rejects empty, absolute, invalid paths, and `..` |
+| Canonicalization | Distinguishes `normalize()` and `toRealPath()` |
+| Root boundary | Uses `Path.startsWith(Path)` to stay inside root |
+| Symlinks | Checks symlinks on leaf files and all parent directories |
+| New files | Validates parent and uses `CREATE_NEW`/`NOFOLLOW_LINKS` |
+| File operations | Read, write, delete, and rename all use one policy service |
+| Resource limits | Caps file sizes and archive extraction |
+| TOCTOU | Understands check/use races and mitigations |
+| Spring Shell | Commands accept path strings and delegate validation to the service |
+| Testing | Covers traversal, absolute paths, symlinks, and boundaries |
+| OS permissions | Runs with least privilege and protects the workspace |
 
-## Tài liệu tham khảo
+## References
 
 - [Java 17 — Path API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html)
 - [Java 17 — Files API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html)

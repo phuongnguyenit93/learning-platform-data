@@ -1,72 +1,72 @@
-# Thêm khóa, đổi tên khóa và loại bỏ khóa theo giai đoạn
+# Adding, Renaming, and Removing Keys in Phases
 
-Trong hệ thống dùng Spring Cloud Config, cấu hình là một hợp đồng giữa repository, Config Server và các phiên bản ứng dụng đang chạy. Một khóa YAML có thể được nhiều service, nhiều profile và nhiều phiên bản ứng dụng sử dụng. Vì vậy, thêm một khóa thường khá đơn giản, nhưng đổi tên hoặc loại bỏ khóa có thể làm hỏng ứng dụng trong lúc triển khai rolling update nếu phiên bản cũ và mới cùng tồn tại.
+In a system using Spring Cloud Config, configuration is a contract between the repository, Config Server, and running application versions. A YAML key may be used by multiple services, multiple profiles, and multiple application versions. Therefore, adding a key is relatively straightforward, whereas renaming or removing a key can break applications during a rolling update when old and new versions coexist.
 
-Quản trị thay đổi cấu hình nên dùng chiến lược **expand – migrate – contract**: mở rộng hợp đồng để phiên bản cũ và mới cùng hoạt động; chuyển dần consumer sang khóa mới; sau khi xác minh không còn consumer dùng khóa cũ mới loại bỏ nó. Cách này giảm rủi ro triển khai đồng thời nhiều service và cho phép rollback trong thời gian chuyển tiếp.
+Configuration change management should use the **expand – migrate – contract** strategy: expand the contract so old and new versions work together; gradually migrate consumers to the new key; only after verifying that no consumers still use the old key should it be removed. This approach reduces the risk of deploying multiple services simultaneously and allows rollback during the transition period.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xem tên khóa, kiểu dữ liệu, ý nghĩa và default như một phần hợp đồng cấu hình.
-- Thêm khóa mới mà không làm hỏng phiên bản ứng dụng cũ.
-- Đổi tên khóa theo từng giai đoạn và hỗ trợ cả tên cũ lẫn tên mới trong thời gian migration.
-- Phân biệt đổi tên thuần túy với thay đổi ý nghĩa hoặc đơn vị của cấu hình.
-- Loại bỏ khóa sau khi xác nhận mọi consumer đã ngừng sử dụng.
-- Kiểm soát thay đổi trên Git repository, profile, label và các nguồn override.
-- Dùng `@ConfigurationProperties`, validation, metric và log để theo dõi migration.
-- Chuẩn bị rollback và kiểm thử tương thích giữa các phiên bản ứng dụng.
+- Treat key names, data types, semantics, and defaults as part of a configuration contract.
+- Add new keys without breaking older application versions.
+- Rename keys in phases and support both old and new names during migration.
+- Distinguish a pure rename from a change in configuration semantics or units.
+- Remove a key after confirming every consumer has stopped using it.
+- Control changes across Git repositories, profiles, labels, and override sources.
+- Use `@ConfigurationProperties`, validation, metrics, and logs to monitor migration.
+- Prepare rollback and compatibility testing between application versions.
 
-## 2. Khóa cấu hình là một hợp đồng
+## 2. A configuration key is a contract
 
-Một cấu hình không chỉ là chuỗi nằm trong YAML. Nó có các thuộc tính mà producer và consumer cần thống nhất:
+A configuration item is not just a string in YAML. It has properties that producers and consumers must agree on:
 
-- **Tên:** ví dụ `payments.client-timeout`.
-- **Kiểu:** `Duration`, `boolean`, `int`, URI hoặc danh sách.
-- **Đơn vị:** milliseconds, seconds, bytes, phần trăm hoặc một đơn vị rõ ràng khác.
-- **Ý nghĩa:** timeout kết nối, timeout đọc hay tổng thời gian request.
-- **Phạm vi:** dùng chung, theo application, profile, region hay tenant.
-- **Giá trị mặc định:** điều gì xảy ra khi khóa không được khai báo.
-- **Ràng buộc:** min/max, nullable hay bắt buộc, tập giá trị hợp lệ.
-- **Chủ sở hữu:** nhóm chịu trách nhiệm thay đổi và hỗ trợ.
+- **Name:** for example `payments.client-timeout`.
+- **Type:** `Duration`, `boolean`, `int`, URI, or list.
+- **Unit:** milliseconds, seconds, bytes, percentage, or another explicit unit.
+- **Meaning:** connection timeout, read timeout, or total request duration.
+- **Scope:** shared, per application, profile, region, or tenant.
+- **Default value:** what happens when the key is omitted.
+- **Constraints:** min/max, nullable vs. required, valid value set.
+- **Owner:** the team responsible for changes and support.
 
-Ví dụ:
+Example:
 
 ```yaml
 payments:
   client-timeout: 3s
 ```
 
-Tên `client-timeout` cần thể hiện đúng ý nghĩa và kiểu dữ liệu được bind. Nếu giá trị thực tế là timeout đọc response, nên đặt tên cụ thể như `read-timeout` thay vì dùng một tên chung chung có thể bị hiểu theo nhiều cách.
+The name `client-timeout` should accurately reflect its meaning and bound data type. If the actual value is a response read timeout, name it specifically such as `read-timeout` rather than using a generic name open to multiple interpretations.
 
-Trước khi thay đổi một khóa, hãy tìm hiểu các consumer và nguồn cung cấp giá trị. Một khóa có thể được khai báo ở `application.yml`, `application-prod.yml`, file riêng service trong Config repository, biến môi trường, tham số dòng lệnh hoặc giá trị mặc định trong code. Chỉ sửa một file có thể chưa hoàn tất migration.
+Before changing a key, identify all consumers and value sources. A key may be declared in `application.yml`, `application-prod.yml`, service-specific files in the Config repository, environment variables, command-line arguments, or code defaults. Editing only one file may leave the migration incomplete.
 
-## 3. Chiến lược expand – migrate – contract
+## 3. The expand – migrate – contract strategy
 
-Chiến lược này chia thay đổi không tương thích thành các bước nhỏ có thể triển khai độc lập.
+This strategy breaks incompatible changes into small, independently deployable steps.
 
 ```mermaid
 flowchart TD
-    A[Hiện trạng: chỉ có khóa cũ] --> B[EXPAND: thêm khóa mới, giữ khóa cũ]
-    B --> C[MIGRATE: triển khai consumer đọc khóa mới, fallback khóa cũ]
-    C --> D[VERIFY: mọi instance và service đã dùng khóa mới]
-    D --> E[CONTRACT: ngừng ghi và xóa khóa cũ]
-    E --> F[REMOVE COMPAT: bỏ fallback cũ khỏi code]
+    A[Current state: only old key exists] --> B[EXPAND: add new key, keep old key]
+    B --> C[MIGRATE: deploy consumers reading new key, fallback to old key]
+    C --> D[VERIFY: all instances and services use new key]
+    D --> E[CONTRACT: stop writing and delete old key]
+    E --> F[REMOVE COMPAT: remove old fallback from code]
 ```
 
-Ba giai đoạn chính:
+Three main phases:
 
-1. **Expand:** thêm khóa hoặc cấu trúc mới nhưng vẫn giữ khả năng tương thích với consumer hiện tại.
-2. **Migrate:** triển khai code và dữ liệu cấu hình theo từng service/profile; theo dõi consumer nào còn dùng khóa cũ.
-3. **Contract:** chỉ sau khi không còn consumer cũ, loại bỏ khóa cũ và mã tương thích.
+1. **Expand:** add the new key or structure while preserving compatibility with existing consumers.
+2. **Migrate:** deploy code and configuration data per service/profile; monitor which consumers still use the old key.
+3. **Contract:** only after no old consumers remain, remove the old key and compatibility code.
 
-Không nên gộp cả ba giai đoạn vào một commit hoặc một lần rollout nếu ứng dụng có nhiều replica hoặc nhiều service phát hành độc lập. Khi đó, phiên bản cũ có thể đọc cấu hình sau khi khóa nó cần đã bị xóa.
+Do not combine all three phases into a single commit or rollout if the application has multiple replicas or multiple independently released services. Otherwise, older versions might read configuration after the key they rely on has already been deleted.
 
-## 4. Thêm một khóa mới
+## 4. Adding a new key
 
-Thêm khóa là thay đổi tương đối an toàn nếu consumer cũ không bắt buộc phải biết khóa đó và giá trị mặc định hợp lý.
+Adding a key is a relatively safe change if older consumers do not need to know about it and the default value is sensible.
 
-Ví dụ muốn bổ sung giới hạn số lần thử lại:
+For example, adding a retry count limit:
 
 ```yaml
 payments:
@@ -74,21 +74,21 @@ payments:
   max-retries: 2
 ```
 
-### Bước 1: Xác định default và hành vi khi thiếu
+### Step 1: Determine the default and missing-key behavior
 
-Trước khi thêm, cần quyết định:
+Before adding it, decide:
 
-- Khóa có bắt buộc không?
-- Nếu không có thì dùng default nào?
-- Default có an toàn cho mọi môi trường không?
-- Có cần khai báo ở tất cả profile hay chỉ profile có hành vi khác biệt?
-- Kiểu dữ liệu và giới hạn hợp lệ là gì?
+- Is the key required?
+- If absent, what default is used?
+- Is the default safe for every environment?
+- Must it be declared in every profile or only profiles with differing behavior?
+- What are the data type and valid bounds?
 
-Không thêm một default tùy tiện chỉ để ứng dụng khởi động. Ví dụ `max-retries=1000` có thể khiến hệ thống tạo tải lớn khi backend lỗi. Default cần dựa trên yêu cầu vận hành và được kiểm thử.
+Do not add an arbitrary default merely so the application starts. For example, `max-retries=1000` can cause the system to generate heavy load when a backend fails. Defaults must be grounded in operational requirements and tested.
 
-### Bước 2: Cập nhật cấu hình và code tương thích
+### Step 2: Update configuration and compatible code
 
-Ví dụ `@ConfigurationProperties`:
+Example `@ConfigurationProperties`:
 
 ```java
 import jakarta.validation.constraints.Max;
@@ -103,11 +103,11 @@ public record PaymentsProperties(
 }
 ```
 
-Trong ứng dụng thực tế, nếu khóa chưa được khai báo ở mọi môi trường, hãy cung cấp default rõ ràng hoặc dùng kiểu nullable phù hợp trước khi validation. Ví dụ có thể dùng constructor binding với default có chủ đích, hoặc field initializer trong class mutable.
+In a real application, if the key is not yet declared in every environment, provide an explicit default or use an appropriate nullable type before validation. For instance, you can use constructor binding with intentional defaults, or field initializers in a mutable class.
 
-### Bước 3: Kiểm tra toàn bộ profile
+### Step 3: Check all profiles
 
-Ví dụ repository:
+Example repository:
 
 ```text
 config-repo/
@@ -118,42 +118,42 @@ config-repo/
 └── payments-service.yml
 ```
 
-Nếu `max-retries` được dùng chung, có thể đặt trong `application.yml`. Nếu mỗi môi trường cần giá trị riêng, hãy khai báo override ở profile tương ứng. Kiểm tra các giá trị hiệu lực sau khi hợp nhất property source, không chỉ nội dung của một tệp.
+If `max-retries` is shared, it can be placed in `application.yml`. If each environment needs its own value, declare overrides in the corresponding profile. Check the effective values after property source merging, not only the contents of a single file.
 
-### Bước 4: Rollout và xác minh
+### Step 4: Roll out and verify
 
-Triển khai code có hiểu khóa mới, sau đó xác nhận giá trị đã bind và hành vi retry đúng như dự kiến. Nếu consumer cũ không đọc khóa mới, việc thêm khóa không làm nó hỏng; tuy nhiên, đừng xóa khóa cũ hoặc thay đổi hành vi cũ trong cùng lần thay đổi nếu các phiên bản cũ còn chạy.
+Deploy code that understands the new key, then confirm the bound value and retry behavior work as expected. If old consumers do not read the new key, adding it does not break them; however, do not delete old keys or alter old behavior in the same change while old versions are still running.
 
-## 5. Đổi tên khóa: ví dụ thực tế
+## 5. Renaming a key: a practical example
 
-Giả sử khóa hiện tại là:
+Suppose the current key is:
 
 ```yaml
 payments:
   timeout: 3s
 ```
 
-Tên `timeout` quá chung. Nhóm muốn đổi thành `payments.client-timeout` để làm rõ đây là timeout của client.
+The name `timeout` is too generic. The team wants to rename it to `payments.client-timeout` to clarify that it is a client timeout.
 
-Đổi tên thuần túy nghĩa là hai khóa có cùng ý nghĩa, cùng kiểu và cùng đơn vị. Nếu khóa mới đổi từ milliseconds sang seconds hoặc đổi từ read timeout sang total request timeout, đó là thay đổi semantics; không được xử lý như một alias đơn giản.
+A pure rename means both keys share the exact same meaning, type, and unit. If the new key changes from milliseconds to seconds or from a read timeout to a total request timeout, that is a semantic change; it must not be treated as a simple alias.
 
-### Giai đoạn A — Expand: thêm khóa mới, giữ khóa cũ
+### Phase A — Expand: add the new key, keep the old key
 
-Trong Config repository, khai báo cả hai khóa với cùng giá trị:
+In the Config repository, declare both keys with the same value:
 
 ```yaml
 payments:
-  timeout: 3s          # legacy key, giữ cho consumer cũ
-  client-timeout: 3s   # key mới cho consumer đã migrate
+  timeout: 3s          # legacy key, kept for old consumers
+  client-timeout: 3s   # new key for migrated consumers
 ```
 
-Thực hiện ở các context cần thiết: cấu hình chung, từng application và từng profile. Nếu chỉ thêm khóa mới vào `application.yml` nhưng `payments-service-prod.yml` đang override khóa cũ bằng giá trị khác, hai consumer có thể nhận giá trị không giống nhau.
+Apply this across all necessary contexts: shared config, each application, and each profile. If you only add the new key in `application.yml` while `payments-service-prod.yml` overrides the old key with a different value, two consumers could receive different values.
 
-Trong giai đoạn này, mọi phiên bản cũ vẫn đọc `payments.timeout`; phiên bản mới có thể đọc `payments.client-timeout` và fallback về khóa cũ.
+During this phase, all old versions continue reading `payments.timeout`; the new version can read `payments.client-timeout` and fall back to the old key.
 
-### Giai đoạn B — Migrate: code hỗ trợ khóa mới và fallback cũ
+### Phase B — Migrate: code supports the new key and falls back to the old one
 
-Ví dụ một properties class giữ cả hai trường trong thời gian chuyển tiếp:
+Example properties class keeping both fields during the transition period:
 
 ```java
 import java.time.Duration;
@@ -194,50 +194,50 @@ public class PaymentsProperties {
 }
 ```
 
-Consumer dùng `effectiveClientTimeout()` thay vì đọc trực tiếp `getTimeout()`. Quy tắc ưu tiên trong ví dụ là khóa mới thắng khóa cũ. Default cuối cùng phải phù hợp với hợp đồng của ứng dụng.
+Consumers call `effectiveClientTimeout()` instead of reading `getTimeout()` directly. The precedence rule in this example is that the new key wins over the old key. The final default must align with the application's contract.
 
-Trong code production, nên ghi nhận việc fallback cũ được sử dụng bằng metric hoặc log có giới hạn tần suất. Không log giá trị cấu hình nhạy cảm. Có thể phát cảnh báo khi fallback vẫn còn xuất hiện sau thời điểm migration dự kiến.
+In production code, track usage of the legacy fallback via metrics or rate-limited logs. Do not log sensitive configuration values. Alert if the fallback continues appearing past the planned migration date.
 
-Nếu cả hai khóa cùng được khai báo nhưng có giá trị khác nhau, cần quyết định rõ:
+If both keys are declared with different values, decide explicitly:
 
-- Khóa mới thắng và ghi cảnh báo; hoặc
-- Từ chối khởi động vì cấu hình mâu thuẫn.
+- New key wins and a warning is logged; or
+- Fail startup due to conflicting configuration.
 
-Với cấu hình ảnh hưởng an toàn, thanh toán hoặc dữ liệu, fail startup khi hai khóa mâu thuẫn thường dễ phát hiện hơn việc âm thầm chọn một giá trị.
+For configuration affecting safety, payments, or data integrity, failing startup on conflicting keys is usually easier to catch than silently picking one value.
 
-### Giai đoạn C — Migrate mọi consumer
+### Phase C — Migrate all consumers
 
-Triển khai phiên bản hỗ trợ khóa mới đến tất cả replica và service liên quan. Trong rolling deployment, cả code cũ và mới có thể cùng chạy:
+Deploy the version supporting the new key to all replicas and related services. During a rolling deployment, old and new code may run side by side:
 
-| Consumer | Khóa được đọc | Khóa cần tiếp tục tồn tại |
+| Consumer | Key read | Keys that must remain present |
 | --- | --- | --- |
-| Phiên bản cũ | `payments.timeout` | Bắt buộc |
-| Phiên bản chuyển tiếp | `payments.client-timeout`, fallback `payments.timeout` | Cả hai |
-| Phiên bản mới sau migration | `payments.client-timeout` | Chỉ khóa mới |
+| Old version | `payments.timeout` | Required |
+| Transitional version | `payments.client-timeout`, fallback `payments.timeout` | Both |
+| Post-migration new version | `payments.client-timeout` | New key only |
 
-Không xóa khóa cũ khi vẫn còn một replica hoặc job cũ có thể khởi động lại. Cần kiểm tra cả worker nền, batch job, scheduled job, tool vận hành và service ít được triển khai.
+Do not remove the old key while an old replica or job could still restart. Check background workers, batch jobs, scheduled jobs, operational tools, and infrequently deployed services.
 
-### Giai đoạn D — Contract: ngừng dùng và xóa khóa cũ
+### Phase D — Contract: deprecate and remove the old key
 
-Sau khi tất cả consumer đã dùng khóa mới:
+After all consumers use the new key:
 
-1. Kiểm tra metric fallback cũ về 0 trong khoảng thời gian đủ dài.
-2. Kiểm tra version đang chạy ở mọi môi trường và replica.
-3. Kiểm tra không còn deployment cũ có thể rollback về code chỉ hiểu khóa cũ.
-4. Xóa `payments.timeout` khỏi mọi context và profile.
-5. Triển khai code loại bỏ fallback và trường cũ.
-6. Kiểm tra lại giá trị hiệu lực và hành vi ứng dụng.
+1. Verify the legacy fallback metric stays at 0 for a sufficiently long observation window.
+2. Check running versions across every environment and replica.
+3. Confirm no old deployment remains that could roll back to code understanding only the old key.
+4. Remove `payments.timeout` from all contexts and profiles.
+5. Deploy code removing the fallback and old field.
+6. Re-verify effective values and application behavior.
 
-Không nên xóa khóa cũ chỉ vì metric về 0 trong vài phút. Cần tính đến service chạy theo lịch, môi trường DR, batch job theo tháng và quy trình rollback.
+Do not delete the old key merely because the metric is 0 for a few minutes. Account for scheduled services, DR environments, monthly batch jobs, and rollback procedures.
 
-## 6. Thứ tự ưu tiên khi cả khóa cũ và mới xuất hiện
+## 6. Precedence when both old and new keys appear
 
-Khi hai khóa được khai báo ở nhiều property source, có hai lớp ưu tiên cần hiểu:
+When two keys are declared across multiple property sources, two precedence layers must be understood:
 
-1. **Ưu tiên giữa property source:** Config Data, file cục bộ, biến môi trường, system property và command line có thứ tự ưu tiên của Spring Boot/Spring Cloud.
-2. **Ưu tiên giữa hai tên khóa trong code:** logic tương thích quyết định khóa mới hay cũ được dùng khi cả hai cùng có giá trị.
+1. **Precedence between property sources:** Config Data, local files, environment variables, system properties, and command-line arguments follow Spring Boot/Spring Cloud precedence order.
+2. **Precedence between the two key names in code:** compatibility logic decides whether the new or old key is used when both have values.
 
-Ví dụ remote Config Server có:
+For example, remote Config Server has:
 
 ```yaml
 payments:
@@ -245,177 +245,177 @@ payments:
   client-timeout: 4s
 ```
 
-Nhưng biến môi trường lại override khóa mới:
+But an environment variable overrides the new key:
 
 ```text
 PAYMENTS_CLIENT_TIMEOUT=5s
 ```
 
-Khi đó `effectiveClientTimeout()` nhận giá trị `5s` nếu `Environment` bind theo quy tắc tương ứng. Đừng chỉ nhìn YAML trong Git rồi kết luận ứng dụng đang dùng `4s`.
+Then `effectiveClientTimeout()` receives `5s` if `Environment` binds according to the corresponding rules. Do not look only at YAML in Git and conclude the application is using `4s`.
 
-Trong giai đoạn migration, nên giữ hai khóa đồng nhất trong cùng một môi trường và kiểm tra giá trị hiệu lực trên từng instance. Nếu khóa mới và cũ được override từ các nguồn khác nhau, consumer có thể hành xử khác nhau giữa môi trường hoặc replica.
+During migration, keep both keys consistent within the same environment and verify effective values on each instance. If the new and old keys are overridden from different sources, consumers may behave differently across environments or replicas.
 
-## 7. Thay đổi semantics không phải là đổi tên
+## 7. Semantic changes are not renames
 
-Một thay đổi chỉ được xem là rename an toàn khi ý nghĩa, đơn vị, kiểu dữ liệu, default và phạm vi không đổi.
+A change is considered a safe rename only when meaning, unit, data type, default, and scope remain identical.
 
-Ví dụ sau không phải rename thuần túy:
+The following example is not a pure rename:
 
 ```yaml
 payments:
   timeout: 3000 # milliseconds
 ```
 
-đổi thành:
+changed to:
 
 ```yaml
 payments:
   client-timeout: 3s
 ```
 
-Nếu code cũ bind số nguyên milliseconds nhưng code mới bind `Duration`, cần xác định cách biểu diễn và chuyển đổi. Cũng cần xác nhận `timeout` cũ có ý nghĩa là connect timeout, read timeout hay tổng thời gian request. Nếu ý nghĩa thay đổi, hãy tạo một cấu hình mới có semantics rõ ràng và migration riêng; không copy giá trị cũ sang khóa mới một cách máy móc.
+If old code binds an integer in milliseconds while new code binds a `Duration`, define how representation and conversion work. Also confirm whether the old `timeout` meant connect timeout, read timeout, or total request time. If the meaning changes, create a new configuration with clear semantics and a dedicated migration; do not mechanically copy old values to the new key.
 
-Với thay đổi semantics:
+For semantic changes:
 
-- Tài liệu hóa đơn vị và hành vi mới.
-- Xác định giá trị chuyển đổi từ giá trị cũ.
-- Có thể cần chạy song song hai cấu hình trong một khoảng thời gian.
-- Kiểm thử boundary, timeout, retry và tương tác với downstream.
-- Có kế hoạch rollback giá trị và code, không chỉ rollback tên khóa.
+- Document the new unit and behavior.
+- Determine converted values from the old values.
+- You may need to run both configurations in parallel for a period.
+- Test boundaries, timeouts, retries, and downstream interactions.
+- Have a rollback plan for both values and code, not just the key name.
 
-## 8. Loại bỏ khóa cấu hình an toàn
+## 8. Safely removing a configuration key
 
-Loại bỏ khóa có thể gây lỗi bind hoặc làm ứng dụng dùng default ngoài ý muốn. Trước khi xóa, cần chứng minh khóa không còn consumer.
+Removing a key can cause binding errors or make the application fall back to unintended defaults. Before deleting, prove the key has no remaining consumers.
 
-### Kiểm kê consumer
+### Inventory consumers
 
-Kiểm tra các nơi có thể tham chiếu khóa:
+Check all places that may reference the key:
 
-- `@Value("${...}")` và `@ConfigurationProperties`.
-- `application.yml`, profile-specific files và file ngoài ứng dụng.
-- Config repository: `application*.yml`, `<application>*.yml` và context theo profile.
-- Biến môi trường và system properties.
-- Helm values, Kubernetes ConfigMap/Secret, manifest hoặc deployment template.
-- CI/CD variable, script, job, batch worker và scheduled task.
-- Test fixture, integration test, tài liệu vận hành và dashboard.
-- Các service ít phát hành hoặc chỉ chạy trong DR/region dự phòng.
+- `@Value("${...}")` and `@ConfigurationProperties`.
+- `application.yml`, profile-specific files, and external application files.
+- Config repository: `application*.yml`, `<application>*.yml`, and profile contexts.
+- Environment variables and system properties.
+- Helm values, Kubernetes ConfigMaps/Secrets, manifests, or deployment templates.
+- CI/CD variables, scripts, jobs, batch workers, and scheduled tasks.
+- Test fixtures, integration tests, operational docs, and dashboards.
+- Infrequently released services or services running only in DR/standby regions.
 
-### Deprecate trước khi xóa
+### Deprecate before deleting
 
-Đánh dấu khóa cũ là deprecated trong tài liệu cấu hình và release notes. Nếu có thể, ứng dụng nên ghi warning khi khóa cũ được bind hoặc fallback được dùng. Cảnh báo cần nêu tên khóa và phiên bản dự kiến loại bỏ, nhưng không in giá trị secret.
+Mark the old key as deprecated in configuration docs and release notes. If possible, the application should log a warning when the old key is bound or the fallback is used. The warning should state the key name and planned removal version without printing secret values.
 
-Ví dụ thông báo:
+Example message:
 
 ```text
 Configuration key 'payments.timeout' is deprecated.
 Use 'payments.client-timeout'; legacy fallback will be removed after release 2027.02.
 ```
 
-### Xóa khỏi repository trước, xóa support trong code sau
+### Delete from the repository first, remove code support later
 
-Trình tự phù hợp thường là:
+A typical sequence is:
 
-1. Ngừng ghi khóa cũ trong pipeline cập nhật cấu hình.
-2. Xóa khóa cũ khỏi tất cả file/context/profile sau khi code mới đã được triển khai.
-3. Theo dõi ứng dụng trong một khoảng thời gian đủ dài.
-4. Loại bỏ trường cũ, fallback và warning khỏi code trong một release tiếp theo.
+1. Stop writing the old key in configuration update pipelines.
+2. Delete the old key from all files/contexts/profiles once new code is deployed.
+3. Monitor the application for a sufficiently long period.
+4. Remove the old field, fallback, and warning from code in a subsequent release.
 
-Trong một số tình huống, có thể xóa code fallback trước khi xóa dữ liệu cũ nếu mọi consumer đã chắc chắn dùng khóa mới. Hãy giữ trình tự nhất quán với khả năng rollback của tổ chức.
+In some situations, fallback code can be removed before deleting old data if all consumers are confirmed to use the new key. Keep the sequence consistent with your organization's rollback capabilities.
 
-## 9. Quản lý thay đổi trong Git repository
+## 9. Managing changes in a Git repository
 
-Git cung cấp lịch sử commit và review cho cấu hình. Mỗi thay đổi nên có phạm vi rõ ràng và có thể truy ngược.
+Git provides commit history and review for configuration. Every change should have a clear scope and traceability.
 
-Quy trình đề xuất:
+Recommended workflow:
 
-1. Tạo branch cho thay đổi cấu hình.
-2. Cập nhật các context/profile liên quan trong cùng một thay đổi logic.
-3. Chạy lint/validation YAML và kiểm tra tên khóa, kiểu, default.
-4. Review bởi owner của ứng dụng bị ảnh hưởng.
-5. Kiểm thử với Config Server bằng đúng application/profile/label.
-6. Merge vào branch phát hành sau khi có phê duyệt.
-7. Theo dõi webhook/refresh và xác minh client nhận giá trị mới.
-8. Ghi lại commit SHA, thời gian, người phê duyệt và release ứng dụng liên quan.
+1. Create a branch for the configuration change.
+2. Update all relevant contexts/profiles in the same logical change.
+3. Run YAML lint/validation and check key names, types, and defaults.
+4. Obtain review from owners of affected applications.
+5. Test with Config Server using the exact application/profile/label.
+6. Merge into the release branch after approval.
+7. Monitor webhooks/refresh and verify clients receive new values.
+8. Record the commit SHA, timestamp, approvers, and associated application releases.
 
-Không sửa trực tiếp nhiều profile trên production mà không có lịch sử và review. Nếu có emergency change, vẫn cần ghi nhận người thực hiện, lý do, giá trị trước/sau theo chính sách, thời điểm và kế hoạch đưa thay đổi trở lại quy trình chuẩn.
+Do not edit multiple production profiles directly without history and review. If an emergency change occurs, still record the actor, reason, before/after values per policy, timestamp, and plan to bring the change back into the standard process.
 
-### Thay đổi nhiều khóa có cần atomic không?
+### Do multi-key changes need to be atomic?
 
-Nếu ứng dụng chỉ hoạt động đúng khi hai khóa được thay đổi cùng nhau, hãy commit chúng trong cùng một thay đổi cấu hình và đảm bảo Config Server trả một snapshot nhất quán. Ví dụ đổi `payments.endpoint` và `payments.auth-mode` cùng lúc có thể cần atomic để tránh client nhận endpoint mới nhưng auth mode cũ.
+If an application works properly only when two keys change together, commit them in the same configuration change and ensure Config Server serves a consistent snapshot. For example, changing `payments.endpoint` and `payments.auth-mode` together may need to be atomic to avoid a client receiving the new endpoint with the old auth mode.
 
-Với thay đổi phân tán qua nhiều repository hoặc nhiều backend, không mặc định có transaction toàn cục. Hãy thiết kế các bước tương thích để trạng thái trung gian vẫn hoạt động, hoặc dùng version/label bất biến để phát hành một bộ cấu hình đồng bộ.
+For changes distributed across multiple repositories or multiple backends, there is no global transaction by default. Design compatible steps so intermediate states still work, or use immutable versions/labels to release a synchronized configuration bundle.
 
-## 10. Versioning và phát hành cấu hình
+## 10. Configuration versioning and release
 
-Với Git backend, có thể dùng branch, tag hoặc commit để xác định phiên bản cấu hình. Trong production, một release nên có khả năng truy ngược đến:
+With a Git backend, branches, tags, or commits can identify configuration versions. In production, a release should be traceable to:
 
-- Commit SHA hoặc tag của Config repository.
-- Application name, profile và label mà client yêu cầu.
-- Phiên bản ứng dụng đang đọc cấu hình.
-- Thời điểm refresh và trạng thái xác minh.
+- The Config repository commit SHA or tag.
+- The application name, profile, and label requested by clients.
+- The application version reading the configuration.
+- The refresh timestamp and verification status.
 
-Tag bất biến hoặc commit SHA giúp tái lập cấu hình khi cần điều tra. Branch như `main` dễ cập nhật nhưng nội dung thay đổi theo thời gian; nhiều replica có thể fetch ở các thời điểm khác nhau.
+Immutable tags or commit SHAs make configuration reproducible during investigations. Branches like `main` are easy to update but their contents change over time; multiple replicas might fetch at different moments.
 
-Nếu dùng label riêng cho từng đợt phát hành, hãy quản lý vòng đời label và tránh xóa label khi còn ứng dụng đang tham chiếu. Với Vault hoặc backend không dựa trên Git, cần có version marker, audit và quy trình snapshot/rollback tương đương.
+If using dedicated labels per release, manage label lifecycles and avoid deleting labels while applications still reference them. For Vault or non-Git backends, maintain version markers, audits, and equivalent snapshot/rollback procedures.
 
-## 11. Rollout và rollback trong lúc đổi khóa
+## 11. Rollout and rollback while changing keys
 
-Rollback không chỉ là revert commit cấu hình. Nó phải tương thích với phiên bản code đang chạy.
+Rollback is not just reverting a configuration commit. It must be compatible with the currently running code version.
 
-Ví dụ:
+Example:
 
-| Trạng thái | Code | Config | Có thể rollback? |
+| State | Code | Config | Rollback possible? |
 | --- | --- | --- | --- |
-| Ban đầu | Chỉ đọc `payments.timeout` | Chỉ có khóa cũ | Có |
-| Expand | Code cũ | Có cả khóa cũ và mới | Có; code cũ vẫn đọc khóa cũ |
-| Migrate | Code mới đọc khóa mới, fallback cũ | Có cả hai khóa | Có; rollback code cũ vẫn đọc khóa cũ |
-| Contract dữ liệu | Code mới chỉ đọc khóa mới | Chỉ có khóa mới | Không thể rollback code cũ nếu không khôi phục khóa cũ |
-| Contract code | Code không còn hỗ trợ khóa cũ | Chỉ có khóa mới | Cần rollback theo release có cả dữ liệu và code tương thích |
+| Initial | Reads only `payments.timeout` | Only old key exists | Yes |
+| Expand | Old code | Both old and new keys exist | Yes; old code still reads old key |
+| Migrate | New code reads new key, falls back to old | Both keys exist | Yes; rolling back old code still reads old key |
+| Data contract | New code reads only new key | Only new key exists | Cannot roll back old code without restoring old key |
+| Code contract | Code no longer supports old key | Only new key exists | Must roll back as a release pair with compatible data and code |
 
-Do đó, giữ khóa cũ trong suốt rollback window. Chỉ xóa nó sau khi release cũ không còn là phương án rollback được hỗ trợ.
+Therefore, retain the old key throughout the entire rollback window. Remove it only after the old release is no longer a supported rollback target.
 
-Nếu cần rollback khẩn cấp, phục hồi cả code và config về một cặp phiên bản tương thích. Không revert riêng YAML trong khi code hiện tại đã yêu cầu khóa mới mà không có fallback.
+If an emergency rollback is needed, restore both code and config to a compatible pair of versions. Do not revert YAML alone when current code already requires the new key without a fallback.
 
-## 12. Kiểm thử tương thích trước khi merge
+## 12. Pre-merge compatibility testing
 
-Một thay đổi cấu hình nên được kiểm thử ít nhất ở các cấp:
+A configuration change should be tested at least at the following levels:
 
-### Kiểm tra cấu trúc
+### Structural checks
 
-- YAML hợp lệ.
-- Tên khóa đúng convention.
-- Kiểu dữ liệu có thể bind.
-- Không có khóa trùng hoặc typo.
-- Profile và application context được cập nhật đầy đủ.
+- Valid YAML.
+- Key names follow conventions.
+- Data types are bindable.
+- No duplicate keys or typos.
+- Profiles and application contexts are completely updated.
 
-### Kiểm tra binding và validation
+### Binding and validation checks
 
-- Khởi động application với cấu hình của từng profile.
-- Xác nhận `@ConfigurationProperties` nhận đúng giá trị.
-- Kiểm tra default khi khóa không tồn tại.
-- Kiểm tra trường hợp giá trị ngoài min/max hoặc sai định dạng.
-- Kiểm tra xung đột giữa khóa cũ và khóa mới.
+- Start the application with each profile's configuration.
+- Confirm `@ConfigurationProperties` receives the expected values.
+- Test defaults when keys are absent.
+- Test values outside min/max or in invalid formats.
+- Test conflicts between old and new keys.
 
-### Kiểm tra tương thích phiên bản
+### Version compatibility checks
 
-- Code cũ chạy được khi cả hai khóa tồn tại.
-- Code chuyển tiếp ưu tiên khóa mới và fallback khóa cũ đúng cách.
-- Code mới chạy được khi chỉ có khóa mới.
-- Rollback code cũ vẫn chạy được khi khóa cũ còn trong repository.
-- Không xóa khóa cũ trước khi mọi consumer cũ đã kết thúc.
+- Old code runs when both keys exist.
+- Transitional code prioritizes the new key and falls back to the old key properly.
+- New code runs when only the new key exists.
+- Rolled-back old code still runs while the old key remains in the repository.
+- The old key is not deleted before all old consumers finish.
 
-### Kiểm tra refresh
+### Refresh checks
 
-- Cập nhật repository và xác nhận Config Server trả đúng property source.
-- Gửi refresh hoặc Bus event theo cơ chế triển khai.
-- Kiểm tra `Environment`, bean và hành vi thực tế sau refresh.
-- Xác nhận mọi replica nhận cùng giá trị.
+- Update the repository and confirm Config Server returns the expected property sources.
+- Send a refresh or Bus event according to the deployment mechanism.
+- Verify `Environment`, beans, and actual behavior after refresh.
+- Confirm all replicas receive the same values.
 
-## 13. Theo dõi migration bằng metric và log
+## 13. Monitoring migration with metrics and logs
 
-Không nên dựa vào việc “đã deploy hết” để quyết định xóa khóa cũ. Hãy tạo bằng chứng quan sát được.
+Do not rely on "everything has been deployed" to decide when to delete the old key. Produce observable evidence.
 
-Ví dụ metric khái niệm:
+Conceptual metrics example:
 
 ```text
 config_legacy_key_fallback_total{application="payments"} 0
@@ -423,37 +423,37 @@ config_binding_failure_total{application="payments"} 0
 config_revision_info{application="payments",revision="a1b2c3d"} 1
 ```
 
-Các metric trên chỉ minh họa tên và ý nghĩa, không phải metric mặc định của Spring Cloud Config. Ứng dụng cần instrument riêng nếu muốn theo dõi fallback, lỗi binding và revision.
+The metrics above illustrate names and meanings only; they are not default Spring Cloud Config metrics. Applications must add their own instrumentation to track fallbacks, binding failures, and revisions.
 
-Nên theo dõi:
+Things to monitor:
 
-- Số lần code phải fallback sang khóa cũ.
-- Số lần khóa mới bị thiếu hoặc sai kiểu.
-- Số lần hai khóa cùng xuất hiện nhưng khác giá trị.
-- Số instance đang chạy phiên bản code cũ.
-- Revision/label cấu hình mà từng instance đã nạp.
-- Sự kiện refresh thành công/thất bại.
-- Lỗi nghiệp vụ liên quan sau khi đổi cấu hình.
+- How often code falls back to the old key.
+- How often the new key is missing or has the wrong type.
+- How often both keys appear with different values.
+- How many instances are running old code versions.
+- Which configuration revision/label each instance loaded.
+- Refresh success/failure events.
+- Related business errors after configuration changes.
 
-Không đưa secret, token, password hoặc giá trị nhạy cảm vào label, log hoặc metric. Dùng tên khóa, application, profile và revision không nhạy cảm để quan sát.
+Never put secrets, tokens, passwords, or sensitive values into labels, logs, or metrics. Use non-sensitive key names, applications, profiles, and revisions for observability.
 
-## 14. Những lỗi thường gặp khi thêm, đổi tên hoặc xóa khóa
+## 14. Common pitfalls when adding, renaming, or removing keys
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Phiên bản cũ không khởi động sau khi thêm khóa mới | Thay đổi khác đi kèm đã xóa/đổi khóa cũ hoặc làm thay đổi cấu trúc | Giữ hợp đồng cũ trong giai đoạn expand |
-| Phiên bản mới dùng default thay vì giá trị trong Config Server | Tên khóa mới sai, profile thiếu hoặc binding prefix không khớp | Kiểm tra Environment, property source và tên prefix |
-| Một số service dùng giá trị mới, số khác dùng giá trị cũ | Code hoặc profile chưa được migrate đồng bộ | Kiểm kê consumer, profile và revision từng service |
-| Khóa mới và cũ có giá trị khác nhau | Một profile hoặc biến môi trường chỉ override một trong hai | Đồng bộ giá trị trong giai đoạn migration và kiểm tra precedence |
-| Rename làm thay đổi đơn vị | Code cũ và mới bind kiểu khác nhau | Xác định semantics và chuyển đổi đơn vị tường minh |
-| Xóa khóa làm ứng dụng dùng default ngoài ý muốn | Consumer vẫn phụ thuộc khóa nhưng thiếu validation | Thêm validation hoặc fail-fast khi thiếu cấu hình bắt buộc |
-| Rollback code thất bại | Khóa cũ đã bị xóa trước khi hết rollback window | Khôi phục cấu hình tương thích cùng release code |
-| Chỉ một profile lỗi | Migration chưa cập nhật mọi profile/context | Kiểm tra application, profile, region và label |
-| Không biết còn consumer cũ hay không | Không có metric/log hoặc inventory deployment | Thêm telemetry và chờ hết vòng đời batch/DR trước khi xóa |
+| Old version fails to start after adding a new key | An accompanying change deleted/renamed an old key or altered structure | Preserve the old contract during the expand phase |
+| New version uses default instead of Config Server value | Wrong new key name, missing profile, or mismatched binding prefix | Inspect `Environment`, property sources, and prefix name |
+| Some services use the new value, others use the old value | Code or profiles were not migrated consistently | Inventory consumers, profiles, and revisions per service |
+| New and old keys have different values | A profile or environment variable overrides only one of them | Synchronize values during migration and check precedence |
+| Rename changes units | Old and new code bind different types | Define semantics and convert units explicitly |
+| Deleting a key makes the app use unintended defaults | Consumer still depends on the key but lacks validation | Add validation or fail fast when required config is missing |
+| Code rollback fails | Old key was deleted before the rollback window closed | Restore compatible configuration along with the code release |
+| Only one profile fails | Migration missed some profiles/contexts | Check application, profile, region, and label |
+| Unsure whether old consumers remain | Missing metrics/logs or deployment inventory | Add telemetry and wait out batch/DR lifecycles before deleting |
 
-## 15. Ví dụ quy trình đổi tên hoàn chỉnh
+## 15. Example of a complete rename workflow
 
-Yêu cầu: đổi `orders.api.timeout` thành `orders.api.read-timeout` mà không làm gián đoạn các replica đang chạy phiên bản cũ.
+Requirement: rename `orders.api.timeout` to `orders.api.read-timeout` without disrupting replicas running the old version.
 
 ### Release 1: Expand
 
@@ -466,23 +466,23 @@ orders:
     read-timeout: 4s
 ```
 
-Chưa thay đổi consumer cũ. Kiểm tra tất cả profile có hai khóa bằng nhau.
+Do not modify old consumers yet. Verify all profiles have equal values for both keys.
 
 ### Release 2: Migrate code
 
-Code mới bind cả hai khóa và ưu tiên `read-timeout`. Nếu khóa mới chưa có, fallback `timeout`. Phát metric khi fallback được dùng. Triển khai rolling update để phiên bản cũ và mới cùng hoạt động.
+New code binds both keys and prioritizes `read-timeout`. If the new key is absent, it falls back to `timeout`. Emit a metric whenever the fallback is used. Roll out via rolling update so old and new versions operate side by side.
 
 ### Release 3: Verify
 
-- Không còn instance chạy code cũ.
-- Metric fallback bằng 0 trong thời gian quan sát.
-- Không có batch job hoặc môi trường DR còn dùng khóa cũ.
-- Mọi profile có `read-timeout` và giá trị hiệu lực đúng.
-- Rollback window cho code cũ đã kết thúc hoặc đã có kế hoạch khôi phục khóa cũ.
+- No instances remain running old code.
+- Fallback metric stays at 0 throughout the observation period.
+- No batch jobs or DR environments still use the old key.
+- Every profile has `read-timeout` with the correct effective value.
+- The rollback window for old code has closed or a plan exists to restore the old key.
 
 ### Release 4: Contract
 
-Config repository chỉ còn:
+Config repository retains only:
 
 ```yaml
 orders:
@@ -490,27 +490,27 @@ orders:
     read-timeout: 4s
 ```
 
-Triển khai code loại bỏ fallback và trường `timeout`. Kiểm tra lại startup, refresh và hành vi request. Ghi nhận commit cấu hình và release ứng dụng đã hoàn tất migration.
+Deploy code that removes the fallback and the `timeout` field. Re-verify startup, refresh, and request behavior. Record the configuration commit and application release completing the migration.
 
-## 16. Checklist quản trị thay đổi cấu hình
+## 16. Configuration change management checklist
 
-- [ ] Xác định owner, consumer và ý nghĩa của khóa.
-- [ ] Ghi rõ kiểu dữ liệu, đơn vị, default và validation.
-- [ ] Kiểm kê mọi application, profile, label và nguồn override.
-- [ ] Phân biệt rename thuần túy với thay đổi semantics.
-- [ ] Thêm khóa mới trước khi yêu cầu consumer chuyển sang khóa mới.
-- [ ] Giữ khóa cũ trong giai đoạn rolling deployment và rollback.
-- [ ] Code chuyển tiếp ưu tiên khóa mới, fallback khóa cũ theo quy tắc rõ ràng.
-- [ ] Có metric/log không nhạy cảm để theo dõi fallback và lỗi binding.
-- [ ] Kiểm tra hai khóa không mâu thuẫn ở mọi profile.
-- [ ] Review và kiểm thử thay đổi trong Git trước khi merge.
-- [ ] Xác minh Config Server trả đúng application/profile/label.
-- [ ] Xác minh mọi client instance đã nhận cấu hình mới.
-- [ ] Chỉ xóa khóa cũ sau khi không còn consumer và rollback window đã kết thúc.
-- [ ] Loại bỏ fallback trong release riêng sau khi contract dữ liệu.
-- [ ] Lưu commit/revision, phê duyệt, thời điểm và kết quả xác minh.
+- [ ] Identified owners, consumers, and meaning of the key.
+- [ ] Documented data type, unit, default, and validation.
+- [ ] Inventoried all applications, profiles, labels, and override sources.
+- [ ] Distinguished pure rename from semantic change.
+- [ ] Added the new key before requiring consumers to switch to it.
+- [ ] Kept the old key throughout rolling deployments and rollback windows.
+- [ ] Transitional code prioritizes the new key and falls back to the old key by explicit rules.
+- [ ] Added non-sensitive metrics/logs to track fallbacks and binding failures.
+- [ ] Verified the two keys do not conflict in any profile.
+- [ ] Reviewed and tested changes in Git before merging.
+- [ ] Verified Config Server serves the expected application/profile/label.
+- [ ] Verified all client instances received the new configuration.
+- [ ] Deleted the old key only after no consumers remain and the rollback window closed.
+- [ ] Removed the fallback in a separate release after the data contract phase.
+- [ ] Saved commit/revision, approvals, timestamps, and verification results.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
 - [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html)
 - [Spring Boot — Type-safe Configuration Properties](https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.typesafe-configuration-properties)

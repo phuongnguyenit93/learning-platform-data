@@ -1,12 +1,12 @@
-# Thiết kế chỉ mục bổ sung khi adapter có nhu cầu truy vấn lớn
+# Designing Secondary Indexes When Adapters Have Heavy Query Demand
 
-Khi dữ liệu còn ít, quét toàn bộ entity trong một keyspace có thể đủ nhanh. Khi số lượng bản ghi tăng, truy vấn theo email, trạng thái hoặc tenant có thể trở thành điểm nghẽn. Secondary index ánh xạ giá trị thuộc tính sang ID của entity để giảm số bản ghi cần đọc.
+When data is small, scanning all entities in a keyspace can be fast enough. As record counts grow, querying by email, status, or tenant can become a bottleneck. A secondary index maps property values to entity IDs to reduce how many records must be read.
 
-Trong Spring Data KeyValue, @Id xác định khóa chính trong keyspace. Các thuộc tính khác không tự động trở thành index chỉ vì repository có method findByEmail. Với Map adapter, truy vấn theo thuộc tính thường cần duyệt các giá trị nếu không có index riêng. KeyValueAdapter cũng không cung cấp mô hình secondary index thống nhất cho mọi backend.
+In Spring Data KeyValue, `@Id` identifies the primary key within a keyspace. Other properties do not automatically become indexed just because a repository defines a `findByEmail` method. With the Map adapter, property queries generally need to iterate over values unless a dedicated index exists. `KeyValueAdapter` also does not provide a uniform secondary index model across all backends.
 
-## 1. Primary key và secondary index
+## 1. Primary Key and Secondary Index
 
-Entity Customer có thể được ánh xạ vào keyspace customers. Primary key là ID; secondary index ánh xạ thuộc tính khác tới một hoặc nhiều ID.
+A `Customer` entity can be mapped to the `customers` keyspace. The primary key is the ID; a secondary index maps another property to one or more IDs.
 
 ```text
 Primary store:
@@ -24,77 +24,77 @@ status:
   PENDING -> {cus-002}
 ```
 
-Primary store giữ entity đầy đủ. Secondary index giữ thông tin tối thiểu để tìm candidate ID. Sau khi có ID, query component đọc entity từ primary store và kiểm tra lại điều kiện.
+The primary store holds full entities. The secondary index holds minimal information to locate candidate IDs. After obtaining the IDs, the query component reads entities from the primary store and re-verifies the conditions.
 
-Không nên nhầm secondary index với keyspace. Keyspace chia entity theo nhóm logic; ID định danh bản ghi; secondary index cung cấp đường tìm kiếm bổ sung theo thuộc tính.
+Do not confuse a secondary index with a keyspace. A keyspace groups entities logically; an ID identifies a record; a secondary index provides an additional lookup path by property.
 
-## 2. Xác định workload trước khi tạo index
+## 2. Identifying Workload Before Creating Indexes
 
-Không nên tạo index cho mọi property. Mỗi index tiêu tốn bộ nhớ và làm tăng công việc khi ghi. Trước khi thiết kế, hãy thu thập access pattern:
+Do not create an index for every property. Every index consumes memory and increases write work. Before designing indexes, gather access patterns:
 
-- Thuộc tính nào được dùng thường xuyên trong điều kiện lọc?
-- Truy vấn cần equality, range, prefix hay nhiều điều kiện?
-- Một giá trị thường khớp với bao nhiêu entity?
-- Tỷ lệ đọc so với ghi là bao nhiêu?
-- Dữ liệu có thường xuyên đổi thuộc tính được index không?
-- Truy vấn cần sort hoặc pagination không?
-- Có yêu cầu duy nhất cho thuộc tính không?
-- Có phân vùng theo tenant không?
+- Which properties are used frequently in filter predicates?
+- Do queries need equality, range, prefix, or multi-condition matching?
+- How many entities does a single value typically match?
+- What is the read-to-write ratio?
+- Does data frequently change indexed properties?
+- Do queries require sorting or pagination?
+- Is there a uniqueness requirement on the property?
+- Is data partitioned by tenant?
 
-Một index thường đáng cân nhắc khi truy vấn theo thuộc tính chạy thường xuyên, keyspace lớn, scan gây latency/CPU đáng kể và chi phí duy trì index thấp hơn lợi ích đọc.
+An index is usually worth considering when property queries run frequently, the keyspace is large, scanning incurs significant latency/CPU, and index maintenance costs are lower than read savings.
 
-| Truy vấn | Tần suất | Số bản ghi khớp | Hướng thiết kế |
+| Query | Frequency | Matching Records | Design Direction |
 |---|---:|---:|---|
-| Tìm Customer theo ID | Rất cao | 1 | Dùng primary key |
-| Tìm theo email duy nhất | Cao | 1 | Unique index |
-| Tìm theo status | Cao | Nhiều | Non-unique index |
-| Tìm theo khoảng age | Trung bình | Nhiều | Range index |
-| Tìm theo tenant và status | Cao | Một phần | Composite index |
-| Tìm theo tên tùy ý, ít dùng | Thấp | Không xác định | Scan có thể đủ |
+| Find Customer by ID | Very high | 1 | Use primary key |
+| Find by unique email | High | 1 | Unique index |
+| Find by status | High | Many | Non-unique index |
+| Find by age range | Medium | Many | Range index |
+| Find by tenant and status | High | Partial | Composite index |
+| Find by arbitrary name, rarely used | Low | Unknown | Scanning may suffice |
 
-Độ chọn lọc (selectivity) quan trọng. Index theo status chỉ có hai giá trị ACTIVE và INACTIVE có thể trả về phần lớn dữ liệu; nó vẫn có ích nếu kết hợp với tenant hoặc điều kiện chọn lọc khác.
+Selectivity matters. A status index with only two values (`ACTIVE` and `INACTIVE`) may return most of the dataset; it can still be useful when combined with tenant or another selective filter.
 
-## 3. Các loại secondary index
+## 3. Types of Secondary Indexes
 
-### 3.1. Equality index
+### 3.1. Equality Index
 
-Equality index hỗ trợ điều kiện bằng như email = giá trị hoặc status = giá trị.
+An equality index supports exact-match predicates such as `email = value` or `status = value`.
 
-Với thuộc tính không duy nhất, cấu trúc thường là:
+For non-unique properties, the structure is typically:
 
 ```text
 Map<NormalizedValue, Set<EntityId>>
 ```
 
-Một giá trị có thể ánh xạ tới nhiều ID. Tra cứu lấy tập ID tương ứng rồi đọc entity trong primary store.
+One value can map to multiple IDs. Lookups fetch the corresponding ID set and then read entities from the primary store.
 
-### 3.2. Unique index
+### 3.2. Unique Index
 
-Unique index ánh xạ một giá trị sang một ID duy nhất:
+A unique index maps one value to a single ID:
 
 ```text
 Map<NormalizedEmail, EntityId>
 ```
 
-Ví dụ email cần duy nhất trong một tenant. Khi thêm entity mới, thao tác chiếm giá trị phải có tính nguyên tử. Nếu chỉ kiểm tra giá trị đã tồn tại rồi mới ghi, hai request đồng thời có thể cùng vượt qua bước kiểm tra.
+For example, emails must be unique within a tenant. When adding a new entity, claiming the value must be atomic. If you merely check whether the value already exists before writing, two concurrent requests can both pass the check.
 
-Unique index cần xác định phạm vi duy nhất: toàn hệ thống, trong một tenant, hay trong một keyspace. Phạm vi đó phải được phản ánh trong index key.
+A unique index must define its uniqueness scope: system-wide, per tenant, or per keyspace. That scope must be reflected in the index key.
 
-### 3.3. Range index
+### 3.3. Range Index
 
-Range index hỗ trợ điều kiện lớn hơn, nhỏ hơn hoặc khoảng thời gian:
+A range index supports greater-than, less-than, or time-interval conditions:
 
-- age >= 18
-- createdAt từ ngày A đến ngày B
-- score trong một khoảng
+- `age >= 18`
+- `createdAt` from date A to date B
+- `score` within an interval
 
-Cấu trúc có thứ tự như TreeMap hoặc NavigableMap có thể hỗ trợ lấy một dải giá trị. Độ phức tạp thường gần O(log n + k) cho thao tác tìm range và duyệt k kết quả, tùy cấu trúc và cách xử lý duplicate value.
+Ordered structures such as `TreeMap` or `NavigableMap` can support retrieving a value range. Complexity is typically around O(log n + k) for locating the range and iterating over `k` results, depending on the structure and how duplicate values are handled.
 
-Một hash map không giữ thứ tự, nên không thể tự đáp ứng range query hiệu quả.
+A hash map preserves no ordering, so it cannot efficiently satisfy range queries on its own.
 
-### 3.4. Composite index
+### 3.4. Composite Index
 
-Composite index kết hợp nhiều thuộc tính, ví dụ tenantId và status:
+A composite index combines multiple properties, such as `tenantId` and `status`:
 
 ```text
 (tenant-01, ACTIVE)  -> {cus-001, cus-008}
@@ -102,26 +102,26 @@ Composite index kết hợp nhiều thuộc tính, ví dụ tenantId và status:
 (tenant-02, ACTIVE)  -> {cus-021, cus-022}
 ```
 
-Composite index hữu ích khi truy vấn thường xuyên dùng cùng một nhóm điều kiện. Với cấu trúc hash map theo tuple, truy vấn thường cần giá trị của toàn bộ tuple. Nếu cần prefix hoặc range trên thành phần đầu, phải chọn cấu trúc có thứ tự và thiết kế comparator phù hợp.
+A composite index is helpful when queries frequently use the same group of conditions. With a tuple-keyed hash map, queries generally need values for the entire tuple. If prefix or range queries on the leading component are needed, choose an ordered structure and design an appropriate comparator.
 
-Không nên tạo mọi hoán vị của các thuộc tính. Mỗi index mới tăng chi phí ghi, bộ nhớ và độ phức tạp đồng bộ.
+Do not create every permutation of properties. Each additional index increases write cost, memory usage, and synchronization complexity.
 
-## 4. Chọn cấu trúc dữ liệu cho index
+## 4. Choosing Data Structures for Indexes
 
-| Cấu trúc | Truy vấn phù hợp | Đặc điểm |
+| Structure | Suitable Queries | Characteristics |
 |---|---|---|
-| HashMap<K, ID> | Equality, giá trị duy nhất | Tra cứu trung bình gần O(1), không giữ thứ tự |
-| HashMap<K, Set<ID>> | Equality, giá trị trùng | Một giá trị ánh xạ nhiều entity |
-| TreeMap / NavigableMap | Range và thứ tự | Duy trì thứ tự, thường O(log n) cho cập nhật/tìm kiếm |
-| Composite key map | Equality nhiều điều kiện | Tra cứu tuple chính xác |
-| Inverted index | Token, tag hoặc từ khóa | Một token ánh xạ tới tập ID |
-| Native index của backend | Truy vấn theo khả năng database | Backend quản lý index và query plan |
+| `HashMap<K, ID>` | Equality, unique values | Average O(1) lookup, unordered |
+| `HashMap<K, Set<ID>>` | Equality, duplicate values | One value maps to multiple entities |
+| `TreeMap` / `NavigableMap` | Range and ordering | Maintains order, typically O(log n) for updates/lookups |
+| Composite key map | Multi-condition equality | Exact tuple lookup |
+| Inverted index | Tokens, tags, or keywords | One token maps to a set of IDs |
+| Backend native index | Queries supported by the database | Backend manages indexes and query plans |
 
-Với index nhiều giá trị, không dùng Map<String, String> nếu một giá trị có thể thuộc nhiều entity. Dùng tập ID hoặc cấu trúc tương đương.
+For multi-valued indexes, do not use `Map<String, String>` if a value can belong to multiple entities. Use a set of IDs or an equivalent structure.
 
-## 5. Chuẩn hóa giá trị trước khi lập index
+## 5. Normalizing Values Before Indexing
 
-Giá trị dùng để index phải được chuẩn hóa giống nhau ở cả lúc ghi và lúc truy vấn. Với email, ví dụ có thể trim khoảng trắng và chuyển về chữ thường:
+Values used for indexing must be normalized identically on both writes and queries. For email, for example, you can trim whitespace and convert to lowercase:
 
 ```java
 import java.util.Locale;
@@ -141,13 +141,13 @@ public final class IndexKeys {
 }
 ```
 
-Chuẩn hóa cần phản ánh semantics nghiệp vụ. Không phải mọi chuỗi đều có thể lowercase an toàn; với tên riêng hoặc dữ liệu ngôn ngữ, quy tắc so sánh có thể phụ thuộc locale và collation. Không tự ý chuẩn hóa dữ liệu theo cách làm hai giá trị nghiệp vụ khác nhau trở thành một.
+Normalization must reflect business semantics. Not all strings can be lowercased safely; for proper names or linguistic data, comparison rules may depend on locale and collation. Do not normalize data in a way that collapses two distinct business values into one.
 
-Nếu index theo ngày hoặc số, hãy giữ kiểu dữ liệu có thứ tự thay vì chuyển tùy tiện sang chuỗi. Nếu index theo tenant, phải đưa tenant vào khóa index để tránh trộn dữ liệu giữa các phạm vi.
+When indexing by dates or numbers, preserve ordered types rather than converting arbitrarily to strings. When indexing by tenant, include the tenant in the index key to avoid mixing data across scopes.
 
-## 6. Ví dụ non-unique index bằng ConcurrentHashMap
+## 6. Non-Unique Index Example Using ConcurrentHashMap
 
-Ví dụ dưới đây minh họa index status ánh xạ tới nhiều Customer ID. Đây là cấu trúc index do ứng dụng quản lý, không phải tính năng tự động được bật trong MapKeyValueAdapter.
+The example below illustrates a `status` index mapping to multiple `Customer` IDs. This is an application-managed index structure, not a feature automatically enabled in `MapKeyValueAdapter`.
 
 ```java
 import java.util.HashSet;
@@ -185,15 +185,15 @@ public final class CustomerStatusIndex {
 }
 ```
 
-Các thao tác cập nhật dùng compute để thay thế snapshot của tập ID theo từng status. Set được lưu là immutable snapshot, nên caller không thể sửa trực tiếp index thông qua tập kết quả.
+Update operations use `compute` to replace the snapshot of the ID set per status. Stored sets are immutable snapshots, so callers cannot mutate the index directly through returned result sets.
 
-Đây là ví dụ đơn giản cho index trong một JVM. Nó chưa giải quyết tính nguyên tử giữa index và primary store, phục hồi sau lỗi hoặc chia sẻ index giữa nhiều instance. Những vấn đề đó cần được xử lý ở tầng lưu trữ và quy trình cập nhật.
+This is a simple example for an index within a single JVM. It does not solve atomicity between the index and primary store, failure recovery, or sharing the index across multiple instances. Those concerns must be addressed at the storage layer and in the update workflow.
 
-Nếu giá trị status có thể null, cần định nghĩa một bucket riêng hoặc bỏ qua index cho giá trị null. ConcurrentHashMap không chấp nhận null key.
+If `status` can be null, define a dedicated bucket or skip indexing null values. `ConcurrentHashMap` does not accept null keys.
 
-## 7. Unique index và thao tác chiếm khóa
+## 7. Unique Indexes and Key Claiming
 
-Unique index cho email có thể được biểu diễn bằng ConcurrentMap<String, String>:
+A unique index for emails can be represented with `ConcurrentMap<String, String>`:
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
@@ -221,15 +221,15 @@ public final class CustomerEmailUniqueIndex {
 }
 ```
 
-putIfAbsent là thao tác nguyên tử trên một key trong ConcurrentMap. Nó giúp hai thread trong cùng JVM không cùng chiếm một email cho hai ID khác nhau thông qua cùng instance index.
+`putIfAbsent` is an atomic operation on a single key in `ConcurrentMap`. It prevents two threads in the same JVM from claiming the same email for two different IDs through the same index instance.
 
-Tuy nhiên, điều này không tạo unique constraint bền vững trên nhiều instance. Mỗi instance có thể có một map riêng. Nếu backend hỗ trợ unique constraint hoặc conditional write, hãy ưu tiên primitive của backend và để backend làm nguồn quyết định cuối cùng.
+However, this does not create a durable unique constraint across multiple instances. Each instance would have its own map. If the backend supports unique constraints or conditional writes, prefer the backend's primitives and let the backend act as the final source of truth.
 
-Khi đổi email, cần chiếm email mới trước khi giải phóng email cũ, sau đó phối hợp với cập nhật primary record. Nếu ghi entity thất bại, phải giải phóng reservation mới. Đây vẫn là chuỗi nhiều bước; muốn bảo đảm mạnh hơn cần transaction hoặc primitive atomic phù hợp.
+When changing an email, claim the new email before releasing the old email, then coordinate with updating the primary record. If writing the entity fails, release the new reservation. This remains a multi-step sequence; stronger guarantees require transactions or suitable atomic primitives.
 
-## 8. Tích hợp index vào repository fragment
+## 8. Integrating the Index into a Repository Fragment
 
-Một index chỉ có tác dụng nếu query path thực sự sử dụng nó. Có thể tạo repository fragment cho các truy vấn theo status:
+An index only helps if the query path actually uses it. You can create a repository fragment for status queries:
 
 ```java
 import java.util.List;
@@ -239,7 +239,7 @@ public interface CustomerIndexedSearch {
 }
 ```
 
-Repository cụ thể kết hợp fragment:
+The concrete repository combines the fragment:
 
 ```java
 import org.springframework.data.keyvalue.repository.KeyValueRepository;
@@ -250,7 +250,7 @@ public interface CustomerRepository
 }
 ```
 
-Implementation fragment lấy candidate ID từ index rồi đọc entity theo ID:
+The fragment implementation fetches candidate IDs from the index and then reads entities by ID:
 
 ```java
 import java.util.List;
@@ -283,20 +283,20 @@ public class CustomerIndexedSearchImpl
 }
 ```
 
-Việc kiểm tra lại status sau khi hydrate giúp tránh trả về entity không còn phù hợp nếu index bị stale trong lúc cập nhật. Tùy yêu cầu, có thể loại ID không còn tồn tại khỏi index như một bước self-healing.
+Re-checking `status` after hydration avoids returning entities that no longer match if the index became stale during an update. Depending on requirements, you can remove nonexistent IDs from the index as a self-healing step.
 
-Tên implementation fragment cần tuân theo quy tắc discovery và cấu hình postfix của Spring Data trong dự án. Ví dụ dùng hậu tố Impl phổ biến. Cần xác minh repository infrastructure thực tế đã composition fragment này vào proxy.
+The fragment implementation name must follow Spring Data's discovery rules and configured postfix in the project. The example uses the common `Impl` suffix. Verify that the repository infrastructure actually composes this fragment into the proxy.
 
-## 9. Cập nhật index khi tạo, sửa và xóa entity
+## 9. Updating the Index on Entity Creation, Modification, and Deletion
 
-Index phải được duy trì trong toàn bộ vòng đời entity. Với status index, quy tắc là:
+The index must be maintained across the entire entity lifecycle. For the status index, the rules are:
 
-- Create: thêm ID vào bucket của status mới.
-- Update status: xóa ID khỏi bucket cũ, thêm vào bucket mới.
-- Delete: xóa ID khỏi bucket tương ứng.
-- Rebuild: quét primary store và dựng lại index khi cần.
+- Create: add the ID to the new status bucket.
+- Update status: remove the ID from the old bucket, add it to the new bucket.
+- Delete: remove the ID from the corresponding bucket.
+- Rebuild: scan the primary store and reconstruct the index when needed.
 
-Ví dụ logic cập nhật:
+Example update logic:
 
 ```java
 public Customer updateStatus(Customer oldCustomer, Customer updatedCustomer) {
@@ -312,61 +312,61 @@ public Customer updateStatus(Customer oldCustomer, Customer updatedCustomer) {
 }
 ```
 
-Đoạn code minh họa thứ tự thao tác, nhưng chưa cung cấp tính nguyên tử. Nếu save thành công rồi index update thất bại, index có thể thiếu ID. Nếu index update trước rồi save thất bại, index có thể chứa dữ liệu chưa tồn tại. Hãy chọn chiến lược consistency phù hợp thay vì coi đoạn code này là transaction.
+This snippet shows the order of operations, but does not provide atomicity. If `save` succeeds and the index update fails, the index can miss the ID. If the index updates first and `save` fails, the index can hold entries for data that does not exist. Choose an appropriate consistency strategy instead of treating this snippet as a transaction.
 
-Nếu update thay đổi nhiều thuộc tính được index, cần cập nhật tất cả index bị ảnh hưởng. Nên gom logic này trong một service hoặc component ghi duy nhất để các đường ghi khác không quên duy trì index.
+If an update modifies multiple indexed properties, update all affected indexes. Centralize this logic in a single write service or component so other write paths do not forget to maintain indexes.
 
-## 10. Giữ primary store và index nhất quán
+## 10. Keeping the Primary Store and Indexes Consistent
 
-Có ba chiến lược phổ biến:
+There are three common strategies:
 
-### Đồng bộ trong cùng transaction
+### Synchronous Within the Same Transaction
 
-Nếu backend hỗ trợ transaction bao trùm primary record và index, hãy ghi cả hai trong cùng transaction. Khi một phần thất bại, transaction rollback toàn bộ.
+If the backend supports transactions spanning both the primary record and indexes, write both inside the same transaction. When one part fails, the transaction rolls back completely.
 
-Không phải mọi KeyValueAdapter đều hỗ trợ transaction. Map adapter không tự cung cấp transaction bền vững chỉ vì nhiều Map nằm trong cùng JVM.
+Not every `KeyValueAdapter` supports transactions. The Map adapter does not automatically provide durable transactions just because multiple Maps exist in the same JVM.
 
-### Ghi primary store rồi phát change event
+### Write Primary Store Then Emit a Change Event
 
-Có thể ghi entity trước, sau đó phát event để worker cập nhật index. Cách này tạo độ trễ nhất quán. Trong khoảng thời gian đó, query theo index có thể thiếu hoặc thừa candidate.
+You can write the entity first, then publish an event for a worker to update the index. This introduces eventual consistency lag. During that window, index queries may miss candidates or include stale ones.
 
-Nếu không được phép mất event, cần cơ chế bền vững như transactional outbox hoặc change log. ApplicationEvent trong bộ nhớ không bảo đảm event còn tồn tại sau khi tiến trình dừng.
+If events cannot be lost, you need a durable mechanism such as a transactional outbox or change log. In-memory `ApplicationEvent` instances do not guarantee events survive process termination.
 
-### Rebuild hoặc reconciliation định kỳ
+### Periodic Rebuild or Reconciliation
 
-Nếu index có thể tái tạo từ primary store, chạy tác vụ kiểm tra và sửa sai lệch. Đây là cách hữu ích cho index phụ có thể phục hồi, nhưng không thay thế transaction nếu ứng dụng yêu cầu consistency tức thời.
+If the index can be reconstructed from the primary store, run a task to check and repair discrepancies. This is useful for recoverable secondary indexes, though it does not replace transactions when immediate consistency is required.
 
-| Chiến lược | Consistency | Độ phức tạp | Phù hợp |
+| Strategy | Consistency | Complexity | Best Suited For |
 |---|---|---|---|
-| Transaction chung | Mạnh nếu backend hỗ trợ | Phụ thuộc transaction manager/store | Dữ liệu cần cập nhật đồng bộ |
-| Event/outbox | Thường eventual consistency | Cần consumer, retry, deduplication | Workload ghi lớn, chấp nhận độ trễ |
-| Rebuild/reconcile | Có khoảng thời gian lệch | Cần job và quy trình phục hồi | Index có thể tái tạo |
+| Shared transaction | Strong if backend supports it | Depends on transaction manager/store | Data requiring synchronous updates |
+| Event/outbox | Usually eventual consistency | Requires consumer, retries, deduplication | Write-heavy workloads tolerant of lag |
+| Rebuild/reconcile | Window of drift exists | Requires jobs and recovery procedures | Rebuildable indexes |
 
-## 11. Rebuild index và xử lý dữ liệu cũ
+## 11. Rebuilding Indexes and Handling Existing Data
 
-Khi ứng dụng thêm index mới hoặc thay đổi cách chuẩn hóa key, index hiện có có thể thiếu hoặc sai dữ liệu. Cần có quy trình rebuild:
+When an application adds a new index or changes key normalization rules, existing indexes may be incomplete or incorrect. A rebuild procedure is needed:
 
-1. Chọn phiên bản schema/index mới.
-2. Tạo cấu trúc index mới ở vùng riêng.
-3. Quét primary store theo từng batch nếu API hỗ trợ.
-4. Tính lại index key từ entity hiện tại.
-5. Ghi candidate ID vào index mới.
-6. Đối chiếu số lượng và mẫu dữ liệu.
-7. Chuyển query path sang index mới.
-8. Theo dõi lỗi và giữ khả năng quay lại index cũ trong giai đoạn chuyển đổi.
+1. Select a new schema/index version.
+2. Create the new index structure in a separate space.
+3. Scan the primary store in batches if the API supports it.
+4. Recompute index keys from current entities.
+5. Write candidate IDs into the new index.
+6. Verify counts and sample data.
+7. Switch the query path to the new index.
+8. Monitor errors and keep the ability to roll back to the old index during transition.
 
-Nếu ghi vẫn diễn ra trong lúc rebuild, cần đảm bảo các thay đổi mới không bị bỏ sót. Có thể dùng change log/watermark, tạm dừng ghi trong cửa sổ ngắn hoặc chạy dual-write có kiểm soát rồi đối soát trước khi chuyển index.
+If writes continue during the rebuild, ensure new changes are not missed. Use a change log/watermark, pause writes briefly, or perform controlled dual-writes and reconcile before switching.
 
-Không nên xóa index cũ ngay khi index mới vừa được dựng xong nếu chưa xác minh độ đầy đủ và tính nhất quán.
+Do not delete the old index immediately upon finishing the new build without verifying completeness and consistency.
 
-## 12. Chọn index cho nhiều điều kiện
+## 12. Choosing Indexes for Multiple Conditions
 
-Giả sử truy vấn cần tìm Customer theo tenantId và status. Có hai cách:
+Suppose a query needs to find `Customer` by `tenantId` and `status`. There are two options:
 
-- Dùng hai index riêng, lấy hai tập ID rồi giao nhau.
-- Dùng composite index ánh xạ tuple tenantId và status tới tập ID.
+- Use two separate indexes, retrieve both ID sets, and intersect them.
+- Use a composite index mapping the `(tenantId, status)` tuple to an ID set.
 
-Với hai index riêng:
+With two separate indexes:
 
 ```text
 tenantIndex[tenant-01] = {cus-001, cus-002, cus-004}
@@ -375,13 +375,13 @@ statusIndex[ACTIVE]   = {cus-001, cus-003, cus-004}
 intersection = {cus-001, cus-004}
 ```
 
-Khi giao nhiều tập, bắt đầu với tập nhỏ nhất thường giảm số phép kiểm tra. Sau khi có candidate IDs, đọc entity và xác minh toàn bộ predicate.
+When intersecting multiple sets, starting with the smallest set usually minimizes checks. Once candidate IDs are obtained, read the entities and verify the full predicate.
 
-Composite index giảm bước giao tập khi truy vấn thường dùng cùng tổ hợp thuộc tính. Nhưng nó tốn thêm bộ nhớ và không nhất thiết hỗ trợ truy vấn chỉ theo một thành phần. Chọn dựa trên access pattern thực tế.
+A composite index avoids the intersection step when queries frequently use that exact combination of properties. However, it consumes extra memory and does not necessarily support queries filtering on only one component. Choose based on actual access patterns.
 
-## 13. Index cho range và sort
+## 13. Indexes for Ranges and Sorting
 
-Nếu truy vấn thường xuyên theo khoảng ngày hoặc điểm số, cấu trúc có thứ tự có thể phù hợp:
+If queries frequently filter by date ranges or scores, an ordered structure can fit:
 
 ```java
 import java.time.Instant;
@@ -394,36 +394,36 @@ public final class CustomerCreatedAtIndex {
     private final NavigableMap<Instant, Set<String>> idsByCreatedAt =
             new ConcurrentSkipListMap<>();
 
-    // Pseudocode: cập nhật bucket phải dùng cơ chế đồng bộ phù hợp
-    // để tránh ghi đè tập ID khi nhiều thread cùng thay đổi một timestamp.
+    // Pseudocode: bucket updates must use proper synchronization
+    // to avoid overwriting the ID set when multiple threads modify the same timestamp.
 }
 ```
 
-Ví dụ trên chỉ minh họa cấu trúc có thứ tự. Với timestamp trùng nhau, mỗi timestamp cần một tập ID. Cập nhật bucket phải được đồng bộ đúng cách; không nên dùng một mutable HashSet chia sẻ mà không có khóa.
+The snippet above only illustrates an ordered structure. For duplicate timestamps, each timestamp needs a set of IDs. Bucket updates must be synchronized properly; do not use a shared mutable `HashSet` without locking.
 
-Range query có thể lấy subMap, headMap hoặc tailMap theo khoảng. Tuy nhiên, sort theo nhiều thuộc tính, null ordering và tie-breaker cần được định nghĩa rõ. Nếu cần pagination ổn định, nên có thứ tự phụ theo ID để hai entity cùng timestamp không đổi vị trí bất định giữa các trang.
+Range queries can retrieve `subMap`, `headMap`, or `tailMap` slices for the interval. However, sorting across multiple properties, null ordering, and tie-breakers must be explicitly defined. For stable pagination, include a secondary order by ID so two entities with identical timestamps do not swap positions unpredictably across pages.
 
-## 14. Chọn candidate và kiểm tra lại dữ liệu
+## 14. Candidate Selection and Data Re-Verification
 
-Một query path dùng index thường gồm:
+An indexed query path typically follows:
 
-1. Chọn index tương ứng với predicate.
-2. Lấy tập candidate ID.
-3. Kết hợp các tập ID nếu có nhiều điều kiện.
-4. Đọc entity theo ID từ primary store.
-5. Bỏ qua ID đã stale hoặc entity đã bị xóa.
-6. Kiểm tra lại predicate trên entity hiện tại.
-7. Sort, paginate và trả kết quả.
+1. Select the index matching the predicate.
+2. Retrieve the candidate ID set.
+3. Combine ID sets if multiple conditions exist.
+4. Read entities by ID from the primary store.
+5. Ignore stale IDs or deleted entities.
+6. Re-verify the predicate on the current entity.
+7. Sort, paginate, and return results.
 
-Bước kiểm tra lại predicate là lớp bảo vệ trước index stale hoặc điều kiện chuẩn hóa không khớp. Nó cũng giúp query component giữ đúng semantics nếu index chỉ dùng để thu hẹp candidate.
+Re-verifying the predicate acts as a safeguard against stale indexes or mismatched normalization rules. It also lets the query component preserve exact semantics when the index only narrows candidates.
 
-Nếu index trả về candidate set lớn gần bằng toàn bộ keyspace, chi phí hydrate và kiểm tra lại có thể không tốt hơn scan. Hãy đo selectivity và tổng chi phí, không chỉ đo thời gian tra cứu index.
+If an index returns a candidate set nearly as large as the entire keyspace, hydration and re-verification costs may be no better than scanning. Measure selectivity and total cost, not just index lookup time.
 
-## 15. Chi phí bộ nhớ và ghi
+## 15. Memory and Write Costs
 
-Mỗi index lưu thêm key và reference tới ID. Với index nhiều giá trị, cùng một entity có thể xuất hiện trong nhiều bucket. Composite index có thể nhân đôi hoặc nhân nhiều lần thông tin định danh.
+Each index stores extra keys and references to IDs. With multi-valued indexes, the same entity can appear in multiple buckets. Composite indexes can duplicate or multiply identifier storage.
 
-Một mô hình khái niệm:
+A conceptual model:
 
 ```text
 M_total =
@@ -434,65 +434,65 @@ M_total =
   + M_query_candidates
 ```
 
-Chi phí ghi cũng tăng. Một lần update Customer có thể phải:
+Write costs also rise. A single `Customer` update may have to:
 
-- Ghi primary entity.
-- Gỡ ID khỏi index cũ.
-- Thêm ID vào index mới.
-- Cập nhật unique index.
-- Cập nhật composite index.
-- Phát change event hoặc ghi outbox.
+- Write the primary entity.
+- Remove the ID from the old index.
+- Add the ID to the new index.
+- Update the unique index.
+- Update the composite index.
+- Emit a change event or write to an outbox.
 
-Nếu có q index bị ảnh hưởng, một thao tác ghi có thể cần cập nhật O(q) cấu trúc ngoài primary store. Index không miễn phí; nó chuyển một phần chi phí từ đọc sang ghi và bộ nhớ.
+If `q` indexes are affected, a single write may have to update O(q) structures in addition to the primary store. Indexes are not free; they shift part of the cost from reads to writes and memory.
 
-## 16. Khi nào index không đáng dùng?
+## 16. When Is an Index Not Worth It?
 
-Không nên tạo index nếu:
+Do not add an index if:
 
-- Keyspace còn nhỏ và scan đủ nhanh.
-- Truy vấn hiếm khi chạy.
-- Thuộc tính thay đổi liên tục.
-- Index có cardinality thấp và không giúp giảm candidate đáng kể.
-- Bộ nhớ đang là tài nguyên giới hạn.
-- Backend đã có index phù hợp.
-- Chi phí consistency và rebuild lớn hơn lợi ích đọc.
+- The keyspace is small and scanning is already fast enough.
+- The query runs rarely.
+- The property changes continuously.
+- The index has low cardinality and fails to shrink candidates meaningfully.
+- Memory is a constrained resource.
+- The backend already maintains suitable indexes.
+- Consistency and rebuild costs exceed read benefits.
 
-Với workload đọc ít, ghi nhiều, scan có thể đơn giản hơn. Với workload đọc nhiều và filter chọn lọc, index có thể đem lại lợi ích rõ rệt. Cần benchmark trên dữ liệu đại diện để xác định điểm cân bằng.
+For write-heavy, read-light workloads, scanning can be simpler. For read-heavy workloads with selective filters, indexes can deliver clear gains. Benchmark on representative data to find the break-even point.
 
-## 17. Giới hạn tích hợp với Spring Data KeyValue
+## 17. Integration Limits with Spring Data KeyValue
 
-Spring Data KeyValue cung cấp repository, KeyValueTemplate, mapping metadata, query engine và KeyValueAdapter. Tuy nhiên, một cấu trúc Map do ứng dụng tự tạo không tự được query engine sử dụng.
+Spring Data KeyValue provides repositories, `KeyValueTemplate`, mapping metadata, a query engine, and `KeyValueAdapter`. However, an application-created Map structure is not automatically used by the query engine.
 
-Có ba cách tích hợp phổ biến:
+There are three common integration approaches:
 
-1. **Repository fragment:** triển khai method truy vấn riêng, dùng index để lấy candidate ID rồi hydrate entity.
-2. **Custom query component/query engine:** tích hợp index vào bước lập kế hoạch và thực thi query nếu extension point của phiên bản hỗ trợ.
-3. **Adapter/backend có native index:** dùng khả năng index của backend thông qua module hoặc adapter tương ứng.
+1. **Repository fragment:** implement custom query methods that consult the index for candidate IDs and hydrate entities.
+2. **Custom query component/query engine:** integrate the index into query planning and execution if supported by the version's extension points.
+3. **Adapter/backend with native indexes:** leverage the backend's native indexing capabilities through the corresponding module or adapter.
 
-KeyValueAdapter là SPI lưu trữ, không nên giả định rằng nó có API chung để khai báo index cho mọi property. Nếu triển khai adapter tùy chỉnh, cần xác định rõ cách adapter duy trì index, xử lý atomic update, query range và phục hồi dữ liệu.
+`KeyValueAdapter` is a storage SPI; do not assume it offers a generic API to declare indexes for arbitrary properties. When implementing a custom adapter, clearly define how the adapter maintains indexes, handles atomic updates, executes range queries, and recovers data.
 
-Với MapKeyValueAdapter, index phụ thường do ứng dụng quản lý hoặc do một adapter tùy chỉnh quản lý. Đừng tạo một Map index riêng rồi vẫn gọi query path mặc định mà không có thành phần nào đọc Map đó.
+With `MapKeyValueAdapter`, secondary indexes are typically managed by the application or a custom adapter. Do not build a separate index Map while continuing to invoke the default query path where nothing reads that Map.
 
-## 18. Kiểm thử index
+## 18. Testing Indexes
 
-Index cần test correctness và consistency, không chỉ test lookup nhanh.
+Indexes need correctness and consistency tests, not just fast-lookup tests.
 
-Các trường hợp cơ bản:
+Core cases:
 
-| Trường hợp | Kết quả cần xác minh |
+| Case | Result to Verify |
 |---|---|
-| Tạo entity | ID xuất hiện trong bucket đúng |
-| Hai entity cùng status | Cả hai ID cùng được tìm thấy |
-| Đổi status | ID rời bucket cũ và vào bucket mới |
-| Xóa entity | ID được gỡ khỏi các index |
-| Unique email trùng | Chỉ một ID chiếm được giá trị |
-| Cùng ID nhưng tenant khác | Không rò kết quả giữa tenant |
-| Entity bị xóa nhưng index còn ID | Query bỏ qua stale ID và có thể sửa index |
-| Rebuild index | Kết quả trước/sau rebuild tương đương |
-| Ghi đồng thời | Không mất ID hoặc tạo duplicate sai |
-| Lỗi giữa primary write và index update | Reconciliation khôi phục được trạng thái |
+| Create entity | ID appears in the right bucket |
+| Two entities with same status | Both IDs are found |
+| Change status | ID leaves the old bucket and enters the new bucket |
+| Delete entity | ID is removed from all indexes |
+| Duplicate unique email | Only one ID claims the value |
+| Same ID across different tenants | No cross-tenant result leakage |
+| Entity deleted while index keeps ID | Query skips stale ID and may repair index |
+| Rebuild index | Pre- and post-rebuild results match |
+| Concurrent writes | No lost IDs or invalid duplicates |
+| Failure between primary write and index update | Reconciliation restores consistency |
 
-Ví dụ unit test cho status index:
+Unit test example for the status index:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -524,59 +524,58 @@ class CustomerStatusIndexTest {
 }
 ```
 
-Integration test cần khởi tạo repository fragment, primary store và index cùng cấu hình với ứng dụng. Kiểm tra rằng truy vấn thực sự đi qua index; nếu chỉ test class index riêng, chưa chứng minh repository đã dùng index.
+Integration tests must wire up the repository fragment, primary store, and index using the same configuration as the application. Verify that queries actually route through the index; testing the index class alone does not prove the repository uses it.
 
-## 19. Đo lợi ích của index
+## 19. Measuring Index Benefits
 
-So sánh ít nhất hai đường truy vấn trên cùng một dataset:
+Compare at least two query paths on the same dataset:
 
-- Scan toàn bộ keyspace.
-- Lookup candidate qua index rồi hydrate entity.
+- Scanning the entire keyspace.
+- Looking up candidates via the index and hydrating entities.
 
-Đo:
+Measure:
 
-- Latency p50/p95/p99.
+- p50/p95/p99 latency.
 - Throughput.
-- Số entity được kiểm tra.
-- Kích thước candidate set.
-- Allocation rate và GC.
-- Thời gian ghi khi index được cập nhật.
-- Bộ nhớ index sau khi nạp dataset.
-- Chi phí rebuild và thời gian phục hồi.
+- Number of entities inspected.
+- Candidate set size.
+- Allocation rate and GC.
+- Write latency when indexes are updated.
+- Index memory after dataset loading.
+- Rebuild cost and recovery time.
 
-JMH phù hợp để benchmark JVM code với warm-up và nhiều iteration. Với ứng dụng chạy thật, dùng profiler/JFR và metrics để quan sát latency, heap, GC và tỷ lệ truy vấn theo từng access pattern.
+JMH is well suited for benchmarking JVM code with warm-up and multiple iterations. For live applications, use a profiler/JFR and metrics to observe latency, heap, GC, and query ratios per access pattern.
 
-Không chỉ đo lookup Map index. Đường truy vấn hoàn chỉnh còn phải đọc entity theo ID, xác minh predicate, sort và paginate. Một index có lookup rất nhanh nhưng trả về quá nhiều candidate vẫn có thể không cải thiện đáng kể.
+Do not measure only the index Map lookup. The complete query path must still read entities by ID, verify predicates, sort, and paginate. An index whose lookup is blazingly fast yet returns too many candidates may yield negligible overall improvement.
 
-## 20. Những lỗi thiết kế thường gặp
+## 20. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Tạo index cho mọi field | Tăng heap và write amplification | Chọn theo access pattern |
-| Dùng một ID cho giá trị không unique | Ghi đè hoặc mất kết quả | Ánh xạ tới Set<ID> |
-| Chuẩn hóa lúc ghi khác lúc đọc | Không tìm thấy dữ liệu | Dùng cùng một hàm canonicalization |
-| Cập nhật primary store nhưng quên index | Index stale | Gom logic ghi và có reconciliation |
-| Cho rằng ConcurrentHashMap bảo đảm transaction | Primary và nhiều index vẫn có thể lệch | Dùng transaction/atomic backend hoặc repair |
-| Không đưa tenant vào index key | Rò dữ liệu giữa tenant hoặc trả candidate sai | Dùng composite key có tenant |
-| Không xóa ID khỏi index | Bucket chứa stale ID | Cập nhật delete và dọn stale entry |
-| Dùng hash index cho range query | Không có thứ tự để lấy range hiệu quả | Dùng ordered index hoặc backend native |
-| Chỉ test index độc lập | Repository có thể không dùng index | Integration test query path |
-| Thêm index mà không benchmark | Tăng độ phức tạp nhưng không cải thiện workload | Đo trước/sau với dữ liệu đại diện |
+| Indexing every field | Inflated heap and write amplification | Choose based on access patterns |
+| Mapping a non-unique value to a single ID | Overwrites or lost results | Map to `Set<ID>` |
+| Normalizing differently on write vs. read | Data cannot be found | Share a single canonicalization function |
+| Updating primary store without updating index | Stale index | Centralize write logic and add reconciliation |
+| Assuming `ConcurrentHashMap` provides transactions | Primary and indexes can still drift | Use transactions/atomic backends or repair jobs |
+| Omitting tenant from index keys | Cross-tenant data leaks or wrong candidates | Use composite keys including tenant |
+| Not removing IDs from indexes | Buckets accumulate stale IDs | Update on deletes and clean stale entries |
+| Using a hash index for range queries | No ordering to slice ranges efficiently | Use an ordered index or native backend |
+| Testing only the index in isolation | Repository may not be using the index | Write integration tests for the query path |
+| Adding indexes without benchmarking | Higher complexity without workload improvement | Measure before/after on representative data |
 
-## 21. Quy trình thiết kế secondary index
+## 21. Secondary Index Design Workflow
 
-1. Thu thập query pattern và đo chi phí scan hiện tại.
-2. Xác định equality, unique, range hay composite query.
-3. Ước lượng selectivity và số candidate dự kiến.
-4. Chọn cấu trúc dữ liệu phù hợp.
-5. Xác định quy tắc chuẩn hóa, null và tenant scope.
-6. Thiết kế cập nhật index cho create, update và delete.
-7. Chọn consistency strategy: transaction, outbox/event hoặc rebuild.
-8. Tích hợp index vào repository fragment, query engine hoặc backend native.
-9. Hydrate entity theo ID và xác minh lại predicate.
-10. Viết test correctness, concurrency, stale entry và rebuild.
-11. Benchmark cả đường đọc hoàn chỉnh lẫn write amplification.
-12. Theo dõi heap, GC, latency và độ lệch index trong vận hành.
+1. Gather query patterns and measure current scan costs.
+2. Determine whether queries need equality, unique, range, or composite indexes.
+3. Estimate selectivity and expected candidate counts.
+4. Choose suitable data structures.
+5. Define normalization, null-handling, and tenant-scoping rules.
+6. Design index updates for create, update, and delete.
+7. Choose a consistency strategy: transactions, outbox/events, or rebuilds.
+8. Integrate the index into a repository fragment, query engine, or native backend.
+9. Hydrate entities by ID and re-verify predicates.
+10. Write tests for correctness, concurrency, stale entries, and rebuilds.
+11. Benchmark both the end-to-end read path and write amplification.
+12. Monitor heap, GC, latency, and index drift in production.
 
-Secondary index giúp truy vấn theo thuộc tính không phải quét toàn bộ keyspace, nhưng đổi lại ứng dụng phải quản lý thêm bộ nhớ, chi phí ghi và tính nhất quán. Trong Spring Data KeyValue, cần nối index vào đúng query path thông qua fragment, query engine hoặc backend hỗ trợ; chỉ tạo thêm một Map không khiến repository tự động sử dụng index. Hãy bắt đầu từ workload thực tế, chọn cấu trúc phù hợp và thiết kế quy trình cập nhật cùng phục hồi trước khi đưa index vào production.
-
+Secondary indexes keep property queries from scanning the entire keyspace, in exchange for extra memory, write overhead, and consistency management. In Spring Data KeyValue, you must wire the index into the query path via a fragment, query engine, or backend support; simply adding another Map will not make repositories use it automatically. Start from real workloads, pick fitting structures, and design update and recovery workflows before shipping indexes to production.

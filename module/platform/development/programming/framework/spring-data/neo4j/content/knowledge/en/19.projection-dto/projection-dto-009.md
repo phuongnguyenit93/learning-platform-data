@@ -1,31 +1,31 @@
-# Phạm vi thuộc tính và relationship được cập nhật khi lưu projection
+# Scope of Properties and Relationships Updated When Saving a Projection
 
-Projection trong Spring Data Neo4j (SDN) không chỉ giúp đọc một phần dữ liệu. Nó còn có thể đóng vai trò như một bản thiết kế (blueprint) xác định những thuộc tính và relationship nào được phép tham gia vào thao tác lưu. Cơ chế này hữu ích khi một màn hình chỉ chỉnh sửa thông tin liên hệ của người dùng, trong khi node còn có nhiều thuộc tính và quan hệ khác được quản lý bởi các nghiệp vụ riêng.
+Projections in Spring Data Neo4j (SDN) are not limited to reading a subset of data. They can also act as a blueprint specifying which properties and relationships are allowed to participate in a save operation. This mechanism is useful when a screen edits only a user's contact details, while the node has many other properties and relationships managed by separate business workflows.
 
-Nếu dùng thao tác lưu entity thông thường cho một object chỉ được nạp một phần, các relationship chưa được nạp có thể bị hiểu như dữ liệu đã bị loại bỏ. `Neo4jTemplate` cung cấp `saveAs(...)` và fluent save API để giới hạn phạm vi ghi bằng projection. Muốn dùng đúng cơ chế này, cần hiểu rõ field nào nằm trong projection, relationship lồng nhau được mở rộng tới đâu và vì sao phải nạp đủ dữ liệu của những quan hệ dự định lưu lại.
+If you use a normal entity save operation on a partially loaded object, relationships that were not loaded may be interpreted as removed data. `Neo4jTemplate` provides `saveAs(...)` and a fluent save API to restrict the write scope using a projection. To use this mechanism properly, you need to understand which fields are inside the projection, how far nested relationships are expanded, and why you must load all data for the relationships you intend to preserve.
 
-## 1. Projection như một bản thiết kế cho thao tác lưu
+## 1. Projection as a blueprint for save operations
 
-Giả sử ứng dụng quản lý `Person` với các thông tin:
+Suppose an application manages `Person` with the following details:
 
-- Thuộc tính của node: `code`, `name`, `email`, `phone`, `status`.
-- Relationship tới `Team`: một người có thể tham gia nhiều nhóm.
-- Thuộc tính của relationship `MEMBER_OF`: `role` và `joinedAt`.
+- Node properties: `code`, `name`, `email`, `phone`, `status`.
+- Relationship to `Team`: a person can join multiple teams.
+- Properties of the `MEMBER_OF` relationship: `role` and `joinedAt`.
 
-Một trang hồ sơ chỉ cho phép sửa `name` và `email`. Nếu tải toàn bộ graph chỉ để cập nhật hai trường này, ứng dụng phải đọc và quản lý nhiều dữ liệu hơn nhu cầu. Nếu tạo một entity mới chỉ chứa `id`, `name`, `email` rồi gọi `repository.save(...)`, entity đó không còn phản ánh đầy đủ trạng thái các quan hệ đã tồn tại.
+A profile page only allows editing `name` and `email`. Loading the entire graph just to update these two fields forces the application to read and manage more data than needed. Creating a new entity containing only `id`, `name`, and `email` and calling `repository.save(...)` means that entity no longer reflects the full state of existing relationships.
 
-Projection cho phép nói rõ: thao tác này chỉ làm việc với `id`, `name` và `email`. Khi lưu với projection đó, SDN chỉ cập nhật những thuộc tính và relationship được khai báo trong projection. Những thuộc tính và relationship không thuộc projection nằm ngoài phạm vi của thao tác lưu.
+A projection lets you state explicitly: this operation only works with `id`, `name`, and `email`. When saving with that projection, SDN updates only the properties and relationships declared in the projection. Properties and relationships outside the projection lie outside the scope of the save operation.
 
-Phân biệt hai khái niệm:
+Distinguish between the two concepts:
 
-- **Projection khi đọc:** giới hạn dữ liệu được lấy từ Neo4j và đưa vào kết quả.
-- **Projection khi lưu:** giới hạn thuộc tính và relationship được SDN xem xét trong thao tác ghi.
+- **Projection on read:** restricts the data retrieved from Neo4j and included in the result.
+- **Projection on save:** restricts the properties and relationships considered by SDN during a write operation.
 
-Một projection có thể dùng cho cả hai mục đích, nhưng việc trả về projection từ repository không tự động làm cho mọi thao tác `save` tiếp theo bị giới hạn theo projection đó. Muốn giới hạn thao tác lưu, hãy dùng API lưu projection của `Neo4jTemplate`.
+The same projection can serve both purposes, but returning a projection from a repository does not automatically restrict every subsequent `save` operation to that projection. To restrict a save operation, use the projection-saving APIs of `Neo4jTemplate`.
 
-## 2. Mô hình entity minh họa
+## 2. Illustrative entity model
 
-Entity `Person` có cả property đơn giản và collection relationship:
+The `Person` entity has both simple properties and a relationship collection:
 
 ```java
 import java.time.LocalDate;
@@ -71,7 +71,7 @@ public class Person {
 }
 ```
 
-Node `Team`:
+`Team` node:
 
 ```java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -96,7 +96,7 @@ public class Team {
 }
 ```
 
-Relationship có thuộc tính:
+Relationship with properties:
 
 ```java
 import java.time.LocalDate;
@@ -125,17 +125,17 @@ public class Membership {
 }
 ```
 
-Đồ thị có dạng:
+The graph has the shape:
 
 ```text
 (Person)-[MEMBER_OF {role, joinedAt}]->(Team)
 ```
 
-`Membership` là relationship entity vì bản thân mối quan hệ có thuộc tính. Khi xây dựng projection nhiều cấp, cần tính cả `Membership` và `Team` vào phạm vi ánh xạ; projection không dừng ở node gốc.
+`Membership` is a relationship entity because the relationship itself carries properties. When building a multi-level projection, both `Membership` and `Team` must be included in the mapping scope; the projection does not stop at the root node.
 
-## 3. Projection chỉ cập nhật một số property của node
+## 3. Projection updating only selected node properties
 
-Khai báo interface projection cho màn hình chỉnh sửa thông tin liên hệ:
+Declare an interface projection for the contact-editing screen:
 
 ```java
 public interface PersonContactProjection {
@@ -145,9 +145,9 @@ public interface PersonContactProjection {
 }
 ```
 
-Projection này chỉ mô tả ba property của `Person`. Không có `phone`, `status` hoặc `memberships`, nên các trường đó nằm ngoài phạm vi của thao tác lưu dùng projection này.
+This projection describes only three properties of `Person`. Because `phone`, `status`, and `memberships` are absent, those fields lie outside the scope of save operations using this projection.
 
-Inject `Neo4jTemplate` và repository trong service:
+Inject `Neo4jTemplate` and the repository in the service:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -186,13 +186,13 @@ public class PersonProfileService {
 }
 ```
 
-`saveAs(person, PersonContactProjection.class)` dùng projection như một mask cho thao tác lưu. SDN cập nhật `name` và `email` theo object truyền vào, đồng thời giữ các property và relationship nằm ngoài projection. Kết quả trả về là object theo kiểu projection; hãy dùng giá trị được trả về nếu cần tiếp tục làm việc với kết quả save.
+`saveAs(person, PersonContactProjection.class)` uses the projection as a mask for the save operation. SDN updates `name` and `email` from the passed object while preserving properties and relationships outside the projection. The returned object has the projection type; use the returned value if you need to continue working with the save result.
 
-Đây là điểm khác biệt quan trọng so với `neo4jTemplate.save(person)` hoặc `personRepository.save(person)`: thao tác save thông thường làm việc theo entity và các quan hệ được ánh xạ của nó, còn `saveAs` giới hạn phạm vi bằng projection được chỉ định.
+This is a key difference from `neo4jTemplate.save(person)` or `personRepository.save(person)`: a regular save operation works over the entity and its mapped relationships, whereas `saveAs` restricts the scope using the specified projection.
 
-## 4. Lưu DTO projection trực tiếp theo domain type
+## 4. Saving a DTO projection directly by domain type
 
-Ngoài cách truyền một entity cùng projection làm mask, SDN cho phép lưu một object projection cho domain class đã chỉ định bằng fluent API:
+Besides passing an entity together with a projection as a mask, SDN lets you save a projection object for a specified domain class using the fluent API:
 
 ```java
 public class PersonContactDto {
@@ -214,7 +214,7 @@ public class PersonContactDto {
 }
 ```
 
-Khi đã có DTO chứa `id`, `name` và `email`, có thể lưu như sau:
+Once you have a DTO containing `id`, `name`, and `email`, you can save it as follows:
 
 ```java
 PersonContactDto saved = neo4jTemplate
@@ -222,17 +222,17 @@ PersonContactDto saved = neo4jTemplate
     .one(contactDto);
 ```
 
-`save(Person.class)` xác định domain type mà projection đại diện. `one(contactDto)` thực hiện lưu một object projection của domain type đó và trả lại object đã lưu. Fluent save API cũng có `all(...)` cho một tập instance.
+`save(Person.class)` identifies the domain type that the projection represents. `one(contactDto)` persists one projection object of that domain type and returns the saved object. The fluent save API also provides `all(...)` for a collection of instances.
 
-Các property trong DTO cần khớp với property của domain type mà chúng đại diện. Đối với entity đã tồn tại, DTO cần mang định danh của entity để SDN xác định node cần cập nhật. Không dùng DTO của một domain type không liên quan với kiểu được truyền vào `save(...)`.
+Properties in the DTO must match properties of the domain type they represent. For an existing entity, the DTO must carry the entity's identifier so SDN can locate the node to update. Do not use a DTO belonging to an unrelated domain type with the class passed to `save(...)`.
 
-DTO class có thể sửa giá trị bằng setter trước khi lưu. Record cũng có thể phù hợp khi dữ liệu đã được tạo thành một giá trị bất biến; khi cần thay đổi, tạo một instance mới với các giá trị cập nhật.
+A DTO class can have its values modified via setters before saving. A record can also fit when data is constructed as an immutable value; when changes are needed, create a new instance with the updated values.
 
-## 5. Interface projection và DTO projection khi cập nhật
+## 5. Interface projections and DTO projections when updating
 
-Interface projection do SDN tạo thường là dynamic proxy trỏ tới entity đích. Nó cung cấp getter cho các property được công bố; không nên xem nó như một object mutable có thể gọi setter để cập nhật dữ liệu.
+An interface projection created by SDN is typically a dynamic proxy pointing to the target entity. It exposes getters for the declared properties; do not treat it as a mutable object where setters can be called to update data.
 
-Nếu đã đọc một interface projection và muốn dùng nó để cập nhật entity, hãy tạo hoặc nạp domain object rồi sao chép các giá trị cần thay đổi:
+If you have read an interface projection and want to use it to update an entity, create or load the domain object and copy the values to modify:
 
 ```java
 public void applyContact(PersonContactProjection source) {
@@ -241,7 +241,7 @@ public void applyContact(PersonContactProjection source) {
 }
 ```
 
-Sau đó lưu domain object với cùng projection làm mask:
+Then save the domain object with the same projection as a mask:
 
 ```java
 Person person = personRepository.findById(personId)
@@ -255,11 +255,11 @@ PersonContactProjection saved = neo4jTemplate.saveAs(
 );
 ```
 
-Nếu cần chỉnh sửa trực tiếp dữ liệu trả về, DTO projection thường thuận tiện hơn vì nó là object riêng có thể có setter. Dù dùng interface hay DTO, projection chỉ là cách biểu diễn phạm vi dữ liệu; quy tắc cập nhật và kiểm tra hợp lệ vẫn nên nằm trong service/domain logic.
+If you need to edit the returned data directly, a DTO projection is usually more convenient because it is a standalone object that can provide setters. Whether using an interface or a DTO, the projection is only a way to express data scope; update rules and validation should still live in service/domain logic.
 
-## 6. Phạm vi cập nhật khi có relationship lồng nhau
+## 6. Update scope with nested relationships
 
-Giả sử màn hình quản trị cần đổi tên người và vai trò của người đó trong các nhóm. Khi đó projection phải khai báo relationship `memberships` và các property lồng nhau cần cập nhật.
+Suppose an administration screen needs to change a person's name and their roles in teams. In that case, the projection must declare the `memberships` relationship and the nested properties to update.
 
 ```java
 import java.time.LocalDate;
@@ -283,14 +283,14 @@ public interface PersonMembershipProjection {
 }
 ```
 
-Với projection này, phạm vi lưu gồm:
+With this projection, the save scope includes:
 
-- `Person.name` ở node gốc.
-- Relationship collection `Person.memberships`.
-- Các property `role`, `joinedAt` của relationship `Membership`.
-- Node đích `Team` và property `Team.name` được khai báo trong projection lồng nhau.
+- `Person.name` on the root node.
+- The `Person.memberships` relationship collection.
+- The `role` and `joinedAt` properties of the `Membership` relationship.
+- The target node `Team` and the `Team.name` property declared in the nested projection.
 
-Lưu domain object theo projection:
+Save the domain object by projection:
 
 ```java
 PersonMembershipProjection saved = neo4jTemplate.saveAs(
@@ -299,15 +299,15 @@ PersonMembershipProjection saved = neo4jTemplate.saveAs(
 );
 ```
 
-Nếu bỏ `getMemberships()` khỏi projection, thao tác lưu này không yêu cầu SDN cập nhật collection relationship đó. Nếu giữ `getMemberships()` nhưng bỏ `TeamProjection.getName()`, projection không yêu cầu cập nhật tên của Team thông qua đường dẫn này. Muốn cập nhật property của node liên quan, phải đưa association tương ứng vào projection và khai báo property đích cần lưu.
+If you omit `getMemberships()` from the projection, this save operation does not ask SDN to update that relationship collection. If you keep `getMemberships()` but omit `TeamProjection.getName()`, the projection does not ask to update the `Team`'s name through this path. To update properties of a related node, include the corresponding association in the projection and declare the target properties to save.
 
-Với `@RelationshipProperties`, các field của relationship cũng tuân theo projection boundary. Nếu cần cập nhật `role`, phải khai báo `getRole()` trong `MembershipProjection`. Nếu cần cập nhật thuộc tính node đích, khai báo projection cho `team` với đúng property cần dùng.
+With `@RelationshipProperties`, fields of the relationship also follow projection boundaries. If `role` needs to be updated, declare `getRole()` in `MembershipProjection`. If properties of the target node need to be updated, declare a projection for `team` with the exact required properties.
 
-## 7. Quan hệ bị thiếu trong collection có thể bị xóa
+## 7. Missing relationships in a collection can be deleted
 
-Đây là điểm cần cẩn thận nhất khi lưu projection nhiều cấp.
+This is the aspect that requires the greatest care when saving multi-level projections.
 
-Giả sử database đang có:
+Suppose the database currently holds:
 
 ```text
 Person P-100
@@ -316,36 +316,36 @@ Person P-100
   └── MEMBER_OF -> Team C (role = REVIEWER)
 ```
 
-Nếu projection có khai báo `memberships` và object đem lưu chỉ chứa Team A, SDN xem collection được cung cấp là dữ liệu relationship thuộc phạm vi projection. Những relationship không có trong collection đó có thể bị loại bỏ trong quá trình đồng bộ. Vì vậy, một collection được nạp thiếu có thể làm mất các liên kết Team B và Team C.
+If the projection declares `memberships` and the object being saved contains only Team A, SDN treats the supplied collection as the relationship data within the projection scope. Relationships absent from that collection may be removed during synchronization. Therefore, an incompletely loaded collection can lose the links to Team B and Team C.
 
-Có hai tình huống khác nhau:
+There are two distinct situations:
 
-| Projection | Dữ liệu truyền vào | Phạm vi tác động |
+| Projection | Input data | Scope of impact |
 |---|---|---|
-| Không khai báo `memberships` | Không mang collection | Relationship `MEMBER_OF` nằm ngoài mask, không được yêu cầu cập nhật |
-| Có khai báo `memberships` | Chứa đầy đủ Team A, B, C | SDN có đủ dữ liệu để giữ và cập nhật các quan hệ cần thiết |
-| Có khai báo `memberships` | Chỉ chứa Team A | Những quan hệ khác không có trong collection có thể bị xem là đã bị loại bỏ |
-| Có khai báo `memberships` | Collection rỗng | Có thể được hiểu là yêu cầu không còn membership nào trong phạm vi đó |
+| Omits `memberships` | Carries no collection | The `MEMBER_OF` relationship is outside the mask and is not requested to be updated |
+| Declares `memberships` | Contains all of Team A, B, C | SDN has complete data to keep and update the needed relationships |
+| Declares `memberships` | Contains only Team A | Other relationships missing from the collection may be treated as removed |
+| Declares `memberships` | Empty collection | May be interpreted as a request for no memberships remaining in that scope |
 
-Vì vậy, nếu muốn lưu một relationship collection, hãy nạp đầy đủ các quan hệ mà ứng dụng muốn giữ lại trước khi lưu. Nếu use case chỉ thay đổi một thuộc tính đơn lẻ trên một relationship, hãy cân nhắc query Cypher cập nhật trực tiếp relationship đó thay vì gửi lại một collection không đầy đủ.
+Therefore, if you want to persist a relationship collection, load all relationships the application wants to retain before saving. If a use case only modifies a single property on one relationship, consider a Cypher query updating that relationship directly rather than submitting an incomplete collection.
 
-Quy tắc này cũng áp dụng cho projection nhiều cấp: một collection ở node liên quan hoặc relationship properties nếu được đưa vào phạm vi lưu thì phải chứa đủ dữ liệu cần bảo toàn trong phạm vi đó.
+This rule also applies to multi-level projections: if a collection on a related node or relationship properties is included in the save scope, it must contain all data that must be preserved within that scope.
 
-## 8. Null, collection rỗng và property không được khai báo
+## 8. Null, empty collections, and undeclared properties
 
-Ba trạng thái sau cần được phân biệt trong thiết kế projection:
+Three states must be distinguished in projection design:
 
-1. **Property không nằm trong projection:** field nằm ngoài mask và không được yêu cầu cập nhật.
-2. **Property nằm trong projection nhưng giá trị là `null`:** đây là một giá trị được truyền trong phạm vi lưu. Trong Neo4j, gán property bằng `null` sẽ loại bỏ property khỏi node hoặc relationship.
-3. **Relationship collection nằm trong projection nhưng rỗng:** collection rỗng có thể biểu thị trạng thái không còn quan hệ nào trong collection đó.
+1. **Property absent from the projection:** the field is outside the mask and is not requested to be updated.
+2. **Property present in the projection with value `null`:** this is a value passed within the save scope. In Neo4j, setting a property to `null` removes the property from the node or relationship.
+3. **Relationship collection present in the projection but empty:** an empty collection can represent the state where no relationships remain in that collection.
 
-Không dùng `null` như một cách nói “đừng cập nhật field này” nếu field đã nằm trong projection. Muốn giữ nguyên field, hãy loại field đó khỏi projection được dùng cho lần lưu hiện tại. Nếu API PATCH cần phân biệt “không gửi field” và “yêu cầu xóa field”, service phải giữ thông tin field có xuất hiện trong request trước khi dựng DTO hoặc entity để lưu.
+Do not use `null` as a way to say "do not update this field" if the field is already inside the projection. To leave a field unchanged, exclude that field from the projection used for the current save. If a PATCH API needs to distinguish "field omitted" from "request to delete field", the service must track whether the field appeared in the request before constructing the DTO or entity to save.
 
-Đối với relationship collection, không chuyển một giá trị `null` hoặc collection chưa được nạp thành collection rỗng một cách tùy tiện. Hãy xác định rõ ý nghĩa nghiệp vụ và cách mapping trong phiên bản SDN đang dùng, sau đó kiểm tra bằng integration test.
+For relationship collections, do not arbitrarily turn a `null` value or unloaded collection into an empty collection. Clarify the business meaning and mapping behavior in your SDN version, and verify with integration tests.
 
-## 9. Phạm vi của projection nhiều cấp
+## 9. Scope of multi-level projections
 
-Projection lồng nhau xác định phạm vi ở từng entity trong đường đi:
+Nested projections define scope at each entity along the path:
 
 ```text
 Person
@@ -353,7 +353,7 @@ Person
         └── team: Team
 ```
 
-Ví dụ:
+Example:
 
 ```java
 public interface PersonTeamNameProjection {
@@ -372,42 +372,42 @@ public interface PersonTeamNameProjection {
 }
 ```
 
-Projection này đi qua `Person.memberships`, lấy thuộc tính `Membership.role`, rồi đi tiếp tới `Team.name`. `RelationshipProperties` được xem như entity trong quá trình áp dụng projection; vì vậy `MembershipView` cũng tạo một boundary riêng. Projection không tự mở rộng vô hạn qua toàn bộ graph và SDN tạo truy vấn tránh chu trình projection.
+This projection traverses `Person.memberships`, retrieves `Membership.role`, and continues to `Team.name`. `@RelationshipProperties` is treated as an entity when applying projections, so `MembershipView` also forms a distinct boundary. Projections do not expand endlessly across the entire graph, and SDN generates queries that avoid projection cycles.
 
-Không khai báo các relationship sâu hơn nếu nghiệp vụ không cần cập nhật chúng. Projection càng rộng thì lượng dữ liệu cần nạp và phạm vi có thể bị tác động càng lớn.
+Do not declare deeper relationships unless business logic requires updating them. The broader the projection, the more data must be loaded and the larger the potentially affected scope.
 
-## 10. So sánh các cách lưu
+## 10. Comparing save approaches
 
-| API | Đầu vào | Cách xác định phạm vi |
+| API | Input | How scope is determined |
 |---|---|---|
-| `repository.save(entity)` | Domain entity | Theo entity và mapping relationship của nó |
-| `neo4jTemplate.save(entity)` | Domain entity | Lưu entity cùng các related entity theo mapping |
-| `neo4jTemplate.saveAs(entity, Projection.class)` | Domain entity và projection class | Chỉ các field/relationship được định nghĩa trong projection |
-| `neo4jTemplate.save(Domain.class).one(projection)` | Projection object và domain class | Projection object được lưu theo domain type đã chỉ định |
-| `neo4jTemplate.save(Domain.class).all(projections)` | Collection projection object | Lưu nhiều projection theo cùng domain type |
+| `repository.save(entity)` | Domain entity | According to the entity and its relationship mapping |
+| `neo4jTemplate.save(entity)` | Domain entity | Saves the entity along with related entities per mapping |
+| `neo4jTemplate.saveAs(entity, Projection.class)` | Domain entity and projection class | Only fields/relationships defined in the projection |
+| `neo4jTemplate.save(Domain.class).one(projection)` | Projection object and domain class | Projection object is saved under the specified domain type |
+| `neo4jTemplate.save(Domain.class).all(projections)` | Collection of projection objects | Saves multiple projections under the same domain type |
 
-`saveAs` phù hợp khi service đã có domain object và muốn giới hạn những phần được ghi. Fluent `save(...).one(...)` phù hợp khi dữ liệu đầu vào đã là DTO projection và không cần tạo một entity đầy đủ trước đó.
+`saveAs` fits when the service already has a domain object and wants to limit what is written. The fluent `save(...).one(...)` fits when input data is already a DTO projection and creating a full entity beforehand is unnecessary.
 
-Với cả hai cách, hãy sử dụng object được trả về từ thao tác lưu. API có thể trả về một instance mới và instance đó không nhất thiết được hydrate đầy đủ mọi property hoặc relationship ngoài projection.
+With either approach, use the object returned by the save operation. The API may return a new instance, and that instance is not necessarily fully hydrated with every property or relationship outside the projection.
 
-## 11. Quy trình cập nhật an toàn
+## 11. Safe update workflow
 
-Khi xây dựng chức năng cập nhật một phần graph, hãy làm theo quy trình:
+When building a feature that updates part of the graph, follow this workflow:
 
-1. Xác định chính xác node gốc và các property cần thay đổi.
-2. Xác định relationship nào thực sự cần cập nhật; bỏ các relationship không liên quan khỏi projection.
-3. Nếu projection có relationship collection, nạp đầy đủ các quan hệ cần giữ trong lần lưu.
-4. Tạo projection hoặc domain object chứa ID và dữ liệu hợp lệ.
-5. Dùng `saveAs` hoặc fluent save API với đúng domain type.
-6. Dùng object được trả về từ thao tác save nếu cần tiếp tục xử lý.
-7. Đọc lại graph hoặc chạy query kiểm tra để xác nhận property và relationship ngoài phạm vi vẫn được giữ nguyên.
-8. Đặt transaction ở ranh giới nghiệp vụ nếu quy trình gồm nhiều lần đọc/ghi cần nguyên tử.
+1. Identify the exact root node and the properties to modify.
+2. Identify which relationships actually need updating; exclude unrelated relationships from the projection.
+3. If the projection includes a relationship collection, load all relationships to preserve during the save.
+4. Create a projection or domain object containing the ID and valid data.
+5. Use `saveAs` or the fluent save API with the correct domain type.
+6. Use the object returned from the save operation if further processing is needed.
+7. Re-read the graph or run verification queries to confirm out-of-scope properties and relationships remain intact.
+8. Place transaction boundaries around the business operation if the workflow involves multiple reads/writes requiring atomicity.
 
-Nếu chỉ cần cập nhật một property đơn giản mà không cần thao tác với graph object, một custom Cypher query dùng `MATCH` và `SET` có thể rõ ràng hơn. Projection phù hợp khi muốn lưu một phần mô hình entity theo cấu trúc Java và kiểm soát chính xác mask của lần ghi.
+If you only need to update a simple property without manipulating graph objects, a custom Cypher query using `MATCH` and `SET` may be clearer. Projections fit when you want to persist part of an entity model using Java structures and tightly control the write mask.
 
-## 12. Kiểm tra dữ liệu trước và sau khi lưu
+## 12. Checking data before and after saving
 
-Truy vấn trước khi cập nhật để xem đầy đủ property và membership:
+Query before updating to inspect all properties and memberships:
 
 ```cypher
 MATCH (p:Person {code: $personCode})
@@ -420,9 +420,9 @@ RETURN p.code AS personCode,
        collect({team: t.code, role: r.role}) AS memberships;
 ```
 
-Sau khi lưu contact projection, chạy lại truy vấn. `name` và `email` có thể thay đổi; `phone`, `status` và danh sách `memberships` phải giữ nguyên vì chúng không nằm trong projection.
+After saving the contact projection, run the query again. `name` and `email` may change; `phone`, `status`, and the `memberships` list must remain unchanged because they are outside the projection.
 
-Sau khi lưu projection có `memberships`, hãy kiểm tra từng quan hệ:
+After saving a projection that includes `memberships`, verify each relationship:
 
 ```cypher
 MATCH (p:Person {code: $personCode})-[r:MEMBER_OF]->(t:Team)
@@ -433,33 +433,33 @@ RETURN t.code AS teamCode,
 ORDER BY teamCode;
 ```
 
-Nếu số relationship giảm ngoài dự kiến, kiểm tra projection collection có bị thiếu dữ liệu khi nạp hoặc chuyển đổi DTO hay không.
+If the number of relationships drops unexpectedly, check whether the projection collection had missing data when loaded or converted to a DTO.
 
-## 13. Lỗi thường gặp
+## 13. Common errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Lưu contact làm mất relationship | Dùng save thông thường với entity chỉ được nạp một phần | Dùng projection mask và chỉ đưa field cần cập nhật vào projection |
-| Relationship khác bị xóa sau khi lưu | Projection có khai báo collection nhưng collection đầu vào không đầy đủ | Nạp đủ relationship cần giữ trước khi save |
-| Đổi `Team.name` nhưng không được lưu | Projection chỉ có `memberships` hoặc `team` mà không khai báo property `Team.name` | Thêm nested projection chứa `getName()` |
-| Đổi `Membership.role` nhưng không được lưu | Projection lồng nhau không khai báo `role` trên relationship properties | Thêm `getRole()` vào nested relationship projection |
-| Interface projection không thể sửa bằng setter | Interface projection là proxy để đọc dữ liệu | Sao chép giá trị sang entity/DTO mutable rồi lưu với projection mask |
-| Property bị xóa ngoài ý muốn | Property có trong projection nhưng giá trị là `null` | Phân biệt field omitted với explicit null trước khi lưu |
-| Dữ liệu trả về sau save thiếu field | Kết quả được hydrate theo projection | Dùng kết quả theo đúng projection hoặc đọc lại entity đầy đủ trước lần lưu khác |
+| Saving contact loses relationships | Using regular `save` with a partially loaded entity | Use a projection mask and include only fields to update in the projection |
+| Other relationships deleted after save | Projection declares a collection, but the input collection is incomplete | Load all relationships to preserve before saving |
+| Changed `Team.name` is not saved | Projection has `memberships` or `team` without declaring `Team.name` | Add a nested projection containing `getName()` |
+| Changed `Membership.role` is not saved | Nested projection does not declare `role` on relationship properties | Add `getRole()` to the nested relationship projection |
+| Interface projection cannot be edited via setters | Interface projection is a read proxy | Copy values to a mutable entity/DTO and save with a projection mask |
+| Property unintentionally deleted | Property is in the projection with a `null` value | Distinguish omitted fields from explicit nulls before saving |
+| Returned data after save is missing fields | Result is hydrated according to the projection | Use the result strictly per the projection or reload the full entity before another save |
 
-## 14. Tự kiểm tra
+## 14. Self-check
 
-1. Projection dùng khi đọc khác projection dùng khi lưu ở điểm nào?
-2. `neo4jTemplate.saveAs(person, PersonContactProjection.class)` giới hạn thao tác ghi như thế nào?
-3. Vì sao `repository.save(entity)` không tự hiểu một object thiếu field là yêu cầu cập nhật một phần?
-4. Nếu projection không khai báo `memberships`, collection relationship đó có thuộc phạm vi cập nhật không?
-5. Vì sao collection relationship được khai báo trong projection cần được nạp đầy đủ trước khi lưu?
-6. Muốn cập nhật `Membership.role` và `Team.name`, cần khai báo những nested projection nào?
-7. Khác biệt giữa property không được khai báo trong projection và property có trong projection nhưng mang `null` là gì?
-8. Khi nào nên dùng fluent API `save(Domain.class).one(dto)` thay vì `saveAs(entity, Projection.class)`?
+1. How does a projection used for reading differ from a projection used for saving?
+2. How does `neo4jTemplate.saveAs(person, PersonContactProjection.class)` restrict the write operation?
+3. Why does `repository.save(entity)` not automatically treat an object missing fields as a partial update request?
+4. If a projection does not declare `memberships`, is that relationship collection within the update scope?
+5. Why must a relationship collection declared in a projection be fully loaded before saving?
+6. To update `Membership.role` and `Team.name`, which nested projections must be declared?
+7. What is the difference between a property omitted from a projection and a property included in a projection with `null`?
+8. When should you use the fluent API `save(Domain.class).one(dto)` instead of `saveAs(entity, Projection.class)`?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Neo4j — Projections, mục Data manipulation và Persistence of projections](https://docs.spring.io/spring-data/neo4j/reference/projections/sdn-projections.html)
+- [Spring Data Neo4j — Projections, sections Data manipulation and Persistence of projections](https://docs.spring.io/spring-data/neo4j/reference/projections/sdn-projections.html)
 - [Spring Data Neo4j — Neo4jTemplate API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/Neo4jTemplate.html)
 - [Spring Data Neo4j — FluentSaveOperation API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/FluentSaveOperation.html)

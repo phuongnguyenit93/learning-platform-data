@@ -1,57 +1,57 @@
-# Kiểm thử các lịch thực thi gây lỗi thay vì chỉ tăng số luồng
+# Testing Failure-Inducing Execution Schedules Instead of Just Adding Threads
 
-Một bài kiểm thử đồng thời có giá trị không chỉ tạo thật nhiều thread rồi hy vọng lỗi xuất hiện. Với Spring Session, nhiều lỗi chỉ xảy ra khi các request đọc cùng một phiên, tạm dừng ở những thời điểm cụ thể, rồi ghi hoặc xóa theo một thứ tự nhất định. Nếu không kiểm soát được thứ tự đó, test có thể chạy hàng nghìn lần mà vẫn bỏ sót lost update, ghi đè attribute, session hồi sinh sau logout hoặc sai lệch khi hết hạn.
+A valuable concurrency test does more than spawn many threads and hope a bug appears. With Spring Session, many bugs occur only when requests read the same session, pause at specific points, and then write or delete in a particular order. Without controlling that ordering, a test can run thousands of times and still miss lost updates, attribute overwrites, sessions resurrected after logout, or expiration inconsistencies.
 
-Cách kiểm thử đáng tin cậy là mô tả **lịch thực thi** (execution schedule): request nào đọc trước, request nào thay đổi dữ liệu, thao tác nào bị giữ lại, lúc nào được phép ghi và kết quả cuối phải thỏa bất biến nào. Dùng barrier, latch, hook trong test hoặc repository giả lập để buộc các request đi qua đúng thứ tự. Sau đó kiểm tra trạng thái được đọc lại từ repository, không chỉ object trong bộ nhớ của request.
+The reliable testing approach is specifying an **execution schedule**: which request reads first, which modifies data, which operation is paused, when writes are allowed, and which invariant the final state must satisfy. Use barriers, latches, test hooks, or a test repository wrapper to force requests through the exact sequence. Then assert against state reloaded from the repository, not merely objects in request memory.
 
-## 1. Vì sao tăng số thread chưa đủ?
+## 1. Why Isn't Increasing Thread Count Enough?
 
-Giả sử một session chứa `cartCount = 0`. Hai request A và B cùng đọc session. Mỗi request tăng số lượng lên một rồi lưu. Lịch thực thi có thể là:
+Suppose a session holds `cartCount = 0`. Two requests A and B both read the session. Each increments the count by one and saves. The execution schedule might be:
 
-1. A đọc `cartCount = 0`.
-2. B đọc `cartCount = 0`.
-3. A tính giá trị mới là 1.
-4. B cũng tính giá trị mới là 1.
-5. A lưu 1.
-6. B lưu 1.
+1. A reads `cartCount = 0`.
+2. B reads `cartCount = 0`.
+3. A computes the new value `1`.
+4. B also computes the new value `1`.
+5. A saves `1`.
+6. B saves `1`.
 
-Hai request đều hoàn tất thành công, nhưng giá trị cuối là 1 thay vì 2. Đây là *lost update*. Việc chạy test với 100 thread không đảm bảo hai request đọc cùng snapshot trước khi một request ghi xong. Scheduler có thể vô tình chạy A hoàn toàn trước B trong mọi lần thử.
+Both requests finish successfully, yet the final value is `1` instead of `2`. This is a *lost update*. Running the test with 100 threads does not guarantee two requests read the same snapshot before either finishes writing. The scheduler might happen to run A completely before B on every run.
 
-Một bài test tốt phải buộc A và B cùng đọc giá trị cũ trước khi cho bất kỳ request nào lưu. Khi đó, test tái hiện được điều kiện gây lỗi thay vì phụ thuộc may rủi của hệ điều hành.
+A good test must force both A and B to read the stale value before allowing either to save. That reproduces the failure condition reliably rather than depending on OS scheduling luck.
 
-## 2. Phân biệt tải đồng thời với lịch thực thi
+## 2. Distinguishing Concurrent Load from Execution Schedules
 
-Hai khái niệm phục vụ hai mục tiêu khác nhau:
+These two concepts serve different purposes:
 
-| Kỹ thuật | Câu hỏi được trả lời | Điểm yếu nếu dùng riêng |
+| Technique | Question Answered | Weakness If Used Alone |
 |---|---|---|
-| Tăng số thread/request | Hệ thống chịu được bao nhiêu tải? | Không bảo đảm một race condition cụ thể xảy ra |
-| Lặp test nhiều lần | Lỗi có xuất hiện ngẫu nhiên không? | Kết quả không ổn định, khó tái hiện và chẩn đoán |
-| Điều khiển lịch bằng latch/barrier | Có tái hiện đúng thứ tự thao tác gây lỗi không? | Cần biết điểm cần đồng bộ trong luồng xử lý |
-| Fault injection/delay hook | Hệ thống phản ứng thế nào khi một thao tác bị chậm hoặc lỗi? | Hook phải đặt ở đúng ranh giới và chỉ dùng trong test |
-| Kiểm thử nhiều instance | Trạng thái có nhất quán qua các node không? | Cần môi trường chia sẻ repository gần với production |
+| Increasing thread/request count | How much load can the system sustain? | Does not guarantee a specific race condition occurs |
+| Repeating tests many times | Does a failure show up randomly? | Flaky results, hard to reproduce and diagnose |
+| Schedule control via latch/barrier | Does a specific failure-inducing order trigger? | Requires knowing where to synchronize in the flow |
+| Fault injection / delay hooks | How does the system react when an op is slow or fails? | Hooks must sit at the right boundary and run only in tests |
+| Multi-instance testing | Is state consistent across nodes? | Requires a shared repository environment close to production |
 
-Load test vẫn hữu ích để đo throughput, latency và giới hạn tài nguyên. Nhưng để chứng minh một bất biến đồng thời, trước hết cần kiểm soát thứ tự đọc–sửa–ghi hoặc xóa–lưu.
+Load tests remain useful for measuring throughput, latency, and resource limits. However, to prove a concurrency invariant, you must first control read–modify–write or delete–save ordering.
 
-## 3. Các điểm đồng bộ cần quan sát trong Spring Session
+## 3. Synchronization Points to Observe in Spring Session
 
-Trong ứng dụng Servlet, request thường đi qua `SessionRepositoryFilter`, đọc session từ `SessionRepository`, sửa `HttpSession` rồi lưu thay đổi theo `SaveMode` và `FlushMode`. Trong WebFlux, các thao tác tương ứng diễn ra qua `WebSession`, `ReactiveSessionRepository` và reactive chain.
+In Servlet applications, requests typically flow through `SessionRepositoryFilter`, read the session from `SessionRepository`, mutate `HttpSession`, and save changes per `SaveMode` and `FlushMode`. In WebFlux, the corresponding steps happen via `WebSession`, `ReactiveSessionRepository`, and the reactive chain.
 
-Các điểm đáng đặt test hook:
+High-value points for test hooks:
 
-- Sau khi repository đã tải session, trước khi handler đọc hoặc sửa attribute.
-- Sau khi đọc một attribute, trước khi tính giá trị mới.
-- Sau khi thay đổi attribute, trước khi `save()` hoặc flush.
-- Trước và sau `deleteById()` hoặc `invalidate()`.
-- Trước khi `changeSessionId()` hoàn tất và trước khi response gửi cookie mới.
-- Trước khi repository cập nhật last-access time/expiry hoặc cleanup xóa phiên hết hạn.
-- Trước khi response commit, khi session thay đổi còn cần được lưu.
+- After the repository loads the session, before the handler reads or modifies attributes.
+- After reading an attribute, before computing the new value.
+- After modifying attributes, before `save()` or flush.
+- Before and after `deleteById()` or `invalidate()`.
+- Before `changeSessionId()` completes and before the response sends the new cookie.
+- Before the repository updates last-access time/expiry or cleanup deletes expired sessions.
+- Before response commit, when session changes still need to be persisted.
 
-Không cần thêm hook vào production code chỉ để test nếu có thể dùng một repository decorator, test service hoặc latch ở tầng nghiệp vụ. Nếu cần hook trong ứng dụng, hãy đặt sau một abstraction nhỏ và bảo đảm cấu hình đó chỉ được bật trong test.
+There is no need to pollute production code with test hooks if you can use a repository decorator, test service, or business-layer latch. If hooks are needed inside the application, hide them behind a small abstraction and ensure that configuration is enabled only in tests.
 
-## 4. Lịch A/B gây lost update trên cùng attribute
+## 4. A/B Schedule Causing a Lost Update on the Same Attribute
 
-Đây là lịch cơ bản nhất cần có trong bộ test session:
+This is the most fundamental schedule to include in a session test suite:
 
 ```mermaid
 sequenceDiagram
@@ -62,19 +62,19 @@ sequenceDiagram
     R-->>A: cartCount = 0
     B->>R: findById(sessionId)
     R-->>B: cartCount = 0
-    Note over A,B: Barrier: cả hai đã đọc snapshot cũ
-    A->>A: Tính cartCount = 1
-    B->>B: Tính cartCount = 1
+    Note over A,B: Barrier: both have read the stale snapshot
+    A->>A: Compute cartCount = 1
+    B->>B: Compute cartCount = 1
     A->>R: setAttribute + save(1)
     B->>R: setAttribute + save(1)
-    R-->>A: Hoàn tất
-    R-->>B: Hoàn tất
-    Note over R: Giá trị cuối có thể là 1, không phải 2
+    R-->>A: Completed
+    R-->>B: Completed
+    Note over R: Final value may be 1, not 2
 ```
 
-Với `SaveMode.ON_SET_ATTRIBUTE`, cả hai request đều gọi `setAttribute("cartCount", ...)`, nên repository có thể ghi cùng attribute theo thứ tự lưu. Lần ghi cuối có thể ghi đè giá trị của request kia. `ON_SET_ATTRIBUTE` giảm ghi những attribute không đổi; nó không cung cấp phép cộng nguyên tử và không giải quyết lost update trên cùng một attribute.
+With `SaveMode.ON_SET_ATTRIBUTE`, both requests call `setAttribute("cartCount", ...)`, so the repository may write the same attribute in save order. The later write can overwrite the other request's value. `ON_SET_ATTRIBUTE` avoids rewriting unchanged attributes; it does not provide atomic addition and does not solve lost updates on the same attribute.
 
-Ví dụ helper test dùng `CountDownLatch` để buộc cả hai request đọc trước khi lưu:
+Example test helper using `CountDownLatch` to force both requests to read before saving:
 
 ```java
 static <S extends Session> Callable<Void> incrementFromSnapshot(
@@ -87,12 +87,12 @@ static <S extends Session> Callable<Void> incrementFromSnapshot(
         S session = repository.findById(sessionId);
         Integer current = session.getAttribute("cartCount");
 
-        // Báo rằng request đã đọc xong snapshot.
+        // Signal that this request has finished reading the snapshot.
         bothRead.countDown();
 
-        // Chờ test điều phối cho phép cả hai request tiếp tục.
+        // Wait for the test coordinator to let both requests proceed.
         if (!allowSave.await(5, TimeUnit.SECONDS)) {
-            throw new TimeoutException("Không nhận được tín hiệu cho phép save");
+            throw new TimeoutException("Did not receive signal allowing save");
         }
 
         session.setAttribute("cartCount", current + 1);
@@ -102,7 +102,7 @@ static <S extends Session> Callable<Void> incrementFromSnapshot(
 }
 ```
 
-Phần điều phối test:
+Test coordination block:
 
 ```java
 CountDownLatch bothRead = new CountDownLatch(2);
@@ -123,138 +123,138 @@ S finalSession = repository.findById(sessionId);
 assertEquals(1, (Integer) finalSession.getAttribute("cartCount"));
 ```
 
-Đây là test minh họa cho repository đang được cấu hình để trả về cùng kiểu `S`; trong test thực tế cần khởi tạo session ban đầu với `cartCount = 0`, tạo thread pool đủ hai worker và dọn executor trong `finally`. Test cố ý chứng minh lost update của cách đọc–sửa–ghi không có đồng bộ. Nếu ứng dụng có cơ chế chống lost update, thay assertion cuối bằng bất biến mà cơ chế đó cam kết, ví dụ kết quả là 2 hoặc một request nhận conflict và được retry.
+This illustrates a test for a repository configured to return the same type `S`; in a real test, initialize the session with `cartCount = 0`, create a thread pool with two workers, and clean up the executor in `finally`. The test deliberately demonstrates the lost update of unsynchronized read–modify–write. If the application implements lost-update protection, replace the final assertion with the invariant promised by that mechanism—for instance, expecting `2` or expecting one request to receive a conflict and retry.
 
-`CountDownLatch.await()` chặn hai worker test, không phải event-loop hoặc thread phục vụ production request. Đặt timeout cho mọi barrier để test thất bại rõ ràng thay vì treo vô hạn.
+`CountDownLatch.await()` blocks two test worker threads, not the event loop or production request threads. Place timeouts on every barrier so tests fail clearly instead of hanging indefinitely.
 
-## 5. Lịch cập nhật hai attribute khác nhau
+## 5. Schedule Updating Two Different Attributes
 
-Một lịch khác kiểm tra xem hai request cập nhật hai attribute riêng có ghi đè nhau hay không:
+Another schedule checks whether two requests updating two distinct attributes overwrite each other:
 
-1. A và B cùng tải session có `theme = light`, `locale = vi-VN`.
-2. A chỉ đổi `theme = dark`.
-3. B chỉ đổi `locale = en-US`.
-4. Cả hai cùng lưu.
-5. Request thứ ba đọc lại session.
+1. A and B both load the session containing `theme = light`, `locale = vi-VN`.
+2. A changes only `theme = dark`.
+3. B changes only `locale = en-US`.
+4. Both save.
+5. A third request reloads the session.
 
-Kết quả mong đợi của nghiệp vụ có thể là cả hai thay đổi cùng tồn tại. Tuy nhiên, hành vi phụ thuộc `SaveMode`, cách repository theo dõi attribute đã đổi và câu lệnh cập nhật của implementation. Với `ON_SET_ATTRIBUTE`, repository thường chỉ cần ghi attributes được đặt; với `ALWAYS`, repository có thể ghi toàn bộ attributes trong snapshot. Khi hai snapshot cũ được lưu xen kẽ, một implementation có thể ghi đè thay đổi khác nếu nó ghi cả tập attribute.
+The business expectation may be that both changes coexist. However, actual behavior depends on `SaveMode`, how the repository tracks dirty attributes, and the implementation's update statements. With `ON_SET_ATTRIBUTE`, the repository typically only needs to write attributes that were set; with `ALWAYS`, the repository may write all attributes in the snapshot. When two stale snapshots save interleaved, an implementation may overwrite the other change if it writes the entire attribute map.
 
-Không suy luận hành vi chỉ từ tên SaveMode. Hãy viết cùng một lịch test cho các chế độ mà ứng dụng có thể triển khai:
+Do not deduce behavior from the `SaveMode` name alone. Run the same schedule test across each mode the application may deploy:
 
-| SaveMode | Điều cần quan sát |
+| SaveMode | What to Observe |
 |---|---|
-| `ON_SET_ATTRIBUTE` | A và B chỉ ghi attribute đã set; kiểm tra hai cập nhật riêng có cùng tồn tại không |
-| `ON_GET_ATTRIBUTE` | Attribute được đọc cũng có thể được ghi; kiểm tra khả năng ghi lại snapshot cũ |
-| `ALWAYS` | Tất cả attributes được lưu; kiểm tra việc snapshot cũ có ghi đè cập nhật từ request kia không |
+| `ON_SET_ATTRIBUTE` | A and B only write attributes they set; verify whether both independent updates survive |
+| `ON_GET_ATTRIBUTE` | Read attributes may also be written; check whether stale snapshots overwrite newer values |
+| `ALWAYS` | All attributes are saved; check whether a stale snapshot overwrites the other request's update |
 
-Đây là kiểm thử hành vi của repository và phiên bản cụ thể, không phải khẳng định mọi implementation đều có cùng lịch ghi. Nếu kết quả khác nhau giữa Redis và JDBC, ghi nhận đó là khác biệt cần xử lý trong thiết kế hoặc cấu hình.
+This tests the behavior of your specific repository and version rather than asserting every implementation shares the same write semantics. If results differ between Redis and JDBC, record that as a difference to handle in design or configuration.
 
-## 6. Lịch remove đối đầu với set
+## 6. Schedule Where remove Competes with set
 
-Hai request có thể cùng thao tác một attribute theo hai hướng trái ngược:
+Two requests can operate on the same attribute in opposite directions:
 
-- A đọc `cart`, sau đó cập nhật `cart` bằng danh sách mới.
-- B đọc cùng snapshot rồi gọi `removeAttribute("cart")`.
+- A reads `cart`, then updates `cart` with a new list.
+- B reads the same snapshot and calls `removeAttribute("cart")`.
 
-Nếu A lưu trước B, attribute có thể bị xóa. Nếu B lưu trước A, attribute có thể xuất hiện lại. Cả hai kết quả đều có thể là “last writer wins” tùy repository và save policy. Nếu nghiệp vụ yêu cầu logout, xóa dữ liệu nhạy cảm hoặc thu hồi quyền không được bị một request cũ ghi lại, cần bất biến mạnh hơn thứ tự lưu thông thường.
+If A saves before B, the attribute may be removed. If B saves before A, the attribute may reappear. Both outcomes can be "last writer wins" depending on the repository and save policy. If business rules demand that logout, sensitive data deletion, or permission revocation never be undone by an old request writing back, a stronger invariant than ordinary save ordering is required.
 
-Lịch test nên ép hai thứ tự:
+Test schedules should force both orderings:
 
-1. A set rồi B remove.
-2. B remove rồi A set từ snapshot cũ.
+1. A sets, then B removes.
+2. B removes, then A sets from its stale snapshot.
 
-Sau mỗi lịch, tải lại session từ repository và xác nhận trạng thái theo chính sách. Đừng chỉ kiểm tra `getAttribute()` trên object A hoặc B, vì hai object có thể là snapshot độc lập.
+After each schedule, reload the session from the repository and assert state per policy. Never check only `getAttribute()` on A's or B's object, because those two objects may be independent snapshots.
 
-## 7. Lịch invalidate đối đầu với save từ request cũ
+## 7. Schedule Where invalidate Competes with an Old Request's save
 
-Một tình huống nhạy cảm là request A đã tải session và giữ object trong bộ nhớ, còn request B thực hiện logout:
+A sensitive scenario occurs when Request A has loaded the session and holds the object in memory while Request B performs logout:
 
-1. A gọi `findById` và có SecurityContext hợp lệ.
-2. A tạm dừng trước khi lưu một thay đổi.
-3. B gọi `invalidate()` hoặc `deleteById(sessionId)`.
-4. Repository xóa session.
-5. A tiếp tục và gọi `save()` trên snapshot cũ.
-6. Request mới dùng lại session ID cũ.
+1. A calls `findById` and gets a valid `SecurityContext`.
+2. A pauses before saving a change.
+3. B calls `invalidate()` or `deleteById(sessionId)`.
+4. The repository deletes the session.
+5. A resumes and calls `save()` on its stale snapshot.
+6. A new request reuses the old session ID.
 
-Điều cần kiểm chứng là session đã bị thu hồi không được trở thành một phiên xác thực hợp lệ trở lại. Hành vi của thao tác save cũ sau delete phụ thuộc repository, cách implementation phân biệt session mới/cũ và cơ chế lưu attributes. Không giả định Redis và JDBC xử lý race này giống nhau.
+The key invariant to verify is that a revoked session must never become a valid authenticated session again. How a stale save behaves after a delete depends on the repository, how the implementation distinguishes new vs. existing sessions, and how attributes are persisted. Never assume Redis and JDBC handle this race identically.
 
-Test phải buộc thứ tự `A: read → pause`, `B: invalidate → complete`, `A: save`, rồi tải lại bằng ID cũ. Nếu repository có thể tái tạo key hoặc dữ liệu theo cách làm session sống lại, cần xử lý ở tầng thiết kế: ví dụ dùng revocation generation/epoch, kiểm tra trạng thái thu hồi tại điểm lưu nhạy cảm, hoặc cơ chế khóa/đồng bộ phù hợp. Không chỉ xóa cookie phía client vì A vẫn có thể ghi từ object đã tải.
+Tests must enforce the order `A: read → pause`, `B: invalidate → complete`, `A: save`, then reload using the old ID. If the repository can recreate keys or rows in a way that revives the session, address it in the design—for example, using a revocation generation/epoch, checking revocation status at sensitive save points, or adding suitable locking/synchronization. Do not rely solely on deleting cookies on the client, because A can still write from its already loaded object.
 
-Nếu ứng dụng yêu cầu logout có hiệu lực tức thời đối với mọi thao tác, cần xác định cả request đang chạy. Invalidate session thường ngăn request mới khôi phục phiên; nó không tự rút SecurityContext đã được request A tải vào bộ nhớ.
+If the application requires logout to take effect immediately across all operations, define rules for in-flight requests as well. Invalidating the session typically stops new requests from restoring the session; it does not automatically yank the `SecurityContext` already loaded into memory by Request A.
 
-## 8. Lịch hết hạn đối đầu với request gia hạn session
+## 8. Schedule Where Expiration Competes with a Renewal Request
 
-Session có timeout dựa trên thời gian không hoạt động. Một request có thể cập nhật `lastAccessedTime` và gia hạn TTL đúng lúc cleanup hoặc expiration xử lý session cũ.
+Sessions time out based on inactivity. A request can update `lastAccessedTime` and extend the TTL right as cleanup or expiration processes the old session.
 
-Lịch cần kiểm thử:
+Schedule to test:
 
-1. Tạo session với timeout ngắn.
-2. Đưa thời gian đến sát mốc hết hạn hoặc dùng test clock nếu implementation cho phép.
-3. Request A bắt đầu đọc session và chuẩn bị cập nhật một attribute.
-4. Cleanup/expiration xử lý key hoặc hàng session.
-5. A lưu và cập nhật last-access/expiry.
-6. Request C dùng session ID cũ để kiểm tra kết quả.
+1. Create a session with a short timeout.
+2. Advance time near the expiration threshold or use a test clock if supported by the implementation.
+3. Request A starts reading the session and prepares to update an attribute.
+4. Cleanup/expiration processes the session key or row.
+5. A saves and updates last-access/expiry.
+6. Request C uses the old session ID to inspect the outcome.
 
-Các bất biến cần xác định:
+Invariants to establish:
 
-- Một session đã hết hạn theo chính sách không được khôi phục chỉ vì key vật lý còn tồn tại trong grace period.
-- Một request hợp lệ đã bắt đầu trước hạn có được phép gia hạn hay không phải được xác định theo semantics repository và ứng dụng.
-- Cleanup không được xóa nhầm session vừa được gia hạn nếu implementation hứa hỗ trợ hành vi đó.
-- Sự kiện hết hạn có thể đến trễ so với mốc TTL; test không nên yêu cầu event phát chính xác tại một mili giây cụ thể.
+- A session expired under policy must not be restored simply because the physical key still lingers during a grace period.
+- Whether a valid request started before expiry is allowed to renew must match repository and application semantics.
+- Cleanup must not mistakenly delete a freshly renewed session if the implementation promises to preserve it.
+- Expiration events may arrive after the exact TTL boundary; tests should not demand event delivery at an exact millisecond.
 
-Với Redis, kiểm tra expiration marker, hash session và sorted set nếu repository indexed dùng chúng. Với JDBC, kiểm tra `EXPIRY_TIME`, truy vấn cleanup và transaction/locking. Không dùng `Thread.sleep(1000)` làm cơ chế đồng bộ chính; dùng timeout ngắn có kiểm soát, polling đến điều kiện cuối hoặc clock test nếu có.
+With Redis, inspect expiration markers, session hashes, and sorted sets if the indexed repository uses them. With JDBC, inspect `EXPIRY_TIME`, cleanup queries, and transactions/locking. Do not use `Thread.sleep(1000)` as the primary synchronization mechanism; use controlled short timeouts, polling until a condition is observed, or a test clock if available.
 
-## 9. Lịch changeSessionId đối đầu với request đồng thời
+## 9. Schedule Where changeSessionId Competes with Concurrent Requests
 
-Sau đăng nhập, Spring Security có thể đổi session ID để giảm nguy cơ session fixation. Nếu hai request cùng dùng ID cũ trong thời gian đổi ID, cần kiểm tra:
+After login, Spring Security can rotate the session ID to mitigate session fixation. If two requests use the old ID during rotation, verify:
 
-- Request bắt đầu trước khi đổi ID có thể hoàn tất bình thường không?
-- Request mới sau khi đổi ID có khôi phục được session bằng ID mới không?
-- ID cũ có còn được chấp nhận ngoài chính sách không?
-- Hai response trả cookie theo thứ tự ngược nhau có khiến browser giữ ID cũ không?
-- Một request dùng snapshot cũ có ghi đè metadata hoặc attributes của session mới không?
+- Can a request that started before rotation complete normally?
+- Does a new request after rotation restore the session using the new ID?
+- Is the old ID rejected outside permitted policy?
+- Do two cookies arriving in reverse order cause the browser to retain the old ID?
+- Can a request using an old snapshot overwrite metadata or attributes of the rotated session?
 
-Để tái hiện, cho A thực hiện login và đổi ID, giữ response trước khi client cập nhật cookie; đồng thời cho B gửi request bằng cookie cũ. Sau đó đảo thứ tự hoàn tất response để kiểm tra cookie cuối cùng trong client. Cần xác nhận hành vi theo chính sách session fixation protection và implementation resolver đang dùng.
+To reproduce, have A execute login and rotate the ID, holding its response before the client updates its cookie; concurrently, have B send a request with the old cookie. Then flip response completion ordering to inspect the client's final cookie. Verify behavior against your session fixation protection policy and resolver implementation.
 
-Đừng chỉ assert rằng ID mới khác ID cũ. Cần xác minh ID cũ không thể dùng để khôi phục trạng thái xác thực theo chính sách, ID mới có đầy đủ attributes cần thiết, và cookie cuối cùng client giữ là ID hợp lệ.
+Do not merely assert that the new ID differs from the old ID. Verify the old ID cannot restore authenticated state per policy, the new ID retains all required attributes, and the final cookie held by the client is the valid ID.
 
-## 10. Lịch request trên hai application instance
+## 10. Request Schedules Across Two Application Instances
 
-Một test trong một application context có thể bỏ sót cấu hình lệch giữa các node. Với hệ thống nhiều instance, cần tạo ít nhất hai ứng dụng dùng chung Redis hoặc JDBC:
+Tests inside a single application context can miss configuration drift across nodes. For multi-instance systems, spin up at least two application instances sharing Redis or JDBC:
 
-1. A và B cùng kết nối tới một session store.
-2. Request đăng nhập đi qua A và tạo session.
-3. Request đọc session đi qua B.
-4. A và B đồng thời sửa cùng session theo lịch đã định.
-5. Request tiếp theo đọc qua A rồi B để xác nhận cùng trạng thái cuối.
-6. Logout đi qua A.
-7. Request với cookie cũ đi qua B và phải bị từ chối hoặc trở thành anonymous.
+1. A and B connect to the same session store.
+2. A login request hits A and creates the session.
+3. A session read request hits B.
+4. A and B concurrently modify the same session following a defined schedule.
+5. Subsequent requests read via A and then B to confirm identical final state.
+6. Logout hits A.
+7. A request with the old cookie hits B and must be rejected or treated as anonymous.
 
-Nếu hai node dùng serializer khác nhau, namespace khác nhau hoặc version class principal không tương thích, lỗi có thể trông giống race condition. Vì vậy, test nhiều node nên kiểm tra cả cấu hình và kết quả repository.
+If two nodes use different serializers, different namespaces, or incompatible principal class versions, failures can masquerade as race conditions. Therefore, multi-node tests should validate both configuration alignment and repository results.
 
-Trong test, có thể chạy hai Spring application context trên port riêng và dùng cùng Testcontainers Redis/database. Định tuyến request trực tiếp tới từng port giúp biết node nào xử lý request. Một load balancer ngẫu nhiên khó tái hiện lịch chính xác và khó chẩn đoán khi test thất bại.
+In tests, launch two Spring application contexts on separate ports sharing the same Testcontainers Redis/database. Routing requests directly to each port makes it explicit which node handles each request. A randomized load balancer makes schedules hard to reproduce and failures hard to diagnose.
 
-## 11. Điều khiển lịch bằng latch và barrier
+## 11. Controlling Schedules with Latches and Barriers
 
-Các công cụ Java phù hợp cho test điều phối:
+Suitable Java primitives for coordinating tests:
 
-| Công cụ | Cách dùng trong test |
+| Tool | Usage in Tests |
 |---|---|
-| `CountDownLatch` | Chờ N request đến một điểm; sau đó phát tín hiệu cho chúng tiếp tục |
-| `CyclicBarrier` | Buộc một nhóm worker cùng tới một ranh giới trước khi đi tiếp |
-| `Phaser` | Điều phối nhiều pha khi test có nhiều vòng đọc, ghi và kiểm tra |
-| `Semaphore` | Giới hạn số worker được vào một đoạn xử lý |
-| `CompletableFuture`/`Future` | Thu thập kết quả và exception từ các request song song |
-| Test repository decorator | Tạm dừng trước/sau `findById`, `save` hoặc `deleteById` |
-| Fault injection | Làm một thao tác chậm, timeout hoặc thất bại để kiểm tra recovery |
+| `CountDownLatch` | Wait for N requests to reach a point, then release them together |
+| `CyclicBarrier` | Force a group of workers to meet at a boundary before proceeding |
+| `Phaser` | Coordinate multiple phases across read, write, and verify rounds |
+| `Semaphore` | Bound how many workers enter a section |
+| `CompletableFuture`/`Future` | Collect results and exceptions from parallel requests |
+| Test repository decorator | Pause before/after `findById`, `save`, or `deleteById` |
+| Fault injection | Slow down, time out, or fail an operation to test recovery |
 
-Mọi wait phải có timeout. Nếu barrier không được giải phóng vì request lỗi trước đó, test cần thất bại với thông báo rõ ràng thay vì treo build. Dọn thread pool trong `finally` và đảm bảo test không để worker sống qua test kế tiếp.
+Every wait must have a timeout. If a barrier is never released because an earlier request threw an error, the test should fail with a clear error instead of hanging the build. Shut down thread pools in `finally` and ensure tests do not leak workers into subsequent tests.
 
-Không đặt `CountDownLatch.await()` trong controller production hoặc trên Reactor event-loop. Đối với WebFlux, dùng `Sinks.One`, `Mono.delay`, `StepVerifier` hoặc test scheduler để điều khiển publisher mà không chặn event-loop. Latch trong test chỉ phù hợp khi nó chặn worker test riêng.
+Never put `CountDownLatch.await()` in production controllers or on the Reactor event loop. For WebFlux, use `Sinks.One`, `Mono.delay`, `StepVerifier`, or a test scheduler to coordinate publishers without blocking the event loop. Latches in tests are appropriate only when blocking dedicated test worker threads.
 
-## 12. Ví dụ repository decorator để tạo điểm dừng
+## 12. Example Repository Decorator to Create Pause Points
 
-Khi không muốn thêm test hook vào service, có thể bọc repository bằng decorator trong test. Ý tưởng là cho phép test chờ sau một thao tác đọc cụ thể:
+When you do not want to add test hooks to services, wrap the repository with a decorator in tests. The idea is letting the test pause right after a specific read:
 
 ```java
 final class PausingSessionRepository<S extends Session>
@@ -306,11 +306,11 @@ final class PausingSessionRepository<S extends Session>
 }
 ```
 
-Đây là khung cho `SessionRepository` đồng bộ; trong test cần thêm mọi method của interface theo phiên bản Spring Session đang dùng. Đối với `ReactiveSessionRepository`, decorator phải giữ kiểu trả về `Mono` và đặt điểm dừng bằng operator reactive, không block. Cũng cần giới hạn việc pause đúng session ID và đúng số lần, tránh làm request kiểm tra cuối cùng bị chặn ngoài ý muốn.
+This is a skeleton for a synchronous `SessionRepository`; in real tests, implement all interface methods required by your Spring Session version. For `ReactiveSessionRepository`, the decorator must preserve `Mono` return types and introduce pauses using reactive operators without blocking. Also scope pauses to the exact target session ID and invocation count so final verification lookups do not block unintentionally.
 
-## 13. Kiểm thử reactive mà không chặn event-loop
+## 13. Testing Reactive Flows Without Blocking the Event Loop
 
-Với WebFlux, các thao tác session thường trả publisher. Không chuyển chúng thành blocking chỉ để dễ điều khiển test. Có thể dùng `Sinks.One<Void>` làm tín hiệu:
+With WebFlux, session operations return publishers. Do not convert them to blocking calls just to simplify test control. You can use `Sinks.One<Void>` as a signal:
 
 ```java
 Sinks.One<Void> allowSave = Sinks.one();
@@ -331,141 +331,141 @@ Mono<Void> request = exchange.getSession()
         });
 ```
 
-Đây chỉ là minh họa cơ chế tín hiệu; để có hai request độc lập, test phải subscribe hai publisher request và điều phối bằng `StepVerifier` hoặc test harness WebFlux. Không gọi `.block()` trên event-loop. Nếu cần chờ trong test thread, dùng `StepVerifier` với timeout hoặc chạy kiểm thử trên scheduler/test client phù hợp.
+This illustrates the signaling mechanism; to run two independent requests, the test subscribes to two request publishers and coordinates via `StepVerifier` or the WebFlux test harness. Never call `.block()` on the event loop. When awaiting in the test thread, use `StepVerifier` with timeouts or run assertions on an appropriate scheduler/test client.
 
-Với `WebTestClient`, có thể gửi hai request song song bằng hai subscription, nhưng để ép chúng cùng đọc một snapshot, cần một hook ở repository/service. Chỉ gửi hai request đồng thời không bảo đảm chúng đã đọc session trước khi một request lưu.
+With `WebTestClient`, you can issue two parallel requests via two subscriptions, yet forcing both to read the same snapshot still requires a repository/service hook. Sending two concurrent requests alone does not guarantee both read the session before one saves.
 
-## 14. Kiểm thử các chính sách SaveMode và FlushMode
+## 14. Testing SaveMode and FlushMode Policies
 
-`SaveMode` quyết định attribute nào được ghi; `FlushMode` quyết định khi nào thay đổi được đẩy xuống repository. Chúng ảnh hưởng số lần ghi và khả năng một snapshot cũ ghi lại dữ liệu.
+`SaveMode` determines which attributes are written; `FlushMode` determines when changes are pushed down to the repository. Together they affect write counts and whether a stale snapshot overwrites data.
 
-Các lịch cần có:
+Schedules to include:
 
-- A và B cùng sửa một attribute, cả hai gọi `setAttribute` rồi lưu.
-- A và B sửa hai attribute khác nhau.
-- A gọi `removeAttribute`, B gọi `setAttribute` cùng tên.
-- A chỉ đọc attribute mutable rồi sửa nội bộ; B cập nhật attribute khác.
-- A save theo `FlushMode.IMMEDIATE`, B save theo request completion nếu ứng dụng cho phép cấu hình khác nhau giữa test profile.
+- A and B edit the same attribute; both call `setAttribute` and save.
+- A and B edit two different attributes.
+- A calls `removeAttribute`; B calls `setAttribute` on the same key.
+- A reads a mutable attribute and mutates it internally; B updates another attribute.
+- A saves under `FlushMode.IMMEDIATE`, B saves on request completion if the application supports differing profiles/configs in tests.
 
-Chạy test với chính sách mà production sử dụng. Nếu đổi SaveMode hoặc FlushMode, chạy lại các lịch có liên quan vì số lượng và thời điểm ghi thay đổi. Không dùng `ALWAYS` như một cách chữa race; ghi toàn bộ attributes có thể tăng ghi và làm snapshot cũ có thêm cơ hội ghi đè thay đổi khác.
+Run tests under the exact policy used in production. Whenever `SaveMode` or `FlushMode` changes, rerun relevant schedules because write scope and timing change. Never use `ALWAYS` as a race fix; writing all attributes can raise write load and give stale snapshots more chances to overwrite unrelated changes.
 
-## 15. Xác định bất biến trước khi viết test
+## 15. Define Invariants Before Writing Tests
 
-Một lịch test cần có kết quả kỳ vọng cụ thể. Nếu chỉ assert “không có exception”, test chưa chứng minh tính nhất quán.
+Every test schedule needs a concrete expected outcome. Asserting only "no exceptions thrown" does not prove consistency.
 
-Ví dụ các bất biến có thể định nghĩa:
+Examples of invariants to define:
 
-| Nghiệp vụ | Bất biến |
+| Business Case | Invariant |
 |---|---|
-| Bộ đếm tăng đồng thời | Hai lần tăng được áp dụng đủ, hoặc một request bị conflict rõ ràng để caller retry |
-| Hai preference độc lập | Cả hai cập nhật cùng tồn tại nếu nghiệp vụ yêu cầu merge |
-| Logout | Session đã invalidate không thể khôi phục SecurityContext qua request mới trên bất kỳ node nào |
-| Xóa attribute nhạy cảm | Một request cũ không được ghi lại attribute sau khi thu hồi có hiệu lực |
-| Session hết hạn | ID đã hết hạn không được dùng để truy cập tài nguyên, dù key vật lý còn trong grace period |
-| Đổi session ID | ID cũ không còn hợp lệ theo chính sách; ID mới giữ đúng attributes cần thiết |
-| Multi-instance | Mọi instance nhìn thấy cùng trạng thái cuối từ repository dùng chung |
+| Concurrent counter increments | Both increments are applied, or one request clearly receives a conflict for caller retry |
+| Two independent preferences | Both updates survive if business rules require merging |
+| Logout | An invalidated session cannot restore `SecurityContext` via new requests on any node |
+| Removing sensitive attribute | A stale request must not write the attribute back once revocation takes effect |
+| Expired session | An expired ID cannot access resources even if the physical key remains in a grace period |
+| Session ID rotation | Old ID is invalid per policy; new ID preserves required attributes |
+| Multi-instance | All instances observe the same final state from the shared repository |
 
-Một số nghiệp vụ có thể chấp nhận last-write-wins. Khi đó hãy ghi rõ thứ tự nào thắng và test đúng semantics đó. Không phải mọi cập nhật session đều cần merge hoặc transaction mạnh; yêu cầu phải xuất phát từ nghiệp vụ.
+Some business flows accept last-write-wins. When so, document clearly which order wins and test those exact semantics. Not every session update requires merging or strong transactions; requirements must stem from the business domain.
 
-## 16. Khi cần cơ chế nhất quán mạnh hơn
+## 16. When Stronger Consistency Mechanisms Are Needed
 
-Spring Session là nơi lưu trạng thái phiên, không phải cơ chế transaction tổng quát cho mọi cập nhật nghiệp vụ. Nếu hai request cùng sửa một giá trị cần tính chính xác, có thể cần:
+Spring Session is a session state store, not a general-purpose transaction manager for all business updates. When two requests modify a value requiring strict accuracy, you may need:
 
-- **Optimistic locking:** lưu version và chỉ chấp nhận update nếu version chưa thay đổi; request xung đột phải đọc lại và retry hoặc trả conflict.
-- **Pessimistic locking:** khóa hàng hoặc tài nguyên trong thời gian đọc–sửa–ghi, nếu database và thời gian giữ khóa phù hợp.
-- **Atomic operation:** dùng phép tăng/đặt có điều kiện ở kho dữ liệu nếu repository/nghiệp vụ hỗ trợ.
-- **Single-writer/queue:** tuần tự hóa cập nhật theo session hoặc theo aggregate key.
-- **Dữ liệu nghiệp vụ riêng:** chuyển giỏ hàng, số dư, tồn kho hoặc trạng thái giao dịch vào database nghiệp vụ với transaction và constraint phù hợp.
+- **Optimistic locking:** store a version and accept updates only if the version has not changed; conflicting requests reload and retry or return a conflict.
+- **Pessimistic locking:** lock rows or resources during read–modify–write if the database and lock duration are suitable.
+- **Atomic operations:** use conditional increments/updates at the datastore if supported by the repository/domain.
+- **Single-writer/queue:** serialize updates per session or aggregate key.
+- **Dedicated business storage:** move carts, balances, inventory, or transaction state into a business database with proper transactions and constraints.
 
-Không thêm khóa phân tán chỉ để che một thiết kế cập nhật không rõ ràng. Khóa cũng cần timeout, fencing/token, xử lý node chết và chính sách retry. Với dữ liệu quan trọng, database transaction và optimistic version thường dễ kiểm chứng hơn việc tự đồng bộ toàn bộ session.
+Never add distributed locks merely to paper over an unclear update design. Locks also require timeouts, fencing/tokens, dead-node handling, and retry policies. For critical data, database transactions and optimistic versions are usually easier to verify than synchronizing the entire session.
 
-## 17. Không dùng sleep để điều khiển race
+## 17. Never Use sleep to Control Races
 
-Mẫu test sau không đáng tin:
+This test pattern is unreliable:
 
 ```java
 Thread.sleep(100);
 ```
 
-Sleep chỉ chờ một khoảng thời gian, không chứng minh request kia đã đọc session hoặc đã tới điểm cần kiểm tra. Trên máy chậm, request có thể chưa chạy; trên máy nhanh, nó có thể đã chạy qua cả đoạn cần giữ lại.
+Sleep merely waits an arbitrary duration; it never proves the other request has read the session or reached the checkpoint. On a slow machine, the request might not have started yet; on a fast machine, it might already have blown past the checkpoint.
 
-Thay bằng tín hiệu có ý nghĩa:
+Replace sleeps with meaningful signals:
 
-- `bothRead.await(...)`: cả hai request đã đọc xong snapshot.
-- `saveStarted.await(...)`: request đã tới ngay trước thao tác save.
-- `deleteCompleted.await(...)`: invalidate đã hoàn tất.
-- `responseCommitted` hoặc test exchange hook: response đã commit.
+- `bothRead.await(...)`: both requests have finished reading the snapshot.
+- `saveStarted.await(...)`: request reached right before the save call.
+- `deleteCompleted.await(...)`: invalidation finished.
+- `responseCommitted` or a test exchange hook: response has committed.
 
-Nếu cần kiểm tra thời gian hết hạn, dùng clock test hoặc polling có timeout để chờ điều kiện quan sát được. Không giả định `sleep(timeout)` khiến Redis cleanup hoặc scheduled job hoàn tất đúng ngay sau đó.
+When testing expiration times, use a test clock or bounded polling for an observable condition. Never assume `sleep(timeout)` means Redis cleanup or scheduled jobs finish right afterward.
 
-## 18. Bộ lịch tối thiểu cho Spring Session
+## 18. Minimum Schedule Suite for Spring Session
 
-Một bộ regression test tập trung có thể gồm:
+A focused regression test suite can cover:
 
-| ID | Lịch thực thi | Lỗi cần phát hiện |
+| ID | Execution Schedule | Bug to Catch |
 |---|---|---|
-| C1 | Hai request cùng đọc một attribute rồi cùng ghi | Lost update |
-| C2 | Hai request ghi hai attribute khác nhau từ snapshot cũ | Ghi đè ngoài ý muốn do save policy |
-| C3 | Một request set, request kia remove cùng attribute | Trạng thái cuối phụ thuộc thứ tự ghi |
-| C4 | A đọc, B invalidate, A save stale snapshot | Session có bị hồi sinh sau logout không? |
-| C5 | Request chạm session cùng lúc cleanup/expiry | Gia hạn và hết hạn có nhất quán không? |
-| C6 | Một request đổi session ID khi request khác còn dùng ID cũ | ID cũ/new cookie có đúng chính sách không? |
-| C7 | Hai node cùng cập nhật một session | Cùng repository có thấy một trạng thái cuối không? |
-| C8 | Save bị chậm hoặc lỗi trước response commit | Response có báo thành công khi session chưa được lưu không? |
-| C9 | Một request cập nhật mutable attribute nhưng không set lại | Dirty tracking có bỏ sót thay đổi không? |
-| C10 | Hai request logout/thu hồi cùng lúc | Xóa lặp có an toàn và idempotent không? |
+| C1 | Two requests read the same attribute and both write | Lost update |
+| C2 | Two requests write two different attributes from stale snapshots | Unintended overwrite due to save policy |
+| C3 | One request sets, another removes the same attribute | Final state depends on write order |
+| C4 | A reads, B invalidates, A saves stale snapshot | Does session resurrect after logout? |
+| C5 | Request touches session concurrently with cleanup/expiry | Are renewal and expiration consistent? |
+| C6 | One request rotates session ID while another still uses old ID | Do old ID/new cookie follow policy? |
+| C7 | Two nodes update the same session concurrently | Does shared repository show one consistent final state? |
+| C8 | Save is slow or fails before response commit | Does response report success when session wasn't saved? |
+| C9 | Request mutates mutable attribute without re-setting | Does dirty tracking miss the change? |
+| C10 | Two requests log out/revoke concurrently | Is repeated deletion safe and idempotent? |
 
-Mỗi test cần lưu lại lịch đã điều phối, cấu hình repository, SaveMode/FlushMode, phiên bản Spring Session và database/Redis. Khi lỗi xảy ra, log test nên ghi mốc sự kiện và request ID thay vì session ID dạng rõ.
+Each test should record the coordinated schedule, repository configuration, `SaveMode`/`FlushMode`, Spring Session version, and database/Redis version. On failure, test logs should print event milestones and request IDs rather than raw session IDs.
 
-## 19. Tách unit test, repository integration test và multi-node test
+## 19. Separate Unit Tests, Repository Integration Tests, and Multi-Node Tests
 
-Không cần chạy mọi lịch trên toàn bộ hệ thống nếu có thể chia theo lớp:
+You do not need to run every schedule end-to-end if you layer tests cleanly:
 
-1. **Unit test:** kiểm tra logic merge, version check hoặc service update với latch/barrier.
-2. **Repository integration test:** kiểm tra hành vi thật của Redis/JDBC khi hai snapshot cùng lưu, invalidate đối đầu save và expiry cleanup.
-3. **Web integration test:** kiểm tra filter, cookie, response commit và session ID qua request thật.
-4. **Multi-node test:** kiểm tra hai application context dùng chung kho, serializer và cấu hình.
-5. **Load/stress test:** đo throughput, latency và xác suất lỗi dưới tải sau khi các lịch cụ thể đã có regression test.
+1. **Unit tests:** test merge logic, version checks, or service updates using latches/barriers.
+2. **Repository integration tests:** test real Redis/JDBC behavior when two snapshots save concurrently, invalidate races save, and expiry cleanup runs.
+3. **Web integration tests:** verify filters, cookies, response commits, and session IDs through real requests.
+4. **Multi-node tests:** verify two application contexts sharing the same store, serializer, and configuration.
+5. **Load/stress tests:** measure throughput, latency, and error probabilities under load once concrete schedules are covered by regression tests.
 
-Dùng Testcontainers hoặc môi trường test gần production cho Redis/database. H2 có thể hữu ích cho test logic JDBC đơn giản, nhưng không thay thế database production khi cần kiểm tra locking, transaction isolation, kiểu BLOB và truy vấn cleanup.
+Use Testcontainers or a production-like test environment for Redis/databases. H2 can help for simple JDBC logic tests, but it cannot substitute for the production database when testing locking, transaction isolation, BLOB types, and cleanup queries.
 
-## 20. Chẩn đoán test đồng thời thất bại
+## 20. Diagnosing Failed Concurrency Tests
 
-Khi một lịch test thất bại, ghi lại các mốc theo thứ tự:
+When a schedule test fails, record milestones in chronological order:
 
-- Request A/B bắt đầu và kết thúc.
-- Session ID đã được che hoặc hash dùng trong test.
-- Kết quả `findById` và giá trị attribute ngay sau khi đọc.
-- Thao tác `setAttribute`, `removeAttribute`, `invalidate`, `changeSessionId`.
-- Thời điểm repository `save`/`delete` bắt đầu và hoàn tất.
-- SaveMode, FlushMode, loại repository và instance xử lý.
-- Giá trị đọc lại cuối cùng từ repository.
+- Start and end of Request A/B.
+- Masked or hashed session ID used in the test.
+- `findById` result and attribute values right after reading.
+- `setAttribute`, `removeAttribute`, `invalidate`, and `changeSessionId` calls.
+- Start and completion timestamps of repository `save`/`delete`.
+- `SaveMode`, `FlushMode`, repository type, and handling instance.
+- Final value reloaded from the repository.
 
-Đừng chỉ log trạng thái object trước khi lưu. Hãy đọc lại bằng một thao tác mới hoặc request mới để xác nhận dữ liệu đã được ghi thật. Với Redis, có thể kiểm tra key và TTL trong môi trường test; với JDBC, kiểm tra hàng session/attributes và transaction. Tránh dùng lệnh quét toàn bộ keyspace hoặc bảng trên production để điều tra race.
+Do not log only in-memory object state prior to saving. Reload via a fresh operation or fresh request to confirm what was actually persisted. With Redis, inspect keys and TTLs in the test environment; with JDBC, inspect session/attribute rows and transactions. Avoid full keyspace scans or table scans in production when investigating races.
 
-Các nhóm lỗi thường gặp:
+Common failure categories:
 
-| Triệu chứng | Nguyên nhân có thể |
+| Symptom | Possible Cause |
 |---|---|
-| Test chạy nhiều lần mới thất bại | Lịch chưa được điều khiển; phụ thuộc scheduler |
-| Cả hai request thành công nhưng chỉ một thay đổi tồn tại | Lost update hoặc last-write-wins |
-| Attribute khác cũng bị quay về giá trị cũ | Save policy ghi lại snapshot rộng hơn dự kiến |
-| Session xuất hiện lại sau invalidate | Save cũ chạy sau delete và repository cho phép tái tạo dữ liệu |
-| Chỉ lỗi trên Redis hoặc JDBC | Khác biệt implementation, transaction hoặc serialization |
-| Chỉ lỗi khi chạy hai node | Namespace, serializer, repository hoặc cấu hình không đồng nhất |
-| Test treo | Barrier không được giải phóng, thiếu timeout hoặc worker không được dọn |
+| Test fails only after many runs | Schedule isn't controlled; depends on thread scheduler |
+| Both requests succeed yet only one change survives | Lost update or last-write-wins |
+| Other attributes also revert to old values | Save policy wrote a broader snapshot than expected |
+| Session reappears after invalidate | Stale save ran after delete and repository allowed recreation |
+| Fails only on Redis or only on JDBC | Differences in implementation, transactions, or serialization |
+| Fails only across two nodes | Mismatched namespace, serializer, repository, or configuration |
+| Test hangs | Barrier wasn't released, missing timeout, or leaked workers |
 
-## 21. Quy trình viết một test lịch thực thi
+## 21. Workflow for Writing a Schedule Test
 
-1. Chọn một bất biến nghiệp vụ, ví dụ “hai lần tăng không được mất” hoặc “logout không được hồi sinh session”.
-2. Xác định các thao tác cần đan xen: read, set, save, delete, expire hoặc change ID.
-3. Đặt hook sau/before các thao tác cần giữ lại.
-4. Dùng latch/barrier để buộc request tới đúng mốc trước khi giải phóng.
-5. Chạy hai thứ tự đối nghịch nếu thứ tự ghi có thể thay đổi kết quả.
-6. Chờ mọi publisher/future hoàn tất với timeout hữu hạn.
-7. Đọc lại session bằng repository mới hoặc request mới.
-8. Assert bất biến, không chỉ assert không có exception.
-9. Lặp test với repository, SaveMode/FlushMode và topology production.
-10. Lưu lịch thực thi thành regression test để lỗi không quay lại.
+1. Pick one business invariant, e.g., "two increments must not be lost" or "logout must not resurrect a session."
+2. Identify operations to interleave: read, set, save, delete, expire, or change ID.
+3. Place hooks before/after the operations to pause.
+4. Use latches/barriers to hold requests at exact checkpoints before releasing.
+5. Run both opposing orderings whenever write order can change the outcome.
+6. Wait for all publishers/futures to finish with finite timeouts.
+7. Reload the session using a fresh repository call or fresh request.
+8. Assert the invariant, not merely the absence of exceptions.
+9. Repeat across production repository, `SaveMode`/`FlushMode`, and topology.
+10. Keep the schedule as a regression test so the bug never returns.
 
-Kiểm thử đồng thời Spring Session hiệu quả khi nó chứng minh được một lịch cụ thể dẫn tới kết quả đúng hoặc sai. Số lượng thread chỉ tạo tải; barrier, latch và hook mới giúp tái hiện thứ tự gây lỗi. Hãy kiểm tra cả cùng attribute, attribute khác nhau, remove/set, invalidate/save, expiry/touch, ID rotation và request qua nhiều instance. Khi bất biến không thể được bảo đảm bởi semantics repository, chuyển cập nhật quan trọng sang cơ chế đồng bộ hoặc kho nghiệp vụ có transaction rõ ràng.
+Concurrency testing for Spring Session is effective when it proves a specific execution schedule leads to a right or wrong outcome. Thread counts only generate load; barriers, latches, and hooks reproduce the exact failure-inducing order. Test same-attribute updates, different-attribute updates, remove/set, invalidate/save, expiry/touch, ID rotation, and cross-instance requests. When repository semantics cannot enforce an invariant, move critical updates to synchronization or a business store with explicit transactions.

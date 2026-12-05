@@ -1,77 +1,77 @@
-# Chạy container bằng tài khoản không có quyền root
+# Running a container with a non-root user
 
-## Mục tiêu và phạm vi
+## Objectives and scope
 
-Trong chương **Đóng gói ứng dụng** của module **SPRING_CLOUD_KUBERNETES**, bài học này hướng dẫn đóng gói và triển khai một ứng dụng Spring bằng người dùng Linux có UID khác `0`. Kết quả cần đạt là ứng dụng vẫn đọc được cấu hình, nhận lưu lượng và cung cấp health probe, trong khi quyền ghi và quyền hệ điều hành được giới hạn rõ ràng.
+In the **Application Packaging** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson guides you through packaging and deploying a Spring application using a Linux user with a UID other than `0`. The desired outcome is that the application still reads configuration, receives traffic, and serves health probes, while write permissions and OS privileges are clearly restricted.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Chọn UID/GID và thiết lập người dùng mặc định của image.
-- Kết hợp Dockerfile với `securityContext` trong Kubernetes.
-- Chuẩn bị quyền đọc JAR, ConfigMap, Secret và vùng ghi tạm cho JVM.
-- Phân biệt lỗi quyền tệp với lỗi RBAC khi DiscoveryClient hoặc bộ đọc cấu hình gọi Kubernetes API.
-- Xác minh quyền thực tế của tiến trình và xử lý lỗi mà không chuyển ứng dụng về root.
+- Choose a UID/GID and set the image's default user.
+- Combine a Dockerfile with `securityContext` in Kubernetes.
+- Prepare read permissions for the JAR, ConfigMap, Secret, and temporary write space for the JVM.
+- Distinguish file permission errors from RBAC errors when DiscoveryClient or config readers call the Kubernetes API.
+- Verify the actual process privileges and troubleshoot errors without reverting the application to root.
 
-Các ví dụ dành cho **Linux container**, kể cả khi chạy Docker Desktop trên Windows. Chúng giả định ứng dụng tương thích Java 21, đã có executable JAR và có Spring Boot Actuator. Phiên bản Spring Boot, Spring Cloud và Spring Cloud Kubernetes phải thuộc bộ phiên bản tương thích của dự án; bài này không yêu cầu nâng phiên bản.
+The examples target **Linux containers**, even when running Docker Desktop on Windows. They assume an application compatible with Java 21, an existing executable JAR, and Spring Boot Actuator. The Spring Boot, Spring Cloud, and Spring Cloud Kubernetes versions must belong to the project's compatible version set; this lesson does not require upgrading versions.
 
-## 1. Tại sao ứng dụng Spring cần một người dùng riêng?
+## 1. Why does a Spring application need its own user?
 
-Một dịch vụ HTTP thường cần đọc mã ứng dụng, mở cổng và ghi dữ liệu tạm. Các công việc đó không đòi hỏi tiến trình mang UID `0`. Khi tiến trình bị khai thác, quyền của tiến trình quyết định phần nào tài nguyên mà mã tấn công có thể sử dụng.
+An HTTP service typically needs to read application code, open a port, and write temporary data. Those tasks do not require the process to have UID `0`. When a process is exploited, the process privileges determine which resources the attacker's code can use.
 
-Container có các cơ chế cô lập, nhưng vẫn dùng kernel của môi trường Linux chạy nó. Vì vậy, chạy bằng root trong container làm tăng quyền sẵn có bên trong container và có thể làm hậu quả của cấu hình mount hoặc lỗ hổng nghiêm trọng hơn. Chạy non-root là một lớp giảm quyền, cần đi cùng giới hạn capability, volume và quyền API.
+Containers have isolation mechanisms, but still share the kernel of the Linux environment running them. Therefore, running as root inside a container increases the privileges available within the container and can worsen the impact of mount misconfigurations or vulnerabilities. Running non-root is one layer of privilege reduction, which should accompany capability, volume, and API permission limits.
 
-Cần phân biệt hai lựa chọn:
+Distinguish between two choices:
 
-- **Ứng dụng non-root:** tiến trình Java trong container chạy với UID khác `0`.
-- **Docker rootless:** daemon và container được vận hành bằng cơ chế không cần root ở phía host.
+- **Non-root application:** the Java process inside the container runs with a UID other than `0`.
+- **Rootless Docker:** the daemon and containers operate using a mechanism that does not require root on the host.
 
-Một máy dùng Docker theo cách thông thường vẫn có thể chạy ứng dụng non-root. Ngược lại, không suy ra UID của Java chỉ từ cách daemon được cài đặt.
+A machine using Docker in the standard way can still run non-root applications. Conversely, do not infer Java's UID solely from how the daemon is installed.
 
-Ví dụ mục tiêu của bài:
+The lesson's target example:
 
 ~~~text
-Tiến trình Java: UID 10001, GID 10001
-/app/application.jar: chỉ cần đọc
-/etc/app-config/: chỉ cần đọc
-/run/secrets/app/: chỉ cần đọc
-/tmp/: được phép ghi dữ liệu tạm
-Kubernetes API: chỉ truy cập nếu tính năng đang dùng thực sự cần
+Java process: UID 10001, GID 10001
+/app/application.jar: read-only needed
+/etc/app-config/: read-only needed
+/run/secrets/app/: read-only needed
+/tmp/: temporary data writes allowed
+Kubernetes API: accessed only if an active feature genuinely requires it
 ~~~
 
-Đây là thiết kế quyền cho ứng dụng mẫu, không phải danh sách bắt buộc cho mọi hệ thống.
+This is the permission design for the sample application, not a mandatory list for every system.
 
-## 2. Ba lớp danh tính cần tách biệt
+## 2. Three identity layers to keep separate
 
-| Lớp | Ví dụ | Quyền được quyết định |
+| Layer | Example | Permissions determined |
 | --- | --- | --- |
-| Người dùng Linux trong container | UID `10001`, GID `10001` | Quyền của tiến trình đối với tệp và tài nguyên Linux |
-| Kubernetes ServiceAccount | `nonroot-demo` trong namespace `nonroot-lab` | Danh tính dùng để xác thực với Kubernetes API |
-| Người dùng nghiệp vụ của ứng dụng | Khách hàng đã đăng nhập | Quyền thao tác API và dữ liệu nghiệp vụ |
+| Linux user inside container | UID `10001`, GID `10001` | Process permissions on Linux files and resources |
+| Kubernetes ServiceAccount | `nonroot-demo` in namespace `nonroot-lab` | Identity used to authenticate with the Kubernetes API |
+| Application business user | Logged-in customer | Permissions on business APIs and data |
 
-Đổi `runAsUser` không cấp quyền đọc ConfigMap qua Kubernetes API. Cấp Role cho ServiceAccount cũng không làm Java đọc được một tệp Linux mà UID/GID hiện tại không có quyền đọc.
+Changing `runAsUser` does not grant permission to read a ConfigMap via the Kubernetes API. Granting a Role to a ServiceAccount likewise does not allow Java to read a Linux file that the current UID/GID lacks permission to read.
 
-Kubernetes cung cấp danh tính ServiceAccount và có thể tự động mount thông tin xác thực vào Pod. Có thể tắt việc mount tự động bằng `automountServiceAccountToken: false` khi ứng dụng không gọi Kubernetes API. Tham khảo [Service Accounts của Kubernetes](https://kubernetes.io/docs/concepts/security/service-accounts/).
+Kubernetes provides a ServiceAccount identity and can automatically mount credentials into the Pod. Auto-mounting can be disabled with `automountServiceAccountToken: false` when the application does not call the Kubernetes API. Refer to [Kubernetes Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/).
 
-Trong module này, sự phân biệt trên áp dụng trực tiếp:
+In this module, the distinction above applies directly:
 
-- DiscoveryClient dùng Kubernetes API phải có danh tính và RBAC phù hợp.
-- Spring Cloud LoadBalancer không yêu cầu Java chạy root; quyền API phụ thuộc cách lấy danh sách instance.
-- Đọc ConfigMap/Secret qua API khác với đọc tệp đã được Kubernetes mount.
-- Configuration Watcher là workload riêng nếu bạn triển khai nó riêng; cần xét UID, volume và RBAC của chính workload đó.
+- DiscoveryClient using the Kubernetes API must have an appropriate identity and RBAC.
+- Spring Cloud LoadBalancer does not require Java to run as root; API permissions depend on how the instance list is fetched.
+- Reading ConfigMap/Secret via the API differs from reading files mounted by Kubernetes.
+- Configuration Watcher is a separate workload if deployed separately; consider the UID, volumes, and RBAC of that workload itself.
 
-## 3. Thiết kế image với UID/GID cố định
+## 3. Designing the image with a fixed UID/GID
 
-### 3.1. Người dùng có tên và người dùng dạng số
+### 3.1. Named users and numeric users
 
-Linux kiểm tra quyền bằng UID/GID. Tên `app` chủ yếu giúp con người đọc cấu hình và giúp một số thư viện tra cứu thông tin tài khoản.
+Linux checks permissions by UID/GID. The name `app` mainly helps humans read configs and helps some libraries look up account info.
 
-Dùng `USER 10001:10001` làm giá trị mặc định giúp image thể hiện rõ UID và GID. Docker cho phép ghi đè người dùng lúc chạy, nên thiết lập trong image cần được kết hợp với chính sách khi triển khai. Ngữ nghĩa của `USER` được mô tả trong [Dockerfile reference](https://docs.docker.com/reference/dockerfile/#user).
+Using `USER 10001:10001` as the default makes the image clearly express UID and GID. Docker allows overriding the user at runtime, so image settings need to be paired with deployment policies. The semantics of `USER` are described in the [Dockerfile reference](https://docs.docker.com/reference/dockerfile/#user).
 
-UID `10001` chỉ là lựa chọn minh họa. Nếu nền tảng cấp một dải UID hoặc yêu cầu UID khác, hãy thiết kế quyền tệp theo chính sách đó. Không mặc định rằng mọi cluster đều chấp nhận UID cố định này.
+UID `10001` is only an illustrative choice. If the platform allocates a UID range or mandates a different UID, design file permissions according to that policy. Do not assume every cluster accepts this fixed UID.
 
-### 3.2. Dockerfile mẫu
+### 3.2. Sample Dockerfile
 
-Giả sử bước build của dự án đã tạo ra executable JAR tại `target/application.jar`. Nếu dùng Gradle, thay giá trị `APP_JAR` bằng đúng đường dẫn artifact, chẳng hạn `build/libs/application.jar`. Không dùng wildcard có thể khớp cả JAR thường và executable JAR.
+Assume the project's build step produced an executable JAR at `target/application.jar`. If using Gradle, change `APP_JAR` to the exact artifact path, such as `build/libs/application.jar`. Do not use wildcards that might match both regular JARs and executable JARs.
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -97,36 +97,36 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-Djava.io.tmpdir=/tmp", "-jar", "/app/application.jar"]
 ~~~
 
-`groupadd` và `useradd` ở đây dành cho biến thể Ubuntu của base image. Nếu chọn Alpine, distroless hoặc base image khác, phải dùng cơ chế tạo người dùng tương ứng; không sao chép nguyên các lệnh hệ điều hành sang mọi image.
+`groupadd` and `useradd` here are for the Ubuntu variant of the base image. If choosing Alpine, distroless, or another base image, use the corresponding user-creation mechanism; do not copy OS commands verbatim across all images.
 
-Trong ví dụ, root được dùng ở **giai đoạn build** để chuẩn bị tài khoản và tệp. Tiến trình Java lúc chạy nhận `USER 10001:10001`. Với multi-stage build, cần kiểm tra riêng stage cuối vì người dùng của stage build không tự động trở thành người dùng của một stage runtime độc lập.
+In the example, root is used during the **build phase** to prepare the account and files. The Java process at runtime gets `USER 10001:10001`. With multi-stage builds, inspect the final stage separately because the build stage's user does not automatically become the user of an independent runtime stage.
 
-JAR thuộc `root:root` với mode `0444` vì Java chỉ cần đọc nó. Thư mục `/app` có quyền `0755` để tiến trình đi vào và đọc tệp. Ứng dụng không cần sở hữu hoặc sửa mã của chính nó. `EXPOSE` chỉ mô tả cổng dự kiến; nó không mở cổng trên host.
+The JAR is owned by `root:root` with mode `0444` because Java only needs to read it. Directory `/app` has mode `0755` so the process can traverse into it and read files. The application does not need to own or modify its own code. `EXPOSE` only documents the expected port; it does not open a port on the host.
 
-Tag base image trong bài giúp ví dụ dễ đọc và có thể thay đổi theo thời gian. Khi phát hành, sử dụng digest đã được kiểm tra trong quy trình của dự án và duy trì lịch cập nhật base image.
+The base image tag in this lesson keeps the example readable and can change over time. For releases, use a verified digest in your project's workflow and maintain a base image update schedule.
 
-### 3.3. Thử trước bằng Docker
+### 3.3. Testing locally with Docker first
 
-Các lệnh dưới đây là thao tác thực hành dành cho người học, chạy ở thư mục có Dockerfile và artifact đã chuẩn bị:
+The commands below are hands-on steps for the learner, run in the directory containing the Dockerfile and prepared artifact:
 
 ~~~powershell
 docker build --build-arg APP_JAR=target/application.jar -t nonroot-demo:nonroot .
 docker image inspect nonroot-demo:nonroot --format '{{.Config.User}}'
 ~~~
 
-Kết quả mong đợi của lệnh inspect là:
+The expected output of the inspect command is:
 
 ~~~text
 10001:10001
 ~~~
 
-Chạy ứng dụng trong một terminal:
+Run the application in one terminal:
 
 ~~~powershell
 docker run --rm --name nonroot-demo --read-only --tmpfs /tmp:rw,nosuid,nodev,size=64m,mode=1777 --cap-drop ALL --security-opt no-new-privileges:true -p 127.0.0.1:8080:8080 -e MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED=true nonroot-demo:nonroot
 ~~~
 
-Trong terminal khác:
+In another terminal:
 
 ~~~powershell
 docker exec nonroot-demo id
@@ -135,40 +135,40 @@ docker exec nonroot-demo rm /tmp/nonroot-check
 docker exec nonroot-demo touch /app/should-fail
 ~~~
 
-UID/GID phải là `10001`. Ghi trong `/tmp` phải thành công, còn ghi vào `/app` phải thất bại. Với `--read-only`, lỗi ở `/app` có thể là `Read-only file system`. Không dùng việc ghi thất bại làm bằng chứng duy nhất cho non-root: một tiến trình root cũng có thể gặp lỗi vì mount chỉ đọc.
+UID/GID must be `10001`. Writing in `/tmp` must succeed, while writing to `/app` must fail. With `--read-only`, the error in `/app` may be `Read-only file system`. Do not use a write failure as the sole proof of non-root: a root process can also fail due to a read-only mount.
 
-Kiểm tra cả danh tính và quyền ghi giúp phát hiện hai lỗi khác nhau. Cú pháp ghi đè người dùng và các tùy chọn runtime được trình bày trong [Running containers của Docker](https://docs.docker.com/engine/containers/run/).
+Checking both identity and write permissions helps detect two different mistakes. User override syntax and runtime options are covered in [Docker: Running containers](https://docs.docker.com/engine/containers/run/).
 
-## 4. Chuyển yêu cầu quyền sang Kubernetes
+## 4. Translating permission requirements to Kubernetes
 
-Image đưa ra mặc định; manifest nêu rõ hợp đồng triển khai. Với Pod mẫu, cấu hình được chia như sau:
+The image provides defaults; the manifest states the deployment contract. For the sample Pod, configuration is split as follows:
 
-| Thiết lập | Vị trí trong ví dụ | Ý định |
+| Setting | Location in example | Intent |
 | --- | --- | --- |
-| `runAsNonRoot: true` | Pod | Yêu cầu container chạy bằng người dùng non-root |
-| `runAsUser: 10001` | Pod | Chọn UID cụ thể |
-| `runAsGroup: 10001` | Pod | Chọn GID chính |
-| `fsGroup: 10001` | Pod | Cung cấp nhóm phục vụ truy cập volume có hỗ trợ |
-| `seccompProfile: RuntimeDefault` | Pod | Dùng profile seccomp mặc định của runtime |
-| `allowPrivilegeEscalation: false` | Container | Ngăn tiến trình con nhận thêm đặc quyền theo cơ chế nâng quyền |
-| `capabilities.drop: [ALL]` | Container | Bỏ các Linux capability không cần cho ứng dụng mẫu |
-| `readOnlyRootFilesystem: true` | Container | Chặn ghi lên root filesystem của container |
+| `runAsNonRoot: true` | Pod | Require container to run as a non-root user |
+| `runAsUser: 10001` | Pod | Select specific UID |
+| `runAsGroup: 10001` | Pod | Select primary GID |
+| `fsGroup: 10001` | Pod | Supply group for accessing supported volumes |
+| `seccompProfile: RuntimeDefault` | Pod | Use the runtime's default seccomp profile |
+| `allowPrivilegeEscalation: false` | Container | Prevent child processes from gaining extra privileges via privilege escalation |
+| `capabilities.drop: [ALL]` | Container | Drop Linux capabilities unneeded by the sample app |
+| `readOnlyRootFilesystem: true` | Container | Block writes to the container's root filesystem |
 
-`runAsNonRoot` không tự tạo tài khoản hoặc chọn UID. Các trường trùng nhau ở cấp container có thể ghi đè thiết lập ở cấp Pod. `fsGroup` tác động theo loại volume và storage driver; nó không sửa quyền của JAR nằm trong image. Xem [hướng dẫn security context](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/).
+`runAsNonRoot` does not automatically create an account or pick a UID. Overlapping fields at the container level can override Pod-level settings. `fsGroup` takes effect depending on volume type and storage driver; it does not change permissions on the JAR baked into the image. See the [security context guide](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/).
 
-Khi image chỉ khai báo tên người dùng, kubelet có thể không xác minh được người dùng đó có non-root hay không nếu thiếu UID rõ ràng. Dùng UID dạng số trong image và trong manifest của bài giúp tránh sự mơ hồ này.
+When an image declares only a username, kubelet may be unable to verify whether that user is non-root without an explicit UID. Using numeric UIDs in both the image and the lesson's manifest avoids this ambiguity.
 
-Chính sách Pod Security mức Restricted còn kiểm tra nhiều yêu cầu ngoài UID. Cần xét cả init container, sidecar và container tạm, không chỉ container Java. `readOnlyRootFilesystem` là lớp bổ sung hữu ích nhưng không phải điều kiện bắt buộc của Restricted. Tham khảo [Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/).
+The Restricted Pod Security policy checks many requirements beyond UID. Init containers, sidecars, and ephemeral containers must all be considered, not just the Java container. `readOnlyRootFilesystem` is a helpful additional layer but is not a mandatory condition of Restricted. Refer to [Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/).
 
-## 5. Manifest thực hành hoàn chỉnh
+## 5. Complete hands-on manifest
 
-### 5.1. Điều kiện của ứng dụng mẫu
+### 5.1. Sample application prerequisites
 
-JAR dùng cho ví dụ phải có web server và Spring Boot Actuator. Nếu có Spring Security, cho phép kubelet truy cập đúng các endpoint probe được dùng bên dưới theo thiết kế bảo mật của ứng dụng.
+The JAR used for the example must include a web server and Spring Boot Actuator. If Spring Security is present, allow kubelet to access the exact probe endpoints used below according to the application's security design.
 
-Bài thực hành này chọn **cấu hình qua tệp và kết nối dịch vụ qua DNS khi cần**, vì vậy không cần thư viện gọi Kubernetes API. Không thêm hoặc bật DiscoveryClient, bộ đọc cấu hình qua API hay watcher trong JAR chỉ để thực hành non-root. Nếu dự án sẵn có các thành phần đó, chọn profile vô hiệu hóa chúng theo đúng tài liệu của phiên bản đang dùng, hoặc chuyển sang phương án có ServiceAccount/RBAC ở mục 7.
+This exercise chooses **file-based configuration and service connectivity via DNS when needed**, so it does not require libraries calling the Kubernetes API. Do not add or enable DiscoveryClient, API-based config readers, or watcher in the JAR just to practice non-root. If the project already has those components, select a profile disabling them per the documentation of the version in use, or switch to the ServiceAccount/RBAC option in section 7.
 
-Lưu nội dung sau thành một manifest trong môi trường thực hành. Secret chứa mật khẩu giả, chỉ phục vụ minh họa; không đưa thông tin xác thực thật vào tài liệu hoặc Git.
+Save the following content as a manifest in the practice environment. The Secret contains a dummy password for illustration only; never put real credentials into documentation or Git.
 
 ~~~yaml
 apiVersion: v1
@@ -208,7 +208,7 @@ data:
             enabled: true
           show-details: never
     demo:
-      message: "Ứng dụng đang chạy bằng người dùng non-root"
+      message: "Application is running as a non-root user"
 ---
 apiVersion: v1
 kind: Secret
@@ -323,70 +323,70 @@ spec:
       targetPort: http
 ~~~
 
-Trong lab, cluster phải tìm thấy image `nonroot-demo:nonroot`: nạp image vào node bằng cơ chế của cluster cục bộ hoặc đẩy lên registry rồi thay trường `image`. Build bằng Docker trên host không đảm bảo image tự xuất hiện trong mọi cluster.
+In the lab, the cluster must be able to find the `nonroot-demo:nonroot` image: load the image onto the node using your local cluster's mechanism or push it to a registry and update the `image` field. Building with Docker on the host does not guarantee the image automatically appears in every cluster.
 
-Ở môi trường phát hành, thay tag lab bằng tên registry và digest cụ thể. Các con số CPU, RAM, dung lượng và thời gian probe là giá trị minh họa, cần điều chỉnh bằng dữ liệu của ứng dụng thực tế.
+In release environments, replace the lab tag with a specific registry name and digest. CPU, RAM, storage, and probe timing numbers are illustrative values and should be tuned using actual application data.
 
-### 5.2. Giải thích luồng khởi động
+### 5.2. Startup flow explanation
 
-1. Runtime khởi động Java bằng UID/GID `10001` theo manifest.
-2. Spring Boot đọc `application.yaml` trong `/etc/app-config/` nhờ `SPRING_CONFIG_ADDITIONAL_LOCATION`.
-3. Cấu hình `configtree:` ánh xạ tên tệp Secret `demo.password` thành property cùng tên. Ứng dụng nghiệp vụ chỉ dùng giá trị này khi có binding hoặc mã đọc property tương ứng.
-4. JVM và thư viện có thể ghi dữ liệu tạm vào volume `/tmp`.
-5. Các probe truy cập cổng `8080`; Service cung cấp cổng `80` và chuyển tiếp tới cổng ứng dụng.
+1. The runtime launches Java with UID/GID `10001` per the manifest.
+2. Spring Boot reads `application.yaml` in `/etc/app-config/` via `SPRING_CONFIG_ADDITIONAL_LOCATION`.
+3. The `configtree:` config maps the Secret filename `demo.password` to a property of the same name. Business logic uses this value only when matching binding or code reads that property.
+4. The JVM and libraries can write temporary data to the `/tmp` volume.
+5. Probes reach port `8080`; the Service exposes port `80` and forwards to the application port.
 
-Không có bước nào cần Java ghi vào `/app`, sửa `/etc` hoặc gọi Kubernetes API để đọc cấu hình đã mount.
+No step requires Java to write to `/app`, modify `/etc`, or call the Kubernetes API to read mounted configuration.
 
-Cổng `8080` giúp tránh phụ thuộc quyền bind cổng thấp của môi trường Linux. Quyền bind cổng dưới `1024` còn phụ thuộc capability và sysctl; không nên lấy việc bind cổng thấp thành công hay thất bại làm phép thử duy nhất cho root.
+Port `8080` avoids depending on Linux low-port binding permissions. Permission to bind ports below `1024` also depends on capabilities and sysctls; do not treat succeeding or failing to bind a low port as the sole test for root.
 
-Spring Boot hỗ trợ health group riêng cho liveness/readiness. Trong thiết kế này, kiểm tra HTTP do kubelet thực hiện nên không cần cài `curl` vào image. Không đưa lỗi một dịch vụ phụ thuộc bên ngoài vào liveness một cách máy móc, vì việc khởi động lại mọi Pod có thể làm sự cố nặng hơn. Tham khảo [Kubernetes probes trong Spring Boot Actuator](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
+Spring Boot supports dedicated health groups for liveness/readiness. In this design, HTTP checks are performed by kubelet, so `curl` does not need to be installed in the image. Do not mechanically tie transient failures of an external dependency into liveness, because restarting every Pod can worsen an outage. Refer to [Kubernetes probes in Spring Boot Actuator](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
 
-## 6. Quyền ghi, volume và cấu hình
+## 6. Write permissions, volumes, and configuration
 
-### 6.1. Root filesystem chỉ đọc vẫn cần vùng ghi được
+### 6.1. A read-only root filesystem still needs writable areas
 
-`readOnlyRootFilesystem` không biến mọi volume thành chỉ đọc. Bài thực hành cố ý để `/tmp` ghi được và gắn ConfigMap/Secret ở chế độ đọc.
+`readOnlyRootFilesystem` does not make every volume read-only. The exercise intentionally keeps `/tmp` writable and mounts ConfigMap/Secret in read-only mode.
 
-Hãy lập danh sách đường dẫn mà ứng dụng thực sự dùng:
+List the paths the application actually uses:
 
-| Nhu cầu | Cách xử lý phù hợp |
+| Need | Appropriate handling |
 | --- | --- |
-| File tạm của servlet container hoặc thư viện | Đặt trong `/tmp` hoặc một volume tạm riêng |
-| Log vận hành thông thường | Ghi ra stdout/stderr |
-| File upload cần tồn tại sau khi thay Pod | Dùng object storage hoặc volume bền vững theo thiết kế |
-| Heap dump, JFR, cache ghi ra đĩa | Cấp volume riêng, giới hạn dung lượng và quyền truy cập |
-| Java Preferences hoặc thư viện cần home directory | Cấu hình đường dẫn home/cache hợp lệ nếu ứng dụng sử dụng |
-| Chứng thư được cập nhật động | Dùng cơ chế cung cấp truststore phù hợp; không sửa truststore hệ thống lúc chạy |
+| Temporary files of servlet container or libraries | Place in `/tmp` or a separate temporary volume |
+| Standard operational logs | Write to stdout/stderr |
+| Uploaded files that must survive Pod replacement | Use object storage or persistent volume per design |
+| Heap dumps, JFR, disk caches | Provide a dedicated volume with size limits and access permissions |
+| Java Preferences or libraries needing a home directory | Configure a valid home/cache path if used by the app |
+| Dynamically updated certificates | Use an appropriate truststore provisioning mechanism; do not modify system truststore at runtime |
 
-Dockerfile dùng home `/nonexistent` để tránh tạo thư mục không cần thiết. Nếu thư viện cần ghi dưới `user.home`, hãy cấp đường dẫn có chủ đích thay vì tạo quyền ghi cho cả filesystem.
+The Dockerfile uses home `/nonexistent` to avoid creating unnecessary directories. If a library must write under `user.home`, provide a purposeful path rather than granting write permission to the whole filesystem.
 
-`emptyDir` là vùng tạm theo vòng đời Pod: nó có thể còn sau khi container trong cùng Pod khởi động lại, nhưng không giữ dữ liệu khi Pod bị thay thế. Nếu chọn `medium: Memory`, dữ liệu dùng RAM và phải được tính trong ngân sách bộ nhớ. Bài mẫu dùng medium mặc định. Xem [Volumes của Kubernetes](https://kubernetes.io/docs/concepts/storage/volumes/).
+`emptyDir` is temporary storage tied to the Pod lifecycle: it can survive container restarts within the same Pod, but does not retain data when the Pod is replaced. If choosing `medium: Memory`, data consumes RAM and must be counted in the memory budget. The sample uses the default medium. See [Kubernetes Volumes](https://kubernetes.io/docs/concepts/storage/volumes/).
 
-### 6.2. fsGroup không phải lệnh chown toàn bộ container
+### 6.2. fsGroup is not a container-wide chown
 
-Volume mount có thể che khuất thư mục đã chuẩn bị trong image. Vì vậy, một lệnh `chown /data` khi build không đảm bảo PVC được mount vào `/data` sẽ có quyền giống như vậy.
+A volume mount can obscure a directory prepared inside the image. Thus, a `chown /data` command at build time does not guarantee a PVC mounted at `/data` will have those same permissions.
 
-Với storage thực tế, cần biết loại volume, khả năng hỗ trợ nhóm của driver và quyền hiện có. `fsGroupChangePolicy` có thể hữu ích với volume được hỗ trợ nhưng không có tác dụng cho mọi loại volume; không thêm nó chỉ với kỳ vọng tối ưu `emptyDir`, ConfigMap hoặc Secret.
+For real storage, you need to know the volume type, the driver's group support, and existing permissions. `fsGroupChangePolicy` can help with supported volumes but has no effect on every volume type; do not add it expecting to optimize `emptyDir`, ConfigMap, or Secret.
 
-Nếu gặp `Permission denied`, kiểm tra UID, GID, nhóm bổ sung, owner và mode của đường dẫn đã mount. Không chọn `chmod -R 777` hoặc init container chạy root như cách sửa mặc định.
+If encountering `Permission denied`, check UID, GID, supplementary groups, owner, and mode of the mounted path. Do not pick `chmod -R 777` or a root init container as a default fix.
 
-### 6.3. ConfigMap và Secret phải đọc được bằng danh tính thật
+### 6.3. ConfigMap and Secret must be readable by the real identity
 
-Secret của ví dụ yêu cầu mode `0440`, kết hợp `fsGroup` để ứng dụng đọc qua quyền nhóm trong môi trường volume được hỗ trợ. Hãy kiểm tra quyền thực tế sau khi mount; đừng chỉ suy từ giá trị khai báo. Khi biểu diễn mode trong JSON, dùng số thập phân tương ứng vì JSON không hỗ trợ cách ghi số bát phân như YAML.
+The example Secret asks for mode `0440`, combined with `fsGroup` so the application reads via group permission in supported volume environments. Check actual permissions after mounting; do not merely infer from declared values. When expressing mode in JSON, use the corresponding decimal number because JSON does not support YAML-style octal notation.
 
-Không in nội dung Secret để kiểm tra quyền. Chỉ kiểm tra khả năng đọc hoặc metadata. Thư mục mount phải có quyền đi xuyên qua, không chỉ bản thân tệp có quyền đọc.
+Do not print Secret contents to verify permissions. Check only readability or metadata. The mount directory must have execute/traverse permission, not just read permission on the file itself.
 
-Kubernetes có thể cập nhật dữ liệu Secret đã mount theo cơ chế đồng bộ của nó, nhưng mount dùng `subPath` không nhận cập nhật tự động. Dữ liệu thay đổi trên filesystem cũng không đồng nghĩa bean Spring đang chạy tự được nạp lại. Xem [Secrets của Kubernetes](https://kubernetes.io/docs/concepts/configuration/secret/).
+Kubernetes can update mounted Secret data via its sync mechanism, but mounts using `subPath` do not receive automatic updates. Changed data on the filesystem also does not mean running Spring beans automatically reload. See [Kubernetes Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
 
-Trong bài này, ConfigMap và Secret được mount cả thư mục. Để kiểm tra một cấu hình mới theo cách đơn giản, có thể cập nhật tài nguyên rồi rollout lại Deployment. Nếu cần cập nhật ứng dụng tại chỗ, thiết kế thêm cơ chế refresh/reload thích hợp với phiên bản Spring Cloud Kubernetes và vòng đời bean của dự án.
+In this lesson, ConfigMap and Secret are mounted as whole directories. To test a new configuration simply, you can update the resource and roll out the Deployment again. If in-place application updates are needed, design a refresh/reload mechanism compatible with your Spring Cloud Kubernetes version and project bean lifecycles.
 
-## 7. Khi ứng dụng cần gọi Kubernetes API
+## 7. When the application needs to call the Kubernetes API
 
-Non-root vẫn hoạt động với DiscoveryClient và các bộ đọc cấu hình qua API. Điều thay đổi là cần một ServiceAccount có token và RBAC phù hợp, còn UID của Java vẫn giữ nguyên.
+Non-root still works with DiscoveryClient and API-based config readers. What changes is needing a ServiceAccount with a token and proper RBAC, while Java's UID stays the same.
 
-Đối với Spring Cloud Kubernetes, quyền cần cấp phụ thuộc starter, chức năng và tài nguyên API mà phiên bản đang dùng truy cập. Bộ đọc ConfigMap không có lý do tự động được cấp quyền đọc Secret; discovery cũng không mặc định cần quyền mọi tài nguyên. Tài liệu [Security Configurations Inside Kubernetes của Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/security-service-accounts.html) mô tả mối quan hệ giữa client, ServiceAccount và quyền tài nguyên.
+For Spring Cloud Kubernetes, required permissions depend on the starter, features, and API resources accessed by the version in use. A ConfigMap reader has no reason to automatically receive Secret read permissions; discovery also does not by default require access to every resource. The [Spring Cloud Kubernetes Security Configurations Inside Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/security-service-accounts.html) documentation describes the relationship between client, ServiceAccount, and resource permissions.
 
-Ví dụ sau là **phương án riêng** cho một ứng dụng chỉ đọc/theo dõi ConfigMap qua API trong namespace lab:
+The following example is a **separate option** for an application that only reads/watches ConfigMaps via the API in the lab namespace:
 
 ~~~yaml
 apiVersion: v1
@@ -421,24 +421,24 @@ roleRef:
   name: nonroot-config-reader
 ~~~
 
-Nếu chuyển Deployment sang phương án này, cần thay **cả hai trường** trong `spec.template.spec`:
+If switching the Deployment to this option, you need to change **both fields** under `spec.template.spec`:
 
 ~~~yaml
 serviceAccountName: nonroot-api-demo
 automountServiceAccountToken: true
 ~~~
 
-Thiết lập `false` ở cấp Pod trong manifest ban đầu có ưu tiên hơn thiết lập trên ServiceAccount. Chỉ tạo RoleBinding mà quên đổi cờ tại Pod sẽ không tự cung cấp token cho client.
+The `false` setting at the Pod level in the initial manifest takes precedence over the ServiceAccount setting. Simply creating a RoleBinding while forgetting to flip the Pod-level flag will not supply a token to the client.
 
-Cấu hình phía Spring Cloud Kubernetes phải được đổi tương ứng sang phương án đọc API; Role trên không tự kích hoạt một starter hay một nguồn cấu hình. Quyền `list/watch` ở ví dụ áp dụng cho ConfigMap trong namespace và không phải mẫu tối thiểu cho mọi phiên bản hoặc chế độ đọc. Đối chiếu cách client thực hiện request trước khi thu hẹp theo từng tên tài nguyên.
+Spring Cloud Kubernetes configuration must be changed accordingly to the API-reading mode; the Role above does not automatically enable a starter or a config source. The `list/watch` permissions in the example apply to ConfigMaps in the namespace and are not the minimal template for every version or read mode. Check how the client performs requests before narrowing down to individual resource names.
 
-Nếu bật discovery, cần xét riêng quyền cho Service, Endpoint hoặc EndpointSlice và những tài nguyên client thực sự sử dụng. EndpointSlice thuộc API group `discovery.k8s.io`; không chép nó vào nhóm rỗng của ConfigMap. Nếu triển khai Configuration Watcher riêng, cấp quyền cho ServiceAccount của watcher, đồng thời bảo vệ endpoint refresh hoặc luồng restart mà watcher sử dụng.
+If enabling discovery, separately evaluate permissions for Service, Endpoint, or EndpointSlice and the resources the client actually uses. EndpointSlice belongs to the `discovery.k8s.io` API group; do not put it into ConfigMap's empty group. If deploying Configuration Watcher separately, grant permissions to the watcher's ServiceAccount, while also securing the refresh endpoint or restart flow the watcher uses.
 
-Chỉ dùng Kubernetes Service DNS và cấu hình qua volume có thể là đủ cho một dịch vụ đơn giản. Quyết định dùng Spring Cloud Kubernetes nên xuất phát từ nhu cầu discovery, load balancing hoặc cập nhật cấu hình cụ thể.
+Using only Kubernetes Service DNS and volume-based configuration can be sufficient for a simple service. The decision to use Spring Cloud Kubernetes should come from concrete needs for discovery, load balancing, or configuration updates.
 
-## 8. Kiểm chứng trên cluster
+## 8. Cluster verification
 
-Giả sử đã lưu manifest ở `nonroot-demo.yaml` và đã chuẩn bị image cho cluster:
+Assuming the manifest is saved at `nonroot-demo.yaml` and the image has been prepared for the cluster:
 
 ~~~powershell
 kubectl apply -f nonroot-demo.yaml
@@ -447,7 +447,7 @@ kubectl get pods -n nonroot-lab -l app=nonroot-demo
 kubectl logs -n nonroot-lab deployment/nonroot-demo
 ~~~
 
-Đọc log để xác nhận web server khởi động và không có lỗi quyền. Sau đó kiểm tra trong container:
+Read the logs to confirm the web server starts with no permission errors. Then check inside the container:
 
 ~~~powershell
 kubectl exec -n nonroot-lab deployment/nonroot-demo -- id
@@ -459,69 +459,69 @@ kubectl exec -n nonroot-lab deployment/nonroot-demo -- ls -ln /etc/app-config/ap
 kubectl exec -n nonroot-lab deployment/nonroot-demo -- sh -c 'test -r /run/secrets/app/demo.password && echo readable'
 ~~~
 
-Đối chiếu các quan sát:
+Compare the observations:
 
-- `id` hiển thị UID/GID `10001`.
-- Các giá trị UID của PID `1` trong `/proc/1/status` không phải `0`; `NoNewPrivs` là `1` và `CapEff` bằng `0` với cấu hình mẫu.
-- Tạo/xóa tệp kiểm tra trong `/tmp` thành công.
-- Ghi vào `/app` thất bại.
-- Secret đọc được nhưng nội dung không bị in ra terminal.
+- `id` displays UID/GID `10001`.
+- UID values for PID `1` in `/proc/1/status` are not `0`; `NoNewPrivs` is `1` and `CapEff` is `0` with the sample config.
+- Creating/deleting a test file in `/tmp` succeeds.
+- Writing to `/app` fails.
+- The Secret is readable without printing its contents to the terminal.
 
-Dockerfile dùng dạng exec cho `ENTRYPOINT` để Java trực tiếp là PID `1`. Với image có launcher hoặc wrapper khác, phải xác định đúng PID của Java trước khi kết luận từ `/proc/1/status`.
+The Dockerfile uses exec form for `ENTRYPOINT` so Java is directly PID `1`. With images using another launcher or wrapper, identify Java's exact PID before drawing conclusions from `/proc/1/status`.
 
-Các lệnh `id`, `sh`, `ls` và `cat` phụ thuộc công cụ có trong image. Với distroless, dùng cơ chế chẩn đoán được nền tảng cho phép và bảo đảm quan sát đúng tiến trình/volume của ứng dụng. Không suy UID của Java từ một debug container có danh tính riêng.
+Commands `id`, `sh`, `ls`, and `cat` depend on tools present in the image. With distroless, use diagnostic mechanisms permitted by the platform and ensure you inspect the application's actual process/volumes. Do not infer Java's UID from an ephemeral debug container that has its own identity.
 
-Kiểm tra probe qua port-forward trong một terminal:
+Test probes via port-forward in one terminal:
 
 ~~~powershell
 kubectl port-forward -n nonroot-lab service/nonroot-demo 8080:80
 ~~~
 
-Trong terminal khác:
+In another terminal:
 
 ~~~powershell
 Invoke-RestMethod http://127.0.0.1:8080/actuator/health/liveness
 Invoke-RestMethod http://127.0.0.1:8080/actuator/health/readiness
 ~~~
 
-Kết quả mong đợi là trạng thái `UP` khi ứng dụng đã sẵn sàng.
+The expected result is status `UP` once the application is ready.
 
-Để kiểm tra RBAC của phương án API, người vận hành có quyền impersonate có thể dùng:
+To test RBAC for the API option, an operator with impersonation privileges can run:
 
 ~~~powershell
 kubectl auth can-i list configmaps -n nonroot-lab --as=system:serviceaccount:nonroot-lab:nonroot-api-demo
 kubectl auth can-i get secrets -n nonroot-lab --as=system:serviceaccount:nonroot-lab:nonroot-api-demo
 ~~~
 
-Với đúng RoleBinding ở mục 7 và không có quyền bổ sung từ binding khác, lệnh đầu trả `yes`, lệnh sau trả `no`. Hai lệnh này kiểm tra phân quyền API, không chứng minh token đã được mount hoặc Java đã đọc được token.
+With the RoleBinding from section 7 and no extra permissions from other bindings, the first command returns `yes` and the second returns `no`. These two commands verify API authorization; they do not prove the token was mounted or that Java successfully read the token.
 
-## 9. Chẩn đoán lỗi theo đúng lớp quyền
+## 9. Diagnosing errors at the right permission layer
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to check | Resolution |
 | --- | --- | --- |
-| `CreateContainerConfigError` liên quan non-root | Image khai báo root hoặc tên user không xác minh được | Đọc sự kiện Pod; khai báo UID số hợp lệ và kiểm tra stage cuối |
-| Java không đọc được JAR | Mode tệp hoặc quyền đi qua thư mục | Bổ sung quyền đọc/đi qua cần thiết khi build |
-| `Permission denied` tại đường dẫn volume | UID/GID, mode hoặc storage driver không khớp | Kiểm tra metadata thực tế và chính sách volume |
-| `Read-only file system` | Ứng dụng đang ghi ngoài vùng được cấp | Chuyển đường dẫn ghi sang volume phù hợp |
-| Không tạo được thư mục tạm | `java.io.tmpdir` hoặc quyền `/tmp` sai | Kiểm tra mount và ngân sách dung lượng |
-| Kubernetes API trả `403 Forbidden` | Danh tính đã xác thực nhưng thiếu quyền cho request | Xem resource, API group, namespace, verb và RoleBinding |
-| Client không có thông tin xác thực hoặc nhận `401` | Token không được cung cấp, không đọc được hoặc không hợp lệ | Kiểm tra cấu hình client, đường dẫn token và cờ automount |
-| `ImagePullBackOff` | Image không có trên node hoặc registry không truy cập được | Chuẩn bị image/pull secret; không đổi UID |
-| Probe trả `404` hoặc `401/403` | Sai URL, thiếu Actuator hoặc quy tắc bảo mật HTTP | Sửa endpoint và chính sách truy cập probe |
-| Admission từ chối Pod | Vi phạm chính sách bảo mật hoặc dải UID | Đọc lý do từ admission và điều chỉnh manifest theo nền tảng |
+| `CreateContainerConfigError` related to non-root | Image declares root or an unverifiable username | Read Pod events; declare a valid numeric UID and check final stage |
+| Java cannot read JAR | File mode or directory execute/traverse permissions | Add needed read/traverse permissions at build time |
+| `Permission denied` on volume path | Mismatched UID/GID, mode, or storage driver | Check actual metadata and volume policies |
+| `Read-only file system` | App is writing outside allowed areas | Redirect write path to an appropriate volume |
+| Cannot create temp directory | Wrong `java.io.tmpdir` or `/tmp` permissions | Check mount and size budget |
+| Kubernetes API returns `403 Forbidden` | Identity authenticated but lacks permission for request | Inspect resource, API group, namespace, verb, and RoleBinding |
+| Client lacks credentials or gets `401` | Token not provided, unreadable, or invalid | Check client config, token path, and automount flag |
+| `ImagePullBackOff` | Image missing on node or registry unreachable | Prepare image/pull secret; do not change UID |
+| Probe returns `404` or `401/403` | Wrong URL, missing Actuator, or HTTP security rules | Fix endpoint and probe access policy |
+| Admission rejects Pod | Violates security policy or UID range | Read admission reason and adjust manifest to platform |
 
-Để xem nguyên nhân tạo container thất bại, lấy đúng tên Pod từ `kubectl get pods` rồi dùng `kubectl describe pod`. Với container khởi động rồi thoát, xem thêm `kubectl logs --previous` cho đúng Pod/container nếu có lần chạy trước.
+To see why container creation failed, get the exact Pod name from `kubectl get pods` and run `kubectl describe pod`. For containers that start and exit, also inspect `kubectl logs --previous` for that Pod/container if a prior run exists.
 
-Một lỗi `403` không được sửa bằng `USER root`. Một lỗi ghi vào root filesystem chỉ đọc cũng không được giải quyết bằng cấp `cluster-admin`. Mỗi thay đổi quyền phải gắn với thao tác thực sự cần thực hiện.
+A `403` error is not fixed with `USER root`. A write error on a read-only root filesystem is likewise not solved by granting `cluster-admin`. Every permission change must match the actual operation needed.
 
-## 10. Bài thực hành tự kiểm tra
+## 10. Self-check exercise
 
-1. Build image và xác minh `Config.User` có UID/GID dạng số.
-2. Chạy image với root filesystem chỉ đọc; xác nhận ứng dụng khởi động được và vùng tạm hoạt động.
-3. Triển khai manifest Kubernetes, xác nhận UID của Java, quyền đọc Secret và trạng thái probe.
-4. Trong bản manifest lab, thử bỏ mount `/tmp` trong khi giữ root filesystem chỉ đọc. Quan sát đường dẫn lỗi của ứng dụng nếu nó cần file tạm; một ứng dụng không ghi tạm có thể vẫn chạy. Khôi phục mount sau thử nghiệm.
-5. Cập nhật giá trị `demo.message` trong ConfigMap, thực hiện `kubectl rollout restart deployment/nonroot-demo -n nonroot-lab` và kiểm tra Pod mới vẫn chạy non-root.
-6. Giải thích vì sao phương án đọc volume không cần Role đọc ConfigMap cho ServiceAccount của ứng dụng, còn phương án gọi API ở mục 7 cần RBAC.
-7. Nêu những tài nguyên và quyền cần đánh giá lại nếu bổ sung DiscoveryClient hoặc Configuration Watcher.
+1. Build the image and verify `Config.User` has a numeric UID/GID.
+2. Run the image with a read-only root filesystem; confirm the application starts and temporary space works.
+3. Deploy the Kubernetes manifest, confirm Java's UID, Secret readability, and probe status.
+4. In the lab manifest, try removing the `/tmp` mount while keeping the root filesystem read-only. Observe the error path if the app needs temp files; an app that does not write temp files may still run. Restore the mount after testing.
+5. Update `demo.message` in the ConfigMap, run `kubectl rollout restart deployment/nonroot-demo -n nonroot-lab`, and check that the new Pod still runs non-root.
+6. Explain why the volume-reading approach does not need a ConfigMap-reading Role on the app's ServiceAccount, whereas the API-calling approach in section 7 requires RBAC.
+7. List the resources and permissions to re-evaluate if adding DiscoveryClient or Configuration Watcher.
 
-Hoàn thành bài khi bạn có bằng chứng về **danh tính của Java, phạm vi ghi của filesystem, khả năng đọc cấu hình và health probe**. Đồng thời, bạn phải giải thích được lý do cấp hoặc không cấp token Kubernetes API cho ứng dụng. Đây là cơ sở để chọn đúng những tính năng Spring Cloud Kubernetes cần cho triển khai.
+You complete the lesson when you have evidence of **Java's identity, filesystem write scope, config readability, and health probes**. At the same time, you must be able to explain why or why not to grant a Kubernetes API token to the application. This is the foundation for selecting only the Spring Cloud Kubernetes features needed for deployment.

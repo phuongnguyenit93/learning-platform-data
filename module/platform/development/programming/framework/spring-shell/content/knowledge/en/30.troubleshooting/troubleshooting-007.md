@@ -1,86 +1,86 @@
-# Converter hoặc validation không được áp dụng
+# Converter or Validation Is Not Applied
 
-Khi một command nhận giá trị không đúng kiểu hoặc dữ liệu không hợp lệ, Spring Shell cần xử lý ở đúng bước: phân tích cú pháp, chuyển token thành kiểu Java, kiểm tra constraint rồi mới gọi command method. Nếu converter hoặc validation không chạy, nguyên nhân thường nằm ở ranh giới giữa các bước này: kiểu tham số không khớp converter, bean chưa được đăng ký, ứng dụng thiếu Bean Validation provider, constraint đặt sai kiểu dữ liệu hoặc lỗi bị exception handler che đi.
+When a command receives a value of the wrong type or invalid data, Spring Shell must handle it at the right stage: parsing syntax, converting tokens to Java types, checking constraints, and only then invoking the command method. If a converter or validation does not run, the root cause usually sits at the boundary between these stages: parameter type mismatch with the converter, unregistered bean, missing Bean Validation provider, constraint placed on an incompatible type, or an exception handler masking the error.
 
-Bài học dùng Spring Shell 3.1.6, Spring Boot 3.1.x và mô hình command annotation legacy để minh họa. Các nguyên tắc chẩn đoán cũng áp dụng khi đăng ký command bằng **CommandRegistration**. Hãy đối chiếu version thực tế của ứng dụng trước khi áp dụng tên API hoặc cấu hình từ tài liệu của version khác.
+This lesson uses Spring Shell 3.1.6, Spring Boot 3.1.x, and the legacy command annotation model for illustration. The same diagnostic principles apply when registering commands via **CommandRegistration**. Always cross-check your application's actual version before applying API names or configuration from documentation for another version.
 
-## 1. Phân biệt conversion và validation
+## 1. Distinguish Conversion from Validation
 
-Hai cơ chế này giải quyết hai vấn đề khác nhau:
+These two mechanisms solve different problems:
 
-- **Conversion** chuyển token văn bản do người dùng nhập thành kiểu Java mà command yêu cầu.
-- **Validation** kiểm tra giá trị đã được bind có thỏa mãn các ràng buộc hay không.
+- **Conversion** transforms user-entered text tokens into the Java types required by the command.
+- **Validation** checks whether already-bound values satisfy declared constraints.
 
-Ví dụ:
+Example:
 
 ~~~text
 project show --code OPS-1024
 ~~~
 
-Command nhận tham số kiểu **ProjectCode**. Spring Shell phải chuyển chuỗi **OPS-1024** thành object **ProjectCode** trước khi method chạy. Sau đó, nếu command có constraint như **@NotNull** hoặc **@Pattern**, validator mới kiểm tra giá trị tương ứng.
+The command takes a parameter of type **ProjectCode**. Spring Shell must convert the string **OPS-1024** into a **ProjectCode** object before the method runs. Afterward, if the command declares constraints such as **@NotNull** or **@Pattern**, the validator checks the corresponding value.
 
-Nếu người dùng nhập:
+If the user enters:
 
 ~~~text
 project show --code invalid
 ~~~
 
-và converter từ chối chuỗi này, lỗi xảy ra ở bước conversion. Method command chưa được gọi, vì vậy validation trong method không thể sửa lỗi parse đó.
+and the converter rejects that string, the failure happens during conversion. The command method has not been invoked yet, so validation inside the method cannot fix that parsing failure.
 
-Ngược lại, nếu converter tạo được object nhưng object không thỏa điều kiện nghiệp vụ, validation có thể từ chối trước khi command chạy hoặc service có thể từ chối trong use case.
+Conversely, if the converter constructs an object yet the object violates business rules, validation can reject it before the command runs or the service can reject it inside the use case.
 
-## 2. Luồng xử lý input của Spring Shell
+## 2. Spring Shell Input Processing Flow
 
-Có thể hình dung pipeline của một command như sau:
+A command pipeline can be visualized as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng nhập command"] --> B["Parser tách command, argument và option"]
-    B --> C["Bind token vào tham số"]
-    C --> D["ConversionService chuyển kiểu"]
-    D --> E["Bean Validation kiểm tra constraint"]
-    E --> F["Gọi command method"]
-    F --> G["Service/domain kiểm tra quy tắc nghiệp vụ"]
-    G --> H["Result handler hoặc exception resolver"]
-    H --> I["Output và mã kết quả"]
-    D -->|Conversion lỗi| J["Lỗi parse/conversion"]
-    E -->|Constraint lỗi| K["ParameterValidationException"]
-    G -->|Nghiệp vụ lỗi| L["Exception của ứng dụng"]
+    A["User enters command"] --> B["Parser splits command, arguments, and options"]
+    B --> C["Bind tokens to parameters"]
+    C --> D["ConversionService converts types"]
+    D --> E["Bean Validation checks constraints"]
+    E --> F["Invoke command method"]
+    F --> G["Service/domain checks business rules"]
+    G --> H["Result handler or exception resolver"]
+    H --> I["Output and exit code"]
+    D -->|Conversion error| J["Parse/conversion error"]
+    E -->|Constraint error| K["ParameterValidationException"]
+    G -->|Business error| L["Application exception"]
 ~~~
 
-| Bước | Thành phần | Ví dụ lỗi |
+| Stage | Component | Error Example |
 |---|---|---|
-| Parse | Spring Shell parser | Thiếu option bắt buộc, token không đúng cú pháp |
-| Convert | Spring ConversionService | Không chuyển được chuỗi thành ProjectCode |
-| Validate command | Bean Validation của Spring Shell | Tên rỗng, số lượng ngoài giới hạn |
-| Execute | Command method | Logic command bị lỗi |
-| Validate nghiệp vụ | Service/domain | Dự án đã tồn tại, trạng thái không cho phép |
-| Handle result | Result handler/exception resolver | Lỗi bị đổi thành message không rõ hoặc bị che đi |
+| Parse | Spring Shell parser | Missing required option, malformed token |
+| Convert | Spring ConversionService | Unable to convert string into ProjectCode |
+| Validate command | Spring Shell Bean Validation | Blank name, count out of bounds |
+| Execute | Command method | Bug in command logic |
+| Business validation | Service/domain | Project already exists, disallowed state |
+| Handle result | Result handler/exception resolver | Error turned into an unclear message or swallowed |
 
-Khi điều tra, hãy xác định command method có được gọi hay không. Đây là dấu hiệu nhanh để phân biệt lỗi trước invocation với lỗi trong command hoặc service.
+When investigating, determine whether the command method is actually invoked. This is a quick indicator separating pre-invocation errors from errors inside the command or service.
 
-## 3. Nhận diện triệu chứng trước khi sửa
+## 3. Identify Symptoms Before Fixing
 
-| Triệu chứng | Bước cần kiểm tra đầu tiên |
+| Symptom | Stage to Check First |
 |---|---|
-| Chuỗi nhập vào vẫn là String, dù tham số khai báo kiểu riêng | Converter và kiểu đích của tham số |
-| Báo không tìm thấy converter | Bean registration và ConversionService đang dùng |
-| Số hoặc enum không chuyển được | Token, target type và converter mặc định |
-| Giá trị sai vẫn đi vào command method | Bean Validation provider và constraint |
-| @NotBlank không báo lỗi | Kiểu tham số, import annotation và validation provider |
-| @Valid không kiểm tra field bên trong object | Cascade validation và constraint trên object con |
-| Service không từ chối giá trị sai | @Validated, method-validation proxy hoặc validation thủ công |
-| Có exception nhưng terminal chỉ in message chung | Exception resolver/result handler |
-| Chỉ lỗi trong test, chạy ứng dụng thật lại được | Test context, component scan hoặc dependency test |
-| Chỉ lỗi ở một profile | Conditional bean, profile hoặc cấu hình ConversionService |
+| Input remains a String even though parameter declares a custom type | Converter and parameter target type |
+| Reports no converter found | Bean registration and active ConversionService |
+| Numbers or enums fail to convert | Token, target type, and default converters |
+| Invalid values still enter the command method | Bean Validation provider and constraints |
+| @NotBlank reports no error | Parameter type, annotation import, and validation provider |
+| @Valid does not check fields inside an object | Cascade validation and constraints on the child object |
+| Service does not reject invalid values | @Validated, method-validation proxy, or manual validation |
+| Exception occurs yet terminal prints only a generic message | Exception resolver/result handler |
+| Fails only in tests while real app works | Test context, component scanning, or test dependencies |
+| Fails only in one profile | Conditional beans, profiles, or ConversionService configuration |
 
-Đừng bắt đầu bằng cách thêm một converter hoặc validator mới. Trước hết xác định chính xác giá trị đầu vào, kiểu Java đích và lớp nào phải chịu trách nhiệm từ chối nó.
+Do not start by adding a brand-new converter or validator. First identify the exact input value, the target Java type, and which layer is responsible for rejecting it.
 
-## 4. Kiểm tra chữ ký tham số command
+## 4. Check the Command Parameter Signature
 
-Converter chỉ được dùng khi cặp kiểu nguồn và kiểu đích phù hợp. Với input từ terminal, kiểu nguồn thường là **String**. Kiểu đích được xác định bởi tham số method hoặc option registration.
+A converter is applied only when the source and target type pair matches. For terminal input, the source type is usually **String**. The target type is determined by the method parameter or option registration.
 
-Ví dụ:
+Example:
 
 ~~~java
 @ShellComponent
@@ -94,18 +94,18 @@ public class ProjectCommands {
 }
 ~~~
 
-Converter phải hỗ trợ chuyển từ **String** sang **ProjectCode**. Nếu converter được khai báo là **Converter<String, ProjectId>**, nó không áp dụng cho tham số **ProjectCode**.
+The converter must support converting from **String** to **ProjectCode**. If the converter is declared as **Converter<String, ProjectId>**, it will not apply to a **ProjectCode** parameter.
 
-Kiểm tra các điểm sau:
+Check the following:
 
-- Tham số command thực sự có kiểu đích mà bạn muốn chuyển đổi.
-- Không khai báo tham số là **Object** hoặc **String** nếu mong muốn nhận kiểu domain.
-- Không có wrapper hoặc generic type khiến target type khác với dự kiến.
-- Annotation option trỏ đúng tên option mà người dùng truyền.
-- Không có overload hoặc command khác đang được gọi.
-- Không nhầm positional argument với named option.
+- The command parameter actually has the target type you intend to convert to.
+- The parameter is not declared as **Object** or **String** when expecting a domain type.
+- No wrapper or generic type makes the resolved target type differ from expectations.
+- The option annotation points to the exact option name the user passes.
+- No overload or different command is being invoked instead.
+- A positional argument is not confused with a named option.
 
-Có thể kiểm tra bằng một command tạm thời trả về tên lớp và giá trị đã bind:
+You can verify with a temporary command that returns the bound class name and value:
 
 ~~~java
 @ShellMethod("Inspect a project code.")
@@ -114,13 +114,13 @@ public String inspect(@ShellOption("--code") ProjectCode code) {
 }
 ~~~
 
-Nếu command không được gọi, lỗi nằm trước invocation. Nếu method chạy nhưng kiểu nhận được không như mong muốn, hãy kiểm tra lại chữ ký method và registration.
+If the command is not called, the failure occurs before invocation. If the method runs but the received type is not what you expected, recheck the method signature and registration.
 
-## 5. Đăng ký custom Converter đúng cách
+## 5. Register a Custom Converter Properly
 
-Spring Shell dùng cơ chế chuyển đổi kiểu của Spring. Một converter cơ bản triển khai **org.springframework.core.convert.converter.Converter<S, T>**.
+Spring Shell uses Spring's type conversion mechanism. A basic converter implements **org.springframework.core.convert.converter.Converter<S, T>**.
 
-Ví dụ kiểu domain:
+Domain type example:
 
 ~~~java
 public record ProjectCode(String value) {
@@ -134,7 +134,7 @@ public record ProjectCode(String value) {
 }
 ~~~
 
-Converter chuyển chuỗi thành kiểu domain:
+Converter transforming a string into the domain type:
 
 ~~~java
 import java.util.Locale;
@@ -154,9 +154,9 @@ public class StringToProjectCodeConverter
 }
 ~~~
 
-Khi converter là bean trong ApplicationContext, Spring Shell có thể sử dụng converter đó qua ConversionService được cấu hình cho command execution. Hãy bảo đảm converter được component scan hoặc được khai báo bằng **@Bean**.
+When the converter is a bean in the ApplicationContext, Spring Shell can use it through the ConversionService configured for command execution. Ensure the converter is picked up by component scanning or declared via **@Bean**.
 
-Ví dụ command dùng converter:
+Command example using the converter:
 
 ~~~java
 @ShellComponent
@@ -169,41 +169,41 @@ public class ProjectCommands {
 }
 ~~~
 
-Gọi:
+Invocation:
 
 ~~~text
 shell:> project show --code ops-1024
 Project code: OPS-1024
 ~~~
 
-### 5.1. Converter phải làm đúng một việc
+### 5.1. Keep a Converter Focused on One Job
 
-Converter nên chuyển đổi và chuẩn hóa biểu diễn dữ liệu. Tránh đưa truy vấn database, kiểm tra quyền hoặc quy tắc nghiệp vụ phức tạp vào converter.
+A converter should transform and normalize data representations. Avoid placing database queries, permission checks, or complex business rules inside a converter.
 
-Ví dụ, converter có thể kiểm tra định dạng mã dự án. Việc mã đó có tồn tại hay người dùng có quyền xem dự án hay không nên do service/domain xử lý.
+For instance, a converter can check the format of a project code. Whether that code exists or whether the user is allowed to view the project belongs in the service/domain layer.
 
-Nếu converter không thể chuyển đổi input, hãy ném exception không kiểm tra phù hợp, thường là **IllegalArgumentException** với thông báo ngắn gọn. Đừng trả về **null** để biểu diễn input sai, vì null có thể bị hiểu là một giá trị hợp lệ hoặc làm lỗi xuất hiện ở bước sau.
+If a converter cannot convert the input, throw an appropriate unchecked exception, typically **IllegalArgumentException** with a concise message. Do not return **null** to represent invalid input, because null may be treated as a valid value or cause a failure further downstream.
 
-### 5.2. Chọn đúng loại converter
+### 5.2. Choose the Right Converter SPI
 
-Spring cung cấp nhiều SPI:
+Spring offers several SPIs:
 
-| SPI | Dùng khi |
+| SPI | When to Use |
 |---|---|
-| **Converter<S, T>** | Một cặp kiểu nguồn/đích cụ thể |
-| **ConverterFactory<S, R>** | Một nguồn chuyển thành nhiều kiểu đích thuộc cùng hierarchy |
-| **GenericConverter** | Cần hỗ trợ nhiều cặp kiểu hoặc cần TypeDescriptor |
-| **ConditionalGenericConverter** | Chỉ chuyển đổi khi điều kiện trên source/target type được thỏa mãn |
+| **Converter<S, T>** | One specific source/target type pair |
+| **ConverterFactory<S, R>** | One source type converted to multiple target types in the same hierarchy |
+| **GenericConverter** | Need to support multiple type pairs or need TypeDescriptor |
+| **ConditionalGenericConverter** | Convert only when a condition on source/target types holds |
 
-Bắt đầu với **Converter<String, ProjectCode>** cho một kiểu domain đơn giản. Chỉ dùng **GenericConverter** khi thực sự cần metadata hoặc nhiều cặp kiểu.
+Start with **Converter<String, ProjectCode>** for a simple domain type. Use **GenericConverter** only when metadata or multiple type pairs are truly needed.
 
-## 6. Những lý do converter không được gọi
+## 6. Reasons a Converter Is Not Invoked
 
-### 6.1. Converter không phải Spring bean
+### 6.1. Converter Is Not a Spring Bean
 
-Một class triển khai **Converter** nhưng không được đăng ký trong ApplicationContext sẽ không được component scan tự động tìm thấy.
+A class implementing **Converter** that is not registered in the ApplicationContext will not be picked up automatically just by implementing the interface.
 
-Ví dụ dễ bị bỏ sót:
+Easily missed example:
 
 ~~~java
 public class StringToProjectCodeConverter
@@ -212,9 +212,9 @@ public class StringToProjectCodeConverter
 }
 ~~~
 
-Nếu class này không có stereotype annotation và không được khai báo trong cấu hình bean, converter không tồn tại trong context.
+Without a stereotype annotation or a bean configuration declaration, the converter does not exist in the context.
 
-Có thể đăng ký bằng **@Component**:
+Register it with **@Component**:
 
 ~~~java
 @Component
@@ -224,7 +224,7 @@ public class StringToProjectCodeConverter
 }
 ~~~
 
-Hoặc khai báo bằng cấu hình:
+Or declare it via configuration:
 
 ~~~java
 @Configuration
@@ -237,73 +237,73 @@ public class CliConversionConfiguration {
 }
 ~~~
 
-Đảm bảo package chứa converter nằm trong phạm vi component scan hoặc cấu hình được import vào application context.
+Ensure the package containing the converter is covered by component scanning or the configuration class is imported into the application context.
 
-### 6.2. Sai cặp kiểu nguồn và kiểu đích
+### 6.2. Mismatched Source and Target Type Pair
 
-Kiểm tra generic signature của converter:
+Check the converter's generic signature:
 
 ~~~java
 Converter<String, ProjectCode>
 ~~~
 
-phải khớp với tham số:
+must match the parameter:
 
 ~~~java
 ProjectCode code
 ~~~
 
-Các trường hợp không khớp thường gặp:
+Common mismatches:
 
-- Converter đích là ProjectId, nhưng command nhận ProjectCode.
-- Converter nguồn là một kiểu khác với kiểu mà parser cung cấp.
-- Command nhận List<ProjectCode> nhưng converter chỉ chuyển một chuỗi thành một ProjectCode.
-- Converter được viết cho một DTO nhưng command đang nhận entity.
+- Converter target is ProjectId, while the command takes ProjectCode.
+- Converter source differs from the type supplied by the parser.
+- Command takes List<ProjectCode>, while the converter only converts a single string to a single ProjectCode.
+- Converter is written for a DTO, while the command takes an entity.
 
-Nếu cần chuyển danh sách hoặc array, kiểm tra cách parser gom token và cách ConversionService chuyển đổi phần tử. Converter cho một phần tử không tự động chứng minh mọi dạng collection đều được hỗ trợ.
+If converting a list or array, inspect how the parser collects tokens and how ConversionService converts elements. A converter for a single element does not automatically prove every collection variant is supported.
 
-### 6.3. Custom ConversionService thay thế cấu hình mặc định
+### 6.3. Custom ConversionService Replaces Default Configuration
 
-Một ứng dụng có thể khai báo ConversionService riêng. Nếu thay thế service mặc định mà không đăng ký lại converter cần thiết, Spring Shell có thể không còn thấy converter hoặc conversion mặc định mà bạn mong đợi.
+An application may declare its own ConversionService. If the default service is replaced without re-registering needed converters, Spring Shell may no longer see your custom converters or expected default conversions.
 
-Dấu hiệu thường gặp:
+Common symptoms:
 
-- Một số kiểu cơ bản trước đây chuyển được nhưng sau khi thêm bean ConversionService lại thất bại.
-- Converter được inject ở một service khác hoạt động, nhưng command shell vẫn báo không convert được.
-- Một custom converter chỉ có trong service được tạo thủ công, không có trong service dùng bởi command execution.
+- Basic types that previously converted stop working after adding a ConversionService bean.
+- A converter injected into another service works, yet the shell command still reports it cannot convert.
+- A custom converter exists only in a manually instantiated service, not in the service used by command execution.
 
-Cách xử lý:
+How to fix:
 
-1. Xác định ConversionService nào được dùng trong command execution.
-2. Kiểm tra converter có được đăng ký vào đúng instance đó không.
-3. Nếu thay thế service mặc định, thêm lại các converter mặc định cần thiết.
-4. Tránh tạo nhiều ConversionService khác nhau mà không có lý do.
-5. Kiểm tra bằng command shell thực tế sau khi cấu hình.
+1. Identify which ConversionService instance command execution uses.
+2. Verify the converter is registered on that exact instance.
+3. If replacing the default service, re-add any needed default converters.
+4. Avoid creating multiple distinct ConversionService instances without good reason.
+5. Verify with a real shell command after updating configuration.
 
-Spring Shell 3.1.x cung cấp API command execution nhận một ConversionService. Vì vậy, việc một bean converter tồn tại trong context chưa đủ để kết luận command đang dùng đúng service đó.
+Spring Shell 3.1.x provides command execution APIs that accept a ConversionService. Therefore, the mere presence of a converter bean in the context does not guarantee the command uses that same service.
 
-### 6.4. Converter không xử lý đúng biểu diễn đầu vào
+### 6.4. Converter Mishandles the Input Representation
 
-Kiểm tra input thực tế mà parser chuyển tới converter:
+Check the actual input passed from the parser to the converter:
 
-- Có khoảng trắng đầu/cuối không?
-- Có dấu nháy được parser loại bỏ hay giữ lại không?
-- Có chữ hoa/thường không?
-- Có prefix hoặc suffix không?
-- Có dấu phân cách khác với format converter mong đợi không?
-- Có Unicode hoặc ký tự escape không?
+- Are there leading or trailing spaces?
+- Were quotes stripped or preserved by the parser?
+- Is there a letter-case difference?
+- Is there an unexpected prefix or suffix?
+- Does the delimiter differ from what the converter expects?
+- Are there Unicode or escape characters?
 
-Ví dụ converter chờ OPS-1024 nhưng script truyền --code=OPS/1024. Hai chuỗi này khác định dạng, nên converter cần từ chối hoặc hỗ trợ format mới một cách có chủ đích.
+For example, the converter expects OPS-1024, but a script passes --code=OPS/1024. Those two strings differ in format, so the converter must either reject it or intentionally support the alternate format.
 
-### 6.5. Converter bị lỗi nhưng exception handler che mất nguyên nhân
+### 6.5. Converter Fails, but an Exception Handler Hides the Cause
 
-Một converter có thể được gọi nhưng ném exception. Nếu exception resolver bắt mọi lỗi và chỉ in “Invalid input”, người phát triển không biết converter có được gọi hay không.
+A converter may run and throw an exception. If a global exception resolver catches all errors and prints only “Invalid input”, developers cannot tell whether the converter ran at all.
 
-Trong môi trường phát triển, ghi log exception với cause và target type. Ở giao diện người dùng, chỉ hiển thị thông báo có ích, không lộ stack trace hoặc dữ liệu nhạy cảm.
+In development, log the exception with its cause and target type. In user-facing output, display a helpful message without leaking stack traces or sensitive data.
 
-## 7. Kiểm tra ConversionService có hỗ trợ cặp kiểu không
+## 7. Check Whether ConversionService Supports the Type Pair
 
-Có thể inject **ConversionService** để kiểm tra khả năng chuyển đổi:
+You can inject **ConversionService** to inspect conversion support:
 
 ~~~java
 @Component
@@ -323,9 +323,9 @@ public class ConversionDiagnostics {
 }
 ~~~
 
-Nếu trả về **false**, service được inject không có converter phù hợp cho cặp kiểu đó. Nếu trả về **true**, điều đó chỉ xác nhận service này có thể chuyển đổi; vẫn cần kiểm tra shell command đang sử dụng cùng ConversionService.
+If it returns **false**, the injected service lacks a matching converter for that type pair. If it returns **true**, that only proves this service can convert; still verify that shell commands use the same ConversionService.
 
-Có thể thử conversion trực tiếp trong test:
+You can test conversion directly in a test:
 
 ~~~java
 assertThat(conversionService.canConvert(
@@ -337,13 +337,13 @@ assertThat(conversionService.convert(
         .isEqualTo(new ProjectCode("OPS-1024"));
 ~~~
 
-Không nên thêm một command chẩn đoán vào sản phẩm chỉ để kiểm tra converter. Dùng unit test hoặc test context phù hợp sẽ dễ kiểm soát hơn.
+Do not add a diagnostic command to production code solely to test converters. Unit tests or a targeted test context are easier to control.
 
-## 8. Kiểm tra validation của tham số command
+## 8. Check Command Parameter Validation
 
-Spring Shell tích hợp Bean Validation để kiểm tra constraint trên tham số command và method trước khi command được thực thi.
+Spring Shell integrates Bean Validation to check constraints on command parameters and methods before executing the command.
 
-Ví dụ:
+Example:
 
 ~~~java
 import jakarta.validation.constraints.Max;
@@ -378,9 +378,9 @@ public class ProjectCommands {
 }
 ~~~
 
-Khi người dùng nhập tên rỗng hoặc priority ngoài khoảng 1–5, Spring Shell có thể báo constraint violation trước khi gọi method.
+When the user passes a blank name or a priority outside 1–5, Spring Shell can report constraint violations before invoking the method.
 
-Ví dụ:
+Example:
 
 ~~~text
 shell:> project create --name "" --priority 7
@@ -388,13 +388,13 @@ The following constraints were not met:
 ...
 ~~~
 
-Nếu command method vẫn chạy với giá trị không hợp lệ, hãy kiểm tra Bean Validation provider, annotation import, target type và cách command được đăng ký.
+If the command method still runs with invalid values, check the Bean Validation provider, annotation imports, target types, and command registration.
 
-## 9. Cài Bean Validation provider
+## 9. Install a Bean Validation Provider
 
-Các annotation như **@NotBlank**, **@Size** và **@Min** thuộc Jakarta Bean Validation. Chỉ có annotation API trên classpath chưa chắc đã có provider thực thi validation.
+Annotations like **@NotBlank**, **@Size**, and **@Min** belong to Jakarta Bean Validation. Having only the annotation API on the classpath does not guarantee an implementation provider is present to execute validation.
 
-Với Spring Boot 3.1.x, dependency thường dùng là:
+With Spring Boot 3.1.x, the standard dependency is:
 
 ~~~groovy
 dependencies {
@@ -402,7 +402,7 @@ dependencies {
 }
 ~~~
 
-Với Maven:
+With Maven:
 
 ~~~xml
 <dependency>
@@ -411,59 +411,59 @@ Với Maven:
 </dependency>
 ~~~
 
-Starter này cung cấp implementation Bean Validation, thường là Hibernate Validator, cùng các dependency cần thiết.
+This starter brings in a Bean Validation implementation—typically Hibernate Validator—along with required dependencies.
 
-Kiểm tra:
+Check:
 
-- Dependency có nằm trên runtime classpath không, không chỉ test classpath.
-- Có Bean Validation provider tương thích với Jakarta namespace không.
-- Có vô tình loại trừ Hibernate Validator trong dependency exclusion không.
-- Có dùng đúng version Spring Boot và dependency management không.
-- Context có khởi tạo validator thành công không.
+- Is the dependency on the runtime classpath, not just test classpath?
+- Is there a Bean Validation provider compatible with the Jakarta namespace?
+- Was Hibernate Validator accidentally excluded via a dependency exclusion?
+- Are the Spring Boot version and dependency management aligned?
+- Did the context initialize a validator successfully?
 
-Spring Shell 3.x dựa trên Jakarta Validation. Nếu ứng dụng nâng từ Spring Boot 2 lên Spring Boot 3 mà còn import **javax.validation.***, các annotation cũ không thuộc namespace mà stack hiện tại sử dụng. Hãy đổi sang **jakarta.validation.***.
+Spring Shell 3.x is based on Jakarta Validation. If an application upgraded from Spring Boot 2 to Spring Boot 3 still imports **javax.validation.***, those old annotations do not belong to the namespace used by the current stack. Switch to **jakarta.validation.***.
 
-## 10. Chọn constraint đúng với kiểu dữ liệu
+## 10. Choose Constraints Compatible with the Data Type
 
-Một constraint chỉ áp dụng cho kiểu dữ liệu mà Bean Validation hỗ trợ. Chọn sai annotation có thể làm validation không hoạt động như mong muốn hoặc gây lỗi cấu hình.
+A constraint applies only to data types supported by Bean Validation. Choosing an incompatible annotation can prevent validation from running as expected or cause configuration errors.
 
-| Constraint | Kiểu phù hợp | Mục đích |
+| Constraint | Compatible Types | Purpose |
 |---|---|---|
-| **@NotNull** | Object/reference | Không cho phép null |
-| **@NotBlank** | String/CharSequence | Không null, không rỗng và phải có ký tự không phải whitespace |
-| **@NotEmpty** | String, collection, map, array | Không null và không rỗng |
-| **@Size** | String, collection, map, array | Giới hạn kích thước |
-| **@Min**, **@Max** | Kiểu số được hỗ trợ | Giới hạn giá trị số |
-| **@Positive**, **@PositiveOrZero** | Kiểu số | Yêu cầu số dương hoặc không âm |
-| **@Pattern** | CharSequence | Kiểm tra biểu thức chính quy |
+| **@NotNull** | Object/reference | Disallow null |
+| **@NotBlank** | String/CharSequence | Not null, not empty, and contains at least one non-whitespace character |
+| **@NotEmpty** | String, collection, map, array | Not null and not empty |
+| **@Size** | String, collection, map, array | Constrain size/length |
+| **@Min**, **@Max** | Supported numeric types | Constrain numeric bounds |
+| **@Positive**, **@PositiveOrZero** | Numeric types | Require positive or non-negative numbers |
+| **@Pattern** | CharSequence | Validate against a regular expression |
 
-Ví dụ không phù hợp:
+Incompatible example:
 
 ~~~java
 @Min(1)
 String quantity
 ~~~
 
-**@Min** không phải constraint dành cho chuỗi. Nếu command nhận số lượng, hãy dùng kiểu số:
+**@Min** is not meant for strings. If the command accepts a quantity, use a numeric type:
 
 ~~~java
 @Min(1)
 Integer quantity
 ~~~
 
-Nếu input cần được kiểm tra theo pattern trước khi chuyển đổi, dùng **@Pattern** trên String hoặc dùng converter có quy tắc parse rõ ràng. Không mong một constraint chuỗi có thể chạy sau khi conversion đã thất bại.
+If input must match a pattern before conversion, apply **@Pattern** on a String or use a converter with explicit parsing rules. Do not expect a string constraint to run after conversion has already failed.
 
-### 10.1. Primitive và wrapper type
+### 10.1. Primitive vs. Wrapper Types
 
-Primitive không thể chứa null:
+Primitives cannot hold null:
 
-- **int** mặc định là 0.
-- **boolean** mặc định là false.
-- **long** mặc định là 0L.
+- **int** defaults to 0.
+- **boolean** defaults to false.
+- **long** defaults to 0L.
 
-Nếu cần phân biệt “người dùng không truyền giá trị” với “người dùng truyền 0”, hãy cân nhắc wrapper như **Integer** hoặc **Long** và cấu hình option optional phù hợp.
+If you need to distinguish “user did not pass a value” from “user passed 0”, consider a wrapper like **Integer** or **Long** and configure the option as optional appropriately.
 
-Ví dụ:
+Example:
 
 ~~~java
 public String list(
@@ -474,15 +474,15 @@ public String list(
 }
 ~~~
 
-Ở đây, parser có thể đưa null vào tham số nếu option không được cung cấp; **@NotNull** mới có cơ hội từ chối giá trị đó nếu validation được kích hoạt. Nếu đặt default value cụ thể, validation sẽ kiểm tra giá trị mặc định sau khi bind chứ không thể biết người dùng có chủ động nhập option hay không.
+Here, the parser can supply null to the parameter if the option is omitted; **@NotNull** then has a chance to reject that value when validation runs. If a concrete default value is configured, validation checks that bound default and cannot tell whether the user explicitly supplied the option.
 
-Required/optional và validation là hai khái niệm khác nhau. Dùng cấu hình option để quy định cú pháp bắt buộc; dùng constraint để kiểm tra giá trị đã bind.
+Required/optional semantics and validation are separate concepts. Use option configuration for syntactic requirements; use constraints to validate bound values.
 
-## 11. Phân biệt @Valid và constraint thực tế
+## 11. Distinguish @Valid from Actual Constraints
 
-**@Valid** không phải constraint. Nó yêu cầu validator đi tiếp vào object lồng nhau để kiểm tra các constraint trên object đó.
+**@Valid** is not a constraint itself. It instructs the validator to cascade into a nested object to check constraints declared on that object.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record OwnerDetails(
@@ -496,45 +496,45 @@ public record CreateProjectRequest(
 }
 ~~~
 
-Nếu cần cascade validation cho **OwnerDetails**, tham số hoặc thuộc tính tương ứng phải được đánh dấu **@Valid** và object con phải có constraint cụ thể.
+If cascade validation is needed for **OwnerDetails**, the corresponding parameter or property must be annotated with **@Valid**, and the nested object must declare concrete constraints.
 
-Một lỗi phổ biến là chỉ thêm:
+A common mistake is adding only:
 
 ~~~java
 @Valid
 CreateProjectRequest request
 ~~~
 
-nhưng không có constraint trên field của request. Khi đó không có quy tắc nào để validator báo lỗi.
+without placing constraints on fields inside the request. Without nested constraints, there are no rules for the validator to fail on.
 
-Cũng cần kiểm tra object có thực sự được truyền vào validation path hay không. Một DTO chỉ được tạo bên trong command method sau khi Spring Shell đã hoàn tất validation tham số sẽ không tự động được kiểm tra chỉ vì các field của nó có annotation.
+Also verify that the object actually enters the validation path. A DTO instantiated manually inside a command method after Spring Shell finishes parameter validation will not be validated automatically merely because its fields carry annotations.
 
-## 12. Kiểm tra annotation import và vị trí khai báo
+## 12. Check Annotation Imports and Placement
 
-Có nhiều annotation cùng tên hoặc gần giống nhau trong các package khác nhau. Hãy kiểm tra import thực tế.
+Several annotations share identical or similar names across different packages. Always verify the actual imports.
 
-| Annotation | Package cần dùng trong Boot 3 |
+| Annotation | Package Needed in Boot 3 |
 |---|---|
 | **@NotBlank**, **@Size**, **@Min** | **jakarta.validation.constraints.*** |
 | **@Valid** | **jakarta.validation.Valid** |
 | **@Validated** | **org.springframework.validation.annotation.Validated** |
-| Validator Bean Validation | **jakarta.validation.Validator** |
-| Validator của Spring | **org.springframework.validation.Validator** |
+| Bean Validation Validator | **jakarta.validation.Validator** |
+| Spring Validator | **org.springframework.validation.Validator** |
 
-Đừng nhầm **org.springframework.validation.Validator** với **jakarta.validation.Validator**. Đây là hai API khác nhau:
+Do not confuse **org.springframework.validation.Validator** with **jakarta.validation.Validator**. They are two separate APIs:
 
-- Jakarta Bean Validation dùng constraint annotation như **@NotBlank**, **@Size** và **@Valid**.
-- Spring Validator là interface để tự triển khai logic kiểm tra object qua **supports** và **validate**.
+- Jakarta Bean Validation uses constraint annotations like **@NotBlank**, **@Size**, and **@Valid**.
+- Spring Validator is an interface for writing programmatic object validation via **supports** and **validate**.
 
-Việc đăng ký một bean Spring Validator không có nghĩa Spring Shell sẽ tự động dùng nó để validate command parameter. Nếu cần gọi Spring Validator, hãy gọi nó rõ ràng tại ranh giới thích hợp hoặc tích hợp vào use case theo thiết kế của ứng dụng.
+Registering a Spring Validator bean does not mean Spring Shell will automatically run it to validate command parameters. If you need to invoke a Spring Validator, call it explicitly at the appropriate boundary or integrate it into the use case by design.
 
-## 13. Phân biệt validation ở command và validation ở service
+## 13. Distinguish Command Validation from Service Validation
 
-Spring Shell hỗ trợ validation của tham số command. Spring Boot cũng hỗ trợ method validation cho bean Spring, nhưng hai đường này có mục tiêu và cơ chế kích hoạt khác nhau.
+Spring Shell supports validating command parameters. Spring Boot also supports method validation on Spring beans, but the two paths have different goals and triggers.
 
-### 13.1. Validation command parameter
+### 13.1. Command Parameter Validation
 
-Đây là validation chạy trước khi Spring Shell gọi method command. Ví dụ:
+This validation runs before Spring Shell invokes the command method. Example:
 
 ~~~java
 @ShellMethod("Set a project priority.")
@@ -544,11 +544,11 @@ public String setPriority(
 }
 ~~~
 
-Không cần gắn **@Validated** lên class command chỉ để minh họa cơ chế Bean Validation tích hợp của Spring Shell.
+You do not need to place **@Validated** on the command class just to use Spring Shell's built-in Bean Validation integration.
 
-### 13.2. Validation trên service method
+### 13.2. Service Method Validation
 
-Nếu service được gọi từ nhiều adapter, có thể đặt constraint tại service:
+If a service is called from multiple adapters, constraints can be placed at the service layer:
 
 ~~~java
 import jakarta.validation.constraints.Min;
@@ -565,24 +565,24 @@ public class ProjectService {
 }
 ~~~
 
-Trong Spring Boot 3.1.x, method validation được tự động cấu hình khi Bean Validation implementation có trên classpath. Class chứa method constraint cần được đánh dấu **@Validated** để Spring tạo method-validation proxy.
+In Spring Boot 3.1.x, method validation is auto-configured when a Bean Validation implementation is on the classpath. The class containing constrained methods must be marked **@Validated** so Spring creates a method-validation proxy.
 
-Một số nguyên nhân khiến service method validation không chạy:
+Common reasons service method validation does not run:
 
-- Thiếu provider như Hibernate Validator.
-- Class không có **@Validated**.
-- Gọi method nội bộ từ chính object thay vì đi qua Spring proxy.
-- Tạo service bằng **new** thay vì lấy bean từ Spring.
-- Bean không nằm trong ApplicationContext hoặc bị proxy/configuration thay đổi.
-- Constraint đặt ở method khác với method thực sự được gọi.
+- Missing provider such as Hibernate Validator.
+- Class lacks **@Validated**.
+- Self-invocation from within the same object, bypassing the Spring proxy.
+- Service created with **new** instead of injected as a Spring bean.
+- Bean missing from ApplicationContext or altered by proxy/configuration.
+- Constraint placed on a different method than the one actually invoked.
 
-Validation ở service có ích để bảo vệ use case khỏi mọi caller. Validation ở command giúp người dùng nhận lỗi input sớm và có thông báo gắn với cú pháp CLI. Nếu cả hai cùng kiểm tra một quy tắc, hãy thống nhất message và tránh tạo hai đường xử lý mâu thuẫn.
+Service validation protects use cases regardless of caller. Command validation gives users early input feedback tied to CLI syntax. If both enforce the same rule, keep messages consistent and avoid conflicting validation paths.
 
-## 14. Kiểm tra validation group và custom constraint
+## 14. Check Validation Groups and Custom Constraints
 
-Bean Validation mặc định chạy nhóm **Default** nếu không chỉ định group khác. Nếu constraint được gắn vào một group riêng, nhưng quá trình validation chỉ chạy group mặc định, constraint đó sẽ không được kích hoạt.
+Bean Validation validates the **Default** group unless another group is specified. If a constraint is assigned to a custom group while validation runs only the default group, that constraint will not fire.
 
-Ví dụ:
+Example:
 
 ~~~java
 public interface CreateChecks {
@@ -594,74 +594,74 @@ public record CreateProjectRequest(
 }
 ~~~
 
-Nếu ứng dụng dùng group tùy chỉnh, hãy xác minh nơi gọi validator có truyền group đó không. Không giả định việc khai báo group trên annotation sẽ tự khiến Spring Shell chọn group tương ứng.
+If the application uses custom groups, verify that the validator call passes that group. Do not assume declaring a group on an annotation causes Spring Shell to select it automatically.
 
-Với custom constraint, kiểm tra:
+For custom constraints, check:
 
-- Annotation có **@Constraint(validatedBy = ...)** không?
-- Có **@Retention(RUNTIME)** không?
-- **@Target** có chứa element type cần dùng không?
-- Có khai báo **message**, **groups** và **payload** theo Bean Validation không?
-- Validator có triển khai đúng **ConstraintValidator<A, T>** không?
-- **isValid** trả về đúng kết quả với null theo hợp đồng constraint không?
-- Có test cho giá trị hợp lệ, không hợp lệ và null không?
+- Does the annotation carry **@Constraint(validatedBy = ...)**?
+- Does it have **@Retention(RUNTIME)**?
+- Does **@Target** include the required element types?
+- Does it declare **message**, **groups**, and **payload** per Bean Validation?
+- Does the validator properly implement **ConstraintValidator<A, T>**?
+- Does **isValid** handle null according to the constraint contract?
+- Are there tests for valid, invalid, and null inputs?
 
-Nếu custom constraint không được gọi, kiểm tra metadata của annotation trước khi sửa Spring Shell.
+If a custom constraint is never invoked, check the annotation metadata before changing Spring Shell setup.
 
-## 15. Exception handling có thể che lỗi validation
+## 15. Exception Handling Can Mask Validation Errors
 
-Spring Shell 3.1.x có **ParameterValidationException** cho trường hợp một hoặc nhiều command parameter không thỏa Bean Validation constraint.
+Spring Shell 3.1.x uses **ParameterValidationException** when one or more command parameters violate Bean Validation constraints.
 
-Nếu ứng dụng có exception resolver toàn cục bắt mọi **RuntimeException**, lỗi validation có thể bị biến thành message chung. Điều đó khiến người dùng nghĩ constraint không chạy.
+If the application has a global exception resolver catching every **RuntimeException**, validation errors may be turned into a generic message. This misleads users into thinking constraints did not run.
 
-Kiểm tra:
+Check:
 
-- Log có ghi nhận **ParameterValidationException** không?
-- Resolver nào được gọi trước?
-- Có resolver riêng cho command hoặc component không?
-- Có resolver toàn cục bắt exception quá rộng không?
-- Resolver có trả message phù hợp và giữ đúng mã lỗi không?
-- Có vô tình trả kết quả thành công khi xử lý lỗi không?
+- Do logs record **ParameterValidationException**?
+- Which resolver executes first?
+- Is there a command- or component-specific resolver?
+- Does a global resolver catch exceptions too broadly?
+- Does the resolver return a useful message and preserve the proper exit code?
+- Does error handling accidentally return a success result?
 
-Trong môi trường phát triển, ghi exception type và cause. Ở production, hiển thị thông báo rõ ràng nhưng không lộ dữ liệu nhạy cảm hoặc stack trace.
+In development, log the exception type and cause. In production, show a clear message without exposing sensitive data or stack traces.
 
-Đừng bắt mọi exception trong command rồi trả chuỗi rỗng. Cách đó có thể khiến command thất bại nhưng người dùng không biết nguyên nhân.
+Do not catch all exceptions inside a command and return an empty string. Doing so lets the command fail silently without telling the user why.
 
-## 16. Quy trình chẩn đoán converter không được áp dụng
+## 16. Diagnostic Workflow When a Converter Is Not Applied
 
-Làm theo thứ tự sau:
+Follow these steps in order:
 
-1. Ghi lại command và token chính xác mà người dùng nhập.
-2. Xác định kiểu Java của tham số command.
-3. Xác định converter cần hỗ trợ cặp source/target nào.
-4. Kiểm tra converter có được đăng ký thành Spring bean không.
-5. Kiểm tra component scan và profile.
-6. Kiểm tra ConversionService được command execution sử dụng.
-7. Kiểm tra **canConvert(String.class, TargetType.class)** nếu có thể inject service tương ứng.
-8. Gọi conversion trực tiếp trong unit test.
-9. Chạy command qua **ShellTestClient** để xác nhận đường parse thực tế.
-10. Nếu converter được gọi nhưng thất bại, kiểm tra exception và input normalization.
+1. Record the exact command and tokens entered by the user.
+2. Identify the Java type of the command parameter.
+3. Determine which source/target pair the converter must support.
+4. Verify the converter is registered as a Spring bean.
+5. Check component scanning and active profiles.
+6. Check the ConversionService used by command execution.
+7. Check **canConvert(String.class, TargetType.class)** if you can inject that service.
+8. Invoke conversion directly in a unit test.
+9. Run the command via **ShellTestClient** to verify the actual parsing path.
+10. If the converter runs and fails, inspect exceptions and input normalization.
 
-Không sửa parser, option registration và converter cùng lúc. Thay đổi một yếu tố rồi chạy lại cùng input để biết nguyên nhân thực sự.
+Do not modify the parser, option registration, and converter all at once. Change one piece and re-run with the same input to pinpoint the true cause.
 
-## 17. Quy trình chẩn đoán validation không được áp dụng
+## 17. Diagnostic Workflow When Validation Is Not Applied
 
-1. Xác định command method có được gọi hay không.
-2. Kiểm tra constraint nằm trên đúng tham số hoặc method.
-3. Kiểm tra import là **jakarta.validation.***.
-4. Kiểm tra constraint phù hợp với kiểu dữ liệu.
-5. Kiểm tra Bean Validation provider trên runtime classpath.
-6. Kiểm tra command registration có đi qua Spring Shell command execution.
-7. Kiểm tra constraint có thuộc group được chạy không.
-8. Kiểm tra **@Valid** có được dùng cho object lồng nhau và object con có constraint không.
-9. Nếu lỗi nằm ở service, kiểm tra **@Validated** và proxy.
-10. Kiểm tra exception resolver có che **ParameterValidationException** hoặc **ConstraintViolationException** không.
+1. Determine whether the command method is invoked.
+2. Verify the constraint is placed on the right parameter or method.
+3. Verify imports use **jakarta.validation.***.
+4. Verify the constraint matches the parameter's data type.
+5. Verify a Bean Validation provider exists on the runtime classpath.
+6. Verify command registration flows through Spring Shell command execution.
+7. Verify the constraint belongs to the active validation group.
+8. Verify **@Valid** is applied to nested objects and child objects define constraints.
+9. If the failure is in a service, check **@Validated** and proxying.
+10. Check whether an exception resolver hides **ParameterValidationException** or **ConstraintViolationException**.
 
-Hãy dùng một input chắc chắn vi phạm constraint, ví dụ chuỗi rỗng cho **@NotBlank** hoặc số 0 cho **@Min(1)**. Đừng dùng một input có thể đã được converter chuẩn hóa thành giá trị hợp lệ.
+Use an input guaranteed to violate the constraint, such as an empty string for **@NotBlank** or 0 for **@Min(1)**. Avoid inputs that a converter might normalize into a valid value.
 
-## 18. Kiểm thử converter độc lập
+## 18. Testing a Converter Independently
 
-Converter nên có unit test không cần khởi động shell.
+Converters should have unit tests that do not boot the shell.
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -689,11 +689,11 @@ class StringToProjectCodeConverterTests {
 }
 ~~~
 
-Unit test này chứng minh logic converter. Nó chưa chứng minh Spring đã đăng ký converter vào ApplicationContext hoặc Spring Shell đang sử dụng nó.
+This unit test verifies converter logic. It does not yet prove Spring registered the converter into ApplicationContext or that Spring Shell uses it.
 
-## 19. Kiểm thử converter qua command shell
+## 19. Testing a Converter Through Shell Commands
 
-Dùng **@ShellTest** để xác minh cả đường registration, parsing và conversion.
+Use **@ShellTest** to verify registration, parsing, and conversion together.
 
 ~~~java
 import static org.awaitility.Awaitility.await;
@@ -726,9 +726,9 @@ class ProjectCommandConversionTests {
 }
 ~~~
 
-Trong Spring Shell 3.1.x, tên method của non-interactive client là **nonInterative**. Các version mới hơn có thể đã sửa spelling; hãy dùng API đúng với version trong dự án.
+In Spring Shell 3.1.x, the non-interactive client method is named **nonInterative**. Newer releases may fix the spelling; use the API matching your project's version.
 
-Bổ sung test cho input sai:
+Add a test for invalid input:
 
 ~~~java
 var session = client.nonInterative(
@@ -737,11 +737,11 @@ var session = client.nonInterative(
         .run();
 ~~~
 
-Chờ màn hình hiển thị thông báo conversion error hoặc thông báo do resolver của ứng dụng cấu hình. Không chỉ kiểm tra rằng test không ném exception, vì Spring Shell có thể bắt exception và đưa lỗi lên terminal.
+Assert that the screen shows the conversion error message or the message produced by your application's resolver. Do not merely check that the test throws no exception, because Spring Shell may catch exceptions and render them to the terminal.
 
-## 20. Kiểm thử validation command parameter
+## 20. Testing Command Parameter Validation
 
-Một test shell nên xác minh command không chạy khi constraint bị vi phạm. Có thể mock service để kiểm tra không có invocation.
+A shell test should confirm the command does not execute when constraints are violated. You can mock a service to verify zero interactions.
 
 ~~~java
 import static org.awaitility.Awaitility.await;
@@ -782,13 +782,13 @@ class ProjectCommandValidationTests {
 }
 ~~~
 
-Ví dụ giả định command gọi **ProjectService** sau khi validation thành công và message mặc định của provider có chứa đoạn **must not be blank**. Trong ứng dụng thực tế, dùng message ổn định do ứng dụng định nghĩa hoặc kiểm tra một đoạn phù hợp với locale đang dùng.
+This example assumes the command invokes **ProjectService** after validation passes and that the provider's default message contains **must not be blank**. In real applications, assert a stable application-defined message or a fragment appropriate for the active locale.
 
-Nếu muốn kiểm tra method command không chạy, có thể dùng spy hoặc mock dependency mà command gọi. Đừng suy luận điều đó chỉ từ message trên terminal.
+If you want to verify the command method itself did not run, use a spy or mock a dependency called by the command. Do not infer non-execution solely from terminal text.
 
-## 21. Kiểm thử service method validation
+## 21. Testing Service Method Validation
 
-Nếu service được bảo vệ bằng **@Validated**, kiểm tra nó qua bean Spring thay vì tự tạo object bằng **new**.
+If a service is protected with **@Validated**, test it through the Spring bean rather than instantiating it with **new**.
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -813,55 +813,55 @@ class ProjectServiceValidationTests {
 }
 ~~~
 
-Test này cần Bean Validation provider và Spring method-validation proxy được cấu hình. Nếu gọi một method nội bộ từ cùng object, lời gọi có thể bỏ qua proxy; hãy kiểm tra đường gọi thực tế của ứng dụng.
+This test requires a configured Bean Validation provider and Spring method-validation proxy. If an internal method call originates from the same object, it may bypass the proxy; inspect the application's actual call path.
 
-Nếu Spring Boot đã tự cấu hình method validation từ dependency validation starter, không cần tạo thêm một **MethodValidationPostProcessor** khác trừ khi ứng dụng có lý do cấu hình riêng. Tránh đăng ký nhiều processor hoặc validator gây xung đột.
+If Spring Boot already auto-configures method validation from the validation starter dependency, do not create an extra **MethodValidationPostProcessor** unless the application has a specific configuration reason. Avoid registering multiple conflicting processors or validators.
 
-## 22. Bảng lỗi thường gặp và cách xử lý
+## 22. Common Errors and Resolutions Table
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Không tìm thấy converter | Converter không phải bean | Đăng ký @Component hoặc @Bean |
-| Converter có bean nhưng command không dùng | Shell đang dùng ConversionService khác | Kiểm tra ConversionService của command execution |
-| Chỉ một command không convert | Target type của tham số khác converter | So khớp source/target generic |
-| Converter không nhận đúng chuỗi | Quote, whitespace hoặc tokenization | Ghi input thực tế và test token |
-| Số hoặc enum lỗi conversion | Input không phù hợp format/constant | Kiểm tra token và kiểu tham số |
-| Thêm ConversionService xong converter mặc định biến mất | Đã thay service mặc định mà không thêm lại converter | Giữ built-in converters và đăng ký custom converter |
-| @NotBlank không chạy | Thiếu provider hoặc annotation sai namespace | Thêm validation starter, dùng Jakarta |
-| @Min không áp dụng cho String | Constraint không phù hợp kiểu | Đổi sang kiểu số hoặc dùng @Pattern |
-| @NotNull không bắt được 0 | Tham số primitive không thể null | Dùng wrapper hoặc constraint số |
-| @Valid không báo lỗi | Không có constraint trên object con hoặc không cascade | Thêm constraint và kiểm tra @Valid |
-| Service method validation không chạy | Thiếu @Validated hoặc gọi bỏ qua proxy | Gọi qua Spring bean proxy |
-| Validation có chạy nhưng message chung | Exception resolver bắt lỗi quá rộng | Xử lý riêng validation exception |
-| Chỉ test không thấy validation | Test thiếu provider hoặc test context không đăng ký command | Kiểm tra test dependencies và @ShellTest |
-| Chỉ một profile bị lỗi | Converter/validator bị điều kiện profile loại bỏ | Kiểm tra bean theo profile |
-| Constraint tùy chỉnh không chạy | Annotation metadata hoặc validator sai | Kiểm tra @Constraint, @Target, @Retention |
+| No converter found | Converter is not a bean | Register with @Component or @Bean |
+| Converter bean exists yet command ignores it | Shell uses a different ConversionService | Inspect the ConversionService used by command execution |
+| Only one command fails to convert | Parameter target type differs from converter | Match source/target generic parameters |
+| Converter receives unexpected string | Quoting, whitespace, or tokenization | Log actual input and test tokenization |
+| Numbers or enums fail conversion | Input violates format or enum constants | Check token and parameter type |
+| Adding ConversionService broke default converters | Replaced default service without re-adding defaults | Preserve built-in converters alongside custom converters |
+| @NotBlank does not run | Missing provider or wrong annotation namespace | Add validation starter, use Jakarta |
+| @Min does not apply to String | Constraint incompatible with type | Switch to numeric type or use @Pattern |
+| @NotNull does not catch 0 | Primitive parameters cannot be null | Use wrapper type or numeric constraint |
+| @Valid reports no error | Missing nested constraints or cascade annotation | Add nested constraints and verify @Valid |
+| Service method validation does not run | Missing @Validated or proxy bypassed | Invoke through the Spring bean proxy |
+| Validation runs but shows generic message | Exception resolver catches too broadly | Handle validation exceptions explicitly |
+| Fails only in tests | Test lacks provider or context does not register command | Check test dependencies and @ShellTest |
+| Fails only in one profile | Converter/validator excluded by profile condition | Inspect beans per active profile |
+| Custom constraint does not run | Wrong annotation metadata or validator | Check @Constraint, @Target, @Retention |
 
-## 23. Checklist chẩn đoán nhanh
+## 23. Quick Diagnostic Checklist
 
-- [ ] Đã xác định command method có được gọi hay chưa.
-- [ ] Đã ghi lại command và token đầu vào chính xác.
-- [ ] Đã xác định kiểu Java đích của tham số.
-- [ ] Converter có đúng source type và target type.
-- [ ] Converter được đăng ký trong Spring ApplicationContext.
-- [ ] Package converter nằm trong phạm vi component scan.
-- [ ] Command execution dùng đúng ConversionService.
-- [ ] Custom ConversionService vẫn có built-in converters cần thiết.
-- [ ] Converter từ chối input sai bằng exception rõ ràng.
-- [ ] Bean Validation provider có trên runtime classpath.
-- [ ] Constraint dùng namespace jakarta.validation.
-- [ ] Constraint phù hợp với kiểu tham số.
-- [ ] Phân biệt @Valid với constraint như @NotBlank.
-- [ ] Phân biệt command parameter validation với service method validation.
-- [ ] Service method có @Validated khi cần AOP method validation.
-- [ ] Lời gọi service đi qua Spring proxy.
-- [ ] Exception resolver không che nguyên nhân.
-- [ ] Có unit test cho converter và validation rule.
-- [ ] Có shell test cho đường parse/conversion/validation thực tế.
+- [ ] Determined whether the command method is invoked.
+- [ ] Recorded the exact command and input tokens.
+- [ ] Identified the parameter's target Java type.
+- [ ] Converter matches the exact source and target types.
+- [ ] Converter is registered in the Spring ApplicationContext.
+- [ ] Converter package is covered by component scanning.
+- [ ] Command execution uses the expected ConversionService.
+- [ ] Custom ConversionService retains required built-in converters.
+- [ ] Converter rejects invalid input with a clear exception.
+- [ ] Bean Validation provider is on the runtime classpath.
+- [ ] Constraints use the jakarta.validation namespace.
+- [ ] Constraints match parameter data types.
+- [ ] Distinguished @Valid from value constraints such as @NotBlank.
+- [ ] Distinguished command parameter validation from service method validation.
+- [ ] Service class carries @Validated when AOP method validation is needed.
+- [ ] Service calls go through the Spring proxy.
+- [ ] Exception resolver does not mask the root cause.
+- [ ] Unit tests cover converters and validation rules.
+- [ ] Shell tests verify real parsing, conversion, and validation paths.
 
-## 24. Bài thực hành: sửa lỗi converter và validation trong Project CLI
+## 24. Hands-on Exercise: Fixing Converter and Validation Bugs in Project CLI
 
-Giả sử command hiện tại:
+Suppose the current command is:
 
 ~~~java
 @ShellComponent
@@ -884,28 +884,28 @@ public class ProjectCommands {
 }
 ~~~
 
-Người dùng phản ánh:
+Users report:
 
-- **--code ops-1024** không được chuyển thành ProjectCode.
-- **--name ""** vẫn được chấp nhận.
-- **--priority 0** vẫn đi vào command method.
+- **--code ops-1024** is not converted into ProjectCode.
+- **--name ""** is still accepted.
+- **--priority 0** still enters the command method.
 
-Thực hiện:
+Perform the following steps:
 
-1. Viết unit test cho StringToProjectCodeConverter với input hợp lệ và không hợp lệ.
-2. Đăng ký converter thành bean trong ApplicationContext.
-3. Kiểm tra target type của tham số code.
-4. Chạy shell test để xác minh converter thực sự được gọi.
-5. Thêm spring-boot-starter-validation nếu ứng dụng chưa có provider.
-6. Thêm @NotBlank cho name và @Min(1), @Max(5) cho priority.
-7. Xác minh import annotation dùng Jakarta.
-8. Viết shell test với name rỗng và priority bằng 0.
-9. Kiểm tra service hoặc dependency không được gọi khi validation thất bại.
-10. Kiểm tra exception resolver hiển thị lỗi rõ ràng.
-11. Chạy test với cùng command trong non-interactive mode.
-12. Ghi lại nguyên nhân, thay đổi và test bảo vệ regression.
+1. Write unit tests for StringToProjectCodeConverter with valid and invalid inputs.
+2. Register the converter as a bean in the ApplicationContext.
+3. Verify the target type of the code parameter.
+4. Run shell tests to confirm the converter is actually invoked.
+5. Add spring-boot-starter-validation if the application lacks a provider.
+6. Add @NotBlank to name and @Min(1), @Max(5) to priority.
+7. Verify annotation imports use Jakarta.
+8. Write shell tests with an empty name and priority equal to 0.
+9. Verify the service or dependencies are not invoked when validation fails.
+10. Verify the exception resolver displays a clear error message.
+11. Run the same command in non-interactive mode tests.
+12. Document the root cause, changes, and regression tests.
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 shell:> project create --code ops-1024 --name inventory-api --priority 3
@@ -921,17 +921,17 @@ shell:> project create --code ops-1024 --name inventory-api --priority 0
 Validation error: priority must be between 1 and 5
 ~~~
 
-Thông báo trên chỉ minh họa kết quả mong đợi. Ứng dụng có thể dùng wording khác, nhưng phải phân biệt được conversion failure, constraint violation và business error.
+The messages above illustrate the expected outcomes. An application may use different wording, but it must clearly separate conversion failures, constraint violations, and business errors.
 
-## 25. Kết luận
+## 25. Conclusion
 
-Khi converter hoặc validation không được áp dụng, hãy tìm đúng bước trong pipeline của Spring Shell. Conversion xử lý việc biến token thành kiểu Java; Bean Validation kiểm tra constraint trên giá trị đã bind; service/domain bảo vệ quy tắc nghiệp vụ.
+When a converter or validation is not applied, locate the exact stage in the Spring Shell pipeline. Conversion turns tokens into Java types; Bean Validation verifies constraints on bound values; the service/domain layer enforces business rules.
 
-Đăng ký converter đúng cặp kiểu và trong đúng ApplicationContext/ConversionService. Với Bean Validation, bảo đảm provider có trên runtime classpath, dùng Jakarta namespace và chọn constraint phù hợp với kiểu dữ liệu. Dùng **@Valid** để cascade vào object lồng nhau; dùng **@Validated** cho method validation của Spring bean khi cần proxy.
+Register converters for the right type pairs in the active ApplicationContext and ConversionService. For Bean Validation, ensure a provider is on the runtime classpath, use the Jakarta namespace, and pick constraints compatible with parameter types. Use **@Valid** to cascade into nested objects, and **@Validated** for Spring bean method validation when proxying is required.
 
-Cuối cùng, kiểm tra bằng cả unit test và shell test. Unit test xác minh converter hoặc constraint riêng lẻ; shell test chứng minh command registration, parser, conversion, validation và exception handling phối hợp đúng trong ứng dụng thật.
+Finally, verify with both unit tests and shell tests. Unit tests validate individual converters and rules; shell tests prove that command registration, parsing, conversion, validation, and exception handling work together in the real application.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.1.6 Reference: Options and Validation](https://docs.spring.io/spring-shell/docs/3.1.6/docs/index.html)
 - [Spring Shell 3.1 API: CommandExecution](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/command/CommandExecution.html)
@@ -941,4 +941,3 @@ Cuối cùng, kiểm tra bằng cả unit test và shell test. Unit test xác mi
 - [Spring Framework: Java Bean Validation](https://docs.spring.io/spring-framework/reference/core/validation/beanvalidation.html)
 - [Spring Framework: Spring Validator Interface](https://docs.spring.io/spring-framework/reference/core/validation/validator.html)
 - [Spring Boot 3.1 Reference: Validation](https://docs.spring.io/spring-boot/docs/3.1.x/reference/htmlsingle/)
-

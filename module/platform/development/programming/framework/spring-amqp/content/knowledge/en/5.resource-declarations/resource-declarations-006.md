@@ -1,82 +1,82 @@
-# Declarables và tổ chức tập tài nguyên liên quan
+# Declarables and Organizing Related Resource Sets
 
-## 1. Mục tiêu và bối cảnh
+## 1. Goal and Context
 
-Khi tích hợp **RabbitMQ với Spring AMQP**, ứng dụng thường không chỉ cần một queue đơn lẻ. Một chức năng nghiệp vụ có thể cần cả **exchange**, **queue**, **binding**, **dead-letter exchange** và **dead-letter queue (DLQ)**. Nếu các khai báo nằm rải rác ở nhiều lớp cấu hình, người bảo trì khó thấy chúng tạo thành một tuyến message chung, dễ đổi nhầm tên hoặc bỏ sót binding khi mở rộng chức năng.
+When integrating **RabbitMQ with Spring AMQP**, an application rarely needs just a single standalone queue. A business feature often needs an **exchange**, **queue**, **binding**, **dead-letter exchange**, and **dead-letter queue (DLQ)**. If declarations are scattered across multiple configuration classes, maintainers struggle to see how they form a single message route, making it easy to misname something or miss a binding when expanding features.
 
-**`Declarables`** trong Spring AMQP giúp **gom nhiều đối tượng khai báo tài nguyên AMQP 0-9-1 thành một tập logic**. Với một bean `Declarables`, ta có thể biểu diễn đầy đủ topology của một tính năng; `RabbitAdmin` sẽ dùng các khai báo đó để tương tác với broker khi cơ chế tự khai báo được bật.
+**`Declarables`** in Spring AMQP helps **group multiple AMQP 0-9-1 resource declaration objects into one logical set**. With a single `Declarables` bean, you can express the full topology of a feature; `RabbitAdmin` uses those declarations to interact with the broker when auto-declaration is enabled.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `Declarable`, `Declarables`, `Queue`, `Exchange`, `Binding` và `RabbitAdmin`.
-- Dùng `@Bean Declarables` để quản lý các tài nguyên của một chức năng RabbitMQ.
-- Tổ chức topology theo nhóm nghiệp vụ, có cả luồng message chính và dead-letter.
-- Giải thích cách khai báo tự động hoạt động khi ứng dụng khởi động và khi tái kết nối.
-- Biết cách giới hạn phạm vi khai báo khi có nhiều connection factory hoặc RabbitAdmin.
-- Tránh nhầm lẫn giữa **khai báo hạ tầng** và **publish/consume/ack/retry**.
-- Chẩn đoán các lỗi như thiếu exchange/queue, trùng định nghĩa, `PRECONDITION_FAILED` và sai vhost.
+- Distinguish `Declarable`, `Declarables`, `Queue`, `Exchange`, `Binding`, and `RabbitAdmin`.
+- Use `@Bean Declarables` to manage the resources of a RabbitMQ feature.
+- Organize topology by business group, including both the main message flow and dead-letter flow.
+- Explain how automatic declaration operates on application startup and on reconnection.
+- Know how to scope declarations when multiple connection factories or `RabbitAdmin` instances exist.
+- Avoid confusing **infrastructure declaration** with **publish/consume/ack/retry**.
+- Diagnose errors such as missing exchanges/queues, duplicate definitions, `PRECONDITION_FAILED`, and wrong vhosts.
 
-Bài thuộc chương **Khai báo tài nguyên** của module **SPRING_AMQP**. Những ví dụ dưới đây sử dụng `RabbitTemplate`, `@RabbitListener`, exchange, queue và binding để xây nền tảng cho xử lý bất đồng bộ, sau đó liên hệ với xác nhận giao nhận, retry, dead-letter, transaction và quan sát hệ thống.
+This lesson belongs to the **Resource Declarations** chapter of the **SPRING_AMQP** module. The examples below use `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings to build a foundation for asynchronous processing, then connect it to delivery confirmations, retries, dead-lettering, transactions, and system observability.
 
-## 2. Khái niệm cốt lõi: topology được cấu thành từ những gì?
+## 2. Core Concepts: What Makes Up a Topology?
 
-Trong AMQP 0-9-1, publisher gửi message vào **exchange** với **routing key**. Exchange xác định queue đích bằng các **binding**. Consumer sau đó nhận message từ queue.
+In AMQP 0-9-1, a publisher sends a message to an **exchange** with a **routing key**. The exchange determines target queues via **bindings**. Consumers then receive messages from queues.
 
 ```mermaid
 flowchart LR
     P["Order Service<br/>RabbitTemplate"] -->|"publish: orders.created"| E["Direct Exchange<br/>orders.events"]
     E -->|"binding: orders.created"| Q["Durable Queue<br/>billing.orders"]
     Q --> C["Billing Service<br/>@RabbitListener"]
-    Q -.->|"dead-letter khi thỏa điều kiện"| DLX["DLX<br/>orders.dlx"]
+    Q -.->|"dead-letter when conditions met"| DLX["DLX<br/>orders.dlx"]
     DLX -->|"binding: orders.failed"| DLQ["DLQ<br/>billing.orders.dlq"]
 ```
 
-| Đối tượng | Vai trò | Ví dụ | Spring AMQP |
+| Object | Role | Example | Spring AMQP |
 | --- | --- | --- | --- |
-| Exchange | Nhận message từ publisher và định tuyến | `orders.events` | `DirectExchange`, `TopicExchange`, `FanoutExchange`... |
-| Queue | Giữ message để consumer nhận | `billing.orders` | `Queue`, `QueueBuilder` |
-| Binding | Nối queue với exchange theo quy tắc định tuyến | `orders.created` | `Binding`, `BindingBuilder` |
-| Dead-letter exchange (DLX) | Nhận message được dead-letter từ queue nguồn | `orders.dlx` | Một exchange thông thường, ví dụ `DirectExchange` |
-| Dead-letter queue (DLQ) | Queue nhận message qua DLX và binding phù hợp | `billing.orders.dlq` | Một `Queue` thông thường, được bind với DLX |
+| Exchange | Receives messages from publishers and routes them | `orders.events` | `DirectExchange`, `TopicExchange`, `FanoutExchange`... |
+| Queue | Holds messages for consumers to receive | `billing.orders` | `Queue`, `QueueBuilder` |
+| Binding | Connects a queue to an exchange by routing rule | `orders.created` | `Binding`, `BindingBuilder` |
+| Dead-letter exchange (DLX) | Receives dead-lettered messages from source queues | `orders.dlx` | A normal exchange, e.g., `DirectExchange` |
+| Dead-letter queue (DLQ) | Queue receiving messages through the DLX and matching binding | `billing.orders.dlq` | A normal `Queue`, bound to the DLX |
 
-**DLX và DLQ không phải hai kiểu đối tượng Java đặc biệt bắt buộc.** Chúng là exchange/queue được cấu hình và sử dụng theo mục đích dead-letter. Queue nguồn phải biết DLX qua policy/argument phù hợp; DLQ phải có binding nhận routing key mà DLX dùng. Nếu chỉ tạo một queue tên `*.dlq` mà không cấu hình đường đi, message lỗi sẽ không tự chảy vào đó.
+**DLX and DLQ are not two mandatory special Java object types.** They are regular exchanges/queues configured and used for dead-lettering purposes. The source queue must know the DLX via an appropriate policy/argument; the DLQ must have a binding accepting the routing key used by the DLX. Merely creating a queue named `*.dlq` without configuring the path will not make failed messages flow into it automatically.
 
-## 3. `Declarable`, `Declarables` và `RabbitAdmin` khác nhau thế nào?
+## 3. How Do `Declarable`, `Declarables`, and `RabbitAdmin` Differ?
 
-| Thành phần | Nằm ở đâu | Trách nhiệm |
+| Component | Where It Lives | Responsibility |
 | --- | --- | --- |
-| `org.springframework.amqp.core.Declarable` | Spring AMQP abstraction | Giao diện thể hiện tài nguyên có thể được khai báo; hỗ trợ metadata như có nên khai báo, admin đích và cách xử lý lỗi |
-| `Queue`, `Exchange`, `Binding` | Spring AMQP core | Các lớp mô tả từng tài nguyên cụ thể và thuộc tính của nó |
-| `org.springframework.amqp.core.Declarables` | Spring AMQP core | **Vỏ chứa một tập** `Declarable`, thường đóng gói exchange, queue và binding liên quan thành một bean |
-| `org.springframework.amqp.core.AmqpAdmin` | Spring AMQP abstraction | API quản trị để khai báo/xóa exchange, queue, binding |
-| `org.springframework.amqp.rabbit.core.RabbitAdmin` | Spring Rabbit | Implementation thường dùng của `AmqpAdmin` cho RabbitMQ, có khả năng tự khai báo từ Spring context |
-| `RabbitTemplate` | Spring Rabbit | API **gửi/nhận** message; không thay thế vai trò quản lý topology của `RabbitAdmin` |
-| `@RabbitListener` | Spring Rabbit | Định nghĩa consumer; có thể yêu cầu queue đã tồn tại hoặc sử dụng cơ chế khai báo khác được cấu hình |
+| `org.springframework.amqp.core.Declarable` | Spring AMQP abstraction | Interface representing a resource that can be declared; supports metadata such as whether to declare, target admins, and error handling |
+| `Queue`, `Exchange`, `Binding` | Spring AMQP core | Classes describing each concrete resource and its properties |
+| `org.springframework.amqp.core.Declarables` | Spring AMQP core | **Wrapper holding a collection** of `Declarable`s, typically packaging related exchange, queue, and binding into one bean |
+| `org.springframework.amqp.core.AmqpAdmin` | Spring AMQP abstraction | Administrative API to declare/delete exchanges, queues, bindings |
+| `org.springframework.amqp.rabbit.core.RabbitAdmin` | Spring Rabbit | Common implementation of `AmqpAdmin` for RabbitMQ, capable of auto-declaring from the Spring context |
+| `RabbitTemplate` | Spring Rabbit | API to **send/receive** messages; does not replace `RabbitAdmin`'s topology management role |
+| `@RabbitListener` | Spring Rabbit | Defines a consumer; may require an existing queue or use another configured declaration mechanism |
 
-Về bản chất:
+In essence:
 
-- **`Declarable` = một tài nguyên cần khai báo.** Ví dụ một `Queue` hay một `Binding`.
-- **`Declarables` = một tập tài nguyên được mô tả cùng nhau.** Tập này **không phải** một loại queue/exchange mới trên RabbitMQ.
-- **`RabbitAdmin` = thành phần thực thi khai báo qua connection/channel AMQP.** Tạo `Declarables` không tự gửi lệnh ra broker nếu không có cơ chế quản trị hoạt động.
+- **`Declarable` = one resource to declare.** For example, a `Queue` or a `Binding`.
+- **`Declarables` = a set of resources described together.** This set is **not** a new queue/exchange type on RabbitMQ.
+- **`RabbitAdmin` = the component executing declarations over an AMQP connection/channel.** Creating `Declarables` does not send commands to the broker without an active admin mechanism.
 
 ```mermaid
 flowchart TD
-    SC["Spring ApplicationContext"] --> DC["Bean Declarables"]
+    SC["Spring ApplicationContext"] --> DC["Declarables bean"]
     DC --> EX["DirectExchange"]
     DC --> QU["Queue"]
     DC --> BI["Binding"]
     SC --> RA["RabbitAdmin"]
-    RA -->|"đọc các khai báo hợp lệ"| DC
+    RA -->|"read valid declarations"| DC
     RA -->|"exchange.declare"| BE["RabbitMQ Broker"]
     RA -->|"queue.declare"| BE
     RA -->|"queue.bind"| BE
 ```
 
-Tên class Java của từng tài nguyên không bắt buộc trùng tên thật trên broker. Tên thực tế nằm trong thuộc tính như `new DirectExchange("orders.events")` hoặc `QueueBuilder.durable("billing.orders")`.
+The Java class or method name for each resource does not have to match the actual broker name. The real name lives in properties such as `new DirectExchange("orders.events")` or `QueueBuilder.durable("billing.orders")`.
 
-### Vì sao cần `Declarables` nếu đã có `@Bean Queue` và `@Bean Exchange`?
+### Why use `Declarables` when `@Bean Queue` and `@Bean Exchange` already exist?
 
-Spring AMQP cũng có thể tự khai báo khi những đối tượng này là các bean riêng lẻ:
+Spring AMQP can also auto-declare when these objects are individual beans:
 
 ```java
 @Bean
@@ -97,20 +97,20 @@ Binding ordersBinding(Queue ordersQueue, DirectExchange ordersExchange) {
 }
 ```
 
-Cách này **hoàn toàn hợp lệ** với topology nhỏ. `Declarables` có ích khi một feature có nhiều tài nguyên liên quan hoặc cần trả về nhiều đối tượng cùng loại (chẳng hạn nhiều queue và nhiều binding) dưới **một bean cấu hình**. Nó giúp người đọc nhìn thấy cả tuyến định tuyến của chức năng mà không phải dò nhiều bean rời.
+This approach is **completely valid** for small topologies. `Declarables` is useful when a feature involves many related resources or needs to return multiple objects of the same type (such as multiple queues and multiple bindings) under **one configuration bean**. It lets readers see the feature's entire routing path without hunting across scattered beans.
 
-Với một `Declarables` bean, các đối tượng `Queue`/`Exchange`/`Binding` bên trong là **phần tử của tập**; không nên mặc định chúng cũng tồn tại như những Spring bean riêng lẻ để autowire trực tiếp bằng kiểu. Nếu cần truy cập từ code khác, dùng hằng tên rõ ràng, cung cấp bean riêng theo thiết kế hoặc truy xuất từ tập một cách có chủ đích.
+With a `Declarables` bean, the `Queue`/`Exchange`/`Binding` objects inside are **elements of the set**; do not assume they also exist as individual Spring beans for direct autowiring by type. If other code needs to reference them, use explicit name constants, expose separate beans by design, or retrieve them intentionally from the collection.
 
-## 4. Ví dụ đầy đủ: nhóm tài nguyên cho sự kiện tạo đơn hàng
+## 4. Complete Example: Resource Group for Order Creation Events
 
-Một hệ thống có hai chức năng:
+A system has two capabilities:
 
-1. Khi Order Service tạo đơn, publisher gửi `orderId` đến exchange `orders.events` với routing key `orders.created`.
-2. Billing Service nhận từ queue `billing.orders`. Nếu message không thể xử lý và bị từ chối **không requeue**, broker định tuyến sang `orders.dlx`, rồi vào `billing.orders.dlq` theo routing key `orders.failed`.
+1. When Order Service creates an order, the publisher sends `orderId` to exchange `orders.events` with routing key `orders.created`.
+2. Billing Service receives from queue `billing.orders`. If a message cannot be processed and is rejected **without requeue**, the broker routes it to `orders.dlx`, then into `billing.orders.dlq` via routing key `orders.failed`.
 
-### 4.1. Thêm thư viện
+### 4.1. Adding the library
 
-Trong ứng dụng Spring Boot, dùng starter AMQP (để Spring Boot quản lý các phiên bản tương thích thông qua BOM):
+In a Spring Boot application, use the AMQP starter (so Spring Boot manages compatible versions through its BOM):
 
 ```xml
 <dependency>
@@ -119,9 +119,9 @@ Trong ứng dụng Spring Boot, dùng starter AMQP (để Spring Boot quản lý
 </dependency>
 ```
 
-Ví dụ dưới đây dùng các API Spring AMQP phổ biến và không phụ thuộc một phiên bản minor cụ thể. Khi áp dụng cho dự án, kiểm tra lại Java baseline, phiên bản Spring Boot/Spring AMQP và các API có thay đổi theo release của dự án.
+The examples below use standard Spring AMQP APIs and do not depend on a specific minor version. When applying them to a project, verify your Java baseline, Spring Boot/Spring AMQP versions, and any API changes across releases.
 
-### 4.2. Khai báo một `Declarables` bean cho toàn bộ topology
+### 4.2. Declaring one `Declarables` bean for the whole topology
 
 ```java
 package example.messaging;
@@ -148,7 +148,7 @@ public class OrdersTopology {
 
     @Bean
     public Declarables orderDeclarables() {
-        // Luồng chính: orders.events -> billing.orders
+        // Main flow: orders.events -> billing.orders
         DirectExchange ordersExchange =
                 new DirectExchange(ORDERS_EXCHANGE, true, false);
 
@@ -161,7 +161,7 @@ public class OrdersTopology {
                 .to(ordersExchange)
                 .with(CREATED_KEY);
 
-        // Luồng dead-letter: orders.dlx -> billing.orders.dlq
+        // Dead-letter flow: orders.dlx -> billing.orders.dlq
         DirectExchange deadLetterExchange =
                 new DirectExchange(DLX, true, false);
 
@@ -182,18 +182,18 @@ public class OrdersTopology {
 }
 ```
 
-Điểm cần đọc kỹ:
+Details to read carefully:
 
-- `new DirectExchange(name, true, false)` đặt exchange **durable** và **không auto-delete**.
-- `QueueBuilder.durable(name)` tạo định nghĩa queue durable; broker sẽ lưu cấu trúc queue qua restart theo khả năng lưu trữ tương ứng.
-- `deadLetterExchange(DLX)` và `deadLetterRoutingKey(FAILED_KEY)` đặt arguments liên quan lên **queue nguồn**. DLX và DLQ vẫn cần được khai báo riêng.
-- `BindingBuilder.bind(queue).to(exchange).with(key)` tạo binding; bản thân `Binding` không lưu message.
-- `new Declarables(...)` gom tất cả thành **một bean** để admin nhìn thấy. Nó không mở connection hay publish message ngay tại dòng `return`.
-- `durable` của queue **không tự đảm bảo** mọi message sống sót qua mọi sự cố. Với độ tin cậy cao, cần xem thêm persistence của message, publisher confirms, chính sách broker và cách consumer xác nhận.
+- `new DirectExchange(name, true, false)` marks the exchange **durable** and **non-auto-delete**.
+- `QueueBuilder.durable(name)` creates a durable queue definition; the broker preserves the queue structure across restarts according to its storage mechanism.
+- `deadLetterExchange(DLX)` and `deadLetterRoutingKey(FAILED_KEY)` set the corresponding arguments on **the source queue**. The DLX and DLQ still need to be declared separately.
+- `BindingBuilder.bind(queue).to(exchange).with(key)` creates a binding; `Binding` itself does not store messages.
+- `new Declarables(...)` bundles everything into **one bean** for the admin to see. It does not open a connection or publish messages at the `return` line.
+- Queue `durable` **does not by itself guarantee** all messages survive every failure. For high reliability, also consider message persistence, publisher confirms, broker policies, and how consumers acknowledge.
 
-Cùng một luồng business có thể cần nhiều binding hoặc nhiều queue đích. Chỉ việc bổ sung phần tử vào `Declarables` chưa đủ nếu binding/routing key không khớp với yêu cầu. Hãy coi tập khai báo như một **sơ đồ topology có kiểm chứng**, không phải danh sách tên tài nguyên.
+A single business flow may require multiple bindings or multiple destination queues. Merely adding elements to `Declarables` is not enough if bindings/routing keys do not match requirements. Treat the declaration set as a **verified topology diagram**, not a list of resource names.
 
-### 4.3. Cấu hình Spring Boot cho connection và listener
+### 4.3. Spring Boot configuration for connection and listener
 
 ```yaml
 spring:
@@ -209,13 +209,13 @@ spring:
         default-requeue-rejected: false
 ```
 
-Với cấu hình Spring Boot thông thường và cơ chế tạo `RabbitAdmin` tự động đang hoạt động, admin phát hiện các bean `Declarables` trong context và khai báo tài nguyên trên broker khi connection phù hợp được thiết lập. Mặc định có thể phụ thuộc phiên bản/điều kiện auto-configuration; cần kiểm tra `RabbitAdmin` thực sự tồn tại và có bật auto startup/auto declare trong ứng dụng.
+With standard Spring Boot configuration and automatic `RabbitAdmin` creation active, the admin detects `Declarables` beans in the context and declares resources on the broker once a suitable connection is established. Defaults may depend on version/auto-configuration conditions; verify that `RabbitAdmin` actually exists and has auto-startup/auto-declare enabled in the application.
 
-Trong ví dụ này, `default-requeue-rejected: false` là lựa chọn minh họa **để exception từ listener bị reject không requeue theo hành vi container phù hợp**, tạo cơ hội dead-letter qua DLX. Nếu bật retry advice, recoverer, manual ack hoặc error handler riêng, hành vi cuối cùng cần kiểm tra lại. Không nên coi mọi exception tự động chuyển DLQ.
+In this example, `default-requeue-rejected: false` illustrates **letting exceptions from the listener be rejected without requeue under the matching container behavior**, giving dead-lettering via DLX a chance to run. If retry advice, recoverer, manual ack, or a custom error handler is enabled, re-verify the final behavior. Do not assume every exception automatically goes to the DLQ.
 
-**Bảo mật:** dùng credentials riêng theo ứng dụng/vhost khi deploy. Tài khoản `guest` mặc định của RabbitMQ thường bị giới hạn kết nối từ localhost.
+**Security:** use dedicated credentials per application/vhost when deploying. RabbitMQ's default `guest` account is usually restricted to localhost connections.
 
-### 4.4. Publish và consume cùng tên tài nguyên
+### 4.4. Publishing and consuming with shared resource names
 
 ```java
 package example.messaging;
@@ -250,20 +250,20 @@ import org.springframework.stereotype.Component;
 public class BillingEventsConsumer {
     @RabbitListener(queues = OrdersTopology.ORDERS_QUEUE)
     public void handleOrderCreated(String orderId) {
-        // Dùng event ID/unique constraint để chống xử lý trùng.
-        // Thực hiện nghiệp vụ tạo yêu cầu thanh toán.
+        // Use event ID/unique constraint to prevent duplicate processing.
+        // Execute business logic to create a payment request.
         System.out.println("Billing requested for order " + orderId);
     }
 }
 ```
 
-Publisher và listener dùng cùng **hằng tên** để giảm lỗi gõ nhầm, nhưng mỗi ứng dụng triển khai độc lập vẫn cần có cách quản lý **topology contract** thống nhất. Nếu cả hai service cùng khai báo `billing.orders` với arguments khác nhau, broker có thể từ chối khai báo thứ hai.
+Publisher and listener share **name constants** to reduce typos, yet independently deployed applications still need a consistent way to manage their **topology contract**. If both services declare `billing.orders` with different arguments, the broker may reject the second declaration.
 
-Ví dụ listener trên dùng `AUTO` acknowledge mode của Spring: khi method xử lý thành công, container gửi ack theo chính sách của nó. Đây **không phải** cờ `autoAck=true` của RabbitMQ Java client. Nếu code thất bại, hành vi reject/requeue phụ thuộc container, retry và error handler.
+The listener example above uses Spring's `AUTO` acknowledge mode: when the handler method completes successfully, the container sends an ack per its policy. This is **not** the RabbitMQ Java client's `autoAck=true` flag. If code fails, reject/requeue behavior depends on the container, retries, and error handler.
 
-## 5. Chọn cách tổ chức tập `Declarables`
+## 5. Choosing How to Organize `Declarables` Sets
 
-Một module lớn có thể chứa các nhóm nghiệp vụ **orders**, **payment**, **notification**. Nên tách topology theo ranh giới sở hữu rõ ràng thay vì gom toàn bộ hệ thống vào một bean duy nhất.
+A large module may contain **orders**, **payment**, and **notification** business groups. Split topology along clear ownership boundaries rather than cramming the entire system into a single giant bean.
 
 ```mermaid
 flowchart TD
@@ -275,7 +275,7 @@ flowchart TD
     N --> NA["notifications.events<br/>notifications.email<br/>bindings"]
 ```
 
-### 5.1. Mỗi feature một bean
+### 5.1. One bean per feature
 
 ```java
 @Configuration
@@ -303,37 +303,37 @@ class MessagingResources {
 }
 ```
 
-Lợi ích:
+Benefits:
 
-- Khi đổi một chức năng, có thể nhìn thấy tài nguyên của chức năng đó trong một chỗ.
-- Nhiều `Declarables` bean hợp lệ trong cùng context; không cần một bean tổng khổng lồ.
-- Mỗi nhóm có thể kiểm tra độc lập danh sách exchange, queue, binding, DLX/DLQ.
-- Đặt tên bean theo **ngữ nghĩa nghiệp vụ**, không theo kiểu chung `declarables1`, `declarables2`.
+- When changing a feature, you can see all of its resources in one place.
+- Multiple `Declarables` beans are valid in the same context; no need for a single monolithic bean.
+- Each group's list of exchanges, queues, bindings, and DLX/DLQ can be inspected independently.
+- Name beans after **business semantics**, not generic names like `declarables1`, `declarables2`.
 
-### 5.2. Tách các hằng tên và tránh “string rải rác”
+### 5.2. Extract name constants and avoid "scattered strings"
 
-Chọn convention nhất quán, chẳng hạn:
+Adopt a consistent convention, for instance:
 
-| Loại | Ví dụ | Gợi ý |
+| Type | Example | Suggestion |
 | --- | --- | --- |
-| Exchange | `orders.events` | Thể hiện domain và vai trò |
-| Queue consumer | `billing.orders` | Nêu **consumer/nhóm xử lý** và nguồn sự kiện |
-| Routing key | `orders.created` | Nêu sự kiện hoặc tác vụ |
-| DLX | `orders.dlx` | Phân biệt dead-letter exchange |
-| DLQ | `billing.orders.dlq` | Gắn với queue nguồn |
-| Retry queue | `billing.orders.retry` | Nếu chủ động triển khai retry qua queue riêng |
+| Exchange | `orders.events` | Express domain and role |
+| Consumer queue | `billing.orders` | Name the **consumer/processing group** and event source |
+| Routing key | `orders.created` | Name the event or task |
+| DLX | `orders.dlx` | Distinguish dead-letter exchange |
+| DLQ | `billing.orders.dlq` | Tie to the source queue |
+| Retry queue | `billing.orders.retry` | If explicitly implementing retries via a dedicated queue |
 
-Nên duy trì hợp đồng tên tài nguyên và kiểu exchange rõ ràng. Đổi **tên** queue thường khiến broker tạo một queue mới thay vì “đổi tên” queue cũ; dữ liệu đang nằm ở queue cũ không tự được chuyển sang queue mới. Thay đổi kiểu exchange hoặc arguments của queue cùng tên có thể không được broker chấp nhận.
+Maintain clear contracts for resource names and exchange types. Changing a queue's **name** usually causes the broker to create a new queue rather than "renaming" the old one; data sitting in the old queue is not automatically moved to the new queue. Changing the exchange type or arguments of an existing queue name may be rejected by the broker.
 
-### 5.3. Bao giờ nên dùng nhiều bean riêng?
+### 5.3. When should you use separate individual beans?
 
-Dùng `@Bean Queue`, `@Bean Exchange`, `@Bean Binding` riêng khi cần autowire từng đối tượng làm dependency ở nơi khác, khi topology nhỏ và sơ đồ vẫn dễ đọc, hoặc khi cấu hình quản trị yêu cầu tham chiếu từng bean.
+Use separate `@Bean Queue`, `@Bean Exchange`, and `@Bean Binding` when you need to autowire individual objects as dependencies elsewhere, when the topology is small and still readable, or when administrative configuration requires referencing individual beans.
 
-Dùng `Declarables` khi muốn mô tả **một nhóm kết nối logic**, tạo nhiều tài nguyên cùng loại, hoặc tạo chúng có tính hệ thống qua cấu hình. Hai cách đều được `RabbitAdmin` hỗ trợ trong điều kiện phù hợp. Tránh khai báo **cùng một tài nguyên hai lần với thuộc tính mâu thuẫn** từ bean riêng và phần tử bên trong `Declarables`.
+Use `Declarables` when you want to describe **a logically connected group**, create many resources of the same kind, or generate them systematically via configuration. Both approaches are supported by `RabbitAdmin` under appropriate conditions. Avoid declaring **the same resource twice with conflicting properties** from an individual bean and an element inside `Declarables`.
 
-## 6. Vòng đời tự khai báo: từ Spring context đến RabbitMQ
+## 6. Auto-Declaration Lifecycle: From Spring Context to RabbitMQ
 
-**Một Spring bean được tạo không có nghĩa tài nguyên đã có mặt trên broker ngay lập tức.** Chu trình tổng quát:
+**A Spring bean being created does not mean the resource is immediately present on the broker.** General cycle:
 
 ```mermaid
 sequenceDiagram
@@ -341,44 +341,44 @@ sequenceDiagram
     participant Admin as RabbitAdmin
     participant Conn as ConnectionFactory
     participant Broker as RabbitMQ
-    Boot->>Boot: Khởi tạo @Bean Declarables
-    Boot->>Admin: Cung cấp các bean đã đăng ký trong context
-    Note over Admin,Conn: Khi có connection và auto-declare phù hợp
-    Conn->>Broker: Tạo AMQP connection
+    Boot->>Boot: Initialize @Bean Declarables
+    Boot->>Admin: Provide beans registered in context
+    Note over Admin,Conn: When a connection exists and auto-declare applies
+    Conn->>Broker: Create AMQP connection
     Admin->>Broker: exchange.declare (orders.events, orders.dlx)
-    Broker-->>Admin: Kết quả khai báo exchange
+    Broker-->>Admin: Exchange declaration result
     Admin->>Broker: queue.declare (billing.orders, billing.orders.dlq)
-    Broker-->>Admin: Kết quả khai báo queue
+    Broker-->>Admin: Queue declaration result
     Admin->>Broker: queue.bind (2 bindings)
-    Broker-->>Admin: Kết quả khai báo binding
-    Note over Boot,Broker: Listener/publisher sử dụng topology đã được tạo
+    Broker-->>Admin: Binding declaration result
+    Note over Boot,Broker: Listener/publisher uses created topology
 ```
 
-`RabbitAdmin` thường khai báo theo nhóm loại tài nguyên: **exchanges → queues → bindings**, giúp giảm lỗi binding tham chiếu tài nguyên chưa có. Sơ đồ mang tính logic; thứ tự chi tiết, thời điểm connection và cách xử lý exception phụ thuộc phiên bản và cấu hình.
+`RabbitAdmin` typically declares by resource type group: **exchanges → queues → bindings**, which helps avoid binding errors referencing non-existent resources. The diagram is logical; exact ordering, connection timing, and exception handling depend on version and configuration.
 
-### 6.1. Các điều kiện để khai báo tự động hoạt động
+### 6.1. Conditions for auto-declaration to work
 
-- `OrdersTopology` phải được Spring component scan/import để method `@Bean` chạy.
-- Spring context phải có `RabbitAdmin` phù hợp với `ConnectionFactory` và tính năng tự khai báo đang bật.
-- Broker, host, port, virtual host và credentials phải đúng; user phải có quyền **configure** cho tài nguyên cần tạo.
-- Các phần tử `Declarable` phải được phép khai báo bởi admin đang chạy (ví dụ `shouldDeclare` không bị tắt, admin đích khớp).
-- Tên tài nguyên và thuộc tính không mâu thuẫn với tài nguyên có sẵn trên broker.
+- `OrdersTopology` must be scanned/imported by Spring so its `@Bean` method executes.
+- The Spring context must have a `RabbitAdmin` matching the `ConnectionFactory` with auto-declaration enabled.
+- Broker host, port, virtual host, and credentials must be correct; the user must have **configure** permissions for the resources to be created.
+- `Declarable` elements must be permitted to be declared by the active admin (e.g., `shouldDeclare` is not disabled, target admin matches).
+- Resource names and properties must not conflict with existing resources on the broker.
 
-Nếu trước khi listener hoạt động có lỗi tên queue không tồn tại, cần kiểm tra **đã có auto-declaration hay chưa**, thay vì chỉ tăng retry của listener.
+If a missing-queue error occurs before a listener runs, check **whether auto-declaration actually ran**, instead of just increasing listener retries.
 
-### 6.2. Tái kết nối và khai báo lại
+### 6.2. Reconnection and redeclaration
 
-Khi connection mất rồi tạo lại, `RabbitAdmin` có thể thực hiện lại khai báo phù hợp. Điều này giúp khôi phục những tài nguyên bị xóa/mất (chẳng hạn tài nguyên tự động xóa sau disconnect). Tuy nhiên:
+When a connection drops and is re-established, `RabbitAdmin` can perform appropriate redeclarations. This helps restore deleted/lost resources (such as resources auto-deleted after disconnect). However:
 
-- Các lệnh declare riêng lẻ **không phải** một transaction atomic cho toàn bộ `Declarables`.
-- Nếu broker chấp nhận khai báo exchange nhưng từ chối queue do sai arguments, bạn có thể thấy **topology được áp dụng một phần**.
-- Khai báo cùng tên và cùng thuộc tính nhìn chung có tính tái sử dụng; **khác thuộc tính** có thể gây lỗi `PRECONDITION_FAILED`.
-- Khai báo lại không bảo đảm message đã gửi hoặc đã xử lý thành công trước khi disconnect.
-- Với tài nguyên `autoDelete` hoặc `exclusive`, cần hiểu vòng đời gắn với consumer/connection và cách tên queue được quản lý; không thay queue bền vững bằng exclusive queue tùy tiện.
+- Individual declare commands are **not** an atomic transaction across the whole `Declarables`.
+- If the broker accepts the exchange declaration but rejects the queue due to invalid arguments, you may see a **partially applied topology**.
+- Declaring with the same name and properties is generally idempotent; **different properties** can trigger `PRECONDITION_FAILED`.
+- Redeclaration does not guarantee messages sent or processed before the disconnect.
+- For `autoDelete` or `exclusive` resources, understand lifecycles tied to consumers/connections and queue name management; do not arbitrarily replace durable queues with exclusive queues.
 
-### 6.3. Khai báo chủ động với `AmqpAdmin`
+### 6.3. Imperative declaration with `AmqpAdmin`
 
-Nếu không dùng auto-declaration hoặc tạo topology động trong runtime, có thể gọi API quản trị rõ ràng:
+If not using auto-declaration or when creating dynamic topology at runtime, you can call the administrative API explicitly:
 
 ```java
 import org.springframework.amqp.core.AmqpAdmin;
@@ -397,30 +397,30 @@ public void declareManually(AmqpAdmin admin) {
 }
 ```
 
-Đoạn trên minh họa cách dùng API. Không nên vừa tự khai báo runtime vừa để một `Declarables` khác quản lý cùng tên nhưng có thuộc tính khác nhau. Khi chạy ứng dụng nhiều instance, mọi instance cùng có khả năng khai báo nên cần thống nhất ownership và policy thay đổi topology.
+The snippet above demonstrates API usage. Avoid both declaring at runtime and having another `Declarables` manage the same names with different properties. When running multiple application instances, every instance has the ability to declare, so agree on ownership and topology-change policies.
 
-**Tạo bean `Declarables` sau khi context đã hoàn tất khởi tạo** không bảo đảm `RabbitAdmin` tự phát hiện/khai báo ngay tài nguyên mới. Với tài nguyên thật sự động, gọi `AmqpAdmin` hoặc thiết kế một lifecycle đăng ký/đồng bộ rõ ràng.
+**Creating a `Declarables` bean after the context has finished initializing** does not guarantee `RabbitAdmin` will immediately detect/declare the new resources. For truly dynamic resources, call `AmqpAdmin` or design an explicit registration/sync lifecycle.
 
-## 7. Khi có nhiều broker, vhost hoặc RabbitAdmin
+## 7. When Multiple Brokers, Vhosts, or RabbitAdmins Exist
 
-Trong hệ thống đơn giản, một `ConnectionFactory` và một `RabbitAdmin` thường đủ. Nhưng hệ thống có thể có:
+In a simple system, one `ConnectionFactory` and one `RabbitAdmin` are usually enough. However, a system might have:
 
-- Một RabbitMQ broker/vhost phục vụ nghiệp vụ đơn hàng.
-- Broker/vhost khác phục vụ thông báo hoặc kiểm thử.
-- Một admin có quyền tạo topology; client xử lý message chỉ có quyền đọc/ghi tối thiểu.
-- Nhiều application instance cùng dùng một broker nhưng sở hữu các resource riêng.
+- One RabbitMQ broker/vhost serving order workflows.
+- Another broker/vhost serving notifications or testing.
+- One admin with topology-creation rights; message-handling clients having only minimal read/write permissions.
+- Multiple application instances sharing a broker while owning distinct resources.
 
-Đặt **hai RabbitAdmin** trong context mà không định phạm vi có thể khiến cả hai tìm cách khai báo các resource của nhau (tùy cấu hình mặc định). Các đối tượng `Declarable` hỗ trợ chọn **admin nào được khai báo** thông qua metadata, và `RabbitAdmin` có tùy chọn **explicit declarations only** để chỉ làm việc với những khai báo được chỉ định rõ.
+Putting **two RabbitAdmins** in the context without scoping can cause both to attempt declaring each other's resources (depending on default settings). `Declarable` objects support selecting **which admins should declare them** via metadata, and `RabbitAdmin` has an **explicit declarations only** option to work strictly with explicitly assigned declarations.
 
-### 7.1. Nguyên tắc cấu hình scope
+### 7.1. Scoping configuration principles
 
-- Tạo connection factory đúng vhost/broker cho từng admin.
-- Gắn từng `Queue`, `Exchange`, `Binding` vào admin đích với `setAdminsThatShouldDeclare(...)` khi cần.
-- Nếu dùng một bean `Declarables`, thiết lập admin đích cho **các phần tử bên trong**, không giả định chỉ đặt tên nhóm là đủ.
-- Khi muốn tránh tự khai báo nhầm tài nguyên của admin khác, cân nhắc chế độ `explicitDeclarationsOnly` theo API và phiên bản triển khai.
-- Kiểm tra quyền `configure`/`write`/`read` trên đúng vhost; **cùng tên tài nguyên trong các vhost là các thực thể riêng**.
+- Create a connection factory targeting the right vhost/broker for each admin.
+- Attach each `Queue`, `Exchange`, and `Binding` to its target admin using `setAdminsThatShouldDeclare(...)` when needed.
+- If using a `Declarables` bean, configure the target admin on **the elements inside**; do not assume naming the group alone is enough.
+- When you want to prevent accidentally auto-declaring another admin's resources, consider `explicitDeclarationsOnly` mode per your API and deployment version.
+- Verify `configure`/`write`/`read` permissions on the right vhost; **the same resource name in different vhosts represents separate entities**.
 
-Ví dụ khái niệm khi **đã có** một `RabbitAdmin` được đặt tên `ordersAdmin`:
+Conceptual example when a `RabbitAdmin` named `ordersAdmin` **already exists**:
 
 ```java
 @Bean
@@ -440,81 +440,81 @@ Declarables ordersResourcesForAdmin(
 }
 ```
 
-Đây là **một ví dụ thay thế** cho cấu hình topology ở mục 4, không phải cấu hình bổ sung được bật cùng lúc cho đúng các tài nguyên đó. Trong ứng dụng thực tế, admin/connection factory và policy auto declaration phải được đăng ký nhất quán; API và chế độ khai báo cụ thể có thể thay đổi theo phiên bản Spring AMQP. Với nhiều broker, hãy kiểm tra thực tế để đảm bảo không admin nào tự tạo nhầm topology.
+This is **an alternative example** to the topology configuration in section 4, not an extra configuration to enable simultaneously for those same resources. In a real application, admins/connection factories and auto-declaration policies must be registered consistently; specific APIs and declaration modes may vary by Spring AMQP version. With multiple brokers, verify in practice that no admin accidentally creates topology in the wrong place.
 
-## 8. Declarables liên quan gì đến retry, DLQ, confirm và transaction?
+## 8. How Does Declarables Relate to Retry, DLQ, Confirms, and Transactions?
 
-`Declarables` là **định nghĩa topology**, vì thế nó tạo điều kiện cho các cơ chế tin cậy, nhưng **không tự kích hoạt** tất cả những cơ chế đó.
+`Declarables` is a **topology definition**, so it sets the stage for reliability mechanisms, yet **does not automatically enable** all of those mechanisms.
 
-| Khả năng | Tập `Declarables` có thể định nghĩa | Thành phần còn phải cấu hình |
+| Capability | What `Declarables` Can Define | What Still Must Be Configured |
 | --- | --- | --- |
-| Định tuyến | Exchange, queue, binding với routing key | Publisher gửi đúng exchange/routing key; kiểm tra mandatory/returns khi cần |
-| Consumer ack | Queue đích | `@RabbitListener` container, `AUTO`/`MANUAL` ack, cơ chế xử lý lỗi |
-| Publisher confirm | Không phải đặc tính của exchange/queue/binding | Connection factory, `RabbitTemplate` callback/correlation data |
-| Retry trong listener | Có thể cung cấp retry queue, DLX, binding nếu thiết kế dùng queue | Retry interceptor/advice, backoff, recoverer hoặc reject/requeue |
-| Dead-letter | Queue nguồn với DLX argument, DLX, DLQ, binding | Nguyên nhân dead-letter và chính sách reject/TTL/length/delivery limit thích hợp |
-| Transaction | Có thể tạo các tài nguyên mà transaction thao tác tới | Transaction/channel/`RabbitTemplate`/listener config; không có transaction trên cả tập khai báo |
-| Quan sát | Tên tài nguyên nhất quán để gắn metric/alert | RabbitMQ Management, metrics, log, tracing và chỉ số nghiệp vụ |
+| Routing | Exchange, queue, binding with routing key | Publisher sending to the right exchange/routing key; check mandatory/returns when needed |
+| Consumer ack | Destination queue | `@RabbitListener` container, `AUTO`/`MANUAL` ack, error-handling mechanism |
+| Publisher confirm | Not a property of exchange/queue/binding | Connection factory, `RabbitTemplate` callbacks/correlation data |
+| Listener retry | Can provide retry queue, DLX, bindings if using queue-based retry | Retry interceptor/advice, backoff, recoverer, or reject/requeue |
+| Dead-letter | Source queue with DLX argument, DLX, DLQ, binding | Dead-letter triggers and proper reject/TTL/length/delivery-limit policies |
+| Transaction | Can create resources that transactions operate on | Transaction/channel/`RabbitTemplate`/listener config; no transaction spans the declaration set |
+| Observability | Consistent resource names for attaching metrics/alerts | RabbitMQ Management, metrics, logs, tracing, and business indicators |
 
-### 8.1. Vì sao khai báo DLQ chưa đủ?
+### 8.1. Why is declaring a DLQ not enough?
 
-Đường đi lỗi thường là:
+The error path typically looks like:
 
 ```mermaid
 flowchart TD
     Q["billing.orders"] --> L["@RabbitListener"]
-    L --> R{"Xử lý thành công?"}
-    R -->|Có| ACK["Consumer ack"]
-    R -->|Không| DEC{"Policy của container?"}
+    L --> R{"Processed successfully?"}
+    R -->|Yes| ACK["Consumer ack"]
+    R -->|No| DEC{"Container policy?"}
     DEC -->|"requeue=true"| Q
     DEC -->|"reject/nack, requeue=false"| DLX["orders.dlx"]
     DLX -->|"binding: orders.failed"| DLQ["billing.orders.dlq"]
 ```
 
-Khi listener lỗi, message chỉ được chuyển vào DLQ **nếu** broker quyết định dead-letter theo điều kiện thích hợp và định tuyến qua DLX thành công. Nếu container liên tục requeue, message có thể lặp vô hạn trên queue nguồn. Nếu DLX/binding sai, message có thể không đến DLQ như mong muốn. Cần thiết kế đường xử lý DLQ: giám sát, điều tra lỗi, sửa dữ liệu và redrive có kiểm soát.
+When a listener fails, a message only moves to the DLQ **if** the broker decides to dead-letter it under matching conditions and routes it through the DLX successfully. If the container continuously requeues, the message can loop endlessly on the source queue. If the DLX/binding is wrong, the message may never reach the intended DLQ. You need a DLQ handling workflow: monitoring, error investigation, data correction, and controlled redrive.
 
-Ưu tiên quản lý DLX và TTL/retry qua **broker policies** khi cần thay đổi linh hoạt mà không redeploy/sửa queue arguments; những gì được đặt bằng hardcoded `x-arguments` có thể khó thay đổi sau khi queue đã tồn tại. Không khai báo đồng thời các chính sách mâu thuẫn rồi giả định broker sẽ tự hòa giải.
+Prefer managing DLX and TTL/retry via **broker policies** when flexible changes are needed without redeploying/altering queue arguments; settings baked into hardcoded `x-arguments` can be difficult to change once a queue exists. Do not declare conflicting policies simultaneously and assume the broker will reconcile them automatically.
 
-### 8.2. Publisher confirm và returns là hai tín hiệu khác nhau
+### 8.2. Publisher confirms and returns are two distinct signals
 
-Kể cả khi `Declarables` đã tạo đầy đủ exchange, queue và binding, publisher cần quan tâm:
+Even when `Declarables` has created every exchange, queue, and binding, the publisher must account for:
 
-- **Confirm**: broker xác nhận xử lý publish ở phạm vi giao thức AMQP 0-9-1; không đồng nghĩa consumer đã xử lý xong.
-- **Return**: khi bật mandatory và hỗ trợ returns, có thể báo message không được route đến queue phù hợp.
-- **Idempotency**: nếu mất connection khi chờ confirm, publisher có thể không chắc message đã tới broker hay chưa; retry có thể sinh message trùng. Consumer cần chống trùng khi có khả năng redelivery.
+- **Confirm**: the broker confirms handling the publish at the AMQP 0-9-1 protocol level; it does not mean the consumer has finished processing.
+- **Return**: when mandatory is enabled and returns are supported, it can report messages that could not be routed to any matching queue.
+- **Idempotency**: if the connection drops while waiting for a confirm, the publisher may be unsure whether the message reached the broker; retrying can produce duplicate messages. Consumers must deduplicate when redelivery is possible.
 
-### 8.3. Transaction không bao trùm `Declarables`
+### 8.3. Transactions do not wrap `Declarables`
 
-Một transaction message AMQP có ngữ nghĩa riêng ở channel và ứng dụng; nó **không** biến chuỗi `exchange.declare`, `queue.declare` và `queue.bind` thành một thao tác topology nguyên tử. Đừng nhầm giữa “nhóm resource trong một bean” và “một giao dịch quản trị được commit đồng thời”.
+An AMQP message transaction has its own semantics at the channel and application levels; it **does not** turn the sequence `exchange.declare`, `queue.declare`, and `queue.bind` into an atomic topology operation. Do not confuse "grouping resources in one bean" with "an administrative transaction committed together".
 
-## 9. Lỗi phổ biến và cách chẩn đoán
+## 9. Common Errors and How to Diagnose Them
 
-| Hiện tượng | Nguyên nhân thường gặp | Kiểm tra và xử lý |
+| Symptom | Common Cause | Check and Resolution |
 | --- | --- | --- |
-| Bean `Declarables` có nhưng broker không có queue | `@Configuration` chưa được scan; không có/bị tắt `RabbitAdmin`; chưa phát sinh connection; sai vhost hoặc quyền | Kiểm tra Spring bean registry, connection, RabbitAdmin auto declare và quyền configure |
-| `PRECONDITION_FAILED` (thường `406`) khi khai báo queue | Queue cùng tên đã tồn tại với durable, exclusive, auto-delete hoặc arguments khác | So sánh thuộc tính trên broker với code/policy; thực hiện migration có chủ đích thay vì retry vô hạn |
-| `NOT_FOUND` hoặc lỗi bind | Exchange/queue không tồn tại trong vhost được chọn, tên sai hoặc khai báo thiếu | Kiểm tra đúng vhost, tên resource, thứ tự tạo, quyền và binding thực tế |
-| Publish không có consumer nhận | Binding không khớp routing key; consumer trỏ queue khác; listener không chạy | Xem exchange bindings, queue depth, số consumers, returns và application logs |
-| Message lỗi không vào DLQ | Container requeue, thiếu DLX/DLQ binding, routing key khác hoặc policy không đúng | Quan sát reject/nack, `x-dead-letter-*`, retry, queue arguments/policies và DLX bindings |
-| Cả hai admin khai báo tài nguyên lên broker không mong muốn | Nhiều RabbitAdmin không được giới hạn phạm vi | Gán admin đích cho từng `Declarable`, kiểm tra explicit declarations only |
-| Nhiều instance startup cùng khai báo topology | Tài nguyên giống nhau nhìn chung được tái khai báo; khác arguments gây lỗi | Duy trì topology contract duy nhất, quản lý migration và startup rollout |
-| Listener không thể khởi động do queue missing | Auto declaration chưa thành công hoặc listener đang kiểm tra queue trước khi nó tồn tại | Kiểm tra RabbitAdmin và startup logs trước khi tăng số lần retry |
-| Sau reconnect xuất hiện lỗi cũ | Admin khai báo lại nhưng cấu hình không tương thích với broker | Sửa sai khác topology/quyền; reconnect không sửa được khai báo sai |
+| `Declarables` bean exists, yet broker has no queue | `@Configuration` not scanned; missing/disabled `RabbitAdmin`; no connection opened yet; wrong vhost or permissions | Check Spring bean registry, connection, RabbitAdmin auto-declare, and configure permissions |
+| `PRECONDITION_FAILED` (typically `406`) on queue declaration | Queue with same name already exists with different durable, exclusive, auto-delete, or arguments | Compare broker properties with code/policies; perform an intentional migration instead of infinite retries |
+| `NOT_FOUND` or bind error | Exchange/queue does not exist in selected vhost, wrong name, or missing declaration | Verify correct vhost, resource name, creation order, permissions, and actual bindings |
+| Published message has no consumer receiving it | Binding does not match routing key; consumer points to another queue; listener not running | Inspect exchange bindings, queue depth, consumer count, returns, and application logs |
+| Failed messages do not enter DLQ | Container requeues, missing DLX/DLQ binding, wrong routing key, or wrong policy | Observe reject/nack, `x-dead-letter-*`, retries, queue arguments/policies, and DLX bindings |
+| Both admins declare resources onto unintended brokers | Multiple RabbitAdmins are not scoped | Assign target admins per `Declarable`, check explicit declarations only |
+| Multiple instances declare topology at startup | Identical resources generally redeclare fine; differing arguments cause errors | Maintain a single topology contract, manage migrations and startup rollouts |
+| Listener fails to start due to missing queue | Auto-declaration has not succeeded yet or listener checks queue before it exists | Check RabbitAdmin and startup logs before increasing retry counts |
+| Same error reappears after reconnect | Admin redeclares, yet configuration is incompatible with broker | Fix topology/permission mismatch; reconnecting will not fix an invalid declaration |
 
-**Không dùng xóa queue trong production làm “cách sửa nhanh” cho `PRECONDITION_FAILED`.** Xóa queue có thể làm mất message, consumer hoặc trạng thái xử lý. Muốn đổi queue arguments hay kiểu resource đã tồn tại phải có kế hoạch migration (queue mới, chuyển producer/consumer, xử lý message tồn và rollback).
+**Do not use deleting a queue in production as a "quick fix" for `PRECONDITION_FAILED`.** Deleting a queue can cause loss of messages, consumers, or processing state. To change queue arguments or the type of an existing resource, you need a migration plan (new queue, switch producers/consumers, drain remaining messages, and rollback plan).
 
-### 9.1. Kiểm chứng qua Management UI hoặc CLI
+### 9.1. Verifying via Management UI or CLI
 
-Ở môi trường local/test, mở RabbitMQ Management UI và xác nhận:
+In a local/test environment, open the RabbitMQ Management UI and confirm:
 
-1. Có `orders.events` và `orders.dlx`, đều là direct exchange.
-2. Có `billing.orders` và `billing.orders.dlq`, thuộc tính durable đúng.
-3. `billing.orders` có dead-letter exchange/routing key hoặc policy tương đương.
-4. Binding từ `orders.events` đến `billing.orders` dùng `orders.created`.
-5. Binding từ `orders.dlx` đến `billing.orders.dlq` dùng `orders.failed`.
-6. Queue consumer đang có listener, và message chưa ack/ready phù hợp với thực tế.
+1. `orders.events` and `orders.dlx` exist and are both direct exchanges.
+2. `billing.orders` and `billing.orders.dlq` exist with the right durable property.
+3. `billing.orders` has dead-letter exchange/routing key or equivalent policy.
+4. Binding from `orders.events` to `billing.orders` uses `orders.created`.
+5. Binding from `orders.dlx` to `billing.orders.dlq` uses `orders.failed`.
+6. The consumer queue has an active listener, and unacked/ready message counts match reality.
 
-Nếu có quyền thao tác bằng RabbitMQ CLI:
+If you have permission to use the RabbitMQ CLI:
 
 ```bash
 rabbitmqctl -p / list_exchanges name type durable
@@ -522,15 +522,15 @@ rabbitmqctl -p / list_queues name durable arguments messages_ready messages_unac
 rabbitmqctl -p / list_bindings source_name destination_name routing_key
 ```
 
-Tùy phiên bản RabbitMQ, tên cột hoặc cú pháp tùy chọn có thể thay đổi; đối chiếu `rabbitmqctl help` trên broker thực tế. Ví dụ dùng vhost `/`; thay bằng vhost dự án nếu khác. Không cần quyền chỉnh sửa production chỉ để quan sát nếu tổ chức đã cung cấp quyền đọc phù hợp.
+Depending on the RabbitMQ version, column names or option syntax may vary; consult `rabbitmqctl help` on the actual broker. The example uses vhost `/`; substitute your project's vhost if different. You do not need production edit permissions merely to observe if your organization provides appropriate read permissions.
 
-## 10. Bài thực hành: mở rộng một nhóm resource
+## 10. Hands-On Lab: Extending a Resource Group
 
-Bắt đầu từ `OrdersTopology` ở mục 4 và thực hiện trên RabbitMQ local/test.
+Start from `OrdersTopology` in section 4 and run on a local/test RabbitMQ instance.
 
-### Phần A — Bổ sung một loại consumer thứ hai
+### Part A — Adding a second consumer type
 
-Yêu cầu: khi có `orders.created`, ngoài Billing còn có Inventory nhận message độc lập. Thay vì hai consumer cùng đọc **một queue** (cạnh tranh nhau lấy delivery), hãy tạo **queue riêng** và binding riêng:
+Requirement: when `orders.created` arrives, besides Billing, Inventory must receive the message independently. Instead of two consumers reading from **one queue** (competing for deliveries), create **a separate queue** and separate binding:
 
 ```java
 Queue inventoryQueue = QueueBuilder.durable("inventory.orders").build();
@@ -539,50 +539,50 @@ Binding inventoryBinding = BindingBuilder.bind(inventoryQueue)
         .to(ordersExchange)
         .with(CREATED_KEY);
 
-// Thêm inventoryQueue, inventoryBinding
-// vào new Declarables(...) của cùng nhóm topology.
+// Add inventoryQueue and inventoryBinding
+// to new Declarables(...) of the same topology group.
 ```
 
-Đây là đoạn mã đặt **bên trong** `orderDeclarables()` ở ví dụ trước, nơi biến `ordersExchange` có sẵn. Dùng queue riêng giúp mỗi nhóm consumer nhận một bản được định tuyến đến queue của mình khi exchange có binding phù hợp.
+This snippet goes **inside** `orderDeclarables()` from the previous example, where the `ordersExchange` variable is available. Using separate queues ensures each consumer group receives a copy routed to its own queue when the exchange has matching bindings.
 
-### Phần B — Quan sát DLQ theo đường đi thực tế
+### Part B — Observing the DLQ along the actual path
 
-Tạo một message thử nghiệm mà listener cố tình từ chối **không requeue** (chỉ trong môi trường lab). Xác nhận queue nguồn giảm, DLQ tăng; kiểm tra `x-death` hoặc metadata dead-letter theo broker/client khi cần điều tra lý do. Nếu message cứ quay lại queue nguồn, kiểm tra requeue/retry trước khi chỉnh `Declarables`.
+Create a test message that the listener intentionally rejects **without requeue** (only in a lab environment). Confirm the source queue decreases and the DLQ increases; inspect `x-death` or dead-letter metadata per broker/client when investigating the cause. If the message keeps returning to the source queue, check requeue/retry before editing `Declarables`.
 
-### Phần C — Thử tính tái khai báo
+### Part C — Testing redeclaration
 
-Khởi động lại ứng dụng khi broker vẫn còn topology. Đối chiếu broker không tạo bản sao vô tình chỉ vì bean được khởi tạo lại. Sau đó, ở môi trường test, thay một argument queue đang tồn tại để quan sát lỗi `PRECONDITION_FAILED` và rút ra bài học: **khai báo lại tài nguyên không phải migration schema**. Khôi phục trạng thái test sau thử nghiệm.
+Restart the application while the topology still exists on the broker. Verify the broker does not accidentally create duplicates just because beans are re-initialized. Next, in a test environment, alter an argument on an existing queue to observe `PRECONDITION_FAILED` and take away the lesson: **redeclaring resources is not schema migration**. Restore the test state after the experiment.
 
-### Phần D — Trả lời bằng sơ đồ
+### Part D — Answering with a diagram
 
-Vẽ tuyến message cho ba trường hợp:
+Draw the message path for three cases:
 
-- `orders.created` đến `billing.orders`.
-- `orders.created` đến `inventory.orders`.
-- Message từ `billing.orders` bị reject không requeue đến `billing.orders.dlq`.
+- `orders.created` to `billing.orders`.
+- `orders.created` to `inventory.orders`.
+- Message from `billing.orders` rejected without requeue to `billing.orders.dlq`.
 
-Đánh dấu exchange, queue, binding, routing key, điểm ack/nack và vị trí quan sát số message `ready/unacked`.
+Mark exchanges, queues, bindings, routing keys, ack/nack points, and where to observe `ready/unacked` message counts.
 
-## 11. Nguyên tắc thiết kế nên duy trì
+## 11. Design Principles to Maintain
 
-1. **Một nhóm `Declarables` cho một trách nhiệm rõ ràng**; giữ tên hằng nhất quán giữa publisher, binding và listener.
-2. **Phân biệt tập khai báo với hạ tầng thực tế**: `Declarables` là mô tả trong Spring; `RabbitAdmin` và broker quyết định quá trình khai báo có thành công hay không.
-3. **Khai báo đủ tuyến**: tạo queue thôi không thay cho exchange và binding; khai báo DLQ thôi không bảo đảm dead-letter hoạt động.
-4. **Coi topology là hợp đồng giữa các service**; cùng tên resource phải thống nhất loại/arguments, không thay tùy tiện trong rollout.
-5. **Cấu hình admin/vhost rõ ràng** khi có nhiều broker hoặc application sở hữu resource khác nhau.
-6. **Không kỳ vọng tính atomic** từ nhóm `Declarables`. Theo dõi lỗi tạo topology từng phần và dùng migration an toàn cho thay đổi không tương thích.
-7. **Giám sát cả hạ tầng lẫn xử lý message**: exchange/queue/binding có mặt, queue depth, consumer count, unacked, returns/confirms, retry/DLQ và lỗi nghiệp vụ.
-8. **Kiểm tra thực tế với broker** trong integration test; unit test chỉ kiểm tra bean `Declarables` chứa đúng object chưa chứng minh route/retry/ack đã chạy đúng.
+1. **One `Declarables` group for one clear responsibility**; keep name constants consistent across publisher, binding, and listener.
+2. **Distinguish declaration sets from actual infrastructure**: `Declarables` is a Spring description; `RabbitAdmin` and the broker determine whether declaration succeeds.
+3. **Declare the full route**: creating a queue alone does not replace exchanges and bindings; declaring a DLQ alone does not guarantee dead-lettering works.
+4. **Treat topology as a contract between services**; the same resource name must agree on type/arguments and must not be changed arbitrarily during rollouts.
+5. **Configure admin/vhost explicitly** when multiple brokers or applications own different resources.
+6. **Do not expect atomicity** from a `Declarables` group. Watch for partial topology creation errors and use safe migrations for incompatible changes.
+7. **Monitor both infrastructure and message processing**: presence of exchanges/queues/bindings, queue depth, consumer count, unacked count, returns/confirms, retry/DLQ, and business errors.
+8. **Verify against a real broker** in integration tests; unit tests that only check a `Declarables` bean contains the right objects do not prove routing/retry/ack work correctly.
 
-## 12. Câu hỏi tự đánh giá
+## 12. Self-Assessment Questions
 
-1. Tại sao `Declarables` không phải một loại exchange hoặc queue? Ai thực sự gửi lệnh `queue.declare` đến RabbitMQ?
-2. Nếu `@Bean Declarables` chứa hai queue và ba binding, bạn có thể chắc chắn các `Queue` đó tự động trở thành hai Spring bean độc lập để autowire hay không? Tại sao?
-3. Một `DirectExchange` đã tồn tại nhưng bị khai báo lại với cùng tên và khác kiểu exchange. Điều gì có thể xảy ra, và tại sao restart ứng dụng chưa chắc giải quyết được?
-4. Vì sao cần một queue riêng cho Billing và một queue riêng cho Inventory khi cả hai phải xử lý cùng sự kiện `orders.created`?
-5. Có `billing.orders.dlq` nhưng message lỗi vẫn không vào. Bạn sẽ kiểm tra những thứ nào trước khi thay cấu hình DLQ?
-6. Trong hệ thống có hai `RabbitAdmin` trỏ đến hai vhost, làm sao ngăn một admin khai báo nhầm tài nguyên của admin kia?
-7. `Declarables` đã tạo đủ resource, nhưng publisher vẫn không biết event nào đến broker. Cơ chế nào cần thêm, và cơ chế đó khác consumer ack ra sao?
-8. Việc dùng một bean `Declarables` cho cả exchange, queue và binding có giúp cập nhật topology thành một transaction atomic không? Hãy giải thích.
+1. Why is `Declarables` not an exchange or queue type? Who actually sends `queue.declare` commands to RabbitMQ?
+2. If `@Bean Declarables` contains two queues and three bindings, can you be sure those `Queue`s automatically become two independent Spring beans for autowiring? Why?
+3. A `DirectExchange` already exists but is redeclared with the same name and a different exchange type. What can happen, and why might restarting the application fail to solve it?
+4. Why do you need one queue for Billing and a separate queue for Inventory when both must process the same `orders.created` event?
+5. `billing.orders.dlq` exists, yet failed messages still do not arrive in it. What will you check before changing the DLQ configuration?
+6. In a system with two `RabbitAdmin`s pointing to two vhosts, how do you prevent one admin from accidentally declaring the other admin's resources?
+7. `Declarables` has created all resources, yet the publisher still does not know whether an event reached the broker. What mechanism is needed, and how does it differ from consumer ack?
+8. Does using one `Declarables` bean for exchanges, queues, and bindings turn topology updates into an atomic transaction? Explain.
 
-**Ghi nhớ:** `Declarables` tổ chức **tập tài nguyên RabbitMQ liên quan** trong Spring AMQP, còn `RabbitAdmin` thực thi khai báo trên broker. Cách nhóm theo feature giúp quản lý exchange, queue, binding và DLQ nhất quán; độ tin cậy của hệ thống vẫn phụ thuộc vào routing đúng, publisher confirms, acknowledgement, retry/dead-letter, idempotency, transaction phù hợp và quan sát vận hành.
+**Remember:** `Declarables` organizes **sets of related RabbitMQ resources** in Spring AMQP, while `RabbitAdmin` executes declarations on the broker. Grouping by feature helps manage exchanges, queues, bindings, and DLQs consistently; system reliability still depends on proper routing, publisher confirms, acknowledgements, retry/dead-lettering, idempotency, suitable transactions, and operational observability.

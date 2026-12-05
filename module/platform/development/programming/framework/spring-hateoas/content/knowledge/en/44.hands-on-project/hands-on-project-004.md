@@ -1,36 +1,36 @@
-# Thêm self link
+# Adding Self Links
 
-## Mục tiêu dự án
+## Project Goals
 
-Trong bài thực hành này, bạn sẽ xây một REST API nhỏ để đọc đơn hàng và thêm self link bằng Spring HATEOAS. Client nhận được một representation có dữ liệu đơn hàng cùng URI trỏ về chính tài nguyên đó. Với collection, API cũng công bố self link của collection và self link riêng cho từng item.
+In this hands-on exercise, you will build a small REST API to read orders and add self links using Spring HATEOAS. Clients receive a representation containing the order data along with the URI pointing back to that resource itself. For collections, the API also exposes the collection's self link and a separate self link for each item.
 
-Bạn sẽ thực hiện một luồng hoàn chỉnh: tạo endpoint, viết representation assembler, tạo links từ controller mapping, gọi API bằng HTTP client và kiểm thử response HAL bằng MockMvc.
+You will implement a complete flow: creating endpoints, writing a representation assembler, generating links from controller mappings, calling the API with an HTTP client, and testing HAL responses with MockMvc.
 
-Sau khi hoàn thành, bạn có thể:
+After completion, you will be able to:
 
-- Tạo self link cho một item bằng WebMvcLinkBuilder.
-- Dùng RepresentationModelAssembler để tách việc tạo representation khỏi controller.
-- Tạo self link cho collection.
-- Hiểu vì sao không nên hard-code URI trong assembler.
-- Kiểm thử self link ở cả item và collection.
-- Theo href được server trả về để điều hướng tới tài nguyên.
+- Build a self link for an item using WebMvcLinkBuilder.
+- Use RepresentationModelAssembler to separate representation creation from the controller.
+- Build a self link for a collection.
+- Understand why URIs should not be hardcoded in the assembler.
+- Test self links on both items and collections.
+- Follow server-returned hrefs to navigate to resources.
 
-## Bài toán
+## Problem Statement
 
-Một cửa hàng có API đọc đơn hàng. Client hiện phải tự ghép URI từ ID để biết địa chỉ của từng đơn. Nếu server đổi route hoặc thêm context path, client phải sửa cách tạo URI.
+A store has an API for reading orders. Currently, clients must assemble URIs from IDs to know each order's address. If the server changes a route or adds a context path, clients must update their URI construction logic.
 
-Hãy thay đổi API để mỗi response tự công bố địa chỉ của tài nguyên:
+Modify the API so that every response advertises the resource's address:
 
-- GET /api/orders/{id} trả về một đơn hàng có relation self.
-- GET /api/orders trả về collection có relation self.
-- Mỗi đơn hàng được nhúng trong collection cũng có relation self riêng.
-- Nếu ID không tồn tại, API trả về 404.
+- GET /api/orders/{id} returns an order with a self relation.
+- GET /api/orders returns a collection with a self relation.
+- Each order embedded in the collection also has its own self relation.
+- If the ID does not exist, the API returns 404.
 
-Client sẽ dùng href trong relation self làm nguồn URI để truy cập tài nguyên. Client không cần biết quy tắc ghép đường dẫn từ ID.
+Clients will use the href in the self relation as the source URI to access the resource. Clients do not need to know the rules for constructing paths from IDs.
 
-## Chuẩn bị dự án
+## Project Setup
 
-Tạo một ứng dụng Spring Boot dùng Java 17 trở lên và Spring MVC. Thêm các dependency sau; để Spring Boot dependency management chọn phiên bản tương thích:
+Create a Spring Boot application using Java 17 or higher and Spring MVC. Add the following dependencies; let Spring Boot dependency management select compatible versions:
 
 ~~~gradle
 dependencies {
@@ -41,9 +41,9 @@ dependencies {
 }
 ~~~
 
-Nếu dự án dùng Maven, thêm các starter tương đương vào pom.xml và dùng Spring Boot parent hoặc BOM để quản lý version. Không tự chọn version Spring HATEOAS tách rời khỏi Spring Boot release train.
+If the project uses Maven, add the equivalent starters to pom.xml and use the Spring Boot parent or BOM to manage versions. Do not pick a Spring HATEOAS version separately from the Spring Boot release train.
 
-Tạo package ví dụ:
+Create an example package:
 
 ~~~text
 com.example.orders
@@ -57,9 +57,9 @@ com.example.orders
   OrderControllerTest.java
 ~~~
 
-## Bước 1: Tạo domain model và dữ liệu mẫu
+## Step 1: Create the Domain Model and Sample Data
 
-Dự án dùng dữ liệu trong bộ nhớ để tập trung vào hypermedia. Tạo enum trạng thái:
+The project uses in-memory data to stay focused on hypermedia. Create the status enum:
 
 ~~~java
 package com.example.orders;
@@ -71,7 +71,7 @@ public enum OrderStatus {
 }
 ~~~
 
-Tạo domain record:
+Create the domain record:
 
 ~~~java
 package com.example.orders;
@@ -86,7 +86,7 @@ public record Order(
 }
 ~~~
 
-Tạo DTO dùng cho response:
+Create the DTO for responses:
 
 ~~~java
 package com.example.orders;
@@ -101,7 +101,7 @@ public record OrderResponse(
 }
 ~~~
 
-Service cung cấp hai thao tác đọc:
+The service provides two read operations:
 
 ~~~java
 package com.example.orders;
@@ -144,11 +144,11 @@ public class OrderService {
 }
 ~~~
 
-Ở ứng dụng thật, service có thể gọi repository hoặc query service. Điểm quan trọng của bài thực hành là assembler nhận Order đã được tải; assembler không tự truy vấn dữ liệu.
+In a real application, the service can call a repository or query service. The important point of this exercise is that the assembler receives an already-loaded Order; the assembler does not query data itself.
 
-## Bước 2: Tạo assembler có self link
+## Step 2: Create an Assembler with a Self Link
 
-Tạo OrderModelAssembler:
+Create OrderModelAssembler:
 
 ~~~java
 package com.example.orders;
@@ -181,18 +181,18 @@ public class OrderModelAssembler
 }
 ~~~
 
-Hãy đọc kỹ phần tạo link:
+Read the link-building part carefully:
 
-- methodOn(OrderController.class).findById(order.id()) mô tả method controller cần liên kết tới. Spring HATEOAS dùng proxy invocation để đọc mapping; controller method không được thực thi ở bước này.
-- linkTo(...) chuyển mapping thành URI dựa trên cấu hình MVC và request context.
-- withSelfRel() gắn relation chuẩn self cho link.
-- EntityModel.of(...) bọc DTO cùng link trong một representation model.
+- methodOn(OrderController.class).findById(order.id()) describes the controller method to link to. Spring HATEOAS uses proxy invocation to read the mapping; the controller method is not executed at this step.
+- linkTo(...) turns the mapping into a URI based on the MVC configuration and request context.
+- withSelfRel() attaches the standard self relation to the link.
+- EntityModel.of(...) wraps the DTO and the link into a representation model.
 
-Assembler chỉ chuyển Order thành OrderResponse và thêm link. URI không được ghép bằng chuỗi như "/api/orders/" + order.id(), vì cách đó buộc assembler biết route và dễ sai khi route hoặc context path đổi.
+The assembler only converts Order into OrderResponse and adds links. URIs are not constructed by concatenating strings like "/api/orders/" + order.id(), because that forces the assembler to know the route and breaks easily when routes or context paths change.
 
-## Bước 3: Tạo controller cho item và collection
+## Step 3: Create the Controller for Item and Collection
 
-Controller gọi service để lấy dữ liệu rồi giao assembler tạo item representation:
+The controller calls the service to retrieve data and delegates to the assembler to create item representations:
 
 ~~~java
 package com.example.orders;
@@ -251,14 +251,14 @@ public class OrderController {
 }
 ~~~
 
-Có hai cấp self link trong API:
+There are two levels of self links in the API:
 
-1. Item self link được tạo trong OrderModelAssembler.toModel(...). Nó trỏ tới GET /api/orders/{id}.
-2. Collection self link được thêm trong findAll(). Nó trỏ tới GET /api/orders.
+1. The item self link is created in OrderModelAssembler.toModel(...). It points to GET /api/orders/{id}.
+2. The collection self link is added in findAll(). It points to GET /api/orders.
 
-toCollectionModel(...) gọi assembler cho từng Order, do đó mỗi item trong collection có self link riêng. Link collection được thêm sau khi collection model được tạo.
+toCollectionModel(...) invokes the assembler for each Order, so every item in the collection gets its own self link. The collection link is added after the collection model is constructed.
 
-Tạo class khởi động ứng dụng:
+Create the application startup class:
 
 ~~~java
 package com.example.orders;
@@ -275,16 +275,16 @@ public class OrderApiApplication {
 }
 ~~~
 
-## Bước 4: Chạy API và quan sát response
+## Step 4: Run the API and Observe Responses
 
-Khởi động ứng dụng rồi gọi endpoint item:
+Start the application and call the item endpoint:
 
 ~~~bash
 curl -i -H "Accept: application/hal+json" \
   http://localhost:8080/api/orders/101
 ~~~
 
-Response có dạng:
+The response looks like:
 
 ~~~http
 HTTP/1.1 200
@@ -303,27 +303,27 @@ Content-Type: application/hal+json
 }
 ~~~
 
-Tiếp theo gọi collection:
+Next, call the collection:
 
 ~~~bash
 curl -i -H "Accept: application/hal+json" \
   http://localhost:8080/api/orders
 ~~~
 
-Collection có self link của chính collection. Mỗi item được nhúng cũng có self link riêng. Tên relation embedded được Spring HATEOAS suy ra từ kiểu dữ liệu; không nên hard-code tên relation embedded trong client nếu API có công bố relation khác.
+The collection has its own self link. Each embedded item also has its own self link. The embedded relation name is inferred by Spring HATEOAS from the data type; clients should not hardcode the embedded relation name if the API advertises another relation.
 
-Kiểm tra ID không tồn tại:
+Test a non-existent ID:
 
 ~~~bash
 curl -i -H "Accept: application/hal+json" \
   http://localhost:8080/api/orders/999
 ~~~
 
-Kết quả mong đợi là HTTP 404. Không trả một representation rỗng hoặc self link trỏ tới một đơn hàng không tồn tại.
+The expected result is HTTP 404. Do not return an empty representation or a self link pointing to a non-existent order.
 
-## Bước 5: Kiểm thử self link bằng MockMvc
+## Step 5: Test Self Links with MockMvc
 
-Tạo integration test dùng ứng dụng thật với dữ liệu trong bộ nhớ:
+Create an integration test using the real application with in-memory data:
 
 ~~~java
 package com.example.orders;
@@ -380,62 +380,62 @@ class OrderControllerTest {
 }
 ~~~
 
-Test xác minh relation self có mặt và href kết thúc bằng đường dẫn mong đợi. Không so sánh toàn bộ absolute URL vì hostname, port và context path có thể khác giữa máy phát triển, test và production.
+The tests verify that the self relation is present and its href ends with the expected path. Do not compare the entire absolute URL because hostname, port, and context path can differ across developer machines, test environments, and production.
 
-Nếu muốn kiểm tra self link của từng item trong collection, đọc body JSON và duyệt mảng embedded theo relation thực tế của response. Xác minh mỗi item có href riêng tương ứng với ID của nó.
+If you want to inspect the self link of each item in the collection, read the JSON body and iterate over the embedded array using the response's actual relation. Verify that each item has its own href matching its ID.
 
-## Bước 6: Thử điều hướng theo href
+## Step 6: Try Navigating via href
 
-Một client HATEOAS nên lấy URI từ response. Ví dụ, sau khi nhận response item:
+A HATEOAS client should obtain URIs from responses. For example, after receiving an item response:
 
-1. Đọc trường _links.self.href.
-2. Dùng href đó cho request tiếp theo khi cần tải lại tài nguyên.
-3. Không tự tạo lại URI từ ID và một route được viết cứng trong client.
+1. Read the `_links.self.href` field.
+2. Use that href for the next request when reloading the resource.
+3. Do not reconstruct the URI from the ID and a hardcoded route in the client.
 
-Với collection, client bắt đầu từ URI collection, đọc embedded items và theo self link của item cần mở. Khi API thay đổi route nhưng vẫn giữ relation self, client có thể tiếp tục hoạt động mà không cần biết cách ghép path mới.
+For collections, the client starts from the collection URI, reads embedded items, and follows the self link of the item to open. When the API changes its route while preserving the self relation, the client continues working without knowing how to assemble the new path.
 
-Hãy thử thay đổi mapping controller từ /api/orders sang /store/orders. Chạy lại test và quan sát href được tạo từ mapping mới. Client dùng link từ response vẫn có thể điều hướng theo URI mới.
+Try changing the controller mapping from /api/orders to /store/orders. Re-run the tests and observe that hrefs are generated from the new mapping. Clients using links from responses can still navigate via the new URIs.
 
-## Tiêu chí hoàn thành
+## Completion Criteria
 
-- [ ] Ứng dụng khởi động thành công với Spring MVC và Spring HATEOAS.
-- [ ] GET /api/orders/101 trả HTTP 200 và media type HAL JSON.
-- [ ] Item response có relation self.
-- [ ] Href self trỏ đúng endpoint item.
-- [ ] GET /api/orders trả collection có relation self.
-- [ ] Các item trong collection có self link riêng.
-- [ ] GET /api/orders/999 trả HTTP 404.
-- [ ] MockMvc test cho item, collection và not-found đều pass.
-- [ ] Assembler không hard-code URI và không truy vấn repository.
-- [ ] Client có thể lấy href từ response để điều hướng.
+- [ ] The application starts cleanly with Spring MVC and Spring HATEOAS.
+- [ ] GET /api/orders/101 returns HTTP 200 and the HAL JSON media type.
+- [ ] The item response contains a self relation.
+- [ ] The self href points to the item endpoint.
+- [ ] GET /api/orders returns a collection with a self relation.
+- [ ] Items in the collection have their own self links.
+- [ ] GET /api/orders/999 returns HTTP 404.
+- [ ] MockMvc tests for item, collection, and not-found all pass.
+- [ ] The assembler does not hardcode URIs and does not query repositories.
+- [ ] Clients can extract hrefs from responses to navigate.
 
-## Thử thách mở rộng
+## Extension Challenges
 
-Sau khi hoàn thành yêu cầu cơ bản, hãy tự mở rộng:
+After completing the basic requirements, try extending on your own:
 
-1. Thêm endpoint GET /api/orders/{id}/customer và relation customer cho item. Tạo URI bằng methodOn thay vì ghép chuỗi.
-2. Thêm pagination cho collection và xác minh self link giữ lại page, size cùng filter hiện tại.
-3. Đưa ứng dụng vào context path /shop rồi xác minh self link có context path đúng.
-4. Tạo một client test chỉ dùng relation self để tải item, không biết route cụ thể.
-5. Viết test xác minh khi mapping đổi, href trong response đổi theo mapping và các relation vẫn giữ nguyên.
+1. Add a GET /api/orders/{id}/customer endpoint and a customer relation to the item. Build the URI with methodOn rather than string concatenation.
+2. Add pagination to the collection and verify the self link preserves current page, size, and filters.
+3. Mount the application under the /shop context path and verify self links include the proper context path.
+4. Write a client test that uses only the self relation to load an item, without knowing the specific route.
+5. Write a test verifying that when mappings change, hrefs in responses update to match the mapping while relations remain intact.
 
-## Lỗi thường gặp
+## Common Mistakes
 
-- **Không thấy _links trong JSON:** kiểm tra request Accept là application/hal+json và ứng dụng đã thêm Spring HATEOAS starter.
-- **Self link sai path:** kiểm tra class-level và method-level RequestMapping; tạo URI từ methodOn để tránh route viết cứng.
-- **Collection có self link nhưng item không có:** bảo đảm assembler được dùng qua toCollectionModel(...) và toModel(...) thêm self link.
-- **Href có host hoặc port lạ:** kiểm tra forwarded headers, reverse proxy và cấu hình base URL trong môi trường triển khai.
-- **Endpoint item trả 200 cho ID không tồn tại:** service phải báo không tìm thấy và controller ánh xạ thành 404.
-- **Test phụ thuộc hostname:** dùng endsWith hoặc kiểm tra URI path thay vì so sánh toàn bộ absolute URL.
-- **Client tiếp tục ghép URI:** thay logic đó bằng cách đọc href từ relation self.
+- **Missing _links in JSON:** verify that the request Accept header is application/hal+json and the application includes the Spring HATEOAS starter.
+- **Wrong path in self link:** check class-level and method-level RequestMapping; build URIs from methodOn to avoid hardcoded routes.
+- **Collection has a self link but items do not:** ensure the assembler is used via toCollectionModel(...) and toModel(...) adds the self link.
+- **Href has an unexpected host or port:** check forwarded headers, reverse proxies, and base URL configuration in the deployment environment.
+- **Item endpoint returns 200 for a non-existent ID:** the service must signal not found and the controller must map it to 404.
+- **Tests depend on hostname:** use endsWith or check the URI path instead of comparing the full absolute URL.
+- **Clients still construct URIs:** replace that logic by reading href from the self relation.
 
-## Kết quả cần nộp
+## Deliverables
 
-Hoàn thành source code cho model, service, assembler, controller và integration test. Ghi lại hai response HAL của item và collection, kèm kết quả test cho trường hợp ID không tồn tại. Trong phần mô tả ngắn, giải thích nơi tạo self link của item, nơi tạo self link của collection và cách client theo href mà server công bố.
+Complete the source code for the model, service, assembler, controller, and integration tests. Capture the two HAL responses for the item and the collection, along with test results for the non-existent ID case. In a short write-up, explain where the item self link is created, where the collection self link is created, and how clients follow the href advertised by the server.
 
-Self link là điểm điều hướng cơ bản của một resource representation. Qua dự án nhỏ này, bạn đã để server công bố URI từ mapping thực tế, để assembler chịu trách nhiệm tạo item representation và để client sử dụng link thay vì tự đoán cấu trúc URL.
+The self link is the fundamental navigation point of a resource representation. Through this small project, you have let the server advertise URIs from actual mappings, delegated item representation assembly to the assembler, and enabled clients to use links instead of guessing URL structures.
 
-## Tài liệu tham khảo
+## References
 
 - Spring HATEOAS Reference Documentation, Building links in Spring MVC: https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.link-builder
 - Spring HATEOAS Reference Documentation, Representation models: https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.representation-models

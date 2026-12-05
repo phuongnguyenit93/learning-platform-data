@@ -1,50 +1,50 @@
-# Vai trò của `spring-security-test`, `spring-test` và bộ chạy kiểm thử
+# The Roles of `spring-security-test`, `spring-test`, and the Test Runner
 
-Khi kiểm thử Spring Security, một bài test HTTP thường cần **ba lớp công cụ phối hợp**: bộ chạy kiểm thử thực thi test; `spring-test` dựng môi trường Spring và mô phỏng lời gọi HTTP; `spring-security-test` tạo danh tính, quyền hạn và các điều kiện bảo mật để kiểm chứng quy tắc truy cập. Nếu thiếu hoặc lắp sai một lớp, bài test có thể chạy nhưng không đi qua cơ chế bảo vệ mà ứng dụng thực dùng.
+When testing Spring Security, an HTTP test typically requires **three cooperating tool layers**: the test runner executes the test; `spring-test` builds the Spring environment and simulates HTTP calls; `spring-security-test` creates identities, authorities, and security conditions to verify access rules. If one layer is missing or wired incorrectly, the test may run without going through the protection mechanisms that the real application uses.
 
-Nội dung này thuộc chương **Phụ thuộc và phiên bản** của **SPRING_SECURITY_TESTING**: kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên ứng dụng **Servlet** và **Reactive**, với `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext` và các tình huống JWT/OAuth2/OIDC giả lập.
+This content belongs to the **Dependencies and Versions** chapter of **SPRING_SECURITY_TESTING**: verifying authentication, authorization, and HTTP protection using `spring-security-test` on **Servlet** and **Reactive** applications, with `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, and simulated JWT/OAuth2/OIDC scenarios.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Giải thích ranh giới trách nhiệm của `spring-test`, `spring-security-test`, Spring Security ở ứng dụng và JUnit Jupiter.
-2. Chọn đúng phụ thuộc cho Spring Boot 3.x, Spring Boot 4.x hoặc dự án Spring không dùng Boot; hiểu vì sao không nên gán phiên bản tùy ý cho từng thư viện.
-3. Thiết lập bài test Servlet với `MockMvc`, bài test Reactive với `WebTestClient` và bảo đảm bộ lọc bảo mật thực sự được tham gia xử lý.
-4. Phân biệt test mô phỏng người dùng/JWT với test xác thực thông tin đăng nhập hoặc chữ ký token thực tế.
-5. Nhận diện lỗi cấu hình khiến bài test trả `200`, `401`, `403` hoặc `302` ngoài dự kiến.
+1. Explain the responsibility boundaries of `spring-test`, `spring-security-test`, application Spring Security, and JUnit Jupiter.
+2. Choose the right dependencies for Spring Boot 3.x, Spring Boot 4.x, or non-Boot Spring projects; understand why you should not assign arbitrary versions to individual libraries.
+3. Set up Servlet tests with `MockMvc` and Reactive tests with `WebTestClient`, ensuring the security filter chain actually participates in request processing.
+4. Distinguish tests that mock users/JWTs from tests that verify actual login credentials or token signatures.
+5. Identify configuration mistakes that cause tests to return unexpected `200`, `401`, `403`, or `302` responses.
 
-## 2. Bức tranh tổng thể: ai làm việc gì?
+## 2. The Big Picture: Who Does What?
 
 ```mermaid
 flowchart TD
     A[Gradle test / Maven test] --> B[JUnit Platform + Jupiter Engine]
     B --> C[JUnit: @Test, @BeforeEach, assertions]
     C --> D[Spring TestContext + SpringExtension]
-    D --> E[MockMvc hoặc WebTestClient]
+    D --> E[MockMvc or WebTestClient]
     F[spring-security-test: mock user / JWT / CSRF] --> E
-    E --> G[SecurityFilterChain hoặc SecurityWebFilterChain]
-    G --> H[Controller, service và method security]
+    E --> G[SecurityFilterChain or SecurityWebFilterChain]
+    G --> H[Controller, service, and method security]
     H --> I[HTTP response / exception]
     I --> C
 ```
 
-| Thành phần | Vai trò chính | Ví dụ điển hình | Không tự làm được |
+| Component | Primary Role | Typical Examples | Cannot Do on Its Own |
 |---|---|---|---|
-| `org.springframework:spring-test` | TestContext, tạo và tái sử dụng `ApplicationContext`, mock Servlet API, `MockMvc`, `WebTestClient`, các tiện ích test của Spring | `SpringExtension`, `@ContextConfiguration`, `MockMvc` | Không tự cung cấp `@WithMockUser`, `jwt()`, `csrf()` của Spring Security |
-| `org.springframework.security:spring-security-test` | Hỗ trợ kiểm thử riêng cho Spring Security: tạo `SecurityContext`, principal, authorities, CSRF và các request/response security matcher | `@WithMockUser`, `user()`, `jwt()`, `mockJwt()`, `authenticated()` | Không thay thế bộ lọc/security configuration của ứng dụng, không chạy test |
-| `spring-security-config` và `spring-security-web` (hoặc các module tương ứng) | Cấu hình và thực thi xác thực, phân quyền, bộ lọc Servlet/Reactive trong ứng dụng | `SecurityFilterChain`, `SecurityWebFilterChain`, `@EnableMethodSecurity` | Không cung cấp toàn bộ công cụ mock và chạy test |
-| JUnit Platform + Jupiter Engine | Phát hiện, lập lịch và thực thi test; gọi lifecycle, báo kết quả | `@Test`, `@BeforeEach`, `@ParameterizedTest` | Không dựng Spring context hay thêm danh tính bảo mật nếu không tích hợp Spring |
-| `spring-boot-starter-test` | Gom các phụ thuộc kiểm thử phổ biến theo phiên bản Boot quản lý | JUnit Jupiter, assertion libraries, mocking và hỗ trợ Boot test | Không nên mặc định coi nó đã cung cấp toàn bộ API của `spring-security-test` |
-| Mockito, AssertJ, Reactor Test (khi cần) | Mock cộng tác viên, diễn đạt điều kiện kiểm tra, kiểm thử chuỗi bất đồng bộ | `Mockito`, `assertThat`, `StepVerifier` | Không thay thế kiểm thử security filter chain thực tế |
+| `org.springframework:spring-test` | TestContext, creating and reusing `ApplicationContext`, Servlet API mocks, `MockMvc`, `WebTestClient`, Spring test utilities | `SpringExtension`, `@ContextConfiguration`, `MockMvc` | Does not itself provide Spring Security's `@WithMockUser`, `jwt()`, `csrf()` |
+| `org.springframework.security:spring-security-test` | Testing support specific to Spring Security: creating `SecurityContext`, principal, authorities, CSRF, and security request/response matchers | `@WithMockUser`, `user()`, `jwt()`, `mockJwt()`, `authenticated()` | Does not replace the application's filters/security configuration; does not run tests |
+| `spring-security-config` and `spring-security-web` (or corresponding modules) | Configuring and executing authentication, authorization, and Servlet/Reactive filters in the application | `SecurityFilterChain`, `SecurityWebFilterChain`, `@EnableMethodSecurity` | Does not provide all mocking and test-running tools |
+| JUnit Platform + Jupiter Engine | Discovering, scheduling, and executing tests; invoking lifecycle callbacks, reporting results | `@Test`, `@BeforeEach`, `@ParameterizedTest` | Does not build a Spring context or attach a security identity without Spring integration |
+| `spring-boot-starter-test` | Aggregates common testing dependencies managed by the Boot version | JUnit Jupiter, assertion libraries, mocking, and Boot test support | Should not be assumed to automatically include the full `spring-security-test` API |
+| Mockito, AssertJ, Reactor Test (when needed) | Mocking collaborators, expressing test assertions, testing asynchronous streams | `Mockito`, `assertThat`, `StepVerifier` | Does not replace testing the actual security filter chain |
 
-**Cách nhớ:** JUnit quyết định *khi nào test chạy*; `spring-test` cung cấp *môi trường và kênh gọi hệ thống*; `spring-security-test` cung cấp *dữ liệu và công cụ kiểm thử bảo mật*; Spring Security của ứng dụng quyết định *có cho phép request hay không*.
+**Rule of thumb:** JUnit decides *when the test runs*; `spring-test` provides *the environment and system invocation channel*; `spring-security-test` provides *security test data and tools*; the application's Spring Security decides *whether to allow the request or not*.
 
-## 3. `spring-test`: nền tảng kiểm thử Spring và HTTP
+## 3. `spring-test`: The Foundation for Spring and HTTP Testing
 
 ### 3.1. Spring TestContext Framework
 
-TestContext tổ chức vòng đời test dựa trên Spring: tải cấu hình, tạo `ApplicationContext`, tiêm bean vào lớp test, quản lý giao dịch cho test khi cấu hình phù hợp và **cache context** giữa các test có cấu hình tương thích. Với JUnit Jupiter, cầu nối là `SpringExtension`.
+TestContext manages the Spring-based test lifecycle: loading configuration, creating the `ApplicationContext`, injecting beans into the test class, managing test transactions when configured appropriately, and **caching contexts** across tests with compatible configurations. For JUnit Jupiter, the bridge is `SpringExtension`.
 
 ```java
 @ExtendWith(SpringExtension.class)
@@ -60,58 +60,58 @@ class ExampleSpringTest {
 }
 ```
 
-`@SpringBootTest`, `@WebMvcTest` và `@WebFluxTest` của Spring Boot đã tích hợp hỗ trợ Spring TestContext/JUnit Jupiter tương ứng; thông thường không cần viết thêm `@ExtendWith(SpringExtension.class)` cho chúng. Đây là **một kết nối giữa bộ chạy test và Spring context**, không phải cơ chế giả lập người dùng.
+Spring Boot's `@SpringBootTest`, `@WebMvcTest`, and `@WebFluxTest` already include the corresponding Spring TestContext/JUnit Jupiter support; normally you do not need to add `@ExtendWith(SpringExtension.class)` for them. This is **a connector between the test runner and the Spring context**, not a user-mocking mechanism.
 
-### 3.2. `MockMvc` cho Servlet / Spring MVC
+### 3.2. `MockMvc` for Servlet / Spring MVC
 
-`MockMvc` nằm trong `spring-test` và gửi request qua hạ tầng Spring MVC (gồm `DispatcherServlet`) **mà không cần khởi động HTTP server**. Nó có thể thực thi `Filter`, kiểm tra status, header, JSON body và handler. Để kiểm chứng security, `MockMvc` phải được lắp với **Spring Security filter chain**.
+`MockMvc` resides in `spring-test` and dispatches requests through the Spring MVC infrastructure (including `DispatcherServlet`) **without starting an HTTP server**. It can execute `Filter`s and assert statuses, headers, JSON bodies, and handlers. To verify security, `MockMvc` must be wired with the **Spring Security filter chain**.
 
-Ví dụ khi tự tạo `MockMvc` từ `WebApplicationContext`:
+Example when manually creating `MockMvc` from a `WebApplicationContext`:
 
 ```java
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.setup.MockMvcBuilders.webAppContextSetup;
 
-// context là WebApplicationContext đã có cấu hình Spring MVC và Security.
+// context is a WebApplicationContext with Spring MVC and Security configured.
 MockMvc mvc = webAppContextSetup(context)
         .apply(springSecurity())
         .build();
 ```
 
-`springSecurity()` ở đây là API **của `spring-security-test`**. Nó tích hợp `FilterChainProxy` và bộ xử lý bối cảnh bảo mật với `MockMvc`. Nếu chỉ gọi `MockMvcBuilders.standaloneSetup(controller).build()`, bạn **chưa tự động có** toàn bộ security filter chain và không thể dùng status của test đó để kết luận endpoint được bảo vệ.
+`springSecurity()` here is an API **from `spring-security-test`**. It integrates `FilterChainProxy` and the security context handler with `MockMvc`. If you only call `MockMvcBuilders.standaloneSetup(controller).build()`, you **do not automatically get** the full security filter chain and cannot use that test's status to conclude that the endpoint is protected.
 
-Trong Spring Boot, `@AutoConfigureMockMvc` hay `@WebMvcTest` có thể thiết lập `MockMvc` và các filter được phát hiện trong context; vẫn cần xác nhận `SecurityFilterChain` mong muốn thực sự được nạp. Các lát cắt test (slice) chỉ tải một phần cấu hình nên có thể khác một `@SpringBootTest` đầy đủ.
+In Spring Boot, `@AutoConfigureMockMvc` or `@WebMvcTest` can set up `MockMvc` and the filters detected in the context; you still need to verify that the intended `SecurityFilterChain` is actually loaded. Test slices only load part of the configuration and therefore may differ from a full `@SpringBootTest`.
 
-### 3.3. `WebTestClient` cho Reactive / Spring WebFlux
+### 3.3. `WebTestClient` for Reactive / Spring WebFlux
 
-`WebTestClient` cũng thuộc API kiểm thử Spring. Nó có thể gắn vào một controller, `ApplicationContext` hoặc kết nối HTTP đến server đang chạy. Với WebFlux, nó thực thi request qua chuỗi `WebFilter` dạng Reactive; nếu bài test cần kiểm chứng security, chuỗi `SecurityWebFilterChain` và cấu hình tích hợp security của client phải được áp dụng.
+`WebTestClient` also belongs to the Spring testing API. It can bind to a controller, an `ApplicationContext`, or connect via HTTP to a running server. With WebFlux, it executes requests through a chain of Reactive `WebFilter`s; if the test needs to verify security, the `SecurityWebFilterChain` and the client's security integration configuration must be applied.
 
 ```java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.springSecurity;
 
-// context là ApplicationContext của ứng dụng WebFlux đã có Spring Security.
+// context is the ApplicationContext of a WebFlux application with Spring Security.
 WebTestClient client = WebTestClient.bindToApplicationContext(context)
         .apply(springSecurity())
         .configureClient()
         .build();
 ```
 
-Khi dùng Spring Boot WebFlux với `@SpringBootTest` và `@AutoConfigureWebTestClient`, Boot có thể dựng sẵn client tương ứng. `WebTestClient` không chỉ dành cho Reactive: nó cũng có thể thử ứng dụng Spring MVC qua adapter hoặc gửi HTTP thực đến một server. Vì vậy, hãy phân biệt **kiểu client dùng trong test** với **Servlet/Reactive stack của ứng dụng đang được kiểm chứng**.
+When using Spring Boot WebFlux with `@SpringBootTest` and `@AutoConfigureWebTestClient`, Boot can pre-configure the corresponding client. `WebTestClient` is not only for Reactive: it can also test a Spring MVC application via an adapter or send real HTTP requests to a server. Therefore, distinguish between **the client type used in the test** and **the Servlet/Reactive stack of the application under test**.
 
-## 4. `spring-security-test`: tạo tình huống bảo mật có kiểm soát
+## 4. `spring-security-test`: Creating Controlled Security Scenarios
 
-Thư viện này cung cấp tiện ích để tập trung kiểm tra **chính sách** thay vì phải gọi login server, dựng session hoặc tạo chữ ký JWT cho mọi test.
+This library provides utilities to focus on testing **policies** without needing to call a login server, build a session, or sign a JWT for every test.
 
-| Nhu cầu test | Công cụ tiêu biểu | Ý nghĩa |
+| Testing Need | Typical Tools | Meaning |
 |---|---|---|
-| Chạy một test method với người dùng giả lập | `@WithMockUser`, `@WithAnonymousUser`, `@WithUserDetails`, `@WithSecurityContext` | Chuẩn bị `SecurityContext` qua cơ chế tích hợp Spring TestContext |
-| Tạo người dùng trên từng request Servlet | `SecurityMockMvcRequestPostProcessors.user()` | Tạo principal và authorities cho request `MockMvc` |
-| Gắn CSRF cho request Servlet | `csrf()`, `csrf().useInvalidToken()` | Kiểm tra bộ lọc chống CSRF với token hợp lệ/không hợp lệ |
-| Mô phỏng Bearer authentication | Servlet `jwt()`, `opaqueToken()`; Reactive `mockJwt()`, `mockOpaqueToken()` | Tạo authentication tương ứng để kiểm tra phân quyền |
-| Mô phỏng OAuth2 Login/OIDC Login | Servlet `oauth2Login()`, `oidcLogin()`; Reactive `mockOAuth2Login()`, `mockOidcLogin()` | Kiểm tra ứng dụng khi một principal OAuth2/OIDC đã được xác thực |
-| Xác minh kết quả bảo mật trong `MockMvc` | `authenticated()`, `unauthenticated()` | Kiểm tra trạng thái xác thực, khi có tích hợp SecurityContext đúng cách |
+| Run a test method with a mocked user | `@WithMockUser`, `@WithAnonymousUser`, `@WithUserDetails`, `@WithSecurityContext` | Prepares `SecurityContext` via the Spring TestContext integration mechanism |
+| Create a user per Servlet request | `SecurityMockMvcRequestPostProcessors.user()` | Creates a principal and authorities for a `MockMvc` request |
+| Attach CSRF to a Servlet request | `csrf()`, `csrf().useInvalidToken()` | Tests the CSRF protection filter with a valid/invalid token |
+| Simulate Bearer authentication | Servlet `jwt()`, `opaqueToken()`; Reactive `mockJwt()`, `mockOpaqueToken()` | Creates the corresponding authentication to test authorization |
+| Simulate OAuth2 Login/OIDC Login | Servlet `oauth2Login()`, `oidcLogin()`; Reactive `mockOAuth2Login()`, `mockOidcLogin()` | Tests the application when an OAuth2/OIDC principal is already authenticated |
+| Verify security results in `MockMvc` | `authenticated()`, `unauthenticated()` | Checks authentication state when SecurityContext is properly integrated |
 
-### 4.1. `@WithMockUser` và `SecurityContext`
+### 4.1. `@WithMockUser` and `SecurityContext`
 
 ```java
 @Test
@@ -122,13 +122,13 @@ void adminCanReadReports() throws Exception {
 }
 ```
 
-Khi Spring TestContext được kết nối, `@WithMockUser` chuẩn bị một `Authentication` có trạng thái xác thực và đưa vào `SecurityContext` để code đang được test nhìn thấy. Mặc định, `@WithMockUser` dùng username `user` và role `USER`. `roles = "ADMIN"` sinh authority `ROLE_ADMIN`; còn `authorities = "SCOPE_reports.read"` sử dụng **đúng** authority đã viết, không thêm tiền tố.
+When Spring TestContext is connected, `@WithMockUser` prepares an authenticated `Authentication` and places it into `SecurityContext` so the code under test sees it. By default, `@WithMockUser` uses username `user` and role `USER`. `roles = "ADMIN"` generates the `ROLE_ADMIN` authority; whereas `authorities = "SCOPE_reports.read"` uses **the exact** authority written, without adding a prefix.
 
-Đừng nhầm `@WithMockUser` với kiểm chứng password: annotation này **không** gọi login endpoint, `PasswordEncoder`, identity provider hoặc cơ chế xác minh mật khẩu. Trong các tình huống cần principal có dữ liệu lấy từ ứng dụng, `@WithUserDetails` dùng bean `UserDetailsService`; khi cần danh tính đặc thù, có thể viết `@WithSecurityContext` riêng.
+Do not confuse `@WithMockUser` with password verification: this annotation **does not** call a login endpoint, `PasswordEncoder`, identity provider, or password verification mechanism. In scenarios needing a principal populated from application data, `@WithUserDetails` uses a `UserDetailsService` bean; when a custom identity is needed, you can write your own `@WithSecurityContext`.
 
-### 4.2. Tạo security context theo từng request với `MockMvc`
+### 4.2. Creating Per-Request Security Context with `MockMvc`
 
-Giả sử endpoint `GET /api/reports` yêu cầu `ROLE_ADMIN` và API phản hồi `401` cho người chưa đăng nhập bằng cấu hình HTTP Basic/Bearer:
+Suppose the `GET /api/reports` endpoint requires `ROLE_ADMIN` and the API responds with `401` for unauthenticated users using an HTTP Basic/Bearer configuration:
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -138,21 +138,21 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Test
 void accessMatrix() throws Exception {
     mvc.perform(get("/api/reports"))
-       .andExpect(status().isUnauthorized()); // Không có danh tính
+       .andExpect(status().isUnauthorized()); // No identity
 
     mvc.perform(get("/api/reports").with(user("an").roles("USER")))
-       .andExpect(status().isForbidden());    // Đăng nhập nhưng thiếu quyền
+       .andExpect(status().isForbidden());    // Logged in but lacking permission
 
     mvc.perform(get("/api/reports").with(user("binh").roles("ADMIN")))
-       .andExpect(status().isOk());           // Đủ quyền
+       .andExpect(status().isOk());           // Sufficient permission
 }
 ```
 
-Các kết quả trong ví dụ phụ thuộc **cấu hình cụ thể** của ứng dụng; nếu ứng dụng bật form login, request ẩn danh có thể bị chuyển hướng `302` sang trang đăng nhập. Vì thế, không nên mặc định mọi endpoint ẩn danh luôn trả `401`.
+The results in the example depend on the **specific configuration** of the application; if the application enables form login, an anonymous request may be redirected `302` to the login page. Therefore, do not assume every anonymous endpoint always returns `401`.
 
-### 4.3. CSRF và JWT không phải cùng một vấn đề
+### 4.3. CSRF and JWT Are Not the Same Problem
 
-Với endpoint `POST /api/reports` dùng xác thực dựa trên cookie/session và **CSRF đang bật**, `spring-security-test` có thể gửi token hợp lệ hoặc không hợp lệ:
+For a `POST /api/reports` endpoint using cookie/session-based authentication with **CSRF enabled**, `spring-security-test` can send a valid or invalid token:
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -169,9 +169,9 @@ void csrfPolicy() throws Exception {
 }
 ```
 
-`status().isCreated()` giả định controller trả `201 Created` khi thành công. Test này chứng minh filter xử lý CSRF theo cấu hình hiện có; nó **không** chứng minh ứng dụng frontend biết lấy và gửi token đúng quy trình. Với API stateless dùng Bearer token, chính sách CSRF có thể khác và phải kiểm tra theo mô hình đe dọa của ứng dụng.
+`status().isCreated()` assumes the controller returns `201 Created` on success. This test proves the filter processes CSRF according to the current configuration; it **does not** prove the frontend application knows how to obtain and send the token properly. For stateless APIs using Bearer tokens, the CSRF policy may differ and must be tested according to the application's threat model.
 
-Khi endpoint Resource Server dùng scope trong JWT, ta có thể mô phỏng danh tính JWT:
+When a Resource Server endpoint uses a scope in a JWT, we can mock the JWT identity:
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -186,11 +186,11 @@ void reportScopeCanExport() throws Exception {
 }
 ```
 
-Giả định endpoint `/api/export` yêu cầu `SCOPE_reports.read`. `jwt()` chèn authentication phù hợp vào luồng test; nó **không** thử xác thực chữ ký JWT, khóa JWK, `issuer`, `audience` hoặc phản hồi của hệ thống cấp token. Muốn kiểm chứng đường đi thực của Bearer token, gửi header `Authorization` và cấu hình JWT decoder (hoặc mock một decoder có chủ đích); với E2E, tích hợp identity provider/test issuer phù hợp.
+Assuming the `/api/export` endpoint requires `SCOPE_reports.read`. `jwt()` injects the appropriate authentication into the test flow; it **does not** test JWT signature verification, JWK keys, `issuer`, `audience`, or responses from the token-issuing system. To verify the real Bearer token path, send an `Authorization` header and configure a JWT decoder (or intentionally mock a decoder); for E2E, integrate an appropriate identity provider/test issuer.
 
-### 4.4. Bài test Reactive với `mockUser()` hoặc `mockJwt()`
+### 4.4. Reactive Tests with `mockUser()` or `mockJwt()`
 
-Trong Spring WebFlux, security context gắn với **Reactor Context**, không nên giả định `ThreadLocal SecurityContextHolder` có cách truyền giống Servlet. Các mutator của `spring-security-test` cung cấp một `SecurityContext` tương ứng cho luồng request:
+In Spring WebFlux, the security context is attached to the **Reactor Context**; do not assume `ThreadLocal SecurityContextHolder` propagates the same way as in Servlet. Mutators from `spring-security-test` supply an appropriate `SecurityContext` for the request flow:
 
 ```java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockUser;
@@ -214,21 +214,21 @@ void scopeCanReadReactiveExport() {
 }
 ```
 
-Ví dụ giả định `client` đã liên kết với Spring Security thông qua `.apply(springSecurity())` hoặc cấu hình Boot tương đương. Với luồng `Mono`/`Flux` cần xác minh kết quả xử lý bất đồng bộ ngoài HTTP, có thể dùng `reactor-test` và `StepVerifier`; đó là công cụ cho luồng Reactive, không phải thư viện giả lập xác thực.
+The example assumes `client` is already bound to Spring Security via `.apply(springSecurity())` or an equivalent Boot configuration. For `Mono`/`Flux` streams needing verification of asynchronous processing results outside HTTP, `reactor-test` and `StepVerifier` can be used; those are tools for Reactive streams, not an authentication mocking library.
 
-## 5. Bộ chạy kiểm thử: JUnit, Maven/Gradle và SpringExtension
+## 5. Test Runners: JUnit, Maven/Gradle, and SpringExtension
 
-Một bài test Spring Security thường có chuỗi thực thi như sau:
+A Spring Security test typically follows this execution chain:
 
-1. **Maven Surefire** (`mvn test`) hoặc **Gradle Test task** (`gradle test`) khởi động quy trình test.
-2. **JUnit Platform** tìm test và ủy quyền cho **Jupiter TestEngine** chạy các test viết bằng JUnit Jupiter.
-3. **JUnit Jupiter** gọi `@BeforeEach`, `@Test`, `@AfterEach`, các điều kiện và assertions. Nó hỗ trợ mở rộng qua `@ExtendWith`.
-4. **`SpringExtension`** nối JUnit với Spring TestContext: tạo hoặc tái sử dụng context, tiêm bean và gọi các `TestExecutionListener`.
-5. Cơ chế kiểm thử Spring Security nhận các annotation như `@WithMockUser` và chuẩn bị bối cảnh bảo mật; request đi qua `MockMvc`/`WebTestClient` để tạo kết quả thực của security chain.
+1. **Maven Surefire** (`mvn test`) or the **Gradle Test task** (`gradle test`) starts the test process.
+2. **JUnit Platform** discovers tests and delegates to the **Jupiter TestEngine** to run tests written with JUnit Jupiter.
+3. **JUnit Jupiter** invokes `@BeforeEach`, `@Test`, `@AfterEach`, conditions, and assertions. It supports extensions via `@ExtendWith`.
+4. **`SpringExtension`** connects JUnit to Spring TestContext: creating or reusing contexts, injecting beans, and invoking `TestExecutionListener`s.
+5. Spring Security test support picks up annotations such as `@WithMockUser` and prepares the security context; requests travel through `MockMvc`/`WebTestClient` to produce the actual result of the security chain.
 
-Đối với JUnit Jupiter, dùng `org.junit.jupiter.api.Test` và `@ExtendWith(SpringExtension.class)` khi cần tích hợp Spring theo cách thủ công. Cú pháp cũ `@RunWith(SpringRunner.class)` thuộc **JUnit 4**; không trộn hai cơ chế nếu chưa có nhu cầu chạy test cũ qua Vintage Engine. Trong dự án Spring Boot, các annotation test của Boot đã mang tích hợp cần thiết với SpringExtension.
+For JUnit Jupiter, use `org.junit.jupiter.api.Test` and `@ExtendWith(SpringExtension.class)` when manual Spring integration is needed. The older syntax `@RunWith(SpringRunner.class)` belongs to **JUnit 4**; do not mix both mechanisms unless there is a need to run legacy tests through the Vintage Engine. In Spring Boot projects, Boot's test annotations already include the necessary integration with `SpringExtension`.
 
-Với Gradle, cấu hình điển hình của JUnit Platform:
+With Gradle, a typical JUnit Platform configuration is:
 
 ```groovy
 tasks.named('test') {
@@ -236,13 +236,13 @@ tasks.named('test') {
 }
 ```
 
-Nếu chạy bằng Maven, cần plugin Surefire đủ mới để hỗ trợ JUnit Platform; dùng phiên bản do Spring Boot parent/BOM cùng cấu hình plugin quản lý nếu dự án theo Boot. **JUnit là bộ chạy và API kiểm thử; Mockito là thư viện tạo mock đối tượng**, không nên coi Mockito thay thế JUnit hoặc security test infrastructure.
+If running with Maven, the Surefire plugin must be recent enough to support JUnit Platform; use the version managed by the Spring Boot parent/BOM along with the plugin configuration if the project follows Boot. **JUnit is the test runner and testing API; Mockito is an object mocking library**—Mockito should not be treated as a replacement for JUnit or the security test infrastructure.
 
-## 6. Khai báo phụ thuộc và quản lý phiên bản
+## 6. Dependency Declarations and Version Management
 
-### 6.1. Dự án Spring Boot 3.x (Spring Framework 6.x, Spring Security 6.x)
+### 6.1. Spring Boot 3.x Projects (Spring Framework 6.x, Spring Security 6.x)
 
-Trong ứng dụng Spring MVC dùng Gradle Groovy DSL:
+In a Spring MVC application using Gradle Groovy DSL:
 
 ```groovy
 dependencies {
@@ -254,9 +254,9 @@ dependencies {
 }
 ```
 
-`spring-boot-starter-test` đưa vào hạ tầng test phổ biến (gồm hỗ trợ Spring Test, JUnit, Mockito/AssertJ theo phiên bản Boot); `spring-security-test` được khai báo riêng để có các helper bảo mật. Nếu ứng dụng sử dụng WebFlux, thay `spring-boot-starter-web` bằng `spring-boot-starter-webflux` và kiểm thử bằng `WebTestClient`. Khi dùng các loại JWT/OAuth2/OIDC, ứng dụng cần các module Security OAuth2 phù hợp với chức năng thực tế, ví dụ Resource Server và JOSE khi cần xử lý JWT.
+`spring-boot-starter-test` brings in common testing infrastructure (including Spring Test support, JUnit, and Mockito/AssertJ per the Boot version); `spring-security-test` is declared separately to provide security helpers. If the application uses WebFlux, replace `spring-boot-starter-web` with `spring-boot-starter-webflux` and test with `WebTestClient`. When using JWT/OAuth2/OIDC types, the application needs the Security OAuth2 modules matching the actual functionality, such as Resource Server and JOSE when JWT processing is required.
 
-Tương đương Maven, phần phụ thuộc test cốt lõi là:
+The Maven equivalent for the core test dependencies is:
 
 ```xml
 <dependency>
@@ -271,9 +271,9 @@ Tương đương Maven, phần phụ thuộc test cốt lõi là:
 </dependency>
 ```
 
-### 6.2. Dự án Spring Boot 4.x (Spring Framework 7.x, Spring Security 7.x)
+### 6.2. Spring Boot 4.x Projects (Spring Framework 7.x, Spring Security 7.x)
 
-Spring Boot 4 phân tách các **test starter theo công nghệ** rõ hơn. Với ứng dụng Spring MVC, cách khai báo minh họa trong Gradle Kotlin DSL là:
+Spring Boot 4 separates **technology-specific test starters** more clearly. For a Spring MVC application, an illustrative declaration in Gradle Kotlin DSL is:
 
 ```kotlin
 dependencies {
@@ -290,11 +290,11 @@ tasks.test {
 }
 ```
 
-Với WebFlux, chọn `spring-boot-starter-webflux` và `spring-boot-starter-webflux-test` thay cho các starter Web MVC ở trên. **`spring-boot-starter-security-test` là starter của Boot 4.x**, cung cấp hạ tầng kiểm thử Security phù hợp với hệ sinh thái Boot; thư viện lõi của Spring Security vẫn là `org.springframework.security:spring-security-test`. Khi chuyển từ Boot 3.x lên 4.x, cần kiểm tra lại các package của annotation auto-configuration test vì có các thay đổi tổ chức module (ví dụ vị trí `@WebMvcTest` và `@AutoConfigureWebTestClient`). Không sao chép import của Boot 3.x vào Boot 4.x mà không kiểm tra.
+With WebFlux, choose `spring-boot-starter-webflux` and `spring-boot-starter-webflux-test` instead of the Web MVC starters above. **`spring-boot-starter-security-test` is the Boot 4.x starter**, providing Security testing infrastructure suited to the Boot ecosystem; the core Spring Security library remains `org.springframework.security:spring-security-test`. When upgrading from Boot 3.x to 4.x, recheck the packages of test auto-configuration annotations because of module organization changes (for example, the locations of `@WebMvcTest` and `@AutoConfigureWebTestClient`). Do not copy Boot 3.x imports into Boot 4.x without verifying.
 
-### 6.3. Dự án Spring Framework không dùng Boot
+### 6.3. Non-Boot Spring Framework Projects
 
-Khi không có các starter, bạn thường phải chủ động thêm những nhóm phụ thuộc tương ứng:
+Without starters, you generally must explicitly add the corresponding dependency groups:
 
 ```kotlin
 dependencies {
@@ -305,89 +305,89 @@ dependencies {
 }
 ```
 
-Đoạn trên chỉ minh họa **những phụ thuộc test**, giả định ứng dụng đã có các module `spring-context`, `spring-webmvc` hoặc `spring-webflux` và Spring Security runtime cần thiết. Một dự án thực tế còn cần áp dụng dependency management/BOM phù hợp để giải quyết **phiên bản**; không thể dán nguyên đoạn và coi là một build độc lập. Các test dùng `WebTestClient` phải có các thư viện web/reactive cần thiết trên classpath.
+The snippet above only illustrates **the test dependencies**, assuming the application already has the required `spring-context`, `spring-webmvc` or `spring-webflux`, and Spring Security runtime modules. A real project also needs an appropriate dependency management/BOM to resolve **versions**; you cannot paste the snippet as-is and treat it as a standalone build. Tests using `WebTestClient` must have the necessary web/reactive libraries on the classpath.
 
-### 6.4. Quy tắc căn chỉnh phiên bản
+### 6.4. Version Alignment Rules
 
-| Nhóm phiên bản ứng dụng | Hệ sinh thái tương ứng | Cách chọn test dependencies |
+| Application Version Line | Corresponding Ecosystem | How to Choose Test Dependencies |
 |---|---|---|
-| Spring Boot **3.x** | Spring Framework 6.x, Spring Security 6.x | `spring-boot-starter-test` + `spring-security-test`, dùng phiên bản do Boot quản lý |
-| Spring Boot **4.x** | Spring Framework 7.x, Spring Security 7.x | `spring-boot-starter-test`, starter test theo stack và `spring-boot-starter-security-test` |
-| Spring Framework **không dùng Boot** | Framework và Security phải thuộc các dòng tương thích | Dùng BOM/dependency constraints có chủ đích; tự chọn `spring-test`, `spring-security-test`, JUnit, plugin build |
+| Spring Boot **3.x** | Spring Framework 6.x, Spring Security 6.x | `spring-boot-starter-test` + `spring-security-test`, using versions managed by Boot |
+| Spring Boot **4.x** | Spring Framework 7.x, Spring Security 7.x | `spring-boot-starter-test`, stack-specific test starter, and `spring-boot-starter-security-test` |
+| Spring Framework **without Boot** | Framework and Security must belong to compatible lines | Intentionally use BOM/dependency constraints; manually choose `spring-test`, `spring-security-test`, JUnit, and build plugins |
 
-**Nguyên tắc:** chọn **một dòng Spring Boot được hỗ trợ**, để dependency management của dòng đó quyết định phiên bản `spring-test`, `spring-security-test` và các thư viện liên quan. Không nên tự ghép `spring-security-test` 7.x vào ứng dụng Security 6.x, hoặc ép `spring-test` 7.x chạy với Framework 6.x. Trong mọi dòng, đặt các thư viện dùng riêng cho test ở `testImplementation`/`<scope>test</scope>`; không đưa chúng vào artifact triển khai production nếu không có lý do đặc biệt.
+**Principle:** choose **one supported Spring Boot line**, letting its dependency management determine the versions of `spring-test`, `spring-security-test`, and related libraries. Do not manually pair `spring-security-test` 7.x with a Security 6.x application, or force `spring-test` 7.x to run with Framework 6.x. Across all lines, place test-only libraries in `testImplementation`/`<scope>test</scope>`; do not include them in production deployment artifacts without a specific reason.
 
-Lệnh kiểm tra cây phụ thuộc khi nghi ngờ có nhiều phiên bản:
+Commands to inspect the dependency tree when multiple versions are suspected:
 
 ```bash
-# Gradle: xem version được chọn trong cấu hình testRuntimeClasspath
+# Gradle: inspect the resolved version in the testRuntimeClasspath configuration
 ./gradlew dependencyInsight --dependency spring-security-test --configuration testRuntimeClasspath
 ./gradlew dependencyInsight --dependency spring-test --configuration testRuntimeClasspath
 
-# Maven: xem dependency tree của project
+# Maven: inspect the project's dependency tree
 ./mvnw dependency:tree
 ```
 
-Đầu ra sẽ chỉ ra dependency trực tiếp, dependency bắc cầu và phiên bản cuối cùng được giải quyết. Đây là cách đáng tin cậy hơn việc suy đoán rằng một starter chắc chắn đã chứa mọi API cần thiết.
+The output shows direct dependencies, transitive dependencies, and the final resolved version. This is more reliable than guessing that a starter definitely contains every required API.
 
-## 7. Chọn cấp độ kiểm thử và bộ công cụ
+## 7. Choosing the Test Level and Toolset
 
-| Mục tiêu | Kiểu test đề xuất | Phụ thuộc/công cụ trọng tâm | Điều gì được kiểm tra? |
+| Goal | Recommended Test Type | Key Dependencies/Tools | What Is Verified? |
 |---|---|---|---|
-| Hàm xử lý dữ liệu không cần Spring | Unit test thuần | JUnit + AssertJ/Mockito | Logic Java; không khẳng định filter/security context hoạt động |
-| Quy tắc method security | Spring test với bean được proxy | Spring TestContext + `spring-security-test`, `@EnableMethodSecurity` trong cấu hình cần thiết | `@PreAuthorize`/`@PostAuthorize` và quyền trên method đang được Spring quản lý |
-| HTTP Servlet / MVC | `@WebMvcTest` hoặc `@SpringBootTest` + `MockMvc` | `spring-test` + `spring-security-test` + security filter chain | HTTP status, CSRF, quyền truy cập qua Servlet filters |
-| HTTP Reactive / WebFlux | `@WebFluxTest` hoặc `@SpringBootTest` + `WebTestClient` | `spring-test` + `spring-security-test` + reactive security chain | Reactive request, authorities và xử lý HTTP trên WebFilter |
-| Login, JWT decoder, OAuth2/OIDC flow hoặc tích hợp toàn hệ thống | Integration/E2E trên HTTP server thật và các thành phần cần thiết | Test framework + runtime security + test server/identity provider phù hợp | Giao thức xác thực, cookie/header, token validation và hành vi ở ranh giới hệ thống |
+| Data processing function not needing Spring | Pure unit test | JUnit + AssertJ/Mockito | Java logic; does not assert that filters/security context work |
+| Method security rules | Spring test with proxied beans | Spring TestContext + `spring-security-test`, `@EnableMethodSecurity` in required config | `@PreAuthorize`/`@PostAuthorize` and permissions on Spring-managed methods |
+| HTTP Servlet / MVC | `@WebMvcTest` or `@SpringBootTest` + `MockMvc` | `spring-test` + `spring-security-test` + security filter chain | HTTP status, CSRF, access permissions through Servlet filters |
+| HTTP Reactive / WebFlux | `@WebFluxTest` or `@SpringBootTest` + `WebTestClient` | `spring-test` + `spring-security-test` + reactive security chain | Reactive requests, authorities, and HTTP handling on WebFilters |
+| Login, JWT decoder, OAuth2/OIDC flow, or full-system integration | Integration/E2E on a real HTTP server and required components | Test framework + runtime security + appropriate test server/identity provider | Authentication protocol, cookies/headers, token validation, and behavior at system boundaries |
 
-`@WebMvcTest` và `@WebFluxTest` thường nhanh hơn vì chỉ tải phần web cần thiết, nhưng có thể cần `@Import` cấu hình security riêng nếu slice chưa nạp đủ. `@SpringBootTest` tải nhiều bean hơn và phù hợp khi muốn kiểm chứng cấu hình gần thực tế; `webEnvironment = RANDOM_PORT` mới chạy server thật, còn chế độ mock mặc định không tự mở cổng HTTP.
+`@WebMvcTest` and `@WebFluxTest` are usually faster because they only load the required web slice, though they may need `@Import` for separate security configuration if the slice does not load enough. `@SpringBootTest` loads more beans and is suitable when you want to verify a configuration close to reality; only `webEnvironment = RANDOM_PORT` starts a real server, whereas the default mock mode does not open an HTTP port.
 
-### Ma trận tình huống HTTP nên có
+### Recommended HTTP Test Matrix
 
-Với một tài nguyên cần quyền `REPORT_READ`, ít nhất nên có các trường hợp độc lập:
+For a resource requiring the `REPORT_READ` permission, there should be at least these independent cases:
 
-| Tình huống | Kỳ vọng tiêu biểu | Điều kiện phải làm rõ |
+| Scenario | Typical Expectation | Condition to Clarify |
 |---|---|---|
-| Không gửi danh tính | Bị chặn (`401` hoặc chuyển hướng `302`) | API dùng Basic/Bearer hay form login? |
-| Có danh tính nhưng không có quyền | `403 Forbidden` | Security chain có chạy và authority map đúng không? |
-| Có đúng quyền | `200 OK` hoặc status thành công của endpoint | Controller/handler đã hoạt động đúng không? |
-| Request thay đổi dữ liệu thiếu CSRF | `403` nếu CSRF áp dụng | Có sử dụng session/cookie và bật CSRF cho route này không? |
-| JWT thiếu scope/claim | Bị chặn theo chính sách | Test đang dùng mock JWT hay token thật qua decoder? |
+| No identity sent | Blocked (`401` or `302` redirect) | Does the API use Basic/Bearer or form login? |
+| Identity present but lacking permission | `403 Forbidden` | Does the security chain run and are authorities mapped correctly? |
+| Correct permission present | `200 OK` or endpoint's success status | Do the controller/handler work properly? |
+| State-changing request missing CSRF | `403` if CSRF applies | Are session/cookies used and is CSRF enabled for this route? |
+| JWT missing scope/claim | Blocked according to policy | Is the test using a mock JWT or a real token through a decoder? |
 
-`401` nghĩa là chưa có xác thực hợp lệ theo entry point hiện tại; `403` thường biểu thị principal đã được nhận diện nhưng thiếu quyền, hoặc request bị một filter khác (chẳng hạn CSRF) từ chối. **Chỉ nhìn status không đủ để kết luận nguyên nhân**: khi fail, xem filter chain, response header, security debug log và cấu hình `AuthenticationEntryPoint`/`AccessDeniedHandler`.
+`401` means there is not yet valid authentication according to the current entry point; `403` usually indicates the principal has been recognized but lacks permission, or the request was rejected by another filter (such as CSRF). **Looking at the status alone is not enough to conclude the cause**: on failure, check the filter chain, response headers, security debug logs, and `AuthenticationEntryPoint`/`AccessDeniedHandler` configuration.
 
-## 8. Các lỗi thường gặp và cách sửa
+## 8. Common Mistakes and Fixes
 
-1. **Có `spring-boot-starter-test` nhưng IDE không nhận `@WithMockUser`:** thiếu `spring-security-test` (Boot 3.x) hoặc starter kiểm thử Security tương ứng (Boot 4.x). Kiểm tra `testCompileClasspath` rồi khai báo đúng test dependency.
-2. **`MockMvc` luôn trả `200` cho request đáng lẽ bị chặn:** kiểm tra `MockMvc` có kết nối `springSecurity()`/bộ lọc bảo mật không. Với `standaloneSetup`, cần tích hợp filter rõ ràng hoặc chuyển sang test có `WebApplicationContext` phù hợp.
-3. **Test trả `401` thay vì `403`:** người dùng giả lập có thể chưa gắn vào context của request, hoặc cơ chế entry point khác dự kiến. Kiểm tra `SecurityFilterChain`, authorities, loại authentication và vị trí thực hiện kiểm tra.
-4. **`@WithMockUser(roles = "ADMIN")` không thỏa `hasAuthority("ADMIN")`:** annotation tạo `ROLE_ADMIN`. Dùng `hasRole("ADMIN")`, hoặc thay bằng `authorities = "ADMIN"` nếu chính sách kiểm tra chính xác authority `ADMIN`.
-5. **`POST` bị `403` dù có đúng role:** trong ứng dụng Servlet dùng CSRF, cần kiểm tra token. Thêm `.with(csrf())` cho ca hợp lệ và một ca thiếu/invalid token để chứng minh bảo vệ hoạt động.
-6. **Test JWT xanh nhưng API với token thật lỗi:** `jwt()`/`mockJwt()` đã bỏ qua việc ký và giải mã token. Bổ sung test decoder, validator hoặc integration/E2E có token thật phù hợp.
-7. **Reactive test không nhìn thấy principal:** kiểm tra `WebTestClient` đã liên kết security của WebFlux và dùng `mockUser()`/`mockJwt()` đúng chỗ. Không truyền `SecurityContext` bằng giả định ThreadLocal như Servlet.
-8. **Nâng Spring Boot xong gặp `NoClassDefFoundError`/`NoSuchMethodError`:** in dependency tree; loại bỏ phiên bản Spring Framework/Security bị ép thủ công và dùng lại bộ phiên bản Boot quản lý. Kiểm tra tên starter test mới và package import sau khi nâng lên Boot 4.x.
+1. **Having `spring-boot-starter-test` but the IDE does not recognize `@WithMockUser`:** missing `spring-security-test` (Boot 3.x) or the corresponding Security test starter (Boot 4.x). Check `testCompileClasspath` and declare the proper test dependency.
+2. **`MockMvc` always returns `200` for requests that should be blocked:** check whether `MockMvc` is wired with `springSecurity()`/the security filter. With `standaloneSetup`, integrate the filter explicitly or switch to a test with an appropriate `WebApplicationContext`.
+3. **Test returns `401` instead of `403`:** the mocked user may not be attached to the request context, or the entry point mechanism differs from expected. Check `SecurityFilterChain`, authorities, authentication type, and where the check is performed.
+4. **`@WithMockUser(roles = "ADMIN")` does not satisfy `hasAuthority("ADMIN")`:** the annotation creates `ROLE_ADMIN`. Use `hasRole("ADMIN")`, or switch to `authorities = "ADMIN"` if the policy checks the exact `ADMIN` authority.
+5. **`POST` returns `403` despite having the right role:** in a Servlet application using CSRF, a token check is required. Add `.with(csrf())` for the valid case and a missing/invalid token case to prove protection works.
+6. **JWT tests pass but the API fails with real tokens:** `jwt()`/`mockJwt()` bypass token signing and decoding. Add tests for the decoder, validator, or integration/E2E tests with appropriate real tokens.
+7. **Reactive tests do not see the principal:** check that `WebTestClient` is bound to WebFlux security and uses `mockUser()`/`mockJwt()` in the right place. Do not propagate `SecurityContext` assuming `ThreadLocal` as in Servlet.
+8. **`NoClassDefFoundError`/`NoSuchMethodError` after upgrading Spring Boot:** print the dependency tree; remove manually forced Spring Framework/Security versions and revert to the Boot-managed version set. Verify new test starter names and package imports after upgrading to Boot 4.x.
 
-## 9. Bài tập thực hành nhỏ
+## 9. Mini Practice Exercise
 
-Giả sử ứng dụng có các quy tắc: `GET /api/public` cho phép mọi người; `GET /api/reports` yêu cầu role `ADMIN`; `POST /api/reports` yêu cầu role `ADMIN` và bảo vệ CSRF khi dùng cookie/session; một endpoint Resource Server yêu cầu `SCOPE_reports.read`.
+Suppose an application has the following rules: `GET /api/public` allows everyone; `GET /api/reports` requires the `ADMIN` role; `POST /api/reports` requires the `ADMIN` role and CSRF protection when using cookies/sessions; a Resource Server endpoint requires `SCOPE_reports.read`.
 
-Hãy xây dựng một bộ test theo thứ tự:
+Build a test suite in the following order:
 
-1. Tạo test Servlet (`MockMvc`) hoặc Reactive (`WebTestClient`) theo stack của dự án và xác nhận security chain được lắp vào.
-2. Viết một ca anonymous, một ca thiếu quyền và một ca đủ quyền cho `/api/reports`; kiểm tra status theo cơ chế xác thực thật của ứng dụng.
-3. Nếu dùng Servlet với CSRF, thử `POST` không token, token sai và token hợp lệ.
-4. Với endpoint JWT, dùng mock JWT có và không có `SCOPE_reports.read`. Ghi rõ những thành phần chưa được kiểm thử (chữ ký, issuer, audience, network).
-5. Chạy toàn bộ bằng `./gradlew test` hoặc `./mvnw test`, đọc report và dùng dependency tree khi có lỗi classpath.
+1. Create a Servlet (`MockMvc`) or Reactive (`WebTestClient`) test matching your project's stack and confirm the security chain is wired in.
+2. Write an anonymous case, an insufficient-permission case, and a sufficient-permission case for `/api/reports`; verify statuses according to the application's actual authentication mechanism.
+3. If using Servlet with CSRF, test `POST` with no token, an invalid token, and a valid token.
+4. For the JWT endpoint, use a mock JWT with and without `SCOPE_reports.read`. Clearly note which parts are not tested (signature, issuer, audience, network).
+5. Run the entire suite with `./gradlew test` or `./mvnw test`, inspect the report, and use the dependency tree if classpath errors occur.
 
-**Tiêu chí hoàn thành:** mỗi test đều nêu rõ danh tính được giả lập như thế nào, đi qua chuỗi bảo mật nào, quyền nào được kiểm tra và status/behavior nào được mong đợi. Một bài test xanh chỉ có ý nghĩa trong **phạm vi cơ chế mà nó thực sự thực thi**.
+**Completion criteria:** each test clearly states how the identity is mocked, which security chain it passes through, which permission is checked, and what status/behavior is expected. A passing test is only meaningful within **the scope of the mechanisms it actually executes**.
 
-## 10. Tài liệu tham khảo chính thức
+## 10. Official References
 
-- [Spring Security — Servlet Testing](https://docs.spring.io/spring-security/reference/servlet/test/index.html): `@WithMockUser`, tích hợp `MockMvc`, test JWT/CSRF.
-- [Spring Security — Integrating MockMvc and Spring Security](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/setup.html): sử dụng `SecurityMockMvcConfigurers.springSecurity()`.
-- [Spring Security — Reactive Test Support](https://docs.spring.io/spring-security/reference/reactive/test/index.html): hỗ trợ kiểm thử WebFlux.
-- [Spring Framework — Spring MVC Testing](https://docs.spring.io/spring-framework/reference/testing/spring-mvc-test-framework.html) và [WebTestClient](https://docs.spring.io/spring-framework/reference/testing/webtestclient.html): hạ tầng HTTP của `spring-test`.
-- [Spring Framework — SpringExtension](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/support-classes.html): tích hợp JUnit Jupiter với TestContext.
-- [Spring Boot — Testing](https://docs.spring.io/spring-boot/reference/testing/index.html) và [Build Systems](https://docs.spring.io/spring-boot/reference/using/build-systems.html): starter, hỗ trợ test và dependency management.
+- [Spring Security — Servlet Testing](https://docs.spring.io/spring-security/reference/servlet/test/index.html): `@WithMockUser`, `MockMvc` integration, JWT/CSRF testing.
+- [Spring Security — Integrating MockMvc and Spring Security](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/setup.html): using `SecurityMockMvcConfigurers.springSecurity()`.
+- [Spring Security — Reactive Test Support](https://docs.spring.io/spring-security/reference/reactive/test/index.html): WebFlux testing support.
+- [Spring Framework — Spring MVC Testing](https://docs.spring.io/spring-framework/reference/testing/spring-mvc-test-framework.html) and [WebTestClient](https://docs.spring.io/spring-framework/reference/testing/webtestclient.html): HTTP testing infrastructure of `spring-test`.
+- [Spring Framework — SpringExtension](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/support-classes.html): JUnit Jupiter integration with TestContext.
+- [Spring Boot — Testing](https://docs.spring.io/spring-boot/reference/testing/index.html) and [Build Systems](https://docs.spring.io/spring-boot/reference/using/build-systems.html): starters, test support, and dependency management.
 
-> Các đoạn code là ví dụ độc lập cho từng tình huống và có giả định rõ về endpoint, chính sách Security và cấu hình test. Khi đưa vào dự án thực tế, cần thêm import tương ứng và dùng đúng API/package của dòng Spring Boot đang chạy.
+> Code snippets are standalone examples for each scenario and make explicit assumptions about endpoints, Security policies, and test configuration. When bringing them into a real project, add the corresponding imports and use the exact APIs/packages of the running Spring Boot line.

@@ -1,130 +1,130 @@
-# Value expression, SpEL và property placeholder
+# Value expression, SpEL, and property placeholder
 
-Trong Spring Data Commons, **value expression** là cách biểu diễn một giá trị bằng chuỗi có thể chứa phần văn bản cố định, property placeholder và biểu thức SpEL. Khi được đánh giá trong một ngữ cảnh cụ thể, chuỗi này tạo ra giá trị mà cơ chế tích hợp sẽ sử dụng.
+In Spring Data Commons, a **value expression** is a way of representing a value as a string that can contain static text, property placeholders, and SpEL expressions. When evaluated in a specific context, this string produces the value that the integration mechanism will use.
 
-Ví dụ, một ứng dụng có thể mô tả tên tài nguyên như sau:
+For example, an application can describe a resource name as follows:
 
 ```text
 orders-${app.stage:local}-#{#tenantId}
 ```
 
-Nếu thuộc tính `app.stage` có giá trị `dev` và biến SpEL `tenantId` có giá trị `acme`, kết quả mong đợi là:
+If the property `app.stage` has the value `dev` and the SpEL variable `tenantId` has the value `acme`, the expected result is:
 
 ```text
 orders-dev-acme
 ```
 
-Bài học thuộc chương **Biểu thức giá trị** của module **SPRING_DATA_COMMONS**. Trọng tâm là hiểu abstraction dùng chung, phân biệt dữ liệu cấu hình với dữ liệu trong ngữ cảnh thực thi, và nhận biết giới hạn khi áp dụng vào repository, truy vấn, projection hoặc ánh xạ của từng kho dữ liệu.
+This lesson belongs to the **Value Expressions** chapter of the **SPRING_DATA_COMMONS** module. The focus is on understanding the shared abstraction, distinguishing configuration data from execution-context data, and recognizing the limitations when applying it to repositories, queries, projections, or mappings in each data store.
 
-## 1. Ba khái niệm cần phân biệt
+## 1. Three concepts to distinguish
 
-| Khái niệm | Cú pháp thường gặp | Nguồn tạo ra giá trị |
+| Concept | Common syntax | Source of the value |
 | --- | --- | --- |
-| Văn bản cố định | `orders` | Chính nội dung đã khai báo |
-| Property placeholder | `${app.stage:local}` | Thuộc tính cấu hình; `local` là giá trị mặc định |
-| SpEL trong template | `#{#tenantId}` | Biểu thức được tính từ evaluation context |
-| Value expression kết hợp | `orders-${app.stage:local}-#{#tenantId}` | Kết hợp các phần trên bằng abstraction của Spring Data Commons |
+| Static text | `orders` | The declared content itself |
+| Property placeholder | `${app.stage:local}` | Configuration property; `local` is the default value |
+| SpEL in a template | `#{#tenantId}` | Expression computed from the evaluation context |
+| Combined value expression | `orders-${app.stage:local}-#{#tenantId}` | Combines the parts above using the Spring Data Commons abstraction |
 
-**SpEL** là Spring Expression Language. Nó cung cấp ngôn ngữ truy cập thuộc tính, phép toán, điều kiện, gọi phương thức và những khả năng khác tùy evaluation context.
+**SpEL** is the Spring Expression Language. It provides a language for accessing properties, performing operations, writing conditions, invoking methods, and other capabilities depending on the evaluation context.
 
-**Property placeholder** dùng để tra cứu thuộc tính cấu hình. Nó không phải một biểu thức SpEL được viết bằng cú pháp khác.
+**Property placeholders** are used to look up configuration properties. They are not SpEL expressions written in a different syntax.
 
-**Value expression** là lớp biểu diễn có thể kết hợp những cơ chế đó. Không nên xem mọi chuỗi có ký tự `$` hoặc `#` trong ứng dụng là một value expression: phải có một thành phần chủ động phân tích và đánh giá chuỗi ấy.
+**Value expression** is a representation layer that can combine those mechanisms. Not every string containing `$` or `#` in an application should be treated as a value expression: there must be a component that actively parses and evaluates that string.
 
-Ví dụ, chuỗi này chỉ là dữ liệu nếu không được chuyển cho cơ chế hỗ trợ:
+For example, this string is just plain data unless it is passed to a supporting mechanism:
 
 ```java
 String raw = "orders-${app.stage:local}";
 System.out.println(raw); // orders-${app.stage:local}
 ```
 
-Việc viết chuỗi giống cú pháp expression không tự kích hoạt Spring.
+Writing a string that resembles expression syntax does not automatically trigger Spring.
 
-## 2. Property placeholder: lấy dữ liệu cấu hình
+## 2. Property placeholder: retrieving configuration data
 
-### 2.1. Tra cứu thuộc tính theo khóa
+### 2.1. Looking up properties by key
 
-Giả sử cấu hình ứng dụng chứa:
+Suppose the application configuration contains:
 
 ```properties
 app.stage=dev
 billing.currency=VND
 ```
 
-Các placeholder tương ứng là:
+The corresponding placeholders are:
 
 ```text
 ${app.stage}
 ${billing.currency}
 ```
 
-Trong ngữ cảnh được cung cấp `Environment` phù hợp, chúng có thể tạo ra `dev` và `VND`.
+In a context provided with an appropriate `Environment`, they can produce `dev` and `VND`.
 
-`Environment` là abstraction cấu hình của Spring. Những nguồn thuộc tính nào tồn tại, nguồn nào ưu tiên và khóa nào có thể tìm được phụ thuộc vào ứng dụng đã thiết lập environment đó như thế nào. Khi chạy trong Spring Boot, Boot bổ sung quy tắc nạp cấu hình; parser của Spring Data Commons không tự thay thế toàn bộ cơ chế cấu hình của Boot.
+`Environment` is Spring's configuration abstraction. Which property sources exist, which source takes precedence, and which keys can be found depend on how the application has set up that environment. When running in Spring Boot, Boot adds configuration loading rules; the Spring Data Commons parser does not replace Boot's entire configuration mechanism on its own.
 
-### 2.2. Giá trị mặc định
+### 2.2. Default values
 
-Dạng thông dụng là:
+The common form is:
 
 ```text
 ${property.key:defaultValue}
 ```
 
-Ví dụ:
+For example:
 
 ```text
 ${app.stage:local}
 ${billing.currency:VND}
 ```
 
-Khi không tìm được thuộc tính tương ứng, giá trị sau dấu `:` có thể được dùng làm mặc định.
+When the corresponding property cannot be found, the value after `:` can be used as the default.
 
-Cần phân biệt hai tình huống:
+Two situations need to be distinguished:
 
-- **Không tồn tại thuộc tính:** có thể dùng giá trị mặc định.
-- **Thuộc tính tồn tại nhưng là chuỗi rỗng:** không nên mặc định rằng cơ chế fallback sẽ coi nó như một thuộc tính bị thiếu.
+- **The property does not exist:** the default value can be used.
+- **The property exists as an empty string:** you should not assume that the fallback mechanism will treat it as a missing property.
 
-Một mặc định hợp lý cho môi trường phát triển chưa chắc hợp lý cho cấu hình production. Với giá trị bắt buộc như định danh kho dữ liệu, ứng dụng nên kiểm tra cấu hình khi khởi động thay vì để một mặc định che giấu lỗi triển khai.
+A default that makes sense for a development environment is not necessarily appropriate for production configuration. For required values such as a data store identifier, the application should validate the configuration at startup instead of letting a default mask deployment errors.
 
-### 2.3. Placeholder không làm phép tính
+### 2.3. Placeholders do not perform calculations
 
-Xét:
+Consider:
 
 ```text
 ${limits.page-size:20}
 ```
 
-Phần `limits.page-size` là khóa thuộc tính, còn `20` là văn bản mặc định. Đây không phải yêu cầu chạy phép tính hoặc tạo số nguyên Java ngay lập tức.
+The `limits.page-size` part is the property key, and `20` is default text. This is not a request to perform arithmetic or immediately produce a Java integer.
 
-Nếu một API đích cần `int`, bước chuyển đổi kiểu thuộc về cơ chế tiêu thụ kết quả hoặc mã ứng dụng. Không suy ra kiểu cuối cùng chỉ từ việc nội dung nhìn giống một con số.
+If a target API requires an `int`, the type conversion step belongs to the consuming mechanism or application code. Do not infer the final type merely because the content looks like a number.
 
-Tương tự:
+Similarly:
 
 ```text
 ${2 + 3}
 ```
 
-là yêu cầu tìm một khóa thuộc tính có tên tương ứng, không mang nghĩa tính `2 + 3`.
+is a request to look up a property key with that exact name, not an instruction to compute `2 + 3`.
 
-### 2.4. Khóa cấu hình không phải biến SpEL
+### 2.4. Configuration keys are not SpEL variables
 
-Hai biểu thức sau dùng hai không gian tên khác nhau:
+The following two expressions use two different namespaces:
 
 ```text
 ${tenant.id}
 #{#tenantId}
 ```
 
-- `${tenant.id}` tra cứu cấu hình qua nguồn thuộc tính.
-- `#{#tenantId}` tra cứu biến `tenantId` trong evaluation context của SpEL.
+- `${tenant.id}` looks up configuration through property sources.
+- `#{#tenantId}` looks up the variable `tenantId` in the SpEL evaluation context.
 
-Có thuộc tính `tenant.id` không đồng nghĩa có biến `tenantId`. Ngược lại, gọi `setVariable("tenantId", ...)` không tự tạo thuộc tính cấu hình `tenant.id`.
+Having a `tenant.id` property does not mean there is a `tenantId` variable. Conversely, calling `setVariable("tenantId", ...)` does not automatically create a `tenant.id` configuration property.
 
-## 3. SpEL: tính giá trị trong một evaluation context
+## 3. SpEL: evaluating values in an evaluation context
 
-### 3.1. Biểu thức và dấu phân định template
+### 3.1. Expressions and template delimiters
 
-Khi dùng theo dạng template trong bài này, phần SpEL được đặt trong `#{...}`:
+When used in template form in this lesson, the SpEL part is enclosed in `#{...}`:
 
 ```text
 #{2 + 3}
@@ -132,133 +132,133 @@ Khi dùng theo dạng template trong bài này, phần SpEL được đặt tron
 #{#basePrice * #quantity}
 ```
 
-Nội dung bên trong là biểu thức SpEL. Dấu `#{...}` giúp parser nhận ra vùng cần tính toán giữa các phần văn bản khác.
+The content inside is a SpEL expression. The `#{...}` delimiters help the parser identify the region to evaluate among other text segments.
 
-Điều này khác với việc dùng trực tiếp parser SpEL cho một biểu thức thuần:
+This differs from using the SpEL parser directly for a standalone expression:
 
 ```java
 new SpelExpressionParser().parseExpression("2 + 3");
 ```
 
-Parser SpEL thuần không mặc nhiên xử lý một chuỗi hỗn hợp như `orders-${app.stage}-#{#tenantId}` theo cùng cách với `ValueExpressionParser`. Cú pháp template, cú pháp biểu thức thuần và cú pháp của annotation tích hợp cần được phân biệt rõ.
+A raw SpEL parser does not by default handle a mixed string like `orders-${app.stage}-#{#tenantId}` in the same way as `ValueExpressionParser`. Template syntax, raw expression syntax, and integration annotation syntax must be clearly distinguished.
 
-### 3.2. Biến, root object và bean
+### 3.2. Variables, root object, and beans
 
-| Dạng truy cập | Ý nghĩa | Điều kiện cần |
+| Access form | Meaning | Prerequisite |
 | --- | --- | --- |
-| `#tenantId` | Biến tên `tenantId` | Context đã đăng ký biến đó |
-| `customerId` | Thuộc tính của root object | Root object có thuộc tính có thể đọc |
-| `#root.customerId` | Truy cập root object tường minh | Có root object phù hợp |
-| `@tenantPolicy` | Bean được tra cứu theo tên | Context đã được cấu hình bean resolver |
+| `#tenantId` | Variable named `tenantId` | The context has registered that variable |
+| `customerId` | Property of the root object | The root object has a readable property |
+| `#root.customerId` | Explicit root object access | A suitable root object is present |
+| `@tenantPolicy` | Bean looked up by name | The context is configured with a bean resolver |
 
-Ví dụ sau đăng ký biến:
+The following example registers variables:
 
 ```java
 StandardEvaluationContext context = new StandardEvaluationContext();
 context.setVariable("tenantId", "acme");
 ```
 
-Trong context đó, `#tenantId` có thể được dùng. Tuy nhiên, nó chưa tự cung cấp bean resolver, đối tượng người dùng đang đăng nhập hoặc các biến chuyên biệt của một repository.
+In that context, `#tenantId` can be used. However, it does not automatically provide a bean resolver, the currently logged-in user object, or repository-specific variables.
 
-Không mặc định rằng những tên như `principal`, `target`, `args`, `entityName` hay `environment` có sẵn ở mọi nơi. Những tên này có thể được một cơ chế tích hợp bổ sung theo quy ước riêng, hoặc phải được đăng ký rõ ràng.
+Do not assume that names like `principal`, `target`, `args`, `entityName`, or `environment` are available everywhere. These names may be added by an integration mechanism according to its own conventions, or must be registered explicitly.
 
-### 3.3. Điều kiện và xử lý null
+### 3.3. Conditionals and null handling
 
-SpEL hỗ trợ những phép tính nhỏ giúp tạo giá trị:
+SpEL supports small operations for producing values:
 
 ```text
 #{#priority ? 'express' : 'standard'}
 #{#contact?.email ?: 'unknown'}
 ```
 
-Ở ví dụ thứ hai:
+In the second example:
 
-- `?.` tránh truy cập thuộc tính trực tiếp khi `contact` là `null`.
-- `?:` cung cấp giá trị thay thế theo ngữ nghĩa Elvis của SpEL.
+- `?.` avoids direct property access when `contact` is `null`.
+- `?:` provides a fallback value using SpEL's Elvis operator semantics.
 
-Đây là fallback trong biểu thức, khác với fallback của `${property:default}`. Hai cơ chế có nguồn dữ liệu và quy tắc xử lý riêng.
+This is an in-expression fallback, distinct from the `${property:default}` fallback. The two mechanisms have separate data sources and processing rules.
 
-Không dùng biểu thức dài để chứa cả một quy trình nghiệp vụ. Nếu phải kiểm tra nhiều quyền, gọi dịch vụ hoặc phối hợp nhiều nguồn dữ liệu, một phương thức Java có tên rõ ràng sẽ dễ kiểm tra và bảo trì hơn.
+Do not use long expressions to hold an entire business workflow. If you need to check multiple permissions, call services, or coordinate multiple data sources, a well-named Java method is easier to test and maintain.
 
-### 3.4. Kiểu kết quả
+### 3.4. Result types
 
-Một expression chỉ chứa phép tính có thể trả về đối tượng theo kiểu của kết quả tính toán:
+An expression containing only a computation can return an object of the computed result's type:
 
 ```text
 #{2 + 3}
 ```
 
-Trong ví dụ này, kết quả là số nguyên. Khi có văn bản bao quanh:
+In this example, the result is an integer. When surrounded by text:
 
 ```text
 batch-#{2 + 3}
 ```
 
-kết quả là chuỗi `batch-5`.
+the result is the string `batch-5`.
 
-Không ép kiểu toàn bộ kết quả thành `String` một cách máy móc. Hãy xác định API đích cần chuỗi, số, boolean hay một kiểu khác; kiểm tra khả năng trả về `null` nếu biểu thức cho phép.
+Do not mechanically cast every result to `String`. Determine whether the target API expects a string, number, boolean, or another type; check for the possibility of returning `null` if the expression allows it.
 
-## 4. Value expression: ghép cấu hình và biểu thức
+## 4. Value expression: combining configuration and expressions
 
-Một value expression có thể gồm nhiều đoạn:
+A value expression can consist of multiple segments:
 
 ```text
 orders-${app.stage:local}-#{#tenantId}
 ```
 
-Ta có thể đọc thành:
+It can be read as:
 
-1. Giữ nguyên văn bản `orders-`.
-2. Lấy thuộc tính `app.stage`, với mặc định `local`.
-3. Giữ nguyên dấu `-`.
-4. Đánh giá biến SpEL `tenantId`.
-5. Kết hợp kết quả thành tên tài nguyên.
+1. Keep the literal text `orders-`.
+2. Retrieve the `app.stage` property, defaulting to `local`.
+3. Keep the `-` character.
+4. Evaluate the SpEL variable `tenantId`.
+5. Combine the results into the resource name.
 
-Đây là cách phân tích để hiểu nội dung, không phải cam kết rằng mọi tích hợp Spring đều chạy một pipeline thay thế chuỗi theo đúng thứ tự như trên.
+This is a way to analyze and understand the content, not a guarantee that every Spring integration runs a string-substitution pipeline in that exact order.
 
-Đặc biệt, không xây dựng thiết kế dựa trên giả định rằng kết quả của placeholder sẽ tự được phân tích lại như mã SpEL, hoặc kết quả SpEL sẽ tự trở thành một placeholder mới. Nếu cần kết quả lồng nhau, phải xem đúng hợp đồng của parser và cơ chế tích hợp đang dùng.
+In particular, do not build a design assuming that the result of a placeholder will automatically be re-parsed as SpEL code, or that a SpEL result will automatically become a new placeholder. If nested evaluation is needed, you must check the exact contract of the parser and integration mechanism being used.
 
-Dữ liệu cấu hình nên tiếp tục là dữ liệu. Tránh những cách ghép như sau để tạo mã biểu thức động từ cấu hình:
+Configuration data should remain data. Avoid concatenations like the following to generate dynamic expression code from configuration:
 
 ```text
 #{'${tenant.input}'}
 ```
 
-Với nhu cầu thông thường, hãy cung cấp cấu hình và biến qua các kênh riêng, rồi dùng các đoạn expression độc lập. Cách này cũng tránh việc dấu nháy hoặc nội dung đặc biệt trong cấu hình làm thay đổi cấu trúc biểu thức.
+For normal needs, provide configuration and variables through separate channels and use independent expression segments. This also prevents quotes or special characters in configuration from altering the expression structure.
 
-## 5. Các abstraction trong Spring Data Commons
+## 5. Abstractions in Spring Data Commons
 
-Các API phục vụ mô hình này nằm trong package `org.springframework.data.expression` ở những phiên bản Spring Data Commons có hỗ trợ value expression.
+The APIs supporting this model reside in the `org.springframework.data.expression` package in Spring Data Commons versions that support value expressions.
 
-| Abstraction | Trách nhiệm |
+| Abstraction | Responsibility |
 | --- | --- |
-| `ValueExpressionParser` | Phân tích chuỗi khai báo thành `ValueExpression` |
-| `ValueExpression` | Biểu diễn đã phân tích, có thể được đánh giá với context phù hợp |
-| `ValueEvaluationContext` | Mang environment và evaluation context cần cho việc đánh giá |
-| Spring `Environment` | Cung cấp thuộc tính cấu hình cho phần placeholder |
-| SpEL `EvaluationContext` | Cung cấp biến, root object và các khả năng truy cập khi tính SpEL |
+| `ValueExpressionParser` | Parses a declaration string into a `ValueExpression` |
+| `ValueExpression` | The parsed representation, which can be evaluated with an appropriate context |
+| `ValueEvaluationContext` | Carries the environment and evaluation context needed for evaluation |
+| Spring `Environment` | Provides configuration properties for the placeholder parts |
+| SpEL `EvaluationContext` | Provides variables, the root object, and access capabilities when evaluating SpEL |
 
-Có hai giai đoạn cần phân biệt:
+There are two phases to distinguish:
 
 ```text
-Chuỗi khai báo
+Declaration string
      |
      | parse
      v
 ValueExpression
      |
-     | evaluate với environment + evaluation context
+     | evaluate with environment + evaluation context
      v
-Giá trị kết quả
+Result value
 ```
 
-**Parse** xử lý cấu trúc của khai báo. **Evaluate** tính giá trị với dữ liệu cụ thể.
+**Parse** processes the structure of the declaration. **Evaluate** computes the value with concrete data.
 
-Một biểu thức có thể đúng cú pháp nhưng vẫn thất bại khi đánh giá vì thiếu biến, không tìm được thuộc tính, truy cập sai kiểu hoặc gọi phương thức không được context cho phép.
+An expression can be syntactically valid and still fail during evaluation due to missing variables, unresolvable properties, wrong type access, or calling a method not permitted by the context.
 
-### 5.1. Ví dụ Java đầy đủ
+### 5.1. Complete Java example
 
-Ví dụ dưới đây chủ động tạo environment và context. Nó giúp quan sát API Commons mà không phụ thuộc vào một kho dữ liệu cụ thể.
+The example below explicitly creates the environment and context. It lets you observe the Commons API without depending on a specific data store.
 
 ```java
 import java.util.Map;
@@ -313,7 +313,7 @@ public class ValueExpressionDemo {
 }
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 orders-dev-acme
@@ -321,64 +321,64 @@ orders-dev-acme
 currency=VND
 ```
 
-Dự án cần có Spring Data Commons với các API trên và các thư viện Spring tương thích. Nếu đang dùng Spring Boot, nên để dependency management của dự án quản lý bộ phiên bản Spring thay vì chọn riêng từng JAR theo ví dụ.
+The project needs Spring Data Commons with the APIs above and compatible Spring libraries. If you are using Spring Boot, let the project's dependency management govern the Spring version set rather than picking individual JARs as in the standalone example.
 
-Đây là ví dụ minh họa nội dung; cần biên dịch và chạy trong dự án thực hành với phiên bản dependency thực tế trước khi đưa vào ứng dụng.
+This is an illustrative example; it needs to be compiled and run in a practice project with actual dependency versions before being used in an application.
 
-### 5.2. Vì sao truyền cả hai loại context?
+### 5.2. Why pass both types of context?
 
-Trong ví dụ:
+In the example:
 
 ```java
 ValueEvaluationContext.of(environment, spelContext)
 ```
 
-- `environment` giải quyết `${app.stage:local}` và `${billing.currency:USD}`.
-- `spelContext` giải quyết `#tenantId` và `#quantity`.
+- `environment` resolves `${app.stage:local}` and `${billing.currency:USD}`.
+- `spelContext` resolves `#tenantId` and `#quantity`.
 
-Đưa environment vào `ValueEvaluationContext` không đồng nghĩa environment trở thành một biến SpEL tên `environment`.
+Passing `environment` into `ValueEvaluationContext` does not mean `environment` becomes a SpEL variable named `environment`.
 
-Nếu muốn dùng:
+If you want to use:
 
 ```text
 #{#environment.getProperty('app.stage')}
 ```
 
-thì với `StandardEvaluationContext` do ta tạo thủ công, phải đăng ký biến tương ứng:
+then with a manually constructed `StandardEvaluationContext`, you must register the corresponding variable:
 
 ```java
 spelContext.setVariable("environment", environment);
 ```
 
-Còn `@environment` là cú pháp truy cập bean. Nó cần bean resolver và bean có tên phù hợp. Biến và bean là hai cơ chế khác nhau, dù có thể trỏ đến cùng một đối tượng.
+Meanwhile, `@environment` is bean-access syntax. It requires a bean resolver and a bean with a matching name. Variables and beans are two different mechanisms, even though they can point to the same object.
 
-### 5.3. Thời điểm đánh giá thuộc về bên sử dụng
+### 5.3. Evaluation timing belongs to the consumer
 
-Parser không quyết định rằng một expression luôn được tính một lần lúc khởi động hay luôn được tính cho từng lần gọi repository.
+The parser does not decide whether an expression is always evaluated once at startup or always evaluated per repository call.
 
-Bên tích hợp có thể đánh giá khi tạo metadata, khi khởi tạo bean, khi tạo truy vấn hoặc khi xử lý một lời gọi cụ thể. Vì vậy:
+The integrating component may evaluate it when building metadata, when initializing beans, when constructing a query, or when handling a specific invocation. Therefore:
 
-- Không mặc định rằng thay đổi cấu hình sẽ làm mọi giá trị đã được tính trước đó tự cập nhật.
-- Không mặc định rằng expression dùng dữ liệu request sẽ được tính lại ở mọi annotation.
-- Với cấu hình tenant hoặc security, phải biết context nào được dùng và tại thời điểm nào.
+- Do not assume that changing configuration will automatically update all previously computed values.
+- Do not assume that an expression using request data will be re-evaluated on every annotation.
+- For tenant or security configuration, you must know which context is used and at what time.
 
-## 6. Áp dụng vào Spring Data: cùng ngôn ngữ, khác hợp đồng tích hợp
+## 6. Applying to Spring Data: same language, different integration contracts
 
-Spring Data Commons cung cấp abstraction chung. Các module lưu trữ quyết định vị trí nào chấp nhận expression, dữ liệu nào có sẵn và kết quả được đưa vào đâu.
+Spring Data Commons provides the shared abstraction. Store modules decide which locations accept expressions, which data is available, and where the result is placed.
 
-| Vị trí | Cần xác định trước khi dùng |
+| Location | What to verify before using |
 | --- | --- |
-| Annotation ánh xạ | Thuộc tính annotation có hỗ trợ placeholder hoặc SpEL không; lúc nào tên tài nguyên được tính |
-| Truy vấn khai báo | Module có hỗ trợ expression trong query không; cú pháp binding và context là gì |
-| Projection | Projection có dùng SpEL không; `target`, đối số và bean được cung cấp thế nào |
-| Repository tự mở rộng | Ai tạo context, ai kiểm soát template và ai chuyển kết quả cho store |
-| Auditing | Ai cung cấp auditor và thời gian; không mặc định annotation auditing sẽ đọc mọi expression |
+| Mapping annotations | Whether the annotation attribute supports placeholders or SpEL; when the resource name is computed |
+| Declarative queries | Whether the module supports expressions in queries; what the binding syntax and context are |
+| Projections | Whether projections use SpEL; how `target`, arguments, and beans are supplied |
+| Custom repository extensions | Who builds the context, who controls the template, and who passes the result to the store |
+| Auditing | Who supplies the auditor and timestamp; do not assume auditing annotations read arbitrary expressions |
 
-Không lấy một đoạn dùng được với MongoDB rồi suy ra nó dùng được trong JPQL, JDBC, Elasticsearch hoặc Redis. Những nơi đó có ngôn ngữ truy vấn và mô hình ánh xạ khác nhau.
+Do not take a snippet that works with MongoDB and assume it works in JPQL, JDBC, Elasticsearch, or Redis. Those stores have different query languages and mapping models.
 
-### 6.1. Truy vấn khai báo và binding tham số
+### 6.1. Declarative queries and parameter binding
 
-Ví dụ riêng cho Spring Data JPA dưới đây minh họa một biểu thức SpEL ở vị trí tham số của JPQL:
+The Spring Data JPA-specific example below illustrates a SpEL expression in a JPQL parameter position:
 
 ```java
 public interface PurchaseOrderRepository
@@ -397,18 +397,18 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Ví dụ giả định entity có tên JPQL `PurchaseOrder`, có các thuộc tính `tenantId`, `status`, và `OrderStatus` là enum của ứng dụng. Các annotation, `JpaRepository` và `@Param` dùng theo API Spring Data JPA/Spring Data tương ứng.
+The example assumes an entity with JPQL name `PurchaseOrder`, properties `tenantId` and `status`, and an application enum `OrderStatus`. The annotations, `JpaRepository`, and `@Param` follow the corresponding Spring Data JPA/Spring Data APIs.
 
-Ở đây:
+Here:
 
-- `:#{...}` là cú pháp expression trong vị trí binding mà Spring Data JPA hỗ trợ.
-- `#tenantId` liên hệ với tên tham số khai báo bằng `@Param`.
-- `trim()` tạo giá trị tham số trước khi truyền cho truy vấn.
-- `:status` là named parameter thông thường.
+- `:#{...}` is the expression syntax in a binding position supported by Spring Data JPA.
+- `#tenantId` refers to the parameter name declared with `@Param`.
+- `trim()` computes the parameter value before passing it to the query.
+- `:status` is a regular named parameter.
 
-Ví dụ giúp thấy ranh giới giữa expression và binding; trong mã ứng dụng, nếu chuẩn hóa tenant là một quy tắc chung thì nên thực hiện ở lớp Java có trách nhiệm rõ ràng.
+The example shows the boundary between expressions and binding; in application code, if tenant normalization is a general rule, it should be performed in a Java layer with clear responsibility.
 
-Nếu chỉ cần so sánh tenant nguyên trạng, ưu tiên dạng đơn giản:
+If you only need to compare the tenant as-is, prefer the simpler form:
 
 ```java
 @Query("""
@@ -419,15 +419,15 @@ Nếu chỉ cần so sánh tenant nguyên trạng, ưu tiên dạng đơn giản
 List<PurchaseOrder> findForTenant(@Param("tenantId") String tenantId);
 ```
 
-Không cần expression cho mọi tham số. Derived query như `findByTenantId(...)` cũng có thể đáp ứng trường hợp đơn giản.
+Expressions are not needed for every parameter. A derived query such as `findByTenantId(...)` can also handle simple cases.
 
-Binding một giá trị không có nghĩa có thể binding mọi thành phần cấu trúc của truy vấn. Tên bảng, tên entity, tên thuộc tính và hướng sắp xếp phải tuân theo cơ chế mà store hỗ trợ; không thay chúng bằng chuỗi từ người dùng rồi xem đó là một tham số dữ liệu bình thường.
+Binding a value does not mean you can bind every structural part of a query. Table names, entity names, property names, and sort directions must follow the mechanisms supported by the store; do not replace them with user-supplied strings and treat them as ordinary data parameters.
 
-Tenant dùng để phân quyền phải được xác định từ nguồn đã xác thực. Việc có `#tenantId` trong expression không tự chứng minh người gọi được phép truy cập tenant đó.
+The tenant used for authorization must be determined from an authenticated source. Having `#tenantId` in an expression does not by itself prove that the caller is permitted to access that tenant.
 
-### 6.2. Projection có SpEL
+### 6.2. Projections with SpEL
 
-Trong cơ chế projection của Spring Data, một open projection có thể dùng `@Value` để tính thuộc tính:
+In Spring Data's projection mechanism, an open projection can use `@Value` to compute a property:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -443,145 +443,145 @@ public interface PersonSummary {
 }
 ```
 
-Ví dụ giả định nguồn projection có `firstName` và `lastName`. Trong ngữ cảnh projection này, `target` là đối tượng nguồn mà cơ chế projection cung cấp.
+The example assumes the projection source has `firstName` and `lastName`. In this projection context, `target` is the source object provided by the projection mechanism.
 
-Không suy ra rằng `target` có sẵn trong `StandardEvaluationContext` của ví dụ Java trước đó. Cũng không suy ra rằng mọi tính năng placeholder của `ValueExpressionParser` đều được bật tại mọi chỗ dùng `@Value`.
+Do not infer that `target` is available in the `StandardEvaluationContext` from the earlier Java example. Nor should you infer that all placeholder features of `ValueExpressionParser` are enabled everywhere `@Value` is used.
 
-Expression có thể làm việc xác định các thuộc tính cần đọc trở nên khó hơn. Không mặc định open projection giữ nguyên các khả năng tối ưu truy vấn của closed projection; còn phải xét module và cách trả dữ liệu.
+Expressions can make determining which properties need to be read more difficult. Do not assume open projections preserve the query-optimization capabilities of closed projections; you must also consider the module and how data is returned.
 
-Với phép ghép tên đơn giản, có thể cân nhắc default method dựa trên các accessor sẵn có. Khi logic cần thêm dependency hoặc nhiều quy tắc, một thành phần Java riêng thường dễ kiểm tra hơn.
+For simple name concatenation, consider a default method built on existing accessors. When logic requires additional dependencies or multiple rules, a separate Java component is usually easier to test.
 
-### 6.3. Derived query, phân trang và sắp xếp
+### 6.3. Derived queries, paging, and sorting
 
-Các abstraction quen thuộc khác vẫn có hợp đồng riêng:
+Other familiar abstractions still have their own contracts:
 
-- `findByStatusAndTenantId(...)` được phân tích theo quy tắc tên phương thức của derived query; không phải một template SpEL.
-- `Pageable` biểu diễn yêu cầu phân trang và sắp xếp; không tự trở thành evaluation context.
-- `Sort` mô tả thuộc tính và chiều sắp xếp theo khả năng của module; không phải nơi chèn biểu thức tùy ý.
-- Query by Example xây dựng điều kiện từ probe và matcher; không nên xem nó là một ngôn ngữ expression tự do.
+- `findByStatusAndTenantId(...)` is parsed according to derived query method-naming rules; it is not a SpEL template.
+- `Pageable` represents a paging and sorting request; it does not automatically become an evaluation context.
+- `Sort` describes properties and sort directions according to the module's capabilities; it is not a place to inject arbitrary expressions.
+- Query by Example builds criteria from a probe and a matcher; it should not be treated as a free-form expression language.
 
-Nắm đúng ranh giới giúp lựa chọn abstraction nhỏ nhất đủ giải quyết bài toán.
+Understanding these boundaries helps you choose the smallest abstraction sufficient to solve the problem.
 
-### 6.4. Auditing và giá trị tính toán
+### 6.4. Auditing and computed values
 
-Các annotation như `@CreatedBy`, `@LastModifiedBy`, `@CreatedDate` và `@LastModifiedDate` thuộc cơ chế auditing. Auditor thường được cung cấp qua `AuditorAware` hoặc abstraction tương ứng cho reactive, còn thời gian có cơ chế cung cấp riêng.
+Annotations such as `@CreatedBy`, `@LastModifiedBy`, `@CreatedDate`, and `@LastModifiedDate` belong to the auditing mechanism. The auditor is typically supplied via `AuditorAware` or its reactive counterpart, while timestamps have their own provider mechanism.
 
-Việc đặt một chuỗi có `${...}` hoặc `#{...}` vào trường entity không tự làm trường đó trở thành auditor, thời điểm tạo hay dữ liệu mặc định khi lưu. Muốn phối hợp expression với auditing, phải có một tích hợp được hỗ trợ hoặc mã Java chủ động đánh giá và chuyển giá trị vào đúng cơ chế.
+Putting a string containing `${...}` or `#{...}` into an entity field does not automatically make that field the auditor, creation time, or default value on save. To combine expressions with auditing, there must be a supported integration or Java code that actively evaluates and passes the value into the proper mechanism.
 
-## 7. Thiết kế context và quản lý metadata
+## 7. Context design and metadata management
 
-Khi xây dựng repository fragment hoặc một thành phần dùng chung có hỗ trợ expression, cần xác định hợp đồng rõ ràng:
+When building a repository fragment or a shared component that supports expressions, define a clear contract:
 
-1. **Ai sở hữu template?** Template nên do mã ứng dụng hoặc cấu hình tin cậy kiểm soát.
-2. **Những tên nào được công bố?** Ví dụ chỉ công bố `tenantId`, `region`, `operation`.
-3. **Nguồn thuộc tính nào được sử dụng?** Dùng environment do ứng dụng kiểm soát, tránh tự tạo nguồn cấu hình khác với phần còn lại.
-4. **Kết quả có ý nghĩa gì?** Đó là giá trị tham số, tên tài nguyên hay dữ liệu hiển thị.
-5. **Khi nào đánh giá?** Theo cấu hình, theo repository invocation hay theo một thao tác cụ thể.
-6. **Kết quả được kiểm tra thế nào?** Kiểm tra kiểu, null, tập ký tự hoặc danh sách giá trị hợp lệ trước khi chuyển cho store.
+1. **Who owns the template?** Templates should be controlled by application code or trusted configuration.
+2. **Which names are exposed?** For example, expose only `tenantId`, `region`, and `operation`.
+3. **Which property sources are used?** Use an environment controlled by the application; avoid creating separate configuration sources inconsistent with the rest of the application.
+4. **What does the result mean?** Whether it is a parameter value, a resource name, or display data.
+5. **When is it evaluated?** Per configuration, per repository invocation, or per specific operation.
+6. **How is the result validated?** Validate type, nullability, character set, or allowed value list before passing it to the store.
 
-Các quyết định này tạo thành metadata của hợp đồng expression: chuỗi khai báo, các tên được cung cấp, kiểu kết quả kỳ vọng và chính sách context. Chúng không thay thế mapping metadata của entity, metadata repository hoặc schema của kho dữ liệu.
+These decisions form the metadata of the expression contract: the declaration string, exposed names, expected result type, and context policy. They do not replace entity mapping metadata, repository metadata, or the data store schema.
 
-Ví dụ, `tenantId` dùng để tạo tên collection có thể phải tuân theo danh sách ký tự được cho phép và giới hạn đặt tên của store. Một phép tính SpEL thành công chưa đủ để chứng minh tên đó hợp lệ hoặc đã được cấp quyền.
+For example, a `tenantId` used to construct a collection name may have to obey an allowed character list and the store's naming limits. A successful SpEL evaluation is not enough to prove that the name is valid or authorized.
 
-Nên giữ danh sách tên biến ổn định. Đổi từ `#tenantId` sang `#tenant` là thay đổi hợp đồng đối với tất cả template đang dựa vào tên cũ, dù Java vẫn biên dịch.
+Keep the list of variable names stable. Changing `#tenantId` to `#tenant` is a contract change for all templates relying on the old name, even though Java still compiles.
 
-## 8. Cache và khả năng chạy đồng thời
+## 8. Caching and concurrency
 
-Phân tích và đánh giá là hai loại công việc khác nhau:
+Parsing and evaluation are two different kinds of work:
 
 ```text
-Cùng template + context tenant A -> kết quả của A
-Cùng template + context tenant B -> kết quả của B
+Same template + tenant A context -> result for A
+Same template + tenant B context -> result for B
 ```
 
-Có thể cân nhắc tái sử dụng expression đã parse theo hợp đồng của thư viện. Tuy nhiên, cache giá trị cuối cùng chỉ theo chuỗi template sẽ sai khi kết quả phụ thuộc tenant, đối số phương thức, người dùng hoặc cấu hình đang dùng.
+You can consider reusing parsed expressions according to the library's contract. However, caching the final value keyed only by the template string is incorrect when the result depends on the tenant, method arguments, user, or active configuration.
 
-Ví dụ, với:
+For example, with:
 
 ```text
 orders-#{#tenantId}
 ```
 
-nếu cache kết quả đầu tiên `orders-acme` rồi dùng cho mọi lời gọi, request của tenant khác có thể bị định tuyến nhầm.
+if you cache the first result `orders-acme` and reuse it for all calls, requests for other tenants could be misrouted.
 
-Các nguyên tắc thực hành:
+Practical principles:
 
-- Tách phần khai báo có thể tái sử dụng khỏi dữ liệu theo lời gọi.
-- Không dùng chung một `StandardEvaluationContext` có biến mutable rồi liên tục đổi `tenantId` giữa các request đồng thời.
-- Tạo hoặc cung cấp context theo vòng đời phù hợp; với reactive, lấy dữ liệu từ cơ chế context được framework hỗ trợ.
-- Nếu cache kết quả, khóa cache phải bao quát mọi dữ liệu ảnh hưởng và có chính sách hết hiệu lực phù hợp.
+- Separate the reusable declaration from per-invocation data.
+- Do not share a single `StandardEvaluationContext` with mutable variables and repeatedly overwrite `tenantId` across concurrent requests.
+- Create or supply contexts with an appropriate lifecycle; in reactive code, obtain data from the context mechanism supported by the framework.
+- If caching results, the cache key must cover all influencing data and have an appropriate invalidation policy.
 
-Không mặc định `ThreadLocal` của mã đồng bộ sẽ truyền đúng tenant hoặc principal xuyên suốt một pipeline reactive.
+Do not assume that a `ThreadLocal` from synchronous code will correctly propagate the tenant or principal across a reactive pipeline.
 
-## 9. Giới hạn quyền của expression
+## 9. Restricting expression privileges
 
-SpEL có thể làm nhiều hơn việc thay thế văn bản. Với context đầy đủ, nó có khả năng truy cập thuộc tính, gọi phương thức và sử dụng các cơ chế phân giải khác.
+SpEL can do more than text substitution. With a full context, it can access properties, invoke methods, and use other resolvers.
 
-Vì vậy, không nhận nguyên một expression tùy ý từ request rồi đánh giá bằng `StandardEvaluationContext` có quyền truy cập rộng.
+Therefore, do not accept an arbitrary expression directly from a request and evaluate it using a `StandardEvaluationContext` with broad access.
 
-Nên tách hai loại đầu vào:
+Separate two categories of input:
 
-| Đầu vào | Cách xử lý thông thường |
+| Input | Typical handling |
 | --- | --- |
-| Template do ứng dụng sở hữu | Parse theo hợp đồng đã công bố |
-| Giá trị tenant, trạng thái, từ khóa từ người dùng | Truyền như dữ liệu qua biến hoặc query parameter |
-| Tên cột hoặc trường sắp xếp do người dùng chọn | Ánh xạ qua danh sách thuộc tính được cho phép |
-| Chính sách nghiệp vụ phức tạp | Thực hiện trong Java hoặc thành phần có trách nhiệm rõ ràng |
+| Application-owned template | Parse according to the published contract |
+| Tenant, status, or keyword values from the user | Pass as data via variables or query parameters |
+| User-selected column or sort field names | Map through an allowlist of permitted properties |
+| Complex business policies | Implement in Java or a component with clear responsibility |
 
-Nếu nhu cầu chỉ là đọc một số thuộc tính và biến, có thể cân nhắc evaluation context hạn chế hơn, chẳng hạn `SimpleEvaluationContext` khi phù hợp. Đây là lựa chọn thiết kế cần cấu hình và kiểm chứng, không phải một cam kết rằng mọi biểu thức từ người dùng đều trở nên an toàn.
+If the requirement is only to read certain properties and variables, consider a more restricted evaluation context, such as `SimpleEvaluationContext` when appropriate. This is a design choice that must be configured and verified, not a guarantee that arbitrary user-supplied expressions become safe.
 
-Ngoài ra, tránh để expression thực hiện side effect như ghi dữ liệu, gửi thông báo hoặc thay đổi trạng thái bean. Một expression có thể được đánh giá vào thời điểm hoặc với tần suất khác dự kiến; giữ nó như phép tính giúp hành vi dễ dự đoán hơn.
+In addition, avoid letting expressions perform side effects such as writing data, sending notifications, or mutating bean state. An expression may be evaluated at a different time or frequency than expected; keeping it as a pure computation makes behavior more predictable.
 
-## 10. Chẩn đoán lỗi thường gặp
+## 10. Troubleshooting common issues
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Cách xử lý |
+| Symptom | Cause to check | How to handle |
 | --- | --- | --- |
-| Chuỗi `${app.stage}` còn nguyên | Chuỗi chưa đi qua cơ chế hỗ trợ hoặc resolver không giải quyết được | Kiểm tra thành phần thực sự đọc giá trị, environment và chính sách placeholder |
-| Không tìm được thuộc tính cấu hình | Sai khóa, thiếu nguồn thuộc tính hoặc khác profile | Kiểm tra các property source thực tế của environment |
-| SpEL trả `null` hoặc lỗi khi đọc biến | Chưa đăng ký biến hoặc truyền sai context | Đối chiếu tên biến và vòng đời context |
-| `#tenantId` dùng được nhưng `tenantId` không dùng được | Một bên là biến, một bên là thuộc tính root object | Chọn cú pháp đúng với dữ liệu đã cung cấp |
-| Không tìm được bean khi dùng `@policy` | Chưa có bean resolver hoặc tên bean không đúng | Dùng tích hợp có hỗ trợ hoặc cấu hình resolver có chủ đích |
-| Expression đúng ở projection nhưng lỗi ở query | Hai ngữ cảnh công bố các tên khác nhau | Dùng đúng tập biến và cú pháp của module tích hợp |
-| Lỗi ép kiểu khi lấy kết quả | Expression trả số hoặc object nhưng mã gọi giả định là chuỗi | Kiểm tra kiểu kết quả và cơ chế chuyển đổi |
-| Các tenant dùng chung một kết quả | Cache thiếu khóa context hoặc dùng chung context mutable | Tách context và kiểm tra chiến lược cache |
-| Thay đổi cấu hình nhưng giá trị không đổi | Kết quả đã được tính hoặc cache ở giai đoạn trước | Xác định thời điểm đánh giá và chính sách cập nhật |
-| Truy vấn không hợp lệ dù expression tính được | Kết quả không đáp ứng cú pháp hoặc giới hạn store | Kiểm tra tích hợp truy vấn và ràng buộc của kho dữ liệu |
+| The `${app.stage}` string remains literal | The string did not pass through a supporting mechanism or the resolver could not resolve it | Check which component actually reads the value, the environment, and the placeholder policy |
+| Configuration property not found | Wrong key, missing property source, or different profile | Inspect the actual property sources in the environment |
+| SpEL returns `null` or fails when reading a variable | Variable not registered or wrong context passed | Verify variable names and context lifecycle |
+| `#tenantId` works but `tenantId` does not | One is a variable, the other is a root object property | Use the syntax matching the provided data |
+| Bean not found when using `@policy` | Missing bean resolver or wrong bean name | Use a supporting integration or intentionally configure a resolver |
+| Expression works in a projection but fails in a query | The two contexts expose different names | Use the variable set and syntax of the integrating module |
+| Type cast error when retrieving result | Expression returns a number or object while caller assumes a string | Check result type and conversion mechanism |
+| Tenants share the same result | Cache key omits context data or a mutable context is shared | Isolate contexts and review caching strategy |
+| Configuration changes but value stays the same | Result was already computed or cached at an earlier phase | Determine evaluation timing and refresh policy |
+| Query is invalid even though expression evaluates | Result does not satisfy store syntax or constraints | Check query integration and data store constraints |
 
-Khi ghi log, ưu tiên tên template, vị trí khai báo và loại lỗi. Không đưa toàn bộ dữ liệu context hoặc các thuộc tính bí mật vào thông báo lỗi chỉ để dễ chẩn đoán.
+When logging, prefer logging the template name, declaration location, and error type. Do not include the full context data or secret properties in error messages just for diagnostic convenience.
 
-## 11. Bài thực hành
+## 11. Practice exercises
 
-### 11.1. Tạo tên tài nguyên theo môi trường và tenant
+### 11.1. Generating a resource name by environment and tenant
 
-Dùng ví dụ `ValueExpressionDemo` làm điểm bắt đầu.
+Use the `ValueExpressionDemo` example as a starting point.
 
-Yêu cầu:
+Requirements:
 
-1. Giữ template `orders-${app.stage:local}-#{#tenantId}`.
-2. Tạo context riêng cho tenant `acme` và `beta`.
-3. Đánh giá cùng một expression đã parse với từng context.
-4. Bỏ thuộc tính `app.stage` khỏi nguồn cấu hình để quan sát mặc định.
-5. Kiểm tra kết quả trước khi coi nó là tên tài nguyên hợp lệ.
+1. Keep the template `orders-${app.stage:local}-#{#tenantId}`.
+2. Create separate contexts for tenants `acme` and `beta`.
+3. Evaluate the same parsed expression against each context.
+4. Remove the `app.stage` property from the property source to observe the default.
+5. Validate the result before treating it as a valid resource name.
 
-Kết quả kỳ vọng khi environment có `app.stage=dev`:
+Expected output when the environment has `app.stage=dev`:
 
 ```text
 orders-dev-acme
 orders-dev-beta
 ```
 
-Khi không có `app.stage` trong bất kỳ nguồn thuộc tính nào của environment dùng cho bài thực hành:
+When `app.stage` is absent from all property sources in the environment used for the exercise:
 
 ```text
 orders-local-acme
 orders-local-beta
 ```
 
-Lưu ý `StandardEnvironment` còn có các nguồn hệ thống; xóa một khóa trong `MapPropertySource` tự tạo chưa chắc khiến khóa đó biến mất khỏi toàn bộ environment.
+Note that `StandardEnvironment` also includes system sources; removing a key from a custom `MapPropertySource` may not remove that key from the entire environment.
 
-### 11.2. So sánh kiểu kết quả
+### 11.2. Comparing result types
 
-Đánh giá các khai báo sau và ghi nhận giá trị cùng kiểu Java thực tế:
+Evaluate the following declarations and record both the value and the actual Java type:
 
 ```text
 #{10 + 5}
@@ -589,32 +589,32 @@ count-#{10 + 5}
 ${limits.page-size:20}
 ```
 
-Giải thích vì sao một giá trị nhìn giống số trong placeholder không tự có cùng kiểu với kết quả phép toán số nguyên của SpEL.
+Explain why a number-looking value in a placeholder does not automatically have the same type as the result of a SpEL integer arithmetic operation.
 
-### 11.3. Thiết kế một hợp đồng expression nhỏ
+### 11.3. Designing a small expression contract
 
-Giả sử repository fragment cần tạo nhãn log theo template:
+Suppose a repository fragment needs to generate a log label from the template:
 
 ```text
 ${app.stage:local}:#{#tenantId}:#{#operation}
 ```
 
-Hãy mô tả:
+Describe:
 
-- Nguồn đáng tin cậy của `tenantId`.
-- Các giá trị hợp lệ của `operation`.
-- Nơi lưu template và thời điểm parse.
-- Context được tạo cho mỗi thao tác như thế nào.
-- Vì sao không cache nhãn cuối cùng chỉ theo template.
+- The trusted source of `tenantId`.
+- The valid values for `operation`.
+- Where the template is stored and when it is parsed.
+- How the context is created for each operation.
+- Why the final label is not cached by template alone.
 
-Nhãn log không thay thế bộ lọc tenant trong truy vấn và cũng không tạo ra kiểm tra phân quyền.
+A log label does not replace a tenant filter in queries, nor does it perform an authorization check.
 
-## 12. Điểm cần ghi nhớ
+## 12. Key takeaways
 
-- `${...}` lấy giá trị cấu hình; `#{...}` đánh giá SpEL trong template.
-- Value expression có thể kết hợp văn bản cố định, placeholder và SpEL.
-- `ValueExpressionParser` xử lý khai báo; `ValueEvaluationContext` cung cấp dữ liệu cần để đánh giá.
-- Biến SpEL, thuộc tính root object, bean và khóa environment là các cách truy cập khác nhau.
-- Tính đúng của expression phụ thuộc context, thời điểm đánh giá, kiểu kết quả và cơ chế tích hợp.
-- Khả năng dùng expression trong query, projection hoặc mapping phải được xét theo từng module Spring Data.
-- Giữ đầu vào người dùng ở dạng dữ liệu, kiểm soát template và tách context theo lời gọi khi có dữ liệu tenant hoặc người dùng.
+- `${...}` retrieves configuration values; `#{...}` evaluates SpEL in a template.
+- A value expression can combine static text, placeholders, and SpEL.
+- `ValueExpressionParser` processes the declaration; `ValueEvaluationContext` supplies the data needed for evaluation.
+- SpEL variables, root object properties, beans, and environment keys are distinct access mechanisms.
+- Expression correctness depends on context, evaluation timing, result type, and the integration mechanism.
+- Support for expressions in queries, projections, or mappings must be checked per Spring Data module.
+- Keep user input as data, control templates, and isolate contexts per invocation when tenant or user data is involved.

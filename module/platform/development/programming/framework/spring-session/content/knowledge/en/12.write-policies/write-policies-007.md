@@ -1,40 +1,40 @@
-# Chỉ đọc phiên vẫn có thể cập nhật thời điểm truy cập hoặc phát sinh ghi
+# Read-Only Session Access Can Still Update Access Time or Trigger Writes
 
-Một request có thể chỉ đọc dữ liệu nghiệp vụ nhưng vẫn làm thay đổi session. Khi ứng dụng lấy HttpSession, Spring Session có thể cập nhật lastAccessedTime để phản ánh hoạt động mới nhất của người dùng. Khi session được lưu ở cuối request, repository ghi metadata mới và làm mới thời hạn lưu trữ tương ứng. Vì vậy, một endpoint “chỉ xem” vẫn có thể tạo lệnh ghi Redis hoặc JDBC dù controller không gọi setAttribute.
+A request may only read business data and still modify the session. When the application retrieves an HttpSession, Spring Session can update lastAccessedTime to reflect the user's latest activity. When the session is saved at the end of the request, the repository writes updated metadata and refreshes the corresponding expiration window. Consequently, a "read-only" endpoint can still generate Redis or JDBC write commands even if the controller never calls setAttribute.
 
-Để hiểu hiện tượng này, cần tách ba loại thay đổi: metadata vòng đời của session, thuộc tính session và dữ liệu nghiệp vụ. FlushMode quyết định thời điểm thay đổi session được đẩy xuống repository; SaveMode quyết định thuộc tính nào được ghi. Hai chính sách này không có nghĩa là một request chỉ đọc sẽ tuyệt đối không phát sinh ghi.
+To understand this behavior, separate three kinds of changes: session lifecycle metadata, session attributes, and business data. FlushMode decides when session changes are pushed to the repository; SaveMode decides which attributes are written. Neither policy guarantees that a read-only request will produce zero writes.
 
-Bài này tập trung vào cách session được truy cập trong request Servlet, vì sao thời điểm truy cập và TTL có thể thay đổi, cách chọn FlushMode/SaveMode, và cách kiểm tra lượng ghi thực tế khi ứng dụng chạy nhiều instance.
+This lesson focuses on how sessions are accessed in Servlet requests, why access timestamps and TTL can change, how to choose FlushMode/SaveMode, and how to inspect actual write volume when running across multiple instances.
 
-## 1. Ba loại dữ liệu cần phân biệt
+## 1. Three Kinds of Data to Distinguish
 
-Một session có thể chứa metadata do Spring Session quản lý và các thuộc tính do ứng dụng đặt vào.
+A session can hold metadata managed by Spring Session alongside attributes set by the application.
 
-| Loại dữ liệu | Ví dụ | Có thể đổi trong request chỉ đọc? |
+| Data type | Examples | Can change during a read-only request? |
 |---|---|---|
-| Metadata vòng đời | creationTime, lastAccessedTime, maxInactiveInterval | Có; việc sử dụng session có thể cập nhật lastAccessedTime |
-| Thuộc tính session | SPRING_SECURITY_CONTEXT, app.locale, app.activeCartId | Thường không đổi nếu chỉ đọc; có thể được đánh dấu lưu tùy SaveMode |
-| Dữ liệu nghiệp vụ | Hồ sơ, đơn hàng, giỏ hàng trong database | Không nhất thiết đổi nếu endpoint chỉ truy vấn |
+| Lifecycle metadata | creationTime, lastAccessedTime, maxInactiveInterval | Yes; using the session can update lastAccessedTime |
+| Session attributes | SPRING_SECURITY_CONTEXT, app.locale, app.activeCartId | Usually unchanged if only read; may still be marked for saving depending on SaveMode |
+| Business data | Profiles, orders, carts in the database | Does not necessarily change if the endpoint only queries |
 
-Ví dụ, controller hiển thị trang hồ sơ có thể:
+For example, a controller rendering a profile page might:
 
-1. Đọc Authentication hoặc một thuộc tính từ session.
-2. Gọi service tải hồ sơ bằng một truy vấn SELECT.
-3. Trả HTML hoặc JSON mà không thay đổi hồ sơ.
+1. Read Authentication or an attribute from the session.
+2. Call a service to load the profile with a SELECT query.
+3. Return HTML or JSON without modifying the profile.
 
-Dữ liệu nghiệp vụ không bị cập nhật. Tuy nhiên, việc Spring Security hoặc controller truy cập session có thể cập nhật thời điểm hoạt động của session. Khi request hoàn tất, Spring Session lưu metadata mới theo chính sách repository.
+Business data is not updated. However, Spring Security or the controller accessing the session can update the session's activity timestamp. When the request finishes, Spring Session persists the updated metadata according to repository policy.
 
-Vì vậy, “read-only” cần được xác định rõ là:
+Therefore, "read-only" needs clear definitions:
 
-- **Chỉ đọc nghiệp vụ:** không thay đổi đơn hàng, hồ sơ hoặc dữ liệu miền.
-- **Không thay đổi thuộc tính session:** không gọi setAttribute/removeAttribute và không sửa object mutable được lưu trong session.
-- **Không ghi bất kỳ dữ liệu session nào:** không thay đổi metadata, thuộc tính hoặc TTL ở repository.
+- **Business read-only:** does not modify orders, profiles, or domain data.
+- **No session attribute changes:** does not call setAttribute/removeAttribute and does not mutate mutable objects stored in the session.
+- **No session writes of any kind:** does not change metadata, attributes, or TTL in the repository.
 
-Hai khái niệm đầu không đảm bảo khái niệm thứ ba.
+The first two do not guarantee the third.
 
-## 2. Khi nào một request được xem là đã truy cập session?
+## 2. When Is a Request Considered to Have Accessed the Session?
 
-Trong Servlet, ứng dụng làm việc với HttpSession thông qua HttpServletRequest. Một số thao tác thường gặp:
+In Servlets, applications interact with HttpSession through HttpServletRequest. Common calls include:
 
 ~~~java
 HttpSession session = request.getSession();
@@ -44,20 +44,20 @@ HttpSession session = request.getSession();
 HttpSession session = request.getSession(false);
 ~~~
 
-Lời gọi getSession() tạo session nếu request chưa có session hợp lệ. Lời gọi getSession(false) chỉ lấy session hiện có và trả null nếu không có; nó không tạo session mới.
+Calling getSession() creates a session if the request does not already have a valid one. Calling getSession(false) only retrieves an existing session and returns null if none exists; it does not create a new session.
 
-Khi Spring Session bọc request, các thao tác truy cập session đi qua SessionRepositoryFilter và request wrapper. Khi session được lấy ra để phục vụ request, thời điểm lastAccessedTime có thể được cập nhật. Việc lưu metadata sau đó phụ thuộc repository và FlushMode.
+When Spring Session wraps the request, session access operations go through SessionRepositoryFilter and the request wrapper. When a session is retrieved to serve the request, lastAccessedTime can be updated. Persisting metadata afterward depends on the repository and FlushMode.
 
-Một cookie SESSION xuất hiện trong request không tự chứng minh controller đã sửa session. Cần phân biệt:
+A SESSION cookie appearing on a request does not itself prove the controller modified the session. Distinguish:
 
-- Request không truy cập HttpSession: ứng dụng có thể không cần tải hoặc lưu session, tùy filter và cơ chế lazy lookup.
-- Request gọi getSession(false) và tìm thấy session: session đã được truy cập; metadata hoạt động có thể thay đổi.
-- Request gọi getSession() khi chưa có session: ứng dụng tạo session mới, thường phát sinh ghi khi session được lưu.
-- Filter bảo mật truy cập session trước controller: dù controller không gọi HttpSession, session vẫn có thể được tải và cập nhật.
+- Request does not access HttpSession: the application may not need to load or save the session, depending on filters and lazy lookup behavior.
+- Request calls getSession(false) and finds a session: the session was accessed; activity metadata may change.
+- Request calls getSession() when no session exists: the application creates a new session, usually generating a write when the session is saved.
+- Security filters access the session before the controller: even if the controller never calls HttpSession, the session may still be loaded and updated.
 
-Spring Security có thể truy cập session để đọc hoặc lưu SecurityContext, request cache, CSRF state hoặc dữ liệu bảo mật khác tùy cấu hình. Do đó, cần kiểm tra toàn bộ filter chain khi điều tra một request tưởng như chỉ đọc.
+Spring Security may access the session to read or save SecurityContext, request cache, CSRF state, or other security data depending on configuration. Thus, inspect the entire filter chain when investigating an ostensibly read-only request.
 
-### Ví dụ endpoint chỉ đọc session
+### Example of a Session-Reading Endpoint
 
 ~~~java
 @GetMapping("/account/summary")
@@ -67,93 +67,93 @@ public AccountSummary summary(
 
     HttpSession session = request.getSession(false);
 
-    // Không tạo session mới nếu request không có session.
-    // Nếu session tồn tại, việc lấy session vẫn có thể cập nhật lastAccessedTime.
+    // Do not create a new session if the request does not have one.
+    // If a session exists, retrieving it can still update lastAccessedTime.
 
     return accountService.loadSummary(principal.userId());
 }
 ~~~
 
-Endpoint này không đặt hoặc xóa thuộc tính session. Tuy nhiên, khi session hiện hữu được lấy ra, Spring Session có thể ghi metadata hoạt động và làm mới thời hạn idle timeout.
+This endpoint neither sets nor removes session attributes. However, when an existing session is retrieved, Spring Session can write activity metadata and refresh the idle timeout.
 
-Nếu endpoint không cần session, hãy tránh gọi getSession() chỉ để kiểm tra hoặc ghi log. Dùng principal đã được Spring Security cung cấp nếu đủ cho nghiệp vụ, và kiểm tra cấu hình filter để biết liệu session có bị truy cập trước controller hay không.
+If an endpoint does not need a session, avoid calling getSession() merely to check or log. Use the principal already provided by Spring Security if sufficient for business logic, and check filter configuration to see whether the session is accessed before the controller.
 
-## 3. lastAccessedTime và idle timeout
+## 3. lastAccessedTime and Idle Timeout
 
-Spring Session theo dõi thời điểm session được truy cập gần nhất. Về khái niệm, thời điểm hết hạn không hoạt động được tính như sau:
+Spring Session tracks when the session was most recently accessed. Conceptually, the idle expiration timestamp is computed as:
 
 ~~~text
 expirationTime = lastAccessedTime + maxInactiveInterval
 ~~~
 
-Ví dụ:
+Example:
 
-| Thời điểm | Sự kiện |
+| Time | Event |
 |---|---|
-| 09:00 | Người dùng đăng nhập |
-| 09:10 | Truy cập trang hồ sơ |
-| 09:10 | lastAccessedTime được cập nhật |
-| 09:40 | Thời điểm hết hạn dự kiến nếu timeout là 30 phút |
-| 09:35 | Người dùng xem trang đơn hàng |
-| 09:35 | lastAccessedTime được cập nhật |
-| 10:05 | Thời điểm hết hạn dự kiến mới |
+| 09:00 | User logs in |
+| 09:10 | Visits profile page |
+| 09:10 | lastAccessedTime is updated |
+| 09:40 | Expected expiration if timeout is 30 minutes |
+| 09:35 | User views orders page |
+| 09:35 | lastAccessedTime is updated |
+| 10:05 | New expected expiration time |
 
-Một thao tác chỉ đọc vẫn có thể kéo dài idle timeout. Đây là hành vi hợp lý nếu chính sách định nghĩa rằng bất kỳ hoạt động được xác thực nào cũng giữ phiên đăng nhập. Nếu hệ thống muốn chỉ một số hành động mới làm mới idle timeout, cần thiết kế chính sách truy cập riêng; không thể dựa vào SaveMode để tạo ra quy tắc đó.
+A read-only operation can still extend the idle timeout. That is sensible if policy defines any authenticated activity as keeping the login session alive. If the system wants only specific actions to refresh the idle timeout, design a dedicated access policy; you cannot rely on SaveMode to enforce that rule.
 
-### Idle timeout khác absolute timeout
+### Idle Timeout Differs from Absolute Timeout
 
-Idle timeout hết hạn khi người dùng không hoạt động trong khoảng maxInactiveInterval. Absolute timeout giới hạn tổng tuổi của session kể từ lúc tạo hoặc đăng nhập, kể cả khi người dùng liên tục hoạt động.
+Idle timeout expires when the user is inactive for maxInactiveInterval. Absolute timeout caps the total age of the session since creation or login, even when the user remains continuously active.
 
-Ví dụ:
+Example:
 
-- Idle timeout: 30 phút không hoạt động.
-- Absolute timeout: 8 giờ kể từ lúc đăng nhập.
+- Idle timeout: 30 minutes of inactivity.
+- Absolute timeout: 8 hours from login.
 
-Một request chỉ đọc có thể làm mới idle timeout, nhưng không nên tự động kéo dài absolute timeout nếu chính sách yêu cầu giới hạn tuổi phiên. Ứng dụng cần lưu thời điểm xác thực hoặc thời điểm tạo phiên và kiểm tra riêng khi xử lý request.
+A read-only request can refresh the idle timeout, yet should not automatically extend an absolute timeout if policy caps session lifetime. The application must store the authentication timestamp or session creation timestamp and enforce it explicitly when handling requests.
 
-## 4. Vì sao request chỉ đọc vẫn có thể ghi Redis/JDBC?
+## 4. Why Can Read-Only Requests Still Write to Redis/JDBC?
 
-Khi session được truy cập, Spring Session có thể cập nhật lastAccessedTime. Repository cần lưu thay đổi metadata đó để các instance khác thấy thời điểm hoạt động mới và để TTL được điều chỉnh theo idle timeout.
+When a session is accessed, Spring Session may update lastAccessedTime. The repository needs to persist that metadata change so other instances see the latest activity timestamp and TTL adjusts to the idle timeout.
 
-Với Redis, thao tác có thể bao gồm cập nhật hash session, TTL của key session và các key theo dõi expiration tùy repository. Với RedisIndexedSessionRepository, còn có các cấu trúc expiration/index liên quan. Với JDBC, repository có thể cập nhật các cột thời gian truy cập và hết hạn trong bảng session.
+With Redis, operations can include updating the session hash, the session key TTL, and expiration-tracking keys depending on the repository. With RedisIndexedSessionRepository, related expiration/index structures are also updated. With JDBC, the repository may update access time and expiry time columns in the session table.
 
-Một request chỉ đọc có thể tạo ra các thao tác như:
+A read-only request can trigger operations such as:
 
-| Tình huống | Dữ liệu có thể được ghi |
+| Scenario | Data that may be written |
 |---|---|
-| Đọc session hiện có | lastAccessedTime và thời hạn tương ứng |
-| Đọc thuộc tính session với SaveMode.ON_GET_ATTRIBUTE | Thuộc tính đã đọc có thể được đưa vào tập thuộc tính cần lưu |
-| Đặt thuộc tính mới | Thuộc tính mới và metadata liên quan |
-| Gọi getSession() khi chưa có session | Bản ghi session mới và cookie ID |
-| Chỉ truy vấn database nghiệp vụ, không truy cập session | Có thể không phát sinh ghi session từ request đó |
+| Reading an existing session | lastAccessedTime and corresponding expiration |
+| Reading a session attribute with SaveMode.ON_GET_ATTRIBUTE | The read attribute may be included in the set to save |
+| Setting a new attribute | The new attribute and related metadata |
+| Calling getSession() when no session exists | A new session record and ID cookie |
+| Querying only the business database without accessing the session | May produce no session writes from that request |
 
-Không nên kết luận rằng mỗi request có cookie luôn tạo một lần ghi. Hành vi thực tế phụ thuộc request có truy cập session không, filter chain có dùng session không, repository nào được cấu hình và chính sách lưu/flush.
+Do not conclude that every request carrying a cookie always produces a write. Actual behavior depends on whether the request accesses the session, whether the filter chain uses the session, which repository is configured, and save/flush policies.
 
-### Tác động khi tải lớn
+### Impact Under Heavy Load
 
-Giả sử có 10.000 request đọc mỗi phút và phần lớn request truy cập session. Dù không cập nhật thuộc tính nào, metadata truy cập vẫn có thể được làm mới. Điều này có thể tạo tải ghi đáng kể lên Redis hoặc database session.
+Suppose there are 10,000 read requests per minute and most access the session. Even without updating any attributes, access metadata can still be refreshed. That can generate substantial write load on Redis or the session database.
 
-Các tác động có thể gồm:
+Potential impacts include:
 
-- Tăng lệnh ghi và băng thông giữa ứng dụng với Redis/JDBC.
-- Tăng tải transaction, connection pool và log ghi của database.
-- Tăng độ trễ cuối request nếu session phải flush trước khi response hoàn tất.
-- Tăng replication traffic và chi phí persistence của Redis.
-- Tăng khả năng hai request đồng thời ghi metadata session.
-- Tạo nhiều hoạt động cleanup/expiration hơn khi session có TTL ngắn và số lượng lớn.
+- Increased write commands and bandwidth between the application and Redis/JDBC.
+- Higher transaction, connection pool, and write-log load on the database.
+- Higher tail latency at the end of requests if the session must flush before the response completes.
+- Higher Redis replication traffic and persistence overhead.
+- Greater likelihood of two concurrent requests writing session metadata.
+- More cleanup/expiration activity when sessions have short TTLs and high volume.
 
-Hãy đo bằng metric repository, Redis command statistics, database monitoring và tracing đã che thông tin nhạy cảm. Không giả định controller không gọi setAttribute thì hệ thống không ghi.
+Measure using repository metrics, Redis command statistics, database monitoring, and tracing with sensitive information masked. Do not assume that because a controller never calls setAttribute, the system performs no writes.
 
-## 5. FlushMode: thời điểm ghi session
+## 5. FlushMode: Session Write Timing
 
-FlushMode quyết định khi nào thay đổi session được ghi xuống kho dữ liệu. Hai chế độ phổ biến:
+FlushMode determines when session changes are written to the data store. Two common modes:
 
-| Chế độ | Hành vi | Tác động |
+| Mode | Behavior | Impact |
 |---|---|---|
-| ON_SAVE | Repository lưu khi SessionRepository.save được gọi; trong Servlet flow thường gần cuối request | Gom các thay đổi trong request và giảm số lần ghi trung gian |
-| IMMEDIATE | Thay đổi được ghi xuống repository sớm nhất có thể sau thao tác thay đổi | Thay đổi xuất hiện sớm hơn nhưng có thể tăng số lần I/O |
+| ON_SAVE | Repository writes when SessionRepository.save is called; in Servlet flow usually near request end | Batches changes during the request and reduces intermediate writes |
+| IMMEDIATE | Changes are written to the repository as early as possible after a mutating operation | Changes appear sooner, but may increase I/O operations |
 
-Ví dụ cấu hình Redis:
+Redis configuration example:
 
 ~~~java
 @Configuration
@@ -166,23 +166,23 @@ public class SessionConfiguration {
 }
 ~~~
 
-Với ON_SAVE, một request có thể truy cập session, cập nhật lastAccessedTime và chỉ lưu khi request kết thúc. Điều đó không có nghĩa là metadata sẽ không được lưu; nó chỉ quyết định thời điểm flush.
+With ON_SAVE, a request can access the session, update lastAccessedTime, and save only when the request ends. That does not mean metadata will not be saved; it only governs flush timing.
 
-Với IMMEDIATE, các thay đổi có thể được gửi xuống kho sớm hơn. Nếu một request đặt nhiều thuộc tính liên tiếp, có thể phát sinh nhiều thao tác lưu riêng hoặc nhiều lần cập nhật repository, tùy implementation. Không chọn IMMEDIATE chỉ vì muốn “session mới nhất”; cần cân nhắc tải I/O và yêu cầu nhất quán.
+With IMMEDIATE, changes can be sent to the store earlier. If a request sets multiple attributes sequentially, multiple separate saves or repository updates may occur depending on the implementation. Do not pick IMMEDIATE just to get "the freshest session"; weigh I/O load and consistency requirements.
 
-FlushMode không phải chế độ read-only. Nó không vô hiệu hóa việc lưu metadata hoặc thuộc tính session.
+FlushMode is not a read-only mode. It does not disable saving session metadata or attributes.
 
-## 6. SaveMode: thuộc tính nào được ghi?
+## 6. SaveMode: Which Attributes Are Written?
 
-SaveMode quyết định tập thuộc tính session nào được đưa vào thao tác lưu. Các chế độ phổ biến:
+SaveMode decides which set of session attributes is included in a save operation. Common modes:
 
-| Chế độ | Thuộc tính được lưu | Trường hợp phù hợp |
+| Mode | Attributes saved | When it fits |
 |---|---|---|
-| ON_SET_ATTRIBUTE | Thuộc tính được đặt hoặc thay đổi bằng setAttribute | Mặc định hợp lý khi ứng dụng thay đổi thuộc tính theo cách rõ ràng |
-| ON_GET_ATTRIBUTE | Thuộc tính được đặt hoặc đã được đọc trong request | Khi ứng dụng sửa object mutable tại chỗ sau khi lấy từ session |
-| ALWAYS | Tất cả thuộc tính session được lưu mỗi lần save | Khi cần lưu toàn bộ trạng thái và chấp nhận lượng ghi lớn hơn |
+| ON_SET_ATTRIBUTE | Attributes set or modified via setAttribute | Sensible default when the application updates attributes explicitly |
+| ON_GET_ATTRIBUTE | Attributes set or read during the request | When the application mutates mutable objects in place after retrieving them from the session |
+| ALWAYS | All session attributes saved on every save | When the entire state must be saved and higher write volume is acceptable |
 
-Ví dụ, nếu session chứa một danh sách:
+For example, if a session holds a list:
 
 ~~~java
 @SuppressWarnings("unchecked")
@@ -192,9 +192,9 @@ List<String> recentItems =
 recentItems.add(itemId);
 ~~~
 
-Đoạn code sửa object mutable tại chỗ nhưng không gọi setAttribute lại. Với ON_SET_ATTRIBUTE, repository có thể không đánh dấu thuộc tính đó là đã thay đổi. Với ON_GET_ATTRIBUTE, thuộc tính được đọc có thể được đưa vào tập cần lưu, nên thay đổi bên trong object có cơ hội được ghi.
+This snippet mutates the mutable object in place without calling setAttribute again. Under ON_SET_ATTRIBUTE, the repository may not mark that attribute as changed. Under ON_GET_ATTRIBUTE, the read attribute can be included in the save set, giving the internal mutation a chance to persist.
 
-Cách rõ ràng hơn là tạo collection mới và đặt lại thuộc tính:
+A clearer approach is creating a new collection and re-setting the attribute:
 
 ~~~java
 List<String> updated = new ArrayList<>(recentItems);
@@ -202,37 +202,37 @@ updated.add(itemId);
 session.setAttribute("app.recentItems", updated);
 ~~~
 
-### SaveMode không quyết định metadata
+### SaveMode Does Not Govern Metadata
 
-Đây là điểm quan trọng khi phân tích request chỉ đọc:
+This is a key point when analyzing read-only requests:
 
-- ON_SET_ATTRIBUTE giới hạn thuộc tính được ghi, nhưng không đảm bảo metadata session không đổi.
-- ON_GET_ATTRIBUTE có thể khiến các thuộc tính chỉ đọc cũng được đưa vào tập lưu.
-- ALWAYS có thể ghi lại toàn bộ thuộc tính mỗi lần lưu, kể cả khi request chỉ đọc.
-- lastAccessedTime và expiration metadata thuộc vòng đời session, không phải thuộc tính nghiệp vụ do controller đặt.
+- ON_SET_ATTRIBUTE limits which attributes are written, yet does not ensure session metadata remains unchanged.
+- ON_GET_ATTRIBUTE can cause read-only attributes to also enter the save set.
+- ALWAYS can rewrite all attributes on every save, even when the request only reads.
+- lastAccessedTime and expiration metadata belong to session lifecycle, not business attributes set by controllers.
 
-Vì vậy, chuyển từ ALWAYS sang ON_SET_ATTRIBUTE có thể giảm lượng dữ liệu thuộc tính phải serialize và ghi, nhưng không nhất thiết loại bỏ thao tác cập nhật metadata hoặc TTL.
+Thus, switching from ALWAYS to ON_SET_ATTRIBUTE can reduce attribute serialization and write volume, without necessarily eliminating metadata or TTL updates.
 
-## 7. Chọn FlushMode và SaveMode cùng nhau
+## 7. Choosing FlushMode and SaveMode Together
 
-Hai chính sách trả lời hai câu hỏi khác nhau. Có thể phối hợp như sau:
+The two policies answer two different questions. They can be combined as follows:
 
-| FlushMode | SaveMode | Ý nghĩa |
+| FlushMode | SaveMode | Meaning |
 |---|---|---|
-| ON_SAVE | ON_SET_ATTRIBUTE | Ghi khi request lưu; chỉ lưu thuộc tính được đặt/thay đổi rõ ràng |
-| ON_SAVE | ON_GET_ATTRIBUTE | Ghi gần cuối request; lưu cả thuộc tính đã đọc để hỗ trợ sửa object tại chỗ |
-| ON_SAVE | ALWAYS | Ghi gần cuối request; serialize/lưu toàn bộ thuộc tính |
-| IMMEDIATE | ON_SET_ATTRIBUTE | Ghi thay đổi thuộc tính sớm; chỉ các thuộc tính được đặt/thay đổi |
-| IMMEDIATE | ON_GET_ATTRIBUTE | Ghi sớm; các thuộc tính đã đọc cũng có thể được lưu |
-| IMMEDIATE | ALWAYS | Chính sách có thể tạo nhiều I/O và payload lớn nhất |
+| ON_SAVE | ON_SET_ATTRIBUTE | Writes when the request saves; saves only attributes explicitly set/changed |
+| ON_SAVE | ON_GET_ATTRIBUTE | Writes near request end; also saves read attributes to support in-place object mutation |
+| ON_SAVE | ALWAYS | Writes near request end; serializes/saves all attributes |
+| IMMEDIATE | ON_SET_ATTRIBUTE | Writes attribute changes early; only attributes set/changed |
+| IMMEDIATE | ON_GET_ATTRIBUTE | Writes early; read attributes may also be saved |
+| IMMEDIATE | ALWAYS | Policy likely to generate the most I/O and largest payloads |
 
-Đối với ứng dụng web thông thường, ON_SAVE + ON_SET_ATTRIBUTE thường là điểm khởi đầu hợp lý. Cặp này gom thao tác lưu ở cuối request và tránh serialize toàn bộ thuộc tính khi không cần. Tuy nhiên, vẫn cần đo xem metadata truy cập và TTL có tạo tải ghi đáng kể hay không.
+For typical web applications, ON_SAVE + ON_SET_ATTRIBUTE is usually a solid starting point. This pair batches saving at request end and avoids unnecessary serialization of all attributes. Still, measure whether access metadata and TTL create significant write load.
 
-Nếu code hiện tại sửa object mutable trong session mà không gọi setAttribute, hãy sửa cách cập nhật hoặc cân nhắc ON_GET_ATTRIBUTE sau khi đo tác động. Không chuyển sang ALWAYS như giải pháp mặc định cho mọi lỗi mất cập nhật.
+If existing code mutates mutable objects in the session without calling setAttribute, fix the update pattern or consider ON_GET_ATTRIBUTE after measuring impact. Do not switch to ALWAYS as a blanket workaround for lost-update bugs.
 
-## 8. Cấu hình trong Spring Boot và ứng dụng Java
+## 8. Configuration in Spring Boot and Java Applications
 
-Với ứng dụng dùng annotation, có thể đặt FlushMode và SaveMode trên cấu hình repository phù hợp. Ví dụ Redis:
+In annotation-driven applications, FlushMode and SaveMode can be set on the appropriate repository configuration. Redis example:
 
 ~~~java
 @Configuration
@@ -244,7 +244,7 @@ class SessionConfiguration {
 }
 ~~~
 
-JDBC cũng có cấu hình session tương ứng hỗ trợ các chính sách lưu:
+JDBC also has corresponding session configuration supporting write policies:
 
 ~~~java
 @Configuration
@@ -256,13 +256,13 @@ class JdbcSessionConfiguration {
 }
 ~~~
 
-Trong Spring Boot, các property và khả năng cấu hình phụ thuộc phiên bản Spring Boot/Spring Session. Hãy kiểm tra metadata cấu hình của dependency đang dùng, tránh đồng thời bật auto-configuration và khai báo annotation tạo thêm repository/filter thứ hai.
+In Spring Boot, properties and configuration capabilities depend on the Spring Boot/Spring Session version. Check the configuration metadata of your dependencies, and avoid enabling auto-configuration while simultaneously declaring annotations that create a second repository/filter.
 
-Dù dùng Redis hay JDBC, ý nghĩa của hai chính sách vẫn cần được hiểu riêng: FlushMode điều khiển thời điểm ghi; SaveMode điều khiển thuộc tính được lưu. Cả hai không thay đổi quy tắc xác thực hoặc quyền truy cập.
+Whether using Redis or JDBC, the semantics of both policies must be understood separately: FlushMode controls write timing; SaveMode controls which attributes are saved. Neither alters authentication or authorization rules.
 
-## 9. getSession(false) có tránh được ghi không?
+## 9. Does getSession(false) Avoid Writes?
 
-getSession(false) tránh tạo một session mới nếu request không có session hiện tại. Điều này hữu ích cho endpoint công khai, nơi ứng dụng chỉ muốn kiểm tra xem session có tồn tại hay không.
+getSession(false) avoids creating a new session if the request has no current session. This is useful for public endpoints where the application only wants to check whether a session exists.
 
 ~~~java
 HttpSession session = request.getSession(false);
@@ -274,15 +274,15 @@ if (session == null) {
 return ResponseEntity.ok("session-present");
 ~~~
 
-Tuy nhiên, nếu session tồn tại và được trả về, việc truy cập session vẫn có thể cập nhật lastAccessedTime. Do đó, getSession(false) tránh ghi do tạo session mới nhưng không đảm bảo không có ghi metadata.
+However, if a session exists and is returned, accessing it can still update lastAccessedTime. Hence, getSession(false) avoids writes from creating a new session, but does not guarantee zero metadata writes.
 
-Đừng gọi getSession() trong mọi request chỉ để lấy ID hoặc ghi log. Nếu không có session, lời gọi đó có thể tạo session mới không cần thiết, làm phát cookie và lưu dữ liệu vào repository.
+Do not call getSession() on every request just to fetch an ID or write logs. When no session exists, that call can create an unnecessary new session, issuing a cookie and writing data to the repository.
 
-Nếu endpoint không cần session, tốt nhất không truy cập HttpSession. Tuy nhiên, Spring Security hoặc filter khác vẫn có thể dùng session trước controller. Hãy kiểm tra SecurityContextRepository, request cache, CSRF và các filter tùy chỉnh. Cấu hình stateless cho một nhóm API có thể giảm việc dùng session nếu kiến trúc xác thực cho phép, nhưng không nên thay đổi chỉ để giảm I/O mà bỏ qua yêu cầu bảo mật.
+If an endpoint does not need a session, it is best not to access HttpSession. Still, Spring Security or another filter may use the session before the controller. Check SecurityContextRepository, request cache, CSRF, and custom filters. Stateless configuration for a group of APIs can reduce session usage if the authentication architecture allows it, but should not be changed solely to save I/O while ignoring security requirements.
 
-## 10. Transaction read-only của nghiệp vụ không ngăn ghi session
+## 10. Read-Only Business Transactions Do Not Prevent Session Writes
 
-Một service có thể dùng:
+A service may use:
 
 ~~~java
 @Transactional(readOnly = true)
@@ -291,119 +291,119 @@ public AccountSummary loadSummary(UUID userId) {
 }
 ~~~
 
-readOnly=true là gợi ý/chính sách cho transaction nghiệp vụ theo transaction manager và database đang dùng. Nó không tự động biến Spring Session thành read-only.
+readOnly=true is a hint/policy for the business transaction per the transaction manager and database in use. It does not automatically make Spring Session read-only.
 
-Nếu session được quản lý bởi Redis, thao tác lưu session diễn ra qua RedisConnectionFactory và không thuộc transaction đọc của database nghiệp vụ. Nếu session được quản lý bằng JDBC, repository session có thể dùng transaction manager và propagation riêng theo cấu hình của nó. Vì vậy, không được giả định transaction đọc của service sẽ chặn hoặc rollback việc lưu metadata session.
+If sessions are managed by Redis, session saving happens through RedisConnectionFactory and is outside the business database's read-only transaction. If sessions are managed by JDBC, the session repository may use its own transaction manager and propagation depending on configuration. Therefore, never assume a service's read-only transaction blocks or rolls back saving session metadata.
 
-Nếu yêu cầu của endpoint là không ghi database nghiệp vụ, hãy xác minh query và transaction nghiệp vụ. Nếu yêu cầu là không phát sinh ghi ở kho session, cần kiểm tra riêng việc truy cập HttpSession, filter chain và repository.
+If an endpoint must not write to the business database, verify business queries and transactions. If it must not trigger writes to the session store, inspect HttpSession access, the filter chain, and the repository separately.
 
-## 11. Request đồng thời và cập nhật metadata
+## 11. Concurrent Requests and Metadata Updates
 
-Một người dùng có thể mở nhiều tab hoặc gửi request song song. Hai request có thể cùng tải session ở thời điểm gần nhau, sau đó cập nhật lastAccessedTime hoặc thuộc tính theo các nhịp khác nhau.
+A user can open multiple tabs or send parallel requests. Two requests may load the same session close together and then update lastAccessedTime or attributes on different schedules.
 
-Ví dụ:
+Example:
 
-1. Request A tải session với lastAccessedTime là 10:00:00.
-2. Request B tải cùng session sau đó và có thời gian mới hơn.
-3. Request B lưu session.
-4. Request A hoàn tất muộn hơn và lưu snapshot cũ hơn.
+1. Request A loads the session with lastAccessedTime at 10:00:00.
+2. Request B loads the same session afterward with a newer timestamp.
+3. Request B saves the session.
+4. Request A finishes later and saves an older snapshot.
 
-Tùy repository, flush/save mode và cách thay đổi session, việc lưu sau có thể ghi đè một phần dữ liệu mới hơn nếu cùng một thuộc tính bị cập nhật. Không coi session repository là cơ chế transaction nguyên tử cho mọi thuộc tính.
+Depending on the repository, flush/save mode, and how the session was modified, a later save can overwrite part of newer data if the same attribute is updated. Do not treat the session repository as an atomic transaction mechanism across all attributes.
 
-Các nguyên tắc:
+Guidelines:
 
-- Tránh lưu object nghiệp vụ lớn hoặc collection mutable vào session.
-- Dùng ON_SET_ATTRIBUTE và đặt lại thuộc tính sau khi tạo giá trị mới.
-- Đặt dữ liệu cần nhất quán vào database nghiệp vụ và dùng optimistic locking/transaction.
-- Không dùng session làm bộ đếm giao dịch hoặc nguồn sự thật cho số dư, tồn kho và trạng thái thanh toán.
-- Kiểm thử hai request đồng thời khi cả hai cùng đọc và ghi session.
+- Avoid storing large business objects or mutable collections in the session.
+- Use ON_SET_ATTRIBUTE and re-set attributes after creating new values.
+- Put data requiring consistency into the business database with optimistic locking/transactions.
+- Do not use the session as a transaction counter or source of truth for balances, inventory, and payment states.
+- Test two concurrent requests when both read and write the session.
 
-lastAccessedTime là metadata hoạt động; nó không nên được dùng để xác định thứ tự giao dịch nghiệp vụ hoặc thay thế audit timestamp.
+lastAccessedTime is activity metadata; it should not be used to order business transactions or replace audit timestamps.
 
-## 12. Đo và chẩn đoán lượng ghi do request chỉ đọc
+## 12. Measuring and Diagnosing Writes from Read-Only Requests
 
-Khi nghi ngờ endpoint chỉ đọc đang tạo quá nhiều thao tác Redis/JDBC, hãy quan sát cả tầng web và tầng repository.
+When suspecting a read-only endpoint generates excessive Redis/JDBC operations, observe both the web layer and the repository layer.
 
-Các chỉ số nên theo dõi:
+Metrics to monitor:
 
-- Số request có truy cập HttpSession theo endpoint.
-- Số lần tạo session mới ngoài dự kiến.
-- Số lần save session và thời gian save.
-- Số lệnh Redis liên quan tới session, độ trễ và lượng dữ liệu ghi.
-- Số câu UPDATE/INSERT trong bảng Spring Session JDBC.
-- Tỷ lệ request đọc nghiệp vụ nhưng vẫn có ghi session.
-- Số lần cập nhật lastAccessedTime và refresh TTL nếu có thể đo qua instrumentation.
-- Lỗi connection pool, transaction, serialization và timeout.
+- Requests accessing HttpSession per endpoint.
+- Unexpected new session creations.
+- Session save count and save duration.
+- Session-related Redis commands, latency, and bytes written.
+- UPDATE/INSERT statement count on Spring Session JDBC tables.
+- Ratio of business-read requests that still perform session writes.
+- lastAccessedTime updates and TTL refreshes if measurable via instrumentation.
+- Connection pool, transaction, serialization, and timeout errors.
 
-Không ghi session ID, cookie hoặc SecurityContext vào log. Metric label nên dùng route template, repository type, environment và outcome; tránh dùng principal hoặc session ID làm label có cardinality cao.
+Never log session IDs, cookies, or SecurityContext. Metric labels should use route templates, repository type, environment, and outcome; avoid using principals or session IDs as high-cardinality labels.
 
-### Quy trình kiểm tra
+### Diagnostic Workflow
 
-1. Chọn endpoint được cho là chỉ đọc.
-2. Xác nhận controller/service không gọi setAttribute, removeAttribute hoặc sửa object mutable trong session.
-3. Kiểm tra filter chain xem Spring Security hoặc filter tùy chỉnh có truy cập session không.
-4. Gửi request có và không có cookie để so sánh.
-5. So sánh request không truy cập session với request gọi getSession(false).
-6. Quan sát lệnh Redis hoặc câu SQL của repository session.
-7. Thử ON_SAVE + ON_SET_ATTRIBUTE, sau đó so sánh với cấu hình hiện tại.
-8. Xác nhận TTL vẫn đáp ứng idle timeout và hành vi xác thực không thay đổi.
-9. Kiểm tra tải đồng thời và độ trễ cuối request.
+1. Pick an endpoint expected to be read-only.
+2. Confirm the controller/service does not call setAttribute, removeAttribute, or mutate mutable objects in the session.
+3. Check the filter chain to see if Spring Security or custom filters access the session.
+4. Send requests with and without cookies to compare.
+5. Compare requests that never access the session against requests calling getSession(false).
+6. Observe Redis commands or SQL statements from the session repository.
+7. Test ON_SAVE + ON_SET_ATTRIBUTE and compare against current configuration.
+8. Verify TTL still satisfies idle timeout and authentication behavior remains unchanged.
+9. Check concurrent load and end-of-request latency.
 
-Không dựa vào một lần chạy đơn lẻ. Hãy thử với số lượng request đủ lớn và cùng điều kiện để tránh kết luận sai do cache, connection pool hoặc tác vụ nền.
+Do not rely on a single run. Test with sufficient request volume under matching conditions to avoid skewed conclusions from caches, connection pools, or background tasks.
 
-## 13. Ma trận kiểm thử chính sách ghi
+## 13. Write Policy Test Matrix
 
-| Ca kiểm thử | Thao tác | Điều cần xác nhận |
+| Test case | Action | What to verify |
 |---|---|---|
-| Request không có session | Gọi endpoint công khai không truy cập HttpSession | Không tạo session ngoài ý muốn |
-| getSession(false), không có session | Request không gửi cookie | Trả null và không tạo session mới |
-| getSession(false), có session | Gửi cookie hợp lệ | Session được đọc; kiểm tra metadata và TTL có được cập nhật |
-| Chỉ đọc thuộc tính | Gọi getAttribute | SaveMode có hành vi như cấu hình |
-| Đặt thuộc tính | Gọi setAttribute | Thuộc tính được lưu theo SaveMode |
-| Sửa object tại chỗ | Đọc collection rồi sửa mà không set lại | Xác nhận ON_SET_ATTRIBUTE và ON_GET_ATTRIBUTE khác nhau |
-| ON_SAVE | Thay đổi session trong request | Ghi được thực hiện khi repository save |
-| IMMEDIATE | Thay đổi session | Ghi xảy ra sớm hơn; đo số thao tác I/O |
-| ALWAYS | Request chỉ đọc session | Kiểm tra toàn bộ thuộc tính có bị ghi lại |
-| Transaction nghiệp vụ read-only | Truy vấn service có @Transactional(readOnly=true) | Phân biệt ghi nghiệp vụ và ghi repository session |
-| Hai request song song | Cùng truy cập/cập nhật một session | Kiểm tra cập nhật bị ghi đè hoặc mất dữ liệu |
-| Nhiều instance | Request tiếp theo được định tuyến sang node khác | Node khác nhìn thấy metadata/session theo repository |
+| Request without a session | Call public endpoint without accessing HttpSession | No unintended session created |
+| getSession(false), no session | Send request without cookie | Returns null and creates no new session |
+| getSession(false), with session | Send valid cookie | Session is read; check whether metadata and TTL update |
+| Read attribute only | Call getAttribute | SaveMode behaves as configured |
+| Set attribute | Call setAttribute | Attribute is saved per SaveMode |
+| Mutate object in place | Read collection and mutate without re-setting | Confirm ON_SET_ATTRIBUTE and ON_GET_ATTRIBUTE differ |
+| ON_SAVE | Modify session during request | Write happens when repository saves |
+| IMMEDIATE | Modify session | Write happens earlier; measure I/O operations |
+| ALWAYS | Read-only session request | Check whether all attributes are rewritten |
+| Read-only business transaction | Query service with @Transactional(readOnly=true) | Distinguish business writes from session repository writes |
+| Two parallel requests | Access/update same session concurrently | Check for overwritten updates or lost data |
+| Multiple instances | Route next request to another node | Other node sees metadata/session via repository |
 
-Integration test nên chạy với Redis hoặc JDBC repository tương ứng. MockHttpSession có thể kiểm thử controller nhưng không chứng minh TTL, lệnh ghi, transaction hoặc FlushMode/SaveMode của repository thật.
+Integration tests should run against the corresponding Redis or JDBC repository. MockHttpSession can test controllers, but does not prove TTL, write commands, transactions, or FlushMode/SaveMode of a real repository.
 
-## 14. Chọn chính sách theo mục tiêu
+## 14. Choosing Policies by Goal
 
-| Mục tiêu | Hướng xử lý |
+| Goal | Approach |
 |---|---|
-| Giảm số lần ghi trung gian trong một request | Ưu tiên đánh giá FlushMode.ON_SAVE |
-| Tránh serialize mọi thuộc tính session | Đánh giá SaveMode.ON_SET_ATTRIBUTE |
-| Ứng dụng sửa object mutable trong session mà không set lại | Sửa code để set lại; hoặc cân nhắc ON_GET_ATTRIBUTE với đo đạc |
-| Giữ idle timeout chính xác theo hoạt động | Cho phép cập nhật lastAccessedTime theo chính sách truy cập session |
-| Endpoint công khai không cần session | Tránh truy cập HttpSession và tránh tạo session mới |
-| API stateless | Cấu hình bảo mật stateless phù hợp với kiến trúc, xác minh filter không dùng session |
-| Không muốn request đọc kéo dài phiên đăng nhập | Thiết kế chính sách idle/absolute timeout riêng, không kỳ vọng SaveMode giải quyết |
-| Dữ liệu nghiệp vụ cần tính nguyên tử | Lưu trong database nghiệp vụ với transaction/locking phù hợp |
+| Reduce intermediate writes within a request | Evaluate FlushMode.ON_SAVE first |
+| Avoid serializing every session attribute | Evaluate SaveMode.ON_SET_ATTRIBUTE |
+| Application mutates mutable objects in session without re-setting | Fix code to re-set; or consider ON_GET_ATTRIBUTE with measurement |
+| Keep idle timeout accurate to activity | Allow lastAccessedTime updates per session access policy |
+| Public endpoint not needing a session | Avoid accessing HttpSession and avoid creating new sessions |
+| Stateless API | Configure stateless security fitting architecture; verify filters do not use sessions |
+| Prevent read requests from extending login sessions | Design dedicated idle/absolute timeout policy; do not expect SaveMode to solve it |
+| Business data requiring atomicity | Store in business database with appropriate transactions/locking |
 
-Đừng hy sinh ý nghĩa của idle timeout chỉ để giảm vài thao tác ghi. Nếu mọi hoạt động được xác thực phải giữ phiên đăng nhập, cập nhật lastAccessedTime là hành vi cần thiết. Nếu chỉ một nhóm hoạt động được phép kéo dài phiên, hãy định nghĩa rõ nhóm hoạt động đó và thực hiện kiểm tra timeout riêng.
+Do not sacrifice idle timeout semantics just to save a few writes. If any authenticated activity should keep the login session alive, updating lastAccessedTime is required behavior. If only a specific subset of actions may extend a session, define that subset clearly and implement dedicated timeout checks.
 
-## 15. Checklist trước khi tối ưu write policy
+## 15. Checklist Before Optimizing Write Policies
 
-Trước khi thay đổi chính sách ghi session, hãy xác nhận:
+Before changing session write policies, verify:
 
-- Đã phân biệt metadata session, thuộc tính session và dữ liệu nghiệp vụ.
-- Đã xác định request/filter nào thực sự truy cập HttpSession.
-- Đã biết getSession(false) tránh tạo session mới nhưng không nhất thiết tránh cập nhật lastAccessedTime.
-- FlushMode được chọn theo thời điểm cần ghi và ngân sách I/O.
-- SaveMode phù hợp với cách ứng dụng cập nhật thuộc tính.
-- Không sửa object mutable trong session mà không hiểu cơ chế dirty tracking.
-- Transaction read-only của nghiệp vụ không bị nhầm là read-only của repository session.
-- Đã đo Redis/JDBC write load trước và sau thay đổi.
-- Đã kiểm thử idle timeout, absolute timeout và logout.
-- Đã kiểm thử nhiều request đồng thời và nhiều instance.
-- Không ghi session ID hoặc dữ liệu xác thực vào log/metric.
+- Distinguished session metadata, session attributes, and business data.
+- Identified which requests/filters actually access HttpSession.
+- Understood that getSession(false) avoids creating a new session but does not necessarily avoid updating lastAccessedTime.
+- Selected FlushMode based on needed write timing and I/O budget.
+- Aligned SaveMode with how the application updates attributes.
+- No unguarded mutations of mutable objects in the session without understanding dirty tracking.
+- Read-only business transactions are not mistaken for read-only session repositories.
+- Measured Redis/JDBC write load before and after changes.
+- Tested idle timeout, absolute timeout, and logout.
+- Tested concurrent requests and multiple instances.
+- Never logged session IDs or authentication data into logs/metrics.
 
-Một request chỉ đọc vẫn có thể là một hoạt động session. Khi request truy cập HttpSession, Spring Session có thể cập nhật lastAccessedTime và làm mới TTL để phản ánh idle timeout. SaveMode giúp kiểm soát thuộc tính được lưu, FlushMode giúp kiểm soát thời điểm flush; cả hai cần được lựa chọn cùng với cách filter chain sử dụng session và yêu cầu bảo mật của ứng dụng.
+A read-only request can still constitute session activity. When a request accesses HttpSession, Spring Session may update lastAccessedTime and refresh TTL to reflect idle timeout. SaveMode helps control which attributes are saved and FlushMode helps control flush timing; both must be chosen alongside how the filter chain uses sessions and your application's security requirements.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Session — Redis Configuration](https://docs.spring.io/spring-session/reference/configuration/redis.html)
 - [Spring Session — JDBC Configuration](https://docs.spring.io/spring-session/reference/configuration/jdbc.html)
@@ -411,4 +411,3 @@ Một request chỉ đọc vẫn có thể là một hoạt động session. Khi
 - [SaveMode Javadoc](https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/SaveMode.html)
 - [Spring Session — HttpSession Integration](https://docs.spring.io/spring-session/reference/http-session.html)
 - [Jakarta Servlet — HttpSession](https://jakarta.ee/specifications/servlet/)
-

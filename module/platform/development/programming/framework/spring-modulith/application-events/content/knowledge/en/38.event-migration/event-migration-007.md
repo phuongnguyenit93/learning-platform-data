@@ -1,67 +1,67 @@
-# Đối soát trước và sau
+# Before-and-After Reconciliation
 
-Di trú event thường thay đổi một hoặc nhiều phần của luồng giao tiếp: producer đổi event contract, consumer chuyển sang listener mới, integration event được externalize qua broker khác, hoặc projection được dựng lại từ event history. Sau khi chuyển đổi, chỉ thấy consumer mới chạy thành công chưa đủ để kết luận dữ liệu và hành vi nghiệp vụ vẫn đúng. Cần đối soát trạng thái trước và sau migration để phát hiện event bị thiếu, xử lý trùng, sai thứ tự, thay đổi payload hoặc chênh lệch kết quả nghiệp vụ.
+Event migrations often change one or more parts of a communication flow: producers update event contracts, consumers move to new listeners, integration events are externalized through a different broker, or projections are rebuilt from event history. After switching over, merely seeing the new consumer run without errors is not enough to conclude that data and business behavior remain correct. Before-and-after state reconciliation is required to catch missing events, duplicate processing, out-of-order application, altered payloads, or diverging business outcomes.
 
-Đối soát trước và sau (before-and-after reconciliation) là quy trình so sánh dữ liệu, event và các invariant nghiệp vụ ở nguồn cũ với kết quả được tạo bởi luồng mới. Quy trình này cần một mốc dữ liệu có thể xác định, cách chuẩn hóa dữ liệu để so sánh, tiêu chí chấp nhận chênh lệch và cách xử lý các bản ghi không khớp. Trong Spring Modulith, application events giúp các module phối hợp và Event Publication Registry theo dõi publication tới listener; registry hỗ trợ độ tin cậy của giao event nhưng không tự thực hiện đối soát dữ liệu giữa hai phiên bản.
+Before-and-after reconciliation is the process of comparing data, events, and business invariants in the old source against outcomes produced by the new flow. This process requires a deterministic data anchor, a canonical normalization strategy for comparison, acceptance thresholds for discrepancies, and a workflow for resolving mismatched records. In Spring Modulith, application events coordinate modules and the Event Publication Registry tracks publications to listeners; the registry supports reliable delivery but does not perform data reconciliation across versions on its own.
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định nguồn dữ liệu có thẩm quyền và phạm vi cần đối soát trước migration.
-- Chụp baseline nhất quán và xác định watermark để so sánh trong lúc hệ thống vẫn hoạt động.
-- Chạy shadow consumer hoặc dual-run mà không tạo side effect nghiệp vụ trùng.
-- So sánh event count, event ID, payload và kết quả nghiệp vụ theo partition.
-- Chuẩn hóa dữ liệu trước khi tính checksum hoặc so sánh chi tiết.
-- Phân loại chênh lệch, xử lý thiếu/trùng/sai thứ tự và theo dõi kết quả sửa lỗi.
-- Đặt điều kiện cutover, rollback và kết thúc giai đoạn migration.
-- Kết hợp đối soát với Event Publication Registry, inbox/idempotency và observability.
+- Identify authoritative data sources and reconciliation scope before migration.
+- Capture a consistent baseline and define watermarks for comparison while the system stays live.
+- Run shadow consumers or dual-runs without duplicating business side effects.
+- Compare event counts, event IDs, payloads, and business results by partition.
+- Canonicalize data before computing checksums or running detailed comparisons.
+- Classify discrepancies, resolve missing/duplicate/out-of-order events, and track remediation.
+- Define cutover, rollback, and migration closure criteria.
+- Combine reconciliation with the Event Publication Registry, inbox/idempotency, and observability.
 
-## 1. Đối soát để chứng minh điều gì?
+## 1. What does reconciliation prove?
 
-Một migration event có thể hoàn tất ở mức hạ tầng nhưng chưa đúng ở mức nghiệp vụ. Broker mới nhận đủ message không có nghĩa consumer mới đã tạo đúng projection. Consumer mới deserialize được payload không có nghĩa mọi event cũ đều được chuyển đổi đúng. Số event ở hai phía bằng nhau cũng không chứng minh hai tập event chứa cùng định danh và cùng ý nghĩa.
+An event migration can succeed at the infrastructure level yet still be wrong at the business level. A new broker receiving all messages does not mean the new consumer built the right projection. A new consumer deserializing payloads does not mean all legacy events converted accurately. Equal event counts on both sides do not prove both sets share identical identities or meanings.
 
-Đối soát cần trả lời ít nhất bốn câu hỏi:
+Reconciliation must answer at least four questions:
 
-1. **Độ bao phủ:** mọi event hoặc aggregate thuộc phạm vi migration có được xử lý ở luồng mới không?
-2. **Tính duy nhất:** event có bị bỏ sót hoặc áp dụng nhiều lần không?
-3. **Tính tương đương:** dữ liệu và trạng thái nghiệp vụ sau xử lý có tương đương với kết quả mong đợi không?
-4. **Khả năng truy vết:** mỗi chênh lệch có thể liên kết tới event ID, aggregate, consumer, phiên bản schema và lần xử lý cụ thể không?
+1. **Coverage:** were all events or aggregates within the migration scope processed by the new flow?
+2. **Uniqueness:** were any events dropped or applied multiple times?
+3. **Equivalence:** are post-processing data and business state equivalent to expected outcomes?
+4. **Traceability:** can every discrepancy be traced back to an event ID, aggregate, consumer, schema version, and processing attempt?
 
-Ví dụ, hệ thống chuyển consumer `OrderProjectionV1` sang `OrderProjectionV2`. Cả hai consumer có thể nhận 10.000 event, nhưng V2 bỏ sót một event cập nhật địa chỉ và áp dụng hai lần một event hoàn tiền. Count vẫn bằng nhau nếu có một event khác bị trùng thay cho event bị thiếu. Vì vậy, đối soát theo count phải đi cùng kiểm tra tập ID và invariant nghiệp vụ.
+For example, the system migrates `OrderProjectionV1` to `OrderProjectionV2`. Both consumers may receive 10,000 events, yet V2 drops an address-update event and applies a refund event twice. Totals match because one duplicated event offsets one missing event. Therefore, count checks must accompany event-ID set checks and business invariant checks.
 
-## 2. Chọn nguồn sự thật và phạm vi so sánh
+## 2. Selecting the source of truth and comparison scope
 
-Trước khi so sánh, cần xác định dữ liệu nào là nguồn có thẩm quyền. Trong một quy trình event-driven, có thể có nhiều bản sao: aggregate trong database, event store, broker log, projection và bảng trạng thái của consumer. Không phải bản sao nào cũng là nguồn sự thật.
+Before comparing, determine which data is the authoritative source. In an event-driven flow, multiple copies may exist: aggregates in databases, event stores, broker logs, projections, and consumer state tables. Not every copy is a source of truth.
 
-| Đối tượng | Nguồn đối chiếu có thể dùng | Câu hỏi |
+| Subject | Possible comparison source | Question |
 |---|---|---|
-| Event đã phát | Event store, outbox hoặc log nguồn có định danh ổn định | Producer đã tạo những event nào? |
-| Event đã giao | Broker offset/queue metadata và consumer inbox | Consumer đã nhận event nào? |
-| Publication nội bộ | Event Publication Registry | Listener nào đã hoàn tất hoặc còn incomplete? |
-| Projection | Bảng projection cũ và mới tại cùng watermark | Hai cách xử lý tạo cùng trạng thái không? |
-| Nghiệp vụ tài chính/kho | Ledger hoặc aggregate có thẩm quyền | Tổng tiền, số lượng và trạng thái có bảo toàn không? |
+| Emitted events | Event store, outbox, or source log with stable identifiers | Which events did the producer emit? |
+| Delivered events | Broker offsets/queue metadata and consumer inbox | Which events did the consumer receive? |
+| Internal publications | Event Publication Registry | Which listeners completed or remain incomplete? |
+| Projections | Old and new projection tables at the same watermark | Do both processing paths yield the same state? |
+| Financial/inventory business state | Authoritative ledger or aggregate | Are totals, quantities, and statuses conserved? |
 
-Đừng dùng projection cũ làm nguồn chân lý nếu projection đó vốn có lỗi hoặc đã stale. Hãy đối chiếu cả hai kết quả với nguồn dữ liệu có thẩm quyền hoặc invariant được nghiệp vụ chấp nhận. Nếu không có nguồn lịch sử đầy đủ, cần ghi rõ giới hạn và xác định phần nào chỉ có thể đối soát theo snapshot hiện tại.
+Do not treat an old projection as the source of truth if that projection already had bugs or became stale. Reconcile both outcomes against an authoritative source or business-approved invariants. If no complete historical source exists, document the limitation and define what can only be reconciled by current snapshot.
 
-Phạm vi nên được xác định cụ thể: event type nào, tenant nào, khoảng thời gian nào, aggregate nào, schema version nào và consumer nào. Tránh chạy một phép so sánh toàn hệ thống không có partition; khi phát hiện lệch sẽ khó khoanh vùng và sửa chữa.
+Scope should be explicit: which event types, tenants, time windows, aggregates, schema versions, and consumers. Avoid running a single unpartitioned system-wide comparison; when discrepancies arise, they will be hard to isolate and fix.
 
-## 3. Lập baseline trước migration
+## 3. Establishing a baseline before migration
 
-Baseline là ảnh chụp trạng thái trước khi luồng mới bắt đầu tạo kết quả. Nó cung cấp mốc để so sánh sau migration. Một baseline tốt cần có thời điểm hoặc watermark rõ ràng, định danh phạm vi và phương pháp tái tạo.
+A baseline is a snapshot of state captured before the new flow begins producing results. It provides an anchor for post-migration comparison. A solid baseline requires a clear timestamp or watermark, scope definition, and repeatable capture method.
 
-Thông tin baseline thường gồm:
+Baseline metadata typically includes:
 
-- `migrationId`: định danh một đợt migration.
-- `scope`: event type, tenant, partition hoặc tập aggregate thuộc phạm vi.
-- `capturedAt`: thời điểm tạo baseline.
-- `sourceWatermark`: sequence, event offset hoặc high-water mark tại nguồn.
-- `schemaVersion`: phiên bản contract được dùng để đọc dữ liệu.
-- `recordCount`: số event/aggregate trong phạm vi.
-- `digest`: checksum hoặc hash tổng hợp trên dữ liệu đã chuẩn hóa.
-- `status`: trạng thái snapshot và thời điểm hoàn tất.
+- `migrationId`: identifier for a migration run.
+- `scope`: event types, tenants, partitions, or aggregates in scope.
+- `capturedAt`: when the baseline was taken.
+- `sourceWatermark`: sequence, event offset, or high-water mark at the source.
+- `schemaVersion`: contract version used to read the data.
+- `recordCount`: number of events/aggregates in scope.
+- `digest`: aggregate checksum or hash over canonicalized data.
+- `status`: snapshot state and completion time.
 
-Ví dụ bản ghi kiểm soát migration:
+Example migration control record:
 
 ```text
 MigrationCheckpoint
@@ -79,104 +79,104 @@ MigrationCheckpoint
   updatedAt
 ```
 
-Không chụp baseline bằng nhiều truy vấn rời rạc trong khi dữ liệu vẫn thay đổi mà không có transaction snapshot hoặc watermark. Nếu phần đầu snapshot được đọc lúc 10:00 và phần cuối lúc 10:05, hai phần có thể phản ánh hai thời điểm khác nhau. Dùng snapshot isolation, consistent read, event sequence hoặc cơ chế CDC để định nghĩa một điểm cắt có thể lặp lại.
+Do not capture a baseline using multiple separate queries while data mutates without snapshot isolation or a watermark. If the start of the snapshot is read at 10:00 and the end at 10:05, the two halves reflect different points in time. Use snapshot isolation, consistent reads, event sequences, or CDC to establish a repeatable cut point.
 
-## 4. Watermark khi hệ thống vẫn nhận event
+## 4. Watermarks while the system continues receiving events
 
-Trong migration chạy song song với production traffic, dữ liệu vẫn tiếp tục thay đổi. Chỉ so sánh hai bảng tại cùng thời điểm đồng hồ không đảm bảo chúng phản ánh cùng một tập event, vì hai consumer có độ trễ khác nhau.
+During migrations running concurrently with production traffic, data continues changing. Comparing two tables at the same wall-clock time does not guarantee they reflect the same set of events because the two consumers have different latencies.
 
-Watermark là mốc xác định phạm vi event đã được tạo hoặc xử lý. Tùy hệ thống, watermark có thể là:
+A watermark marks the boundary of events created or processed. Depending on the system, a watermark may be:
 
-- Sequence tăng đơn điệu của aggregate hoặc event store.
-- Kafka partition offset đã được ghi nhận.
-- ID outbox lớn nhất đã commit tại thời điểm snapshot.
-- CDC log position hoặc transaction log sequence number.
-- Timestamp kết hợp với một định danh thứ tự ổn định nếu nguồn không có sequence.
+- A monotonically increasing aggregate or event-store sequence.
+- Recorded Kafka partition offsets.
+- The highest committed outbox ID at snapshot time.
+- A CDC log position or transaction log sequence number.
+- A timestamp paired with a stable ordering identifier if the source lacks sequences.
 
-Ưu tiên sequence/offset có thứ tự rõ ràng hơn timestamp đơn thuần. Đồng hồ giữa các instance có thể lệch; nhiều event có thể cùng timestamp; event được retry có thể tới consumer sau event mới hơn.
+Prefer strictly ordered sequences/offsets over bare timestamps. Clocks across instances can skew; multiple events can share a timestamp; retried events can reach consumers after newer ones.
 
-Một cách tổ chức là chốt watermark `W0`, sau đó đối soát mọi event có sequence không vượt quá `W0`. Những event mới hơn được xử lý như luồng delta. Khi consumer mới đã bắt kịp tới watermark mới `W1`, chốt một khoảng delta tiếp theo và tiếp tục so sánh. Nhờ đó, migration không cần dừng toàn bộ producer trong thời gian dài.
+One structured approach is locking watermark `W0`, then reconciling all events with sequences up to `W0`. Newer events flow as a delta stream. Once the new consumer catches up to a new watermark `W1`, lock the next delta interval and compare again. This avoids halting producers for extended periods.
 
 ```mermaid
 flowchart TD
-    A[Chọn phạm vi migration] --> B[Chụp baseline tại watermark W0]
-    B --> C[Chạy consumer mới ở chế độ shadow]
-    C --> D[Đối soát snapshot tới W0]
-    D --> E[Đối soát delta W0 đến W1]
-    E --> F{Sai lệch còn trong ngưỡng?}
-    F -->|Không| G[Phân loại và sửa chênh lệch]
+    A[Select migration scope] --> B[Capture baseline at watermark W0]
+    B --> C[Run new consumer in shadow mode]
+    C --> D[Reconcile snapshot up to W0]
+    D --> E[Reconcile delta W0 to W1]
+    E --> F{Discrepancy within threshold?}
+    F -->|No| G[Classify and fix discrepancies]
     G --> E
-    F -->|Có| H[Chốt watermark tiếp theo]
-    H --> I[Đủ điều kiện cutover?]
+    F -->|Yes| H[Lock next watermark]
+    H --> I[Ready for cutover?]
 ```
 
-Watermark chỉ có ý nghĩa nếu mọi event trong phạm vi có thể được liên kết tới sequence/offset tương ứng. Nếu event được tạo bởi nhiều producer không có thứ tự toàn cục, hãy dùng watermark theo partition hoặc theo aggregate thay vì tự tạo một số thứ tự toàn hệ thống không tồn tại.
+Watermarks are meaningful only if every event in scope can be mapped to its sequence/offset. If events originate from multiple producers without global ordering, use per-partition or per-aggregate watermarks instead of inventing a nonexistent system-wide sequence number.
 
-## 5. Chọn chiến lược migration có thể đối soát
+## 5. Choosing a reconcilable migration strategy
 
-Một số chiến lược thường dùng:
+Common strategies include:
 
-| Chiến lược | Cách hoạt động | Điểm cần đối soát |
+| Strategy | How it works | What to reconcile |
 |---|---|---|
-| Shadow consumer | Consumer mới đọc bản sao event nhưng không tạo side effect bên ngoài | So sánh projection/kết quả tính toán với consumer cũ |
-| Dual publish | Producer phát cả contract cũ và mới | So sánh event ID, payload mapping và số lượng hai luồng |
-| Dual consume | Hai consumer xử lý cùng nguồn event | So sánh trạng thái đầu ra và kiểm soát side effect trùng |
-| Replay | Phát lại event history vào consumer mới | So sánh kết quả dựng lại với baseline hoặc nguồn sự thật |
-| Cutover theo partition | Chuyển từng tenant/partition/aggregate sang luồng mới | Đối soát riêng từng partition trước khi chuyển tiếp |
+| Shadow consumer | New consumer reads copies of events without external side effects | Compare projections/computed outputs against old consumer |
+| Dual publish | Producer emits both old and new contracts | Compare event IDs, payload mappings, and counts across both streams |
+| Dual consume | Two consumers process the same event source | Compare output state and prevent duplicate side effects |
+| Replay | Replay event history into the new consumer | Compare rebuilt state against baseline or source of truth |
+| Per-partition cutover | Move one tenant/partition/aggregate at a time to the new flow | Reconcile each partition individually before advancing |
 
-Shadow consumer thường là lựa chọn an toàn để đánh giá logic mới, vì nó có thể tính kết quả nhưng không gửi email, thu tiền, giải phóng hàng hoặc gọi hệ thống ngoài. Nếu shadow consumer ghi projection riêng, dùng database/schema riêng hoặc namespace riêng để tránh ghi đè dữ liệu production.
+Shadow consumers are generally the safest way to evaluate new logic because they compute outputs without sending emails, charging payments, releasing stock, or calling external systems. If a shadow consumer writes its own projection, use a separate database/schema or namespace to avoid overwriting production data.
 
-Dual publish có thể giúp consumer cũ và mới cùng tồn tại, nhưng producer không nên thực hiện hai lần ghi độc lập mà không có cơ chế bảo vệ. Nếu ghi event cũ thành công nhưng event mới thất bại, hai luồng sẽ lệch. Transactional outbox hoặc một transaction chung cho dữ liệu nguồn và hai publication có thể giúp đảm bảo hai bản ghi được tạo nguyên tử trong phạm vi database hỗ trợ.
+Dual publish lets old and new consumers coexist, though producers must not perform two unguarded writes. If writing the old event succeeds and the new event fails, the streams diverge. A transactional outbox or shared transaction covering source data and both publications helps keep both records atomic within database limits.
 
-Dual consume không đồng nghĩa hai consumer được phép thực hiện cùng side effect. Nếu cả hai cùng gửi thông báo hoặc gọi payment provider, người dùng có thể nhận hai thông báo hoặc bị thu tiền hai lần. Trong giai đoạn shadow, tắt side effect hoặc dùng idempotency key có phạm vi rõ ràng.
+Dual consume does not mean both consumers may perform the same side effect. If both send notifications or invoke payment providers, users receive two notices or double charges. During shadow phases, disable side effects or enforce tightly scoped idempotency keys.
 
-## 6. Chuẩn hóa trước khi so sánh
+## 6. Canonicalizing data before comparison
 
-Hai payload có thể biểu diễn cùng một dữ liệu nhưng khác byte do thứ tự JSON field, format timestamp, scale decimal hoặc cách biểu diễn null. Nếu so sánh hash trực tiếp trên raw payload, có thể tạo false positive. Ngược lại, chuẩn hóa quá mạnh có thể che giấu khác biệt nghiệp vụ thật.
+Two payloads may represent identical business data yet differ byte-for-byte due to JSON field order, timestamp formatting, decimal scale, or null representation. Hashing raw payloads directly causes false positives. Conversely, over-aggressive normalization can mask real business differences.
 
-Hãy định nghĩa canonical representation cho từng loại event hoặc aggregate:
+Define a canonical representation per event or aggregate type:
 
-- Sắp xếp field và collection theo quy tắc ổn định nếu thứ tự không mang ý nghĩa.
-- Chuẩn hóa timestamp về UTC và một precision thống nhất.
-- Chuẩn hóa decimal theo scale/currency đã quy định; không dùng floating-point cho số tiền.
-- Phân biệt field vắng mặt, `null`, giá trị mặc định và chuỗi rỗng nếu contract xem chúng khác nhau.
-- Chuẩn hóa enum alias hoặc mã trạng thái chỉ khi chúng thực sự tương đương.
-- Loại khỏi phép so sánh các field vận hành không có ý nghĩa nghiệp vụ như `processedAt`, host name hoặc trace ID.
-- Giữ lại event ID, aggregate ID, sequence và schema version trong báo cáo đối soát.
+- Sort fields and collections deterministically when order carries no meaning.
+- Normalize timestamps to UTC and a uniform precision.
+- Normalize decimals according to defined scale/currency rules; avoid floating point for money.
+- Distinguish absent fields, `null`, default values, and empty strings if the contract treats them differently.
+- Normalize enum aliases or status codes only when they are genuinely equivalent.
+- Exclude non-business operational fields such as `processedAt`, hostname, or trace ID.
+- Retain event ID, aggregate ID, sequence, and schema version in reconciliation reports.
 
-Ví dụ hai event có `occurredAt` lần lượt là `2026-11-25T10:00:00Z` và `2026-11-25T17:00:00+07:00` biểu diễn cùng một thời điểm. Có thể chuẩn hóa về instant UTC trước khi so sánh. Nhưng không được bỏ qua `currency` chỉ vì giá trị `amount` bằng nhau.
+For example, `occurredAt` values `2026-11-25T10:00:00Z` and `2026-11-25T17:00:00+07:00` represent the same instant. Normalize both to UTC instants before comparing. However, never ignore `currency` simply because `amount` values match.
 
-Canonicalization phải là quy tắc có phiên bản. Nếu thay đổi quy tắc chuẩn hóa trong lúc migration, các digest cũ và mới có thể không còn so sánh trực tiếp được. Lưu `canonicalizationVersion` cùng baseline và digest.
+Canonicalization rules must be versioned. Changing normalization rules mid-migration can make old and new digests incomparable. Store `canonicalizationVersion` alongside baselines and digests.
 
-## 7. Đối soát theo nhiều cấp độ
+## 7. Multi-level reconciliation
 
-Không nên bắt đầu bằng so sánh từng payload của toàn bộ dữ liệu lớn. Hãy chạy từ cấp tổng hợp tới cấp chi tiết để khoanh vùng hiệu quả.
+Do not start by comparing every single payload across a huge dataset. Progress from summary levels down to granular details to isolate discrepancies efficiently.
 
-| Cấp độ | Phép kiểm tra | Phát hiện |
+| Level | Check | Detects |
 |---|---|---|
-| Tổng quan | Count event, count aggregate, tổng số theo event type | Thiếu hoặc tăng bất thường ở quy mô lớn |
-| Partition/tenant | Count và digest theo tenant, partition, ngày hoặc loại event | Khoanh vùng nhóm dữ liệu lệch |
-| Định danh | So sánh tập event ID và aggregate ID | Event thiếu, event thừa, duplicate |
-| Payload | So sánh canonical payload hoặc field nghiệp vụ | Mapping sai, mất field, đổi đơn vị |
-| Trạng thái | So sánh projection và aggregate state tại cùng watermark | Consumer tạo kết quả khác |
-| Invariant | Tổng tiền, số lượng, số dư, trạng thái cuối | Phát hiện lỗi nghiệp vụ dù payload có vẻ hợp lệ |
+| Overview | Event counts, aggregate counts, totals by event type | Large-scale drops or inflation |
+| Partition/tenant | Counts and digests by tenant, partition, date, or event type | Isolates diverging subsets |
+| Identity | Compare sets of event IDs and aggregate IDs | Missing events, unexpected events, duplicates |
+| Payload | Compare canonical payloads or business fields | Bad mappings, lost fields, unit shifts |
+| State | Compare projections and aggregate state at the same watermark | Consumer producing different outputs |
+| Invariant | Monetary totals, quantities, balances, terminal states | Business bugs even when payloads look valid |
 
-Ví dụ, số event theo ngày bằng nhau nhưng số đơn hàng `COMPLETED` khác nhau. Khi đó cần so sánh theo order ID và trạng thái. Một migration có thể tạo đúng số event nhưng gán nhầm event vào tenant khác; tổng count toàn hệ thống vẫn bằng nhau. Vì vậy, đối soát cần partition theo những chiều có ý nghĩa như tenant, event type và aggregate.
+For instance, daily event counts match, yet `COMPLETED` order counts differ. Then compare by order ID and status. A migration might emit the right count of events while misassigning events to the wrong tenant; system-wide totals still match. Therefore, partition reconciliation along meaningful dimensions such as tenant, event type, and aggregate.
 
-## 8. Kiểm tra event thiếu, trùng và sai thứ tự
+## 8. Checking for missing, duplicate, and out-of-order events
 
-Event ID ổn định là chìa khóa để so sánh hai luồng. Với cùng một phạm vi và watermark, có thể phân loại:
+Stable event IDs are the key to comparing two streams. For a given scope and watermark, discrepancies fall into:
 
-- **Missing:** có trong nguồn nhưng không có ở đích.
-- **Unexpected:** có ở đích nhưng không thuộc nguồn hoặc phạm vi đã chốt.
-- **Duplicate:** một event ID được ghi nhận hoặc áp dụng nhiều lần.
-- **Payload mismatch:** cùng event ID nhưng nội dung canonical khác nhau.
-- **Out of order:** sequence của aggregate được áp dụng sai thứ tự.
-- **Late arrival:** event hợp lệ đến sau watermark xử lý dự kiến.
+- **Missing:** present in source, absent in target.
+- **Unexpected:** present in target, outside source or locked scope.
+- **Duplicate:** a single event ID recorded or applied multiple times.
+- **Payload mismatch:** identical event ID with differing canonical content.
+- **Out of order:** aggregate sequences applied in the wrong order.
+- **Late arrival:** valid event arriving after the expected processing watermark.
 
-Không gộp `late arrival` với `missing` ngay lập tức. Một event có thể đang nằm trong queue hoặc retry. Hãy so sánh với consumer lag, broker offset, publication status và thời gian xử lý. Chỉ kết luận missing sau khi phạm vi đã qua thời gian chờ và các nguồn giao nhận đã được kiểm tra.
+Do not immediately lump `late arrival` with `missing`. An event may be queued or retrying. Cross-check consumer lag, broker offsets, publication status, and processing times. Declare an event missing only after the scope passes its wait window and all delivery paths have been checked.
 
-Ví dụ truy vấn đối chiếu event ID ở hai bảng staging:
+Example SQL comparing event IDs across two staging tables:
 
 ```sql
 SELECT old.event_id, 'MISSING_IN_NEW' AS mismatch_type
@@ -194,9 +194,9 @@ LEFT JOIN old_event_snapshot old
 WHERE old.event_id IS NULL;
 ```
 
-Tên bảng và cú pháp là ví dụ tổng quát; điều chỉnh theo database và cách lưu snapshot của hệ thống. Trước khi so sánh, cả hai tập phải dùng cùng `migrationId`, phạm vi, watermark và quy tắc lọc.
+Table names and syntax are general examples; adapt them to your database and snapshot storage. Before comparing, both sets must share the same `migrationId`, scope, watermark, and filter criteria.
 
-Để phát hiện duplicate, đếm số lần xuất hiện theo event ID:
+To detect duplicates, count occurrences by event ID:
 
 ```sql
 SELECT event_id, COUNT(*) AS occurrences
@@ -205,15 +205,15 @@ GROUP BY event_id
 HAVING COUNT(*) > 1;
 ```
 
-Nếu cùng event ID xuất hiện nhiều lần nhưng chỉ một lần được áp dụng do inbox/deduplication, hãy phân biệt duplicate delivery với duplicate business effect. Delivery lặp có thể là hành vi bình thường của at-least-once; tác động nghiệp vụ lặp mới là lỗi cần ngăn.
+If the same event ID appears multiple times yet was applied only once thanks to an inbox/deduplication, distinguish duplicate delivery from duplicate business effect. Repeated delivery can be normal at-least-once behavior; repeated business effect is the defect to prevent.
 
-## 9. Đối soát payload và kết quả nghiệp vụ
+## 9. Reconciling payloads and business outcomes
 
-Khi event ID khớp, tiếp tục so sánh payload đã chuẩn hóa. Có thể tính digest theo từng event hoặc theo nhóm partition để phát hiện nhanh vùng dữ liệu khác nhau. Khi digest khác, lấy danh sách event ID để so sánh từng field và tìm nguyên nhân.
+Once event IDs align, compare canonicalized payloads. Compute digests per event or partition batch to pinpoint diverging slices quickly. When digests differ, pull the affected event IDs to compare field-by-field and diagnose root cause.
 
-Digest chỉ là công cụ phát hiện chênh lệch. Nó không cho biết field nào sai và không thay thế kiểm tra nghiệp vụ. Với dữ liệu tài chính, cần so sánh tổng tiền theo currency, số giao dịch và trạng thái ledger. Với tồn kho, so sánh quantity theo SKU/warehouse và reservation đang hoạt động. Với order, so sánh trạng thái, line item, tổng tiền và quan hệ với payment/shipment.
+Digests are only a discrepancy detector. They do not tell which field broke and do not replace business checks. For financial data, compare currency totals, transaction counts, and ledger states. For inventory, compare quantities per SKU/warehouse and active reservations. For orders, compare statuses, line items, totals, and payment/shipment links.
 
-Ví dụ invariant cho tồn kho:
+Example inventory invariant:
 
 ```text
 availableQuantity
@@ -222,104 +222,104 @@ availableQuantity
 == totalTrackedQuantity
 ```
 
-Ví dụ invariant cho thanh toán:
+Example payment invariant:
 
 ```text
 capturedAmount - refundedAmount == netSettledAmount
 ```
 
-Các công thức phải phản ánh đúng mô hình domain thực tế; không áp dụng invariant minh họa nếu hệ thống có trạng thái trung gian, nhiều currency hoặc cách hạch toán khác. Hãy để nghiệp vụ sở hữu định nghĩa invariant và ngưỡng sai lệch được chấp nhận.
+Formulas must reflect your actual domain model; do not apply illustrative invariants blindly if your system uses intermediate states, multi-currency accounting, or different ledger rules. Let domain owners define invariants and acceptable tolerances.
 
-## 10. Đối soát khi hai consumer có độ trễ khác nhau
+## 10. Reconciling when two consumers have different latencies
 
-Consumer cũ và mới có thể xử lý cùng event với tốc độ khác nhau. So sánh projection ngay sau khi publish thường tạo ra false mismatch vì một bên chưa bắt kịp. Trước khi so sánh, cần xác định cả hai consumer đã xử lý tới cùng watermark hoặc cùng tập event ID.
+Old and new consumers may process the same events at different speeds. Comparing projections right after publishing often flags false mismatches because one side has not caught up. Before comparing, confirm both consumers processed up to the same watermark or identical set of event IDs.
 
-Một quy trình:
+A workflow:
 
-1. Chọn watermark nguồn `W`.
-2. Chờ consumer cũ xử lý tới `W`.
-3. Chờ consumer mới xử lý tới `W`.
-4. Kiểm tra không còn event thuộc phạm vi `<= W` đang in-flight hoặc retry.
-5. Chụp snapshot projection của cả hai consumer.
-6. Chuẩn hóa và so sánh snapshot.
+1. Pick source watermark `W`.
+2. Wait for the old consumer to process up to `W`.
+3. Wait for the new consumer to process up to `W`.
+4. Verify no events in scope `<= W` remain in-flight or retrying.
+5. Snapshot projections of both consumers.
+6. Canonicalize and compare snapshots.
 
-Với Kafka, watermark có thể là offset theo từng partition; với queue không có offset toàn cục, có thể dùng event ID và consumer inbox/checkpoint. Với Spring Modulith nội bộ, có thể kết hợp trạng thái publication của listener với checkpoint nghiệp vụ do consumer tự lưu. Không suy ra consumer đã bắt kịp chỉ từ việc không thấy exception trong log.
+With Kafka, watermarks can be per-partition offsets; for queues lacking global offsets, use event IDs and consumer inboxes/checkpoints. Within Spring Modulith internals, combine listener publication status with consumer-persisted business checkpoints. Never infer a consumer has caught up merely from the absence of exceptions in logs.
 
-Nếu listener chạy bất đồng bộ bằng `@ApplicationModuleListener`, thời điểm producer commit không đồng nghĩa listener đã hoàn tất. Event Publication Registry có thể cho biết publication nào chưa hoàn tất khi được cấu hình persistence, nhưng checkpoint nghiệp vụ vẫn cần thể hiện consumer đã áp dụng tới sequence nào.
+When listeners run asynchronously via `@ApplicationModuleListener`, producer commit time does not mean listeners have finished. The Event Publication Registry reports incomplete publications when persistence is configured, yet business checkpoints must still record which sequence the consumer applied.
 
-## 11. Tổ chức shadow run an toàn
+## 11. Running a safe shadow run
 
-Shadow run cho phép consumer mới nhận dữ liệu thật nhưng chỉ tính kết quả để so sánh. Nó không được thực hiện side effect có thể nhìn thấy từ bên ngoài hoặc làm thay đổi nguồn dữ liệu chính.
+Shadow runs let the new consumer process live data while computing results solely for comparison. It must not perform externally visible side effects or mutate primary data sources.
 
-Các biện pháp cô lập:
+Isolation measures:
 
-- Dùng schema/database hoặc bảng projection riêng cho shadow consumer.
-- Tắt gửi email, push notification, payment, shipment và các lệnh có tác động ngoài.
-- Không dùng credential production có quyền ghi nếu consumer chỉ cần đọc.
-- Gắn `migrationId`, `consumerVersion` và `shadow=true` vào telemetry.
-- Giữ cùng input event và cùng watermark khi so sánh.
-- Dọn dữ liệu shadow theo chính sách sau khi migration kết thúc.
+- Use a dedicated schema/database or separate projection tables for the shadow consumer.
+- Disable sending emails, push notifications, payments, shipments, and external write commands.
+- Never grant production write credentials if the consumer only needs read access.
+- Tag telemetry with `migrationId`, `consumerVersion`, and `shadow=true`.
+- Keep identical input events and identical watermarks when comparing.
+- Clean up shadow data per policy once the migration closes.
 
-Nếu consumer mới gọi một module nội bộ có side effect, chỉ mock hoặc thay adapter của side effect đó; không mock logic cần đối soát. Mục tiêu là chạy thật phần mapping và business calculation nhưng cô lập tác động không được phép lặp.
+If the new consumer calls an internal module with side effects, mock or swap only that side-effect adapter; do not mock the logic being reconciled. The goal is running real mapping and business computations while isolating disallowed effects.
 
-## 12. Xử lý chênh lệch theo quy trình có kiểm soát
+## 12. Controlled discrepancy resolution workflow
 
-Mỗi mismatch cần có mã phân loại, mức độ nghiêm trọng, chủ sở hữu và trạng thái xử lý. Không sửa trực tiếp projection production chỉ để làm hai bảng giống nhau. Trước tiên cần xác định nguồn nào đúng và nguyên nhân chênh lệch.
+Every mismatch needs a category code, severity, owner, and resolution state. Never patch a production projection directly just to make two tables match. First determine which source is right and why they diverged.
 
-| Loại chênh lệch | Nguyên nhân có thể | Hướng xử lý |
+| Discrepancy type | Possible causes | Resolution path |
 |---|---|---|
-| Missing event | Consumer lag, routing sai, publication lỗi | Kiểm tra queue/registry, replay event thiếu |
-| Duplicate delivery | Retry hoặc redelivery bình thường | Xác minh inbox/idempotency; không tạo side effect lặp |
-| Duplicate effect | Handler không idempotent hoặc dedupe sai | Dừng luồng liên quan, đối soát tác động và sửa theo quy trình nghiệp vụ |
-| Payload mismatch | Mapping/schema conversion sai | Sửa adapter/upcaster và replay có kiểm soát |
-| Ordering mismatch | Concurrent listener hoặc thiếu sequence check | Khôi phục thứ tự theo aggregate và tính lại projection |
-| Business invariant mismatch | Logic mới khác logic cũ hoặc dữ liệu nguồn sai | Chủ nghiệp vụ quyết định kết quả đúng và cách điều chỉnh |
-| Late event | Backlog hoặc retry dài | Cập nhật watermark và chạy lại delta reconciliation |
+| Missing event | Consumer lag, bad routing, failed publication | Check queues/registry, replay missing events |
+| Duplicate delivery | Normal retry or redelivery | Verify inbox/idempotency; ensure zero duplicate side effects |
+| Duplicate effect | Non-idempotent handler or broken deduplication | Halt affected flow, reconcile impact, remediate via business process |
+| Payload mismatch | Incorrect mapping/schema conversion | Fix adapter/upcaster and run controlled replay |
+| Ordering mismatch | Concurrent listeners or missing sequence checks | Restore per-aggregate ordering and recompute projection |
+| Business invariant mismatch | New logic differs from old or source data flawed | Domain owner decides authoritative outcome and adjustment |
+| Late event | Backlog or prolonged retries | Advance watermark and rerun delta reconciliation |
 
-Một reconciliation record nên lưu `migrationId`, `eventId` hoặc `aggregateId`, mismatch type, old value digest, new value digest, detectedAt, owner, resolution, replay reference và resolvedAt. Không ghi dữ liệu nhạy cảm đầy đủ nếu digest và định danh đủ cho điều tra.
+A reconciliation record should store `migrationId`, `eventId` or `aggregateId`, mismatch type, old value digest, new value digest, `detectedAt`, owner, resolution, replay reference, and `resolvedAt`. Omit full sensitive payloads when digests and identifiers suffice for investigation.
 
-Việc sửa sai nên thực hiện qua command hoặc event bù trừ có audit, idempotency key và kiểm tra quyền. Không cập nhật trực tiếp bảng nội bộ của module khác để ép kết quả khớp; hãy để module sở hữu dữ liệu thực hiện thay đổi qua API hoặc hợp đồng công khai.
+Corrections should happen via audited commands or compensating events with idempotency keys and authorization checks. Never directly update another module's internal tables to force alignment; let the owning module perform changes through its public API or contract.
 
-## 13. Cutover và rollback dựa trên kết quả đối soát
+## 13. Cutover and rollback based on reconciliation results
 
-Cutover là thời điểm chuyển nguồn xử lý chính sang consumer hoặc event contract mới. Không cutover chỉ vì deployment thành công. Cần có tiêu chí định lượng và khoảng thời gian quan sát.
+Cutover shifts primary processing to the new consumer or event contract. Never cut over solely because deployment succeeded. Require quantitative criteria and an observation window.
 
-Ví dụ tiêu chí:
+Example criteria:
 
-- Tất cả partition trong phạm vi đã đối soát tới watermark đã thống nhất.
-- Không có missing event chưa giải thích.
-- Không có duplicate business effect.
-- Các invariant nghiệp vụ quan trọng khớp tuyệt đối hoặc nằm trong tolerance đã được chủ nghiệp vụ phê duyệt.
-- Tỷ lệ payload mismatch và lỗi deserialize bằng 0 hoặc nằm trong ngưỡng được chấp nhận có lý do.
-- Consumer mới đáp ứng latency, throughput và error-rate mục tiêu.
-- Có kế hoạch xử lý backlog cũ và DLQ sau cutover.
-- Có thể xác định cách rollback hoặc forward-fix nếu phát hiện sai lệch sau chuyển đổi.
+- All partitions in scope reconciled up to the agreed watermark.
+- Zero unexplained missing events.
+- Zero duplicate business effects.
+- Critical business invariants match strictly or fall within domain-approved tolerances.
+- Payload mismatch and deserialization error rates are zero or within justified, approved thresholds.
+- New consumer meets target latency, throughput, and error-rate SLOs.
+- Plans exist to drain old backlogs and DLQs after cutover.
+- Rollback or forward-fix paths are defined if post-cutover drift emerges.
 
-Rollback không phải lúc nào cũng là quay ngược dữ liệu. Nếu consumer mới đã tạo side effect bên ngoài, dừng consumer mới không tự thu hồi tác động. Cần biết event nào đã được áp dụng, checkpoint cuối cùng và side effect nào cần compensation. Trong nhiều trường hợp, forward-fix hoặc replay có kiểm soát an toàn hơn rollback dữ liệu mù quáng.
+Rollback does not always mean rolling data backward. If the new consumer executed external side effects, stopping it does not undo them. Know which events were applied, the last checkpoint, and which side effects require compensation. In many cases, a forward-fix or controlled replay is safer than blind data rollback.
 
-Khi cutover theo partition, chỉ chuyển partition đã đạt điều kiện. Giữ khả năng quan sát consumer version theo tenant/partition để biết phần nào đang chạy luồng cũ và phần nào đã chuyển sang luồng mới.
+When cutting over by partition, transition only partitions meeting criteria. Maintain visibility into consumer versions by tenant/partition so you know which slices still use the old flow versus the new flow.
 
-## 14. Vai trò của Spring Modulith trong đối soát
+## 14. Role of Spring Modulith in reconciliation
 
-Spring Modulith giúp tổ chức application events giữa các module và theo dõi publication tới listener. Một số thành phần có vai trò liên quan:
+Spring Modulith structures application events across modules and tracks listener publications. Relevant components include:
 
-| Thành phần | Vai trò trong migration/reconciliation |
+| Component | Role in migration/reconciliation |
 |---|---|
-| `ApplicationEventPublisher` | Phát application event từ module producer |
-| `@ApplicationModuleListener` | Xử lý event bất đồng bộ theo semantics module và transaction của Spring Modulith |
-| Event Publication Registry | Theo dõi publication tới listener và publication chưa hoàn tất |
-| `IncompleteEventPublications` | Tìm và resubmit publication chưa hoàn tất theo chính sách phục hồi |
-| Integration DTO/externalization | Giữ contract và mapping tại ranh giới broker |
-| Inbox/idempotency store | Theo dõi event đã được consumer áp dụng để chống tác động trùng |
-| Reconciliation checkpoint | Theo dõi watermark và kết quả so sánh trước/sau |
+| `ApplicationEventPublisher` | Publishes application events from producer modules |
+| `@ApplicationModuleListener` | Handles events asynchronously per Spring Modulith module/transaction semantics |
+| Event Publication Registry | Tracks publications to listeners and incomplete publications |
+| `IncompleteEventPublications` | Finds and resubmits incomplete publications per recovery policy |
+| Integration DTO/externalization | Maintains contracts and mappings at broker boundaries |
+| Inbox/idempotency store | Tracks applied events in consumers to block duplicate effects |
+| Reconciliation checkpoint | Tracks watermarks and before/after comparison results |
 
-Registry không phải audit ledger nghiệp vụ và không tự biết hai projection có tương đương không. Một listener có thể hoàn tất publication nhưng ghi sai dữ liệu; publication status vẫn không thể phát hiện lỗi domain đó. Ngược lại, projection có thể đúng nhưng registry còn publication incomplete do listener khác chưa hoàn tất. Cần kết hợp publication status, checkpoint consumer và invariant nghiệp vụ.
+The registry is not a business audit ledger and cannot tell whether two projections are equivalent. A listener may complete its publication while writing wrong data; publication status alone will not catch domain bugs. Conversely, a projection may be accurate while the registry still shows an incomplete publication for a different listener. Combine publication status, consumer checkpoints, and business invariants.
 
-Nếu event được externalize, kiểm tra riêng các chặng: application event đã được tạo, externalizer đã gửi message theo semantics adapter, broker đã nhận, consumer đã áp dụng và kết quả đã được đối soát. Không coi một trạng thái hoàn tất ở chặng trước là bằng chứng chặng sau thành công.
+When events are externalized, verify each hop separately: application event created, externalizer emitted message per adapter semantics, broker accepted it, consumer applied it, and outcomes reconciled. Never treat completion at an earlier hop as proof a later hop succeeded.
 
-## 15. Ví dụ mô hình checkpoint và kết quả đối soát
+## 15. Example checkpoint and reconciliation result models
 
-Có thể định nghĩa các kiểu dữ liệu ứng dụng để lưu tiến trình:
+You can define application types to persist progress:
 
 ```java
 import java.time.Instant;
@@ -346,109 +346,109 @@ public record ReconciliationResult(
 ) {}
 ```
 
-Các record này là mô hình minh họa do ứng dụng định nghĩa, không phải API dựng sẵn của Spring Modulith. Một service đối soát có thể:
+These records are illustrative application-defined models, not built-in Spring Modulith APIs. A reconciliation service can:
 
-1. Đọc checkpoint đã chốt.
-2. Xác nhận old/new consumer đều đã xử lý tới watermark.
-3. Lấy dữ liệu theo partition trong cùng phạm vi.
-4. Chuẩn hóa dữ liệu theo canonicalization version.
-5. Tính count, digest và so sánh event ID.
-6. So sánh projection và invariant domain.
-7. Lưu kết quả cùng mismatch detail.
-8. Chỉ đánh dấu scope `READY_FOR_CUTOVER` khi đạt toàn bộ tiêu chí.
+1. Load locked checkpoints.
+2. Confirm both old and new consumers reached the watermark.
+3. Fetch per-partition data within the same scope.
+4. Normalize data per the canonicalization version.
+5. Compute counts, digests, and compare event IDs.
+6. Compare projections and domain invariants.
+7. Save results alongside mismatch details.
+8. Mark the scope `READY_FOR_CUTOVER` only when all criteria pass.
 
-Ví dụ trạng thái migration:
+Example migration states:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| `BASELINED` | Snapshot nguồn đã được chốt |
-| `SHADOW_RUNNING` | Consumer mới đang xử lý bản sao input |
-| `RECONCILING` | Đang so sánh theo watermark |
-| `MISMATCH_FOUND` | Có chênh lệch chưa được giải quyết |
-| `READY_FOR_CUTOVER` | Đạt tiêu chí chuyển đổi |
-| `CUTOVER` | Luồng mới là đường xử lý chính |
-| `ROLLBACK_REQUIRED` | Phát hiện vấn đề cần quay lại hoặc forward-fix theo kế hoạch |
-| `COMPLETED` | Migration và đối soát hậu kiểm đã hoàn tất |
+| `BASELINED` | Source snapshot locked |
+| `SHADOW_RUNNING` | New consumer processing input copies |
+| `RECONCILING` | Comparing at watermark |
+| `MISMATCH_FOUND` | Unresolved discrepancies exist |
+| `READY_FOR_CUTOVER` | Cutover criteria met |
+| `CUTOVER` | New flow is the primary path |
+| `ROLLBACK_REQUIRED` | Issue found requiring planned revert or forward-fix |
+| `COMPLETED` | Migration and post-cutover verification complete |
 
-Mọi chuyển trạng thái cần có người hoặc quy trình tự động chịu trách nhiệm, thời điểm, watermark và bằng chứng. Không cho phép một job tự chuyển `MISMATCH_FOUND` sang `READY_FOR_CUTOVER` chỉ vì lần chạy tiếp theo không tìm thấy lỗi trong một phạm vi khác.
+Every state transition needs an accountable owner or automated workflow, timestamp, watermark, and evidence. Never let a job auto-transition `MISMATCH_FOUND` to `READY_FOR_CUTOVER` merely because a subsequent run checked a different slice without errors.
 
-## 16. Kiểm thử quy trình đối soát
+## 16. Testing the reconciliation process
 
-Kiểm thử nên bao phủ dữ liệu đúng, dữ liệu lệch và tình huống hệ thống thay đổi trong khi đối soát:
+Tests should cover matching data, diverging data, and data mutating during reconciliation:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 |---|---|
-| Hai consumer xử lý cùng event set | Count, ID và canonical payload khớp |
-| Thiếu một event ở consumer mới | Mismatch được phân loại `MISSING` |
-| Event bị giao hai lần | Duplicate delivery được phân biệt với duplicate effect |
-| Cùng event ID nhưng payload khác | Phát hiện payload conflict |
-| Consumer mới xử lý chậm | Không kết luận missing trước khi đạt watermark |
-| Event đến muộn sau snapshot | Được đưa vào delta reconciliation |
-| Sai thứ tự theo aggregate | Sequence/invariant phát hiện trạng thái sai |
-| Canonicalization thay đổi | Digest có version và không so sánh sai khác quy tắc |
-| Shadow consumer gửi side effect | Test phát hiện hoặc adapter test double ngăn side effect |
-| Replay sau khi sửa mapping | Kết quả mới khớp invariant và không tạo tác động trùng |
-| Rollback sau cutover một phần | Checkpoint cho biết partition và side effect đã áp dụng |
-| Event Publication Registry còn incomplete | Không đánh dấu migration hoàn tất khi publication cần thiết chưa được xử lý |
+| Both consumers process same event set | Counts, IDs, and canonical payloads match |
+| One event missing in new consumer | Mismatch classified as `MISSING` |
+| Event delivered twice | Duplicate delivery distinguished from duplicate effect |
+| Same event ID, different payload | Payload conflict detected |
+| New consumer lags behind | Not marked missing before reaching watermark |
+| Event arrives late after snapshot | Captured in delta reconciliation |
+| Per-aggregate out-of-order | Sequence/invariant detects invalid state |
+| Canonicalization changes | Digests are versioned and incompatible rules are not compared |
+| Shadow consumer triggers side effect | Test catches it or test double blocks real side effects |
+| Replay after mapping fix | New outcomes match invariants without duplicate effects |
+| Rollback after partial cutover | Checkpoints identify affected partitions and applied side effects |
+| Incomplete Event Publication Registry entries | Migration not marked complete while required publications remain pending |
 
-Trong test, dùng fixture event ID ổn định và watermark cố định. Kiểm thử snapshot/delta bằng dữ liệu thay đổi giữa hai lần chụp. Với consumer bất đồng bộ, chờ checkpoint tiến tới watermark thay vì dùng sleep. Với side effect ngoài, dùng fake adapter để xác nhận shadow mode không phát lệnh thật.
+In tests, use deterministic event ID fixtures and fixed watermarks. Test snapshot/delta using mutations occurring between two captures. For asynchronous consumers, wait for checkpoints to reach the watermark rather than using sleeps. For external side effects, use mock adapters to verify shadow mode triggers zero real calls.
 
-## 17. Quan sát và báo cáo migration
+## 17. Migration observability and reporting
 
-Dashboard migration nên thể hiện cả tiến độ lẫn chất lượng dữ liệu:
+Migration dashboards should display both progress and data quality:
 
-- Số event nguồn và đích theo event type, tenant và partition.
-- Watermark của producer, old consumer và new consumer.
-- Consumer lag và tuổi event chưa xử lý.
-- Missing, unexpected, duplicate, payload mismatch và invariant mismatch.
-- Tỷ lệ mismatch đã giải quyết và thời gian trung bình để xử lý.
-- Số publication incomplete trong Event Publication Registry.
-- Số event replay/redrive và số side effect được deduplicate.
-- Latency, throughput, error rate và DLQ trong giai đoạn shadow/cutover.
-- Consumer version và tỷ lệ traffic đã chuyển sang luồng mới.
+- Source and target event counts by event type, tenant, and partition.
+- Watermarks of producer, old consumer, and new consumer.
+- Consumer lag and age of unprocessed events.
+- Missing, unexpected, duplicate, payload mismatch, and invariant mismatch counts.
+- Mismatch resolution rate and mean time to resolution.
+- Incomplete publications in the Event Publication Registry.
+- Replayed/redriven event counts and deduplicated side effects.
+- Latency, throughput, error rates, and DLQ counts during shadow/cutover.
+- Consumer versions and traffic percentage shifted to the new flow.
 
-Log nên chứa `migrationId`, scope/partition, event ID, aggregate ID, schema version, watermark, consumer version và mismatch type. Không đưa event ID hoặc aggregate ID vào metric label có cardinality cao; giữ chúng trong log/trace hoặc bảng chi tiết để điều tra.
+Logs should include `migrationId`, scope/partition, event ID, aggregate ID, schema version, watermark, consumer version, and mismatch type. Never place high-cardinality event IDs or aggregate IDs in metric labels; keep them in logs/traces or detail tables for investigation.
 
-Báo cáo cuối cần ghi rõ phạm vi đã đối soát, watermark cuối, số bản ghi so sánh, số mismatch theo loại, các ngoại lệ được chấp nhận, người phê duyệt và thời điểm cutover. Một con số “100% matched” không đủ nếu không biết tập dữ liệu, cách chuẩn hóa và watermark nào đã được dùng.
+Final reports should document reconciled scope, final watermark, compared record count, mismatches by category, approved exceptions, approver, and cutover timestamp. A "100% matched" figure means little without knowing which dataset, normalization rules, and watermark were used.
 
-## 18. Những lỗi thiết kế thường gặp
+## 18. Common design mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Chỉ so sánh tổng số event | Thiếu một event và trùng một event có thể triệt tiêu nhau | So sánh event ID, partition và payload |
-| Chụp snapshot không có watermark | Hai phía phản ánh thời điểm khác nhau | Dùng snapshot nhất quán và watermark có thứ tự |
-| So sánh raw JSON bytes | False mismatch do serialization khác nhau | Canonicalize theo quy tắc có version |
-| Bỏ qua field vì “không quan trọng” | Che giấu khác biệt nghiệp vụ | Chỉ loại field vận hành được định nghĩa rõ |
-| Shadow consumer vẫn tạo side effect | Gửi thông báo hoặc thực hiện thanh toán hai lần | Cô lập side effect và quyền truy cập |
-| Dual publish bằng hai lần ghi độc lập | Một luồng thành công, luồng kia thất bại | Transactional outbox hoặc transaction chung phù hợp |
-| Coi publication registry là reconciliation | Listener hoàn tất nhưng dữ liệu có thể sai | So sánh projection và invariant riêng |
-| Sửa trực tiếp bảng module khác | Phá ranh giới và thiếu audit | Dùng API/command của module sở hữu dữ liệu |
-| Cutover khi consumer mới chưa bắt kịp | Mất event hoặc sai trạng thái | Chờ watermark và đạt tiêu chí định lượng |
-| Rollback mà không kiểm tra side effect | Tác động ngoài vẫn tồn tại hoặc bị lặp | Dùng checkpoint, idempotency và compensation |
+| Comparing total event counts only | One missing and one duplicate event cancel out | Compare event IDs, partitions, and payloads |
+| Capturing snapshots without watermarks | Both sides reflect different points in time | Use consistent snapshots and ordered watermarks |
+| Comparing raw JSON bytes | False mismatches from serialization differences | Canonicalize using versioned rules |
+| Ignoring fields as "unimportant" | Masks real business differences | Exclude only explicitly defined operational fields |
+| Shadow consumer triggers side effects | Sends emails or charges payments twice | Isolate side effects and access permissions |
+| Dual publish via two independent writes | One stream succeeds while the other fails | Use a transactional outbox or appropriate shared transaction |
+| Treating publication registry as reconciliation | Listeners complete while writing wrong data | Compare projections and invariants independently |
+| Mutating another module's tables directly | Breaks boundaries and loses auditability | Use the owning module's API/commands |
+| Cutting over before new consumer catches up | Lost events or corrupted state | Wait for watermarks and quantitative criteria |
+| Rolling back without checking side effects | External effects persist or repeat | Rely on checkpoints, idempotency, and compensation |
 
-## 19. Quy trình đối soát trước và sau
+## 19. Before-and-after reconciliation workflow
 
 ```mermaid
 flowchart TD
-    A[Inventory producer, consumer và event contract] --> B[Chốt nguồn sự thật và phạm vi]
-    B --> C[Chụp baseline và watermark W0]
-    C --> D[Chạy shadow hoặc dual-run có cô lập]
-    D --> E[Chờ hai phía bắt kịp cùng watermark]
-    E --> F[Canonicalize và so sánh count/ID/payload/state]
-    F --> G{Có mismatch?}
-    G -->|Có| H[Phân loại, điều tra và sửa/replay]
+    A[Inventory producers, consumers, and event contracts] --> B[Lock source of truth and scope]
+    B --> C[Capture baseline and watermark W0]
+    C --> D[Run isolated shadow or dual-run]
+    D --> E[Wait for both sides to reach same watermark]
+    E --> F[Canonicalize and compare counts/IDs/payloads/state]
+    F --> G{Any mismatch?}
+    G -->|Yes| H[Classify, investigate, and fix/replay]
     H --> E
-    G -->|Không| I[Kiểm tra invariant và tiêu chí cutover]
-    I --> J{Đạt điều kiện?}
-    J -->|Không| H
-    J -->|Có| K[Cutover theo phạm vi đã xác nhận]
-    K --> L[Đối soát delta và hậu kiểm]
-    L --> M[Đóng migration, lưu bằng chứng]
+    G -->|No| I[Verify invariants and cutover criteria]
+    I --> J{Criteria met?}
+    J -->|No| H
+    J -->|Yes| K[Cut over verified scope]
+    K --> L[Run delta and post-cutover reconciliation]
+    L --> M[Close migration and archive evidence]
 ```
 
-Đối soát trước và sau biến migration thành một quy trình có bằng chứng. Hãy chốt nguồn sự thật, baseline và watermark; chạy luồng mới trong phạm vi có thể cô lập; so sánh event ID, payload đã chuẩn hóa, trạng thái và invariant nghiệp vụ; xử lý từng mismatch có audit; rồi mới cutover. Sau chuyển đổi, tiếp tục đối soát delta và giữ decoder/replay support đủ lâu. Spring Modulith hỗ trợ giao event và theo dõi publication, còn checkpoint, phép so sánh và quyết định chấp nhận chênh lệch phải được thiết kế theo nghiệp vụ của ứng dụng.
+Before-and-after reconciliation turns migration into an evidence-based process. Lock the source of truth, baseline, and watermarks; run the new flow in an isolated scope; compare event IDs, canonicalized payloads, state, and business invariants; resolve each mismatch with an audit trail; and only then cut over. Afterward, keep running delta reconciliation and retain decoder/replay support long enough. Spring Modulith handles event delivery and publication tracking, while checkpoints, comparisons, and discrepancy acceptance rules must be tailored to your application's business logic.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)
 - [Spring Modulith — Event Publication Registry](https://docs.spring.io/spring-modulith/reference/events.html#_event_publication_registry)

@@ -1,29 +1,29 @@
-# ContextSource và LdapContextSource
+# ContextSource and LdapContextSource
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của `ContextSource` trong kiến trúc **Spring LDAP / Spring Data LDAP** và phân biệt nó với implementation `LdapContextSource`.
-2. Mô tả đường đi từ service, repository/`LdapTemplate` tới JNDI và LDAP server.
-3. Cấu hình URL, base DN, bind DN, mật khẩu, timeout và cơ chế bảo mật kết nối.
-4. Phân biệt `getReadOnlyContext()`, `getReadWriteContext()` và `getContext(principal, credentials)`; biết khi nào phải đóng context.
-5. Liên hệ nguồn context với DN/RDN, `objectClass`, ánh xạ entry thành Java object, CRUD và quyền LDAP.
-6. Chẩn đoán các lỗi kết nối, xác thực, cấu hình và kiểm thử kết nối với directory thực.
+1. Explain the role of `ContextSource` in the **Spring LDAP / Spring Data LDAP** architecture and distinguish it from the `LdapContextSource` implementation.
+2. Describe the path from services and repositories/`LdapTemplate` down to JNDI and the LDAP server.
+3. Configure URLs, base DN, bind DN, passwords, timeouts, and connection security mechanisms.
+4. Distinguish between `getReadOnlyContext()`, `getReadWriteContext()`, and `getContext(principal, credentials)`; know when a context must be closed.
+5. Relate context sources to DNs/RDNs, `objectClass`, mapping entries to Java objects, CRUD operations, and LDAP permissions.
+6. Diagnose connection, authentication, and configuration errors and test connectivity against a real directory.
 
-Bài thuộc chương **Kiến trúc Spring** của module `SPRING_DATA_LDAP`, nơi ứng dụng Java làm việc với LDAP thông qua repository và Object-Directory Mapping (ODM), truy vấn `LdapTemplate`, CRUD, filter an toàn, kết nối bảo mật và kiểm thử với directory.
+This lesson belongs to the **Spring Architecture** chapter of the `SPRING_DATA_LDAP` module, where Java applications work with LDAP through repositories and Object-Directory Mapping (ODM), `LdapTemplate` queries, CRUD operations, safe filters, secure connections, and directory testing.
 
-## 1. Vai trò của ContextSource trong kiến trúc Spring LDAP
+## 1. Role of ContextSource in the Spring LDAP Architecture
 
-Một ứng dụng cần tra cứu nhân viên từ LDAP directory phải biết:
+An application that needs to look up employees from an LDAP directory must know:
 
-- LDAP server ở địa chỉ nào?
-- Ứng dụng kết nối và **bind** bằng danh tính nào?
-- **Base DN** của vùng dữ liệu được dùng là gì?
-- Ai quản lý `DirContext` được sử dụng để đọc, ghi và tìm kiếm?
-- Làm thế nào để đóng hoặc trả tài nguyên kết nối về pool?
+- What address is the LDAP server at?
+- What identity does the application connect and **bind** with?
+- What is the **Base DN** of the data subtree being used?
+- Who manages the `DirContext` used for reading, writing, and searching?
+- How are connection resources closed or returned to a pool?
 
-JNDI trong Java cung cấp interface `javax.naming.directory.DirContext` để tương tác với directory. Spring LDAP cung cấp abstraction `ContextSource` nhằm tập trung việc **cấp context** đã được cấu hình cho tầng cao hơn.
+JNDI in Java provides the `javax.naming.directory.DirContext` interface to interact with a directory. Spring LDAP provides the `ContextSource` abstraction to centralize **providing configured contexts** to higher layers.
 
 ```mermaid
 flowchart TD
@@ -37,66 +37,66 @@ flowchart TD
     G --> H["LDAP directory server"]
 ```
 
-Sơ đồ nói về **trách nhiệm**. Nó không có nghĩa mỗi lời gọi repository tạo socket TCP mới; pooling hoặc JNDI provider có thể tái sử dụng kết nối.
+The diagram describes **responsibilities**. It does not mean every repository call creates a new TCP socket; pooling or the JNDI provider may reuse connections.
 
-| Thành phần | Trách nhiệm chính | Ví dụ |
+| Component | Primary responsibility | Example |
 | --- | --- | --- |
-| Service | Logic nghiệp vụ, kiểm tra input | Tìm người dùng theo login ID |
-| `LdapRepository` | Làm việc với entity LDAP qua repository | `findByLoginId`, `save` |
-| ODM | Ánh xạ LDAP entry sang Java object | `@Entry`, `@Id`, `@Attribute` |
-| `LdapTemplate` | Thực hiện search, lookup và CRUD, quản lý context | `search`, `lookup`, `bind` |
-| `ContextSource` | Hợp đồng cấp phát `DirContext` | `getReadOnlyContext` |
-| `LdapContextSource` | Implementation kết nối qua JNDI | Server URL, base DN, bind DN |
-| LDAP server | Thực thi thao tác và kiểm tra schema/ACL | OpenLDAP, Active Directory... |
+| Service | Business logic, input validation | Find user by login ID |
+| `LdapRepository` | Work with LDAP entities via repository | `findByLoginId`, `save` |
+| ODM | Map LDAP entries to Java objects | `@Entry`, `@Id`, `@Attribute` |
+| `LdapTemplate` | Perform search, lookup, and CRUD; manage contexts | `search`, `lookup`, `bind` |
+| `ContextSource` | Contract for allocating `DirContext` | `getReadOnlyContext` |
+| `LdapContextSource` | Implementation connecting via JNDI | Server URL, base DN, bind DN |
+| LDAP server | Execute operations and enforce schema/ACLs | OpenLDAP, Active Directory, etc. |
 
-**Ghi nhớ:** `ContextSource` không chứa dữ liệu thư mục, không tạo entity Java và không thực thi logic nghiệp vụ. Nó là **nguồn cung cấp context** để các thành phần phía trên sử dụng.
+**Remember:** `ContextSource` does not hold directory data, does not instantiate Java entities, and does not execute business logic. It is the **provider of contexts** used by the components above it.
 
-## 2. ContextSource là interface gì?
+## 2. What Interface is ContextSource?
 
-`org.springframework.ldap.core.ContextSource` là interface của Spring LDAP. Các phương thức cốt lõi có thể diễn tả đơn giản:
+`org.springframework.ldap.core.ContextSource` is a Spring LDAP interface. Its core methods can be expressed simply:
 
 ```java
-// Các chữ ký tiêu biểu; không cần tự khai báo interface này.
+// Representative signatures; you do not need to declare this interface yourself.
 DirContext getReadOnlyContext() throws NamingException;
 DirContext getReadWriteContext() throws NamingException;
 DirContext getContext(String principal, String credentials)
         throws NamingException;
 ```
 
-Trong đó `DirContext` thuộc JNDI (`javax.naming.directory`); `NamingException` được khai báo trong interface `ContextSource` là ngoại lệ runtime `org.springframework.ldap.NamingException` của Spring LDAP. Nó khác với ngoại lệ kiểm tra `javax.naming.NamingException` phát sinh khi tự gọi những phương thức JNDI như `DirContext.close()`. Các phương thức cấp context có ý định khác nhau:
+Here `DirContext` belongs to JNDI (`javax.naming.directory`); `NamingException` declared on `ContextSource` is Spring LDAP's runtime exception `org.springframework.ldap.NamingException`. It differs from the checked `javax.naming.NamingException` thrown when calling JNDI methods directly such as `DirContext.close()`. The context-providing methods convey different intents:
 
-| Phương thức | Mục đích | Điều không được suy ra |
+| Method | Purpose | What must NOT be inferred |
 | --- | --- | --- |
-| `getReadOnlyContext()` | Cấp context phục vụ đọc và tìm kiếm | Không mặc định tài khoản bind chỉ có quyền đọc |
-| `getReadWriteContext()` | Cấp context phục vụ thao tác có thể thay đổi entry | Không chứng minh tài khoản được quyền ghi/xóa trên LDAP server |
-| `getContext(principal, credentials)` | Cấp context dùng principal/mật khẩu chỉ định, thường để kiểm tra bind | Không tương đương toàn bộ quá trình đăng nhập và phân quyền ứng dụng |
+| `getReadOnlyContext()` | Provides a context for reading and searching | Does not guarantee the bind account has read-only permissions |
+| `getReadWriteContext()` | Provides a context for operations that may modify entries | Does not prove the account has write/delete permissions on the LDAP server |
+| `getContext(principal, credentials)` | Provides a context using the specified principal/password, often to verify a bind | Not equivalent to an entire application login and authorization flow |
 
-Quyền thực tế do **LDAP Access Control List (ACL)**, danh tính được bind và chính sách server quyết định. Với một cấu hình điển hình, context đọc và ghi có thể dùng **cùng tài khoản dịch vụ**. Tên phương thức ở phía client không phải biện pháp bảo vệ entry khỏi chỉnh sửa.
+Actual permissions are determined by the **LDAP Access Control List (ACL)**, the bound identity, and server policies. In a typical configuration, read and write contexts may use the **same service account**. The method name on the client side is not a safeguard protecting entries from modification.
 
-### 2.1. Tại sao Spring dùng interface?
+### 2.1. Why does Spring use an interface?
 
-Sử dụng interface giúp `LdapTemplate` và repository không phụ thuộc trực tiếp vào cách tạo JNDI context. Ứng dụng có thể thay implementation hoặc bổ sung pooling/proxy ở tầng nguồn mà không cần đưa mọi chi tiết kết nối vào service.
+Using an interface keeps `LdapTemplate` and repositories decoupled from how JNDI contexts are created. The application can swap implementations or add pooling/proxies at the source layer without pushing connection details into services.
 
-Trong unit test service, thường mock **repository hoặc cổng truy cập directory**. Không cần dựng toàn bộ `DirContext`/`NamingEnumeration` để kiểm thử một nhánh nghiệp vụ. Cấu hình kết nối và mapping thực tế được xác minh bằng integration test với LDAP directory.
+In service unit tests, one usually mocks the **repository or directory gateway**. You do not need to construct a full `DirContext`/`NamingEnumeration` to test a business branch. Real connection configuration and mappings are verified through integration tests with an LDAP directory.
 
-## 3. LdapContextSource là implementation cụ thể
+## 3. LdapContextSource as a Concrete Implementation
 
-`org.springframework.ldap.core.support.LdapContextSource` là implementation `ContextSource` thường dùng của Spring LDAP, dựa trên JNDI LDAP provider.
+`org.springframework.ldap.core.support.LdapContextSource` is Spring LDAP's standard `ContextSource` implementation built on top of the JNDI LDAP provider.
 
-Nó giữ các thông số:
+It holds settings such as:
 
-- **Server URL**: `ldap://ldap.example.org:389` hoặc `ldaps://ldap.example.org:636`.
-- **Base DN**: `dc=example,dc=org`, dùng làm gốc cho các DN tương đối trong API Spring LDAP.
-- **User DN / bind DN**: ví dụ `uid=ldap-reader,ou=service,dc=example,dc=org`.
-- **Password** của tài khoản bind.
-- **Các thuộc tính JNDI provider**: connect/read timeout và các thiết lập phù hợp.
-- **Các tùy chọn pooling / authentication** do ứng dụng cấu hình.
+- **Server URL**: `ldap://ldap.example.org:389` or `ldaps://ldap.example.org:636`.
+- **Base DN**: `dc=example,dc=org`, used as the root for relative DNs in Spring LDAP APIs.
+- **User DN / bind DN**: for example `uid=ldap-reader,ou=service,dc=example,dc=org`.
+- **Password** of the bind account.
+- **JNDI provider properties**: connect/read timeouts and appropriate settings.
+- **Pooling / authentication options** configured by the application.
 
-`LdapContextSource` **không** tạo LDAP schema, object class hoặc nhánh dữ liệu trong DIT. Nếu base DN không tồn tại hoặc bind account không có quyền, server vẫn từ chối thao tác hay trả kết quả theo chính sách.
+`LdapContextSource` does **not** create LDAP schemas, object classes, or branches in the DIT. If the base DN does not exist or the bind account lacks permissions, the server will still reject operations or return results according to policy.
 
-### 3.1. Cấu hình bean bằng Java
+### 3.1. Configuring the bean in Java
 
-Ví dụ Spring Framework dùng `@Configuration` và inject thông số từ cấu hình ứng dụng:
+Example using Spring Framework `@Configuration` and injecting parameters from application configuration:
 
 ```java
 import java.util.Map;
@@ -137,7 +137,7 @@ public class DirectoryConfig {
 }
 ```
 
-Cấu hình tương ứng:
+Corresponding configuration:
 
 ```yaml
 directory:
@@ -148,19 +148,19 @@ directory:
     password: ${LDAP_BIND_PASSWORD}
 ```
 
-Các điểm cần hiểu:
+Points to understand:
 
-1. `setUrl(...)` xác định endpoint. `ldaps://` sử dụng TLS từ đầu; cần tin cậy CA và xác minh chứng chỉ server.
-2. `setBase(...)` đặt gốc DN tương đối của Spring LDAP; **không phải** một filter.
-3. `setUserDn(...)` và `setPassword(...)` cấu hình **tài khoản dịch vụ**, không phải tài khoản được tìm trong directory.
-4. Hai thuộc tính timeout JNDI sử dụng giá trị millisecond đối với provider LDAP chuẩn của JDK. Connect timeout, read timeout và search time limit là những giới hạn khác nhau.
-5. `LdapContextSource` là Spring bean nên framework thực hiện callback khởi tạo tương ứng; thông thường không cần gọi thủ công `afterPropertiesSet()` trong method `@Bean`.
+1. `setUrl(...)` defines the endpoint. `ldaps://` uses TLS from the start; the CA must be trusted and the server certificate verified.
+2. `setBase(...)` sets Spring LDAP's relative DN root; it is **not** a filter.
+3. `setUserDn(...)` and `setPassword(...)` configure the **service account**, not the account being searched for in the directory.
+4. Both JNDI timeout properties take values in milliseconds for the standard JDK LDAP provider. Connect timeout, read timeout, and search time limit are distinct limits.
+5. `LdapContextSource` is a Spring bean, so the framework invokes the corresponding initialization callback; normally you do not need to call `afterPropertiesSet()` manually inside a `@Bean` method.
 
-**Bảo mật:** Mật khẩu phải đến từ cấu hình bảo vệ/secret manager, không đặt trực tiếp vào Git và không ghi ra log. Giá trị `LDAP_BIND_PASSWORD` ở ví dụ chỉ là tên biến môi trường.
+**Security:** Passwords must come from protected configuration/a secret manager, never committed directly to Git and never written to logs. `LDAP_BIND_PASSWORD` in the example is only an environment variable name.
 
-### 3.2. Cấu hình qua Spring Boot
+### 3.2. Configuring via Spring Boot
 
-Nếu sử dụng Spring Boot với LDAP auto-configuration thích hợp, cấu hình thông thường:
+When using Spring Boot with appropriate LDAP auto-configuration, the typical configuration is:
 
 ```yaml
 spring:
@@ -171,13 +171,13 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ```
 
-Các property chuẩn thường có tên `spring.ldap.urls`, `spring.ldap.base`, `spring.ldap.username` và `spring.ldap.password`. Khi đã dùng cấu hình tự động, chỉ tự khai báo thêm `LdapContextSource` nếu có lý do rõ ràng, để tránh vô tình có hai nguồn kết nối khác base hoặc credentials.
+Standard properties are typically named `spring.ldap.urls`, `spring.ldap.base`, `spring.ldap.username`, and `spring.ldap.password`. When relying on auto-configuration, only declare your own `LdapContextSource` bean if you have a clear reason, to avoid accidentally ending up with two connection sources having different bases or credentials.
 
-Các option và cách auto-configuration có thể thay đổi theo phiên bản Spring Boot/Spring LDAP. Cần đối chiếu **dependency và phiên bản thực tế của dự án**; không giả định mọi bản Spring đều tự tạo repository và template chỉ từ một file YAML.
+Options and auto-configuration behavior can vary by Spring Boot/Spring LDAP version. Always check the **actual dependencies and versions of the project**; do not assume every Spring version automatically creates repositories and templates from a single YAML file alone.
 
-## 4. Base DN, RDN và DN tương đối
+## 4. Base DN, RDN, and Relative DN
 
-Giả sử LDAP tree:
+Suppose the LDAP tree is:
 
 ```text
 dc=example,dc=org
@@ -185,29 +185,29 @@ dc=example,dc=org
     └── uid=an.nguyen
 ```
 
-DN đầy đủ của entry:
+Full DN of the entry:
 
 ```text
 uid=an.nguyen,ou=people,dc=example,dc=org
 ```
 
-Nếu `ContextSource` có `base = "dc=example,dc=org"`, thì trong các API Spring LDAP xử lý **DN tương đối** bạn dùng:
+If `ContextSource` has `base = "dc=example,dc=org"`, then in Spring LDAP APIs expecting a **relative DN** you use:
 
 ```text
 uid=an.nguyen,ou=people
 ```
 
-Phân biệt:
+Distinguish between:
 
-| Thành phần | Giá trị | Ý nghĩa |
+| Component | Value | Meaning |
 | --- | --- | --- |
-| ContextSource base DN | `dc=example,dc=org` | Gốc thao tác của client |
-| Relative DN | `uid=an.nguyen,ou=people` | Đường dẫn bên dưới gốc |
-| Full DN | `uid=an.nguyen,ou=people,dc=example,dc=org` | Tên đầy đủ của entry trong directory |
-| RDN | `uid=an.nguyen` | Thành phần định danh entry so với cha |
-| Attribute `uid` | `an.nguyen` | Giá trị dữ liệu có thể dùng làm điều kiện filter |
+| ContextSource base DN | `dc=example,dc=org` | Client's operational root |
+| Relative DN | `uid=an.nguyen,ou=people` | Path beneath the root |
+| Full DN | `uid=an.nguyen,ou=people,dc=example,dc=org` | Full name of the entry in the directory |
+| RDN | `uid=an.nguyen` | Component identifying the entry relative to its parent |
+| Attribute `uid` | `an.nguyen` | Data value usable as a filter condition |
 
-Có thể tạo `Name` bằng API builder:
+You can build a `Name` with the builder API:
 
 ```java
 import javax.naming.Name;
@@ -219,11 +219,11 @@ Name relativeDn = LdapNameBuilder.newInstance()
     .build();
 ```
 
-**Lỗi thường gặp:** Chuyển full DN vào API đang hiểu input là relative DN. Khi framework ghép thêm `base`, tên có thể bị lặp hoặc trỏ đến nhánh không tồn tại. Đọc hợp đồng API cụ thể về relative/absolute DN; không đoán chỉ từ hình dạng chuỗi.
+**Common mistake:** Passing a full DN to an API that interprets its input as a relative DN. When the framework appends `base`, the name becomes duplicated or points to a nonexistent branch. Read the specific API contract on relative vs. absolute DNs; do not guess solely from the string format.
 
-### 4.1. Base DN và annotation @Entry
+### 4.1. Base DN and the @Entry annotation
 
-Ví dụ entry Java được ánh xạ bởi Spring LDAP ODM:
+Example Java entry mapped by Spring LDAP ODM:
 
 ```java
 import javax.naming.Name;
@@ -259,19 +259,19 @@ public class PersonEntry {
 }
 ```
 
-Trong mô hình:
+In this model:
 
-- `@Entry(base = "ou=people")` xác định vùng entry so với base DN của `ContextSource`.
-- `@Id Name dn` là định danh DN, **không phải** attribute thông thường tên `dn`.
-- `@Attribute(name = "uid")` ánh xạ property `loginId` sang LDAP attribute `uid`.
-- `objectClasses` hướng dẫn ODM; không thay thế schema của directory.
-- Với `inetOrgPerson` chuẩn, `cn` và `sn` được yêu cầu qua superclass `person`.
+- `@Entry(base = "ou=people")` specifies the entry region relative to the `ContextSource` base DN.
+- `@Id Name dn` is the DN identifier, **not** an ordinary attribute named `dn`.
+- `@Attribute(name = "uid")` maps the `loginId` property to the LDAP attribute `uid`.
+- `objectClasses` guides ODM; it does not replace the directory schema.
+- For standard `inetOrgPerson`, `cn` and `sn` are required via the `person` superclass.
 
-Các phương thức repository suy ra truy vấn từ **tên property Java**, như `findByLoginId(...)`. Định nghĩa `@Attribute` giúp ánh xạ nó sang LDAP attribute `uid`.
+Repository methods derive queries from **Java property names**, such as `findByLoginId(...)`. The `@Attribute` definition allows mapping it to the LDAP attribute `uid`.
 
-## 5. ContextSource được dùng bởi LdapTemplate và repository
+## 5. How ContextSource Is Used by LdapTemplate and Repositories
 
-### 5.1. Truy vấn qua LdapTemplate
+### 5.1. Querying via LdapTemplate
 
 ```java
 import java.util.List;
@@ -300,19 +300,19 @@ public final class UserLookupService {
 }
 ```
 
-Luồng thực hiện:
+Execution flow:
 
-1. `LdapTemplate` lấy context qua `ContextSource` cho thao tác đọc.
-2. Nó xây dựng truy vấn với search base `ou=people` và điều kiện dựa trên attribute LDAP `uid`.
-3. JNDI/provider gửi thao tác đến server; server áp dụng matching rule, search scope và ACL.
-4. Dữ liệu được ánh xạ sang `String` qua `AttributesMapper`.
-5. `LdapTemplate` xử lý việc giải phóng context theo vòng đời thao tác.
+1. `LdapTemplate` acquires a context via `ContextSource` for the read operation.
+2. It constructs the query with search base `ou=people` and a condition on LDAP attribute `uid`.
+3. JNDI/provider sends the operation to the server; the server applies matching rules, search scope, and ACLs.
+4. Data is mapped to `String` via `AttributesMapper`.
+5. `LdapTemplate` handles releasing the context according to the operation lifecycle.
 
-Ví dụ giả định kết quả có attribute `cn` và tài khoản có quyền đọc. Khi server ẩn attribute theo ACL hoặc dữ liệu không phù hợp, mapper cần xử lý đúng tình huống.
+The example assumes results contain the `cn` attribute and the account has read permission. When the server hides attributes via ACLs or the data is inconsistent, the mapper must handle those cases cleanly.
 
-**Truy vấn an toàn:** `where("uid").is(loginId)` cho phép framework xử lý giá trị filter. Tránh ghép chuỗi `"(uid=" + loginId + ")"` trực tiếp từ input người dùng.
+**Safe querying:** `where("uid").is(loginId)` lets the framework encode the filter value. Avoid concatenating `"(uid=" + loginId + ")"` directly from user input.
 
-### 5.2. Truy vấn qua Spring Data LDAP Repository
+### 5.2. Querying via Spring Data LDAP Repository
 
 ```java
 import java.util.List;
@@ -325,26 +325,26 @@ public interface PersonRepository
 }
 ```
 
-Lời gọi:
+Invocation:
 
 ```java
 List<PersonEntry> people =
     personRepository.findByLoginId("an.nguyen");
 ```
 
-Repository dựa vào ODM để chuyển từ entry LDAP sang Java object. Phía dưới vẫn là các thành phần Spring LDAP và nguồn context được wiring trong ứng dụng. Cần chú ý nếu hệ thống có **nhiều context source hoặc nhiều cấu hình repository**: phải xác định repository thực sự dùng kết nối nào.
+The repository relies on ODM to convert between LDAP entries and Java objects. Underneath remain the Spring LDAP components and the context source wired into the application. Be careful when the system has **multiple context sources or multiple repository configurations**: verify which connection the repository actually uses.
 
-### 5.3. Khi thao tác CRUD
+### 5.3. When performing CRUD operations
 
-Với thao tác tạo/sửa/xóa:
+For create/update/delete operations:
 
-- LDAP server kiểm tra quyền viết của bind account và schema của entry.
-- DN/RDN xác định vị trí của entry, không giống ID số của JPA.
-- Cập nhật `uid` dùng làm RDN có thể đòi hỏi **rename/ModifyDN**, không chỉ thay một attribute.
-- Không mặc định nhiều thao tác LDAP liên tiếp là transaction ACID như database quan hệ.
-- `LdapContextSource` không tự tạo object class hợp lệ hoặc cấp quyền cho account.
+- The LDAP server checks the bind account's write permissions and the entry's schema.
+- DN/RDN determines the entry's location, unlike numeric IDs in JPA.
+- Updating a `uid` used as the RDN may require a **rename/ModifyDN**, not merely modifying an attribute.
+- Do not assume consecutive LDAP operations form an ACID transaction like in a relational database.
+- `LdapContextSource` does not create valid object classes or grant permissions to an account on its own.
 
-## 6. Ba phương thức cấp context trong thực tế
+## 6. The Three Context-Providing Methods in Practice
 
 ### 6.1. getReadOnlyContext()
 
@@ -358,27 +358,27 @@ public void inspect(ContextSource source)
 
     DirContext context = source.getReadOnlyContext();
     try {
-        // Khi thực sự cần thao tác JNDI trực tiếp.
+        // When direct JNDI operations are genuinely needed.
     } finally {
         context.close();
     }
 }
 ```
 
-Nếu bạn tự lấy `DirContext`, phải đóng context để trả/giải phóng tài nguyên; `LdapTemplate` giúp quản lý điều này khi dùng template. Không lưu context vào singleton rồi chia sẻ bừa bãi cho nhiều thread, vì trạng thái và thread safety của JNDI context không có hợp đồng phù hợp cho mô hình đó.
+If you acquire a `DirContext` directly, you must close it to return/release resources; `LdapTemplate` manages this automatically when using the template. Do not store a context in a singleton and share it indiscriminately across threads, as the state and thread safety of JNDI contexts do not have a contract supporting that pattern.
 
 ### 6.2. getReadWriteContext()
 
 ```java
 DirContext context = contextSource.getReadWriteContext();
 try {
-    // Thao tác ghi trực tiếp bằng JNDI nếu có lý do cụ thể.
+    // Direct write operations via JNDI when there is a specific reason.
 } finally {
     context.close();
 }
 ```
 
-Có context ghi không đồng nghĩa có quyền thay đổi entry. Directory quyết định theo ACL, schema và DN mục tiêu. Trong code ứng dụng thông thường, ưu tiên repository/`LdapTemplate` thay vì tự thao tác `DirContext` nếu không cần hành vi đặc biệt.
+Having a write context does not equate to having permission to modify entries. The directory decides based on ACLs, schema, and target DN. In normal application code, prefer repositories/`LdapTemplate` instead of operating on `DirContext` manually unless specialized behavior is required.
 
 ### 6.3. getContext(principal, credentials)
 
@@ -407,88 +407,88 @@ public boolean authenticateByDn(
 }
 ```
 
-Đây là **minh họa xác thực bind khi đã biết user DN**. Trong quy trình đăng nhập thực tế, client có thể cần tìm DN theo `uid` rồi mới bind; nên tận dụng Spring Security LDAP hoặc API `LdapTemplate.authenticate(...)` phù hợp thay vì tự xây hệ thống đăng nhập hoàn chỉnh từ ví dụ này.
+This is a **demonstration of bind authentication when the user DN is already known**. In an actual login flow, the client may need to look up the DN by `uid` first before binding; leverage Spring Security LDAP or the appropriate `LdapTemplate.authenticate(...)` API rather than building a complete login system from this example alone.
 
-Cần hiểu:
+Understand that:
 
-- Sai mật khẩu là một kết quả xác thực âm tính, khác lỗi kết nối/TLS/directory.
-- `getContext(...)` sử dụng credentials được truyền vào, khác context mặc định của tài khoản dịch vụ.
-- Một lần lấy context có thể gồm DNS/TCP/TLS/bind; không nên xem toàn bộ thời gian lời gọi là thời gian kiểm tra mật khẩu ở server.
-- Khi JNDI/provider có hành vi lazy connection, cần xác minh rằng bind thực sự được thử trước khi đánh giá kết quả.
-- Không ghi credentials, full DN nhạy cảm hoặc exception chứa dữ liệu riêng vào log/metric.
-- Context xác thực user tùy chọn cần chính sách pooling phù hợp để tránh tái sử dụng ngữ cảnh xác thực sai.
+- A wrong password is a negative authentication result, distinct from connection/TLS/directory errors.
+- `getContext(...)` uses the credentials passed in, separate from the default service account context.
+- Acquiring a context once may involve DNS/TCP/TLS/bind; do not treat the entire call duration as password verification time on the server.
+- When JNDI/the provider exhibits lazy connection behavior, verify that a bind was actually attempted before evaluating the outcome.
+- Never write credentials, sensitive full DNs, or exceptions containing private data into logs or metrics.
+- Arbitrary user-authentication contexts require an appropriate pooling policy to avoid reusing the wrong authenticated context.
 
-## 7. LDAP, LDAPS, StartTLS và bảo mật kết nối
+## 7. LDAP, LDAPS, StartTLS, and Connection Security
 
-| Cách kết nối | Ví dụ | Ý nghĩa |
+| Connection method | Example | Meaning |
 | --- | --- | --- |
-| LDAP thường | `ldap://ldap.example.org:389` | Không tự bảo đảm mã hóa đường truyền |
-| LDAPS | `ldaps://ldap.example.org:636` | Bắt đầu bằng TLS; chứng chỉ cần được xác minh |
-| StartTLS | LDAP trên cổng thích hợp rồi thương lượng StartTLS | Cần cấu hình luồng StartTLS; chỉ đổi URL không tự khởi động StartTLS |
+| Plain LDAP | `ldap://ldap.example.org:389` | Does not automatically guarantee transport encryption |
+| LDAPS | `ldaps://ldap.example.org:636` | Starts with TLS; certificates must be verified |
+| StartTLS | LDAP on the appropriate port then StartTLS negotiation | Requires configuring the StartTLS flow; changing the URL alone does not initiate StartTLS |
 
-Cấu hình `setUrl("ldaps://...")` không đủ nếu JVM không tin cậy CA, tên server trong chứng chỉ không đúng hoặc chính sách TLS của client/server không khớp. Không tắt xác minh chứng chỉ để làm ứng dụng “kết nối được”.
+Configuring `setUrl("ldaps://...")` is insufficient if the JVM does not trust the CA, the server name in the certificate mismatches, or client/server TLS policies disagree. Never disable certificate verification just to get an application "connected".
 
-**Nguyên tắc least privilege:** service account dùng cho tìm kiếm chỉ nên có quyền đọc nhánh và attribute cần thiết. Những thao tác sửa/xóa nhóm hoặc user phải đi qua tài khoản/quy trình được cấp quyền tương ứng, dựa vào ACL ở server.
+**Principle of least privilege:** a service account used for searching should only have read access to the necessary branches and attributes. Operations that modify or delete groups or users must go through accounts/workflows granted corresponding permissions, enforced by server ACLs.
 
-### 7.1. Timeout có nhiều loại
+### 7.1. Multiple types of timeouts
 
-| Timeout | Giới hạn điều gì |
+| Timeout | What it limits |
 | --- | --- |
-| `com.sun.jndi.ldap.connect.timeout` | Thời gian chờ thiết lập kết nối đối với JNDI LDAP provider |
-| `com.sun.jndi.ldap.read.timeout` | Thời gian chờ phản hồi từ directory trên kết nối |
-| LDAP search time limit | Thời gian/giới hạn tìm kiếm do yêu cầu hoặc server quản lý |
-| Timeout của API/service | Thời gian tối đa cho toàn bộ nghiệp vụ, có thể gồm nhiều lời gọi LDAP |
+| `com.sun.jndi.ldap.connect.timeout` | Time to wait while establishing a connection for the JNDI LDAP provider |
+| `com.sun.jndi.ldap.read.timeout` | Time to wait for a response from the directory over an established connection |
+| LDAP search time limit | Search time/limit enforced by the request or server |
+| API/service timeout | Maximum time for the entire business operation, which may include multiple LDAP calls |
 
-Các timeout này không thể thay thế cho nhau. Khi truy vấn chậm, phân biệt connect, bind, search, mapper và số entry trả về.
+These timeouts are not interchangeable. When queries are slow, distinguish between connect, bind, search, mapping, and the number of returned entries.
 
-## 8. Pooling và vòng đời của context
+## 8. Pooling and Context Lifecycle
 
-`LdapContextSource` là **bean cấu hình dài hạn**, trong khi `DirContext` là tài nguyên tương ứng với một lượt sử dụng hoặc được tái sử dụng qua pool theo cấu hình.
+`LdapContextSource` is a **long-lived configuration bean**, whereas `DirContext` is a resource representing a single usage or reused via a pool depending on configuration.
 
 ```text
 Spring ApplicationContext
 └── LdapContextSource bean
-    ├── DirContext A (lượt truy vấn 1)
-    ├── DirContext B (lượt truy vấn 2)
-    └── ... (có thể tái sử dụng thông qua pooling)
+    ├── DirContext A (query 1)
+    ├── DirContext B (query 2)
+    └── ... (reusable via pooling)
 ```
 
-Pooling có thể giảm chi phí DNS/TCP/TLS/bind; nhưng nó cũng tạo hàng chờ khi cạn connection, cần giới hạn, validation và chính sách xử lý kết nối hỏng. Cần xét tách biệt pooling kết nối tài khoản dịch vụ với các thao tác bind user tạm thời.
+Pooling can reduce DNS/TCP/TLS/bind overhead; however, it also introduces queueing when connections are exhausted and requires limits, validation, and policies for handling broken connections. Consider separating service-account connection pooling from temporary user-bind operations.
 
-**Lưu ý vòng đời:** `afterPropertiesSet()` xác minh/khởi tạo cấu hình nội bộ khi Spring dựng bean, nhưng **không bảo đảm** server đang kết nối được hoặc bind thành công. Một phần lỗi chỉ xảy ra khi context đầu tiên được sử dụng. Nếu cần kiểm tra sẵn sàng, xây health check thử một thao tác LDAP an toàn, có timeout và quyền phù hợp.
+**Lifecycle note:** `afterPropertiesSet()` validates/initializes internal configuration when Spring constructs the bean, but **does not guarantee** the server is reachable or binding succeeds. Certain errors occur only when the first context is used. If readiness verification is needed, build a health check that performs a safe LDAP operation with proper timeouts and permissions.
 
-**Đo thời gian:** `getReadOnlyContext()` đo việc *lấy context* từ góc nhìn application; không chứng minh riêng thời gian TCP handshake. `LdapTemplate.search(...)` đo thao tác search đầu cuối từ phía client, có thể gồm lấy context, kết nối, network và mapping. Cần metric theo phase, error/timeout và trạng thái pool để điều tra p95/p99.
+**Measuring latency:** `getReadOnlyContext()` measures *acquiring a context* from the application's perspective; it does not isolate TCP handshake time. `LdapTemplate.search(...)` measures an end-to-end search from the client side, which may include acquiring a context, connecting, network round-trips, and mapping. Per-phase metrics, error/timeout counts, and pool status are needed when investigating p95/p99 latency.
 
-## 9. Chẩn đoán những lỗi cấu hình thường gặp
+## 9. Diagnosing Common Configuration Errors
 
-| Triệu chứng | Khả năng xảy ra | Hướng xử lý |
+| Symptom | Likely cause | Troubleshooting direction |
 | --- | --- | --- |
-| Không kết nối được server | URL/port/DNS/firewall sai hoặc server ngừng hoạt động | Kiểm tra endpoint, route, DNS và server logs |
-| TLS handshake thất bại | CA/truststore, hostname hoặc protocol không phù hợp | Kiểm tra chuỗi chứng chỉ và chính sách TLS |
-| `AuthenticationException` khi lấy context | User DN hoặc password của service account sai | Kiểm tra bind identity trong môi trường thử nghiệm |
-| Search rỗng dù bind thành công | Base/scope sai, filter sai tên attribute, thiếu quyền đọc | Đối chiếu DN tương đối, mapping, ACL và dữ liệu |
-| `NameNotFoundException` | DN mục tiêu hoặc phần base không tồn tại | Quan sát cây DIT trên server |
-| `getReadOnlyContext` vẫn sửa được entry | Bind account có quyền ghi | Giảm quyền account trên LDAP server |
-| `getReadWriteContext` bị từ chối modify | ACL không cấp quyền hoặc vi phạm schema | Kiểm tra bind DN, `objectClass`, attribute bắt buộc |
-| Timeout hoặc search rất chậm | Network, TLS, pooling, filter hoặc index | Đo riêng context/search; xem server metrics và index |
-| Repository dùng sai LDAP server | Có nhiều `ContextSource` / bean wiring nhầm | Kiểm tra bean và property nguồn thực tế |
-| Truy vấn theo username không ổn định | `uid` trùng trong phạm vi hoặc search base quá rộng | Xác định uniqueness policy, base và kết quả nhiều entry |
+| Cannot connect to server | Wrong URL/port/DNS/firewall or server is down | Check endpoint, routing, DNS, and server logs |
+| TLS handshake fails | Wrong CA/truststore, hostname, or protocol mismatch | Inspect certificate chain and TLS policies |
+| `AuthenticationException` when acquiring context | Wrong service account user DN or password | Verify bind identity in the test environment |
+| Search returns empty despite successful bind | Wrong base/scope, wrong attribute name in filter, lack of read permission | Compare relative DN, mapping, ACLs, and actual data |
+| `NameNotFoundException` | Target DN or base portion does not exist | Inspect the DIT on the server |
+| `getReadOnlyContext` can still modify entries | Bind account has write permissions | Reduce account privileges on the LDAP server |
+| `getReadWriteContext` rejected on modify | ACL denies permission or schema violation | Check bind DN, `objectClass`, and required attributes |
+| Timeout or very slow search | Network, TLS, pooling, filter, or missing index | Measure context/search separately; inspect server metrics and indexes |
+| Repository uses wrong LDAP server | Multiple `ContextSource` beans / miswired bean | Check actual source beans and properties |
+| Unstable lookup by username | Duplicate `uid` in scope or search base too broad | Clarify uniqueness policy, base, and multi-entry results |
 
-### 9.1. Kết nối thành công chưa chứng minh mapping đúng
+### 9.1. Successful connection does not prove correct mapping
 
-Kết nối và bind thành công chỉ cho biết client có thể liên lạc hoặc xác thực theo một danh tính. Nó **không** chứng minh:
+Connecting and binding successfully only shows that the client can communicate and authenticate as a given identity. It does **not** prove that:
 
-- Entry mục tiêu tồn tại trong base DN.
-- `uid`, `cn` và `sn` có mặt hoặc được phép đọc.
-- `@Attribute(name = "...")` đúng với LDAP schema.
-- Bộ lọc truy vấn đúng matching rule.
-- Account có quyền tạo, sửa, xóa hoặc rename entry.
+- The target entry exists under the base DN.
+- `uid`, `cn`, and `sn` are present or readable.
+- `@Attribute(name = "...")` matches the LDAP schema.
+- The query filter matches the server's matching rules.
+- The account has permissions to create, update, delete, or rename entries.
 
-Cần kiểm thử repository và `LdapTemplate` trên directory có dữ liệu kiểm soát được.
+Repositories and `LdapTemplate` must be tested against a directory with controlled data.
 
-## 10. Kiểm thử tích hợp với LDAP directory
+## 10. Integration Testing with an LDAP Directory
 
-Trong môi trường test, có thể dùng server LDAP riêng/container hoặc embedded LDAP thích hợp; tránh thao tác tạo/xóa trên production. Một fixture tối giản:
+In test environments, a dedicated/containerized LDAP server or suitable embedded LDAP can be used; avoid create/delete tests against production. A minimal fixture:
 
 ```ldif
 dn: dc=example,dc=org
@@ -512,24 +512,24 @@ sn: Nguyen
 mail: an.nguyen@example.org
 ```
 
-Fixture giả định directory hỗ trợ các object class và schema thông thường, và tài khoản kiểm thử được cấu hình riêng.
+The fixture assumes the directory supports standard object classes and schemas, and that test accounts are configured separately.
 
-### 10.1. Ma trận kiểm thử nên có
+### 10.1. Recommended test matrix
 
-1. **Kết nối/bind:** `ContextSource` lấy context thành công với endpoint TLS và account thử nghiệm.
-2. **Base DN:** Query trong `ou=people` thấy đúng entry; sai base được xử lý đúng.
-3. **Mapping:** `PersonRepository.findByLoginId("an.nguyen")` trả về tên và DN chính xác.
-4. **Filter:** Input chứa ký tự đặc biệt `*`, `(`, `)` được bind/escape an toàn.
-5. **ACL:** Account chỉ đọc tìm kiếm được nhưng bị từ chối ghi.
-6. **Auth:** Sai mật khẩu được phân loại khác lỗi network hoặc timeout.
-7. **CRUD:** Entry thử nghiệm có `objectClass`, `cn`, `sn` hợp lệ; tạo/sửa/xóa theo DN đúng.
-8. **Tài nguyên:** Nhiều request liên tiếp không làm cạn pool/context; cleanup dữ liệu test sau khi chạy.
+1. **Connect/bind:** `ContextSource` acquires a context successfully against the TLS endpoint and test account.
+2. **Base DN:** Queries under `ou=people` find the expected entry; wrong base is handled properly.
+3. **Mapping:** `PersonRepository.findByLoginId("an.nguyen")` returns accurate name and DN.
+4. **Filter:** Input containing special characters `*`, `(`, `)` is bound/escaped safely.
+5. **ACL:** Read-only account can search but is denied writes.
+6. **Auth:** Wrong password is classified differently from network or timeout errors.
+7. **CRUD:** Test entry has valid `objectClass`, `cn`, `sn`; create/update/delete work with proper DNs.
+8. **Resources:** Multiple consecutive requests do not exhaust the pool/contexts; test data is cleaned up after running.
 
-Unit test có mock repository **không thể chứng minh** TLS, bind, ACL hay schema của server. Integration test là nơi xác minh hợp đồng đó.
+Unit tests with mocked repositories **cannot prove** TLS, bind, ACLs, or server schema compliance. Integration tests are where that contract is verified.
 
-### 10.2. Đối chiếu với ldapsearch
+### 10.2. Cross-checking with ldapsearch
 
-Nếu có LDAP client và tài khoản thử nghiệm:
+If an LDAP client and test account are available:
 
 ```bash
 ldapsearch -LLL -x \
@@ -539,13 +539,13 @@ ldapsearch -LLL -x \
   "(uid=an.nguyen)" dn uid cn sn objectClass
 ```
 
-`-W` yêu cầu nhập mật khẩu tương tác. Đây là endpoint và dữ liệu **minh họa**; không sử dụng credential thực trong tài liệu hay command history.
+`-W` prompts for the password interactively. These are **illustrative** endpoints and data; do not put real credentials in documentation or command history.
 
-Nếu `ldapsearch` tìm được entry còn Spring không tìm thấy, kiểm tra `ContextSource.base`, `@Entry(base)`, bind identity, search scope, filter và mapping. Nếu CLI cũng không kết nối được, ưu tiên điều tra network/TLS/bind/server thay vì sửa repository.
+If `ldapsearch` finds the entry while Spring does not, inspect `ContextSource.base`, `@Entry(base)`, bind identity, search scope, filter, and mapping. If the CLI also cannot connect, investigate network/TLS/bind/server first instead of modifying the repository.
 
-## 11. Bài tập ứng dụng
+## 11. Practice Exercises
 
-Giả sử cấu hình:
+Suppose the configuration is:
 
 ```yaml
 spring:
@@ -556,44 +556,44 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ```
 
-Và DN đầy đủ của một user:
+And the full DN of a user is:
 
 ```text
 uid=lan.tran,ou=people,dc=lab,dc=example,dc=org
 ```
 
-**Câu hỏi A.** DN nào tương đối với base DN trong cấu hình?
+**Question A.** Which DN is relative to the base DN in the configuration?
 
-**Câu hỏi B.** Nếu `getReadOnlyContext()` thành công, có thể khẳng định tài khoản bind không xóa được entry không?
+**Question B.** If `getReadOnlyContext()` succeeds, can we conclude the bind account cannot delete entries?
 
-**Câu hỏi C.** Tại sao service không thể dùng context đã bind bằng service account để kết luận mật khẩu của người dùng `lan.tran` đúng?
+**Question C.** Why can a service not use a context already bound with the service account to conclude that user `lan.tran`'s password is correct?
 
-**Câu hỏi D.** Repository trả về 0 entry dù kết nối LDAPS và bind thành công: cần kiểm tra những yếu tố nào?
+**Question D.** The repository returns 0 entries even though the LDAPS connection and bind succeeded: which factors should be checked?
 
-**Câu hỏi E.** Vì sao một phép đo `getReadOnlyContext()` 4 ms không chứng minh mỗi request tạo kết nối TLS trong 4 ms?
+**Question E.** Why does a `getReadOnlyContext()` measurement of 4 ms not prove that every request creates a TLS connection in 4 ms?
 
-### Đáp án gợi ý
+### Suggested Answers
 
 - **A:** `uid=lan.tran,ou=people`.
-- **B:** Không. Quyền ghi/xóa do ACL và principal bind trên directory server quyết định.
-- **C:** Context của service account chỉ kiểm tra credential của chính account đó; xác thực user cần thử bind bằng credential user hoặc luồng xác thực LDAP phù hợp.
-- **D:** Base DN, `@Entry(base)`, search scope, filter/name attribute, matching rule, ACL và dữ liệu thực.
-- **E:** Có thể đang dùng connection pool hoặc provider trì hoãn kết nối/TLS đến một thao tác sau; metric chỉ đo đúng khoảng đặt đồng hồ.
+- **B:** No. Write/delete permissions are determined by ACLs and the bound principal on the directory server.
+- **C:** The service account context only verifies the service account's own credentials; authenticating a user requires attempting a bind with the user's credentials or an appropriate LDAP authentication flow.
+- **D:** Base DN, `@Entry(base)`, search scope, filter/attribute names, matching rules, ACLs, and actual data.
+- **E:** Connection pooling may be active or the provider may defer connecting/TLS until a later operation; a metric only measures the interval around which the timer is placed.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- **`ContextSource`** là interface cấp `DirContext`; **`LdapContextSource`** là implementation thông dụng dựa trên JNDI.
-- **`LdapTemplate`/repository** dùng context để thao tác LDAP và giúp ứng dụng tránh quản lý tài nguyên JNDI thủ công.
-- **Base DN** ảnh hưởng các DN tương đối; cần phân biệt base, full DN, RDN và attribute của entry.
-- **Read-only/read-write** trong tên API không thay ACL; **bind account và schema trên directory** mới quyết định quyền và dữ liệu hợp lệ.
-- **TLS, timeout, pool và testing** cần kiểm tra trên directory thực; Spring bean khởi tạo thành công không tự chứng minh search và CRUD hoạt động.
+- **`ContextSource`** is the interface providing `DirContext`; **`LdapContextSource`** is the standard JNDI-based implementation.
+- **`LdapTemplate`/repositories** use contexts to execute LDAP operations and relieve applications from managing JNDI resources manually.
+- **Base DN** affects relative DNs; distinguish clearly between base, full DN, RDN, and entry attributes.
+- **Read-only/read-write** in API names does not override ACLs; the **bind account and directory schema** dictate permissions and valid data.
+- **TLS, timeouts, pooling, and testing** must be verified against a real directory; successful Spring bean initialization does not by itself prove searching and CRUD work.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/) — kiến trúc, cấu hình và thao tác qua Spring LDAP.
+1. [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/) — architecture, configuration, and operations via Spring LDAP.
 2. [Spring LDAP — ContextSource API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/ContextSource.html).
 3. [Spring LDAP — LdapContextSource API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/LdapContextSource.html).
 4. [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html).
-5. [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/) — repository và ODM.
+5. [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/) — repositories and ODM.
 6. [Spring Boot Reference — LDAP](https://docs.spring.io/spring-boot/reference/data/nosql.html#data.nosql.ldap).
-7. [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511.html) và [RFC 4513 — Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513.html).
+7. [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511.html) and [RFC 4513 — Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513.html).

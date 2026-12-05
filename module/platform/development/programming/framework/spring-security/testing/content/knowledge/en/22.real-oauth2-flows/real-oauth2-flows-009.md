@@ -1,65 +1,65 @@
-# Không thay cấu hình production chỉ để thuận tiện cho test
+# Never Alter Production Configuration Just to Make Tests Convenient
 
-Một bài kiểm thử OAuth2 rất dễ “xanh” nếu ứng dụng chỉ cần vượt qua lớp bảo mật đã được nới lỏng: mở tất cả endpoint bằng `permitAll()`, bỏ kiểm tra `state`, tắt CSRF, thay `SecurityFilterChain` bằng một bean giả, hoặc cho controller nhận thẳng principal do test tự tạo. Tuy nhiên, kết quả ấy không chứng minh **ứng dụng đang chạy thật** có thể hoàn tất đăng nhập và bảo vệ tài nguyên.
+An OAuth2 test can easily turn "green" if the application only has to pass a relaxed security layer: opening every endpoint with `permitAll()`, skipping `state` checks, disabling CSRF, replacing `SecurityFilterChain` with a fake bean, or letting a controller accept a test-fabricated principal directly. Yet such a result does not prove that **the real running application** can complete login and protect resources.
 
-Trong chương **Luồng OAuth2 thực** của module **SPRING_SECURITY_TESTING**, mục tiêu là kiểm chứng xác thực, phân quyền và HTTP protection bằng `spring-security-test` trên Servlet và Reactive. Bài này tập trung vào nguyên tắc **giữ nguyên chính sách bảo mật production, thay thế phụ thuộc bên ngoài ở phạm vi test**. Chúng ta sẽ dùng `MockMvc` chạy `SecurityFilterChain` thật, giả lập Authorization Server ở localhost, và hiểu rõ khi nào `oauth2Login()`/`oidcLogin()` chỉ là phép thử nhanh.
+In the **Real OAuth2 Flows** chapter of the **SPRING_SECURITY_TESTING** module, the goal is to verify authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive applications. This lesson focuses on the principle of **keeping production security policies intact and substituting only external dependencies within test scope**. We will use `MockMvc` to run the real `SecurityFilterChain`, simulate the Authorization Server on localhost, and understand clearly when `oauth2Login()`/`oidcLogin()` are only quick checks.
 
-## 1. Vì sao không nên sửa production để có test dễ chạy?
+## 1. Why Shouldn't You Modify Production Code to Make Tests Easy to Run?
 
-Giả sử ứng dụng production có các yêu cầu sau:
+Suppose the production application has the following requirements:
 
-- `GET /private` chỉ dành cho người dùng đã xác thực.
-- Bắt đầu OAuth2 Authorization Code qua `GET /oauth2/authorization/corporate`.
-- Nhận authorization response tại `/login/oauth2/code/corporate`.
-- Trao đổi authorization code với token endpoint; lấy thông tin người dùng theo cấu hình provider.
-- Duy trì `state` để gắn callback với yêu cầu ủy quyền đã bắt đầu, đồng thời áp dụng các cơ chế như PKCE, nonce (khi dùng OIDC), kiểm tra token và session theo cấu hình.
+- `GET /private` is restricted to authenticated users.
+- OAuth2 Authorization Code starts at `GET /oauth2/authorization/corporate`.
+- Authorization responses arrive at `/login/oauth2/code/corporate`.
+- Exchanges the authorization code with the token endpoint; fetches user info per provider configuration.
+- Maintains `state` to bind the callback to the initiated authorization request, while enforcing mechanisms such as PKCE, nonce (when using OIDC), token validation, and session rules per configuration.
 
-Nếu vì khó thiết lập Authorization Server trong test mà ta sửa:
+If, because setting up an Authorization Server in tests feels inconvenient, you change it to:
 
 ```java
-// CÁCH KHÔNG NÊN LÀM: sửa cấu hình chính để mọi bài test đều qua.
+// ANTI-PATTERN: modifying main configuration so every test passes.
 .authorizeHttpRequests(auth -> auth
     .anyRequest().permitAll())
 ```
 
-thì một test `GET /private -> 200` sẽ không còn đo được yêu cầu đăng nhập. Tương tự, tắt bộ lọc security trong MockMvc hoặc vô hiệu hóa cơ chế kiểm tra callback khiến bài test bỏ qua chính hành vi cần kiểm chứng.
+then a `GET /private -> 200` test no longer measures the login requirement. Similarly, disabling security filters in MockMvc or bypassing callback validation causes the test to skip the very behavior under test.
 
-| Hành động “cho tiện test” | Vấn đề phát sinh | Cách thay thế |
+| Action Done "For Test Convenience" | Problem Introduced | Alternative |
 | --- | --- | --- |
-| Đổi `/private` từ `authenticated()` sang `permitAll()` | Không còn kiểm tra protection của endpoint | Giữ nguyên filter chain; cung cấp request đã đăng nhập qua helper hoặc flow thật |
-| Thêm điều kiện `if (testProfile) return success` vào controller/login handler | Runtime production có nhánh vượt qua xác thực | Dùng `@TestConfiguration`, test properties và mock Authorization Server bên ngoài |
-| Bỏ kiểm tra `state`/PKCE/nonce để callback dễ ghép | Không kiểm tra được ràng buộc chống tráo response và các cơ chế quan trọng | Lấy `state` từ redirect thật; để bộ lọc kiểm tra callback |
-| Tắt toàn bộ CSRF cho các request chỉ vì test POST bị 403 | Che mất lỗi CSRF của các chức năng cần bảo vệ | Dùng `.with(csrf())` cho POST form cần CSRF; kiểm thử token CSRF riêng |
-| Hardcode URL hoặc client secret của mock server vào `application.yml` production | Thử nghiệm bị rò sang cấu hình vận hành | Override URL/credentials qua `@DynamicPropertySource` hoặc `application-test.yml` |
-| Mock `SecurityFilterChain` hoặc bỏ `springSecurity()` trong MVC test | Filter, redirect, exception handling không chạy đúng | Tích hợp `MockMvc` với Spring Security, chẳng hạn `@AutoConfigureMockMvc` |
-| Dùng `oauth2Login()` cho mọi kiểm thử rồi gọi đó là “full flow” | Helper đã tạo sẵn Authentication; không kiểm tra trao đổi authorization code | Có thêm bài test bắt đầu redirect, callback, token và user info thật qua local mock server |
+| Change `/private` from `authenticated()` to `permitAll()` | Endpoint protection is no longer tested | Keep the filter chain intact; supply authenticated requests via helpers or the real flow |
+| Add `if (testProfile) return success` in controller/login handler | Production runtime carries an authentication bypass branch | Use `@TestConfiguration`, test properties, and an external mock Authorization Server |
+| Skip `state`/PKCE/nonce checks to make callbacks easier to wire | Fails to test response-swap defenses and critical safeguards | Extract `state` from the real redirect; let filters validate the callback |
+| Disable all CSRF for requests just because test POSTs got 403 | Masks CSRF bugs on features that need protection | Use `.with(csrf())` on POST forms requiring CSRF; test CSRF tokens explicitly |
+| Hardcode mock server URL or client secret into production `application.yml` | Test artifacts leak into operational configuration | Override URLs/credentials via `@DynamicPropertySource` or `application-test.yml` |
+| Mock `SecurityFilterChain` or omit `springSecurity()` in MVC tests | Filters, redirects, and exception handling do not run properly | Integrate `MockMvc` with Spring Security, e.g., `@AutoConfigureMockMvc` |
+| Use `oauth2Login()` for every test and call it "full flow" | Helper pre-creates Authentication; does not test authorization code exchange | Add tests running real initiation redirect, callback, token, and user info via a local mock server |
 
-Điều được phép **thay trong test** là môi trường và phụ thuộc bên ngoài: host Authorization Server, client credentials thử nghiệm, HTTP mock server, clock/test data, mock adapter ở điểm tích hợp có chủ đích. Quy tắc cấp quyền, bộ lọc đăng nhập và hợp đồng endpoint của ứng dụng nên giống production.
+What you **may replace in tests** is the environment and external dependencies: Authorization Server host, test client credentials, HTTP mock server, clock/test data, and intentional mock adapters at integration seams. The application's authorization rules, login filters, and endpoint contracts should remain identical to production.
 
-## 2. Ba cấp độ kiểm thử phục vụ ba mục đích
+## 2. Three Testing Tiers for Three Distinct Goals
 
-Không phải mọi test đều cần khởi động Authorization Server; cần chọn đúng loại test theo điều muốn chứng minh.
+Not every test needs to start an Authorization Server; choose the right test tier for what you intend to prove.
 
-| Mức độ | Công cụ | Xác minh được | Chưa chứng minh được |
+| Tier | Tools | What It Verifies | What It Does Not Yet Prove |
 | --- | --- | --- | --- |
-| Controller/authorization | `MockMvc` + `oauth2Login()`, `oidcLogin()`, `@WithMockUser` | Route, role/authority, logic với principal đã xác thực | Redirect OAuth2, lưu `state`, token exchange, UserInfo, xác minh ID token |
-| Tích hợp OAuth2 Servlet | `@SpringBootTest` + `@AutoConfigureMockMvc` + mock Authorization Server HTTP | Các bộ lọc thật, redirect, session, `state`, xử lý callback, gọi token/UserInfo endpoint | Đăng nhập trong trình duyệt và tính tương thích tuyệt đối với nhà cung cấp thực |
-| End-to-end gần production | Browser + Authorization Server test/tenant dành riêng | Cookie/SameSite, reverse proxy, HTTPS, redirect URI, PKCE/OIDC và trải nghiệm người dùng toàn tuyến | Không tự bảo đảm được các cấu hình bên ngoài không thay đổi sau test |
+| Controller/authorization | `MockMvc` + `oauth2Login()`, `oidcLogin()`, `@WithMockUser` | Routes, roles/authorities, logic with an already-authenticated principal | OAuth2 redirect, `state` storage, token exchange, UserInfo, ID token verification |
+| Servlet OAuth2 integration | `@SpringBootTest` + `@AutoConfigureMockMvc` + HTTP mock Authorization Server | Real filters, redirects, session, `state`, callback handling, token/UserInfo endpoint calls | Browser login behavior and full compatibility with a real provider |
+| Production-like end-to-end | Browser + dedicated test Authorization Server/tenant | Cookies/SameSite, reverse proxy, HTTPS, redirect URI, PKCE/OIDC, and full user journey | Cannot guarantee external provider configs won't change after the test |
 
-Ví dụ một phép thử **hợp lệ** với danh tính giả lập:
+Example of a **valid** test with a mocked identity:
 
 ```java
 mvc.perform(get("/private").with(oauth2Login()))
     .andExpect(status().isOk());
 ```
 
-Phép thử trên đưa `OAuth2AuthenticationToken` và `OAuth2User` giả lập vào request. Nó hữu ích để kiểm tra rằng người dùng đã đăng nhập được truy cập `/private`. Nó **không gửi request tới Authorization Server** và không chứng minh endpoint `/login/oauth2/code/{registrationId}` hoạt động.
+This test attaches a mocked `OAuth2AuthenticationToken` and `OAuth2User` to the request. It is useful for verifying that a logged-in user can access `/private`. It **sends no request to the Authorization Server** and does not prove that `/login/oauth2/code/{registrationId}` works.
 
-Bài thực hành bên dưới chọn mức thứ hai: giữ nguyên production `SecurityFilterChain`, giả lập **chỉ HTTP của Identity Provider**, và để Spring Security xử lý OAuth2 Authorization Code qua đường đi thực.
+The practice exercise below picks the second tier: keeping the production `SecurityFilterChain` intact, mocking **only the Identity Provider's HTTP endpoints**, and letting Spring Security process OAuth2 Authorization Code along its real path.
 
-## 3. Cấu hình production minh họa: giữ nguyên trong quá trình test
+## 3. Illustrative Production Configuration: Kept Unchanged During Tests
 
-Giả sử ứng dụng Spring Boot Servlet đã có `@SpringBootApplication`. Các dependency cần thiết:
+Suppose a Spring Boot Servlet application already has `@SpringBootApplication`. Required dependencies:
 
 ```gradle
 dependencies {
@@ -73,7 +73,7 @@ dependencies {
 }
 ```
 
-Ví dụ `application.yml` cho OAuth2 Login bằng Authorization Code:
+Example `application.yml` for Authorization Code OAuth2 Login:
 
 ```yaml
 spring:
@@ -96,9 +96,9 @@ spring:
             user-name-attribute: sub
 ```
 
-Các URL thuộc `.example.test` chỉ mang tính minh họa; trong production cần cấu hình theo provider thực và lưu secret qua môi trường hay secret manager. Ví dụ dùng OAuth2 UserInfo thông thường để tập trung vào Authorization Code. Với **OIDC**, cần thêm `openid`, ID token, `nonce` và kiểm tra issuer/chữ ký/audience theo provider; không thể thay ID token bằng một JSON UserInfo đơn giản.
+URLs under `.example.test` are illustrative only; in production, configure per the real provider and supply secrets via environment variables or a secret manager. The example uses plain OAuth2 UserInfo to focus on Authorization Code. With **OIDC**, you must add `openid`, ID tokens, `nonce`, and verify issuer/signature/audience per provider; an ID token cannot be replaced by a simple UserInfo JSON.
 
-Cấu hình bảo mật của ứng dụng:
+Application security configuration:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -124,7 +124,7 @@ class WebSecurityConfig {
 }
 ```
 
-Controller cần bảo vệ:
+Controller to protect:
 
 ```java
 import java.security.Principal;
@@ -147,36 +147,36 @@ class PrivateController {
 }
 ```
 
-Ở đây:
+Here:
 
-- `/health` có thể truy cập ẩn danh.
-- `/private` chỉ được thực thi khi Spring Security đã tạo Authentication hợp lệ.
-- `/oauth2/authorization/corporate` và callback `/login/oauth2/code/corporate` được xử lý bởi **các bộ lọc OAuth2 của Spring Security** trước khi request đến controller.
-- `state` và cách lưu `OAuth2AuthorizationRequest` trong phiên thuộc cơ chế OAuth2 Login; không thêm mã “bỏ qua state nếu test” vào ứng dụng.
+- `/health` is accessible anonymously.
+- `/private` executes only after Spring Security has established a valid Authentication.
+- `/oauth2/authorization/corporate` and callback `/login/oauth2/code/corporate` are handled by **Spring Security's OAuth2 filters** before requests reach any controller.
+- `state` and session-based `OAuth2AuthorizationRequest` storage belong to OAuth2 Login; never add "skip state if test" code to the application.
 
-Khi `oauth2Login()` được bật, Spring Security mặc định dùng `OAuth2AuthorizationRequestRedirectFilter` cho yêu cầu bắt đầu ủy quyền và `OAuth2LoginAuthenticationFilter` cho callback. Nếu ứng dụng đã thay endpoint mặc định, bài test phải bám endpoint thật thay vì sửa production cho khớp ví dụ.
+When `oauth2Login()` is enabled, Spring Security defaults to `OAuth2AuthorizationRequestRedirectFilter` for authorization initiation and `OAuth2LoginAuthenticationFilter` for callbacks. If the application has customized the default endpoints, tests must follow the real endpoints rather than editing production code to match an example.
 
-## 4. Chỉ override các đầu nối Authorization Server trong test
+## 4. Override Only the Authorization Server Connectors in Tests
 
-Một bài test đáng tin phải giữ cùng `SecurityFilterChain`, controller, redirect handling và chính sách session; chỉ đưa Authorization Server sang máy chủ cục bộ.
+A trustworthy test must keep the exact same `SecurityFilterChain`, controllers, redirect handling, and session policy, moving only the Authorization Server to a local server.
 
-Dưới đây là cấu trúc test điển hình:
+Typical test layout:
 
 ```text
 src/main/
-  java/.../WebSecurityConfig.java       # Giữ nguyên
-  java/.../PrivateController.java       # Giữ nguyên
-  resources/application.yml             # Cấu hình production
+  java/.../WebSecurityConfig.java       # Keep unchanged
+  java/.../PrivateController.java       # Keep unchanged
+  resources/application.yml             # Production configuration
 
 src/test/
   java/.../OAuth2AuthorizationCodeFlowTests.java
        @SpringBootTest
        @AutoConfigureMockMvc
-       @DynamicPropertySource          # Override host và credentials riêng cho test
-       MockWebServer                    # Phản hồi token + UserInfo
+       @DynamicPropertySource          # Override host and credentials strictly for tests
+       MockWebServer                    # Token + UserInfo responses
 ```
 
-Trong test, `MockWebServer` lắng nghe một cổng localhost ngẫu nhiên, ví dụ `http://127.0.0.1:49231`. `@DynamicPropertySource` cung cấp cổng đó cho các property:
+In tests, `MockWebServer` listens on a random localhost port, e.g., `http://127.0.0.1:49231`. `@DynamicPropertySource` supplies that port to the properties:
 
 ```text
 spring.security.oauth2.client.provider.corporate.authorization-uri
@@ -184,15 +184,15 @@ spring.security.oauth2.client.provider.corporate.token-uri
 spring.security.oauth2.client.provider.corporate.user-info-uri
 ```
 
-Ta cũng cung cấp client ID và client secret **thử nghiệm** tại source test; không đọc secret production, không sửa `application.yml` chính. Điều quan trọng là `registrationId` vẫn là `corporate`, `redirect-uri` vẫn là `{baseUrl}/login/oauth2/code/{registrationId}` và `authorization-grant-type` vẫn là `authorization_code`.
+We also supply **test-only** client ID and client secret in test sources; never read production secrets or edit the main `application.yml`. Crucially, `registrationId` remains `corporate`, `redirect-uri` remains `{baseUrl}/login/oauth2/code/{registrationId}`, and `authorization-grant-type` remains `authorization_code`.
 
-Đối với các provider cấu hình bằng `issuer-uri` hoặc OIDC discovery, việc thay property có thể dẫn đến metadata/JWKS fetch tự động. Khi đó cần cung cấp metadata và JWKS từ mock server hoặc dùng test tenant phù hợp; không loại bỏ xác minh ID token để khiến test chạy nhanh.
+For providers configured via `issuer-uri` or OIDC discovery, overriding properties may trigger automatic metadata/JWKS fetching. In that case, serve metadata and JWKS from the mock server or use an appropriate test tenant; never strip out ID token verification just to make tests run fast.
 
-## 5. MockMvc chạy thật redirect, callback, token exchange và UserInfo
+## 5. MockMvc Running Real Redirect, Callback, Token Exchange, and UserInfo
 
-Bài test sử dụng `MockWebServer` để mô phỏng **hai request HTTP outbound**: đổi authorization code lấy access token và đọc UserInfo. `MockMvc` chạy filter chain và MVC thật trong ứng dụng; không có trình duyệt nên test đóng vai trò trình duyệt, nhận redirect và gọi callback với đúng session/`state`.
+The test uses `MockWebServer` to simulate **both outbound HTTP requests**: exchanging the authorization code for an access token and reading UserInfo. `MockMvc` runs the real filter chain and MVC inside the application; without a browser, the test plays the browser's part—receiving the redirect and invoking the callback with the right session/`state`.
 
-Ví dụ Java 17+, Spring Boot 3.x, Spring Security 6.x:
+Java 17+, Spring Boot 3.x, Spring Security 6.x example:
 
 ```java
 import java.io.IOException;
@@ -226,7 +226,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class OAuth2AuthorizationCodeFlowTests {
 
-    // Một máy chủ dùng trong cả lớp; các ca ở đây chạy tuần tự.
+    // Single server shared across the class; cases here run sequentially.
     private static final MockWebServer idp = startMockIdp();
 
     @Autowired
@@ -264,11 +264,11 @@ class OAuth2AuthorizationCodeFlowTests {
     void authorizationCodeFlowCreatesAnAuthenticatedSession()
             throws Exception {
 
-        // 1. Chưa đăng nhập: endpoint được bảo vệ.
+        // 1. Unauthenticated: endpoint is protected.
         mvc.perform(get("/private"))
             .andExpect(status().is3xxRedirection());
 
-        // 2. Bắt đầu flow: ứng dụng tạo authorization request và state.
+        // 2. Start flow: application generates authorization request and state.
         MvcResult start = mvc.perform(
                 get("/oauth2/authorization/corporate"))
             .andExpect(status().is3xxRedirection())
@@ -290,7 +290,7 @@ class OAuth2AuthorizationCodeFlowTests {
             (MockHttpSession) start.getRequest().getSession(false);
         assertThat(session).isNotNull();
 
-        // 3. Authorization Server cục bộ trả token cho code thử nghiệm.
+        // 3. Local Authorization Server returns a token for the test code.
         idp.enqueue(new MockResponse()
             .setResponseCode(200)
             .addHeader("Content-Type", "application/json")
@@ -303,7 +303,7 @@ class OAuth2AuthorizationCodeFlowTests {
                 }
                 """));
 
-        // 4. Spring OAuth2 Client gọi UserInfo bằng access token vừa nhận.
+        // 4. Spring OAuth2 Client calls UserInfo with the received access token.
         idp.enqueue(new MockResponse()
             .setResponseCode(200)
             .addHeader("Content-Type", "application/json")
@@ -314,7 +314,7 @@ class OAuth2AuthorizationCodeFlowTests {
                 }
                 """));
 
-        // 5. Giả lập trình duyệt được redirect về callback đã đăng ký.
+        // 5. Simulate the browser redirecting back to the registered callback.
         MvcResult callback = mvc.perform(
                 get("/login/oauth2/code/corporate")
                     .session(session)
@@ -323,18 +323,18 @@ class OAuth2AuthorizationCodeFlowTests {
             .andExpect(status().is3xxRedirection())
             .andReturn();
 
-        // Lấy lại session sau login: session ID có thể đã thay đổi
-        // theo chiến lược chống session fixation của Spring Security.
+        // Re-acquire session after login: session ID may have changed
+        // due to Spring Security's session fixation protection strategy.
         MockHttpSession authenticatedSession =
             (MockHttpSession) callback.getRequest().getSession(false);
         assertThat(authenticatedSession).isNotNull();
 
-        // 6. Yêu cầu tiếp theo được xử lý với principal từ UserInfo.
+        // 6. Subsequent request is handled with the principal from UserInfo.
         mvc.perform(get("/private").session(authenticatedSession))
             .andExpect(status().isOk())
             .andExpect(content().string("alice"));
 
-        // 7. Xác nhận ứng dụng thật đã gọi token endpoint.
+        // 7. Confirm the real application called the token endpoint.
         RecordedRequest tokenRequest =
             idp.takeRequest(1, TimeUnit.SECONDS);
         assertThat(tokenRequest).isNotNull();
@@ -344,7 +344,7 @@ class OAuth2AuthorizationCodeFlowTests {
             .contains("grant_type=authorization_code")
             .contains("code=sample-authorization-code");
 
-        // 8. UserInfo request phải mang đúng Bearer token thử nghiệm.
+        // 8. UserInfo request must carry the right test Bearer token.
         RecordedRequest userInfoRequest =
             idp.takeRequest(1, TimeUnit.SECONDS);
         assertThat(userInfoRequest).isNotNull();
@@ -381,29 +381,29 @@ class OAuth2AuthorizationCodeFlowTests {
 }
 ```
 
-**Lưu ý khi áp dụng nguyên ví dụ:** các test dùng một mock server có hàng đợi phản hồi; cần chạy tuần tự. Nếu test runner chạy song song, hãy thiết kế server/response dispatcher cô lập cho từng test, hoặc chặn chạy song song ở lớp này để không tráo response. Mỗi HTTP request tới mock server phải tương ứng một response cụ thể.
+**Note when using the example verbatim:** the tests share a mock server with a response queue; they must run sequentially. If the test runner executes in parallel, design an isolated server/response dispatcher per test or prevent parallel execution on this class so responses are never swapped. Each HTTP request to the mock server must correspond to a concrete response.
 
-### Những điểm quan sát quan trọng
+### Key Observations
 
-| Chặng | Bằng chứng test thu được | Kết luận được phép rút ra |
+| Stage | Test Evidence Collected | Conclusion Allowed |
 | --- | --- | --- |
-| `GET /private` ban đầu | Redirect tới login theo cấu hình | Endpoint được bảo vệ khi chưa xác thực |
-| `GET /oauth2/authorization/corporate` | HTTP 302 tới `/authorize`, có `state` | Filter tạo authorization request |
-| Callback mang lại cùng session và `state` | HTTP 302 sau xử lý callback | Bộ lọc nhận callback phù hợp với authorization request |
-| Request `POST /token` từ server | Có `grant_type=authorization_code` và `code` | Ứng dụng thực hiện token exchange qua HTTP |
-| Request `GET /userinfo` từ server | Mang `Authorization: Bearer local-access-token` | Ứng dụng dùng access token nhận được để lấy UserInfo |
-| `GET /private` sau callback | HTTP 200 và principal `alice` | Phiên sau login có authentication được chấp nhận |
-| Callback dùng `state` sai | Redirect `/login?error` | Callback giả mạo/mismatch không hoàn tất đăng nhập theo cấu hình này |
+| Initial `GET /private` | Redirects to login per configuration | Endpoint is protected when unauthenticated |
+| `GET /oauth2/authorization/corporate` | HTTP 302 to `/authorize`, with `state` | Filter creates the authorization request |
+| Callback bringing the same session and `state` | HTTP 302 after callback handling | Filter accepts callback matching the authorization request |
+| `POST /token` request from server | Has `grant_type=authorization_code` and `code` | Application performs token exchange over HTTP |
+| `GET /userinfo` request from server | Carries `Authorization: Bearer local-access-token` | Application uses the obtained access token to fetch UserInfo |
+| `GET /private` after callback | HTTP 200 and principal `alice` | Post-login session holds an accepted authentication |
+| Callback with wrong `state` | Redirects to `/login?error` | Forged/mismatched callback does not complete login under this configuration |
 
-Test không cần thay bất cứ method nào của `WebSecurityConfig`. Nếu ai đó bỏ `oauth2Login()`, cho phép truy cập `/private` công khai hoặc thay controller trả principal cố định, các assertion phù hợp sẽ thất bại.
+The test did not need to change a single method of `WebSecurityConfig`. If someone removes `oauth2Login()`, allows public access to `/private`, or alters the controller to return a fixed principal, the corresponding assertions will fail.
 
-### Tại sao không cần truy cập HTTP GET /authorize thật?
+### Why Don't We Need to Hit a Real HTTP GET /authorize?
 
-Khi khởi tạo flow, Spring Security tạo URL redirect tới Authorization Server. Trong trình duyệt, người dùng sẽ đăng nhập/đồng ý ở trang `/authorize` và được redirect về callback. Trong `MockMvc`, test nhận Location, **tự mô phỏng bước trình duyệt quay lại** với một code thử nghiệm cùng `state` thật. Vì thế test đã chạy thực tế **khâu tạo authorization request và xử lý callback/token/UserInfo của ứng dụng**, nhưng chưa kiểm tra màn hình đăng nhập/consent hay quy tắc phát code của Authorization Server. Muốn kiểm tra phần đó, dùng browser E2E với Identity Provider test.
+When initiating the flow, Spring Security builds the redirect URL to the Authorization Server. In a browser, the user logs in/consents on the `/authorize` page and gets redirected back to the callback. In `MockMvc`, the test receives the `Location` and **simulates the browser returning** with a test code and the real `state`. Therefore, the test genuinely exercises **the application's authorization request creation and callback/token/UserInfo handling**, though it has not yet tested the Authorization Server's login/consent screen or code-issuance rules. To test those parts, use browser E2E against a test Identity Provider.
 
-### Khi Authorization Server trả lỗi token exchange
+### When the Authorization Server Returns a Token Exchange Error
 
-Nếu Authorization Server từ chối code (chẳng hạn `invalid_grant`), không được tự coi đó là login thành công. Có thể thêm test:
+If the Authorization Server rejects the code (e.g., `invalid_grant`), it must never be treated as a successful login. You can add a test:
 
 ```java
 @Test
@@ -435,27 +435,27 @@ void invalidAuthorizationCodeDoesNotLogUserIn() throws Exception {
 }
 ```
 
-Đặt test này trong **cùng lớp `OAuth2AuthorizationCodeFlowTests`** để dùng `mvc` và `idp` đã định nghĩa. Nó đo cách ứng dụng xử lý từ chối từ token endpoint, nhưng cũng không chứng minh Authorization Server thật có cùng chính sách mã code một lần, thời hạn code, redirect URI hay PKCE.
+Place this test in the **same `OAuth2AuthorizationCodeFlowTests` class** to reuse `mvc` and `idp`. It measures how the application handles rejection from the token endpoint, though it does not prove that the real Authorization Server enforces the same single-use code, code lifetime, redirect URI, or PKCE rules.
 
-## 6. Những yếu tố bảo mật không được nới lỏng
+## 6. Security Properties That Must Never Be Relaxed
 
-### State, session và callback
+### State, Session, and Callback
 
-`state` liên kết response với request OAuth2 đã khởi tạo; `OAuth2AuthorizationRequest` thường được lưu trong HttpSession ở cấu hình Servlet mặc định. Test phải lấy `state` từ **redirect thật** và dùng **cùng session** cho callback. Nếu test hardcode `state=abc` hoặc làm mới session giữa chừng, phép kiểm thử có thể thất bại vì chính cơ chế bảo vệ đang hoạt động đúng.
+`state` binds the response to the initiated OAuth2 request; `OAuth2AuthorizationRequest` is typically saved in HttpSession under the default Servlet configuration. Tests must extract `state` from the **real redirect** and use the **same session** for the callback. If a test hardcodes `state=abc` or refreshes the session mid-flow, the test can fail precisely because the security mechanism is working properly.
 
-Không thêm tùy chọn bỏ qua kiểm tra `state` trong production để sửa lỗi test. Hãy sửa cách test thu thập và dùng `state`.
+Never add an option to skip `state` validation in production to fix a failing test. Fix how the test captures and uses `state`.
 
 ### PKCE
 
-PKCE (Proof Key for Code Exchange) ràng buộc authorization code với `code_verifier` bí mật của client đã bắt đầu flow. Việc có dùng PKCE và cách truyền `code_challenge` phụ thuộc client registration và cấu hình provider. Nếu production bật PKCE, test cần giữ nguyên và có thể xác minh redirect chứa `code_challenge`/phương thức `S256`, còn token request có `code_verifier`. Không tháo PKCE chỉ vì mock Authorization Server chưa hiểu nó; cấu hình mock server để chấp nhận hoặc kiểm tra các tham số thích hợp.
+PKCE (Proof Key for Code Exchange) binds the authorization code to the secret `code_verifier` of the client that initiated the flow. Whether PKCE is used and how `code_challenge` is transmitted depend on client registration and provider configuration. If production enables PKCE, tests must keep it enabled and may verify that the redirect contains `code_challenge`/`S256` method while the token request carries `code_verifier`. Never disable PKCE just because a mock Authorization Server does not understand it yet; configure the mock server to accept or validate the appropriate parameters.
 
-### OIDC: nonce, ID token, issuer, audience và chữ ký
+### OIDC: nonce, ID Token, Issuer, Audience, and Signature
 
-Ví dụ trên dùng OAuth2 Login với UserInfo; OIDC thêm `scope=openid` và ID token. Với OIDC, Spring Security cần xác minh ID token dựa trên khóa của provider và các claim như issuer/audience, thời gian, nonce theo cơ chế liên quan. Trong test OIDC thực, mock provider phải cấp ID token ký hợp lệ và JWKS phù hợp; hoặc dùng OIDC provider test. Dùng `oidcLogin()` giúp viết test authorization nhanh, nhưng nó **không phải phép chứng minh** rằng chữ ký ID token và nonce được xác minh trong luồng callback.
+The example above uses OAuth2 Login with UserInfo; OIDC adds `scope=openid` and an ID token. With OIDC, Spring Security must verify the ID token using provider keys and claims such as issuer/audience, timestamps, and nonce per relevant mechanisms. In real OIDC tests, the mock provider must issue validly signed ID tokens and matching JWKS, or use a test OIDC provider. Using `oidcLogin()` helps write fast authorization tests, but it **is not proof** that ID token signatures and nonces are verified during the callback flow.
 
-### CSRF không phải cùng một thứ với state
+### CSRF Is Not the Same Thing as State
 
-CSRF token trong Spring Security giúp bảo vệ các request có thể thay đổi trạng thái như POST form. `state` của OAuth2 giúp liên kết authorization response với authorization request. Hai cơ chế giải quyết những bài toán liên quan nhưng khác nhau. Nếu test POST cần CSRF, dùng:
+CSRF tokens in Spring Security protect state-changing requests such as form POSTs. OAuth2 `state` binds the authorization response to the authorization request. The two mechanisms solve related yet distinct problems. If a POST test needs CSRF, use:
 
 ```java
 mvc.perform(post("/profile")
@@ -464,66 +464,66 @@ mvc.perform(post("/profile")
     .andExpect(status().is3xxRedirection());
 ```
 
-Đây chỉ là ví dụ cú pháp, giả định ứng dụng có endpoint POST `/profile` với phản hồi redirect như thiết kế. Đừng thêm `.csrf(csrf -> csrf.disable())` vào `SecurityFilterChain` chính chỉ để test POST qua được. Callback OAuth2 thông thường trong ví dụ là GET và được bảo vệ bằng cơ chế state; không tự áp dụng quy tắc POST form cho mọi callback.
+This is solely a syntax example, assuming the application has a POST `/profile` endpoint with a redirect response by design. Never add `.csrf(csrf -> csrf.disable())` to the main `SecurityFilterChain` just to make a test POST pass. Standard OAuth2 callbacks in the example are GET requests protected by the state mechanism; do not blindly apply POST form rules to every callback.
 
-### Redirect URI và môi trường reverse proxy
+### Redirect URI and Reverse Proxy Environments
 
-Giá trị `redirect_uri` phải khớp cấu hình nhà cung cấp và địa chỉ public của ứng dụng. Trong MockMvc, `{baseUrl}` thường được tạo từ request test; trong môi trường có reverse proxy, HTTPS hoặc prefix, có thể cần cấu hình forwarded headers hợp lệ. Đừng sửa redirect URI production thành localhost để “thắng” bài test; cấp registration riêng cho test hoặc cấu hình địa chỉ test đúng với test Identity Provider.
+The `redirect_uri` value must match provider registration and the application's public address. In MockMvc, `{baseUrl}` is typically constructed from the test request; in environments with a reverse proxy, HTTPS, or path prefixes, valid forwarded-headers configuration may be needed. Never change the production redirect URI to localhost to "win" a test; provide a dedicated test registration or configure a test address matching the test Identity Provider.
 
-## 7. Override cái gì, giữ nguyên cái gì?
+## 7. What to Override, What to Keep Intact?
 
-| Thành phần | Cách làm trong test | Lý do |
+| Component | How to Handle in Tests | Reason |
 | --- | --- | --- |
-| `SecurityFilterChain` | Dùng chính bean ứng dụng | Kiểm tra được chính sách và filter chain đang triển khai |
-| `authorizeHttpRequests`, method security | Giữ nguyên | Tránh kết quả 200 giả khi endpoint phải bị chặn |
-| `oauth2Login()` và callback processing | Giữ nguyên | Kiểm tra flow thực và bảo vệ `state` |
-| `ClientRegistration.registrationId` | Giữ như production khi có thể | Test đúng endpoint/registration |
-| Authorization/token/UserInfo URL | Override sang localhost qua test properties | Cho phép gọi HTTP thật mà không phụ thuộc nhà cung cấp |
-| Client ID, client secret | Dùng giá trị riêng cho test | Không dùng secret production |
-| UserInfo/token response | Mock có kiểm soát | Cô lập ca thành công và lỗi |
-| `OAuth2AuthorizationRequestRepository` | Giữ implementation production trong integration test | Bảo toàn chính sách lưu và kiểm tra `state` |
-| Clock và dữ liệu thời hạn | Cô lập khi cần | Test expiration/clock skew ổn định |
-| Browser, cookie, SameSite, proxy | Kiểm bằng E2E riêng | MockMvc không mô phỏng đầy đủ mạng/trình duyệt |
+| `SecurityFilterChain` | Use the application's actual bean | Verifies the real policy and filter chain being deployed |
+| `authorizeHttpRequests`, method security | Keep unchanged | Avoids false 200 results when an endpoint must be blocked |
+| `oauth2Login()` and callback processing | Keep unchanged | Tests the real flow and `state` protection |
+| `ClientRegistration.registrationId` | Keep same as production when possible | Tests the exact endpoint/registration |
+| Authorization/token/UserInfo URLs | Override to localhost via test properties | Allows real HTTP calls without external provider dependency |
+| Client ID, client secret | Use dedicated test values | Never use production secrets |
+| UserInfo/token responses | Controlled mocks | Isolates success and failure cases |
+| `OAuth2AuthorizationRequestRepository` | Keep production implementation in integration tests | Preserves `state` storage and verification policy |
+| Clock and lifetime data | Isolate when needed | Keeps expiration/clock-skew tests deterministic |
+| Browser, cookies, SameSite, proxy | Test with dedicated E2E tests | MockMvc does not fully simulate network/browser behavior |
 
-Nếu test đòi thay `SecurityFilterChain`, hãy tự hỏi đang cần **unit test một controller** hay **integration test OAuth2 Login**. Với unit test controller, mock Authentication là hợp lý; chỉ cần đặt tên và kết luận đúng phạm vi. Với integration test đăng nhập, việc thay chính logic security cần được xem xét lại.
+If a test demands replacing `SecurityFilterChain`, ask yourself whether you want to **unit test a controller** or **integration test OAuth2 Login**. For controller unit tests, mocking Authentication is reasonable; just name and scope conclusions accurately. For login integration tests, altering the security logic itself must be reconsidered.
 
-## 8. Các lỗi phổ biến và cách điều tra
+## 8. Common Errors and How to Investigate
 
-| Biểu hiện | Khả năng cần kiểm tra trước | Hướng xử lý |
+| Symptom | What to Check First | Resolution |
 | --- | --- | --- |
-| `GET /private` trả 200 ngay cả khi chưa login | Endpoint đang `permitAll()` hoặc test đã gắn principal | Dùng request ẩn danh qua filter chain thật, assert bị chặn |
-| `/oauth2/authorization/corporate` không trả 302 | Registration ID sai, thiếu `oauth2Login()`, không có filter | Kiểm tra registration `corporate`, đường dẫn, SecurityFilterChain |
-| Callback trả `/login?error` dù token response 200 | Sai `state`/session, token/UserInfo JSON sai, không khớp provider | Xác minh Location, cùng session, log test có lọc thông tin nhạy cảm và request mock server |
-| Không thấy request tới token endpoint | Callback bị chặn trước token exchange, `state` sai | Kiểm tra `state`, callback path, session |
-| Token endpoint đã gọi nhưng UserInfo chưa gọi | Grant/scopes/provider/user-info configuration khác kỳ vọng | Kiểm tra `user-info-uri`, `user-name-attribute`, loại OAuth2/OIDC |
-| `@WithMockUser` thành công nhưng flow thật lỗi | Helper bỏ qua redirect/token exchange | Thêm integration test qua token/UserInfo HTTP |
-| Test pass khi tắt CSRF toàn cục | Test đang đo cấu hình đã bị nới lỏng | Phục hồi CSRF, bổ sung token CSRF cho request POST phù hợp |
-| Test riêng lẻ pass, chạy cả suite fail | MockWebServer có response queue bị trộn hoặc shared session | Cô lập fixture, reset dữ liệu hợp lệ, không chạy song song khi dùng queue chung |
-| URL redirect trên production sai scheme HTTPS | Forwarded header/proxy chưa khớp | Test thêm cấu hình proxy/HTTPS gần thực tế, không hardcode workaround production |
-| Mỗi lần test đều gọi ra Identity Provider thật | Chưa override URI/metadata trong test | Sử dụng mock server cục bộ hoặc IdP test riêng, không phụ thuộc mạng ngoài cho integration test thông thường |
+| `GET /private` returns 200 even when not logged in | Endpoint has `permitAll()` or test attached a principal | Send an anonymous request through the real filter chain and assert denial |
+| `/oauth2/authorization/corporate` does not return 302 | Wrong registration ID, missing `oauth2Login()`, no filter | Check registration `corporate`, path, and `SecurityFilterChain` |
+| Callback returns `/login?error` even though token response is 200 | Wrong `state`/session, invalid token/UserInfo JSON, provider mismatch | Check `Location`, same session, test logs with sensitive data masked, and mock server requests |
+| No request reaches the token endpoint | Callback blocked before token exchange, wrong `state` | Check `state`, callback path, and session |
+| Token endpoint called, yet UserInfo never called | Grant/scopes/provider/user-info config differs from expectation | Check `user-info-uri`, `user-name-attribute`, OAuth2/OIDC mode |
+| `@WithMockUser` succeeds, yet real flow fails | Helper bypasses redirect/token exchange | Add integration test running through token/UserInfo HTTP |
+| Test passes only when disabling CSRF globally | Test is measuring relaxed configuration | Restore CSRF, add CSRF token to appropriate POST requests |
+| Individual test passes, full suite fails | `MockWebServer` response queue mixed up or shared session | Isolate fixtures, reset data properly, avoid parallel runs with a shared queue |
+| Production redirect URL has wrong HTTPS scheme | Forwarded headers/proxy mismatch | Add tests with realistic proxy/HTTPS config; never hardcode production workarounds |
+| Every test calls out to the real Identity Provider | URIs/metadata not overridden in tests | Use a local mock server or dedicated test IdP; never rely on external networks for routine integration tests |
 
-Không log access token, authorization code, client secret hoặc ID token trong quá trình debug. Khi cần quan sát, kiểm tra **sự hiện diện và cấu trúc** các tham số ở request đã bắt bằng mock server và che giá trị nhạy cảm khỏi báo cáo chạy test.
+Never log access tokens, authorization codes, client secrets, or ID tokens during debugging. When observing traffic, inspect the **presence and structure** of parameters in requests captured by the mock server and mask sensitive values from test reports.
 
-## 9. Mở rộng sang JWT, Resource Server và Reactive
+## 9. Extending to JWT, Resource Server, and Reactive
 
-### Resource Server nhận bearer JWT
+### Resource Server Receiving Bearer JWTs
 
-Nếu ứng dụng vừa là OAuth2 Client để đăng nhập, vừa là Resource Server nhận Bearer JWT, hai đường đi cần được kiểm thử riêng. `jwt()` trong `spring-security-test` gắn một authentication giả lập, hữu ích cho quy tắc scope/role; nó không chứng minh `JwtDecoder` xác minh chữ ký, issuer hoặc audience. Để kiểm chứng bearer token thật, gửi `Authorization: Bearer <signed-token>` qua MockMvc và sử dụng decoder/validator phù hợp trong test.
+If the application acts as both an OAuth2 Client for login and a Resource Server accepting Bearer JWTs, test the two paths separately. `jwt()` in `spring-security-test` attaches a mocked authentication, useful for scope/role rules; it does not prove that `JwtDecoder` verifies signature, issuer, or audience. To verify real bearer tokens, send `Authorization: Bearer <signed-token>` through MockMvc and use the appropriate decoder/validator in tests.
 
-### Opaque token
+### Opaque Tokens
 
-Tương tự, `opaqueToken()` mô phỏng principal đã qua introspection; nó không tạo request thật tới introspection endpoint. Kiểm thử `active=false` phải đi qua `OpaqueTokenIntrospector` và phản hồi HTTP từ mock Authorization Server.
+Similarly, `opaqueToken()` simulates an already-introspected principal; it makes no real request to the introspection endpoint. Testing `active=false` must go through `OpaqueTokenIntrospector` and an HTTP response from a mock Authorization Server.
 
 ### Spring WebFlux
 
-Ở Reactive, `WebTestClient` kết hợp với `SecurityWebFilterChain` và các repository/manager reactive. `mockOAuth2Login()` hoặc `mockOidcLogin()` phù hợp với test đã có principal, nhưng không tự chạy Authorization Code thực. Một integration test WebFlux phải giữ `SecurityWebFilterChain`, cấu hình `ReactiveClientRegistrationRepository`, session/cookie và mô phỏng Authorization Server tương ứng.
+In Reactive, `WebTestClient` pairs with `SecurityWebFilterChain` and reactive repositories/managers. `mockOAuth2Login()` or `mockOidcLogin()` fit tests with a pre-existing principal, but they do not run real Authorization Code flows. A WebFlux integration test must keep `SecurityWebFilterChain`, configure `ReactiveClientRegistrationRepository`, preserve session/cookies, and simulate the Authorization Server accordingly.
 
-Ví dụ test phân quyền nhanh:
+Fast authorization test example:
 
 ```java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockOAuth2Login;
 
-// WebTestClient đã được cấu hình với Spring Security:
+// WebTestClient already configured with Spring Security:
 webTestClient
     .mutateWith(mockOAuth2Login())
     .get()
@@ -532,27 +532,26 @@ webTestClient
     .expectStatus().isOk();
 ```
 
-Khi cần đo full flow Reactive, phải kiểm tra riêng redirect/callback, `WebSession` và HTTP token/JWKS/UserInfo. Cần sử dụng đúng stack; không sử dụng `MockMvc` Servlet với `SecurityWebFilterChain` Reactive.
+When measuring the full Reactive flow, explicitly test redirect/callback, `WebSession`, and HTTP token/JWKS/UserInfo. Use the right stack; never mix Servlet `MockMvc` with a Reactive `SecurityWebFilterChain`.
 
-## 10. Bài tập thực hành
+## 10. Practice Exercises
 
-1. Chạy test thành công ở mục 5 rồi bỏ `.session(session)` khi gọi callback. Quan sát lỗi và giải thích vai trò của `OAuth2AuthorizationRequestRepository`.
-2. Giữ session nhưng thay một ký tự trong `state`. Kiểm chứng callback không đăng nhập được; xác định bằng chứng HTTP phù hợp.
-3. Thay phản hồi token endpoint từ 200 thành `400 {"error":"invalid_grant"}`. Kiểm tra ứng dụng không tạo phiên đã đăng nhập và không gọi UserInfo.
-4. Thêm một test helper `oauth2Login()` cho `GET /private`, nêu chính xác điều mà test này xác minh và điều nó bỏ qua.
-5. Đặt request đã được xác thực nhưng thiếu authority cho một endpoint mới yêu cầu `hasAuthority("ROLE_ADMIN")`. Kiểm chứng 403 mà không sửa rule production.
-6. Nếu cấu hình production có PKCE, khẳng định redirect có `code_challenge` và token exchange gửi `code_verifier`. Không tắt PKCE trong test.
-7. Chuyển ví dụ sang OIDC test provider: trả ID token ký bằng khóa thử nghiệm, cung cấp JWKS và kiểm chứng issuer/nonce. So sánh với `oidcLogin()` giả lập.
-8. Bổ sung test browser E2E trên test Identity Provider với cookie `SameSite`, HTTPS và redirect URI. Liệt kê các hành vi MockMvc đã kiểm và các hành vi chỉ E2E mới quan sát được.
+1. Run the passing test in section 5, then remove `.session(session)` when calling the callback. Observe the failure and explain the role of `OAuth2AuthorizationRequestRepository`.
+2. Keep the session, but alter one character in `state`. Verify the callback fails to log in; identify the corresponding HTTP evidence.
+3. Change the token endpoint response from 200 to `400 {"error":"invalid_grant"}`. Verify the application creates no authenticated session and does not call UserInfo.
+4. Add a test using the `oauth2Login()` helper for `GET /private`, stating precisely what that test verifies and what it skips.
+5. Send an authenticated request lacking an authority to a new endpoint requiring `hasAuthority("ROLE_ADMIN")`. Verify 403 without modifying production rules.
+6. If production configuration includes PKCE, assert the redirect has `code_challenge` and token exchange sends `code_verifier`. Never disable PKCE in tests.
+7. Switch the example to an OIDC test provider: return an ID token signed with a test key, serve JWKS, and verify issuer/nonce. Compare against mocked `oidcLogin()`.
+8. Add a browser E2E test against a test Identity Provider with `SameSite` cookies, HTTPS, and redirect URIs. List behaviors covered by MockMvc vs. behaviors only observable in E2E.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-- **Giữ nguyên cấu hình security production trong integration test.** Chỉ thay thế phụ thuộc bên ngoài và dữ liệu cấu hình ở phạm vi test khi cần.
-- **Mock principal có giá trị nhưng phải gọi đúng tên mục đích.** `oauth2Login()`, `oidcLogin()`, `@WithMockUser` phục vụ kiểm thử request đã xác thực; không chứng minh token exchange hay callback thật.
-- **Muốn kiểm thử Authorization Code, phải đi qua redirect và callback thực.** Lấy `state` từ redirect, dùng cùng session, để Spring Security gọi token/UserInfo endpoint và kiểm chứng kết quả.
-- **Không bỏ cơ chế bảo vệ để làm test xanh.** State, PKCE, OIDC nonce, xác minh token, CSRF phù hợp và authorization rule là hành vi cần kiểm tra.
-- **Hiểu giới hạn của mock HTTP server.** Nó xác minh tích hợp với HTTP và bộ lọc trong ứng dụng; để đo browser và provider thật phải có test E2E phù hợp.
-- **Bằng chứng đáng tin đến từ điều kiện đối chứng.** Kiểm tra cả người chưa đăng nhập bị chặn, flow đúng được chấp nhận và callback sai `state` bị từ chối.
+- **Keep production security configuration intact in integration tests.** Replace only external dependencies and test-scoped configuration values when needed.
+- **Mock principals are valuable, provided you name their scope accurately.** `oauth2Login()`, `oidcLogin()`, and `@WithMockUser` test authenticated requests; they do not prove token exchange or real callbacks.
+- **To test Authorization Code, traverse real redirects and callbacks.** Extract `state` from the redirect, reuse the same session, let Spring Security call the token/UserInfo endpoints, and verify outcomes.
+- **Never strip safeguards to make tests pass.** State, PKCE, OIDC nonce, token validation, appropriate CSRF, and authorization rules are the exact behaviors to test.
+- **Understand the limits of a mock HTTP server.** It verifies HTTP integration and application filters; measuring real browsers and providers requires dedicated E2E tests.
+- **Trustworthy evidence comes from controlled comparisons.** Test that unauthenticated users are blocked, valid flows are accepted, and wrong-`state` callbacks are rejected.
 
-Đối với **SPRING_SECURITY_TESTING**, bài test có ý nghĩa khi nó trả lời được câu hỏi: **“Cấu hình đang bảo vệ người dùng trong production có thực sự được thực thi trong test này không?”** Giữ nguyên chính sách và kiểm soát môi trường thử nghiệm là cách tạo ra câu trả lời đáng tin cậy.
-
+For **SPRING_SECURITY_TESTING**, a test is meaningful when it answers the question: **"Is the configuration protecting users in production actually executed in this test?"** Keeping policies intact and controlling the test environment is how you produce a reliable answer.

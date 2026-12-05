@@ -1,12 +1,12 @@
-# Ánh xạ kiểu dữ liệu, thông tin kiểu và giới hạn lớp được phép khôi phục
+# Data Type Mapping, Type Metadata, and Restricting Deserializable Classes
 
-Spring Session lưu các thuộc tính của `HttpSession` vào repository như Redis hoặc JDBC. Khi request tiếp theo cần đọc thuộc tính, repository phải khôi phục lại đúng kiểu đối tượng để mã ứng dụng tiếp tục sử dụng. Vì dữ liệu được tuần tự hóa rồi giải tuần tự hóa qua ranh giới request, instance hoặc phiên bản ứng dụng, định dạng lưu trữ cần mô tả được kiểu dữ liệu, các kiểu con hợp lệ và giới hạn lớp được phép tạo lại.
+Spring Session stores `HttpSession` attributes in a repository such as Redis or JDBC. When a subsequent request needs to read an attribute, the repository must restore the exact object type so application code can continue using it. Because data is serialized and deserialized across request boundaries, instances, or application versions, the storage format must describe data types, valid subtypes, and boundaries on which classes may be instantiated.
 
-Đây không chỉ là vấn đề định dạng JSON hay Java Serialization. Một serializer quá rộng có thể cho phép khôi phục những lớp không mong muốn; một allowlist quá hẹp có thể khiến session cũ không đọc được sau khi triển khai. Bài này trình bày cách ánh xạ kiểu, sử dụng type metadata, giới hạn lớp được giải tuần tự hóa và duy trì tương thích dữ liệu khi vận hành Spring Session trên nhiều instance.
+This is not solely a question of JSON versus Java Serialization. An overly permissive serializer can allow unwanted classes to be instantiated; an overly narrow allowlist can break old sessions after deployment. This article covers type mapping, using type metadata, restricting deserializable classes, and maintaining data compatibility when operating Spring Session across multiple instances.
 
-## 1. Vì sao session cần ánh xạ kiểu dữ liệu?
+## 1. Why Does a Session Need Data Type Mapping?
 
-Một session có thể chứa nhiều loại giá trị:
+A session can contain many kinds of values:
 
 ```java
 session.setAttribute("userId", "user-42");
@@ -16,23 +16,23 @@ session.setAttribute("preferences", new UserPreferences("vi", true));
 session.setAttribute("recentItems", List.of("A-10", "B-20"));
 ```
 
-Khi lưu trong repository, serializer chuyển những đối tượng này thành dạng byte hoặc văn bản. Ở request khác, deserializer phải tạo lại các giá trị tương ứng.
+When saved in the repository, the serializer converts these objects into bytes or text. On another request, the deserializer must recreate the corresponding values.
 
-Với một chuỗi đơn giản, kiểu dữ liệu có thể được suy ra dễ dàng. Nhưng với một thuộc tính có kiểu khai báo là `Object`, một interface hoặc một collection chứa nhiều loại phần tử, dữ liệu JSON có thể không đủ thông tin để xác định lớp cụ thể cần khôi phục.
+For a simple string, the type can be inferred easily. However, for an attribute declared as `Object`, an interface, or a collection holding multiple element types, raw JSON data may lack sufficient information to determine the exact class to restore.
 
-Ví dụ, thuộc tính `payment` có thể chứa `CardPayment` hoặc `BankTransfer`. Nếu chỉ lưu các trường dữ liệu mà không có quy tắc phân biệt kiểu, deserializer không biết nên tạo implementation nào.
+For example, a `payment` attribute might hold `CardPayment` or `BankTransfer`. Storing only data fields without a rule to distinguish types leaves the deserializer unable to decide which implementation to instantiate.
 
-Ánh xạ kiểu dữ liệu giải quyết vấn đề đó bằng cách xác định quan hệ giữa:
-- Kiểu mà ứng dụng khai báo hoặc mong đợi.
-- Kiểu cụ thể của đối tượng được lưu.
-- Thông tin kiểu được ghi vào dữ liệu tuần tự hóa.
-- Lớp được phép tạo lại khi đọc dữ liệu.
+Data type mapping solves this by defining the relationship between:
+- The type declared or expected by the application.
+- The concrete type of the stored object.
+- The type information written into the serialized payload.
+- The classes permitted to be recreated when reading data.
 
-## 2. Type metadata là gì?
+## 2. What Is Type Metadata?
 
-Type metadata là thông tin đi kèm dữ liệu để deserializer nhận biết kiểu cụ thể. Tùy serializer, metadata có thể được lưu dưới dạng tên lớp, mã định danh logic hoặc cấu trúc bên ngoài payload.
+Type metadata is information accompanying the data so the deserializer can identify the concrete type. Depending on the serializer, metadata may be stored as a class name, a logical identifier, or a structure external to the payload.
 
-Ví dụ JSON có thông tin tên lớp:
+Example JSON with class name metadata:
 
 ```json
 {
@@ -42,7 +42,7 @@ Ví dụ JSON có thông tin tên lớp:
 }
 ```
 
-Một cách khác là dùng mã định danh logic:
+Another approach uses a logical identifier:
 
 ```json
 {
@@ -52,25 +52,25 @@ Một cách khác là dùng mã định danh logic:
 }
 ```
 
-Hai cách này có ý nghĩa khác nhau:
+These two approaches have different implications:
 
-| Cách biểu diễn | Ưu điểm | Hạn chế |
+| Representation | Advantages | Limitations |
 |---|---|---|
-| Tên lớp đầy đủ (FQCN) | Có thể khôi phục trực tiếp kiểu Java cụ thể | Gắn dữ liệu với package và tên lớp; đổi package có thể làm dữ liệu cũ không đọc được |
-| Mã định danh logic như `kind` | Định dạng ổn định hơn khi refactor tên lớp | Cần duy trì bảng ánh xạ ID sang kiểu Java |
-| Không có metadata đa hình | Payload đơn giản, dễ đọc | Chỉ phù hợp khi kiểu đích đã biết rõ và cấu trúc không cần lựa chọn kiểu con |
+| Fully Qualified Class Name (FQCN) | Can directly restore the concrete Java type | Couples stored data to package and class names; package refactoring can break old data |
+| Logical identifier such as `kind` | More stable format across class renames | Requires maintaining a mapping table from ID to Java type |
+| No polymorphic metadata | Simple, readable payload | Suitable only when the target type is already known and the structure needs no subtype selection |
 
-Không phải mọi thuộc tính đều cần type metadata. Với DTO có kiểu cụ thể và cấu trúc ổn định, serializer có thể khôi phục trực tiếp kiểu đích. Metadata đa hình chỉ nên bật ở những điểm thực sự cần phân biệt các implementation.
+Not every attribute needs type metadata. For DTOs with concrete types and stable structures, the serializer can restore the target type directly. Polymorphic metadata should only be enabled where distinguishing implementations is genuinely required.
 
-## 3. Serialization mặc định và sự khác nhau giữa Redis với JDBC
+## 3. Default Serialization and Differences Between Redis and JDBC
 
-Spring Session lưu thuộc tính session theo serializer hoặc cơ chế chuyển đổi của repository đang dùng. Không nên giả định một cấu hình serializer áp dụng giống nhau cho mọi loại repository.
+Spring Session stores session attributes using the serializer or conversion mechanism of the active repository. Do not assume a single serializer configuration applies identically to every repository type.
 
 ### Redis
 
-Với Spring Session Redis, serializer mặc định thường dựa trên Java Serialization. Ứng dụng có thể cung cấp bean `RedisSerializer<Object>` có tên `springSessionDefaultRedisSerializer` để tùy chỉnh cách tuần tự hóa thuộc tính session.
+With Spring Session Redis, the default serializer is typically based on Java Serialization. The application can provide a `RedisSerializer<Object>` bean named `springSessionDefaultRedisSerializer` to customize how session attributes are serialized.
 
-Ví dụ khai báo bean:
+Example bean declaration:
 
 ```java
 @Bean
@@ -79,21 +79,21 @@ RedisSerializer<Object> springSessionDefaultRedisSerializer() {
 }
 ```
 
-Đây là cách giữ serializer Java mặc định một cách tường minh, không phải lựa chọn được khuyến nghị cho mọi hệ thống. Nếu dùng JSON, serializer phải xử lý được những kiểu đối tượng thực tế mà session đang lưu.
+This explicitly retains the default Java serializer, rather than serving as a universal recommendation for every system. If using JSON, the serializer must handle the actual object types stored in sessions.
 
 ### JDBC
 
-Spring Session JDBC lưu thuộc tính session trong cột nhị phân của schema. Việc chuyển đổi đối tượng thành byte và ngược lại được thực hiện thông qua cơ chế conversion của repository. Cấu hình `RedisSerializer` không tự áp dụng cho JDBC.
+Spring Session JDBC stores session attributes in a binary column of the schema. Converting objects to bytes and back is performed through the repository's conversion mechanism. A `RedisSerializer` configuration does not automatically apply to JDBC.
 
-Nếu cần tùy chỉnh serialization cho JDBC, hãy dùng extension point `ConversionService` mà phiên bản Spring Session JDBC đang hỗ trợ, thường được cấu hình qua bean conversion service dành cho Spring Session. Cần kiểm tra tên bean và API của phiên bản cụ thể trước khi cấu hình. Hãy bảo đảm cả converter ghi và converter đọc sử dụng cùng một định dạng, cùng quy tắc type mapping và cùng chính sách giới hạn kiểu.
+If you need to customize serialization for JDBC, use the `ConversionService` extension point supported by your Spring Session JDBC version, typically configured via a Spring Session conversion service bean. Verify the exact bean name and API for your version before configuring. Ensure both write and read converters share the same format, type mapping rules, and class restriction policies.
 
-Dù chọn Redis hay JDBC, mục tiêu vẫn giống nhau: các instance cần hiểu cùng định dạng dữ liệu và chỉ khôi phục những kiểu được ứng dụng cho phép.
+Whether choosing Redis or JDBC, the goal remains the same: instances must understand the same data format and restore only types permitted by the application.
 
-## 4. Dùng JSON với thông tin kiểu rõ ràng
+## 4. Using JSON with Explicit Type Information
 
-JSON có ưu điểm là dễ quan sát, có thể đọc bằng nhiều công cụ và ít phụ thuộc trực tiếp vào cơ chế Java Object Serialization. Tuy nhiên, JSON không tự giữ đầy đủ kiểu runtime của mọi đối tượng Java.
+JSON offers the advantage of being easy to inspect, readable with standard tools, and less directly coupled to Java Object Serialization mechanics. However, JSON does not automatically preserve the full runtime type of arbitrary Java objects.
 
-Một DTO đơn giản có thể được biểu diễn như sau:
+A simple DTO can be defined as follows:
 
 ```java
 public record UserPreferences(
@@ -103,9 +103,9 @@ public record UserPreferences(
 }
 ```
 
-Nếu thuộc tính session luôn được đọc theo kiểu `UserPreferences`, serializer không nhất thiết cần lưu FQCN. Nhưng nếu thuộc tính khai báo là interface hoặc lớp cha, cần một quy tắc ánh xạ kiểu con.
+If the session attribute is always read as `UserPreferences`, the serializer does not necessarily need to store an FQCN. However, if the attribute is declared as an interface or superclass, a subtype mapping rule is needed.
 
-Một cách dùng Jackson là khai báo type ID logic cho các kiểu con đã biết:
+One Jackson approach is declaring logical type IDs for known subtypes:
 
 ```java
 @JsonTypeInfo(
@@ -127,15 +127,15 @@ public interface PaymentMethod {
 }
 ```
 
-Khi serialize, payload có thể chứa `kind` với giá trị `card` hoặc `bank-transfer`. Jackson ánh xạ các ID này sang những lớp đã khai báo trong `@JsonSubTypes`.
+When serialized, the payload can include `kind` with the value `card` or `bank-transfer`. Jackson maps these IDs to the classes declared in `@JsonSubTypes`.
 
-Cách này không yêu cầu client gửi tên lớp Java. ID logic có thể được giữ ổn định khi package hoặc tên implementation thay đổi, miễn là ứng dụng tiếp tục hỗ trợ ID cũ hoặc có migration dữ liệu phù hợp.
+This approach does not require storing Java class names in the payload. Logical IDs remain stable even if packages or implementation names change, provided the application keeps supporting legacy IDs or runs an appropriate data migration.
 
-## 5. GenericJackson2JsonRedisSerializer và default typing
+## 5. GenericJackson2JsonRedisSerializer and Default Typing
 
-Trong Spring Session Redis, một lựa chọn phổ biến là `GenericJackson2JsonRedisSerializer`. Serializer này hỗ trợ lưu các object có kiểu runtime khác nhau. Để khôi phục object đa hình, nó cần thông tin kiểu trong JSON; cấu hình mặc định của serializer có thể dùng type metadata gắn với tên lớp.
+In Spring Session Redis, a popular option is `GenericJackson2JsonRedisSerializer`. This serializer supports storing objects with different runtime types. To restore polymorphic objects, it requires type information in JSON; its default configuration can use class-name-based type metadata.
 
-Ví dụ bean serializer cho Redis:
+Example serializer bean for Redis:
 
 ```java
 @Bean(name = "springSessionDefaultRedisSerializer")
@@ -162,51 +162,51 @@ RedisSerializer<Object> springSessionDefaultRedisSerializer() {
 }
 ```
 
-Đây là ví dụ minh họa cho Jackson 2 và Spring Data Redis có API tương thích. Cần bổ sung import và điều chỉnh danh sách lớp theo mô hình dữ liệu thực tế. `JavaTimeModule` hỗ trợ các kiểu ngày giờ Java như `Instant` và `LocalDate`; việc thêm module không thay thế allowlist cho kiểu đa hình.
+This example illustrates Jackson 2 and Spring Data Redis with compatible APIs. Add required imports and adjust the class list to match your actual data model. `JavaTimeModule` supports Java date/time types like `Instant` and `LocalDate`; adding this module does not replace a polymorphic type allowlist.
 
-`activateDefaultTyping` làm serializer/deserializer sử dụng metadata cho các kiểu phù hợp với chính sách `DefaultTyping`. `PolymorphicTypeValidator` giới hạn kiểu con được phép. Không dùng validator cho phép mọi subtype trong ứng dụng production chỉ để tránh lỗi giải tuần tự hóa.
+`activateDefaultTyping` makes the serializer/deserializer emit and read metadata for types matching the `DefaultTyping` policy. `PolymorphicTypeValidator` constrains permitted subtypes. Never use a validator that permits all subtypes in production solely to suppress deserialization errors.
 
-API Jackson và constructor serializer thay đổi theo phiên bản. Một số phiên bản Spring Data Redis mới có thể đánh dấu các API Jackson 2 cũ là deprecated khi hệ sinh thái chuyển sang Jackson 3. Hãy chọn cấu hình tương thích với phiên bản Spring Boot, Spring Data Redis và Spring Session mà dự án đang dùng.
+Jackson APIs and serializer constructors evolve across versions. Newer Spring Data Redis releases may deprecate older Jackson 2 APIs as the ecosystem transitions toward Jackson 3. Choose a configuration compatible with the Spring Boot, Spring Data Redis, and Spring Session versions your project uses.
 
-## 6. Giới hạn lớp được phép khôi phục
+## 6. Restricting Deserializable Classes
 
-Deserializer không nên tạo tùy ý bất kỳ lớp nào chỉ vì payload yêu cầu. Dữ liệu tuần tự hóa có thể bị sửa đổi nếu Redis/database bị truy cập trái phép, bị nạp dữ liệu từ môi trường khác hoặc chứa payload cũ không đáng tin cậy.
+A deserializer should not arbitrarily instantiate any class simply because a payload requests it. Serialized data can be tampered with if Redis/the database is accessed unauthorizedly, seeded from another environment, or contains untrusted legacy payloads.
 
-Một allowlist tốt chỉ cho phép:
-- DTO session do ứng dụng kiểm soát.
-- Các kiểu collection cụ thể mà serializer thực sự cần.
-- Các kiểu giá trị chuẩn đã được kiểm thử, ví dụ một số kiểu ngày giờ.
-- Những kiểu Spring Security cần thiết nếu session lưu `SecurityContext`.
+A sound allowlist permits only:
+- Session DTOs controlled by the application.
+- Specific collection types the serializer genuinely needs.
+- Standard tested value types, such as specific date/time types.
+- Required Spring Security types if sessions store `SecurityContext`.
 
-Không nên cho phép toàn bộ package rộng như `org.springframework.` hoặc `com.` chỉ để serializer đọc được mọi object. Một package có thể chứa nhiều lớp không cần thiết hoặc thay đổi theo dependency trong tương lai.
+Avoid allowing broad packages like `org.springframework.` or `com.` just so the serializer can read every object. A broad package can expose unnecessary classes or change across future dependency updates.
 
-Với `BasicPolymorphicTypeValidator`, có thể cho phép package DTO riêng của ứng dụng và các kiểu collection cụ thể. Danh sách trên phải phản ánh chính xác dữ liệu session được lưu, không phải toàn bộ classpath.
+With `BasicPolymorphicTypeValidator`, you can allow the application's dedicated DTO package and specific collection types. This list must reflect actual stored session data, not the entire classpath.
 
-Nếu session có `SecurityContext` của Spring Security, serializer có thể cần khôi phục các lớp như `SecurityContextImpl`, authentication token và authorities. Không nên thêm cả package Spring Security một cách mù quáng. Hãy xác định object graph thực tế, giới hạn kiểu được phép và kiểm thử login, request đã xác thực, logout cùng các trường hợp session cũ.
+If the session stores Spring Security's `SecurityContext`, the serializer may need to restore classes like `SecurityContextImpl`, authentication tokens, and authorities. Do not blindly allow the entire Spring Security package. Inspect the actual object graph, restrict allowed types, and test login, authenticated requests, logout, and legacy session cases.
 
-## 7. Rủi ro khi giải tuần tự hóa lớp không tin cậy
+## 7. Risks of Deserializing Untrusted Classes
 
-Java Serialization có thể khôi phục object graph và gọi logic trong quá trình deserialization. Một số thư viện có lớp gadget mà khi kết hợp với dữ liệu được chế tạo có thể dẫn tới hành vi nguy hiểm. Vì vậy, việc đọc byte không đáng tin cậy bằng `ObjectInputStream` có thể tạo rủi ro thực thi mã hoặc truy cập tài nguyên ngoài dự kiến.
+Java Serialization can reconstruct object graphs and invoke logic during deserialization. Certain libraries contain gadget classes that, when combined with crafted payloads, can trigger dangerous behavior. Thus, reading untrusted bytes with `ObjectInputStream` carries risks of code execution or unintended resource access.
 
-JSON cũng không mặc nhiên an toàn. Nếu bật polymorphic default typing quá rộng, payload có thể yêu cầu Jackson khởi tạo những subtype không mong muốn. Allowlist và `PolymorphicTypeValidator` là một lớp bảo vệ quan trọng.
+JSON is not inherently safe either. If overly broad polymorphic default typing is enabled, a payload can instruct Jackson to instantiate unwanted subtypes. Allowlists and `PolymorphicTypeValidator` serve as a critical defense layer.
 
-Các nguyên tắc cần tuân thủ:
+Principles to follow:
 
-- Chỉ giải tuần tự hóa dữ liệu từ kho được bảo vệ và có kiểm soát quyền ghi.
-- Bật xác thực, ACL, TLS và phân tách mạng cho Redis; giới hạn quyền truy cập database.
-- Không nhận payload session trực tiếp từ người dùng hoặc endpoint upload rồi đưa vào deserializer.
-- Không bật default typing với validator cho phép mọi lớp.
-- Không dùng Java Serialization cho object graph tùy ý nếu không có nhu cầu tương thích rõ ràng.
-- Cập nhật dependency và loại bỏ thư viện có gadget không cần thiết.
-- Xem dữ liệu session trong Redis/database là dữ liệu nhạy cảm, cần kiểm soát backup, restore và quyền vận hành.
+- Only deserialize data from protected stores with controlled write access.
+- Enable authentication, ACLs, TLS, and network isolation for Redis; restrict database permissions.
+- Never accept raw session payloads directly from users or upload endpoints and feed them to a deserializer.
+- Never enable default typing with a validator that permits every class.
+- Avoid Java Serialization for arbitrary object graphs unless there is an explicit compatibility need.
+- Update dependencies and remove unnecessary libraries containing known gadgets.
+- Treat session data in Redis/databases as sensitive data requiring controlled backups, restores, and operational access.
 
-Bảo vệ Redis không thay thế allowlist; allowlist cũng không thay thế bảo vệ kho dữ liệu. Cần kết hợp các lớp kiểm soát.
+Securing Redis does not replace an allowlist; an allowlist does not replace securing the data store. Combine multiple layers of defense.
 
-## 8. Ánh xạ kiểu ổn định thay vì phụ thuộc tên lớp
+## 8. Stable Type Mapping Instead of Class Name Coupling
 
-Nếu JSON chứa FQCN, đổi package hoặc đổi tên lớp có thể làm dữ liệu session cũ không khôi phục được. Để giảm phụ thuộc này, hãy dùng type ID logic ổn định như `card` hoặc `bank-transfer`.
+If JSON contains an FQCN, refactoring packages or renaming classes can prevent old session data from restoring. To reduce this coupling, use stable logical type IDs such as `card` or `bank-transfer`.
 
-Ví dụ:
+Example:
 
 ```java
 @JsonTypeName("card")
@@ -222,15 +222,15 @@ public final class BankTransfer implements PaymentMethod {
 }
 ```
 
-Các ID này trở thành một phần của schema lưu trữ. Khi đổi tên class, có thể giữ nguyên `@JsonTypeName` để dữ liệu cũ tiếp tục ánh xạ vào implementation mới. Khi bỏ một subtype, cần quyết định dữ liệu cũ sẽ được chuyển đổi, đọc tương thích hay hết hạn theo session timeout.
+These IDs become part of the storage schema. When renaming a class, you can keep `@JsonTypeName` unchanged so legacy data continues mapping to the new implementation. When removing a subtype, decide whether legacy data will be migrated, read compatibly, or allowed to expire via session timeout.
 
-Không tái sử dụng cùng một type ID cho hai cấu trúc không tương thích. Nếu thay đổi cấu trúc lớn, hãy thêm version vào DTO hoặc type ID mới và viết migration rõ ràng.
+Never reuse the same type ID for two incompatible structures. For major structural changes, version the DTO or introduce a new type ID with an explicit migration.
 
-## 9. Version hóa DTO và tương thích khi rolling deployment
+## 9. DTO Versioning and Rolling Deployment Compatibility
 
-Trong cụm nhiều instance, các phiên bản ứng dụng có thể cùng tồn tại trong một khoảng thời gian khi rolling update. Instance mới phải đọc được session do instance cũ ghi, và instance cũ có thể tiếp tục nhận request trong khi session đã được instance mới cập nhật.
+In a multi-instance cluster, multiple application versions may coexist during a rolling update. New instances must read sessions written by old instances, and old instances may continue handling requests for sessions updated by new instances.
 
-Ví dụ DTO có phiên bản schema:
+Example DTO with schema version:
 
 ```java
 public record CartSessionData(
@@ -241,64 +241,64 @@ public record CartSessionData(
 }
 ```
 
-Khi thay đổi cấu trúc:
-- Thêm trường mới với giá trị mặc định hoặc cách xử lý khi trường bị thiếu.
-- Tránh đổi kiểu trường hiện có mà không có migration.
-- Giữ hỗ trợ type ID cũ trong giai đoạn chuyển đổi.
-- Không xóa class cũ ngay khi còn session có thể chứa dữ liệu của class đó.
-- Kiểm tra cả dữ liệu ghi bởi phiên bản cũ lẫn dữ liệu ghi bởi phiên bản mới.
+When changing structures:
+- Add new fields with default values or missing-field handling.
+- Avoid changing existing field types without migration.
+- Retain support for old type IDs during the transition window.
+- Do not delete an old class while active sessions may still contain its data.
+- Test both data written by the old version and data written by the new version.
 
-Một phiên bản mới có thể dùng adapter để chuyển DTO cũ sang model mới sau khi đọc. Nếu serializer không còn nhận diện type ID cũ, session có thể phát sinh lỗi trước khi logic adapter được chạy. Vì vậy, compatibility phải được xử lý ở tầng serializer/type mapping đủ sớm.
+A new version can use an adapter to convert an old DTO into the new model after reading. However, if the serializer no longer recognizes the old type ID, the session fails before adapter logic ever runs. Compatibility must therefore be handled early at the serializer/type-mapping layer.
 
-Khi định dạng thay đổi không thể tương thích hai chiều, cân nhắc namespace Redis mới, migration có kiểm soát hoặc buộc người dùng đăng nhập lại theo chính sách sản phẩm. Không để hai serializer không tương thích cùng ghi vào một namespace mà chưa thử nghiệm.
+When a format change cannot remain bidirectionally compatible, consider a new Redis namespace, controlled migration, or requiring users to re-authenticate according to product policy. Never let two incompatible serializers write to the same namespace without testing.
 
-## 10. Chọn kiểu dữ liệu phù hợp để lưu trong session
+## 10. Choosing Appropriate Data Types for Sessions
 
-Session nên lưu dữ liệu nhỏ, ổn định và phục vụ trực tiếp việc xử lý request. Các kiểu phù hợp thường là:
-- ID người dùng hoặc ID đối tượng nghiệp vụ.
-- DTO nhỏ với các trường primitive, string và collection đơn giản.
-- Lựa chọn giao diện hoặc trạng thái quy trình tạm thời.
-- Thông tin xác thực mà Spring Security quản lý theo cấu hình tương thích.
+Sessions should store small, stable data that directly supports request processing. Suitable types typically include:
+- User IDs or business object IDs.
+- Small DTOs with primitive fields, strings, and simple collections.
+- UI preferences or temporary workflow states.
+- Authentication details managed by Spring Security under a compatible configuration.
 
-Tránh lưu:
-- Entity JPA còn gắn với persistence context hoặc lazy proxy.
-- Đối tượng có tham chiếu vòng phức tạp.
-- `HttpServletRequest`, `HttpServletResponse`, connection hoặc resource đang mở.
-- Object chứa thread, executor, file handle hoặc socket.
-- DTO lớn lặp lại dữ liệu đã có trong database.
+Avoid storing:
+- JPA entities still attached to a persistence context or containing lazy proxies.
+- Objects with complex circular references.
+- `HttpServletRequest`, `HttpServletResponse`, connections, or open resources.
+- Objects containing threads, executors, file handles, or sockets.
+- Large DTOs duplicating data already persisted in the database.
 
-Ví dụ, thay vì lưu cả entity đơn hàng:
+For example, instead of storing an entire order entity:
 
 ```java
 session.setAttribute("order", orderEntity);
 ```
 
-hãy lưu ID hoặc DTO tối thiểu:
+store an ID or minimal DTO:
 
 ```java
 session.setAttribute("activeOrderId", order.getId());
 ```
 
-Ở request sau, ứng dụng tải dữ liệu mới nhất từ repository nghiệp vụ. Cách này giảm kích thước session, giảm coupling với entity mapping và làm serializer dễ kiểm soát hơn.
+On the next request, the application loads the latest data from the business repository. This reduces session size, lowers coupling to entity mappings, and makes the serializer easier to govern.
 
-## 11. Lỗi thường gặp khi khôi phục dữ liệu
+## 11. Common Data Restoration Errors
 
-| Lỗi | Nguyên nhân thường gặp | Hướng xử lý |
+| Error | Common Cause | Resolution |
 |---|---|---|
-| `ClassNotFoundException` | Class đã bị xóa/đổi package hoặc classpath instance không đồng nhất | Giữ compatibility class hoặc migration dữ liệu |
-| `InvalidClassException` | `serialVersionUID` hoặc cấu trúc Java Serialization không tương thích | Version hóa dữ liệu và kiểm soát thay đổi class |
-| Jackson `InvalidTypeIdException` | Type ID không được đăng ký hoặc bị validator từ chối | Kiểm tra mapping và allowlist; không mở toàn bộ subtype |
-| Jackson `MismatchedInputException` | JSON không khớp kiểu đích hoặc schema thay đổi | Dùng DTO ổn định và migration |
-| Không khôi phục được collection | Kiểu collection runtime không nằm trong allowlist hoặc metadata thiếu | Chọn kiểu collection ổn định và cho phép đúng kiểu cần thiết |
-| Session cũ lỗi sau deploy | Các instance dùng serializer/type mapping khác nhau | Đồng bộ cấu hình và kiểm thử rolling update |
+| `ClassNotFoundException` | Class was removed/moved to another package or instance classpaths diverge | Keep compatibility classes or migrate data |
+| `InvalidClassException` | Incompatible `serialVersionUID` or Java Serialization layout | Version data and control class changes |
+| Jackson `InvalidTypeIdException` | Type ID is unregistered or rejected by the validator | Inspect mappings and allowlist; do not open all subtypes |
+| Jackson `MismatchedInputException` | JSON does not match target type or schema changed | Use stable DTOs and migrations |
+| Unable to restore collection | Runtime collection class is missing from allowlist or lacks metadata | Choose stable collection types and allow only needed ones |
+| Old sessions fail after deploy | Instances use different serializers or type mappings | Synchronize configuration and test rolling updates |
 
-Không nên xử lý lỗi bằng cách cho phép tất cả lớp hoặc bỏ kiểm tra type metadata. Cần xác định payload nào được ghi bởi phiên bản nào, lớp nào cần thiết và liệu dữ liệu có đáng tin cậy hay không.
+Never resolve errors by allowing all classes or disabling type metadata validation. Determine which version wrote the payload, which classes are genuinely needed, and whether the data is trustworthy.
 
-Trong production, tránh log nguyên payload session vì nó có thể chứa thông tin xác thực hoặc dữ liệu cá nhân. Log session ID đã che hoặc mã tham chiếu an toàn, tên thuộc tính và loại lỗi ở mức đủ để chẩn đoán.
+In production, avoid logging raw session payloads because they may contain credentials or personal data. Log a masked session ID or safe reference ID, attribute name, and error type at a level sufficient for diagnosis.
 
-## 12. Java Serialization và serialVersionUID
+## 12. Java Serialization and serialVersionUID
 
-Nếu dùng Java Serialization, lớp cần triển khai `Serializable` và có thể khai báo `serialVersionUID`:
+If using Java Serialization, classes must implement `Serializable` and may declare `serialVersionUID`:
 
 ```java
 public final class UserPreferences implements Serializable {
@@ -310,15 +310,15 @@ public final class UserPreferences implements Serializable {
 }
 ```
 
-`serialVersionUID` giúp kiểm soát tương thích nhị phân giữa phiên bản class. Tuy nhiên, giữ nguyên UID không đảm bảo mọi thay đổi cấu trúc đều tương thích về ngữ nghĩa. Đổi kiểu trường, đổi quan hệ object graph hoặc thay đổi invariant có thể vẫn làm dữ liệu cũ không dùng được.
+`serialVersionUID` helps control binary compatibility across class versions. However, keeping the same UID does not guarantee every structural change is semantically compatible. Changing field types, object graph relationships, or invariants can still render old data unusable.
 
-Không nên tự tăng hoặc giữ UID một cách máy móc. Cần xác định trường nào được thêm, bỏ hoặc đổi, rồi kiểm thử dữ liệu serialize bởi phiên bản cũ với code mới.
+Do not mechanically increment or retain UIDs without analysis. Identify which fields were added, removed, or changed, then test payloads serialized by the old version against the new code.
 
-Java Object Serialization cũng có thể chịu ảnh hưởng của `ObjectInputFilter` để giới hạn lớp, độ sâu object graph, số tham chiếu và kích thước mảng khi khôi phục. Nếu xây dựng serializer Java tùy chỉnh, cần tích hợp filter theo API và runtime Java đang dùng. Không giả định mọi serializer mặc định của Spring Data tự động dùng chính sách filter mà ứng dụng mong muốn.
+Java Object Serialization can also be governed by `ObjectInputFilter` to restrict classes, object graph depth, reference counts, and array sizes during restoration. If building a custom Java serializer, integrate filtering according to the Java runtime API in use. Do not assume default Spring Data serializers automatically enforce the filter policy your application requires.
 
-## 13. Kiểm thử serializer và allowlist
+## 13. Testing the Serializer and Allowlist
 
-Kiểm thử serializer độc lập giúp phát hiện lỗi ánh xạ kiểu trước khi đưa vào Spring Session:
+Testing the serializer standalone helps uncover type-mapping errors before integrating with Spring Session:
 
 ```java
 @Test
@@ -335,43 +335,42 @@ void roundTripsKnownSessionType() {
 }
 ```
 
-Ngoài trường hợp hợp lệ, cần kiểm thử kiểu không được phép. Payload có type ID lạ phải bị từ chối, không được âm thầm tạo một lớp tùy ý.
+Beyond valid cases, test disallowed types. A payload with an unfamiliar type ID must be rejected rather than silently instantiating an arbitrary class.
 
-Bộ kiểm thử nên bao gồm:
-1. String, số, boolean và các kiểu giá trị chuẩn.
-2. DTO session và collection được cho phép.
-3. Các kiểu con đa hình đã đăng ký.
-4. Type ID không có trong mapping.
-5. Kiểu thuộc package không được phép.
-6. Payload thiếu trường, có trường mới hoặc chứa schema version cũ.
-7. Dữ liệu được ghi bởi phiên bản ứng dụng trước.
-8. Session có `SecurityContext` nếu Spring Security lưu nó trong session.
-9. Tạo, đọc, cập nhật và logout qua repository thật.
-10. Hai instance có cùng serializer đọc được session do instance còn lại ghi.
+The test suite should cover:
+1. Strings, numbers, booleans, and standard value types.
+2. Permitted session DTOs and collections.
+3. Registered polymorphic subtypes.
+4. Type IDs absent from the mapping.
+5. Classes from disallowed packages.
+6. Payloads with missing fields, new fields, or older schema versions.
+7. Data written by the previous application version.
+8. Sessions containing `SecurityContext` if Spring Security stores it in the session.
+9. Creating, reading, updating, and logging out through a real repository.
+10. Two instances sharing the same serializer reading sessions written by the other.
 
-Với Redis, nên dùng Redis thật trong integration test để kiểm tra serializer được Spring Session thực sự chọn. Với JDBC, kiểm tra conversion service và schema của repository JDBC riêng. Test serializer độc lập không chứng minh cấu hình bean đã được repository sử dụng.
+With Redis, use a real Redis instance in integration tests to verify which serializer Spring Session actually selects. With JDBC, test the conversion service and JDBC repository schema separately. Standalone serializer tests alone do not prove the repository uses your bean.
 
-## 14. Quy trình thay đổi type mapping an toàn
+## 14. Safe Process for Changing Type Mappings
 
-Khi thay serializer hoặc allowlist, thực hiện theo trình tự:
+When updating a serializer or allowlist, proceed in order:
 
-1. Liệt kê các thuộc tính session đang được ứng dụng lưu và kiểu runtime thực tế của chúng.
-2. Xác định repository là Redis hay JDBC và extension point serialization của phiên bản đang dùng.
-3. Chọn DTO ổn định, tránh lưu entity hoặc object graph không cần thiết.
-4. Quyết định dùng kiểu đích cụ thể, type ID logic hay type metadata theo lớp.
-5. Xây allowlist tối thiểu cho các DTO, collection và kiểu framework thật sự cần.
-6. Kiểm thử payload hợp lệ, payload không được phép và session đã lưu từ phiên bản cũ.
-7. Triển khai cấu hình serializer đồng nhất trên mọi instance.
-8. Theo dõi lỗi deserialization, số session bị mất và tỷ lệ người dùng phải đăng nhập lại.
-9. Chỉ xóa hỗ trợ type ID hoặc class cũ sau khi thời hạn session cũ đã qua hoặc dữ liệu đã được migration.
+1. Inventory all session attributes currently stored by the application and their actual runtime types.
+2. Identify whether the repository is Redis or JDBC and check the serialization extension point for the active version.
+3. Choose stable DTOs and avoid storing entities or unnecessary object graphs.
+4. Decide between concrete target types, logical type IDs, or class-based type metadata.
+5. Build a minimal allowlist for DTOs, collections, and framework types genuinely needed.
+6. Test valid payloads, disallowed payloads, and sessions persisted by the previous version.
+7. Deploy uniform serializer configurations across all instances.
+8. Monitor deserialization errors, lost sessions, and user re-login rates.
+9. Remove support for legacy type IDs or classes only after legacy session lifetimes have elapsed or data has been migrated.
 
-Không dùng một allowlist quá rộng để làm cho việc nâng cấp “chạy được”. Nếu một lớp mới xuất hiện trong payload, hãy xác định vì sao nó được lưu và liệu có nên là một phần của session contract hay không.
+Never widen an allowlist just to make an upgrade "work." If a new class appears in a payload, determine why it is being stored and whether it belongs in the session contract.
 
-## 15. Nguyên tắc lựa chọn
+## 15. Selection Principles
 
-Ánh xạ kiểu dữ liệu giúp Spring Session khôi phục đúng object graph từ repository. Type metadata giúp phân biệt kiểu con khi thuộc tính khai báo bằng interface hoặc `Object`. Allowlist và validator giới hạn những lớp được phép tạo lại, giảm rủi ro khi payload bị thay đổi hoặc chứa dữ liệu cũ không mong muốn.
+Data type mapping enables Spring Session to accurately restore object graphs from the repository. Type metadata distinguishes subtypes when attributes are typed as interfaces or `Object`. Allowlists and validators restrict which classes can be instantiated, lowering the risk from tampered payloads or unwanted legacy data.
 
-Với Redis, có thể tùy chỉnh `RedisSerializer<Object>` qua bean `springSessionDefaultRedisSerializer`. Với JDBC, cần cấu hình conversion service theo extension point của repository JDBC; bean serializer Redis không điều khiển dữ liệu JDBC. Khi dùng Jackson polymorphic typing, chỉ cho phép các kiểu cụ thể mà session thực sự cần và ưu tiên type ID logic ổn định khi có thể.
+For Redis, customize `RedisSerializer<Object>` via the `springSessionDefaultRedisSerializer` bean. For JDBC, configure the conversion service through the JDBC repository's extension point; the Redis serializer bean does not control JDBC data. When using Jackson polymorphic typing, allow only the exact types sessions genuinely need and prefer stable logical type IDs whenever feasible.
 
-Trước khi triển khai, hãy kiểm thử tương thích giữa các phiên bản ứng dụng, xác nhận mọi instance dùng cùng serializer và bảo đảm session chỉ chứa dữ liệu nhỏ, ổn định. Cách làm này giúp dữ liệu phiên được khôi phục có kiểm soát, tránh phụ thuộc mong manh vào tên lớp và giảm rủi ro từ deserialization không an toàn.
-
+Before deploying, test compatibility across application versions, confirm every instance uses the same serializer, and ensure sessions contain only small, stable data. This keeps session restoration controlled, avoids brittle class-name coupling, and mitigates risks from unsafe deserialization.

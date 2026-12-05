@@ -1,30 +1,30 @@
-# Commit log, memtable, SSTable và các giai đoạn ghi trong Cassandra
+# Commit Log, Memtable, SSTable, and Write Stages in Cassandra
 
-Trong **Spring Data Cassandra**, một lệnh `repository.save(entity)` hoặc `cassandraTemplate.insert(entity)` có thể trông giống thao tác ghi dữ liệu của cơ sở dữ liệu quan hệ. Tuy nhiên, Apache Cassandra sử dụng kiến trúc lưu trữ tối ưu cho ghi phân tán: dữ liệu được chuyển đến các replica, đi qua **commit log** và **memtable**, rồi được ghi thành các tệp **SSTable** bất biến. Sau đó, quá trình **compaction** hợp nhất những SSTable theo chiến lược được cấu hình.
+In **Spring Data Cassandra**, a `repository.save(entity)` or `cassandraTemplate.insert(entity)` call can look just like a relational database write. However, Apache Cassandra uses a storage architecture optimized for distributed writes: data is routed to replicas, passes through the **commit log** and **memtable**, and is written into immutable **SSTable** files. Afterward, **compaction** merges those SSTables according to the configured strategy.
 
-Hiểu đường đi này giúp phân biệt lúc yêu cầu được xác nhận với lúc dữ liệu xuất hiện trong SSTable, đánh giá khả năng khôi phục sau sự cố, đọc đúng các chỉ số hiệu năng và thiết kế bảng theo truy vấn.
+Understanding this path helps distinguish when a request is acknowledged from when data appears in an SSTable, evaluate crash recovery, interpret performance metrics accurately, and design query-driven tables.
 
-## 1. Ba cấu phần cốt lõi
+## 1. Three Core Components
 
-| Cấu phần | Vị trí và đặc điểm | Nhiệm vụ chính | Khi nào thay đổi? |
+| Component | Location and Characteristics | Primary Responsibility | When Does It Change? |
 |---|---|---|---|
-| **Commit log** | Nhật ký ghi nối tiếp trên đĩa, được tổ chức thành các segment | Lưu các mutation để có thể khôi phục dữ liệu chưa flush sau khi node gặp sự cố | Ghi thêm khi có mutation; segment cũ được thu hồi khi dữ liệu liên quan đã an toàn trong SSTable |
-| **Memtable** | Cấu trúc dữ liệu đang ghi trong bộ nhớ của node, gắn với bảng | Giữ và sắp xếp các thay đổi gần đây để phục vụ ghi nhanh và đọc | Được cập nhật khi ghi; khi flush, memtable hiện tại được chuyển sang trạng thái không còn nhận ghi |
-| **SSTable** (*Sorted String Table*) | Tập tệp dữ liệu có thứ tự trên đĩa, bất biến sau khi tạo | Lưu dữ liệu bền vững đã flush; hỗ trợ tra cứu theo partition/clustering key | Sinh ra bởi flush hoặc compaction; không chỉnh sửa trực tiếp tệp cũ |
+| **Commit log** | Sequential append-only log on disk, organized into segments | Persists mutations so un-flushed data can be recovered after a node crash | Appended on every mutation; old segments are reclaimed once their data is safely in SSTables |
+| **Memtable** | In-memory write structure per node, associated with a table | Holds and sorts recent changes to serve fast writes and reads | Updated on writes; during flush, the active memtable becomes immutable to new writes |
+| **SSTable** (*Sorted String Table*) | Ordered data file set on disk, immutable once created | Stores durable flushed data; supports lookups by partition/clustering key | Created by flush or compaction; old files are never modified in place |
 
-Một mutation có thể là chèn, cập nhật, xóa hoặc ghi dữ liệu kèm TTL. Một partition có thể đồng thời có phiên bản dữ liệu ở memtable và nhiều SSTable. Khi đọc, Cassandra cần tổng hợp các nguồn liên quan, xét timestamp, tombstone và quy tắc hòa giải dữ liệu.
+A mutation can be an insert, update, delete, or a write with TTL. One partition may simultaneously have versions of data in a memtable and across multiple SSTables. On reads, Cassandra must merge the relevant sources while accounting for timestamps, tombstones, and data reconciliation rules.
 
-> **Phân biệt quan trọng:** commit log phục vụ **khôi phục**, memtable phục vụ **ghi trong bộ nhớ**, SSTable phục vụ **lưu trữ lâu dài**. Xác nhận ghi thành công không có nghĩa là Cassandra đã flush mutation đó thành SSTable.
+> **Key distinction:** the commit log serves **recovery**, the memtable serves **in-memory writes**, and SSTables serve **long-term storage**. Write acknowledgement does not mean Cassandra has already flushed that mutation to an SSTable.
 
-## 2. Bối cảnh phân tán: coordinator, replica và consistency level
+## 2. Distributed Context: Coordinator, Replica, and Consistency Level
 
-Ứng dụng kết nối qua Cassandra driver (được Spring Data Cassandra sử dụng). Node nhận yêu cầu đóng vai trò **coordinator**: xác định các replica phụ trách partition bằng partition key và cấu hình replication, chuyển mutation tới các replica, rồi tổng hợp phản hồi theo **consistency level** (CL) đã chọn.
+The application connects through the Cassandra driver (used by Spring Data Cassandra). The node receiving a request acts as **coordinator**: it determines the replicas responsible for the partition using the partition key and replication configuration, forwards the mutation to those replicas, and aggregates responses according to the chosen **consistency level** (CL).
 
-Mỗi replica thực hiện đường ghi **cục bộ** riêng: ghi commit log, cập nhật memtable và gửi xác nhận sau khi hoàn tất các bước cần thiết theo cơ chế ghi của Cassandra. Coordinator có thể trả kết quả trước khi tất cả replica phản hồi, tùy CL.
+Each replica runs its own **local** write path: writing the commit log, updating the memtable, and sending an acknowledgement after completing the steps required by Cassandra's write mechanism. The coordinator may return a result before all replicas reply, depending on CL.
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng Spring Data Cassandra"] --> B["Cassandra driver"]
+    A["Spring Data Cassandra Application"] --> B["Cassandra driver"]
     B --> C["Coordinator"]
     C --> R1["Replica 1"]
     C --> R2["Replica 2"]
@@ -32,26 +32,26 @@ flowchart TD
     R1 --> W1["Commit log → Memtable"]
     R2 --> W2["Commit log → Memtable"]
     R3 --> W3["Commit log → Memtable"]
-    W1 --> K["Coordinator tổng hợp ACK theo CL"]
+    W1 --> K["Coordinator aggregates ACKs per CL"]
     W2 --> K
     W3 --> K
     K --> B
-    W1 -. "flush về sau" .-> S1["SSTable trên đĩa"]
-    W2 -. "flush về sau" .-> S2["SSTable trên đĩa"]
-    W3 -. "flush về sau" .-> S3["SSTable trên đĩa"]
+    W1 -. "later flush" .-> S1["SSTable on disk"]
+    W2 -. "later flush" .-> S2["SSTable on disk"]
+    W3 -. "later flush" .-> S3["SSTable on disk"]
 ```
 
-Ví dụ một keyspace có **replication factor = 3** trong một datacenter:
+Consider a keyspace with **replication factor = 3** in one datacenter:
 
-- Với `LOCAL_ONE`, coordinator có thể trả thành công sau phản hồi phù hợp từ **một replica trong datacenter cục bộ**.
-- Với `LOCAL_QUORUM`, cần đa số replica trong datacenter đó, tức **hai trên ba** trong ví dụ này.
-- Với `ALL`, phải nhận đủ phản hồi của các replica được yêu cầu; mức sẵn sàng ghi sẽ thấp hơn khi có replica không phản hồi.
+- With `LOCAL_ONE`, the coordinator can return success after a valid response from **one replica in the local datacenter**.
+- With `LOCAL_QUORUM`, a majority of replicas in that datacenter is required, meaning **two out of three** in this example.
+- With `ALL`, responses from all required replicas must arrive; write availability drops whenever any replica stops responding.
 
-CL quyết định **số phản hồi cần để xác nhận yêu cầu**, không trực tiếp quyết định thời điểm memtable được flush thành SSTable. Các cơ chế như hinted handoff và repair xử lý những khía cạnh riêng của việc đồng bộ replica; không nên coi một lần ghi thành công ở CL thấp là bằng chứng mọi replica đã có cùng trạng thái.
+CL governs **how many responses are required to acknowledge a request**, not directly when a memtable flushes to an SSTable. Mechanisms like hinted handoff and repair address separate aspects of replica synchronization; a successful write at a low CL must not be taken as proof that every replica already shares identical state.
 
-## 3. Đường ghi cục bộ, từng giai đoạn
+## 3. The Local Write Path, Stage by Stage
 
-Giả sử ứng dụng ghi sự kiện đơn hàng vào bảng được thiết kế để truy vấn theo khách hàng và ngày:
+Suppose the application writes order events to a table designed to be queried by customer/tenant and day:
 
 ```sql
 CREATE TABLE events_by_tenant_day (
@@ -64,9 +64,9 @@ CREATE TABLE events_by_tenant_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id DESC);
 ```
 
-Ở đây, `(tenant_id, bucket_day)` là **partition key tổng hợp**; `occurred_at` và `event_id` là **clustering columns**. Các hàng cùng tenant và ngày nằm trong một logical partition, được sắp thứ tự theo clustering key. Thiết kế này phục vụ truy vấn gần nhất theo tenant/ngày nhưng vẫn cần kiểm soát lượng dữ liệu trong mỗi partition.
+Here, `(tenant_id, bucket_day)` is the **composite partition key**; `occurred_at` and `event_id` are **clustering columns**. Rows for the same tenant and day reside in one logical partition, ordered by the clustering key. This design serves latest-by-tenant/day queries, though data volume inside each partition still needs monitoring.
 
-Một thao tác ghi CQL tương ứng:
+A corresponding CQL write operation:
 
 ```sql
 INSERT INTO events_by_tenant_day
@@ -74,71 +74,71 @@ INSERT INTO events_by_tenant_day
 VALUES (?, ?, ?, ?, ?);
 ```
 
-Trên từng replica tiếp nhận mutation, luồng xử lý khái quát như sau:
+On each replica receiving the mutation, the general flow is:
 
-1. **Nhận mutation:** replica xác định bảng và partition cần ghi. Dữ liệu được biểu diễn kèm các thông tin như timestamp và TTL nếu có.
-2. **Ghi commit log:** mutation được bổ sung vào nhật ký tuần tự. Đây là cơ sở để replay nếu node khởi động lại trước khi mutation được flush.
-3. **Cập nhật memtable:** thay đổi đi vào cấu trúc dữ liệu trong bộ nhớ, có thể cùng tồn tại với các phiên bản cũ đã lưu trong SSTable.
-4. **Trả ACK cho coordinator:** sau khi thao tác ghi cục bộ đáp ứng điều kiện của cơ chế ghi, replica phản hồi; coordinator chờ đủ ACK theo CL.
-5. **Flush bất đồng bộ:** về sau, memtable được ghi thành SSTable khi đạt điều kiện flush. Việc này không cần diễn ra cho từng lệnh `INSERT`.
-6. **Compaction nền:** Cassandra có thể hợp nhất nhiều SSTable, loại bớt phiên bản đã lỗi thời và xử lý tombstone khi đủ điều kiện an toàn.
+1. **Receive mutation:** the replica identifies the target table and partition. Data is represented with metadata such as timestamp and optional TTL.
+2. **Append commit log:** the mutation is appended to the sequential log. This enables replay if the node restarts before the mutation is flushed.
+3. **Update memtable:** the change enters the in-memory structure, coexisting with older versions already stored in SSTables.
+4. **Return ACK to coordinator:** once the local write satisfies the write mechanism's condition, the replica responds; the coordinator waits for enough ACKs per CL.
+5. **Asynchronous flush:** later, the memtable is written to an SSTable once a flush trigger is reached. This does not happen per `INSERT`.
+6. **Background compaction:** Cassandra can merge multiple SSTables, discard obsolete versions, and purge tombstones once safe conditions are met.
 
 ```mermaid
 flowchart LR
-    M["Mutation từ coordinator"] --> L["Append vào commit log"]
-    L --> T["Cập nhật memtable"]
+    M["Mutation from coordinator"] --> L["Append to commit log"]
+    L --> T["Update memtable"]
     T --> A["ACK"]
-    T -. "đến ngưỡng flush" .-> F["Flush memtable"]
-    F --> S["SSTable mới"]
-    S -. "tác vụ nền" .-> C["Compaction"]
-    C --> N["SSTable thay thế"]
+    T -. "flush threshold reached" .-> F["Flush memtable"]
+    F --> S["New SSTable"]
+    S -. "background task" .-> C["Compaction"]
+    C --> N["Replacement SSTable"]
 ```
 
-Sơ đồ thể hiện trình tự logic, không phải cam kết rằng mọi phiên bản Cassandra đều dùng chung lịch thực thi hay cấu hình đồng bộ đĩa. Cơ chế **sync commit log** ảnh hưởng trực tiếp đến bảo đảm chịu lỗi khi mất điện hoặc hỏng hệ điều hành.
+This diagram shows the logical sequence, not a guarantee that every Cassandra version shares the same execution schedule or disk-sync configuration. The **commit log sync** mechanism directly affects crash durability guarantees during power loss or OS failures.
 
-## 4. Commit log: vì sao đã ACK mà vẫn cần nhật ký?
+## 4. Commit Log: Why Keep a Log Even After ACKing?
 
-Commit log hoạt động theo nguyên tắc gần với *write-ahead logging*: giữ bản ghi thay đổi để khi mất memtable trong RAM, node vẫn có thể dựng lại các mutation chưa được flush. Ghi nối tiếp thường phù hợp với đĩa hơn so với sửa ngẫu nhiên nhiều vị trí của tập dữ liệu lớn.
+The commit log follows a principle close to *write-ahead logging*: keeping a record of changes so that if the in-RAM memtable is lost, the node can reconstruct un-flushed mutations. Sequential writes are typically far friendlier to disks than randomly modifying many spots across a large dataset.
 
-Ví dụ tại một thời điểm:
+Example timeline:
 
-| Thời điểm | Trạng thái mutation mới |
+| Time | State of New Mutation |
 |---|---|
-| T1 | Mutation đã được ghi vào commit log và memtable |
-| T2 | Replica đã ACK, nhưng chưa có SSTable chứa mutation |
-| T3 | Node bị dừng đột ngột, memtable trong RAM mất |
-| T4 | Node khởi động lại, replay phần commit log cần thiết |
-| T5 | Mutation được khôi phục vào trạng thái ghi trong bộ nhớ và tiếp tục có thể được flush |
+| T1 | Mutation has been written to the commit log and memtable |
+| T2 | Replica has ACKed, though no SSTable contains the mutation yet |
+| T3 | Node stops abruptly; in-RAM memtable is lost |
+| T4 | Node restarts and replays the required commit log entries |
+| T5 | Mutation is restored into writable memory state and remains eligible to be flushed |
 
-Khả năng replay có tác dụng khi **bản ghi commit log tương ứng còn tồn tại và đã được lưu bền vững**. Không nên diễn giải ACK là lời hứa *mọi mutation đều đã được fsync xuống đĩa ngay lập tức*. Cassandra có các chế độ đồng bộ commit log, thường gặp là:
+Replay works only if **the corresponding commit log entry exists and was durably persisted**. Do not interpret an ACK as a promise that *every mutation was immediately fsynced to disk*. Cassandra offers commit log sync modes, commonly:
 
-- **`periodic`:** đồng bộ commit log theo chu kỳ; tối ưu cân bằng thông lượng/độ trễ nhưng có cửa sổ rủi ro mất những mutation gần nhất nếu sự cố làm mất dữ liệu chưa được đồng bộ xuống thiết bị lưu trữ.
-- **`batch`:** đồng bộ theo nhóm mutation trước khi xác nhận theo cơ chế của chế độ này; thường phải đánh đổi thêm độ trễ ghi để có ranh giới bền vững chặt hơn.
+- **`periodic`:** syncs the commit log at a configured interval; optimizes throughput/latency balance, but leaves a risk window of losing the newest mutations if a failure loses un-synced data before it hits storage.
+- **`batch`:** syncs groups of mutations before acknowledging under this mode's rules; typically trades higher write latency for tighter durability boundaries.
 
-Các tham số và hành vi chi tiết phụ thuộc phiên bản, cấu hình `cassandra.yaml`, hệ thống tệp và phần cứng. **Replication và consistency level không thay thế việc hiểu cấu hình durability trên từng replica.**
+Exact parameters and behavior depend on version, `cassandra.yaml` configuration, filesystem, and hardware. **Replication and consistency level do not substitute for understanding per-replica durability settings.**
 
-Commit log được chia thành các **segment**. Một segment có thể chứa mutation của nhiều bảng/memtable. Cassandra chỉ có thể thu hồi segment khi phần dữ liệu cần giữ trong segment đó đã được flush hoặc không còn cần cho recovery; vì thế segment cũ vẫn có thể chiếm chỗ dù một số bảng đã flush xong.
+The commit log is divided into **segments**. One segment can contain mutations for multiple tables/memtables. Cassandra can only reclaim a segment once all required data in that segment has been flushed or is no longer needed for recovery; thus old segments can still occupy space even if some tables have finished flushing.
 
-Nếu commit log tăng liên tục, cần xem cả tiến độ flush, dung lượng đĩa và hoạt động của memtable, thay vì mặc định mọi segment lớn đều là lỗi.
+If the commit log keeps growing, inspect flush progress, disk throughput, and memtable activity rather than assuming every large segment is an error.
 
-## 5. Memtable và flush: chuyển từ RAM sang SSTable
+## 5. Memtable and Flush: Moving from RAM to SSTable
 
-Memtable tiếp nhận các mutation gần đây. Khi một memtable cần được flush, Cassandra tạo vùng nhận ghi mới và ghi nội dung của memtable cũ thành SSTable trên đĩa. Các điều kiện dẫn đến flush bao gồm áp lực bộ nhớ, giới hạn liên quan commit log và flush thủ công khi vận hành.
+The memtable absorbs recent mutations. When a memtable needs flushing, Cassandra allocates a new active write structure and writes the old memtable's contents to an SSTable on disk. Flush triggers include memory pressure, commit log limits, and manual operational flushes.
 
-Điểm cần nắm:
+Key points to grasp:
 
-- **Flush không phải commit của giao dịch.** Cassandra có thể xác nhận lệnh ghi trước khi flush; commit log giữ khả năng replay trong khoảng thời gian đó.
-- **Flush tạo SSTable mới.** SSTable cũ không bị ghi đè tại chỗ, vì thế nhiều thế hệ SSTable có thể cùng chứa dữ liệu của một partition.
-- **Cassandra sắp dữ liệu theo khóa trong SSTable.** Các cấu trúc phụ trợ như index, summary và Bloom filter hỗ trợ tìm vị trí hoặc bỏ qua những SSTable không phù hợp trong đường đọc.
-- **Flush là công việc I/O nền.** Nếu tốc độ flush không theo kịp tốc độ ghi, áp lực memtable/commit log và độ trễ có thể tăng.
+- **Flush is not a transaction commit.** Cassandra can acknowledge a write before flushing; the commit log preserves replayability during that interval.
+- **Flushing creates a new SSTable.** Old SSTables are never overwritten in place, so multiple generations of SSTables can simultaneously hold data for one partition.
+- **Cassandra sorts data by key inside SSTables.** Auxiliary structures such as indexes, summaries, and Bloom filters help locate positions or skip irrelevant SSTables on the read path.
+- **Flush is background I/O work.** If flush speed cannot keep up with write rate, memtable/commit log pressure and latency can rise.
 
-Về hiệu năng, kiến trúc này tránh việc phải cập nhật một tệp dữ liệu lớn cho mỗi thay đổi. Đổi lại, hệ thống chấp nhận **write amplification** do flush và compaction, cùng **read amplification** khi một truy vấn phải xem xét nhiều SSTable.
+Performance-wise, this architecture avoids updating a massive data file on every mutation. In return, the system accepts **write amplification** from flushes and compaction, along with **read amplification** when a query must inspect multiple SSTables.
 
-## 6. SSTable và compaction: vì sao UPDATE không sửa trực tiếp dữ liệu cũ?
+## 6. SSTable and Compaction: Why Doesn't UPDATE Modify Old Data Directly?
 
-SSTable là bất biến. Khi cập nhật cùng primary key, Cassandra ghi **phiên bản mutation mới** vào commit log/memtable và sau đó vào SSTable mới. Khi đọc, hệ thống hòa giải các phiên bản theo metadata như timestamp và tombstone để xác định kết quả hợp lệ.
+SSTables are immutable. When updating the same primary key, Cassandra writes a **new mutation version** to the commit log/memtable and later into a new SSTable. On reads, the system reconciles versions using metadata such as timestamps and tombstones to determine the valid result.
 
-Ví dụ:
+Example:
 
 ```sql
 UPDATE events_by_tenant_day
@@ -149,21 +149,21 @@ WHERE tenant_id = ?
   AND event_id = ?;
 ```
 
-Lệnh `UPDATE` không nhất thiết tìm rồi sửa byte trong SSTable cũ. Tính chất này cũng lý giải vì sao `INSERT`/ `UPDATE` trong Cassandra thường mang ngữ nghĩa **upsert** đối với cùng khóa, khác với kỳ vọng ràng buộc khóa duy nhất và cập nhật tại chỗ trong nhiều hệ CSDL quan hệ.
+An `UPDATE` does not search and overwrite bytes inside an old SSTable. This property also explains why `INSERT`/`UPDATE` in Cassandra generally carry **upsert** semantics for the same key, unlike unique-key constraints and in-place updates expected in many relational databases.
 
-**Compaction** đọc một tập SSTable và tạo SSTable thay thế để giảm số tệp cần tra cứu, hợp nhất phiên bản dữ liệu, đồng thời có thể thu hồi dữ liệu đã lỗi thời. Những chiến lược thường gặp:
+**Compaction** reads a set of SSTables and produces replacement SSTables to reduce the number of files scanned on lookups, merge data versions, and reclaim obsolete data. Common strategies include:
 
-| Chiến lược | Cách tổ chức khái quát | Khi cân nhắc |
+| Strategy | High-Level Organization | When to Consider |
 |---|---|---|
-| **STCS** (*Size-Tiered Compaction Strategy*) | Ghép nhóm SSTable có kích thước tương tự | Workload ghi nhiều, chấp nhận khả năng read amplification cao hơn |
-| **LCS** (*Leveled Compaction Strategy*) | Phân cấp SSTable nhằm kiểm soát overlap | Workload cần đọc có độ trễ ổn định hơn; đánh đổi I/O compaction |
-| **TWCS** (*Time-Window Compaction Strategy*) | Gom dữ liệu theo các cửa sổ thời gian | Time-series có TTL và luồng ghi tương đối đúng thứ tự thời gian |
+| **STCS** (*Size-Tiered Compaction Strategy*) | Groups SSTables of similar sizes | Write-heavy workloads willing to accept higher read amplification |
+| **LCS** (*Leveled Compaction Strategy*) | Organizes SSTables into levels to bound overlap | Read-heavy workloads needing steadier read latency; trades higher compaction I/O |
+| **TWCS** (*Time-Window Compaction Strategy*) | Groups data into time windows | Time-series workloads with TTL and largely chronological writes |
 
-Không có chiến lược tối ưu cho mọi bảng. Đặc biệt, dùng **TWCS** cần xét việc cập nhật dữ liệu cũ, dữ liệu đến muộn và thời gian TTL; những yếu tố này có thể làm các cửa sổ khó được thu hồi như mong đợi.
+No single strategy fits every table. In particular, using **TWCS** requires evaluating updates to older data, out-of-order late writes, and TTL values; these factors can prevent time windows from being reclaimed as expected.
 
-### Tombstone và TTL
+### Tombstones and TTL
 
-Xóa dữ liệu trong Cassandra thường tạo **tombstone** để các replica biết dữ liệu đã bị xóa, thay vì lập tức xóa sạch mọi bản sao trên đĩa. Dữ liệu hết TTL cũng có thể tạo ra thông tin xóa mà đường đọc và compaction phải xử lý.
+Deleting data in Cassandra usually writes a **tombstone** so replicas know the data was deleted, rather than immediately wiping every copy on disk. Data whose TTL expires can also leave deletion markers that the read path and compaction must process.
 
 ```sql
 DELETE FROM events_by_tenant_day
@@ -173,29 +173,29 @@ WHERE tenant_id = ?
   AND event_id = ?;
 ```
 
-Compaction chỉ loại tombstone khi thỏa điều kiện an toàn; cấu hình thời gian như `gc_grace_seconds`, tình trạng sửa chữa dữ liệu giữa replica và khả năng còn bản sao cũ đều quan trọng. Xóa tombstone quá sớm khi replica chưa hội tụ có thể khiến dữ liệu đã xóa xuất hiện lại (*zombie data*). Vì vậy, **DELETE/TTL không tương đương giải phóng dung lượng đĩa ngay tức thì**.
+Compaction only drops tombstones once safe conditions are satisfied; timing settings such as `gc_grace_seconds`, replica repair health, and potential stale copies all matter. Purging tombstones too early before replicas converge can cause deleted data to reappear (*zombie data*). Therefore, **DELETE/TTL does not equate to immediate disk space reclamation**.
 
-## 7. Khi node gặp sự cố: điều gì được bảo toàn?
+## 7. When a Node Fails: What Is Preserved?
 
-Xét các trường hợp để hiểu ranh giới của hệ thống:
+Examine these cases to understand system boundaries:
 
-| Tình huống | Kỳ vọng đúng |
+| Scenario | Accurate Expectation |
 |---|---|
-| Node dừng trước khi ACK; ứng dụng nhận timeout | Không thể suy ra mutation chắc chắn thất bại; có thể đã được một số replica áp dụng. Khi retry, cần xét khả năng ghi trùng hoặc cập nhật cùng khóa |
-| Replica ACK, mutation còn ở memtable và có commit log đã đồng bộ bền vững | Sau restart, node có thể replay mutation từ commit log nếu chưa flush |
-| Replica ACK nhưng mutation chỉ ở phần commit log chưa được đồng bộ bền vững theo chế độ `periodic` | Nếu sự cố gây mất dữ liệu chưa fsync, vẫn tồn tại rủi ro mất mutation ở replica đó |
-| Memtable đã flush thành SSTable và các bước lưu tệp hoàn tất | Dữ liệu có bản lưu trong SSTable, không còn cần giữ mãi bản ghi commit log cho mutation ấy |
-| Một replica tạm thời không có mutation | Những cơ chế đồng bộ replica và repair mới quyết định khả năng hội tụ; ACK theo `LOCAL_QUORUM` không chứng minh cả ba replica đều đã ghi |
+| Node stops before ACKing; application gets a timeout | Cannot conclude the mutation definitely failed; some replicas may have applied it. On retry, account for duplicate writes or re-updates to the same key |
+| Replica ACKed, mutation still in memtable with durably synced commit log | After restart, the node can replay the mutation from the commit log if not yet flushed |
+| Replica ACKed, but mutation was only in an un-synced portion of commit log under `periodic` mode | If a failure loses un-fsynced data, risk of losing the mutation on that replica remains |
+| Memtable flushed to SSTable and file persistence completed | Data is stored in SSTable; commit log entries for that mutation no longer need to be kept indefinitely |
+| One replica temporarily lacks the mutation | Replica sync mechanisms and repair govern convergence; a `LOCAL_QUORUM` ACK does not prove all three replicas wrote it |
 
-Nếu dùng RF=3 và cùng datacenter, một **ghi `LOCAL_QUORUM`** kết hợp **đọc `LOCAL_QUORUM`** có giao nhau giữa tập replica phản hồi trong điều kiện thông thường. Điều này giúp tăng khả năng đọc được ghi mới nhất, nhưng không nên đồng nhất với giao dịch đa hàng ACID, không bỏ qua xung đột timestamp, mất kết nối, repair hoặc cách ứng dụng quản lý concurrency.
+With RF=3 in the same datacenter, a **`LOCAL_QUORUM` write** paired with a **`LOCAL_QUORUM` read** overlaps in responding replica sets under normal conditions. This improves the likelihood of reading the latest write, but must not be equated with multi-row ACID transactions, nor does it bypass timestamp conflicts, network partitions, repairs, or application-level concurrency handling.
 
-Ngoài ra, một thao tác CQL có thể tạo mutation trên nhiều cell; **atomicity ở phạm vi được Cassandra hỗ trợ** cần phân biệt với transaction liên bảng hay nhiều partition. Nếu quy trình nghiệp vụ cần điều kiện “chỉ ghi nếu chưa tồn tại”, hãy đánh giá **lightweight transaction** như `IF NOT EXISTS` với chi phí đồng thuận riêng, thay vì cho rằng upsert kiểm tra điều kiện hộ ứng dụng.
+Additionally, a single CQL statement can mutate multiple cells; **atomicity within Cassandra's supported scope** must be distinguished from cross-table or multi-partition transactions. If business logic requires a condition like "write only if it does not exist," evaluate **lightweight transactions** such as `IF NOT EXISTS` with their consensus cost, rather than assuming an upsert validates conditions for the application.
 
-## 8. Ảnh hưởng của thiết kế bảng tới đường ghi
+## 8. Impact of Table Design on the Write Path
 
-Với Cassandra, bước thiết kế bắt đầu từ **truy vấn cần phục vụ**, sau đó mới chọn partition key và clustering columns. Đường ghi phía trên hoạt động hiệu quả nhất khi dữ liệu phân bổ hợp lý và số lượng SSTable/tombstone không tăng mất kiểm soát.
+With Cassandra, design starts from **the queries to serve**, and only then selects partition key and clustering columns. The write path above works best when data is well distributed and SSTable/tombstone counts do not grow unchecked.
 
-Ví dụ truy vấn phù hợp với bảng sự kiện:
+Example query suited to the events table:
 
 ```sql
 SELECT occurred_at, event_id, payload
@@ -205,22 +205,22 @@ WHERE tenant_id = ?
 LIMIT 20;
 ```
 
-Truy vấn có đầy đủ partition key, lấy 20 sự kiện đầu theo thứ tự clustering đã định. Với danh sách dài, dùng **paging state** theo cơ chế phân trang của driver/Cassandra; tránh tư duy `OFFSET` tăng dần của SQL quan hệ. Muốn xem nhiều ngày, ứng dụng cần chủ động truy vấn nhiều bucket và hợp nhất kết quả khi cần.
+The query provides the full partition key and fetches the first 20 events in the defined clustering order. For long lists, use **paging state** via driver/Cassandra pagination; avoid relational SQL's incrementing `OFFSET` mindset. To view multiple days, the application should explicitly query multiple buckets and merge results as needed.
 
-Các quyết định có ảnh hưởng trực tiếp:
+Decisions with direct impact:
 
-1. **Phân bổ partition key:** khóa có phân phối kém tạo *hot partition/hot node*, làm một nhóm replica nhận tải ghi quá lớn.
-2. **Kích thước partition:** nếu một tenant ghi cực nhiều sự kiện mỗi ngày, bucket theo ngày có thể vẫn quá lớn; cân nhắc bucket nhỏ hơn hoặc thêm thành phần shard, nhưng phải chấp nhận logic đọc phức tạp hơn.
-3. **Clustering key:** xác định thứ tự dữ liệu *bên trong partition*, hữu ích cho truy vấn mới nhất; clustering key không thay vai trò phân phối tải của partition key.
-4. **TTL và xóa hàng loạt:** có thể sinh nhiều tombstone, kéo dài đọc và gây thêm công việc compaction.
-5. **Batch CQL:** `BEGIN BATCH ... APPLY BATCH` không phải công cụ tăng tốc mặc định cho các ghi độc lập qua nhiều partition. Logged batch có chi phí điều phối/batchlog; cân nhắc theo yêu cầu nguyên tử và mô hình dữ liệu.
-6. **Truy vấn ngoài khóa:** `ALLOW FILTERING` không sửa được một mô hình bảng sai truy vấn; thường nên thiết kế bảng truy vấn riêng cho access pattern quan trọng.
+1. **Partition key distribution:** poorly distributed keys create *hot partitions/hot nodes*, overloading one replica group with write traffic.
+2. **Partition size:** if a single tenant writes massive event volumes per day, daily bucketing may still be too large; consider smaller buckets or adding a shard component, accepting more complex read logic.
+3. **Clustering key:** determines ordering *within a partition*, useful for latest-N queries; clustering keys do not take over the partition key's load-distribution role.
+4. **TTL and bulk deletes:** can generate heavy tombstones, slowing reads and adding compaction work.
+5. **CQL Batch:** `BEGIN BATCH ... APPLY BATCH` is not a default speedup tool for independent writes across many partitions. Logged batches incur coordinator/batchlog overhead; weigh them against atomicity needs and data model.
+6. **Off-key queries:** `ALLOW FILTERING` cannot fix a table modeled for the wrong queries; typically you should design dedicated query tables for major access patterns.
 
-## 9. Liên hệ Spring Data Cassandra: từ entity tới mutation
+## 9. Connecting Spring Data Cassandra: From Entity to Mutation
 
-Spring Data Cassandra giúp ánh xạ object và thực hiện CQL, nhưng **không thay đổi đường ghi nội bộ** của Cassandra.
+Spring Data Cassandra handles object mapping and CQL execution, but **does not change Cassandra's internal write path**.
 
-Ánh xạ sơ lược bảng ví dụ:
+Outline mapping for the example table:
 
 ```java
 import java.io.Serializable;
@@ -255,7 +255,7 @@ public class EventKey implements Serializable {
         type = PrimaryKeyType.CLUSTERED, ordering = Ordering.DESCENDING)
     private UUID eventId;
 
-    // Bổ sung constructor, getter/setter, equals/hashCode phù hợp.
+    // Add appropriate constructor, getters/setters, and equals/hashCode.
 }
 
 @Table("events_by_tenant_day")
@@ -266,7 +266,7 @@ public class TenantEvent {
     @Column("payload")
     private String payload;
 
-    // Bổ sung constructor và getter/setter.
+    // Add constructor and getters/setters.
 }
 
 public interface TenantEventRepository
@@ -274,64 +274,64 @@ public interface TenantEventRepository
 }
 ```
 
-Đây là minh họa các annotation mapping; trong dự án thực tế mỗi lớp/interface public thường nằm trong tệp Java riêng, và `EventKey` cần triển khai đầy đủ các thành phần khóa. Khi gọi:
+This illustrates the mapping annotations; in a real project, each public class/interface usually resides in its own Java file, and `EventKey` must implement all key components fully. When calling:
 
 ```java
 repository.save(event);
 
-// Hoặc ở tầng thao tác trực tiếp hơn:
+// Or at a more direct operation layer:
 cassandraTemplate.insert(event);
 ```
 
-Cả hai cách đều tạo thao tác ghi tới Cassandra theo ngữ nghĩa CQL tương ứng. Không có bước `flush()` giống kỳ vọng từ JPA để “chốt” mutation vào SSTable: Cassandra tự quản lý memtable flush và compaction.
+Both approaches issue a write to Cassandra with the corresponding CQL semantics. There is no `flush()` step like in JPA to "finalize" mutations into SSTables: Cassandra manages memtable flushes and compaction autonomously.
 
-Khi triển khai, cần chú ý:
+When implementing, pay attention to:
 
-- **Consistency level:** cấu hình ở tầng driver/session hoặc theo từng statement khi cần; `save()` tự nó không có nghĩa luôn ghi lên toàn bộ replica.
-- **Timeout và retry:** nếu client timeout, chưa chắc coordinator/replica chưa thực thi. Với nghiệp vụ tạo sự kiện, dùng khóa ổn định qua các lần retry giúp tránh sinh nhiều hàng do tạo UUID mới mỗi lần.
-- **Timestamp và ghi đè:** ghi nhiều lần cùng primary key chịu cơ chế hòa giải timestamp của Cassandra. Không nên kỳ vọng cơ chế khóa hàng kiểu quan hệ.
-- **Paging:** ưu tiên truy vấn đúng partition key; dùng cursor/paging state khi duyệt dữ liệu lớn.
-- **CassandraTemplate/CQL tùy chỉnh:** hữu ích cho thao tác cần tùy chỉnh statement, TTL hoặc truy vấn phức tạp, nhưng vẫn phải tôn trọng partition key, CL và chi phí I/O.
+- **Consistency level:** configure at the driver/session level or per statement when needed; `save()` by itself does not imply writing to every replica.
+- **Timeouts and retries:** if the client times out, the coordinator/replicas may still have executed the write. For event creation flows, reusing a deterministic key across retries prevents creating duplicate rows from regenerating a new UUID each attempt.
+- **Timestamps and overwrites:** multiple writes to the same primary key follow Cassandra's timestamp reconciliation. Do not expect relational row locking.
+- **Paging:** prioritize queries supplying the proper partition key; use cursors/paging state when scanning large results.
+- **Custom CassandraTemplate/CQL:** helpful for operations needing custom statements, TTLs, or complex queries, while still respecting partition keys, CL, and I/O cost.
 
-**Lưu ý về ví dụ:** cấu hình keyspace/replication, dependency Spring Data Cassandra, kết nối driver và code khởi tạo entity được lược bỏ để tập trung vào kiến trúc ghi. Khi chạy thực tế, cần tạo keyspace và đảm bảo schema/kiểu dữ liệu khớp mapping.
+**Note on the example:** keyspace/replication setup, Spring Data Cassandra dependencies, driver connection config, and entity initialization code are omitted to focus on the write architecture. When running in practice, create the keyspace and ensure schema/data types match the mapping.
 
-## 10. Theo dõi và xử lý vấn đề hiệu năng
+## 10. Monitoring and Troubleshooting Performance Issues
 
-Khi ứng dụng bắt đầu có độ trễ ghi tăng, nên nhìn cả **ứng dụng, coordinator, replica và tác vụ nền**. Một vài tín hiệu hữu ích:
+When application write latency starts climbing, examine **the application, coordinator, replicas, and background tasks** together. Useful signals include:
 
-| Triệu chứng | Kiểm tra trước | Hướng xử lý |
+| Symptom | Check First | Mitigation Direction |
 |---|---|---|
-| P95/P99 write latency tăng, một số node bận bất thường | Phân phối token/partition, hot key, CPU, queue và network | Điều chỉnh partition/bucketing, cân bằng tải; không chỉ tăng timeout |
-| Commit log dùng đĩa tăng hoặc gần giới hạn | Flush backlog, disk I/O, memtable, commit log segment còn được tham chiếu | Xác định vì sao flush chậm; cân nhắc tài nguyên I/O và cấu hình |
-| Nhiều SSTable, đọc chậm dần | Số SSTable trên một truy vấn, compaction pending, chiến lược compaction | Điều chỉnh chiến lược theo access pattern; theo dõi chi phí compaction |
-| Đọc trả ít hàng nhưng tốn tài nguyên | Tombstone scan, TTL/delete, partition quá rộng | Giảm thiết kế tạo tombstone không cần thiết, chọn bucket và TTL thích hợp |
-| Retry tăng sau timeout | CL, số replica hoạt động, network, saturation, idempotency | Phân loại lỗi và chính sách retry; giữ khóa ổn định, tránh retry ồ ạt |
+| P95/P99 write latency spikes, a few nodes unusually busy | Token/partition distribution, hot keys, CPU, queues, and network | Adjust partitioning/bucketing, balance load; do not merely raise timeouts |
+| Commit log disk usage rising or nearing limit | Flush backlog, disk I/O, memtables, commit log segments still referenced | Identify why flushes are lagging; evaluate I/O capacity and configuration |
+| Many SSTables, reads slowing down over time | SSTables per query, pending compactions, compaction strategy | Tune strategy to access pattern; monitor compaction overhead |
+| Reads return few rows yet consume heavy resources | Tombstone scans, TTL/deletes, overly wide partitions | Reduce designs creating unnecessary tombstones; pick suitable buckets and TTLs |
+| Retries rising after timeouts | CL, active replica counts, network, saturation, idempotency | Classify errors and retry policies; keep keys deterministic and avoid retry storms |
 
-Các metric cụ thể có thể xem qua JMX/metrics, tracing, log Cassandra và telemetry của driver tùy môi trường. Đừng đánh giá đường ghi chỉ bằng thời gian `repository.save()`: **flush và compaction có thể xảy ra sau khi request đã trả về**, và có thể ảnh hưởng các request khác do cùng sử dụng CPU/đĩa.
+Specific metrics can be inspected via JMX/metrics, tracing, Cassandra logs, and driver telemetry depending on your environment. Never judge write cost solely by `repository.save()` duration: **flush and compaction can occur after the request returns**, impacting other requests through shared CPU and disk I/O.
 
-Không nên tự động chạy `nodetool flush` sau mỗi lệnh ghi. Flush thủ công là tác vụ quản trị có mục đích cụ thể; gọi liên tục có thể tạo nhiều SSTable nhỏ và tăng gánh nặng compaction.
+Do not automatically run `nodetool flush` after every write command. Manual flushing is an administrative tool for specific situations; calling it repeatedly can produce many tiny SSTables and increase compaction load.
 
-## 11. Đối chiếu những ngộ nhận thường gặp
+## 11. Addressing Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| “`save()` trả về tức là dữ liệu đã nằm trong SSTable.” | Replica thường ACK sau đường ghi commit log/memtable; SSTable xuất hiện ở flush sau đó. |
-| “Consistency level `ALL` thay thế kiểm soát durability.” | CL liên quan phản hồi giữa các replica; sync commit log và lưu trữ cục bộ vẫn có ý nghĩa riêng. |
-| “`UPDATE` sửa trực tiếp tệp dữ liệu cũ.” | SSTable bất biến; mutation mới được ghi rồi hòa giải khi đọc/compaction. |
-| “Xóa xong thì đĩa trống ngay.” | Tombstone và chính sách compaction/repair chi phối thời điểm thu hồi dữ liệu. |
-| “Cassandra ghi nhanh nên bất cứ partition key nào cũng được.” | Partition key phân phối tải; hot partition có thể phá hỏng mục tiêu hiệu năng. |
-| “Batch càng nhiều partition càng nhanh.” | Logged batch nhiều partition có thể tạo thêm chi phí; cần lý do nghiệp vụ rõ ràng. |
+| "`save()` returning means data is already in an SSTable." | Replicas typically ACK after the commit log/memtable write path; SSTables appear during later flushes. |
+| "Consistency level `ALL` replaces durability controls." | CL governs cross-replica acknowledgements; commit log sync and local storage still carry their own guarantees. |
+| "`UPDATE` directly edits old data files." | SSTables are immutable; new mutations are appended and reconciled during reads/compaction. |
+| "Deleting data frees disk space immediately." | Tombstones and compaction/repair policies govern when deleted data is actually reclaimed. |
+| "Cassandra writes fast, so any partition key works." | The partition key distributes load; hot partitions can break performance targets. |
+| "Batching across many partitions is faster." | Logged multi-partition batches add coordination overhead; require a clear business justification. |
 
-## 12. Quy trình tự kiểm khi thiết kế một luồng ghi
+## 12. Self-Review Checklist When Designing a Write Flow
 
-Trước khi đưa một repository hoặc CassandraTemplate write path lên production, tự rà soát:
+Before shipping a repository or `CassandraTemplate` write path to production, review:
 
-1. **Truy vấn chính là gì?** Bảng có partition key/clustering columns phù hợp chưa?
-2. **Tải ghi phân bổ ra sao?** Có tenant, thiết bị hoặc mốc thời gian nào gây hot partition không?
-3. **Mức nhất quán mong muốn?** RF, datacenter topology, CL ghi/đọc và trường hợp node lỗi được xác định chưa?
-4. **Yêu cầu chịu mất điện?** Cấu hình đồng bộ commit log và đặc tính storage có đáp ứng rủi ro được chấp nhận không?
-5. **Xử lý timeout/retry?** Mutation có idempotent về khóa và hiệu ứng nghiệp vụ không? Có cần điều kiện `IF` hay cơ chế chống trùng ở tầng ứng dụng không?
-6. **Dữ liệu sống bao lâu?** TTL, tombstone, partition size và chiến lược compaction đã phù hợp chưa?
-7. **Quan sát được vận hành?** Đã theo dõi latency, memtable flush, commit log, SSTable, compaction và tombstone chưa?
+1. **What is the primary query?** Does the table have matching partition key and clustering columns?
+2. **How is write load distributed?** Could any tenant, device, or time window create a hot partition?
+3. **What is the desired consistency level?** Are RF, datacenter topology, write/read CL, and node failure scenarios defined?
+4. **What are power-loss durability requirements?** Do commit log sync settings and storage characteristics match acceptable risk?
+5. **How are timeouts and retries handled?** Are mutations idempotent in key and business effect? Are `IF` conditions or application-level deduplication needed?
+6. **How long does data live?** Are TTLs, tombstones, partition sizes, and compaction strategy aligned?
+7. **Is operations observability in place?** Are latency, memtable flushes, commit log, SSTables, compaction, and tombstones monitored?
 
-Cần nhớ một chuỗi cốt lõi: **driver gửi mutation → coordinator chọn replica → replica ghi commit log và memtable → ACK theo consistency level → flush tạo SSTable → compaction tổ chức lại SSTable**. Chuỗi này là nền tảng để giải thích cả khả năng chịu lỗi lẫn các giới hạn hiệu năng của Spring Data Cassandra trên kiến trúc dữ liệu phân tán.
+Remember one core chain: **driver sends mutation → coordinator selects replicas → replicas write commit log and memtable → ACK per consistency level → flush creates SSTable → compaction reorganizes SSTables**. This chain underpins both the fault tolerance and the performance boundaries of Spring Data Cassandra on a distributed data architecture.

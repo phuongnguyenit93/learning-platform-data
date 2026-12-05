@@ -1,38 +1,38 @@
 # `spring.modulith.runtime.verification-enabled`
 
-`spring.modulith.runtime.verification-enabled` là thuộc tính Boolean điều khiển việc Spring Modulith kiểm tra application module arrangement khi ứng dụng Spring Boot khởi động. Khi thuộc tính có giá trị `true` và `spring-modulith-runtime` có mặt trên runtime classpath, Spring Boot auto-configuration đăng ký `RuntimeApplicationModuleVerifier`. Verifier kiểm tra module model; nếu phát hiện vi phạm kiến trúc, startup bị abort.
+`spring.modulith.runtime.verification-enabled` is a Boolean property that controls whether Spring Modulith verifies the application module arrangement when a Spring Boot application starts up. When the property is set to `true` and `spring-modulith-runtime` is present on the runtime classpath, Spring Boot auto-configuration registers `RuntimeApplicationModuleVerifier`. The verifier checks the module model; if an architectural violation is detected, startup is aborted.
 
-Thuộc tính này có giá trị mặc định là `false`. Vì vậy, chỉ thêm runtime artifact không tự động bật kiểm tra. Nhóm cần chủ động cấu hình property ở môi trường muốn áp dụng.
+This property defaults to `false`. Therefore, merely adding the runtime artifact does not automatically enable verification. Teams must explicitly configure the property in the environments where it should apply.
 
-## 1. Ý nghĩa chính xác của property
+## 1. Exact Meaning of the Property
 
-Property có tên đầy đủ:
+The property's full name is:
 
 ```text
 spring.modulith.runtime.verification-enabled
 ```
 
-Đây là cờ bật/tắt runtime module verification:
+This is an on/off toggle for runtime module verification:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 | --- | --- |
-| `true` | Nếu `spring-modulith-runtime` có trên runtime classpath, runtime verifier được đăng ký để kiểm tra module arrangement khi startup |
-| `false` | Runtime verifier không được đăng ký; ứng dụng vẫn có thể dùng các runtime support khác của Spring Modulith |
-| Không khai báo | Dùng mặc định `false` |
+| `true` | If `spring-modulith-runtime` is on the runtime classpath, the runtime verifier is registered to check the module arrangement at startup |
+| `false` | The runtime verifier is not registered; the application can still use other Spring Modulith runtime support |
+| Not declared | Uses the default `false` |
 
-Property chỉ điều khiển runtime verifier. Nó không bật module detection strategy, không tạo module, không sửa dependency graph và không tự chạy `ApplicationModules.verify()` trong JUnit. Nó quyết định có thực hiện bước kiểm tra module arrangement trong lần khởi động ứng dụng hay không.
+The property only controls the runtime verifier. It does not enable a module detection strategy, create modules, modify the dependency graph, or run `ApplicationModules.verify()` inside JUnit. It decides whether to perform the module arrangement verification step during application startup.
 
-## 2. Giá trị mặc định là `false`
+## 2. Default Value Is `false`
 
-Spring Modulith 2.2.0 công bố property trong bảng configuration properties với default value là `false`. Auto-configuration cũng dùng điều kiện Boolean với `matchIfMissing = false`, nghĩa là verifier chỉ được tạo khi property được đặt rõ ràng thành `true`.
+Spring Modulith 2.2.0 documents this property in the configuration properties table with a default value of `false`. Auto-configuration also uses a Boolean condition with `matchIfMissing = false`, meaning the verifier is created only when the property is explicitly set to `true`.
 
-Điều này giúp dự án lựa chọn thời điểm đưa runtime verification vào vận hành. Một codebase có thể đã dùng `ApplicationModules.verify()` trong architecture test nhưng chưa bật kiểm tra ở startup. Khi đó, CI vẫn kiểm tra kiến trúc theo test, còn ứng dụng runtime chưa có startup guard.
+This lets a project choose when to introduce runtime verification into operations. A codebase may already use `ApplicationModules.verify()` in architecture tests without enabling startup checks yet. In that setup, CI still verifies the architecture via tests, while the runtime application does not yet have a startup guard.
 
-Không nên suy ra rằng property đang bật chỉ vì dependency runtime tồn tại. Hãy kiểm tra cả hai điều kiện: artifact có trên runtime classpath và property có effective value là `true`.
+Do not infer that the property is enabled just because the runtime dependency exists. Verify both conditions: the artifact is on the runtime classpath and the property has an effective value of `true`.
 
-## 3. Điều kiện cần: runtime artifact phải có trên classpath
+## 3. Prerequisite: The Runtime Artifact Must Be on the Classpath
 
-Property không tự cài đặt runtime support. Với Gradle, có thể thêm dependency:
+The property does not install runtime support by itself. With Gradle, you can add the dependency:
 
 ```kotlin
 dependencies {
@@ -40,7 +40,7 @@ dependencies {
 }
 ```
 
-Với Maven:
+With Maven:
 
 ```xml
 <dependency>
@@ -50,13 +50,13 @@ Với Maven:
 </dependency>
 ```
 
-Nếu ứng dụng đã dùng `spring-modulith-starter-core`, starter này kéo `spring-modulith-runtime` vào runtime dependency graph. Hãy kiểm tra dependency graph trước khi khai báo trực tiếp để tránh thêm dependency không cần thiết.
+If the application already uses `spring-modulith-starter-core`, that starter pulls `spring-modulith-runtime` into the runtime dependency graph. Inspect the dependency graph before declaring it directly to avoid adding unnecessary dependencies.
 
-Phạm vi `runtime` là phù hợp khi ứng dụng chỉ cần runtime support. Nếu artifact chỉ có trong test scope, property trong production configuration không thể kích hoạt auto-configuration ở production vì lớp runtime support không có trong classpath được triển khai.
+The `runtime` scope is appropriate when the application only needs runtime support. If the artifact is only in the test scope, setting the property in production configuration cannot activate auto-configuration in production because the runtime support classes are absent from the deployed classpath.
 
-## 4. Bật property bằng YAML
+## 4. Enabling the Property with YAML
 
-Trong `application.yml`:
+In `application.yml`:
 
 ```yaml
 spring:
@@ -65,13 +65,13 @@ spring:
       verification-enabled: true
 ```
 
-Cấu trúc lồng nhau tương ứng với key đầy đủ:
+The nested structure corresponds to the full key:
 
 ```text
 spring.modulith.runtime.verification-enabled=true
 ```
 
-Nếu muốn tắt rõ ràng:
+If you want to disable it explicitly:
 
 ```yaml
 spring:
@@ -80,27 +80,27 @@ spring:
       verification-enabled: false
 ```
 
-Khi không có cấu hình, Spring Modulith dùng `false`. Việc ghi rõ `false` có thể hữu ích trong profile cần thể hiện chủ ý, nhưng không bắt buộc nếu nhóm chấp nhận default.
+When unconfigured, Spring Modulith uses `false`. Explicitly writing `false` can be helpful in profiles where intent should be clear, though it is not required if the team accepts the default.
 
-## 5. Bật bằng `application.properties`
+## 5. Enabling with `application.properties`
 
-Nếu dự án dùng properties file, khai báo một dòng:
+If the project uses properties files, declare a single line:
 
 ```properties
 spring.modulith.runtime.verification-enabled=true
 ```
 
-Để tắt:
+To disable:
 
 ```properties
 spring.modulith.runtime.verification-enabled=false
 ```
 
-Không dùng tên rút gọn hoặc tự đặt alias. Property canonical dạng kebab-case giúp cấu hình nhất quán giữa YAML, properties, command line và environment variable.
+Do not use abbreviated names or custom aliases. The canonical kebab-case property keeps configuration consistent across YAML, properties, command line, and environment variables.
 
-## 6. Bật theo profile môi trường
+## 6. Enabling per Environment Profile
 
-Một lựa chọn thường gặp là cấu hình khác nhau giữa local development và môi trường triển khai. Ví dụ, `application.yml` giữ default tắt:
+A common choice is differing configuration between local development and deployed environments. For example, `application.yml` keeps the default off:
 
 ```yaml
 spring:
@@ -109,7 +109,7 @@ spring:
       verification-enabled: false
 ```
 
-Trong `application-staging.yml`:
+In `application-staging.yml`:
 
 ```yaml
 spring:
@@ -118,7 +118,7 @@ spring:
       verification-enabled: true
 ```
 
-Trong `application-production.yml`:
+In `application-production.yml`:
 
 ```yaml
 spring:
@@ -127,9 +127,9 @@ spring:
       verification-enabled: true
 ```
 
-Khi profile `staging` hoặc `production` được kích hoạt, cấu hình profile-specific có thể ghi đè giá trị từ file cấu hình chung theo quy tắc externalized configuration của Spring Boot.
+When the `staging` or `production` profile is activated, profile-specific configuration can override the value from the common configuration file according to Spring Boot's externalized configuration rules.
 
-Nếu dùng một file YAML nhiều document, có thể gắn profile bằng `spring.config.activate.on-profile`:
+If using a multi-document YAML file, you can bind profiles with `spring.config.activate.on-profile`:
 
 ```yaml
 spring:
@@ -146,132 +146,132 @@ spring:
       verification-enabled: true
 ```
 
-Hãy xác nhận profile thực sự được kích hoạt trong môi trường triển khai. Một file `application-production.yml` tồn tại không có nghĩa Spring Boot tự động nạp file đó khi profile `production` chưa active.
+Verify that the profile is actually activated in the deployment environment. Having an `application-production.yml` file exist does not mean Spring Boot automatically loads it if the `production` profile is not active.
 
-## 7. Ghi đè bằng command-line argument
+## 7. Overriding via Command-Line Argument
 
-Spring Boot cho phép truyền property trực tiếp khi chạy ứng dụng:
+Spring Boot allows passing properties directly when running the application:
 
 ```bash
 java -jar shop.jar --spring.modulith.runtime.verification-enabled=true
 ```
 
-Để tắt trong một lần chạy:
+To disable for a single run:
 
 ```bash
 java -jar shop.jar --spring.modulith.runtime.verification-enabled=false
 ```
 
-Command-line property có độ ưu tiên cao hơn property lấy từ file cấu hình. Vì vậy, nếu file YAML đặt `true` nhưng lệnh khởi động truyền `false`, effective value sẽ là `false`.
+Command-line properties take precedence over properties loaded from configuration files. Thus, if the YAML file sets `true` but the startup command passes `false`, the effective value will be `false`.
 
-Điều này hữu ích khi chẩn đoán cấu hình nhưng cũng có thể gây bất ngờ trong deployment script. Hãy kiểm tra command line của process và các tham số do container/orchestrator truyền vào khi property không có hành vi như dự kiến.
+This is useful when diagnosing configuration, though it can also cause surprises in deployment scripts. Check the process command line and arguments passed by containers or orchestrators when the property does not behave as expected.
 
-## 8. Dùng environment variable
+## 8. Using an Environment Variable
 
-Spring Boot hỗ trợ relaxed binding từ environment variable. Để chuyển canonical property sang tên biến môi trường:
+Spring Boot supports relaxed binding from environment variables. To convert a canonical property into an environment variable name:
 
-1. Thay dấu chấm `.` bằng dấu gạch dưới `_`.
-2. Bỏ dấu gạch ngang `-`.
-3. Chuyển toàn bộ thành chữ hoa.
+1. Replace dots `.` with underscores `_`.
+2. Remove hyphens `-`.
+3. Convert everything to uppercase.
 
-Vì vậy:
+Therefore:
 
 ```text
 spring.modulith.runtime.verification-enabled
 ```
 
-được ánh xạ thành:
+maps to:
 
 ```text
 SPRING_MODULITH_RUNTIME_VERIFICATIONENABLED=true
 ```
 
-Lưu ý: dấu gạch ngang giữa `verification` và `enabled` bị loại bỏ; không thay nó bằng một dấu gạch dưới khác. Tên `SPRING_MODULITH_RUNTIME_VERIFICATION_ENABLED` không tuân theo quy tắc chuyển đổi canonical được Spring Boot mô tả.
+Note: the hyphen between `verification` and `enabled` is removed; do not replace it with another underscore. The name `SPRING_MODULITH_RUNTIME_VERIFICATION_ENABLED` does not follow the canonical conversion rule described by Spring Boot.
 
-Environment variable phù hợp với container và nền tảng deployment nơi cấu hình được truyền qua environment. Hãy kiểm tra đúng tên biến và giá trị Boolean (`true` hoặc `false`) nếu verifier không được kích hoạt.
+Environment variables fit containers and deployment platforms where configuration is passed through the environment. Check the exact variable name and Boolean value (`true` or `false`) if the verifier is not activated.
 
-## 9. Property kích hoạt verifier trong startup như thế nào?
+## 9. How Does the Property Activate the Verifier During Startup?
 
-Khi `spring-modulith-runtime` có mặt, Spring Boot auto-configuration đăng ký các runtime components của Spring Modulith. `RuntimeApplicationModuleVerifier` chỉ được đăng ký khi property có giá trị `true`.
+When `spring-modulith-runtime` is present, Spring Boot auto-configuration registers Spring Modulith's runtime components. `RuntimeApplicationModuleVerifier` is registered only when the property evaluates to `true`.
 
-Luồng tổng quát:
+Overall flow:
 
 ```text
-Ứng dụng bắt đầu startup
+Application starts up
         |
         v
-Spring Boot nạp Environment
+Spring Boot loads Environment
         |
         v
-Kiểm tra spring.modulith.runtime.verification-enabled
+Check spring.modulith.runtime.verification-enabled
         |
-        +---- false / missing ----> Không đăng ký runtime verifier
+        +---- false / missing ----> Do not register runtime verifier
         |
-        +---- true ---------------> Đăng ký RuntimeApplicationModuleVerifier
+        +---- true ---------------> Register RuntimeApplicationModuleVerifier
                                       |
                                       v
-                              Tạo application module model
+                              Build application module model
                                       |
                                       v
-                              Kiểm tra module arrangement
+                              Verify module arrangement
                                       |
                          +------------+------------+
                          |                         |
-                     Violation                 Hợp lệ
+                     Violation                   Valid
                          |                         |
                          v                         v
-                  Abort startup              Tiếp tục startup
+                  Abort startup             Continue startup
 ```
 
-Verifier kiểm tra module arrangement và làm ứng dụng khởi động thất bại nếu phát hiện architectural violation. Đây là startup guard, không phải cơ chế theo dõi liên tục sau khi ứng dụng đã chạy.
+The verifier checks the module arrangement and causes application startup to fail if an architectural violation is found. This is a startup guard, not a continuous monitoring mechanism after the application is already running.
 
-## 10. Property này không thay thế architecture test
+## 10. This Property Does Not Replace Architecture Tests
 
-Architecture test thường gọi `ApplicationModules.verify()` trong JUnit. Runtime property kích hoạt kiểm tra ở lần khởi động ứng dụng. Hai cơ chế có thời điểm và mục đích khác nhau:
+Architecture tests typically call `ApplicationModules.verify()` in JUnit. The runtime property triggers verification during application startup. The two mechanisms have different timing and purposes:
 
-| Cơ chế | Khi chạy | Cách kích hoạt |
+| Mechanism | When it runs | How it is triggered |
 | --- | --- | --- |
-| Architecture test | Local hoặc CI khi chạy test | Test gọi `ApplicationModules.verify()` |
-| Runtime verification | Khi ứng dụng khởi động | Có runtime artifact và property bằng `true` |
+| Architecture test | Locally or in CI during test execution | Test calls `ApplicationModules.verify()` |
+| Runtime verification | During application startup | Runtime artifact present and property is `true` |
 
-Nên giữ architecture test trong CI để developer phát hiện vi phạm trước khi đóng gói. Runtime verification bổ sung một lớp bảo vệ cho artifact thực sự được khởi động trong môi trường triển khai.
+Keep architecture tests in CI so developers catch violations before packaging. Runtime verification adds an extra layer of protection for the actual artifact booted in the deployment environment.
 
-Property không làm test tự động chạy và cũng không thay thế các assertion riêng của architecture test, ví dụ kiểm tra tập module dự kiến khi dùng explicit/custom detection strategy.
+The property does not cause tests to run automatically and does not replace custom assertions in architecture tests, such as verifying the expected set of modules when using an explicit or custom detection strategy.
 
-## 11. Phân biệt với các property runtime khác
+## 11. Distinguishing from Other Runtime Properties
 
-Spring Modulith có những property cùng prefix `spring.modulith.runtime`, nhưng chúng điều khiển tính năng khác nhau:
+Spring Modulith has properties under the same `spring.modulith.runtime` prefix, but they control different features:
 
-| Property | Vai trò |
+| Property | Role |
 | --- | --- |
-| `spring.modulith.runtime.verification-enabled` | Kiểm tra application module arrangement khi startup |
-| `spring.modulith.runtime.flyway-enabled` | Bật tùy chỉnh Flyway để thực thi migration theo module và dependency order |
+| `spring.modulith.runtime.verification-enabled` | Verifies the application module arrangement at startup |
+| `spring.modulith.runtime.flyway-enabled` | Enables Flyway customization to execute migrations per module and dependency order |
 
-Bật `verification-enabled` không tự bật module-specific Flyway migration. Bật `flyway-enabled` cũng không tự bật runtime module verification. Nếu ứng dụng cần cả hai tính năng, hãy cấu hình từng property theo mục đích.
+Enabling `verification-enabled` does not automatically enable module-specific Flyway migrations. Enabling `flyway-enabled` also does not automatically enable runtime module verification. If the application needs both features, configure each property for its intended purpose.
 
-Property này cũng không thay thế `spring.modulith.detection-strategy`. Detection strategy quyết định package nào được nhận diện thành module; verification-enabled quyết định có kiểm tra arrangement đã phát hiện trong startup hay không.
+This property also does not replace `spring.modulith.detection-strategy`. The detection strategy determines which packages are recognized as modules; `verification-enabled` determines whether to verify the detected arrangement at startup.
 
-## 12. Đồng bộ custom detection strategy giữa test và runtime
+## 12. Synchronizing Custom Detection Strategies Between Tests and Runtime
 
-Nếu ứng dụng dùng `ApplicationModuleDetectionStrategy` tùy chỉnh, class strategy và marker liên quan phải có trong production sources để runtime support sử dụng được. Nếu strategy chỉ nằm trong `src/test/java`, architecture test có thể phát hiện module theo một cách nhưng runtime verifier lại không có cùng cấu hình.
+If the application uses a custom `ApplicationModuleDetectionStrategy`, the strategy class and related markers must reside in production sources for runtime support to use them. If the strategy only lives in `src/test/java`, architecture tests might detect modules one way while the runtime verifier lacks the same configuration.
 
-Ví dụ property chọn custom strategy:
+Example properties selecting a custom strategy:
 
 ```properties
 spring.modulith.detection-strategy=com.acme.shop.architecture.BusinessModuleDetectionStrategy
 spring.modulith.runtime.verification-enabled=true
 ```
 
-Hai property có nhiệm vụ riêng:
+The two properties have distinct responsibilities:
 
-- `detection-strategy` chọn cách xây dựng module arrangement.
-- `runtime.verification-enabled` yêu cầu xác minh arrangement đó khi startup.
+- `detection-strategy` selects how the module arrangement is built.
+- `runtime.verification-enabled` requests verifying that arrangement at startup.
 
-Hãy đặt custom strategy và package annotation trong production source set, đồng thời duy trì completeness test để xác nhận module roots được phát hiện đúng như dự kiến.
+Place custom strategies and package annotations in the production source set, while maintaining completeness tests to confirm module roots are detected as expected.
 
-## 13. Kiểm tra effective value khi cấu hình không có tác dụng
+## 13. Checking the Effective Value When Configuration Has No Effect
 
-Nếu runtime verifier không chạy, hãy kiểm tra giá trị property mà Spring Environment thực sự nhìn thấy. Có thể đọc trực tiếp trong một bean chẩn đoán:
+If the runtime verifier does not run, inspect the property value that Spring's `Environment` actually sees. You can read it directly in a diagnostic bean:
 
 ```java
 package com.acme.shop.diagnostics;
@@ -304,42 +304,42 @@ class ModulithConfigurationDiagnostics {
 }
 ```
 
-Đoạn code trên ghi lại effective value sau khi Spring Environment đã được tạo. Vì `ApplicationRunner` chỉ chạy khi ứng dụng đã đi qua các bước startup trước đó, nếu runtime verifier abort startup thì runner có thể không được gọi. Khi đó, kiểm tra nguồn cấu hình, profile, environment variable, command line hoặc Spring Boot condition report.
+The snippet above logs the effective value after the Spring `Environment` has been constructed. Because `ApplicationRunner` only runs once the application has passed earlier startup steps, if the runtime verifier aborts startup the runner might not be invoked. In that case, check configuration sources, active profiles, environment variables, command-line arguments, or the Spring Boot condition evaluation report.
 
-Trong môi trường có Actuator, endpoint `env` và `conditions` có thể hỗ trợ chẩn đoán property source và auto-configuration condition. Chỉ expose các endpoint cần thiết và bảo vệ chúng theo chính sách vận hành; không công khai toàn bộ environment ra bên ngoài.
+In environments with Actuator, the `env` and `conditions` endpoints can help diagnose property sources and auto-configuration conditions. Only expose necessary endpoints and secure them according to operational policy; do not expose the entire environment publicly.
 
-## 14. Các nguyên nhân phổ biến khiến verifier không được kích hoạt
+## 14. Common Reasons the Verifier Is Not Activated
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Đã đặt `true` nhưng không có runtime verification | Thiếu `spring-modulith-runtime` trên runtime classpath | Kiểm tra dependency graph của artifact được đóng gói |
-| Có runtime artifact nhưng verifier không được đăng ký | Property không có hoặc effective value là `false` | Kiểm tra default, YAML nesting, profile và property source ghi đè |
-| Local chạy nhưng staging không chạy | Profile hoặc environment variable khác nhau | Kiểm tra profile active và tên environment variable |
-| YAML nhìn đúng nhưng property không được bind | Sai cấp thụt lề hoặc key viết sai | Đối chiếu với `spring.modulith.runtime.verification-enabled` |
-| Biến môi trường không có tác dụng | Dùng dấu gạch dưới thay cho dấu gạch ngang trong tên biến | Dùng `SPRING_MODULITH_RUNTIME_VERIFICATIONENABLED` |
-| Architecture test pass nhưng startup fail | Runtime và test phát hiện module model khác nhau hoặc artifact runtime có cấu hình khác | Đồng bộ detection strategy, production sources và configuration |
-| Startup fail sau khi bật property | Module arrangement có architectural violation | Đọc diagnostic để sửa dependency, package boundary hoặc allowlist |
+| Set to `true` but no runtime verification runs | Missing `spring-modulith-runtime` on the runtime classpath | Inspect the dependency graph of the packaged artifact |
+| Runtime artifact is present, yet verifier is not registered | Property is missing or effective value is `false` | Check defaults, YAML indentation, profiles, and overriding property sources |
+| Works locally, does not run on staging | Different profiles or environment variables | Check active profiles and environment variable names |
+| YAML looks correct, yet property does not bind | Wrong indentation level or misspelled key | Compare against `spring.modulith.runtime.verification-enabled` |
+| Environment variable has no effect | Used an underscore instead of removing the hyphen in the variable name | Use `SPRING_MODULITH_RUNTIME_VERIFICATIONENABLED` |
+| Architecture test passes, but startup fails | Runtime and tests detect different module models, or runtime artifact has different config | Synchronize detection strategy, production sources, and configuration |
+| Startup fails after enabling the property | Module arrangement contains an architectural violation | Read the diagnostic output to fix dependencies, package boundaries, or allowlists |
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common Misconceptions
 
-| Nhận định | Cách hiểu chính xác |
+| Claim | Accurate understanding |
 | --- | --- |
-| Property mặc định là `true` | Default trong Spring Modulith 2.2.0 là `false` |
-| Thêm runtime artifact là đủ | Cần thêm property bằng `true` để đăng ký verifier |
-| Property tạo module model | Module detection tạo arrangement; property chỉ bật bước verification lúc startup |
-| Property bật `ApplicationModules.verify()` trong mọi test | Nó điều khiển runtime verifier, không điều khiển JUnit architecture test |
-| `verification-enabled` và `flyway-enabled` là một | Một property kiểm tra module arrangement, property kia tùy chỉnh Flyway migration |
-| Property chỉ tạo warning | Violation khiến runtime verifier abort startup |
-| Biến môi trường là `SPRING_MODULITH_RUNTIME_VERIFICATION_ENABLED` | Spring Boot bỏ dấu gạch ngang khi chuyển canonical property thành environment variable |
-| Tắt runtime verification đồng nghĩa module không còn được kiểm tra | Architecture test vẫn có thể gọi `ApplicationModules.verify()` độc lập |
+| The property defaults to `true` | The default in Spring Modulith 2.2.0 is `false` |
+| Adding the runtime artifact is enough | You must also set the property to `true` to register the verifier |
+| The property builds the module model | Module detection builds the arrangement; the property only enables the verification step at startup |
+| The property enables `ApplicationModules.verify()` in all tests | It controls the runtime verifier, not JUnit architecture tests |
+| `verification-enabled` and `flyway-enabled` are the same | One property verifies the module arrangement, while the other customizes Flyway migrations |
+| The property only logs warnings | Violations cause the runtime verifier to abort startup |
+| The environment variable is `SPRING_MODULITH_RUNTIME_VERIFICATION_ENABLED` | Spring Boot removes hyphens when converting canonical properties into environment variables |
+| Disabling runtime verification means modules are no longer checked | Architecture tests can still invoke `ApplicationModules.verify()` independently |
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-`spring.modulith.runtime.verification-enabled` là Boolean property bật runtime module verification. Giá trị mặc định là `false`. Để verifier hoạt động, ứng dụng cần có `spring-modulith-runtime` trên runtime classpath và cấu hình property thành `true` bằng YAML, properties, profile, command line hoặc environment variable. Khi bật, Spring Boot auto-configuration đăng ký `RuntimeApplicationModuleVerifier`; nếu module arrangement có violation, startup bị abort.
+`spring.modulith.runtime.verification-enabled` is a Boolean property that enables runtime module verification. Its default value is `false`. For the verifier to work, the application needs `spring-modulith-runtime` on the runtime classpath and the property set to `true` via YAML, properties, profiles, command line, or environment variables. When enabled, Spring Boot auto-configuration registers `RuntimeApplicationModuleVerifier`; if the module arrangement has a violation, startup is aborted.
 
-Property này chỉ điều khiển việc xác minh lúc startup. Nó không quyết định cách phát hiện module, không bật module-specific Flyway và không thay thế architecture test trong CI. Khi dùng custom detection strategy, hãy đưa strategy vào production sources để test và runtime xây dựng cùng module model. Nếu verifier không chạy, kiểm tra runtime dependency, effective property value, profile đang active và nguồn cấu hình có thể ghi đè.
+This property only controls verification at startup. It does not decide how modules are detected, does not enable module-specific Flyway migrations, and does not replace architecture tests in CI. When using a custom detection strategy, place the strategy in production sources so tests and runtime build the same module model. If the verifier does not run, check the runtime dependency, the effective property value, active profiles, and any overriding configuration sources.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith 2.2 — Runtime Support](https://docs.spring.io/spring-modulith/reference/runtime.html)
 - [Spring Modulith 2.2 — Configuration Properties](https://docs.spring.io/spring-modulith/reference/appendix.html)

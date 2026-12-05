@@ -1,14 +1,14 @@
-# Nguy cơ mất cập nhật khi thay thế toàn bộ thuộc tính
+# Risk of Lost Updates When Replacing an Entire Attribute
 
-Trong ứng dụng **Spring Data LDAP**, nhiều request có thể cùng đọc một entry rồi ghi thay đổi vào LDAP directory. Nếu hai request dựa trên những ảnh chụp dữ liệu cũ và cùng **thay thế toàn bộ giá trị của một thuộc tính**, yêu cầu đến sau có thể ghi đè kết quả của yêu cầu đến trước. Hiện tượng này gọi là **lost update (mất cập nhật)**.
+In a **Spring Data LDAP** application, multiple requests can read the same entry concurrently and then write changes back to the LDAP directory. If two requests rely on stale snapshots of the data and both **replace all values of an attribute**, the later request can overwrite the result of the earlier one. This phenomenon is called a **lost update**.
 
-Chủ đề thuộc chương **Đồng thời và nhất quán**. Bài học giải thích lost update ở cấp **thuộc tính LDAP**, đặc biệt là thuộc tính đa trị như **member** của nhóm; so sánh các thao tác **ADD**, **DELETE**, **REPLACE**; chỉ ra rủi ro khi dùng **repository.save(...)** với đối tượng Java cũ; và hướng dẫn lựa chọn cập nhật từng giá trị, kiểm soát xung đột, bảo mật và kiểm thử với directory thật.
+This topic belongs to the **Concurrency and Consistency** chapter. The lesson explains lost updates at the **LDAP attribute** level, especially for multi-valued attributes such as group **member**; compares **ADD**, **DELETE**, and **REPLACE** operations; highlights the risks of using **repository.save(...)** with stale Java objects; and guides you on choosing value-level updates, conflict control, security, and testing against a real directory.
 
-## 1. Vì sao LDAP có nguy cơ mất cập nhật?
+## 1. Why Does LDAP Have a Risk of Lost Updates?
 
-LDAP tổ chức dữ liệu theo các **entry** nằm trong cây directory. Mỗi entry có một **DN (Distinguished Name)** xác định vị trí, các **objectClass** xác định quy tắc schema và một tập **attribute**. Một số attribute chỉ cho phép một giá trị, trong khi nhiều attribute khác có thể chứa nhiều giá trị.
+LDAP organizes data into **entries** within a directory tree. Each entry has a **DN (Distinguished Name)** identifying its location, **objectClass** values defining schema rules, and a set of **attributes**. Some attributes allow only a single value, while many others can hold multiple values.
 
-Ví dụ một nhóm phát triển trong OpenLDAP:
+For example, a developer group in OpenLDAP:
 
 ~~~ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -18,35 +18,35 @@ cn: developers
 member: uid=linh,ou=people,dc=example,dc=org
 ~~~
 
-Ở đây:
+Here:
 
-- **cn=developers,ou=groups,dc=example,dc=org** là DN của entry nhóm.
-- **groupOfNames** là objectClass nhóm; attribute **member** lưu **DN đầy đủ** của các thành viên.
-- **member** là thuộc tính **đa trị**: nhóm có thể có nhiều dòng **member**.
-- Theo schema thông dụng của **groupOfNames**, phải có **ít nhất một giá trị member**.
+- **cn=developers,ou=groups,dc=example,dc=org** is the DN of the group entry.
+- **groupOfNames** is the group objectClass; the **member** attribute stores the **full DNs** of its members.
+- **member** is a **multi-valued** attribute: a group can have multiple **member** lines.
+- Under the standard **groupOfNames** schema, there must be **at least one member value**.
 
-Giả sử hai người quản trị thao tác gần như đồng thời: A muốn thêm **uid=an**, B muốn thêm **uid=binh**. Cả hai đều đọc nhóm lúc nó mới có một thành viên **uid=linh**. Nếu mỗi người ghi lại **toàn bộ danh sách member** theo dữ liệu mình vừa đọc, kết quả có thể chỉ giữ lại thay đổi của người cuối cùng.
+Suppose two administrators perform operations almost simultaneously: A wants to add **uid=an**, and B wants to add **uid=binh**. Both read the group when it only has one member, **uid=linh**. If each writes back the **entire member list** based on the data they just read, the result may retain only the last writer's change.
 
-Điểm gây lỗi là tổ hợp **đọc dữ liệu → sửa trong bộ nhớ → ghi đè toàn bộ** mà không kiểm tra xem dữ liệu trên server đã đổi trong khoảng thời gian đó hay chưa.
+The root cause is the **read data → modify in memory → overwrite everything** pattern without checking whether the data on the server changed in the meantime.
 
-## 2. Tình huống mất cập nhật từng bước
+## 2. Step-by-Step Lost Update Scenario
 
-Giả sử ban đầu:
+Suppose initially:
 
 ~~~text
 LDAP member = {Linh}
 
-Request A đọc: {Linh}
-Request B đọc: {Linh}
+Request A reads: {Linh}
+Request B reads: {Linh}
 
-A bổ sung An vào bản sao:   {Linh, An}
-B bổ sung Bình vào bản sao: {Linh, Bình}
+A adds An to its copy:   {Linh, An}
+B adds Bình to its copy: {Linh, Bình}
 
 A REPLACE member = {Linh, An}
 B REPLACE member = {Linh, Bình}
 
-LDAP sau cùng = {Linh, Bình}
-Mất thành viên An do A vừa thêm.
+Final LDAP = {Linh, Bình}
+Member An added by A is lost.
 ~~~
 
 ~~~mermaid
@@ -55,42 +55,42 @@ sequenceDiagram
     participant L as LDAP server
     participant B as Request B
     Note over L: member = {Linh}
-    A->>L: Đọc member
+    A->>L: Read member
     L-->>A: {Linh}
-    B->>L: Đọc member
+    B->>L: Read member
     L-->>B: {Linh}
     A->>L: REPLACE member = {Linh, An}
-    L-->>A: Thành công
+    L-->>A: Success
     Note over L: member = {Linh, An}
     B->>L: REPLACE member = {Linh, Bình}
-    L-->>B: Thành công
+    L-->>B: Success
     Note over L: member = {Linh, Bình}
-    Note over A,B: A đã thành công nhưng An biến mất
+    Note over A,B: A succeeded yet An disappeared
 ~~~
 
-| Thời điểm | Request A nhìn thấy | Request B nhìn thấy | Dữ liệu thực trên server |
+| Point in Time | Request A Sees | Request B Sees | Actual Data on Server |
 | --- | --- | --- | --- |
-| T0 | Chưa đọc | Chưa đọc | {Linh} |
-| T1 | {Linh} | Chưa đọc | {Linh} |
+| T0 | Not yet read | Not yet read | {Linh} |
+| T1 | {Linh} | Not yet read | {Linh} |
 | T2 | {Linh} | {Linh} | {Linh} |
-| T3 | Gửi {Linh, An} | Giữ bản sao {Linh} | {Linh, An} |
-| T4 | Đã nhận thành công | Gửi {Linh, Bình} | {Linh, Bình} |
+| T3 | Sends {Linh, An} | Holds copy {Linh} | {Linh, An} |
+| T4 | Received success | Sends {Linh, Bình} | {Linh, Bình} |
 
-**Cả hai lời gọi ghi có thể trả về thành công**. Máy chủ chỉ biết mỗi yêu cầu REPLACE là hợp lệ theo schema và quyền truy cập; nếu client không cung cấp điều kiện kiểm tra phiên bản, server không có cơ sở để biết danh sách của B là một bản sao cũ. Đây là lỗi nhất quán ở cấp nghiệp vụ dù từng yêu cầu LDAP độc lập đều thành công.
+**Both write calls can return success**. The server only sees that each REPLACE request is valid under the schema and access permissions; if the client provides no version check condition, the server has no basis to know that B's list came from a stale copy. This is a business-level consistency bug even though each individual LDAP request succeeded.
 
-Nếu đảo thứ tự hai lần ghi, thành viên **Bình** có thể bị mất thay vì **An**. Việc xảy ra phụ thuộc thời điểm, nên bug thường khó tái hiện trên máy phát triển ít người dùng.
+If the order of the two writes is reversed, member **Bình** may be lost instead of **An**. Because it depends on timing, the bug is often difficult to reproduce on a low-traffic development machine.
 
-## 3. Ý nghĩa thực tế của ADD, DELETE và REPLACE trong LDAP Modify
+## 3. Practical Meaning of ADD, DELETE, and REPLACE in LDAP Modify
 
-Theo **LDAPv3 Modify** (RFC 4511), client có thể gửi một hoặc nhiều thay đổi cho **một entry**. Ba loại thao tác chính:
+Under **LDAPv3 Modify** (RFC 4511), a client can send one or more changes for **a single entry**. The three main operation types are:
 
-| Thao tác LDAP | API JNDI tương ứng | Ý nghĩa khi làm việc với member |
+| LDAP Operation | Corresponding JNDI API | Meaning When Working with member |
 | --- | --- | --- |
-| **add** | **DirContext.ADD_ATTRIBUTE** | Thêm một hoặc nhiều **giá trị** vào member, giữ lại các giá trị khác |
-| **delete** | **DirContext.REMOVE_ATTRIBUTE** | Xóa các **giá trị được chỉ rõ**; nếu không liệt kê giá trị thì xóa toàn bộ attribute |
-| **replace** | **DirContext.REPLACE_ATTRIBUTE** | Thay **toàn bộ tập giá trị** member bằng tập giá trị mới |
+| **add** | **DirContext.ADD_ATTRIBUTE** | Adds one or more **values** to member, keeping existing values |
+| **delete** | **DirContext.REMOVE_ATTRIBUTE** | Removes the **specified values**; if no values are listed, removes the entire attribute |
+| **replace** | **DirContext.REPLACE_ATTRIBUTE** | Replaces the **entire set of values** of member with the new set of values |
 
-Ví dụ với **member = {Linh, An}**:
+Examples starting with **member = {Linh, An}**:
 
 ~~~text
 ADD    member: Bình        => {Linh, An, Bình}
@@ -99,21 +99,21 @@ REPLACE member: {Bình}     => {Bình}
 REPLACE member: {Linh}     => {Linh}
 ~~~
 
-**Lưu ý quan trọng về tính nguyên tử:** Theo RFC 4511, **toàn bộ danh sách sửa đổi trong một yêu cầu LDAP Modify cho cùng một entry** phải được server xử lý theo thứ tự như **một thao tác nguyên tử**. Nếu yêu cầu có hai sửa đổi và một sửa đổi không hợp lệ, server không được để lại kết quả cập nhật dở dang.
+**Important note on atomicity:** According to RFC 4511, **the entire list of modifications in a single LDAP Modify request for the same entry** must be processed by the server in order as **one atomic operation**. If a request contains two modifications and one is invalid, the server must not leave a partially updated result.
 
-Tuy nhiên, một chuỗi gồm **Search/Lookup** rồi **Modify** là **hai thao tác mạng độc lập**, không được ghép thành một transaction chỉ bởi vì chúng nằm trong cùng một phương thức Java. Giữa hai thao tác đó, client khác có thể thay đổi entry.
+However, a sequence of **Search/Lookup** followed by **Modify** consists of **two independent network operations**, which are not combined into a transaction merely because they sit in the same Java method. Between those two operations, another client can modify the entry.
 
-Do đó:
+Therefore:
 
-> **Modify nguyên tử không đồng nghĩa với read–modify–write an toàn trước cạnh tranh.** Nguy cơ mất cập nhật nằm ở thời gian giữa lúc đọc bản sao và lúc gửi yêu cầu ghi.
+> **An atomic Modify does not mean contention-safe read–modify–write.** The lost-update risk lies in the window between reading the copy and sending the write request.
 
-Thao tác **REPLACE_ATTRIBUTE** không phải lúc nào cũng sai. Nó đúng khi nghiệp vụ thật sự muốn thay toàn bộ tập giá trị và có chính sách kiểm soát xung đột phù hợp. Vấn đề phát sinh khi **REPLACE** được dùng để mô phỏng một thay đổi nhỏ như “thêm đúng một thành viên”.
+The **REPLACE_ATTRIBUTE** operation is not always wrong. It is appropriate when the business requirement genuinely intends to replace the entire value set and uses an appropriate conflict-control policy. The problem arises when **REPLACE** is used to emulate a small delta such as "add just one member".
 
-## 4. Tái hiện lỗi bằng LDIF và ldapmodify
+## 4. Reproducing the Bug with LDIF and ldapmodify
 
-Phần thực hành giả định server có suffix **dc=example,dc=org**, nhánh **ou=groups**, nhánh **ou=people**, cùng ba người dùng **uid=linh**, **uid=an**, **uid=binh**. Các entry phải tuân thủ schema và tài khoản thử nghiệm phải được ACL cho phép sửa **member**.
+This hands-on section assumes the server has suffix **dc=example,dc=org**, branch **ou=groups**, branch **ou=people**, and three users **uid=linh**, **uid=an**, **uid=binh**. The entries must conform to the schema, and the test account must be permitted by ACLs to modify **member**.
 
-Kết nối sử dụng LDAPS với chứng chỉ được xác minh:
+Connect using LDAPS with verified certificates:
 
 ~~~bash
 export LDAP_URI='ldaps://ldap.example.org:636'
@@ -121,9 +121,9 @@ export GROUP_DN='cn=developers,ou=groups,dc=example,dc=org'
 export ADMIN_DN='cn=admin,dc=example,dc=org'
 ~~~
 
-Đây là các giá trị minh họa. Tài khoản **ADMIN_DN** chỉ dùng trong lab, không đưa vào cấu hình ứng dụng production. Các lệnh sử dụng **-W** để nhập mật khẩu tương tác; không đặt password vào dòng lệnh hay LDIF.
+These are illustrative values. The **ADMIN_DN** account is for lab use only and must not be placed in production application configuration. The commands use **-W** to prompt for the password interactively; do not put passwords on the command line or in LDIF files.
 
-### 4.1. Tạo nhóm ban đầu
+### 4.1. Creating the Initial Group
 
 File **group-initial.ldif**:
 
@@ -135,23 +135,23 @@ cn: developers
 member: uid=linh,ou=people,dc=example,dc=org
 ~~~
 
-Nếu nhóm chưa tồn tại, nhập file:
+If the group does not exist yet, import the file:
 
 ~~~bash
 ldapadd -x -H "$LDAP_URI" -D "$ADMIN_DN" -W \
   -f group-initial.ldif
 ~~~
 
-Nếu đã có nhóm, hãy dùng một directory lab sạch hoặc khôi phục danh sách member phù hợp; **ldapadd** không phải lệnh để ghi đè entry đã tồn tại. Kiểm tra dữ liệu ban đầu:
+If the group already exists, use a clean lab directory or restore the appropriate member list; **ldapadd** is not a command for overwriting an existing entry. Inspect the initial data:
 
 ~~~bash
 ldapsearch -LLL -x -H "$LDAP_URI" -D "$ADMIN_DN" -W \
   -b "$GROUP_DN" -s base '(objectClass=*)' cn member
 ~~~
 
-### 4.2. Mô phỏng hai bản sao cũ
+### 4.2. Simulating Two Stale Copies
 
-Giả sử A và B đã đọc cùng trạng thái **{Linh}**. A chuẩn bị file **a-replace.ldif**:
+Suppose A and B both read the same state **{Linh}**. A prepares **a-replace.ldif**:
 
 ~~~ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -161,7 +161,7 @@ member: uid=linh,ou=people,dc=example,dc=org
 member: uid=an,ou=people,dc=example,dc=org
 ~~~
 
-B chuẩn bị file **b-replace.ldif** từ cùng bản sao ban đầu:
+B prepares **b-replace.ldif** from the same initial snapshot:
 
 ~~~ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -171,7 +171,7 @@ member: uid=linh,ou=people,dc=example,dc=org
 member: uid=binh,ou=people,dc=example,dc=org
 ~~~
 
-Chạy lần lượt:
+Run them sequentially:
 
 ~~~bash
 ldapmodify -x -H "$LDAP_URI" -D "$ADMIN_DN" -W \
@@ -181,18 +181,18 @@ ldapmodify -x -H "$LDAP_URI" -D "$ADMIN_DN" -W \
   -f b-replace.ldif
 ~~~
 
-Tìm kiếm lại **member**:
+Search **member** again:
 
 ~~~bash
 ldapsearch -LLL -x -H "$LDAP_URI" -D "$ADMIN_DN" -W \
   -b "$GROUP_DN" -s base '(objectClass=*)' member
 ~~~
 
-Nếu cả hai file được áp dụng thành công theo đúng thứ tự, tập giá trị cuối là **{Linh, Bình}**; **An** không còn. Không cần chạy hai tiến trình thật sự song song để chứng minh lỗi: hai file đại diện cho **hai bản sao đọc ở cùng thời điểm**, còn chuỗi ghi tuần tự chỉ mô phỏng một thứ tự kết thúc có thể xảy ra trong thực tế.
+If both files apply successfully in that order, the final value set is **{Linh, Bình}**; **An** is gone. You do not need two truly parallel processes to demonstrate the bug: the two files represent **two copies read at the same time**, and the sequential writes merely simulate one possible completion order in practice.
 
-### 4.3. Cách đúng cho thao tác thêm một thành viên
+### 4.3. The Correct Way to Add a Single Member
 
-Nếu nghiệp vụ chỉ yêu cầu “thêm An”, gửi **add: member**:
+If the business operation only requires "add An", send **add: member**:
 
 ~~~ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -201,11 +201,11 @@ add: member
 member: uid=an,ou=people,dc=example,dc=org
 ~~~
 
-Nếu yêu cầu khác thêm Bình với file tương tự, cả hai giá trị có thể được giữ lại dù hai client không đọc trước toàn bộ danh sách. Máy chủ tự áp dụng các thao tác **add** vào trạng thái member đang có khi từng Modify được thực thi.
+If another request adds Bình using a similar file, both values can be preserved even though neither client read the full list beforehand. The server applies each **add** operation onto the current member state when each Modify executes.
 
-**Giới hạn:** nếu cùng một thành viên được thêm hai lần, lần thứ hai có thể trả lỗi **attributeOrValueExists (LDAP code 20)**. Client cần phân biệt “đã tồn tại” với lỗi kết nối hoặc quyền truy cập; nếu nghiệp vụ muốn thao tác idempotent, hãy kiểm tra trạng thái và xử lý mã lỗi theo chính sách, không retry vô hạn.
+**Limitation:** if the same member is added twice, the second attempt may return **attributeOrValueExists (LDAP code 20)**. The client must distinguish "already exists" from connection or permission errors; if the business logic requires idempotency, inspect the state and handle the error code according to policy rather than retrying indefinitely.
 
-### 4.4. Xóa đúng một giá trị thay vì xóa cả thuộc tính
+### 4.4. Removing Exactly One Value Instead of the Whole Attribute
 
 ~~~ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -214,7 +214,7 @@ delete: member
 member: uid=an,ou=people,dc=example,dc=org
 ~~~
 
-Lệnh trên chỉ yêu cầu xóa **member=An**. Trái lại, đoạn sau yêu cầu xóa **toàn bộ attribute member**:
+The command above only requests deleting **member=An**. By contrast, the following snippet requests deleting the **entire member attribute**:
 
 ~~~ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -222,11 +222,11 @@ changetype: modify
 delete: member
 ~~~
 
-Với objectClass **groupOfNames** thông thường, việc xóa thành viên cuối cùng sẽ vi phạm ràng buộc **member là thuộc tính bắt buộc** và server từ chối, thường bằng lỗi **objectClassViolation (65)**. Không nên dựa vào lỗi schema để thay cho kiểm tra điều kiện nghiệp vụ “nhóm không được rỗng”.
+With the standard **groupOfNames** objectClass, removing the last member violates the constraint that **member is a required attribute** and the server rejects it, typically with **objectClassViolation (65)**. Do not rely on schema errors as a substitute for checking the business rule "the group must not be empty".
 
-## 5. Rủi ro khi thao tác qua Spring Data LDAP Repository
+## 5. Risks When Operating via Spring Data LDAP Repository
 
-Spring Data LDAP cung cấp mô hình **repository** và ánh xạ entry sang đối tượng Java. Ví dụ:
+Spring Data LDAP provides the **repository** model and maps entries to Java objects. For example:
 
 ~~~java
 import java.util.Set;
@@ -246,7 +246,7 @@ public class DirectoryGroup {
     @Attribute(name = "member")
     private Set<String> members;
 
-    // Constructors, getters và setters được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ~~~
 
@@ -260,12 +260,12 @@ public interface DirectoryGroupRepository
 }
 ~~~
 
-Đoạn mã minh họa **@Entry**, **@Id** và **@Attribute** dùng trong ánh xạ Spring LDAP ODM. Khi dùng derived query, tên thuộc tính trong phương thức repository cần phù hợp tên property Java hoặc quy ước mapping thực tế; cần kiểm chứng truy vấn trên phiên bản Spring Data LDAP của dự án.
+This code illustrates **@Entry**, **@Id**, and **@Attribute** used in Spring LDAP ODM mapping. When using derived queries, property names in repository methods must match the actual Java property names or mapping conventions; verify queries against your project's Spring Data LDAP version.
 
-Trong một service, kiểu mã sau có **nguy cơ** nếu dữ liệu nhóm có thể bị cập nhật bởi nhiều request:
+In a service, the following code pattern carries **risk** if group data can be updated by multiple requests:
 
 ~~~java
-// Minh họa luồng nghiệp vụ, lược bỏ xử lý lỗi và getters/setters.
+// Business flow illustration; error handling and getters/setters omitted.
 DirectoryGroup group =
     repository.findByCommonName("developers").orElseThrow();
 
@@ -275,15 +275,15 @@ group.getMembers().add(
 repository.save(group);
 ~~~
 
-Nếu request khác đã đọc entry trước đó và sau đó cũng lưu một **group object cũ** của riêng nó, các giá trị thành viên đã thay đổi ngoài request có thể bị đưa về trạng thái cũ. Tùy phiên bản và đường đi implementation, Spring LDAP ODM có thể đọc entry hiện tại và tính những **ModificationItem** cần gửi, nhưng việc đó **không tự bảo đảm phát hiện xung đột với snapshot nghiệp vụ** mà request đã tải từ trước.
+If another request read the entry earlier and later saves its own **stale group object**, member values changed outside the request may be reverted to the old state. Depending on the version and implementation path, Spring LDAP ODM may read the current entry and compute which **ModificationItem**s to send, yet that **does not automatically detect conflicts against the business snapshot** that the request loaded earlier.
 
-Không nên kết luận rằng **save(...) luôn phát ra một LDAP REPLACE cho mọi thuộc tính**, vì cách tạo phép sửa phụ thuộc API, mapping và trạng thái entry. Điều quan trọng là: **một Java entity được tải cũ rồi save lại không mặc nhiên có optimistic locking**. Muốn bảo vệ thuộc tính đa trị trước concurrent additions, hãy xem xét thao tác **ADD_ATTRIBUTE** hoặc cơ chế kiểm tra xung đột phía server.
+Do not conclude that **save(...) always emits an LDAP REPLACE for every attribute**, because how modifications are generated depends on the API, mapping, and entry state. What matters is: **a stale-loaded Java entity passed to save(...) does not inherently have optimistic locking**. To protect multi-valued attributes against concurrent additions, consider **ADD_ATTRIBUTE** or a server-side conflict-checking mechanism.
 
-Tình huống với thuộc tính **đơn trị** cũng có thể mất cập nhật: A và B cùng đọc **telephoneNumber=100**, A sửa thành **101**, B sửa thành **102**. Nếu B ghi sau, giá trị thành **102** dù A đã được báo thành công. **ADD_ATTRIBUTE** không giải quyết được xung đột kiểu “hai người muốn đặt hai giá trị khác nhau cho cùng một trường đơn trị”.
+Single-valued attributes can also suffer lost updates: A and B both read **telephoneNumber=100**, A updates it to **101**, and B updates it to **102**. If B writes last, the value becomes **102** even though A received success. **ADD_ATTRIBUTE** does not resolve conflicts of the form "two writers want to set two different values for the same single-valued field".
 
-## 6. Cập nhật chính xác bằng LdapTemplate và JNDI
+## 6. Precise Updates Using LdapTemplate and JNDI
 
-Nếu yêu cầu là **thêm đúng một member** vào nhóm, có thể gọi **LdapTemplate.modifyAttributes(...)** với **ModificationItem** ở cấp LDAP, tránh việc dựng lại toàn bộ tập member từ bản sao cũ.
+If the requirement is to **add exactly one member** to a group, you can call **LdapTemplate.modifyAttributes(...)** with a **ModificationItem** at the LDAP level, avoiding rebuilding the whole member set from a stale copy.
 
 ~~~java
 import javax.naming.Name;
@@ -303,11 +303,11 @@ public class MembershipService {
     }
 
     public void addMember(String uid) throws NamingException {
-        // ContextSource đã cấu hình base = dc=example,dc=org.
+        // ContextSource is already configured with base = dc=example,dc=org.
         Name groupRelativeDn =
             new LdapName("cn=developers,ou=groups");
 
-        // Rdn escape giá trị uid theo quy tắc DN.
+        // Rdn escapes the uid value according to DN rules.
         LdapName memberFullDn =
             new LdapName("ou=people,dc=example,dc=org");
         memberFullDn.add(new Rdn("uid", uid));
@@ -323,15 +323,15 @@ public class MembershipService {
 }
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. **groupRelativeDn** tương đối với **dc=example,dc=org** đã đặt ở **ContextSource**. Nếu truyền luôn full DN trong mô hình cấu hình này, rất dễ ghép base DN hai lần.
-2. **memberFullDn** phải là DN thực của người dùng vì **groupOfNames.member** chứa DN đầy đủ, không chỉ uid.
-3. **Rdn("uid", uid)** giúp escape giá trị RDN; ứng dụng vẫn phải kiểm tra quyền thêm thành viên và giới hạn uid thuộc nhánh cho phép.
-4. **ADD_ATTRIBUTE** nói trực tiếp với LDAP server rằng chỉ cần thêm một **giá trị** vào member. Hai yêu cầu thêm **hai DN khác nhau** không phải ghi đè toàn bộ set lên nhau.
-5. Lời gọi vẫn có thể thất bại vì ACL, schema, DN không tồn tại, thành viên đã có, mạng hoặc các chính sách khác của server.
+1. **groupRelativeDn** is relative to **dc=example,dc=org** configured on **ContextSource**. Passing a full DN in this configuration easily causes the base DN to be appended twice.
+2. **memberFullDn** must be the user's actual DN because **groupOfNames.member** stores full DNs, not just uids.
+3. **Rdn("uid", uid)** escapes the RDN value; the application must still verify permission to add members and ensure uid belongs to an allowed branch.
+4. **ADD_ATTRIBUTE** instructs the LDAP server directly to add just one **value** to member. Two requests adding **two different DNs** do not overwrite the entire set over one another.
+5. The call can still fail due to ACLs, schema, non-existent DN, existing member, network issues, or other server policies.
 
-Để **xóa một thành viên cụ thể**, đổi thao tác thành:
+To **remove a specific member**, change the operation to:
 
 ~~~java
 ModificationItem removeMember = new ModificationItem(
@@ -342,11 +342,11 @@ ldapTemplate.modifyAttributes(
     groupRelativeDn, new ModificationItem[]{removeMember});
 ~~~
 
-Các biến trên thuộc cùng phạm vi phương thức minh họa. **REMOVE_ATTRIBUTE** với một giá trị cụ thể tránh xóa toàn bộ attribute. Nếu giá trị không còn tồn tại, directory có thể trả lỗi **noSuchAttribute (16)**; nếu nghiệp vụ xem “đã vắng mặt” là thành công, cần xử lý riêng theo chính sách idempotency.
+The variables above belong to the same illustrative method scope. **REMOVE_ATTRIBUTE** with a specific value avoids deleting the entire attribute. If the value no longer exists, the directory may return **noSuchAttribute (16)**; if the business logic treats "already absent" as success, handle it explicitly according to your idempotency policy.
 
-### 6.1. JNDI trực tiếp cũng làm được điều tương tự
+### 6.1. Direct JNDI Can Do the Same Thing
 
-Khi không dùng Spring LDAP, **DirContext.modifyAttributes(...)** nhận cùng kiểu **ModificationItem[]**:
+When not using Spring LDAP, **DirContext.modifyAttributes(...)** accepts the same **ModificationItem[]** type:
 
 ~~~java
 import javax.naming.NamingException;
@@ -355,7 +355,7 @@ import javax.naming.directory.DirContext;
 import javax.naming.directory.ModificationItem;
 
 public final class RawLdapWriter {
-    // context do caller cung cấp, đã bind qua kết nối có TLS.
+    // context supplied by caller, already bound over a TLS connection.
     public static void addMember(DirContext context)
             throws NamingException {
         context.modifyAttributes(
@@ -373,11 +373,11 @@ public final class RawLdapWriter {
 }
 ~~~
 
-Khi viết ứng dụng thật, bên gọi phải khởi tạo **DirContext** với provider/bind/TLS và đóng context sau khi dùng. Spring LDAP giúp quản lý context và dịch ngoại lệ, nhưng **ngữ nghĩa ADD/DELETE/REPLACE do LDAP protocol và server quy định**.
+In a real application, the caller must initialize **DirContext** with provider/bind/TLS settings and close the context after use. Spring LDAP manages contexts and translates exceptions, while **ADD/DELETE/REPLACE semantics are governed by the LDAP protocol and server**.
 
-### 6.2. Một Modify có nhiều thay đổi vẫn nguyên tử
+### 6.2. One Modify with Multiple Changes Remains Atomic
 
-Ví dụ cần thêm thành viên và cập nhật ghi chú như một thao tác logic trên **cùng một entry**:
+For example, adding a member and updating a note as one logical operation on **the same entry**:
 
 ~~~java
 ModificationItem[] modifications = {
@@ -397,188 +397,188 @@ ldapTemplate.modifyAttributes(
 );
 ~~~
 
-Theo LDAPv3, danh sách này được áp dụng nguyên tử đối với **một entry**. Tuy nhiên, nếu có request khác đồng thời sửa **description**, thao tác REPLACE ở ví dụ vẫn có nguy cơ ghi đè giá trị của request đó. Việc ghép nhiều thay đổi vào một Modify chỉ bảo đảm tính nguyên tử **bên trong một yêu cầu**, không tự ngăn mất cập nhật **giữa hai yêu cầu**.
+Under LDAPv3, this list is applied atomically to **one entry**. However, if another request concurrently modifies **description**, the REPLACE operation in this example can still overwrite that request's value. Grouping multiple changes into one Modify only guarantees atomicity **within a single request**, and does not prevent lost updates **between two requests**.
 
-## 7. Khi nào ADD/DELETE đủ, khi nào cần kiểm tra xung đột?
+## 7. When Are ADD/DELETE Enough, and When Is Conflict Checking Needed?
 
-Thao tác cập nhật nên biểu diễn **ý định nghiệp vụ nhỏ nhất** thay vì ghi lại toàn bộ dữ liệu hiện nhìn thấy:
+An update operation should express the **smallest business intent** rather than rewriting all currently visible data:
 
-| Nhu cầu | Cách ưu tiên | Cần cân nhắc |
+| Requirement | Preferred Approach | Considerations |
 | --- | --- | --- |
-| Thêm một thành viên vào nhóm | **ADD member=DN** | Có thể gặp lỗi nếu giá trị đã tồn tại |
-| Xóa một thành viên | **DELETE member=DN** | Có thể gặp lỗi nếu giá trị không tồn tại; kiểm tra ràng buộc không xóa thành viên cuối |
-| Thêm một email dự phòng vào thuộc tính đa trị | **ADD** đúng giá trị | Schema có thể giới hạn số lượng hoặc loại giá trị |
-| Cập nhật số điện thoại đơn trị | **REPLACE** có kiểm tra xung đột nếu nhiều nguồn ghi | Hai giá trị khác nhau không thể được giữ đồng thời trong một thuộc tính đơn trị |
-| Thay **toàn bộ danh sách thành viên** theo quyết định quản trị | **REPLACE** có điều kiện phiên bản / chính sách khóa | Thay thế phải dựa trên snapshot được xác minh còn hiệu lực |
-| Sửa nhiều thuộc tính trong một entry như một lệnh | **Một LDAP Modify** chứa nhiều phần tử | Nguyên tử trong request nhưng không bảo vệ khỏi request khác |
-| Đồng bộ hàng loạt nhiều entry | Thiết kế idempotency, phân vùng ghi và cơ chế phối hợp | LDAP Modify tiêu chuẩn không là transaction ACID xuyên nhiều entry |
+| Add a member to a group | **ADD member=DN** | May fail if the value already exists |
+| Remove a member | **DELETE member=DN** | May fail if the value does not exist; check constraint against removing the last member |
+| Add a backup email to a multi-valued attribute | **ADD** the exact value | Schema may limit count or value types |
+| Update a single-valued phone number | **REPLACE** with conflict check if multiple writers exist | Two different values cannot be kept simultaneously in a single-valued attribute |
+| Replace the **entire member list** by administrative decision | **REPLACE** with version condition / locking policy | Replacement must rely on a snapshot verified to still be current |
+| Modify multiple attributes of one entry as one command | **One LDAP Modify** with multiple items | Atomic within the request, but does not protect against other requests |
+| Bulk synchronization across multiple entries | Design idempotency, write partitioning, and coordination | Standard LDAP Modify is not an ACID transaction across multiple entries |
 
-Không có giải pháp duy nhất cho mọi loại cạnh tranh:
+There is no single solution for all forms of contention:
 
-- **ADD/DELETE theo giá trị** đặc biệt hiệu quả khi các yêu cầu độc lập thêm/xóa các giá trị khác nhau của thuộc tính đa trị.
-- **Kiểm tra xung đột phía server** cần thiết khi ứng dụng thay toàn bộ tập giá trị hoặc hai bên chỉnh **cùng một giá trị**.
-- **Tuần tự hóa** các thay đổi theo một DN ở tầng ứng dụng có thể hữu ích nếu mọi writer thực sự đi qua cùng cơ chế phối hợp. Lock trong một JVM không bảo vệ được các instance khác hay công cụ quản trị LDAP bên ngoài.
+- **Value-level ADD/DELETE** is especially effective when independent requests add or remove different values of a multi-valued attribute.
+- **Server-side conflict checking** is required when the application replaces the entire set of values or two actors edit **the same value**.
+- **Serializing** changes per DN at the application layer can help if all writers truly go through the same coordination mechanism. A lock in one JVM does not protect against other instances or external LDAP administration tools.
 
-## 8. Optimistic concurrency: kiểm tra điều kiện ngay trên server
+## 8. Optimistic Concurrency: Checking Conditions Directly on the Server
 
-Đối với thao tác bắt buộc **REPLACE toàn bộ attribute**, cách bền vững hơn là thực hiện cập nhật có **điều kiện**: “chỉ ghi nếu entry chưa thay đổi kể từ lúc tôi đọc”.
+For operations that genuinely require **REPLACE of the entire attribute**, a more robust approach is a **conditional update**: "only write if the entry has not changed since I read it".
 
-LDAP có **Assertion Control** được mô tả trong **RFC 4528**, với OID **1.3.6.1.1.12**. Khi server hỗ trợ và client gửi control phù hợp cùng yêu cầu Modify, server kiểm tra điều kiện trước khi sửa entry như **một thao tác nguyên tử**. Nếu điều kiện sai, server trả **assertionFailed (LDAP result code 122)** thay vì áp dụng thay đổi.
+LDAP provides the **Assertion Control** described in **RFC 4528**, with OID **1.3.6.1.1.12**. When the server supports it and the client attaches the appropriate control to the Modify request, the server evaluates the condition before modifying the entry as **one atomic operation**. If the condition is false, the server returns **assertionFailed (LDAP result code 122)** instead of applying the change.
 
 ~~~mermaid
 flowchart TD
-    A["Đọc member cùng phiên bản V"] --> B["Chuẩn bị danh sách mới"]
-    B --> C["Gửi Modify + Assertion Control: phiên bản vẫn là V?"]
-    C --> D{"Điều kiện khớp ở server?"}
-    D -->|Có| E["Áp dụng REPLACE và đổi phiên bản nguyên tử"]
-    D -->|Không| F["assertionFailed 122, không ghi"]
-    F --> G["Đọc lại, hợp nhất/đưa người dùng giải quyết"]
+    A["Read member along with version V"] --> B["Prepare new list"]
+    B --> C["Send Modify + Assertion Control: is version still V?"]
+    C --> D{"Condition matches on server?"}
+    D -->|Yes| E["Apply REPLACE and update version atomically"]
+    D -->|No| F["assertionFailed 122, no write"]
+    F --> G["Re-read, merge, or let user resolve"]
 ~~~
 
-### 8.1. Ví dụ về cơ chế phiên bản ở mức thiết kế
+### 8.1. Design-Level Example of a Versioning Mechanism
 
-Giả sử tổ chức đã định nghĩa trong schema một thuộc tính riêng **appRevision**, có ACL cho phép đọc và chỉ cho phép ứng dụng quản lý việc ghi phiên bản:
+Suppose an organization defines a dedicated **appRevision** attribute in its schema, with ACLs allowing reads and restricting version writes to the managing application:
 
 ~~~text
-T0: đọc entry với appRevision = 8
-T1: người khác cập nhật member và appRevision = 9
-T2: yêu cầu của ta:
+T0: read entry with appRevision = 8
+T1: another writer updates member and sets appRevision = 9
+T2: our request:
       Assertion: (appRevision=8)
       Modify:
-        REPLACE member = tập giá trị dự định
+        REPLACE member = intended value set
         REPLACE appRevision = 9
-T3: server thấy appRevision = 9 -> từ chối, không sửa gì
-T4: client nạp lại dữ liệu và giải quyết xung đột
+T3: server sees appRevision = 9 -> rejects, makes no changes
+T4: client reloads data and resolves conflict
 ~~~
 
-Nếu không có người khác cập nhật giữa T0 và T2, server cho phép Modify và thay member cùng revision trong **một yêu cầu nguyên tử**. Hai writer cùng đọc revision 8 không thể cùng thành công khi cả hai yêu cầu đều kiểm tra 8 và thay revision sang 9 trên cùng server tuân thủ Assertion Control.
+If no other writer updated the entry between T0 and T2, the server allows the Modify and replaces both member and revision in **one atomic request**. Two writers that both read revision 8 cannot both succeed when both assert 8 and transition revision to 9 on the same server honoring the Assertion Control.
 
-**appRevision chỉ là tên thuộc tính minh họa**, không phải thuộc tính tiêu chuẩn có sẵn trong mọi LDAP server. Muốn triển khai thực tế, cần thiết kế schema, sinh giá trị phiên bản theo quy tắc nhất quán, ACL ngăn sửa revision ngoài quy trình và kiểm thử support của server/client. Không tự thêm tên thuộc tính chưa được schema cho phép vào entry.
+**appRevision is only an illustrative attribute name**, not a standard attribute present in every LDAP server. Implementing this in practice requires schema design, consistent version generation rules, ACLs preventing out-of-band revision edits, and testing server/client support. Never add an attribute name to an entry unless the schema permits it.
 
-Để khảo sát server có quảng bá Assertion Control hay không:
+To inspect whether the server advertises the Assertion Control:
 
 ~~~bash
 ldapsearch -LLL -x -H "$LDAP_URI" \
   -b "" -s base '(objectClass=*)' supportedControl
 ~~~
 
-Tìm giá trị **1.3.6.1.1.12** trong **supportedControl**. Một số server chỉ công bố control theo quyền của client hoặc cấu hình; phải xác nhận trên server mục tiêu. Khi yêu cầu tính nhất quán nghiêm ngặt, **criticality** của Assertion Control nên được đặt phù hợp để không âm thầm thực thi cập nhật khi server không hỗ trợ control.
+Look for **1.3.6.1.1.12** in **supportedControl**. Some servers advertise controls based on client privileges or configuration; verify on the target server. When strict consistency is required, the Assertion Control's **criticality** should be set appropriately so the update does not silently execute if the server lacks support for the control.
 
-**Không dùng read → ldapcompare → modify tách rời** để thay thế cơ chế này: giữa lần so sánh và Modify vẫn có một cửa sổ race condition.
+**Do not use a separate read → ldapcompare → modify** sequence as a replacement for this mechanism: between the compare and the Modify there is still a race-condition window.
 
-### 8.2. Có nên dùng modifyTimestamp hoặc entryUUID làm version?
+### 8.2. Should modifyTimestamp or entryUUID Be Used as a Version?
 
-- **entryUUID** thường dùng làm định danh ổn định của entry trong một số server; **không phải phiên bản thay đổi**. Nó không giúp phát hiện một entry đã bị chỉnh sửa sau khi đọc.
-- **modifyTimestamp** là operational attribute phản ánh thời điểm cập nhật theo quy định của server. Tuy nhiên, nó có giới hạn về độ phân giải, hành vi triển khai, quyền đọc và tình huống replication; không nên coi là cơ chế optimistic locking đủ mạnh nếu chưa kiểm chứng.
-- **@Id** trong Spring Data LDAP lưu DN hoặc tên entry, **không phải khóa phiên bản**. Không suy ra rằng repository **save(...)** có cơ chế **@Version** tương tự Spring Data JPA; chỉ sử dụng khả năng concurrency đã được thư viện và directory xác nhận.
+- **entryUUID** is typically used as a stable entry identifier on some servers; it is **not a change version**. It does not detect whether an entry was edited after being read.
+- **modifyTimestamp** is an operational attribute reflecting the update time as maintained by the server. However, it has limitations regarding resolution, implementation behavior, read permissions, and replication; it should not be treated as a strong optimistic locking mechanism without verification.
+- **@Id** in Spring Data LDAP stores the DN or entry identifier, **not a version key**. Do not assume repository **save(...)** has a **@Version** mechanism like Spring Data JPA; only rely on concurrency capabilities verified for both the library and directory.
 
-Với workload nhạy cảm về xung đột, cần chọn một token thay đổi thực sự phù hợp, kiểm tra ở phía server và xác định rõ điều gì xảy ra khi nhận **assertionFailed**. Không retry nguyên payload REPLACE cũ một cách mù quáng, vì lệnh retry sẽ lặp lại mục tiêu ghi đè dữ liệu mới.
+For conflict-sensitive workloads, choose a genuinely suitable change token, enforce the check on the server side, and define clearly what happens when receiving **assertionFailed**. Never blindly retry the old REPLACE payload, because retrying simply repeats the attempt to overwrite newer data.
 
-## 9. Những tình huống thực tế cần đặc biệt chú ý
+## 9. Practical Scenarios Deserving Special Attention
 
-### 9.1. Giao diện quản trị có biểu mẫu chỉnh sửa cả entry
+### 9.1. Admin UI with a Full-Entry Edit Form
 
-Người quản trị A mở form cập nhật email lúc 09:00; người quản trị B sửa số điện thoại lúc 09:01; A nhấn Lưu lúc 09:03. Nếu form gửi lại toàn bộ dữ liệu cũ và backend đồng bộ toàn bộ object sang directory, số điện thoại có thể bị khôi phục về giá trị cũ.
+Admin A opens the form to update an email at 09:00; Admin B updates the phone number at 09:01; A clicks Save at 09:03. If the form submits all old fields and the backend syncs the entire object back to the directory, the phone number can be reverted to the old value.
 
-Giải pháp: backend xác định **field thực sự thay đổi** và áp dụng Modify chỉ cho các field đó; nếu hai bên sửa cùng field, sử dụng cơ chế phát hiện xung đột hoặc chính sách ghi cuối cùng có chủ đích. Không dựa vào so sánh snapshot cũ ở UI để bảo đảm an toàn trước concurrent writes.
+Solution: have the backend determine **which fields actually changed** and apply Modify only to those fields; if both actors edited the same field, use conflict detection or an explicit last-write-wins policy. Do not rely on comparing an old UI snapshot to guarantee safety against concurrent writes.
 
-### 9.2. Đồng bộ thành viên nhóm từ hai hệ thống
+### 9.2. Synchronizing Group Members from Two Systems
 
-Hệ thống nhân sự thêm người từ phòng ban, hệ thống dự án thêm người theo assignment. Nếu mỗi hệ thống định kỳ **REPLACE toàn bộ member** từ dữ liệu riêng, hai hệ thống có thể liên tục xóa kết quả của nhau. Nên xác định **chủ sở hữu dữ liệu** theo tập giá trị hoặc nhóm riêng, sử dụng delta **ADD/DELETE** khi phù hợp, hay đồng bộ qua một nguồn điều phối duy nhất.
+The HR system adds members based on department, while the project system adds members based on assignments. If each system periodically performs **REPLACE on the entire member list** from its own source data, the two systems can continually erase each other's changes. Establish **data ownership** by value set or separate groups, use **ADD/DELETE** deltas where appropriate, or synchronize through a single coordinator source.
 
-### 9.3. Nhiều instance ứng dụng
+### 9.3. Multiple Application Instances
 
-Hai pod Spring Boot có thể cùng đọc một entry và lưu gần nhau. **synchronized**, **ReentrantLock** hoặc cache trong một instance không phối hợp được tất cả instance. Cơ chế tại LDAP server như Modify theo giá trị và Assertion Control có phạm vi bảo vệ sát nơi dữ liệu được cập nhật hơn.
+Two Spring Boot pods can read the same entry and save close together. **synchronized**, **ReentrantLock**, or an in-memory cache within one instance cannot coordinate across all instances. LDAP-server mechanisms such as value-level Modify and Assertion Control operate right where the data is updated.
 
-### 9.4. Directory có nhiều server hoặc replication
+### 9.4. Directories with Multiple Servers or Replication
 
-Khi client đọc từ replica A rồi ghi sang server B, có thể gặp dữ liệu chưa đồng bộ. Replication delay, topology đa master và chính sách giải quyết xung đột của từng sản phẩm directory **khác** bài toán lost update trong một server. Muốn bảo đảm nhất quán ở phạm vi nhiều server, cần kiểm chứng khả năng hỗ trợ của chính kiến trúc directory, chọn endpoint đọc/ghi phù hợp và kiểm thử lúc replication chậm.
+When a client reads from replica A and writes to server B, it may encounter out-of-sync data. Replication delay, multi-master topologies, and product-specific conflict resolution policies **differ** from the single-server lost-update problem. To ensure consistency across multiple servers, verify the directory architecture's capabilities, choose appropriate read/write endpoints, and test under replication lag.
 
-## 10. Cách thiết kế thao tác cập nhật an toàn
+## 10. Designing Safe Update Operations
 
-Một quy trình tham khảo cho service Spring Data LDAP:
+A reference workflow for a Spring Data LDAP service:
 
-1. **Định danh đúng entry:** xác định DN, base DN tương đối với **ContextSource** và objectClass theo schema; không xây DN từ chuỗi người dùng thiếu escaping.
-2. **Diễn đạt đúng ý định:** “thêm thành viên X” là ADD, “xóa thành viên X” là DELETE, “đặt lại danh sách” mới là REPLACE.
-3. **Giới hạn phạm vi sửa:** chỉ gửi các attribute/giá trị cần đổi. Với LDAP multi-valued attribute, tránh gửi snapshot cũ nếu không có kiểm tra xung đột.
-4. **Kiểm tra điều kiện nghiệp vụ:** quyền thêm người, nhóm tồn tại, người dùng thuộc nhánh được chấp nhận, tránh nhóm rỗng và các quy tắc nghiệp vụ khác.
-5. **Chọn bảo vệ cạnh tranh:** delta operation đủ cho thay đổi độc lập; với thay toàn bộ set cần server-side compare-and-modify hoặc cơ chế phối hợp writer tương đương.
-6. **Phân biệt lỗi:** attributeOrValueExists (20), noSuchAttribute (16), constraintViolation (19), insufficientAccessRights (50), objectClassViolation (65), assertionFailed (122) và lỗi kết nối có cách xử lý khác nhau.
-7. **Xác minh kết quả:** khi cần độ chắc chắn cao, đọc lại entry từ endpoint có bảo đảm nhất quán phù hợp; không xem phản hồi “success” của một REPLACE là bằng chứng không có cập nhật khác bị mất.
-8. **Giữ an toàn:** dùng LDAPS/StartTLS có xác minh chứng chỉ, bind DN có quyền tối thiểu, filter có tham số, ghi log đủ để đối chiếu request nhưng không làm lộ mật khẩu hoặc dữ liệu nhạy cảm.
+1. **Identify the entry accurately:** determine the DN, the base DN relative to **ContextSource**, and the schema's objectClasses; never construct DNs from unescaped user strings.
+2. **Express the exact intent:** "add member X" is ADD, "remove member X" is DELETE, and only "reset the entire list" is REPLACE.
+3. **Limit modification scope:** send only the attributes/values that need to change. For LDAP multi-valued attributes, avoid sending a stale snapshot without conflict checking.
+4. **Validate business preconditions:** permission to add users, group existence, user belonging to an allowed branch, avoiding empty groups, and other business rules.
+5. **Select concurrency protection:** delta operations suffice for independent value changes; full-set replacement requires server-side compare-and-modify or equivalent writer coordination.
+6. **Distinguish errors:** attributeOrValueExists (20), noSuchAttribute (16), constraintViolation (19), insufficientAccessRights (50), objectClassViolation (65), assertionFailed (122), and connection errors each require different handling.
+7. **Verify the outcome:** when high certainty is needed, re-read the entry from an endpoint with appropriate consistency guarantees; do not treat a "success" response from a REPLACE as proof that no other update was lost.
+8. **Maintain security:** use LDAPS/StartTLS with certificate verification, a least-privilege bind DN, parameterized filters, and audit logging sufficient to trace requests without leaking passwords or sensitive data.
 
-### 10.1. Bảng lựa chọn nhanh
+### 10.1. Quick Decision Table
 
-| Câu hỏi | Nếu câu trả lời là “có” | Hướng xử lý |
+| Question | If the answer is "yes" | Recommended Approach |
 | --- | --- | --- |
-| Chỉ muốn thêm một phần tử vào thuộc tính đa trị? | Có | **ADD_ATTRIBUTE** trực tiếp |
-| Chỉ muốn xóa một phần tử cụ thể? | Có | **REMOVE_ATTRIBUTE** kèm giá trị |
-| Muốn ghi đè toàn bộ tập giá trị dựa trên dữ liệu vừa đọc? | Có | **REPLACE** kèm kiểm tra phiên bản/điều kiện ở server |
-| Cần cập nhật nhiều thuộc tính của cùng entry cùng lúc? | Có | Đặt nhiều phần tử trong **một Modify request** |
-| Cần cập nhật nhiều entry như một transaction? | Có | Thiết kế workflow/reconciliation riêng; không kỳ vọng một Modify bao trùm các entry |
-| Có nhiều instance hoặc nhiều nguồn ghi? | Có | Tránh lock cục bộ; kiểm chứng phối hợp tại server và chính sách replication |
+| Only adding one element to a multi-valued attribute? | Yes | Direct **ADD_ATTRIBUTE** |
+| Only removing one specific element? | Yes | **REMOVE_ATTRIBUTE** with the value |
+| Overwriting the entire value set based on recently read data? | Yes | **REPLACE** with server-side version/condition check |
+| Need to update multiple attributes of the same entry together? | Yes | Place multiple items in **one Modify request** |
+| Need to update multiple entries as a transaction? | Yes | Design a separate workflow/reconciliation; do not expect one Modify to span entries |
+| Multiple instances or multiple writers? | Yes | Avoid local-only locks; verify server-side coordination and replication policy |
 
-## 11. Kiểm thử mất cập nhật với LDAP directory
+## 11. Testing Lost Updates Against an LDAP Directory
 
-Kiểm thử liên quan concurrency phải xác nhận **trạng thái sau cùng trên server**, không chỉ xác nhận hai phương thức Java không ném exception.
+Concurrency tests must assert the **final state on the server**, not merely assert that two Java methods did not throw an exception.
 
-| Kịch bản | Cách kiểm thử | Kết quả mong đợi |
+| Scenario | How to Test | Expected Result |
 | --- | --- | --- |
-| Hai bản sao cũ dùng REPLACE | Đọc trạng thái ban đầu một lần cho A và B, sau đó ghi hai danh sách khác nhau theo thứ tự A → B | Mô phỏng thấy mất cập nhật của A |
-| Hai request ADD khác giá trị | Reset nhóm về {Linh}, cho A thêm An và B thêm Bình bằng ADD | Cả An và Bình đều còn |
-| ADD trùng giá trị | Gửi ADD An hai lần | Lần hai bị báo đã tồn tại hoặc được service xử lý idempotent đúng chính sách |
-| DELETE đúng một giá trị | Nhóm có {Linh, An, Bình}, xóa An | Linh và Bình vẫn còn |
-| REPLACE có assertion | Hai request cùng đọc revision 8, cùng gửi Modify kiểm tra revision=8 | Tối đa một thành công; request còn lại nhận conflict |
-| Xóa thành viên cuối | Với groupOfNames chỉ còn một member, yêu cầu xóa giá trị đó | Server chặn nếu kết quả vi phạm schema |
-| Thiếu quyền ghi | Bind bằng tài khoản chỉ đọc rồi MODIFY member | Server từ chối, dữ liệu không đổi |
-| Replication delay | Đọc/ghi qua nhiều server trong topology thử nghiệm | Ghi nhận hành vi nhất quán thực tế, không giả định như single-server |
+| Two stale snapshots using REPLACE | Read the initial state once for A and B, then write two different lists in order A → B | Demonstrates lost update of A's change |
+| Two ADD requests with different values | Reset group to {Linh}, have A add An and B add Bình via ADD | Both An and Bình are present |
+| Duplicate ADD value | Send ADD An twice | Second attempt reports already exists or is handled idempotently per service policy |
+| DELETE a single value | Group has {Linh, An, Bình}, delete An | Linh and Bình remain |
+| REPLACE with assertion | Two requests both read revision 8 and send Modify asserting revision=8 | At most one succeeds; the other receives a conflict |
+| Remove the last member | With groupOfNames having only one member, request deleting that value | Server rejects if the result violates schema |
+| Missing write permission | Bind with a read-only account and MODIFY member | Server rejects, data unchanged |
+| Replication delay | Read/write across multiple servers in a test topology | Observe real consistency behavior rather than assuming single-server behavior |
 
-Để kiểm thử xác định, không cần tạo hàng trăm thread hoặc chèn **sleep** ngẫu nhiên. Có thể tạo trước **hai bản sao dữ liệu giống nhau**, kiểm soát thứ tự lệnh ghi và kiểm tra trạng thái LDAP sau mỗi lệnh. Sau đó bổ sung integration test có **barrier** đồng bộ hai writer, thu thập kết quả của từng request để kiểm tra hành vi dưới áp lực cạnh tranh thực.
+For deterministic tests, you do not need to spawn hundreds of threads or insert random **sleep** calls. You can pre-load **two identical data snapshots**, control the order of write commands, and inspect the LDAP state after each command. Then add integration tests with a **barrier** synchronizing two writers and collecting each request's outcome to verify behavior under real contention.
 
-Với Spring, test dùng mock **LdapRepository** chỉ kiểm tra logic service và không thể chứng minh LDAP Modify có đúng semantics hoặc server có hỗ trợ Assertion Control. Cần integration test trên **directory thực/nhúng** có schema, ACL và các control phù hợp. Nếu môi trường dùng OpenLDAP production, nên có kiểm thử OpenLDAP tương ứng vì server nhúng khác có thể xử lý control và quyền truy cập khác.
+With Spring, tests mocking **LdapRepository** only exercise service logic and cannot prove that LDAP Modify has the right semantics or that the server supports Assertion Control. Integration tests against a **real/embedded directory** with matching schema, ACLs, and controls are necessary. If production uses OpenLDAP, include matching OpenLDAP tests because another embedded server may handle controls and permissions differently.
 
-Ví dụ tiêu chí đánh giá hai lệnh ADD:
+Example evaluation criteria for two ADD commands:
 
 ~~~text
-Ban đầu:       member = {Linh}
-Thực hiện A:   ADD member An
-Thực hiện B:   ADD member Bình
-Kỳ vọng:       member = {Linh, An, Bình}
-Không yêu cầu: thứ tự liệt kê các giá trị member phải cố định
+Initial:       member = {Linh}
+Execute A:     ADD member An
+Execute B:     ADD member Bình
+Expected:      member = {Linh, An, Bình}
+Not required:  fixed listing order of member values
 ~~~
 
-Đa số LDAP attributes đa trị không bảo đảm thứ tự có ý nghĩa. Trong test, so sánh **tập giá trị**, không so sánh thứ tự các dòng **member** từ kết quả ldapsearch.
+Most multi-valued LDAP attributes do not guarantee meaningful ordering. In tests, compare **sets of values**, not the line order of **member** entries returned by ldapsearch.
 
-## 12. Sai lầm thường gặp và câu hỏi ôn tập
+## 12. Common Pitfalls and Review Questions
 
-**Sai lầm 1 — “LDAP Modify là atomic, vậy chắc chắn không mất cập nhật.”** Một Modify có tính nguyên tử trong phạm vi entry được sửa, nhưng hai Modify độc lập vẫn có thể ghi đè kết quả của nhau.
+**Pitfall 1 — "LDAP Modify is atomic, so lost updates definitely cannot happen."** A Modify is atomic within the entry being modified, yet two independent Modifies can still overwrite each other's results.
 
-**Sai lầm 2 — “Trước khi REPLACE, đọc lại entry lần nữa là đủ.”** Một writer khác vẫn có thể ghi sau lần đọc cuối cùng và trước lệnh Modify. Đây là lỗi **time-of-check to time-of-use**.
+**Pitfall 2 — "Re-reading the entry right before REPLACE is enough."** Another writer can still write after the final read and before the Modify command. This is a **time-of-check to time-of-use** bug.
 
-**Sai lầm 3 — “Repository.save(...) luôn bảo vệ được concurrency như một ORM có @Version.”** Không được tự suy diễn từ tên method. Cần xem đúng phiên bản, request LDAP thực gửi và cơ chế phát hiện xung đột có được cấu hình hay không.
+**Pitfall 3 — "Repository.save(...) always protects concurrency like an ORM with @Version."** Never assume from method names. Inspect the exact version, actual LDAP requests sent, and whether conflict detection is configured.
 
-**Sai lầm 4 — “Muốn bỏ một member thì dùng delete member không kèm giá trị.”** Cách đó xóa toàn bộ attribute; muốn bỏ một giá trị phải chỉ rõ DN cần xóa.
+**Pitfall 4 — "To remove one member, use delete member without a value."** That deletes the entire attribute; to remove one value you must specify the DN to delete.
 
-**Sai lầm 5 — “Thành công nghĩa là không có vấn đề nhất quán.”** Lost update có thể xảy ra dù cả hai yêu cầu đều nhận thành công và LDAP vẫn đúng schema.
+**Pitfall 5 — "Success means there is no consistency problem."** Lost updates can occur even when both requests return success and LDAP remains schema-valid.
 
-**Câu hỏi tự kiểm tra:**
+**Self-Check Questions:**
 
-1. Tại sao hai người cùng thêm thành viên bằng REPLACE có thể dẫn đến lost update?
-2. Khác biệt giữa nguyên tử của **một Modify request** và chuỗi **read–modify–write** là gì?
-3. Khi nào nên dùng **ADD_ATTRIBUTE**, **REMOVE_ATTRIBUTE**, **REPLACE_ATTRIBUTE**?
-4. Nếu hai người cùng sửa thuộc tính **telephoneNumber** đơn trị, ADD có giải quyết xung đột không?
-5. Vì sao **entryUUID** và **DN** không tự đóng vai trò phiên bản của entry?
-6. Assertion Control giúp giải quyết cửa sổ race condition như thế nào? Client cần làm gì khi nhận **assertionFailed 122**?
-7. Tại sao cần integration test với LDAP server thay vì chỉ mock repository?
+1. Why can two users concurrently adding members via REPLACE cause a lost update?
+2. What is the difference between the atomicity of **one Modify request** and a **read–modify–write** sequence?
+3. When should **ADD_ATTRIBUTE**, **REMOVE_ATTRIBUTE**, and **REPLACE_ATTRIBUTE** be used?
+4. If two users edit the single-valued **telephoneNumber** attribute concurrently, does ADD resolve the conflict?
+5. Why do **entryUUID** and **DN** not inherently act as an entry version?
+6. How does Assertion Control address the race-condition window? What should the client do upon receiving **assertionFailed 122**?
+7. Why are integration tests against an LDAP server needed instead of only mocking the repository?
 
-## 13. Tổng kết và tài liệu tham khảo
+## 13. Summary and References
 
-**Nguy cơ mất cập nhật khi thay thế toàn bộ thuộc tính** xuất hiện khi nhiều client đọc các bản sao cũ và gửi **REPLACE** cho cùng một thuộc tính LDAP. Với thuộc tính đa trị như **groupOfNames.member**, cách sửa tốt hơn cho thay đổi độc lập thường là **ADD/DELETE đúng giá trị**. Với yêu cầu thay cả tập dữ liệu hoặc sửa cùng một thuộc tính đơn trị, cần phát hiện xung đột **ngay tại server**, chẳng hạn qua LDAP Assertion Control nếu directory hỗ trợ. Cần phân biệt tính nguyên tử của từng yêu cầu Modify với tính nhất quán của toàn bộ quy trình nghiệp vụ.
+**The risk of lost updates when replacing an entire attribute** arises when multiple clients read stale snapshots and send **REPLACE** for the same LDAP attribute. For multi-valued attributes such as **groupOfNames.member**, a better approach for independent changes is usually **value-level ADD/DELETE**. When replacing the entire data set or editing the same single-valued attribute is required, conflicts must be detected **directly on the server**, such as via LDAP Assertion Control if supported by the directory. Distinguish the atomicity of an individual Modify request from the consistency of the overall business process.
 
-Tài liệu đối chiếu:
+References:
 
-- [RFC 4511 — LDAPv3 Modify Operation](https://www.rfc-editor.org/rfc/rfc4511.html#section-4.6): ngữ nghĩa add/delete/replace và tính nguyên tử của các sửa đổi trong một request.
-- [RFC 4528 — LDAP Assertion Control](https://www.rfc-editor.org/rfc/rfc4528.html): điều kiện thực thi thao tác, OID **1.3.6.1.1.12** và kết quả **assertionFailed**.
-- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): các overload **modifyAttributes(...)**, **lookupContext(...)** và thao tác ODM.
-- [Spring LDAP — Basic Usage](https://docs.spring.io/spring-ldap/reference/spring-ldap-basic-usage.html): cập nhật attribute qua LDAP Modify và các API hỗ trợ.
-- [Spring Data LDAP — Reference](https://docs.spring.io/spring-data/ldap/reference/): mô hình repository và ánh xạ object sang LDAP entry.
+- [RFC 4511 — LDAPv3 Modify Operation](https://www.rfc-editor.org/rfc/rfc4511.html#section-4.6): add/delete/replace semantics and atomicity of modifications within a single request.
+- [RFC 4528 — LDAP Assertion Control](https://www.rfc-editor.org/rfc/rfc4528.html): conditional execution of operations, OID **1.3.6.1.1.12**, and **assertionFailed** result.
+- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): **modifyAttributes(...)** overloads, **lookupContext(...)**, and ODM operations.
+- [Spring LDAP — Basic Usage](https://docs.spring.io/spring-ldap/reference/spring-ldap-basic-usage.html): attribute updates via LDAP Modify and supporting APIs.
+- [Spring Data LDAP — Reference](https://docs.spring.io/spring-data/ldap/reference/): repository model and mapping objects to LDAP entries.

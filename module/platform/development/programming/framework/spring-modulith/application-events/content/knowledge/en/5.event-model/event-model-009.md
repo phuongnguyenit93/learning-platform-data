@@ -1,25 +1,25 @@
-# Thời điểm phát sinh
+# Occurrence Timing
 
-Trong ứng dụng Spring Modulith, một sự kiện như `OrderPaid` không đơn giản là “được phát khi phương thức gọi `publishEvent()`”. Để thiết kế giao tiếp giữa các module đáng tin cậy, cần phân biệt **thời điểm một sự thật nghiệp vụ được xác lập**, **thời điểm đối tượng event được tạo**, **thời điểm publish vào cơ chế Spring**, **thời điểm transaction nguồn commit**, và **thời điểm mỗi consumer thực sự xử lý xong**.
+In a Spring Modulith application, an event such as `OrderPaid` is not simply "emitted when a method calls `publishEvent()`." To design reliable inter-module communication, you must distinguish **when a business fact is established**, **when the event object is created**, **when it is published to Spring's mechanism**, **when the source transaction commits**, and **when each consumer actually finishes processing**.
 
-Bài học thuộc chương **Mô hình sự kiện** của **SPRING_MODULITH_APPLICATION_EVENTS**. Phạm vi ứng dụng là tổ chức giao tiếp qua application events giữa các module Spring Modulith nhằm giảm phụ thuộc và giữ ranh giới nghiệp vụ; đặc biệt chú trọng xử lý sau commit, Event Publication Registry, retry, kiểm thử và quan sát quá trình giao sự kiện. Đặt sai thời điểm phát sinh có thể dẫn đến email xác nhận được gửi cho giao dịch đã rollback, cộng điểm khi thanh toán chưa hoàn tất, hoặc mất một tác vụ hậu commit sau khi JVM dừng.
+This lesson belongs to the **Event Model** chapter of **SPRING_MODULITH_APPLICATION_EVENTS**. The application scope is organizing communication via application events across Spring Modulith modules to reduce coupling and preserve business boundaries, with particular emphasis on post-commit processing, the Event Publication Registry, retries, testing, and observing event delivery. Getting occurrence timing wrong can result in sending confirmation emails for rolled-back transactions, awarding points when payment has not completed, or losing post-commit work after a JVM shutdown.
 
-Sau bài học, bạn phải lý giải được **event nên đại diện cho mốc nghiệp vụ nào**, event được publish **ở đâu trong transaction**, consumer được kích hoạt **ở pha nào**, và vì sao timestamp trong payload **không phải** bằng chứng rằng listener đã hoàn tất.
+After this lesson, you should be able to explain **which business milestone an event should represent**, **where in a transaction the event is published**, **which phase triggers consumers**, and **why a timestamp in the payload is not proof that listeners have completed**.
 
-## 1. “Thời điểm phát sinh” có nhiều nghĩa
+## 1. "Occurrence Timing" Has Multiple Meanings
 
-Xét luồng thanh toán đơn hàng. Người dùng bấm “Thanh toán”, hệ thống gọi một cổng thanh toán, nhận kết quả, ghi nhận trạng thái đơn hàng và có thể cần gửi thông báo hoặc tích điểm. Các mốc sau khác nhau:
+Consider an order payment flow. A user clicks "Pay", the system calls a payment gateway, receives a result, records the order status, and may need to send a notification or award loyalty points. These milestones are distinct:
 
-| Mốc | Ý nghĩa | Có phải bằng chứng nghiệp vụ đã commit? |
+| Milestone | Meaning | Proof That Business State Committed? |
 | --- | --- | --- |
-| **Yêu cầu đến** (`requestedAt`) | Server nhận yêu cầu/command hoặc webhook | Không |
-| **Sự thật nghiệp vụ được xác lập trong logic** | Ứng dụng đã kiểm tra và chấp nhận chuyển trạng thái `PENDING → PAID` | Chưa; transaction vẫn có thể rollback |
-| **Event được tạo** (`occurredAt` theo quy ước contract) | Tạo payload `OrderPaid` biểu diễn transition đó | Chưa |
-| **Event được publish** | Gọi `ApplicationEventPublisher.publishEvent(...)` | Chưa; API publish không tự commit transaction |
-| **Transaction nguồn commit** | Dữ liệu nguồn trở thành trạng thái đã commit | Có, đối với dữ liệu trong transaction nguồn |
-| **Listener bắt đầu/hoàn thành** (`startedAt`, `processedAt`) | Consumer thực thi và hoàn tất phản ứng của riêng mình | Chỉ là bằng chứng của consumer tương ứng |
+| **Request arrival** (`requestedAt`) | Server receives a request/command or webhook | No |
+| **Business fact established in logic** | Application validated and accepted transitioning `PENDING → PAID` | Not yet; the transaction can still roll back |
+| **Event created** (`occurredAt` per contract convention) | Construct the `OrderPaid` payload representing that transition | Not yet |
+| **Event published** | Call `ApplicationEventPublisher.publishEvent(...)` | Not yet; publishing does not commit the transaction |
+| **Source transaction commits** | Source data becomes durably committed | Yes, for data inside the source transaction |
+| **Listener starts/completes** (`startedAt`, `processedAt`) | Consumer executes and finishes its own reaction | Proof only for that specific consumer |
 
-Các mốc này có thể cách nhau vài mili giây hoặc lâu hơn nhiều nếu listener xử lý bất đồng bộ, gặp lỗi rồi retry. Khi có nhiều consumer, **mỗi consumer có thời điểm hoàn tất riêng**; không tồn tại một thời điểm “tất cả đã xong” chỉ vì producer vừa gọi `publishEvent()`.
+These milestones may be separated by a few milliseconds—or much longer if a listener runs asynchronously, fails, and retries. When multiple consumers exist, **each consumer has its own completion time**; there is no single instant when "everything is done" just because the producer called `publishEvent()`.
 
 ~~~mermaid
 sequenceDiagram
@@ -29,55 +29,55 @@ sequenceDiagram
     participant Events as Event infrastructure
     participant Loyalty as loyalty / Consumer
 
-    Client->>Orders: Xác nhận thanh toán hợp lệ
-    Orders->>Orders: Kiểm tra + chuyển PENDING sang PAID
-    Orders->>Orders: Tạo OrderPaid(occurredAt)
+    Client->>Orders: Confirm valid payment
+    Orders->>Orders: Validate + transition PENDING to PAID
+    Orders->>Orders: Create OrderPaid(occurredAt)
     Orders->>Events: publishEvent(OrderPaid)
-    Note over Orders,Events: Event đã publish, transaction nguồn chưa chắc commit
-    Orders->>DB: COMMIT transaction nguồn
-    Events-->>Loyalty: Phân phối sau commit
-    Loyalty->>DB: Ghi điểm trong transaction riêng
-    Loyalty-->>Events: Xử lý thành công
+    Note over Orders,Events: Event published; source transaction not yet committed
+    Orders->>DB: COMMIT source transaction
+    Events-->>Loyalty: Dispatch post-commit
+    Loyalty->>DB: Record points in separate transaction
+    Loyalty-->>Events: Processing succeeded
 ~~~
 
-Sơ đồ minh họa listener **sau commit**. Nếu consumer dùng `@EventListener` mặc định đồng bộ, nó có thể chạy **ngay trong lời gọi publish**, trước cả commit. Vì vậy phải xem annotation và cấu hình listener trước khi kết luận mốc xử lý.
+The diagram illustrates a **post-commit** listener. If a consumer uses a default synchronous `@EventListener`, it may execute **inline during the publish call**, even before commit. Always inspect listener annotations and configuration before drawing conclusions about execution timing.
 
-### Hai “đồng hồ” không nên nhập làm một
+### Two "Clocks" That Must Not Be Conflated
 
-- **Đồng hồ nghiệp vụ:** khi nào thanh toán/đặt hàng/hoàn tiền có hiệu lực theo quy tắc của miền nghiệp vụ?
-- **Đồng hồ kỹ thuật:** khi nào event được phát, ghi vào registry, nhận, retry và xử lý xong?
+- **Business clock:** when does a payment/order/refund take effect according to domain rules?
+- **Technical clock:** when is the event emitted, written to the registry, received, retried, and completed?
 
-Ví dụ ngân hàng xác nhận giao dịch lúc 10:00:00, webhook đến lúc 10:00:05, ứng dụng chấp nhận chuyển trạng thái lúc 10:00:06 và hệ thống gửi email lúc 10:00:08. Nếu yêu cầu nghiệp vụ cần thời gian thật của giao dịch từ nguồn thanh toán, `paidAt` có thể là 10:00:00 sau khi xác thực nguồn. Nếu chỉ cần thời điểm hệ thống ghi nhận trạng thái, `occurredAt` có thể là 10:00:06. Hai field phải có định nghĩa chính xác, không gộp lại thành một timestamp mơ hồ.
+For example, a bank confirms a transaction at 10:00:00, the webhook arrives at 10:00:05, the application accepts the state transition at 10:00:06, and the system sends an email at 10:00:08. If the business requires the payment provider's actual transaction timestamp, `paidAt` can be 10:00:00 after verifying the source. If only the moment the system recorded the transition is needed, `occurredAt` can be 10:00:06. Both fields must be precisely defined rather than collapsed into one ambiguous timestamp.
 
-## 2. Trước hết phải chọn đúng mốc nghiệp vụ
+## 2. First, Choose the Right Business Milestone
 
-Một event nên mô tả **sự thật đã được nghiệp vụ chấp nhận**, thay vì chỉ mô tả việc một phương thức đã được gọi. Với `OrderPaid`, mốc phù hợp có thể là *đơn đã được xác nhận thanh toán theo chính sách của orders*. Đừng tạo `OrderPaid` ngay khi người dùng nhấn nút “Thanh toán” nếu hệ thống còn chờ cổng thanh toán phản hồi.
+An event should describe **a fact already accepted by the business**, rather than merely noting that a method was called. For `OrderPaid`, the right milestone might be *the order has been confirmed paid under `orders`' policy*. Never create `OrderPaid` the moment the user clicks "Pay" if the system is still waiting for the payment gateway's response.
 
-| Tình huống | Event phù hợp | Có nên phát `OrderPaid`? |
+| Scenario | Appropriate Event | Should `OrderPaid` Be Published? |
 | --- | --- | --- |
-| Người dùng nhấn nút thanh toán | `PaymentRequested` nếu sự kiện này có ý nghĩa riêng | Chưa |
-| Đã gửi yêu cầu tới cổng thanh toán | `PaymentSubmissionAccepted` nếu cần ghi nhận | Chưa |
-| Cổng thanh toán trả trạng thái đang xử lý | `PaymentPending` nếu thật sự cần các module khác biết | Chưa |
-| Nguồn thanh toán hợp lệ xác nhận thành công, đơn được chuyển `PAID` | `OrderPaid` | Có, khi thực sự có transition |
-| Webhook thành công được gửi lại cho cùng payment reference | Không phát event transition mới nếu đã xử lý | Không phát lần thứ hai |
-| Giao dịch sau đó bị hoàn tiền | `PaymentRefunded` hoặc `OrderRefunded` theo miền nghiệp vụ | Không dùng lại `OrderPaid` |
+| User clicks Pay | `PaymentRequested` if that event has distinct meaning | Not yet |
+| Request sent to payment gateway | `PaymentSubmissionAccepted` if recording is needed | Not yet |
+| Payment gateway returns pending status | `PaymentPending` if other modules truly need to know | Not yet |
+| Trusted payment source confirms success; order moves to `PAID` | `OrderPaid` | Yes, when the transition actually occurs |
+| Success webhook is redelivered for the same payment reference | Do not emit a new transition event if already processed | Do not emit a second time |
+| Transaction is later refunded | `PaymentRefunded` or `OrderRefunded` per domain | Do not reuse `OrderPaid` |
 
-Quy tắc này quan trọng vì consumer thường chỉ biết **contract của event**, không biết chi tiết nội bộ của module phát. Nếu `loyalty` nhận `OrderPaid`, nó phải được phép hiểu rằng điểm thưởng đã có căn cứ nghiệp vụ để xử lý. Đổi nghĩa `OrderPaid` thành “người dùng đã yêu cầu thanh toán” sẽ phá vỡ hợp đồng dù chữ ký Java không thay đổi.
+This rule matters because consumers generally see only **the event contract**, not internal details of the publishing module. If `loyalty` receives `OrderPaid`, it must be entitled to assume reward eligibility has a valid business basis. Changing `OrderPaid` to mean "user requested payment" breaks the contract even when Java signatures stay unchanged.
 
-### Phát event cho transition, không cho mọi lần gọi service
+### Emit Events for Transitions, Not Every Service Call
 
-Một endpoint có thể bị retry bởi client, gateway hoặc hệ thống webhook. Nếu producer tạo `OrderPaid` ở mỗi lần gọi, hai lần yêu cầu giống nhau có thể tạo **hai `eventId` khác nhau** cho cùng một payment và làm khó việc chống lặp ở consumer.
+An endpoint may be retried by a client, gateway, or webhook system. If the producer creates `OrderPaid` on every call, two identical requests could generate **two distinct `eventId`s** for the same payment and undermine consumer deduplication.
 
-Cần bảo vệ hai tầng:
+Protect at two layers:
 
-1. **Producer:** `paymentId` hoặc một khóa nghiệp vụ thích hợp giúp nhận biết transition đã được ghi nhận; chỉ phát `OrderPaid` khi trạng thái thật sự chuyển.
-2. **Consumer:** `eventId` giúp nhận biết **cùng một event** được giao lại; khóa nghiệp vụ có thể bổ sung lớp bảo vệ với các event khác nhau nhưng phản ánh cùng một tác động.
+1. **Producer:** `paymentId` or a suitable business key detects that the transition was already recorded; emit `OrderPaid` only when state genuinely transitions.
+2. **Consumer:** `eventId` detects **the exact same event** being redelivered; a business key can add another layer of protection against distinct events representing the same effect.
 
-Vì vậy, thời điểm phát sinh gắn với **chuyển trạng thái thực**, không gắn với số lần request hoặc số lần publish.
+Thus, occurrence timing belongs to **actual state transitions**, not request counts or publish call counts.
 
-## 3. Thiết kế timestamp trong event contract
+## 3. Designing Timestamps in Event Contracts
 
-Một contract nên phân biệt thời gian nghiệp vụ với các mốc kỹ thuật. Ví dụ:
+A contract should distinguish business time from technical milestones. Example:
 
 ~~~java
 package com.example.shop.orders.events;
@@ -95,45 +95,45 @@ public record OrderPaid(
 ) {}
 ~~~
 
-Ở ví dụ này:
+In this example:
 
-- `paidAt`: thời điểm thanh toán thành công được nguồn đáng tin xác nhận, sau khi quy đổi về `Instant`. Nếu không có timestamp đủ tin cậy từ bên ngoài, hãy định nghĩa rõ thời điểm ứng dụng xác nhận thanh toán thay thế.
-- `occurredAt`: thời điểm module `orders` chấp nhận **transition** nghiệp vụ và tạo event. Nó là một mốc trong luồng nghiệp vụ, **không cam kết đã commit** tại thời điểm tạo.
-- `eventId`: định danh của lần phát sinh sự kiện, dùng để liên kết log/registry và xử lý trùng.
-- `paymentId`: nhận diện giao dịch thanh toán gốc, cần cho tính nhất quán nghiệp vụ qua webhook lặp.
+- `paidAt`: timestamp when payment success was confirmed by a trusted source, converted to `Instant`. If no trustworthy external timestamp exists, explicitly define the application's payment-confirmation timestamp instead.
+- `occurredAt`: timestamp when `orders` accepted the business **transition** and created the event. It marks a point in the business flow and **does not assert that commit already happened** at creation time.
+- `eventId`: identifier of this event occurrence, used to correlate logs/registry records and handle duplicates.
+- `paymentId`: identifies the source payment transaction, essential for business consistency across duplicate webhooks.
 
-**Đừng thêm `committedAt` như một giá trị đã biết ngay khi tạo event trong transaction** nếu bạn không có nguồn xác thực thời điểm commit. Commit diễn ra **sau đó**; không thể dự đoán chính xác nó từ `Instant.now()` lúc publish. Nếu cần thời điểm hệ thống lưu bản ghi thành công, đo và ghi nó bằng cơ chế phù hợp, trình bày rõ đây là mốc kỹ thuật và không thay thế cho commit marker.
+**Do not add `committedAt` as a supposedly known value when creating an event inside a transaction** unless you have an authoritative source for commit time. Commit happens **later**; you cannot predict it accurately from `Instant.now()` at publish time. If you need to know when the system persisted the record successfully, measure and record it with an appropriate mechanism, making clear it is a technical timestamp rather than a substitute for a commit marker.
 
-Những timestamp thường thấy nhưng **không nhất thiết nằm trong payload**:
+Common timestamps that **do not necessarily belong in the payload**:
 
-| Timestamp | Thuộc về | Nên lưu ở đâu? |
+| Timestamp | Belongs To | Where to Store? |
 | --- | --- | --- |
-| `requestedAt` | Request/command đầu vào | Request audit hoặc trace nếu cần |
-| `paidAt` | Nghiệp vụ thanh toán | Hợp đồng event nếu consumer thật sự cần |
-| `occurredAt` | Transition phát event tại producer | Payload, đồng bộ với định nghĩa nghiệp vụ |
-| `publishedAt` | Hạ tầng phát event | Log/metadata publication nếu cần, tránh nhầm với commit |
-| `receivedAt` | Mỗi lần consumer nhận event | Log/telemetry của listener |
-| `processedAt` | Consumer hoàn tất hiệu ứng | Metadata, ledger hoặc lịch sử xử lý của consumer |
-| `retriedAt` | Một lần thử lại | Nhật ký retry/publication, có thể có nhiều bản ghi |
+| `requestedAt` | Incoming request/command | Request audit log or trace if needed |
+| `paidAt` | Payment domain | Event contract if consumers genuinely need it |
+| `occurredAt` | Event-emitting transition at producer | Payload, aligned with business definition |
+| `publishedAt` | Event dispatch infrastructure | Logs/publication metadata if needed; avoid confusing with commit |
+| `receivedAt` | Each consumer delivery attempt | Listener logs/telemetry |
+| `processedAt` | Consumer completes side effect | Consumer metadata, ledger, or processing history |
+| `retriedAt` | A retry attempt | Retry/publication log; may have multiple entries |
 
-**Dùng `Instant` cho mốc tuyệt đối** để tránh mơ hồ múi giờ, đồng hồ mùa hè và `LocalDateTime` không có offset. Khi hiển thị cho người dùng, chuyển `Instant` sang múi giờ mong muốn ở tầng giao diện. Trong test, inject `Clock` để khống chế thời gian, tránh phụ thuộc đồng hồ hệ thống.
+**Use `Instant` for absolute timestamps** to avoid timezone ambiguity, daylight-saving issues, and offset-less `LocalDateTime`. When displaying to users, convert `Instant` to the target timezone in the UI layer. In tests, inject a `Clock` to control time instead of depending on the system clock.
 
-Không dùng `occurredAt` làm định danh duy nhất: độ phân giải đồng hồ không đảm bảo không trùng, các máy có thể lệch giờ và nhiều event có thể phát trong cùng một thời điểm.
+Never use `occurredAt` as a unique identifier: clock resolution does not guarantee uniqueness, machines can drift, and multiple events can occur at the same instant.
 
-## 4. Vị trí publish trong transaction nguồn
+## 4. Publishing Location Inside the Source Transaction
 
-Trong Spring, `ApplicationEventPublisher` là cơ chế phát application event tới các listener đăng ký. Nó **không tự xác lập giao dịch**, không tự lưu event bền vững và không đảm bảo sau commit. Quan hệ với transaction phụ thuộc vào nơi publisher được gọi và kiểu listener đang sử dụng.
+In Spring, `ApplicationEventPublisher` dispatches application events to registered listeners. It **does not establish a transaction on its own**, persist events durably, or guarantee post-commit execution. Its relationship with transactions depends on where the publisher is called and which listener type is used.
 
-Mô hình hợp lý cho transition `OrderPaid` là:
+A sound pattern for the `OrderPaid` transition is:
 
-1. Nhận và xác thực kết quả thanh toán từ nguồn có thẩm quyền.
-2. Mở transaction nghiệp vụ và đọc trạng thái đơn.
-3. Kiểm tra điều kiện transition; bỏ qua đầu vào trùng.
-4. Cập nhật trạng thái đơn và tạo event đại diện cho transition đó.
-5. Gọi `publishEvent(...)` **trong transaction còn hoạt động**, sau khi điều kiện nghiệp vụ đã được xác nhận.
-6. Transaction commit. Những consumer chỉ chạy sau commit mới bắt đầu phản ứng khi transaction nguồn thành công.
+1. Receive and verify the payment result from an authoritative source.
+2. Open the business transaction and load order state.
+3. Check transition conditions; ignore duplicate inputs.
+4. Update order status and construct the event representing that transition.
+5. Call `publishEvent(...)` **while the transaction is still active**, after business conditions have been verified.
+6. Commit the transaction. Post-commit consumers only start reacting once the source transaction succeeds.
 
-### Ví dụ producer có đồng hồ kiểm soát được
+### Producer Example with a Controllable Clock
 
 ~~~java
 package com.example.shop.orders.internal;
@@ -170,7 +170,7 @@ public class OrderPaymentService {
     ) {
         Order order = orders.findById(orderId).orElseThrow();
 
-        // Domain method minh họa: trả false khi đã ghi nhận paymentId.
+        // Illustrative domain method: returns false if paymentId was already recorded.
         boolean transitioned = order.markPaidIfNew(payment.id());
         if (!transitioned) {
             return;
@@ -186,48 +186,48 @@ public class OrderPaymentService {
                 occurredAt
         );
 
-        // Giả sử orders.save tham gia cùng transaction nguồn.
+        // Assume orders.save participates in the same source transaction.
         orders.save(order);
         publisher.publishEvent(event);
     }
 }
 ~~~
 
-`Order`, `OrderRepository`, `VerifiedPayment` và `markPaidIfNew` là các thành phần nghiệp vụ minh họa cần tự triển khai. `VerifiedPayment` phải chứa thông tin **đã xác thực**, chứ không phải dữ liệu người dùng tự khai “đã thanh toán”. `payment.confirmedAt()` cần được xử lý theo quy định tin cậy về thời gian của nguồn thanh toán.
+`Order`, `OrderRepository`, `VerifiedPayment`, and `markPaidIfNew` are illustrative domain components you implement yourself. `VerifiedPayment` must hold **verified** details, not unverified user claims of "already paid." Handle `payment.confirmedAt()` according to your trust rules for the payment provider's clock.
 
-Trong cùng transaction, lệnh `save` và lệnh `publishEvent` xuất hiện liên tiếp trong mã Java, nhưng **database commit xảy ra sau khi phương thức giao dịch hoàn tất**. Vì vậy event được tạo và publish ở bước này vẫn phải được xem là **dự kiến hợp lệ nếu transaction commit thành công**.
+Inside the same transaction, `save` and `publishEvent` appear sequentially in Java code, yet **the database commit occurs after the transactional method finishes**. Therefore, the event created and published at this point should still be treated as **contingently valid once the transaction commits successfully**.
 
-Nếu sau `publishEvent` có exception làm transaction rollback, `OrderPaid` đã được tạo trong bộ nhớ nhưng dữ liệu `PAID` không thành công. Một listener đồng bộ có thể đã nhận event; listener sau commit sẽ không chạy cho transaction đã rollback.
+If an exception after `publishEvent` rolls back the transaction, `OrderPaid` was constructed in memory, yet the `PAID` update failed. A synchronous listener may already have received the event; post-commit listeners will not execute for the rolled-back transaction.
 
-### Đừng publish trước khi kiểm tra bất biến
+### Never Publish Before Checking Invariants
 
 ~~~java
-// Sai: công bố sự thật trước khi biết transaction/logic có thành công hay không.
+// Wrong: publishing the fact before knowing whether logic/transaction succeeds.
 publisher.publishEvent(new OrderPaid(/* ... */));
 order.validatePayment(...);
 order.markPaid(...);
 ~~~
 
-Một consumer có thể nhìn thấy event quá sớm. Cách phù hợp là kiểm tra điều kiện và chuyển trạng thái trước, rồi publish **bên trong transaction** để subscriber hậu commit chỉ xử lý khi commit thành công.
+A consumer could observe the event prematurely. The right approach is validating conditions and updating state first, then publishing **inside the transaction** so post-commit subscribers process only if the commit succeeds.
 
-Điều này cũng không có nghĩa phải publish **sau khi phương thức @Transactional trả về**. Nếu ứng dụng sử dụng Event Publication Registry với bản ghi publication được lưu cùng transaction nguồn, việc publish **trong** transaction là yếu tố quan trọng để lưu ý định giao event nguyên tử với thay đổi nguồn. Nếu publish ở một đoạn code chạy bên ngoài transaction, bạn có thể làm mất liên kết nguyên tử này.
+Nor does this mean you should publish **after the `@Transactional` method returns**. When using the Event Publication Registry with publication records persisted in the source transaction, publishing **inside** the transaction is vital for persisting the delivery intent atomically with the business change. Publishing outside the transaction can sever that atomic link.
 
-## 5. Lúc publish khác lúc listener chạy
+## 5. Publish Time Differs from Listener Execution Time
 
-Hai listener cùng nghe `OrderPaid` có thể phản ứng ở những pha khác nhau. Bản chất của event không thay đổi, nhưng thời điểm **hành động** thay đổi đáng kể.
+Two listeners subscribed to `OrderPaid` may react in different phases. The nature of the event stays constant, while **action timing** changes significantly.
 
-| Loại listener | Thời điểm xử lý thông thường | Phù hợp cho | Rủi ro phải hiểu |
+| Listener Type | Typical Execution Timing | Appropriate For | Risks to Understand |
 | --- | --- | --- | --- |
-| `@EventListener` | Với multicaster mặc định, đồng bộ trong lời gọi publish | Logic cần thực hiện ngay, quan sát bước publish | Có thể chạy trước commit; exception lan về producer |
-| `@TransactionalEventListener(BEFORE_COMMIT)` | Trước khi transaction nguồn commit | Kiểm tra/chuẩn bị nội bộ có ràng buộc transaction | Vẫn có thể rollback; không an toàn cho side effect không thể hoàn tác |
-| `@TransactionalEventListener(AFTER_COMMIT)` | Sau khi transaction nguồn commit thành công | Phản ứng chỉ nên có khi dữ liệu nguồn đã commit | Không tự bất đồng bộ, không mặc nhiên mở transaction mới |
-| `@TransactionalEventListener(AFTER_ROLLBACK)` | Khi transaction nguồn rollback | Theo dõi/cleanup kỹ thuật có chủ đích | Không dùng để giả lập nghiệp vụ đã thành công |
-| `@TransactionalEventListener(AFTER_COMPLETION)` | Sau khi transaction kết thúc, bất kể commit hay rollback | Quan sát kết thúc transaction khi cần | Phải tự phân biệt kết quả nếu tác vụ cần biết thành công |
-| `@ApplicationModuleListener` | Spring Modulith hỗ trợ sau commit, bất đồng bộ và transaction riêng | Consumer độc lập giữa các module | Kết quả có thể đến muộn, thất bại hoặc bị giao lại |
+| `@EventListener` | With default multicaster, synchronous inside the publish call | Immediate logic or observing the publish step | May run before commit; exceptions propagate back to producer |
+| `@TransactionalEventListener(BEFORE_COMMIT)` | Just before the source transaction commits | Transaction-bound internal checks/prep | Can still roll back; unsafe for irreversible side effects |
+| `@TransactionalEventListener(AFTER_COMMIT)` | After the source transaction commits successfully | Reactions valid only once source data committed | Not automatically async; does not automatically open a new transaction |
+| `@TransactionalEventListener(AFTER_ROLLBACK)` | When the source transaction rolls back | Intentional technical tracking/cleanup | Never use to pretend business succeeded |
+| `@TransactionalEventListener(AFTER_COMPLETION)` | After the transaction finishes, commit or rollback | Observing transaction end when needed | Must distinguish outcome if task needs success |
+| `@ApplicationModuleListener` | Spring Modulith helper: post-commit, async, own transaction | Independent cross-module consumers | Results may arrive late, fail, or be redelivered |
 
-`AFTER_COMMIT` là **pha mặc định** của `@TransactionalEventListener` khi không ghi `phase`. Nếu event được publish **ngoài transaction**, transactional listener mặc định không xử lý, trừ khi chủ động bật `fallbackExecution`. Cấu hình fallback phải được cân nhắc vì ý nghĩa “sau commit” không còn giống khi thực sự có transaction nguồn.
+`AFTER_COMMIT` is the **default phase** of `@TransactionalEventListener` when `phase` is omitted. If an event is published **outside any transaction**, transactional listeners do not fire by default unless `fallbackExecution` is explicitly enabled. Think carefully before enabling fallback, because "after commit" semantics differ when no real source transaction exists.
 
-### Ví dụ đồng bộ và sau commit
+### Synchronous vs. Post-Commit Example
 
 ~~~java
 package com.example.shop.orders.internal;
@@ -241,13 +241,13 @@ class PaymentAuditLog {
 
     @EventListener
     void on(OrderPaid event) {
-        // Thường gọi ngay trong publishEvent() với multicaster mặc định.
-        // Không suy luận transaction nguồn đã commit.
+        // Typically invoked immediately inside publishEvent() with the default multicaster.
+        // Do not assume the source transaction has committed.
     }
 }
 ~~~
 
-Một consumer khác dùng:
+Another consumer uses:
 
 ~~~java
 package com.example.shop.notifications.internal;
@@ -276,84 +276,84 @@ class NotifyWhenPaid {
 }
 ~~~
 
-`NotificationRequests.enqueueOnce(...)` là phương thức minh họa của module `notifications`, không phải API của Spring Modulith. Nó nên tạo yêu cầu gửi trong storage riêng theo khóa idempotency. Gửi email trực tiếp ngay trong listener có thể tạo side effect khó phục hồi nếu tiến trình dừng sau khi nhà cung cấp đã nhận email.
+`NotificationRequests.enqueueOnce(...)` is an illustrative method in `notifications`, not a Spring Modulith API. It should persist a dispatch request in its own storage keyed for idempotency. Sending an email directly inside a listener risks unrecoverable side effects if the process crashes right after the email provider accepts the request.
 
-**Lưu ý với `AFTER_COMMIT` thuần Spring:** khi callback chạy, một số resource của transaction cũ có thể vẫn còn gắn với luồng. Nếu callback cần ghi dữ liệu mới, phải bảo đảm có transaction độc lập thích hợp (ví dụ `REQUIRES_NEW`). `@ApplicationModuleListener` giúp xử lý trường hợp này với transaction mới và thực thi bất đồng bộ theo cơ chế Spring Modulith.
+**Note on plain Spring `AFTER_COMMIT`:** when the callback runs, some resources from the prior transaction may still be bound to the thread. If the callback needs to write new data, ensure it runs in an appropriate independent transaction (such as `REQUIRES_NEW`). `@ApplicationModuleListener` handles this with a new transaction and asynchronous execution under Spring Modulith's model.
 
-## 6. Tạo event khi dữ liệu chưa commit có mâu thuẫn không?
+## 6. Is Creating an Event Before Commit a Contradiction?
 
-Không, nếu hiểu **tạo event** và **xác nhận trạng thái đã commit** là hai chuyện khác nhau.
+No, provided you treat **creating the event** and **confirming committed state** as two distinct steps.
 
-Trong transaction nguồn, module nghiệp vụ có thể đã xác định rằng transition `PAID` hợp lệ. Nó tạo event ngay tại đó để **gắn ý định phản ứng với thay đổi nguồn**. Nếu transaction thành công, event phản ánh một mốc đã được lưu; nếu rollback, consumer sau commit không được phép thực hiện phản ứng đó.
+Inside the source transaction, the business module has already determined that the `PAID` transition is valid. It creates the event right there to **bind the reaction intent to the source change**. If the transaction succeeds, the event reflects a persisted milestone; if it rolls back, post-commit consumers are barred from executing that reaction.
 
 ~~~mermaid
 flowchart TD
-    A["Nhận kết quả thanh toán đã xác thực"] --> B["Bắt đầu transaction T1"]
-    B --> C{"Có transition mới sang PAID?"}
-    C -->|Không| Z["Không phát OrderPaid"]
-    C -->|Có| D["Cập nhật trạng thái, tạo event"]
-    D --> E["publishEvent trong T1"]
-    E --> F{"T1 hoàn tất?"}
-    F -->|Rollback| G["Không kích hoạt listener AFTER_COMMIT"]
-    F -->|Commit| H["Listener AFTER_COMMIT có thể xử lý"]
-    H --> I["Consumer mở transaction riêng"]
-    I --> J{"Consumer thành công?"}
-    J -->|Có| K["Ghi nhận xử lý hoàn tất"]
-    J -->|Không| L["Giữ việc chưa hoàn tất nếu có registry"]
+    A["Receive verified payment result"] --> B["Start transaction T1"]
+    B --> C{"New transition to PAID?"}
+    C -->|No| Z["Do not emit OrderPaid"]
+    C -->|Yes| D["Update state, create event"]
+    D --> E["publishEvent inside T1"]
+    E --> F{"T1 outcome?"}
+    F -->|Rollback| G["Do not trigger AFTER_COMMIT listener"]
+    F -->|Commit| H["AFTER_COMMIT listener may process"]
+    H --> I["Consumer opens separate transaction"]
+    I --> J{"Consumer succeeded?"}
+    J -->|Yes| K["Record processing complete"]
+    J -->|No| L["Retain incomplete state if registry is enabled"]
 ~~~
 
-**Mốc business occurrence** có thể được đặt lúc transition được chấp nhận, nhưng bằng chứng bền vững của occurrence chỉ có khi commit thành công. Vì vậy khi dùng event cho phản ứng phụ thuộc vào dữ liệu đã lưu, listener sau commit thường hợp lý hơn listener gọi trực tiếp ngay lúc publish.
+The **business occurrence milestone** can be placed when the transition is accepted, yet durable proof of that occurrence exists only once the commit succeeds. Therefore, for reactions depending on persisted data, post-commit listeners usually make far more sense than listeners invoked synchronously at publish time.
 
-Một ví dụ đối chứng:
+A contrasting example:
 
-- `OrderPaid(occurredAt=10:00:00)` được tạo và publish trong transaction lúc 10:00:00.
-- Hệ thống phát hiện vi phạm ràng buộc database lúc commit và rollback lúc 10:00:01.
-- Bản ghi `PAID` không tồn tại; event trong bộ nhớ từng được tạo, nhưng **không nên dẫn tới việc gửi email “đã thanh toán”**.
-- Listener `@TransactionalEventListener(AFTER_COMMIT)` không được gọi, còn `@EventListener` đồng bộ trước đó có thể đã chạy.
+- `OrderPaid(occurredAt=10:00:00)` is created and published in a transaction at 10:00:00.
+- A database constraint violation is detected at commit, rolling back at 10:00:01.
+- No `PAID` row exists; an event object existed briefly in memory, yet **must never result in sending a "payment received" email**.
+- A `@TransactionalEventListener(AFTER_COMMIT)` listener is never called, whereas an earlier synchronous `@EventListener` might already have run.
 
-Đây là lý do **không thể giải quyết đúng thời điểm phản ứng chỉ bằng cách đặt `occurredAt` trong payload**. Phải có cơ chế transactional listener phù hợp.
+This is why **you cannot solve reaction timing simply by putting `occurredAt` in the payload**. You must pair it with the proper transactional listener mechanism.
 
-## 7. Thời điểm phát sinh trong Event Publication Registry
+## 7. Occurrence Timing in the Event Publication Registry
 
-Khi có nhiều module consumer, việc phản ứng sau commit có thể bị gián đoạn:
+When multiple consumer modules exist, post-commit reactions can be interrupted:
 
-1. Transaction `orders` commit thành công.
-2. JVM dừng ngay trước khi `loyalty` hoàn tất.
-3. Khi khởi động lại, hệ thống cần biết có publication nào còn chờ.
+1. `orders`' transaction commits successfully.
+2. The JVM stops right before `loyalty` finishes.
+3. Upon restart, the system needs to know which publications are still pending.
 
-**Event Publication Registry** của Spring Modulith theo dõi những publication chưa hoàn tất cho transactional listener được hỗ trợ. Khi đã cấu hình **repository lưu publication bền vững** (chẳng hạn tích hợp JDBC/JPA phù hợp phiên bản và hạ tầng) và publish trong transaction nguồn, việc ghi publication có thể cùng tham gia transaction đó. Sau khi listener hoàn tất thành công, publication liên quan được đánh dấu hoàn tất; publication chưa hoàn tất cần được kiểm tra, khôi phục và resubmit theo chính sách đã cấu hình.
+Spring Modulith's **Event Publication Registry** tracks incomplete publications for supported transactional listeners. When a **durable publication repository** (such as JDBC/JPA matching your version and infrastructure) is configured and you publish inside the source transaction, recording the publication can participate in that transaction. Once a listener completes successfully, the associated publication is marked complete; incomplete publications can be inspected, recovered, and resubmitted according to configured policy.
 
-| Thời điểm | Publication trong thiết kế có registry bền vững |
+| Moment | Publication in a Durable Registry Design |
 | --- | --- |
-| **Publish trong T1** | Ý định giao event cho listener được đăng ký, gắn với transaction nguồn |
-| **T1 rollback** | Các publication ghi trong T1 không được commit |
-| **T1 commit** | Dữ liệu nguồn và publication tương ứng đã bền vững nếu cùng transaction và storage được cấu hình đúng |
-| **Listener chạy** | Consumer thực thi phản ứng, có thể thất bại hoặc mất kết nối |
-| **Listener hoàn tất** | Publication của listener đó được đánh dấu hoàn tất |
-| **Crash/retry** | Publication còn chưa hoàn tất có thể được xác định để xử lý lại |
+| **Publish inside T1** | Delivery intent for listeners is registered alongside the source transaction |
+| **T1 rolls back** | Publications recorded in T1 are not committed |
+| **T1 commits** | Source data and corresponding publications become durable if sharing the transaction and properly configured storage |
+| **Listener runs** | Consumer executes its reaction; may fail or lose connectivity |
+| **Listener completes** | That listener's publication is marked complete |
+| **Crash/retry** | Remaining incomplete publications can be identified for reprocessing |
 
-Registry **không biến một lần publish thành hiệu ứng “chính xác một lần”**. Nếu `loyalty` đã cộng điểm trong database của nó nhưng JVM dừng trước lúc registry ghi completion, publication có thể được giao lại. Consumer phải thiết kế idempotency.
+The registry **does not convert a publish into an "exactly-once" side effect**. If `loyalty` already credited points in its database and the JVM crashes before the registry records completion, the publication may be redelivered. Consumers must design for idempotency.
 
-Một quan sát quan trọng về thời gian: **publication được tạo trước commit, nhưng chỉ bền vững sau commit** nếu transaction nguồn và publication cùng được commit. `occurredAt` trong event có thể sớm hơn thời điểm transaction commit; hoàn toàn bình thường. Đừng lấy timestamp tạo publication làm bằng chứng rằng bên nhận đã xử lý thành công.
+An important timing observation: **publications are created before commit, yet become durable only at commit** when source data and publications commit together. Having `occurredAt` in the event earlier than commit time is completely normal. Never treat the publication creation timestamp as proof that receivers succeeded.
 
-Registry cũng không tự đảm bảo vô hạn retry cho mọi lỗi. Ứng dụng phải có chính sách tìm publication chưa hoàn tất, resubmit, phân loại lỗi, cảnh báo và xác minh tác dụng nghiệp vụ.
+Nor does the registry automatically guarantee infinite retries for every error. The application needs policies for querying incomplete publications, resubmitting, classifying errors, alerting, and verifying business effects.
 
-## 8. Thời điểm retry và xử lý trùng
+## 8. Retry Timing and Duplicate Handling
 
-Một event **phát sinh một lần** có thể được **giao nhiều lần**. Ví dụ:
+An event that **occurred once** can be **delivered multiple times**. Example:
 
-| Lần | Thời gian minh họa | Điều xảy ra |
+| Step | Illustrative Time | What Happens |
 | --- | --- | --- |
-| Tạo event | 10:00:00 | `eventId=E-1`, `occurredAt=10:00:00` |
-| Transaction nguồn commit | 10:00:01 | `OrderPaid` trở thành sự thật đã lưu |
-| Consumer nhận lần 1 | 10:00:02 | Ghi điểm thành công nhưng crash trước completion |
-| Registry resubmit | 10:00:30 | Cùng `eventId=E-1`, không phải một sự thật nghiệp vụ mới |
-| Consumer nhận lần 2 | 10:00:31 | Nhận ra đã xử lý, không cộng điểm tiếp |
-| Publication hoàn tất | 10:00:31 | Registry ghi nhận listener đã hoàn thành |
+| Event created | 10:00:00 | `eventId=E-1`, `occurredAt=10:00:00` |
+| Source transaction commits | 10:00:01 | `OrderPaid` becomes a persisted fact |
+| Consumer delivery 1 | 10:00:02 | Credits points successfully, then crashes before completion mark |
+| Registry resubmits | 10:00:30 | Same `eventId=E-1`, not a new business occurrence |
+| Consumer delivery 2 | 10:00:31 | Recognizes prior processing; does not award points again |
+| Publication completes | 10:00:31 | Registry marks listener completed |
 
-**Đừng gán lại `occurredAt` bằng thời điểm retry.** Một lần giao lại phản ánh một sự kiện cũ, không biến sự kiện thành một occurrence mới. Ghi các thời điểm giao/lặp ở metadata hoặc log xử lý riêng.
+**Never overwrite `occurredAt` with the retry timestamp.** A redelivery reflects an older event, not a new occurrence. Record delivery/retry timestamps in metadata or separate processing logs.
 
-Ví dụ schema idempotency đơn giản:
+Simple idempotency schema example:
 
 ~~~sql
 CREATE TABLE loyalty_award (
@@ -366,19 +366,19 @@ CREATE TABLE loyalty_award (
 );
 ~~~
 
-`source_event_id` bảo đảm mỗi event chỉ được ghi nhận một lần trong ledger nếu logic chèn và cập nhật điểm diễn ra cùng transaction. `processed_at` là thời điểm consumer ghi hiệu ứng thành công, **khác** với `occurredAt` của producer.
+`source_event_id` ensures each event is credited at most once in the ledger when inserting the row and updating points happen in the same transaction. `processed_at` records when the consumer successfully persisted its effect, which **differs** from the producer's `occurredAt`.
 
-Nếu cùng payment reference bị producer phát thành **hai eventId khác nhau**, idempotency theo `eventId` không đủ; producer phải ngăn transition lặp và consumer có thể cân nhắc khóa nghiệp vụ như `paymentId` tùy quy tắc. Với side effect bên ngoài như email, phải xác định liệu nhà cung cấp có hỗ trợ idempotency key hay không.
+If the same payment reference is emitted by the producer under **two different `eventId`s**, `eventId`-based idempotency is insufficient; the producer must prevent duplicate transitions, and consumers can consider business keys such as `paymentId` where rules allow. For external side effects like emails, verify whether the provider supports idempotency keys.
 
-## 9. Thứ tự thời gian của nhiều event
+## 9. Chronological Ordering Across Multiple Events
 
-Giả sử một đơn hàng có các event:
+Suppose an order emits these events:
 
-- `OrderPlaced` khi đơn được tạo;
-- `OrderPaid` khi xác nhận thanh toán;
-- `OrderRefunded` khi có giao dịch hoàn tiền.
+- `OrderPlaced` when created;
+- `OrderPaid` when payment is confirmed;
+- `OrderRefunded` when refunded.
 
-Trong mô hình nghiệp vụ, thứ tự transition có thể là `PLACED → PAID → REFUNDED`. Tuy vậy, **thứ tự consumer xử lý** có thể khác thứ tự producer phát nếu listener chạy bất đồng bộ hoặc một publication bị retry muộn.
+In the domain model, transitions may run `PLACED → PAID → REFUNDED`. Yet **consumer processing order** can differ from emission order if listeners run asynchronously or one publication retries late.
 
 ~~~mermaid
 sequenceDiagram
@@ -387,30 +387,30 @@ sequenceDiagram
     participant Consumer as reporting
     Orders->>Queue: OrderPaid (version 2)
     Orders->>Queue: OrderRefunded (version 3)
-    Queue-->>Consumer: OrderRefunded (đến trước)
-    Consumer->>Consumer: Chỉ xử lý khi trạng thái/version phù hợp
-    Queue-->>Consumer: OrderPaid (đến sau)
-    Consumer->>Consumer: Không được ghi lùi trạng thái xuống PAID
+    Queue-->>Consumer: OrderRefunded (arrives first)
+    Consumer->>Consumer: Process only if state/version matches
+    Queue-->>Consumer: OrderPaid (arrives later)
+    Consumer->>Consumer: Must not regress state back to PAID
 ~~~
 
-Sơ đồ là tình huống có thể phát sinh khi lịch xử lý, retry hoặc đường giao nhận cho phép lệch thứ tự; không phải cam kết mọi ứng dụng Spring Modulith luôn đảo thứ tự. Nếu consumer yêu cầu thứ tự nghiêm ngặt, hãy **thiết kế rõ một cơ chế bảo đảm**: version tăng dần theo aggregate, kiểm tra transition hợp lệ, kiểm soát serial processing hoặc điều phối quy trình. `occurredAt` có thể hỗ trợ phân tích, nhưng **timestamp một mình không phải khóa thứ tự đáng tin cậy** vì đồng hồ lệch giờ, độ phân giải và retry.
+This diagram shows a situation that can occur when scheduling, retries, or delivery paths allow reordering; it does not mean every Spring Modulith app always reorders events. If a consumer requires strict ordering, **design an explicit guarantee**: monotonically increasing per-aggregate versions, valid-transition guards, serialized processing, or workflow orchestration. `occurredAt` aids analysis, yet **timestamps alone are not a reliable ordering key** due to clock skew, resolution, and retries.
 
-Đừng giả định transaction bắt đầu trước sẽ commit trước. Hai transaction cạnh tranh có thể có thời điểm bắt đầu/ghi event khác với thứ tự commit. Nếu thứ tự là bất biến nghiệp vụ, phải bảo vệ nó ở lớp dữ liệu hoặc workflow.
+Never assume a transaction that started earlier commits earlier. Two concurrent transactions can have start/event timestamps opposite to their commit order. If ordering is a business invariant, enforce it at the data or workflow layer.
 
-### Eventual consistency là một hệ quả của thời điểm xử lý
+### Eventual Consistency Is a Consequence of Execution Timing
 
-Khi `orders` commit lúc 10:00:01, `loyalty` có thể chỉ hoàn thành lúc 10:00:04. Trong khoảng đó:
+When `orders` commits at 10:00:01, `loyalty` might not finish until 10:00:04. In between:
 
-- Trạng thái đơn đã `PAID`.
-- Điểm thưởng trong module `loyalty` có thể chưa cập nhật.
-- Reporting có thể chưa có doanh thu mới.
-- Response API không nên hứa rằng mọi consumer đã hoàn tất nếu các consumer là bất đồng bộ.
+- Order status is already `PAID`.
+- Reward points in `loyalty` may not yet reflect the order.
+- `reporting` may not yet show the new revenue.
+- API responses must not promise all consumers have finished when those consumers are asynchronous.
 
-Ứng dụng cần chọn mức độ nhất quán phù hợp: cập nhật ngay khi nghiệp vụ bắt buộc, hoặc hiển thị trạng thái “đang xử lý” cho các phản ứng có thể hoàn tất muộn. Nếu một bất biến bắt buộc phải đúng trước khi trả thành công, không nên đẩy toàn bộ quyết định đó sang listener bất đồng bộ mà không có cơ chế điều phối và trạng thái chuyển tiếp.
+Applications must choose the right consistency model: update synchronously when strictly required by business rules, or expose "processing" states for reactions that may finish later. If an invariant must hold before returning success, never push that entire decision into an asynchronous listener without explicit orchestration and intermediate states.
 
-## 10. Bảo vệ ranh giới module khi mô hình hóa thời điểm
+## 10. Protecting Module Boundaries When Modeling Timing
 
-Đối với Spring Modulith, sự kiện nên thuộc **public API có chủ đích của module sở hữu sự thật nghiệp vụ**, chẳng hạn `orders.events.OrderPaid` được công bố qua named interface `orders::events`. Consumer chỉ cần ID, trạng thái và mốc thời gian được contract công bố; không được dùng repository hoặc entity nội bộ của `orders` để tự suy thời điểm xảy ra event.
+In Spring Modulith, events should live in **an intentional public API of the module owning the business fact**, such as `orders.events.OrderPaid` exposed via the `orders::events` named interface. Consumers need only IDs, statuses, and timestamps published in the contract; never read `orders`' internal repositories or entities to infer when an event occurred.
 
 ~~~text
 com.example.shop
@@ -429,30 +429,30 @@ com.example.shop
         └── OrderPaidListener.java    // consumer
 ~~~
 
-Nếu `loyalty` phải hỏi trực tiếp entity hiện tại của `orders` để tự suy ra `paidAt`, có thể hình thành phụ thuộc nội bộ hoặc đọc thấy dữ liệu mới hơn thời điểm event. Hãy cân nhắc đưa snapshot cần thiết vào event hoặc công bố một query API có chủ đích. Chọn dữ liệu event theo **ý nghĩa tại thời điểm phát sinh**, không theo trạng thái “mới nhất” vốn có thể đã thay đổi.
+If `loyalty` has to query `orders`' current entity directly to derive `paidAt`, it risks introducing internal coupling or reading state newer than the event's occurrence. Include needed snapshots in the event or expose an intentional query API. Choose event fields according to **meaning at occurrence time**, not "latest" mutable state.
 
-Producer chịu trách nhiệm xác định `OrderPaid` **đã xảy ra theo nghiệp vụ khi nào**. Consumer chịu trách nhiệm ghi `receivedAt`, `processedAt` và trạng thái công việc của mình. Việc tách quyền sở hữu này giúp bảo vệ ranh giới và tránh một module thao túng thời gian nghiệp vụ của module khác.
+The producer is responsible for determining **when `OrderPaid` occurred in business terms**. Consumers are responsible for recording `receivedAt`, `processedAt`, and their own job statuses. Separating ownership preserves boundaries and prevents one module from tampering with another module's business timestamps.
 
-## 11. Kiểm thử thời điểm phát sinh và giao sự kiện
+## 11. Testing Occurrence Timing and Event Delivery
 
-Các lỗi liên quan thời điểm thường không lộ trong test chỉ xác minh `publishEvent()` được gọi. Cần kiểm chứng mốc nghiệp vụ, transaction, listener và cơ chế phục hồi.
+Timing bugs rarely surface in tests that only assert `publishEvent()` was called. Verify business milestones, transactions, listeners, and recovery mechanisms.
 
-| Kiểm thử | Cách tạo tình huống | Điều kiện PASS |
+| Test | How to Trigger | Pass Criterion |
 | --- | --- | --- |
-| **Transition hợp lệ** | Thanh toán hợp lệ cho đơn đang PENDING | Chỉ tạo đúng event `OrderPaid` với ID và thời gian phù hợp |
-| **Request lặp** | Gửi lại cùng payment reference | Không tạo occurrence nghiệp vụ hoặc eventId mới không cần thiết |
-| **Clock xác định** | Inject `Clock.fixed(...)` | `occurredAt` đúng mốc được chọn |
-| **Rollback sau publish** | Ném exception trước commit | Listener `AFTER_COMMIT` không tạo hiệu ứng; dữ liệu nguồn rollback |
-| **Commit thành công** | Cho transaction nguồn commit | Consumer hậu commit xử lý trên dữ liệu đã được commit |
-| **Publish ngoài transaction** | Phát từ nơi không có transaction | Biết rõ hành vi listener transactional mặc định và xử lý fallback nếu được cấu hình |
-| **Consumer lỗi sau commit** | Listener ném exception | Trạng thái nguồn đã commit không bị rollback theo |
-| **Registry bền vững** | Commit rồi làm hỏng listener | Publication chưa hoàn tất còn có thể phát hiện |
-| **Retry cùng event** | Giao cùng `eventId` hai lần | Chỉ một hiệu ứng nghiệp vụ; `occurredAt` không bị thay đổi |
-| **Lệch thứ tự** | Xử lý `OrderRefunded` trước `OrderPaid` | Projection không ghi lùi trạng thái không hợp lệ |
+| **Valid transition** | Valid payment for a `PENDING` order | Exactly one `OrderPaid` with matching ID and timestamp |
+| **Duplicate request** | Resend the same payment reference | No unnecessary new business occurrence or `eventId` |
+| **Deterministic clock** | Inject `Clock.fixed(...)` | `occurredAt` matches the fixed instant |
+| **Rollback after publish** | Throw exception before commit | `AFTER_COMMIT` listener triggers no effects; source data rolls back |
+| **Successful commit** | Let source transaction commit | Post-commit consumer processes committed state |
+| **Publish outside transaction** | Emit from a non-transactional call | Transactional listener behavior matches defaults and any configured `fallbackExecution` |
+| **Post-commit consumer error** | Listener throws exception | Already committed source state does not roll back |
+| **Durable registry** | Commit then fail listener | Incomplete publication remains detectable |
+| **Retry same event** | Deliver same `eventId` twice | At most one business effect; `occurredAt` unchanged |
+| **Out-of-order arrivals** | Process `OrderRefunded` before `OrderPaid` | Projection does not regress to invalid state |
 
-Với Spring Modulith, có thể dùng `@ApplicationModuleTest`, `PublishedEvents`, `Scenario` và kiểm tra `ApplicationModules.verify()` cho các nhu cầu tương ứng. Các test kiểm tra **sau commit** phải để transaction thực sự commit. Một test bọc `@Transactional` rồi rollback ở cuối thường không kích hoạt listener `AFTER_COMMIT` như dự kiến.
+With Spring Modulith, you can use `@ApplicationModuleTest`, `PublishedEvents`, `Scenario`, and `ApplicationModules.verify()` for these checks. Tests verifying **post-commit** behavior must let the transaction truly commit. A test wrapped in `@Transactional` that rolls back at the end usually never triggers `AFTER_COMMIT` listeners as intended.
 
-Ví dụ tạo clock kiểm soát được:
+Example creating a controllable clock:
 
 ~~~java
 import java.time.Clock;
@@ -463,93 +463,93 @@ Clock fixedClock = Clock.fixed(
         Instant.parse("2026-01-15T10:00:00Z"),
         ZoneOffset.UTC
 );
-// Inject fixedClock vào producer và kiểm tra event.occurredAt().
+// Inject fixedClock into the producer and assert event.occurredAt().
 ~~~
 
-Không dùng `Thread.sleep` cố định để suy đoán listener bất đồng bộ đã hoàn tất. Với listener async, hãy đợi **điều kiện nghiệp vụ quan sát được** trong một khoảng giới hạn và báo lỗi nếu không hội tụ.
+Never use a fixed `Thread.sleep` to guess when an asynchronous listener finished. For async listeners, wait for an **observable business condition** within a bounded timeout and fail if it does not converge.
 
-## 12. Quan sát thời điểm để phát hiện lỗi
+## 12. Observing Timing to Detect Failures
 
-Để trả lời câu hỏi “đơn đã thanh toán nhưng chưa cộng điểm”, cần liên kết nhiều mốc thời gian và trạng thái của từng consumer. Tối thiểu nên có:
+To answer "the order is paid, why haven't points been awarded?", correlate multiple timestamps and per-consumer statuses. Include at least:
 
-| Trường/tín hiệu | Mục đích |
+| Field / Signal | Purpose |
 | --- | --- |
-| `eventId`, `eventType`, `orderId`, `paymentId` | Liên kết sự kiện và nghiệp vụ |
-| `occurredAt`, `paidAt` | Phân biệt mốc nghiệp vụ với thời điểm nguồn ngoài |
-| `listenerName`, `receivedAt`, `processedAt` | Tìm consumer chậm hoặc chưa hoàn tất |
-| Số publication chưa hoàn tất | Phát hiện công việc tồn đọng |
-| Tuổi publication còn mở | Xác định công việc bị kẹt lâu |
-| Số lần retry và lỗi theo listener | Phát hiện lỗi lặp, retry quá mức |
-| Độ trễ từ `occurredAt` đến completion | Đánh giá eventual consistency theo SLO nghiệp vụ |
+| `eventId`, `eventType`, `orderId`, `paymentId` | Correlate events with business records |
+| `occurredAt`, `paidAt` | Distinguish business milestone from external source timestamp |
+| `listenerName`, `receivedAt`, `processedAt` | Spot slow or incomplete consumers |
+| Count of incomplete publications | Detect backlogs |
+| Age of oldest open publication | Identify stuck work |
+| Retry counts and errors per listener | Detect recurring failures and excessive retries |
+| Latency from `occurredAt` to completion | Measure eventual consistency against business SLOs |
 
-**Không diễn giải độ trễ âm hoặc timestamp lệch nhau như bằng chứng tuyệt đối về thứ tự.** Đồng hồ các máy có thể không đồng bộ; với đo thời gian thực thi trong cùng tiến trình có thể dùng công cụ đo monotonic duration, còn timestamp là mốc thời gian tuyệt đối để tra cứu. Nếu đo xuyên nhiều hệ thống, cần đồng bộ đồng hồ và chấp nhận sai số.
+**Do not interpret negative calculated latencies or skewed timestamps as absolute proof of ordering.** Machine clocks can drift; for measuring execution duration within one process use monotonic timers, while keeping wall-clock timestamps as absolute reference instants for lookup. Across systems, synchronize clocks and tolerate clock skew.
 
-Một quy trình điều tra ví dụ:
+An example investigation workflow:
 
-1. Tìm `OrderPaid` theo `paymentId` và `eventId`.
-2. Xác nhận transaction nguồn đã commit và đơn ở trạng thái phù hợp.
-3. Kiểm tra publication của từng listener để biết nhánh nào hoàn tất.
-4. Xem lần nhận gần nhất, loại lỗi, độ tuổi publication và số lần retry.
-5. Nếu side effect bên ngoài có thể đã thực hiện, kiểm tra idempotency/trạng thái thực tế trước khi resubmit.
-6. Sau khôi phục, xác nhận consumer hoàn tất và hiệu ứng nghiệp vụ đúng một lần.
+1. Locate `OrderPaid` by `paymentId` and `eventId`.
+2. Confirm the source transaction committed and the order is in the expected state.
+3. Check each listener's publication record to see which branches completed.
+4. Inspect the latest delivery attempt, error type, publication age, and retry count.
+5. If external side effects might already have occurred, check idempotency/actual state before resubmitting.
+6. After recovery, confirm the consumer completed and the business effect occurred exactly once.
 
-Việc in `occurredAt` ra console chỉ là một phần rất nhỏ của quan sát; không thay thế được publication registry, log có correlation ID, metric và quy trình phục hồi.
+Printing `occurredAt` to the console is only a tiny piece of observability; it cannot replace the publication registry, correlated logs, metrics, and recovery procedures.
 
-## 13. Bài thực hành: xác nhận thanh toán, rollback và retry
+## 13. Practice Exercise: Payment Confirmation, Rollback, and Retries
 
-### Đề bài
+### Problem Statement
 
-Ứng dụng bán vé có ba module:
+A ticket-sales application has three modules:
 
-- `payments`: xác nhận thanh toán và phát `PaymentCompleted`;
-- `tickets`: phát hành vé sau khi thanh toán đã commit;
-- `notifications`: tạo yêu cầu gửi email khi vé đã được phát hành hoặc khi đã thanh toán, tùy ranh giới nghiệp vụ đã thiết kế.
+- `payments`: confirms payment and emits `PaymentCompleted`;
+- `tickets`: issues tickets after payment commits;
+- `notifications`: creates an email request when tickets are issued or payment completes, per your chosen business boundary.
 
-Hãy xác định chính xác các mốc sau: `paidAt` từ nguồn thanh toán, `occurredAt` khi transition được chấp nhận, `publishedAt` nếu có trong metadata, thời điểm commit, thời điểm `tickets` nhận event và thời điểm vé được lưu thành công.
+Pinpoint these exact milestones: `paidAt` from the payment source, `occurredAt` when the transition is accepted, `publishedAt` if tracked in metadata, commit time, when `tickets` receives the event, and when the ticket is persisted.
 
-### Các bước
+### Steps
 
-1. **Định nghĩa hợp đồng.** Tạo `PaymentCompleted(eventId, paymentId, reservationId, paidAt, occurredAt)`, mô tả nguồn và ý nghĩa của mỗi thời điểm.
-2. **Thiết kế producer.** Trong transaction, chỉ phát event khi payment reference được ghi nhận thành công lần đầu; dùng `Clock` inject được.
-3. **Đặt listener phù hợp.** `tickets` dùng `@ApplicationModuleListener` để chỉ tạo vé sau commit, trong transaction xử lý riêng.
-4. **Kiểm chứng rollback.** Tạo lỗi trước commit; xác nhận không có vé hoặc email được tạo từ phản ứng hậu commit.
-5. **Kiểm chứng lặp.** Gửi callback trùng payment reference; xác nhận producer không tạo occurrence mới.
-6. **Cấu hình publication registry.** Chọn storage bền vững phù hợp ứng dụng; làm listener lỗi sau commit và quan sát publication chưa hoàn tất.
-7. **Khôi phục.** Resubmit sau khi khắc phục lỗi; nhận lại cùng `eventId` và xác minh vé không bị phát hành trùng.
-8. **Thử đảo thứ tự.** Nếu hệ thống có hoàn tiền/hủy vé, xác định cơ chế không ghi lùi trạng thái khi event đến muộn.
-9. **Đo độ trễ.** Ghi nhận thời gian từ `occurredAt` đến `processedAt` và giải thích sai số do đồng hồ/transaction.
+1. **Define the contract.** Create `PaymentCompleted(eventId, paymentId, reservationId, paidAt, occurredAt)`, documenting the origin and semantics of each timestamp.
+2. **Design the producer.** Inside a transaction, emit the event only the first time a payment reference is recorded; use an injectable `Clock`.
+3. **Choose the right listener.** `tickets` uses `@ApplicationModuleListener` so tickets are created only post-commit in a separate transaction.
+4. **Verify rollback.** Force an error before commit; verify neither tickets nor emails are produced by post-commit handlers.
+5. **Verify duplicates.** Send a duplicate payment callback; verify the producer does not create a new occurrence.
+6. **Configure the publication registry.** Choose durable storage fitting the app; force the listener to fail post-commit and inspect the incomplete publication.
+7. **Recover.** Resubmit after fixing the failure; reprocess the same `eventId` and verify tickets are not issued twice.
+8. **Test out-of-order arrivals.** If your system supports refunds/cancellations, implement a guard preventing state regression when late events arrive.
+9. **Measure latency.** Record elapsed time from `occurredAt` to `processedAt` and explain variance due to clocks or transactions.
 
-### Tình huống suy luận
+### Reasoning Questions
 
-Giả sử event `PaymentCompleted` được tạo lúc 14:00:00 nhưng transaction chỉ commit lúc 14:00:03. Listener `tickets` bắt đầu lúc 14:00:04, ghi vé lúc 14:00:05. Sau đó registry không kịp đánh dấu completion vì JVM dừng, và event được giao lại lúc 14:01:00.
+Suppose `PaymentCompleted` is created at 14:00:00, yet the transaction only commits at 14:00:03. The `tickets` listener starts at 14:00:04 and saves the ticket at 14:00:05. Afterward, the registry fails to mark completion because the JVM crashes, and the event is redelivered at 14:01:00.
 
-**Câu hỏi 1: thời điểm phát sinh của PaymentCompleted nên thay thành 14:01:00 không?** Không. Đó là thời điểm giao lại, còn occurrence nghiệp vụ của event là mốc cũ.
+**Question 1: Should `PaymentCompleted`'s `occurredAt` be changed to 14:01:00?** No. That is the redelivery time; the event's business occurrence remains the original timestamp.
 
-**Câu hỏi 2: có thể kết luận vé đã được phát hành ở 14:00:00 không?** Không. `occurredAt` của payment không nói về thời điểm `tickets` hoàn tất; cần tra ledger/trạng thái vé tại consumer.
+**Question 2: Can we conclude at 14:00:00 that the ticket has been issued?** No. Payment's `occurredAt` says nothing about when `tickets` finished; check the ticket ledger/status on the consumer side.
 
-**Câu hỏi 3: nếu transaction nguồn rollback ở 14:00:03 thì consumer hậu commit có được phát hành vé không?** Không. Nếu có hiệu ứng, cần xem lại annotation listener, đường gọi ngoài transaction hoặc việc side effect được thực hiện trước commit.
+**Question 3: If the source transaction rolled back at 14:00:03, should the post-commit consumer issue a ticket?** No. If a ticket was created, inspect the listener annotation, non-transactional call paths, or pre-commit side effects.
 
-**Câu hỏi 4: resubmit lúc 14:01:00 có an toàn không?** Chỉ khi consumer idempotent, có thể kiểm tra tác dụng thực tế và không tạo vé trùng nếu trước đó đã hoàn tất nhưng chưa đánh dấu publication.
+**Question 4: Is resubmitting at 14:01:00 safe?** Only if the consumer is idempotent, checks actual prior effects, and avoids issuing a duplicate ticket when work already succeeded before the completion mark was saved.
 
-## 14. Checklist thiết kế thời điểm phát sinh
+## 14. Occurrence Timing Design Checklist
 
-- [ ] Định nghĩa mốc nghiệp vụ mà tên event diễn đạt.
-- [ ] Không phát event “đã thành công” khi mới chỉ có request hoặc trạng thái PENDING.
-- [ ] Producer chỉ phát event khi một transition hợp lệ thực sự xảy ra.
-- [ ] Có cơ chế ngăn input lặp ở producer và event lặp ở consumer.
-- [ ] Phân biệt `paidAt` (nếu có), `occurredAt`, thời điểm publish, commit, nhận và xử lý.
-- [ ] Không dùng thời điểm tạo event để khẳng định transaction đã commit.
-- [ ] Publish trong transaction nguồn khi cần gắn publication bền vững với nghiệp vụ.
-- [ ] Chọn listener hậu commit cho các side effect chỉ hợp lệ sau khi dữ liệu nguồn commit.
-- [ ] Nếu consumer cần ghi database sau commit, sử dụng transaction phù hợp.
-- [ ] Kiểm thử rollback, commit, publish ngoài transaction và consumer lỗi.
-- [ ] Có registry/storage và đường resubmit khi cần bảo đảm phục hồi sau restart.
-- [ ] Không thay đổi `occurredAt` khi retry cùng event.
-- [ ] Không dựa vào timestamp để bảo đảm thứ tự giữa các event.
-- [ ] Quan sát trạng thái publication, độ trễ và lỗi theo từng consumer.
+- [ ] Define the exact business milestone expressed by the event name.
+- [ ] Never emit a "completed/succeeded" event when only a request or `PENDING` state exists.
+- [ ] Producer emits events only when a valid state transition actually happens.
+- [ ] Protect against duplicate inputs on the producer and duplicate events on consumers.
+- [ ] Distinguish `paidAt` (if any), `occurredAt`, publish time, commit time, receive time, and processing time.
+- [ ] Never use event creation time to assert that the transaction committed.
+- [ ] Publish inside the source transaction when durable publications must share atomicity with business updates.
+- [ ] Use post-commit listeners for side effects valid only after source data commits.
+- [ ] When a consumer writes to the database post-commit, use an appropriate transaction.
+- [ ] Test rollback, commit, non-transactional publishing, and listener failures.
+- [ ] Configure a registry/store and resubmission path when restart recovery is required.
+- [ ] Never alter `occurredAt` when retrying the same event.
+- [ ] Never rely solely on timestamps to guarantee cross-event ordering.
+- [ ] Observe publication status, latency, and errors per consumer.
 
-## Ghi nhớ
+## Key Takeaways
 
-Trong mô hình sự kiện của Spring Modulith, **thời điểm phát sinh** trước hết là **mốc nghiệp vụ làm cho sự kiện trở thành sự thật có ý nghĩa**, không phải thời điểm một listener nhận được lời gọi. Event thường được tạo và publish **bên trong transaction nguồn** sau khi transition hợp lệ, còn dữ liệu nguồn chỉ được xác nhận bền vững khi transaction **commit**. `@TransactionalEventListener(AFTER_COMMIT)` và `@ApplicationModuleListener` giúp consumer phản ứng sau commit, trong khi Event Publication Registry được cấu hình phù hợp hỗ trợ theo dõi việc giao còn dang dở.
+In Spring Modulith's event model, **occurrence timing** is primarily **the business milestone that makes an event a meaningful fact**, not the instant a listener method is invoked. Events are normally created and passed to `publishEvent` **inside the source transaction** after a valid transition, while source data only becomes durable when that transaction **commits**. `@TransactionalEventListener(AFTER_COMMIT)` and `@ApplicationModuleListener` help consumers react after commit, while a properly configured Event Publication Registry helps track incomplete deliveries.
 
-`occurredAt` phải giữ nguyên cho cùng một lần xảy ra khi event được giao lại. **Received, processed, retried** là các mốc khác, thuộc từng lần giao và từng consumer. Việc phân biệt rõ các thời điểm này, kết hợp retry có kiểm soát, idempotency, kiểm thử rollback và observability, là nền tảng để các module Spring Modulith giao tiếp đáng tin cậy mà vẫn bảo vệ ranh giới nghiệp vụ.
+`occurredAt` must stay invariant for the same occurrence across redeliveries. **Received, processed, and retried** are separate milestones belonging to individual deliveries and consumers. Clearly separating these timestamps—combined with controlled retries, idempotency, rollback tests, and observability—lets Spring Modulith modules communicate reliably while preserving business boundaries.

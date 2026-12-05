@@ -1,105 +1,105 @@
-# Quyền tối thiểu theo từng tính năng Spring Cloud Kubernetes
+# Least-Privilege Permissions per Spring Cloud Kubernetes Feature
 
-Trong chương **Phân quyền RBAC** của module **SPRING_CLOUD_KUBERNETES**, bài học này hướng dẫn chuyển một nhu cầu tích hợp thành tập quyền Kubernetes cụ thể. Mục tiêu là triển khai DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer và Configuration Watcher với quyền vừa đủ cho đường chạy đã chọn.
+In the **RBAC Authorization** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson guides you through translating an integration requirement into a specific Kubernetes permission set. The goal is to deploy DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer, and Configuration Watcher with just enough permissions for the chosen execution path.
 
-Một ứng dụng chỉ gọi dịch vụ bằng DNS và đọc cấu hình từ volume có nhu cầu khác hẳn một controller theo dõi thay đổi trong nhiều namespace. Vì vậy, không nên tạo một Role chung chứa mọi resource rồi gắn cho toàn bộ ứng dụng Spring.
+An application that only calls services via DNS and reads configuration from a volume has vastly different needs from a controller watching changes across multiple namespaces. Therefore, you should not create a single catch-all Role containing every resource and bind it to every Spring application.
 
-Ví dụ về chế độ đọc cấu hình trong bài lấy **Spring Cloud Kubernetes 5.1.0, Kubernetes Java Client** làm mốc. BOM/release train của dự án phải quản lý bộ thư viện tương thích. Với phiên bản hoặc implementation khác, cần đối chiếu request thực tế trước khi giữ nguyên tập quyền.
+Examples of configuration reading modes in this lesson use **Spring Cloud Kubernetes 5.1.0, Kubernetes Java Client** as the baseline. Your project's BOM/release train must manage a compatible set of libraries. With a different version or implementation, verify the actual requests before keeping the same permission set.
 
-## 1. Bắt đầu từ request cần thực hiện
+## 1. Start from the Required Requests
 
-Một yêu cầu phân quyền có thể mô tả bằng bộ thông tin:
+An authorization requirement can be described using the following set of details:
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to Answer | Example |
 | --- | --- | --- |
-| Chủ thể | Tiến trình dùng danh tính nào? | ServiceAccount `orders-runtime` |
-| API group | Resource thuộc nhóm API nào? | Nhóm lõi `""` |
-| Resource | Ứng dụng truy cập loại đối tượng nào? | `configmaps` |
-| Verb | Ứng dụng làm thao tác gì? | `get` |
-| Phạm vi | Trong namespace nào, tên nào? | `shop-prod/orders-service` |
+| Subject | Which identity does the process use? | ServiceAccount `orders-runtime` |
+| API group | Which API group does the resource belong to? | Core group `""` |
+| Resource | Which object type does the application access? | `configmaps` |
+| Verb | Which operation does the application perform? | `get` |
+| Scope | In which namespace, and which name? | `shop-prod/orders-service` |
 
-Đường dẫn HTTP giúp phân biệt verb RBAC:
+The HTTP path helps distinguish RBAC verbs:
 
 ```text
 GET /api/v1/namespaces/shop-prod/configmaps/orders-service
-    -> get một ConfigMap
+    -> get a single ConfigMap
 
 GET /api/v1/namespaces/shop-prod/configmaps
-    -> list tập ConfigMap
+    -> list ConfigMaps
 
 GET /api/v1/namespaces/shop-prod/configmaps?watch=true
-    -> watch thay đổi ConfigMap
+    -> watch ConfigMap changes
 ```
 
-Cả ba đều có thể dùng HTTP GET, nhưng Kubernetes kiểm tra ba verb khác nhau. Cho phép `get` không tự cho phép `list` hoặc `watch`. Xem cách Kubernetes xác định thuộc tính request trong [Authorization](https://kubernetes.io/docs/reference/access-authn-authz/authorization/).
+All three can use HTTP GET, yet Kubernetes checks three different verbs. Allowing `get` does not automatically allow `list` or `watch`. See how Kubernetes determines request attributes in [Authorization](https://kubernetes.io/docs/reference/access-authn-authz/authorization/).
 
-Một informer thường cần lấy trạng thái ban đầu rồi mở luồng theo dõi. Vì vậy, “chỉ theo dõi thay đổi” chưa đủ cơ sở để bỏ `list`. Ngược lại, đọc một cấu hình lúc khởi động không tự tạo nhu cầu `watch`.
+An informer typically needs to fetch the initial state and then open a watch stream. Therefore, "only watching changes" is not sufficient grounds to omit `list`. Conversely, reading a single configuration at startup does not create a need for `watch`.
 
-Có thể dùng mẫu ghi chép sau trước khi viết manifest:
+You can use the following note template before writing manifests:
 
 ```text
-Tính năng: nạp cấu hình orders khi khởi động
+Feature: load orders configuration at startup
 Implementation: Kubernetes Java Client, Spring Cloud Kubernetes 5.1.0
-Cách đọc: SINGLE, nguồn theo tên, không mở rộng theo profile
-Danh tính: system:serviceaccount:shop-prod:orders-runtime
-Request cần: get configmaps/orders-service trong shop-prod
-Request không cần: list secrets, watch configmaps, sửa deployment
+Read mode: SINGLE, named source, no profile expansion
+Identity: system:serviceaccount:shop-prod:orders-runtime
+Required requests: get configmaps/orders-service in shop-prod
+Unnecessary requests: list secrets, watch configmaps, modify deployments
 ```
 
-Ghi chép này làm rõ lý do tồn tại của từng rule. Nếu sau đó bật discovery hoặc reload trong cùng tiến trình, phải bổ sung nhu cầu tương ứng vào bản mô tả.
+This note clarifies the reason each rule exists. If you later enable discovery or reload in the same process, you must add the corresponding requirements to the specification.
 
-## 2. Ma trận tính năng và tài nguyên
+## 2. Feature and Resource Matrix
 
-Bảng sau là điểm xuất phát để thiết kế quyền. Các tổ hợp `get/list/watch` là nhóm thao tác đọc cần kiểm tra theo implementation; không phải yêu cầu cấp đồng loạt cho mọi ứng dụng.
+The following table is a starting point for designing permissions. The `get/list/watch` combinations are read-operation groups that must be verified per implementation; they are not a mandate to grant them indiscriminately to every application.
 
-| Tính năng thực sự bật | Resource/API liên quan | Cách thu hẹp |
+| Actually Enabled Feature | Related Resource/API | How to Narrow Scope |
 | --- | --- | --- |
-| Đọc ConfigMap theo tên bằng `SINGLE` | `configmaps`, nhóm lõi; đường đọc từng tên dùng `get` | Giới hạn namespace và `resourceNames` |
-| Đọc cấu hình bằng `BATCH` hoặc tìm theo nhãn | `configmaps` hoặc `secrets`; có đường `list` | Tách namespace; cân nhắc nguồn theo tên |
-| Theo dõi cấu hình bằng informer | Resource đang theo dõi; thường có `list/watch` | Chỉ bật nguồn cần theo dõi |
-| DiscoveryClient gọi Kubernetes API | `services`, `endpoints`, có thể `pods`; kiểm tra `get/list/watch` | Chỉ chọn namespace cần khám phá |
-| Discovery dùng EndpointSlice | `endpointslices` thuộc `discovery.k8s.io`, cùng các resource discovery còn dùng | Chọn đúng API; tránh cấp cả hai kiểu endpoint vô điều kiện |
-| LoadBalancer chế độ `POD` | Kế thừa nhu cầu DiscoveryClient | Thu hẹp discovery |
-| LoadBalancer chế độ `SERVICE` | Vẫn có bước tìm Kubernetes Service qua API | Không coi chế độ này là DNS thuần |
-| Configuration Watcher | `configmaps`; thêm `secrets` khi bật, thêm discovery khi đường định tuyến cần | ServiceAccount riêng cho controller |
-| Ứng dụng nhận thông báo Bus | Nhận sự kiện broker không tự đòi quyền Kubernetes | Quyền đọc lại cấu hình phụ thuộc nguồn nạp |
-| DNS, volume/env, probe HTTP thông thường | Không cần quyền API của ứng dụng chỉ để dùng các cơ chế này | Có thể không mount token nếu tiến trình không gọi API |
+| Read ConfigMap by name using `SINGLE` | `configmaps`, core group; single-name read path uses `get` | Restrict namespace and `resourceNames` |
+| Read configuration using `BATCH` or label lookup | `configmaps` or `secrets`; includes `list` path | Separate namespaces; consider named sources |
+| Watch configuration using an informer | Watched resource; usually includes `list/watch` | Enable only the sources that need watching |
+| DiscoveryClient calling Kubernetes API | `services`, `endpoints`, possibly `pods`; check `get/list/watch` | Select only the namespaces to discover |
+| Discovery using EndpointSlice | `endpointslices` in `discovery.k8s.io`, plus any other discovery resources still used | Choose the right API; avoid granting both endpoint styles unconditionally |
+| LoadBalancer in `POD` mode | Inherits DiscoveryClient requirements | Narrow discovery scope |
+| LoadBalancer in `SERVICE` mode | Still has a step to look up the Kubernetes Service via API | Do not treat this mode as pure DNS |
+| Configuration Watcher | `configmaps`; add `secrets` when enabled, add discovery when the routing path needs it | Dedicated ServiceAccount for the controller |
+| Application receiving Bus notifications | Receiving broker events does not inherently require Kubernetes permissions | Permission to re-read config depends on the loading source |
+| DNS, volume/env, standard HTTP probes | Application needs no API permissions just to use these mechanisms | Can disable token mounting if the process makes no API calls |
 
-Tài liệu [Security Configurations Inside Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/security-service-accounts.html) liệt kê các nhóm resource theo starter. Cần tiếp tục tách chúng theo tính năng đã bật thay vì sao chép Role ví dụ chứa cả cấu hình lẫn discovery.
+The [Security Configurations Inside Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/security-service-accounts.html) documentation lists resource groups by starter. You should still split them according to enabled features rather than copying an example Role that includes both config and discovery.
 
-**Quyền tối thiểu được quyết định bởi đường thực thi, không chỉ bởi tên dependency.** Một starter có mặt trên classpath chưa chứng minh rằng toàn bộ chức năng của nó đang cần thiết.
+**Least-privilege permissions are determined by the execution path, not just by the dependency name.** Having a starter on the classpath does not prove that all of its capabilities are needed.
 
-## 3. Gắn đúng danh tính cho từng tiến trình
+## 3. Assign the Right Identity to Each Process
 
-ServiceAccount là danh tính của workload. Role chứa rule; RoleBinding gắn rule vào chủ thể. Nếu Pod không khai báo `serviceAccountName`, Kubernetes chọn ServiceAccount `default` trong namespace. Nên khai báo tài khoản riêng cho từng nhóm ứng dụng có cùng nhu cầu quyền. Xem [Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/).
+A ServiceAccount is a workload's identity. A Role contains rules; a RoleBinding attaches rules to a subject. If a Pod does not specify `serviceAccountName`, Kubernetes picks the `default` ServiceAccount in the namespace. You should declare a dedicated account for each group of applications that share the same permission needs. See [Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/).
 
-Ví dụ quy ước cho hệ thống bán hàng:
+Example convention for an e-commerce system:
 
-| Tiến trình | ServiceAccount | Nhu cầu dự kiến |
+| Process | ServiceAccount | Expected Needs |
 | --- | --- | --- |
-| Ứng dụng orders | `orders-runtime` | Đọc ConfigMap của orders |
-| Controller theo dõi cấu hình | `configuration-watcher` | Theo dõi ConfigMap và tìm ứng dụng nhận nếu cần |
-| Pipeline triển khai | Danh tính CI/CD riêng | Tạo hoặc cập nhật workload theo quy trình triển khai |
+| Orders application | `orders-runtime` | Read orders ConfigMap |
+| Config watcher controller | `configuration-watcher` | Watch ConfigMaps and locate target applications if needed |
+| Deployment pipeline | Dedicated CI/CD identity | Create or update workloads per deployment workflow |
 
-Việc controller có quyền rộng hơn ứng dụng không phải lý do để dùng chung tài khoản. Khi cần thu hồi quyền theo dõi, tài khoản riêng cũng giúp tránh thay đổi quyền của toàn bộ dịch vụ.
+The fact that the controller needs broader permissions than the application is not a reason to share an account. When you need to revoke watch permissions, separate accounts also prevent changing permissions across every service.
 
-Định danh đầy đủ của tài khoản trong ví dụ là:
+The full identifier of the account in the example is:
 
 ```text
 system:serviceaccount:shop-prod:orders-runtime
 ```
 
-Namespace trong định danh là nơi **ServiceAccount tồn tại**. Namespace của resource được cấp quyền có thể khác; trường hợp này cần RoleBinding tại namespace đích.
+The namespace in the identifier is where the **ServiceAccount exists**. The namespace of the granted resource may differ; in that case, a RoleBinding is needed in the target namespace.
 
-Thông tin nhận diện không phải credential. Không ghi token ServiceAccount vào mã Java, ConfigMap hoặc log. Kubernetes hỗ trợ credential được mount cho Pod với cơ chế token có thời hạn; xem [Managing Service Accounts](https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/).
+Identity is not a credential. Never hardcode a ServiceAccount token into Java code, ConfigMaps, or logs. Kubernetes supports mounting credentials for Pods using time-bound token mechanisms; see [Managing Service Accounts](https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/).
 
-## 4. Ví dụ hoàn chỉnh: ứng dụng chỉ đọc một ConfigMap
+## 4. Complete Example: Application Reading Only One ConfigMap
 
-### 4.1. Giả định của ví dụ
+### 4.1. Example Assumptions
 
-Ứng dụng `orders-service` chạy trong namespace đã tồn tại `shop-prod`. Nó dùng starter cấu hình của Kubernetes Java Client, không bật discovery, event reload, leader election hay tính năng khác gọi API. Ví dụ chỉ cần nạp một ConfigMap lúc khởi động.
+The `orders-service` application runs in the existing `shop-prod` namespace. It uses the Kubernetes Java Client config starter without enabling discovery, event reload, leader election, or any other API-calling feature. The example only needs to load a single ConfigMap at startup.
 
-Dependency được quản lý phiên bản bằng BOM của dự án:
+The dependency version is managed by the project's BOM:
 
 ```xml
 <dependency>
@@ -108,7 +108,7 @@ Dependency được quản lý phiên bản bằng BOM của dự án:
 </dependency>
 ```
 
-Cấu hình đặt trong `application.yaml` được đóng gói cùng ứng dụng hoặc nguồn có sẵn trước khi import:
+Configuration placed in `application.yaml` packaged with the application or in a source available prior to import:
 
 ```yaml
 spring:
@@ -141,11 +141,11 @@ management:
       enabled: false
 ```
 
-`spring.config.import: "kubernetes:"` kích hoạt đường Config Data của Spring Cloud Kubernetes. Không đồng thời ghép cơ chế legacy bootstrap vào ví dụ này. Xem [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
+`spring.config.import: "kubernetes:"` activates the Spring Cloud Kubernetes Config Data path. Do not mix the legacy bootstrap mechanism into this example at the same time. See [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
 
-Hai contributor Kubernetes về health và info được tắt để ví dụ không phát sinh nhu cầu lấy metadata Pod qua các chức năng phụ. Các property tương ứng được mô tả tại [Pod Health Indicator](https://docs.spring.io/spring-cloud-kubernetes/reference/pod-health-indicator.html) và [Info Contributor](https://docs.spring.io/spring-cloud-kubernetes/reference/info-contributor.html). Việc tắt chúng không đồng nghĩa tắt mọi health endpoint của Spring Boot.
+Both Kubernetes health and info contributors are disabled so the example does not incur Pod metadata lookups via secondary features. The corresponding properties are described in [Pod Health Indicator](https://docs.spring.io/spring-cloud-kubernetes/reference/pod-health-indicator.html) and [Info Contributor](https://docs.spring.io/spring-cloud-kubernetes/reference/info-contributor.html). Disabling them does not mean disabling all Spring Boot health endpoints.
 
-### 4.2. Manifest cấu hình và RBAC
+### 4.2. Configuration and RBAC Manifests
 
 ```yaml
 apiVersion: v1
@@ -189,7 +189,7 @@ data:
   app.banner: "Orders production"
 ```
 
-Trong Pod template của Deployment hiện có, đặt:
+In the Pod template of the existing Deployment, set:
 
 ```yaml
 spec:
@@ -199,46 +199,46 @@ spec:
       automountServiceAccountToken: true
 ```
 
-Đây là đoạn bổ sung cho Deployment, không phải một Deployment đầy đủ. Bản triển khai còn cần image, container, port và các trường phù hợp với ứng dụng.
+This is an addition to a Deployment, not a complete Deployment. A real deployment still needs the image, containers, ports, and fields appropriate for the application.
 
-Tại sao Role chỉ có `get`? Với đường nguồn theo tên và `SINGLE` ở implementation tham chiếu, mã đọc gọi `readNamespacedConfigMap(name, namespace)`. Không cần thêm `watch` để chỉ nạp cấu hình khi khởi động. Căn cứ là [KubernetesClientSourcesSingleRead tại tag v5.1.0](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-client-config/src/main/java/org/springframework/cloud/kubernetes/client/config/KubernetesClientSourcesSingleRead.java).
+Why does the Role only have `get`? With a named source and `SINGLE` in the reference implementation, the reader calls `readNamespacedConfigMap(name, namespace)`. You do not need `watch` just to load configuration at startup. The basis is [KubernetesClientSourcesSingleRead at tag v5.1.0](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-client-config/src/main/java/org/springframework/cloud/kubernetes/client/config/KubernetesClientSourcesSingleRead.java).
 
-Tắt mở rộng nguồn theo profile giúp tập tên truy vấn khớp với một tên được cấp quyền. Nếu muốn đọc thêm `orders-service-prod` hoặc nguồn dùng chung, hãy khai báo chúng rõ ràng và cập nhật tập tên được phép. Không thêm quyền đọc toàn namespace chỉ để tránh xác định các tên này.
+Disabling profile-specific source expansion ensures the queried names match the single permitted name. If you want to additionally read `orders-service-prod` or a shared source, declare them explicitly and update the allowed name list. Do not grant namespace-wide read access just to avoid specifying those names.
 
-### 4.3. Vì sao đổi sang BATCH có thể làm ví dụ thất bại?
+### 4.3. Why Can Switching to BATCH Break the Example?
 
-Ở mốc tham chiếu, cấu hình mặc định của `ConfigMapConfigProperties` chọn `BATCH`. Mã đọc batch gọi `listNamespacedConfigMap(namespace)`, rồi dữ liệu được xử lý để chọn nguồn cần dùng. Xem [ConfigMapConfigProperties](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/ConfigMapConfigProperties.java) và [KubernetesClientSourcesBatchRead](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-client-config/src/main/java/org/springframework/cloud/kubernetes/client/config/KubernetesClientSourcesBatchRead.java).
+At the reference baseline, the default setting of `ConfigMapConfigProperties` chooses `BATCH`. The batch reader calls `listNamespacedConfigMap(namespace)`, and then processes the data to select the needed sources. See [ConfigMapConfigProperties](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/ConfigMapConfigProperties.java) and [KubernetesClientSourcesBatchRead](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-client-config/src/main/java/org/springframework/cloud/kubernetes/client/config/KubernetesClientSourcesBatchRead.java).
 
-Vì vậy, cấu hình có `name: orders-service` nhưng vẫn dùng batch có thể cần `list`, trong khi Role trên chỉ cho `get` một tên. Đây là sự không khớp giữa cách truy vấn và quyền, không phải bằng chứng rằng mọi ứng dụng Spring đều cần namespace-reader.
+Consequently, a configuration that specifies `name: orders-service` while still using batch mode may require `list`, whereas the Role above only allows `get` on a single name. This is a mismatch between query behavior and permissions, not proof that every Spring application needs namespace-reader access.
 
-Hai lựa chọn cần đánh giá là giữ đường đọc từng tên hoặc chấp nhận phạm vi đọc batch. Với ví dụ chỉ có một nguồn cố định, đường `SINGLE` diễn đạt đúng nhu cầu hơn.
+The two options to evaluate are keeping the single-name read path or accepting batch read scope. For an example with a single fixed source, the `SINGLE` path expresses the requirement more accurately.
 
-## 5. resourceNames và label selector giải quyết hai việc khác nhau
+## 5. resourceNames and Label Selectors Solve Two Different Problems
 
-`resourceNames` giới hạn theo tên đối tượng. Nếu dùng nó cùng `list/watch`, client phải gửi field selector `metadata.name` phù hợp để request được cấp quyền. Một informer theo dõi tập resource không tự tương thích chỉ vì ứng dụng cuối cùng chỉ quan tâm một tên.
+`resourceNames` restricts access by object name. If used alongside `list/watch`, the client must send a matching `metadata.name` field selector for the request to be authorized. An informer watching a set of resources is not automatically compatible just because the application ultimately cares about one name.
 
-Label selector dùng để chọn dữ liệu cần xử lý. Kubernetes RBAC chuẩn không có rule “chỉ cho đọc ConfigMap có label team=orders”. Một client đã được quyền list rộng vẫn có thể gửi request khác. Xem giới hạn của `resourceNames` trong [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+Label selectors are used to select which data to process. Standard Kubernetes RBAC has no rule meaning "only allow reading ConfigMaps with label team=orders". A client that already has broad list permission can still send a different request. See the limitations of `resourceNames` in [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Ví dụ so sánh:
+Comparison examples:
 
-| Thiết kế | Phạm vi mà danh tính có thể đọc |
+| Design | Scope the Identity Can Read |
 | --- | --- |
-| `get` + `resourceNames: ["orders-service"]` | ConfigMap tên đó trong phạm vi binding |
-| `list configmaps` không giới hạn tên | Tập ConfigMap trong phạm vi binding |
-| `list configmaps` và ứng dụng tự lọc label | Quyền vẫn là list; bộ lọc ứng dụng không thu hẹp rule |
-| Role chỉ cho đọc trong `shop-prod` | Không tự cho đọc trong namespace khác |
+| `get` + `resourceNames: ["orders-service"]` | That named ConfigMap within the binding scope |
+| `list configmaps` without name restriction | Set of ConfigMaps within the binding scope |
+| `list configmaps` with application-side label filtering | Permission is still list; application filtering does not narrow the rule |
+| Role allowing read only in `shop-prod` | Does not automatically grant read access in other namespaces |
 
-Với Secret, đọc danh sách là quyền nhạy cảm vì response có thể chứa dữ liệu Secret. Không xem `list` là quyền “chỉ nhìn tên”. Hướng dẫn [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/secrets-propertysource.html) cũng nhấn mạnh rủi ro này.
+For Secrets, listing is a sensitive permission because the response can include Secret data. Do not treat `list` as a "names-only" permission. The [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/secrets-propertysource.html) guide also highlights this risk.
 
-Nếu phải dùng tập Secret được tìm theo label, hãy đánh giá phạm vi namespace và danh tính của bộ đọc trước. Không thể thay một ranh giới phân quyền bằng quy ước gắn nhãn.
+If you must use a set of Secrets discovered by labels, evaluate the namespace scope and the reader's identity first. A labeling convention cannot replace an authorization boundary.
 
-## 6. DiscoveryClient và LoadBalancer
+## 6. DiscoveryClient and LoadBalancer
 
-### 6.1. Discovery trực tiếp qua Kubernetes API
+### 6.1. Direct Discovery via the Kubernetes API
 
-Khi ứng dụng tự khám phá instance qua API, hãy xác định nó dùng Endpoints hay EndpointSlice, có đọc metadata Pod không, và sử dụng cache/informer nào.
+When an application discovers instances directly via the API, determine whether it uses Endpoints or EndpointSlices, whether it reads Pod metadata, and which cache/informer it relies on.
 
-Một mẫu rule đọc cho đường discovery dùng Endpoints là:
+A sample read rule for the Endpoints-based discovery path is:
 
 ```yaml
 rules:
@@ -247,9 +247,9 @@ rules:
     verbs: ["get", "list", "watch"]
 ```
 
-Đây là phạm vi resource thường gặp của discovery trực tiếp. Tập verb/resource có thể thu hẹp tiếp nếu implementation và chức năng bật không dùng chúng. Không gắn thêm `configmaps` hoặc `secrets` chỉ vì ứng dụng có DiscoveryClient.
+This is the typical resource scope for direct discovery. The verb/resource set can be narrowed further if the implementation and enabled features do not use them. Do not attach `configmaps` or `secrets` merely because the application has DiscoveryClient.
 
-Nếu chọn EndpointSlice ở phiên bản hỗ trợ, bổ sung đúng API group:
+If you choose EndpointSlice on a supported version, add the right API group:
 
 ```yaml
 rules:
@@ -258,43 +258,43 @@ rules:
     verbs: ["get", "list", "watch"]
 ```
 
-Cấu hình lựa chọn trong bản tham chiếu là `spring.cloud.kubernetes.discovery.use-endpoint-slices=true`. Đối chiếu [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html) trước khi bỏ rule Endpoints; các thành phần khác trong cùng tiến trình có thể vẫn truy cập nó.
+The configuration option in the reference baseline is `spring.cloud.kubernetes.discovery.use-endpoint-slices=true`. Check [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html) before removing the Endpoints rule; other components in the same process might still access it.
 
-### 6.2. Hai chế độ LoadBalancer
+### 6.2. Two LoadBalancer Modes
 
-Trong chế độ `POD`, Spring Cloud Kubernetes LoadBalancer lấy instance từ DiscoveryClient; nhu cầu quyền đi theo đường discovery đó. Trong chế độ `SERVICE`, implementation vẫn tìm Service để xác định đích và port rồi tạo địa chỉ dịch vụ. Vì vậy, chỉ đổi `mode=SERVICE` chưa đủ để bỏ quyền API. Xem [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
+In `POD` mode, Spring Cloud Kubernetes LoadBalancer obtains instances from DiscoveryClient; permission requirements follow that discovery path. In `SERVICE` mode, the implementation still looks up the Service to determine the target and port and construct the service address. Therefore, simply switching `mode=SERVICE` is not enough to remove API permissions. See [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
 
-Một quyết định khác là cấu hình HTTP client thông thường gọi thẳng:
+A different decision is configuring a standard HTTP client to call directly:
 
 ```text
 http://inventory-service.shop-prod.svc.cluster.local:8080
 ```
 
-Khi client chỉ dùng địa chỉ DNS này, bước phân giải tên không phải request Kubernetes API dưới danh tính ứng dụng. Cơ chế DNS của cluster được mô tả tại [DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/).
+When the client only uses this DNS address, name resolution is not a Kubernetes API request under the application's identity. Cluster DNS behavior is described in [DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/).
 
-Trong ví dụ orders, nếu chỉ cần gọi inventory theo một Service ổn định, cách dùng DNS có thể giúp giữ nguyên Role chỉ đọc ConfigMap. Nếu nghiệp vụ cần lựa chọn instance theo metadata, discovery có thể phù hợp hơn và phải được cấp quyền riêng cho nhu cầu đó.
+In the orders example, if it only needs to call inventory through a stable Service, using DNS allows keeping the Role limited to reading ConfigMaps. If business logic needs to pick instances by metadata, discovery may be more appropriate and must be granted separate permissions for that need.
 
-### 6.3. Discovery qua một server trung gian
+### 6.3. Discovery via an Intermediary Server
 
-Nếu sử dụng HTTP DiscoveryClient cùng DiscoveryServer, cần phân biệt hai tiến trình. Bên thực sự gọi Kubernetes API mới cần quyền đọc các resource discovery. Ứng dụng gọi server qua HTTP không vì thế phải nhận cùng Role.
+If you use HTTP DiscoveryClient together with DiscoveryServer, distinguish the two processes. Only the side that actually calls the Kubernetes API needs permission to read discovery resources. An application calling the server over HTTP does not need the same Role because of that.
 
-Thiết kế này chuyển điểm truy cập API sang server trung gian; cần kiểm soát dữ liệu mà server trả về cho từng nhóm ứng dụng. Đây là quyết định kiến trúc, không phải một cách tự động thu hẹp dữ liệu chỉ bằng cách xóa Role ở client.
+This design moves the API access point to the intermediary server; you must control what data the server returns to each application group. This is an architectural decision, not a way to automatically restrict data simply by deleting the Role on the client.
 
-## 7. Configuration Watcher có danh tính và tập quyền riêng
+## 7. Configuration Watcher Has Its Own Identity and Permission Set
 
-Watcher theo dõi cấu hình rồi phát tín hiệu cập nhật. Ứng dụng nhận tín hiệu thực hiện đọc lại nguồn cấu hình và cập nhật bean theo cơ chế đã triển khai.
+The watcher monitors configuration and emits update signals. Applications receiving the signal reload configuration sources and update beans according to the implemented mechanism.
 
 ```mermaid
 flowchart LR
     C["ConfigMap / Secret"] --> W["Configuration Watcher"]
-    R["Role của watcher"] -.-> W
-    W --> H["HTTP refresh hoặc Spring Cloud Bus"]
-    H --> A["Ứng dụng nhận thông báo"]
-    S["Role của ứng dụng nếu đọc API"] -.-> A
-    A --> D["Đọc lại cấu hình từ API hoặc file"]
+    R["Watcher Role"] -.-> W
+    W --> H["HTTP refresh or Spring Cloud Bus"]
+    H --> A["Receiving Application"]
+    S["App Role if reading API"] -.-> A
+    A --> D["Reload config from API or file"]
 ```
 
-Với watcher chỉ theo dõi ConfigMap, phần rule cấu hình có thể bắt đầu như sau:
+For a watcher that only monitors ConfigMaps, the configuration rule portion can start like this:
 
 ```yaml
 rules:
@@ -303,27 +303,27 @@ rules:
     verbs: ["get", "list", "watch"]
 ```
 
-Đây là **phần quyền cho nguồn cấu hình**. Nếu watcher dùng discovery để tìm Service/instance nhận HTTP refresh hoặc chọn ứng dụng theo metadata, cần ghép thêm phần quyền discovery phù hợp. Không coi đoạn trên là Role hoàn chỉnh cho mọi kiểu triển khai watcher.
+This is the **permission portion for configuration sources**. If the watcher uses discovery to find Services/instances receiving HTTP refresh or selects applications by metadata, you need to combine it with the appropriate discovery permissions. Do not treat the snippet above as a complete Role for every watcher deployment style.
 
-Ở bản tham chiếu, Secret monitoring không bật mặc định. Khi chủ động bật bằng `spring.cloud.kubernetes.secrets.enabled=true`, mới đánh giá thêm rule Secret. Nhãn theo dõi giúp chọn resource phát thông báo; nhãn không giới hạn quyền của danh tính controller. Xem [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+In the reference baseline, Secret monitoring is not enabled by default. Only when explicitly enabled via `spring.cloud.kubernetes.secrets.enabled=true` should you evaluate adding Secret rules. Monitoring labels select which resources trigger notifications; labels do not restrict the controller identity's permissions. See [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Phân biệt ba lớp quyền khi chẩn đoán:
+Distinguish three permission layers when troubleshooting:
 
-| Lớp | Ví dụ điều kiện |
+| Layer | Example Condition |
 | --- | --- |
-| Watcher đọc sự kiện | ServiceAccount có quyền watch resource trong namespace |
-| Watcher chuyển thông báo | Mạng, xác thực Actuator hoặc credential broker phù hợp |
-| Ứng dụng đọc lại cấu hình | Role của ứng dụng cho phép đọc nguồn API, hoặc file đã được mount |
+| Watcher reading events | ServiceAccount has permission to watch resources in the namespace |
+| Watcher delivering notifications | Network, Actuator authentication, or appropriate broker credentials |
+| Application reloading configuration | Application Role allows reading API sources, or files are mounted |
 
-Quyền Kubernetes của watcher không cấp quyền đọc API cho ứng dụng. Ngược lại, ứng dụng đọc được ConfigMap không chứng minh watcher được phép theo dõi ConfigMap đó.
+The watcher's Kubernetes permissions do not grant API read permissions to the application. Conversely, an application being able to read a ConfigMap does not prove the watcher is allowed to watch that ConfigMap.
 
-Nếu bật tính năng HA/leader election, phải lập thêm mục quyền cho lock mà implementation sử dụng. Native leader election có thể dùng Lease hoặc ConfigMap; nó cần cập nhật trạng thái lock và không thể được đáp ứng chỉ bằng Role đọc cấu hình. Xem [Leader Election](https://docs.spring.io/spring-cloud-kubernetes/reference/leader-election.html). Chỉ cấp phần quyền này cho tiến trình thực sự tham gia bầu leader.
+If HA/leader election is enabled, you must add a permission entry for the lock used by the implementation. Native leader election can use a Lease or ConfigMap; it needs to update lock state and cannot be satisfied by a read-only config Role. See [Leader Election](https://docs.spring.io/spring-cloud-kubernetes/reference/leader-election.html). Grant this permission portion only to processes that actually participate in leader election.
 
-## 8. Khi ứng dụng không cần quyền đọc API
+## 8. When the Application Needs No API Read Permissions
 
-ConfigMap và Secret có thể được đưa vào container bằng volume hoặc biến môi trường. Việc kubelet cung cấp chúng cho Pod không đòi ứng dụng phải có `get/list/watch` các resource đó dưới ServiceAccount của mình. Tuy nhiên, tiến trình vẫn nhìn thấy dữ liệu đã được đưa vào container. Xem [ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/) và [Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
+ConfigMaps and Secrets can be injected into a container via volumes or environment variables. Having kubelet provide them to the Pod does not require the application to have `get/list/watch` on those resources under its own ServiceAccount. However, the process can still see the data exposed inside the container. See [ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/) and [Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
 
-Ví dụ Pod template đọc file cấu hình:
+Example Pod template reading a configuration file:
 
 ```yaml
 spec:
@@ -347,17 +347,17 @@ spec:
             name: orders-service-files
 ```
 
-Ví dụ này giả định ConfigMap `orders-service-files` đã có key `application.yaml`. Image là tên minh họa và cần thay bằng image thực tế. Phải tắt đường import `kubernetes:` cùng các chức năng gọi API trong cấu hình ứng dụng nếu chuyển sang phương án file.
+This example assumes the ConfigMap `orders-service-files` already contains the `application.yaml` key. The image is an illustrative placeholder and must be replaced with the actual image. You must disable the `kubernetes:` import path and API-calling features in the application configuration when switching to the file-based approach.
 
-Spring Boot hỗ trợ import cấu hình từ file; xem [Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html). Với Secret có mỗi key là một file riêng, `configtree:` có thể là lựa chọn phù hợp hơn một file YAML tổng hợp.
+Spring Boot supports importing configuration from files; see [Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html). For Secrets where each key is a separate file, `configtree:` can be a better fit than a single combined YAML file.
 
-Cần quyết định cách áp dụng thay đổi: cập nhật volume không tự bảo đảm các bean đã dùng giá trị mới; biến môi trường của tiến trình đang chạy cũng không đổi theo resource. Có thể chọn rollout hoặc một cơ chế refresh đã được thiết kế cho nguồn nạp đó.
+You must decide how changes are applied: volume updates do not automatically guarantee that beans use the new values; environment variables of a running process do not update with the resource either. You can choose a rollout or a refresh mechanism designed for that loading source.
 
-`automountServiceAccountToken: false` chỉ phù hợp khi toàn bộ tiến trình và container liên quan không cần token được mount tự động. Nó không thu hồi RoleBinding đang tồn tại và không chặn một credential được cấp bằng cách khác.
+`automountServiceAccountToken: false` is only suitable when the entire process and related containers do not need an automatically mounted token. It does not revoke an existing RoleBinding and does not block credentials provided through another mechanism.
 
-## 9. Giới hạn namespace trước khi mở rộng quyền
+## 9. Restrict Namespaces Before Expanding Permissions
 
-Ví dụ orders cần đọc thêm nguồn trong `shared-config`. Giữ ServiceAccount ở `shop-prod`, tạo Role và RoleBinding trong **namespace đích**:
+Suppose orders needs to read an additional source in `shared-config`. Keep the ServiceAccount in `shop-prod`, and create a Role and RoleBinding in the **target namespace**:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -386,17 +386,17 @@ roleRef:
   name: orders-shared-config-reader
 ```
 
-Cấu hình nguồn nạp cũng phải trỏ đúng `shared-config/orders-shared`. Thêm Role không khiến Spring tự tìm nguồn mới; thêm nguồn mới cũng không tự sinh quyền.
+The loading source configuration must also point accurately to `shared-config/orders-shared`. Adding a Role does not make Spring automatically discover a new source; adding a new source does not automatically generate permissions either.
 
-Có thể dùng ClusterRole để tái sử dụng tập rule rồi gắn bằng RoleBinding ở các namespace được chọn. ClusterRoleBinding sẽ mở phạm vi cấp quyền theo cluster đối với các resource tương ứng. Ưu tiên binding theo namespace nếu nhu cầu đã xác định được. Đây là cách áp dụng nguyên tắc giới hạn phạm vi trong [RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).
+You can use a ClusterRole to reuse a rule set and then bind it with RoleBindings in selected namespaces. A ClusterRoleBinding expands permission scope cluster-wide for the corresponding resources. Prefer namespace-scoped bindings when the requirement is already known. This applies the scope-limitation principle in [RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).
 
-Không bật `all-namespaces` chỉ để chữa một lỗi namespace. Truy vấn danh sách ở cấp toàn cluster có phạm vi phân quyền khác với nhiều truy vấn namespaced; một tập RoleBinding cục bộ không bảo đảm mọi kiểu request toàn cluster được phép.
+Do not enable `all-namespaces` just to fix a namespace error. A cluster-wide list query has a different authorization scope than multiple namespaced queries; a set of local RoleBindings does not guarantee that every cluster-wide request form is permitted.
 
-## 10. Kiểm chứng cả quyền được cấp và quyền phải thiếu
+## 10. Verify Both Granted Permissions and Required Denials
 
-Các lệnh dưới đây chạy trong terminal của người vận hành, với context cluster thử nghiệm đã chọn. Người dùng `--as` phải có quyền impersonate danh tính tương ứng. Không đưa quyền impersonate vào Role của ứng dụng.
+The commands below run in an operator's terminal with a test cluster context selected. The user running `--as` must have permission to impersonate the corresponding identity. Do not include impersonation permissions in the application's Role.
 
-Với Role `orders-config-reader` ở mục 4, chạy lần lượt:
+With the `orders-config-reader` Role from section 4, run sequentially:
 
 ```powershell
 $rbacIdentity = "system:serviceaccount:shop-prod:orders-runtime"
@@ -410,26 +410,26 @@ kubectl auth can-i patch deployments.apps --as=$rbacIdentity -n shop-prod
 kubectl auth can-i get configmaps/orders-service --as=$rbacIdentity -n another-team
 ```
 
-Kỳ vọng trong môi trường chỉ có các quyền của ví dụ:
+Expected results in an environment containing only the example's permissions:
 
-| Request | Kết quả |
+| Request | Result |
 | --- | --- |
 | Get `shop-prod/orders-service` | `yes` |
 | Get `shop-prod/unrelated-config` | `no` |
-| List hoặc watch ConfigMap | `no` |
+| List or watch ConfigMap | `no` |
 | List Secret | `no` |
 | Patch Deployment | `no` |
-| Get cùng tên tại namespace khác | `no` |
+| Get same name in another namespace | `no` |
 
-Cú pháp kiểm tra resource có tên và impersonation được mô tả trong [kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/). Nếu cluster còn binding khác cấp quyền, kết quả thực tế có thể rộng hơn bảng kỳ vọng.
+Syntax for checking named resources and impersonation is described in [kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/). If the cluster has other bindings granting permissions, actual results may be broader than the expected table.
 
-Tiếp theo cần chạy ứng dụng để xác nhận đường dùng thật: ứng dụng khởi động với cấu hình mong đợi, không có request bị từ chối ngoài dự kiến, và không vô tình dùng credential khác. `can-i=yes` chỉ xác nhận quyền cho request được hỏi; nó không chứng minh nguồn đã tồn tại, mạng thông suốt hay bean đã cập nhật.
+Next, run the application to verify the real runtime path: the application starts with the expected configuration, no unexpected requests are denied, and no unintended credentials are used. `can-i=yes` only confirms permission for the queried request; it does not prove that the source exists, the network is reachable, or beans have updated.
 
-Với watcher hoặc discovery, kiểm tra cả khởi động và hoạt động dài hạn. Cache có sẵn có thể khiến một đường chạy nhìn như thành công, trong khi việc mở lại watch hoặc đọc danh sách ban đầu vẫn thất bại.
+For the watcher or discovery, verify both startup and long-running operation. Existing caches can make a run look successful while re-opening a watch or performing an initial list still fails.
 
-## 11. Chẩn đoán lỗi bằng thông tin của request
+## 11. Diagnose Errors Using Request Details
 
-Một lỗi minh họa:
+An illustrative error:
 
 ```text
 User "system:serviceaccount:shop-prod:orders-runtime"
@@ -437,35 +437,35 @@ cannot list resource "configmaps" in API group ""
 in the namespace "shop-prod"
 ```
 
-Lỗi nói rằng tiến trình đã thực hiện `list`. Nếu thiết kế chỉ cho đọc `SINGLE`, trước hết kiểm tra property có được nạp đúng thời điểm và implementation có đúng phiên bản dự kiến không.
+The error states that the process performed a `list`. If the design only intends `SINGLE` reads, first check whether properties were loaded at the right time and whether the implementation matches the expected version.
 
-| Biểu hiện | Điểm cần kiểm tra |
+| Symptom | What to Check |
 | --- | --- |
-| `403 Forbidden` với đúng danh tính | Verb, resource, API group, namespace và binding |
-| `401 Unauthorized` | Credential, token hết hạn, token được dùng hoặc cấu hình client |
-| Log nhắc ServiceAccount `default` | Pod template có gắn đúng tài khoản không |
-| Đọc được nhưng không theo dõi được | Request `watch`, request list ban đầu và cấu hình informer |
-| Forbidden cho EndpointSlice | Rule dùng `discovery.k8s.io`, không phải nhóm lõi |
-| Lỗi kết nối hoặc TLS | Địa chỉ API server, CA và kết nối mạng |
-| Refresh trả `401/403` từ ứng dụng | Xác thực/ủy quyền HTTP của ứng dụng nhận |
-| Chỉ lỗi ở namespace bổ sung | Binding và nguồn nạp tại namespace đích |
+| `403 Forbidden` with the right identity | Verb, resource, API group, namespace, and binding |
+| `401 Unauthorized` | Credentials, expired token, token in use, or client config |
+| Log mentions `default` ServiceAccount | Whether the Pod template specifies the right account |
+| Can read but cannot watch | `watch` request, initial list request, and informer config |
+| Forbidden for EndpointSlice | Rule uses `discovery.k8s.io`, not the core group |
+| Connection or TLS error | API server address, CA, and network connectivity |
+| Refresh returns `401/403` from application | HTTP authentication/authorization of the receiving application |
+| Errors only in an additional namespace | Binding and loading source in the target namespace |
 
-Không sửa mọi lỗi bằng cách thêm `*` hoặc gắn `cluster-admin`. Một thay đổi quyền có căn cứ phải chỉ ra được request nào đang cần và vì sao tính năng cần request đó.
+Do not fix every error by adding `*` or attaching `cluster-admin`. A justified permission change must identify which request is needed and why the feature requires that request.
 
-Trong Kubernetes RBAC, quyền từ các binding được cộng dồn. Tạo thêm một Role hẹp không thu hồi quyền đã được cấp ở nơi khác. Khi kiểm tra quyền thực tế, cần xét toàn bộ binding liên quan; nguyên tắc cộng dồn được nêu trong [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+In Kubernetes RBAC, permissions from bindings are additive. Creating an additional narrow Role does not revoke permissions granted elsewhere. When auditing effective permissions, examine all relevant bindings; the additive principle is stated in [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-## 12. Áp dụng vào một quyết định triển khai
+## 12. Applying to a Deployment Decision
 
-Giả sử nhóm orders chọn cấu hình sau:
+Suppose the orders team chooses the following setup:
 
-- Đọc `orders-service` bằng API theo tên lúc khởi động.
-- Đọc mật khẩu cơ sở dữ liệu qua Secret được mount.
-- Gọi inventory bằng DNS của Kubernetes Service.
-- Dùng probe HTTP để kiểm tra khả năng phục vụ của ứng dụng.
-- Chưa cần tự động refresh và chưa cần client chọn từng Pod.
+- Read `orders-service` by name via API at startup.
+- Read the database password via a mounted Secret.
+- Call inventory using Kubernetes Service DNS.
+- Use HTTP probes to check application readiness/liveness.
+- No automatic refresh needed yet, and no client-side Pod selection needed yet.
 
-Từ các lựa chọn đó, phần quyền API của ứng dụng có thể giữ ở `get` ConfigMap theo tên như mục 4. Không có nhu cầu cấp quyền discovery, theo dõi Secret hoặc sửa workload chỉ để thực hiện các chức năng đã liệt kê.
+From those choices, the application's API permissions can stay at `get` ConfigMap by name as in section 4. There is no need to grant discovery permissions, Secret watching, or workload modification just to perform the listed functions.
 
-Nếu sau này bổ sung watcher, tạo danh tính riêng cho controller và thiết kế lại đường cập nhật cấu hình. Nếu bổ sung Pod Health Indicator có truy vấn API, ghi rõ phần quyền mới thay vì mặc định cho đọc mọi Pod. Probe HTTP của kubelet và việc ứng dụng tự hỏi Kubernetes API về Pod là hai luồng khác nhau; xem cơ chế probe trong [Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/).
+If a watcher is added later, create a dedicated identity for the controller and redesign the configuration update path. If a Pod Health Indicator that queries the API is added, explicitly document the new permission portion rather than defaulting to reading all Pods. Kubelet HTTP probes and the application querying the Kubernetes API for Pod details are two separate flows; see probe behavior in [Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/).
 
-Một bản mô tả quyền sẵn sàng cho triển khai nên trả lời được: tiến trình nào gọi API, gọi trong namespace nào, dùng verb gì, vì sao cần từng resource, và những request nào phải bị từ chối. Khi lựa chọn tính năng Spring Cloud Kubernetes thay đổi, cập nhật mô tả và kiểm chứng lại quyền tương ứng.
+A deployment-ready permission specification should answer: which process calls the API, in which namespace, using which verbs, why each resource is needed, and which requests must be denied. Whenever Spring Cloud Kubernetes feature choices change, update the specification and re-verify the corresponding permissions.

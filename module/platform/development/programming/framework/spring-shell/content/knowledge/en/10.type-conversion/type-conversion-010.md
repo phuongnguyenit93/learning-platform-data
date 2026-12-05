@@ -1,61 +1,61 @@
-# Chuẩn hóa đầu vào khác với âm thầm thay đổi ý nghĩa dữ liệu
+# Input Normalization Differs from Silently Changing Data Meaning
 
-Khi người dùng nhập một giá trị vào Spring Shell, framework cần chuyển chuỗi đầu vào thành kiểu Java mà command yêu cầu. Quá trình này có thể bao gồm đọc cú pháp, chuẩn hóa cách biểu diễn, chuyển đổi kiểu và kiểm tra tính hợp lệ. Những bước đó có liên quan nhưng không đồng nghĩa với nhau.
+When a user enters a value into Spring Shell, the framework needs to convert the input string into the Java type requested by the command. This process can include parsing syntax, normalizing representation, converting types, and validating constraints. These steps are related, yet they are not synonymous.
 
-**Chuẩn hóa** đưa các cách biểu diễn được quy định là tương đương về một dạng thống nhất. **Chuyển đổi kiểu** biến một giá trị từ dạng này sang dạng khác, chẳng hạn chuỗi "42" thành số nguyên 42. **Validation** quyết định giá trị sau khi chuyển đổi có đáp ứng ràng buộc của command và nghiệp vụ hay không.
+**Normalization** brings representations defined as equivalent into a single uniform form. **Type conversion** transforms a value from one representation to another, such as converting the string `"42"` into the integer `42`. **Validation** determines whether the converted value satisfies command and business constraints.
 
-Ranh giới quan trọng là không được tự ý sửa dữ liệu để làm cho nó có vẻ hợp lệ. Nếu một mã tài khoản phân biệt chữ hoa và chữ thường, tự động đổi chữ thường thành chữ hoa có thể trỏ sang một tài khoản khác. Nếu một số tiền dùng dấu phẩy làm dấu thập phân, xóa mọi dấu phẩy có thể biến 12,50 thành 1250. Nếu một giá trị boolean bị gõ sai, biến nó thành false sẽ che giấu lỗi đầu vào.
+An important boundary is never silently modifying data just to make it look valid. If an account code is case-sensitive, automatically converting lowercase to uppercase can point to a different account. If a monetary amount uses a comma as the decimal separator, stripping all commas can turn `12,50` into `1250`. If a boolean value is mistyped, turning it into `false` hides the input error.
 
-Bài này dùng Spring Shell 4.x và Spring ConversionService. Ví dụ tập trung vào command nhận dữ liệu có kiểu rõ ràng, custom converter và những quy tắc cần công bố trước khi chuẩn hóa.
+This article uses Spring Shell 4.x and Spring `ConversionService`. Examples focus on commands receiving explicitly typed data, custom converters, and the rules that must be published before normalizing.
 
-## 1. Phân biệt cú pháp, chuẩn hóa, chuyển đổi và validation
+## 1. Distinguishing Syntax, Normalization, Conversion, and Validation
 
-Một giá trị đi từ dòng lệnh vào nghiệp vụ thường trải qua các bước:
+A value traveling from the command line into business logic typically passes through these steps:
 
 ~~~mermaid
 flowchart TD
-    A["Chuỗi người dùng nhập"] --> B["Spring Shell phân tích option/argument"]
-    B --> C["Chuẩn hóa theo hợp đồng dữ liệu"]
-    C --> D["ConversionService chuyển thành kiểu Java"]
-    D --> E["Bean Validation và kiểm tra nghiệp vụ"]
-    E --> F["Command gọi application service"]
-    D -->|Không chuyển đổi được| G["Lỗi đầu vào rõ ràng"]
-    E -->|Không thỏa ràng buộc| H["Lỗi validation"]
+    A["User-entered string"] --> B["Spring Shell parses option/argument"]
+    B --> C["Normalize per data contract"]
+    C --> D["ConversionService converts to Java type"]
+    D --> E["Bean Validation and business checks"]
+    E --> F["Command calls application service"]
+    D -->|Cannot convert| G["Clear input error"]
+    E -->|Violates constraints| H["Validation error"]
 ~~~
 
-| Bước | Câu hỏi | Ví dụ |
+| Step | Question | Example |
 |---|---|---|
-| Phân tích cú pháp | Token nào là option, token nào là argument? | --quantity 12 |
-| Chuẩn hóa | Những khác biệt biểu diễn nào được hợp đồng cho phép bỏ qua? | Bỏ khoảng trắng ở hai đầu mã môi trường nếu quy định cho phép |
-| Chuyển đổi kiểu | Chuỗi này biểu diễn được kiểu Java nào? | "12" thành Integer.valueOf(12) |
-| Validation | Giá trị đã có kiểu có thỏa giới hạn không? | Số lượng phải lớn hơn 0 |
-| Kiểm tra nghiệp vụ | Giá trị có hợp lệ trong trạng thái hệ thống hiện tại không? | Kho còn đủ số lượng để xuất không? |
+| Syntax parsing | Which token is an option, and which is an argument? | `--quantity 12` |
+| Normalization | Which representation differences are permitted to be ignored by the contract? | Trimming leading/trailing whitespace on an environment code if allowed by specification |
+| Type conversion | Which Java type can this string represent? | `"12"` to `Integer.valueOf(12)` |
+| Validation | Does the typed value satisfy bounds? | Quantity must be greater than `0` |
+| Business check | Is the value valid under current system state? | Does the warehouse have enough stock to ship? |
 
-Không phải command nào cũng cần bước chuẩn hóa. Nếu cú pháp đầu vào đã rõ và dữ liệu phải được giữ nguyên, chuyển đổi trực tiếp rồi validation là đủ. Nếu cần chuẩn hóa, hãy nêu rõ quy tắc và phạm vi áp dụng.
+Not every command needs a normalization step. If input syntax is already unambiguous and data must remain verbatim, direct conversion followed by validation is sufficient. Whenever normalization is needed, state its exact rules and scope clearly.
 
-## 2. Chuẩn hóa biểu diễn không phải sửa nội dung tùy ý
+## 2. Normalizing Representation Is Not Arbitrary Content Modification
 
-Một số thao tác thường được gọi chung là "làm sạch dữ liệu", nhưng chúng có thể làm thay đổi ý nghĩa:
+Several operations are loosely grouped under "data cleaning", yet they can alter meaning:
 
-| Thao tác | Khi có thể phù hợp | Rủi ro nếu áp dụng mặc định |
+| Operation | When Appropriate | Risk If Applied by Default |
 |---|---|---|
-| strip() khoảng trắng đầu/cuối | Hợp đồng nói khoảng trắng bao quanh không có ý nghĩa | Mất dữ liệu nếu khoảng trắng là một phần của giá trị |
-| Chuyển chữ hoa/thường | Tên enum hoặc mã được định nghĩa không phân biệt hoa/thường | Thay đổi ID phân biệt hoa/thường |
-| Xóa dấu phân cách | Định dạng đầu vào quy định chính xác dấu phân cách nào là ký hiệu nhóm | Ghép nhầm chữ số hoặc đổi dấu thập phân |
-| Làm tròn số | Nghiệp vụ quy định rõ phương pháp và thời điểm làm tròn | Thay đổi số tiền hoặc số đo |
-| Đoán định dạng ngày | Có một định dạng duy nhất được công bố | Đọc nhầm ngày/tháng |
-| Chuẩn hóa Unicode | Hợp đồng định nghĩa các dạng Unicode tương đương | Gộp những chuỗi cần được phân biệt |
-| Thay giá trị lỗi bằng mặc định | Giá trị mặc định là hành vi nghiệp vụ đã công bố | Che giấu lỗi nhập liệu và tạo hành động ngoài ý muốn |
+| `strip()` leading/trailing whitespace | Contract states surrounding whitespace has no meaning | Data loss if whitespace is part of the value |
+| Case folding | Enum names or codes are defined as case-insensitive | Alters case-sensitive IDs |
+| Stripping separators | Input format defines exactly which separator is a grouping symbol | Merges digits wrongly or removes decimal points |
+| Rounding numbers | Domain explicitly specifies rounding method and timing | Alters monetary amounts or measurements |
+| Guessing date formats | Only a single published format exists | Swaps day and month |
+| Unicode normalization | Contract defines equivalent Unicode forms | Collapses strings that should remain distinct |
+| Replacing invalid values with defaults | Default value is a published business behavior | Hides input errors and triggers unintended actions |
 
-Hãy đặt một câu hỏi trước mỗi phép biến đổi: **Hai biểu diễn này có được nghiệp vụ xác định là cùng một giá trị không?** Nếu không có câu trả lời rõ ràng, không nên tự động chuẩn hóa.
+Ask one question before every transformation: **Are these two representations defined by the domain as the exact same value?** If there is no clear answer, do not normalize automatically.
 
-Ví dụ, nếu hợp đồng cho phép khoảng trắng quanh tên môi trường, " staging " có thể được chuẩn hóa thành "staging". Nhưng nếu người dùng nhập "stagng", converter phải báo lỗi. Không nên tự đoán rằng họ muốn nói "staging".
+For example, if the contract allows whitespace around environment names, `" staging "` can be normalized to `"staging"`. Yet if the user types `"stagng"`, the converter must report an error. Never guess that they meant `"staging"`.
 
-## 3. Spring Shell chuyển chuỗi thành kiểu Java như thế nào?
+## 3. How Does Spring Shell Convert Strings to Java Types?
 
-Các tham số method command được khai báo bằng **@Option**, **@Argument** hoặc **@Arguments**. Spring Shell 4 dùng cơ chế chuyển đổi kiểu của Spring để cung cấp giá trị có kiểu cho method. Những kiểu thông dụng như chuỗi, số, enum và collection được hỗ trợ thông qua các converter tương ứng.
+Command method parameters are declared using **@Option**, **@Argument**, or **@Arguments**. Spring Shell 4 uses Spring's type conversion mechanism to supply typed values to methods. Common types such as strings, numbers, enums, and collections are supported through corresponding converters.
 
-Spring Framework định nghĩa **Converter<S, T>** cho một phép chuyển đổi có kiểu nguồn và kiểu đích. Ví dụ:
+Spring Framework defines **Converter<S, T>** for a conversion with a source type and target type. Example:
 
 ~~~java
 public interface Converter<S, T> {
@@ -63,34 +63,34 @@ public interface Converter<S, T> {
 }
 ~~~
 
-Converter<String, Integer> nhận chuỗi và trả về số nguyên. Nếu nguồn không thể chuyển đổi, converter nên ném IllegalArgumentException để báo giá trị đầu vào không hợp lệ. Converter được dùng chung giữa các luồng nên cần tránh giữ trạng thái thay đổi theo từng lần gọi.
+`Converter<String, Integer>` accepts a string and returns an integer. If the source cannot be converted, the converter should throw `IllegalArgumentException` to report invalid input. Converters are shared across threads, so avoid holding mutable per-call state.
 
-Trong Spring Shell 4, method command được thực thi qua **MethodInvokerCommandAdapter**. Adapter nhận một **ConfigurableConversionService** để chuyển đổi tham số và một **Validator** để kiểm tra ràng buộc. Nếu cần chỉ định rõ converter cho một method-backed command, ứng dụng có thể tạo adapter bằng mã và truyền conversion service đã cấu hình vào constructor.
+In Spring Shell 4, command methods are executed via **MethodInvokerCommandAdapter**. The adapter receives a **ConfigurableConversionService** to convert parameters and a **Validator** to check constraints. When you need to explicitly supply converters for a method-backed command, the application can construct the adapter programmatically and pass the configured conversion service to its constructor.
 
-### 3.1. Ví dụ custom converter có quy tắc rõ ràng
+### 3.1. Example Custom Converter with Explicit Rules
 
-Giả sử lệnh triển khai nhận đích theo định dạng:
+Suppose a deployment command accepts a target in the format:
 
 ~~~text
 <environment>@<region>
 ~~~
 
-Hợp đồng của ví dụ quy định:
+The example contract specifies:
 
-- Khoảng trắng ở hai đầu toàn bộ giá trị được bỏ qua.
-- Tên môi trường không phân biệt chữ hoa/thường và được chuẩn hóa thành chữ thường.
-- Region phải được nhập theo dạng chữ thường chuẩn; converter không tự đổi region.
-- Chỉ chấp nhận các môi trường dev, staging và prod.
-- Sai cú pháp hoặc giá trị không được hỗ trợ thì báo lỗi; không tự chọn môi trường mặc định.
+- Leading and trailing whitespace around the entire value is ignored.
+- Environment names are case-insensitive and normalized to lowercase.
+- Region must be entered in standard lowercase form; the converter does not rewrite the region.
+- Only `dev`, `staging`, and `prod` environments are accepted.
+- Invalid syntax or unsupported values report an error; never pick a default environment automatically.
 
-Đầu tiên, tạo kiểu dữ liệu thể hiện đích triển khai:
+First, create the data type representing the deployment target:
 
 ~~~java
 public record DeploymentTarget(String environment, String region) {
 }
 ~~~
 
-Converter chịu trách nhiệm thực hiện đúng hợp đồng trên:
+The converter is responsible for enforcing that exact contract:
 
 ~~~java
 import java.util.Locale;
@@ -117,7 +117,7 @@ public class DeploymentTargetConverter
 
         if (parts.length != 2) {
             throw new IllegalArgumentException(
-                    "Dùng định dạng <environment>@<region>, ví dụ staging@ap-southeast-1"
+                    "Use format <environment>@<region>, e.g., staging@ap-southeast-1"
             );
         }
 
@@ -126,13 +126,13 @@ public class DeploymentTargetConverter
 
         if (!ENVIRONMENTS.contains(environment)) {
             throw new IllegalArgumentException(
-                    "Environment phải là dev, staging hoặc prod"
+                    "Environment must be dev, staging, or prod"
             );
         }
 
         if (!REGION_PATTERN.matcher(region).matches()) {
             throw new IllegalArgumentException(
-                    "Region phải dùng dạng chữ thường, ví dụ ap-southeast-1"
+                    "Region must use lowercase format, e.g., ap-southeast-1"
             );
         }
 
@@ -141,21 +141,21 @@ public class DeploymentTargetConverter
 }
 ~~~
 
-Kết quả:
+Results:
 
-| Đầu vào | Kết quả |
+| Input | Result |
 |---|---|
-| staging@ap-southeast-1 | DeploymentTarget("staging", "ap-southeast-1") |
-| " STAGING@ap-southeast-1 " | Cùng giá trị đích với dòng trên theo hợp đồng đã công bố |
-| stagng@ap-southeast-1 | Báo lỗi vì environment không được hỗ trợ |
-| staging@AP-SOUTHEAST-1 | Báo lỗi vì region không đúng định dạng chuẩn |
-| staging | Báo lỗi vì thiếu region |
+| `staging@ap-southeast-1` | `DeploymentTarget("staging", "ap-southeast-1")` |
+| `" STAGING@ap-southeast-1 "` | Same target value as above per the published contract |
+| `stagng@ap-southeast-1` | Reports error because environment is unsupported |
+| `staging@AP-SOUTHEAST-1` | Reports error because region does not match standard format |
+| `staging` | Reports error because region is missing |
 
-Ở đây, converter chỉ thay đổi hai điều được hợp đồng cho phép: khoảng trắng ngoài cùng và kiểu chữ của environment. Nó không sửa lỗi chính tả, không đổi region và không tự suy đoán phần bị thiếu.
+Here, the converter changes only two things permitted by the contract: outer whitespace and the casing of the environment. It does not fix typos, alter the region, or guess missing parts.
 
-### 3.2. Đưa converter vào adapter thực thi command
+### 3.2. Supplying the Converter to the Command Execution Adapter
 
-Để minh họa rõ conversion service mà command sử dụng, ví dụ sau tạo **DefaultConversionService**, thêm **DeploymentTargetConverter** rồi truyền service đó vào **MethodInvokerCommandAdapter**. Adapter vẫn gọi method Java thông thường và dùng các annotation trên tham số để đọc option:
+To show clearly which conversion service the command uses, the following example creates **DefaultConversionService**, adds **DeploymentTargetConverter**, and passes that service to **MethodInvokerCommandAdapter**. The adapter still invokes a normal Java method and reads option annotations on parameters:
 
 ~~~java
 import java.lang.reflect.Method;
@@ -185,9 +185,9 @@ class DeploymentCommandConfiguration {
 
         return new MethodInvokerCommandAdapter(
                 "deploy",
-                "Triển khai ứng dụng.",
+                "Deploy application.",
                 "Deployment",
-                "Dùng --target=<environment>@<region>.",
+                "Use --target=<environment>@<region>.",
                 false,
                 method,
                 target,
@@ -198,9 +198,9 @@ class DeploymentCommandConfiguration {
 }
 ~~~
 
-**DefaultConversionService** đã đăng ký các phép chuyển đổi thông dụng của Spring; lệnh gọi **addConverter()** bổ sung phép chuyển đổi cho **DeploymentTarget**. Bean kiểu **Command** được Spring Shell 4 tự đưa vào **CommandRegistry**. Nếu ứng dụng đã có một adapter hoặc conversion service dùng chung, hãy bổ sung converter vào service đó thay vì tạo một bộ quy tắc chuyển đổi khác nhau cho cùng một loại dữ liệu.
+**DefaultConversionService** already registers Spring's standard conversions; calling **addConverter()** adds conversion for **DeploymentTarget**. Beans of type **Command** are automatically placed into **CommandRegistry** by Spring Shell 4. If the application already has a shared adapter or conversion service, register the converter into that service instead of creating a conflicting set of conversion rules for the same data type.
 
-Method đích được giữ trong một Spring bean:
+The target method lives inside a Spring bean:
 
 ~~~java
 import org.springframework.shell.core.command.annotation.Option;
@@ -220,25 +220,25 @@ class DeploymentCommands {
             DeploymentTarget target) {
 
         deploymentService.deploy(target);
-        return "Đã gửi yêu cầu triển khai tới "
+        return "Submitted deployment request to "
                 + target.environment() + "@" + target.region();
     }
 }
 ~~~
 
-Người dùng gọi:
+User invocation:
 
 ~~~text
 deploy --target=staging@ap-southeast-1
 ~~~
 
-Method nhận một đối tượng có cấu trúc thay vì tự tách chuỗi ở mọi command. Nhờ vậy, quy tắc parse và chuẩn hóa được tập trung, có thể kiểm thử độc lập.
+The method receives a structured object instead of splitting strings in every command. As a result, parsing and normalization rules stay centralized and independently testable.
 
-## 4. Những trường hợp chuẩn hóa dễ làm thay đổi ý nghĩa
+## 4. Normalization Cases That Easily Alter Meaning
 
-### 4.1. Khoảng trắng: strip hay giữ nguyên?
+### 4.1. Whitespace: Strip or Preserve?
 
-**strip()** loại bỏ khoảng trắng ở đầu và cuối chuỗi theo định nghĩa whitespace của Java. Nó không xóa khoảng trắng ở giữa chuỗi:
+**strip()** removes leading and trailing whitespace according to Java's whitespace definition. It does not remove whitespace in the middle of a string:
 
 ~~~java
 String input = "  North  Zone  ";
@@ -246,33 +246,33 @@ String normalized = input.strip();
 // "North  Zone"
 ~~~
 
-Điều đó phù hợp với mã môi trường hoặc tên option nếu hợp đồng nói khoảng trắng ngoài cùng không có ý nghĩa. Với mật khẩu, token, khóa API, chữ ký hoặc giá trị mà từng ký tự đều có ý nghĩa, không được tự động strip.
+This suits environment codes or option names if the contract specifies outer whitespace is insignificant. For passwords, tokens, API keys, signatures, or values where every character matters, never strip automatically.
 
-Nếu một tên hiển thị cần loại bỏ khoảng trắng lặp, đó là một quy tắc khác. Ví dụ "North  Zone" thành "North Zone" làm thay đổi chuỗi bên trong, nên chỉ thực hiện nếu sản phẩm đã quy định rõ.
+If a display name requires collapsing repeated spaces, that is a different rule. For example, turning `"North  Zone"` into `"North Zone"` modifies the interior of the string, so only apply it if the product specifies it explicitly.
 
-### 4.2. Chữ hoa/thường và Locale
+### 4.2. Casing and Locale
 
-Nếu một giá trị được định nghĩa không phân biệt hoa/thường, hãy dùng locale ổn định:
+If a value is defined as case-insensitive, use a stable locale:
 
 ~~~java
 String normalized = input.toLowerCase(Locale.ROOT);
 ~~~
 
-Không dùng toLowerCase() không tham số cho định danh kỹ thuật, vì nó phụ thuộc locale mặc định của máy chạy. Quy tắc chuyển chữ trong một số ngôn ngữ có thể khác nhau; ví dụ chữ I trong locale Thổ Nhĩ Kỳ.
+Do not call no-argument `toLowerCase()` on technical identifiers, because it depends on the host machine's default locale. Case-mapping rules vary across languages—for instance, the letter `I` in the Turkish locale.
 
-Chỉ áp dụng case folding cho loại dữ liệu được quy định là không phân biệt hoa/thường. Mã khách hàng, tên file, tên người dùng hoặc khóa tài nguyên có thể phân biệt chữ hoa/thường. Đổi chữ mà không có hợp đồng có thể khiến một định danh khác được truy cập.
+Apply case folding only to data types explicitly defined as case-insensitive. Customer codes, file names, user names, or resource keys may be case-sensitive. Changing casing without a contract can cause a different identifier to be accessed.
 
-### 4.3. Unicode và ký tự nhìn giống nhau
+### 4.3. Unicode and Lookalike Characters
 
-Một ký tự hiển thị có thể được biểu diễn bằng một code point hoặc bằng nhiều code point kết hợp. Unicode normalization dạng **NFC** có thể đưa các chuỗi tương đương về dạng chuẩn thống nhất.
+A visible character can be represented by a single code point or multiple combining code points. Unicode normalization in **NFC** form can bring canonically equivalent strings into a uniform representation.
 
-Tuy nhiên, **NFKC** còn có thể gộp một số ký tự tương thích, chẳng hạn dạng full-width và dạng thông thường. Đây không chỉ là thay đổi cách lưu biểu diễn; nó có thể làm hai chuỗi vốn được hệ thống phân biệt trở thành một.
+However, **NFKC** also merges compatibility characters, such as full-width and standard forms. That is not merely a storage representation change; it can collapse two strings the system ought to keep distinct.
 
-Chỉ chuẩn hóa Unicode khi hợp đồng của định danh quy định rõ dạng chuẩn. Cần đặc biệt thận trọng với mật khẩu, token, chữ ký số, nội dung đã ký hoặc dữ liệu cần bảo toàn byte/code point gốc. Khi cần lưu dấu vết nhập liệu, có thể giữ chuỗi gốc cùng giá trị chuẩn hóa đã được tạo ra.
+Only apply Unicode normalization when the identifier's contract explicitly defines the canonical form. Be especially cautious with passwords, tokens, digital signatures, signed payloads, or data needing exact byte/code-point preservation. When an audit trail of input is needed, keep both the raw input string and the normalized value produced.
 
-### 4.4. Số và dấu phân cách thập phân
+### 4.4. Numbers and Decimal Separators
 
-**BigDecimal** có thể chuyển chuỗi thập phân dùng dấu chấm:
+**BigDecimal** can parse decimal strings using a dot:
 
 ~~~java
 import java.math.BigDecimal;
@@ -280,24 +280,24 @@ import java.math.BigDecimal;
 BigDecimal amount = new BigDecimal("1250.75");
 ~~~
 
-Không xóa dấu phẩy theo cách tổng quát:
+Do not remove commas unconditionally:
 
 ~~~java
-// Không làm như sau nếu chưa xác định quy ước đầu vào:
+// Do not do this without defining an input convention:
 String normalized = input.replace(",", "");
 ~~~
 
-Với dữ liệu "1,25", dấu phẩy có thể là dấu thập phân trong một locale. Xóa dấu phẩy sẽ tạo ra 125, khác hoàn toàn 1.25. Với "1,250", dấu phẩy có thể là dấu nhóm hàng nghìn. Không thể biết ý nghĩa chỉ bằng cách nhìn dấu câu mà không có quy tắc locale/format.
+For input `"1,25"`, the comma may be a decimal separator in some locales. Stripping commas produces `125`, completely different from `1.25`. For `"1,250"`, the comma may be a thousands grouping separator. You cannot tell the meaning from punctuation alone without a locale/format rule.
 
-Đối với tiền tệ hoặc số đo, nên công bố một định dạng CLI ổn định, ví dụ dấu chấm là dấu thập phân và không chấp nhận dấu nhóm. Nếu cần hỗ trợ locale, hãy nhận locale rõ ràng hoặc cấu hình locale của command; parser phải kiểm tra toàn bộ chuỗi đã được đọc, không chấp nhận một tiền tố hợp lệ rồi bỏ phần còn lại.
+For currency or measurements, publish a stable CLI format, such as a dot as decimal separator and no grouping separators. If locale support is required, accept an explicit locale or configure the command's locale; the parser must validate the entire read string rather than accepting a valid prefix and ignoring trailing junk.
 
-Không dùng double cho phép tính tiền tệ cần độ chính xác thập phân. Dùng BigDecimal, quy định scale và chỉ làm tròn theo chính sách nghiệp vụ. setScale(2, RoundingMode.HALF_UP) là một quyết định nghiệp vụ; không nên đặt nó âm thầm trong converter dùng chung.
+Do not use `double` for monetary calculations needing decimal precision. Use `BigDecimal`, specify scale, and round only according to business policy. `setScale(2, RoundingMode.HALF_UP)` is a business decision; do not bury it silently inside a shared converter.
 
-### 4.5. Ngày, giờ và múi giờ
+### 4.5. Dates, Times, and Time Zones
 
-Ngày dạng 03/04/2026 có thể được hiểu là ngày 3 tháng 4 hoặc ngày 4 tháng 3. Không tự đoán định dạng dựa trên locale máy chủ.
+A date like `03/04/2026` can mean April 3 or March 4. Never guess the format from the server locale.
 
-Với ngày không chứa thời điểm, dùng định dạng rõ ràng như ISO:
+For calendar dates without a time of day, use an unambiguous format such as ISO:
 
 ~~~java
 import java.time.LocalDate;
@@ -305,7 +305,7 @@ import java.time.LocalDate;
 LocalDate date = LocalDate.parse("2026-04-03");
 ~~~
 
-Với một thời điểm cần xác định trên toàn hệ thống, yêu cầu timezone hoặc offset:
+For an instant that must be fixed globally across the system, require a time zone or offset:
 
 ~~~java
 import java.time.Instant;
@@ -316,13 +316,13 @@ OffsetDateTime eventTime =
         OffsetDateTime.parse("2026-04-03T17:15:30+07:00");
 ~~~
 
-Không tự gán múi giờ mặc định của máy cho một giá trị không có timezone nếu nghiệp vụ cần một thời điểm tuyệt đối. **LocalDate** biểu diễn ngày lịch, còn **Instant** biểu diễn một thời điểm trên trục thời gian; chuyển giữa chúng cần một múi giờ cụ thể.
+Do not silently attach the machine's default time zone to a timezone-less value if the domain requires an absolute instant. **LocalDate** represents a calendar date, whereas **Instant** represents a point on the timeline; converting between them requires a specific time zone.
 
-### 4.6. Boolean và giá trị mặc định
+### 4.6. Booleans and Default Values
 
-**Boolean.parseBoolean()** trả về true nếu chuỗi bằng "true" không phân biệt hoa/thường; các chuỗi khác đều trả về false. Vì vậy, nếu custom converter hoặc logic tự parse gọi phương thức này, "treu", "yes" hoặc chuỗi rỗng có thể biến thành false mà không báo lỗi.
+**Boolean.parseBoolean()** returns `true` if the string equals `"true"` case-insensitively; every other string returns `false`. Consequently, if a custom converter or manual parser calls this method, `"treu"`, `"yes"`, or an empty string silently becomes `false` without any error.
 
-Nếu hợp đồng chỉ cho phép true và false, hãy parse nghiêm ngặt:
+If the contract permits only `true` and `false`, parse strictly:
 
 ~~~java
 static boolean parseStrictBoolean(String source) {
@@ -336,24 +336,24 @@ static boolean parseStrictBoolean(String source) {
     }
 
     throw new IllegalArgumentException(
-            "Giá trị boolean chỉ nhận true hoặc false"
+            "Boolean value only accepts true or false"
     );
 }
 ~~~
 
-Không dùng giá trị mặc định để che lỗi nhập. Nếu command tự parse cờ force và người dùng nhập --force=treu, logic parse phải báo lỗi thay vì âm thầm hiểu là false.
+Never use default values to mask input mistakes. If a command parses a force flag manually and the user types `--force=treu`, the parsing logic must report an error instead of silently interpreting it as `false`.
 
-## 5. Chuyển đổi kiểu và validation giải quyết hai vấn đề khác nhau
+## 5. Type Conversion and Validation Solve Two Different Problems
 
-Converter trả lời câu hỏi: **Chuỗi này có biểu diễn được kiểu đích không?** Validation trả lời câu hỏi: **Giá trị đã có kiểu có thỏa ràng buộc không?**
+Converters answer the question: **Can this string represent the target type?** Validation answers the question: **Does the typed value satisfy constraints?**
 
-Ví dụ:
+Examples:
 
-- "12" chuyển đổi được thành số nguyên 12.
-- 12 có thể chuyển đổi thành công nhưng không đạt giới hạn số lượng tối thiểu là 20.
-- "twelve" không thể chuyển đổi thành số nguyên, vì vậy validation của @Min không có số nguyên để kiểm tra.
+- `"12"` converts successfully to the integer `12`.
+- `12` converts cleanly yet fails a minimum quantity constraint of `20`.
+- `"twelve"` cannot convert to an integer, so `@Min` validation has no integer to inspect.
 
-Spring Shell 4 tích hợp Bean Validation và chạy validation trên tham số command trước khi thực thi method. Có thể khai báo ràng buộc trực tiếp:
+Spring Shell 4 integrates Bean Validation and runs validation on command parameters before executing the method. Constraints can be declared directly:
 
 ~~~java
 import jakarta.validation.constraints.Min;
@@ -361,7 +361,7 @@ import jakarta.validation.constraints.NotBlank;
 import org.springframework.shell.core.command.annotation.Command;
 import org.springframework.shell.core.command.annotation.Option;
 
-@Command(name = "set-limit", description = "Thiết lập giới hạn xử lý.")
+@Command(name = "set-limit", description = "Configure processing limit.")
 public String setLimit(
         @Option(longName = "name", required = true)
         @NotBlank
@@ -371,42 +371,42 @@ public String setLimit(
         int quantity) {
 
     limitService.update(name, quantity);
-    return "Đã cập nhật giới hạn";
+    return "Limit updated";
 }
 ~~~
 
-Trong ví dụ, converter chịu trách nhiệm chuyển quantity thành int. Bean Validation kiểm tra số lượng ít nhất là 1 và name không rỗng. Service vẫn kiểm tra các điều kiện phụ thuộc trạng thái, chẳng hạn tên giới hạn đã tồn tại hoặc người dùng có quyền cập nhật hay chưa.
+In this example, the converter is responsible for converting `quantity` into `int`. Bean Validation verifies that quantity is at least `1` and `name` is non-blank. The service still checks state-dependent conditions, such as whether the limit name already exists or whether the user has permission to update it.
 
-Không đặt truy vấn database, gọi API hoặc kiểm tra quyền phức tạp trong converter. Converter nên là phép biến đổi xác định từ biểu diễn sang kiểu dữ liệu. Quy tắc nghiệp vụ phụ thuộc trạng thái thuộc application service hoặc domain model.
+Do not place database queries, API calls, or complex permission checks inside converters. Converters should be deterministic transformations from a representation to a data type. State-dependent business rules belong in application services or domain models.
 
-## 6. Những dữ liệu không nên chuyển thành số
+## 6. Data That Should Not Be Converted to Numbers
 
-Một chuỗi chỉ chứa chữ số chưa chắc là số dùng để tính toán. Các loại sau thường là định danh:
+A string containing only digits is not necessarily a number meant for arithmetic. The following are typically identifiers:
 
-| Dữ liệu | Vì sao nên giữ dạng chuỗi hoặc value object |
+| Data | Why Keep as String or Value Object |
 |---|---|
-| Mã tài khoản 001234 | Số 0 đầu có ý nghĩa và phải được giữ |
-| Số điện thoại 0901234567 | Không thực hiện phép cộng/trừ; số 0 đầu có thể quan trọng |
-| Mã bưu chính 01234 | Số 0 đầu thuộc định danh |
-| SKU 00042-A | Có thể chứa chữ, số và quy tắc phân biệt hoa/thường |
-| Mã khách hàng | Có thể không liên tục và không mang ý nghĩa số học |
-| Phiên bản 1.10 | Không tương đương số thập phân 1.1 trong quy tắc so sánh phiên bản |
+| Account code `001234` | Leading zeros are significant and must be preserved |
+| Phone number `0901234567` | Not used for addition/subtraction; leading zero matters |
+| Postal code `01234` | Leading zero is part of the identifier |
+| SKU `00042-A` | May combine letters, digits, and case sensitivity |
+| Customer code | May be non-contiguous and carry no numeric semantics |
+| Version `1.10` | Not equivalent to decimal `1.1` under version comparison rules |
 
-Nếu ép mã tài khoản 001234 thành Integer, giá trị trở thành 123; thông tin ban đầu đã mất và không thể khôi phục chắc chắn. Hãy tạo kiểu **AccountId**, **PhoneNumber** hoặc **PostalCode** nếu cần hành vi riêng, nhưng không coi chúng là số học chỉ vì có chữ số.
+If you force account code `001234` into an `Integer`, the value becomes `123` (or `1234`); the original information is lost and cannot be reliably recovered. Create **AccountId**, **PhoneNumber**, or **PostalCode** types when specialized behavior is needed, rather than treating them as arithmetic numbers simply because they contain digits.
 
-## 7. Thiết kế converter an toàn
+## 7. Designing Safe Converters
 
-Một converter dùng được lâu dài nên có các đặc điểm:
+A long-lived converter should have these qualities:
 
-1. **Hợp đồng rõ ràng:** mô tả định dạng chấp nhận, khoảng trắng, chữ hoa/thường, locale và alias.
-2. **Chuyển đổi xác định:** cùng đầu vào và cùng quy tắc tạo ra cùng kết quả.
-3. **Không có side effect:** không ghi database, gọi dịch vụ từ xa hoặc thay đổi trạng thái ứng dụng.
-4. **Lỗi rõ ràng:** giá trị không hợp lệ phải tạo lỗi thay vì trả về giá trị mặc định.
-5. **Bảo toàn dữ liệu:** chỉ chuẩn hóa những khác biệt được hợp đồng xác nhận là không có ý nghĩa.
-6. **An toàn đa luồng:** converter không giữ dữ liệu tạm của từng lần gọi trong field có thể bị thay đổi.
-7. **Có thể kiểm thử độc lập:** kiểm tra trực tiếp các đầu vào hợp lệ, không hợp lệ và trường hợp biên.
+1. **Explicit contract:** document accepted formats, whitespace, casing, locale, and aliases.
+2. **Deterministic conversion:** the same input and rules yield the same output.
+3. **Side-effect free:** no database writes, remote service calls, or application state mutations.
+4. **Clear errors:** invalid values must raise an error instead of returning a default value.
+5. **Data preservation:** normalize only differences confirmed by the contract to be insignificant.
+6. **Thread safety:** converters do not store per-call temporary data in mutable fields.
+7. **Independently testable:** test valid inputs, invalid inputs, and edge cases directly.
 
-Nếu cần hỗ trợ nhiều định dạng đầu vào cũ, hãy định nghĩa alias rõ ràng:
+If legacy input formats must be supported, define aliases explicitly:
 
 ~~~java
 import java.util.Locale;
@@ -421,47 +421,47 @@ static Environment parseEnvironment(String source) {
         case "staging", "stage" -> Environment.STAGING;
         case "prod", "production" -> Environment.PROD;
         default -> throw new IllegalArgumentException(
-                "Environment phải là dev, staging hoặc prod"
+                "Environment must be dev, staging, or prod"
         );
     };
 }
 ~~~
 
-Các alias trên là một phần của hợp đồng CLI. Nếu sau này cần bỏ alias cũ, có thể phát cảnh báo deprecation trước khi loại bỏ. Không dùng fuzzy matching để tự sửa những giá trị gần giống nhau, vì nó có thể chọn nhầm môi trường hoặc tài nguyên.
+These aliases form part of the CLI contract. If legacy aliases need to be retired later, emit a deprecation warning before removal. Do not use fuzzy matching to auto-correct close values, as it can silently target the wrong environment or resource.
 
-## 8. Lỗi thường gặp khi chuẩn hóa đầu vào
+## 8. Common Input Normalization Mistakes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to Fix |
 |---|---|---|
-| Mã tài khoản mất số 0 đầu | Chuyển identifier thành số nguyên | Giữ chuỗi hoặc tạo value object |
-| Người dùng nhập boolean sai nhưng command vẫn chạy | Boolean.parseBoolean() coi mọi chuỗi khác true là false | Parse nghiêm ngặt và báo lỗi |
-| Số tiền thay đổi sau khi bỏ dấu phẩy | Không xác định locale và dấu thập phân | Công bố grammar số hoặc yêu cầu locale rõ ràng |
-| Số tiền bị thay đổi phần lẻ | Converter tự làm tròn | Giữ BigDecimal, làm tròn tại bước nghiệp vụ theo chính sách |
-| Ngày bị đảo ngày/tháng | Dùng định dạng mơ hồ hoặc locale máy | Dùng định dạng ISO hoặc yêu cầu pattern rõ ràng |
-| Tên người dùng không còn phân biệt hoa/thường | Tự động gọi toLowerCase() | Chỉ case-fold khi định danh được định nghĩa không phân biệt hoa/thường |
-| Converter chấp nhận một phần chuỗi | Parser không kiểm tra toàn bộ đầu vào | Yêu cầu parse toàn chuỗi và từ chối phần dư |
-| Lỗi nhập liệu biến thành hành động mặc định | Catch exception rồi trả về giá trị fallback | Giữ lỗi chuyển đổi và hiển thị thông báo sửa lệnh |
-| Mật khẩu bị đổi trước khi xác thực | Áp dụng strip() hoặc Unicode normalization chung | Bảo toàn chính xác đầu vào theo chính sách xác thực |
-| Converter lúc đúng lúc sai giữa các command | Lưu trạng thái lần gọi trước trong field dùng chung | Viết converter stateless hoặc bảo đảm thread-safe |
+| Account code loses leading zeros | Converted an identifier into an integer | Keep as a string or create a value object |
+| User enters invalid boolean yet command still runs | `Boolean.parseBoolean()` treats any string other than `true` as `false` | Parse strictly and report an error |
+| Monetary amount changes after stripping commas | Locale and decimal separator were unspecified | Publish numeric grammar or require an explicit locale |
+| Monetary fraction changes unexpectedly | Converter performs rounding automatically | Keep `BigDecimal`; round in business step per policy |
+| Day and month get swapped | Ambiguous format or machine locale used | Use ISO format or require an explicit pattern |
+| Usernames stop being case-sensitive | Called `toLowerCase()` unconditionally | Apply case folding only when identifiers are defined case-insensitive |
+| Converter accepts partial string | Parser did not validate the entire input | Parse the whole string and reject trailing characters |
+| Input error triggers a default action | Caught exception and returned a fallback value | Preserve conversion error and show command correction guidance |
+| Password is altered before authentication | Applied global `strip()` or Unicode normalization | Preserve exact input per authentication policy |
+| Converter alternates between working and failing across commands | Stored previous call state in shared fields | Write stateless converters or ensure thread safety |
 
-## 9. Kiểm thử chuẩn hóa và chuyển đổi
+## 9. Testing Normalization and Conversion
 
-Không chỉ kiểm thử một chuỗi hợp lệ. Hãy kiểm tra cả dữ liệu biên và xác nhận converter không thay đổi phần dữ liệu cần bảo toàn.
+Do not test only a single valid string. Test boundary cases as well and verify the converter leaves preserved data untouched.
 
-Với **DeploymentTargetConverter**, có thể dùng các ca sau:
+For **DeploymentTargetConverter**, you can use the following cases:
 
-| Nhóm | Đầu vào | Kết quả mong đợi |
+| Group | Input | Expected Result |
 |---|---|---|
-| Hợp lệ chuẩn | staging@ap-southeast-1 | Tạo target staging |
-| Hợp lệ có khoảng trắng ngoài | " staging@ap-southeast-1 " | Chuẩn hóa theo hợp đồng |
-| Hợp lệ khác kiểu chữ environment | STAGING@ap-southeast-1 | Chuẩn hóa environment thành staging |
-| Environment không tồn tại | stagng@ap-southeast-1 | Ném lỗi |
-| Region sai kiểu chữ | staging@AP-SOUTHEAST-1 | Ném lỗi |
-| Thiếu region | staging@ | Ném lỗi |
-| Thừa dấu phân cách | staging@ap-southeast-1@extra | Ném lỗi |
-| Chuỗi rỗng | khoảng trắng | Ném lỗi |
+| Canonical valid | `staging@ap-southeast-1` | Creates `staging` target |
+| Valid with outer whitespace | `" staging@ap-southeast-1 "` | Normalizes per contract |
+| Valid with different environment casing | `STAGING@ap-southeast-1` | Normalizes environment to `staging` |
+| Non-existent environment | `stagng@ap-southeast-1` | Throws error |
+| Wrong region casing | `staging@AP-SOUTHEAST-1` | Throws error |
+| Missing region | `staging@` | Throws error |
+| Extra separator | `staging@ap-southeast-1@extra` | Throws error |
+| Empty string | whitespace | Throws error |
 
-Ví dụ kiểm thử:
+Test example:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -497,37 +497,37 @@ class DeploymentTargetConverterTests {
 }
 ~~~
 
-Ngoài unit test cho converter, cần có kiểm thử tích hợp command để xác minh Spring Shell dùng đúng **ConversionService**, truyền kiểu **DeploymentTarget** vào method và hiển thị lỗi đầu vào khi chuyển đổi thất bại. Kiểm thử validation riêng các ràng buộc sau khi chuyển đổi. Cuối cùng, kiểm tra service để bảo đảm quy tắc nghiệp vụ vẫn được thực thi.
+Beyond unit tests for the converter, add command integration tests verifying Spring Shell uses the right **ConversionService**, passes **DeploymentTarget** into the method, and displays input errors when conversion fails. Test validation constraints separately after conversion. Finally, test the service to confirm business rules remain enforced.
 
-Một bộ kiểm thử đầy đủ nên phân biệt:
+A complete test suite should distinguish:
 
-- Chuỗi sai cú pháp: converter từ chối.
-- Chuỗi đúng cú pháp nhưng không chuyển đổi được: converter từ chối với thông báo phù hợp.
-- Giá trị chuyển đổi được nhưng vi phạm constraint: Bean Validation từ chối trước khi command thực thi.
-- Giá trị hợp lệ về kiểu và constraint nhưng không hợp lệ trong trạng thái hệ thống: application service từ chối.
-- Giá trị hợp lệ hoàn toàn: command gọi service và trả kết quả.
+- Syntactically malformed string: converter rejects.
+- Syntactically valid yet unconvertible string: converter rejects with an appropriate message.
+- Convertible value violating constraints: Bean Validation rejects before command execution.
+- Type-valid and constraint-valid value invalid under system state: application service rejects.
+- Fully valid value: command calls service and returns result.
 
-## 10. Quy trình quyết định trước khi chuẩn hóa
+## 10. Decision Workflow Before Normalizing
 
-Trước khi thêm strip(), toLowerCase(), thay dấu phân cách hoặc làm tròn, hãy thực hiện các bước:
+Before adding `strip()`, `toLowerCase()`, separator stripping, or rounding, walk through these steps:
 
-1. **Xác định loại dữ liệu.** Đây là số để tính toán, ngày giờ, mã định danh, nội dung hiển thị hay bí mật xác thực?
-2. **Công bố grammar.** Giá trị có khoảng trắng không? Phân biệt hoa/thường không? Dấu thập phân là gì? Có alias nào được hỗ trợ?
-3. **Chọn kiểu đích.** Dùng Integer, BigDecimal, LocalDate, Instant, enum hoặc value object phù hợp với ý nghĩa dữ liệu.
-4. **Chuẩn hóa có điều kiện.** Chỉ bỏ qua khác biệt đã được định nghĩa là không có ý nghĩa.
-5. **Chuyển đổi nghiêm ngặt.** Parse toàn bộ chuỗi; từ chối phần dư hoặc giá trị không rõ nghĩa.
-6. **Validation.** Kiểm tra ràng buộc cấu trúc và giới hạn trước khi thực thi.
-7. **Kiểm tra nghiệp vụ.** Xác minh quyền và trạng thái hệ thống trong service.
-8. **Lưu dấu vết khi cần.** Nếu cần kiểm toán, giữ giá trị gốc cùng giá trị chuẩn hóa và quy tắc đã áp dụng.
+1. **Identify the data kind.** Is this a numeric value for math, a date/time, an identifier, display text, or an authentication secret?
+2. **Publish the grammar.** Is whitespace allowed? Is it case-sensitive? What is the decimal mark? Are aliases supported?
+3. **Choose the target type.** Use `Integer`, `BigDecimal`, `LocalDate`, `Instant`, an enum, or a value object matching the data's semantics.
+4. **Normalize conditionally.** Ignore only differences explicitly defined as insignificant.
+5. **Convert strictly.** Parse the entire string; reject trailing junk or ambiguous values.
+6. **Validate.** Check structural constraints and bounds before execution.
+7. **Check business rules.** Verify permissions and system state in the service.
+8. **Audit when required.** When auditing is needed, preserve the raw value alongside the normalized value and applied rules.
 
-Chuẩn hóa tốt làm cho dữ liệu nhất quán mà vẫn giữ đúng ý nghĩa. Nếu một phép biến đổi có thể khiến hai đầu vào khác nhau trở thành cùng một giá trị, đó là quyết định về hợp đồng dữ liệu và cần được công bố, kiểm thử và xem xét như một phần của thiết kế CLI.
+Good normalization makes data consistent while preserving its exact meaning. Whenever a transformation could cause two distinct inputs to become the same value, that is a data-contract decision that must be published, tested, and reviewed as part of the CLI design.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 4.0.4 — Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html) — khai báo option/argument và cách Spring Shell ánh xạ tham số command.
-- [Spring Shell 4.0.4 — Option Validation](https://docs.spring.io/spring-shell/reference/commands/validation.html) — Bean Validation trên tham số command trước khi thực thi.
-- [Spring Shell 4.0.4 — Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html) — đăng ký command từ bean và mô hình programmatic.
-- [Spring Shell 4.0.4 API — MethodInvokerCommandAdapter](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/adapter/MethodInvokerCommandAdapter.html) — constructor nhận method, target bean, ConfigurableConversionService và Validator.
-- [Spring Framework 7 — Spring Type Conversion](https://docs.spring.io/spring-framework/reference/core/validation/convert.html) — Converter, ConverterFactory, GenericConverter và ConversionService.
-- [Java SE — BigDecimal](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html) — số thập phân chính xác và scale.
-- [Java SE — DateTimeFormatter](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/format/DateTimeFormatter.html) — định dạng và phân tích ngày giờ.
+- [Spring Shell 4.0.4 — Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html) — declaring options/arguments and how Spring Shell maps command parameters.
+- [Spring Shell 4.0.4 — Option Validation](https://docs.spring.io/spring-shell/reference/commands/validation.html) — Bean Validation on command parameters before execution.
+- [Spring Shell 4.0.4 — Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html) — registering bean-based and programmatic commands.
+- [Spring Shell 4.0.4 API — MethodInvokerCommandAdapter](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/adapter/MethodInvokerCommandAdapter.html) — constructor accepting method, target bean, `ConfigurableConversionService`, and `Validator`.
+- [Spring Framework 7 — Spring Type Conversion](https://docs.spring.io/spring-framework/reference/core/validation/convert.html) — `Converter`, `ConverterFactory`, `GenericConverter`, and `ConversionService`.
+- [Java SE — BigDecimal](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html) — exact decimal numbers and scale.
+- [Java SE — DateTimeFormatter](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/format/DateTimeFormatter.html) — formatting and parsing dates and times.

@@ -1,12 +1,12 @@
-# Ánh xạ value object và dữ liệu nhiều property qua cơ chế composite
+# Mapping Value Objects and Multi-Property Data via the Composite Mechanism
 
-Trong mô hình hướng đối tượng, một value object thường gom nhiều giá trị có liên quan thành một kiểu có ý nghĩa nghiệp vụ. Ví dụ, `Address` gồm đường, thành phố và mã bưu chính; `Price` gồm số tiền và loại tiền tệ. Trong Neo4j, property của node hoặc relationship phải là kiểu dữ liệu mà database hỗ trợ. Một object Java tùy ý không tự động trở thành một property lồng nhau trên node.
+In an object-oriented model, a value object often groups related values into a single business-meaningful type. For example, `Address` consists of street, city, and postal code; `Price` consists of amount and currency. In Neo4j, properties of a node or relationship must be data types supported by the database. An arbitrary Java object does not automatically become a nested property on a node.
 
-Spring Data Neo4j (SDN) cung cấp `@CompositeProperty` để ánh xạ một giá trị dạng map thành nhiều property trên cùng node hoặc relationship. Nếu domain model muốn giữ một value object như `Address`, ta có thể viết `Neo4jPersistentPropertyToMapConverter` để phân rã object thành map khi ghi và dựng lại object khi đọc. Nhờ vậy, Java vẫn biểu diễn một khái niệm thống nhất, còn Neo4j lưu từng thành phần dưới dạng property độc lập có thể truy vấn bằng Cypher.
+Spring Data Neo4j (SDN) provides `@CompositeProperty` to map a map-like value into multiple properties on the same node or relationship. If the domain model wants to keep a value object like `Address`, you can write a `Neo4jPersistentPropertyToMapConverter` to decompose the object into a map when writing and reassemble the object when reading. This way, Java still represents a unified concept, while Neo4j stores each component as an independent property queryable with Cypher.
 
-## 1. Composite property giải quyết vấn đề gì?
+## 1. What Problem Does a Composite Property Solve?
 
-Giả sử một `Person` có địa chỉ liên hệ. Trong Java, địa chỉ là một value object:
+Suppose a `Person` has a contact address. In Java, the address is a value object:
 
 ```java
 public record Address(
@@ -17,9 +17,9 @@ public record Address(
 }
 ```
 
-Ta muốn code nghiệp vụ dùng `person.getAddress().city()` thay vì quản lý ba field rời rạc `addressStreet`, `addressCity`, `addressPostalCode`. Tuy nhiên, node Neo4j không có cấu trúc object lồng nhau giống JSON document. Các property của node là phẳng.
+We want business code to use `person.getAddress().city()` instead of managing three separate fields `addressStreet`, `addressCity`, `addressPostalCode`. However, a Neo4j node does not have a nested object structure like a JSON document. Node properties are flat.
 
-Composite mapping phân rã địa chỉ thành những property riêng trên node:
+Composite mapping decomposes the address into separate properties on the node:
 
 ```text
 (:Person {
@@ -30,35 +30,35 @@ Composite mapping phân rã địa chỉ thành những property riêng trên no
 })
 ```
 
-Khi SDN đọc node, converter gom các property có cùng prefix thành một `Address`. Khi ghi node, converter phân rã `Address` thành các key/value tương ứng.
+When SDN reads the node, the converter collects properties sharing the same prefix into an `Address`. When writing the node, the converter decomposes `Address` into corresponding keys/values.
 
-Composite property có các đặc điểm:
+A composite property has the following characteristics:
 
-- Các thành phần được lưu trên chính node hoặc relationship đang chứa field được đánh dấu.
-- Các property thành phần dùng chung một prefix để SDN nhận biết chúng thuộc cùng một field Java.
-- Không tạo node mới và không tạo relationship mới.
-- Các thành phần vẫn là property Neo4j độc lập, có thể lọc, sắp xếp hoặc index riêng.
-- `@CompositeProperty` được hỗ trợ từ Spring Data Neo4j 6.0.
+- Components are stored directly on the node or relationship containing the annotated field.
+- Component properties share a common prefix so SDN recognizes they belong to the same Java field.
+- No new node is created and no new relationship is created.
+- Components remain independent Neo4j properties that can be filtered, sorted, or indexed individually.
+- `@CompositeProperty` has been supported since Spring Data Neo4j 6.0.
 
-## 2. Phân biệt composite value object với relationship
+## 2. Distinguishing Composite Value Objects from Relationships
 
-Không phải object Java nào chứa nhiều field cũng nên ánh xạ bằng composite. Hãy chọn cấu trúc theo ý nghĩa của dữ liệu:
+Not every Java object with multiple fields should be mapped as a composite. Choose the structure based on the meaning of the data:
 
-| Đặc điểm | Composite property | Node và relationship |
+| Characteristic | Composite Property | Node and Relationship |
 |---|---|---|
-| Bản chất | Giá trị thuộc về node/relationship cha | Thực thể có danh tính riêng |
-| Lưu trữ | Nhiều property phẳng trên cùng node/relationship | Node riêng và cạnh nối trong graph |
-| Vòng đời | Thường phụ thuộc object chứa nó | Có thể được tham chiếu từ nhiều node và quản lý riêng |
-| Truy vấn | Lọc trực tiếp theo property thành phần | Traversal qua relationship và lọc node liên quan |
-| Ví dụ | Địa chỉ giao hàng, khoảng thời gian, thông tin tiền tệ | Khách hàng, đơn hàng, sản phẩm, tổ chức |
+| Nature | Value belonging to the parent node/relationship | Entity with its own identity |
+| Storage | Multiple flat properties on the same node/relationship | Separate node and connecting edge in the graph |
+| Lifecycle | Usually depends on the containing object | Can be referenced from multiple nodes and managed independently |
+| Querying | Direct filtering by component properties | Traversal through relationships and filtering related nodes |
+| Examples | Shipping address, date range, monetary info | Customer, order, product, organization |
 
-`Address` thường là composite nếu chỉ mô tả địa chỉ của `Person` và không cần identity riêng. Nếu địa chỉ được chia sẻ bởi nhiều người, có lịch sử thay đổi riêng hoặc cần relationship tới địa chỉ, hãy cân nhắc mô hình hóa `Address` thành node.
+`Address` is usually a composite if it merely describes a `Person`'s address and does not require its own identity. If an address is shared by multiple people, has its own change history, or requires relationships pointing to the address, consider modeling `Address` as a node.
 
-## 3. Dùng @CompositeProperty trực tiếp với Map
+## 3. Using @CompositeProperty Directly with Map
 
-SDN hỗ trợ sẵn composite mapping cho `Map<String, Object>` và `Map` có key là enum. Mỗi entry trong map trở thành một property trên node hoặc relationship chứa field đó.
+SDN provides built-in composite mapping for `Map<String, Object>` and `Map` with enum keys. Each entry in the map becomes a property on the node or relationship containing that field.
 
-Ví dụ entity có một nhóm metadata linh hoạt:
+Example of an entity with a flexible metadata group:
 
 ```java
 import java.util.LinkedHashMap;
@@ -99,7 +99,7 @@ public class Person {
 }
 ```
 
-Khi `metadata` có các entry `source`, `externalId` và `syncVersion`, node có thể chứa:
+When `metadata` contains the entries `source`, `externalId`, and `syncVersion`, the node might contain:
 
 ```text
 (:Person {
@@ -110,13 +110,13 @@ Khi `metadata` có các entry `source`, `externalId` và `syncVersion`, node có
 })
 ```
 
-Prefix `metadata` và delimiter `_` tạo tên property theo dạng `metadata_key`. Nếu không khai báo `prefix`, SDN dùng tên field Java làm prefix. Nếu không khai báo `delimiter`, delimiter mặc định là dấu chấm (`.`). Có thể thay đổi hai giá trị này để tương thích với schema Neo4j hiện có.
+The prefix `metadata` and delimiter `_` produce property names in the form `metadata_key`. If `prefix` is omitted, SDN uses the Java field name as the prefix. If `delimiter` is omitted, the default delimiter is a dot (`.`). Both values can be customized for compatibility with an existing Neo4j schema.
 
-Các key trong map phải là `String` hoặc enum. Giá trị phải có kiểu mà Neo4j/SDN có thể chuyển đổi thành property hợp lệ, hoặc có converter phù hợp đã đăng ký. Composite mapping mặc định không hỗ trợ nested map.
+Map keys must be `String` or an enum. Values must be types Neo4j/SDN can convert into valid properties, or have a matching converter registered. Default composite mapping does not support nested maps.
 
-## 4. Truy vấn các thành phần composite bằng Cypher
+## 4. Querying Composite Components with Cypher
 
-Composite mapping không làm các property thành phần biến mất khỏi schema Neo4j. Chúng vẫn là các property phẳng và có thể truy vấn trực tiếp:
+Composite mapping does not hide component properties from the Neo4j schema. They remain flat properties and can be queried directly:
 
 ```cypher
 MATCH (p:Person)
@@ -126,7 +126,7 @@ RETURN p.name AS name,
        p.metadata_syncVersion AS syncVersion;
 ```
 
-Có thể cập nhật một entry bằng Cypher:
+You can update a single entry with Cypher:
 
 ```cypher
 MATCH (p:Person {code: $personCode})
@@ -134,13 +134,13 @@ SET p.metadata_syncVersion = $version
 RETURN p;
 ```
 
-Khi SDN đọc node sau đó, entry `syncVersion` được gom lại vào map `metadata`. Nếu ứng dụng ghi dữ liệu bằng Cypher trực tiếp, tên property phải tuân theo cùng quy tắc prefix và delimiter mà entity đang sử dụng.
+When SDN subsequently reads the node, the `syncVersion` entry is collected back into the `metadata` map. If the application writes data directly with Cypher, property names must follow the exact same prefix and delimiter rules that the entity uses.
 
-Nếu cần lọc thường xuyên theo một key động, hãy xem xét tạo index cho property thực tế được truy vấn. Không thể tạo một index chung cho mọi key động nếu mỗi key được lưu thành một property Neo4j khác nhau.
+If you frequently filter by a dynamic key, consider creating an index on the actual queried property. You cannot create a single shared index for all dynamic keys if each key is stored as a different Neo4j property.
 
-## 5. Dùng enum làm key và chuẩn hóa tên key
+## 5. Using Enum Keys and Normalizing Key Names
 
-SDN cũng hỗ trợ map có key là enum:
+SDN also supports maps with enum keys:
 
 ```java
 public enum IntegrationField {
@@ -155,15 +155,15 @@ public enum IntegrationField {
 private Map<IntegrationField, Object> integration = new LinkedHashMap<>();
 ```
 
-Enum key được chuyển thành tên property theo cơ chế key transformation của `@CompositeProperty`. Annotation có thuộc tính `transformKeysWith` để cấu hình việc chuyển đổi key ở pha đọc và ghi. Nếu cần tên key theo quy ước khác, hãy dùng một transformation xác định, ổn định và có thể đảo ngược; tránh phụ thuộc vào tên hiển thị có thể thay đổi theo locale.
+Enum keys are converted into property names using `@CompositeProperty`'s key transformation mechanism. The annotation has a `transformKeysWith` attribute to configure key transformation during the read and write phases. If you need key names following a different convention, use a deterministic, stable, and reversible transformation; avoid relying on display names that may vary by locale.
 
-Khi đổi tên enum constant hoặc quy tắc transform, các property đã tồn tại trong Neo4j không tự động đổi tên. Cần có kế hoạch migration dữ liệu để tránh việc SDN không còn gom được key cũ vào map.
+When renaming an enum constant or changing the transformation rule, existing properties in Neo4j are not automatically renamed. A data migration plan is needed to prevent SDN from failing to collect old keys back into the map.
 
-## 6. Ánh xạ một value object bằng converter tùy chỉnh
+## 6. Mapping a Value Object with a Custom Converter
 
-Map mặc định phù hợp với metadata linh hoạt. Với value object có cấu trúc cố định như `Address`, ta có thể cung cấp converter riêng cho `@CompositeProperty`.
+The default map support works well for flexible metadata. For a value object with a fixed structure such as `Address`, you can provide a custom converter for `@CompositeProperty`.
 
-Đầu tiên, khai báo value object:
+First, declare the value object:
 
 ```java
 public record Address(
@@ -174,12 +174,12 @@ public record Address(
 }
 ```
 
-Converter phải thực hiện hai chiều:
+The converter must implement both directions:
 
-- `decompose`: chuyển `Address` thành `Map<String, Value>` để ghi các property thành phần.
-- `compose`: nhận map các `Value` từ Neo4j Driver và dựng lại `Address`.
+- `decompose`: transforms `Address` into `Map<String, Value>` to write the component properties.
+- `compose`: receives a map of `Value` objects from the Neo4j Driver and reconstructs `Address`.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.LinkedHashMap;
@@ -231,9 +231,9 @@ public final class AddressToMapConverter
 }
 ```
 
-`Neo4jConversionService` được truyền vào converter để ủy quyền việc chuyển các giá trị thành kiểu Neo4j Driver `Value` và ngược lại. Nhờ vậy, converter không phải tự xử lý mọi kiểu scalar và có thể tận dụng các conversion đã đăng ký trong SDN.
+`Neo4jConversionService` is passed into the converter to delegate converting values to Neo4j Driver `Value` types and back. This way, the converter does not need to handle every scalar type manually and can leverage conversions already registered in SDN.
 
-Gắn converter vào field:
+Attach the converter to the field:
 
 ```java
 import org.springframework.data.neo4j.core.schema.CompositeProperty;
@@ -246,15 +246,15 @@ import org.springframework.data.neo4j.core.schema.CompositeProperty;
 private Address address;
 ```
 
-Khi ghi, `Address` được phân rã thành các property `address_street`, `address_city` và `address_postalCode`. Khi đọc, SDN thu thập các property theo prefix, gọi `compose` và gán một object `Address` vào field.
+When writing, `Address` is decomposed into the properties `address_street`, `address_city`, and `address_postalCode`. When reading, SDN collects properties matching the prefix, invokes `compose`, and assigns an `Address` object to the field.
 
-Converter cần xử lý rõ trường hợp thiếu key hoặc giá trị null. Ví dụ trên cho phép `compose` nhận key không tồn tại và tạo thành field `null`; nếu địa chỉ bắt buộc có đủ ba thành phần, hãy kiểm tra và báo lỗi dữ liệu không hợp lệ thay vì âm thầm tạo object thiếu dữ liệu. Cách xử lý `address == null` trong `decompose` cũng cần được kiểm thử với chính sách cập nhật của ứng dụng, đặc biệt khi cần xóa các property composite đã lưu trước đó.
+The converter should explicitly handle missing keys or null values. The example above allows `compose` to accept missing keys and produce `null` fields; if an address strictly requires all three components, validate and raise an invalid data error instead of silently creating an incomplete object. How `address == null` is handled in `decompose` should also be tested against the application's update policy, especially when previously saved composite properties need to be removed.
 
-## 7. Converter tùy chỉnh có thể tái sử dụng
+## 7. Reusable Custom Converters
 
-Nếu cùng một value object xuất hiện trong nhiều entity, converter có thể được dùng lại bằng cách tham chiếu bean. `@CompositeProperty` cung cấp cả `converter` để chỉ định class và `converterRef` để tham chiếu Spring bean triển khai `Neo4jPersistentPropertyToMapConverter`.
+If the same value object appears in multiple entities, the converter can be reused via bean reference. `@CompositeProperty` provides both `converter` to specify a class and `converterRef` to reference a Spring bean implementing `Neo4jPersistentPropertyToMapConverter`.
 
-Ví dụ khai báo bean:
+Example bean declaration:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -270,7 +270,7 @@ public class Neo4jMappingConfiguration {
 }
 ```
 
-Sau đó dùng bean reference:
+Then use the bean reference:
 
 ```java
 @CompositeProperty(
@@ -281,13 +281,13 @@ Sau đó dùng bean reference:
 private Address billingAddress;
 ```
 
-Sử dụng `converterRef` khi converter cần dependency được quản lý bởi Spring hoặc cần cấu hình dùng chung. Nếu converter không có dependency và có thể khởi tạo trực tiếp, thuộc tính `converter` thường đơn giản hơn.
+Use `converterRef` when the converter needs Spring-managed dependencies or shared configuration. If the converter has no dependencies and can be instantiated directly, the `converter` attribute is usually simpler.
 
-## 8. Composite property trên relationship properties
+## 8. Composite Properties on Relationship Properties
 
-Composite mapping không chỉ dùng cho node. Nó cũng có thể được khai báo trên field của lớp `@RelationshipProperties`.
+Composite mapping is not limited to nodes. It can also be declared on fields inside a `@RelationshipProperties` class.
 
-Ví dụ một quan hệ `MEMBER_OF` có thêm thông tin phân loại do hệ thống ngoài cung cấp:
+For example, a `MEMBER_OF` relationship with additional classification information provided by an external system:
 
 ```java
 import java.util.Map;
@@ -312,9 +312,9 @@ public class Membership {
 }
 ```
 
-Các entry của `externalMetadata` trở thành property của relationship, ví dụ `external_source` hoặc `external_reference`. Chúng không trở thành property của node `Person` hoặc `Team`.
+Entries of `externalMetadata` become properties of the relationship, such as `external_source` or `external_reference`. They do not become properties of the `Person` or `Team` node.
 
-Khi truy vấn bằng Cypher, cần truy cập property trên relationship:
+When querying with Cypher, access the properties on the relationship:
 
 ```cypher
 MATCH (p:Person)-[r:MEMBER_OF]->(t:Team)
@@ -322,26 +322,26 @@ WHERE r.external_source = $source
 RETURN p.name, t.name, r.external_reference;
 ```
 
-Điều này hữu ích khi dữ liệu thuộc về chính mối quan hệ, ví dụ nguồn đồng bộ, mã tham chiếu hoặc metadata của lần tham gia nhóm.
+This is useful when data belongs to the relationship itself, such as sync source, reference code, or group membership metadata.
 
-## 9. CompositeProperty, ConvertWith và Neo4jConversions
+## 9. CompositeProperty, ConvertWith, and Neo4jConversions
 
-SDN có nhiều điểm mở rộng conversion. Chọn đúng API theo hình dạng dữ liệu cần lưu:
+SDN offers multiple conversion extension points. Choose the right API based on the shape of the data to be stored:
 
-| Cơ chế | Hình dạng dữ liệu trong Neo4j | Phạm vi |
+| Mechanism | Data Shape in Neo4j | Scope |
 |---|---|---|
-| `@CompositeProperty` mặc định | Một map được phân rã thành nhiều property phẳng | Một field cụ thể của node/relationship |
-| `@CompositeProperty` với `Neo4jPersistentPropertyToMapConverter` | Một value object được phân rã thành nhiều property phẳng | Một field cụ thể của node/relationship |
-| `@ConvertWith` với `Neo4jPersistentPropertyConverter` | Một field được chuyển thành một Driver `Value` | Một field cụ thể |
-| `Neo4jConversions` với `GenericConverter` | Kiểu Java được chuyển đổi toàn cục sang/đến Driver `Value` | Các thuộc tính hoặc tham số query dùng kiểu đó |
+| Default `@CompositeProperty` | A map decomposed into multiple flat properties | A specific field on a node/relationship |
+| `@CompositeProperty` with `Neo4jPersistentPropertyToMapConverter` | A value object decomposed into multiple flat properties | A specific field on a node/relationship |
+| `@ConvertWith` with `Neo4jPersistentPropertyConverter` | A field converted into a single Driver `Value` | A specific field |
+| `Neo4jConversions` with `GenericConverter` | Java type globally converted to/from Driver `Value` | Properties or query parameters using that type |
 
-### @ConvertWith cho một property đơn
+### @ConvertWith for a Single Property
 
-Nếu `Money` được lưu thành một giá trị chuỗi duy nhất như `"125.50 USD"`, converter một property phù hợp hơn composite. `Neo4jPersistentPropertyConverter<Money>` định nghĩa `write(Money)` trả về một `Value` và `read(Value)` dựng lại `Money`.
+If `Money` is stored as a single string value such as `"125.50 USD"`, a single-property converter is more suitable than composite mapping. `Neo4jPersistentPropertyConverter<Money>` defines `write(Money)` returning a `Value` and `read(Value)` reconstructing `Money`.
 
-### Neo4jConversions cho kiểu dùng chung
+### Neo4jConversions for Shared Types
 
-Nếu muốn converter áp dụng cho một kiểu Java ở nhiều entity hoặc làm tham số cho `@Query`, có thể triển khai `GenericConverter` và đăng ký trong bean `Neo4jConversions`:
+If you want a converter to apply to a Java type across multiple entities or as parameters to `@Query`, you can implement `GenericConverter` and register it in a `Neo4jConversions` bean:
 
 ```java
 import java.util.Collections;
@@ -364,27 +364,27 @@ public class Neo4jConversionConfiguration {
 }
 ```
 
-Ví dụ chỉ thể hiện cách đăng ký. `MoneyValueConverter` phải khai báo các cặp chuyển đổi phù hợp giữa `Money` và `org.neo4j.driver.Value`, đồng thời xử lý cả chiều đọc và ghi nếu được dùng cho entity property. Nếu chỉ dùng làm tham số đầu vào của custom query, converter một chiều từ `Money` sang `Value` là đủ.
+The example only illustrates registration. `MoneyValueConverter` must declare the appropriate conversion pairs between `Money` and `org.neo4j.driver.Value`, and handle both read and write directions if used for entity properties. If only used as an input parameter for custom queries, a one-way converter from `Money` to `Value` is sufficient.
 
-Không đăng ký một kiểu vừa như một scalar `Value` vừa như một composite map cho cùng một field. Hai cơ chế có hình dạng lưu trữ khác nhau; hãy chọn một cơ chế rõ ràng cho từng property.
+Do not register a type as both a scalar `Value` and a composite map for the same field. The two mechanisms have different storage shapes; choose one clear mechanism per property.
 
-## 10. Giới hạn và quy tắc thiết kế
+## 10. Limitations and Design Rules
 
-Khi dùng composite mapping, cần lưu ý:
+When using composite mapping, keep in mind:
 
-1. Key map chỉ hỗ trợ `String` hoặc enum; không dùng object tùy ý làm tên property.
-2. Nested maps không được hỗ trợ bởi composite mapping mặc định. Nếu value object có cấu trúc lồng nhau, converter tùy chỉnh phải tự làm phẳng cấu trúc thành các key cấp một.
-3. Mỗi property thành phần phải chuyển đổi được thành kiểu property hợp lệ của Neo4j. Dùng `Neo4jConversionService` để tận dụng conversion đã đăng ký.
-4. Prefix và delimiter phải ổn định. Thay đổi chúng có thể làm SDN đọc không còn khớp với các property đã ghi.
-5. Tránh trùng tên key với property khác trên cùng node hoặc relationship. Ví dụ `address_city` không nên đồng thời là field độc lập khác.
-6. Đặt tên key phù hợp với truy vấn Cypher và quy ước schema. Nếu key chứa ký tự đặc biệt, việc truy vấn có thể cần cú pháp truy cập property phù hợp.
-7. Giá trị `null` không được lưu như property Neo4j có giá trị null; gán null sẽ loại bỏ property. Xác định rõ việc thiếu key và xóa key trong nghiệp vụ.
-8. Composite property không thay thế node/relationship nếu thành phần cần identity, lifecycle hoặc liên kết graph riêng.
-9. Khi dùng converter tùy chỉnh, phải kiểm tra cả hai chiều `decompose` và `compose`, bao gồm dữ liệu thiếu key, null và dữ liệu được tạo ngoài SDN.
+1. Map keys only support `String` or enums; do not use arbitrary objects as property names.
+2. Nested maps are not supported by default composite mapping. If a value object has a nested structure, a custom converter must flatten the structure into top-level keys.
+3. Each component property must be convertible into a valid Neo4j property type. Use `Neo4jConversionService` to leverage registered conversions.
+4. Prefix and delimiter must remain stable. Changing them can prevent SDN from matching previously written properties when reading.
+5. Avoid key name collisions with other properties on the same node or relationship. For example, `address_city` should not simultaneously exist as another independent field.
+6. Name keys cleanly for Cypher queries and schema conventions. If keys contain special characters, queries may require proper property access syntax.
+7. `null` values are not stored as null-valued Neo4j properties; setting null removes the property. Clarify missing keys versus key deletion in your business logic.
+8. Composite properties do not replace nodes/relationships if components need independent identity, lifecycle, or graph links.
+9. When using a custom converter, test both `decompose` and `compose` directions, including missing keys, nulls, and data written outside SDN.
 
-## 11. Kiểm tra dữ liệu composite
+## 11. Verifying Composite Data
 
-Sau khi lưu `Person` có `Address`, xác minh property phẳng:
+After saving a `Person` with an `Address`, verify the flat properties:
 
 ```cypher
 MATCH (p:Person {name: $name})
@@ -393,65 +393,65 @@ RETURN p.address_street AS street,
        p.address_postalCode AS postalCode;
 ```
 
-Kiểm tra các key có prefix:
+Check the prefixed keys:
 
 ```cypher
 MATCH (p:Person)
 RETURN keys(p) AS propertyKeys;
 ```
 
-Khi thử nghiệm converter, cần kiểm tra ít nhất:
+When testing the converter, test at least:
 
-- Ghi một value object đầy đủ và đọc lại thành object có cùng giá trị.
-- Ghi value object có một field tùy chọn là null.
-- Cập nhật một thành phần và xác nhận các thành phần còn lại được giữ đúng.
-- Xóa hoặc đặt value object thành null theo chính sách đã chọn.
-- Đọc node được tạo bằng Cypher trực tiếp, trong đó một hoặc nhiều property composite bị thiếu.
-- Kiểm tra property prefix không bị xung đột với field độc lập trên entity.
+- Writing a complete value object and reading it back into an object with equal values.
+- Writing a value object with an optional field set to null.
+- Updating one component and verifying the remaining components are preserved properly.
+- Deleting or setting the value object to null according to the chosen policy.
+- Reading a node created directly with Cypher where one or more composite properties are missing.
+- Checking that property prefixes do not conflict with independent fields on the entity.
 
-Một kiểm tra round-trip nên so sánh theo giá trị của value object, không dựa vào identity Java vì converter có thể tạo instance mới khi đọc.
+A round-trip test should compare by value of the value object rather than Java object identity, since the converter may create a new instance when reading.
 
-## 12. Lỗi thường gặp
+## 12. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 |---|---|---|
-| SDN không ánh xạ một POJO lồng nhau thành property | Neo4j không lưu object tùy ý như nested object | Dùng `@CompositeProperty` và converter to-map hoặc mô hình hóa node/relationship |
-| `@CompositeProperty` không nhận `Address` | Converter mặc định chỉ xử lý map | Cung cấp `Neo4jPersistentPropertyToMapConverter` |
-| Field map không được đọc đủ | Prefix hoặc delimiter không khớp tên property trong graph | Kiểm tra `prefix`, `delimiter` và key đã ghi |
-| Converter lỗi khi đọc property thiếu | `compose` giả định mọi key luôn tồn tại | Xử lý giá trị null/thiếu key hoặc xác thực dữ liệu |
-| Dữ liệu cũ không còn được gom vào composite | Đổi prefix, delimiter hoặc key transformation mà không migration | Giữ quy ước ổn định hoặc migration các property cũ |
-| Không truy vấn được nested map | Composite mapping mặc định không hỗ trợ nested maps | Làm phẳng map bằng converter tùy chỉnh |
-| Property của relationship xuất hiện sai vị trí | Đặt composite field ở node sai hoặc nhầm `@RelationshipProperties` | Xác định dữ liệu thuộc node hay thuộc cạnh rồi đặt field tương ứng |
-| Custom converter không được sử dụng | Chưa gắn `converter`/`converterRef` hoặc đăng ký `Neo4jConversions` sai phạm vi | Kiểm tra annotation và bean configuration |
+| SDN does not map a nested POJO as a property | Neo4j does not store arbitrary objects as nested objects | Use `@CompositeProperty` with a to-map converter or model as nodes/relationships |
+| `@CompositeProperty` does not accept `Address` | Default converter only handles maps | Provide a `Neo4jPersistentPropertyToMapConverter` |
+| Map field is not read completely | Prefix or delimiter does not match property names in the graph | Check `prefix`, `delimiter`, and written keys |
+| Converter fails when reading missing properties | `compose` assumes every key always exists | Handle null/missing keys or validate data |
+| Old data is no longer collected into the composite | Changed prefix, delimiter, or key transformation without migration | Keep naming conventions stable or migrate old properties |
+| Cannot query nested map | Default composite mapping does not support nested maps | Flatten the map using a custom converter |
+| Relationship property appears in the wrong place | Composite field placed on the wrong node or confused with `@RelationshipProperties` | Determine whether the data belongs to the node or the edge and place the field accordingly |
+| Custom converter is not used | Missing `converter`/`converterRef` or `Neo4jConversions` registered in the wrong scope | Check annotations and bean configuration |
 
-## 13. Quy trình chọn cơ chế mapping
+## 13. Process for Choosing a Mapping Mechanism
 
-1. Xác định dữ liệu là value object hay thực thể có identity riêng.
-2. Nếu chỉ là một giá trị đơn có thể biểu diễn bằng kiểu Neo4j, dùng conversion mặc định hoặc custom converter một `Value`.
-3. Nếu dữ liệu gồm nhiều thành phần cần truy vấn riêng trên cùng node/relationship, chọn composite mapping.
-4. Nếu cấu trúc là map linh hoạt, dùng `@CompositeProperty` mặc định.
-5. Nếu cấu trúc là POJO/record cố định, viết `Neo4jPersistentPropertyToMapConverter` và gắn qua `@CompositeProperty`.
-6. Chọn prefix, delimiter và key naming ổn định.
-7. Kiểm tra converter theo cả hai chiều, null, key thiếu và dữ liệu ghi bằng Cypher.
-8. Nếu nhiều entity dùng cùng một kiểu scalar custom, cân nhắc `Neo4jConversions`.
-9. Nếu value object cần identity, quan hệ hoặc vòng đời riêng, mô hình hóa nó thành node và relationship.
+1. Determine whether the data is a value object or an entity with its own identity.
+2. If it is a single value representable by a Neo4j type, use default conversion or a single-`Value` custom converter.
+3. If the data consists of multiple components needing individual querying on the same node/relationship, choose composite mapping.
+4. If the structure is a flexible map, use default `@CompositeProperty`.
+5. If the structure is a fixed POJO/record, write a `Neo4jPersistentPropertyToMapConverter` and attach it via `@CompositeProperty`.
+6. Choose a stable prefix, delimiter, and key naming convention.
+7. Test the converter in both directions, including nulls, missing keys, and data written via Cypher.
+8. If multiple entities share the same custom scalar type, consider `Neo4jConversions`.
+9. If the value object needs its own identity, relationships, or lifecycle, model it as a node and relationship.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-1. Vì sao một value object Java không tự động được lưu thành object lồng nhau trong Neo4j?
-2. `@CompositeProperty` mặc định hỗ trợ những kiểu map nào?
-3. Prefix và delimiter ảnh hưởng ra sao tới tên property được ghi trong graph?
-4. Khi nào cần triển khai `Neo4jPersistentPropertyToMapConverter`?
-5. Hai phương thức `decompose` và `compose` chịu trách nhiệm gì?
-6. Vì sao nested map không được hỗ trợ bởi composite mapping mặc định?
-7. Khác biệt giữa `@CompositeProperty` và `@ConvertWith` là gì?
-8. Khi nào nên đăng ký `GenericConverter` trong `Neo4jConversions`?
-9. Nếu metadata thuộc về relationship thay vì node, nên đặt composite field ở đâu?
-10. Khi nào nên chuyển một value object thành node riêng?
+1. Why is a Java value object not automatically stored as a nested object in Neo4j?
+2. Which map types does `@CompositeProperty` support by default?
+3. How do prefix and delimiter affect the property names written to the graph?
+4. When do you need to implement `Neo4jPersistentPropertyToMapConverter`?
+5. What are the two methods `decompose` and `compose` responsible for?
+6. Why are nested maps not supported by default composite mapping?
+7. What is the difference between `@CompositeProperty` and `@ConvertWith`?
+8. When should you register a `GenericConverter` in `Neo4jConversions`?
+9. If metadata belongs to a relationship rather than a node, where should the composite field be placed?
+10. When should a value object be promoted into a separate node?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Neo4j — Conversions và Composite properties](https://docs.spring.io/spring-data/neo4j/reference/appendix/conversions.html)
+- [Spring Data Neo4j — Conversions and Composite properties](https://docs.spring.io/spring-data/neo4j/reference/appendix/conversions.html)
 - [Spring Data Neo4j — Metadata-based Mapping](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html)
 - [Spring Data Neo4j — CompositeProperty API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/schema/CompositeProperty.html)
 - [Spring Data Neo4j — Neo4jPersistentPropertyToMapConverter API](https://docs.spring.io/spring-data/neo4j/docs/current/api/org/springframework/data/neo4j/core/convert/Neo4jPersistentPropertyToMapConverter.html)

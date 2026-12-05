@@ -1,53 +1,53 @@
-# @Async và propagate-context
+# @Async and propagate-context
 
-> **Chương:** Context propagation  
-> **Bối cảnh:** Spring Modulith giúp quan sát ranh giới application module và tương tác trong ứng dụng Spring Boot. Bài học tập trung vào cách giữ **observation/tracing context** khi một lời gọi được chuyển từ request thread sang executor bằng `@Async`, cách cấu hình `ContextPropagatingTaskDecorator` hoặc `spring.task.execution.propagate-context`, và các giới hạn của việc truyền context.
+> **Chapter:** Context propagation  
+> **Context:** Spring Modulith helps observe application module boundaries and interactions in a Spring Boot application. This lesson focuses on preserving **observation/tracing context** when a call moves from a request thread to an executor via `@Async`, configuring `ContextPropagatingTaskDecorator` or `spring.task.execution.propagate-context`, and understanding the limits of context propagation.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `@Async` chuyển công việc sang `TaskExecutor` như thế nào và vì sao proxy/self-invocation ảnh hưởng đến việc chạy bất đồng bộ.
-2. Phân biệt `ThreadLocal`, Micrometer Observation Context, trace context, MDC, transaction context và security context.
-3. Cấu hình `ContextPropagatingTaskDecorator` cho executor tự tạo, hoặc bật `spring.task.execution.propagate-context` cho executor được Spring Boot tự cấu hình ở các phiên bản hỗ trợ.
-4. Tạo một async worker có thể ghi log cùng trace ID và tạo child observation/span phù hợp.
-5. Kiểm chứng parent-child trace, xử lý exception và phát hiện lỗi do chọn nhầm executor hoặc thiếu context propagation.
+1. Explain how `@Async` delegates work to a `TaskExecutor` and why proxies/self-invocation affect asynchronous execution.
+2. Distinguish `ThreadLocal`, Micrometer Observation Context, trace context, MDC, transaction context, and security context.
+3. Configure `ContextPropagatingTaskDecorator` for a custom executor, or enable `spring.task.execution.propagate-context` for Spring Boot's auto-configured executor on supported versions.
+4. Build an async worker that logs with the same trace ID and creates an appropriate child observation/span.
+5. Verify parent–child traces, handle exceptions, and diagnose issues caused by choosing the wrong executor or missing context propagation.
 
-## 1. Vấn đề xuất hiện khi chuyển thread
+## 1. The Problem That Appears When Switching Threads
 
-Một request HTTP đi vào ứng dụng. Spring Boot/Micrometer có thể đặt observation hoặc tracing context hiện tại trong `ThreadLocal` của request thread. Các lời gọi đồng bộ tiếp tục trên thread này nên có thể nhìn thấy context đang active.
+An HTTP request enters the application. Spring Boot/Micrometer can place the current observation or tracing context into a `ThreadLocal` on the request thread. Subsequent synchronous calls on that thread can see the active context.
 
-Khi code gọi một method `@Async`, Spring gửi tác vụ đến một `TaskExecutor`. Tác vụ có thể chạy trên **thread khác**, được tái sử dụng cho nhiều request. `ThreadLocal` của thread gửi không tự động xuất hiện trên thread nhận.
+When code calls an `@Async` method, Spring submits the task to a `TaskExecutor`. The task may execute on **another thread**, reused across many requests. The submitting thread's `ThreadLocal` does not automatically appear on the receiving thread.
 
-Ví dụ:
+Example:
 
 ```text
 Thread: http-nio-8080-exec-3
   traceId = T1
   spanId  = S1
   |
-  +-- gọi invoiceWorker.sendAsync()
+  +-- call invoiceWorker.sendAsync()
          |
-         +-- submit task vào executor
+         +-- submit task to executor
 
 Thread: async-2
-  traceId = ?       <- ThreadLocal ban đầu có thể rỗng
+  traceId = ?       <- Initial ThreadLocal may be empty
   spanId  = ?
   |
-  +-- chạy sendAsync()
+  +-- run sendAsync()
 ```
 
-Nếu context không được truyền, log của tác vụ async có thể thiếu `traceId`/`spanId`; các span phát sinh trong tác vụ có thể thành trace mới hoặc không liên kết được với request gốc. Điều này làm khó việc điều tra một luồng nghiệp vụ xuyên module.
+If context is not propagated, logs from the async task may lack `traceId`/`spanId`; spans created in the task may become a new trace or fail to connect to the originating request. This makes it difficult to investigate a business flow across modules.
 
-**Context propagation** giải quyết việc capture context ở nơi submit task và restore context đó trong thời gian task chạy, sau đó khôi phục trạng thái thread trước khi trả thread về pool.
+**Context propagation** solves capturing context at task submission, restoring it while the task runs, and then restoring thread state before returning the thread to the pool.
 
-## 2. `@Async` hoạt động như thế nào?
+## 2. How Does `@Async` Work?
 
-`@Async` đánh dấu một method để Spring thực thi lời gọi thông qua `TaskExecutor`. Caller thường không phải chờ phần thân method chạy xong; việc nhận kết quả phụ thuộc kiểu trả về.
+`@Async` marks a method so Spring executes the call through a `TaskExecutor`. The caller usually does not wait for the method body to finish; receiving a result depends on the return type.
 
-### 2.1. Bật async processing
+### 2.1. Enabling Async Processing
 
-Trong ứng dụng Spring:
+In a Spring application:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -59,9 +59,9 @@ class AsyncConfiguration {
 }
 ```
 
-`@EnableAsync` kích hoạt việc xử lý annotation `@Async`. Nếu ứng dụng dùng Spring Boot, hãy kiểm tra cấu hình auto-configuration và executor thực tế trước khi khai báo thêm một pool khác.
+`@EnableAsync` activates processing of the `@Async` annotation. If using Spring Boot, inspect the auto-configuration and actual executor before declaring yet another pool.
 
-### 2.2. Gắn `@Async` lên Spring bean
+### 2.2. Placing `@Async` on a Spring Bean
 
 ```java
 import java.util.UUID;
@@ -74,44 +74,44 @@ class ReceiptSender {
 
     @Async
     public CompletableFuture<Void> send(UUID orderId) {
-        // Gửi receipt bất đồng bộ.
+        // Send receipt asynchronously.
         return CompletableFuture.completedFuture(null);
     }
 }
 ```
 
-Các dạng trả về thường dùng:
+Common return types:
 
-| Kiểu trả về | Ý nghĩa |
+| Return type | Meaning |
 | --- | --- |
-| `void` | Caller không nhận kết quả; exception cần được xử lý bằng `AsyncUncaughtExceptionHandler` hoặc cơ chế log/monitor riêng. |
-| `Future<T>` | Caller có thể lấy kết quả sau bằng `get()`. |
-| `CompletableFuture<T>` | Hỗ trợ composition, callback và xử lý lỗi bất đồng bộ. |
+| `void` | Caller receives no result; exceptions must be handled by `AsyncUncaughtExceptionHandler` or dedicated logging/monitoring. |
+| `Future<T>` | Caller can retrieve the result later via `get()`. |
+| `CompletableFuture<T>` | Supports composition, callbacks, and asynchronous error handling. |
 
-Nếu method trả `Future`/`CompletableFuture`, exception trong task được chuyển tới kết quả bất đồng bộ và thường được quan sát khi caller gọi `get()` hoặc gắn callback. Với `void`, exception không thể trả về caller theo cách đó; Spring mặc định ghi log nếu không cấu hình handler phù hợp.
+If the method returns `Future`/`CompletableFuture`, exceptions inside the task are propagated to the async result and typically observed when the caller invokes `get()` or attaches callbacks. With `void`, exceptions cannot be returned to the caller that way; Spring logs them by default unless an appropriate handler is configured.
 
-### 2.3. `@Async` dựa vào proxy
+### 2.3. `@Async` Relies on Proxies
 
-Ở chế độ proxy mặc định, lời gọi phải đi **qua Spring proxy** thì interceptor mới chuyển method sang executor.
+In default proxy mode, the call must pass **through the Spring proxy** so the interceptor routes the method to the executor.
 
-Ví dụ không chạy async như mong đợi:
+Example that does not run asynchronously as expected:
 
 ```java
 @Service
 class OrderService {
 
     public void checkout() {
-        sendReceipt(); // self-invocation: gọi trực tiếp trên this
+        sendReceipt(); // self-invocation: direct call on this
     }
 
     @Async
     public void sendReceipt() {
-        // Không được proxy intercept trong đường gọi nội bộ này.
+        // Not intercepted by the proxy along this internal call path.
     }
 }
 ```
 
-Tách worker thành một bean riêng:
+Extract the worker into a separate bean:
 
 ```java
 @Service
@@ -124,16 +124,16 @@ class OrderService {
     }
 
     public void checkout(UUID orderId) {
-        receiptSender.send(orderId); // gọi qua Spring proxy
+        receiptSender.send(orderId); // called through Spring proxy
     }
 }
 ```
 
-Không chỉ self-invocation, một object tự tạo bằng `new` cũng không được Spring proxy quản lý. Khi kiểm tra `@Async`, cần xác nhận method được gọi trên bean do Spring quản lý và đường gọi thực sự đi qua proxy.
+Beyond self-invocation, an object instantiated manually with `new` is also not managed by a Spring proxy. When verifying `@Async`, confirm the method is invoked on a Spring-managed bean and the call path actually goes through the proxy.
 
-### 2.4. Executor được chọn
+### 2.4. Choosing the Executor
 
-`@Async` có thể chỉ định executor:
+`@Async` can specify an executor:
 
 ```java
 @Async("contextAwareExecutor")
@@ -143,76 +143,76 @@ public CompletableFuture<Void> send(UUID orderId) {
 }
 ```
 
-Nếu không chỉ định qualifier, Spring dùng executor được cấu hình cho async support; với Spring Boot, executor được auto-configure có thể được dùng nếu không có cấu hình `Executor`/`AsyncConfigurer` tùy biến làm thay đổi lựa chọn. Đừng chỉ cấu hình một executor rồi giả định mọi method `@Async` đều chạy trên executor đó: hãy kiểm tra qualifier và cấu hình thực tế.
+If no qualifier is specified, Spring uses the executor configured for async support; in Spring Boot, the auto-configured executor may be used unless a custom `Executor`/`AsyncConfigurer` overrides the selection. Do not configure one executor and assume every `@Async` method runs on it: verify the qualifier and actual configuration.
 
-## 3. Các loại context cần phân biệt
+## 3. Types of Context to Distinguish
 
-Từ “context” thường được dùng cho nhiều loại dữ liệu. Chúng có vòng đời và cơ chế truyền khác nhau.
+The word "context" is used for many kinds of data. Each has a different lifecycle and propagation mechanism.
 
-| Context | Ví dụ | Có tự đi theo thread khi `@Async` chạy? | Vai trò |
+| Context | Examples | Automatically follows thread on `@Async`? | Role |
 | --- | --- | --- | --- |
-| Observation context | Current Micrometer observation | Không mặc định | Gắn metadata và scope của hoạt động được quan sát |
-| Tracing context | `traceId`, `spanId`, current span | Không mặc định nếu không có propagation | Liên kết span thành trace |
-| Logging MDC | `traceId`, `spanId`, request correlation field | Không mặc định | Làm log trên thread nhận có cùng thông tin tương quan |
-| Security context | Principal, authorities | Không nên giả định | Kiểm soát danh tính/quyền của thao tác |
-| Transaction context | Transaction đang gắn với thread, JDBC connection | Không được chuyển sang thread async như một transaction chung | Quản lý commit/rollback |
-| Business context | `orderId`, tenant key, locale | Chỉ khi ứng dụng truyền/cấu hình rõ | Thông tin nghiệp vụ của task |
+| Observation context | Current Micrometer observation | Not by default | Attaches metadata and scope for an observed activity |
+| Tracing context | `traceId`, `spanId`, current span | Not by default without propagation | Links spans into a trace |
+| Logging MDC | `traceId`, `spanId`, request correlation fields | Not by default | Gives logs on the receiving thread matching correlation fields |
+| Security context | Principal, authorities | Must not be assumed | Controls identity/permissions of an operation |
+| Transaction context | Thread-bound transaction, JDBC connection | Not transferred to the async thread as a shared transaction | Manages commit/rollback |
+| Business context | `orderId`, tenant key, locale | Only when explicitly passed/configured by the application | Business information for the task |
 
-`ContextPropagatingTaskDecorator` tích hợp với Micrometer Context Propagation để capture/restore các context có accessor được đăng ký. Nó không biến mọi `ThreadLocal` trong ứng dụng thành dữ liệu tự động được truyền.
+`ContextPropagatingTaskDecorator` integrates with Micrometer Context Propagation to capture/restore contexts that have registered accessors. It does not turn every `ThreadLocal` in the application into automatically propagated data.
 
-**Đặc biệt:** truyền trace context không đồng nghĩa truyền transaction hoặc security context. Một task async thường chạy trong transaction riêng nếu tự mở transaction; nó không tiếp tục transaction JDBC đang chạy ở request thread. Nếu cần truyền SecurityContext, dùng cơ chế chuyên biệt của Spring Security, chẳng hạn `DelegatingSecurityContextAsyncTaskExecutor`, theo chính sách của ứng dụng.
+**Specifically:** propagating trace context does not mean propagating transaction or security context. An async task typically runs in its own transaction if it starts one; it does not continue the JDBC transaction running on the request thread. If `SecurityContext` must be propagated, use Spring Security's dedicated mechanism, such as `DelegatingSecurityContextAsyncTaskExecutor`, per application policy.
 
-## 4. Micrometer Context Propagation và `ContextPropagatingTaskDecorator`
+## 4. Micrometer Context Propagation and `ContextPropagatingTaskDecorator`
 
-### 4.1. Cơ chế capture/restore
+### 4.1. Capture/Restore Mechanism
 
-Micrometer Context Propagation cung cấp cơ chế chụp context từ thread hiện tại, sau đó khôi phục context tương ứng khi chạy task ở thread khác. Spring Framework cung cấp:
+Micrometer Context Propagation provides a mechanism to capture context from the current thread and restore the corresponding context when a task executes on another thread. Spring Framework provides:
 
 ```java
 org.springframework.core.task.support.ContextPropagatingTaskDecorator
 ```
 
-Decorator này bọc `Runnable`/task để context được capture ở thời điểm submit và restore trong lúc task thực thi. Khi task kết thúc, scope được đóng để tránh context của request trước rò sang task tiếp theo trên thread pool.
+This decorator wraps a `Runnable`/task so context is captured at submission time and restored during task execution. When the task completes, the scope is closed so the previous request's context does not leak into the next task on the thread pool.
 
-Luồng logic:
+Logical flow:
 
 ```mermaid
 sequenceDiagram
     participant R as Request thread
     participant D as Task decorator
     participant E as Executor thread
-    R->>D: submit task với context hiện tại
+    R->>D: submit task with current context
     D->>D: capture context snapshot
-    D->>E: gửi wrapped task
-    E->>D: bắt đầu wrapped task
+    D->>E: dispatch wrapped task
+    E->>D: start wrapped task
     D->>E: restore observation / tracing context
-    E->>E: chạy async method
-    E->>D: kết thúc task
-    D->>E: close scope, restore context cũ
+    E->>E: run async method
+    E->>D: finish task
+    D->>E: close scope, restore previous context
 ```
 
-Decorator không làm task trở thành đồng bộ. Nó chỉ giúp context phù hợp hiện diện trong khoảng thực thi task.
+The decorator does not make the task synchronous. It only ensures the appropriate context is present during task execution.
 
-### 4.2. Những gì được truyền phụ thuộc accessor
+### 4.2. What Gets Propagated Depends on Accessors
 
-Context Propagation hoạt động qua các `ThreadLocalAccessor` hoặc accessor tương ứng đã được đăng ký. Micrometer/Spring có tích hợp cho các context quan sát phổ biến, nhưng một `ThreadLocal` tự tạo trong ứng dụng không tự nhiên được biết cách capture/restore.
+Context Propagation operates through registered `ThreadLocalAccessor`s or matching accessors. Micrometer/Spring provide integrations for common observability contexts, but a custom `ThreadLocal` defined in your application is not automatically known for capture/restore.
 
-Nếu ứng dụng có context riêng:
+If your application has custom context:
 
-1. Xác định dữ liệu có thực sự cần truyền qua ranh giới thread không.
-2. Chọn accessor hoặc truyền dữ liệu rõ ràng qua tham số task.
-3. Xác định vòng đời, cách dọn dẹp và quyền truy cập.
-4. Kiểm tra không giữ lại context cũ khi executor tái sử dụng thread.
+1. Determine whether the data truly needs to cross thread boundaries.
+2. Choose an accessor or pass the data explicitly as a task parameter.
+3. Define its lifecycle, cleanup, and access controls.
+4. Verify old context is not retained when the executor reuses threads.
 
-Không nên sao chép toàn bộ `ThreadLocal` tùy tiện. Một số dữ liệu gắn với tài nguyên thread-bound, ví dụ transaction resource, không thể an toàn khi chuyển sang thread khác.
+Do not copy all `ThreadLocal`s indiscriminately. Some data is tied to thread-bound resources, such as transaction resources, which cannot safely move to another thread.
 
-## 5. Cấu hình theo phiên bản Spring Boot
+## 5. Configuration by Spring Boot Version
 
-Đây là phần dễ cấu hình nhầm. Cần phân biệt **executor do Boot auto-configure** với **executor do ứng dụng tự tạo**, đồng thời kiểm tra minor version đang chạy.
+This is an area where configuration mistakes are common. Distinguish **Boot's auto-configured executor** from **application-created executors**, and verify the minor version in use.
 
-### 5.1. Spring Boot 3.5: dùng `ContextPropagatingTaskDecorator`
+### 5.1. Spring Boot 3.5: Using `ContextPropagatingTaskDecorator`
 
-Tài liệu observability của Spring Boot 3.5 hướng dẫn đăng ký decorator:
+Spring Boot 3.5 observability documentation shows registering the decorator:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -229,9 +229,9 @@ class ContextPropagationConfiguration {
 }
 ```
 
-Với executor auto-configured theo cơ chế của Boot, bean `TaskDecorator` có thể được sử dụng trong cấu hình executor tự động. Nếu ứng dụng tự khai báo executor, phải gắn decorator vào **executor thực sự chạy task**; chỉ có một bean decorator chưa đủ nếu executor tùy biến không sử dụng nó.
+For Boot's auto-configured executor, a `TaskDecorator` bean can be picked up in auto-configuration. If your application declares its own executor, attach the decorator to **the executor actually running the tasks**; merely having a decorator bean is not enough if a custom executor does not use it.
 
-Ví dụ executor tự tạo:
+Example custom executor:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -255,11 +255,11 @@ class CustomAsyncExecutorConfiguration {
 }
 ```
 
-Method `@Bean` trả về executor để Spring quản lý lifecycle. `@Async("contextAwareExecutor")` sẽ chọn đúng executor này. Nếu cấu hình executor qua `AsyncConfigurer` hoặc tên mặc định khác, hãy đảm bảo method async thực sự sử dụng executor đã gắn decorator.
+The `@Bean` method returns the executor so Spring manages its lifecycle. `@Async("contextAwareExecutor")` selects this exact executor. If you configure an executor via `AsyncConfigurer` or another default bean name, verify that async methods actually run on the decorated executor.
 
-### 5.2. Spring Boot 4.x: opt-in cho executor auto-configured ở phiên bản hỗ trợ
+### 5.2. Spring Boot 4.x: Opt-In for Auto-Configured Executor on Supported Versions
 
-Tài liệu Spring Boot mới có thuộc tính:
+Recent Spring Boot documentation includes the property:
 
 ```yaml
 spring:
@@ -268,36 +268,36 @@ spring:
       propagate-context: true
 ```
 
-Thuộc tính này bật context propagation cho `AsyncTaskExecutor` do Spring Boot auto-configure ở các phiên bản hỗ trợ. Mặc định của thuộc tính là `false`.
+This property enables context propagation for Spring Boot's auto-configured `AsyncTaskExecutor` on supported versions. Its default value is `false`.
 
-Nếu ứng dụng tự định nghĩa `AsyncTaskExecutor`/`ThreadPoolTaskExecutor`, vẫn cần gắn `ContextPropagatingTaskDecorator` vào executor tùy biến:
+If your application defines its own `AsyncTaskExecutor`/`ThreadPoolTaskExecutor`, you still need to attach `ContextPropagatingTaskDecorator` to the custom executor:
 
 ```java
 executor.setTaskDecorator(new ContextPropagatingTaskDecorator());
 ```
 
-Không áp dụng thuộc tính cho mọi executor trong context một cách máy móc. Executor được tạo từ thư viện khác, executor có qualifier riêng hoặc task scheduler tùy biến có thể cần cấu hình riêng.
+Do not assume this property applies mechanically to every executor in the context. Executors created by other libraries, qualified executors, or custom task schedulers may require separate configuration.
 
-### 5.3. Chọn cách cấu hình theo tình huống
+### 5.3. Choosing Configuration by Situation
 
-| Executor đang dùng | Cách cấu hình |
+| Executor in use | Configuration approach |
 | --- | --- |
-| Boot auto-configured `AsyncTaskExecutor`, phiên bản có hỗ trợ `spring.task.execution.propagate-context` | Đặt property thành `true` |
-| Boot auto-configured executor trên nhánh tài liệu hướng dẫn dùng bean `ContextPropagatingTaskDecorator` | Đăng ký bean decorator theo hướng dẫn đúng phiên bản |
-| `ThreadPoolTaskExecutor` do ứng dụng tự tạo | Gọi `setTaskDecorator(new ContextPropagatingTaskDecorator())` trên executor đó |
-| Executor có tên/qualifier riêng cho `@Async("...")` | Gắn decorator trực tiếp vào executor được qualifier chọn |
-| Reactor pipeline | Xem `spring.reactor.context-propagation`; đây là cấu hình riêng với `@Async` |
-| Executor của thư viện hoặc messaging binder | Theo cơ chế cấu hình executor của integration đó; không giả định Boot property tự áp dụng |
+| Boot auto-configured `AsyncTaskExecutor` on a version supporting `spring.task.execution.propagate-context` | Set the property to `true` |
+| Boot auto-configured executor on documentation lines guiding a `ContextPropagatingTaskDecorator` bean | Register the decorator bean per your version's docs |
+| Application-created `ThreadPoolTaskExecutor` | Call `setTaskDecorator(new ContextPropagatingTaskDecorator())` on that executor |
+| Executor with a custom name/qualifier for `@Async("...")` | Attach the decorator directly to the executor selected by the qualifier |
+| Reactor pipeline | Check `spring.reactor.context-propagation`; separate from `@Async` configuration |
+| Library or messaging binder executor | Follow that integration's executor configuration; do not assume Boot's property applies |
 
-**Lưu ý minor version:** tài liệu Boot 3.5 mô tả đăng ký `ContextPropagatingTaskDecorator`; tài liệu Boot mới hơn mô tả property opt-in cho auto-configured `AsyncTaskExecutor`. Hãy tra tài liệu đúng minor version và kiểm tra executor thực tế trước khi triển khai.
+**Minor version note:** Boot 3.5 documentation describes registering `ContextPropagatingTaskDecorator`; newer Boot documentation describes the opt-in property for the auto-configured `AsyncTaskExecutor`. Always consult the documentation for your exact minor version and verify the actual executor before deploying.
 
-## 6. Ví dụ hoàn chỉnh: async worker vẫn ghi cùng trace
+## 6. Complete Example: Async Worker Still Logs the Same Trace
 
-Ta có một request đặt hàng. Module `orders` cần gửi receipt bất đồng bộ sau khi đã lưu đơn.
+Suppose we have an order-placement request. The `orders` module needs to send a receipt asynchronously after saving the order.
 
-### 6.1. Executor có context propagation
+### 6.1. Context-Propagating Executor
 
-Giả sử dùng executor tự tạo:
+Assuming a custom executor:
 
 ```java
 @Bean("contextAwareExecutor")
@@ -312,7 +312,7 @@ ThreadPoolTaskExecutor contextAwareExecutor() {
 }
 ```
 
-### 6.2. Async worker
+### 6.2. Async Worker
 
 ```java
 package com.example.shop.notifications;
@@ -338,8 +338,8 @@ public class ReceiptWorker {
         Observation.createNotStarted("notifications.receipt.send", observationRegistry)
                 .lowCardinalityKeyValue("notification.type", "receipt")
                 .observe(() -> {
-                    // Gửi receipt hoặc gọi gateway thông báo.
-                    // Không ghi token/email thô vào span attributes.
+                    // Send receipt or call notification gateway.
+                    // Do not write raw tokens/emails into span attributes.
                 });
 
         return CompletableFuture.completedFuture(null);
@@ -347,11 +347,11 @@ public class ReceiptWorker {
 }
 ```
 
-`ContextPropagatingTaskDecorator` giúp current observation/tracing context được capture từ caller và restore trong async thread. Observation `notifications.receipt.send` được tạo **bên trong** context đó, nên khi tracing handler hoạt động, span mới có thể trở thành child của span đã capture.
+`ContextPropagatingTaskDecorator` captures the current observation/tracing context from the caller and restores it on the async thread. The `notifications.receipt.send` observation is created **inside** that context, so when the tracing handler is active, the new span can become a child of the captured span.
 
-Không phải chỉ cần `@Async` là tự sinh một span con cho toàn bộ method. `@Async` chuyển task sang executor; decorator truyền context; còn span riêng cho công việc chỉ xuất hiện khi có instrumentation/observation phù hợp, ví dụ `Observation` được tạo trong ví dụ này.
+Adding `@Async` alone does not automatically create a child span for the whole method. `@Async` dispatches the task to an executor; the decorator propagates context; a dedicated span for the work only appears when proper instrumentation/observation is present, such as the `Observation` created in this example.
 
-### 6.3. Caller ở một bean khác
+### 6.3. Caller in Another Bean
 
 ```java
 package com.example.shop.orders;
@@ -371,16 +371,16 @@ public class CheckoutService {
 
     public UUID checkout() {
         UUID orderId = UUID.randomUUID();
-        // Lưu đơn hàng ở đây.
+        // Save order here.
         receiptWorker.send(orderId);
         return orderId;
     }
 }
 ```
 
-Vì `ReceiptWorker` là Spring bean riêng, lời gọi đi qua proxy `@Async`. Ví dụ lược bỏ repository và phần xử lý kết quả `CompletableFuture`; ứng dụng thật cần quyết định rõ khi nào chờ task, khi nào xử lý lỗi và task có được retry hay không.
+Because `ReceiptWorker` is a separate Spring bean, the call goes through the `@Async` proxy. This example omits the repository and `CompletableFuture` result handling; a real application must explicitly decide when to await the task, how to handle errors, and whether the task should be retried.
 
-### 6.4. Cây trace minh họa
+### 6.4. Illustrative Trace Tree
 
 ```text
 HTTP POST /orders
@@ -390,9 +390,9 @@ HTTP POST /orders
         thread = receipt-1
 ```
 
-Nếu context propagation hoạt động, các span có thể cùng `traceId`; span receipt có parent theo context được capture. Thread name khác không làm trace trở thành trace mới.
+If context propagation is working, the spans can share the same `traceId`; the receipt span has its parent set from the captured context. A different thread name does not turn it into a new trace.
 
-Nếu không truyền context:
+Without context propagation:
 
 ```text
 Trace T1
@@ -403,11 +403,11 @@ Trace T2
 └── notifications.receipt.send
 ```
 
-Đây là hai cách hiển thị minh họa. Tracing backend, parent-based sampling, span links và thời điểm capture có thể làm cây hiển thị chi tiết khác đi. Dùng `traceId`, `spanId`, `parentSpanId` để xác nhận, không chỉ dựa vào vị trí trên waterfall.
+These are two illustrative visualizations. Tracing backends, parent-based sampling, span links, and capture timing can alter the detailed tree display. Always inspect `traceId`, `spanId`, and `parentSpanId` to confirm—not just waterfall position.
 
-## 7. Context propagation không phải truyền transaction
+## 7. Context Propagation Is Not Transaction Propagation
 
-Giả sử:
+Suppose:
 
 ```java
 @Transactional
@@ -418,19 +418,19 @@ public UUID checkout() {
 }
 ```
 
-`checkout()` chạy trong transaction của request thread. `receiptWorker.send()` chạy trên executor thread khác. Context propagation có thể giúp giữ tracing/observation context, nhưng **không chuyển transaction JDBC đang hoạt động sang thread async**.
+`checkout()` runs inside the request thread's transaction. `receiptWorker.send()` runs on another executor thread. Context propagation can preserve tracing/observation context, but **it does not transfer an active JDBC transaction to the async thread**.
 
-Các hệ quả:
+Consequences:
 
-- Async worker có thể chạy trước hoặc sau khi transaction của caller commit, tùy thời điểm submit và executor.
-- Nếu worker đọc dữ liệu vừa được ghi nhưng transaction chưa commit, nó có thể chưa nhìn thấy bản ghi đó.
-- Nếu cần chỉ gửi receipt sau khi đơn hàng commit, dùng event listener theo transaction hoặc cơ chế after-commit phù hợp.
-- Nếu worker cần ghi DB, hãy mở transaction riêng cho worker khi cần.
-- Lỗi worker không tự rollback transaction của caller đã commit.
+- The async worker may run before or after the caller's transaction commits, depending on submission timing and the executor.
+- If the worker reads newly written data before the transaction commits, it may not see that record yet.
+- If the receipt must only be sent after the order commits, use a transactional event listener or an appropriate after-commit mechanism.
+- If the worker needs to write to the database, open a dedicated transaction for the worker when needed.
+- Worker failures do not automatically roll back the caller's already-committed transaction.
 
-### 7.1. Phối hợp với Spring Modulith event listener
+### 7.1. Coordinating with Spring Modulith Event Listeners
 
-Spring Modulith cung cấp `@ApplicationModuleListener` cho event listener theo transaction, chạy bất đồng bộ và trong transaction mới theo ngữ nghĩa annotation. Ví dụ:
+Spring Modulith provides `@ApplicationModuleListener` for transactional event listeners that run asynchronously in a new transaction per the annotation's semantics. Example:
 
 ```java
 @Component
@@ -438,57 +438,57 @@ class OnOrderPlaced {
 
     @ApplicationModuleListener
     void on(OrderPlaced event) {
-        // Giữ tồn kho hoặc gửi yêu cầu thông báo.
+        // Reserve inventory or send notification request.
     }
 }
 ```
 
-Đây là cơ chế khác với việc tự đặt `@Async` lên một method tùy ý:
+This is a different mechanism from putting `@Async` on an arbitrary method:
 
-| Cơ chế | Khi nào chạy | Transaction |
+| Mechanism | When it runs | Transaction |
 | --- | --- | --- |
-| `@Async` thông thường | Khi caller submit method qua proxy/executor | Không tự chuyển transaction của caller |
-| `@TransactionalEventListener` | Theo phase transaction đã cấu hình, thường là `AFTER_COMMIT` | Listener được gọi theo transaction phase |
-| `@ApplicationModuleListener` | Event listener bất đồng bộ theo transaction của Spring Modulith | Chạy trong transaction mới theo ngữ nghĩa của annotation |
+| Standard `@Async` | When caller invokes method through proxy/executor | Does not transfer caller's transaction |
+| `@TransactionalEventListener` | Per configured transaction phase, typically `AFTER_COMMIT` | Listener invoked per transaction phase |
+| `@ApplicationModuleListener` | Spring Modulith's asynchronous transactional event listener | Runs in a new transaction per the annotation's semantics |
 
-Context propagation là một trục riêng. Nếu muốn listener span tiếp tục trace context của event publisher, executor thực thi listener cũng cần được cấu hình propagation phù hợp. Không suy ra từ việc listener chạy sau commit rằng trace context chắc chắn đã được truyền.
+Context propagation is an orthogonal axis. If you want the listener's span to continue the event publisher's trace context, the executor running the listener must also have propagation configured. Do not infer from the fact that a listener runs after commit that trace context was definitely propagated.
 
-## 8. Tracing context, MDC và correlation ID
+## 8. Tracing Context, MDC, and Correlation IDs
 
-Khi tracing được bật, log có thể mang `traceId` và `spanId` thông qua MDC. Nếu task async được chạy với context propagation, các giá trị correlation tương ứng có thể xuất hiện trong log ở executor thread.
+When tracing is enabled, logs can include `traceId` and `spanId` through MDC. If an async task runs with context propagation, the corresponding correlation values can appear in logs on the executor thread.
 
-Tách ba loại ID:
+Separate three types of IDs:
 
-| Giá trị | Phạm vi |
+| Value | Scope |
 | --- | --- |
-| `traceId` | Liên kết các span thuộc cùng một trace |
-| `spanId` | Định danh một span cụ thể |
-| `orderId` | Định danh đơn hàng, có thể liên quan nhiều request/task/retry |
+| `traceId` | Links spans belonging to the same trace |
+| `spanId` | Identifies a specific span |
+| `orderId` | Identifies an order, potentially spanning multiple requests/tasks/retries |
 
-Một đơn hàng có thể đi qua nhiều trace, ví dụ request tạo đơn, job retry, callback từ cổng thanh toán. Do đó, `orderId` là **business correlation ID**, không thay thế `traceId`.
+A single order can span multiple traces—for instance, the order-creation request, a retry job, and a payment-gateway callback. Thus `orderId` is a **business correlation ID**, not a replacement for `traceId`.
 
-Nếu cần baggage hoặc business correlation field:
+If baggage or a business correlation field is needed:
 
-- Chọn một trường không nhạy cảm, có độ dài giới hạn.
-- Cấu hình propagation qua các transport cần thiết.
-- Chỉ đưa vào MDC/span attributes ở nơi cần tra cứu.
-- Không dùng ID biến thiên lớn làm metric tag.
-- Kiểm tra trường được xóa/khôi phục đúng scope sau khi task kết thúc.
+- Choose a non-sensitive field with bounded length.
+- Configure propagation across required transports.
+- Put it into MDC/span attributes only where lookup is needed.
+- Do not use high-cardinality IDs as metric tags.
+- Verify the field is cleared/restored within the proper scope after the task ends.
 
-`ContextPropagatingTaskDecorator` chỉ xử lý context có accessor tương ứng. Nếu một MDC key do ứng dụng tự đặt mà không được đăng ký trong cơ chế propagation, nó có thể không được truyền như mong đợi.
+`ContextPropagatingTaskDecorator` handles only contexts with registered accessors. If an application sets a custom MDC key that is not registered in the propagation mechanism, it may not propagate as expected.
 
-## 9. Phân biệt `@Async` với Reactive context propagation
+## 9. Distinguishing `@Async` from Reactive Context Propagation
 
-Spring Boot hỗ trợ context propagation ở nhiều kiểu thực thi:
+Spring Boot supports context propagation across multiple execution models:
 
-| Kiểu thực thi | Nơi context được quản lý | Cách cấu hình thường gặp |
+| Execution model | Where context is managed | Typical configuration |
 | --- | --- | --- |
-| `@Async`/`AsyncTaskExecutor` | Task chuyển qua executor/thread | `ContextPropagatingTaskDecorator` hoặc property dành cho auto-configured executor ở phiên bản hỗ trợ |
-| Reactor | Reactor `Context` qua các operator; đôi lúc cần nối với `ThreadLocal` | `spring.reactor.context-propagation=auto` khi phù hợp |
-| HTTP client sang service khác | Trace context qua HTTP headers | Dùng builder `RestClient`, `WebClient` hoặc client auto-configured để inject/extract context |
-| Executor tự tạo | Context trên thread chạy task | Gắn decorator vào đúng executor |
+| `@Async`/`AsyncTaskExecutor` | Task moves across executor/thread | `ContextPropagatingTaskDecorator` or property for auto-configured executor on supported versions |
+| Reactor | Reactor `Context` across operators; sometimes bridged with `ThreadLocal` | `spring.reactor.context-propagation=auto` when appropriate |
+| HTTP client to another service | Trace context via HTTP headers | Use auto-configured `RestClient`/`WebClient` builders or clients to inject/extract context |
+| Custom executor | Context on task-executing thread | Attach decorator to the right executor |
 
-Property:
+The property:
 
 ```yaml
 spring:
@@ -496,63 +496,63 @@ spring:
     context-propagation: auto
 ```
 
-chủ yếu điều khiển context propagation cho Reactor operators. Nó **không thay thế** cấu hình `TaskDecorator` cho một `ThreadPoolTaskExecutor` tùy biến.
+primarily controls context propagation for Reactor operators. It **does not replace** `TaskDecorator` configuration for a custom `ThreadPoolTaskExecutor`.
 
-## 10. Kiểm chứng propagation bằng log và trace
+## 10. Verifying Propagation with Logs and Traces
 
-### Bước 1: Xác nhận `@Async` thực sự được áp dụng
+### Step 1: Confirm `@Async` Actually Applies
 
-- Đã bật `@EnableAsync` hoặc cơ chế tương ứng.
-- Caller gọi bean qua Spring proxy.
-- Method dùng executor đúng qualifier.
-- Task thực sự chạy trên thread executor, không chạy trực tiếp do self-invocation.
+- `@EnableAsync` or equivalent mechanism is enabled.
+- Caller invokes the bean through a Spring proxy.
+- Method uses the right executor qualifier.
+- Task actually executes on an executor thread, not synchronously due to self-invocation.
 
-### Bước 2: Xác nhận decorator gắn đúng executor
+### Step 2: Confirm the Decorator Is Attached to the Right Executor
 
-Nếu executor do ứng dụng tạo, kiểm tra `setTaskDecorator(...)` trên chính executor được `@Async` sử dụng. Nếu dùng executor auto-configured, kiểm tra property/bean customization đúng với version Boot.
+If the executor is application-created, check `setTaskDecorator(...)` on the exact executor used by `@Async`. If using the auto-configured executor, verify property/bean customization matching your Boot version.
 
-### Bước 3: Tạo một request có tracing
+### Step 3: Trigger a Traced Request
 
-Bật tracing bridge/exporter, dùng sampling phù hợp cho lab và gửi request đi qua đường gọi async. Ghi nhận `traceId` trên request thread.
+Enable the tracing bridge/exporter, use appropriate lab sampling, and send a request through the async call path. Record the `traceId` on the request thread.
 
-### Bước 4: Ghi `traceId` trong worker
+### Step 4: Log `traceId` in the Worker
 
-Ghi log trong async method và kiểm tra MDC/trace context. Không dùng `Thread.currentThread().getName()` làm bằng chứng duy nhất; thread khác là điều bình thường.
+Log inside the async method and inspect MDC/trace context. Do not use `Thread.currentThread().getName()` as sole proof; a different thread name is expected.
 
-### Bước 5: Tạo observation trong async worker
+### Step 5: Create an Observation in the Async Worker
 
-Nếu muốn nhìn thấy một span riêng cho công việc async, tạo observation hoặc dùng instrumentation phù hợp trong method. Sau đó kiểm tra:
+If you want a dedicated span for the async work, create an observation or use appropriate instrumentation inside the method. Then verify:
 
-1. Worker span có xuất hiện không?
-2. `traceId` có khớp request không?
-3. `parentSpanId` có trỏ tới span cha theo context đã capture không?
-4. Span có status/error phù hợp không?
+1. Does the worker span appear?
+2. Does `traceId` match the request?
+3. Does `parentSpanId` point to the parent span from the captured context?
+4. Does the span have the expected status/error attributes?
 
-### Bước 6: Kiểm tra context được dọn dẹp
+### Step 6: Verify Context Cleanup
 
-Gửi nhiều request liên tiếp qua cùng executor. Xác nhận task của request sau không mang `traceId`, tenant hoặc MDC của request trước. Context phải được restore trong scope và dọn sau khi task hoàn tất.
+Send multiple consecutive requests through the same executor. Confirm later request tasks never carry `traceId`, tenant, or MDC from earlier requests. Context must be restored within the scope and cleaned up when the task finishes.
 
-### Bước 7: Kiểm tra kết quả nghiệp vụ
+### Step 7: Verify Business Outcome
 
-Trace có liên kết đúng vẫn không chứng minh receipt đã gửi thành công. Kiểm tra trạng thái task, log lỗi, kết quả gateway và dữ liệu nghiệp vụ.
+A properly linked trace still does not prove the receipt was sent successfully. Check task status, error logs, gateway responses, and business data.
 
-## 11. Xử lý exception trong async task
+## 11. Handling Exceptions in Async Tasks
 
-### 11.1. Với `CompletableFuture`
+### 11.1. With `CompletableFuture`
 
 ```java
 CompletableFuture<Void> future = receiptWorker.send(orderId);
 
 future.whenComplete((ignored, error) -> {
     if (error != null) {
-        // Ghi nhận thất bại hoặc chuyển sang cơ chế retry.
+        // Record failure or hand off to retry mechanism.
     }
 });
 ```
 
-Exception của task được thể hiện qua future. Nếu caller cần kết quả, phải xử lý completion, timeout và cancellation theo chính sách.
+Task exceptions are surfaced through the future. If the caller depends on the result, handle completion, timeouts, and cancellation according to policy.
 
-### 11.2. Với `void`
+### 11.2. With `void`
 
 ```java
 @Async("contextAwareExecutor")
@@ -561,108 +561,108 @@ public void send(UUID orderId) {
 }
 ```
 
-Caller không nhận được future. Để xử lý exception không được bắt trong method, cấu hình `AsyncUncaughtExceptionHandler` qua `AsyncConfigurer` hoặc cơ chế async tương ứng. Đừng giả định lỗi sẽ tự động quay về HTTP request đã submit task.
+The caller receives no future. To handle uncaught exceptions from the method, configure `AsyncUncaughtExceptionHandler` via `AsyncConfigurer` or the corresponding async mechanism. Do not assume errors automatically propagate back to the HTTP request that submitted the task.
 
-### 11.3. Decorator không thay thế xử lý lỗi
+### 11.3. Decorator Does Not Replace Error Handling
 
-`ContextPropagatingTaskDecorator` chỉ quản lý context quanh việc chạy task. Nó không:
+`ContextPropagatingTaskDecorator` only manages context around task execution. It does not:
 
-- Retry task khi lỗi.
-- Bảo đảm task được giao bền vững sau khi process chết.
-- Ghi nhận publication trong Event Publication Registry.
-- Tự rollback transaction của caller.
-- Chuyển exception `void` về request thread.
+- Retry failed tasks.
+- Guarantee durable delivery if the process crashes.
+- Record publications in the Event Publication Registry.
+- Automatically roll back the caller's transaction.
+- Propagate `void` exceptions back to the request thread.
 
-Nếu công việc phải được giao tin cậy sau commit, cân nhắc Spring Modulith Event Publication Registry, transactional outbox hoặc hàng đợi bền vững phù hợp.
+If work must be reliably delivered after commit, consider Spring Modulith's Event Publication Registry, a transactional outbox, or an appropriate durable queue.
 
-## 12. Các lỗi thường gặp
+## 12. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 | --- | --- | --- |
-| `@Async` vẫn chạy trên request thread | Chưa bật async, self-invocation, gọi object không do Spring quản lý | Kiểm tra `@EnableAsync`, proxy và bean boundary |
-| Worker chạy thread khác nhưng log mất `traceId` | Executor chưa được gắn context decorator/property | Kiểm tra executor thực tế, `TaskDecorator` và Boot version |
-| Chỉ một số `@Async` method có context | Các method dùng executor qualifier khác nhau | Gắn decorator vào mọi executor có yêu cầu propagation |
-| Có bean decorator nhưng không thấy context | Executor tùy biến không sử dụng bean đó | Gọi `setTaskDecorator` trực tiếp hoặc cấu hình builder/executor |
-| `spring.task.execution.propagate-context=true` không có tác dụng | Boot version không hỗ trợ hoặc executor không phải auto-configured | Đối chiếu tài liệu đúng minor version; custom executor dùng decorator |
-| Worker có trace mới thay vì trace request | Không capture/restore tracing context hoặc worker chạy từ nguồn khác | Kiểm tra task submit point, decorator và parent context |
-| Worker có trace ID nhưng không có span riêng | Context được truyền nhưng method chưa được instrument | Tạo observation/span cho công việc cần đo |
-| MDC có dữ liệu request cũ | Context không được restore/clear đúng scope hoặc custom ThreadLocal accessor lỗi | Kiểm tra decorator/accessor và chạy nhiều task trên cùng pool |
-| Async listener không chạy sau rollback | Listener theo `AFTER_COMMIT` không được gọi khi transaction rollback | Kiểm tra transaction outcome và event publication |
-| Worker không thấy dữ liệu vừa lưu | Chạy trước commit hoặc dùng transaction riêng | Chờ after-commit/event listener hoặc thiết kế transaction phù hợp |
-| Exception của `void @Async` không tới caller | Không có Future để chuyển lỗi | Dùng `AsyncUncaughtExceptionHandler`, log/monitor hoặc đổi return type |
-| Trace cùng ID nhưng task xử lý sai dữ liệu tenant | Trace context propagation không tự bảo đảm custom tenant context được truyền đúng | Truyền tenant ID rõ ràng và cấu hình accessor riêng nếu cần |
+| `@Async` still runs on request thread | Async not enabled, self-invocation, calling non-Spring-managed object | Check `@EnableAsync`, proxy, and bean boundaries |
+| Worker runs on another thread but logs lose `traceId` | Executor lacks context decorator/property | Check actual executor, `TaskDecorator`, and Boot version |
+| Only some `@Async` methods have context | Methods use different executor qualifiers | Attach decorator to every executor needing propagation |
+| Decorator bean exists but context is missing | Custom executor does not use that bean | Call `setTaskDecorator` directly or configure builder/executor |
+| `spring.task.execution.propagate-context=true` has no effect | Boot version unsupported or executor is not auto-configured | Consult exact minor version docs; custom executors need decorator |
+| Worker gets a new trace instead of request trace | Tracing context not captured/restored or worker triggered from another source | Check task submit point, decorator, and parent context |
+| Worker has trace ID but no dedicated span | Context propagated but method lacks instrumentation | Add observation/span for the work to measure |
+| MDC contains stale data from previous request | Context not restored/cleared in scope or buggy custom `ThreadLocal` accessor | Check decorator/accessor and run multiple tasks on the same pool |
+| Async listener does not run after rollback | `AFTER_COMMIT` listener is skipped when transaction rolls back | Check transaction outcome and event publication |
+| Worker does not see newly saved data | Runs before commit or uses separate transaction | Wait for after-commit/event listener or adjust transaction design |
+| Exception in `void @Async` never reaches caller | No `Future` to carry error | Use `AsyncUncaughtExceptionHandler`, log/monitor, or change return type |
+| Same trace ID yet task processes wrong tenant data | Trace propagation does not guarantee custom tenant context propagation | Pass tenant ID explicitly and configure a dedicated accessor if needed |
 
-## 13. Những giới hạn và lưu ý vận hành
+## 13. Limitations and Operational Notes
 
-1. **Context propagation có chi phí.** Capture/restore thêm công việc cho mỗi task; chỉ bật trên executor cần quan sát hoặc cần context.
-2. **Không truyền tài nguyên thread-bound tùy tiện.** JDBC connection và transaction synchronization không nên được sao chép sang thread async.
-3. **Không coi context là dữ liệu bền vững.** Process chết hoặc task được đưa qua broker không giữ nguyên ThreadLocal; với messaging phải dùng header/metadata và cơ chế propagation của transport.
-4. **Không phụ thuộc vào thread name.** Pool tái sử dụng thread; tên thread giúp chẩn đoán nhưng không chứng minh quan hệ trace.
-5. **Không log secrets/PII.** Trace, MDC và baggage thường được gửi tới backend tập trung.
-6. **Sampling có thể làm trace vắng mặt.** Trong lab có thể tăng sampling; production cần chọn tỷ lệ theo lưu lượng/chi phí.
-7. **Context không tạo span tự động cho mọi method.** Decorator truyền context; muốn quan sát riêng một hoạt động cần instrumentation phù hợp.
-8. **Không nhầm trace với transaction.** Parent-child span là quan hệ tracing; transaction boundary vẫn do transaction manager và cách thực thi quyết định.
+1. **Context propagation has overhead.** Capture/restore adds per-task work; enable it only on executors that need observability or context.
+2. **Do not propagate thread-bound resources arbitrarily.** JDBC connections and transaction synchronizations must not be copied to async threads.
+3. **Do not treat context as durable data.** Process crashes or broker-routed tasks do not preserve `ThreadLocal`; for messaging, use headers/metadata and transport propagation mechanisms.
+4. **Do not rely on thread names.** Pools reuse threads; thread names aid diagnostics but do not prove trace relationships.
+5. **Do not log secrets/PII.** Traces, MDC, and baggage are typically shipped to centralized backends.
+6. **Sampling can hide traces.** In labs you may increase sampling; in production choose rates based on traffic and cost.
+7. **Context does not automatically create spans for every method.** The decorator propagates context; observing a specific activity requires instrumentation.
+8. **Do not confuse traces with transactions.** Parent–child spans are tracing relationships; transaction boundaries are still governed by the transaction manager and execution model.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-### Câu 1 — Vì sao mất trace ID?
+### Question 1 — Why Was the Trace ID Lost?
 
-Một request có trace ID `T1`, gọi `receiptWorker.send()` với `@Async`. Worker chạy trên thread `receipt-2` nhưng log không có trace ID. Hãy nêu ba điều cần kiểm tra trước.
+A request has trace ID `T1` and calls `receiptWorker.send()` with `@Async`. The worker runs on thread `receipt-2`, yet logs have no trace ID. List three things to check first.
 
-### Câu 2 — Boot auto-configured hay custom executor?
+### Question 2 — Boot Auto-Configured or Custom Executor?
 
-Ứng dụng có `spring.task.execution.propagate-context=true`, nhưng method `@Async("mailExecutor")` vẫn mất context. Nguyên nhân có thể là gì và sửa ở đâu?
+An application sets `spring.task.execution.propagate-context=true`, yet an `@Async("mailExecutor")` method still loses context. What is the likely cause and where should you fix it?
 
-### Câu 3 — Self-invocation
+### Question 3 — Self-Invocation
 
-Method `checkout()` và `sendReceipt()` nằm trong cùng một class. `checkout()` gọi trực tiếp `sendReceipt()` có `@Async`. Vì sao method có thể không chạy async? Hãy đề xuất cách tổ chức bean.
+`checkout()` and `sendReceipt()` live in the same class. `checkout()` directly calls `sendReceipt()`, which is annotated with `@Async`. Why might the method fail to run asynchronously? Propose how to structure the beans.
 
-### Câu 4 — Transaction
+### Question 4 — Transactions
 
-`@Transactional checkout()` lưu đơn rồi gọi async worker đọc đơn ngay lập tức. Worker đôi lúc không thấy bản ghi. Context propagation có sửa được vấn đề này không?
+`@Transactional checkout()` saves an order and immediately calls an async worker to read the order. The worker occasionally fails to find the record. Can context propagation fix this?
 
-### Câu 5 — Span và context
+### Question 5 — Spans and Context
 
-Sau khi thêm `ContextPropagatingTaskDecorator`, worker log đã có đúng trace ID nhưng trace UI không có span riêng cho `sendReceipt()`. Có thể kết luận decorator hỏng không?
+After adding `ContextPropagatingTaskDecorator`, worker logs show the right trace ID, yet the trace UI has no dedicated span for `sendReceipt()`. Can you conclude the decorator is broken?
 
-### Câu 6 — Security context
+### Question 6 — Security Context
 
-Ứng dụng dùng `SecurityContextHolder` trong request thread và muốn async worker đọc cùng principal. Có thể mặc định rằng `ContextPropagatingTaskDecorator` truyền được mọi security context không?
+An application uses `SecurityContextHolder` on the request thread and wants the async worker to read the same principal. Can you assume `ContextPropagatingTaskDecorator` propagates all security context?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. Xác nhận `@EnableAsync`/proxy, executor thực tế và decorator/property đúng phiên bản; sau đó kiểm tra tracing handler/exporter.
-2. `mailExecutor` có thể là executor tự tạo nên Boot property cho auto-configured executor không áp dụng. Gắn `ContextPropagatingTaskDecorator` trực tiếp vào `mailExecutor`.
-3. Proxy mode không intercept self-invocation. Tách worker thành Spring bean riêng và inject vào `OrderService`.
-4. **Không.** Context propagation không chờ transaction commit và không chuyển transaction JDBC sang thread khác. Dùng after-commit/event listener hoặc cơ chế đồng bộ dữ liệu phù hợp.
-5. **Không.** Decorator truyền context; nó không tự tạo span cho mọi method. Thêm observation/instrumentation cho công việc cần đo.
-6. **Không.** Security context có cơ chế riêng. Dùng executor tích hợp Spring Security như `DelegatingSecurityContextAsyncTaskExecutor` khi phù hợp và kiểm tra chính sách bảo mật.
+1. Verify `@EnableAsync`/proxy, the actual executor, and the decorator/property for your Boot version; then check tracing handlers/exporter.
+2. `mailExecutor` may be a custom executor, so Boot's property for the auto-configured executor does not apply. Attach `ContextPropagatingTaskDecorator` directly to `mailExecutor`.
+3. Proxy mode does not intercept self-invocation. Extract the worker into a separate Spring bean and inject it into `OrderService`.
+4. **No.** Context propagation does not wait for transaction commit and does not move a JDBC transaction to another thread. Use an after-commit/event listener or appropriate data synchronization.
+5. **No.** The decorator propagates context; it does not automatically create spans for every method. Add an observation/instrumentation for the work you want to measure.
+6. **No.** Security context has its own mechanism. Use a Spring Security-integrated executor such as `DelegatingSecurityContextAsyncTaskExecutor` when appropriate and verify security policies.
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-- [ ] Đã bật async processing và xác nhận lời gọi đi qua Spring proxy.
-- [ ] Đã xác định executor thực sự được dùng bởi từng `@Async` method.
-- [ ] Đã chọn property hoặc `ContextPropagatingTaskDecorator` theo đúng Spring Boot version.
-- [ ] Với executor tự tạo, decorator được gắn trực tiếp vào executor đó.
-- [ ] Đã kiểm tra log `traceId`/`spanId` ở request và worker.
-- [ ] Đã xác nhận span con bằng `traceId`, `spanId`, `parentSpanId` khi có observation.
-- [ ] Đã kiểm tra context được restore/clear giữa hai task chạy trên cùng pool.
-- [ ] Đã tách transaction context và security context khỏi tracing context.
-- [ ] Đã định nghĩa cách xử lý exception, timeout, retry và task bền vững.
-- [ ] Đã loại secrets/PII khỏi logs, span attributes và baggage.
+- [ ] Async processing is enabled and calls go through a Spring proxy.
+- [ ] The actual executor used by each `@Async` method is identified.
+- [ ] Property or `ContextPropagatingTaskDecorator` is chosen according to your Spring Boot version.
+- [ ] For custom executors, the decorator is attached directly to that executor.
+- [ ] `traceId`/`spanId` logs are verified on both request and worker.
+- [ ] Child spans are verified via `traceId`, `spanId`, and `parentSpanId` when observations exist.
+- [ ] Context is verified to be restored/cleared across two tasks running on the same pool.
+- [ ] Transaction context and security context are separated from tracing context.
+- [ ] Exception handling, timeouts, retries, and durable task policies are defined.
+- [ ] Secrets/PII are excluded from logs, span attributes, and baggage.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-`@Async` chuyển method sang `TaskExecutor`; việc chuyển thread khiến `ThreadLocal` observation/tracing context không tự được khôi phục. `ContextPropagatingTaskDecorator` capture context khi submit và restore trong lúc task chạy. Với executor auto-configured, các phiên bản Spring Boot mới có thể cung cấp `spring.task.execution.propagate-context`; với executor tùy biến, phải cấu hình decorator trên **đúng executor**.
+`@Async` offloads a method to a `TaskExecutor`; switching threads means `ThreadLocal` observation/tracing context is not restored automatically. `ContextPropagatingTaskDecorator` captures context at submission time and restores it during task execution. For the auto-configured executor, newer Spring Boot versions may offer `spring.task.execution.propagate-context`; for custom executors, configure the decorator on **the exact executor**.
 
-Context propagation giúp log và spans của tác vụ async liên hệ với request khởi phát, nhưng không tự tạo span cho mọi method, không chuyển transaction JDBC và không thay thế cơ chế bảo mật. Hãy kiểm tra proxy, executor, parent trace, transaction boundary và kết quả nghiệp vụ như những phần riêng biệt.
+Context propagation correlates async task logs and spans with the originating request, but it does not create spans for every method, does not transfer JDBC transactions, and does not replace security mechanisms. Check proxies, executors, parent traces, transaction boundaries, and business outcomes as distinct concerns.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Boot 3.5 — Observability / Context Propagation](https://docs.spring.io/spring-boot/3.5/reference/actuator/observability.html): `ContextPropagatingTaskDecorator` cho `@Async` và `AsyncTaskExecutor`.
-- [Spring Boot — Observability / Context Propagation](https://docs.spring.io/spring-boot/reference/actuator/observability.html): property `spring.task.execution.propagate-context` cho auto-configured executor ở tài liệu hiện hành và decorator cho executor tùy biến.
-- [Spring Boot 3.5 — Task Execution and Scheduling](https://docs.spring.io/spring-boot/3.5/reference/features/task-execution-and-scheduling.html): auto-configured `AsyncTaskExecutor` và cách Spring Boot sử dụng executor.
-- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `@Async`, executor qualifier, return type và exception handling.
-- [Spring Framework — Observability Support](https://docs.spring.io/spring-framework/reference/integration/observability.html): `ContextPropagatingTaskDecorator` và async event listener.
-- [Micrometer — Context Propagation](https://docs.micrometer.io/context-propagation/reference/): capture/restore context qua thread và accessor.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener`, transaction phase và event publication.
+- [Spring Boot 3.5 — Observability / Context Propagation](https://docs.spring.io/spring-boot/3.5/reference/actuator/observability.html): `ContextPropagatingTaskDecorator` for `@Async` and `AsyncTaskExecutor`.
+- [Spring Boot — Observability / Context Propagation](https://docs.spring.io/spring-boot/reference/actuator/observability.html): `spring.task.execution.propagate-context` property for the auto-configured executor in current docs and decorator for custom executors.
+- [Spring Boot 3.5 — Task Execution and Scheduling](https://docs.spring.io/spring-boot/3.5/reference/features/task-execution-and-scheduling.html): auto-configured `AsyncTaskExecutor` and how Spring Boot uses executors.
+- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `@Async`, executor qualifiers, return types, and exception handling.
+- [Spring Framework — Observability Support](https://docs.spring.io/spring-framework/reference/integration/observability.html): `ContextPropagatingTaskDecorator` and async event listeners.
+- [Micrometer — Context Propagation](https://docs.micrometer.io/context-propagation/reference/): capturing/restoring context across threads and accessors.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener`, transaction phases, and event publication.

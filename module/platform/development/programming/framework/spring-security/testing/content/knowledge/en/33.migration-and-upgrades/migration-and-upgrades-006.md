@@ -1,20 +1,20 @@
-# Kiểm tra thay đổi mặc định về lưu SecurityContext, CSRF hoặc phiên
+# Testing Default Changes in SecurityContext Persistence, CSRF, or Sessions
 
-Khi nâng cấp Spring Security, một bộ kiểm thử chỉ xác minh `GET /api/me` dưới `@WithMockUser("alice")` vẫn có thể xanh dù **luồng đăng nhập của ứng dụng đã không còn lưu được danh tính sang request tiếp theo**. Tương tự, một `POST` bị `403` có thể do CSRF token mới bị xử lý khác, chứ không phải do chính sách phân quyền. Nếu test không tái hiện cookie, session và các bước liên tiếp, thay đổi mặc định này dễ lọt đến môi trường thật.
+When upgrading Spring Security, a test suite that only checks `GET /api/me` under `@WithMockUser("alice")` can still pass even when **the application's login flow no longer persists identity to the next request**. Similarly, a `POST` returning `403` might stem from changed CSRF token handling rather than an authorization rule. If tests do not recreate cookies, sessions, and sequential steps, such default changes easily slip into production.
 
-Trong chương **Di chuyển và nâng cấp** của module **SPRING_SECURITY_TESTING**, bài học tập trung vào **kiểm thử hồi quy khi mặc định lưu `SecurityContext`, CSRF hoặc session thay đổi**. Chúng ta dùng `spring-security-test` với `MockMvc` cho ứng dụng Servlet và `WebTestClient` cho Reactive; so sánh `@WithMockUser`, `user()`, `mockJwt()`, OAuth2/OIDC giả lập với request xác thực thực tế. Mục tiêu là xác minh điều gì được phép, bị từ chối và **được duy trì qua nhiều request**.
+In the **Migration and Upgrades** chapter of the **SPRING_SECURITY_TESTING** module, this lesson focuses on **regression testing when defaults for `SecurityContext` persistence, CSRF, or sessions change**. We use `spring-security-test` with `MockMvc` for Servlet apps and `WebTestClient` for Reactive apps; comparing `@WithMockUser`, `user()`, `mockJwt()`, and simulated OAuth2/OIDC with real authentication requests. The goal is verifying what is allowed, denied, and **preserved across multiple requests**.
 
-Các ví dụ hướng tới Spring Security 6.x/7.x với cấu hình Java hiện đại. **Không xem mọi thay đổi dưới đây là thay đổi mới của đúng một bản 7.x**: cơ chế explicit save và thay đổi CSRF đáng chú ý xuất hiện khi chuyển từ 5.x/5.8 sang 6.x. Một nâng cấp 6.x → 7.x vẫn cần đo đối chiếu mặc định, cấu hình tự viết và behavior thật theo đúng version đang sử dụng.
+The examples target Spring Security 6.x/7.x with modern Java configuration. **Do not assume every change below is brand new in a single 7.x release**: explicit saving and key CSRF changes notably appeared when moving from 5.x/5.8 to 6.x. A 6.x → 7.x upgrade still requires measuring defaults, custom configuration, and actual behavior for your exact version.
 
-## 1. Chuyển tư duy: từ test một request sang test hành vi theo thời gian
+## 1. Shifting mindset: from single-request tests to behavior over time
 
-Có ít nhất ba câu hỏi độc lập:
+There are at least three independent questions:
 
-1. **Xác thực:** Request hiện tại có `Authentication` hợp lệ không?
-2. **Lưu và phục hồi ngữ cảnh:** Request sau, cùng session/cookie nhưng không gửi lại credentials, có lấy được Authentication đúng không?
-3. **CSRF và chính sách phiên:** Request có phương thức thay đổi dữ liệu có phải mang token phù hợp không; sau login/logout token và session được cập nhật ra sao?
+1. **Authentication:** Does the current request carry a valid `Authentication`?
+2. **Saving and restoring context:** Does a subsequent request, with the same session/cookie but without resending credentials, recover the right `Authentication`?
+3. **CSRF and session policy:** Must state-changing HTTP methods carry an appropriate token; how are tokens and sessions updated after login/logout?
 
-Ví dụ test một request:
+Single-request test example:
 
 ~~~java
 @Test
@@ -26,47 +26,47 @@ void oneRequestIsAuthenticated() throws Exception {
 }
 ~~~
 
-Test này chứng minh endpoint chấp nhận **danh tính giả lập hiện có trong test**, không chứng minh login filter, session storage, SecurityContextRepository hoặc cookie thật. Khi nâng cấp, cần bổ sung kịch bản **request A → request B** thay vì lặp lại `@WithMockUser` ở cả hai bước.
+This test proves the endpoint accepts **a simulated identity supplied in the test**; it does not prove login filters, session storage, `SecurityContextRepository`, or real cookies. During upgrades, add **request A → request B** scenarios rather than repeating `@WithMockUser` on both steps.
 
-### Ba loại bằng chứng cần phân biệt
+### Three kinds of evidence to distinguish
 
-| Bằng chứng | Kỹ thuật | Có thể kết luận | Không thể kết luận |
+| Evidence | Technique | What you can conclude | What you cannot conclude |
 | --- | --- | --- | --- |
-| Identity giả lập cho từng request | `@WithMockUser`, `MockMvc.with(user(...))`, `WebTestClient.mutateWith(mockUser(...))` | Rule phân quyền xử lý principal/authorities đúng | Login thật hoặc phiên đã được lưu |
-| HTTP authentication thật | Form login, Basic/Bearer header qua filter/provider | Cơ chế xác thực hiện tại chạy | Tự động persistence nếu chưa gửi request kế tiếp |
-| Chuỗi request dùng cùng session | Đăng nhập rồi GET/POST/logout mà **không tiêm lại Authentication** | Persistence, CSRF, vòng đời session theo cấu hình | Không mặc nhiên kiểm tra external IdP/JWT signature khi phần đó vẫn mock |
+| Per-request simulated identity | `@WithMockUser`, `MockMvc.with(user(...))`, `WebTestClient.mutateWith(mockUser(...))` | Authorization rules handle principal/authorities properly | Real login or persisted session |
+| Real HTTP authentication | Form login, Basic/Bearer headers through filters/providers | Current authentication mechanism executes | Automatic persistence without sending a follow-up request |
+| Multi-request sequence sharing a session | Log in then GET/POST/logout **without re-injecting Authentication** | Persistence, CSRF, and session lifecycle per config | Does not automatically verify external IdP/JWT signatures if those remain mocked |
 
 ~~~mermaid
 flowchart TD
-    A["Request đăng nhập"] --> B["AuthenticationManager / AuthenticationFilter"]
-    B --> C["SecurityContext ở request hiện tại"]
-    C --> D{"Có lưu vào SecurityContextRepository?"}
-    D -->|Có| E["HttpSession hoặc kho được cấu hình"]
-    D -->|Không| F["Context hết phạm vi request"]
-    E --> G["Request tiếp theo: cùng cookie/session"]
+    A["Login request"] --> B["AuthenticationManager / AuthenticationFilter"]
+    B --> C["SecurityContext on current request"]
+    C --> D{"Saved to SecurityContextRepository?"}
+    D -->|Yes| E["HttpSession or configured store"]
+    D -->|No| F["Context scoped only to request"]
+    E --> G["Next request: same cookie/session"]
     F --> G
-    G --> H{"Repository khôi phục Authentication?"}
-    H -->|Có| I["Authorization theo principal đã đăng nhập"]
-    H -->|Không| J["Chưa xác thực: 401 hoặc redirect"]
-    I --> K{"POST/PUT/DELETE có CSRF hợp lệ?"}
-    K -->|Có| L["Xử lý request nếu đủ quyền"]
-    K -->|Không| M["403 do CSRF"]
+    G --> H{"Repository restores Authentication?"}
+    H -->|Yes| I["Authorization using logged-in principal"]
+    H -->|No| J["Unauthenticated: 401 or redirect"]
+    I --> K{"POST/PUT/DELETE has valid CSRF?"}
+    K -->|Yes| L["Process request if authorized"]
+    K -->|No| M["403 due to CSRF"]
 ~~~
 
-## 2. SecurityContextHolderFilter và explicit save: thay đổi trọng tâm từ 5 sang 6
+## 2. SecurityContextHolderFilter and explicit save: the key shift from 5 to 6
 
-Trong mô hình Servlet:
+In the Servlet model:
 
-| Thời kỳ/cấu hình | Thành phần | Cơ chế chính |
+| Era / Configuration | Component | Core mechanism |
 | --- | --- | --- |
-| Spring Security 5, kiểu persistence cũ | `SecurityContextPersistenceFilter` | Đọc context và hỗ trợ lưu context tự động khi kết thúc/commit request |
-| Spring Security 6, cấu hình mặc định mới | `SecurityContextHolderFilter` | Đọc context vào holder; code tự tạo/đổi Authentication phải **lưu tường minh** nếu muốn tồn tại giữa request |
-| Authentication filter chuẩn của Spring Security | Ví dụ form login filter | Cơ chế chuẩn chịu trách nhiệm lưu Authentication theo cấu hình của chính filter |
-| Custom login filter/controller tự viết | Gọi `SecurityContextHolder.setContext(...)` | **Phải xem xét `SecurityContextRepository.saveContext(...)`** |
+| Spring Security 5, legacy persistence | `SecurityContextPersistenceFilter` | Reads context and automatically saves context on request completion/commit |
+| Spring Security 6, new default config | `SecurityContextHolderFilter` | Reads context into holder; custom code creating/changing Authentication must **save explicitly** to persist across requests |
+| Standard Spring Security auth filters | E.g., form login filter | Built-in mechanisms manage persistence per filter configuration |
+| Custom login filter/controller | Calls `SecurityContextHolder.setContext(...)` | **Must consider `SecurityContextRepository.saveContext(...)`** |
 
-Thay đổi này không có nghĩa “Spring Security 6/7 không còn tự lưu login bằng form login”. Các authentication mechanism tích hợp sẵn vẫn có đường quản lý persistence tương ứng. Vấn đề điển hình là ứng dụng **tự đăng nhập hoặc tự đặt Authentication** nhưng dựa vào behavior tự lưu của filter cũ.
+This change does not mean "Spring Security 6/7 stopped saving form logins." Built-in authentication mechanisms still manage their own persistence paths. The typical issue arises when an application **logs users in manually or sets Authentication directly** while relying on the old filter's auto-save behavior.
 
-Với `requireExplicitSave = true`, `SecurityContextHolderFilter` nạp ngữ cảnh khi request bắt đầu và dọn sau đó, nhưng không tự viết ngược về repository. Muốn request sau nhìn thấy identity, phải lưu trước khi response commit:
+With `requireExplicitSave = true`, `SecurityContextHolderFilter` loads context at request start and clears it afterward, without automatically writing back to the repository. For the next request to see the identity, save it before the response commits:
 
 ~~~java
 SecurityContext context = SecurityContextHolder.createEmptyContext();
@@ -75,28 +75,28 @@ SecurityContextHolder.setContext(context);
 securityContextRepository.saveContext(context, request, response);
 ~~~
 
-**Phân biệt hai lệnh:** `SecurityContextHolder.setContext(context)` giúp code xử lý **request hiện tại** nhìn thấy Authentication; `SecurityContextRepository.saveContext(context, request, response)` quyết định việc repository lưu để **request sau** đọc lại. Thiếu lệnh save có thể tạo đúng lỗi: login trả `200/204`, nhưng request tiếp theo bị `401` hoặc chuyển hướng về trang đăng nhập.
+**Distinguish the two calls:** `SecurityContextHolder.setContext(context)` lets code handling the **current request** see the `Authentication`; `SecurityContextRepository.saveContext(context, request, response)` determines whether the repository persists it for the **next request** to read. Omitting the save produces a classic bug: login returns `200/204`, yet the follow-up request gets `401` or redirects back to login.
 
-### Không nhầm holder với repository
+### Do not confuse the holder with the repository
 
-- `SecurityContextHolder` là API lấy SecurityContext trong luồng xử lý hiện tại (Servlet thường dùng ThreadLocal).
-- `SecurityContextRepository` là abstraction lưu/đọc SecurityContext giữa request và dispatch.
-- `HttpSessionSecurityContextRepository` lưu trong `HttpSession`.
-- `RequestAttributeSecurityContextRepository` giúp giữ context giữa các dispatch của **cùng một request**, chẳng hạn error dispatch, **không** tạo phiên đăng nhập lâu dài.
-- `DelegatingSecurityContextRepository` có thể kết hợp request attribute và HTTP session; đây là repository mặc định phổ biến trong Spring Security Servlet hiện đại.
-- `NullSecurityContextRepository` không lưu context giữa request, phù hợp cho những cơ chế được thiết kế stateless.
+- `SecurityContextHolder` is the API for accessing the `SecurityContext` on the current execution flow (Servlet typically uses ThreadLocal).
+- `SecurityContextRepository` is the abstraction that saves/loads `SecurityContext` across requests and dispatches.
+- `HttpSessionSecurityContextRepository` stores it in `HttpSession`.
+- `RequestAttributeSecurityContextRepository` preserves context across dispatches of **the same request**, such as error dispatches, and **does not** create a durable login session.
+- `DelegatingSecurityContextRepository` can combine request attributes and HTTP sessions; this is a common default repository in modern Spring Security Servlet.
+- `NullSecurityContextRepository` does not persist context across requests, fitting stateless designs.
 
-Việc gọi `saveContext` với một repository **không lưu** (ví dụ `NullSecurityContextRepository`) không làm phát sinh một phiên đăng nhập. Test phải kiểm tra **repository và session policy thực tế**, không chỉ thấy phương thức save được gọi.
+Calling `saveContext` on a **non-persisting** repository (such as `NullSecurityContextRepository`) does not create a login session. Tests must verify the **actual repository and session policy**, not merely that a save method was invoked.
 
-## 3. Một ứng dụng Servlet nhỏ để tái hiện lỗi sau nâng cấp
+## 3. A small Servlet app to reproduce the post-upgrade bug
 
-Để có phép thử rõ ràng, dựng API demo với hai endpoint đăng nhập thủ công:
+For a clear experiment, build a demo API with two manual login endpoints:
 
-- `POST /demo/login`: xác thực bằng `AuthenticationManager`, đặt và **lưu** SecurityContext.
-- `POST /demo/login-unsaved`: xác thực rồi chỉ đặt context, **cố ý không lưu**, để tái hiện lỗi migration. Endpoint này **chỉ dành cho fixture/test**, không triển khai production.
-- `GET /api/me`: trả người dùng hiện tại nếu request đã xác thực.
+- `POST /demo/login`: authenticates via `AuthenticationManager`, sets, and **saves** the `SecurityContext`.
+- `POST /demo/login-unsaved`: authenticates then only sets the context, **intentionally omitting save**, to reproduce the migration bug. This endpoint is **strictly a test fixture**, never for production.
+- `GET /api/me`: returns the current user if the request is authenticated.
 
-Các ví dụ giả định Spring Boot Servlet, `spring-boot-starter-web`, `spring-boot-starter-security`, `spring-boot-starter-test` và `spring-security-test`. Tạo `SecurityContextRepository` dùng chung giữa filter và controller:
+The examples assume Spring Boot Servlet, `spring-boot-starter-web`, `spring-boot-starter-security`, `spring-boot-starter-test`, and `spring-security-test`. Define a `SecurityContextRepository` shared between the filter and controller:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -151,9 +151,9 @@ class MigrationSecurityConfig {
 }
 ~~~
 
-`{noop}` chỉ dành cho mật khẩu test. Không dùng mật khẩu plain text trong hệ thống thật. Cấu hình này giữ CSRF **bật theo mặc định**, nên `POST` trong các test cần `csrf()` hợp lệ. Chúng ta chủ động chọn `HttpSessionSecurityContextRepository` để làm rõ kết quả lưu vào session; trong ứng dụng sản xuất có thể dùng repository khác.
+`{noop}` is solely for test passwords. Never use plaintext passwords in real systems. This configuration leaves CSRF **enabled by default**, so `POST` requests in tests need a valid `csrf()`. We intentionally select `HttpSessionSecurityContextRepository` to highlight session persistence; production apps may use another repository.
 
-Để custom controller gọi authentication manager của cấu hình Spring, khai báo bean:
+To let the custom controller invoke Spring's configured authentication manager, expose the bean:
 
 ~~~java
 @Bean
@@ -163,9 +163,9 @@ AuthenticationManager authenticationManager(
 }
 ~~~
 
-Các import thêm gồm `org.springframework.security.authentication.AuthenticationManager` và `org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration`. Ví dụ này giả định ứng dụng không có một AuthenticationManager bean khác gây mâu thuẫn; khi dự án đã tự cấu hình provider/manager, inject đúng manager mà SecurityFilterChain sử dụng.
+Additional imports include `org.springframework.security.authentication.AuthenticationManager` and `org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration`. This example assumes no other conflicting `AuthenticationManager` bean exists; when a project configures custom providers/managers, inject the exact manager used by `SecurityFilterChain`.
 
-Controller tạo Authentication từ **mật khẩu thật của fixture**, không tự gán một token authenticated:
+The controller builds `Authentication` from **real fixture credentials**, rather than constructing an already-authenticated token directly:
 
 ~~~java
 import jakarta.servlet.http.HttpServletRequest;
@@ -239,11 +239,11 @@ class ManualLoginController {
 }
 ~~~
 
-**Giới hạn chủ đích của demo:** custom login thật còn cần xử lý `SessionAuthenticationStrategy` (session fixation/concurrency), logout, failure handler và lifecycle HTTP session, không chỉ gọi `AuthenticationManager` + save. Endpoint `/demo/login-unsaved` thể hiện một bug để test bắt được, **không phải cấu hình production được khuyến nghị**. Với ứng dụng chỉ cần form login chuẩn, ưu tiên cơ chế tích hợp của Spring Security thay vì tự tạo endpoint login.
+**Intentional scope limits of the demo:** a real custom login must also handle `SessionAuthenticationStrategy` (session fixation/concurrency), logout, failure handlers, and HTTP session lifecycle—not just `AuthenticationManager` + save. `/demo/login-unsaved` demonstrates a bug for tests to catch, **not a recommended production setup**. When an app only needs standard form login, prefer Spring Security's built-in mechanism instead of writing custom login endpoints.
 
-## 4. MockMvc: kiểm chứng đăng nhập xong phải còn Authentication ở request kế tiếp
+## 4. MockMvc: verifying Authentication survives into the next request
 
-Test quan trọng nhất cho `requireExplicitSave` có **hai request khác nhau nhưng cùng session**, và **không dùng `@WithMockUser` hoặc `.with(user(...))` ở request thứ hai**. Sử dụng `MockHttpSession` có sẵn giúp không phụ thuộc cơ chế sao chép cookie của browser:
+The most important test for `requireExplicitSave` executes **two distinct requests sharing a session**, and **does not use `@WithMockUser` or `.with(user(...))` on the second request**. Using `MockHttpSession` avoids relying on browser cookie copying:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -279,7 +279,7 @@ class ExplicitSaveRegressionTest {
                 .param("password", "secret"))
             .andExpect(status().isNoContent());
 
-        // Không truyền lại username/password và không dùng @WithMockUser.
+        // Do not resend username/password and do not use @WithMockUser.
         mvc.perform(get("/api/me").session(session))
             .andExpect(status().isOk())
             .andExpect(content().string("alice"));
@@ -303,14 +303,14 @@ class ExplicitSaveRegressionTest {
 }
 ~~~
 
-Với cấu hình mẫu chỉ bật HTTP Basic, một request chưa xác thực nhận `401`; nếu dùng form login cho browser, hành vi thường là redirect `302` tới trang login. Hãy viết expected status theo **entry point** của dự án.
+With the sample config enabling only HTTP Basic, an unauthenticated request receives `401`; with browser form login, the response is typically a `302` redirect to the login page. Write expected statuses according to your project's **entry point**.
 
-Hai kết quả được thiết kế cố ý:
+Two intentionally designed outcomes:
 
-- **Dương tính:** `saveContext(...)` lưu Authentication vào repository, request sau đọc được Alice.
-- **Âm tính:** `setContext(...)` chỉ tác động request hiện tại; repository không được lưu, request sau không có identity dù có cùng `MockHttpSession`.
+- **Positive:** `saveContext(...)` stores `Authentication` in the repository, so the next request sees Alice.
+- **Negative:** `setContext(...)` affects only the current request; the repository has nothing saved, so the next request lacks identity despite sharing `MockHttpSession`.
 
-Nên bổ sung assert ở repository hoặc session khi cần điều tra:
+Assert repository or session contents when investigating:
 
 ~~~java
 Object stored = session.getAttribute(
@@ -318,9 +318,9 @@ Object stored = session.getAttribute(
 assertThat(stored).isInstanceOf(SecurityContext.class);
 ~~~
 
-Đoạn assert này **chỉ đúng với fixture `HttpSessionSecurityContextRepository`** được chọn ở mục 3. Không áp nguyên xi nếu ứng dụng dùng `DelegatingSecurityContextRepository`, Spring Session, repository Redis/custom hoặc thiết kế stateless; khi đó điều cần xác minh chính là request sau còn quyền đúng theo policy.
+This assertion is **specific to the `HttpSessionSecurityContextRepository` fixture** chosen in section 3. Do not copy it blindly if the application uses `DelegatingSecurityContextRepository`, Spring Session, a Redis/custom repository, or a stateless design; in those cases, what matters is whether the next request holds the right permissions per policy.
 
-### Một test giả lập user không bắt được lỗi không lưu
+### A simulated-user test cannot catch missing persistence
 
 ~~~java
 @Test
@@ -331,13 +331,13 @@ void misleadingSingleRequestTest() throws Exception {
 }
 ~~~
 
-Test này **không sai** nếu mục tiêu là kiểm tra authorization với principal đã xác thực. Nhưng nếu dùng nó làm duy nhất test hồi quy cho migration lưu session, nó không thể phát hiện đường login quên gọi `saveContext`. Test với `authentication(...)` hoặc `securityContext(...)` cũng không tự chứng minh persistence trừ khi bạn tự gửi request tiếp theo với repository/session thật.
+This test is **not wrong** when the goal is verifying authorization for an authenticated principal. However, if used as the sole regression test for a session-persistence migration, it cannot detect a login path that forgot to call `saveContext`. Tests using `authentication(...)` or `securityContext(...)` likewise do not prove persistence unless you send a follow-up request against the real repository/session.
 
-## 5. Form login chuẩn: session persistence và session fixation là hai bài toán
+## 5. Standard form login: session persistence and session fixation are separate problems
 
-`UsernamePasswordAuthenticationFilter` và các cơ chế tích hợp của Spring Security có xử lý authentication success và persistence theo framework. Đừng kết luận “nâng cấp lên Spring Security 6 khiến form login mặc định không lưu phiên”. Thay vào đó, cần kiểm thử **đường đăng nhập mà dự án thực sự dùng**.
+`UsernamePasswordAuthenticationFilter` and Spring Security's built-in mechanisms handle authentication success and persistence according to the framework. Do not claim "upgrading to Spring Security 6 stops form login from saving sessions by default." Instead, test **the actual login path your project uses**.
 
-Một browser-oriented `SecurityFilterChain` đơn giản:
+A simple browser-oriented `SecurityFilterChain`:
 
 ~~~java
 @Bean
@@ -351,9 +351,9 @@ SecurityFilterChain browserChain(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Đây là **cấu hình thay thế cho demo Basic ở mục 3**, dùng trong test context riêng, không đăng ký song song hai chain không có `securityMatcher(...)` rồi hy vọng Spring tự chọn đúng. Cần một user store test với Alice/secret tương tự mục 3.
+This is an **alternative configuration to the Basic demo in section 3**, meant for its own test context—do not register two un-scoped chains without `securityMatcher(...)` hoping Spring guesses right. Provide a test user store with Alice/secret as in section 3.
 
-Kiểm thử browser login với session được tạo bởi filter:
+Testing browser login with the filter-created session:
 
 ~~~java
 @Test
@@ -376,45 +376,45 @@ void formLoginPersistsAuthenticationInBrowserSession()
 }
 ~~~
 
-Các import bổ sung gồm `MvcResult`, `MockHttpSession` và AssertJ `assertThat`. Test kiểm tra **persistence sau form login** khi dùng mock request/response cùng session. Đừng tự thêm `.with(user("alice"))` vào `GET /api/me` vì điều đó sẽ bypass việc đọc identity từ session.
+Additional imports include `MvcResult`, `MockHttpSession`, and AssertJ's `assertThat`. The test checks **post-form-login persistence** using mock requests/responses sharing a session. Never attach `.with(user("alice"))` to `GET /api/me`, because that bypasses reading identity from the session.
 
-**Session fixation** là vấn đề độc lập: khi login thành công, Spring Security có cơ chế đổi session ID hoặc chiến lược phù hợp với Servlet container. Nếu dự án dùng session có trước login, cần test rằng **session ID mới sau authentication** không tiếp tục giống session ID cũ theo chiến lược mà ứng dụng đã chọn, đồng thời các dữ liệu cần được chuyển/giữ hợp lệ. Một test không khởi tạo session trước login sẽ không đủ để chứng minh đã ngăn session fixation.
+**Session fixation** is an independent concern: upon successful login, Spring Security rotates the session ID or applies the strategy compatible with the Servlet container. If a project creates a session prior to login, test that the **post-authentication session ID** differs from the pre-login session ID according to the configured strategy, while preserving required attributes. A test that never initializes a session before login cannot prove session fixation protection.
 
-**Logout** cũng phải kiểm thử bằng cùng browser session và request sau logout, không chỉ assert `POST /logout` trả redirect thành công. Khi ứng dụng dùng session, logout thường cần xóa Authentication và vô hiệu session; nếu dùng OAuth2/OIDC/SAML, hành vi logout ở IdP/broker còn có contract riêng.
+**Logout** must also be tested using the same browser session and a post-logout request, not merely by asserting `POST /logout` returns a redirect. In session-based apps, logout typically clears `Authentication` and invalidates the session; with OAuth2/OIDC/SAML, logout behavior at the IdP/broker has its own contract.
 
-## 6. CSRF: thay đổi tải token trì hoãn và bảo vệ BREACH
+## 6. CSRF: deferred token loading and BREACH protection changes
 
-CSRF bảo vệ các request mà browser có thể tự gửi kèm thông tin xác thực như cookie session. Trong Servlet Spring Security hiện đại, `CsrfFilter` bật mặc định và yêu cầu token cho các HTTP method **không an toàn**, thường gồm `POST`, `PUT`, `PATCH` và `DELETE`. Các method `GET`, `HEAD`, `OPTIONS`, `TRACE` thông thường không cần token CSRF, nhưng **không được dùng chúng để thực hiện thao tác thay đổi dữ liệu**.
+CSRF protects requests where browsers automatically attach credentials such as session cookies. In modern Servlet Spring Security, `CsrfFilter` is enabled by default and requires tokens for **unsafe** HTTP methods, typically `POST`, `PUT`, `PATCH`, and `DELETE`. Safe methods `GET`, `HEAD`, `OPTIONS`, and `TRACE` normally do not require a CSRF token, and **must never be used to perform state-changing mutations**.
 
-Khi chuyển Spring Security 5.x/5.8 → 6.x, hai thay đổi đáng chú ý là:
+When migrating Spring Security 5.x/5.8 → 6.x, two notable changes are:
 
-1. **Deferred CSRF token:** token chỉ được tải hoặc tạo khi thực sự cần, nên một GET không dùng token có thể không còn kích hoạt cùng thao tác repository/session như phiên bản cũ.
-2. **BREACH protection:** `XorCsrfTokenRequestAttributeHandler` tạo giá trị token hiển thị đã được che bằng randomness theo request, khác cách đưa token raw vào response trước đây.
+1. **Deferred CSRF token:** tokens are loaded or generated only when actually needed, so a GET that never touches the token may no longer trigger the same repository/session operations as older versions.
+2. **BREACH protection:** `XorCsrfTokenRequestAttributeHandler` masks the exposed token value with per-request randomness, unlike earlier behavior returning the raw token in responses.
 
-| Tình huống | Hành vi cần kiểm tra sau nâng cấp |
+| Scenario | Post-upgrade behavior to test |
 | --- | --- |
-| GET trang thông thường không render form | Có thể không tải/gọi repository token nhờ deferred loading |
-| GET trang có form cần hidden `_csrf` | Token được resolve khi render để trình duyệt gửi lại |
-| POST không có token | Bị chặn `403` khi CSRF áp dụng |
-| POST với token đúng | Qua CSRF, tiếp tục xét authentication và authorization |
-| POST với token sai/hết hiệu lực | Bị chặn `403` |
-| SPA đọc token raw từ cookie | Có thể cần request handler xử lý raw cookie token và BREACH đúng cách |
-| Login/logout thành công | CSRF token trước đó có thể bị xóa/đổi, client phải lấy token mới |
+| Regular GET that does not render a form | May avoid loading/calling token repository due to deferred loading |
+| GET of a page with a hidden `_csrf` form field | Token is resolved during rendering so the browser can submit it |
+| POST without token | Rejected `403` when CSRF applies |
+| POST with valid token | Passes CSRF and proceeds to authentication and authorization |
+| POST with wrong/stale token | Rejected `403` |
+| SPA reading raw token from cookie | May require a request handler supporting raw cookie tokens and BREACH properly |
+| Successful login/logout | Prior CSRF token may be cleared/rotated; client must obtain a fresh token |
 
-Không đồng nhất hai khái niệm:
+Do not conflate two distinct concepts:
 
-- `CsrfTokenRepository` quyết định token **được lưu ở đâu**: session, cookie hoặc kho khác.
-- `CsrfTokenRequestHandler` quyết định token **được đưa vào request attribute và đọc từ client như thế nào** (bao gồm cơ chế XOR/BREACH).
+- `CsrfTokenRepository` decides **where the token is stored**: session, cookie, or another store.
+- `CsrfTokenRequestHandler` decides **how the token is exposed as a request attribute and read from the client** (including XOR/BREACH handling).
 
-Thay `CookieCsrfTokenRepository` không tự khiến một SPA gửi raw token theo cách `XorCsrfTokenRequestAttributeHandler` mong đợi. Đây là nguồn lỗi `403` sau migration dù tên header `X-XSRF-TOKEN` vẫn đúng.
+Switching to `CookieCsrfTokenRepository` alone does not make an SPA's raw token match what `XorCsrfTokenRequestAttributeHandler` expects. This causes `403` errors after migration even when the `X-XSRF-TOKEN` header name is right.
 
-### Không dùng việc tạo session làm bằng chứng CSRF hoạt động
+### Do not use session creation as proof that CSRF is active
 
-Với deferred token, một request GET không chạm vào token có thể không tạo session chỉ để lưu CSRF. Nhưng việc request **không tạo session** không chứng minh CSRF bị tắt. Ngược lại, một request POST có token vẫn có thể tạo session để lưu token tùy repository. Hãy test cả hành vi **cho phép/từ chối**, rồi kiểm tra session creation như một điều kiện khác.
+With deferred tokens, a GET request that does not touch the token may not create a session just to store CSRF. Yet the absence of session creation does **not** prove CSRF is disabled. Conversely, a POST with a token may create a session depending on the repository. Test **allow/deny behavior** first, and treat session creation as a separate assertion.
 
-## 7. MockMvc: test CSRF dương, âm và phân biệt với authorization
+## 7. MockMvc: positive/negative CSRF tests and distinguishing from authorization
 
-Trong ứng dụng demo, thêm endpoint ghi dữ liệu:
+In the demo app, add a write endpoint:
 
 ~~~java
 @RestController
@@ -427,7 +427,7 @@ class NoteController {
 }
 ~~~
 
-Vì `MigrationSecurityConfig` ở mục 3 yêu cầu xác thực cho `/api/**` và vẫn bật CSRF, test cần tách **Authentication** khỏi **CSRF**:
+Because `MigrationSecurityConfig` in section 3 requires authentication for `/api/**` and keeps CSRF enabled, tests must separate **Authentication** from **CSRF**:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request
@@ -465,9 +465,9 @@ void authenticatedPostWithInvalidCsrfIsForbidden()
 }
 ~~~
 
-Ba ca này nên được đặt trong lớp `@SpringBootTest`/`@AutoConfigureMockMvc` có `MockMvc mvc` và controller. Chúng kiểm tra **CSRF filter**, không xác minh mật khẩu của Alice. `user("alice")` cung cấp Authentication giả lập để không bị lỗi authentication che mất nguyên nhân CSRF.
+Place these three cases in a `@SpringBootTest`/`@AutoConfigureMockMvc` class with `MockMvc mvc` and the controller. They test the **CSRF filter**, not Alice's password. `user("alice")` supplies a simulated Authentication so authentication errors do not mask CSRF behavior.
 
-Khi muốn test **phân quyền** của một POST endpoint, luôn cung cấp CSRF hợp lệ trước khi đánh giá expected `403` do thiếu role/ownership:
+When testing **authorization** on a POST endpoint, always supply a valid CSRF token before asserting `403` for missing roles/ownership:
 
 ~~~java
 mvc.perform(post("/api/admin/action")
@@ -476,11 +476,11 @@ mvc.perform(post("/api/admin/action")
     .andExpect(status().isForbidden());
 ~~~
 
-Ví dụ này cần endpoint và rule admin tương ứng trong ứng dụng đang test; nếu URL chưa được định nghĩa, status có thể xuất phát từ route/filter khác. Đối chứng dương với người có role admin cũng cần có để chứng minh rule chính xác. Không viết một test âm tính thiếu CSRF rồi đặt tên “user thiếu quyền”.
+This example requires a corresponding admin endpoint and rule in the application under test; if the URL does not exist, the status may come from another route/filter. Also include a positive control for an admin user to prove the rule works accurately. Never write a negative test missing CSRF and name it "user lacks permission."
 
-## 8. CSRF của SPA: cookie raw và token đã che XOR không giống nhau
+## 8. SPA CSRF: raw cookies and XOR-masked tokens are not the same
 
-Một Single-Page Application thường lấy token từ cookie `XSRF-TOKEN` và gửi lại bằng header `X-XSRF-TOKEN`. Trong cấu hình sử dụng `CookieCsrfTokenRepository`:
+A Single-Page Application typically reads a token from the `XSRF-TOKEN` cookie and sends it back in the `X-XSRF-TOKEN` header. In a configuration using `CookieCsrfTokenRepository`:
 
 ~~~java
 http.csrf(csrf -> csrf
@@ -488,48 +488,48 @@ http.csrf(csrf -> csrf
         CookieCsrfTokenRepository.withHttpOnlyFalse()));
 ~~~
 
-`withHttpOnlyFalse()` cho phép JavaScript đọc cookie; **chỉ dùng khi thực sự cần JS đọc token**, vì thuộc tính `HttpOnly` được bỏ. Với ứng dụng không cần đọc cookie bằng JavaScript, hãy ưu tiên cookie HttpOnly. Ngoài CSRF, hệ thống vẫn phải có biện pháp chống XSS và các biện pháp bảo vệ cookie/session.
+`withHttpOnlyFalse()` lets JavaScript read the cookie; **use it only when JS genuinely needs to read the token**, because the `HttpOnly` flag is removed. When JS does not need to read the cookie, prefer `HttpOnly` cookies. Beyond CSRF, systems still need XSS defenses and cookie/session hardening.
 
-Khi dùng handler mặc định có BREACH protection, request attribute `_csrf` có thể chứa **giá trị được che XOR** (thay đổi theo request), trong khi cookie lưu **token raw**. Nếu client đọc raw từ cookie rồi gửi nguyên raw vào header mà handler đang chờ token đã che, request có thể bị `403`. Vì vậy **chỉ đổi repository sang cookie** không đủ giải quyết mọi trường hợp SPA sau nâng cấp.
+When using the default handler with BREACH protection, the `_csrf` request attribute may hold an **XOR-masked value** (changing per request), while the cookie stores the **raw token**. If the client reads the raw value from the cookie and sends it unmasked in the header while the handler expects a masked token, the request can receive `403`. Therefore, **merely switching the repository to cookies** does not solve every SPA scenario after an upgrade.
 
-Theo tài liệu phiên bản Spring Security có hỗ trợ DSL SPA, có thể sử dụng cấu hình chuyên biệt:
+Depending on the Spring Security version supporting the SPA DSL, you may use the dedicated configuration:
 
 ~~~java
-// Spring Security 7.2+: dùng DSL chuyên biệt khi phiên bản hỗ trợ.
+// Spring Security 7.2+: use the dedicated DSL when supported by your version.
 http.csrf(csrf -> csrf.spa());
 ~~~
 
-Không sao chép `spa()` vào mọi dự án Spring Security 6.x rồi cho rằng API chắc chắn có mặt. Với các bản chưa hỗ trợ DSL này, xem cấu hình `SpaCsrfTokenRequestHandler` hoặc custom handler theo **đúng tài liệu version**; cách triển khai thường gồm xử lý token raw ở header nhưng vẫn bảo vệ token phản ánh trong HTML bằng XOR và trả cookie mới khi cần.
+Do not copy `spa()` into every Spring Security 6.x project assuming the API exists. On versions without this DSL, consult `SpaCsrfTokenRequestHandler` or custom handler setup in the **exact version's documentation**; typical implementations accept raw tokens in headers while still XOR-protecting tokens rendered into HTML and re-issuing cookies when needed.
 
-### Kiểm thử phải bao gồm thời điểm ngay sau login/logout
+### Testing must cover the moment right after login/logout
 
-Spring Security có thể xóa token CSRF cũ sau authentication success và logout success. Do deferred loading, cookie CSRF mới có thể chưa được phát ngay nếu không có thành phần buộc resolve token cho response. Một SPA tiếp tục gửi token cũ sau login có thể nhận `403`.
+Spring Security can clear old CSRF tokens upon authentication success and logout success. With deferred loading, a new CSRF cookie may not be emitted immediately unless something forces token resolution on the response. An SPA that keeps sending the pre-login token after login may receive `403`.
 
-Bộ test SPA nên mô phỏng:
+An SPA test suite should simulate:
 
-1. Client lấy CSRF token/cookie trước login (theo endpoint/bootstrap của ứng dụng).
-2. Gửi login với token hợp lệ và cookie cần thiết.
-3. Xác nhận principal/session sau login và nhận **CSRF token mới** theo cơ chế ứng dụng.
-4. Gửi `POST`/`PUT` với token mới, kỳ vọng được phép khi đủ quyền.
-5. Gửi token cũ hoặc không gửi token, kỳ vọng bị từ chối nếu chính sách yêu cầu.
-6. Logout thành công, xác minh session cũ và token cũ không còn dùng để thao tác với tư cách user đã đăng nhập.
+1. Client fetches initial CSRF token/cookie before login (via the app's bootstrap endpoint).
+2. Submits login with a valid token and required cookies.
+3. Confirms post-login principal/session and obtains the **new CSRF token** per application design.
+4. Sends `POST`/`PUT` with the new token, expecting success when authorized.
+5. Sends the old token or no token, expecting rejection if required by policy.
+6. Logs out successfully and verifies neither the old session nor the old token can act as the logged-in user.
 
-`MockMvc.with(csrf())` rất phù hợp cho test rule nhanh, nhưng **nó không tự chứng minh frontend thực sự đọc cookie và gửi raw header đúng sau login**. Để kiểm tra round-trip cookie/header thật, cần dùng request có cookie jar hoặc HTTP/browser integration test; khi chỉ dùng `csrf()` postprocessor ở từng request, có thể vô tình che lỗi client.
+`MockMvc.with(csrf())` is great for fast rule tests, but **does not prove the frontend actually reads the cookie and sends the right raw header after login**. To verify the real cookie/header round trip, use requests with a cookie jar or HTTP/browser integration tests; passing `csrf()` on every step can inadvertently hide client bugs.
 
 ## 9. SessionCreationPolicy: ALWAYS, IF_REQUIRED, NEVER, STATELESS
 
-Một thay đổi cấu hình session có thể làm thay đổi việc duy trì danh tính, request cache, CSRF token, session fixation và logout. Các giá trị Servlet `SessionCreationPolicy` có hợp đồng khác nhau:
+Changing session configuration can affect identity persistence, request caching, CSRF tokens, session fixation, and logout. Servlet `SessionCreationPolicy` values have distinct contracts:
 
-| Policy | Spring Security tạo session? | Có dùng session đã có cho SecurityContext? | Tình huống thường dùng |
+| Policy | Does Spring Security create a session? | Uses an existing session for SecurityContext? | Typical use case |
 | --- | --- | --- | --- |
-| `ALWAYS` | Chủ động tạo | Có | Ứng dụng cần session ngay từ đầu |
-| `IF_REQUIRED` | Khi cần | Có | Web app/session login thông thường |
-| `NEVER` | Không chủ động tạo để lưu SecurityContext | Có thể dùng session đã tồn tại | Kiểm soát việc tạo mới nhưng vẫn chấp nhận session cũ |
-| `STATELESS` | Không tạo session để lưu SecurityContext | **Không** dùng session lấy SecurityContext | Stateless API xác thực theo mỗi request |
+| `ALWAYS` | Proactively creates one | Yes | Apps requiring a session upfront |
+| `IF_REQUIRED` | When needed | Yes | Standard web app/session login |
+| `NEVER` | Does not proactively create one for SecurityContext | May use an already-existing session | Control creation while still accepting existing sessions |
+| `STATELESS` | Does not create a session for SecurityContext | **Does NOT** read SecurityContext from sessions | Stateless APIs authenticating every request |
 
-**Đừng đồng nhất `NEVER` với `STATELESS`.** Với `NEVER`, một session đã có có thể vẫn được dùng; thêm vào đó, thành phần khác như request cache hoặc application code có thể tạo session. Với `STATELESS`, Spring Security không dùng HTTP session để lấy `SecurityContext`, nhưng **không thể kết luận không thành phần nào của toàn bộ ứng dụng tạo session**.
+**Do not equate `NEVER` with `STATELESS`.** With `NEVER`, an existing session can still be reused; moreover, other components such as request cache or application code can still create a session. With `STATELESS`, Spring Security does not use HTTP sessions to restore `SecurityContext`, yet **you cannot assume no component anywhere in the app creates a session**.
 
-Ví dụ một API stateless:
+Example of a stateless API:
 
 ~~~java
 @Bean
@@ -547,13 +547,13 @@ SecurityFilterChain statelessApi(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Các import cần thêm: `org.springframework.core.annotation.Order` và `org.springframework.security.config.http.SessionCreationPolicy`. Đây là ví dụ một chain **chỉ khớp `/api/stateless/**`**. Khi ứng dụng có nhiều chain, phải có chain khác bảo vệ các URL còn lại và hiểu rằng **chain khớp đầu tiên** được áp dụng. Không tạo nhiều chain `anyRequest()` trùng nhau rồi cho rằng Spring sẽ tự hợp nhất policy.
+Additional imports needed: `org.springframework.core.annotation.Order` and `org.springframework.security.config.http.SessionCreationPolicy`. This example shows a chain **matching only `/api/stateless/**`**. When an application has multiple chains, add another chain protecting remaining URLs and remember that **the first matching chain** wins. Never declare multiple overlapping `anyRequest()` chains assuming Spring merges policies.
 
-Ví dụ trên **không tắt CSRF toàn cục**. Với GET không có tác dụng phụ, CSRF không cần token. Một API chỉ nhận Bearer token trong `Authorization` header và không dựa vào cookie tự động gửi thường có thể thiết kế tắt CSRF theo phạm vi rõ ràng; nhưng nếu browser tự gửi credentials (kể cả HTTP Basic đã cache), phải đánh giá rủi ro CSRF thay vì mặc định “stateless thì không cần CSRF”.
+The example above **does not disable CSRF globally**. Safe GETs need no token. An API that accepts only Bearer tokens in the `Authorization` header without relying on browser-sent cookies can often disable CSRF within a well-defined scope; however, if browsers automatically send credentials (including cached HTTP Basic), evaluate CSRF risk rather than assuming "stateless means CSRF is unnecessary."
 
-### Test stateless không được dựa vào session đã chuẩn bị sẵn
+### Stateless tests must not rely on a pre-populated session
 
-Trong một test context có `statelessApi` và controller `GET /api/stateless/me`:
+In a test context containing `statelessApi` and a `GET /api/stateless/me` controller:
 
 ~~~java
 @Test
@@ -576,7 +576,7 @@ void statelessApiIgnoresPreviouslySavedSessionContext()
 }
 ~~~
 
-Với chain `SessionCreationPolicy.STATELESS` và Basic authentication, **không có Authorization header** đồng nghĩa request không lấy identity từ `HttpSession`, kể cả session chứa `SPRING_SECURITY_CONTEXT`. Thêm đối chứng dương:
+With `SessionCreationPolicy.STATELESS` and Basic authentication, **omitting the Authorization header** means the request never pulls identity from `HttpSession`, even when the session contains `SPRING_SECURITY_CONTEXT`. Add a positive control:
 
 ~~~java
 mvc.perform(get("/api/stateless/me")
@@ -584,69 +584,69 @@ mvc.perform(get("/api/stateless/me")
     .andExpect(status().isOk());
 ~~~
 
-Các ví dụ trên cần controller `/api/stateless/me` trả dữ liệu khi đã xác thực, user store tương ứng, và static import `SecurityMockMvcRequestPostProcessors.httpBasic`. Nếu app có một filter/proxy tự gắn Authentication ngoài chain này, phải xác minh thêm rằng filter đó không vô tình phục hồi session; chính sách stateless chỉ bảo đảm hành vi của Spring Security theo cấu hình của chain.
+These examples require a `/api/stateless/me` controller returning data when authenticated, a matching user store, and the static import `SecurityMockMvcRequestPostProcessors.httpBasic`. If the app has a custom filter/proxy setting Authentication outside this chain, also verify that filter does not accidentally restore a session; the stateless policy only governs Spring Security's configured chain behavior.
 
-### Request cache có thể gây hiểu nhầm về session
+### Request cache can create misleading impressions about sessions
 
-Trước khi login, browser bị yêu cầu truy cập tài nguyên bảo vệ có thể được lưu lại bằng `RequestCache` để redirect về sau khi đăng nhập. `HttpSessionRequestCache` có thể làm xuất hiện session dù người dùng **chưa login**. Vì thế việc thấy cookie `JSESSIONID` không chứng minh “user đã được lưu SecurityContext”; nó có thể chỉ dùng để nhớ URL ban đầu hoặc CSRF token.
+Before login, a browser attempting to reach a protected resource may be recorded by `RequestCache` to redirect back after signing in. `HttpSessionRequestCache` can trigger a session even when the user **has not logged in**. Thus seeing a `JSESSIONID` cookie does not prove "the user's `SecurityContext` was saved"; it may simply store the target URL or CSRF token.
 
-Nếu ứng dụng cần API stateless, kiểm tra cả request cache:
+If an application needs a stateless API, inspect request caching too:
 
 ~~~java
 http.requestCache(cache ->
     cache.requestCache(new NullRequestCache()));
 ~~~
 
-Trong cấu hình stateless hiện đại, Spring Security có các mặc định liên quan request cache và repository. Đừng thêm `NullRequestCache` vào mọi cấu hình chỉ để làm test xanh; cần xác nhận **không có tính năng redirect sau login** nào còn phụ thuộc vào saved request. Một browser app với form login có nhu cầu khác REST API stateless.
+In modern stateless configurations, Spring Security provides defaults for request cache and repositories. Do not add `NullRequestCache` to every config just to pass a test; verify **no post-login redirect feature** relies on saved requests. A browser app with form login has different needs from a stateless REST API.
 
-## 10. Session management sau nâng cấp: authentication mechanism phải chịu trách nhiệm
+## 10. Post-upgrade session management: authentication mechanisms take responsibility
 
-Trong Spring Security 5, `SessionManagementFilter` được dùng mặc định theo cách truyền thống để phát hiện Authentication mới và gọi `SessionAuthenticationStrategy`. Trong Spring Security 6, `SessionManagementFilter` **không được thêm theo mặc định**; authentication mechanism cần chủ động xử lý những phần liên quan session authentication.
+In Spring Security 5, `SessionManagementFilter` was traditionally included by default to detect new Authentications and invoke `SessionAuthenticationStrategy`. In Spring Security 6, `SessionManagementFilter` **is not added by default**; each authentication mechanism must handle session-authentication steps explicitly.
 
-Điều này có thể tác động tới:
+This can affect:
 
-- **Session fixation protection:** đổi session ID sau khi login.
-- **Concurrent sessions:** giới hạn số phiên của một tài khoản.
-- **Session authentication failure:** cần handler phù hợp nếu chiến lược session từ chối tạo phiên.
-- **Invalid/expired session:** cơ chế phát hiện/redirect tùy cấu hình.
-- **Custom authentication filter:** không thể dựa vào một filter quản lý phiên mặc định chạy “ở phía sau” để làm thay.
+- **Session fixation protection:** rotating the session ID after login.
+- **Concurrent sessions:** limiting active sessions per account.
+- **Session authentication failure:** requiring an appropriate handler if the session strategy rejects creating a session.
+- **Invalid/expired sessions:** detection/redirect mechanisms depending on configuration.
+- **Custom authentication filters:** cannot rely on a default session-management filter running "behind them" to handle it.
 
-Một custom login controller giống mục 3 cần cân nhắc thêm `SessionAuthenticationStrategy.onAuthentication(authentication, request, response)` hoặc integration tương đương theo framework, **trước khi save context** và chỉ khi thành công. Không tự gọi một strategy lắp ghép không hiểu session concurrency/fixation; cấu hình phải thống nhất với authentication mechanism thực tế.
+A custom login controller like section 3 should consider invoking `SessionAuthenticationStrategy.onAuthentication(authentication, request, response)` or equivalent framework integration **before saving the context** and only upon success. Do not wire a half-baked strategy that ignores session concurrency/fixation; configuration must stay consistent with the actual authentication mechanism.
 
-Nếu nâng cấp từ DSL cũ kiểu `sessionManagement().sessionAuthenticationStrategy(...)` hoặc custom filter phụ thuộc `SessionManagementFilter`, hãy đọc migration guide cho phiên bản đó; ở các cấu hình 6.x hiện đại, một số DSL liên quan chiến lược session không còn có hiệu lực hoặc bị từ chối. Không nên cố duy trì bộ lọc cũ và mới cùng một chain chỉ để “tương thích”: `SecurityContextHolderFilter` và `SecurityContextPersistenceFilter` có mục đích thay thế, không dùng như hai lớp đọc/ghi song song mặc định.
+If upgrading from legacy DSL calls like `sessionManagement().sessionAuthenticationStrategy(...)` or custom filters depending on `SessionManagementFilter`, consult the migration guide for that release; in modern 6.x setups, some legacy session-strategy DSL options are deprecated or removed. Avoid keeping both old and new filters in the same chain "for compatibility": `SecurityContextHolderFilter` replaces `SecurityContextPersistenceFilter`, rather than running as parallel read/write layers by default.
 
-### Ma trận regression cho session
+### Session regression matrix
 
-| Tình huống | Input | Điều cần kiểm tra |
+| Scenario | Input | What to verify |
 | --- | --- | --- |
-| Login hợp lệ | Username/password đúng | Cookie/session và authentication request sau đúng |
-| Login sai | Password sai | Không có authenticated session mới |
-| Session fixation | Session ID tồn tại trước login | ID/thuộc tính được xử lý đúng chiến lược |
-| User đăng xuất | Session/cookie đã login | Request sau không được dùng quyền cũ |
-| Session timeout | Cookie hết hạn | API trả `401` hoặc browser redirect, không dùng context cũ |
-| Session đồng thời | Login trên hai browser | Giới hạn phiên nếu policy có cấu hình |
-| `NEVER` | Session có sẵn vs chưa có | Phân biệt dùng lại và tạo mới |
-| `STATELESS` | Session mang `SecurityContext` cũ | Không phục hồi Authentication từ session |
-| Error dispatch | Authentication trong request lỗi | Hành vi dispatch và cleanup theo repository |
-| Saved request | Anonymous yêu cầu URL được bảo vệ | Redirect/saved request đúng khi login thành công |
+| Valid login | Correct username/password | Session/cookie and follow-up request authentication work |
+| Invalid login | Wrong password | No authenticated session created |
+| Session fixation | Pre-login session ID exists | ID/attributes handled per chosen strategy |
+| User logs out | Logged-in session/cookie | Follow-up requests no longer hold old permissions |
+| Session timeout | Expired cookie | API returns `401` or browser redirects, never reuses old context |
+| Concurrent sessions | Login from two browsers | Session limit enforced if configured by policy |
+| `NEVER` | Pre-existing vs absent session | Distinguishes reusing vs creating new |
+| `STATELESS` | Session carrying old `SecurityContext` | Does not restore Authentication from session |
+| Error dispatch | Authentication during error request | Dispatch and cleanup follow repository contract |
+| Saved request | Anonymous hits protected URL | Proper redirect/saved request after successful login |
 
-Mỗi test cần **tránh tiêm lại authentication vào request thứ hai**. Nếu làm như vậy, một test logout hoặc session timeout có thể vẫn `200` vì dữ liệu giả lập chứ không phải vì session đã được phục hồi.
+Each test must **avoid re-injecting authentication into the second request**. Otherwise, a logout or session-timeout test might still return `200` from mocked data rather than restored session state.
 
-## 11. Reactive WebFlux: không sao chép trực tiếp mô hình Servlet
+## 11. Reactive WebFlux: do not copy the Servlet model directly
 
-Trong WebFlux, `ReactiveSecurityContextHolder` đặt thông tin bảo mật vào **Reactor Context**, còn `ServerSecurityContextRepository` lưu/đọc identity giữa các request. Những implementation thường gặp:
+In WebFlux, `ReactiveSecurityContextHolder` places security info into the **Reactor Context**, while `ServerSecurityContextRepository` saves/loads identity across requests. Common counterparts:
 
-| Servlet stack | Reactive stack | Ý nghĩa |
+| Servlet stack | Reactive stack | Purpose |
 | --- | --- | --- |
-| `SecurityContextHolder` với ThreadLocal thông thường | `ReactiveSecurityContextHolder` với Reactor Context | Ngữ cảnh trong luồng request |
-| `HttpSessionSecurityContextRepository` | `WebSessionServerSecurityContextRepository` | Lưu authentication vào phiên |
-| `NullSecurityContextRepository` | `NoOpServerSecurityContextRepository` | Không duy trì context qua session |
-| `CsrfFilter`, `CsrfTokenRequestHandler` | `CsrfWebFilter`, `ServerCsrfTokenRequestHandler` | CSRF cho unsafe requests |
-| `MockMvc` | `WebTestClient` | Công cụ test HTTP theo web stack |
+| `SecurityContextHolder` with typical ThreadLocal | `ReactiveSecurityContextHolder` with Reactor Context | Per-request execution context |
+| `HttpSessionSecurityContextRepository` | `WebSessionServerSecurityContextRepository` | Persists authentication in session |
+| `NullSecurityContextRepository` | `NoOpServerSecurityContextRepository` | Does not persist context across sessions |
+| `CsrfFilter`, `CsrfTokenRequestHandler` | `CsrfWebFilter`, `ServerCsrfTokenRequestHandler` | CSRF for unsafe requests |
+| `MockMvc` | `WebTestClient` | Stack-specific HTTP test client |
 
-Đừng bê `SessionCreationPolicy.STATELESS` của Servlet vào WebFlux như một cấu hình tương đương nguyên xi. Reactive dùng các repository và authentication filters riêng; `WebSession` cũng không phải `HttpSession`.
+Do not treat Servlet's `SessionCreationPolicy.STATELESS` as directly equivalent in WebFlux. Reactive uses its own repositories and authentication filters, and `WebSession` is not `HttpSession`.
 
-Với custom authentication Reactive cần lưu:
+For custom Reactive authentication requiring persistence:
 
 ~~~java
 Mono<Void> persistReactiveAuthentication(
@@ -659,11 +659,11 @@ Mono<Void> persistReactiveAuthentication(
 }
 ~~~
 
-Các import gồm `org.springframework.web.server.ServerWebExchange`, `org.springframework.security.core.Authentication`, `org.springframework.security.core.context.SecurityContext`, `org.springframework.security.core.context.SecurityContextImpl`, `org.springframework.security.web.server.context.ServerSecurityContextRepository` và `reactor.core.publisher.Mono`.
+Imports include `org.springframework.web.server.ServerWebExchange`, `org.springframework.security.core.Authentication`, `org.springframework.security.core.context.SecurityContext`, `org.springframework.security.core.context.SecurityContextImpl`, `org.springframework.security.web.server.context.ServerSecurityContextRepository`, and `reactor.core.publisher.Mono`.
 
-**Quan trọng:** `save(...)` trả `Mono<Void>` nên phải **được compose trong reactive chain** và được subscribe bởi framework tại boundary thích hợp. Không gọi `repository.save(...).subscribe()` rồi lập tức trả response như một fire-and-forget operation; response có thể hoàn thành trước khi lưu context.
+**Important:** `save(...)` returns `Mono<Void>`, so it must **be composed into the reactive chain** and subscribed by the framework at the proper boundary. Never call `repository.save(...).subscribe()` and immediately return a response as fire-and-forget; the response can complete before the context is saved.
 
-Ví dụ về mặt nguyên tắc:
+Conceptual control flow:
 
 ~~~java
 return authenticationService.authenticate(credentials)
@@ -672,11 +672,11 @@ return authenticationService.authenticate(credentials)
     .thenReturn(ResponseEntity.noContent().build());
 ~~~
 
-Đây là phác thảo control flow; `authenticationService` và `credentials` thuộc domain của ứng dụng. Khi dùng Reactive form login hoặc bearer authentication có sẵn, ưu tiên filter/framework chuẩn thay vì tự viết lại. Nếu custom authentication phải truyền context cho các operator khác **trong cùng subscription**, có thể cần áp dụng `ReactiveSecurityContextHolder.withAuthentication(...)` đúng vị trí; việc lưu giữa request là trách nhiệm riêng của `ServerSecurityContextRepository`.
+This is a control-flow sketch; `authenticationService` and `credentials` belong to your application domain. When using built-in Reactive form login or bearer authentication, prefer standard framework filters over rewriting them. If custom authentication must propagate context to downstream operators **within the same subscription**, apply `ReactiveSecurityContextHolder.withAuthentication(...)` at the right operator; cross-request persistence remains the separate responsibility of `ServerSecurityContextRepository`.
 
-### WebTestClient: CSRF âm tính và dương tính
+### WebTestClient: negative and positive CSRF
 
-Với ứng dụng WebFlux đã có endpoint `POST /api/reactive/notes` yêu cầu xác thực và CSRF:
+For a WebFlux app with a `POST /api/reactive/notes` endpoint requiring authentication and CSRF:
 
 ~~~java
 @Test
@@ -697,178 +697,178 @@ void reactivePostWithCsrfPassesTheCsrfFilter() {
 }
 ~~~
 
-Ở đây `mockUser` và `csrf` là static imports của `SecurityMockServerConfigurers`; `webTestClient` là client đã tích hợp Spring Security test support. Controller Reactive có thể trả `Mono<String>` với giá trị `created` và được cấu hình cho phép user đã đăng nhập POST. Dùng test này để kiểm tra filter CSRF; nếu code chỉ có WebFlux controller nhưng **không tích hợp `SecurityWebFilterChain`**, không được kết luận CSRF đang được áp dụng.
+Here `mockUser` and `csrf` are static imports from `SecurityMockServerConfigurers`; `webTestClient` has Spring Security test support applied. The Reactive controller may return `Mono<String>` with `"created"` and allow authenticated POSTs. Use this test to verify the CSRF filter; if code only tests a WebFlux controller **without `SecurityWebFilterChain` wired**, never conclude CSRF is enforced.
 
-Reactive `XorServerCsrfTokenRequestAttributeHandler` là một thay đổi mặc định liên quan BREACH từ Spring Security 5.8 sang 6.0. Nếu SPA dùng `CookieServerCsrfTokenRepository` và `X-XSRF-TOKEN`, cần test xử lý token raw/masked đúng **cấu hình Reactive**, không dùng trực tiếp `CsrfTokenRequestHandler` của Servlet.
+Reactive `XorServerCsrfTokenRequestAttributeHandler` is a BREACH-related default change from Spring Security 5.8 to 6.0. If an SPA uses `CookieServerCsrfTokenRepository` and `X-XSRF-TOKEN`, test raw/masked token handling using the **Reactive configuration**, rather than reusing Servlet `CsrfTokenRequestHandler` directly.
 
-### Kiểm thử persistence Reactive khác với mutateWith(mockUser())
+### Testing Reactive persistence differs from mutateWith(mockUser())
 
-`webTestClient.mutateWith(mockUser("alice"))` đặt sẵn Authentication cho request hiện tại; nó **không** chứng minh WebSession giữ identity sau login. Một test persistence phải thực hiện login qua filter/controller thật, thu cookie WebSession, gửi request thứ hai **không thêm mockUser()**, rồi kiểm tra principal/authority.
+`webTestClient.mutateWith(mockUser("alice"))` pre-populates Authentication for the current request; it **does not** prove `WebSession` retains identity after login. A persistence test must log in through the real filter/controller, capture the `WebSession` cookie, send a second request **without `mockUser()`**, and verify principal/authorities.
 
-Tương tự, `mockJwt()`, `mockOAuth2Login()` hoặc `mockOidcLogin()` rất hữu ích cho test authorization, nhưng không kiểm tra JWT decoder/OIDC callback hoặc sự tồn tại của phiên Reactive thật. Khi upgrade authentication provider hoặc session repository, phải có suite tích hợp riêng.
+Likewise, `mockJwt()`, `mockOAuth2Login()`, and `mockOidcLogin()` are great for authorization tests, yet do not test JWT decoders, OIDC callbacks, or real Reactive sessions. When upgrading authentication providers or session repositories, keep a dedicated integration suite.
 
-## 12. JWT/OAuth2/OIDC/SAML: không kết luận session policy chỉ từ tên cơ chế
+## 12. JWT/OAuth2/OIDC/SAML: do not infer session policy from the mechanism's name
 
-Khi thay một ứng dụng browser login bằng OAuth2/OIDC hoặc JWT API, rất dễ suy luận sai:
+When replacing browser login with OAuth2/OIDC or JWT APIs, false assumptions are easy:
 
-- “Có OAuth2” không có nghĩa ứng dụng hoàn toàn stateless. Một **OAuth2 Login/OIDC Login client** chạy trên browser có thể dùng session/cookie để nhớ Authentication sau callback.
-- “Có Bearer JWT” không có nghĩa CSRF luôn cần tắt. Cần xét cách browser cung cấp credentials và các endpoints còn dùng cookie nào.
-- “Dùng `mockJwt()` test thành công” không chứng minh `JwtDecoder`, issuer, audience, chữ ký hoặc expiration được kiểm tra.
-- “Có `@WithMockUser`” không chứng minh form login/OIDC/SAML callback đã tạo session đúng.
-- “Có session cookie” không chứng minh session chứa SecurityContext; cookie có thể gắn với request cache hoặc CSRF repository.
+- "Uses OAuth2" does not mean completely stateless. A browser-based **OAuth2 Login/OIDC Login client** often uses sessions/cookies to remember `Authentication` after callback.
+- "Uses Bearer JWT" does not mean CSRF can always be disabled. Check how browsers supply credentials and which endpoints still rely on cookies.
+- "`mockJwt()` test passes" does not prove `JwtDecoder`, issuer, audience, signatures, or expiration are verified.
+- "`@WithMockUser` is present" does not prove form login/OIDC/SAML callbacks created sessions properly.
+- "A session cookie exists" does not prove the session holds a `SecurityContext`; the cookie could belong to request cache or a CSRF repository.
 
-| Cơ chế | Test authorization nhanh | Test upgrade cần bổ sung |
+| Mechanism | Fast authorization test | Required upgrade tests |
 | --- | --- | --- |
-| Servlet form login | `@WithMockUser`, `user()` | POST login + CSRF, session persistence, fixation, logout và request sau |
-| HTTP Basic | `user()` để kiểm tra role | Basic header thật, sai password, yêu cầu mỗi request |
-| JWT Resource Server | `jwt()`, `mockJwt()` | Bearer header thật, decoder, bad signature, issuer/audience/expiry, stateless context |
-| Opaque token | `opaqueToken()`, `mockOpaqueToken()` | Introspection thật/mock HTTP server ở ranh giới transport, revoked token |
-| OAuth2/OIDC Login | `oauth2Login()`, `oidcLogin()` và bản Reactive tương ứng | Redirect/state/nonce/PKCE theo flow, callback và session của browser |
-| SAML2 Servlet SP | `authentication(customSamlAuthentication)` | ACS callback, signed response, relying party và cookie/session sau login |
+| Servlet form login | `@WithMockUser`, `user()` | POST login + CSRF, session persistence, fixation, logout, follow-up request |
+| HTTP Basic | `user()` for role checks | Real Basic header, wrong password, per-request enforcement |
+| JWT Resource Server | `jwt()`, `mockJwt()` | Real Bearer header, decoder, invalid signature, issuer/audience/expiry, stateless context |
+| Opaque token | `opaqueToken()`, `mockOpaqueToken()` | Real/mock HTTP introspection at transport boundary, revoked tokens |
+| OAuth2/OIDC Login | `oauth2Login()`, `oidcLogin()` and Reactive counterparts | Redirect/state/nonce/PKCE flow, callback, and browser session |
+| SAML2 Servlet SP | `authentication(customSamlAuthentication)` | ACS callback, signed response, relying party, and post-login session/cookie |
 
-Một số nhà cung cấp token/IdP không phát session cho Resource Server, nhưng một app còn có endpoint web, actuator hoặc form login dùng chain khác. **Nhiều `SecurityFilterChain` có thể có chính sách CSRF/session khác nhau**. Test phải khớp URL, HTTP method và chain cụ thể thay vì suy luận từ một annotation/config toàn ứng dụng.
+Some token providers/IdPs issue no session for a Resource Server, yet the same app may host web endpoints, actuator, or form login on another chain. **Multiple `SecurityFilterChain`s can have different CSRF/session policies.** Tests must match the specific URL, HTTP method, and chain rather than generalizing from a single app-wide annotation or config.
 
-## 13. Cách xây regression suite có thể so sánh trước và sau upgrade
+## 13. Building a regression suite comparable before and after upgrade
 
-Trước khi đổi dependency, nên chốt một bộ hành vi quan trọng. Sau khi nâng cấp, chạy lại cùng bộ test trên phiên bản mới và ghi nhận khác biệt có chủ đích.
+Before changing dependencies, lock down key behaviors. After upgrading, rerun the exact same tests against the new version and document intentional deltas.
 
-| Nhóm | Test | Trước/sau phải duy trì |
+| Category | Test | Must hold before/after |
 | --- | --- | --- |
-| Authentication | Login đúng credentials | Đăng nhập thành công theo contract |
-| Authentication | Login sai credentials | Không lưu authenticated session |
-| Persistence | Login → GET cùng session, không truyền auth lần nữa | Người dùng hợp lệ vẫn được nhận ra |
-| Persistence | Chỉ `setContext` mà không save trong config explicit-save | Request sau không được coi là đã đăng nhập |
-| CSRF | POST có auth, thiếu CSRF | `403` khi CSRF được yêu cầu |
-| CSRF | POST có auth và CSRF hợp lệ | Qua filter, tiếp tục authorization |
-| CSRF | POST có auth nhưng CSRF sai | `403` |
-| CSRF SPA | Raw token cookie/header, token sau login/logout | Client nhận và dùng token mới đúng cách |
-| Session | Logout → request dùng cookie cũ | Không được quyền cũ |
-| Session | Session trước login → login | Session fixation strategy chạy đúng |
-| Session | Session timeout/concurrency | Hành vi timeout/giới hạn phiên đúng policy |
-| Stateless | Request mang SecurityContext cũ trong HttpSession | Không phục hồi auth từ session |
-| Stateless | Request có Basic/Bearer credentials hợp lệ | Được xác thực theo request |
-| Authorization | Owner/role đúng | `200`/`204` phù hợp |
-| Authorization | Owner/role sai nhưng CSRF hợp lệ | `403` do authorization |
-| Servlet/Reactive | Cùng policy trên hai web stack | Mỗi stack dùng đúng filter và repository của nó |
-| Protocol integration | JWT/OIDC/SAML response thật | Validation đúng, không bị test mock che mất |
+| Authentication | Login with valid credentials | Succeeds per contract |
+| Authentication | Login with wrong credentials | Does not save an authenticated session |
+| Persistence | Login → GET in same session without resending auth | Valid user stays recognized |
+| Persistence | `setContext` only without save in explicit-save config | Follow-up request is not treated as logged in |
+| CSRF | Authenticated POST missing CSRF | `403` when CSRF is required |
+| CSRF | Authenticated POST with valid CSRF | Passes filter, proceeds to authorization |
+| CSRF | Authenticated POST with invalid CSRF | `403` |
+| CSRF SPA | Raw token cookie/header, token after login/logout | Client receives and uses refreshed token properly |
+| Session | Logout → request using old cookie | No longer holds previous permissions |
+| Session | Pre-login session → login | Session fixation strategy executes properly |
+| Session | Session timeout/concurrency | Timeout/concurrency limits obey policy |
+| Stateless | Request carrying old `SecurityContext` in HttpSession | Does not restore auth from session |
+| Stateless | Request with valid Basic/Bearer credentials | Authenticated per request |
+| Authorization | Matching owner/role | Appropriate `200`/`204` |
+| Authorization | Wrong owner/role with valid CSRF | `403` from authorization |
+| Servlet/Reactive | Same policy on both web stacks | Each stack uses its own filters and repositories |
+| Protocol integration | Real JWT/OIDC/SAML responses | Validation works without being hidden by test mocks |
 
-**Giữ các test ở ba tầng:**
+**Keep tests across three tiers:**
 
-1. **Fast policy tests:** `@WithMockUser`, `MockMvc.with(user(...))`, `WebTestClient.mutateWith(mockUser(...))` và mockJwt/OAuth2/OIDC để kiểm tra 200/403 theo quyền.
-2. **Filter/repository tests:** xác thực qua HTTP, cookie/session, CSRF, `SecurityContextRepository` hoặc `ServerSecurityContextRepository` để kiểm tra 401/302/403 và persistence.
-3. **Protocol/E2E tests:** IdP, decoder, introspection, redirect/callback, transport và session cookie thực để kiểm chứng ranh giới tin cậy ngoài ứng dụng.
+1. **Fast policy tests:** `@WithMockUser`, `MockMvc.with(user(...))`, `WebTestClient.mutateWith(mockUser(...))`, and mockJwt/OAuth2/OIDC to verify 200/403 permission rules.
+2. **Filter/repository tests:** real HTTP auth, cookies/sessions, CSRF, `SecurityContextRepository` or `ServerSecurityContextRepository` to verify 401/302/403 and persistence.
+3. **Protocol/E2E tests:** real IdP, decoders, introspection, redirects/callbacks, transport, and session cookies to verify trust boundaries outside the app.
 
-Nếu mọi test đều ở tầng 1, nâng cấp làm đứt persistence vẫn có thể không bị phát hiện. Nếu mọi test đều dùng browser E2E, suite chậm và khó chẩn đoán. Phân tầng giúp nhanh mà vẫn có bằng chứng đúng.
+If all tests stay in Tier 1, an upgrade that breaks persistence can slip through undetected. If all tests are browser E2E, the suite becomes slow and hard to diagnose. Layering keeps feedback fast while preserving valid evidence.
 
-## 14. Hướng dẫn chẩn đoán các lỗi sau khi nâng cấp
+## 14. Post-upgrade troubleshooting guide
 
-| Triệu chứng | Nghi ngờ đầu tiên | Phép kiểm chứng có giá trị |
+| Symptom | First suspect | Valuable verification |
 | --- | --- | --- |
-| Login `204/302` nhưng request sau `401` | Custom authentication thiếu `saveContext`; repository khác/không lưu | Hai request cùng session, không mock Authentication lần hai |
-| Request hiện tại thấy user, request sau mất user | Chỉ set `SecurityContextHolder`, chưa lưu | Kiểm tra `SecurityContextRepository` thực tế và session |
-| POST trước đây được, nay `403` dù đủ role | Thiếu CSRF hoặc raw/masked token không khớp | POST + `csrf()`, test cookie/header thực |
-| GET không tạo `JSESSIONID` như trước | Deferred CSRF token hoặc cache/session behavior thay đổi | Kiểm tra GET có thật sự yêu cầu token không |
-| POST ngay sau login bị `403` nhưng POST trước login có token | CSRF token bị xóa/đổi sau authentication | Lấy token mới sau login, thử token cũ/mới |
-| Logout trả thành công nhưng cookie cũ vẫn mở API | Session chưa invalidated/clear context không lưu | Gửi request sau logout mà không tiêm auth |
-| `SessionCreationPolicy.NEVER` vẫn thấy session | Request cache, CSRF repo hoặc code khác tạo session | Xác định ai gọi `getSession()` và lý do |
-| Stateless endpoint vẫn được qua bằng session cũ | Sai chain, repository hoặc custom filter | Test session chứa context cũ nhưng thiếu Authorization header |
-| Basic request đúng thì `200`, bỏ header thì `401` | Có thể hoàn toàn bình thường với stateless Basic | Đừng đòi persistence nếu policy re-authenticate mỗi request |
-| Test `@WithMockUser` xanh, login thật fail | Identity mock bypass provider/login/session | POST login thực + request sau |
-| Test Reactive thấy `null` ở `SecurityContextHolder` | Đọc ThreadLocal thay Reactor Context | Dùng `ReactiveSecurityContextHolder` trong publisher |
-| Nâng cấp bật SAML/OIDC login nhưng session mất | Callback, state/relying party, repository hoặc cookie policy | Test callback + cookie jar; không dùng mock identity ở request sau |
-| Test `403` luôn xanh kể cả xóa role | CSRF đã chặn trước authorization | Gắn CSRF hợp lệ và có đối chứng dương |
+| Login returns `204/302` yet next request is `401` | Custom auth missing `saveContext`; wrong/non-persisting repository | Two requests in same session without mocking Authentication twice |
+| Current request sees user, next request loses user | Only called `SecurityContextHolder.setContext`, not saved | Inspect actual `SecurityContextRepository` and session |
+| POST used to succeed, now `403` despite valid role | Missing CSRF or raw/masked token mismatch | POST + `csrf()`, test real cookie/header |
+| GET no longer creates `JSESSIONID` as before | Deferred CSRF token or changed cache/session behavior | Check whether GET actually requires a token |
+| POST right after login gets `403`, though pre-login POST had a token | CSRF token cleared/rotated after authentication | Fetch new token post-login, test old vs new token |
+| Logout reports success yet old cookie still accesses API | Session not invalidated / context clear not saved | Send post-logout request without injecting auth |
+| `SessionCreationPolicy.NEVER` still sees a session | Request cache, CSRF repo, or other code creating session | Identify who calls `getSession()` and why |
+| Stateless endpoint still passes via old session | Wrong chain, repository, or custom filter | Test session with old context and no Authorization header |
+| Basic succeeds with `200`, omitting header returns `401` | Potentially completely normal for stateless Basic | Do not demand persistence if policy re-authenticates every request |
+| `@WithMockUser` passes, real login fails | Mock identity bypasses provider/login/session | Real POST login + follow-up request |
+| Reactive test sees `null` in `SecurityContextHolder` | Reading ThreadLocal instead of Reactor Context | Use `ReactiveSecurityContextHolder` inside publisher |
+| Upgrade enables SAML/OIDC login yet session vanishes | Callback, state/relying party, repository, or cookie policy | Test callback + cookie jar; do not mock identity on next request |
+| `403` test always passes even after removing roles | CSRF blocked before authorization | Attach valid CSRF and include a positive control |
 
-### Quan sát log để biết filter nào đã từ chối
+### Inspecting logs to see which filter denied access
 
-Có thể bật log chẩn đoán riêng cho môi trường test:
+Enable diagnostic logging strictly in test environments:
 
 ~~~properties
 logging.level.org.springframework.security=DEBUG
 ~~~
 
-Ở một số bản/framework cần cấu hình logger cụ thể hơn để quan sát filter chain, authentication entry point và access denied handler. Không bật TRACE toàn bộ security lâu dài trên production hoặc đưa Authorization header, session ID, access token/refresh token thật vào CI log. Trạng thái `401` hoặc `403` chỉ là **kết quả**, không tự chứng minh filter/manager nào gây ra; log, test dương và mock verification có thể giúp phân biệt.
+In some versions/frameworks, configure more specific loggers to observe the filter chain, authentication entry point, and access denied handler. Never leave full security TRACE enabled long-term in production or log Authorization headers, session IDs, or real access/refresh tokens in CI logs. A `401` or `403` status is merely an **outcome**, not proof of which filter/manager caused it; logs, positive controls, and mock verification help distinguish causes.
 
-## 15. Kế hoạch nâng cấp có thể kiểm chứng
+## 15. An auditable upgrade plan
 
-### Giai đoạn A: khóa hành vi hiện tại
+### Phase A: lock down current behavior
 
-Ghi lại **phiên bản Spring Framework, Spring Security, Spring Boot, Java và Servlet/WebFlux stack** của ứng dụng. Kiểm kê các phần có tự viết Authentication hoặc thay đổi context, bao gồm custom filter, endpoint login, gateway pre-auth, remember-me, custom session repository, OAuth2/OIDC callback và logic logout.
+Record the application's **Spring Framework, Spring Security, Spring Boot, Java, and Servlet/WebFlux stack versions**. Inventory every place that creates Authentication or mutates context manually, including custom filters, login endpoints, gateway pre-auth, remember-me, custom session repositories, OAuth2/OIDC callbacks, and logout logic.
 
-Đặt một bộ test baseline bao gồm:
+Establish a baseline suite covering:
 
-- Login thành công và thất bại.
-- Hai request cùng session sau login, không mock lại auth.
-- POST thiếu/sai/đúng CSRF.
-- Logout, session timeout, session fixation nếu app dùng session.
-- Stateless request với/không có credentials, có session cũ.
-- Owner/role/tenant dương và âm.
+- Successful and failed login.
+- Two requests sharing a session after login without re-mocking auth.
+- POST with missing/invalid/valid CSRF.
+- Logout, session timeout, and session fixation if the app uses sessions.
+- Stateless requests with/without credentials and carrying an old session.
+- Positive and negative owner/role/tenant checks.
 
-### Giai đoạn B: thay đổi cấu hình theo đúng nguyên nhân
+### Phase B: change configuration for the exact root cause
 
-Nếu chuyển từ auto-save sang explicit-save, rà mọi chỗ gọi `SecurityContextHolder.setContext(...)` và xem liệu nó có cần persistence hay chỉ phục vụ request hiện tại. Chỉ thêm `saveContext(...)` ở những nơi cần và với repository phù hợp; với cơ chế stateless không nên cố tạo session.
+When moving from auto-save to explicit-save, audit every call to `SecurityContextHolder.setContext(...)` and determine whether it needs cross-request persistence or only current-request scope. Add `saveContext(...)` only where needed and with the right repository; stateless mechanisms must not force session creation.
 
-Nếu CSRF behavior thay đổi, kiểm tra cấu hình `CsrfTokenRepository`, `CsrfTokenRequestHandler` và contract cookie/header của client. Không giải quyết `403` bằng `csrf().disable()` cho toàn ứng dụng khi vẫn dùng cookie session. Nếu cần chính sách CSRF khác giữa browser và stateless API, tách filter chain theo đường dẫn và kiểm tra độc lập.
+If CSRF behavior changed, inspect `CsrfTokenRepository`, `CsrfTokenRequestHandler`, and the client's cookie/header contract. Never fix `403` with app-wide `csrf().disable()` while still using cookie sessions. If browser and stateless API routes need different CSRF policies, split filter chains by path and test independently.
 
-Nếu session management behavior khác, rà `SessionAuthenticationStrategy` trong custom login/filter, thời điểm đổi session ID, request cache, concurrent sessions và logout. Không thêm ngược `SessionManagementFilter` một cách cơ học chỉ để chữa triệu chứng nếu authentication mechanism cần được sửa.
+If session management behavior changed, check `SessionAuthenticationStrategy` in custom logins/filters, session ID rotation timing, request caching, concurrent sessions, and logout. Do not mechanically re-add `SessionManagementFilter` to mask symptoms when the authentication mechanism itself should be updated.
 
-### Giai đoạn C: so sánh sau nâng cấp
+### Phase C: compare post-upgrade outcomes
 
-Chạy cùng regression suite, phân loại khác biệt:
+Run the same regression suite and classify differences:
 
-| Loại khác biệt | Hành động |
+| Difference type | Action |
 | --- | --- |
-| API phản hồi thay đổi nhưng policy không đổi | Điều chỉnh assertion cho contract mới **chỉ sau khi xác minh** thay đổi là chủ đích |
-| Identity không được lưu qua request | Sửa explicit save/repository; không thêm `@WithMockUser` ở request hai |
-| POST bị chặn do CSRF | Cập nhật cách phát/lấy/giải token; giữ kiểm tra CSRF |
-| Phiên mới có ID/cookie khác | Kiểm chứng session fixation/cookie policy và client handling |
-| Request không đúng chain | Rà `securityMatcher`, `@Order`, profile và chain matching |
-| Test mock pass nhưng protocol fail | Thêm hoặc sửa integration test trên provider/decoder thật |
-| Cấu hình chỉ chạy trên bản cũ | Dùng API migration guide của version đang áp dụng, không pin workaround mãi mãi |
+| Response API changed while policy stayed intact | Adjust assertions to the new contract **only after verifying** the change is intentional |
+| Identity fails to persist across requests | Fix explicit save/repository; never add `@WithMockUser` to the second request |
+| POST blocked by CSRF | Update token issuance/retrieval/resolution; keep CSRF checks active |
+| New session has different ID/cookie | Verify session fixation/cookie policy and client handling |
+| Request hits wrong chain | Check `securityMatcher`, `@Order`, profiles, and chain matching |
+| Mock tests pass while protocol fails | Add or fix integration tests against real providers/decoders |
+| Config only compiles on old version | Follow the target version's migration guide rather than pinning permanent workarounds |
 
-**Tuyệt đối không cập nhật hàng loạt expected `403` thành `200` hoặc xóa các negative tests** chỉ để build xanh. Một thay đổi mặc định có thể tạo khác biệt ngoài ý muốn về bảo vệ CSRF/session; CI cần phát hiện đúng thay vì chấp nhận im lặng.
+**Never bulk-update expected `403`s to `200` or delete negative tests** just to turn the build green. A default change can silently weaken CSRF/session protection; CI must flag real regressions rather than accepting them quietly.
 
-## 16. Bài tập thực hành
+## 16. Hands-on exercises
 
-1. **Explicit save:** dùng `ManualLoginController`. Viết hai test với cùng `MockHttpSession`: `/demo/login` làm request sau nhận Alice, `/demo/login-unsaved` khiến request sau bị `401`.
-2. **Không nhầm một request với hai request:** tạo test `@WithMockUser("alice")` cho `GET /api/me`. Giải thích vì sao nó vẫn xanh khi custom login thiếu `saveContext(...)`.
-3. **CSRF ba nhánh:** dùng `POST /api/notes` với `user("alice")` và lần lượt thiếu token, token đúng, token sai. Kỳ vọng `403`/`200`/`403`.
-4. **Bảo vệ quyền sau CSRF:** tạo endpoint POST chỉ cho ADMIN. Gắn `csrf()` cả trong test USER bị `403` và ADMIN thành công. Loại bỏ token để thấy test thiếu quyền có thể xanh sai lý do.
-5. **SPA sau login:** lấy raw CSRF cookie, thực hiện login và kiểm tra token mới. Gửi token cũ và mới, quan sát hành vi theo request handler đã cấu hình; không bypass bằng `csrf()` ở tất cả bước nếu mục tiêu là test frontend-cookie contract.
-6. **NEVER vs STATELESS:** dựng hai chain/test context. Một request có session cũ chứa SecurityContext; xác minh policy thực sự có dùng session đó hay không.
-7. **Request cache:** yêu cầu một URL được bảo vệ khi chưa login. Xem việc có session trước login có đến từ `SavedRequest`/`CsrfTokenRepository` không, thay vì cho rằng auth đã được lưu.
-8. **Form login:** gửi POST `/login` với CSRF và credentials đúng, lấy `MockHttpSession` từ kết quả, rồi GET `/api/me` mà không inject authentication lần nữa.
-9. **Logout:** dùng cùng session login, POST logout với CSRF và truy cập lại tài nguyên. Bảo đảm session cũ không cấp quyền như trước.
-10. **Session fixation:** bắt đầu bằng session chưa đăng nhập, thực hiện login, kiểm tra đổi ID theo chiến lược và tính nhất quán dữ liệu cần giữ.
-11. **Reactive CSRF:** thêm WebFlux POST endpoint; dùng `WebTestClient.mutateWith(mockUser("alice"))` rồi thử có/không `csrf()`. Phân biệt Reactor Context với `SecurityContextHolder`.
-12. **Reactive persistence:** dùng `WebSessionServerSecurityContextRepository` cho custom flow, compose `save(exchange, context)` và kiểm tra request thứ hai bằng cookie nhưng không gắn lại `mockUser()`.
-13. **JWT Resource Server:** dùng `mockJwt()` kiểm tra authorization; sau đó gửi JWT ký thật qua decoder để kiểm tra lỗi signature/issuer/expiration `401` không bị mock che.
-14. **Nhiều filter chains:** tạo browser chain có session/CSRF và API chain stateless; test một URL đi vào đúng chain theo `securityMatcher`/`@Order`.
-15. **So sánh version:** chạy suite trên nhánh trước upgrade và sau upgrade, lập bảng thay đổi của SecurityContext persistence, CSRF token loading/header, session và logout. Chỉ điều chỉnh policy/test dựa trên kết quả quan sát và release notes.
+1. **Explicit save:** use `ManualLoginController`. Write two tests sharing a `MockHttpSession`: `/demo/login` makes the follow-up request recognize Alice, while `/demo/login-unsaved` causes the follow-up request to get `401`.
+2. **Do not confuse one request with two requests:** write a `@WithMockUser("alice")` test for `GET /api/me`. Explain why it still passes when custom login omits `saveContext(...)`.
+3. **Three CSRF branches:** call `POST /api/notes` with `user("alice")` and test missing token, valid token, and invalid token. Expect `403`/`200`/`403`.
+4. **Protecting authorization behind CSRF:** create an ADMIN-only POST endpoint. Attach `csrf()` in both the USER `403` test and ADMIN success test. Remove the token to observe how an insufficient-role test can pass for the wrong reason.
+5. **Post-login SPA flow:** fetch the raw CSRF cookie, log in, and verify the new token. Send both old and new tokens, observing behavior per configured request handler; do not bypass with `csrf()` on every step when testing the frontend-cookie contract.
+6. **NEVER vs STATELESS:** set up two chains/test contexts. Send a request with an old session holding a `SecurityContext`; verify whether policy actually uses that session.
+7. **Request cache:** request a protected URL before logging in. Verify whether a pre-login session comes from `SavedRequest`/`CsrfTokenRepository` rather than assuming auth was persisted.
+8. **Form login:** send POST `/login` with CSRF and valid credentials, extract `MockHttpSession` from the result, then GET `/api/me` without re-injecting authentication.
+9. **Logout:** using the same logged-in session, POST logout with CSRF and access the protected resource again. Verify the old session no longer grants previous permissions.
+10. **Session fixation:** start with an unauthenticated session, log in, and verify ID rotation per strategy alongside preserved session attributes.
+11. **Reactive CSRF:** add a WebFlux POST endpoint; use `WebTestClient.mutateWith(mockUser("alice"))` with and without `csrf()`. Distinguish Reactor Context from `SecurityContextHolder`.
+12. **Reactive persistence:** use `WebSessionServerSecurityContextRepository` in a custom flow, compose `save(exchange, context)`, and test the second request using cookies without re-attaching `mockUser()`.
+13. **JWT Resource Server:** use `mockJwt()` to check authorization; then send real signed JWTs through the decoder to verify signature/issuer/expiration `401` errors are not masked by mocks.
+14. **Multiple filter chains:** create a browser chain with sessions/CSRF and a stateless API chain; test URLs routing into each chain per `securityMatcher`/`@Order`.
+15. **Version comparison:** run the suite on pre-upgrade and post-upgrade branches, build a diff table of `SecurityContext` persistence, CSRF token loading/headers, sessions, and logout. Adjust policies/tests solely from observed evidence and release notes.
 
-## 17. Checklist trước khi đánh dấu nâng cấp an toàn
+## 17. Checklist before marking an upgrade safe
 
-| Hạng mục | Câu hỏi xác minh |
+| Item | Verification question |
 | --- | --- |
-| Custom login | Có gọi `saveContext` khi cần lưu auth không? |
-| Repository | Chain và code login có dùng đúng `SecurityContextRepository` không? |
-| Hai request | Request sau login dùng **cùng cookie/session** nhưng không được cấp user giả lần nữa chưa? |
-| Authentication failure | Password/token sai không tạo session có quyền? |
-| CSRF | Có test thiếu token, token đúng và token sai cho unsafe methods không? |
-| SPA | Raw/masked token, cookie/header và refresh sau login/logout đã được test chưa? |
-| Session policy | `ALWAYS`, `IF_REQUIRED`, `NEVER`, `STATELESS` có được hiểu và áp dụng đúng URL không? |
-| Session fixation | Custom login có gọi session authentication strategy đúng chỗ không? |
-| Logout/expiry | Session cũ có bị mất quyền khi cần không? |
-| Request cache | Cookie/session có bị tạo vì saved request thay vì auth không? |
-| Authorization | Có test `200` dương và `403` âm **với CSRF hợp lệ** không? |
-| Servlet/Reactive | Mỗi stack dùng đúng context repository, CSRF filter và test client không? |
-| IdP/JWT | Các test mock và protocol thật được phân biệt rõ ràng không? |
-| CI | Những test quan trọng chạy ở PR, không chỉ ở suite chạy định kỳ không? |
+| Custom login | Is `saveContext` called whenever auth must persist? |
+| Repository | Do the chain and login code share the right `SecurityContextRepository`? |
+| Two requests | Does the post-login request use **the same cookie/session** without re-mocking a user? |
+| Authentication failure | Do wrong passwords/tokens avoid creating an authenticated session? |
+| CSRF | Are missing, valid, and invalid tokens tested for unsafe methods? |
+| SPA | Are raw/masked tokens, cookies/headers, and post-login/logout refresh tested? |
+| Session policy | Are `ALWAYS`, `IF_REQUIRED`, `NEVER`, and `STATELESS` understood and applied to the right URLs? |
+| Session fixation | Does custom login invoke the session authentication strategy in the right place? |
+| Logout/expiry | Does the old session lose permissions as required? |
+| Request cache | Is a cookie/session created for saved requests rather than auth? |
+| Authorization | Are both positive `200` and negative `403` tests run **with valid CSRF**? |
+| Servlet/Reactive | Does each stack use its proper context repository, CSRF filter, and test client? |
+| IdP/JWT | Are mock tests clearly separated from real protocol tests? |
+| CI | Do critical tests run on PRs rather than only in scheduled suites? |
 
-### Kết quả cần đạt
+### Expected outcomes
 
-Sau bài học, người học phải giải thích được vì sao **đặt `Authentication` vào `SecurityContextHolder` không đồng nghĩa lưu đăng nhập cho request tiếp theo**, khi nào phải gọi `SecurityContextRepository.saveContext(...)` và vì sao cần test nhiều request cùng session. Người học cũng phải nhận diện thay đổi CSRF deferred token/BREACH, phân biệt `NEVER` với `STATELESS`, hiểu vòng đời token/session sau login/logout, và biết dùng đúng `MockMvc` hoặc `WebTestClient`. Quan trọng nhất, một bộ kiểm thử nâng cấp không chỉ kiểm tra `200`/`401`/`403`, mà còn xác định **lớp bảo mật đã tạo ra kết quả đó** và giới hạn của authentication giả lập.
+After this lesson, learners must be able to explain why **placing `Authentication` into `SecurityContextHolder` does not persist login to the next request**, when to call `SecurityContextRepository.saveContext(...)`, and why multi-request tests sharing a session are essential. Learners must also recognize deferred CSRF token/BREACH changes, distinguish `NEVER` from `STATELESS`, understand post-login/logout token/session lifecycles, and apply `MockMvc` or `WebTestClient` properly. Most importantly, an upgrade test suite does not merely assert `200`/`401`/`403`—it identifies **which security layer produced that outcome** and the boundaries of simulated authentication.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Security — Authentication Persistence and Session Management](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html)
 - [Spring Security — Persisting Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/persistence.html)

@@ -1,21 +1,21 @@
-# TaskExecutor, thread pool và giới hạn xử lý đồng thời trong Spring AMQP
+# TaskExecutor, Thread Pools, and Concurrency Limits in Spring AMQP
 
-Khi một queue RabbitMQ bắt đầu tích lũy hàng nghìn message, phản ứng đầu tiên thường là tăng số consumer. Nhưng đặt `concurrency=20` chưa chắc tạo ra 20 tác vụ nghiệp vụ chạy hiệu quả: listener có thể thiếu thread trong `TaskExecutor`, RabbitMQ Java client có thể thiếu thread dispatch, database connection pool có thể chỉ phục vụ được 8 truy vấn cùng lúc, hoặc mỗi consumer đang giữ quá nhiều message chưa ack vì `prefetch` quá lớn.
+When a RabbitMQ queue starts piling up thousands of messages, the first instinct is often to raise the consumer count. However, setting `concurrency=20` does not guarantee 20 business tasks running efficiently: the listener may lack threads in `TaskExecutor`, the RabbitMQ Java client may lack dispatch threads, the database connection pool may serve only 8 queries concurrently, or each consumer may hold too many unacked messages because `prefetch` is too high.
 
-Bài học thuộc chương **Listener container** của module **SPRING_AMQP**. Trong hệ thống tích hợp `RabbitTemplate`, `@RabbitListener`, exchange, queue và binding, listener container chịu trách nhiệm nhận message, điều phối xử lý, acknowledgement, retry và recovery. Bài này tập trung vào **`TaskExecutor`, thread pool và giới hạn xử lý đồng thời** để vận hành các luồng bất đồng bộ đáng tin cậy, thay vì chỉ chạy được trong môi trường ít tải.
+This lesson belongs to the **Listener container** chapter of the **SPRING_AMQP** module. In a system integrating `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings, the listener container handles receiving messages, dispatching work, acknowledgements, retries, and recovery. This article focuses on **`TaskExecutor`, thread pools, and concurrency limits** for running reliable asynchronous flows, rather than merely working under light load.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **consumer**, **channel**, **listener invocation** và **thread**; hiểu chúng liên hệ nhưng không hoàn toàn đồng nhất.
-2. Giải thích `TaskExecutor` của `SimpleMessageListenerContainer` (SMLC) khác với executor của **RabbitMQ Java client** trong `DirectMessageListenerContainer` (DMLC).
-3. Cấu hình `concurrentConsumers`, `maxConcurrentConsumers`, `consumersPerQueue`, `prefetchCount` và thread pool theo mô hình listener cụ thể.
-4. Ước lượng số message đồng thời đang chờ ack, bộ nhớ giữ message và áp lực lên database/API bên dưới.
-5. Hiểu vì sao `ThreadPoolTaskExecutor` có `corePoolSize`, `maxPoolSize` và `queueCapacity` phải được thiết kế cùng nhau.
-6. Kiểm thử khả năng mở rộng, quan sát queue ready/unacked, consumer count, thread pool, latency và tác động tới retry/DLQ.
+1. Distinguish **consumer**, **channel**, **listener invocation**, and **thread**; understand how they relate without being strictly identical.
+2. Explain how `SimpleMessageListenerContainer`'s (SMLC) `TaskExecutor` differs from the **RabbitMQ Java client** executor in `DirectMessageListenerContainer` (DMLC).
+3. Configure `concurrentConsumers`, `maxConcurrentConsumers`, `consumersPerQueue`, `prefetchCount`, and thread pools for each listener model.
+4. Estimate concurrent unacknowledged messages, payload memory held, and pressure on downstream databases/APIs.
+5. Understand why `ThreadPoolTaskExecutor`'s `corePoolSize`, `maxPoolSize`, and `queueCapacity` must be designed together.
+6. Test scalability and monitor queue ready/unacked counts, consumer counts, thread pools, latency, and impacts on retries/DLQ.
 
-## 2. Bức tranh tổng thể: từ message đến business thread
+## 2. Big Picture: From Message to Business Thread
 
 ~~~mermaid
 flowchart LR
@@ -29,41 +29,41 @@ flowchart LR
     ACK -.-> Q
 ~~~
 
-Những khái niệm thường bị lẫn lộn:
+Concepts frequently confused:
 
-| Đơn vị | Định nghĩa | Tác động đến hiệu năng |
+| Unit | Definition | Performance impact |
 |---|---|---|
-| **Connection** | Phiên AMQP/TCP kết nối ứng dụng với broker | Có thể chứa nhiều channel; chia sẻ tài nguyên mạng |
-| **Channel** | Phiên logic trong connection | Consumer và delivery tag gắn với channel |
-| **Consumer** | Subscription broker dùng để giao message từ queue | Tăng consumer có thể tăng khả năng nhận song song |
-| **Listener invocation** | Một lần Spring gọi method `@RabbitListener` | Thường là một xử lý nghiệp vụ trên một thread |
-| **TaskExecutor** | Executor mà container sử dụng cho các tác vụ thuộc trách nhiệm của nó | Vai trò khác nhau giữa SMLC và DMLC |
-| **Client dispatch executor** | Executor của RabbitMQ Java client | Gọi consumer callback, đặc biệt quan trọng với DMLC |
-| **Prefetch** | Số delivery có thể đang chờ xác nhận theo giới hạn QoS phù hợp | Ảnh hưởng số message unacked và phân phối công việc |
+| **Connection** | AMQP/TCP session linking the app to the broker | Can multiplex multiple channels; shares network resources |
+| **Channel** | Logical session inside a connection | Consumers and delivery tags are bound to a channel |
+| **Consumer** | Broker subscription used to deliver messages from a queue | Adding consumers can raise parallel consumption capacity |
+| **Listener invocation** | One Spring call to a `@RabbitListener` method | Typically one business execution on one thread |
+| **TaskExecutor** | Executor used by the container for tasks under its responsibility | Plays different roles in SMLC vs. DMLC |
+| **Client dispatch executor** | Executor of the RabbitMQ Java client | Invokes consumer callbacks, especially critical in DMLC |
+| **Prefetch** | Number of deliveries that can await confirmation per QoS limits | Affects unacked count and work distribution |
 
-**Nhiều consumer không đồng nghĩa nhiều CPU core.** Nếu tất cả consumer đều gọi cùng một database có pool 8 connections, tăng lên 40 listener threads có thể chỉ tăng số thread chờ, timeout và áp lực bộ nhớ.
+**More consumers do not mean more CPU cores.** If every consumer hits the same database with an 8-connection pool, raising listener threads to 40 may only increase waiting threads, timeouts, and memory pressure.
 
-## 3. Hai loại listener container cần phân biệt
+## 3. Two Listener Container Types to Distinguish
 
-Spring AMQP có hai mô hình listener container thường gặp:
+Spring AMQP has two common listener container models:
 
-- **SimpleMessageListenerContainer (SMLC):** dùng cấu trúc hàng đợi nội bộ để chuyển delivery từ client callback tới listener invoker. Các invoker chạy trên `TaskExecutor` của container.
-- **DirectMessageListenerContainer (DMLC):** gọi listener trực tiếp trên thread dispatch của RabbitMQ Java client. `TaskExecutor` của DMLC chủ yếu phục vụ các tác vụ hỗ trợ như theo dõi/giám sát consumer; muốn đủ năng lực xử lý callback cần quan tâm **executor phía RabbitMQ client**.
+- **SimpleMessageListenerContainer (SMLC):** uses an internal queue structure to hand deliveries from client callbacks to listener invokers. Those invokers run on the container's `TaskExecutor`.
+- **DirectMessageListenerContainer (DMLC):** invokes listeners directly on the RabbitMQ Java client's dispatch thread. DMLC's `TaskExecutor` primarily runs supporting tasks such as monitoring consumers; to ensure capacity for callbacks, focus on the **RabbitMQ client-side executor**.
 
-| Tiêu chí | SMLC | DMLC |
+| Criterion | SMLC | DMLC |
 |---|---|---|
-| Thread gọi logic listener | Thread `TaskExecutor` của container | Thread dispatch của RabbitMQ Java client |
-| Cách cấu hình consumer chính | `concurrentConsumers`, `maxConcurrentConsumers` | `consumersPerQueue` |
-| Co giãn concurrency | Có cơ chế tăng/giảm dựa vào hoạt động khi cấu hình min/max | Chủ yếu chỉnh số consumer per queue; cơ chế khác SMLC |
-| Phản ứng với thiếu container `TaskExecutor` | Listener invokers có thể không đủ thread để chạy | Không thể suy tăng pool container sẽ tăng trực tiếp callback throughput |
-| Phản ứng với client dispatch executor thiếu thread | Delivery vào container có thể bị chậm | Business handler trực tiếp chịu ảnh hưởng |
-| Hợp với bài toán nào? | Phổ biến, dễ hiểu khi điều chỉnh listener worker và concurrency | Muốn đơn giản hóa đường callback, cần quản lý client threads cẩn thận |
+| Thread running listener logic | Container's `TaskExecutor` thread | RabbitMQ Java client's dispatch thread |
+| Primary consumer config | `concurrentConsumers`, `maxConcurrentConsumers` | `consumersPerQueue` |
+| Concurrency scaling | Activity-based scale-up/down when min/max configured | Primarily sets consumers per queue; different mechanism from SMLC |
+| Effect of undersized container `TaskExecutor` | Listener invokers may lack threads to run | Increasing container pool cannot be assumed to boost callback throughput directly |
+| Effect of undersized client dispatch executor | Delivery into the container can slow down | Business handlers suffer directly |
+| When suitable? | Common default, easy to reason about listener workers and concurrency | Want a simpler callback path, with careful management of client threads |
 
-Các loại container có các khác biệt khác như cách thay đổi queue trong runtime, hành vi consumer recovery và một số thuộc tính hỗ trợ. Bài này chỉ đi sâu vào **executor/concurrency**; khi chuyển loại container, phải kiểm tra tài liệu đúng phiên bản và tất cả thuộc tính listener liên quan.
+The containers also differ in runtime queue updates, consumer recovery behavior, and supporting properties. This article focuses specifically on **executors/concurrency**; when switching container types, check the documentation for your version and all related listener properties.
 
-## 4. SMLC: TaskExecutor thực sự chạy listener
+## 4. SMLC: TaskExecutor Actually Runs the Listener
 
-Với SMLC, callback của RabbitMQ Java client chuyển delivery qua một hàng đợi nội bộ. Listener invoker của SMLC chạy trên `TaskExecutor` và lấy delivery để gọi method nghiệp vụ.
+With SMLC, the RabbitMQ Java client's callback pushes deliveries through an internal queue. SMLC's listener invoker runs on `TaskExecutor`, pulls deliveries, and invokes the business method.
 
 ~~~mermaid
 flowchart LR
@@ -74,70 +74,70 @@ flowchart LR
     L --> DOWN["DB / downstream"]
 ~~~
 
-Nếu `concurrentConsumers = 4`, container cần khả năng chạy **bốn listener invokers**. Khi `maxConcurrentConsumers = 8`, nó có thể mở rộng đến tối đa **tám consumer workers** theo điều kiện hoạt động và các giới hạn khác. Một thread pool cố định chỉ cho chạy hai invokers không đủ để thực thi kỳ vọng bốn hoặc tám consumer.
+If `concurrentConsumers = 4`, the container needs capacity to run **four listener invokers**. When `maxConcurrentConsumers = 8`, it can scale up to **eight consumer workers** given activity conditions and other bounds. A fixed thread pool allowing only two invokers cannot satisfy expectations of four or eight consumers.
 
-### 4.1. Ý nghĩa các thuộc tính SMLC
+### 4.1. Meaning of SMLC Attributes
 
-| Thuộc tính | Vai trò | Rủi ro nếu hiểu sai |
+| Attribute | Role | Risk if misunderstood |
 |---|---|---|
-| `concurrentConsumers` | Số consumer cơ sở của SMLC | Đặt cao hơn năng lực thread pool/downstream |
-| `maxConcurrentConsumers` | Giới hạn trên của số consumer khi scaling động | Tưởng container luôn chạy tại mức max |
-| `prefetchCount` | Giới hạn delivery chưa ack theo QoS của consumer | Quá cao gây giữ nhiều message unacked |
-| `taskExecutor` | Chạy listener invokers | Pool nhỏ làm worker không khởi động/chạy kịp |
-| `receiveTimeout` | Tham gia chu kỳ đợi message của container | Không phải timeout của toàn business handler |
-| `batchSize` và cài đặt batch liên quan | Ảnh hưởng các chu kỳ nhận/ack/batch tùy container | Không phải số thread xử lý song song |
+| `concurrentConsumers` | Baseline consumer count for SMLC | Setting higher than thread pool/downstream capacity |
+| `maxConcurrentConsumers` | Upper bound for consumers under dynamic scaling | Assuming the container always runs at max |
+| `prefetchCount` | Limit of unacked deliveries per consumer QoS | Too high holds many unacked messages |
+| `taskExecutor` | Runs listener invokers | Small pool prevents workers from starting/running in time |
+| `receiveTimeout` | Participates in container message wait cycles | Not a timeout for the entire business handler |
+| `batchSize` and batch settings | Affects receive/ack/batch cycles depending on container | Not the number of parallel processing threads |
 
-`maxConcurrentConsumers` **không phải mục tiêu** container phải đạt ngay. SMLC xem xét các khoảng thời gian hoạt động/nhàn rỗi trước khi thêm hoặc bớt consumer; tốc độ scaling còn chịu các trigger và khoảng thời gian tối thiểu giữa các lần tăng/giảm.
+`maxConcurrentConsumers` is **not a target** the container jumps to immediately. SMLC evaluates active/idle intervals before adding or removing consumers; scaling speed also depends on triggers and minimum intervals between changes.
 
-Ví dụ, cấu hình min 4/max 8 nhưng workload chỉ thỉnh thoảng có vài message có thể giữ quanh 4 consumer. Nếu cần phản ứng nhanh khi backlog dâng cao, phải đo xem dynamic scaling có kịp với nhịp tải hay không, thay vì chỉ đọc `maxConcurrentConsumers`.
+For example, a min 4/max 8 setup where traffic only sends occasional bursts may hover around 4 consumers. If fast response to backlog growth is required, measure whether dynamic scaling keeps up with your load cadence rather than just reading `maxConcurrentConsumers`.
 
-### 4.2. Vì sao container mặc định vẫn chạy được mà chưa cấu hình pool?
+### 4.2. Why Default Containers Run Without Configuring a Pool
 
-Spring AMQP có executor mặc định phù hợp cho các listener trong một số cấu hình. Nhưng mặc định không phải cam kết về **ngân sách thread**, khả năng queueing hay shutdown cho production. Khi số container/replica tăng, việc dùng `ThreadPoolTaskExecutor` được quản lý và đo đạc giúp biết ứng dụng có bao nhiêu thread xử lý thật sự.
+Spring AMQP provides default executors suitable for listeners in certain configurations. However, defaults make no promises about **thread budgets**, queueing behavior, or production shutdown. As containers/replicas grow, using a managed and instrumented `ThreadPoolTaskExecutor` makes real processing thread counts transparent.
 
-Không tự động chuyển mọi listener sang cùng một pool nếu chúng có mức độ ưu tiên khác nhau; tác vụ email blocking lâu có thể làm thiếu thread cho tác vụ thanh toán nếu dùng chung pool.
+Do not blindly funnel every listener into one shared pool if they have different priorities; slow blocking email tasks can starve payment tasks when sharing a pool.
 
-## 5. DMLC: listener chạy trên thread của RabbitMQ client
+## 5. DMLC: Listeners Run on RabbitMQ Client Threads
 
-Với DMLC, listener được gọi **trực tiếp** trên thread dispatch của RabbitMQ Java client. Vì thế:
+With DMLC, listeners are invoked **directly** on the RabbitMQ Java client's dispatch thread. Thus:
 
 ~~~mermaid
 flowchart LR
     BROKER["RabbitMQ broker"] --> CLIENT["RabbitMQ Java client<br/>dispatch executor"]
     CLIENT --> DMLC["DirectMessageListenerContainer"]
-    DMLC --> METHOD["@RabbitListener<br/>chạy trên client thread"]
-    SUPPORT["DMLC TaskExecutor"] -.->|"Tác vụ hỗ trợ / monitor"| DMLC
+    DMLC --> METHOD["@RabbitListener<br/>runs on client thread"]
+    SUPPORT["DMLC TaskExecutor"] -.->|"Support / monitor tasks"| DMLC
 ~~~
 
-Nếu bạn chỉnh `taskExecutor` của DMLC từ 4 lên 32 nhưng **client executor** vẫn thiếu năng lực dispatch, listener có thể tiếp tục bị nghẽn. Cần điều chỉnh executor dùng bởi RabbitMQ client/connection factory và phân bổ đủ thread cho **tổng số consumers trên các connection chia sẻ executor đó**.
+If you raise DMLC's `taskExecutor` from 4 to 32 while the **client executor** still lacks dispatch capacity, the listener remains bottlenecked. Adjust the executor used by the RabbitMQ client / connection factory and allocate enough threads for **all consumers across connections sharing that executor**.
 
-### 5.1. consumersPerQueue không phải concurrentConsumers
+### 5.1. consumersPerQueue Is Not concurrentConsumers
 
-Ví dụ một DMLC đăng ký hai queue:
+Example of a DMLC subscribing to two queues:
 
 ~~~text
 queues = ["orders.created.q", "orders.cancelled.q"]
 consumersPerQueue = 3
 
-Số consumer subscriptions dự kiến:
-  3 consumer trên orders.created.q
-  3 consumer trên orders.cancelled.q
-  = 6 consumer cho một container instance
+Projected consumer subscriptions:
+  3 consumers on orders.created.q
+  3 consumers on orders.cancelled.q
+  = 6 consumers for one container instance
 ~~~
 
-Trong SMLC, `concurrentConsumers` áp dụng cho số consumer worker của container; một worker có thể subscribe đến các queue được cấu hình. Vì vậy **không lấy công thức của DMLC áp nguyên xi lên SMLC**.
+In SMLC, `concurrentConsumers` sets the container's consumer worker count; one worker can subscribe to all configured queues. Therefore, **do not apply DMLC's formula directly to SMLC**.
 
-### 5.2. Blocking handler trên client thread
+### 5.2. Blocking Handlers on Client Threads
 
-Nếu handler của DMLC gọi API bên ngoài và chờ 10 giây, thread dispatch đang gọi handler bị chiếm trong thời gian đó. Đây không phải lý do để tạo `CompletableFuture.runAsync(...)` bừa bãi rồi trả về ngay: với ack mode AUTO, container có thể xem listener đã xử lý xong trước khi công việc async thực sự hoàn tất.
+If a DMLC handler calls an external API and waits 10 seconds, the dispatch thread invoking the handler is tied up for that duration. That is not a reason to carelessly fire `CompletableFuture.runAsync(...)` and return right away: in AUTO ack mode, the container may treat the listener as finished before the async work completes.
 
-Muốn xử lý bất đồng bộ, phải dùng khả năng asynchronous listener được framework hỗ trợ với **acknowledgement/error handling tương thích đúng phiên bản**, hoặc thiết kế worker/container có kiểm soát. Không tự động offload công việc rồi giả định độ tin cậy vẫn như listener đồng bộ.
+For asynchronous processing, use async listener capabilities supported by the framework with **version-compatible acknowledgement/error handling**, or design a controlled worker/container flow. Never offload work ad-hoc while assuming the same reliability guarantees as a synchronous listener.
 
-## 6. ThreadPoolTaskExecutor: core, max và queueCapacity tương tác thế nào?
+## 6. ThreadPoolTaskExecutor: How Core, Max, and queueCapacity Interact
 
-Trong Spring, `ThreadPoolTaskExecutor` là lựa chọn phổ biến để quản lý pool cho SMLC.
+In Spring, `ThreadPoolTaskExecutor` is the standard choice for managing SMLC pools.
 
-Giả sử cấu hình:
+Suppose you configure:
 
 ~~~java
 ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
@@ -147,31 +147,31 @@ executor.setQueueCapacity(100);
 executor.setThreadNamePrefix("amqp-worker-");
 ~~~
 
-Nhiều developer tưởng cấu hình này cho phép chạy ngay 8 tác vụ khi có 8 listeners. Nhưng cách mở rộng của `ThreadPoolExecutor` phía dưới thường là:
+Many developers assume this allows 8 tasks to run immediately when 8 listeners start. Yet the underlying `ThreadPoolExecutor` typically expands as follows:
 
-1. Tạo thread đến `corePoolSize = 4` khi tác vụ được submit.
-2. Sau khi core threads bận, **đưa tác vụ vào queue** khi queue còn chỗ.
-3. Chỉ khi queue không thể nhận thêm, pool mới có thể tăng tới `maxPoolSize = 8`.
-4. Khi đã đến giới hạn và queue đầy, task có thể bị từ chối theo rejection policy.
+1. Create threads up to `corePoolSize = 4` as tasks are submitted.
+2. Once core threads are busy, **enqueue tasks** while queue space remains.
+3. Only when the queue cannot accept more does the pool grow toward `maxPoolSize = 8`.
+4. Once max is reached and the queue is full, tasks are handled by the rejection policy.
 
-Với `queueCapacity = 100`, một listener invoker mới có thể bị **xếp hàng** thay vì có thêm thread để chạy, khiến dynamic consumers không thật sự hoạt động như kỳ vọng. Vì vậy cần thiết kế queue capacity theo tính chất **long-running listener invokers**, khác với executor nhận các task ngắn.
+With `queueCapacity = 100`, a new listener invoker can sit **queued** instead of getting a thread to run, preventing dynamic consumers from working as expected. Design queue capacity for **long-running listener invokers**, unlike executors meant for short tasks.
 
-| Thiết lập | Ý nghĩa | Gợi ý sử dụng |
+| Setting | Meaning | Usage tip |
 |---|---|---|
-| `corePoolSize` | Số thread cơ sở | Ít nhất đáp ứng số listener invokers cần chạy thường xuyên |
-| `maxPoolSize` | Giới hạn thread tối đa khi pool mở rộng | Cân đối với max consumer và các tác vụ khác cùng pool |
-| `queueCapacity = 0` | Dùng handoff trực tiếp, không tích hàng chờ trong executor | Phù hợp khi muốn pool có thể tăng đến max để chạy invokers |
-| `queueCapacity > 0` | Xếp task đang chờ trước khi tăng vượt core | Hợp task ngắn; phải cân nhắc với listener invokers sống lâu |
-| `threadNamePrefix` | Đặt tên thread | Hữu ích để quan sát thread dump và logs |
-| Rejection policy | Khi không còn thread/queue capacity | Đừng bỏ qua lỗi khởi tạo/restart consumer do bị reject |
+| `corePoolSize` | Baseline thread count | At least enough for listener invokers expected to run steadily |
+| `maxPoolSize` | Max threads when expanding | Balanced with max consumers and any other tasks sharing the pool |
+| `queueCapacity = 0` | Direct handoff without buffering in executor queue | Appropriate when the pool should scale up to max to run invokers |
+| `queueCapacity > 0` | Queues waiting tasks before scaling past core | Good for short tasks; use caution with long-lived listener invokers |
+| `threadNamePrefix` | Names threads | Helpful for inspecting thread dumps and logs |
+| Rejection policy | When threads and queue capacity are exhausted | Do not ignore consumer start/restart failures caused by rejections |
 
-`queueCapacity=0` không có nghĩa unlimited concurrency: khi pool đạt `maxPoolSize`, task mới vẫn có thể bị từ chối. Đừng biến một lỗi thiếu thread thành lỗi âm thầm bằng cách đặt queue không giới hạn.
+`queueCapacity=0` does not mean unlimited concurrency: once the pool hits `maxPoolSize`, new tasks can still be rejected. Never turn a thread shortage into a silent stall by setting an unbounded queue.
 
-**Nhớ:** nếu tất cả SMLC listener invokers giữ thread trong suốt vòng đời consumer, một pool chia sẻ phải có đủ thread cho **tổng nhu cầu invoker của các container cùng dùng nó**, không chỉ riêng một listener.
+**Remember:** since SMLC listener invokers hold threads for the consumer's lifetime, a shared pool must have enough threads for the **combined invoker demand of all containers sharing it**, not just a single listener.
 
-## 7. Ví dụ Spring Boot: TaskExecutor riêng cho SMLC
+## 7. Spring Boot Example: Dedicated TaskExecutor for SMLC
 
-Giả sử ứng dụng Spring Boot sử dụng `spring-boot-starter-amqp`. Ta tạo một listener factory riêng cho xử lý đơn hàng, giữ các cấu hình Boot có thể áp dụng thông qua configurer rồi ghi đè những phần cần thiết. Ví dụ sau minh họa cách triển khai với các phiên bản Spring Boot 3.x có API này; cần đối chiếu import và setter với phiên bản dự án.
+Suppose a Spring Boot app uses `spring-boot-starter-amqp`. We create a dedicated listener factory for order processing, retaining Boot defaults via the configurer before overriding specific fields. The example below illustrates implementation on Spring Boot 3.x versions supporting this API; verify imports and setters against your project version.
 
 ~~~java
 import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
@@ -192,7 +192,7 @@ public class OrderWorkerConfiguration {
         executor.setMaxPoolSize(8);
         executor.setQueueCapacity(0);
         executor.setThreadNamePrefix("orders-listener-");
-        // Spring tự khởi tạo/hủy bean; không cần gọi initialize() lần hai.
+        // Spring initializes/destroys the bean automatically; no need to call initialize() twice.
         return executor;
     }
 
@@ -216,7 +216,7 @@ public class OrderWorkerConfiguration {
 }
 ~~~
 
-Tạo listener:
+Create the listener:
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -230,25 +230,25 @@ public class OrderCreatedWorker {
         queues = "orders.created.q",
         containerFactory = "ordersListenerFactory")
     public void consume(String body) {
-        // Ví dụ xử lý đồng bộ: thread này được giữ đến khi method trả về.
-        // Xác minh idempotency, timeout DB/API và exception handling.
+        // Synchronous processing example: this thread is held until method returns.
+        // Verify idempotency, DB/API timeouts, and exception handling.
         System.out.printf("thread=%s, payload=%s%n",
                 Thread.currentThread().getName(), body);
     }
 }
 ~~~
 
-Các giới hạn của ví dụ:
+Limitations of this example:
 
-- Queue `orders.created.q` và binding phải tồn tại; code listener **không tự khai báo** chúng khi dùng `queues` đơn thuần.
-- `String` được chọn để tập trung vào concurrency. Nếu message là DTO JSON, phải cấu hình `MessageConverter` đồng bộ với producer.
-- `SimpleRabbitListenerContainerFactoryConfigurer` giúp giữ các cấu hình Boot hỗ trợ, nhưng các setter gọi **sau** `configure` sẽ ghi đè những giá trị tương ứng. Kiểm tra retry, converter, observation, ack mode và transaction của ứng dụng.
-- `core=4`, `max=8`, `queueCapacity=0` được chọn tương ứng với min/max consumer trong ví dụ; **không phải con số tối ưu cho mọi ứng dụng**.
-- Log body chỉ dùng để minh họa; trong thực tế tránh ghi payload nhạy cảm vào log.
+- Queue `orders.created.q` and its binding must exist; listener code **does not declare** them when using plain `queues`.
+- `String` is used to keep focus on concurrency. For JSON DTO messages, configure a `MessageConverter` matching the producer.
+- `SimpleRabbitListenerContainerFactoryConfigurer` preserves supported Boot settings, while setters called **after** `configure` override those values. Check retries, converters, observation, ACK mode, and transactions.
+- `core=4`, `max=8`, `queueCapacity=0` match the example's min/max consumers; **they are not universal optimums**.
+- Logging the body is illustrative only; avoid logging sensitive payloads in production.
 
-### Khi muốn cấu hình bằng application.yml
+### When Configuring via application.yml
 
-Nếu dùng listener factory mặc định của Spring Boot thay vì tạo riêng:
+If using Spring Boot's default listener factory instead of a custom one:
 
 ~~~yaml
 spring:
@@ -261,13 +261,13 @@ spring:
         prefetch: 20
 ~~~
 
-Những property trên cấu hình listener **mặc định** do Boot tạo trong các phiên bản hỗ trợ. Chúng không tự gắn một `ThreadPoolTaskExecutor` riêng vào factory tùy chỉnh bạn tạo. Đồng thời, nếu trong code bạn ghi đè concurrency, cấu hình code đó có thể thắng property của Boot.
+These properties configure the **default** Boot-created listener in supported versions. They do not automatically attach a custom `ThreadPoolTaskExecutor` to custom factories you declare. Also, if you override concurrency in code, that code setting can win over Boot properties.
 
-Nên chọn **một nguồn cấu hình rõ ràng** cho từng listener: Boot defaults, factory được đặt tên, hay override tại annotation. Tránh tăng thông số ở YAML nhưng thực tế ứng dụng đang dùng một custom factory khác.
+Choose **one clear source of configuration** per listener: Boot defaults, named factory, or annotation override. Avoid bumping values in YAML when the app actually binds to a separate custom factory.
 
-## 8. Ví dụ DMLC và cách cấp client executor
+## 8. DMLC Example and Provisioning the Client Executor
 
-Với DMLC, bạn có thể tạo một listener factory riêng:
+With DMLC, you can create a dedicated listener factory:
 
 ~~~java
 import org.springframework.amqp.rabbit.config.DirectRabbitListenerContainerFactory;
@@ -302,15 +302,15 @@ Listener:
     queues = "orders.audit.q",
     containerFactory = "auditDirectFactory")
 public void audit(String payload) {
-    // DMLC gọi listener trên RabbitMQ client dispatch thread.
+    // DMLC invokes the listener on a RabbitMQ client dispatch thread.
 }
 ~~~
 
-Nếu nhiều DMLC cùng dùng một `CachingConnectionFactory`, hãy tính tổng consumer và kiểm tra **RabbitMQ Java client executor** của connection factory, thay vì chỉ tăng `TaskExecutor` của từng DMLC.
+If multiple DMLCs share one `CachingConnectionFactory`, sum total consumers and inspect the connection factory's **RabbitMQ Java client executor**, rather than only increasing each DMLC's `TaskExecutor`.
 
-Về mặt API, Spring AMQP cho phép cấu hình executor dùng cho client trên connection factory (ví dụ `CachingConnectionFactory.setExecutor(...)` tùy phiên bản). Nếu tự tạo `CachingConnectionFactory`, cần giữ đủ cấu hình host, TLS, virtual host, credentials, publisher confirms/returns, lifecycle và recovery mà Spring Boot vốn có thể auto-configure. Không thay hẳn connection factory production chỉ để chỉnh executor khi chưa đánh giá các phần đó.
+At the API level, Spring AMQP lets you configure the client executor on the connection factory (e.g., `CachingConnectionFactory.setExecutor(...)` depending on version). If constructing `CachingConnectionFactory` manually, preserve host, TLS, virtual host, credentials, publisher confirms/returns, lifecycle, and recovery settings that Spring Boot normally auto-configures. Never replace the entire production connection factory just to tweak an executor without auditing those parts.
 
-Một cấu hình Boot mặc định cho DMLC có thể có:
+A default Boot config for DMLC might look like:
 
 ~~~yaml
 spring:
@@ -322,11 +322,11 @@ spring:
         prefetch: 10
 ~~~
 
-Tên properties có thể thay đổi qua các nhánh Spring Boot; hãy kiểm tra bảng application properties của đúng version. Không cấu hình cả `simple` và `direct` rồi giả định cả hai cùng áp dụng lên mọi listener.
+Property names may differ across Spring Boot branches; check the application properties reference for your exact version. Never configure both `simple` and `direct` assuming both apply to every listener.
 
-## 9. @RabbitListener(concurrency): override tại endpoint
+## 9. @RabbitListener(concurrency): Endpoint-Level Override
 
-Ngoài factory, một số phiên bản Spring AMQP cho phép cấu hình `concurrency` trực tiếp ở annotation:
+Besides factories, some Spring AMQP versions support setting `concurrency` directly on the annotation:
 
 ~~~java
 @RabbitListener(
@@ -338,162 +338,162 @@ public void process(String body) {
 }
 ~~~
 
-Với SMLC, chuỗi `"4-8"` biểu thị khoảng min–max consumer theo cú pháp container. Với DMLC, giá trị phù hợp thường là một số nguyên chỉ **consumers per queue**; không dùng cú pháp khoảng SMLC một cách máy móc.
+With SMLC, `"4-8"` denotes a min–max consumer range per container syntax. With DMLC, the right value is normally an integer specifying **consumers per queue**; do not mechanically copy SMLC range syntax.
 
-**Chú ý:** Annotation có thể override concurrency của container factory; khi cố kiểm tra thay đổi cấu hình YAML, hãy xem annotation có đang cố định giá trị khác hay không. Đồng thời không tự suy rằng `concurrency="8"` có nghĩa luôn đúng tám handler đang **bận xử lý**, vì consumer có thể đang idle.
+**Note:** Annotations can override container factory concurrency; when verifying YAML changes, check whether an annotation pins a different value. Also, never assume `concurrency="8"` means eight handlers are always **busy processing**, as consumers may be idle.
 
-## 10. Giới hạn xử lý đồng thời: tính cả prefetch
+## 10. Concurrency Limits: Account for Prefetch Too
 
-Số worker quyết định mức độ **đang xử lý**, còn `prefetch` cho phép broker giao message trước khi chúng được ack. Ví dụ một listener có:
+Worker count sets **active processing** concurrency, while `prefetch` lets the broker push messages ahead before they are ACKed. Suppose a listener has:
 
 ~~~text
 Replicas: 3
-Consumers mỗi replica: 4
-Prefetch mỗi consumer: 20
+Consumers per replica: 4
+Prefetch per consumer: 20
 
-Số consumer dự kiến: 3 x 4 = 12
-Số delivery có thể đang unacked:
+Projected consumers: 3 x 4 = 12
+Deliveries potentially unacked:
        3 x 4 x 20 = 240
 ~~~
 
-Con số **240** là một mức ước lượng có điều kiện cho tổng delivery chưa ack, không có nghĩa 240 method nghiệp vụ đang chạy song song. Với listener đồng bộ xử lý từng message, số business invocations đồng thời gần với **12 consumer** hơn, nếu mỗi consumer có thread/callback capacity và không bị downstream hạn chế.
+The number **240** is a conditional estimate of total unacknowledged deliveries, not 240 business methods executing simultaneously. For a synchronous listener handling one message at a time, concurrent business invocations stay closer to **12 consumers**, assuming each consumer has thread/callback capacity and no downstream bottleneck.
 
 ~~~mermaid
 flowchart TD
     Q["Queue backlog"] --> A["Replica A<br/>4 consumers × prefetch 20"]
     Q --> B["Replica B<br/>4 consumers × prefetch 20"]
     Q --> C["Replica C<br/>4 consumers × prefetch 20"]
-    A --> UA["Tới ~80 unacked"]
-    B --> UB["Tới ~80 unacked"]
-    C --> UC["Tới ~80 unacked"]
+    A --> UA["Up to ~80 unacked"]
+    B --> UB["Up to ~80 unacked"]
+    C --> UC["Up to ~80 unacked"]
     UA --> DB["DB pool / downstream"]
     UB --> DB
     UC --> DB
 ~~~
 
-Những con số này thay đổi theo queue type, QoS semantics, manual/auto ack, batch, số queue trên một container, việc consumer restart và giới hạn broker. Khi dùng `AcknowledgeMode.NONE` (broker auto-ack) thì metric unacked không diễn giải như trường hợp manual/auto ack có xác nhận.
+These numbers shift with queue type, QoS semantics, manual/auto ACK, batching, queues per container, consumer restarts, and broker limits. Under `AcknowledgeMode.NONE` (broker auto-ack), the unacked metric behaves differently from confirmed manual/auto ACK modes.
 
-### 10.1. Vì sao prefetch quá cao gây mất cân bằng?
+### 10.1. Why Excessively High Prefetch Causes Imbalance
 
-Nếu consumer A nhận trước một lượng lớn delivery chưa ack, consumer B mới khởi động có thể thấy ít message sẵn sàng để xử lý, dù B nhàn rỗi. Với message tốn nhiều thời gian xử lý, `prefetch` nhỏ hơn có thể cải thiện fairness và giảm memory/locked work. Prefetch lớn đôi khi giúp throughput tốt hơn cho message rất ngắn vì giảm round trip, nhưng phải thử với workload thực tế.
+If consumer A buffers a large pile of unacked deliveries, a newly started consumer B may see few messages available even while B sits idle. For slow messages, a smaller `prefetch` improves fairness and cuts memory/locked work. High prefetch sometimes improves throughput for tiny fast messages by reducing round-trips, but must be verified on real workloads.
 
-Không có một giá trị prefetch tối ưu cho mọi ứng dụng. Hãy bắt đầu với mức dễ quan sát (ví dụ 10–20 cho tác vụ xử lý tương đối lâu), đo throughput, latency, ready/unacked và memory, rồi điều chỉnh.
+There is no single optimal prefetch value for all applications. Start with an observable baseline (e.g., 10–20 for moderately slow tasks), measure throughput, latency, ready/unacked, and memory, then tune.
 
-### 10.2. Công thức ngân sách tài nguyên
+### 10.2. Resource Budget Formulas
 
-Với listener xử lý đồng bộ một message mỗi consumer, có thể ước lượng:
+For synchronous listeners processing one message per consumer:
 
 ~~~text
-Max business concurrency cần dự trù
-  ≈ số replica x số consumer tối đa / replica
+Max business concurrency to budget
+  ≈ replicas x max consumers / replica
 
 Potential unacked delivery budget
-  ≈ tổng consumer x prefetch / consumer
+  ≈ total consumers x prefetch / consumer
 
-Tổng mức tải hữu hiệu
-  <= mức nhỏ nhất giữa consumer execution capacity,
+Effective throughput ceiling
+  <= minimum of consumer execution capacity,
      DB pool/downstream concurrency,
-     CPU/memory và broker/network capacity.
+     CPU/memory, and broker/network capacity.
 ~~~
 
-Nếu DB connection pool chỉ có 10 kết nối nhưng 24 consumers đều có thể truy vấn DB, hệ thống có thể phải chờ kết nối. Khi đó tăng `maxConcurrentConsumers` làm tăng contention mà không tăng throughput.
+If the DB connection pool has only 10 connections while 24 consumers can query the DB, threads will queue for connections. Raising `maxConcurrentConsumers` then adds contention without raising throughput.
 
-**Đừng dùng prefetch để thay concurrency.** Prefetch 100 không làm một listener đồng bộ xử lý 100 message cùng lúc; nó chủ yếu cho phép broker giao trước nhiều message chưa ack.
+**Never substitute prefetch for concurrency.** Prefetch 100 does not make a synchronous listener process 100 messages at once; it primarily lets the broker push more unacked messages ahead.
 
-## 11. Scaling động của SMLC: min, max và độ trễ phản ứng
+## 11. SMLC Dynamic Scaling: Min, Max, and Reaction Lag
 
-SMLC không nhất thiết scale ngay khi queue vừa có một burst. Với khoảng min/max, nó dùng các quan sát theo chu kỳ nhận để đánh giá consumer **active** hay **idle**, cùng các khoảng thời gian tối thiểu giữa các lần khởi tạo/dừng consumer.
+SMLC does not necessarily scale the instant a queue gets a burst. With a min/max range, it evaluates receive cycles to classify consumers as **active** or **idle**, gated by minimum intervals between consumer starts and stops.
 
-| Nhóm thuộc tính | Tác dụng | Cảnh báo |
+| Property group | Effect | Caveat |
 |---|---|---|
-| `concurrentConsumers` | Mức cơ sở | Phải có đủ thread |
-| `maxConcurrentConsumers` | Mức trần | Không bảo đảm đạt ngay |
-| `consecutiveActiveTrigger` | Số chu kỳ hoạt động liên tiếp cần để cân nhắc tăng | Burst ngắn có thể không kích hoạt |
-| `startConsumerMinInterval` | Khoảng tối thiểu giữa các lần thêm consumer | Không phù hợp nếu kỳ vọng tăng đột biến tức thời |
-| `consecutiveIdleTrigger` | Số chu kỳ idle liên tiếp để cân nhắc giảm | Không giảm ngay khi traffic vừa hết |
-| `stopConsumerMinInterval` | Khoảng tối thiểu giữa các lần giảm consumer | Có thể giữ thread trong một thời gian |
+| `concurrentConsumers` | Baseline floor | Must have enough threads |
+| `maxConcurrentConsumers` | Upper ceiling | Not guaranteed immediately |
+| `consecutiveActiveTrigger` | Consecutive active cycles required before considering scale-up | Short bursts may not trigger |
+| `startConsumerMinInterval` | Minimum interval between adding consumers | Unsuited if expecting instant spike reaction |
+| `consecutiveIdleTrigger` | Consecutive idle cycles required before considering scale-down | Does not shrink immediately when traffic stops |
+| `stopConsumerMinInterval` | Minimum interval between removing consumers | May keep threads alive for a while |
 
-Các default và điều kiện scaling chi tiết phụ thuộc phiên bản Spring AMQP. Không điều chỉnh đồng thời mọi trigger chỉ vì thấy backlog tăng. Hãy phân biệt **scale-up chậm** với **business handler xử lý chậm** và **pool không còn thread**.
+Exact defaults and scaling conditions depend on Spring AMQP version. Never tweak every trigger simultaneously just because backlog grows. Distinguish **slow scale-up** from **slow business handlers** and **thread pool exhaustion**.
 
-Với workload tăng giảm mạnh, đặt min gần mức nhu cầu thực tế hoặc chuẩn bị thêm capacity có thể giúp giảm độ trễ cold-start. Tuy nhiên, giữ consumer idle nhiều cũng tốn channel và tài nguyên broker.
+For spiky workloads, setting min closer to typical demand or pre-provisioning capacity can cut cold-start lag. However, keeping many idle consumers also consumes channels and broker resources.
 
-## 12. Đừng chuyển tác vụ async tùy tiện khỏi listener thread
+## 12. Do Not Arbitrarily Offload Async Tasks off the Listener Thread
 
-Một anti-pattern thường gặp:
+A common anti-pattern:
 
 ~~~java
 @RabbitListener(queues = "payments.commands.q")
 public void handle(String payload) {
     businessExecutor.execute(() -> chargePayment(payload));
-    // Phương thức trả về trước khi chargePayment hoàn tất.
+    // Method returns before chargePayment finishes.
 }
 ~~~
 
-Với `AcknowledgeMode.AUTO`, container thường coi method handler đã thành công khi **phương thức trả về bình thường**, từ đó có thể ack delivery trước khi `chargePayment` thực sự hoàn thành. Nếu task async ném exception sau đó, RabbitMQ không tự biết và không tự redeliver message này.
+With `AcknowledgeMode.AUTO`, the container treats the handler as succeeded when the **method returns normally**, allowing it to ACK the delivery before `chargePayment` completes. If the async task throws an exception later, RabbitMQ is unaware and will not redeliver that message.
 
-Điều đúng hơn tùy bài toán:
+The right approach depends on the use case:
 
-1. Giữ nghiệp vụ đồng bộ trong listener và điều chỉnh consumer concurrency, executor, timeout phù hợp.
-2. Nếu cần async listener, dùng cơ chế return type/ack handling được Spring AMQP **hỗ trợ ở đúng version**, kiểm tra exception propagation và manual acknowledgement.
-3. Nếu giao một task dài sang hệ thống worker khác, hãy làm rõ **điểm chuyển giao bền vững**; tránh ack message trước khi task thật sự được lưu và có cơ chế phục hồi.
+1. Keep business work synchronous inside the listener and size consumer concurrency, executors, and timeouts appropriately.
+2. If an async listener is needed, use return types/ACK handling **supported in your Spring AMQP version**, verifying exception propagation and manual acknowledgements.
+3. If handing a long job off to another worker system, establish a **durable handoff boundary**; never ACK a message before the job is durably persisted with recovery.
 
-Không nên trộn một thread pool nền của ứng dụng vào listener rồi coi việc tăng pool đã tăng số consumer RabbitMQ. Hai lớp giới hạn xử lý khác nhau và phải có hợp đồng acknowledgement riêng.
+Never mix an application background thread pool into a listener and assume enlarging that pool scales RabbitMQ consumers. Those are two distinct concurrency layers requiring an explicit acknowledgement contract.
 
-## 13. Ack, retry, DLQ và tác động tới concurrency
+## 13. Ack, Retry, DLQ, and Concurrency Impact
 
-Tăng concurrency không sửa lỗi xử lý dữ liệu; nó có thể làm lỗi diễn ra nhanh hơn nếu retry/requeue không được giới hạn.
+Raising concurrency does not fix data-processing errors; it can make errors happen faster when retries/requeues are unbounded.
 
 ~~~mermaid
 flowchart TD
     Q["Queue"] --> C["Listener consumer"]
-    C --> H["@RabbitListener xử lý"]
+    C --> H["@RabbitListener processing"]
     H -->|"Success"| A["Ack delivery"]
-    H -->|"Transient error"| RET["Retry/backoff theo chính sách"]
-    H -->|"Permanent error"| DL["Reject / dead-letter khi cấu hình phù hợp"]
-    RET -->|"Hết giới hạn"| DL
+    H -->|"Transient error"| RET["Policy-based retry/backoff"]
+    H -->|"Permanent error"| DL["Reject / dead-letter when configured"]
+    RET -->|"Limit reached"| DL
     RET -->|"Retry"| H
 ~~~
 
-| Cơ chế | Ảnh hưởng tới giới hạn đồng thời |
+| Mechanism | Impact on concurrency limits |
 |---|---|
-| `AcknowledgeMode.AUTO` | Container ack sau khi handler hoàn tất; lỗi đi qua error handler |
-| `AcknowledgeMode.MANUAL` | Nếu không ack/nack, message giữ trạng thái unacked và tiêu tốn prefetch credit |
-| Retry ngay trong listener thread | Giữ worker bận, giảm capacity xử lý message mới |
-| Retry bằng queue/DLX có delay | Giải phóng worker ban đầu nhưng tạo vòng đời message bổ sung |
-| `defaultRequeueRejected=true` không có giới hạn | Có thể tạo poison-message loop và tiêu tốn CPU/consumer |
-| Idempotency | Giảm hậu quả khi disconnect/retry gây delivery trùng |
+| `AcknowledgeMode.AUTO` | Container ACKs after handler finishes; failures pass through error handler |
+| `AcknowledgeMode.MANUAL` | Missing ACK/NACK keeps messages unacked and consumes prefetch credit |
+| Retrying synchronously in listener thread | Keeps worker busy, reducing capacity for new messages |
+| Delayed retry via queues/DLX | Frees original worker, while creating extra message lifecycles |
+| Unbounded `defaultRequeueRejected=true` | Can cause poison-message loops burning CPU/consumers |
+| Idempotency | Limits damage when disconnects/retries cause duplicate deliveries |
 
-Ví dụ một message lỗi cố định và bị requeue liên tục: nếu tăng concurrency lên 20, nhiều consumer có thể đồng thời tranh xử lý message lỗi/những message khác, tạo log storm và áp lực DB. Cần **phân loại lỗi**, giới hạn retry và có DLQ/quarantine rõ ràng trước khi mở rộng consumer.
+Suppose a permanently invalid message loops on requeue: raising concurrency to 20 lets many consumers thrash on failing messages/other work simultaneously, causing log storms and DB strain. **Classify errors**, bound retries, and set up clear DLQ/quarantine paths before scaling consumers.
 
-**Không nhầm publisher confirm với consumer ack:** publisher confirm báo broker xử lý publish; consumer ack báo trạng thái delivery tới listener. Đặt thread pool lớn không tự bảo đảm cả hai loại xác nhận.
+**Do not confuse publisher confirm with consumer ack:** publisher confirm reports broker handling of a publish; consumer ack reports delivery status at the listener. Enlarging thread pools does not guarantee either confirmation.
 
-## 14. Theo dõi metrics để tìm đúng giới hạn
+## 14. Monitor Metrics to Find the Real Limit
 
-Một dashboard hữu ích nên ghép nhiều tín hiệu:
+A useful dashboard correlates multiple signals:
 
-| Metric/quan sát | Diễn giải | Hướng điều tra |
+| Metric / observation | Interpretation | Investigation direction |
 |---|---|---|
-| `messages_ready` | Message chưa được giao, đang chờ trên queue | Producer > consumer hoặc consumer không đủ năng lực |
-| `messages_unacknowledged` | Message đã giao nhưng chưa ack | Handler chậm, prefetch cao, manual ack thiếu, network |
-| Consumer count | Số consumer subscriptions broker thấy | Có đủ consumers theo cấu hình không? |
-| Active thread count | Thread đang chạy trong executor | Có chạm core/max hoặc không mở rộng như kỳ vọng? |
-| Executor queue depth | Task đang chờ được pool chạy | Pool `queueCapacity` có đang che giấu thiếu worker? |
-| Rejected tasks | Task không nhận được vì executor đầy | Nguy cơ consumer không khởi động hoặc task bị từ chối |
-| Handler latency p50/p95/p99 | Thời gian xử lý một message | Downstream bottleneck và tail latency |
-| Broker connection/channel count | Tài nguyên mạng/AMQP | Channel cache, checkout limit, nhiều replicas |
-| Consumer error/retry/DLQ rate | Độ tin cậy xử lý | Poison messages và chính sách retry |
-| CPU, memory, DB pool utilization | Khả năng thực tế của hệ thống | Đừng tăng consumer vượt năng lực downstream |
+| `messages_ready` | Undelivered messages waiting in queue | Producer > consumer or insufficient consumer capacity |
+| `messages_unacknowledged` | Delivered messages awaiting ACK | Slow handler, high prefetch, missing manual ACK, network |
+| Consumer count | Broker-visible consumer subscriptions | Do active consumers match config? |
+| Active thread count | Running threads in executor | Hitting core/max or failing to scale as expected? |
+| Executor queue depth | Tasks waiting in pool queue | Is pool `queueCapacity` masking a worker shortage? |
+| Rejected tasks | Tasks refused because executor is full | Risk of consumers failing to start or tasks dropped |
+| Handler latency p50/p95/p99 | Single-message processing time | Downstream bottlenecks and tail latency |
+| Broker connection/channel count | Network/AMQP resources | Channel cache, checkout limits, multiple replicas |
+| Consumer error/retry/DLQ rate | Processing reliability | Poison messages and retry policies |
+| CPU, memory, DB pool utilization | Real system capacity | Never scale consumers past downstream capacity |
 
-Ví dụ phân tích nhanh:
+Quick diagnostic examples:
 
-- **Ready tăng, unacked thấp, active thread thấp:** có thể ít consumer, route/consumer registration lỗi hoặc throughput thấp do cấu hình.
-- **Ready tăng, unacked gần `consumer × prefetch`, thread busy:** business processing hoặc downstream có thể đang nghẽn.
-- **Consumer count thấp hơn kỳ vọng, executor bị reject:** điều tra TaskExecutor và lifecycle khởi tạo consumer.
-- **Threads rất nhiều nhưng throughput không tăng:** đo DB pool, CPU, I/O waits, lock contention trước khi tăng thêm.
+- **Ready rising, unacked low, active threads low:** too few consumers, broken routing/consumer registration, or config bottleneck.
+- **Ready rising, unacked near `consumer × prefetch`, threads busy:** business logic or downstream dependency is bottlenecked.
+- **Consumer count below expected, executor rejecting tasks:** investigate `TaskExecutor` and consumer startup lifecycle.
+- **Many threads yet flat throughput:** measure DB pool, CPU, I/O waits, and lock contention before adding more.
 
-Không dùng chỉ một metric để kết luận. Chẳng hạn queue rỗng không chứng minh listener khỏe nếu message đã được prefetch và đang chờ xử lý ở trạng thái unacked.
+Never conclude from a single metric. For instance, an empty Ready queue does not prove listeners are healthy if messages were prefetched and sit stalled in unacked state.
 
-### 14.1. Đặt tên thread có mục đích
+### 14.1. Name Threads Purposefully
 
 ~~~text
 orders-listener-1
@@ -503,11 +503,11 @@ rabbit-client-1
 rabbit-client-2
 ~~~
 
-Tên thread giúp xác định thread dump thuộc SMLC invoker hay RabbitMQ Java client callback. Nếu nhiều factory cùng dùng chung prefix, cần thêm tên nghiệp vụ/role. Không đưa password hoặc dữ liệu cá nhân vào thread name.
+Thread names show whether a stack trace belongs to an SMLC invoker or a RabbitMQ Java client callback. If multiple factories share a prefix, include business domain/role. Never put passwords or personal data in thread names.
 
-### 14.2. Theo dõi container thực tế
+### 14.2. Observing Actual Containers
 
-Spring AMQP cung cấp `RabbitListenerEndpointRegistry` để quản lý listener containers do annotation đăng ký. Tìm container bằng `id` của `@RabbitListener` rồi kiểm tra trạng thái và các API mà loại container hỗ trợ. Ví dụ:
+Spring AMQP provides `RabbitListenerEndpointRegistry` to manage annotation-registered listener containers. Look up containers by `@RabbitListener`'s `id` and inspect state and container-specific APIs. Example:
 
 ~~~java
 import org.springframework.amqp.rabbit.config.RabbitListenerEndpointRegistry;
@@ -530,13 +530,13 @@ public class ListenerInspector {
 }
 ~~~
 
-`isRunning()` chỉ cho biết container đang trong trạng thái hoạt động, **không chứng minh** các message đều xử lý thành công. Cần thêm consumer count của broker, errors, latency và kết quả nghiệp vụ. Không tự động dừng hoặc thay đổi container trên production chỉ để kiểm tra thống kê.
+`isRunning()` only tells you the container is in an active state; it **does not prove** messages are succeeding. Also inspect broker consumer count, errors, latency, and business outcomes. Never stop or mutate containers in production casually just to check stats.
 
-## 15. Bài thực hành: đo concurrency theo từng tầng
+## 15. Hands-On Lab: Measuring Concurrency Layer by Layer
 
-### 15.1. Chuẩn bị topology test
+### 15.1. Preparing Test Topology
 
-Tạo queue test riêng `jobs.work.q` và binding từ direct exchange `jobs.work.x` với key `job.created`. Đảm bảo không có consumer khác tranh nhận message trong phép thử.
+Create a dedicated test queue `jobs.work.q` bound from direct exchange `jobs.work.x` with key `job.created`. Ensure no other consumers compete during the test.
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -568,7 +568,7 @@ public class JobsTopology {
 }
 ~~~
 
-### 15.2. Producer gửi burst có ID riêng
+### 15.2. Producer Sending a Burst with Unique IDs
 
 ~~~java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -581,9 +581,9 @@ public void publishJobs(RabbitTemplate rabbitTemplate) {
 }
 ~~~
 
-Ví dụ này mô phỏng burst; `convertAndSend` không tự chứng minh broker đã xác nhận từng publish. Nếu cần kết quả chính xác hãy bật publisher confirms/returns và kiểm tra route. Với test, nên ghi kết quả publish để tránh nhầm message không được route với concurrency thấp.
+This snippet simulates a burst; `convertAndSend` alone does not prove the broker confirmed every publish. For exact verification, enable publisher confirms/returns and validate routing. In tests, record publish outcomes so unroutable messages are not mistaken for low concurrency.
 
-### 15.3. Listener ghi lại mức song song thực tế
+### 15.3. Listener Recording Actual Parallelism
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -603,7 +603,7 @@ public class JobsWorker {
         int running = active.incrementAndGet();
         maxSeen.accumulateAndGet(running, Math::max);
         try {
-            // Chỉ giả lập I/O chậm trong môi trường test.
+            // Simulate slow I/O in test environment only.
             Thread.sleep(200);
             System.out.printf(
                     "%s handled %s, active=%d, maxSeen=%d%n",
@@ -616,120 +616,120 @@ public class JobsWorker {
 }
 ~~~
 
-Trong ví dụ, factory `ordersListenerFactory` của mục 7 đang dùng để minh họa cơ chế SMLC. Ứng dụng thực tế có thể tạo `jobsListenerFactory` riêng để tránh dùng chung cấu hình nghiệp vụ khác.
+In this example, `ordersListenerFactory` from section 7 is reused to demonstrate SMLC mechanics. Real applications should create a dedicated `jobsListenerFactory` to avoid sharing unrelated business config.
 
-`Thread.sleep(200)` chỉ để nhìn thấy concurrency trong lab, **không dùng làm kỹ thuật xử lý tải**. Nếu job thực sự mất 200 ms và được phép chạy song song, số consumer cao hơn có thể tăng throughput cho đến khi gặp giới hạn thread/DB/network. MaxSeen đo **số handler đồng thời của một instance JVM**; nếu có 3 replicas, số toàn hệ thống cần quan sát tổng hợp.
+`Thread.sleep(200)` only makes concurrency visible in the lab, **not a load-handling technique**. If real jobs take 200 ms and can run in parallel, more consumers can boost throughput until hitting thread/DB/network limits. `maxSeen` measures **concurrent handlers within one JVM instance**; with 3 replicas, observe aggregate system behavior.
 
-### 15.4. Các lượt thử
+### 15.4. Test Runs
 
-| Lượt | Container | Executor | Prefetch | Điều cần đo |
+| Run | Container | Executor | Prefetch | What to measure |
 |---|---|---|---|---|
-| A | SMLC min=max=1 | Pool đủ 1 | 1 | Baseline throughput và latency |
-| B | SMLC min=max=4 | Pool đủ 4 | 10 | `maxSeen` tăng tới gần 4 khi có backlog |
-| C | SMLC min=4/max=8 | Pool core 4/max 8, queue capacity 0 | 20 | Scaling động có lên 8 hay không |
-| D | SMLC max=8 | Pool core 2/max 2 | 20 | Thiếu thread so với consumer kỳ vọng |
-| E | DMLC consumersPerQueue=2 | Client executor đủ năng lực | 10 | Thread name của callback và throughput |
-| F | DMLC consumersPerQueue=4 | Chỉ tăng container TaskExecutor | 10 | Xem client executor còn là giới hạn không |
+| A | SMLC min=max=1 | Pool sized for 1 | 1 | Baseline throughput and latency |
+| B | SMLC min=max=4 | Pool sized for 4 | 10 | `maxSeen` reaches near 4 under backlog |
+| C | SMLC min=4/max=8 | Pool core 4/max 8, queue capacity 0 | 20 | Whether dynamic scaling reaches 8 |
+| D | SMLC max=8 | Pool core 2/max 2 | 20 | Thread shortage vs. expected consumers |
+| E | DMLC consumersPerQueue=2 | Sufficient client executor | 10 | Callback thread names and throughput |
+| F | DMLC consumersPerQueue=4 | Only raise container TaskExecutor | 10 | Whether client executor remains the bottleneck |
 
-Không chạy tất cả lượt thử đồng thời trên cùng queue, vì consumer đang hoạt động sẽ làm phép đo nhiễu. Trước mỗi lượt, reset queue test hoặc dùng event IDs riêng và so sánh số đã publish, đã xử lý, lỗi, unacked. Nếu test dùng `AcknowledgeMode.AUTO`, method ném lỗi sẽ đi qua container error handler; cần cấu hình rõ retry/DLQ để tránh lặp vô hạn.
+Do not run all test variants concurrently on the same queue, as competing consumers will skew measurements. Before each run, drain the test queue or use distinct event IDs and compare published, processed, failed, and unacked counts. When testing with `AcknowledgeMode.AUTO`, exceptions pass through the container error handler; configure retry/DLQ clearly to avoid infinite loops.
 
-## 16. Các lỗi phổ biến và cách sửa
+## 16. Common Pitfalls and How to Fix Them
 
-| Dấu hiệu | Nguyên nhân đáng kiểm tra | Cách xử lý |
+| Symptom | Likely cause to check | Resolution |
 |---|---|---|
-| SMLC có min 8 nhưng chỉ thấy vài listener threads chạy | Executor core/max/queue capacity không phù hợp | Xem thread pool thực, nhiệm vụ bị queue/reject |
-| Tăng `maxConcurrentConsumers` mà throughput không tăng | Scale chưa kích hoạt hoặc downstream đã bão hòa | Đọc active/idle triggers, DB pool và latency |
-| DMLC xử lý chậm dù tăng container TaskExecutor | Business callback chạy trên client thread | Kiểm tra RabbitMQ client executor và blocking logic |
-| Queue ready tăng, unacked cao | Prefetch lớn, handler chậm, thiếu ack | Đo handler latency, QoS và ack policy |
-| Có nhiều consumer nhưng chỉ một DB connection rảnh | Thread bị block/lock hoặc pool downstream quá nhỏ | Xem thread dump, DB pool metrics và transactions |
-| `@RabbitListener(concurrency)` không theo YAML | Annotation/custom factory override Boot defaults | Xác định factory thực và thứ tự cấu hình |
-| Channel checkout timeout khi tăng concurrency | Giới hạn channel cache với checkout timeout dương | Tính tổng channel cần dùng, chỉnh pool/connection hợp lý |
-| Message xử lý trùng sau reconnect | Delivery chưa ack được redeliver | Dùng event ID và consumer idempotent |
-| Async task lỗi nhưng message đã ack | Listener trả về trước khi task nền hoàn tất | Dùng async listener/ack strategy chính thức hoặc xử lý đồng bộ |
-| Retry không giới hạn khiến CPU tăng | Poison-message loop/requeue liên tục | Thiết lập retry giới hạn, dead-letter/quarantine |
+| SMLC min is 8 yet only a few listener threads run | Executor core/max/queue capacity mismatch | Inspect active pool, queued/rejected tasks |
+| Raising `maxConcurrentConsumers` doesn't raise throughput | Scaling not triggered or downstream saturated | Check active/idle triggers, DB pool, latency |
+| DMLC runs slowly despite enlarging container TaskExecutor | Business callbacks run on client threads | Inspect RabbitMQ client executor and blocking logic |
+| Queue ready climbs, unacked high | Large prefetch, slow handler, missing ACK | Measure handler latency, QoS, and ACK policy |
+| Many consumers yet only one DB connection busy | Threads blocked on locks or tiny downstream pool | Inspect thread dumps, DB pool metrics, transactions |
+| `@RabbitListener(concurrency)` ignores YAML | Annotation/custom factory overrides Boot defaults | Identify effective factory and config precedence |
+| Channel checkout timeout as concurrency grows | Channel cache cap with positive checkout timeout | Sum needed channels, tune pool/connections properly |
+| Messages reprocessed after reconnect | Unacked deliveries were redelivered | Use event IDs and idempotent consumers |
+| Async task fails yet message was ACKed | Listener returned before background task finished | Use official async listener/ACK strategy or run synchronously |
+| Unbounded retries spike CPU | Poison-message loop / endless requeue | Configure bounded retries, dead-letter/quarantine |
 
-### Không nhầm timeout của executor với timeout kết nối
+### Do Not Confuse Executor Timeouts with Connection Timeouts
 
-`AmqpTimeoutException` khi lấy channel có thể là do **channel checkout**, còn `TaskRejectedException` của executor có thể do **pool hết thread và queue đã đầy**. `connection-timeout` liên quan thiết lập socket đến RabbitMQ; `receive-timeout` của listener container lại liên quan chu kỳ chờ delivery. Đọc stack trace để biết điểm chờ bị lỗi, không tăng mọi timeout cùng lúc.
+`AmqpTimeoutException` when acquiring a channel may come from **channel checkout**, whereas an executor's `TaskRejectedException` comes from **pool thread and queue exhaustion**. `connection-timeout` governs socket setup to RabbitMQ; listener container `receive-timeout` governs delivery wait cycles. Read the stack trace to pinpoint the failing wait instead of raising every timeout blindly.
 
-## 17. Bài tập có lời giải gợi ý
+## 17. Exercises with Guided Solutions
 
-### Bài 1 — Pool không mở rộng
+### Exercise 1 — Pool Fails to Expand
 
-Một SMLC có min 4/max 8 nhưng `ThreadPoolTaskExecutor` core 4/max 8/queueCapacity 100. Vì sao có thể chỉ thấy 4 threads, dù muốn tăng consumer?
+An SMLC has min 4/max 8, yet `ThreadPoolTaskExecutor` has core 4/max 8/queueCapacity 100. Why might you see only 4 threads even when consumers need to scale?
 
-**Gợi ý:** executor có thể queue tác vụ invoker khi core đang bận trước khi tạo thêm threads. Với invoker lâu dài, xem xét `queueCapacity=0` và đảm bảo pool đủ cho max consumers, đồng thời đo xem cơ chế dynamic scaling đã quyết định tăng chưa.
+**Hint:** the executor queues new invoker tasks while core threads are busy before spawning additional threads. For long-lived invokers, consider `queueCapacity=0` and ensure pool size covers max consumers, while also verifying whether dynamic scaling actually triggered.
 
-### Bài 2 — Prefetch có tạo concurrency không?
+### Exercise 2 — Does Prefetch Create Concurrency?
 
-Một listener đồng bộ có 2 consumers, prefetch 100. Có chắc 200 method `@RabbitListener` đang chạy song song?
+A synchronous listener has 2 consumers and prefetch 100. Are 200 `@RabbitListener` invocations guaranteed to run in parallel?
 
-**Đáp án:** không. Số handler đồng thời thường gần số consumer đang thực thi (khoảng 2), còn prefetch có thể cho phép nhiều delivery được giữ ở trạng thái unacked.
+**Answer:** no. Concurrent handlers stay close to the active consumer count (around 2), while prefetch allows up to 200 deliveries to sit unacknowledged.
 
-### Bài 3 — SMLC và DMLC dùng executor khác nhau
+### Exercise 3 — SMLC and DMLC Use Different Executors
 
-Tại sao tăng pool của SMLC có thể giúp listener invokers chạy, còn tăng `TaskExecutor` của DMLC không chắc tăng handler concurrency?
+Why can enlarging SMLC's pool help listener invokers run, whereas enlarging DMLC's `TaskExecutor` may not increase handler concurrency?
 
-**Gợi ý:** SMLC gọi listener từ task executor của container, DMLC gọi trực tiếp từ RabbitMQ client dispatch thread. Cần kiểm tra đúng executor theo kiến trúc.
+**Hint:** SMLC invokes listeners from the container's task executor, while DMLC invokes them directly from RabbitMQ client dispatch threads. Check the executor matching the container's architecture.
 
-### Bài 4 — Consumers per queue
+### Exercise 4 — Consumers per Queue
 
-DMLC đăng ký 3 queues với `consumersPerQueue=2`. Dự kiến có bao nhiêu consumer subscriptions trong một instance?
+A DMLC subscribes to 3 queues with `consumersPerQueue=2`. How many consumer subscriptions are expected in one instance?
 
-**Đáp án:** khoảng 6 subscriptions nếu cả 3 queue hoạt động/đăng ký thành công. Không dùng công thức này để suy SMLC `concurrentConsumers=2` sẽ có đúng 6 invoker threads.
+**Answer:** roughly 6 subscriptions if all 3 queues exist and register successfully. Never apply this formula to assume SMLC `concurrentConsumers=2` spawns 6 invoker threads.
 
-### Bài 5 — Giới hạn database
+### Exercise 5 — Database Limit
 
-Có 4 replicas, mỗi replica có 8 consumer, DB pool toàn hệ thống thực tế chỉ phục vụ 12 truy vấn đồng thời. Nên tăng consumer lên 64 mỗi replica không?
+With 4 replicas, 8 consumers each, and a system-wide DB pool handling only 12 concurrent queries effectively, should you raise consumers to 64 per replica?
 
-**Gợi ý:** không chỉ tăng consumer; trước hết đo DB wait, throughput, latency và khả năng query. Cần ngân sách concurrency/backpressure tương thích downstream, không để threads chờ tràn lan.
+**Hint:** do not blindly add consumers; first measure DB waits, throughput, latency, and query capacity. Enforce a downstream-compatible concurrency/backpressure budget rather than letting threads pile up waiting.
 
-### Bài 6 — Async ack quá sớm
+### Exercise 6 — Premature Async ACK
 
-Listener nhận payment command rồi submit công việc vào `ExecutorService` và trả về. Với `AcknowledgeMode.AUTO`, điều gì có thể sai?
+A listener receives a payment command, submits work to an `ExecutorService`, and returns. Under `AcknowledgeMode.AUTO`, what can go wrong?
 
-**Đáp án:** container có thể ack khi listener trả về, trước khi payment task thực sự hoàn thành. Nếu task lỗi, broker không tự retry delivery đã ack. Phải quản lý completion/ack tương thích hoặc xử lý đồng bộ.
+**Answer:** the container can ACK as soon as the listener returns, before the payment task actually finishes. If the task fails, the broker will not retry an already-ACKed delivery. Manage completion/ACK properly or process synchronously.
 
-### Bài 7 — Scaling chậm
+### Exercise 7 — Slow Scaling
 
-SMLC đặt min 2/max 10, queue có burst 100 message, nhưng consumer count chỉ ở 2 và burst kết thúc rất nhanh. Điều này có phải bug không?
+SMLC is configured with min 2/max 10, the queue gets a 100-message burst, yet consumer count stays at 2 and the burst drains quickly. Is this a bug?
 
-**Gợi ý:** không nhất thiết. Cơ chế co giãn của SMLC xem xét active/idle cycles và khoảng thời gian tối thiểu. Burst ngắn có thể kết thúc trước khi đủ điều kiện tăng; đo thời gian xử lý và điều chỉnh baseline phù hợp.
+**Hint:** not necessarily. SMLC's scaling inspects active/idle cycles and minimum intervals. Short bursts can finish before scale-up conditions trigger; measure processing duration and adjust baseline concurrency if needed.
 
-### Bài 8 — Unacked và retry
+### Exercise 8 — Unacked and Retries
 
-Một DMLC có 5 consumers, prefetch 50, broker thấy khoảng 250 unacked nhưng throughput thấp. Hãy nêu ít nhất bốn giả thuyết.
+A DMLC has 5 consumers with prefetch 50; the broker shows ~250 unacked yet throughput is low. List at least four hypotheses.
 
-**Gợi ý:** business handler blocking, client executor thiếu threads, DB pool bão hòa, manual ack không được gọi, retry lâu chiếm callback, network/broker flow control. Prefetch lớn không bảo đảm nhiều handler chạy.
+**Hint:** blocking business handlers, client executor lacking threads, saturated DB pool, forgotten manual ACKs, long synchronous retries holding callbacks, or network/broker flow control. Large prefetch does not guarantee many handlers are executing.
 
-## 18. Checklist trước khi vận hành production
+## 18. Pre-Production Checklist
 
-- [ ] Xác nhận listener dùng `SimpleMessageListenerContainer` hay `DirectMessageListenerContainer`, cùng Spring Boot/Spring AMQP version.
-- [ ] Xác định đúng **executor chạy business handler**; không nhầm SMLC TaskExecutor với RabbitMQ client dispatch executor của DMLC.
-- [ ] Với SMLC, cấp đủ thread cho min/max consumer và **tổng nhu cầu của các container dùng chung pool**.
-- [ ] Hiểu `corePoolSize`, `maxPoolSize`, `queueCapacity` và cơ chế rejection; không để invoker lâu dài chỉ xếp hàng mà không chạy.
-- [ ] Với DMLC, tính consumer subscriptions theo số queue × consumersPerQueue và kiểm tra năng lực RabbitMQ client executor.
-- [ ] Tính tổng concurrency ở **tất cả replicas**; không chỉ xem cấu hình mỗi JVM.
-- [ ] Đặt `prefetch` theo thời gian xử lý, memory và fairness; dự trù số delivery unacked.
-- [ ] Cân đối với DB connection pool, HTTP client pool, CPU, memory và giới hạn broker.
-- [ ] Phân biệt Boot application properties, factory customizations và `@RabbitListener(concurrency)` overrides.
-- [ ] Có cơ chế xử lý lỗi/retry/DLX và idempotency, không tăng consumer để che poison-message loop.
-- [ ] Không offload business work rồi ack quá sớm; dùng async listener semantics có kiểm chứng nếu cần.
-- [ ] Giám sát queue ready/unacked, consumer count, active threads, executor queue/rejection, p95 latency, lỗi và DLQ.
-- [ ] Test burst traffic, steady load, slow DB, pool exhaustion, broker restart, reconnect, rolling deployment và graceful shutdown.
-- [ ] Ghi nhận số liệu trước/sau mỗi thay đổi; không chỉnh đồng thời mọi concurrency/prefetch/timeout mà không đo hiệu quả.
+- [ ] Confirm whether listeners use `SimpleMessageListenerContainer` or `DirectMessageListenerContainer`, along with Spring Boot/Spring AMQP versions.
+- [ ] Identify the exact **executor running business handlers**; do not confuse SMLC's `TaskExecutor` with DMLC's RabbitMQ client dispatch executor.
+- [ ] For SMLC, allocate enough threads for min/max consumers and **combined demand across all containers sharing the pool**.
+- [ ] Understand `corePoolSize`, `maxPoolSize`, `queueCapacity`, and rejection policies; never let long-lived invokers sit queued instead of running.
+- [ ] For DMLC, compute consumer subscriptions as queues × `consumersPerQueue` and verify RabbitMQ client executor capacity.
+- [ ] Sum concurrency across **all replicas**, not just per-JVM configuration.
+- [ ] Set `prefetch` according to processing duration, memory, and fairness; budget unacked deliveries.
+- [ ] Align with DB connection pools, HTTP client pools, CPU, memory, and broker limits.
+- [ ] Distinguish Boot application properties, factory customizations, and `@RabbitListener(concurrency)` overrides.
+- [ ] Implement error handling/retries/DLX and idempotency; never raise consumers to mask poison-message loops.
+- [ ] Never offload business work and ACK early; use verified async listener semantics when required.
+- [ ] Monitor queue ready/unacked, consumer counts, active threads, executor queue/rejections, p95 latency, errors, and DLQ.
+- [ ] Test traffic bursts, steady load, slow DBs, pool exhaustion, broker restarts, reconnects, rolling deployments, and graceful shutdown.
+- [ ] Record metrics before and after every change; never alter concurrency, prefetch, and timeouts all at once without measuring.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
-Ưu tiên tài liệu theo **phiên bản Spring AMQP và Spring Boot đang chạy**:
+Prioritize documentation matching your **running Spring AMQP and Spring Boot versions**:
 
-- [Spring AMQP Reference — Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): `concurrentConsumers`, `maxConcurrentConsumers`, `consumersPerQueue` và dynamic scaling.
-- [Spring AMQP Reference — Threading and Asynchronous Consumers](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/threading.html): khác biệt threading giữa SMLC và DMLC.
-- [Spring AMQP Reference — Listener Container Attributes](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `prefetchCount`, ack, task executor và cài đặt container.
-- [Spring AMQP Reference — Connections and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): connection, channel cache, client executor.
-- [Spring Boot Reference — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): auto-configuration, listener container factories và properties.
-- [Spring Framework — ThreadPoolTaskExecutor](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): thread pool, core/max/queue capacity và lifecycle.
+- [Spring AMQP Reference — Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): `concurrentConsumers`, `maxConcurrentConsumers`, `consumersPerQueue`, and dynamic scaling.
+- [Spring AMQP Reference — Threading and Asynchronous Consumers](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/threading.html): threading differences between SMLC and DMLC.
+- [Spring AMQP Reference — Listener Container Attributes](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `prefetchCount`, ACK, task executor, and container settings.
+- [Spring AMQP Reference — Connections and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): connections, channel cache, and client executor.
+- [Spring Boot Reference — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): auto-configuration, listener container factories, and properties.
+- [Spring Framework — ThreadPoolTaskExecutor](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): thread pools, core/max/queue capacity, and lifecycle.
 - [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): QoS/prefetch semantics.
-- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): consumer subscriptions, delivery, acknowledgements và giới hạn vận hành.
+- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): consumer subscriptions, deliveries, acknowledgements, and operational limits.
 
-**Ghi nhớ:** `TaskExecutor` không phải một nút “tăng tốc” chung cho mọi listener container. **SMLC** thực thi handler trên executor của container, còn **DMLC** gọi handler trên RabbitMQ client thread. Cần phối hợp **consumer concurrency, kích thước pool, queueCapacity, prefetch và năng lực downstream**, rồi đo từ queue tới business outcome. Có như vậy việc tăng song song mới giúp Spring AMQP xử lý message nhanh hơn mà không làm mất kiểm soát acknowledgement, retry và tài nguyên hệ thống.
+**Key takeaway:** `TaskExecutor` is not a universal "speed-up" knob for every listener container. **SMLC** executes handlers on the container's executor, whereas **DMLC** invokes handlers on RabbitMQ client threads. Coordinate **consumer concurrency, pool sizing, `queueCapacity`, prefetch, and downstream capacity**, then measure from queue to business outcome. Only then will parallelism help Spring AMQP process messages faster without losing control of acknowledgements, retries, and system resources.

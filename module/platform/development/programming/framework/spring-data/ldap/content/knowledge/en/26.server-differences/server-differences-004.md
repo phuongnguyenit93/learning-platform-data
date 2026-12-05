@@ -1,14 +1,14 @@
-# Định danh bằng entryUUID hoặc objectGUID
+# Identifying Entries with entryUUID or objectGUID
 
-Trong **Spring Data LDAP**, một entry thường được truy cập thông qua **Distinguished Name (DN)**, chẳng hạn **uid=linh,ou=people,dc=lab,dc=example**. DN vừa mô tả vị trí trong cây thư mục, vừa có thể thay đổi khi entry được đổi tên hoặc chuyển sang OU khác. Nếu ứng dụng lấy DN làm khóa bất biến trong cơ sở dữ liệu nghiệp vụ, các lần đổi DN có thể làm đứt liên kết với người dùng, nhóm hoặc tài khoản dịch vụ đã được lưu trước đó.
+In **Spring Data LDAP**, an entry is typically accessed via its **Distinguished Name (DN)**, such as **uid=linh,ou=people,dc=lab,dc=example**. A DN describes the entry's position in the directory tree and can change when the entry is renamed or moved to a different OU. If an application uses the DN as an immutable key in a business database, DN changes can break links to previously stored users, groups, or service accounts.
 
-Nhiều directory server cung cấp một định danh ổn định hơn DN: **OpenLDAP** có thuộc tính **entryUUID**, còn **Microsoft Active Directory Domain Services (AD DS)** sử dụng **objectGUID**. Hai thuộc tính này cùng phục vụ việc nhận diện entry qua những thay đổi tên hoặc vị trí, nhưng **khác schema, kiểu dữ liệu, cách truyền trên LDAP và cách tìm kiếm**. Không thể thay thế tên thuộc tính hoặc ép kiểu Java một cách máy móc.
+Many directory servers provide an identifier that is more stable than a DN: **OpenLDAP** provides the **entryUUID** attribute, while **Microsoft Active Directory Domain Services (AD DS)** uses **objectGUID**. Both serve to identify an entry across name or location changes, but they **differ in schema, data type, LDAP wire representation, and search syntax**. You cannot mechanically swap attribute names or cast Java types between them.
 
-Bài học thuộc chương **Khác biệt máy chủ**. Người học sẽ hiểu DN, objectClass và identifier; đọc được **entryUUID** và **objectGUID**; chuyển đổi 16 byte GUID của AD thành **java.util.UUID** đúng thứ tự; tổ chức một lớp ánh xạ kết quả bằng **LdapTemplate** bên cạnh **Spring Data LDAP Repository**; và kiểm thử trên directory phù hợp, có chú ý tới ACL, TLS, replication và tính an toàn của filter.
+This lesson belongs to the **Server Differences** chapter. You will understand DNs, objectClasses, and identifiers; read **entryUUID** and **objectGUID**; convert AD's 16-byte GUID into **java.util.UUID** in the proper byte order; organize a result-mapping layer using **LdapTemplate** alongside **Spring Data LDAP Repository**; and test against appropriate directories while accounting for ACLs, TLS, replication, and filter safety.
 
-## 1. Vì sao DN không phải khóa định danh bất biến?
+## 1. Why Is a DN Not an Immutable Identifier Key?
 
-Một LDAP directory có cấu trúc cây (Directory Information Tree, **DIT**):
+An LDAP directory has a tree structure (Directory Information Tree, **DIT**):
 
 ~~~text
 dc=lab,dc=example
@@ -18,54 +18,54 @@ dc=lab,dc=example
     └── ou=platform
 ~~~
 
-DN ban đầu:
+Initial DN:
 
 ~~~text
 uid=linh,ou=people,dc=lab,dc=example
 ~~~
 
-Nếu quản trị viên chuyển entry sang nhánh khác, DN trở thành:
+If an administrator moves the entry to another branch, the DN becomes:
 
 ~~~text
 uid=linh,ou=platform,ou=teams,dc=lab,dc=example
 ~~~
 
-Nếu đổi giá trị RDN hoặc đổi tên entry, DN cũng thay đổi. Một chương trình chỉ giữ DN ban đầu có thể gặp **noSuchObject (32)** khi lookup DN cũ, mặc dù entry vẫn tồn tại dưới tên mới. Điều này tác động trực tiếp tới các chức năng **LDAP CRUD**, mapping **@Id** và những khóa ngoại do ứng dụng tự lưu.
+If the RDN value changes or the entry is renamed, the DN changes as well. A program storing only the initial DN may hit **noSuchObject (32)** when looking up the old DN, even though the entry still exists under its new name. This directly affects **LDAP CRUD** operations, **@Id** mapping, and application-managed foreign keys.
 
-Sự khác biệt cốt lõi:
+Core differences:
 
-| Thuật ngữ | Ý nghĩa | Có thể thay đổi khi rename/move? |
+| Term | Meaning | Can It Change on Rename/Move? |
 | --- | --- | --- |
-| **DN** | Tên phân cấp, chứa RDN của entry và các entry cha | **Có** |
-| **RDN** | Một thành phần tên của entry, ví dụ uid=linh | **Có** |
-| **uid / cn / sAMAccountName** | Thuộc tính định danh theo nghiệp vụ/quy ước đăng nhập | Có thể đổi và không mặc nhiên duy nhất toàn directory |
-| **entryUUID** | Định danh entry do server LDAP hỗ trợ RFC 4530 cấp | Thông thường **không đổi** khi chỉ đổi DN của cùng entry |
-| **objectGUID** | Định danh 128-bit do AD DS gán cho object | **Không đổi** khi object được rename/move trong phạm vi được AD hỗ trợ |
+| **DN** | Hierarchical name containing the entry's RDN and parent entries | **Yes** |
+| **RDN** | A naming component of the entry, e.g., uid=linh | **Yes** |
+| **uid / cn / sAMAccountName** | Business/login naming attribute | Can change and is not inherently unique across the whole directory |
+| **entryUUID** | Entry identifier assigned by an RFC 4530-compliant LDAP server | Usually **unchanged** when only the DN of the same entry changes |
+| **objectGUID** | 128-bit identifier assigned by AD DS to an object | **Unchanged** when the object is renamed/moved within AD-supported bounds |
 
-**DN vẫn rất cần thiết:** LDAP Search, Add, Modify, Delete và Modify DN hoạt động dựa trên cây và DN. UUID/GUID giúp ứng dụng nhận diện *đó vẫn là cùng một entry* sau khi DN đổi; chúng không tự thay thế DN ở mọi API LDAP.
+**DNs are still essential:** LDAP Search, Add, Modify, Delete, and Modify DN operate on the tree and DNs. UUID/GUID values help the application recognize that *it is still the same entry* after a DN change; they do not replace DNs across every LDAP API.
 
-## 2. So sánh OpenLDAP entryUUID và AD objectGUID
+## 2. Comparing OpenLDAP entryUUID and AD objectGUID
 
-| Đặc điểm | OpenLDAP / entryUUID | Active Directory / objectGUID |
+| Characteristic | OpenLDAP / entryUUID | Active Directory / objectGUID |
 | --- | --- | --- |
-| Tên thuộc tính LDAP | **entryUUID** | **objectGUID** |
-| Đặc tả | **RFC 4530**: operational attribute, OID 1.3.6.1.1.16.4 | Schema AD, attribute ID 1.2.840.113556.1.4.2 |
-| Giá trị điển hình | Chuỗi UUID chuẩn: 8-4-4-4-12 ký tự hex | **16 byte nhị phân**, thường xuất qua LDIF dạng base64 |
-| Số giá trị | **SINGLE-VALUE** | **Single-valued** |
-| Ai gán? | Server tạo khi thêm entry | Domain controller tạo khi tạo object |
-| Người dùng có sửa trực tiếp? | **NO-USER-MODIFICATION** theo RFC 4530 | **systemOnly**, không phải thuộc tính tùy ý ghi qua LDAP Modify |
-| Lấy qua LDAP | Yêu cầu rõ **entryUUID** hoặc **+** nếu server hỗ trợ | Yêu cầu rõ **objectGUID** |
-| Đọc bằng JNDI | Thường là **String** theo cú pháp UUID | Nên cấu hình nhận **byte[]** |
-| Dùng làm khóa trong Java | **UUID.fromString(...)** sau khi kiểm tra | Chuyển từ byte AD theo đúng endian rồi tạo **UUID** |
-| Filter tìm theo ID | **(entryUUID=uuid-chuỗi)** | **(objectGUID=giá-trị-binary)**, thường biểu diễn bằng các byte escape |
+| LDAP attribute name | **entryUUID** | **objectGUID** |
+| Specification | **RFC 4530**: operational attribute, OID 1.3.6.1.1.16.4 | AD Schema, attribute ID 1.2.840.113556.1.4.2 |
+| Typical value | Canonical UUID string: 8-4-4-4-12 hex characters | **16 binary bytes**, commonly exported in LDIF as base64 |
+| Multiplicity | **SINGLE-VALUE** | **Single-valued** |
+| Assigned by | Server upon entry creation | Domain controller upon object creation |
+| User-modifiable? | **NO-USER-MODIFICATION** per RFC 4530 | **systemOnly**, not freely writable via LDAP Modify |
+| Retrieving via LDAP | Explicitly request **entryUUID** or **+** if supported by server | Explicitly request **objectGUID** |
+| Reading via JNDI | Usually a **String** in UUID syntax | Should be configured to return **byte[]** |
+| Using as a Java key | **UUID.fromString(...)** after validation | Convert AD bytes with proper endianness into **UUID** |
+| Search filter by ID | **(entryUUID=uuid-string)** | **(objectGUID=binary-value)**, typically represented as escaped bytes |
 
-**Hai giá trị không tự tương đương**, dù Java cuối cùng đều có thể lưu chúng dưới dạng **UUID**. Một người được đồng bộ từ OpenLDAP sang Active Directory có thể trở thành một object mới trong AD với **objectGUID khác entryUUID** của nguồn. Ứng dụng tích hợp nhiều server cần lưu thêm **loại và phạm vi directory**.
+**The two values are not interchangeable**, even though Java may ultimately store both as **UUID**. A user synchronized from OpenLDAP to Active Directory may become a new object in AD with a different **objectGUID** than the source **entryUUID**. Multi-directory applications must also track the **directory kind and scope**.
 
-## 3. OpenLDAP: entryUUID là operational attribute
+## 3. OpenLDAP: entryUUID Is an Operational Attribute
 
-**RFC 4530** xác định **entryUUID** là thuộc tính vận hành (**operational attribute**) có cú pháp UUID, một giá trị, do server tạo và không cho người dùng tùy ý chỉnh sửa. Giá trị đó được cấp khi entry được tạo và giữ nguyên trong đời sống của **cùng entry**, kể cả khi DN thay đổi.
+**RFC 4530** defines **entryUUID** as a single-valued **operational attribute** with UUID syntax, generated by the server and not modifiable by users. It is assigned when the entry is created and persists for the lifetime of the **same entry**, even when its DN changes.
 
-Ví dụ một entry nhân viên với những thuộc tính thông thường:
+Example employee entry with standard attributes:
 
 ~~~ldif
 dn: uid=linh,ou=people,dc=lab,dc=example
@@ -79,13 +79,13 @@ sn: Nguyen
 mail: linh@lab.example
 ~~~
 
-**Không đưa entryUUID vào file LDIF để tự chỉ định** khi thêm một entry LDAP theo cách thông thường. Server sẽ gán nó. Những ví dụ ID trong bài chỉ nhằm minh họa kết quả sau khi entry tồn tại.
+**Do not include entryUUID in an LDIF file to specify it yourself** when adding a normal LDAP entry. The server assigns it. Sample IDs in this lesson only illustrate results after an entry already exists.
 
-### 3.1. Vì sao ldapsearch mặc định có thể không hiển thị entryUUID?
+### 3.1. Why Might Default ldapsearch Output Omit entryUUID?
 
-LDAP phân biệt **user attributes** và **operational attributes**. Truy vấn chỉ yêu cầu các thuộc tính người dùng, chẳng hạn **uid**, **cn**, **mail**, không nhất thiết trả về **entryUUID**. Đây không phải bằng chứng rằng entry thiếu định danh.
+LDAP distinguishes **user attributes** from **operational attributes**. A query requesting only user attributes such as **uid**, **cn**, and **mail** will not necessarily return **entryUUID**. This does not mean the entry lacks an identifier.
 
-Ví dụ thao tác bằng OpenLDAP client, dùng TLS và bind DN chỉ đọc:
+Example using the OpenLDAP client over TLS with a read-only bind DN:
 
 ~~~bash
 export LDAP_URI='ldaps://ldap.lab.example:636'
@@ -99,7 +99,7 @@ ldapsearch -LLL -x -H "$LDAP_URI" \
   '(objectClass=*)' dn uid cn entryUUID
 ~~~
 
-**-W** yêu cầu nhập mật khẩu tương tác, tránh đặt password trong lịch sử lệnh. Ví dụ kết quả minh họa:
+**-W** prompts interactively for the password, keeping it out of command history. Illustrative output:
 
 ~~~ldif
 dn: uid=linh,ou=people,dc=lab,dc=example
@@ -108,7 +108,7 @@ cn: Linh Nguyen
 entryUUID: 00112233-4455-4677-8899-aabbccddeeff
 ~~~
 
-Định danh ở đây chỉ là giá trị mẫu; **không** suy ra UUID thật của người dùng từ uid hay DN. Có thể yêu cầu mọi operational attribute với dấu **+** nếu server hỗ trợ:
+The identifier shown here is a sample value; **do not** derive a user's real UUID from their uid or DN. You can request all operational attributes using **+** if supported by the server:
 
 ~~~bash
 ldapsearch -LLL -x -H "$LDAP_URI" \
@@ -117,11 +117,11 @@ ldapsearch -LLL -x -H "$LDAP_URI" \
   '(objectClass=*)' '*' '+'
 ~~~
 
-Dấu **\*** yêu cầu các user attributes; dấu **+** yêu cầu các operational attributes được server hỗ trợ và cho phép trả về. Trong ứng dụng thực tế, **chỉ yêu cầu entryUUID và các trường thật sự cần thiết** sẽ giảm dữ liệu mạng, tránh vô tình thu thập thông tin vận hành không liên quan.
+**\*** requests user attributes; **+** requests operational attributes supported and allowed by the server. In real applications, **request only entryUUID and the fields actually needed** to reduce network payload and avoid unintentionally collecting unrelated operational metadata.
 
-### 3.2. Tìm entry bằng entryUUID
+### 3.2. Searching for an Entry by entryUUID
 
-Khi biết UUID đã được server trả về, tìm trên một **base DN đủ rộng để bao gồm vị trí hiện tại**:
+Once you have a server-issued UUID, search under a **base DN broad enough to encompass the current location**:
 
 ~~~bash
 ldapsearch -LLL -x -H "$LDAP_URI" \
@@ -131,82 +131,82 @@ ldapsearch -LLL -x -H "$LDAP_URI" \
   dn uid cn entryUUID
 ~~~
 
-**Quan trọng:** Nếu entry đã di chuyển khỏi **ou=people**, tìm dưới OU cũ vẫn trả rỗng dù UUID không đổi. Tìm theo UUID không làm LDAP Search bỏ qua **base DN, scope, ACL, naming context hay index**. Khi có nhiều suffix hoặc referral, ứng dụng phải thiết kế phạm vi tìm kiếm phù hợp.
+**Important:** If the entry has moved out of **ou=people**, searching under the old OU still returns empty even though the UUID did not change. Searching by UUID does not cause LDAP Search to bypass **base DN, scope, ACLs, naming contexts, or indexes**. When multiple suffixes or referrals exist, the application must design an appropriate search scope.
 
-## 4. Active Directory: objectGUID là giá trị nhị phân
+## 4. Active Directory: objectGUID Is a Binary Value
 
-Trong **Active Directory Domain Services**, **objectGUID** là thuộc tính do AD gán lúc tạo object. Thuộc tính có **16 byte**, chỉ chứa một giá trị và không được cập nhật tùy ý. Theo tài liệu Microsoft, nó giữ nguyên khi object được đổi tên hoặc chuyển vị trí trong các thao tác được AD hỗ trợ.
+In **Active Directory Domain Services**, **objectGUID** is assigned by AD when an object is created. It is **16 bytes**, single-valued, and cannot be arbitrarily updated. Per Microsoft documentation, it remains unchanged when an object is renamed or moved in AD-supported operations.
 
-Ví dụ một user object:
+Example user object:
 
 ~~~text
 CN=Linh Nguyen,OU=Employees,DC=corp,DC=example,DC=com
 ~~~
 
-Giả sử administrator đổi **CN** và chuyển sang **OU=Engineering**. DN thay đổi, nhưng **objectGUID** của cùng object không đổi. Ứng dụng lưu GUID có thể tìm lại DN hiện tại, thay vì dựa mãi vào đường dẫn cũ.
+Suppose an administrator renames **CN** and moves the user to **OU=Engineering**. The DN changes, but the **objectGUID** of that same object stays the same. An application storing the GUID can relocate the current DN instead of relying permanently on the old path.
 
-Khi đọc bằng LDAP, **objectGUID không phải một chuỗi UUID thông thường**. Công cụ **ldapsearch** có thể hiển thị dưới dạng LDIF base64:
+When read over LDAP, **objectGUID is not a plain UUID string**. The **ldapsearch** tool may display it in base64 LDIF format:
 
 ~~~ldif
 dn: CN=Linh Nguyen,OU=Employees,DC=corp,DC=example,DC=com
 objectGUID:: MyIRAFVEd2aImaq7zN3u/w==
 ~~~
 
-**Dấu hai chấm kép (::)** trong LDIF cho biết giá trị được mã hóa base64. Đây là ví dụ với GUID dạng hiển thị **00112233-4455-6677-8899-aabbccddeeff**; các byte nhị phân tương ứng sẽ được giải thích ngay sau đây. Không được đưa nguyên chuỗi base64 đó vào **UUID.fromString(...)**, và không giả định nội dung trả về từ JNDI có kiểu Java String.
+**The double colon (::)** in LDIF indicates the value is base64-encoded. This example corresponds to the display GUID **00112233-4455-6677-8899-aabbccddeeff**; its binary byte layout is explained next. Do not pass that base64 string straight into **UUID.fromString(...)**, and do not assume JNDI returns a Java String.
 
-### 4.1. Thứ tự byte GUID trong Active Directory
+### 4.1. GUID Byte Order in Active Directory
 
-Đây là chi tiết dễ gây lỗi nhất khi tích hợp AD với Java: **ba trường đầu của GUID được mã hóa theo little-endian trong biểu diễn nhị phân của AD**; 8 byte cuối giữ thứ tự byte như trong dạng GUID hiển thị.
+This is the most error-prone detail when integrating AD with Java: **the first three fields of a GUID are little-endian in AD's binary representation**; the last 8 bytes retain the same byte order as in the display GUID format.
 
-Với GUID:
+For the GUID:
 
 ~~~text
 00112233-4455-6677-8899-aabbccddeeff
 ~~~
 
-16 byte nhận từ LDAP tương ứng:
+the corresponding 16 bytes received from LDAP are:
 
 ~~~text
 33 22 11 00 | 55 44 | 77 66 | 88 99 aa bb cc dd ee ff
    Data1     | Data2 | Data3 |           Data4
-little-endian|  LE   |  LE   |   giữ nguyên thứ tự
+little-endian|  LE   |  LE   |   preserved byte order
 ~~~
 
-Nếu dùng **ByteBuffer** đọc 16 byte theo big-endian mặc định như một UUID chuẩn, kết quả sẽ khác giá trị Microsoft hiển thị. Sự khác biệt này không phải do AD gán GUID mới; đó là **lỗi giải mã dữ liệu** ở phía Java.
+If you use **ByteBuffer** to read all 16 bytes in default big-endian order like a standard UUID, the result will differ from what Microsoft displays. That mismatch is not caused by AD assigning a new GUID; it is a **data decoding bug** on the Java side.
 
-### 4.2. objectGUID khác objectSid và sAMAccountName
+### 4.2. objectGUID Differs from objectSid and sAMAccountName
 
-| Trường AD | Công dụng chính | Có phù hợp làm khóa entry ổn định? |
+| AD Field | Primary Purpose | Suitable as a Stable Entry Key? |
 | --- | --- | --- |
-| **distinguishedName** | Định vị object trong cây LDAP | Không ổn định khi rename/move |
-| **sAMAccountName** | Tên tài khoản đăng nhập kiểu Windows | Có thể đổi; còn chịu quy tắc duy nhất theo domain |
-| **userPrincipalName** | Tên đăng nhập kiểu UPN | Có thể đổi; không phải định danh bất biến |
-| **objectSid** | Security identifier của security principal, quan trọng với ACL/authorization | Không đồng nghĩa GUID; có thể đổi theo một số thao tác chuyển domain |
-| **objectGUID** | Định danh của directory object | Nên dùng để nhận diện cùng object trong phạm vi AD phù hợp |
+| **distinguishedName** | Locates the object in the LDAP tree | Unstable on rename/move |
+| **sAMAccountName** | Windows-style login account name | Can change; also subject to per-domain uniqueness rules |
+| **userPrincipalName** | UPN-style login name | Can change; not an immutable identifier |
+| **objectSid** | Security identifier of a security principal, important for ACLs/authorization | Not synonymous with GUID; can change during certain cross-domain moves |
+| **objectGUID** | Directory object identifier | Recommended for identifying the same object within an appropriate AD scope |
 
-**objectGUID không phải thông tin xác thực.** Biết GUID của một user không chứng minh client được phép đọc, sửa hoặc đăng nhập dưới danh tính user đó. LDAP server vẫn phải kiểm tra **bind identity** và ACL.
+**objectGUID is not a credential.** Knowing a user's GUID does not prove the client is allowed to read, modify, or sign in as that user. The LDAP server still checks the **bind identity** and ACLs.
 
-## 5. Vòng đời định danh: rename, move, delete, recreate
+## 5. Identifier Lifecycle: Rename, Move, Delete, Recreate
 
-Tính ổn định của một ID cần được hiểu theo **vòng đời của cùng entry/object**:
+Identifier stability must be understood in terms of the **lifecycle of the same entry/object**:
 
-| Thao tác | DN | entryUUID / objectGUID | Diễn giải |
+| Operation | DN | entryUUID / objectGUID | Interpretation |
 | --- | --- | --- | --- |
-| **Đổi RDN** trong cùng directory | Đổi | Giữ nguyên với cùng entry/object | Nhận diện vẫn là đối tượng cũ |
-| **Chuyển OU** bằng Modify DN hợp lệ | Đổi | Giữ nguyên với cùng entry/object | Có thể tìm lại theo định danh ở vùng chứa mới |
-| **Sửa cn, mail, description** | Thường không đổi, trừ khi sửa RDN | Giữ nguyên | Identifier không phải phiên bản thay đổi |
-| **Đồng bộ qua replica cùng hệ thống** | Phụ thuộc topology | Dự kiến giữ định danh của cùng object khi replication hỗ trợ | Phải kiểm tra nhất quán và độ trễ |
-| **Xóa hẳn rồi tạo entry mới với DN cũ** | Có thể giống hệt | **Thông thường khác** | Không được coi object mới là object cũ |
-| **Export/import thành object mới ở directory khác** | Có thể giống hoặc khác | Không bảo đảm giữ nguyên | Cần mapping nguồn–đích riêng |
-| **Move cross-domain/cross-forest hoặc migration** | Đổi | Phụ thuộc sản phẩm, đường di chuyển và cách tạo object | Không tự hứa GUID giữ nguyên qua mọi migration |
+| **Rename RDN** within the same directory | Changes | Preserved for the same entry/object | Still recognized as the prior object |
+| **Move OU** via valid Modify DN | Changes | Preserved for the same entry/object | Can be relocated by identifier in the new container |
+| **Edit cn, mail, description** | Usually unchanged unless RDN changes | Preserved | Identifier is not a change-version token |
+| **Sync across replicas in same system** | Depends on topology | Expected to preserve the same object's identifier when replication supports it | Must check consistency and replication lag |
+| **Hard delete then recreate entry with old DN** | May be identical | **Usually different** | Must not treat the new object as the old object |
+| **Export/import as new object in another directory** | May be same or different | Not guaranteed preserved | Requires explicit source–target mapping |
+| **Cross-domain/cross-forest move or migration** | Changes | Depends on product, move path, and creation method | Do not blindly promise GUID preservation across all migrations |
 
-**Cảnh báo quan trọng:** Nếu entry được **xóa rồi tạo mới** với cùng **DN, uid, cn**, ứng dụng dùng DN làm khóa có thể nhầm đó là đối tượng cũ. Ở phía ngược lại, dùng UUID/GUID cho phép phát hiện có thể đó là một object mới; dữ liệu nghiệp vụ liên kết với object cũ cần được đối soát thay vì gán sang object mới một cách tự động.
+**Important warning:** If an entry is **deleted and recreated** with the same **DN, uid, and cn**, an application keyed by DN may mistake it for the old object. Conversely, using UUID/GUID lets you detect that it may be a new object; business data linked to the old object should be reconciled rather than automatically reassigned to the new object.
 
-Sự tồn tại của định danh ổn định **không cung cấp optimistic locking**. Hai request cùng đọc entry rồi ghi đè một attribute vẫn có thể gặp **lost update**. **entryUUID/objectGUID trả lời “entry nào?”**, còn cơ chế kiểm soát phiên bản/xung đột trả lời “entry này đã thay đổi kể từ lần tôi đọc chưa?”.
+Having a stable identifier **does not provide optimistic locking**. Two requests that read an entry concurrently and overwrite an attribute can still suffer a **lost update**. **entryUUID/objectGUID answers "which entry?"**, while versioning/conflict control answers "has this entry changed since I read it?".
 
-## 6. Chiến lược nhận diện đối tượng trong ứng dụng Java
+## 6. Object Identification Strategy in Java Applications
 
-Nếu ứng dụng chỉ cần lookup nhanh theo DN hiện tại, lưu DN có thể đủ. Nhưng nếu lưu quan hệ nghiệp vụ tồn tại lâu dài (nhân sự, quyền nội bộ, lịch sử phê duyệt), nên tách:
+If an application only needs a quick lookup by current DN, storing the DN may suffice. However, if you persist long-lived business relationships (HR records, internal permissions, approval history), separate them as follows:
 
 ~~~mermaid
 flowchart TD
@@ -214,13 +214,13 @@ flowchart TD
     C["Directory B: Active Directory"] --> D["objectGUID + directoryId"]
     B --> E["Stable Directory Reference"]
     D --> E
-    E --> F["Bảng liên kết nghiệp vụ / cache"]
-    E --> G["Resolver: lookup DN hiện tại"]
-    G --> H["LDAP Search theo ID trong đúng directory"]
-    H --> I["DN hiện tại + các thuộc tính cần đọc"]
+    E --> F["Business association table / cache"]
+    E --> G["Resolver: look up current DN"]
+    G --> H["LDAP Search by ID in the target directory"]
+    H --> I["Current DN + requested attributes"]
 ~~~
 
-Đề xuất mô hình dữ liệu:
+Suggested data model:
 
 ~~~java
 import java.util.UUID;
@@ -237,7 +237,7 @@ public record DirectoryReference(
 }
 ~~~
 
-Ví dụ lưu trong bảng hoặc sự kiện nghiệp vụ:
+Example stored in a table or business event:
 
 ~~~text
 directory_id     = corp-ad-main
@@ -246,16 +246,16 @@ identifier_value = 00112233-4455-6677-8899-aabbccddeeff
 last_seen_dn     = CN=Linh Nguyen,OU=Employees,DC=corp,DC=example,DC=com
 ~~~
 
-- **directoryId** là tên logic được tổ chức quản lý cho một directory/nguồn danh tính; không nên sử dụng một hostname replica ngẫu nhiên làm khóa duy nhất.
-- **kind** phân biệt schema và cách giải mã.
-- **value** là UUID đã chuẩn hóa. Với AD, phải chuyển đổi từ byte nhị phân trước.
-- **lastSeenDn** là vị trí quan sát gần nhất, dùng như cache hoặc thông tin hiển thị, **không** thay thế định danh bền vững.
+- **directoryId** is a logical name managed by the organization for a directory/identity source; do not use an arbitrary replica hostname as the unique key.
+- **kind** distinguishes the schema and decoding logic.
+- **value** is the normalized UUID. For AD, convert from binary bytes first.
+- **lastSeenDn** is the most recently observed location, used as a cache or display hint—**not** a replacement for the durable identifier.
 
-Nếu cùng một người có object trong hai directory, **không tự nối hai record chỉ vì uid/email/cn giống nhau**. Việc ánh xạ xuyên directory là bài toán identity reconciliation cần quy tắc xác minh riêng.
+If the same person has objects in two directories, **do not automatically merge the two records merely because uid/email/cn match**. Cross-directory mapping is an identity reconciliation problem requiring explicit verification rules.
 
-## 7. Spring LDAP: đọc entryUUID của OpenLDAP bằng LdapTemplate
+## 7. Spring LDAP: Reading OpenLDAP entryUUID with LdapTemplate
 
-Giả sử ứng dụng Spring Boot cấu hình:
+Suppose a Spring Boot application is configured with:
 
 ~~~yaml
 spring:
@@ -266,7 +266,7 @@ spring:
     password: "${LDAP_BIND_PASSWORD}"
 ~~~
 
-**ContextSource base** là **dc=lab,dc=example**, do đó **ou=people** trong truy vấn là base DN tương đối. Vì **entryUUID là operational attribute**, cần yêu cầu nó tường minh:
+The **ContextSource base** is **dc=lab,dc=example**, so **ou=people** in the query is a relative base DN. Because **entryUUID is an operational attribute**, request it explicitly:
 
 ~~~java
 import java.util.List;
@@ -311,13 +311,13 @@ public class OpenLdapIdentityReader {
 }
 ~~~
 
-**query().where("uid").is(uid)** giúp escape dữ liệu vào filter đúng ngữ cảnh, tránh LDAP filter injection. **attrs.get("entryUUID")** có thể vắng nếu ACL hạn chế hoặc server không trả operational attribute theo yêu cầu. Khi thiếu định danh cần thiết cho mapping, báo lỗi có ý nghĩa hơn là âm thầm tạo UUID mới trong Java.
+**query().where("uid").is(uid)** escapes data properly into the filter, preventing LDAP filter injection. **attrs.get("entryUUID")** may be absent if ACLs restrict it or the server does not return the requested operational attribute. When an identifier required for mapping is missing, failing with a meaningful error is safer than silently generating a new UUID in Java.
 
-Ví dụ **AttributesMapper** chỉ đọc các attribute, **không tự cung cấp DN** của entry. Nếu cần trả đồng thời DN hiện tại, có thể sử dụng **ContextMapper** để lấy **DirContextOperations.getDn()** và các attribute; DN nhận được thường là **tương đối với ContextSource base**. Không tự coi chuỗi đó là DN đầy đủ.
+An **AttributesMapper** only reads attributes and **does not automatically provide the entry's DN**. If you also need the current DN, use a **ContextMapper** to read **DirContextOperations.getDn()** alongside attributes; the returned DN is typically **relative to the ContextSource base**. Do not assume that string is a full DN.
 
-### 7.1. Tìm theo entryUUID bằng Spring LDAP
+### 7.1. Searching by entryUUID with Spring LDAP
 
-Sau khi có UUID hợp lệ, câu truy vấn có thể dùng **matching rule uuidMatch** của server:
+Once you have a valid UUID, the query can rely on the server's **uuidMatch matching rule**:
 
 ~~~java
 import java.util.List;
@@ -336,15 +336,15 @@ public List<String> findCurrentUidsById(UUID stableId) {
 }
 ~~~
 
-Đây là phần phương thức minh họa **đặt bên trong service có field ldapTemplate**. **base("")** bắt đầu từ base của ContextSource; nó phù hợp khi entry có thể đổi OU trong cùng suffix. Với directory nhiều suffix, phải tìm trong naming context được phép và có dữ liệu, không suy ra toàn mạng LDAP là một cây duy nhất.
+This is an illustrative method snippet **placed inside a service holding an ldapTemplate field**. **base("")** starts from the ContextSource base; it works well when an entry may move between OUs within the same suffix. For multi-suffix directories, search within allowed naming contexts containing the data rather than assuming the entire LDAP network is one single tree.
 
-Nếu entry đã bị xóa và tạo lại, UUID cũ không khớp object mới. Nếu tài khoản bind không có quyền tìm kiếm trên nhánh mới, câu truy vấn có thể trả rỗng dù ID vẫn tồn tại ở server.
+If the entry was deleted and recreated, the old UUID will not match the new object. If the bind account lacks search permission in the new branch, the query may return empty even though the ID exists on the server.
 
-## 8. Java: chuyển objectGUID của Active Directory sang UUID
+## 8. Java: Converting Active Directory objectGUID to UUID
 
-**java.util.UUID** biểu diễn GUID chuẩn ở dạng hai phần 64-bit. Tuy nhiên, **16 byte objectGUID của AD** có thứ tự byte hỗn hợp; vì vậy **không nên chỉ gọi UUID.nameUUIDFromBytes(...)**, cũng không thể dùng **UUID.fromString(...)** trực tiếp với dữ liệu byte hoặc base64.
+**java.util.UUID** represents a standard GUID as two 64-bit longs. However, **AD's 16-byte objectGUID** uses mixed endianness; therefore, **do not call UUID.nameUUIDFromBytes(...)**, nor can you pass raw bytes or base64 directly into **UUID.fromString(...)**.
 
-Một converter thuần Java, dùng được với JDK 17+:
+A pure Java converter compatible with JDK 17+:
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -371,7 +371,7 @@ public final class ActiveDirectoryGuid {
         long mostSignificant =
             (data1 << 32) | (data2 << 16) | data3;
 
-        // Data4 dùng thứ tự byte như GUID hiển thị.
+        // Data4 keeps the same byte order as the display GUID.
         long leastSignificant =
             ByteBuffer.wrap(bytes, 8, 8)
                       .order(ByteOrder.BIG_ENDIAN)
@@ -397,7 +397,7 @@ public final class ActiveDirectoryGuid {
 }
 ~~~
 
-**Kiểm tra bằng test vector đã biết:**
+**Verify with a known test vector:**
 
 ~~~java
 import java.util.Arrays;
@@ -416,11 +416,11 @@ assertEquals(expected, ActiveDirectoryGuid.fromLdapBytes(raw));
 assertArrayEquals(raw, ActiveDirectoryGuid.toLdapBytes(expected));
 ~~~
 
-Ví dụ test này là **phần thân một phương thức @Test** và yêu cầu JUnit; không phải file Java độc lập. Phép kiểm tra hai chiều giúp phát hiện các lỗi đảo byte, cắt chuỗi UUID hoặc chuyển đổi base64 không đúng.
+This test example is **the body of a @Test method** and requires JUnit; it is not a standalone Java file. Bidirectional verification catches byte-swapping bugs, UUID string truncation, or incorrect base64 conversions.
 
-### 8.1. Kết quả LDIF base64 được xử lý thế nào?
+### 8.1. How Are Base64 LDIF Results Handled?
 
-Nếu **ldapsearch** trả **objectGUID::** kèm base64, bước hợp lý là:
+If **ldapsearch** returns **objectGUID::** with base64, the appropriate steps are:
 
 ~~~java
 import java.util.Base64;
@@ -432,19 +432,19 @@ UUID canonical = ActiveDirectoryGuid.fromLdapBytes(bytes);
 // canonical: 00112233-4455-6677-8899-aabbccddeeff
 ~~~
 
-Với **JNDI**, mục tiêu là nhận thẳng **byte[]** từ thuộc tính objectGUID; không cần chuyển sang base64 rồi lại giải mã trong ứng dụng. Base64 trong LDIF chỉ là cách **biểu diễn trên văn bản**.
+With **JNDI**, the goal is to receive **byte[]** directly from the objectGUID attribute; there is no need to encode to base64 and decode again inside the application. Base64 in LDIF is purely a **text representation**.
 
-## 9. JNDI: yêu cầu objectGUID dạng byte[] và tìm theo GUID
+## 9. JNDI: Requesting objectGUID as byte[] and Searching by GUID
 
-LDAP provider mặc định trong JDK hỗ trợ thuộc tính môi trường:
+The JDK's default LDAP provider supports the environment property:
 
 ~~~text
 java.naming.ldap.attributes.binary = objectGUID
 ~~~
 
-Giá trị là danh sách tên thuộc tính cách nhau bởi dấu cách, ví dụ **objectGUID objectSid**, để provider trả các thuộc tính tương ứng dưới dạng **byte[]** thay vì cố chuyển sang String.
+Its value is a space-separated list of attribute names, such as **objectGUID objectSid**, instructing the provider to return those attributes as **byte[]** instead of attempting to convert them to Strings.
 
-Với Spring Boot/JNDI, có thể bổ sung:
+With Spring Boot/JNDI, you can add:
 
 ~~~yaml
 spring:
@@ -457,7 +457,7 @@ spring:
       "[java.naming.ldap.attributes.binary]": "objectGUID objectSid"
 ~~~
 
-Chỉ dùng cấu hình khi backend tương ứng là AD và tên thuộc tính có ý nghĩa. Với Java, có thể dùng **DirContext.search(...)** và filter arguments nhị phân; JNDI LDAP provider hỗ trợ **byte[]** làm đối số filter cho thuộc tính dạng binary:
+Use this configuration only when the backing directory is AD and those attribute names apply. In Java, you can use **DirContext.search(...)** with binary filter arguments; the JNDI LDAP provider supports **byte[]** as a filter argument for binary attributes:
 
 ~~~java
 import java.util.Hashtable;
@@ -537,26 +537,26 @@ public final class AdGuidLookup {
 }
 ~~~
 
-Điểm quan trọng của ví dụ:
+Key points in this example:
 
-1. **objectGUID={0}** dùng đối số **byte[]** đã chuyển đúng định dạng AD, không gắn trực tiếp chuỗi UUID vào filter.
-2. **SearchControls.setReturningAttributes(...)** yêu cầu objectGUID rõ ràng.
-3. **objectGUID được parse trước khi dùng**; một chuỗi UUID không hợp lệ không được đưa thẳng vào LDAP filter.
-4. **getNameInNamespace()** trả DN hiện tại của entry theo JNDI context, giúp ứng dụng nhận biết việc đổi OU/CN.
-5. **InitialDirContext** và **NamingEnumeration** được đóng để tránh giữ kết nối/tài nguyên.
-6. TLS cần chứng chỉ hợp lệ được JVM tin cậy. Ví dụ chỉ chạy khi đã có endpoint, bind DN, ACL và truststore phù hợp; không đưa mật khẩu thật vào code.
+1. **objectGUID={0}** passes a **byte[]** argument already converted to AD byte order rather than embedding a UUID string directly in the filter.
+2. **SearchControls.setReturningAttributes(...)** explicitly requests objectGUID.
+3. **objectGUID is parsed before use**; an invalid UUID string is never inserted directly into an LDAP filter.
+4. **getNameInNamespace()** returns the entry's current DN according to the JNDI context, allowing the application to observe OU/CN moves.
+5. **InitialDirContext** and **NamingEnumeration** are closed to avoid leaking connections/resources.
+6. TLS requires a valid certificate trusted by the JVM. The example only runs once a valid endpoint, bind DN, ACLs, and truststore are configured; never place real passwords in code.
 
-Nếu truy vấn trả rỗng, kiểm tra **base DN, ACL, filter bytes và directory thực đang kết nối** trước khi kết luận GUID không tồn tại.
+If the query returns empty, check the **base DN, ACLs, filter bytes, and actual connected directory** before concluding the GUID does not exist.
 
-### 9.1. Filter octet-escaped để chẩn đoán từ ldapsearch
+### 9.1. Octet-Escaped Filters for Diagnostics via ldapsearch
 
-Trong LDAP filter, dữ liệu nhị phân có thể được biểu diễn theo **RFC 4515** bằng các octet escape **\hh** (hai ký tự hex trên mỗi byte). Với test vector trên, filter đúng là:
+In LDAP filters, binary data can be represented per **RFC 4515** using octet escapes **\hh** (two hex characters per byte). For the test vector above, the correct filter is:
 
 ~~~text
 (objectGUID=\33\22\11\00\55\44\77\66\88\99\aa\bb\cc\dd\ee\ff)
 ~~~
 
-Ví dụ gọi OpenLDAP client tới AD DS, đặt filter trong **dấu nháy đơn** để shell không xử lý các dấu backslash:
+Example invoking the OpenLDAP client against AD DS, wrapping the filter in **single quotes** so the shell does not interpret the backslashes:
 
 ~~~bash
 ldapsearch -LLL -x -H 'ldaps://dc1.corp.example.com:636' \
@@ -566,11 +566,11 @@ ldapsearch -LLL -x -H 'ldaps://dc1.corp.example.com:636' \
   dn objectGUID
 ~~~
 
-**Không đảo byte dựa trên ký tự của UUID bằng phép reverse toàn bộ chuỗi.** Chỉ ba nhóm Data1/Data2/Data3 được đảo theo quy tắc GUID nhị phân; 8 byte cuối giữ nguyên. Trong code production, ưu tiên **byte[] + filter arguments** với provider đã kiểm chứng, thay vì ghép filter từ input tùy ý.
+**Do not reverse bytes by reversing the entire UUID character string.** Only the three groups Data1/Data2/Data3 are byte-swapped per binary GUID layout; the last 8 bytes stay as-is. In production code, prefer **byte[] + parameterized filter arguments** with a verified provider rather than assembling filters from arbitrary input.
 
-## 10. Spring Data LDAP Repository và khóa @Id
+## 10. Spring Data LDAP Repositories and the @Id Key
 
-Spring Data LDAP ánh xạ entry thành Java object qua **@Entry**, **@Attribute**, **@Id** và **LdapRepository**. Tuy nhiên, trong LDAP ODM, **@Id đại diện cho DN**, không tự đổi sang entryUUID hoặc objectGUID.
+Spring Data LDAP maps entries to Java objects using **@Entry**, **@Attribute**, **@Id**, and **LdapRepository**. However, in LDAP ODM, **@Id represents the DN** and does not automatically switch to entryUUID or objectGUID.
 
 ~~~java
 import javax.naming.Name;
@@ -592,7 +592,7 @@ public class DirectoryPerson {
     @Attribute(name = "cn")
     private String commonName;
 
-    // Constructors và getters/setters được lược bỏ.
+    // Constructors and getters/setters omitted.
 }
 ~~~
 
@@ -606,20 +606,20 @@ public interface DirectoryPersonRepository
 }
 ~~~
 
-Các lời gọi **findById(...)**, **save(...)**, **delete(...)** của repository vẫn làm việc theo ngữ nghĩa LDAP và mapping DN. Đừng thay field **Name dn** bằng **UUID id** rồi kỳ vọng repository tự dùng entryUUID/objectGUID làm primary key như Spring Data JPA.
+Repository calls like **findById(...)**, **save(...)**, and **delete(...)** still operate with LDAP semantics and DN mapping. Do not replace the **Name dn** field with **UUID id** expecting the repository to treat entryUUID/objectGUID as a primary key like Spring Data JPA.
 
-Chiến lược tốt hơn khi ứng dụng cần ID ổn định:
+A better strategy when your application needs stable IDs:
 
-- **Repository** phục vụ CRUD và mapping entry trong cây LDAP.
-- **Identity reader/resolver** đọc entryUUID hoặc objectGUID bằng API phù hợp, có thể là **LdapTemplate** hoặc JNDI.
-- **Domain service** giữ cặp **directoryId + kind + UUID** và tra cứu lại DN hiện tại khi cần thay đổi entry.
-- **Không tự cập nhật entryUUID/objectGUID** khi save entity: chúng là thuộc tính do directory cấp, không phải trường CRUD thông thường.
+- **Repository** handles CRUD and entry mapping within the LDAP tree.
+- **Identity reader/resolver** reads entryUUID or objectGUID via an appropriate API, such as **LdapTemplate** or JNDI.
+- **Domain service** stores the tuple **directoryId + kind + UUID** and re-resolves the current DN whenever an entry must be modified.
+- **Never attempt to update entryUUID/objectGUID** when saving an entity: they are directory-assigned attributes, not normal CRUD fields.
 
-**Cảnh báo mapping:** Việc gắn **@Attribute(name = "entryUUID")** hoặc **@Attribute(name = "objectGUID")** lên entity rồi gọi **save** có thể tương tác với cơ chế đồng bộ thuộc tính của ODM theo cách không mong muốn nếu không cấu hình chỉ đọc/phạm vi cập nhật. Cách an toàn cho bài học là **đọc hai trường này qua projection/mapper riêng** và không đưa chúng vào lệnh Modify. Trong dự án thực, kiểm tra API read-only mapping được phiên bản Spring LDAP hỗ trợ trước khi sử dụng.
+**Mapping warning:** Putting **@Attribute(name = "entryUUID")** or **@Attribute(name = "objectGUID")** on an entity and calling **save** can interact with ODM attribute synchronization in undesirable ways unless read-only/update scope is configured. The safest approach in this lesson is to **read these two fields via a separate projection/mapper** and exclude them from Modify operations. In real projects, verify the read-only mapping support available in your Spring LDAP version before using it.
 
-## 11. Mức trừu tượng nào nên dùng khi hỗ trợ nhiều LDAP server?
+## 11. What Abstraction Level Should Be Used When Supporting Multiple LDAP Servers?
 
-Một service truy vấn cả OpenLDAP và AD cần xử lý **khác biệt nhà cung cấp** tại lớp adapter, thay vì để controller hoặc domain logic biết chi tiết 16 byte little-endian:
+A service querying both OpenLDAP and AD should encapsulate **provider differences** in an adapter layer instead of leaking 16-byte little-endian details into controllers or domain logic:
 
 ~~~java
 import java.util.Optional;
@@ -630,117 +630,117 @@ public interface DirectoryIdentityResolver {
 }
 ~~~
 
-Hai implementation có thể khác nhau:
+Two implementations can differ cleanly:
 
-| Adapter | Cách tìm | Cách đọc ID |
+| Adapter | How It Searches | How It Reads the ID |
 | --- | --- | --- |
-| **OpenLdapIdentityResolver** | Filter **entryUUID** trên suffix phù hợp | UUID String → UUID.fromString |
-| **ActiveDirectoryIdentityResolver** | Filter **objectGUID** bằng byte[] hoặc octet-escaped | byte[16] → ActiveDirectoryGuid.fromLdapBytes |
+| **OpenLdapIdentityResolver** | Filter **entryUUID** under the appropriate suffix | UUID String → UUID.fromString |
+| **ActiveDirectoryIdentityResolver** | Filter **objectGUID** using byte[] or octet-escaped form | byte[16] → ActiveDirectoryGuid.fromLdapBytes |
 
-Nếu có nhiều directory, interface thực tế nên nhận thêm **DirectoryReference** hoặc đối tượng chỉ rõ nguồn. **Optional.empty()** chỉ phù hợp khi tìm kiếm đã hoàn tất thành công mà không có entry. Lỗi TLS, invalidCredentials, referral, ACL hoặc timeout **không nên bị đổi thành Optional.empty()**.
+When multiple directories exist, a real interface should also accept a **DirectoryReference** or an object identifying the source. **Optional.empty()** is only appropriate when the search completed cleanly with no matching entry. TLS errors, invalidCredentials, referrals, ACL denials, or timeouts **must not be swallowed into Optional.empty()**.
 
-Một khi đã resolve được DN hiện tại, có thể tiếp tục dùng **LdapTemplate.lookup(...)**, repository hoặc thao tác **Modify** trong chính context/source hợp lệ. Khi có concurrent rename/move, DN vẫn có thể đổi giữa lúc resolve và lúc sửa; service cần xử lý **noSuchObject** và chính sách retry có giới hạn thay vì tự khẳng định lookup UUID tạo ra khóa bất biến xuyên mọi bước.
+Once the current DN is resolved, you can proceed with **LdapTemplate.lookup(...)**, a repository, or a **Modify** operation against the appropriate context/source. Under concurrent renames/moves, the DN may still change between resolution and modification; the service should handle **noSuchObject** with a bounded retry policy rather than assuming UUID resolution provides a cross-step lock.
 
-## 12. Bảo mật, ACL và quyền riêng tư của identifier
+## 12. Security, ACLs, and Privacy of Identifiers
 
-Một identifier không phải password, nhưng vẫn có giá trị bảo mật và quyền riêng tư:
+An identifier is not a password, yet it still carries security and privacy implications:
 
-- **ACL:** Tài khoản ứng dụng cần quyền tìm/đọc **entryUUID** hoặc **objectGUID**. Bind thành công không chứng minh được attribute hiện diện trong SearchResult. Nếu thiếu trường, phân biệt chưa yêu cầu nó, thiếu quyền, không đúng server hoặc entry không tồn tại.
-- **TLS:** Dùng **LDAPS/StartTLS** có xác minh chứng chỉ để bảo vệ thông tin bind và dữ liệu được truy vấn; không bỏ kiểm tra hostname/truststore để lấy được GUID.
-- **Filter:** Với entryUUID, parse/chuẩn hóa UUID trước khi tạo query. Với objectGUID, dùng 16 byte đúng định dạng và JNDI filter arguments hoặc encoder RFC 4515 kiểm chứng được. Không ghép giá trị HTTP chưa kiểm tra vào LDAP filter.
-- **Authorization:** Người biết GUID không được tự động xem hoặc sửa object. Server vẫn kiểm tra bind DN và ACL; ứng dụng phải kiểm tra thêm quyền nghiệp vụ của người gọi API.
-- **Ghi log:** UUID/GUID ổn định là dữ liệu có thể dùng để liên kết hoạt động qua thời gian. Chỉ log khi cần, hạn chế phạm vi truy cập log và không đưa toàn bộ DN/thuộc tính cá nhân vào thông điệp công khai.
-- **Giới hạn truy vấn:** Tìm theo GUID trên cả suffix có thể tốn tài nguyên; đặt base/scope, size/time limit và xem index hoặc phạm vi GC/replica phù hợp.
-- **Secret management:** Không hardcode mật khẩu bind vào Java, YAML hoặc script chia sẻ; không in biến **LDAP_BIND_PASSWORD** ra console.
+- **ACLs:** The application account needs permission to search/read **entryUUID** or **objectGUID**. A successful bind does not prove the attribute is present in SearchResults. When the field is missing, distinguish between not requesting it, lacking permissions, querying the wrong server, or the entry not existing.
+- **TLS:** Use **LDAPS/StartTLS** with certificate verification to protect bind credentials and queried data; never disable hostname/truststore checks just to read a GUID.
+- **Filters:** For entryUUID, parse/normalize the UUID before building the query. For objectGUID, use properly formatted 16-byte arrays with JNDI filter arguments or a verified RFC 4515 encoder. Never concatenate unvalidated HTTP input into an LDAP filter.
+- **Authorization:** Knowing a GUID does not grant permission to view or modify an object. The server still enforces bind DN and ACLs; the application must also enforce the API caller's business permissions.
+- **Logging:** Persistent UUIDs/GUIDs can correlate activity across time. Log them only when needed, restrict log access, and avoid dumping full DNs or personal attributes into public messages.
+- **Query limits:** Searching by GUID across an entire suffix can be expensive; configure base/scope, size/time limits, and check indexing or GC/replica scope.
+- **Secret management:** Never hardcode bind passwords in Java, YAML, or shared scripts; never print **LDAP_BIND_PASSWORD** to the console.
 
-Đừng lẫn lộn **UUID/GUID dùng nhận diện object** với **SID/chính sách nhóm dùng phân quyền** ở Active Directory. Khả năng đọc được identifier không cấp thêm quyền thao tác với object.
+Do not confuse **UUID/GUID used for object identification** with **SIDs/group policies used for authorization** in Active Directory. Being able to read an identifier grants no extra operational rights over the object.
 
-## 13. Tình huống nhất quán, replication và tích hợp
+## 13. Consistency, Replication, and Integration Scenarios
 
-### 13.1. Rename/move cùng directory
+### 13.1. Rename/Move Within the Same Directory
 
-Ứng dụng lưu **entryUUID** hoặc **objectGUID** và cache DN cũ. Khi gặp **NameNotFoundException** ở DN cũ, có thể thử tìm lại theo identifier trên một search base thích hợp. Nếu tìm thấy, cập nhật **lastSeenDn** rồi thực hiện lại thao tác đọc. Với lệnh ghi, cần xem xét tính idempotent và biến đổi đồng thời, không retry tùy tiện.
+An application stores **entryUUID** or **objectGUID** and caches the old DN. When encountering **NameNotFoundException** on the old DN, it can re-search by identifier under an appropriate search base. If found, update **lastSeenDn** and retry the read. For writes, consider idempotency and concurrent mutations rather than retrying blindly.
 
-### 13.2. Xóa và tái tạo với cùng uid
+### 13.2. Delete and Recreate with the Same uid
 
-Nếu người quản trị xóa rồi tạo lại **uid=linh**, entry mới có thể giữ uid và DN cũ nhưng nhận UUID/GUID mới. Ứng dụng không nên tự chuyển mọi quan hệ lịch sử, quyền hoặc dữ liệu nhạy cảm của object cũ sang object mới chỉ vì cùng uid.
+If an administrator deletes and recreates **uid=linh**, the new entry may keep the old uid and DN while receiving a new UUID/GUID. The application must not automatically transfer historical relationships, permissions, or sensitive data from the old object to the new one simply because the uid matches.
 
-### 13.3. Replication đa máy chủ
+### 13.3. Multi-Server Replication
 
-Các replica trong cùng hệ thống directory thường được kỳ vọng tái hiện cùng object và định danh, nhưng dữ liệu có thể **chưa đồng bộ tại thời điểm đọc**. Khi search theo ID trả rỗng trên node B nhưng có kết quả ở node A, cần xác định endpoint, naming context, replication lag và cấu hình global catalog/referral. Identifier ổn định không tạo ra read-after-write consistency trên mọi replica.
+Replicas within the same directory system are generally expected to represent the same objects and identifiers, yet data may **not yet be synchronized at read time**. When an ID search returns empty on node B while succeeding on node A, check the endpoint, naming context, replication lag, and Global Catalog/referral configuration. A stable identifier does not create read-after-write consistency across all replicas.
 
-### 13.4. Chuyển directory hoặc đồng bộ người dùng
+### 13.4. Directory Migration or User Synchronization
 
-Một hệ thống đồng bộ từ OpenLDAP sang AD có thể tạo user object mới trên AD. Dù hai object đại diện cho cùng người ngoài đời, chúng thường có **hai ID directory khác nhau**. Nếu có yêu cầu hợp nhất, lưu bảng ánh xạ nguồn–đích qua quy trình được phê duyệt; không giả định entryUUID = objectGUID.
+A sync system provisioning users from OpenLDAP into AD may create new user objects in AD. Even though both objects represent the same real-world person, they typically have **two different directory IDs**. If merging is required, maintain an approved source–target mapping table; never assume entryUUID = objectGUID.
 
-## 14. Kiểm thử tích hợp trên hai loại directory
+## 14. Integration Testing Across Both Directory Types
 
-Test mock chỉ xác nhận hàm chuyển đổi và logic Java; không xác nhận schema, ACL, objectClass hay hành vi LDAP server. Cần có test riêng cho **OpenLDAP** và **AD DS**, hoặc môi trường lab có cùng đặc tính tương ứng.
+Mock tests only verify conversion helpers and Java logic; they do not validate schemas, ACLs, objectClasses, or LDAP server behavior. Maintain separate tests for **OpenLDAP** and **AD DS**, or lab environments matching their characteristics.
 
-| Kịch bản | Kiểm thử với OpenLDAP | Kiểm thử với AD DS |
+| Scenario | Testing with OpenLDAP | Testing with AD DS |
 | --- | --- | --- |
-| Tạo object mới | Server tự sinh **entryUUID** | Domain controller tự sinh **objectGUID** |
-| Đọc ID | Request explicit **entryUUID** | Request explicit **objectGUID**, nhận **byte[]** |
-| Kiểm tra định dạng | Parse String bằng UUID.fromString | Chuyển byte[16] bằng converter |
-| Rename/move | Đọc ID trước/sau Modify DN | Đọc GUID trước/sau rename/move được hỗ trợ |
-| Lookup ID sau move | Search theo entryUUID từ base đủ rộng | Filter byte objectGUID từ naming context phù hợp |
-| Xóa và tạo lại | ID mới khác ID cũ | GUID mới khác GUID cũ |
-| ACL | Bind reader có/không có quyền đọc/search entryUUID | Reader có/không có quyền đọc objectGUID |
-| Replication | Kiểm tra cùng entry trên những replica được cấu hình | Kiểm tra trên DC/GC và domain phù hợp |
-| Lỗi mapping | Thuộc tính chưa requested, String không hợp lệ | Byte sai độ dài, nhầm endian, JNDI trả String |
+| Create new object | Server auto-generates **entryUUID** | Domain controller auto-generates **objectGUID** |
+| Read ID | Explicitly request **entryUUID** | Explicitly request **objectGUID**, receive **byte[]** |
+| Format validation | Parse String with UUID.fromString | Convert byte[16] with converter |
+| Rename/move | Read ID before/after Modify DN | Read GUID before/after supported rename/move |
+| ID lookup after move | Search by entryUUID from sufficiently broad base | Filter binary objectGUID from appropriate naming context |
+| Delete and recreate | New ID differs from old ID | New GUID differs from old GUID |
+| ACLs | Reader bind with/without entryUUID read/search rights | Reader with/without objectGUID read rights |
+| Replication | Verify the same entry across configured replicas | Verify across appropriate DC/GC and domain |
+| Mapping errors | Attribute not requested, invalid String | Wrong byte length, wrong endianness, JNDI returning String |
 
-### 14.1. Những phép thử tối thiểu
+### 14.1. Minimum Verification Tests
 
-1. **Unit test converter:** dùng vector GUID **00112233-4455-6677-8899-aabbccddeeff**, kiểm tra cả từ byte sang UUID và từ UUID về byte. Với input dài 15 hoặc 17 byte phải báo lỗi.
-2. **Integration test OpenLDAP:** thêm một entry giả, đọc entryUUID, đổi DN, đọc lại và xác nhận **UUID giữ nguyên**. Không tự thêm entryUUID vào LDIF.
-3. **Integration test AD:** đọc objectGUID dưới dạng byte[], chuyển UUID, truy vấn lại bằng byte[] filter, so sánh DN/objectGUID.
-4. **Search base:** đưa entry sang OU khác và chứng minh search theo ID dưới OU cũ có thể không thấy, nhưng tìm từ suffix phù hợp có thể thấy.
-5. **ACL:** dùng tài khoản giống ứng dụng thực, không chỉ tài khoản admin.
-6. **Recreate:** xóa và thêm object mới có cùng tên trong môi trường lab, xác minh định danh mới khác.
-7. **Failure path:** thiếu quyền, lỗi TLS, timeout, sai filter và sai thuộc tính phải được phân biệt với “không tìm được object”.
+1. **Converter unit test:** use the GUID vector **00112233-4455-6677-8899-aabbccddeeff** to test both bytes-to-UUID and UUID-to-bytes. Inputs of 15 or 17 bytes must throw an error.
+2. **OpenLDAP integration test:** add a dummy entry, read entryUUID, modify its DN, re-read, and confirm the **UUID stays identical**. Do not add entryUUID manually in the LDIF.
+3. **AD integration test:** read objectGUID as byte[], convert to UUID, re-query using a byte[] filter, and compare DN/objectGUID.
+4. **Search base:** move an entry to another OU and prove searching by ID under the old OU misses it while searching from the appropriate suffix finds it.
+5. **ACLs:** test with an application-like account, not only an admin account.
+6. **Recreate:** delete and add a new object with the same name in the lab environment and verify the new identifier differs.
+7. **Failure paths:** missing permissions, TLS errors, timeouts, malformed filters, and missing attributes must be distinguished from "object not found."
 
-Khi so sánh UUID, nên so sánh **đối tượng UUID/canonical form** thay vì so sánh chuỗi có dấu ngoặc, chữ hoa/chữ thường hay base64. Với objectGUID, phải kiểm tra byte-order bằng test vector cố định để tránh unit test hai hàm cùng sai nhưng vẫn round-trip thành công.
+When comparing UUIDs, compare **UUID objects / canonical forms** rather than raw strings with braces, mixed casing, or base64. For objectGUID, always verify byte order against a fixed test vector so two symmetrically buggy functions do not pass a round-trip test.
 
-## 15. Các lỗi thường gặp và hướng chẩn đoán
+## 15. Common Errors and Troubleshooting Guide
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| **ldapsearch không trả entryUUID** | Chưa yêu cầu operational attribute, ACL hạn chế hoặc server không hỗ trợ | Request **entryUUID** tường minh; kiểm tra Root DSE/schema và quyền |
-| **objectGUID hiển thị dấu :: trong LDIF** | Giá trị là bytes được encode base64 | Decode base64 rồi chuyển endian phù hợp |
-| **UUID Java khác GUID AD hiển thị** | Xử lý cả 16 byte theo cùng endian hoặc đảo byte sai | Kiểm tra Data1/Data2/Data3 bằng test vector |
-| **ClassCastException: String → byte[]** | JNDI không đánh dấu objectGUID là binary | Cấu hình **java.naming.ldap.attributes.binary** |
-| **UUID tìm không thấy sau khi đổi OU** | Search base quá hẹp, ACL hoặc replica chưa đồng bộ | Tìm từ suffix được phép; kiểm tra source và replication |
-| **Tìm theo UUID có kết quả trên server A nhưng không trên B** | Khác directory, naming context, referral hoặc replication lag | Ghi endpoint và directoryId, kiểm tra topology |
-| **Repository.findById không nhận UUID** | @Id của LDAP ODM là **DN**, không phải GUID/UUID | Giữ field Name dn; tách identity resolver |
-| **Sửa entryUUID/objectGUID bị từ chối** | Server gán và quản lý thuộc tính | Không Modify; chỉ đọc qua projection |
-| **DN cũ trả noSuchObject (32)** | Entry được move/rename, bị xóa hoặc bị ACL che | Tìm lại theo ID, phân biệt deleted/recreated |
-| **Có UUID nhưng không được đọc thông tin** | Identifier không phải quyền truy cập | Kiểm tra ACL và authorization nghiệp vụ |
+| **ldapsearch omits entryUUID** | Operational attribute not requested, restricted by ACL, or unsupported by server | Explicitly request **entryUUID**; inspect Root DSE/schema and permissions |
+| **objectGUID shows :: in LDIF** | Value is base64-encoded binary bytes | Base64-decode then apply proper endianness conversion |
+| **Java UUID differs from AD display GUID** | Decoding all 16 bytes with uniform endianness or wrong byte swap | Validate Data1/Data2/Data3 against the test vector |
+| **ClassCastException: String → byte[]** | JNDI did not mark objectGUID as binary | Configure **java.naming.ldap.attributes.binary** |
+| **UUID not found after OU move** | Search base too narrow, ACL restriction, or unsynced replica | Search from an allowed suffix; inspect source and replication |
+| **UUID search succeeds on server A but not B** | Different directory, naming context, referral, or replication lag | Record endpoint and directoryId; check topology |
+| **Repository.findById rejects UUID** | LDAP ODM @Id is **DN**, not GUID/UUID | Keep the Name dn field; separate an identity resolver |
+| **Modifying entryUUID/objectGUID is rejected** | Server assigns and manages the attribute | Do not Modify; read via projection only |
+| **Old DN returns noSuchObject (32)** | Entry moved/renamed, deleted, or hidden by ACL | Re-locate by ID; distinguish deleted vs. recreated |
+| **Have UUID but cannot read details** | Identifier is not an access grant | Check ACLs and business authorization |
 
-Quy trình chẩn đoán phù hợp: **xác định directory → xác minh bind → yêu cầu identifier tường minh → kiểm tra kiểu String/byte[] → chuẩn hóa UUID → kiểm tra base/filter/ACL → kiểm tra DN mới và trạng thái replica**. Đừng “sửa” lỗi nhầm byte bằng cách tạo mới một GUID tùy ý, vì việc đó sẽ làm hỏng liên kết nghiệp vụ.
+A reliable diagnostic workflow: **identify directory → verify bind → request identifier explicitly → verify String/byte[] type → normalize UUID → check base/filter/ACL → inspect new DN and replica state**. Never "fix" a byte-order mistake by generating an arbitrary new GUID, as doing so corrupts business associations.
 
-## 16. Câu hỏi ôn tập và tổng kết
+## 16. Review Questions and Summary
 
-1. DN khác **entryUUID/objectGUID** ở đặc tính nào khi người dùng bị chuyển OU?
-2. Vì sao **entryUUID** có thể không xuất hiện trong output ldapsearch khi chỉ yêu cầu **cn/mail**?
-3. Hai dấu hai chấm **objectGUID::** trong LDIF có ý nghĩa gì?
-4. Với GUID **00112233-4455-6677-8899-aabbccddeeff**, 16 byte của AD phải được sắp theo thứ tự nào?
-5. Vì sao **UUID.fromString(...)** không thể được dùng trực tiếp với thuộc tính objectGUID nhị phân?
-6. Tại sao **@Id** trong Spring Data LDAP Repository không tự động trở thành entryUUID hoặc objectGUID?
-7. Có thể dùng entryUUID hoặc objectGUID làm **optimistic locking version** hay không?
-8. Khi xóa rồi tạo lại entry với cùng DN, định danh ổn định giúp phát hiện điều gì?
-9. Vì sao cần lưu thêm **directoryId** và **identifier kind** nếu hệ thống truy cập nhiều directory?
-10. Làm thế nào kiểm chứng một ID vẫn nhận diện đúng object sau rename/move, kể cả khi có nhiều replica?
+1. How does a DN differ from **entryUUID/objectGUID** when a user is moved to a different OU?
+2. Why might **entryUUID** be absent from ldapsearch output when only **cn/mail** are requested?
+3. What does the double colon in **objectGUID::** mean in LDIF?
+4. For the GUID **00112233-4455-6677-8899-aabbccddeeff**, in what order do AD's 16 bytes appear?
+5. Why can **UUID.fromString(...)** not be called directly on the binary objectGUID attribute?
+6. Why does **@Id** in a Spring Data LDAP Repository not automatically become entryUUID or objectGUID?
+7. Can entryUUID or objectGUID be used as an **optimistic locking version**?
+8. When an entry is deleted and recreated with the same DN, what does the stable identifier help detect?
+9. Why must **directoryId** and **identifier kind** also be stored when a system accesses multiple directories?
+10. How do you verify that an ID still identifies the right object after a rename/move, even across multiple replicas?
 
-**Ghi nhớ:** **entryUUID** của OpenLDAP và **objectGUID** của Active Directory giúp nhận diện entry/object ổn định hơn **DN**, nhưng không cùng định dạng truyền dữ liệu. **entryUUID** thường đọc dưới dạng chuỗi UUID operational attribute; **objectGUID** là 16 byte theo biểu diễn GUID của Microsoft và cần chuyển đúng endian. Trong Spring Data LDAP, **@Id vẫn là DN**: dùng repository cho LDAP CRUD/mapping và tách một lớp resolver cho khóa bền vững. Luôn gắn ID với directory nguồn, yêu cầu attribute tường minh, kiểm tra ACL/TLS và thử nghiệm trên loại server thực tế.
+**Takeaway:** OpenLDAP's **entryUUID** and Active Directory's **objectGUID** identify entries/objects more stably than **DNs**, but they do not share the same wire format. **entryUUID** is normally read as a UUID-formatted operational attribute string; **objectGUID** is 16 bytes in Microsoft's GUID binary layout and requires proper endianness conversion. In Spring Data LDAP, **@Id remains the DN**: use repositories for LDAP CRUD/mapping and separate a resolver layer for durable keys. Always associate IDs with their source directory, request attributes explicitly, verify ACLs/TLS, and test against the actual target server type.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 4530 — LDAP entryUUID Operational Attribute](https://www.rfc-editor.org/rfc/rfc4530.html): cú pháp UUID, SINGLE-VALUE, NO-USER-MODIFICATION và hành vi định danh entry.
-- [Microsoft — objectGUID attribute schema](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adls/f5f15ec2-427e-4ebe-bb64-2493cf1d032f): OID, kiểu dữ liệu, giới hạn 16 byte và systemOnly.
-- [Microsoft — Object-Guid attribute](https://learn.microsoft.com/en-us/windows/win32/adschema/a-objectguid): ID được AD gán và giữ trong đời sống của object.
-- [Microsoft — Using objectGUID to Bind to an Object](https://learn.microsoft.com/en-us/windows/win32/ad/using-objectguid-to-bind-to-an-object): vì sao DN thay đổi còn GUID giữ nguyên khi rename/move.
-- [Microsoft — GUID binary order in LDAP filters](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-5136): đảo byte ba nhóm đầu trước khi tạo filter.
-- [Oracle — JNDI/LDAP Attributes Binary](https://docs.oracle.com/javase/8/docs/technotes/guides/jndi/jndi-ldap-gl.html): **java.naming.ldap.attributes.binary** và kiểu giá trị JNDI.
-- [Java JNDI — DirContext](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/directory/DirContext.html): LDAP search với tham số filter nhị phân.
-- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): ánh xạ kết quả và truy vấn LDAP.
-- [Spring Data LDAP — Reference](https://docs.spring.io/spring-data/ldap/reference/): repository, @Entry và LDAP object-directory mapping.
+- [RFC 4530 — LDAP entryUUID Operational Attribute](https://www.rfc-editor.org/rfc/rfc4530.html): UUID syntax, SINGLE-VALUE, NO-USER-MODIFICATION, and entry identification behavior.
+- [Microsoft — objectGUID attribute schema](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adls/f5f15ec2-427e-4ebe-bb64-2493cf1d032f): OID, data type, 16-byte constraint, and systemOnly.
+- [Microsoft — Object-Guid attribute](https://learn.microsoft.com/en-us/windows/win32/adschema/a-objectguid): ID assigned by AD and preserved over the object's lifetime.
+- [Microsoft — Using objectGUID to Bind to an Object](https://learn.microsoft.com/en-us/windows/win32/ad/using-objectguid-to-bind-to-an-object): why DN changes while GUID stays constant on rename/move.
+- [Microsoft — GUID binary order in LDAP filters](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-5136): byte ordering of the first three groups when constructing filters.
+- [Oracle — JNDI/LDAP Attributes Binary](https://docs.oracle.com/javase/8/docs/technotes/guides/jndi/jndi-ldap-gl.html): **java.naming.ldap.attributes.binary** and JNDI value types.
+- [Java JNDI — DirContext](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/directory/DirContext.html): LDAP search with binary filter parameters.
+- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): result mapping and LDAP queries.
+- [Spring Data LDAP — Reference](https://docs.spring.io/spring-data/ldap/reference/): repositories, @Entry, and LDAP object-directory mapping.

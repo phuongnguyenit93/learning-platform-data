@@ -1,47 +1,47 @@
-# Bản sao, chuyển đổi dự phòng và tái cân bằng cụm Couchbase
+# Replicas, Failover, and Rebalancing in a Couchbase Cluster
 
-> **Chương:** Nền tảng Couchbase  
-> **Ngữ cảnh:** `SPRING_DATA_COUCHBASE` — xây dựng tầng truy cập Couchbase qua document mapping, repository, `CouchbaseTemplate` và SQL++; hiểu tác động của hạ tầng đến TTL, CAS, transaction, chỉ mục, độ bền ghi, tính nhất quán và API reactive.
+> **Chapter:** Couchbase Foundations  
+> **Context:** `SPRING_DATA_COUCHBASE` — building the Couchbase data access layer with document mapping, repositories, `CouchbaseTemplate`, and SQL++; understanding how infrastructure impacts TTL, CAS, transactions, indexes, write durability, consistency, and reactive APIs.
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **data replica**, **index replica**, **XDCR** và **backup**; xác định chính xác loại sự cố mỗi cơ chế có thể giải quyết.
-2. Giải thích bản **active** và **replica** của vBucket, điều kiện để tiếp quản khi Data node lỗi và giới hạn về độ mới của bản sao.
-3. Phân biệt **failover**, **recovery** và **rebalance**; hiểu quá trình chuyển node bị lỗi thành topology khỏe mạnh trở lại.
-4. Đánh giá sự khác nhau giữa failover có kế hoạch, failover khẩn cấp và cấu hình tự động failover.
-5. Chọn yêu cầu **durability**, retry/idempotency và chiến lược đọc nhất quán khi thao tác ghi có thể bị gián đoạn.
-6. Liên hệ hành vi cluster với **Spring Data Couchbase**: `save`, `findById`, repository query SQL++, `@Version`, CouchbaseTemplate và reactive API.
-7. Lập kế hoạch năng lực dự phòng, theo dõi hệ thống và diễn tập một node không khả dụng.
+1. Distinguish **data replicas**, **index replicas**, **XDCR**, and **backups**; identify the exact failure classes each mechanism addresses.
+2. Explain **active** and **replica** vBuckets, eligibility conditions for takeover when a Data node fails, and replica freshness limitations.
+3. Distinguish **failover**, **recovery**, and **rebalance**; understand the workflow of restoring a failed node back to a healthy topology.
+4. Evaluate differences among planned failover, emergency failover, and automatic failover configurations.
+5. Choose **durability** requirements, retry/idempotency rules, and consistent read strategies when write operations may be interrupted.
+6. Connect cluster behavior to **Spring Data Couchbase**: `save`, `findById`, SQL++ repository queries, `@Version`, `CouchbaseTemplate`, and reactive APIs.
+7. Plan standby capacity, system monitoring, and drills for single-node unavailability.
 
-## 2. Vì sao cần bản sao và cơ chế chuyển đổi dự phòng?
+## 2. Why Do We Need Replicas and Failover Mechanisms?
 
-Một cluster Couchbase thường chạy trên nhiều node. Để cung cấp dịch vụ ổn định khi phần cứng hoặc mạng lỗi, Couchbase có thể tạo **replica dữ liệu** trên những Data node khác. Khi một Data node không còn phục vụ, cluster có thể chuyển vai trò của các phân vùng dữ liệu liên quan sang bản sao đủ điều kiện.
+A Couchbase cluster typically runs across multiple nodes. To provide stable service during hardware or network failures, Couchbase can maintain **data replicas** on other Data nodes. When a Data node can no longer serve requests, the cluster can transfer ownership of the affected data partitions to eligible replicas.
 
-Điều này hỗ trợ mục tiêu **high availability** (tính sẵn sàng cao), nhưng cần phân biệt ba mục tiêu:
+This supports **high availability**, though three distinct goals must be separated:
 
-| Mục tiêu | Câu hỏi | Cơ chế liên quan |
+| Goal | Question | Related Mechanisms |
 |---|---|---|
-| **Availability** | Khi một node lỗi, ứng dụng có tiếp tục truy cập được không? | Replica, failover, nhiều node cho các service, routing SDK |
-| **Durability** | Một ghi đã được xác nhận sẽ tồn tại qua những sự cố nào? | Durability level, trạng thái replica/persistence |
-| **Recoverability** | Sau xóa nhầm, hỏng logic hoặc sự cố lớn, có thể lấy lại dữ liệu không? | Backup/restore, kế hoạch DR, có thể thêm XDCR |
+| **Availability** | When a node fails, can the application continue serving requests? | Replicas, failover, multiple nodes per service, SDK routing |
+| **Durability** | Which failures will an acknowledged write survive? | Durability levels, replication/persistence state |
+| **Recoverability** | After accidental deletion, logic corruption, or major disasters, can data be restored? | Backup/restore, DR plan, optionally XDCR |
 
-Chỉ tạo replica không tự đáp ứng đủ cả ba mục tiêu. Ví dụ, nếu ứng dụng xóa nhầm một đơn hàng, thao tác xóa đó có thể được sao chép sang replica. **Replica không phải bản lưu lịch sử để undo.**
+Creating replicas alone does not satisfy all three goals. For example, if an application accidentally deletes an order, that deletion is replicated to the replicas as well. **Replicas are not an undo history.**
 
-Một bài toán cụ thể:
+Consider a concrete problem:
 
-> Hệ thống bán hàng cần chịu được lỗi một Data node mà vẫn phục vụ thao tác tìm đơn theo ID, truy vấn đơn đã thanh toán và tránh ghi trùng khi client retry.
+> An e-commerce system must tolerate the failure of one Data node while continuing to look up orders by ID, query paid orders, and prevent duplicate writes during client retries.
 
-Ta phải xem xét ít nhất **Data replica, Query/Index Service availability, durability và semantics retry**. Nắm rõ từng lớp giúp thiết kế đúng yêu cầu mà không nhầm một cơ chế thành giải pháp cho mọi lỗi.
+We must evaluate at least **data replicas, Query/Index Service availability, durability, and retry semantics**. Understanding each layer helps design exact solutions without treating one mechanism as a cure-all.
 
-## 3. Cơ sở kỹ thuật: vBucket active và replica
+## 3. Technical Foundation: Active and Replica vBuckets
 
-Couchbase chia dữ liệu của một bucket thành các **vBucket**, tức phân vùng logic. Tại một thời điểm, một vBucket có một **active** chịu trách nhiệm chính cho thao tác KV và có thể có một số **replica** theo cấu hình bucket và điều kiện cluster.
+Couchbase splits a bucket's data into **vBuckets**, i.e., logical partitions. At any moment, a vBucket has one **active** copy primarily responsible for KV operations and optionally one or more **replicas** depending on bucket configuration and cluster state.
 
-Ví dụ minh họa cluster ba Data node A, B, C với một data replica:
+Illustrative example of a three-Data-node cluster (A, B, C) with one data replica:
 
-| vBucket minh họa | Active | Replica |
+| Sample vBucket | Active | Replica |
 |---|---|---|
 | `V0` | A | B |
 | `V1` | B | C |
@@ -50,7 +50,7 @@ Ví dụ minh họa cluster ba Data node A, B, C với một data replica:
 | `V4` | B | A |
 | `V5` | C | B |
 
-**Các tên V0–V5 chỉ là ví dụ**, không phải số vBucket thực tế hoặc bản đồ do Couchbase trả về. Một Data node thực tế có thể chứa nhiều active và replica vBucket; chúng được phân phối để đáp ứng topology.
+**Names V0–V5 are illustrative only**, not actual vBucket counts or maps returned by Couchbase. A real Data node holds many active and replica vBuckets distributed according to the cluster topology.
 
 ~~~mermaid
 flowchart LR
@@ -71,146 +71,146 @@ flowchart LR
     C2 -->|"Data replication"| A2
 ~~~
 
-Document `order::1001` trong `commerce.sales.orders` được SDK ánh xạ vào một vBucket dựa trên khóa. Khi SDK gọi `get("order::1001")`, nó sử dụng **vBucket map** để định tuyến tới Data node giữ bản active. Collection là không gian tên logic; ứng dụng không tự chọn node lưu document.
+Document `order::1001` in `commerce.sales.orders` is mapped by the SDK to a vBucket based on its key. When the SDK calls `get("order::1001")`, it uses the **vBucket map** to route to the Data node holding the active copy. A collection is a logical namespace; the application does not manually choose which node stores a document.
 
-### Active và replica khác nhau ở đâu?
+### How Do Active and Replica Differ?
 
-- **Active vBucket:** nhận và phục vụ những thao tác KV bình thường với document thuộc phân vùng đó.
-- **Replica vBucket:** nhận bản sao thay đổi dữ liệu để phục vụ tính sẵn sàng và phục hồi, tùy điều kiện replication/durability.
-- **SDK cluster map:** ánh xạ mỗi vBucket đến node active hiện tại, giúp client chuyển đường truy cập khi phân vùng đổi owner.
+- **Active vBucket:** receives and serves standard KV operations for documents in that partition.
+- **Replica vBucket:** receives replicated mutations to support availability and recovery, subject to replication/durability conditions.
+- **SDK cluster map:** maps each vBucket to its current active node, allowing clients to redirect traffic when partition ownership changes.
 
-Replica dữ liệu được duy trì từ hoạt động sao chép thay đổi nội bộ (các cơ chế như DCP tùy vai trò và phiên bản). Mặc định không nên coi replica **luôn đồng bộ tức thì** với active ở mọi thời điểm. Vì thế, khả năng chịu lỗi và mức mất dữ liệu tiềm tàng còn phụ thuộc vào tình trạng sao chép và yêu cầu độ bền của từng mutation.
+Data replicas are maintained by internal mutation replication (mechanisms such as DCP depending on role and version). By default, do not assume replicas are **always instantaneously synchronized** with the active copy at every moment. Therefore, fault tolerance and potential data loss depend on replication status and per-mutation durability requirements.
 
-## 4. Bốn cơ chế thường bị gọi chung là “replication”
+## 4. Four Mechanisms Often Grouped Together as "Replication"
 
-| Cơ chế | Cấp dữ liệu / tác dụng | Hỗ trợ tình huống | Không tự giải quyết |
+| Mechanism | Data Scope / Effect | Helps With | Does Not Solve by Itself |
 |---|---|---|---|
-| **Data replica** | Bản sao vBucket trong cluster | Mất Data node, failover dữ liệu khi có bản sao phù hợp | Backup; lỗi logic; truy vấn SQL++ nếu mất Query/Index Service |
-| **Index replica** | Bản sao Global Secondary Index (GSI) | Tăng availability của index khi Index node lỗi | Sao lưu body document hoặc xử lý lỗi Data Service |
-| **XDCR** | Cross Datacenter Replication giữa các bucket/cluster theo cấu hình | Sao chép dữ liệu qua cluster/region, hỗ trợ chiến lược DR | Transaction xuyên cluster; bảo đảm không mất dữ liệu trong mọi trường hợp; backup lịch sử |
-| **Backup/restore** | Bản lưu độc lập có quy trình phục hồi | Xóa nhầm, lỗi logic, mất dữ liệu diện rộng, phục hồi điểm đã sao lưu | Đáp ứng truy vấn online ngay khi node hỏng |
+| **Data replica** | vBucket copies within the cluster | Data node loss, data failover when eligible copies exist | Backups; logic bugs; SQL++ queries if Query/Index Services fail |
+| **Index replica** | Copies of Global Secondary Indexes (GSIs) | Improves index availability when an Index node fails | Backing up document bodies or handling Data Service outages |
+| **XDCR** | Cross Datacenter Replication between buckets/clusters per config | Replicating data across clusters/regions, supporting DR strategies | Cross-cluster transactions; zero data loss in all scenarios; historical point-in-time backups |
+| **Backup/restore** | Independent stored snapshots with restore procedures | Accidental deletes, logic bugs, widespread data loss, point-in-time recovery | Serving live online queries immediately when a node crashes |
 
-### 4.1. Data replica nằm trong phạm vi bucket
+### 4.1. Data Replicas Are Bucket-Scoped
 
-Cấu hình số lượng data replica gắn với bucket và phải phù hợp số Data node/failure domain khả dụng. **Replica của bucket này không tự bảo vệ bucket khác**; mỗi bucket có cấu hình riêng.
+The number of data replicas is configured per bucket and must align with available Data nodes/failure domains. **Replicas of one bucket do not protect another bucket**; each bucket has its own configuration.
 
-Vì active và replica cần được phân phối hợp lý, không thể kết luận một bucket có thể chịu hỏng bất kỳ số node nào chỉ từ số replica khai báo. Cần kiểm tra placement, dung lượng, nhóm server và trạng thái sức khỏe thực tế.
+Because active and replica partitions must be properly placed, you cannot conclude a bucket survives arbitrary node losses solely from the configured replica count. Always verify actual placement, capacity, server groups, and cluster health.
 
-### 4.2. Index replica không phải data replica
+### 4.2. Index Replicas Are Not Data Replicas
 
-Để truy vấn theo thuộc tính, Query Service thường dùng các GSI của Index Service. Một cluster có đủ data replica nhưng chỉ một bản GSI trên một Index node vẫn có nguy cơ **KV hoạt động trong khi SQL++ bị gián đoạn** nếu index không khả dụng.
+For attribute-based queries, the Query Service typically relies on GSIs managed by the Index Service. A cluster with sufficient data replicas but only a single GSI copy on one Index node still risks **KV working while SQL++ fails** if that index becomes unavailable.
 
-Khi cần HA cho SQL++, cân nhắc số **Query node**, replica cho **GSI** và các yêu cầu capacity của Index Service. Chỉ mục có thể được tạo với cấu hình replica phù hợp phiên bản/server; ví dụ cấu hình `num_replica` trong tùy chọn tạo index thường cần đủ Index node khả dụng.
+When SQL++ high availability is needed, consider **Query node** count, **GSI** replicas, and Index Service capacity requirements. Indexes can be created with replica settings suited to your server/version; for instance, `num_replica` in index creation options generally requires enough available Index nodes.
 
-### 4.3. XDCR và backup không đồng nghĩa HA nội cụm
+### 4.3. XDCR and Backups Are Not Intra-Cluster HA
 
-XDCR chủ yếu phục vụ replication giữa các cluster theo topology và chính sách đã thiết kế. Nó thường có tính bất đồng bộ, phụ thuộc lag, conflict resolution và môi trường triển khai. Truyền dữ liệu sang cluster khác **không tự chuyển ứng dụng sang cluster DR**; cần kế hoạch điều phối ứng dụng, DNS, credentials và kiểm tra consistency khi chuyển vùng.
+XDCR primarily handles cross-cluster replication according to configured topology and policies. It is typically asynchronous and subject to lag, conflict resolution, and environment constraints. Replicating data to another cluster **does not automatically fail over applications to the DR cluster**; you need application routing, DNS, credentials, and consistency checks for regional failover.
 
-Backup cung cấp điểm khôi phục độc lập, nên phải được kiểm thử restore, bảo vệ quyền và lưu theo chính sách. Một thiết kế trưởng thành có thể dùng **replica + backup**, và bổ sung **XDCR** khi có yêu cầu DR giữa các cluster.
+Backups provide independent recovery points and therefore must undergo restore drills, access protection, and retention policies. A mature architecture often combines **replicas + backups**, adding **XDCR** when cross-cluster DR is required.
 
-## 5. Failover là gì?
+## 5. What Is Failover?
 
-**Failover** là quá trình đưa một node không còn khả năng phục vụ ra khỏi vai trò đang đảm nhiệm và cho cluster tiếp tục hoạt động qua các node còn lại. Với Data Service, cluster có thể **promote** replica vBucket thành active mới khi điều kiện phù hợp.
+**Failover** is the process of removing an unhealthy or non-serving node from its active responsibilities so the cluster can continue operating on remaining nodes. For the Data Service, the cluster can **promote** eligible replica vBuckets to become the new active copies when conditions are met.
 
-Ví dụ, trước sự cố:
+For example, before a failure:
 
 ~~~text
 Document ID: order::1001
-vBucket: V4 (minh họa)
+vBucket: V4 (illustrative)
 Active:  node B
 Replica: node A
 ~~~
 
-Khi B lỗi, failover thành công có thể dẫn tới:
+When B fails, a successful failover leads to:
 
 ~~~text
-Active mới của V4: node A
-Cluster map được cập nhật
-SDK định tuyến get("order::1001") tới A
-Document ID và keyspace không thay đổi
+New active for V4: node A
+Cluster map is updated
+SDK routes get("order::1001") to A
+Document ID and keyspace remain unchanged
 ~~~
 
 ~~~mermaid
 sequenceDiagram
     participant App as Spring Data / API
     participant SDK as Couchbase SDK
-    participant B as Node B (active cũ)
+    participant B as Node B (old active)
     participant A as Node A (replica)
     participant C as Cluster management
     App->>SDK: get(order::1001)
-    SDK->>B: KV Get theo map cũ
-    Note over B: Node B không khả dụng
-    SDK-->>App: Có thể timeout/lỗi tạm
-    C->>A: Failover và promote vBucket khi đủ điều kiện
-    C-->>SDK: Cluster configuration mới
-    App->>SDK: Retry có kiểm soát
-    SDK->>A: KV Get theo map mới
+    SDK->>B: KV Get using old map
+    Note over B: Node B unavailable
+    SDK-->>App: May timeout/transient error
+    C->>A: Failover and promote vBucket when eligible
+    C-->>SDK: New cluster configuration
+    App->>SDK: Controlled retry
+    SDK->>A: KV Get using new map
     A-->>SDK: JSON + metadata
     SDK-->>App: OrderDocument
 ~~~
 
-Sơ đồ không có nghĩa tất cả các bước diễn ra tức thời. Trong sự cố thật có thể có một khoảng gián đoạn, các thao tác timeout hoặc kết quả mutation không rõ ràng (*ambiguous result*).
+The diagram does not imply all steps happen instantaneously. Real incidents can involve a brief interruption, request timeouts, or *ambiguous mutation outcomes*.
 
-### Failover không tự động đồng nghĩa zero data loss
+### Failover Does Not Automatically Mean Zero Data Loss
 
-Nếu một mutation đã được active xác nhận nhưng chưa đạt độ bền theo yêu cầu, bản sao được promote có thể chưa có thay đổi cuối cùng. **RPO/RTO** (mức mất dữ liệu và thời gian phục hồi chấp nhận được) phải được định nghĩa và kiểm chứng bằng cấu hình, durability, giám sát và diễn tập.
+If a mutation was acknowledged by the active node without meeting required durability guarantees, the promoted replica might lack the latest change. **RPO/RTO** (acceptable data loss and recovery time) must be explicitly defined and validated via configuration, durability, monitoring, and drills.
 
-Failover khác biệt với việc chỉ restart một process. Đặc biệt khi mạng bị phân vùng, quyết định cho node nào làm active phải dựa trên cơ chế quản lý cluster nhằm tránh xung đột owner và dữ liệu không nhất quán.
+Failover differs from simply restarting a process. Especially during network partitions, deciding which node holds active ownership must go through cluster management to avoid split-brain owners and inconsistent data.
 
-## 6. Các cách failover và tình huống sử dụng
+## 6. Failover Modes and When They Apply
 
-Couchbase có các cơ chế failover được điều phối bởi quản trị viên hoặc cấu hình tự động, với chi tiết và điều kiện theo phiên bản.
+Couchbase provides administrator-driven and automated failover mechanisms, with exact details and preconditions depending on version.
 
-| Kiểu | Bối cảnh | Điểm cần kiểm tra |
+| Mode | Context | What to Verify |
 |---|---|---|
-| **Graceful failover** | Chủ động đưa node khỏe mạnh ra khỏi cluster theo kế hoạch | Khả năng di chuyển/chuyển vai trò an toàn, trạng thái replica, thời gian hoàn thành |
-| **Hard failover** | Node đã lỗi hoặc không thể phục vụ bình thường | Replica phù hợp, rủi ro thay đổi chưa được sao chép, capacity sau lỗi |
-| **Automatic failover** | Cluster được cấu hình tự phát hiện điều kiện lỗi và thực hiện failover khi đáp ứng ngưỡng | Điều kiện kích hoạt, giới hạn, quorum/chính sách an toàn và tránh failover nhầm khi mạng chập chờn |
-| **Manual failover** | Người vận hành quyết định hành động sau khi kiểm tra | Chứng cứ lỗi, sức khỏe cluster, tác động dữ liệu và kế hoạch recovery |
+| **Graceful failover** | Proactively removing a healthy node on a planned schedule | Safe ownership transfer/migration capability, replica status, completion time |
+| **Hard failover** | Node has crashed or can no longer serve normally | Eligible replicas, risk of unreplicated mutations, remaining post-failure capacity |
+| **Automatic failover** | Cluster configured to detect failure conditions and trigger failover when thresholds are met | Trigger conditions, limits, quorum/safety checks, avoiding false failovers on network blips |
+| **Manual failover** | Operator decides to act after inspection | Failure evidence, cluster health, data impact, and recovery plan |
 
-**Graceful** diễn đạt mục tiêu rời node có kiểm soát khi node còn hoạt động và cơ chế hỗ trợ; **hard** dành cho tình huống không thể chờ một quá trình chuyển có phối hợp bình thường. Automatic/manual mô tả **ai kích hoạt**, nên không phải các cặp thuật ngữ có thể thay thế trực tiếp.
+**Graceful** expresses controlled node departure while the node is still healthy and supported by the service; **hard** is for situations that cannot wait for a coordinated handoff. Automatic/manual describe **who triggers it**, so these are not directly interchangeable pairs.
 
-Điều kiện khả dụng và giao diện tác vụ khác nhau theo loại service, phiên bản Couchbase Server/Capella và cấu hình. Đừng tự động áp dụng quy trình Data Service cho mọi service khác.
+Availability conditions and task interfaces vary by service type, Couchbase Server/Capella version, and configuration. Never blindly apply Data Service procedures to every other service.
 
-### Những điều cần tránh khi failover
+### Things to Avoid During Failover
 
-- Không tuyên bố node đã “chết” chỉ vì một API client không kết nối được; kiểm tra DNS, mạng, authentication, advertised addresses và cluster health.
-- Không hard failover hàng loạt node khi chưa đánh giá replica, quorum và capacity.
-- Không giả định automatic failover sẽ luôn kích hoạt trong mọi tình huống; các điều kiện an toàn có thể ngăn thao tác.
-- Không coi việc SDK timeout là bằng chứng transaction/mutation chắc chắn thất bại.
-- Không quên phục hồi mức redundancy sau khi cluster đã hoạt động trở lại.
+- Do not declare a node "dead" just because one client cannot connect; check DNS, networking, authentication, advertised addresses, and cluster health.
+- Do not hard-failover multiple nodes at once without checking replicas, quorum, and remaining capacity.
+- Do not assume automatic failover will trigger in every situation; safety guards can intentionally block it.
+- Do not treat an SDK timeout as proof that a transaction/mutation definitely failed.
+- Do not forget to restore redundancy levels once the cluster is serving again.
 
-## 7. Sau failover: recovery và rebalance
+## 7. After Failover: Recovery and Rebalance
 
-Failover giúp lấy lại khả năng phục vụ trên các node còn lại, nhưng cluster có thể đang **thiếu replica hoặc mất cân bằng phân vùng**. Thường phải tiếp tục xử lý recovery/rebalance.
+Failover restores service on the remaining nodes, but the cluster may now have **missing replicas or unbalanced partitions**. Recovery and/or rebalance usually follow.
 
-### 7.1. Recovery là gì?
+### 7.1. What Is Recovery?
 
-**Recovery** là quá trình đưa node từng failover hoặc node thay thế trở lại tham gia cluster phù hợp với trạng thái mới. Tùy loại service, tình trạng dữ liệu và phiên bản, Couchbase có thể hỗ trợ các lựa chọn như:
+**Recovery** is the process of reintegrating a failed-over node or replacement node into the cluster consistent with the new state. Depending on service type, data state, and version, Couchbase may offer options such as:
 
-- **Delta recovery:** tái sử dụng dữ liệu có sẵn trên node khi đủ điều kiện để giảm dữ liệu phải sao chép.
-- **Full recovery:** khôi phục bằng cách đồng bộ lại đầy đủ phần dữ liệu cần thiết theo cơ chế recovery của cluster.
+- **Delta recovery:** reuses existing data on the node when eligible to reduce the amount of data that must be resynchronized.
+- **Full recovery:** restores by fully resynchronizing the required data through the cluster's recovery mechanism.
 
-Không phải node nào cũng hỗ trợ delta recovery trong mọi trường hợp. Mức an toàn và điều kiện cụ thể phải được kiểm tra qua quản trị cluster; không lựa chọn chỉ vì mong muốn “nhanh hơn”.
+Not every node or failure scenario qualifies for delta recovery. Specific safety rules and eligibility must be checked through cluster management; never choose an option solely because it sounds "faster."
 
-### 7.2. Rebalance là gì?
+### 7.2. What Is Rebalance?
 
-**Rebalance** phân phối lại dữ liệu/vBucket và các tài nguyên service liên quan dựa trên topology hiện hành. Các trường hợp phổ biến:
+**Rebalance** redistributes data/vBuckets and associated service resources across the current topology. Common scenarios include:
 
-1. **Thêm Data node:** phân phối một phần active/replica vBucket sang node mới.
-2. **Rời Data node có kế hoạch:** chuyển phân vùng để node cũ có thể được loại khỏi cluster.
-3. **Sau failover/recovery:** phân bổ lại phân vùng, xây dựng lại mức replica mong muốn khi có đủ điều kiện.
-4. **Thay đổi topology các service khác:** ví dụ Index Service có quy trình phân phối tài nguyên chỉ mục riêng.
+1. **Adding a Data node:** distributes a share of active/replica vBuckets to the new node.
+2. **Planned Data node removal:** migrates partitions off the departing node so it can leave the cluster cleanly.
+3. **Post-failover/recovery:** redistributes partitions and rebuilds desired replica counts when eligible nodes exist.
+4. **Topology changes for other services:** for example, the Index Service has its own index resource distribution workflow.
 
 ~~~mermaid
 flowchart TD
-    S["Cluster 3 Data node"]
+    S["3-Data-node cluster"]
     F["Node B failover"]
-    P["Replica phù hợp được promote"]
-    H["Cluster phục vụ trên các node còn lại"]
-    N["Thêm/khôi phục node và lập kế hoạch recovery"]
+    P["Eligible replica promoted"]
+    H["Cluster serves on remaining nodes"]
+    N["Add/restore node and plan recovery"]
     R["Rebalance"]
-    V["Kiểm tra placement, replica, health và tải"]
+    V["Verify placement, replicas, health, and load"]
     S --> F
     F --> P
     P --> H
@@ -219,57 +219,57 @@ flowchart TD
     R --> V
 ~~~
 
-Lưu ý: **failover, recovery và rebalance là ba hành động khác nhau**. Failover có thể xảy ra trước, còn rebalance có thể được thực hiện sau khi sửa lỗi hạ tầng. Một node được thêm vào cluster chưa chắc đã giữ phân vùng mong muốn cho tới khi quá trình rebalance hoàn thành.
+Note: **failover, recovery, and rebalance are three distinct actions**. Failover happens first, while rebalance may occur after infrastructure issues are repaired. A node newly added to a cluster does not hold target partitions until rebalance completes.
 
-### 7.3. Điều gì thay đổi ở SDK?
+### 7.3. What Changes in the SDK?
 
-SDK duy trì cấu hình topology/vBucket map. Khi active owner thay đổi, một yêu cầu có thể đi tới node cũ và nhận phản hồi như `NOT_MY_VBUCKET` hoặc lỗi/timeout tùy tình huống. SDK chính thức làm mới cấu hình và retry theo chính sách.
+The SDK maintains topology/vBucket map configuration. When an active owner changes, an in-flight request may hit the old node and receive responses like `NOT_MY_VBUCKET` or errors/timeouts depending on circumstances. The official SDK refreshes configuration and retries according to policy.
 
-Ứng dụng **không cần đổi document ID, không tự tính lại hash và không tự sửa bảng server chứa khóa**. Điều cần thiết là quản lý timeout, idempotency và trạng thái nghiệp vụ khi một mutation có kết quả chưa xác định.
+The application **does not need to change document IDs, recompute hashes, or maintain its own key-to-server table**. What it does need is proper timeout management, idempotency, and business state checks when a mutation returns an ambiguous outcome.
 
-## 8. Rebalance có chi phí và có thể ảnh hưởng hiệu năng
+## 8. Rebalance Has Real Cost and Can Impact Performance
 
-Di chuyển phân vùng là công việc thực. Couchbase có thể cần truyền dữ liệu qua mạng, đọc/ghi đĩa và phối hợp trạng thái active/replica. Vì vậy trong quá trình rebalance:
+Moving partitions is real work. Couchbase transfers data over the network, reads/writes disk, and coordinates active/replica state transitions. Consequently, during rebalance:
 
-- CPU, memory, disk I/O và network của Data node có thể tăng.
-- Độ trễ KV p95/p99, số timeout hoặc retry có thể tăng trong lúc tải cao.
-- Chỉ mục/truy vấn có thể bị ảnh hưởng nếu đồng thời thay đổi Index node hoặc cluster thiếu tài nguyên.
-- Các công việc lớn như import, backup, xây dựng index hoặc batch mutation có thể cạnh tranh tài nguyên.
+- Data node CPU, memory, disk I/O, and network utilization can rise.
+- KV p95/p99 latency, timeouts, and retries may increase under heavy load.
+- Indexes/queries can be affected if Index nodes are changing concurrently or the cluster lacks headroom.
+- Heavy workloads such as imports, backups, index builds, or batch mutations can compete for resources.
 
-Rebalance **không phải bản sao lưu** và cũng không tự tối ưu mọi SQL++ query. Một chỉ mục tệ vẫn có thể khiến truy vấn chậm sau khi Data Service đã được cân bằng tốt.
+Rebalance **is not a backup** and does not optimize bad SQL++ queries. A poorly designed index will still cause slow queries even after the Data Service is cleanly balanced.
 
-### 8.1. Kế hoạch capacity khi mất một node
+### 8.1. Capacity Planning for Single-Node Loss
 
-Giả sử cluster có ba Data node và thiết kế chịu lỗi một node. Cần trả lời:
+Suppose a cluster has three Data nodes and is designed to tolerate one node failure. You must answer:
 
-- Nếu một node hỏng, hai node còn lại có **đủ RAM, đĩa, CPU và network** để tiếp tục phục vụ không?
-- Replica đã được phân bổ trên những node/failure domain độc lập chưa?
-- Query/Index Service có đủ bản hoạt động và tài nguyên dự phòng không?
-- SLA latency dưới tải khi thiếu một node là bao nhiêu? Có giới hạn mức ghi/đọc hoặc cơ chế giảm tải không?
-- Khi rebuild replica, hệ thống còn đủ dung lượng trống cho quá trình chuyển không?
+- If one node fails, do the remaining two nodes have **enough RAM, disk, CPU, and network bandwidth** to keep serving?
+- Are replicas distributed across independent nodes/failure domains?
+- Do Query/Index Services have enough live instances and spare capacity?
+- What is the latency SLA under load while one node is down? Are rate limits or load-shedding mechanisms in place?
+- When rebuilding replicas, does the cluster still have enough free disk/memory headroom for data transfer?
 
-Không có tỷ lệ “dự phòng 20% là luôn đủ” áp dụng cho mọi workload. Phải đo N-1 capacity trên dữ liệu đại diện, đặc biệt với key nóng và index maintenance lớn.
+There is no universal "20% buffer is always enough" rule for every workload. Measure **N-1 capacity** on representative datasets, especially with hot keys and heavy index maintenance.
 
-### 8.2. Failure domain: node, rack, availability zone
+### 8.2. Failure Domains: Node, Rack, Availability Zone
 
-Nếu active và replica nằm ở hai node nhưng cùng điểm lỗi mạng/nguồn điện, chúng có thể cùng mất. Khi nền tảng hỗ trợ **server groups/placement awareness**, hãy xét cấu hình phân bố replica qua failure domain phù hợp.
+If active and replica copies sit on two nodes that share the same power supply or network switch, both can fail together. Where your platform supports **server groups / placement awareness**, configure replica distribution across appropriate failure domains.
 
-Một cấu hình ba node trên cùng một host vật lý hoặc cùng một ổ đĩa nền chưa chắc thực sự chịu được lỗi host/rack. Kiểm tra kiến trúc hạ tầng thực tế thay vì chỉ đếm số process Couchbase.
+A three-node setup running on the same physical host or backing disk does not truly tolerate host/rack failure. Inspect actual infrastructure architecture instead of just counting Couchbase processes.
 
-## 9. Durability: “ghi thành công” được bảo đảm tới đâu?
+## 9. Durability: How Strongly Is a "Successful Write" Guaranteed?
 
-Replica mặc định có thể nhận thay đổi không đồng thời với phản hồi mà ứng dụng thấy. Khi cần bảo đảm cao hơn, Couchbase hỗ trợ những mức **synchronous durability** cho mutation, tùy loại bucket, server và SDK.
+Default replication may propagate mutations asynchronously relative to the acknowledgment returned to the application. When stronger guarantees are required, Couchbase supports **synchronous durability** levels for mutations, depending on bucket type, server, and SDK.
 
-| Mức | Ý nghĩa khái quát | Ảnh hưởng vận hành |
+| Level | General Meaning | Operational Impact |
 |---|---|---|
-| Không yêu cầu synchronous durability bổ sung | Thao tác được ack theo semantics mặc định | Độ trễ thấp hơn nhưng có thể chưa đạt mục tiêu replica/persistence cao |
-| `MAJORITY` | Cần xác nhận bởi đa số thành viên dữ liệu liên quan theo cơ chế durability | Có thể chờ sao chép lâu hơn |
-| `MAJORITY_AND_PERSIST_TO_ACTIVE` | Đa số xác nhận, active đã persist theo yêu cầu | Tăng ràng buộc storage I/O |
-| `PERSIST_TO_MAJORITY` | Đã persist tới đa số theo semantics hỗ trợ | Chi phí/độ trễ có thể cao hơn |
+| No extra synchronous durability requested | Acknowledged under default semantics | Lower latency, but may not meet strict replication/persistence targets |
+| `MAJORITY` | Must be replicated to a majority of involved data members per durability rules | May wait longer for replication |
+| `MAJORITY_AND_PERSIST_TO_ACTIVE` | Replicated to a majority and persisted on the active node | Increases storage I/O constraints |
+| `PERSIST_TO_MAJORITY` | Persisted across a majority per supported durability semantics | Potentially higher cost/latency |
 
-Các mức này **không phải cam kết tuyệt đối** trước mọi lỗi thảm họa hoặc lỗi logic; cần đối chiếu cấu hình, số replica, failure domain và kết quả kiểm thử.
+These levels are **not absolute guarantees** against every catastrophic disaster or logic bug; verify against configuration, replica count, failure domains, and test results.
 
-### 9.1. Ví dụ Java SDK yêu cầu durability
+### 9.1. Java SDK Example Requesting Durability
 
 ~~~java
 import static com.couchbase.client.java.kv.InsertOptions.insertOptions;
@@ -290,13 +290,13 @@ orders.insert(
 );
 ~~~
 
-Ở đây `orders` là `Collection` trỏ tới `commerce.sales.orders`. Ví dụ dùng **Java SDK** trực tiếp để chỉ rõ durability; khi dùng Spring Data repository/template, cần kiểm tra API và cấu hình của phiên bản thực tế để truyền chính sách phù hợp.
+Here `orders` is a `Collection` pointing to `commerce.sales.orders`. This example uses the **Java SDK** directly to demonstrate durability; when using Spring Data repositories or templates, check your exact framework version's API and configuration to pass the desired policy.
 
-Dùng `insert` với ID ổn định cho phép phát hiện duplicate, có ích khi client retry. Tuy nhiên thao tác không tự trở thành giao dịch nhiều document.
+Using `insert` with a deterministic ID detects duplicates, which helps during client retries. However, this single operation does not automatically become a multi-document transaction.
 
-### 9.2. CAS khác durability
+### 9.2. CAS Is Different from Durability
 
-**CAS** là token phiên bản để phát hiện cập nhật cạnh tranh trên một document:
+**CAS** is a version token used to detect concurrent updates on a single document:
 
 ~~~java
 import static com.couchbase.client.java.kv.ReplaceOptions.replaceOptions;
@@ -313,48 +313,48 @@ orders.replace(
 );
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `cas(old.cas())` bảo vệ khỏi ghi đè khi có một mutation khác xảy ra.
-- `durability(MAJORITY)` đặt yêu cầu độ bền cho mutation được chấp nhận.
-- Hai cơ chế giải quyết **hai loại rủi ro khác nhau**.
+- `cas(old.cas())` protects against overwriting if another mutation occurred concurrently.
+- `durability(MAJORITY)` specifies the durability requirement for the accepted mutation.
+- The two mechanisms mitigate **two completely different risks**.
 
-CAS không bảo đảm dữ liệu đã được sao lưu, và durability không thay thế kiểm tra trạng thái nghiệp vụ trước khi đổi `NEW → PAID`.
+CAS does not guarantee data was persisted/replicated, and durability does not replace validating business state transitions before changing `NEW → PAID`.
 
-## 10. Kết quả ghi không xác định và retry an toàn
+## 10. Ambiguous Write Outcomes and Safe Retries
 
-Khi node failover hoặc mạng gián đoạn, ứng dụng có thể nhận timeout dù request đã tới server. Có ba tình huống:
+During node failover or network disruptions, an application may experience a timeout even when the request reached the server. Three outcomes are possible:
 
 ~~~text
-Trường hợp A: request chưa được thực hiện
-Trường hợp B: mutation đã thực hiện, response bị mất
-Trường hợp C: mutation bị gián đoạn khi thay đổi owner, trạng thái không rõ
+Case A: request was never executed
+Case B: mutation succeeded, but the response was lost
+Case C: mutation was interrupted during ownership change; outcome unknown
 ~~~
 
-**Timeout không đồng nghĩa “chắc chắn chưa ghi”.** Nếu API tạo đơn mới rồi retry bằng một ID ngẫu nhiên khác, cùng một yêu cầu nghiệp vụ có thể tạo hai đơn.
+**A timeout does not mean "definitely not written."** If an order-creation API retries by generating a new random ID, a single business request can create two orders.
 
-### Thiết kế idempotency
+### Designing Idempotency
 
-Giả sử client gửi `Idempotency-Key: checkout-abc`. Ứng dụng ánh xạ nó sang ID nghiệp vụ ổn định, ví dụ:
+Suppose a client sends `Idempotency-Key: checkout-abc`. The application maps it to a deterministic business ID, for example:
 
 ~~~text
 tenant::42::checkout::checkout-abc
 ~~~
 
-Sau khi `insert` báo timeout hoặc duplicate:
+After `insert` returns a timeout or duplicate error:
 
-1. Đọc lại bằng ID đã xác định.
-2. Kiểm tra nội dung và trạng thái xử lý có khớp request ban đầu không.
-3. Trả kết quả đã lưu hoặc tiếp tục workflow bằng bước có điều kiện.
-4. Nếu dữ liệu không khớp, báo xung đột thay vì âm thầm ghi đè.
+1. Read back the document using the deterministic ID.
+2. Verify whether the stored payload and processing state match the original request.
+3. Return the stored result or advance the workflow using conditional steps.
+4. If the payload does not match, return a conflict error instead of silently overwriting.
 
-Với thao tác thanh toán nhiều document, một **transaction** hoặc mẫu xử lý nghiệp vụ có idempotency/saga phù hợp sẽ cần thiết hơn một lệnh KV đơn lẻ.
+For multi-document payment workflows, a **transaction** or an idempotent/saga business pattern is more appropriate than a single KV call.
 
-SDK có logic retry cho một số lỗi mạng/routing, nhưng **ứng dụng vẫn chịu trách nhiệm semantics nghiệp vụ**. Không đặt vòng retry vô hạn ở tầng controller chỉ vì thấy failover xảy ra.
+The SDK includes retry logic for certain network/routing errors, but **the application remains responsible for business semantics**. Never put an infinite retry loop in a controller just because a failover occurred.
 
-## 11. Read path sau failover: KV, replica read và SQL++
+## 11. Read Paths After Failover: KV, Replica Reads, and SQL++
 
-### 11.1. KV theo document ID
+### 11.1. KV by Document ID
 
 ~~~java
 OrderDocument order = orderRepository
@@ -362,13 +362,13 @@ OrderDocument order = orderRepository
         .orElseThrow();
 ~~~
 
-Tương ứng với `get(id)` thông thường: SDK tìm active vBucket để đọc từ **Data Service**. Khi failover thay owner, SDK cập nhật map và có thể retry. Việc mất Data node vẫn có thể gây lỗi/timeout tạm thời trong khoảng chuyển trạng thái.
+This corresponds to a standard `get(id)`: the SDK locates the active vBucket to read from the **Data Service**. When failover shifts ownership, the SDK refreshes its map and can retry. Losing a Data node can still cause brief errors/timeouts during the transition window.
 
-### 11.2. Đọc replica không có cùng semantics mặc định
+### 11.2. Replica Reads Do Not Share Default Semantics
 
-Một số API SDK cho phép `getAnyReplica(id)` hay `getAllReplicas(id)`. Do replica có thể chưa cập nhật theo active, dữ liệu trả về **có thể cũ hơn**. Đọc replica có ích khi nghiệp vụ chấp nhận trade-off độ mới; không tùy tiện dùng cho xác nhận thanh toán hoặc kiểm soát số dư.
+Some SDK APIs allow `getAnyReplica(id)` or `getAllReplicas(id)`. Because replicas may lag behind the active copy, returned data **can be stale**. Replica reads are useful when business logic accepts freshness trade-offs; never use them casually for payment confirmation or balance checks.
 
-### 11.3. SQL++ cần cả Query và Index Service
+### 11.3. SQL++ Needs Both the Query and Index Services
 
 ~~~sql
 SELECT META(o).id AS orderId, o.status, o.total
@@ -377,17 +377,17 @@ WHERE o.tenantId = "42"
   AND o.status = "PAID";
 ~~~
 
-Đường này thường cần Query Service, GSI ở Index Service và có thể Fetch dữ liệu từ Data Service. **Data replica không tự thay thế index replica.**
+This path typically requires the Query Service, a GSI in the Index Service, and possibly document Fetches from the Data Service. **Data replicas do not automatically replace index replicas.**
 
-Ngay sau một mutation KV, GSI có thể chưa bắt kịp. Vì vậy kết quả query phụ thuộc **scan consistency**. Với luồng cần read-after-write, có thể dùng KV theo ID, hoặc cấu hình `request_plus`/mutation state khi API hỗ trợ. Tăng scan consistency có thể tăng latency khi chỉ mục đang cập nhật chậm.
+Right after a KV mutation, GSIs may still be catching up. Query results therefore depend on **scan consistency**. For read-after-write flows, use KV by ID or configure `request_plus`/mutation state where supported by your API. Stronger scan consistency can increase latency when indexes are lagging.
 
-Tất cả các vấn đề trên đều tách biệt với việc document ID được định tuyến theo vBucket map.
+All of these concerns are separate from how a document ID routes via the vBucket map.
 
-## 12. Liên hệ trực tiếp với Spring Data Couchbase
+## 12. Direct Connection to Spring Data Couchbase
 
-Spring Data Couchbase giúp chuyển Java object thành document, truy cập qua `CouchbaseRepository` và `CouchbaseTemplate`. Framework không tự thay thế trách nhiệm HA của cluster; hoạt động còn phụ thuộc SDK, cấu hình service và lifecycle ứng dụng.
+Spring Data Couchbase maps Java objects to documents and provides access via `CouchbaseRepository` and `CouchbaseTemplate`. The framework does not replace cluster HA responsibilities; runtime behavior still depends on the SDK, service configuration, and application lifecycle.
 
-### 12.1. Entity mapping và optimistic locking
+### 12.1. Entity Mapping and Optimistic Locking
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -411,13 +411,13 @@ public class OrderDocument {
     private String status;
     private Long total;
 
-    // Constructor, getter/setter được lược bỏ để tập trung vào mapping.
+    // Constructors and getters/setters omitted to focus on mapping.
 }
 ~~~
 
-`@Id` ánh xạ document ID; `@Version` thường dùng CAS để optimistic locking. Khi failover xảy ra, **entity không đổi annotation để chọn node mới**. SDK quản lý cluster map, còn business code phải xử lý lỗi/timeout, CAS conflict và tính idempotent.
+`@Id` maps the document ID; `@Version` typically leverages CAS for optimistic locking. When failover happens, **entities do not change annotations to pick a new node**. The SDK manages the cluster map, while business code handles errors/timeouts, CAS conflicts, and idempotency.
 
-### 12.2. Repository theo ID so với theo thuộc tính
+### 12.2. ID-Based vs. Attribute-Based Repositories
 
 ~~~java
 import java.util.List;
@@ -431,16 +431,16 @@ public interface OrderRepository
 }
 ~~~
 
-- `findById(id)` thường dùng KV đến active Data vBucket.
-- `save(order)` thường là mutation KV; độ bền cụ thể cần kiểm tra theo API/configuration.
-- `findByTenantIdAndStatus(...)` thường sinh SQL++ và cần GSI phù hợp.
-- Spring Data có thể thêm điều kiện phân biệt loại entity (như `_class`) vào query, nên tạo chỉ mục dựa trên SQL++ thực tế.
+- `findById(id)` typically uses KV to the active Data vBucket.
+- `save(order)` typically performs a KV mutation; exact durability behavior depends on API/configuration.
+- `findByTenantIdAndStatus(...)` typically generates SQL++ and requires an appropriate GSI.
+- Spring Data may add an entity discriminator predicate (such as `_class`) to queries, so design indexes from the actual executed SQL++.
 
-Trong tình huống KV hoạt động nhưng phương thức query theo thuộc tính thất bại, hãy kiểm tra **Query/Index Service availability và chỉ mục** trước khi quy lỗi cho Data replica.
+If KV continues working while attribute-based repository queries fail, check **Query/Index Service availability and indexes** before blaming Data replicas.
 
-### 12.3. CouchbaseTemplate và API reactive
+### 12.3. `CouchbaseTemplate` and Reactive APIs
 
-`CouchbaseTemplate` cho phép thao tác entity ở mức kiểm soát sâu hơn. Tương tự, `ReactiveCouchbaseRepository` hoặc reactive template vẫn dựa trên SDK và cluster topology giống các API đồng bộ.
+`CouchbaseTemplate` provides entity operations with deeper control. Similarly, `ReactiveCouchbaseRepository` and reactive templates rely on the exact same SDK and cluster topology as synchronous APIs.
 
 ~~~java
 import org.springframework.data.couchbase.repository.ReactiveCouchbaseRepository;
@@ -454,122 +454,122 @@ public interface ReactiveOrderRepository
 }
 ~~~
 
-Reactive API có thể giúp xử lý lượng I/O đồng thời lớn hơn, nhưng không làm failover “vô hình” hoặc tự bảo đảm mutation đã hoàn tất. Khi retry reactive stream, hãy đặt giới hạn, phân biệt thao tác đọc/ghi và tránh thực thi mutation không idempotent nhiều lần do resubscribe.
+Reactive APIs enable higher I/O concurrency, but they do not make failovers "invisible" or automatically guarantee mutation completion. When retrying reactive streams, set bounded limits, distinguish read vs. write operations, and avoid re-executing non-idempotent mutations on resubscribe.
 
-**Quan sát quan trọng:** retry ở tầng Reactor/Spring có thể kích hoạt lại publisher nguồn. Với một pipeline có side effect, `retryWhen` không tự biết kết quả mutation trước đó đã được server xử lý hay chưa.
+**Important observation:** Reactor/Spring-level retries re-subscribe to the source publisher. For a pipeline with side effects, `retryWhen` does not automatically know whether the previous mutation was already processed by the server.
 
-### 12.4. Cấu hình kết nối ứng dụng
+### 12.4. Application Connection Configuration
 
-Ứng dụng cần kết nối tới cluster qua endpoint/connection string hợp lệ và dùng Couchbase SDK được hỗ trợ. Trong thực tế:
+Applications must connect to the cluster using a valid endpoint/connection string and a supported Couchbase SDK. In practice:
 
-- Tái sử dụng cluster connection do Spring Boot quản lý; tránh khởi tạo mới cho mỗi HTTP request.
-- Bảo đảm SDK có thể kết nối các node/service trong topology, kể cả sau failover.
-- Dùng TLS và secret manager/biến môi trường cho credentials.
-- Cấu hình KV/query timeout, retry và logging theo SLO; theo dõi lỗi ambiguous.
-- Không hard-code một Data node làm nơi duy nhất chứa mọi document.
+- Reuse the Spring Boot-managed cluster connection; avoid creating a new connection per HTTP request.
+- Ensure the SDK can reach all nodes/services in the topology, including after failover.
+- Use TLS and a secrets manager or protected environment variables for credentials.
+- Configure KV/query timeouts, retries, and logging aligned with SLOs; track ambiguous errors.
+- Never hard-code a single Data node as the sole host for all documents.
 
-Một connection string chứa một seed node không đảm bảo cluster luôn bootstrap được nếu seed đó ngừng hoạt động. Hãy sử dụng cơ chế endpoint/DNS hoặc nhiều seed phù hợp môi trường và hướng dẫn triển khai.
+A connection string listing only a single seed node cannot guarantee bootstrap if that seed node is down. Use appropriate endpoints/DNS or multiple seeds suited to your environment and deployment guidelines.
 
-## 13. Kịch bản vận hành: mất một trong ba Data node
+## 13. Operational Scenario: Losing One of Three Data Nodes
 
-Giả sử:
+Assume:
 
-- Cluster có ba Data node A, B, C.
-- Bucket `commerce` có một data replica.
-- Query Service chạy trên ít nhất hai node và các GSI quan trọng có bản sao phù hợp.
-- Ứng dụng dùng Spring Data Couchbase để ghi đơn và truy vấn đơn.
+- A cluster has three Data nodes: A, B, and C.
+- Bucket `commerce` has one data replica.
+- The Query Service runs on at least two nodes and critical GSIs have appropriate replicas.
+- The application uses Spring Data Couchbase to write and query orders.
 
-### Trạng thái bình thường
+### Normal State
 
 ~~~text
-A/B/C: phân bố active và replica vBucket
-Query: có hơn một instance khả dụng
-Index: GSI cần thiết có replica khi điều kiện cho phép
-Ứng dụng: KV + SQL++ hoạt động
+A/B/C: active and replica vBuckets distributed
+Query: more than one instance available
+Index: critical GSIs have replicas where feasible
+Application: KV + SQL++ healthy
 ~~~
 
-### Node B bị lỗi
+### Node B Fails
 
-Một số active vBucket nằm trên B bị ảnh hưởng. Cluster phát hiện lỗi, đánh giá điều kiện failover và có thể promote replica trên A/C. Trong lúc chuyển:
+Active vBuckets hosted on B are impacted. The cluster detects the failure, evaluates failover criteria, and may promote replicas on A and C. During transition:
 
-- Một số `findById` có thể timeout tạm thời.
-- Mutation đã gửi có thể có kết quả ambiguous.
-- Query SQL++ có thể chịu ảnh hưởng do thiếu Data node hoặc thay đổi Query/Index availability nếu B chạy nhiều service.
-- Khi owner được cập nhật, SDK định tuyến tới active mới.
-- A và C có thể chịu tải cao hơn.
+- Some `findById` calls may temporarily time out.
+- In-flight mutations may return ambiguous outcomes.
+- SQL++ queries may be affected by the missing Data node or reduced Query/Index capacity if B ran multiple services.
+- Once owners update, the SDK routes requests to the new active nodes.
+- A and C experience higher load.
 
-### Sau khi service được khôi phục
+### After Service Is Restored
 
-Cluster vẫn có thể thiếu mức replica mong muốn và capacity dự phòng. Người vận hành cần:
+The cluster may still lack target replica counts and standby headroom. Operators need to:
 
-1. Xác minh dữ liệu và tình trạng cluster trên các node còn lại.
-2. Kiểm tra GSI replica/Query Service, không chỉ số vBucket active.
-3. Sửa hoặc thay node B, chọn phương án recovery phù hợp.
-4. Rebalance để phân phối lại dữ liệu/tài nguyên và khôi phục redundancy.
-5. Kiểm tra ứng dụng dưới tải đại diện: KV, SQL++, mutation durability và latency.
-6. Đối chiếu các mutation ambiguous với ID nghiệp vụ, không ghi lại hàng loạt một cách mù quáng.
+1. Verify data integrity and cluster health across surviving nodes.
+2. Check GSI replicas and the Query Service, not just active vBucket counts.
+3. Repair or replace node B and choose the appropriate recovery option.
+4. Run rebalance to redistribute data/resources and restore redundancy.
+5. Validate the application under representative load: KV, SQL++, mutation durability, and latency.
+6. Reconcile ambiguous mutations against business IDs instead of blindly replaying writes.
 
-**Một cluster hai node còn hoạt động sau failover không nhất thiết còn khả năng chịu lỗi thêm một node.** Vì vậy hệ thống chỉ thật sự quay lại trạng thái mong muốn khi capacity, replica và các service quan trọng đã được phục hồi/kiểm chứng.
+**A two-node cluster surviving a failover no longer necessarily tolerates losing another node.** The system is only fully back to target HA posture once capacity, replicas, and critical services are restored and verified.
 
-## 14. Runbook cho failover có kế hoạch và sự cố
+## 14. Runbook for Planned and Unplanned Failover
 
-### 14.1. Rời node theo kế hoạch
+### 14.1. Planned Node Removal
 
-Trước đợt bảo trì:
+Before maintenance:
 
-1. Xác nhận node/service cần rời, tình trạng replica và placement trong cluster.
-2. Kiểm tra tải hiện tại, dự trữ dung lượng và mức ảnh hưởng dự kiến.
-3. Chọn cơ chế rời node/graceful failover hoặc remove/rebalance phù hợp với server/version.
-4. Theo dõi tiến trình và lỗi; hạn chế triển khai các công việc nặng không cần thiết đồng thời.
-5. Xác nhận các active owner, index, query endpoint và ứng dụng hoạt động ổn định.
-6. Chỉ tiếp tục bước nâng cấp/bảo trì kế tiếp khi kiểm tra sau chuyển trạng thái đạt yêu cầu.
+1. Confirm the target node/services, current replica health, and cluster placement.
+2. Check current traffic, capacity headroom, and expected impact.
+3. Choose graceful failover or remove/rebalance mechanisms appropriate to your server/version.
+4. Monitor progress and errors; avoid running unnecessary heavy jobs concurrently.
+5. Verify active ownership, indexes, query endpoints, and application stability.
+6. Proceed to the next upgrade/maintenance step only after post-transition checks pass.
 
-Không nên tự động hard failover một node đang khỏe chỉ vì muốn hoàn thành thao tác nhanh hơn.
+Never hard-failover a healthy node merely to finish maintenance faster.
 
-### 14.2. Node mất đột ngột
+### 14.2. Sudden Node Loss
 
-Khi xuất hiện cảnh báo:
+When an alert fires:
 
-1. Khoanh vùng: lỗi node, mạng, storage hay client routing?
-2. Kiểm tra cluster health và data/index replicas còn khả dụng.
-3. Xác định failover đã xảy ra tự động chưa, có bị chặn do điều kiện an toàn không.
-4. Đánh giá RPO/RTO, cấp độ incident và tính nhất quán của mutation quan trọng.
-5. Nếu cần thao tác thủ công, thực hiện theo quy trình đã diễn tập và điều kiện chính thức của môi trường.
-6. Sau khi hệ thống phục vụ trở lại, lập kế hoạch recovery/rebalance, backup verification và postmortem.
+1. Isolate the scope: node crash, network partition, storage failure, or client routing?
+2. Inspect cluster health and remaining available data/index replicas.
+3. Determine whether automatic failover occurred or was blocked by safety guards.
+4. Assess RPO/RTO, incident severity, and consistency of critical mutations.
+5. If manual intervention is required, follow rehearsed procedures and official environment rules.
+6. Once service stabilizes, plan recovery/rebalance, backup verification, and postmortem.
 
-**Không dùng lệnh xóa node, reset cluster hoặc buộc failover khi chưa xác định phạm vi tác động.** Bài học này cung cấp quy trình quyết định; cú pháp CLI/API quản trị thay đổi theo Couchbase Server/Capella và phiên bản, nên không áp dụng một lệnh cố định cho mọi môi trường.
+**Never run node removal, cluster reset, or forced failover commands before assessing impact.** This lesson provides a decision workflow; exact CLI/API syntax varies across Couchbase Server/Capella and versions, so no single fixed command applies everywhere.
 
-### 14.3. Một mẫu bảng quyết định sự cố
+### 14.3. Sample Incident Decision Matrix
 
-| Câu hỏi | Nếu câu trả lời là “không” | Hệ quả |
+| Question | If the Answer Is "No" | Consequence |
 |---|---|---|
-| Có replica dữ liệu hợp lệ? | Không chắc promote được active mới | Điều tra dữ liệu/khả năng phục hồi trước thao tác mạnh |
-| Các node còn lại đủ tài nguyên? | Có thể phục vụ chậm hoặc tiếp tục lỗi | Giảm tải/cấp thêm capacity theo kịch bản |
-| Query Service còn endpoint hoạt động? | SQL++ có thể không khả dụng | Khôi phục Query capacity/routing |
-| GSI quan trọng có replica khả dụng? | Query có thể lỗi hoặc xuống hiệu năng | Khôi phục/tạo lại chỉ mục theo kế hoạch |
-| Mutation có ID/idempotency? | Retry có nguy cơ tạo bản ghi trùng | Bổ sung kiểm tra trạng thái nghiệp vụ |
-| Có backup đã thử restore? | Khó khôi phục lỗi logic/mất dữ liệu nặng | Ưu tiên hoàn thiện phục hồi độc lập |
+| Are valid data replicas available? | Unlikely to safely promote new actives | Investigate data/recovery options before destructive actions |
+| Do surviving nodes have sufficient resources? | Service may degrade or cascade-fail | Shed load / add capacity per runbook |
+| Does Query Service still have live endpoints? | SQL++ may be unavailable | Restore Query capacity/routing |
+| Do critical GSIs have live replicas? | Queries may fail or degrade severely | Restore/rebuild indexes per plan |
+| Do mutations use IDs/idempotency? | Retries risk creating duplicate records | Add business state verification |
+| Are restore-tested backups available? | Hard to recover from logic corruption or major loss | Prioritize independent recovery capability |
 
-## 15. Metrics và cảnh báo nên theo dõi
+## 15. Metrics and Alerts to Monitor
 
-Đừng chỉ nhìn cluster “xanh”. Hãy đo liên tục **sức khỏe hạ tầng** và **hành vi ứng dụng**:
+Do not look only for a "green" cluster badge. Continuously measure both **infrastructure health** and **application behavior**:
 
-| Nhóm | Chỉ số gợi ý | Vì sao cần |
+| Group | Suggested Metrics | Why It Matters |
 |---|---|---|
-| Topology | Node/service status; failover events; rebalance progress | Phát hiện biến động và trạng thái chưa hoàn tất |
-| Data redundancy | Active/replica vBucket placement; trạng thái replica | Biết mức chịu lỗi thực tế của bucket |
-| Data resource | CPU, RAM, disk usage/I/O, network, queue | Phát hiện thiếu tài nguyên sau failover |
-| KV API | Số request, p50/p95/p99, timeout, retry, ambiguous outcomes | Đánh giá khả năng phục vụ và rủi ro mutation |
-| Query Service | Query latency, timeout, concurrent requests | Tách lỗi SQL++ khỏi lỗi KV |
-| Index Service | Index availability, replicas, index lag / backlog | Đánh giá độ mới và năng lực truy vấn |
-| Durability | Durability failures/timeouts; replication-related health | Xác định ghi quan trọng có đạt yêu cầu không |
-| DR | Backup success, restore drill, XDCR lag nếu dùng | Bảo đảm có đường khôi phục ngoài HA trong cluster |
+| Topology | Node/service status; failover events; rebalance progress | Detects churn and incomplete transitions |
+| Data redundancy | Active/replica vBucket placement; replica status | Reflects true bucket fault tolerance |
+| Data resources | CPU, RAM, disk usage/I/O, network, queues | Spots resource exhaustion after failover |
+| KV API | Request rate, p50/p95/p99, timeouts, retries, ambiguous outcomes | Measures service quality and mutation risk |
+| Query Service | Query latency, timeouts, concurrent requests | Separates SQL++ issues from KV issues |
+| Index Service | Index availability, replicas, index lag / backlog | Tracks query freshness and capacity |
+| Durability | Durability failures/timeouts; replication health | Confirms critical writes meet durability goals |
+| DR | Backup success, restore drills, XDCR lag (if used) | Ensures recovery paths beyond intra-cluster HA |
 
-Tên metric và API theo dõi có thể khác theo Couchbase Server, Capella và phiên bản SDK. Trước khi đặt ngưỡng cảnh báo, cần hiểu một số metric là **trạng thái tuyệt đối**, một số là **rate**, và một số là **histogram latency**.
+Metric names and monitoring APIs differ across Couchbase Server, Capella, and SDK versions. Before setting alert thresholds, verify whether a metric represents an **instantaneous gauge**, a **rate**, or a **latency histogram**.
 
-### SLO quan sát trên ứng dụng
+### Application-Level Observable SLOs
 
-Một dashboard hữu ích có thể phân tách:
+A useful dashboard separates:
 
 ~~~text
 Order API
@@ -579,75 +579,75 @@ Order API
   - Business duplicates/conflicts: insert duplicate, CAS conflict
 ~~~
 
-Độ trễ tốt lúc cluster bình thường chưa chứng minh HA thành công. Nên đo cả **trong failover**, **sau failover thiếu một node** và **trong rebalance phục hồi**.
+Low latency during steady-state normal operation does not prove HA readiness. Measure **during failover**, **while running one node down**, and **during recovery rebalance**.
 
-## 16. Diễn tập và kiểm chứng thiết kế
+## 16. Drills and Design Validation
 
-Một kế hoạch diễn tập có kiểm soát nên sử dụng **môi trường thử nghiệm hoặc quy trình được phê duyệt**, có lưu baseline và tiêu chí thành công:
+Controlled chaos/failover drills should run in a **staging environment or via approved procedures**, recording baselines and success criteria:
 
-| Bài thử | Hành động | Điều cần xác minh |
+| Test | Action | What to Verify |
 |---|---|---|
-| Mất một Data node | Mô phỏng failure theo cơ chế kiểm thử của môi trường | Failover điều kiện phù hợp; KV phục hồi; không có nhân bản nghiệp vụ |
-| Mất Query node | Dừng một Query instance trong môi trường thử | SQL++ còn đường phục vụ nếu có node khác |
-| Mất Index node | Mô phỏng một Index node không khả dụng | Chỉ mục replica được phục vụ; query quan trọng không lỗi dài |
-| Rebalance thêm node | Thêm Data node và rebalance | vBucket distribution, độ trễ và capacity sau chuyển |
-| Mutation ambiguous | Ngắt kết nối có kiểm soát giữa write và response | Retry giữ nguyên ID/idempotency, không tạo trùng |
-| CAS conflict | Hai request cùng cập nhật document | Một request bị từ chối hoặc xử lý conflict theo nghiệp vụ |
-| Restore drill | Khôi phục một tập dữ liệu từ backup | Dữ liệu, index, quyền và ứng dụng hoạt động trên môi trường khôi phục |
+| Lose one Data node | Simulate failure via the environment's testing mechanism | Failover meets criteria; KV recovers; no duplicate business entities |
+| Lose a Query node | Stop one Query instance in staging | SQL++ continues serving via remaining nodes |
+| Lose an Index node | Simulate an unavailable Index node | Index replicas serve queries; critical queries do not suffer prolonged outages |
+| Rebalance after adding a node | Add a Data node and rebalance | vBucket distribution, latency, and post-transfer capacity |
+| Ambiguous mutation | Inject controlled disconnect between write and response | Retries preserve ID/idempotency without duplicates |
+| CAS conflict | Two requests update the same document concurrently | One request is rejected or handled via conflict logic |
+| Restore drill | Restore a dataset from backup | Data, indexes, permissions, and app work in the restored environment |
 
-Không có diễn tập nào bảo đảm 100% mọi loại sự cố; cần cập nhật lại khi thay topology, dữ liệu, SDK hay chính sách durability.
+No drill guarantees 100% immunity to every failure mode; re-test whenever topology, data scale, SDK versions, or durability policies change.
 
-## 17. Bài tập tự đánh giá
+## 17. Self-Assessment Exercises
 
-### Bài tập A — bản sao bảo vệ điều gì?
+### Exercise A — What Do Replicas Protect Against?
 
-Bucket `commerce` có một data replica. Một Data node hỏng; replica còn tốt. Một người vận hành nói: “Không cần backup nữa vì đã có replica.”
+Bucket `commerce` has one data replica. A Data node fails, and the replica remains intact. An operator says: "We don't need backups anymore because we have replicas."
 
-**Hãy phản biện:** replica giúp giữ availability khi mất node, nhưng xóa nhầm, corruption logic hoặc thảm họa ảnh hưởng toàn cluster vẫn cần backup/restore và kế hoạch DR.
+**Counter-argument:** replicas preserve availability during node failures, but accidental deletions, logic corruption, or cluster-wide disasters still require backup/restore and DR plans.
 
-### Bài tập B — KV vẫn chạy nhưng SQL++ bị lỗi
+### Exercise B — KV Works While SQL++ Fails
 
-Sau khi mất một Index node, `repository.findById(id)` vẫn trả document, còn `repository.findByTenantIdAndStatus(...)` thất bại.
+After losing an Index node, `repository.findById(id)` still returns documents, whereas `repository.findByTenantIdAndStatus(...)` fails.
 
-**Giải thích:** `findById` thường dùng Data Service/KV; derived query thường dùng SQL++ và GSI. Kiểm tra Query Service, Index Service, index replica và câu SQL++ sinh thực tế trước khi tăng Data replica.
+**Explanation:** `findById` typically uses Data Service/KV; derived queries typically use SQL++ and GSIs. Check Query Service, Index Service, index replicas, and the generated SQL++ before adding more Data replicas.
 
-### Bài tập C — tính nhất quán sau failover
+### Exercise C — Post-Failover Consistency
 
-Ứng dụng thực hiện `insert(orderId, ...)` và nhận timeout. Ngay sau đó retry bằng ID ngẫu nhiên khác tạo hai đơn. Thiết kế lại luồng tạo đơn để bảo đảm **idempotent theo yêu cầu** và nêu cách xác minh mutation có kết quả ambiguous.
+An application calls `insert(orderId, ...)` and receives a timeout. Immediately retrying with a new random ID creates two orders. Redesign the order-creation flow to be **idempotent per request** and describe how to verify an ambiguous mutation.
 
-### Bài tập D — dự phòng công suất
+### Exercise D — Capacity Headroom
 
-Cluster ba Data node, một data replica, hoạt động bình thường gần hết dung lượng đĩa. Có thể tuyên bố chắc chắn chịu được lỗi một node và rebalance an toàn không?
+A three-Data-node cluster with one data replica runs normally near disk capacity. Can you safely claim it tolerates losing a node and rebalancing?
 
-**Gợi ý:** không; phải đánh giá dung lượng, placement, tốc độ ghi, index services và khả năng chuyển dữ liệu sau failover. Replica cấu hình không thay thế capacity planning.
+**Hint:** no; you must evaluate disk/memory capacity, placement, write rate, index services, and post-failover data transfer headroom. Configuring replicas does not replace capacity planning.
 
-### Bài tập E — failover và recovery
+### Exercise E — Failover and Recovery
 
-Sắp xếp và giải thích các thao tác sau: node B lỗi, replica phù hợp trở thành active, SDK cập nhật map, node thay thế gia nhập, rebalance khôi phục phân phối và mức replica.
+Order and explain these steps: node B fails, eligible replicas promote to active, SDK refreshes map, replacement node joins, rebalance restores distribution and replica counts.
 
-### Bài tập F — Spring Data + CAS + durability
+### Exercise F — Spring Data + CAS + Durability
 
-Entity có `@Id` và `@Version`. Nghiệp vụ yêu cầu không ghi đè trạng thái đơn khi có hai request song song và hạn chế mất dữ liệu sau node failure. Hãy chỉ ra cơ chế cần cho **concurrency**, cơ chế cần cho **durability**, và lý do vì sao cả hai vẫn chưa thay thế transaction đa document hoặc idempotency.
+An entity uses `@Id` and `@Version`. Business rules forbid overwriting order status on concurrent requests and require minimizing data loss after node failure. Identify which mechanism handles **concurrency**, which handles **durability**, and why neither replaces multi-document transactions or idempotency.
 
-## 18. Checklist triển khai
+## 18. Implementation Checklist
 
-- [ ] Xác định RPO, RTO và availability cho KV, SQL++ và nghiệp vụ quan trọng.
-- [ ] Cấu hình **data replica** theo bucket, kiểm tra active/replica placement và failure domain.
-- [ ] Bố trí đủ **Query/Index availability**, tạo index replica cho truy vấn thiết yếu.
-- [ ] Có **backup/restore** độc lập và lịch diễn tập; đánh giá XDCR khi cần DR liên cluster.
-- [ ] Đo khả năng phục vụ dưới tải khi mất một Data node (**N-1 capacity**).
-- [ ] Phân biệt failover, recovery, rebalance; có runbook cho từng loại.
-- [ ] Xác nhận automatic failover và giới hạn của nó trên phiên bản triển khai.
-- [ ] Đặt durability level phù hợp cho mutation quan trọng.
-- [ ] Xử lý timeout/ambiguous write bằng ID/idempotency và kiểm tra trạng thái.
-- [ ] Dùng CAS optimistic locking cho cập nhật cạnh tranh; transaction cho nghiệp vụ nhiều document khi thích hợp.
-- [ ] Phân biệt KV theo ID với SQL++ theo thuộc tính và scan consistency.
-- [ ] Theo dõi replica health, failover/rebalance, SDK retry, p95/p99 KV/query latency và index lag.
-- [ ] Với reactive repository, kiểm soát `retryWhen`, concurrency và resubscribe có side effect.
-- [ ] Sau sự cố, khôi phục capacity và replica trước khi tuyên bố trạng thái HA đã hoàn toàn phục hồi.
+- [ ] Define RPO, RTO, and availability targets for KV, SQL++, and critical workflows.
+- [ ] Configure **data replicas** per bucket; verify active/replica placement and failure domains.
+- [ ] Provision sufficient **Query/Index availability** and create index replicas for essential queries.
+- [ ] Maintain independent **backup/restore** and a drill schedule; evaluate XDCR when cross-cluster DR is needed.
+- [ ] Measure service capacity under load with one Data node down (**N-1 capacity**).
+- [ ] Distinguish failover, recovery, and rebalance; maintain runbooks for each.
+- [ ] Verify automatic failover settings and limits on your deployed version.
+- [ ] Set appropriate durability levels for critical mutations.
+- [ ] Handle timeouts/ambiguous writes using deterministic IDs/idempotency and state checks.
+- [ ] Use CAS optimistic locking for concurrent updates and transactions for multi-document workflows where appropriate.
+- [ ] Distinguish ID-based KV operations from attribute-based SQL++ queries and scan consistency.
+- [ ] Monitor replica health, failover/rebalance progress, SDK retries, p95/p99 KV/query latency, and index lag.
+- [ ] For reactive repositories, control `retryWhen`, concurrency, and resubscribes with side effects.
+- [ ] After an incident, restore capacity and replicas before declaring HA posture fully recovered.
 
-## 19. Kết luận
+## 19. Conclusion
 
-**Bản sao dữ liệu giúp một cluster Couchbase có cơ sở để tiếp tục phục vụ khi Data node lỗi; failover đưa phân vùng sang owner còn hoạt động; recovery và rebalance phục hồi topology và mức dự phòng mong muốn.** Ba nhóm thao tác phục vụ những giai đoạn khác nhau của một sự cố. Để truy vấn SQL++ tiếp tục hoạt động, hệ thống còn cần Query/Index Service và replica chỉ mục tương ứng; để khôi phục mất dữ liệu do lỗi logic cần backup/restore độc lập.
+**Data replicas give a Couchbase cluster the foundation to keep serving when a Data node fails; failover transfers partitions to surviving owners; recovery and rebalance restore topology and target redundancy.** These three operational groups serve distinct phases of an incident. To keep SQL++ queries running, you also need Query/Index Services and appropriate index replicas; to recover from logic errors or catastrophic loss, you need independent backup/restore.
 
-Trong **Spring Data Couchbase**, repository, `CouchbaseTemplate` và API reactive dựa trên Couchbase SDK để nhận cluster map và định tuyến tới active vBucket. Nhiệm vụ của ứng dụng là duy trì semantics nghiệp vụ: document ID ổn định, retry idempotent, CAS chống xung đột, durability theo RPO và scan consistency đúng nhu cầu. Kết hợp thiết kế phần mềm với monitoring, capacity và diễn tập failover mới giúp hệ thống vừa nhanh vừa có khả năng phục hồi thực tế.
+In **Spring Data Couchbase**, repositories, `CouchbaseTemplate`, and reactive APIs rely on the Couchbase SDK to track the cluster map and route to active vBuckets. The application's job is to uphold business semantics: stable document IDs, idempotent retries, CAS conflict protection, RPO-aligned durability, and appropriate scan consistency. Combining sound software design with monitoring, capacity planning, and failover drills yields a system that is both fast and genuinely resilient.

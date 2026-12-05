@@ -1,71 +1,71 @@
-# Module không khai báo `allowedDependencies` có hành vi gì?
+# How Does a Module Without `allowedDependencies` Behave?
 
-Khi một module Spring Modulith không khai báo `allowedDependencies`, module đó không bị giới hạn danh sách module mà nó được phép phụ thuộc. Mã bên trong module có thể tham chiếu API được công khai của các application module khác. Tuy nhiên, điều này không mở quyền truy cập vào package nội bộ: quy tắc đóng module vẫn được áp dụng, và `ApplicationModules.verify()` vẫn kiểm tra chu trình phụ thuộc.
+When a Spring Modulith module does not declare `allowedDependencies`, that module is not restricted to an explicit list of modules it is allowed to depend on. Code inside the module can reference public APIs exposed by other application modules. However, this does not open access to internal packages: module encapsulation rules still apply, and `ApplicationModules.verify()` still checks for dependency cycles.
 
-Điểm quan trọng là phân biệt **không khai báo allowlist** với **khai báo allowlist rỗng**. Hai trường hợp này có hành vi khác nhau hoàn toàn.
+The key distinction is between **not declaring an allowlist** and **declaring an empty allowlist**. These two cases behave completely differently.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả hành vi mặc định khi `allowedDependencies` không được khai báo.
-- Phân biệt giá trị mặc định với `allowedDependencies = {}`.
-- Xác định package nào của module khác có thể được tham chiếu.
-- Kiểm chứng hành vi bằng `ApplicationModules.verify()`.
+- Describe the default behavior when `allowedDependencies` is not declared.
+- Distinguish the default behavior from `allowedDependencies = {}`.
+- Identify which packages of another module can be referenced.
+- Verify the behavior with `ApplicationModules.verify()`.
 
-## 1. Hành vi mặc định: không giới hạn danh sách module phụ thuộc
+## 1. Default Behavior: No Allowlist Restriction on Dependent Modules
 
-Spring Modulith có thể nhận diện application module theo cấu trúc package. Ví dụ, với lớp ứng dụng ở package `com.acme.shop`, các package con trực tiếp như `com.acme.shop.catalog` và `com.acme.shop.checkout` có thể được nhận diện là hai module.
+Spring Modulith can discover application modules from the package structure. For example, with the application class in package `com.acme.shop`, direct sub-packages like `com.acme.shop.catalog` and `com.acme.shop.checkout` can be detected as two modules.
 
-Nếu module `checkout` không khai báo `allowedDependencies`, Spring Modulith không áp dụng allowlist để giới hạn module đích. `checkout` có thể phụ thuộc vào API công khai của `catalog`, `payment` hoặc module ứng dụng khác mà không cần liệt kê từng tên trong `allowedDependencies`.
+If the `checkout` module does not declare `allowedDependencies`, Spring Modulith does not apply an allowlist to restrict target modules. `checkout` can depend on public APIs of `catalog`, `payment`, or other application modules without listing each name in `allowedDependencies`.
 
-Điều này có thể biểu diễn bằng cấu trúc:
+This can be represented by the following structure:
 
 ```text
 com.acme.shop
 ├── ShopApplication.java
 ├── catalog
-│   ├── ProductCatalog.java          # API ở package gốc
+│   ├── ProductCatalog.java          # API in the root package
 │   ├── spi
 │   │   ├── package-info.java        # @NamedInterface("spi")
 │   │   └── CatalogEvents.java
 │   └── internal
-│       └── ProductRepository.java   # Chi tiết nội bộ
+│       └── ProductRepository.java   # Internal details
 └── checkout
     └── CheckoutService.java
 ```
 
-Module `checkout` có thể sử dụng `ProductCatalog` trong package gốc của `catalog` và kiểu được công khai qua named interface `catalog.spi`. Nó vẫn không được truy cập `ProductRepository` trong package `catalog.internal` khi `catalog` là module đóng.
+The `checkout` module can use `ProductCatalog` in `catalog`'s root package and types exposed via the named interface `catalog.spi`. It still cannot access `ProductRepository` in the `catalog.internal` package when `catalog` is a closed module.
 
 ```mermaid
 flowchart TD
-    checkout["Module checkout"]
-    subgraph catalog["Module catalog · CLOSED"]
-        api["Package gốc · API"]
+    checkout["checkout module"]
+    subgraph catalog["catalog module · CLOSED"]
+        api["Root package · API"]
         spi["Named interface spi"]
-        internal["Package internal"]
+        internal["internal package"]
     end
-    checkout -->|"Được phép: API công khai"| api
-    checkout -->|"Được phép: named interface"| spi
-    checkout -.->|"Bị chặn: nội bộ"| internal
+    checkout -->|"Allowed: public API"| api
+    checkout -->|"Allowed: named interface"| spi
+    checkout -.->|"Blocked: internal"| internal
 ```
 
-Vì vậy, không khai báo `allowedDependencies` có nghĩa là không giới hạn **module đích** bằng allowlist. Nó không có nghĩa mọi package và mọi lớp trong các module khác đều trở thành API công khai.
+Therefore, omitting `allowedDependencies` means not restricting **target modules** with an allowlist. It does not mean every package and every class in other modules becomes a public API.
 
-## 2. Hai cách không khai báo `allowedDependencies`
+## 2. Two Ways of Not Declaring `allowedDependencies`
 
-Có hai tình huống thường gặp.
+There are two common situations.
 
-**Không có `package-info.java` khai báo `@ApplicationModule`:** module được Spring Modulith nhận diện theo quy tắc phát hiện module đang cấu hình. Vì không có danh sách phụ thuộc tường minh, không có allowlist để giới hạn module đích.
+**No `package-info.java` declaring `@ApplicationModule`:** the module is recognized by Spring Modulith according to the configured module detection rules. Because there is no explicit dependency list, there is no allowlist restricting target modules.
 
-**Có `@ApplicationModule`, nhưng bỏ thuộc tính `allowedDependencies`:** hành vi về danh sách phụ thuộc vẫn là không giới hạn. Ví dụ:
+**Having `@ApplicationModule`, but omitting the `allowedDependencies` attribute:** the behavior regarding the dependency list remains unrestricted. For example:
 
 ```java
 @org.springframework.modulith.ApplicationModule
 package com.acme.shop.checkout;
 ```
 
-Trong trường hợp này, annotation đang khai báo metadata cho module `checkout`, nhưng không cung cấp allowlist. Thuộc tính `type` cũng không được chỉ định nên module giữ kiểu mặc định `CLOSED`.
+In this case, the annotation declares metadata for the `checkout` module, but does not provide an allowlist. The `type` attribute is also unspecified, so the module keeps the default type `CLOSED`.
 
-Bạn có thể viết rõ kiểu module nếu muốn làm ý định đóng module dễ đọc hơn:
+You can explicitly write the module type if you want to make the closed-module intent easier to read:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -74,11 +74,11 @@ Bạn có thể viết rõ kiểu module nếu muốn làm ý định đóng mod
 package com.acme.shop.checkout;
 ```
 
-Việc ghi rõ `type = CLOSED` không tạo ra allowlist và cũng không thay đổi hành vi của `allowedDependencies`. Hai thuộc tính này điều khiển hai khía cạnh khác nhau: `type` quy định khả năng truy cập package nội bộ của module; `allowedDependencies` quy định module nào được phép là đích của phụ thuộc.
+Explicitly writing `type = CLOSED` does not create an allowlist and does not change the behavior of `allowedDependencies`. These two attributes control two different aspects: `type` governs access to the module's internal packages; `allowedDependencies` governs which modules are allowed as dependency targets.
 
-## 3. Phân biệt với allowlist rỗng
+## 3. Distinguishing from an Empty Allowlist
 
-Khi muốn giới hạn module không được phụ thuộc vào bất kỳ application module nào khác, hãy khai báo một mảng rỗng:
+When you want to restrict a module so it cannot depend on any other application module, declare an empty array:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -87,17 +87,17 @@ Khi muốn giới hạn module không được phụ thuộc vào bất kỳ app
 package com.acme.shop.checkout;
 ```
 
-Đây là một quy tắc tường minh: không cho phép `checkout` phụ thuộc vào application module khác, ngoại trừ các shared module được cấu hình ở cấp ứng dụng. Trong ví dụ, giả sử `catalog` không phải shared module; khi `ApplicationModules.verify()` phát hiện tham chiếu từ `checkout` sang API của `catalog`, vi phạm phụ thuộc sẽ được báo cáo.
+This is an explicit rule: `checkout` is not allowed to depend on other application modules, except for shared modules configured at the application level. In this example, assuming `catalog` is not a shared module, when `ApplicationModules.verify()` detects a reference from `checkout` to `catalog`'s API, a dependency violation will be reported.
 
-Bảng sau đối chiếu ba cách cấu hình thường gặp:
+The following table compares three common configurations:
 
-| Cấu hình | Danh sách module đích | Truy cập package nội bộ của module đóng |
+| Configuration | Target module list | Access to internal packages of closed modules |
 |---|---|---|
-| Không khai báo `@ApplicationModule` hoặc không đặt `allowedDependencies` | Không giới hạn bằng allowlist | Không được phép |
-| `allowedDependencies = {}` | Không cho phép module ứng dụng khác (ngoại trừ shared modules) | Không được phép |
-| `allowedDependencies = "catalog"` | Cho phép module `catalog` (cùng shared modules) | Không được phép |
+| No `@ApplicationModule` or `allowedDependencies` omitted | Not restricted by allowlist | Not allowed |
+| `allowedDependencies = {}` | No other application modules allowed (except shared modules) | Not allowed |
+| `allowedDependencies = "catalog"` | Allows `catalog` module (plus shared modules) | Not allowed |
 
-Ví dụ thứ ba cho phép `checkout` phụ thuộc vào module `catalog` theo API mà module đó công khai. Nếu chỉ cần một named interface, có thể khai báo chính xác hơn:
+The third example allows `checkout` to depend on the `catalog` module through the APIs that module exposes. If only one named interface is needed, you can declare it more precisely:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -106,38 +106,38 @@ Ví dụ thứ ba cho phép `checkout` phụ thuộc vào module `catalog` theo 
 package com.acme.shop.checkout;
 ```
 
-Với khai báo này, module `checkout` được phép phụ thuộc vào named interface `spi` của `catalog`. Các module được cấu hình là shared modules ở cấp ứng dụng cũng được Spring Modulith cho phép theo cơ chế shared module.
+With this declaration, the `checkout` module is allowed to depend on the `spi` named interface of `catalog`. Modules configured as shared modules at the application level are also allowed by Spring Modulith under the shared module mechanism.
 
-Lưu ý: `allowedDependencies` là thuộc tính kiểu mảng `String[]`. Có thể dùng cú pháp một chuỗi khi chỉ có một phần tử, hoặc dùng `{ ... }` khi có nhiều phần tử. Bỏ thuộc tính hoàn toàn và truyền mảng rỗng là hai cấu hình khác nhau. Allowlist này điều khiển phụ thuộc đến các application module đã được nhận diện; mã nằm ngoài mọi application module không phải là một mục trong danh sách đó.
+Note: `allowedDependencies` is an array attribute of type `String[]`. You can use single-string syntax when there is only one element, or `{ ... }` when there are multiple elements. Omitting the attribute completely and passing an empty array are two different configurations. This allowlist controls dependencies on detected application modules; code outside any application module is not an entry in that list.
 
-## 4. Những quy tắc vẫn có hiệu lực khi không có allowlist
+## 4. Rules That Still Apply Without an Allowlist
 
-Không khai báo `allowedDependencies` chỉ bỏ qua bước giới hạn module đích bằng allowlist. Những quy tắc kiến trúc cốt lõi khác vẫn được kiểm tra.
+Omitting `allowedDependencies` only skips restricting target modules via an allowlist. Other core architectural rules are still verified.
 
-**Chỉ phụ thuộc qua API công khai.** Với module kiểu `CLOSED` mặc định, package gốc được xem là API của module. Các package con muốn công khai thêm phải được đánh dấu bằng `@NamedInterface`. Những package nội bộ không được module khác tham chiếu.
+**Depend only through public APIs.** For a default `CLOSED` module, the root package is treated as the module's API. Sub-packages to be exposed additionally must be marked with `@NamedInterface`. Internal packages must not be referenced by other modules.
 
-**Không tạo chu trình giữa các module.** Quan hệ phụ thuộc ở cấp application module phải tạo thành đồ thị có hướng không chu trình. Ví dụ, nếu `checkout` phụ thuộc `catalog`, thì `catalog` không nên đồng thời phụ thuộc ngược lại `checkout`.
+**No cycles between modules.** Dependency relationships at the application module level must form a directed acyclic graph. For example, if `checkout` depends on `catalog`, then `catalog` must not simultaneously depend back on `checkout`.
 
-**Kiểu module `OPEN` là một lựa chọn riêng.** Module được đánh dấu `type = OPEN` cho phép module khác truy cập các kiểu nội bộ theo quy tắc của open module. Đây là quyết định về đóng gói module, không phải hệ quả của việc bỏ `allowedDependencies`.
+**The `OPEN` module type is a separate choice.** A module marked `type = OPEN` allows other modules to access internal types according to open module rules. This is a decision about module encapsulation, not a consequence of omitting `allowedDependencies`.
 
-Sơ đồ sau thể hiện các lớp kiểm soát độc lập:
+The following diagram shows the independent layers of control:
 
 ```mermaid
 flowchart TD
-    ref["Tham chiếu từ module A sang module B"] --> cycle{"Có tạo chu trình module?"}
-    cycle -->|"Có"| reject1["Vi phạm: chu trình"]
-    cycle -->|"Không"| allowlist{"Có allowlist tường minh?"}
-    allowlist -->|"Có"| listed{"Module B hoặc giao diện được liệt kê?"}
-    listed -->|"Không"| reject2["Vi phạm: dependency không được phép"]
-    listed -->|"Có"| visibility{"Kiểu/package có được công khai?"}
-    allowlist -->|"Không"| visibility
-    visibility -->|"Không"| reject3["Vi phạm: truy cập nội bộ"]
-    visibility -->|"Có"| pass["Phụ thuộc hợp lệ"]
+    ref["Reference from module A to module B"] --> cycle{"Creates module cycle?"}
+    cycle -->|"Yes"| reject1["Violation: cycle"]
+    cycle -->|"No"| allowlist{"Has explicit allowlist?"}
+    allowlist -->|"Yes"| listed{"Module B or interface listed?"}
+    listed -->|"No"| reject2["Violation: disallowed dependency"]
+    listed -->|"Yes"| visibility{"Is type/package exposed?"}
+    allowlist -->|"No"| visibility
+    visibility -->|"No"| reject3["Violation: internal access"]
+    visibility -->|"Yes"| pass["Valid dependency"]
 ```
 
-## 5. Ví dụ kiểm chứng bằng `ApplicationModules.verify()`
+## 5. Verification Example with `ApplicationModules.verify()`
 
-Giả sử `checkout` sử dụng API công khai của `catalog`:
+Suppose `checkout` uses the public API of `catalog`:
 
 ```java
 package com.acme.shop.catalog;
@@ -171,7 +171,7 @@ class CheckoutService {
 }
 ```
 
-Nếu `checkout` không khai báo `allowedDependencies`, phụ thuộc tới `ProductCatalog` là hợp lệ về mặt allowlist. Để kiểm chứng toàn bộ cấu trúc ứng dụng, tạo bài kiểm tra:
+If `checkout` does not declare `allowedDependencies`, the dependency on `ProductCatalog` is valid with respect to the allowlist. To verify the entire application structure, create a test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -186,32 +186,32 @@ class ModularityTests {
 }
 ```
 
-Khi đổi metadata của `checkout` thành `allowedDependencies = {}`, cùng phụ thuộc tới `ProductCatalog` sẽ vi phạm allowlist. Nếu `CheckoutService` tham chiếu một kiểu trong `catalog.internal`, tham chiếu đó vẫn vi phạm ranh giới module đóng ngay cả khi không có allowlist.
+When `checkout`'s metadata is changed to `allowedDependencies = {}`, the exact same dependency on `ProductCatalog` will violate the allowlist. If `CheckoutService` references a type in `catalog.internal`, that reference still violates the closed module boundary even without an allowlist.
 
-`verify()` là bước kiểm chứng kiến trúc khi chạy bài kiểm tra. Java compiler vẫn có thể biên dịch một số tham chiếu package công khai về mặt ngôn ngữ dù chúng vi phạm quy ước module; vì vậy, cần đưa kiểm chứng Spring Modulith vào bộ kiểm tra tự động của dự án để phát hiện vi phạm sớm.
+`verify()` is an architectural verification step executed when running tests. The Java compiler can still compile certain references to language-public packages even though they violate module conventions; therefore, Spring Modulith verification should be included in the project's automated test suite to catch violations early.
 
-## 6. Khi nào nên khai báo `allowedDependencies`?
+## 6. When Should You Declare `allowedDependencies`?
 
-Trong giai đoạn đầu của một dự án hoặc khi đang chuyển đổi một ứng dụng cũ sang modular monolith, việc chưa khai báo allowlist có thể giúp nhóm phát hiện và mô hình hóa các module hiện có trước. Các module vẫn cần giữ API rõ ràng và không truy cập package nội bộ của nhau.
+In the early stages of a project or when migrating a legacy application to a modular monolith, leaving out the allowlist can help the team discover and model existing modules first. Modules still need to keep clear APIs and avoid accessing each other's internal packages.
 
-Khi ranh giới nghiệp vụ đã ổn định, khai báo `allowedDependencies` giúp ghi lại ý định kiến trúc ngay tại module sở hữu phụ thuộc. Nhờ đó, một phụ thuộc mới ngoài danh sách sẽ được phát hiện trong bước xác minh thay vì âm thầm trở thành một phần của cấu trúc ứng dụng.
+Once business boundaries stabilize, declaring `allowedDependencies` helps document architectural intent directly in the module owning the dependency. That way, any new dependency outside the list is caught during verification instead of silently becoming part of the application structure.
 
-Bạn có thể áp dụng theo từng bước:
+You can adopt it step by step:
 
-1. Xác định module và package API hiện có.
-2. Đưa các hợp đồng cần chia sẻ vào package gốc hoặc named interface.
-3. Chạy `ApplicationModules.verify()` để tìm các phụ thuộc và vi phạm hiện tại.
-4. Chọn những module thực sự cần giao tiếp và khai báo allowlist tương ứng.
-5. Giữ bài kiểm tra kiến trúc trong CI để phát hiện thay đổi làm sai lệch quy tắc.
+1. Identify existing modules and API packages.
+2. Move shared contracts into the root package or named interfaces.
+3. Run `ApplicationModules.verify()` to find current dependencies and violations.
+4. Select the modules that truly need to communicate and declare the corresponding allowlist.
+5. Keep the architecture test in CI to catch changes that deviate from the rules.
 
-Không nên thêm một allowlist quá rộng chỉ để làm cho bài kiểm tra vượt qua. Mỗi mục trong danh sách là một quan hệ phụ thuộc được chấp nhận và cần có lý do nghiệp vụ rõ ràng.
+Do not add an overly broad allowlist just to make the test pass. Every entry in the list represents an accepted dependency relationship and should have a clear business reason.
 
-## 7. Ghi nhớ
+## 7. Takeaways
 
-Khi `allowedDependencies` không được khai báo, Spring Modulith không giới hạn module đích bằng allowlist; module có thể phụ thuộc vào API công khai của các module khác. Package nội bộ của module `CLOSED` vẫn được bảo vệ và chu trình phụ thuộc vẫn bị từ chối. `allowedDependencies = {}` mang ý nghĩa ngược lại: khai báo tường minh rằng module không được phụ thuộc vào application module nào khác, ngoại trừ shared modules được cấu hình. Hãy dùng `ApplicationModules.verify()` để biến những quy tắc này thành kiểm tra kiến trúc có thể chạy tự động.
+When `allowedDependencies` is not declared, Spring Modulith does not restrict target modules with an allowlist; the module can depend on the public APIs of other modules. Internal packages of `CLOSED` modules remain protected and dependency cycles are still rejected. `allowedDependencies = {}` means the opposite: explicitly declaring that the module is not allowed to depend on any other application module, except configured shared modules. Use `ApplicationModules.verify()` to turn these rules into automatically runnable architecture checks.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith Fundamentals – Explicit Application Module Dependencies và Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
+- [Spring Modulith Fundamentals – Explicit Application Module Dependencies and Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith – Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
-- [ApplicationModule API – thuộc tính `allowedDependencies`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/ApplicationModule.html)
+- [ApplicationModule API – `allowedDependencies` attribute](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/ApplicationModule.html)

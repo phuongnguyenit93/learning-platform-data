@@ -1,16 +1,16 @@
-# Domain, Path và phạm vi cookie được trình duyệt gửi
+# Domain, Path, and the scope of cookies sent by the browser
 
-> **Chương:** Session và cookie  
-> **Phạm vi:** Cookie phiên và CSRF trong Spring Security **Servlet** và **Reactive WebFlux**, các ứng dụng khác subdomain/context path, Spring Boot, Spring Session, browser và reverse proxy.  
-> **Mục tiêu:** Xác định browser gửi cookie tới host/path nào; phân biệt host-only với `Domain=...`, hiểu đúng path matching, cookie trùng tên, xóa cookie, prefix `__Host-`; cấu hình và kiểm thử session cookie mà không nhầm phạm vi cookie với quyền truy cập.
+> **Chapter:** Sessions and cookies  
+> **Scope:** Session and CSRF cookies in Spring Security **Servlet** and **Reactive WebFlux**, applications across different subdomains/context paths, Spring Boot, Spring Session, browsers, and reverse proxies.  
+> **Objective:** Determine which hosts/paths receive cookies from the browser; distinguish host-only cookies from `Domain=...`; understand exact path matching, duplicate-named cookies, cookie deletion, and the `__Host-` prefix; configure and test session cookies without confusing cookie scope with access control.
 
-Trong module `SPRING_SECURITY_HTTP_PROTECTION`, người học bảo vệ HTTP và trình duyệt bằng CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và quản lý session/cookie. Bài này nối kiến thức Servlet và Reactive với một câu hỏi triển khai thường xuyên gây lỗi: **vì sao đăng nhập thành công tại `app.example.test` nhưng gọi `api.example.test` lại bị coi là chưa xác thực, hoặc logout xong browser vẫn gửi một cookie `SESSION` cũ?**
+In the `SPRING_SECURITY_HTTP_PROTECTION` module, learners protect HTTP and browser traffic using CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and session/cookie management. This lesson connects Servlet and Reactive knowledge to a deployment question that frequently causes bugs: **why does logging in at `app.example.test` succeed, yet calling `api.example.test` treats the user as unauthenticated, or why does the browser still send an old `SESSION` cookie after logout?**
 
-Nguyên nhân có thể nằm ở **`Domain`/`Path`**, không phải mật khẩu, `AuthenticationManager` hay token CSRF. Tuy nhiên mở rộng phạm vi cookie không đúng cách sẽ làm session credential bị gửi tới nhiều ứng dụng hơn và tăng nguy cơ *cookie tossing*, *cookie shadowing* và *session fixation*. Cần hiểu quy tắc browser trước khi thay cấu hình.
+The cause may lie in **`Domain`/`Path`**, rather than passwords, `AuthenticationManager`, or CSRF tokens. However, widening cookie scope improperly exposes session credentials to more applications and increases risks of *cookie tossing*, *cookie shadowing*, and *session fixation*. Understand browser rules before altering configuration.
 
-## 1. Cookie đi qua hai chiều HTTP như thế nào?
+## 1. How do cookies travel in both HTTP directions?
 
-Server đặt cookie bằng header phản hồi `Set-Cookie`:
+The server sets a cookie via the `Set-Cookie` response header:
 
 ```http
 HTTP/1.1 200 OK
@@ -18,7 +18,7 @@ Set-Cookie: __Host-SESSION=opaque-demo-id; Path=/; Secure; HttpOnly; SameSite=La
 Cache-Control: no-store
 ```
 
-Ở request tiếp theo thỏa các điều kiện, browser gửi:
+On subsequent requests meeting the criteria, the browser sends:
 
 ```http
 GET /account HTTP/1.1
@@ -26,110 +26,110 @@ Host: app.example.test
 Cookie: __Host-SESSION=opaque-demo-id
 ```
 
-**Request `Cookie` không đính kèm lại `Domain`/`Path`/`Secure`/`HttpOnly`/`SameSite`.** Browser đã sử dụng các thuộc tính ấy để lọc cookie **trước khi gửi**. Vì vậy khi server nhận `Cookie: SESSION=A; SESSION=B`, chỉ nhìn request không thể khẳng định A được đặt ở Path hay Domain nào.
+**The `Cookie` request header does not echo back `Domain`/`Path`/`Secure`/`HttpOnly`/`SameSite`.** The browser already used those attributes to filter cookies **before sending**. Therefore, when the server receives `Cookie: SESSION=A; SESSION=B`, inspecting the request alone cannot tell which Path or Domain set A.
 
-Session ID là **bearer credential**. Những giá trị ID trong ví dụ là giả; không ghi session ID thật vào log, URL, analytics, screenshot hay lỗi assertion. `Domain`/`Path` quy định *đường gửi*, không phải *danh tính*; Spring Security vẫn phải xác thực session và kiểm tra quyền mỗi request.
+A session ID is a **bearer credential**. ID values in examples are fake; never write real session IDs into logs, URLs, analytics, screenshots, or assertion failures. `Domain`/`Path` dictate *delivery scope*, not *identity*; Spring Security must still authenticate the session and enforce authorization on every request.
 
-### 1.1. Thứ tự các điều kiện browser xem xét
+### 1.1. Order of conditions evaluated by the browser
 
 ```mermaid
 flowchart TD
-    A["Request tới URL đích"] --> B{"Cookie còn hạn và chưa bị chặn?"}
-    B -- "Không" --> Z["Không gửi"]
-    B -- "Có" --> C{"Host-only hoặc Domain-match?"}
-    C -- "Không" --> Z
-    C -- "Có" --> D{"Path-match?"}
-    D -- "Không" --> Z
-    D -- "Có" --> E{"Secure, SameSite, partition key và browser policy phù hợp?"}
-    E -- "Không" --> Z
-    E -- "Có" --> F["Browser gửi name=value trong Cookie"]
-    F --> G["Server kiểm tra session store + Authentication + CSRF + authorization"]
+    A["Request to target URL"] --> B{"Cookie unexpired and unblocked?"}
+    B -- "No" --> Z["Do not send"]
+    B -- "Yes" --> C{"Host-only or Domain-match?"}
+    C -- "No" --> Z
+    C -- "Yes" --> D{"Path-match?"}
+    D -- "No" --> Z
+    D -- "Yes" --> E{"Secure, SameSite, partition key, and browser policy match?"}
+    E -- "No" --> Z
+    E -- "Yes" --> F["Browser sends name=value in Cookie"]
+    F --> G["Server checks session store + Authentication + CSRF + authorization"]
 ```
 
-Đây là mô hình khái niệm, không mô phỏng mọi thuật toán lưu và sắp xếp cookie của từng browser. **Mọi điều kiện phải cùng thỏa**. Ví dụ `Path=/api` đúng nhưng host không khớp thì cookie vẫn không được gửi; `Domain` đúng nhưng `Secure` không cho HTTP công khai thì cũng không gửi.
+This is a conceptual model and does not simulate every browser's internal storage and sorting algorithm. **All conditions must hold simultaneously.** For example, if `Path=/api` matches but the host does not, the cookie is omitted; if `Domain` matches but `Secure` forbids plain HTTP, it is also omitted.
 
-## 2. `Domain`: cookie host-only khác cookie chia sẻ subdomain
+## 2. `Domain`: host-only cookies vs. subdomain-shared cookies
 
-Một cookie **không khai báo `Domain`** là **host-only cookie**. Browser chỉ gửi nó tới hostname đã tạo cookie. Nếu `app.example.test` phát:
+A cookie **that omits `Domain`** is a **host-only cookie**. The browser sends it only to the exact hostname that created it. If `app.example.test` emits:
 
 ```http
 Set-Cookie: SESSION=A; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-thì request tới `https://app.example.test/cart` có thể mang cookie, còn `https://api.example.test/cart` thì không, cho dù hai hostname cùng một công ty, cùng registrable domain hoặc cùng Kubernetes cluster.
+then requests to `https://app.example.test/cart` can carry the cookie, while requests to `https://api.example.test/cart` will not, even if both hostnames belong to the same company, registrable domain, or Kubernetes cluster.
 
-Ngược lại, một cookie có **`Domain=example.test`** được dùng cho chính `example.test` và những **subdomain** của nó, nếu host gửi `Set-Cookie` có quyền đặt parent domain đó:
+By contrast, a cookie with **`Domain=example.test`** applies to `example.test` itself and its **subdomains**, provided the host emitting `Set-Cookie` is permitted to set that parent domain:
 
 ```http
 Set-Cookie: SESSION=B; Domain=example.test; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Browser có thể gửi B tới `example.test`, `app.example.test`, `api.example.test` hoặc `x.y.example.test` khi các điều kiện khác hợp lệ.
+The browser can send B to `example.test`, `app.example.test`, `api.example.test`, or `x.y.example.test` when all other conditions hold.
 
-### 2.1. Domain-matching theo ví dụ
+### 2.1. Domain-matching by example
 
-Giả sử cookie được đặt bởi response từ `https://app.example.test/login`:
+Assume the cookie is set by a response from `https://app.example.test/login`:
 
-| `Set-Cookie` | Browser có chấp nhận? | Host có thể nhận cookie |
+| `Set-Cookie` | Does browser accept? | Hosts that can receive the cookie |
 | --- | --- | --- |
-| Không có `Domain` | Có, host-only | **Chỉ `app.example.test`** |
-| `Domain=app.example.test` | Có | `app.example.test` **và subdomain của nó** như `a.app.example.test` |
-| `Domain=example.test` | Có | `example.test` và các subdomain, bao gồm `app`, `api` |
-| `Domain=.example.test` | Về phạm vi, dấu chấm đầu được bỏ qua ở browser hiện đại | Tương đương `Domain=example.test`; **không** thành host-only |
-| `Domain=api.example.test` | **Không**, host `app.example.test` không được đặt cookie cho sibling `api` | Không có cookie hợp lệ |
-| `Domain=other.test` | **Không**, khác domain | Không có cookie hợp lệ |
-| `Domain=com` hoặc public suffix như `co.uk` | **Không** trong browser thực thi Public Suffix List | Không có cookie hợp lệ |
+| No `Domain` | Yes, host-only | **Only `app.example.test`** |
+| `Domain=app.example.test` | Yes | `app.example.test` **and its subdomains** like `a.app.example.test` |
+| `Domain=example.test` | Yes | `example.test` and its subdomains, including `app`, `api` |
+| `Domain=.example.test` | For scoping, leading dot is ignored in modern browsers | Equivalent to `Domain=example.test`; **not** host-only |
+| `Domain=api.example.test` | **No**, host `app.example.test` cannot set cookies for sibling `api` | No valid cookie |
+| `Domain=other.test` | **No**, different domain | No valid cookie |
+| `Domain=com` or public suffix like `co.uk` | **No** in browsers enforcing the Public Suffix List | No valid cookie |
 
-**Một chi tiết dễ bỏ qua:** ghi `Domain=app.example.test` **không giống** bỏ `Domain`, vì trường hợp có Domain có thể đến cả `sub.app.example.test`. Nếu mục tiêu là cookie chỉ cho app host hiện tại, **để trống/không phát Domain**.
+**An easily overlooked detail:** writing `Domain=app.example.test` is **not identical** to omitting `Domain`, because setting `Domain` also includes `sub.app.example.test`. If the goal is a cookie strictly for the current app host, **omit `Domain`**.
 
-### 2.2. Public Suffix List không chỉ gồm `com`
+### 2.2. The Public Suffix List is not just `com`
 
-Browser sử dụng **Public Suffix List (PSL)** để tránh website chiếm cookie của một phạm vi công cộng mà nhiều tổ chức sử dụng. `com`, `co.uk` là ví dụ; một số dịch vụ hosting có suffix công cộng/quy tắc riêng như `github.io`. Một website có host `team.github.io` không thể tùy ý đặt cookie `Domain=github.io` để chia session với khách thuê khác.
+Browsers use the **Public Suffix List (PSL)** to prevent websites from claiming cookies over a public namespace shared by multiple organizations. `com` and `co.uk` are classic examples; some hosting providers also have public suffixes/custom rules such as `github.io`. A site at `team.github.io` cannot arbitrarily set `Domain=github.io` to share sessions with other tenants.
 
-**Không tự xây “parent domain” bằng cách cắt hai nhãn cuối hostname.** Cách đó sai với `example.co.uk` và nhiều suffix đặc biệt. Nếu thật sự cần cookie Domain, đưa domain được phép vào cấu hình **tĩnh theo deployment** và kiểm thử trên hostname thực; không sinh từ input `Host` chưa tin cậy.
+**Never construct a "parent domain" by slicing the last two hostname labels.** That fails on `example.co.uk` and many special suffixes. If a Domain cookie is genuinely required, place the allowed domain in **static per-deployment configuration** and test against real hostnames; never derive it from untrusted `Host` input.
 
-### 2.3. Domain không có cổng (port)
+### 2.3. Domain does not include port
 
-Cookie scope **không được cô lập theo port**. Ví dụ `https://app.example.test:8443` và `https://app.example.test:9443` là **hai origins khác nhau**, nhưng một host-only cookie hợp lệ có thể được gửi tới **cả hai** nếu các điều kiện khác thỏa. Đừng triển khai dịch vụ yếu ở cổng khác cùng hostname rồi tin rằng nó không thể nhận cookie session của ứng dụng chính.
+Cookie scope **is not isolated by port**. For instance, `https://app.example.test:8443` and `https://app.example.test:9443` are **two different origins**, yet a valid host-only cookie can be sent to **both** if other conditions match. Do not deploy a weaker service on another port of the same hostname assuming it cannot receive the main app's session cookie.
 
-| Cặp URL | Cùng origin? | Có thể chia host-only cookie? |
+| URL pair | Same origin? | Can share a host-only cookie? |
 | --- | --- | --- |
-| `https://app.example.test` / `https://app.example.test:8443` | Không (port khác) | **Có** nếu cùng host và Path/Secure/SameSite phù hợp |
-| `https://app.example.test` / `https://api.example.test` | Không (host khác) | **Không**, nếu cookie do `app` phát và không có Domain |
-| `https://app.example.test` / `http://app.example.test` | Không (scheme khác) | Cookie **không có Secure** có thể bị gửi trên HTTP; cookie `Secure` không nên gửi trên HTTP công khai |
+| `https://app.example.test` / `https://app.example.test:8443` | No (different port) | **Yes** if same host and Path/Secure/SameSite match |
+| `https://app.example.test` / `https://api.example.test` | No (different host) | **No**, if cookie was set by `app` without Domain |
+| `https://app.example.test` / `http://app.example.test` | No (different scheme) | Cookie **without Secure** may be sent over HTTP; `Secure` cookies should not be sent over plain HTTP |
 
-Không thay host isolation bằng đổi cổng hay bằng `Path`. Nếu cần ranh giới tin cậy giữa hai dịch vụ độc lập, dùng **hostname khác, cookie host-only và authorization riêng**.
+Do not substitute changing ports or `Path` for host isolation. If you need a trust boundary between two independent services, use **separate hostnames, host-only cookies, and separate authorization**.
 
-## 3. `Path`: phạm vi đường dẫn khi browser gửi cookie
+## 3. `Path`: URL path scope when the browser sends cookies
 
-`Path` lọc theo đường dẫn request, **không** theo tên controller Spring, không theo method và không theo quyền người dùng.
+`Path` filters by request path, **not** by Spring controller name, HTTP method, or user privileges.
 
 ```http
 Set-Cookie: CART_SESSION=opaque-demo; Path=/shop; Secure; HttpOnly; SameSite=Lax
 ```
 
-Với cookie có `Path=/shop`:
+For a cookie with `Path=/shop`:
 
-| Đường dẫn request | Browser có thể gửi cookie? | Lý do |
+| Request path | Can the browser send the cookie? | Reason |
 | --- | --- | --- |
-| `/shop` | **Có** | Khớp chính xác |
-| `/shop/` | **Có** | Nhánh con bắt đầu bằng `/` |
-| `/shop/cart` | **Có** | Thuộc phạm vi `/shop/` |
-| `/shop/cart/checkout` | **Có** | Đường dẫn nhánh sâu hơn |
-| `/shopping` | **Không** | `/shop` không phải prefix theo ranh giới dấu `/` |
-| `/shopper` | **Không** | Khác segment |
-| `/api/cart` | **Không** | Ngoài scope |
-| `/` | **Không** | Ngoài scope |
+| `/shop` | **Yes** | Exact match |
+| `/shop/` | **Yes** | Subpath starting with `/` |
+| `/shop/cart` | **Yes** | Within `/shop/` scope |
+| `/shop/cart/checkout` | **Yes** | Deeper subpath |
+| `/shopping` | **No** | `/shop` is not a prefix at a `/` segment boundary |
+| `/shopper` | **No** | Different segment |
+| `/api/cart` | **No** | Out of scope |
+| `/` | **No** | Out of scope |
 
-### 3.1. Quy tắc path-match chính xác
+### 3.1. Exact path-matching rules
 
-Theo mô hình RFC 6265, request-path khớp cookie-path khi:
+Per the RFC 6265 model, a request-path matches a cookie-path when:
 
-1. Hai chuỗi **bằng nhau**, hoặc
-2. cookie-path là tiền tố của request-path **và kết thúc bằng `/`**, hoặc
-3. cookie-path là tiền tố của request-path và **ký tự đầu tiên còn lại ở request-path là `/`**.
+1. The two strings are **identical**, or
+2. cookie-path is a prefix of request-path **and ends with `/`**, or
+3. cookie-path is a prefix of request-path and **the first remaining character of request-path is `/`**.
 
-Do đó `Path=/docs` khớp `/docs` và `/docs/guide` nhưng **không** khớp `/docset`. `Path=/docs/` khớp `/docs/guide` nhưng **không** khớp chính `/docs`, vì thiếu dấu `/` cuối.
+Thus `Path=/docs` matches `/docs` and `/docs/guide` but **not** `/docset`. `Path=/docs/` matches `/docs/guide` but **not** `/docs` itself, due to the missing trailing `/`.
 
 ```text
 Cookie: Path=/docs
@@ -145,77 +145,77 @@ Cookie: Path=/docs/
   /docs/guide    MATCH
 ```
 
-**Không dùng `String.startsWith("/docs")` để mô phỏng cookie-path:** phép kiểm đó sai với `/docset`. Cũng không dùng path matching để thực hiện kiểm soát quyền: server phải giữ SecurityFilterChain/authorization đúng cho mọi route.
+**Do not use `String.startsWith("/docs")` to emulate cookie-path matching:** that check fails on `/docset`. Nor should you use path matching for access control: the server must maintain proper `SecurityFilterChain`/authorization across all routes.
 
-### 3.2. Nếu không đặt `Path`, browser chọn gì?
+### 3.2. If `Path` is omitted, what does the browser choose?
 
-Theo thuật toán default-path, browser suy ra **đường dẫn thư mục của URL đặt cookie**. Ví dụ response cho `https://app.example.test/shop/login` không có `Path` thường làm cookie có phạm vi thư mục `/shop`, **không phải toàn site `/`**.
+Under the default-path algorithm, the browser derives **the directory path of the URL that set the cookie**. For example, a response to `https://app.example.test/shop/login` omitting `Path` usually scopes the cookie to `/shop`, **not the whole site `/`**.
 
 ```http
-# Browser nhận tại /shop/login:
+# Browser receives at /shop/login:
 HTTP/1.1 200 OK
 Set-Cookie: SESSION=A; Secure; HttpOnly; SameSite=Lax
 
-# Request /shop/cart có thể mang SESSION.
-# Request /api/me có thể KHÔNG mang SESSION.
+# Request /shop/cart may carry SESSION.
+# Request /api/me may NOT carry SESSION.
 ```
 
-Chính sách thật phụ thuộc URL response đã đặt cookie và browser; trong Servlet container/Spring Session, framework có thể **chủ động đặt Path theo context root**, nên không suy từ controller URL một cách máy móc. Để ứng dụng có login ở `/login` và API ở `/api` **cùng sử dụng một session**, thường chọn `Path=/` nếu cả hai thuộc cùng host và security boundary.
+Exact behavior depends on the response URL that set the cookie and the browser; in Servlet containers/Spring Session, the framework may **explicitly set Path to the context root**, so do not mechanically deduce it from controller URLs. For an app with login at `/login` and APIs at `/api` **sharing one session**, `Path=/` is normally chosen if both share the same host and security boundary.
 
-### 3.3. Query, fragment và HTTP method không mở rộng Path
+### 3.3. Query strings, fragments, and HTTP methods do not widen Path
 
-`/shop/cart?coupon=A` vẫn có request-path `/shop/cart`; query không quyết định cookie-path match. Fragment `#section` **không được gửi đến server** trong HTTP request thông thường. `GET /shop` và `POST /shop` đều có thể nhận cookie theo cùng `Path`; CSRF và authorization mới quyết định POST có được thực hiện.
+`/shop/cart?coupon=A` still has request-path `/shop/cart`; query strings do not affect cookie-path matching. Fragments (`#section`) **are never sent to the server** in standard HTTP requests. Both `GET /shop` and `POST /shop` can receive cookies matching `Path`; CSRF and authorization determine whether the POST is allowed.
 
-Đừng “giấu credential” trong query hoặc URL fragment và giả định `Path` sẽ bảo vệ chúng. Session ID phải ở cookie có các flags phù hợp và được rotate/invalidate theo chính sách.
+Never "hide credentials" in query strings or URL fragments assuming `Path` protects them. Session IDs belong in cookies with proper flags, rotated and invalidated per policy.
 
-## 4. `Domain` và `Path` lọc độc lập
+## 4. `Domain` and `Path` filter independently
 
-Một cookie có `Domain=example.test; Path=/app` được xem xét gửi tới **những host thuộc example.test** và **những request paths khớp /app**. Phải thỏa **cả hai** điều kiện.
+A cookie with `Domain=example.test; Path=/app` is eligible only for **hosts under `example.test`** and **request paths matching `/app`**. **Both** conditions must hold.
 
 ```mermaid
 flowchart LR
     A["Cookie: Domain=example.test, Path=/app"] --> B{"Host-match?"}
-    B -- "Không" --> X["Không gửi"]
-    B -- "Có" --> C{"Path-match?"}
-    C -- "Không" --> X
-    C -- "Có" --> D["Kiểm tra Secure, SameSite, expiry, browser policy"]
-    D --> E["Có thể gửi cookie"]
+    B -- "No" --> X["Do not send"]
+    B -- "Yes" --> C{"Path-match?"}
+    C -- "No" --> X
+    C -- "Yes" --> D["Check Secure, SameSite, expiry, browser policy"]
+    D --> E["May send cookie"]
 ```
 
-| URL đích | Host match? | Path match? | Kết luận nếu điều kiện còn lại hợp lệ |
+| Target URL | Host match? | Path match? | Outcome if remaining conditions hold |
 | --- | --- | --- | --- |
-| `https://app.example.test/app` | Có | Có | Có thể gửi |
-| `https://api.example.test/app/users` | Có | Có | Có thể gửi |
-| `https://example.test/app` | Có | Có | Có thể gửi |
-| `https://api.example.test/api` | Có | **Không** | Không gửi |
-| `https://evil.other.test/app` | **Không** | Có | Không gửi |
-| `https://api.example.test/application` | Có | **Không** | Không gửi |
+| `https://app.example.test/app` | Yes | Yes | May send |
+| `https://api.example.test/app/users` | Yes | Yes | May send |
+| `https://example.test/app` | Yes | Yes | May send |
+| `https://api.example.test/api` | Yes | **No** | Not sent |
+| `https://evil.other.test/app` | **No** | Yes | Not sent |
+| `https://api.example.test/application` | Yes | **No** | Not sent |
 
-Vì vậy **sửa Domain không tự sửa lỗi Path**, và ngược lại. Khi Spring Security thấy người dùng anonymous sau redirect tới callback, hãy kiểm tra **host + path thực của callback**, trước khi đổi chiến lược authentication.
+Therefore, **fixing `Domain` does not automatically fix a `Path` bug**, and vice versa. When Spring Security sees an anonymous user after redirecting to a callback, inspect **the actual host + path of the callback** before altering authentication strategies.
 
-## 5. `Domain` và `Path` không phải ranh giới bảo mật đủ mạnh
+## 5. `Domain` and `Path` are not strong security boundaries
 
-### 5.1. Path không tách quyền giữa hai ứng dụng cùng origin
+### 5.1. Path does not separate privileges between two same-origin apps
 
-Giả sử hai ứng dụng được host ở `https://portal.example.test/app-a` và `https://portal.example.test/app-b`. Cookie của A đặt `Path=/app-a`; trên request bình thường tới B, browser có thể không gửi cookie A. Nhưng **`Path` không tạo origin mới**: JavaScript chạy ở cùng origin có thể tương tác với tài nguyên cùng origin và đôi khi khai thác DOM/API để đọc cookie không `HttpOnly` ở path khác.
+Suppose two apps are hosted at `https://portal.example.test/app-a` and `https://portal.example.test/app-b`. App A's cookie sets `Path=/app-a`; on ordinary requests to B, the browser may withhold A's cookie. However, **`Path` does not create a new origin**: JavaScript running on the same origin can interact with same-origin resources and sometimes exploit DOM/API paths to read non-`HttpOnly` cookies on another path.
 
-Nếu ứng dụng B không đáng tin, chỉ `Path=/app-a` **không đủ để bảo vệ A**. Nên tách sang **hostname khác**, dùng cookie host-only trên host đó, `HttpOnly`, CSP, server-side authorization và isolation phù hợp.
+If app B is untrusted, `Path=/app-a` alone **is not enough to protect A**. Separate onto **different hostnames**, using host-only cookies on each host, `HttpOnly`, CSP, server-side authorization, and proper isolation.
 
-### 5.2. Domain rộng tăng bề mặt nhận session credential
+### 5.2. Broad Domain widens the session-credential exposure surface
 
-Nếu session cookie có `Domain=example.test`, browser có thể gửi credential tới **mọi subdomain phù hợp** khi path/scheme thỏa. Một dịch vụ `static.example.test`, `legacy.example.test` hoặc nhà cung cấp thuê ngoài được gắn subdomain có thể **nhận** cookie này trong request. Dù `HttpOnly` chặn script đọc qua `document.cookie`, server ở subdomain đó vẫn có thể thấy header `Cookie`.
+If a session cookie has `Domain=example.test`, the browser can send the credential to **every matching subdomain** when path/scheme match. A service at `static.example.test`, `legacy.example.test`, or a third-party vendor mapped to a subdomain can **receive** this cookie in requests. Even though `HttpOnly` prevents scripts from reading `document.cookie`, the server on that subdomain can still observe the `Cookie` header.
 
-Điều này tạo nguy cơ lộ ID qua reverse proxy/log, subdomain takeover và nhập nhằng cookie. **Không chia sẻ một session cookie cho mọi subdomain chỉ để đạt “SSO một lần đăng nhập”**. SSO/OIDC thường là lựa chọn tốt hơn: mỗi app có **cookie host-only riêng**, IdP quản lý đăng nhập chung qua flow xác thực.
+This creates risks of ID exposure via reverse proxies/logs, subdomain takeover, and cookie ambiguity. **Never share a single session cookie across all subdomains solely for "single sign-on."** SSO/OIDC is usually the better choice: each app keeps **its own host-only cookie**, while the IdP manages shared login through an authentication flow.
 
-### 5.3. Same-site không đồng nghĩa cùng quyền
+### 5.3. Same-site does not mean same trust
 
-`https://blog.example.test` và `https://bank.example.test` thường là **same-site** trong ngữ cảnh SameSite, nhưng là **khác origin** và không mặc định tin cậy nhau. `SameSite=Strict` không ngăn mọi request xuất phát từ subdomain không tin cậy cùng site. Vẫn cần CSRF token, origin checks khi phù hợp, authorization và server-side ownership validation.
+`https://blog.example.test` and `https://bank.example.test` are typically **same-site** in SameSite terms, yet are **different origins** and do not inherently trust each other. `SameSite=Strict` does not block requests originating from an untrusted same-site subdomain. You still need CSRF tokens, origin checks where appropriate, authorization, and server-side ownership validation.
 
-**Không chọn `Domain=example.test` vì tưởng SameSite sẽ giữ các subdomain ở cùng “vùng an toàn”.** Domain chỉ quyết định browser có thể gửi credential tới những host nào; SameSite chỉ là một điều kiện bổ sung.
+**Never choose `Domain=example.test` thinking SameSite keeps all subdomains inside one "safe zone."** `Domain` only decides which hosts can receive credentials from the browser; `SameSite` is just an additional condition.
 
-## 6. Cookie trùng tên: cookie tossing và cookie shadowing
+## 6. Duplicate-named cookies: cookie tossing and cookie shadowing
 
-Browser có thể lưu **nhiều cookie cùng tên** nếu thuộc các scope khác nhau, ví dụ khác `Path` hoặc `Domain`:
+Browsers can store **multiple cookies with the same name** if they belong to different scopes, such as different `Path` or `Domain` values:
 
 ```http
 # Response 1, host app.example.test:
@@ -224,161 +224,161 @@ Set-Cookie: SESSION=wide; Domain=example.test; Path=/; Secure; HttpOnly
 # Response 2, host app.example.test:
 Set-Cookie: SESSION=narrow; Path=/admin; Secure; HttpOnly
 
-# Request phù hợp cả hai scope:
+# Request matching both scopes:
 GET /admin/overview HTTP/1.1
 Host: app.example.test
 Cookie: SESSION=narrow; SESSION=wide
 ```
 
-**Request `Cookie` không cho biết value nào có `Domain`/`Path` nào.** Header có thể gồm hai cặp `SESSION`; backend hoặc library parse cookie theo cách khác nhau, đôi khi chọn **đầu tiên** hoặc **cuối cùng**. Không dựa vào thứ tự như một hợp đồng bảo mật, đặc biệt khi proxy/framework có thể thay thứ tự.
+**The `Cookie` request header does not tell you which value had which `Domain`/`Path`.** The header may contain two `SESSION` pairs; backends or cookie libraries parse them differently, sometimes picking **the first** or **the last**. Never rely on cookie ordering as a security contract, especially when proxies or frameworks can reorder headers.
 
-### 6.1. Các cơ chế tấn công
+### 6.1. Attack mechanisms
 
-- **Cookie tossing:** subdomain yếu như `legacy.example.test` đặt cookie có `Domain=example.test` để browser cũng gửi nó tới `app.example.test`. Nếu app chọn nhầm cookie cùng tên, attacker có thể gây nhầm session, logout sai hoặc ảnh hưởng cơ chế fixation.
-- **Cookie shadowing:** cookie cùng tên nhưng `Path`/`Domain` khác nhau “che” giá trị cookie chính trong cách backend parse. Browser có thể gửi cả hai, còn server chỉ dùng một.
-- **Session fixation:** kẻ tấn công cố khiến browser dùng session ID đã biết trước login. Ngay cả khi prefix/path giảm cookie injection, Spring Security vẫn cần **đổi ID lúc xác thực mới thành công** và vô hiệu quyền của ID cũ.
-- **Subdomain takeover:** nếu một DNS/subdomain bị trỏ tới hạ tầng không kiểm soát, một bên khác có thể phục vụ HTTP response từ host đó và đặt cookie cho parent domain trong phạm vi được browser chấp nhận.
+- **Cookie tossing:** a weak subdomain like `legacy.example.test` sets a cookie with `Domain=example.test` so the browser also sends it to `app.example.test`. If the app picks the wrong same-named cookie, the attacker can cause session confusion, forced logouts, or interfere with fixation controls.
+- **Cookie shadowing:** a cookie with the same name but different `Path`/`Domain` "shadows" the primary cookie value during backend parsing. The browser sends both, while the server uses only one.
+- **Session fixation:** an attacker forces the browser to use a pre-known session ID before login. Even when prefixes/paths reduce cookie injection, Spring Security must still **rotate the ID upon new authentication success** and invalidate privileges of the old ID.
+- **Subdomain takeover:** if a DNS record/subdomain points to uncontrolled infrastructure, an outside party can serve HTTP responses from that host and set parent-domain cookies within browser limits.
 
-**Không gọi đây là “đánh cắp cookie bằng JavaScript” đơn thuần.** Cookie `HttpOnly` hạn chế JS đọc, nhưng server ở một subdomain thuộc scope Domain có thể **nhận header Cookie** trực tiếp; một subdomain có thể ghi cookie Domain qua `Set-Cookie`.
+**Do not dismiss this as merely "JavaScript stealing cookies."** `HttpOnly` restricts JS reading, yet a server on any subdomain within `Domain` scope can **receive the `Cookie` header** directly, and any such subdomain can write a parent-domain cookie via `Set-Cookie`.
 
-### 6.2. Cách tránh
+### 6.2. How to prevent it
 
-1. Dùng **một tên session cookie rõ ràng** cho từng ứng dụng và host; tránh nhiều hệ thống cùng dùng `SESSION`/`JSESSIONID` trên parent domain.
-2. Ưu tiên **host-only cookie** (không có `Domain`).
-3. Dùng prefix **`__Host-`** khi app chạy HTTPS, `Path=/` và không cần chia sẻ cookie tới subdomains.
-4. Nếu phải đặt cookie Domain rộng, **kiểm soát tất cả subdomain** có thể đặt cookie, không cấp quyền cho subdomain ít tin cậy hoặc bên thứ ba.
-5. Không dựa vào thứ tự nhiều cookie trong backend; thiết kế để **không xuất hiện trùng tên nguy hiểm**, kiểm thử parser thực và chuẩn hóa migration.
-6. Bật `Secure`, `HttpOnly`, `SameSite` phù hợp, CSRF và session fixation protection.
+1. Use **one distinct session cookie name** per application and host; avoid multiple systems sharing `SESSION`/`JSESSIONID` on a parent domain.
+2. Prefer **host-only cookies** (omit `Domain`).
+3. Use the **`__Host-`** prefix when the app runs on HTTPS, uses `Path=/`, and does not need to share cookies across subdomains.
+4. If you must set a broad-Domain cookie, **control every subdomain** capable of setting cookies, never granting subdomains to low-trust systems or third parties.
+5. Do not rely on multi-cookie ordering in the backend; design to **avoid dangerous name collisions**, test the real parser, and standardize migrations.
+6. Enable appropriate `Secure`, `HttpOnly`, `SameSite`, CSRF, and session fixation protections.
 
-## 7. Prefix `__Host-` và giới hạn phạm vi ở cấp browser
+## 7. The `__Host-` prefix and browser-level scope enforcement
 
-Browser hỗ trợ cookie prefixes có thể từ chối cookie không đáp ứng điều kiện của prefix. Với cookie tên bắt đầu bằng **`__Host-`**:
+Browsers supporting cookie prefixes reject cookies that violate prefix constraints. A cookie whose name starts with **`__Host-`** must:
 
-- Được đặt từ **HTTPS**.
-- Có thuộc tính **`Secure`**.
-- Có **`Path=/`**.
-- **Không có `Domain`**.
+- Be set from **HTTPS**.
+- Include the **`Secure`** attribute.
+- Have **`Path=/`**.
+- **Have no `Domain`**.
 
 ```http
-# Hợp lệ trên HTTPS:
+# Valid over HTTPS:
 Set-Cookie: __Host-SESSION=opaque; Path=/; Secure; HttpOnly; SameSite=Lax
 
-# Sai vì có Domain:
+# Invalid due to Domain:
 Set-Cookie: __Host-SESSION=opaque; Domain=example.test; Path=/; Secure; HttpOnly
 
-# Sai vì Path không phải /:
+# Invalid because Path is not /:
 Set-Cookie: __Host-SESSION=opaque; Path=/app; Secure; HttpOnly
 
-# Sai vì thiếu Secure:
+# Invalid due to missing Secure:
 Set-Cookie: __Host-SESSION=opaque; Path=/; HttpOnly
 ```
 
-**Prefix là một phần của tên cookie.** Server phải đọc `__Host-SESSION`, không phải `SESSION`. Browser hỗ trợ sẽ từ chối ba ví dụ sai; browser cũ hoặc client HTTP không áp dụng prefix checks có thể xử lý khác, nên server vẫn phải tự bảo vệ session ID.
+**The prefix is part of the cookie name.** The server must read `__Host-SESSION`, not `SESSION`. Supporting browsers reject the three invalid examples; older browsers or non-browser HTTP clients that do not enforce prefix checks may behave differently, so the server must still protect session IDs itself.
 
-### 7.1. So sánh các prefix phổ biến
+### 7.1. Comparing common prefixes
 
-| Prefix | Điều kiện ở browser hỗ trợ | Cần lưu ý |
+| Prefix | Conditions in supporting browsers | Notes |
 | --- | --- | --- |
-| `__Secure-` | Được đặt từ HTTPS và có `Secure` | **Vẫn có thể có Domain**; không thay host-only. |
-| **`__Host-`** | HTTPS, `Secure`, `Path=/`, không `Domain` | Hợp cho session cookie của một host cụ thể. |
-| `__Http-` | HTTPS, `Secure`, `HttpOnly` | Cho biết cookie phải được đặt qua `Set-Cookie` trong browser hỗ trợ; không bắt buộc host-only. |
-| `__Host-Http-` | Kết hợp ràng buộc `__Host-` và `__Http-` | Hữu ích khi browser hỗ trợ; phải kiểm tra compatibility. |
+| `__Secure-` | Set from HTTPS and has `Secure` | **May still include `Domain`**; does not enforce host-only. |
+| **`__Host-`** | HTTPS, `Secure`, `Path=/`, no `Domain` | Ideal for a specific host's session cookie. |
+| `__Http-` | HTTPS, `Secure`, `HttpOnly` | Requires the cookie be set via `Set-Cookie` in supporting browsers; does not mandate host-only. |
+| `__Host-Http-` | Combines `__Host-` and `__Http-` constraints | Useful where browsers support it; verify compatibility. |
 
-Không có prefix nào làm CSRF, XSS hoặc session hijacking biến mất. `__Host-SESSION` vẫn là credential có thể bị lạm dụng nếu kẻ tấn công có ID hợp lệ hoặc code backend bỏ qua kiểm tra session/authorization.
+No prefix eliminates CSRF, XSS, or session hijacking. `__Host-SESSION` remains a credential that can be abused if an attacker obtains a valid ID or backend code skips session/authorization checks.
 
-### 7.2. Tại sao `__Host-` đòi Path=/ nhưng Path=/ lại rộng?
+### 7.2. Why does `__Host-` require `Path=/` when `Path=/` is broad?
 
-`Path=/` khiến cookie dùng được ở **mọi route cùng host**. Với `__Host-`, mục đích là làm cookie **gắn chắc vào một host**, giảm khả năng app/path/subdomain khác tạo cookie có cùng tên nhưng scope chồng chéo. Đây là lựa chọn hợp lý khi **toàn host thuộc cùng ranh giới tin cậy**.
+`Path=/` makes the cookie usable on **all routes of the same host**. With `__Host-`, the goal is **anchoring the cookie firmly to one host**, reducing the ability of other apps/paths/subdomains to create same-named cookies with overlapping scopes. This is a sound choice when **the entire host belongs to one trust boundary**.
 
-Nếu `/app-a` và `/app-b` do hai đội không tin cậy nhau vận hành trên cùng hostname, `__Host-` không tạo isolation giữa họ: cookie được gửi tới cả hai đường dẫn. Cần tách hostname, gateway policy và security infrastructure thay vì dùng prefix để thay origin boundary.
+If `/app-a` and `/app-b` are operated by mutually untrusted teams on the same hostname, `__Host-` does not isolate them: the cookie is sent to both paths. Separate hostnames, gateway policies, and security infrastructure rather than trying to substitute a prefix for an origin boundary.
 
-## 8. Cách browser xác định một cookie và cách xóa đúng cookie
+## 8. How browsers identify a cookie and how to delete the right one
 
-Để **thay hoặc xóa** một cookie, thường phải dùng **đúng name, Domain/host-only scope và Path**; cookie có cùng tên nhưng scope khác là cookie khác. Trong hệ có **Partitioned** cookies, partition key/top-level site còn ảnh hưởng nơi lưu và xóa.
+To **replace or delete** a cookie, you generally must match **the exact name, `Domain`/host-only scope, and `Path`**; a cookie with the same name but a different scope is a separate cookie. In systems with **`Partitioned`** cookies, the partition key/top-level site also affects storage and deletion.
 
-Ví dụ session cookie host-only tại `app.example.test` với `Path=/app`:
+Example host-only session cookie on `app.example.test` with `Path=/app`:
 
 ```http
-# Ban đầu:
+# Initially:
 Set-Cookie: SESSION=opaque-id; Path=/app; Secure; HttpOnly; SameSite=Lax
 
-# Xóa ĐÚNG Path (trên chính host app.example.test):
+# Delete with MATCHING Path (on the same host app.example.test):
 Set-Cookie: SESSION=; Path=/app; Max-Age=0; Secure; HttpOnly; SameSite=Lax
 
-# Xóa SAI Path: / không nhất thiết xóa cookie /app.
+# Delete with WRONG Path: / will not delete the /app cookie.
 Set-Cookie: SESSION=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax
 ```
 
-Với cookie `Domain=example.test; Path=/`, response xóa cần phát **`Domain=example.test; Path=/`**. Với cookie host-only, **không thêm `Domain`** trong header xóa. Đừng cho rằng `Max-Age=0` trên một cookie tên `SESSION` có thể xóa **mọi** cookie `SESSION` đang tồn tại.
+For a cookie with `Domain=example.test; Path=/`, the deletion response must emit **`Domain=example.test; Path=/`**. For a host-only cookie, **omit `Domain`** in the deletion header. Never assume `Max-Age=0` on one cookie named `SESSION` deletes **all** existing `SESSION` cookies.
 
-### 8.1. Xóa cookie browser khác hủy session server
+### 8.1. Deleting browser cookies differs from destroying server sessions
 
-Browser xóa cookie thì thường không gửi ID đó nữa, nhưng **server-side session store có thể vẫn giữ state** cho tới khi invalidate/expire. Khi người dùng logout:
+Once the browser deletes a cookie, it normally stops sending that ID, yet **the server-side session store may retain state** until invalidated or expired. When a user logs out:
 
-1. Spring Security phải dọn `SecurityContext`/session theo cấu hình; với cookie session stateful nên invalidate server session khi policy yêu cầu.
-2. Response hết hạn cookie đúng name/scope.
-3. Thử gọi tài nguyên riêng tư bằng **ID cũ từ client test riêng**; server không được khôi phục quyền.
-4. Nếu đang migration cookie name/Domain/Path, chủ động expire **từng cookie legacy** tương ứng trong giai đoạn chuyển đổi, tránh cookie shadowing.
+1. Spring Security must clear `SecurityContext`/session per configuration; for stateful cookie sessions, invalidate the server session when policy requires.
+2. Response expires the cookie matching the exact name/scope.
+3. Try hitting a private resource using **the old ID from a separate test client**; the server must never restore privileges.
+4. When migrating cookie name/`Domain`/`Path`, proactively expire **each legacy cookie** during the transition period to prevent cookie shadowing.
 
-`Secure`/`HttpOnly`/`SameSite` là các flags nên duy trì nhất quán, nhưng **name/Domain/Path** mới là trọng tâm khi nhắm đúng cookie cần xóa. Không dùng `deleteCookies("JSESSIONID")` và giả định nó sẽ xóa `__Host-SESSION` mà app mới đang dùng.
+`Secure`/`HttpOnly`/`SameSite` should remain consistent, yet **name/`Domain`/`Path`** are decisive when targeting the exact cookie to delete. Never call `deleteCookies("JSESSIONID")` assuming it deletes `__Host-SESSION` used by the new app.
 
-### 8.2. Sai lầm khi thay Path hoặc Domain mà không có migration
+### 8.2. Pitfalls when changing Path or Domain without migration
 
-Một deployment ban đầu có `SESSION` host-only `Path=/app`. Phiên bản mới chuyển thành `SESSION` `Domain=example.test; Path=/` mà không dọn cookie cũ. Browser có thể gửi **hai `SESSION`** tới một số route. Backend chọn nhầm ID khiến:
+A deployment originally used host-only `SESSION` with `Path=/app`. The new release switches to `SESSION` with `Domain=example.test; Path=/` without cleaning up old cookies. Browsers may send **two `SESSION` cookies** on some routes. The backend picks the wrong ID, causing:
 
-- Đăng nhập rồi lại bị coi là anonymous.
-- Logout “không thành công” vì chỉ xóa một scope.
-- API A và API B nhìn thấy hai session khác nhau.
-- Auth request OAuth2/OIDC hoặc CSRF token bị lưu ở session khác session client dùng trên callback.
+- User logs in and immediately appears anonymous.
+- Logout "fails" because only one scope was deleted.
+- API A and API B observe two different sessions.
+- OAuth2/OIDC auth requests or CSRF tokens are stored in a different session than the one the client presents at callback.
 
-**Kế hoạch chuyển đổi:** chụp cấu hình cũ → cập nhật serializer/resolver → phát cookie mới → **expire chính xác cookie cũ** → kiểm thử login, CSRF, logout, deep link và nhiều subdomains. Tránh ghi giá trị ID thật vào log.
+**Migration plan:** snapshot old config → update serializer/resolver → emit new cookie → **expire exact old cookie** → test login, CSRF, logout, deep links, and subdomains. Avoid printing real IDs to logs.
 
-## 9. Hai kiến trúc cùng có login: chọn Host-only hay Domain rộng?
+## 9. Two login architectures: Host-only or broad Domain?
 
-### 9.1. Kiến trúc A — ứng dụng tự quản lý phiên trên từng host (ưu tiên)
+### 9.1. Architecture A — each app manages sessions on its own host (preferred)
 
 ```mermaid
 flowchart LR
     B["Browser"] --> APP["app.example.test"]
     B --> API["api.example.test"]
     B --> IDP["login.identity.test (IdP)"]
-    APP --> A["Host-only cookie của app"]
-    API --> C["Host-only cookie của api"]
+    APP --> A["Host-only cookie of app"]
+    API --> C["Host-only cookie of api"]
     APP -. "OAuth2/OIDC redirect" .-> IDP
-    API -. "OAuth2/OIDC hoặc BFF" .-> IDP
+    API -. "OAuth2/OIDC or BFF" .-> IDP
 ```
 
-Mỗi ứng dụng phát **cookie phiên riêng**, host-only và có session store/CSRF/authorization của chính nó. IdP chia sẻ **trải nghiệm đăng nhập**, không bắt hai backend chấp nhận cùng một ID session. Cách này giảm phạm vi credential và nguy cơ ảnh hưởng qua subdomain.
+Each application emits **its own host-only session cookie** and maintains its own session store/CSRF/authorization. The IdP shares **the login experience** without forcing two backends to accept the same session ID. This shrinks credential scope and cross-subdomain blast radius.
 
-Nếu một SPA ở `app.example.test` dùng API ở `api.example.test`, API có thể **phát cookie host-only cho chính `api.example.test`**; browser sẽ gửi cookie đó tới API trong request tiếp theo nếu CORS, credentials, SameSite và cookie policy phù hợp. **Không cần mặc định `Domain=example.test` chỉ vì SPA và API khác hostname.**
+If an SPA at `app.example.test` calls an API at `api.example.test`, the API can **issue a host-only cookie for `api.example.test` itself**; the browser sends that cookie to the API on subsequent requests if CORS, credentials, SameSite, and cookie policies match. **You do not need `Domain=example.test` by default merely because the SPA and API use different hostnames.**
 
-### 9.2. Kiến trúc B — hai ứng dụng chia một cookie Domain
+### 9.2. Architecture B — two apps share one Domain cookie
 
 ```http
-# Chỉ khi cả hai hệ thống thuộc cùng trust boundary và có chung
-# cơ chế session store/định dạng context:
+# Only when both systems share the same trust boundary and have a common
+# session store / context serialization format:
 Set-Cookie: SESSION=opaque; Domain=example.test; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Browser có thể gửi cookie tới nhiều subdomains. Nhưng điều này **chưa tạo Single Sign-On**: backend phải hiểu cùng ID, có session store tương thích, security context serialization phù hợp và chính sách logout/CSRF/account rõ ràng. Một ứng dụng đọc được ID nhưng không có session record tương ứng vẫn coi client là anonymous.
+The browser can send the cookie to multiple subdomains. However, this **does not yet provide Single Sign-On**: backends must understand the same ID, share a compatible session store and security context serialization, and align logout/CSRF/account policies. An app that receives an ID without finding a corresponding session record still treats the client as anonymous.
 
-**Rủi ro lớn:** mọi subdomain trong scope có thể **nhận** cookie, và những subdomain đủ quyền có thể **đặt** cookie Domain cùng parent, gây va chạm. Chỉ chọn khi tất cả nơi nhận/đặt cookie nằm trong cùng ranh giới tin cậy và có đánh giá bảo mật cụ thể. Với nhiều ứng dụng độc lập, **SSO/OIDC + host-only session** thường phù hợp hơn.
+**Major risk:** every subdomain in scope can **receive** the cookie, and any subdomain with permission can **set** a parent-domain cookie, causing collisions. Choose this only when all cookie receivers and setters lie within the same trust boundary and have undergone security review. For independent apps, **SSO/OIDC + host-only sessions** are usually superior.
 
-### 9.3. Shared cookie không đồng nghĩa shared CSRF token
+### 9.3. A shared cookie does not mean a shared CSRF token
 
-Giả sử frontend `app.example.test` gửi POST tới `api.example.test`:
+Suppose frontend `app.example.test` sends a POST to `api.example.test`:
 
-- Cookie session được browser gắn theo scope Domain/Path, `Secure`, SameSite và privacy policy.
-- JavaScript **cross-origin** vẫn cần CORS và `credentials:"include"` để API chia response cho frontend.
-- `CsrfFilter` (Servlet) hoặc `CsrfWebFilter` (Reactive) kiểm tra CSRF token của **session/repository tương ứng**.
-- Header `X-CSRF-TOKEN`/`X-XSRF-TOKEN` phải có token đúng; một cookie session chung không khiến hai app tự có cùng CSRF repository.
-- Authorization phải kiểm tra danh tính/quyền trên server của tài nguyên đích, không dựa vào tên cookie.
+- The session cookie is attached by the browser per Domain/Path scope, `Secure`, SameSite, and privacy policy.
+- **Cross-origin** JavaScript still requires CORS and `credentials:"include"` for the API to share its response with the frontend.
+- `CsrfFilter` (Servlet) or `CsrfWebFilter` (Reactive) checks the CSRF token against **its own session/repository**.
+- The `X-CSRF-TOKEN`/`X-XSRF-TOKEN` header must carry the valid token; a shared session cookie does not automatically give two apps the same CSRF repository.
+- Authorization must check identity/permissions on the target resource's server, never relying on cookie names.
 
-Cookie Domain rộng làm credential dễ được gửi hơn, **không** chứng minh request an toàn hoặc người dùng được phép thao tác.
+Broad Domain cookies make credentials travel farther; they **do not** prove a request is safe or authorized.
 
-## 10. Hành trình form login, OAuth2 callback và context path
+## 10. Form login journeys, OAuth2 callbacks, and context paths
 
-Cookie Path cần bao phủ **đường dẫn thực của request trước và sau login**. Một ứng dụng chạy ở context root `/app` có thể có:
+Cookie `Path` must cover **the actual request paths before and after login**. An application running at context root `/app` may have:
 
 ```text
 GET  /app/login
@@ -389,9 +389,9 @@ GET  /app/login/oauth2/code/demo
 POST /app/logout
 ```
 
-Nếu cookie có `Path=/app`, tất cả các request trên khớp. Nhưng nếu proxy route callback OAuth2 tới `/login/oauth2/code/demo` **ở root** mà cookie chỉ có `Path=/app`, browser không gửi session trước login tới callback đó. Spring Security có thể mất authorization request/`state` tương ứng và báo lỗi.
+If the cookie has `Path=/app`, all those requests match. However, if a proxy routes the OAuth2 callback to `/login/oauth2/code/demo` **at root** while the cookie only has `Path=/app`, the browser withholds the pre-login session on that callback. Spring Security may lose the corresponding authorization request/`state` and fail.
 
-### 10.1. Phân biệt URL browser nhìn thấy với URL backend xử lý
+### 10.1. Distinguish the URL the browser sees from the URL the backend sees
 
 ```mermaid
 sequenceDiagram
@@ -400,43 +400,43 @@ sequenceDiagram
     participant S as Spring app
     B->>P: GET https://public.example.test/portal/login
     P->>S: GET http://internal:8080/login
-    S-->>P: Set-Cookie SESSION=A; Path=/ (ví dụ)
-    P-->>B: Response có Set-Cookie
-    Note over B: Browser quyết định Path theo URL PUBLIC
-    B->>P: GET /portal/account + cookie nếu Path khớp
-    P->>S: GET /account sau rewrite
+    S-->>P: Set-Cookie SESSION=A; Path=/ (for example)
+    P-->>B: Response with Set-Cookie
+    Note over B: Browser evaluates Path against the PUBLIC URL
+    B->>P: GET /portal/account + cookie if Path matches
+    P->>S: GET /account after rewrite
 ```
 
-Nếu gateway **bỏ prefix `/portal`** trước khi chuyển request, backend có thể nghĩ context path là `/`. Điều đó có thể dẫn đến cookie `Path=/` dù policy public muốn `/portal`, hoặc ngược lại khiến backend phát `Path=/portal` sai với API thực. **Chọn phạm vi theo URL bên ngoài browser sử dụng**, rồi phối hợp reverse proxy, context path, forwarded prefix và session infrastructure.
+If a gateway **strips the `/portal` prefix** before forwarding, the backend may think its context path is `/`. That can yield `Path=/` even when public policy wanted `/portal`, or conversely cause the backend to emit `Path=/portal` mismatched with the real API path. **Scope cookies by the external URL used by the browser**, coordinating reverse proxy, context path, forwarded prefix, and session infrastructure.
 
-**Không tin header `X-Forwarded-Prefix`/`X-Forwarded-Host` từ Internet client một cách mù quáng.** Chỉ xử lý forwarded headers từ proxy được tin cậy, tránh host/header injection và phát cookie/redirect URI theo giá trị do attacker kiểm soát.
+**Never blindly trust `X-Forwarded-Prefix`/`X-Forwarded-Host` from Internet clients.** Process forwarded headers only from trusted proxies to prevent host/header injection and emitting cookies/redirect URIs using attacker-controlled values.
 
-### 10.2. Deep links và saved request
+### 10.2. Deep links and saved requests
 
-Một người dùng mở `GET /portal/orders/42`, bị chuyển tới `/portal/login`, sau đó cần quay lại đơn hàng. Nếu cookie có `Path=/login` vì đặt thiếu Path ở response login, browser **không** gửi nó khi quay về `/portal/orders/42`. App coi người dùng anonymous dù login thành công.
+A user opens `GET /portal/orders/42`, is redirected to `/portal/login`, and needs to return to that order afterward. If the cookie ended up with `Path=/login` due to omitting `Path` on the login response, the browser **will not** send it upon returning to `/portal/orders/42`. The app treats the user as anonymous even though login succeeded.
 
-Nên kiểm tra:
+Verify:
 
-1. Login form và CSRF token có dùng **cùng cookie session** không?
-2. Redirect `Location` từ Spring Security dùng đúng public host/path không?
-3. Cookie có được gửi đến saved request target sau login không?
-4. POST logout có cùng path scope không?
-5. Cookie có `Secure; HttpOnly; SameSite` phù hợp, và session ID A có được rotate sang B khi xác thực thành công?
+1. Do the login form and CSRF token use **the same session cookie**?
+2. Does Spring Security's `Location` redirect use the right public host/path?
+3. Is the cookie sent to the saved-request target after login?
+4. Does `POST` logout share the same path scope?
+5. Does the cookie carry appropriate `Secure; HttpOnly; SameSite`, and does session ID A rotate to B upon successful authentication?
 
-### 10.3. OAuth2/OIDC: Domain/Path phải phủ đúng callback
+### 10.3. OAuth2/OIDC: Domain/Path must cover the callback
 
-Khi `oauth2Login` lưu authorization request vào `HttpSession` hoặc `WebSession`, callback cần dùng đúng session chứa `state`. `SameSite=Lax` cho phép cookie ở top-level GET cross-site thông thường, **nhưng Domain/Path vẫn có thể khiến browser không gửi cookie**.
+When `oauth2Login` stores the authorization request in `HttpSession` or `WebSession`, the callback needs the exact session containing `state`. `SameSite=Lax` permits cookies on standard cross-site top-level GETs, **yet `Domain`/`Path` can still keep the browser from sending the cookie**.
 
-Ví dụ frontend `https://auth.example.test` khởi động OAuth2 nhưng callback tới `https://app.example.test/login/oauth2/code/demo`: nếu auth host đặt cookie **host-only**, cookie **không** tự đến app host. Không vội đổi `Domain=example.test`; trước hết xem thiết kế OAuth2 registration có thể **khởi động và nhận callback cùng một host** hay không.
+For example, frontend `https://auth.example.test` initiates OAuth2, yet the callback lands on `https://app.example.test/login/oauth2/code/demo`: if the auth host sets a **host-only** cookie, that cookie **will not** arrive at the app host. Do not rush to set `Domain=example.test`; first check whether the OAuth2 registration design can **initiate and receive the callback on the same host**.
 
-Với `response_mode=form_post` (cross-site POST), kể cả Domain/Path đúng, `SameSite=Lax` tường minh vẫn có thể chặn cookie; giải pháp cần đánh giá toàn bộ callback POST matcher, cookie `SameSite=None; Secure` nếu cần, CSRF integration và `state`/PKCE/nonce. **Domain/Path là một điều kiện trong hành trình, không phải bản sửa cho mọi lỗi SSO.**
+With `response_mode=form_post` (cross-site POST), even with valid `Domain`/`Path`, explicit `SameSite=Lax` still blocks the cookie; the solution must evaluate the full POST callback matcher, `SameSite=None; Secure` cookies if required, CSRF integration, and `state`/PKCE/nonce. **`Domain`/`Path` is one precondition in the journey, not a cure-all for every SSO failure.**
 
-## 11. Spring Boot Servlet: cấu hình cookie phiên host-only
+## 11. Spring Boot Servlet: configuring host-only session cookies
 
-Đối với Spring Boot **Servlet stack** (Spring MVC và Servlet container tương thích), sử dụng `server.servlet.session.cookie.*`.
+For the Spring Boot **Servlet stack** (Spring MVC and a compatible Servlet container), use `server.servlet.session.cookie.*`.
 
 ```yaml
-# application.yml — production HTTPS, app sở hữu toàn host.
+# application.yml — production HTTPS, app owns the entire host.
 server:
   servlet:
     session:
@@ -449,11 +449,11 @@ server:
       timeout: 30m
 ```
 
-**Chú ý không có `domain`.** `__Host-SESSION` chỉ hợp lệ ở browser hỗ trợ prefix khi `Secure`, `Path=/`, không `Domain` và response từ HTTPS. Tên là `__Host-SESSION` trong cả `Set-Cookie` và request `Cookie`; Spring Security không tự bỏ tiền tố.
+**Note the absence of `domain`.** `__Host-SESSION` is valid in prefix-supporting browsers only with `Secure`, `Path=/`, no `Domain`, and an HTTPS response. Its name is `__Host-SESSION` in both `Set-Cookie` and request `Cookie`; Spring Security does not strip the prefix.
 
-### 11.1. Nếu application chỉ cần cookie ở context path
+### 11.1. If the application only needs cookies on a context path
 
-Một app `https://portal.example.test/app` độc lập với dịch vụ khác cùng host có thể cấu hình:
+An app at `https://portal.example.test/app` independent of other services on the same host can configure:
 
 ```yaml
 server:
@@ -468,14 +468,14 @@ server:
         same-site: lax
 ```
 
-**Không dùng tên `__Host-...` với `Path=/app`**, vì prefix yêu cầu `Path=/`. Đồng thời phải hiểu: cookie Path hẹp **không cô lập quyền giữa các ứng dụng cùng origin**. Nếu `/app` chứa dữ liệu nhạy cảm mà các path khác cùng hostname không đáng tin, nên tách hostname.
+**Do not use a `__Host-...` name with `Path=/app`**, because the prefix requires `Path=/`. Also understand: a narrow `Path` cookie **does not isolate privileges between same-origin applications**. If `/app` holds sensitive data while other paths on the same hostname are untrusted, separate onto distinct hostnames.
 
-Phần `server.servlet.context-path` ảnh hưởng route Servlet, còn `cookie.path` quyết định browser gửi cookie ở đâu. Các giá trị phải khớp **public URL sau proxy**, không chỉ đường dẫn nội bộ container.
+`server.servlet.context-path` affects Servlet routing, while `cookie.path` decides where the browser sends the cookie. Values must match the **public URL behind the proxy**, not merely internal container paths.
 
-### 11.2. Khi thật sự cần cookie Domain cho nhiều subdomains
+### 11.2. When a Domain cookie across multiple subdomains is genuinely required
 
 ```yaml
-# PHƯƠNG ÁN NGOẠI LỆ: tất cả subdomains trong cùng trust boundary.
+# EXCEPTION OPTION: all subdomains inside the same trust boundary.
 server:
   servlet:
     session:
@@ -488,9 +488,9 @@ server:
         same-site: lax
 ```
 
-Không dùng `__Host-SESSION` với `domain: example.test`. Đánh giá subdomain takeover, CSRF, liệu hai ứng dụng thực sự dùng **cùng session store/serializer**, và kế hoạch thu hồi cookie cũ. Cookie Domain rộng không làm các `SecurityFilterChain` tự chấp nhận cùng `Authentication`.
+Never combine `__Host-SESSION` with `domain: example.test`. Evaluate subdomain takeover, CSRF, whether both apps truly share **the same session store/serializer**, and a plan for expiring legacy cookies. A broad `Domain` cookie does not automatically make separate `SecurityFilterChain`s accept the same `Authentication`.
 
-### 11.3. SecurityFilterChain vẫn phải có authorization/CSRF
+### 11.3. SecurityFilterChain still requires authorization/CSRF
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -518,19 +518,19 @@ class ServletCookieScopeSecurity {
 }
 ```
 
-Trên Servlet 3.1+ tương thích, `changeSessionId()` thường đã là mặc định khi xác thực mới với session hợp lệ; ví dụ ghi rõ để nhắc **Domain/Path không thay session fixation protection**. `POST /login` vẫn cần CSRF token theo cấu hình mặc định. Nếu app dùng context path `/app`, matcher ứng dụng thường được đánh giá sau khi Servlet container xử lý context path; kiểm tra route thực thay vì đưa tùy tiện `/app` vào mọi matcher.
+On compatible Servlet 3.1+, `changeSessionId()` is already the default on fresh authentication with a valid session; the example states it explicitly to remind that **`Domain`/`Path` do not replace session fixation protection**. `POST /login` still needs a CSRF token under default configuration. If the app uses context path `/app`, application matchers are typically evaluated after the Servlet container strips the context path; verify actual routes instead of blindly prepending `/app` to every matcher.
 
-**Ba tầng phải phối hợp:**
+**Three layers must cooperate:**
 
-- `HttpSecurity`: ai được truy cập, CSRF và session fixation.
-- Spring Boot/Servlet container: cookie name, Domain, Path, Secure, HttpOnly, SameSite.
-- Spring Session (nếu có): serializer, ID → state mapping, TTL và cookie lifecycle.
+- `HttpSecurity`: who may access what, CSRF, and session fixation.
+- Spring Boot/Servlet container: cookie name, `Domain`, `Path`, `Secure`, `HttpOnly`, `SameSite`.
+- Spring Session (if present): serializer, ID → state mapping, TTL, and cookie lifecycle.
 
-Thay `cookie.domain` không phải cách cấu hình authorization hay CORS.
+Changing `cookie.domain` is not a way to configure authorization or CORS.
 
 ## 12. Spring Session Servlet: `DefaultCookieSerializer`
 
-Với Spring Session Redis/JDBC, cookie phiên có thể do `DefaultCookieSerializer` phát thay vì Servlet container. Tài liệu Spring Session cho phép chỉnh `cookieName`, `cookiePath`, `domainName`/`domainNamePattern` và flags:
+With Spring Session Redis/JDBC, session cookies may be emitted by `DefaultCookieSerializer` instead of the Servlet container. Spring Session documentation lets you configure `cookieName`, `cookiePath`, `domainName`/`domainNamePattern`, and flags:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -549,45 +549,45 @@ class SpringSessionCookieScopeConfig {
         cookie.setUseSecureCookie(true);
         cookie.setUseHttpOnlyCookie(true);
         cookie.setSameSite("Lax");
-        // Không setDomainName/setDomainNamePattern với __Host-.
+        // Do not call setDomainName/setDomainNamePattern with __Host-.
         return cookie;
     }
 }
 ```
 
-**Không đồng thời cấu hình Spring Boot/container và custom serializer theo những policy mâu thuẫn.** Một bean `CookieSerializer` custom có thể là nguồn quyết định cookie thật. Kiểm tra response `Set-Cookie` ở edge thay vì đoán thứ tự ghi đè giữa các thành phần.
+**Do not simultaneously configure Spring Boot/container and a custom serializer with conflicting policies.** A custom `CookieSerializer` bean can become the actual cookie writer. Inspect `Set-Cookie` at the edge instead of guessing override order among components.
 
-### 12.1. Vì sao `setDomainNamePattern(...)` cần thận trọng?
+### 12.1. Why does `setDomainNamePattern(...)` require caution?
 
-`DefaultCookieSerializer.setDomainNamePattern(...)` nhận regex, lấy nhóm bắt từ server name để quyết định Domain. Tài liệu Spring Session cảnh báo phải giới hạn **ký tự domain hợp lệ**, vì Domain có thể được phản chiếu vào response header; pattern rộng có nguy cơ **HTTP response splitting/header injection** nếu Host/forwarded host bị kiểm soát.
+`DefaultCookieSerializer.setDomainNamePattern(...)` takes a regex and uses a capture group from the server name to determine `Domain`. Spring Session documentation warns to restrict **valid domain characters**, because `Domain` can be reflected into response headers; an overly broad pattern risks **HTTP response splitting/header injection** if `Host`/forwarded host is attacker-controlled.
 
-Không dùng:
+Do not use:
 
 ```java
-// TRÁNH: lấy một nhóm tùy ý từ Host header rồi đặt Domain,
-// không có allowlist deployment.
+// AVOID: capturing an arbitrary group from the Host header to set Domain,
+// without a deployment allowlist.
 cookie.setDomainNamePattern("(.+)");
 ```
 
-Thay vào đó, nếu có nhu cầu chia parent domain đã đánh giá bảo mật, dùng cấu hình tĩnh theo môi trường:
+Instead, if sharing a parent domain has passed security review, use static per-environment configuration:
 
 ```java
-// Chỉ trong thiết kế CHỦ ĐỘNG chia sẻ cookie trên subdomains
-// và đổi tên khỏi __Host-:
+// Only in a design INTENTIONALLY sharing cookies across subdomains
+// and renamed away from __Host-:
 cookie.setCookieName("SHARED_SESSION");
 cookie.setDomainName("example.test");
 cookie.setCookiePath("/");
 ```
 
-Đây là **trích đoạn thay thế**, không đặt cùng với bean host-only `__Host-SESSION` trong ví dụ trước. Nếu ứng dụng có nhiều tenants/domains, không được suy Domain từ `Host` không tin cậy; phải có **allowlist tenant domains** và threat review.
+This is a **replacement snippet**, not to be placed alongside the host-only `__Host-SESSION` bean from the previous example. If an app serves multiple tenants/domains, never derive `Domain` from an untrusted `Host` header; use a **tenant domain allowlist** and perform a threat review.
 
-### 12.2. Spring Session không tự tạo “SSO giữa mọi host”
+### 12.2. Spring Session does not automatically create "SSO across every host"
 
-Ngay cả khi hai ứng dụng dùng cùng Redis, cần thống nhất session repository, namespace, serialization/version của `SecurityContext`, session policy và authorization. Các ứng dụng dùng chung cookie nhưng không chia được context có thể xuất hiện như “session mất” hoặc lỗi serialize. Shared session store có thể tạo **coupling** và mở rộng blast radius; đánh giá kiến trúc SSO riêng trước khi chọn.
+Even when two applications share Redis, you must align the session repository, namespace, `SecurityContext` serialization/version, session policy, and authorization. Apps sharing a cookie without sharing compatible context formats can exhibit "lost sessions" or serialization failures. A shared session store also creates **coupling** and widens blast radius; evaluate dedicated SSO architectures first.
 
 ## 13. WebFlux Reactive: `CookieWebSessionIdResolver`
 
-Spring WebFlux dùng `WebSession` và `ServerHttpSecurity`. `CookieWebSessionIdResolver` quyết định **tên cookie và thuộc tính được phát**; mặc định thường là cookie `SESSION`.
+Spring WebFlux uses `WebSession` and `ServerHttpSecurity`. `CookieWebSessionIdResolver` controls **the emitted cookie name and attributes**; the default is typically `SESSION`.
 
 ### 13.1. Spring Boot Reactive properties
 
@@ -604,9 +604,9 @@ server:
       timeout: 30m
 ```
 
-Không gán `server.servlet.session.cookie.*` cho ứng dụng **chỉ** chạy WebFlux rồi cho rằng properties sẽ áp dụng. Kiểm tra phiên bản Boot (property metadata) và bean `WebSessionIdResolver` thực tế; khi app có cả MVC/WebFlux trên classpath, xác định loại web application đang chạy.
+Do not put `server.servlet.session.cookie.*` into an app running **only** WebFlux expecting properties to apply. Check Boot version (property metadata) and the actual `WebSessionIdResolver` bean; if both MVC and WebFlux are on the classpath, confirm which web application type is running.
 
-### 13.2. Cấu hình qua bean resolver
+### 13.2. Configuring via a resolver bean
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -631,10 +631,10 @@ class ReactiveWebSessionCookieScopeConfig {
 }
 ```
 
-Khi cần `Path=/app`, đổi tên cookie **không có `__Host-`**:
+When `Path=/app` is needed, rename the cookie **without `__Host-`**:
 
 ```java
-// Thay một lần trong cùng bean, KHÔNG áp cùng __Host- prefix.
+// Replace once inside the same bean; DO NOT combine with the __Host- prefix.
 resolver.setCookieName("APP_SESSION");
 resolver.addCookieInitializer(builder -> builder
     .path("/app")
@@ -643,9 +643,9 @@ resolver.addCookieInitializer(builder -> builder
     .sameSite("Lax"));
 ```
 
-Nếu cần Domain rộng, builder có `domain("example.test")`, nhưng chỉ dùng khi subdomain sharing đã được đánh giá. Cookie `__Host-` **không được kết hợp** với `domain(...)`.
+If a broad `Domain` is needed, the builder offers `domain("example.test")`, but use it only after reviewing subdomain sharing. `__Host-` cookies **must never be combined** with `domain(...)`.
 
-**Chỉ chọn một nguồn cấu hình policy**: Spring Boot reactive cookie properties hoặc custom resolver bean tương thích Spring Session Reactive. Nếu cả hai tồn tại, cần kiểm tra bean nào thực được chọn; không dựa vào kỳ vọng các giá trị luôn tự merge.
+**Choose a single policy configuration source**: Spring Boot reactive cookie properties or a custom resolver bean compatible with Spring Session Reactive. If both exist, check which bean is actually selected rather than expecting values to auto-merge.
 
 ### 13.3. Reactive security chain
 
@@ -674,13 +674,13 @@ class ReactiveCookieScopeSecurity {
 }
 ```
 
-Đây là **Reactive**, không dùng `HttpSession` hoặc `HttpSecurity.sessionManagement()`. Với form login mặc định và `WebSessionServerSecurityContextRepository`, việc lưu `SecurityContext` có cơ chế thay ID để chống fixation. Nếu custom repository, cần test riêng ID cũ không còn quyền.
+This is **Reactive**, without `HttpSession` or `HttpSecurity.sessionManagement()`. With default form login and `WebSessionServerSecurityContextRepository`, saving `SecurityContext` rotates the ID for fixation protection. With a custom repository, separately test that the old ID loses privileges.
 
-### 13.4. Khi nào WebSession phát cookie?
+### 13.4. When does WebSession emit a cookie?
 
-Chỉ gọi `exchange.getSession()` có thể tạo một đối tượng `WebSession` chưa được start. Nếu không có attributes và chưa `start()`, browser có thể **không nhận cookie** trên GET. Không dùng một endpoint public chỉ đọc rồi kết luận Path/Domain sai vì không thấy `Set-Cookie`.
+Simply calling `exchange.getSession()` can produce an unstarted `WebSession` object. Without attributes and without `start()`, the browser may **not receive a cookie** on GET. Never inspect a read-only public endpoint lacking `Set-Cookie` and conclude `Path`/`Domain` is broken.
 
-Tạo phiên có chủ đích trong test:
+Deliberately create a session in tests:
 
 ```java
 import org.springframework.http.ResponseEntity;
@@ -702,52 +702,52 @@ class SessionBootstrapForTest {
 }
 ```
 
-**Chỉ đưa endpoint này vào test profile** và cho phép anonymous ở test security chain. Không triển khai endpoint tạo session vô điều kiện trong production nếu không có nhu cầu, vì làm tăng tải store. Backend quyết định ID và cookie; browser sau đó lọc Domain/Path trên các request thật.
+**Include this endpoint only in test profiles** and permit anonymous access in the test security chain. Do not deploy an unconditional session-creating endpoint in production unless needed, as it adds store load. The backend decides the ID and cookie; the browser later filters `Domain`/`Path` on real requests.
 
-## 14. CORS, SameSite, Secure và CSRF vẫn là các điều kiện độc lập
+## 14. CORS, SameSite, Secure, and CSRF remain independent conditions
 
-Một SPA ở `https://app.example.test` muốn gọi `https://api.example.test/account` có thể cần:
+An SPA at `https://app.example.test` calling `https://api.example.test/account` may need:
 
 ```javascript
-// Cross-origin, nhưng cùng site trong ngữ cảnh schemeful same-site.
+// Cross-origin, yet same-site in schemeful same-site terms.
 const response = await fetch("https://api.example.test/account", {
   method: "GET",
   credentials: "include"
 });
-if (!response.ok) throw new Error("API không trả response thành công");
+if (!response.ok) throw new Error("API did not return a successful response");
 ```
 
-**CORS** quyết định browser có cho JavaScript ở origin của SPA truy cập response API không. Cookie Domain/Path lại quyết định browser có gửi credential tới **host/path API** không. `SameSite=Lax` hoặc `Strict` thông thường không chặn request **same-site** này chỉ vì khác origin. Nếu API cookie do chính `api.example.test` đặt và host-only, browser vẫn có thể gửi nó **tới API**, không cần mở rộng `Domain`.
+**CORS** decides whether the browser lets JavaScript on the SPA's origin read the API response. Cookie `Domain`/`Path` decide whether the browser sends credentials to the **API host/path**. `SameSite=Lax` or `Strict` normally does not block this **same-site** request merely for being cross-origin. If the API cookie is set by `api.example.test` itself as host-only, the browser can still send it **to the API** without widening `Domain`.
 
-| Câu hỏi | Thành phần quyết định |
+| Question | Governing component |
 | --- | --- |
-| Cookie từ `app.example.test` có gửi tới `api.example.test` không? | **Domain/host-only** của cookie; `Path` và các flags còn lại. |
-| Cookie ở `api.example.test` có gửi tới `/api/me` không? | **Path** và các điều kiện cookie khác. |
-| JavaScript tại `app.example.test` có đọc response `api.example.test` không? | **CORS**, `Access-Control-Allow-Origin` và `Access-Control-Allow-Credentials`. |
-| Browser có gửi cookie trong request khác site không? | **SameSite**, `Secure`, browser privacy policy, partitioning. |
-| POST có hợp lệ khi browser tự gửi cookie không? | **CSRF protection**, kèm session/authentication/authorization. |
-| User có quyền truy cập dữ liệu của tài khoản khác không? | **Authorization** phía server, không phải Domain/Path. |
+| Is a cookie from `app.example.test` sent to `api.example.test`? | Cookie **`Domain`/host-only**; `Path` and remaining flags. |
+| Is a cookie on `api.example.test` sent to `/api/me`? | **`Path`** and other cookie conditions. |
+| Can JavaScript at `app.example.test` read `api.example.test`'s response? | **CORS**, `Access-Control-Allow-Origin`, and `Access-Control-Allow-Credentials`. |
+| Does the browser send cookies on cross-site requests? | **`SameSite`**, `Secure`, browser privacy policy, partitioning. |
+| Is a POST valid when the browser automatically attaches cookies? | **CSRF protection**, alongside session/authentication/authorization. |
+| Does the user have permission to access another account's data? | Server-side **authorization**, not `Domain`/`Path`. |
 
-Nếu API chấp nhận credential cross-origin, CORS cần explicit allowlist origin tin cậy, `Access-Control-Allow-Credentials: true` và xử lý preflight theo phương thức/headers được phép; không dùng `Access-Control-Allow-Origin: *` cùng credentials. Spring Security cần áp CORS trước khi preflight bị chặn vì thiếu authentication.
+If the API accepts cross-origin credentials, CORS needs an explicit trusted-origin allowlist, `Access-Control-Allow-Credentials: true`, and preflight handling for allowed methods/headers; never use `Access-Control-Allow-Origin: *` with credentials. Spring Security must apply CORS before preflights are rejected for missing authentication.
 
-### 14.1. Cookie CSRF không nhất thiết có cùng Domain/Path với cookie session
+### 14.1. CSRF cookies do not necessarily share the session cookie's Domain/Path
 
-Một SPA có thể cần đọc CSRF token để gửi `X-CSRF-TOKEN` hoặc `X-XSRF-TOKEN`. Điều này **không có nghĩa** phải cho JavaScript đọc session cookie:
+An SPA may need to read a CSRF token to send `X-CSRF-TOKEN` or `X-XSRF-TOKEN`. This **does not mean** JavaScript must read the session cookie:
 
-- **Session cookie:** nên `Secure; HttpOnly`, host-only nếu có thể; browser tự đính kèm khi phạm vi khớp.
-- **CSRF token:** có thể qua view/endpoint JSON hoặc cookie riêng `XSRF-TOKEN` nếu request handler/repository hỗ trợ SPA. Cookie CSRF có thể cần `HttpOnly=false` **chỉ khi JS thực sự cần đọc nó**.
-- Nếu token được phát ở `api.example.test` với host-only cookie, JavaScript tại `app.example.test` **không thể trực tiếp đọc cookie đó qua `document.cookie`**; nên cân nhắc endpoint CSRF của API được phép CORS phù hợp hoặc thiết kế BFF.
-- Đặt `Domain=example.test` cho CSRF cookie chỉ để JS ở app đọc token mở rộng phạm vi và cần đánh giá XSS/subdomain trust. Không dùng Domain rộng thay thế thiết kế token exchange an toàn.
+- **Session cookie:** should be `Secure; HttpOnly`, host-only if possible; browser attaches it automatically when scope matches.
+- **CSRF token:** can come from a view/JSON endpoint or a separate `XSRF-TOKEN` cookie if the request handler/repository supports SPAs. The CSRF cookie may need `HttpOnly=false` **only if JS truly must read it**.
+- If the token is issued on `api.example.test` as a host-only cookie, JavaScript at `app.example.test` **cannot read that cookie directly via `document.cookie`**; consider a CORS-enabled API CSRF endpoint or a BFF design.
+- Setting `Domain=example.test` on a CSRF cookie merely so app JS can read it widens scope and requires XSS/subdomain-trust review. Never substitute a broad `Domain` for secure token exchange.
 
-Sau login/logout, token CSRF có thể bị thu hồi và cần cấp lại; lỗi `403` trên POST có thể là **CSRF**, khác lỗi `401` do cookie không được gửi. Phân loại lỗi trước khi sửa Domain/Path.
+After login/logout, CSRF tokens may be revoked and require re-issuance; a `403` on POST can be a **CSRF** failure, distinct from a `401` caused by an unsent cookie. Classify the error before changing `Domain`/`Path`.
 
-### 14.2. Không dùng domain cookie để tạo “hàng rào phòng CSRF”
+### 14.2. Never use domain cookies as a "CSRF barrier"
 
-`Domain` chủ yếu là **quy tắc gửi**, không phải cơ chế chống request giả mạo. Nếu cookie chỉ có host-only scope của `api.example.test`, một request cross-site tới API vẫn có thể mang cookie khi SameSite/browser policy cho phép và request thật tới host đó. Cần CSRF token và Origin/Fetch Metadata policy cho unsafe requests, không chỉ host-only.
+`Domain` is primarily a **sending rule**, not an anti-forgery mechanism. Even if a cookie is host-only to `api.example.test`, a cross-site request to the API can still carry the cookie when SameSite/browser policies permit and the request targets that host. You need CSRF tokens and Origin/Fetch Metadata policies for unsafe requests, not merely host-only scoping.
 
-## 15. Unit test cookie attributes bằng `ResponseCookie`
+## 15. Unit-testing cookie attributes with `ResponseCookie`
 
-Spring Framework có `ResponseCookie` để tạo và kiểm tra header `Set-Cookie`. Unit test sau kiểm chứng **cấu hình cookie do code tạo**, chưa mô phỏng browser path/domain matching.
+Spring Framework provides `ResponseCookie` to build and inspect `Set-Cookie` headers. The unit test below checks **the cookie configuration built by code**, not browser path/domain matching.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -795,9 +795,9 @@ class CookieScopePolicyTest {
 }
 ```
 
-**Đừng dùng unit test này để kết luận browser đã chấp nhận cookie.** `ResponseCookie` có thể biểu diễn header không phù hợp `__Host-` (ví dụ thêm Domain) dù browser hỗ trợ sẽ từ chối. Java builder và server không thay browser policy.
+**Do not use this unit test to conclude browsers accept the cookie.** `ResponseCookie` can represent headers invalid for `__Host-` (like adding `Domain`) even though supporting browsers reject them. Java builders and servers do not replace browser enforcement.
 
-### 15.1. Test tạo header để xóa cookie đúng scope
+### 15.1. Testing deletion headers with matching scope
 
 ```java
 import java.time.Duration;
@@ -827,11 +827,11 @@ class CookieScopeDeletionTest {
 }
 ```
 
-`Duration.ZERO` tạo `Max-Age=0` theo builder. Một số builder/framework diễn giải **negative maxAge** là “không phát thuộc tính”, vì vậy **không dùng số âm làm cách xóa mặc định**. Test thực với browser vẫn cần xác nhận cookie đã biến mất khỏi đúng scope; builder không thực hiện deletion trong browser.
+`Duration.ZERO` produces `Max-Age=0` per the builder. Some builders/frameworks interpret a **negative maxAge** as "omit the attribute," so **never use negative numbers as a default deletion method**. Real browser tests are still needed to confirm the cookie vanished from the right scope; builders do not perform deletion inside the browser.
 
-## 16. Unit test `CookieWebSessionIdResolver` của WebFlux
+## 16. Unit-testing WebFlux's `CookieWebSessionIdResolver`
 
-Kiểm tra bean resolver phát cookie đúng name/domain/path. Với Spring Test:
+Verify the resolver bean emits the intended name/domain/path. With Spring Test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -896,28 +896,28 @@ class ReactiveCookieScopeResolverTest {
 }
 ```
 
-Đây là test **resolver**, không phải browser. `MockServerWebExchange` không tự mô phỏng việc một browser loại cookie sai Domain/Path trong các request khác. Nếu bạn tự đưa `Cookie` vào mock request, test sẽ đi qua Spring code nhưng **không chứng minh browser thật sẽ gửi cookie đó**.
+This tests the **resolver**, not the browser. `MockServerWebExchange` does not simulate a browser dropping cookies with mismatched Domain/Path across other requests. If you manually inject `Cookie` into a mock request, the test exercises Spring code yet **does not prove a real browser sends that cookie**.
 
-### 16.1. Spring Session/Boot customizations có thể thay bean thực
+### 16.1. Spring Session/Boot customizations can replace the active bean
 
-Nếu dùng Spring Session Reactive và `WebSessionIdResolver` custom, hãy lấy **bean từ application context thật** trong integration test thay vì tự `new CookieWebSessionIdResolver()` rồi kết luận config production đúng. Tương tự, một `DefaultCookieSerializer` custom có thể ghi đè policy Boot Servlet.
+When using Spring Session Reactive with a custom `WebSessionIdResolver`, retrieve **the bean from the real application context** in integration tests rather than calling `new CookieWebSessionIdResolver()` and assuming production config matches. Likewise, a custom `DefaultCookieSerializer` can override Boot Servlet policies.
 
-Test cần gắn với **chính SecurityFilterChain/WebSessionManager/SessionRepository đang chạy**, chứ không chỉ một helper độc lập.
+Tests must target **the actual active `SecurityFilterChain`/`WebSessionManager`/`SessionRepository`**, not merely an isolated helper.
 
-## 17. HTTP integration test kiểm tra `Set-Cookie` thực
+## 17. HTTP integration tests verifying real `Set-Cookie`
 
-`MockMvc` thường không mô phỏng chính xác container Servlet phát `JSESSIONID` và cookie attributes; `MockWebSession` không thực hiện cookie-jar selection như browser. Để xác nhận cấu hình:
+`MockMvc` often does not reproduce how the Servlet container emits `JSESSIONID` and cookie attributes; `MockWebSession` does not perform browser cookie-jar selection. To verify configuration:
 
-1. Khởi động ứng dụng với **embedded container** hoặc HTTP server, session store phù hợp.
-2. Gọi endpoint thực sự **tạo hoặc start session**; public GET stateless có thể không phát cookie.
-3. Kiểm tra **tất cả** `Set-Cookie` response headers; chọn đúng cookie session theo tên.
-4. Assert không có `Domain` trong host-only policy; `Path=/`, `Secure`, `HttpOnly`, `SameSite` tương ứng.
-5. Kiểm tra cùng session qua GET protected endpoint, login rotation/logout/CSRF.
-6. Đưa traffic qua **proxy/gateway** nếu production rewrite host/path.
+1. Start the app with an **embedded container** or HTTP server and the appropriate session store.
+2. Hit an endpoint that actually **creates or starts a session**; stateless public GETs may emit no cookie.
+3. Inspect **all** `Set-Cookie` response headers; select the session cookie by name.
+4. Assert no `Domain` in host-only policy; matching `Path=/`, `Secure`, `HttpOnly`, `SameSite`.
+5. Test the same session across protected GET endpoints, login rotation/logout/CSRF.
+6. Route traffic through the **proxy/gateway** if production rewrites hosts/paths.
 
-### 17.1. WebTestClient: ví dụ kiểm tra cookie phát thật
+### 17.1. WebTestClient: example verifying actually emitted cookies
 
-Giả sử ứng dụng WebFlux có endpoint `GET /test/bootstrap-session` **chỉ trong test profile** ở mục 13:
+Suppose the WebFlux app exposes `GET /test/bootstrap-session` **strictly in the test profile** from section 13:
 
 ```java
 import java.util.List;
@@ -927,7 +927,7 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-// Thân test bên trong class đã có WebTestClient client gắn vào app.
+// Test body inside a class with WebTestClient client bound to the app.
 @Test
 void bootstrapEmitsHostOnlyCookie() {
     var result = client.get().uri("/test/bootstrap-session")
@@ -952,55 +952,55 @@ void bootstrapEmitsHostOnlyCookie() {
 }
 ```
 
-Đây là **trích thân test**: cần cấu hình `WebTestClient` cùng application context hoặc qua server thật, có security rule cho phép `/test/bootstrap-session` trong test. `WebTestClient.bindToApplicationContext` kiểm tra response chain nhưng **không thay** browser/edge test. Để kiểm tra `Set-Cookie` sau proxy dùng client nối tới **public HTTPS URL**.
+This is a **test body excerpt**: configure `WebTestClient` with the application context or a real server, with a security rule permitting `/test/bootstrap-session` in tests. `WebTestClient.bindToApplicationContext` tests the response chain yet **does not replace** browser/edge testing. To verify `Set-Cookie` behind a proxy, point the client at **the public HTTPS URL**.
 
-**Không in `sessionHeader`** khi debug; nó chứa session ID. Assertion chỉ báo flag/scope thiếu, không xuất credential ra CI logs.
+**Never print `sessionHeader`** while debugging; it contains the session ID. Assertions should report only missing flags/scope without leaking credentials into CI logs.
 
-### 17.2. Servlet: kiểm tra cookie do container hoặc Spring Session phát
+### 17.2. Servlet: verifying cookies emitted by the container or Spring Session
 
-Một HTTP integration test có thể:
+An HTTP integration test can run:
 
 ```text
-GET  /login                    -> tạo session A (nếu login dùng session)
-POST /login  + cookie A + CSRF -> nhận session B sau xác thực
+GET  /login                    -> creates session A (if login uses sessions)
+POST /login  + cookie A + CSRF -> receives session B after authentication
 GET  /account + cookie B       -> authenticated
-GET  /account + cookie A cũ    -> KHÔNG authenticated
-POST /logout + cookie B + CSRF -> session B bị vô hiệu theo policy
-GET  /account + cookie B cũ    -> KHÔNG authenticated
+GET  /account + old cookie A   -> NOT authenticated
+POST /logout + cookie B + CSRF -> session B invalidated per policy
+GET  /account + old cookie B   -> NOT authenticated
 ```
 
-Nếu trước login **chưa có session A**, không yêu cầu “A phải khác B” khi A chưa tồn tại. Hãy tạo session ẩn danh thực (ví dụ qua CSRF token form) trước khi test session fixation.
+If **no session A existed** before login, do not require "A must differ from B" when A never existed. Create a real anonymous session (e.g., via the CSRF token form) before testing session fixation.
 
-Trên đường đi này, kiểm tra Domain/Path của session B giống policy, và logout phát cookie xóa đúng scope. Nếu hai `Set-Cookie` có cùng tên khác scope, đánh dấu nguy cơ cookie shadowing và kiểm tra việc migration.
+Along this path, verify `Domain`/`Path` of session B match policy, and logout emits a deletion cookie with matching scope. If two `Set-Cookie` headers share the same name with different scopes, flag a cookie shadowing risk and audit migration.
 
-## 18. Browser E2E: kiểm tra cookie có thực sự được gửi?
+## 18. Browser E2E: testing whether cookies are actually sent
 
-`curl`, `WebTestClient` và `MockMvc` có thể **gửi header `Cookie` thủ công**. Chúng không tự thực thi đầy đủ chính sách browser khi chọn cookie theo Domain/Path/Secure/SameSite. Muốn chứng minh host-only cookie **không** đến sibling subdomain, cần browser thật hoặc automation (Playwright/Selenium) với các hostname thực sự resolve được.
+`curl`, `WebTestClient`, and `MockMvc` can **send `Cookie` headers manually**. They do not enforce full browser policy when selecting cookies by `Domain`/`Path`/`Secure`/`SameSite`. To prove a host-only cookie **is not** sent to a sibling subdomain, you need a real browser or automation (Playwright/Selenium) with hostnames that genuinely resolve.
 
-### 18.1. Mô hình môi trường test
+### 18.1. Test environment model
 
 ```text
 https://app.example.test
-    /test/issue-session      -> Set-Cookie session test
-    /test/cookie-present     -> trả "present" nếu request có cookie đúng tên
+    /test/issue-session      -> Set-Cookie test session
+    /test/cookie-present     -> returns "present" if request has matching cookie name
     /shop/cart
 
 https://api.example.test
-    /test/cookie-present     -> trả "present" hoặc "absent"
+    /test/cookie-present     -> returns "present" or "absent"
     /api/me
 
 https://legacy.example.test
-    /test/cookie-present     -> trả "present" hoặc "absent"
+    /test/cookie-present     -> returns "present" or "absent"
 
-Tất cả test hosts phải có HTTPS, DNS/dev mapping và chứng chỉ
-được browser automation chấp nhận.
+All test hosts must use HTTPS, DNS/dev mapping, and certificates
+accepted by browser automation.
 ```
 
-Hai endpoints chỉ là **fixture cho môi trường test**. Không làm endpoint public production phản hồi raw cookie value hay Authentication. Khi viết `cookie-present`, chỉ trả một boolean/chuỗi trạng thái mà test có quyền sử dụng; backend không bao giờ trả session ID ra response JSON.
+These endpoints are **fixtures strictly for test environments**. Never make a public production endpoint echo raw cookie values or `Authentication`. When writing `cookie-present`, return only a boolean/status string allowed for tests; the backend must never expose session IDs in JSON responses.
 
-### 18.2. Playwright test host-only cookie
+### 18.2. Playwright test for host-only cookies
 
-Giả sử fixture `/test/issue-session` trên `app.example.test` đặt `APP_SESSION` host-only, `Path=/`, và các `cookie-present` đều trả `present/absent` tùy request mang `APP_SESSION`:
+Suppose the fixture `/test/issue-session` on `app.example.test` sets host-only `APP_SESSION` with `Path=/`, and every `cookie-present` returns `present`/`absent` depending on whether the request carries `APP_SESSION`:
 
 ```typescript
 import { test, expect } from "@playwright/test";
@@ -1020,11 +1020,11 @@ test("host-only cookie is not sent to sibling subdomain", async ({ browser }) =>
 });
 ```
 
-Test so hành vi **cùng một browser context** trên hai hosts; không giả định hai `context` độc lập chia cookie. Nếu server API có đặt cookie riêng **cùng tên** trước khi test, phải tạo browser context sạch và kiểm soát fixtures để không có cookie cạnh tranh.
+The test compares behavior **within the same browser context** across two hosts; do not assume two independent `context`s share cookies. If the API server sets its own **same-named** cookie beforehand, start from a clean browser context and control fixtures so no competing cookie exists.
 
-### 18.3. Browser E2E cho `Path=/shop`
+### 18.3. Browser E2E for `Path=/shop`
 
-Giả sử fixture đặt cookie `CART_SESSION` với `Path=/shop`:
+Suppose the fixture sets cookie `CART_SESSION` with `Path=/shop`:
 
 ```typescript
 test("path scope includes shop but excludes shopping and api", async ({ browser }) => {
@@ -1045,146 +1045,146 @@ test("path scope includes shop but excludes shopping and api", async ({ browser 
 });
 ```
 
-Endpoints phải kiểm tra **đúng cookie name `CART_SESSION`**, không trả `present` chỉ vì browser có *bất kỳ* cookie nào. Đây là **test layout minh họa**, cần fixture cụ thể do người học xây. Không tự ghi session ID vào page chỉ để chạy test.
+Endpoints must check **the exact `CART_SESSION` cookie name**, not return `present` merely because the browser sent *any* cookie. This is an **illustrative test layout** requiring concrete learner fixtures. Never write session IDs into the page just to run tests.
 
-### 18.4. Domain cookie và test âm tính
+### 18.4. Domain cookies and negative tests
 
-Trong test profile khác, đặt `SHARED_SESSION` bằng `Domain=example.test; Path=/`. Browser có thể gửi tới cả `app.example.test` và `api.example.test`. Đồng thời test:
+In another test profile, set `SHARED_SESSION` with `Domain=example.test; Path=/`. The browser can send it to both `app.example.test` and `api.example.test`. Also test:
 
-- Một response từ `app.example.test` đặt `Domain=other.test` → browser từ chối.
-- Một response đặt `Domain=com` hoặc public suffix → browser từ chối.
-- Một cookie tên `__Host-SESSION` nhưng có `Domain=example.test` → browser hỗ trợ prefix từ chối.
-- Cookie `Path=/shop` không gửi tới `/shopping`.
-- Cookie `Secure` không gửi trên HTTP công khai (không dựa vào ngoại lệ localhost).
+- A response from `app.example.test` setting `Domain=other.test` → browser rejects it.
+- A response setting `Domain=com` or a public suffix → browser rejects it.
+- A cookie named `__Host-SESSION` with `Domain=example.test` → prefix-supporting browsers reject it.
+- A `Path=/shop` cookie is not sent to `/shopping`.
+- A `Secure` cookie is not sent over plain HTTP (do not rely on localhost exceptions).
 
-**Không coi một test chạy trên browser duy nhất là bảo đảm cho mọi browser.** Hãy chạy Chromium, Firefox, WebKit với TLS test hosts. Kiểm tra browser DevTools phần cookie blocked reasons và request headers **mà không in giá trị credential**.
+**Never treat a test on a single browser as a guarantee across all browsers.** Run Chromium, Firefox, and WebKit against TLS test hosts. Inspect DevTools cookie-blocked reasons and request headers **without printing credential values**.
 
-## 19. Ma trận kiểm thử hồi quy Domain/Path
+## 19. Domain/Path regression test matrix
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected result |
 | --- | --- | --- |
-| D01 | App đặt cookie **không có Domain** | Browser chỉ gửi về hostname đã đặt, khi scope khác hợp lệ. |
-| D02 | `app.example.test` đặt `Domain=example.test` | Browser có thể gửi đến root domain và các subdomain. |
-| D03 | App đặt `Domain=app.example.test` | Cookie còn có thể đến **sub.app.example.test**, không phải host-only. |
-| D04 | App cố đặt `Domain=api.example.test` từ sibling host | Browser không chấp nhận cookie. |
-| D05 | App cố đặt `Domain=other.test` | Browser không chấp nhận cookie. |
-| D06 | App cố đặt `Domain=com`/public suffix | Browser thực thi PSL từ chối. |
-| D07 | Dùng `Domain=.example.test` | Leading dot không làm nó khác Domain parent thường. |
-| D08 | Hai dịch vụ cùng hostname khác ports | Host-only cookie có thể áp dụng cả hai ports, nếu flags/path khớp. |
-| D09 | `Path=/shop`, request `/shop` | Cookie được gửi nếu các điều kiện khác hợp lệ. |
-| D10 | `Path=/shop`, request `/shop/cart` | Cookie được gửi. |
-| D11 | `Path=/shop`, request `/shopping` | Cookie **không** được gửi. |
-| D12 | `Path=/shop/`, request `/shop` | Cookie không được gửi vì path không khớp. |
-| D13 | Không phát Path khi đặt cookie ở `/shop/login` | Kiểm tra default-path của browser không tự bao trùm mọi route. |
-| D14 | `Domain=example.test; Path=/app` đến `api.example.test/api` | Không gửi vì path sai, dù domain khớp. |
-| D15 | Host-only cookie của app tới sibling api | Không gửi, kể cả hai host same-site. |
-| D16 | API tự phát host-only cookie cho api, SPA gọi api | Browser có thể gửi tới API nếu CORS/credentials/SameSite đúng. |
-| D17 | `__Host-SESSION`, `Secure; Path=/`, không Domain | Browser hỗ trợ chấp nhận. |
-| D18 | `__Host-SESSION` có Domain | Browser hỗ trợ từ chối. |
-| D19 | `__Host-SESSION` có Path khác `/` | Browser hỗ trợ từ chối. |
-| D20 | Có hai `SESSION` cùng tên khác paths | Request khớp cả hai có thể gửi hai giá trị; server không được chọn nhầm. |
-| D21 | Subdomain không tin cậy đặt cookie parent domain | Kiểm tra rủi ro cookie tossing; không ảnh hưởng host-only `__Host-` cookie. |
-| D22 | Xóa `SESSION` `Path=/app` bằng `Path=/` | Cookie `/app` cũ có thể còn; test phát hiện xóa sai scope. |
-| D23 | Xóa `Domain=example.test` bằng host-only deletion | Cookie Domain cũ có thể còn; phải xóa đúng scope. |
-| D24 | Đổi tên từ `JSESSIONID` sang `__Host-SESSION` | Cookie cũ được dọn hoặc xử lý migration, không có session ambiguity. |
-| D25 | Servlet `context-path=/app`, cookie `Path=/app` | Login, POST CSRF, OAuth callback và saved request đều nhận cookie đúng path. |
-| D26 | Proxy rewrite `/portal` → `/` | Public cookie Path, callback/redirect URI vẫn khớp URL browser. |
-| D27 | Spring Session custom serializer | `Set-Cookie` thực dùng đúng Domain/Path sau bean override. |
-| D28 | WebFlux custom resolver | Unit test `ResponseCookie` và HTTP test xác nhận flags/scope. |
-| D29 | GET public không tạo WebSession | Không đòi cookie phải phát khi chưa start session. |
-| D30 | Servlet login có session A hợp lệ trước login | ID B mới, A cũ không có quyền của B. |
-| D31 | Logout bằng B và thử lại cookie B cũ | Server không khôi phục Authentication từ ID cũ. |
-| D32 | Cookie Domain/Path đúng nhưng API trả 403 | Kiểm tra CSRF/authorization riêng, không đổi cookie scope vô căn cứ. |
-| D33 | SPA khác origin cùng site gọi API | CORS/credentials đúng; không cần mặc định chia Domain rộng. |
-| D34 | Spring Session Redis ở nhiều node | ID B ánh xạ đúng state, A cũ không còn quyền trên mọi node. |
-| D35 | Cookie có `Secure`, request qua HTTP | Cookie không gửi trên HTTP công khai; HTTPS/proxy đúng. |
-| D36 | Browser xóa cookie cũ nhưng store chưa invalidated | Test chứng minh ID cũ từ client riêng vẫn bị server từ chối sau logout. |
+| D01 | App sets cookie **without Domain** | Browser sends it only to the setting hostname when other scope rules match. |
+| D02 | `app.example.test` sets `Domain=example.test` | Browser may send it to the root domain and subdomains. |
+| D03 | App sets `Domain=app.example.test` | Cookie can also reach **sub.app.example.test**; not host-only. |
+| D04 | App tries setting `Domain=api.example.test` from sibling host | Browser rejects the cookie. |
+| D05 | App tries setting `Domain=other.test` | Browser rejects the cookie. |
+| D06 | App tries setting `Domain=com`/public suffix | PSL-enforcing browser rejects it. |
+| D07 | Using `Domain=.example.test` | Leading dot does not behave differently from normal parent Domain. |
+| D08 | Two services on same hostname, different ports | Host-only cookie can apply to both ports if flags/path match. |
+| D09 | `Path=/shop`, request `/shop` | Cookie is sent if other conditions hold. |
+| D10 | `Path=/shop`, request `/shop/cart` | Cookie is sent. |
+| D11 | `Path=/shop`, request `/shopping` | Cookie is **not** sent. |
+| D12 | `Path=/shop/`, request `/shop` | Cookie is not sent because path does not match. |
+| D13 | Omitting Path when setting cookie at `/shop/login` | Check that browser default-path does not automatically cover all routes. |
+| D14 | `Domain=example.test; Path=/app` to `api.example.test/api` | Not sent due to wrong path, even though domain matches. |
+| D15 | App's host-only cookie to sibling api | Not sent, even when both hosts are same-site. |
+| D16 | API sets its own host-only cookie, SPA calls API | Browser sends it to API if CORS/credentials/SameSite match. |
+| D17 | `__Host-SESSION`, `Secure; Path=/`, no Domain | Supporting browser accepts it. |
+| D18 | `__Host-SESSION` includes Domain | Supporting browser rejects it. |
+| D19 | `__Host-SESSION` has Path other than `/` | Supporting browser rejects it. |
+| D20 | Two same-named `SESSION` cookies on different paths | Requests matching both may send two values; server must not pick the wrong one. |
+| D21 | Untrusted subdomain sets parent-domain cookie | Test cookie tossing risk; does not affect host-only `__Host-` cookies. |
+| D22 | Deleting `Path=/app` `SESSION` using `Path=/` | Old `/app` cookie may survive; test catches wrong deletion scope. |
+| D23 | Deleting `Domain=example.test` using host-only deletion | Old Domain cookie may survive; must delete with matching scope. |
+| D24 | Renaming from `JSESSIONID` to `__Host-SESSION` | Old cookie cleaned up or handled in migration; no session ambiguity. |
+| D25 | Servlet `context-path=/app`, cookie `Path=/app` | Login, CSRF POST, OAuth callback, and saved requests all receive right-path cookie. |
+| D26 | Proxy rewrites `/portal` → `/` | Public cookie Path and callback/redirect URIs still match browser URLs. |
+| D27 | Spring Session custom serializer | Real `Set-Cookie` uses expected Domain/Path after bean override. |
+| D28 | WebFlux custom resolver | `ResponseCookie` unit test and HTTP test verify flags/scope. |
+| D29 | Public GET creates no WebSession | Do not expect a cookie before a session starts. |
+| D30 | Servlet login with valid pre-login session A | New ID B; old A has none of B's privileges. |
+| D31 | Logout with B then retry old cookie B | Server never restores `Authentication` from old ID. |
+| D32 | Cookie Domain/Path match yet API returns 403 | Check CSRF/authorization separately; never change cookie scope blindly. |
+| D33 | Same-site cross-origin SPA calls API | Proper CORS/credentials; no need to default to broad Domain sharing. |
+| D34 | Multi-node Spring Session Redis | ID B maps to right state; old A loses privileges on every node. |
+| D35 | `Secure` cookie, request over HTTP | Cookie withheld on plain HTTP; HTTPS/proxy accurate. |
+| D36 | Browser deletes old cookie while store hasn't invalidated | Test proves old ID from separate client is still rejected by server after logout. |
 
-**Ba nhóm assertion không thay thế nhau:** (1) cookie header có Domain/Path phù hợp, (2) **browser thực sự gửi đúng cookie** cho URL đích, (3) **server xác thực/authorize đúng với ID ấy**. Một test chỉ kiểm tra `Set-Cookie` không thể chứng minh cả ba nhóm.
+**Three non-interchangeable assertion groups:** (1) cookie header has right Domain/Path, (2) **browser actually sends the right cookie** to the target URL, (3) **server authenticates/authorizes properly with that ID**. A test checking only `Set-Cookie` cannot prove all three.
 
-## 20. Chẩn đoán lỗi theo cây quyết định
+## 20. Troubleshooting via decision table
 
-| Triệu chứng | Nguyên nhân đáng kiểm tra | Hướng xử lý |
+| Symptom | Causes to check | Resolution |
 | --- | --- | --- |
-| Đăng nhập ở `app`, API `api` trả 401 | Cookie host-only của `app` không tới `api`; API chưa đặt cookie riêng; CORS/credentials sai | Kiểm tra scope tại host API và session architecture, không tự đặt Domain rộng. |
-| Gọi `/shop` được nhưng `/api` anonymous | Cookie có `Path=/shop` | Đổi Path theo ranh giới thật hoặc tách session, test browser. |
-| `/shopping` không gửi cookie `Path=/shop` | Browser path-matching đúng | Không thay bằng prefix test tùy tiện; cân nhắc Path theo route. |
-| App cùng hostname cổng khác cũng nhận cookie | Cookie không tách theo port | Tách hostname nếu khác trust boundary, đừng coi port là isolation. |
-| Subdomain phụ nhận session cookie của app | Cookie có `Domain=example.test` | Dùng host-only/`__Host-`, kiểm tra những subdomain được tin cậy. |
-| Browser từ chối `__Host-SESSION` | Có Domain, thiếu Secure, Path không bằng / hoặc không HTTPS | Tuân thủ prefix rule; kiểm tra bị chặn trong DevTools. |
-| Logout xong vẫn có `SESSION` | Cookie xóa không đúng Path/Domain; nhiều cookie cùng tên | Xóa đúng từng scope, kiểm tra cả server session invalidation. |
-| Có hai `SESSION` trên request | Cookie shadowing từ paths/domains khác | Dùng tên riêng, cleanup migration, không dựa thứ tự parser. |
-| Cookie header có đúng tên nhưng server anonymous | Session store không tìm thấy ID, timeout, security context sai repository | Phân biệt cookie transmission với authentication persistence. |
-| OAuth2 callback báo thiếu `state` | Callback Path/host không nhận session cookie, hoặc request repo/TTL sai | Kiểm tra callback public URL, cookies present và session store; không bỏ state check. |
-| CORS bị từ chối dù cookie được gửi | Origin không allow, credentials/preflight bị chặn | Sửa CORS security config, không coi Domain là giải pháp. |
-| POST bị `403` còn GET thành công | CSRF token thiếu/sai hoặc user thiếu quyền | Kiểm tra CSRF repository/request handler và authorization. |
-| Localhost chạy nhưng production fail | Domain/host name, `Secure`, prefix, proxy hoặc TLS khác | Dùng test host HTTPS giống production, kiểm tra edge. |
-| Boot YAML đúng nhưng `Set-Cookie` khác | Spring Session `DefaultCookieSerializer` hoặc WebFlux resolver/proxy ghi đè | Xác định writer có hiệu lực, giảm cấu hình chồng chéo. |
-| Cookie bị đặt Path không mong muốn sau deploy | Context path, `X-Forwarded-Prefix`, proxy path rewriting hoặc cookie default-path | Test URL public/browser thật, xác minh trusted forwarded headers. |
-| Chỉ Chrome chạy nhưng browser khác fail | Khác biệt cookie policy, prefix/PSL/third-party behavior | Test Chromium/Firefox/WebKit, không dựa ngoại lệ localhost. |
-| SSO chia cookie Domain nhưng app B không authenticated | Không có shared SecurityContext/session store tương thích | Dùng proper SSO/OIDC hoặc thiết kế shared session có threat review. |
+| Logged in on `app`, API `api` returns 401 | `app`'s host-only cookie doesn't reach `api`; API hasn't set its own cookie; CORS/credentials wrong | Check scope at API host and session architecture; never blindly set broad Domain. |
+| `/shop` works but `/api` is anonymous | Cookie has `Path=/shop` | Align Path with real boundary or separate sessions; test in browser. |
+| `/shopping` omits `Path=/shop` cookie | Browser path-matching is working properly | Do not replace with sloppy prefix checks; review Path vs. routes. |
+| App on another port of same hostname also receives cookie | Cookies are not isolated by port | Separate hostnames across trust boundaries; never treat ports as isolation. |
+| Minor subdomain receives main app's session cookie | Cookie has `Domain=example.test` | Use host-only/`__Host-`; review trusted subdomains. |
+| Browser rejects `__Host-SESSION` | Domain present, missing Secure, Path not `/`, or not HTTPS | Follow prefix rules; inspect blocked reason in DevTools. |
+| `SESSION` remains after logout | Deleted with wrong Path/Domain; duplicate same-named cookies | Delete each scope properly; verify server session invalidation too. |
+| Two `SESSION` cookies appear on request | Cookie shadowing from different paths/domains | Use distinct names, clean up during migration, never rely on parser order. |
+| Request carries right cookie name yet server sees anonymous | Session store missing ID, timed out, wrong security context repository | Separate cookie transmission from authentication persistence. |
+| OAuth2 callback reports missing `state` | Callback Path/host didn't receive session cookie, or wrong request repo/TTL | Check callback public URL, cookie presence, and session store; keep state check. |
+| CORS rejected despite cookie being sent | Disallowed origin, blocked credentials/preflight | Fix CORS security config; never treat Domain as a fix. |
+| POST returns `403` while GET succeeds | Missing/invalid CSRF token or insufficient authority | Inspect CSRF repository/request handler and authorization. |
+| Localhost works yet production fails | Different Domain/host name, `Secure`, prefix, proxy, or TLS | Use production-like HTTPS test hosts and inspect the edge. |
+| Boot YAML right yet `Set-Cookie` differs | Spring Session `DefaultCookieSerializer` or WebFlux resolver/proxy override | Identify the active writer; eliminate overlapping configs. |
+| Unexpected cookie Path after deploy | Context path, `X-Forwarded-Prefix`, proxy path rewriting, or default-path | Test real public URLs/browsers; verify trusted forwarded headers. |
+| Chrome works while other browsers fail | Cookie policy, prefix/PSL/third-party behavior differences | Test Chromium/Firefox/WebKit; stop relying on localhost exceptions. |
+| SSO shares Domain cookie yet app B is unauthenticated | No shared compatible `SecurityContext`/session store | Use proper SSO/OIDC or design shared sessions with threat review. |
 
-### 20.1. Trình tự debug có hệ thống
+### 20.1. Systematic debugging order
 
-1. **Xác định public URL đích:** scheme, host, port, path; request đến qua navigation, redirect, fetch hay iframe?
-2. **Kiểm tra response đặt cookie:** từ host nào, `Set-Cookie` có name/Domain/Path/Secure/SameSite/Max-Age thế nào?
-3. **Kiểm tra browser storage:** cookie có được chấp nhận hay bị blocked? Có cookie cùng tên khác scope không?
-4. **Kiểm tra request thực:** browser có gửi **cookie name** đến endpoint không? Nếu không, thử từng điều kiện Domain/Path/Secure/SameSite/expiry.
-5. **Nếu đã gửi cookie:** session store có ID không, còn TTL không, `SecurityContext` có được load không?
-6. **Nếu đã authenticated:** CSRF/authorization/HTTP firewall có từ chối không?
-7. **Kiểm tra vòng đời:** session fixation rotation khi login, cookie migration khi thay name/scope, invalidation khi logout, proxy/callback paths.
+1. **Identify target public URL:** scheme, host, port, path; did the request arrive via navigation, redirect, fetch, or iframe?
+2. **Inspect cookie-setting response:** from which host, and what are `Set-Cookie` name/Domain/Path/Secure/SameSite/Max-Age?
+3. **Inspect browser storage:** was the cookie accepted or blocked? Are there duplicate names with different scopes?
+4. **Inspect real request:** does the browser send the **cookie name** to the endpoint? If not, check Domain/Path/Secure/SameSite/expiry one by one.
+5. **If cookie was sent:** does the session store have the ID, is TTL valid, and did `SecurityContext` load?
+6. **If authenticated:** did CSRF/authorization/HTTP firewall reject it?
+7. **Inspect lifecycle:** session fixation rotation on login, cookie migration on name/scope changes, invalidation on logout, proxy/callback paths.
 
-Không ghi raw cookie value, session ID, OAuth code/state hoặc CSRF token vào log. Dùng request ID độc lập, route template, boolean `cookiePresent`, `domainMatched`/`pathMatched` khi công cụ chẩn đoán hỗ trợ và status code. `HttpOnly` **không che session cookie khỏi backend/proxy logs**; redaction là trách nhiệm riêng.
+Never log raw cookie values, session IDs, OAuth codes/states, or CSRF tokens. Log an independent request ID, route template, boolean `cookiePresent`, `domainMatched`/`pathMatched` where diagnostic tooling supports it, and status code. `HttpOnly` **does not hide session cookies from backend/proxy logs**; redaction is a separate responsibility.
 
-## 21. Bài thực hành
+## 21. Hands-on exercises
 
-Xây một ứng dụng Spring Security Servlet và một WebFlux app nhỏ, cùng một bộ host test HTTPS. Tạo các endpoint test **chỉ trong test profile**, giữ CSRF và authorization hoạt động đúng.
+Build a small Spring Security Servlet app and a WebFlux app alongside a set of HTTPS test hosts. Create test endpoints **strictly in the test profile**, keeping CSRF and authorization active.
 
-1. **Host-only:** từ `app.example.test` đặt cookie không có Domain. Điều hướng browser tới `app` và `api.example.test`; xác nhận cookie chỉ gửi tới app.
-2. **Parent Domain:** đặt `Domain=example.test` và thử `app`, `api`, `legacy`; ghi rõ vì sao điều này làm lộ credential cho nhiều hosts hơn.
-3. **Public suffix:** thử cookie `Domain=com` hoặc domain không liên quan; quan sát browser từ chối, không thay bằng regex tự đoán parent domain.
-4. **Port:** chạy hai apps khác ports trên cùng hostname, kiểm tra cookie được dùng chung khi policy khớp, giải thích khác biệt với same-origin.
-5. **Path:** đặt `Path=/shop`, thử `/shop`, `/shop/cart`, `/shopping`, `/api`; so sánh với `Path=/shop/`.
-6. **Default Path:** phát cookie ở `/shop/login` mà không ghi Path; xem browser chọn scope nào.
-7. **Cookie tossing:** trên môi trường kiểm soát, tạo hai cookies cùng tên nhưng khác Path/Domain; quan sát request có thể gửi cả hai, không in giá trị bí mật.
-8. **`__Host-`:** thử header hợp lệ và ba header sai (Domain, Path, thiếu Secure), xác minh browser từ chối mẫu sai.
-9. **Servlet Boot:** cấu hình host-only `__Host-SESSION` và một profile `APP_SESSION; Path=/app`; kiểm tra login, logout, CSRF và saved request.
-10. **Spring Session:** thử `DefaultCookieSerializer` host-only và shared Domain riêng trong test; không chạy hai bean mâu thuẫn.
-11. **WebFlux:** test `CookieWebSessionIdResolver`, sau đó `WebTestClient`/browser E2E với endpoint start `WebSession`.
-12. **Reverse proxy:** rewrite `/portal` tới backend root, kiểm tra browser cookie Path và redirect callback theo **public URL**.
-13. **Logout/migration:** đổi cookie name/scope, expire cookie cũ chính xác, rồi test lại session ID cũ không có quyền.
-14. **CSRF/Authorization:** thử POST thiếu token và truy cập tài nguyên ngoài quyền; cookie được gửi không được biến chúng thành hành động hợp lệ.
+1. **Host-only:** from `app.example.test` set a cookie without `Domain`. Navigate the browser to `app` and `api.example.test`; confirm the cookie is sent only to `app`.
+2. **Parent Domain:** set `Domain=example.test` and test `app`, `api`, and `legacy`; note why this exposes credentials to more hosts.
+3. **Public suffix:** try `Domain=com` or an unrelated domain; observe the browser rejecting it rather than writing regex to guess parent domains.
+4. **Ports:** run two apps on different ports of the same hostname, verify the cookie is shared when policy matches, and explain the difference from same-origin.
+5. **Path:** set `Path=/shop`, test `/shop`, `/shop/cart`, `/shopping`, `/api`; compare with `Path=/shop/`.
+6. **Default Path:** emit a cookie at `/shop/login` without specifying `Path`; observe which scope the browser chooses.
+7. **Cookie tossing:** in a controlled environment, create two same-named cookies with different Path/Domain; observe requests can send both without printing secret values.
+8. **`__Host-`:** test one valid header and three invalid headers (Domain, Path, missing Secure); verify browsers reject the invalid ones.
+9. **Servlet Boot:** configure host-only `__Host-SESSION` and an `APP_SESSION; Path=/app` profile; test login, logout, CSRF, and saved requests.
+10. **Spring Session:** test host-only and shared-Domain `DefaultCookieSerializer` separately in tests; do not run conflicting beans simultaneously.
+11. **WebFlux:** test `CookieWebSessionIdResolver`, then `WebTestClient`/browser E2E with a `WebSession`-starting endpoint.
+12. **Reverse proxy:** rewrite `/portal` to backend root; verify browser cookie Path and callback redirects against **the public URL**.
+13. **Logout/migration:** rename/rescope the cookie, expire the old cookie accurately, then verify the old session ID holds no privileges.
+14. **CSRF/Authorization:** test POST missing a token and accessing unauthorized resources; having the cookie sent must never turn them into valid actions.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-- Vì sao bỏ `Domain` khác với `Domain=app.example.test`?
-- Vì sao `Domain=.example.test` không phải cách tạo host-only cookie?
-- Vì sao browser không chấp nhận `Domain=co.uk`, và vì sao không được lấy parent bằng cách cắt hai nhãn cuối host?
-- Vì sao `Path=/shop` không khớp `/shopping`?
-- Vì sao hai dịch vụ khác ports cùng hostname có thể nhận một cookie host-only?
-- Vì sao `Cookie: SESSION=A; SESSION=B` không cho backend biết Domain/Path của A và B?
-- Vì sao `__Host-SESSION` phải `Path=/` nhưng vẫn không thay authentication/authorization?
-- Vì sao `Domain=example.test` không tự cung cấp SSO cho Spring Security?
-- Vì sao một cookie đúng scope nhưng POST vẫn bị `403`?
-- Vì sao xóa cookie bằng `Path=/` không nhất thiết xóa cookie `Path=/app`?
-- Test `ResponseCookie`, test HTTP `Set-Cookie` và browser E2E chứng minh ba điều gì khác nhau?
+- Why does omitting `Domain` differ from `Domain=app.example.test`?
+- Why is `Domain=.example.test` not a way to create a host-only cookie?
+- Why do browsers reject `Domain=co.uk`, and why must you never derive the parent by slicing the last two host labels?
+- Why doesn't `Path=/shop` match `/shopping`?
+- Why can two services on different ports of the same hostname receive one host-only cookie?
+- Why doesn't `Cookie: SESSION=A; SESSION=B` tell the backend the Domain/Path of A and B?
+- Why must `__Host-SESSION` use `Path=/`, yet still does not replace authentication/authorization?
+- Why doesn't `Domain=example.test` automatically provide SSO for Spring Security?
+- Why can a POST with a properly scoped cookie still get `403`?
+- Why doesn't deleting a cookie with `Path=/` necessarily delete a `Path=/app` cookie?
+- What three distinct things do `ResponseCookie` tests, HTTP `Set-Cookie` tests, and browser E2E tests prove?
 
-## 22. Tổng kết
+## 22. Summary
 
-- **Không ghi `Domain` → host-only**: browser gửi cookie tới **đúng hostname đặt cookie**, không tự chia cho sibling subdomains.
-- **Ghi `Domain=example.test` → cookie được gửi tới parent domain và subdomains**, làm tăng phạm vi nhận credential; chỉ dùng khi đã đánh giá trust boundary.
-- **`Path` chọn các đường dẫn request**, với ranh giới segment theo dấu `/`; `/shop` không khớp `/shopping`. Nếu bỏ Path, browser có thể suy theo thư mục URL đặt cookie.
-- **Domain và Path là bộ lọc gửi độc lập**, không phải authorization boundary. Cookie không tách theo port, và Path không bảo vệ ứng dụng khác cùng origin.
-- **Cookie trùng tên nhưng khác scope có thể cùng được gửi**, server không nhận lại metadata scope. Dùng tên riêng/host-only/`__Host-` để giảm cookie tossing/shadowing.
-- **`__Host-` yêu cầu HTTPS, `Secure`, `Path=/` và không Domain**; nó giảm khả năng cookie parent/subdomain/path ghi đè, nhưng không thay session fixation protection.
-- **Xóa cookie phải đúng name + scope**, còn logout phải thu hồi session/authentication phía server theo policy.
-- **Servlet, Spring Session và WebFlux có những điểm cấu hình cookie khác nhau**: Boot Servlet properties, `DefaultCookieSerializer` hoặc `CookieWebSessionIdResolver`; kiểm tra writer thật, đặc biệt qua proxy.
-- **CORS/CSRF/SameSite/Secure/HttpOnly/session fixation/authorization là các lớp bổ sung** trong `SPRING_SECURITY_HTTP_PROTECTION`. Cookie được gửi chỉ có nghĩa trình duyệt gửi credential; server vẫn phải quyết định request có hợp lệ và đủ quyền.
-- **Kiểm thử đủ ba tầng:** Java test builder/resolver → HTTP `Set-Cookie`/session store → browser E2E với nhiều host và path. Không dùng curl tự gắn Cookie thay cho browser policy.
+- **Omit `Domain` → host-only**: browsers send the cookie to **the exact hostname that set it**, without sharing to sibling subdomains.
+- **Set `Domain=example.test` → cookie sent to parent domain and subdomains**, widening credential exposure; use only after reviewing trust boundaries.
+- **`Path` selects request paths** on `/` segment boundaries; `/shop` does not match `/shopping`. If `Path` is omitted, browsers may derive the directory of the cookie-setting URL.
+- **Domain and Path are independent sending filters**, not authorization boundaries. Cookies are not isolated by port, and `Path` does not protect other apps sharing an origin.
+- **Same-named cookies with different scopes can be sent together**, and the server receives no scope metadata. Use distinct names/host-only/`__Host-` to mitigate cookie tossing/shadowing.
+- **`__Host-` requires HTTPS, `Secure`, `Path=/`, and no `Domain`**; it reduces parent/subdomain/path cookie overwrites, yet does not replace session fixation protection.
+- **Deleting cookies requires matching name + scope**, while logout must revoke server-side session/authentication per policy.
+- **Servlet, Spring Session, and WebFlux have different cookie configuration points**: Boot Servlet properties, `DefaultCookieSerializer`, or `CookieWebSessionIdResolver`; inspect the real writer, especially behind proxies.
+- **CORS/CSRF/SameSite/Secure/HttpOnly/session fixation/authorization are complementary layers** in `SPRING_SECURITY_HTTP_PROTECTION`. A cookie being sent only means the browser transmitted a credential; the server must still validate and authorize the request.
+- **Test across all three layers:** Java builder/resolver tests → HTTP `Set-Cookie`/session store → browser E2E across multiple hosts and paths. Never substitute `curl` manually attaching cookies for browser policy.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [MDN — Set-Cookie: Domain, Path, Secure, HttpOnly, SameSite và cookie prefixes](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie)
+- [MDN — Set-Cookie: Domain, Path, Secure, HttpOnly, SameSite and cookie prefixes](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie)
 - [MDN — Using HTTP Cookies: Scope of cookies](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Cookies)
 - [MDN — Cookie request header: Multiple cookies with same name](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cookie)
 - [MDN — Document.cookie: Path is not a security boundary](https://developer.mozilla.org/en-US/docs/Web/API/Document/cookie)

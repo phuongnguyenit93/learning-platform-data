@@ -1,33 +1,33 @@
-# Đưa verification vào test build
+# Integrating Verification into the Test Build
 
-## Mục tiêu
+## Objectives
 
-Spring Modulith giúp xác minh các ranh giới module bằng cách phân tích cấu trúc package và các phụ thuộc thể hiện trong mã nguồn. Để quy tắc kiến trúc được kiểm tra mỗi lần nhóm build ứng dụng, hãy đặt lời gọi verification trong một bài test JUnit và để bài test tham gia lifecycle test mặc định của dự án.
+Spring Modulith verifies module boundaries by analyzing package structure and dependencies expressed in source code. To ensure architectural rules are checked on every application build, place the verification call in a JUnit test and let that test participate in the project's default test lifecycle.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Viết test gọi ApplicationModules.verify() từ lớp ứng dụng.
-- Khai báo dependency cần thiết cho test build.
-- Tích hợp test với Gradle hoặc Maven.
-- Đưa lệnh test vào CI và bảo đảm lỗi verification làm build thất bại.
-- Nhận diện trường hợp test không được phát hiện hoặc bị bỏ qua.
-- Phân biệt static module verification với test khởi động Spring và test nghiệp vụ.
+- Write a test calling ApplicationModules.verify() from the application class.
+- Declare the dependencies required for the test build.
+- Integrate the test with Gradle or Maven.
+- Add the test command to CI and ensure verification failures fail the build.
+- Identify cases where a test is not discovered or is skipped.
+- Distinguish static module verification from Spring startup tests and business tests.
 
-## Vì sao verification cần nằm trong test lifecycle?
+## Why Should Verification Be in the Test Lifecycle?
 
-Một thay đổi có thể biên dịch thành công nhưng vẫn vi phạm kiến trúc. Ví dụ, module orders có thể import một repository nằm trong package nội bộ của inventory, hoặc hai module có thể tạo thành một chu trình phụ thuộc. Compiler Java không áp dụng các quy tắc module của Spring Modulith thay cho nhóm.
+A change can compile successfully yet still violate the architecture. For example, the orders module might import a repository located inside inventory's internal package, or two modules might form a dependency cycle. The Java compiler does not enforce Spring Modulith's module rules on your behalf.
 
-Lời gọi ApplicationModules.verify() kiểm tra mô hình module và ném exception khi phát hiện vi phạm. Khi đặt lời gọi này trong một test được build tool phát hiện, kết quả verification trở thành một phần của kết quả test:
+Calling ApplicationModules.verify() checks the module model and throws an exception when violations are detected. When placed in a test discovered by the build tool, the verification outcome becomes part of the test result:
 
-- Verification thành công: test pass và lifecycle tiếp tục.
-- Verification thất bại: test fail, build task trả về lỗi.
-- CI chạy cùng test task: pull request có vi phạm sẽ không đạt bước kiểm tra bắt buộc.
+- Verification succeeds: the test passes and the lifecycle continues.
+- Verification fails: the test fails, and the build task returns an error.
+- CI runs the same test task: a pull request with violations fails the required check.
 
-Không cần tạo một tiến trình kiểm tra riêng hoặc khởi động toàn bộ Spring ApplicationContext chỉ để kiểm tra cấu trúc module. Một test JUnit thông thường là đủ cho static verification.
+You do not need a separate checking process or a full Spring ApplicationContext startup just to verify module structure. A standard JUnit test is sufficient for static verification.
 
-## Bước 1: Tạo bài test kiến trúc
+## Step 1: Create the Architecture Test
 
-Giả sử lớp ứng dụng nằm trong package gốc com.acme.shop:
+Suppose the application class resides in root package com.acme.shop:
 
 ~~~text
 src
@@ -44,7 +44,7 @@ src
             └── ModularityTests.java
 ~~~
 
-Tạo ModularityTests.java:
+Create ModularityTests.java:
 
 ~~~java
 package com.acme.shop;
@@ -61,21 +61,21 @@ class ModularityTests {
 }
 ~~~
 
-Test sử dụng lớp ShopApplication làm điểm bắt đầu để Spring Modulith phát hiện các module. Đặt test trong source set test và dùng đúng lớp ứng dụng của hệ thống đang kiểm tra.
+The test uses the ShopApplication class as the starting point for Spring Modulith to detect modules. Place the test in the test source set and use the exact application class of the system being verified.
 
-ApplicationModules.of(...) xây dựng mô hình từ package và bytecode có trên classpath. Lời gọi verify() kiểm tra các quy tắc module trên mô hình đó. Bản thân thao tác này không cần tạo Spring ApplicationContext.
+ApplicationModules.of(...) builds the model from packages and bytecode on the classpath. The verify() call checks module rules against that model. This operation itself does not need to create a Spring ApplicationContext.
 
-Nếu repository chứa nhiều ứng dụng Spring Boot độc lập, hãy tạo test tương ứng cho từng lớp application root. Không dùng nhầm lớp ứng dụng của một service khác, vì kết quả sẽ phản ánh mô hình của service đó.
+If the repository contains multiple independent Spring Boot applications, create a corresponding test for each application root class. Do not mistakenly use another service's application class, as the result would reflect that other service's model.
 
-## Bước 2: Thêm dependency cho test
+## Step 2: Add Test Dependencies
 
-Test cần JUnit Jupiter và Spring Modulith Core. Trong dự án Spring Boot, spring-boot-starter-test thường cung cấp JUnit Jupiter cùng các thư viện test phổ biến; spring-modulith-core cung cấp ApplicationModules và API verification.
+The test requires JUnit Jupiter and Spring Modulith Core. In a Spring Boot project, spring-boot-starter-test usually provides JUnit Jupiter along with common testing libraries; spring-modulith-core provides ApplicationModules and the verification API.
 
-Nếu ứng dụng đã có các dependency này trong compile classpath, không cần khai báo trùng chỉ để làm ví dụ. Nếu chỉ bài test kiến trúc sử dụng API core, có thể đặt dependency core ở test scope.
+If the application already includes these dependencies on the compile classpath, there is no need to declare duplicates just for the example. If only the architecture test uses the core API, you can place the core dependency in test scope.
 
 ### Gradle
 
-Ví dụ Groovy DSL khi dự án đã quản lý phiên bản Spring Modulith bằng BOM:
+Groovy DSL example when the project manages Spring Modulith versions via a BOM:
 
 ~~~groovy
 dependencies {
@@ -84,9 +84,9 @@ dependencies {
 }
 ~~~
 
-Nếu dự án chưa import Spring Modulith BOM, hãy cấu hình BOM phù hợp với phiên bản Spring Boot và Spring Modulith mà dự án đang dùng. Tránh tự đặt các phiên bản khác nhau cho từng artifact trong cùng một dòng phát hành.
+If the project has not imported the Spring Modulith BOM, configure a BOM matching the Spring Boot and Spring Modulith versions your project uses. Avoid setting different versions individually for artifacts from the same release train.
 
-Bật JUnit Platform cho test task:
+Enable JUnit Platform for test tasks:
 
 ~~~groovy
 tasks.withType(Test).configureEach {
@@ -94,7 +94,7 @@ tasks.withType(Test).configureEach {
 }
 ~~~
 
-Với Kotlin DSL, cú pháp tương ứng:
+With Kotlin DSL, the corresponding syntax is:
 
 ~~~kotlin
 tasks.withType<Test>().configureEach {
@@ -102,11 +102,11 @@ tasks.withType<Test>().configureEach {
 }
 ~~~
 
-Nếu dự án đã dùng Spring Boot Gradle plugin hoặc convention plugin cấu hình JUnit Platform, giữ cấu hình hiện tại và xác nhận test task thực sự chạy JUnit Jupiter.
+If the project already uses the Spring Boot Gradle plugin or a convention plugin configuring JUnit Platform, keep the existing configuration and verify the test task actually executes JUnit Jupiter.
 
 ### Maven
 
-Khi dự án dùng Spring Boot parent hoặc dependency management tương ứng, khai báo các dependency test:
+When the project uses the Spring Boot parent or equivalent dependency management, declare the test dependencies:
 
 ~~~xml
 <dependencies>
@@ -124,103 +124,103 @@ Khi dự án dùng Spring Boot parent hoặc dependency management tương ứng
 </dependencies>
 ~~~
 
-Nếu mã production đã dùng annotation hoặc API Spring Modulith, dependency tương ứng phải có trong compile classpath của production thay vì chỉ khai báo test scope. Phần ví dụ trên chỉ thể hiện trường hợp bài test cần core API để xây dựng mô hình.
+If production code already uses Spring Modulith annotations or APIs, the corresponding dependency must be on the production compile classpath rather than declared only in test scope. The example above only illustrates the case where the test needs the core API to build the model.
 
-Đảm bảo Maven Surefire sử dụng phiên bản hỗ trợ JUnit Platform. Spring Boot parent thường quản lý cấu hình plugin tương thích; nếu dự án tự quản lý plugin, kiểm tra cấu hình Surefire và JUnit provider theo phiên bản Maven đang dùng.
+Ensure Maven Surefire uses a version that supports JUnit Platform. The Spring Boot parent typically manages a compatible plugin version; if the project manages plugins manually, check the Surefire and JUnit provider configuration for your Maven version.
 
-Spring Modulith cũng cung cấp starter test cho những dự án sử dụng các tiện ích kiểm thử module như @ApplicationModuleTest. Với bài test chỉ gọi ApplicationModules.verify(), có thể dùng core API cùng JUnit mà không cần khởi tạo module test context.
+Spring Modulith also provides a test starter for projects using module testing utilities like @ApplicationModuleTest. For a test that only calls ApplicationModules.verify(), you can use the core API with JUnit without starting a module test context.
 
-## Bước 3: Chạy verification qua Gradle
+## Step 3: Run Verification via Gradle
 
-Gradle chạy các test trong source set test thông qua task test. Từ thư mục dự án:
+Gradle runs tests in the test source set via the test task. From the project directory:
 
 ~~~bash
 ./gradlew test
 ~~~
 
-Trong multi-project build, chỉ rõ subproject chứa ứng dụng nếu muốn chạy đúng module:
+In a multi-project build, specify the subproject containing the application if you want to run the exact module:
 
 ~~~bash
 ./gradlew :shop-app:test
 ~~~
 
-Thay shop-app bằng tên subproject thực tế. Nếu pipeline chạy nhiều project, hãy bảo đảm task test của subproject chứa ShopApplication nằm trong tập task CI thực thi.
+Replace shop-app with the actual subproject name. If the pipeline builds multiple projects, ensure the test task of the subproject containing ShopApplication is included in the task set executed by CI.
 
-Khi test được phát hiện, log Gradle sẽ liệt kê ModularityTests. Nếu verification phát hiện vi phạm, task test thất bại và Gradle trả exit code khác 0. Pipeline có thể dùng kết quả đó để chặn bước tiếp theo.
+When the test is discovered, the Gradle log lists ModularityTests. If verification detects violations, the test task fails and Gradle returns a non-zero exit code. The pipeline can use that result to block subsequent steps.
 
-Không cần tạo task riêng chỉ để gọi verify() nếu bài test kiến trúc đã nằm trong test task mặc định. Một task riêng có thể hữu ích khi tổ chức có nhiều nhóm test và muốn phân luồng thời gian chạy, nhưng CI phải gọi task đó như một điều kiện bắt buộc.
+You do not need a separate task just to call verify() if the architecture test is already part of the default test task. A dedicated task can be useful when an organization has many test groups and wants to parallelize execution time, provided CI invokes that task as a required condition.
 
-## Bước 4: Chạy verification qua Maven
+## Step 4: Run Verification via Maven
 
-Maven thực thi test trong lifecycle test. Từ thư mục dự án:
+Maven runs tests in the test lifecycle phase. From the project directory:
 
 ~~~bash
 ./mvnw test
 ~~~
 
-Trong Maven reactor nhiều module, có thể chọn module ứng dụng và các dependency module cần thiết:
+In a multi-module Maven reactor, you can select the application module and its required dependency modules:
 
 ~~~bash
 ./mvnw -pl shop-app -am test
 ~~~
 
--pl chọn project được yêu cầu; -am yêu cầu Maven xây dựng các project mà project đó phụ thuộc. Thay shop-app bằng artifact hoặc module path phù hợp với repository.
+-pl selects the requested project; -am tells Maven to also build projects that it depends on. Replace shop-app with the artifact or module path matching your repository.
 
-Maven Surefire phải nhận diện test JUnit. Theo quy tắc tên mặc định phổ biến, các class như ModularityTest, ModularityTests hoặc ModularityTestCase được phát hiện. Nếu dự án thay đổi include/exclude pattern, hãy kiểm tra class ModularityTests không bị loại khỏi cấu hình.
+Maven Surefire must discover JUnit tests. Under common default naming rules, classes such as ModularityTest, ModularityTests, or ModularityTestCase are discovered. If the project customizes include/exclude patterns, verify that ModularityTests is not excluded by configuration.
 
-Khi verification thất bại, JUnit đánh dấu test fail và Surefire làm Maven test phase thất bại. Các phase tiếp theo trong lifecycle không được xem là thành công.
+When verification fails, JUnit marks the test as failed and Surefire fails the Maven test phase. Subsequent lifecycle phases are not considered successful.
 
-## Bước 5: Đưa test vào CI như một quality gate
+## Step 5: Add the Test to CI as a Quality Gate
 
-Pipeline CI cần chạy test task trên đúng module ứng dụng trước khi cho phép hợp nhất thay đổi.
+The CI pipeline must run the test task on the right application module before allowing changes to be merged.
 
-Ví dụ luồng CI:
+Example CI flow:
 
 ~~~mermaid
 flowchart TD
     A["Pull request"] --> B["Compile"]
-    B --> C["Chạy test task"]
+    B --> C["Run test task"]
     C --> D["ModularityTests"]
     D --> E{"verify() PASS?"}
-    E -->|"Không"| F["Build thất bại"]
-    E -->|"Có"| G["Các test còn lại PASS?"]
-    G -->|"Không"| F
-    G -->|"Có"| H["Cho phép bước build tiếp theo"]
+    E -->|"No"| F["Build fails"]
+    E -->|"Yes"| G["Remaining tests PASS?"]
+    G -->|"No"| F
+    G -->|"Yes"| H["Allow next build step"]
 ~~~
 
-Có thể tổ chức CI theo thứ tự:
+You can organize CI in this order:
 
-1. Checkout mã nguồn và thiết lập JDK phù hợp.
-2. Khôi phục dependency cache nếu có.
-3. Chạy test task của subproject ứng dụng hoặc toàn bộ build theo chính sách repository.
-4. Lưu báo cáo test để reviewer xem tên test và nguyên nhân thất bại.
-5. Chỉ tiếp tục đóng gói hoặc triển khai khi task bắt buộc thành công.
+1. Check out source code and set up the appropriate JDK.
+2. Restore dependency cache if available.
+3. Run the test task of the application subproject or the entire build per repository policy.
+4. Save test reports so reviewers can see test names and failure causes.
+5. Proceed to packaging or deployment only when the required task succeeds.
 
-Không chỉ dựa vào việc CI có một bước mang tên Architecture. Hãy xác nhận lệnh thực tế chạy đúng test class và build trả lỗi khi test fail.
+Do not rely merely on having a CI step named Architecture. Verify that the actual command runs the right test class and that the build exits with an error when the test fails.
 
-Trong GitHub Actions, GitLab CI hoặc hệ thống CI khác, nguyên tắc vẫn giống nhau: lệnh test phải là một bước bắt buộc, exit code phải được giữ nguyên và branch protection phải yêu cầu job đó thành công trước khi merge.
+In GitHub Actions, GitLab CI, or other CI systems, the principle is identical: the test command must be a required step, exit codes must be preserved, and branch protection must require that job to pass before merging.
 
-## Bước 6: Đảm bảo verification không bị vô hiệu hóa
+## Step 6: Ensure Verification Is Not Disabled
 
-Một test có thể tồn tại trong repository nhưng không bảo vệ được kiến trúc nếu build không chạy nó hoặc bỏ qua kết quả thất bại.
+A test can exist in the repository yet fail to protect the architecture if the build does not run it or ignores failure results.
 
-Kiểm tra các trường hợp sau:
+Check the following cases:
 
-| Cấu hình hoặc cách chạy | Hệ quả |
+| Configuration or invocation | Effect |
 |---|---|
-| Gradle test chạy với JUnit Platform | Test JUnit được thực thi |
-| Maven Surefire nhận diện *Test hoặc *Tests | Test được đưa vào test phase |
-| Gradle chạy với -x test | Task test bị loại khỏi lần build đó |
-| Maven chạy với -DskipTests | Test không được thực thi |
-| Maven chạy với -Dmaven.test.skip=true | Test compile và execution đều bị bỏ qua |
-| Gradle ignoreFailures = true | Test có thể thất bại nhưng task không làm build thất bại |
-| Surefire testFailureIgnore=true | Test thất bại nhưng Maven vẫn tiếp tục như cấu hình cho phép |
-| Test có @Disabled | JUnit bỏ qua test đó |
-| Test bắt exception rồi không ném lại | Verification có thể thất bại nhưng test vẫn pass |
+| Gradle test runs with JUnit Platform | JUnit tests are executed |
+| Maven Surefire recognizes *Test or *Tests | Tests are included in the test phase |
+| Gradle runs with -x test | The test task is excluded from that build |
+| Maven runs with -DskipTests | Tests are not executed |
+| Maven runs with -Dmaven.test.skip=true | Both test compilation and execution are skipped |
+| Gradle ignoreFailures = true | Tests may fail without the task failing the build |
+| Surefire testFailureIgnore=true | Tests fail yet Maven continues as configured |
+| Test has @Disabled | JUnit skips that test |
+| Test catches exception without rethrowing | Verification may fail yet the test still passes |
 
-Các tùy chọn bỏ qua test đôi khi cần thiết cho một tác vụ cục bộ cụ thể. Tuy nhiên, quality gate của CI và pipeline phát hành không được âm thầm sử dụng chúng.
+Options that skip tests are occasionally needed for a specific local task. However, CI quality gates and release pipelines must never silently use them.
 
-Đặc biệt, không bọc verify() bằng try/catch chỉ để log lỗi:
+In particular, do not wrap verify() in a try/catch block just to log errors:
 
 ~~~java
 @Test
@@ -229,12 +229,12 @@ void verifiesModuleStructure() {
         ApplicationModules.of(ShopApplication.class).verify();
     } catch (RuntimeException exception) {
         System.err.println(exception.getMessage());
-        // Không ném lại exception: test sẽ không báo lỗi.
+        // Not rethrowing the exception: the test will not report an error.
     }
 }
 ~~~
 
-Cách đúng là để exception truyền ra khỏi test:
+The right approach is letting the exception propagate out of the test:
 
 ~~~java
 @Test
@@ -243,102 +243,102 @@ void verifiesModuleStructure() {
 }
 ~~~
 
-Khi verification thất bại, báo cáo test cần phản ánh đúng trạng thái đó để nhóm xử lý nguyên nhân.
+When verification fails, the test report must accurately reflect that status so the team addresses the root cause.
 
-## Bước 7: Đọc kết quả và sửa đúng nguyên nhân
+## Step 7: Read Results and Fix the Right Cause
 
-Khi test fail, đọc thông báo vi phạm của Spring Modulith. Thường cần xác định:
+When the test fails, read Spring Modulith's violation message. Typically you need to identify:
 
-- Module nguồn đang tạo dependency.
-- Module đích bị sử dụng.
-- Package hoặc type bị truy cập.
-- Dependency có vượt allowlist hay truy cập package nội bộ không.
-- Có chu trình giữa các module không.
+- The source module creating the dependency.
+- The target module being used.
+- The package or type being accessed.
+- Whether the dependency exceeds the allowlist or accesses an internal package.
+- Whether a cycle exists between modules.
 
-Ví dụ, orders import com.acme.shop.inventory.internal.StockRepository. Nếu inventory không công bố package này, verification sẽ phát hiện việc truy cập vượt ranh giới.
+For example, orders imports com.acme.shop.inventory.internal.StockRepository. If inventory has not exposed this package, verification detects the boundary-crossing access.
 
-Hướng sửa có thể là:
+Possible fixes include:
 
-- Gọi API công khai của inventory.
-- Công bố một named interface nếu package con thực sự là hợp đồng cần dùng.
-- Chuyển giao tiếp sang application event nếu consumer chỉ cần phản ứng với sự kiện.
-- Loại bỏ dependency không cần thiết hoặc xử lý chu trình ở cấp thiết kế.
+- Calling inventory's public API.
+- Exposing a named interface if the sub-package is genuinely a contract meant to be shared.
+- Switching communication to an application event if the consumer only needs to react to an event.
+- Removing the unnecessary dependency or resolving the cycle at the design level.
 
-Sau khi sửa, chạy lại cùng test task. Không chỉ thêm module vào allowedDependencies hoặc đánh dấu module OPEN để làm test pass nếu chưa xác nhận đó là quyết định kiến trúc đúng.
+After fixing, re-run the same test task. Do not simply add a module to allowedDependencies or mark a module OPEN just to make the test pass without confirming it is the right architectural decision.
 
-## Bước 8: Dùng custom detection strategy nhất quán
+## Step 8: Use Custom Detection Strategies Consistently
 
-Nếu ứng dụng có custom ApplicationModuleDetectionStrategy, static verification cần nhìn thấy strategy và cấu hình tương ứng.
+If the application has a custom ApplicationModuleDetectionStrategy, static verification must be able to see that strategy and its configuration.
 
-Nếu strategy chỉ phục vụ test hoặc sinh tài liệu, có thể đặt lớp trong src/test/java và cấu hình trong src/test/resources. Nếu runtime components cũng sử dụng mô hình đó, lớp strategy và cấu hình phải nằm trong production sources.
+If the strategy only serves tests or documentation generation, the class can live in src/test/java and configuration in src/test/resources. If runtime components also use that model, the strategy class and configuration must reside in production sources.
 
-Điều quan trọng đối với test build là test và runtime không được vô tình sử dụng hai quy tắc phát hiện module khác nhau. Nếu runtime cần custom strategy, hãy chia sẻ cùng một lớp triển khai và đăng ký nó trong production configuration, sau đó để test dùng cùng mô hình.
+What matters for the test build is that tests and runtime must not accidentally use two different module detection rules. If runtime needs a custom strategy, share the same implementation class and register it in production configuration, then let tests use that same model.
 
-Sau khi thay đổi strategy, test kiến trúc nên xác nhận cả danh sách module được phát hiện lẫn kết quả verify(). Chỉ kiểm tra verify() mà không kiểm tra package được chọn có thể bỏ sót trường hợp strategy vô tình loại một module cần thiết khỏi mô hình.
+After changing a strategy, the architecture test should verify both the list of detected modules and the verify() result. Checking only verify() without checking which packages were selected could miss a case where the strategy accidentally omitted an essential module from the model.
 
-## Bước 9: Khi nào cần test module hoặc integration test?
+## Step 9: When Do You Need Module Tests or Integration Tests?
 
-Static verification kiểm tra cấu trúc phụ thuộc. Nó không xác nhận Spring bean được inject đúng, transaction hoạt động đúng hay event listener hoàn tất công việc.
+Static verification checks dependency structure. It does not verify that Spring beans are injected properly, transactions work properly, or event listeners finish their work.
 
-Nếu cần kiểm tra một module trong Spring context, có thể dùng @ApplicationModuleTest từ Spring Modulith Test. Nếu cần xác nhận nhiều module phối hợp qua API hoặc event, hãy viết integration test phù hợp với phạm vi đó.
+If you need to test one module inside a Spring context, you can use @ApplicationModuleTest from Spring Modulith Test. If you need to verify multiple modules collaborating over APIs or events, write integration tests matching that scope.
 
-Phân biệt các loại kiểm tra:
+Distinguish test types:
 
-| Loại test | Mục tiêu |
+| Test type | Goal |
 |---|---|
-| ApplicationModules.verify() | Quy tắc cấu trúc và dependency giữa module |
-| @ApplicationModuleTest | Khởi tạo và kiểm tra một module trong phạm vi được chọn |
-| Integration test | Xác nhận nhiều thành phần phối hợp trong Spring context |
-| Unit test | Kiểm tra logic của một lớp hoặc thành phần nhỏ |
-| Event publication test | Kiểm tra việc phát, lưu và xử lý event theo yêu cầu |
+| ApplicationModules.verify() | Structural and dependency rules between modules |
+| @ApplicationModuleTest | Bootstrapping and testing a module within a selected scope |
+| Integration test | Verifying multiple components collaborating in a Spring context |
+| Unit test | Testing logic of a single class or small component |
+| Event publication test | Verifying event publishing, persistence, and handling as required |
 
-Các bài test này bổ sung cho nhau. Không cần biến static verification thành @SpringBootTest nếu mục tiêu chỉ là kiểm tra dependency graph.
+These tests complement one another. There is no need to turn static verification into a @SpringBootTest if the goal is solely checking the dependency graph.
 
-## Bài thực hành
+## Practice Exercise
 
-Một ứng dụng Spring Boot có package gốc com.acme.shop với các module orders, inventory và catalog. Nhóm muốn bảo đảm mọi pull request đều kiểm tra ranh giới module.
+A Spring Boot application has root package com.acme.shop with modules orders, inventory, and catalog. The team wants to ensure every pull request checks module boundaries.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Tạo ModularityTests trong src/test/java/com/acme/shop.
-2. Dùng ApplicationModules.of(ShopApplication.class).verify() trong một phương thức có @Test.
-3. Khai báo JUnit Jupiter và Spring Modulith Core trong test dependencies, hoặc dùng các starter đã có sẵn và được quản lý phiên bản thống nhất.
-4. Cấu hình Gradle useJUnitPlatform() hoặc Maven Surefire để phát hiện JUnit test.
-5. Chạy ./gradlew test hoặc ./mvnw test từ đúng project.
-6. Xác nhận báo cáo test có ModularityTests và build task trả thành công khi kiến trúc hợp lệ.
-7. Tạo một dependency sai trong môi trường thử nghiệm, chẳng hạn import package internal của module khác, rồi chạy lại test.
-8. Xác nhận verification làm test thất bại và build trả exit code khác 0.
-9. Sửa dependency bằng API công khai hoặc named interface phù hợp rồi chạy lại test.
-10. Đưa lệnh test vào CI và bảo đảm job là điều kiện bắt buộc trước khi merge.
+1. Create ModularityTests in src/test/java/com/acme/shop.
+2. Call ApplicationModules.of(ShopApplication.class).verify() in a @Test method.
+3. Declare JUnit Jupiter and Spring Modulith Core in test dependencies, or use existing starters with unified version management.
+4. Configure Gradle useJUnitPlatform() or Maven Surefire to discover JUnit tests.
+5. Run ./gradlew test or ./mvnw test from the right project.
+6. Verify the test report includes ModularityTests and the build task succeeds when the architecture is valid.
+7. Introduce an invalid dependency in a test experiment, such as importing another module's internal package, then re-run the test.
+8. Verify that verification fails the test and the build returns a non-zero exit code.
+9. Fix the dependency using an appropriate public API or named interface, then re-run the test.
+10. Add the test command to CI and ensure the job is required before merging.
 
-Kết quả mong đợi:
+Expected outcome:
 
-- Test kiến trúc được phát hiện trong test lifecycle mặc định.
-- Build thành công khi các quy tắc module được đáp ứng.
-- Build thất bại khi verification phát hiện vi phạm.
-- CI hiển thị báo cáo để reviewer xác định module và dependency gây lỗi.
-- Không có cấu hình bỏ qua test hoặc bỏ qua test failure trong quality gate.
+- The architecture test is discovered in the default test lifecycle.
+- The build succeeds when module rules are satisfied.
+- The build fails when verification detects violations.
+- CI displays reports so reviewers can identify the offending module and dependency.
+- No configuration skips tests or ignores test failures in the quality gate.
 
-## Checklist review
+## Review Checklist
 
-Trước khi coi verification đã được tích hợp vào test build, hãy xác nhận:
+Before considering verification integrated into the test build, verify:
 
-- Test gọi ApplicationModules.verify() nằm trong source set test của đúng ứng dụng.
-- Test dùng đúng lớp application root.
-- Dependency core và JUnit có trên test classpath.
-- Gradle sử dụng JUnit Platform hoặc Maven Surefire nhận diện JUnit test.
-- Lệnh build mặc định thực thi test kiến trúc.
-- CI gọi đúng test task của subproject chứa ứng dụng.
-- Test failure làm task và job CI thất bại.
-- Không có @Disabled, ignoreFailures, testFailureIgnore hoặc cấu hình skip làm vô hiệu hóa quality gate.
-- Custom module detection được cấu hình nhất quán giữa test và runtime nếu cả hai cần dùng.
-- Integration test riêng được bổ sung khi cần xác nhận hành vi Spring hoặc nghiệp vụ.
+- The test calling ApplicationModules.verify() sits in the test source set of the right application.
+- The test uses the right application root class.
+- Core and JUnit dependencies are on the test classpath.
+- Gradle uses JUnit Platform or Maven Surefire discovers JUnit tests.
+- The default build command executes the architecture test.
+- CI runs the test task of the subproject containing the application.
+- A test failure fails both the task and the CI job.
+- No @Disabled, ignoreFailures, testFailureIgnore, or skip flags disable the quality gate.
+- Custom module detection is configured consistently between tests and runtime if both need it.
+- Separate integration tests are added when Spring or business behavior needs verification.
 
-## Tiêu chí hoàn tất
+## Completion Criteria
 
-Bạn đã hoàn thành bài học khi có thể đặt một bài test kiến trúc gọi ApplicationModules.verify(), cấu hình dependency và JUnit discovery cho Gradle hoặc Maven, chứng minh test được thực thi trong build lifecycle, và bảo đảm vi phạm kiến trúc làm CI thất bại với báo cáo có thể điều tra.
+You have completed this lesson when you can place an architecture test calling ApplicationModules.verify(), configure dependencies and JUnit discovery for Gradle or Maven, demonstrate that the test executes in the build lifecycle, and ensure architectural violations fail CI with an actionable report.
 
-Tài liệu tham khảo:
+References:
 
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)

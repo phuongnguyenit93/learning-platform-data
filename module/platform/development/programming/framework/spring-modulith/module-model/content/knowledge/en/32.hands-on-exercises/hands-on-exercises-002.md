@@ -1,12 +1,12 @@
-# Khởi tạo ApplicationModules và in module model
+# Initializing ApplicationModules and Printing the Module Model
 
-Trong bài thực hành này, bạn sẽ dùng Spring Modulith để tạo một mô hình mô-đun từ package của ứng dụng Spring Boot, in từng mô-đun ra console và đọc các thông tin mà mô hình cung cấp. Đây là bước đầu tiên để quan sát cấu trúc modular monolith bằng chính mã nguồn hiện có.
+In this hands-on exercise, you will use Spring Modulith to build a module model from a Spring Boot application's packages, print each module to the console, and interpret the information provided by the model. This is the first step toward observing the structure of a modular monolith directly from your existing codebase.
 
-`ApplicationModules` là biểu diễn trong bộ nhớ của các application module được phát hiện từ codebase. Nó giúp trả lời những câu hỏi như: ứng dụng đang có những mô-đun nào, package gốc của mỗi mô-đun ở đâu, bean nào thuộc mô-đun nào và những package nào đang được công khai. Việc in model giúp quan sát cấu trúc; kiểm tra các quy tắc kiến trúc vẫn cần gọi `verify()` riêng.
+`ApplicationModules` is an in-memory representation of the application modules detected from the codebase. It helps answer questions such as: which modules exist in the application, where each module's root package is located, which beans belong to which module, and which packages are exposed. Printing the model helps observe the structure; enforcing architectural rules still requires calling `verify()` separately.
 
-## 1. Chuẩn bị ứng dụng mẫu
+## 1. Preparing the Sample Application
 
-Tạo hoặc chọn một ứng dụng Spring Boot có package gốc `com.acme.shop` và ba mô-đun nghiệp vụ:
+Create or choose a Spring Boot application with root package `com.acme.shop` and three business modules:
 
 ```text
 com.acme.shop
@@ -21,7 +21,7 @@ com.acme.shop
     └── CustomerService.java
 ```
 
-Đặt lớp ứng dụng chính tại package gốc để Spring Modulith có thể phát hiện các package mô-đun bên dưới:
+Place the main application class in the root package so Spring Modulith can detect the module packages beneath it:
 
 ```java
 package com.acme.shop;
@@ -38,13 +38,13 @@ public class ShopApplication {
 }
 ```
 
-Với quy tắc phát hiện mặc định, các package con trực tiếp `orders`, `inventory` và `customers` được nhận diện là application module. Nếu lớp main nằm ở package khác, model sẽ được tạo tương đối với package của lớp được truyền vào `ApplicationModules.of(…)`; hãy xác nhận đúng application class trước khi phân tích kết quả.
+Under the default detection strategy, direct subpackages `orders`, `inventory`, and `customers` are recognized as application modules. If the main class lives in a different package, the model is built relative to the package of the class passed to `ApplicationModules.of(…)`; always confirm the right application class before analyzing the results.
 
-## 2. Kiểm tra dependency cần thiết
+## 2. Checking Required Dependencies
 
-Module model nằm trong artifact `spring-modulith-core`. Nếu dự án đã sử dụng `spring-modulith-starter-core`, artifact này thường đã được kéo vào thông qua starter. Bài thực hành chỉ cần API core để tạo và in model.
+The module model lives in the `spring-modulith-core` artifact. If your project already uses `spring-modulith-starter-core`, this artifact is typically pulled in through the starter. This exercise only needs the core API to create and print the model.
 
-Nếu dự án dùng Spring Modulith BOM, khai báo dependency không cần version riêng. Ví dụ Maven:
+If your project uses the Spring Modulith BOM, dependency declarations do not need individual versions. Maven example:
 
 ```xml
 <dependency>
@@ -59,7 +59,7 @@ Nếu dự án dùng Spring Modulith BOM, khai báo dependency không cần vers
 </dependency>
 ```
 
-Hoặc Gradle Kotlin DSL:
+Or Gradle Kotlin DSL:
 
 ```kotlin
 dependencies {
@@ -68,11 +68,11 @@ dependencies {
 }
 ```
 
-Nếu dự án đã có starter core thì không cần khai báo thêm `spring-modulith-core` một lần nữa chỉ để sử dụng `ApplicationModules`. Hãy giữ các artifact Modulith cùng một dòng version do BOM quản lý.
+If the project already includes the core starter, there is no need to declare `spring-modulith-core` again just to use `ApplicationModules`. Keep Modulith artifacts on the same version line managed by the BOM.
 
-## 3. Tạo ApplicationModules từ application class
+## 3. Creating ApplicationModules from the Application Class
 
-Tạo một lớp kiểm thử trong `src/test/java/com/acme/shop/ModuleModelTests.java`:
+Create a test class in `src/test/java/com/acme/shop/ModuleModelTests.java`:
 
 ```java
 package com.acme.shop;
@@ -86,24 +86,24 @@ class ModuleModelTests {
     void createsApplicationModuleModel() {
         ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 
-        // Model đã được tạo và có thể được duyệt hoặc tra cứu.
+        // The model has been created and can be traversed or queried.
     }
 }
 ```
 
-`ApplicationModules.of(ShopApplication.class)` yêu cầu Spring Modulith phân tích codebase tương đối với package của `ShopApplication`. Kết quả là một model trong bộ nhớ, không phải Spring `ApplicationContext`; thao tác này không khởi động toàn bộ bean hoặc gọi các service nghiệp vụ.
+`ApplicationModules.of(ShopApplication.class)` instructs Spring Modulith to analyze the codebase relative to the package of `ShopApplication`. The result is an in-memory model, not a Spring `ApplicationContext`; this operation does not bootstrap beans or invoke business services.
 
-Có thể dùng `var` để rút gọn khai báo:
+You can use `var` to shorten the declaration:
 
 ```java
 var modules = ApplicationModules.of(ShopApplication.class);
 ```
 
-Trong ứng dụng có cấu trúc package đặc biệt, `ApplicationModules.of(…)` còn có overload nhận package name hoặc cấu hình bổ sung. Với ứng dụng Spring Boot thông thường, truyền application class giúp liên kết model với đúng package gốc của ứng dụng.
+In applications with special package structures, `ApplicationModules.of(…)` also provides overloads accepting a package name or additional configuration. For standard Spring Boot applications, passing the application class ties the model to the application's true root package.
 
-## 4. In từng application module ra console
+## 4. Printing Each Application Module to the Console
 
-Sau khi tạo model, dùng `forEach(System.out::println)` để in thông tin của từng mô-đun:
+After creating the model, use `forEach(System.out::println)` to print each module's details:
 
 ```java
 package com.acme.shop;
@@ -122,9 +122,9 @@ class ModuleModelTests {
 }
 ```
 
-`ApplicationModules` triển khai `Iterable<ApplicationModule>`, vì vậy có thể dùng vòng lặp `for`, `forEach` hoặc `stream()`. Mỗi `ApplicationModule` có biểu diễn văn bản riêng để hiển thị thông tin mô-đun.
+`ApplicationModules` implements `Iterable<ApplicationModule>`, so you can use a `for` loop, `forEach`, or `stream()`. Each `ApplicationModule` has its own textual representation displaying the module's details.
 
-Output minh họa có thể có dạng:
+An illustrative output might look like:
 
 ```text
 ## com.acme.shop.inventory ##
@@ -147,25 +147,25 @@ Output minh họa có thể có dạng:
   + ….CustomerService
 ```
 
-Đây là output rút gọn để minh họa cách đọc; tên lớp, thứ tự mô-đun và các dòng hiển thị phụ thuộc vào codebase thực tế. `OrderRepository` trong ví dụ được giả định là một Spring Data repository bean. Ký hiệu visibility trong output cho biết thành phần thuộc API được công khai hay phần triển khai nội bộ theo mô hình mô-đun. Hãy đọc output thực tế từ ứng dụng của bạn thay vì giả định các dòng sẽ giống hệt ví dụ.
+This is a condensed output to illustrate how to read it; class names, module ordering, and displayed lines depend on your actual codebase. `OrderRepository` in this example is assumed to be a Spring Data repository bean. The visibility marker in the output indicates whether a component belongs to the exposed API or internal implementation according to the module model. Always read the actual output from your application rather than assuming the lines will match the example verbatim.
 
-## 5. Đọc những thông tin trong module model
+## 5. Reading Information in the Module Model
 
-Khi xem output của từng `ApplicationModule`, hãy tập trung vào các phần sau:
+When inspecting the output of each `ApplicationModule`, focus on the following sections:
 
-| Thông tin | Ý nghĩa | Câu hỏi cần tự kiểm tra |
+| Field | Meaning | Question to check |
 |---|---|---|
-| Logical name | Tên mô-đun được Spring Modulith nhận diện | Tên có phản ánh đúng trách nhiệm nghiệp vụ không? |
-| Base package | Package gốc của mô-đun | Package có chứa đúng các lớp thuộc mô-đun không? |
-| Spring beans | Các Spring bean được phát hiện trong mô-đun | Có bean nào thuộc nhầm mô-đun không? |
-| Visibility | Thành phần được công khai hay nằm trong phần nội bộ | Consumer có thể đang phụ thuộc vào implementation không? |
-| Named Interfaces | Các package con được công khai theo tên; kiểm tra thêm trong metadata/API của mô-đun | Mỗi interface có một mục đích tích hợp rõ ràng không? |
+| Logical name | Module name recognized by Spring Modulith | Does the name accurately reflect the business responsibility? |
+| Base package | Root package of the module | Does the package contain the right classes belonging to the module? |
+| Spring beans | Spring beans discovered in the module | Are any beans placed in the wrong module? |
+| Visibility | Whether the component is exposed or internal | Might consumers be depending on an implementation detail? |
+| Named Interfaces | Subpackages exposed by name; inspect further in module metadata/API | Does each interface have a clear integration purpose? |
 
-Nếu `OrderRepository` nằm trong `orders.internal`, nó nên được giữ ở phần nội bộ. Các mô-đun khác nên sử dụng API công khai của `orders`, chẳng hạn `OrderService` hoặc một interface được công khai có chủ đích.
+If `OrderRepository` sits in `orders.internal`, it should remain internal. Other modules should use the public API of `orders`, such as `OrderService` or an intentionally exposed interface.
 
-## 6. In model theo định dạng tùy chỉnh
+## 6. Printing the Model in a Custom Format
 
-Khi cần log gọn hơn hoặc đưa thông tin vào báo cáo, có thể duyệt `stream()` và in tên cùng package gốc của từng mô-đun:
+When you need more concise logs or want to include details in a report, you can iterate over `stream()` and print each module's name and base package:
 
 ```java
 package com.acme.shop;
@@ -195,11 +195,11 @@ class ModuleSummaryTests {
 }
 ```
 
-Ở đây, `stream()` trả về các `ApplicationModule`; `getName()` lấy tên logic và `getBasePackage()` trả về package base của mô-đun. Sắp xếp theo tên giúp output ổn định, dễ so sánh giữa các lần chạy. Nếu chỉ cần output đầy đủ mà Spring Modulith cung cấp, `modules.forEach(System.out::println)` đơn giản và thể hiện nhiều thông tin hơn.
+Here, `stream()` returns `ApplicationModule` instances; `getName()` retrieves the logical name, and `getBasePackage()` returns the module's base package. Sorting by name keeps the output deterministic and easy to compare across runs. If you just want the full output provided by Spring Modulith, `modules.forEach(System.out::println)` is simpler and reveals more details.
 
-## 7. Tra cứu một mô-đun cụ thể
+## 7. Looking Up a Specific Module
 
-Ngoài việc in toàn bộ model, có thể tra cứu mô-đun theo tên hoặc theo kiểu Java:
+Beyond printing the entire model, you can look up a module by name or by Java type:
 
 ```java
 package com.acme.shop;
@@ -230,20 +230,20 @@ class ModuleLookupTests {
 }
 ```
 
-`getModuleByName(…)` trả về `Optional<ApplicationModule>` theo tên logic. `getModuleByType(…)` xác định mô-đun chứa một kiểu Java. Nếu kết quả không tồn tại, hãy kiểm tra package root, tên mô-đun hoặc vị trí của lớp được truyền vào; đừng tự suy ra mô-đun chỉ từ tên folder.
+`getModuleByName(…)` returns an `Optional<ApplicationModule>` by logical name. `getModuleByType(…)` identifies the module containing a given Java type. If the result is empty, check the root package, module name, or the location of the passed class; do not infer module membership merely from folder names.
 
-Các API tra cứu khác có thể hữu ích:
+Other lookup APIs that can be helpful:
 
-| API | Công dụng |
+| API | Purpose |
 |---|---|
-| `modules.getModuleForPackage("com.acme.shop.orders")` | Tìm mô-đun chứa package |
-| `modules.getRootPackages()` | Lấy các package root của mô hình |
-| `modules.getModuleByType(OrderService.class)` | Tìm mô-đun chứa lớp cụ thể |
-| `modules.stream()` | Duyệt các mô-đun để tạo báo cáo |
+| `modules.getModuleForPackage("com.acme.shop.orders")` | Find the module containing a package |
+| `modules.getRootPackages()` | Retrieve the root packages of the model |
+| `modules.getModuleByType(OrderService.class)` | Find the module containing a specific class |
+| `modules.stream()` | Traverse modules to generate reports |
 
-## 8. Quan sát module model không đồng nghĩa xác minh kiến trúc
+## 8. Observing the Module Model Is Not Architecture Verification
 
-In model giúp bạn nhìn thấy cấu trúc được phát hiện. Nó không tự khẳng định mọi dependency đều hợp lệ. Sau khi quan sát, có thể gọi `verify()` để chạy các quy tắc kiến trúc tích hợp:
+Printing the model lets you see the discovered structure. It does not automatically assert that all dependencies are valid. After inspecting it, you can call `verify()` to run the built-in architectural rules:
 
 ```java
 @Test
@@ -255,83 +255,83 @@ void verifiesTheDiscoveredModuleModel() {
 }
 ```
 
-Nếu module model phát hiện đúng các mô-đun nhưng `verify()` thất bại, hãy đọc violation để xác định dependency cycle, truy cập package nội bộ hoặc dependency không được cho phép. Nếu danh sách mô-đun đã sai ngay từ đầu, hãy xem lại application class được truyền vào và cấu trúc package trước khi sửa các quy tắc dependency.
+If the module model discovers the expected modules but `verify()` fails, read the violation to identify dependency cycles, internal package accesses, or disallowed dependencies. If the module list itself is wrong from the start, review the application class passed in and the package structure before adjusting dependency rules.
 
-Trong thực tế, có thể tách hai trách nhiệm thành hai test riêng: một test in hoặc kiểm tra danh sách mô-đun để phục vụ chẩn đoán, một architecture test gọi `verify()` để làm cổng chất lượng trong CI. Không cần in toàn bộ model ở mỗi lần chạy production nếu ứng dụng không có nhu cầu chẩn đoán đó.
+In practice, you can separate these two responsibilities into two distinct tests: one test that prints or checks the module list for diagnostics, and an architecture test calling `verify()` as a quality gate in CI. There is no need to print the full model on every production run if the application has no diagnostic need for it.
 
-## 9. Bài thực hành từng bước
+## 9. Step-by-Step Walkthrough
 
-Hãy thực hiện lần lượt trên ứng dụng mẫu:
+Follow these steps on the sample application:
 
-1. Xác nhận lớp `ShopApplication` nằm trong package `com.acme.shop`.
-2. Xác nhận các package `orders`, `inventory` và `customers` là các package con trực tiếp.
-3. Thêm `spring-modulith-starter-core` nếu dự án chưa có module model trên compile classpath.
-4. Tạo test `ModuleModelTests` trong package `com.acme.shop`.
-5. Khởi tạo model bằng `ApplicationModules.of(ShopApplication.class)`.
-6. In tất cả mô-đun bằng `modules.forEach(System.out::println)`.
-7. Đọc tên logic, base package, Spring bean và visibility trong output.
-8. In danh sách rút gọn bằng `stream()` và sắp xếp theo tên mô-đun.
-9. Tra cứu `orders` bằng `getModuleByName("orders")` và tra cứu `InventoryService` bằng `getModuleByType(InventoryService.class)`.
-10. Gọi `modules.verify()` trong một architecture test để kiểm tra các quy tắc module.
+1. Verify that `ShopApplication` resides in the `com.acme.shop` package.
+2. Verify that `orders`, `inventory`, and `customers` are direct subpackages.
+3. Add `spring-modulith-starter-core` if the project does not yet have the module model on the compile classpath.
+4. Create the `ModuleModelTests` test in package `com.acme.shop`.
+5. Initialize the model with `ApplicationModules.of(ShopApplication.class)`.
+6. Print all modules with `modules.forEach(System.out::println)`.
+7. Read the logical name, base package, Spring beans, and visibility in the output.
+8. Print a concise list using `stream()` and sort by module name.
+9. Look up `orders` with `getModuleByName("orders")` and look up `InventoryService` with `getModuleByType(InventoryService.class)`.
+10. Call `modules.verify()` in an architecture test to check module rules.
 
-## 10. Kết quả mong đợi và cách xử lý khi khác biệt
+## 10. Expected Results and Handling Discrepancies
 
-Sau bài thực hành, bạn cần có một module model với ba mô-đun dự kiến. Kết quả có thể được ghi lại bằng bảng:
+After this exercise, you should have a module model with the three expected modules. Results can be recorded in a table:
 
-| Module | Base package mong đợi | Ví dụ Spring bean |
+| Module | Expected base package | Example Spring bean |
 |---|---|---|
 | `orders` | `com.acme.shop.orders` | `OrderService` |
 | `inventory` | `com.acme.shop.inventory` | `InventoryService` |
 | `customers` | `com.acme.shop.customers` | `CustomerService` |
 
-Nếu thiếu một mô-đun:
+If a module is missing:
 
-- Kiểm tra package của `ShopApplication` và class được truyền vào `ApplicationModules.of(…)`.
-- Kiểm tra package mô-đun có nằm bên dưới root hay không.
-- Kiểm tra mô-đun có package hoặc metadata khiến detection strategy chọn cách khác không.
+- Check the package of `ShopApplication` and the class passed to `ApplicationModules.of(…)`.
+- Check whether the module package sits beneath the root package.
+- Check whether the module has packages or metadata causing the detection strategy to behave differently.
 
-Nếu một mô-đun chứa quá nhiều lớp:
+If a module contains too many classes:
 
-- Xác định package base đang được nhận diện.
-- Kiểm tra xem các package con có thực sự thuộc cùng một mô-đun hay cần trở thành mô-đun độc lập.
-- Chỉ dùng custom detection strategy hoặc nested module khi cấu trúc nghiệp vụ yêu cầu.
+- Identify which base package is being recognized.
+- Check whether subpackages truly belong to the same module or should become standalone modules.
+- Only use a custom detection strategy or nested modules when the business structure requires it.
 
-Nếu output có bean bạn không mong đợi:
+If the output contains an unexpected bean:
 
-- Xác định package khai báo bean.
-- Kiểm tra component scan và vị trí của lớp.
-- Xem xét bean có thuộc mô-đun khác hoặc package cấu hình dùng chung không.
+- Identify the package declaring the bean.
+- Check component scanning and the class's location.
+- Consider whether the bean belongs in another module or a shared configuration package.
 
-Không chỉnh package hoặc detection strategy chỉ để output trông giống ví dụ. Model phải phản ánh cấu trúc và ranh giới nghiệp vụ thực tế của ứng dụng.
+Do not reorganize packages or tweak the detection strategy just to make the output match the example. The model must reflect the real structure and business boundaries of the application.
 
-## 11. Bài tập mở rộng
+## 11. Extension Exercises
 
-Sau khi in được module model, hãy thử các thay đổi sau trong nhánh làm việc riêng:
+Once you can print the module model, try the following changes in a separate working branch:
 
-**Bài 1 — Thêm một mô-đun mới.** Tạo package `shipping` và một Spring bean `ShippingService`. Chạy lại test, xác nhận mô-đun mới xuất hiện trong output.
+**Exercise 1 — Add a new module.** Create a `shipping` package and a `ShippingService` Spring bean. Re-run the test and confirm the new module appears in the output.
 
-**Bài 2 — Công khai một Named Interface.** Tạo package `orders.api`, đánh dấu bằng `@NamedInterface("api")`, chuyển một hợp đồng cần chia sẻ vào package này và in lại module model. Quan sát visibility của API so với package `orders.internal`.
+**Exercise 2 — Expose a Named Interface.** Create an `orders.api` package, annotate it with `@NamedInterface("api")`, move a shared contract into this package, and print the module model again. Observe the API visibility compared to the `orders.internal` package.
 
-**Bài 3 — Tra cứu kiểu.** Dùng `getModuleByType(ShippingService.class)` để xác nhận lớp mới thuộc mô-đun `shipping`.
+**Exercise 3 — Look up by type.** Use `getModuleByType(ShippingService.class)` to confirm the new class belongs to the `shipping` module.
 
-**Bài 4 — Tạo architecture gate.** Gọi `verify()` và quan sát kết quả. Nếu có violation, xác định nó đến từ module discovery hay dependency rule trước khi sửa.
+**Exercise 4 — Add an architecture gate.** Call `verify()` and observe the result. If there is a violation, determine whether it stems from module discovery or a dependency rule before fixing it.
 
-**Bài 5 — So sánh output.** Lưu output trước và sau khi thêm mô-đun hoặc Named Interface để mô tả chính xác thay đổi của module model.
+**Exercise 5 — Compare outputs.** Save the output before and after adding a module or Named Interface to precisely describe how the module model changed.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-| Câu hỏi | Câu trả lời cần đạt |
+| Question | Expected answer |
 |---|---|
-| `ApplicationModules.of(ShopApplication.class)` tạo ra điều gì? | Một biểu diễn trong bộ nhớ của application module arrangement được phát hiện từ codebase. |
-| Vì sao cần truyền đúng application class? | Package của class là điểm bắt đầu để phát hiện mô-đun theo cấu trúc package. |
-| `modules.forEach(System.out::println)` in ra điều gì? | Biểu diễn từng mô-đun, gồm tên logic, base package và thông tin thành phần được phát hiện. |
-| `ApplicationModules` có khởi động Spring ApplicationContext không? | Không. Nó phân tích codebase để tạo module model. |
-| In model có thay thế `verify()` không? | Không. In model phục vụ quan sát; `verify()` chạy các quy tắc kiến trúc. |
-| `getModuleByName(…)` trả về kiểu gì? | `Optional<ApplicationModule>`. |
+| What does `ApplicationModules.of(ShopApplication.class)` produce? | An in-memory representation of the application module arrangement discovered from the codebase. |
+| Why is it important to pass the right application class? | The class's package serves as the starting point for package-based module detection. |
+| What does `modules.forEach(System.out::println)` print? | A representation of each module, including its logical name, base package, and discovered component details. |
+| Does `ApplicationModules` start a Spring ApplicationContext? | No. It analyzes the codebase to construct the module model. |
+| Does printing the model replace `verify()`? | No. Printing the model is for observation; `verify()` runs architectural rules. |
+| What type does `getModuleByName(…)` return? | `Optional<ApplicationModule>`. |
 
-Khi hoàn thành, bạn phải có khả năng tự tạo `ApplicationModules`, in module arrangement, đọc output và giải thích sự khác nhau giữa quan sát mô hình với xác minh kiến trúc.
+Upon completion, you should be able to initialize `ApplicationModules` on your own, print the module arrangement, read the output, and explain the difference between observing the model and verifying architecture.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals: The ApplicationModules Type](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith API — ApplicationModules](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html)

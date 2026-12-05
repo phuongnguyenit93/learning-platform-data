@@ -1,113 +1,113 @@
-# Chọn thành phần cho health group của ứng dụng
+# Choosing Components for Application Health Groups
 
-Trong chương **Actuator và sức khỏe** của module **SPRING_CLOUD_KUBERNETES**, việc chọn thành phần cho health group là một quyết định vận hành: kết quả kiểm tra sẽ khiến Kubernetes tiếp tục gửi traffic, ngừng gửi traffic hay khởi động lại container. Gom mọi indicator vào một nhóm có thể biến sự cố của một dịch vụ dùng chung thành sự cố của toàn bộ các Pod.
+In the **Actuator and Health** chapter of the **SPRING_CLOUD_KUBERNETES** module, selecting components for a health group is an operational decision: the check outcome determines whether Kubernetes keeps sending traffic, stops sending traffic, or restarts the container. Lumping every indicator into a single group can turn an outage in one shared service into an outage across all Pods.
 
-Bài học này xây dựng cách chọn nhóm cho ứng dụng Spring tích hợp Kubernetes qua DiscoveryClient, ConfigMap, Secret và Spring Cloud LoadBalancer. Configuration Watcher được xét ở vai trò cập nhật cấu hình; thông tin sức khỏe của chính ứng dụng vẫn cần phản ánh khả năng phục vụ thực tế của từng instance.
+This lesson builds a strategy for selecting groups in a Spring application integrated with Kubernetes via DiscoveryClient, ConfigMap, Secret, and Spring Cloud LoadBalancer. Configuration Watcher is considered in its role of updating configuration; the application's own health signal still needs to reflect each instance's actual ability to serve.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt health tổng thể, health group và health của một thành phần.
-- Chọn thành phần cho `liveness`, `readiness` và nhóm chẩn đoán dựa trên hành động cần thực hiện.
-- Nhận diện khi nào database, cache, discovery hoặc Kubernetes API thực sự nên ảnh hưởng đến readiness.
-- Viết một indicator kiểm tra cấu hình đang có hiệu lực và đưa nó vào nhóm phù hợp.
-- Dự đoán kết quả khi lỗi RBAC, mất kết nối hoặc cập nhật cấu hình thất bại.
+- Distinguish overall health, health groups, and individual component health.
+- Choose components for `liveness`, `readiness`, and diagnostic groups based on the intended action.
+- Identify when a database, cache, discovery, or Kubernetes API should genuinely affect readiness.
+- Write an indicator that checks the currently active configuration and place it in the right group.
+- Predict outcomes during RBAC errors, connection loss, or failed configuration updates.
 
-Các ví dụ cấu hình và Java trong bài dùng **Spring Boot 3.5.x**, **Spring Cloud Kubernetes 3.3.x** và Java 17 trở lên. Dự án cần chọn Spring Cloud release train tương thích, quản lý phiên bản bằng BOM của dự án và có `spring-boot-starter-actuator`. Ví dụ database giả định ứng dụng đã có JDBC `DataSource` nên Actuator đăng ký contributor `db`. Khi dùng phiên bản khác hoặc ứng dụng reactive, đối chiếu API và contributor thực tế trước khi áp dụng.
+The configuration and Java examples in this lesson use **Spring Boot 3.5.x**, **Spring Cloud Kubernetes 3.3.x**, and Java 17 or newer. Your project should pick a compatible Spring Cloud release train, manage versions via the project BOM, and include `spring-boot-starter-actuator`. The database example assumes the application already has a JDBC `DataSource` so Actuator registers the `db` contributor. When using another version or a reactive application, verify the actual API and registered contributors before applying.
 
-## 1. Bắt đầu từ hành động sau khi nhóm báo lỗi
+## 1. Start From the Action Taken When a Group Reports Failure
 
-Một health group tập hợp một số health contributor đã đăng ký, tổng hợp trạng thái của chúng và cung cấp một góc nhìn qua endpoint riêng. Nhóm không tự tạo database connection, không tự bật một tính năng Spring Cloud và không tự cấu hình probe trong Kubernetes.
+A health group gathers a subset of registered health contributors, aggregates their statuses, and exposes a view through its own endpoint. A group does not create database connections on its own, does not enable Spring Cloud features, and does not configure probes in Kubernetes.
 
-Với base path mặc định:
+With the default base path:
 
-| Địa chỉ | Câu hỏi cần trả lời | Người hoặc hệ thống sử dụng |
+| Address | Question to Answer | Consumer |
 | --- | --- | --- |
-| `/actuator/health` | Các contributor đang báo trạng thái gì ở mức tổng thể? | Hệ thống giám sát và người vận hành |
-| `/actuator/health/liveness` | Instance có đang ở trạng thái sống phù hợp để tiếp tục chạy? | Kubelet, nếu được cấu hình làm liveness probe |
-| `/actuator/health/readiness` | Instance có nên nhận yêu cầu mới? | Kubelet, nếu được cấu hình làm readiness probe |
-| `/actuator/health/dependencies` | Những dependency được chọn đang gặp vấn đề gì? | Người vận hành hoặc giám sát nội bộ |
+| `/actuator/health` | What status are contributors reporting overall? | Monitoring systems and operators |
+| `/actuator/health/liveness` | Is the instance in a healthy liveness state to keep running? | Kubelet, if configured as the liveness probe |
+| `/actuator/health/readiness` | Should the instance receive new requests? | Kubelet, if configured as the readiness probe |
+| `/actuator/health/dependencies` | What issues are the selected dependencies experiencing? | Operators or internal monitoring |
 
-`dependencies` là tên nhóm tự đặt trong bài. Không có quy tắc buộc một nhóm tùy biến phải trở thành probe.
+`dependencies` is a custom group name chosen for this lesson. There is no rule forcing a custom group to become a probe.
 
-Ví dụ thiết kế: một ứng dụng bán hàng dùng PostgreSQL để ghi đơn hàng và Redis để tăng tốc đọc danh mục. Khi Redis lỗi nhưng đọc trực tiếp từ database vẫn được, đưa Redis vào readiness có thể làm mất cả khả năng đọc đang hoạt động. Khi PostgreSQL lỗi, cần xét ứng dụng còn phục vụ được những chức năng nào trước khi quyết định loại cả Pod khỏi traffic.
+Design example: an e-commerce application uses PostgreSQL to write orders and Redis to accelerate catalog reads. If Redis fails while direct database reads still work, putting Redis in readiness can wipe out working read capability. When PostgreSQL fails, consider which functions the application can still serve before deciding to pull the whole Pod from traffic.
 
-**Mỗi thành phần được thêm vào nhóm cần đi kèm một câu giải thích: lỗi này có đáng để kích hoạt hành động của bên đọc nhóm hay không?**
+**Every component added to a group must come with an explanation: does this failure warrant triggering the action of whoever reads this group?**
 
-## 2. Tách liveness, readiness và chẩn đoán
+## 2. Separating Liveness, Readiness, and Diagnostics
 
-### 2.1. Liveness: tránh dùng khởi động lại để chữa lỗi bên ngoài
+### 2.1. Liveness: Avoid Using Restarts to Cure External Failures
 
-Một database dùng chung mất kết nối thường không được sửa bằng cách khởi động lại hàng loạt ứng dụng. Vì vậy, lựa chọn nền tảng trong bài là chỉ đưa `livenessState` vào liveness. Những dependency như Kubernetes API, database, Redis, broker và dịch vụ HTTP bên ngoài được đánh giá ở nơi khác.
+A shared database losing connectivity is rarely fixed by restarting all application instances en masse. Therefore, the baseline choice in this lesson is to put only `livenessState` in liveness. Dependencies such as the Kubernetes API, database, Redis, message brokers, and external HTTP services are evaluated elsewhere.
 
-Lưu ý rằng `livenessState` phản ánh trạng thái availability do Spring Boot quản lý hoặc do ứng dụng chủ động cập nhật. Nó không phải bộ phát hiện tự động mọi deadlock, lỗi nghiệp vụ hoặc rò rỉ tài nguyên. Kiểm tra HTTP trên cổng phục vụ giúp phát hiện thêm tình huống không trả lời được, nhưng cũng không chứng minh mọi luồng xử lý đều hoạt động.
+Note that `livenessState` reflects the availability state managed by Spring Boot or explicitly updated by the application. It is not an automatic detector for every deadlock, business logic bug, or resource leak. HTTP checks on the serving port help catch unresponsive cases, though they also do not prove all processing flows are healthy.
 
-### 2.2. Readiness: đánh giá khả năng phục vụ của instance
+### 2.2. Readiness: Evaluate the Instance's Ability to Serve
 
-Lựa chọn nền tảng là giữ `readinessState`, sau đó bổ sung các điều kiện thật sự cần cho hợp đồng phục vụ của ứng dụng. Một điều kiện bổ sung hợp lý có thể là bộ quy tắc bắt buộc chưa được nạp vào bộ nhớ hoặc dependency riêng của instance không thể sử dụng.
+The baseline choice is to keep `readinessState`, then add only conditions truly required by the application's serving contract. A sensible addition could be that a mandatory rule set has not yet been loaded into memory, or that an instance-local dependency is unusable.
 
-Nếu tất cả replica cùng phụ thuộc vào một database và đều loại mình khỏi traffic khi database lỗi, hệ thống có thể không còn backend sẵn sàng. Đây có thể là chủ đích của một dịch vụ chỉ nhận giao dịch ghi, nhưng không phù hợp với một dịch vụ vẫn có thể cung cấp dữ liệu đã lưu hoặc chức năng khác. Quyết định cần nêu rõ hành vi mong muốn khi tất cả instance đều không ready.
+If all replicas share a dependency on one database and all pull themselves out of traffic when it fails, the system may be left with zero available backends. That may be intentional for a write-only transactional service, but unsuitable for a service that can still serve cached data or other features. Your decision should explicitly state the expected behavior when all instances become unready.
 
-### 2.3. Chẩn đoán: giữ tín hiệu để giải thích sự cố
+### 2.3. Diagnostics: Retain Signals to Explain Incidents
 
-Nhóm chẩn đoán có thể chứa database, dung lượng đĩa, discovery và thông tin Kubernetes nếu các contributor tương ứng tồn tại. Kết quả nhóm có thể là `DOWN` trong khi readiness vẫn `UP`: một chức năng phụ đang lỗi nhưng instance vẫn đủ điều kiện phục vụ phần việc đã cam kết.
+The diagnostic group can include database, disk space, discovery, and Kubernetes info if the corresponding contributors exist. This group's status may be `DOWN` while readiness remains `UP`: a secondary feature is degraded, yet the instance still qualifies to serve its committed workload.
 
-Việc tách nhóm giúp giám sát tiếp tục nhìn thấy lỗi. Không đưa Redis vào readiness không có nghĩa là bỏ cảnh báo Redis.
+Separating groups keeps failures visible to monitoring. Omitting Redis from readiness does not mean suppressing Redis alerts.
 
-Cách phân chia này bám theo ý nghĩa của application availability; có thể đọc và cập nhật trạng thái availability qua API chính thức của [Spring Boot ApplicationAvailability](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/availability/ApplicationAvailability.html).
+This split aligns with the semantics of application availability; you can read and update availability state through the official [Spring Boot ApplicationAvailability](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/availability/ApplicationAvailability.html) API.
 
-## 3. Ma trận lựa chọn thành phần
+## 3. Component Selection Matrix
 
-Bảng dưới là **đề xuất thiết kế cho các tình huống nêu trong bài**, không phải danh sách mặc định áp dụng cho mọi ứng dụng.
+The table below is a **design recommendation for the scenarios discussed in this lesson**, not a default checklist for every application.
 
-| Thành phần hoặc tín hiệu | Liveness | Readiness | Chẩn đoán | Lý do cần cân nhắc |
+| Component or Signal | Liveness | Readiness | Diagnostics | Considerations |
 | --- | --- | --- | --- | --- |
-| `livenessState` | Có | Không cần lặp lại | Có thể xem qua nhóm riêng | Là tín hiệu availability dành cho việc tiếp tục chạy |
-| `readinessState` | Không | Có | Có thể xem qua nhóm riêng | Giữ ý nghĩa sẵn sàng theo vòng đời ứng dụng |
-| Database bắt buộc cho mọi yêu cầu | Không | Có điều kiện | Có | Cân nhắc lỗi dùng chung và trường hợp toàn bộ replica bị loại |
-| Redis có fallback hoạt động | Không | Thường không | Có | Không loại một instance còn khả năng phục vụ |
-| Dữ liệu cấu hình bắt buộc đã nạp và hợp lệ | Không | Có thể có | Có | Kiểm tra dữ liệu đang sử dụng, tránh bắt buộc gọi API mỗi probe |
-| Kubernetes API chỉ dùng để theo dõi thay đổi | Không | Thường không | Theo dõi riêng | Mất control plane không nhất thiết làm hỏng yêu cầu đang được phục vụ |
-| DiscoveryClient có danh sách instance còn dùng được | Không | Theo chính sách độ mới dữ liệu | Có | Kiểm tra khả năng định tuyến thực tế và giới hạn sử dụng dữ liệu cũ |
-| Pod metadata do Spring Cloud Kubernetes cung cấp | Không cần thêm | Không thêm chỉ vì có chữ Kubernetes | Có ích | Metadata không chứng minh database hoặc luồng nghiệp vụ hoạt động |
-| `diskSpace` trên vùng ghi bắt buộc | Không đưa vào một cách máy móc | Có điều kiện | Có | Khởi động lại không giải phóng chắc chắn một volume đang đầy |
-| Configuration Watcher chạy ở workload riêng | Không | Không trực tiếp | Giám sát workload đó | Watcher lỗi và ứng dụng đang dùng cấu hình hợp lệ là hai trạng thái khác nhau |
+| `livenessState` | Yes | No need to repeat | Can view via separate group | Availability signal dedicated to staying alive |
+| `readinessState` | No | Yes | Can view via separate group | Preserves lifecycle-based readiness semantics |
+| Database required for all requests | No | Conditional | Yes | Weigh shared failure and all-replicas-unready risk |
+| Redis with working fallback | No | Usually no | Yes | Do not remove an instance that can still serve |
+| Required configuration loaded and valid | No | Possibly yes | Yes | Check currently active data; avoid mandatory API calls per probe |
+| Kubernetes API used only to watch changes | No | Usually no | Monitor separately | Losing control plane does not necessarily break in-flight or served requests |
+| DiscoveryClient with usable instance list | No | Per data freshness policy | Yes | Verify real routing capability and bounds on stale data |
+| Pod metadata provided by Spring Cloud Kubernetes | No need to add | Do not add just because it says Kubernetes | Useful | Metadata does not prove database or business flows work |
+| `diskSpace` on mandatory write path | Do not include mechanically | Conditional | Yes | Restarting does not reliably free a full volume |
+| Configuration Watcher running in a separate workload | No | Not directly | Monitor that workload | Watcher failure and an app running valid config are distinct states |
 
-Trước khi thêm một thành phần, trả lời bốn câu hỏi:
+Before adding a component, answer four questions:
 
-1. Thành phần này phục vụ toàn bộ yêu cầu hay chỉ một tính năng?
-2. Lỗi là cục bộ ở instance này hay dùng chung giữa các replica?
-3. Ứng dụng có fallback, dữ liệu đã nạp hoặc cơ chế trì hoãn công việc không?
-4. Kết quả lỗi nên làm dừng traffic, phát cảnh báo hay khởi động lại? Hành động đó có giúp khắc phục không?
+1. Does this component serve all requests or only one feature?
+2. Is the failure local to this instance or shared across replicas?
+3. Does the application have a fallback, preloaded data, or deferred processing?
+4. Should failure stop traffic, raise an alert, or trigger a restart? Does that action actually fix the problem?
 
-Nếu chưa trả lời được, hãy giữ tín hiệu ở nhóm chẩn đoán trước và xác định chính sách phục vụ cụ thể.
+If you cannot answer yet, keep the signal in the diagnostic group first and define a concrete serving policy.
 
-## 4. Chọn đúng ID của contributor
+## 4. Picking the Exact Contributor ID
 
-Danh sách `include` hoặc `exclude` dùng **ID đã đăng ký trong health registry**. Không dùng tên Maven dependency, tên Kubernetes Service hoặc tên lớp Java một cách tùy ý.
+`include` and `exclude` lists use **IDs registered in the health registry**. Do not arbitrarily use Maven dependency names, Kubernetes Service names, or Java class names.
 
-Ví dụ thường gặp trong môi trường giả định của bài:
+Common examples in the lesson's assumed environment:
 
-| Thành phần | ID dùng trong nhóm |
+| Component | ID Used in Group |
 | --- | --- |
 | JDBC DataSource health contributor | `db` |
-| Kiểm tra dung lượng đĩa | `diskSpace` |
+| Disk space check | `diskSpace` |
 | Liveness availability | `livenessState` |
 | Readiness availability | `readinessState` |
-| Bean được đặt tên rõ ràng `criticalConfig` trong ví dụ bên dưới | `criticalConfig` |
+| Bean explicitly named `criticalConfig` in the example below | `criticalConfig` |
 
-`management.health.diskspace.enabled` là khóa bật/tắt indicator, còn ID để đưa vào nhóm thường là `diskSpace`. Không suy ra rằng cách viết của hai loại khóa luôn giống nhau.
+`management.health.diskspace.enabled` is the toggle key for the indicator, whereas the ID placed in a group is typically `diskSpace`. Do not assume the spelling of both key types is always identical.
 
-Trong môi trường phát triển hoặc qua truy cập quản trị đã được bảo vệ, xem danh sách `components` của health response hoặc kiểm tra health registry. Với contributor tổng hợp, xem cả cấu trúc con. Ghi lại các ID thực tế cho đúng profile đang chạy; classpath hoặc profile thay đổi có thể làm một contributor xuất hiện hoặc biến mất.
+In a development environment or over secured management access, inspect the `components` list in the health response or query the health registry. For composite contributors, inspect their child structure as well. Record the exact IDs for the active profile; classpath or profile changes can make a contributor appear or disappear.
 
-Spring Boot hỗ trợ chọn thành viên bằng `include` và `exclude`, kể cả đường dẫn thành phần con của composite. Theo mặc định, cấu hình một thành viên không tồn tại làm kiểm tra membership thất bại khi khởi động. Xem cú pháp và cơ chế này tại [Spring Boot: Health Groups](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.health.groups).
+Spring Boot supports selecting members via `include` and `exclude`, including nested child paths of a composite. By default, configuring a non-existent member causes group membership validation to fail at startup. See syntax and behavior in [Spring Boot: Health Groups](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.health.groups).
 
-Với probe, nên liệt kê tường minh thành viên được phép tham gia. Ví dụ `include: "*"` khiến việc thêm starter mới có thể đưa một health check ngoài dự kiến vào quyết định vận hành. Dùng `exclude` trên một tập mở cũng cần đánh giá rủi ro tương tự.
+For probes, explicitly list allowed members. For example, `include: "*"` means adding a new starter can unexpectedly pull a new health check into operational decisions. Using `exclude` on an open set carries a similar risk.
 
-Không đặt `management.endpoint.health.validate-group-membership=false` chỉ để che lỗi sai ID. Nếu local không có database nhưng môi trường Kubernetes có, hãy khai báo nhóm theo profile phù hợp.
+Do not set `management.endpoint.health.validate-group-membership=false` merely to hide an invalid ID error. If local runs lack a database while Kubernetes environments have one, declare groups per profile as appropriate.
 
-## 5. Cấu hình nền tảng cho một ứng dụng có JDBC
+## 5. Baseline Configuration for a JDBC Application
 
-Giả sử ứng dụng có `db` và `diskSpace`. Cấu hình dưới giữ probe gọn, còn hai contributor trên thuộc nhóm chẩn đoán `dependencies`:
+Suppose the application has `db` and `diskSpace`. The configuration below keeps probes lean, while placing those two contributors in the `dependencies` diagnostic group:
 
 ```yaml
 server:
@@ -137,97 +137,97 @@ management:
           roles: ops
 ```
 
-Thiết kế này sử dụng:
+This design exposes:
 
-- `/actuator/health/liveness` và `/actuator/health/readiness` cho hai nhóm availability.
-- `/livez` và `/readyz` làm đường dẫn bổ sung trên cổng phục vụ chính.
-- `/actuator/health/dependencies` cho nhóm chẩn đoán.
+- `/actuator/health/liveness` and `/actuator/health/readiness` for the two availability groups.
+- `/livez` and `/readyz` as additional paths on the main serving port.
+- `/actuator/health/dependencies` for the diagnostic group.
 
-`probes.enabled=true` làm ví dụ không phụ thuộc việc môi trường local có được nhận diện là Kubernetes hay không. Đường dẫn bổ sung là tính năng của Actuator; không cần cài Spring Cloud Kubernetes chỉ để có liveness/readiness. Xem [Spring Boot: Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
+`probes.enabled=true` ensures the example does not depend on whether the local environment is detected as Kubernetes. Additional paths are an Actuator feature; you do not need Spring Cloud Kubernetes installed just to get liveness/readiness. See [Spring Boot: Kubernetes Probes](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
 
-`show-details`, `show-components` và `roles` điều khiển khả năng nhìn thấy nội dung health. Chúng **không tự tạo tài khoản quản trị, không cấp role và không thay thế quy tắc truy cập của Spring Security**. Cần cấu hình HTTP security để kubelet đọc đúng hai probe mà không bị yêu cầu đăng nhập; nhóm chẩn đoán cần được giới hạn theo chính sách quản trị. Không mở toàn bộ Actuator để xử lý một lỗi `401` của probe.
+`show-details`, `show-components`, and `roles` control visibility of health content. They **do not create admin accounts, assign roles, or replace Spring Security access rules**. Configure HTTP security so kubelet can reach the two probe endpoints without login, and restrict the diagnostic group under your governance policy. Do not open all of Actuator just to work around a `401` on a probe.
 
-Trong ví dụ này, endpoint tổng thể vẫn có thể báo `DOWN` do `db`. Điều đó không khiến `/readyz` báo lỗi nếu `db` không thuộc readiness. Vì thế không thay `/readyz` bằng `/actuator/health` trong manifest mà bỏ qua việc đánh giá lại thành viên.
+In this example, the root endpoint may still report `DOWN` due to `db`. That does not make `/readyz` fail as long as `db` is not in readiness. Therefore, do not swap `/readyz` for `/actuator/health` in the manifest without re-evaluating membership.
 
-## 6. Khi nào thêm database vào readiness?
+## 6. When Should You Add the Database to Readiness?
 
-Xét `order-writer`, một dịch vụ chỉ chấp nhận giao dịch ghi vào database, không có cơ chế lưu hàng đợi và không có chức năng hữu ích nào khi không truy cập được dữ liệu. Nhóm phát triển chủ đích muốn instance ngừng nhận yêu cầu mới khi database không sử dụng được.
+Consider `order-writer`, a service that only accepts database writes, has no queueing mechanism, and provides no useful capability when storage is unreachable. The development team intentionally wants instances to stop receiving new requests when the database is unusable.
 
-Trong thiết kế đó, thay danh sách thành viên readiness bằng:
+In that design, replace the readiness member list with:
 
 ```properties
 management.endpoint.health.group.readiness.include=readinessState,db
 ```
 
-Dòng trên là giá trị thay thế cho cấu hình cùng khóa trong ví dụ trước. Không tạo hai giá trị khác nhau cho cùng khóa rồi dựa vào thứ tự nạp cấu hình một cách ngầm định.
+The line above replaces the value for the same key from the previous example. Do not define two different values for the same key and rely implicitly on configuration load order.
 
-Trước khi áp dụng, cần chốt các điều kiện sau:
+Before applying this, settle the following conditions:
 
-- Nếu database dùng chung lỗi, chấp nhận khả năng tất cả replica đều không ready.
-- Client hoặc gateway có hành vi phù hợp khi không còn backend sẵn sàng.
-- Database health check có timeout hữu hạn; chi phí kiểm tra không chiếm hết connection pool.
-- Probe hồi phục được sau khi database hoạt động trở lại, không cần restart ứng dụng.
-- Việc lấy được kết nối database chưa được coi là bằng chứng rằng mọi giao dịch nghiệp vụ đều thành công.
+- If the shared database fails, accept the possibility that all replicas become unready.
+- Clients or gateways behave properly when no healthy backend remains.
+- The database health check has a finite timeout; check overhead does not exhaust the connection pool.
+- The probe recovers once the database comes back without requiring an application restart.
+- Acquiring a database connection is not treated as proof that all business transactions succeed.
 
-Đối với một ứng dụng có cả đọc dữ liệu cache, trang trạng thái đơn hàng và ghi đơn mới, loại cả Pod vì chức năng ghi hỏng có thể làm mất các chức năng còn dùng được. Các lựa chọn khác gồm giữ readiness theo khả năng phục vụ tối thiểu, trả lỗi có kiểm soát cho thao tác ghi hoặc tách workload có hợp đồng phục vụ khác nhau.
+For an application that combines cached reads, an order-status page, and new order writes, pulling the whole Pod when writes fail sacrifices working capabilities. Alternatives include basing readiness on minimum serving capability, returning controlled errors for write operations, or splitting workloads with different serving contracts.
 
-Đây là quyết định về hợp đồng của dịch vụ. Không có quy tắc chung rằng mọi ứng dụng dùng JDBC đều phải thêm `db` vào readiness.
+This is a service-contract decision. There is no universal rule that every JDBC application must add `db` to readiness.
 
-## 7. Đặt Spring Cloud Kubernetes đúng vai trò
+## 7. Putting Spring Cloud Kubernetes in Its Proper Role
 
-### 7.1. Pod health không thay thế health của luồng nghiệp vụ
+### 7.1. Pod Health Does Not Replace Business Flow Health
 
-Spring Cloud Kubernetes có contributor cung cấp thông tin về Pod và môi trường chạy, chẳng hạn namespace, service account, node và địa chỉ của Pod. Khi không cần contributor này, có thể tắt bằng:
+Spring Cloud Kubernetes provides a contributor reporting Pod and runtime environment information, such as namespace, service account, node, and Pod address. When you do not need this contributor, disable it with:
 
 ```properties
 management.health.kubernetes.enabled=false
 ```
 
-Phạm vi thông tin và khóa cấu hình được mô tả trong [Spring Cloud Kubernetes 3.3: Pod Health Indicator](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/pod-health-indicator.html).
+Information scope and configuration keys are described in [Spring Cloud Kubernetes 3.3: Pod Health Indicator](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/pod-health-indicator.html).
 
-Trong thiết kế của bài, contributor đó hữu ích cho việc xác định instance đang gặp lỗi. Không suy ra rằng nó kiểm tra được quyền đọc mọi ConfigMap/Secret, kết nối database hay khả năng gọi downstream qua LoadBalancer. Cũng không dùng trường metadata của Pod để chứng minh mọi container trong Pod đều healthy.
+In this lesson's design, that contributor helps identify which instance is failing. Do not infer that it verifies read access to every ConfigMap/Secret, database connectivity, or downstream calls through LoadBalancer. Nor should Pod metadata fields be used to prove every container in the Pod is healthy.
 
-Chỉ thêm contributor này vào một nhóm sau khi xác nhận ID thật và ý nghĩa trạng thái trong phiên bản/client đang dùng. Nếu tắt contributor, cần bỏ nó khỏi những nhóm đã liệt kê tường minh ID đó.
+Only add this contributor to a group after confirming its actual ID and status semantics in your client/version. If you disable the contributor, remove it from any group that explicitly lists that ID.
 
-### 7.2. Discovery và LoadBalancer: kiểm tra đúng điều cần biết
+### 7.2. Discovery and LoadBalancer: Check What You Actually Need to Know
 
-Một health check hỏi DiscoveryClient hoạt động không chưa chắc trả lời được việc gọi `inventory-service` có thành công hay không. Ngược lại, tạm thời mất kết nối Kubernetes API chưa chắc làm hỏng ngay một lời gọi đang sử dụng danh sách instance đã nạp.
+A health check asking whether DiscoveryClient works does not guarantee calls to `inventory-service` will succeed. Conversely, a brief loss of Kubernetes API connectivity does not necessarily break calls already using a loaded instance list.
 
-Giả sử `order-api` gọi `inventory-service` qua Spring Cloud LoadBalancer. Khi chọn readiness, cần phân biệt:
+Suppose `order-api` calls `inventory-service` via Spring Cloud LoadBalancer. When choosing readiness checks, distinguish:
 
-- Không có instance hợp lệ cho downstream bắt buộc.
-- Có instance nhưng mọi kết nối đến chúng đều thất bại.
-- Không cập nhật được discovery nhưng dữ liệu hiện có còn đáp ứng chính sách độ mới.
-- Discovery của một dịch vụ không dùng trong request hiện tại gặp lỗi.
+- Zero valid instances for a mandatory downstream service.
+- Instances exist, yet all connections to them fail.
+- Discovery updates fail, while existing data still satisfies the freshness policy.
+- Discovery fails for a service not used by the current request.
 
-Không tự đặt `include: loadBalancer` và giả định có sẵn contributor tên đó. Chỉ cấu hình ID thực tế hoặc một indicator nghiệp vụ do ứng dụng cung cấp. Cũng tránh health check gọi nối tiếp toàn bộ chuỗi microservice: một lần lỗi ở cuối chuỗi có thể làm nhiều tầng cùng ngừng nhận traffic.
+Do not blindly write `include: loadBalancer` assuming such a contributor exists out of the box. Configure only real IDs or an application-provided business indicator. Also avoid health checks that chain across an entire microservice call tree: a failure at the leaf can freeze traffic across multiple upstream tiers at once.
 
-Spring Cloud Commons có health indicator dựa trên DiscoveryClient. Theo tài liệu, nó có thể gọi `getServices()`; khóa `spring.cloud.discovery.client.health-indicator.use-services-query=false` chuyển sang `probe()`. Điều này giảm một loại truy vấn, nhưng mức kiểm tra thực tế còn phụ thuộc implementation của client. Xem [Spring Cloud Commons: Health Indicators](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/common-abstractions.html#_health_indicators).
+Spring Cloud Commons includes a DiscoveryClient-based health indicator. Per its documentation, it may call `getServices()`; `spring.cloud.discovery.client.health-indicator.use-services-query=false` switches to `probe()`. This changes the query pattern, though actual check depth still depends on the client implementation. See [Spring Cloud Commons: Health Indicators](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/common-abstractions.html#_health_indicators).
 
-### 7.3. RBAC: một lỗi quyền cần có phạm vi ảnh hưởng rõ ràng
+### 7.3. RBAC: A Permission Error Needs a Clear Blast Radius
 
-Ví dụ một service account thiếu quyền cần thiết để đọc ConfigMap qua API. Hãy tách hai thời điểm:
+Suppose a service account lacks permissions to read a ConfigMap via the API. Separate two phases:
 
-1. **Khởi động:** nếu cấu hình bắt buộc chưa từng được nạp, instance chưa đủ điều kiện phục vụ. Nó có thể fail startup hoặc giữ readiness ở trạng thái không phục vụ, tùy chính sách nạp cấu hình.
-2. **Đang chạy:** nếu ứng dụng vẫn có cấu hình hợp lệ và cho phép tiếp tục sử dụng cấu hình đó, lỗi refresh là tín hiệu cần cảnh báo; không mặc nhiên biến thành lỗi liveness.
+1. **Startup:** if mandatory configuration has never been loaded, the instance is not qualified to serve. It may fail startup or hold readiness unready, depending on your config-loading policy.
+2. **Steady state:** if the application still holds valid configuration and is permitted to continue using it, a refresh failure is an alerting signal; do not automatically turn it into a liveness failure.
 
-Khi dữ liệu cũ hết thời hạn được phép dùng, readiness có thể chuyển sang không phục vụ theo chính sách rõ ràng. Trạng thái cần phản ánh dữ liệu đang dùng và giới hạn an toàn của dữ liệu đó.
+Once stale data exceeds its allowed lifetime, readiness can transition to unavailable under an explicit policy. Status should reflect the active data and its safety bounds.
 
-Điều tra lỗi `403` theo namespace, service account, resource và thao tác thực tế mà client cần. Không cấp `cluster-admin` chỉ để một health response chuyển xanh. Việc kubelet gọi HTTP vào Pod cũng không phải quyền RBAC đọc tài nguyên Kubernetes của service account trong ứng dụng.
+Investigate `403` errors by exact namespace, service account, resource, and operation needed by the client. Do not grant `cluster-admin` just to make a health check turn green. Kubelet calling HTTP on a Pod is also distinct from the Pod service account's RBAC permissions to read Kubernetes resources.
 
-### 7.4. ConfigMap, Secret và Configuration Watcher
+### 7.4. ConfigMap, Secret, and Configuration Watcher
 
-Với ConfigMap hoặc Secret, câu hỏi readiness hữu ích là: **ứng dụng hiện có bộ cấu hình hợp lệ để xử lý yêu cầu không?** Câu hỏi này khác với việc API server vừa trả lời được một yêu cầu đọc.
+With ConfigMap or Secret, the useful readiness question is: **does the application currently hold a valid configuration set to process requests?** This differs from whether the API server just answered a read request.
 
-Configuration Watcher chạy ở workload riêng có thể gặp lỗi trong khi các ứng dụng vẫn phục vụ bằng cấu hình hợp lệ. Theo dõi tiến trình watcher, kết quả gửi thông báo và phiên bản cấu hình được áp dụng để phát hiện việc cập nhật bị ngừng. Không dùng sự tồn tại của watcher làm bằng chứng rằng từng instance đã áp dụng bản mới.
+Configuration Watcher runs in a separate workload and can fail while applications continue serving with valid configuration. Monitor the watcher process, notification delivery results, and applied configuration versions to detect stalled updates. Do not treat the mere existence of a watcher as proof that every instance applied the new version.
 
-Không cần thêm discovery, watcher hoặc quyền đọc Secret qua API nếu ứng dụng chỉ cần DNS của Kubernetes Service và cấu hình được mount sẵn. Chọn tính năng Spring Cloud Kubernetes theo nhu cầu triển khai giúp giảm cả bề mặt lỗi lẫn số health check phải giải thích.
+You do not need discovery, a watcher, or API-based Secret reads if the application only needs Kubernetes Service DNS and mounted config files. Picking Spring Cloud Kubernetes features strictly by deployment need reduces both failure surface and the number of health checks you have to interpret.
 
-## 8. Ví dụ indicator kiểm tra cấu hình đang có hiệu lực
+## 8. Example Indicator Checking Active Configuration
 
-Giả sử ứng dụng bắt buộc có một bộ quy tắc nghiệp vụ hợp lệ mới nhận traffic. Dùng một indicator cục bộ để ghi nhận kết quả sau khi quá trình tải, kiểm tra và áp dụng cấu hình hoàn tất.
+Suppose the application requires a valid set of business rules before accepting traffic. Use a local indicator to record the outcome after configuration loading, validation, and application complete.
 
-Ví dụ sau chủ động đặt tên bean là `criticalConfig`, nên nhóm dùng đúng ID đó:
+The example below explicitly names the bean `criticalConfig`, so groups reference that exact ID:
 
 ```java
 package example.health;
@@ -268,30 +268,30 @@ public final class CriticalConfigHealthIndicator implements HealthIndicator {
 }
 ```
 
-Đây là một lớp indicator hoàn chỉnh, nhưng **chưa bao gồm pipeline tải và áp dụng cấu hình**. Mã nạp cấu hình của ứng dụng cần inject bean này và gọi phương thức phù hợp:
+This is a complete indicator class, yet **it does not include the pipeline that loads and applies configuration**. Your application's configuration loader must inject this bean and invoke the appropriate method:
 
-- Chỉ gọi `markApplied()` sau khi kiểm tra dữ liệu thành công và bộ cấu hình mới đã được đặt vào trạng thái sử dụng.
-- Nếu bản cập nhật lỗi nhưng bản cũ vẫn hợp lệ theo chính sách, giữ bản cũ và giữ trạng thái usable; báo lỗi cập nhật qua log/metric riêng.
-- Gọi `markUnavailable()` nếu không có cấu hình hợp lệ hoặc bản đang dùng đã hết thời hạn cho phép. Lỗi tạm thời của một lần refresh không tự động đồng nghĩa với tình trạng này.
-- Nếu có yêu cầu về độ mới, bổ sung thời điểm áp dụng thành công và logic kiểm tra hết hạn. Ví dụ tối giản trên chưa kiểm tra tuổi cấu hình.
+- Call `markApplied()` only after validation succeeds and the new configuration has been put into active use.
+- If an update fails while the previous version remains valid by policy, retain the previous version and keep the usable state; report the update failure via separate logs/metrics.
+- Call `markUnavailable()` if no valid configuration exists or the active version has exceeded its allowed lifetime. A transient refresh error does not automatically equate to this state.
+- If freshness is required, add the last successful apply timestamp and expiration check logic. The minimal example above does not check configuration age.
 
-Cơ chế reload cần đảm bảo dữ liệu được áp dụng và tín hiệu usable nhất quán về thứ tự, đặc biệt khi nhiều lần reload có thể chạy đồng thời. Indicator chỉ đọc một snapshot nhỏ, không tải ConfigMap hay Secret trong mỗi lần kubelet hỏi health.
+The reload mechanism must keep applied data and the usable signal ordered consistently, especially when concurrent reloads are possible. The indicator only reads a tiny snapshot; it does not fetch a ConfigMap or Secret on every kubelet health poll.
 
-Thêm thành phần này bằng cách thay giá trị readiness thành:
+Include this component by replacing the readiness value with:
 
 ```properties
 management.endpoint.health.group.readiness.include=readinessState,criticalConfig
 ```
 
-Như vậy, Spring Boot báo sẵn sàng theo vòng đời vẫn chưa đủ nếu cấu hình bắt buộc chưa dùng được. Nếu thiết kế ở phần trước còn yêu cầu database, danh sách là `readinessState,criticalConfig,db` sau khi đã chấp nhận hệ quả của việc kiểm tra database.
+Thus, Spring Boot reporting lifecycle readiness is not enough if mandatory configuration is not yet usable. If the earlier design also requires the database, the list becomes `readinessState,criticalConfig,db` after accepting the consequences of database checks.
 
-Contract `HealthIndicator.health()` trả về đối tượng `Health` được mô tả tại [Spring Boot: HealthIndicator API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/actuate/health/HealthIndicator.html). Việc dùng `OUT_OF_SERVICE` trong ví dụ giúp biểu đạt instance hiện không đủ điều kiện phục vụ mà không quy kết nó cần được khởi động lại.
+The `HealthIndicator.health()` contract returning a `Health` object is documented at [Spring Boot: HealthIndicator API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/actuate/health/HealthIndicator.html). Using `OUT_OF_SERVICE` in the example expresses that the instance is currently ineligible to serve without implying it needs to be restarted.
 
-Không ghi giá trị Secret, chuỗi kết nối chứa mật khẩu hoặc nội dung cấu hình vào health details. Một mã nguyên nhân cố định như `NOT_LOADED` thường đủ cho tín hiệu probe; chẩn đoán sâu nên đi qua kênh quản trị phù hợp.
+Do not log Secret values, connection strings containing passwords, or configuration contents in health details. A fixed reason code like `NOT_LOADED` is usually sufficient for a probe signal; deep diagnostics belong on an appropriate administrative channel.
 
-## 9. Gắn đúng nhóm vào Kubernetes probe
+## 9. Binding the Right Groups to Kubernetes Probes
 
-Đoạn dưới là **phần cấu hình container** trong Deployment, không phải một manifest hoàn chỉnh. Nó dùng cổng phục vụ chính và hai đường dẫn bổ sung đã bật ở phần cấu hình Spring Boot:
+The snippet below is a **container configuration fragment** inside a Deployment, not a complete manifest. It uses the main serving port and the two additional paths enabled in the Spring Boot configuration:
 
 ```yaml
 ports:
@@ -324,42 +324,42 @@ readinessProbe:
   successThreshold: 2
 ```
 
-Trong thiết kế này, startup probe dành khoảng 180 giây để đạt ngưỡng thành công; đó là ngân sách khởi động xấp xỉ theo chu kỳ và số lần lỗi, không phải cam kết thời gian chính xác. Ngưỡng cần dựa trên thời gian khởi động thực tế của ứng dụng.
+In this design, the startup probe allows roughly 180 seconds to reach success; that is an approximate startup budget derived from period and failure count, not an exact timer guarantee. Base thresholds on actual application startup times.
 
-Theo cơ chế Kubernetes, startup probe trì hoãn liveness/readiness cho đến khi khởi động thành công; liveness thất bại đủ ngưỡng dẫn đến khởi động lại container; readiness thất bại làm container không ready và ảnh hưởng điều kiện Ready của Pod. Readiness không tự yêu cầu restart. Xem [Kubernetes: Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
+Per Kubernetes behavior, the startup probe holds off liveness/readiness until startup succeeds; enough liveness failures restart the container; readiness failures mark the container unready and affect the Pod's Ready condition. Readiness does not trigger restarts by itself. See [Kubernetes: Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
 
-Startup probe dùng `/livez` nên không xác nhận cấu hình nghiệp vụ đã nạp xong. Sau khi startup thành công, readiness chứa `criticalConfig` vẫn chặn traffic nếu cấu hình chưa hợp lệ. Điều này phù hợp khi bạn muốn tiến trình tiếp tục chờ cấu hình thay vì bị restart liên tục.
+The startup probe targets `/livez`, so it does not verify that business configuration has finished loading. Once startup succeeds, readiness containing `criticalConfig` still blocks traffic if configuration is not yet valid. This fits when you want the process to keep waiting for configuration rather than crash-looping.
 
-Những ngưỡng trên là điểm bắt đầu minh họa. Nếu dependency check mất ba giây nhưng `timeoutSeconds` chỉ là hai giây, kubelet có thể kết luận probe lỗi trước khi ứng dụng kịp trả kết quả. Cần đặt timeout thực sự ở HTTP client, driver và connection pool; ngưỡng log health chậm không thay thế các timeout đó.
+These thresholds are an illustrative starting point. If a dependency check takes three seconds while `timeoutSeconds` is two, kubelet can treat the probe as failed before the application responds. Set real timeouts on HTTP clients, drivers, and connection pools; slow-health log thresholds do not replace those timeouts.
 
-Nếu dùng `management.server.port` riêng, ưu tiên giữ đường dẫn probe trên cổng ứng dụng để quan sát khả năng nhận kết nối của đường phục vụ chính. Một cổng quản trị còn trả lời không chứng minh cổng nghiệp vụ vẫn nhận được yêu cầu.
+If using a dedicated `management.server.port`, prefer keeping probe paths on the application port to observe whether the main serving listener accepts connections. An administrative port that still responds does not prove the business port is accepting requests.
 
-## 10. Trạng thái nhóm và mã HTTP phải cùng phục vụ một chính sách
+## 10. Group Status and HTTP Codes Must Serve the Same Policy
 
-Kubelet HTTP probe quyết định dựa trên kết quả HTTP, không đọc chuỗi `status` trong JSON để hiểu nghiệp vụ. Đối với cấu hình Actuator thông thường:
+Kubelet HTTP probes decide based on HTTP status codes, not by parsing the JSON `status` string for domain semantics. For standard Actuator configuration:
 
-| Trạng thái health | Mã HTTP mặc định |
+| Health Status | Default HTTP Code |
 | --- | --- |
 | `UP` | `200` |
 | `DOWN` | `503` |
 | `OUT_OF_SERVICE` | `503` |
-| `UNKNOWN` | `200` nếu chưa có ánh xạ tùy chỉnh |
+| `UNKNOWN` | `200` unless custom-mapped |
 
-Không trả `UNKNOWN` khi ý định là loại instance khỏi traffic. Cũng không thêm trạng thái riêng như `STALE` rồi giả định kubelet sẽ hiểu nó là lỗi.
+Do not return `UNKNOWN` when the intent is to pull an instance from traffic. Likewise, do not invent a custom status like `STALE` assuming kubelet will treat it as an error.
 
-Nếu có trạng thái tùy chỉnh, phải xác định cả thứ tự tổng hợp lẫn ánh xạ HTTP. Khi tự khai báo HTTP mapping, cần giữ các mapping mong muốn cho `DOWN` và `OUT_OF_SERVICE`; không chỉ thêm một trạng thái mới rồi bỏ sót trạng thái lỗi hiện có. Các thuộc tính liên quan được tra cứu tại [Spring Boot: Common Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html).
+If you introduce custom statuses, define both aggregation order and HTTP mapping. When declaring custom HTTP mappings, preserve desired mappings for `DOWN` and `OUT_OF_SERVICE`; do not add a new status while accidentally dropping existing error mappings. Relevant properties can be checked in [Spring Boot: Common Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html).
 
-Với ví dụ `criticalConfig`, dùng `OUT_OF_SERVICE` giúp tránh nhu cầu thêm trạng thái mới. Khi readiness lỗi, có thể nhận phản hồi tối giản sau với HTTP `503`:
+In the `criticalConfig` example, using `OUT_OF_SERVICE` avoids needing a new status. When readiness fails, you may observe this minimal response with HTTP `503`:
 
 ```json
 {"status":"OUT_OF_SERVICE"}
 ```
 
-Đây là kết quả mong đợi theo thiết kế, không phải bằng chứng rằng ứng dụng phải restart. Ý nghĩa vận hành phụ thuộc probe nào đang đọc endpoint đó.
+This is the expected outcome by design, not evidence that the application must restart. Operational meaning depends on which probe reads that endpoint.
 
-## 11. Kiểm chứng lựa chọn bằng các tình huống lỗi có kiểm soát
+## 11. Verifying Choices with Controlled Failure Scenarios
 
-Giả sử cấu hình cuối cùng của một môi trường thử nghiệm là:
+Suppose the final configuration in a test environment is:
 
 ```text
 liveness     = livenessState
@@ -367,28 +367,28 @@ readiness    = readinessState,criticalConfig
 dependencies = db,diskSpace
 ```
 
-Ứng dụng dùng Redis có fallback, database vẫn được theo dõi qua nhóm chẩn đoán, và hợp đồng phục vụ cho phép tiếp tục nhận phần yêu cầu có thể xử lý khi database lỗi. Đây là giả định của tình huống này; không áp dụng nó cho `order-writer` chỉ có chức năng ghi.
+The application uses Redis with a fallback, the database is monitored via the diagnostic group, and the serving contract allows continuing to accept requests that remain servable when the database fails. Those are the assumptions of this scenario; do not apply them to the write-only `order-writer`.
 
-Dùng các bước kiểm chứng sau trong môi trường thử nghiệm:
+Use the following verification cases in the test environment:
 
-| Tình huống | Kết quả mong đợi với thiết kế trên | Điều cần xác nhận |
+| Scenario | Expected Outcome Under This Design | What to Verify |
 | --- | --- | --- |
-| Chưa nạp cấu hình bắt buộc | `/readyz` trả `503`; `/livez` có thể đã `200` | Chưa có traffic nghiệp vụ mới, tiến trình còn cơ hội nạp cấu hình |
-| Áp dụng cấu hình hợp lệ thành công | Readiness chuyển về `200` khi các thành viên khác đều sẵn sàng | Pod ready sau ngưỡng thành công của probe |
-| Redis lỗi, fallback chạy được | Hai probe giữ kết quả theo thành viên đã chọn | Lỗi cache vẫn có metric/cảnh báo, request thực tế còn thành công |
-| Database lỗi | Nhóm dependencies báo lỗi; readiness không đổi chỉ vì lỗi đó | Hành vi từng API phù hợp hợp đồng đã công bố |
-| Kubernetes API tạm không truy cập được, cấu hình cũ còn hợp lệ | Không restart chỉ vì lỗi API | Có log/metric lỗi discovery hoặc refresh, biết giới hạn dùng dữ liệu cũ |
-| Cập nhật cấu hình chứa dữ liệu không hợp lệ, bản cũ còn dùng được | Giữ bản cũ và tiếp tục ready | Không công bố bản mới là đã áp dụng thành công |
-| Bản cấu hình đang dùng không còn được phép sử dụng | `criticalConfig` báo `OUT_OF_SERVICE`, readiness lỗi | Mã nạp/giám sát đã gọi `markUnavailable()` theo chính sách |
-| Health group dùng một ID không tồn tại | Khởi động bị chặn bởi kiểm tra membership mặc định | Sửa ID hoặc profile thay vì vô hiệu hóa kiểm tra một cách tùy tiện |
+| Mandatory config not yet loaded | `/readyz` returns `503`; `/livez` may already be `200` | No new business traffic arrives; process retains a chance to load config |
+| Valid config applied successfully | Readiness turns `200` once all other members are ready | Pod becomes ready after probe success threshold |
+| Redis fails, fallback works | Both probes retain state per their selected members | Cache error still emits metrics/alerts; real requests still succeed |
+| Database fails | `dependencies` group reports failure; readiness does not flip solely for that failure | Per-API behavior matches the published contract |
+| Kubernetes API temporarily unreachable, old config still valid | No restart solely due to API error | Discovery/refresh error logs/metrics exist; stale-data bounds are respected |
+| Config update has invalid data, old version still usable | Keep old version and stay ready | New version is not reported as successfully applied |
+| Active config is no longer permitted | `criticalConfig` reports `OUT_OF_SERVICE`, readiness fails | Loader/monitor called `markUnavailable()` per policy |
+| Health group uses a non-existent ID | Startup blocked by default membership validation | Fix ID or profile instead of arbitrarily disabling validation |
 
-Để quan sát HTTP của một instance trong môi trường thử nghiệm, có thể chuyển tiếp cổng tới đúng Pod:
+To observe HTTP responses of a single instance in the test environment, port-forward directly to the Pod:
 
 ```powershell
-# Thay POD_NAME bằng Pod thực tế trong namespace demo.
+# Replace POD_NAME with the actual Pod in the demo namespace.
 kubectl -n demo port-forward pod/POD_NAME 18080:8080
 
-# Chạy các lệnh sau trong terminal khác.
+# Run the following commands in another terminal.
 curl.exe -i http://localhost:18080/livez
 curl.exe -i http://localhost:18080/readyz
 curl.exe -i http://localhost:18080/actuator/health/dependencies
@@ -397,22 +397,22 @@ kubectl -n demo get pods -w
 kubectl -n demo describe pod POD_NAME
 ```
 
-Truy cập nhóm dependencies phải tuân theo security của ứng dụng; thêm thông tin xác thực quản trị qua cơ chế đã được cấp nếu cần. Port-forward không tự bỏ qua Spring Security. Việc chuyển tiếp cổng cũng không tái hiện đầy đủ đường mạng từ kubelet, vì vậy hãy đọc cả sự kiện probe và điều kiện Pod thay vì chỉ dựa vào `curl`.
+Accessing the `dependencies` group must respect application security; supply administrative credentials via the provisioned mechanism if required. Port-forwarding does not bypass Spring Security. Port-forwarding also does not replicate kubelet's network path completely, so inspect probe events and Pod conditions rather than relying solely on `curl`.
 
-Kết quả cần ghi nhận gồm mã HTTP, thành phần gây lỗi, sự thay đổi Ready và số lần restart. Không kết luận chỉ từ màu xanh của endpoint tổng thể hoặc trạng thái `Running` của Pod.
+Record HTTP status codes, failing components, Ready transitions, and restart counts. Do not draw conclusions solely from a green root endpoint or a `Running` Pod phase.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-| Cách làm | Hệ quả có thể xảy ra | Điều chỉnh |
+| Practice | Possible Consequence | Adjustment |
 | --- | --- | --- |
-| Dùng `/actuator/health` cho cả liveness và readiness | Một dependency phụ lỗi kéo theo restart và ngừng traffic | Tách nhóm theo hành động vận hành |
-| Thêm mọi indicator vào liveness | Restart hàng loạt khi dependency dùng chung lỗi | Giữ tín hiệu liveness cục bộ và có ý nghĩa với restart |
-| Bỏ `readinessState` khi thêm check tùy chỉnh | Mất tín hiệu availability theo vòng đời Spring Boot trong nhóm | Giữ `readinessState` và bổ sung điều kiện riêng |
-| Chỉ kiểm tra Pod metadata | Có thông tin Kubernetes nhưng luồng nghiệp vụ vẫn hỏng | Chọn tín hiệu dựa trên hợp đồng phục vụ |
-| Đọc Secret qua API ở mỗi probe | Tăng truy vấn, tạo phụ thuộc vào API server và quyền truy cập | Kiểm tra cấu hình hợp lệ đang dùng, theo dõi refresh riêng |
-| Cho indicator gọi toàn bộ downstream | Tăng độ trễ và khuếch đại sự cố qua nhiều tầng | Kiểm tra có giới hạn, tránh chuỗi kiểm tra đệ quy |
-| Tắt contributor nhưng quên sửa `include` | Lỗi membership hoặc cấu hình nhóm không còn đúng | Cập nhật nhóm cùng thay đổi classpath/profile |
-| Coi `roles: ops` là bảo vệ HTTP đầy đủ | Endpoint vẫn có thể bị truy cập ngoài ý muốn | Cấu hình quyền truy cập, mạng và mức hiển thị riêng |
-| Giảm `failureThreshold` để mong phát hiện mọi lỗi nhanh hơn | Probe nhạy với nhiễu và làm Pod đổi trạng thái liên tục | Đo độ trễ, xác định timeout và ngưỡng theo mục tiêu phục vụ |
+| Using `/actuator/health` for both liveness and readiness | Failure of a non-critical dependency triggers restarts and stops traffic | Split groups by operational action |
+| Putting every indicator into liveness | Cascading restarts when a shared dependency fails | Keep liveness local and meaningful for restarts |
+| Removing `readinessState` when adding custom checks | Loss of Spring Boot lifecycle availability signals in the group | Keep `readinessState` and append custom conditions |
+| Checking only Pod metadata | Kubernetes details appear while business flows remain broken | Pick signals based on the serving contract |
+| Reading Secrets via API on every probe | Extra query load, API server dependency, and RBAC exposure | Check valid active config; monitor refresh separately |
+| Having an indicator call all downstream services | Higher latency and multi-tier cascading failures | Bound checks and avoid recursive check chains |
+| Disabling a contributor without updating `include` | Membership validation failure or stale group config | Update groups alongside classpath/profile changes |
+| Treating `roles: ops` as complete HTTP security | Endpoints may remain unintentionally exposed | Configure access control, network rules, and visibility separately |
+| Lowering `failureThreshold` expecting faster detection | Probes become noise-sensitive and flap Pod state | Measure latency and choose timeouts/thresholds by SLO |
 
-Một cấu hình health group tốt phải giải thích được ba điều: thành viên nào quyết định kết quả, lỗi nào kích hoạt hành động nào và ứng dụng hồi phục ra sao khi nguyên nhân biến mất. Với Spring Cloud Kubernetes, hãy giữ ranh giới rõ giữa sức khỏe của instance, khả năng cập nhật dữ liệu từ Kubernetes và sức khỏe của các dependency phục vụ nghiệp vụ.
+A solid health group configuration must answer three things: which members decide the outcome, which failure triggers which action, and how the application recovers once the root cause clears. With Spring Cloud Kubernetes, keep clear boundaries between instance health, Kubernetes data-refresh health, and business dependency health.

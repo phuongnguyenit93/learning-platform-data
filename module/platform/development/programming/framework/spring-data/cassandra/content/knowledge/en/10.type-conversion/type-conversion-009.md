@@ -1,44 +1,44 @@
-# Giá trị null, lỗi chuyển đổi và dữ liệu phiên bản cũ
+# Null Values, Conversion Errors, and Legacy Data
 
-Khi dùng **Spring Data Cassandra**, một giá trị đọc từ Apache Cassandra phải đi qua nhiều lớp: dữ liệu CQL, Java Driver, bộ ánh xạ entity và cuối cùng là logic nghiệp vụ. Trong một hệ thống đã vận hành lâu, không phải mọi hàng đều có cấu trúc dữ liệu giống những hàng mới. Cột vừa được thêm có thể chưa có giá trị ở các hàng cũ; mã trạng thái từ phiên bản trước có thể dùng cách viết khác; dữ liệu do một dịch vụ khác ghi có thể không tuân thủ quy ước mà converter Java hiện tại mong đợi.
+When using **Spring Data Cassandra**, a value read from Apache Cassandra passes through several layers: CQL data, the Java Driver, the entity mapper, and finally business logic. In a long-running system, not every row shares the exact same data shape as newer rows. Newly added columns may lack values on old rows; status codes from earlier releases may use a different format; or data written by another service may violate conventions expected by the current Java converter.
 
-Bài học thuộc chương **Chuyển đổi kiểu**, tập trung giải quyết ba câu hỏi:
+This lesson belongs to the **Type Conversion** chapter and focuses on answering three questions:
 
-1. **Giá trị `null` có ý nghĩa gì** khi đọc và ghi dữ liệu Cassandra?
-2. **Lỗi chuyển đổi xuất hiện ở đâu**, nên phát hiện và phản hồi thế nào?
-3. **Làm sao đọc dữ liệu phiên bản cũ** mà vẫn cho phép tiến hóa schema và logic nghiệp vụ?
+1. **What does a `null` value mean** when reading and writing Cassandra data?
+2. **Where do conversion errors occur**, and how should they be detected and handled?
+3. **How do you read legacy-version data** while still allowing schema and business logic to evolve?
 
-Những quyết định này ảnh hưởng trực tiếp đến `CassandraRepository`, `CassandraTemplate` và `CqlTemplate`. Chúng không thay thế yêu cầu thiết kế bảng theo truy vấn, cung cấp partition key đầy đủ, xử lý paging và kiểm soát tải trên hệ phân tán.
+These decisions directly affect `CassandraRepository`, `CassandraTemplate`, and `CqlTemplate`. They do not replace the requirements for query-driven table design, supplying full partition keys, handling paging, and controlling load in a distributed system.
 
-## 1. Phân biệt bốn trạng thái dễ nhầm lẫn
+## 1. Distinguishing four easily confused states
 
-Không nên xem mọi giá trị “không có gì” là một tình huống duy nhất.
+Never treat every "empty/missing" value as the same situation.
 
-| Tình huống | Ý nghĩa | Hệ quả đối với ứng dụng |
+| Situation | Meaning | Consequence for the application |
 | --- | --- | --- |
-| Cột **có trong schema**, hàng cũ chưa từng ghi giá trị | Cell không có giá trị để đọc, thường quan sát thành `null` | Có thể xử lý fallback hoặc backfill |
-| Cột **có trong schema**, có thao tác ghi `null` | Trong CQL, ghi `null` thường tương đương xóa giá trị cell, sinh thông tin xóa (*tombstone*) | Không đồng nghĩa với “giữ nguyên giá trị cũ” |
-| Ghi bằng **UNSET** cho một tham số của statement | Bỏ qua cột đó trong thao tác ghi đang thực hiện | Phù hợp khi muốn không đụng tới một trường có giá trị hiện hữu |
-| Cột **không tồn tại trong schema** của bảng đang truy vấn | Metadata chưa có cột hoặc migration chưa được chạy | CQL tham chiếu cột sẽ lỗi; converter không thể tự tạo cột |
+| Column **exists in schema**, old row never wrote a value | Cell has no value to read, typically observed as `null` | Can apply fallback or backfill |
+| Column **exists in schema**, a `null` write occurred | In CQL, writing `null` usually deletes the cell value, generating a deletion marker (*tombstone*) | Not synonymous with "keep the old value" |
+| Writing with **UNSET** on a statement parameter | Skips that column in the current write operation | Appropriate when you want to leave an existing field untouched |
+| Column **does not exist in schema** of the queried table | Metadata lacks the column or migration has not run | CQL referencing the column will fail; converters cannot create columns |
 
-Một hàng không có giá trị của cột mới và một hàng đã chủ động xóa giá trị có thể cùng cho kết quả `null` ở tầng đọc. Nếu nghiệp vụ cần phân biệt hai trạng thái, phải **thiết kế thêm thông tin nghiệp vụ** (ví dụ cờ trạng thái hoặc version), vì chỉ một giá trị `null` không đủ.
+A row lacking a value for a new column and a row whose value was explicitly deleted can both produce `null` on the read path. If business logic must distinguish the two states, **design explicit domain metadata** (such as a status flag or version), because `null` alone is not enough.
 
 ```mermaid
 flowchart TD
-    A["CQL row / cell"] --> B["Java Driver: kiểu CQL, codec"]
+    A["CQL row / cell"] --> B["Java Driver: CQL type, codec"]
     B --> C["Spring Data Cassandra: mapping, converter"]
-    C --> D["Entity Java"]
-    D --> E["Service: validation và quy tắc legacy"]
+    C --> D["Java Entity"]
+    D --> E["Service: validation and legacy rules"]
     E --> F["API / use case"]
     G["Schema migration"] --> A
     H["Repository / CassandraTemplate / CqlTemplate"] --> A
 ```
 
-**Nguyên tắc:** schema quyết định cột tồn tại; driver quyết định cách đọc giá trị CQL; converter quyết định phép chuyển giữa kiểu dữ liệu; service quyết định một `null` hay giá trị cũ mang ý nghĩa nghiệp vụ gì. Không nên ép một lớp làm thay trách nhiệm của lớp khác.
+**Principle:** the schema governs which columns exist; the driver governs how CQL values are read; converters govern translations between data types; services govern the business meaning of `null` or legacy values. Do not force one layer to take on another layer's responsibility.
 
-## 2. Ví dụ xuyên suốt: đơn hàng có nhiều phiên bản dữ liệu
+## 2. Running example: orders with multiple data versions
 
-Giả sử hệ thống lưu đơn hàng theo **tenant và ngày** để phục vụ một API liệt kê đơn hàng trong ngày. Bảng CQL:
+Suppose a system stores orders by **tenant and day** to serve an API listing orders for a given day. CQL table:
 
 ```sql
 CREATE TABLE orders_by_tenant_day (
@@ -52,33 +52,33 @@ CREATE TABLE orders_by_tenant_day (
 );
 ```
 
-`(tenant_id, order_day)` là partition key ghép; `order_id` là clustering column. Truy vấn của repository phải cung cấp đủ `tenant_id` và `order_day` nếu muốn đọc một partition cụ thể. Ví dụ này phục vụ minh họa về chuyển đổi kiểu; trong hệ thống có tenant lớn, cần đánh giá kích thước partition, cách bucket và lưu lượng thật trước khi sử dụng bảng ở production.
+`(tenant_id, order_day)` is the composite partition key; `order_id` is the clustering column. Repository queries must supply both `tenant_id` and `order_day` to read a specific partition. This example serves to illustrate type conversion; in a system with large tenants, evaluate partition size, bucketing, and actual traffic before using this table in production.
 
-Tưởng tượng ba nhóm dữ liệu đã được ghi:
+Imagine three generations of records already written:
 
-| Thế hệ bản ghi | `status_code` | `total_minor` | `data_version` | Diễn giải |
+| Record generation | `status_code` | `total_minor` | `data_version` | Interpretation |
 | --- | --- | ---: | ---: | --- |
-| V1 | `"paid"` | `null` | `null` | Hàng cũ chưa có tiền theo đơn vị nhỏ nhất hoặc version |
-| V2 | `"PAID"` | `120000` | `2` | Chuẩn hóa cách viết và bổ sung số tiền |
-| V3 | `"REFUNDED"` | `120000` | `3` | Xuất hiện mã trạng thái mới |
+| V1 | `"paid"` | `null` | `null` | Old row lacking minor-unit amount or version |
+| V2 | `"PAID"` | `120000` | `2` | Standardized casing and added monetary amount |
+| V3 | `"REFUNDED"` | `120000` | `3` | Introduced a new status code |
 
-Các giá trị trên chỉ là **dữ liệu minh họa**. Không thể suy ra rằng mọi hàng có `data_version = null` chắc chắn thuộc V1: dữ liệu thiếu phiên bản còn có thể do lỗi writer hoặc tác vụ migration. Quy ước phiên bản cần được xác định và đối soát ở cấp hệ thống.
+These values are **illustrative data** only. You cannot infer that every row with `data_version = null` definitely belongs to V1: missing versions could also stem from a buggy writer or a migration job. Versioning conventions must be defined and reconciled system-wide.
 
-## 3. Null khi đọc: dùng Java reference type khi dữ liệu có thể thiếu
+## 3. Null on read: use Java reference types when data may be missing
 
-Đối với cột CQL có thể trả `null`, Java entity nên sử dụng kiểu có thể chứa `null`:
+For CQL columns that may return `null`, Java entities should use types capable of holding `null`:
 
-| CQL | Kiểu Java phù hợp khi có thể `null` | Kiểu cần thận trọng |
+| CQL | Suitable Java type when nullable | Types requiring caution |
 | --- | --- | --- |
 | `int` | `Integer` | `int` |
 | `bigint` | `Long` | `long` |
 | `boolean` | `Boolean` | `boolean` |
-| `timestamp` | `Instant` | Giá trị thời gian tự dựng mặc định |
-| `text` | `String` hoặc value object qua converter | Enum yêu cầu mọi giá trị phải hợp lệ ngay |
+| `timestamp` | `Instant` | Synthesized default timestamps |
+| `text` | `String` or value object via converter | Enum requiring every value to be valid immediately |
 
-Không nên để giá trị thiếu của `total_minor` âm thầm biến thành `0` chỉ vì entity khai báo `long`. Trong nghiệp vụ thanh toán, “chưa biết số tiền” và “số tiền bằng 0” là hai trạng thái khác nhau.
+Never let a missing `total_minor` silently turn into `0` simply because the entity declares `long`. In payments, "amount unknown" and "amount equals 0" are two distinct states.
 
-Ánh xạ entity minh họa:
+Illustrative entity mapping:
 
 ```java
 import java.io.Serializable;
@@ -101,7 +101,7 @@ public class OrderKey implements Serializable {
     private UUID orderId;
 
     public OrderKey() {}
-    // Bổ sung constructor, getters/setters, equals() và hashCode().
+    // Add constructor, getters/setters, equals(), and hashCode().
 }
 
 @Table("orders_by_tenant_day")
@@ -119,13 +119,13 @@ public class OrderRecord {
     private Integer dataVersion;
 
     public OrderRecord() {}
-    // Bổ sung constructor, getters/setters và getKey().
+    // Add constructor, getters/setters, and getKey().
 }
 ```
 
-`OrderKey` là ID của entity và cần ngữ nghĩa so sánh theo giá trị. `StatusCode` là value object sẽ được định nghĩa ở phần tiếp theo. Các lớp trên là **khung mapping**, cần hoàn thiện phương thức được ghi chú trước khi sử dụng trong dự án thực tế.
+`OrderKey` is the entity ID and requires value-based equality semantics. `StatusCode` is the value object defined in a later section. These classes are **mapping skeletons**; complete the noted methods before using them in a real project.
 
-Một repository dùng đúng partition key:
+A repository using the full partition key:
 
 ```java
 import java.time.LocalDate;
@@ -142,14 +142,14 @@ public interface OrderRepository
 }
 ```
 
-Phương thức `findInDay` có thể trả hàng với `statusCode = null`, `totalMinor = null` hoặc `dataVersion = null`. Repository không tự suy ra mặc định nghiệp vụ cho các trường hợp này. Hạn chế `LIMIT` không thay thế paging cho dữ liệu dài, và cũng không cho phép lọc tùy ý theo `status_code` nếu bảng chưa có access pattern hỗ trợ.
+`findInDay` can return rows with `statusCode = null`, `totalMinor = null`, or `dataVersion = null`. The repository does not invent business defaults for these cases. Using `LIMIT` does not replace paging for large datasets, nor does it permit arbitrary filtering on `status_code` unless the table supports that access pattern.
 
-## 4. Null khi ghi: khác biệt giữa `null` và UNSET
+## 4. Null on write: difference between `null` and UNSET
 
-Trong CQL, việc gán một cột thường bằng `null` có ý nghĩa xóa giá trị của cột, ví dụ:
+In CQL, assigning a regular column to `null` deletes the column's value, for example:
 
 ```sql
--- Xóa giá trị status_code trên một hàng cụ thể.
+-- Clear the status_code value on a specific row.
 UPDATE orders_by_tenant_day
 SET status_code = null
 WHERE tenant_id = ?
@@ -157,57 +157,57 @@ WHERE tenant_id = ?
   AND order_id = ?;
 ```
 
-Thao tác xóa được Cassandra theo dõi bằng **tombstone**, cần thiết để replica hội tụ đúng trong hệ phân tán. Quá nhiều lần ghi/xóa kiểu này trên đường đọc nóng có thể làm tăng chi phí quét và compaction.
+Deletions are tracked by Cassandra using **tombstones**, which are necessary for replicas to converge properly in a distributed system. Excessive writes/deletes like this on a hot read path can increase scan and compaction overhead.
 
-Trong Java Driver, một **bound statement** có thể phân biệt tham số được gán giá trị, gán `null` hoặc để **UNSET**. Với thao tác `UPDATE` có cột được bỏ qua bằng UNSET, Cassandra không cập nhật cell đó. Đối với câu lệnh chèn/cập nhật cụ thể và phiên bản driver đang dùng, cần xác định rõ cách bind tham số và ngữ nghĩa thực tế trước khi dùng.
+In the Java Driver, a **bound statement** can distinguish between a parameter bound to a value, bound to `null`, or left **UNSET**. In an `UPDATE` where a column is left UNSET, Cassandra does not touch that cell. For your specific insert/update statement and driver version, verify exact parameter binding behavior and actual semantics before relying on it.
 
-Ví dụ nghiệp vụ: một request PATCH chỉ sửa `total_minor` và **không cung cấp** `status_code`. Nếu code dùng object có `statusCode = null` rồi gọi một thao tác ghi toàn entity, có nguy cơ vô tình xóa trạng thái cũ tùy cách Spring Data xây dựng statement và cấu hình ghi. Vì vậy:
+Business example: a PATCH request modifies only `total_minor` and **omits** `status_code`. If code constructs an object with `statusCode = null` and calls a full-entity write, it risks accidentally deleting the old status depending on how Spring Data builds the statement and write configuration. Therefore:
 
-- Phân biệt trường **không được gửi** với trường được gửi để **xóa có chủ đích**.
-- Dùng truy vấn cập nhật đúng các cột cần đổi, hoặc cơ chế bỏ qua trường null/UNSET được kiểm chứng trong phiên bản thư viện.
-- Không xem `save(entity)` như phép hợp nhất từng trường có ngữ nghĩa PATCH của HTTP.
-- Với khóa chính, không được dùng `null` để biểu diễn một phần khóa bị thiếu; validation phải kiểm tra đầy đủ partition key và clustering key.
+- Distinguish a field that was **omitted** from a field sent to be **explicitly cleared**.
+- Use queries that update only the intended columns, or a null-skipping/UNSET mechanism verified for your library version.
+- Do not treat `save(entity)` as a field-by-field merge with HTTP PATCH semantics.
+- For primary keys, never use `null` to represent a missing key component; validation must verify all partition and clustering key parts are present.
 
-Nếu cần biểu diễn ba trạng thái “không gửi / gửi null / gửi giá trị”, DTO API phải mang thông tin về **sự hiện diện của field**, không chỉ một thuộc tính Java có thể null. `Optional` hoặc wrapper do API định nghĩa có thể hỗ trợ, nhưng cần thiết kế rõ cách serialize/deserialize và mapping.
+If you need to represent three states ("omitted / explicit null / value present"), the API DTO must carry **field presence metadata**, not merely a nullable Java property. `Optional` or an API-defined wrapper can help, provided serialization/deserialization and mapping are clearly designed.
 
-## 5. Lỗi chuyển đổi có thể xuất hiện ở những tầng nào?
+## 5. Which layers can produce conversion errors?
 
-Một bản ghi có thể lỗi trước khi tạo được entity, hoặc chỉ phát hiện khi service diễn giải dữ liệu.
+A record may fail before an entity is even constructed, or only when a service interprets the data.
 
-| Tầng | Tình huống | Hướng xử lý |
+| Layer | Situation | How to handle |
 | --- | --- | --- |
-| **Schema/CQL** | Truy vấn cột chưa tồn tại, sai kiểu CQL hoặc thiếu partition key | Kiểm tra migration, tên cột, câu CQL và schema thực tế |
-| **Java Driver/codec** | Ứng dụng đọc cột bằng getter sai kiểu hoặc custom codec không phù hợp | Sử dụng getter đúng với CQL type, kiểm tra codec và dữ liệu thô |
-| **Spring Data mapping** | Constructor entity thiếu tham số, converter không được đăng ký, không thể chuyển kiểu property | Kiểm tra `@Table`, `@Column`, mapping constructor và custom conversions |
-| **Custom converter** | Chuỗi trạng thái không biết, số tiền sai định dạng, giá trị ngoài miền hợp lệ | Có quy tắc strict hoặc tolerant; ghi nhận dữ liệu lỗi |
-| **Business validation** | Null ở trường nghiệp vụ bắt buộc, mã trạng thái đã bỏ, số tiền âm | Trả lỗi nghiệp vụ phù hợp, cách ly và sửa dữ liệu |
+| **Schema/CQL** | Querying a non-existent column, wrong CQL type, or missing partition key | Check migrations, column names, CQL query, and actual schema |
+| **Java Driver/codec** | Application reads column with wrong-type getter or incompatible custom codec | Use getter matching the CQL type; inspect codec and raw data |
+| **Spring Data mapping** | Entity constructor missing parameter, unregistered converter, unable to convert property type | Check `@Table`, `@Column`, constructor mapping, and custom conversions |
+| **Custom converter** | Unknown status string, malformed amount, out-of-range value | Choose strict or tolerant rules; record offending data |
+| **Business validation** | Null in required business field, retired status code, negative amount | Return appropriate domain error, quarantine, and remediate data |
 
-Tên exception cụ thể thay đổi theo phiên bản Spring Data và driver; có thể gặp lỗi codec, mapping hoặc lỗi chuyển đổi bị bọc trong một exception Spring Data cao hơn. **Chẩn đoán nên dựa trên nguyên nhân gốc (root cause), kiểu CQL, cột và khóa hàng**, thay vì chỉ dựa vào tên class của exception ngoài cùng.
+Specific exception class names vary across Spring Data and driver versions; you may see codec, mapping, or conversion errors wrapped inside a higher-level Spring Data exception. **Diagnosis should rely on the root cause, CQL type, column, and row key**, rather than just the outermost exception class name.
 
-### Không đánh đồng lỗi dữ liệu với dữ liệu hợp lệ bị thiếu
+### Do not conflate corrupt data with legitimately missing data
 
-- `status_code = null` ở bản ghi V1 có thể là một **trạng thái thiếu dữ liệu được tài liệu hóa**, cần fallback.
-- `status_code = "REFUNDED"` ở bản ghi mới có thể là một **mã hợp lệ của phiên bản cao hơn** mà service cũ chưa hiểu.
-- `status_code = "P@!D"` có thể là **dữ liệu bị ghi sai**, cần xử lý như dữ liệu không hợp lệ.
+- `status_code = null` on a V1 record may be a **documented missing-data state** needing fallback.
+- `status_code = "REFUNDED"` on a newer record may be a **valid code from a newer version** that an older service does not yet recognize.
+- `status_code = "P@!D"` may be **corrupted data**, needing handling as invalid data.
 
-Nếu cùng chuyển tất cả về `PAID` hoặc `UNKNOWN` rồi ghi ngược, ứng dụng có thể làm mất thông tin và che giấu sự cố. Nên tách **giá trị gốc**, **trạng thái đã diễn giải** và **hành động nghiệp vụ được phép**.
+If you convert all of them into `PAID` or `UNKNOWN` and write them back, the application loses information and masks incidents. Separate the **original raw value**, the **interpreted state**, and the **allowed business actions**.
 
-## 6. Custom converter có khả năng đọc mã trạng thái cũ
+## 6. Custom converter capable of reading legacy status codes
 
-Một cách làm hữu ích là ánh xạ `text` từ Cassandra sang **value object giữ nguyên chuỗi gốc**. Service tự giải thích các giá trị legacy, trong khi dữ liệu chưa biết vẫn được bảo toàn.
+A practical approach is mapping `text` from Cassandra into a **value object that preserves the original string**. The service interprets legacy values, while unrecognized data remains intact.
 
 ```java
 public record StatusCode(String raw) {
     public StatusCode {
         if (raw == null || raw.isBlank()) {
             throw new IllegalArgumentException(
-                    "Mã trạng thái không được rỗng");
+                    "Status code must not be blank");
         }
     }
 }
 ```
 
-Các converter tương ứng:
+Corresponding converters:
 
 ```java
 import org.springframework.core.convert.converter.Converter;
@@ -235,9 +235,9 @@ public final class StatusCodeToString
 }
 ```
 
-`@ReadingConverter` và `@WritingConverter` nêu rõ chiều chuyển đổi. `StatusCode` không thay đổi dữ liệu gốc, nên một mã `"refunded_v2"` chưa biết vẫn có thể được đọc thành value object mà không bị ép thành trạng thái khác. Đối với property null, Spring Data thường xử lý null ở tầng mapping; converter trên chỉ nhận **chuỗi không null**, không nên trông chờ nó được gọi để tạo đối tượng mặc định cho cell vắng giá trị.
+`@ReadingConverter` and `@WritingConverter` clarify conversion direction. `StatusCode` does not mutate the original data, so an unrecognized `"refunded_v2"` code can still be read into a value object without being coerced into a different status. For null properties, Spring Data typically handles null at the mapping layer; the converter above only receives **non-null strings**, so do not expect it to be invoked to synthesize a default object for absent cells.
 
-Đăng ký custom conversions trong cấu hình Spring Data Cassandra, ví dụ với một ứng dụng có auto-configuration tương thích:
+Register custom conversions in Spring Data Cassandra configuration, for instance in an application with compatible auto-configuration:
 
 ```java
 import java.util.List;
@@ -257,11 +257,11 @@ public class CassandraConversionConfig {
 }
 ```
 
-Đây là một ví dụ về **đăng ký converter**, không phải cấu hình toàn bộ kết nối/session. Tùy phiên bản Spring Boot/Spring Data Cassandra và việc dự án có tự cấu hình `CassandraMappingContext`/`CassandraConverter` hay không, cần bảo đảm bean custom conversions này được thực sự sử dụng bởi mapping converter và không vô tình thay thế các chuyển đổi khác đang cần. Kiểm chứng bằng bài test round-trip qua Cassandra.
+This is an example of **converter registration**, not a full connection/session configuration. Depending on your Spring Boot/Spring Data Cassandra version and whether the project manually configures `CassandraMappingContext`/`CassandraConverter`, ensure this custom conversions bean is actually used by the mapping converter and does not inadvertently override other needed conversions. Verify with a round-trip test against Cassandra.
 
-### 6.1. Diễn giải legacy ở tầng nghiệp vụ
+### 6.1. Interpreting legacy data at the business layer
 
-Ví dụ service chấp nhận `"paid"` của V1 và `"PAID"` của V2 như cùng một trạng thái, nhưng không tự giả định những giá trị mới là `PAID`:
+For example, a service accepts `"paid"` from V1 and `"PAID"` from V2 as the same state, without guessing that unknown new values mean `PAID`:
 
 ```java
 import java.util.Locale;
@@ -289,37 +289,37 @@ public final class PaymentStateReader {
 }
 ```
 
-Các trạng thái `MISSING` và `UNRECOGNIZED` có mục đích khác nhau: thiếu giá trị và có giá trị chưa biết. Khi nhận `UNRECOGNIZED`, hệ thống nên giữ `code.raw()` để điều tra, từ chối thao tác nhạy cảm nếu chưa biết semantics và chỉ cho phép chuyển trạng thái sau khi đã hiểu dữ liệu.
+`MISSING` and `UNRECOGNIZED` serve different purposes: absent value vs. unfamiliar value. Upon seeing `UNRECOGNIZED`, the system should preserve `code.raw()` for investigation, reject sensitive actions whose semantics are unknown, and allow state transitions only after the data is understood.
 
-**Tránh mất dữ liệu khi đọc rồi lưu lại.** Nếu một instance cũ đọc `"REFUNDED_V2"` rồi tự đổi thành `"UNKNOWN"` trước khi `save`, thông tin ban đầu bị mất. Giữ raw value trong model hoặc tránh ghi lại trường chưa hiểu giúp giảm nguy cơ đó.
+**Avoid losing data on read-modify-save.** If an older instance reads `"REFUNDED_V2"` and overwrites it with `"UNKNOWN"` before calling `save`, the original data is destroyed. Retaining the raw value in the model or avoiding rewriting unrecognized fields reduces that risk.
 
-### 6.2. Khi nào nên chuyển đổi strict?
+### 6.2. When should conversion be strict?
 
-Không phải mọi converter đều nên tolerant. Với trường định dạng tiền hoặc ID giao dịch, đọc sai có thể gây sai quyết định tài chính. Khi dữ liệu không đúng cấu trúc, **fail fast với thông tin đủ để điều tra** thường phù hợp hơn việc gán số 0 hoặc ID ngẫu nhiên.
+Not every converter should be tolerant. For monetary fields or transaction IDs, misreading data can lead to wrong financial decisions. When data violates structure, **failing fast with enough context to investigate** is usually better than substituting 0 or a random ID.
 
-Ví dụ nguyên tắc:
+Example principle:
 
 ```java
 public long requireTotalMinor(OrderRecord record) {
     Long amount = record.getTotalMinor();
     if (amount == null) {
         throw new IllegalStateException(
-                "Thiếu total_minor cho đơn hàng " +
+                "Missing total_minor for order " +
                 record.getKey().getOrderId());
     }
     if (amount < 0) {
         throw new IllegalStateException(
-                "total_minor không hợp lệ");
+                "Invalid total_minor");
     }
     return amount;
 }
 ```
 
-Phương thức trên minh họa validation nghiệp vụ và giả định đã hoàn thiện getter của `OrderRecord`/`OrderKey`. Trong production, ghi log cần tuân thủ chính sách bảo mật; chỉ dùng ID cần thiết, không đưa toàn bộ payload nhạy cảm vào log lỗi.
+This method illustrates domain validation and assumes getters on `OrderRecord`/`OrderKey` are implemented. In production, logging must comply with security policies; include only necessary IDs and never dump sensitive payloads into error logs.
 
-## 7. Kiểm tra dữ liệu thô trước khi quy lỗi cho converter
+## 7. Inspect raw data before blaming the converter
 
-Khi lỗi xảy ra ở một bản ghi cụ thể, có thể dùng `CqlSession` của Java Driver 4 để kiểm tra giá trị CQL trực tiếp, tách khỏi entity mapping:
+When an error occurs on a specific record, you can use Java Driver 4's `CqlSession` to inspect raw CQL values directly, isolated from entity mapping:
 
 ```java
 import java.time.LocalDate;
@@ -344,129 +344,129 @@ public void inspectDay(
         Integer version = row.isNull("data_version")
                 ? null : row.getInt("data_version");
 
-        // Kiểm tra/ghi nhận có kiểm soát rawStatus, amount, version.
-        // Không ghi dữ liệu nhạy cảm vào log của production.
+        // Perform controlled inspection/recording of rawStatus, amount, version.
+        // Do not log sensitive data to production logs.
     }
 }
 ```
 
-Với `Row` của driver, kiểm tra `isNull` **trước khi** dùng getter trả về primitive để không vô tình diễn giải thiếu dữ liệu như một giá trị mặc định. Bản ghi được chọn giới hạn trong một partition; nếu không biết partition key, cần kế hoạch đối soát dữ liệu phù hợp thay vì quét toàn cluster trong request người dùng.
+With the driver's `Row`, check `isNull` **before** calling getters that return primitives so missing data is not accidentally interpreted as a default value. The query selects within a single partition; if the partition key is unknown, plan an offline reconciliation job rather than scanning the entire cluster inside a user request.
 
-`CqlTemplate` cũng cho phép truy vấn với `RowMapper` để kiểm tra hoặc chuyển dữ liệu ở mức CQL, còn `CassandraTemplate` và Repository sử dụng mapping metadata của entity. Đọc thô là một **bước chẩn đoán**, không phải lý do để chuyển toàn bộ truy cập dữ liệu của ứng dụng xuống tầng driver.
+`CqlTemplate` also lets you query with a `RowMapper` to inspect or transform data at the CQL level, whereas `CassandraTemplate` and repositories use entity mapping metadata. Raw reading is a **diagnostic step**, not a reason to push all application data access down to the driver layer.
 
-**Phân biệt schema và giá trị null:** ví dụ này giả định các cột đã tồn tại trong bảng. Nếu `data_version` chưa được `ALTER TABLE` thêm vào schema, việc `SELECT data_version` sẽ thất bại; không thể sửa bằng `row.isNull("data_version")`.
+**Distinguish schema from null values:** this example assumes the columns already exist in the table. If `data_version` has not yet been added via `ALTER TABLE`, `SELECT data_version` will fail; `row.isNull("data_version")` cannot fix that.
 
-## 8. Dữ liệu phiên bản cũ: tiến hóa mà không phá ứng dụng đang chạy
+## 8. Legacy data: evolving without breaking running applications
 
-Khi cần thêm `source_channel` cho đơn hàng, một thay đổi theo hướng **expand → migrate → contract** dễ vận hành hơn việc deploy tất cả cùng lúc.
+When adding `source_channel` to orders, an **expand → migrate → contract** rollout is far safer operationally than deploying everything at once.
 
-### Giai đoạn 1: mở rộng schema
+### Phase 1: expand the schema
 
 ```sql
 ALTER TABLE orders_by_tenant_day
 ADD source_channel text;
 ```
 
-Sau migration, các hàng cũ đọc cột `source_channel` thường trả `null`. Writer cũ tiếp tục không ghi cột mới; reader mới phải chấp nhận trường hợp thiếu trong giai đoạn chuyển tiếp. Trước khi triển khai code tham chiếu cột, cần xác minh schema agreement và metadata trên cluster.
+After the migration, old rows reading `source_channel` typically return `null`. Older writers continue omitting the new column; new readers must tolerate missing values during the transition window. Before deploying code referencing the column, verify schema agreement and metadata across the cluster.
 
-### Giai đoạn 2: reader/writer tương thích
+### Phase 2: compatible readers and writers
 
 ```java
 @Column("source_channel")
 private String sourceChannel;
 ```
 
-Nếu API cũ không biết `source_channel`, reader mới có thể hiển thị giá trị `"Chưa xác định"` **mà không tự ghi mặc định này vào Cassandra**. Nếu nghiệp vụ cần phân biệt “không có thông tin” với “khách hàng chủ động chọn Unknown”, phải thêm quy tắc hoặc dữ liệu phân biệt, thay vì gộp hai trạng thái vào một string.
+If old APIs do not know `source_channel`, new readers can display `"Unspecified"` **without writing that default back into Cassandra**. If the business needs to distinguish "no information" from "customer actively selected Unknown", add distinguishing rules or fields rather than collapsing both states into one string.
 
-Writer mới bắt đầu ghi `source_channel` theo chuẩn; với event format hoặc giao thức cũ, có thể cần lớp dịch ở biên hệ thống. Trong thời gian rolling deployment, các instance cũ và mới có thể cùng ghi; do đó cần đánh giá tính tương thích cả hai chiều.
+New writers start populating `source_channel` canonically; for legacy event formats or protocols, an edge translation layer may be needed. During rolling deployments, old and new instances can write concurrently, so evaluate bidirectional compatibility.
 
-### Giai đoạn 3: backfill và kiểm tra
+### Phase 3: backfill and verification
 
-Backfill dữ liệu cũ nên có:
+Backfilling historical data should have:
 
-- **Nguồn xác định các partition cần đọc**, ví dụ danh sách tenant/ngày hoặc event log; không mặc định `SELECT *` toàn bảng là đường đọc an toàn.
-- **Checkpoint và tốc độ giới hạn**, để có thể dừng/chạy tiếp mà không ảnh hưởng lớn đến p95/p99 của truy vấn sản phẩm.
-- **Quy tắc ưu tiên giá trị mới**, tránh backfill chậm ghi đè giá trị do writer mới đã tạo.
-- **Chính sách TTL/timestamp**, tránh vô tình kéo dài tuổi thọ bản ghi đã gần hết hạn hoặc làm dữ liệu đã xóa sống lại.
-- **Đối soát theo partition/bucket**, lấy mẫu có mục tiêu, ghi nhận tỷ lệ null/unknown và lỗi chuyển đổi.
+- **A deterministic source of partitions to read**, such as a tenant/day list or event log; never assume a full-table `SELECT *` is a safe read path.
+- **Checkpointing and rate limiting**, so you can pause/resume without degrading p95/p99 latency for production queries.
+- **Rules favoring newer values**, preventing a slow backfill from overwriting newer values written by updated writers.
+- **TTL/timestamp policies**, avoiding accidentally extending the lifetime of nearly expired records or resurrecting deleted data.
+- **Partition/bucket reconciliation**, targeted sampling, and tracking rates of null/unknown and conversion errors.
 
-Khi dữ liệu đạt tiêu chí, reader có thể chuyển sang logic yêu cầu trường mới chặt chẽ hơn. Chỉ loại bỏ xử lý legacy ở một bước riêng sau khi mọi nguồn dữ liệu cũ và các bản ứng dụng cũ đã ngừng hoạt động.
+Once the data meets criteria, readers can transition to stricter logic requiring the new field. Remove legacy handling only in a separate step after all old data sources and older application versions have been retired.
 
 ```mermaid
 flowchart LR
-    A["Cũ: không có source_channel"] --> B["ALTER TABLE ADD"]
-    B --> C["Reader chịu được null"]
-    C --> D["Writer mới ghi giá trị chuẩn"]
-    D --> E["Backfill có giới hạn tải"]
-    E --> F["Đối soát và chuyển reader"]
-    F --> G["Gỡ xử lý legacy khi an toàn"]
+    A["Old: no source_channel"] --> B["ALTER TABLE ADD"]
+    B --> C["Reader tolerates null"]
+    C --> D["New writer writes canonical value"]
+    D --> E["Rate-limited backfill"]
+    E --> F["Reconcile and switch reader"]
+    F --> G["Remove legacy handling when safe"]
 ```
 
-### Dữ liệu có `data_version` không phải lời giải duy nhất
+### Having `data_version` is not a silver bullet
 
-Một trường `data_version` giúp nhận biết định dạng hàng, nhưng phải duy trì **quy ước ghi nhất quán**. Khi đọc hàng không có version, không nên tùy tiện kết luận thuộc V1 nếu không có bằng chứng. Có thể dùng dấu hiệu cấu trúc có kiểm soát, mốc migration, writer version, hoặc bảng đối soát để xác định nguồn gốc.
+A `data_version` field helps identify row formats, provided a **consistent writing convention** is enforced. When reading rows lacking a version, do not arbitrarily conclude they belong to V1 without evidence. Use controlled structural indicators, migration milestones, writer versions, or reconciliation tables to determine provenance.
 
-Hệ thống cần phân biệt **schema version** của bảng Cassandra với **data format version** của từng hàng. Schema V3 không có nghĩa mọi hàng trong bảng đều được backfill sang format V3.
+Systems must distinguish the **schema version** of a Cassandra table from the **data format version** of individual rows. Schema V3 does not mean every row in the table has been backfilled to format V3.
 
-## 9. Phân loại chiến lược chuyển đổi cho production
+## 9. Classifying conversion strategies for production
 
-| Chiến lược | Cách hoạt động | Phù hợp khi | Nguy cơ chính |
+| Strategy | How it works | Best suited when | Primary risk |
 | --- | --- | --- | --- |
-| **Strict** | Gặp giá trị lạ hoặc thiếu dữ liệu bắt buộc thì báo lỗi | Tiền, phân quyền, trạng thái giao dịch nhạy cảm | Có thể làm API lỗi nếu dữ liệu cũ chưa được xử lý |
-| **Tolerant + giữ raw** | Chấp nhận mã chưa biết, lưu giá trị gốc và đánh dấu không nhận diện | Các mã trạng thái phát triển giữa nhiều phiên bản service | Nếu nghiệp vụ dùng UNKNOWN để quyết định tự động thì dễ sai |
-| **Fallback khi đọc** | Hiển thị giá trị mặc định mà không ghi ngược | Cột hiển thị tùy chọn mới được bổ sung | Có thể che tỷ lệ dữ liệu thiếu nếu không đo |
-| **Backfill** | Chuyển dữ liệu lịch sử sang định dạng mới | Cần chuẩn hóa để phục vụ truy vấn/thống kê | Tăng tải, thay TTL/timestamp hoặc ghi đè dữ liệu mới |
-| **Dual-read / dual-write có giai đoạn** | Tạm hỗ trợ định dạng/bảng cũ và mới | Chuyển access pattern hoặc schema lớn | Chi phí vận hành và xử lý lỗi một phần |
+| **Strict** | Fails on unfamiliar values or missing required data | Money, authorization, sensitive transaction states | Can break APIs if legacy data has not been remediated |
+| **Tolerant + preserve raw** | Accepts unknown codes, keeps raw value, and marks unrecognized | Status codes evolving across multiple service versions | Easy to misbehave if business logic makes automated decisions on UNKNOWN |
+| **Read-time fallback** | Displays a default value without writing it back | Newly added optional display columns | Can mask missing-data rates if not measured |
+| **Backfill** | Transforms historical data to the new format | Normalization is needed for queries or analytics | Adds cluster load, alters TTL/timestamps, or overwrites newer data |
+| **Phased dual-read / dual-write** | Temporarily supports both old and new formats/tables | Major access-pattern or schema migrations | Operational complexity and partial failure handling |
 
-Trường hợp lỗi định dạng thật phải được ghi nhận, không nên chuyển tất cả về “giá trị mặc định an toàn”. Mỗi trường cần phân loại rõ: **nullable hợp lệ**, **nullable do legacy**, **không hợp lệ**, hay **giá trị mới chưa được hỗ trợ**.
+Genuine format errors must be recorded rather than turned into "safe default values". Classify each field clearly: **validly nullable**, **legacy-nullable**, **invalid**, or **unsupported future value**.
 
-## 10. Kiểm thử những đường dữ liệu ít gặp
+## 10. Testing uncommon data paths
 
-Một bộ integration test với Cassandra/Testcontainers (hoặc cluster thử nghiệm tương đương) nên xác minh những trường hợp có rủi ro thực:
+An integration test suite with Cassandra/Testcontainers (or an equivalent test cluster) should verify real-risk scenarios:
 
-1. **Bản ghi hiện tại:** ghi/đọc một hàng có đủ cột; converter round-trip giữ nguyên `status_code`.
-2. **Hàng legacy:** ghi bằng CQL không truyền `data_version`/`total_minor`, sau đó dùng repository đọc và kiểm tra `null` được giữ đúng.
-3. **Giá trị chưa biết:** lưu `"REFUNDED_V2"`, đọc thành `StatusCode` vẫn giữ raw; service trả `UNRECOGNIZED` mà không tự đổi raw.
-4. **Chuỗi rỗng và dữ liệu sai:** quyết định phải xử lý lỗi tại converter hoặc validation, không âm thầm thay bằng giá trị khác.
-5. **Null so với UNSET:** với một hàng đã có `status_code`, thử thao tác cập nhật có tham số null và một thao tác bỏ qua trường; xác nhận hành vi đúng theo driver và câu CQL dùng thực tế.
-6. **Schema cũ:** thử ứng dụng mới trước khi có cột; xác nhận lỗi được phát hiện ở giai đoạn migration/deploy thay vì bị hiểu là null.
-7. **Backfill và retry:** chạy lại thao tác cập nhật trên cùng khóa, kiểm tra không làm mất dữ liệu mới hoặc thay đổi TTL ngoài dự kiến.
-8. **Truy vấn theo khóa:** repository cung cấp đủ partition key và giới hạn kết quả; không lạm dụng `ALLOW FILTERING` để bù cho thiết kế bảng.
+1. **Current record:** write/read a row with all columns populated; round-trip converter preserves `status_code`.
+2. **Legacy row:** insert via CQL omitting `data_version`/`total_minor`, then read via repository and verify `null` is preserved properly.
+3. **Unknown value:** store `"REFUNDED_V2"`, read into `StatusCode` keeping raw value; service returns `UNRECOGNIZED` without altering raw data.
+4. **Empty strings and malformed data:** verify conversion or validation fails explicitly instead of silently substituting another value.
+5. **Null vs. UNSET:** on a row with an existing `status_code`, test an update passing null and an operation omitting/unsetting the field; verify actual behavior under your driver and CQL statement.
+6. **Old schema:** test new application code before the column exists; confirm failure surfaces during migration/deploy checks rather than being misread as null.
+7. **Backfill and retries:** re-run update operations on the same key and verify newer data is not lost and TTLs are not unexpectedly altered.
+8. **Key-based queries:** repository supplies full partition keys and bounds results; do not abuse `ALLOW FILTERING` to compensate for table design.
 
-Nếu chỉ test một `Converter.convert("PAID")` thì chưa đủ để chứng minh các mapping và codec thực sự được kích hoạt qua Spring Data Cassandra. Cần ít nhất một test **ghi/đọc entity trên Cassandra** để kiểm tra chuỗi chuyển đổi đầy đủ.
+Testing only `Converter.convert("PAID")` is insufficient to prove mappings and codecs are actually wired through Spring Data Cassandra. You need at least one test **writing/reading entities against Cassandra** to verify the complete conversion chain.
 
-## 11. Quan sát và xử lý sự cố thực tế
+## 11. Observability and real-world incident handling
 
-Trong giai đoạn chuyển phiên bản dữ liệu, nên theo dõi tách biệt:
+During data version transitions, monitor separately:
 
-- Số lượng và tỷ lệ `status_code` bị thiếu, không nhận diện hoặc vi phạm định dạng.
-- Số lỗi chuyển đổi/codec/mapping, phân loại theo tên bảng, cột, phiên bản ứng dụng và operation (không ghi payload nhạy cảm).
-- Số hàng legacy đã backfill, còn tồn, thất bại và phải retry.
-- Số tombstone hoặc dấu hiệu đọc chậm sau các hoạt động xóa/ghi null hàng loạt.
-- Latency p95/p99, timeout, mức fan-out, paging và tải partition khi migration đang chạy.
+- Counts and rates of missing, unrecognized, or malformed `status_code` values.
+- Conversion/codec/mapping error counts grouped by table, column, application version, and operation (without logging sensitive payloads).
+- Counts of legacy rows backfilled, remaining, failed, and retried.
+- Tombstone counts or slow-read symptoms following bulk deletes or null writes.
+- p95/p99 latency, timeouts, fan-out, paging, and partition load while migrations run.
 
-Khi có lỗi hàng loạt, hãy **khoanh vùng bản phát hành và định dạng dữ liệu**, đọc một số hàng ở tầng CQL để xác minh nguyên nhân, rồi tắt feature hoặc chuyển reader về đường tương thích cũ nếu đã có sẵn. Không chạy cập nhật đại trà để “sửa hết null” khi chưa hiểu ngữ nghĩa, vì điều đó có thể ghi đè những trạng thái cần giữ hoặc tạo lượng tombstone lớn.
+When mass errors occur, **isolate the offending release and data format**, inspect sample rows at the CQL layer to confirm root cause, and disable the feature or switch readers back to the compatible legacy path if prepared. Never run mass updates to "fix all nulls" without understanding their semantics, as doing so can overwrite states that should be preserved or create massive tombstones.
 
-## 12. Bài tập tình huống
+## 12. Scenario exercises
 
-**Tình huống A.** Một hàng V1 chưa có `total_minor`. Entity hiện tại dùng `long totalMinor`; API hiển thị `0` và coi đơn hàng đã miễn phí. Cần chỉnh gì?
+**Scenario A.** A V1 row lacks `total_minor`. The current entity uses `long totalMinor`; the API displays `0` and treats the order as free. What should change?
 
-**Gợi ý:** Dùng `Long` để giữ thông tin thiếu dữ liệu, kiểm tra ở service, xác định cách tính/đối soát dữ liệu V1. Không tự suy ra `0` khi Cassandra không có giá trị.
+**Hint:** Use `Long` to preserve missing-data information, check in the service, and define how V1 records are calculated/reconciled. Never infer `0` when Cassandra holds no value.
 
-**Tình huống B.** Người dùng gửi PATCH chỉ đổi `total_minor`, nhưng service tạo `OrderRecord` với `statusCode = null` rồi lưu toàn entity. Nguy cơ?
+**Scenario B.** A user sends a PATCH updating only `total_minor`, yet the service constructs an `OrderRecord` with `statusCode = null` and saves the full entity. What is the risk?
 
-**Gợi ý:** Tùy statement và cấu hình ghi, trạng thái cũ có thể bị xóa/tạo tombstone. Phân biệt trường không gửi và trường muốn xóa, rồi cập nhật đúng cột hoặc dùng cơ chế UNSET đã được kiểm chứng.
+**Hint:** Depending on the statement and write configuration, the old status may be deleted / create a tombstone. Distinguish omitted fields from fields meant to be cleared, then update only the targeted column or use a verified UNSET mechanism.
 
-**Tình huống C.** Service cũ chỉ biết `"NEW"` và `"PAID"`. Service mới bắt đầu ghi `"REFUNDED"`. Có nên để converter của service cũ tự đổi mọi giá trị khác thành `"NEW"`?
+**Scenario C.** An old service only knows `"NEW"` and `"PAID"`. A new service starts writing `"REFUNDED"`. Should the old service's converter automatically turn any unrecognized value into `"NEW"`?
 
-**Gợi ý:** Không. Cần giữ raw value, phân biệt `UNRECOGNIZED`, chặn hành động không an toàn hoặc nâng cấp reader trước khi writer tạo mã mới. Ghi lại `"NEW"` sẽ phá hủy trạng thái thực tế.
+**Hint:** No. Preserve the raw value, distinguish `UNRECOGNIZED`, block unsafe actions, or upgrade readers before writers emit new codes. Writing `"NEW"` back destroys the real state.
 
-**Tình huống D.** Vừa thêm cột `source_channel` trong mã Java, nhưng production chưa chạy `ALTER TABLE`. API gặp lỗi khi truy vấn. Đây có phải trường hợp cột trả null?
+**Scenario D.** `source_channel` was just added in Java code, but production has not run `ALTER TABLE` yet. The API errors on queries. Is this a case of the column returning null?
 
-**Gợi ý:** Không. Cột chưa tồn tại trong schema là lỗi schema/CQL. Chạy migration theo quy trình có kiểm soát, xác minh schema agreement rồi mới sử dụng cột mới; converter không sửa được tình trạng này.
+**Hint:** No. A column absent from the schema is a schema/CQL error. Run the migration through a controlled process, verify schema agreement, and only then reference the new column; converters cannot fix this condition.
 
-## Kết luận
+## Conclusion
 
-Trong Spring Data Cassandra, **`null` không chỉ là một giá trị Java**: cần hiểu nó trong mối quan hệ với cell vắng giá trị, thao tác ghi xóa, UNSET, schema và các phiên bản dữ liệu đang đồng tồn tại. Converter nên thực hiện phép chuyển đổi rõ ràng, bảo toàn dữ liệu gốc khi cần và báo lỗi có kiểm soát khi gặp dữ liệu sai; service chịu trách nhiệm quyết định cách diễn giải nghiệp vụ.
+In Spring Data Cassandra, **`null` is more than just a Java value**: it must be understood in relation to absent cells, delete/null writes, UNSET, schemas, and coexisting data versions. Converters should perform clear transformations, preserve original data when necessary, and fail in a controlled way on bad data; services own business interpretation decisions.
 
-Khi nâng cấp hệ thống, hãy triển khai theo thứ tự **mở rộng schema → reader tương thích → writer mới → backfill và đối soát → bỏ đường legacy khi an toàn**. Kiểm thử đủ null, unknown, lỗi codec, retry, TTL và access pattern giúp giữ đúng dữ liệu qua các phiên bản mà vẫn kiểm soát được hiệu năng truy vấn trên Apache Cassandra phân tán.
+When upgrading systems, roll out in order: **expand schema → compatible readers → new writers → backfill and reconcile → remove legacy paths when safe**. Thoroughly testing nulls, unknown values, codec errors, retries, TTLs, and access patterns keeps data accurate across versions while maintaining predictable query performance on distributed Apache Cassandra.

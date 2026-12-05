@@ -1,87 +1,87 @@
-# Retry có giới hạn với lỗi tạm thời
+# Bounded Retries for Transient Errors
 
-Tool calling có thể phụ thuộc vào nhiều dịch vụ bên ngoài: database, HTTP API, hệ thống vận chuyển, thanh toán hoặc model provider. Những dịch vụ này đôi khi lỗi tạm thời do mạng chập chờn, quá tải hoặc giới hạn lưu lượng. Retry giúp thử lại khi lỗi có khả năng tự hết, nhưng retry không giới hạn có thể làm hệ thống quá tải hơn, kéo dài request và lặp lại thao tác ghi.
+Tool calling may depend on multiple external services: databases, HTTP APIs, shipping systems, payment gateways, or model providers. These services occasionally suffer transient failures from flaky networks, overload, or rate limiting. Retries help recover when an error is likely to clear on its own, whereas unbounded retries can overload systems further, prolong requests, and duplicate write operations.
 
-Một chính sách retry an toàn cần trả lời bốn câu hỏi: lỗi nào được phép thử lại, tối đa bao nhiêu lần, chờ bao lâu giữa các lần thử và request còn đủ thời gian hay không. Với tool có tác động ghi dữ liệu, còn phải xác định thao tác có thể lặp lại an toàn hay cần idempotency key.
+A safe retry policy must answer four questions: which errors may be retried, at most how many times, how long to wait between attempts, and whether the request still has enough time remaining. For tools that write data, you must also determine whether the operation can be safely repeated or requires an idempotency key.
 
-## Sau bài học, bạn có thể
+## Learning Objectives
 
-- Phân biệt lỗi tạm thời với lỗi nghiệp vụ hoặc lỗi cấu hình không nên retry.
-- Chọn đúng lớp để retry: model provider, HTTP/database client hay service được tool gọi.
-- Giới hạn số lần thử, thời gian backoff và tổng thời gian thực thi.
-- Dùng exponential backoff và jitter để giảm các đợt retry đồng loạt.
-- Tôn trọng `Retry-After` khi upstream yêu cầu giãn cách.
-- Kết hợp retry với deadline của toàn request.
-- Bảo vệ thao tác ghi bằng idempotency key và cơ chế đối soát.
-- Kiểm thử retry, exhausted attempts, cancellation và hành vi khi có nhiều request đồng thời.
+- Distinguish transient failures from business or configuration errors that must not be retried.
+- Choose the right layer for retries: model provider, HTTP/database client, or the service invoked by the tool.
+- Bound attempt counts, backoff durations, and total execution time.
+- Use exponential backoff and jitter to reduce synchronized retry bursts.
+- Respect `Retry-After` when upstream requests spacing.
+- Combine retries with the overall request deadline.
+- Protect write operations with idempotency keys and reconciliation mechanisms.
+- Test retries, exhausted attempts, cancellation, and behavior under concurrent requests.
 
-## Retry giải quyết vấn đề gì?
+## What Problem Do Retries Solve?
 
-Một lỗi tạm thời có thể biến mất nếu thử lại sau một khoảng ngắn. Ví dụ:
+A transient error may disappear if retried after a short pause. Examples:
 
-- Kết nối TCP bị reset trong lúc dịch vụ đích đang khởi động lại.
-- API trả HTTP 503 do đang quá tải trong thời gian ngắn.
-- API trả HTTP 429 và yêu cầu client giảm tốc độ.
-- Một lần truy vấn gặp lỗi kết nối database tạm thời.
-- Model provider bị timeout hoặc lỗi gateway trong một lần gọi.
+- A TCP connection is reset while the target service is restarting.
+- An API returns HTTP 503 due to brief overload.
+- An API returns HTTP 429 asking the client to slow down.
+- A query hits a temporary database connection failure.
+- The model provider experiences a timeout or gateway error on a single call.
 
-Ngược lại, retry không thể sửa một yêu cầu sai hoặc một chính sách bị từ chối. Nếu model tạo JSON sai schema, người dùng không có quyền truy cập tài nguyên hoặc mã đơn hàng không tồn tại, thử lại cùng đầu vào thường chỉ tạo thêm tải mà không thay đổi kết quả.
+Conversely, retries cannot fix an invalid request or a rejected policy. If the model generates schema-invalid JSON, the user lacks permission to access a resource, or an order ID does not exist, retrying with the same input only adds load without changing the result.
 
-Retry cần có giới hạn. Mục tiêu là tăng khả năng hoàn thành khi lỗi thực sự tạm thời, đồng thời giữ thời gian và tải hệ thống trong ngân sách có thể dự đoán.
+Retries must be bounded. The goal is to improve completion rates when failures are genuinely transient, while keeping latency and system load within a predictable budget.
 
-## Phân loại lỗi trước khi retry
+## Classify Errors Before Retrying
 
-Không quyết định retry chỉ dựa vào việc có exception. Hãy ánh xạ lỗi từ thư viện hoặc upstream thành nhóm lỗi mà ứng dụng hiểu.
+Do not decide to retry merely because an exception occurred. Map library or upstream errors into error categories understood by the application.
 
-| Loại lỗi | Ví dụ | Retry? | Lý do |
+| Error type | Examples | Retry? | Reason |
 |---|---|---:|---|
-| Lỗi kết nối tạm thời | Connection reset, DNS tạm thời, connection refused trong lúc restart | Có điều kiện | Có thể tự phục hồi |
-| Timeout khi đọc dịch vụ | Upstream phản hồi chậm | Có điều kiện | Chỉ thử lại nếu còn deadline và thao tác an toàn |
-| HTTP 429 | Rate limit | Có, theo chính sách | Tôn trọng `Retry-After` và giới hạn tải |
-| HTTP 502/503/504 | Gateway hoặc dịch vụ tạm thời không sẵn sàng | Có điều kiện | Thường là lỗi tạm thời |
-| HTTP 400/422 | Payload hoặc tham số không hợp lệ | Không | Cần sửa dữ liệu hoặc schema |
-| HTTP 401/403 | Chưa xác thực hoặc không đủ quyền | Không | Retry không cấp thêm quyền |
-| HTTP 404 | Tài nguyên không tồn tại | Thường không | Có thể là kết quả nghiệp vụ hợp lệ |
-| HTTP 409 | Xung đột trạng thái hoặc phiên bản | Không mặc định | Cần đọc lại trạng thái hoặc xử lý conflict |
-| Lỗi validation nghiệp vụ | Số lượng âm, trạng thái không cho phép | Không | Đầu vào hoặc quy tắc không hợp lệ |
-| Lỗi cấu hình | API key sai, endpoint sai | Không | Cần sửa cấu hình |
-| Lỗi serialization/schema | Không thể parse response | Không mặc định | Có thể là lỗi hợp đồng, không phải lỗi mạng |
+| Transient connection error | Connection reset, transient DNS failure, connection refused during restart | Conditional | May self-recover |
+| Read timeout on service | Upstream responds slowly | Conditional | Retry only if deadline remains and operation is safe |
+| HTTP 429 | Rate limit | Yes, per policy | Honor `Retry-After` and load limits |
+| HTTP 502/503/504 | Gateway or service temporarily unavailable | Conditional | Usually transient |
+| HTTP 400/422 | Invalid payload or parameters | No | Requires fixing data or schema |
+| HTTP 401/403 | Unauthenticated or forbidden | No | Retrying does not grant permissions |
+| HTTP 404 | Resource does not exist | Usually no | May be a valid business outcome |
+| HTTP 409 | State or version conflict | Not by default | Must re-read state or resolve conflict |
+| Business validation error | Negative quantity, disallowed state | No | Invalid input or rule |
+| Configuration error | Wrong API key, wrong endpoint | No | Requires configuration fix |
+| Serialization/schema error | Unable to parse response | Not by default | May be a contract error, not a network failure |
 
-Các mã HTTP chỉ là tín hiệu ban đầu. Một số API dùng 404 cho tài nguyên tạm thời chưa được đồng bộ, hoặc dùng 409 cho một tình huống có thể thử lại sau khi đọc trạng thái mới. Hãy theo hợp đồng của dịch vụ thay vì áp dụng danh sách mã chung một cách máy móc.
+HTTP status codes are only an initial signal. Some APIs use 404 for resources not yet synchronized, or 409 for a scenario retryable after reading updated state. Follow the service's contract rather than applying a generic status code list mechanically.
 
-Nên tạo exception có ý nghĩa trong ứng dụng, ví dụ `TransientShippingException`, `PermanentRequestException` hoặc `RateLimitException`. Lớp retry chỉ xử lý nhóm lỗi được cho phép, thay vì bắt mọi `Exception`.
+Define meaningful exceptions in the application, such as `TransientShippingException`, `PermanentRequestException`, or `RateLimitException`. The retry layer should handle only permitted error categories rather than catching every `Exception`.
 
-## Chọn đúng nơi đặt retry
+## Choose the Right Layer for Retries
 
-Trong một ứng dụng Spring AI, có thể có nhiều lớp thực hiện request:
+In a Spring AI application, multiple layers can issue requests:
 
 ~~~mermaid
 flowchart TD
     A[ChatClient / ToolCallingAdvisor] --> B[Model provider client]
     A --> C[ToolCallback]
-    C --> D[Service nghiệp vụ]
+    C --> D[Business service]
     D --> E[HTTP client / database client]
-    B --> F[Retry của model provider]
-    E --> G[Retry của dependency]
-    D --> H[Quy tắc retry nghiệp vụ]
+    B --> F[Model provider retry]
+    E --> G[Dependency retry]
+    D --> H[Business retry rules]
 ~~~
 
-Mỗi lớp có trách nhiệm riêng:
+Each layer has a distinct responsibility:
 
-- **Model provider client:** retry request tới model theo cấu hình của integration đang dùng.
-- **HTTP/database client:** xử lý lỗi kết nối hoặc phản hồi tạm thời ở tầng transport.
-- **Service được tool gọi:** áp dụng retry có hiểu biết về nghiệp vụ, deadline và idempotency.
-- **Tool-calling loop:** điều phối model và tool. Không nên retry toàn bộ hội thoại chỉ vì một dependency bên trong tool gặp lỗi tạm thời.
+- **Model provider client:** retries requests to the model according to the integration's configuration.
+- **HTTP/database client:** handles connection or transient transport-level response failures.
+- **Service invoked by the tool:** applies retries aware of business semantics, deadlines, and idempotency.
+- **Tool-calling loop:** orchestrates the model and tools. Do not retry the entire conversation just because a dependency inside one tool hits a transient error.
 
-Ví dụ tool `getShippingStatus` gọi một API vận chuyển. Nếu API bị reset kết nối, retry nên nằm trong `ShippingService` hoặc client của nó. Khi service trả kết quả, callback hoàn thành một lần và tool-calling loop tiếp tục bình thường.
+For example, a `getShippingStatus` tool calls a shipping API. If the API resets the connection, retries should live in `ShippingService` or its client. When the service returns a result, the callback finishes once and the tool-calling loop proceeds normally.
 
-Nếu retry toàn bộ `ChatClient.call()`, ứng dụng có thể gọi model lại, tạo tool call mới và thực thi lại các thao tác đã thành công trước đó. Cách này tăng chi phí token và có thể gây tác dụng phụ trùng lặp.
+If you retry the entire `ChatClient.call()`, the application may re-invoke the model, generate new tool calls, and re-execute operations that already succeeded earlier. That increases token cost and can cause duplicate side effects.
 
-### Phân biệt retry model với retry tool
+### Distinguishing Model Retries from Tool Retries
 
-Cấu hình retry của model provider không tự động áp dụng cho HTTP client mà tool sử dụng. Ngược lại, retry trong service tool không làm model request được thử lại.
+Model provider retry settings do not automatically apply to HTTP clients used by tools. Conversely, retries inside a tool service do not retry the model request.
 
-Ví dụ cấu hình OpenAI chat model trong Spring AI:
+Example OpenAI chat model configuration in Spring AI:
 
 ~~~yaml
 spring:
@@ -91,50 +91,50 @@ spring:
       max-retries: 1
 ~~~
 
-Các property trên thuộc integration OpenAI; provider khác có cấu hình riêng. `max-retries` là số lần thử lại bổ sung theo cách provider integration định nghĩa, nên hãy kiểm tra tài liệu phiên bản đang dùng và tính tổng số lần gọi thực tế.
+These properties belong to the OpenAI integration; other providers have their own settings. `max-retries` specifies additional retry attempts as defined by the provider integration, so check the documentation for your version and calculate the total actual call count.
 
-Không đặt retry ở nhiều tầng mà không tính tổng. Nếu model client có 2 lần thử và tool HTTP client có 3 lần thử, một request có thể tạo nhiều request outbound hơn dự kiến. Ghi rõ retry budget ở từng lớp.
+Do not stack retries at multiple layers without summing them. If the model client makes 2 attempts and the tool's HTTP client makes 3 attempts, a single request can produce more outbound calls than expected. Document the retry budget at each layer.
 
-## Giới hạn số lần thử
+## Bound the Number of Attempts
 
-Một chính sách cần giới hạn số lần thử tối đa. Trong hầu hết cấu hình, `maxAttempts` nên được hiểu là tổng số lần gọi, bao gồm lần đầu tiên.
+A policy must cap the maximum number of attempts. In most configurations, `maxAttempts` should be understood as the total number of calls, including the initial attempt.
 
-Ví dụ:
+Examples:
 
-| Cấu hình | Ý nghĩa |
+| Configuration | Meaning |
 |---|---|
-| `maxAttempts = 1` | Chỉ gọi một lần, không retry |
-| `maxAttempts = 2` | Một lần đầu và tối đa một lần retry |
-| `maxAttempts = 3` | Một lần đầu và tối đa hai lần retry |
+| `maxAttempts = 1` | Call once only, no retries |
+| `maxAttempts = 2` | One initial attempt and at most one retry |
+| `maxAttempts = 3` | One initial attempt and at most two retries |
 
-Không nhầm số lần retry với tổng số lần thử. Tên property giữa thư viện có thể khác nhau: một thư viện nhận `maxAttempts`, thư viện khác nhận `maxRetries`. Hãy kiểm tra ý nghĩa chính xác trước khi cấu hình.
+Do not confuse retry count with total attempt count. Property names vary across libraries: one library accepts `maxAttempts`, another accepts `maxRetries`. Verify the exact meaning before configuring.
 
-Với dependency quan trọng, bắt đầu bằng số lần thử nhỏ, thường là 2 hoặc 3 tổng lần thử. Nếu dịch vụ vẫn lỗi sau giới hạn, dừng và trả lỗi có cấu trúc để tầng trên xử lý.
+For critical dependencies, start with a small attempt count, typically 2 or 3 total attempts. If the service still fails after the cap, stop and return a structured error for upper layers to handle.
 
-## Exponential backoff và jitter
+## Exponential Backoff and Jitter
 
-Thử lại ngay lập tức có thể làm dịch vụ đang quá tải nhận thêm một đợt request dồn dập. Exponential backoff tăng dần khoảng chờ sau mỗi lần thất bại.
+Immediate retries can hit an already overloaded service with another wave of simultaneous requests. Exponential backoff increases the wait interval after each failure.
 
-Ví dụ với thời gian ban đầu 200 ms và hệ số nhân 2:
+Example with a 200 ms initial delay and multiplier 2:
 
-| Lần thử tiếp theo | Backoff trước jitter |
+| Next attempt | Backoff before jitter |
 |---|---:|
-| Sau lần thử 1 | 200 ms |
-| Sau lần thử 2 | 400 ms |
-| Sau lần thử 3 | 800 ms |
-| Sau lần thử 4 | 1.600 ms |
+| After attempt 1 | 200 ms |
+| After attempt 2 | 400 ms |
+| After attempt 3 | 800 ms |
+| After attempt 4 | 1,600 ms |
 
-Cần đặt một mức trần để backoff không tăng vô hạn. Jitter thêm một khoảng ngẫu nhiên để các client không đồng loạt retry cùng thời điểm. Một công thức full jitter thường dùng:
+Set an upper cap so backoff does not grow without bound. Jitter adds randomness so clients do not retry at the exact same instant. A common full-jitter formula:
 
 `delay = random(0, min(maxDelay, initialDelay × 2^(attempt - 1)) )`
 
-Ví dụ với `initialDelay=200 ms` và `maxDelay=2 s`, lần retry thứ ba có khoảng chờ ngẫu nhiên từ 0 đến 800 ms, thay vì tất cả client cùng chờ đúng 800 ms.
+For example, with `initialDelay=200 ms` and `maxDelay=2 s`, the third retry waits a random duration from 0 to 800 ms, rather than every client waiting exactly 800 ms together.
 
-Không dùng backoff dài hơn thời gian request còn lại. Nếu request chỉ còn 300 ms nhưng chính sách đề xuất chờ 800 ms, không nên ngủ rồi gọi dependency sau khi deadline đã hết.
+Never sleep for a backoff longer than the remaining request time. If a request only has 300 ms left while the policy suggests waiting 800 ms, do not sleep and then call the dependency after the deadline has expired.
 
-## Ví dụ dùng Spring Retry
+## Example Using Spring Retry
 
-Spring Retry cung cấp `RetryTemplate` để đóng gói số lần thử, loại exception được retry và backoff policy. Ví dụ dưới đây retry một lỗi tạm thời của dịch vụ vận chuyển:
+Spring Retry provides `RetryTemplate` to encapsulate attempt counts, retryable exception types, and backoff policies. The example below retries a transient failure from a shipping service:
 
 ~~~java
 import org.springframework.retry.backoff.ExponentialRandomBackOffPolicy;
@@ -163,7 +163,7 @@ RetryTemplate shippingRetryTemplate() {
 }
 ~~~
 
-Sử dụng trong service:
+Using it in a service:
 
 ~~~java
 @Service
@@ -187,31 +187,31 @@ public class ShippingService {
 }
 ~~~
 
-Trong cấu hình này:
+In this configuration:
 
-- `SimpleRetryPolicy(3, ...)` cho phép tối đa ba lần thử tổng cộng.
-- Chỉ `TransientShippingException` được retry.
-- `ExponentialRandomBackOffPolicy` tăng thời gian chờ theo cấp số nhân và thêm ngẫu nhiên.
-- Nếu hết số lần thử, exception cuối cùng được ném ra cho caller.
+- `SimpleRetryPolicy(3, ...)` allows at most three total attempts.
+- Only `TransientShippingException` is retried.
+- `ExponentialRandomBackOffPolicy` increases wait times exponentially with added randomness.
+- If attempts are exhausted, the last exception is thrown to the caller.
 
-Hãy phân loại exception ở `ShippingGateway` để chỉ ánh xạ lỗi thực sự tạm thời thành `TransientShippingException`. Không bọc mọi lỗi thành exception này, nếu không lỗi validation hoặc quyền truy cập cũng sẽ bị retry.
+Classify exceptions in `ShippingGateway` so only genuinely transient failures map to `TransientShippingException`. Do not wrap every error in this exception, or validation and authorization errors will also be retried.
 
-Spring Retry cần dependency tương ứng trong dự án. Nếu ứng dụng dùng Resilience4j hoặc retry mechanism của HTTP client, có thể dùng cơ chế đó thay thế; tránh bọc nhiều retry policy chồng lên nhau mà không có ngân sách tổng.
+Spring Retry requires its dependency in the project. If the application uses Resilience4j or an HTTP client's built-in retry mechanism, use that instead; avoid nesting multiple retry policies on top of each other without a combined budget.
 
-## Kết hợp retry với deadline toàn request
+## Combining Retries with an Overall Request Deadline
 
-Retry phải tôn trọng deadline của request. Mỗi lần thử, thời gian còn lại giảm; cả backoff cũng tiêu thụ ngân sách.
+Retries must honor the request deadline. With each attempt, remaining time shrinks; backoff also consumes budget.
 
-Một quy trình phù hợp:
+An appropriate workflow:
 
-1. Kiểm tra deadline trước khi bắt đầu lần thử.
-2. Tính timeout hiệu lực bằng giá trị nhỏ hơn giữa timeout của dependency và thời gian request còn lại.
-3. Gọi dependency với timeout đó.
-4. Nếu lỗi thuộc nhóm retryable và còn attempt, tính backoff.
-5. Chỉ chờ nếu còn đủ thời gian cho backoff và ít nhất một lần thử có ý nghĩa.
-6. Trước lần thử tiếp theo, kiểm tra deadline lại.
+1. Check the deadline before starting an attempt.
+2. Compute the effective timeout as the smaller of the dependency timeout and remaining request time.
+3. Call the dependency with that timeout.
+4. If the error is retryable and attempts remain, compute backoff.
+5. Wait only if enough time remains for both the backoff and at least one useful attempt.
+6. Before the next attempt, re-check the deadline.
 
-Ví dụ logic minh họa:
+Illustrative logic:
 
 ~~~text
 for attempt from 1 to maxAttempts:
@@ -235,37 +235,37 @@ for attempt from 1 to maxAttempts:
         wait(delay)
 ~~~
 
-`RetryTemplate` ở ví dụ trước không tự biết deadline của request. Nếu dùng nó trong luồng có deadline nghiêm ngặt, hãy tích hợp kiểm tra budget ở từng lần thử và backoff, hoặc dùng retry policy có khả năng tính thời gian còn lại. Đừng chỉ kiểm tra deadline trước khi gọi `RetryTemplate.execute()`, vì các lần retry và backoff bên trong có thể vượt quá deadline.
+The `RetryTemplate` in the earlier example is not automatically aware of a request deadline. When using it in a strict-deadline flow, integrate budget checks on each attempt and backoff, or use a retry policy capable of checking remaining time. Do not check the deadline only before calling `RetryTemplate.execute()`, as internal retries and backoffs can exceed it.
 
-Không tạo deadline mới ở mỗi lần retry. Tất cả attempt của một tool và các tool trong cùng request phải dùng chung budget do ứng dụng tạo ở đầu request.
+Do not create a fresh deadline on each retry. All attempts of a tool and all tools within the same request must share the budget created by the application at the start of the request.
 
-## Tôn trọng Retry-After
+## Respecting Retry-After
 
-Một số dịch vụ trả HTTP 429 hoặc 503 kèm header `Retry-After`. Header có thể biểu diễn số giây cần chờ hoặc một HTTP date. Khi upstream đưa ra thời điểm thử lại, client nên cân nhắc tuân thủ thay vì retry sớm hơn.
+Some services return HTTP 429 or 503 with a `Retry-After` header. The header can specify a delay in seconds or an HTTP date. When upstream provides a retry time, clients should honor it rather than retrying earlier.
 
-Quy tắc:
+Rules:
 
-- Parse header theo định dạng HTTP hợp lệ.
-- Không chờ vượt deadline của request.
-- Áp dụng mức chờ tối đa do ứng dụng quy định.
-- Nếu `Retry-After` lớn hơn thời gian còn lại, dừng và trả lỗi rate limit/deadline.
-- Không retry trước thời điểm upstream cho phép chỉ vì backoff cục bộ ngắn hơn.
+- Parse the header according to valid HTTP formats.
+- Never wait past the request deadline.
+- Enforce an application-defined maximum wait cap.
+- If `Retry-After` exceeds the remaining time, stop and return a rate-limit/deadline error.
+- Do not retry before the upstream-permitted time simply because local backoff is shorter.
 
-Không phải mọi upstream đều cung cấp header này. Nếu thiếu, dùng backoff policy của ứng dụng. Ghi lại số lần nhận 429 và thời gian chờ để điều chỉnh rate limit hoặc concurrency.
+Not every upstream includes this header. When absent, use the application's backoff policy. Track 429 counts and wait durations to tune rate limits or concurrency.
 
-## Chỉ retry thao tác có thể lặp lại an toàn
+## Retry Only Safe-to-Repeat Operations
 
-Retry một truy vấn đọc thường an toàn hơn retry một thao tác ghi. Nếu client gửi yêu cầu tạo thanh toán, server có thể đã xử lý thành công nhưng response bị mất. Client thấy timeout và gửi lại có thể tạo giao dịch thứ hai.
+Retrying a read query is usually safer than retrying a write operation. If a client sends a payment creation request, the server might process it successfully while the response is lost. A client seeing a timeout and resending could create a second transaction.
 
-Trước khi retry thao tác ghi, cần có cơ chế idempotency:
+Before retrying a write operation, establish idempotency:
 
-- Tạo một idempotency key ổn định cho cùng một ý định nghiệp vụ.
-- Gửi cùng key trong tất cả attempt của cùng thao tác.
-- Server lưu key cùng kết quả xử lý và trả lại kết quả cũ khi nhận request trùng.
-- Không tạo key mới ở mỗi lần retry.
-- Lưu trạng thái thao tác để có thể đối soát khi kết quả không xác định.
+- Generate a stable idempotency key for the same business intent.
+- Send the same key across all attempts of the same operation.
+- The server persists the key alongside the result and returns the stored result on duplicate requests.
+- Never generate a new key on each retry.
+- Persist operation state so outcomes can be reconciled when uncertain.
 
-Ví dụ:
+Example:
 
 ~~~java
 public PaymentResult createPayment(
@@ -279,67 +279,67 @@ public PaymentResult createPayment(
 }
 ~~~
 
-Key phải được tạo ở application layer và giữ ổn định cho cùng một thao tác. Không dùng riêng tool call ID mới do model sinh ra làm idempotency key nếu mỗi lần model retry có thể tạo ID khác. Hãy gắn key với request nghiệp vụ hoặc operation ID do server quản lý.
+The key must be generated at the application layer and kept stable for the same operation. Do not use a model-generated tool call ID alone as an idempotency key if each model retry can produce a different ID. Bind the key to the business request or a server-managed operation ID.
 
-Nếu upstream không hỗ trợ idempotency, không tự động retry một thao tác ghi sau timeout không rõ kết quả. Trước tiên hãy tra cứu trạng thái bằng operation reference hoặc đưa giao dịch vào quy trình đối soát.
+If upstream does not support idempotency, do not automatically retry a write operation after an ambiguous timeout. First query status using an operation reference or route the transaction into a reconciliation workflow.
 
-## Xử lý khi retry đã hết lượt
+## Handling Exhausted Retries
 
-Khi đã hết số lần thử, ứng dụng cần dừng và trả lỗi có thể xử lý. Không tiếp tục retry ở tầng khác mà không có chủ đích.
+Once attempts are exhausted, the application must stop and return a handleable error. Do not continue retrying at another layer without deliberate design.
 
-Một kết quả lỗi an toàn có thể chứa:
+A safe error result may contain:
 
-- Mã lỗi ổn định, ví dụ `SHIPPING_PROVIDER_UNAVAILABLE`.
-- Tên dependency hoặc tool đã thất bại.
-- Có thể retry sau hay không.
-- Mã tương quan để tra log.
-- Trạng thái thao tác nếu kết quả có thể chưa xác định.
+- A stable error code, e.g., `SHIPPING_PROVIDER_UNAVAILABLE`.
+- The failed dependency or tool name.
+- Whether retrying later is possible.
+- A correlation ID for log lookup.
+- Operation state if the outcome may be uncertain.
 
-Không đưa stack trace, secret, URL nội bộ hoặc payload nhạy cảm vào nội dung tool result gửi cho model. Nếu muốn model giải thích lỗi, chỉ trả thông tin đã làm sạch. Không yêu cầu model tự gọi lại tool liên tục; retry kỹ thuật nên được thực hiện trong service theo policy có giới hạn.
+Do not include stack traces, secrets, internal URLs, or sensitive payloads in the tool result sent to the model. If you want the model to explain the error, return only sanitized information. Do not ask the model to keep invoking the tool repeatedly; technical retries must live in the service under bounded policies.
 
-Phân biệt các trường hợp:
+Distinguish outcomes:
 
-| Trạng thái | Ý nghĩa | Hành động |
+| State | Meaning | Action |
 |---|---|---|
-| Retry thành công | Một attempt sau hoàn tất | Trả kết quả bình thường |
-| Hết attempt | Lỗi tạm thời vẫn còn | Trả lỗi dependency unavailable |
-| Hết deadline | Không còn thời gian cho attempt/backoff | Dừng request |
-| Lỗi không retryable | Validation, quyền, cấu hình | Trả lỗi ngay |
-| Kết quả ghi không xác định | Có thể server đã commit nhưng response mất | Đối soát bằng operation ID |
+| Retry succeeded | A subsequent attempt completed | Return normal result |
+| Attempts exhausted | Transient error persisted | Return dependency unavailable error |
+| Deadline expired | No time left for attempt/backoff | Stop request |
+| Non-retryable error | Validation, permissions, configuration | Return error immediately |
+| Uncertain write outcome | Server may have committed while response was lost | Reconcile using operation ID |
 
-## Retry và circuit breaker
+## Retries and Circuit Breakers
 
-Retry xử lý lỗi ngắn hạn bằng cách thử lại. Circuit breaker bảo vệ hệ thống khi dependency liên tục lỗi bằng cách tạm ngừng gửi request mới trong một khoảng thời gian.
+Retries handle brief faults by trying again. Circuit breakers protect the system when a dependency fails continuously by temporarily halting new requests for a cooldown period.
 
-Hai cơ chế giải quyết vấn đề khác nhau:
+The two mechanisms solve different problems:
 
-- Retry giúp một request vượt qua lỗi tạm thời.
-- Circuit breaker ngăn nhiều request tiếp tục dồn tải vào dependency đang hỏng.
-- Rate limiter kiểm soát tốc độ gửi request.
-- Bulkhead giới hạn tài nguyên dành cho một dependency hoặc nhóm tool.
+- Retries help a single request survive a transient glitch.
+- Circuit breakers stop many requests from piling load onto a broken dependency.
+- Rate limiters control outbound request rates.
+- Bulkheads cap resources allocated to a dependency or tool group.
 
-Với dependency quan trọng, có thể kết hợp circuit breaker và retry nhưng cần xác định thứ tự decorator. Nếu retry nằm bên trong circuit breaker, circuit breaker có thể ghi nhận kết quả cuối của toàn bộ chuỗi retry. Nếu circuit breaker nằm bên trong retry, mỗi attempt có thể được tính như một lời gọi riêng. Chọn cách phù hợp với metric và chính sách mở mạch của ứng dụng.
+For critical dependencies, you can combine a circuit breaker and retries, but you must define decorator order. If retries sit inside the circuit breaker, the breaker may record the final outcome of the entire retry sequence. If the circuit breaker sits inside retries, each attempt may count as a separate call. Choose the ordering that matches your metrics and trip policies.
 
-Không dùng retry để che giấu một dependency đang hỏng kéo dài. Khi circuit breaker mở, trả lỗi nhanh và để ứng dụng có fallback phù hợp.
+Do not use retries to mask a dependency experiencing a prolonged outage. When the circuit breaker opens, fail fast and let the application use an appropriate fallback.
 
-## Kiểm thử chính sách retry
+## Testing Retry Policies
 
-Kiểm thử cần xác minh cả số lần gọi, loại lỗi và thời gian chờ. Không cần gọi dịch vụ bên ngoài thật.
+Tests should verify attempt counts, error types, and wait behavior. No real external service calls are required.
 
-Các trường hợp nên có:
+Recommended test cases:
 
-- Lần đầu lỗi transient, lần thứ hai thành công.
-- Tất cả attempt đều lỗi transient và dừng đúng `maxAttempts`.
-- Lỗi validation hoặc authorization không được retry.
-- HTTP 429 tôn trọng `Retry-After`.
-- Backoff không vượt mức trần.
-- Jitter tạo khoảng chờ khác nhau trong phạm vi cho phép.
-- Deadline hết trước lần thử kế tiếp thì không gửi thêm request.
-- Retry của thao tác ghi dùng cùng idempotency key.
-- Timeout không rõ kết quả không tạo giao dịch trùng.
-- Nhiều request đồng thời không chia sẻ bộ đếm hoặc trạng thái retry.
+- First attempt hits a transient error, second attempt succeeds.
+- All attempts hit transient errors and stop cleanly at `maxAttempts`.
+- Validation or authorization errors are never retried.
+- HTTP 429 honors `Retry-After`.
+- Backoff never exceeds the configured cap.
+- Jitter produces varied delays within allowed bounds.
+- When deadline expires before the next attempt, no further request is sent.
+- Write-operation retries reuse the same idempotency key.
+- Ambiguous timeout does not create duplicate transactions.
+- Concurrent requests do not share mutable retry counters or state.
 
-Ví dụ unit test service với gateway giả:
+Example unit test for a service with a mock gateway:
 
 ~~~java
 @Test
@@ -361,9 +361,9 @@ void shouldRetryTransientFailureAndThenSucceed() {
 }
 ~~~
 
-Test này minh họa logic lần đầu thất bại và lần sau thành công. Với test backoff, dùng policy có clock/sleeper giả hoặc cấu hình thời gian nhỏ để tránh làm test chậm và không ổn định. Không dùng `Thread.sleep()` dài trong unit test.
+This test illustrates failing once and succeeding on the next call. For backoff tests, use a policy with a fake clock/sleeper or tiny configured durations to avoid slow, flaky tests. Avoid long `Thread.sleep()` calls in unit tests.
 
-Một test khác xác minh lỗi vĩnh viễn không bị retry:
+Another test verifying permanent errors are not retried:
 
 ~~~java
 @Test
@@ -378,61 +378,61 @@ void shouldNotRetryValidationFailure() {
 }
 ~~~
 
-Ngoài unit test, thêm integration test với mock server để xác minh mapping HTTP 429/503, header `Retry-After`, timeout và idempotency key thực sự được gửi đúng.
+Beyond unit tests, add integration tests with a mock server to verify HTTP 429/503 mapping, `Retry-After` headers, timeouts, and actual transmission of the idempotency key.
 
-## Quan sát và vận hành
+## Observability and Operations
 
-Ghi metric để biết retry có giúp phục hồi hay chỉ làm tăng tải:
+Record metrics to see whether retries aid recovery or merely add load:
 
-- Số lần retry theo tool và dependency.
-- Số attempt trung bình và tỷ lệ thành công sau retry.
-- Số lần retry exhausted.
-- Thời gian backoff tổng.
-- Số lỗi 429/5xx và timeout.
-- Số request dừng do hết deadline.
-- Số thao tác ghi cần đối soát.
-- Trạng thái circuit breaker nếu có.
+- Retry count by tool and dependency.
+- Average attempts and post-retry success rate.
+- Exhausted retry count.
+- Total backoff duration.
+- HTTP 429/5xx and timeout counts.
+- Requests halted due to deadline expiration.
+- Write operations requiring reconciliation.
+- Circuit breaker state, if used.
 
-Log nên có request ID, tool name, dependency, attempt number, loại lỗi và thời gian chờ. Không log token, mật khẩu, toàn bộ payload khách hàng hoặc idempotency key nếu key có thể được dùng để truy cập thao tác. Dùng correlation ID để liên kết các attempt thuộc cùng một nghiệp vụ.
+Logs should include request ID, tool name, dependency, attempt number, error type, and wait time. Do not log tokens, passwords, full customer payloads, or idempotency keys if keys can be used to access operations. Use a correlation ID to link attempts belonging to the same business operation.
 
-Nếu tỷ lệ retry tăng liên tục, hãy xem đó là tín hiệu cần điều tra capacity, rate limit hoặc chất lượng kết nối. Tăng số lần retry không phải cách xử lý lâu dài cho một dịch vụ đang quá tải.
+If retry rates climb steadily, treat it as a signal to investigate capacity, rate limits, or connection health. Increasing retry counts is not a sustainable fix for an overloaded service.
 
-## Những lỗi thường gặp
+## Common Pitfalls
 
-- **Retry mọi exception:** lỗi quyền, validation và cấu hình không tự hết. Chỉ retry exception đã phân loại là tạm thời.
-- **Retry ngay lập tức:** tạo retry storm. Dùng backoff và jitter.
-- **Không giới hạn số lần thử:** request có thể treo lâu và tạo tải vô hạn. Đặt max attempts và deadline.
-- **Nhầm maxRetries với maxAttempts:** số lần gọi thực tế có thể nhiều hơn dự kiến. Ghi rõ lần đầu có được tính hay không.
-- **Retry toàn bộ ChatClient vì tool dependency lỗi:** có thể gọi model và thực thi tool đã thành công thêm lần nữa. Retry ở service gần dependency.
-- **Retry ở nhiều tầng mà không tính tổng:** số request outbound nhân lên. Có một retry budget được ghi rõ.
-- **Bỏ qua Retry-After:** client tiếp tục gửi request sớm khi upstream yêu cầu chờ.
-- **Retry thao tác ghi mà không có idempotency:** có thể tạo giao dịch hoặc bản ghi trùng.
-- **Không tính backoff vào deadline:** lần thử tiếp theo bắt đầu sau khi người dùng đã hết thời gian chờ.
-- **Dùng trạng thái retry mutable singleton:** request đồng thời có thể ảnh hưởng nhau. Dùng context riêng cho mỗi lần thực thi.
-- **Để model tự retry vô hạn:** retry kỹ thuật phải nằm trong policy có giới hạn ở backend.
+- **Retrying every exception:** permission, validation, and configuration errors do not resolve on their own. Retry only exceptions classified as transient.
+- **Retrying immediately:** causes retry storms. Use backoff and jitter.
+- **Unbounded attempts:** requests can hang indefinitely and generate unbounded load. Set max attempts and deadlines.
+- **Confusing `maxRetries` with `maxAttempts`:** actual call counts may exceed expectations. Document whether the initial attempt is counted.
+- **Retrying the entire `ChatClient` due to a tool dependency error:** can re-invoke the model and re-execute already successful tools. Retry in the service closest to the dependency.
+- **Stacking retries across layers without summing:** outbound requests multiply. Maintain one explicit retry budget.
+- **Ignoring `Retry-After`:** client keeps firing requests early while upstream asks it to wait.
+- **Retrying writes without idempotency:** can create duplicate transactions or records.
+- **Omitting backoff from the deadline:** the next attempt starts after the user's wait window has already expired.
+- **Using mutable singleton retry state:** concurrent requests interfere with one another. Use isolated context per execution.
+- **Letting the model retry indefinitely:** technical retries must live in bounded backend policies.
 
-## Checklist trước khi phát hành
+## Pre-Release Checklist
 
-- [ ] Đã phân loại lỗi transient và permanent theo hợp đồng dependency.
-- [ ] Retry chỉ áp dụng cho exception/mã lỗi được cho phép.
-- [ ] Đã xác định maxAttempts và làm rõ nó gồm lần đầu.
-- [ ] Backoff tăng dần, có mức trần và jitter.
-- [ ] Đã xử lý `Retry-After` khi upstream cung cấp.
-- [ ] Retry dùng chung deadline của request và không vượt ngân sách.
-- [ ] Retry đặt ở đúng tầng, không lặp lại toàn bộ hội thoại không cần thiết.
-- [ ] Các lớp retry chồng nhau đã được tính tổng số attempt.
-- [ ] Thao tác ghi có idempotency key hoặc quy trình đối soát.
-- [ ] Lỗi sau khi hết attempt được chuyển thành kết quả an toàn.
-- [ ] Có metric và log cho attempt, backoff, exhausted và deadline.
-- [ ] Có test cho transient, permanent, max attempts, deadline và idempotency.
+- [ ] Classified transient vs. permanent errors per dependency contract.
+- [ ] Retries apply only to permitted exceptions/status codes.
+- [ ] `maxAttempts` is defined and clearly includes the initial attempt.
+- [ ] Backoff grows exponentially with a cap and jitter.
+- [ ] `Retry-After` is handled when supplied by upstream.
+- [ ] Retries share the request deadline and stay within budget.
+- [ ] Retries live at the right layer without needlessly repeating the entire conversation.
+- [ ] Overlapping retry layers have their total attempts accounted for.
+- [ ] Write operations have an idempotency key or reconciliation workflow.
+- [ ] Exhausted-attempt errors are converted into safe results.
+- [ ] Metrics and logs cover attempts, backoff, exhaustion, and deadlines.
+- [ ] Tests cover transient errors, permanent errors, max attempts, deadlines, and idempotency.
 
-## Ghi nhớ khi thiết kế
+## Design Takeaways
 
-Retry chỉ phù hợp với lỗi tạm thời và thao tác có thể lặp lại an toàn. Hãy phân loại lỗi trước, giới hạn tổng số attempt, dùng exponential backoff có jitter và tôn trọng `Retry-After`. Mỗi lần thử và thời gian chờ đều tiêu thụ deadline của request.
+Retries are appropriate only for transient errors and safe-to-repeat operations. Classify errors first, bound total attempts, apply exponential backoff with jitter, and honor `Retry-After`. Every attempt and every wait consumes the request deadline.
 
-Đặt retry sát dependency trong service hoặc client, tách retry model provider khỏi retry tool, và tránh retry toàn bộ hội thoại chỉ vì một tool lỗi. Với thao tác ghi, dùng idempotency key ổn định hoặc đối soát trước khi gửi lại. Khi retry đã hết lượt, dừng rõ ràng, trả lỗi đã làm sạch và ghi nhận đủ metadata để điều tra.
+Place retries close to the dependency in the service or client, separate model provider retries from tool retries, and avoid retrying an entire conversation because one tool failed. For write operations, use a stable idempotency key or reconcile before resending. Once retries are exhausted, stop cleanly, return a sanitized error, and record enough metadata to investigate.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Retry — Reference](https://github.com/spring-projects/spring-retry)
 - [Spring AI — OpenAI Chat Configuration](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html)
@@ -440,4 +440,3 @@ Retry chỉ phù hợp với lỗi tạm thời và thao tác có thể lặp l�
 - [Resilience4j — CircuitBreaker](https://resilience4j.readme.io/docs/circuitbreaker)
 - [HTTP Semantics — Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#name-retry-after)
 - [HTTP Semantics — 429 Too Many Requests](https://www.rfc-editor.org/rfc/rfc6585.html#section-4)
-

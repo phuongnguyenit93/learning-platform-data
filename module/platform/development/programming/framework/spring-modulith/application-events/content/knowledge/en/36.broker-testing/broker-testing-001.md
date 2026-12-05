@@ -1,52 +1,52 @@
-# Broker thật và broker giả
+# Real Brokers and Fake Brokers
 
-## Mục tiêu
+## Objectives
 
-Khi application event của Spring Modulith được externalize sang Kafka hoặc RabbitMQ, ứng dụng không chỉ cần kiểm tra listener nội bộ. Nó còn cần xác minh cách message được serialize, định tuyến, giao nhận, xác nhận và retry qua broker. Một bài test dùng mock có thể chạy rất nhanh nhưng không chứng minh broker thực tế hiểu cấu hình của ứng dụng. Ngược lại, dùng broker thật cho mọi unit test làm suite chậm và khó chẩn đoán.
+When a Spring Modulith application event is externalized to Kafka or RabbitMQ, the application needs to do more than just test internal listeners. It also needs to verify how messages are serialized, routed, delivered, acknowledged, and retried through the broker. A test using mocks can run very fast, but it does not prove that the actual broker understands the application's configuration. Conversely, using a real broker for every unit test makes the suite slow and hard to diagnose.
 
-**Broker thật và broker giả** là hai lựa chọn kiểm thử ở các mức khác nhau. Broker giả (mock/fake hoặc adapter thay thế) giúp kiểm tra logic ứng dụng nhanh và cô lập. Broker thật, thường chạy trong container dùng Testcontainers, giúp kiểm tra integration với giao thức, cấu hình và hành vi của sản phẩm broker.
+**Real brokers and fake brokers** are two testing options at different levels. Fake brokers (mocks/fakes or substitute adapters) help test application logic quickly and in isolation. Real brokers, typically running in containers using Testcontainers, help test integration with the protocol, configuration, and behavior of the broker product.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt mock, fake, embedded broker và broker thật chạy trong container.
-- Chọn loại broker phù hợp với mục tiêu unit, integration, contract và end-to-end test.
-- Kiểm thử Spring Modulith externalization với Kafka/RabbitMQ.
-- Xác minh routing, serialization, acknowledgement, retry, ordering và dead-letter.
-- Quản lý lifecycle container, test data và tính ổn định của test suite.
-- Xây dựng chiến lược test cân bằng tốc độ, độ tin cậy và chi phí vận hành.
+- Distinguish between mocks, fakes, embedded brokers, and real brokers running in containers.
+- Choose the appropriate broker type for unit, integration, contract, and end-to-end test goals.
+- Test Spring Modulith externalization with Kafka/RabbitMQ.
+- Verify routing, serialization, acknowledgement, retry, ordering, and dead-letter handling.
+- Manage container lifecycle, test data, and test suite stability.
+- Build a testing strategy that balances speed, reliability, and operational cost.
 
-## 1. Vì sao cần nhiều loại test broker?
+## 1. Why do we need multiple types of broker tests?
 
-Một event có thể đi qua nhiều lớp trước khi consumer xử lý:
+An event may pass through many layers before a consumer processes it:
 
-1. Module nghiệp vụ phát application event.
-2. Spring Modulith ghi nhận publication tới listener/externalization được quản lý.
-3. Integration adapter chuyển event thành message, chọn topic/queue, key và headers.
-4. Serializer biến payload thành bytes.
-5. Producer gửi message tới broker.
-6. Broker lưu và định tuyến message.
-7. Consumer nhận message, deserialize và gọi application API.
-8. Consumer xác nhận message hoặc commit offset theo semantics của broker.
+1. The business module publishes an application event.
+2. Spring Modulith records the publication to the managed listener/externalization.
+3. The integration adapter converts the event into a message, selecting the topic/queue, key, and headers.
+4. The serializer turns the payload into bytes.
+5. The producer sends the message to the broker.
+6. The broker stores and routes the message.
+7. The consumer receives the message, deserializes it, and calls the application API.
+8. The consumer acknowledges the message or commits the offset according to the broker's semantics.
 
-Mock một `KafkaTemplate` hoặc `RabbitTemplate` chỉ có thể xác minh ứng dụng đã gọi method với tham số mong đợi. Nó không chứng minh topic tồn tại, binding đúng, serializer tương thích, broker chấp nhận credentials hay acknowledgement hoạt động như dự kiến.
+Mocking a `KafkaTemplate` or `RabbitTemplate` can only verify that the application called the method with the expected arguments. It does not prove that the topic exists, the binding is correct, the serializer is compatible, the broker accepts credentials, or acknowledgement works as expected.
 
-Mặt khác, nếu mục tiêu chỉ là kiểm tra một policy chọn routing key, khởi động broker thật là quá tốn kém. Test cần dùng đúng mức hạ tầng cho câu hỏi cần trả lời.
+On the other hand, if the goal is merely to test a routing key selection policy, starting a real broker is too expensive. Tests should use the right level of infrastructure for the question being answered.
 
-## 2. Phân biệt mock, fake, embedded và broker thật
+## 2. Distinguishing mocks, fakes, embedded brokers, and real brokers
 
-Các thuật ngữ thường bị dùng lẫn nhau, nhưng mức độ mô phỏng khác nhau:
+The terms are often used interchangeably, but their levels of simulation differ:
 
-| Loại | Cách hoạt động | Điểm mạnh | Giới hạn |
+| Type | How it works | Strengths | Limitations |
 | --- | --- | --- | --- |
-| Mock | Thay dependency bằng đối tượng giả lập lời gọi và kết quả. | Nhanh; xác minh tương tác và nhánh lỗi. | Không thực thi giao thức hoặc semantics của broker. |
-| Fake broker/adapter | Cài đặt đơn giản trong bộ nhớ, ví dụ queue nội bộ hoặc `InMemoryEventTransport`. | Có thể kiểm tra luồng gửi/nhận và logic consumer mà không cần hạ tầng. | Chỉ mô phỏng những semantics được lập trình; dễ khác broker thật. |
-| Embedded broker | Broker hoặc thành phần broker chạy trong tiến trình test. | Có thể kiểm tra một phần giao thức và integration mà không cần container riêng. | Phiên bản/cấu hình có thể khác production; không phải broker thật trong mọi trường hợp. |
-| Broker thật qua Testcontainers | Chạy image Kafka/RabbitMQ thực tế trong container. | Kiểm tra protocol, routing, serialization, ack, consumer group và cấu hình gần production. | Chậm hơn, cần Docker/container runtime và quản lý lifecycle. |
-| Broker dùng chung ngoài môi trường test | Kết nối tới cluster test đã triển khai. | Kiểm tra hạ tầng triển khai và cấu hình thực tế. | Dễ phụ thuộc mạng, dữ liệu dùng chung, quyền truy cập và trạng thái môi trường. |
+| Mock | Replaces the dependency with an object that stubs calls and return values. | Fast; verifies interactions and error branches. | Does not execute the broker's protocol or semantics. |
+| Fake broker/adapter | Simple in-memory implementation, such as an internal queue or `InMemoryEventTransport`. | Can test send/receive flows and consumer logic without infrastructure. | Only simulates programmed semantics; easily diverges from a real broker. |
+| Embedded broker | A broker or broker component running inside the test process. | Can test part of the protocol and integration without a separate container. | Version/configuration may differ from production; not a real broker in all respects. |
+| Real broker via Testcontainers | Runs the actual Kafka/RabbitMQ image in a container. | Tests protocol, routing, serialization, ack, consumer groups, and production-like configuration. | Slower; requires Docker/container runtime and lifecycle management. |
+| Shared external test broker | Connects to a deployed test cluster. | Tests deployed infrastructure and real configuration. | Prone to network dependencies, shared data, access permissions, and environment state issues. |
 
-### Mock không phải broker giả đầy đủ
+### A mock is not a full fake broker
 
-Ví dụ mock producer:
+Example of a mocked producer:
 
 ```java
 @Test
@@ -62,44 +62,44 @@ void publishesOrderEventToExpectedTopic() {
 }
 ```
 
-Test này xác minh ứng dụng gọi `send` với topic và key dự kiến. Nó không xác minh broker đã nhận message hoặc consumer có thể đọc payload.
+This test verifies that the application calls `send` with the expected topic and key. It does not verify that the broker received the message or that a consumer can read the payload.
 
-Fake broker có thể lưu message vào một queue trong bộ nhớ và cho consumer lấy ra. Fake hữu ích khi muốn kiểm tra orchestration, nhưng cần ghi rõ semantics được mô phỏng: FIFO, redelivery, visibility timeout, ack, partition hay DLQ. Nếu fake không mô phỏng một hành vi, test không thể chứng minh hành vi đó.
+A fake broker can store messages in an in-memory queue and let consumers retrieve them. Fakes are useful for testing orchestration, but you must clearly document the simulated semantics: FIFO, redelivery, visibility timeout, ack, partitions, or DLQ. If a fake does not simulate a behavior, tests cannot prove that behavior.
 
 ### Embedded broker
 
-Với Kafka, Spring Kafka cung cấp hỗ trợ `EmbeddedKafkaBroker` cho một số kiểu integration test. Đây là broker được nhúng cho test, thuận tiện khi không muốn dùng container. Tuy nhiên, cấu hình và phiên bản embedded broker có thể khác cluster production; không nên xem kết quả embedded test là bằng chứng đầy đủ cho network, TLS, authentication, broker distribution hoặc deployment topology.
+For Kafka, Spring Kafka provides `EmbeddedKafkaBroker` support for certain types of integration tests. It is an embedded broker for testing, convenient when you do not want to use containers. However, the embedded broker's configuration and version may differ from a production cluster; embedded test results should not be treated as complete proof for networking, TLS, authentication, broker distribution, or deployment topology.
 
-RabbitMQ không có lựa chọn embedded tương đương phổ biến trong Spring AMQP. Thường dùng mock/fake cho unit test và RabbitMQ container cho integration test cần broker thật.
+RabbitMQ does not have a widely used embedded equivalent in Spring AMQP. Typically, mocks/fakes are used for unit tests and a RabbitMQ container is used for integration tests that need a real broker.
 
-## 3. Chọn chiến lược theo test level
+## 3. Choosing a strategy by test level
 
-Một test suite hiệu quả thường có nhiều tầng:
+An effective test suite usually has multiple layers:
 
-| Tầng test | Broker phù hợp | Điều cần chứng minh |
+| Test level | Suitable broker | What needs to be proven |
 | --- | --- | --- |
-| Unit test | Mock hoặc fake | Mapping, routing decision, policy retry, xử lý lỗi và logic ứng dụng. |
-| Module test | Mock/fake ở ranh giới ngoài | Hành vi module và application event nội bộ trong Spring Modulith. |
-| Adapter integration test | Embedded broker hoặc Testcontainers | Spring configuration, serializer/deserializer, topic/queue, binding và consumer. |
-| Contract test | Schema/contract fixture; có thể kết hợp broker thật | Producer và consumer hiểu cùng event contract và version. |
-| End-to-end test | Broker thật trong môi trường test hoặc container | Luồng externalization và consumer hoàn chỉnh, bao gồm ack/retry theo cấu hình. |
-| Deployment/smoke test | Cluster test đã triển khai | TLS, authentication, ACL, network policy, topology và cấu hình vận hành. |
+| Unit test | Mock or fake | Mapping, routing decisions, retry policies, error handling, and application logic. |
+| Module test | Mock/fake at the outer boundary | Module behavior and internal application events in Spring Modulith. |
+| Adapter integration test | Embedded broker or Testcontainers | Spring configuration, serializer/deserializer, topic/queue, bindings, and consumers. |
+| Contract test | Schema/contract fixture; optionally combined with a real broker | Producer and consumer understand the same event contract and version. |
+| End-to-end test | Real broker in a test environment or container | Complete externalization and consumer flow, including configured ack/retry. |
+| Deployment/smoke test | Deployed test cluster | TLS, authentication, ACLs, network policy, topology, and operational configuration. |
 
-Không cần chạy mọi kịch bản lỗi trên broker thật. Hãy dùng test nhanh để bao phủ nhiều nhánh policy và dành broker thật cho các hành vi phụ thuộc vào implementation của broker.
+There is no need to run every error scenario on a real broker. Use fast tests to cover policy branches and reserve real brokers for behaviors that depend on the broker implementation.
 
-### Quy tắc lựa chọn
+### Selection rules
 
-- Nếu cần xác minh “ứng dụng có chọn đúng topic/key không?”, mock/fake thường đủ.
-- Nếu cần xác minh “Spring Kafka/Rabbit listener có deserialize và bind đúng không?”, dùng embedded broker hoặc Testcontainers.
-- Nếu cần xác minh “ack, redelivery, consumer group, partition hoặc DLQ hoạt động thế nào?”, ưu tiên broker thật.
-- Nếu cần xác minh “TLS, SASL, certificate và ACL production-like có hoạt động không?”, cần môi trường broker được cấu hình tương ứng; broker container mặc định có thể chưa đủ.
-- Nếu cần kiểm tra kiến trúc và nghiệp vụ nội bộ Spring Modulith, dùng module test và chỉ thay thế adapter ở ranh giới bên ngoài.
+- If you need to verify "does the application choose the right topic/key?", a mock/fake is usually sufficient.
+- If you need to verify "does the Spring Kafka/Rabbit listener deserialize and bind properly?", use an embedded broker or Testcontainers.
+- If you need to verify "how do ack, redelivery, consumer groups, partitions, or DLQ behave?", prefer a real broker.
+- If you need to verify "do production-like TLS, SASL, certificates, and ACLs work?", you need a correspondingly configured broker environment; a default broker container may not be enough.
+- If you need to test Spring Modulith internal architecture and business logic, use module tests and only replace adapters at the external boundary.
 
-## 4. Tách broker adapter khỏi module nghiệp vụ
+## 4. Separating the broker adapter from the business module
 
-Module nghiệp vụ không nên phụ thuộc trực tiếp vào `KafkaTemplate`, `RabbitTemplate`, `ConsumerRecord` hoặc API riêng của broker. Hãy đặt transport ở adapter/integration layer và chuyển event thành application command hoặc integration contract.
+Business modules should not depend directly on `KafkaTemplate`, `RabbitTemplate`, `ConsumerRecord`, or broker-specific APIs. Place the transport in the adapter/integration layer and convert events into application commands or integration contracts.
 
-Ví dụ cổng publish do ứng dụng định nghĩa:
+Example of an application-defined publish port:
 
 ```java
 public interface EventTransport {
@@ -113,7 +113,7 @@ public record OutboundEvent(
         Object payload) {}
 ```
 
-Production adapter có thể dùng Kafka:
+The production adapter can use Kafka:
 
 ```java
 @Component
@@ -132,7 +132,7 @@ class KafkaEventTransport implements EventTransport {
 }
 ```
 
-Test có thể dùng fake:
+Tests can use a fake:
 
 ```java
 final class InMemoryEventTransport implements EventTransport {
@@ -150,17 +150,17 @@ final class InMemoryEventTransport implements EventTransport {
 }
 ```
 
-Fake này chỉ lưu message trong bộ nhớ; nó không mô phỏng persistence, partition, redelivery hoặc acknowledgement. Đó là chủ ý: dùng cho unit/module test, không dùng để thay thế integration test broker.
+This fake only stores messages in memory; it does not simulate persistence, partitions, redelivery, or acknowledgement. That is intentional: use it for unit/module tests, not to replace broker integration tests.
 
-Với Spring Modulith, event nội bộ vẫn nên được phát bằng `ApplicationEventPublisher`. Cấu hình externalization/adapter chịu trách nhiệm đưa event cần tích hợp ra broker. Module không nên biết test đang dùng Kafka thật hay fake transport.
+With Spring Modulith, internal events should still be published using `ApplicationEventPublisher`. Externalization/adapter configuration is responsible for sending events meant for integration out to the broker. Modules should not know whether a test is using real Kafka or a fake transport.
 
-## 5. Kiểm thử với Kafka thật bằng Testcontainers
+## 5. Testing with real Kafka using Testcontainers
 
-Testcontainers khởi chạy Kafka trong container trước test và dừng sau khi suite hoàn tất. Test sử dụng bootstrap server động do container cung cấp, nhờ đó có thể kiểm tra producer/consumer Spring với broker thật.
+Testcontainers starts Kafka in a container before tests and stops it after the suite completes. Tests use the dynamic bootstrap server provided by the container, enabling Spring producer/consumer tests against a real broker.
 
-### Khai báo test dependency
+### Declaring test dependencies
 
-Với Maven, dự án thường cần Testcontainers core và module Kafka phù hợp với version đang dùng, cùng test support của Spring Kafka nếu cần. Ví dụ các artifact phổ biến:
+With Maven, the project typically needs Testcontainers core and the Kafka module matching the version in use, along with Spring Kafka test support if needed. Examples of common artifacts:
 
 ```xml
 <dependency>
@@ -175,11 +175,11 @@ Với Maven, dự án thường cần Testcontainers core và module Kafka phù 
 </dependency>
 ```
 
-Version nên được quản lý nhất quán qua BOM/dependency management của dự án. Tên package/class và image Kafka tương thích phụ thuộc phiên bản Testcontainers; hãy chọn API hiện hành của version đã khóa trong build.
+Versions should be managed consistently via the project's BOM/dependency management. Package/class names and compatible Kafka images depend on the Testcontainers version; choose the current API for the version locked in the build.
 
-### Khởi chạy container
+### Starting the container
 
-Ví dụ minh họa với API `KafkaContainer` của Testcontainers:
+Illustrative example with Testcontainers' `KafkaContainer` API:
 
 ```java
 @Testcontainers
@@ -201,18 +201,18 @@ class KafkaEventIntegrationTests {
     @Test
     void sendsMessageToRealKafkaBroker() {
         kafkaTemplate.send("orders.events", "order-100", eventPayload);
-        // Consumer/test probe xác nhận record đã được broker nhận và đọc được.
+        // Consumer/test probe confirms the record was received by the broker and is readable.
     }
 }
 ```
 
-Đây là skeleton; class/package constructor của Kafka container thay đổi theo dòng phiên bản Testcontainers. Dùng image được thư viện hỗ trợ và phiên bản phù hợp với Kafka client. Test cần tạo topic hoặc cấu hình auto-topic creation theo cách rõ ràng; không dựa vào cấu hình mặc định ngẫu nhiên của máy developer.
+This is a skeleton; the Kafka container class/package constructor varies across Testcontainers release lines. Use a library-supported image and a version compatible with the Kafka client. Tests should explicitly create topics or configure auto-topic creation rather than relying on arbitrary defaults on a developer's machine.
 
-`@DynamicPropertySource` đăng ký bootstrap server sau khi container khởi động. Nếu dùng Spring context cache, cần bảo đảm container có lifecycle ổn định trong suốt thời gian context dùng property đó. Không dừng container trước khi các listener/executor của Spring context hoàn tất.
+`@DynamicPropertySource` registers the bootstrap servers after the container starts. If using Spring context caching, ensure the container has a stable lifecycle for the entire duration the context uses that property. Do not stop the container before the Spring context's listeners/executors finish.
 
-### Kiểm tra producer và consumer
+### Testing producer and consumer
 
-Một integration test có giá trị nên gửi message qua producer thật và đọc message qua consumer thật, thay vì chỉ verify method `send`:
+A valuable integration test should send a message through a real producer and read it through a real consumer, rather than just verifying the `send` method:
 
 ```java
 @Test
@@ -227,19 +227,19 @@ void publishesAndConsumesOrderEvent() {
 }
 ```
 
-`testConsumer` ở đây là consumer test được cấu hình với deserializer phù hợp. Cần subscribe trước khi gửi message, dùng consumer group/topic riêng cho test và commit/close consumer đúng cách. Không dùng cùng group ID cố định cho nhiều test chạy song song vì record có thể được chia cho test khác.
+`testConsumer` here is a test consumer configured with the appropriate deserializer. You should subscribe before sending messages, use a dedicated test consumer group/topic, and commit/close the consumer properly. Do not share a fixed group ID across parallel tests because records could be split across different tests.
 
-### Embedded Kafka hay Testcontainers?
+### Embedded Kafka or Testcontainers?
 
-`EmbeddedKafkaBroker` có thể phù hợp với test Spring Kafka cần chạy nhanh và kiểm tra binding cơ bản. Testcontainers phù hợp hơn khi cần dùng broker image cụ thể, cấu hình gần production, kiểm tra protocol/network hoặc chia sẻ cách dựng hạ tầng giữa nhiều loại broker. Hai cách bổ sung nhau; chọn theo hành vi cần chứng minh.
+`EmbeddedKafkaBroker` can fit Spring Kafka tests that need to run fast and check basic bindings. Testcontainers is better suited when you need a specific broker image, production-like configuration, protocol/network verification, or a shared way to spin up infrastructure across multiple broker types. The two approaches complement each other; choose based on the behavior you need to prove.
 
-## 6. Kiểm thử với RabbitMQ thật bằng Testcontainers
+## 6. Testing with real RabbitMQ using Testcontainers
 
-RabbitMQ container cho phép kiểm tra exchange, queue, binding, routing key, acknowledgement và redelivery với broker thật.
+A RabbitMQ container lets you test exchanges, queues, bindings, routing keys, acknowledgements, and redelivery against a real broker.
 
-### Khởi chạy RabbitMQ container
+### Starting the RabbitMQ container
 
-Ví dụ với `RabbitMQContainer`:
+Example with `RabbitMQContainer`:
 
 ```java
 @Testcontainers
@@ -260,29 +260,29 @@ class RabbitEventIntegrationTests {
 }
 ```
 
-Artifact Testcontainers RabbitMQ và API của `RabbitMQContainer` cần khớp version đã chọn. Nếu production dùng plugin, exchange type, quorum queue, TLS hoặc policy riêng, hãy cấu hình container/test broker tương ứng; image mặc định không tự phản ánh toàn bộ production topology.
+The Testcontainers RabbitMQ artifact and `RabbitMQContainer` API must match the chosen version. If production uses plugins, specific exchange types, quorum queues, TLS, or custom policies, configure the container/test broker accordingly; the default image does not automatically reflect the entire production topology.
 
-### Kiểm tra routing và acknowledgement
+### Testing routing and acknowledgement
 
-Test nên khai báo exchange, queue và binding rõ ràng. Sau đó publish message qua `RabbitTemplate` và xác nhận message tới đúng queue. Để kiểm tra ack/requeue, có thể cấu hình listener test cố ý thất bại lần đầu rồi thành công ở lần giao tiếp theo; xác minh số lần xử lý và trạng thái cuối.
+Tests should explicitly declare exchanges, queues, and bindings. Then publish a message via `RabbitTemplate` and verify it reaches the right queue. To test ack/requeue, you can configure a test listener to fail intentionally on the first attempt and succeed on a subsequent delivery; verify the processing count and final state.
 
-Không chỉ kiểm tra queue depth ngay sau publish vì message có thể chưa được route hoặc consumer đã lấy message. Dùng consumer probe/latch và kiểm tra kết quả xử lý cuối cùng.
+Do not just check queue depth immediately after publishing because the message may not have been routed yet or a consumer may already have consumed it. Use a consumer probe/latch and verify the final processing outcome.
 
-## 7. Kiểm tra Spring Modulith externalization
+## 7. Testing Spring Modulith externalization
 
-`@ApplicationModuleTest` phù hợp để kiểm tra module nội bộ và event listener trong Spring Modulith. Broker integration test cần kiểm tra phần externalization qua transport.
+`@ApplicationModuleTest` is suitable for testing internal modules and event listeners in Spring Modulith. Broker integration tests need to verify externalization through the transport.
 
-Luồng kiểm thử end-to-end có thể là:
+An end-to-end test flow can look like this:
 
-1. Gọi application service trong module nguồn.
-2. Transaction commit và event được publish.
-3. Spring Modulith ghi nhận publication theo cấu hình Event Publication Registry.
-4. Externalization adapter serialize event và gửi tới Kafka/RabbitMQ.
-5. Test consumer nhận message từ broker thật.
-6. Xác minh event type, payload, key, headers và correlation metadata.
-7. Nếu có consumer ứng dụng, xác minh consumer xử lý message và side effect được commit.
+1. Invoke an application service in the source module.
+2. The transaction commits and the event is published.
+3. Spring Modulith records the publication according to the Event Publication Registry configuration.
+4. The externalization adapter serializes the event and sends it to Kafka/RabbitMQ.
+5. A test consumer receives the message from the real broker.
+6. Verify event type, payload, key, headers, and correlation metadata.
+7. If there is an application consumer, verify that the consumer processes the message and commits its side effects.
 
-Ví dụ kiểm thử có thể kích hoạt use case thay vì gọi `KafkaTemplate` trực tiếp:
+A test example can trigger the use case instead of calling `KafkaTemplate` directly:
 
 ```java
 @SpringBootTest
@@ -306,130 +306,130 @@ class OrderExternalizationTests {
 }
 ```
 
-`TestKafkaConsumer` là helper của test, không phải API Spring Modulith. Test cần chờ transaction commit và publication/externalization hoàn tất; nếu listener hoặc publisher bất đồng bộ, dùng timeout và probe có đồng bộ hóa. Không dùng `Thread.sleep()`.
+`TestKafkaConsumer` is a test helper, not a Spring Modulith API. The test must wait for transaction commit and publication/externalization to complete; if the listener or publisher is asynchronous, use timeouts and a synchronized probe. Do not use `Thread.sleep()`.
 
-### Event Publication Registry không phải broker
+### Event Publication Registry is not a broker
 
-Event Publication Registry theo dõi publication tới listener và trạng thái hoàn tất trong Spring Modulith. Broker đảm nhận vận chuyển/lưu message theo semantics của Kafka hoặc RabbitMQ. Hai thành phần có trách nhiệm khác nhau:
+The Event Publication Registry tracks publications to listeners and their completion status within Spring Modulith. The broker handles message transport/storage according to Kafka or RabbitMQ semantics. The two components have distinct responsibilities:
 
-| Thành phần | Điều cần kiểm tra |
+| Component | What to test |
 | --- | --- |
-| Event Publication Registry | Publication được ghi nhận, hoàn tất hoặc còn incomplete đúng theo listener/externalization. |
-| Broker | Message được publish, route, lưu, giao lại và acknowledge đúng. |
-| Consumer | Deserialize, idempotency và side effect nghiệp vụ đúng. |
+| Event Publication Registry | Publication is recorded, completed, or remains incomplete accurately according to listeners/externalization. |
+| Broker | Message is published, routed, stored, redelivered, and acknowledged properly. |
+| Consumer | Deserialization, idempotency, and business side effects are correct. |
 
-Một test broker thành công không tự chứng minh registry phục hồi đúng sau crash. Một test registry thành công cũng không chứng minh broker đã nhận message. Với yêu cầu độ tin cậy cao, cần test crash window và duplicate ở từng ranh giới.
+A passing broker test does not by itself prove that the registry recovers properly after a crash. A passing registry test also does not prove that the broker received the message. For high-reliability requirements, test crash windows and duplicates at each boundary.
 
-## 8. Các hành vi nên kiểm tra trên broker thật
+## 8. Behaviors to test on a real broker
 
-Không phải mọi hành vi đều cần broker thật, nhưng các semantics phụ thuộc broker nên có integration test:
+Not every behavior requires a real broker, but broker-dependent semantics should have integration tests:
 
-| Hành vi | Vì sao cần broker thật? | Điều cần xác minh |
+| Behavior | Why is a real broker needed? | What to verify |
 | --- | --- | --- |
-| Topic/queue và routing | Cấu hình broker quyết định message đi đâu. | Message đến đúng destination và không lọt queue khác. |
-| Serialization/deserialization | Serializer/deserializer phải tương thích wire format. | Consumer đọc được payload và metadata. |
-| Kafka key/partition | Partitioner và topic metadata quyết định phân phối. | Key cùng aggregate được route theo chiến lược đã chọn. |
-| Consumer group/rebalance | Đây là semantics của Kafka group coordinator. | Partition assignment, restart và xử lý lại không mất message. |
-| RabbitMQ ack/requeue | Broker quản lý delivery state và redelivery. | Nack/requeue, manual ack và redelivery đúng policy. |
-| Retry/DLQ | Binding, retry topic/queue và dead-letter policy do broker thực thi. | Message chuyển đúng route, có metadata cần thiết. |
-| Persistence/durability | Queue/topic, replication và broker config ảnh hưởng durability. | Message tồn tại theo cấu hình khi consumer tạm dừng hoặc broker restart. |
-| TLS/authentication/ACL | Cấu hình kết nối và quyền phụ thuộc broker. | Kết nối hợp lệ thành công; identity/quyền sai bị từ chối. |
-| Ordering | Partition/queue và concurrency ảnh hưởng thứ tự. | Thứ tự trong phạm vi được cam kết và cách consumer xử lý song song. |
+| Topic/queue and routing | Broker configuration decides where messages go. | Messages reach the right destination and do not leak into other queues. |
+| Serialization/deserialization | Serializer/deserializer must be compatible at the wire format level. | Consumers can read payloads and metadata. |
+| Kafka key/partition | Partitioner and topic metadata determine distribution. | Keys for the same aggregate are routed according to the chosen strategy. |
+| Consumer group/rebalance | These are Kafka group coordinator semantics. | Partition assignment, restarts, and reprocessing do not lose messages. |
+| RabbitMQ ack/requeue | The broker manages delivery state and redelivery. | Nack/requeue, manual ack, and redelivery match policy. |
+| Retry/DLQ | Bindings, retry topics/queues, and dead-letter policies are enforced by the broker. | Messages route properly and preserve required metadata. |
+| Persistence/durability | Queue/topic, replication, and broker config affect durability. | Messages persist as configured when consumers pause or the broker restarts. |
+| TLS/authentication/ACL | Connection configuration and permissions depend on the broker. | Valid connections succeed; invalid identities/permissions are rejected. |
+| Ordering | Partitions/queues and concurrency affect ordering. | Ordering within guaranteed scopes and how consumers process concurrently. |
 
-Testcontainer mặc định có thể chạy một broker đơn lẻ, không phản ánh cluster nhiều node, replication, failover hoặc network partition production. Những hành vi đó cần môi trường test topology phù hợp hoặc test chuyên biệt.
+A single-node default Testcontainer does not reflect multi-node clusters, replication, failover, or production network partitions. Those behaviors require an appropriately matched test topology environment or specialized tests.
 
-## 9. Kiểm thử lỗi và khả năng phục hồi
+## 9. Testing failures and resilience
 
-Broker integration test nên có cả nhánh thành công và lỗi:
+Broker integration tests should cover both success and failure paths:
 
-- Broker không sẵn sàng lúc ứng dụng khởi động.
-- Broker dừng hoặc mất kết nối sau khi ứng dụng đã chạy.
-- Producer timeout hoặc nhận lỗi publish.
-- Consumer chết sau khi nhận message nhưng trước acknowledgement.
-- Consumer xử lý xong database transaction nhưng ack thất bại, dẫn tới redelivery.
-- Message sai schema hoặc không deserialize được.
-- Queue/topic hoặc binding không tồn tại.
-- Retry hết ngân sách và message chuyển sang DLQ/quarantine.
-- Consumer restart/rebalance trong khi còn message đang xử lý.
+- Broker unavailable when the application starts.
+- Broker stops or loses connection after the application is already running.
+- Producer times out or receives a publish error.
+- Consumer crashes after receiving a message but before acknowledgement.
+- Consumer finishes the database transaction but ack fails, leading to redelivery.
+- Message has an invalid schema or fails to deserialize.
+- Queue/topic or binding does not exist.
+- Retries exhaust the budget and the message moves to a DLQ/quarantine.
+- Consumer restarts/rebalances while messages are still in flight.
 
-Mục tiêu không phải kiểm tra mọi lỗi bằng một test dài. Chia thành test nhỏ, cô lập nguyên nhân và đặt timeout rõ ràng. Dùng test broker thật cho hành vi transport; dùng fake hoặc unit test cho các nhánh policy dễ tạo lỗi xác định.
+The goal is not to test every failure in one long test. Split them into small tests, isolate the cause, and set clear timeouts. Use real broker tests for transport behavior; use fakes or unit tests for policy branches where deterministic failures are easy to create.
 
-### Idempotency và duplicate
+### Idempotency and duplicates
 
-Kafka/RabbitMQ và ứng dụng có thể giao message theo at-least-once tùy cấu hình. Nếu consumer commit side effect rồi chết trước ack/offset commit, message có thể được giao lại. Test cần chứng minh cùng `messageId` không tạo side effect lần hai.
+Kafka/RabbitMQ and applications may deliver messages with at-least-once semantics depending on configuration. If a consumer commits a side effect and crashes before ack/offset commit, the message may be redelivered. Tests must prove that the same `messageId` does not produce a second side effect.
 
-Một pattern phổ biến là ghi inbox/idempotency record cùng transaction với thay đổi nghiệp vụ. Với side effect tới hệ thống ngoài, dùng idempotency key được hệ thống đích hỗ trợ hoặc outbox/saga. Không khẳng định exactly-once end-to-end chỉ vì broker có transaction hoặc producer idempotence.
+A common pattern is recording an inbox/idempotency entry in the same transaction as the business change. For side effects on external systems, use an idempotency key supported by the target system or an outbox/saga. Do not claim end-to-end exactly-once solely because the broker has transactions or producer idempotence.
 
-### Retry và dead-letter
+### Retry and dead-letter
 
-Kiểm tra retry bằng lỗi có thể phục hồi, ví dụ listener fail một lần rồi thành công. Kiểm tra DLQ bằng lỗi không thể retry hoặc hết retry budget. Xác minh payload gốc, message ID, error metadata và correlation ID vẫn truy xuất được.
+Test retries using recoverable errors, for example a listener failing once and then succeeding. Test DLQ using non-retryable errors or exhausted retry budgets. Verify that the original payload, message ID, error metadata, and correlation ID remain traceable.
 
-Không để test retry phụ thuộc thời gian chờ dài. Có thể cấu hình backoff nhỏ riêng cho test, nhưng vẫn giữ cơ chế retry/ack thật cần kiểm tra. Tránh dùng production retry delay trong test suite.
+Do not let retry tests depend on long wait times. You can configure a short test-specific backoff while still keeping the real retry/ack mechanism being tested. Avoid using production retry delays in the test suite.
 
-## 10. Test data, isolation và lifecycle container
+## 10. Test data, isolation, and container lifecycle
 
-Test broker có thể chạy song song và chia sẻ container. Nếu topic, queue hoặc consumer group dùng tên cố định, test có thể đọc nhầm message của nhau.
+Broker tests may run in parallel and share a container. If topics, queues, or consumer groups use fixed names, tests may accidentally read each other's messages.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng topic/queue hoặc routing key riêng cho từng test class/test run khi cần.
-- Dùng consumer group ID riêng để tránh record bị chia cho test khác.
-- Subscribe consumer trước khi publish để tránh bỏ lỡ record trong một số cấu hình.
-- Drain/cleanup queue và đóng consumer/channel sau test.
-- Không dùng static mutable probe chia sẻ giữa test chạy song song.
-- Tạo event ID và business key riêng cho từng test.
-- Chờ listener/consumer hoàn tất trước khi đóng context/container.
-- Giữ container sống lâu bằng static container hoặc shared lifecycle phù hợp với Spring context cache.
+- Use a dedicated topic/queue or routing key per test class/test run when needed.
+- Use a dedicated consumer group ID to avoid records being split across other tests.
+- Subscribe consumers before publishing to avoid missing records under certain configurations.
+- Drain/cleanup queues and close consumers/channels after tests.
+- Do not use static mutable probes shared across parallel tests.
+- Generate unique event IDs and business keys per test.
+- Wait for listeners/consumers to finish before closing the context/container.
+- Keep containers long-lived using static containers or shared lifecycles aligned with Spring context caching.
 
 ### Container reuse
 
-Có thể tái sử dụng container giữa nhiều test để giảm thời gian khởi động, nhưng phải kiểm soát dữ liệu và topology. Reuse không được làm test phụ thuộc vào message còn sót từ lần chạy trước. Nếu bật reuse trong môi trường developer, CI vẫn cần đảm bảo mỗi test run tạo namespace/topic/queue riêng hoặc cleanup đầy đủ.
+You can reuse containers across multiple tests to reduce startup time, but you must control data and topology. Reuse must not cause tests to depend on leftover messages from previous runs. If reuse is enabled in developer environments, CI should still ensure each test run creates its own namespace/topic/queue or cleans up thoroughly.
 
-### Docker và môi trường CI
+### Docker and CI environments
 
-Testcontainers cần container runtime tương thích và quyền truy cập daemon. CI cần cấu hình Docker socket/remote daemon và giới hạn tài nguyên phù hợp. Nếu môi trường CI không có Docker, có thể chạy unit/module tests bằng fake và tách broker integration suite sang job có container runtime. Không được coi việc bỏ qua toàn bộ broker test là tương đương với test đã chạy thành công.
+Testcontainers requires a compatible container runtime and daemon access permissions. CI must configure the Docker socket/remote daemon and appropriate resource limits. If the CI environment lacks Docker, you can run unit/module tests with fakes and separate the broker integration suite into a job with a container runtime. Never treat skipping all broker tests as equivalent to passing tests.
 
-## 11. Bảo mật và cấu hình gần production
+## 11. Security and production-like configuration
 
-Broker container mặc định thường dùng cấu hình đơn giản để test nhanh. Nếu production yêu cầu TLS, mTLS, SASL, ACL hoặc credentials riêng, cần có test profile/container config kiểm tra các lớp này.
+Default broker containers typically use simple configurations for fast testing. If production requires TLS, mTLS, SASL, ACLs, or dedicated credentials, you need a test profile/container config to verify these layers.
 
-- Dùng secret test giả lập, không đưa credential production vào test.
-- Kiểm tra client xác minh certificate/hostname khi dùng TLS.
-- Kiểm tra identity không có quyền publish/consume bị từ chối.
-- Cấu hình topic/queue permission theo service account.
-- Không log payload nhạy cảm hoặc credentials trong test failure.
-- Giữ image version rõ ràng để kết quả ổn định và có thể tái lập.
+- Use simulated test secrets; never put production credentials into tests.
+- Test that clients verify certificates/hostnames when TLS is enabled.
+- Test that identities without publish/consume permissions are rejected.
+- Configure topic/queue permissions per service account.
+- Do not log sensitive payloads or credentials in test failures.
+- Keep image versions explicit for stable and reproducible results.
 
-Không dùng image `latest` cho suite cần tái lập. Pin version broker và ghi rõ khác biệt với production. Cập nhật image có chủ đích để phát hiện thay đổi behavior thay vì để test thay đổi ngẫu nhiên theo thời gian.
+Do not use `latest` images for suites that need reproducibility. Pin broker versions and document differences from production. Update images intentionally to catch behavior changes rather than letting tests drift randomly over time.
 
-## 12. Những lỗi kiểm thử thường gặp
+## 12. Common testing pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Pitfall | Consequence | How to handle |
 | --- | --- | --- |
-| Dùng mock rồi kết luận broker integration đúng | Không kiểm tra protocol, routing hay ack. | Bổ sung integration test với broker thật cho semantics phụ thuộc broker. |
-| Dùng broker thật cho mọi unit test | Suite chậm và khó xác định lỗi logic. | Dùng mock/fake cho policy và logic thuần. |
-| Fake mô phỏng FIFO nhưng production có concurrency | Test không phát hiện ordering issue. | Test thứ tự trên broker/consumer thật theo yêu cầu. |
-| Topic/queue dùng chung giữa test | Test đọc message của test khác. | Namespace riêng và cleanup rõ ràng. |
-| Consumer subscribe sau khi publish | Test có thể bỏ lỡ record tùy cấu hình. | Subscribe và xác nhận assignment trước khi gửi. |
-| Chỉ verify `send()` | Không biết broker có nhận và consumer có đọc được. | Publish rồi consume qua broker thật. |
-| Không test redelivery | Side effect có thể bị lặp khi ack thất bại. | Failure injection và inbox/idempotency. |
-| Dùng image `latest` | Test thay đổi theo lần chạy. | Pin image version. |
-| Container dừng trước Spring context | Listener còn chạy nhưng broker đã đóng. | Quản lý lifecycle container/context đúng thứ tự. |
-| Testcontainer đơn node được xem như cluster production | Bỏ sót replication/failover/topology. | Dùng topology test chuyên biệt cho các yêu cầu đó. |
+| Using mocks and concluding broker integration works | Does not verify protocol, routing, or ack. | Add integration tests with a real broker for broker-dependent semantics. |
+| Using a real broker for every unit test | Slow suite and hard to pinpoint logic errors. | Use mocks/fakes for policies and pure logic. |
+| Fake simulates FIFO while production has concurrency | Tests miss ordering issues. | Test ordering on a real broker/consumer as required. |
+| Shared topic/queue across tests | Tests read each other's messages. | Dedicated namespaces and explicit cleanup. |
+| Consumer subscribes after publishing | Tests may miss records depending on config. | Subscribe and confirm assignment before sending. |
+| Only verifying `send()` | Unknown whether the broker received it or a consumer can read it. | Publish and then consume through a real broker. |
+| Not testing redelivery | Side effects may duplicate when ack fails. | Failure injection and inbox/idempotency. |
+| Using `latest` image | Tests vary across runs. | Pin image versions. |
+| Container stops before Spring context | Listeners are still running while the broker is closed. | Manage container/context lifecycle in the proper order. |
+| Treating a single-node Testcontainer as a production cluster | Misses replication/failover/topology issues. | Use specialized topology tests for those requirements. |
 
-## 13. Quy trình áp dụng
+## 13. Practical workflow
 
-Khi xây dựng test cho broker integration của Spring Modulith:
+When building tests for Spring Modulith broker integration:
 
-1. Xác định câu hỏi test và chọn mock, fake, embedded broker hay broker thật.
-2. Giữ unit/module test tập trung vào nghiệp vụ, mapping và policy.
-3. Tạo adapter riêng cho Kafka/RabbitMQ để module không phụ thuộc API transport.
-4. Dùng Testcontainers hoặc embedded broker cho integration test cần xác minh broker behavior.
-5. Cấu hình topic/queue, binding, serializer, consumer group và bootstrap endpoint rõ ràng.
-6. Kích hoạt use case/module event khi kiểm tra Spring Modulith externalization, thay vì chỉ gọi producer adapter.
-7. Kiểm tra publish/consume, routing, key, headers, ack, retry, ordering và DLQ theo semantics cần bảo đảm.
-8. Kiểm tra duplicate, crash window và idempotency ở consumer.
-9. Cô lập topic/queue/group ID, quản lý container lifecycle và cleanup test data.
-10. Tách suite cần Docker khỏi unit/module test nhanh và theo dõi rõ suite nào đã chạy.
+1. Identify the test question and choose a mock, fake, embedded broker, or real broker.
+2. Keep unit/module tests focused on business logic, mappings, and policies.
+3. Create dedicated adapters for Kafka/RabbitMQ so modules do not depend on transport APIs.
+4. Use Testcontainers or an embedded broker for integration tests that need to verify broker behavior.
+5. Configure topics/queues, bindings, serializers, consumer groups, and bootstrap endpoints explicitly.
+6. Trigger use cases/module events when testing Spring Modulith externalization, rather than only calling the producer adapter.
+7. Verify publish/consume, routing, keys, headers, ack, retry, ordering, and DLQ according to the semantics that must be guaranteed.
+8. Test duplicates, crash windows, and consumer idempotency.
+9. Isolate topic/queue/group IDs, manage container lifecycle, and clean up test data.
+10. Separate Docker-dependent suites from fast unit/module tests and track clearly which suites ran.
 
-Broker giả giúp kiểm tra logic nhanh và có kiểm soát; broker thật giúp phát hiện khác biệt ở protocol, routing, acknowledgement và cấu hình hạ tầng. Kết hợp đúng hai loại test giúp ứng dụng Spring Modulith giữ được tốc độ phản hồi của unit/module test và vẫn có bằng chứng đáng tin cậy cho luồng application event đi qua Kafka hoặc RabbitMQ.
+Fake brokers enable fast, controlled testing of logic; real brokers uncover differences in protocol, routing, acknowledgement, and infrastructure configuration. Combining both test types properly allows a Spring Modulith application to retain the fast feedback loop of unit/module tests while still having reliable proof for application event flows going through Kafka or RabbitMQ.

@@ -1,22 +1,22 @@
-# Chạy `ApplicationModules.verify()` trong test
+# Running `ApplicationModules.verify()` in Tests
 
-## Mục tiêu
+## Objectives
 
-Trong một ứng dụng Spring Boot dạng modular monolith, các module nghiệp vụ thường nằm trong những package khác nhau của cùng một ứng dụng. Cách tổ chức package chỉ tạo ra ranh giới về mặt quy ước; Java vẫn cho phép một module tham chiếu trực tiếp đến nhiều lớp thuộc module khác. Vì vậy, một thay đổi tưởng như nhỏ có thể tạo ra phụ thuộc vòng hoặc làm lộ lớp triển khai nội bộ.
+In a modular monolith Spring Boot application, business modules typically live in different packages within the same application. Package organization alone creates only a convention-based boundary; Java still allows one module to directly reference many classes in another module. As a result, a seemingly small change can introduce a cyclic dependency or expose internal implementation classes.
 
-Spring Modulith cung cấp `ApplicationModules` để đọc cấu trúc module từ package của ứng dụng. Phương thức `verify()` kiểm tra cấu trúc đó theo các quy tắc kiến trúc của Spring Modulith. Khi đặt lời gọi này trong một bài kiểm thử JUnit, mỗi lần chạy test hoặc build đều có thể phát hiện sớm những phụ thuộc làm sai ranh giới module.
+Spring Modulith provides `ApplicationModules` to read the module structure from the application's packages. Its `verify()` method checks that structure against Spring Modulith's architectural rules. Placing this call inside a JUnit test allows every test run or build to catch boundary-breaking dependencies early.
 
-Sau bài thực hành, bạn có thể:
+After completing this exercise, you will be able to:
 
-- Thêm dependency kiểm thử Spring Modulith vào dự án.
-- Tạo một bài kiểm thử kiến trúc bằng `ApplicationModules.of(...).verify()`.
-- Chạy riêng bài kiểm thử hoặc chạy cùng toàn bộ test suite.
-- Đọc lỗi xác minh và sửa phụ thuộc giữa các module.
-- Đưa kiểm tra kiến trúc vào quy trình build liên tục.
+- Add the Spring Modulith test dependency to your project.
+- Create an architecture test using `ApplicationModules.of(...).verify()`.
+- Run the architecture test individually or alongside the entire test suite.
+- Read verification errors and fix inter-module dependencies.
+- Integrate architecture verification into the continuous build pipeline.
 
-## 1. Chuẩn bị cấu trúc ứng dụng
+## 1. Preparing the Application Structure
 
-Giả sử ứng dụng cửa hàng có package gốc `com.acme.shop` và ba module nghiệp vụ là `orders`, `inventory`, `payments`:
+Assume a shop application with root package `com.acme.shop` and three business modules: `orders`, `inventory`, and `payments`:
 
 ```text
 com.acme.shop
@@ -36,7 +36,7 @@ com.acme.shop
     └── PaymentAuthorization.java
 ```
 
-Lớp khởi động nằm tại package gốc:
+The startup class sits in the root package:
 
 ```java
 package com.acme.shop;
@@ -53,15 +53,15 @@ public class ShopApplication {
 }
 ```
 
-Theo cách phát hiện module mặc định, các package con trực tiếp của package gốc như `orders`, `inventory` và `payments` được nhận diện là các module. Package con sâu hơn có thể chứa phần triển khai nội bộ của module tương ứng.
+Under the default module detection strategy, direct subpackages of the root package such as `orders`, `inventory`, and `payments` are recognized as modules. Deeper subpackages can contain internal implementation details of their corresponding module.
 
-Ví dụ, `com.acme.shop.inventory.InventoryReservation` nằm trong package gốc của module `inventory` và có thể được dùng làm API của module. Trong khi đó, `com.acme.shop.inventory.internal.StockRepository` thuộc package nội bộ. Một module khác không nên phụ thuộc trực tiếp vào lớp nội bộ này.
+For example, `com.acme.shop.inventory.InventoryReservation` sits in the root package of the `inventory` module and can serve as the module's API. Meanwhile, `com.acme.shop.inventory.internal.StockRepository` belongs to an internal package. Other modules should not depend directly on this internal class.
 
-## 2. Thêm dependency kiểm thử
+## 2. Adding the Test Dependency
 
-Thêm starter kiểm thử của Spring Modulith vào cấu hình build. Dependency này được khai báo trong phạm vi test vì ta chỉ cần kiểm tra mô hình module khi chạy kiểm thử.
+Add the Spring Modulith test starter to your build configuration. This dependency is declared in test scope because we only need to inspect the module model during test execution.
 
-Với Maven, thêm vào `pom.xml`:
+With Maven, add to `pom.xml`:
 
 ```xml
 <dependency>
@@ -71,7 +71,7 @@ Với Maven, thêm vào `pom.xml`:
 </dependency>
 ```
 
-Với Gradle:
+With Gradle:
 
 ```groovy
 dependencies {
@@ -79,13 +79,13 @@ dependencies {
 }
 ```
 
-Hãy dùng phiên bản Spring Modulith tương thích với phiên bản Spring Boot của dự án. Nếu dự án quản lý phiên bản bằng Spring Modulith BOM hoặc dependency management của Spring Boot, giữ dependency không kèm phiên bản để cơ chế quản lý phiên bản đã cấu hình chọn phiên bản phù hợp.
+Use a Spring Modulith version compatible with your project's Spring Boot version. If your project manages versions using the Spring Modulith BOM or Spring Boot dependency management, omit the version so the configured dependency management selects the right version.
 
-Sau khi thêm dependency, đồng bộ lại Maven hoặc Gradle để lớp kiểm thử có thể import `ApplicationModules`.
+After adding the dependency, reload Maven or Gradle so the test class can import `ApplicationModules`.
 
-## 3. Tạo bài kiểm thử kiến trúc
+## 3. Creating the Architecture Test
 
-Tạo lớp `ApplicationModuleVerificationTests` trong source set test. Đặt lớp test trong package gốc hoặc import chính xác lớp ứng dụng gốc.
+Create the `ApplicationModuleVerificationTests` class in the test source set. Place the test class in the root package or explicitly import the root application class.
 
 ```java
 package com.acme.shop;
@@ -105,40 +105,40 @@ class ApplicationModuleVerificationTests {
 }
 ```
 
-Điểm quan trọng của bài test nằm ở hai lời gọi:
+The core of the test lies in two calls:
 
-1. `ApplicationModules.of(ShopApplication.class)` tạo mô hình module dựa trên package của lớp ứng dụng được truyền vào. Hãy truyền lớp có `@SpringBootApplication` ở package gốc để Spring Modulith quét đúng phạm vi.
-2. `modules.verify()` yêu cầu Spring Modulith kiểm tra mô hình theo các quy tắc kiến trúc hiện có. Nếu phát hiện vi phạm, phương thức sẽ làm bài test thất bại và đưa thông tin vi phạm vào kết quả kiểm thử.
+1. `ApplicationModules.of(ShopApplication.class)` creates the module model based on the package of the passed application class. Pass the class annotated with `@SpringBootApplication` in the root package so Spring Modulith scans the proper scope.
+2. `modules.verify()` instructs Spring Modulith to check the model against active architectural rules. If any violation is found, the method fails the test and reports the violation details in the test output.
 
-Bài kiểm thử này không cần `@SpringBootTest`: mục tiêu của nó là xác minh cấu trúc module, không phải khởi động Spring ApplicationContext để kiểm tra hành vi của một luồng nghiệp vụ. Các bài integration test vẫn có vai trò riêng và có thể được viết bên cạnh bài kiểm thử kiến trúc này.
+This test does not need `@SpringBootTest`: its purpose is verifying module structure, not booting a Spring ApplicationContext to test business flow behavior. Integration tests still serve their own role and can be written alongside this architecture test.
 
-## 4. Chạy bài kiểm thử
+## 4. Running the Test
 
-Bạn có thể chạy riêng lớp kiểm thử để nhận phản hồi nhanh trong lúc thiết kế package.
+You can run the test class on its own for fast feedback while designing packages.
 
-Với Maven:
+With Maven:
 
 ```bash
 ./mvnw -Dtest=ApplicationModuleVerificationTests test
 ```
 
-Trên Windows, dùng `mvnw.cmd` thay cho `./mvnw`.
+On Windows, use `mvnw.cmd` instead of `./mvnw`.
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew test --tests "com.acme.shop.ApplicationModuleVerificationTests"
 ```
 
-Trên Windows, dùng `gradlew.bat` thay cho `./gradlew`.
+On Windows, use `gradlew.bat` instead of `./gradlew`.
 
-Khi cấu trúc hợp lệ, test `verifiesApplicationModuleStructure` sẽ thành công và build tiếp tục. Khi cấu trúc vi phạm quy tắc, test thất bại; xem phần lỗi của test hoặc báo cáo test do Maven/Gradle tạo ra để biết module nào đang phụ thuộc sai.
+When the structure is valid, `verifiesApplicationModuleStructure` passes and the build proceeds. When the structure violates rules, the test fails; inspect the test failure output or the test report generated by Maven/Gradle to see which module has an invalid dependency.
 
-Sau khi test riêng chạy ổn định, hãy chạy toàn bộ test suite bằng `./mvnw test` hoặc `./gradlew test`. Như vậy, kiểm tra kiến trúc sẽ trở thành một phần của cùng quy trình xác minh mà nhóm phát triển vẫn chạy trước khi tích hợp thay đổi.
+Once the standalone test runs reliably, execute the full test suite with `./mvnw test` or `./gradlew test`. That makes architecture verification part of the same verification workflow the team already runs before integrating changes.
 
-## 5. Quan sát một vi phạm về API module
+## 5. Observing a Module API Violation
 
-Giả sử `OrderService` cần giữ chỗ tồn kho. Cách phụ thuộc phù hợp là gọi API được module `inventory` công khai, chẳng hạn `InventoryReservation`:
+Suppose `OrderService` needs to reserve stock. The proper dependency is calling an API exposed by the `inventory` module, such as `InventoryReservation`:
 
 ```java
 package com.acme.shop.inventory;
@@ -170,23 +170,23 @@ public class OrderService {
 }
 ```
 
-Tên phương thức trong ví dụ minh họa một API nghiệp vụ; trong dự án thực tế, chữ ký phương thức cần khớp với lớp API mà module `inventory` cung cấp.
+The method names in the example illustrate a business API; in a real project, method signatures should match the API class provided by the `inventory` module.
 
-Bây giờ thử thay import API bằng lớp repository nội bộ:
+Now try replacing the API import with the internal repository class:
 
 ```java
 import com.acme.shop.inventory.internal.StockRepository;
 ```
 
-Giả sử `StockRepository` là một lớp `public` trong package `inventory.internal`, để mã Java có thể biên dịch khi module khác import nó. Nếu `OrderService` sử dụng trực tiếp lớp này, module `orders` đã đi xuyên qua ranh giới của `inventory` để truy cập chi tiết triển khai. Chạy lại `ApplicationModuleVerificationTests`. Spring Modulith có thể báo rằng module `orders` đang truy cập một kiểu thuộc package nội bộ của module `inventory`.
+Suppose `StockRepository` is a `public` class in the `inventory.internal` package, so Java code compiles when another module imports it. If `OrderService` uses this class directly, the `orders` module has crossed `inventory`'s boundary to access implementation details. Re-run `ApplicationModuleVerificationTests`. Spring Modulith will report that the `orders` module is accessing a type belonging to an internal package of `inventory`.
 
-Để sửa, đưa thao tác cần thiết thành một API nghiệp vụ ở package công khai của `inventory`, rồi để chính module `inventory` gọi `StockRepository` bên trong nó. `orders` chỉ phụ thuộc vào API đó. Chạy lại test để xác nhận vi phạm đã được loại bỏ.
+To fix this, expose the needed operation as a business API in `inventory`'s public package, and let `inventory` itself call `StockRepository` internally. `orders` depends solely on that API. Re-run the test to confirm the violation is resolved.
 
-Quy tắc này giúp module sở hữu dữ liệu và chi tiết triển khai có quyền thay đổi nội bộ mà không buộc các module gọi nó phải biết cách lưu trữ hoặc xử lý bên trong.
+This rule grants the module owning data and implementation details the freedom to evolve internally without forcing callers to know how storage or processing works under the hood.
 
-## 6. Quan sát phụ thuộc vòng giữa các module
+## 6. Observing Cyclic Dependencies Between Modules
 
-Một loại vi phạm khác xuất hiện khi hai module phụ thuộc trực tiếp lẫn nhau. Ví dụ:
+Another kind of violation arises when two modules depend directly on one another. For example:
 
 ```text
 orders ───────► payments
@@ -194,19 +194,19 @@ orders ───────► payments
    └───────────────┘
 ```
 
-Giả sử `OrderService` gọi `PaymentAuthorization`, đồng thời một lớp trong module `payments` lại import `Order` hoặc `OrderService` từ module `orders`. Hai hướng phụ thuộc tạo thành chu trình. Chu trình làm ranh giới module khó hiểu và khiến thay đổi ở một module dễ kéo theo thay đổi ở module còn lại.
+Suppose `OrderService` calls `PaymentAuthorization`, while a class in `payments` also imports `Order` or `OrderService` from `orders`. The two dependency directions form a cycle. Cycles obscure module boundaries and cause changes in one module to ripple into the other.
 
-Hãy chạy lại `ApplicationModuleVerificationTests` sau khi tạo tình huống này trong mã thử nghiệm. `verify()` sẽ phát hiện chu trình phụ thuộc module và làm test thất bại.
+Re-run `ApplicationModuleVerificationTests` after introducing this scenario in your experimental code. `verify()` will detect the module dependency cycle and fail the test.
 
-Để xử lý, xác định module nào nên điều phối nghiệp vụ và giữ một hướng phụ thuộc rõ ràng. Chẳng hạn, `orders` có thể gọi API thanh toán của `payments`; khi thanh toán hoàn tất, `payments` công bố sự kiện nghiệp vụ như `PaymentAuthorized`, còn `orders` lắng nghe sự kiện đó. Module `payments` không cần import ngược các lớp của `orders`. Sau khi bỏ phụ thuộc ngược, chạy lại test để kiểm tra đồ thị module đã hết chu trình.
+To resolve it, decide which module should orchestrate the workflow and maintain one clear dependency direction. For example, `orders` can call `payments`'s payment API; when payment completes, `payments` publishes a domain event such as `PaymentAuthorized`, and `orders` listens to that event. The `payments` module does not need to import classes from `orders` in return. After removing the reverse dependency, re-run the test to verify the module graph is acyclic.
 
-Sự kiện chỉ là một phương án thiết kế khi nó phù hợp với luồng nghiệp vụ. Không nên chuyển mọi lời gọi đồng bộ thành sự kiện chỉ để làm test xanh; hãy chọn ranh giới và hướng phụ thuộc phản ánh đúng quyền sở hữu nghiệp vụ.
+Events are only one design option when they fit the business flow. Do not convert every synchronous call into an event just to make the test pass; choose boundaries and dependency directions that accurately reflect business ownership.
 
-## 7. Khai báo các phụ thuộc được phép
+## 7. Declaring Allowed Dependencies
 
-Trong một số ứng dụng, nhóm muốn giới hạn rõ module nào được phép phụ thuộc vào module nào. Có thể khai báo `allowedDependencies` trên package của module bằng `@ApplicationModule`.
+In some applications, teams want to explicitly restrict which modules may depend on which other modules. You can declare `allowedDependencies` on a module's package using `@ApplicationModule`.
 
-Ví dụ, nếu `orders` chỉ được phép phụ thuộc vào `inventory` và `payments`, tạo hoặc cập nhật `com.acme.shop.orders/package-info.java`:
+For instance, if `orders` is only permitted to depend on `inventory` and `payments`, create or update `com.acme.shop.orders/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -215,18 +215,18 @@ Ví dụ, nếu `orders` chỉ được phép phụ thuộc vào `inventory` và
 package com.acme.shop.orders;
 ```
 
-Khi quy tắc này được khai báo, nếu một lớp trong `orders` bắt đầu phụ thuộc vào module khác ngoài danh sách, `modules.verify()` sẽ báo vi phạm. Điều đó biến danh sách phụ thuộc được phép thành một hợp đồng kiến trúc có thể kiểm tra tự động.
+When this rule is declared, if a class in `orders` starts depending on another module outside the list, `modules.verify()` reports a violation. This turns the allowed dependencies list into an automatically verifiable architectural contract.
 
-Nếu dự án sử dụng Named Interface để công khai một package con, hãy khai báo Named Interface ở package API bằng `@NamedInterface` và tham chiếu đúng tên interface trong quy tắc phụ thuộc. Cách này cho phép module công khai một phần API có chủ đích mà vẫn giữ các package con khác ở trạng thái nội bộ. Tên module và tên Named Interface trong cấu hình phải khớp với tên thực tế mà Spring Modulith nhận diện.
+If your project uses Named Interfaces to expose a subpackage, declare the Named Interface on the API package with `@NamedInterface` and reference the exact interface name in the dependency rule. This lets a module deliberately expose part of its API while keeping other subpackages internal. The module name and Named Interface name in configuration must match the actual names detected by Spring Modulith.
 
-Ví dụ, nếu module `inventory` công khai package `com.acme.shop.inventory.api` dưới tên Named Interface `api`, package đó có thể khai báo:
+For example, if the `inventory` module exposes `com.acme.shop.inventory.api` under the Named Interface `api`, that package can declare:
 
 ```java
 @org.springframework.modulith.NamedInterface("api")
 package com.acme.shop.inventory.api;
 ```
 
-Khi `orders` chỉ được phép dùng Named Interface này, giá trị trong `allowedDependencies` có thể giới hạn ở `inventory::api`:
+When `orders` is only permitted to use this Named Interface, the value in `allowedDependencies` can be narrowed to `inventory::api`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -235,72 +235,72 @@ Khi `orders` chỉ được phép dùng Named Interface này, giá trị trong `
 package com.acme.shop.orders;
 ```
 
-Sau mỗi lần thay đổi `allowedDependencies` hoặc Named Interface, chạy lại bài test kiến trúc. Test cần xác nhận cả hai điều: các phụ thuộc hợp lệ vẫn được chấp nhận và các phụ thuộc ngoài hợp đồng bị từ chối.
+After every change to `allowedDependencies` or Named Interfaces, re-run the architecture test. The test should confirm both sides: valid dependencies remain accepted and out-of-contract dependencies are rejected.
 
-## 8. Đọc lỗi và xử lý theo nguyên nhân
+## 8. Reading Errors and Fixing Root Causes
 
-Khi `verify()` thất bại, hãy đọc tên module được nêu trong thông báo và đường dẫn kiểu hoặc package liên quan. Sau đó lần theo cạnh phụ thuộc từ module sử dụng đến module được sử dụng.
+When `verify()` fails, read the module names mentioned in the message along with the associated type or package paths. Then trace the dependency edge from the consuming module to the target module.
 
-| Dấu hiệu trong lỗi | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom in error | Common cause | Resolution direction |
 |---|---|---|
-| Module truy cập kiểu trong package nội bộ của module khác | Một lớp đang import trực tiếp implementation hoặc repository nội bộ | Tạo hoặc sử dụng API công khai; chuyển lời gọi nội bộ về module sở hữu lớp đó |
-| Các module tạo thành dependency cycle | Hai hay nhiều module tham chiếu lẫn nhau | Chọn một hướng phụ thuộc; cân nhắc sự kiện nghiệp vụ hoặc một API thuộc đúng module sở hữu khái niệm |
-| Module phụ thuộc ngoài `allowedDependencies` | Mã nguồn tạo thêm một cạnh phụ thuộc chưa được cho phép | Xác nhận phụ thuộc có đúng về nghiệp vụ không; nếu hợp lệ, cập nhật hợp đồng có chủ đích, nếu không thì thiết kế lại lời gọi |
-| Không nhận diện được module như mong đợi | Truyền sai lớp gốc hoặc package module không nằm trong phạm vi quét | Truyền lớp ứng dụng ở package gốc và kiểm tra lại cấu trúc package theo chiến lược phát hiện module đang dùng |
+| Module accesses a type in another module's internal package | A class directly imports an internal implementation or repository | Create or use a public API; keep internal calls inside the owning module |
+| Modules form a dependency cycle | Two or more modules reference each other | Choose a single dependency direction; consider domain events or placing an API in the module that owns the concept |
+| Module depends outside `allowedDependencies` | Code introduced an unpermitted dependency edge | Check whether the dependency is valid for the business; if valid, intentionally update the contract, otherwise redesign the call |
+| Modules not detected as expected | Wrong root class passed or module packages sit outside scan scope | Pass the root-package application class and re-check package structure against the active detection strategy |
 
-Không nên sửa lỗi bằng cách mở rộng API một cách tùy tiện hoặc thêm mọi module vào `allowedDependencies`. Trước tiên, xác định lý do module cần phụ thuộc. Nếu đó là nhu cầu nghiệp vụ hợp lệ, công khai đúng hợp đồng nhỏ nhất; nếu đó là truy cập nhầm chi tiết triển khai, sửa nơi gọi để giữ quyền sở hữu trong module.
+Do not fix errors by arbitrarily widening APIs or adding every module to `allowedDependencies`. First, determine why the module needs the dependency. If it is a legitimate business need, expose the smallest necessary contract; if it is an accidental internal detail access, fix the caller to preserve module ownership.
 
-## 9. Đưa kiểm tra kiến trúc vào quy trình phát triển
+## 9. Integrating Architecture Verification into the Development Workflow
 
-Sau khi tạo bài test, giữ nó trong source set test và đặt tên theo quy ước test của dự án để Maven hoặc Gradle tự động phát hiện. Mỗi pull request hoặc lần tích hợp cần chạy test suite sẽ đồng thời chạy xác minh module.
+Once created, keep the test in the test source set and follow your project's test naming conventions so Maven or Gradle picks it up automatically. Every pull request or integration run executing the test suite will also run module verification.
 
-Một quy trình thực tế có thể gồm:
+A practical workflow might look like:
 
-1. Nhà phát triển thay đổi mã nguồn của một module.
-2. Chạy `ApplicationModuleVerificationTests` trong lúc phát triển để kiểm tra nhanh ranh giới module.
-3. Chạy toàn bộ test suite trước khi tạo hoặc cập nhật pull request.
-4. Pipeline CI chạy lại test suite và chặn build nếu `verify()` phát hiện vi phạm.
+1. A developer modifies source code inside a module.
+2. Runs `ApplicationModuleVerificationTests` during development for fast module-boundary feedback.
+3. Runs the full test suite before opening or updating a pull request.
+4. The CI pipeline re-runs the test suite and blocks the build if `verify()` detects any violation.
 
-Hãy giữ bài kiểm thử kiến trúc độc lập với các test nghiệp vụ. Test nghiệp vụ xác minh kết quả của hành vi; bài test `ApplicationModules.verify()` xác minh cấu trúc phụ thuộc. Hai loại test bổ sung cho nhau.
+Keep architecture tests independent from business tests. Business tests verify behavioral outcomes; `ApplicationModules.verify()` tests verify dependency structure. The two test types complement each other.
 
-## 10. Bài tập thực hành
+## 10. Hands-On Tasks
 
-Thực hiện trên ứng dụng cửa hàng có ba module `orders`, `inventory` và `payments`.
+Practice on the shop application with the three modules `orders`, `inventory`, and `payments`.
 
-**Nhiệm vụ A — Tạo kiểm tra tự động**
+**Task A — Create automated verification**
 
-1. Thêm `spring-modulith-starter-test` vào cấu hình build.
-2. Tạo `ApplicationModuleVerificationTests` và gọi `ApplicationModules.of(ShopApplication.class).verify()` trong một phương thức `@Test`.
-3. Chạy riêng test và ghi lại kết quả.
+1. Add `spring-modulith-starter-test` to your build configuration.
+2. Create `ApplicationModuleVerificationTests` and call `ApplicationModules.of(ShopApplication.class).verify()` inside a `@Test` method.
+3. Run the test on its own and record the result.
 
-**Nhiệm vụ B — Kiểm tra quyền truy cập API**
+**Task B — Test API access rules**
 
-1. Cho `orders` sử dụng một kiểu công khai trong package gốc `inventory`.
-2. Chạy test và xác nhận cấu trúc hợp lệ.
-3. Thử cho `orders` import một kiểu trong `inventory.internal`.
-4. Chạy lại test, ghi nhận thông tin vi phạm và sửa bằng API công khai.
+1. Have `orders` use a public type in the `inventory` root package.
+2. Run the test and confirm the structure is valid.
+3. Try having `orders` import a type in `inventory.internal`.
+4. Re-run the test, note the violation details, and fix it using the public API.
 
-**Nhiệm vụ C — Kiểm tra phụ thuộc vòng**
+**Task C — Test cyclic dependencies**
 
-1. Tạo phụ thuộc từ `orders` sang `payments`.
-2. Tạm thời tạo thêm một phụ thuộc ngược từ `payments` sang `orders`.
-3. Chạy test để quan sát lỗi chu trình.
-4. Loại bỏ phụ thuộc ngược bằng cách điều chỉnh hợp đồng giữa hai module; nếu phù hợp với nghiệp vụ, thử dùng sự kiện do module thanh toán công bố.
-5. Chạy lại test và xác nhận chu trình đã được loại bỏ.
+1. Add a dependency from `orders` to `payments`.
+2. Temporarily add a reverse dependency from `payments` to `orders`.
+3. Run the test to observe the cycle error.
+4. Remove the reverse dependency by adjusting the contract between the two modules; if appropriate for the domain, try using an event published by the payments module.
+5. Re-run the test and confirm the cycle is eliminated.
 
-**Nhiệm vụ D — Bảo vệ hợp đồng phụ thuộc**
+**Task D — Protect the dependency contract**
 
-1. Khai báo `allowedDependencies` cho module `orders`.
-2. Tạo một phụ thuộc đến module không có trong danh sách và chạy test.
-3. Quyết định phụ thuộc đó có hợp lệ về nghiệp vụ hay không; cập nhật thiết kế hoặc hợp đồng tương ứng.
-4. Chạy toàn bộ test suite để xác nhận kiểm tra kiến trúc được thực thi cùng các test khác.
+1. Declare `allowedDependencies` for the `orders` module.
+2. Add a dependency to a module not in the list and run the test.
+3. Decide whether that dependency is valid for the business; update the design or contract accordingly.
+4. Run the full test suite to confirm architecture verification runs alongside all other tests.
 
-## 11. Tiêu chí hoàn thành
+## 11. Completion Criteria
 
-- Bài kiểm thử kiến trúc được Maven hoặc Gradle phát hiện và thực thi.
-- Test thành công khi các module chỉ phụ thuộc theo hợp đồng đã thiết kế.
-- Test thất bại khi có truy cập trái phép vào package nội bộ, phụ thuộc vòng hoặc phụ thuộc ngoài danh sách được phép.
-- Sau khi sửa từng vi phạm, test chạy thành công trở lại.
-- Toàn bộ test suite vẫn chạy được và bài kiểm thử kiến trúc được đưa vào quy trình CI của dự án.
+- The architecture test is discovered and executed by Maven or Gradle.
+- The test passes when modules depend only according to the designed contracts.
+- The test fails on unauthorized internal package accesses, cyclic dependencies, or dependencies outside the allowlist.
+- After fixing each violation, the test passes again.
+- The full test suite remains runnable and the architecture test is included in the project's CI pipeline.
 
-Khi đạt các tiêu chí này, nhóm đã có một hàng rào tự động để bảo vệ ranh giới module. Mỗi thay đổi về package và phụ thuộc sẽ được kiểm tra ngay trong vòng đời test thông thường, giúp modular monolith duy trì cấu trúc rõ ràng khi ứng dụng phát triển.
+Once these criteria are met, the team has an automated guardrail protecting module boundaries. Every package and dependency change is checked directly within the normal test lifecycle, helping the modular monolith preserve clean structure as the application grows.

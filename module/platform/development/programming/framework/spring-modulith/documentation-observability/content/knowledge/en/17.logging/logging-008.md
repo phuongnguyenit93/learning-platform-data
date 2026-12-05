@@ -1,28 +1,28 @@
-# Không ghi payload nhạy cảm vào log
+# Do Not Log Sensitive Payloads
 
-Trong ứng dụng Spring Boot sử dụng **Spring Modulith**, một thao tác nghiệp vụ có thể đi qua nhiều application module như `order`, `payment` và `notification`. Khi có lỗi, log giúp đội phát triển biết module nào thực hiện thao tác, loại sự kiện nào được phát và kết quả ra sao. Nhưng nếu log toàn bộ request, response hoặc event payload, hệ thống có thể vô tình lưu mật khẩu, access token, cookie, thông tin thanh toán, dữ liệu cá nhân và nội dung nghiệp vụ riêng tư.
+In a Spring Boot application using **Spring Modulith**, a business operation can traverse multiple application modules such as `order`, `payment`, and `notification`. When an error occurs, logs tell developers which module performed the action, which event type was emitted, and what the outcome was. However, logging entire requests, responses, or event payloads can inadvertently store passwords, access tokens, cookies, payment details, personal data, and private business content.
 
-Log thường được sao chép sang nhiều nơi: file trên máy chủ, log collector, hệ thống SIEM, nền tảng phân tích và bản sao phục vụ hỗ trợ. Vì vậy, **một dòng log chứa dữ liệu nhạy cảm có thể mở rộng phạm vi lộ lọt vượt xa request ban đầu**. Xóa dữ liệu khỏi ứng dụng không tự xóa được các bản sao đã gửi đi.
+Logs are often replicated across many destinations: files on hosts, log collectors, SIEM systems, analytics platforms, and support copies. Consequently, **a single log line containing sensitive data can expand the exposure blast radius far beyond the original request**. Deleting data from the application does not automatically erase copies already shipped elsewhere.
 
-Bài thuộc chương **Logging** của học phần `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`. Học phần sử dụng Spring Modulith để sinh tài liệu ranh giới application module và quan sát tương tác giữa các phần trong ứng dụng Spring Boot thông qua module graph, Actuator, event metrics, tracing và context propagation. Bài này hướng dẫn thiết kế log an toàn: ghi đúng thông tin cần cho vận hành, tránh ghi payload nhạy cảm, bảo vệ dữ liệu đi qua exception và middleware, đồng thời vẫn liên kết được log với trace để điều tra sự cố.
+This lesson belongs to the **Logging** chapter of the `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY` module. The module uses Spring Modulith to generate application module boundary documentation and observe interactions across parts of a Spring Boot application via the module graph, Actuator, event metrics, tracing, and context propagation. This lesson shows how to design safe logging: capture the right operational details, avoid logging sensitive payloads, protect data flowing through exceptions and middleware, and still correlate logs with traces for incident investigation.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện các loại payload và thuộc tính không được ghi trực tiếp vào log.
-- Áp dụng nguyên tắc data minimization và allowlist cho log fields.
-- Viết log theo ngữ cảnh module/event thay vì serialize toàn bộ đối tượng.
-- Tránh rò rỉ dữ liệu qua request logging, exception, validation errors và debug logs.
-- Làm sạch dữ liệu do người dùng kiểm soát để giảm nguy cơ log injection.
-- Dùng trace ID/span ID để liên kết log với trace mà không cần ghi request body.
-- Kiểm thử log output để phát hiện secret hoặc dữ liệu nhạy cảm bị ghi nhầm.
+- Identify types of payloads and attributes that must never be written directly to logs.
+- Apply data minimization and allowlisting principles to log fields.
+- Write logs using module/event context instead of serializing whole objects.
+- Prevent data leaks through request logging, exceptions, validation errors, and debug logs.
+- Sanitize user-controlled data to mitigate log injection risks.
+- Use trace ID/span ID to correlate logs with traces without logging request bodies.
+- Test log output to catch accidentally logged secrets or sensitive data.
 
-> **Phạm vi ví dụ:** Spring Boot 3.5.x, SLF4J/Logback và Spring Modulith. Ví dụ minh họa cách tổ chức log trong ứng dụng; hãy áp dụng phân loại dữ liệu, retention và quyền truy cập theo chính sách của tổ chức. Không có cấu hình logging nào tự động làm mọi dữ liệu an toàn nếu code vẫn ghi payload trực tiếp.
+> **Example scope:** Spring Boot 3.5.x, SLF4J/Logback, and Spring Modulith. Examples illustrate how to structure logging in an application; apply data classification, retention, and access control per your organization's policy. No logging configuration makes data safe automatically if code still logs raw payloads.
 
-## 1. Vì sao không ghi toàn bộ payload?
+## 1. Why Avoid Logging Full Payloads?
 
-Payload là nội dung request, response, message hoặc event được truyền qua ứng dụng. Payload có thể chứa dữ liệu mà ứng dụng cần để xử lý nghiệp vụ, nhưng không có nghĩa dữ liệu đó cần xuất hiện trong log.
+A payload is the content of a request, response, message, or event passing through the application. A payload may contain data the application needs to execute business logic, yet that does not mean the data belongs in logs.
 
-Ví dụ request tạo đơn hàng:
+Example order creation request:
 
 ```json
 {
@@ -37,62 +37,62 @@ Ví dụ request tạo đơn hàng:
 }
 ```
 
-Ứng dụng có thể cần các trường này để xác thực, thanh toán hoặc giao hàng. Log vận hành thường chỉ cần biết:
+The application may need these fields for authentication, payment, or shipping. Operational logs usually only need to know:
 
-- Thao tác nào được thực hiện?
-- Module nào xử lý?
-- Kết quả thành công hay thất bại?
-- Lỗi thuộc nhóm nào?
-- Thời điểm và trace nào liên quan?
-- Có mã tham chiếu an toàn nào để tra cứu nghiệp vụ không?
+- Which operation was performed?
+- Which module handled it?
+- Did it succeed or fail?
+- Which error category occurred?
+- Which timestamp and trace are involved?
+- Is there a safe reference identifier for business lookup?
 
-Ghi toàn bộ payload tạo ra nhiều rủi ro:
+Logging entire payloads introduces multiple risks:
 
-1. **Lộ bí mật xác thực:** password, bearer token, API key, refresh token, session cookie hoặc private key có thể bị dùng để chiếm quyền.
-2. **Lộ dữ liệu cá nhân:** email, số điện thoại, địa chỉ, giấy tờ định danh hoặc dữ liệu sức khỏe có thể bị truy cập bởi người không cần biết.
-3. **Lộ dữ liệu thanh toán:** số thẻ, mã xác minh thẻ và thông tin tài khoản ngân hàng có thể kéo theo nghĩa vụ bảo vệ nghiêm ngặt.
-4. **Tăng phạm vi sự cố:** log thường được gửi tới nhiều hệ thống và lưu lâu hơn dữ liệu request.
-5. **Tăng chi phí:** payload lớn làm tăng dung lượng, băng thông, chỉ mục và thời gian truy vấn.
-6. **Khó xử lý sự cố:** log nhiều dữ liệu không liên quan khiến thông tin cần thiết bị chìm trong noise.
+1. **Authentication secret exposure:** passwords, bearer tokens, API keys, refresh tokens, session cookies, or private keys can be used to hijack accounts.
+2. **Personal data exposure:** emails, phone numbers, addresses, identity documents, or health records can be accessed by unauthorized parties.
+3. **Payment data exposure:** card numbers, card verification codes, and bank account details can trigger strict compliance obligations.
+4. **Expanded incident scope:** logs are commonly shipped to many systems and retained longer than request data.
+5. **Increased cost:** large payloads increase storage volume, bandwidth, indexing overhead, and query latency.
+6. **Harder incident triage:** excessive irrelevant data buries critical information in noise.
 
-**Nguyên tắc:** log phục vụ chẩn đoán, không phải bản sao lưu của request hoặc event. Hãy ghi những thuộc tính tối thiểu cần để hiểu hành động và kết quả.
+**Principle:** logs exist for diagnosis, not as a backup of requests or events. Record the minimal attributes needed to understand the action and outcome.
 
-## 2. Phân loại dữ liệu trước khi ghi log
+## 2. Classify Data Before Logging
 
-Trước khi thêm một field vào log, hãy xác định field đó thuộc nhóm nào và có thật sự cần thiết không.
+Before adding any field to a log, determine which category it belongs to and whether it is genuinely necessary.
 
-| Nhóm dữ liệu | Ví dụ | Cách xử lý trong log |
+| Data Category | Examples | How to Handle in Logs |
 | --- | --- | --- |
-| Bí mật xác thực | Password, access token, refresh token, API key, private key | Không ghi |
-| Session và cookie | Session ID, cookie xác thực, CSRF token | Không ghi giá trị; chỉ ghi trạng thái nếu cần |
-| Dữ liệu thanh toán | CVV/CVC, full PAN, PIN, payment token | Không ghi payload hoặc giá trị bí mật |
-| Dữ liệu cá nhân | Email, số điện thoại, địa chỉ, ngày sinh, số định danh | Không ghi mặc định; chỉ dùng giá trị giảm thiểu đã được phê duyệt |
-| Dữ liệu sức khỏe/tài chính | Hồ sơ bệnh án, số tài khoản, số dư, lịch sử giao dịch | Không ghi payload; chỉ ghi mã phân loại tối thiểu nếu được phép |
-| Nội dung tự do | Ghi chú khách hàng, comment, chat, exception message | Không ghi nguyên văn |
-| Metadata vận hành | Tên module, event type, outcome, error code ổn định | Thường phù hợp nếu không chứa dữ liệu nhạy cảm |
-| Correlation metadata | Trace ID, span ID, request ID ngẫu nhiên | Có thể ghi theo chính sách và retention |
-| Mã tham chiếu nghiệp vụ | Opaque order reference | Chỉ ghi nếu đã phân loại là an toàn và không dễ suy ra danh tính |
+| Authentication secrets | Passwords, access tokens, refresh tokens, API keys, private keys | Do not log |
+| Sessions and cookies | Session IDs, auth cookies, CSRF tokens | Do not log values; log status only if needed |
+| Payment data | CVV/CVC, full PAN, PIN, payment tokens | Do not log payloads or secret values |
+| Personal data | Email, phone number, address, date of birth, government ID | Do not log by default; use approved minimized values only |
+| Health/financial data | Medical records, account numbers, balances, transaction history | Do not log payloads; log minimal classification codes only if permitted |
+| Free-form content | Customer notes, comments, chats, exception messages | Do not log verbatim |
+| Operational metadata | Module name, event type, outcome, stable error code | Usually suitable if free of sensitive data |
+| Correlation metadata | Trace ID, span ID, random request ID | Allowed per policy and retention rules |
+| Business reference | Opaque order reference | Log only if classified as safe and not easily linked to identity |
 
-Một giá trị có vẻ vô hại vẫn có thể trở thành dữ liệu cá nhân khi kết hợp với dữ liệu khác. Ví dụ, mã đơn hàng có thể được tra cứu ngược ra khách hàng qua một hệ thống khác. Vì vậy, đừng mặc định mọi UUID hoặc internal ID đều an toàn.
+A seemingly harmless value can still become personal data when combined with other data. For instance, an order code might be reverse-looked up to a customer in another system. Never assume every UUID or internal ID is inherently safe.
 
-### Những field tuyệt đối không nên ghi trực tiếp
+### Fields That Must Never Be Logged Directly
 
-- `Authorization` header, bearer token và API key.
-- Password, password reset token, one-time password.
-- Cookie, session ID, CSRF token và private key.
-- CVV/CVC, PIN và dữ liệu thẻ đầy đủ.
-- Request/response body có chứa thông tin cá nhân hoặc bí mật.
-- URL query string có token, mã reset hoặc dữ liệu nhận dạng.
-- Event payload có thông tin thanh toán, khách hàng hoặc nội dung riêng tư.
-- Exception message chứa câu SQL, request body, credential hoặc dữ liệu do client gửi.
+- `Authorization` headers, bearer tokens, and API keys.
+- Passwords, password reset tokens, and one-time passwords.
+- Cookies, session IDs, CSRF tokens, and private keys.
+- CVV/CVC, PINs, and full cardholder data.
+- Request/response bodies containing personal information or secrets.
+- URL query strings containing tokens, reset codes, or identifying data.
+- Event payloads containing payment details, customer info, or private content.
+- Exception messages containing SQL statements, request bodies, credentials, or client-supplied data.
 
-Nếu cần ghi nhận rằng một header có mặt, hãy ghi boolean như `authorizationPresent=true` hoặc trạng thái xác thực, không ghi giá trị header.
+If you need to record whether a header was present, log a boolean such as `authorizationPresent=true` or authentication status, not the header value.
 
-## 3. Chọn allowlist log fields thay vì ghi payload rồi che bớt
+## 3. Choose an Allowlist of Log Fields Instead of Logging and Redacting
 
-Một cách thiết kế an toàn là **allowlist**: chỉ chọn những field đã được duyệt để ghi. Cách này giúp người viết log phải suy nghĩ về mục đích của từng field.
+A safer design is **allowlisting**: explicitly select only approved fields to log. This forces log authors to think about the purpose of every field.
 
-Ví dụ, khi module `order` phát event `OrderPlaced`, log có thể ghi:
+For example, when the `order` module emits `OrderPlaced`, logs might record:
 
 ```json
 {
@@ -105,26 +105,26 @@ Ví dụ, khi module `order` phát event `OrderPlaced`, log có thể ghi:
 }
 ```
 
-Đây là ví dụ metadata đã được chọn lọc, không phải event payload. Không có email, địa chỉ giao hàng, payment token hoặc nội dung sản phẩm do người dùng nhập.
+This is an example of curated metadata, not the event payload. There is no email, shipping address, payment token, or user-entered product description.
 
-Một allowlist cho log nghiệp vụ có thể gồm:
+A business log allowlist might include:
 
-| Field | Mục đích | Điều kiện |
+| Field | Purpose | Constraints |
 | --- | --- | --- |
-| `event` | Nhận diện hành động | Tên ổn định, không chứa dữ liệu động |
-| `module` | Xác định module phát log | Dùng identifier kỹ thuật |
-| `eventType` | Phân loại event | Tên class hoặc tên nghiệp vụ đã quy ước |
-| `outcome` | Thành công/thất bại | Tập giá trị hữu hạn |
-| `errorCode` | Phân nhóm lỗi | Mã lỗi đã chuẩn hóa |
-| `channel` | Kênh nghiệp vụ | Enum hoặc danh mục hữu hạn |
-| `itemCount` | Quy mô thao tác | Số lượng, không phải nội dung item |
-| `traceId`, `spanId` | Liên kết log với trace | Không nhúng thông tin khách hàng |
+| `event` | Identify the action | Stable name, free of dynamic data |
+| `module` | Identify the logging module | Use technical identifier |
+| `eventType` | Categorize the event | Conventional class or business name |
+| `outcome` | Success/failure | Bounded set of values |
+| `errorCode` | Group errors | Standardized error code |
+| `channel` | Business channel | Enum or bounded category |
+| `itemCount` | Operation scale | Count only, not item contents |
+| `traceId`, `spanId` | Link logs to traces | Do not embed customer info |
 
-Trước khi thêm field, hãy trả lời ba câu hỏi: field có cần để chẩn đoán không, có thể suy ra thông tin nhạy cảm không, và ai có quyền xem log ở tất cả hệ thống nhận dữ liệu?
+Before adding a field, answer three questions: is the field necessary for diagnosis, can sensitive information be inferred from it, and who has permission to view logs across all receiving systems?
 
-### Tránh serialize toàn bộ object
+### Avoid Serializing Whole Objects
 
-Các cách sau dễ làm lộ dữ liệu:
+Patterns like these easily leak data:
 
 ```java
 log.info("Incoming request: {}", request);
@@ -133,13 +133,13 @@ log.info("Event published: {}", event);
 log.debug("Order details: {}", order);
 ```
 
-Ngay cả khi object không có phương thức `toString()` tùy chỉnh, việc serialize có thể đưa toàn bộ field ra log. Nếu class được mở rộng trong tương lai và có thêm token hoặc dữ liệu cá nhân, dòng log cũ có thể vô tình bắt đầu ghi field mới.
+Even when an object lacks a custom `toString()` method, serialization can dump every field into logs. If the class is later extended with a token or personal data field, old log statements may inadvertently begin logging the new field.
 
-`@JsonIgnore` hoặc annotation tương tự cũng không phải hàng rào bảo vệ chung cho log: `toString()`, debugger, custom serializer hoặc log statement khác có thể bỏ qua annotation đó. Cách an toàn hơn là không truyền payload vào logger.
+`@JsonIgnore` or similar annotations are not a universal shield for logs either: `toString()`, debuggers, custom serializers, or other log statements can bypass them. The safer practice is not passing payloads to the logger at all.
 
-## 4. Viết log an toàn bằng SLF4J trong module
+## 4. Writing Safe Logs with SLF4J in a Module
 
-Ví dụ service xử lý đơn hàng chỉ ghi metadata đã được duyệt:
+Example order-processing service that logs only approved metadata:
 
 ```java
 package com.example.shop.order;
@@ -166,8 +166,8 @@ class OrderApplicationService {
         );
 
         try {
-            // Thực hiện xác thực, giữ hàng và thanh toán.
-            // Không ghi command, request body hoặc payment data.
+            // Perform validation, stock reservation, and payment.
+            // Do not log command, request body, or payment data.
 
             log.info(
                 "Order placement completed module={} eventType={} channel={} outcome={}",
@@ -191,34 +191,34 @@ class OrderApplicationService {
 }
 ```
 
-Các kiểu `PlaceOrder` và `PaymentRejectedException` là kiểu nghiệp vụ giả định của ví dụ. `safeCode()` phải trả về mã lỗi ổn định, không phải message tùy ý do upstream/client gửi.
+`PlaceOrder` and `PaymentRejectedException` are illustrative domain types in this example. `safeCode()` must return a stable error code, not an arbitrary message supplied by an upstream system or client.
 
-Một số nguyên tắc:
+Key principles:
 
-- Dùng placeholder của SLF4J để ghi field có cấu trúc và tránh nối chuỗi không cần thiết.
-- Ghi tên module và loại event ổn định.
-- Dùng enum hoặc mã kết quả có tập giá trị hữu hạn.
-- Không ghi đối tượng `command`, request DTO, entity hoặc event payload.
-- Không ghi giá trị token để “dễ debug”.
-- Không ghi raw exception message nếu message có thể chứa dữ liệu nhạy cảm.
+- Use SLF4J placeholders to log structured fields and avoid unnecessary string concatenation.
+- Log stable module names and event types.
+- Use enums or outcome codes with bounded value sets.
+- Never log `command` objects, request DTOs, entities, or event payloads.
+- Never log token values just for "easy debugging".
+- Never log raw exception messages if those messages might contain sensitive data.
 
-**Parameterized logging không tự làm sạch dữ liệu.** Dòng `log.info("token={}", token)` vẫn ghi token nguyên vẹn. Placeholder chỉ giúp format và hiệu năng; quyết định dữ liệu nào được phép ghi vẫn thuộc về người viết code.
+**Parameterized logging does not sanitize data automatically.** `log.info("token={}", token)` still writes the token verbatim. Placeholders only assist formatting and performance; deciding which data is allowed in logs remains the developer's responsibility.
 
-### Ghi mã tham chiếu khi thật sự cần
+### Logging Reference Codes Only When Truly Needed
 
-Nếu đội hỗ trợ cần liên hệ log với bản ghi nghiệp vụ, hãy dùng một opaque reference được thiết kế cho mục đích đó và được phê duyệt. Có thể dùng mã tham chiếu ngẫu nhiên hoặc giá trị giả danh hóa bằng HMAC với secret quản lý riêng. Không dùng hash không khóa của email/số điện thoại như giải pháp ẩn danh: không gian giá trị có thể đoán được và dễ bị dò từ điển.
+If support teams need to correlate logs to business records, use an approved opaque reference designed for that purpose. You can use a random reference code or a pseudonymized value produced via HMAC with a separately managed secret. Do not use unkeyed hashes of emails or phone numbers as anonymization: their value space is predictable and vulnerable to dictionary attacks.
 
-Nếu không cần tra cứu theo từng đơn hàng, trace ID thường đã đủ để tìm đúng lần thực thi trong hệ thống tracing.
+When per-order lookup is unnecessary, trace ID is usually sufficient to locate the exact execution in the tracing system.
 
-## 5. Không ghi request/response body, headers và query string
+## 5. Do Not Log Request/Response Bodies, Headers, or Query Strings
 
-Rò rỉ payload thường xuất hiện ở lớp web hơn là trong service nghiệp vụ.
+Payload leaks occur more often at the web layer than inside business services.
 
-### Spring MVC và CommonsRequestLoggingFilter
+### Spring MVC and CommonsRequestLoggingFilter
 
-Spring Framework có `CommonsRequestLoggingFilter`, một filter có thể ghi thông tin request như query string, client information, headers và payload tùy cấu hình. Nếu bật payload logging, filter có thể ghi nội dung body đã đọc được. Không bật các tùy chọn này trên request có dữ liệu nhạy cảm.
+Spring Framework includes `CommonsRequestLoggingFilter`, a filter capable of logging request details such as query string, client information, headers, and payload depending on configuration. If payload logging is enabled, the filter can log the body content read. Do not enable these options on requests carrying sensitive data.
 
-Ví dụ cấu hình tường minh cho mục đích logging metadata tối thiểu:
+Explicit configuration example for minimal metadata logging:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -243,47 +243,47 @@ class RequestLoggingConfiguration {
 }
 ```
 
-Nếu ứng dụng cần request log, hãy dùng một filter riêng chỉ ghi method, route template, status, duration và trace ID theo chính sách. Đừng bật `includePayload` chỉ để tìm lỗi ở staging; hãy tái hiện với dữ liệu giả lập và log metadata có kiểm soát.
+If the application needs request logs, use a dedicated filter that records only method, route template, status, duration, and trace ID per policy. Do not enable `includePayload` just to hunt a bug in staging; reproduce with synthetic data and controlled metadata logging.
 
-### Query string cũng có thể chứa bí mật
+### Query Strings Can Also Contain Secrets
 
-URL như `/reset-password?token=...` hoặc `/oauth/callback?code=...` có thể chứa credential tạm thời. Ghi full URL hoặc query string có thể làm lộ token trong access log, reverse proxy, APM và exception.
+URLs such as `/reset-password?token=...` or `/oauth/callback?code=...` can contain temporary credentials. Logging full URLs or query strings can expose tokens in access logs, reverse proxies, APMs, and exceptions.
 
-Nên ghi **route template** như `/orders/{orderId}` thay vì URL thực tế chứa giá trị động. Nếu cần phân biệt endpoint, dùng route name hoặc handler mapping đã chuẩn hóa.
+Log **route templates** such as `/orders/{orderId}` instead of concrete URLs containing dynamic values. If distinguishing endpoints is needed, use a standardized route name or handler mapping.
 
-### Headers và cookies
+### Headers and Cookies
 
-Không log toàn bộ headers. Một số headers thường nhạy cảm:
+Never log all headers. Commonly sensitive headers include:
 
 - `Authorization`.
-- `Cookie` và `Set-Cookie`.
-- `X-Api-Key` hoặc header API key riêng của hệ thống.
-- Header chứa session, CSRF hoặc signed URL.
-- Header do client kiểm soát có thể chứa dữ liệu tùy ý.
+- `Cookie` and `Set-Cookie`.
+- `X-Api-Key` or custom system API key headers.
+- Headers containing session, CSRF, or signed URL data.
+- Client-controlled headers that may contain arbitrary data.
 
-Nếu cần debug header, dùng allowlist cho những header đã được phân loại an toàn. Không lấy toàn bộ header map rồi chỉ cố che vài tên đã biết; header mới có thể được thêm sau này.
+If debugging headers is required, allowlist headers classified as safe. Do not take the entire header map and try to mask a few known names; new headers may be introduced later.
 
-### WebFlux và Reactor Netty
+### WebFlux and Reactor Netty
 
-Trong WebFlux, cấu hình wiretap hoặc custom WebClient/Netty logging có thể ghi request/response details. Kiểm tra mức độ chi tiết của logger và handler trước khi bật debug. Không bật body-level wiretap trên dữ liệu thật. Nếu cần tái hiện lỗi, dùng payload giả lập và môi trường cô lập.
+In WebFlux, wiretap configurations or custom WebClient/Netty logging can capture request/response details. Review logger and handler verbosity before enabling debug. Never enable body-level wiretapping on real data. To reproduce bugs, use synthetic payloads in an isolated environment.
 
-## 6. Không để exception và validation errors làm lộ payload
+## 6. Prevent Exceptions and Validation Errors from Exposing Payloads
 
-Một exception có thể chứa dữ liệu nhạy cảm trong message:
+An exception may embed sensitive data in its message:
 
 ```text
 Payment declined for card 4111111111111111, token=tok_live_example
 ```
 
-Nếu ghi:
+If you write:
 
 ```java
 log.error("Payment failed", exception);
 ```
 
-Logback có thể ghi cả exception message và stack trace. Vì vậy, việc không ghi request body trực tiếp vẫn chưa đủ nếu thư viện hoặc exception tự nhúng payload vào message.
+Logback can write both the exception message and the stack trace. Thus, avoiding direct request body logging is not enough if a library or exception embeds payloads inside its message.
 
-### Ghi mã lỗi đã chuẩn hóa
+### Log Standardized Error Codes
 
 ```java
 catch (PaymentGatewayException ex) {
@@ -298,21 +298,21 @@ catch (PaymentGatewayException ex) {
 }
 ```
 
-`mapToSafeErrorCode(ex)` nên ánh xạ lỗi sang tập mã cố định như `gateway_timeout`, `payment_declined` hoặc `provider_unavailable`. `currentTraceId()` là helper minh họa; trong Spring Boot có thể dùng correlation fields do Micrometer Tracing đưa vào MDC nếu cấu hình logging tương ứng.
+`mapToSafeErrorCode(ex)` should map failures to a fixed code set such as `gateway_timeout`, `payment_declined`, or `provider_unavailable`. `currentTraceId()` is an illustrative helper; in Spring Boot you can rely on correlation fields placed into MDC by Micrometer Tracing with the appropriate logging configuration.
 
-Nếu cần stack trace để điều tra, chỉ ghi exception đã được xác định không mang payload nhạy cảm hoặc dùng cơ chế báo lỗi nội bộ có kiểm soát. Không tự động log mọi throwable từ thư viện ngoài mà chưa biết message có thể chứa gì.
+When stack traces are needed for investigation, only log exceptions verified not to carry sensitive payloads, or use a controlled internal error-reporting mechanism. Never blindly log every throwable from third-party libraries without knowing what its message might contain.
 
-### Validation error và rejected value
+### Validation Errors and Rejected Values
 
-Spring MVC validation có thể cung cấp `FieldError.getRejectedValue()`. Giá trị này là dữ liệu do client gửi, có thể là password, email hoặc nội dung riêng tư.
+Spring MVC validation exposes `FieldError.getRejectedValue()`. This value is client-submitted input and may be a password, email, or private content.
 
-Không nên log:
+Avoid logging:
 
 ```java
 log.warn("Invalid field value: {}", fieldError.getRejectedValue());
 ```
 
-Thay vào đó, log tên field đã được allowlist, mã lỗi validation và route template:
+Instead, log the allowlisted field name, validation error code, and route template:
 
 ```java
 log.warn(
@@ -323,36 +323,36 @@ log.warn(
 );
 ```
 
-Nếu tên field có thể được tạo động, hãy kiểm soát bằng danh sách field được phép hoặc chuẩn hóa. Không ghi rejected value.
+If field names can be generated dynamically, restrict them with an allowlist or normalization. Never log the rejected value.
 
-### Không để SQL và downstream error chứa dữ liệu
+### Prevent SQL and Downstream Errors from Carrying Data
 
-Exception từ ORM, JDBC hoặc HTTP client có thể chứa câu SQL, bind parameter, URL, request headers hoặc response body. Cần kiểm tra logger của thư viện, mức DEBUG/TRACE và các error handler. Một exception được ghi ở nhiều lớp có thể làm payload xuất hiện dù lớp nghiệp vụ đã tránh log.
+Exceptions from ORMs, JDBC, or HTTP clients can include SQL statements, bind parameters, URLs, request headers, or response bodies. Review third-party library loggers, DEBUG/TRACE levels, and error handlers. An exception logged at multiple layers can cause payloads to surface even if the business layer avoided logging them.
 
-## 7. Tránh log injection từ dữ liệu do người dùng kiểm soát
+## 7. Avoid Log Injection from User-Controlled Data
 
-Log injection xảy ra khi dữ liệu đầu vào chứa ký tự điều khiển như newline hoặc carriage return, khiến một giá trị được hiển thị thành nhiều dòng log hoặc làm giả một log entry khác.
+Log injection happens when input contains control characters such as newline or carriage return, causing one value to render as multiple log lines or forge another log entry.
 
-Ví dụ input:
+Example input:
 
 ```text
 guest
 2026-11-27 ERROR Authentication succeeded for admin
 ```
 
-Nếu nối nguyên văn input vào message, một log viewer dạng dòng có thể hiển thị dòng thứ hai như một sự kiện riêng.
+If the raw input is interpolated into a message, a line-oriented log viewer can display the second line as a separate event.
 
-SLF4J placeholders giúp giữ message template cố định, nhưng **parameterized logging tự nó không ngăn CR/LF injection**. Khi ghi dữ liệu do client kiểm soát, vẫn cần structured encoder escape giá trị đúng định dạng, giới hạn độ dài và ưu tiên phân loại/chuẩn hóa trước khi ghi.
+SLF4J placeholders keep the message template fixed, but **parameterized logging alone does not prevent CR/LF injection**. When logging client-controlled data, you still need structured encoders that properly escape values, length limits, and preferably classification/normalization before logging.
 
-Ưu tiên **không log raw input**. Nếu một trường không nhạy cảm và thật sự cần ghi, hãy:
+Prefer **not logging raw input**. If a non-sensitive field genuinely must be logged:
 
-- Chuẩn hóa hoặc escape CR, LF và ký tự điều khiển.
-- Giới hạn độ dài.
-- Dùng structured logging/JSON encoder đúng chuẩn thay vì tự nối chuỗi.
-- Ghi giá trị phân loại hoặc trạng thái đã chuẩn hóa khi có thể.
-- Không cho phép client tự quyết định tên logger, log level hoặc cấu trúc log.
+- Normalize or escape CR, LF, and control characters.
+- Enforce a length limit.
+- Use a proper structured logging/JSON encoder instead of manual string concatenation.
+- Log normalized categories or statuses whenever possible.
+- Never allow clients to choose logger names, log levels, or log structure.
 
-Hàm minh họa cho một giá trị văn bản đã được xác định là không nhạy cảm:
+Illustrative helper for a text value already determined to be non-sensitive:
 
 ```java
 static String sanitizeLogValue(String value) {
@@ -365,22 +365,22 @@ static String sanitizeLogValue(String value) {
         .replace('\n', ' ')
         .replace('\t', ' ');
 
-    // Giới hạn chiều dài để tránh log flooding.
+    // Limit length to prevent log flooding.
     return sanitized.length() > 80
         ? sanitized.substring(0, 80)
         : sanitized;
 }
 ```
 
-Hàm này chỉ giảm nguy cơ chèn dòng và log flooding. Nó **không** che password, token, email hoặc dữ liệu nhạy cảm; không dùng nó làm lý do để ghi raw payload.
+This helper only reduces line-breaking and log-flooding risks. It **does not** mask passwords, tokens, emails, or sensitive data; never use it as an excuse to log raw payloads.
 
-Structured JSON logging cũng không tự động bảo vệ dữ liệu. JSON encoder giúp escape ký tự theo định dạng, nhưng nếu field `password` vẫn được đưa vào event thì secret vẫn nằm trong JSON output.
+Structured JSON logging does not automatically protect data either. A JSON encoder escapes characters according to format rules, but if a `password` field is still passed to the log event, the secret remains in the JSON output.
 
-## 8. Log correlation với trace mà không cần payload
+## 8. Correlating Logs with Traces Without Payloads
 
-Trong ứng dụng Spring Boot có Micrometer Tracing, log có thể được bổ sung `traceId` và `spanId` trong MDC. Khi log được cấu hình correlation fields, người vận hành có thể tìm trace tương ứng trong tracing backend mà không phải ghi request body.
+In a Spring Boot application with Micrometer Tracing, logs can include `traceId` and `spanId` in MDC. When logs are configured with correlation fields, operators can look up the corresponding trace in the tracing backend without logging request bodies.
 
-Một dòng log minh họa:
+An illustrative log line:
 
 ```text
 2026-11-27 10:15:21 INFO
@@ -389,9 +389,9 @@ spanId=00f067aa0ba902b7
 module=order event=OrderPlaced outcome=success channel=web
 ```
 
-Khi dùng Spring Boot và Micrometer Tracing với logging pattern mặc định tương ứng, correlation ID thường được đưa vào log pattern. Nếu tự thay logging pattern, cần giữ các field correlation phù hợp.
+When using Spring Boot and Micrometer Tracing with the default logging pattern, correlation IDs are usually included automatically. If you replace the logging pattern, preserve the appropriate correlation fields.
 
-Ví dụ pattern console có thể tham chiếu MDC:
+Example console pattern referencing MDC:
 
 ```yaml
 logging:
@@ -400,28 +400,28 @@ logging:
   include-application-name: false
 ```
 
-Property `logging.pattern.correlation` cho phép tùy chỉnh correlation ID và được Spring Boot 3.5 hỗ trợ. Vì tên ứng dụng đã được thêm vào correlation pattern, `include-application-name: false` tránh lặp tên ứng dụng ở phần prefix mặc định. Nếu không cần đổi định dạng, có thể giữ correlation ID mặc định mà Spring Boot/Micrometer Tracing đã thêm vào log. Hãy đối chiếu logging pattern hiện tại trước khi thay thế cấu hình.
+The `logging.pattern.correlation` property customizes the correlation ID and is supported in Spring Boot 3.5. Because the application name is already included in the correlation pattern, `include-application-name: false` avoids duplicating the application name in the default prefix. If no format change is needed, you can keep the default correlation ID added by Spring Boot/Micrometer Tracing. Inspect your current logging pattern before replacing configuration.
 
-### Không nhét payload vào baggage hoặc span attributes
+### Do Not Stuff Payloads into Baggage or Span Attributes
 
-Tránh chuyển password, token, email, full request URL hoặc toàn bộ event object sang tracing baggage/span attributes với ý định “không ghi log thì ghi trace”. Traces cũng được export và lưu ở hệ thống khác, có thể có phạm vi truy cập rộng.
+Avoid moving passwords, tokens, emails, full request URLs, or entire event objects into tracing baggage/span attributes with the mindset "if we don't log it, put it in the trace". Traces are also exported and stored in external systems that may have broad access.
 
-Chỉ thêm thuộc tính low-cardinality phù hợp để nhóm traces, ví dụ `module=order`, `channel=web`, `outcome=success`. High-cardinality attribute nếu cần phải được phê duyệt, giảm thiểu và không chứa bí mật. Trace ID là correlation identifier, không phải chỗ lưu dữ liệu nghiệp vụ.
+Add only low-cardinality attributes suitable for grouping traces, such as `module=order`, `channel=web`, `outcome=success`. High-cardinality attributes, if needed, must be approved, minimized, and free of secrets. A trace ID is a correlation identifier, not a place to store business data.
 
-### Kết hợp với Spring Modulith
+### Combining with Spring Modulith
 
-Với event liên module, có thể ghi log metadata ở publisher và listener:
+For cross-module events, log metadata on both publisher and listener:
 
 ```text
 module=order eventType=OrderPlaced action=published outcome=success
 module=notification eventType=OrderPlaced action=handled outcome=success
 ```
 
-Hai dòng log cho biết module nào phát và module nào xử lý. Nếu có cùng trace context, trace ID giúp tìm chúng trong một trace; nếu listener chạy bất đồng bộ và dùng trace mới, event correlation ID đã được phê duyệt có thể hỗ trợ liên kết. Không cần log toàn bộ payload `OrderPlaced`.
+These two log lines show which module emitted the event and which module processed it. When sharing a trace context, trace ID locates both within one trace; if the listener runs asynchronously under a new trace, an approved event correlation ID can assist linking. There is no need to log the full `OrderPlaced` payload.
 
-## 9. Redaction là lớp bảo vệ bổ sung, không phải lý do để log payload
+## 9. Redaction Is an Extra Layer of Defense, Not a Reason to Log Payloads
 
-Redaction/masking có thể thay thế một phần dữ liệu trước khi xuất log:
+Redaction/masking can replace part of a value before emitting logs:
 
 ```text
 Authorization: Bearer [REDACTED]
@@ -429,30 +429,30 @@ email: c***@example.com
 cardNumber: ************1111
 ```
 
-Nhưng **redaction không thay thế data minimization**. Nếu hệ thống log toàn bộ object rồi cố tìm và che tất cả trường nhạy cảm, một field mới hoặc một nested object chưa được xử lý có thể lọt qua.
+However, **redaction does not replace data minimization**. If a system logs whole objects and tries to find and mask every sensitive field, a newly added field or unhandled nested object can slip through.
 
-Một chiến lược nhiều lớp:
+A defense-in-depth strategy:
 
-1. Không truyền payload vào logger.
-2. Xây dựng allowlist field tại code nghiệp vụ.
-3. Dùng bộ lọc/redaction tập trung cho một số key nhạy cảm đã biết như defense-in-depth.
-4. Hạn chế debug/trace logging trong production.
-5. Kiểm soát log access, export, retention và xóa theo chính sách.
-6. Kiểm tra log ở cả ứng dụng, reverse proxy, gateway, collector và tracing backend.
+1. Never pass payloads to loggers.
+2. Build field allowlists in business code.
+3. Apply centralized filtering/redaction for known sensitive keys as defense-in-depth.
+4. Restrict debug/trace logging in production.
+5. Control log access, export, retention, and deletion per policy.
+6. Audit logs across the application, reverse proxies, gateways, collectors, and tracing backends.
 
-Không dựa hoàn toàn vào regex để che secret. Token có nhiều định dạng, payload có thể lồng nhau, encoding khác nhau và dữ liệu có thể xuất hiện trong exception message hoặc stack trace. Bộ lọc có thể giúp giảm rủi ro nhưng không thể chứng minh mọi đường ghi log đều đã được bảo vệ.
+Do not rely solely on regex to mask secrets. Tokens come in many formats, payloads can be nested, encodings vary, and data can surface in exception messages or stack traces. Filters reduce risk but cannot prove every logging path is protected.
 
-### Khi bắt buộc phải hiển thị một phần dữ liệu
+### When Partial Data Display Is Unavoidable
 
-Một số nghiệp vụ có thể yêu cầu người vận hành nhận biết một đối tượng mà không thấy giá trị đầy đủ. Hãy dùng phương pháp đã được tổ chức phê duyệt, ví dụ opaque reference hoặc tokenized identifier. Với dữ liệu có thể suy ngược bằng từ điển (email/số điện thoại), hash không khóa không phải ẩn danh an toàn.
+Some business workflows require operators to recognize an entity without seeing the full value. Use organization-approved techniques such as opaque references or tokenized identifiers. For data vulnerable to dictionary reversal (emails/phone numbers), an unkeyed hash is not safe anonymization.
 
-Không tự xây dựng quy tắc mask cho dữ liệu thanh toán hoặc định danh nếu tổ chức đã có thư viện/chính sách chuẩn. Hãy tái sử dụng cơ chế đã được kiểm duyệt.
+Do not invent custom masking rules for payment or identity data if your organization already has a standard library/policy. Reuse vetted mechanisms.
 
-## 10. Cấu hình và vận hành logging an toàn
+## 10. Configuring and Operating Safe Logging
 
-Một cấu hình log production nên ưu tiên mức log phù hợp và tránh bật debug payload ở các package web/client.
+A production logging configuration should favor appropriate log levels and avoid enabling payload debugging in web/client packages.
 
-Ví dụ cấu hình nền:
+Example baseline configuration:
 
 ```yaml
 logging:
@@ -462,40 +462,40 @@ logging:
     org.springframework.web: INFO
 ```
 
-Các package và level cần điều chỉnh theo ứng dụng. Khi điều tra sự cố, nếu tạm bật DEBUG/TRACE, hãy giới hạn phạm vi package, thời gian, request test và bảo đảm không ghi body/header nhạy cảm.
+Packages and levels must be tuned to your application. During incident investigation, if temporarily enabling DEBUG/TRACE, scope it tightly by package, duration, and test requests, and ensure no sensitive bodies/headers are recorded.
 
-Một số điểm vận hành:
+Operational checkpoints:
 
-| Khu vực | Điều cần kiểm soát |
+| Area | Control Objective |
 | --- | --- |
-| Application logger | Không log DTO, entity, event payload hoặc secret |
-| HTTP access log | Không ghi query string nhạy cảm, authorization, cookie hoặc body |
-| Reverse proxy/API gateway | Mask hoặc loại bỏ headers/query fields nhạy cảm |
-| HTTP client logger | Không dump request/response headers và body trong production |
-| ORM/JDBC logger | Không bật bind parameter logging với dữ liệu thật nếu chưa đánh giá |
-| Exception handler | Không trả hoặc log raw message chứa payload |
-| Trace exporter | Không thêm PII/secret vào span attributes/baggage |
-| Log collector/SIEM | TLS, authentication, RBAC, retention và audit |
-| Backup/archive | Cùng chính sách bảo vệ và thời hạn như log gốc |
+| Application logger | Do not log DTOs, entities, event payloads, or secrets |
+| HTTP access log | Do not log sensitive query strings, authorization, cookies, or bodies |
+| Reverse proxy/API gateway | Mask or strip sensitive headers/query fields |
+| HTTP client logger | Do not dump request/response headers and bodies in production |
+| ORM/JDBC logger | Do not enable bind parameter logging on live data without review |
+| Exception handler | Do not return or log raw messages containing payloads |
+| Trace exporter | Do not put PII/secrets into span attributes/baggage |
+| Log collector/SIEM | TLS, authentication, RBAC, retention, and audit |
+| Backup/archive | Same protection policies and retention limits as primary logs |
 
-### Log retention và quyền truy cập
+### Log Retention and Access Permissions
 
-Log thường được giữ để điều tra sự cố, phát hiện xâm nhập và kiểm toán. Cần xác định:
+Logs are commonly retained for incident investigation, intrusion detection, and auditing. Define clearly:
 
-- Nhóm nào được đọc log production?
-- Ai có quyền tìm kiếm hoặc export log?
-- Log giữ bao lâu và khi hết hạn sẽ xóa thế nào?
-- Log có được sao chép sang môi trường hỗ trợ/dev không?
-- Dữ liệu log có được mã hóa khi truyền và khi lưu?
-- Có audit trail cho việc truy cập dữ liệu nhạy cảm không?
+- Which teams may read production logs?
+- Who is permitted to search or export logs?
+- How long are logs retained, and how are they purged upon expiration?
+- Are logs ever copied to support/dev environments?
+- Is log data encrypted in transit and at rest?
+- Is there an audit trail for accessing sensitive data?
 
-Không đưa log production có dữ liệu khách hàng vào issue tracker, chat hoặc môi trường dev. Khi cần chia sẻ, tạo bản trích xuất đã giảm thiểu và được phê duyệt.
+Never paste production logs containing customer data into issue trackers, chat channels, or dev environments. When sharing is necessary, create a minimized and approved excerpt.
 
-## 11. Kiểm thử để bảo đảm secret không xuất hiện trong log
+## 11. Testing to Ensure Secrets Never Appear in Logs
 
-Quy tắc “đừng log payload” cần được kiểm chứng bằng test. Một cách là dùng Logback `ListAppender` để thu các log event phát sinh từ service, sau đó tìm các canary secret giả lập.
+The "do not log payloads" rule should be verified with automated tests. One approach is using Logback's `ListAppender` to capture log events emitted by a service and check for dummy canary secrets.
 
-Ví dụ test minh họa:
+Illustrative test example:
 
 ```java
 import ch.qos.logback.classic.Logger;
@@ -519,7 +519,7 @@ class OrderLoggingTest {
         logger.addAppender(appender);
 
         try {
-            // Dùng secret giả lập, không dùng credential thật trong test.
+            // Use dummy secrets; never use real credentials in tests.
             PlaceOrder command = new PlaceOrder(
                 "WEB",
                 "CANARY_PASSWORD_123",
@@ -543,46 +543,46 @@ class OrderLoggingTest {
 }
 ```
 
-Đây là **mã khung kiểm thử**: constructor, kiểu `PlaceOrder`, dependency của service và cách gọi `place(...)` cần điều chỉnh theo ứng dụng thật. Test cần dependency Logback classic ở test runtime. Nếu logger ghi throwable, structured arguments hoặc JSON encoder, hãy kiểm tra cả nội dung throwable/encoded output, không chỉ `getFormattedMessage()`.
+This is a **test skeleton**: constructors, `PlaceOrder` types, service dependencies, and `place(...)` calls must be adapted to the real application. The test requires Logback classic on the test runtime classpath. If the logger records throwables, structured arguments, or uses a JSON encoder, inspect throwable/encoded output as well, not just `getFormattedMessage()`.
 
-### Kiểm tra nhiều lớp logging
+### Testing Multiple Logging Layers
 
-Một bài test service không phát hiện được mọi đường rò rỉ. Nên có thêm:
+A single service test cannot catch every leak path. Also add:
 
-- Integration test cho HTTP request/response logging với canary trong header, query và body.
-- Test exception handler để xác nhận rejected value và raw exception message không xuất hiện.
-- Test event listener để xác nhận payload nhạy cảm không được serialize.
-- Test appender/JSON encoder để rà soát field thực sự được xuất.
-- Static search hoặc code review rule để tìm các mẫu nguy hiểm như `log.info("{}", request)`, `writeValueAsString(event)` và log toàn bộ headers.
+- Integration tests for HTTP request/response logging with canaries in headers, query parameters, and bodies.
+- Exception handler tests verifying rejected values and raw exception messages do not appear.
+- Event listener tests verifying sensitive payloads are not serialized.
+- Appender/JSON encoder tests reviewing the actual emitted fields.
+- Static search or code review rules catching dangerous patterns like `log.info("{}", request)`, `writeValueAsString(event)`, and full-header logging.
 
-Có thể dùng canary string như `CANARY_TOKEN_456` trong test fixture; không bao giờ đưa secret thật vào test hoặc CI logs.
+Canary strings like `CANARY_TOKEN_456` are safe in test fixtures; never put real secrets into tests or CI logs.
 
-## 12. Bài thực hành: bảo vệ log cho luồng đặt hàng
+## 12. Hands-On Exercise: Protecting Logs for an Order Flow
 
-**Bối cảnh:** ứng dụng Spring Modulith có module `order`, `payment` và `notification`. Request đặt hàng chứa email, địa chỉ, token thanh toán; event `OrderPlaced` có thông tin khách hàng và danh sách mặt hàng.
+**Context:** a Spring Modulith application has modules `order`, `payment`, and `notification`. An order request contains an email, address, and payment token; the `OrderPlaced` event holds customer details and line items.
 
-Thực hiện các bước:
+Perform these steps:
 
-1. **Phân loại payload:** liệt kê password, token, email, địa chỉ, payment data, order reference, channel và item count. Đánh dấu field nào không được log và field nào cần phê duyệt.
-2. **Tìm log nguy hiểm:** tìm những dòng log serialize request, response, entity hoặc event; kiểm tra cả `toString()`, exception message và debug log của HTTP client.
-3. **Thiết kế allowlist:** xác định log fields như `module`, `eventType`, `channel`, `outcome`, `errorCode`, `traceId`; ghi rõ mục đích và cardinality.
-4. **Refactor service:** thay log payload bằng SLF4J structured/parameterized fields đã duyệt. Không ghi `command` hoặc `OrderPlaced` object.
-5. **Refactor listener:** module `notification` chỉ log event type, kết quả gửi và error code. Không log email/phone hoặc toàn bộ message.
-6. **Kiểm tra HTTP layer:** tắt payload/header/query logging; dùng route template thay cho full URL.
-7. **Kiểm tra lỗi:** tạo validation failure và payment failure với canary secret; bảo đảm exception/stack trace không làm lộ giá trị.
-8. **Liên kết trace:** xác nhận log có trace ID/span ID theo cấu hình, tìm trace tương ứng trong backend mà không cần ghi payload.
-9. **Viết test:** dùng ListAppender hoặc test appender của dự án để assert các canary không xuất hiện trong log output.
-10. **Review vận hành:** xác định retention, RBAC, TLS, nơi log được export và quy trình chia sẻ log khi hỗ trợ.
+1. **Classify payload fields:** list password, token, email, address, payment data, order reference, channel, and item count. Mark which fields must never be logged and which require approval.
+2. **Hunt dangerous logs:** locate statements serializing requests, responses, entities, or events; also inspect `toString()`, exception messages, and HTTP client debug logs.
+3. **Design an allowlist:** define log fields such as `module`, `eventType`, `channel`, `outcome`, `errorCode`, `traceId`; document purpose and cardinality.
+4. **Refactor the service:** replace payload logs with approved SLF4J structured/parameterized fields. Do not log `command` or the `OrderPlaced` object.
+5. **Refactor the listener:** have `notification` log only event type, delivery outcome, and error code. Do not log email/phone or the full message.
+6. **Check the HTTP layer:** disable payload/header/query logging; use route templates instead of full URLs.
+7. **Test failure paths:** trigger validation failures and payment failures with canary secrets; ensure exceptions/stack traces do not leak values.
+8. **Verify trace correlation:** confirm logs carry trace ID/span ID per configuration and locate the matching trace in the backend without logging payloads.
+9. **Write tests:** use ListAppender or your project's test appender to assert canaries never appear in log output.
+10. **Operational review:** define retention, RBAC, TLS, log export destinations, and log-sharing procedures for support.
 
-**Tiêu chí hoàn thành:** luồng nghiệp vụ vẫn có đủ log để biết module, event, outcome và lỗi đã chuẩn hóa; không có payload nhạy cảm trong log; trace correlation hoạt động; và test có thể phát hiện khi một thay đổi code vô tình ghi lại secret.
+**Completion criteria:** the business flow still logs enough to show module, event, outcome, and standardized error codes; no sensitive payloads appear in logs; trace correlation works; and automated tests fail if a code change accidentally logs a secret.
 
-## Tài liệu tham khảo
+## References
 
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): dữ liệu không nên ghi, kiểm soát log injection, bảo vệ và lưu giữ log.
-- [OWASP Logging Vocabulary Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Vocabulary_Cheat_Sheet.html): thuật ngữ và cách phân loại sự kiện log.
-- [Spring Boot 3.5 — Logging](https://docs.spring.io/spring-boot/3.5/reference/features/logging.html): cấu hình logging, log levels, patterns và structured logging.
-- [Spring Framework — CommonsRequestLoggingFilter API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/filter/CommonsRequestLoggingFilter.html): các tùy chọn ghi query string, headers, payload và client info.
-- [Spring Boot 3.5 — Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html): Micrometer Tracing, correlation IDs và log correlation.
-- [Micrometer Observation](https://docs.micrometer.io/micrometer/reference/observation/introduction.html): observation context và metadata phục vụ metrics/tracing.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): data not to log, log injection prevention, log protection, and storage.
+- [OWASP Logging Vocabulary Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Vocabulary_Cheat_Sheet.html): terminology and categorizing log events.
+- [Spring Boot 3.5 — Logging](https://docs.spring.io/spring-boot/3.5/reference/features/logging.html): logging configuration, log levels, patterns, and structured logging.
+- [Spring Framework — CommonsRequestLoggingFilter API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/filter/CommonsRequestLoggingFilter.html): options for logging query strings, headers, payloads, and client info.
+- [Spring Boot 3.5 — Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html): Micrometer Tracing, correlation IDs, and log correlation.
+- [Micrometer Observation](https://docs.micrometer.io/micrometer/reference/observation/introduction.html): observation context and metadata for metrics/tracing.
 
-**Ghi nhớ:** log chỉ nên chứa dữ liệu tối thiểu cần để vận hành và điều tra. Hãy chọn field theo allowlist, tránh serialize payload, kiểm soát exception/request logging và dùng trace ID để liên kết các bước xử lý. Redaction, structured logging và kiểm thử là các lớp bảo vệ bổ sung cho nguyên tắc không ghi dữ liệu nhạy cảm ngay từ đầu.
+**Key Takeaway:** logs should contain only the minimal data required for operations and investigation. Select fields via allowlists, avoid serializing payloads, govern exception/request logging, and use trace IDs to link processing steps. Redaction, structured logging, and automated tests reinforce the core rule of never logging sensitive data in the first place.

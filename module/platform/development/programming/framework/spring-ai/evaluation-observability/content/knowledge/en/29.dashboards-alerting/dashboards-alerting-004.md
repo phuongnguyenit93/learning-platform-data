@@ -1,81 +1,81 @@
-# Theo dõi tỷ lệ đạt, giám khảo lỗi và tình huống chưa được đánh giá
+# Monitoring Pass Rates, Judge Errors, and Unevaluated Cases
 
-## 1. Vì sao pass rate một mình không đủ?
+## 1. Why Pass Rate Alone Is Not Enough
 
-Một evaluation run có 1.000 cases. Dashboard báo factuality pass rate là 98%. Con số đó nghe có vẻ tốt, nhưng nếu chỉ 250 cases được chấm, 500 cases bị bỏ qua, 150 cases gặp lỗi judge và 100 cases còn pending thì kết luận 98% rất dễ gây hiểu nhầm.
+An evaluation run contains 1,000 cases. The dashboard reports a factuality pass rate of 98%. That sounds great, yet if only 250 cases were scored, 500 cases were skipped, 150 cases hit judge errors, and 100 cases are still pending, the 98% headline is deeply misleading.
 
-Pass rate chỉ mô tả những case đã có kết quả đánh giá hợp lệ. Nó không cho biết:
+Pass rate only describes cases that received a valid evaluation outcome. It does not tell you:
 
-- Bao nhiêu case đủ điều kiện được đưa vào evaluation?
-- Bao nhiêu case thực sự được chọn để chấm?
-- Bao nhiêu case hoàn tất thành pass hoặc fail?
-- Bao nhiêu lần gọi judge bị timeout, rate limit hoặc lỗi?
-- Bao nhiêu response của judge không parse được?
-- Bao nhiêu case bị skip, không áp dụng hoặc còn pending?
-- Score có đáng tin cậy khi sample nhỏ hoặc judge thay đổi không?
+- How many cases were eligible to enter evaluation?
+- How many cases were actually selected for scoring?
+- How many cases finished as pass or fail?
+- How many judge calls hit timeouts, rate limits, or errors?
+- How many judge responses failed to parse?
+- How many cases were skipped, not applicable, or still pending?
+- Whether the score is trustworthy when sample sizes are small or the judge changed?
 
-Với ứng dụng Spring AI, cần quan sát đồng thời **chất lượng câu trả lời**, **sức khỏe evaluator/judge** và **độ bao phủ evaluation**. Một judge service bị lỗi có thể làm dashboard trống, nhưng điều đó không chứng minh generator đang tốt hay xấu.
+For Spring AI applications, you need to monitor **answer quality**, **evaluator/judge health**, and **evaluation coverage** simultaneously. A broken judge service can leave dashboards blank, which says nothing about whether the generator is performing well or poorly.
 
-Bài thuộc chương **Dashboard và cảnh báo** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module tập trung đánh giá chất lượng ứng dụng Spring AI bằng dataset, tiêu chí relevance, fact checking và kiểm thử luồng RAG/tool calling; đồng thời đo metrics, traces, chi phí và độ trễ để tìm nguyên nhân suy giảm theo phiên bản prompt, model và pipeline.
+This lesson belongs to the **Dashboards and Alerting** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module focuses on evaluating Spring AI application quality with datasets, relevance and fact-checking criteria, and testing RAG/tool calling flows; while measuring metrics, traces, cost, and latency to trace degradations across prompt, model, and pipeline versions.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Thiết kế outcome states để phân biệt pass, fail, error, skipped và chưa đánh giá.
-2. Xác định đúng mẫu số cho pass rate, judge error rate và evaluation coverage.
-3. Theo dõi lỗi kỹ thuật, response không hợp lệ và retry của judge.
-4. Phát hiện pending backlog và các nhóm case thường xuyên bị bỏ qua.
-5. Đánh giá độ tin cậy của judge bằng human-labeled dataset.
-6. Viết PromQL và alert cho quality regression, evaluator outage và coverage thấp.
-7. Truy từ dashboard đến evaluation run, trace, case và phiên bản prompt/model/rubric.
+1. Design outcome states to distinguish pass, fail, error, skipped, and unevaluated cases.
+2. Define accurate denominators for pass rate, judge error rate, and evaluation coverage.
+3. Track technical errors, invalid responses, and judge retries.
+4. Detect pending backlogs and groups of cases frequently skipped.
+5. Assess judge reliability using a human-labeled dataset.
+6. Write PromQL queries and alerts for quality regressions, evaluator outages, and low coverage.
+7. Trace from dashboards down to evaluation runs, traces, cases, and prompt/model/rubric versions.
 
-## 2. Tách ba câu hỏi: chất lượng, judge health và coverage
+## 2. Separating Three Questions: Quality, Judge Health, and Coverage
 
-Ba nhóm metric cần được hiển thị riêng:
+Three metric groups should be displayed separately:
 
-| Nhóm | Câu hỏi | Metric ví dụ |
+| Group | Question | Example Metrics |
 |---|---|---|
-| Answer quality | Các câu trả lời đã được chấm có đạt tiêu chí không? | Pass rate, score distribution, human agreement |
-| Judge/evaluator health | Pipeline chấm có hoạt động đúng không? | Attempt error rate, invalid response rate, judge latency |
-| Evaluation coverage | Trong các case dự kiến, bao nhiêu case đã có kết quả hợp lệ? | Selection rate, completion coverage, skipped/pending count |
+| Answer quality | Do scored answers meet the criteria? | Pass rate, score distribution, human agreement |
+| Judge/evaluator health | Is the scoring pipeline operating properly? | Attempt error rate, invalid response rate, judge latency |
+| Evaluation coverage | Out of expected cases, how many received valid results? | Selection rate, completion coverage, skipped/pending count |
 
-Ví dụ:
+Examples:
 
-- Factuality pass rate giảm từ 96% xuống 88% trong khi judge error rate vẫn thấp: có thể là quality regression thực sự.
-- Pass rate vẫn 96% nhưng judge error rate tăng lên 40%: kết quả pass rate chỉ phản ánh một phần nhỏ của workload.
-- Judge khỏe và pass rate cao nhưng coverage chỉ 15%: bộ đánh giá có thể bỏ sót phần lớn case.
-- Coverage cao nhưng judge-human agreement giảm: evaluator đang chạy ổn định về kỹ thuật nhưng khả năng phán đoán có thể đã drift.
+- Factuality pass rate drops from 96% to 88% while judge error rate remains low: likely a genuine quality regression.
+- Pass rate stays at 96% while judge error rate jumps to 40%: the pass rate reflects only a fraction of the workload.
+- The judge is healthy and pass rate is high, yet coverage is only 15%: the evaluation suite may be missing most cases.
+- Coverage is high, yet judge-human agreement drops: the evaluator is technically healthy, but its judgment may have drifted.
 
-Không gộp ba nhóm thành một score tổng. Mỗi nhóm cần panel, mẫu số và hành động xử lý riêng.
+Do not merge these three groups into one aggregate score. Each group needs its own panels, denominators, and remediation actions.
 
-## 3. Mô hình trạng thái cho một evaluation case
+## 3. State Model for an Evaluation Case
 
-Một case có thể đi qua nhiều trạng thái. Hãy định nghĩa rõ trạng thái cuối cùng:
+A case can move through several states. Clearly define its terminal outcome:
 
-| Outcome | Ý nghĩa | Có được tính vào pass rate? |
+| Outcome | Meaning | Included in Pass Rate? |
 |---|---|---|
-| PASS | Judge trả kết quả hợp lệ và case đạt criterion | Có, numerator và denominator |
-| FAIL | Judge trả kết quả hợp lệ và case không đạt criterion | Có, chỉ denominator |
-| ERROR | Không thể hoàn tất đánh giá do lỗi kỹ thuật sau retry policy | Không |
-| INVALID | Judge trả output không đúng schema hoặc không thể diễn giải | Không |
-| SKIPPED | Case được chọn nhưng chủ động bỏ qua theo policy | Không |
-| NOT_APPLICABLE | Criterion không áp dụng cho case này | Không |
-| INCONCLUSIVE | Có đánh giá nhưng evidence không đủ để kết luận | Không |
-| PENDING | Đang chờ xử lý hoặc chờ judge hoàn tất | Chưa phải outcome cuối |
+| PASS | Judge returns a valid result and case passes criterion | Yes, numerator and denominator |
+| FAIL | Judge returns a valid result and case fails criterion | Yes, denominator only |
+| ERROR | Evaluation could not complete due to technical error after retry policy | No |
+| INVALID | Judge returned out-of-schema or unparseable output | No |
+| SKIPPED | Case was selected but intentionally skipped by policy | No |
+| NOT_APPLICABLE | Criterion does not apply to this case | No |
+| INCONCLUSIVE | Evaluated, but evidence is insufficient to decide | No |
+| PENDING | Waiting to be processed or waiting for judge completion | Not a terminal outcome |
 
-PASS và FAIL là kết quả chất lượng. ERROR và INVALID phản ánh pipeline đánh giá. SKIPPED và NOT_APPLICABLE phản ánh quyết định về phạm vi. PENDING phản ánh công việc chưa hoàn tất.
+`PASS` and `FAIL` are quality outcomes. `ERROR` and `INVALID` reflect the evaluation pipeline. `SKIPPED` and `NOT_APPLICABLE` reflect scope decisions. `PENDING` reflects unfinished work.
 
-Không chuyển ERROR thành FAIL. Nếu judge timeout, hệ thống chưa biết câu trả lời có đúng hay không. Cũng không chuyển SKIPPED thành PASS vì chưa có bằng chứng đánh giá.
+Never convert `ERROR` into `FAIL`. If the judge timed out, the system does not know whether the answer was right or wrong. Similarly, never convert `SKIPPED` into `PASS`, because there is no evaluation evidence.
 
-PENDING là trạng thái tạm thời; khi hết thời hạn, hệ thống cần chuyển sang retry, ERROR hoặc một terminal state được định nghĩa rõ. Không để case pending vô thời hạn.
+`PENDING` is a transient state; once a deadline expires, the system must transition it to retry, `ERROR`, or another well-defined terminal state. Never leave cases pending indefinitely.
 
-## 4. Phân biệt case outcome và judge attempt
+## 4. Separating Case Outcomes from Judge Attempts
 
-Một case có thể có nhiều lần gọi judge do retry. Cần lưu hai cấp dữ liệu:
+One case can trigger multiple judge calls due to retries. Store two levels of data:
 
-- **Case outcome:** kết quả cuối cùng của criterion trên case sau khi áp dụng retry policy.
-- **Judge attempt:** từng lần gọi evaluator/model judge, kể cả lần thất bại.
+- **Case outcome:** the final result of the criterion on the case after the retry policy finishes.
+- **Judge attempt:** each individual invocation of the evaluator/judge model, including failed ones.
 
-Ví dụ:
+Example:
 
 ~~~text
 Case RAG-042 / factuality
@@ -88,47 +88,47 @@ Attempt error count: 2
 Attempt total: 3
 ~~~
 
-Case này chỉ đóng góp một FAIL vào pass rate. Hai lần lỗi được tính vào judge attempt error rate. Nếu cộng cả ba attempts vào case denominator, pass rate và coverage sẽ sai.
+This case contributes only one `FAIL` to pass rate. The two failed attempts count toward judge attempt error rate. Adding all three attempts into the case denominator would distort both pass rate and coverage.
 
-Một case có thể kết thúc ERROR sau khi hết retry. Khi đó không có pass/fail outcome, nhưng case terminal error vẫn cần được ghi nhận.
+A case can also end in `ERROR` after exhausting retries. In that case there is no pass/fail outcome, yet the terminal case error must still be recorded.
 
-Lưu attempt ID, case ID, evaluation run ID và trace ID trong evaluation store. Không đưa các ID riêng lẻ này vào Prometheus labels.
+Store `attempt ID`, `case ID`, `evaluation run ID`, and `trace ID` in the evaluation store. Do not place individual IDs into Prometheus labels.
 
-## 5. Định nghĩa eligible, selected, applicable và evaluated
+## 5. Defining Eligible, Selected, Applicable, and Evaluated
 
-Để mẫu số có ý nghĩa, hãy phân biệt các tập case:
+To keep denominators meaningful, distinguish these sets of cases:
 
-1. **Eligible:** case thuộc phạm vi được phép đánh giá theo dataset, consent, route và policy.
-2. **Selected:** case được chọn theo sampling policy hoặc được đưa vào run.
-3. **Applicable:** criterion thực sự áp dụng cho case đã chọn.
-4. **Evaluated:** judge hoàn tất với kết quả hợp lệ là PASS hoặc FAIL.
+1. **Eligible:** cases within the allowed evaluation scope by dataset, consent, route, and policy.
+2. **Selected:** cases picked by the sampling policy or included in the run.
+3. **Applicable:** cases where the criterion actually applies among the selected cases.
+4. **Evaluated:** cases where the judge completed with a valid `PASS` or `FAIL` outcome.
 
-Ví dụ một bộ dataset có 1.000 cases:
+Example for a 1,000-case dataset:
 
-| Bước | Số lượng | Diễn giải |
+| Step | Count | Interpretation |
 |---|---:|---|
-| Eligible | 1.000 | Thuộc phạm vi đánh giá |
-| Selected | 800 | Sampling policy chọn 80% |
-| Applicable | 760 | 40 cases không áp dụng criterion |
-| Evaluated | 700 | PASS + FAIL |
-| ERROR/INVALID | 30 | Judge không trả kết quả hợp lệ |
-| SKIPPED | 20 | Thiếu context hoặc bị policy bỏ qua |
-| PENDING | 10 | Chưa hoàn tất |
+| Eligible | 1,000 | Within evaluation scope |
+| Selected | 800 | Sampling policy selected 80% |
+| Applicable | 760 | 40 cases did not apply to this criterion |
+| Evaluated | 700 | `PASS` + `FAIL` |
+| ERROR/INVALID | 30 | Judge did not return a valid result |
+| SKIPPED | 20 | Missing context or skipped by policy |
+| PENDING | 10 | Not yet finished |
 
-Các con số là ví dụ. Chúng cần reconcile theo một cohort và cùng evaluation run.
+Numbers are illustrative. They must reconcile within the same cohort and evaluation run.
 
-Từ đó:
+From this:
 
 - Selection rate = selected / eligible = 80%.
 - Applicability rate = applicable / selected = 95%.
-- Completion coverage = evaluated / applicable = 700 / 760 = 92,1%.
-- 60 applicable cases chưa có pass/fail result: 30 error/invalid, 20 skipped và 10 pending.
+- Completion coverage = evaluated / applicable = 700 / 760 = 92.1%.
+- 60 applicable cases still lack a pass/fail result: 30 error/invalid, 20 skipped, and 10 pending.
 
-NOT_APPLICABLE cần được báo riêng, không coi là evaluator failure. Nếu có case bị loại trước sampling vì policy, hãy ghi excluded count và reason để người xem biết phạm vi.
+`NOT_APPLICABLE` should be reported separately, not treated as an evaluator failure. If cases are filtered out prior to sampling due to policy, record the excluded count and reason so viewers understand the scope.
 
-## 6. Công thức pass rate đúng mẫu số
+## 6. Pass Rate Formula with the Right Denominator
 
-Pass rate chỉ tính trên các case có đánh giá hợp lệ:
+Pass rate is calculated strictly over validly evaluated cases:
 
 \[
 PassRate =
@@ -136,31 +136,31 @@ PassRate =
 {PASS + FAIL}
 \]
 
-Ví dụ 665 PASS và 35 FAIL:
+Example with 665 `PASS` and 35 `FAIL`:
 
 \[
 PassRate = \frac{665}{665 + 35} = 95\%
 \]
 
-Nếu có 30 ERROR, 20 SKIPPED và 10 PENDING, chúng không được cộng vào mẫu số pass rate. Nhưng phải hiển thị bên cạnh pass rate và tính vào coverage hoặc các panel trạng thái tương ứng.
+The 30 `ERROR`, 20 `SKIPPED`, and 10 `PENDING` cases are not added to the pass rate denominator. However, they must be shown alongside pass rate and reflected in coverage and status panels.
 
-Không dùng:
+Do not compute:
 
 \[
 \frac{PASS}{Eligible}
 \]
 
-để gọi là pass rate. Công thức này trộn chất lượng với sampling, evaluator health và coverage. Nó có thể được đặt tên là successful assessment yield trên eligible cases nếu đó là chỉ số sản phẩm mong muốn, nhưng không thay thế pass rate.
+and call it pass rate. That formula mixes quality with sampling, evaluator health, and coverage. It can be named *successful assessment yield on eligible cases* if desired as a product metric, but must not replace pass rate.
 
-Luôn hiển thị sample count cạnh tỷ lệ, ví dụ: 665/700 PASS (95%). Một con số 95% mà không có numerator/denominator rất khó diễn giải.
+Always display sample counts next to percentages, e.g., `665/700 PASS (95%)`. A bare 95% without numerator/denominator is hard to interpret.
 
-## 7. Tính evaluator error rate ở cấp attempt
+## 7. Calculating Attempt-Level Evaluator Error Rate
 
-Định nghĩa một attempt là một lần evaluator/judge được gọi và có kết quả kỹ thuật:
+Define an attempt as a single call to the evaluator/judge with a technical result:
 
-- COMPLETED: judge trả kết quả có thể diễn giải.
-- ERROR: timeout, provider 429/5xx, network error hoặc exception.
-- INVALID: output thiếu trường, sai schema, parse failure hoặc không đáp ứng contract.
+- `COMPLETED`: judge returned an interpretable result.
+- `ERROR`: timeout, provider 429/5xx, network error, or exception.
+- `INVALID`: output missing fields, invalid schema, parse failure, or contract violation.
 
 Attempt error rate:
 
@@ -170,22 +170,22 @@ AttemptErrorRate =
 {COMPLETED + ERROR + INVALID}
 \]
 
-Nếu một attempt COMPLETED có thể cho PASS, FAIL hoặc INCONCLUSIVE, cả ba vẫn là completed attempts về mặt kỹ thuật. INCONCLUSIVE không phải lỗi transport, nhưng nó không góp vào pass rate.
+A `COMPLETED` attempt can yield `PASS`, `FAIL`, or `INCONCLUSIVE`; all three remain technically completed attempts. `INCONCLUSIVE` is not a transport error, though it does not contribute to pass rate.
 
-Nên có panel riêng cho:
+Provide dedicated panels for:
 - Transport/provider error rate.
 - Invalid judge response rate.
 - Evaluator application error rate.
 - Inconclusive judgment rate.
 
-Một judge có thể trả JSON hợp lệ nhưng không có evidence đủ để kết luận. Đây là INCONCLUSIVE, không nhất thiết là lỗi kỹ thuật.
+A judge may return valid JSON stating there is insufficient evidence to decide. That is `INCONCLUSIVE`, not necessarily a technical failure.
 
-## 8. Tính terminal case error rate
+## 8. Calculating Terminal Case Error Rate
 
-Attempt error rate và terminal case error rate trả lời hai câu hỏi khác nhau.
+Attempt error rate and terminal case error rate answer different questions.
 
-- Attempt error rate cho biết từng lần gọi judge có ổn định không.
-- Terminal case error rate cho biết sau retry policy có bao nhiêu case không thể đánh giá.
+- Attempt error rate shows whether individual judge calls are stable.
+- Terminal case error rate shows how many cases remained unevaluable after the retry policy ran.
 
 \[
 TerminalCaseErrorRate =
@@ -193,13 +193,13 @@ TerminalCaseErrorRate =
 {Cases_{PASS} + Cases_{FAIL} + Cases_{ERROR} + Cases_{INVALID} + Cases_{INCONCLUSIVE}}
 \]
 
-Mẫu số gồm các case đã có terminal judgment hoặc terminal technical outcome; SKIPPED, NOT_APPLICABLE và PENDING được theo dõi riêng. Nếu retry thành công, case có thể kết thúc PASS hoặc FAIL dù có attempt lỗi trước đó. Vì thế terminal case error rate có thể thấp hơn attempt error rate.
+The denominator includes cases with a terminal judgment or terminal technical outcome; `SKIPPED`, `NOT_APPLICABLE`, and `PENDING` are tracked separately. If a retry succeeds, a case can finish as `PASS` or `FAIL` despite earlier failed attempts. Thus, terminal case error rate can be lower than attempt error rate.
 
-Theo dõi cả hai để biết retry đang cứu được workload hay chỉ che khuất một judge service thiếu ổn định.
+Track both so you know whether retries are rescuing the workload or merely masking an unstable judge service.
 
-## 9. Evaluation coverage và unevaluated cases
+## 9. Evaluation Coverage and Unevaluated Cases
 
-Coverage đo mức độ hoàn tất đánh giá trên các case thực sự thuộc phạm vi.
+Coverage measures evaluation completion across cases truly in scope.
 
 \[
 CompletionCoverage =
@@ -207,30 +207,30 @@ CompletionCoverage =
 {ApplicableSelectedCases}
 \]
 
-Ngoài coverage tổng, nên theo dõi các trạng thái chưa được đánh giá:
+Beyond overall coverage, track unevaluated states:
 
-| Trạng thái | Lý do phổ biến |
+| State | Common Causes |
 |---|---|
-| ERROR | Provider timeout, quota, evaluator crash |
-| INVALID | Judge output không parse được hoặc thiếu verdict |
-| SKIPPED | Budget limit, sampling rule, thiếu context |
-| PENDING | Queue backlog, worker chưa xử lý xong |
-| INCONCLUSIVE | Evidence không đủ hoặc judge không chắc chắn |
-| NOT_APPLICABLE | Criterion không phù hợp với case |
+| ERROR | Provider timeouts, quotas, evaluator crashes |
+| INVALID | Unparseable judge output or missing verdict |
+| SKIPPED | Budget limits, sampling rules, missing context |
+| PENDING | Queue backlog, workers not caught up |
+| INCONCLUSIVE | Insufficient evidence or uncertain judge |
+| NOT_APPLICABLE | Criterion does not fit the case |
 
-Coverage thấp không luôn là bug. Ví dụ sampling policy chỉ chọn 10% production traffic là có chủ đích. Hãy so coverage với **target selection rate** và **target completion coverage**, không đòi hỏi mọi eligible case đều phải được chấm.
+Low coverage is not always a bug. For instance, a sampling policy choosing 10% of production traffic is intentional. Compare coverage against **target selection rate** and **target completion coverage**, rather than demanding every eligible case be scored.
 
-## 10. Phân biệt skipped, excluded và not applicable
+## 10. Distinguishing Skipped, Excluded, and Not Applicable
 
-Ba trạng thái này có ý nghĩa khác nhau:
+These three states have distinct meanings:
 
-- **Excluded:** case không thuộc phạm vi evaluation ngay từ đầu, ví dụ consent không cho phép hoặc route ngoài scope.
-- **Skipped:** case đã được chọn nhưng không chạy evaluation do policy hoặc thiếu dữ liệu.
-- **Not applicable:** criterion không có ý nghĩa đối với case, ví dụ tool correctness trên câu hỏi không cần gọi tool.
+- **Excluded:** case was outside evaluation scope from the start, e.g., consent disallowed or out-of-scope route.
+- **Skipped:** case was selected, yet evaluation did not run due to policy or missing data.
+- **Not applicable:** criterion has no meaning for the case, e.g., tool correctness on a question requiring no tools.
 
-Nếu gộp chúng thành một skipped counter, bạn sẽ không biết pipeline bỏ case vì policy, vì thiếu dữ liệu hay vì criterion không phù hợp.
+If you lump all three into a single `skipped` counter, you will not know whether the pipeline dropped cases by policy, missing data, or mismatched criteria.
 
-Có thể lưu reason codes hữu hạn:
+You can store bounded reason codes:
 
 ~~~text
 excluded_reason:
@@ -250,101 +250,101 @@ not_applicable_reason:
   citation_not_required
 ~~~
 
-Reason code phải có danh mục được quản lý. Không đưa raw query hoặc nội dung người dùng vào label.
+Reason codes must come from a managed catalog. Never put raw queries or user content into labels.
 
-## 11. Phân loại lỗi của judge
+## 11. Classifying Judge Errors
 
-Một lỗi judge cần được phân loại đủ cụ thể để có thể hành động:
+Judge errors should be classified specifically enough to drive action:
 
-| Error class | Ví dụ | Hành động |
+| Error Class | Examples | Action |
 |---|---|---|
-| TIMEOUT | Judge không phản hồi trong deadline | Kiểm tra latency, timeout và queue |
-| RATE_LIMITED | Provider trả 429 | Kiểm tra quota, concurrency và backoff |
-| PROVIDER_5XX | Provider trả lỗi server | Kiểm tra provider status và fallback |
-| NETWORK | DNS, TLS hoặc connection reset | Kiểm tra network/HTTP client |
-| INVALID_OUTPUT | Output không đúng schema | Kiểm tra prompt, model và structured output |
-| PARSE_ERROR | Không parse được verdict | Kiểm tra output contract/parser |
-| MISSING_EVIDENCE | Thiếu context hoặc reference data | Kiểm tra input dataset và retrieval |
-| CONFIGURATION | Thiếu model, rubric hoặc credential config | Kiểm tra deployment/configuration |
-| INTERNAL | Bug trong evaluator adapter hoặc persistence | Mở application trace/log |
+| TIMEOUT | Judge did not respond before deadline | Check latency, timeouts, and queues |
+| RATE_LIMITED | Provider returned 429 | Check quotas, concurrency, and backoff |
+| PROVIDER_5XX | Provider returned server error | Check provider status and fallback |
+| NETWORK | DNS, TLS, or connection reset | Check network/HTTP client |
+| INVALID_OUTPUT | Output violated schema | Check prompt, model, and structured output |
+| PARSE_ERROR | Could not parse verdict | Check output contract/parser |
+| MISSING_EVIDENCE | Missing context or reference data | Check input dataset and retrieval |
+| CONFIGURATION | Missing model, rubric, or credential config | Check deployment/configuration |
+| INTERNAL | Bug in evaluator adapter or persistence | Open application traces/logs |
 
-Đừng dùng exception message làm metric label. Message có thể chứa URL, request ID hoặc dữ liệu động và tạo cardinality không giới hạn. Dùng error class hữu hạn; lưu exception details trong log/trace có quyền truy cập phù hợp.
+Do not use exception messages as metric labels. Messages can contain URLs, request IDs, or dynamic values that cause unbounded cardinality. Use bounded error classes; store exception details in logs/traces with appropriate access controls.
 
-## 12. Retry policy cho evaluator
+## 12. Retry Policy for Evaluators
 
-Retry có thể cải thiện completion coverage nhưng cũng làm tăng chi phí và che giấu judge instability.
+Retries can improve completion coverage, but they also increase cost and hide judge instability.
 
-Nguyên tắc:
+Guidelines:
 
-1. Chỉ retry lỗi tạm thời như timeout, 429, 5xx hoặc connection reset.
-2. Không retry một verdict FAIL như thể đó là lỗi kỹ thuật.
-3. Không retry vô hạn; giới hạn attempts và deadline cho mỗi case.
-4. Dùng exponential backoff có jitter cho provider throttling.
-5. Giữ attempt history và error class.
-6. Dùng idempotency key khi enqueue/persist kết quả.
-7. Khi hết retry, ghi terminal ERROR thay vì bỏ case khỏi dashboard.
-8. Nếu judge model/rubric thay đổi giữa retry, tạo một evaluation run/version mới hoặc ghi rõ policy; không trộn các judge versions trong một kết quả so sánh.
+1. Retry only transient errors such as timeouts, 429s, 5xx, or connection resets.
+2. Never retry a `FAIL` verdict as though it were a technical error.
+3. Never retry infinitely; cap attempts and set a per-case deadline.
+4. Use exponential backoff with jitter for provider throttling.
+5. Preserve attempt history and error classes.
+6. Use an idempotency key when enqueuing or persisting results.
+7. Once retries are exhausted, record terminal `ERROR` rather than dropping the case from dashboards.
+8. If the judge model/rubric changes between retries, start a new evaluation run/version or enforce an explicit policy; do not mix judge versions within a single comparison result.
 
-Retry không được làm tăng case count. Một case có ba attempts vẫn là một case trong coverage và pass rate.
+Retries must not inflate case counts. One case with three attempts is still one case in coverage and pass rate.
 
-## 13. Theo dõi judge latency và queue backlog
+## 13. Tracking Judge Latency and Queue Backlog
 
-Evaluator thường gọi thêm một model để chấm kết quả. Vì vậy cần theo dõi latency và queue riêng với generator.
+Evaluators typically call another model to score outputs. Monitor their latency and queues separately from the generator.
 
-Các metric hữu ích:
+Useful metrics:
 
 - Evaluation attempts per second.
 - Judge P50/P95/P99 duration.
 - Pending evaluation cases.
-- Queue age của case pending lâu nhất hoặc percentile queue age.
+- Queue age of the oldest pending case or queue-age percentiles.
 - Retry attempts per case.
-- Worker concurrency và utilization.
+- Worker concurrency and utilization.
 - Timeout/429 rate.
 - Cost per evaluated case.
 
-Nếu pending count tăng liên tục trong khi attempts/s không đổi, worker capacity có thể thấp hơn incoming evaluation rate. Nếu judge P95 tăng cùng 429, giảm concurrency hoặc tăng backoff có thể hiệu quả hơn tăng worker count.
+If pending count climbs steadily while attempts/s stays flat, worker capacity may be lower than the incoming evaluation rate. If judge P95 climbs alongside 429s, reducing concurrency or increasing backoff may work better than adding more workers.
 
-Không chạy evaluation đồng bộ trên critical path của user request nếu chưa đo ảnh hưởng đến latency và availability. Online evaluation thường phù hợp với queue bất đồng bộ và sampling có kiểm soát.
+Do not run evaluation synchronously on the user request critical path until you have measured its latency and availability impact. Online evaluation usually fits asynchronous queues and controlled sampling better.
 
-## 14. Đo judge score và phân phối kết quả
+## 14. Measuring Judge Scores and Result Distributions
 
-Nếu evaluator trả score liên tục, lưu score ở thang đo có định nghĩa rõ, ví dụ 0 đến 1. Không trộn score 0–1 với score 0–5 hoặc rubric ordinal nếu chưa chuẩn hóa.
+If an evaluator returns continuous scores, store them on a well-defined scale, such as 0 to 1. Do not mix 0–1 scores with 0–5 scores or ordinal rubrics without normalization.
 
-Dashboard nên có:
+Dashboards should include:
 
-- Score histogram theo criterion.
-- PASS/FAIL theo threshold version.
-- INCONCLUSIVE rate.
-- Score distribution theo prompt/model version.
-- Judge model và rubric version.
-- Human agreement theo từng criterion.
+- Score histograms by criterion.
+- `PASS`/`FAIL` by threshold version.
+- `INCONCLUSIVE` rate.
+- Score distributions by prompt/model version.
+- Judge model and rubric version.
+- Human agreement per criterion.
 
-Không chỉ hiển thị average score. Hai release có cùng mean 0,85 nhưng phân phối có thể rất khác: một release ổn định quanh 0,85, release khác có nhiều case rất thấp và rất cao.
+Do not show only average scores. Two releases can share a 0.85 mean with completely different distributions: one tightly clustered around 0.85, the other polarized with many very low and very high cases.
 
-Nếu score dùng threshold để chuyển thành PASS/FAIL, lưu threshold version. Khi thay threshold, kết quả pass rate có thể đổi dù raw scores không đổi.
+If scores convert to `PASS`/`FAIL` via a threshold, store the threshold version. Changing a threshold shifts pass rates even when raw scores stay identical.
 
-## 15. Hiệu chuẩn judge bằng human-labeled dataset
+## 15. Calibrating Judges with a Human-Labeled Dataset
 
-Judge model có thể thiên lệch, thay đổi theo prompt hoặc không hiểu rubric. Hãy giữ một bộ calibration dataset có nhãn do con người xác nhận.
+Judge models can be biased, sensitive to prompt changes, or misunderstand rubrics. Maintain a calibration dataset verified by human labels.
 
-Quy trình:
+Workflow:
 
-1. Chọn các case đại diện cho route, locale, độ khó và failure modes.
-2. Có ít nhất một nhãn human cho từng criterion; các case quan trọng có thể cần hai reviewer.
-3. Chạy judge trên cùng input, rubric và evidence.
-4. So sánh judge verdict với human verdict.
-5. Tính agreement, false pass và false fail.
-6. Review các bất đồng và cập nhật rubric/prompt khi có bằng chứng.
-7. Chạy lại calibration sau khi đổi judge model, rubric hoặc evaluator code.
+1. Select representative cases covering routes, locales, difficulty levels, and failure modes.
+2. Obtain at least one human label per criterion; high-stakes cases may need two reviewers.
+3. Run the judge on the exact same inputs, rubric, and evidence.
+4. Compare judge verdicts against human verdicts.
+5. Compute agreement, false pass, and false fail rates.
+6. Review disagreements and update rubrics/prompts when supported by evidence.
+7. Re-run calibration whenever the judge model, rubric, or evaluator code changes.
 
-Đừng chỉ nhìn overall agreement. False pass có thể nguy hiểm hơn false fail ở các tác vụ có rủi ro cao. Hãy xem confusion matrix:
+Do not look only at overall agreement. False passes can be far riskier than false fails on high-risk tasks. Inspect the confusion matrix:
 
 | | Human PASS | Human FAIL |
 |---|---:|---:|
 | Judge PASS | True pass | False pass |
 | Judge FAIL | False fail | True fail |
 
-Hai tỷ lệ cần theo dõi riêng:
+Two ratios to track separately:
 
 \[
 FalsePassRate = \frac{JudgePass \cap HumanFail}{HumanFail}
@@ -352,85 +352,85 @@ FalsePassRate = \frac{JudgePass \cap HumanFail}{HumanFail}
 FalseFailRate = \frac{JudgeFail \cap HumanPass}{HumanPass}
 \]
 
-FalsePassRate đo phần case con người xác định FAIL nhưng judge chấp nhận PASS. FalseFailRate đo phần case con người xác định PASS nhưng judge từ chối. Hai tỷ lệ có mẫu số khác nhau, nên không thay thế overall agreement.
+`FalsePassRate` measures the proportion of human-labeled `FAIL` cases that the judge marked `PASS`. `FalseFailRate` measures the proportion of human-labeled `PASS` cases that the judge rejected. The two ratios have different denominators, so neither replaces overall agreement.
 
-Với criterion factuality, false pass là trường hợp judge chấp nhận một câu trả lời mà reviewer xác định là sai. Đây có thể là tín hiệu cần ưu tiên.
+For the factuality criterion, a false pass means the judge accepted an answer that a reviewer marked wrong. That signal often deserves priority attention.
 
-## 16. Đo độ bất định và sample size
+## 16. Measuring Uncertainty and Sample Size
 
-Một pass rate từ 20 cases có độ bất định cao hơn nhiều so với cùng pass rate từ 2.000 cases.
+A pass rate from 20 cases has much higher uncertainty than the same pass rate from 2,000 cases.
 
-Dashboard nên hiển thị:
-- PASS count và FAIL count.
+Dashboards should show:
+- `PASS` count and `FAIL` count.
 - Evaluated sample size.
 - Confidence interval.
-- Evaluation window hoặc run ID.
-- Sampling method và dataset version.
+- Evaluation window or run ID.
+- Sampling method and dataset version.
 
-Có thể dùng Wilson confidence interval cho tỷ lệ pass để tránh xấp xỉ kém khi sample nhỏ hoặc tỷ lệ gần 0/1. Không cần tính interval cho cohort có denominator bằng zero.
+You can use a Wilson confidence interval for pass rates to avoid poor approximations on small samples or proportions near 0 or 1. Do not compute intervals for cohorts with a zero denominator.
 
-Khi so hai release, ưu tiên chạy trên cùng dataset cases, cùng criterion, cùng judge model và cùng rubric. Nếu cases độc lập, có thể so tỷ lệ và confidence intervals; nếu cùng case được chạy trên cả hai release, phân tích paired outcomes sẽ có ý nghĩa hơn vì giảm ảnh hưởng khác biệt giữa các case.
+When comparing two releases, prefer running the same dataset cases, criterion, judge model, and rubric. For independent case sets, compare proportions and confidence intervals; when the same cases run on both releases, paired-outcome analysis is more informative because it reduces inter-case variance.
 
-Không kết luận regression chỉ vì pass rate thay đổi một vài điểm phần trăm nếu sample size quá nhỏ hoặc confidence intervals chồng lấn đáng kể. Với quyết định quan trọng, dùng kiểm định phù hợp và review failed cases.
+Do not declare a regression from a few percentage points' shift if the sample size is tiny or confidence intervals overlap heavily. For critical decisions, apply proper statistical tests and inspect failed cases.
 
-## 17. Tránh sampling bias trong online evaluation
+## 17. Avoiding Sampling Bias in Online Evaluation
 
-Online evaluation thường chỉ chấm một phần production traffic. Sampling policy có thể làm score bị lệch nếu không đại diện.
+Online evaluation typically scores only a fraction of production traffic. Sampling policies can skew scores if they are unrepresentative.
 
-Ví dụ, nếu chỉ chấm những request ngắn và dễ, pass rate sẽ cao hơn thực tế. Nếu chỉ chấm những request bị user thumbs-down, pass rate thấp hơn toàn traffic.
+For instance, scoring only short, simple requests inflates pass rates. Scoring only thumbs-down requests depresses pass rates relative to all traffic.
 
-Cần:
+Ensure you:
 
-- Sampling theo route/feature, locale, model family và độ phức tạp.
-- Giữ tỷ lệ sample theo cohort và ghi rõ sampling policy version.
-- Bao gồm cả request thành công lẫn request bị retry/escalate.
-- Theo dõi missing data và sample exclusions.
-- Dùng deterministic sampling khi cần tái lập.
-- Tăng sample cho failure modes quan trọng nhưng báo riêng đây là targeted sample.
+- Stratify sampling by route/feature, locale, model family, and complexity.
+- Keep cohort sampling ratios consistent and record the sampling policy version.
+- Include both successful requests and retried/escalated requests.
+- Track missing data and sample exclusions.
+- Use deterministic sampling when reproducibility is needed.
+- Boost sampling for critical failure modes, but report those separately as a targeted sample.
 
-Nếu dùng oversampling cho rare failures, không lấy pass rate raw của mẫu oversampled làm tỷ lệ production toàn cục. Có thể cần weighting theo tỷ trọng population hoặc hiển thị các cohort riêng.
+If you oversample rare failures, do not treat the raw pass rate of the oversampled cohort as the global production rate. Either weight by population share or display cohorts separately.
 
-## 18. Offline, online và human evaluation
+## 18. Offline, Online, and Human Evaluation
 
-| Loại | Mục đích | Đặc điểm |
+| Type | Purpose | Characteristics |
 |---|---|---|
-| Offline dataset evaluation | So sánh prompt/model/pipeline trước release | Dataset và rubric cố định, có thể chạy toàn bộ |
-| Online sampled evaluation | Phát hiện drift trên traffic thực tế | Sampling, async queue, privacy policy |
-| Human review | Xác nhận judge và đánh giá các case khó | Chậm hơn nhưng cần thiết để calibration |
-| Adjudication | Giải quyết bất đồng giữa judges/reviewers | Tập trung vào case rủi ro cao hoặc tranh chấp |
+| Offline dataset evaluation | Compare prompt/model/pipeline pre-release | Fixed dataset and rubric; can run exhaustively |
+| Online sampled evaluation | Detect drift on live traffic | Sampling, async queues, privacy policies |
+| Human review | Validate judges and evaluate hard cases | Slower, essential for calibration |
+| Adjudication | Resolve disagreements across judges/reviewers | Focused on high-risk or disputed cases |
 
-Không trộn các nguồn này thành một pass rate. Gắn source label hoặc filter riêng để so sánh đúng cohort.
+Do not blend these sources into a single pass rate. Attach a `source` label or filter separately to compare matching cohorts.
 
-Một bộ offline dataset có thể được chạy lặp lại mỗi release. Một sample online có thể thay đổi theo traffic. Human review có thể oversample case fail. Mỗi nguồn có mục tiêu và denominator riêng.
+An offline dataset can be re-run on every release. An online sample shifts with live traffic. Human review may oversample failures. Each source has its own goal and denominator.
 
-## 19. Phiên bản hóa evaluation run
+## 19. Versioning Evaluation Runs
 
-Mỗi evaluation result nên lưu tối thiểu:
+Each evaluation result should store at minimum:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| evaluation_run_id | Nhóm các kết quả thuộc cùng một run |
-| dataset_version | Dataset và gold evidence version |
-| case_id | Tra cứu case trong evaluation store |
-| criterion | Relevance, factuality, groundedness, tool correctness... |
-| source | Offline, online_sampled, human_review |
-| prompt_version | Prompt được dùng để tạo response |
-| generator_model | Model sinh câu trả lời |
-| judge_model | Model chấm |
-| rubric_version | Quy tắc đánh giá |
-| evaluator_version | Phiên bản adapter/evaluator code |
-| terminal_outcome | PASS, FAIL, ERROR, INVALID, SKIPPED... |
-| score | Score nếu có |
-| timestamps | Selected, started, completed |
-| trace_id | Truy ngược execution khi cần |
+| `evaluation_run_id` | Groups results belonging to the same run |
+| `dataset_version` | Dataset and gold evidence version |
+| `case_id` | Look up the case in the evaluation store |
+| `criterion` | Relevance, factuality, groundedness, tool correctness, etc. |
+| `source` | `offline`, `online_sampled`, `human_review` |
+| `prompt_version` | Prompt used to generate the response |
+| `generator_model` | Model that generated the answer |
+| `judge_model` | Model that scored the answer |
+| `rubric_version` | Evaluation rules |
+| `evaluator_version` | Adapter/evaluator code version |
+| `terminal_outcome` | `PASS`, `FAIL`, `ERROR`, `INVALID`, `SKIPPED`, etc. |
+| `score` | Numeric score if applicable |
+| `timestamps` | Selected, started, completed |
+| `trace_id` | Trace execution back when needed |
 
-Các ID và timestamps chi tiết lưu trong database/event store. Prometheus chỉ giữ các labels có số giá trị hữu hạn, ví dụ criterion, source, model family và release version đã được kiểm soát.
+Detailed IDs and timestamps belong in a database/event store. Prometheus should hold only bounded-cardinality labels such as `criterion`, `source`, `model_family`, and controlled release versions.
 
-Nếu dataset hoặc rubric đổi, tạo run/version mới. Không ghi đè kết quả cũ vì sẽ mất khả năng tái lập và so sánh.
+If the dataset or rubric changes, create a new run/version. Never overwrite old results, as that destroys reproducibility and comparability.
 
-## 20. Định nghĩa metric names cho evaluation pipeline
+## 20. Defining Metric Names for the Evaluation Pipeline
 
-Một schema metric ứng dụng có thể là:
+An application metric schema might look like:
 
 ~~~text
 app_ai_eval_eligible_cases_total{criterion,source,dataset_version}
@@ -444,25 +444,25 @@ app_ai_eval_score{criterion,judge_family}
 app_ai_eval_human_reviews_total{criterion,agreement}
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- eligible: số case-criterion thuộc phạm vi.
-- selected: số case-criterion được chọn cho run.
-- applicable: số case-criterion thực sự áp dụng.
-- cases: terminal outcomes, mỗi case-criterion chỉ được ghi một lần trong một run.
-- attempts: mỗi lần gọi judge, kể cả retry.
-- duration: thời gian một attempt.
-- pending: số case đang chờ.
-- score: phân phối score đã chuẩn hóa.
-- human_reviews: số lượt calibration/review theo agreement.
+- `eligible`: case-criterion pairs in scope.
+- `selected`: case-criterion pairs chosen for the run.
+- `applicable`: case-criterion pairs that actually apply.
+- `cases`: terminal outcomes, recorded once per case-criterion in a run.
+- `attempts`: each judge invocation, including retries.
+- `duration`: duration of a single attempt.
+- `pending`: cases currently waiting.
+- `score`: distribution of normalized scores.
+- `human_reviews`: calibration/review counts by agreement.
 
-Các metric trên là schema do ứng dụng đề xuất, không phải tất cả đều được Spring AI tự xuất. Spring AI cung cấp Evaluator API và observations cho các model operations; ứng dụng cần chuyển kết quả evaluation thành outcome và metrics nghiệp vụ.
+These metrics are a proposed application schema; not all of them are emitted automatically by Spring AI. Spring AI provides the Evaluator API and observations for model operations; the application must translate evaluation results into business outcomes and metrics.
 
-## 21. Đếm outcome đúng một lần
+## 21. Counting Outcomes Exactly Once
 
-Một terminal case counter chỉ được increment khi case chuyển sang trạng thái cuối. Cần bảo đảm event handler idempotent.
+A terminal case counter must increment only when a case transitions to its terminal state. Ensure the event handler is idempotent.
 
-Ví dụ logic:
+Example logic:
 
 ~~~java
 enum EvaluationOutcome {
@@ -495,15 +495,15 @@ void recordTerminalOutcome(
 }
 ~~~
 
-Đây là pseudocode minh họa. Trong production, compare-and-set phải được thực hiện bền vững trong database hoặc event store. Không dựa vào một map trong bộ nhớ vì worker restart hoặc message redelivery có thể ghi terminal outcome nhiều lần.
+This is illustrative pseudocode. In production, the compare-and-set must execute durably in a database or event store. Do not rely on an in-memory map, because worker restarts or message redeliveries can record terminal outcomes multiple times.
 
-Case counter và attempt counter phải được ghi ở hai nơi logic khác nhau. Mỗi retry tạo một attempt event; chỉ terminal transition tạo case outcome event.
+Case counters and attempt counters must be recorded at two distinct logical points. Each retry generates an attempt event; only the terminal state transition generates a case outcome event.
 
-## 22. PromQL: pass rate theo criterion
+## 22. PromQL: Pass Rate by Criterion
 
-Giả sử terminal outcomes được xuất qua app_ai_eval_cases_total.
+Assume terminal outcomes are exported via `app_ai_eval_cases_total`.
 
-Factuality pass rate trong một giờ:
+One-hour factuality pass rate:
 
 ~~~promql
 sum(rate(app_ai_eval_cases_total{
@@ -535,13 +535,13 @@ sum by (prompt_version) (
 )
 ~~~
 
-Nếu không có PASS hoặc FAIL trong cửa sổ, denominator bằng zero và query không có tỷ lệ hợp lệ. Hãy hiển thị N/A/no data thay vì ép thành 0%.
+If there are no `PASS` or `FAIL` cases in the window, the denominator is zero and the query has no valid ratio. Display N/A or no data rather than forcing 0%.
 
-Để có báo cáo theo evaluation run cố định, query từ evaluation store thường phù hợp hơn Prometheus range window vì mỗi run có cohort và dataset version rõ ràng.
+For fixed evaluation runs, querying the evaluation store directly is often better than a Prometheus range window because each run has an explicit cohort and dataset version.
 
-## 23. PromQL: attempt error và invalid response rate
+## 23. PromQL: Attempt Error and Invalid Response Rate
 
-Giả sử attempt result có các giá trị completed, error và invalid:
+Assume attempt results are `completed`, `error`, and `invalid`:
 
 ~~~promql
 sum(rate(app_ai_eval_attempts_total{
@@ -551,7 +551,7 @@ sum(rate(app_ai_eval_attempts_total{
 sum(rate(app_ai_eval_attempts_total[10m]))
 ~~~
 
-Có thể tách error class:
+Break down by error class:
 
 ~~~promql
 sum by (error_class) (
@@ -561,13 +561,13 @@ sum by (error_class) (
 )
 ~~~
 
-Nếu muốn biết provider timeout cụ thể, lọc error_class="TIMEOUT". Nếu INVALID_OUTPUT tăng, kiểm tra judge prompt và response schema.
+To isolate provider timeouts, filter `error_class="TIMEOUT"`. If `INVALID_OUTPUT` rises, check the judge prompt and response schema.
 
-Không đưa exception message, raw response hoặc case ID vào labels.
+Do not place exception messages, raw responses, or case IDs into labels.
 
-## 24. PromQL: completion coverage và selection rate
+## 24. PromQL: Completion Coverage and Selection Rate
 
-Completion coverage trên applicable cases:
+Completion coverage over applicable cases:
 
 ~~~promql
 sum(rate(app_ai_eval_cases_total{
@@ -577,7 +577,7 @@ sum(rate(app_ai_eval_cases_total{
 sum(rate(app_ai_eval_applicable_cases_total[1h]))
 ~~~
 
-Selection rate trên eligible cases:
+Selection rate over eligible cases:
 
 ~~~promql
 sum(rate(app_ai_eval_selected_cases_total[1h]))
@@ -585,13 +585,13 @@ sum(rate(app_ai_eval_selected_cases_total[1h]))
 sum(rate(app_ai_eval_eligible_cases_total[1h]))
 ~~~
 
-Các metric phải được ghi trên cùng cohort, criterion, source và evaluation run scope. Nếu một metric được ghi khi enqueue còn metric khác được ghi khi hoàn tất, hãy dùng cửa sổ phù hợp hoặc báo cáo theo run ID trong evaluation store.
+Metrics must be recorded under the same cohort, criterion, source, and evaluation run scope. If one metric is emitted on enqueue and the other on completion, choose an appropriate window or report by run ID from the evaluation store.
 
-Completion coverage thấp có thể do judge outage, pending backlog, skipped cases hoặc invalid outputs. Mở breakdown outcome và reason để xác định.
+Low completion coverage can result from judge outages, pending backlogs, skipped cases, or invalid outputs. Open outcome and reason breakdowns to pinpoint why.
 
-## 25. PromQL: pending queue và judge latency
+## 25. PromQL: Pending Queue and Judge Latency
 
-Số case đang chờ:
+Pending cases:
 
 ~~~promql
 sum by (queue) (
@@ -610,13 +610,13 @@ histogram_quantile(
 )
 ~~~
 
-Nếu pending tăng cùng P95 duration, worker có thể đang bị nghẽn hoặc provider chậm. Nếu pending tăng nhưng judge duration ổn định, kiểm tra enqueue rate, worker capacity và scheduler.
+If pending count grows alongside P95 duration, workers may be congested or the provider may be slow. If pending count grows while judge duration holds steady, check enqueue rates, worker capacity, and the scheduler.
 
-Cần có queue age metric nếu muốn phát hiện một case bị chờ quá lâu. Pending count thấp không loại trừ một case quan trọng đã bị stuck.
+Add a queue-age metric if you want to catch individual cases waiting too long. A low pending count does not rule out a critical case getting stuck.
 
-## 26. PromQL: human agreement và judge calibration
+## 26. PromQL: Human Agreement and Judge Calibration
 
-Giả sử ứng dụng ghi:
+Assume the application records:
 
 ~~~text
 app_ai_eval_human_reviews_total{criterion,agreement}
@@ -634,32 +634,32 @@ sum by (criterion) (
 )
 ~~~
 
-Đây là tỷ lệ agreement đơn giản, không điều chỉnh cho agreement ngẫu nhiên hoặc class imbalance. Với tập nhãn có nhiều mức hoặc nhiều reviewer, cân nhắc Cohen's kappa, weighted kappa hoặc Krippendorff's alpha phù hợp với thiết kế dữ liệu.
+This is raw agreement rate without adjusting for chance agreement or class imbalance. For multi-level labels or multiple reviewers, consider Cohen's kappa, weighted kappa, or Krippendorff's alpha as appropriate for your data design.
 
-Theo dõi riêng false-pass và false-fail trên calibration set. Một judge có overall agreement cao vẫn có thể có false-pass rate không chấp nhận được ở criterion quan trọng.
+Track false-pass and false-fail separately on the calibration set. A judge with high overall agreement can still have an unacceptable false-pass rate on a critical criterion.
 
-## 27. Dashboard nên có những panel nào?
+## 27. Which Panels Should the Dashboard Include?
 
-Một dashboard evaluator health/coverage có thể gồm:
+An evaluator health/coverage dashboard can include:
 
-| Hàng | Panel | Mục đích |
+| Row | Panel | Purpose |
 |---|---|---|
-| Quality | Pass rate theo criterion | Theo dõi relevance/factuality/tool correctness |
-| Quality | PASS/FAIL counts | Xem numerator/denominator |
-| Coverage | Eligible → selected → applicable → evaluated | Phát hiện mất case qua pipeline |
-| Coverage | ERROR/INVALID/SKIPPED/INCONCLUSIVE | Biết lý do chưa có verdict |
-| Judge health | Attempt error rate theo error class | Phát hiện provider/evaluator outage |
-| Judge health | Judge P95/P99 | Theo dõi độ trễ chấm |
-| Queue | Pending count và oldest age | Phát hiện backlog/stuck work |
-| Calibration | Human agreement, false-pass, false-fail | Đánh giá độ tin cậy judge |
-| Release | Pass rate theo prompt/model/rubric version | Phát hiện regression |
-| Cost | Cost/evaluated case | Theo dõi overhead của evaluation |
+| Quality | Pass rate by criterion | Track relevance/factuality/tool correctness |
+| Quality | `PASS`/`FAIL` counts | Inspect numerator/denominator |
+| Coverage | Eligible → selected → applicable → evaluated | Spot case drops across pipeline |
+| Coverage | `ERROR`/`INVALID`/`SKIPPED`/`INCONCLUSIVE` | See why cases lack a verdict |
+| Judge health | Attempt error rate by error class | Detect provider/evaluator outages |
+| Judge health | Judge P95/P99 | Monitor scoring latency |
+| Queue | Pending count and oldest age | Detect backlogs/stuck work |
+| Calibration | Human agreement, false-pass, false-fail | Assess judge reliability |
+| Release | Pass rate by prompt/model/rubric version | Detect regressions |
+| Cost | Cost/evaluated case | Track evaluation overhead |
 
-Mọi tỷ lệ cần hiển thị sample size, evaluation window, source và version. Khi denominator bằng zero, ghi no data/N/A thay vì 0%.
+Every ratio should show sample size, evaluation window, source, and version. When the denominator is zero, show no data/N/A instead of 0%.
 
-## 28. Alert: judge error rate tăng
+## 28. Alert: Judge Error Rate Increasing
 
-Ví dụ Prometheus alert khi tỷ lệ attempt error vượt 5% và có đủ attempts:
+Example Prometheus alert when attempt error rate exceeds 5% with sufficient attempts:
 
 ~~~yaml
 groups:
@@ -684,13 +684,13 @@ groups:
           description: "Inspect timeout, rate limit, invalid output and evaluator traces."
 ~~~
 
-Ngưỡng 5% và 50 attempts là ví dụ. Hiệu chỉnh theo baseline, provider và mức độ quan trọng của evaluation pipeline.
+The 5% threshold and 50-attempt minimum are examples. Tune them to your baseline, provider, and how critical the evaluation pipeline is.
 
-Nếu judge outage khiến quality coverage giảm mạnh, alert coverage có thể có severity cao hơn. Đừng page chỉ vì một attempt lỗi khi retry hoàn tất và user-facing SLO không bị ảnh hưởng.
+If a judge outage severely reduces quality coverage, a coverage alert can carry higher severity. Do not page on a single failed attempt if retries succeed and user-facing SLOs are unaffected.
 
-## 29. Alert: evaluation coverage giảm hoặc pending backlog tăng
+## 29. Alert: Evaluation Coverage Dropping or Pending Backlog Growing
 
-Ví dụ alert coverage thấp:
+Example low coverage alert:
 
 ~~~yaml
 groups:
@@ -715,7 +715,7 @@ groups:
           description: "Inspect skipped, pending, error and invalid outcomes."
 ~~~
 
-Ví dụ pending backlog:
+Example pending backlog alert:
 
 ~~~yaml
 - alert: EvaluationPendingBacklogHigh
@@ -728,11 +728,11 @@ Ví dụ pending backlog:
     description: "Check worker capacity, enqueue rate and judge provider latency."
 ~~~
 
-Ngưỡng coverage 90% và pending 500 cases chỉ là ví dụ. Với online sampling có chủ đích, selection rate thấp có thể đúng; alert cần so completion coverage trên selected applicable cases.
+The 90% coverage and 500-case pending thresholds are examples. With intentional online sampling, a low selection rate can be expected; alerts should measure completion coverage over selected applicable cases.
 
-## 30. Alert: quality pass rate giảm
+## 30. Alert: Quality Pass Rate Dropping
 
-Quality alert nên gắn với criterion, sample size và version. Ví dụ:
+Quality alerts should tie to criterion, sample size, and version. Example:
 
 ~~~yaml
 groups:
@@ -764,140 +764,140 @@ groups:
           description: "Compare prompt/model versions and inspect failed cases."
 ~~~
 
-Đây là cảnh báo online sample minh họa. Với offline evaluation run, release gate nên dựa trên toàn bộ cohort cố định và kết quả run đã hoàn tất; không dùng một sliding window production thay thế dataset gate.
+This is an illustrative online-sample alert. For offline evaluation runs, release gates should evaluate the full fixed cohort of a completed run; never substitute a production sliding window for a dataset gate.
 
-Nếu judge error rate hoặc coverage đang xấu, đừng coi pass rate là kết quả đầy đủ. Có thể quality panel trông ổn chỉ vì những case khó không được chấm.
+If judge error rates or coverage are unhealthy, do not trust the pass rate as complete. Quality panels may look fine simply because hard cases failed to get scored.
 
-## 31. Quy trình điều tra khi pass rate hoặc coverage bất thường
+## 31. Investigation Workflow When Pass Rate or Coverage Is Abnormal
 
-Thực hiện theo thứ tự:
+Follow this order:
 
-1. Xác nhận source: offline run, online sample hay human review?
-2. Kiểm tra eligible, selected, applicable và evaluated counts.
-3. Xem breakdown terminal outcomes: PASS, FAIL, ERROR, INVALID, SKIPPED, INCONCLUSIVE.
-4. Kiểm tra attempt error classes, retry count và judge provider status.
-5. Xem pending count, oldest queue age và worker utilization.
-6. So judge model, rubric version, evaluator code và threshold version.
-7. So generator model, prompt version, tool-set và retrieval/index version.
-8. Mở failed cases và traces; kiểm tra input, retrieved evidence và judge feedback.
-9. Kiểm tra calibration set và human disagreement.
-10. Quyết định: sửa evaluator, retry transient failures, điều chỉnh sampling, rollback candidate hoặc cập nhật rubric.
+1. Confirm the source: offline run, online sample, or human review?
+2. Check eligible, selected, applicable, and evaluated counts.
+3. Inspect terminal outcome breakdowns: `PASS`, `FAIL`, `ERROR`, `INVALID`, `SKIPPED`, `INCONCLUSIVE`.
+4. Check attempt error classes, retry counts, and judge provider status.
+5. Check pending counts, oldest queue age, and worker utilization.
+6. Compare judge model, rubric version, evaluator code, and threshold version.
+7. Compare generator model, prompt version, tool-set, and retrieval/index version.
+8. Open failed cases and traces; inspect inputs, retrieved evidence, and judge feedback.
+9. Check the calibration set and human disagreements.
+10. Decide: fix the evaluator, retry transient failures, adjust sampling, roll back the candidate, or update the rubric.
 
-Không thay rubric chỉ để pass rate tăng. Trước tiên xác định answer quality thật sự thay đổi hay evaluator đang thay đổi cách chấm.
+Do not change a rubric just to push pass rates up. First determine whether actual answer quality changed or the evaluator changed how it scores.
 
-## 32. Cardinality và bảo vệ dữ liệu
+## 32. Cardinality and Data Protection
 
-Metric labels cần có số giá trị hữu hạn:
+Metric labels need a bounded value set:
 
-- criterion: relevance, factuality, groundedness, tool_selection, citation.
-- outcome: pass, fail, error, invalid, skipped, not_applicable, inconclusive.
-- source: offline, online_sampled, human_review.
-- error_class: timeout, rate_limited, provider_5xx, invalid_output, parse_error, internal.
-- judge_family/model_family: danh mục model được kiểm soát.
-- prompt_version/rubric_version: release versions có vòng đời hữu hạn.
+- `criterion`: `relevance`, `factuality`, `groundedness`, `tool_selection`, `citation`.
+- `outcome`: `pass`, `fail`, `error`, `invalid`, `skipped`, `not_applicable`, `inconclusive`.
+- `source`: `offline`, `online_sampled`, `human_review`.
+- `error_class`: `timeout`, `rate_limited`, `provider_5xx`, `invalid_output`, `parse_error`, `internal`.
+- `judge_family`/`model_family`: controlled model catalog.
+- `prompt_version`/`rubric_version`: release versions with bounded lifecycles.
 
-Không dùng case ID, evaluation run ID, user ID, conversation ID, trace ID hoặc raw prompt làm metric labels. Lưu chúng trong evaluation store hoặc trace.
+Never use case ID, evaluation run ID, user ID, conversation ID, trace ID, or raw prompts as metric labels. Store those in the evaluation store or traces.
 
-Judge input có thể chứa prompt, completion, retrieved documents và tool results. Hãy áp dụng redaction, access control và retention policy. Không bật log raw content chỉ để debug pass rate.
+Judge inputs may contain prompts, completions, retrieved documents, and tool results. Apply redaction, access control, and retention policies. Do not enable raw content logging just to debug pass rates.
 
-## 33. Những sai lầm thường gặp
+## 33. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| ERROR bị tính là FAIL | Đánh giá generator thấp giả tạo | Tách outcome chất lượng và judge health |
-| ERROR bị bỏ khỏi dashboard | Pass rate trông tốt giả tạo | Hiển thị attempt errors và coverage |
-| SKIPPED bị tính là PASS | Tăng pass rate không có bằng chứng | Ghi skipped reason riêng |
-| Pending bị coi là fail | Báo regression khi job chưa chạy xong | Theo dõi queue và deadline |
-| Retry được đếm thành nhiều case | Sai denominator | Tách case outcome và attempt |
-| Chỉ hiển thị phần trăm | Không biết sample size | Hiển thị numerator/denominator |
-| Không theo dõi eligible/selected | Không biết sampling coverage | Đo từng bước pipeline |
-| Trộn offline và online | So sánh cohort không tương đương | Filter theo source và run |
-| Đổi judge cùng generator | Không xác định nguyên nhân score đổi | Pin judge/rubric hoặc chạy calibration |
-| Không có human calibration | Judge drift không được phát hiện | Duy trì human-labeled set |
-| Sampling chỉ lấy case dễ | Pass rate bị thiên lệch | Stratify và audit sampling |
-| Alert khi sample quá nhỏ | False positive | Minimum sample và confidence |
-| Dùng case ID làm label | Cardinality tăng không giới hạn | Dùng evaluation store/traces |
-| Không có pending age | Case bị stuck không được phát hiện | Theo dõi queue age và deadline |
+| Counting `ERROR` as `FAIL` | Artificially lowers generator score | Separate quality outcomes from judge health |
+| Omitting `ERROR` from dashboards | Artificially inflates pass rate | Display attempt errors and coverage |
+| Counting `SKIPPED` as `PASS` | Inflates pass rate without evidence | Record skipped reasons separately |
+| Treating `PENDING` as fail | Reports regressions before jobs finish | Track queue backlog and deadlines |
+| Counting retries as multiple cases | Corrupts denominator | Separate case outcomes from attempts |
+| Showing percentages alone | Hides sample size | Display numerator/denominator |
+| Ignoring eligible/selected counts | Misses sampling coverage gaps | Instrument each pipeline stage |
+| Mixing offline and online runs | Compares mismatched cohorts | Filter by source and run |
+| Changing judge alongside generator | Cannot isolate why scores changed | Pin judge/rubric or re-calibrate |
+| No human calibration | Judge drift goes undetected | Maintain a human-labeled set |
+| Sampling only easy cases | Biased pass rates | Stratify and audit sampling |
+| Alerting on tiny samples | False positives | Enforce minimum sample size and confidence |
+| Using case ID as a label | Unbounded cardinality growth | Store in evaluation store/traces |
+| Missing pending age | Stuck cases go unnoticed | Track queue age and deadlines |
 
-## 34. Bài tập tự kiểm tra
+## 34. Self-Check Exercises
 
-### Bài 1 — Pass rate cao nhưng coverage thấp
+### Exercise 1 — High Pass Rate but Low Coverage
 
-Có 100 eligible cases, 80 selected, 10 not applicable, 50 PASS, 10 FAIL, 5 ERROR và 5 PENDING. Pass rate và completion coverage là bao nhiêu?
+There are 100 eligible cases, 80 selected, 10 not applicable, 50 `PASS`, 10 `FAIL`, 5 `ERROR`, and 5 `PENDING`. What are the pass rate and completion coverage?
 
-**Đáp án:** Applicable selected = 80 - 10 = 70. Pass rate = 50 / (50 + 10) = 83,3%. Completion coverage = 60 / 70 = 85,7%. Còn 10 applicable cases chưa có verdict hợp lệ.
+**Answer:** Applicable selected = 80 - 10 = 70. Pass rate = 50 / (50 + 10) = 83.3%. Completion coverage = 60 / 70 = 85.7%. Ten applicable cases still lack a valid verdict.
 
-### Bài 2 — Retry có làm tăng case count?
+### Exercise 2 — Do Retries Increase Case Count?
 
-Một case timeout hai lần rồi lần thứ ba trả FAIL. Có bao nhiêu case outcome và bao nhiêu attempt?
+A case times out twice and returns `FAIL` on the third call. How many case outcomes and how many attempts occurred?
 
-**Đáp án:** Một terminal case outcome là FAIL và ba judge attempts, trong đó hai attempt lỗi.
+**Answer:** One terminal case outcome (`FAIL`) and three judge attempts, two of which errored.
 
-### Bài 3 — Judge error hay answer fail?
+### Exercise 3 — Judge Error or Answer Fail?
 
-Judge provider trả HTTP 429 trước khi đọc response. Nên ghi outcome gì?
+The judge provider returns HTTP 429 before sending a response. What outcome should be recorded?
 
-**Đáp án:** Attempt ERROR với error class RATE_LIMITED. Sau retry policy, nếu không chấm được thì terminal case ERROR. Không ghi FAIL.
+**Answer:** An attempt `ERROR` with error class `RATE_LIMITED`. Once the retry policy finishes without scoring, record terminal case `ERROR`. Never record `FAIL`.
 
-### Bài 4 — Judge output không hợp schema
+### Exercise 4 — Judge Output Violates Schema
 
-Judge trả JSON thiếu verdict. Đây là FAIL hay INVALID?
+The judge returns JSON missing the verdict field. Is this `FAIL` or `INVALID`?
 
-**Đáp án:** INVALID vì không có judgment hợp lệ. Ghi parse/schema error và retry theo policy nếu lỗi có thể tạm thời.
+**Answer:** `INVALID`, because no valid judgment exists. Record a parse/schema error and retry per policy if transient.
 
-### Bài 5 — Not applicable
+### Exercise 5 — Not Applicable
 
-Một case không yêu cầu tool nhưng tool correctness evaluator được chạy. Kết quả nên là gì?
+A case requires no tools, yet the tool correctness evaluator ran. What should the outcome be?
 
-**Đáp án:** NOT_APPLICABLE, không phải PASS. Case không có kỳ vọng tool để kiểm tra.
+**Answer:** `NOT_APPLICABLE`, not `PASS`. The case has no tool expectation to check.
 
-### Bài 6 — Judge agreement giảm
+### Exercise 6 — Judge Agreement Drops
 
-Pass rate giữ nguyên nhưng human agreement giảm từ 94% xuống 78% sau khi đổi judge model. Cần điều tra gì?
+Pass rate stays constant, yet human agreement drops from 94% to 78% after switching judge models. What should you investigate?
 
-**Đáp án:** Calibration set, false-pass/false-fail, judge prompt, rubric compatibility và score threshold. Pass rate ổn định không chứng minh judge còn đáng tin.
+**Answer:** Calibration set, false-pass/false-fail rates, judge prompts, rubric compatibility, and score thresholds. A steady pass rate does not prove the judge remains trustworthy.
 
-### Bài 7 — Online pass rate tăng đột ngột
+### Exercise 7 — Sudden Spike in Online Pass Rate
 
-Pass rate tăng từ 88% lên 99%, nhưng selected cases giảm 80% và phần lớn case phức tạp không còn được chọn. Có thể kết luận chất lượng tốt hơn không?
+Pass rate jumps from 88% to 99%, while selected cases drop by 80% and most complex cases stop being selected. Can you conclude quality improved?
 
-**Đáp án:** Không. Đây có thể là sampling bias. So cohort và sampling policy, kiểm tra selection rate theo độ khó/route và chạy lại trên dataset cố định.
+**Answer:** No. This may be sampling bias. Compare cohorts and sampling policies, check selection rates by difficulty/route, and re-run on a fixed dataset.
 
-### Bài 8 — Pending backlog tăng
+### Exercise 8 — Pending Backlog Growing
 
-Pending cases tăng từ 100 lên 2.000 trong khi judge P95 không đổi. Cần xem gì?
+Pending cases rise from 100 to 2,000 while judge P95 stays unchanged. What should you check?
 
-**Đáp án:** Enqueue rate, worker capacity, scheduler, queue consumer lag và retry backlog. Latency của từng attempt ổn định không có nghĩa pipeline xử lý đủ throughput.
+**Answer:** Enqueue rate, worker capacity, scheduler, queue consumer lag, and retry backlogs. Stable per-attempt latency does not mean pipeline throughput is keeping up.
 
-## 35. Checklist trước khi phát hành evaluator dashboard
+## 35. Pre-Launch Checklist for Evaluator Dashboards
 
-- [ ] Có terminal outcome riêng cho PASS, FAIL, ERROR, INVALID, SKIPPED, NOT_APPLICABLE và INCONCLUSIVE?
-- [ ] PENDING được theo dõi như trạng thái đang xử lý?
-- [ ] Có tách case outcome khỏi judge attempt?
-- [ ] Retry không làm tăng case denominator?
-- [ ] Pass rate chỉ tính PASS/(PASS+FAIL)?
-- [ ] Attempt error rate có denominator là tất cả judge attempts?
-- [ ] Có eligible, selected, applicable và evaluated counts?
-- [ ] Có completion coverage và selection rate?
-- [ ] Có breakdown theo error class và skipped reason?
-- [ ] Có judge P95/P99, pending count và queue age?
-- [ ] Có human-labeled calibration dataset?
-- [ ] Có false-pass, false-fail và agreement metrics?
-- [ ] Có sample size, confidence interval, source và version?
-- [ ] Có tách offline, online sampled và human review?
-- [ ] Có pin dataset, generator, judge, rubric và evaluator versions?
-- [ ] Metric labels có cardinality hữu hạn?
-- [ ] Có alert cho judge errors, coverage, backlog và quality regression?
-- [ ] Có runbook truy từ alert đến case, trace và release?
+- [ ] Distinct terminal outcomes exist for `PASS`, `FAIL`, `ERROR`, `INVALID`, `SKIPPED`, `NOT_APPLICABLE`, and `INCONCLUSIVE`?
+- [ ] `PENDING` is tracked as an in-progress state?
+- [ ] Case outcomes are separated from judge attempts?
+- [ ] Retries do not inflate the case denominator?
+- [ ] Pass rate computes strictly `PASS / (PASS + FAIL)`?
+- [ ] Attempt error rate uses all judge attempts as its denominator?
+- [ ] Eligible, selected, applicable, and evaluated counts are tracked?
+- [ ] Completion coverage and selection rate are displayed?
+- [ ] Breakdowns exist by error class and skipped reason?
+- [ ] Judge P95/P99, pending count, and queue age are monitored?
+- [ ] A human-labeled calibration dataset exists?
+- [ ] False-pass, false-fail, and agreement metrics are tracked?
+- [ ] Sample sizes, confidence intervals, sources, and versions are shown?
+- [ ] Offline, online sampled, and human review cohorts are separated?
+- [ ] Dataset, generator, judge, rubric, and evaluator versions are pinned?
+- [ ] Metric labels have bounded cardinality?
+- [ ] Alerts exist for judge errors, coverage, backlog, and quality regressions?
+- [ ] Runbooks link from alerts to cases, traces, and releases?
 
-## 36. Tài liệu tham khảo
+## 36. References
 
-1. [Spring AI 2.1.0 — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): Evaluator API, RelevancyEvaluator và FactCheckingEvaluator.
-2. [Spring AI 2.1.0 — Observability](https://docs.spring.io/spring-ai/reference/observability/): model observations, metrics và traces.
-3. [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer metrics, histogram và Actuator endpoints.
-4. [Prometheus — Instrumentation](https://prometheus.io/docs/practices/instrumentation/): counters, failures, in-progress work và latency.
-5. [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): histogram buckets và quantiles.
-6. [NIST — AI Risk Management Framework](https://www.nist.gov/itl/ai-risk-management-framework): quản trị, đo lường và theo dõi rủi ro AI.
-7. [OpenTelemetry — Signals](https://opentelemetry.io/docs/concepts/signals/): metrics, traces, logs và context propagation.
+1. [Spring AI 2.1.0 — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): Evaluator API, RelevancyEvaluator, and FactCheckingEvaluator.
+2. [Spring AI 2.1.0 — Observability](https://docs.spring.io/spring-ai/reference/observability/): model observations, metrics, and traces.
+3. [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer metrics, histograms, and Actuator endpoints.
+4. [Prometheus — Instrumentation](https://prometheus.io/docs/practices/instrumentation/): counters, failures, in-progress work, and latency.
+5. [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): histogram buckets and quantiles.
+6. [NIST — AI Risk Management Framework](https://www.nist.gov/itl/ai-risk-management-framework): governing, measuring, and monitoring AI risks.
+7. [OpenTelemetry — Signals](https://opentelemetry.io/docs/concepts/signals/): metrics, traces, logs, and context propagation.
 
-*Các metric names, outcome states, PromQL và ngưỡng alert trong bài là schema minh họa do ứng dụng định nghĩa. Hãy thống nhất state machine và denominator với pipeline thực tế, kiểm tra metric exposition, pin judge/rubric versions và xác nhận chất lượng judge bằng human-labeled cases trước khi dùng dashboard làm release gate.*
+*The metric names, outcome states, PromQL queries, and alert thresholds in this lesson are illustrative application-defined schemas. Align the state machine and denominators with your actual pipeline, verify metric exposition, pin judge/rubric versions, and validate judge quality with human-labeled cases before using dashboards as release gates.*

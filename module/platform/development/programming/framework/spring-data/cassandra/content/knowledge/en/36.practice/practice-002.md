@@ -1,32 +1,32 @@
-# Ánh xạ khóa ghép, static column, UDT và collection
+# Mapping Composite Keys, Static Columns, UDTs, and Collections
 
-Bài thực hành này xây dựng một kho dữ liệu đơn hàng trên **Apache Cassandra** bằng **Spring Data Cassandra**. Ta sẽ tạo một bảng đọc theo tenant và tháng, định nghĩa **khóa ghép** (*composite primary key*), sử dụng **static column** cho thông tin chung của partition, ánh xạ **UDT** (*User-Defined Type*) cho địa chỉ giao hàng, và lưu một số thuộc tính nhỏ bằng **collection** (`set`, `list`, `map`).
+This practice builds an order data store on **Apache Cassandra** using **Spring Data Cassandra**. You will create a table queried by tenant and month, define a **composite primary key**, use a **static column** for partition-wide information, map a **UDT** (*User-Defined Type*) for shipping addresses, and store a few small attributes using **collections** (`set`, `list`, `map`).
 
-Bài thuộc chương **Bài thực hành** của module **SPRING_DATA_CASSANDRA**. Mục tiêu không chỉ là làm cho entity lưu/đọc được: bạn cần hiểu chính xác dữ liệu được phân vùng, giá trị nào là thuộc tính của cả partition, vì sao UDT có thể cần `frozen`, và khi nào collection gây khó khăn về truy vấn, kích thước bản ghi hoặc hiệu năng. Phần triển khai dùng `@PrimaryKeyClass`, `@PrimaryKeyColumn`, `@UserDefinedType`, `@Table`, `CassandraRepository`, `CassandraTemplate` và CQL.
+This exercise belongs to the **Practice** chapter of the **SPRING_DATA_CASSANDRA** module. The goal is not just to make entities persist and load: you need to understand exactly how data is partitioned, which values belong to the entire partition, why a UDT may require `frozen`, and when collections introduce query, row-size, or performance pitfalls. The implementation uses `@PrimaryKeyClass`, `@PrimaryKeyColumn`, `@UserDefinedType`, `@Table`, `CassandraRepository`, `CassandraTemplate`, and CQL.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Hoàn thành bài, bạn có thể:
+Upon completing this exercise, you will be able to:
 
-1. Thiết kế bảng Cassandra theo truy vấn **“lấy các đơn của một tenant trong một tháng, mới nhất trước”** và phân biệt partition key với clustering columns.
-2. Ánh xạ khóa ghép sang một lớp Java có `equals()` và `hashCode()` đúng; dùng khóa đó với `CassandraRepository`.
-3. Ghi và đọc **static column**; chứng minh cập nhật giá trị static ảnh hưởng đến các hàng cùng partition.
-4. Định nghĩa UDT trong CQL, ánh xạ bằng `@UserDefinedType` và hiểu tác động của `frozen` đến cách cập nhật.
-5. Ánh xạ `set<text>`, `list<text>`, `map<text,text>`; thử thao tác thêm/thay đổi phần tử và quan sát rủi ro của collection lớn.
-6. Viết truy vấn có đầy đủ partition key, dùng paging/giới hạn dữ liệu đúng chỗ, và kiểm tra bằng Cassandra thật thay vì chỉ mock repository.
+1. Design a Cassandra table for the query **"fetch orders of a tenant within a month, newest first"** and distinguish partition keys from clustering columns.
+2. Map a composite key to a Java class with proper `equals()` and `hashCode()`, and use it with `CassandraRepository`.
+3. Write and read a **static column**, and demonstrate that updating a static value affects all rows in the same partition.
+4. Define a UDT in CQL, map it with `@UserDefinedType`, and understand the impact of `frozen` on updates.
+5. Map `set<text>`, `list<text>`, and `map<text,text>`, practice adding/modifying elements, and observe the risks of large collections.
+6. Write queries with the full partition key, apply paging/row limits appropriately, and verify against a real Cassandra instance instead of only mocking repositories.
 
-### Bối cảnh
+### Context
 
-Một hệ thống đơn hàng nhiều tenant có màn hình **“Đơn hàng tháng 11/2026”**. Với mỗi đơn cần lưu:
+A multi-tenant order system has a **"November 2026 Orders"** screen. For each order, it needs to store:
 
 - `tenant_id`, `month_bucket`, `created_at`, `order_id`;
-- tên hiển thị tenant tại partition trong tháng;
-- địa chỉ giao hàng (đường, thành phố, mã bưu chính);
-- tập nhãn không trùng (`tags`);
-- danh sách mã sản phẩm có thứ tự (`item_skus`);
-- tập thuộc tính mở rộng nhỏ (`attributes`).
+- the tenant's display name for that monthly partition;
+- the shipping address (street, city, postal code);
+- a set of unique tags (`tags`);
+- an ordered list of product SKUs (`item_skus`);
+- a small map of extensible attributes (`attributes`).
 
-Ứng dụng cần lấy đơn theo **tenant + tháng**, sắp xếp theo thời gian mới nhất. Đây là **access pattern quyết định khóa**. Nếu sau này cần tìm một đơn chỉ bằng `order_id`, ta phải thiết kế thêm read model/bảng tương ứng hoặc thay hợp đồng truy vấn; không giả định Cassandra sẽ quét toàn bộ dữ liệu hiệu quả như một cơ sở dữ liệu quan hệ.
+The application needs to retrieve orders by **tenant + month**, sorted newest first. This is the **access pattern that dictates the key**. If later you need to look up a single order by `order_id` alone, you must design a corresponding read model/table or change the query contract; never assume Cassandra can scan the entire dataset efficiently like a relational database.
 
 ```text
 GET /tenants/{tenantId}/orders?month=2026-11
@@ -48,13 +48,13 @@ GET /tenants/{tenantId}/orders?month=2026-11
           +---------------------------+
 ```
 
-Trong ứng dụng thực tế, `tenantId` phải lấy từ ngữ cảnh đã xác thực/ủy quyền hoặc được đối chiếu membership; việc đưa tenant vào partition key **không tự tạo cơ chế phân quyền**.
+In a real application, `tenantId` must come from the authenticated/authorized context or be verified against membership; placing the tenant in the partition key **does not automatically provide authorization**.
 
-## 2. Môi trường thực hành
+## 2. Practice Environment
 
-Ví dụ hướng tới **Java 17+, Spring Boot 3.x, Spring Data Cassandra 4.x** và một Cassandra tương thích. Bạn cần một Cassandra chạy được (local/Docker/Testcontainers hoặc môi trường lab), công cụ `cqlsh` và kết nối tới đúng keyspace.
+The examples target **Java 17+, Spring Boot 3.x, Spring Data Cassandra 4.x**, and a compatible Cassandra instance. You need a running Cassandra instance (local/Docker/Testcontainers or lab environment), the `cqlsh` tool, and a connection to the right keyspace.
 
-Dependency Gradle cơ bản (chọn phiên bản bằng BOM của Spring Boot đang sử dụng):
+Basic Gradle dependencies (select versions via your Spring Boot BOM):
 
 ```groovy
 dependencies {
@@ -66,7 +66,7 @@ dependencies {
 }
 ```
 
-Một cấu hình kết nối điển hình trong `application.yml`:
+A typical connection configuration in `application.yml`:
 
 ```yaml
 spring:
@@ -78,15 +78,15 @@ spring:
     schema-action: none
 ```
 
-Tên data center, cổng và keyspace phải khớp môi trường; `datacenter1` chỉ là ví dụ cho cluster local phù hợp. Ở đây **schema được tạo trước bằng CQL**, vì vậy không trông chờ ứng dụng tự sinh DDL. Nếu Cassandra bật authentication/TLS, cấu hình driver và secrets theo yêu cầu môi trường; không đặt mật khẩu thật trong tài liệu hoặc source code.
+The datacenter name, port, and keyspace must match your environment; `datacenter1` is just an example for a typical local cluster. Here, **the schema is created upfront via CQL**, so do not expect the application to auto-generate DDL. If Cassandra has authentication/TLS enabled, configure the driver and secrets per your environment requirements; never place real passwords in docs or source code.
 
-Trong production, nên quản lý schema theo quy trình migration/review tương thích với Cassandra. Các lệnh `CREATE` của bài chỉ dùng cho môi trường thực hành.
+In production, manage schemas through a migration/review workflow compatible with Cassandra. The `CREATE` statements in this lesson are for the practice environment only.
 
-## 3. Tạo keyspace, UDT và bảng bằng CQL
+## 3. Creating the Keyspace, UDT, and Table with CQL
 
-### 3.1. Keyspace lab
+### 3.1. Lab Keyspace
 
-Trong `cqlsh` của Cassandra một node phục vụ bài lab:
+In `cqlsh` on a single-node Cassandra instance for the lab:
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS practice_cassandra
@@ -98,9 +98,9 @@ WITH replication = {
 USE practice_cassandra;
 ```
 
-**Giới hạn:** `SimpleStrategy`/RF=1 dùng để học và kiểm thử chức năng trên một node. Cụm production nhiều node/datacenter thường cần `NetworkTopologyStrategy` và replication factor thích hợp, sau đó chọn consistency theo yêu cầu dữ liệu và availability. RF=1 không thể chứng minh quorum/failover.
+**Limitation:** `SimpleStrategy`/RF=1 is for learning and single-node functional testing. Multi-node/multi-datacenter production clusters typically need `NetworkTopologyStrategy` and an appropriate replication factor, followed by choosing consistency levels according to data and availability requirements. RF=1 cannot prove quorum or failover behavior.
 
-### 3.2. UDT cho địa chỉ
+### 3.2. UDT for Address
 
 ```sql
 CREATE TYPE IF NOT EXISTS shipping_address (
@@ -110,9 +110,9 @@ CREATE TYPE IF NOT EXISTS shipping_address (
 );
 ```
 
-UDT là kiểu dữ liệu có các field cố định, thích hợp cho một **value object** nhỏ. Khác với bảng riêng, UDT không tự có partition key, không được truy vấn độc lập bằng `SELECT` như một bảng.
+A UDT is a data type with fixed fields, suitable for a small **value object**. Unlike a separate table, a UDT has no partition key of its own and cannot be queried independently with `SELECT` like a table.
 
-### 3.3. Bảng với khóa ghép, static, frozen UDT và collection
+### 3.3. Table with Composite Key, Static Column, Frozen UDT, and Collections
 
 ```sql
 CREATE TABLE IF NOT EXISTS orders_by_tenant_month (
@@ -139,38 +139,38 @@ WITH CLUSTERING ORDER BY (
 );
 ```
 
-Giải thích từng phần:
+Explanation of each part:
 
-| Cột/nhóm cột | Loại | Ý nghĩa |
+| Column / Column Group | Type | Meaning |
 | --- | --- | --- |
-| `tenant_id` + `month_bucket` | **Composite partition key** | Định vị các đơn của một tenant trong một tháng. |
-| `created_at` | Clustering column thứ nhất | Tổ chức dữ liệu mới trước cũ **trong cùng partition**. |
-| `order_id` | Clustering column thứ hai | Phân biệt hai đơn cùng `created_at`, có thứ tự xác định khi timestamp bằng nhau. |
-| `tenant_display_name` | **Static column** | Một giá trị chung cho toàn bộ partition `(tenant_id, month_bucket)`. |
-| `shipping_address` | `frozen<shipping_address>` | Một value object UDT được lưu và cập nhật như một giá trị nguyên khối. |
-| `tags` | `set<text>` | Tập phần tử duy nhất, không bảo đảm thứ tự nghiệp vụ. |
-| `item_skus` | `list<text>` | Danh sách có thứ tự, cho phép trùng giá trị. |
-| `attributes` | `map<text,text>` | Các cặp khóa–giá trị nhỏ, không dùng làm hệ thống tìm kiếm không giới hạn. |
+| `tenant_id` + `month_bucket` | **Composite partition key** | Locates orders for one tenant within one month. |
+| `created_at` | First clustering column | Organizes data newest-to-oldest **within the same partition**. |
+| `order_id` | Second clustering column | Distinguishes two orders with the same `created_at`, giving deterministic tie-breaking order. |
+| `tenant_display_name` | **Static column** | A single shared value for the entire `(tenant_id, month_bucket)` partition. |
+| `shipping_address` | `frozen<shipping_address>` | A UDT value object stored and updated as an atomic whole value. |
+| `tags` | `set<text>` | Set of unique elements, no business-order guarantee. |
+| `item_skus` | `list<text>` | Ordered list allowing duplicate values. |
+| `attributes` | `map<text,text>` | Small key–value pairs, not for unbounded search usage. |
 
-### Bẫy cú pháp khóa ghép
+### Composite Key Syntax Trap
 
-Hai kiểu khai báo sau có ngữ nghĩa **khác nhau**:
+These two declarations have **different** semantics:
 
 ```sql
--- Một partition key gồm hai thành phần: tenant + tháng.
+-- A single partition key with two components: tenant + month.
 PRIMARY KEY ((tenant_id, month_bucket), created_at, order_id)
 
--- Chỉ tenant là partition key; month_bucket trở thành clustering column.
+-- Only tenant is the partition key; month_bucket becomes a clustering column.
 PRIMARY KEY (tenant_id, month_bucket, created_at, order_id)
 ```
 
-Với cú pháp thứ hai, toàn bộ lịch sử đơn của tenant có thể tập trung vào **một partition rất lớn**. Mục tiêu của bucket tháng là hạn chế độ lớn partition, nên **cặp ngoặc lồng nhau** bao quanh các partition-key columns trong CQL có ý nghĩa rất quan trọng.
+With the second syntax, a tenant's entire order history can pile into **one huge partition**. The purpose of the month bucket is to bound partition size, so the **nested parentheses** wrapping the partition-key columns in CQL are critical.
 
-**Cảnh báo dữ liệu:** bucket theo tháng chưa chắc đủ cho tenant có tốc độ ghi rất cao. Nếu một tenant tạo hàng triệu đơn trong một tháng, cần cân nhắc bucket ngày/giờ hoặc một chiến lược phân vùng khác dựa trên số hàng, kích thước và access pattern thực tế.
+**Data warning:** monthly buckets may not suffice for tenants with very high write rates. If a tenant generates millions of orders in a month, consider daily/hourly buckets or another partitioning strategy based on actual row count, size, and access patterns.
 
-## 4. Tạo dữ liệu mẫu để quan sát
+## 4. Seeding Sample Data to Observe
 
-Các UUID và thời gian dưới đây chỉ dùng để thử. Trong `cqlsh`, sau khi `USE practice_cassandra`:
+The UUIDs and timestamps below are for testing only. In `cqlsh`, after `USE practice_cassandra`:
 
 ```sql
 INSERT INTO orders_by_tenant_month (
@@ -228,9 +228,9 @@ VALUES (
 );
 ```
 
-Ở bản ghi thứ hai của tenant Alpha, ta **không ghi lại static column**. Vì hai hàng cùng partition, truy vấn bảng vẫn hiển thị `tenant_display_name = 'Tenant Alpha'` cho cả hai. Nếu hai hàng cùng partition ghi các giá trị static khác nhau, giá trị cuối cùng được Cassandra phân giải theo quy tắc timestamp ghi; không có static value riêng cho từng hàng.
+In the second record for Tenant Alpha, we **did not write the static column again**. Because both rows share the same partition, querying the table still returns `tenant_display_name = 'Tenant Alpha'` for both. If two rows in the same partition write different static values, the final value is resolved by Cassandra according to write-timestamp rules; there is no per-row static value.
 
-Truy vấn kiểm tra:
+Verification query:
 
 ```sql
 SELECT tenant_id, month_bucket, created_at, order_id,
@@ -241,13 +241,13 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
   AND month_bucket = '2026-11';
 ```
 
-Kỳ vọng: **hai hàng** của Alpha, `created_at 09:00Z` trước `08:00Z`; cả hai nhìn thấy cùng `tenant_display_name`. Không thấy dữ liệu của Beta vì truy vấn có **đủ partition key**.
+Expected: **two rows** for Alpha, `created_at 09:00Z` before `08:00Z`; both see the same `tenant_display_name`. None of Beta's data appears because the query specifies the **full partition key**.
 
-## 5. Ánh xạ composite primary key với Spring Data Cassandra
+## 5. Mapping the Composite Primary Key with Spring Data Cassandra
 
-Spring Data Cassandra cần biết cột nào nằm trong partition key, cột nào là clustering key và thứ tự của chúng. Dùng `@PrimaryKeyClass` cho kiểu khóa tổng hợp, `@PrimaryKeyColumn` cho từng trường.
+Spring Data Cassandra needs to know which columns belong to the partition key, which are clustering keys, and their order. Use `@PrimaryKeyClass` for the composite key type and `@PrimaryKeyColumn` for each field.
 
-### 5.1. Lớp khóa
+### 5.1. The Key Class
 
 ```java
 package example.cassandra.practice;
@@ -334,15 +334,15 @@ public class OrderMonthKey implements Serializable {
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `type = PARTITIONED` đánh dấu hai thành phần partition key; `type = CLUSTERED` đánh dấu hai clustering columns.
-- `ordinal` phản ánh thứ tự định nghĩa khóa; `ordering` phải tương thích `CLUSTERING ORDER BY` trong schema.
-- `equals()`/`hashCode()` quan trọng khi khóa được dùng trong repository, cache, tập hợp Java hoặc unit test.
-- Constructor không tham số và getter/setter giúp mapping theo cơ chế đối tượng mutable. Nếu chọn kiểu bất biến, cần cấu hình constructor mapping phù hợp thay vì xóa setters một cách tùy ý.
-- Không tạo `monthBucket` từ múi giờ hệ thống ngẫu nhiên. Trong ví dụ, quy ước bucket là **tháng UTC**; logic tạo key phải đồng nhất giữa ghi và đọc.
+- `type = PARTITIONED` marks the two partition key components; `type = CLUSTERED` marks the two clustering columns.
+- `ordinal` reflects the key definition order; `ordering` must be compatible with `CLUSTERING ORDER BY` in the schema.
+- `equals()`/`hashCode()` matter when keys are used in repositories, caches, Java collections, or unit tests.
+- The no-arg constructor and getters/setters support mutable object mapping. If choosing an immutable style, configure constructor mapping appropriately rather than arbitrarily deleting setters.
+- Do not derive `monthBucket` from an arbitrary system timezone. In this example, the bucket convention is **UTC month**; key-construction logic must be consistent between writes and reads.
 
-### 5.2. UDT dưới dạng value object
+### 5.2. UDT as a Value Object
 
 ```java
 package example.cassandra.practice;
@@ -383,11 +383,11 @@ public class ShippingAddress {
 }
 ```
 
-Tên `shipping_address` trong `@UserDefinedType` phải khớp tên UDT đã tạo trong keyspace. Kiểu Java `ShippingAddress` được Spring Data Cassandra converter ánh xạ với UDT theo metadata của schema. Nếu đổi tên field trong Java mà quên `@Column("postal_code")`, dữ liệu có thể đọc sai hoặc mapping lỗi.
+The name `shipping_address` in `@UserDefinedType` must match the UDT created in the keyspace. The Java type `ShippingAddress` is mapped by Spring Data Cassandra converters to the UDT using schema metadata. If you rename a Java field and forget `@Column("postal_code")`, data may be read incorrectly or fail to map.
 
-UDT là **giá trị có cấu trúc**, hữu ích khi các trường thường được đọc/ghi cùng nhau. Vì cột bảng khai báo `frozen<shipping_address>`, mỗi lần thay địa chỉ nên thay **toàn bộ UDT**. Không mong cập nhật trực tiếp `shipping_address.city` như một cột con độc lập của frozen UDT.
+A UDT is a **structured value**, useful when fields are typically read and written together. Because the table column is declared `frozen<shipping_address>`, each address change should replace **the entire UDT**. Do not expect to directly update `shipping_address.city` as an independent subfield of a frozen UDT.
 
-### 5.3. Entity chứa static column, UDT và ba collection
+### 5.3. Entity Containing the Static Column, UDT, and Three Collections
 
 ```java
 package example.cassandra.practice;
@@ -453,9 +453,9 @@ public class OrderByTenantMonth {
 }
 ```
 
-Lưu ý quan trọng về `tenantDisplayName`: nó được ánh xạ như một property để **đọc giá trị**, nhưng CQL schema quyết định đây là **static column**. Nếu lưu entity có field static `null` hoặc giá trị khác nhau trên nhiều hàng cùng partition, cần kiểm tra CQL thực tế của thao tác save để tránh tình cờ xóa/ghi đè static value. Trong ứng dụng thật, thường nên có **đường cập nhật static riêng** do service kiểm soát, thay vì để mỗi lần save đơn tùy ý thay đổi tên tenant.
+Important note about `tenantDisplayName`: it is mapped as a property to **read the value**, while the CQL schema defines it as a **static column**. If saving an entity with a `null` static field or different values across multiple rows in the same partition, inspect the actual CQL generated by `save` to avoid accidentally clearing or overwriting the static value. In a real application, it is usually best to have a **separate, service-controlled static update path** instead of letting every order save arbitrarily modify the tenant name.
 
-## 6. Repository và lớp service cho bài thực hành
+## 6. Repository and Service Layer for Practice
 
 ### 6.1. Repository
 
@@ -481,13 +481,13 @@ public interface OrderByTenantMonthRepository
 }
 ```
 
-`CassandraRepository` cung cấp các thao tác theo **khóa chính đầy đủ**: `save`, `findById`, `deleteById`. Phương thức `findInMonth` có câu CQL cụ thể theo partition key và sẽ trả nhiều hàng **trong một partition**. Dùng `List` chỉ phù hợp với tập kết quả có quy mô nhỏ và đã được khống chế; với dữ liệu lớn, cần bổ sung giới hạn truy vấn và **paging state**.
+`CassandraRepository` provides operations by **full primary key**: `save`, `findById`, `deleteById`. The `findInMonth` method has a concrete CQL query by partition key and returns multiple rows **within one partition**. Returning `List` is only suitable for small, bounded result sets; for large data, add query limits and **paging state**.
 
-Nếu muốn học query derivation, có thể thử tự khai báo phương thức phù hợp với các property của embedded key, nhưng phải **kiểm tra CQL thật** để chắc rằng query hỗ trợ schema. `@Query` ở bài này giúp thấy rõ điều kiện tenant và tháng.
+If you want to practice query derivation, you can try declaring methods matching the embedded key properties, but always **verify the actual CQL** to ensure the query matches the schema. `@Query` in this exercise makes the tenant and month predicates explicit.
 
-### 6.2. Tạo đơn mới với composite key
+### 6.2. Creating a New Order with a Composite Key
 
-Đoạn service sau minh họa cách dựng key từ tenant và `Instant`:
+The following service snippet demonstrates building the key from tenant and `Instant`:
 
 ```java
 package example.cassandra.practice;
@@ -522,7 +522,7 @@ public class OrderPracticeService {
 
         if (authorizedTenantId == null || createdAt == null) {
             throw new IllegalArgumentException(
-                "Tenant và createdAt là bắt buộc");
+                "Tenant and createdAt are required");
         }
 
         String bucket = YearMonth.from(
@@ -541,19 +541,19 @@ public class OrderPracticeService {
         row.setItemSkus(itemSkus);
         row.setAttributes(attributes);
 
-        // Demo: không tự cấp tên static mới khi tạo từng đơn.
-        // Thao tác static nên có đường cập nhật riêng được kiểm soát.
+        // Demo: do not supply a new static name when creating each order.
+        // Static operations should have a separate controlled update path.
         repository.save(row);
         return key;
     }
 }
 ```
 
-**Điều kiện để dùng service trong production:** `authorizedTenantId` phải do tầng authentication/authorization cấp hoặc kiểm chứng, không lấy từ body mà client tự điền. Với `repository.save`, nên kiểm tra cách phiên bản Spring Data đang dùng phát CQL khi property static null; nếu save ghi null vào static, hãy tách entity/đường ghi hoặc cấu hình write strategy phù hợp để tránh xóa dữ liệu chung của partition. Phần thực hành static ở bước 7 dùng CQL cập nhật tường minh.
+**Production readiness requirement:** `authorizedTenantId` must be supplied or verified by the authentication/authorization layer, never taken blindly from a client-supplied request body. With `repository.save`, check how your Spring Data version emits CQL when static properties are null; if `save` writes null to the static column, separate the entity/write path or configure an appropriate write strategy so you don't erase partition-shared data. The static practice in step 7 uses explicit CQL updates.
 
-Một điểm khác cần kiểm tra là logic chọn `month_bucket` theo UTC. Nếu nghiệp vụ phân nhóm theo ngày/tháng địa phương của tenant, phải đặt timezone trong hợp đồng dữ liệu và tạo bucket nhất quán ở tất cả điểm ghi/đọc.
+Another check is the UTC `month_bucket` logic. If business rules group by the tenant's local day/month, specify the timezone in the data contract and compute buckets consistently across all write and read paths.
 
-### 6.3. Đọc bằng khóa chính
+### 6.3. Reading by Primary Key
 
 ```java
 OrderMonthKey key = new OrderMonthKey(
@@ -566,13 +566,13 @@ Optional<OrderByTenantMonth> result =
     repository.findById(key);
 ```
 
-Đây là lookup theo **đủ khóa chính**, khác với lấy một trang đơn hàng trong tháng (chỉ cần composite partition key và giới hạn). Không nên dùng `findAll()` để phục vụ màn hình danh sách tenant: phương thức này không tự áp dụng tenant filter và có thể rất tốn kém khi dữ liệu lớn.
+This is a **full primary key** lookup, distinct from fetching a page of monthly orders (which only needs the composite partition key and a limit). Do not use `findAll()` to power a tenant list screen: it does not automatically apply tenant filtering and can be very expensive on large datasets.
 
-## 7. Thực hành static column: giá trị chung cho partition
+## 7. Practicing Static Columns: Partition-Shared Values
 
-Static column thuộc về **partition**, không thuộc về từng clustering row. Với khóa `((tenant_id, month_bucket), created_at, order_id)`, giá trị `tenant_display_name` được chia sẻ bởi mọi đơn trong cùng tenant và tháng.
+A static column belongs to the **partition**, not to individual clustering rows. With key `((tenant_id, month_bucket), created_at, order_id)`, the `tenant_display_name` value is shared by every order of the same tenant and month.
 
-### 7.1. Cập nhật static mà không chỉ định clustering key
+### 7.1. Updating a Static Column Without Specifying Clustering Keys
 
 ```sql
 UPDATE orders_by_tenant_month
@@ -581,7 +581,7 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
   AND month_bucket = '2026-11';
 ```
 
-Không cần `created_at` hay `order_id` vì đang cập nhật thuộc tính **của partition**. Kiểm tra:
+Neither `created_at` nor `order_id` is needed because you are updating a **partition-level** attribute. Verify:
 
 ```sql
 SELECT created_at, order_id, tenant_display_name
@@ -590,11 +590,11 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
   AND month_bucket = '2026-11';
 ```
 
-Cả hai đơn của Alpha trong tháng đều thấy tên mới. Đơn Beta không bị ảnh hưởng vì thuộc partition khác. Nếu Alpha có dữ liệu trong tháng khác, static value ở partition tháng đó **không tự thay đổi**.
+Both Alpha orders in that month see the new name. Beta's order is unaffected because it belongs to a different partition. If Alpha has data in another month, the static value in that month's partition **does not automatically change**.
 
-### 7.2. Đường cập nhật bằng Java Driver
+### 7.2. Update Path via the Java Driver
 
-Để tránh phụ thuộc vào cách `save` xử lý các field null, có thể dùng prepared statement cập nhật static một cách rõ ràng:
+To avoid relying on how `save` handles null fields, use an explicit prepared statement to update the static column:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -624,7 +624,7 @@ public final class TenantLabelWriter {
         if (authorizedTenantId == null ||
                 monthBucket == null ||
                 newLabel == null || newLabel.isBlank()) {
-            throw new IllegalArgumentException("Tham số không hợp lệ");
+            throw new IllegalArgumentException("Invalid arguments");
         }
 
         session.execute(updateLabel.bind(
@@ -633,19 +633,19 @@ public final class TenantLabelWriter {
 }
 ```
 
-Trong mã thực tế, service phải xác minh người gọi có quyền đổi tên tenant. Prepared statement bảo vệ cách truyền dữ liệu, **không tự bảo đảm quyền**. Nếu thao tác đổi tên tenant cần áp dụng cho **mọi tháng**, phải thiết kế nơi lưu tên chuẩn hoặc cơ chế cập nhật các partition liên quan; static không phải biến toàn cục của tenant.
+In real code, the service must verify the caller has permission to rename the tenant. Prepared statements protect parameter binding, **not authorization**. If renaming a tenant must apply to **every month**, design a canonical name store or a mechanism to update all relevant partitions; a static column is not a tenant-global variable.
 
-### 7.3. Khi nào không nên dùng static?
+### 7.3. When Should Static Not Be Used?
 
-Không dùng static để lưu **địa chỉ giao hàng của từng đơn**: các đơn cùng tenant/tháng có thể có địa chỉ khác nhau, và static sẽ ghi đè một giá trị chung. Cũng không dùng static để lưu một “order status” riêng cho từng `order_id`.
+Do not use a static column to store **each order's shipping address**: orders in the same tenant/month can have different addresses, and static would overwrite a single shared value. Likewise, do not use static for a per-`order_id` "order status."
 
-Static hữu ích khi giá trị **bất biến hoặc thực sự chung trong partition**, chẳng hạn snapshot tên tenant hay cấu hình của bucket. Phải xác nhận phạm vi “chung” chính xác là `(tenant_id, month_bucket)`, không phải chỉ `tenant_id`.
+Static is useful when the value is **immutable or genuinely shared across the partition**, such as a tenant name snapshot or bucket configuration. Confirm that the "shared" scope is precisely `(tenant_id, month_bucket)`, not merely `tenant_id`.
 
-## 8. Thực hành UDT và frozen semantics
+## 8. Practicing UDTs and Frozen Semantics
 
-### 8.1. Đọc UDT bằng Spring Data
+### 8.1. Reading a UDT with Spring Data
 
-Khi đọc hàng Alpha đầu tiên bằng repository, `getShippingAddress()` trả đối tượng `ShippingAddress` có ba field. Ví dụ:
+When reading the first Alpha row via the repository, `getShippingAddress()` returns a `ShippingAddress` object with three fields. Example:
 
 ```java
 OrderByTenantMonth order =
@@ -655,11 +655,11 @@ ShippingAddress address = order.getShippingAddress();
 System.out.println(address.getCity());
 ```
 
-Kiểm tra xem Spring mapping chuyển `postal_code` → `postalCode` đúng nhờ `@Column("postal_code")` và phân biệt `null` với giá trị rỗng.
+Verify that Spring mapping converts `postal_code` -> `postalCode` properly via `@Column("postal_code")` and distinguishes `null` from empty values.
 
-### 8.2. Thay toàn bộ địa chỉ frozen
+### 8.2. Replacing the Entire Frozen Address
 
-CQL update một hàng cụ thể:
+CQL update for a specific row:
 
 ```sql
 UPDATE orders_by_tenant_month
@@ -674,17 +674,17 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
   AND order_id = aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1;
 ```
 
-Vì `shipping_address` khai báo **`frozen<shipping_address>`**, thao tác này thay toàn bộ value UDT. Nếu chỉ muốn đổi `city` mà không mất các field còn lại, ứng dụng phải chuẩn bị value UDT mới có đủ field cần giữ và cập nhật nó như một đơn vị. Trong trường hợp cần cập nhật từng field độc lập với tần suất cao, cân nhắc mô hình khác (các cột thường, kiểu UDT không frozen khi được hỗ trợ phù hợp, hoặc bảng riêng), cùng chi phí và ràng buộc nhất quán tương ứng.
+Because `shipping_address` is declared **`frozen<shipping_address>`**, this operation replaces the entire UDT value. If you only want to change `city` without losing the remaining fields, the application must construct a new UDT value with all retained fields and update it as a unit. If independent per-field updates are needed at high frequency, evaluate a different model (regular columns, non-frozen UDTs where suitably supported, or a separate table), along with their respective costs and consistency constraints.
 
-### 8.3. UDT không phải bảng con
+### 8.3. A UDT Is Not a Child Table
 
-UDT phù hợp cho một nhóm trường nhỏ, có schema và thường được đọc cùng nhau. Nó không có partition riêng, không có foreign key và không tự động tạo index cho từng field. Nếu hệ thống cần tìm “mọi đơn có `shipping_address.city='...'`”, không nên suy ra có thể lọc hiệu quả trên trường UDT theo cách SQL quan hệ. Hãy thiết kế **bảng đọc theo thành phố** hoặc indexing/search phù hợp với Cassandra phiên bản đang dùng, rồi đo thực tế.
+A UDT fits a small, schema-bound group of fields typically read together. It has no separate partition, no foreign key, and no automatic per-field indexing. If the system needs to find "all orders where `shipping_address.city='...'`", do not assume you can filter efficiently on a UDT field as in relational SQL. Design a **read table by city** or an indexing/search strategy suited to your Cassandra version, and measure it in practice.
 
-## 9. Thực hành collection: set, list, map
+## 9. Practicing Collections: Set, List, Map
 
-Cassandra hỗ trợ nhiều collection nhưng chúng phù hợp nhất với **tập phần tử nhỏ và có giới hạn**. Spring Data Cassandra ánh xạ tự nhiên sang `Set<String>`, `List<String>`, `Map<String,String>` trong entity.
+Cassandra supports multiple collection types, but they are best suited for **small, bounded sets of elements**. Spring Data Cassandra maps them naturally to `Set<String>`, `List<String>`, and `Map<String,String>` in entities.
 
-### 9.1. Set: nhãn duy nhất
+### 9.1. Set: Unique Tags
 
 ```sql
 UPDATE orders_by_tenant_month
@@ -695,9 +695,9 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
   AND order_id = aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1;
 ```
 
-`set` không lưu hai bản sao của một giá trị như `'gift'`, đồng thời **không bảo đảm thứ tự hiển thị nghiệp vụ**. Nếu UI cần thứ tự do người dùng sắp xếp, `set` không phải lựa chọn đúng.
+A `set` does not store two copies of a value like `'gift'`, and **does not guarantee business display order**. If the UI requires a user-defined order, `set` is not the right choice.
 
-### 9.2. List: thứ tự và trùng phần tử
+### 9.2. List: Ordered and Allows Duplicates
 
 ```sql
 UPDATE orders_by_tenant_month
@@ -708,9 +708,9 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
   AND order_id = aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1;
 ```
 
-`list` giữ thứ tự phần tử và có thể chứa bản sao. Nhưng append vào list là thao tác có đặc tính retry/concurrency cần xem xét: nếu request timeout nhưng server đã áp dụng và client thử lại, phần tử có thể bị thêm hai lần. **Không mặc định mọi thao tác collection đều idempotent.** Với đơn hàng nghiệp vụ cần đúng từng dòng hàng, bảng chi tiết riêng theo `order_id + line_id` thường an toàn và mở rộng tốt hơn list không giới hạn.
+A `list` preserves element order and can hold duplicates. However, appending to a list has retry/concurrency characteristics to consider: if a request times out after the server applied it and the client retries, the element can be appended twice. **Never assume all collection mutations are idempotent.** For business orders requiring exact line items, a separate line-item table keyed by `order_id + line_id` is usually safer and scales better than an unbounded list.
 
-### 9.3. Map: metadata có khóa
+### 9.3. Map: Keyed Metadata
 
 ```sql
 UPDATE orders_by_tenant_month
@@ -721,9 +721,9 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
   AND order_id = aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1;
 ```
 
-`map` phù hợp cho một số thuộc tính mở rộng **nhỏ, ổn định về số lượng và kích thước**. Khi map trở thành “JSON không giới hạn” chứa hàng nghìn khóa, việc cập nhật, đọc, serialize, tombstone và lưu trữ có thể tốn kém. Nếu cần tìm kiếm/sắp xếp theo một key trong map, đừng coi toàn bộ map là index: truy vấn phải được thiết kế theo access pattern và khả năng indexing cụ thể.
+A `map` works well for a few **small, size- and count-bounded** extensible attributes. When a map turns into an "unbounded JSON blob" holding thousands of keys, updates, reads, serialization, tombstones, and storage become expensive. If you need to search or sort by a map key, do not treat the entire map as an index: design queries around explicit access patterns and specific indexing capabilities.
 
-### 9.4. Đọc và kiểm tra collection
+### 9.4. Reading and Inspecting Collections
 
 ```sql
 SELECT order_id, tags, item_skus, attributes
@@ -732,7 +732,7 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
   AND month_bucket = '2026-11';
 ```
 
-Ở Java:
+In Java:
 
 ```java
 OrderByTenantMonth row =
@@ -742,38 +742,38 @@ Set<String> tags = row.getTags();
 List<String> skus = row.getItemSkus();
 Map<String, String> attributes = row.getAttributes();
 
-// Tránh giả định mọi collection luôn khác null.
+// Avoid assuming collections are always non-null.
 boolean isVip = tags != null && tags.contains("vip");
 String channel =
     attributes == null ? null : attributes.get("channel");
 ```
 
-Trong thực tế, giá trị collection vắng mặt có thể được mapping thành `null` hoặc dạng rỗng tùy tình huống và converter. Thiết kế API phải quyết định rõ cách thể hiện và test theo hợp đồng, tránh thao tác `row.getTags().add(...)` khi property chưa được khởi tạo.
+In practice, absent collection values may be mapped to `null` or empty depending on circumstances and converters. Your API design must define the representation clearly and test against that contract, avoiding calls like `row.getTags().add(...)` when a property has not been initialized.
 
-### 9.5. So sánh các collection
+### 9.5. Comparing Collections
 
-| Tiêu chí | `set<text>` | `list<text>` | `map<text,text>` |
+| Criterion | `set<text>` | `list<text>` | `map<text,text>` |
 | --- | --- | --- | --- |
-| Kiểu Java | `Set<String>` | `List<String>` | `Map<String,String>` |
-| Thứ tự nghiệp vụ | Không đảm bảo | Có thứ tự | Không thiết kế cho thứ tự |
-| Giá trị trùng | Không | Có | Key duy nhất |
-| Thao tác thường gặp | Thêm/xóa một nhãn | Append, cập nhật phần tử | Đặt/xóa giá trị theo key |
-| Rủi ro | Tập nhãn tăng không giới hạn | Retry append, thay đổi đồng thời, list lớn | Map lớn, key linh hoạt khó kiểm soát |
-| Mô hình thay thế khi lớn | Bảng riêng theo phần tử | Bảng dòng hàng theo ID | Bảng thuộc tính hoặc schema rõ ràng |
+| Java type | `Set<String>` | `List<String>` | `Map<String,String>` |
+| Business ordering | Not guaranteed | Ordered | Not designed for ordering |
+| Duplicate values | No | Yes | Unique keys |
+| Common operations | Add/remove a tag | Append, update element | Set/delete value by key |
+| Risks | Unbounded tag growth | Append retries, concurrent edits, large lists | Large maps, hard-to-control dynamic keys |
+| Alternative when large | Separate table per element | Line-item table by ID | Attribute table or explicit schema |
 
-**Lưu ý về hiệu năng:** collection lớn có thể ảnh hưởng read/write amplification, kích thước row, serialization và tombstones khi phần tử bị xóa/thay đổi. `LIMIT 20` giới hạn số hàng của query, **không giới hạn số phần tử nằm trong một collection của mỗi hàng**.
+**Performance note:** large collections affect read/write amplification, row size, serialization, and tombstones when elements are deleted or modified. `LIMIT 20` caps the number of rows returned by the query, **not the number of elements inside a collection on each row**.
 
-## 10. CassandraTemplate, CQL và repository: dùng đường nào?
+## 10. CassandraTemplate, CQL, and Repository: Which Path to Use?
 
-Bài tập tập trung vào mapping entity nhưng cần biết ba đường truy cập thường gặp.
+This exercise focuses on entity mapping, yet you should know the three common access paths.
 
 ### Repository
 
-`CassandraRepository` phù hợp với thao tác CRUD theo `OrderMonthKey`. Đọc một đơn bằng `findById(key)`, lưu entity bằng `save(row)`, hoặc khai báo query đọc theo partition. Khi save toàn entity, phải kiểm soát null/collection/static writes và không vô tình thay giá trị chung của partition.
+`CassandraRepository` fits CRUD operations by `OrderMonthKey`. Read a single order with `findById(key)`, save an entity with `save(row)`, or declare partition-scoped read queries. When saving a full entity, control null/collection/static writes so you do not inadvertently alter partition-wide values.
 
 ### CassandraTemplate / CassandraOperations
 
-`CassandraOperations` dùng mapping entity để chuyển CQL result thành Java object, thuận tiện với query có điều kiện:
+`CassandraOperations` uses entity mapping to convert CQL results into Java objects, convenient for conditional queries:
 
 ```java
 import java.util.List;
@@ -795,7 +795,7 @@ public final class OrderMonthReader {
             UUID tenantId, String monthBucket, int limit) {
         if (tenantId == null || monthBucket == null
                 || limit < 1 || limit > 100) {
-            throw new IllegalArgumentException("Tham số không hợp lệ");
+            throw new IllegalArgumentException("Invalid arguments");
         }
 
         Query query = Query
@@ -809,37 +809,37 @@ public final class OrderMonthReader {
 }
 ```
 
-Đoạn code này tận dụng Spring Data entity/UDT/collection mapping. Nhưng **Criteria không thay Cassandra query rules**: nếu thiếu một phần partition key hoặc tạo lọc trên cột thường không có access path phù hợp, câu CQL vẫn có thể bị từ chối hoặc chạy đắt đỏ. Integration test cần đối chiếu CQL với schema thật.
+This snippet leverages Spring Data entity/UDT/collection mapping. However, **Criteria does not change Cassandra query rules**: if part of the partition key is missing or a filter targets a regular column without a suitable access path, the CQL statement can still be rejected or execute expensively. Integration tests must validate generated CQL against a real schema.
 
 ### Java Driver / CqlSession
 
-`CqlSession` phù hợp khi cần CQL chính xác hoặc thao tác đặc thù như cập nhật static, thay UDT, thay phần tử collection với prepared statements. Khi dùng Driver trực tiếp, việc ánh xạ `Row`/UDT/collection vào entity có thể phải làm thủ công hoặc qua converter phù hợp. Cách này cho phép thiết lập consistency, page size, timeout theo statement; cấu hình phải được chọn theo yêu cầu hệ thống, không đặt tùy ý trong mỗi truy vấn.
+`CqlSession` is suitable when exact CQL or specialized operations are required, such as static updates, UDT replacements, or collection element mutations via prepared statements. When using the Driver directly, mapping `Row`/UDT/collections into entities may need manual code or custom converters. This path allows per-statement consistency, page size, and timeout configuration; choose settings from system requirements rather than setting them ad hoc per query.
 
-## 11. Kiểm thử bài thực hành với Cassandra thật
+## 11. Testing the Practice Against Real Cassandra
 
-Mock repository giúp xác nhận service truyền đúng `OrderMonthKey`; **mock không chứng minh** static column chia sẻ theo partition, UDT mapping hoặc query CQL hợp lệ. Hãy chạy integration test trên Cassandra một node để xác minh chức năng, sau đó dùng môi trường đại diện nếu cần kết luận về phân tán/hiệu năng.
+Mocking a repository verifies that the service passes the expected `OrderMonthKey`; **mocks do not prove** partition-shared static columns, UDT mapping, or valid CQL queries. Run integration tests against a single-node Cassandra instance to verify functionality, then use a representative environment if you need distributed/performance conclusions.
 
-### 11.1. Bộ kiểm thử tối thiểu
+### 11.1. Minimum Test Suite
 
-| Ca | Dữ liệu/điều kiện | Kỳ vọng |
+| Case | Data / Condition | Expectation |
 | --- | --- | --- |
-| Khóa ghép | Hai tenant cùng tháng, hai đơn cùng timestamp | Không đè khóa, mỗi cặp khóa đầy đủ xác định bản ghi riêng |
-| Partition | Truy vấn tenant Alpha tháng 11 | Không trả tenant Beta hoặc tháng khác |
-| Thứ tự clustering | Seed dữ liệu không theo thứ tự thời gian | Kết quả trong partition theo `created_at DESC` |
-| Static | Hai đơn cùng partition; update tên bằng CQL | Cả hai cùng thấy tên mới |
-| Static khác partition | Đổi tên ở Alpha/tháng 11 | Beta và Alpha/tháng 10 không đổi |
-| UDT | Ghi đủ 3 field, đọc lại entity | `postalCode`/`city` khớp schema |
-| Frozen UDT | Thay toàn bộ địa chỉ bằng CQL | Đọc ra value mới, không kỳ vọng cập nhật field riêng |
-| Set | Thêm lại một tag đã tồn tại | Không có giá trị trùng |
-| List | Append SKU | Thứ tự và số lần append đúng với thao tác thực tế |
-| Map | Đặt `attributes['channel']` | Chỉ key đó thay đổi như kỳ vọng |
-| Null và dữ liệu rỗng | UDT/collection bị thiếu | Mapping không gây NPE ở service/API |
-| Paging | Partition có nhiều hàng hơn page size | Đọc được trang tiếp theo, không lẫn tenant |
-| CQL sai | Bỏ `month_bucket` khỏi restriction | Query bị từ chối hoặc không đạt access path đã thiết kế |
+| Composite key | Two tenants in the same month, two orders with identical timestamp | No key collision; each full key identifies a distinct row |
+| Partition | Query Tenant Alpha in month 11 | Does not return Tenant Beta or another month |
+| Clustering order | Seed data out of chronological order | Results within partition follow `created_at DESC` |
+| Static | Two orders in the same partition; update name via CQL | Both see the new name |
+| Static across partitions | Rename Alpha/month 11 | Beta and Alpha/month 10 remain unchanged |
+| UDT | Write all 3 fields, read entity back | `postalCode`/`city` match schema |
+| Frozen UDT | Replace entire address via CQL | Reads back new value; do not expect per-field partial updates |
+| Set | Add an already-existing tag | No duplicate values |
+| List | Append SKU | Order and append count match actual operations |
+| Map | Set `attributes['channel']` | Only that key changes as expected |
+| Null and empty data | Missing UDT/collection | Mapping does not cause NPE in service/API |
+| Paging | Partition has more rows than page size | Reads next page without mixing tenants |
+| Invalid CQL | Omit `month_bucket` from restrictions | Query rejected or fails designed access path |
 
-### 11.2. Ví dụ integration test đọc key và giá trị ánh xạ
+### 11.2. Integration Test Example Reading Keys and Mapped Values
 
-Sau khi test đã khởi động Cassandra, tạo keyspace/type/table đúng như DDL và kết nối Spring Data tới container, có thể viết test theo mẫu:
+Once the test starts Cassandra, creates the keyspace/type/table matching the DDL, and wires Spring Data to the container, write tests following this pattern:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -859,7 +859,7 @@ class OrderMappingIntegrationTest {
     OrderByTenantMonthRepository repository;
 
     @Test
-    void roundTripCompositeKeyUdtVaCollection() {
+    void roundTripCompositeKeyUdtAndCollection() {
         UUID tenant = UUID.randomUUID();
         UUID orderId = UUID.randomUUID();
         Instant createdAt =
@@ -897,23 +897,23 @@ class OrderMappingIntegrationTest {
 }
 ```
 
-Đây là **mẫu phần thân test**, giả sử context/repository đã cấu hình với Cassandra thực; nó chưa bao gồm toàn bộ bootstrap Testcontainers, lifecycle keyspace và cleanup. Với môi trường test có thể tái lập, hãy chạy schema migration trong setup, giữ mỗi test độc lập và không phụ thuộc dữ liệu thử CQL ở phần trước. Test một node RF=1 xác minh **mapping/CQL cơ bản**, không kiểm tra behavior quorum/failover.
+This is a **test body template** assuming the context/repository is configured against real Cassandra; it omits full Testcontainers bootstrap, keyspace lifecycle, and cleanup. For reproducible tests, run schema migration in setup, keep each test isolated, and avoid relying on manual CQL seed data from earlier sections. Single-node RF=1 tests verify **basic mapping and CQL**, not quorum/failover behavior.
 
-### 11.3. Test static column cần hai hàng
+### 11.3. Testing Static Columns Requires Two Rows
 
-Một test khác nên:
+Another test should:
 
-1. Tạo hai `OrderMonthKey` có cùng `tenantId`, `monthBucket` nhưng `createdAt/orderId` khác.
-2. Lưu hai hàng bình thường, bảo đảm chúng thuộc cùng partition.
-3. Dùng CQL `UPDATE ... SET tenant_display_name = ? WHERE tenant_id = ? AND month_bucket = ?`.
-4. Đọc lại **cả hai hàng** qua repository và assert cùng tên mới.
-5. Thêm hàng thuộc tenant khác và assert không bị ảnh hưởng.
+1. Create two `OrderMonthKey` instances with the same `tenantId` and `monthBucket`, but different `createdAt`/`orderId`.
+2. Save both rows normally, ensuring they belong to the same partition.
+3. Run CQL `UPDATE ... SET tenant_display_name = ? WHERE tenant_id = ? AND month_bucket = ?`.
+4. Read **both rows** back via the repository and assert the same new name.
+5. Add a row belonging to another tenant and assert it is unaffected.
 
-Không thể chứng minh ngữ nghĩa static chỉ bằng unit test cấu hình mock trả cùng tên cho hai entity; test phải **đi qua Cassandra server thật**.
+Static semantics cannot be proved with a unit test mocking the repository to return the same name for two entities; the test must **go through a real Cassandra server**.
 
-### 11.4. Kiểm tra CQL không hợp lệ
+### 11.4. Checking Invalid CQL
 
-Truy vấn sau thiếu một phần partition key:
+The following query omits part of the partition key:
 
 ```sql
 SELECT *
@@ -921,73 +921,73 @@ FROM orders_by_tenant_month
 WHERE tenant_id = 11111111-1111-1111-1111-111111111111;
 ```
 
-Với schema của bài, không nên xử lý yêu cầu “tất cả tháng của một tenant” bằng cách thêm `ALLOW FILTERING`. Hãy thiết kế bảng đọc khác, ví dụ `orders_by_tenant_day` có bucket phù hợp hoặc một bảng tóm tắt những tháng hiện có, rồi gọi query riêng cho mỗi bucket có giới hạn hợp lý.
+With this schema, do not handle the requirement "all months of a tenant" by adding `ALLOW FILTERING`. Design another read table—for example `orders_by_tenant_day` with an appropriate bucket or a summary table of available months—then execute bounded per-bucket queries.
 
-## 12. Paging, consistency và hiệu năng trong bài
+## 12. Paging, Consistency, and Performance in This Practice
 
-### 12.1. Phân biệt LIMIT với fetch size
+### 12.1. Distinguishing LIMIT from Fetch Size
 
-`LIMIT 50` trong CQL giới hạn **tổng số hàng tối đa** của truy vấn. Driver page size chỉ điều chỉnh số hàng được tải **mỗi lượt fetch**, và `ResultSet` có thể tự tải các trang tiếp theo khi ứng dụng duyệt kết quả. `repository.findInMonth(...)` trả toàn bộ kết quả vào `List`, nên không phù hợp cho partition lớn.
+`LIMIT 50` in CQL caps the **total maximum rows** returned by the query. The driver's page size only controls how many rows are loaded **per fetch**, and `ResultSet` can automatically load subsequent pages as the application iterates. `repository.findInMonth(...)` loads all results into a `List`, so it is unsuitable for large partitions.
 
-Khi làm API “Xem thêm”, hãy trả cursor/paging state gắn với tenant, tháng, filter và query; không cho client tùy ý sử dụng cursor từ tenant khác. Trong một hệ dữ liệu đang được ghi song song, paging không tự cho snapshot cố định giống transaction read-only ở một số RDBMS.
+When building a "Load More" API, return a cursor/paging state bound to the tenant, month, filters, and query; never let clients arbitrarily reuse a cursor from another tenant. On a dataset receiving concurrent writes, paging does not automatically provide a fixed snapshot like a read-only transaction in some RDBMSs.
 
-### 12.2. Consistency không thay thế mô hình khóa
+### 12.2. Consistency Does Not Replace Key Modeling
 
-`LOCAL_ONE`, `LOCAL_QUORUM` hoặc consistency level khác điều khiển mức yêu cầu phản hồi giữa các replica theo replication của cluster. Chúng **không** sửa query thiếu partition key, không làm collection lớn tự nhỏ lại và không tạo authorization cho tenant. Ở lab một node RF=1, các kết quả consistency không phản ánh kịch bản cụm nhiều replica.
+`LOCAL_ONE`, `LOCAL_QUORUM`, or other consistency levels control how many replicas must respond according to cluster replication. They **do not** fix queries missing a partition key, shrink large collections, or enforce tenant authorization. In a single-node RF=1 lab, consistency results do not reflect multi-replica cluster scenarios.
 
-### 12.3. Giá thành của thiết kế
+### 12.3. Cost of the Design
 
-Các yếu tố cần quan sát khi tải tăng:
+Factors to monitor as load grows:
 
-- **Partition size**: một tenant có quá nhiều đơn trong tháng có thể tạo partition lớn, dù partition key có hai phần.
-- **Clustering scan**: đọc đúng partition nhưng không giới hạn kết quả có thể tải nhiều row.
-- **Collection growth**: hàng lớn vì `tags`, `item_skus` hoặc `attributes` tăng không giới hạn.
-- **Tombstones**: xóa/cập nhật các phần tử collection, TTL hoặc thay đổi dữ liệu có thể phát sinh tombstones ảnh hưởng read path.
-- **Static updates**: static thuộc partition; cập nhật liên tục có thể gây tranh chấp ghi/cần kiểm soát nghiệp vụ.
-- **UDT frozen**: thay đổi một field kéo theo thay toàn bộ value, nên đánh giá khi địa chỉ lớn hoặc bị cập nhật liên tục.
+- **Partition size**: a tenant with too many orders in a month can create a large partition despite a two-part partition key.
+- **Clustering scan**: reading the right partition without limiting results can load many rows.
+- **Collection growth**: oversized rows caused by `tags`, `item_skus`, or `attributes` growing without bounds.
+- **Tombstones**: deleting/updating collection elements, TTLs, or data mutations can generate tombstones that degrade the read path.
+- **Static updates**: static belongs to the partition; continuous updates can cause write contention and require business controls.
+- **Frozen UDT**: changing one field requires rewriting the entire value, so evaluate when addresses are large or frequently updated.
 
-Có thể dùng metrics Cassandra, `nodetool tablestats`, tracing có chọn lọc và benchmark với nhiều kích thước partition để đánh giá. Không suy ra hiệu năng production từ việc vài dòng dữ liệu lab đọc rất nhanh.
+Use Cassandra metrics, `nodetool tablestats`, selective tracing, and benchmarks across multiple partition sizes to evaluate behavior. Never extrapolate production performance from a handful of lab rows reading fast.
 
-## 13. Lỗi thường gặp và cách sửa
+## 13. Common Errors and How to Fix Them
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra/sửa |
+| Symptom | Possible Cause | How to Check / Fix |
 | --- | --- | --- |
-| `InvalidQueryException` về restriction | Query thiếu `month_bucket` hoặc điều kiện clustering không hợp lệ | Đối chiếu `PRIMARY KEY` và CQL; không ép `ALLOW FILTERING` |
-| Hai đơn có cùng timestamp ghi đè nhau | Khóa không có `order_id` hoặc mã tạo ID trùng | Thêm clustering discriminator và kiểm tra tính duy nhất |
-| Mapping `OrderMonthKey` sai | `@PrimaryKeyColumn` thiếu/sai type, ordinal hoặc tên cột | Kiểm tra annotation so với DDL; chạy integration test |
-| `ShippingAddress` đọc ra null/mất field | UDT/type/field name không khớp | Kiểm tra `@UserDefinedType`, `@Column` và keyspace |
-| Update `shipping_address.city` không thực hiện | Cột UDT đang `frozen` | Thay toàn bộ UDT hoặc chọn mô hình lưu trữ khác |
-| Tên tenant khác nhau giữa các đơn trong partition | Ghi static từ nhiều hàng cùng partition | Đưa cập nhật static vào đường riêng và kiểm soát invariant |
-| Collection trả null gây NPE | Tưởng lúc nào set/list/map cũng hiện diện | Chuẩn hóa nullable/empty ở API và test |
-| Append list bị lặp sau retry | Phép append list không idempotent | Dùng ID ổn định/bảng chi tiết hoặc thiết kế retry phù hợp |
-| Đọc chậm dù có key partition | Partition/row/collection lớn hoặc nhiều tombstone | Đo partition size, giới hạn kết quả, chỉnh bucket/model |
-| Test mock xanh nhưng chạy thật lỗi | Mock bỏ qua CQL/schema/UDT conversion | Test tích hợp với Cassandra thực |
+| `InvalidQueryException` on restriction | Query missing `month_bucket` or invalid clustering predicate | Check `PRIMARY KEY` vs. CQL; do not force `ALLOW FILTERING` |
+| Two orders with same timestamp overwrite each other | Key missing `order_id` or ID generator collides | Add clustering discriminator and verify uniqueness |
+| Wrong `OrderMonthKey` mapping | Missing/wrong `@PrimaryKeyColumn` type, ordinal, or column name | Compare annotations against DDL; run integration tests |
+| `ShippingAddress` reads null/missing fields | UDT/type/field name mismatch | Check `@UserDefinedType`, `@Column`, and keyspace |
+| Updating `shipping_address.city` fails | UDT column is `frozen` | Replace the entire UDT or choose another storage model |
+| Different tenant names across orders in a partition | Writing static field from multiple rows in the same partition | Move static updates to a dedicated path and enforce invariants |
+| Collection returns null causing NPE | Assuming set/list/map is always present | Standardize nullable/empty handling in API and tests |
+| Appending to list duplicates items after retry | List append is not idempotent | Use stable IDs / a detail table or design appropriate retries |
+| Slow reads despite partition key | Large partition/row/collection or many tombstones | Measure partition size, bound results, adjust bucket/model |
+| Mock tests pass, real execution fails | Mocks skip CQL/schema/UDT conversion | Run integration tests against real Cassandra |
 
-## 14. Bài tập mở rộng
+## 14. Extension Exercises
 
-**Bài 1 — Thay đổi time bucket.** Chuyển `month_bucket` thành `day_bucket`. Sửa schema, `OrderMonthKey`, query và test. Giải thích vì sao API “đơn của tháng” lúc này phải truy vấn nhiều partition; giới hạn số request và gộp kết quả thế nào?
+**Exercise 1 — Change the time bucket.** Switch `month_bucket` to `day_bucket`. Update the schema, `OrderMonthKey`, queries, and tests. Explain why the "orders of the month" API must now query multiple partitions; how would you bound request count and merge results?
 
-**Bài 2 — UDT có field mới.** Thêm `country_code` vào UDT bằng migration phù hợp, cập nhật lớp `ShippingAddress` và viết test tương thích với dữ liệu cũ chưa có field. Xác định ý nghĩa của `null` và cách backfill.
+**Exercise 2 — UDT with a new field.** Add `country_code` to the UDT via an appropriate migration, update `ShippingAddress`, and write compatibility tests for older rows lacking that field. Define the semantics of `null` and how to backfill.
 
-**Bài 3 — Static column bị dùng sai.** Thử chuyển `shipping_address` thành static. Tạo hai đơn cùng partition nhưng địa chỉ khác nhau và giải thích sự sai lệch. Chỉ ra thuộc tính nào **thực sự chung partition** để static hợp lý.
+**Exercise 3 — Misused static column.** Try turning `shipping_address` into a static column. Create two orders in the same partition with different addresses and explain the discrepancy. Identify which attributes are **truly partition-shared** so static makes sense.
 
-**Bài 4 — Collection phát triển lớn.** Giả lập đơn có 10.000 `item_skus`. So sánh chi phí serialize/read/update list với thiết kế bảng `order_items_by_order` có partition key theo tenant và order, clustering key theo `line_id`. Nêu cách paging dòng hàng mà không materialize toàn bộ.
+**Exercise 4 — Large growing collection.** Simulate an order with 10,000 `item_skus`. Compare list serialization/read/update costs against an `order_items_by_order` table partitioned by tenant and order, clustered by `line_id`. Describe how to page line items without materializing the entire list.
 
-**Bài 5 — Truy cập theo ID đơn.** Thêm yêu cầu `GET /orders/{orderId}` khi client chỉ biết tenant và orderId. Thiết kế read model thứ hai với `PRIMARY KEY ((tenant_id, order_id))`, mô tả cách ghi/cập nhật vào hai bảng và kiểm thử consistency khi một bước ghi thất bại.
+**Exercise 5 — Access by order ID.** Add `GET /orders/{orderId}` where the client only knows tenant and orderId. Design a second read model with `PRIMARY KEY ((tenant_id, order_id))`, describe how writes/updates target both tables, and test consistency when one write step fails.
 
-**Bài 6 — API đa tenant.** Tạo test actor tenant A yêu cầu đơn tenant B, thử dùng paging cursor từ tenant khác và xác minh mọi query sử dụng `authorizedTenantId` đã kiểm chứng. Giải thích vì sao `tenant_id` trong partition key là cần thiết cho access pattern nhưng chưa đủ để thay authorization.
+**Exercise 6 — Multi-tenant API.** Create a test where Tenant A requests Tenant B's orders, try reusing a paging cursor from another tenant, and verify every query uses the verified `authorizedTenantId`. Explain why `tenant_id` in the partition key is necessary for the access pattern yet insufficient as an authorization substitute.
 
-## 15. Checklist nộp bài
+## 15. Submission Checklist
 
-- [ ] Có schema CQL với **composite partition key** `(tenant_id, month_bucket)` và hai clustering columns đúng thứ tự.
-- [ ] `@PrimaryKeyClass`, `@PrimaryKeyColumn` và entity mapping đúng CQL; khóa có `equals()/hashCode()`.
-- [ ] Có `@UserDefinedType("shipping_address")` và giải thích rõ `frozen`.
-- [ ] `tenant_display_name` là static ở schema; test hai đơn cùng partition thấy chung giá trị.
-- [ ] `Set<String>`, `List<String>`, `Map<String,String>` lưu/đọc đúng và biết khác biệt ngữ nghĩa.
-- [ ] Không dùng collection như bảng vô hạn hoặc dùng static cho dữ liệu khác nhau theo từng đơn.
-- [ ] Repository/Template query có **đầy đủ partition key**, tách rõ read theo key và read danh sách.
-- [ ] Có integration test với Cassandra thực; không chỉ mock `CassandraRepository`.
-- [ ] Kiểm tra null, CQL sai, tenant khác, timestamp trùng, static update và UDT update.
-- [ ] Có giới hạn dữ liệu/paging và nhận thức về consistency, tombstone, partition size.
+- [ ] CQL schema has **composite partition key** `(tenant_id, month_bucket)` and two clustering columns in the right order.
+- [ ] `@PrimaryKeyClass`, `@PrimaryKeyColumn`, and entity mapping match CQL; the key implements `equals()/hashCode()`.
+- [ ] `@UserDefinedType("shipping_address")` is present with a clear explanation of `frozen`.
+- [ ] `tenant_display_name` is static in the schema; tested with two rows in the same partition sharing the value.
+- [ ] `Set<String>`, `List<String>`, `Map<String,String>` save/read properly with understanding of semantic differences.
+- [ ] Collections are not used as unbounded tables, and static columns are not used for per-order varying data.
+- [ ] Repository/Template queries provide the **full partition key**, separating single-key reads from list reads.
+- [ ] Integration tests run against real Cassandra, not just mocked `CassandraRepository`.
+- [ ] Tested nulls, invalid CQL, cross-tenant isolation, equal timestamps, static updates, and UDT updates.
+- [ ] Data limits/paging are implemented with awareness of consistency, tombstones, and partition size.
 
-**Ghi nhớ:** ánh xạ entity thành công mới là bước đầu. Trong **Spring Data Cassandra**, **khóa ghép** quyết định phân vùng và thứ tự dữ liệu, **static column** thuộc cả partition, **UDT frozen** biểu diễn một value object cập nhật nguyên khối, còn **collection** thích hợp với dữ liệu nhỏ có giới hạn. Khi code Java, CQL schema, access pattern và integration test cùng phản ánh những ngữ nghĩa đó, ứng dụng mới có cơ sở để vận hành đúng và mở rộng tốt trên Cassandra phân tán.
+**Takeaway:** successful entity mapping is only the first step. In **Spring Data Cassandra**, the **composite key** determines partitioning and data ordering, a **static column** belongs to the whole partition, a **frozen UDT** represents an atomically updated value object, and **collections** fit small bounded datasets. Only when Java code, CQL schema, access patterns, and integration tests all reflect those semantics does an application have a solid foundation to run accurately and scale on distributed Cassandra.

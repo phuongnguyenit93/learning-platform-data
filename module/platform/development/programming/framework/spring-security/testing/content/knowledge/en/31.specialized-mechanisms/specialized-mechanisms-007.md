@@ -1,92 +1,92 @@
-# Nhiều yếu tố xác thực khi phiên bản và cấu hình cung cấp khả năng tương ứng
+# Multi-Factor Authentication When Supported by Version and Configuration
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Một ứng dụng quản trị cho phép người dùng đăng nhập bằng mật khẩu, nhưng yêu cầu **xác thực thêm một yếu tố** trước khi tải báo cáo nhạy cảm hoặc thay đổi tài khoản thanh toán. Bài kiểm thử chỉ dùng `@WithMockUser(roles = "ADMIN")` có thể trả `200 OK` vì principal được đặt sẵn. Điều đó **không chứng minh người dùng đã vượt qua thử thách MFA**.
+An administrative application lets users log in with a password, yet requires **an additional authentication factor** before downloading sensitive reports or modifying payout accounts. A test using only `@WithMockUser(roles = "ADMIN")` can return `200 OK` because the principal is pre-populated. That **does not prove the user passed the MFA challenge**.
 
-Trong module `SPRING_SECURITY_TESTING`, người học kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên Servlet và Reactive: `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, JWT/OAuth2/OIDC giả lập và các ca được phép hoặc bị từ chối. Chủ đề thuộc chương **Cơ chế chuyên biệt**, nhấn mạnh việc kiểm thử nhiều yếu tố xác thực (*multi-factor authentication*, MFA) **chỉ khi phiên bản Spring Security, cấu hình và các cơ chế đăng nhập liên quan thực sự cung cấp khả năng ấy**.
+In the `SPRING_SECURITY_TESTING` module, learners verify real-world authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive stacks: `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, mocked JWT/OAuth2/OIDC, and allowed or denied cases. This topic belongs to the **Specialized Mechanisms** chapter and emphasizes testing multi-factor authentication (MFA) **only when your Spring Security version, configuration, and login mechanisms genuinely provide that capability**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt hai yếu tố độc lập với hai thao tác kiểm tra cùng một yếu tố.
-2. Kiểm tra dự án có MFA tích hợp sẵn hay phải sử dụng cơ chế step-up được thiết kế riêng.
-3. Phân biệt `authentication` của lần đăng nhập đầu với bằng chứng yếu tố bổ sung đã được xác minh.
-4. Viết test cho chuỗi **đăng nhập → bị yêu cầu yếu tố bổ sung → xác minh → được phép → hết hạn/thu hồi**.
-5. Dùng `MockMvc` hoặc `WebTestClient` kiểm tra request chứa credentials thực, không chỉ cấp authorities giả.
-6. Thiết kế các ca chống replay, hết hạn, đổi phiên, sai danh tính và vượt giới hạn thử.
-7. Đánh giá đúng giới hạn của OTP, WebAuthn/passkey, JWT/OIDC `amr`/`acr` và các phiên bản framework.
+1. Distinguish two independent factors from two checks of the same factor.
+2. Verify whether a project has built-in MFA or must implement a custom-designed step-up mechanism.
+3. Distinguish the initial login `authentication` from verified second-factor proof.
+4. Write tests for the sequence **login → additional factor required → verification → allowed → expiration/revocation**.
+5. Use `MockMvc` or `WebTestClient` to send requests carrying real credentials, rather than merely granting mocked authorities.
+6. Design test cases for replay protection, expiration, session switching, identity mismatch, and attempt limits.
+7. Properly evaluate the limits of OTP, WebAuthn/passkeys, JWT/OIDC `amr`/`acr`, and framework versions.
 
-> **Phạm vi quan trọng:** Không có một API MFA chung mặc định cho mọi phiên bản Spring Security. Tên annotation, cấu hình yếu tố, authentication success handling và hỗ trợ Servlet/Reactive phụ thuộc **đúng phiên bản** và cơ chế authentication đã được cài đặt. Các đoạn code mô tả quy tắc ứng dụng bên dưới dùng API Servlet ổn định để minh họa cách kiểm thử; chúng **không** giả định dự án tự động có một annotation MFA cụ thể.
+> **Important scope:** There is no single default MFA API across every Spring Security version. Annotation names, factor configuration, authentication success handling, and Servlet/Reactive support depend on the **exact version** and installed authentication mechanisms. The code snippets describing application rules below use stable Servlet APIs to illustrate testing strategies; they **do not** assume your project automatically includes a specific MFA annotation.
 
-## 2. MFA thực sự là gì?
+## 2. What Is MFA Really?
 
-Thông thường, yếu tố xác thực thuộc các nhóm:
+Typically, authentication factors fall into these categories:
 
-| Nhóm | Ví dụ | Điều cần kiểm chứng |
+| Category | Examples | What must be verified |
 | --- | --- | --- |
-| **Điều người dùng biết** | Password, PIN | Password/PIN được kiểm tra bằng provider tin cậy |
-| **Điều người dùng sở hữu** | Khóa bảo mật FIDO2, ứng dụng authenticator, thiết bị có khóa riêng | Đã xác minh được bằng chứng sở hữu phù hợp |
-| **Đặc điểm người dùng** | Sinh trắc học do thiết bị xác thực thực hiện | Cơ chế xác minh đạt đúng yêu cầu; máy chủ không tự suy luận chỉ từ một cờ do client gửi |
+| **Something you know** | Password, PIN | Password/PIN is checked by a trusted provider |
+| **Something you have** | FIDO2 security key, authenticator app, device holding a private key | Suitable proof of possession was verified |
+| **Something you are** | Biometrics verified by the authenticator device | Verification mechanism meets requirements; the server never infers it solely from a client-sent flag |
 
-Nhập password hai lần **không** tự tạo thành hai yếu tố. Password cộng một câu hỏi bảo mật cũng thường vẫn cùng nhóm “điều người dùng biết”. Email OTP hay SMS OTP có thể là một bước xác minh bổ sung, nhưng mức bảo đảm phụ thuộc kênh phân phối và khả năng chống chiếm đoạt; SMS thường yếu hơn cơ chế chống phishing như WebAuthn.
+Entering a password twice **does not** magically create two factors. A password plus a security question also generally belongs to the same "something you know" category. Email OTP or SMS OTP can serve as an additional verification step, though assurance depends on the delivery channel and hijack resistance; SMS is typically weaker than phishing-resistant mechanisms like WebAuthn.
 
-MFA không đồng nghĩa **mọi hành động đều luôn cần xác thực lại**. Nhiều hệ thống áp dụng *step-up authentication*: sau khi người dùng đăng nhập, các thao tác nhạy cảm mới cần yếu tố bổ sung còn hiệu lực.
+MFA does not mean **every single action always requires re-authentication**. Many systems apply *step-up authentication*: after the user logs in, only sensitive operations require a still-valid additional factor.
 
-### 2.1. Bốn trạng thái phải phân biệt
+### 2.1. Four States That Must Be Distinguished
 
-| Trạng thái | Ý nghĩa | Có được thao tác nhạy cảm? |
+| State | Meaning | Sensitive operation allowed? |
 | --- | --- | --- |
-| Chưa đăng nhập | Không có principal đáng tin | Không |
-| Đã qua yếu tố thứ nhất | Password hoặc cơ chế đầu tiên đã được xác minh | Chỉ các thao tác cho phép ở mức bảo đảm này |
-| Đang chờ MFA | Có challenge đang hoạt động nhưng chưa có bằng chứng hợp lệ | Không |
-| Đã qua MFA | Server đã xác minh yếu tố bổ sung, bằng chứng gắn với principal/phiên còn hiệu lực | Có, nếu **còn đủ quyền nghiệp vụ** |
+| Unauthenticated | No trusted principal | No |
+| Passed first factor | Password or initial mechanism was verified | Only operations permitted at this assurance level |
+| Pending MFA | An active challenge exists without valid proof yet | No |
+| Passed MFA | Server verified the second factor, and proof bound to the principal/session is still valid | Yes, provided **business permissions are also sufficient** |
 
-Việc qua MFA **không cấp thêm role quản trị** một cách mặc định. Một người dùng `ROLE_USER` đã xác minh hai yếu tố vẫn không được trở thành `ROLE_ADMIN` nếu chính sách nghiệp vụ yêu cầu role đó.
+Passing MFA **does not grant administrative roles** by default. A `ROLE_USER` account that verified two factors still does not become `ROLE_ADMIN` when business policy requires that role.
 
-## 3. Vì sao phải kiểm tra phiên bản và cấu hình trước?
+## 3. Why Check Version and Configuration First?
 
-Trong một số dòng Spring Security mới, framework có thể cung cấp các khả năng MFA/step-up hoặc cơ chế đăng nhập liên quan, chẳng hạn xác thực bằng one-time token và WebAuthn. Nhưng **khả năng của một bản phát hành không đồng nghĩa dự án đã bật và cấu hình nó**. Một ứng dụng Spring Boot cũng có thể quản lý phiên bản Spring Security thông qua dependency management; không nên suy luận tính năng chỉ từ phiên bản Java hoặc chỉ từ việc có `spring-security-test`.
+In some newer Spring Security lines, the framework may provide MFA/step-up capabilities or related login mechanisms, such as one-time token authentication and WebAuthn. Yet **a capability existing in a release does not mean your project has enabled and configured it**. A Spring Boot application may also manage Spring Security versions through dependency management; never infer capabilities solely from the Java version or the presence of `spring-security-test`.
 
-Trước khi viết test MFA, nhóm phát triển nên xác định:
+Before writing MFA tests, the development team should establish:
 
-1. **Phiên bản thực tế:** Spring Boot, Spring Security và các modules authentication/client/resource-server/WebAuthn/OTT đang được sử dụng.
-2. **Bề mặt hỗ trợ:** cơ chế ấy có được hỗ trợ trên Servlet, Reactive hay cả hai không? Có yêu cầu một dependency tùy chọn không?
-3. **Cấu hình thực đã bật:** security chain nào đăng ký yếu tố thứ nhất, yếu tố thứ hai và quy tắc yêu cầu MFA?
-4. **Cách thể hiện yếu tố đã qua:** authority do framework quản lý, thuộc tính authentication, session-bound proof, authentication details hoặc một abstraction đáng tin khác?
-5. **Thời hạn và cách hủy:** yếu tố thứ hai tồn tại bao lâu, bị xóa khi logout/đổi tài khoản/đổi mật khẩu ra sao?
-6. **Hành vi từ chối:** trả `401`, `403`, redirect `302` đến trang xác minh hay lỗi nghiệp vụ có cấu trúc?
-7. **Công cụ test:** phiên bản `spring-security-test` có helper tương ứng không, hay test phải gửi request thực qua cơ chế đã cấu hình?
+1. **Actual versions:** Spring Boot, Spring Security, and the active authentication/client/resource-server/WebAuthn/OTT modules.
+2. **Supported surface:** Is the mechanism supported on Servlet, Reactive, or both? Does it require an optional dependency?
+3. **Active configuration:** Which security chain registers the first factor, second factor, and MFA requirement rules?
+4. **How completed factors are represented:** Framework-managed authorities, authentication properties, session-bound proof, authentication details, or another trusted abstraction?
+5. **Lifetime and invalidation:** How long does the second factor remain valid, and how is it cleared on logout, account switch, or password change?
+6. **Rejection behavior:** Does it return `401`, `403`, a `302` redirect to a verification page, or a structured business error?
+7. **Testing tools:** Does your `spring-security-test` version provide matching helpers, or must tests send real requests through the configured mechanism?
 
-Đặc biệt, **không tự nhận** những tên như `MFA_VERIFIED`, `FACTOR_PASSWORD` hoặc `FACTOR_OTP` là authorities mà mọi phiên bản Spring Security sẽ tự tạo. Tên được dùng trong một số ví dụ minh họa có thể là **quy ước của ứng dụng**, không phải API mặc định. Nếu dự án dùng MFA tích hợp, phải sử dụng đúng contract và các constant/API **do phiên bản đó cung cấp**.
+In particular, **do not assume** names like `MFA_VERIFIED`, `FACTOR_PASSWORD`, or `FACTOR_OTP` are authorities generated automatically by every Spring Security version. Names used in illustrative snippets may be **application conventions**, not default APIs. If your project uses built-in MFA, follow the exact contract and constants/APIs **provided by that version**.
 
-### 3.1. Chiến lược lựa chọn
+### 3.1. Choosing a Strategy
 
-| Tình huống dự án | Cách tiếp cận |
+| Project situation | Approach |
 | --- | --- |
-| Phiên bản hỗ trợ MFA tích hợp đúng cơ chế cần dùng | Dùng cấu hình chính thức, kiểm tra cách các factors được cấp và các authorization rules thực thi |
-| Có one-time-token/WebAuthn nhưng không có orchestration MFA như mong muốn | Tích hợp cơ chế đã hỗ trợ vào chính sách step-up có kiểm soát |
-| Phiên bản cũ không có MFA tích hợp | Thiết kế luồng xác thực bổ sung có state phía server, provider/verifier rõ ràng và test đủ ranh giới |
-| Ứng dụng là OAuth2 Resource Server nhận bearer token | Có thể yêu cầu mức xác thực từ token đã được issuer ký/xác minh, thay vì tự mở một màn hình OTP cho mọi API |
-| Ứng dụng dùng OIDC Login | Có thể kiểm tra `acr`/`amr` theo hợp đồng với IdP và yêu cầu step-up đúng giao thức |
-| Tính năng chỉ hỗ trợ Servlet nhưng ứng dụng là WebFlux | Không sao chép thẳng class/filter của Servlet; tìm cơ chế Reactive hoặc tích hợp được thiết kế riêng |
+| Version supports built-in MFA matching required mechanisms | Use official configuration, verify how factors are granted and how authorization rules enforce them |
+| One-time-token/WebAuthn is available without full desired MFA orchestration | Integrate the supported mechanism into a controlled step-up policy |
+| Older version without built-in MFA | Design a server-stateful additional verification flow with explicit providers/verifiers and test all boundaries |
+| Application is an OAuth2 Resource Server accepting bearer tokens | Enforce assurance level from issuer-signed/verified tokens rather than inventing an OTP screen for every API |
+| Application uses OIDC Login | Inspect `acr`/`amr` per the IdP contract and request protocol-compliant step-up |
+| Feature only supports Servlet, yet app is WebFlux | Never copy Servlet classes/filters verbatim; choose Reactive mechanisms or purpose-built integration |
 
-**Nguyên tắc:** ưu tiên cơ chế chuẩn do framework/Identity Provider hỗ trợ khi đáp ứng yêu cầu bảo mật. Không tự viết TOTP, WebAuthn protocol hoặc xác minh token từ đầu chỉ vì test dễ tạo một mã `123456`.
+**Principle:** prefer standard mechanisms supported by the framework or Identity Provider when they satisfy security requirements. Never write TOTP, the WebAuthn protocol, or token validation from scratch just because it is easy for tests to invent a `123456` code.
 
-## 4. Phân biệt test có authentication giả với MFA thực
+## 4. Distinguishing Mocked Authentication Tests from Real MFA
 
-Đoạn test sau **không chạy bất kỳ yếu tố xác thực nào**:
+The following test **runs zero authentication factors**:
 
 ~~~java
 @Test
 @WithMockUser(username = "operator", roles = "ADMIN")
 void mockAdminCanCallBusinessCode() {
-    // Chỉ có principal giả; chưa login qua password hay yếu tố thứ hai.
+    // Mocked principal only; neither password login nor second factor ran.
 }
 ~~~
 
-Với Servlet, `SecurityMockMvcRequestPostProcessors.user()` và `@WithMockUser` tạo authentication cho test. Với Reactive, `WebTestClient.mutateWith(mockUser(...))` có vai trò tương tự. Chúng phù hợp để cô lập và kiểm thử authorization, nhưng không phải bằng chứng rằng password, OTP, WebAuthn challenge hay xác nhận từ IdP đã được thực thi.
+On Servlet, `SecurityMockMvcRequestPostProcessors.user()` and `@WithMockUser` create test authentication. On Reactive, `WebTestClient.mutateWith(mockUser(...))` plays the same role. They are appropriate for isolating and testing authorization, not as evidence that passwords, OTPs, WebAuthn challenges, or IdP assertions were executed.
 
-Ngay cả test đưa thẳng một authority tự đặt:
+Even a test injecting a custom authority directly:
 
 ~~~java
 mockMvc.perform(get("/api/sensitive/export")
@@ -97,80 +97,80 @@ mockMvc.perform(get("/api/sensitive/export")
     .andExpect(status().isOk());
 ~~~
 
-cũng chỉ kiểm tra **ứng dụng xử lý một authentication giả mang những authorities này**. Nếu policy của ứng dụng tin vào `MFA_COMPLETE`, test vẫn có thể xanh khi bước xác minh OTP ngoài đời bị bỏ qua hoàn toàn.
+only verifies that **the application processes a mocked authentication carrying those authorities**. If the app's policy trusts `MFA_COMPLETE`, the test can still pass even if real-world OTP verification was completely bypassed.
 
-| Cách tạo danh tính | Có kiểm tra policy không? | Có kiểm tra yếu tố thứ nhất không? | Có kiểm tra yếu tố thứ hai không? |
+| How identity is created | Tests policy? | Tests first factor? | Tests second factor? |
 | --- | --- | --- | --- |
-| `@WithMockUser` / `with(user(...))` | Có thể có | Không | Không |
-| `mockJwt()` / `jwt()` | Có thể có | Không chạy decoder | Không xác nhận MFA thực |
-| `mockOidcLogin()` / `oidcLogin()` | Có thể có | Không chạy OIDC flow | Không xác minh `acr`/`amr` từ ID token thật |
-| HTTP password login thật | Có | Có | Chưa chắc |
-| HTTP password login + second-factor verify thật | Có | Có | Có, nếu verifier/flow thực sự chạy |
-| Bearer JWT ký thật + decoder + kiểm tra mức bảo đảm | Có | Xác minh token theo issuer/validators | Tùy claim và mức độ tin cậy của IdP |
+| `@WithMockUser` / `with(user(...))` | Possibly | No | No |
+| `mockJwt()` / `jwt()` | Possibly | Skips decoder | Does not verify real MFA |
+| `mockOidcLogin()` / `oidcLogin()` | Possibly | Skips OIDC flow | Does not verify `acr`/`amr` from a real ID token |
+| Real HTTP password login | Yes | Yes | Not necessarily |
+| Real HTTP password login + second-factor verification | Yes | Yes | Yes, if the real verifier/flow runs |
+| Genuinely signed Bearer JWT + decoder + assurance check | Yes | Verifies token via issuer/validators | Depends on claims and IdP trust |
 
-**Câu hỏi cốt lõi khi review test:** “Giá trị cho biết yếu tố thứ hai đã qua được **ai tạo**? Test tự gắn, client tự khai hay một verifier tin cậy của server/IdP xác nhận?”
+**Core question during test review:** "**Who created** the signal indicating the second factor passed? Did the test inject it, did the client self-assert it, or did a trusted server/IdP verifier confirm it?"
 
-## 5. Luồng step-up chuẩn cần quan sát
+## 5. Standard Step-Up Flow to Observe
 
-Một luồng MFA kiểu session có thể được mô hình hóa:
+A session-based MFA flow can be modeled as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Chưa đăng nhập"] --> B["POST /login: username + password"]
-    B --> C{"Password hợp lệ?"}
-    C -- "Không" --> D["Đăng nhập thất bại"]
-    C -- "Có" --> E["Session đã xác thực yếu tố đầu"]
+    A["Unauthenticated"] --> B["POST /login: username + password"]
+    B --> C{"Password valid?"}
+    C -- "No" --> D["Login failed"]
+    C -- "Yes" --> E["Session authenticated with first factor"]
     E --> F["GET /api/sensitive/export"]
-    F --> G{"Có proof yếu tố hai còn hạn và khớp session?"}
-    G -- "Không" --> H["403 hoặc redirect tới bước MFA"]
-    H --> I["Server tạo challenge, gắn user + session + thời hạn"]
-    I --> J["POST /mfa/verify: bằng chứng từ authenticator"]
-    J --> K{"Verifier chấp nhận và consume challenge?"}
-    K -- "Không" --> L["Từ chối, đếm lần sai / khóa tạm"]
-    K -- "Có" --> M["Server ghi proof xác minh còn hạn"]
+    F --> G{"Valid second-factor proof matching session?"}
+    G -- "No" --> H["403 or redirect to MFA step"]
+    H --> I["Server creates challenge bound to user + session + expiry"]
+    I --> J["POST /mfa/verify: proof from authenticator"]
+    J --> K{"Verifier accepts and consumes challenge?"}
+    K -- "No" --> L["Reject, count failures / temporary lock"]
+    K -- "Yes" --> M["Server stores valid verification proof"]
     M --> F
-    G -- "Có" --> N["Kiểm tra role/permission nghiệp vụ"]
-    N -- "Đủ quyền" --> O["200 OK"]
-    N -- "Thiếu quyền" --> P["403 Forbidden"]
-    M --> Q["Hết hạn / logout / đổi danh tính"]
+    G -- "Yes" --> N["Check business roles/permissions"]
+    N -- "Sufficient" --> O["200 OK"]
+    N -- "Insufficient" --> P["403 Forbidden"]
+    M --> Q["Expire / logout / identity switch"]
     Q --> H
 ~~~
 
-Luồng này cần các tính chất:
+This flow requires the following properties:
 
-- **Challenge được tạo từ server**, đủ khó đoán, có hạn và gắn với principal/session/thiết bị phù hợp.
-- **Xác minh độc lập:** OTP/TOTP/WebAuthn được verifier đáng tin kiểm tra, không dùng cờ `mfa=true` từ request.
-- **Proof được phát hành sau xác minh**, lưu ở server/session hoặc trong token được ký và kiểm tra đúng cách.
-- **Chống replay:** mã hoặc challenge đã dùng không được chấp nhận lại khi chính sách yêu cầu sử dụng một lần.
-- **Thời hạn hiệu lực:** step-up có thời gian sống giới hạn; thao tác rủi ro cao có thể yêu cầu thời gian xác minh gần đây.
-- **Buộc vào danh tính:** xác minh của user A không được dùng cho user B, phiên khác hoặc đăng nhập mới.
-- **Ủy quyền vẫn hoạt động:** MFA không tự nâng `ROLE_USER` thành `ROLE_ADMIN`.
+- **Server-generated challenges** that are unpredictable, time-limited, and bound to the right principal/session/device.
+- **Independent verification:** OTP/TOTP/WebAuthn is validated by a trusted verifier, never a client-supplied `mfa=true` flag.
+- **Proof issued after verification**, stored server-side/in-session or inside a properly signed and validated token.
+- **Replay resistance:** used codes or challenges are rejected when single-use policy applies.
+- **Bounded validity:** step-up expires after a limited window; high-risk actions may demand recent verification.
+- **Bound to identity:** user A's verification cannot be used by user B, another session, or a new login.
+- **Authorization still applies:** MFA never automatically promotes `ROLE_USER` to `ROLE_ADMIN`.
 
-### 5.1. Authentication chưa hoàn tất và authentication đã hoàn tất
+### 5.1. Incomplete Authentication vs. Completed Authentication
 
-Tùy cơ chế, một tài khoản sau password login có thể được biểu diễn là:
+Depending on the mechanism, an account after password login may be represented as:
 
-1. Authentication đã qua bước thứ nhất, nhưng policy của endpoint yêu cầu thêm yếu tố thứ hai.
-2. Một authentication đang chờ hoàn tất trước khi được coi là đủ mức bảo đảm để truy cập route khác.
+1. An authentication that passed the first step, while endpoint policy requires an additional second factor.
+2. An authentication awaiting completion before reaching sufficient assurance to access other routes.
 
-Cả hai mô hình đều có thể xuất hiện tùy phiên bản và ứng dụng. **Không mặc định `isAuthenticated() == true` nghĩa là MFA đã xong.** Ngược lại, đừng tự gọi `setAuthenticated(true)` sau khi client gửi mã bất kỳ.
+Both models appear across versions and applications. **Never assume `isAuthenticated() == true` means MFA is complete.** Conversely, never call `setAuthenticated(true)` after a client submits an arbitrary code.
 
-## 6. Cấu trúc một ví dụ Servlet theo kiểu step-up
+## 6. Structuring a Step-Up Servlet Example
 
-Để tách bạch rule và cơ chế xác minh, ví dụ tiếp theo mô tả một application **đã có login form thật**, một dịch vụ `SecondFactorVerifier` và một vùng tài nguyên nhạy cảm:
+To cleanly separate policy rules from verification mechanics, the example below models an application with **real form login**, a `SecondFactorVerifier` service, and a sensitive resource area:
 
-| Endpoint | Ý nghĩa | Điều kiện |
+| Endpoint | Purpose | Condition |
 | --- | --- | --- |
-| `GET /api/profile` | Dữ liệu thông thường | Đã đăng nhập yếu tố đầu |
-| `GET /api/sensitive/export` | Dữ liệu nhạy cảm | Đã đăng nhập, có `ROLE_REPORTER` và proof MFA còn hạn |
-| `POST /mfa/verify` | Xác minh yếu tố bổ sung | Đã đăng nhập, CSRF hợp lệ, challenge hợp lệ |
-| `POST /logout` | Kết thúc phiên | Hủy principal/session và proof |
+| `GET /api/profile` | Standard data | Passed first-factor login |
+| `GET /api/sensitive/export` | Sensitive data | Logged in, holds `ROLE_REPORTER`, and valid MFA proof |
+| `POST /mfa/verify` | Verify second factor | Logged in, valid CSRF, valid challenge |
+| `POST /logout` | End session | Clears principal/session and proof |
 
-Đây là **mô hình minh họa cách kiểm thử**, không phải bản triển khai TOTP/WebAuthn production. Production phải có các biện pháp bảo vệ bổ sung về lưu trữ secret, chống replay, throttling, recovery và phương thức quản lý challenge.
+This is an **illustrative testing model**, not a production TOTP/WebAuthn implementation. Production requires additional safeguards for secret storage, replay protection, throttling, recovery, and challenge management.
 
-### 6.1. Định nghĩa bằng chứng MFA ở phía server
+### 6.1. Defining Server-Side MFA Proof
 
-Ví dụ lưu một proof ngắn hạn ở session Servlet **chỉ sau khi verifier xác nhận thành công**:
+The example stores short-lived proof in the Servlet session **only after the verifier succeeds**:
 
 ~~~java
 import java.time.Instant;
@@ -178,13 +178,13 @@ import java.time.Instant;
 record MfaProof(String subject, Instant verifiedAt) { }
 ~~~
 
-`subject` trong ví dụ là `Authentication.getName()`. Hệ thống thực nên dùng **định danh tài khoản ổn định**, đồng thời liên kết proof với phiên đã xác thực và challenge tương ứng. Một proof ở session không được tạo từ cookie tự khai chứa plain text như `MFA_COMPLETE=true`.
+`subject` in this example is `Authentication.getName()`. Real systems should use a **stable account identifier**, binding the proof to both the authenticated session and the corresponding challenge. Session proof must never be constructed from a self-asserted plaintext cookie like `MFA_COMPLETE=true`.
 
-Với session lưu trong Redis hoặc kho phân tán, representation của proof phải tương thích cơ chế serialization và TTL của kho ấy; không coi record Java minh họa trên là thiết kế persistence hoàn chỉnh.
+For sessions stored in Redis or a distributed store, the proof representation must match that store's serialization and TTL mechanisms; do not treat the illustrative Java record above as a complete persistence design.
 
-### 6.2. Một `AuthorizationManager` kiểm tra proof
+### 6.2. An `AuthorizationManager` Checking the Proof
 
-Ví dụ dưới dùng API Servlet `AuthorizationManager<RequestAuthorizationContext>` để kiểm tra **cả danh tính và thời hạn proof**:
+The example below uses the Servlet `AuthorizationManager<RequestAuthorizationContext>` API to check **both identity and proof expiration**:
 
 ~~~java
 import java.time.Clock;
@@ -243,13 +243,13 @@ final class MfaProofAuthorizationManager
 }
 ~~~
 
-Đoạn code là **guard để minh họa chính sách step-up trong session**, chưa phải toàn bộ bảo mật production. Nó không tự xác minh yếu tố thứ hai; `MfaProof` chỉ đáng tin nếu **chỉ code server-side sau verifier thật** mới có quyền ghi vào session. Phải bảo đảm session bị hủy/luân chuyển đúng ở login, logout và thay đổi tài khoản.
+This snippet is a **guard illustrating a session-bound step-up policy**, not complete production security. It does not verify the second factor itself; `MfaProof` is trustworthy only if **exclusively server-side code after a real verifier** can write it into the session. Ensure sessions are invalidated/rotated properly on login, logout, and account changes.
 
-Một số phiên bản Spring Security có thể khuyến nghị phương thức `authorize(...)` thay cho `check(...)` hoặc cung cấp API MFA cao hơn. Chọn chữ ký và cấu hình đúng theo API mà **bản Spring Security thực tế của ứng dụng** hỗ trợ, không giữ ví dụ bất chấp thay đổi version.
+Some Spring Security versions may recommend `authorize(...)` instead of `check(...)` or offer higher-level MFA APIs. Choose the signature and configuration supported by your **application's actual Spring Security version** rather than forcing an example across version changes.
 
-### 6.3. Ghép vào security chain mà không bỏ qua quyền nghiệp vụ
+### 6.3. Wiring into the Security Chain Without Bypassing Business Permissions
 
-Đăng ký guard cùng một `Clock` do ứng dụng quản lý (các phương thức dưới đây nằm trong một lớp `@Configuration`):
+Register the guard with an application-managed `Clock` (the methods below belong in a `@Configuration` class):
 
 ~~~java
 @Bean
@@ -263,7 +263,7 @@ MfaProofAuthorizationManager mfaGuard(Clock mfaClock) {
 }
 ~~~
 
-Trong test thời gian hết hạn, có thể thay `Clock` bằng một clock cố định phù hợp test context. Ở các phiên bản Spring Security có `AuthorizationManagers.allOf(...)`, ta kết hợp **hai điều kiện bắt buộc**:
+In expiration tests, `Clock` can be swapped for a fixed clock in the test context. In Spring Security versions offering `AuthorizationManagers.allOf(...)`, combine **both mandatory conditions**:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -293,25 +293,25 @@ SecurityFilterChain applicationSecurity(
 }
 ~~~
 
-`AuthorityAuthorizationManager.hasRole("REPORTER")` đòi `ROLE_REPORTER`, còn `mfaGuard` đòi proof MFA hợp lệ. Cả hai phải cùng cho phép. Nếu phiên bản dự án chưa có API tổ hợp `allOf(...)`, hãy viết một `AuthorizationManager<RequestAuthorizationContext>` riêng kết hợp **cả hai điều kiện** thay vì bỏ qua một điều kiện.
+`AuthorityAuthorizationManager.hasRole("REPORTER")` requires `ROLE_REPORTER`, while `mfaGuard` requires valid MFA proof. Both must allow access. If your project's version lacks `allOf(...)`, write a dedicated `AuthorizationManager<RequestAuthorizationContext>` combining **both conditions** instead of dropping either one.
 
-Đây vẫn là **authorization guard**, không phải verifier MFA. Việc ghi `MfaProof` vào session chỉ được thực hiện sau khi một cơ chế xác minh yếu tố thứ hai đáng tin chấp nhận bằng chứng. Một test chỉ gắn proof thủ công vào session sẽ không chứng minh verifier ấy đã chạy.
+This remains an **authorization guard**, not the MFA verifier. Writing `MfaProof` into the session must occur only after a trusted second-factor verification mechanism accepts the proof. A test that manually puts proof into the session does not prove that verifier ran.
 
-### 6.4. Endpoint xác minh yếu tố bổ sung
+### 6.4. Additional-Factor Verification Endpoint
 
-Tách verifier thành interface để phần test có thể quan sát và kiểm chứng:
+Extract the verifier behind an interface so tests can observe and verify interactions:
 
 ~~~java
 interface SecondFactorVerifier {
 
-    // Chỉ trả true khi chứng cứ hợp lệ, challenge thuộc đúng subject
-    // VÀ phiên đang xác thực, rồi được consume chống replay.
+    // Returns true only when proof is valid, the challenge belongs to the right subject
+    // AND the active session, and is then consumed against replay.
     boolean verifyAndConsume(
             String subject, String sessionId, String challengeResponse);
 }
 ~~~
 
-Một endpoint minh họa:
+An illustrative endpoint:
 
 ~~~java
 import java.time.Clock;
@@ -368,52 +368,52 @@ class MfaVerificationController {
 }
 ~~~
 
-**Không sao chép giao diện `verifyAndConsume(subject, code)` thành verifier production đơn giản chỉ so chuỗi mã tĩnh.** Ví dụ cố ý không cài đặt thuật toán OTP/WebAuthn. Trong sản phẩm, verifier cần xác nhận challenge ID, principal ổn định, session, TTL, số lần thử, thiết bị/credential, sự kiện sử dụng một lần và khả năng thu hồi. Việc **tạo challenge** và gửi đến authenticator cũng phải có các endpoint/service riêng theo giao thức được chọn.
+**Never copy `verifyAndConsume(subject, code)` into a naive production verifier that simply compares static code strings.** The example intentionally omits OTP/WebAuthn algorithms. In production, the verifier must check challenge IDs, stable principals, sessions, TTLs, attempt counts, devices/credentials, single-use consumption, and revocation. **Creating challenges** and delivering them to authenticators also require dedicated endpoints/services per the chosen protocol.
 
-Với một ứng dụng có built-in MFA, hãy dùng verifier, filter và factor state do framework cung cấp thay vì tự viết một hệ thống proof song song. Mục 6 minh họa cách diễn đạt **hợp đồng cần kiểm thử** khi không có hỗ trợ tích hợp phù hợp.
+In an application with built-in MFA, use the framework-provided verifier, filters, and factor state instead of inventing a parallel proof system. Section 6 illustrates how to express the **testable contract** when built-in support is absent.
 
-## 7. Phân biệt kiểm thử chính sách với kiểm thử quy trình MFA
+## 7. Distinguishing Policy Testing from MFA Workflow Testing
 
-Có ba lớp test khác nhau:
+There are distinct testing layers:
 
-| Loại test | Cách thiết lập | Khẳng định được |
+| Test type | Setup | What it proves |
 | --- | --- | --- |
-| Unit test guard | Dựng `Authentication` và `MfaProof` thử nghiệm | Rule so khớp chủ thể, thời hạn, session và quyền hoạt động |
-| MockMvc với `@WithMockUser` | Gắn sẵn user/authorities | Policy với principal giả đúng; **không** chứng minh password/OTP |
-| Integration test login + challenge + verify | Gửi password/form, CSRF, proof thật tới verifier, giữ session | Các bước authentication, session, challenge và policy nối đúng |
-| HTTP qua `RANDOM_PORT` | Gửi request thật qua socket, cookies và proof | Thêm embedded server, HTTP transport, session cookie behavior |
-| Browser/E2E với WebAuthn/IdP | Authenticator/IdP test phù hợp | Giao thức trình duyệt, origin/challenge và redirect/callback ở môi trường kiểm soát |
+| Guard unit test | Construct test `Authentication` and `MfaProof` | Subject, expiry, session, and permission matching rules work |
+| MockMvc with `@WithMockUser` | Pre-populate user/authorities | Policy handles mocked principal properly; **does not** prove password/OTP |
+| Login + challenge + verify integration test | Submit password/form, CSRF, real proof to verifier, retain session | Authentication, session, challenge, and policy steps connect properly |
+| HTTP over `RANDOM_PORT` | Send real requests over sockets, cookies, and proof | Additionally verifies embedded server, HTTP transport, and session cookie behavior |
+| Browser/E2E with WebAuthn/IdP | Suitable test authenticator/IdP | Browser protocol, origin/challenge, and redirect/callback in a controlled environment |
 
-Nếu chỉ tạo `MfaProof` thủ công trong session test rồi thấy endpoint trả `200`, bạn mới chứng minh **guard nhận proof hợp lệ**. Test đó không chứng minh `SecondFactorVerifier` đã nhận OTP, chống replay hay ghi proof sau khi xác minh thành công.
+If you only insert `MfaProof` manually into a test session and observe `200`, you have only proved **the guard accepts valid proof**. That test does not prove `SecondFactorVerifier` validated an OTP, blocked replay, or recorded proof upon success.
 
-### 7.1. Ma trận trạng thái bắt buộc
+### 7.1. Mandatory State Matrix
 
-| Tình huống | Kết quả mong đợi | Ý nghĩa |
+| Scenario | Expected outcome | Meaning |
 | --- | --- | --- |
-| Guest vào vùng nhạy cảm | `401` hoặc redirect `302` theo entry point | Yếu tố đầu chưa hoàn tất |
-| Password sai | Login thất bại | Authentication yếu tố đầu từ chối |
-| Password đúng, chưa có MFA | `403` hoặc redirect/challenge theo policy | Không được vào vùng nhạy cảm |
-| Password đúng, OTP/challenge sai | Verify bị từ chối, không có proof | Không được tự nâng mức xác thực |
-| Password đúng, OTP đúng, proof còn hạn, có role | `200` | Được vào vùng nhạy cảm |
-| OTP đúng nhưng user thiếu role | `403` | MFA không thay quyền nghiệp vụ |
-| Proof hết hạn | Từ chối/yêu cầu step-up lại | Thời hạn được thực thi |
-| Dùng lại code/challenge đã consume | Bị từ chối | Chống replay |
-| Proof của user A áp sang user B | Bị từ chối | Chống chuyển danh tính |
-| Logout rồi gọi lại bằng session cũ | Bị từ chối/được yêu cầu đăng nhập | Xóa authentication và proof |
-| Đăng nhập phiên mới trên thiết bị khác | Không thừa hưởng proof trái phép | Gắn proof với phiên |
+| Guest accesses sensitive area | `401` or `302` redirect per entry point | First factor not completed |
+| Wrong password | Login fails | First-factor authentication rejected |
+| Correct password, no MFA yet | `403` or redirect/challenge per policy | Cannot enter sensitive area |
+| Correct password, wrong OTP/challenge | Verification rejected, no proof | Cannot self-elevate assurance level |
+| Correct password, valid OTP, unexpired proof, has role | `200` | Granted access to sensitive area |
+| Valid OTP, user lacks role | `403` | MFA does not replace business roles |
+| Proof expired | Rejected / step-up required again | Expiration enforced |
+| Reusing consumed code/challenge | Rejected | Replay prevented |
+| User A's proof applied to user B | Rejected | Identity crossover prevented |
+| Logout, then replay old session | Rejected / login required | Authentication and proof cleared |
+| New login session on another device | Does not inherit unauthorized proof | Proof bound to session |
 
-Các giá trị HTTP cụ thể phải theo **entry point, success/failure handler và security chain thực**. Với form login, guest thường nhận redirect `302`; với API trả Bearer challenge, `401` thường phù hợp. Không viết assert một mã HTTP cho mọi phiên bản/cơ chế rồi gán tất cả thất bại là lỗi.
+Exact HTTP codes must follow your **actual entry point, success/failure handlers, and security chain**. With form login, guests normally receive a `302` redirect; with APIs issuing Bearer challenges, `401` is typical. Never hardcode a single HTTP status across every version/mechanism and treat every mismatch as a bug.
 
-## 8. MockMvc: test điều hướng và trạng thái phiên sau login thật
+## 8. MockMvc: Testing Routing and Session State After Real Login
 
-Giả sử ứng dụng đã có:
+Suppose the application already provides:
 
-- Login form tại `POST /login` với tài khoản fixture `operator` và password `correct-test-password`.
-- Yếu tố thứ hai có mã/challenge được phát hành trong test bằng **verifier thực hoặc verifier hợp đồng đã kiểm soát**.
-- `GET /api/sensitive/export` yêu cầu `ROLE_REPORTER` **và** bằng chứng MFA còn hạn.
-- `POST /mfa/verify` như ví dụ, cần CSRF.
+- Form login at `POST /login` with fixture account `operator` and password `correct-test-password`.
+- A second factor whose code/challenge is issued in tests by a **real verifier or controlled contract verifier**.
+- `GET /api/sensitive/export` requiring `ROLE_REPORTER` **and** unexpired MFA proof.
+- `POST /mfa/verify` as illustrated, requiring CSRF.
 
-Một test tích hợp Servlet có thể kiểm tra hành vi theo các bước:
+A Servlet integration test can verify behavior step by step:
 
 ~~~java
 import jakarta.servlet.http.HttpSession;
@@ -457,8 +457,8 @@ class ServletMfaFlowTests {
         MockHttpSession session =
             (MockHttpSession) login.getRequest().getSession(false);
 
-        // Giả định policy của ví dụ chọn 403 cho user đã qua password
-        // nhưng chưa đủ MFA; nếu app redirect đến step-up thì sửa matcher.
+        // Assumes the sample policy returns 403 for a user who passed password
+        // but lacks MFA; if the app redirects to step-up, adjust the matcher.
         mockMvc.perform(get("/api/sensitive/export").session(session))
             .andExpect(status().isForbidden());
 
@@ -471,8 +471,8 @@ class ServletMfaFlowTests {
         mockMvc.perform(get("/api/sensitive/export").session(session))
             .andExpect(status().isForbidden());
 
-        // Mã này chỉ là fixture do test factor-provider phát hành;
-        // test phải biết chính xác challenge nào là hợp lệ.
+        // This code is purely a fixture issued by the test factor-provider;
+        // the test must know exactly which challenge is valid.
         mockMvc.perform(post("/mfa/verify")
                 .session(session)
                 .with(csrf())
@@ -485,26 +485,26 @@ class ServletMfaFlowTests {
 }
 ~~~
 
-**Cách đọc ví dụ:** Đây là **khung integration test** cho một ứng dụng đã triển khai đầy đủ verifier, challenge issuance, security chain và session. Riêng `"fixture-valid-code"` là tên minh họa, **không thể có hiệu lực nếu test chưa cấp challenge và verifier test không biết giá trị này**. Đối với TOTP, hãy tạo mã theo thuật toán thật từ secret fixture và clock kiểm soát; đối với WebAuthn, dùng authenticator test tạo chữ ký hợp lệ, không hardcode chuỗi thay thế.
+**How to read this example:** This is an **integration test skeleton** for an application with a complete verifier, challenge issuance, security chain, and session implementation. Specifically, `"fixture-valid-code"` is an illustrative placeholder and **cannot succeed unless the test has issued a challenge and the test verifier recognizes that value**. For TOTP, compute real codes from a test secret and controlled clock; for WebAuthn, use a test authenticator producing valid signatures instead of hardcoding dummy strings.
 
-Trong production, challenge phải được phát hành và liên kết với subject/session trước khi verify. Test nên đi qua cả bước phát hành challenge, thay vì chỉ thực hiện `POST /mfa/verify` nếu yêu cầu là kiểm tra toàn bộ quy trình.
+In production, the challenge must be issued and bound to the subject/session prior to verification. Tests should walk through challenge issuance too rather than calling only `POST /mfa/verify` when verifying the entire workflow.
 
-Nếu muốn kiểm tra riêng policy, có thể dùng `@WithMockUser` cho các rule đủ/thiếu role — nhưng **phải có test tích hợp không dùng `@WithMockUser` để xác minh MFA thực**.
+To test policy in isolation, `@WithMockUser` works for role presence/absence rules—yet **you must still keep integration tests without `@WithMockUser` to verify real MFA**.
 
-### 8.1. Cần tách lỗi do CSRF
+### 8.1. Separating CSRF Failures
 
-`POST /login` và `POST /mfa/verify` trong ví dụ dùng `with(csrf())` vì security chain bảo vệ CSRF cho state-changing requests. Nếu thiếu CSRF, request có thể bị `403` **trước khi password hoặc mã yếu tố hai được kiểm tra**.
+`POST /login` and `POST /mfa/verify` in the example use `with(csrf())` because the security chain enforces CSRF on state-changing requests. Without CSRF, a request can receive `403` **before password or second-factor code checks even run**.
 
-Vì vậy cần ít nhất hai ca riêng:
+Include at least two distinct cases:
 
 ~~~java
-// Đã có phiên đăng nhập hợp lệ; không CSRF:
+// Valid authenticated session; missing CSRF:
 mockMvc.perform(post("/mfa/verify")
         .session(session)
         .param("code", "some-code"))
     .andExpect(status().isForbidden());
 
-// Có CSRF, mã sai:
+// With CSRF, invalid code:
 mockMvc.perform(post("/mfa/verify")
         .session(session)
         .with(csrf())
@@ -512,11 +512,11 @@ mockMvc.perform(post("/mfa/verify")
     .andExpect(status().isUnauthorized());
 ~~~
 
-Test đầu kiểm tra CSRF, test sau mới kiểm tra nhánh verifier từ chối. `session` ở đây là session đã xác thực được tạo trong test ở mục 8.
+The first test checks CSRF, while the second exercises the verifier-rejection path. Here `session` is the authenticated session created in the section 8 test.
 
-### 8.2. Điều gì sẽ xảy ra nếu chỉ cấp quyền qua `@WithMockUser`?
+### 8.2. What Happens If Permissions Are Granted Only via `@WithMockUser`?
 
-Một test mô phỏng:
+A simulated test:
 
 ~~~java
 @Test
@@ -527,13 +527,13 @@ void mockUserDoesNotProvideSecondFactorProof() throws Exception {
 }
 ~~~
 
-Nếu policy sử dụng server-side `MfaProof` chứ không tự tin một cờ client gửi, principal giả `REPORTER` chưa có proof sẽ bị chặn. Đây là test có giá trị cho **policy**. Tuy nhiên, test vẫn không chứng minh bất kỳ yếu tố thứ hai nào đã được kiểm tra.
+When policy relies on server-side `MfaProof` instead of trusting a client-supplied flag, a mocked `REPORTER` principal lacking proof is blocked. This is a valuable **policy** test, though it still proves nothing about second-factor verification.
 
-Ngược lại, nếu policy dựa trên một authority giả `MFA_COMPLETE` do test gắn, request có thể nhận `200`. Chỉ nên kết luận rằng **rule nhận authority ấy**; muốn kết luận proof thật, phải test đường verifier phát hành authority hoặc state đó.
+Conversely, if a policy checks a test-injected `MFA_COMPLETE` authority, the request may return `200`. Conclude only that **the rule recognizes that authority**; to prove real proof, test the verifier path that mints that authority or state.
 
-## 9. Unit test thời hạn, danh tính và session
+## 9. Unit Testing Expiration, Identity, and Session Binding
 
-Những ràng buộc về thời gian dễ gây flaky test nếu chỉ dựa vào `Instant.now()` và `Thread.sleep()`. Nên inject `Clock` để mô phỏng thời điểm:
+Time constraints easily become flaky if tests rely on `Instant.now()` and `Thread.sleep()`. Inject a `Clock` to simulate timestamps:
 
 ~~~java
 import java.time.Clock;
@@ -546,34 +546,34 @@ Clock afterExpiry = Clock.fixed(
     Instant.parse("2026-01-01T10:06:00Z"), ZoneOffset.UTC);
 ~~~
 
-Với TTL 5 phút trong `MfaProofAuthorizationManager`, test có thể tạo proof tại `10:00`:
+With a 5-minute TTL in `MfaProofAuthorizationManager`, tests can create proof at `10:00`:
 
-- Với `Clock` tại `10:04`, cùng principal/session → guard cho phép.
-- Với `Clock` tại `10:06` → guard từ chối.
-- Cùng thời điểm nhưng principal khác → từ chối.
-- Không có session → từ chối.
-- Có session nhưng không có proof → từ chối.
-- Proof trong tương lai bất thường → từ chối.
+- With `Clock` at `10:04`, same principal/session → guard permits.
+- With `Clock` at `10:06` → guard denies.
+- Same timestamp, different principal → denied.
+- No session → denied.
+- Session present without proof → denied.
+- Anomalously future-dated proof → denied.
 
-**Không sử dụng sleep sáu phút để test TTL**: chậm, dễ ảnh hưởng CI, không kiểm soát chính xác ranh giới hết hạn.
+**Never sleep for six minutes to test TTL**: it is slow, CI-fragile, and fails to pin exact expiration boundaries.
 
-Đối với việc giới hạn thời gian của challenge hoặc OTP, dùng cùng nguyên tắc test với clock kiểm soát, cộng các ca quanh ranh giới thời gian và chênh lệch đồng hồ cho phép theo giao thức thực.
+For challenge or OTP lifetimes, apply the same controlled-clock approach plus boundary cases and allowed clock skew per protocol.
 
-### 9.1. Cần test chống replay riêng
+### 9.1. Dedicated Replay-Protection Tests
 
-Nếu ứng dụng sử dụng **one-time token** hoặc challenge một lần, test nên:
+If the application uses **one-time tokens** or single-use challenges, tests should:
 
-1. Phát hành một challenge thật cho user/phiên.
-2. Gửi response hợp lệ lần thứ nhất → chấp nhận, challenge bị consume.
-3. Gửi lại **chính response và challenge ID ấy** → bị từ chối.
-4. Thử dùng challenge của user A trên user B → bị từ chối.
-5. Thử response sau TTL → bị từ chối.
+1. Issue a real challenge for the user/session.
+2. Submit a valid response the first time → accepted, challenge consumed.
+3. Resubmit **that exact response and challenge ID** → rejected.
+4. Attempt to use user A's challenge for user B → rejected.
+5. Submit a response after TTL → rejected.
 
-**Lưu ý TOTP:** mã TOTP có thể không mang challenge ID như WebAuthn. Chính sách chống replay có thể cần lưu thời điểm/timestep đã dùng cho từng credential, chặn tái sử dụng trong cùng cửa sổ thời gian và xử lý race khi hai request đến đồng thời. Không chỉ gọi `verifyTotp(code)` hai lần với cùng mã rồi mặc định thư viện sẽ tự ngăn replay.
+**TOTP note:** TOTP codes may not carry a challenge ID like WebAuthn. Replay protection may need to record the last-used timestamp/time-step per credential, block reuse within the same time window, and handle concurrent request races. Never just call `verifyTotp(code)` twice with the same code assuming the library blocks replay automatically.
 
-## 10. HTTP thật: session cookie, CSRF và step-up
+## 10. Real HTTP: Session Cookies, CSRF, and Step-Up
 
-`MockMvc` đủ để kiểm tra Servlet filters và authentication provider trong mock request. Khi mục tiêu gồm cookie, redirect, cổng server và HTTP boundary, dùng:
+`MockMvc` suffices for testing Servlet filters and authentication providers in mock requests. When testing cookies, redirects, server ports, and HTTP boundaries, use:
 
 ~~~java
 @SpringBootTest(
@@ -596,37 +596,37 @@ class RealHttpMfaTests {
 }
 ~~~
 
-Đoạn trên giả định ứng dụng dùng **form login** và redirect guest; nếu ứng dụng dùng HTTP Basic/Bearer challenge, thay bằng assert `401`. Test HTTP hoàn chỉnh cần lưu `Set-Cookie` và CSRF token từ response trước, gửi lại cookie/token qua các bước login và verify, và khẳng định **session mới** không được thừa hưởng proof cũ.
+The snippet assumes the app uses **form login** and redirects guests; if the app uses HTTP Basic or Bearer challenges, assert `401` instead. Complete HTTP tests must capture `Set-Cookie` and CSRF tokens from prior responses, send them back across login and verify steps, and confirm **a new session** never inherits old proof.
 
-Không dùng `@WithMockUser` hay `mockUser()` để truyền principal từ test qua socket: security context của test **không tự đi theo HTTP request**. Trong HTTP test, credentials và chứng cứ yếu tố thứ hai phải được gửi bằng đúng giao thức mà ứng dụng hỗ trợ.
+Never use `@WithMockUser` or `mockUser()` to send a test principal across a socket: the test's security context **does not travel over HTTP requests**. In real HTTP tests, credentials and second-factor proofs must be sent using the protocol the app actually supports.
 
-### 10.1. Session fixation và logout
+### 10.1. Session Fixation and Logout
 
-Một hệ thống cần xác minh ít nhất:
+A system should verify at least:
 
-- Session ID được xử lý đúng theo cấu hình chống fixation khi xác thực hoặc tăng mức bảo đảm.
-- Proof yếu tố hai không sống lâu hơn TTL dù session vẫn còn.
-- Logout hủy authentication và proof; cookie cũ không truy cập được nội dung nhạy cảm.
-- Đổi tài khoản trong cùng trình duyệt không tái sử dụng proof của tài khoản trước.
-- Đổi password, vô hiệu hóa credential MFA hoặc thu hồi session làm mất hiệu lực proof theo chính sách.
+- Session IDs are handled per anti-fixation settings upon authentication or step-up elevation.
+- Second-factor proof never outlives its TTL even if the session remains active.
+- Logout destroys both authentication and proof; old cookies cannot access sensitive resources.
+- Switching accounts in the same browser never reuses the previous account's proof.
+- Changing passwords, disabling MFA credentials, or revoking sessions invalidates proof per policy.
 
-Không giả định mọi ứng dụng đều dùng cookie: với bearer token thuần stateless, bằng chứng MFA có thể nằm trong token được issuer đáng tin ký và có hiệu lực ngắn. Khi đó rủi ro và test khác với session-based MFA.
+Do not assume every app uses cookies: with purely stateless bearer tokens, MFA proof may live inside a short-lived token signed by a trusted issuer. Risks and tests then differ from session-based MFA.
 
-## 11. WebFlux: cùng mục tiêu, khác cơ chế mang ngữ cảnh
+## 11. WebFlux: Same Goal, Different Context Mechanism
 
-Spring WebFlux dùng `SecurityWebFilterChain`, `ReactiveAuthenticationManager`, `ReactiveSecurityContextHolder` và có thể `WebSession`. Không thể sao chép trực tiếp một `HttpSession`-based guard Servlet vào Reactive:
+Spring WebFlux uses `SecurityWebFilterChain`, `ReactiveAuthenticationManager`, `ReactiveSecurityContextHolder`, and optionally `WebSession`. You cannot port an `HttpSession`-based Servlet guard straight into Reactive:
 
-| Thành phần | Servlet | Reactive |
+| Component | Servlet | Reactive |
 | --- | --- | --- |
 | Security chain | `SecurityFilterChain` | `SecurityWebFilterChain` |
 | HTTP request/session | `HttpServletRequest` / `HttpSession` | `ServerWebExchange` / `WebSession` |
 | Authentication | `AuthenticationManager`/provider | `ReactiveAuthenticationManager` |
-| Security context | `SecurityContextHolder` | `ReactiveSecurityContextHolder` trong Reactor Context |
-| Test mock HTTP | `MockMvc` | `WebTestClient.bindToApplicationContext(...)` |
-| Test socket thật | `RANDOM_PORT` + HTTP client | `RANDOM_PORT` + `WebTestClient.bindToServer()` |
-| Mock principal | `user()` / `@WithMockUser` | `mockUser()` / `@WithMockUser` với Reactive test integration |
+| Security context | `SecurityContextHolder` | `ReactiveSecurityContextHolder` in Reactor Context |
+| Mock HTTP test | `MockMvc` | `WebTestClient.bindToApplicationContext(...)` |
+| Real socket test | `RANDOM_PORT` + HTTP client | `RANDOM_PORT` + `WebTestClient.bindToServer()` |
+| Mock principal | `user()` / `@WithMockUser` | `mockUser()` / `@WithMockUser` with Reactive test integration |
 
-Một test Reactive chỉ kiểm tra policy có thể là:
+A Reactive policy-only test might look like:
 
 ~~~java
 import static org.springframework.security.test.web.reactive.server
@@ -639,28 +639,28 @@ client.mutateWith(mockUser("operator").roles("REPORTER"))
       .expectStatus().isForbidden();
 ~~~
 
-Ví dụ giả định `client` đã được bind vào WebFlux application context và áp dụng `springSecurity()`, đồng thời **policy thực** đang kiểm tra session-bound proof MFA và trả `403` cho user đã đăng nhập nhưng chưa đủ MFA.
+This example assumes `client` is bound to the WebFlux application context with `springSecurity()` applied, and the **real policy** checks session-bound MFA proof and returns `403` for a logged-in user lacking MFA.
 
-Để kiểm tra MFA thực tế, phải gửi:
+To test real MFA on WebFlux, you must send:
 
-1. Credentials cho yếu tố đầu đến authentication mechanism của WebFlux.
-2. Request tạo challenge và bằng chứng xác minh yếu tố hai đến endpoint phù hợp.
-3. Cookie/session hoặc token đã được server xác nhận qua đúng HTTP requests.
-4. Request đến endpoint nhạy cảm, rồi thử lại với proof hết hạn, bị thu hồi và danh tính khác.
+1. First-factor credentials to WebFlux's authentication mechanism.
+2. Challenge-creation requests and second-factor verification proof to the appropriate endpoints.
+3. Server-verified session cookies or tokens across genuine HTTP requests.
+4. Requests to the sensitive endpoint, then retries with expired proof, revoked proof, and another identity.
 
-Nếu verifier Reactive liên hệ DB/Redis/IdP, dùng API non-blocking trong pipeline; đừng gọi `block()` hoặc tự `subscribe()` trong `WebFilter`/`ReactiveAuthenticationManager` để đọc trạng thái MFA. Test cần kiểm tra **Reactor Context không rò rỉ giữa các request**, đặc biệt với xử lý song song.
+If a Reactive verifier talks to DB/Redis/IdP, use non-blocking APIs in the pipeline; never call `block()` or manually `subscribe()` inside a `WebFilter`/`ReactiveAuthenticationManager` to read MFA state. Tests should verify **Reactor Context does not leak between requests**, especially under concurrency.
 
-## 12. MFA từ OIDC/JWT: chỉ tin kết quả đã được xác minh
+## 12. MFA from OIDC/JWT: Trust Only Verified Results
 
-Khi ứng dụng dùng OIDC hoặc token từ Identity Provider, mức xác thực có thể được biểu diễn bằng các claim như:
+When an app uses OIDC or tokens from an Identity Provider, authentication assurance may be expressed via claims such as:
 
-- `amr` (*Authentication Methods References*): các phương thức được dùng trong quá trình xác thực.
-- `acr` (*Authentication Context Class Reference*): ngữ cảnh/mức bảo đảm của quá trình xác thực theo chính sách IdP.
-- `auth_time`: thời điểm người dùng được xác thực, nếu provider và yêu cầu hỗ trợ.
+- `amr` (*Authentication Methods References*): authentication methods used during authentication.
+- `acr` (*Authentication Context Class Reference*): authentication context/assurance level per IdP policy.
+- `auth_time`: timestamp when the user authenticated, if supported by the provider and request.
 
-**Không diễn giải những claim này theo một ý nghĩa toàn cục cứng nhắc.** Giá trị `amr`/`acr` và chính sách mức bảo đảm phải được thỏa thuận với IdP; bản thân một giá trị không bảo đảm độc lập đã có hai yếu tố mạnh nếu IdP không có hợp đồng đó.
+**Never interpret these claims with a rigid universal meaning.** `amr`/`acr` values and assurance levels must be agreed upon with the IdP; a claim value alone does not independently prove two strong factors unless the IdP enforces that contract.
 
-Một test không hợp lệ để kết luận OIDC đã có MFA:
+An invalid test for concluding OIDC performed MFA:
 
 ~~~java
 mockMvc.perform(get("/api/sensitive/export")
@@ -670,146 +670,146 @@ mockMvc.perform(get("/api/sensitive/export")
     .andExpect(status().isOk());
 ~~~
 
-`oidcLogin()` dựng principal giả và claims do test tự đặt; **không** xác minh chữ ký ID token, issuer, audience hay tính xác thực của `acr`/`amr`.
+`oidcLogin()` builds a mocked principal and test-specified claims; it **does not** verify ID token signatures, issuer, audience, or the authenticity of `acr`/`amr`.
 
-Để kiểm tra yêu cầu MFA qua token:
+To test token-based MFA requirements:
 
-1. Dùng OIDC provider/authorization server thử nghiệm với chính sách MFA đã cấu hình, hoặc sinh **JWS ký thật** bằng khóa test được decoder chấp nhận.
-2. Kiểm tra issuer, audience, chữ ký, `exp`, `nbf` và chính sách `auth_time` khi cần.
-3. Chỉ sau validation mới ánh xạ claim mức bảo đảm thành quyết định authorization.
-4. Thử token đúng chữ ký nhưng **không có** yêu cầu MFA → bị từ chối tại endpoint nhạy cảm.
-5. Thử token sai chữ ký/hết hạn → authentication bị từ chối.
-6. Thử token đủ MFA nhưng thiếu permission nghiệp vụ → vẫn bị từ chối.
+1. Use a test OIDC provider/authorization server with an active MFA policy, or mint a **genuinely signed JWS** using a test key accepted by the decoder.
+2. Verify issuer, audience, signature, `exp`, `nbf`, and `auth_time` policies when required.
+3. Only after validation, map assurance claims into authorization decisions.
+4. Test a validly signed token **lacking** the MFA requirement → denied at the sensitive endpoint.
+5. Test a token with a bad signature/expired → authentication rejected.
+6. Test a token meeting MFA yet lacking business permissions → still denied.
 
-Với OIDC step-up, client có thể yêu cầu ngữ cảnh xác thực cao hơn (chẳng hạn qua `acr_values` theo khả năng IdP). Nhưng **gửi yêu cầu `acr_values` chưa chứng minh IdP đã thực hiện MFA**; phải xác minh kết quả mà IdP trả về trong token/flow hợp lệ.
+With OIDC step-up, a client may request a higher authentication context (e.g., via `acr_values` where the IdP supports it). Yet **sending `acr_values` does not prove the IdP executed MFA**; verify what the IdP actually returned in a valid token/flow.
 
-## 13. Chống bỏ qua MFA qua đường đi khác
+## 13. Preventing MFA Bypass via Alternate Paths
 
-Một hệ thống có thể bảo vệ `/ui/export` nhưng bỏ sót `/api/export`, job endpoint hoặc một phương thức service được gọi trực tiếp. Test nên bao quát:
+A system might guard `/ui/export` while overlooking `/api/export`, a job endpoint, or a service method called directly. Tests should cover:
 
-| Đường truy cập | Câu hỏi |
+| Access path | Question |
 | --- | --- |
-| Trang web quản trị | Có bắt step-up trước khi hiển thị dữ liệu nhạy cảm? |
-| REST API tương đương | Có áp dụng cùng policy hay chỉ dựa vào route UI? |
-| GraphQL hoặc RPC | Policy có kiểm tra cùng mức bảo đảm? |
-| Service/method được tái sử dụng | Có thể bị gọi ngoài HTTP filter mà không kiểm tra MFA? |
-| Access token sau login | Token có mang mức bảo đảm phù hợp và còn hạn? |
-| Phiên thứ hai/một thiết bị khác | Có tái sử dụng bằng chứng MFA từ phiên đầu không? |
-| Người dùng bị hạ quyền | MFA proof còn nhưng quyền nghiệp vụ đã thay đổi thì có bị từ chối? |
-| Endpoint chuyển đổi tài khoản hoặc impersonation | Có xóa proof cũ và yêu cầu kiểm tra lại đúng user? |
+| Admin web UI | Is step-up enforced before displaying sensitive data? |
+| Equivalent REST API | Is the same policy enforced, or only on the UI route? |
+| GraphQL or RPC | Does policy check the same assurance level? |
+| Reused service/method | Can it be invoked outside HTTP filters without MFA checks? |
+| Post-login access token | Does the token carry the required assurance and remain unexpired? |
+| Second session / another device | Can it reuse MFA proof from the first session? |
+| User downgraded | If MFA proof is valid yet business roles changed, is access denied? |
+| Account-switch or impersonation endpoint | Does it clear old proof and require re-verification for the target user? |
 
-Nếu policy MFA chỉ nằm ở controller, service gọi từ worker nội bộ có thể bỏ qua nó. Với thao tác đặc biệt nhạy cảm, nên kiểm tra ranh giới nghiệp vụ hoặc authorization manager được dùng thống nhất, kết hợp cả kiểm thử ở HTTP và ở service.
+If MFA policy lives only in controllers, a service invoked by an internal worker could bypass it. For highly sensitive actions, enforce checks at the business boundary or via a shared authorization manager, combining HTTP tests and service-level tests.
 
-## 14. Bảo vệ chính quy trình MFA
+## 14. Protecting the MFA Workflow Itself
 
-### 14.1. Mã sai và giới hạn số lần thử
+### 14.1. Wrong Codes and Attempt Limits
 
-Thêm test:
+Add tests verifying:
 
-- Mã sai không làm thay đổi trạng thái MFA.
-- Sau nhiều lần sai liên tiếp, hệ thống rate-limit/lock challenge theo policy, không cho brute force.
-- Sau khi bị khóa tạm, một mã hợp lệ cũng không tự bỏ qua khóa nếu policy yêu cầu chờ.
-- Có thể tạo challenge mới sau khi challenge cũ bị thu hồi/hết hạn theo chính sách.
-- Các phản hồi không tiết lộ người dùng có secret hoặc authenticator nào.
+- Wrong codes never alter MFA state.
+- After consecutive failures, the system rate-limits or locks the challenge per policy, blocking brute force.
+- Once temporarily locked, even a valid code does not bypass the lock if policy requires waiting.
+- A fresh challenge can be created after an old challenge is revoked/expired per policy.
+- Responses never reveal which secrets or authenticators a user has enrolled.
 
-### 14.2. Khôi phục và thay đổi yếu tố
+### 14.2. Recovery and Factor Management
 
-MFA không chỉ có login và verify. Recovery codes, thêm/tháo authenticator, đổi số điện thoại hoặc đổi khóa bảo mật là những đường **thay đổi mức bảo đảm của tài khoản**. Test cần ngăn người dùng chỉ có password đơn lẻ tự xóa yếu tố hai khi chính sách yêu cầu xác minh bổ sung.
+MFA encompasses more than login and verify. Recovery codes, adding/removing authenticators, changing phone numbers, or replacing security keys are paths that **alter account assurance**. Tests must prevent a user with only a single password from removing a second factor when policy requires additional verification.
 
-### 14.3. WebAuthn và passkey
+### 14.3. WebAuthn and Passkeys
 
-Với WebAuthn, verifier cần kiểm tra những phần quan trọng của giao thức như:
+For WebAuthn, the verifier must check critical protocol invariants such as:
 
-- Challenge do server phát hành, còn hạn và chưa được dùng.
-- Origin và RP ID được kiểm tra theo cấu hình.
-- Chữ ký xác thực bằng public key của credential đã đăng ký.
-- Credential gắn đúng user, và kiểm tra user presence/user verification theo chính sách.
-- Counter và tín hiệu clone detection được xử lý phù hợp với loại authenticator.
+- Server-issued challenge, unexpired and unused.
+- Origin and RP ID match configuration.
+- Signature verified against the registered credential's public key.
+- Credential bound to the right user, with user presence / user verification checked per policy.
+- Sign counter and clone-detection signals handled appropriately for the authenticator type.
 
-**Passkey không tự động đồng nghĩa “password cộng yếu tố thứ hai”.** Tùy chính sách và loại authenticator, passkey có thể là một cơ chế xác thực mạnh hoặc một yếu tố độc lập. Hãy định nghĩa mức bảo đảm yêu cầu trước khi viết test “MFA hoàn tất”.
+**A passkey does not automatically mean "password plus second factor."** Depending on policy and authenticator type, a passkey may serve as a strong single-step mechanism or as one independent factor. Define the required assurance level before writing "MFA complete" tests.
 
-Để kiểm tra giao thức WebAuthn thật, cần authenticator giả lập có khả năng tạo assertion hợp lệ hoặc môi trường browser/device phù hợp. Một `@WithMockUser` mang `MFA_COMPLETE` không chứng minh các điều kiện chữ ký/origin/challenge trên.
+To test the real WebAuthn protocol, use a virtual authenticator capable of producing valid assertions or a suitable browser/device environment. A `@WithMockUser` carrying `MFA_COMPLETE` proves none of the signature/origin/challenge invariants above.
 
-## 15. Những lỗi kiểm thử thường gặp
+## 15. Common Testing Mistakes
 
-| Dấu hiệu | Ngộ nhận hoặc lỗi | Cách kiểm tra đúng |
+| Symptom | Misconception or bug | Proper verification |
 | --- | --- | --- |
-| `@WithMockUser(roles = "ADMIN")` được `200` | Cho rằng MFA đã qua | Tách policy test và test login/verify thực |
-| Tự gắn `MFA_COMPLETE` vào `SecurityContext` | Coi cờ test là proof của verifier | Kiểm tra code server-side phát hành state/authority |
-| Chỉ test sai OTP | Verifier luôn từ chối cũng có thể làm test xanh | Có ca đúng OTP được phép |
-| Chỉ test đúng OTP | Verifier luôn chấp nhận có thể làm test xanh | Có ca sai, hết hạn và replay |
-| OTP sai nhưng POST thiếu CSRF | Thất bại có thể do CSRF trước verifier | Cấp CSRF hợp lệ để test OTP |
-| Login form bằng `@WithMockUser` | Password manager không được chạy | Gửi form password thật qua request |
-| Proof còn hạn ở user A dùng được cho user B | Proof không gắn subject/session | Kiểm tra binding và session lifecycle |
-| Token OIDC mock có `acr=high` | Giả định IdP thực hiện MFA | Test ID token/JWS được ký và hợp đồng IdP |
-| JWT có claim `mfa=true` do client tự viết | Đọc claim chưa xác minh chữ ký | Dùng decoder/issuer/audience validators thật |
-| Dùng `Thread.sleep` để test hết hạn | Test chậm, flaky | Inject `Clock` |
-| Vừa có role admin là được vào tài nguyên | Bỏ điều kiện step-up | Test cả role và MFA proof |
-| Copy API MFA từ phiên bản khác | Không compile hoặc policy hoạt động khác | Kiểm tra tài liệu đúng version và integration test |
-| Xóa session bằng logout nhưng proof vẫn còn ở cache | Sai cleanup lifecycle | Test request sau logout và thu hồi state |
-| Test mock WebFlux dùng `HttpSession` của Servlet | Khác mô hình HTTP/session | Dùng `WebSession` và Reactor Context |
+| `@WithMockUser(roles = "ADMIN")` returns `200` | Assuming MFA passed | Separate policy tests from real login/verify tests |
+| Injecting `MFA_COMPLETE` into `SecurityContext` | Treating a test flag as verifier proof | Test server-side code issuing the state/authority |
+| Testing only invalid OTP | A verifier that rejects everything also passes | Include valid OTP acceptance cases |
+| Testing only valid OTP | A verifier that accepts everything also passes | Include invalid, expired, and replay cases |
+| Wrong OTP POST missing CSRF | Failure may be CSRF before verifier | Supply valid CSRF to test OTP handling |
+| Simulating login form with `@WithMockUser` | Password manager never ran | Submit real form password over the request |
+| User A's unexpired proof works for user B | Proof not bound to subject/session | Verify binding and session lifecycle |
+| Mock OIDC token has `acr=high` | Assuming IdP ran MFA | Test signed ID tokens/JWS and the IdP contract |
+| JWT has client-written `mfa=true` claim | Reading unverified claims | Use real decoder/issuer/audience validators |
+| Using `Thread.sleep` to test expiry | Slow, flaky tests | Inject `Clock` |
+| Having admin role grants resource access | Step-up condition bypassed | Test both role and MFA proof |
+| Copying MFA APIs from another version | Won't compile or policy behaves differently | Check exact version docs and integration tests |
+| Logout clears session while proof stays in cache | Broken cleanup lifecycle | Test requests after logout and state revocation |
+| WebFlux mock tests use Servlet `HttpSession` | Different HTTP/session model | Use `WebSession` and Reactor Context |
 
-## 16. Bài tập áp dụng
+## 16. Practice Exercises
 
-### Bài 1: MFA chưa hoàn tất không được xuất dữ liệu
+### Exercise 1: Incomplete MFA Must Not Export Data
 
-Viết hai ca MockMvc cho `GET /api/sensitive/export`: `ROLE_REPORTER` không có proof phải bị từ chối, và cùng role có proof do **verifier test** tạo phải được phép. Giải thích test nào chỉ kiểm tra policy và test nào thực sự đi qua verifier.
+Write two MockMvc tests for `GET /api/sensitive/export`: `ROLE_REPORTER` without proof must be rejected, and the same role with proof created by a **test verifier** must succeed. Explain which test checks policy only and which genuinely exercises the verifier.
 
-### Bài 2: kiểm chứng vòng đời challenge
+### Exercise 2: Verifying Challenge Lifecycle
 
-Tạo challenge một lần cho `operator`, gửi response sai, sau đó response đúng, rồi gửi lại response đúng lần nữa. Kỳ vọng sai bị từ chối, đúng được chấp nhận một lần, lần replay bị từ chối. Kiểm tra verifier gắn challenge với đúng principal và session.
+Create a single-use challenge for `operator`, send a wrong response, then the right response, and then replay the right response again. Expect the wrong one rejected, the right one accepted once, and the replay rejected. Confirm the verifier binds the challenge to the right principal and session.
 
-### Bài 3: kiểm tra role và MFA độc lập
+### Exercise 3: Testing Role and MFA Independently
 
-Tạo bốn tổ hợp: role đúng/MFA đúng; role đúng/MFA thiếu; role sai/MFA đúng; role sai/MFA thiếu. Chỉ tổ hợp đầu tiên được vào endpoint nhạy cảm. Với người chưa đăng nhập, kiểm tra thêm behavior của entry point.
+Test all four combinations: right role/right MFA; right role/missing MFA; wrong role/right MFA; wrong role/missing MFA. Only the first combination may enter the sensitive endpoint. Also test entry point behavior for unauthenticated users.
 
-### Bài 4: giới hạn thời gian
+### Exercise 4: Time Bounds
 
-Inject `Clock.fixed(...)` cho server-side proof. Tại thời điểm 4 phút sau verify, quyền còn hiệu lực; sau 6 phút, phải yêu cầu step-up lại. Không dùng `Thread.sleep()` để giả lập thời gian.
+Inject `Clock.fixed(...)` for server-side proof. Four minutes after verification, access remains valid; after six minutes, step-up must be required again. Do not use `Thread.sleep()` to simulate elapsed time.
 
-### Bài 5: OIDC mức bảo đảm
+### Exercise 5: OIDC Assurance Levels
 
-Một endpoint yêu cầu MFA qua IdP. Viết test principal giả để kiểm tra policy mapping của `acr`/`amr`, rồi thiết kế integration test với ID token **đã ký**: issuer/audience đúng nhưng mức bảo đảm thấp bị từ chối; mức cao phù hợp được chấp nhận; token sai chữ ký/hết hạn bị chặn tại decoder.
+An endpoint requires MFA via the IdP. Write mocked-principal tests to check `acr`/`amr` policy mapping, then design integration tests with **signed** ID tokens: valid issuer/audience with low assurance is rejected; matching high assurance is accepted; invalid signature/expired token is blocked by the decoder.
 
-### Bài 6: Servlet và Reactive
+### Exercise 6: Servlet vs. Reactive
 
-Mô tả cách viết cùng một ma trận cho `MockMvc` và `WebTestClient`. Chỉ ra nơi dùng `HttpSession`/`SecurityFilterChain` và nơi dùng `WebSession`/`SecurityWebFilterChain`, cùng giới hạn của `@WithMockUser` trên HTTP server thật.
+Describe how to implement the same matrix with `MockMvc` and `WebTestClient`. Point out where `HttpSession`/`SecurityFilterChain` vs. `WebSession`/`SecurityWebFilterChain` apply, along with the limits of `@WithMockUser` against a real HTTP server.
 
-### Bài 7: kiểm tra phiên bản
+### Exercise 7: Version Verification
 
-Trong một môi trường thử nghiệm độc lập, kiểm tra tài liệu đúng phiên bản Spring Security mà dự án sử dụng. Xác định built-in MFA hoặc các cơ chế yếu tố sẵn có, nền tảng Servlet/Reactive hỗ trợ, cách cấp proof và API test. Viết một bảng quyết định “dùng tích hợp sẵn / dùng IdP / custom step-up”, không suy luận từ tên dependency đơn lẻ.
+In an isolated test environment, review the documentation for the exact Spring Security version your project uses. Identify built-in MFA or factor mechanisms, Servlet/Reactive support, proof representation, and test APIs. Produce a decision table—"built-in / IdP / custom step-up"—without inferring from dependency names alone.
 
-## 17. Checklist hoàn thành
+## 17. Completion Checklist
 
-- [ ] Đã xác minh **phiên bản và tính năng MFA** có thật, đã cấu hình đúng cho stack đang dùng.
-- [ ] Có định nghĩa rõ yếu tố đầu, yếu tố hai và mức bảo đảm mong muốn.
-- [ ] Có ca guest, password sai, password đúng nhưng chưa đủ MFA.
-- [ ] Có ca MFA sai/đúng, challenge hết hạn và chống replay.
-- [ ] Proof được tạo bởi verifier tin cậy, không chỉ do `@WithMockUser` hay client tự gắn.
-- [ ] Proof được liên kết với principal, session hoặc token đúng thiết kế.
-- [ ] Có TTL/step-up freshness và test bằng clock kiểm soát.
-- [ ] Có xử lý logout, đổi danh tính, thu hồi credential, recovery và thiết bị khác.
-- [ ] MFA không mặc nhiên cấp thêm role/permission nghiệp vụ.
-- [ ] Có test cả route/method nhạy cảm và các đường đi tương đương.
-- [ ] CSRF, cookies và HTTP redirects được kiểm tra theo cơ chế thực.
-- [ ] Với OAuth2/OIDC/JWT, chỉ tin claims **sau khi** token/IdP được xác minh.
-- [ ] Test mock principal được phân loại là **policy test**, không ghi nhầm thành E2E MFA.
-- [ ] Chưa tuyên bố production MFA an toàn chỉ vì test server/IdP mock cho `200`.
+- [ ] Verified **real MFA version and feature availability**, configured accurately for the active stack.
+- [ ] Clearly defined the first factor, second factor, and target assurance level.
+- [ ] Covered guest, wrong password, and right password without MFA.
+- [ ] Covered wrong/right MFA, expired challenges, and replay protection.
+- [ ] Proof is minted by a trusted verifier, not merely `@WithMockUser` or client-supplied flags.
+- [ ] Proof is bound to principal, session, or token per design.
+- [ ] Enforced TTL/step-up freshness and tested with a controlled clock.
+- [ ] Handled logout, identity switch, credential revocation, recovery, and separate devices.
+- [ ] MFA never implicitly grants extra business roles/permissions.
+- [ ] Tested sensitive routes/methods as well as equivalent alternate paths.
+- [ ] Tested CSRF, cookies, and HTTP redirects under real mechanics.
+- [ ] For OAuth2/OIDC/JWT, trust claims **only after** token/IdP verification.
+- [ ] Classified mock-principal tests as **policy tests**, never mislabeling them as E2E MFA.
+- [ ] Did not declare production MFA secure based solely on mock server/IdP `200` results.
 
-## 18. Kết luận
+## 18. Conclusion
 
-MFA là một **chuỗi xác thực với bằng chứng đáng tin**, không phải một role hoặc thuộc tính do test tự đặt. `@WithMockUser`, `mockJwt()` và `oidcLogin()` giúp kiểm tra authorization sau khi đã có principal, nhưng không chứng minh password, OTP, WebAuthn hoặc Identity Provider đã thực sự xác minh yếu tố bổ sung.
+MFA is a **chain of authentication backed by trustworthy proof**, not a role or attribute injected by a test. `@WithMockUser`, `mockJwt()`, and `oidcLogin()` help verify authorization once a principal exists, yet they do not prove that a password, OTP, WebAuthn device, or Identity Provider genuinely verified an additional factor.
 
-Để kiểm chứng nhiều yếu tố, hãy xác định **khả năng hỗ trợ thực của phiên bản và cấu hình**, dùng các thành phần tích hợp phù hợp, rồi kiểm tra cả những request được chấp nhận và bị từ chối: chưa login, mới qua yếu tố đầu, challenge sai/hết hạn/replay, xác minh đúng, thiếu role, logout và phiên khác. Đặc biệt, test cần chứng minh **proof được phát hành bởi verifier đáng tin** và chỉ còn hiệu lực trong đúng ngữ cảnh được phép.
+To verify multi-factor security, confirm **what your version and configuration actually support**, wire the appropriate integrated components, and test both accepted and rejected requests: unauthenticated, first factor only, invalid/expired/replayed challenge, valid verification, missing role, logout, and separate sessions. Above all, tests must prove **proof is issued by a trusted verifier** and remains valid only within the exact authorized context.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
-- [Spring Security Reference — Authentication (Servlet)](https://docs.spring.io/spring-security/reference/servlet/authentication/index.html): các cơ chế đăng nhập và lựa chọn theo phiên bản.
-- [Spring Security Reference — Authorization Architecture](https://docs.spring.io/spring-security/reference/servlet/authorization/architecture.html): `AuthorizationManager` và các quyết định quyền.
-- [Spring Security Reference — Testing MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html): helpers cho authentication, CSRF và HTTP assertions.
-- [Spring Security Reference — Reactive Authentication](https://docs.spring.io/spring-security/reference/reactive/authentication/index.html): lựa chọn cơ chế và ngữ cảnh Reactive.
-- [Spring Security Reference — Reactive Web Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/index.html): `WebTestClient`, authentication giả và CSRF.
-- [Spring Security Reference — OAuth2 Login](https://docs.spring.io/spring-security/reference/servlet/oauth2/login/index.html): OIDC/OAuth2 login và các thành phần xác thực.
-- [Spring Boot Reference — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): `@SpringBootTest`, mock web và `RANDOM_PORT`.
-- [W3C — Web Authentication](https://www.w3.org/TR/webauthn-3/): challenge, authenticator assertions và user verification.
-- [RFC 6238 — Time-Based One-Time Password Algorithm](https://www.rfc-editor.org/rfc/rfc6238): TOTP và các cửa sổ thời gian.
+- [Spring Security Reference — Authentication (Servlet)](https://docs.spring.io/spring-security/reference/servlet/authentication/index.html): login mechanisms and version-specific options.
+- [Spring Security Reference — Authorization Architecture](https://docs.spring.io/spring-security/reference/servlet/authorization/architecture.html): `AuthorizationManager` and authorization decisions.
+- [Spring Security Reference — Testing MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html): helpers for authentication, CSRF, and HTTP assertions.
+- [Spring Security Reference — Reactive Authentication](https://docs.spring.io/spring-security/reference/reactive/authentication/index.html): Reactive mechanisms and context selection.
+- [Spring Security Reference — Reactive Web Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/index.html): `WebTestClient`, mocked authentication, and CSRF.
+- [Spring Security Reference — OAuth2 Login](https://docs.spring.io/spring-security/reference/servlet/oauth2/login/index.html): OIDC/OAuth2 login and authentication components.
+- [Spring Boot Reference — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): `@SpringBootTest`, mock web, and `RANDOM_PORT`.
+- [W3C — Web Authentication](https://www.w3.org/TR/webauthn-3/): challenges, authenticator assertions, and user verification.
+- [RFC 6238 — Time-Based One-Time Password Algorithm](https://www.rfc-editor.org/rfc/rfc6238): TOTP and time-step windows.

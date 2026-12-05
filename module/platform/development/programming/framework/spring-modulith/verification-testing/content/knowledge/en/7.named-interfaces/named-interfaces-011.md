@@ -1,39 +1,39 @@
-# Kiểm thử contract của named interface
+# Contract testing for named interfaces
 
-Một **named interface** của Spring Modulith xác định nhóm kiểu Java được một application module công bố cho các module khác. Tuy nhiên, việc đánh dấu `@NamedInterface` mới giải quyết câu hỏi **“kiểu nào thuộc API module?”**; nó chưa chứng minh API được sử dụng đúng cách hoặc thực thi đúng hành vi đã cam kết.
+A Spring Modulith **named interface** defines the group of Java types exposed by an application module to other modules. However, adding `@NamedInterface` only answers the question **"which types belong to the module API?"**; it does not prove the API is used properly or executes its promised behavior.
 
-Vì vậy, **kiểm thử contract (hợp đồng) của named interface** cần kết hợp ít nhất hai góc nhìn:
+Therefore, **contract testing a named interface** requires combining at least two perspectives:
 
-1. **Hợp đồng kiến trúc:** module cung cấp công bố đúng package/kiểu, module tiêu thụ chỉ phụ thuộc vào phần API được cho phép và không chạm lớp nội bộ.
-2. **Hợp đồng hành vi:** lời gọi API đáp ứng quy tắc đầu vào, đầu ra, trạng thái, lỗi, giao dịch và sự kiện mà các module tiêu thụ dựa vào.
+1. **Architectural contract:** the providing module exposes the right package/types, while consuming modules depend only on permitted API parts and never touch internal classes.
+2. **Behavioral contract:** API calls satisfy the input, output, state, error, transaction, and event rules that consuming modules rely on.
 
-Bài học thuộc chương **Named interfaces** trong lộ trình **SPRING_MODULITH_VERIFICATION_TESTING**. Trọng tâm là kiểm chứng kiến trúc qua `ApplicationModules.verify()`, thực hành `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu và tích hợp, rồi đưa các kiểm tra vào **quality gate trong CI** để chặn phụ thuộc sai và hồi quy.
+This lesson belongs to the **Named interfaces** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** track. The focus is architectural verification via `ApplicationModules.verify()`, practicing `@ApplicationModuleTest`, event testing, database and integration tests, and integrating checks into a **CI quality gate** to block invalid dependencies and regressions.
 
-> **Phân biệt quan trọng:** `ApplicationModules.verify()` không phải công cụ tự động chạy mọi consumer contract test. Nó xác minh **cấu trúc phụ thuộc**. Các kỳ vọng “không tìm thấy SKU trả gì”, “sự kiện nào được phát”, “transaction có rollback không” cần các bài test hành vi riêng.
+> **Important distinction:** `ApplicationModules.verify()` is not a tool that automatically executes consumer contract tests. It verifies **dependency structure**. Expectations like "what is returned when a SKU is missing", "which event is published", or "does the transaction roll back" require dedicated behavioral tests.
 
-## 1. Contract của named interface bao gồm những gì?
+## 1. What does a named interface contract include?
 
-Xét module `catalog` công bố hợp đồng tra cứu giá cho module `checkout`. Tên kiến trúc là `catalog::pricing`, còn tên package Java chứa hợp đồng là `com.acme.shop.catalog.pricing`.
+Consider the `catalog` module exposing a price lookup contract to the `checkout` module. Its architectural name is `catalog::pricing`, and the Java package containing the contract is `com.acme.shop.catalog.pricing`.
 
-Một hợp đồng đầy đủ nên trả lời các câu hỏi:
+A complete contract should answer these questions:
 
-| Khía cạnh | Quy tắc cần ghi rõ | Cách kiểm chứng |
+| Aspect | Rule to specify | How to verify |
 | --- | --- | --- |
-| **Bề mặt công bố** | Package `catalog.pricing` thuộc named interface `pricing` | `@NamedInterface`, `ApplicationModules.verify()`, review |
-| **Phạm vi người dùng** | `checkout` chỉ phụ thuộc `catalog::pricing` | `allowedDependencies`, test kiến trúc |
-| **Chữ ký Java** | `findBySku(String)` trả `Optional<PriceQuote>` | Biên dịch, test chữ ký/API compatibility |
-| **Giá trị hợp lệ** | SKU tồn tại trả báo giá có số tiền và tiền tệ xác định | Producer/module test |
-| **Trường hợp vắng mặt** | SKU không tồn tại trả `Optional.empty()` | Producer test và consumer test |
-| **Đầu vào không hợp lệ** | SKU null/rỗng bị từ chối rõ ràng | Test lỗi, validation |
-| **Tính nhất quán dữ liệu** | DTO phản ánh chính xác mức giá trong nguồn dữ liệu | Database/integration test |
-| **Tương thích thay đổi** | Không làm hỏng module tiêu thụ khi refactor implementation | Compile, contract test và CI |
-| **Event (nếu có)** | Payload, thời điểm phát và người tiêu thụ sự kiện được xác định | Event test, module/integration test |
+| **Exposed surface** | Package `catalog.pricing` belongs to named interface `pricing` | `@NamedInterface`, `ApplicationModules.verify()`, review |
+| **Consumer scope** | `checkout` depends only on `catalog::pricing` | `allowedDependencies`, architecture tests |
+| **Java signature** | `findBySku(String)` returns `Optional<PriceQuote>` | Compilation, signature/API compatibility tests |
+| **Valid values** | Existing SKU returns quote with defined amount and currency | Producer/module tests |
+| **Missing case** | Non-existent SKU returns `Optional.empty()` | Producer tests and consumer tests |
+| **Invalid input** | Null/blank SKU is rejected explicitly | Error handling, validation tests |
+| **Data consistency** | DTO accurately reflects price in the data store | Database/integration tests |
+| **Change compatibility** | Does not break consuming modules when refactoring implementation | Compilation, contract tests, and CI |
+| **Events (if any)** | Payload, emission timing, and event consumers are defined | Event tests, module/integration tests |
 
-Một named interface có thể chỉ chứa DTO hoặc kiểu sự kiện, không nhất thiết chứa Java `interface` hay facade. Khi API có hành vi đồng bộ, mô tả ngữ nghĩa của phương thức là phần bắt buộc; khi API chỉ công bố event, mô tả ý nghĩa và vòng đời sự kiện.
+A named interface may contain only DTOs or event types without necessarily containing a Java `interface` or facade. When an API has synchronous behavior, documenting method semantics is mandatory; when an API exposes only events, document event meaning and lifecycle.
 
-## 2. Bối cảnh minh họa: `catalog::pricing` và `checkout`
+## 2. Illustrative context: `catalog::pricing` and `checkout`
 
-Giả sử ứng dụng có lớp `@SpringBootApplication` mang tên `ShopApplication` trong `com.acme.shop`. Theo quy ước phát hiện module mặc định, hai package con `catalog` và `checkout` là hai application module.
+Suppose the application has a `@SpringBootApplication` class named `ShopApplication` in `com.acme.shop`. By default module detection conventions, the two subpackages `catalog` and `checkout` are two application modules.
 
 ```text
 com.acme.shop
@@ -41,62 +41,62 @@ com.acme.shop
 ├── catalog/
 │   ├── pricing/
 │   │   ├── package-info.java        ← @NamedInterface("pricing")
-│   │   ├── PriceCatalog.java        ← contract đồng bộ
-│   │   └── PriceQuote.java          ← DTO công khai
+│   │   ├── PriceCatalog.java        ← synchronous contract
+│   │   └── PriceQuote.java          ← public DTO
 │   ├── events/
-│   │   ├── package-info.java        ← @NamedInterface("events"), ví dụ mở rộng
+│   │   ├── package-info.java        ← @NamedInterface("events"), extension example
 │   │   └── PriceChanged.java
 │   └── internal/
 │       ├── InMemoryPriceCatalog.java
-│       └── ...                      ← có thể thay bằng JPA/repository
+│       └── ...                      ← can be replaced with JPA/repository
 ├── checkout/
 │   ├── package-info.java            ← allowedDependencies = "catalog::pricing"
 │   └── CheckoutPricingService.java
 └── billing/
-    └── package-info.java            ← chỉ dùng catalog::events, nếu cần
+    └── package-info.java            ← uses only catalog::events, if needed
 ```
 
-Trong một **closed application module**, subpackage `catalog.internal` không phải API tự động công bố dù class bên trong có modifier `public`. Hợp đồng được đặt trong `catalog.pricing` để người tiêu thụ không cần biết cách module `catalog` lưu hoặc tính giá.
+In a **closed application module**, the `catalog.internal` subpackage is not automatically exposed API even if classes inside have the `public` modifier. The contract lives in `catalog.pricing` so consumers do not need to know how `catalog` stores or calculates prices.
 
 ```mermaid
 flowchart LR
-    subgraph CAT["catalog: module cung cấp"]
+    subgraph CAT["catalog: providing module"]
         API["pricing: PriceCatalog + PriceQuote"]
         EVT["events: PriceChanged"]
         IMPL["internal: InMemoryPriceCatalog / repository"]
         IMPL -->|"implements"| API
     end
-    subgraph CO["checkout: module tiêu thụ"]
+    subgraph CO["checkout: consuming module"]
         USE["CheckoutPricingService"]
     end
-    subgraph BI["billing: module tiêu thụ sự kiện"]
+    subgraph BI["billing: event-consuming module"]
         LISTENER["PriceChanged listener"]
     end
     USE -->|"catalog::pricing"| API
     LISTENER -->|"catalog::events"| EVT
-    USE -.->|"không được phụ thuộc"| IMPL
+    USE -.->|"not allowed to depend on"| IMPL
 ```
 
-**Mục tiêu kiểm thử** là giữ các mũi tên hợp lệ như sơ đồ, đồng thời xác minh kết quả thực tế mà `PriceCatalog` trả về.
+The **testing goal** is keeping the valid arrows as shown while verifying the actual results returned by `PriceCatalog`.
 
-## 3. Công bố hợp đồng ở đúng package
+## 3. Exposing the contract in the right package
 
 File `src/main/java/com/acme/shop/catalog/pricing/package-info.java`:
 
 ```java
 /**
- * Hợp đồng tra cứu báo giá cho các application module khác.
+ * Price quote lookup contract for other application modules.
  *
- * <p>SKU không tồn tại: Optional.empty().
- * SKU null hoặc trắng: IllegalArgumentException.
- * Giá được biểu diễn bằng VND và không âm.
- * Các entity, repository và thuật toán định giá thuộc catalog.internal.
+ * <p>Missing SKU: Optional.empty().
+ * Null or blank SKU: IllegalArgumentException.
+ * Prices are expressed in VND and are non-negative.
+ * Entities, repositories, and pricing algorithms belong to catalog.internal.
  */
 @org.springframework.modulith.NamedInterface("pricing")
 package com.acme.shop.catalog.pricing;
 ```
 
-Các kiểu được công bố:
+Exposed types:
 
 ```java
 // src/main/java/com/acme/shop/catalog/pricing/PriceQuote.java
@@ -128,20 +128,20 @@ package com.acme.shop.catalog.pricing;
 
 import java.util.Optional;
 
-/** API chỉ đọc, không để lộ repository hoặc entity của catalog. */
+/** Read-only API; does not expose catalog repositories or entities. */
 public interface PriceCatalog {
 
     /**
-     * @return báo giá nếu SKU tồn tại, Optional.empty() nếu không có
-     * @throws IllegalArgumentException nếu sku null hoặc chỉ chứa khoảng trắng
+     * @return quote if SKU exists, Optional.empty() otherwise
+     * @throws IllegalArgumentException if sku is null or blank
      */
     Optional<PriceQuote> findBySku(String sku);
 }
 ```
 
-Ở đây, **`PriceCatalog` và `PriceQuote` cùng thuộc `catalog::pricing`**. Một Java interface công khai không đủ nếu kiểu tham số hoặc kiểu kết quả mà người tiêu thụ cần sử dụng lại nằm trong `catalog.internal`.
+Here, **`PriceCatalog` and `PriceQuote` both belong to `catalog::pricing`**. A public Java interface is insufficient if parameter or return types needed by consumers reside in `catalog.internal`.
 
-Ví dụ triển khai nhỏ có thể kiểm thử mà không cần database:
+A small implementation testable without a database:
 
 ```java
 // src/main/java/com/acme/shop/catalog/internal/InMemoryPriceCatalog.java
@@ -177,9 +177,9 @@ class InMemoryPriceCatalog implements PriceCatalog {
 }
 ```
 
-Ví dụ này dùng dữ liệu cố định để tập trung vào contract; trong dự án thật có thể thay implementation bằng JPA, JDBC hoặc dịch vụ ngoài mà **không đổi hợp đồng công khai** nếu ngữ nghĩa được giữ nguyên. `@NamedInterface` **không tự tạo bean**; bean được đăng ký bằng cơ chế Spring như `@Service`.
+This example uses fixed data to stay focused on the contract; in a real project the implementation can be swapped for JPA, JDBC, or an external service **without changing the public contract** as long as semantics are preserved. `@NamedInterface` **does not create beans**; beans are registered through Spring mechanisms like `@Service`.
 
-## 4. Phía tiêu thụ: giới hạn phụ thuộc, ghi rõ giả định
+## 4. Consumer side: restrict dependencies and state assumptions
 
 File `src/main/java/com/acme/shop/checkout/package-info.java`:
 
@@ -190,9 +190,9 @@ File `src/main/java/com/acme/shop/checkout/package-info.java`:
 package com.acme.shop.checkout;
 ```
 
-Cấu hình này thể hiện hai ý riêng: `catalog` **công bố** `pricing`, còn `checkout` **chỉ được phụ thuộc** vào phần API đó của `catalog` theo danh sách cho phép.
+This configuration expresses two distinct points: `catalog` **exposes** `pricing`, while `checkout` **may only depend on** that part of `catalog`'s API per the allowlist.
 
-Mã tiêu thụ:
+Consuming code:
 
 ```java
 // src/main/java/com/acme/shop/checkout/CheckoutPricingService.java
@@ -212,7 +212,7 @@ public class CheckoutPricingService {
         this.prices = prices;
     }
 
-    /** Ví dụ này giả định toàn bộ báo giá dùng VND. */
+    /** This example assumes all quotes use VND. */
     public BigDecimal totalFor(String sku, int quantity) {
         if (quantity <= 0) {
             throw new IllegalArgumentException("quantity must be positive");
@@ -228,13 +228,13 @@ public class CheckoutPricingService {
 }
 ```
 
-`CheckoutPricingService` chỉ nhập `PriceCatalog` và `PriceQuote`, không import implementation hoặc repository. Ví dụ giả định một loại tiền tệ VND; hệ thống đa tiền tệ cần trả kiểu giá trị kèm đơn vị tiền và xử lý chuyển đổi/làm tròn minh bạch, không được âm thầm cộng tiền khác loại.
+`CheckoutPricingService` imports only `PriceCatalog` and `PriceQuote`, never implementations or repositories. The example assumes a single currency (`VND`); multi-currency systems must return value objects carrying currency units and handle conversion/rounding explicitly rather than silently adding mismatched currencies.
 
-**Contract không chỉ là chữ ký:** nếu module `catalog` tự nhiên đổi từ VND sang USD hoặc từ giá cuối cùng sang giá chưa thuế mà vẫn trả `BigDecimal`, mã Java có thể biên dịch và `verify()` vẫn PASS, nhưng `checkout` sẽ tính sai theo giả định ban đầu.
+**A contract is more than a signature:** if `catalog` unilaterally switches from `VND` to `USD`, or from tax-inclusive to pre-tax prices while still returning `BigDecimal`, Java compiles and `verify()` still PASSES, yet `checkout` calculates wrong totals under its original assumption.
 
-## 5. Lớp kiểm thử 1 — Kiến trúc với `ApplicationModules.verify()`
+## 5. Test layer 1 — Architecture with `ApplicationModules.verify()`
 
-Trước khi kiểm tra dữ liệu, hãy bảo đảm quan hệ giữa các module hợp lệ. Tạo bài test:
+Before testing data, verify that inter-module relationships are valid. Create the test:
 
 ```java
 // src/test/java/com/acme/shop/ModulithArchitectureTest.java
@@ -252,31 +252,31 @@ class ModulithArchitectureTest {
 }
 ```
 
-Đây là test **cho toàn bộ mô hình application module** được phát hiện từ lớp khởi động, không chỉ `catalog` và `checkout`. Những quy tắc quan trọng Spring Modulith có thể kiểm chứng bao gồm:
+This test covers **the entire application module model** discovered from the startup class, not just `catalog` and `checkout`. Key rules Spring Modulith can verify include:
 
-- Module tiêu thụ không tham chiếu kiểu nội bộ trong subpackage chưa công bố của **closed module**.
-- Nếu có `allowedDependencies`, phụ thuộc không được vượt module/named interface được liệt kê.
-- Các quan hệ phụ thuộc giữa application module không hình thành chu trình bị cấm theo quy tắc kiểm chứng.
+- Consuming modules do not reference internal types in unexposed subpackages of **closed modules**.
+- When `allowedDependencies` is specified, dependencies do not exceed the listed modules/named interfaces.
+- Dependency relationships between application modules do not form cycles forbidden by verification rules.
 
-### Ma trận tình huống dương và âm
+### Matrix of positive and negative scenarios
 
-| Mã hoặc cấu hình sau thay đổi | Kỳ vọng của `verify()` | Nguyên nhân |
+| Code or config after change | `verify()` expectation | Reason |
 | --- | --- | --- |
-| `checkout` dùng `catalog.pricing.PriceCatalog` | **PASS** nếu các module khác cũng hợp lệ | Đúng `catalog::pricing` |
-| `checkout` dùng `catalog.internal.InMemoryPriceCatalog` | **FAIL** nếu kiểu public và có phụ thuộc thực sự | Truy cập implementation không công bố |
-| `checkout` dùng một `catalog::events` đã công bố | **FAIL** với quyền hiện tại | `checkout` chỉ được phép `catalog::pricing` |
-| Bỏ `@NamedInterface("pricing")` nhưng `checkout` vẫn dùng DTO/API | **FAIL** | Subpackage không còn thuộc API công bố |
-| Đổi annotation thành `@NamedInterface("prices")` nhưng giữ `allowedDependencies = "catalog::pricing"` | **FAIL** | Tên quyền không khớp tên named interface |
-| Thay logic trả giá sai nhưng giữ đúng chữ ký/phụ thuộc | Có thể **PASS** | Hợp đồng hành vi không thuộc trách nhiệm `verify()` |
-| Đưa thêm repository public vào package `catalog.pricing` | Có thể **PASS** | Công bố quá rộng có thể hợp lệ theo cấu hình nhưng sai thiết kế |
+| `checkout` uses `catalog.pricing.PriceCatalog` | **PASS** if remaining modules are also valid | Matches `catalog::pricing` |
+| `checkout` uses `catalog.internal.InMemoryPriceCatalog` | **FAIL** if type is public and actually referenced | Accessing unexposed implementation |
+| `checkout` uses an exposed `catalog::events` | **FAIL** under current permissions | `checkout` is only allowed `catalog::pricing` |
+| Remove `@NamedInterface("pricing")` while `checkout` still uses DTO/API | **FAIL** | Subpackage is no longer part of exposed API |
+| Change annotation to `@NamedInterface("prices")` while keeping `allowedDependencies = "catalog::pricing"` | **FAIL** | Permission name mismatches named interface name |
+| Change logic to return wrong price while keeping signature/dependencies | May **PASS** | Behavioral contracts are not `verify()`'s responsibility |
+| Add a public repository to `catalog.pricing` | May **PASS** | Over-exposing may pass configuration checks yet be bad design |
 
-**Thực hành có kiểm soát:** mỗi lần chỉ tạo một lỗi, chạy test, xem loại vi phạm, sau đó khôi phục mã sạch. Với lỗi truy cập internal, một kiểu package-private có thể bị Java từ chối ngay từ bước biên dịch; dùng một kiểu `public` giả lập trong `catalog.internal` để kiểm chứng riêng kiến trúc. Chỉ thêm `import` thừa chưa chắc tạo phụ thuộc thực sự trong mã đã biên dịch; hãy dùng kiểu ở field, method parameter hoặc lời gọi tạm thời.
+**Controlled practice:** introduce one error at a time, run the test, observe the violation type, then restore clean code. For internal access errors, a package-private type may be rejected by Java at compile time; use a simulated `public` type in `catalog.internal` to isolate the architectural check. Adding an unused `import` alone may not create an actual dependency in compiled bytecode; use the type temporarily in a field, method parameter, or call.
 
-`verify()` là phép kiểm tra **cấu trúc**, không phải contract test hành vi. Đặc biệt, nó không biết `PriceQuote.amount()` phải bằng bao nhiêu, có phải tiền đã gồm thuế hay không, hoặc `Optional.empty()` mang ý nghĩa nghiệp vụ gì.
+`verify()` is a **structural** check, not a behavioral contract test. Specifically, it does not know what `PriceQuote.amount()` should equal, whether prices include tax, or what `Optional.empty()` means in business terms.
 
-## 6. Lớp kiểm thử 2 — Producer contract test bằng `@ApplicationModuleTest`
+## 6. Test layer 2 — Producer contract test with `@ApplicationModuleTest`
 
-**Producer** là module `catalog`: nó sở hữu implementation và phải bảo đảm kết quả phù hợp với hợp đồng đã công bố. Một bài test module có thể inject **chính kiểu API công khai** và xác nhận các tình huống quan trọng.
+The **producer** is the `catalog` module: it owns the implementation and must guarantee results match the exposed contract. A module test can inject the **public API type itself** and assert key scenarios.
 
 ```java
 // src/test/java/com/acme/shop/catalog/PricingContractTest.java
@@ -324,30 +324,30 @@ class PricingContractTest {
 }
 ```
 
-`@ApplicationModuleTest` giúp khởi tạo phạm vi application module thích hợp và kiểm thử các bean của module trong một Spring test context. Để ví dụ chạy, dự án cần Spring Modulith test starter (hoặc dependencies tương đương), JUnit, AssertJ và lớp khởi động được cấu hình. Nếu implementation dựa vào database hoặc bean hạ tầng, cần cung cấp cấu hình test/datasource tương ứng.
+`@ApplicationModuleTest` initializes the appropriate application module scope and tests module beans within a Spring test context. To run the example, the project needs the Spring Modulith test starter (or equivalent dependencies), JUnit, AssertJ, and a configured startup class. If the implementation relies on a database or infrastructure beans, provide matching test/datasource configuration.
 
-Các trường hợp phía trên kiểm tra **hợp đồng đầu vào và kết quả**:
+The cases above verify the **input and output contract**:
 
-| Given (đầu vào) | When | Then (bảo đảm) |
+| Given (input) | When | Then (guarantee) |
 | --- | --- | --- |
-| SKU `SKU-101` đã có giá | `findBySku("SKU-101")` | Có `PriceQuote`, amount `159000`, currency `VND` |
-| SKU không có trong catalog | `findBySku("UNKNOWN")` | Trả `Optional.empty()` |
-| SKU chỉ chứa khoảng trắng | `findBySku("  ")` | Ném `IllegalArgumentException` |
-| SKU `null` | `findBySku(null)` | Ném `IllegalArgumentException` |
+| SKU `SKU-101` has a price | `findBySku("SKU-101")` | Returns `PriceQuote`, amount `159000`, currency `VND` |
+| SKU missing from catalog | `findBySku("UNKNOWN")` | Returns `Optional.empty()` |
+| Blank SKU | `findBySku("  ")` | Throws `IllegalArgumentException` |
+| `null` SKU | `findBySku(null)` | Throws `IllegalArgumentException` |
 
-Khi thay implementation từ in-memory sang JPA, **giữ lại bộ producer contract test** và thay dữ liệu test thích hợp. Điều quan trọng là cả hai implementation phải đáp ứng cùng các bảo đảm mà người tiêu thụ đang dựa vào.
+When replacing the implementation from in-memory to JPA, **keep the producer contract test suite** and supply appropriate test data. What matters is that both implementations satisfy the same guarantees consumers depend on.
 
-### Tránh kiểm thử “đúng theo implementation”
+### Avoid testing "implementation specifics"
 
-Một test kiểm tra chính xác câu SQL, tên repository hoặc lớp adapter nội bộ không phải thước đo tốt cho contract. Những chi tiết đó có thể thay đổi mà `catalog::pricing` vẫn giữ nguyên hành vi.
+A test asserting exact SQL statements, repository names, or internal adapter classes is a poor contract gauge. Those details can change while `catalog::pricing` keeps identical behavior.
 
-Ngược lại, kiểm tra `Optional.empty()`, ngoại lệ, mã tiền tệ và giá trị trả về là kiểm tra **hành vi có thể quan sát qua API công khai**. Đó là thứ consumer cần được bảo đảm.
+Conversely, asserting `Optional.empty()`, exceptions, currency codes, and return values tests **behavior observable through the public API**. That is what consumers need guaranteed.
 
-## 7. Lớp kiểm thử 3 — Consumer contract test
+## 7. Test layer 3 — Consumer contract test
 
-**Consumer** là `checkout`: nó cần bộc lộ những giả định về kết quả mà nó nhận được. Test consumer thường dùng một test double cho interface công khai, giúp kiểm tra logic của module tiêu thụ một cách độc lập.
+The **consumer** is `checkout`: it needs to make its assumptions about received results explicit. Consumer tests typically use a test double for the public interface, letting you test the consuming module's logic independently.
 
-Ví dụ JUnit/Mockito:
+JUnit/Mockito example:
 
 ```java
 // src/test/java/com/acme/shop/checkout/CheckoutPricingServiceTest.java
@@ -396,11 +396,11 @@ class CheckoutPricingServiceTest {
 }
 ```
 
-Test này chỉ phụ thuộc vào hai kiểu công khai thuộc `catalog::pricing`, nên không vô tình khóa `checkout` vào entity/repository. Nó làm rõ **giả định của consumer**: một SKU có giá `159000` VND phải tạo tổng `318000` VND cho hai sản phẩm; SKU không tồn tại bị từ chối.
+This test depends solely on the two public types in `catalog::pricing`, so it never accidentally locks `checkout` to entities or repositories. It clarifies the **consumer's assumptions**: a SKU priced at `159000` VND yields a total of `318000` VND for quantity two; an unknown SKU is rejected.
 
-Tuy nhiên, **mock không chứng minh producer thật tuân thủ giả định**. Producer contract test và consumer test đều có thể PASS riêng lẻ nhưng hệ thống vẫn lỗi khi wiring hoặc dữ liệu thực sai. Do đó, phải có một số test tích hợp chạy cả hai module thật.
+However, **mocks do not prove the real producer obeys those assumptions**. Producer contract tests and consumer tests can both PASS individually while the system still fails when wiring or real data mismatches. Therefore, you must also have integration tests running both real modules.
 
-### Test tích hợp dùng contract thật
+### Integration test using the real contract
 
 ```java
 // src/test/java/com/acme/shop/CheckoutPricingIntegrationTest.java
@@ -427,16 +427,16 @@ class CheckoutPricingIntegrationTest {
 }
 ```
 
-Ví dụ dùng implementation in-memory đã định nghĩa. Nếu chuyển sang database thật, cần dữ liệu test được nạp có kiểm soát để kết quả không phụ thuộc môi trường. Test tích hợp này bổ sung kiểm tra Spring wiring và sự phối hợp thật giữa `checkout` với `catalog`; **nó không thay thế `ApplicationModules.verify()`**.
+The example uses the in-memory implementation defined above. When switching to a real database, seed controlled test data so results do not depend on ambient environment state. This integration test checks Spring wiring and real collaboration between `checkout` and `catalog`; **it does not replace `ApplicationModules.verify()`**.
 
-## 8. Kiểm tra chữ ký và tập kiểu công bố
+## 8. Checking signatures and exposed type sets
 
-Có hai vấn đề mà producer/consumer behavior test có thể bỏ sót:
+There are two issues that producer/consumer behavioral tests can miss:
 
-- Một public API vô tình trả về `catalog.internal.ProductEntity` trong generic, khiến người tiêu thụ bị kéo vào kiểu nội bộ.
-- Một repository/adapter public được đặt nhầm vào package đã gắn `@NamedInterface`. Về mặt khai báo, nó đã trở thành phần API công bố; `verify()` có thể không xem đây là vi phạm.
+- A public API accidentally returns `catalog.internal.ProductEntity` inside generics, pulling consumers into internal types.
+- A public repository/adapter is mistakenly placed into a `@NamedInterface` package. By declaration, it becomes part of the exposed API; `verify()` may not treat this as a violation.
 
-Để bảo vệ chữ ký ở mức cơ bản, có thể thêm test reflection cho hợp đồng cụ thể:
+For basic signature protection, you can add a reflection test for a specific contract:
 
 ```java
 // src/test/java/com/acme/shop/catalog/PricingSignatureTest.java
@@ -463,21 +463,21 @@ class PricingSignatureTest {
 }
 ```
 
-Đây là **kiểm tra minh họa**, chưa phải công cụ quét API đầy đủ: nó không phân tích tất cả tham số, method, exception, inheritance, annotation, generic lồng sâu hoặc những public type mới được thêm vào package. Với dự án lớn, có thể dùng reflection/ArchUnit hoặc quy tắc rà soát API chuyên biệt để kiểm chứng danh mục kiểu được phép công bố.
+This is an **illustrative check**, not a comprehensive API scanner: it does not analyze all parameters, methods, exceptions, inheritance, annotations, deeply nested generics, or newly added public types in the package. For larger projects, use reflection/ArchUnit or dedicated API governance rules to verify the approved list of exposed types.
 
-**Điểm cần nhớ:** `@NamedInterface` mô tả package API được phép dùng. Nó không đánh giá repository, entity hoặc dữ liệu nhạy cảm có **nên** thuộc API đó hay không. Cần review bề mặt công bố và test hợp đồng phù hợp.
+**Key takeaway:** `@NamedInterface` describes the API package permitted for use. It does not judge whether a repository, entity, or sensitive datum **should** belong to that API. Review the exposed surface and write appropriate contract tests.
 
-## 9. Kiểm thử contract của named interface chứa sự kiện
+## 9. Contract testing a named interface containing events
 
-Named interface không nhất thiết là facade đồng bộ. Một module có thể công bố riêng các kiểu event để module khác phản ứng mà không gọi trực tiếp repository hoặc method của module cung cấp.
+A named interface does not have to be a synchronous facade. A module can separately expose event types so other modules react without directly calling repositories or methods on the providing module.
 
-Ví dụ `catalog` công bố `catalog::events`:
+For example, `catalog` exposes `catalog::events`:
 
 ```java
 // src/main/java/com/acme/shop/catalog/events/package-info.java
 
 /**
- * Các sự kiện giá công khai cho những module được phép tiêu thụ.
+ * Public pricing events for modules permitted to consume them.
  */
 @org.springframework.modulith.NamedInterface("events")
 package com.acme.shop.catalog.events;
@@ -497,7 +497,7 @@ public record PriceChanged(
 ) {}
 ```
 
-Nếu `billing` thực sự cần tham chiếu loại event đó, nó có thể khai báo riêng:
+If `billing` genuinely needs to reference that event type, it can declare separately:
 
 ```java
 // src/main/java/com/acme/shop/billing/package-info.java
@@ -508,9 +508,9 @@ Nếu `billing` thực sự cần tham chiếu loại event đó, nó có thể 
 package com.acme.shop.billing;
 ```
 
-**Contract event** cần nêu rõ: event biểu thị sự việc gì, được phát trước/sau khi transaction nào thành công, trường dữ liệu có ý nghĩa thế nào, người nghe có thể nhận lặp hay không và cách xử lý dữ liệu đến muộn. Việc `PriceChanged` thuộc `catalog::events` **chỉ kiểm chứng quyền tham chiếu kiểu**, không bảo đảm event thực sự được phát hoặc xử lý.
+An **event contract** must clarify: what fact the event represents, before/after which transaction success it is emitted, what each field means, whether listeners may receive duplicates, and how late-arriving data is handled. Having `PriceChanged` inside `catalog::events` **only checks type reference permissions**; it does not guarantee events are actually published or handled.
 
-Một publisher nội bộ giản lược:
+A simplified internal publisher:
 
 ```java
 // src/main/java/com/acme/shop/catalog/internal/PriceChangePublisher.java
@@ -539,7 +539,7 @@ class PriceChangePublisher {
 }
 ```
 
-Test kiểm tra event **đã được phát trong Spring test context** (file test đặt cùng package nội bộ để gọi phương thức package-private):
+A test verifying the event **is published into the Spring test context** (test file placed in the same internal package to call the package-private method):
 
 ```java
 // src/test/java/com/acme/shop/catalog/internal/PriceEventContractTest.java
@@ -580,122 +580,122 @@ class PriceEventContractTest {
 }
 ```
 
-Ví dụ trên chỉ xác nhận sự kiện được **phát vào application event infrastructure** trong test; nó **không** chứng minh cơ chế giao nhận bền vững, retry, transaction-after-commit hay listener bên `billing` đã hoàn tất. Với `@ApplicationModuleListener` hoặc xử lý bất đồng bộ, cần kiểm tra riêng thời điểm, retry/idempotency và sự phối hợp thực tế; có thể dùng công cụ test event/scenario của Spring Modulith theo phiên bản thư viện đang sử dụng.
+This example only verifies that the event was **published to the application event infrastructure** in the test; it does **not** prove durable delivery, retries, after-commit transaction behavior, or listener completion on `billing`'s side. For `@ApplicationModuleListener` or asynchronous processing, separately test timing, retry/idempotency, and real end-to-end coordination; you can use Spring Modulith's event/scenario testing utilities matching your library version.
 
-## 10. Contract khi chuyển từ in-memory sang cơ sở dữ liệu
+## 10. Contracts when migrating from in-memory to a database
 
-Một cách kiểm tra tính ổn định của named interface là **thay implementation bên trong `catalog`** nhưng giữ nguyên kiểu và ngữ nghĩa API.
+One way to verify the stability of a named interface is **swapping the implementation inside `catalog`** while keeping API types and semantics unchanged.
 
-Giả sử `InMemoryPriceCatalog` được thay bằng `JpaPriceCatalog`. Khi đó:
+Suppose `InMemoryPriceCatalog` is replaced by `JpaPriceCatalog`. Then:
 
-| Nguy cơ refactor | Test phù hợp | Bảo đảm cần giữ |
+| Refactoring risk | Appropriate test | Guarantee to preserve |
 | --- | --- | --- |
-| Truy vấn không ra SKU đã lưu | Database/module test | Có `PriceQuote` cho SKU tồn tại |
-| SKU không tồn tại trả `null` thay vì empty | Producer contract test | Giữ `Optional.empty()` |
-| Đơn vị tiền sai hoặc giá sai precision | Database + contract test | Giá và currency đúng dữ liệu nghiệp vụ |
-| Lazy-loading entity thoát ra ngoài | Review chữ ký + integration test | Chỉ trả DTO công khai |
-| Transaction bị rollback/commit sai | Integration/database test | Tính nhất quán theo hợp đồng |
-| Hai module tạo vòng phụ thuộc mới | `ApplicationModules.verify()` | Đúng chiều phụ thuộc module |
-| App chạy nhưng thiếu bean `PriceCatalog` | `@ApplicationModuleTest`, integration test | Injection theo interface vẫn hoạt động |
+| Query fails to find stored SKU | Database/module test | Returns `PriceQuote` for existing SKU |
+| Missing SKU returns `null` instead of empty | Producer contract test | Preserves `Optional.empty()` |
+| Wrong currency or wrong price precision | Database + contract tests | Price and currency match business data |
+| Lazy-loaded entity escapes outward | Signature review + integration tests | Returns only public DTOs |
+| Transaction rolls back/commits improperly | Integration/database tests | Consistency per contract |
+| Two modules create a new dependency cycle | `ApplicationModules.verify()` | Proper module dependency direction |
+| App boots without a `PriceCatalog` bean | `@ApplicationModuleTest`, integration tests | Interface-based injection continues working |
 
-Khi dùng test database, cần seed dữ liệu rõ ràng, cô lập test với transaction hoặc môi trường có thể khôi phục, và kiểm tra ít nhất các ca: bản ghi tồn tại, không tồn tại, dữ liệu lỗi và thay đổi trạng thái. Nếu có cập nhật giá, thêm test điều kiện đồng thời và phát sự kiện sau giao dịch tương ứng.
+When using a test database, seed explicit data, isolate tests with transactions or resettable environments, and check at least: existing record, missing record, malformed data, and state transitions. If price updates occur, add concurrency tests and corresponding post-transaction event emission tests.
 
-**Không đưa entity JPA vào `PriceQuote`** để “tận dụng dữ liệu”: kết quả có thể làm lộ schema, trạng thái persistence hoặc dữ liệu không nên chia sẻ. Contract API nên được thiết kế theo nhu cầu module tiêu thụ, không theo cấu trúc bảng.
+**Do not embed JPA entities inside `PriceQuote`** to "reuse data": that can leak schemas, persistence state, or unsharable fields. Design API contracts around consuming module needs, not table layouts.
 
-## 11. Khi contract thay đổi: ai phải kiểm thử lại?
+## 11. When a contract changes: who must re-test?
 
-Có nhiều kiểu thay đổi cùng xảy ra khi phát triển phần API `catalog::pricing`:
+Multiple kinds of changes can occur together while evolving `catalog::pricing`:
 
-| Thay đổi | Test cần ưu tiên | Vì sao |
+| Change | Priority tests | Why |
 | --- | --- | --- |
-| Đổi `@NamedInterface("pricing")` thành `"offers"` | `verify()`, kiểm tra `allowedDependencies`, compile | Tên kiến trúc thay đổi dù Java class không đổi |
-| Di chuyển `PriceQuote` sang package khác | Compile, `verify()`, contract test | Tên Java và phạm vi công bố có thể thay đổi |
-| Thêm field vào `PriceQuote` record | Compile, serialization/event/integration test | Constructor và người dùng dữ liệu có thể bị ảnh hưởng |
-| Đổi ý nghĩa `amount` từ giá cuối sang trước thuế | Producer + consumer + integration test | Chữ ký và kiến trúc có thể vẫn hoàn toàn hợp lệ |
-| Thay repository JPA | Producer module + database test | Đảm bảo hành vi public không đổi |
-| `checkout` import trực tiếp `catalog.internal` | `verify()` | Vi phạm ranh giới |
-| Thêm class public vào package `catalog.pricing` | API review/allowlist test | Có thể vô tình mở rộng bề mặt công bố |
+| Renaming `@NamedInterface("pricing")` to `"offers"` | `verify()`, `allowedDependencies` checks, compile | Architectural name changed even if Java classes did not |
+| Moving `PriceQuote` to another package | Compile, `verify()`, contract tests | Java names and exposure scope may change |
+| Adding a field to the `PriceQuote` record | Compile, serialization/event/integration tests | Constructors and data consumers may be impacted |
+| Changing `amount` meaning from tax-inclusive to pre-tax | Producer + consumer + integration tests | Signatures and architecture can remain fully valid |
+| Replacing the JPA repository | Producer module + database tests | Ensure public behavior stays unchanged |
+| `checkout` directly imports `catalog.internal` | `verify()` | Boundary violation |
+| Adding a public class to `catalog.pricing` | API review/allowlist tests | May accidentally widen exposed surface |
 
-**Consumer-driven contract testing** thường được nhắc nhiều khi các dịch vụ độc lập trao đổi qua HTTP hoặc message broker. Trong Spring Modulith, các module có thể nằm trong một codebase và dùng Java interface; vì vậy kiểm tra producer, consumer và test tích hợp có thể chạy cùng pipeline. Không nhất thiết phải triển khai nền tảng broker hợp đồng ngoài chỉ để kiểm tra Java API nội bộ. Nhưng nếu các module thực sự giao tiếp qua HTTP/message, cần bổ sung contract test cho giao thức/serialization tương ứng.
+**Consumer-driven contract testing** is often discussed when independent services communicate over HTTP or message brokers. In Spring Modulith, modules may live in one codebase and communicate via Java interfaces; thus producer, consumer, and integration tests can run in the same pipeline. You do not necessarily need an external contract broker just to test internal Java APIs. However, if modules genuinely communicate over HTTP/messaging, add protocol/serialization contract tests accordingly.
 
-## 12. Quality gate CI cho hợp đồng named interface
+## 12. CI quality gate for named interface contracts
 
-Để hợp đồng được bảo vệ lâu dài, đừng chỉ chạy `verify()` vào lúc đầu dự án. Hãy biến các kiểm tra thành phần của pipeline cho mỗi thay đổi.
+To keep contracts protected long-term, do not run `verify()` only at project kickoff. Make checks part of the pipeline for every change.
 
-Ví dụ chạy bộ test với Gradle:
+Example running the test suite with Gradle:
 
 ```bash
 ./gradlew test
 ```
 
-Hoặc với Maven:
+Or with Maven:
 
 ```bash
 mvn test
 ```
 
-Nếu dự án tách test tích hợp thành task/plugin khác, phải bảo đảm pipeline gọi thêm bước đó theo cấu hình thực tế. Một lệnh `test` thông thường **không mặc định bảo đảm** mọi integration test đã được thực thi trong tất cả project.
+If the project separates integration tests into another task or plugin, ensure the pipeline invokes that step per project setup. A plain `test` command **does not automatically guarantee** every integration test ran in all projects.
 
-| Gate | Mục tiêu | Khi nào từ chối thay đổi |
+| Gate | Goal | When to reject a change |
 | --- | --- | --- |
-| **Compile** | Java API, chữ ký, import hợp lệ | Module tiêu thụ vẫn gọi method/DTO cũ |
-| **Architecture** | `ApplicationModules.verify()` | Có phụ thuộc internal, sai `allowedDependencies`, chu trình |
-| **API surface** | Không lộ kiểu nội bộ, không công bố thêm lớp không cần thiết | Chữ ký/gói API vi phạm chính sách |
-| **Producer contract** | API hiện thực đúng đầu vào/đầu ra đã hứa | Trả sai giá, sai tiền tệ, sai trường hợp empty |
-| **Consumer contract** | Người dùng xử lý đúng kết quả, lỗi và giả định | `checkout` tính sai tổng hoặc không xử lý SKU vắng mặt |
-| **Event / DB / integration** | Wiring, giao dịch, phát/nhận event, ánh xạ dữ liệu | Hành vi runtime không đáp ứng yêu cầu |
-| **Review hợp đồng** | Đánh giá tính cần thiết và tương thích API mới | Nới quyền hoặc đưa repository vào API chỉ để test xanh |
+| **Compile** | Valid Java API, signatures, imports | Consumers still call old methods/DTOs |
+| **Architecture** | `ApplicationModules.verify()` | Internal dependencies, invalid `allowedDependencies`, cycles |
+| **API surface** | No internal type leaks, no unneeded public classes exposed | Signatures/API packages violate policy |
+| **Producer contract** | Implementation fulfills promised inputs/outputs | Wrong price, wrong currency, broken empty cases |
+| **Consumer contract** | Consumer handles results, errors, and assumptions properly | `checkout` miscalculates totals or fails on missing SKUs |
+| **Event / DB / integration** | Wiring, transactions, event publishing/handling, data mapping | Runtime behavior fails requirements |
+| **Contract review** | Assess necessity and compatibility of API updates | Permissions widened or repositories moved into API just to pass tests |
 
-Gate cần khiến **job CI thất bại thực sự** khi một test bắt buộc thất bại; không chỉ log cảnh báo. Không nên sửa lỗi test kiến trúc bằng cách xóa `verify()`, chuyển toàn bộ module thành open hoặc thêm wildcard vào `allowedDependencies` để hợp thức hóa việc dùng kiểu nội bộ.
+The gate must cause the **CI job to truly fail** whenever a mandatory test fails; never just log a warning. Never fix an architecture test failure by deleting `verify()`, turning whole modules open, or adding wildcards to `allowedDependencies` to legitimize internal type usage.
 
-## 13. Bài thực hành: bảo vệ hợp đồng khi thay implementation
+## 13. Practice exercise: protecting the contract when swapping implementations
 
-### Đề bài
+### Prompt
 
-Module `catalog` công bố `catalog::pricing`. Module `checkout` dùng hợp đồng đó để tính tiền đơn hàng. Nhóm phát triển sắp chuyển từ `InMemoryPriceCatalog` sang `JpaPriceCatalog` và có nguy cơ làm thay đổi hành vi API.
+The `catalog` module exposes `catalog::pricing`. The `checkout` module uses that contract to calculate order totals. The team is about to migrate from `InMemoryPriceCatalog` to `JpaPriceCatalog`, risking changes to API behavior.
 
-### Các bước
+### Steps
 
-1. **Lập bản mô tả contract:** viết rõ các quy tắc về SKU hợp lệ, SKU thiếu, giá trị `amount`, đơn vị `currency` và lỗi đầu vào. Xác định kiểu Java công khai thuộc `catalog::pricing`.
-2. **Tạo named interface:** đặt `@NamedInterface("pricing")` trong `catalog/pricing/package-info.java`; định nghĩa `PriceCatalog` và `PriceQuote`.
-3. **Giới hạn người tiêu thụ:** `checkout` chỉ khai báo `allowedDependencies = "catalog::pricing"`; không import repository hay entity.
-4. **Test kiến trúc:** tạo `ApplicationModules.of(ShopApplication.class).verify()` và chạy baseline.
-5. **Producer contract test:** dùng `@ApplicationModuleTest` kiểm tra SKU có giá, SKU không tồn tại và đầu vào không hợp lệ.
-6. **Consumer contract test:** dùng test double `PriceCatalog` để xác nhận `checkout` nhân đơn giá với số lượng và xử lý SKU thiếu.
-7. **Integration test:** khởi tạo cả hai module với implementation thật, xác nhận wiring và tổng tiền khớp dữ liệu.
-8. **Tạo vi phạm:** thử cho `checkout` sử dụng `catalog.internal`, bỏ `@NamedInterface`, đổi tên interface nhưng không đổi `allowedDependencies`; quan sát test kiến trúc thất bại.
-9. **Tạo hồi quy hành vi:** giữ chữ ký nhưng trả giá `159` thay vì `159000`. Xác nhận `verify()` có thể PASS còn producer/integration test phải FAIL.
-10. **Thay implementation:** chuyển sang repository/database có dữ liệu test được seed; giữ nguyên named interface và các contract test, thêm test ánh xạ và transaction.
-11. **Kiểm thử event (nếu có):** công bố `catalog::events`, xác nhận payload `PriceChanged` và hành vi listener phù hợp.
-12. **Khôi phục và khóa CI:** bỏ các lỗi chủ ý, chạy compile + architecture + producer + consumer + event/DB/integration tests rồi bảo đảm pipeline chặn hồi quy.
+1. **Write a contract specification:** document rules for valid SKUs, missing SKUs, `amount` values, `currency` units, and invalid inputs. Identify the public Java types belonging to `catalog::pricing`.
+2. **Create the named interface:** place `@NamedInterface("pricing")` in `catalog/pricing/package-info.java`; define `PriceCatalog` and `PriceQuote`.
+3. **Restrict the consumer:** `checkout` declares only `allowedDependencies = "catalog::pricing"`; import no repositories or entities.
+4. **Architecture test:** create `ApplicationModules.of(ShopApplication.class).verify()` and run the baseline.
+5. **Producer contract test:** use `@ApplicationModuleTest` to test a priced SKU, a missing SKU, and invalid inputs.
+6. **Consumer contract test:** use a `PriceCatalog` test double to confirm `checkout` multiplies unit price by quantity and handles missing SKUs.
+7. **Integration test:** boot both modules with the real implementation, verifying wiring and totals match stored data.
+8. **Create violations:** have `checkout` use `catalog.internal`, remove `@NamedInterface`, rename the interface without updating `allowedDependencies`; observe architecture tests fail.
+9. **Create a behavioral regression:** keep the signature unchanged yet return `159` instead of `159000`. Confirm `verify()` may PASS while producer/integration tests must FAIL.
+10. **Swap implementation:** migrate to a repository/database with seeded test data; keep the named interface and contract tests intact, adding mapping and transaction tests.
+11. **Test events (if present):** expose `catalog::events`, verify the `PriceChanged` payload and matching listener behavior.
+12. **Restore and lock CI:** remove intentional bugs, run compile + architecture + producer + consumer + event/DB/integration tests, and ensure the pipeline blocks regressions.
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-- Biết giải thích vì sao `@NamedInterface` cùng `allowedDependencies` bảo vệ **quan hệ phụ thuộc**, không bảo đảm giá trị trả về đúng.
-- Test kiến trúc phát hiện được import vào `internal` hoặc dùng sai named interface khi mã đủ điều kiện biên dịch.
-- Producer contract test kiểm chứng ít nhất **một ca thành công, một ca vắng mặt và một ca đầu vào sai**.
-- Consumer test thể hiện **giả định của module dùng API**, còn integration test dùng producer thật.
-- Khi đổi implementation, module tiêu thụ không phải import hoặc gọi lớp triển khai mới.
-- Một lỗi cấu trúc hoặc hành vi được cố tình tạo khiến **quality gate CI** báo thất bại.
+- Able to explain why `@NamedInterface` together with `allowedDependencies` protects **dependency relationships**, not return-value accuracy.
+- Architecture tests catch imports into `internal` or misuse of named interfaces when code is compilable.
+- Producer contract tests verify at least **one success case, one missing case, and one invalid-input case**.
+- Consumer tests express **the API consumer's assumptions**, while integration tests exercise the real producer.
+- When swapping implementations, consuming modules need not import or invoke the new implementation class.
+- An intentionally introduced structural or behavioral defect causes the **CI quality gate** to fail.
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-assessment questions
 
-**1. Vì sao `verify()` PASS nhưng contract vẫn có thể sai?** Vì `verify()` kiểm tra cấu trúc phụ thuộc, không xác minh giá đúng, đơn vị tiền tệ, dữ liệu database hoặc cách xử lý sự kiện.
+**1. Why can `verify()` PASS yet a contract still be broken?** Because `verify()` checks dependency structure, not pricing accuracy, currency units, database data, or event handling.
 
-**2. Vì sao test consumer dùng Mockito chưa đủ?** Vì mock do consumer tự định nghĩa; nó không chứng minh producer thật trả kết quả đó. Cần producer contract test và integration test.
+**2. Why is a consumer test using Mockito insufficient?** Because mocks are defined by the consumer; they do not prove the real producer returns those results. Producer contract tests and integration tests are required.
 
-**3. Khi DTO công khai trả về `ProductEntity` trong generic thì lỗi nằm ở đâu?** Hợp đồng bị lộ kiểu nội bộ. Cần thay bằng DTO công khai phù hợp, đồng thời kiểm chứng các phụ thuộc chéo module và chữ ký API.
+**3. When a public DTO returns `ProductEntity` in generics, where is the flaw?** The contract leaks an internal type. Replace it with an appropriate public DTO, and verify cross-module dependencies and API signatures.
 
-**4. Vì sao chỉ thêm một repository public vào package named interface có thể không làm `verify()` thất bại?** Vì repository lúc ấy đã nằm trong tập kiểu được công bố theo khai báo; tính **hợp lý** của việc công bố phải được đánh giá bằng review hoặc chính sách API riêng.
+**4. Why might adding a public repository to a named interface package not fail `verify()`?** Because the repository then sits within the declared exposed type set; whether exposing it **makes sense** must be judged by review or separate API policies.
 
-**5. Event contract khác method contract ở điều gì?** Nó còn bao gồm payload, ý nghĩa sự kiện, thời điểm phát, transaction, xử lý lặp, retry và cách listener xử lý; `@NamedInterface` chỉ xác định những kiểu sự kiện được phép tham chiếu.
+**5. How does an event contract differ from a method contract?** It also covers payload, event meaning, emission timing, transactions, duplicate handling, retries, and listener behavior; `@NamedInterface` only determines which event types may be referenced.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-**Kiểm thử contract của named interface phải bảo vệ cả “ai được phụ thuộc vào cái gì” và “API thật sự hứa điều gì”.** Dùng **`@NamedInterface`** để công bố tập kiểu, **`allowedDependencies`** để giới hạn bên tiêu thụ, và **`ApplicationModules.verify()`** để kiểm chứng quan hệ phụ thuộc. Sau đó dùng **`@ApplicationModuleTest`** cho producer, unit test của consumer, test tích hợp cho sự phối hợp thật, cùng test event, database và chữ ký công khai khi cần. Tất cả phải được duy trì trong **CI quality gate** để một lần refactor bên trong module không làm hỏng hợp đồng đã công bố.
+**Contract testing for named interfaces must protect both "who may depend on what" and "what the API actually promises."** Use **`@NamedInterface`** to expose a type set, **`allowedDependencies`** to restrict consumers, and **`ApplicationModules.verify()`** to verify dependency relationships. Then use **`@ApplicationModuleTest`** for producers, consumer unit tests, integration tests for real collaboration, plus event, database, and public-signature tests as needed. Maintain all of them in the **CI quality gate** so internal module refactorings never break exposed contracts.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith Reference — Application Modules và Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
+- [Spring Modulith Reference — Application Modules and Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith Reference — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)

@@ -1,17 +1,17 @@
-# To-one association
+# To-One Association
 
-Một đơn hàng thường thuộc về một khách hàng. Khi API trả representation của đơn hàng, client có thể cần điều hướng đến khách hàng đó. Đây là một quan hệ *to-one*: từ một đơn hàng, có tối đa một khách hàng liên quan. Trong Spring HATEOAS, quan hệ này thường được công bố bằng một link có relation như `customer`, trỏ đến item resource của khách hàng.
+An order usually belongs to a customer. When an API returns an order representation, clients may need to navigate to that customer. This is a *to-one* relationship: from one order, there is at most one related customer. In Spring HATEOAS, this relationship is typically exposed with a link having a relation such as `customer`, pointing to the customer's item resource.
 
-Điểm quan trọng là quan hệ trong domain model và quan hệ hypermedia giải quyết hai vấn đề khác nhau. Domain model mô tả cardinality và quy tắc nghiệp vụ; hypermedia link mô tả cách client khám phá resource liên quan. Spring HATEOAS không tự suy ra mọi quan hệ JPA để đưa vào response. Ứng dụng cần quyết định quan hệ nào được công bố, relation nào được dùng và người gọi có quyền truy cập đích hay không.
+The key point is that domain model relationships and hypermedia relationships solve two different problems. The domain model describes cardinality and business rules; hypermedia links describe how clients discover related resources. Spring HATEOAS does not automatically infer every JPA relationship to include in a response. The application must decide which relationships are exposed, which relation names are used, and whether the caller has permission to access the target.
 
-## To-one association là gì?
+## What Is a To-One Association?
 
-To-one association là quan hệ mà một đối tượng tham chiếu đến tối đa một đối tượng khác. Trong mô hình dữ liệu, các dạng phổ biến là:
+A to-one association is a relationship in which one object references at most one other object. In a data model, common forms are:
 
-- **Many-to-one:** nhiều đơn hàng có thể tham chiếu cùng một khách hàng; mỗi đơn hàng có tối đa một khách hàng.
-- **One-to-one:** một người dùng có tối đa một hồ sơ cá nhân và một hồ sơ thuộc về tối đa một người dùng.
+- **Many-to-one:** many orders can reference the same customer; each order has at most one customer.
+- **One-to-one:** one user has at most one personal profile, and one profile belongs to at most one user.
 
-Ví dụ quan hệ đơn hàng – khách hàng:
+Order–customer relationship example:
 
 ```text
 Order A ───────> Customer 10
@@ -19,28 +19,28 @@ Order B ───────> Customer 10
 Order C ───────> Customer 24
 ```
 
-Từ góc nhìn `Order`, `customer` là to-one. Từ góc nhìn `Customer`, `orders` có thể là to-many. Cardinality phụ thuộc hướng đang xét và quy tắc nghiệp vụ.
+From the perspective of `Order`, `customer` is to-one. From the perspective of `Customer`, `orders` can be to-many. Cardinality depends on the direction being examined and business rules.
 
-Trong JPA, quan hệ có thể được mô tả bằng `@ManyToOne` hoặc `@OneToOne`. Những annotation này điều khiển mapping persistence, khóa ngoại, cascade và fetch strategy. Chúng không tự định nghĩa relation hypermedia hoặc URI công khai. Spring HATEOAS xử lý phần representation và link ở tầng API.
+In JPA, relationships can be described with `@ManyToOne` or `@OneToOne`. These annotations control persistence mapping, foreign keys, cascading, and fetch strategies. They do not automatically define hypermedia relations or public URIs. Spring HATEOAS handles the representation and link layer in the API.
 
-## Domain association khác hypermedia link như thế nào?
+## How Does a Domain Association Differ from a Hypermedia Link?
 
-Giả sử `Order` có thuộc tính `customer` tham chiếu một đối tượng `Customer`. Trong cơ sở dữ liệu, quan hệ có thể được lưu bằng `customer_id`. Client API không nhất thiết phải nhận trường `customerId` để tự tạo URL.
+Suppose `Order` has a `customer` property referencing a `Customer` object. In the database, the relationship may be stored via `customer_id`. An API client does not necessarily need to receive a `customerId` field to construct URLs itself.
 
 | Domain/persistence | Representation/hypermedia |
 | --- | --- |
-| `order.getCustomer()` trả đối tượng liên quan. | Link relation `customer` cho biết có resource khách hàng liên quan. |
-| `customer_id` là chi tiết lưu trữ hoặc khóa tham chiếu. | `href` là URI công khai để client truy cập resource. |
-| `@ManyToOne` hoặc `@OneToOne` mô tả cardinality trong ORM. | Relation `customer` mô tả ý nghĩa liên kết trong hợp đồng API. |
-| Fetch strategy quyết định cách ORM tải dữ liệu. | API quyết định link-only hay embed projection. |
+| `order.getCustomer()` returns the related object. | Link relation `customer` indicates there is a related customer resource. |
+| `customer_id` is a storage detail or reference key. | `href` is the public URI for clients to access the resource. |
+| `@ManyToOne` or `@OneToOne` describes ORM cardinality. | Relation `customer` describes link semantics in the API contract. |
+| Fetch strategy determines how the ORM loads data. | The API decides between link-only or embedding a projection. |
 
-Client nên theo `href` được server cung cấp thay vì ghép `/api/customers/` với một ID. Cách này giúp API thay đổi cấu trúc URI mà client vẫn điều hướng qua relation đã công bố.
+Clients should follow the `href` provided by the server instead of concatenating `/api/customers/` with an ID. This allows the API to change URI structures while clients continue navigating through published relations.
 
-Không phải mọi association trong domain đều phải xuất hiện trong API. Có quan hệ chỉ phục vụ nội bộ, quan hệ chứa dữ liệu nhạy cảm hoặc quan hệ không có ý nghĩa với client. Chỉ công bố những quan hệ cần thiết cho use case và phù hợp với quyền truy cập.
+Not every domain association has to appear in the API. Some relationships are strictly internal, contain sensitive data, or have no meaning to clients. Only expose relationships needed for use cases and permitted by access control.
 
-## Biểu diễn to-one association bằng EntityModel
+## Representing a To-One Association with EntityModel
 
-Giả sử API có DTO cho đơn hàng:
+Suppose the API has a DTO for an order:
 
 ```java
 import java.math.BigDecimal;
@@ -54,7 +54,7 @@ public record OrderView(
 }
 ```
 
-Assembler có thể tạo representation của đơn hàng và thêm link đến khách hàng:
+The assembler can build the order representation and add a link to the customer:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -91,13 +91,13 @@ class OrderModelAssembler
 }
 ```
 
-Assembler chuyển domain object thành DTO và công bố hai loại link: `self` cho đơn hàng và `customer` cho association to-one nếu có khách hàng. `methodOn(...)` tham chiếu mapping controller để xây URI; nó không gọi method controller để thực hiện nghiệp vụ.
+The assembler converts the domain object to a DTO and exposes two kinds of links: `self` for the order and `customer` for the to-one association when a customer exists. `methodOn(...)` references the controller mapping to build the URI; it does not invoke the controller method to execute business logic.
 
-Ví dụ giả định `Order` có `getCustomer()`, `Customer` có `getId()`, và `CustomerController.one(UUID)` là endpoint đọc khách hàng. Trong ứng dụng thực tế, cần dùng đúng kiểu ID và mapping của dự án.
+The example assumes `Order` has `getCustomer()`, `Customer` has `getId()`, and `CustomerController.one(UUID)` is the endpoint for reading a customer. In a real application, use your project's actual ID types and mappings.
 
-## HAL biểu diễn association như thế nào?
+## How Does HAL Represent an Association?
 
-Khi response dùng HAL (`application/hal+json`), link `customer` xuất hiện trong `_links` của representation đơn hàng:
+When the response uses HAL (`application/hal+json`), the `customer` link appears inside `_links` of the order representation:
 
 ```json
 {
@@ -115,15 +115,15 @@ Khi response dùng HAL (`application/hal+json`), link `customer` xuất hiện t
 }
 ```
 
-Relation `customer` là ngữ nghĩa của association; `href` là địa chỉ resource đích. Client không cần biết khóa ngoại hoặc quy tắc tạo URL nội bộ.
+The `customer` relation carries the semantics of the association; `href` is the address of the target resource. Clients do not need to know foreign keys or internal URL construction rules.
 
-Tên relation nên ổn định, dễ hiểu và nhất quán. Nếu API công khai cho nhiều tổ chức, có thể cân nhắc URI relation được tài liệu hóa để tránh xung đột tên. Không dùng title hoặc tên field Java làm cơ chế nhận diện quan hệ thay cho `rel`.
+Relation names should be stable, understandable, and consistent. If an API is public across multiple organizations, consider documented URI relations to avoid naming collisions. Do not use titles or Java field names as the relationship identification mechanism instead of `rel`.
 
-## Association tùy chọn và association bắt buộc
+## Optional and Required Associations
 
-Một to-one association có thể bắt buộc hoặc tùy chọn. Ví dụ, đơn hàng nháp có thể chưa được gán khách hàng; hoặc một hồ sơ có thể chưa liên kết tài khoản thanh toán.
+A to-one association may be required or optional. For example, a draft order might not yet have a customer assigned, or a profile might not yet be linked to a payment account.
 
-Nếu association là tùy chọn và hiện không có đối tượng liên quan, không tạo link có `href` rỗng hoặc `null`. Có thể bỏ relation `customer` khỏi `_links`:
+If an association is optional and currently has no related object, do not create a link with an empty or `null` `href`. You can omit the `customer` relation from `_links`:
 
 ```java
 Customer customer = order.getCustomer();
@@ -134,27 +134,27 @@ if (customer != null) {
 }
 ```
 
-Tuy nhiên, việc thiếu link không nhất thiết chứng minh association không tồn tại. Link cũng có thể bị ẩn do chính sách truy cập hoặc do API không công bố quan hệ đó. Nếu client cần phân biệt rõ “chưa gán khách hàng” với “không được phép xem khách hàng”, hãy biểu diễn trạng thái nghiệp vụ phù hợp trong DTO hoặc cung cấp một affordance/quan hệ khác theo hợp đồng. Không làm lộ sự tồn tại của resource nhạy cảm chỉ để giải thích vì sao link bị thiếu.
+However, a missing link does not necessarily prove the association does not exist. A link might also be hidden due to access policy or because the API does not expose that relationship. If clients need to distinguish clearly between "no customer assigned yet" and "not permitted to view customer", express the appropriate business state in the DTO or provide another affordance/relation according to the contract. Do not leak the existence of sensitive resources just to explain why a link is missing.
 
-Nếu association bắt buộc theo nghiệp vụ, hãy bảo đảm invariant ở service/database. Việc không có link trong response không thay thế validation của domain.
+If the association is required by business rules, enforce that invariant in the service/database. Omitting a link in a response does not replace domain validation.
 
-## To-one association và embed
+## To-One Associations and Embedding
 
-Một association to-one có thể được biểu diễn bằng link-only hoặc nhúng một projection nhỏ của resource liên quan.
+A to-one association can be represented as link-only or by embedding a small projection of the related resource.
 
-| Cách biểu diễn | Response | Khi phù hợp |
+| Representation style | Response | When appropriate |
 | --- | --- | --- |
-| Link-only | `_links.customer.href` trỏ đến khách hàng | Khách hàng có vòng đời, quyền truy cập hoặc cache độc lập; client có thể không cần dữ liệu khách hàng ngay. |
-| Embedded projection | Representation đơn hàng chứa một bản tóm tắt khách hàng theo relation đã công bố | Client thường cần một vài trường khách hàng cùng lúc và dữ liệu có thể xem trong cùng request. |
-| Kết hợp embed và link | Có bản tóm tắt cùng link đến canonical customer resource | Client cần hiển thị nhanh nhưng vẫn có thể điều hướng đến resource đầy đủ. |
+| Link-only | `_links.customer.href` points to the customer | The customer has an independent lifecycle, access control, or cache; clients may not need customer data immediately. |
+| Embedded projection | Order representation contains a customer summary under a published relation | Clients commonly need a few customer fields at the same time and the data is viewable in the same request. |
+| Combined embed and link | Provides a summary alongside a link to the canonical customer resource | Clients need quick display while still being able to navigate to the full resource. |
 
-Không nên nhúng toàn bộ domain entity hoặc toàn bộ graph association. Chỉ đưa các trường mà client cần, tránh vòng lặp `Order -> Customer -> Orders`, payload lớn và lộ thông tin ngoài quyền.
+Do not embed entire domain entities or the entire association graph. Include only the fields clients need, avoiding `Order -> Customer -> Orders` cycles, oversized payloads, and unauthorized data exposure.
 
-Một object JSON lồng trong DTO không mặc nhiên là embedded resource HAL. Nếu muốn công bố quan hệ hypermedia, hãy xác định relation và cấu trúc representation theo HAL mà ứng dụng hỗ trợ; kiểm thử response đã serialize thay vì chỉ nhìn object Java.
+A nested JSON object inside a DTO is not automatically a HAL embedded resource. If you want to expose a hypermedia relationship, define the relation and representation structure according to the HAL conventions supported by your application; test the serialized response rather than only inspecting Java objects.
 
-## Biểu diễn quan hệ ngược
+## Representing the Inverse Relationship
 
-Nếu một khách hàng có nhiều đơn hàng, representation khách hàng có thể cung cấp link `orders` đến collection đơn hàng của khách hàng:
+If a customer has many orders, the customer representation can provide an `orders` link to that customer's order collection:
 
 ```java
 Link orders = linkTo(methodOn(OrderController.class)
@@ -162,7 +162,7 @@ Link orders = linkTo(methodOn(OrderController.class)
     .withRel("orders");
 ```
 
-Controller có thể ánh xạ collection theo khách hàng:
+The controller can map the collection by customer:
 
 ```java
 @GetMapping("/by-customer/{customerId}")
@@ -173,15 +173,15 @@ CollectionModel<EntityModel<OrderView>> byCustomer(
 }
 ```
 
-Ví dụ này thể hiện hai chiều điều hướng: từ đơn hàng đến một khách hàng qua `customer`, và từ khách hàng đến tập đơn hàng qua `orders`. Relation ở chiều ngược lại thường trỏ đến collection, không phải một item đơn.
+This example shows bidirectional navigation: from an order to a customer via `customer`, and from a customer to its set of orders via `orders`. The relation in the inverse direction typically points to a collection, not a single item.
 
-Không nhất thiết phải công bố cả hai chiều. Chỉ thêm link ngược nếu client cần khám phá nó và người gọi có quyền truy cập collection đích.
+You do not always have to expose both directions. Only add the inverse link if clients need to discover it and the caller has permission to access the target collection.
 
-## Thay đổi một to-one association
+## Modifying a To-One Association
 
-Đọc association và thay đổi association là hai khả năng khác nhau. Link `customer` trong representation đơn hàng thường chỉ cho biết khách hàng liên quan. Nếu API cho phép gán hoặc thay khách hàng, hãy công bố thao tác đó riêng bằng một endpoint và affordance thích hợp.
+Reading an association and modifying an association are two different capabilities. The `customer` link in an order representation usually only identifies the related customer. If the API allows assigning or changing the customer, expose that operation separately with an appropriate endpoint and affordance.
 
-Ví dụ endpoint thay khách hàng của đơn hàng:
+Example endpoint for changing an order's customer:
 
 ```java
 import java.util.UUID;
@@ -215,9 +215,9 @@ EntityModel<OrderView> assignCustomer(
 }
 ```
 
-`PUT /api/orders/{orderId}/customer` thay thế quan hệ khách hàng tại resource quan hệ này theo hợp đồng API. Nếu endpoint chỉ cập nhật một phần hoặc cần semantics khác, có thể chọn PATCH. Service phải xác minh khách hàng tồn tại, người gọi có quyền gán khách hàng đó và quy tắc nghiệp vụ cho phép thay đổi.
+`PUT /api/orders/{orderId}/customer` replaces the customer relationship at this relationship resource according to the API contract. If the endpoint only updates partially or requires different semantics, you can choose PATCH. The service must verify that the customer exists, the caller is authorized to assign that customer, and business rules permit the change.
 
-Có thể mô tả thao tác gán bằng affordance:
+You can describe the assignment operation with an affordance:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.afford;
@@ -236,43 +236,43 @@ if (order.canChangeCustomer()) {
 }
 ```
 
-`assignCustomer(...)` trong `methodOn` chỉ được tham chiếu để lấy mapping và metadata. Placeholder `null` không gửi request và không thay đổi association. Việc ẩn affordance không phải cơ chế bảo mật; endpoint vẫn phải kiểm tra quyền và invariant khi nhận request thật.
+`assignCustomer(...)` inside `methodOn` is only referenced to capture mapping and metadata. The `null` placeholder does not send a request or change the association. Hiding an affordance is not a security mechanism; the endpoint must still check permissions and invariants when receiving an actual request.
 
-Ví dụ dùng `order.canChangeCustomer()` như một phương thức domain minh họa cho điều kiện thay đổi association; ứng dụng cần triển khai điều kiện này theo trạng thái và chính sách nghiệp vụ thực tế.
+The example uses `order.canChangeCustomer()` as an illustrative domain method for the condition under which the association can change; the application should implement this condition according to real state and business policies.
 
-## Bảo mật khi công bố to-one link
+## Security When Exposing To-One Links
 
-Một link đến resource liên quan có thể làm lộ thông tin về sự tồn tại của resource hoặc quan hệ giữa hai đối tượng. Trước khi thêm link, cần xem xét:
+A link to a related resource can reveal information about the existence of a resource or the relationship between two objects. Before adding a link, consider:
 
-- Người gọi có quyền đọc resource đích hay không.
-- Có được phép biết association này tồn tại hay không.
-- ID hoặc URI có tiết lộ thông tin nhạy cảm hay không.
-- Embedded projection có chứa field mà người gọi không được xem hay không.
-- Endpoint đích có thực hiện authorization độc lập hay chỉ dựa vào việc link đã được công bố.
+- Whether the caller is permitted to read the target resource.
+- Whether they are allowed to know this association exists.
+- Whether the ID or URI leaks sensitive information.
+- Whether an embedded projection contains fields the caller is not allowed to see.
+- Whether the target endpoint enforces authorization independently rather than relying on link publication.
 
-Không xem link là quyền truy cập. Client có thể gọi URI bằng tay hoặc dùng response cũ. Controller/service của resource đích phải xác thực và phân quyền cho mọi request.
+Do not treat a link as access permission. Clients can construct or call URIs manually or reuse stale responses. The target resource's controller/service must authenticate and authorize every request.
 
-Nếu response được cache, link phụ thuộc user/tenant/role cần cache policy tương ứng. Tránh dùng chung representation chứa link cá nhân hoặc dữ liệu nhúng theo quyền cho nhiều người dùng.
+If responses are cached, links that depend on user/tenant/role need an appropriate cache policy. Avoid sharing representations containing personalized links or role-scoped embedded data across multiple users.
 
-## Hiệu năng và cách tải association
+## Performance and Association Loading
 
-Assembler truy cập `order.getCustomer()` cho từng đơn hàng có thể kích hoạt truy vấn lazy loading. Khi tạo collection lớn, điều này có thể gây N+1 query: một truy vấn lấy danh sách đơn hàng và thêm một truy vấn cho mỗi khách hàng.
+An assembler calling `order.getCustomer()` for each order can trigger lazy-loading queries. When building a large collection, this can cause N+1 queries: one query to fetch the list of orders plus one query per customer.
 
-Các hướng xử lý phổ biến:
+Common solutions:
 
-- Dùng fetch join, entity graph hoặc batch fetching khi use case thực sự cần dữ liệu association.
-- Dùng projection/query DTO để lấy sẵn ID hoặc các trường cần thiết cho representation.
-- Chỉ tạo link từ ID đã có nếu không cần tải toàn bộ entity liên quan.
-- Giới hạn collection và phân trang để tránh tạo quá nhiều link trong một response.
-- Không gọi service hoặc repository riêng lẻ từ processor/assembler cho từng item nếu có thể chuẩn bị dữ liệu theo batch.
+- Use fetch joins, entity graphs, or batch fetching when the use case truly needs association data.
+- Use projections/query DTOs to pre-fetch required IDs or fields for the representation.
+- Build links solely from already-available IDs if loading the full related entity is unnecessary.
+- Bound collections and paginate to avoid generating too many links in a single response.
+- Do not call separate services or repositories per item from a processor/assembler when data can be prepared in batches.
 
-Không chuyển mọi association sang eager fetch chỉ để tạo hypermedia link. Link cần URI và định danh, không nhất thiết cần tải toàn bộ resource đích.
+Do not switch every association to eager fetch just to build hypermedia links. Links need a URI and identifier, not necessarily the entire target resource loaded.
 
-## Kiểm thử to-one association
+## Testing To-One Associations
 
-Kiểm thử nên xác nhận relation đúng, URI trỏ đến đúng item và các trường hợp association tùy chọn được biểu diễn nhất quán.
+Tests should verify that the relation is correct, the URI points to the right item, and optional associations are represented consistently.
 
-### Kiểm tra link trong HAL
+### Testing links in HAL
 
 ```java
 mockMvc.perform(get("/api/orders/{id}", orderId)
@@ -284,9 +284,9 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
             "/api/customers/" + customerId)));
 ```
 
-Test này xác nhận đơn hàng có self link và relation `customer` trỏ đến đúng khách hàng. Nếu host thay đổi theo môi trường, kiểm tra path hoặc cấu hình base URI cố định trong test.
+This test confirms the order has a self link and a `customer` relation pointing to the right customer. If the host varies by environment, check the path or configure a fixed base URI in tests.
 
-### Kiểm tra association tùy chọn
+### Testing optional associations
 
 ```java
 mockMvc.perform(get("/api/orders/{id}", draftOrderId)
@@ -296,37 +296,37 @@ mockMvc.perform(get("/api/orders/{id}", draftOrderId)
     .andExpect(jsonPath("$._links.customer").doesNotExist());
 ```
 
-Test này giả định đơn hàng nháp chưa được gán khách hàng và hợp đồng quy định bỏ relation `customer` khi association null. Nếu API biểu diễn trạng thái chưa gán bằng một field riêng, hãy kiểm tra field đó cùng với link.
+This test assumes a draft order has no customer assigned yet and the contract specifies omitting the `customer` relation when the association is null. If the API represents unassigned state with a separate field, assert that field alongside the link.
 
-### Kiểm tra endpoint đích và quyền
+### Testing target endpoints and permissions
 
-Ngoài việc kiểm tra link được sinh ra, hãy gọi endpoint khách hàng với người dùng được phép và không được phép. Xác nhận server trả status phù hợp và không tiết lộ dữ liệu qua embedded representation hoặc link. Nếu association được thay đổi qua PUT/PATCH, kiểm thử cả trường hợp khách hàng hợp lệ, không tồn tại, người dùng không đủ quyền và vi phạm invariant.
+In addition to asserting generated links, call the customer endpoint with authorized and unauthorized users. Verify the server returns appropriate status codes and does not leak data through embedded representations or links. If the association is modified via PUT/PATCH, test valid customers, nonexistent customers, insufficient permissions, and invariant violations.
 
-## Những lỗi thường gặp
+## Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| Trả `customerId` và yêu cầu client tự ghép URL | Client phụ thuộc cấu trúc URI nội bộ. | Công bố relation `customer` với `href` được tạo từ mapping. |
-| Nhầm `@ManyToOne` với relation hypermedia | Mapping persistence bị coi là hợp đồng API. | Tạo link tường minh trong assembler hoặc model builder. |
-| Tạo link khi association null | Response có `href` rỗng hoặc link không hợp lệ. | Chỉ thêm relation khi có đích hợp lệ. |
-| Cho rằng thiếu link nghĩa là không tồn tại association | Client có thể suy luận sai khi link bị ẩn do quyền. | Biểu diễn trạng thái nghiệp vụ rõ ràng nếu cần phân biệt. |
-| Nhúng toàn bộ entity liên quan | Payload lớn, vòng lặp và nguy cơ lộ dữ liệu. | Dùng projection nhỏ hoặc link-only resource. |
-| Công bố link mà không kiểm tra quyền ở endpoint đích | Client có thể truy cập URI trực tiếp. | Thực hiện authorization độc lập trên mọi endpoint. |
-| Tải association lazy cho từng item | Phát sinh N+1 query khi trả collection. | Dùng projection, batch fetching hoặc query phù hợp. |
-| Dùng cùng relation cho nhiều ý nghĩa khác nhau | Client không biết resource đích đại diện cho quan hệ nào. | Chọn relation ổn định, có ngữ nghĩa rõ ràng. |
+| Returning `customerId` and requiring clients to assemble URLs | Clients depend on internal URI structures. | Expose the `customer` relation with an `href` generated from mappings. |
+| Confusing `@ManyToOne` with a hypermedia relation | Persistence mapping is treated as the API contract. | Explicitly build links in an assembler or model builder. |
+| Creating a link when the association is null | Response has an empty `href` or invalid link. | Only add the relation when there is a valid target. |
+| Assuming a missing link means no association exists | Clients can misinterpret when links are hidden by permissions. | Represent business state explicitly when disambiguation is needed. |
+| Embedding entire related entities | Large payloads, cycles, and data-leak risks. | Use small projections or link-only resources. |
+| Exposing links without checking permissions on target endpoints | Clients can access URIs directly. | Enforce authorization independently on every endpoint. |
+| Lazy-loading associations per item | Triggers N+1 queries when returning collections. | Use projections, batch fetching, or appropriate queries. |
+| Reusing the same relation for different meanings | Clients cannot tell which relationship the target resource represents. | Choose stable relations with clear semantics. |
 
-## Ghi nhớ
+## Key Takeaways
 
-- To-one association là quan hệ từ một resource đến tối đa một resource khác; ví dụ một đơn hàng có một khách hàng.
-- `@ManyToOne` và `@OneToOne` mô tả quan hệ persistence; chúng không tự tạo hypermedia link.
-- Dùng `EntityModel` và relation như `customer` để công bố link đến item resource liên quan.
-- Client theo `href` thay vì tự ghép URL từ khóa ngoại hoặc ID.
-- Với association tùy chọn, chỉ tạo link khi có đích hợp lệ; thiếu link không nhất thiết chứng minh association không tồn tại.
-- Chọn link-only, embedded projection hoặc kết hợp dựa trên nhu cầu client, kích thước payload, cache và quyền truy cập.
-- Dùng affordance riêng nếu API cho phép thay đổi association; endpoint vẫn phải kiểm tra quyền và invariant.
-- Chú ý lazy loading/N+1 khi tạo link cho collection và kiểm thử cả quan hệ tồn tại, null, quyền và URI đích.
+- A to-one association is a relationship from one resource to at most one other resource; for example, an order has one customer.
+- `@ManyToOne` and `@OneToOne` describe persistence relationships; they do not automatically generate hypermedia links.
+- Use `EntityModel` and a relation such as `customer` to expose a link to the related item resource.
+- Clients follow `href` instead of constructing URLs from foreign keys or IDs.
+- For optional associations, only create links when there is a valid target; a missing link does not necessarily prove an association does not exist.
+- Choose link-only, embedded projection, or a combination based on client needs, payload size, caching, and access permissions.
+- Use dedicated affordances if the API allows changing the association; endpoints must still verify permissions and invariants.
+- Watch out for lazy loading/N+1 when generating links for collections, and test existing relations, null cases, permissions, and target URIs.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference Documentation](https://docs.spring.io/spring-hateoas/docs/current/reference/html/)
 - [Spring HATEOAS API – EntityModel](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/EntityModel.html)

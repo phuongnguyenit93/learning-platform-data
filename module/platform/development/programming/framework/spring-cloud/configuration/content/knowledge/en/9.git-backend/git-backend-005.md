@@ -1,47 +1,47 @@
-# Thư mục clone, basedir và quyền ghi trong container
+# Clone Directory, basedir, and Write Permissions in Containers
 
-Khi Spring Cloud Config Server dùng Git làm backend, server cần một bản clone cục bộ của repository cấu hình để đọc các tệp theo application, profile và label. Bản clone này được lưu trong thư mục làm việc do thuộc tính `spring.cloud.config.server.git.basedir` xác định. Vì vậy, vị trí thư mục, quyền đọc/ghi và vòng đời filesystem trong container ảnh hưởng trực tiếp đến khả năng Config Server lấy cấu hình.
+When Spring Cloud Config Server uses Git as its backend, the server needs a local clone of the configuration repository to read files by application, profile, and label. This clone is stored in the working directory defined by the `spring.cloud.config.server.git.basedir` property. Therefore, the directory location, read/write permissions, and container filesystem lifecycle directly affect Config Server's ability to fetch configuration.
 
-Git remote vẫn là nguồn dữ liệu chuẩn. Bản clone cục bộ là bản làm việc/cache để server truy cập repository, không phải nơi lưu cấu hình duy nhất. Khi triển khai bằng Docker hoặc Kubernetes, cần bảo đảm tiến trình Config Server có thể tạo, cập nhật và dọn thư mục clone trong giới hạn filesystem của container.
+The Git remote remains the source of truth. The local clone is a working copy/cache for the server to access the repository, not the sole place where configuration lives. When deploying with Docker or Kubernetes, ensure the Config Server process can create, update, and clean up the clone directory within the container's filesystem constraints.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao Config Server cần clone Git repository và phân biệt remote repository với bản clone cục bộ.
-- Cấu hình `basedir`, `clone-on-start`, `refresh-rate` và `force-pull` theo nhu cầu vận hành.
-- Thiết kế đường dẫn clone phù hợp cho Docker/Kubernetes và hiểu ảnh hưởng của filesystem tạm thời.
-- Cấp quyền đọc/ghi đúng cho user chạy Config Server mà không mở quyền quá rộng.
-- Chẩn đoán lỗi clone, fetch, ghi file, SSH credential và quyền truy cập thư mục.
-- Vận hành nhiều Config Server instance mà không tạo xung đột trên thư mục clone.
+- Explain why Config Server needs to clone a Git repository and distinguish the remote repository from the local clone.
+- Configure `basedir`, `clone-on-start`, `refresh-rate`, and `force-pull` according to operational needs.
+- Design appropriate clone paths for Docker/Kubernetes and understand the effects of ephemeral filesystems.
+- Grant proper read/write permissions to the user running Config Server without overly broad access.
+- Diagnose clone, fetch, file-write, SSH credential, and directory permission errors.
+- Operate multiple Config Server instances without causing conflicts on the clone directory.
 
-## 2. Vì sao Config Server cần thư mục clone?
+## 2. Why does Config Server need a clone directory?
 
-Với Git backend, Config Server truy cập repository cấu hình thông qua một bản clone cục bộ. Quá trình cơ bản gồm:
+With a Git backend, Config Server accesses the configuration repository through a local clone. The basic flow includes:
 
-1. Server nhận yêu cầu từ Config Client, ví dụ `GET /order-service/prod/main`.
-2. Server xác định repository và label cần đọc.
-3. Nếu chưa có bản clone, server clone remote repository vào thư mục làm việc.
-4. Server đọc các tệp cấu hình tương ứng với application và profile.
-5. Khi cần cập nhật, server fetch hoặc đồng bộ repository theo chính sách refresh.
-6. Server trả về `Environment` chứa các property source cho client.
+1. The server receives a request from a Config Client, such as `GET /order-service/prod/main`.
+2. The server determines which repository and label to read.
+3. If no clone exists yet, the server clones the remote repository into the working directory.
+4. The server reads the configuration files corresponding to the application and profile.
+5. When updates are needed, the server fetches or synchronizes the repository according to the refresh policy.
+6. The server returns an `Environment` containing property sources to the client.
 
 ```mermaid
 flowchart TD
     Client[Config Client] -->|HTTP request| Server[Config Server]
     Server -->|Clone / fetch| Remote[(Git remote repository)]
-    Server -->|Đọc tệp cấu hình| Clone[(Local clone trong basedir)]
+    Server -->|Read config files| Clone[(Local clone in basedir)]
     Clone --> Server
-    Server -->|Environment và property sources| Client
+    Server -->|Environment and property sources| Client
 ```
 
-Remote Git là nơi nhóm phát triển review, commit, tag và quản lý lịch sử. Local clone là bản sao làm việc do Config Server sử dụng để đọc nội dung. Nếu local clone bị xóa, server có thể clone lại từ remote khi được cấu hình và kết nối hoạt động. Vì vậy, việc mất clone không đồng nghĩa mất cấu hình đã commit trên Git.
+The Git remote is where the development team reviews, commits, tags, and manages history. The local clone is a working copy used by Config Server to read content. If the local clone is deleted, the server can re-clone from the remote as long as configuration and connectivity work. Therefore, losing the clone does not mean losing configuration committed to Git.
 
-## 3. `basedir` là gì?
+## 3. What is `basedir`?
 
-`spring.cloud.config.server.git.basedir` chỉ định thư mục gốc mà Git backend dùng để lưu bản clone cục bộ. Nếu không cấu hình, Spring Cloud Config dùng thư mục tạm của hệ điều hành với tên thư mục clone được tạo cho repository. Đường dẫn mặc định có thể khác theo môi trường chạy, nên không nên dựa vào vị trí ngầm định trong container.
+`spring.cloud.config.server.git.basedir` specifies the root directory that the Git backend uses to store the local clone. If left unconfigured, Spring Cloud Config uses an OS temporary directory with a generated clone folder name for the repository. The default path can vary across runtime environments, so you should not rely on an implicit location inside containers.
 
-Ví dụ cấu hình server:
+Server configuration example:
 
 ```yaml
 server:
@@ -57,28 +57,28 @@ spring:
           clone-on-start: true
 ```
 
-Trong ví dụ, Config Server dùng `/var/lib/config-server/git` làm vùng làm việc cho Git backend. Thư mục cha phải tồn tại hoặc có thể được tạo bởi tiến trình, và user chạy ứng dụng phải có quyền cần thiết.
+In this example, Config Server uses `/var/lib/config-server/git` as the working area for the Git backend. The parent directory must exist or be creatable by the process, and the user running the application must have the required permissions.
 
-Chọn `basedir` theo các nguyên tắc:
+Choose `basedir` according to these principles:
 
-- Dùng đường dẫn tuyệt đối để tránh phụ thuộc vào working directory khi container khởi chạy.
-- Đặt thư mục riêng cho dữ liệu clone của Config Server, tránh dùng chung với thư mục mã nguồn hoặc file cấu hình nhạy cảm khác.
-- Bảo đảm filesystem tại vị trí đó có thể ghi và có đủ dung lượng.
-- Tránh đặt trong thư mục chỉ đọc của image nếu container chạy với root filesystem read-only.
-- Không đặt credential dạng văn bản thuần trong thư mục clone hoặc URL remote.
-- Nếu có nhiều Config Server instance trên cùng host, mỗi instance nên có thư mục làm việc riêng hoặc một cơ chế cô lập đã được kiểm chứng.
+- Use an absolute path to avoid depending on the working directory when the container starts.
+- Assign a dedicated directory for Config Server's clone data, avoiding sharing it with source code or other sensitive configuration files.
+- Ensure the filesystem at that location is writable and has sufficient disk space.
+- Avoid placing it inside a read-only directory of the image if the container runs with a read-only root filesystem.
+- Never place plaintext credentials inside the clone directory or remote URL.
+- If running multiple Config Server instances on the same host, each instance should have its own working directory or a verified isolation mechanism.
 
-## 4. Phân biệt `basedir` với Git remote và `search-paths`
+## 4. Distinguishing `basedir` from Git remote and `search-paths`
 
-Ba cấu hình này có vai trò khác nhau:
+These three settings have distinct roles:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 | --- | --- | --- |
-| `uri` | Địa chỉ Git remote để clone/fetch | `https://git.example.com/platform/config-repo.git` |
-| `basedir` | Thư mục local lưu bản clone | `/var/lib/config-server/git` |
-| `search-paths` | Thư mục bên trong repository nơi Config Server tìm tệp cấu hình | `services`, `shared` |
+| `uri` | Git remote address for clone/fetch | `https://git.example.com/platform/config-repo.git` |
+| `basedir` | Local directory storing the clone | `/var/lib/config-server/git` |
+| `search-paths` | Directories inside the repository where Config Server looks for config files | `services`, `shared` |
 
-Ví dụ repository có cấu trúc:
+Example repository structure:
 
 ```text
 config-repo/
@@ -90,7 +90,7 @@ config-repo/
 └── README.md
 ```
 
-Server có thể khai báo:
+The server can declare:
 
 ```yaml
 spring:
@@ -105,26 +105,26 @@ spring:
             - services
 ```
 
-`basedir` không phải nơi khai báo thư mục chứa các tệp YAML trong repository. Nó là vị trí bản clone được lưu trên filesystem của server. `search-paths` mới chỉ định các thư mục bên trong repository mà server sẽ tìm cấu hình.
+`basedir` is not where you declare directories containing YAML files inside the repository. It is the location where the clone is stored on the server's filesystem. `search-paths` is what specifies the directories inside the repository where the server searches for configuration.
 
-## 5. Quyền filesystem cần có
+## 5. Required filesystem permissions
 
-Tiến trình Config Server cần các quyền phù hợp để thực hiện các thao tác Git trên bản clone. Tùy trạng thái repository và cách backend làm việc, các thao tác có thể gồm tạo thư mục, ghi object và index, cập nhật refs, tạo lock file, fetch dữ liệu và xóa thư mục cũ.
+The Config Server process needs appropriate permissions to perform Git operations on the clone. Depending on repository state and backend behavior, operations may include creating directories, writing objects and index files, updating refs, creating lock files, fetching data, and deleting old directories.
 
-Thông thường, user chạy ứng dụng cần:
+Typically, the user running the application needs:
 
-- Quyền traverse (`x`) trên các thư mục cha để truy cập đường dẫn.
-- Quyền đọc và ghi trên thư mục `basedir` và thư mục con chứa clone.
-- Quyền tạo file/thư mục và xóa hoặc đổi tên file khi Git cập nhật bản clone.
-- Quyền đọc credential hoặc SSH key được mount riêng nếu dùng xác thực SSH.
+- Traverse (`x`) permission on parent directories to reach the path.
+- Read and write permissions on the `basedir` directory and clone subdirectories.
+- Permission to create files/directories and delete or rename files when Git updates the clone.
+- Read permission for separately mounted credentials or SSH keys if using SSH authentication.
 
-Không nên chỉ cấp quyền đọc cho thư mục clone. Một bản clone đã tồn tại vẫn cần được cập nhật khi Config Server fetch thay đổi từ remote.
+Do not grant read-only permission to the clone directory. An existing clone still needs to be updated when Config Server fetches changes from the remote.
 
-### Chọn owner và group
+### Choosing owner and group
 
-Nên chạy Config Server bằng user không phải root. Thư mục `basedir` cần thuộc user hoặc group mà tiến trình sử dụng. Ví dụ trên Linux, nếu ứng dụng chạy với UID `10001` và GID `10001`, thư mục mount cần được cấp quyền phù hợp với cặp UID/GID đó.
+Run Config Server as a non-root user. The `basedir` directory should belong to the user or group used by the process. For example on Linux, if the application runs with UID `10001` and GID `10001`, the mounted directory must have permissions matching that UID/GID pair.
 
-Ví dụ lệnh minh họa trên máy Linux hoặc trong Docker image:
+Illustrative commands on a Linux host or inside a Docker image:
 
 ```bash
 mkdir -p /var/lib/config-server/git
@@ -133,15 +133,15 @@ chmod 750 /var/lib/config-server
 chmod 750 /var/lib/config-server/git
 ```
 
-UID/GID và đường dẫn cần thay theo image, user và volume thực tế. Không dùng `chmod -R 777` để xử lý lỗi quyền; cách đó cho mọi user quyền ghi và làm tăng rủi ro sửa hoặc đọc dữ liệu ngoài ý muốn.
+Replace the UID/GID and paths according to your actual image, user, and volume. Do not use `chmod -R 777` to resolve permission errors; that grants write access to all users and increases the risk of unintended data modification or disclosure.
 
-Nếu dùng group để chia sẻ quyền, hãy bảo đảm group ownership và bit quyền thư mục cho phép tiến trình tạo file mới. Với nhiều user trong cùng group, có thể cân nhắc setgid trên thư mục để file/thư mục mới kế thừa group phù hợp, sau khi đã kiểm tra chính sách bảo mật của môi trường.
+If using a group to share permissions, ensure group ownership and directory permission bits allow the process to create new files. With multiple users in the same group, you may consider setgid on the directory so new files/directories inherit the appropriate group, after reviewing your environment's security policy.
 
-## 6. Chạy Config Server trong Docker
+## 6. Running Config Server in Docker
 
-Filesystem bên trong container thường được tạo từ image và có thể bị thay thế khi container được tạo lại. Không nên giả định rằng file clone được ghi trong container sẽ tồn tại sau khi container bị xóa hoặc redeploy.
+The filesystem inside a container is typically created from the image and may be replaced when the container is recreated. Do not assume cloned files written inside the container will persist after the container is removed or redeployed.
 
-Ví dụ Dockerfile có user không đặc quyền:
+Example Dockerfile with a non-privileged user:
 
 ```dockerfile
 FROM eclipse-temurin:21-jre
@@ -158,9 +158,9 @@ USER 10001:10001
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Trong Dockerfile, thư mục được tạo và cấp quyền trước khi chuyển sang user ứng dụng. Khi dùng bind mount hoặc volume, mount có thể che thư mục đã có trong image; do đó phải kiểm tra owner và mode của thư mục trên host/volume sau khi mount.
+In the Dockerfile, the directory is created and permissions are granted before switching to the application user. When using a bind mount or volume, the mount can shadow the directory present in the image; therefore, you must verify the owner and mode of the directory on the host/volume after mounting.
 
-Ví dụ chạy container với một named volume:
+Example running a container with a named volume:
 
 ```bash
 docker volume create config-server-git
@@ -173,13 +173,13 @@ docker run --rm \
   config-server:latest
 ```
 
-Đây là ví dụ về mount và biến môi trường; image thực tế phải có user và quyền volume phù hợp. Với Docker Desktop hoặc bind mount từ Windows, quyền POSIX có thể được ánh xạ theo cách khác Linux thuần. Hãy xác minh bằng cách chạy container dưới đúng UID/GID và kiểm tra khả năng tạo file trong thư mục mount.
+This is an example of mounts and environment variables; the actual image must have an appropriate user and volume permissions. With Docker Desktop or bind mounts from Windows, POSIX permissions may map differently from native Linux. Verify by running the container under the exact UID/GID and testing file creation inside the mounted directory.
 
-### Root filesystem read-only
+### Read-only root filesystem
 
-Một số môi trường tăng cường bảo mật bằng cách chạy container với root filesystem chỉ đọc. Cấu hình này vẫn có thể dùng được nếu `basedir` được mount từ một volume có thể ghi.
+Some security-hardened environments run containers with a read-only root filesystem. This setup still works if `basedir` is mounted from a writable volume.
 
-Ví dụ:
+Example:
 
 ```bash
 docker run --read-only \
@@ -189,16 +189,16 @@ docker run --read-only \
   config-server:latest
 ```
 
-Trong ví dụ, `/var/lib/config-server/git` là vùng ghi riêng cho Git clone. Các thư mục khác mà ứng dụng cần ghi, như thư mục tạm hoặc log nếu không ghi ra stdout/stderr, cũng phải được thiết kế rõ. Không bật read-only rồi để Git backend dùng một `basedir` nằm trên root filesystem không thể ghi.
+In this example, `/var/lib/config-server/git` is a dedicated writable area for the Git clone. Other directories the application needs to write to, such as temp directories or logs if not written to stdout/stderr, must also be explicitly designed. Do not enable read-only root while leaving the Git backend using a `basedir` on the non-writable root filesystem.
 
-## 7. Chạy Config Server trong Kubernetes
+## 7. Running Config Server in Kubernetes
 
-Trong Kubernetes, có thể đặt thư mục clone trên `emptyDir` hoặc PersistentVolume tùy mục tiêu:
+In Kubernetes, the clone directory can be placed on an `emptyDir` or a PersistentVolume depending on your goals:
 
-- **`emptyDir`:** tạo vùng lưu tạm gắn với vòng đời Pod. Khi Pod bị xóa và tạo lại, nội dung clone mất và Config Server phải clone lại từ Git.
-- **PersistentVolumeClaim:** giữ dữ liệu qua vòng đời Pod theo chính sách storage. Có thể giảm thời gian clone lại nhưng cần quản lý quyền, dung lượng và cách nhiều replica truy cập.
+- **`emptyDir`:** creates temporary storage tied to the Pod lifecycle. When the Pod is deleted and recreated, the clone content is lost and Config Server must re-clone from Git.
+- **PersistentVolumeClaim:** retains data across Pod lifecycles per storage policy. This can reduce re-clone time, though you must manage permissions, capacity, and multi-replica access.
 
-Ví dụ dùng `emptyDir`:
+Example using `emptyDir`:
 
 ```yaml
 apiVersion: apps/v1
@@ -236,61 +236,61 @@ spec:
           emptyDir: {}
 ```
 
-Ví dụ này minh họa vùng clone tạm và security context. `fsGroup` có thể giúp volume hỗ trợ group access, nhưng cách áp dụng quyền còn phụ thuộc loại volume và storage driver. Nếu volume không được cấp quyền như mong đợi, cần điều chỉnh storage class, ownership hoặc init container theo chính sách cluster; không giả định mọi volume đều xử lý `fsGroup` giống nhau.
+This example illustrates a temporary clone area and security context. `fsGroup` can help volumes support group access, though how permissions apply depends on volume type and storage driver. If the volume does not receive expected permissions, adjust the storage class, ownership, or an init container per cluster policy; do not assume all volumes handle `fsGroup` identically.
 
-Nếu dùng `readOnlyRootFilesystem: true`, vẫn cần mount volume ghi được vào `basedir` và các vị trí ghi khác mà ứng dụng cần. Đặt `basedir` khớp chính xác với `mountPath` để tránh Git backend ghi vào một thư mục khác nằm trên filesystem chỉ đọc.
+If using `readOnlyRootFilesystem: true`, you still need to mount a writable volume at `basedir` and any other writable locations the application requires. Set `basedir` to match `mountPath` exactly so the Git backend does not write to another directory on the read-only filesystem.
 
-## 8. Chọn filesystem tạm hay persistent
+## 8. Choosing an ephemeral or persistent filesystem
 
-Vì Git remote là nguồn chuẩn, local clone thường có thể tái tạo. Quyết định có giữ clone qua lần khởi động lại hay không phụ thuộc thời gian clone, độ lớn repository, khả năng truy cập Git và mục tiêu phục hồi.
+Because the Git remote is the source of truth, the local clone can generally be recreated. Whether to preserve the clone across restarts depends on clone duration, repository size, Git availability, and recovery objectives.
 
-| Lựa chọn | Ưu điểm | Hạn chế |
+| Option | Advantages | Limitations |
 | --- | --- | --- |
-| Thư mục tạm trong container | Đơn giản, clone mới phản ánh remote khi khởi tạo lại | Pod/container mới phải clone lại; phụ thuộc mạng và credential lúc khởi động |
-| `emptyDir` trong Kubernetes | Tách vùng ghi khỏi image, dễ dùng với root filesystem read-only | Dữ liệu mất khi Pod bị xóa; không chia sẻ giữa các Pod |
-| Named volume/bind mount | Clone có thể tồn tại qua việc thay container | Cần quản lý owner, backup/cleanup và tránh dùng chung sai cách |
-| PersistentVolumeClaim | Có thể giữ clone qua vòng đời Pod | Cần xử lý quyền, hiệu năng, attach mode và truy cập đồng thời |
+| Ephemeral directory inside container | Simple, fresh clone reflects remote on recreation | New Pod/container must re-clone; depends on network and credentials at startup |
+| `emptyDir` in Kubernetes | Separates writable area from image, easy to use with read-only root filesystem | Data lost when Pod is deleted; not shared across Pods |
+| Named volume/bind mount | Clone can survive container replacement | Requires managing ownership, backup/cleanup, and avoiding improper sharing |
+| PersistentVolumeClaim | Can preserve clone across Pod lifecycles | Must handle permissions, performance, attach modes, and concurrent access |
 
-Không nên xem clone là bản backup duy nhất của cấu hình. Nếu clone bị hỏng hoặc xóa, phải có thể tái tạo từ remote và label đã biết. Git remote cần được bảo vệ, sao lưu và quản lý lịch sử theo chính sách riêng.
+Do not treat the clone as the sole backup of configuration. If the clone is corrupted or deleted, it must be recreatable from the remote and known labels. The Git remote should be protected, backed up, and have its history managed under its own policy.
 
-## 9. Nhiều replica và thư mục clone
+## 9. Multiple replicas and the clone directory
 
-Khi chạy nhiều Config Server replica, mỗi instance có thể có bản clone riêng. Cách này giúp từng instance tự fetch và phục vụ request mà không phụ thuộc filesystem chia sẻ. Đổi lại, các instance có thể cập nhật cache ở thời điểm khác nhau tùy refresh policy và tình trạng kết nối Git.
+When running multiple Config Server replicas, each instance can have its own clone. This allows each instance to fetch and serve requests independently without relying on a shared filesystem. In exchange, instances may update their caches at different times depending on refresh policies and Git connectivity.
 
-Các nguyên tắc vận hành:
+Operational principles:
 
-- Dùng `basedir` riêng cho từng instance hoặc từng Pod.
-- Tránh cho nhiều tiến trình Git/JGit độc lập cùng thao tác trên một working directory dùng chung nếu chưa xác minh cơ chế khóa và hỗ trợ của backend.
-- Nếu cần persistent volume, ưu tiên volume riêng cho từng replica hoặc thiết kế storage có khả năng truy cập đồng thời đã được kiểm chứng.
-- Đảm bảo mọi replica dùng cùng repository, credential, default label và chính sách refresh.
-- Theo dõi sự khác nhau về thời điểm fetch và phiên bản commit mà từng instance đang phục vụ.
-- Khi phát hành cấu hình quan trọng, dùng tag/commit bất biến để giảm khả năng các replica nhìn thấy nội dung thay đổi giữa chừng.
+- Use a separate `basedir` per instance or per Pod.
+- Avoid letting multiple independent Git/JGit processes operate on a shared working directory without verifying locking mechanisms and backend support.
+- If a persistent volume is needed, prefer a dedicated volume per replica or design storage with verified concurrent access capabilities.
+- Ensure all replicas use the same repository, credentials, default label, and refresh policy.
+- Monitor differences in fetch timestamps and the commit revision each instance is serving.
+- When releasing critical configuration, use immutable tags/commits to reduce the chance of replicas seeing mid-flight content changes.
 
-Việc tăng số replica không tự động đồng bộ local clone tức thì. Git remote là nguồn chung, nhưng cache từng instance có thể khác nhau tạm thời cho đến khi fetch.
+Increasing the replica count does not automatically synchronize local clones instantaneously. The Git remote is the shared source, while each instance's cache may differ temporarily until a fetch occurs.
 
-## 10. Điều khiển thời điểm clone và fetch
+## 10. Controlling clone and fetch timing
 
-Một số thuộc tính Git backend ảnh hưởng trực tiếp đến vòng đời clone:
+Several Git backend properties directly affect the clone lifecycle:
 
-| Thuộc tính | Ý nghĩa | Giá trị mặc định thường gặp |
+| Property | Meaning | Common default |
 | --- | --- | --- |
-| `spring.cloud.config.server.git.clone-on-start` | Clone repository ngay khi Config Server khởi động | `false` |
-| `spring.cloud.config.server.git.refresh-rate` | Khoảng thời gian tối thiểu giữa các lần fetch, tính bằng giây | `0` |
-| `spring.cloud.config.server.git.force-pull` | Buộc pull/fetch cập nhật local repository ngay cả khi local clone có thay đổi | `false` |
-| `spring.cloud.config.server.git.basedir` | Thư mục lưu clone cục bộ | Thư mục tạm do hệ thống chọn |
-| `spring.cloud.config.server.git.delete-untracked-branches` | Dọn branch local không còn được theo dõi từ remote khi đồng bộ | `false` |
+| `spring.cloud.config.server.git.clone-on-start` | Clones the repository immediately when Config Server starts | `false` |
+| `spring.cloud.config.server.git.refresh-rate` | Minimum interval between fetches, in seconds | `0` |
+| `spring.cloud.config.server.git.force-pull` | Forces pull/fetch to update local repository even if local clone has changes | `false` |
+| `spring.cloud.config.server.git.basedir` | Directory storing the local clone | System-chosen temp directory |
+| `spring.cloud.config.server.git.delete-untracked-branches` | Cleans up local branches no longer tracked on remote during sync | `false` |
 
 ### `clone-on-start`
 
-Khi đặt `true`, Config Server clone repository trong giai đoạn khởi động. Cách này giúp phát hiện sớm lỗi URI, credential, network hoặc quyền ghi `basedir`. Đổi lại, server có thể không khởi động được nếu Git remote tạm thời không truy cập được.
+When set to `true`, Config Server clones the repository during startup. This helps detect URI, credential, network, or `basedir` write permission errors early. On the other hand, the server may fail to start if the Git remote is temporarily unreachable.
 
-Khi để `false`, việc clone có thể được trì hoãn đến request đầu tiên. Điều này giúp ứng dụng server khởi động nhanh hơn nhưng lỗi repository có thể chỉ xuất hiện khi Config Client yêu cầu cấu hình.
+When left `false`, cloning can be deferred until the first request. This lets the server application start faster, though repository errors may only surface when a Config Client requests configuration.
 
 ### `refresh-rate`
 
-`refresh-rate` quy định khoảng thời gian giữa các lần fetch từ remote. Giá trị `0` có nghĩa server kiểm tra cập nhật ở mỗi request; giá trị lớn hơn 0 giảm tần suất truy cập Git nhưng có thể làm cấu hình mới xuất hiện trễ hơn ở một số instance.
+`refresh-rate` specifies the interval between fetches from the remote. A value of `0` means the server checks for updates on every request; a value greater than 0 reduces Git access frequency but may delay new configuration appearing on some instances.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -301,27 +301,27 @@ spring:
           refresh-rate: 30
 ```
 
-Trong ví dụ, server giới hạn việc fetch theo khoảng 30 giây. Hãy cân nhắc tải Git, độ trễ chấp nhận được và số replica trước khi chọn khoảng thời gian.
+In this example, the server throttles fetching to roughly 30-second intervals. Weigh Git load, acceptable propagation delay, and replica count before choosing an interval.
 
 ### `force-pull`
 
-Nếu bản clone cục bộ có thay đổi ngoài dự kiến, Git có thể từ chối cập nhật để tránh ghi đè dữ liệu local. `force-pull: true` yêu cầu backend cưỡng chế cập nhật bản clone từ remote trong trường hợp đó. Thuộc tính này hữu ích khi local clone có thể bị thay đổi, nhưng cũng có thể làm mất các thay đổi cục bộ không được commit.
+If the local clone has unexpected modifications, Git may refuse to update to avoid overwriting local data. `force-pull: true` instructs the backend to forcibly update the clone from the remote in such cases. This property is useful when the local clone might be altered, though it can also discard uncommitted local changes.
 
-Trong triển khai chuẩn, không nên sửa trực tiếp file trong thư mục clone. Hãy coi local clone là dữ liệu do Config Server quản lý và không dùng nó làm nơi chỉnh sửa cấu hình. Chỉ bật `force-pull` khi hiểu rõ tác động và muốn local clone luôn theo remote.
+In standard deployments, never edit files directly inside the clone directory. Treat the local clone as data managed by Config Server and do not use it as a place to edit configuration. Only enable `force-pull` when you fully understand its impact on local changes and want the local clone to always follow the remote.
 
-### Dọn branch đã bị xóa
+### Cleaning up deleted branches
 
-`delete-untracked-branches` hỗ trợ dọn branch trong bản clone cục bộ khi branch đó không còn được theo dõi ở remote. Điều này giúp tránh việc branch cũ còn sót lại tiếp tục được resolve sau khi nhóm xóa branch ở Git remote. Cần kiểm tra hành vi theo phiên bản Spring Cloud Config đang chạy và đánh giá chính sách cache trước khi bật.
+`delete-untracked-branches` helps clean up branches in the local clone when those branches are no longer tracked on the remote. This prevents stale leftover branches from continuing to resolve after a team deletes branches on the Git remote. Verify behavior against your running Spring Cloud Config version and evaluate your cache policy before enabling it.
 
-## 11. Xác thực Git và quyền đọc credential
+## 11. Git authentication and credential read permissions
 
-Quyền ghi `basedir` và quyền đọc credential là hai yêu cầu khác nhau. Tiến trình cần ghi được clone nhưng chỉ nên đọc đúng credential cần thiết để truy cập repository.
+Write permission on `basedir` and read permission on credentials are two separate requirements. The process needs to write the clone, yet should only read the exact credentials needed to access the repository.
 
 ### HTTPS
 
-Với repository HTTPS riêng tư, Config Server có thể được cấp username/password hoặc token thông qua cấu hình phù hợp. Không nên nhúng token vào URL Git, vì URL có thể xuất hiện trong log, process metadata hoặc file cấu hình đã lưu.
+For private HTTPS repositories, Config Server can be supplied with a username/password or token through proper configuration. Never embed tokens into the Git URL, because the URL can appear in logs, process metadata, or saved configuration files.
 
-Ví dụ cấu trúc tham khảo:
+Reference configuration structure:
 
 ```yaml
 spring:
@@ -334,13 +334,13 @@ spring:
           password: ${CONFIG_GIT_TOKEN}
 ```
 
-`CONFIG_GIT_USERNAME` và `CONFIG_GIT_TOKEN` phải được cấp từ secret manager hoặc cơ chế secret của nền tảng. Tài khoản/token chỉ nên có quyền đọc repository cần thiết.
+`CONFIG_GIT_USERNAME` and `CONFIG_GIT_TOKEN` must be supplied from a secret manager or platform secret mechanism. The account/token should have only the required repository read permissions.
 
 ### SSH
 
-Với SSH, mount private key và `known_hosts` theo cơ chế bảo mật của nền tảng. Private key cần được đọc bởi user chạy Config Server, nhưng không cần cấp quyền ghi cho ứng dụng. Không tắt kiểm tra host key trong môi trường production chỉ để tránh lỗi kết nối; hãy cung cấp host key tin cậy.
+For SSH, mount the private key and `known_hosts` using the platform's security mechanism. The private key must be readable by the user running Config Server, without granting write permission to the application. Do not disable host key checking in production just to avoid connection errors; supply trusted host keys instead.
 
-Ví dụ các thuộc tính có thể cần cấu hình tùy phiên bản và backend:
+Example properties that may need configuration depending on version and backend:
 
 ```yaml
 spring:
@@ -354,22 +354,22 @@ spring:
           known-hosts-file: /run/secrets/git-known-hosts
 ```
 
-Tên thuộc tính và cách truyền private key có thể thay đổi theo phiên bản Spring Cloud Config. Hãy kiểm tra reference documentation của đúng release train. Không ghi private key thật vào Git hoặc đưa vào ví dụ tài liệu.
+Property names and how private keys are passed can vary by Spring Cloud Config version. Check the reference documentation for your exact release train. Never put real private keys into Git or documentation examples.
 
-## 12. Kiểm tra thư mục clone trong container
+## 12. Inspecting the clone directory inside containers
 
-Khi container không clone được repository, hãy kiểm tra theo thứ tự:
+When a container fails to clone the repository, check in order:
 
-1. Xác định user/UID/GID thực tế của tiến trình Java.
-2. Xác nhận `basedir` đã được mount đúng vào container.
-3. Kiểm tra quyền traverse trên tất cả thư mục cha.
-4. Kiểm tra user có thể tạo, sửa, đổi tên và xóa file trong `basedir`.
-5. Kiểm tra filesystem không bị mount read-only và còn dung lượng.
-6. Kiểm tra container có thể phân giải DNS và kết nối đến Git remote.
-7. Kiểm tra credential, quyền đọc repository và host key nếu dùng SSH.
-8. Kiểm tra log Git/JGit để phân biệt lỗi authentication, network, ref/branch và filesystem.
+1. Determine the actual user/UID/GID of the Java process.
+2. Confirm `basedir` is properly mounted into the container.
+3. Check traverse permissions on all parent directories.
+4. Verify the user can create, modify, rename, and delete files inside `basedir`.
+5. Check that the filesystem is not mounted read-only and has available disk space.
+6. Verify the container can resolve DNS and connect to the Git remote.
+7. Check credentials, repository read permissions, and host keys if using SSH.
+8. Inspect Git/JGit logs to distinguish authentication, network, ref/branch, and filesystem errors.
 
-Trên môi trường Linux, có thể dùng các lệnh chẩn đoán trong container hoặc debug pod:
+In Linux environments, you can run diagnostic commands inside the container or a debug pod:
 
 ```bash
 id
@@ -383,57 +383,57 @@ probe="/var/lib/config-server/git/.write-check-$$"
 df -h /var/lib/config-server/git
 ```
 
-Lệnh tạo file tạm và `rm` kiểm tra khả năng ghi/xóa dưới đúng user chạy ứng dụng. Không chạy kiểm tra này bằng root nếu ứng dụng thực tế chạy bằng user khác, vì kết quả sẽ không phản ánh quyền của tiến trình.
+Creating a temporary file and running `rm` tests write/delete capability under the exact user running the application. Do not run this check as root if the application actually runs as another user, because the results will not reflect the process's real permissions.
 
-Không đưa giá trị secret ra terminal hoặc log khi kiểm tra biến môi trường. Chỉ xác minh biến đã được cấp mà không in nội dung credential.
+Do not print secret values to the terminal or logs when checking environment variables. Only verify that the variable is set without printing credential contents.
 
-## 13. Chẩn đoán lỗi thường gặp
+## 13. Diagnosing common errors
 
-| Biểu hiện | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 | --- | --- | --- |
-| `Permission denied` khi clone | User không có quyền ghi/traverse `basedir` hoặc volume owner không phù hợp | Kiểm tra UID/GID, mount và quyền thư mục |
-| `Read-only file system` | `basedir` nằm trên root filesystem read-only hoặc volume mount sai | Mount volume ghi được và đặt `basedir` đúng đường dẫn |
-| Clone thành công lúc đầu nhưng fetch thất bại | Quyền cập nhật file/lock không đủ, volume hết dung lượng hoặc repository local bị thay đổi | Kiểm tra quyền thư mục con, dung lượng và log JGit |
-| Không tìm thấy branch/label | Sai label, branch chưa được fetch hoặc branch cũ còn trong clone | Kiểm tra remote refs, request URL và chính sách dọn branch |
-| Authentication failed | Token hết hạn, thiếu scope hoặc SSH key không được đọc | Kiểm tra secret reference, quyền đọc repo và log xác thực không chứa secret |
-| Host key verification failed | `known_hosts` thiếu hoặc host key không đúng | Cập nhật host key tin cậy và quyền đọc file |
-| Server khởi động thất bại khi clone | `clone-on-start=true` và remote/network/credential không sẵn sàng | Kiểm tra kết nối, credential, URI và quyền `basedir` |
-| Một replica trả cấu hình mới, replica khác trả cấu hình cũ | Local clone được fetch ở thời điểm khác nhau | Kiểm tra refresh-rate, log fetch và label/commit của từng instance |
-| Clone lại chậm sau mỗi lần Pod thay thế | Dùng filesystem tạm và clone phải tạo lại | Đánh giá cache, image/network, `clone-on-start` và volume persistence |
+| `Permission denied` during clone | User lacks write/traverse permissions on `basedir` or mismatched volume owner | Check UID/GID, mounts, and directory permissions |
+| `Read-only file system` | `basedir` is on a read-only root filesystem or volume mounted at wrong path | Mount a writable volume and set `basedir` to the exact path |
+| Initial clone succeeds but fetch fails | Insufficient permission to update files/locks, volume out of space, or local repo altered | Check subdirectory permissions, disk space, and JGit logs |
+| Branch/label not found | Wrong label, branch not yet fetched, or old branch remains in clone | Check remote refs, request URL, and branch cleanup policy |
+| Authentication failed | Token expired, missing scope, or SSH key unreadable | Check secret references, repo read permissions, and redacted auth logs |
+| Host key verification failed | `known_hosts` missing or incorrect host key | Update trusted host key and file read permissions |
+| Server fails to start during clone | `clone-on-start=true` and remote/network/credentials not ready | Check connectivity, credentials, URI, and `basedir` permissions |
+| One replica returns new config, another returns old config | Local clones fetched at different times | Check `refresh-rate`, fetch logs, and each instance's label/commit |
+| Slow re-cloning after every Pod replacement | Using ephemeral filesystem so clone must be recreated | Evaluate caching, image/network, `clone-on-start`, and volume persistence |
 
-Hãy dùng log ở mức phù hợp để tìm nguyên nhân, nhưng tránh bật log quá chi tiết trong thời gian dài nếu log có thể chứa URL nội bộ hoặc thông tin xác thực. Khi cần chia sẻ log để xử lý sự cố, phải loại bỏ token, username nhạy cảm và dữ liệu bí mật.
+Use appropriate log levels to find the root cause, while avoiding verbose logging for long periods if logs could contain internal URLs or authentication info. When sharing logs for incident handling, scrub tokens, sensitive usernames, and secret data.
 
-## 14. Quy trình triển khai an toàn
+## 14. Safe deployment workflow
 
-Một quy trình triển khai Config Server dùng Git backend có thể gồm:
+A deployment workflow for Config Server with a Git backend can include:
 
-1. Tạo user ứng dụng không phải root và xác định UID/GID rõ ràng.
-2. Chọn `basedir` tuyệt đối, riêng cho Config Server và nằm trên filesystem có thể ghi.
-3. Mount volume phù hợp nếu container dùng root filesystem read-only hoặc cần giữ clone qua lần thay container.
-4. Cấp quyền tối thiểu cho user chạy ứng dụng; cấp quyền đọc riêng cho credential và SSH host key.
-5. Cấu hình `uri`, label mặc định, `clone-on-start` và `refresh-rate` theo mục tiêu vận hành.
-6. Khởi động server, xác nhận clone thành công và kiểm tra endpoint cấu hình.
-7. Thử một commit mới ở repository, chờ khoảng refresh dự kiến rồi xác nhận server đọc được giá trị mới.
-8. Kiểm tra hành vi sau khi restart container/Pod để bảo đảm clone có thể được tái tạo hoặc volume được gắn lại đúng cách.
-9. Với nhiều replica, kiểm tra từng instance hoặc kiểm tra qua load balancer nhiều lần để xác nhận tính nhất quán.
-10. Ghi lại đường dẫn mount, owner, UID/GID, label, refresh policy và cách xử lý sự cố trong tài liệu vận hành.
+1. Create a non-root application user and define an explicit UID/GID.
+2. Choose an absolute `basedir` dedicated to Config Server on a writable filesystem.
+3. Mount a suitable volume if the container uses a read-only root filesystem or needs to retain the clone across container replacements.
+4. Grant least-privilege permissions to the application user; grant separate read permissions for credentials and SSH host keys.
+5. Configure `uri`, default label, `clone-on-start`, and `refresh-rate` per operational goals.
+6. Start the server, confirm the clone succeeds, and verify configuration endpoints.
+7. Test a new commit in the repository, wait the expected refresh interval, and confirm the server reads the new value.
+8. Verify behavior after restarting the container/Pod to ensure the clone can be recreated or the volume reattaches cleanly.
+9. With multiple replicas, check each instance or test repeatedly through the load balancer to verify consistency.
+10. Document mount paths, ownership, UID/GID, labels, refresh policies, and troubleshooting steps in operational docs.
 
-## 15. Checklist trước khi đưa Git backend vào production
+## 15. Pre-production Git backend checklist
 
-- [ ] Git remote là nguồn chuẩn và được sao lưu/quản lý quyền truy cập phù hợp.
-- [ ] `basedir` được cấu hình bằng đường dẫn tuyệt đối, riêng cho Config Server.
-- [ ] User chạy ứng dụng có quyền tạo, cập nhật và xóa file trong `basedir`.
-- [ ] Container root filesystem read-only vẫn có volume ghi được tại `basedir`.
-- [ ] UID/GID và quyền volume được kiểm tra dưới đúng user của tiến trình.
-- [ ] Credential được cấp từ secret manager hoặc cơ chế bảo mật của nền tảng.
-- [ ] SSH host key được xác minh; không tắt kiểm tra host key trong production.
-- [ ] `clone-on-start` và `refresh-rate` phù hợp với yêu cầu khởi động và độ trễ cập nhật.
-- [ ] `force-pull` chỉ bật khi hiểu rõ tác động đến thay đổi local.
-- [ ] Chính sách dọn branch cũ và label được xác định.
-- [ ] Mỗi replica có vùng clone riêng hoặc cơ chế chia sẻ đã được kiểm chứng.
-- [ ] Đã kiểm tra clone, fetch, restart, lỗi quyền và khả năng phục hồi từ Git remote.
+- [ ] Git remote is the source of truth and is properly backed up with access control.
+- [ ] `basedir` is configured with an absolute path dedicated to Config Server.
+- [ ] The application user has permissions to create, update, and delete files in `basedir`.
+- [ ] Containers with read-only root filesystems still have a writable volume at `basedir`.
+- [ ] UID/GID and volume permissions have been verified under the exact process user.
+- [ ] Credentials are supplied from a secret manager or platform security mechanism.
+- [ ] SSH host keys are verified; host key checking is not disabled in production.
+- [ ] `clone-on-start` and `refresh-rate` align with startup requirements and update latency tolerances.
+- [ ] `force-pull` is enabled only when its impact on local changes is fully understood.
+- [ ] Policies for cleaning up old branches and handling labels are defined.
+- [ ] Each replica has its own clone area or a verified sharing mechanism.
+- [ ] Clone, fetch, restart, permission errors, and recovery from the Git remote have been tested.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
 - [Spring Cloud Config — Git Backend](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/git-backend.html)
 - [Spring Cloud Config — Version Control Backend Filesystem Use](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/version-control-backend-filesystem-use.html)

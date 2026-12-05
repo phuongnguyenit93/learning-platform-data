@@ -1,62 +1,62 @@
-# PATCH /v2/service_instances/{instance_id} và điều kiện plan_updateable
+# PATCH /v2/service_instances/{instance_id} and the plan_updateable Condition
 
-Open Service Broker API (OSB API) sử dụng endpoint **PATCH /v2/service_instances/{instance_id}** để yêu cầu service broker cập nhật một service instance đã được provision. Request có thể thay đổi các tham số cấu hình mà broker cho phép hoặc chuyển instance sang một service plan khác nếu offering công bố khả năng cập nhật plan.
+The Open Service Broker API (OSB API) uses the **PATCH /v2/service_instances/{instance_id}** endpoint to request a service broker to update an already-provisioned service instance. The request may change configuration parameters permitted by the broker or transition the instance to another service plan if the offering advertises plan update support.
 
-Trong Spring Cloud Open Service Broker (SCOSB), nghiệp vụ này được triển khai qua abstraction **ServiceInstanceService** và phương thức xử lý update tương ứng. Broker phải xác thực request, kiểm tra instance và plan, xác định thay đổi có được phép hay không, rồi mới gọi provider. Đặc biệt, thuộc tính **plan_updateable** trong catalog là tín hiệu năng lực mà broker công bố cho platform; nó không có nghĩa mọi chuyển đổi plan đều hợp lệ.
+In Spring Cloud Open Service Broker (SCOSB), this business logic is implemented through the **ServiceInstanceService** abstraction and its corresponding update handler method. The broker must authenticate and validate the request, inspect the instance and plan, determine whether the change is allowed, and only then invoke the provider. In particular, the **plan_updateable** attribute in the catalog is a capability signal advertised by the broker to the platform; it does not mean that every plan transition is valid.
 
-Bài học thuộc module **SPRING_CLOUD_SERVICE_BROKER**, tập trung vào cấu trúc request PATCH, ý nghĩa của **plan_updateable**, quy tắc kiểm tra plan nguồn/đích, cập nhật tham số, phản hồi đồng bộ hoặc bất đồng bộ, idempotency và cách tổ chức implementation trong Spring Cloud.
+This lesson belongs to the **SPRING_CLOUD_SERVICE_BROKER** module and focuses on the PATCH request structure, the meaning of **plan_updateable**, source/target plan validation rules, parameter updates, synchronous or asynchronous responses, idempotency, and how to organize the implementation in Spring Cloud.
 
-## 1. PATCH dùng để làm gì?
+## 1. What Is PATCH Used For?
 
-Một service instance được tạo bằng request provision. Sau khi hoạt động, người dùng có thể cần thay đổi cấu hình, chẳng hạn tăng dung lượng database, thay đổi thời gian lưu backup hoặc nâng plan từ **small** lên **standard**. Platform gửi yêu cầu update đến broker, broker quyết định thay đổi có được hỗ trợ và phối hợp với provider để thực hiện.
+A service instance is created via a provision request. Once active, the user may need to modify its configuration, such as increasing database storage, changing backup retention periods, or upgrading the plan from **small** to **standard**. The platform sends an update request to the broker, and the broker decides whether the change is supported and coordinates with the provider to execute it.
 
-Endpoint chuẩn:
+Standard endpoint:
 
 ~~~http
 PATCH /v2/service_instances/{instance_id}
 ~~~
 
-**instance_id** là định danh của service instance do platform cấp và sử dụng xuyên suốt vòng đời tài nguyên. Broker dùng ID này để tìm bản ghi nội bộ, xác định provider resource ID, plan hiện tại, trạng thái và cấu hình đã provision.
+**instance_id** is the identifier of the service instance assigned by the platform and used throughout the resource lifecycle. The broker uses this ID to look up its internal record and identify the provider resource ID, current plan, state, and provisioned configuration.
 
-Luồng tổng quát:
+General flow:
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant P as Platform
     participant B as Service broker
     participant DB as Broker store
     participant V as Validator / Policy
     participant S as Service provider
 
-    User->>P: Yêu cầu thay đổi plan hoặc cấu hình
+    User->>P: Request plan or configuration change
     P->>B: PATCH /v2/service_instances/{instance_id}
-    B->>DB: Đọc instance và trạng thái hiện tại
+    B->>DB: Read instance and current state
     DB-->>B: Service, plan, provider resource, version
-    B->>V: Kiểm tra quyền và điều kiện update
-    V-->>B: Thay đổi hợp lệ
-    B->>DB: Ghi nhận operation / trạng thái
-    B->>S: Cập nhật tài nguyên
-    S-->>B: Kết quả update
-    B->>DB: Lưu plan và cấu hình mới
-    B-->>P: 200 OK hoặc 202 Accepted
+    B->>V: Check permissions and update conditions
+    V-->>B: Change is valid
+    B->>DB: Record operation / state
+    B->>S: Update resource
+    S-->>B: Update result
+    B->>DB: Save new plan and configuration
+    B-->>P: 200 OK or 202 Accepted
 ~~~
 
-PATCH không tạo một service instance mới. Nó thay đổi trạng thái mong muốn của instance đã tồn tại. Broker phải bảo toàn định danh instance và lịch sử cần thiết để những request fetch, bind, unbind hoặc deprovision tiếp theo vẫn tham chiếu đúng tài nguyên.
+PATCH does not create a new service instance. It changes the desired state of an existing instance. The broker must preserve the instance identifier and necessary history so that subsequent fetch, bind, unbind, or deprovision requests continue referencing the correct resource.
 
-## 2. Cấu trúc request update
+## 2. Update Request Structure
 
-Một request update có thể chứa các trường sau:
+An update request may contain the following fields:
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| **service_id** | ID của service offering mà instance thuộc về |
-| **plan_id** | ID plan mà platform muốn instance sử dụng sau khi update |
-| **parameters** | Các tham số cấu hình được phép cập nhật theo hợp đồng của broker |
-| **previous_values** | Thông tin giá trị trước đó mà platform biết, hỗ trợ broker nhận diện thay đổi |
-| **context** | Ngữ cảnh platform nếu được sử dụng trong môi trường triển khai |
+| **service_id** | ID of the service offering to which the instance belongs |
+| **plan_id** | ID of the plan that the platform wants the instance to use after the update |
+| **parameters** | Configuration parameters allowed to be updated according to the broker's contract |
+| **previous_values** | Information about previous values known to the platform, helping the broker identify changes |
+| **context** | Platform context if used in the deployment environment |
 
-Ví dụ request nâng cấp một database từ plan nhỏ lên plan tiêu chuẩn:
+Example request upgrading a database from a small plan to a standard plan:
 
 ~~~http
 PATCH /v2/service_instances/instance-7f31?accepts_incomplete=true
@@ -83,23 +83,23 @@ Authorization: Basic <broker-credentials>
 }
 ~~~
 
-Đây là dữ liệu minh họa. Broker cần xác định chính xác schema update mà offering công bố và những field mà phiên bản OSB API/platform đang sử dụng hỗ trợ.
+This is illustrative data. The broker needs to determine the exact update schema advertised by the offering and the fields supported by the OSB API/platform version in use.
 
-### Ý nghĩa của từng phần
+### Meaning of Each Part
 
-**service_id** xác định offering của instance. Trong một lần update thông thường, service offering không được thay đổi tùy ý. Broker phải kiểm tra service ID request gửi lên khớp với service ID đã lưu cho instance. Chuyển sang một loại dịch vụ khác thường là một quy trình migration riêng, không phải đổi service_id bằng PATCH.
+**service_id** identifies the offering of the instance. During a normal update, the service offering cannot be changed arbitrarily. The broker must verify that the service ID sent in the request matches the service ID stored for the instance. Moving to a different service type is typically a separate migration process, not changing `service_id` via PATCH.
 
-**plan_id** xác định plan đích. Nếu platform gửi plan ID khác plan hiện tại, broker phải kiểm tra khả năng plan update và chính sách chuyển đổi. Nếu plan không đổi, request vẫn có thể cập nhật các tham số được hỗ trợ.
+**plan_id** identifies the target plan. If the platform sends a plan ID different from the current plan, the broker must check plan update capability and the transition policy. If the plan has not changed, the request may still update supported parameters.
 
-**parameters** chứa cấu hình mới theo schema update. Broker phải phân biệt tham số không được gửi, tham số được gửi với giá trị null và tham số được gửi với giá trị cụ thể theo hợp đồng của offering. Không mặc định rằng mọi field bị bỏ qua đều phải reset về default.
+**parameters** contains the new configuration according to the update schema. The broker must distinguish between omitted parameters, parameters sent with a null value, and parameters sent with a specific value according to the offering's contract. Do not assume that every omitted field must be reset to its default.
 
-**previous_values** có thể cho broker biết platform đang nhìn thấy giá trị cũ nào, ví dụ plan trước đó hoặc ngữ cảnh organization/space. Đây là thông tin hỗ trợ so sánh thay đổi; broker vẫn phải đọc trạng thái authoritative từ kho lưu trữ của mình và provider khi cần. Không dùng previous_values do client gửi làm bằng chứng duy nhất về plan hoặc trạng thái hiện tại.
+**previous_values** can inform the broker what old values the platform sees, such as the previous plan or organization/space context. This is supporting information for comparing changes; the broker must still read the authoritative state from its own store and the provider when necessary. Do not use client-supplied `previous_values` as the sole proof of the current plan or state.
 
-## 3. plan_updateable là gì?
+## 3. What Is plan_updateable?
 
-Trong catalog OSB API, service definition có thuộc tính **plan_updateable** để broker công bố khả năng thay đổi plan cho service offering đó.
+In the OSB API catalog, a service definition has a **plan_updateable** attribute for the broker to advertise plan change capability for that service offering.
 
-Ví dụ catalog rút gọn:
+Abbreviated catalog example:
 
 ~~~json
 {
@@ -127,19 +127,19 @@ Ví dụ catalog rút gọn:
 }
 ~~~
 
-Khi **plan_updateable** là true, platform biết broker hỗ trợ nghiệp vụ chuyển plan cho các instance thuộc offering đó và có thể hiển thị chức năng nâng cấp/hạ cấp plan. Nếu thuộc tính bị bỏ qua hoặc là false, platform không nên cung cấp thao tác chuyển plan cho service đó.
+When **plan_updateable** is true, the platform knows that the broker supports plan transitions for instances belonging to that offering and may display plan upgrade/downgrade actions. If the attribute is omitted or false, the platform should not offer plan transition operations for that service.
 
-Cần phân biệt ba điều:
+Three things must be distinguished:
 
-1. **Năng lực ở cấp service:** plan_updateable cho biết offering có hỗ trợ thay đổi plan hay không.
-2. **Điều kiện ở cấp cặp plan:** dù offering hỗ trợ update plan, không phải mọi plan nguồn và plan đích đều có thể chuyển đổi. Ví dụ không hỗ trợ hạ cấp từ enterprise về small nếu dung lượng hiện tại vượt giới hạn small.
-3. **Điều kiện ở cấp instance:** instance cụ thể phải ở trạng thái cho phép update, caller phải có quyền và provider phải hỗ trợ thay đổi tại thời điểm request.
+1. **Service-level capability:** `plan_updateable` indicates whether the offering supports plan changes.
+2. **Plan-pair-level conditions:** even if the offering supports plan updates, not every source and target plan pair can be transitioned. For example, downgrading from enterprise to small is not supported if the current storage exceeds the small limit.
+3. **Instance-level conditions:** the specific instance must be in a state that permits updates, the caller must be authorized, and the provider must support the change at the time of the request.
 
-Do đó, **plan_updateable=true** là công bố khả năng tổng quát, không phải giấy phép tự động cho mọi chuyển đổi. Broker luôn cần kiểm tra chính sách thực tế.
+Therefore, **plan_updateable=true** is a general capability advertisement, not an automatic permit for every transition. The broker always needs to enforce actual policies.
 
-### Cài đặt thuộc tính trong Spring Cloud Open Service Broker
+### Configuring the Attribute in Spring Cloud Open Service Broker
 
-Khi dùng SCOSB, service definition được xây dựng trong catalog có thể khai báo khả năng này:
+When using SCOSB, the service definition built in the catalog can declare this capability:
 
 ~~~java
 import java.util.List;
@@ -173,43 +173,43 @@ Catalog catalog = Catalog.builder()
         .build();
 ~~~
 
-**planUpdateable(true)** được đặt trên **ServiceDefinition**, vì đây là khả năng của service offering. Nó không phải thuộc tính của từng đối tượng Plan. Broker vẫn cần kiểm tra cặp plan cụ thể trong service update.
+**planUpdateable(true)** is set on **ServiceDefinition**, because it is a capability of the service offering. It is not an attribute of each individual Plan object. The broker still needs to validate the specific plan pair during the service update.
 
-Nếu broker không hỗ trợ thay đổi plan, nên công bố **plan_updateable=false** hoặc để thuộc tính ở giá trị mặc định theo mô hình catalog của framework. Không khai báo true chỉ để platform hiển thị nút nâng cấp khi provider chưa có khả năng thực hiện.
+If the broker does not support changing plans, it should advertise **plan_updateable=false** or leave the attribute at the default value defined by the framework's catalog model. Do not declare true just so the platform displays an upgrade button when the provider is not yet capable of performing it.
 
-## 4. Phân biệt cập nhật tham số và cập nhật plan
+## 4. Distinguishing Parameter Updates from Plan Updates
 
-Một request PATCH có thể cập nhật tham số mà không đổi plan, hoặc thay đổi plan. Hai trường hợp cần kiểm tra khác nhau.
+A PATCH request may update parameters without changing the plan, or change the plan. The two cases require different validations.
 
-| Tình huống | plan_id trong request | Điều kiện chính |
+| Scenario | plan_id in request | Key conditions |
 |---|---|---|
-| Chỉ đổi tham số | Trùng plan hiện tại | Schema update cho phép các field; instance và provider hỗ trợ |
-| Nâng cấp plan | Khác plan hiện tại, plan đích cao hơn | plan_updateable=true, cặp plan được phép và provider có khả năng nâng cấp |
-| Hạ cấp plan | Khác plan hiện tại, plan đích thấp hơn | plan_updateable=true, dữ liệu/tài nguyên đáp ứng giới hạn plan đích |
-| Không hỗ trợ plan update | Khác plan hiện tại | Broker từ chối yêu cầu đổi plan |
-| Chỉ gửi plan ID hiện tại | Trùng plan hiện tại | Có thể là update tham số hoặc request không tạo thay đổi; xử lý nhất quán |
+| Parameter-only change | Matches current plan | Update schema allows the fields; instance and provider support it |
+| Plan upgrade | Different from current plan, higher target plan | `plan_updateable=true`, plan pair is permitted, and provider can upgrade |
+| Plan downgrade | Different from current plan, lower target plan | `plan_updateable=true`, data/resources meet target plan limits |
+| Plan update not supported | Different from current plan | Broker rejects the plan change request |
+| Only current plan ID sent | Matches current plan | May be a parameter update or a no-op request; handle consistently |
 
-Một số offering có thể chỉ cho phép nâng cấp chứ không cho phép hạ cấp. Một số provider yêu cầu dừng instance hoặc chạy migration trước khi chuyển plan. Chính sách này thuộc broker và provider, không thể suy ra chỉ từ thứ tự tên plan.
+Some offerings may only allow upgrades and not downgrades. Some providers require stopping the instance or running a migration before changing plans. This policy belongs to the broker and provider and cannot be inferred solely from the ordering of plan names.
 
-### Ví dụ quy tắc chuyển đổi
+### Example Transition Rules
 
-Giả sử có ba plan:
+Suppose there are three plans:
 
-| Plan | Dung lượng tối đa | Có thể chuyển đến |
+| Plan | Maximum capacity | Can transition to |
 |---|---:|---|
 | small | 100 GB | standard |
 | standard | 500 GB | enterprise |
-| enterprise | 2.000 GB | Không hỗ trợ hạ cấp trực tiếp |
+| enterprise | 2,000 GB | Direct downgrade not supported |
 
-Với instance đang ở plan **small**, yêu cầu chuyển sang **standard** có thể được chấp nhận nếu dung lượng hiện tại, quota và provider đều cho phép. Yêu cầu chuyển từ **enterprise** về **small** phải bị từ chối nếu dữ liệu hoặc cấu hình hiện tại vượt giới hạn của plan đích.
+For an instance currently on the **small** plan, a request to switch to **standard** may be accepted if current capacity, quota, and the provider allow it. A request to move from **enterprise** to **small** must be rejected if the current data or configuration exceeds the target plan's limits.
 
-Nên biểu diễn các chuyển đổi được hỗ trợ thành policy rõ ràng thay vì so sánh chuỗi tên plan hoặc giả định plan nào có giá cao hơn là plan lớn hơn.
+Supported transitions should be represented as an explicit policy rather than comparing plan name strings or assuming a higher-priced plan is a larger plan.
 
-## 5. Kiểm tra schema update của parameters
+## 5. Validating the Update Schema of Parameters
 
-Catalog có thể công bố schema riêng cho thao tác update. Schema này mô tả những tham số mà platform có thể gửi, nhưng broker vẫn phải xác thực lại.
+The catalog may advertise a dedicated schema for the update operation. This schema describes the parameters the platform may send, but the broker must still validate them server-side.
 
-Ví dụ schema update:
+Example update schema:
 
 ~~~json
 {
@@ -241,35 +241,35 @@ Ví dụ schema update:
 }
 ~~~
 
-Schema update cần được thiết kế khác schema create khi có field chỉ đặt lúc provision. Ví dụ, **databaseName** hoặc **region** có thể bất biến sau khi tạo instance; broker không nên đưa chúng vào schema update nếu không hỗ trợ thay đổi.
+The update schema needs to be designed separately from the create schema when there are fields that can only be set at provision time. For example, **databaseName** or **region** may be immutable after instance creation; the broker should not include them in the update schema if changing them is not supported.
 
-Validation phía broker nên kiểm tra:
+Broker-side validation should verify:
 
-- Field có nằm trong allowlist của thao tác update hay không.
-- Kiểu dữ liệu có đúng không; không tự ép chuỗi thành số hoặc boolean.
-- Giá trị có nằm trong giới hạn plan đích hoặc chính sách update không.
-- Các field có quan hệ với nhau hợp lệ không, ví dụ backup retention chỉ có ý nghĩa khi backup được bật.
-- Tham số có thể thay đổi ở trạng thái instance hiện tại hay không.
-- Plan mới có hỗ trợ cấu hình được gửi không.
+- Whether the field is in the allowlist of the update operation.
+- Whether the data type is correct; do not coerce strings into numbers or booleans.
+- Whether the value falls within the target plan limits or update policy.
+- Whether interdependent fields are valid together, for example backup retention only makes sense when backups are enabled.
+- Whether the parameter can be changed in the instance's current state.
+- Whether the new plan supports the submitted configuration.
 
-Với PATCH, không nên mặc định rằng request body tuân theo JSON Merge Patch. Cách hiểu các field bị bỏ qua, null và giá trị mặc định phải được định nghĩa theo hợp đồng parameters của service broker. Một số broker xem parameters là cấu hình mong muốn đầy đủ; broker khác xem đây là tập thay đổi. Phải công bố và thực thi nhất quán.
+With PATCH, do not assume the request body follows JSON Merge Patch. How omitted fields, nulls, and default values are interpreted must be defined by the service broker's parameters contract. Some brokers treat parameters as the complete desired configuration; others treat them as a set of deltas. This must be documented and enforced consistently.
 
-## 6. Quy trình xử lý PATCH ở broker
+## 6. PATCH Processing Workflow in the Broker
 
-Một luồng update có thể chia thành các bước:
+An update flow can be broken down into the following steps:
 
-1. Xác thực platform và quyền của caller.
-2. Tìm service instance bằng instance_id.
-3. Đọc service ID, plan hiện tại, cấu hình hiện tại, trạng thái và provider resource ID từ kho dữ liệu broker.
-4. Xác nhận service_id trong request khớp với service ID đã lưu cho instance.
-5. Xác định plan đích và so sánh với plan hiện tại.
-6. Nếu plan thay đổi, kiểm tra plan_updateable, cặp plan nguồn/đích và policy migration.
-7. Kiểm tra schema update, tham số, quota và giới hạn provider.
-8. Kiểm tra instance đang ở trạng thái có thể update và không có operation xung đột.
-9. Ghi nhận operation hoặc trạng thái update trước khi thực hiện side effect.
-10. Gọi provider để thay đổi cấu hình hoặc chuyển plan.
-11. Lưu plan/cấu hình mới sau khi provider xác nhận thành công.
-12. Trả response đồng bộ hoặc bất đồng bộ theo khả năng và yêu cầu của platform.
+1. Authenticate the platform and the caller's permissions.
+2. Look up the service instance by `instance_id`.
+3. Read the service ID, current plan, current configuration, state, and provider resource ID from the broker data store.
+4. Confirm that `service_id` in the request matches the service ID stored for the instance.
+5. Determine the target plan and compare it with the current plan.
+6. If the plan changed, check `plan_updateable`, the source/target plan pair, and the migration policy.
+7. Validate the update schema, parameters, quota, and provider limits.
+8. Verify that the instance is in an updatable state and has no conflicting operation.
+9. Persist the operation or update state before executing side effects.
+10. Call the provider to modify the configuration or transition the plan.
+11. Save the new plan/configuration after the provider confirms success.
+12. Return a synchronous or asynchronous response according to the capabilities and requirements of the platform.
 
 ~~~mermaid
 flowchart TD
@@ -294,13 +294,13 @@ flowchart TD
     O --> P["Return 200 or 202 workflow result"]
 ~~~
 
-Việc lưu operation và trạng thái trước khi gọi provider giúp broker phục hồi sau restart. Tuy nhiên, broker cũng cần xử lý cửa sổ lỗi: provider có thể đã áp dụng thay đổi nhưng broker chưa kịp lưu kết quả. Cơ chế idempotency và reconciliation sẽ giúp phát hiện trạng thái thật và tránh chạy migration lặp không an toàn.
+Persisting the operation and state before calling the provider helps the broker recover after a restart. However, the broker also needs to handle failure windows: the provider may have applied the change before the broker could save the result. Idempotency and reconciliation mechanisms help detect the true state and avoid re-running unsafe migrations.
 
-## 7. Triển khai update qua ServiceInstanceService
+## 7. Implementing Update via ServiceInstanceService
 
-Spring Cloud Open Service Broker cung cấp interface **ServiceInstanceService** để broker xử lý vòng đời service instance. Phần update cần sử dụng request model do framework cung cấp và chuyển dữ liệu sang lớp nghiệp vụ riêng.
+Spring Cloud Open Service Broker provides the **ServiceInstanceService** interface for brokers to handle the service instance lifecycle. The update logic should use the request model provided by the framework and delegate the data to a dedicated business logic layer.
 
-Một cấu trúc tổ chức có thể như sau:
+An organizational structure could look like this:
 
 ~~~text
 ServiceInstanceService
@@ -316,7 +316,7 @@ ServiceInstanceUpdateHandler
         +--> ProviderClient
 ~~~
 
-Ví dụ dưới đây là mã khung minh họa trách nhiệm nghiệp vụ. Tên accessor và constructor cụ thể cần đối chiếu phiên bản SCOSB trong dự án:
+The code below is a skeleton illustrating business responsibilities. Specific accessor and constructor names must be checked against the SCOSB version in the project:
 
 ~~~java
 public Mono<UpdateServiceInstanceResponse> updateServiceInstance(
@@ -344,20 +344,20 @@ public Mono<UpdateServiceInstanceResponse> updateServiceInstance(
 }
 ~~~
 
-Đây là skeleton để minh họa cách phân lớp, không phải implementation hoàn chỉnh cho mọi phiên bản SCOSB. Trong ứng dụng thật:
+This is a skeleton to illustrate layering, not a complete implementation for every SCOSB version. In a real application:
 
-- **InstanceRepository** đọc trạng thái hiện tại và kiểm soát cập nhật đồng thời.
-- **AuthorizationService** xác minh caller có quyền trên instance và tenant.
-- **PlanPolicyRepository** đọc service definition, plan đích và giới hạn.
-- **UpdateValidator** kiểm tra tham số và trạng thái.
-- **PlanTransitionPolicy** quyết định cặp plan có thể chuyển đổi.
-- **OperationRepository** lưu trạng thái và mã operation.
-- **ProviderClient** gọi API quản trị của provider.
-- Response builder được cấu hình theo kết quả đồng bộ hoặc bất đồng bộ mà handler trả về.
+- **InstanceRepository** reads the current state and controls concurrent updates.
+- **AuthorizationService** verifies that the caller has permissions on the instance and tenant.
+- **PlanPolicyRepository** reads the service definition, target plan, and limits.
+- **UpdateValidator** validates parameters and state.
+- **PlanTransitionPolicy** decides whether the plan pair can transition.
+- **OperationRepository** persists the operation state and identifier.
+- **ProviderClient** calls the provider's management API.
+- The response builder is configured based on the synchronous or asynchronous result returned by the handler.
 
-Không nên đặt logic gọi provider trong controller hoặc trong bước mapping đơn giản. Một lớp handler riêng giúp kiểm thử quy tắc chuyển plan và xử lý lỗi độc lập với giao thức HTTP.
+Do not place provider-calling logic in the controller or in a simple mapping step. A dedicated handler class allows testing plan transition rules and error handling independently of the HTTP protocol.
 
-### Ví dụ kiểm tra plan_updateable
+### Example plan_updateable Check
 
 Pseudocode:
 
@@ -368,7 +368,7 @@ void validatePlanChange(
         String targetPlanId) {
 
     if (currentPlanId.equals(targetPlanId)) {
-        return; // Không có chuyển plan; vẫn kiểm tra parameters update.
+        return; // No plan change; still validate update parameters.
     }
 
     if (!service.isPlanUpdateable()) {
@@ -383,15 +383,15 @@ void validatePlanChange(
 }
 ~~~
 
-Tên getter có thể khác tùy phiên bản model. Điều quan trọng là lấy plan_updateable từ service definition của catalog và dùng policy phía broker để kiểm tra chuyển đổi thực tế. Không lấy một boolean do client gửi trong parameters để quyết định quyền đổi plan.
+Getter names may vary depending on the model version. The key point is to retrieve `plan_updateable` from the catalog's service definition and use a broker-side policy to validate the actual transition. Do not take a boolean sent by the client in `parameters` to decide whether plan changes are permitted.
 
-## 8. Phản hồi đồng bộ và bất đồng bộ
+## 8. Synchronous and Asynchronous Responses
 
-Một update có thể hoàn thành nhanh hoặc cần thời gian dài, chẳng hạn mở rộng storage, chuyển vùng dữ liệu hoặc migrate database.
+An update may complete quickly or require a long time, such as expanding storage, relocating data, or migrating a database.
 
-### Cập nhật đồng bộ
+### Synchronous Update
 
-Nếu provider hoàn tất trong thời gian xử lý request, broker lưu trạng thái mới và trả **200 OK**. Platform có thể coi update đã hoàn tất và tiếp tục thao tác phụ thuộc.
+If the provider finishes within the request processing time, the broker saves the new state and returns **200 OK**. The platform can treat the update as complete and proceed with dependent operations.
 
 ~~~http
 HTTP/1.1 200 OK
@@ -402,15 +402,15 @@ Content-Type: application/json
 {}
 ~~~
 
-### Cập nhật bất đồng bộ
+### Asynchronous Update
 
-Nếu thao tác cần chạy nền, platform phải cho broker biết rằng nó chấp nhận xử lý bất đồng bộ bằng query parameter:
+If the operation needs to run in the background, the platform must inform the broker that it accepts asynchronous processing using the query parameter:
 
 ~~~http
 PATCH /v2/service_instances/instance-7f31?accepts_incomplete=true
 ~~~
 
-Broker có thể ghi nhận operation, trả **202 Accepted** cùng mã operation, rồi xử lý provider ở background:
+The broker can record the operation, return **202 Accepted** with an operation identifier, and process the provider change in the background:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -423,13 +423,13 @@ Content-Type: application/json
 }
 ~~~
 
-Platform dùng endpoint last_operation để theo dõi:
+The platform uses the `last_operation` endpoint to poll progress:
 
 ~~~http
 GET /v2/service_instances/instance-7f31/last_operation?operation=resize-storage-op-981
 ~~~
 
-Response trạng thái có thể biểu diễn:
+The status response may look like:
 
 ~~~json
 {
@@ -438,41 +438,41 @@ Response trạng thái có thể biểu diễn:
 }
 ~~~
 
-Khi xong, broker trả trạng thái **succeeded** hoặc **failed** theo hợp đồng OSB API. Platform không nên gửi update mới phụ thuộc vào kết quả cũ trước khi operation hiện tại đạt trạng thái kết thúc.
+When finished, the broker returns **succeeded** or **failed** per the OSB API contract. The platform should not send a new update that depends on the previous result before the current operation reaches a terminal state.
 
-Nếu broker cần xử lý bất đồng bộ nhưng platform không gửi **accepts_incomplete=true**, broker không được âm thầm nhận một operation nền mà platform không thể theo dõi. Hãy trả lỗi theo quy định OSB API cho trường hợp async không được chấp nhận (thường là **422 Unprocessable Entity** với lỗi **AsyncRequired**).
+If the broker needs to process asynchronously but the platform does not send **accepts_incomplete=true**, the broker must not silently accept a background operation that the platform cannot track. Return the OSB API-specified error for unaccepted async processing (typically **422 Unprocessable Entity** with the **AsyncRequired** error).
 
-Trong SCOSB, response update có thể được tạo với cờ async và operation identifier theo API của phiên bản thư viện. Hãy đối chiếu **UpdateServiceInstanceResponse** và tài liệu version đang dùng trước khi chọn builder method cụ thể.
+In SCOSB, the update response can be built with an async flag and operation identifier according to the library version's API. Check **UpdateServiceInstanceResponse** and the documentation for your version before choosing a specific builder method.
 
-## 9. Idempotency và xử lý request lặp
+## 9. Idempotency and Handling Duplicate Requests
 
-Platform có thể gửi lại PATCH nếu kết nối bị timeout và không nhận được response, trong khi broker hoặc provider đã bắt đầu thay đổi tài nguyên. Nếu broker coi mỗi request là một update mới, có thể chạy migration hai lần, tăng dung lượng lặp hoặc tạo operation trùng.
+The platform may resend PATCH if the connection times out without receiving a response, while the broker or provider has already started modifying the resource. If the broker treats every request as a new update, it could run a migration twice, expand storage repeatedly, or create duplicate operations.
 
-Broker nên xác định request lặp bằng tổ hợp:
+The broker should identify duplicate requests using a combination of:
 
-- instance_id và loại thao tác.
-- Service ID và plan ID đích.
-- Tham số đã chuẩn hóa.
-- Operation hiện tại và fingerprint của yêu cầu.
-- Mã operation/provider operation nếu provider cung cấp.
+- `instance_id` and operation type.
+- Service ID and target plan ID.
+- Normalized parameters.
+- Current operation and request fingerprint.
+- Operation ID / provider operation if supplied by the provider.
 
-Nếu cùng một yêu cầu đã được xử lý hoặc đang chạy, broker nên trả lại kết quả/operation hiện có theo hợp đồng thay vì tạo side effect mới. Nếu request mới xung đột với một operation đang chạy, broker cần từ chối hoặc yêu cầu platform chờ hoàn tất, theo chính sách đã định nghĩa.
+If the exact same request has already been processed or is currently running, the broker should return the existing result/operation per the contract instead of creating a new side effect. If a new request conflicts with an in-progress operation, the broker needs to reject it or ask the platform to wait for completion, according to defined policy.
 
-Không được chỉ dựa vào previous_values để quyết định request có phải retry hay không. Đây là dữ liệu do platform gửi; broker phải đối chiếu với trạng thái và operation đã lưu.
+Do not rely solely on `previous_values` to determine whether a request is a retry. That is platform-supplied data; the broker must cross-check against its stored state and operations.
 
-## 10. Cập nhật đồng thời và trạng thái instance
+## 10. Concurrent Updates and Instance State
 
-Hai người dùng hoặc hai automation có thể gửi PATCH gần như đồng thời cho cùng một instance. Ví dụ một request nâng cấp plan lên standard, request khác thay storage và gửi lại plan small. Nếu không có kiểm soát đồng thời, trạng thái cuối cùng có thể không khớp với provider.
+Two users or two automation processes might send PATCH almost simultaneously for the same instance. For example, one request upgrades the plan to standard, while another changes storage and resubmits the small plan. Without concurrency control, the final state may become inconsistent with the provider.
 
-Có thể áp dụng:
+You can apply:
 
-- **Optimistic locking:** lưu version của instance; chỉ cập nhật nếu version vẫn như lúc đọc.
-- **Pessimistic lock hoặc per-instance queue:** chỉ cho phép một update tác động lên instance tại một thời điểm.
-- **State machine:** chỉ nhận update khi instance ở trạng thái READY hoặc trạng thái cho phép đã định nghĩa.
-- **Operation ownership:** mỗi operation lưu instance ID, target plan, target parameters và trạng thái.
-- **Reconciliation:** đối chiếu trạng thái broker với provider sau timeout, crash hoặc lỗi một phần.
+- **Optimistic locking:** store the instance version; only update if the version remains the same as when read.
+- **Pessimistic lock or per-instance queue:** allow only one update to affect an instance at a time.
+- **State machine:** only accept updates when the instance is in READY or another defined permissible state.
+- **Operation ownership:** each operation stores instance ID, target plan, target parameters, and status.
+- **Reconciliation:** reconcile broker state with the provider after timeouts, crashes, or partial failures.
 
-Ví dụ chuyển trạng thái:
+Example state transitions:
 
 ~~~mermaid
 stateDiagram-v2
@@ -485,52 +485,52 @@ stateDiagram-v2
     READY --> DEPROVISIONING: DELETE
 ~~~
 
-Không nên chuyển instance về READY ngay khi gửi request provider. Chỉ đánh dấu update thành công khi provider đã xác nhận thay đổi và broker đã lưu trạng thái mới nhất. Nếu provider thực hiện một phần, broker phải ghi nhận trạng thái lỗi và có quy trình khôi phục hoặc reconcile rõ ràng.
+Do not transition the instance back to READY immediately upon sending the provider request. Mark the update as succeeded only when the provider has confirmed the change and the broker has persisted the latest state. If the provider performs a partial update, the broker must record the failure state and have a clear recovery or reconciliation procedure.
 
-## 11. Xử lý lỗi trong quá trình update
+## 11. Error Handling During Update
 
-Broker nên phân biệt lỗi validation, lỗi chính sách, lỗi trạng thái và lỗi provider.
+The broker should distinguish between validation errors, policy errors, state errors, and provider errors.
 
-| Tình huống | Hướng xử lý |
+| Scenario | Handling approach |
 |---|---|
-| instance_id không tồn tại | Trả lỗi not found theo OSB API |
-| service_id không khớp instance | Từ chối request |
-| Offering không bật plan_updateable nhưng plan ID thay đổi | Từ chối yêu cầu đổi plan |
-| Plan đích không tồn tại hoặc đã ngừng nhận update | Từ chối theo policy |
-| Cặp plan không hỗ trợ chuyển đổi | Trả lỗi nghiệp vụ có mô tả |
-| Parameters sai kiểu hoặc vượt giới hạn | Trả lỗi invalid parameters |
-| Instance đang provision/update/deprovision | Từ chối hoặc yêu cầu chờ theo state machine |
-| Caller không có quyền | Trả lỗi authorization, không tiết lộ dữ liệu tenant khác |
-| Provider timeout | Theo dõi operation, retry an toàn hoặc reconcile |
-| Lưu trạng thái broker thất bại sau khi provider đổi thành công | Ghi nhận tình huống không nhất quán và reconcile |
+| `instance_id` does not exist | Return not found error per OSB API |
+| `service_id` does not match instance | Reject request |
+| Offering does not enable `plan_updateable` but plan ID changes | Reject plan change request |
+| Target plan does not exist or no longer accepts updates | Reject per policy |
+| Plan pair does not support transition | Return descriptive business error |
+| Parameters have wrong type or exceed limits | Return invalid parameters error |
+| Instance is currently provisioning/updating/deprovisioning | Reject or ask to wait per state machine |
+| Caller lacks permission | Return authorization error without leaking another tenant's data |
+| Provider timeout | Track operation, retry safely, or reconcile |
+| Broker state persistence fails after provider succeeds | Record inconsistency and reconcile |
 
-Không trả stack trace, SQL, thông tin xác thực provider hoặc dữ liệu nội bộ trong response. Mỗi lỗi nên có correlation ID để đội vận hành liên kết request, operation và provider call trong log.
+Do not return stack traces, SQL, provider credentials, or internal data in responses. Every error should include a correlation ID so operations teams can link the request, operation, and provider call in logs.
 
-Nếu provider timeout, không được mặc định rằng provider chưa thực hiện thay đổi. Request có thể đã đến provider và được áp dụng trước khi kết nối đứt. Broker cần truy vấn trạng thái provider hoặc sử dụng operation ID/idempotency key của provider để xác định kết quả trước khi retry.
+If the provider times out, do not assume the provider has not applied the change. The request may have reached the provider and been applied before the connection dropped. The broker needs to query provider status or use the provider's operation ID/idempotency key to determine the outcome before retrying.
 
-## 12. Kiểm thử PATCH và plan_updateable
+## 12. Testing PATCH and plan_updateable
 
-Cần kiểm thử cả metadata catalog lẫn hành vi endpoint update.
+Both catalog metadata and update endpoint behavior must be tested.
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| plan_updateable=false, plan ID không đổi | Có thể update parameters nếu schema và policy cho phép |
-| plan_updateable=false, plan ID thay đổi | Request đổi plan bị từ chối |
-| plan_updateable=true, chuyển cặp plan được phép | Provider nhận đúng yêu cầu update |
-| plan_updateable=true, cặp plan bị cấm | Request bị từ chối trước side effect |
-| Parameters update hợp lệ | Broker cập nhật và lưu cấu hình mới |
-| Parameters có field lạ | Validation thất bại, provider không được gọi |
-| Thiếu hoặc sai service ID | Request bị từ chối |
-| Instance không tồn tại | Trả lỗi not found |
-| Instance đang có operation | Không chạy update xung đột |
-| Provider hoàn tất đồng bộ | Trả 200 và lưu trạng thái mới |
-| Provider cần xử lý nền, platform chấp nhận async | Trả 202 và operation ID |
-| Provider cần xử lý nền, platform không chấp nhận async | Trả lỗi AsyncRequired phù hợp |
-| Retry cùng request | Không tạo side effect trùng |
-| Hai PATCH đồng thời | Version/lock ngăn ghi đè không nhất quán |
-| Provider thành công nhưng broker restart trước khi lưu | Reconciliation phục hồi trạng thái đúng |
+| `plan_updateable=false`, plan ID unchanged | Parameters can be updated if schema and policy allow |
+| `plan_updateable=false`, plan ID changed | Plan change request is rejected |
+| `plan_updateable=true`, permitted plan pair transition | Provider receives the expected update request |
+| `plan_updateable=true`, forbidden plan pair | Request is rejected before side effects |
+| Valid update parameters | Broker updates and persists new configuration |
+| Parameters contain unknown field | Validation fails; provider is not called |
+| Missing or wrong service ID | Request is rejected |
+| Instance does not exist | Return not found error |
+| Instance has an active operation | Conflicting update is not executed |
+| Provider completes synchronously | Return 200 and save new state |
+| Provider needs background processing, platform accepts async | Return 202 and operation ID |
+| Provider needs background processing, platform does not accept async | Return appropriate `AsyncRequired` error |
+| Retry of same request | Does not create duplicate side effects |
+| Two concurrent PATCH requests | Version/lock prevents inconsistent overwrites |
+| Provider succeeds but broker restarts before saving | Reconciliation recovers correct state |
 
-Ví dụ unit test cho policy chuyển plan:
+Example unit test for plan transition policy:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -572,33 +572,32 @@ class PlanTransitionPolicyTest {
 }
 ~~~
 
-Đây là ví dụ test cho lớp policy độc lập; implementation thực tế cần inject transition matrix và exception của dự án. Ngoài unit test, nên có HTTP integration test gửi PATCH trực tiếp đến broker, xác minh status code, body, operation polling và việc provider chỉ được gọi khi request hợp lệ.
+This is a test example for an independent policy class; real implementations should inject the project's transition matrix and exceptions. Beyond unit tests, there should be HTTP integration tests sending PATCH directly to the broker, verifying status codes, bodies, operation polling, and that the provider is only invoked when the request is valid.
 
-## 13. Checklist triển khai update an toàn
+## 13. Safe Update Implementation Checklist
 
-Trước khi công bố khả năng update cho một service offering, kiểm tra các điểm sau:
+Before advertising update capability for a service offering, verify the following points:
 
-- Service definition khai báo plan_updateable đúng với khả năng thật của broker.
-- Schema catalog có schema update phù hợp với parameters được hỗ trợ.
-- Broker xác minh service_id, instance ID, plan hiện tại và plan đích.
-- Policy chuyển plan được định nghĩa rõ theo từng cặp plan.
-- Validation parameters, quota, authorization và trạng thái chạy trước side effect.
-- Provider API hỗ trợ update hoặc có quy trình migration tương ứng.
-- Operation được lưu bền vững và có thể polling sau restart.
-- Retry không lặp side effect; request đồng thời được kiểm soát.
-- Broker lưu plan/cấu hình mới sau khi provider xác nhận.
-- Có reconciliation cho tình huống provider thành công nhưng broker chưa ghi được kết quả.
-- Response và log không làm lộ secret.
-- Unit test, HTTP integration test và contract test với platform đã được chuẩn bị.
+- The service definition declares `plan_updateable` accurately reflecting the broker's real capabilities.
+- The catalog schema includes an update schema matching the supported parameters.
+- The broker verifies `service_id`, instance ID, current plan, and target plan.
+- Plan transition policies are clearly defined per plan pair.
+- Parameter, quota, authorization, and state validations run before side effects.
+- The provider API supports updates or has an appropriate migration workflow.
+- Operations are persisted durably and can be polled after a restart.
+- Retries do not repeat side effects; concurrent requests are controlled.
+- The broker saves the new plan/configuration after the provider confirms.
+- Reconciliation exists for cases where the provider succeeds before the broker records the result.
+- Responses and logs do not leak secrets.
+- Unit tests, HTTP integration tests, and platform contract tests are in place.
 
-## Kết luận
+## Conclusion
 
-**PATCH /v2/service_instances/{instance_id}** cho phép platform yêu cầu broker cập nhật cấu hình hoặc plan của một service instance đã tồn tại. Thuộc tính **plan_updateable** trong service definition công bố rằng offering có hỗ trợ thay đổi plan; broker vẫn phải kiểm tra plan nguồn, plan đích, trạng thái instance, quota, quyền và khả năng của provider. Trong Spring Cloud Open Service Broker, hãy đặt nghiệp vụ update trong **ServiceInstanceService**, tách validation và transition policy, lưu operation bền vững, xử lý đồng bộ/bất đồng bộ đúng OSB API và bảo đảm retry an toàn. Khi các điều kiện này được thực hiện nhất quán, platform có thể cung cấp trải nghiệm nâng cấp dịch vụ mà broker vẫn kiểm soát được vòng đời và trạng thái tài nguyên.
+**PATCH /v2/service_instances/{instance_id}** enables a platform to ask a broker to update the configuration or plan of an existing service instance. The **plan_updateable** attribute in the service definition advertises that the offering supports plan changes; the broker must still verify the source plan, target plan, instance state, quotas, permissions, and provider capabilities. In Spring Cloud Open Service Broker, place update logic inside **ServiceInstanceService**, separate validation and transition policies, persist operations durably, handle synchronous/asynchronous flows per the OSB API, and guarantee safe retries. When these conditions are consistently enforced, the platform can provide a service upgrade experience while the broker retains full control over resource lifecycle and state.
 
-## Tài liệu tham khảo
+## References
 
-- [Open Service Broker API Specification — Updating a Service Instance](https://github.com/cloudfoundry/servicebroker/blob/master/spec.md) — request PATCH, previous_values, accepts_incomplete, last_operation và catalog capability.
-- [Spring Cloud Open Service Broker Reference Documentation](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/reference/) — ServiceInstanceService, request/response model và xử lý operation.
-- [Spring Cloud Open Service Broker — ServiceDefinition API](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/apidocs/org/springframework/cloud/servicebroker/model/catalog/ServiceDefinition.html) — mô hình catalog và thuộc tính planUpdateable.
-- [Spring Cloud Open Service Broker — UpdateServiceInstanceResponse API](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/apidocs/org/springframework/cloud/servicebroker/model/instance/UpdateServiceInstanceResponse.html) — response cho thao tác update.
-
+- [Open Service Broker API Specification — Updating a Service Instance](https://github.com/cloudfoundry/servicebroker/blob/master/spec.md) — PATCH request, `previous_values`, `accepts_incomplete`, `last_operation`, and catalog capabilities.
+- [Spring Cloud Open Service Broker Reference Documentation](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/reference/) — `ServiceInstanceService`, request/response models, and operation handling.
+- [Spring Cloud Open Service Broker — ServiceDefinition API](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/apidocs/org/springframework/cloud/servicebroker/model/catalog/ServiceDefinition.html) — catalog model and the `planUpdateable` property.
+- [Spring Cloud Open Service Broker — UpdateServiceInstanceResponse API](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/apidocs/org/springframework/cloud/servicebroker/model/instance/UpdateServiceInstanceResponse.html) — response for the update operation.

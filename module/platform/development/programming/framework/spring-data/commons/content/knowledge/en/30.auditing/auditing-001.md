@@ -1,30 +1,30 @@
-# Thông tin ai tạo/sửa và thời điểm tạo/sửa entity
+# Tracking Who Created/Modified an Entity and When
 
-## 1. Auditing trả lời những câu hỏi nào?
+## 1. What questions does auditing answer?
 
-Trong một ứng dụng quản lý dữ liệu, ngoài nội dung nghiệp vụ như tiêu đề ghi chú hoặc trạng thái đơn hàng, thường cần biết:
+In a data-management application, beyond business content such as a note title or order status, you often need to know:
 
-- Ai tạo entity?
-- Entity được tạo vào thời điểm nào?
-- Ai thực hiện lần sửa gần nhất?
-- Lần sửa gần nhất xảy ra khi nào?
+- Who created the entity?
+- When was the entity created?
+- Who performed the most recent modification?
+- When did the most recent modification occur?
 
-Spring Data cung cấp auditing để điền các metadata này trong những đường persistence có tích hợp tương ứng. Domain khai báo những thuộc tính cần theo dõi; ứng dụng cấu hình nguồn người thực hiện, nguồn thời gian và bật hạ tầng của store.
+Spring Data provides auditing to populate this metadata along persistence paths that integrate with it. The domain declares the properties to track; the application configures the actor source, the time source, and enables the store's auditing infrastructure.
 
-Bài học thuộc chương **Auditing** của module `SPRING_DATA_COMMONS`. Các annotation và SPI dùng chung giúp mô tả nhu cầu, nhưng việc kích hoạt và checkpoint đọc/ghi phụ thuộc module như MongoDB, JPA hoặc Relational. Không thể chỉ thêm annotation rồi giả định mọi đường ghi đều tự cập nhật metadata.
+This lesson belongs to the **Auditing** chapter of the `SPRING_DATA_COMMONS` module. The shared annotations and SPIs describe the requirement, while activation and read/write checkpoints depend on modules such as MongoDB, JPA, or Relational. You cannot simply add annotations and assume every write path will automatically update the metadata.
 
-Theo tài liệu Commons, có thể khai báo metadata bằng annotation hoặc interface, và phải bật auditing để đăng ký hạ tầng cần thiết. [Spring Data Commons Auditing](https://docs.spring.io/spring-data/commons/reference/auditing.html).
+According to the Commons documentation, you can declare metadata using annotations or interfaces, and you must enable auditing to register the required infrastructure. [Spring Data Commons Auditing](https://docs.spring.io/spring-data/commons/reference/auditing.html).
 
-## 2. Bốn thuộc tính thường gặp
+## 2. Four common properties
 
-| Annotation | Thuộc tính minh họa | Ý nghĩa |
+| Annotation | Example property | Meaning |
 | --- | --- | --- |
-| `@CreatedBy` | `createdBy` | Người hoặc tác nhân được ghi nhận khi tạo entity |
-| `@CreatedDate` | `createdAt` | Mốc thời gian được ghi nhận khi tạo entity |
-| `@LastModifiedBy` | `lastModifiedBy` | Người hoặc tác nhân của lần sửa gần nhất được auditing xử lý |
-| `@LastModifiedDate` | `lastModifiedAt` | Mốc thời gian của lần sửa gần nhất được auditing xử lý |
+| `@CreatedBy` | `createdBy` | User or actor recorded when the entity is created |
+| `@CreatedDate` | `createdAt` | Timestamp recorded when the entity is created |
+| `@LastModifiedBy` | `lastModifiedBy` | User or actor of the most recent modification handled by auditing |
+| `@LastModifiedDate` | `lastModifiedAt` | Timestamp of the most recent modification handled by auditing |
 
-Các annotation nằm trong package:
+The annotations reside in the package:
 
 ```java
 org.springframework.data.annotation.CreatedBy
@@ -33,58 +33,58 @@ org.springframework.data.annotation.LastModifiedBy
 org.springframework.data.annotation.LastModifiedDate
 ```
 
-Tên field không bắt buộc phải giống tên annotation. Ví dụ, `createdAt` vẫn biểu diễn thời điểm tạo nếu được gắn `@CreatedDate`.
+Field names do not have to match the annotation names. For example, `createdAt` still represents the creation timestamp if it is annotated with `@CreatedDate`.
 
-Có thể chọn chỉ theo dõi một phần thông tin. Nếu ứng dụng chỉ cần ngày tạo và ngày sửa, không bắt buộc cung cấp auditor để lấy danh tính. Ngược lại, nếu dùng hai annotation về người thực hiện, cần nguồn cung cấp auditor phù hợp với kiểu dữ liệu đã khai báo.
+You can choose to track only a subset of this information. If the application only needs creation and modification dates, you are not required to provide an auditor source to resolve identity. Conversely, if you use the two actor annotations, you need an auditor provider that matches the declared data type.
 
-### 2.1. Diễn biến dữ liệu khi tạo rồi cập nhật
+### 2.1. How data evolves on creation and updates
 
-Giả sử hệ thống coi lần tạo cũng là lần sửa đầu tiên:
+Suppose the system treats creation as the first modification as well:
 
-| Thao tác | `createdBy` | `createdAt` | `lastModifiedBy` | `lastModifiedAt` |
+| Operation | `createdBy` | `createdAt` | `lastModifiedBy` | `lastModifiedAt` |
 | --- | --- | --- | --- | --- |
-| `user-101` tạo ghi chú tại `t0` | `user-101` | `t0` | `user-101` | `t0` |
-| `user-202` sửa ghi chú tại `t1` | Giữ `user-101` | Giữ `t0` | `user-202` | `t1` |
-| `user-303` sửa tiếp tại `t2` | Giữ `user-101` | Giữ `t0` | `user-303` | `t2` |
+| `user-101` creates note at `t0` | `user-101` | `t0` | `user-101` | `t0` |
+| `user-202` edits note at `t1` | Keeps `user-101` | Keeps `t0` | `user-202` | `t1` |
+| `user-303` edits again at `t2` | Keeps `user-101` | Keeps `t0` | `user-303` | `t2` |
 
-Bảng minh họa yêu cầu khi auditor thay đổi theo từng thao tác và entity được nhận diện đúng là mới hoặc đã tồn tại. Nó không có nghĩa Spring Data tự biết các mã người dùng này nếu ứng dụng chưa cung cấp chúng.
+The table illustrates what is expected when the auditor changes per operation and the entity is correctly recognized as new or existing. It does not mean Spring Data knows these user IDs automatically if the application has not provided them.
 
-Sau lần sửa thứ hai, bốn field không còn chứa riêng thông tin `user-202` tại `t1`. Nếu cần đầy đủ mọi phiên bản, nội dung trước/sau hoặc lý do thay đổi, phải có cơ chế lưu lịch sử bổ sung.
+After the second edit, the four fields no longer separately retain `user-202` at `t1`. If you need every version, before/after values, or the reason for changes, you must add a dedicated history mechanism.
 
-## 3. Cơ chế gồm những phần nào?
+## 3. What parts make up the mechanism?
 
-Một đường auditing có thể được hình dung như sau:
+An auditing flow can be pictured as follows:
 
 ```text
-Ứng dụng tạo hoặc thay đổi entity
-  -> gọi đường persistence có hỗ trợ
-  -> hạ tầng xác định tạo mới hay cập nhật
-  -> lấy auditor từ nguồn danh tính
-  -> lấy thời gian từ nguồn thời gian
-  -> điền các thuộc tính auditing phù hợp
-  -> mapper/provider thực hiện persistence
+Application creates or modifies an entity
+  -> calls a supported persistence path
+  -> infrastructure determines whether it is a create or an update
+  -> retrieves the auditor from the identity source
+  -> retrieves the timestamp from the time source
+  -> populates the appropriate auditing properties
+  -> mapper/provider performs persistence
 ```
 
-Đây là sơ đồ trách nhiệm, không mô tả một thứ tự callback cố định cho mọi store.
+This is a diagram of responsibilities, not a fixed callback order across every store.
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| Entity và auditing metadata | Cho biết thuộc tính nào cần được điền |
-| `AuditorAware<T>` | Cung cấp người hoặc tác nhân hiện tại cho hạ tầng đồng bộ |
-| `ReactiveAuditorAware<T>` | Cung cấp auditor trong reactive flow |
-| `DateTimeProvider` | Cung cấp thời gian dùng cho auditing |
-| Hạ tầng của module store | Gắn auditing vào vòng đời persistence |
-| Cơ chế nhận diện entity mới | Giúp chọn ghi metadata tạo hay sửa trong đường có sử dụng chiến lược này |
+| Entity and auditing metadata | Specifies which properties need to be populated |
+| `AuditorAware<T>` | Provides the current user or actor for synchronous infrastructure |
+| `ReactiveAuditorAware<T>` | Provides the auditor in a reactive flow |
+| `DateTimeProvider` | Provides the timestamp used for auditing |
+| Store module infrastructure | Hooks auditing into the persistence lifecycle |
+| New-entity detection mechanism | Helps choose whether to write creation or modification metadata on paths that use this strategy |
 
-Ví dụ MongoDB triển khai auditing bằng `AuditingEntityCallback`, một `BeforeConvertCallback`, để điền metadata vào entity trước bước chuyển đổi. [AuditingEntityCallback](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/core/mapping/event/AuditingEntityCallback.html).
+For example, MongoDB implements auditing via `AuditingEntityCallback`, a `BeforeConvertCallback`, to populate metadata on the entity before conversion. [AuditingEntityCallback](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/core/mapping/event/AuditingEntityCallback.html).
 
-Vì vậy, tạo một object bằng `new` chưa có nghĩa các field đã được điền. Metadata được xử lý khi object đi qua checkpoint tương ứng của hạ tầng đã cấu hình.
+Therefore, instantiating an object with `new` does not mean the fields are already populated. Metadata is processed when the object passes through the corresponding checkpoint of the configured infrastructure.
 
-## 4. Chọn kiểu dữ liệu cho người thực hiện và thời gian
+## 4. Choosing data types for the actor and timestamp
 
-### 4.1. Người thực hiện là một khái niệm của ứng dụng
+### 4.1. The actor is an application-level concept
 
-Ví dụ trong bài lưu auditor bằng `String` chứa mã định danh ổn định:
+The example in this lesson stores the auditor as a `String` containing a stable identifier:
 
 ```java
 @CreatedBy
@@ -94,19 +94,19 @@ private String createdBy;
 private String lastModifiedBy;
 ```
 
-Khi đó provider cần cung cấp kiểu tương ứng:
+The provider then needs to supply the matching type:
 
 ```java
 AuditorAware<String>
 ```
 
-`T` trong `AuditorAware<T>` là kiểu của auditor, không phải kiểu ID của entity đang được lưu. Một entity có ID `Long` vẫn có thể lưu `createdBy` dạng String nếu đó là thiết kế danh tính của ứng dụng.
+`T` in `AuditorAware<T>` is the auditor's type, not the ID type of the entity being saved. An entity with a `Long` ID can still store `createdBy` as a `String` if that is the application's identity design.
 
-Có thể sử dụng UUID hoặc một kiểu người dùng khác nếu module mapping hỗ trợ. Nếu lưu cả đối tượng người dùng thay vì mã tham chiếu, phải làm rõ quan hệ, cách ánh xạ và việc đọc dữ liệu ở store đó; không giả định mọi module xử lý giống JPA relationship.
+You can use a UUID or another user type if the mapping module supports it. If you store the entire user object rather than a reference identifier, you must clarify the relationship, mapping strategy, and data-reading behavior in that store; do not assume every module behaves like a JPA relationship.
 
-Mã định danh ổn định và tên hiển thị cũng có ý nghĩa khác nhau. Nếu lưu một tên có thể đổi, bản ghi cũ có thể không còn cho biết rõ tài khoản nào đã thực hiện thao tác. Nếu cần cả tên tại thời điểm thao tác, thiết kế snapshot riêng thay vì nhầm nó với identity của auditor.
+A stable identifier and a display name also have different meanings. If you store a mutable name, old records may no longer clearly identify which account performed the action. If you also need the name at the time of the operation, design a separate snapshot instead of confusing it with the auditor's identity.
 
-### 4.2. Ví dụ chọn Instant cho mốc thời gian
+### 4.2. Example of choosing Instant for timestamps
 
 ```java
 @CreatedDate
@@ -116,20 +116,20 @@ private Instant createdAt;
 private Instant lastModifiedAt;
 ```
 
-`Instant` biểu diễn một mốc trên trục thời gian. Khi hiển thị cho người dùng, có thể chuyển mốc đó sang múi giờ cần thiết, thay vì lưu một chuỗi đã định dạng theo giao diện.
+`Instant` represents a point on the timeline. When displaying it to a user, you can convert that instant to the required time zone instead of storing a UI-formatted string.
 
-Ví dụ:
+Example:
 
 ```text
-Mốc lưu/trao đổi: 2026-11-25T02:00:00Z
-Hiển thị tại UTC+07:00: 09:00 ngày 25/11/2026
+Stored/exchanged timestamp: 2026-11-25T02:00:00Z
+Displayed at UTC+07:00: 09:00 on 25/11/2026
 ```
 
-Việc chọn kiểu còn phải phù hợp với converter, provider và độ chính xác store hỗ trợ. Không dùng giả định độ chính xác nanosecond của Java để khẳng định database luôn giữ nguyên mọi chữ số sau giây.
+Type selection must also match the converters, provider, and precision supported by the store. Do not assume Java's nanosecond precision guarantees the database will always preserve every sub-second digit.
 
-## 5. Ví dụ entity đầy đủ với MongoDB
+## 5. Complete entity example with MongoDB
 
-Ví dụ sau dùng một ghi chú có title là dữ liệu nghiệp vụ. ID/version phục vụ persistence, còn bốn field audit do hạ tầng điền.
+The following example uses a note whose title is business data. ID/version serve persistence, while the four audit fields are populated by the infrastructure.
 
 ```java
 import java.time.Instant;
@@ -190,9 +190,9 @@ public class Note {
 }
 ```
 
-Lớp không cung cấp thao tác nghiệp vụ để tự đổi người tạo hoặc thời điểm tạo. Tuy nhiên, việc không có setter không phải một cơ chế bảo vệ mọi đường ghi dữ liệu. API cần nhận DTO phù hợp và chỉ áp dụng những thay đổi nghiệp vụ được phép.
+The class does not expose business methods to manually change the creator or creation time. However, the absence of setters is not a safeguard across all data write paths. The API must accept appropriate DTOs and apply only permitted business changes.
 
-Entity dùng kiểu `Long` nullable cho version. Ví dụ không tự khởi tạo version; để hạ tầng của store quản lý. Các thuộc tính auditing cũng không được điền sẵn bằng giá trị tùy ý trong constructor.
+The entity uses a nullable `Long` for `version`. The example does not initialize `version` manually; it lets the store infrastructure manage it. The auditing properties are likewise not pre-populated with arbitrary values in the constructor.
 
 Repository:
 
@@ -203,11 +203,11 @@ public interface NoteRepository extends MongoRepository<Note, String> {
 }
 ```
 
-Các đoạn mã này thuộc một ứng dụng MongoDB đã có kết nối và cấu hình repository phù hợp. Annotation mapping MongoDB không được dùng thay cho `@Entity` của một ứng dụng JPA.
+These snippets belong to a MongoDB application with a configured connection and repository setup. MongoDB mapping annotations must not be used in place of `@Entity` in a JPA application.
 
-## 6. Bật auditing và cung cấp hai nguồn dữ liệu
+## 6. Enabling auditing and providing the two data sources
 
-### 6.1. Cấu hình chạy thử với auditor cố định
+### 6.1. Test configuration with a fixed auditor
 
 ```java
 import java.time.Clock;
@@ -243,21 +243,21 @@ public class NoteAuditingConfiguration {
 }
 ```
 
-`demo-user` chỉ phục vụ quan sát cơ chế: mọi thao tác trong cấu hình này đều nhận cùng một auditor. Cấu hình đó không nhận diện người đăng nhập. Khi tích hợp nguồn danh tính thật, thay implementation provider bằng nguồn được ứng dụng quản lý.
+`demo-user` is only for observing the mechanism: every operation under this configuration receives the same auditor. That setup does not identify the logged-in user. When integrating a real identity source, replace the provider implementation with a source managed by the application.
 
-Hai tham chiếu bean được khai báo tường minh để biết provider nào được dùng. Với nhiều bean auditor, không để việc lựa chọn trở nên mơ hồ. Cấu hình MongoDB hỗ trợ `@EnableMongoAuditing` và lựa chọn provider bằng `auditorAwareRef`. [MongoDB Auditing](https://docs.spring.io/spring-data/mongodb/reference/mongodb/auditing.html).
+Both bean references are declared explicitly so it is clear which provider is used. When multiple auditor beans exist, do not leave the selection ambiguous. MongoDB configuration supports `@EnableMongoAuditing` and selects the provider via `auditorAwareRef`. [MongoDB Auditing](https://docs.spring.io/spring-data/mongodb/reference/mongodb/auditing.html).
 
-### 6.2. Vai trò của AuditorAware
+### 6.2. Role of AuditorAware
 
-Hợp đồng cốt lõi:
+Core contract:
 
 ```java
 Optional<T> getCurrentAuditor();
 ```
 
-Auditor có thể là một người dùng, tài khoản dịch vụ hoặc tác nhân chạy job. Spring Data gọi provider để lấy giá trị; nó không tự suy ra actor từ tên thread, địa chỉ IP hoặc một field trong request. [AuditorAware](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/AuditorAware.html).
+An auditor can be a user, a service account, or a job runner. Spring Data calls the provider to obtain the value; it does not infer the actor from a thread name, IP address, or a request field. [AuditorAware](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/AuditorAware.html).
 
-Một cách tách nguồn danh tính của ứng dụng:
+One way to decouple the application's identity source:
 
 ```java
 import java.util.Optional;
@@ -267,7 +267,7 @@ public interface ActorSource {
 }
 ```
 
-Sau đó thay bean `currentAuditor` của ví dụ bằng:
+Then replace the example's `currentAuditor` bean with:
 
 ```java
 @Bean
@@ -276,17 +276,17 @@ AuditorAware<String> currentAuditor(ActorSource actorSource) {
 }
 ```
 
-`ActorSource` ở đây do ứng dụng định nghĩa, không phải interface của Spring Data. Implementation có thể đọc danh tính đã xác thực hoặc context được thiết lập cho một job. Ứng dụng phải đăng ký implementation tương ứng trước khi dùng cấu hình này.
+`ActorSource` here is defined by the application, not a Spring Data interface. The implementation can read the authenticated identity or the context established for a job. The application must register a corresponding implementation before using this configuration.
 
-Không trả null thay cho `Optional`. Nếu không biết auditor, `Optional.empty()` diễn đạt việc không có giá trị auditor mới được cung cấp. Nó không tự gán `system`, không tự từ chối thao tác lưu và không phải lệnh xóa một người sửa cũ.
+Do not return `null` instead of `Optional`. When the auditor is unknown, `Optional.empty()` expresses that no new auditor value is provided. It does not automatically assign `system`, reject the save operation, or act as a command to clear a previous modifier.
 
-Nếu nghiệp vụ bắt buộc xác định người thực hiện, hãy kiểm tra điều kiện đó trong hợp đồng xử lý của ứng dụng thay vì coi việc thiếu auditor là một cơ chế kiểm soát truy cập.
+If the business rules require identifying the actor, validate that condition in the application's processing contract rather than treating a missing auditor as an access-control mechanism.
 
-### 6.3. Vai trò của DateTimeProvider
+### 6.3. Role of DateTimeProvider
 
-`DateTimeProvider` trả `Optional<TemporalAccessor>` để cung cấp mốc dùng cho ngày tạo/sửa. Trong ví dụ, nguồn là `Instant.now(auditClock)`. [DateTimeProvider](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/auditing/DateTimeProvider.html).
+`DateTimeProvider` returns an `Optional<TemporalAccessor>` to supply the timestamp used for creation/modification dates. In the example, the source is `Instant.now(auditClock)`. [DateTimeProvider](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/auditing/DateTimeProvider.html).
 
-Tách `Clock` thành dependency cho phép kiểm soát thời gian khi thực hành hoặc kiểm thử. Ví dụ tạo một clock cố định:
+Extracting `Clock` as a dependency lets you control time during practice or testing. Example of creating a fixed clock:
 
 ```java
 Clock fixed = Clock.fixed(
@@ -294,84 +294,84 @@ Clock fixed = Clock.fixed(
         java.time.ZoneOffset.UTC);
 ```
 
-Để dùng clock đó trong kiểm chứng tích hợp, phải nối nó vào `DateTimeProvider` đang được auditing sử dụng. Tạo một biến local `fixed` không tự thay đổi clock của application context.
+To use that clock in integration verification, you must wire it into the `DateTimeProvider` used by auditing. Creating a local `fixed` variable does not automatically change the application context's clock.
 
-## 7. Quan sát lần tạo và lần sửa
+## 7. Observing creation and modification
 
-### 7.1. Tạo mới
+### 7.1. Creation
 
 ```java
-Note draft = new Note("Tìm hiểu Spring Data auditing");
+Note draft = new Note("Learn Spring Data auditing");
 Note saved = repository.save(draft);
 ```
 
-Khi cấu hình demo ở mục 6 được sử dụng và entity đi qua đường lưu có auditing, các field về người thực hiện nhận `demo-user`; các field thời gian được điền từ provider.
+When the demo configuration in section 6 is used and the entity goes through a save path with auditing, the actor fields receive `demo-user`; the timestamp fields are populated from the provider.
 
-`modifyOnCreate = true` diễn đạt việc tạo mới cũng được đánh dấu là lần sửa đầu tiên. Trong `@EnableMongoAuditing`, `modifyOnCreate` và `setDates` đều có mặc định true. [EnableMongoAuditing](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/config/EnableMongoAuditing.html).
+`modifyOnCreate = true` expresses that creation is also marked as the first modification. In `@EnableMongoAuditing`, both `modifyOnCreate` and `setDates` default to `true`. [EnableMongoAuditing](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/config/EnableMongoAuditing.html).
 
-Nếu chọn `modifyOnCreate = false`, không kỳ vọng các field sửa được điền ngay ở lần tạo chỉ vì chúng có annotation. Chính sách này cần được thống nhất với giao diện: entity mới có thể chưa có thông tin “lần sửa” riêng.
+If you choose `modifyOnCreate = false`, do not expect the modification fields to be populated right on creation simply because they have annotations. This policy should align with the UI: a newly created entity may not yet have separate "last modified" information.
 
-### 7.2. Cập nhật entity đã tải
+### 7.2. Updating a loaded entity
 
 ```java
 Note existing = repository.findById(saved.getId()).orElseThrow();
-existing.rename("Auditing: người tạo, người sửa và thời gian");
+existing.rename("Auditing: creator, modifier, and timestamps");
 Note updated = repository.save(existing);
 ```
 
-Trong đường cập nhật thông thường, metadata tạo được giữ lại; metadata sửa được cập nhật theo actor và thời gian đang được provider cung cấp. Nếu vẫn dùng provider demo, người sửa vẫn là `demo-user` dù lần gọi diễn ra muộn hơn.
+In a normal update flow, creation metadata is preserved; modification metadata is updated according to the actor and time currently supplied by the providers. If you are still using the demo provider, the modifier remains `demo-user` even when the call occurs later.
 
-Khi muốn quan sát hai actor khác nhau, cấu hình nguồn actor có khả năng cung cấp `user-101` cho lần tạo và `user-202` cho lần cập nhật. Không thay người sửa bằng cách tự gán trực tiếp field trong entity rồi kết luận provider đã hoạt động.
+When you want to observe two different actors, configure an actor source capable of returning `user-101` for creation and `user-202` for the update. Do not change the modifier by manually setting the field directly on the entity and concluding that the provider worked.
 
-Luôn tiếp tục từ instance persistence trả về. Với model bất biến hoặc một số đường mapping, instance kết quả có thể khác instance đầu vào. Khi dùng entity immutable, các phương thức sao chép cần bảo toàn ID, version và metadata tạo không thuộc trách nhiệm thay đổi.
+Always continue from the instance returned by persistence. With immutable models or certain mapping paths, the returned instance may differ from the input instance. When using immutable entities, copy methods must preserve the ID, version, and creation metadata that are not meant to change.
 
-### 7.3. Metadata thời gian không phải thời điểm commit
+### 7.3. Timestamp metadata is not the commit time
 
-Auditing ghi nhận thời gian ở checkpoint được cấu hình. Mốc này không tự trở thành thời điểm bắt đầu HTTP request, thời điểm người dùng nhấn nút hoặc thời điểm transaction commit.
+Auditing records the timestamp at the configured checkpoint. This instant does not automatically equal the start of the HTTP request, the moment the user clicked a button, or the transaction commit time.
 
-Một audit field trong object ở bộ nhớ cũng không chứng minh dữ liệu đã được commit vào store. Khi cần biết trạng thái bền vững, phải xét kết quả thao tác và hợp đồng transaction của ứng dụng.
+Nor does an audit field on an in-memory object prove that the data has been committed to the store. When you need to know the durable state, you must consider the operation result and the application's transaction contract.
 
-## 8. Entity mới hay entity đã tồn tại ảnh hưởng metadata
+## 8. Whether an entity is new or existing affects metadata
 
-Metadata tạo và sửa phụ thuộc việc hạ tầng nhận diện đúng trạng thái entity. Spring Data có các chiến lược dựa trên ID, version hoặc `Persistable.isNew()`, tùy model và module. Khi có version được hỗ trợ, giá trị version có thể được dùng để nhận diện trạng thái trước khi dựa vào ID. [Entity State Detection Strategies](https://docs.spring.io/spring-data/commons/reference/is-new-state-detection.html).
+Creation and modification metadata depend on the infrastructure accurately detecting entity state. Spring Data has strategies based on ID, version, or `Persistable.isNew()`, depending on the model and module. When a supported version property is present, the version value can be used to detect state before falling back to the ID. [Entity State Detection Strategies](https://docs.spring.io/spring-data/commons/reference/is-new-state-detection.html).
 
-Ở lớp hạ tầng, `IsNewAwareAuditingHandler` dùng chiến lược `isNew` để chọn xử lý created hoặc modified. [IsNewAwareAuditingHandler](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/auditing/IsNewAwareAuditingHandler.html).
+At the infrastructure layer, `IsNewAwareAuditingHandler` uses the `isNew` strategy to choose between handling creation or modification. [IsNewAwareAuditingHandler](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/auditing/IsNewAwareAuditingHandler.html).
 
-Những tình huống cần chú ý:
+Situations to watch out for:
 
-| Tình huống | Ảnh hưởng có thể gặp |
+| Situation | Possible impact |
 | --- | --- |
-| Tự gán ID trước lần lưu đầu | Không thể chỉ nhìn ID để kết luận hạ tầng sẽ coi entity là mới |
-| Dựng lại entity cập nhật từ request, bỏ metadata cũ | Có thể làm mất người/ngày tạo hoặc version |
-| `Persistable.isNew()` luôn trả true | Entity có thể luôn đi vào nhánh tạo theo hợp đồng module |
-| Sao chép entity rồi đặt version về null | Có thể thay đổi nhận diện trạng thái và hành vi persistence |
-| Dữ liệu cũ thiếu trường created | Một lần cập nhật không phải cơ chế tự động khôi phục lịch sử tạo |
+| Manually assigning an ID before the first save | You cannot look at the ID alone to conclude the infrastructure will treat the entity as new |
+| Reconstructing an updated entity from a request, omitting old metadata | May lose creator/creation date or version |
+| `Persistable.isNew()` always returns `true` | The entity may always take the creation branch per module contract |
+| Copying an entity and setting version to `null` | May alter state detection and persistence behavior |
+| Legacy data missing `created` fields | An update is not an automatic mechanism for backfilling creation history |
 
-Với thao tác sửa title, cách dễ theo dõi là tải entity hiện có, thay đổi dữ liệu nghiệp vụ rồi lưu lại, thay vì tạo một object mới chỉ có ID và title nhưng bỏ các field còn lại.
+For editing the title, an easy-to-track approach is to load the existing entity, mutate the business data, and save it back, rather than creating a new object with only ID and title while dropping the remaining fields.
 
-Không dùng `createdAt == null` như một quy tắc nhận diện mới tự phát nếu thiết kế persistence đã sử dụng chiến lược khác. Việc sửa chiến lược phải phù hợp với module và vòng đời thực tế.
+Do not use `createdAt == null` as an ad-hoc newness rule if your persistence design already relies on another strategy. Any strategy adjustments must fit the module and actual lifecycle.
 
-## 9. Chọn cơ chế đúng với store và kiểu thực thi
+## 9. Choosing the right mechanism for the store and execution model
 
-| Môi trường | Phần cấu hình cần chú ý |
+| Environment | Configuration points to note |
 | --- | --- |
-| MongoDB đồng bộ | `@EnableMongoAuditing`, `AuditorAware` và callback của module |
-| MongoDB reactive | `@EnableReactiveMongoAuditing`, `ReactiveAuditorAware` và hạ tầng reactive |
-| JPA | `@EnableJpaAuditing`, đăng ký `AuditingEntityListener` và các điều kiện tích hợp của JPA |
-| JDBC/R2DBC hoặc module khác | Dùng cơ chế bật auditing và checkpoint do đúng module hỗ trợ |
+| Synchronous MongoDB | `@EnableMongoAuditing`, `AuditorAware`, and module callbacks |
+| Reactive MongoDB | `@EnableReactiveMongoAuditing`, `ReactiveAuditorAware`, and reactive infrastructure |
+| JPA | `@EnableJpaAuditing`, registering `AuditingEntityListener`, and JPA integration requirements |
+| JDBC/R2DBC or other modules | Use the auditing enablement mechanism and checkpoint supported by that specific module |
 
-JPA dùng entity listener để kích hoạt auditing. Có thể đăng ký listener theo entity bằng `@EntityListeners(AuditingEntityListener.class)` hoặc qua cấu hình persistence; cần tuân thủ cả các yêu cầu tích hợp của phiên bản JPA đang dùng. Cấu hình MongoDB không thay thế phần này. [JPA Auditing](https://docs.spring.io/spring-data/jpa/reference/auditing.html).
+JPA uses an entity listener to trigger auditing. You can register the listener per entity via `@EntityListeners(AuditingEntityListener.class)` or via persistence configuration; you must also follow the integration requirements of the JPA version in use. MongoDB configuration does not substitute for this. [JPA Auditing](https://docs.spring.io/spring-data/jpa/reference/auditing.html).
 
-### 9.1. Đồng bộ và reactive có hợp đồng provider khác nhau
+### 9.1. Synchronous and reactive have different provider contracts
 
 ```java
 AuditorAware<String>              // getCurrentAuditor() -> Optional<String>
 ReactiveAuditorAware<String>      // getCurrentAuditor() -> Mono<String>
 ```
 
-Provider reactive phát auditor hoặc một publisher rỗng khi không biết auditor. [ReactiveAuditorAware](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/ReactiveAuditorAware.html).
+A reactive provider emits the auditor or an empty publisher when the auditor is unknown. [ReactiveAuditorAware](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/ReactiveAuditorAware.html).
 
-Ví dụ bean demo cho một cấu hình reactive riêng:
+Example demo bean for a separate reactive configuration:
 
 ```java
 @Bean
@@ -380,113 +380,113 @@ ReactiveAuditorAware<String> currentReactiveAuditor() {
 }
 ```
 
-Khi đó sử dụng annotation bật auditing reactive và tham chiếu đúng bean của nó. Đoạn bean này không tự chuyển cấu hình đồng bộ trước đó thành ứng dụng reactive.
+In that case, use the annotation that enables reactive auditing and reference its corresponding bean. This bean snippet does not turn the earlier synchronous configuration into a reactive application.
 
-Trong ứng dụng thực tế, lấy danh tính theo reactive context phù hợp. Không gọi `.block()` để ép việc tìm actor về đồng bộ, cũng không giả định `ThreadLocal` của lúc tạo pipeline còn đại diện đúng người dùng lúc pipeline thực thi.
+In real applications, obtain the identity from the appropriate reactive context. Do not call `.block()` to force actor lookup into synchronous execution, and do not assume a `ThreadLocal` from pipeline assembly time still represents the right user when the pipeline executes.
 
-### 9.2. Actor của job không nhất thiết là người đang mở giao diện
+### 9.2. A job's actor is not necessarily whoever has the UI open
 
-Job nhập dữ liệu, xử lý hàng đợi hoặc tác vụ lịch có thể chạy không có phiên đăng nhập. Ứng dụng cần quy định đó là actor hệ thống nào, hoặc thông tin người khởi tạo có được truyền tiếp theo một hợp đồng riêng không.
+Data import jobs, queue processors, or scheduled tasks may run without a user login session. The application must define which system actor applies, or whether the initiator's information is propagated via a dedicated contract.
 
-Không dùng người đăng nhập gần nhất trong một biến singleton để điền auditing cho công việc nền. Metadata cần phản ánh đúng nguồn actor của thao tác hiện tại.
+Do not keep the most recently logged-in user in a singleton variable to populate auditing for background work. Metadata must accurately reflect the actor source of the current operation.
 
-## 10. Auditing hoạt động trong phạm vi đường persistence được hỗ trợ
+## 10. Auditing operates within supported persistence paths
 
-Bốn annotation không phải database trigger. Một lệnh ghi bỏ qua callback/listener có thể bỏ qua cả việc điền auditing.
+The four annotations are not database triggers. A write command that bypasses callbacks/listeners can also bypass auditing population.
 
-| Đường thao tác | Điều cần xác minh |
+| Operation path | What to verify |
 | --- | --- |
-| Lưu entity qua repository/template | Có đi qua hạ tầng auditing của module không? |
-| Query cập nhật trực tiếp hoặc bulk update | Có gọi entity lifecycle hay phải cập nhật audit fields tường minh? |
-| Native query hoặc driver trực tiếp | Có bỏ qua phần mapping/callback không? |
-| Script import/migration | Dữ liệu ai/thời gian có được cung cấp theo cùng hợp đồng không? |
-| Database trigger tự cập nhật timestamp | Ai là nguồn có thẩm quyền cuối cùng cho giá trị thời gian? |
-| Custom converter hoặc callback tạo bản sao | Có giữ lại metadata audit đã được điền không? |
+| Saving an entity via repository/template | Does it go through the module's auditing infrastructure? |
+| Direct update query or bulk update | Does it invoke the entity lifecycle, or must audit fields be updated explicitly? |
+| Native query or direct driver | Does it bypass mapping/callbacks? |
+| Import/migration script | Are actor/timestamp values supplied under the same contract? |
+| Database trigger auto-updating timestamps | Who is the final source of truth for the timestamp value? |
+| Custom converter or copy callback | Does it preserve already-populated audit metadata? |
 
-Ví dụ tài liệu R2DBC nêu rõ modifying query chạy trực tiếp không gọi events/callbacks; field auditing không tự được cập nhật nếu query không cập nhật chúng. Đây là giới hạn của đường thực thi cụ thể, không phải lỗi annotation. [R2DBC Query Methods](https://docs.spring.io/spring-data/relational/reference/r2dbc/query-methods.html).
+For example, the R2DBC documentation explicitly notes that modifying queries executed directly do not invoke events/callbacks; auditing fields are not updated automatically unless the query updates them. This is a limitation of that specific execution path, not an annotation bug. [R2DBC Query Methods](https://docs.spring.io/spring-data/relational/reference/r2dbc/query-methods.html).
 
-Nếu ứng dụng chọn để database quản lý thời gian, cần cấu hình phần gán thời gian của auditing nhất quán thay vì để hai nguồn cùng ghi đè. Hạ tầng auditing có tùy chọn điều khiển việc điền ngày và đánh dấu modified khi tạo. [AuditingHandlerSupport](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/auditing/AuditingHandlerSupport.html).
+If the application chooses to let the database manage timestamps, configure auditing's date assignment consistently instead of letting two sources overwrite each other. The auditing infrastructure has options controlling date population and marking modified on create. [AuditingHandlerSupport](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/auditing/AuditingHandlerSupport.html).
 
-Không trộn lẫn thời gian do ứng dụng và database cung cấp mà không biết giá trị nào được đọc lại cho caller. Với cơ sở dữ liệu có độ chính xác khác Java, các phép so sánh kiểm chứng cũng cần tính đến độ chính xác được giữ lại.
+Do not mix application-supplied and database-supplied timestamps without knowing which value is read back to the caller. For databases whose precision differs from Java's, verification comparisons must also account for retained precision.
 
-## 11. Bốn field không thay thế những cơ chế khác
+## 11. Four fields do not replace other mechanisms
 
-### 11.1. Lịch sử thay đổi
+### 11.1. Change history
 
-`lastModifiedBy` và `lastModifiedAt` giữ lần sửa gần nhất. Chúng không lưu:
+`lastModifiedBy` and `lastModifiedAt` hold only the most recent modification. They do not store:
 
-- Danh sách tất cả lần sửa.
-- Field nào đã đổi và giá trị trước/sau.
-- Lý do thay đổi.
-- Metadata của một entity đã bị xóa nếu bản ghi không còn tồn tại.
+- A list of all modifications.
+- Which fields changed and their before/after values.
+- The reason for the change.
+- Metadata of a deleted entity once the record no longer exists.
 
-Nếu sản phẩm cần các thông tin này, thiết kế lịch sử phiên bản, event hoặc audit log riêng theo yêu cầu. Không suy rằng bốn annotation đã tạo sẵn kho lịch sử đó.
+If the product needs these details, design a separate version history, event stream, or audit log according to requirements. Do not infer that the four annotations already provide that history store.
 
-### 11.2. Phân quyền
+### 11.2. Authorization
 
-Biết `createdBy` không đồng nghĩa người tạo mặc nhiên được sửa hoặc xóa entity. Việc cho phép thao tác phải do quy tắc phân quyền của ứng dụng quyết định.
+Knowing `createdBy` does not mean the creator is implicitly allowed to edit or delete the entity. Permission to perform operations must be determined by the application's authorization rules.
 
-Tương tự, một field `createdBy` do client gửi lên không phải danh tính đã xác thực. Chỉ ánh xạ các trường nghiệp vụ được phép từ request; để nguồn actor do server quản lý cung cấp metadata tương ứng.
+Similarly, a `createdBy` field sent by the client is not an authenticated identity. Map only permitted business fields from the request; let the server-managed actor source supply the corresponding metadata.
 
-### 11.3. Kiểm soát cập nhật đồng thời
+### 11.3. Concurrency control
 
-`lastModifiedAt` không tự cung cấp optimistic locking. Hai thao tác có thể có cùng timestamp do độ chính xác store, hoặc đồng hồ giữa các node có độ lệch.
+`lastModifiedAt` does not provide optimistic locking on its own. Two operations can share the same timestamp due to store precision, or clocks across nodes can experience skew.
 
-Trong ví dụ, `@Version` có vai trò riêng đối với optimistic locking theo khả năng module. Không dùng “timestamp lớn hơn” như một cơ chế thay thế nếu chưa thiết kế hợp đồng cập nhật đồng thời.
+In the example, `@Version` has its own dedicated role for optimistic locking according to the module's capabilities. Do not use a "greater timestamp" check as a substitute if you have not designed a concurrency control contract.
 
-### 11.4. Truy vấn và dữ liệu trình bày
+### 11.4. Queries and presentation data
 
-Có field auditing không có nghĩa chúng tự xuất hiện trong mọi projection hoặc kết quả query khai báo. Nếu query chọn một phần cột/field, DTO và mapping phải có dữ liệu tương ứng khi giao diện cần hiển thị.
+Having auditing fields does not mean they automatically appear in every projection or declared query result. If a query selects a subset of columns/fields, the DTO and mapping must include the corresponding data when the UI needs to display it.
 
-Nếu dùng `lastModifiedAt` để sắp xếp/phân trang, hãy chọn thứ tự ổn định phù hợp với store, chẳng hạn có thêm khóa phân biệt khi nhiều entity cùng thời điểm. Auditing cung cấp dữ liệu; nó không tự cấu hình sort hoặc index cho mọi truy vấn.
+If you use `lastModifiedAt` for sorting or pagination, choose a stable ordering suitable for the store—such as adding a tie-breaker key when multiple entities share the same timestamp. Auditing supplies the data; it does not automatically configure sorting or indexes for every query.
 
-## 12. Bài thực hành và cách quan sát kết quả
+## 12. Hands-on practice and observing results
 
-### 12.1. Một kịch bản có thể kiểm chứng
+### 12.1. A verifiable scenario
 
-Thiết lập actor và clock có thể điều khiển trong môi trường thực hành, rồi thực hiện:
+Set up a controllable actor and clock in a practice environment, then execute:
 
-1. Actor `user-101` tạo một ghi chú tại `2026-11-25T02:00:00Z`.
-2. Đọc lại ghi chú, lưu thông tin người/ngày tạo làm giá trị đối chiếu.
-3. Actor `user-202` đổi title tại `2026-11-25T02:10:00Z`.
-4. Đọc lại từ store để so sánh metadata thực sự được lưu.
+1. Actor `user-101` creates a note at `2026-11-25T02:00:00Z`.
+2. Read the note back and record the creator and creation date as reference values.
+3. Actor `user-202` renames the title at `2026-11-25T02:10:00Z`.
+4. Read back from the store to compare the actually persisted metadata.
 
-Khi bật `modifyOnCreate = true`, kỳ vọng:
+With `modifyOnCreate = true`, expected results:
 
-| Thuộc tính | Sau lần tạo | Sau lần sửa |
+| Property | After creation | After modification |
 | --- | --- | --- |
 | `createdBy` | `user-101` | `user-101` |
 | `createdAt` | `02:00:00Z` | `02:00:00Z` |
 | `lastModifiedBy` | `user-101` | `user-202` |
 | `lastModifiedAt` | `02:00:00Z` | `02:10:00Z` |
 
-Bảng rút gọn ngày vì cả hai mốc thuộc cùng ngày UTC. Không dùng một lần sleep rồi so sánh timestamp để thay cho việc kiểm soát nguồn thời gian khi bài thử cần kết quả xác định.
+The table abbreviates the date because both instants fall on the same UTC day. Do not use a `sleep` and compare timestamps as a substitute for controlling the time source when a test requires deterministic results.
 
-### 12.2. Kiểm tra riêng những đường quan trọng
+### 12.2. Checking specific critical paths
 
-| Tình huống | Câu hỏi kiểm chứng |
+| Scenario | Verification question |
 | --- | --- |
-| Chỉ theo dõi thời gian | Có điền dates mà không cần nguồn auditor không? |
-| Auditor không có giá trị | Metadata nào được giữ hoặc điền theo chính sách ứng dụng? |
-| Có nhiều bean auditor | Đúng provider được chọn bằng cấu hình chưa? |
-| Cập nhật entity cũ | Người/ngày tạo có được bảo toàn không? |
-| ID được gán trước | Hạ tầng có nhận diện đúng trạng thái mới không? |
-| Cập nhật trực tiếp | Audit fields có được xử lý theo hợp đồng riêng của đường đó không? |
-| Entity immutable | Kết quả trả về có metadata đã điền và các phép sao chép có giữ chúng không? |
-| Reactive hoặc job nền | Actor có thuộc đúng lần thực thi không? |
+| Tracking timestamps only | Are dates populated without requiring an auditor source? |
+| Auditor has no value | Which metadata is kept or populated according to application policy? |
+| Multiple auditor beans | Is the right provider selected by configuration? |
+| Updating an existing entity | Are creator/creation date preserved? |
+| Pre-assigned ID | Does the infrastructure accurately detect the new state? |
+| Direct update | Are audit fields handled according to that path's own contract? |
+| Immutable entity | Does the returned result contain populated metadata and do copy methods preserve it? |
+| Reactive or background job | Does the actor belong to the current execution? |
 
-Các tình huống này xác nhận cả cấu hình và ý nghĩa dữ liệu. Gọi trực tiếp một provider chỉ chứng minh provider trả giá trị; nó chưa chứng minh repository đã kích hoạt auditing.
+These scenarios validate both configuration and data semantics. Calling a provider directly only proves the provider returns a value; it does not prove the repository has auditing enabled.
 
-### 12.3. Chẩn đoán lỗi thường gặp
+### 12.3. Troubleshooting common issues
 
-| Hiện tượng | Hướng kiểm tra |
+| Symptom | Where to check |
 | --- | --- |
-| Cả bốn field đều null | Đã bật auditing đúng module và entity có đi qua lifecycle tương ứng chưa? |
-| Dates có nhưng người thực hiện không có | Kiểm tra kiểu auditor, provider và nguồn actor hiện tại |
-| Người thực hiện có nhưng dates không có | Kiểm tra `setDates`, `DateTimeProvider` và mapping kiểu thời gian |
-| Mọi bản ghi đều có cùng người sửa | Có còn dùng provider demo hoặc một giá trị đã bị giữ trong trạng thái dùng chung không? |
-| Metadata tạo bị mất sau cập nhật | Có dựng lại entity thiếu field, nhận diện sai trạng thái hoặc ghi đè từ request không? |
-| Bulk update không đổi audit fields | Đường thực thi có bỏ qua callback/listener không? |
-| Thời gian khác kỳ vọng vài chữ số | Đối chiếu timezone hiển thị và độ chính xác store lưu được |
+| All four fields are `null` | Is auditing enabled for the right module, and does the entity go through the corresponding lifecycle? |
+| Dates are populated, but actors are missing | Check the auditor type, provider, and current actor source |
+| Actors are populated, but dates are missing | Check `setDates`, `DateTimeProvider`, and temporal type mapping |
+| Every record has the same modifier | Is a demo provider still active, or is a single value held in shared state? |
+| Creation metadata is lost after an update | Was the entity reconstructed with missing fields, misdetected as new, or overwritten from a request? |
+| Bulk update does not change audit fields | Does that execution path bypass callbacks/listeners? |
+| Timestamp differs by a few digits from expected | Compare display timezone and the precision retained by the store |
 
-Auditing có ý nghĩa khi cả bốn yếu tố khớp nhau: metadata entity, nguồn actor, nguồn thời gian và đường persistence được module hỗ trợ. Khi giữ rõ các yếu tố đó, ứng dụng có thể trả lời chính xác ai tạo/sửa và khi nào, đồng thời biết những câu hỏi cần một cơ chế lịch sử hoặc kiểm soát dữ liệu khác.
+Auditing works meaningfully when all four elements align: entity metadata, actor source, time source, and a persistence path supported by the module. Keeping those elements clear lets the application accurately answer who created/modified what and when, while clarifying which questions require a separate history or data-control mechanism.

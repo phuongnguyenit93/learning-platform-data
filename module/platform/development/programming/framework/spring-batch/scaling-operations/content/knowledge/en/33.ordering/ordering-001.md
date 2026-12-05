@@ -1,74 +1,74 @@
-# Ordering trong một partition của Spring Batch
+# Ordering Within a Spring Batch Partition
 
-## 1. Đặt vấn đề: một partition có thật sự xử lý đúng thứ tự?
+## 1. Problem Statement: Does a Partition Truly Process in Order?
 
-Trong Spring Batch, **partitioning** chia một tập dữ liệu lớn thành các phần việc độc lập để nhiều worker Step thực thi đồng thời. Đây là một cách mở rộng phù hợp với workload dữ liệu lớn, nhưng **chạy đúng tập bản ghi** và **xử lý đúng thứ tự** là hai yêu cầu khác nhau.
+In Spring Batch, **partitioning** splits a large dataset into independent work units so that multiple worker Steps execute concurrently. This is an effective scaling approach for large data workloads, but **running the right set of records** and **processing them in the right order** are two distinct requirements.
 
-Ví dụ, mỗi tài khoản ngân hàng có chuỗi sự kiện:
+For example, each bank account has a sequence of events:
 
 ~~~text
-Tài khoản A: A#101 (+100) -> A#102 (-30) -> A#103 (+10)
-Tài khoản B: B#201 (+50)  -> B#202 (-20)
+Account A: A#101 (+100) -> A#102 (-30) -> A#103 (+10)
+Account B: B#201 (+50)  -> B#202 (-20)
 
-Partition A: đọc và xử lý A#101 -> A#102 -> A#103
-Partition B: đọc và xử lý B#201 -> B#202
+Partition A: reads and processes A#101 -> A#102 -> A#103
+Partition B: reads and processes B#201 -> B#202
 
-Khi chạy song song, lịch thực thi có thể là:
+When running in parallel, the execution schedule could be:
 A#101, B#201, B#202, A#102, A#103
 ~~~
 
-Trình tự xen kẽ giữa A và B có thể chấp nhận được nếu nghiệp vụ chỉ yêu cầu **mỗi tài khoản xử lý theo thứ tự riêng**. Tuy nhiên, nếu A#103 được áp dụng trước A#102, kết quả trạng thái tài khoản có thể sai dù cuối cùng mọi sự kiện đều được ghi.
+Interleaving between A and B is acceptable if the business logic only requires **each account to be processed in its own order**. However, if A#103 is applied before A#102, the resulting account state may be wrong even though every event is eventually written.
 
-Trong module **SPRING_BATCH_SCALING_OPERATIONS**, nhu cầu giữ ordering phải được làm rõ trước khi chọn multi-threaded step, parallel steps, partitioning hoặc xử lý phân tán. Bài này tập trung vào câu hỏi:
+In the **SPRING_BATCH_SCALING_OPERATIONS** module, ordering preservation requirements must be clarified before choosing a multi-threaded step, parallel steps, partitioning, or distributed processing. This lesson focuses on the question:
 
-> **Làm thế nào để bảo toàn một thứ tự nghiệp vụ được định nghĩa rõ ràng bên trong một partition, kể cả khi các partition khác chạy song song và Job phải retry/restart?**
+> **How do we preserve a clearly defined business order inside a partition, even when other partitions run in parallel and the Job has to retry/restart?**
 
-Sau bài học, bạn sẽ biết cách:
+After this lesson, you will know how to:
 
-- Phân biệt **thứ tự đọc**, **thứ tự gọi xử lý**, **thứ tự hoàn tất**, **thứ tự commit** và **thứ tự người tiêu thụ quan sát được**.
-- Xác định phạm vi ordering cần bảo vệ: toàn Job, theo partition hay theo khóa nghiệp vụ.
-- Thiết kế partition key, truy vấn có thứ tự xác định, worker Step và writer phù hợp.
-- Nhận diện cấu hình khiến ordering bị mất, nhất là concurrency **bên trong** worker, xử lý bất đồng bộ, remote I/O và retry.
-- Kiểm chứng ordering qua crash/restart, dữ liệu đến muộn, các partition chạy lệch tốc độ và việc tăng concurrency.
+- Distinguish between **input order**, **processing order**, **completion order**, **commit order**, and **observation order**.
+- Determine the ordering scope to protect: job-wide, per-partition, or per-business-key.
+- Design appropriate partition keys, deterministically ordered queries, worker Steps, and writers.
+- Identify configurations that break ordering, especially concurrency **inside** a worker, asynchronous processing, remote I/O, and retries.
+- Verify ordering across crash/restart, late-arriving data, partitions running at skewed speeds, and increased concurrency.
 
-## 2. Định nghĩa chính xác điều được gọi là ordering
+## 2. Defining Exactly What Is Meant by Ordering
 
-### 2.1. Năm loại thứ tự khác nhau
+### 2.1. Five Different Kinds of Order
 
-| Loại thứ tự | Ý nghĩa | Điều cần làm rõ |
+| Order Type | Meaning | What Needs Clarification |
 |---|---|---|
-| **Input order** | Bản ghi được reader trả về theo thứ tự nào | SQL có ORDER BY ổn định không; file có quy tắc đọc xác định không? |
-| **Processing order** | Processor bắt đầu xử lý bản ghi theo thứ tự nào | Step có một luồng không; có async processor/executor không? |
-| **Completion order** | Thao tác của mỗi item/chunk kết thúc theo thứ tự nào | Các tác vụ có độ trễ khác nhau có thể vượt nhau không? |
-| **Commit order** | Transaction hoặc side effect được xác nhận bền vững theo thứ tự nào | Có nhiều transaction hoặc writer chạy đồng thời không? |
-| **Observation order** | Downstream nhận/thấy kết quả theo thứ tự nào | DB query, message broker, API, file export có hợp đồng ordering riêng không? |
+| **Input order** | In what order the reader returns records | Does the SQL query have a stable ORDER BY; does the file have deterministic reading rules? |
+| **Processing order** | In what order the processor starts processing records | Is the Step single-threaded; is there an async processor/executor? |
+| **Completion order** | In what order each item/chunk operation finishes | Can operations with different latencies overtake one another? |
+| **Commit order** | In what order transactions or side effects are durably confirmed | Are there multiple concurrent transactions or writers? |
+| **Observation order** | In what order downstream receives/sees the results | Do the DB query, message broker, API, or file export have their own ordering contract? |
 
-Năm khái niệm này không tương đương.
+These five concepts are not equivalent.
 
-Giả sử một reader trả về các item **1, 2, 3** theo thứ tự. Nếu Step sử dụng TaskExecutor, việc xử lý 1 mất 300 ms, 2 mất 40 ms, 3 mất 10 ms, các item hoặc chunk có thể hoàn thành/commit không theo 1 → 2 → 3. Nếu writer dùng queue bất đồng bộ, ngay cả một Step gọi writer tuần tự cũng chưa chứng minh downstream nhận đúng thứ tự.
+Suppose a reader returns items **1, 2, 3** in order. If the Step uses a TaskExecutor, and processing 1 takes 300 ms, 2 takes 40 ms, and 3 takes 10 ms, items or chunks can complete/commit out of the 1 → 2 → 3 order. If a writer uses an asynchronous queue, even a Step calling the writer sequentially does not prove that downstream receives items in order.
 
-Mặt khác, **database quan hệ không có thứ tự hàng mặc định**. Việc INSERT theo 1 → 2 → 3 không khiến câu lệnh SELECT không có ORDER BY trả dữ liệu theo trình tự đó.
+On the other hand, **relational databases have no default row order**. Executing INSERTs in the order 1 → 2 → 3 does not cause a SELECT statement without an ORDER BY clause to return rows in that sequence.
 
-### 2.2. Chọn phạm vi ordering trước khi chọn kỹ thuật
+### 2.2. Choosing the Ordering Scope Before Choosing the Technique
 
-| Phạm vi | Ví dụ | Giải pháp khởi điểm |
+| Scope | Example | Starting Solution |
 |---|---|---|
-| Toàn Job | Mọi giao dịch phải phát ra theo một sequence toàn cục | Một luồng xuất tuần tự hoặc giai đoạn gom/sắp xếp/publish tuần tự |
-| Theo partition | Trong một partition, bản ghi n phải được xử lý trước n+1 | Reader có thứ tự ổn định, worker tuần tự, writer đồng bộ |
-| Theo khóa nghiệp vụ | Mọi sự kiện cùng accountId phải đúng sequence | Đưa toàn bộ một khóa vào cùng partition và xử lý tuần tự theo khóa |
-| Theo cửa sổ thời gian | Bản ghi ngày trước phải hoàn tất trước ngày sau | Barrier/checkpoint giữa các window hoặc stage xử lý |
-| Không bắt buộc | Biến đổi ảnh/file độc lập, kết quả không phụ thuộc lịch chạy | Có thể dùng concurrency mạnh hơn nếu tính đúng đắn cho phép |
+| Job-wide | Every transaction must be emitted in a single global sequence | Single sequential output thread or a sequential gather/sort/publish stage |
+| Per-partition | Within a partition, record n must be processed before n+1 | Reader with stable ordering, sequential worker, synchronous writer |
+| Per-business-key | All events with the same accountId must follow the exact sequence | Route an entire key to the same partition and process sequentially per key |
+| Per-time-window | Records from an earlier day must finish before the next day | Barrier/checkpoint between windows or processing stages |
+| Not required | Independent image/file transformations whose outcome does not depend on schedule | Higher concurrency can be used if correctness allows |
 
-**Ordering trong partition** không hàm ý ordering **giữa các partition**. Nếu cùng một khóa nghiệp vụ được chia ra hai partition chạy đồng thời, mỗi partition có thể giữ thứ tự nội bộ hoàn hảo nhưng chuỗi sự kiện chung của khóa đó vẫn sai.
+**Ordering within a partition** does not imply ordering **across partitions**. If the same business key is split across two concurrently running partitions, each partition may maintain internal order perfectly while the combined event sequence for that key still becomes wrong.
 
-### 2.3. Hai tính chất cần tách biệt
+### 2.3. Two Properties to Keep Separate
 
-- **Deterministic input:** Với cùng snapshot dữ liệu và cùng điều kiện lọc, reader luôn tạo cùng một thứ tự item.
-- **Ordered side effects:** Các thay đổi nghiệp vụ mà downstream ghi nhận phải tuân theo quan hệ trước–sau đã định nghĩa.
+- **Deterministic input:** Given the same data snapshot and filter conditions, the reader always produces the same item order.
+- **Ordered side effects:** The business state changes observed by downstream systems must follow the defined happens-before relationship.
 
-Deterministic input là **điều kiện quan trọng nhưng chưa đủ** cho ordered side effects. Với nghiệp vụ yêu cầu “sự kiện k+1 chỉ áp dụng sau k”, phải thiết kế cả ranh giới ghi, commit, retry và quan sát kết quả.
+Deterministic input is an **important but insufficient condition** for ordered side effects. For business logic requiring “event k+1 is applied only after k”, you must also design write boundaries, commits, retries, and result observation.
 
-## 3. Ordering ở các cấp thực thi Spring Batch
+## 3. Ordering Across Spring Batch Execution Levels
 
 ~~~mermaid
 flowchart TB
@@ -80,54 +80,54 @@ flowchart TB
     A2 --> A3[A#103]
     B --> B1[B#201]
     B1 --> B2[B#202]
-    A3 --> F[Đối soát kết quả]
+    A3 --> F[Reconcile results]
     B2 --> F
 ~~~
 
-Sơ đồ thể hiện **thứ tự cần duy trì trong A và B**; hai nhánh không có ràng buộc trước–sau với nhau.
+The diagram illustrates **the order to maintain within A and B**; the two branches have no happens-before constraint relative to each other.
 
-### 3.1. Partitioning khác multi-threaded step
+### 3.1. Partitioning Differs from Multi-Threaded Step
 
-Một manager Step có thể phân phát partition cho nhiều worker Step trong cùng JVM hoặc ở các tiến trình khác nhau. Theo cấu hình thông thường, mỗi worker Step chạy chuỗi read–process–write theo mô hình chunk trong một luồng của chính nó. Vì thế, **các worker khác nhau chạy song song không tự làm mất ordering trong từng worker tuần tự**.
+A manager Step can distribute partitions to multiple worker Steps within the same JVM or across different processes. Under typical configuration, each worker Step runs the chunk-oriented read–process–write loop on its own single thread. Therefore, **different workers running in parallel do not by themselves break ordering within each sequential worker**.
 
-Tuy nhiên, nếu lại gắn TaskExecutor vào worker Step, thêm async processor/writer, hoặc đưa lời gọi xử lý sang executor bên trong processor, **một partition cũng có thể bị xử lý đồng thời**. Không được dựa vào tên gọi “partition” để suy ra trình tự thực thi.
+However, if you attach a TaskExecutor to the worker Step, add an async processor/writer, or offload processing calls to an executor inside the processor, **a single partition can also be processed concurrently**. Never infer execution ordering merely from the term “partition”.
 
-| Cách thực thi | Ordering trong một partition | Ordering giữa các partition |
+| Execution Mode | Ordering Within a Partition | Ordering Across Partitions |
 |---|---|---|
-| Worker Step tuần tự, reader có thứ tự xác định, writer đồng bộ | Có thể giữ được trong phạm vi transaction/side effect được kiểm soát | Không bảo đảm |
-| Local partitioning, mỗi worker Step tuần tự | Có thể giữ được trên từng partition | Không bảo đảm |
-| Remote partitioning, mỗi worker Step tuần tự | Có thể giữ được nếu worker/broker/side effect có hợp đồng phù hợp | Không bảo đảm |
-| Worker Step có TaskExecutor xử lý nhiều chunk | Không được mặc định bảo đảm | Không bảo đảm |
-| Async processor/remote I/O không giữ thứ tự hoàn tất | Có thể đảo thứ tự hoàn tất hoặc side effect | Không bảo đảm |
-| Remote chunking | Phụ thuộc cách gửi, worker, tổng hợp kết quả và ghi | Không tự động bảo đảm |
+| Sequential worker Step, deterministic reader, synchronous writer | Can be preserved within controlled transaction/side-effect boundaries | Not guaranteed |
+| Local partitioning, each worker Step sequential | Can be preserved per partition | Not guaranteed |
+| Remote partitioning, each worker Step sequential | Can be preserved if worker/broker/side effects have an appropriate contract | Not guaranteed |
+| Worker Step with a TaskExecutor processing multiple chunks | Not guaranteed by default | Not guaranteed |
+| Async processor/remote I/O that does not preserve completion order | Can reorder completion or side effects | Not guaranteed |
+| Remote chunking | Depends on dispatch, workers, result aggregation, and writing | Not automatically guaranteed |
 
-**Lưu ý:** Spring Batch quản lý JobExecution/StepExecution và checkpoint; điều đó không tương đương với một cam kết ordering của tất cả ItemReader/ItemWriter, queue hoặc hệ thống downstream.
+**Note:** Spring Batch manages JobExecution/StepExecution and checkpoints; that is not equivalent to an ordering guarantee across all ItemReaders/ItemWriters, queues, or downstream systems.
 
-### 3.2. Thứ tự item và ranh giới chunk
+### 3.2. Item Order and Chunk Boundaries
 
-Trong một **chunk-oriented Step tuần tự**, reader lấy item và processor được gọi trong vòng xử lý theo thứ tự đọc. Writer nhận một **Chunk** các item chưa bị filter. Nếu writer lặp tuần tự trên chunk và hoàn thành đồng bộ, các thao tác do writer gọi có thứ tự trong phạm vi đó.
+In a **sequential chunk-oriented Step**, the reader fetches items and the processor is invoked in the processing loop in read order. The writer receives a **Chunk** of items that were not filtered out. If the writer iterates sequentially over the chunk and completes synchronously, the operations invoked by the writer are ordered within that scope.
 
-Tuy vậy:
+Even so:
 
-1. Processor có thể lọc item bằng cách trả về null; chuỗi item ghi ra sẽ **không còn đủ phần tử**, dù thứ tự tương đối của các item còn lại vẫn có thể giữ.
-2. Retry hoặc rollback có thể khiến một item/chunk được **gọi lại**. Chuỗi *lần thử* không còn đơn giản là 1, 2, 3; dữ liệu **commit cuối cùng** mới là điều nghiệp vụ cần đối soát.
-3. Writer có thể phát các request song song hoặc return trước khi side effect hoàn tất; khi đó trình tự gọi writer không chứng minh trình tự ghi nhận của hệ thống ngoài.
-4. Nếu reader đọc dữ liệu có thể thay đổi khi restart, việc lưu checkpoint đơn thuần không chứng minh thứ tự không bị thay đổi.
+1. The processor can filter an item by returning null; the written item sequence will **no longer contain all elements**, although the relative order of remaining items can still be preserved.
+2. Retry or rollback can cause an item/chunk to be **invoked again**. The sequence of *attempts* is no longer simply 1, 2, 3; the **ultimately committed** data is what the business must reconcile.
+3. A writer might dispatch requests in parallel or return before side effects complete; in that case, the order of writer calls does not prove the order in which an external system records them.
+4. If the reader reads data that can change across restarts, merely saving a checkpoint does not prove that the order has not changed.
 
-Ví dụ minh họa (các transaction được commit tuần tự; không có retry):
+Illustrative example (transactions committed sequentially; no retries):
 
 ~~~text
-Chunk 1: đọc [1,2,3] -> xử lý [1,2,3] -> writer [1,2,3] -> COMMIT
-Chunk 2: đọc [4,5,6] -> xử lý [4,5,6] -> writer [4,5,6] -> COMMIT
+Chunk 1: read [1,2,3] -> process [1,2,3] -> writer [1,2,3] -> COMMIT
+Chunk 2: read [4,5,6] -> process [4,5,6] -> writer [4,5,6] -> COMMIT
 ~~~
 
-Nếu một async writer gửi 1, 2, 3 tới ba API request đồng thời, response có thể về theo **3, 1, 2**. Bản thân giao diện ItemWriter không bảo đảm API ngoài áp dụng tác dụng phụ theo thứ tự.
+If an async writer sends 1, 2, 3 to three concurrent API requests, responses may arrive as **3, 1, 2**. The ItemWriter interface itself does not guarantee that an external API applies side effects in order.
 
-## 4. Thiết kế partition key phù hợp với thứ tự nghiệp vụ
+## 4. Designing Partition Keys Aligned with Business Ordering
 
-### 4.1. Gắn tất cả sự kiện của một khóa vào cùng partition
+### 4.1. Assigning All Events of a Key to the Same Partition
 
-Giả sử nghiệp vụ yêu cầu mỗi **accountId** được cập nhật theo **sequenceNo** tăng dần. Cách đơn giản và dễ kiểm chứng là phân vùng theo accountId (hoặc hash của accountId):
+Suppose the business requires each **accountId** to be updated in ascending **sequenceNo** order. A simple and verifiable approach is partitioning by accountId (or a hash of accountId):
 
 ~~~text
 Partition 0: accountId {A, D, G, ...}
@@ -135,7 +135,7 @@ Partition 1: accountId {B, E, H, ...}
 Partition 2: accountId {C, F, I, ...}
 ~~~
 
-Với mỗi tài khoản, chỉ **một partition** xử lý mọi sự kiện của nó trong một Job. Nếu một worker đồng thời xử lý nhiều account, reader cần một quy tắc ổn định để nhóm và sắp xếp theo account, ví dụ:
+For each account, only **one partition** processes all of its events within a Job. If a worker handles multiple accounts concurrently within its bucket, the reader needs a stable rule to group and sort by account, for example:
 
 ~~~sql
 SELECT account_id, sequence_no, event_id, amount_delta
@@ -145,50 +145,50 @@ WHERE partition_bucket = :bucket
 ORDER BY account_id ASC, sequence_no ASC, event_id ASC;
 ~~~
 
-Câu SQL chỉ minh họa cách sắp xếp. Điều kiện **snapshot_sequence_limit** phải tương thích với quy tắc đánh số của dữ liệu (giới hạn toàn cục hay theo tài khoản); không sử dụng một số giới hạn toàn cục nếu sequence chỉ có ý nghĩa riêng trong từng account mà không định nghĩa cách chốt watermark. Nếu thiết kế dữ liệu không có partition_bucket, có thể dùng một biểu thức hash phù hợp và bảo đảm query/index đủ hiệu quả.
+This SQL only illustrates the sorting approach. The **snapshot_sequence_limit** condition must be compatible with the data's numbering rules (global limit or per-account limit); do not use a global limit number if sequence numbers only have meaning within each individual account without defining how the watermark is fixed. If the data design has no partition_bucket, you can use a suitable hash expression and ensure the query/index is sufficiently efficient.
 
-**Phân vùng theo accountId giữ cùng khóa trong một partition**, nhưng nếu chỉ một partition có hàng triệu sự kiện của account A, A có thể thành straggler. Khi đó có hai lựa chọn kiến trúc:
+**Partitioning by accountId keeps the same key in one partition**, but if a single partition holds millions of events for account A, A can become a straggler. In that case, there are two architectural options:
 
-- Giữ thứ tự chặt của account A và chấp nhận A là một nhánh tuần tự có giới hạn throughput.
-- Phân tách A thành nhiều giai đoạn có barrier hoặc dùng cách xử lý không phụ thuộc thứ tự được nghiệp vụ chứng minh; đổi cách chia một cách có kiểm soát.
+- Keep strict ordering for account A and accept that A is a sequential branch with throughput limits.
+- Split A into multiple barriered stages or use order-independent processing proven by business rules; change the partitioning strategy in a controlled way.
 
-Không thể đồng thời yêu cầu mọi sự kiện của một account phải áp dụng tuần tự tuyệt đối và mong các sự kiện phụ thuộc nhau được xử lý hoàn toàn độc lập trên nhiều worker mà không có cơ chế phối hợp.
+You cannot simultaneously require every event of an account to be applied strictly sequentially and expect dependent events to be processed completely independently across multiple workers without coordination.
 
-### 4.2. Chia theo dải sequence: phải nhìn cả ranh giới partition
+### 4.2. Splitting by Sequence Range: Watch Partition Boundaries
 
-Giả sử một account bị chia như sau:
+Suppose an account is split as follows:
 
 ~~~text
 Partition P0: A#1 ... A#100
 Partition P1: A#101 ... A#200
 ~~~
 
-Dù P0 xử lý 1 → 100 và P1 xử lý 101 → 200, P1 có thể commit A#101 trước khi P0 hoàn tất A#100. Đó là **vi phạm ordering theo account trên toàn bộ Job**, nhưng **không vi phạm ordering nội bộ P0 hay P1**.
+Even though P0 processes 1 → 100 and P1 processes 101 → 200, P1 can commit A#101 before P0 finishes A#100. That is a **violation of job-wide per-account ordering**, even though it is **not an ordering violation internal to P0 or P1**.
 
-Nếu nghiệp vụ cần A#100 hoàn tất trước A#101, phải thêm **barrier** giữa các dải, phối hợp consumer theo sequence hoặc thay đổi cách chia. Nếu chỉ cần tổng hợp giao hoán (ví dụ SUM các delta và có thể chứng minh không phát sinh side effect phụ thuộc thứ tự), có thể nới hợp đồng ordering để lấy hiệu quả parallelism.
+If the business requires A#100 to finish before A#101, you must add a **barrier** between ranges, coordinate consumers by sequence, or change the partitioning scheme. If you only need commutative aggregation (for example, SUM of deltas where you can prove no order-dependent side effects occur), you can relax the ordering contract to gain parallelism.
 
-### 4.3. Kích thước partition không đồng nghĩa mức concurrency
+### 4.3. Partition Count Does Not Equal Concurrency Level
 
-Số partition là số phần việc logic; concurrency là số phần được xử lý đồng thời. Có thể tạo 64 partition nhưng chỉ 8 worker chạy cùng lúc. Tăng số worker có thể đổi thời gian hoàn tất **giữa** các partition; điều đó không nên làm đổi thứ tự **trong** từng partition nếu thiết kế tuần tự và checkpoint ổn định.
+Partition count is the number of logical work slices; concurrency is the number of slices processed simultaneously. You can create 64 partitions while running only 8 workers concurrently. Increasing the worker count can change completion times **across** partitions; it should not change the order **within** each partition if the sequential design and checkpoints are solid.
 
-Tại bước phân tích tài nguyên, nên đo throughput/partition, thời gian của partition chậm nhất, CPU, connection pool, database lock wait và retry. Tăng worker không giải quyết được ordering sai do partition key hoặc reader không có ORDER BY.
+During resource analysis, measure throughput/partition, slowest partition duration, CPU, connection pool, database lock waits, and retries. Adding more workers does not fix broken ordering caused by the partition key or a reader lacking ORDER BY.
 
-## 5. Reader: tạo ra thứ tự đầu vào xác định
+## 5. Reader: Producing a Deterministic Input Order
 
-### 5.1. Không có ORDER BY, không có thứ tự SQL được bảo đảm
+### 5.1. No ORDER BY, No Guaranteed SQL Order
 
-Sai lầm phổ biến:
+Common mistake:
 
 ~~~sql
--- Không có bảo đảm rằng dữ liệu trả về theo khóa chính.
+-- No guarantee that rows are returned in primary key order.
 SELECT account_id, sequence_no, amount_delta
 FROM account_events
 WHERE account_id = :accountId;
 ~~~
 
-Một index, execution plan hay lần chạy thử có thể vô tình trả đúng thứ tự. Điều đó không cấu thành hợp đồng SQL.
+An index, execution plan, or test run might happen to return the expected order. That does not constitute an SQL contract.
 
-Nếu sequence_no **duy nhất trong từng account và không bị sửa**, có thể dùng:
+If sequence_no is **unique per account and immutable**, you can use:
 
 ~~~sql
 SELECT account_id, sequence_no, event_id, amount_delta
@@ -198,7 +198,7 @@ WHERE account_id = :accountId
 ORDER BY sequence_no ASC;
 ~~~
 
-Tại tầng dữ liệu, nên có ràng buộc và index phù hợp, ví dụ PostgreSQL:
+At the data layer, appropriate constraints and indexes should be in place, for example in PostgreSQL:
 
 ~~~sql
 ALTER TABLE account_events
@@ -209,28 +209,28 @@ CREATE INDEX idx_account_events_order
 ON account_events (account_id, sequence_no);
 ~~~
 
-Trong thực tế, PostgreSQL có thể đã sử dụng index tạo bởi ràng buộc UNIQUE cho truy vấn này; **không tự tạo index trùng lặp** nếu query plan xác nhận không cần. Hai câu SQL minh họa các ý tưởng độc lập; việc thêm index riêng cần đánh giá trên schema thật.
+In practice, PostgreSQL may already use the index created by the UNIQUE constraint for this query; **do not create redundant indexes** if the query plan confirms one is unnecessary. The two SQL statements illustrate independent ideas; adding a separate index should be evaluated against the real schema.
 
-Nếu sort theo timestamp **không duy nhất**, cần tie-breaker ổn định:
+If sorting by a **non-unique** timestamp, a deterministic tie-breaker is needed:
 
 ~~~sql
 ORDER BY event_time ASC, event_id ASC;
 ~~~
 
-Timestamp không tự nói lên quan hệ nhân quả của nghiệp vụ. Nếu hai sự kiện cùng thời gian nhưng cần thứ tự nhân quả xác định, dùng sequence/counter do nguồn phát hành theo hợp đồng phù hợp, không tùy tiện suy ra thứ tự từ event_id.
+A timestamp does not by itself establish business causality. If two events share the same timestamp yet require deterministic causal ordering, use a sequence/counter issued by the source under an appropriate contract rather than arbitrarily inferring order from event_id.
 
-### 5.2. Paging, cursor và restart
+### 5.2. Paging, Cursors, and Restart
 
-| Reader/nguồn | Điều cần kiểm tra khi muốn giữ ordering |
+| Reader / Source | What to Check to Preserve Ordering |
 |---|---|
-| JdbcCursorItemReader | SQL có ORDER BY, dữ liệu nguồn ổn định, cursor/connection phù hợp, ItemStream checkpoint đúng |
-| JdbcPagingItemReader | Sort key ổn định và duy nhất, query không đổi tập dữ liệu trong lúc paging/restart |
-| Repository/API pagination | Contract của API về sort/page/cursor; chống trùng hoặc thiếu khi dữ liệu chèn mới |
-| FlatFileItemReader | Thứ tự dòng cố định của phiên bản file; file không bị sửa/ghi thay giữa các lần chạy |
-| Kafka/JMS/queue | Contract ordering theo partition/session và xử lý theo consumer; retry/redelivery có thể ảnh hưởng |
-| Reader tự viết | Kết quả deterministic, khả năng đọc tiếp, checkpoint và ranh giới partition được kiểm thử |
+| JdbcCursorItemReader | SQL has ORDER BY, source data is stable, cursor/connection settings are appropriate, ItemStream checkpoints properly |
+| JdbcPagingItemReader | Sort key is stable and unique, query does not mutate the dataset during paging/restart |
+| Repository/API pagination | API contract for sort/page/cursor; prevents duplicates or gaps when new data is inserted |
+| FlatFileItemReader | Fixed line order of the file version; file is not modified/overwritten between runs |
+| Kafka/JMS/queue | Ordering contract per partition/session and per consumer processing; retry/redelivery may affect it |
+| Custom reader | Deterministic results, resumability, checkpointing, and partition boundaries are tested |
 
-Với **offset pagination** trên bảng đang thêm/xóa bản ghi, các trang có thể lặp hoặc bỏ sót phần tử dù có ORDER BY. Với **keyset pagination** theo khóa ổn định, truy vấn thường có dạng:
+With **offset pagination** on a table undergoing inserts/deletes, pages can duplicate or skip elements even with ORDER BY. With **keyset pagination** on a stable key, the query typically takes the form:
 
 ~~~sql
 SELECT account_id, sequence_no, event_id, amount_delta
@@ -242,13 +242,13 @@ ORDER BY sequence_no ASC
 LIMIT :pageSize;
 ~~~
 
-Biến **lastSequenceNo** ở đây là mốc đã hoàn thành theo chính sách checkpoint, không phải một con số chỉ nằm trong RAM worker. Khi đọc lại sau crash, chỉ cập nhật checkpoint cho phần công việc đã commit an toàn. Nếu JobRepository và database nghiệp vụ khác transaction resource, phải kết hợp idempotent write và đối soát để xử lý cửa sổ **đã ghi nhưng chưa lưu checkpoint**.
+The **lastSequenceNo** variable here is the completed watermark according to the checkpoint policy, not a number kept solely in worker RAM. When resuming after a crash, advance the checkpoint only for work that has safely committed. If JobRepository and the business database use different transaction resources, you must combine idempotent writes and reconciliation to handle the **written-but-uncheckpointed** window.
 
-Tham số **cutoffSequence** phải được chốt và duy trì qua restart. Nếu dữ liệu có thể bị sửa hoặc xóa ở phần đã đọc, một cutoff đơn lẻ chưa tạo ra snapshot bất biến; cần database snapshot, materialized workset, immutable event log hoặc cơ chế nhất quán tương đương.
+The **cutoffSequence** parameter must be fixed and persisted across restarts. If data can be modified or deleted in the already-read portion, a single cutoff does not create an immutable snapshot; you need a database snapshot, materialized workset, immutable event log, or an equivalent consistency mechanism.
 
-### 5.3. Ví dụ reader StepScope theo partition account
+### 5.3. StepScope Reader Example by Account Partition
 
-Ví dụ minh họa theo API Spring Batch 5, giả định bản ghi sự kiện bất biến, sequence tăng và duy nhất cho account, partition context đã có **accountId** và **cutoffSequence**:
+Illustrative example using Spring Batch 5 APIs, assuming immutable event records, monotonically increasing unique sequence per account, and a partition context containing **accountId** and **cutoffSequence**:
 
 ~~~java
 import javax.sql.DataSource;
@@ -296,19 +296,19 @@ public JdbcCursorItemReader<AccountEvent> accountEventReader(
 }
 ~~~
 
-**Điều kiện của ví dụ:**
+**Conditions of this example:**
 
-1. Mỗi StepExecution có reader StepScope riêng. Không dùng chung một cursor stateful giữa các partition.
-2. Cấu hình worker Step đọc/xử lý/ghi **tuần tự**, không thêm TaskExecutor vào worker.
-3. Dải sự kiện của account và cutoff phải ổn định; nếu account có cùng lúc nhiều partition thì ordering theo toàn account cần phối hợp bổ sung.
-4. saveState(true) hỗ trợ reader lưu trạng thái qua ItemStream, **không** tự bảo đảm checkpoint cùng transaction với mọi side effect ở hệ thống khác.
-5. Mã là phần cấu hình mẫu; cần khai báo package/class, datasource, Step/Job và writer phù hợp phiên bản thực tế.
+1. Each StepExecution gets its own StepScope reader. Never share a stateful cursor across partitions.
+2. Configure the worker Step to read/process/write **sequentially**; do not add a TaskExecutor to the worker.
+3. The account's event range and cutoff must be stable; if an account spans multiple partitions simultaneously, account-wide ordering needs additional coordination.
+4. saveState(true) enables the reader to persist state via ItemStream; it does **not** automatically make checkpoints atomic with side effects in external systems.
+5. The code is a sample configuration snippet; declare the package/class, datasource, Step/Job, and writer appropriate for your actual version.
 
-## 6. Processor và writer: chỗ thường làm mất ordering
+## 6. Processor and Writer: Where Ordering Is Most Commonly Lost
 
-### 6.1. Processor thuần, xử lý đồng bộ
+### 6.1. Pure, Synchronous Processor
 
-Đối với item độc lập, processor thuần chỉ biến đổi dữ liệu đầu vào, không giữ state mutable dùng chung:
+For independent items, a pure processor merely transforms input data without holding shared mutable state:
 
 ~~~java
 public record PreparedEvent(
@@ -331,13 +331,13 @@ public class EventProcessor
 }
 ~~~
 
-Processor thuần giúp giảm khó khăn về thread safety và restart, nhưng **không đủ** để bảo đảm side effect đúng thứ tự nếu writer hoặc downstream làm việc bất đồng bộ.
+A pure processor reduces thread-safety and restart complexity, but is **not sufficient** to guarantee ordered side effects if the writer or downstream works asynchronously.
 
-Nếu processor phải gọi API ở mỗi item, cần hỏi: API chỉ tra cứu dữ liệu (read-only), hay thực hiện hành động nghiệp vụ? Nếu API có side effect, xảy ra timeout sau khi phía server đã áp dụng hành động thì retry có thể làm lặp. Đánh giá idempotency key, sequence guard hoặc outbox, tùy hợp đồng API.
+If the processor must call an API per item, ask: is the API read-only lookup, or does it perform a business action? If the API has side effects and a timeout occurs after the server already applied the action, retries can cause duplication. Evaluate an idempotency key, sequence guard, or outbox depending on the API contract.
 
-### 6.2. Writer đồng bộ theo thứ tự chunk
+### 6.2. Synchronous Writer Following Chunk Order
 
-Một writer đồng bộ có thể duyệt phần tử theo thứ tự nhận được:
+A synchronous writer can iterate through elements in the order received:
 
 ~~~java
 import org.springframework.batch.item.Chunk;
@@ -360,13 +360,13 @@ public final class OrderedWriter implements ItemWriter<PreparedEvent> {
 }
 ~~~
 
-**EventRepository** ở trên là hợp đồng nghiệp vụ minh họa, chưa phải một class sẵn có của Spring Batch. Để duy trì ordering thật sự, phương thức **applyInOrder** cần hoàn tất đồng bộ và ràng buộc thứ tự/transaction đúng cách; chỉ lặp một danh sách chưa đủ nếu repository tự tạo request bất đồng bộ.
+**EventRepository** above is an illustrative business contract, not a built-in Spring Batch class. To truly preserve ordering, **applyInOrder** must complete synchronously and enforce proper ordering/transaction semantics; simply looping over a list is insufficient if the repository dispatches asynchronous requests under the hood.
 
-Ngoài ra, writer được gọi sau khi processor đã loại các item null. Kiểm tra kỳ vọng nghiệp vụ với filtered item: nếu mỗi sequence bắt buộc được áp dụng, không thể bỏ qua một sự kiện rồi tiếp tục mà không có quy tắc rõ ràng.
+In addition, the writer is called after the processor has filtered out null items. Verify business expectations for filtered items: if every sequence number must be applied, you cannot drop an event and continue without an explicit rule.
 
-### 6.3. Guard sequence ở đích: bảo vệ khỏi retry và vượt thứ tự
+### 6.3. Target-Side Sequence Guard: Protecting Against Retries and Out-of-Order Execution
 
-Khi thứ tự sự kiện ảnh hưởng kết quả nghiệp vụ, nên có **bất biến ở database đích**. Ví dụ bảng trạng thái tài khoản gồm account_id, balance_cents, last_sequence. Nếu sequence phải liền kề bắt đầu từ 1:
+When event order affects business outcomes, enforce an **invariant in the target database**. For instance, an account state table with account_id, balance_cents, last_sequence. If sequences must be contiguous starting from 1:
 
 ~~~sql
 UPDATE account_state
@@ -376,18 +376,18 @@ WHERE account_id = :accountId
   AND last_sequence = :sequenceNo - 1;
 ~~~
 
-- **1 hàng được cập nhật:** sự kiện tiếp theo hợp lệ đã được áp dụng ở transaction hiện tại.
-- **0 hàng được cập nhật:** có thể do duplicate, khoảng trống sequence, account chưa tồn tại hoặc tranh chấp. Không tự hiểu mọi trường hợp là thành công; phải truy vấn kiểm tra trạng thái và bảng idempotency để phân loại.
-- Nếu sự kiện đã được commit ở một lần chạy trước, retry phải nhận ra **cùng event_id, cùng payload/version** đã được áp dụng, rồi xác nhận an toàn; không cộng delta thêm lần nữa.
-- Nếu sự kiện có gap thực sự, cần dừng/chờ/đưa vào xử lý lỗi theo nghiệp vụ; không âm thầm bỏ qua rồi cập nhật last_sequence lên số lớn hơn.
+- **1 row updated:** the valid next event was applied in the current transaction.
+- **0 rows updated:** could indicate a duplicate, a sequence gap, a non-existent account, or contention. Do not assume all zero-row outcomes mean success; query the state and idempotency table to classify the cause.
+- If the event was already committed in a previous run, retry logic must recognize **the same event_id, same payload/version** as already applied and acknowledge safely without adding the delta again.
+- If there is a true sequence gap, halt/wait/route to error handling according to business rules; never silently skip and advance last_sequence to a higher number.
 
-Có thể thêm bảng **processed_events(account_id, event_id, payload_hash, sequence_no)** với unique constraint và ghi nhận trong **cùng transaction** với thay đổi state. Nếu dùng hai database hoặc gọi API ngoài thì cần cơ chế idempotency/đối soát riêng; không suy ra tính nguyên tử xuyên hệ thống.
+You can add a **processed_events(account_id, event_id, payload_hash, sequence_no)** table with a unique constraint and record rows in the **same transaction** as the state change. If using two databases or calling an external API, you need separate idempotency/reconciliation mechanisms; do not assume cross-system atomicity.
 
-Guard ở đích rất hữu ích vì ngay cả khi cấu hình application bị thay đổi (thêm worker không đúng, message bị redeliver), database sẽ từ chối việc áp dụng sai chuỗi thay vì tạo kết quả sai im lặng.
+Target-side guards are valuable because even if application configuration is altered (adding a misconfigured worker, redelivering a message), the database rejects out-of-order application instead of silently producing corrupt state.
 
-### 6.4. Thứ tự ghi và thứ tự đọc lại
+### 6.4. Write Order vs. Read-Back Order
 
-Dù writer commit sự kiện 1 trước 2, bên tiêu thụ phải query với ORDER BY khi cần hiển thị đúng thứ tự:
+Even if the writer commits event 1 before 2, consumers must query with ORDER BY whenever exact display ordering is required:
 
 ~~~sql
 SELECT account_id, sequence_no, amount_delta
@@ -396,25 +396,25 @@ WHERE account_id = :accountId
 ORDER BY sequence_no ASC;
 ~~~
 
-Không dùng thứ tự vật lý của table, thứ tự auto-increment của transaction khác, thời điểm log xuất hiện hoặc thời điểm nhận response mạng làm chuẩn ordering nghiệp vụ khi chúng không được thiết kế để phản ánh quan hệ nhân quả.
+Never use physical table order, auto-increment order across separate transactions, log emission timestamps, or network response arrival times as a proxy for business ordering when they were not designed to reflect causal relationships.
 
-## 7. Một worker Step tuần tự có đủ không?
+## 7. Is a Sequential Worker Step Enough?
 
-Câu trả lời phụ thuộc **hợp đồng cần bảo vệ**. Để bảo toàn input order và xử lý đồng bộ trong một partition, những điều kiện sau thường cần đồng thời đúng:
+The answer depends on **the contract being protected**. To preserve input order and synchronous processing within a partition, the following conditions typically must all hold true simultaneously:
 
-1. Reader có thứ tự **xác định và ổn định**.
-2. Partition key phù hợp: các item có quan hệ phụ thuộc ordering nằm trong cùng partition hoặc có barrier đã định nghĩa.
-3. Worker Step không xử lý nhiều item/chunk cạnh tranh nhau khi nghiệp vụ yêu cầu thứ tự nghiêm ngặt.
-4. Processor không tạo side effect bất đồng bộ gây vượt thứ tự.
-5. Writer và hệ thống đích xác nhận thao tác đồng bộ theo thứ tự cần thiết; transaction và checkpoint được hiểu đúng.
-6. Retry/restart có thể gặp xử lý lại nhưng không gây duplicate hoặc vượt sequence.
-7. Consumer có quy tắc đọc/publish theo sequence nếu thứ tự quan sát cũng thuộc SLA.
+1. The reader has a **deterministic and stable** order.
+2. The partition key is appropriate: items with ordering dependencies stay in the same partition or have defined barriers.
+3. The worker Step does not process multiple items/chunks concurrently when strict ordering is required.
+4. The processor does not trigger asynchronous side effects that overtake each other.
+5. The writer and target system confirm operations synchronously in the required order; transactions and checkpoints are properly understood.
+6. Retries/restarts may re-execute work but do not cause duplicates or sequence skipping.
+7. Consumers have sequence-aware read/publish rules if observation order is also part of the SLA.
 
-Một Step tuần tự làm điều kiện 3 dễ đạt, nhưng không tự chứng minh 1, 2, 4, 5, 6 hoặc 7.
+A sequential Step makes condition 3 easy to satisfy, but does not by itself prove 1, 2, 4, 5, 6, or 7.
 
-### 7.1. Cấu hình worker Step khởi điểm
+### 7.1. Baseline Worker Step Configuration
 
-Dùng worker Step theo kiểu chunk đơn luồng để giảm số yếu tố không xác định:
+Use a single-threaded chunk-oriented worker Step to minimize non-determinism:
 
 ~~~java
 import org.springframework.batch.core.Step;
@@ -442,106 +442,106 @@ public Step orderedWorkerStep(
 }
 ~~~
 
-Không có cấu hình TaskExecutor **bên trong** Step này. Manager vẫn có thể phân phát nhiều partition để các worker Step khác nhau chạy đồng thời.
+There is no TaskExecutor configured **inside** this Step. The manager can still distribute multiple partitions so different worker Steps run concurrently.
 
-Số **200 item/chunk** chỉ là ví dụ. Chunk quá nhỏ tăng commit overhead; chunk quá lớn giữ transaction lâu, tăng thời gian rollback và trì hoãn checkpoint. Nếu cần người tiêu thụ thấy **từng sự kiện** ngay sau khi áp dụng, commit theo chunk sẽ khiến họ thấy cả một nhóm cùng lúc; cần đánh giá lại hợp đồng visibility, không tự cho rằng mỗi item được công bố ngay khi processor xử lý xong.
+The number **200 items/chunk** is merely an example. Too small a chunk increases commit overhead; too large a chunk holds transactions open longer, increases rollback cost, and delays checkpoints. If consumers must observe **each individual event** immediately after application, chunked commits will expose an entire batch at once; re-evaluate the visibility contract rather than assuming each item is published as soon as the processor finishes.
 
-### 7.2. Khi phải dùng concurrency bên trong một partition
+### 7.2. When Concurrency Must Be Used Inside a Partition
 
-Nếu nhu cầu throughput buộc xử lý nhiều item trong cùng partition đồng thời, cần xác định bước nào có thể song song:
+If throughput demands force concurrent processing of multiple items within the same partition, identify which steps can run in parallel:
 
-- **Xử lý thuần, độc lập:** có thể tính toán trước song song, sau đó gom kết quả về một điểm xuất **theo sequence**.
-- **Ghi phụ thuộc thứ tự:** vẫn phải đi qua bộ phận áp dụng tuần tự hoặc sequence guard/ordered commit được kiểm chứng.
-- **Nhiều khóa độc lập trong một partition:** có thể tách tuyến theo key, mỗi key một hàng xử lý tuần tự; tuy vậy phải giới hạn số queue và xác định restart/checkpoint từng key.
-- **Phần công việc giao hoán:** nếu nghiệp vụ chứng minh phép toán không phụ thuộc thứ tự, có thể bỏ yêu cầu ordering ở phần đó và tổng hợp sau.
+- **Pure, independent computation:** compute transformations concurrently, then gather results into a single output stage **ordered by sequence**.
+- **Order-dependent writes:** must still pass through a sequential applier or a verified sequence guard/ordered commit mechanism.
+- **Multiple independent keys inside one partition:** route work into per-key lanes, each processing sequentially; however, you must bound queue counts and define per-key restart/checkpointing.
+- **Commutative parts of the work:** if business rules prove an operation is order-independent, drop the ordering constraint for that portion and aggregate afterward.
 
-Ví dụ, ba item cần tính toán CPU mất [300, 40, 10] ms. Các phép biến đổi có thể hoàn tất theo [3, 2, 1], nhưng bộ gom **reorder buffer** phải chờ 1 để xuất [1, 2, 3]. Điều này tạo **head-of-line blocking**, tốn RAM và cần cơ chế phục hồi kết quả sau crash. Không sử dụng bộ nhớ reorder buffer làm kho checkpoint duy nhất.
+For example, three items require CPU computation taking [300, 40, 10] ms. Transformations may finish as [3, 2, 1], but a **reorder buffer** aggregator must wait for 1 before emitting [1, 2, 3]. This introduces **head-of-line blocking**, consumes RAM, and requires crash-recovery mechanisms for buffered results. Never use an in-memory reorder buffer as the sole checkpoint store.
 
-## 8. Retry và restart: giữ thứ tự thực thi có ý nghĩa nghiệp vụ
+## 8. Retry and Restart: Preserving Business-Meaningful Execution Order
 
-### 8.1. Chỉ xét thứ tự gọi là không đủ
+### 8.1. Considering Call Order Alone Is Insufficient
 
-Xem chuỗi chunk sau:
+Consider the following chunk sequence:
 
 ~~~text
 Chunk [10,11,12]
   attempt 1:
-    apply 10 -> apply 11 -> apply 12 -> lỗi tại commit/ack
-  rollback, hoặc trạng thái commit không rõ vì có nhiều hệ thống
+    apply 10 -> apply 11 -> apply 12 -> error at commit/ack
+  rollback, or commit state unknown due to multiple systems
   attempt 2:
     apply 10 -> apply 11 -> apply 12
 ~~~
 
-Ở tầng application, item có thể được gọi hai lần. Nếu transaction hoàn toàn rollback ở hệ thống đích, có thể thực thi lại an toàn. Nhưng nếu các side effect đã được một API/DB khác commit, lần thử thứ hai có thể trùng dữ liệu hoặc ghi sai trật tự.
+At the application layer, items may be invoked twice. If the transaction rolls back completely in the target system, re-execution is safe. But if side effects were already committed by another API/DB, the second attempt can duplicate data or write out of order.
 
-Phân biệt:
+Distinguish between:
 
-- **At-most-once attempt:** không lặp lời gọi; có thể mất sự kiện khi crash.
-- **At-least-once execution:** có thể lặp, cần idempotency.
-- **Exactly-once business effect:** mỗi sự kiện được áp dụng nghiệp vụ một lần về mặt kết quả cuối; cần chứng minh bằng transaction/dedupe/guard, không suy ra từ số lần reader phát item.
+- **At-most-once attempt:** no repeated calls; events can be lost on crash.
+- **At-least-once execution:** calls may repeat; requires idempotency.
+- **Exactly-once business effect:** each event is applied once in terms of final business outcome; must be proven via transactions/deduplication/guards, not inferred from how many times the reader emits an item.
 
-Đây là các khái niệm về hành vi hệ thống, **không phải chế độ tự động** chỉ cần bật một cờ trong Spring Batch.
+These are properties of overall system behavior, **not automatic modes** enabled by flipping a single flag in Spring Batch.
 
-### 8.2. Cửa sổ lỗi và hướng xử lý
+### 8.2. Failure Windows and Mitigation Approaches
 
-| Lỗi | Rủi ro về ordering | Kiểm soát cần có |
+| Failure | Ordering Risk | Required Control |
 |---|---|---|
-| Worker chết trước commit chunk | Chunk được xử lý lại; khả năng lặp lần gọi | Transaction rollback và checkpoint đúng |
-| Đích đã commit nhưng checkpoint JobRepository chưa cập nhật | Replay cùng item; trùng side effect | Idempotency key/sequence guard, đối soát |
-| Async API nhận item k+1 trước k | Thứ tự hiệu ứng bị đảo | Gửi tuần tự/ordered consumer hoặc sequence guard ở đích |
-| Retry k trong khi k+1 vẫn chạy | Ghi k+1 quá sớm | Không cho vượt k trong đường ghi bắt buộc tuần tự |
-| Đọc lại với dữ liệu đã bị chèn/sửa | Sequence item khác trước crash | Snapshot cố định hoặc workset bất biến |
-| Partition được gán lại khi worker cũ chưa dừng hẳn | Hai worker cùng ghi một key | Ownership/lease/fencing phù hợp; kiểm tra guard transaction |
-| Manager chết nhưng worker vẫn còn chạy | Trạng thái COMPLETED/FAILED khó đồng bộ | JobRepository, reconciliation, quy trình restart có điều kiện |
+| Worker crashes before chunk commit | Chunk is reprocessed; potential duplicate invocations | Proper transaction rollback and checkpointing |
+| Target committed but JobRepository checkpoint not yet updated | Replay of same items; duplicate side effects | Idempotency key/sequence guard, reconciliation |
+| Async API receives item k+1 before k | Effect order is inverted | Sequential dispatch/ordered consumer or target-side sequence guard |
+| Retrying k while k+1 keeps running | k+1 written prematurely | Do not allow overtaking k on strictly sequential write paths |
+| Re-reading when data has been inserted/modified | Item sequence differs from before crash | Fixed snapshot or immutable workset |
+| Partition reassigned while old worker has not fully stopped | Two workers write to the same key simultaneously | Proper ownership/lease/fencing; transactional guard checks |
+| Manager crashes while workers are still running | Hard to synchronize COMPLETED/FAILED state | JobRepository, reconciliation, conditional restart procedures |
 
-**Restartability** không tự bảo đảm ordering ở đích. Tính đúng đắn sau restart cần dựa vào điều kiện đầu vào không đổi và side effect có thể nhận diện/khử trùng lặp.
+**Restartability** does not automatically guarantee target-side ordering. Correctness after restart relies on immutable input conditions and identifiable/deduplicated side effects.
 
-### 8.3. Checkpoint phải gắn với tiến độ commit
+### 8.3. Checkpoints Must Align with Commit Progress
 
-Trong Spring Batch, StepExecution và ExecutionContext lưu thông tin tiến độ; các ItemStream hỗ trợ cơ chế checkpoint. Nhưng một **counter “đã đọc đến item 100”** chỉ có ý nghĩa nếu hệ thống có thể xác nhận những item đến 100 đã hoàn tất theo hợp đồng cần thiết.
+In Spring Batch, StepExecution and ExecutionContext store progress metadata; ItemStreams support checkpointing. However, a **“read up to item 100” counter** is meaningful only if the system can confirm that items up to 100 have completed according to the required contract.
 
-Với database đích riêng JobRepository, kiểm tra cửa sổ:
+When the target database is separate from JobRepository, check this window:
 
 ~~~text
-1. Writer commit A#100 ở database nghiệp vụ.
-2. Tiến trình chết trước khi checkpoint tương ứng được lưu.
-3. Worker mới đọc lại A#100.
-4. Writer nhận diện A#100 đã áp dụng và không cộng delta lần thứ hai.
-5. Sau đó mới tiếp tục A#101.
+1. Writer commits A#100 to the business database.
+2. The process crashes before the corresponding checkpoint is saved.
+3. A new worker re-reads A#100.
+4. The writer recognizes that A#100 has already been applied and does not add the delta a second time.
+5. Only then does it proceed with A#101.
 ~~~
 
-Nếu bước 4 chỉ kiểm tra **sequenceNo <= last_sequence** rồi bỏ qua vô điều kiện, một sự kiện lỗi có cùng sequence nhưng payload khác cũng có thể bị bỏ qua. Cần đối chiếu khóa/id và nội dung đã được áp dụng để tránh che giấu xung đột dữ liệu.
+If step 4 unconditionally skips whenever **sequenceNo <= last_sequence**, a corrupted event sharing the same sequence number but carrying a different payload could also be skipped. Compare the applied key/id and content to avoid masking data conflicts.
 
-### 8.4. Chính sách skip/filter phải hợp lệ với thứ tự
+### 8.4. Skip/Filter Policies Must Be Valid Under Ordering Constraints
 
-Nếu dữ liệu nghiệp vụ bắt buộc đủ sequence 1, 2, 3, việc skip 2 rồi áp dụng 3 có thể vi phạm invariant. Cần phân loại:
+If business data strictly requires sequences 1, 2, 3 without omissions, skipping 2 and applying 3 can violate invariants. Classify cases clearly:
 
-- Item không ảnh hưởng trạng thái và được phép filter: có thể giữ thứ tự tương đối của các item còn lại.
-- Item có sequence bắt buộc dù nghiệp vụ là no-op: vẫn cần đánh dấu sequence đã xử lý theo hợp đồng.
-- Item lỗi vĩnh viễn: fail partition, đưa vào hàng chờ sửa/đối soát, hoặc có quy tắc nghiệp vụ rõ ràng về việc bỏ qua và nối tiếp.
+- State-neutral items eligible for filtering: relative order of remaining items can be preserved.
+- Mandatory-sequence items that are business no-ops: still mark the sequence as processed per contract.
+- Permanently failing items: fail the partition, route to a repair/reconciliation queue, or apply an explicit business rule for skipping and continuing.
 
-Không nên bật skip không giới hạn chỉ để Job hoàn thành; trạng thái COMPLETED khi bỏ một sự kiện bắt buộc vẫn có thể là dữ liệu sai.
+Do not enable unlimited skips merely to force a Job to finish; a COMPLETED status that omits a required event can still leave corrupted data.
 
-## 9. Quan sát ordering trong production
+## 9. Observing Ordering in Production
 
-### 9.1. Chỉ số kỹ thuật và bất biến nghiệp vụ
+### 9.1. Technical Metrics and Business Invariants
 
-Đo cả hiệu năng và độ đúng:
+Measure both performance and correctness:
 
-| Nhóm | Metric/kiểm tra | Ý nghĩa |
+| Category | Metric / Check | Purpose |
 |---|---|---|
-| Execution | Job/Step duration, read/write/filter/skip/rollback count | Xác định điều kiện tải, retry và lỗi |
-| Partition | partitionName, workerId, start/end, records/sec | Tìm straggler và concurrency ngoài ý muốn |
-| Sequence | lastAppliedSequence theo key, số gap/duplicate/out-of-order | Phát hiện vi phạm thứ tự nghiệp vụ |
-| Writer | transaction duration, commit p95/p99, lock waits, retry | Xác định nghẽn của đường ghi tuần tự |
-| Downstream | publish lag, receive sequence, consumer offset/ack | Phân biệt thứ tự commit và thứ tự quan sát |
-| Resource | CPU, GC, DB connection pending, queue depth | Đánh giá giới hạn khi tăng worker |
+| Execution | Job/Step duration, read/write/filter/skip/rollback counts | Identify load conditions, retries, and errors |
+| Partition | partitionName, workerId, start/end, records/sec | Detect stragglers and unintended concurrency |
+| Sequence | lastAppliedSequence per key, gap/duplicate/out-of-order counts | Detect business ordering violations |
+| Writer | transaction duration, commit p95/p99, lock waits, retries | Pinpoint bottlenecks in the sequential write path |
+| Downstream | publish lag, receive sequence, consumer offset/ack | Distinguish commit order from observation order |
+| Resource | CPU, GC, pending DB connections, queue depth | Evaluate limits when scaling workers |
 
-Các metric chứa accountId, eventId, partitionName động có thể tạo **cardinality rất cao**. Dùng log/trace cho ID cụ thể, metric tổng hợp theo loại lỗi/Step hoặc nhóm hữu hạn, và dashboard truy vấn dữ liệu nghiệp vụ khi cần điều tra sâu.
+Metrics containing dynamic accountId, eventId, or partitionName labels can cause **very high cardinality**. Use logs/traces for specific IDs, aggregated metrics by error/Step type or bounded groups, and business-data queries/dashboards for deep investigations.
 
-### 9.2. Log có cấu trúc
+### 9.2. Structured Logging
 
-Ví dụ mỗi lần commit chunk có thể phát một bản ghi:
+For example, each chunk commit can emit a structured record:
 
 ~~~text
 jobExecutionId=317
@@ -555,97 +555,97 @@ commitStatus=success
 durationMs=475
 ~~~
 
-Nếu có lỗi, log thêm **expectedSequence**, **actualSequence**, **eventId**, loại exception và tính chất retryable. Không ghi dữ liệu nhạy cảm, payload hoặc secret không cần thiết. Log là bằng chứng điều tra, **không thay thế** kho bền vững lưu tiến độ.
+On errors, also log **expectedSequence**, **actualSequence**, **eventId**, exception type, and whether it is retryable. Avoid logging sensitive data, unnecessary payloads, or secrets. Logs are investigative evidence, **not a replacement** for durable progress storage.
 
-### 9.3. Dấu hiệu cần xử lý ngay
+### 9.3. Signals Requiring Immediate Attention
 
-- **lastAppliedSequence** của một account nhảy từ 100 lên 102 khi hợp đồng yêu cầu không có gap.
-- Số sự kiện “out of order” tăng ngay sau khi thêm TaskExecutor/async API.
-- Retry tăng ở những sequence đã commit, kèm duplicate hoặc deadlock.
-- Một partition hoàn thành rất muộn do đầu chuỗi bị lỗi, dù nhiều worker khác đang rảnh.
-- Data checksum cuối Job đúng nhưng hệ thống phát notification sai thứ tự; đây là dấu hiệu cần kiểm tra **side effect order**, không chỉ dữ liệu bảng đích.
+- **lastAppliedSequence** for an account jumps from 100 to 102 when the contract forbids gaps.
+- “Out of order” event counts spike immediately after adding a TaskExecutor or async API.
+- Retries increase on already-committed sequences, accompanied by duplicates or deadlocks.
+- One partition finishes far later due to a failure at the head of its chain, even while other workers sit idle.
+- End-of-job data checksums match, yet downstream notifications are emitted out of order; this indicates a need to inspect **side effect order**, not just target table rows.
 
-## 10. Đánh đổi giữa ordering, throughput và kiến trúc scaling
+## 10. Trade-Offs Among Ordering, Throughput, and Scaling Architecture
 
 ~~~mermaid
 flowchart TD
-    R[Item trong partition có phụ thuộc thứ tự?] -->|Không| P[Có thể song song nếu idempotent và thread-safe]
-    R -->|Có| S[Phạm vi bắt buộc theo key hay toàn Job?]
-    S -->|Theo key| K[Giữ cùng key trong một partition]
-    S -->|Toàn Job| G[Stage + sort + publish tuần tự / barrier]
-    K --> T[Worker Step tuần tự hoặc ordered sink]
+    R[Do items in a partition have ordering dependencies?] -->|No| P[Can run in parallel if idempotent and thread-safe]
+    R -->|Yes| S[Is scope per-key or job-wide?]
+    S -->|Per key| K[Keep same key in one partition]
+    S -->|Job-wide| G[Stage + sort + sequential publish / barrier]
+    K --> T[Sequential worker Step or ordered sink]
     G --> T
-    T --> V[Đo throughput, DB/API bottleneck, retry/restart]
-    V --> E[Kiểm chứng các invariant ordering]
+    T --> V[Measure throughput, DB/API bottlenecks, retry/restart]
+    V --> E[Verify ordering invariants]
 ~~~
 
-| Cách xử lý | Lợi thế | Chi phí/rủi ro |
+| Approach | Advantage | Cost / Risk |
 |---|---|---|
-| Worker đơn luồng mỗi partition | Dễ hiểu, ít nguy cơ đảo thứ tự nội bộ | Một key nóng bị giới hạn throughput tuần tự |
-| Nhiều partition, mỗi partition tuần tự | Scale theo số khóa độc lập, mỗi key giữ thứ tự | Data skew, thiếu ordering toàn Job |
-| Async compute rồi reorder trước write | Tận dụng CPU cho phần tính độc lập | Buffer, head-of-line blocking, restart phức tạp |
-| Sequence guard ở database | Chặn cập nhật sai khi retry/concurrency | Tranh chấp khóa theo key, thêm truy vấn/transaction |
-| Staging tất cả kết quả rồi sort/publish | Tách tính toán song song và phát hành theo thứ tự | Tăng I/O, latency và chi phí staging |
-| Một luồng toàn Job | Hợp đồng trình tự đơn giản nhất | Thường không tận dụng được tài nguyên phân tán |
+| Single-threaded worker per partition | Easy to reason about, low risk of internal reordering | A hot key is bounded by sequential throughput |
+| Multiple partitions, each sequential | Scales across independent keys while preserving per-key order | Data skew, no job-wide ordering |
+| Async compute then reorder before write | Leverages CPU for independent computation | Buffering, head-of-line blocking, complex restarts |
+| Database sequence guard | Blocks invalid updates during retries/concurrency | Per-key lock contention, extra queries/transactions |
+| Stage all results then sort/publish | Separates parallel compute from ordered emission | Higher I/O, latency, and staging cost |
+| Single thread for the whole Job | Simplest ordering contract | Usually cannot utilize distributed resources |
 
-Nếu phần lớn thời gian CPU nằm ở phép biến đổi item độc lập, có thể song song hóa **pha tính toán** và giữ **pha publish theo thứ tự**. Nếu bottleneck chính là ghi tuần tự của một tài khoản, số partition/pod cao hơn không thể loại bỏ phụ thuộc dữ liệu của tài khoản đó; cần xem lại yêu cầu nghiệp vụ hoặc mô hình lưu trữ.
+If most CPU time is spent on independent item transformations, you can parallelize the **compute phase** while keeping the **publish phase ordered**. If the primary bottleneck is sequential writes for a single account, adding more partitions or pods cannot eliminate that account's data dependency; revisit business requirements or the storage model.
 
-**Ordering không đồng nghĩa thread safety.** Một reader/writer được đồng bộ để tránh data race vẫn có thể bị các chunk đến theo thứ tự khác. Tương tự, xử lý có ordering nhưng không idempotent vẫn có thể ghi hai lần khi retry.
+**Ordering does not equal thread safety.** A reader/writer synchronized to prevent data races can still receive chunks in a different order. Likewise, ordered processing without idempotency can still double-write upon retry.
 
-## 11. Tình huống thực tế: sao chép event stream theo tài khoản
+## 11. Real-World Scenario: Replicating an Account Event Stream
 
-### 11.1. Yêu cầu
+### 11.1. Requirements
 
-Hệ thống nhận 6 triệu event mỗi đêm, thuộc 100.000 tài khoản. Mỗi account có **sequenceNo tăng đơn điệu và không trùng**, số hiệu liên tiếp theo quy tắc nguồn; một số account có nhiều event hơn hẳn. Đích cần cập nhật account_state và phát một sự kiện xác nhận sau khi commit. SLA: Job hoàn tất trong 40 phút.
+The system receives 6 million events per night across 100,000 accounts. Each account has a **monotonically increasing, unique sequenceNo**, contiguous according to source rules; some accounts have far more events than others. The target must update account_state and emit a confirmation event after commit. SLA: Job completes within 40 minutes.
 
-Thiết kế ban đầu:
+Initial design:
 
 ~~~text
-Nguồn account_events
+Source account_events
       |
       v
-Partitioner theo bucket hash ổn định của accountId
+Partitioner by stable hash bucket of accountId
       |
       +---- Worker 1: account A, D, ...
       +---- Worker 2: account B, E, ...
       +---- Worker 3: account C, F, ...
       |
       v
-Đích account_state + processed_events
+Target account_state + processed_events
       |
       v
 Outbox -> publisher -> downstream consumer
 ~~~
 
-Định nghĩa ordering:
+Ordering definition:
 
-- Trong **một account**, account_state phải được áp dụng theo sequenceNo tăng dần và không bỏ gap bắt buộc.
-- Các account khác nhau **không** có ràng buộc thứ tự với nhau.
-- Thay vì tạo 100.000 StepExecution cho 100.000 account, nên thử một số lượng bucket hợp lý theo tải và chi phí metadata; mọi event của một account phải vào cùng bucket, reader trong bucket sắp xếp theo accountId rồi sequenceNo. Giữ quy tắc bucket ổn định qua restart.
-- Outbox ghi cùng transaction với state và idempotency record; publisher/consumer phải bảo vệ thứ tự theo account, ví dụ một tuyến queue/partition theo accountId với cơ chế tuần tự và handling retry phù hợp.
-- Báo cáo cuối Job chỉ công bố khi mọi partition được kiểm tra và hoàn thành.
+- Within **a single account**, account_state must be applied in ascending sequenceNo order without skipping mandatory gaps.
+- Different accounts have **no** ordering constraints relative to each other.
+- Instead of creating 100,000 StepExecutions for 100,000 accounts, test a reasonable bucket count based on load and metadata overhead; every event for an account must land in the same bucket, and the reader within a bucket sorts by accountId then sequenceNo. Keep the bucket mapping deterministic across restarts.
+- The outbox is written in the same transaction as state and idempotency records; the publisher/consumer must preserve per-account ordering, e.g., a queue/partition route keyed by accountId with sequential processing and proper retry handling.
+- The end-of-job report is published only after all partitions are verified and completed.
 
-**Lưu ý:** Outbox tự nó giải quyết cửa sổ mất thông điệp giữa commit và gửi, nhưng **không tự bảo đảm ordering** nếu nhiều publisher cùng đọc các outbox row của một account rồi gửi song song. Cần thêm chính sách chọn/publish theo sequence và bảo vệ việc ack/retry.
+**Note:** An outbox itself closes the message-loss window between commit and publish, but **does not automatically guarantee ordering** if multiple publishers concurrently read outbox rows for the same account and dispatch them in parallel. You must add sequence-ordered selection/publishing policies and protect ack/retry handling.
 
-### 11.2. Thí nghiệm xác minh
+### 11.2. Verification Experiments
 
-Chạy cùng snapshot dữ liệu, so sánh các cấu hình:
+Run against the same data snapshot and compare configurations:
 
-| Cấu hình | Giả thuyết | Điều cần kiểm tra |
+| Configuration | Hypothesis | What to Verify |
 |---|---|---|
-| 1 partition active, worker tuần tự | Baseline dễ quan sát ordering | Sequence, throughput và p95 commit |
-| 4 partition active, worker tuần tự | Scale khi các key độc lập | Không vi phạm per-key ordering |
-| 16 partition active, worker tuần tự | Có thể nhanh hơn nếu DB còn dư năng lực | Lock wait, pool, GC, straggler |
-| Thêm TaskExecutor vào mỗi worker | Throughput có thể tăng nhưng làm đảo commit | Test phải phát hiện hoặc DB guard từ chối out-of-order |
-| Kill worker giữa chunk | Restart không làm sai thứ tự | Không mất, không trùng tác dụng phụ nghiệp vụ |
-| Kill worker sau commit đích | Replay có thể xảy ra | Sequence guard/idempotency khử tác dụng phụ trùng |
-| Dữ liệu nguồn bị sửa sau khi chốt cutoff | Thứ tự/tập dữ liệu có thể khác | Phải dùng snapshot/workset ổn định hoặc fail có kiểm soát |
+| 1 active partition, sequential worker | Baseline with easily observable ordering | Sequences, throughput, and p95 commit latency |
+| 4 active partitions, sequential workers | Scales when keys are independent | No per-key ordering violations |
+| 16 active partitions, sequential workers | Can be faster if DB still has headroom | Lock waits, connection pool, GC, stragglers |
+| Add TaskExecutor to each worker | Throughput may rise but breaks commit order | Tests must detect or DB guard must reject out-of-order writes |
+| Kill worker mid-chunk | Restart does not corrupt ordering | No lost or duplicate business side effects |
+| Kill worker after target commit | Replay can occur | Sequence guard/idempotency eliminates duplicate side effects |
+| Source data modified after cutoff is fixed | Order/dataset may change | Must use stable snapshot/workset or fail safely |
 
-Không lấy tổng row count trùng khớp làm điều kiện duy nhất để pass; tổng tiền, sequence cuối, processed_events, outbound event order và trạng thái cuối đều cần đối soát.
+Do not use matching total row counts as the sole pass criterion; total balances, final sequences, processed_events, outbound event order, and final states must all be reconciled.
 
-### 11.3. Bộ kiểm thử ordering tối thiểu
+### 11.3. Minimum Ordering Test Suite
 
-Với mỗi account trong tập kiểm thử, tạo chuỗi chuẩn:
+For each account in the test dataset, construct a standard sequence:
 
 ~~~text
 A: (seq=1, +100), (seq=2, -30), (seq=3, +20)
@@ -653,7 +653,7 @@ B: (seq=1, +50),  (seq=2, -10)
 C: (seq=1, +5)
 ~~~
 
-Kết quả mong đợi:
+Expected results:
 
 ~~~text
 A: lastSequence=3, balance=90
@@ -661,40 +661,40 @@ B: lastSequence=2, balance=40
 C: lastSequence=1, balance=5
 ~~~
 
-Ngoài kết quả cuối, phải kiểm tra log/audit hoặc bảng applied_events để xác minh A: **1 → 2 → 3** và B: **1 → 2** theo từng account.
+Beyond final state, verify logs/audits or the applied_events table to confirm A: **1 → 2 → 3** and B: **1 → 2** per account.
 
-Các ca lỗi bắt buộc:
+Mandatory failure test cases:
 
-1. **Tăng tốc không đều:** trì hoãn A#2 nhưng tăng tốc A#3; A#3 không được áp dụng trước khi A#2 hoàn tất.
-2. **Retry cùng sự kiện:** gửi lại A#2 sau khi đã commit; số dư không được giảm thêm 30.
-3. **Thiếu sequence:** loại A#2 khỏi snapshot; worker phải báo gap theo chính sách thay vì tự áp dụng A#3.
-4. **Phát lại sau crash:** worker chết sau commit A#2 nhưng trước checkpoint; restart vẫn có A#1..3 đúng một hiệu ứng mỗi sự kiện.
-5. **Nhiều worker cùng key:** cố tình tạo phân vùng chồng lấn A để bảo đảm cơ chế guard phát hiện và từ chối.
-6. **Outbox publisher concurrency:** hai publisher cố lấy A#2 và A#3; consumer không được thấy trạng thái A#3 trước A#2 nếu hợp đồng yêu cầu.
-7. **Dữ liệu đến muộn:** thêm một event có thời gian cũ nhưng sequence mới; xử lý theo định nghĩa canonical sequence, không tự chèn event vào giữa lịch sử đã commit.
-8. **Thay đổi số worker:** so sánh 2 và 8 worker trên snapshot giống nhau; kết quả per-key sequence và bất biến nghiệp vụ không được thay đổi.
+1. **Uneven acceleration:** delay A#2 while speeding up A#3; A#3 must not be applied before A#2 completes.
+2. **Same-event retry:** resend A#2 after it has already committed; balance must not decrease by another 30.
+3. **Missing sequence:** omit A#2 from the snapshot; the worker must report a gap per policy rather than applying A#3.
+4. **Crash replay:** kill the worker after committing A#2 but before checkpointing; on restart, A#1..3 still have exactly one effect per event.
+5. **Multiple workers on the same key:** intentionally create overlapping partitions for A to confirm the guard detects and rejects conflicts.
+6. **Outbox publisher concurrency:** two publishers attempt to pick up A#2 and A#3; the consumer must not observe A#3's state before A#2 if the contract forbids it.
+7. **Late-arriving data:** insert an event with an older timestamp but a newer sequence; process according to canonical sequence definition rather than retroactively splicing into committed history.
+8. **Varying worker counts:** compare 2 and 8 workers on an identical snapshot; per-key sequence outcomes and business invariants must remain unchanged.
 
-Mỗi bài kiểm thử cần kiểm tra hai loại kết quả: **state cuối** và **chuỗi hiệu ứng đã được ghi nhận**. Hai hệ thống có số dư cuối bằng nhau vẫn có thể khác về event order, thông báo đã gửi hoặc trạng thái trung gian mà nghiệp vụ quan tâm.
+Every test must validate two outputs: **final state** and **recorded sequence of effects**. Two runs with identical final balances can still differ in event order, notifications sent, or intermediate states that matter to the business.
 
-## 12. Checklist thiết kế trước khi triển khai
+## 12. Pre-Implementation Design Checklist
 
-- [ ] Đã viết thành lời hợp đồng ordering: theo key, theo partition hay toàn Job.
-- [ ] Partition key không cắt ngang chuỗi sự kiện có quan hệ trước–sau bắt buộc; nếu có thì đã bổ sung barrier/coordination.
-- [ ] Reader dùng ORDER BY có khóa sort ổn định, duy nhất hoặc tie-breaker xác định.
-- [ ] Đầu vào có snapshot/watermark/workset rõ ràng và không thay đổi ý nghĩa khi restart.
-- [ ] Worker Step không thêm TaskExecutor/async side effect ngoài ý muốn.
-- [ ] Reader/Writer stateful được khởi tạo theo StepExecution, không dùng chung mutable cursor/buffer.
-- [ ] Writer có giao dịch và sequence/idempotency guard đúng nghiệp vụ.
-- [ ] Retry, rollback, skip và restart đã được định nghĩa cho cả sự kiện bị lặp và bị thiếu.
-- [ ] Hệ thống downstream được kiểm thử thứ tự quan sát, không chỉ thứ tự gọi writer.
-- [ ] Có metric out-of-order, duplicate, gap, lag, rollback và p95 commit.
-- [ ] Có kiểm thử tải với nhiều partition, key nóng và thay đổi số worker.
-- [ ] Có kiểm thử crash trước/sau commit và chạy lại trên worker khác.
+- [ ] Documented the ordering contract explicitly: per-key, per-partition, or job-wide.
+- [ ] Partition key does not slice across event chains with mandatory happens-before ordering; if it does, barriers/coordination are added.
+- [ ] Reader uses ORDER BY with a stable, unique sort key or deterministic tie-breaker.
+- [ ] Input has a clear snapshot/watermark/workset whose semantics do not change on restart.
+- [ ] Worker Step has no unintended TaskExecutor or async side effects.
+- [ ] Stateful Reader/Writer beans are scoped per StepExecution, without shared mutable cursors/buffers.
+- [ ] Writer has transactions and sequence/idempotency guards matching business requirements.
+- [ ] Retry, rollback, skip, and restart behaviors are defined for both duplicate and missing events.
+- [ ] Downstream systems are tested for observation order, not just writer invocation order.
+- [ ] Metrics exist for out-of-order, duplicate, gap, lag, rollback, and p95 commit latency.
+- [ ] Load tests cover multiple partitions, hot keys, and varying worker counts.
+- [ ] Crash tests cover pre-commit/post-commit failures and restarts on a different worker.
 
-## 13. Tổng kết
+## 13. Summary
 
-**Ordering trong một partition** là một thuộc tính phải thiết kế ở **toàn bộ đường xử lý dữ liệu**, bắt đầu từ cách chia partition, truy vấn của reader, cấu hình concurrency của worker, processor/writer, commit, rồi đến checkpoint và downstream. Một worker Step tuần tự với reader có ORDER BY ổn định là điểm khởi đầu phù hợp, nhưng chưa đủ nếu side effect bất đồng bộ, retry không idempotent hoặc dữ liệu nguồn thay đổi khi restart.
+**Ordering within a partition** is a property that must be designed across **the entire data processing pipeline**, starting from partitioning strategy, reader queries, worker concurrency configuration, processor/writer logic, commits, and continuing through checkpoints and downstream consumers. A sequential worker Step with a deterministically ordered reader is a solid starting point, but it is not sufficient if side effects are asynchronous, retries are non-idempotent, or source data changes across restarts.
 
-Điểm quyết định là **ordering có phạm vi**: các partition khác nhau có thể xen kẽ bình thường, còn những bản ghi có phụ thuộc thứ tự phải được đưa vào cùng phạm vi được bảo vệ, hoặc có cơ chế phối hợp. Khi đã xác định rõ phạm vi này, ta mới chọn được mức song song thực tế, đo bottleneck và mở rộng Spring Batch mà vẫn giữ tính đúng đắn của Job.
+The decisive principle is **scoped ordering**: different partitions may interleave normally, while records with ordering dependencies must be placed within the same protected scope or coordinated explicitly. Once this scope is clearly defined, you can choose practical concurrency levels, measure bottlenecks, and scale Spring Batch while preserving Job correctness.
 
-**Tài liệu nên đối chiếu theo phiên bản sử dụng:** Spring Batch Reference Documentation về Scaling and Parallel Processing, Partitioning, Chunk-Oriented Processing, JobRepository/ExecutionContext, ItemStream, StepScope và Retry/Restart; tài liệu của ItemReader/ItemWriter đang dùng; tài liệu database về ORDER BY, isolation/transaction và tài liệu broker về ordering/redelivery. Cần kiểm tra API và guarantee cụ thể của phiên bản Spring Batch, Spring Boot và middleware trong dự án.
+**Documentation to cross-check for your version:** Spring Batch Reference Documentation on Scaling and Parallel Processing, Partitioning, Chunk-Oriented Processing, JobRepository/ExecutionContext, ItemStream, StepScope, and Retry/Restart; documentation for the specific ItemReader/ItemWriter in use; database documentation on ORDER BY, isolation/transactions; and broker documentation on ordering/redelivery. Verify the exact APIs and guarantees of the Spring Batch, Spring Boot, and middleware versions in your project.

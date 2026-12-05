@@ -1,72 +1,72 @@
-# Kiểm thử truy cập HTTP, HTTPS và nhận diện giao thức qua proxy
+# Testing HTTP, HTTPS Access, and Protocol Detection Behind Proxies
 
-## 1. Bối cảnh: trình duyệt dùng HTTPS nhưng Spring thấy HTTP
+## 1. Context: the browser uses HTTPS while Spring sees HTTP
 
-Một ứng dụng Spring Security vận hành phía sau reverse proxy hoặc load balancer. Người dùng mở `https://app.example.test/api/profile`; proxy nhận kết nối TLS, giải mã và chuyển tiếp yêu cầu tới ứng dụng qua `http://10.0.1.25:8080`. Như vậy có **hai kết nối khác nhau**:
+A Spring Security application runs behind a reverse proxy or load balancer. A user opens `https://app.example.test/api/profile`; the proxy accepts the TLS connection, decrypts it, and forwards the request to the application via `http://10.0.1.25:8080`. Thus there are **two distinct connections**:
 
-- **Client → edge:** HTTPS với chứng chỉ công khai hợp lệ.
-- **Edge → origin:** HTTP nội bộ hoặc HTTPS/mTLS tùy kiến trúc.
+- **Client → edge:** HTTPS with a valid public certificate.
+- **Edge → origin:** internal HTTP, or HTTPS/mTLS depending on architecture.
 
-Nếu ứng dụng chỉ dựa vào socket kết nối với origin, nó có thể cho rằng yêu cầu gốc là HTTP. Hệ quả thường gặp:
+If the application relies solely on the origin's network socket, it may assume the incoming request was HTTP. Common consequences:
 
-1. Spring Security tạo vòng lặp chuyển hướng HTTP → HTTPS, mặc dù browser đã ở HTTPS.
-2. Header `Strict-Transport-Security` (HSTS) không được phát đúng chỗ.
-3. `Location` trong redirect trỏ về `http://10.0.1.25:8080`, sai cổng hoặc hostname.
-4. Cookie không có `Secure` khi ứng dụng suy nhầm request không an toàn.
-5. Redirect OAuth2/login sử dụng callback scheme `http` và bị nhà cung cấp danh tính từ chối.
-6. Một client Internet cố gửi `X-Forwarded-Proto: https` để đánh lừa ứng dụng rằng kết nối ngoài đã dùng TLS.
+1. Spring Security creates an HTTP → HTTPS redirect loop even though the browser is already on HTTPS.
+2. The `Strict-Transport-Security` (HSTS) header is not emitted in the right place.
+3. Redirect `Location` headers point to `http://10.0.1.25:8080`, using the wrong port or hostname.
+4. Cookies lack `Secure` when the app mistakenly assumes the request is insecure.
+5. OAuth2/login redirects use an `http` callback scheme and get rejected by the identity provider.
+6. An Internet client sends `X-Forwarded-Proto: https` trying to trick the app into thinking the external connection used TLS.
 
-Bài này giải quyết câu hỏi: **Làm sao kiểm thử HTTP, HTTPS và scheme mà Spring Security nhận diện khi request đi qua một hay nhiều proxy, đồng thời không biến forwarded headers thành một nguồn tin giả mạo?**
+This lesson answers: **How do you test HTTP, HTTPS, and the protocol scheme Spring Security detects when requests pass through one or more proxies, without turning forwarded headers into a spoofable trust source?**
 
-Nội dung thuộc chương **HTTPS và HSTS** của mô-đun **SPRING_SECURITY_HTTP_PROTECTION**. Mô-đun bao quát phòng vệ HTTP/trình duyệt trong Spring Security, bao gồm CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session; người học cần cấu hình cả **Servlet và Reactive**, kiểm thử tấn công web và chẩn đoán xung đột bảo mật khi triển khai. Bài tập trung vào việc **kiểm chứng đường truyền và nhận diện giao thức thực tế** chứ không chỉ bật một annotation hay nhìn thấy một header.
+This material belongs to the **HTTPS and HSTS** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module. The module covers HTTP and browser defenses in Spring Security, including CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and session protection; learners must configure both **Servlet and Reactive**, test against web attacks, and diagnose deployment security conflicts. This lesson focuses on **verifying transport paths and real protocol detection** rather than merely enabling an annotation or seeing a header.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt scheme từ **client**, scheme trên **upstream socket** và scheme **hiệu lực** mà Spring dùng sau khi xử lý forwarded headers.
-2. Thiết kế kiểm thử HTTP → HTTPS redirect, HTTPS trực tiếp, TLS termination tại proxy và trường hợp backend dùng HTTP nội bộ.
-3. Kiểm chứng HSTS theo RFC 6797: chỉ có hiệu lực với HTTPS đáng tin cậy, `max-age`, `includeSubDomains` và rủi ro `preload`.
-4. Cấu hình và kiểm thử `server.forward-headers-strategy` với Spring Boot 3.5, phân biệt Servlet `ForwardedHeaderFilter` với Reactive `ForwardedHeaderTransformer`.
-5. Thực hiện các test curl và WebTestClient để kiểm tra `Location`, status, HSTS, cookie, Host, port và HTTPS certificate.
-6. Nhận diện redirect loop, open redirect từ Host/forwarded headers, HSTS bị thiếu hoặc nhân đôi và nhầm lẫn HTTP ở origin.
-7. Giải thích ranh giới tin cậy khi có nhiều proxy, CDN hoặc Ingress; không chấp nhận forwarded headers do client Internet tự khai báo.
-8. Xây ma trận kiểm thử end-to-end, tiêu chí nghiệm thu và quy trình xử lý khi nâng cấp proxy/Spring Security.
+1. Distinguish the scheme from the **client**, the scheme on the **upstream socket**, and the **effective** scheme Spring uses after processing forwarded headers.
+2. Design tests for HTTP → HTTPS redirects, direct HTTPS, TLS termination at a proxy, and internal HTTP backend paths.
+3. Verify HSTS per RFC 6797: valid only over trusted HTTPS, `max-age`, `includeSubDomains`, and `preload` risks.
+4. Configure and test `server.forward-headers-strategy` with Spring Boot 3.5, distinguishing Servlet `ForwardedHeaderFilter` from Reactive `ForwardedHeaderTransformer`.
+5. Run `curl` and `WebTestClient` tests inspecting `Location`, status codes, HSTS, cookies, `Host`, port, and HTTPS certificates.
+6. Identify redirect loops, open redirects via `Host`/forwarded headers, missing or duplicate HSTS headers, and origin HTTP confusion.
+7. Explain trust boundaries across multiple proxies, CDNs, or Ingresses, never accepting forwarded headers asserted by Internet clients.
+8. Build an end-to-end test matrix, acceptance criteria, and troubleshooting workflow across proxy/Spring Security upgrades.
 
-## 2. Ba góc nhìn về giao thức phải được ghi riêng
+## 2. Three views of the protocol that must be recorded separately
 
-Xét topology:
+Consider the topology:
 
 ```mermaid
 flowchart LR
   B["Browser<br/>https://app.example.test"] -- "TLS 443" --> E["Edge proxy<br/>TLS termination"]
-  E -- "HTTP 8080 nội bộ" --> A["Spring Boot<br/>WebFlux hoặc Servlet"]
-  E -. "Thông tin nguồn gốc đã xác thực<br/>X-Forwarded-Proto: https" .-> A
+  E -- "Internal HTTP 8080" --> A["Spring Boot<br/>WebFlux or Servlet"]
+  E -. "Verified origin metadata<br/>X-Forwarded-Proto: https" .-> A
 ```
 
-Có ít nhất ba giá trị dễ bị nhầm:
+At least three values are easily confused:
 
-| Thuộc tính | Ví dụ | Ai có quyền khẳng định? |
+| Property | Example | Who has authority to assert it? |
 | --- | --- | --- |
-| **External scheme** | `https` | Kết nối TLS thực giữa browser và edge |
-| **Internal transport** | HTTP từ edge tới origin | Socket và hạ tầng network phía backend |
-| **Effective request scheme** | Spring đọc `https` sau xử lý proxy metadata | Web server/Framework áp quy tắc trusted forwarded headers |
-| **External authority** | `app.example.test:443` | Host/SNI/route đã được edge kiểm tra |
-| **Internal authority** | `10.0.1.25:8080` | Cấu hình upstream nội bộ |
+| **External scheme** | `https` | Real TLS connection between browser and edge |
+| **Internal transport** | HTTP from edge to origin | Backend socket and network infrastructure |
+| **Effective request scheme** | Spring sees `https` after processing proxy metadata | Web server/Framework applying trusted forwarded header rules |
+| **External authority** | `app.example.test:443` | Host/SNI/route validated by the edge |
+| **Internal authority** | `10.0.1.25:8080` | Internal upstream configuration |
 
-**Backend HTTP không tự chứng minh client đã dùng HTTP.** Ngược lại, một header `X-Forwarded-Proto: https` đơn lẻ cũng không chứng minh client đã dùng TLS.
+**Backend HTTP does not prove the client used HTTP.** Conversely, an `X-Forwarded-Proto: https` header alone does not prove the client used TLS.
 
-### 2.1. Hai mô hình thường gặp
+### 2.1. Two common models
 
-**Mô hình A — TLS tại ứng dụng:**
+**Model A — TLS at the application:**
 
 ```text
 Browser -- HTTPS --> Spring Boot (TLS listener)
 ```
 
-Ứng dụng nhìn thấy HTTPS trực tiếp. Tính đúng của chứng chỉ, HSTS và redirect có thể được thử trên cùng HTTP endpoint, dù HTTP server còn có thể có listener riêng để redirect.
+The app sees HTTPS directly. Certificate validity, HSTS, and redirects can be exercised on the same HTTPS endpoint, though the HTTP server may also run a separate listener for redirects.
 
-**Mô hình B — TLS kết thúc tại proxy:**
+**Model B — TLS terminated at the proxy:**
 
 ```text
 Browser -- HTTPS --> Edge -- HTTP/HTTPS --> Spring Boot
@@ -74,141 +74,141 @@ Browser -- HTTPS --> Edge -- HTTP/HTTPS --> Spring Boot
                        +-- trusted scheme/host metadata
 ```
 
-Ứng dụng có thể cần forwarded header processing để nhìn thấy `https` hiệu lực. Tuy nhiên proxy phải là **điểm tin cậy**, kiểm soát toàn bộ nguồn headers và không cho Internet gọi trực tiếp origin không qua quy tắc tương đương.
+The app may need forwarded header processing to observe effective `https`. However, the proxy must be a **trusted boundary** controlling all header sources, and the Internet must not reach the origin directly bypassing equivalent rules.
 
-### 2.2. Tách scheme khỏi authentication
+### 2.2. Separate scheme from authentication
 
-Một yêu cầu đã có `Authorization: Bearer ...` vẫn có thể đi qua HTTP không mã hóa nếu edge chưa enforce HTTPS. Việc authn thành công không bảo đảm kết nối được bảo mật.
+A request carrying `Authorization: Bearer ...` can still traverse unencrypted HTTP if the edge fails to enforce HTTPS. Passing authentication does not guarantee transport encryption.
 
-Ngược lại, HTTPS và HSTS không cấp phép đọc tài liệu. Sau khi xác minh transport, Spring Security vẫn cần CSRF/CORS/session policy, xác thực và phân quyền theo user/tenant.
+Conversely, HTTPS and HSTS do not grant authorization to read documents. After transport verification, Spring Security still requires CSRF/CORS/session policies, authentication, and per-user/tenant authorization.
 
-## 3. Những bất biến cần kiểm tra
+## 3. Invariants to verify
 
-| ID | Bất biến | Kỳ vọng |
+| ID | Invariant | Expectation |
 | --- | --- | --- |
-| T01 | HTTP public phải được điều hướng an toàn | HTTP → HTTPS hoặc từ chối rõ ràng, không phục vụ dữ liệu riêng qua cleartext |
-| T02 | HTTPS với certificate hợp lệ phục vụ nội dung | Không redirect lặp lại HTTPS vô hạn |
-| T03 | `Location` dùng authority được phép | Scheme `https`, host/cổng/path đúng; không có internal host/IP |
-| T04 | HSTS chỉ được browser học từ HTTPS đáng tin | Không dùng HSTS qua HTTP làm bằng chứng bảo vệ |
-| T05 | HSTS chỉ có một chính sách chủ sở hữu | Không nhân đôi/cấu hình mâu thuẫn giữa app và edge |
-| T06 | Proxy báo đúng scheme ngoài | Spring hiểu HTTPS khi TLS kết thúc ở proxy tin cậy |
-| T07 | Forged forwarded headers không thay security decisions | Client không ép origin nhận scheme/host giả |
-| T08 | Cookie authentication dùng `Secure` thích hợp | Không rò session token qua HTTP |
-| T09 | OAuth2 callback và absolute URL đúng | Không xuất hiện redirect `http` hoặc sai cổng |
-| T10 | CSP/mixed content và CORS không bị lỗi do scheme sai | Không gọi API HTTP từ trang HTTPS |
-| T11 | Backend origin không bị Internet truy cập trái policy | Không thể bypass redirect/WAF và trust boundary |
-| T12 | Sau đổi proxy/framework, behavior ổn định | Regression test cả HTTP/HTTPS và hai phía proxy |
+| T01 | Public HTTP is safely handled | HTTP → HTTPS redirect or explicit rejection; never serve private data over cleartext |
+| T02 | Valid-cert HTTPS serves content | No infinite HTTPS redirect loop |
+| T03 | `Location` uses an authorized authority | Scheme `https` with proper host/port/path; no internal host/IP |
+| T04 | Browser learns HSTS only from trusted HTTPS | Never treat HSTS over HTTP as proof of protection |
+| T05 | HSTS has a single policy owner | No duplicate or conflicting headers between app and edge |
+| T06 | Proxy reports external scheme accurately | Spring sees HTTPS when TLS terminates at a trusted proxy |
+| T07 | Forged forwarded headers cannot alter security decisions | Clients cannot force fake scheme/host onto origin |
+| T08 | Authentication cookies set `Secure` properly | No session token leakage over HTTP |
+| T09 | OAuth2 callbacks and absolute URLs are accurate | No `http` redirects or wrong ports |
+| T10 | CSP/mixed content and CORS do not fail from wrong scheme | HTTPS pages never call HTTP APIs |
+| T11 | Backend origin is unreachable from Internet bypassing policy | Redirects, WAF, and trust boundaries cannot be bypassed |
+| T12 | Behavior stays stable after proxy/framework updates | Regression coverage for both HTTP/HTTPS and both sides of the proxy |
 
-Điều quan trọng: **không kiểm thử HSTS chỉ bằng cách tìm chuỗi header**. Hãy kiểm tra đường truyền thực, chứng chỉ, response được browser chấp nhận và chính sách HSTS có phù hợp toàn bộ domain hay không.
+Crucially: **do not verify HSTS merely by grepping for a header string**. Verify the real transport path, certificate, browser-accepted response, and whether the HSTS policy fits the entire domain.
 
-## 4. So sánh redirect HTTPS và HSTS
+## 4. Comparing HTTPS redirects and HSTS
 
-| Cơ chế | Kích hoạt ở đâu? | Tác dụng | Giới hạn |
+| Mechanism | Where is it triggered? | Effect | Limitation |
 | --- | --- | --- | --- |
-| HTTP → HTTPS redirect | Edge hoặc Spring Security | Chuyển request đang ở HTTP sang HTTPS | Request HTTP đầu tiên có thể đã bị nghe lén/chỉnh sửa |
-| HSTS | Header HTTPS được browser chấp nhận hoặc preload | Browser tự dùng HTTPS cho host đã biết | Không tự tạo TLS/certificate, không áp cho mọi HTTP client |
-| TLS termination | Edge hoặc origin | Mã hóa, xác thực phiên kết nối | Backend hop khác phải được bảo vệ riêng |
-| `X-Forwarded-Proto`/`Forwarded` | Proxy đã xác thực | Truyền scheme ngoài đến backend | Có thể bị giả mạo nếu cho client kiểm soát |
-| Cookie `Secure` | Cookie policy/session | Browser chỉ gửi cookie qua kết nối phù hợp | Không thay TLS toàn bộ hoặc HSTS |
-| HTTPS-only client policy | Cấu hình browser/app | Thử HTTPS trước hoặc chặn HTTP | Không thay server configuration |
+| HTTP → HTTPS redirect | Edge or Spring Security | Upgrades an active HTTP request to HTTPS | First HTTP request may already be intercepted or altered |
+| HSTS | Browser-accepted HTTPS header or preload | Browser proactively uses HTTPS for known hosts | Does not provide TLS/certs; does not apply to all HTTP clients |
+| TLS termination | Edge or origin | Encrypts and authenticates the connection | Subsequent backend hops must be protected separately |
+| `X-Forwarded-Proto`/`Forwarded` | Authenticated proxy | Conveys external scheme to the backend | Spoofable if clients can supply them |
+| Cookie `Secure` | Cookie/session policy | Browser only transmits cookie over qualifying secure transport | Does not replace full TLS or HSTS |
+| HTTPS-only client policy | Browser/app settings | Attempts HTTPS first or blocks HTTP | Does not replace server configuration |
 
-### 4.1. Vì sao cần cả redirect và HSTS?
+### 4.1. Why are both redirects and HSTS needed?
 
-Với người dùng chưa từng biết HSTS policy của domain, nếu họ nhập `http://app.example.test` thì một HTTP redirect không được bảo vệ bằng TLS có thể bị đối thủ trên đường truyền can thiệp. Sau khi browser nhận HSTS hợp lệ qua HTTPS, những lần tiếp theo browser chủ động dùng HTTPS trước khi gửi request HTTP.
+For a user who has never learned the domain's HSTS policy and enters `http://app.example.test`, an unprotected HTTP redirect can be tampered with by an on-path attacker. Once the browser receives valid HSTS over HTTPS, subsequent navigations upgrade proactively to HTTPS before sending any HTTP request.
 
-Preload là một cơ chế riêng phân phối danh sách HSTS có sẵn cho browser, **không tự động xảy ra chỉ vì origin thêm token `preload`**.
+Preloading is a separate mechanism distributing a curated HSTS list in browsers—**it does not happen automatically just because the origin includes the `preload` token**.
 
-### 4.2. Không coi một HTTPS redirect là HTTPS trên toàn hành trình
+### 4.2. Do not confuse an HTTPS redirect with HTTPS throughout the entire journey
 
-Nếu `http://app.example.test/api/me` trả redirect sang HTTPS, client có thể đã gửi URL, cookies không đánh dấu Secure hoặc thông tin request ở request HTTP đầu tiên. Test nên gửi **GET không credential** để kiểm tra redirect. Đừng thử gửi mật khẩu, bearer token hoặc cookie thật qua HTTP chỉ để xem có redirect hay không.
+If `http://app.example.test/api/me` returns an HTTPS redirect, the client may already have transmitted the URL, non-`Secure` cookies, or request metadata in that first HTTP request. Tests checking redirects should send **credential-free GET requests**. Never send real passwords, bearer tokens, or live session cookies over HTTP just to test whether a redirect occurs.
 
-## 5. HSTS theo RFC 6797: yêu cầu bắt buộc phải hiểu
+## 5. HSTS under RFC 6797: mandatory fundamentals
 
-Một response HTTPS có thể gửi:
+An HTTPS response can send:
 
 ```http
 Strict-Transport-Security: max-age=300
 ```
 
-Sau khi triển khai và đánh giá cẩn thận, policy có thể dài hơn:
+After rollout and careful review, the policy can be lengthened:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-Các directive:
+Directives:
 
-| Directive | Ý nghĩa | Rủi ro triển khai |
+| Directive | Meaning | Deployment risk |
 | --- | --- | --- |
-| `max-age=300` | Browser ghi nhớ policy trong 300 giây | Hữu ích giai đoạn thử nghiệm |
-| `max-age=31536000` | Thời gian giữ policy 1 năm | Khó rollback nếu domain không duy trì HTTPS |
-| `includeSubDomains` | Áp dụng cho subdomains | Có thể làm hỏng dịch vụ cũ chỉ hỗ trợ HTTP |
-| `preload` | Tín hiệu ý định xin đưa domain vào preload list | Không tự đưa vào danh sách; có quy trình/điều kiện riêng |
-| `max-age=0` | Yêu cầu xóa policy đã học từ host đó | Không bảo đảm gỡ được preload policy hoặc parent domain |
+| `max-age=300` | Browser caches policy for 300 seconds | Useful during staging trials |
+| `max-age=31536000` | 1-year policy retention | Hard to roll back if HTTPS is not sustained |
+| `includeSubDomains` | Applies to subdomains | Can break legacy HTTP-only subdomains |
+| `preload` | Signals intent for preload list enrollment | Does not auto-enroll; carries strict eligibility rules |
+| `max-age=0` | Requests clearing learned policy for that host | Does not clear static preload entries or parent policies |
 
-**Lưu ý chuẩn:** Browser tuân RFC 6797 phải **bỏ qua** header `Strict-Transport-Security` nhận qua HTTP không bảo mật, hoặc qua TLS có lỗi/chứng chỉ không tin cậy. Browser cũng không lưu HSTS policy cho địa chỉ IP literal theo RFC 6797; với `localhost` hành vi còn phụ thuộc chính sách đặc biệt của browser. Vì vậy hãy thử một **hostname staging có TLS đáng tin**, không dựa trên `https://127.0.0.1` để kết luận toàn bộ HSTS.
+**Standard note:** RFC 6797-compliant browsers must **ignore** `Strict-Transport-Security` headers received over insecure HTTP, or over TLS with errors/untrusted certificates. Browsers also do not store HSTS policies for IP literals under RFC 6797; behavior on `localhost` varies by browser policy. Always test against a **staging hostname with trusted TLS** rather than concluding full HSTS behavior from `https://127.0.0.1`.
 
-### 5.1. Điều kiện trước khi bật includeSubDomains/preload
+### 5.1. Prerequisites before enabling `includeSubDomains`/`preload`
 
-- Domain chính và **mọi subdomain liên quan** phải đáp ứng HTTPS, kể cả host quản trị, dịch vụ cũ, các tên DNS phụ thuộc và callback.
-- Chứng chỉ, gia hạn, redirect, subdomain ownership và domain migration có kế hoạch vận hành.
-- Các dịch vụ trên HTTP-only port/hostname phải được thay đổi hoặc loại trừ bằng kiến trúc domain thích hợp.
-- Có quy trình ứng phó nếu chứng chỉ lỗi: với HSTS host, browser không cho “bỏ qua cảnh báo” tùy tiện.
-- Không tăng ngay `max-age` lớn hoặc bật `preload` khi hệ thống còn chưa hoàn tất inventory.
+- The apex domain and **all related subdomains** must support HTTPS, including admin hosts, legacy services, dependent DNS names, and callbacks.
+- Operational plans exist for certificates, renewals, redirects, subdomain ownership, and domain migrations.
+- Services on HTTP-only ports/hostnames are migrated or isolated into an appropriate domain boundary.
+- Incident procedures cover certificate failures: on HSTS hosts, browsers block users from clicking past warnings.
+- Never raise `max-age` to a large value or enable `preload` before subdomain inventory is complete.
 
-### 5.2. Đánh giá HSTS response theo đường đi
+### 5.2. Evaluating HSTS responses along the path
 
-| Response | Browser học HSTS? | Ghi chú |
+| Response | Does the browser learn HSTS? | Notes |
 | --- | --- | --- |
-| HTTPS tin cậy, header hợp lệ | Có, theo chính sách browser | Thời gian dựa trên `max-age` |
-| HTTP có header HSTS | **Không** | Browser phải bỏ qua |
-| HTTPS với certificate invalid | **Không đáng tin** | Không tắt verify chỉ để test |
-| HTTPS qua CDN mà edge strip HSTS | Có thể thiếu policy | Kiểm tra response cuối |
-| HTTPS trả từ origin nội bộ nhưng client thực ở HTTP | Không | Backend transport không quyết định trust của browser |
-| Trang HTTPS không có HSTS nhưng domain đã học | Policy cũ vẫn có thể còn hiệu lực | Không suy rằng policy đã được xóa |
-| `max-age=0` trên HTTPS đáng tin | Yêu cầu xóa policy của host | Preload/parent policy có thể vẫn ảnh hưởng |
+| Trusted HTTPS, valid header | Yes, per browser policy | Duration governed by `max-age` |
+| HTTP carrying HSTS header | **No** | Browser must ignore |
+| HTTPS with invalid certificate | **Untrusted** | Never disable verification to test |
+| HTTPS via CDN where edge strips HSTS | Policy missing | Inspect final public response |
+| HTTPS from internal origin while client spoke HTTP | No | Backend transport does not grant browser trust |
+| HTTPS page omits HSTS after domain learned it | Old policy may still apply | Do not assume policy was cleared |
+| `max-age=0` over trusted HTTPS | Requests clearing host's dynamic policy | Preload/parent policies may still enforce HTTPS |
 
-### 5.3. Curl không phải browser HSTS-state test
+### 5.3. `curl` is not a browser HSTS-state test
 
-Lệnh `curl -I https://...` kiểm tra **header nhận được và TLS handshake**, nhưng không tự chứng minh browser đã ghi nhận, nhớ và nâng cấp `http://...` lần sau. Một số phiên bản curl có tùy chọn quản lý HSTS riêng; không đồng nhất mặc định curl với browser có HSTS store.
+`curl -I https://...` verifies **received headers and the TLS handshake**, but it does not prove a browser stored, retained, and upgraded `http://...` on the next visit. Some curl builds support explicit HSTS options; do not equate default curl behavior with a stateful browser HSTS store.
 
-Muốn kiểm thử nâng cấp trong browser, dùng profile cô lập/DevTools và trạng thái domain được ghi nhận, đồng thời phân biệt với tính năng HTTPS-Only/HTTPS-First của trình duyệt.
+To verify browser upgrades, use an isolated profile, DevTools, and recorded domain state, distinguishing HSTS from the browser's built-in HTTPS-Only/HTTPS-First features.
 
-## 6. Tổ chức trách nhiệm: Spring Security hay edge là chủ sở hữu redirect/HSTS?
+## 6. Assigning responsibility: should Spring Security or the edge own redirects/HSTS?
 
-Có hai kiến trúc hợp lệ, nhưng phải chọn rõ **ai quyết định scheme và gửi HSTS**.
+Both architectures are valid, provided **one clear owner controls scheme enforcement and HSTS**.
 
-### 6.1. Edge là chủ sở hữu
+### 6.1. Edge as owner
 
 ```text
 HTTP client → Edge HTTP listener → HTTPS redirect
-HTTPS client → Edge HTTPS listener → upstream HTTP/HTTPS → Spring
+HTTPS client → Edge HTTPS listener → HTTP/HTTPS upstream → Spring
                           |
-                          +-- HSTS header tại edge
+                          +-- HSTS header at edge
 ```
 
-Ưu điểm: scheme và TLS certificate rõ ở edge, HTTPS redirect được áp dụng **trước** khi request chạm app. Backend không cần tạo redirect HTTP→HTTPS lần nữa nếu edge đã thực thi đầy đủ.
+Advantages: public scheme and TLS certificates are clear at the edge, and HTTPS redirects happen **before** requests hit the app. The backend does not need to repeat HTTP→HTTPS redirects once the edge enforces them completely.
 
-Yêu cầu: Spring vẫn cần nhận diện external scheme đúng cho absolute URLs, login redirects, cookie/CSRF origins; và origin không bị truy cập trực tiếp từ Internet để bypass edge.
+Requirements: Spring still needs accurate external scheme awareness for absolute URLs, login redirects, and cookie/CSRF origins; and the origin must block direct Internet access bypassing the edge.
 
-### 6.2. Ứng dụng là chủ sở hữu
+### 6.2. Application as owner
 
 ```text
-HTTP client → Edge → Spring nhận effective http → Spring redirect https
-HTTPS client → Edge → Spring nhận effective https → Spring trả response + HSTS
+HTTP client → Edge → Spring sees effective http → Spring redirects to https
+HTTPS client → Edge → Spring sees effective https → Spring responds + HSTS
 ```
 
-Yêu cầu: Scheme truyền qua proxy đáng tin cậy phải đúng; không có loop; response 4xx/5xx và các tuyến ngoài security chain phải được xem xét riêng.
+Requirements: scheme conveyed across trusted proxies must be accurate; no loops; 4xx/5xx responses and routes outside the security chain must be evaluated separately.
 
-### 6.3. Không để hai bên phát chính sách mâu thuẫn
+### 6.3. Prevent two layers from emitting conflicting policies
 
-Một CDN gửi HSTS `max-age=300` còn Spring gửi `max-age=31536000; includeSubDomains` có thể tạo **nhiều header cùng tên**. RFC 6797 quy định UA xử lý header đầu tiên khi nhận nhiều HSTS fields, nên thứ tự qua các hop có thể quyết định behavior khó dự đoán.
+A CDN emitting HSTS `max-age=300` while Spring emits `max-age=31536000; includeSubDomains` produces **multiple headers with the same name**. RFC 6797 directs user agents to process only the first HSTS header field, making hop ordering produce unpredictable behavior.
 
-Trong triển khai thực, chỉ định **một nguồn phát HSTS** cho public HTTPS response; nếu edge quản lý, phải loại/ghi đè upstream header đúng cách. Test số lượng và giá trị sau cùng, không chỉ test có ít nhất một header.
+In production, designate **one HSTS emitter** for public HTTPS responses; if the edge manages it, strip or overwrite any upstream HSTS header cleanly. Assert both header count and final value—not merely that at least one header exists.
 
-## 7. Spring Boot 3.5: cấu hình nhận diện forwarded headers
+## 7. Spring Boot 3.5: configuring forwarded header detection
 
-Khi Spring chạy sau proxy, các header thường gặp:
+Behind a proxy, typical headers include:
 
 ```http
 Forwarded: for=192.0.2.10;proto=https;host=app.example.test
@@ -218,59 +218,59 @@ X-Forwarded-Port: 443
 X-Forwarded-Prefix: /portal
 ```
 
-**Các giá trị này chỉ có ý nghĩa nếu được một proxy đáng tin cậy phát ra sau khi kiểm tra request gốc.** Một client Internet có thể tự gửi các header trên; nếu edge không xóa/ghi đè, backend không có cách chắc chắn phân biệt nguồn.
+**These values are meaningful only when emitted by a trusted proxy after inspecting the client connection.** Any Internet client can forge them; if the edge fails to strip or overwrite them, the backend cannot reliably tell the source apart.
 
-Với **Spring Boot 3.5.x**, property thường dùng:
+In **Spring Boot 3.5.x**, the typical property is:
 
 ```properties
-# Chọn MỘT trong NONE / NATIVE / FRAMEWORK.
+# Choose ONE of NONE / NATIVE / FRAMEWORK.
 server.forward-headers-strategy=framework
 ```
 
-| Giá trị | Ý nghĩa | Khi thích hợp |
+| Value | Meaning | When appropriate |
 | --- | --- | --- |
-| `NONE` | Không tự áp forwarded scheme/host vào request | Origin trực tiếp hoặc chưa xác lập trust boundary |
-| `NATIVE` | HTTP server/container tích hợp native processing | Khi adapter hỗ trợ đúng tập headers và trust policy |
-| `FRAMEWORK` | Spring Framework áp forwarded support | Khi native không đủ; Servlet dùng Filter, Reactive dùng Transformer |
+| `NONE` | Do not automatically apply forwarded scheme/host | Direct origin or trust boundary not yet established |
+| `NATIVE` | Embedded HTTP server/container handles natively | When adapter supports required headers and trust rules |
+| `FRAMEWORK` | Spring Framework handles forwarded support | When native lacks needed support; Filter for Servlet, Transformer for Reactive |
 
-Spring Boot 3.5 documentation cho biết một số môi trường cloud có thể mặc định `NATIVE`, môi trường khác mặc định `NONE`. **Không mặc định rằng ứng dụng đã dùng forwarded headers.**
+Spring Boot 3.5 documentation notes that certain cloud environments default to `NATIVE`, while others default to `NONE`. **Never assume forwarded headers are automatically enabled.**
 
-**Khác biệt phiên bản:** Spring Boot 4.x có hệ thuộc tính `server.request.header.forwarded.strategy` trong tài liệu mới. Không copy tên property 4.x vào ứng dụng Boot 3.5 rồi mong có tác dụng. Khóa version và tra tài liệu đúng nhánh.
+**Version difference:** Spring Boot 4.x documentation introduces `server.request.header.forwarded.strategy` in newer docs. Do not copy 4.x property names into Boot 3.5 expecting them to work. Pin your version and check the exact documentation branch.
 
-### 7.1. Servlet và WebFlux dùng thành phần khác nhau
+### 7.1. Servlet and WebFlux use different components
 
-| Stack | Xử lý forwarded ở mức Spring Framework | Mục đích |
+| Stack | Spring Framework forwarded handler | Purpose |
 | --- | --- | --- |
-| Servlet / Spring MVC | `ForwardedHeaderFilter` | Wrapper Servlet request/response với external scheme, host, port |
-| Reactive / WebFlux | `ForwardedHeaderTransformer` | Biến đổi `ServerHttpRequest` trước khi WebFlux handlers xử lý |
-| Native HTTP adapter | Tùy server hỗ trợ | Có thể cập nhật scheme/remote info theo native capabilities |
+| Servlet / Spring MVC | `ForwardedHeaderFilter` | Wraps Servlet request/response with external scheme, host, port |
+| Reactive / WebFlux | `ForwardedHeaderTransformer` | Transforms `ServerHttpRequest` before WebFlux handlers run |
+| Native HTTP adapter | Container-dependent | Updates scheme/remote metadata using native capabilities |
 
-Với WebFlux, Bean tên `forwardedHeaderTransformer` có thể được Framework sử dụng; nhưng khi Spring Boot đã tạo cấu hình tương đương bằng `server.forward-headers-strategy=framework`, **không khai báo thêm transformer trùng lặp**. Nếu cần `removeOnly` để loại header không tin cậy, thiết kế theo tài liệu Spring Framework, không vừa xử lý vừa remove một cách không kiểm soát.
+In WebFlux, a bean named `forwardedHeaderTransformer` can be detected by the Framework; however, when Spring Boot already configures it via `server.forward-headers-strategy=framework`, **do not register a duplicate transformer bean**. If `removeOnly` is needed to drop untrusted headers, configure it carefully per Spring Framework docs instead of blindly processing and stripping inconsistently.
 
-### 7.2. Không chọn FRAMEWORK như cách tin mọi Internet client
+### 7.2. Do not pick `FRAMEWORK` as a shortcut to trust every Internet client
 
-Việc bật `FRAMEWORK` **không tự định nghĩa danh sách IP của trusted proxy**. Chỉ bật sau khi:
+Enabling `FRAMEWORK` **does not define a list of trusted proxy IPs**. Enable it only after:
 
-1. Origin chỉ nhận traffic từ proxy/mesh đáng tin cậy theo network policy.
-2. Entry proxy xóa `Forwarded` và toàn bộ `X-Forwarded-*` do client Internet tự gửi hoặc xây lại chuỗi headers được kiểm soát.
-3. Proxy ghi đúng external `proto`, `host`, `port` và quy tắc nhiều hop.
-4. Có test giả mạo headers qua cả **edge** và **đường kết nối trực tiếp tới origin** trong môi trường được phép.
-5. Có test TLS redirect, cookie, oauth callback và HSTS ở public hostname.
+1. Network policy ensures the origin accepts traffic solely from trusted proxies/mesh.
+2. The entry proxy strips client-sent `Forwarded` and all `X-Forwarded-*` headers or rebuilds controlled headers.
+3. The proxy records accurate external `proto`, `host`, `port`, and multi-hop rules.
+4. Header-spoofing tests run against both the **edge** and **direct origin connectivity** in an authorized environment.
+5. TLS redirects, cookies, OAuth callbacks, and HSTS are tested on the public hostname.
 
-## 8. Ranh giới tin cậy của nhiều proxy
+## 8. Trust boundaries across multiple proxies
 
-Một hệ thống có thể là:
+A topology may look like:
 
 ```mermaid
 flowchart LR
   C["Browser HTTPS"] --> D["CDN TLS"]
   D --> I["Ingress TLS/HTTP"]
   I --> S["Spring Boot HTTP"]
-  D -. "Xóa headers client gửi" .-> I
-  I -. "Forwarded metadata đã chuẩn hóa" .-> S
+  D -. "Strips client-sent headers" .-> I
+  I -. "Normalized forwarded metadata" .-> S
 ```
 
-Điều nguy hiểm không chỉ là header thiếu, mà còn là header **mâu thuẫn**:
+The danger is not only missing headers, but **conflicting** headers:
 
 ```http
 Forwarded: proto=http;host=attacker.invalid
@@ -278,36 +278,36 @@ X-Forwarded-Proto: https
 X-Forwarded-Host: app.example.test
 ```
 
-Nếu các lớp chọn header theo ưu tiên khác nhau, Spring có thể sinh redirect sang host/scheme sai. Không có quy tắc “tin header đầu tiên” an toàn cho mọi topology.
+If layers prioritize headers differently, Spring can redirect to the wrong host or scheme. There is no universal "trust the first header" rule safe across all topologies.
 
-### 8.1. Nguyên tắc xử lý ở edge
+### 8.1. Edge handling principles
 
-- Xóa hoặc ghi đè **toàn bộ** forwarded metadata chưa được xác minh từ client.
-- Tránh gửi cả `Forwarded` và `X-Forwarded-*` mâu thuẫn; chọn cơ chế được server/framework hỗ trợ, test precedence.
-- Chỉ tin kết nối đến từ đúng proxy/mesh bằng network policy và cấu hình trust.
-- Nếu TLS kết thúc ở CDN rồi Ingress nhận HTTP, Ingress không thể đơn giản dùng `$scheme` của kết nối CDN→Ingress làm external scheme; phải tin metadata **đã được CDN xác thực**.
-- Nếu có public request Host lạ, trả 400/421/404 theo edge policy thay vì tạo `Location` từ Host tùy ý.
-- Không dùng forwarded host do client gửi làm nguồn cấp quyền tenant hoặc quyết định bypass authn/authz.
+- Strip or overwrite **all** unverified client-supplied forwarded metadata.
+- Avoid sending conflicting `Forwarded` and `X-Forwarded-*` headers; pick what your server/framework supports and test precedence.
+- Accept connections only from verified proxies/mesh via network policy and trust configuration.
+- If TLS terminates at a CDN before an HTTP Ingress, Ingress cannot just report `$scheme` of CDN→Ingress as external scheme; it must rely on metadata **authenticated by the CDN**.
+- On unknown public `Host` values, return 400/421/404 per edge policy instead of echoing arbitrary `Host` into `Location`.
+- Never use client-supplied forwarded hosts for tenant authorization or authn/authz bypasses.
 
-### 8.2. Forged X-Forwarded-Proto có thể gây lỗi bảo mật gì?
+### 8.2. What security flaws can a forged `X-Forwarded-Proto` cause?
 
-Giả sử client kết nối HTTP tới edge nhưng cố gửi:
+Suppose a client connects over HTTP to the edge while sending:
 
 ```http
 X-Forwarded-Proto: https
 ```
 
-Nếu edge chuyển nguyên header vào ứng dụng và Spring cho rằng request đã an toàn, HTTP→HTTPS redirect ở app có thể bị bỏ qua, ứng dụng tạo absolute HTTPS URL giả hoặc đặt cookie/CSRF policy dựa trên kết luận sai. Kết nối ngoài **vẫn là HTTP**.
+If the edge forwards that header untouched and Spring concludes the request is already secure, app-level HTTP→HTTPS redirects can be skipped, fake absolute HTTPS URLs emitted, or cookie/CSRF policies misled—while the external connection **remains HTTP**.
 
-Do đó test cần xác định edge **không tin** giá trị đó, không chỉ kiểm tra Spring xử lý header đúng cú pháp.
+Testing must verify the edge **refuses to trust** forged values, not merely that Spring parses header syntax.
 
-## 9. Cấu hình NGINX minh họa: redirect ở TLS edge, forwarded metadata có kiểm soát
+## 9. Illustrative NGINX configuration: edge TLS redirect and controlled forwarded metadata
 
-Một ví dụ **staging** với hostname `app.example.test`:
+A **staging** example for hostname `app.example.test`:
 
 ```nginx
-# Phương án: edge là chủ sở hữu redirect và HSTS.
-# Đường dẫn chứng chỉ là placeholder, không phải file cần tạo.
+# Approach: edge owns redirects and HSTS.
+# Certificate paths are placeholders, not files to create verbatim.
 server {
     listen 80;
     server_name app.example.test;
@@ -322,45 +322,45 @@ server {
     ssl_certificate     /path/to/staging-fullchain.pem;
     ssl_certificate_key /path/to/staging-private-key.pem;
 
-    # Chỉ dùng giá trị nhỏ khi thử policy HSTS.
-    # Không bật includeSubDomains/preload trong bài thử này.
+    # Use a short max-age while testing HSTS policy.
+    # Do not enable includeSubDomains/preload in this test.
     add_header Strict-Transport-Security "max-age=300" always;
 
     location / {
         proxy_pass http://127.0.0.1:8080;
         proxy_http_version 1.1;
 
-        # Canonical public authority đã được kiểm tra.
+        # Verified canonical public authority.
         proxy_set_header Host app.example.test;
         proxy_set_header X-Forwarded-Host app.example.test;
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header X-Forwarded-Port 443;
 
-        # Không chuyển tiếp Forwarded client tự gửi.
+        # Do not forward client-supplied Forwarded header.
         proxy_set_header Forwarded "";
 
-        # Nếu edge là nguồn HSTS duy nhất:
+        # When edge is the sole HSTS emitter:
         proxy_hide_header Strict-Transport-Security;
     }
 }
 ```
 
-**Không dùng nguyên block này như production-ready config.** Nó thiếu nhiều thành phần như default-server reject unknown Host, TLS versions/ciphers, upstream health, timeout, IP allowlist, network segmentation, rate limits, monitoring và cơ chế cấp/gia hạn certificate.
+**Do not deploy this snippet as production-ready configuration.** It omits default-server rejection of unknown Hosts, TLS protocols/ciphers, upstream health checks, timeouts, IP allowlists, network segmentation, rate limiting, monitoring, and certificate lifecycle automation.
 
-Lưu ý quan trọng:
+Key notes:
 
-- `308` bảo toàn method/body khi redirect theo HTTP semantics, nhưng **request HTTP ban đầu vẫn không mã hóa**. Với clients cũ, kiểm tra hỗ trợ 308; không dùng redirect POST chứa credential thật để test.
-- `$request_uri` có thể gồm query string nhạy cảm. Ở đây nó là thành phần redirect target; **không** nên log raw `$request_uri` trong production chỉ để debug.
-- `X-Forwarded-Proto https` là hằng số hợp lý **chỉ trong TLS server block thực nhận HTTPS client**. Nếu NGINX nằm sau CDN và chỉ nhận HTTP, phải thiết kế chain of trust khác.
-- `proxy_hide_header Strict-Transport-Security` ngăn HSTS của origin trùng với HSTS do edge quản lý. Không dùng khi app là nguồn HSTS chính.
-- Phải ngăn truy cập trực tiếp `127.0.0.1:8080` từ Internet, không chỉ đặt một reverse proxy rồi cho mọi mạng kết nối origin.
-- Cấu hình `server_name` không đủ để xử lý mọi unknown hosts; cần default virtual host reject phù hợp với sản phẩm.
+- `308` preserves method and body per HTTP semantics, yet **the initial HTTP request remains unencrypted**. Verify 308 compatibility with older clients and never test redirects using POSTs carrying real credentials.
+- `$request_uri` can contain sensitive query strings. Here it builds the redirect target; **never** log raw `$request_uri` in production just for debugging.
+- Hardcoding `X-Forwarded-Proto https` is safe **only inside the TLS server block actually receiving client HTTPS**. If NGINX sits behind a CDN receiving HTTP, use a different chain of trust.
+- `proxy_hide_header Strict-Transport-Security` prevents the origin's HSTS from colliding with edge-managed HSTS. Omit it if the app is the primary HSTS owner.
+- Block direct access to `127.0.0.1:8080` from the Internet rather than merely placing a reverse proxy in front of an open origin.
+- `server_name` alone is not enough for unknown hosts; add an appropriate default virtual host rejection policy.
 
-### 9.1. Khi HTTPS ở proxy nhưng origin HTTP
+### 9.1. When HTTPS terminates at the proxy while the origin speaks HTTP
 
-Request `https://app.example.test/public/ping` có thể tới Spring qua HTTP socket. Nếu Boot đã áp forwarded metadata từ trusted proxy, effective scheme Spring thấy là `https`. Khi đó một Spring Security redirect-to-HTTPS rule sẽ **không nên** tạo redirect tiếp.
+A request to `https://app.example.test/public/ping` may reach Spring over an HTTP socket. If Boot applies forwarded metadata from the trusted proxy, Spring sees effective scheme `https`, so a Spring Security redirect-to-HTTPS rule **will not** trigger another redirect.
 
-Nếu Boot không áp headers, Spring chỉ thấy `http` và có thể redirect sang `https://...` trong vòng lặp:
+If Boot ignores those headers, Spring only sees `http` and redirects to `https://...` in an endless loop:
 
 ```mermaid
 sequenceDiagram
@@ -372,14 +372,14 @@ sequenceDiagram
   A-->>P: 302/redirect https://app.example.test/api/me
   P-->>B: Location https://app.example.test/api/me
   B->>P: GET https://app.example.test/api/me
-  Note over B,A: Lặp nếu app cứ thấy http
+  Note over B,A: Loops while app keeps seeing http
 ```
 
-Test phải bắt **redirect loop**, không chỉ xem redirect lần thứ nhất có vẻ đúng.
+Tests must catch **redirect loops**, not stop after seeing a single redirect that looks valid.
 
-## 10. Spring Security 6.5: bật redirect HTTPS khi ứng dụng sở hữu chính sách
+## 10. Spring Security 6.5: enabling HTTPS redirects when the app owns the policy
 
-Trong nhánh Spring Security **6.5**, tài liệu cho cả Servlet và Reactive đều có `redirectToHttps`.
+In Spring Security **6.5**, both Servlet and Reactive documentation provide `redirectToHttps`.
 
 ### 10.1. Servlet / Spring MVC
 
@@ -408,7 +408,7 @@ class ServletHttpsConfiguration {
 }
 ```
 
-Với nhánh cũ có thể gặp `requiresChannel(channel -> channel.anyRequest().requiresSecure())`. Không trộn code giữa nhiều nhánh mà chưa đối chiếu chữ ký và deprecation. Cấu hình trên **chưa có authentication mechanism hoàn chỉnh**; đó là ví dụ redirect và authorization.
+Older branches used `requiresChannel(channel -> channel.anyRequest().requiresSecure())`. Never mix snippets across branches without checking method signatures and deprecations. The snippet above **lacks an authentication mechanism**; it illustrates redirects and authorization only.
 
 ### 10.2. Reactive / Spring WebFlux
 
@@ -436,21 +436,21 @@ class ReactiveHttpsConfiguration {
 }
 ```
 
-Đoạn Reactive dùng `ServerHttpSecurity` và `SecurityWebFilterChain`, **không** dùng `HttpSecurity`/`SecurityFilterChain` của Servlet.
+Reactive uses `ServerHttpSecurity` and `SecurityWebFilterChain`—**never** Servlet `HttpSecurity`/`SecurityFilterChain`.
 
-### 10.3. Chú ý với topology đã redirect ở edge
+### 10.3. Note for topologies already redirecting at the edge
 
-Nếu NGINX/CDN chịu trách nhiệm toàn bộ redirect HTTP→HTTPS, Spring không nhất thiết phải bật lại redirect trong ứng dụng. Nếu vẫn bật làm defense in depth, ứng dụng phải nhận effective scheme chính xác, nếu không dễ lặp.
+When NGINX or a CDN handles all HTTP→HTTPS redirects, Spring does not necessarily need to redirect again. If enabled for defense in depth, the app must see the accurate effective scheme or it will loop.
 
-**Không chọn `httpsRedirectWhen(exchange -> headers.containsKey("X-Forwarded-Proto"))` như một phép chứng minh HTTPS an toàn.** Tài liệu tham khảo có ví dụ condition theo sự hiện diện header trong một topology cụ thể, nhưng **sự hiện diện không chứng minh giá trị là `https` và không chứng minh header đến từ proxy đáng tin**. Trước khi đưa logic đó vào hệ thống, phải có trust boundary và test giả mạo, đồng thời xác định đúng ý nghĩa điều kiện theo API version.
+**Never treat `httpsRedirectWhen(exchange -> headers.containsKey("X-Forwarded-Proto"))` as a safe HTTPS check.** Reference docs show header-presence examples for specific topologies, yet **header presence neither proves the value is `https` nor proves it came from a trusted proxy**. Before adopting such logic, enforce a network trust boundary, write spoofing tests, and verify exact API version semantics.
 
-## 11. HSTS trong Spring Security: kiểm tra đúng scheme và đúng lớp phát
+## 11. HSTS in Spring Security: verify the right scheme and emitter layer
 
-Spring Security hỗ trợ HSTS response header và kích hoạt mặc định trong nhiều cấu hình security headers hiện đại. Tuy nhiên, **header mặc định cụ thể và việc nó xuất hiện trên từng response phụ thuộc version, chain, scheme và cách edge xử lý**. Không suy `max-age` hay `preload` chỉ từ việc bật Spring Security.
+Spring Security supports HSTS response headers and enables them by default in modern security header configurations. However, **the exact default header and whether it appears on every response depend on version, filter chain, scheme, and edge behavior**. Never infer `max-age` or `preload` merely from enabling Spring Security.
 
-### 11.1. Ví dụ tùy chỉnh HSTS trên Reactive cho giai đoạn thử nghiệm
+### 11.1. Customizing HSTS on Reactive for pilot testing
 
-Nếu **ứng dụng** là nơi phát HSTS và nhận diện external scheme đáng tin:
+When the **application** emits HSTS and receives trusted external scheme metadata:
 
 ```java
 import java.time.Duration;
@@ -479,64 +479,64 @@ class ReactiveHstsPilot {
 }
 ```
 
-Đây là **phương án thay thế**, không đăng ký song song với `ReactiveHttpsConfiguration` ở mục trước nếu cùng tạo một catch-all `SecurityWebFilterChain`. Có thể gộp redirect/HSTS trong một cấu hình đã review khi đúng nhu cầu.
+This is an **alternative configuration**—do not register it alongside `ReactiveHttpsConfiguration` from Section 10 if both define catch-all `SecurityWebFilterChain` beans. Combine redirect and HSTS cleanly into one reviewed chain when needed.
 
-### 11.2. HSTS trong Servlet
+### 11.2. HSTS in Servlet
 
-Với Spring Security Servlet, API cấu hình tương ứng là `headers(headers -> headers.httpStrictTransportSecurity(...))` theo Javadoc/reference của nhánh đang dùng. Hai stack **không dùng chung DSL HSTS**, mặc dù HTTP response header cuối cùng có cùng định dạng.
+In Spring Security Servlet, the corresponding API is `headers(headers -> headers.httpStrictTransportSecurity(...))` per your version's Javadoc/reference. The two stacks **do not share the same HSTS DSL**, even though the emitted HTTP header format is identical.
 
-Nếu HSTS do CDN/NGINX phát, không cần bật thêm một cấu hình HSTS riêng trong Spring chỉ để thấy hai header; chọn một owner và kiểm chứng response cuối cùng.
+If the CDN/NGINX emits HSTS, do not also keep a separate HSTS writer active in Spring just to emit duplicate headers; pick one owner and verify the final public response.
 
-### 11.3. Header không chứng minh TLS được cấu hình tại app
+### 11.3. The header does not prove TLS terminates at the app
 
-Khi HTTPS kết thúc ở proxy, Spring có thể thêm HSTS dựa trên effective scheme do forwarded headers truyền tới, dù socket upstream là HTTP. Browser chỉ đánh giá header trên **kết nối HTTPS thật tới edge**. Điều này không trái chuẩn khi trust boundary đúng; nhưng vẫn phải kiểm tra mã hóa/chống nghe lén ở hop edge→origin nếu hạ tầng yêu cầu.
+Behind a TLS proxy, Spring can emit HSTS based on the effective scheme from forwarded headers even when the upstream socket is HTTP. The browser only trusts HSTS received over the **real HTTPS connection to the edge**. This is spec-compliant when trust boundaries hold, yet encryption/anti-sniffing on the edge→origin hop must still be verified if required by infrastructure policy.
 
-## 12. Ma trận kiểm thử theo topology
+## 12. Topology-based test matrix
 
-| ID | Client → edge | Edge → origin | Scheme Spring nên thấy | Kỳ vọng |
+| ID | Client → edge | Edge → origin | Scheme Spring should see | Expectation |
 | --- | --- | --- | --- | --- |
-| P01 | HTTP vào edge | Không forward | Không có request tới Spring | Redirect HTTPS hoặc reject |
-| P02 | HTTPS hợp lệ | HTTP nội bộ | `https` sau xử lý metadata | Không redirect loop, HSTS cuối đúng |
-| P03 | HTTPS hợp lệ | HTTPS/mTLS | `https` | Response đúng, certificate hai hop được kiểm tra |
-| P04 | HTTP trực tiếp origin test | HTTP | `http` | Theo policy test; không kết luận public exposure |
-| P05 | HTTPS trực tiếp app TLS listener | HTTPS | `https` | Không redirect, HSTS nếu app là owner |
-| P06 | HTTP ngoài + forged XFP=https | HTTP ở edge | Không được tin forged value | HTTP vẫn redirect/reject |
-| P07 | HTTPS ngoài + XFP=http do client gửi | HTTP upstream | `https` do edge kiểm soát | Không loop hoặc downgrade |
-| P08 | HTTPS + Host lạ | Theo edge policy | Không có authority lạ được tin | Không có redirect tới attacker host |
-| P09 | HTTPS + forwarded headers xung đột | Nhiều proxy | Scheme/host canonical được kiểm soát | Không redirect sai host/protocol |
-| P10 | HTTPS qua CDN và NGINX | Internal HTTP | Scheme gốc nếu chain tin cậy | Không mất thông tin TLS ở hop giữa |
-| P11 | HTTPS + cookie session | Internal HTTP | `https` | Cookie Secure/redirect/CSRF đúng |
-| P12 | HTTPS + OAuth2 login | Internal HTTP | `https` | Callback URI đúng public host |
-| P13 | HTTPS + HTTP/2 client | HTTP/1.1 upstream | External HTTPS | Không khác behavior redirect/HSTS |
-| P14 | HTTPS, cert invalid | Không quan trọng | — | Browser/curl phải báo lỗi; không bỏ qua certificate |
-| P15 | HTTPS, HSTS trùng từ hai hop | HTTP upstream | — | Phát hiện và sửa về một policy |
-| P16 | HTTPS, response 404/500 | Bất kỳ | — | Security headers theo owner policy, không leak internal host |
+| P01 | HTTP into edge | Not forwarded | No request reaches Spring | Redirect HTTPS or reject |
+| P02 | Valid HTTPS | Internal HTTP | `https` after metadata processing | No redirect loop; accurate final HSTS |
+| P03 | Valid HTTPS | HTTPS/mTLS | `https` | Valid response; certificates verified on both hops |
+| P04 | Direct HTTP to test origin | HTTP | `http` | Per test policy; verify no public exposure |
+| P05 | Direct HTTPS to app TLS listener | HTTPS | `https` | No redirect; HSTS if app owns it |
+| P06 | External HTTP + forged XFP=https | Edge sees HTTP | Forged value ignored | Still redirects/rejects HTTP |
+| P07 | External HTTPS + client-sent XFP=http | Internal HTTP | `https` enforced by edge | No loop or downgrade |
+| P08 | HTTPS + unknown Host | Per edge policy | Unknown authority rejected | No redirect to attacker host |
+| P09 | HTTPS + conflicting forwarded headers | Multiple proxies | Canonical scheme/host controlled | No wrong-host/wrong-protocol redirect |
+| P10 | HTTPS through CDN and NGINX | Internal HTTP | Original scheme across trusted chain | No TLS metadata lost at intermediate hop |
+| P11 | HTTPS + cookie session | Internal HTTP | `https` | Valid `Secure` cookie, redirect, and CSRF |
+| P12 | HTTPS + OAuth2 login | Internal HTTP | `https` | Callback URI uses public host |
+| P13 | HTTPS + HTTP/2 client | HTTP/1.1 upstream | External HTTPS | Redirect/HSTS behavior unchanged |
+| P14 | HTTPS, invalid cert | Any | — | Browser/curl fails closed; never bypass cert check |
+| P15 | HTTPS, duplicate HSTS from two hops | Internal HTTP | — | Detected and consolidated to one owner |
+| P16 | HTTPS, 404/500 responses | Any | — | Security headers match owner policy; no internal host leak |
 
-Đây là **bảng kỳ vọng topology**, không phải status tự nhiên của mọi Spring Boot app. Phải xác định bộ test đang bật redirect ở đâu, HSTS ở đâu và security chain được áp vào request nào.
+This is a **topology expectation table**, not automatic out-of-the-box behavior for every Spring Boot app. Verify in your test suite where redirects and HSTS are enabled and which chains match each route.
 
-## 13. Dùng curl kiểm thử HTTP redirect mà không gửi dữ liệu nhạy cảm
+## 13. Using `curl` to test HTTP redirects without sending sensitive data
 
-Trong môi trường staging được cấp phép, dùng hostname và certificate được cấp cho test.
+In an authorized staging environment, use the hostname and certificate provisioned for testing.
 
-### 13.1. Kiểm tra HTTP lần đầu
+### 13.1. Checking the initial HTTP hit
 
 ```bash
-# Không dùng bearer token hoặc cookie thật.
+# Never include bearer tokens or real cookies.
 curl --http1.1 --silent --show-error \
   --dump-header - --output /dev/null \
   'http://app.example.test/public/ping'
 ```
 
-Đọc:
+Inspect:
 
-- Status thuộc nhóm redirect (ví dụ 301/302/307/308) hoặc explicit reject theo policy.
-- `Location` có `https://app.example.test/...`, đúng path/query dự kiến.
-- Không có `Location: http://...` hoặc `Location: https://10.0.1.25:8080/...`.
-- Nếu header HSTS có mặt trên HTTP response, **nó không được browser tin** và không đủ làm HTTPS policy.
+- Redirect status (such as 301/302/307/308) or explicit rejection per policy.
+- `Location` starts with `https://app.example.test/...` with the expected path/query.
+- No `Location: http://...` or `Location: https://10.0.1.25:8080/...`.
+- If HSTS appears on the HTTP response, **browsers ignore it** and it does not count as an HTTPS policy.
 
-Không dùng `--location` ngay ở bước này vì tự follow sẽ che mất response của hop HTTP đầu tiên.
+Omit `--location` in this step so automatic following does not obscure the initial HTTP hop.
 
-### 13.2. Kiểm tra HTTPS đích
+### 13.2. Checking the HTTPS destination
 
 ```bash
 curl --http1.1 --silent --show-error \
@@ -544,15 +544,15 @@ curl --http1.1 --silent --show-error \
   'https://app.example.test/public/ping'
 ```
 
-Kiểm tra:
+Verify:
 
-- TLS certificate xác thực hostname và chain, không dùng `-k`/`--insecure`.
-- Status thật của ứng dụng (200, 401/403 theo URL test) chứ không bị redirect lặp.
-- Header `Strict-Transport-Security` đúng chính sách owner trên HTTPS.
-- `Content-Type`/`X-Content-Type-Options`, cache và cookie nếu phù hợp.
-- Không có internal IP, internal hostname hoặc scheme `http` trong absolute links/redirects.
+- TLS certificate validates hostname and chain—never use `-k`/`--insecure`.
+- Real application status (200, 401/403 per test route) rather than a redirect loop.
+- `Strict-Transport-Security` header matches owner policy over HTTPS.
+- `Content-Type`/`X-Content-Type-Options`, cache headers, and cookies as appropriate.
+- Zero internal IPs, internal hostnames, or `http` schemes in absolute links/redirects.
 
-### 13.3. Kiểm tra chuỗi redirect có giới hạn
+### 13.3. Checking bounded redirect chains
 
 ```bash
 curl --http1.1 --silent --show-error \
@@ -561,13 +561,13 @@ curl --http1.1 --silent --show-error \
   'http://app.example.test/public/ping'
 ```
 
-Dùng **đường dẫn GET công khai** để không chuyển credentials qua HTTP. Nếu curl vượt giới hạn redirect hoặc Location lặp, kiểm tra effective scheme và forwarded headers trước khi sửa chính sách bảo mật.
+Use a **public GET path** so no credentials traverse HTTP. If `curl` hits the redirect limit or `Location` loops, fix effective scheme and forwarded headers before weakening security policies.
 
-**Không** dùng một kết quả `curl -L` thành công làm bằng chứng toàn bộ policy đúng: phải kiểm tra từng hop, status ban đầu và certificate.
+**Never** treat a single successful `curl -L` run as proof that the whole policy is sound: inspect each hop, initial status, and certificate validation.
 
-## 14. Khi cần kiểm tra HTTPS tới một IP cụ thể: --resolve
+## 14. Testing HTTPS against a specific IP: `--resolve`
 
-Dùng `-H 'Host: ...'` trên URL `https://IP` không kiểm tra đúng TLS SNI/hostname. Thay vào đó:
+Passing `-H 'Host: ...'` against an `https://IP` URL fails to test TLS SNI and hostname verification properly. Use instead:
 
 ```bash
 curl --http1.1 --silent --show-error \
@@ -576,11 +576,11 @@ curl --http1.1 --silent --show-error \
   'https://app.example.test/public/ping'
 ```
 
-`192.0.2.20` là địa chỉ IP tài liệu mẫu, thay bằng IP staging được phép. `--resolve` giữ **hostname trong URL** để kiểm tra SNI và certificate tương ứng, đồng thời trỏ kết nối tới IP xác định. Không dùng `--insecure` để che lỗi certificate.
+`192.0.2.20` is a documentation IP; substitute your authorized staging IP. `--resolve` keeps **the hostname in the URL** to exercise SNI and matching certificates while pinning TCP connections to a specific IP. Never pass `--insecure` to hide certificate errors.
 
-### 14.1. Kiểm tra HTTP/2 và HTTP/1.1
+### 14.1. Testing HTTP/2 and HTTP/1.1
 
-Nếu production hỗ trợ HTTP/2:
+When production supports HTTP/2:
 
 ```bash
 curl --http2 --silent --show-error \
@@ -592,36 +592,36 @@ curl --http1.1 --silent --show-error \
   'https://app.example.test/public/ping'
 ```
 
-Một máy curl không có build hỗ trợ HTTP/2 có thể báo lỗi option; không tự suy server không hỗ trợ. Với HTTP/2, `:scheme`/`:authority` được edge xác định từ connection và request metadata; proxy có thể downgrade sang HTTP/1.1. Kiểm tra scheme/authority còn đúng sau các hop.
+A `curl` binary built without HTTP/2 support will reject `--http2`; do not assume that means the server lacks HTTP/2. With HTTP/2, `:scheme`/`:authority` are derived by the edge from connection/request metadata, and proxies may downgrade to HTTP/1.1 upstream. Confirm scheme and authority stay accurate across hops.
 
-## 15. Kiểm thử browser: HSTS thực sự được ghi nhận như thế nào?
+## 15. Browser testing: how is HSTS actually persisted?
 
-Curl kiểm tra response headers và TLS nhưng không thay thế bài test browser.
+`curl` tests response headers and TLS, not stateful browser HSTS persistence.
 
-### 15.1. Trình tự kiểm thử
+### 15.1. Testing sequence
 
-1. Chọn hostname staging có certificate tin cậy và không bị preload ngoài ý định.
-2. Dùng browser profile sạch (hoặc môi trường kiểm thử riêng) không có HSTS state cũ.
-3. Mở `https://app.example.test` và quan sát response `Strict-Transport-Security`.
-4. Sau khi browser đã chấp nhận policy, thử gõ `http://app.example.test/...` trong profile đó.
-5. Xác nhận browser áp chính sách HTTPS **trước khi tạo request HTTP ra mạng** nếu đúng HSTS, thay vì chỉ làm theo HTTP redirect.
-6. Dùng Network/DevTools và server logs để phân biệt HSTS upgrade, HTTP redirect, HTTPS-First hay preload behavior.
-7. Dùng profile test khác hoặc chu kỳ hết hạn để kiểm tra rollback; không sửa HSTS store trong browser production của người dùng.
+1. Pick a staging hostname with a trusted certificate that is not accidentally preloaded.
+2. Start a clean browser profile (or isolated test environment) with no existing HSTS state.
+3. Visit `https://app.example.test` and observe the `Strict-Transport-Security` header.
+4. Once the browser accepts the policy, enter `http://app.example.test/...` in the same profile.
+5. Verify the browser enforces HTTPS **before sending an HTTP request onto the wire** if HSTS is active, rather than merely following an HTTP redirect.
+6. Use DevTools Network and server logs to distinguish HSTS upgrade, HTTP redirect, HTTPS-First, and preload behavior.
+7. Use another clean profile or expiry cycle to verify rollback; never tamper with HSTS stores in end-user production browsers.
 
-### 15.2. Những bẫy kết luận
+### 15.2. Common conclusion traps
 
-- Browser có thể tự thử HTTPS trước do HTTPS-First/HTTPS-Only, **không phải do HSTS**.
-- Domain có thể đã nằm trong preload list; một profile sạch vẫn tự nâng cấp HTTPS.
-- Nếu truy cập bằng IP literal, browser theo RFC 6797 không lưu HSTS host theo IP.
-- HSTS gửi ở HTTP không chứng minh gì; browser phải bỏ qua.
-- Khi TLS certificate sai, browser không nên tiếp tục; HSTS host có thể chặn cả cách bỏ qua cảnh báo.
-- HSTS áp lên **hostname**, không phụ thuộc một URL path cụ thể; không có ngoại lệ path `/legacy` trong cùng host.
+- The browser may try HTTPS first via HTTPS-First/HTTPS-Only mode, **not HSTS**.
+- The domain may already be in the preload list, upgrading even a clean profile.
+- Under RFC 6797, browsers do not store HSTS host entries for IP literals.
+- HSTS sent over HTTP proves nothing; browsers ignore it.
+- On invalid TLS certificates, HSTS hosts block bypassing browser warnings.
+- HSTS scopes to the **hostname**, not individual URL paths—there is no `/legacy` path exemption on the same host.
 
-## 16. Test ứng dụng thật với Spring Boot RANDOM_PORT
+## 16. Testing the real app with Spring Boot `RANDOM_PORT`
 
-Dùng `@SpringBootTest(webEnvironment = RANDOM_PORT)` để chạy HTTP server thực thay vì chỉ mock. Ví dụ dưới đây nhắm **Spring Boot 3.5.x** và Spring Security 6.5.x, với `redirectToHttps` đã bật trong test profile.
+Use `@SpringBootTest(webEnvironment = RANDOM_PORT)` to start a real HTTP server instead of mocks alone. The example below targets **Spring Boot 3.5.x** and Spring Security 6.5.x with `redirectToHttps` active in the test profile.
 
-### 16.1. Một GET HTTP phải tạo redirect
+### 16.1. An HTTP GET must produce a redirect
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -659,30 +659,30 @@ class HttpToHttpsRedirectTest {
 }
 ```
 
-**Điều kiện:** Context dùng `ReactiveHttpsConfiguration` mục 10, không bật test profile loại redirect, và request không bị server/parser chặn trước Spring. Test kiểm tra **response của HTTP listener**, chưa xác minh HTTPS endpoint vì server RANDOM_PORT ở đây chỉ phục vụ HTTP.
+**Conditions:** The context loads `ReactiveHttpsConfiguration` from Section 10, no test profile disables redirects, and no upstream parser rejects the request before Spring. This test verifies **the HTTP listener's response**; it does not test HTTPS endpoints because `RANDOM_PORT` here only listens on HTTP.
 
-Đừng follow redirect sang `https://127.0.0.1:443` rồi coi certificate failure là lỗi firewall: đó là một **TLS endpoint chưa được test setup**. Muốn kiểm tra HTTPS thật phải start server với SSL certificate test đúng hostname hoặc dùng reverse proxy staging có TLS.
+Do not blindly follow the redirect to `https://127.0.0.1:443` and treat certificate errors as firewall issues—that is simply an **unconfigured TLS test endpoint**. Testing real HTTPS requires starting the server with a valid test SSL certificate for the hostname or testing against a TLS-enabled staging reverse proxy.
 
-### 16.2. WebTestClient mock không chứng minh TLS
+### 16.2. Mocked `WebTestClient` does not prove TLS
 
-`WebTestClient.bindToApplicationContext(context)` chạy các WebFilters trong mock HTTP exchange; `MockServerHttpRequest` có thể mô tả URI bắt đầu bằng `https://`. Nhưng không có TLS handshake, SNI hay certificate validation.
+`WebTestClient.bindToApplicationContext(context)` invokes WebFilters inside a mock HTTP exchange; `MockServerHttpRequest` can specify an `https://` URI, yet no TLS handshake, SNI, or certificate check occurs.
 
-Mẫu phân loại bằng chứng:
+Evidence classification table:
 
-| Test | Có kiểm tra TLS handshake? | Có kiểm tra Spring Security chain? |
+| Test | Checks TLS handshake? | Checks Spring Security chain? |
 | --- | --- | --- |
-| `MockServerHttpRequest("https://...")` | Không | Chỉ khi gắn đúng chain |
-| `WebTestClient.bindToApplicationContext` | Không | Có nếu tích hợp security vào context |
-| `WebTestClient.bindToServer("http://...")` | Không | Có, qua HTTP server |
-| `WebTestClient.bindToServer("https://...")` | Có | Có nếu đến Spring qua TLS |
-| Curl HTTPS qua edge | Có | Có nếu edge thực sự forward và origin được truy cập |
-| Browser HSTS-state test | Có + browser policy | Có thể, tùy response path |
+| `MockServerHttpRequest("https://...")` | No | Only if chain is attached properly |
+| `WebTestClient.bindToApplicationContext` | No | Yes, if security is wired into context |
+| `WebTestClient.bindToServer("http://...")` | No | Yes, through HTTP server |
+| `WebTestClient.bindToServer("https://...")` | Yes | Yes, if reaching Spring over TLS |
+| `curl` HTTPS through edge | Yes | Yes, when edge forwards to reachable origin |
+| Browser HSTS-state test | Yes + browser policy | Possible depending on response path |
 
-**Không gán nhãn một mock request với URI https là “đã test HTTPS”**. Nó chỉ test logic đọc scheme đã được mô phỏng.
+**Never label a mock request carrying an `https` URI as "HTTPS tested."** It only exercises scheme-reading logic against simulated metadata.
 
-## 17. Test-only endpoint đo effective scheme/host
+## 17. Test-only diagnostic endpoint to observe effective scheme/host
 
-Khi gặp redirect loop, cách nhanh nhất là quan sát scheme **mà WebFlux thực sự nhìn thấy** sau forwarded processing. Tạo một endpoint chỉ có trong test profile/staging, không đưa ra Internet production:
+When debugging a redirect loop, the fastest approach is observing the scheme **WebFlux actually sees** after forwarded processing. Expose a diagnostic endpoint restricted to test/staging profiles—never on production Internet traffic:
 
 ```java
 import java.util.Map;
@@ -710,24 +710,24 @@ class SchemeDiagnosticsController {
 }
 ```
 
-Đoạn này **không trả** raw `Forwarded`, `X-Forwarded-*`, bearer token, cookie, query hoặc user identity. Ngay cả host/port cũng có thể chứa metadata triển khai, nên chỉ dùng trong staging có access control. Nếu app bật redirect-to-HTTPS trước handler, request HTTP không đến probe; dùng cấu hình chẩn đoán test-only **có giới hạn** để quan sát mà không hạ mức bảo vệ môi trường thật.
+This snippet **never returns** raw `Forwarded`, `X-Forwarded-*`, bearer tokens, cookies, query strings, or user identities. Since even host and port can reveal deployment metadata, restrict it to access-controlled staging. If the app redirects HTTP to HTTPS before handlers run, HTTP requests won't reach the probe; use a **scoped** test diagnostic profile to observe behavior without lowering production defenses.
 
-### 17.1. Thực nghiệm nên có
+### 17.1. Experiments to run
 
-| Request tới probe (staging) | Bối cảnh | Scheme/host mong đợi |
+| Request to staging probe | Context | Expected scheme/host |
 | --- | --- | --- |
-| HTTPS qua edge | Edge set XFP tin cậy | `https` / public host |
-| HTTP trực tiếp origin nội bộ | Không forwarded | `http` / internal test host |
-| HTTP ngoài + forged XFP=https | Edge sanitize | Không được biến thành HTTPS |
-| HTTPS ngoài + forged XFP=http | Edge sanitize | Vẫn là HTTPS |
-| HTTPS qua CDN→Ingress | Chuỗi tin cậy đúng | HTTPS, không mất scheme ở hop giữa |
-| HTTPS, forwarded headers xung đột | Edge chuẩn hóa | Host/scheme canonical theo policy |
+| HTTPS through edge | Edge sets trusted XFP | `https` / public host |
+| Direct internal HTTP to origin | No forwarded headers | `http` / internal test host |
+| External HTTP + forged XFP=https | Edge sanitizes | Must stay HTTP / not become HTTPS |
+| External HTTPS + forged XFP=http | Edge sanitizes | Remains HTTPS |
+| HTTPS via CDN→Ingress | Valid trust chain | HTTPS without scheme loss at middle hop |
+| HTTPS with conflicting forwarded headers | Edge normalizes | Canonical host/scheme per policy |
 
-**Không dùng `request.getSslInfo() != null` làm phép đo duy nhất cho external HTTPS** khi TLS kết thúc ở edge: `SslInfo` có thể phản ánh TLS **trực tiếp tới origin**, trong khi effective request scheme đã được cập nhật từ proxy.
+**Do not use `request.getSslInfo() != null` as the sole check for external HTTPS** behind an edge proxy: `SslInfo` reflects TLS **directly at the origin**, whereas effective request scheme comes from trusted proxy metadata.
 
-## 18. Kiểm thử Servlet với MockMvc và giới hạn của secure flag
+## 18. Testing Servlet apps with MockMvc and limits of `.secure(true)`
 
-Trong Spring MVC, có thể thử logic channel security qua mock:
+In Spring MVC, channel security logic can be tested via mocks:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -762,38 +762,38 @@ class ServletHttpsPolicyTest {
 }
 ```
 
-Điều kiện: Đã tích hợp Spring Security vào MockMvc, có `ServletHttpsConfiguration`, và endpoint `/public/ping` trả 200. `secure(true)` **không thiết lập phiên TLS thật**, chỉ gắn mock property. Với testing backend TLS, dùng HTTP server/HTTPS thật ở mức integration.
+Prerequisites: Spring Security is integrated into MockMvc, `ServletHttpsConfiguration` is active, and `/public/ping` returns 200. `.secure(true)` **does not establish a TLS session**—it only sets a mock flag. To test real backend TLS, use an actual HTTP/HTTPS server integration test.
 
-### 18.1. Servlet ForwardedHeaderFilter và proxy scheme
+### 18.1. Servlet `ForwardedHeaderFilter` and proxy scheme
 
-Với Boot 3.5 `server.forward-headers-strategy=framework`, Spring Framework dùng `ForwardedHeaderFilter` ở Servlet và `ForwardedHeaderTransformer` ở Reactive. Test phải xác nhận filter/transformer được áp **trước khi security channel logic đánh giá scheme**. Không gọi manual `ForwardedHeaderFilter` bên ngoài context rồi coi đã kiểm tra cấu hình Boot thực.
+With Boot 3.5 `server.forward-headers-strategy=framework`, Spring Framework uses `ForwardedHeaderFilter` on Servlet and `ForwardedHeaderTransformer` on Reactive. Tests must confirm the filter/transformer executes **before security channel logic inspects the scheme**. Never instantiate `ForwardedHeaderFilter` manually outside the container context and treat it as proving real Boot wiring.
 
-## 19. Kiểm tra cookie/session và redirect đăng nhập
+## 19. Checking cookies/sessions and login redirects
 
-Transport security có liên quan trực tiếp đến session/cookie và OAuth2:
+Transport security directly affects cookies, sessions, and OAuth2:
 
-| Thành phần | Test cần có |
+| Component | Required verification |
 | --- | --- |
-| `Set-Cookie: ...; Secure` | Cookie phiên thật có `Secure` khi chạy HTTPS |
-| `HttpOnly` và `SameSite` | Đúng policy, không tự thay thế CSRF |
-| Login redirect | `Location` là HTTPS + public host, không internal IP |
-| OAuth2 redirect URI | Provider thấy đúng `https://app.example.test/...` |
-| Logout | Redirect không hạ cấp HTTP; session bị vô hiệu đúng |
-| CSRF token | Chạy đúng trên cookie/session form POST |
-| Session fixation | Cookie/session rotation theo security policy |
-| API bearer token | Không gửi token qua HTTP để “test redirect” |
-| Mixed content | Trang HTTPS không gọi `http://` API/JS/CSS bị browser chặn |
-| CORS | Allowed origin scheme khớp frontend thật, không biến `http` thành `https` bằng cách tin header client |
+| `Set-Cookie: ...; Secure` | Live session cookie includes `Secure` over HTTPS |
+| `HttpOnly` and `SameSite` | Match policy; do not treat as CSRF replacement |
+| Login redirect | `Location` uses HTTPS + public host, never internal IP |
+| OAuth2 redirect URI | Provider receives exact `https://app.example.test/...` |
+| Logout | Redirect does not downgrade to HTTP; session invalidated |
+| CSRF token | Functions properly on cookie/session form POSTs |
+| Session fixation | Cookie/session rotates per security policy |
+| API bearer tokens | Never sent over HTTP to "test redirects" |
+| Mixed content | HTTPS pages load no blocked `http://` APIs/JS/CSS |
+| CORS | Allowed origin scheme matches real frontend; never convert `http` to `https` by trusting client headers |
 
-Khi proxy không cung cấp đúng external scheme, nhiều framework dựng absolute URL dựa trên `http` nội bộ; việc này có thể khiến OAuth2 callback fail hoặc bị chặn bởi allowed redirect URI. Đừng “sửa” bằng cách cho phép wildcard callback hay tắt CSRF.
+When proxies fail to convey the external scheme, frameworks build absolute URLs with internal `http`, breaking OAuth2 callbacks against strict redirect URI allowlists. Never "fix" this by permitting wildcard callbacks or disabling CSRF.
 
-### 19.1. Không suy `Secure` cookie chỉ từ HSTS
+### 19.1. Do not infer `Secure` cookies from HSTS alone
 
-HSTS và cookie `Secure` là cơ chế khác nhau. Browser đã có HSTS có thể tự nâng cấp request, nhưng policy session vẫn nên đánh dấu `Secure`, `HttpOnly`, `SameSite` phù hợp. Test trên **response cuối qua HTTPS edge**, không chỉ response của backend gọi trực tiếp HTTP.
+HSTS and cookie `Secure` are independent mechanisms. An HSTS-primed browser upgrades requests automatically, yet session policy must still set `Secure`, `HttpOnly`, and `SameSite`. Verify on the **final public response through the HTTPS edge**, not solely against an internal HTTP backend.
 
-## 20. Host, Location và open redirect khi scheme bị giả mạo
+## 20. `Host`, `Location`, and open redirects under scheme spoofing
 
-Một tình huống nguy hiểm:
+A dangerous scenario:
 
 ```http
 GET /login HTTP/1.1
@@ -802,229 +802,229 @@ X-Forwarded-Host: attacker.invalid
 X-Forwarded-Proto: https
 ```
 
-Nếu origin tin headers tùy ý, redirect có thể trỏ đến:
+If the origin trusts arbitrary headers, redirects can point to:
 
 ```http
 Location: https://attacker.invalid/login
 ```
 
-Tùy flows, có thể tạo open redirect, phishing hoặc rò token trong URL nếu hệ thống từng đặt token ở query (điều không nên làm).
+Depending on flows, this causes open redirects, phishing, or token leakage if tokens ever appeared in query parameters (which must be avoided).
 
-### 20.1. Các negative tests
+### 20.1. Negative tests
 
-- HTTP ngoài với Host ngoài domain cho phép phải bị edge reject hoặc đưa về canonical host **theo policy**, không echo giá trị tùy ý.
-- HTTP ngoài với `X-Forwarded-Proto: https` không được tránh redirect-to-HTTPS.
-- HTTPS ngoài với `X-Forwarded-Host: attacker.invalid` không được tạo Location tới attacker.
-- Xung đột `Forwarded` và `X-Forwarded-*` phải có policy xử lý rõ và test.
-- Các trường hợp Host có port lạ, `X-Forwarded-Port: 12345` và Host case khác được xử lý theo rules định sẵn.
-- Nếu ứng dụng multi-tenant dựa trên hostname, phải đối chiếu tenant từ host đã xác thực với user/tenant authorization; **đừng chỉ tin Host header**.
+- External HTTP with an unauthorized `Host` must be rejected by the edge or canonicalized **per policy**, never echoed arbitrarily.
+- External HTTP with `X-Forwarded-Proto: https` must not bypass redirect-to-HTTPS.
+- External HTTPS with `X-Forwarded-Host: attacker.invalid` must not emit `Location` pointing to the attacker.
+- Conflicting `Forwarded` and `X-Forwarded-*` headers must follow clear, tested precedence/sanitization rules.
+- Unusual ports in `Host`, `X-Forwarded-Port: 12345`, and mixed-case `Host` values must obey predefined normalization rules.
+- In hostname-based multi-tenant apps, validate the authenticated host's tenant against user/tenant authorization—**never trust `Host` alone**.
 
-### 20.2. Vì sao không kiểm thử production bằng cách giả mạo forwarded headers bừa bãi?
+### 20.2. Why never test production with arbitrary forged forwarded headers?
 
-Các negative tests phải chạy trong phạm vi staging/các host được cấp phép, với dữ liệu giả. Không gửi token hoặc credential thật, không brute-force hosts, không thay đổi ingress/WAF production để test. Mục đích là chứng minh **tầng tin cậy không cho headers giả ảnh hưởng security decisions**.
+Run negative tests strictly in authorized staging/test hosts using synthetic data. Never send real tokens or credentials, brute-force hosts, or modify production ingress/WAF just to test. The aim is proving the **trust layer blocks forged headers from affecting security decisions**.
 
-## 21. Cách chẩn đoán vòng lặp HTTPS redirect
+## 21. How to diagnose HTTPS redirect loops
 
-| Triệu chứng | Giả thuyết | Xác minh |
+| Symptom | Hypothesis | Verification |
 | --- | --- | --- |
-| Browser báo quá nhiều redirects | App nhận hiệu lực `http` dù external HTTPS | Scheme probe/traces staging |
-| `Location` có internal IP/cổng 8080 | Origin không nhận public Host/port | Forwarded host/port, proxy config |
-| HTTP request trả 200 private body | Edge/backend không enforce HTTPS hoặc client bypass edge | Test public HTTP/host trực tiếp có quyền |
-| HTTPS response thiếu HSTS | Chain không phát, edge strip, scheme sai | HTTPS headers từng hop và policy owner |
-| HSTS có trên HTTP response | Header được phát sai chỗ | Browser vẫn bỏ qua; sửa policy |
-| Hai header HSTS khác nhau | App và CDN cùng phát | Chỉ định single owner |
-| HTTPS test chỉ chạy với `-k` | Certificate/TLS trust không hợp lệ | Sửa chứng chỉ/CA/SNI |
-| OAuth2 callback sai `http` | Effective scheme/host không chính xác | Redirect URI, forwarded processing |
-| Browser báo mixed content | Absolute links/API vẫn dùng http | Scheme/URL generation và frontend config |
-| `Secure` cookie thiếu sau TLS offload | Session config hoặc nhận diện scheme sai | Kiểm tra Set-Cookie qua edge |
-| HTTP/2 qua CDN lỗi nhưng HTTP/1.1 pass | Edge protocol translation/headers | So HTTP versions/hops |
-| `X-Forwarded-Proto` giả mạo ảnh hưởng redirect | Proxy không sanitize | Sửa trust boundary, firewall |
-| HSTS includeSubDomains làm hỏng subdomain cũ | Bật rộng khi chưa inventory | Khôi phục dịch vụ HTTPS, rollback policy theo RFC |
-| `server.forward-headers-strategy` không có tác dụng | Sai phiên bản Boot, profile, adapter hoặc Bean trùng | Kiểm tra runtime/version và tests |
+| Browser reports too many redirects | App sees effective `http` despite external HTTPS | Staging scheme probe / traces |
+| `Location` leaks internal IP or port 8080 | Origin unaware of public `Host`/port | Forwarded host/port, proxy config |
+| HTTP returns 200 with private body | Edge/backend fails to enforce HTTPS or edge bypassed | Authorized public HTTP/direct-host test |
+| HTTPS response lacks HSTS | Chain skipped, edge stripped, or wrong scheme | Per-hop HTTPS headers and policy owner |
+| HSTS emitted on HTTP response | Header emitted on wrong path | Ignored by browsers; fix policy |
+| Two different HSTS headers appear | Both app and CDN emit HSTS | Consolidate to single owner |
+| HTTPS tests only pass with `-k` | Invalid certificate/TLS trust | Fix certificate/CA/SNI |
+| OAuth2 callback uses `http` | Wrong effective scheme/host | Check redirect URI and forwarded handling |
+| Browser reports mixed content | Absolute links/APIs still use `http` | URL generation and frontend config |
+| `Secure` cookie missing behind offload | Wrong session config or scheme detection | Inspect `Set-Cookie` through edge |
+| HTTP/2 fails via CDN while HTTP/1.1 passes | Edge protocol translation/header handling | Compare HTTP versions and hops |
+| Spoofed `X-Forwarded-Proto` skips redirect | Proxy fails to sanitize | Fix trust boundary and firewall |
+| HSTS `includeSubDomains` breaks legacy subdomain | Enabled before complete inventory | Restore service HTTPS; RFC-compliant rollback |
+| `server.forward-headers-strategy` has no effect | Wrong Boot version, profile, adapter, or duplicate bean | Inspect runtime/version and test wiring |
 
-### 21.1. Quy trình điều tra từ ngoài vào trong
+### 21.1. Outside-in investigation sequence
 
-1. Đo HTTP ở **public hostname**, không follow redirect; ghi status/Location.
-2. Đo HTTPS ở **public hostname**, xác minh TLS và HSTS.
-3. So HTTP/1.1 và HTTP/2 nếu có.
-4. Xác định hop TLS termination thực (CDN, Ingress hay origin).
-5. Kiểm tra edge đã **xóa/ghi đè** headers từ client chưa.
-6. Xác nhận Boot version và `server.forward-headers-strategy` (hoặc property tương ứng).
-7. Ở staging, quan sát effective scheme/host qua probe chỉ dành cho test.
-8. Xem redirect quyết định ở edge hay Spring, tránh cả hai tạo loop.
-9. Kiểm tra auth/cookie/OAuth2 và các security response headers.
-10. Sửa đúng tầng, chạy lại negative tests Host/XFP spoof và positive HTTPS.
+1. Probe HTTP on the **public hostname** without following redirects; record status and `Location`.
+2. Probe HTTPS on the **public hostname**; verify TLS and HSTS.
+3. Compare HTTP/1.1 and HTTP/2 if supported.
+4. Confirm where TLS actually terminates (CDN, Ingress, or origin).
+5. Check whether the edge **strips/overwrites** client-supplied headers.
+6. Confirm exact Boot version and `server.forward-headers-strategy` (or its version-specific equivalent).
+7. In staging, inspect effective scheme/host via the test-only diagnostic probe.
+8. Verify whether redirects are owned by the edge or Spring so they cannot fight and loop.
+9. Verify auth, cookies, OAuth2, and security response headers.
+10. Fix the responsible layer and re-run Host/XFP spoofing negative tests alongside positive HTTPS checks.
 
-Không giải quyết redirect loop bằng cách tắt mọi security HTTPS redirect và tin rằng đã an toàn; phải bảo đảm một tầng khác thực sự enforce HTTPS và origin không bypass được.
+Never "solve" a redirect loop by turning off all HTTPS redirects and assuming you are safe; ensure a clear layer enforces HTTPS and the origin cannot be bypassed.
 
-## 22. Ma trận nghiệm thu đầy đủ
+## 22. Comprehensive acceptance matrix
 
-| ID | Input / topology | Đầu ra mong đợi |
+| ID | Input / topology | Expected outcome |
 | --- | --- | --- |
-| H01 | HTTP GET public | Chuyển HTTPS hoặc reject có chủ đích |
-| H02 | HTTPS GET public, cert hợp lệ | 200/expected status, không loop |
-| H03 | HTTP GET private không credential | Không tiết lộ private data |
-| H04 | HTTPS GET private với auth đúng | Chỉ dữ liệu thuộc quyền |
-| H05 | HTTPS GET admin bằng user thường | Bị authz từ chối |
-| H06 | HTTP → HTTPS redirect | `Location` đúng scheme/host/path |
-| H07 | HTTP → HTTPS bằng 308 | Client compatibility và method semantics đúng |
-| H08 | HTTPS qua TLS-offload → HTTP backend | Spring effective scheme chính xác |
-| H09 | HTTP direct origin nội bộ | Không xem như HTTPS nếu không trusted metadata |
-| H10 | HTTPS direct origin TLS | Chứng chỉ, SNI và security headers đúng |
-| H11 | Forged `X-Forwarded-Proto: https` từ client HTTP | Không bypass HTTPS enforcement |
-| H12 | Forged `X-Forwarded-Host` từ client | Không open redirect/tenant bypass |
-| H13 | `Forwarded` và `X-Forwarded-*` xung đột | Được sanitize, không scheme ambiguity |
-| H14 | Unknown Host/SNI | Bị reject theo edge policy |
-| H15 | Header HSTS trên HTTPS | Đúng policy và chỉ một nguồn |
-| H16 | Header HSTS trên HTTP | Không dùng làm bằng chứng browser HSTS |
-| H17 | `max-age=300` staging | Browser lưu/upgrade khi đủ điều kiện |
-| H18 | `includeSubDomains`/`preload` | Chỉ triển khai khi toàn bộ subdomain sẵn sàng |
-| H19 | Cert invalid | Client từ chối, không `--insecure` |
-| H20 | Login/session cookie | Secure/HttpOnly/SameSite phù hợp |
-| H21 | OAuth2 login redirect | Absolute callback HTTPS đúng |
-| H22 | Logout | Không hạ cấp scheme, session invalidation |
-| H23 | Browser mixed content | Không tải tài nguyên nhạy cảm qua HTTP |
-| H24 | CORS preflight từ HTTPS frontend | Scheme/Origin theo CORS policy |
-| H25 | CSP/HSTS/nosniff/error response | Kiểm tra qua public edge kể cả 4xx |
-| H26 | HTTP/2 frontend → HTTP/1.1 upstream | Host/proto giữ đúng |
-| H27 | CDN error caching | Không cache sai private redirects/responses |
-| H28 | Bypass edge bằng origin public IP | Không được truy cập trái policy |
-| H29 | Spring Boot/framework/proxy upgrade | Regression không thay security invariant |
-| H30 | HSTS state cũ của browser | Không nhầm với response hiện tại |
+| H01 | Public HTTP GET | Redirects to HTTPS or rejects intentionally |
+| H02 | Public HTTPS GET, valid cert | 200/expected status, no loop |
+| H03 | Unauthenticated private HTTP GET | Zero private data disclosed |
+| H04 | Authenticated private HTTPS GET | Only authorized data returned |
+| H05 | Regular user sends HTTPS GET to admin | Denied by authorization |
+| H06 | HTTP → HTTPS redirect | `Location` has right scheme/host/path |
+| H07 | HTTP → HTTPS via 308 | Client compatibility and method semantics accurate |
+| H08 | HTTPS via TLS-offload → HTTP backend | Spring effective scheme accurate |
+| H09 | Direct internal HTTP to origin | Not treated as HTTPS without trusted metadata |
+| H10 | Direct HTTPS to origin TLS | Valid cert, SNI, and security headers |
+| H11 | Forged `X-Forwarded-Proto: https` from HTTP client | Cannot bypass HTTPS enforcement |
+| H12 | Forged `X-Forwarded-Host` from client | No open redirect or tenant bypass |
+| H13 | Conflicting `Forwarded` and `X-Forwarded-*` | Sanitized; zero scheme ambiguity |
+| H14 | Unknown `Host`/SNI | Rejected per edge policy |
+| H15 | HSTS header over HTTPS | Matches policy with single emitter |
+| H16 | HSTS header over HTTP | Never cited as browser HSTS proof |
+| H17 | Staging `max-age=300` | Browser caches and upgrades when eligible |
+| H18 | `includeSubDomains`/`preload` | Deployed only when every subdomain is ready |
+| H19 | Invalid cert | Client fails closed; no `--insecure` |
+| H20 | Login/session cookies | Proper `Secure`/`HttpOnly`/`SameSite` |
+| H21 | OAuth2 login redirect | Valid public HTTPS callback URI |
+| H22 | Logout | No scheme downgrade; session invalidated |
+| H23 | Browser mixed content | Zero sensitive resources fetched over HTTP |
+| H24 | CORS preflight from HTTPS frontend | Scheme/Origin matches CORS policy |
+| H25 | CSP/HSTS/nosniff/error responses | Verified via public edge including 4xx |
+| H26 | HTTP/2 frontend → HTTP/1.1 upstream | Host/proto preserved cleanly |
+| H27 | CDN error caching | Private redirects/responses never cross-cached |
+| H28 | Bypass edge via origin public IP | Blocked by network policy |
+| H29 | Spring Boot/framework/proxy upgrade | Regression preserves all security invariants |
+| H30 | Browser's stale HSTS state | Distinguished cleanly from live server response |
 
-**Điều kiện đạt không phải “mọi response đều 200 hoặc 301”**. Điều kiện đạt là transport được bảo vệ theo policy, scheme/authority được nhận diện đúng, không rò dữ liệu hoặc token và browser nhận HSTS chính xác.
+**Passing does not mean "every response returns 200 or 301."** Passing means transport is protected per policy, scheme/authority are detected accurately, zero data or tokens leak, and browsers receive accurate HSTS.
 
-## 23. Kế hoạch CI/CD và kiểm thử theo từng cấp
+## 23. CI/CD and tiered testing plan
 
-### 23.1. Unit và mock integration
+### 23.1. Unit and mock integration
 
-- Kiểm tra logic redirect ở Servlet/Reactive security chain.
-- Kiểm tra behavior khi request mock có scheme `http`/`https`.
-- Kiểm tra logic dựng absolute URL và callback từ context.
-- Kiểm tra session cookie flags theo cấu hình.
-- Kiểm tra source HSTS trong ứng dụng nếu ứng dụng là owner.
+- Test redirect logic in Servlet/Reactive security chains.
+- Test mock requests with `http` and `https` schemes.
+- Test context-derived absolute URL and callback builders.
+- Test configured session cookie flags.
+- Test app-level HSTS generation when the app owns HSTS.
 
-Những test này **không chứng minh TLS handshake thật**.
+These tests **do not prove a real TLS handshake**.
 
-### 23.2. Embedded HTTP server và TLS test
+### 23.2. Embedded HTTP server and TLS tests
 
-- Dùng `@SpringBootTest(RANDOM_PORT)` cho HTTP redirect behavior.
-- Khởi tạo test HTTPS server/certificate test đã tin cậy khi cần end-to-end TLS vào ứng dụng.
-- Kiểm tra các HTTP status và `Location`, không follow vô hạn.
-- Test app cả với forwarded processing và không forwarded, theo cấu hình test.
-- Xác định `X-Forwarded-Proto` không được chấp nhận từ client không tin cậy khi origin có đường public.
+- Use `@SpringBootTest(RANDOM_PORT)` for HTTP redirect behavior.
+- Start a test HTTPS server with a trusted test certificate when end-to-end TLS into the app is needed.
+- Inspect HTTP status codes and `Location` without infinite following.
+- Test the app both with and without forwarded processing per profile.
+- Confirm `X-Forwarded-Proto` from untrusted clients is rejected if the origin has a public listener.
 
 ### 23.3. Proxy/Ingress staging tests
 
-- Triển khai topology gần production (CDN/Ingress/NGINX/mesh).
-- Test HTTP public, HTTPS public, TLS offload và direct internal origin.
-- So status/Location/HSTS/Cookie/CSP/cache ở origin và edge.
-- Test Host/XFP forgery từ Internet trên staging.
-- Kiểm tra HTTP/2/3 → upstream conversion.
-- Thử browser HSTS trong profile cô lập.
-- Có regression khi rotate certificate, đổi trusted proxy, Boot/security version hoặc domain.
+- Deploy a production-like topology (CDN/Ingress/NGINX/mesh).
+- Test public HTTP, public HTTPS, TLS offload, and direct internal origin access.
+- Compare status/`Location`/HSTS/Cookie/CSP/cache behavior at origin vs. edge.
+- Run Internet-facing Host/XFP spoofing tests on staging.
+- Test HTTP/2/3 → upstream protocol conversion.
+- Test browser HSTS in isolated profiles.
+- Run regressions on certificate rotations, proxy updates, Boot/Security upgrades, or domain changes.
 
-### 23.4. Quan sát an toàn
+### 23.4. Safe observability
 
-Nên log: request ID do edge kiểm soát, hostname/route category đã chuẩn hóa, external protocol classification ở edge, origin effective scheme (không dữ liệu nhạy cảm), status, redirect count và instance ID.
+Log: edge-controlled request ID, normalized hostname/route category, edge external protocol classification, origin effective scheme (no sensitive data), status, redirect count, and instance ID.
 
-Không log: `Authorization`, `Cookie`, raw query, OAuth2 `code`/`state`, session ID hoặc toàn bộ forwarded headers do client gửi. Với redirect URL có token trong query, **không** sao chép nguyên Location vào logs phổ thông.
+Never log: `Authorization`, `Cookie`, raw queries, OAuth2 `code`/`state`, session IDs, or full client-supplied forwarded headers. If a redirect URL ever carries a query token, **never** dump raw `Location` into shared logs.
 
-## 24. Bài tập tổng hợp: HTTPS phía trước WebFlux và MVC
+## 24. Capstone exercise: HTTPS in front of WebFlux and MVC
 
-Một hệ thống có hai ứng dụng sau NGINX:
+A system runs two apps behind NGINX:
 
-- `https://app.example.test` trỏ WebFlux API, backend HTTP `10.0.1.25:8080`.
-- `https://admin.example.test` trỏ Spring MVC, backend HTTP `10.0.1.26:8080`.
-- NGINX nhận HTTP ở port 80 và HTTPS ở port 443.
-- Spring Boot 3.5.x cho hai ứng dụng.
-- `/public/ping` công khai, `/api/me` cần login, `/admin/**` chỉ ADMIN.
-- OAuth2 callback và cookie session dùng URL public.
-- Một CDN có thể đặt `Forwarded`, Ingress bổ sung `X-Forwarded-Proto`.
-- WebFlux app đang lặp redirect 302 sang cùng HTTPS URL; MVC app sinh Location chứa cổng 8080; HTTPS response HSTS có hai header khác nhau.
-- Một developer đề nghị tin bất kỳ `X-Forwarded-Proto: https` do client gửi để sửa nhanh.
+- `https://app.example.test` routes to a WebFlux API on internal HTTP `10.0.1.25:8080`.
+- `https://admin.example.test` routes to Spring MVC on internal HTTP `10.0.1.26:8080`.
+- NGINX listens on HTTP port 80 and HTTPS port 443.
+- Both apps use Spring Boot 3.5.x.
+- `/public/ping` is public, `/api/me` requires login, and `/admin/**` is ADMIN-only.
+- OAuth2 callbacks and session cookies use public URLs.
+- A CDN may add `Forwarded`, and Ingress appends `X-Forwarded-Proto`.
+- The WebFlux app loops 302 redirects to the same HTTPS URL; the MVC app emits `Location` with port 8080; HTTPS responses carry two differing HSTS headers.
+- A developer suggests trusting any client-sent `X-Forwarded-Proto: https` as a quick fix.
 
-### Yêu cầu thực hành
+### Practice tasks
 
-1. Vẽ sơ đồ external TLS, internal transport và effective request scheme.
-2. Xác định tầng nào enforce HTTP→HTTPS và phát HSTS.
-3. Giải thích vì sao `X-Forwarded-Proto` chỉ đáng tin nếu edge đã kiểm soát nó.
-4. Chọn `NONE`/`NATIVE`/`FRAMEWORK` cho Boot 3.5 theo capability và topology, nêu giới hạn.
-5. Phân biệt `ForwardedHeaderFilter` với `ForwardedHeaderTransformer`.
-6. Viết một đoạn cấu hình NGINX minh họa HTTP redirect sang canonical host và forwarded metadata có kiểm soát.
-7. Viết cấu hình Spring Security `redirectToHttps` cho Servlet và Reactive.
-8. Giải thích vì sao một app HTTP-only sau TLS proxy vẫn có thể nhận effective scheme `https`.
-9. Dùng curl kiểm tra HTTP response ban đầu **không follow**, rồi kiểm tra HTTPS/TLS/HSTS.
-10. Dùng `curl --resolve` để kiểm tra TLS SNI/certificate của một staging IP.
-11. Viết WebTestClient `RANDOM_PORT` test chỉ kiểm tra redirect HTTP; nêu tại sao nó **chưa** test HTTPS thực.
-12. Chọn cách đo scheme trong staging mà không lộ bearer token, raw query hay cookie.
-13. Kiểm tra forwarded headers giả mạo từ client và header xung đột qua CDN/Ingress.
-14. Viết test browser profile sạch cho HSTS, phân biệt với HTTPS-Only/HTTPS-First.
-15. Thiết kế HSTS rollout với `max-age` ngắn, đánh giá subdomains trước khi mở rộng.
-16. Kiểm tra cookie `Secure`, OAuth2 redirect URI, logout, CSRF và mixed content.
-17. Kiểm tra HSTS trên 4xx/5xx public HTTPS response, không chỉ một HTTP 200.
-18. Nêu rollback nếu includeSubDomains làm hỏng subdomain cũ.
-19. Kiểm tra origin không bị Internet gọi trực tiếp để bỏ qua edge.
-20. Xây ma trận hồi quy sau nâng Spring Boot 3.5 lên nhánh mới với property forwarded thay đổi.
+1. Diagram external TLS, internal transport, and effective request scheme.
+2. Decide which layer enforces HTTP→HTTPS and emits HSTS.
+3. Explain why `X-Forwarded-Proto` is trustworthy only after edge sanitization.
+4. Pick `NONE`/`NATIVE`/`FRAMEWORK` for Boot 3.5 based on capabilities and topology, noting limitations.
+5. Contrast `ForwardedHeaderFilter` and `ForwardedHeaderTransformer`.
+6. Write an illustrative NGINX snippet redirecting HTTP to the canonical host with controlled forwarded metadata.
+7. Write Spring Security `redirectToHttps` configurations for both Servlet and Reactive.
+8. Explain how an HTTP-only app behind a TLS proxy still observes effective scheme `https`.
+9. Use `curl` without following redirects on the initial HTTP check, then verify HTTPS/TLS/HSTS.
+10. Use `curl --resolve` to check TLS SNI and certificates against a staging IP.
+11. Write a `RANDOM_PORT` `WebTestClient` test for HTTP redirects, and state why it **does not** test real HTTPS.
+12. Choose a staging scheme-measurement method that avoids exposing bearer tokens, raw queries, or cookies.
+13. Test spoofed client forwarded headers and conflicting headers across CDN/Ingress.
+14. Design a clean-profile browser HSTS test distinguishing HSTS from HTTPS-Only/HTTPS-First.
+15. Plan a short `max-age` HSTS rollout evaluating all subdomains before expansion.
+16. Test `Secure` cookies, OAuth2 redirect URIs, logout, CSRF, and mixed content.
+17. Verify HSTS on public HTTPS 4xx/5xx responses, not solely on HTTP 200.
+18. Define a rollback plan if `includeSubDomains` breaks a legacy subdomain.
+19. Verify the origin cannot be called directly from the Internet bypassing the edge.
+20. Build a regression matrix for upgrading Spring Boot 3.5 to a newer branch with updated forwarded property names.
 
-### Định hướng đáp án
+### Solution guidance
 
-- HTTPS trước proxy **không đồng nghĩa** socket upstream HTTPS; forwarded metadata phải phản ánh external scheme sau khi được edge xác thực.
-- Ứng dụng lặp redirect vì nhìn nhầm `http`, thường do trust/forwarded configuration hoặc redirect enforcement đặt sai tầng.
-- HSTS được browser chấp nhận **chỉ qua HTTPS hợp lệ**, không phải từ HTTP; bật includeSubDomains/preload phải đánh giá dài hạn.
-- `ForwardedHeaderFilter` phục vụ Servlet, `ForwardedHeaderTransformer` phục vụ Reactive.
-- Boot 3.5 dùng `server.forward-headers-strategy`; cần đối chiếu property nếu nâng Boot 4.
-- Không cho client giả mạo `Forwarded`/`X-Forwarded-*`; edge phải xóa/ghi đè.
-- Test curl kiểm chứng response/TLS, WebTestClient HTTP kiểm chứng redirect, browser kiểm chứng HSTS state.
-- Chỉ một tầng phát HSTS/redirect có trách nhiệm rõ; nếu cả edge và app cùng tham gia phải test chống loop/duplicate.
-- Quyền trên `/api/**` và `/admin/**` phải được kiểm tra độc lập với việc scheme đã được xác định đúng.
+- HTTPS in front of a proxy **does not make** the upstream socket HTTPS; forwarded metadata must convey the edge-verified external scheme.
+- Apps loop redirects when seeing `http`, typically due to missing trust/forwarded config or misplaced redirect enforcement.
+- Browsers accept HSTS **only over valid HTTPS**, never over HTTP; `includeSubDomains`/preload require long-term readiness.
+- `ForwardedHeaderFilter` serves Servlet; `ForwardedHeaderTransformer` serves Reactive.
+- Boot 3.5 uses `server.forward-headers-strategy`; verify property names when upgrading to Boot 4.
+- Never allow clients to spoof `Forwarded`/`X-Forwarded-*`; the edge must strip/overwrite them.
+- `curl` verifies responses and TLS, `WebTestClient` HTTP tests redirects, and real browsers verify HSTS state.
+- Assign a single clear HSTS/redirect owner; if both edge and app participate, test explicitly against loops and duplicates.
+- Authorization on `/api/**` and `/admin/**` must be verified independently of proper scheme detection.
 
-## 25. Checklist nghiệm thu
+## 25. Acceptance checklist
 
-- [ ] Đã xác nhận external TLS termination point và internal transport.
-- [ ] HTTP public không trả dữ liệu riêng trước redirect.
-- [ ] HTTPS public dùng TLS/certificate hợp lệ, không yêu cầu tắt verification.
-- [ ] Không có redirect loop hoặc Location sai host/cổng/scheme.
-- [ ] Có một nguồn chủ sở hữu HSTS rõ ràng.
-- [ ] Browser chỉ nhận HSTS trên HTTPS đáng tin cậy, không nhầm HTTP header.
-- [ ] HSTS max-age/includeSubDomains/preload được review theo inventory domain.
-- [ ] Không bật preload khi subdomains/HTTPS chưa sẵn sàng.
-- [ ] Spring Boot version và forwarded-header property đúng nhánh.
-- [ ] Servlet và Reactive dùng đúng Filter/Transformer.
-- [ ] Origin không tin `Forwarded`/`X-Forwarded-*` từ client không xác thực.
-- [ ] Edge xóa/ghi đè forwarded metadata ở trust boundary.
-- [ ] Có test Host, port, Forwarded, X-Forwarded-Proto spoof và conflicts.
-- [ ] Origin không truy cập trực tiếp từ Internet trái policy.
-- [ ] Kiểm tra HTTP/1.1 và HTTP/2 ở topology sử dụng.
-- [ ] Curl HTTP không follow trước, curl HTTPS xác thực certificate sau.
-- [ ] Browser HSTS-state test thực hiện với profile/hostname test thích hợp.
-- [ ] WebTestClient/MockMvc mock tests không bị coi là TLS test thật.
-- [ ] Có integration thực qua embedded server và edge.
-- [ ] Login/OAuth2 redirect URI đúng HTTPS public host.
-- [ ] Session cookie có Secure/HttpOnly/SameSite phù hợp.
-- [ ] CORS/CSRF, CSP, HSTS và no-store tiếp tục bảo vệ response theo policy.
-- [ ] Không log token, cookie, raw query hoặc OAuth2 state/code.
-- [ ] Có regression khi đổi CDN/Ingress/NGINX/Boot/Spring Security.
-- [ ] Có cách rollback HSTS được đánh giá; không vô hiệu TLS/HSTS bừa bãi để chữa lỗi scheme.
+- [ ] Verified external TLS termination point and internal transport.
+- [ ] Confirmed public HTTP discloses no private data before redirecting.
+- [ ] Verified public HTTPS uses valid TLS/certificates without disabling verification.
+- [ ] Confirmed zero redirect loops and zero wrong-host/port/scheme `Location` leaks.
+- [ ] Established a single clear HSTS policy owner.
+- [ ] Confirmed browsers learn HSTS solely over trusted HTTPS, never counting HTTP headers.
+- [ ] Reviewed HSTS `max-age`/`includeSubDomains`/`preload` against domain inventory.
+- [ ] Left `preload` off until all subdomains are HTTPS-ready.
+- [ ] Matched Spring Boot version and forwarded-header property name accurately.
+- [ ] Used the proper Filter (Servlet) or Transformer (Reactive).
+- [ ] Ensured origin rejects `Forwarded`/`X-Forwarded-*` from untrusted clients.
+- [ ] Configured the edge to strip/overwrite forwarded metadata at the trust boundary.
+- [ ] Ran spoofing and conflict tests for `Host`, port, `Forwarded`, and `X-Forwarded-Proto`.
+- [ ] Blocked direct Internet access to origin bypassing edge policy.
+- [ ] Tested HTTP/1.1 and HTTP/2 across the deployment topology.
+- [ ] Ran non-following HTTP `curl` checks before verified HTTPS `curl` checks.
+- [ ] Executed browser HSTS-state tests using a clean profile and test hostname.
+- [ ] Did not treat `WebTestClient`/`MockMvc` mock tests as real TLS tests.
+- [ ] Ran real integration tests through the embedded server and edge.
+- [ ] Verified login/OAuth2 redirect URIs target the public HTTPS host.
+- [ ] Verified session cookies carry proper `Secure`/`HttpOnly`/`SameSite`.
+- [ ] Confirmed CORS/CSRF, CSP, HSTS, and `no-store` continue protecting responses per policy.
+- [ ] Confirmed zero logging of tokens, cookies, raw queries, or OAuth2 `state`/`code`.
+- [ ] Scheduled regression runs when CDN, Ingress, NGINX, Boot, or Spring Security changes.
+- [ ] Documented HSTS rollback procedures; never disabled TLS/HSTS arbitrarily to mask scheme bugs.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Security 6.5 — Servlet HTTP, redirect to HTTPS và proxy](https://docs.spring.io/spring-security/reference/6.5/servlet/exploits/http.html): `redirectToHttps` trên Servlet.
-- [Spring Security 6.5 — Reactive HTTP, redirect to HTTPS và proxy](https://docs.spring.io/spring-security/reference/6.5/reactive/exploits/http.html): `redirectToHttps` trên WebFlux.
+- [Spring Security 6.5 — Servlet HTTP, redirect to HTTPS and proxy](https://docs.spring.io/spring-security/reference/6.5/servlet/exploits/http.html): `redirectToHttps` on Servlet.
+- [Spring Security 6.5 — Reactive HTTP, redirect to HTTPS and proxy](https://docs.spring.io/spring-security/reference/6.5/reactive/exploits/http.html): `redirectToHttps` on WebFlux.
 - [Spring Security 6.5 — Reactive HTTP Security Headers](https://docs.spring.io/spring-security/reference/6.5/reactive/exploits/headers.html): HSTS, cache, CSP, nosniff.
-- [Spring Security — Servlet HTTP Security Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): `httpStrictTransportSecurity` và các header khác.
-- [Spring Security — HTTP Security Headers Features](https://docs.spring.io/spring-security/reference/features/exploits/headers.html): nguyên lý HSTS.
-- [Spring Boot 3.5 — Embedded Servers / Running Behind a Front-end Proxy](https://docs.spring.io/spring-boot/3.5/how-to/webserver.html): `server.forward-headers-strategy` và các mode.
-- [Spring Boot 4 — Running Behind a Front-end Proxy](https://docs.spring.io/spring-boot/how-to/webserver.html): hệ thuộc tính forwarded mới, cần tra theo version.
-- [Spring Framework — WebFlux Forwarded Headers](https://docs.spring.io/spring-framework/reference/web/webflux/filters.html): `ForwardedHeaderTransformer` và trust boundary.
-- [Spring Framework — Servlet Filters / ForwardedHeaderFilter](https://docs.spring.io/spring-framework/reference/web/webmvc/filters.html): handling forwarded trên MVC.
-- [RFC 6797 — HTTP Strict Transport Security](https://www.rfc-editor.org/rfc/rfc6797.html): HSTS browser processing và yêu cầu transport.
-- [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239.html): chuẩn `Forwarded` và các proxy hops.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): redirect/status và request semantics.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html): Host, request target và message framing.
-- [MDN — Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Strict-Transport-Security): hướng dẫn browser HSTS.
-- [NGINX — ngx_http_proxy_module](https://nginx.org/en/docs/http/ngx_http_proxy_module.html): `proxy_pass` và `proxy_set_header`.
-- [NGINX — ngx_http_headers_module](https://nginx.org/en/docs/http/ngx_http_headers_module.html): `add_header ... always` cho HTTPS response.
+- [Spring Security — Servlet HTTP Security Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): `httpStrictTransportSecurity` and other headers.
+- [Spring Security — HTTP Security Headers Features](https://docs.spring.io/spring-security/reference/features/exploits/headers.html): HSTS fundamentals.
+- [Spring Boot 3.5 — Embedded Servers / Running Behind a Front-end Proxy](https://docs.spring.io/spring-boot/3.5/how-to/webserver.html): `server.forward-headers-strategy` and modes.
+- [Spring Boot 4 — Running Behind a Front-end Proxy](https://docs.spring.io/spring-boot/how-to/webserver.html): newer forwarded property hierarchy; check version-specific docs.
+- [Spring Framework — WebFlux Forwarded Headers](https://docs.spring.io/spring-framework/reference/web/webflux/filters.html): `ForwardedHeaderTransformer` and trust boundaries.
+- [Spring Framework — Servlet Filters / ForwardedHeaderFilter](https://docs.spring.io/spring-framework/reference/web/webmvc/filters.html): forwarded handling on MVC.
+- [RFC 6797 — HTTP Strict Transport Security](https://www.rfc-editor.org/rfc/rfc6797.html): HSTS browser processing and transport rules.
+- [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239.html): `Forwarded` header standard across proxy hops.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): redirect status codes and request semantics.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html): `Host`, request target, and message framing.
+- [MDN — Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Strict-Transport-Security): browser HSTS guide.
+- [NGINX — ngx_http_proxy_module](https://nginx.org/en/docs/http/ngx_http_proxy_module.html): `proxy_pass` and `proxy_set_header`.
+- [NGINX — ngx_http_headers_module](https://nginx.org/en/docs/http/ngx_http_headers_module.html): `add_header ... always` on HTTPS responses.
 - [curl — Command line options](https://curl.se/docs/manpage.html): `--resolve`, `--http1.1`, `--http2`, redirects.
-- [OWASP — HTTP Strict Transport Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Strict_Transport_Security_Cheat_Sheet.html): triển khai/kiểm thử HSTS.
-- [OWASP — TLS Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html): TLS, certificates, protocol policy.
+- [OWASP — HTTP Strict Transport Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Strict_Transport_Security_Cheat_Sheet.html): HSTS deployment and testing.
+- [OWASP — TLS Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html): TLS, certificates, and protocol policy.

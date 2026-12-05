@@ -1,41 +1,41 @@
-# Unicode, độ rộng ký tự và văn bản tiếng Việt
+# Unicode, Character Width, and Vietnamese Text
 
-Một dòng chữ có thể trông rất ngắn nhưng chiếm nhiều đơn vị lưu trữ, hoặc ngược lại. Khi hiển thị tiếng Việt trong terminal, cần phân biệt byte UTF-8, đơn vị mã UTF-16 của Java, Unicode code point, grapheme cluster và ô hiển thị của terminal. Mỗi khái niệm trả lời một câu hỏi khác nhau.
+A line of text can look very short yet take up many storage units, or vice versa. When displaying Vietnamese in a terminal, you need to distinguish UTF-8 bytes, Java UTF-16 code units, Unicode code points, grapheme clusters, and terminal display cells. Each concept answers a different question.
 
-Ví dụ, chữ **ệ** có thể được mã hóa bằng một code point dựng sẵn hoặc bằng chữ **e** kết hợp với các dấu phụ. Người dùng nhìn thấy một chữ trong cả hai trường hợp. Java có thể đếm chúng thành số đơn vị khác nhau, nhưng terminal thường hiển thị chúng trong cùng một ô. Nếu dùng **String.length()** để căn cột, cắt chuỗi hoặc đo chiều dài giao diện, bảng có thể lệch và dấu tiếng Việt có thể bị tách khỏi chữ cái.
+For example, the character **ệ** can be encoded as a single precomposed code point or as the letter **e** combined with diacritical marks. Users see one character in both cases. Java may count them as different numbers of units, yet terminals usually display them in the same single cell. If you use **String.length()** to align columns, truncate strings, or measure UI length, tables can misalign and Vietnamese tone/diacritic marks can be separated from their base letters.
 
-Bài này giải thích cách Java và terminal biểu diễn Unicode, cách đo độ rộng hiển thị bằng JLine, cách xử lý NFC/NFD và những điểm cần kiểm tra khi phát triển Spring Shell có giao diện tiếng Việt.
+This lesson explains how Java and terminals represent Unicode, how to measure display width with JLine, how to handle NFC/NFD normalization, and what to test when developing a Spring Shell CLI with a Vietnamese interface.
 
-## 1. Năm khái niệm cần phân biệt
+## 1. Five Concepts to Distinguish
 
-| Khái niệm | Đơn vị được đếm | Câu hỏi nó trả lời |
+| Concept | Unit Counted | Question It Answers |
 |---|---|---|
-| Byte UTF-8 | Byte trong chuỗi mã hóa | Dữ liệu chiếm bao nhiêu byte khi truyền hoặc lưu? |
-| UTF-16 code unit | Đơn vị 16 bit trong Java String | String có bao nhiêu đơn vị chỉ số Java? |
-| Unicode code point | Giá trị mã Unicode | Chuỗi có bao nhiêu điểm mã? |
-| Grapheme cluster | Nhóm code point người dùng cảm nhận như một ký tự | Người dùng có thể di chuyển con trỏ hoặc xóa theo bao nhiêu đơn vị ký tự? |
-| Terminal cell | Ô cột trong lưới terminal | Văn bản chiếm bao nhiêu cột khi hiển thị? |
+| UTF-8 byte | Byte in the encoded string | How many bytes does the data occupy when transmitted or stored? |
+| UTF-16 code unit | 16-bit unit in a Java String | How many Java index units does the String have? |
+| Unicode code point | Unicode code value | How many code points does the string contain? |
+| Grapheme cluster | Group of code points perceived by the user as one character | How many character units can the user move the cursor across or delete? |
+| Terminal cell | Column cell in the terminal grid | How many columns does the text occupy when displayed? |
 
-Các số đo này không thể thay thế lẫn nhau. Byte count phục vụ I/O; UTF-16 code unit phục vụ chỉ số String; code point phục vụ xử lý Unicode; grapheme cluster phục vụ thao tác theo ký tự người dùng cảm nhận; terminal cell phục vụ căn lề và xuống dòng.
+These measurements are not interchangeable. Byte count is for I/O; UTF-16 code units are for String indexing; code points are for Unicode processing; grapheme clusters are for operations on user-perceived characters; terminal cells are for alignment and line wrapping.
 
-Ví dụ minh họa:
+Illustrative examples:
 
-| Nội dung | UTF-16 code units | Code points | Grapheme clusters | Cột terminal thường gặp |
+| Content | UTF-16 code units | Code points | Grapheme clusters | Typical terminal columns |
 |---|---:|---:|---:|---:|
 | A | 1 | 1 | 1 | 1 |
-| ệ ở dạng NFC | 1 | 1 | 1 | 1 |
-| e + dấu phụ ở dạng NFD | 3 | 3 | 1 | 1 |
+| ệ in NFC form | 1 | 1 | 1 | 1 |
+| e + combining marks in NFD form | 3 | 3 | 1 | 1 |
 | 中 | 1 | 1 | 1 | 2 |
-| 😀 | 2 | 1 | 1 | Thường là 2 |
-| 🇻🇳 | 4 | 2 | 1 | Thường là 2, tùy terminal |
+| 😀 | 2 | 1 | 1 | Usually 2 |
+| 🇻🇳 | 4 | 2 | 1 | Usually 2, depends on terminal |
 
-Độ rộng terminal trong bảng là giá trị thường gặp, không phải cam kết giống nhau trên mọi terminal, font và thuật toán Unicode.
+The terminal widths in the table are typical values, not a guarantee across all terminals, fonts, and Unicode algorithms.
 
-## 2. Java String đếm UTF-16 code unit
+## 2. Java String Counts UTF-16 Code Units
 
-Java lưu nội dung **String** theo UTF-16. Phương thức **length()** trả về số code unit 16 bit, không phải số byte UTF-8, số code point hay số ký tự người dùng nhìn thấy.
+Java stores **String** content in UTF-16. The **length()** method returns the number of 16-bit code units, not the number of UTF-8 bytes, code points, or characters visible to the user.
 
-Các ký tự Unicode trong vùng Basic Multilingual Plane thường dùng một code unit. Code point ngoài vùng này, ví dụ nhiều emoji, dùng một cặp surrogate gồm hai code unit.
+Unicode characters in the Basic Multilingual Plane normally use one code unit. Code points outside this plane, such as many emoji, use a surrogate pair consisting of two code units.
 
 ~~~java
 String vietnamese = "Tiếng Việt";
@@ -45,14 +45,14 @@ System.out.println(vietnamese.length()); // 10
 System.out.println(emoji.length());      // 2
 ~~~
 
-Nếu cần số code point, dùng **codePointCount()**:
+If you need the number of code points, use **codePointCount()**:
 
 ~~~java
 int codePoints = emoji.codePointCount(0, emoji.length());
 System.out.println(codePoints); // 1
 ~~~
 
-Nếu cần số byte khi mã hóa UTF-8, dùng charset rõ ràng:
+If you need the byte count when UTF-8 encoded, specify the charset explicitly:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -61,24 +61,24 @@ String text = "Tiếng Việt";
 int utf8Bytes = text.getBytes(StandardCharsets.UTF_8).length;
 ~~~
 
-Không dùng **length()** để tính dung lượng truyền tải, và không dùng số byte để căn cột terminal. Một ký tự có thể chiếm nhiều byte UTF-8 nhưng chỉ một ô hiển thị.
+Do not use **length()** to calculate transmission size, and do not use byte counts to align terminal columns. One character can take multiple UTF-8 bytes while occupying only one display cell.
 
-## 3. Code point không phải lúc nào cũng là một ký tự người dùng cảm nhận
+## 3. A Code Point Is Not Always One User-Perceived Character
 
-Một ký tự có dấu có thể gồm một code point dựng sẵn hoặc một chữ cơ sở cộng với các combining mark. Unicode gọi đơn vị gần với điều người dùng cảm nhận là một ký tự là **grapheme cluster**.
+An accented character can consist of a precomposed code point or a base letter plus combining marks. Unicode calls the unit closest to what a user perceives as a character a **grapheme cluster**.
 
-Ví dụ, chữ **ệ**:
+For example, the character **ệ**:
 
-- Dạng NFC thường dùng một code point dựng sẵn.
-- Dạng NFD được phân rã thành chữ e và các dấu kết hợp.
-- Cả hai biểu diễn là tương đương chuẩn tắc và người đọc nhìn thấy cùng một chữ.
+- NFC form usually uses a single precomposed code point.
+- NFD form is decomposed into the letter e and combining marks.
+- Both representations are canonically equivalent and readers see the exact same character.
 
-Java cung cấp **Normalizer** để chuyển đổi giữa các dạng chuẩn Unicode:
+Java provides **Normalizer** to convert between Unicode normalization forms:
 
 ~~~java
 import java.text.Normalizer;
 
-String composed = "\u1EC7"; // ệ, dạng dựng sẵn
+String composed = "\u1EC7"; // ệ, precomposed form
 String decomposed =
         Normalizer.normalize(composed, Normalizer.Form.NFD);
 String normalizedAgain =
@@ -93,11 +93,11 @@ System.out.println(
 ); // 3
 ~~~
 
-Hai chuỗi có thể hiển thị giống nhau nhưng **String.equals()** vẫn trả về false nếu biểu diễn Unicode khác nhau. Nếu nghiệp vụ coi các biểu diễn tương đương chuẩn tắc là cùng một nội dung, hãy chuẩn hóa về một dạng thống nhất trước khi so sánh hoặc lưu trữ.
+Two strings can look identical yet **String.equals()** still returns false if their Unicode representations differ. If business logic treats canonically equivalent representations as the same content, normalize them to a consistent form before comparing or storing.
 
-### 3.1. Đếm grapheme cluster bằng BreakIterator
+### 3.1. Counting Grapheme Clusters with BreakIterator
 
-**BreakIterator.getCharacterInstance()** xác định ranh giới ký tự theo quy tắc phân đoạn văn bản của Java. Trên các JDK hiện đại, character boundary analysis tuân theo Extended Grapheme Cluster của Unicode.
+**BreakIterator.getCharacterInstance()** determines character boundaries according to Java's text segmentation rules. On modern JDKs, character boundary analysis follows Unicode Extended Grapheme Clusters.
 
 ~~~java
 import java.text.BreakIterator;
@@ -117,7 +117,7 @@ static int graphemeCount(String text) {
 }
 ~~~
 
-Có thể dùng hàm trên để đếm ký tự người dùng cảm nhận:
+You can use the function above to count user-perceived characters:
 
 ~~~java
 String composed = "\u1EC7";
@@ -128,68 +128,68 @@ System.out.println(graphemeCount(composed));   // 1
 System.out.println(graphemeCount(decomposed)); // 1
 ~~~
 
-**BreakIterator** giải quyết ranh giới ký tự; nó không tính số cột terminal. Một grapheme cluster có thể chiếm một hoặc hai cột tùy nội dung và cách terminal hiển thị.
+**BreakIterator** resolves character boundaries; it does not calculate terminal column count. A grapheme cluster can occupy one or two columns depending on its content and how the terminal renders it.
 
-## 4. Vì sao văn bản tiếng Việt dễ làm lệch bảng terminal?
+## 4. Why Does Vietnamese Text Easily Misalign Terminal Tables?
 
-Tiếng Việt dùng chữ Latin kết hợp nhiều dấu thanh và dấu phụ. Các chữ như **ă**, **â**, **ê**, **ô**, **ơ**, **ư**, **đ** và các dạng có dấu thanh có thể xuất hiện dưới dạng code point dựng sẵn hoặc chuỗi chữ cơ sở cộng combining mark.
+Vietnamese uses Latin letters combined with multiple tone and diacritical marks. Letters such as **ă**, **â**, **ê**, **ô**, **ơ**, **ư**, **đ** and their tone-marked forms can appear as precomposed code points or as a base letter followed by combining marks.
 
-Trong terminal dùng font phù hợp, một chữ tiếng Việt thường chiếm một cột. Ở dạng phân rã, dấu kết hợp thường có độ rộng bằng 0 và được vẽ trên chữ cơ sở. Vì vậy, chuỗi NFD có thể có nhiều code point hơn nhưng không chiếm thêm cột.
+In a terminal using an appropriate font, a Vietnamese character typically occupies one column. In decomposed form, combining marks usually have zero width and are drawn onto the base letter. Therefore, an NFD string may have more code points without occupying extra columns.
 
-Ví dụ bảng sau có thể bị lệch nếu tính chiều rộng bằng **String.length()**:
+For example, a table like the following can misalign if width is calculated using **String.length()**:
 
 ~~~text
-Tên                 Trạng thái
-Nguyễn Thị Ánh      Hoạt động
-Lê                   Chờ xử lý
-Trần Văn Bình        Hoạt động
+Name                 Status
+Nguyễn Thị Ánh      Active
+Lê                   Pending
+Trần Văn Bình        Active
 ~~~
 
-Nếu dữ liệu chứa dạng NFC và NFD trộn lẫn, số code unit khác nhau dù nội dung nhìn tương đương. Dùng **String.length()** hoặc đếm code point để đệm khoảng trắng sẽ không phản ánh chính xác cột mà terminal đã sử dụng.
+If the data mixes NFC and NFD forms, the number of code units differs even when the visual content looks identical. Using **String.length()** or counting code points to pad spaces will not accurately reflect the columns used by the terminal.
 
-Các nguyên nhân khác cũng làm bảng lệch:
+Other causes of misaligned tables include:
 
-- Ký tự CJK thường chiếm hai cột.
-- Emoji thường rộng hai cột, nhưng chuỗi emoji có ZWJ, cờ hoặc variation selector có thể gồm nhiều code point.
-- Combining mark thường không chiếm cột riêng.
-- Ký tự East Asian Ambiguous có thể rộng một hoặc hai cột tùy ngữ cảnh và terminal.
-- Tab di chuyển con trỏ tới tab stop tiếp theo; độ rộng phụ thuộc vị trí hiện tại.
-- ANSI escape sequence đổi màu hoặc kiểu chữ nhưng không chiếm cột hiển thị.
+- CJK characters typically occupy two columns.
+- Emoji are typically two columns wide, but emoji sequences with ZWJ, flags, or variation selectors can contain many code points.
+- Combining marks usually do not occupy their own columns.
+- East Asian Ambiguous characters can be one or two columns wide depending on context and terminal.
+- Tabs move the cursor to the next tab stop; their width depends on the current cursor position.
+- ANSI escape sequences change color or font style without occupying display columns.
 
-## 5. Độ rộng hiển thị và East Asian Width
+## 5. Display Width and East Asian Width
 
-Unicode Standard Annex #11 định nghĩa thuộc tính **East_Asian_Width** với các nhóm Wide, Fullwidth, Halfwidth, Narrow, Ambiguous và Neutral. Thuộc tính này hữu ích cho xử lý văn bản Đông Á, nhưng không phải thuật toán đo cột dùng trực tiếp cho mọi terminal hiện đại.
+Unicode Standard Annex #11 defines the **East_Asian_Width** property with categories Wide, Fullwidth, Halfwidth, Narrow, Ambiguous, and Neutral. This property is useful for East Asian text processing, but it is not a direct column-measuring algorithm for every modern terminal.
 
-Quy tắc thường gặp trong terminal:
+Common rules in terminals:
 
-| Loại ký tự | Độ rộng thường gặp |
+| Character Type | Typical Width |
 |---|---:|
-| Chữ Latin, chữ tiếng Việt dựng sẵn | 1 cột |
-| Combining mark | 0 cột |
-| Chữ Hán, Hiragana, Katakana, Hangul fullwidth | 2 cột |
-| Emoji presentation | Thường 2 cột |
-| Ký tự điều khiển | Không hiển thị như ký tự thông thường |
-| Ký tự ambiguous | 1 hoặc 2 cột tùy ngữ cảnh |
+| Latin letters, precomposed Vietnamese characters | 1 column |
+| Combining marks | 0 columns |
+| Han characters, Hiragana, Katakana, fullwidth Hangul | 2 columns |
+| Emoji presentation | Usually 2 columns |
+| Control characters | Not rendered as normal characters |
+| Ambiguous characters | 1 or 2 columns depending on context |
 
-Một số dấu câu, ký hiệu toán học hoặc ký tự Hy Lạp có thể được xem là ambiguous. Khi không có thông tin ngữ cảnh, UAX #11 khuyến nghị cách giải quyết narrow; terminal vẫn có thể áp dụng quy tắc riêng.
+Some punctuation marks, mathematical symbols, or Greek characters may be classified as ambiguous. Without contextual information, UAX #11 recommends resolving them as narrow; terminals may still apply their own rules.
 
-Độ rộng thực tế còn phụ thuộc:
+Actual width also depends on:
 
-- Terminal emulator và cách triển khai wcwidth.
-- Font đang dùng và font fallback.
-- Locale hoặc cấu hình hiển thị Đông Á.
-- Hỗ trợ grapheme cluster và emoji sequence.
-- Phiên bản dữ liệu Unicode mà thư viện đo độ rộng sử dụng.
+- The terminal emulator and its `wcwidth` implementation.
+- The active font and font fallback.
+- Locale or East Asian display settings.
+- Support for grapheme clusters and emoji sequences.
+- The version of Unicode data used by the width-measuring library.
 
-Vì vậy, không nên tự viết một bảng quy tắc đơn giản kiểu "ASCII là 1, ký tự khác là 2". Cách đó sẽ tính sai tiếng Việt có dấu, combining mark, ký hiệu và emoji.
+Therefore, you should not write a simplistic rule table such as "ASCII is 1, other characters are 2". That approach will miscalculate accented Vietnamese characters, combining marks, symbols, and emoji.
 
-## 6. Đo độ rộng bằng JLine
+## 6. Measuring Width with JLine
 
-JLine cung cấp **WCWidth** để xác định độ rộng hiển thị của ký tự Unicode và **AttributedString.columnLength()** để đo cả chuỗi theo số cột terminal. AttributedString tính đến ký tự rộng, combining mark không có độ rộng và nội dung ẩn.
+JLine provides **WCWidth** to determine the display width of Unicode characters and **AttributedString.columnLength()** to measure an entire string in terminal columns. AttributedString accounts for wide characters, zero-width combining marks, and hidden escape content.
 
-Trong Spring Shell 4, module core không còn phụ thuộc JLine. Nếu ứng dụng cần JLine console và các API đo độ rộng của JLine, hãy thêm dependency **spring-shell-jline** theo phiên bản Spring Shell đang dùng. Ứng dụng Spring Shell 4 vẫn có thể dùng console chuẩn của JDK mà không cần JLine.
+In Spring Shell 4, the core module no longer depends on JLine. If your application needs the JLine console and JLine width-measurement APIs, add the **spring-shell-jline** dependency matching your Spring Shell version. A Spring Shell 4 application can still use the standard JDK console without JLine.
 
-Với Gradle, khai báo module JLine do Spring Shell cung cấp:
+With Gradle, declare the JLine module provided by Spring Shell:
 
 ~~~gradle
 dependencies {
@@ -197,9 +197,9 @@ dependencies {
 }
 ~~~
 
-Để tránh lệch phiên bản, dùng Spring Shell dependency management hoặc BOM của dự án thay vì tự chọn một phiên bản JLine khác với phiên bản mà Spring Shell đã kiểm thử.
+To avoid version mismatches, use Spring Shell dependency management or your project's BOM rather than picking a JLine version different from the one Spring Shell was tested against.
 
-Ví dụ đo độ rộng khi ứng dụng đã có một JLine Terminal:
+Example of measuring width when the application already has a JLine Terminal:
 
 ~~~java
 import org.jline.terminal.Terminal;
@@ -210,19 +210,19 @@ static int terminalColumns(String text, Terminal terminal) {
 }
 ~~~
 
-Truyền terminal đang được ứng dụng quản lý vào hàm đo. Không tự tạo thêm một terminal khác bên trong Spring Shell chỉ để tính chiều rộng, vì terminal mới có thể đọc input hoặc ghi output trên một thiết bị khác.
+Pass the terminal managed by the application into the measurement function. Do not create a second terminal inside Spring Shell just to compute widths, because a new terminal could read input or write output on a different device.
 
-JLine cũng có thể đo chuỗi không cần truyền terminal:
+JLine can also measure strings without passing a terminal:
 
 ~~~java
 int columns = new AttributedString("Nguyễn Thị Ánh").columnLength();
 ~~~
 
-Khi truyền **Terminal**, JLine có thể sử dụng thông tin grapheme-cluster mode của terminal để đo các chuỗi nhiều code point như emoji ZWJ hoặc cờ theo cách con trỏ terminal di chuyển. Khi terminal không hỗ trợ chế độ đó, phép đo vẫn dựa trên các quy tắc độ rộng ký tự mà JLine triển khai.
+When passing a **Terminal**, JLine can use the terminal's grapheme-cluster mode information to measure multi-code-point sequences like ZWJ emoji or flags the way the terminal cursor moves. When the terminal does not support that mode, measurement still falls back to the character width rules implemented by JLine.
 
-### 6.1. Căn cột bằng display width
+### 6.1. Aligning Columns Using Display Width
 
-Nếu tự dựng bảng, hãy tính số cột cần đệm bằng độ rộng terminal:
+If building tables manually, compute the number of padding spaces using terminal display width:
 
 ~~~java
 import org.jline.terminal.Terminal;
@@ -240,33 +240,33 @@ static String padRight(
 }
 ~~~
 
-Ví dụ dùng:
+Usage example:
 
 ~~~java
-String header = padRight("Tên", 24, terminal) + "Trạng thái";
-String row = padRight("Nguyễn Thị Ánh", 24, terminal) + "Hoạt động";
+String header = padRight("Name", 24, terminal) + "Status";
+String row = padRight("Nguyễn Thị Ánh", 24, terminal) + "Active";
 ~~~
 
-Ví dụ giả định mỗi cell là một dòng văn bản đơn, không chứa tab hoặc ký tự xuống dòng. **fromAnsi()** phân tích ANSI style trước khi đo nên escape sequence không bị tính thành cột. Nếu có tab, cần mở rộng tab theo tab stop trước khi đo.
+This example assumes each cell is a single line of text without tabs or newline characters. **fromAnsi()** parses ANSI styles before measuring so escape sequences are not counted as columns. If tabs are present, expand them to tab stops before measuring.
 
-### 6.2. Cắt chuỗi theo cột hiển thị
+### 6.2. Truncating Strings by Display Columns
 
-Không cắt chuỗi bằng **substring(0, maxColumns)** khi mục tiêu là giới hạn số cột. Chỉ số substring là UTF-16 offset; nó có thể cắt đôi surrogate pair hoặc tách combining mark khỏi chữ cơ sở.
+Do not truncate strings with **substring(0, maxColumns)** when the goal is to limit the number of columns. Substring indices are UTF-16 offsets; they can split a surrogate pair in half or separate a combining mark from its base letter.
 
-Một cách an toàn hơn là:
+A safer approach is:
 
-1. Dùng **BreakIterator** để tìm ranh giới grapheme cluster.
-2. Dùng JLine đo độ rộng của từng cluster hoặc đoạn tích lũy.
-3. Chỉ thêm cluster tiếp theo nếu tổng số cột vẫn nằm trong giới hạn.
-4. Nếu cần, dành trước một cột cho dấu ba chấm.
+1. Use **BreakIterator** to find grapheme cluster boundaries.
+2. Use JLine to measure the width of each cluster or accumulated prefix.
+3. Only append the next cluster if the total column count remains within the limit.
+4. If needed, reserve one column in advance for an ellipsis.
 
-Grapheme boundary ngăn việc tách dấu tiếng Việt khỏi chữ cái. JLine display width giúp giới hạn theo cột thực tế. Cả hai bước đều cần thiết; chỉ dùng code point count vẫn chưa đủ.
+Grapheme boundaries prevent detaching Vietnamese diacritics from letters. JLine display width enforces limits by actual terminal columns. Both steps are necessary; relying on code point counts alone is still not enough.
 
-## 7. Chuẩn hóa Unicode cho văn bản tiếng Việt
+## 7. Unicode Normalization for Vietnamese Text
 
-Unicode cho phép một số chữ có dấu được biểu diễn theo dạng dựng sẵn hoặc dạng phân rã. Hai dạng này có thể tương đương chuẩn tắc nhưng có byte sequence và code point khác nhau.
+Unicode allows certain accented letters to be represented in precomposed or decomposed forms. These two forms can be canonically equivalent while having different byte sequences and code points.
 
-**NFC** thường là lựa chọn phù hợp cho văn bản trao đổi và lưu trữ tổng quát. Java cung cấp:
+**NFC** is usually the right choice for general text exchange and storage. Java provides:
 
 ~~~java
 import java.text.Normalizer;
@@ -275,13 +275,13 @@ String canonicalText =
         Normalizer.normalize(input, Normalizer.Form.NFC);
 ~~~
 
-Nên chuẩn hóa khi hợp đồng dữ liệu yêu cầu các biểu diễn tương đương có cùng dạng, ví dụ trước khi so sánh tên hiển thị hoặc tạo khóa tìm kiếm. Không cần chuẩn hóa lặp lại ở mọi lần render nếu dữ liệu đã có quy ước lưu trữ rõ ràng.
+You should normalize when the data contract requires equivalent representations to share the same form, such as before comparing display names or generating search keys. There is no need to normalize repeatedly on every render if stored data already follows a clear convention.
 
-Không tự động xóa dấu tiếng Việt để sửa lỗi căn lề. **"Toàn"**, **"Toản"**, **"Toãn"** và **"Toạn"** là các nội dung khác nhau. Xóa dấu sẽ làm mất thông tin và có thể tạo ra tên trùng nhau.
+Do not automatically strip Vietnamese accents to fix alignment bugs. **"Toàn"**, **"Toản"**, **"Toãn"**, and **"Toạn"** are distinct words. Stripping diacritics loses information and can create duplicate names.
 
-Không dùng **NFKC** thay cho NFC một cách tùy tiện. NFKC còn gộp một số khác biệt tương thích và có thể làm thay đổi nội dung. Chỉ dùng khi yêu cầu nghiệp vụ cho phép gộp các dạng tương thích đó.
+Do not arbitrarily substitute **NFKC** for NFC. NFKC also folds compatibility distinctions and can alter content. Only use it when business requirements permit merging those compatibility forms.
 
-Nếu cần sắp xếp tên tiếng Việt theo quy tắc ngôn ngữ, **String.compareTo()** không thực hiện sắp xếp theo bảng chữ cái tiếng Việt. Dùng **Collator** với locale phù hợp:
+If you need to sort Vietnamese names according to linguistic rules, **String.compareTo()** does not sort according to the Vietnamese alphabet. Use **Collator** with the appropriate locale:
 
 ~~~java
 import java.text.Collator;
@@ -292,18 +292,18 @@ Collator vietnameseCollator =
 names.sort(vietnameseCollator);
 ~~~
 
-Collation là quy tắc so sánh và sắp xếp; normalization là quy tắc chuẩn hóa biểu diễn; display width là phép đo cột. Ba việc này cần được xử lý riêng.
+Collation governs comparison and sorting rules; normalization governs representation standardization; display width measures columns. These three concerns need to be handled separately.
 
-## 8. Encoding UTF-8 và font terminal
+## 8. UTF-8 Encoding and Terminal Fonts
 
-Để hiển thị tiếng Việt đúng, toàn bộ đường đi của dữ liệu phải thống nhất encoding:
+To display Vietnamese properly, the entire data path must use a consistent encoding:
 
-1. File nguồn và file cấu hình được lưu bằng UTF-8.
-2. JVM đọc dữ liệu từ file, network hoặc database bằng charset phù hợp.
-3. Terminal nhận output bằng encoding tương thích, thường là UTF-8.
-4. Font terminal có glyph cho các ký tự tiếng Việt và dấu kết hợp.
+1. Source files and configuration files are saved as UTF-8.
+2. The JVM reads data from files, networks, or databases using the proper charset.
+3. The terminal receives output using a compatible encoding, typically UTF-8.
+4. The terminal font contains glyphs for Vietnamese letters and combining marks.
 
-Với ứng dụng tự tạo JLine Terminal, có thể chỉ định encoding:
+For applications creating a JLine Terminal directly, you can specify the encoding:
 
 ~~~java
 import org.jline.terminal.Terminal;
@@ -314,99 +314,99 @@ Terminal terminal = TerminalBuilder.builder()
         .build();
 ~~~
 
-Đây là ví dụ cho ứng dụng tự quản lý terminal. Trong Spring Shell, hãy cấu hình terminal mà runner đang dùng; không tạo terminal thứ hai chỉ để áp dụng encoding.
+This is an example for applications managing their own terminal. In Spring Shell, configure the terminal used by the runner; do not create a second terminal solely to apply an encoding.
 
-Encoding đúng không đảm bảo glyph sẽ hiển thị đẹp. Nếu terminal hiện ô vuông, dấu hỏi hoặc ký tự thay thế, hãy kiểm tra font và font fallback. Nếu chữ hiển thị thành chuỗi mojibake như **Tiáº¿ng Viá»‡t**, hãy kiểm tra encoding ở nơi đọc và nơi ghi dữ liệu thay vì xóa dấu.
+Proper encoding does not guarantee glyphs will render nicely. If the terminal displays boxes, question marks, or replacement characters, inspect the font and font fallback. If text appears as mojibake such as **Tiáº¿ng Viá»‡t**, check the encoding where data is read and written rather than stripping diacritics.
 
-Trên Windows, PowerShell, Windows Terminal, Command Prompt và IDE terminal có thể có cấu hình console khác nhau. Hãy thử trực tiếp trong môi trường mà người dùng sẽ chạy ứng dụng. Không giả định thiết lập locale của Linux có cùng ý nghĩa trên Windows.
+On Windows, PowerShell, Windows Terminal, Command Prompt, and IDE terminals may have different console configurations. Test directly in the environment where users will run the application. Do not assume Linux locale settings have the same meaning on Windows.
 
-## 9. Màu sắc ANSI và ký tự điều khiển
+## 9. ANSI Colors and Control Characters
 
-ANSI escape sequence có thể đổi màu, in đậm, gạch chân hoặc di chuyển con trỏ. Các byte điều khiển này không phải ký tự hiển thị, nhưng nếu đo chiều dài chuỗi thô, chúng vẫn làm tăng **String.length()**.
+ANSI escape sequences can change colors, make text bold, underline, or move the cursor. These control bytes are not visible characters, yet if you measure raw string length, they still inflate **String.length()**.
 
-Khi dùng JLine, hãy tạo **AttributedString** và **AttributedStyle** để tách nội dung khỏi kiểu hiển thị. Nếu nhận một chuỗi đã có ANSI escape, dùng parser ANSI của JLine trước khi đo hoặc căn cột.
+When using JLine, construct **AttributedString** and **AttributedStyle** to separate content from presentation style. If receiving a string that already contains ANSI escapes, use JLine's ANSI parser before measuring or aligning columns.
 
-Không nên đưa raw escape sequence vào dữ liệu mà script hoặc consumer cần parse. Giữ style cho chế độ tương tác; với output máy đọc, hãy tắt màu và chỉ xuất nội dung theo schema.
+Do not include raw escape sequences in data that scripts or consumers need to parse. Keep styles for interactive mode; for machine-readable output, disable colors and emit content strictly according to the schema.
 
-Tab và control character cũng cần quy tắc riêng:
+Tabs and control characters also require dedicated rules:
 
-- Tab phụ thuộc vị trí con trỏ và tab stop, không có một độ rộng cố định.
-- CR/LF kết thúc dòng, không phải một cột văn bản thông thường.
-- Backspace, bell và escape có thể thay đổi hành vi terminal.
-- Dữ liệu người dùng không tin cậy có thể chứa control character làm hỏng bố cục hoặc giả mạo thông báo.
+- Tabs depend on cursor position and tab stops and do not have a fixed width.
+- CR/LF ends a line rather than representing an ordinary text column.
+- Backspace, bell, and escape can alter terminal behavior.
+- Untrusted user input may contain control characters that corrupt layout or spoof messages.
 
-Nếu hiển thị tên hoặc mô tả do người dùng cung cấp, hãy cân nhắc loại bỏ hoặc escape control character theo hợp đồng hiển thị. Không xóa combining mark vì chúng là thành phần hợp lệ của chữ tiếng Việt.
+If displaying user-provided names or descriptions, consider stripping or escaping control characters according to your display contract. Do not strip combining marks, as they are valid components of Vietnamese letters.
 
-## 10. Những lỗi thường gặp
+## 10. Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to Fix |
 |---|---|---|
-| Bảng lệch khi tên có dấu | Dùng String.length() để căn cột | Đo display width bằng JLine hoặc thư viện wcwidth |
-| Dấu tiếng Việt bị tách khỏi chữ | Cắt chuỗi giữa base character và combining mark | Cắt theo grapheme cluster |
-| Emoji làm con trỏ lệch | Đếm code point như một ô | Dùng phép đo display width và grapheme mode khi terminal hỗ trợ |
-| Ký tự CJK làm cột rộng hơn dự kiến | Coi mọi code point chiếm một cột | Xử lý ký tự wide thường là hai cột |
-| Chữ tiếng Việt thành ký tự lạ | Encoding đọc và ghi không thống nhất | Dùng UTF-8 xuyên suốt và kiểm tra console |
-| Chữ hiển thị thành ô vuông | Font thiếu glyph hoặc font fallback không phù hợp | Chọn font có hỗ trợ tiếng Việt và Unicode cần dùng |
-| Hai chuỗi nhìn giống nhưng equals trả false | NFC và NFD khác nhau | Chuẩn hóa trước khi so sánh nếu hợp đồng yêu cầu |
-| Sắp xếp tên sai thứ tự tiếng Việt | Dùng String.compareTo() | Dùng Collator với locale vi-VN |
-| Căn lề sai khi có màu ANSI | Đo raw string chứa escape sequence | Dùng AttributedString hoặc loại bỏ ANSI trước khi đo |
-| Cột thay đổi khi có tab | Giả định tab luôn có một cột | Mở rộng tab theo tab stop trước khi đo |
-| Ký tự bị mất sau khi chuẩn hóa | Dùng NFKC hoặc xóa dấu không phù hợp | Chọn normalization theo yêu cầu dữ liệu và giữ nguyên dấu tiếng Việt |
+| Table misaligns when names have accents | Using String.length() to align columns | Measure display width with JLine or a wcwidth library |
+| Vietnamese diacritics separated from letters | Splitting strings between base character and combining mark | Slice along grapheme cluster boundaries |
+| Emoji shifts the cursor position | Counting code points as one cell each | Use display width measurement and grapheme mode when supported |
+| CJK characters make columns wider than expected | Assuming every code point takes one column | Handle wide characters that normally occupy two columns |
+| Vietnamese text turns into garbled characters | Inconsistent read and write encodings | Use UTF-8 end-to-end and inspect console configuration |
+| Characters appear as boxes | Font lacks glyphs or font fallback is unsuitable | Choose a font supporting Vietnamese and required Unicode |
+| Two identical-looking strings return false in equals | Different NFC and NFD forms | Normalize before comparing if required by contract |
+| Names sorted in wrong Vietnamese order | Using String.compareTo() | Use Collator with the vi-VN locale |
+| Misalignment when ANSI colors are present | Measuring raw strings containing escape sequences | Use AttributedString or strip ANSI before measuring |
+| Columns shift when tabs are present | Assuming tab is always one column wide | Expand tabs to tab stops before measuring |
+| Characters lost after normalization | Improper use of NFKC or accent stripping | Choose normalization per data requirements and preserve Vietnamese accents |
 
-## 11. Kiểm thử giao diện terminal với Unicode
+## 11. Testing Terminal Interfaces with Unicode
 
-Kiểm thử nên dùng chuỗi thực tế thay vì chỉ dùng ASCII:
+Tests should use realistic strings rather than ASCII alone:
 
-| Nhóm dữ liệu | Ví dụ | Điều cần xác minh |
+| Data Group | Example | What to Verify |
 |---|---|---|
-| Tiếng Việt NFC | Nguyễn Thị Ánh | Dấu được hiển thị và căn cột đúng |
-| Tiếng Việt NFD | Chữ dựng lại bằng Normalizer.Form.NFD | Không tách dấu và có độ rộng hiển thị phù hợp |
-| Ký tự ngoài BMP | 😀 | Không cắt đôi surrogate pair |
-| Emoji sequence | 🇻🇳, 👨‍👩‍👧‍👦 | Con trỏ và căn cột phù hợp với khả năng terminal |
-| CJK | 中, 日, 한 | Ký tự wide chiếm đúng số cột |
-| Combining mark | e + dấu kết hợp | Mark không bị đếm như một cột độc lập |
-| Ambiguous width | Ký hiệu toán học, dấu câu | Kiểm tra theo terminal và font mục tiêu |
-| ANSI style | Dòng có màu và in đậm | Đo độ rộng không tính escape sequence |
-| Tab và newline | Nội dung nhiều dòng | Wrap và căn lề theo tab stop và line break |
-| Terminal resize | Thay đổi chiều rộng cửa sổ | Bảng được tính lại và không giữ độ rộng cũ |
+| NFC Vietnamese | Nguyễn Thị Ánh | Accents are displayed and columns align properly |
+| NFD Vietnamese | Characters decomposed with Normalizer.Form.NFD | Diacritics are not detached and display width is accurate |
+| Non-BMP characters | 😀 | Surrogate pairs are not split in half |
+| Emoji sequences | 🇻🇳, 👨‍👩‍👧‍👦 | Cursor and column alignment match terminal capabilities |
+| CJK | 中, 日, 한 | Wide characters occupy the right number of columns |
+| Combining marks | e + combining marks | Marks are not counted as independent columns |
+| Ambiguous width | Mathematical symbols, punctuation | Verify against target terminal and font |
+| ANSI styles | Colored and bold line | Width measurement ignores escape sequences |
+| Tabs and newlines | Multi-line content | Wrapping and alignment follow tab stops and line breaks |
+| Terminal resize | Changing window width | Tables are recalculated instead of keeping stale widths |
 
-Nên kiểm thử ít nhất trên:
+Test at least on:
 
-- Terminal tương tác thực tế mà người dùng mục tiêu sử dụng.
-- Windows Terminal hoặc terminal Windows đang được hỗ trợ.
-- Terminal Linux/macOS nếu ứng dụng được phân phối đa nền tảng.
-- Font chính và font fallback.
-- JLine terminal có và không có grapheme-cluster mode nếu ứng dụng sử dụng JLine.
+- Actual interactive terminals used by target users.
+- Windows Terminal or currently supported Windows terminals.
+- Linux/macOS terminals if the application is distributed cross-platform.
+- Primary fonts and fallback fonts.
+- JLine terminals with and without grapheme-cluster mode if the application uses JLine.
 
-Với test tự động, kiểm tra riêng số code unit, code point, grapheme cluster và display width. Không dùng một assertion duy nhất dựa trên **String.length()** để kết luận giao diện đã căn đúng.
+In automated tests, check code unit count, code point count, grapheme cluster count, and display width separately. Do not rely on a single assertion based on **String.length()** to conclude the UI is properly aligned.
 
-## 12. Checklist trước khi phát hành CLI tiếng Việt
+## 12. Checklist Before Releasing a Vietnamese CLI
 
-1. Source, resource và file cấu hình được lưu bằng UTF-8.
-2. Input và output dùng charset được xác định rõ.
-3. Dữ liệu tiếng Việt NFC/NFD được xử lý theo một quy ước nhất quán.
-4. Không dùng String.length() hoặc byte count để căn cột terminal.
-5. Không cắt chuỗi ở giữa surrogate pair hoặc grapheme cluster.
-6. Độ rộng CJK, combining mark và emoji được tính bằng thuật toán phù hợp.
-7. Tab, ANSI escape và control character có quy tắc xử lý rõ.
-8. Font terminal hỗ trợ các glyph cần thiết.
-9. Sắp xếp văn bản tiếng Việt dùng locale phù hợp khi cần thứ tự ngôn ngữ.
-10. Bảng và prompt được kiểm thử sau khi terminal resize.
-11. JLine được khai báo rõ nếu ứng dụng Spring Shell 4 cần JLine APIs.
-12. Các giới hạn của terminal mục tiêu được ghi nhận và kiểm thử.
+1. Sources, resources, and configuration files are saved in UTF-8.
+2. Input and output use explicitly defined charsets.
+3. NFC/NFD Vietnamese data follows a consistent convention.
+4. String.length() or byte counts are never used to align terminal columns.
+5. Strings are never sliced inside a surrogate pair or grapheme cluster.
+6. CJK, combining mark, and emoji widths are calculated with an appropriate algorithm.
+7. Tabs, ANSI escapes, and control characters have clear handling rules.
+8. Terminal fonts support the required glyphs.
+9. Vietnamese text sorting uses the proper locale when linguistic ordering is needed.
+10. Tables and prompts are tested after terminal resizing.
+11. JLine is explicitly declared if a Spring Shell 4 application needs JLine APIs.
+12. Limitations of target terminals are documented and tested.
 
-Giao diện terminal tiếng Việt ổn định khi ứng dụng tôn trọng cả cách mã hóa Unicode lẫn cách terminal chiếm cột. Hãy dùng code point và grapheme cluster cho thao tác trên văn bản, dùng display width cho căn lề, và kiểm tra encoding cùng font trong terminal thực tế.
+A Vietnamese terminal interface stays stable when the application respects both how Unicode is encoded and how terminals occupy columns. Use code points and grapheme clusters for text manipulation, use display width for alignment, and test encoding and fonts in real terminals.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE — String](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html) — UTF-16 code unit, codePointAt, codePointCount và chỉ số String.
-- [Java SE — BreakIterator](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/text/BreakIterator.html) — phân tích ranh giới ký tự, từ và câu.
-- [Java SE — Normalizer](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/text/Normalizer.html) — chuẩn hóa Unicode NFC, NFD, NFKC và NFKD.
-- [Unicode Standard Annex #11 — East Asian Width](https://www.unicode.org/reports/tr11/) — thuộc tính độ rộng Unicode và lưu ý khi dùng trong môi trường terminal.
-- [Unicode Standard Annex #29 — Text Segmentation](https://www.unicode.org/reports/tr29/) — grapheme cluster, word boundary và sentence boundary.
-- [Unicode FAQ — Normalization](https://www.unicode.org/faq/normalization.html) — tương đương chuẩn tắc và lựa chọn NFC/NFD.
-- [JLine — Unicode Support](https://jline.org/docs/advanced/unicode-support/) — encoding terminal, Unicode input/output và độ rộng ký tự.
-- [JLine — Grapheme Cluster Mode](https://jline.org/docs/advanced/grapheme-cluster-mode/) — chế độ terminal 2027 và chuỗi emoji nhiều code point.
-- [JLine API — WCWidth](https://javadoc.io/doc/org.jline/jline/3.30.17/org/jline/utils/WCWidth.html) — đo độ rộng ký tự Unicode trong terminal.
-- [JLine API — AttributedCharSequence](https://javadoc.io/doc/org.jline/jline/3.30.17/org/jline/utils/AttributedCharSequence.html) — đo display width theo cột và hỗ trợ grapheme-cluster mode.
-- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) — JLine được tách khỏi core và có thể bổ sung qua module spring-shell-jline.
+- [Java SE — String](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html) — UTF-16 code units, codePointAt, codePointCount, and String indexing.
+- [Java SE — BreakIterator](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/text/BreakIterator.html) — character, word, and sentence boundary analysis.
+- [Java SE — Normalizer](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/text/Normalizer.html) — NFC, NFD, NFKC, and NFKD Unicode normalization.
+- [Unicode Standard Annex #11 — East Asian Width](https://www.unicode.org/reports/tr11/) — Unicode width properties and considerations for terminal environments.
+- [Unicode Standard Annex #29 — Text Segmentation](https://www.unicode.org/reports/tr29/) — grapheme clusters, word boundaries, and sentence boundaries.
+- [Unicode FAQ — Normalization](https://www.unicode.org/faq/normalization.html) — canonical equivalence and choosing between NFC and NFD.
+- [JLine — Unicode Support](https://jline.org/docs/advanced/unicode-support/) — terminal encoding, Unicode input/output, and character width.
+- [JLine — Grapheme Cluster Mode](https://jline.org/docs/advanced/grapheme-cluster-mode/) — terminal mode 2027 and multi-code-point emoji sequences.
+- [JLine API — WCWidth](https://javadoc.io/doc/org.jline/jline/3.30.17/org/jline/utils/WCWidth.html) — measuring Unicode character width in terminals.
+- [JLine API — AttributedCharSequence](https://javadoc.io/doc/org.jline/jline/3.30.17/org/jline/utils/AttributedCharSequence.html) — measuring column display width and grapheme-cluster mode support.
+- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) — JLine separated from core and available via the spring-shell-jline module.

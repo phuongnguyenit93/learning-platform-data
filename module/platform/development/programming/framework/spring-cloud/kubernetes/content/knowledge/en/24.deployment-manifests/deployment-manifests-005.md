@@ -1,28 +1,28 @@
-# Labels, annotations và dữ liệu Pod qua Downward API
+# Labels, Annotations, and Pod Data via the Downward API
 
-Một ứng dụng Spring chạy trong Kubernetes thường cần biết nó đang ở namespace nào, thuộc bản phát hành nào và Pod nào đã tạo ra một dòng log. Không nên hard-code các giá trị này vào image, vì cùng image có thể chạy trong nhiều namespace và nhiều replica.
+A Spring application running in Kubernetes often needs to know which namespace it is in, which release it belongs to, and which Pod produced a log line. These values should not be hard-coded into the image, because the same image can run across multiple namespaces and multiple replicas.
 
-Kubernetes cung cấp labels, annotations và Downward API để nối metadata triển khai với tiến trình ứng dụng. Bài này thuộc chương **Manifest triển khai** của module **SPRING_CLOUD_KUBERNETES**, tập trung vào cách chọn metadata, đặt đúng vị trí trong Deployment và đưa dữ liệu Pod vào Spring mà không cần ứng dụng tự truy vấn Kubernetes API.
+Kubernetes provides labels, annotations, and the Downward API to connect deployment metadata to the application process. This lesson belongs to the **Deployment Manifests** chapter of the **SPRING_CLOUD_KUBERNETES** module, focusing on how to choose metadata, place it correctly in a Deployment, and bring Pod data into Spring without requiring the application to query the Kubernetes API itself.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt labels dùng để phân nhóm, lựa chọn đối tượng với annotations dùng để bổ sung thông tin.
-- Phân biệt metadata của Deployment với metadata của Pod được tạo từ template.
-- Dùng `fieldRef` và `resourceFieldRef` để truyền dữ liệu qua environment hoặc volume.
-- Giải thích vì sao environment và file có hành vi cập nhật khác nhau.
-- Kết hợp metadata với namespace của Spring Cloud Kubernetes, discovery, log và chẩn đoán vận hành.
+- Distinguish labels used for grouping and object selection from annotations used for supplemental information.
+- Distinguish Deployment metadata from metadata of Pods created from the template.
+- Use `fieldRef` and `resourceFieldRef` to pass data via environment variables or volumes.
+- Explain why environment variables and files behave differently on updates.
+- Combine metadata with Spring Cloud Kubernetes namespaces, discovery, logging, and operational diagnostics.
 
-## 1. Labels và annotations phục vụ hai nhu cầu khác nhau
+## 1. Labels and annotations serve two different needs
 
-| Tiêu chí | Labels | Annotations |
+| Criterion | Labels | Annotations |
 | --- | --- | --- |
-| Mục đích chính | Nhận diện thuộc tính để tổ chức, phân nhóm, chọn tài nguyên | Lưu thông tin bổ sung cho người vận hành, công cụ hoặc controller |
-| Ví dụ | Tên ứng dụng, instance, component, environment, version | Đội phụ trách, build ID, mô tả, tham số riêng của một controller |
-| Dùng trong label selector | Có | Không |
-| Giá trị | Chuỗi theo quy tắc ký tự và độ dài của label | Chuỗi có thể chứa khoảng trắng, Unicode hoặc dữ liệu có cấu trúc |
-| Tự tạo hành vi nghiệp vụ | Không; cần có thành phần sử dụng label | Không; cần có thành phần hiểu annotation |
+| Primary purpose | Identifying attributes for organizing, grouping, and selecting resources | Storing supplemental information for operators, tools, or controllers |
+| Examples | App name, instance, component, environment, version | Owning team, build ID, description, controller-specific parameters |
+| Used in label selectors | Yes | No |
+| Values | Strings following label character and length rules | Strings that may contain spaces, Unicode, or structured data |
+| Automatically create business behavior | No; requires a component consuming the label | No; requires a component understanding the annotation |
 
-Ví dụ:
+Example:
 
 ```yaml
 metadata:
@@ -33,36 +33,36 @@ metadata:
     app.kubernetes.io/component: backend
     platform.example.com/environment: lab
   annotations:
-    platform.example.com/owner: "Nhóm nền tảng"
+    platform.example.com/owner: "Platform team"
     platform.example.com/build-id: "build-0042"
 ```
 
-Label `app.kubernetes.io/version` giúp công cụ nhận diện phiên bản, nhưng không tự thay image đang chạy. Annotation `platform.example.com/owner` giúp lưu thông tin phụ trách, nhưng không tự cấp quyền RBAC cho đội đó.
+The `app.kubernetes.io/version` label helps tools identify the version, but does not swap the running image by itself. The `platform.example.com/owner` annotation stores ownership info, but does not automatically grant RBAC permissions to that team.
 
-Một annotation chỉ có tác dụng đặc biệt khi một controller hoặc công cụ đã được cấu hình để đọc nó. Không mặc định annotation tự kích hoạt Spring refresh, service discovery hoặc thu thập metrics.
+An annotation only has special effect when a controller or tool is configured to read it. Do not assume an annotation automatically triggers Spring refresh, service discovery, or metrics collection.
 
-Kubernetes mô tả hai loại metadata trong [Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/) và [Annotations](https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/).
+Kubernetes describes both metadata types in [Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/) and [Annotations](https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/).
 
-### 1.1. Quy ước tên giúp công cụ phối hợp
+### 1.1. Naming conventions help tools cooperate
 
-Một số label thường dùng:
+Commonly used labels:
 
-| Label | Ý nghĩa nên giữ nhất quán |
+| Label | Meaning to keep consistent |
 | --- | --- |
-| `app.kubernetes.io/name` | Tên ứng dụng |
-| `app.kubernetes.io/instance` | Một bản cài đặt cụ thể của ứng dụng |
-| `app.kubernetes.io/version` | Phiên bản ứng dụng được khai báo |
-| `app.kubernetes.io/component` | Thành phần trong kiến trúc |
-| `app.kubernetes.io/part-of` | Hệ thống lớn mà ứng dụng thuộc về |
-| `app.kubernetes.io/managed-by` | Công cụ quản lý tài nguyên |
+| `app.kubernetes.io/name` | Application name |
+| `app.kubernetes.io/instance` | A specific installation of the application |
+| `app.kubernetes.io/version` | Declared application version |
+| `app.kubernetes.io/component` | Component in the architecture |
+| `app.kubernetes.io/part-of` | Larger system the application belongs to |
+| `app.kubernetes.io/managed-by` | Tool managing the resources |
 
-Đây là quy ước được Kubernetes khuyến nghị, không phải cơ chế tự đăng ký ứng dụng. Áp dụng nhất quán trên Deployment, Pod template, Service và ConfigMap khi chúng cùng thuộc một ứng dụng. Xem [Recommended Labels](https://kubernetes.io/docs/concepts/overview/working-with-objects/common-labels/).
+These are conventions recommended by Kubernetes, not an automatic application registration mechanism. Apply them consistently across the Deployment, Pod template, Service, and ConfigMap when they belong to the same application. See [Recommended Labels](https://kubernetes.io/docs/concepts/overview/working-with-objects/common-labels/).
 
-### 1.2. Những giới hạn cần nhớ khi viết YAML
+### 1.2. Limits to remember when writing YAML
 
-Key có thể gồm tiền tố DNS và phần tên, ví dụ `platform.example.com/owner`. Với label, giá trị dài tối đa 63 ký tự, có thể rỗng; nếu không rỗng phải bắt đầu và kết thúc bằng ký tự chữ hoặc số trong tập ký tự được hỗ trợ. Không dùng một câu tiếng Việt có khoảng trắng làm label value.
+Keys can include a DNS prefix and a name segment, such as `platform.example.com/owner`. For labels, values are at most 63 characters long and may be empty; if non-empty, they must begin and end with an alphanumeric character from the supported character set. Do not use a sentence with spaces as a label value.
 
-Giá trị annotation vẫn phải là **chuỗi** trong YAML:
+Annotation values must still be **strings** in YAML:
 
 ```yaml
 annotations:
@@ -70,11 +70,11 @@ annotations:
   platform.example.com/feature-enabled: "true"
 ```
 
-Dấu ngoặc kép giúp tránh việc YAML diễn giải giá trị thành number hoặc boolean. Dùng prefix do tổ chức quản lý cho metadata riêng; không tự tạo key trong các prefix dành riêng cho Kubernetes.
+Quotation marks prevent YAML from interpreting values as numbers or booleans. Use an organization-managed prefix for custom metadata; do not invent keys inside prefixes reserved for Kubernetes.
 
-## 2. Metadata của Deployment không tự trở thành metadata của Pod
+## 2. Deployment metadata does not automatically become Pod metadata
 
-Một Deployment có ít nhất hai vị trí metadata cần phân biệt:
+A Deployment has at least two metadata locations to distinguish:
 
 ```yaml
 apiVersion: apps/v1
@@ -104,20 +104,20 @@ spec:
           image: registry.example.com/training/catalog:1.0.0
 ```
 
-Trong đoạn cấu trúc trên:
+In the structural snippet above:
 
-- `metadata.annotations` mô tả đối tượng Deployment.
-- `spec.template.metadata.annotations` là mẫu metadata dành cho Pod mới.
-- Downward API bên trong container đọc metadata của **Pod đang chứa container**, nên annotation `owner` của Pod là `team-platform`.
-- `metadata.name` của Pod là tên Pod được tạo, không phải chuỗi `catalog` của Deployment.
+- `metadata.annotations` describes the Deployment object.
+- `spec.template.metadata.annotations` is the metadata template for new Pods.
+- The Downward API inside the container reads metadata of the **Pod containing the container**, so the Pod's `owner` annotation is `team-platform`.
+- The Pod's `metadata.name` is the generated Pod name, not the Deployment's `catalog` string.
 
-Không suy tên Deployment bằng cách cắt chuỗi tên Pod. Các thành phần sinh tên có thể thay đổi; nếu cần tên ứng dụng hoặc instance, hãy khai báo label có ý nghĩa đó.
+Do not infer the Deployment name by slicing the Pod name string. Name-generation components can change; if you need the application or instance name, declare a label with that meaning.
 
-### 2.1. Chọn selector ổn định
+### 2.1. Choosing stable selectors
 
-Selector của Deployment phải khớp labels trong Pod template và không thể sửa tùy ý sau khi Deployment `apps/v1` đã được tạo. Version thay đổi theo từng bản phát hành nên thường nằm ngoài selector.
+The Deployment's selector must match labels in the Pod template and cannot be arbitrarily modified after an `apps/v1` Deployment is created. Version changes with every release, so it usually stays outside the selector.
 
-Một Service có thể chọn Pod bằng hai label ổn định:
+A Service can select Pods using two stable labels:
 
 ```yaml
 spec:
@@ -126,51 +126,51 @@ spec:
     app.kubernetes.io/instance: catalog-demo
 ```
 
-Selector Service đối chiếu Pod labels, không đối chiếu annotation hoặc tên Deployment. Nếu muốn Service phục vụ nhiều phiên bản trong rollout, không đưa version thay đổi liên tục vào selector mà chưa thiết kế cách chuyển lưu lượng.
+A Service selector matches Pod labels, not annotations or the Deployment name. If you want a Service to serve multiple versions during a rollout, do not put a continuously changing version inside the selector without designing a traffic-shifting strategy.
 
-Thay đổi Pod template có thể kích hoạt rollout. Chỉ sửa metadata ở cấp Deployment không đồng nghĩa Pod template thay đổi. Xem [Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
+Modifying the Pod template can trigger a rollout. Editing metadata only at the Deployment level does not change the Pod template. See [Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
 
-## 3. Downward API đưa thông tin của chính Pod vào container
+## 3. Downward API brings the Pod's own info into the container
 
-Luồng dữ liệu cơ bản:
+Basic data flow:
 
 ```mermaid
 flowchart LR
-    T[Pod template trong Deployment] --> P[Pod metadata và spec]
+    T[Pod template in Deployment] --> P[Pod metadata and spec]
     P --> K[Kubelet]
-    K --> E[Environment khi tạo container]
-    K --> V[File trong downwardAPI volume]
-    E --> S[Ứng dụng Spring]
+    K --> E[Environment when creating container]
+    K --> V[Files in downwardAPI volume]
+    E --> S[Spring application]
     V --> S
 ```
 
-Có hai cách sử dụng:
+There are two ways to use it:
 
-1. `env.valueFrom.fieldRef` hoặc `env.valueFrom.resourceFieldRef` để tạo biến môi trường.
-2. `volumes[].downwardAPI.items` để tạo file, sau đó mount volume vào container.
+1. `env.valueFrom.fieldRef` or `env.valueFrom.resourceFieldRef` to create environment variables.
+2. `volumes[].downwardAPI.items` to create files, then mount the volume into a container.
 
-Đây là cơ chế kubelet cung cấp dữ liệu cho workload. Bản thân việc đọc environment hoặc file Downward API không yêu cầu ứng dụng có Kubernetes client, token API hay quyền list/get Pod.
+This is a kubelet mechanism supplying data to workloads. Reading Downward API environment variables or files by itself does not require the application to have a Kubernetes client, API token, or Pod get/list permissions.
 
-Downward API chỉ hỗ trợ một tập trường xác định. `fieldPath` không phải JSONPath tùy ý để đọc toàn bộ object graph. Không thể lấy trực tiếp annotation của Deployment, label zone của Node hoặc danh sách Pod khác bằng cách viết một đường dẫn bất kỳ.
+The Downward API only supports a defined set of fields. `fieldPath` is not an arbitrary JSONPath to traverse the entire object graph. You cannot directly pull a Deployment annotation, a Node's zone label, or a list of other Pods by writing an arbitrary path.
 
-### 3.1. Chọn kênh theo trường dữ liệu
+### 3.1. Choosing the channel by data field
 
-| Trường Pod | Qua environment | Qua file Downward API |
+| Pod field | Via environment | Via Downward API file |
 | --- | --- | --- |
-| `metadata.name` | Có | Có |
-| `metadata.namespace` | Có | Có |
-| `metadata.uid` | Có | Có |
-| `metadata.labels['key']` | Có | Có |
-| `metadata.annotations['key']` | Có | Có |
-| `spec.nodeName` | Có | Không qua volume fieldRef |
-| `spec.serviceAccountName` | Có | Không qua volume fieldRef |
-| `status.podIP`, `status.hostIP` | Có | Không qua volume fieldRef |
-| `metadata.labels`, toàn bộ map | Không | Có |
-| `metadata.annotations`, toàn bộ map | Không | Có |
+| `metadata.name` | Yes | Yes |
+| `metadata.namespace` | Yes | Yes |
+| `metadata.uid` | Yes | Yes |
+| `metadata.labels['key']` | Yes | Yes |
+| `metadata.annotations['key']` | Yes | Yes |
+| `spec.nodeName` | Yes | Not via volume fieldRef |
+| `spec.serviceAccountName` | Yes | Not via volume fieldRef |
+| `status.podIP`, `status.hostIP` | Yes | Not via volume fieldRef |
+| `metadata.labels`, entire map | No | Yes |
+| `metadata.annotations`, entire map | No | Yes |
 
-Danh sách có thể được mở rộng theo phiên bản; đối chiếu cluster đang dùng với [Kubernetes — Downward API](https://kubernetes.io/docs/concepts/workloads/pods/downward-api/).
+The list may expand across versions; check your cluster against [Kubernetes — Downward API](https://kubernetes.io/docs/concepts/workloads/pods/downward-api/).
 
-Để lấy một label có prefix, dùng cú pháp truy cập key:
+To retrieve a prefixed label, use key-lookup syntax:
 
 ```yaml
 - name: APP_VERSION
@@ -179,13 +179,13 @@ Danh sách có thể được mở rộng theo phiên bản; đối chiếu clus
       fieldPath: metadata.labels['app.kubernetes.io/version']
 ```
 
-Dấu chấm và dấu gạch chéo ở đây thuộc **tên key**, không phải các cấp thuộc tính cần duyệt tiếp.
+Dots and slashes here are part of the **key name**, not nested property levels to traverse.
 
-## 4. Dữ liệu tài nguyên dùng resourceFieldRef
+## 4. Resource data uses resourceFieldRef
 
-`fieldRef` chọn trường của Pod. `resourceFieldRef` chọn request hoặc limit của một container.
+`fieldRef` selects a Pod field. `resourceFieldRef` selects a request or limit of a container.
 
-Ví dụ:
+Example:
 
 ```yaml
 env:
@@ -203,7 +203,7 @@ env:
         divisor: 1Mi
 ```
 
-Với container `app` có:
+With container `app` having:
 
 ```yaml
 resources:
@@ -215,41 +215,41 @@ resources:
     memory: "768Mi"
 ```
 
-Các giá trị dự kiến:
+Expected values:
 
-| Tham chiếu | Divisor | Chuỗi nhận được |
+| Reference | Divisor | Resulting string |
 | --- | --- | --- |
 | `limits.cpu` | `1m` | `500` |
 | `requests.cpu` | `1m` | `250` |
 | `limits.memory` | `1Mi` | `768` |
 | `requests.memory` | `1Mi` | `384` |
 
-Divisor quy định đơn vị biểu diễn; dữ liệu trả về là chuỗi số, không tự kèm hậu tố. Đặt tên biến có đơn vị để tránh nhầm `500` là 500 CPU hoặc `768` là 768 byte.
+The divisor determines the unit of representation; the returned value is a numeric string without an appended unit suffix. Include the unit in variable names to avoid mistaking `500` for 500 CPUs or `768` for 768 bytes.
 
-Nếu không chỉ định divisor, giá trị mặc định là `1`, tương ứng CPU core hoặc byte bộ nhớ. Kết quả là số nguyên, vì vậy dùng `1m` khi cần biểu diễn CPU phân số theo millicpu. Đối với ví dụ trên, không dùng kết quả đã làm tròn theo core để suy ra container được cấp nguyên một core.
+If no divisor is specified, the default is `1`, corresponding to CPU cores or bytes of memory. The result is an integer, so use `1m` when expressing fractional CPUs in millicores. For the example above, do not use a core-rounded result to assume the container was granted a whole core.
 
-Cần hiểu thêm:
+Additional notes:
 
-- `containerName` là tên trong `spec.containers[].name`, không phải tên image hay tên Deployment.
-- Ví dụ khai báo rõ limit để phép đối chiếu có ý nghĩa. Nếu không khai báo CPU/memory limit, cơ chế fallback có thể phản ánh node allocatable; không coi đó là ngân sách đã dành riêng cho ứng dụng.
-- Những trường này mô tả **cấu hình tài nguyên**, không phải usage CPU, RSS, heap hoặc độ trễ thực tế.
-- Đưa limit vào environment không tự chỉnh `-Xmx` và không tự giới hạn thread pool.
+- `containerName` is the name in `spec.containers[].name`, not the image name or Deployment name.
+- The example declares explicit limits so the comparison is meaningful. If CPU/memory limits are omitted, fallback behavior may reflect node allocatable capacity; do not treat that as budget dedicated solely to the application.
+- These fields describe **resource configuration**, not live CPU usage, RSS, heap, or latency.
+- Exposing limits to the environment does not automatically tune `-Xmx` or cap thread pools.
 
-Cách xuất tài nguyên thành file và vai trò divisor có trong [Expose Pod Information to Containers Through Files](https://kubernetes.io/docs/tasks/inject-data-application/downward-api-volume-expose-pod-information/).
+Exporting resources to files and the role of divisors are covered in [Expose Pod Information to Containers Through Files](https://kubernetes.io/docs/tasks/inject-data-application/downward-api-volume-expose-pod-information/).
 
-## 5. Deployment thực hành có cả environment và volume
+## 5. Practice Deployment with both environment and volume
 
-Ví dụ sử dụng ứng dụng `pod-context` trong namespace `spring-cloud-lab`. Mục tiêu là đọc cùng annotation `owner` qua hai kênh và quan sát hành vi khi annotation thay đổi.
+The example uses the `pod-context` application in the `spring-cloud-lab` namespace. The goal is to read the same `owner` annotation via both channels and observe behavior when the annotation changes.
 
-Chuẩn bị một image ứng dụng Spring Boot có:
+Prepare a Spring Boot application image with:
 
-- Web server tại cổng `8080` và controller `/runtime` minh họa ở phần tiếp theo.
-- Actuator với các health group liveness/readiness, base path mặc định `/actuator`, cùng cổng ứng dụng.
-- Cấu hình JVM phù hợp limit `768Mi` và security cho phép gọi các path trong bài thực hành.
-- Các tính năng cần trực tiếp gọi Kubernetes API chưa được bật.
-- Nếu muốn chạy các lệnh `printenv` và `cat` trong ví dụ, image cần có các executable tương ứng; chúng không luôn có trong image tối giản.
+- A web server on port `8080` and the `/runtime` controller shown in the next section.
+- Actuator with liveness/readiness health groups, default base path `/actuator`, sharing the application port.
+- JVM settings suited to the `768Mi` limit and security allowing calls to the paths in the exercise.
+- Features requiring direct Kubernetes API calls left disabled.
+- If you want to run the `printenv` and `cat` commands in the examples, the image needs those executables; they are not always present in minimal images.
 
-Lưu manifest thực hành thành `pod-context.yaml`:
+Save the practice manifest as `pod-context.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -390,17 +390,17 @@ spec:
                   divisor: 1Mi
 ```
 
-Thay địa chỉ image minh họa bằng image thật. Các con số resources và probes là đầu vào thử nghiệm, cần điều chỉnh theo ứng dụng.
+Replace the illustrative image address with a real image. The resource and probe numbers are test inputs and must be tuned to the application.
 
-`volumes` nằm trong Pod spec, cùng cấp với `containers`. `volumeMounts` nằm trong container. `path: owner` tạo file `/etc/podinfo/owner` sau khi volume được mount vào `/etc/podinfo`.
+`volumes` sits in the Pod spec, at the same level as `containers`. `volumeMounts` sits inside the container. `path: owner` creates the file `/etc/podinfo/owner` once the volume is mounted at `/etc/podinfo`.
 
-Ví dụ tắt automount token vì chỉ dùng Downward API. Điều này không ngăn kubelet cung cấp dữ liệu Pod qua environment và volume. Nếu bổ sung client đọc ConfigMap/Secret hoặc discovery qua API, phải thiết kế lại danh tính, credential và RBAC cho tính năng đó; không sao chép nguyên quyết định tắt token sang mọi ứng dụng. Cơ chế ServiceAccount được trình bày trong [Kubernetes — Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/).
+The example disables token automount because it uses only the Downward API. This does not prevent kubelet from supplying Pod data via environment and volumes. If you add a client that reads ConfigMaps/Secrets or uses discovery via the API, you must redesign identity, credentials, and RBAC for that feature; do not blindly copy the token-disabling setting to every application. ServiceAccount mechanics are presented in [Kubernetes — Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/).
 
-## 6. Đọc dữ liệu trong ứng dụng Spring
+## 6. Reading data in the Spring application
 
-Spring Boot có thể đọc environment qua `Environment` hoặc bind sang cấu hình có cấu trúc. Tên `POD_NAME` do manifest tự chọn không tự trở thành một tính năng đặc biệt của Spring Cloud Kubernetes.
+Spring Boot can read the environment via `Environment` or bind it to structured configuration. A manifest-chosen name like `POD_NAME` does not automatically become a special Spring Cloud Kubernetes feature.
 
-Controller sau minh họa việc đọc environment và mở lại file `owner` ở mỗi request:
+The following controller illustrates reading the environment and reopening the `owner` file on each request:
 
 ```java
 package com.example.podcontext;
@@ -444,16 +444,16 @@ public class PodRuntimeController {
 }
 ```
 
-Controller cần nằm trong component scan. Đây là endpoint chẩn đoán cho môi trường học; chỉ cung cấp những trường cần cho kiểm chứng và áp dụng kiểm soát truy cập phù hợp khi đưa vào hệ thống thật.
+The controller must lie within component scan scope. This is a diagnostic endpoint for a learning environment; expose only fields needed for verification and apply appropriate access controls in real systems.
 
-Điểm quan trọng của ví dụ:
+Key points of the example:
 
-- `Environment` đọc giá trị cấu hình được đưa vào tiến trình; trong bài không có nguồn khác ghi đè các key này.
-- `Files.readString` mở lại đường dẫn file ở mỗi request, cho phép thấy nội dung được kubelet cập nhật.
-- Chỉ mount file không tự tạo Spring property source.
-- Nếu ứng dụng đọc file một lần rồi lưu trong bean, việc file đổi không tự thay giá trị đã cache.
+- `Environment` reads configuration values passed into the process; in this lesson no other source overrides these keys.
+- `Files.readString` reopens the file path on each request, letting you see contents updated by kubelet.
+- Mounting files alone does not automatically create a Spring property source.
+- If the application reads the file once and stores it in a bean, changing the file does not automatically change the cached value.
 
-Khi cần đặt tên cấu hình riêng của ứng dụng, có thể ánh xạ environment trong `application.yaml`:
+When you need custom application property names, you can map environment variables in `application.yaml`:
 
 ```yaml
 app:
@@ -462,11 +462,11 @@ app:
     namespace: ${POD_NAMESPACE:local}
 ```
 
-Giá trị mặc định `local` phục vụ chạy ngoài Kubernetes; trong kiểm chứng triển khai phải xác nhận giá trị thật được truyền vào. Các cách đọc và thứ tự ưu tiên nguồn cấu hình được mô tả trong [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html).
+The `local` default serves local runs outside Kubernetes; during deployment verification, confirm real values are injected. Reading methods and property source precedence are described in [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html).
 
-## 7. File metadata có định dạng và vòng đời riêng
+## 7. Metadata files have their own format and lifecycle
 
-Một volume trong ví dụ tạo các file:
+The volume in the example creates these files:
 
 ```text
 /etc/podinfo/
@@ -479,26 +479,26 @@ Một volume trong ví dụ tạo các file:
 └── memory-limit-mib
 ```
 
-File `owner` chứa giá trị riêng của annotation, ví dụ:
+The `owner` file contains just the value of the annotation, for example:
 
 ```text
 team-platform
 ```
 
-File `labels` và `annotations` chứa cả map theo định dạng từng dòng, ví dụ:
+The `labels` and `annotations` files contain the whole map in a line-by-line format, for example:
 
 ```text
 app.kubernetes.io/name="pod-context"
 app.kubernetes.io/version="1.0.0"
 ```
 
-Giá trị trong map được escape; không giả định toàn bộ file là JSON hoặc YAML. Annotation còn có thể chứa dấu bằng, dấu nháy hoặc xuống dòng. Nếu chỉ cần một trường, xuất riêng trường đó thành một file sẽ dễ đọc và kiểm tra hơn việc tự parse toàn bộ map.
+Values in the map are escaped; do not assume the entire file is JSON or YAML. Annotations can also contain equals signs, quotes, or newlines. If you only need one field, projecting that field into its own file is easier to read and verify than parsing the whole map yourself.
 
-Metadata trong file không chỉ gồm những key bạn viết ban đầu: controller hoặc admission webhook có thể bổ sung key. Không đưa mật khẩu, token hoặc nội dung Secret vào annotation để tiện xuất qua Downward API. Khi ứng dụng chỉ cần vài key, chỉ chiếu những key đó trong cấu hình thực tế.
+Metadata in files does not consist solely of keys you originally wrote: controllers or admission webhooks may add keys. Do not put passwords, tokens, or Secret contents into annotations just for convenient export via the Downward API. When the application only needs a few keys, project only those keys in real configurations.
 
-### 7.1. Mount cả thư mục nếu cần nhận cập nhật
+### 7.1. Mount the whole directory if updates are needed
 
-Ví dụ dùng:
+The example uses:
 
 ```yaml
 volumeMounts:
@@ -507,38 +507,38 @@ volumeMounts:
     readOnly: true
 ```
 
-Không thêm `subPath: owner` nếu mục tiêu là nhận cập nhật annotation qua volume. Downward API mount bằng subPath không nhận cập nhật như mount cả volume.
+Do not add `subPath: owner` if the goal is to receive annotation updates via the volume. Downward API mounts using subPath do not receive updates the way whole-volume mounts do.
 
-Kubelet dùng cơ chế thay thế dữ liệu qua các liên kết trong volume. Ứng dụng cần mở lại đường dẫn khi đọc; giữ một file descriptor cũ hoặc chỉ theo dõi sửa đổi trên inode cũ có thể không cho kết quả mong muốn. Xem [Expose Pod Information to Containers Through Files](https://kubernetes.io/docs/tasks/inject-data-application/downward-api-volume-expose-pod-information/).
+Kubelet replaces data via links inside the volume. The application needs to reopen the path when reading; holding an old file descriptor or watching modifications only on the old inode may not yield the expected results. See [Expose Pod Information to Containers Through Files](https://kubernetes.io/docs/tasks/inject-data-application/downward-api-volume-expose-pod-information/).
 
-## 8. Environment và volume khác nhau khi metadata đổi
+## 8. Environment and volumes differ when metadata changes
 
-| Tình huống | Environment của tiến trình hiện tại | File Downward API |
+| Scenario | Current process environment | Downward API file |
 | --- | --- | --- |
-| Container vừa được tạo | Nhận dữ liệu tương ứng lúc tạo | Được tạo từ dữ liệu Pod |
-| Sửa annotation trên chính Pod, container không restart | Không tự đổi | Có thể cập nhật sau khi kubelet đồng bộ |
-| Sửa label không thuộc selector trên chính Pod | Không tự đổi | File label hoặc map labels có thể cập nhật |
-| Sửa metadata ở cấp Deployment | Không tự đổi | Không biến metadata Deployment thành metadata Pod |
-| Sửa metadata trong Pod template, tạo Pod mới | Container mới nhận giá trị mới | Volume của Pod mới nhận dữ liệu mới |
+| Container just created | Receives data from creation time | Created from Pod data |
+| Annotation edited on the Pod itself, container not restarted | Does not change automatically | May update after kubelet syncs |
+| Non-selector label edited on the Pod itself | Does not change automatically | Label file or labels map may update |
+| Metadata edited at Deployment level | Does not change automatically | Does not turn Deployment metadata into Pod metadata |
+| Metadata edited in Pod template, new Pod created | New container receives new value | New Pod's volume receives new data |
 
-Không coi cập nhật volume là tức thời. Cần phân biệt lúc API chấp nhận thay đổi, lúc kubelet cập nhật file và lúc ứng dụng đọc lại file.
+Do not treat volume updates as instantaneous. Distinguish when the API accepts the change, when kubelet updates the file, and when the application re-reads the file.
 
-Nếu cluster hỗ trợ thay đổi CPU/memory tại chỗ, hành vi cập nhật trường resource còn phụ thuộc tính năng và phiên bản đang dùng. Không kỳ vọng environment của tiến trình tự thay đổi khi container không được tạo lại. Đồng thời, JVM cũng không tự tính lại heap tối đa chỉ vì một file mô tả limit đã đổi.
+If the cluster supports in-place CPU/memory resizing, resource field update behavior also depends on the feature and version in use. Do not expect a process's environment to change when the container is not recreated. Nor does the JVM automatically recalculate max heap just because a file describing limits changed.
 
-## 9. Thực hành đối chiếu trên cùng một Pod
+## 9. Hands-on comparison on the same Pod
 
-Các lệnh sau dùng PowerShell. Người chạy `kubectl` cần quyền thao tác tài nguyên trong môi trường thử nghiệm; quyền đó khác với quyền của ứng dụng trong Pod.
+The following commands use PowerShell. The person running `kubectl` needs permissions to manipulate resources in the test environment; those permissions are distinct from the permissions of the application inside the Pod.
 
-### 9.1. Tạo và quan sát workload
+### 9.1. Create and observe the workload
 
-Tạo namespace nếu nó chưa tồn tại:
+Create the namespace if it does not already exist:
 
 ```powershell
 kubectl config current-context
 kubectl create namespace spring-cloud-lab
 ```
 
-Kiểm tra rồi áp dụng manifest:
+Validate and then apply the manifest:
 
 ```powershell
 kubectl apply --dry-run=server -f .\pod-context.yaml
@@ -547,10 +547,10 @@ kubectl rollout status deployment/pod-context -n spring-cloud-lab --timeout=300s
 kubectl get pods -n spring-cloud-lab -l app.kubernetes.io/instance=pod-context-demo --show-labels
 ```
 
-Chọn đúng Pod đã Ready sau rollout. Trong các lệnh tiếp theo, thay tên minh họa bằng tên thật:
+Select the Ready Pod after rollout. In subsequent commands, replace the placeholder name with the actual name:
 
 ```powershell
-$podName = "pod-context-thay-bang-ten-pod-thuc-te"
+$podName = "pod-context-replace-with-actual-pod-name"
 $uidBefore = kubectl get pod $podName -n spring-cloud-lab -o jsonpath='{.metadata.uid}'
 
 kubectl get pod $podName -n spring-cloud-lab -o yaml
@@ -559,76 +559,76 @@ kubectl exec $podName -n spring-cloud-lab -c app -- cat /etc/podinfo/owner
 kubectl exec $podName -n spring-cloud-lab -c app -- cat /etc/podinfo/labels
 ```
 
-Nếu image không có `cat` hoặc `printenv`, dùng endpoint `/runtime` thay cho các lệnh đó.
+If the image lacks `cat` or `printenv`, use the `/runtime` endpoint instead of those commands.
 
-Kết quả ban đầu cần đối chiếu:
+Initial results to verify:
 
-| Dữ liệu | Giá trị mong đợi |
+| Data | Expected value |
 | --- | --- |
 | Namespace | `spring-cloud-lab` |
 | Version | `1.0.0` |
-| Owner của Pod | `team-platform` |
-| Owner ở cấp Deployment | `team-release`, không phải nguồn của file trong Pod |
-| CPU limit theo millicpu | `500` |
-| Memory limit theo MiB | `768` |
-| Pod name và UID | Khớp dữ liệu của đúng Pod đang kiểm tra |
+| Pod Owner | `team-platform` |
+| Deployment-level Owner | `team-release`, not the source of files inside the Pod |
+| CPU limit in millicores | `500` |
+| Memory limit in MiB | `768` |
+| Pod name and UID | Matches data of the exact Pod under test |
 
-### 9.2. Gọi endpoint của chính Pod
+### 9.2. Calling the Pod's own endpoint
 
 ```powershell
 kubectl port-forward "pod/$podName" -n spring-cloud-lab 18080:8080
 ```
 
-Giữ tunnel chạy. Trong cửa sổ PowerShell khác:
+Keep the tunnel running. In another PowerShell window:
 
 ```powershell
 curl.exe -fsS http://localhost:18080/runtime
 ```
 
-Hai trường `ownerFromEnv` và `ownerFromFile` ban đầu đều phải là `team-platform`.
+Both `ownerFromEnv` and `ownerFromFile` should initially be `team-platform`.
 
-Port-forward vào đúng Pod giúp thí nghiệm không bị lẫn kết quả giữa các replica hoặc các revision. Nếu Pod bị thay thế hoặc container restart, phải kiểm tra lại đối tượng và điều kiện thí nghiệm.
+Port-forwarding directly to a specific Pod keeps the experiment from mixing results across replicas or revisions. If the Pod is replaced or the container restarts, re-verify the target object and test conditions.
 
-### 9.3. Sửa annotation trên Pod hiện tại
+### 9.3. Editing the annotation on the live Pod
 
-Trong cửa sổ có biến `$podName`, chạy:
+In the window holding `$podName`, run:
 
 ```powershell
 kubectl annotate pod $podName -n spring-cloud-lab platform.example.com/owner=team-application --overwrite
 kubectl get pod $podName -n spring-cloud-lab -o jsonpath='{.metadata.annotations}'
 ```
 
-Gọi lại `/runtime` sau các lần đồng bộ. Không khởi động lại container trong bước này.
+Call `/runtime` again after sync cycles. Do not restart the container in this step.
 
-Kết quả mong đợi trên **cùng tiến trình**:
+Expected results on the **same process**:
 
-| Trường | Sau khi file đã cập nhật |
+| Field | After the file has updated |
 | --- | --- |
 | `ownerFromEnv` | `team-platform` |
 | `ownerFromFile` | `team-application` |
-| `podUid` | Giữ nguyên |
-| Restart count | Không tăng vì thao tác sửa annotation này |
+| `podUid` | Unchanged |
+| Restart count | Did not increase due to this annotation edit |
 
-Xác nhận lại UID và restart count:
+Re-verify UID and restart count:
 
 ```powershell
 kubectl get pod $podName -n spring-cloud-lab -o jsonpath='{.metadata.uid}'
 kubectl get pod $podName -n spring-cloud-lab -o jsonpath='{.status.containerStatuses[?(@.name=="app")].restartCount}'
 ```
 
-Đối chiếu UID với `$uidBefore`. Nếu container đã restart vì một lỗi độc lập, environment mới có thể khác; khi đó không dùng kết quả này để kết luận về cập nhật trên tiến trình cũ.
+Compare the UID with `$uidBefore`. If the container restarted due to an unrelated error, the new environment may differ; in that case do not use the result to draw conclusions about updates on the old process.
 
-### 9.4. Sửa metadata của Deployment rồi sửa template
+### 9.4. Editing Deployment metadata, then editing the template
 
-Thử sửa annotation ở cấp Deployment:
+Try editing the annotation at the Deployment level:
 
 ```powershell
 kubectl annotate deployment pod-context -n spring-cloud-lab platform.example.com/owner=team-release-new --overwrite
 ```
 
-Thao tác này không tự cập nhật annotation `owner` của Pod đang thử nghiệm. Nó cũng không tạo rollout chỉ vì trường metadata ở cấp Deployment đổi.
+This operation does not automatically update the `owner` annotation on the Pod under test. Nor does it trigger a rollout just because Deployment-level metadata changed.
 
-Để thay đổi metadata cho các Pod được tạo về sau, sửa `spec.template.metadata.annotations` trong `pod-context.yaml`, ví dụ:
+To change metadata for Pods created going forward, edit `spec.template.metadata.annotations` in `pod-context.yaml`, for example:
 
 ```yaml
 spec:
@@ -638,7 +638,7 @@ spec:
         platform.example.com/owner: team-application-v2
 ```
 
-Đây là phần minh họa vị trí cần sửa trong manifest đầy đủ, không phải một Deployment độc lập. Sau khi sửa tệp đầy đủ:
+This snippet illustrates where to edit in the full manifest, not a standalone Deployment. After editing the full file:
 
 ```powershell
 kubectl apply -f .\pod-context.yaml
@@ -646,15 +646,15 @@ kubectl rollout status deployment/pod-context -n spring-cloud-lab --timeout=300s
 kubectl get pods -n spring-cloud-lab -l app.kubernetes.io/instance=pod-context-demo
 ```
 
-Pod mới có UID mới. Trên container mới, environment và file đều nhận `team-application-v2`. Chọn lại Pod và mở lại port-forward để kiểm tra.
+The new Pod has a new UID. In the new container, both environment and file receive `team-application-v2`. Select the new Pod and reopen port-forward to verify.
 
-Sửa trực tiếp Pod chỉ phục vụ thí nghiệm hoặc xử lý tình huống cụ thể; giá trị đó không trở thành mẫu cho các Pod thay thế. Trong quá trình thực hành, không sửa label thuộc selector của Pod để thử cập nhật động, vì có thể làm thay đổi việc Pod được controller hoặc Service lựa chọn.
+Editing a Pod directly is only for experimentation or handling specific incidents; that value does not become the template for replacement Pods. During practice, do not edit selector labels on a Pod to test live updates, as doing so can alter how controllers or Services select that Pod.
 
-## 10. Kết hợp với Spring Cloud Kubernetes đúng phạm vi
+## 10. Combining with Spring Cloud Kubernetes within proper scope
 
-### 10.1. Truyền namespace mà không hard-code
+### 10.1. Passing namespace without hard-coding
 
-Một ứng dụng có Kubernetes client có thể nhận namespace qua biến cấu hình trực tiếp:
+An application with a Kubernetes client can receive its namespace via a direct configuration variable:
 
 ```yaml
 env:
@@ -664,15 +664,15 @@ env:
         fieldPath: metadata.namespace
 ```
 
-Biến này cung cấp dữ liệu cho `spring.cloud.kubernetes.client.namespace`. Việc biết namespace không cấp quyền truy cập API. Nếu client cần đọc ConfigMap, Secret hoặc discovery data, vẫn phải có cấu hình xác thực và RBAC phù hợp.
+This variable supplies data for `spring.cloud.kubernetes.client.namespace`. Knowing the namespace does not grant API access permissions. If the client needs to read ConfigMaps, Secrets, or discovery data, you still need appropriate authentication and RBAC configuration.
 
-Namespace riêng của nguồn cấu hình có thể được khai báo khác namespace mặc định của client. Không suy rằng chỉ có một biến namespace là mọi thành phần đều truy cập cùng phạm vi. Xem [Spring Cloud Kubernetes — Namespace resolution](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/namespace-resolution.html).
+A configuration source's own namespace can be declared differently from the client's default namespace. Do not assume that having one namespace variable makes every component access the exact same scope. See [Spring Cloud Kubernetes — Namespace resolution](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/namespace-resolution.html).
 
-### 10.2. Label của Service và label của Pod không thay thế nhau
+### 10.2. Service labels and Pod labels do not substitute for one another
 
-Nếu dùng `spring.cloud.kubernetes.discovery.service-labels` để lọc service, bộ lọc xét label của **Service**. Gắn label tương tự chỉ trên Pod chưa đủ để Service khớp bộ lọc.
+If using `spring.cloud.kubernetes.discovery.service-labels` to filter services, the filter inspects **Service** labels. Attaching similar labels only to Pods is not enough for a Service to match the filter.
 
-Ví dụ một phần định nghĩa Service:
+Example excerpt of a Service definition:
 
 ```yaml
 metadata:
@@ -685,51 +685,51 @@ spec:
     app.kubernetes.io/instance: catalog-demo
 ```
 
-`metadata.labels` của Service phục vụ việc nhận diện Service. `spec.selector` của Service lại chọn Pod. Hai map có thể dùng các key khác nhau vì chúng trả lời hai câu hỏi khác nhau. Tham khảo [Spring Cloud Kubernetes — DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+A Service's `metadata.labels` serves to identify the Service. A Service's `spec.selector` selects Pods. The two maps can use different keys because they answer two different questions. See [Spring Cloud Kubernetes — DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Spring Cloud LoadBalancer cũng không tự hiểu một annotation tự đặt trên Pod là quy tắc chọn instance. Metadata chỉ ảnh hưởng hành vi nếu thành phần sử dụng đã được cấu hình và hỗ trợ ý nghĩa đó.
+Spring Cloud LoadBalancer also does not automatically interpret a custom annotation placed on a Pod as an instance-selection rule. Metadata only affects behavior if the consuming component is configured for and supports that meaning.
 
-### 10.3. File Pod metadata đổi không đồng nghĩa Spring configuration refresh
+### 10.3. Pod metadata file changes do not mean Spring configuration refresh
 
-Configuration Watcher xử lý nhu cầu theo dõi nguồn cấu hình Kubernetes và kích hoạt cập nhật ứng dụng theo cơ chế được hỗ trợ. Nó không biến mọi file Downward API thành một nguồn Spring configuration có khả năng refresh.
+Configuration Watcher addresses watching Kubernetes configuration sources and triggering application updates via supported mechanisms. It does not turn every Downward API file into a refreshable Spring configuration source.
 
-Nếu cần cập nhật giá trị từ file Pod metadata trong nghiệp vụ, phải thiết kế cách đọc lại, kiểm tra dữ liệu và cập nhật trạng thái ứng dụng. Endpoint `/runtime` trong bài làm việc này bằng cách mở lại file mỗi request; một bean đã cache dữ liệu cần cơ chế khác. Xem [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+If business logic needs updated values from a Pod metadata file, you must design how it re-reads, validates data, and updates application state. The `/runtime` endpoint in this lesson does so by reopening the file per request; a bean that cached the data needs a different mechanism. See [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-## 11. Dùng metadata cho quan sát vận hành
+## 11. Using metadata for operational observability
 
-Các trường có ích trong log khởi động hoặc log có cấu trúc:
+Fields useful in startup logs or structured logs:
 
-- Tên ứng dụng và version đã xác minh với image phát hành.
-- Namespace, Pod name và Pod UID để đối chiếu đúng lần sống của Pod.
-- Build ID hoặc release ID cần cho điều tra.
-- Những thông tin định tuyến yêu cầu theo chính sách hệ thống.
+- Application name and version verified against the released image.
+- Namespace, Pod name, and Pod UID to correlate with the exact Pod lifecycle.
+- Build ID or release ID needed for investigation.
+- Routing information required by system policy.
 
-Giữ các ý nghĩa riêng:
+Keep meanings distinct:
 
-- Pod UID giúp phân biệt các Pod ngay cả khi tên được tái sử dụng; nó không phải danh tính nghiệp vụ ổn định.
-- Pod IP và node name phản ánh vị trí chạy, không phải địa chỉ ổn định để client hard-code gọi dịch vụ.
-- Một annotation được xuất ra environment không phải bằng chứng xác thực hoặc quyền truy cập.
-- Dữ liệu nguồn do đội triển khai tự gắn cần được giữ nhất quán với image; label version không tự chứng minh nội dung image.
+- Pod UID distinguishes Pods even when names are reused; it is not a stable business identity.
+- Pod IP and node name reflect runtime placement, not stable addresses for clients to hard-code when calling services.
+- An annotation exported to the environment is not proof of authentication or authorization.
+- Metadata attached by the deployment team must stay consistent with the image; a version label does not by itself prove the image contents.
 
-Không đưa mọi annotation và UID vào mọi nhãn metrics. Các trường thay đổi theo Pod hoặc có nhiều giá trị có thể làm số lượng time series tăng mạnh. Chọn tập trường theo mục đích log, metrics và tracing thay vì sao chép toàn bộ metadata sang mọi hệ thống.
+Do not put every annotation and UID into every metrics label. Per-Pod or high-cardinality fields can cause time series counts to explode. Choose field sets tailored to logging, metrics, and tracing rather than copying all metadata into every system.
 
-## 12. Các lỗi thường gặp và cách kiểm tra
+## 12. Common errors and how to check them
 
-| Dấu hiệu | Nguyên nhân cần xem xét | Cách kiểm tra |
+| Symptom | Cause to check | How to verify |
 | --- | --- | --- |
-| Annotation trong Pod không đúng giá trị mong đợi | Gắn ở metadata Deployment thay vì Pod template | So sánh hai object và `spec.template.metadata` |
-| `fieldPath` bị từ chối | Chọn trường không được Downward API hỗ trợ hoặc sai cú pháp key | Đối chiếu trường, kênh env/volume và phiên bản cluster |
-| Không lấy được toàn bộ labels vào một env | `metadata.labels` dạng map chỉ hỗ trợ qua file | Xuất một label cụ thể hoặc dùng volume |
-| Giá trị env không đổi sau annotate | Environment là dữ liệu của lần tạo container | Đối chiếu UID, restart count và file |
-| File không đổi sau cập nhật Pod | Chưa đồng bộ, mount subPath hoặc ứng dụng giữ dữ liệu cũ | Đọc lại đường dẫn trong container và kiểm tra volumeMount |
-| File đã đổi nhưng bean vẫn giữ giá trị cũ | Ứng dụng chỉ đọc một lần hoặc cache | Kiểm tra vòng đời bean và cách đọc lại |
-| CPU nhận được không đúng đơn vị | Divisor không phù hợp | Đối chiếu `1m` với CPU limit đã khai báo |
-| Resource output lớn hơn dự kiến | Không khai báo limit, đọc nhầm container hoặc nhầm đơn vị | Kiểm tra Pod spec thực tế và `containerName` |
-| Discovery không lọc đúng service | Label đặt trên Pod nhưng bộ lọc xét Service | Kiểm tra `Service.metadata.labels` |
-| Bật API client rồi gặp lỗi xác thực | Giữ cấu hình tắt token của ví dụ Downward API | Xem ServiceAccount, credential và nhu cầu client thực tế |
-| Kết quả kiểm chứng thay đổi bất thường | Đang đọc Pod khác, revision khác hoặc container đã restart | Đối chiếu Pod name, UID và restart count |
+| Annotation in Pod has unexpected value | Set on Deployment metadata instead of Pod template | Compare both objects and `spec.template.metadata` |
+| `fieldPath` rejected | Selected a field unsupported by Downward API or wrong key syntax | Check field, env/volume channel, and cluster version |
+| Cannot get all labels into one env var | Map-style `metadata.labels` is only supported via files | Export a specific label or use a volume |
+| Env value unchanged after annotate | Environment comes from container creation time | Compare UID, restart count, and file |
+| File unchanged after Pod update | Not yet synced, `subPath` mount, or app holding stale data | Re-read path inside container and check volumeMount |
+| File changed but bean keeps old value | App reads once or caches | Check bean lifecycle and reload logic |
+| Received CPU in unexpected units | Unsuitable divisor | Compare `1m` against declared CPU limit |
+| Resource output larger than expected | No limit declared, reading wrong container, or wrong unit | Inspect live Pod spec and `containerName` |
+| Discovery filters wrong services | Label placed on Pod while filter inspects Service | Check `Service.metadata.labels` |
+| Enabled API client then hit auth error | Kept token-disabled setting from Downward API example | Review ServiceAccount, credentials, and actual client needs |
+| Verification results change unexpectedly | Reading a different Pod, different revision, or container restarted | Check Pod name, UID, and restart count |
 
-Một số lệnh đọc trạng thái:
+Some status inspection commands:
 
 ```powershell
 kubectl describe pod $podName -n spring-cloud-lab
@@ -738,4 +738,4 @@ kubectl get deployment pod-context -n spring-cloud-lab -o yaml
 kubectl get pod $podName -n spring-cloud-lab -o yaml
 ```
 
-Khi hoàn thành bài, cần chỉ ra được nguồn của từng giá trị: metadata trên đối tượng nào, trường nào được chiếu vào container, qua environment hay file, có thể đổi khi nào và ứng dụng đọc lại bằng cách nào. Đây là cơ sở để dùng metadata đúng mục đích mà không bổ sung Kubernetes API client hoặc quyền truy cập vượt nhu cầu.
+Upon completing this lesson, you should be able to trace the source of each value: metadata on which object, which field is projected into the container, via environment or file, when it can change, and how the application re-reads it. This forms the basis for using metadata for its intended purpose without adding Kubernetes API clients or permissions beyond what is required.

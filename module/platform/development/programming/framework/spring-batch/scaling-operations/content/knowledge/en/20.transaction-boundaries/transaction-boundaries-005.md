@@ -1,57 +1,57 @@
-# Commit độc lập và tính nhất quán
+# Independent Commits and Consistency
 
-Khi mở rộng Spring Batch bằng **multi-threaded step, parallel steps, partitioning hoặc worker phân tán**, nhiều đơn vị xử lý có thể mở **transaction riêng** và commit tại các thời điểm khác nhau. Một worker có thể đã ghi thành công 10.000 bản ghi trong khi worker khác bị lỗi sau 200 bản ghi. Khi đó job có thể kết thúc ở trạng thái `FAILED`, nhưng những transaction đã commit trước đó **không tự bị rollback**. Đây chính là ý nghĩa thực tiễn của **commit độc lập** và là lý do thiết kế **tính nhất quán (consistency)** phải đi xa hơn việc đặt `@Transactional` lên một phương thức Java.
+When scaling Spring Batch using **multi-threaded steps, parallel steps, partitioning, or distributed workers**, multiple processing units can open **separate transactions** and commit at different times. One worker may have successfully written 10,000 records while another worker fails after 200 records. The job may then finish in `FAILED` status, yet previously committed transactions **do not automatically roll back**. This is the practical meaning of **independent commits**, and it is why designing for **consistency** must go beyond placing `@Transactional` on a Java method.
 
-Bài học thuộc chương **Transaction boundary** trong module **SPRING_BATCH_SCALING_OPERATIONS**. Module hướng tới mở rộng Spring Batch cho workload dữ liệu lớn qua multi-threaded step, parallel steps, partitioning và mô hình phân tán; đồng thời đo nút thắt, bảo đảm thread safety, retry/restart, vận hành job và lựa chọn kiến trúc theo nguồn lực thực tế. Ở đây, chúng ta tập trung vào **ranh giới commit thực sự**, hậu quả của **partial success**, cách bảo đảm **không trùng/không thiếu** và những mô hình giúp chỉ công bố dữ liệu khi toàn bộ batch đã đạt điều kiện nghiệp vụ.
+This lesson belongs to the **Transaction boundary** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. The module aims to scale Spring Batch for large data workloads via multi-threaded steps, parallel steps, partitioning, and distributed models while measuring bottlenecks, preserving thread safety, handling retry/restart, operating jobs reliably, and choosing architectures based on real resources. Here, we focus on **actual commit boundaries**, the consequences of **partial success**, how to guarantee **no duplicates and no missing records**, and patterns that expose data only when the entire batch satisfies business criteria.
 
-**Nguyên tắc quan trọng nhất:** một `JobExecution` là đơn vị điều phối và theo dõi trạng thái; nó **không mặc định là một transaction ACID bao trùm tất cả worker, chunk, database và message broker**.
+**The most important rule:** a `JobExecution` is a coordination and status-tracking unit; it **is not by default an ACID transaction spanning all workers, chunks, databases, and message brokers**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt ranh giới transaction của **chunk**, **worker StepExecution**, **manager step**, **JobRepository** và các hệ thống bên ngoài.
-2. Giải thích tại sao **một chunk/partition đã commit không tự rollback** khi partition khác thất bại.
-3. Hiểu những cấp độ tính nhất quán: **không ghi trùng**, **đúng snapshot**, **đúng tổng**, **hiển thị nguyên batch** và **hiệu ứng xuyên hệ thống**.
-4. Thiết kế partition không giao nhau và writer **idempotent** để retry/restart an toàn.
-5. Xác định những bất thường khi nhiều worker đọc/ghi đồng thời: **read skew, phantom, lost update, write conflict, deadlock**.
-6. Áp dụng mô hình **staging + validation + publish barrier** khi người tiêu thụ chỉ được nhìn thấy batch hoàn chỉnh.
-7. Sử dụng **transactional outbox** hoặc idempotency key khi worker còn gửi message/gọi API ngoài DB transaction.
-8. Xây kiểm thử có lỗi chủ đích giữa các commit, ngắt worker sau DB commit nhưng trước phản hồi và đối soát dữ liệu.
-9. Đo commit latency, rollback count, lock contention, tiến độ từng partition và điều kiện công bố kết quả.
+1. Distinguish transaction boundaries across a **chunk**, **worker StepExecution**, **manager step**, **JobRepository**, and external systems.
+2. Explain why **a committed chunk/partition does not automatically roll back** when another partition fails.
+3. Understand levels of consistency: **no duplicate writes**, **consistent snapshot**, **accurate totals**, **batch-level visibility**, and **cross-system effects**.
+4. Design disjoint partitions and **idempotent** writers so retries/restarts are safe.
+5. Identify concurrency anomalies when multiple workers read/write simultaneously: **read skew, phantom, lost update, write conflict, deadlock**.
+6. Apply the **staging + validation + publish barrier** pattern when consumers must see only complete batches.
+7. Use a **transactional outbox** or idempotency keys when workers also emit messages/call APIs outside the DB transaction.
+8. Build tests with deliberate faults between commits, killing a worker after DB commit but before reply, and reconciling data.
+9. Measure commit latency, rollback counts, lock contention, per-partition progress, and publication conditions.
 
-**Tình huống xuyên suốt:** một job chuẩn hóa 1.000.000 giao dịch cuối ngày, chia thành bốn partition P0–P3. Mỗi partition đọc một vùng nguồn không chồng lấn, xử lý theo chunk 200 item và ghi vào PostgreSQL. P0, P1, P2 đã commit dữ liệu; P3 bị lỗi DB sau nhiều chunk. Nếu bảng kết quả được downstream đọc trực tiếp ngay trong lúc job chạy, người dùng có thể nhìn thấy **kết quả chưa đầy đủ**. Hệ thống cần khôi phục P3 an toàn và bảo đảm downstream chỉ công bố batch khi tất cả partition đã hoàn tất và đối soát đạt.
+**Running scenario:** a job normalizes 1,000,000 end-of-day transactions, split into four partitions P0–P3. Each partition reads a non-overlapping source slice, processes in chunks of 200 items, and writes to PostgreSQL. P0, P1, and P2 have committed data; P3 hits a DB error after several chunks. If downstream reads the output table directly while the job is running, users could see **incomplete results**. The system must safely recover P3 and ensure downstream publishes the batch only once all partitions finish and reconciliation passes.
 
-## 2. Ranh giới commit là gì?
+## 2. What Is a Commit Boundary?
 
-**Transaction boundary** xác định những thao tác thuộc **cùng một giao dịch** và vì thế có thể **commit hoặc rollback cùng nhau** theo transaction manager được dùng.
+A **transaction boundary** defines which operations belong to **the same transaction** and can therefore **commit or roll back together** under the configured transaction manager.
 
-Trong Spring Batch chunk-oriented processing, một chunk thường có dạng:
+In Spring Batch chunk-oriented processing, a chunk typically looks like:
 
 ~~~text
 BEGIN transaction
-  Đọc một nhóm item (kèm cơ chế checkpoint phù hợp)
-  Process từng item
-  Write kết quả của chunk
-  Cập nhật trạng thái liên quan theo cơ chế framework
+  Read a group of items (with appropriate checkpointing)
+  Process each item
+  Write the chunk's results
+  Update related state per framework mechanics
 COMMIT transaction
 ~~~
 
-Đây là **sơ đồ khái niệm**. Thứ tự chính xác, phạm vi trạng thái reader và metadata, cũng như transaction của JobRepository còn phụ thuộc reader, `PlatformTransactionManager`, resource và cấu hình Spring Batch. Không mặc định dữ liệu nghiệp vụ và mọi bảng metadata được commit nguyên tử nếu chúng sử dụng **hai transaction manager hoặc hai database độc lập**.
+This is a **conceptual diagram**. The exact order, scope of reader state and metadata, and `JobRepository` transactions depend on the reader, `PlatformTransactionManager`, resources, and Spring Batch configuration. Do not assume business data and all metadata tables commit atomically if they use **two independent transaction managers or two independent databases**.
 
-### Ba mức phạm vi phải tách biệt
+### Three Scopes That Must Be Kept Separate
 
-| Phạm vi | Điều có thể được commit cùng nhau | Điều không tự động tham gia |
+| Scope | What can commit together | What does not participate automatically |
 | --- | --- | --- |
-| **Một chunk** | Các thao tác DB cùng resource/transaction manager của chunk | Chunk khác, partition khác, API ngoài |
-| **Một worker StepExecution** | Nhiều chunk lần lượt commit, mỗi chunk có trạng thái riêng | Không có một transaction duy nhất bao trùm toàn step |
-| **Một JobExecution** | Tổng hợp trạng thái các step và luồng điều phối | Không có global rollback cho mọi chunk đã commit |
+| **One chunk** | DB operations sharing the chunk's resource/transaction manager | Other chunks, other partitions, external APIs |
+| **One worker StepExecution** | Multiple chunks committing sequentially, each with its own state | No single transaction covering the entire step |
+| **One JobExecution** | Aggregates step statuses and orchestration flow | No global rollback for all previously committed chunks |
 
-Ví dụ `chunk(200)` với 1.000 item hợp lệ thường tạo khoảng **năm transaction xử lý dữ liệu thành công** trong mô hình đơn giản. Nếu lỗi ở chunk 5 sau khi chunk 1–4 đã commit, rollback của chunk 5 **không quay ngược bốn commit trước đó**.
+For example, `chunk(200)` with 1,000 valid items typically creates roughly **five successful data-processing transactions** in a simple model. If an error occurs on chunk 5 after chunks 1–4 committed, chunk 5's rollback **does not undo the four previous commits**.
 
-**`@Transactional` không biến nhiều worker/JVM thành một transaction chung.** Spring transaction thông thường gắn với transaction manager và tài nguyên trong ngữ cảnh thực thi của nó; nó không tự lan qua message broker, sang tiến trình khác hoặc bao phủ cả JobExecution.
+**`@Transactional` does not turn multiple workers/JVMs into one shared transaction.** Standard Spring transactions are bound to the transaction manager and resources in their execution context; they do not propagate automatically across message brokers, other processes, or the entire `JobExecution`.
 
-## 3. Commit diễn ra như thế nào khi chia partition?
+## 3. How Do Commits Work Under Partitioning?
 
 ~~~mermaid
 flowchart TD
@@ -69,71 +69,71 @@ flowchart TD
     A2 --> DB
     B1 --> DB
     C1 --> DB
-    B2 -. "Không hoàn tác commit khác" .-> DB
-    P --> R["JobRepository: trạng thái worker"]
+    B2 -. "Does not undo other commits" .-> DB
+    P --> R["JobRepository: worker state"]
 ~~~
 
-Mỗi worker xử lý tập dữ liệu được giao và thường có **transaction riêng cho mỗi chunk**. `PartitionHandler` điều phối và tổng hợp kết quả, không đóng vai trò một transaction coordinator kiểu two-phase commit cho mọi chunk.
+Each worker processes its assigned slice of data and usually has **a separate transaction per chunk**. `PartitionHandler` coordinates and aggregates results; it does not act as a two-phase-commit transaction coordinator across all chunks.
 
-### Dòng thời gian với một partition bị lỗi
+### Timeline When One Partition Fails
 
 ~~~text
-T0  Manager tạo P0, P1, P2, P3 từ snapshot cố định
+T0  Manager creates P0, P1, P2, P3 from a fixed snapshot
 T1  P0 chunk 1 COMMIT      P1 chunk 1 COMMIT
 T2  P2 chunk 1 COMMIT      P3 chunk 1 COMMIT
 T3  P0 chunk 2 COMMIT      P3 chunk 2 COMMIT
 T4  P1 chunk 2 COMMIT      P3 chunk 3 ROLLBACK (DB timeout)
-T5  P0/P1/P2 đã COMPLETED; P3 FAILED
-T6  Manager/job phản ánh trạng thái thất bại theo flow
+T5  P0/P1/P2 are COMPLETED; P3 is FAILED
+T6  Manager/job reflects failure status per flow
 
-Kết quả ở business DB: các chunk commit trước T4 vẫn tồn tại.
+Result in business DB: chunks committed before T4 still remain.
 ~~~
 
-Trong test, không nên suy ra một job `FAILED` đồng nghĩa output DB rỗng. Ngược lại, cũng không được coi những partition đã `COMPLETED` là bằng chứng toàn bộ batch đã sẵn sàng công bố.
+In tests, never infer that a `FAILED` job implies an empty output DB. Conversely, never treat `COMPLETED` partitions as proof that the entire batch is ready for publication.
 
-## 4. Các mô hình mở rộng có ranh giới khác nhau
+## 4. Scaling Models Have Different Boundaries
 
-| Mô hình | Đơn vị làm việc đồng thời | Ranh giới commit cần chú ý | Rủi ro |
+| Model | Concurrent unit of work | Commit boundaries to watch | Risks |
 | --- | --- | --- | --- |
-| **Multi-threaded step** | Nhiều chunk trong cùng StepExecution | Các chunk có thể chạy/commit trên các thread khác nhau | Reader/writer không thread-safe; giả định thứ tự commit |
-| **Parallel steps** | Nhiều step trong các flow độc lập | Mỗi step/chunk dùng transaction riêng | Flow A xong, flow B lỗi; dữ liệu A vẫn tồn tại |
-| **Local partitioning** | Nhiều worker StepExecution trong cùng JVM | Chunk của từng worker commit độc lập | Partial success, tranh lock/index, restart |
-| **Remote partitioning** | Worker step ở các process/node khác nhau | Transaction của từng worker ở nguồn/tài nguyên truy cập được | Mất node, reply muộn, checkpoint khác JVM |
-| **Remote chunking** | Manager gửi chunk; worker xử lý/ghi | Commit worker độc lập với request/reply, broker ACK và manager metadata | Worker đã commit nhưng reply mất, chunk bị giao lại |
+| **Multi-threaded step** | Multiple chunks inside one `StepExecution` | Chunks can run/commit on different threads | Non-thread-safe reader/writer; commit order assumptions |
+| **Parallel steps** | Multiple steps in independent flows | Each step/chunk uses its own transaction | Flow A finishes, flow B fails; A's data remains |
+| **Local partitioning** | Multiple worker `StepExecution`s in the same JVM | Each worker's chunks commit independently | Partial success, lock/index contention, restarts |
+| **Remote partitioning** | Worker steps across different processes/nodes | Each worker's transactions on reachable resources | Node loss, delayed replies, cross-JVM checkpoints |
+| **Remote chunking** | Manager sends chunks; workers process/write | Worker commits independent of request/reply, broker ACK, and manager metadata | Worker committed but reply lost, chunk redelivered |
 
-Đối với remote chunking, manager thường giữ `ItemReader`, còn worker nhận item qua `ChunkRequest` để process/write rồi gửi `ChunkResponse`. Đối với remote partitioning, worker thường tự đọc phần dữ liệu được mô tả bởi `ExecutionContext`. **Không gộp hai mô hình** khi thiết kế ranh giới commit và khả năng restart.
+In remote chunking, the manager typically owns `ItemReader`, while workers receive items via `ChunkRequest` to process/write and send back `ChunkResponse`. In remote partitioning, workers typically read their own slices described by `ExecutionContext`. **Do not conflate the two models** when designing commit boundaries and restartability.
 
-## 5. “Nhất quán” cần được định nghĩa cụ thể
+## 5. “Consistency” Must Be Explicitly Defined
 
-Từ “nhất quán” không có nghĩa duy nhất. Hãy viết rõ điều kiện trước khi chọn giải pháp.
+The word “consistency” has no single meaning. State exact criteria before picking a solution.
 
-| Mục tiêu | Câu hỏi cần trả lời | Công cụ thường dùng |
+| Goal | Question to answer | Common tools |
 | --- | --- | --- |
-| **Không trùng bản ghi** | Một business key có được tạo hai kết quả khi replay không? | Unique constraint, idempotency key |
-| **Không thiếu bản ghi** | Mọi record kỳ vọng đều có output hoặc lý do skip được phê duyệt? | Snapshot + đối soát |
-| **Đúng giá trị** | Tổng tiền và từng dòng có khớp quy tắc nghiệp vụ? | Deterministic processing, checksums, validation |
-| **Cùng một snapshot** | Các worker có đọc cùng phiên bản nguồn không? | Staging immutable, snapshot/version/cutoff |
-| **Không lộ dữ liệu chưa hoàn tất** | Downstream có thấy nửa batch khi một partition còn chạy? | Staging + publish barrier |
-| **Thứ tự nghiệp vụ** | Các sự kiện cùng tài khoản có được áp dụng đúng thứ tự? | Partition theo business key, serialize theo khóa |
-| **Hiệu ứng ngoài DB không lặp** | Email, thanh toán, event có bị phát lại? | Outbox, dedup/idempotency tại consumer |
+| **No duplicate records** | Can one business key produce two results on replay? | Unique constraints, idempotency keys |
+| **No missing records** | Does every expected record have an output or approved skip reason? | Snapshot + reconciliation |
+| **Accurate values** | Do totals and individual rows match business rules? | Deterministic processing, checksums, validation |
+| **Same snapshot** | Do workers read the same source version? | Immutable staging, snapshot/version/cutoff |
+| **No incomplete data exposed** | Does downstream see half a batch while a partition is still running? | Staging + publish barrier |
+| **Business ordering** | Are events for the same account applied in order? | Partition by business key, serialize per key |
+| **No repeated external effects** | Are emails, payments, or events sent twice? | Outbox, consumer deduplication/idempotency |
 
-Một thiết kế có thể thỏa **không trùng dòng** nhưng vẫn **thiếu dòng**. Nó có thể ghi đủ dòng nhưng **sai giá trị** khi processor dùng tỷ giá biến đổi giữa các lần retry. Nó cũng có thể đúng dữ liệu ở trạng thái cuối cùng nhưng khiến báo cáo đọc phải **tập kết quả chưa đầy đủ** khi job đang chạy.
+A design can satisfy **no duplicate rows** yet still **miss rows**. It can write all rows yet produce **wrong values** if a processor uses changing exchange rates across retries. It can also end with correct final data while letting reports read an **incomplete result set** mid-job.
 
-Vì thế, điều kiện `BatchStatus.COMPLETED` là **tín hiệu điều phối**, không thay thế toàn bộ bằng chứng về nhất quán nghiệp vụ.
+Therefore, `BatchStatus.COMPLETED` is an **orchestration signal**, not a substitute for full proof of business consistency.
 
-## 6. Snapshot nguồn: mỗi worker phải xử lý cùng một tập dữ liệu logic
+## 6. Source Snapshot: Every Worker Must Process the Same Logical Dataset
 
-Giả sử dữ liệu được đọc từ bảng `orders` đang nhận insert/update liên tục. Nếu P0 đọc lúc 09:00, P1 lúc 09:03, P2 lúc 09:08, điều kiện `status = 'READY'` có thể cho kết quả khác nhau do hàng đã thay trạng thái hoặc được chèn thêm. Ranh giới partition không chồng lấn theo ID **chưa đủ** nếu bản thân **tập nguồn thay đổi**.
+Suppose data is read from an `orders` table receiving continuous inserts/updates. If P0 reads at 09:00, P1 at 09:03, and P2 at 09:08, a predicate `status = 'READY'` can yield different sets as rows change status or new rows are inserted. Non-overlapping ID partition bounds **are not enough** if **the source dataset itself is changing**.
 
-Một hợp đồng đầu vào an toàn thường có:
+A safe input contract typically includes:
 
-1. **`batchKey`/snapshotId** xác định tập dữ liệu của job.
-2. **Danh sách record hoặc cutoff đã được chốt**; tiêu chí cutoff chỉ đủ khi nguồn tuân thủ hợp đồng bất biến/version tương ứng.
-3. **Partition mapping ổn định** qua restart: `partition0` vẫn mang cùng vùng/key.
-4. **Giá trị tham chiếu/rule version** được chốt nếu ảnh hưởng kết quả (tỷ giá, chính sách phí, mapping vùng).
-5. **Không thay đổi dữ liệu staging** khi worker đã bắt đầu.
+1. A **`batchKey`/snapshotId** identifying the job's dataset.
+2. **A finalized record list or cutoff**; cutoff criteria suffice only when the source enforces the corresponding immutability/version contract.
+3. **Stable partition mapping** across restarts: `partition0` always carries the same slice/keys.
+4. **Pinned reference data/rule versions** if they affect outputs (exchange rates, fee schedules, region mappings).
+5. **No modifications to staging data** once workers have started.
 
-Ví dụ PostgreSQL về một **bảng staging bất biến theo batch**:
+PostgreSQL example of a **batch-immutable staging table**:
 
 ~~~sql
 CREATE TABLE staged_order (
@@ -149,39 +149,39 @@ CREATE INDEX idx_staged_order_partition
     ON staged_order (batch_key, partition_no, order_id);
 ~~~
 
-Trước khi chạy manager, một bước chuẩn bị tạo dữ liệu staging từ một **snapshot/cutoff đã xác định và kiểm chứng**. Worker chỉ đọc `WHERE batch_key = :batchKey AND partition_no = :partitionNo`. `partition_no` phải được tính một lần và lưu bền vững, thay vì mỗi lần restart băm lại với số partition khác.
+Before starting the manager, a preparation step populates staging from a **defined and verified snapshot/cutoff**. Workers only read `WHERE batch_key = :batchKey AND partition_no = :partitionNo`. `partition_no` must be computed once and persisted, rather than re-hashing with a different partition count on restart.
 
-### Vì sao chỉ “đọc trong REPEATABLE_READ” chưa đủ?
+### Why Is Reading Under `REPEATABLE_READ` Alone Insufficient?
 
-Transaction isolation như `REPEATABLE READ` giúp **một transaction** có cách nhìn nhất quán trong phạm vi DB tùy hệ quản trị. Nhưng bốn worker có bốn transaction khác nhau, khởi đầu tại thời điểm khác nhau, **không mặc định chia sẻ một snapshot toàn job**. Snapshot database xuất/nhập được giữa các session là một cơ chế chuyên biệt với nhiều điều kiện vận hành; không suy ra nó xuất hiện chỉ từ annotation `@Transactional(isolation=...)`.
+Transaction isolation like `REPEATABLE READ` gives **one transaction** a consistent view within DB-specific semantics. However, four workers run four separate transactions starting at different times and **do not automatically share a job-wide snapshot**. Exporting/importing database snapshots across sessions is a specialized mechanism with strict operational constraints; never assume it appears merely from `@Transactional(isolation=...)`.
 
-Staging bất biến hoặc snapshot/version có thể đọc lại an toàn thường dễ vận hành hơn trong batch dài hàng giờ.
+Immutable staging or safely re-readable snapshots/versions are usually far easier to operate in multi-hour batch jobs.
 
-## 7. Hiện tượng đồng thời khi nhiều worker commit độc lập
+## 7. Concurrency Anomalies When Multiple Workers Commit Independently
 
-| Hiện tượng | Ví dụ | Hậu quả | Biện pháp |
+| Anomaly | Example | Consequence | Mitigation |
 | --- | --- | --- | --- |
-| **Dirty read** | Reader thấy dữ liệu transaction chưa commit ở mức isolation yếu | Đọc dữ liệu có thể rollback | Dùng isolation phù hợp, không đọc uncommitted |
-| **Non-repeatable read** | Cùng record bị update giữa hai lượt đọc | Giá trị thay đổi | Snapshot/staging hoặc lock/version |
-| **Phantom** | Query lần sau thấy thêm hàng phù hợp predicate | Đếm/coverage khác đi | Snapshot cố định, kiểm chứng source |
-| **Lost update** | Hai worker ghi cùng counter/tài khoản từ bản giá trị cũ | Mất một thay đổi | Atomic UPDATE, optimistic locking, phân vùng theo owner |
-| **Write conflict** | Hai partition cùng ghi cùng business key | Unique violation, deadlock hoặc overwrite | Non-overlap, constraint, idempotency |
-| **Read skew** | P0 đọc tỷ giá version 1, P1 version 2 | Tổng báo cáo trộn nhiều version | Chốt rule/reference data theo batch |
-| **Deadlock** | Worker A khóa X rồi Y, B khóa Y rồi X | Một transaction bị rollback | Thứ tự khóa ổn định, transaction ngắn, retry có giới hạn |
+| **Dirty read** | Reader sees uncommitted transaction data under weak isolation | Reads data that may roll back | Use proper isolation; never read uncommitted |
+| **Non-repeatable read** | Same record updated between two reads | Value shifts | Snapshot/staging or locking/versioning |
+| **Phantom** | Later query sees extra rows matching predicate | Counts/coverage differ | Fixed snapshot, source verification |
+| **Lost update** | Two workers update the same counter/account from stale value | One update is lost | Atomic UPDATE, optimistic locking, partition by owner |
+| **Write conflict** | Two partitions write the same business key | Unique violation, deadlock, or overwrite | Non-overlap, constraints, idempotency |
+| **Read skew** | P0 reads exchange rate v1, P1 reads v2 | Report totals mix versions | Pin rule/reference data per batch |
+| **Deadlock** | Worker A locks X then Y, B locks Y then X | One transaction rolls back | Consistent lock ordering, short transactions, bounded retries |
 
-**Isolation level của database không thay thế thuật toán phân vùng đúng.** Nếu hai worker đều được giao cùng một record, tăng isolation có thể khiến một worker chờ hoặc lỗi, nhưng không tự sửa được kế hoạch phân chia. Ngược lại, partition không chồng lấn theo ID vẫn có thể cùng cập nhật một **row tổng hợp** và gây contention.
+**Database isolation levels do not replace a correct partitioning algorithm.** If two workers are assigned the same record, raising isolation may force one worker to wait or fail, without fixing the split plan itself. Conversely, ID-disjoint partitions can still update a shared **summary row** and cause contention.
 
-### Một câu SQL dễ tạo lost update
+### A SQL Pattern Prone to Lost Updates
 
 ~~~text
-Worker A đọc balance = 100
-Worker B đọc balance = 100
-Worker A ghi balance = 110
-Worker B ghi balance = 120
-Kết quả = 120; cộng thêm 10 của A bị mất
+Worker A reads balance = 100
+Worker B reads balance = 100
+Worker A writes balance = 110
+Worker B writes balance = 120
+Result = 120; A's +10 update is lost
 ~~~
 
-Nếu nghiệp vụ thực sự cần cộng dồn trong DB:
+If business rules genuinely require in-DB accumulation:
 
 ~~~sql
 UPDATE account_balance
@@ -190,30 +190,30 @@ WHERE tenant_id = :tenantId
   AND account_id = :accountId;
 ~~~
 
-`UPDATE` nguyên tử theo hàng giúp tránh **lost update** của phép cộng trong nhiều hệ DB, nhưng **không idempotent khi retry**: cùng `delta` được áp dụng lại sẽ cộng tiền hai lần. Phải kết hợp **operation ID + dedup transaction** hoặc tạo **aggregate từ staging** rồi ghi một kết quả quyết định.
+Row-level atomic `UPDATE` avoids the **lost update** on addition in many DBs, yet it **is not idempotent on retry**: reapplying the same `delta` adds the amount twice. You must combine it with an **operation ID + dedupe transaction** or **aggregate from staging** and write one deterministic result.
 
-## 8. Mỗi partition có thể hoàn thành ở thời điểm khác nhau
+## 8. Each Partition Can Finish at a Different Time
 
-Giả sử manager tạo bốn partition, mỗi worker xử lý nhiều chunk:
+Suppose the manager creates four partitions, each processing multiple chunks:
 
-| Thời điểm | P0 | P1 | P2 | P3 | Nhìn từ business DB |
+| Time | P0 | P1 | P2 | P3 | View from business DB |
 | --- | --- | --- | --- | --- | --- |
-| T1 | chunk 1 commit | chunk 1 commit | đang đọc | đang đọc | Kết quả từng phần đã xuất hiện |
-| T2 | COMPLETED | chunk 2 commit | chunk 1 commit | chunk 1 commit | Vẫn chưa đủ cả batch |
-| T3 | COMPLETED | COMPLETED | COMPLETED | chunk 2 lỗi | Ba vùng đủ, một vùng thiếu |
-| T4 | COMPLETED | COMPLETED | COMPLETED | FAILED | Job có thể FAILED, dữ liệu từng phần vẫn có |
-| T5 restart | giữ kết quả | giữ kết quả | giữ kết quả | xử lý lại an toàn | Dữ liệu tiến tới đầy đủ |
+| T1 | chunk 1 commit | chunk 1 commit | reading | reading | Partial results already visible |
+| T2 | COMPLETED | chunk 2 commit | chunk 1 commit | chunk 1 commit | Still missing full batch |
+| T3 | COMPLETED | COMPLETED | COMPLETED | chunk 2 failed | Three slices complete, one missing |
+| T4 | COMPLETED | COMPLETED | COMPLETED | FAILED | Job may be FAILED, partial data exists |
+| T5 restart | keeps results | keeps results | keeps results | safely reprocesses | Data converges to complete |
 
-Hai nhận xét:
+Two observations:
 
-- **Hoàn thành không đồng bộ:** trạng thái StepExecution của các worker không phải một điểm commit thống nhất.
-- **Hiển thị dữ liệu:** nếu downstream truy vấn bảng kết quả thẳng trong T1–T4, họ có thể đọc được một tập **không phải toàn bộ batch**, dù các transaction riêng lẻ đều ACID.
+- **Asynchronous completion:** worker `StepExecution` states do not form a single unified commit point.
+- **Data visibility:** if downstream queries the output table directly during T1–T4, it may read **less than the entire batch**, even though individual transactions are ACID.
 
-Khi nghiệp vụ yêu cầu **chỉ thấy tất cả hoặc không thấy gì**, cần một lớp **công bố kết quả** chứ không dựa vào transaction chunk.
+When business rules require **all-or-nothing visibility**, you need a **publication layer** rather than relying on chunk transactions.
 
-## 9. Cách đơn giản: writer idempotent theo business key
+## 9. Simple Approach: Idempotent Writer by Business Key
 
-Writer phải chịu được việc một chunk bị xử lý lại sau rollback, worker crash hoặc manager không nhận phản hồi. Với PostgreSQL:
+Writers must tolerate chunk reprocessing after rollbacks, worker crashes, or lost manager replies. In PostgreSQL:
 
 ~~~sql
 CREATE TABLE normalized_order_staging (
@@ -226,7 +226,7 @@ CREATE TABLE normalized_order_staging (
 );
 ~~~
 
-Một kiểu ghi idempotent khi **input và quy tắc xử lý bất biến**:
+An idempotent write pattern when **inputs and processing rules are immutable**:
 
 ~~~sql
 INSERT INTO normalized_order_staging (
@@ -240,9 +240,9 @@ DO UPDATE SET
     partition_no = EXCLUDED.partition_no;
 ~~~
 
-Khóa `(batch_key, order_id)` làm cho một record có **tối đa một dòng kết quả** trong batch. Tuy nhiên, câu `DO UPDATE` có thể **che giấu lỗi** khi cùng record được hai worker gán sang partition khác hoặc phép tính thay đổi. Trong môi trường cần phát hiện sai lệch, sử dụng chính sách **so sánh và từ chối khi nội dung khác**.
+The key `(batch_key, order_id)` guarantees at most **one result row** per record in a batch. However, `DO UPDATE` can **mask bugs** if the same record was assigned to different partitions by two workers or if calculations changed. Where discrepancies must be detected, adopt a **compare and reject on content mismatch** policy.
 
-### Một phương án nghiêm ngặt hơn: không âm thầm overwrite
+### A Stricter Option: Never Silently Overwrite
 
 ~~~sql
 INSERT INTO normalized_order_staging (
@@ -252,22 +252,22 @@ VALUES (
 ON CONFLICT (batch_key, order_id) DO NOTHING;
 ~~~
 
-Sau đó **đối chiếu** giá trị bản ghi đã tồn tại với `net_total`, `partition_no`, `source_hash` kỳ vọng. `DO NOTHING` **chỉ bỏ qua duplicate insert**; một mình nó cũng có thể che giấu conflict nội dung nếu không làm bước đối chiếu. Với nhiều writer đồng thời, thực hiện dedup và validation trong transaction/statement được thiết kế chống race; không dùng quy trình “SELECT rồi INSERT” không khóa phù hợp.
+Then **reconcile** the existing row's values against the expected `net_total`, `partition_no`, and `source_hash`. `DO NOTHING` **only ignores duplicate inserts**; by itself it can also hide content conflicts without a reconciliation step. With concurrent writers, perform deduplication and validation within race-safe transactions/statements; never use a plain unlocked “SELECT then INSERT”.
 
-### Những điều không được dùng làm idempotency key duy nhất
+### Things You Must Never Use as a Unique Idempotency Key
 
-- `StepExecutionId`: có thể khác khi job restart; một StepExecution chứa nhiều item.
-- `ChunkRequest.sequence`: một business item có thể được gửi lại ở chunk khác.
-- `brokerMessageId`: publish lại có thể có ID mới.
-- `threadName`, `partitionIndex` hoặc vị trí dòng không ổn định: không định danh một tác động nghiệp vụ xuyên các lần chạy.
+- `StepExecutionId`: can change when the job restarts; one `StepExecution` covers many items.
+- `ChunkRequest.sequence`: a business item can be resent in a different chunk.
+- `brokerMessageId`: republishing can generate a new ID.
+- `threadName`, `partitionIndex`, or unstable row positions: do not identify a business effect across runs.
 
-Chọn khóa theo **logical operation** thực sự, ví dụ `(batchKey, transactionId, operationType)` cho các side effect khác nhau.
+Choose keys tied to the actual **logical operation**, such as `(batchKey, transactionId, operationType)` for distinct side effects.
 
-## 10. Spring Batch 5.x: worker chunk với transaction manager rõ ràng
+## 10. Spring Batch 5.x: Worker Chunk with Explicit Transaction Manager
 
-Một worker step trong partitioning thường cấu hình `StepBuilder`, `chunk(size, transactionManager)`, reader theo `@StepScope`, processor stateless và writer có kiểm soát ghi trùng.
+A worker step in partitioning typically configures `StepBuilder`, `chunk(size, transactionManager)`, a `@StepScope` reader, a stateless processor, and a duplicate-safe writer.
 
-Ví dụ Java 17+/Spring Batch 5.x cho nguồn staging ở phần 6:
+Java 17+/Spring Batch 5.x example for the staging source from section 6:
 
 ~~~java
 record OrderInput(long orderId, BigDecimal grossTotal) {}
@@ -332,69 +332,69 @@ Step orderWorkerStep(
 }
 ~~~
 
-`orderWriter` là một bean cần được triển khai riêng bằng SQL idempotent và có `batchKey`/`partitionNo` ở scope phù hợp. Ví dụ trên không tự tạo bảng, datasource, JobRepository hoặc manifest; nó tập trung vào **cách truyền transaction manager tại ranh giới chunk**.
+`orderWriter` is a bean you implement separately using idempotent SQL with `batchKey`/`partitionNo` in the right scope. The example above does not create tables, datasources, `JobRepository`, or manifests itself; it focuses on **passing the transaction manager at the chunk boundary**.
 
-**Chú ý về wiring:** mỗi worker StepExecution có reader riêng nhờ `@StepScope`, nhưng processor/writer singleton vẫn có thể được gọi đồng thời ở nhiều worker. Stateless processor là một điểm khởi đầu tốt; writer dùng chung phải thread-safe hoặc được scope/thiết kế theo yêu cầu. Không bật thêm multi-threaded step bên trong worker stateful reader nếu chưa kiểm thử riêng.
+**Wiring note:** each worker `StepExecution` receives its own reader via `@StepScope`, yet singleton processors/writers can still be invoked concurrently by multiple workers. A stateless processor is a good starting point; shared writers must be thread-safe or scoped/designed appropriately. Do not enable multi-threaded steps inside a worker with a stateful reader without dedicated testing.
 
-### Transaction manager nào đang thực sự quản lý write?
+### Which Transaction Manager Actually Manages Writes?
 
-Nếu writer dùng JDBC datasource A nhưng `businessTransactionManager` chỉ quản lý datasource B, commit/rollback của chunk **có thể không bao trùm write vào A**. Kiểm tra:
+If the writer uses JDBC datasource A while `businessTransactionManager` only manages datasource B, chunk commit/rollback **may not cover writes to A**. Verify:
 
-1. Datasource/transaction manager của reader, writer, business SQL.
-2. Việc writer tham gia transaction hiện hành thông qua Spring-managed connections.
-3. Resource khác (JPA, JMS, HTTP, Kafka) có tham gia transaction hay không.
-4. JobRepository sử dụng DB và transaction manager nào; metadata có atomic với business write không.
+1. Which datasource/transaction manager reader, writer, and business SQL use.
+2. Whether the writer joins the active transaction via Spring-managed connections.
+3. Whether other resources (JPA, JMS, HTTP, Kafka) participate in the transaction.
+4. Which DB and transaction manager `JobRepository` uses, and whether metadata is atomic with business writes.
 
-**Không đánh giá tính nguyên tử chỉ từ annotation hoặc tên bean.** Hãy inject lỗi sau write nhưng trước commit và xác minh dữ liệu thật trong DB để biết rollback có đúng phạm vi dự kiến.
+**Do not judge atomicity from annotations or bean names alone.** Inject an error after write and before commit, and inspect actual DB data to verify rollback covers the intended scope.
 
-## 11. Chế độ lỗi: transaction lỗi nhưng các commit trước vẫn tồn tại
+## 11. Failure Mode: Transaction Fails Yet Prior Commits Remain
 
-Xét worker xử lý chunk 200 item:
+Consider a worker processing chunks of 200 items:
 
 ~~~text
-chunk 1: 200 item -> COMMIT
-chunk 2: 200 item -> COMMIT
-chunk 3: 200 item -> ROLLBACK do deadlock
-step:   retry chunk 3 nếu chính sách cho phép
+chunk 1: 200 items -> COMMIT
+chunk 2: 200 items -> COMMIT
+chunk 3: 200 items -> ROLLBACK due to deadlock
+step:   retries chunk 3 if policy permits
 ~~~
 
-**Retry tại chunk** có thể đọc hoặc xử lý lại item, tùy reader, checkpoint, cache và transaction. Không suy ra processor chỉ được gọi một lần. **Reader state** cần tương thích với dữ liệu nguồn bất biến; nếu nguồn đổi thứ tự, checkpoint có thể trỏ đến record khác.
+**Chunk retry** can re-read or re-process items depending on reader, checkpoint, caching, and transaction behavior. Never assume the processor is called only once. **Reader state** must match an immutable source dataset; if source ordering shifts, checkpoints can point to different records.
 
-| Loại lỗi | Ví dụ | Hướng xử lý phù hợp |
+| Error type | Example | Suitable handling |
 | --- | --- | --- |
-| **Transient** | DB deadlock, timeout tạm thời | Retry giới hạn và backoff, kiểm tra transaction rollback |
-| **Permanent data** | Dòng thiếu khóa, vi phạm schema | Skip theo hợp đồng hoặc fail; lưu lý do và đối soát |
-| **Consistency violation** | Hai partition ghi cùng order với giá trị khác | **Fail/alert**, không retry vô hạn để ghi đè |
-| **Infrastructure failure** | Worker/JVM bị kill | Restart theo JobRepository + snapshot, writer replay-safe |
-| **Ambiguous outcome** | Mất kết nối sau khi DB có thể đã commit | Kiểm tra idempotency, đối soát, không đánh dấu chưa ghi một cách mù quáng |
+| **Transient** | DB deadlock, temporary timeout | Bounded retry with backoff; verify transaction rollback |
+| **Permanent data** | Row missing key, schema violation | Skip per contract or fail; log reason and reconcile |
+| **Consistency violation** | Two partitions write same order with different values | **Fail/alert**, do not retry endlessly to overwrite |
+| **Infrastructure failure** | Worker/JVM killed | Restart via `JobRepository` + snapshot, replay-safe writer |
+| **Ambiguous outcome** | Connection lost when DB might have committed | Check idempotency, reconcile, never blindly mark unwritten |
 
-**Không dùng `skip(Exception.class)` vô điều kiện**: có thể bỏ qua cả lỗi kết nối hoặc lỗi vi phạm bất biến và làm job báo thành công với dữ liệu thiếu. `retryLimit`, `skipLimit` và classifier phải gắn với nghiệp vụ.
+**Never use `skip(Exception.class)` unconditionally**: it can skip connection errors or invariant violations and report job success with missing data. `retryLimit`, `skipLimit`, and classifiers must align with business rules.
 
-## 12. Độc lập commit không đồng nghĩa tất cả dữ liệu sẵn sàng công bố
+## 12. Independent Commits Do Not Mean All Data Is Ready to Publish
 
-Nhiều hệ thống cần đọc kết quả ngay sau mỗi chunk; đây là **incremental visibility** và có thể phù hợp nếu downstream được thiết kế hiểu trạng thái `PROCESSING`.
+Many systems need results right after each chunk; this is **incremental visibility** and can work if downstream is designed to understand a `PROCESSING` state.
 
-Nhưng với báo cáo tài chính hay chốt sổ, downstream có thể yêu cầu **batch-complete visibility**: hoặc thấy toàn bộ kết quả hợp lệ của batch, hoặc không thấy dữ liệu batch đó.
+However, for financial reporting or end-of-day closing, downstream may require **batch-complete visibility**: either see all valid results of the batch, or see none of that batch's data.
 
-**Đừng cố tạo một transaction duy nhất kéo dài vài giờ qua mọi worker.** Transaction rất dài giữ nhiều lock/version, làm DB khó phục vụ workload khác và vẫn không bao phủ broker/API bên ngoài nếu không có giao dịch phân tán.
+**Never attempt to hold one giant transaction open for hours across all workers.** Very long transactions retain locks/row versions, starve other DB workloads, and still fail to cover external brokers/APIs without distributed transactions.
 
-Thiết kế thường hiệu quả hơn:
+A more effective design is usually:
 
 ~~~mermaid
 flowchart TD
-    IN["Input snapshot đã chốt"] --> P["Các worker partition"]
-    P --> S[("Staging results: commit theo chunk")]
-    S --> V{"Đủ partition + đối soát OK?"}
-    V -- "Chưa" --> HOLD["Không công bố batch"]
-    V -- "Có" --> PUB["Publish barrier transaction"]
-    PUB --> LIVE["Downstream chỉ thấy batch PUBLISHED"]
+    IN["Locked input snapshot"] --> P["Partition workers"]
+    P --> S[("Staging results: chunk-by-chunk commits")]
+    S --> V{"All partitions + reconciliation OK?"}
+    V -- "Not yet" --> HOLD["Do not publish batch"]
+    V -- "Yes" --> PUB["Publish barrier transaction"]
+    PUB --> LIVE["Downstream sees only PUBLISHED batches"]
 ~~~
 
-Mỗi worker vẫn commit độc lập vào staging. **Điểm công bố** chỉ quyết định lúc nào downstream nhìn thấy cả batch theo một hợp đồng đọc cụ thể.
+Each worker still commits independently into staging. **The publication point** solely governs when downstream sees the entire batch under an explicit read contract.
 
-## 13. Mẫu staging + validation + publish barrier
+## 13. The Staging + Validation + Publish Barrier Pattern
 
-Định nghĩa bảng theo PostgreSQL:
+PostgreSQL table definitions:
 
 ~~~sql
 CREATE TABLE batch_run (
@@ -418,36 +418,36 @@ CREATE TABLE batch_partition_result (
     PRIMARY KEY (batch_key, partition_key)
 );
 
--- normalized_order_staging đã được tạo ở phần 9;
--- mọi worker ghi vào đó theo batch_key.
+-- normalized_order_staging was created in section 9;
+-- every worker writes to it keyed by batch_key.
 ~~~
 
-**Hợp đồng bắt buộc:**
+**Mandatory contract:**
 
-- Worker **không được sửa** staging của một batch đã `PUBLISHED`.
-- `batch_partition_result` phải phản ánh **đủ** số partition cố định trong manifest, không chỉ số dòng hiện có. Partition nào hoàn tất phải được ghi trạng thái bằng cơ chế được kiểm chứng; đừng cập nhật `COMPLETED` **trước** khi toàn bộ dữ liệu của partition thực sự bền vững.
-- Kiểm tra `expected_records` dựa trên snapshot và các quy tắc lọc/skip được phê duyệt; tổng COUNT chỉ là một trong nhiều kiểm tra.
-- Công bố phải là một thao tác **được serialize theo batch** để hai publisher không cùng quyết định hoặc publish sớm khi dữ liệu còn thay đổi.
+- Workers **must never modify** staging for a batch already `PUBLISHED`.
+- `batch_partition_result` must account for **all** fixed partitions in the manifest, not just currently present rows. Partition completion must be recorded through a verified mechanism; never update to `COMPLETED` **before** all data for that partition is truly durable.
+- Verify `expected_records` against the snapshot and approved filter/skip rules; a total COUNT is only one of several checks.
+- Publishing must be **serialized per batch** so two publishers cannot decide concurrently or publish prematurely while data is still mutating.
 
-Một bước cuối có thể khóa dòng `batch_run` và kiểm tra trạng thái, rồi chỉ chuyển sang `PUBLISHED` sau khi validation thực sự đạt:
+A final step can lock the `batch_run` row and verify state, transitioning to `PUBLISHED` only after validation genuinely passes:
 
 ~~~sql
 BEGIN;
 
--- Đóng vai trò publication lock cho một batch.
+-- Acts as a publication lock for a single batch.
 SELECT state
 FROM batch_run
 WHERE batch_key = :batchKey
 FOR UPDATE;
 
--- Trong cùng bước giao dịch có kiểm soát, ứng dụng đối soát:
---   1) state = 'VALIDATING', snapshot_id đúng;
---   2) manifest cố định có đủ expected_partitions;
---   3) mọi partition đã COMPLETED;
---   4) tập business key và business value khớp;
---   5) không có writer vẫn được quyền sửa kết quả.
+-- Within the same controlled transaction step, the application verifies:
+--   1) state = 'VALIDATING', matching snapshot_id;
+--   2) fixed manifest has all expected_partitions;
+--   3) every partition is COMPLETED;
+--   4) business key set and business values match;
+--   5) no writer still has permission to modify outputs.
 --
--- Chỉ sau khi tất cả điều kiện trên đạt:
+-- Only after all conditions above pass:
 UPDATE batch_run
 SET state = 'PUBLISHED',
     published_at = CURRENT_TIMESTAMP
@@ -457,9 +457,9 @@ WHERE batch_key = :batchKey
 COMMIT;
 ~~~
 
-Đây là **phác thảo transaction publish**, **chưa phải stored procedure hoàn chỉnh**: phải viết code kiểm tra tất cả bất biến, xem row count của UPDATE, xử lý race và quyền ghi. **Row lock trên `batch_run` một mình không khóa những writer đang chỉnh `normalized_order_staging`** nếu writer không tham gia protocol khóa/trạng thái. Cần một **publication barrier thật sự**: dừng/quiesce mọi worker của batch và xác nhận kết thúc, hoặc buộc writer/claim operation kiểm tra trạng thái dưới cùng một protocol transaction phù hợp.
+This is an **outline of a publish transaction**, **not a complete stored procedure**: you must write code checking every invariant, inspecting the UPDATE row count, and handling races and write permissions. **A row lock on `batch_run` alone does not block writers modifying `normalized_order_staging`** unless writers participate in the locking/state protocol. You need a real **publication barrier**: stop/quiesce all workers for the batch and confirm termination, or require writer/claim operations to check state under an appropriate shared transaction protocol.
 
-### Để downstream chỉ thấy batch đã công bố
+### Exposing Only Published Batches to Downstream
 
 ~~~sql
 CREATE VIEW published_normalized_order AS
@@ -469,29 +469,29 @@ JOIN batch_run AS b ON b.batch_key = r.batch_key
 WHERE b.state = 'PUBLISHED';
 ~~~
 
-Downstream chỉ truy vấn view/consumer contract này, không đọc thẳng staging. Khi trạng thái từ `VALIDATING` chuyển sang `PUBLISHED` trong một transaction, người đọc **sau commit** có thể thấy dữ liệu batch thông qua view theo isolation tương ứng. Một query đã bắt đầu **trước commit** vẫn có thể thấy snapshot cũ; đó là semantics MVCC bình thường.
+Downstream queries only this view/consumer contract, never staging directly. Once state transitions from `VALIDATING` to `PUBLISHED` in a single transaction, readers **starting after commit** see the batch through the view under their isolation mode. A query that started **before commit** may still see the old snapshot; that is normal MVCC semantics.
 
-**Điểm cốt lõi:** cách này tạo **atomic visibility theo cờ công bố**, **không phải global atomic commit của tất cả insert trước đó**. Nếu có quyền đọc thẳng bảng staging hoặc writer vẫn được phép sửa khi đã publish, tính chất này không còn được bảo đảm.
+**Core point:** this achieves **atomic visibility via a publish flag**, **not a global atomic commit of all prior inserts**. If anyone can query staging directly or a writer can still edit rows after publication, this guarantee breaks.
 
-## 14. Bất biến trước khi chuyển trạng thái PUBLISHED
+## 14. Invariants Before Transitioning to PUBLISHED
 
-Một bước validate nên kiểm tra nhiều chiều, không dừng ở `COUNT(*)`.
+A validation step should check multiple dimensions rather than stopping at `COUNT(*)`.
 
-| Bất biến | Kiểm tra | Lý do |
+| Invariant | Check | Rationale |
 | --- | --- | --- |
-| **Tập partition đầy đủ** | Manifest cố định so với tập partition COMPLETED | Không bỏ sót vùng dữ liệu |
-| **Không có partition còn ghi** | Tất cả worker thực tế đã dừng/hoàn tất, không còn job cũ đang chạy | Tránh staging đổi sau validation |
-| **Không thiếu business key** | `staged_order` left join output theo `batchKey,orderId` | COUNT tổng có thể đúng nhưng sai tập |
-| **Không có output ngoài snapshot** | Output left join staging | Bắt record lạ/nhầm batch |
-| **Giá trị khớp rule** | Tính lại hoặc đối soát checksum/aggregate | Tránh output có đủ row nhưng giá trị sai |
-| **Skip/filter theo policy** | Bảng audit lỗi và tập record được phép bỏ | Không coi skip ngoài dự kiến là thành công |
-| **Snapshot và rule version đồng nhất** | Metadata job/manifest/input hash | Tránh mix các lần deploy/reference data |
-| **Tổng nghiệp vụ đúng** | SUM, grouping theo tenant/date/region | Bắt lỗi tổng và ranh giới nghiệp vụ |
+| **Complete partition set** | Fixed manifest vs COMPLETED partitions | No data slice skipped |
+| **No active writers** | All workers actually stopped/finished, no stale jobs running | Prevents staging changes after validation |
+| **No missing business keys** | `staged_order` left join output on `batchKey,orderId` | Total COUNT can match while keys are wrong |
+| **No out-of-snapshot outputs** | Output left join staging | Catches stray/misassigned batch records |
+| **Values match rules** | Recompute or reconcile checksums/aggregates | Avoids all rows present with wrong values |
+| **Skips/filters per policy** | Error audit table and approved skip set | Never treat unexpected skips as success |
+| **Consistent snapshot and rule version** | Job/manifest metadata/input hash | Avoids mixing deployments/reference data |
+| **Accurate business totals** | SUMs, groupings by tenant/date/region | Catches total and business-boundary errors |
 
-Ví dụ đối soát trên hai bảng staging:
+Reconciliation example across the two staging tables:
 
 ~~~sql
--- Record nguồn không có kết quả.
+-- Source records without an output.
 SELECT s.order_id
 FROM staged_order AS s
 LEFT JOIN normalized_order_staging AS o
@@ -500,7 +500,7 @@ LEFT JOIN normalized_order_staging AS o
 WHERE s.batch_key = :batchKey
   AND o.order_id IS NULL;
 
--- Record kết quả không có trong snapshot.
+-- Output records not present in the snapshot.
 SELECT o.order_id
 FROM normalized_order_staging AS o
 LEFT JOIN staged_order AS s
@@ -509,7 +509,7 @@ LEFT JOIN staged_order AS s
 WHERE o.batch_key = :batchKey
   AND s.order_id IS NULL;
 
--- Kết quả được ghi bởi partition khác owner trong manifest.
+-- Outputs written by a partition other than the manifest owner.
 SELECT o.order_id, o.partition_no AS actual_partition,
        s.partition_no AS expected_partition
 FROM normalized_order_staging AS o
@@ -520,19 +520,19 @@ WHERE s.batch_key = :batchKey
   AND o.partition_no <> s.partition_no;
 ~~~
 
-Nếu có skip/filter hợp lệ, tập `staged_order` kỳ vọng phải được **điều chỉnh bằng bảng audit/quy tắc được phê duyệt** trước khi kết luận thiếu dữ liệu. Nếu một record sinh nhiều output hợp lệ, mô hình business key cũng phải phản ánh điều đó.
+If valid skips/filters exist, the expected `staged_order` set must be **adjusted using the audit table/approved rules** before concluding data is missing. If one source record validly produces multiple outputs, the business key model must reflect that as well.
 
-## 15. Cách khác: output incremental với version và watermark
+## 15. Alternative: Incremental Output with Versions and Watermarks
 
-Không phải sản phẩm nào cũng yêu cầu đợi toàn batch. Với dashboard tiến độ hoặc nền tảng phân tích near-real-time, downstream có thể chấp nhận dữ liệu từng phần **nếu** có contract:
+Not every product needs to wait for the entire batch. For progress dashboards or near-real-time analytics platforms, downstream can accept partial data **if** a contract exists:
 
-- Mỗi output có `batchKey`, `snapshotId`, `partitionKey` hoặc nguồn tương đương.
-- Có `watermark`/tiến độ bền vững xác định những vùng đã hoàn tất.
-- Truy vấn phải biết đâu là dữ liệu `PROVISIONAL` và đâu là `FINAL`.
-- Không dùng tổng provisional để thực hiện quyết toán cuối ngày.
-- Có khả năng replay/dedup và sửa kết quả khi một partition phải retry.
+- Every output carries `batchKey`, `snapshotId`, `partitionKey`, or equivalent provenance.
+- A durable `watermark`/progress tracker identifies completed slices.
+- Queries must distinguish `PROVISIONAL` data from `FINAL` data.
+- Never use provisional totals for end-of-day financial settlement.
+- Replay/deduplication and result correction are supported when a partition retries.
 
-Ví dụ hiển thị:
+Display example:
 
 ~~~text
 Batch 2026-11-26
@@ -541,15 +541,15 @@ Batch 2026-11-26
   partition P2 COMPLETED  250,000/250,000
   partition P3 FAILED     180,000/250,000
 
-Tổng 930,000 record hiện có là dữ liệu PARTIAL.
-Không gắn nhãn batch FINAL.
+Current 930,000 records are PARTIAL data.
+Do not label batch FINAL.
 ~~~
 
-**Watermark cũng cần hợp đồng rõ**: một timestamp “đã chạy tới 10:00” không chứng minh tất cả item trước 10:00 đều được xử lý nếu có sự kiện đến muộn hoặc partition chưa hoàn tất. Watermark dùng cho quyết định công bố phải gắn với owner/coverage thực sự.
+**Watermarks also require an explicit contract**: a timestamp stating “processed up to 10:00” does not prove all items before 10:00 were handled if late events or unfinished partitions exist. Watermarks driving publication decisions must reflect actual ownership/coverage.
 
-## 16. Remote chunking: commit và reply qua broker không nguyên tử
+## 16. Remote Chunking: Broker Commit and Reply Are Not Atomic
 
-Trong **remote chunking**, manager đọc item và gửi `ChunkRequest`. Worker xử lý/ghi, commit DB rồi trả `ChunkResponse`. Các mốc có thể khác giao dịch:
+In **remote chunking**, the manager reads items and sends `ChunkRequest`. Workers process/write, commit the DB, and return `ChunkResponse`. Milestones can span separate transactions:
 
 ~~~mermaid
 sequenceDiagram
@@ -564,90 +564,90 @@ sequenceDiagram
     D-->>W: Commit succeeded
     W->>R: Publish ChunkResponse #42
     R->>M: Deliver reply #42
-    M->>M: Correlate và ghi nhận kết quả
+    M->>M: Correlate and record result
 ~~~
 
-**Bốn trạng thái phải phân biệt:**
+**Four states you must distinguish:**
 
-1. **Broker nhận request**: chưa chứng minh worker chạy.
-2. **Worker DB commit**: dữ liệu đã ghi trong DB, nhưng broker/manager có thể chưa biết.
-3. **Consumer ACK / reply publish**: thuộc hợp đồng middleware, không tự bao hàm DB commit.
-4. **Manager nhận và correlate reply**: tiến độ step có thông tin để tổng hợp; vẫn cần đối soát nghiệp vụ khi cần.
+1. **Broker receives request**: does not prove a worker ran.
+2. **Worker DB commit**: data is written in DB, yet broker/manager may not know yet.
+3. **Consumer ACK / reply publish**: part of middleware contract, does not inherently include DB commit.
+4. **Manager receives and correlates reply**: step progress can aggregate; business reconciliation is still needed when required.
 
-Kịch bản nguy hiểm:
+Dangerous scenario:
 
 ~~~text
-Worker commit thành công.
-Worker crash trước khi gửi reply hoặc trước request ACK.
-Broker có thể redeliver chunk.
-Worker khác ghi lại cùng các business item.
+Worker commits successfully.
+Worker crashes before sending reply or before request ACK.
+Broker may redeliver the chunk.
+Another worker rewrites the same business items.
 ~~~
 
-Nếu writer idempotent, replay vẫn cho kết quả đúng. Nếu writer cộng dồn/trừ tiền/gửi event không có operation key, replay có thể làm sai dữ liệu. **Correlation ID giúp ghép reply; nó không thay idempotency key của business effect**.
+If the writer is idempotent, replay still yields the right result. If the writer increments/debits/emits events without an operation key, replay can corrupt data. **Correlation IDs match replies; they do not replace idempotency keys for business effects**.
 
-Không tuyên bố “exactly-once end-to-end” chỉ vì broker có durable queue hoặc transaction ở worker. Bảo đảm end-to-end cần xét **source, broker, reply, JobRepository, business DB và side effect ngoài DB**.
+Never claim “end-to-end exactly-once” simply because a broker has durable queues or workers use transactions. End-to-end guarantees must evaluate **source, broker, replies, `JobRepository`, business DB, and external side effects**.
 
-## 17. Remote partitioning: worker mất kết nối sau commit
+## 17. Remote Partitioning: Worker Disconnects After Commit
 
-Trong **remote partitioning**, manager yêu cầu worker thực thi một `StepExecution` với `ExecutionContext`. Worker có thể đã commit nhiều chunk rồi mất kết nối middleware trước khi reply trạng thái về manager.
+In **remote partitioning**, the manager asks a worker to execute a `StepExecution` with an `ExecutionContext`. The worker may commit several chunks and then lose middleware connectivity before reporting status back to the manager.
 
 ~~~text
 Manager -> partition P7
-Worker A chạy P7
+Worker A runs P7
   chunk 1 COMMIT
   chunk 2 COMMIT
   chunk 3 COMMIT
-  kết thúc worker step
-Network lỗi -> reply không tới manager
+  worker step finishes
+Network error -> reply never reaches manager
 
-Manager chỉ thấy timeout / trạng thái chưa rõ.
+Manager sees only timeout / unknown status.
 ~~~
 
-Không nên lập tức chạy **worker B đồng thời trên cùng P7** khi worker A có thể vẫn đang chạy. Điều đó tạo nguy cơ hai executor cùng ghi vào một vùng. Để bảo vệ:
+Do not immediately launch **worker B concurrently on the same P7** while worker A might still be running. That risks two executors writing to the same slice simultaneously. To protect against this:
 
-- Dùng **JobRepository chung và chính xác**, ghi nhận StepExecution theo protocol của Spring Batch.
-- Đối chiếu trạng thái worker, heartbeat/lease nếu kiến trúc hỗ trợ, và kết quả DB.
-- Khi recovery, bảo đảm **không còn worker cũ được phép tiếp tục ghi**, hoặc các ghi được bảo vệ bằng fencing/version/unique key ở sink.
-- Giữ `ExecutionContext` và snapshot input của P7 ổn định khi restart.
-- Writer idempotent theo record/operation, không theo hostname hoặc lần dispatch.
+- Use a **shared, authoritative `JobRepository`**, recording `StepExecution` per Spring Batch protocol.
+- Check worker status, heartbeats/leases if supported by the architecture, and DB outputs.
+- During recovery, ensure **no stale worker is still allowed to write**, or protect writes with sink-side fencing/versions/unique keys.
+- Keep `ExecutionContext` and P7's input snapshot stable across restarts.
+- Make writers idempotent by record/operation, not by hostname or dispatch attempt.
 
-**Timeout là “không có phản hồi đúng hạn”, không phải “worker chắc chắn chưa commit”.**
+**A timeout means “no timely reply received”, not “the worker definitely has not committed”.**
 
-## 18. Metadata của JobRepository không thay thế business transaction
+## 18. JobRepository Metadata Does Not Replace Business Transactions
 
-`JobRepository` quản lý metadata như `JobExecution`, `StepExecution`, `ExecutionContext`, các bộ đếm read/write/commit/rollback. Dữ liệu nghiệp vụ có thể nằm trong DB khác hoặc cùng DB nhưng dưới transaction manager/cấu hình khác.
+`JobRepository` manages metadata such as `JobExecution`, `StepExecution`, `ExecutionContext`, and read/write/commit/rollback counters. Business data may live in a different DB or the same DB under a different transaction manager/configuration.
 
-| Trạng thái quan sát | Điều có thể đã xảy ra | Không được kết luận |
+| Observed state | What may have happened | What you must NOT conclude |
 | --- | --- | --- |
-| StepExecution FAILED | Một worker lỗi, các chunk trước có thể đã commit | “Output DB của step chắc chắn rỗng” |
-| StepExecution COMPLETED | Framework đã hoàn tất step theo contract | “Không có lỗi nghiệp vụ do viết SQL sai” |
-| JobExecution FAILED | Flow tổng thể thất bại | “Mọi worker đã rollback toàn bộ” |
-| Broker request ACK | Broker xử lý delivery theo policy | “Worker đã commit DB và manager nhận reply” |
-| JobExecution COMPLETED | Framework kết thúc job thành công | “Mọi API ngoài đã thực hiện đúng một lần” |
+| StepExecution FAILED | One worker failed; earlier chunks may have committed | “Step output DB is definitely empty” |
+| StepExecution COMPLETED | Framework finished step per contract | “No business bugs from faulty SQL” |
+| JobExecution FAILED | Overall flow failed | “All workers rolled back everything” |
+| Broker request ACK | Broker handled delivery per policy | “Worker committed DB and manager got reply” |
+| JobExecution COMPLETED | Framework completed job successfully | “All external APIs executed exactly once” |
 
-Khi business DB và JobRepository dùng hai datasource, luôn kiểm thử tình huống **một resource commit, resource kia không cập nhật được metadata**. Hệ thống phải chịu được khả năng replay khi metadata không phản ánh ngay business commit. Nếu cùng một datasource/transaction manager được sử dụng, cần xác minh thực tế những thao tác metadata nào tham gia cùng transaction; không dựa vào tên `DataSource` hoặc suy luận chung chung.
+When the business DB and `JobRepository` use separate datasources, always test the scenario where **one resource commits while the other fails to update metadata**. The system must tolerate replay when metadata lags behind a business commit. Even if the same datasource/transaction manager is used, verify in practice which metadata operations join the same transaction rather than relying on `DataSource` names or general assumptions.
 
-**Tuyệt đối không tự sửa metadata StepExecution thành COMPLETED** để “khớp” với một phần kết quả DB mà chưa đối soát và hiểu đầy đủ trạng thái worker.
+**Never manually update `StepExecution` metadata to `COMPLETED`** to “match” partial DB outputs without reconciling and fully understanding worker state.
 
-## 19. Event và API: transactional outbox thay cho gọi trực tiếp
+## 19. Events and APIs: Transactional Outbox Instead of Direct Calls
 
-Một worker có thể vừa cập nhật kết quả DB vừa cần gửi sự kiện `OrderNormalized` sang Kafka/RabbitMQ. Nếu code viết DB rồi gọi broker trực tiếp:
-
-~~~text
-DB COMMIT thành công.
-Broker publish thất bại.
-Database có kết quả nhưng downstream không có event.
-~~~
-
-Nếu làm ngược lại:
+A worker may need both to update DB outputs and publish an `OrderNormalized` event to Kafka/RabbitMQ. If code writes to the DB and then calls the broker directly:
 
 ~~~text
-Event publish thành công.
-DB COMMIT thất bại.
-Downstream thấy event cho dữ liệu không tồn tại.
+DB COMMIT succeeds.
+Broker publish fails.
+Database has results, but downstream receives no event.
 ~~~
 
-**Transactional outbox** giảm rủi ro bằng cách lưu **business result và outbox record trong cùng một DB transaction**:
+If done in the reverse order:
+
+~~~text
+Event publish succeeds.
+DB COMMIT fails.
+Downstream sees an event for non-existent data.
+~~~
+
+**Transactional outbox** mitigates this risk by storing **the business result and outbox record in the same DB transaction**:
 
 ~~~sql
 CREATE TABLE normalized_order (
@@ -685,45 +685,45 @@ ON CONFLICT (event_id) DO NOTHING;
 COMMIT;
 ~~~
 
-`eventId` phải là **ID của logical event** ổn định qua retry, ví dụ `batchKey + "/order/" + orderId + "/normalized"`, nếu mỗi order chỉ phát đúng một sự kiện loại đó trong batch. Publisher riêng đọc outbox và phát event; khi publish thành công theo broker contract, nó đánh dấu trạng thái đã gửi theo protocol phù hợp.
+`eventId` must be a **logical event ID** stable across retries, e.g., `batchKey + "/order/" + orderId + "/normalized"`, assuming each order emits exactly one such event per batch. A separate publisher reads the outbox and emits events; upon confirmed delivery per the broker contract, it marks the sent state according to the appropriate protocol.
 
-**Outbox không tự đảm bảo event được tiêu thụ đúng một lần.** Publisher có thể publish xong nhưng chết trước khi đánh dấu outbox SENT, khiến event được gửi lại. Consumer vẫn cần **dedup/idempotency key** theo `eventId`. Nếu yêu cầu chỉ phát event khi batch `PUBLISHED`, publisher phải lọc/join trạng thái công bố hoặc tạo outbox sự kiện **sau publication barrier** theo thiết kế rõ ràng; đừng phát kết quả provisional rồi gọi đó là FINAL.
+**An outbox does not automatically guarantee once-only event consumption.** The publisher can publish and die before marking the outbox row `SENT`, causing the event to be resent. Consumers still need **deduplication/idempotency keys** on `eventId`. If events must be emitted only once the batch is `PUBLISHED`, the publisher must filter/join publication state or generate outbox events **after the publication barrier** by explicit design; never emit provisional results and label them `FINAL`.
 
-## 20. Khi nào cần orchestration/Saga hoặc transaction phân tán?
+## 20. When Do You Need Orchestration/Saga or Distributed Transactions?
 
-Nếu job cần cập nhật **nhiều hệ thống độc lập** (DB thanh toán, CRM, kho hàng, broker), mỗi hệ thống có transaction riêng. Một JVM không thể mặc nhiên rollback tất cả sau khi vài hệ thống đã commit.
+If a job must update **multiple independent systems** (billing DB, CRM, inventory, broker), each system has its own transaction. One JVM cannot automatically roll everything back after some systems have committed.
 
-Có ba lựa chọn kiến trúc thường gặp:
+There are three common architectural choices:
 
-1. **Idempotent eventual consistency:** mỗi hệ thống chấp nhận retry và đối soát; phù hợp khi có thể hoàn tất dần.
-2. **Orchestration/Saga:** một điều phối viên quản lý các bước và **compensation** theo nghiệp vụ khi bước sau thất bại (ví dụ hoàn tiền, hủy giữ hàng); compensation **không phải rollback ACID** và có thể thất bại, cần retry/monitor.
-3. **XA/2PC** nếu tất cả resource/transaction manager thực sự hỗ trợ và yêu cầu atomicity rất mạnh; phải cân nhắc hiệu năng, lock, coordinator failure, broker participation và độ phức tạp vận hành.
+1. **Idempotent eventual consistency:** each system accepts retries and reconciliation; suitable when convergence over time is acceptable.
+2. **Orchestration/Saga:** an orchestrator manages steps and business **compensations** when a later step fails (e.g., refunding, releasing inventory); compensation **is not ACID rollback** and can itself fail, requiring retries/monitoring.
+3. **XA/2PC** if all resources/transaction managers genuinely support it and strict atomicity is mandatory; weigh performance, locking, coordinator failures, broker participation, and operational complexity.
 
-**Không tự chọn 2PC vì muốn “job thất bại thì rollback hết”**. Một batch kéo dài hàng giờ với nhiều chunk không nên giữ một transaction phân tán mở xuyên toàn bộ thời gian chạy. Thường dễ thiết kế hơn với staging, publish barrier, idempotency và compensation có kiểm soát.
+**Do not default to 2PC simply because you want “if the job fails, roll back everything”.** A multi-hour batch with many chunks should not hold a distributed transaction open across its entire runtime. It is usually much easier to design with staging, publish barriers, idempotency, and controlled compensation.
 
-### Điều gì là nhất quán cuối cùng?
+### What Is Eventual Consistency?
 
-Nếu hệ thống chấp nhận mọi component **hội tụ về một trạng thái nghiệp vụ đúng** sau retry, reconciliation và eventual delivery, đó là một dạng **eventual consistency**. Nó không có nghĩa chấp nhận mất dữ liệu vô thời hạn: cần SLA, giới hạn retry, DLQ/incident, metrics và cơ chế khôi phục rõ ràng.
+If a system ensures all components **converge to a correct business state** after retries, reconciliation, and eventual delivery, that is a form of **eventual consistency**. It does not mean tolerating indefinite data loss: it requires SLAs, retry limits, DLQs/incident handling, metrics, and clear recovery mechanisms.
 
-## 21. Test bằng lỗi chủ đích: không chỉ nhìn status
+## 21. Fault-Injection Testing: Look Beyond Status
 
-Các bài kiểm thử phải dùng **snapshot cố định**, DB thật/DB tương đương production (ví dụ Testcontainers PostgreSQL) và **failure injection ở ranh giới commit**.
+Tests must use a **fixed snapshot**, a real or production-equivalent DB (such as Testcontainers PostgreSQL), and **failure injection at commit boundaries**.
 
-| Kịch bản | Injection | Assertion bắt buộc |
+| Scenario | Injection | Required assertions |
 | --- | --- | --- |
-| Một chunk thất bại | Writer ném lỗi trước commit | Chunk đó rollback; commit trước đó giữ nguyên |
-| P3 fail sau vài chunk | Worker P3 ném lỗi khi P0–P2 đã commit | Job phản ánh thất bại, dữ liệu partial chưa PUBLISHED |
-| Retry/restart | Restart cùng JobInstance | Không nhân đôi `(batchKey, orderId)`, đủ output cuối |
-| Hai worker cùng business key | Cố giao overlap có kiểm soát | Conflict được phát hiện, không âm thầm ghi sai |
-| Reference data đổi | Thay tỷ giá hoặc rule giữa các lần thử | Snapshot/rule version ngăn output trộn |
-| Worker mất reply sau commit | Chặn reply/broker sau DB commit | Replay idempotent, không cộng dồn lặp |
-| Manager mất metadata sau commit | Gây lỗi metadata theo mô hình hạ tầng | Recovery/đối soát an toàn, không assume transaction chung |
-| Publication barrier | Giữ một partition chưa hoàn thành | Downstream view không thấy batch trước khi được PUBLISHED |
-| Outbox publish duplicate | Publish rồi crash trước đánh dấu SENT | Consumer dedup theo eventId |
+| Single chunk fails | Writer throws error before commit | That chunk rolls back; earlier commits remain |
+| P3 fails after several chunks | Worker P3 throws after P0–P2 committed | Job reflects failure; partial data is not `PUBLISHED` |
+| Retry/restart | Restart same `JobInstance` | No duplicate `(batchKey, orderId)`; complete final output |
+| Two workers hit same business key | Controlled deliberate overlap | Conflict detected, not silently overwritten wrongly |
+| Reference data changes | Change rate or rule between attempts | Snapshot/rule version prevents mixed outputs |
+| Worker loses reply after commit | Block reply/broker after DB commit | Replay is idempotent; no double accumulation |
+| Manager loses metadata after commit | Inject metadata error per infra model | Safe recovery/reconciliation; no shared-tx assumption |
+| Publication barrier | Hold one partition incomplete | Downstream view hides batch until `PUBLISHED` |
+| Outbox duplicate publish | Publish then crash before marking `SENT` | Consumer deduplicates by `eventId` |
 
-### Vì sao dùng CountDownLatch thay vì Thread.sleep?
+### Why Use `CountDownLatch` Instead of `Thread.sleep`?
 
-`Thread.sleep(500)` không bảo đảm hai transaction thực sự overlap trên máy CI. Hãy dùng `CountDownLatch` hoặc barrier để giữ worker ở **điểm đã biết**:
+`Thread.sleep(500)` does not guarantee two transactions actually overlap on CI machines. Use a `CountDownLatch` or barrier to hold a worker at a **known point**:
 
 ~~~java
 final class CommitBoundaryProbe {
@@ -733,7 +733,7 @@ final class CommitBoundaryProbe {
             new CountDownLatch(1);
 
     void firstPartitionCommitted() {
-        // Chỉ gọi từ hook/cơ chế xác nhận SAU commit thật.
+        // Call only from a hook/verification mechanism AFTER real commit.
         afterFirstCommit.countDown();
     }
 
@@ -746,22 +746,22 @@ final class CommitBoundaryProbe {
 }
 ~~~
 
-Test runner đợi `afterFirstCommit`, kiểm tra DB đã có kết quả **đã commit**, sau đó làm partition thứ hai fail hoặc giữ nó lại trước publish. Dùng `finally` để mở latch và dọn task nếu test thất bại. **Không gọi `firstPartitionCommitted()` ngay sau `writer.write()` khi transaction vẫn đang mở**, vì write return không chứng minh commit.
+The test runner awaits `afterFirstCommit`, verifies **committed** results exist in the DB, and then makes the second partition fail or holds it prior to publish. Use `finally` to release latches and clean up tasks if the test fails. **Never call `firstPartitionCommitted()` immediately after `writer.write()` while the transaction is still open**, because `write` returning does not prove commit.
 
-Một bộ test còn nên kiểm tra **rollbackCount**, **commitCount**, output business keys và metadata StepExecution, không chỉ `BatchStatus`.
+A test suite should also assert **rollbackCount**, **commitCount**, output business keys, and `StepExecution` metadata, not just `BatchStatus`.
 
-## 22. Test tính nhất quán của hai worker ghi chung DB
+## 22. Testing Consistency When Two Workers Share a DB
 
-Giả sử hai worker có nguồn tách biệt nhưng cùng cập nhật một bảng tổng hợp. Một phép test hữu ích:
+Suppose two workers have disjoint inputs yet both update a shared summary table. A useful test:
 
-1. Cho worker A và B cùng đọc một row `account_balance` ban đầu.
-2. Dùng barrier để cả hai chuẩn bị ghi từ cùng giá trị cũ.
-3. Với implementation sai `SELECT balance` rồi `UPDATE balance = :newBalance`, chứng minh nguy cơ lost update.
-4. Thay bằng `UPDATE balance = balance + :delta` và kiểm tra phép cộng đồng thời.
-5. **Tiếp tục thử replay cùng operation ID** để chỉ ra atomic increment **vẫn có thể cộng hai lần**.
-6. Thêm bảng dedup unique operation ID và ghi increment + dedup trong **cùng transaction**; kiểm tra chỉ một phép cộng có tác dụng.
+1. Have workers A and B both read an initial `account_balance` row.
+2. Use a barrier so both prepare writes from the same stale value.
+3. With a buggy `SELECT balance` then `UPDATE balance = :newBalance`, demonstrate the lost update risk.
+4. Replace with `UPDATE balance = balance + :delta` and test concurrent additions.
+5. **Continue by replaying the same operation ID** to show that atomic increment **can still add twice**.
+6. Add a unique operation ID dedupe table and write increment + dedupe in **the same transaction**; verify only one addition takes effect.
 
-Ví dụ schema cho idempotent effect ledger:
+Example schema for an idempotent effect ledger:
 
 ~~~sql
 CREATE TABLE applied_operation (
@@ -773,133 +773,133 @@ CREATE TABLE applied_operation (
 );
 ~~~
 
-Một flow đúng phải dựa vào **kết quả chèn operation ID duy nhất** trong transaction (và từ chối conflict khác nội dung), chỉ khi operation được chấp nhận mới thay đổi balance. Hai statement cần ở **cùng DB transaction**:
+A proper flow relies on **inserting the unique operation ID** inside the transaction (and rejecting conflicting payloads), updating the balance only when the operation is newly accepted. Both statements must live in **the same DB transaction**:
 
 ~~~text
 BEGIN
-  Kiểm tra/ghi nhận operation ID bằng unique constraint
-  Nếu operation mới và dữ liệu hợp lệ: cập nhật balance
-  Nếu operation đã áp dụng: xác nhận giá trị cũ khớp và không cộng lại
+  Check/insert operation ID via unique constraint
+  If operation is new and data valid: update balance
+  If operation already applied: verify prior values match and do not add again
 COMMIT
 ~~~
 
-Đừng làm `SELECT count(*)` ngoài transaction rồi `UPDATE`; hai worker có thể cùng nhìn thấy “chưa tồn tại” và cùng áp dụng. Unique constraint cùng transaction/locking phù hợp mới là nền chống race.
+Never run `SELECT count(*)` outside the transaction followed by `UPDATE`; two workers can both see “does not exist” and both apply the update. A unique constraint combined with proper transactions/locking is the foundation against races.
 
-## 23. Metric để biết commit độc lập có an toàn không
+## 23. Metrics to Tell Whether Independent Commits Are Safe
 
-| Metric | Câu hỏi vận hành | Dấu hiệu cảnh báo |
+| Metric | Operational question | Warning sign |
 | --- | --- | --- |
-| Per-partition `readCount/writeCount` | Vùng nào đang chậm hoặc bị thiếu? | Một vùng lệch mạnh khỏi kỳ vọng |
-| `commitCount/rollbackCount` | Có nhiều lần rollback/retry? | Rollback spike |
-| Commit latency p95/p99 | DB có chịu được số transaction? | Tăng khi worker pool lớn |
-| Lock wait/deadlock | Partition có tranh cùng row/index? | Lock timeouts, deadlocks |
-| DB active/waiting connections | Worker có làm cạn pool không? | Connection wait tăng |
-| `duplicate_operation_count` | Replay có nhiều không? | Tăng đột biến hoặc conflict giá trị |
-| `batch_publication_state` | Batch nào đã FINAL/PUBLISHED? | VALIDATING treo lâu |
-| `validation_mismatch_count` | Có thiếu/trùng/sai giá trị? | Bất kỳ mismatch ngoài chính sách |
-| `stale_worker_attempts` | Worker cũ còn ghi sau restart? | Commit từ attempt không hợp lệ |
-| Outbox backlog/oldest age | Event chưa đến downstream? | Eventual consistency vượt SLA |
-| Broker redelivery/reply timeout | Remote outcome có mơ hồ? | Retry storm, missing reply |
+| Per-partition `readCount/writeCount` | Which slice is slow or missing items? | One slice deviates sharply from expectations |
+| `commitCount/rollbackCount` | Are there frequent rollbacks/retries? | Rollback spike |
+| Commit latency p95/p99 | Can the DB handle the transaction volume? | Climbs as worker pool grows |
+| Lock wait/deadlock | Are partitions contending on rows/indexes? | Lock timeouts, deadlocks |
+| DB active/waiting connections | Are workers exhausting the pool? | Rising connection waits |
+| `duplicate_operation_count` | Are replays frequent? | Sudden spike or value conflicts |
+| `batch_publication_state` | Which batches are `FINAL`/`PUBLISHED`? | `VALIDATING` stuck for long |
+| `validation_mismatch_count` | Are records missing/duplicated/wrong? | Any unapproved mismatch |
+| `stale_worker_attempts` | Is an old worker still writing after restart? | Commits from invalid attempts |
+| Outbox backlog/oldest age | Are events failing to reach downstream? | Eventual consistency exceeds SLA |
+| Broker redelivery/reply timeout | Are remote outcomes ambiguous? | Retry storms, missing replies |
 
-Không dùng chỉ một số `itemsPerSecond` để đánh giá. Một cấu hình 16 worker có thể xử lý nhanh hơn nhưng làm deadlock tăng, số lần replay nhiều hơn và publish batch chậm hơn. **Tính đúng đắn và thời gian hoàn tất *toàn pipeline*** mới là thước đo quan trọng.
+Never evaluate using `itemsPerSecond` alone. A 16-worker configuration might process items faster yet spike deadlocks, increase replays, and delay batch publication. **Correctness and *entire-pipeline* completion time** are the metrics that matter.
 
-### Tách `processed`, `committed` và `published`
+### Separate `processed`, `committed`, and `published`
 
 ~~~text
-processed  = processor đã chạy qua item (có thể sẽ rollback)
-committed  = DB transaction nghiệp vụ đã commit
-published  = kết quả batch được công bố cho downstream
+processed  = processor ran on item (may still roll back)
+committed  = business DB transaction committed
+published  = batch output published to downstream
 ~~~
 
-Ba số này khác nhau. Đừng tăng counter `committed` trực tiếp khi processor trả về hoặc writer gọi xong mà transaction vẫn chưa commit.
+These three numbers are different. Never increment a `committed` counter directly when the processor returns or when the writer finishes while the transaction is still open.
 
-## 24. Chi phí hiệu năng và lựa chọn chunk size
+## 24. Performance Cost and Choosing Chunk Size
 
-Số transaction tăng khi chunk size nhỏ, đồng nghĩa chi phí commit, lock và metadata thường tăng. Nhưng chunk quá lớn khiến:
+Transaction count rises as chunk size shrinks, meaning commit, lock, and metadata overhead usually increases. Yet overly large chunks cause:
 
-- rollback phải xử lý lại nhiều item hơn;
-- transaction giữ lock/connection lâu hơn;
-- bộ nhớ giữ item hoặc JDBC batch lớn hơn;
-- một worker lỗi có thể làm chậm tail latency của partition;
-- trong remote chunking, payload request/reply lớn hơn.
+- rollbacks to reprocess more items;
+- transactions to hold locks/connections longer;
+- larger memory buffers or JDBC batches;
+- a single worker error to hurt partition tail latency;
+- larger request/reply payloads in remote chunking.
 
-Một ma trận thử nghiệm:
+An experiment matrix:
 
-| Kịch bản | Chunk size | Worker đồng thời | Điều cần đo |
+| Scenario | Chunk size | Concurrent workers | What to measure |
 | --- | ---: | ---: | --- |
-| A | 50 | 2 | Baseline an toàn, commit overhead |
-| B | 200 | 2 | Commit latency và DB pool |
-| C | 200 | 4 | Throughput, lock wait, rollback |
-| D | 500 | 4 | Heap, transaction time, retry cost |
+| A | 50 | 2 | Safe baseline, commit overhead |
+| B | 200 | 2 | Commit latency and DB pool |
+| C | 200 | 4 | Throughput, lock wait, rollbacks |
+| D | 500 | 4 | Heap, transaction duration, retry cost |
 | E | 200 | 8 | DB saturation, deadlocks, publish barrier delay |
 
-Nếu nguồn 1.000.000 item và chunk 200, số chunk dữ liệu thành công lý tưởng khoảng 5.000 trên toàn bộ job, **không** phải 5.000 transaction trong một giao dịch lớn. Số commit thực có thể khác do chunk cuối, skip/filter, retry, transaction metadata và cấu hình reader.
+With 1,000,000 source items and a chunk size of 200, the ideal number of successful data chunks is roughly 5,000 across the whole job—**not** 5,000 transactions inside one huge transaction. Actual commit counts may differ due to the final partial chunk, skips/filters, retries, metadata transactions, and reader settings.
 
-**Tăng concurrency không tạo thêm tính nhất quán.** Nhiều worker làm tăng số transaction đồng thời và nguy cơ lock contention; chọn concurrency theo CPU, throughput nguồn, DB pool, I/O, latency và khả năng đối soát/restart.
+**Increasing concurrency does not add consistency.** More workers increase concurrent transactions and lock contention risk; choose concurrency based on CPU, source throughput, DB pool, I/O, latency, and reconciliation/restart capability.
 
-## 25. Runbook khi job FAILED nhưng DB đã có kết quả
+## 25. Runbook When a Job Is `FAILED` Yet the DB Already Has Results
 
-Khi người vận hành thấy job thất bại, nhưng bảng kết quả có dữ liệu:
+When operators see a failed job while the output table already contains data:
 
-1. **Xác định JobInstance/JobExecution** và danh sách StepExecution/partition theo trạng thái COMPLETED/FAILED/STARTED/UNKNOWN.
-2. **Khóa quyền công bố** batch: downstream không được coi staging đang dở là FINAL.
-3. **Đối chiếu snapshot và manifest**: số partition, phạm vi, version, identifying JobParameters có giữ nguyên không.
-4. **Kiểm tra transaction đã commit**: record thật trong DB, số commit/rollback và các tác động ngoài DB.
-5. **Phân loại lỗi**: permanent data, deadlock, DB timeout, worker crash, mất reply hay mismatch nghiệp vụ.
-6. **Kiểm tra worker cũ**: chưa còn worker/process có thể ghi lại vùng dữ liệu trong khi restart.
-7. **Sửa nguyên nhân**, không thay đổi partition mapping hoặc snapshot của cùng JobInstance một cách tùy ý.
-8. **Restart an toàn** theo JobRepository và chính sách idempotency; chấp nhận một số item có thể được replay.
-9. **Validate đầy đủ** tập business key, giá trị, partition coverage và trạng thái metadata.
-10. **Công bố** batch chỉ khi validation thành công, publish barrier bảo đảm không còn write trái phép.
-11. **Xử lý outbox/DLQ** và downstream idempotency trước khi đóng sự cố.
+1. **Identify `JobInstance`/`JobExecution`** and list `StepExecution`/partitions by `COMPLETED`/`FAILED`/`STARTED`/`UNKNOWN` status.
+2. **Lock batch publication**: downstream must not treat incomplete staging as `FINAL`.
+3. **Verify snapshot and manifest**: confirm partition counts, ranges, versions, and identifying `JobParameters` remain unchanged.
+4. **Inspect committed transactions**: actual DB rows, commit/rollback counts, and external side effects.
+5. **Classify the error**: permanent data, deadlock, DB timeout, worker crash, lost reply, or business mismatch.
+6. **Check for stale workers**: ensure no old worker/process can still write to the slice during restart.
+7. **Fix the root cause** without arbitrarily altering partition mappings or snapshots for the same `JobInstance`.
+8. **Restart safely** via `JobRepository` and idempotency policies; expect some items may be replayed.
+9. **Validate thoroughly**: business key sets, values, partition coverage, and metadata state.
+10. **Publish** the batch only when validation passes and the publish barrier guarantees no unauthorized writes remain.
+11. **Resolve outbox/DLQ** and downstream idempotency before closing the incident.
 
-**Không chạy `DELETE FROM output WHERE batchKey=...` một cách vội vàng** khi các worker vẫn có thể ghi hoặc khi downstream đã tiêu thụ tác động ngoài DB; việc xóa dữ liệu không rollback được email, payment hay message đã gửi.
+**Never hastily run `DELETE FROM output WHERE batchKey=...`** while workers might still write or downstream has already consumed external effects; deleting rows cannot roll back sent emails, payments, or messages.
 
-## 26. Các lỗi thiết kế thường gặp
+## 26. Common Design Mistakes
 
-| Hiện tượng | Nguyên nhân gốc | Cách sửa |
+| Symptom | Root cause | Fix |
 | --- | --- | --- |
-| Job FAILED nhưng output còn | Hiểu nhầm JobExecution là global transaction | Chấp nhận commit độc lập, staging/publish, restart |
-| Một partition fail làm tổng báo cáo sai | Downstream đọc staging trực tiếp | Publication gate hoặc contract provisional |
-| Retry làm tổng tiền tăng hai lần | Writer dùng additive update không dedup | Business operation ID + transaction/unique constraint |
-| Hai worker ghi đè nhau | Partition overlap hoặc cùng aggregate row | Non-overlap/owner key, optimistic locking/atomic ops |
-| Restart đọc dữ liệu khác | Source mutable hoặc thay partition mapping | Snapshot/manifest bất biến |
-| Reader rollback nhưng DB output có commit | Business write ngoài transaction manager dự kiến | Kiểm tra datasource/transaction manager/resource |
-| Có đủ row nhưng số tiền sai | Upsert ghi đè giá trị khác, reference data đổi | Rule version, hash, đối soát giá trị |
-| Worker đã commit nhưng manager timeout | Mất reply/ACK hoặc broker/network | Idempotency, correlation và xác minh outcome |
-| Publisher phát event hai lần | Outbox publish xong trước khi mark SENT | Consumer dedup theo event ID |
-| Batch PUBLISHED dù worker còn ghi | Validation không có writer quiescence/fencing | Publication barrier có protocol khóa/quyền rõ |
-| Tăng worker làm job chậm | DB pool/lock/index đã bão hòa | Đo concurrency, giảm/chia lại tải |
-| Job COMPLETED nhưng ngoài hệ thống thiếu side effect | Chỉ kiểm tra BatchStatus, bỏ qua outbox/DLQ | End-to-end reconciliation và SLA hội tụ |
+| Job `FAILED` yet output remains | Mistaking `JobExecution` for a global transaction | Embrace independent commits, staging/publish, restart |
+| One failed partition skews report totals | Downstream reads staging directly | Publication gate or provisional contract |
+| Retry doubles monetary totals | Writer uses additive update without dedupe | Business operation ID + transaction/unique constraint |
+| Two workers overwrite each other | Overlapping partitions or shared aggregate row | Non-overlap/owner key, optimistic locking/atomic ops |
+| Restart reads different data | Mutable source or changing partition mapping | Immutable snapshot/manifest |
+| Reader rolls back yet DB output commits | Business write outside expected transaction manager | Verify datasource/transaction manager/resources |
+| All rows present yet amounts wrong | Upsert overwrote values; reference data shifted | Rule versioning, hashes, value reconciliation |
+| Worker committed yet manager timed out | Lost reply/ACK or broker/network issue | Idempotency, correlation, and outcome verification |
+| Publisher emits event twice | Outbox published before marking `SENT` | Consumer dedupe by event ID |
+| Batch `PUBLISHED` while worker still writes | Validation lacked writer quiescence/fencing | Publication barrier with explicit lock/permission protocol |
+| Adding workers slows the job | DB pool/locks/indexes already saturated | Measure concurrency, reduce/rebalance load |
+| Job `COMPLETED` yet external effects missing | Checked only `BatchStatus`, ignored outbox/DLQ | End-to-end reconciliation and convergence SLAs |
 
-## 27. Bài thực hành cuối bài
+## 27. End-of-Lesson Practice Exercise
 
-Xây một pipeline có **bốn partition** từ một snapshot 20.000 record, mỗi partition khoảng 5.000 record. Các worker ghi `normalized_order_staging` theo `(batchKey, orderId)` với chunk size 200. Downstream chỉ được đọc qua `published_normalized_order` khi batch `PUBLISHED`.
+Build a **four-partition** pipeline from a 20,000-record snapshot, roughly 5,000 records per partition. Workers write `normalized_order_staging` keyed by `(batchKey, orderId)` with chunk size 200. Downstream may read only via `published_normalized_order` once the batch is `PUBLISHED`.
 
-Thực hiện:
+Execute:
 
-1. **Normal run:** chạy bốn partition đồng thời, xác minh output đủ key/giá trị và chỉ xuất hiện qua view sau publish.
-2. **Partial failure:** cho P3 lỗi sau chunk thứ ba đã commit; kiểm tra P0–P2 vẫn có output staging, job không COMPLETED và view không thấy batch.
-3. **Restart:** sửa lỗi, restart cùng JobInstance/snapshot; xác minh không nhân đôi và tất cả partition hoàn tất.
-4. **Duplicate dispatch:** cố tình giao trùng một order cho hai worker; test phải phát hiện overlap hoặc conflict theo owner, không silently overwrite.
-5. **Lost reply:** khi dùng remote flow, chặn reply sau DB commit rồi để chunk redeliver; dữ liệu vẫn đúng nhờ business idempotency.
-6. **Publish barrier:** giữ P2 ở trạng thái chưa hoàn tất; cố publish phải thất bại. Sau khi P2 xong, validation toàn batch đạt mới publish.
-7. **Outbox:** phát event từ outbox trong một publisher giả lập crash sau publish trước mark SENT; consumer dedup không xử lý tác động hai lần.
-8. **Benchmark:** thử chunk 50/200/500 và worker 1/2/4/8, ghi commit latency, DB wait, throughput và tổng thời gian đến PUBLISHED.
+1. **Normal run:** run all four partitions concurrently; verify outputs match all keys/values and appear in the view only after publish.
+2. **Partial failure:** make P3 fail after its third chunk commits; verify P0–P2 still hold staging outputs, the job is not `COMPLETED`, and the view hides the batch.
+3. **Restart:** fix the fault, restart the same `JobInstance`/snapshot; verify zero duplicates and all partitions finish.
+4. **Duplicate dispatch:** deliberately assign one order to two workers; the test must catch the overlap or ownership conflict rather than silently overwriting.
+5. **Lost reply:** when using a remote flow, block the reply after DB commit and let the chunk redeliver; data remains accurate via business idempotency.
+6. **Publish barrier:** hold P2 incomplete; attempting to publish must fail. After P2 finishes and full-batch validation passes, publish succeeds.
+7. **Outbox:** emit events from an outbox in a publisher simulating a crash after publish before marking `SENT`; consumer deduplication prevents double side effects.
+8. **Benchmark:** test chunk sizes 50/200/500 and 1/2/4/8 workers, recording commit latency, DB waits, throughput, and total time to `PUBLISHED`.
 
-### Checklist trước production
+### Pre-Production Checklist
 
-- [ ] Đã xác định ranh giới transaction thực của mỗi chunk/worker và các nguồn dữ liệu liên quan.
-- [ ] Không kỳ vọng một JobExecution FAILED rollback các chunk/partition đã commit.
-- [ ] Có snapshot/manifest, business rule version và mapping partition bất biến khi restart.
-- [ ] Reader state/metadata phù hợp với transaction và checkpoint; writer replay-safe.
-- [ ] Có unique business key/idempotency key, phát hiện conflict khác nội dung thay vì che giấu.
-- [ ] Đã kiểm thử lock contention, deadlock, lost update, retry và replay sau kết quả commit không rõ.
-- [ ] Khi cần batch-complete visibility, dùng staging + validation + publication barrier thật; downstream không đọc staging trực tiếp.
-- [ ] Các worker cũ không còn quyền thay đổi staging sau validation/PUBLISHED.
-- [ ] Những side effect qua broker/API có outbox/dedup, bounded retry và chính sách đối soát.
-- [ ] Có failure-injection test giữa commit–reply/ACK và sau một số chunk commit.
-- [ ] Có metric per-partition, commit/rollback, DB pool, validation mismatch, publish state và outbox backlog.
-- [ ] Có runbook cho partial success, UNKNOWN StepExecution, job restart và kết quả nguồn/đích lệch.
+- [ ] Identified actual transaction boundaries of every chunk/worker and involved datasources.
+- [ ] Do not expect a `FAILED` `JobExecution` to roll back already-committed chunks/partitions.
+- [ ] Snapshot/manifest, business rule version, and partition mapping remain immutable across restarts.
+- [ ] Reader state/metadata aligns with transactions and checkpoints; writer is replay-safe.
+- [ ] Unique business keys/idempotency keys exist and detect content conflicts rather than hiding them.
+- [ ] Tested lock contention, deadlocks, lost updates, retries, and replays after uncertain commit outcomes.
+- [ ] Where batch-complete visibility is required, use real staging + validation + publication barrier; downstream never reads staging directly.
+- [ ] Old workers lose permission to modify staging after validation/`PUBLISHED`.
+- [ ] Broker/API side effects use outbox/dedupe, bounded retries, and reconciliation policies.
+- [ ] Fault-injection tests exist between commit–reply/ACK and after partial chunk commits.
+- [ ] Metrics track per-partition counts, commits/rollbacks, DB pool, validation mismatches, publish state, and outbox backlog.
+- [ ] Runbooks exist for partial success, `UNKNOWN` `StepExecution`, job restarts, and source/target discrepancies.
 
-**Ghi nhớ:** **commit độc lập là đặc tính bình thường của Spring Batch khi mở rộng song song và phân tán**. Transaction chunk chỉ bảo đảm tính nguyên tử của những tài nguyên thực sự tham gia **giao dịch đó**; nó không rollback các commit đã xảy ra ở worker khác, không giữ nguyên snapshot nguồn giữa mọi thread và không bảo đảm hiệu ứng ngoài DB đúng một lần. Thiết kế nhất quán đòi hỏi **snapshot bất biến, non-overlap partitions, writer idempotent, đối soát, publish barrier khi cần và cơ chế retry/restart có thể chứng minh bằng kiểm thử lỗi thực tế**.
+**Key takeaway:** **independent commits are normal Spring Batch behavior when scaling concurrently and distributedly**. A chunk transaction guarantees atomicity only for the resources actually participating in **that transaction**; it does not roll back commits made by other workers, does not freeze a shared source snapshot across threads, and does not guarantee once-only external effects. Consistent design requires **immutable snapshots, non-overlapping partitions, idempotent writers, reconciliation, publish barriers where needed, and retry/restart mechanics proven through realistic fault testing**.

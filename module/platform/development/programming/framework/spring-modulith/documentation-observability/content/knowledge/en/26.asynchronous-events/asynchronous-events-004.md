@@ -1,61 +1,61 @@
-# Event retry và ảnh hưởng đến metrics
+# Event Retries and Their Impact on Metrics
 
-## 1. Bài toán: Một sự kiện có thể được xử lý nhiều lần
+## 1. The Problem: A Single Event Can Be Processed Multiple Times
 
-Trong ứng dụng Spring Boot tổ chức theo **Spring Modulith**, các application module giao tiếp qua sự kiện để giảm phụ thuộc trực tiếp. Mô-đun `orders` phát `OrderPaid` sau khi ghi nhận thanh toán; mô-đun `notifications` nhận sự kiện và gọi một nhà cung cấp gửi thông báo. Nếu phía nhà cung cấp trả HTTP 503 hoặc kết nối bị ngắt, listener cần xử lý lỗi sao cho nghiệp vụ không mất thông báo và hệ thống quan sát được chuyện gì đã xảy ra.
+In a Spring Boot application structured with **Spring Modulith**, application modules communicate through events to reduce direct coupling. The `orders` module publishes `OrderPaid` after recording payment; the `notifications` module receives the event and calls a notification provider. If the provider returns HTTP 503 or the connection drops, the listener must handle the error so business notifications are not lost and the system can observe what happened.
 
-Đây là phần thực hành thuộc **Sự kiện bất đồng bộ** của module `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`. Bên cạnh việc mô tả ranh giới application module và module graph, module học này dùng **Actuator, event metrics, tracing và context propagation** để kiểm chứng tương tác giữa các mô-đun khi ứng dụng vận hành. Với sự kiện bất đồng bộ, nếu không phân biệt một sự kiện nghiệp vụ với các lần gọi listener, biểu đồ metrics rất dễ dẫn đến kết luận sai.
+This is a practical topic under **Asynchronous Events** in the `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY` module. Beyond describing application module boundaries and the module graph, this module uses **Actuator, event metrics, tracing, and context propagation** to verify interactions across modules at runtime. With asynchronous events, failing to distinguish a business event from individual listener invocations can easily make metric charts misleading.
 
-Mục tiêu sau bài học:
+Objectives for this lesson:
 
-- Phân biệt **retry trong một lần listener được gọi** với **phát lại một publication chưa hoàn tất** sau lỗi hoặc khởi động lại.
-- Hiểu vai trò của transactional event listener, **Event Publication Registry** và việc listener phải báo lỗi đúng cách.
-- Thiết kế retry có giới hạn, backoff, phân loại lỗi và **idempotency** để an toàn khi xử lý trùng.
-- Định nghĩa metrics tách biệt **event**, **invocation**, **attempt**, **retry**, **success/failure** và **backlog**.
-- Dùng Micrometer, Spring Boot Actuator, Prometheus và tracing để tìm nguyên nhân retry tăng; kiểm chứng bằng unit/integration test có lỗi giả lập.
+- Distinguish **in-invocation retries** from **republishing an incomplete publication** after a failure or restart.
+- Understand the role of transactional event listeners, the **Event Publication Registry**, and why listeners must surface errors properly.
+- Design bounded retries with backoff, error classification, and **idempotency** for safe duplicate handling.
+- Define metrics that separate **events**, **invocations**, **attempts**, **retries**, **success/failure**, and **backlog**.
+- Use Micrometer, Spring Boot Actuator, Prometheus, and tracing to diagnose rising retry rates; verify with unit/integration tests simulating failures.
 
-### 1.1. Sơ đồ dòng sự kiện
+### 1.1. Event Flow Diagram
 
 ```mermaid
 flowchart TD
-    A["Module orders<br/>Ghi thanh toán trong transaction"] --> B["publishEvent(OrderPaid)"]
-    B --> R["Event Publication Registry<br/>(khi có kho lưu bền vững)"]
-    B --> C["Transactional event listener<br/>sau commit"]
+    A["Module orders<br/>Record payment in transaction"] --> B["publishEvent(OrderPaid)"]
+    B --> R["Event Publication Registry<br/>(when durable store is present)"]
+    B --> C["Transactional event listener<br/>after commit"]
     C --> D["Async executor"]
     D --> E["Module notifications<br/>@ApplicationModuleListener"]
-    E --> F{"Gọi nhà cung cấp"}
-    F -->|Thành công| G["Listener hoàn tất<br/>publication completed"]
-    F -->|Lỗi tạm thời| H["Retry + backoff<br/>giới hạn số lần"]
+    E --> F{"Call provider"}
+    F -->|Success| G["Listener completed<br/>publication completed"]
+    F -->|Transient error| H["Retry + backoff<br/>bounded attempts"]
     H --> F
-    F -->|Hết lượt thử| I["Ném lỗi khỏi listener"]
-    I --> J["Publication chưa hoàn tất<br/>cần cơ chế phục hồi"]
-    J -.->|Phát lại có kiểm soát| C
+    F -->|Attempts exhausted| I["Throw error from listener"]
+    I --> J["Incomplete publication<br/>needs recovery mechanism"]
+    J -.->|Controlled republish| C
 ```
 
-Biểu đồ trên mô tả **hai cấp phục hồi**. Vòng từ `H` về `F` là các attempt trong *một lần gọi* listener. Đường từ `J` về `C` là một *lần gọi listener mới* khi publication còn dang dở được phát lại. Hai cấp này làm tăng counters theo những cách khác nhau.
+The diagram depicts **two levels of recovery**. The loop from `H` back to `F` represents attempts within *one* listener invocation. The path from `J` back to `C` represents a *new listener invocation* when an incomplete publication is republished. These two levels increment counters in different ways.
 
-## 2. Những khái niệm cần phân biệt
+## 2. Concepts to Distinguish
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| **Domain event** | Một sự kiện nghiệp vụ có định danh ổn định | `OrderPaid(eventId=E-42)` |
-| **Publication** | Công việc chuyển một event cho một listener cụ thể; một event có thể có nhiều publication | `E-42 → NotificationListener` |
-| **Invocation** | Một lần listener bắt đầu chạy; một publication có thể tạo nhiều invocation khi phát lại | Listener chạy lúc 10:00 và chạy lại lúc 10:05 |
-| **Attempt** | Một lần thực sự gọi thao tác dễ thất bại trong invocation | Gọi API lần 1, 2, 3 |
-| **Retry** | Attempt bổ sung sau attempt trước đó thất bại; theo cách đếm trong bài, retry = attempt thứ 2 trở đi | 3 attempts = 2 retries |
-| **Completed publication** | Listener đã hoàn tất thành công và hệ thống ghi nhận điều đó | Gọi API thành công, listener return bình thường |
-| **Outstanding/incomplete publication** | Publication đã ghi nhận nhưng chưa hoàn tất thành công | Listener ném exception sau ba attempts |
-| **Duplicate delivery** | Cùng event được đưa tới listener nhiều lần hoặc side effect đã thực hiện mà kết quả không được ghi nhận | Timeout sau khi bên nhận đã gửi thông báo |
+| **Domain event** | A business event with a stable identifier | `OrderPaid(eventId=E-42)` |
+| **Publication** | Work to deliver an event to a specific listener; one event can yield multiple publications | `E-42 → NotificationListener` |
+| **Invocation** | One listener execution starting; a publication can produce multiple invocations when republished | Listener runs at 10:00 and again at 10:05 |
+| **Attempt** | One actual execution of the fallible operation inside an invocation | API call 1, 2, 3 |
+| **Retry** | An additional attempt after a prior failed attempt; as counted here, retry = 2nd attempt onward | 3 attempts = 2 retries |
+| **Completed publication** | Listener finished successfully and the system recorded completion | API call succeeded, listener returned normally |
+| **Outstanding/incomplete publication** | Publication recorded but not yet completed successfully | Listener threw an exception after three attempts |
+| **Duplicate delivery** | Same event delivered multiple times, or side effect occurred without completion being recorded | Timeout after recipient already sent the notification |
 
-**Một sự kiện không đồng nghĩa một lần gọi API.** Ví dụ một `OrderPaid` được listener thực thi lần đầu với 3 attempts thất bại; sau restart, hệ thống phát lại publication và listener thành công ngay ở attempt đầu. Tổng cộng có **1 domain event, 1 publication, 2 invocations, 4 attempts, 2 retries nội bộ, 1 invocation lỗi và 1 invocation thành công**. Không thể lấy số attempts làm số đơn hàng đã thanh toán.
+**One event does not equal one API call.** For example, an `OrderPaid` event runs in a listener for the first time with 3 failed attempts; after a restart, the system republishes the publication and the listener succeeds on the first attempt. In total there are **1 domain event, 1 publication, 2 invocations, 4 attempts, 2 internal retries, 1 failed invocation, and 1 successful invocation**. You cannot treat attempt counts as the number of paid orders.
 
-Một sự kiện có thể kích hoạt nhiều listeners. Chẳng hạn `OrderPaid` được `notifications` và `loyalty` cùng xử lý, thì có thể tạo hai công việc xuất bản riêng biệt. Vì thế backlog và kết quả xử lý thường phải đo theo **publication + listener**, trong khi domain event là đơn vị nghiệp vụ.
+One event can trigger multiple listeners. For instance, if `OrderPaid` is handled by both `notifications` and `loyalty`, it can create two distinct publication tasks. Therefore, backlog and processing outcomes generally must be measured per **publication + listener**, whereas the domain event is the business unit.
 
-## 3. Spring Modulith xử lý lỗi listener như thế nào?
+## 3. How Does Spring Modulith Handle Listener Errors?
 
-### 3.1. Phát sự kiện trong transaction
+### 3.1. Publishing Events Inside a Transaction
 
-Một luồng điển hình:
+A typical flow:
 
 ```java
 package com.example.orders;
@@ -81,19 +81,19 @@ class OrderPaymentService {
 
     @Transactional
     public void markPaid(String orderId) {
-        orders.markPaid(orderId); // Cập nhật dữ liệu nghiệp vụ
+        orders.markPaid(orderId); // Update business data
         events.publishEvent(new OrderPaid(UUID.randomUUID(), orderId));
     }
 }
 ```
 
-`OrderRepository` ở đây là cổng truy cập dữ liệu của ứng dụng. Ví dụ giả định nó đã tồn tại và `markPaid` cập nhật bản ghi trong transaction hiện tại. Sự kiện mang `eventId` ổn định để client và consumer có thể nhận diện khi bị gửi lặp. Không tự tạo một `eventId` mới cho mỗi lần retry.
+`OrderRepository` here is the application's data-access port. The example assumes it exists and `markPaid` updates the record within the current transaction. The event carries a stable `eventId` so clients and consumers can identify redeliveries. Never generate a fresh `eventId` on each retry.
 
-Nếu listener được cấu hình xử lý **sau khi transaction commit**, nó sẽ không thực thi business side effect khi transaction ghi thanh toán rollback. Sự kiện được publish *bên trong* transaction không có nghĩa rằng một lệnh gọi HTTP từ listener cũng nằm trong cùng transaction; ranh giới transaction, executor và tính bền vững cần xem riêng.
+If the listener is configured to run **after transaction commit**, it will not execute its business side effect when the payment-recording transaction rolls back. Publishing an event *inside* a transaction does not mean an HTTP call from the listener also participates in that same transaction; transaction boundaries, executors, and durability must be evaluated separately.
 
-### 3.2. `@ApplicationModuleListener` và publication registry
+### 3.2. `@ApplicationModuleListener` and the Publication Registry
 
-Spring Modulith cung cấp annotation tiện ích `@ApplicationModuleListener` cho listener sự kiện bất đồng bộ. Theo cơ chế thông thường, annotation này kết hợp lắng nghe sự kiện theo transaction, thực thi bất đồng bộ và transaction riêng cho việc xử lý listener. Nó phù hợp để tách mô-đun phát sự kiện khỏi mô-đun tiêu thụ.
+Spring Modulith provides the convenience annotation `@ApplicationModuleListener` for asynchronous event listeners. Typically, it combines transactional event listening, asynchronous execution, and a dedicated transaction for listener processing. It is well suited for decoupling the publishing module from the consuming module.
 
 ```java
 package com.example.notifications;
@@ -113,24 +113,24 @@ class PaymentNotificationListener {
 
     @ApplicationModuleListener
     public void on(OrderPaid event) {
-        delivery.send(event); // Phải ném lỗi khi chưa hoàn thành
+        delivery.send(event); // Must throw on incomplete processing
     }
 }
 ```
 
-Khi tích hợp **Event Publication Registry** với kho lưu phù hợp (JPA/JDBC hoặc công nghệ do phiên bản Spring Modulith đang dùng hỗ trợ), một publication đến transactional listener có thể được lưu bền vững, và chỉ được đánh dấu hoàn tất sau khi listener xử lý thành công.
+When integrating the **Event Publication Registry** with an appropriate store (JPA/JDBC or another technology supported by your Spring Modulith version), a publication targeting a transactional listener can be persisted durably and marked completed only after the listener succeeds.
 
-Hãy phân biệt ba trạng thái:
+Distinguish three states:
 
-1. **Publish/commit thành công:** transaction nghiệp vụ commit, hệ thống ghi nhận các publication thuộc phạm vi được hỗ trợ.
-2. **Listener thành công:** phương thức listener hoàn tất bình thường; registry có thể ghi nhận publication là completed.
-3. **Listener thất bại:** exception thoát khỏi listener; publication có thể còn ở trạng thái incomplete để phục hồi.
+1. **Publish/commit succeeded:** the business transaction commits, and the system records supported publications.
+2. **Listener succeeded:** the listener method finishes normally; the registry can mark the publication completed.
+3. **Listener failed:** an exception escapes the listener; the publication can remain incomplete for recovery.
 
-Điều kiện **“có thể”** là quan trọng: độ bền vững thực tế phụ thuộc vào dependency event publication repository, cách cấu hình transaction, loại listener và phiên bản framework. `@Async` đơn thuần hay một event publisher trong bộ nhớ **không tự biến việc gửi event thành durable messaging**. Cần kiểm tra cấu hình và bảng lưu event publications thực sự của ứng dụng.
+The word **"can"** matters: actual durability depends on the event publication repository dependency, transaction configuration, listener type, and framework version. `@Async` alone or an in-memory event publisher **does not turn event dispatch into durable messaging**. Inspect the application's real configuration and event publication storage tables.
 
-**Không coi việc có registry là đồng nghĩa hệ thống luôn tự retry mãi mãi.** Việc tìm và phát lại incomplete publications có thể được khởi động theo cấu hình, API, lịch chạy hoặc cơ chế vận hành của phiên bản đang dùng. Hãy kiểm tra hành vi phục hồi thật của hệ thống bằng integration test; tuyệt đối không giả định có retry vô hạn hoặc replay tự động ở mọi bản Spring Modulith.
+**Do not equate having a registry with infinite automatic retries.** Detecting and republishing incomplete publications may be triggered via configuration, APIs, schedules, or operational mechanisms of the version in use. Verify your system's actual recovery behavior with integration tests; never assume infinite retries or automatic replay in every Spring Modulith version.
 
-### 3.3. Một lỗi nguy hiểm: nuốt exception
+### 3.3. A Dangerous Bug: Swallowing Exceptions
 
 ```java
 @ApplicationModuleListener
@@ -139,41 +139,41 @@ public void on(OrderPaid event) {
         gateway.send(event);
     } catch (Exception ex) {
         log.error("Notify failed: {}", event.eventId(), ex);
-        // NGUY HIỂM: return bình thường dù gửi chưa thành công
+        // DANGEROUS: returns normally even though sending failed
     }
 }
 ```
 
-Khi listener chỉ log rồi return, lớp quản lý publication không có cơ sở biết side effect đã thất bại; publication có thể bị đánh dấu **completed**. Counter “handler success” có thể tăng trong khi thông báo đã mất. Log không thay thế được tín hiệu lỗi.
+When a listener only logs and returns, the publication management layer has no way to know the side effect failed; the publication may be marked **completed**. A "handler success" counter may increment while the notification was lost. Logging does not replace a failure signal.
 
-Sửa bằng cách chỉ catch lỗi có thể xử lý hoàn chỉnh; nếu không giải quyết được sau retry, **ném exception ra ngoài**:
+Fix this by catching only errors you can recover from completely; if unresolved after retries, **let the exception escape**:
 
 ```java
 @ApplicationModuleListener
 public void on(OrderPaid event) {
-    delivery.send(event); // Retry hết số lần sẽ ném exception
+    delivery.send(event); // Throws exception once retries are exhausted
 }
 ```
 
-Cũng cần cẩn thận với `@Recover` của Spring Retry: nếu hàm recover chỉ log rồi return thành công, listener bề ngoài vẫn hoàn tất. Có thể dùng recover để đưa vào hàng đợi xử lý lỗi **nếu đó là kết quả nghiệp vụ được định nghĩa rõ và đã bền vững**; nếu mục tiêu là giữ publication incomplete để phát lại, recover phải phát tín hiệu thất bại tương ứng.
+Also be careful with Spring Retry's `@Recover`: if a recover method only logs and returns normally, the listener externally appears complete. You may use recover to enqueue into a dead-letter/error queue **only if that is a clearly defined, durable business outcome**; if the goal is to keep the publication incomplete for republishing, recover must signal failure accordingly.
 
-## 4. Thiết kế retry: giới hạn, backoff và phân loại lỗi
+## 4. Designing Retries: Limits, Backoff, and Error Classification
 
-Một retry policy không thể chỉ là “thấy exception thì thử lại”. Cần trả lời:
+A retry policy cannot simply be "retry on any exception." It must answer:
 
-- **Lỗi nào tạm thời?** Timeout, HTTP 429, HTTP 503, mất kết nối ngắn hạn; retry có thể giúp.
-- **Lỗi nào lâu dài?** Payload sai schema, thiếu quyền truy cập cố định, dữ liệu bất hợp lệ, request bị từ chối theo nghiệp vụ; retry thường chỉ tạo thêm tải.
-- **Bao nhiêu lần và trong bao lâu?** Ví dụ 3 attempts với backoff 200 ms và 400 ms; có giới hạn timeout cho từng HTTP request.
-- **Có idempotency không?** Nhà cung cấp có thể đã xử lý request nhưng client chỉ thấy timeout.
-- **Khi hết attempts thì sao?** Exception ra khỏi listener; kiểm tra publication còn dang dở và có quy trình phục hồi rõ ràng.
+- **Which errors are transient?** Timeouts, HTTP 429, HTTP 503, brief connection drops; retrying may help.
+- **Which errors are permanent?** Invalid payload schema, permanent lack of permissions, invalid business data, business-level rejection; retrying usually only adds load.
+- **How many times and for how long?** For example, 3 attempts with 200 ms and 400 ms backoff, plus a per-HTTP-request timeout.
+- **Is it idempotent?** The provider may have processed the request while the client only saw a timeout.
+- **What happens when attempts are exhausted?** An exception escapes the listener; check incomplete publications and follow a clear recovery procedure.
 
-**Exponential backoff** giảm tần suất gọi khi dịch vụ đối tác quá tải. **Jitter** (độ lệch ngẫu nhiên) giúp nhiều instance tránh đồng loạt retry cùng thời điểm. Nếu các sự kiện kéo dài hàng phút hoặc hàng giờ, đừng giữ thread worker ngủ liên tục trong backoff; nên dùng lịch phát lại/queue phù hợp và giữ giới hạn tốc độ.
+**Exponential backoff** reduces call rate when a partner service is overloaded. **Jitter** (randomized delay) prevents multiple instances from retrying simultaneously. If outages last minutes or hours, do not block worker threads sleeping through long backoffs; use a scheduled replay/queue mechanism and enforce rate limits.
 
-### 4.1. Cấu hình Spring Retry
+### 4.1. Configuring Spring Retry
 
-Một cách đơn giản là dùng `RetryTemplate` ở tầng gọi bên ngoài. Bean độc lập giúp mã handler tách chính sách retry khỏi logic sự kiện, đồng thời cho phép đếm từng attempt.
+A straightforward approach is using `RetryTemplate` at the outbound caller layer. An isolated bean separates retry policy from event logic and makes counting each attempt straightforward.
 
-Ví dụ Spring Boot sử dụng dependency `org.springframework.retry:spring-retry` (để dependency management của dự án quyết định phiên bản):
+Spring Boot example using `org.springframework.retry:spring-retry` (letting project dependency management choose the version):
 
 ```java
 package com.example.notifications;
@@ -188,7 +188,7 @@ class DeliveryRetryConfig {
     @Bean
     RetryTemplate notificationRetryTemplate() {
         return RetryTemplate.builder()
-                .maxAttempts(3)                      // Kể cả attempt đầu tiên
+                .maxAttempts(3)                      // Including the first attempt
                 .exponentialBackoff(200, 2.0, 2_000) // Milliseconds
                 .retryOn(TransientDeliveryException.class)
                 .build();
@@ -196,13 +196,13 @@ class DeliveryRetryConfig {
 }
 ```
 
-Mã này nhắm đến **Spring Retry phiên bản hỗ trợ `RetryTemplate.builder()`**. Khi dùng một phiên bản khác, hãy đối chiếu API builder hoặc dùng `RetryPolicy`/`BackOffPolicy` tương đương. `maxAttempts(3)` nghĩa là tối đa **3 lần gọi**, không phải “thử lần đầu + 3 lần retry”.
+This snippet targets **Spring Retry versions supporting `RetryTemplate.builder()`**. With a different version, check the builder API or use equivalent `RetryPolicy`/`BackOffPolicy` beans. `maxAttempts(3)` means at most **3 total calls**, not "initial try + 3 retries."
 
-Nếu không có jitter trong builder của phiên bản dùng, có thể cấu hình backoff policy riêng; mục tiêu là tránh thundering herd khi nhiều sự kiện cùng thất bại. Một số phương thức retry có thể thực hiện cùng một transaction listener; không nên để các thao tác ghi DB thất bại trong attempt trước làm hỏng transaction của attempt sau. Khi retry gồm các thay đổi DB quan trọng, cân nhắc transaction độc lập cho từng attempt hoặc cơ chế retry ở mức invocation.
+If your version's builder lacks jitter, configure a dedicated backoff policy; the goal is to avoid thundering herds when many events fail together. Some retry patterns execute within the same listener transaction; avoid letting failed DB writes in an earlier attempt taint the transaction for the next attempt. When retries involve critical DB mutations, consider independent transactions per attempt or invocation-level retries.
 
-### 4.2. Listener gọi dịch vụ được đo metrics
+### 4.2. Listener Calling a Metered Service
 
-Ví dụ đầy đủ về đơn vị đo `attempt`, `retry`, `invocation` và `duration`:
+Full example measuring `attempt`, `retry`, `invocation`, and `duration`:
 
 ```java
 package com.example.notifications;
@@ -214,7 +214,7 @@ import org.springframework.retry.support.RetryTemplate;
 import org.springframework.stereotype.Service;
 
 interface DownstreamNotifier {
-    // Đối tác nhận eventId làm idempotency key.
+    // Partner accepts eventId as idempotency key.
     void notifyPaid(String eventId, String orderId);
 }
 
@@ -258,8 +258,8 @@ public class NotificationDelivery {
                             "handler", HANDLER).increment();
                 }
 
-                // Timeout sau khi đối tác đã nhận vẫn có thể xảy ra.
-                // Vì vậy client phải truyền cùng eventId trong mọi attempt.
+                // Timeout after partner receipt can still happen.
+                // Therefore the client must send the same eventId on every attempt.
                 client.notifyPaid(
                         event.eventId().toString(),
                         event.orderId());
@@ -278,7 +278,7 @@ public class NotificationDelivery {
                     "handler", HANDLER,
                     "result", "error").increment();
 
-            // Bắt buộc để registry còn biết invocation thất bại.
+            // Required so the registry knows the invocation failed.
             throw ex;
 
         } finally {
@@ -290,36 +290,36 @@ public class NotificationDelivery {
 }
 ```
 
-Ở đây `Timer` đo **tổng thời gian một invocation**, bao gồm các lần backoff và gọi đối tác, còn counter `attempts` tăng cho **mỗi lần thực sự gọi** `notifyPaid`. Counter `retries` chỉ tăng từ attempt thứ hai. Counter `invocations` tăng đúng **một** lần khi invocation kết thúc; có nhãn kết quả `success` hoặc `error`.
+Here `Timer` measures **total duration of a single invocation**, including backoffs and downstream calls, while the `attempts` counter increments for **every actual call** to `notifyPaid`. The `retries` counter increments starting from the second attempt. The `invocations` counter increments exactly **once** when the invocation finishes, tagged with `result` `success` or `error`.
 
-**Phân loại lỗi nằm ở adapter `DownstreamNotifier`**, chẳng hạn biến timeout và HTTP 503 thành `TransientDeliveryException`; HTTP 400 do payload sai thành exception khác, không thuộc tập retry. Ví dụ cố ý không triển khai HTTP adapter vì cách ánh xạ lỗi phụ thuộc giao thức và đối tác. Nếu adapter trả về một `boolean` hoặc response “failed” mà không ném exception, `RetryTemplate` sẽ coi attempt đó thành công; phải có quy ước báo lỗi rõ ràng.
+**Error classification belongs in the `DownstreamNotifier` adapter**, for example mapping timeouts and HTTP 503 to `TransientDeliveryException`, while HTTP 400 from an invalid payload maps to a non-retryable exception. This example intentionally leaves out the HTTP adapter because error mapping depends on protocol and partner semantics. If an adapter returns a `boolean` or a "failed" response without throwing, `RetryTemplate` will treat that attempt as successful; establish a strict error-signaling contract.
 
-Trong mã thực tế, nên bảo đảm tên bean `notificationRetryTemplate` được inject đúng khi có nhiều `RetryTemplate`, có thể dùng `@Qualifier`. Chỉ ghi thêm nhãn metrics thuộc tập giá trị có giới hạn như `handler` và `result`; không gắn `eventId`, `orderId`, stack trace hoặc URL chứa tham số vào metric tag.
+In real code, make sure the `notificationRetryTemplate` bean is injected unambiguously when multiple `RetryTemplate` beans exist, using `@Qualifier` if needed. Only attach bounded-value tags such as `handler` and `result` to metrics; never put `eventId`, `orderId`, stack traces, or parameterized URLs into metric tags.
 
-### 4.3. Cẩn thận khi đặt retry trong listener bất đồng bộ
+### 4.3. Caution When Placing Retries Inside an Async Listener
 
-`@ApplicationModuleListener` đã quản lý vòng đời một listener invocation. Khi `RetryTemplate` nằm **bên trong** phương thức nghiệp vụ được listener gọi, tất cả attempts thuộc một invocation:
+`@ApplicationModuleListener` already manages the lifecycle of a listener invocation. When `RetryTemplate` lives **inside** the business method called by the listener, all attempts belong to one invocation:
 
-- Nếu attempt thứ 2 thành công, phương thức return, publication được xem là hoàn tất.
-- Nếu cả 3 attempts thất bại, exception rời listener, publication có thể còn incomplete.
-- Nếu incomplete publication được phát lại, listener bắt đầu **một invocation mới**; số attempts trong `RetryTemplate` lại đếm từ 1.
-- Tăng `maxAttempts` một cách tùy ý có thể gây quá tải đối tác và làm nghẽn thread pool bất đồng bộ.
+- If attempt 2 succeeds, the method returns and the publication is considered completed.
+- If all 3 attempts fail, an exception exits the listener and the publication may remain incomplete.
+- If an incomplete publication is republished, the listener starts **a new invocation**; `RetryTemplate` attempt counts start from 1 again.
+- Arbitrarily raising `maxAttempts` can overload the partner and saturate the async thread pool.
 
-Không phối hợp nhiều tầng retry mà không tính ngân sách. Ví dụ HTTP client tự thử 3 lần, `RetryTemplate` thử 3 lần, replay registry tiếp tục gọi lại: một event có thể phát sinh **9 request mạng trong một invocation**, rồi còn nhiều request nữa khi replay. Retry metrics ở ví dụ đếm attempts tại `RetryTemplate`, không nhìn thấy từng retry ngầm bên trong HTTP client; hãy quyết định một tầng chịu trách nhiệm retry hoặc instrument cả các tầng khi thực sự cần.
+Do not stack multiple retry layers without budgeting. If the HTTP client retries 3 times, `RetryTemplate` retries 3 times, and registry replay runs again: one event can trigger **9 network requests in a single invocation**, plus more on replay. The retry metrics in the example count `RetryTemplate` attempts and do not see hidden retries inside the HTTP client; choose one layer to own retries or instrument inner layers as well when truly required.
 
-## 5. Idempotency: tiền đề để retry an toàn
+## 5. Idempotency: The Prerequisite for Safe Retries
 
-Retry giúp nâng khả năng hoàn tất, nhưng cũng có thể thực hiện side effect **nhiều lần**. Giả sử đối tác đã nhận thông báo và gửi email, nhưng response HTTP bị mất: client thấy timeout, gọi lại, rồi email bị gửi hai lần. Hệ thống có durable publication vẫn có khả năng phát lại trùng khi việc đánh dấu completed gặp lỗi sau khi side effect đã xảy ra.
+Retries raise completion likelihood, but can also execute side effects **multiple times**. Suppose a partner receives a notification and sends an email, yet the HTTP response is lost: the client sees a timeout, retries, and sends the email twice. Even with durable publications, redelivery can still occur if marking completion fails after the side effect already happened.
 
-Do đó nên thiết kế theo **at-least-once delivery**, và yêu cầu consumer/đối tác đảm bảo **idempotent side effect** khi nghiệp vụ không cho phép trùng:
+Therefore, design for **at-least-once delivery** and require consumers/partners to enforce **idempotent side effects** whenever duplicates are disallowed:
 
-- Dùng một `eventId` cố định do publisher tạo, hoặc khóa nghiệp vụ ổn định như `paymentId`, truyền trong mọi attempt/replay.
-- Nếu đối tác hỗ trợ idempotency key, sử dụng khóa ấy trong request, không tự sinh lại ở mỗi lần retry.
-- Ở consumer nội bộ, lưu dấu đã xử lý theo tổ hợp `(handler, eventId)` với unique constraint khi có thể thực hiện side effect và ghi dấu trong **cùng transaction**.
-- Với side effect ở hệ thống ngoài, ghi dấu trong DB nội bộ không tự tạo được atomic transaction với HTTP. Phải kết hợp idempotency ở phía nhận hoặc reconciliation nếu yêu cầu exactly-once trên thực tế.
-- Đo **duplicates suppressed** riêng, ví dụ `demo.event.delivery.duplicates`; không đếm một duplicate bị bỏ qua là một business delivery mới.
+- Use a fixed `eventId` generated by the publisher, or a stable business key such as `paymentId`, across every attempt and replay.
+- If the partner supports an idempotency key, pass that key in the request—never regenerate it on retries.
+- In internal consumers, record processed status by `(handler, eventId)` with a unique constraint when the side effect and marker can share **the same transaction**.
+- For side effects in external systems, writing to a local DB cannot form an atomic transaction with HTTP. Combine receiver-side idempotency or reconciliation if effective exactly-once semantics are required.
+- Track **duplicates suppressed** separately, e.g., `demo.event.delivery.duplicates`; do not count a skipped duplicate as a new business delivery.
 
-Một mẫu bảng chống trùng cho PostgreSQL:
+Sample deduplication table for PostgreSQL:
 
 ```sql
 CREATE TABLE processed_event (
@@ -330,85 +330,85 @@ CREATE TABLE processed_event (
 );
 ```
 
-**Không** thêm bản ghi “đã xử lý” rồi mới gọi hệ thống ngoài mà không có cơ chế phục hồi: nếu tiến trình chết giữa hai hành động, lần replay có thể thấy bản ghi chống trùng và bỏ qua một side effect chưa hề thực hiện. Với API ngoài, idempotency key được phía nhận đảm bảo hoặc một outbox/dispatch state machine có reconciliation sẽ thích hợp hơn.
+Do **not** insert a "processed" row first and then call the external system without recovery: if the process crashes between the two actions, replay will see the deduplication row and skip a side effect that never occurred. For external APIs, partner-enforced idempotency keys or an outbox/dispatch state machine with reconciliation is much safer.
 
-## 6. Event retry làm metrics thay đổi ra sao?
+## 6. How Do Event Retries Change Metrics?
 
-### 6.1. Minh họa bằng dữ liệu cụ thể
+### 6.1. Concrete Numerical Walkthrough
 
-Giả sử theo dõi `PaymentNotificationListener` với retry tối đa 3 attempts. Các con số là **minh họa**, không phải metrics tự sinh sẵn của Spring Modulith:
+Suppose we observe `PaymentNotificationListener` configured for up to 3 attempts. Numbers are **illustrative**, not built-in Spring Modulith metrics:
 
-| Diễn biến | Domain events | Invocations | Attempts | Retries | Invocation success | Invocation error |
+| Sequence of Events | Domain events | Invocations | Attempts | Retries | Invocation success | Invocation error |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Event A thành công ngay | 1 | 1 | 1 | 0 | 1 | 0 |
-| Event B lỗi 1 lần, thành công lần 2 | 1 | 1 | 2 | 1 | 1 | 0 |
-| Event C lỗi đủ 3 lần, publication còn incomplete | 1 | 1 | 3 | 2 | 0 | 1 |
-| Event C được phát lại rồi thành công ngay | 0 sự kiện mới | 1 | 1 | 0 | 1 | 0 |
-| **Tổng** | **3** | **4** | **7** | **3** | **3** | **1** |
+| Event A succeeds immediately | 1 | 1 | 1 | 0 | 1 | 0 |
+| Event B fails once, succeeds on attempt 2 | 1 | 1 | 2 | 1 | 1 | 0 |
+| Event C fails all 3 attempts, publication left incomplete | 1 | 1 | 3 | 2 | 0 | 1 |
+| Event C is republished and succeeds immediately | 0 new events | 1 | 1 | 0 | 1 | 0 |
+| **Total** | **3** | **4** | **7** | **3** | **3** | **1** |
 
-Đọc đúng bảng:
+Reading the table accurately:
 
-- Có **3 sự kiện nghiệp vụ**, nhưng **7 attempts** gọi đối tác. Nếu lấy 7 làm số thanh toán, dashboard phóng đại hoạt động nghiệp vụ.
-- Có **4 invocations** vì C được chạy lại; tỷ lệ invocation lỗi là **1/4**, không có nghĩa “25% domain events bị mất”. Sau replay, cả A/B/C đều đã hoàn thành.
-- **3 retries** được ghi theo lần thử bên trong invocation; nếu định nghĩa “retry” bao gồm cả replay, phải dùng **một metric riêng cho redelivery** và nêu rõ cách đếm.
-- Trong lúc C chưa được replay, backlog publication của listener này tăng thêm 1; sau replay thành công backlog giảm 1. Counter tích lũy không tự giảm, nên backlog phải được đo từ trạng thái hiện tại (gauge/query).
+- There are **3 business events**, yet **7 partner attempts**. Treating 7 as the number of paid orders inflates business activity on dashboards.
+- There are **4 invocations** because C ran again; the invocation error ratio is **1/4**, which does not mean "25% of domain events were lost." After replay, A, B, and C all completed.
+- **3 retries** are recorded for in-invocation retries; if "retry" is defined to include replays too, add **a separate metric for redelivery** and document the counting rule clearly.
+- While C had not yet been replayed, this listener's publication backlog rose by 1; after successful replay, backlog dropped by 1. Monotonic counters do not decrement, so backlog must be measured from current state (gauge/query).
 
-### 6.2. Thiết kế bộ metrics
+### 6.2. Designing the Metric Set
 
-| Metric đề xuất | Kiểu | Khi tăng / cách đo | Diễn giải |
+| Proposed Metric | Type | When Incremented / How Measured | Interpretation |
 | --- | --- | --- | --- |
-| `demo.event.delivery.attempts` | Counter | Mỗi attempt gọi đối tác | Khối lượng gửi, có thể lớn hơn số event |
-| `demo.event.delivery.retries` | Counter | Attempt thứ 2 trở đi trong cùng invocation | Tần suất retry nội bộ |
-| `demo.event.delivery.invocations{result=success/error}` | Counter | Khi listener invocation kết thúc | Kết quả của mỗi lần listener chạy |
-| `demo.event.delivery.invocation.duration` | Timer | Thời gian toàn invocation, kể cả backoff | Độ trễ listener nhìn từ caller |
-| `demo.event.delivery.duplicates` | Counter | Consumer phát hiện event đã xử lý và bỏ qua | Dấu hiệu redelivery hoặc duplicate input |
-| `demo.event.publications.outstanding` | Gauge | Số publication chưa completed từ kho registry | Backlog hiện tại cần phục hồi |
-| `demo.event.publications.oldest.age` | Gauge | Tuổi của publication chưa completed lâu nhất | Độ nghiêm trọng của backlog |
-| `demo.event.delivery.recoveries` | Counter | Một publication được phát lại thành công; cần instrument điểm replay | Mức độ phục hồi sau thất bại |
+| `demo.event.delivery.attempts` | Counter | Each attempt calling the partner | Send volume; can exceed event count |
+| `demo.event.delivery.retries` | Counter | 2nd attempt onward within the same invocation | Internal retry frequency |
+| `demo.event.delivery.invocations{result=success/error}` | Counter | When a listener invocation ends | Outcome of each listener run |
+| `demo.event.delivery.invocation.duration` | Timer | Whole invocation duration, including backoff | Listener latency seen by caller |
+| `demo.event.delivery.duplicates` | Counter | Consumer detects already-processed event and skips | Signal of redelivery or duplicate input |
+| `demo.event.publications.outstanding` | Gauge | Incomplete publications from the registry store | Current backlog needing recovery |
+| `demo.event.publications.oldest.age` | Gauge | Age of the oldest incomplete publication | Severity of backlog |
+| `demo.event.delivery.recoveries` | Counter | A publication is republished successfully; instrument replay hook | Recovery effectiveness after failure |
 
-Các metric `publications.*` và `recoveries` ở bảng là **đề xuất tùy chỉnh**, không khẳng định Spring Modulith xuất sẵn tất cả những tên này. Muốn đo backlog/age, cần lấy dữ liệu chính xác từ API của event publication registry được phiên bản đó cung cấp hoặc từ kho bền vững qua một adapter, theo cách tránh truy vấn nặng. Không đọc trực tiếp bảng riêng của framework như một giao diện ổn định nếu có API được hỗ trợ.
+The `publications.*` and `recoveries` metrics in the table are **custom recommendations**, not a claim that Spring Modulith emits all of those exact names out of the box. To measure backlog/age, pull accurate data via the event publication registry API provided by your version or via a lightweight store adapter that avoids expensive queries. Avoid querying internal framework tables directly as a stable contract if a supported API exists.
 
-Ví dụ định nghĩa “mức retry” theo attempt trong một cửa sổ:
+Example definition of "retry ratio" per attempt in a time window:
 
 \[
 \text{Retry ratio} =
-\frac{\text{số attempt có thứ tự} > 1}
-     {\text{tổng số attempts}}
+\frac{\text{attempts with index} > 1}
+     {\text{total attempts}}
 \]
 
-Với bảng ví dụ, tỷ lệ retry trên tổng attempt là `3/7 ≈ 42,9%`. Giá trị này đo mức tải tăng thêm do retry, **không** đo tỷ lệ event mất hoặc tỷ lệ sự kiện thành công.
+In the table above, the retry ratio over total attempts is `3/7 ≈ 42.9%`. This measures additional load caused by retries, **not** event loss rate or event success rate.
 
-Một metric khác là **invocation error ratio**:
+Another metric is **invocation error ratio**:
 
 \[
 \text{Invocation error ratio} =
-\frac{\text{invocations kết thúc bằng exception}}
-     {\text{tất cả invocations đã kết thúc}}
+\frac{\text{invocations ending with an exception}}
+     {\text{all finished invocations}}
 \]
 
-Trong bảng: `1/4 = 25%`. Các bài toán có replay cần thêm metrics về **outstanding publication**, **tuổi backlog** và **số side effect nghiệp vụ duy nhất** để biết hệ thống cuối cùng đã hoàn tất hay chưa.
+In the table: `1/4 = 25%`. Systems with replay also need metrics for **outstanding publications**, **backlog age**, and **unique business side effects** to know whether the system eventually converged.
 
-### 6.3. Vì sao “success rate” dễ bị đọc sai?
+### 6.3. Why Is "Success Rate" Easy to Misread?
 
-Một số cách đếm sai thường gặp:
+Common counting mistakes:
 
-1. Đếm attempt thành công là event thành công: nhiều attempts của cùng event bị trộn với nhau.
-2. Đếm tất cả exception ở từng attempt là “event failed”: event có thể thành công ở lần retry sau.
-3. Counter success chỉ tăng khi request HTTP trả 200 nhưng bên nhận xử lý bất đồng bộ và cuối cùng lại từ chối: tên success nên được đặt theo **điều gì đã được xác nhận**.
-4. Dùng `process uptime` hoặc số lượng event xử lý của một instance làm số lũy kế toàn hệ thống: restart và scaling sẽ khiến phép so sánh trực tiếp sai nếu không dùng rate và aggregation phù hợp.
-5. Chỉ quan sát counters: counter đã tăng không giảm sau khi backlog được giải quyết, nên không thay thế được gauge trạng thái.
+1. Counting successful attempts as successful events: multiple attempts of the same event get mixed up.
+2. Counting every per-attempt exception as "event failed": the event may succeed on the next retry.
+3. Incrementing a success counter when an HTTP request returns 200 while the partner processes asynchronously and later rejects: name success counters after **what was actually confirmed**.
+4. Using `process uptime` or single-instance counts as global totals: restarts and scaling distort direct comparisons unless proper rates and aggregations are used.
+5. Watching only counters: counters never drop after backlog clears, so they cannot replace state gauges.
 
-Vì vậy, cần mô tả “success” theo từng cấp: *request mạng thành công*, *listener invocation thành công*, *publication được đánh dấu completed*, hay *business side effect được đối tác xác nhận*. Không gộp các khái niệm này vào một metric `events_success_total` mơ hồ.
+Therefore, qualify "success" at each layer: *network request succeeded*, *listener invocation succeeded*, *publication marked completed*, or *business side effect confirmed by partner*. Never lump these concepts into an ambiguous `events_success_total` metric.
 
-## 7. Quan sát với Spring Boot Actuator, Micrometer và Prometheus
+## 7. Observing with Spring Boot Actuator, Micrometer, and Prometheus
 
-Các dependency thường cần (ví dụ Gradle Kotlin DSL; sử dụng BOM/phối hợp phiên bản Spring Boot–Spring Modulith tương thích với dự án):
+Commonly needed dependencies (Gradle Kotlin DSL example; use BOMs/compatible Spring Boot–Spring Modulith versions for your project):
 
 ```kotlin
 dependencies {
     implementation("org.springframework.modulith:spring-modulith-starter-core")
-    // Chọn event publication repository phù hợp với dự án,
-    // ví dụ starter có hỗ trợ JPA trong phiên bản đang dùng.
+    // Choose the event publication repository suited to your project,
+    // e.g., a starter supporting JPA in your version.
     implementation("org.springframework.modulith:spring-modulith-starter-jpa")
 
     implementation("org.springframework.modulith:spring-modulith-observability")
@@ -420,9 +420,9 @@ dependencies {
 }
 ```
 
-Tùy phiên bản, tên artifact starter/storage hoặc cách kích hoạt registry có thể khác; cần sử dụng tài liệu và BOM tương ứng với version đã chốt. Việc thêm dependency không thay thế cho kiểm tra publisher transaction, bảng lưu publication và scheduler/republication policy. Nếu ứng dụng dùng JDBC thay vì JPA, chọn repository phù hợp thay vì mang thêm JPA chỉ để dùng ví dụ.
+Depending on version, starter/storage artifact names or registry activation may differ; consult docs and the BOM for your pinned version. Adding dependencies does not replace verifying publisher transactions, publication tables, and scheduler/republication policies. If the app uses JDBC rather than JPA, choose the matching repository instead of pulling in JPA just for the example.
 
-Trong môi trường kiểm thử hoặc mạng nội bộ được bảo vệ, có thể mở Actuator endpoints:
+In test environments or protected internal networks, expose Actuator endpoints:
 
 ```yaml
 management:
@@ -435,29 +435,29 @@ management:
       application: order-service
 ```
 
-Dùng `GET /actuator/metrics` để tìm tên meter, sau đó truy vấn tên `demo.event.delivery.attempts` nhằm xem số đo và tags. Với Prometheus registry, xuất dữ liệu tại `/actuator/prometheus` nếu endpoint được bật. **Không để endpoint quan sát không được bảo vệ trên Internet**; chính sách truy cập phải khớp hạ tầng triển khai.
+Use `GET /actuator/metrics` to discover meter names, then query `demo.event.delivery.attempts` to inspect measurements and tags. With the Prometheus registry, scrape data at `/actuator/prometheus` when exposed. **Never leave observability endpoints unprotected on the public Internet**; access controls must match your deployment environment.
 
-Micrometer chuyển tên dạng chấm sang quy ước Prometheus. Ví dụ counters trong mã được xuất với dạng thường gặp như `demo_event_delivery_attempts_total` và `demo_event_delivery_retries_total`; Timer `demo.event.delivery.invocation.duration` xuất chuỗi `..._seconds_count` và `..._seconds_sum`. Tên chính xác hãy kiểm tra ngay trên `/actuator/prometheus` vì conventions và registry version có thể khác.
+Micrometer converts dot-separated names to Prometheus naming conventions. For example, counters in code are commonly exported as `demo_event_delivery_attempts_total` and `demo_event_delivery_retries_total`; the Timer `demo.event.delivery.invocation.duration` exports series such as `..._seconds_count` and `..._seconds_sum`. Verify exact names directly at `/actuator/prometheus`, as conventions and registry versions can vary.
 
-Một số truy vấn PromQL minh họa:
+Illustrative PromQL queries:
 
 ```promql
-# Số attempts mỗi giây của từng handler
+# Attempts per second per handler
 sum by (handler) (
   rate(demo_event_delivery_attempts_total[5m])
 )
 
-# Tỷ lệ retry attempt / tổng attempts trong 5 phút
+# Ratio of retry attempts to total attempts over 5 minutes
 sum(rate(demo_event_delivery_retries_total[5m]))
 /
 clamp_min(sum(rate(demo_event_delivery_attempts_total[5m])), 0.001)
 
-# Invocation thất bại mỗi giây theo handler
+# Failed invocations per second per handler
 sum by (handler) (
   rate(demo_event_delivery_invocations_total{result="error"}[5m])
 )
 
-# Thời gian trung bình mỗi invocation trong cửa sổ 5 phút
+# Average duration per invocation over a 5-minute window
 sum(rate(demo_event_delivery_invocation_duration_seconds_sum[5m]))
 /
 clamp_min(
@@ -466,13 +466,13 @@ clamp_min(
 )
 ```
 
-Các mẫu này chỉ có ý nghĩa khi bộ đo được đăng ký và đủ dữ liệu trong cửa sổ quan sát. Histogram p95 của Timer đòi hỏi cấu hình publish histogram/SLO buckets trước; mặc định có thể chỉ có `count` và `sum`. Cân nhắc cho dashboard theo từng `handler`, theo `result` và theo application module, đồng thời theo dõi backlog bằng gauge thực sự.
+These templates are only meaningful once meters are registered and sufficient samples exist in the window. Timer p95 histograms require configuring histogram/SLO bucket publishing beforehand; by default only `count` and `sum` may exist. Break dashboards down by `handler`, `result`, and application module while tracking backlog via an actual gauge.
 
-### 7.1. Tag cardinality và chi phí vận hành
+### 7.1. Tag Cardinality and Operational Cost
 
-Prometheus tạo time series cho mỗi tổ hợp nhãn. `handler=payment-notification`, `result=success/error`, `module=notifications` là tập hữu hạn có thể kiểm soát. Gắn `eventId`, `customerId`, `orderId` hoặc exception message làm label sẽ tạo số lượng chuỗi tăng theo lượng giao dịch, dễ làm tăng chi phí bộ nhớ và độ trễ truy vấn.
+Prometheus creates a time series per unique label combination. `handler=payment-notification`, `result=success/error`, and `module=notifications` form a bounded, controllable set. Attaching `eventId`, `customerId`, `orderId`, or exception messages as labels creates series growth proportional to transaction volume, driving up memory usage and query latency.
 
-Định danh cụ thể vẫn rất có ích nhưng nên được lưu trong **structured logs** và **trace/span attributes** theo chính sách dữ liệu và bảo mật, ví dụ:
+Specific identifiers remain valuable, but belong in **structured logs** and **trace/span attributes** according to data and security policies, for example:
 
 ```text
 timestamp=... level=WARN module=notifications
@@ -481,13 +481,13 @@ attempt=2 result=retryable_error
 exceptionType=TransientDeliveryException traceId=...
 ```
 
-Tính toán metric nên dùng nhãn `exception.category=timeout/overloaded/invalid/unknown` được chuẩn hóa, không dùng chuỗi exception động. Nếu phát lại cùng event nhiều lần, các logs nối bằng `eventId` giúp phân biệt từng invocation ngay cả sau khi ứng dụng restart.
+Metric labels should use normalized categories such as `exception.category=timeout/overloaded/invalid/unknown`, never dynamic exception strings. When the same event replays multiple times, logs correlated by `eventId` distinguish each invocation even across application restarts.
 
-## 8. Tracing và context propagation khi retry
+## 8. Tracing and Context Propagation During Retries
 
-Cơ chế async làm một sự kiện xử lý trên **thread khác** với nơi phát. Nếu không có context propagation, `traceId`/`spanId` hoặc MDC correlation có thể mất khi listener chạy. Khi một request khởi tạo nhiều event, thiếu ngữ cảnh sẽ khiến khó tìm đường đi qua module graph và phân tích vì sao notification retry tăng.
+Async execution processes an event on a **different thread** from the publisher. Without context propagation, `traceId`/`spanId` or MDC correlation can vanish when the listener runs. When a request triggers multiple events, missing context makes it hard to follow paths across the module graph and diagnose why notification retries spiked.
 
-Một cấu hình minh họa cho Spring Framework phiên bản có `ContextPropagatingTaskDecorator`:
+Illustrative configuration for Spring Framework versions supporting `ContextPropagatingTaskDecorator`:
 
 ```java
 package com.example.config;
@@ -517,24 +517,24 @@ class AsyncEventExecutorConfig implements AsyncConfigurer {
 }
 ```
 
-Ở đây `AsyncConfigurer` đưa executor được trang trí vào cơ chế `@Async`, còn `ContextPropagatingTaskDecorator` hỗ trợ truyền observation/tracing context được Micrometer quản lý. Cần dependency context propagation/observation và bridge tracing phù hợp; để có traces xuất ra ngoài, dự án phải cấu hình exporter (ví dụ OTLP) và sampling. **Kiểm tra trace thực tế** trước khi tin rằng tất cả context được mang qua.
+Here `AsyncConfigurer` supplies the decorated executor to `@Async`, while `ContextPropagatingTaskDecorator` transfers Micrometer-managed observation/tracing contexts. You need matching context-propagation/observation dependencies and a tracing bridge; to export traces externally, also configure an exporter (e.g., OTLP) and sampling. **Verify actual traces** before assuming all context propagates.
 
-Ranh giới của propagation:
+Boundaries of propagation:
 
-- **Trong cùng process**, propagation có thể nối context tại thời điểm enqueue task sang thread executor.
-- **Sau restart hoặc replay một publication đã lưu**, thread-local context ban đầu không còn; không thể dựa vào decorator để phục hồi trace cha từ process cũ.
-- **Qua hệ thống ngoài**, cần chuẩn truyền trace context tương ứng (ví dụ W3C Trace Context) nếu đầu nhận hỗ trợ; correlation nghiệp vụ phải có `eventId`/`correlationId` ổn định trong payload hoặc metadata lưu bền.
-- Không dùng `ThreadLocal` truyền mặc định giữa threads nếu không có cơ chế capture/restore phù hợp; một thread pool còn có nguy cơ giữ lại MDC từ task trước nếu context không được dọn đúng.
+- **Within the same process**, propagation can carry context from task enqueue time onto the executor thread.
+- **After a restart or replay of a stored publication**, original thread-local context no longer exists; you cannot rely on a task decorator to restore a parent trace from an old process.
+- **Across external systems**, use the appropriate trace-propagation standard (such as W3C Trace Context) if the receiver supports it; business correlation requires a durable `eventId`/`correlationId` in the payload or persisted metadata.
+- Do not rely on `ThreadLocal` implicitly surviving thread hops without proper capture/restore; pooled threads also risk leaking stale MDC values from prior tasks if context is not properly cleaned up.
 
-Để phân tích retry bằng traces, cấu trúc span hữu ích có thể là `orders.markPaid` → `notifications.onOrderPaid` → `notifications.notifyPartner`. Gắn thuộc tính có tập giá trị nhỏ như `module.name`, `event.type`, `retry.attempt`, `outcome`; thuộc tính `eventId`, nếu chính sách cho phép, phục vụ tra cứu từng giao dịch trong trace/log nhưng **không trở thành metric tag**. Spring Modulith observability hỗ trợ quan sát tương tác module tùy phiên bản và cấu hình; không nên giả định mọi custom retry attempt tự động có span riêng. Nếu cần, tạo Observation/span quanh thao tác client hoặc instrument HTTP client để nhìn thấy từng attempt.
+To analyze retries with traces, a helpful span hierarchy is `orders.markPaid` → `notifications.onOrderPaid` → `notifications.notifyPartner`. Attach small-cardinality attributes like `module.name`, `event.type`, `retry.attempt`, and `outcome`; `eventId`, if permitted by policy, aids per-transaction lookups in traces/logs without becoming a **metric tag**. Spring Modulith observability instruments module interactions depending on version and config; do not assume every custom retry attempt automatically gets its own span. Wrap client calls in an Observation/span or instrument the HTTP client when per-attempt visibility is needed.
 
-Module documentation/graph cho biết **mô-đun nào có thể tương tác**, còn metrics/traces cho biết **trong vận hành đã tương tác thế nào, chậm hoặc thất bại ở đâu**. Khi tần suất retry tăng mạnh ở `notifications`, đối chiếu module graph với trace call chain để tìm dependency thực sự đang gây lỗi, thay vì chỉ nhìn log cục bộ của listener.
+Module documentation/graphs tell you **which modules are allowed to interact**, whereas metrics/traces tell you **how they actually interacted at runtime, and where latency or failures occurred**. When retries jump in `notifications`, cross-reference the module graph with trace call chains to pinpoint the failing dependency rather than staring only at local listener logs.
 
-## 9. Kiểm thử retry và ảnh hưởng metrics
+## 9. Testing Retries and Metric Behavior
 
-### 9.1. Unit test kiểm tra đúng số lần gọi
+### 9.1. Unit Test Verifying Exact Call Counts
 
-Test `NotificationDelivery` riêng biệt: dùng `SimpleMeterRegistry`, gateway giả lập lỗi hai lần rồi thành công, và retry không ngủ lâu để test chạy ổn định.
+Test `NotificationDelivery` in isolation: use `SimpleMeterRegistry`, a gateway stub failing twice before succeeding, and minimal retry delay so the test runs deterministically.
 
 ```java
 package com.example.notifications;
@@ -554,7 +554,7 @@ class NotificationDeliveryTest {
     private RetryTemplate fastRetry() {
         return RetryTemplate.builder()
                 .maxAttempts(3)
-                .fixedBackoff(1) // Chỉ 1 ms trong test
+                .fixedBackoff(1) // Only 1 ms in test
                 .retryOn(TransientDeliveryException.class)
                 .build();
     }
@@ -615,103 +615,103 @@ class NotificationDeliveryTest {
 }
 ```
 
-Các assertions kiểm tra một contract rõ ràng: ba calls, hai retries, một invocation success trong case đầu; ba calls, một invocation error trong case thứ hai. Test này **chưa** chứng minh registry lưu incomplete publication hoặc khả năng replay sau restart.
+These assertions verify a clear contract: three calls, two retries, one successful invocation in the first case; three calls, one failed invocation in the second. This test does **not** prove the registry persists incomplete publications or replays them after a restart.
 
-### 9.2. Integration test phục hồi publication sau lỗi
+### 9.2. Integration Test for Post-Failure Publication Recovery
 
-Để kiểm tra thực sự có durability, hãy dựng integration test với **event publication repository thật** (test database/JPA/JDBC phù hợp) và **transaction thật**:
+To prove real durability, build an integration test with a **real event publication repository** (test database with matching JPA/JDBC) and **real transactions**:
 
-1. Đăng ký một listener có lần đầu ném `TransientDeliveryException` cho event có `eventId` cố định; publish event trong transaction và commit.
-2. Xác minh listener đã được gọi và publication cho listener còn **incomplete** trong registry. Không dùng `Thread.sleep` tùy tiện để đoán async đã xử lý; sử dụng cơ chế chờ có timeout và điều kiện kiểm tra.
-3. Gọi cơ chế phục hồi/publication resubmission được **phiên bản Spring Modulith của dự án hỗ trợ**, hoặc tạo lần khởi động lại thực tế nếu đó là đường vận hành. Đừng giả lập bằng cách tự gọi trực tiếp phương thức listener rồi gọi đó là replay.
-4. Cho lần gọi kế tiếp thành công; xác minh publication chuyển sang completed, không còn outstanding, và **side effect nghiệp vụ chỉ xuất hiện một lần** nhờ idempotency.
-5. Kiểm tra metrics: invocations có thể là 2, attempts tùy retry policy; backlog cuối cùng là 0, kể cả khi có counter error ở lần trước.
+1. Register a listener that initially throws `TransientDeliveryException` for an event with a fixed `eventId`; publish the event inside a transaction and commit.
+2. Verify the listener was called and the publication remains **incomplete** in the registry. Do not use arbitrary `Thread.sleep` calls to guess async completion; use bounded waiting with condition assertions.
+3. Trigger the recovery/publication resubmission mechanism **supported by your project's Spring Modulith version**, or perform an actual restart if that is the operational path. Do not fake it by calling the listener method directly and calling it a replay.
+4. Let the next attempt succeed; verify the publication transitions to completed, is no longer outstanding, and **the business side effect occurs only once** thanks to idempotency.
+5. Check metrics: invocations may be 2, attempts depend on retry policy; final backlog is 0, even though an error invocation counter incremented earlier.
 
-Cần thử thêm hệ thống vừa gọi API đối tác thành công nhưng bị mất phản hồi. Nếu phía đối tác dùng idempotency key, hai request có cùng `eventId` phải cho một side effect; nếu không hỗ trợ, phải có chính sách reconciliation rõ ràng.
+Also test the scenario where a partner API call succeeds but the response is lost. If the partner honors idempotency keys, two requests with the same `eventId` must yield one side effect; if not supported, a clear reconciliation policy is required.
 
-### 9.3. Test về observability
+### 9.3. Observability Tests
 
-Bộ test metrics/tracing nên xác minh:
+Your metrics/tracing test suite should verify:
 
-- **Không retry** cho lỗi permanent, **có retry** cho lỗi transient đã whitelist.
-- Không có counter labels động chứa ID; số time series hữu hạn khi tạo hàng nghìn events.
-- Exception thoát listener sau khi hết retry; không có đường code catch rồi return.
-- Executor truyền observation context qua một task bất đồng bộ (nếu ứng dụng đã bật tracing và decorator).
-- Khi replay sau restart, `eventId` vẫn giữ nguyên dù `traceId` gốc không còn.
-- Dashboard nhận thấy retry ratio tăng mà không tự suy ra số event mới tăng.
-- Gauge backlog phản ánh trạng thái registry, kể cả khi quy trình phục hồi bị tắt.
+- **No retries** on permanent errors, **retries** on whitelisted transient errors.
+- No dynamic ID labels on counters; time-series count stays bounded across thousands of events.
+- Exceptions escape the listener once retries exhaust; no catch-and-return path exists.
+- The executor propagates observation context across async tasks (when tracing and decorator are enabled).
+- During post-restart replay, `eventId` stays intact even though the original `traceId` is gone.
+- Dashboards recognize a rising retry ratio without misinterpreting it as rising new-event volume.
+- The backlog gauge reflects registry state, even when recovery is disabled.
 
-## 10. Vận hành: từ chỉ số đến hành động
+## 10. Operations: From Indicators to Action
 
-Một cách trực quan để điều tra lỗi:
+A practical diagnostic reference:
 
-| Tín hiệu | Giả thuyết thường gặp | Cần kiểm tra |
+| Signal | Common Hypothesis | What to Check |
 | --- | --- | --- |
-| `attempts` tăng, `retries` tăng, `invocations/error` thấp | Lỗi tạm thời nhưng retry cứu được | Latency đối tác, HTTP 429/503, chi phí backoff và tải |
-| `retries` tăng, `invocations/error` tăng, backlog tăng | Retry nội bộ không đủ, publication còn dang dở | Đối tác down, timeout, chính sách replay, tuổi backlog |
-| `success` tăng, `duplicates` tăng | Redelivery hoạt động nhưng side effect bị nhận lặp | Event ID, khóa chống trùng, xử lý lại sau restart |
-| `invocation.duration` p95 tăng, `attempts` không tăng | Thao tác chậm ngay ở attempt đầu | Thread pool, downstream latency, DB contention |
-| `invocations` giảm, backlog tăng | Consumer không lấy/không hoàn thành công việc | Async executor, queue saturation, transaction, scheduler |
-| Traces đứt giữa publisher và listener | Không propagate context hoặc replay từ process cũ | TaskDecorator, observation bridge, correlation ID bền vững |
+| `attempts` up, `retries` up, `invocations/error` low | Transient errors recovered by retries | Partner latency, HTTP 429/503, backoff cost and load |
+| `retries` up, `invocations/error` up, backlog up | Internal retries insufficient, publications left incomplete | Partner outage, timeouts, replay policy, backlog age |
+| `success` up, `duplicates` up | Redelivery active and duplicate side effects intercepted | Event ID, deduplication constraints, post-restart reprocessing |
+| `invocation.duration` p95 up, `attempts` flat | Operation slow on first attempt | Thread pool, downstream latency, DB contention |
+| `invocations` down, backlog up | Consumer not picking up or finishing work | Async executor, queue saturation, transactions, scheduler |
+| Traces broken between publisher and listener | Missing context propagation or replay from old process | `TaskDecorator`, observation bridge, durable correlation ID |
 
-### 10.1. Một số cảnh báo đáng theo dõi
+### 10.1. Alerts Worth Watching
 
-Không nên bắt đầu bằng một ngưỡng cố định cho mọi dịch vụ. Chọn threshold theo SLO và lưu lượng thực, nhưng nên có cảnh báo cho:
+Do not start with identical hardcoded thresholds across all services. Pick thresholds based on SLOs and real traffic, and include alerts for:
 
-- **Outstanding publications > 0 quá lâu**, đặc biệt khi tuổi publication cũ nhất vượt mục tiêu xử lý.
-- **Retry rate tăng vượt baseline** trong một cửa sổ đủ mẫu.
-- **Invocation error ratio tăng đồng thời backlog tăng**.
-- **P95/P99 invocation duration vượt ngân sách latency**, đặc biệt khi backoff hoặc downstream timeout kéo dài.
-- **Bất thường số duplicate side effects** (nếu có thể đo ở hệ thống nghiệp vụ), không chỉ duplicate attempts.
+- **Outstanding publications > 0 for too long**, especially when oldest publication age exceeds processing targets.
+- **Retry rate rising above baseline** over a window with sufficient sample size.
+- **Invocation error ratio rising simultaneously with backlog**.
+- **P95/P99 invocation duration exceeding latency budgets**, especially when backoffs or downstream timeouts stretch execution.
+- **Anomalous duplicate side-effect counts** (if measurable in the business system), not just duplicate attempts.
 
-Ngưỡng backlog bằng 0 tuyệt đối có thể gây báo động giả ở hệ thống luôn có công việc đang xử lý. Tốt hơn là theo dõi **tuổi oldest incomplete publication**, thời gian tồn tại liên tục và tốc độ hoàn tất theo từng handler.
+An absolute backlog threshold of 0 causes false alarms in systems with continuous work in flight. Prefer alerting on **age of the oldest incomplete publication**, sustained backlog duration, and completion rate per handler.
 
-### 10.2. Checklist điều tra sự cố
+### 10.2. Incident Investigation Checklist
 
-1. Xác định `handler` hoặc module có error rate và retry rate tăng.
-2. Mở trace cho một event thất bại; so sánh thời gian ở listener, retry backoff và HTTP client.
-3. Phân loại exception thành lỗi transient/permanent; đối chiếu policy retry và timeout.
-4. Kiểm tra publication trong registry, các bản incomplete và cơ chế phát lại của phiên bản hiện tại.
-5. Xác minh idempotency key được giữ nguyên khi retry/replay; nếu có khả năng gửi trùng, đánh giá side effect thực tế.
-6. Chỉ phát lại thủ công có kiểm soát khi biết hậu quả nghiệp vụ và khả năng idempotent; sau đó kiểm tra backlog giảm.
-7. Điều chỉnh retry budget, executor, rate limit hoặc xử lý đối tác theo nguyên nhân; xác nhận metrics đã trở lại baseline.
+1. Identify the `handler` or module experiencing rising error and retry rates.
+2. Open a trace for a failed event; compare time spent in the listener, retry backoffs, and HTTP client.
+3. Classify the exception as transient vs. permanent; review retry policy and timeouts.
+4. Inspect publications in the registry, incomplete records, and the current version's republishing mechanism.
+5. Verify the idempotency key stays constant across retries/replays; if duplicate delivery was possible, check actual side effects.
+6. Trigger controlled manual replay only after understanding business consequences and idempotency; then verify backlog drops.
+7. Tune retry budgets, executor sizing, rate limits, or partner handling based on root cause; confirm metrics return to baseline.
 
-Khi hệ thống có nhiều application module, dùng module graph/tài liệu kiến trúc để biết consumer và downstream dependency nào bị tác động; dùng Actuator metrics để đo phạm vi lỗi và tracing để lần theo từng chuỗi xử lý.
+In multi-module systems, use the module graph/architecture docs to see which consumers and downstream dependencies are affected; use Actuator metrics to measure blast radius and tracing to follow individual execution chains.
 
-## 11. Bài thực hành tổng hợp
+## 11. Comprehensive Hands-On Exercise
 
-**Bối cảnh:** Mô-đun `orders` phát 100 sự kiện `OrderPaid`, mô-đun `notifications` có retry tối đa 3 attempts. Có 80 sự kiện thành công ở lần đầu; 15 sự kiện thành công ở attempt thứ 2; 5 sự kiện thất bại cả 3 attempts. Sau khi đối tác phục hồi, cả 5 sự kiện incomplete được phát lại và thành công ở attempt đầu.
+**Scenario:** Module `orders` publishes 100 `OrderPaid` events; module `notifications` allows up to 3 attempts. 80 events succeed on the first attempt; 15 succeed on attempt 2; 5 fail all 3 attempts. Once the partner recovers, all 5 incomplete events are republished and succeed on their first attempt.
 
-Hãy xác định các metrics theo định nghĩa của bài:
+Calculate the metrics per this lesson's definitions:
 
-| Giai đoạn | Events mới | Invocations | Attempts | Retries nội bộ | Invocation success | Invocation error |
+| Phase | New Events | Invocations | Attempts | Internal Retries | Invocation Success | Invocation Error |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Xử lý ban đầu | 100 | 100 | `80×1 + 15×2 + 5×3 = 125` | `15×1 + 5×2 = 25` | 95 | 5 |
-| Phát lại 5 incomplete events | 0 | 5 | 5 | 0 | 5 | 0 |
-| **Tổng** | **100** | **105** | **130** | **25** | **100** | **5** |
+| Initial processing | 100 | 100 | `80×1 + 15×2 + 5×3 = 125` | `15×1 + 5×2 = 25` | 95 | 5 |
+| Republish 5 incomplete events | 0 | 5 | 5 | 0 | 5 | 0 |
+| **Total** | **100** | **105** | **130** | **25** | **100** | **5** |
 
-Sau khi tất cả đã xử lý thành công, backlog của listener này trở về **0**. Nếu tính retry ratio trên toàn bộ quá trình là `25/130 ≈ 19,23%`; invocation error ratio là `5/105 ≈ 4,76%`. Đừng diễn giải `5` invocation errors là `5` sự kiện bị mất vĩnh viễn: chính 5 publication đó đã được phát lại thành công. Con số “100 success” ở đây là **invocation success**, tình cờ bằng số domain events duy nhất vì giả thiết không có lần replay thành công trùng; trong tình huống khác chúng có thể khác nhau.
+Once all succeed, this listener's backlog returns to **0**. Across the whole scenario, the retry ratio is `25/130 ≈ 19.23%`; the invocation error ratio is `5/105 ≈ 4.76%`. Do not interpret the `5` invocation errors as `5` permanently lost events: those very 5 publications were replayed successfully. The "100 success" figure here is **invocation successes**, which only happens to equal the unique domain event count because no duplicate successful replay occurred; in other scenarios they can differ.
 
-Tự triển khai:
+Implement it yourself:
 
-1. Định nghĩa `OrderPaid(eventId, orderId)`, phát trong transaction của `orders`; xây `@ApplicationModuleListener` ở `notifications`.
-2. Cấu hình `RetryTemplate` giới hạn 3 attempts với backoff, phân biệt lỗi HTTP 503 và payload không hợp lệ.
-3. Instrument `attempts`, `retries`, `invocations{result}` và `invocation.duration` bằng `MeterRegistry`.
-4. Thêm idempotency key ổn định ở phía đối tác giả; chứng minh timeout sau khi đối tác xử lý không làm side effect chạy hai lần.
-5. Kết nối publication registry bền vững và thử khởi động lại/republish incomplete events; đo backlog trước và sau.
-6. Mở Actuator/Prometheus trong môi trường test, xem tên meter thực tế và viết truy vấn tốc độ retry.
-7. Bật tracing và context propagation cho executor; đối chiếu trace trước/sau restart với `eventId` trong log.
-8. Vẽ lại ranh giới `orders` → `notifications` trong module graph; giải thích counters và traces giúp xác minh tương tác mô-đun ra sao.
+1. Define `OrderPaid(eventId, orderId)`, publish inside `orders`'s transaction, and build an `@ApplicationModuleListener` in `notifications`.
+2. Configure `RetryTemplate` capped at 3 attempts with backoff, distinguishing HTTP 503 from invalid payload errors.
+3. Instrument `attempts`, `retries`, `invocations{result}`, and `invocation.duration` with `MeterRegistry`.
+4. Add a stable idempotency key on a mock partner; prove a timeout after partner processing does not run the side effect twice.
+5. Wire up a durable publication registry and test restarting/republishing incomplete events; measure backlog before and after.
+6. Open Actuator/Prometheus in a test environment, inspect actual meter names, and write a retry-rate query.
+7. Enable tracing and executor context propagation; correlate pre- and post-restart traces using `eventId` in logs.
+8. Map the `orders` → `notifications` boundary in the module graph; explain how counters and traces validate the module interaction.
 
-### Câu hỏi tự đánh giá
+### Self-Check Questions
 
-1. Vì sao cùng một event có thể tạo 3 attempts nhưng chỉ 1 invocation?
-2. Tại sao listener log exception rồi return có thể khiến hệ thống **mất cơ hội phục hồi** publication?
-3. Retry trong `RetryTemplate` khác gì với việc registry phát lại incomplete publication?
-4. Khi HTTP request timeout sau khi bên nhận đã hoàn tất, điều gì ngăn lần retry tạo side effect trùng?
-5. Tại sao không dùng `eventId` làm Prometheus label nhưng vẫn nên ghi eventId vào log?
-6. Trường hợp nào retry ratio cao nhưng tỷ lệ completed publications vẫn tốt? Trường hợp nào backlog mới thực sự đáng báo động?
-7. Vì sao context propagation trong executor không thể tự khôi phục trace cha khi replay sau restart?
-8. Cần kiểm thử nào để chứng minh durability thật, thay vì chỉ chứng minh một phương thức Java có thể được gọi lần hai?
+1. Why can a single event generate 3 attempts yet only 1 invocation?
+2. Why can logging an exception and returning from a listener cause the system to **lose the chance to recover** a publication?
+3. How do `RetryTemplate` retries differ from the registry republishing an incomplete publication?
+4. When an HTTP request times out after the receiver already completed it, what stops a retry from causing a duplicate side effect?
+5. Why should `eventId` be omitted from Prometheus labels yet still logged?
+6. In what scenario is the retry ratio high while completed publications remain healthy? When is backlog truly alarming?
+7. Why can't executor context propagation restore the parent trace when replaying after a restart?
+8. What test proves real durability rather than merely proving a Java method can be called twice?
 
-Một triển khai retry tốt không dừng ở việc “thử lại cho đến khi hết lỗi”. Trong Spring Modulith, tính đáng tin cậy đòi hỏi **publication có thể được phục hồi**, **side effect an toàn khi xử lý lặp**, và **metrics phân biệt đúng đơn vị đo**. Khi kết hợp module graph, Actuator, tracing, context propagation và các phép thử theo tình huống lỗi, đội vận hành mới đánh giá chính xác tính ổn định của tương tác giữa các application module.
+A solid retry implementation does not stop at "keep retrying until errors vanish." In Spring Modulith, reliability requires **recoverable publications**, **idempotent side effects under redelivery**, and **metrics that distinguish the right units**. Only by combining the module graph, Actuator, tracing, context propagation, and fault-injection tests can operations teams accurately assess the stability of interactions between application modules.

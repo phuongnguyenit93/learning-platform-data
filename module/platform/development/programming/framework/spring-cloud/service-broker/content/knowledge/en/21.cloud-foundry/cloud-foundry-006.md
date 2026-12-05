@@ -1,91 +1,91 @@
-# Tạo và cập nhật dịch vụ bằng cf create-service và cf update-service
+# Creating and Updating Services with cf create-service and cf update-service
 
-Cloud Foundry cung cấp trải nghiệm self-service để developer tạo và quản lý dịch vụ thông qua Cloud Foundry CLI. Hai lệnh thường dùng là cf create-service để tạo service instance mới và cf update-service để thay đổi plan hoặc parameters của instance đã có. Khi thao tác với service broker theo Open Service Broker API (OSB API), Cloud Controller tiếp nhận lệnh từ CLI, kiểm tra service offering/plan rồi gọi broker để provision hoặc update tài nguyên phía sau.
+Cloud Foundry provides a self-service experience for developers to create and manage services through the Cloud Foundry CLI. Two commonly used commands are `cf create-service` to create a new service instance and `cf update-service` to change the plan or parameters of an existing instance. When working with a service broker compliant with the Open Service Broker API (OSB API), Cloud Controller receives the command from the CLI, validates the service offering/plan, and calls the broker to provision or update the underlying resource.
 
-Trong mô hình Spring Cloud Service Broker, broker cung cấp catalog gồm service và plan; triển khai các thao tác provision/update; quản lý trạng thái operation; và tích hợp với provider như database, message broker hoặc Kubernetes. Người dùng làm việc với tên service instance trong Cloud Foundry, còn broker nhận các định danh và payload theo OSB API. Hiểu được luồng này giúp phân biệt lỗi CLI, lỗi Cloud Controller, lỗi broker và lỗi provider.
+In the Spring Cloud Service Broker model, the broker provides a catalog of services and plans; implements provision/update operations; manages operation state; and integrates with providers such as databases, message brokers, or Kubernetes. Users interact with service instance names in Cloud Foundry, while the broker receives identifiers and payloads per the OSB API. Understanding this flow helps distinguish CLI errors, Cloud Controller errors, broker errors, and provider errors.
 
-## 1. Vai trò của marketplace, service và plan
+## 1. Roles of Marketplace, Service, and Plan
 
-Cloud Foundry Marketplace hiển thị các service offering mà platform đã đăng ký. Một service offering đại diện cho loại dịch vụ, ví dụ PostgreSQL, Redis hoặc message queue. Mỗi offering có thể cung cấp nhiều plan với mức tài nguyên và tính năng khác nhau.
+Cloud Foundry Marketplace displays the service offerings registered with the platform. A service offering represents a type of service, such as PostgreSQL, Redis, or a message queue. Each offering can provide multiple plans with different resource levels and features.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Service offering | Loại dịch vụ được broker công bố | postgresql |
-| Service plan | Gói cấu hình của service | small, standard, high-availability |
-| Service instance | Một tài nguyên dịch vụ được tạo cho space | orders-db |
-| Service binding | Liên kết giữa service instance và ứng dụng | orders-api-binding |
-| Parameters | Cấu hình riêng khi tạo hoặc cập nhật instance | storage_gb, backup_retention_days |
-| Tags | Nhãn metadata để platform hoặc ứng dụng nhận biết service | production, finance |
+| Service offering | Type of service published by a broker | postgresql |
+| Service plan | Configuration tier of a service | small, standard, high-availability |
+| Service instance | A service resource created for a space | orders-db |
+| Service binding | Association between a service instance and an application | orders-api-binding |
+| Parameters | Custom configuration when creating or updating an instance | storage_gb, backup_retention_days |
+| Tags | Metadata labels for the platform or application to identify a service | production, finance |
 
-Plan thường xác định giới hạn và khả năng chính của tài nguyên: dung lượng, số replica, mức SLA, backup hoặc tính năng bảo mật. Parameters cho phép người dùng tinh chỉnh những giá trị broker cho phép trong plan đó. Không phải mọi tham số của provider đều được phép truyền qua CLI; broker phải validate theo schema và chính sách của service.
+Plans generally define the primary resource limits and capabilities: storage capacity, replica count, SLA level, backups, or security features. Parameters allow users to tune values permitted by the broker under that plan. Not every provider parameter is allowed through the CLI; the broker must validate against the service's schema and policy.
 
-Developer có thể xem danh sách service:
+Developers can list available services:
 
     cf marketplace
 
-Xem các plan của một service:
+View the plans of a service:
 
     cf marketplace -s postgresql
 
-Kết quả marketplace phụ thuộc catalog broker đã công bố và các service/plan được administrator bật trên Cloud Foundry. Nếu service không xuất hiện, kiểm tra broker registration, catalog response và quyền truy cập của organization/space trước khi thử tạo instance.
+Marketplace output depends on the catalog published by the broker and the services/plans enabled by an administrator in Cloud Foundry. If a service does not appear, check broker registration, the catalog response, and organization/space access permissions before attempting to create an instance.
 
-## 2. Chuẩn bị trước khi tạo service instance
+## 2. Preparing Before Creating a Service Instance
 
-Trước khi gọi create-service, developer cần đăng nhập và chọn đúng organization, space:
+Before calling `create-service`, the developer must log in and select the right organization and space:
 
     cf login
     cf target
     cf target -o engineering -s development
 
-Lệnh target giúp tránh tạo service trong nhầm space. Tên service instance thường được quản lý trong phạm vi space, vì vậy cùng một tên có thể tồn tại ở hai space khác nhau.
+The `target` command helps avoid creating a service in the wrong space. Service instance names are normally scoped to a space, so the same name can exist in two different spaces.
 
-Kiểm tra service và plan:
+Inspect the service and plans:
 
     cf marketplace -s postgresql
 
-Đọc mô tả service, plan và yêu cầu parameters. Với broker tự xây dựng, cần công bố rõ:
+Review the service description, plans, and parameter requirements. For a self-built broker, clearly publish:
 
-- Plan nào được phép dùng trong từng môi trường.
-- Parameters nào được hỗ trợ và kiểu dữ liệu tương ứng.
-- Giá trị mặc định và giới hạn quota.
-- Tạo service có xử lý bất đồng bộ hay không.
-- Có hỗ trợ update parameters và đổi plan hay không.
-- Service instance có cần binding trước khi ứng dụng sử dụng không.
+- Which plans are permitted in each environment.
+- Which parameters are supported and their data types.
+- Default values and quota limits.
+- Whether service creation is processed asynchronously.
+- Whether updating parameters and changing plans are supported.
+- Whether a service instance requires binding before an application can use it.
 
-Không nên đoán tên plan từ tên hiển thị. Dùng đúng service và plan mà marketplace trả về.
+Do not guess plan names from display labels. Use the exact service and plan names returned by the marketplace.
 
-## 3. Tạo service instance bằng cf create-service
+## 3. Creating a Service Instance with cf create-service
 
-### 3.1. Cú pháp
+### 3.1. Syntax
 
-Cú pháp thường dùng trong Cloud Foundry CLI:
+Common syntax in the Cloud Foundry CLI:
 
     cf create-service SERVICE PLAN SERVICE_INSTANCE [-c PARAMETERS_AS_JSON] [-t TAGS] [--wait]
 
-Trong đó:
+Where:
 
-- SERVICE là tên service offering trong marketplace.
-- PLAN là plan của offering.
-- SERVICE_INSTANCE là tên người dùng đặt cho instance trong space hiện tại.
-- -c hoặc --config truyền parameters dạng JSON hoặc đường dẫn đến file JSON, tùy phiên bản CLI.
-- -t hoặc --tags truyền danh sách tags cho service instance.
-- --wait yêu cầu CLI chờ operation hoàn tất nếu phiên bản CLI và platform hỗ trợ tùy chọn này.
+- SERVICE is the service offering name in the marketplace.
+- PLAN is a plan of the offering.
+- SERVICE_INSTANCE is the user-assigned name for the instance in the current space.
+- `-c` or `--config` passes parameters as JSON or a path to a JSON file, depending on CLI version.
+- `-t` or `--tags` passes a list of tags for the service instance.
+- `--wait` tells the CLI to wait for the operation to complete if the CLI version and platform support this option.
 
-Ví dụ tạo database với plan standard:
+Example creating a database with the `standard` plan:
 
     cf create-service postgresql standard orders-db
 
-Cloud Controller tìm service offering và plan, tạo service instance record rồi gọi service broker. Broker nhận yêu cầu provision theo OSB API và tạo database thực tế ở provider.
+Cloud Controller looks up the service offering and plan, creates a service instance record, and calls the service broker. The broker receives the OSB API provision request and creates the actual database on the provider.
 
-### 3.2. Tạo service với parameters
+### 3.2. Creating a Service with Parameters
 
-Giả sử broker hỗ trợ parameters storage_gb và backup_retention_days:
+Suppose the broker supports `storage_gb` and `backup_retention_days` parameters:
 
     cf create-service postgresql standard orders-db -c '{"storage_gb":100,"backup_retention_days":14}'
 
-Parameters là object JSON. Kiểu dữ liệu phải đúng schema broker công bố. Ví dụ storage_gb có thể là số nguyên, còn backup_retention_days có thể là số nguyên trong một khoảng cho phép. Nếu truyền chuỗi thay vì số, broker nên validate và trả lỗi rõ ràng.
+Parameters form a JSON object. Data types must match the schema published by the broker. For example, `storage_gb` may be an integer, while `backup_retention_days` may be an integer within an allowed range. If a string is passed instead of a number, the broker should validate and return a clear error.
 
-Có thể tách parameters ra file để dễ quản lý:
+You can extract parameters into a file for easier management:
 
     {
       "storage_gb": 100,
@@ -93,27 +93,27 @@ Có thể tách parameters ra file để dễ quản lý:
       "region": "ap-southeast"
     }
 
-Sau đó gọi:
+Then invoke:
 
     cf create-service postgresql standard orders-db -c ./orders-db-parameters.json
 
-Khả năng nhận file JSON và cách chỉ định file có thể khác theo phiên bản CLI; kiểm tra cf help create-service khi dùng môi trường cụ thể. File parameters có thể chứa dữ liệu nhạy cảm, vì vậy cần giới hạn quyền đọc, tránh commit secret vào Git và xóa hoặc lưu trữ theo chính sách sau khi sử dụng.
+Support for reading JSON files and how files are specified can vary by CLI version; check `cf help create-service` in your specific environment. Parameter files may contain sensitive data, so restrict read permissions, avoid committing secrets to Git, and delete or store them per policy after use.
 
-Không truyền password hoặc token production trực tiếp trên command line nếu shell history, process inspection hoặc CI log có thể lưu lại. Nếu broker cần secret, ưu tiên cơ chế secret management và quy trình inject an toàn được platform hỗ trợ.
+Do not pass production passwords or tokens directly on the command line where shell history, process inspection, or CI logs could record them. If the broker requires secrets, prefer secret management mechanisms and secure injection workflows supported by the platform.
 
-### 3.3. Tạo service với tags
+### 3.3. Creating a Service with Tags
 
-Tags là metadata mô tả service instance:
+Tags are metadata describing a service instance:
 
     cf create-service postgresql standard orders-db -t "production,finance"
 
-Tags không thay thế plan, không cấp quyền truy cập và không phải parameters cấu hình provider. Broker có thể nhận tags qua context hoặc metadata platform tùy cách tích hợp; không nên dựa vào tags để quyết định quyền sở hữu tài nguyên.
+Tags do not replace a plan, do not grant access rights, and are not provider configuration parameters. A broker may receive tags via context or platform metadata depending on integration design; do not rely on tags to determine resource ownership.
 
-## 4. Cloud Controller chuyển create-service thành OSB provision
+## 4. Cloud Controller Translates create-service into OSB Provision
 
-Lệnh CLI không gọi trực tiếp endpoint broker. Cloud Foundry CLI giao tiếp với Cloud Controller API; Cloud Controller quản lý service instance và thực hiện lời gọi đến broker đã đăng ký.
+The CLI command does not call the broker endpoint directly. The Cloud Foundry CLI communicates with the Cloud Controller API; Cloud Controller manages the service instance and invokes the registered broker.
 
-Luồng khái quát:
+Conceptual flow:
 
     Developer
        |
@@ -126,7 +126,7 @@ Luồng khái quát:
     Cloud Controller
        |
        | PUT /v2/service_instances/{instance_id}
-       | accepts_incomplete=true khi platform hỗ trợ async
+       | accepts_incomplete=true when platform supports async
        v
     Spring Cloud Service Broker
        |
@@ -134,9 +134,9 @@ Luồng khái quát:
        v
     Provider API / Kubernetes / Database
 
-Cloud Controller ánh xạ tên service instance thành GUID nội bộ và gửi các định danh OSB như service_id, plan_id, context và parameters. Broker không nên dùng tên CLI làm khóa duy nhất; service instance ID trong OSB request mới là định danh ổn định được platform quản lý.
+Cloud Controller maps the service instance name to an internal GUID and sends OSB identifiers such as `service_id`, `plan_id`, `context`, and `parameters`. The broker should not use the CLI name as a unique key; the service instance ID in the OSB request is the stable identifier managed by the platform.
 
-Request provision minh họa:
+Illustrative provision request:
 
     PUT /v2/service_instances/instance-guid-123?accepts_incomplete=true
     Content-Type: application/json
@@ -153,13 +153,13 @@ Request provision minh họa:
       }
     }
 
-Broker validate service, plan, context và parameters trước khi tạo tài nguyên. Sau khi provision thành công, broker lưu external resource ID, cấu hình và trạng thái instance. Nếu provider cần thời gian, broker lưu operation bền vững và trả 202 Accepted cùng operation ID; Cloud Controller theo dõi operation qua endpoint last_operation.
+The broker validates service, plan, context, and parameters before creating resources. After provisioning succeeds, the broker stores the external resource ID, configuration, and instance state. If the provider takes time, the broker persistently stores the operation and returns 202 Accepted with an operation ID; Cloud Controller tracks the operation via the `last_operation` endpoint.
 
-## 5. Tạo service bất đồng bộ và kiểm tra trạng thái
+## 5. Asynchronous Service Creation and Checking Status
 
-Provision database hoặc cluster thường mất nhiều thời gian. Broker có thể trả kết quả đồng bộ nếu tài nguyên sẵn sàng nhanh, hoặc trả 202 khi platform cho phép xử lý incomplete operation.
+Provisioning a database or cluster often takes a long time. The broker can return a synchronous result if the resource becomes ready quickly, or return 202 when the platform permits incomplete operations.
 
-Ví dụ response async:
+Example async response:
 
     HTTP/1.1 202 Accepted
     Content-Type: application/json
@@ -168,57 +168,57 @@ Ví dụ response async:
       "operation": "provision-2026-000891"
     }
 
-Platform tiếp tục polling:
+The platform continues polling:
 
     GET /v2/service_instances/instance-guid-123/last_operation?service_id=postgresql-service-v1&plan_id=postgresql-standard-v1&operation=provision-2026-000891
 
-Broker trả state in progress, succeeded hoặc failed. Các trạng thái nội bộ như QUEUED, RUNNING hoặc RETRY_WAIT phải được ánh xạ sang state OSB tương ứng.
+The broker returns state `in progress`, `succeeded`, or `failed`. Internal states such as `QUEUED`, `RUNNING`, or `RETRY_WAIT` must be mapped to the corresponding OSB state.
 
-Ở phía developer, có thể xem danh sách service:
+On the developer side, you can list services:
 
     cf services
 
-Xem chi tiết một service instance:
+View details of a specific service instance:
 
     cf service orders-db
 
-Thông tin hiển thị và cách CLI trình bày operation phụ thuộc phiên bản Cloud Foundry CLI và platform. Nếu lệnh create-service báo đang tạo hoặc đang in progress, không nên tạo một instance khác chỉ vì chưa thấy database ngay lập tức. Hãy kiểm tra cùng instance bằng cf service và chờ operation kết thúc.
+Displayed details and how the CLI presents operations depend on the Cloud Foundry CLI and platform versions. If `create-service` reports creation in progress, do not create another instance simply because you do not see the database immediately. Inspect the same instance with `cf service` and wait for the operation to finish.
 
-Tùy phiên bản CLI, tùy chọn --wait có thể khiến lệnh chờ đến khi service instance sẵn sàng. Nếu không dùng tùy chọn này, lệnh có thể trả về sau khi Cloud Controller đã tiếp nhận yêu cầu; người dùng tiếp tục theo dõi bằng cf service. Kiểm tra trợ giúp CLI đang cài để biết chính xác hành vi.
+Depending on the CLI version, the `--wait` option makes the command wait until the service instance is ready. Without this option, the command may return as soon as Cloud Controller accepts the request; the user continues tracking via `cf service`. Check the help output of your installed CLI for exact behavior.
 
-## 6. Cập nhật service instance bằng cf update-service
+## 6. Updating a Service Instance with cf update-service
 
-Sau khi service instance được tạo, người dùng có thể thay đổi parameters hoặc plan nếu broker và plan hỗ trợ.
+After a service instance is created, a user can change its parameters or plan if the broker and plan support updates.
 
-Cú pháp thường dùng:
+Common syntax:
 
     cf update-service SERVICE_INSTANCE [-p PLAN] [-c PARAMETERS_AS_JSON] [-t TAGS] [--wait]
 
-Các thành phần:
+Components:
 
-- SERVICE_INSTANCE là tên instance hiện có trong space đang target.
-- -p hoặc --plan chọn plan đích.
-- -c hoặc --config truyền parameters cập nhật.
-- -t hoặc --tags cập nhật tags nếu platform/CLI hỗ trợ.
-- --wait yêu cầu chờ operation hoàn tất khi tùy chọn được hỗ trợ.
+- SERVICE_INSTANCE is the name of an existing instance in the targeted space.
+- `-p` or `--plan` selects the target plan.
+- `-c` or `--config` passes update parameters.
+- `-t` or `--tags` updates tags if the platform/CLI supports it.
+- `--wait` waits for the operation to finish when supported.
 
-Ví dụ tăng dung lượng database trong cùng plan:
+Example increasing database storage within the same plan:
 
     cf update-service orders-db -c '{"storage_gb":200}'
 
-Ví dụ đổi plan:
+Example changing plan:
 
     cf update-service orders-db -p high-availability
 
-Ví dụ đổi plan và cập nhật parameters cùng lúc:
+Example changing plan and updating parameters simultaneously:
 
     cf update-service orders-db -p high-availability -c '{"storage_gb":200,"backup_retention_days":30}'
 
-Không gửi toàn bộ parameters cũ nếu broker hiểu field bị thiếu là giữ nguyên và field được gửi là giá trị cần cập nhật; hãy theo đúng semantics và schema mà broker công bố. Một số broker xem parameters là cấu hình đích đầy đủ, số khác xử lý như tập field cần thay đổi. Tài liệu service phải nêu rõ cách hiểu để tránh vô tình reset cấu hình.
+Do not resend all old parameters if the broker treats omitted fields as unchanged and sent fields as values to update; follow the exact semantics and schema published by the broker. Some brokers treat parameters as the complete target configuration, while others treat them as a patch set of fields to change. Service documentation must clarify the interpretation to avoid unintentionally resetting settings.
 
-## 7. Cloud Controller chuyển update-service thành OSB update
+## 7. Cloud Controller Translates update-service into OSB Update
 
-Cloud Controller chuyển lệnh update-service thành request PATCH tới broker:
+Cloud Controller translates `update-service` into a PATCH request to the broker:
 
     PATCH /v2/service_instances/{instance_id}?accepts_incomplete=true
     Content-Type: application/json
@@ -239,127 +239,127 @@ Cloud Controller chuyển lệnh update-service thành request PATCH tới broke
       }
     }
 
-previous_values cung cấp một số thông tin trước khi cập nhật, hữu ích cho broker xác định thay đổi. Tuy nhiên, trạng thái chuẩn vẫn phải được đọc từ database broker; không dùng previous_values như bằng chứng duy nhất về plan hoặc quyền sở hữu.
+`previous_values` provides pre-update values, helpful for the broker to determine diffs. However, authoritative state must still be read from the broker database; do not use `previous_values` as the sole proof of current plan or ownership.
 
-Broker cần:
+The broker must:
 
-1. Tìm instance theo platform scope và instance ID.
-2. Kiểm tra service_id khớp với instance.
-3. Kiểm tra plan đích tồn tại và thuộc service.
-4. Kiểm tra service có công bố khả năng plan update nếu request đổi plan.
-5. Validate parameters theo plan đích và chính sách quota.
-6. Kiểm tra không có operation mutation xung đột đang chạy.
-7. Quyết định update đồng bộ hay bất đồng bộ.
-8. Chỉ commit plan/configuration mới khi provider đã áp dụng thành công hoặc trạng thái đã được xác minh.
+1. Look up the instance by platform scope and instance ID.
+2. Verify `service_id` matches the instance.
+3. Verify the target plan exists and belongs to the service.
+4. Verify the service advertises plan update capability if the request changes the plan.
+5. Validate parameters against the target plan and quota policies.
+6. Check that no conflicting mutation operation is currently running.
+7. Decide whether the update executes synchronously or asynchronously.
+8. Commit the new plan/configuration only once the provider has applied it successfully or state has been verified.
 
-## 8. Điều kiện để đổi plan thành công
+## 8. Conditions for Changing a Plan Successfully
 
-Không phải service broker nào cũng cho phép đổi plan sau khi provision. Service definition trong catalog có thể công bố plan_updateable. Nếu khả năng này không được bật, platform có thể từ chối hoặc broker có thể trả lỗi PlanChangeNotSupported theo hợp đồng OSB API.
+Not every service broker permits changing plans after provisioning. The service definition in the catalog can advertise `plan_updateable`. If this capability is not enabled, the platform may reject the request or the broker can return `PlanChangeNotSupported` per the OSB API contract.
 
-Trước khi đổi plan, kiểm tra:
+Before changing plans, verify:
 
-- Plan đích có thuộc đúng service offering không.
-- Plan đích có đang được publish và cho phép sử dụng trong organization/space không.
-- Service có hỗ trợ plan update không.
-- Broker có hỗ trợ chuyển đổi từ plan hiện tại sang plan đích cụ thể không.
-- Dữ liệu và cấu hình hiện tại có tương thích với plan đích không.
-- Quota, dung lượng và giới hạn provider có đáp ứng không.
-- Có operation update/deprovision khác đang chạy không.
+- Does the target plan belong to the right service offering?
+- Is the target plan published and permitted in the organization/space?
+- Does the service support plan updates?
+- Does the broker support transitioning from the current plan to the specific target plan?
+- Are existing data and configuration compatible with the target plan?
+- Do quotas, capacity, and provider limits allow it?
+- Is another update/deprovision operation currently in progress?
 
-Ví dụ chuyển từ standard sang high-availability có thể yêu cầu tạo replica, đồng bộ dữ liệu và chuyển traffic. Đây không chỉ là thay plan_id trong database. Broker cần thực hiện migration, theo dõi tiến độ và chỉ lưu plan đích sau khi provider xác nhận hoàn tất.
+For example, moving from `standard` to `high-availability` may require provisioning replicas, synchronizing data, and shifting traffic. This is not merely updating `plan_id` in a database. The broker must execute the migration, track progress, and save the target plan only after the provider confirms completion.
 
-Nếu update cần async và Cloud Controller chấp nhận incomplete operation, broker trả 202 và cung cấp operation ID. Nếu broker bắt buộc xử lý async nhưng request không cho phép, trả 422 AsyncRequired. Nếu instance đang có một operation mutation khác, trả 409 ConcurrencyError theo chính sách concurrency của broker.
+If the update requires async execution and Cloud Controller accepts incomplete operations, the broker returns 202 and supplies an operation ID. If the broker requires async execution but the request disallows it, return 422 `AsyncRequired`. If the instance already has another mutation operation active, return 409 `ConcurrencyError` according to the broker's concurrency policy.
 
-## 9. Update parameters trong cùng plan
+## 9. Updating Parameters Within the Same Plan
 
-Update parameters có thể thay đổi thuộc tính của tài nguyên mà không đổi plan. Ví dụ:
+Updating parameters can change resource attributes without changing the plan. For example:
 
-- Tăng storage từ 100 GB lên 200 GB.
-- Tăng backup retention từ 14 lên 30 ngày.
-- Bật hoặc tắt một tính năng được plan cho phép.
-- Thay đổi cấu hình maintenance window.
+- Increasing storage from 100 GB to 200 GB.
+- Increasing backup retention from 14 to 30 days.
+- Enabling or disabling a feature allowed by the plan.
+- Changing the maintenance window configuration.
 
-Broker cần phân biệt parameters có thể cập nhật với parameters chỉ được dùng khi provision. Một số giá trị như region, encryption mode hoặc topology có thể không đổi được sau khi tài nguyên đã tạo.
+The broker must distinguish updatable parameters from provision-only parameters. Values such as region, encryption mode, or topology may be immutable after resource creation.
 
-Nên mô tả schema theo từng plan:
+Define the schema per plan:
 
-| Parameter | Kiểu | Ví dụ | Quy tắc |
+| Parameter | Type | Example | Rule |
 |---|---|---|---|
-| storage_gb | integer | 200 | Chỉ cho phép tăng trong giới hạn plan |
-| backup_retention_days | integer | 30 | Nằm trong khoảng plan hỗ trợ |
-| maintenance_window | string | Sun 02:00 UTC | Validate format và timezone |
-| encryption_at_rest | boolean | true | Có thể chỉ bật, không cho tắt sau provision |
+| storage_gb | integer | 200 | Only allows increases within plan limits |
+| backup_retention_days | integer | 30 | Within the range supported by the plan |
+| maintenance_window | string | Sun 02:00 UTC | Validate format and timezone |
+| encryption_at_rest | boolean | true | May allow enabling only, not disabling after provision |
 
-Khi nhận PATCH, broker phải validate cả giá trị và transition. Một giá trị hợp lệ khi tạo mới chưa chắc hợp lệ khi update. Ví dụ giảm storage có thể không được hỗ trợ vì dữ liệu đang sử dụng vượt dung lượng đích.
+When receiving PATCH, the broker must validate both the values and the transition. A value valid on creation is not necessarily valid on update. For example, shrinking storage may be unsupported because current data exceeds the target size.
 
-## 10. Theo dõi operation từ Cloud Foundry
+## 10. Tracking Operations from Cloud Foundry
 
-Với operation async, platform cần theo dõi trạng thái để biết khi nào có thể tiếp tục bind hoặc update. Broker lưu operation với các trường như:
+For async operations, the platform needs to track status to know when subsequent binds or updates may proceed. The broker persists operations with fields such as:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| operation_id | ID broker trả về cho platform |
-| service_instance_id | Instance đang thay đổi |
-| operation_type | PROVISION hoặc UPDATE |
-| target_plan_id | Plan đích nếu có |
-| target_parameters | Parameters đã chuẩn hóa |
-| state | Trạng thái operation nội bộ |
-| attempt_count | Số lần worker đã thử |
-| next_retry_at | Thời điểm retry |
-| provider_operation_id | ID provider trả về nếu xử lý async riêng |
-| created_at/updated_at | Thời gian phục vụ audit |
+| operation_id | ID returned by the broker to the platform |
+| service_instance_id | Instance being modified |
+| operation_type | PROVISION or UPDATE |
+| target_plan_id | Target plan if applicable |
+| target_parameters | Normalized parameters |
+| state | Internal operation state |
+| attempt_count | Number of worker attempts |
+| next_retry_at | Scheduled retry timestamp |
+| provider_operation_id | ID returned by provider if handling async separately |
+| created_at/updated_at | Timestamps for auditing |
 
-Worker có thể gặp provider timeout hoặc 503. Nếu lỗi tạm thời, broker giữ operation ở trạng thái chờ retry và tiếp tục báo in progress cho platform. Nếu lỗi không thể phục hồi, operation chuyển failed; description gửi platform cần an toàn và hữu ích.
+Workers may encounter provider timeouts or 503 responses. For transient errors, the broker keeps the operation waiting for retry and continues reporting `in progress` to the platform. For unrecoverable errors, the operation transitions to `failed`; the description sent to the platform must be safe and helpful.
 
-Platform không nên gửi update mới trên cùng instance khi operation cũ chưa terminal. Broker cần kiểm tra active operation và từ chối mutation xung đột bằng 409 ConcurrencyError. Việc CLI hiển thị command đã hoàn tất gửi request không đồng nghĩa provider operation đã hoàn tất.
+The platform should not submit a new update on the same instance before the prior operation reaches a terminal state. The broker must check active operations and reject conflicting mutations with 409 `ConcurrencyError`. The CLI returning after submitting a request does not mean the provider operation has finished.
 
-## 11. Kết hợp create-service với bind-service
+## 11. Combining create-service with bind-service
 
-Tạo service instance chưa tự động cấp credentials cho ứng dụng. Sau khi instance sẵn sàng, developer có thể bind:
+Creating a service instance does not automatically issue credentials to an application. Once the instance is ready, the developer can bind it:
 
     cf bind-service orders-api orders-db
     cf restage orders-api
 
-Bind tạo một service binding riêng. Broker có thể tạo database user hoặc credential theo binding ID rồi trả thông tin kết nối. Cloud Foundry đưa credentials vào môi trường ứng dụng theo cơ chế platform.
+Binding creates a dedicated service binding. The broker can create a database user or credential per binding ID and return connection details. Cloud Foundry injects credentials into the application environment according to platform mechanisms.
 
-Nếu service instance đang provision hoặc update chưa hoàn tất, binding có thể bị từ chối hoặc phải chờ theo trạng thái broker. Sau khi binding được tạo, restage ứng dụng thường cần thiết để ứng dụng nhận biến môi trường mới; hành vi cụ thể phụ thuộc loại app và cách platform cập nhật environment.
+If a service instance is still provisioning or updating, binding may be rejected or require waiting depending on broker state. After a binding is created, restaging the application is usually necessary for the app to pick up new environment variables; exact behavior depends on the app type and how the platform updates environments.
 
-Khi cập nhật service instance làm thay đổi endpoint hoặc credential, broker cần đánh giá ảnh hưởng đến binding hiện có. Không tự ý đổi credential mà không có quy trình phối hợp để ứng dụng và platform nhận giá trị mới.
+When a service instance update changes endpoints or credentials, the broker must evaluate the impact on existing bindings. Never unilaterally rotate credentials without a coordinated workflow for applications and the platform to receive the new values.
 
-## 12. Xử lý lỗi thường gặp
+## 12. Common Troubleshooting
 
-| Lỗi | Nguyên nhân có thể | Cách xử lý |
+| Error | Possible Cause | Resolution |
 |---|---|---|
-| Service không tìm thấy trong marketplace | Broker chưa đăng ký, service chưa publish hoặc quyền marketplace bị giới hạn | Kiểm tra cf marketplace, broker catalog và service availability |
-| Plan không tồn tại | Gõ sai tên plan hoặc plan không thuộc offering | Dùng cf marketplace -s SERVICE để xem plan |
-| Service instance name đã tồn tại | Tên trùng trong space | Kiểm tra cf services và chọn tên phù hợp hoặc xử lý instance hiện có |
-| Parameters không hợp lệ | JSON sai, sai kiểu hoặc vượt schema | Kiểm tra JSON và schema broker công bố |
-| Quota exceeded | Organization/space/provider hết quota | Kiểm tra quota và plan, không retry liên tục |
-| AsyncRequired | Broker cần async nhưng request không chấp nhận incomplete operation | Dùng platform/CLI hỗ trợ async theo cấu hình |
-| ConcurrencyError | Instance đang có provision/update/deprovision khác | Chờ operation hiện tại rồi thử lại |
-| PlanChangeNotSupported | Broker không cho đổi plan | Giữ plan hiện tại hoặc dùng quy trình migration được hỗ trợ |
-| Provider unavailable | API provider đang lỗi hoặc rate limit | Theo dõi operation, retry theo backoff hoặc liên hệ vận hành |
-| CLI báo in progress lâu | Provider chậm, operation retry hoặc worker bị kẹt | Dùng cf service và kiểm tra operation/broker logs |
+| Service not found in marketplace | Broker not registered, service not published, or marketplace access restricted | Check `cf marketplace`, broker catalog, and service availability |
+| Plan does not exist | Misspelled plan name or plan does not belong to offering | Run `cf marketplace -s SERVICE` to list plans |
+| Service instance name already exists | Name collision within space | Check `cf services` and choose a distinct name or handle the existing instance |
+| Invalid parameters | Malformed JSON, wrong type, or schema violation | Check JSON and the schema published by the broker |
+| Quota exceeded | Organization/space/provider out of quota | Check quota and plan; do not retry blindly |
+| AsyncRequired | Broker requires async but request disallows incomplete operations | Use platform/CLI supporting async per configuration |
+| ConcurrencyError | Instance has another active provision/update/deprovision | Wait for current operation and retry |
+| PlanChangeNotSupported | Broker disallows changing plans | Keep current plan or use a supported migration process |
+| Provider unavailable | Provider API failing or rate-limiting | Monitor operation, retry with backoff, or contact operations |
+| CLI reports in progress for a long time | Slow provider, retrying operation, or stuck worker | Run `cf service` and inspect operation/broker logs |
 
-Không xóa và tạo lại service instance chỉ để xử lý một update thất bại nếu dữ liệu bên trong có giá trị. Hãy xem trạng thái operation, xác định provider đã thực hiện side effect hay chưa và dùng quy trình retry/reconciliation của broker.
+Do not delete and recreate a service instance just to recover from a failed update if the data inside is valuable. Check the operation status, determine whether the provider already applied side effects, and use the broker's retry/reconciliation workflow.
 
-## 13. Quy trình thực hành hoàn chỉnh
+## 13. End-to-End Practical Workflow
 
-Một quy trình mẫu từ kiểm tra marketplace đến cập nhật service:
+A sample workflow from inspecting the marketplace to updating a service:
 
-1. Đăng nhập Cloud Foundry và target đúng organization/space.
-2. Xem service offering và plan bằng cf marketplace.
-3. Đọc schema parameters và chính sách plan của broker.
-4. Tạo file JSON parameters nếu cần.
-5. Chạy cf create-service để tạo service instance.
-6. Theo dõi bằng cf service INSTANCE cho đến khi operation hoàn tất.
-7. Bind service vào ứng dụng nếu cần credentials.
-8. Khi có nhu cầu tăng dung lượng hoặc đổi plan, xác nhận capability update.
-9. Chạy cf update-service với -c và/hoặc -p.
-10. Theo dõi operation đến terminal state.
-11. Kiểm tra lại service và ứng dụng để xác nhận cấu hình mới hoạt động.
+1. Log in to Cloud Foundry and target the right organization/space.
+2. Inspect service offerings and plans with `cf marketplace`.
+3. Review the broker's parameter schema and plan policies.
+4. Create a JSON parameters file if needed.
+5. Run `cf create-service` to create the service instance.
+6. Monitor with `cf service INSTANCE` until the operation completes.
+7. Bind the service to an application if credentials are needed.
+8. When storage increases or plan changes are needed, verify update capability.
+9. Run `cf update-service` with `-c` and/or `-p`.
+10. Monitor the operation until it reaches a terminal state.
+11. Re-verify the service and application to confirm the new configuration works.
 
-Ví dụ command liên tiếp:
+Sequential example commands:
 
     cf target -o engineering -s production
     cf marketplace -s postgresql
@@ -370,44 +370,44 @@ Ví dụ command liên tiếp:
     cf update-service orders-db -p high-availability -c ./orders-db-upgrade.json
     cf service orders-db
 
-Các lệnh trên là ví dụ minh họa. Tên service, plan, parameters, CLI flags và khả năng update phụ thuộc catalog broker, phiên bản Cloud Foundry CLI và cấu hình platform.
+The commands above are illustrative examples. Service names, plans, parameters, CLI flags, and update capabilities depend on the broker catalog, Cloud Foundry CLI version, and platform configuration.
 
-## 14. Kiểm thử luồng CLI và broker
+## 14. Testing the CLI and Broker Flow
 
-Ở cấp platform/broker, nên kiểm tra:
+At the platform/broker level, test:
 
-1. Marketplace hiển thị đúng service và plan từ catalog.
-2. create-service với service/plan hợp lệ tạo đúng service instance trong đúng organization/space.
-3. Broker nhận đúng service_id, plan_id, context và parameters.
-4. Parameters sai schema bị từ chối trước khi tạo side effect.
-5. Provision sync trả kết quả thành công; provision async trả 202 và operation ID.
-6. last_operation phản ánh in progress, succeeded và failed chính xác.
-7. update-service chỉ đổi parameters khi request không gửi plan đích.
-8. Đổi plan được chấp nhận khi service công bố plan update và transition hợp lệ.
-9. Plan không hỗ trợ update bị từ chối mà không ghi plan đích vào instance.
-10. Hai update đồng thời trên cùng instance được điều phối; request xung đột nhận lỗi phù hợp.
-11. Retry request không tạo service instance trùng.
-12. Provider timeout được xử lý bằng idempotency và reconciliation.
-13. Binding sau provision trả credentials đúng và không lộ secret trong log.
-14. CLI nhắm đúng organization/space và service instance name.
+1. Marketplace displays accurate services and plans from the catalog.
+2. `create-service` with valid service/plan creates the instance in the right organization/space.
+3. Broker receives exact `service_id`, `plan_id`, `context`, and `parameters`.
+4. Invalid schema parameters are rejected before causing side effects.
+5. Sync provision returns completion; async provision returns 202 and an operation ID.
+6. `last_operation` accurately reflects `in progress`, `succeeded`, and `failed`.
+7. `update-service` changes only parameters when the request sends no target plan.
+8. Plan changes are accepted when the service advertises plan updates and the transition is valid.
+9. Unsupported plan changes are rejected without writing the target plan onto the instance.
+10. Two concurrent updates on the same instance are coordinated; conflicting requests receive an appropriate error.
+11. Request retries do not create duplicate service instances.
+12. Provider timeouts are handled via idempotency and reconciliation.
+13. Binding after provision returns valid credentials without leaking secrets into logs.
+14. CLI targets the right organization/space and service instance name.
 
-Có thể dùng integration test với provider giả lập để kiểm tra timeout, quota, plan transition, async polling và operation conflict mà không cần tạo tài nguyên cloud thật cho mọi trường hợp.
+Integration tests with a mock/simulated provider can verify timeouts, quotas, plan transitions, async polling, and operation conflicts without provisioning real cloud resources for every case.
 
-## 15. Lỗi thường gặp khi thiết kế broker cho Cloud Foundry
+## 15. Common Broker Design Mistakes for Cloud Foundry
 
-| Lỗi thiết kế | Tác động | Cách khắc phục |
+| Design Mistake | Impact | Fix |
 |---|---|---|
-| Dùng service instance name làm khóa toàn cục | Trùng tên giữa các space/organization | Dùng GUID và platform scope |
-| Catalog hiển thị plan nhưng broker không xử lý được | create-service thất bại ở runtime | Giữ catalog đồng bộ với khả năng thật |
-| Nhận mọi parameters mà không validate | Cấu hình provider không an toàn hoặc vượt quota | Schema validation theo service/plan và operation |
-| Coi update parameters giống plan update | Từ chối nhầm hoặc đổi plan sai | Tách logic parameters update và plan transition |
-| Công bố plan_updateable quá mức | Platform cho phép thao tác broker không hỗ trợ | Chỉ công bố capability đã triển khai |
-| Trả 202 trước khi lưu operation | Platform polling không tìm thấy công việc | Commit operation và outbox trước response |
-| Không kiểm soát operation đồng thời | Update/deprovision phá hủy lẫn nhau | Claim instance nguyên tử và trả conflict |
-| Cập nhật plan_id trước khi provider thành công | Trạng thái broker lệch provider | Commit cấu hình đích sau khi xác nhận |
-| Không lưu external resource ID | Khó update, deprovision hoặc reconcile | Lưu provider resource reference bền vững |
-| Xem CLI command return là provider đã sẵn sàng | Ứng dụng bind khi tài nguyên chưa hoàn tất | Theo dõi service instance operation |
+| Using service instance name as a global key | Collisions across spaces/organizations | Use GUIDs and platform scope |
+| Catalog lists a plan the broker cannot handle | `create-service` fails at runtime | Keep catalog aligned with real capabilities |
+| Accepting all parameters without validation | Unsafe provider configuration or quota overruns | Schema validation per service/plan and operation |
+| Treating parameter updates like plan updates | Wrongly rejects or changes plans improperly | Separate parameter-update logic from plan transitions |
+| Over-advertising `plan_updateable` | Platform permits operations the broker does not support | Only advertise implemented capabilities |
+| Returning 202 before saving the operation | Platform polling fails to find the job | Commit operation and outbox before responding |
+| Not guarding concurrent operations | Updates/deprovisions corrupt each other | Atomically claim the instance and return conflict |
+| Updating `plan_id` before provider succeeds | Broker state diverges from provider | Commit target config after confirmation |
+| Not storing external resource IDs | Hard to update, deprovision, or reconcile | Persist provider resource references durably |
+| Treating CLI command return as provider readiness | Apps bind before resources finish provisioning | Monitor the service instance operation |
 
-## 16. Kết luận
+## 16. Conclusion
 
-cf create-service tạo service instance từ service offering và plan trong marketplace; cf update-service thay đổi parameters hoặc plan nếu broker hỗ trợ. Cloud Foundry CLI gửi yêu cầu đến Cloud Controller, rồi Cloud Controller gọi Spring Cloud Service Broker theo OSB API. Broker validate request, quản lý operation và điều khiển provider. Khi thao tác bất đồng bộ, platform theo dõi last_operation; người dùng có thể xem trạng thái qua cf service và dùng --wait nếu CLI/platform hỗ trợ. Để luồng vận hành đáng tin cậy, broker cần công bố catalog đúng thực tế, validate parameters, kiểm tra plan update capability, bảo vệ concurrency và chỉ cập nhật trạng thái instance sau khi provider xác nhận kết quả.
+`cf create-service` creates a service instance from a marketplace service offering and plan; `cf update-service` updates parameters or plans when supported by the broker. The Cloud Foundry CLI sends requests to Cloud Controller, which then calls Spring Cloud Service Broker via the OSB API. The broker validates requests, manages operations, and drives the provider. For asynchronous operations, the platform polls `last_operation`; users can check status via `cf service` and use `--wait` if supported by the CLI/platform. To make operations reliable, the broker must publish an accurate catalog, validate parameters, check plan update capabilities, enforce concurrency control, and update instance state only after the provider confirms the outcome.

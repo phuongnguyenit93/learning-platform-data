@@ -1,16 +1,16 @@
-# Giá trị NULL, MISSING và logic điều kiện trong Couchbase SQL++
+# NULL, MISSING Values, and Conditional Logic in Couchbase SQL++
 
-> **Mục tiêu:** Phân biệt trường JSON có giá trị `null` với trường không tồn tại; hiểu logic bốn giá trị của SQL++ (`TRUE`, `FALSE`, `NULL`, `MISSING`); lựa chọn đúng `IS NULL`, `IS MISSING`, `IS VALUED`, các hàm xử lý giá trị thiếu và điều kiện `WHERE` trong Spring Data Couchbase.
+> **Goal:** Distinguish a JSON field with a `null` value from a non-existent field; understand SQL++ four-valued logic (`TRUE`, `FALSE`, `NULL`, `MISSING`); and correctly choose `IS NULL`, `IS MISSING`, `IS VALUED`, missing-value handling functions, and `WHERE` predicates in Spring Data Couchbase.
 
-Trong **SPRING_DATA_COUCHBASE**, document mapping giúp chuyển đối tượng Java thành JSON document. Trái với bảng quan hệ có cấu trúc cột cố định, các document trong cùng collection Couchbase có thể chứa những tập thuộc tính khác nhau. Hai document cùng đại diện cho sản phẩm, nhưng một document có `discount: null` trong khi document kia **không có** trường `discount`. Sự khác biệt này ảnh hưởng đến truy vấn SQL++, dữ liệu trả về cho Java và thiết kế chỉ mục.
+In **SPRING_DATA_COUCHBASE**, document mapping converts Java objects into JSON documents. Unlike relational tables with fixed columns, documents in the same Couchbase collection can contain different sets of attributes. Two documents may both represent products, yet one has `discount: null` while the other **does not have** the `discount` field at all. This difference affects SQL++ queries, data returned to Java, and index design.
 
-SQL++ là tên hiện dùng của ngôn ngữ truy vấn Couchbase, trước đây thường được gọi là **N1QL**. Ngữ nghĩa của `NULL` và `MISSING` là đặc điểm quan trọng của SQL++ khi truy vấn dữ liệu JSON. Những biểu thức `#{#n1ql...}` trong Spring Data Couchbase vẫn giữ tên lịch sử nhưng tạo ra truy vấn SQL++.
+SQL++ is the current name of the Couchbase query language, formerly commonly known as **N1QL**. The semantics of `NULL` and `MISSING` are an essential feature of SQL++ when querying JSON data. Expressions like `#{#n1ql...}` in Spring Data Couchbase retain the historical name but generate SQL++ queries.
 
-## 1. Mô hình dữ liệu: `NULL` không phải `MISSING`
+## 1. Data Model: `NULL` Is Not `MISSING`
 
-Giả sử hệ thống bán hàng sử dụng bucket `catalog`, scope `commerce` và collection `products`. Mỗi JSON sau là nội dung của một document riêng; các ID được Couchbase quản lý ngoài JSON body.
+Suppose the e-commerce system uses bucket `catalog`, scope `commerce`, and collection `products`. Each JSON snippet below is the body of a separate document; IDs are managed by Couchbase outside the JSON body.
 
-**ID: `product::KB-101` — có trường `discount` nhưng giá trị `null`**
+**ID: `product::KB-101` — has the `discount` field with value `null`**
 
 ```json
 {
@@ -27,7 +27,7 @@ Giả sử hệ thống bán hàng sử dụng bucket `catalog`, scope `commerce
 }
 ```
 
-**ID: `product::KB-102` — thiếu trường `discount`**
+**ID: `product::KB-102` — missing the `discount` field**
 
 ```json
 {
@@ -42,7 +42,7 @@ Giả sử hệ thống bán hàng sử dụng bucket `catalog`, scope `commerce
 }
 ```
 
-**ID: `product::MS-201` — có `discount = 0`**
+**ID: `product::MS-201` — has `discount = 0`**
 
 ```json
 {
@@ -56,7 +56,7 @@ Giả sử hệ thống bán hàng sử dụng bucket `catalog`, scope `commerce
 }
 ```
 
-**ID: `product::MS-202` — có số giảm giá thực sự, nhưng `stock = null`**
+**ID: `product::MS-202` — has an actual discount number, but `stock = null`**
 
 ```json
 {
@@ -73,7 +73,7 @@ Giả sử hệ thống bán hàng sử dụng bucket `catalog`, scope `commerce
 }
 ```
 
-**ID: `product::HS-301` — thiếu `discount`, `active = null`**
+**ID: `product::HS-301` — missing `discount`, `active = null`**
 
 ```json
 {
@@ -86,21 +86,21 @@ Giả sử hệ thống bán hàng sử dụng bucket `catalog`, scope `commerce
 }
 ```
 
-Ba trạng thái cần nhận diện:
+Three states to recognize:
 
-| Tình huống | Trong document JSON | Khi truy cập `p.discount` |
+| Scenario | In the JSON Document | When Accessing `p.discount` |
 | --- | --- | --- |
-| Thuộc tính tồn tại, giá trị không xác định | `"discount": null` | `NULL` |
-| Thuộc tính không tồn tại | Không có khóa `discount` | `MISSING` |
-| Thuộc tính có giá trị bằng không | `"discount": 0` | Số `0`, không phải `NULL` hay `MISSING` |
+| Property exists, value is unknown | `"discount": null` | `NULL` |
+| Property does not exist | No `discount` key | `MISSING` |
+| Property has a zero value | `"discount": 0` | Number `0`, neither `NULL` nor `MISSING` |
 
-**`MISSING` không phải một giá trị hợp lệ của JSON để lưu trực tiếp như `"discount": MISSING`.** Đây là trạng thái trong mô hình đánh giá biểu thức của SQL++ khi thiếu đường dẫn hoặc không tìm thấy giá trị. Trong khi đó, `null` là giá trị JSON hợp lệ và có thể được lưu.
+**`MISSING` is not a valid JSON value that can be stored directly like `"discount": MISSING`.** It is a state in the SQL++ expression evaluation model when a path is absent or a value cannot be found. Meanwhile, `null` is a valid JSON value and can be stored.
 
-Những chuỗi `""`, số `0`, Boolean `false`, mảng `[]` hay object `{}` đều là **giá trị hiện diện**. Chúng không trở thành `NULL` hoặc `MISSING` chỉ vì “rỗng”, “bằng không” hay “sai”.
+Strings `""`, number `0`, Boolean `false`, array `[]`, or object `{}` are all **present values**. They do not become `NULL` or `MISSING` just because they are "empty", "zero", or "false".
 
-## 2. Trường thiếu ảnh hưởng đến phép chiếu `SELECT` như thế nào?
+## 2. How Do Missing Fields Affect `SELECT` Projections?
 
-Chạy SQL++ qua Couchbase Query Workbench:
+Run SQL++ via Couchbase Query Workbench:
 
 ```sql
 SELECT p.sku, p.discount
@@ -109,7 +109,7 @@ WHERE p.sku IN ["KB-101", "KB-102"]
 ORDER BY p.sku;
 ```
 
-Kết quả được mô tả như sau:
+The result looks like:
 
 ```json
 [
@@ -123,13 +123,13 @@ Kết quả được mô tả như sau:
 ]
 ```
 
-`KB-101` có khóa `discount` với giá trị `null`. `KB-102` không có khóa này trong hàng kết quả vì phép chiếu của biểu thức `p.discount` trả về `MISSING`; trường có giá trị `MISSING` thường bị **bỏ qua khi dựng object kết quả**. Đây là sự khác nhau quan sát được ở JSON response, không chỉ là chi tiết nội bộ của SQL++.
+`KB-101` has the `discount` key with value `null`. `KB-102` does not have this key in its result row because projecting `p.discount` evaluates to `MISSING`; fields evaluating to `MISSING` are typically **omitted when constructing the result object**. This is an observable difference in the JSON response, not merely an internal SQL++ detail.
 
-Nếu muốn kết quả **luôn chứa** một khóa `discount` với giá trị mặc định, có thể dùng hàm `IFMISSINGORNULL` hoặc `COALESCE` sẽ học ở phần sau. Tuy nhiên, thay thế mặc định làm mất thông tin “vốn thiếu trường hay vốn có giá trị null”, nên cần xác định ý nghĩa nghiệp vụ trước.
+If you want the result to **always contain** a `discount` key with a default value, you can use `IFMISSINGORNULL` or `COALESCE`, covered later. However, substituting a default loses the distinction between "originally missing field" and "originally null value", so clarify the business meaning first.
 
-### Trường lồng nhau cũng có thể `MISSING`
+### Nested Fields Can Also Be `MISSING`
 
-SQL++ truy cập object bằng dấu chấm:
+SQL++ accesses objects using dot notation:
 
 ```sql
 SELECT p.sku, p.shipping.method AS shippingMethod,
@@ -137,16 +137,16 @@ SELECT p.sku, p.shipping.method AS shippingMethod,
 FROM `catalog`.`commerce`.`products` AS p;
 ```
 
-- Ở `KB-101`, `p.shipping.fee` trả về `NULL` vì `fee` tồn tại và bằng `null`.
-- Ở `KB-102`, `p.shipping.fee` là `MISSING` vì object `shipping` thiếu trường `fee`.
-- Ở `HS-301`, `p.shipping.method` và `p.shipping.fee` đều `MISSING` vì `shipping` là object rỗng.
-- Ở `MS-201`, `shipping` là `NULL`, nên không thể coi `p.shipping.method` là thuộc tính tồn tại. Cần bảo vệ truy vấn bằng kiểm tra object/đường dẫn trước khi dựa vào giá trị.
+- In `KB-101`, `p.shipping.fee` returns `NULL` because `fee` exists and equals `null`.
+- In `KB-102`, `p.shipping.fee` is `MISSING` because the `shipping` object lacks the `fee` field.
+- In `HS-301`, both `p.shipping.method` and `p.shipping.fee` are `MISSING` because `shipping` is an empty object.
+- In `MS-201`, `shipping` is `NULL`, so `p.shipping.method` cannot be treated as an existing property. Guard queries with object/path checks before relying on the value.
 
-Truy cập `p.noSuchField` không sinh lỗi “cột không tồn tại” giống một số cơ sở dữ liệu quan hệ; SQL++ có thể trả về `MISSING`. Điều này giúp truy vấn JSON linh hoạt, nhưng dễ che giấu lỗi gõ sai tên field.
+Accessing `p.noSuchField` does not raise a "column does not exist" error as in some relational databases; SQL++ can simply return `MISSING`. This makes querying JSON flexible, though it can easily hide field-name typos.
 
-## 3. So sánh với `NULL` hoặc `MISSING`: vì sao `= null` không đủ?
+## 3. Comparing Against `NULL` or `MISSING`: Why `= null` Is Not Enough
 
-Câu truy vấn sau **không phải cách đúng** để tìm mọi document có `discount` bằng null:
+The following query is **not the right way** to find every document where `discount` is null:
 
 ```sql
 SELECT p.sku
@@ -154,51 +154,51 @@ FROM `catalog`.`commerce`.`products` AS p
 WHERE p.discount = null;
 ```
 
-Trong SQL++, với các toán tử so sánh thông thường như `=`, `!=`, `<`, `>`, nếu một toán hạng là `NULL` thì biểu thức có thể trả về `NULL`; nếu một toán hạng là `MISSING` thì có thể trả về `MISSING`. Điều kiện `WHERE` khi đó **không trở thành TRUE**, nên không chọn các document như người mới học thường kỳ vọng. Tương tự, viết `p.discount != null` không diễn đạt đáng tin cậy ý “giá trị tồn tại và không null”.
+In SQL++, with standard comparison operators like `=`, `!=`, `<`, and `>`, if an operand is `NULL` the expression can return `NULL`; if an operand is `MISSING` it can return `MISSING`. The `WHERE` condition then **does not evaluate to TRUE**, so it will not select the documents beginners typically expect. Similarly, writing `p.discount != null` does not reliably express "the value exists and is non-null".
 
-Để kiểm tra sự hiện diện, hãy dùng **họ toán tử `IS`**:
+To check for presence, use the **`IS` operator family**:
 
 ```sql
--- Chỉ các sản phẩm có discount là giá trị JSON null.
+-- Only products where discount is the JSON null value.
 SELECT p.sku
 FROM `catalog`.`commerce`.`products` AS p
 WHERE p.discount IS NULL;
 ```
 
 ```sql
--- Các sản phẩm không có trường discount.
+-- Products that do not have the discount field.
 SELECT p.sku
 FROM `catalog`.`commerce`.`products` AS p
 WHERE p.discount IS MISSING;
 ```
 
 ```sql
--- Trường discount phải tồn tại VÀ có giá trị khác null.
+-- The discount field must exist AND have a non-null value.
 SELECT p.sku
 FROM `catalog`.`commerce`.`products` AS p
 WHERE p.discount IS VALUED;
 ```
 
-Kết quả với bộ dữ liệu mẫu:
+Results with the sample dataset:
 
-| Điều kiện `WHERE` | Các mã sản phẩm được chọn | Giải thích |
+| `WHERE` Condition | Selected SKUs | Explanation |
 | --- | --- | --- |
-| `p.discount IS NULL` | KB-101 | Có trường, giá trị là `null` |
-| `p.discount IS MISSING` | KB-102, HS-301 | Không có trường `discount` |
-| `p.discount IS NOT MISSING` | KB-101, MS-201, MS-202 | Có trường `discount`, kể cả khi giá trị là `null` |
-| `p.discount IS VALUED` | MS-201, MS-202 | Có trường với giá trị `0` hoặc `0.1` |
-| `p.discount IS NOT VALUED` | KB-101, KB-102, HS-301 | Bằng `NULL` hoặc thiếu trường |
+| `p.discount IS NULL` | KB-101 | Has field, value is `null` |
+| `p.discount IS MISSING` | KB-102, HS-301 | Does not have the `discount` field |
+| `p.discount IS NOT MISSING` | KB-101, MS-201, MS-202 | Has the `discount` field, even when the value is `null` |
+| `p.discount IS VALUED` | MS-201, MS-202 | Has field with value `0` or `0.1` |
+| `p.discount IS NOT VALUED` | KB-101, KB-102, HS-301 | Either `NULL` or missing field |
 
-Hai cặp dễ nhầm:
+Two easily confused pairs:
 
-- **`IS NOT MISSING`** chỉ đòi hỏi **trường có mặt**, nên vẫn chấp nhận giá trị `NULL`.
-- **`IS VALUED`** đòi hỏi **trường có mặt và giá trị khác `NULL`**, nên loại cả `NULL` và `MISSING`.
+- **`IS NOT MISSING`** only requires **the field to be present**, so it still accepts a `NULL` value.
+- **`IS VALUED`** requires **the field to be present and non-`NULL`**, so it excludes both `NULL` and `MISSING`.
 
-Trong nghiệp vụ cần khẳng định **có giá trị thực sự**, hãy dùng `IS VALUED`; cần kiểm tra **có trường**, dùng `IS NOT MISSING`; cần tìm cả hai trạng thái chưa xác định, dùng `IS NOT VALUED`. Chỉ dùng `IS NOT NULL` khi đã xác định rõ nó cần xử lý trường `MISSING` như thế nào trong ngữ nghĩa của phiên bản Couchbase đang sử dụng.
+When business logic needs to confirm **an actual value exists**, use `IS VALUED`; when checking **field presence**, use `IS NOT MISSING`; when looking for either unknown state, use `IS NOT VALUED`. Only use `IS NOT NULL` when you have verified how it handles `MISSING` fields under the semantics of the Couchbase version in use.
 
-### `IS VALUED` không có nghĩa là “khác 0”, “khác false”
+### `IS VALUED` Does Not Mean "Non-Zero" or "Not False"
 
-`discount = 0` của MS-201 thỏa `IS VALUED`. Tương tự, `active = false` vẫn là giá trị Boolean hiện diện. Để kiểm tra “chiết khấu dương”, cần thêm điều kiện rõ ràng:
+MS-201's `discount = 0` satisfies `IS VALUED`. Similarly, `active = false` is still a present Boolean value. To check for a "positive discount", add an explicit condition:
 
 ```sql
 SELECT p.sku, p.discount
@@ -207,35 +207,35 @@ WHERE p.discount IS VALUED
   AND p.discount > 0;
 ```
 
-Truy vấn trả về `MS-202`. Với dữ liệu bên ngoài có khả năng sai kiểu, có thể thêm `ISNUMBER(p.discount)` hoặc ràng buộc kiểu/schema để tránh so sánh kiểu không mong đợi.
+This query returns `MS-202`. With external data that might have mismatched types, you can add `ISNUMBER(p.discount)` or enforce type/schema constraints to avoid unexpected cross-type comparisons.
 
-## 4. Logic điều kiện bốn giá trị: `TRUE`, `FALSE`, `NULL` và `MISSING`
+## 4. Four-Valued Conditional Logic: `TRUE`, `FALSE`, `NULL`, and `MISSING`
 
-SQL thông thường sử dụng logic ba giá trị với `TRUE`, `FALSE` và `UNKNOWN/NULL`. SQL++ xử lý JSON nên phải phân biệt thêm `MISSING`. Vì vậy, một **biểu thức điều kiện** trong SQL++ có thể cho ra **bốn trạng thái**: `TRUE`, `FALSE`, `NULL` hoặc `MISSING`.
+Standard SQL uses three-valued logic with `TRUE`, `FALSE`, and `UNKNOWN/NULL`. Because SQL++ processes JSON, it must also distinguish `MISSING`. Therefore, a **conditional expression** in SQL++ can evaluate to **four states**: `TRUE`, `FALSE`, `NULL`, or `MISSING`.
 
-Trong `WHERE`, một document chỉ được giữ lại khi điều kiện đạt **TRUE**. `FALSE`, `NULL` và `MISSING` đều không khiến document đi qua bộ lọc, dù bản chất ba trạng thái đó khác nhau.
+In `WHERE`, a document is retained only when the condition evaluates to **TRUE**. `FALSE`, `NULL`, and `MISSING` all prevent a document from passing the filter, even though the nature of those three states differs.
 
-### `AND`, `OR` và `NOT` không chỉ trả về Boolean
+### `AND`, `OR`, and `NOT` Do Not Only Return Booleans
 
-Một số trường hợp tiêu biểu của bảng chân trị:
+Representative cases from the truth table:
 
-| Biểu thức | Kết quả | Giải thích |
+| Expression | Result | Explanation |
 | --- | --- | --- |
-| `TRUE AND TRUE` | `TRUE` | Hai vế đều đúng |
-| `TRUE AND NULL` | `NULL` | Chưa xác định vế thứ hai |
-| `TRUE AND MISSING` | `MISSING` | Vế thứ hai thiếu |
-| `FALSE AND NULL` | `FALSE` | Một vế sai là đủ kết luận cả biểu thức sai |
-| `FALSE AND MISSING` | `FALSE` | Vế sai quyết định kết quả |
-| `TRUE OR MISSING` | `TRUE` | Một vế đúng là đủ |
-| `FALSE OR NULL` | `NULL` | Không có vế đúng; còn giá trị chưa xác định |
-| `FALSE OR MISSING` | `MISSING` | Thiếu thông tin ở vế còn lại |
-| `NULL AND MISSING` | `MISSING` | Thiếu thông tin thắng trong phép `AND` này |
-| `NULL OR MISSING` | `NULL` | Quy tắc kết hợp riêng của `OR` |
-| `NOT TRUE` | `FALSE` | Phủ định Boolean |
-| `NOT NULL` | `NULL` | Phủ định không biến chưa xác định thành đúng |
-| `NOT MISSING` | `MISSING` | Phủ định không biến thiếu trường thành đúng |
+| `TRUE AND TRUE` | `TRUE` | Both sides are true |
+| `TRUE AND NULL` | `NULL` | Second side is unknown |
+| `TRUE AND MISSING` | `MISSING` | Second side is missing |
+| `FALSE AND NULL` | `FALSE` | One false side is enough to conclude the whole expression is false |
+| `FALSE AND MISSING` | `FALSE` | The false side determines the result |
+| `TRUE OR MISSING` | `TRUE` | One true side is enough |
+| `FALSE OR NULL` | `NULL` | Neither side is true; an unknown value remains |
+| `FALSE OR MISSING` | `MISSING` | Information is missing on the other side |
+| `NULL AND MISSING` | `MISSING` | Missing information wins in this `AND` |
+| `NULL OR MISSING` | `NULL` | Specific combination rule of `OR` |
+| `NOT TRUE` | `FALSE` | Boolean negation |
+| `NOT NULL` | `NULL` | Negation does not turn unknown into true |
+| `NOT MISSING` | `MISSING` | Negation does not turn a missing field into true |
 
-Có thể kiểm tra một số biểu thức độc lập trong Query Workbench mà không cần đọc collection:
+You can test standalone expressions in Query Workbench without reading a collection:
 
 ```sql
 SELECT TRUE AND MISSING AS andMissing,
@@ -245,9 +245,9 @@ SELECT TRUE AND MISSING AS andMissing,
        NOT NULL AS notNull;
 ```
 
-Trong kết quả JSON, cột `andMissing` có giá trị `MISSING` có thể **không xuất hiện**; điều đó không có nghĩa phép tính sai. Cột `andFalse` là `false`, `orTrue` là `true`, còn `orNull` và `notNull` là `null`.
+In the JSON output, the `andMissing` column with value `MISSING` may **not appear**; that does not mean the evaluation failed. Column `andFalse` is `false`, `orTrue` is `true`, while `orNull` and `notNull` are `null`.
 
-### Tình huống nghiệp vụ: tìm sản phẩm đang hoạt động hoặc có giảm giá dương
+### Business Scenario: Find Products That Are Active or Have a Positive Discount
 
 ```sql
 SELECT p.sku
@@ -256,19 +256,19 @@ WHERE p.active = true OR p.discount > 0
 ORDER BY p.sku;
 ```
 
-Đánh giá từng document:
+Evaluation per document:
 
-| Sản phẩm | `p.active = true` | `p.discount > 0` | Kết quả `OR` | Có được chọn? |
+| Product | `p.active = true` | `p.discount > 0` | `OR` Result | Selected? |
 | --- | --- | --- | --- | --- |
-| KB-101 | TRUE | NULL | TRUE | Có |
-| KB-102 | TRUE | MISSING | TRUE | Có |
-| MS-201 | FALSE | FALSE | FALSE | Không |
-| MS-202 | TRUE | TRUE | TRUE | Có |
-| HS-301 | NULL | MISSING | NULL | Không |
+| KB-101 | TRUE | NULL | TRUE | Yes |
+| KB-102 | TRUE | MISSING | TRUE | Yes |
+| MS-201 | FALSE | FALSE | FALSE | No |
+| MS-202 | TRUE | TRUE | TRUE | Yes |
+| HS-301 | NULL | MISSING | NULL | No |
 
-Truy vấn trả về KB-101, KB-102 và MS-202. Điểm quan trọng là **`TRUE OR MISSING` vẫn TRUE**, nhưng **`FALSE OR MISSING` không trở thành FALSE**. Cần hiểu biểu thức trước khi đọc kết quả từ `WHERE`.
+The query returns KB-101, KB-102, and MS-202. The key point is that **`TRUE OR MISSING` is still TRUE**, whereas **`FALSE OR MISSING` does not become FALSE**. Understand expression evaluation before interpreting `WHERE` results.
 
-### Vì sao `NOT (discount > 0)` không chọn được các trường thiếu?
+### Why Doesn't `NOT (discount > 0)` Select Missing Fields?
 
 ```sql
 SELECT p.sku
@@ -276,9 +276,9 @@ FROM `catalog`.`commerce`.`products` AS p
 WHERE NOT (p.discount > 0);
 ```
 
-Điều kiện trên chọn `MS-201` vì `discount = 0`, nên `0 > 0` là FALSE và `NOT FALSE` là TRUE. Nó **không** chọn KB-101, KB-102 hay HS-301: biểu thức so sánh của các document đó là `NULL` hoặc `MISSING`; phủ định vẫn giữ tính chưa xác định.
+This condition selects `MS-201` because `discount = 0`, so `0 > 0` is FALSE and `NOT FALSE` is TRUE. It **does not** select KB-101, KB-102, or HS-301: the comparison expression for those documents yields `NULL` or `MISSING`, and negation preserves the unknown state.
 
-Nếu nghiệp vụ thật sự muốn “sản phẩm **không có giảm giá dương**, bao gồm cả chưa khai báo và null”, cần diễn đạt tường minh:
+If the business rule genuinely means "products **without a positive discount**, including undeclared and null", express it explicitly:
 
 ```sql
 SELECT p.sku
@@ -287,11 +287,11 @@ WHERE p.discount IS NOT VALUED
    OR (ISNUMBER(p.discount) AND p.discount <= 0);
 ```
 
-Với dữ liệu mẫu, truy vấn chọn KB-101, KB-102, MS-201 và HS-301. Nếu có document mà `discount` là chuỗi hoặc object, cần xác định chính sách riêng cho dữ liệu sai kiểu, thay vì mặc nhiên xem chúng là giá trị số.
+With the sample data, this query selects KB-101, KB-102, MS-201, and HS-301. If there are documents where `discount` is a string or object, define an explicit policy for wrong-typed data instead of assuming they are numeric.
 
-### Thứ tự ưu tiên khi kết hợp `AND` và `OR`
+### Operator Precedence When Combining `AND` and `OR`
 
-`NOT` có độ ưu tiên cao hơn `AND`, và `AND` cao hơn `OR`. Vì vậy:
+`NOT` has higher precedence than `AND`, and `AND` has higher precedence than `OR`. Therefore:
 
 ```sql
 WHERE p.category = "keyboard"
@@ -299,27 +299,27 @@ WHERE p.category = "keyboard"
    OR p.discount > 0
 ```
 
-được hiểu là `(category = "keyboard" AND active = true) OR (discount > 0)`. Nó có thể trả về sản phẩm không thuộc keyboard nếu có giảm giá dương. Nếu muốn chỉ chọn keyboard nhưng chấp nhận một trong hai điều kiện còn lại:
+is interpreted as `(category = "keyboard" AND active = true) OR (discount > 0)`. It can return products outside the keyboard category if they have a positive discount. If you want only keyboards while accepting either of the other two conditions:
 
 ```sql
 WHERE p.category = "keyboard"
   AND (p.active = true OR p.discount > 0)
 ```
 
-Dùng ngoặc tường minh để tránh lỗi logic, nhất là khi một vài trường có thể `NULL` hoặc `MISSING`.
+Use explicit parentheses to avoid logic errors, especially when some fields can be `NULL` or `MISSING`.
 
-## 5. Hàm xử lý giá trị chưa xác định: `IFMISSING`, `IFNULL`, `IFMISSINGORNULL`
+## 5. Functions for Handling Unknown Values: `IFMISSING`, `IFNULL`, `IFMISSINGORNULL`
 
-SQL++ hỗ trợ các hàm chọn giá trị dự phòng. Ba hàm có tên gần nhau nhưng **khác nhau ở trạng thái cần bỏ qua**.
+SQL++ provides fallback-selection functions. Three functions have similar names but **differ in which states they skip**.
 
-| Hàm | Bỏ qua giá trị nào? | Khi nên dùng |
+| Function | Which Values Are Skipped? | When to Use |
 | --- | --- | --- |
-| `IFMISSING(a, fallback)` | Chỉ `MISSING` | Thay giá trị khi **thiếu trường**, vẫn giữ `NULL` tường minh |
-| `IFNULL(a, fallback)` | Chỉ `NULL` | Thay giá trị `NULL`, vẫn giữ khác biệt với `MISSING` |
-| `IFMISSINGORNULL(a, fallback)` | Cả `NULL` và `MISSING` | Cần giá trị mặc định chung cho hai trạng thái |
-| `COALESCE(a, fallback)` | Cả `NULL` và `MISSING` | Tên thay thế của `IFMISSINGORNULL` |
+| `IFMISSING(a, fallback)` | Only `MISSING` | Provide a value when **a field is missing**, while keeping explicit `NULL` |
+| `IFNULL(a, fallback)` | Only `NULL` | Replace `NULL` values, while preserving distinction from `MISSING` |
+| `IFMISSINGORNULL(a, fallback)` | Both `NULL` and `MISSING` | Need a common default value for both states |
+| `COALESCE(a, fallback)` | Both `NULL` and `MISSING` | Alternative name for `IFMISSINGORNULL` |
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT p.sku,
@@ -330,7 +330,7 @@ FROM `catalog`.`commerce`.`products` AS p
 ORDER BY p.sku;
 ```
 
-Kết quả logic tương ứng với hai trường hợp quan trọng:
+Logical output for the two key cases:
 
 | `p.discount` | `IFMISSING(p.discount, 0)` | `IFNULL(p.discount, 0)` | `IFMISSINGORNULL(p.discount, 0)` |
 | --- | --- | --- | --- |
@@ -339,11 +339,11 @@ Kết quả logic tương ứng với hai trường hợp quan trọng:
 | `0` | `0` | `0` | `0` |
 | `0.1` | `0.1` | `0.1` | `0.1` |
 
-Nếu `ifNull` nhận `MISSING`, khóa này có thể vắng mặt trong object kết quả, dù truy vấn khai báo alias. Khi cần đầu ra JSON ổn định và chính sách mặc định rõ ràng, `IFMISSINGORNULL` hoặc `COALESCE` thường thuận tiện.
+If `ifNull` evaluates to `MISSING`, that key may be omitted from the result object even though the query declares an alias. When you need stable JSON output and a clear default policy, `IFMISSINGORNULL` or `COALESCE` is usually convenient.
 
-### Giá trị mặc định trong `SELECT` và điều kiện trong `WHERE`
+### Default Values in `SELECT` and Conditions in `WHERE`
 
-Giả sử quy ước nghiệp vụ: **không khai báo hoặc null có nghĩa là giảm giá bằng 0**. Có thể chiếu trường tính toán:
+Suppose the business rule states: **undeclared or null means discount equals 0**. You can project a computed field:
 
 ```sql
 SELECT p.sku,
@@ -352,7 +352,7 @@ SELECT p.sku,
 FROM `catalog`.`commerce`.`products` AS p;
 ```
 
-Hoặc lọc theo tỷ lệ giảm giá đã chuẩn hóa:
+Or filter by the normalized discount rate:
 
 ```sql
 SELECT p.sku
@@ -360,11 +360,11 @@ FROM `catalog`.`commerce`.`products` AS p
 WHERE COALESCE(p.discount, 0) >= 0.05;
 ```
 
-Với bộ dữ liệu mẫu, chỉ MS-202 đáp ứng. **Giá trị mặc định là quyết định nghiệp vụ**, không phải quy tắc Couchbase tự suy đoán. Trong hệ thống kế toán hay vận hành, `NULL` có thể mang nghĩa “chưa duyệt” còn `MISSING` mang nghĩa “chưa áp dụng”; không nên tự động hợp nhất chúng nếu cần giữ vết trạng thái.
+With the sample dataset, only MS-202 matches. **Default values are a business decision**, not a rule Couchbase infers automatically. In accounting or operations systems, `NULL` might mean "pending approval" while `MISSING` means "not applicable"; do not automatically merge them if you need to preserve state history.
 
-### `NULLIF`: biến một giá trị đặc biệt thành `NULL`
+### `NULLIF`: Turning a Specific Value into `NULL`
 
-`NULLIF(a, b)` trả về `NULL` khi `a` bằng `b`; còn lại trả về `a` (với các quy tắc đặc biệt khi đầu vào là `NULL/MISSING`). Ví dụ:
+`NULLIF(a, b)` returns `NULL` when `a` equals `b`; otherwise it returns `a` (with special rules when inputs are `NULL/MISSING`). Example:
 
 ```sql
 SELECT p.sku,
@@ -372,11 +372,11 @@ SELECT p.sku,
 FROM `catalog`.`commerce`.`products` AS p;
 ```
 
-`MS-201` có `discount = 0` nên `nonZeroDiscount` là `NULL`. Hàm này hữu ích khi giá trị `0` được định nghĩa là ký hiệu “không có chiết khấu”, nhưng cần thận trọng vì thay đổi ngữ nghĩa và phép chiếu dữ liệu.
+`MS-201` has `discount = 0`, so `nonZeroDiscount` is `NULL`. This function is useful when `0` is defined as a sentinel for "no discount", though it should be used carefully since it alters semantics and projected data.
 
-## 6. `CASE WHEN`: phân loại rõ trạng thái trước khi áp dụng quy tắc
+## 6. `CASE WHEN`: Explicitly Classifying States Before Applying Rules
 
-Khi `NULL` và `MISSING` mang hai nghĩa khác nhau, dùng dạng **searched CASE** sẽ dễ kiểm soát hơn:
+When `NULL` and `MISSING` carry two distinct meanings, using the **searched CASE** form gives better control:
 
 ```sql
 SELECT p.sku,
@@ -390,7 +390,7 @@ FROM `catalog`.`commerce`.`products` AS p
 ORDER BY p.sku;
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 | `sku` | `discountState` |
 | --- | --- |
@@ -400,17 +400,17 @@ Kết quả dự kiến:
 | MS-202 | `positive-discount` |
 | HS-301 | `not-provided` |
 
-Thứ tự các nhánh giúp phân biệt thiếu trường, giá trị null và giá trị 0 trước khi đi vào `ELSE`. Với dữ liệu có nhiều kiểu khác nhau, có thể bổ sung `WHEN NOT ISNUMBER(p.discount) THEN "invalid-type"` trước `ELSE`.
+The branch order distinguishes a missing field, a null value, and a zero value before reaching `ELSE`. With heterogeneous data types, you can insert `WHEN NOT ISNUMBER(p.discount) THEN "invalid-type"` before `ELSE`.
 
-**Không nên** thay bằng `CASE p.discount WHEN NULL THEN ...` và mong tìm được trạng thái NULL theo so sánh bằng thông thường. Hãy dùng `WHEN p.discount IS NULL` hay `WHEN p.discount IS MISSING` để biểu đạt rõ hai trường hợp.
+**Do not** replace this with `CASE p.discount WHEN NULL THEN ...` expecting to match NULL via ordinary equality. Use `WHEN p.discount IS NULL` or `WHEN p.discount IS MISSING` to express both cases unambiguously.
 
-Nếu dùng `CASE` không có `ELSE` và không nhánh `WHEN` nào đúng, kết quả mặc định là `NULL`. Do đó, một nhánh `ELSE` có ý nghĩa nên được khai báo khi API muốn mã trạng thái luôn hiện diện.
+If a `CASE` has no `ELSE` and no `WHEN` branch matches, the default result is `NULL`. Therefore, declare a meaningful `ELSE` branch whenever the API expects a status code to always be present.
 
-## 7. Thiết kế điều kiện an toàn với dữ liệu JSON không đồng nhất
+## 7. Designing Safe Conditions for Heterogeneous JSON Data
 
-Hãy chuyển yêu cầu nghiệp vụ thành điều kiện rõ ràng thay vì suy đoán `NULL` và `MISSING` đồng nghĩa. Bốn câu hỏi sau thường xuyên xuất hiện trong ứng dụng:
+Translate business requirements into explicit conditions rather than assuming `NULL` and `MISSING` mean the same thing. The following four questions arise frequently in applications:
 
-### Chỉ lấy sản phẩm có trường thông tin giao hàng
+### Only Retrieve Products Having a Shipping Info Field
 
 ```sql
 SELECT p.sku
@@ -418,9 +418,9 @@ FROM `catalog`.`commerce`.`products` AS p
 WHERE p.shipping IS NOT MISSING;
 ```
 
-Trong dữ liệu mẫu, cả năm document đều có trường `shipping`, kể cả `MS-201` có `shipping: null` và `HS-301` có `shipping: {}`. Truy vấn trả lời đúng câu hỏi “có trường”, **không khẳng định** trường chứa một object sử dụng được.
+In the sample data, all five documents have the `shipping` field, including `MS-201` with `shipping: null` and `HS-301` with `shipping: {}`. This query accurately answers "has the field", **not** whether the field holds a usable object.
 
-Nếu cần một object có giá trị và đủ thông tin:
+If you need an object that has a value and complete details:
 
 ```sql
 SELECT p.sku
@@ -429,9 +429,9 @@ WHERE ISOBJECT(p.shipping)
   AND p.shipping.method IS VALUED;
 ```
 
-Truy vấn chọn KB-101, KB-102 và MS-202. `ISOBJECT(...)` là hàm kiểm tra kiểu; `IS VALUED` yêu cầu `method` tồn tại và không null. Riêng `HS-301` có `shipping: {}` nhưng thiếu `method`, nên bị loại.
+This query selects KB-101, KB-102, and MS-202. `ISOBJECT(...)` is a type-checking function; `IS VALUED` requires `method` to exist and be non-null. `HS-301` has `shipping: {}` but lacks `method`, so it is excluded.
 
-### Chỉ lấy sản phẩm đang hoạt động
+### Only Retrieve Active Products
 
 ```sql
 SELECT p.sku
@@ -439,11 +439,11 @@ FROM `catalog`.`commerce`.`products` AS p
 WHERE p.active = true;
 ```
 
-Truy vấn chọn KB-101, KB-102, MS-202. `MS-201` có `active: false` nên không được chọn; `HS-301` có `active: null` cũng không được chọn. Khi cần phân biệt “đã tắt” với “chưa xác định”, hãy giữ `false` và `null` là hai trạng thái khác nhau trong schema, DTO và truy vấn.
+This query selects KB-101, KB-102, and MS-202. `MS-201` has `active: false` and is not selected; `HS-301` has `active: null` and is also not selected. When you need to distinguish "disabled" from "undetermined", keep `false` and `null` as two separate states across schema, DTOs, and queries.
 
-### Đặt mặc định cho Boolean khi nghiệp vụ cho phép
+### Defaulting a Boolean When Business Rules Allow
 
-Giả sử quy ước: sản phẩm thiếu trạng thái hoạt động hoặc trạng thái là null thì xem như **không hoạt động**:
+Suppose the rule says: a product missing an active status or having a null status is considered **inactive**:
 
 ```sql
 SELECT p.sku,
@@ -451,9 +451,9 @@ SELECT p.sku,
 FROM `catalog`.`commerce`.`products` AS p;
 ```
 
-Giá trị `effectiveActive` của HS-301 trở thành `false`, trong khi không làm thay đổi JSON gốc. Nếu `NULL` nghĩa là “đang chờ duyệt” và khác `false` nghĩa là “đã vô hiệu hóa”, không nên gộp cả hai giá trị vào cùng trạng thái.
+The `effectiveActive` value for HS-301 becomes `false`, without modifying the original JSON. If `NULL` means "pending review" and differs from `false` meaning "disabled", do not collapse both values into the same state.
 
-### Tìm sản phẩm chưa khai báo hoặc đã bỏ trống phí giao hàng
+### Find Products With Undeclared or Blank Shipping Fee
 
 ```sql
 SELECT p.sku
@@ -461,27 +461,27 @@ FROM `catalog`.`commerce`.`products` AS p
 WHERE p.shipping.fee IS NOT VALUED;
 ```
 
-Kết quả là KB-101 (phí null), KB-102 (thiếu phí), MS-201 (shipping null) và HS-301 (shipping rỗng). MS-202 có `fee: 30000` nên không thỏa. Nếu nghiệp vụ chỉ muốn phí giao hàng **bằng null một cách tường minh**, không được gộp cả trường hợp thiếu phí và object cha thiếu dữ liệu: cần kiểm tra cụ thể từng tầng.
+The result includes KB-101 (fee is null), KB-102 (fee is missing), MS-201 (shipping is null), and HS-301 (shipping is empty). MS-202 has `fee: 30000` and does not match. If the business rule specifically requires shipping fee to be **explicitly null**, do not lump together missing fee and missing parent object: inspect each level explicitly.
 
-### Kiểu JSON và toán tử điều kiện
+### JSON Types and Conditional Operators
 
-`0`, `false`, `""`, `[]` và `{}` không phải `NULL` hay `MISSING`. Một số biểu thức điều kiện trong SQL++ diễn giải các giá trị không phải Boolean theo quy tắc truthiness, nhưng trong mã nghiệp vụ nên **so sánh tường minh** để dễ bảo trì:
+`0`, `false`, `""`, `[]`, and `{}` are neither `NULL` nor `MISSING`. Some conditional expressions in SQL++ interpret non-Boolean values via truthiness rules, but in business code you should **compare explicitly** for maintainability:
 
 ```sql
--- Rõ nghĩa: số lượng phải là số và lớn hơn 0.
+-- Explicit: stock must be a number and greater than 0.
 WHERE ISNUMBER(p.stock) AND p.stock > 0
 
--- Rõ nghĩa: trạng thái phải là Boolean true.
+-- Explicit: active status must be Boolean true.
 WHERE p.active = true
 ```
 
-Điều kiện `p.stock IS VALUED` chỉ chứng minh có giá trị; nếu `stock` là chuỗi `"10"` hoặc mảng `[]`, nó vẫn được coi là có giá trị. Muốn kiểm tra loại dữ liệu, dùng các hàm như `ISNUMBER(...)`, `ISSTRING(...)`, `ISBOOLEAN(...)`, `ISARRAY(...)` và `ISOBJECT(...)`.
+The condition `p.stock IS VALUED` only proves a value exists; if `stock` is the string `"10"` or array `[]`, it is still considered valued. To check data types, use functions like `ISNUMBER(...)`, `ISSTRING(...)`, `ISBOOLEAN(...)`, `ISARRAY(...)`, and `ISOBJECT(...)`.
 
-## 8. Từ SQL++ sang Spring Data Couchbase Repository
+## 8. From SQL++ to Spring Data Couchbase Repositories
 
-Spring Data Couchbase cho phép truy vấn trực tiếp bằng `@Query` trên Repository. Khi phương thức trả về **full entity**, dùng `#{#n1ql.selectEntity}` để sinh phần `SELECT/FROM` phù hợp với metadata ánh xạ; thêm `#{#n1ql.filter}` để hạn chế document theo kiểu entity do Spring Data quản lý.
+Spring Data Couchbase allows direct queries via `@Query` on a Repository. When a method returns **full entities**, use `#{#n1ql.selectEntity}` to generate the `SELECT/FROM` clause matching mapping metadata; add `#{#n1ql.filter}` to restrict documents to the entity type managed by Spring Data.
 
-Giả sử Spring Boot đã được cấu hình kết nối đến bucket `catalog`; entity đặt trong scope `commerce`, collection `products`:
+Suppose Spring Boot is configured to connect to bucket `catalog`; the entity resides in scope `commerce`, collection `products`:
 
 ```java
 import java.math.BigDecimal;
@@ -507,13 +507,13 @@ public class Product {
 
     public Product() {}
 
-    // Bổ sung getter/setter, constructor hoặc accessors phù hợp dự án.
+    // Add getters/setters, constructors, or accessors suitable for your project.
 }
 ```
 
-Chọn `BigDecimal` cho giá trị tài chính; `Boolean`, `Integer` là wrapper cho phép biểu diễn `null` trong Java. Chọn primitive như `boolean` thường không thể biểu diễn trạng thái chưa xác định. Tuy nhiên, **wrapper `null` ở Java không tự phân biệt được** JSON có trường với giá trị `null` hay không có trường ấy.
+Choose `BigDecimal` for financial values; `Boolean` and `Integer` are wrapper types that can represent `null` in Java. Primitives like `boolean` typically cannot represent an unknown state. However, **a `null` wrapper in Java cannot by itself distinguish** whether the JSON had the field with value `null` or lacked the field altogether.
 
-Repository với các câu truy vấn thể hiện đúng nghiệp vụ:
+A Repository with queries expressing the business rules accurately:
 
 ```java
 import java.math.BigDecimal;
@@ -526,22 +526,22 @@ import org.springframework.data.repository.query.Param;
 public interface ProductRepository
         extends CouchbaseRepository<Product, String> {
 
-    // Trường discount hoàn toàn không có trong JSON document.
+    // The discount field is completely absent from the JSON document.
     @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
          + "AND discount IS MISSING")
     List<Product> findWithoutDiscountField();
 
-    // Trường discount có giá trị JSON null.
+    // The discount field has the JSON null value.
     @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
          + "AND discount IS NULL")
     List<Product> findWithExplicitNullDiscount();
 
-    // Cả hai trường hợp NULL và MISSING đều được xem là chưa có giá trị.
+    // Both NULL and MISSING cases are treated as having no value.
     @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
          + "AND discount IS NOT VALUED")
     List<Product> findWithoutEffectiveDiscount();
 
-    // Quy ước nghiệp vụ: cả NULL và MISSING tương đương giá trị mặc định 0.
+    // Business convention: both NULL and MISSING default to 0.
     @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
          + "AND COALESCE(discount, 0) >= $minDiscount")
     List<Product> findWithEffectiveDiscountAtLeast(
@@ -549,7 +549,7 @@ public interface ProductRepository
 }
 ```
 
-Để tìm sản phẩm giảm giá từ `5%` trở lên, gọi:
+To find products discounted at `5%` or more, call:
 
 ```java
 List<Product> discounted = repository.findWithEffectiveDiscountAtLeast(
@@ -557,55 +557,55 @@ List<Product> discounted = repository.findWithEffectiveDiscountAtLeast(
 );
 ```
 
-Với bộ dữ liệu mẫu và kiểu mapping tương ứng, chỉ MS-202 có `discount = 0.1`. Giá trị `$minDiscount` được ràng buộc dưới dạng tham số SQL++: không ghép dữ liệu người dùng vào câu truy vấn bằng phép cộng chuỗi.
+With the sample dataset and matching mapping, only MS-202 has `discount = 0.1`. The value `$minDiscount` is bound as a SQL++ parameter: never concatenate user input into queries using string addition.
 
-**Cần phân biệt ba lớp:**
+**Distinguish three layers:**
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| `@Query("...")` | Khai báo truy vấn trên Repository |
-| `#{#n1ql.selectEntity}` và `#{#n1ql.filter}` | Spring Data thay thế qua SpEL trước khi gửi câu SQL++ |
-| `IS NULL`, `IS MISSING`, `IS VALUED`, `COALESCE` | Couchbase Query Service đánh giá trên JSON document |
-| `$minDiscount` | Giá trị tham số truy vấn được ràng buộc từ Java `@Param` |
+| `@Query("...")` | Declares the query on the Repository |
+| `#{#n1ql.selectEntity}` and `#{#n1ql.filter}` | Spring Data substitutes these via SpEL before sending the SQL++ statement |
+| `IS NULL`, `IS MISSING`, `IS VALUED`, `COALESCE` | Couchbase Query Service evaluates these on JSON documents |
+| `$minDiscount` | Query parameter value bound from Java `@Param` |
 
-Các biến `#n1ql` là tên API lịch sử. Không dán nguyên `#{#n1ql.selectEntity}` vào Query Workbench và mong Couchbase hiểu biểu thức này.
+The `#n1ql` variables are historical API names. Do not paste raw `#{#n1ql.selectEntity}` into Query Workbench expecting Couchbase to understand the expression.
 
-### Lưu ý khi tự chèn document bằng Workbench hoặc SDK
+### Note When Manually Inserting Documents via Workbench or SDK
 
-JSON mẫu trong bài cố ý tập trung vào trường nghiệp vụ, nên chưa thêm trường phân biệt loại entity. Spring Data thường ghi thông tin phân loại (ví dụ `_class`) khi lưu entity. Do đó, khi tự chèn các JSON mẫu ngoài Spring Data, truy vấn Repository chứa `#{#n1ql.filter}` **có thể không thấy document**, dù SQL++ thuần trong Workbench vẫn thấy. Hãy dùng document lưu bằng cùng mapping hoặc đảm bảo thông tin phân loại nhất quán với cấu hình thực tế.
+The sample JSON documents in this lesson intentionally focus on business fields, so they do not include an entity type discriminator field. Spring Data usually writes type metadata (such as `_class`) when saving entities. Therefore, when manually inserting sample JSON outside Spring Data, Repository queries containing `#{#n1ql.filter}` **may not see those documents**, even though pure SQL++ in Workbench sees them. Use documents saved via the same mapping, or ensure type metadata is consistent with the actual configuration.
 
-### Java mapping có làm mất phân biệt `NULL` và `MISSING` không?
+### Does Java Mapping Lose the `NULL` vs. `MISSING` Distinction?
 
-Có thể. Khi đọc vào `Product.discount` kiểu `BigDecimal`, cả trường `"discount": null` và trường không tồn tại đều có thể được biểu diễn bằng giá trị `null` trong Java. Một entity đơn giản không tự lưu thêm dấu hiệu cho biết nguồn gốc nào đã tạo ra `null`. Nếu nghiệp vụ bắt buộc phân biệt:
+It can. When read into `Product.discount` of type `BigDecimal`, both `"discount": null` and an absent field can be represented as `null` in Java. A simple entity does not automatically store an extra marker indicating which source produced `null`. If business rules require preserving the distinction:
 
-- Truy vấn bằng `IS NULL` / `IS MISSING` ngay tại Couchbase khi chọn document.
-- Nếu phải trả ra API, thêm trạng thái tường minh như `discountState` bằng `CASE WHEN` hoặc DTO chứa cờ `fieldPresent`.
-- Khi cần giữ nguyên sự khác biệt để ghi lại document, làm việc với JSON thô hoặc mô hình domain có trạng thái hiện diện được thiết kế rõ ràng. Kiểm tra chính sách serializer/mapping của phiên bản đang dùng.
+- Query using `IS NULL` / `IS MISSING` directly in Couchbase when selecting documents.
+- If exposed via an API, add an explicit status such as `discountState` using `CASE WHEN` or a DTO containing a `fieldPresent` flag.
+- When you must preserve the difference for writing documents back, work with raw JSON or a domain model with explicitly designed presence flags. Check the serializer/mapping policy of your active version.
 
-Không tự giả định rằng thao tác `save(entity)` sẽ giữ nguyên phân biệt missing/null của document đầu vào. Hành vi phụ thuộc cách serialization, mapping và các annotation cấu hình.
+Do not assume that calling `save(entity)` preserves the missing/null distinction of the input document. Behavior depends on serialization, mapping, and configuration annotations.
 
-### `CouchbaseTemplate` và Repository reactive
+### `CouchbaseTemplate` and Reactive Repositories
 
-Có thể xây dựng điều kiện qua `CouchbaseTemplate` thay vì `@Query` nếu ứng dụng cần truy vấn động, hoặc dùng API reactive để trả về `Flux<Product>`. Hai lựa chọn này không thay đổi ngữ nghĩa SQL++: `NULL`, `MISSING` và logic bốn giá trị vẫn được đánh giá tại Query Service. Lựa chọn API cần xét cấu trúc ứng dụng, hiệu năng, sự nhất quán và yêu cầu vận hành.
+You can build conditions via `CouchbaseTemplate` instead of `@Query` if your application needs dynamic queries, or use the reactive API returning `Flux<Product>`. Neither choice alters SQL++ semantics: `NULL`, `MISSING`, and four-valued logic are still evaluated at the Query Service. Choosing an API depends on application structure, performance, consistency, and operational requirements.
 
-## 9. Chỉ mục và hiệu năng cho điều kiện có trường thiếu
+## 9. Indexes and Performance for Conditions With Missing Fields
 
-Truy vấn SQL++ có `WHERE` thường cần secondary index để không phải quét dữ liệu tùy tiện. Ví dụ:
+SQL++ queries with `WHERE` typically need secondary indexes to avoid arbitrary full scans. Example:
 
 ```sql
 CREATE INDEX idx_products_discount
 ON `catalog`.`commerce`.`products`(discount);
 ```
 
-**Điểm cần chú ý:** secondary index thông thường có thể **không chứa document mà khóa chỉ mục đứng đầu là `MISSING`**. Vì vậy, không nên nghĩ rằng cứ tạo index trên `discount` là truy vấn `discount IS MISSING` có đường truy cập tối ưu. Kiểm tra truy vấn và kế hoạch thực thi thực tế, đặc biệt khi tìm nhiều document thiếu một trường tùy chọn.
+**Important note:** a standard secondary index may **not include documents whose leading index key is `MISSING`**. Therefore, do not assume that creating an index on `discount` gives a `discount IS MISSING` query an optimal access path. Check the actual query and execution plan, especially when searching for many documents missing an optional field.
 
-Khi nghiệp vụ luôn lọc trên giá trị mặc định:
+When business logic always filters on a defaulted value:
 
 ```sql
 WHERE COALESCE(discount, 0) >= 0.05
 ```
 
-một index thường trên `discount` chưa chắc tương thích trực tiếp với biểu thức đã biến đổi bằng `COALESCE`. Có thể xem xét **expression index** theo cùng biểu thức:
+a regular index on `discount` is not necessarily compatible directly with the `COALESCE`-transformed expression. You can consider an **expression index** matching the same expression:
 
 ```sql
 CREATE INDEX idx_products_effective_discount
@@ -614,7 +614,7 @@ ON `catalog`.`commerce`.`products`(
 );
 ```
 
-Sau đó dùng `EXPLAIN` để xác minh optimizer thực sự chọn chỉ mục:
+Then use `EXPLAIN` to verify the optimizer actually picks the index:
 
 ```sql
 EXPLAIN
@@ -623,34 +623,34 @@ FROM `catalog`.`commerce`.`products` AS p
 WHERE COALESCE(p.discount, 0) >= 0.05;
 ```
 
-Chỉ mục trên biểu thức có thêm chi phí lưu trữ và duy trì khi ghi; nó là phương án để **đánh giá** dựa trên dữ liệu và workload, không phải quy tắc luôn tạo cho mọi trường nullable. Trong hệ thống có nhiều điều kiện, cần cân nhắc thứ tự khóa, chỉ mục tổ hợp, tình trạng type discriminator và nhu cầu phân trang.
+Expression indexes add storage and write-maintenance overhead; they are an option to **evaluate** based on data and workload, not a rule to create blindly for every nullable field. In systems with multiple conditions, consider key ordering, composite indexes, type discriminator presence, and pagination needs.
 
-### Ảnh hưởng của scan consistency
+### Impact of Scan Consistency
 
-Document vừa được ghi qua Key/Value API có thể chưa xuất hiện ngay trong kết quả SQL++ vì chỉ mục cập nhật bất đồng bộ. Ở scan consistency `NOT_BOUNDED`, truy vấn `WHERE discount IS MISSING` hay `WHERE discount IS VALUED` có thể chưa phản ánh ghi mới nhất. `REQUEST_PLUS` yêu cầu Query Service đợi chỉ mục cập nhật trước thời điểm truy vấn nhưng có thể tăng độ trễ.
+A document just written via the Key/Value API may not appear immediately in SQL++ results because indexes update asynchronously. Under `NOT_BOUNDED` scan consistency, `WHERE discount IS MISSING` or `WHERE discount IS VALUED` queries may not reflect the latest write yet. `REQUEST_PLUS` instructs the Query Service to wait until the index catches up as of the query request, though it can increase latency.
 
-Nếu biết document ID và muốn kiểm tra giá trị hiện tại của một document, đường đọc Key/Value có thể phù hợp hơn. **TTL** quyết định thời hạn sống document; **CAS** hỗ trợ kiểm soát ghi đồng thời; **transactions** quy định phạm vi thao tác nguyên tử. Các cơ chế này giải quyết những vấn đề khác nhau, không biến `MISSING` thành `NULL` hay thay đổi bảng chân trị SQL++.
+If the document ID is known and you want to check the current value of one document, the Key/Value read path may be more appropriate. **TTL** governs document expiration; **CAS** helps control concurrent writes; **transactions** define atomic operation scopes. These mechanisms solve different problems; they do not turn `MISSING` into `NULL` or alter the SQL++ truth table.
 
-## 10. Lỗi thường gặp khi xử lý `NULL` và `MISSING`
+## 10. Common Errors When Handling `NULL` and `MISSING`
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `WHERE discount = null` không tìm được document mong muốn | So sánh thông thường không xác định trên `NULL`/`MISSING` | Dùng `IS NULL` hoặc `IS MISSING` theo nghiệp vụ |
-| `WHERE discount != null` không lọc đúng “có chiết khấu” | Phủ định so sánh với `null` không tương đương kiểm tra giá trị | Dùng `IS VALUED` và điều kiện số học cần thiết |
-| JSON response có hàng không chứa khóa `discount` | Phép chiếu nhận `MISSING` nên bỏ khóa | Nếu cần mặc định, dùng `IFMISSING`/`COALESCE` theo quy ước |
-| `IS NOT MISSING` vẫn chọn `discount: null` | Kiểm tra sự tồn tại trường, không kiểm tra giá trị | Dùng `IS VALUED` nếu yêu cầu giá trị không null |
-| `IS VALUED` vẫn chọn `discount = 0` | `0` là một giá trị hợp lệ | Thêm `discount > 0` khi muốn giá trị dương |
-| `NOT (discount > 0)` bỏ qua document thiếu trường | `NOT MISSING` vẫn là `MISSING`, `NOT NULL` vẫn là `NULL` | Thêm điều kiện `IS NOT VALUED` khi muốn chọn cả hai trạng thái |
-| `IFNULL(discount, 0)` không thay thế trường thiếu | `IFNULL` chỉ bỏ qua `NULL` | Dùng `IFMISSINGORNULL` hoặc `COALESCE` |
-| Entity Java có `discount == null` nhưng không rõ JSON gốc | Mapping sang một field wrapper có thể mất trạng thái hiện diện | Truy vấn trạng thái hoặc thiết kế model có cờ hiện diện |
-| Workbench có document, Repository không thấy | `#n1ql.filter` loại document thiếu discriminator hoặc sai collection | Kiểm tra type mapping, bucket/scope/collection và cách chèn dữ liệu |
-| Truy vấn `IS MISSING` chậm | Index có thể không lập khóa cho giá trị `MISSING` | Kiểm tra `EXPLAIN` và thiết kế chỉ mục phù hợp với bộ lọc |
+| `WHERE discount = null` fails to find expected documents | Standard comparisons yield unknown on `NULL`/`MISSING` | Use `IS NULL` or `IS MISSING` per business logic |
+| `WHERE discount != null` fails to filter "has discount" properly | Negating a comparison with `null` does not test for a value | Use `IS VALUED` and any needed numeric condition |
+| JSON response has rows without the `discount` key | Projection receives `MISSING` so it omits the key | If a default is needed, use `IFMISSING`/`COALESCE` per convention |
+| `IS NOT MISSING` still selects `discount: null` | Checks field presence, not value presence | Use `IS VALUED` if a non-null value is required |
+| `IS VALUED` still selects `discount = 0` | `0` is a valid present value | Add `discount > 0` when positive values are desired |
+| `NOT (discount > 0)` skips documents missing the field | `NOT MISSING` stays `MISSING`, `NOT NULL` stays `NULL` | Add `IS NOT VALUED` when both states should be included |
+| `IFNULL(discount, 0)` does not replace missing fields | `IFNULL` only skips `NULL` | Use `IFMISSINGORNULL` or `COALESCE` |
+| Java entity has `discount == null` but original JSON state is unclear | Mapping to a single wrapper field can lose presence state | Query state directly or design a model with presence flags |
+| Workbench shows documents, Repository does not | `#n1ql.filter` excludes documents lacking discriminator or targeting wrong collection | Check type mapping, bucket/scope/collection, and how data was inserted |
+| `IS MISSING` query is slow | Index may not index `MISSING` keys | Inspect `EXPLAIN` and design an index suited to the filter |
 
-## 11. Bài thực hành và tự kiểm tra
+## 11. Practice Exercises and Self-Check
 
-### Bài 1 — Phân biệt ba trạng thái chiết khấu
+### Exercise 1 — Distinguish Three Discount States
 
-Hãy viết SQL++ trả về `sku` và nhãn trạng thái `missing`, `null`, `zero`, `positive`.
+Write SQL++ returning `sku` and status labels `missing`, `null`, `zero`, `positive`.
 
 ```sql
 SELECT p.sku,
@@ -665,9 +665,9 @@ FROM `catalog`.`commerce`.`products` AS p
 ORDER BY p.sku;
 ```
 
-**Đáp án dự kiến:** KB-101 → `null`, KB-102 → `missing`, MS-201 → `zero`, MS-202 → `positive`, HS-301 → `missing`.
+**Expected answer:** KB-101 → `null`, KB-102 → `missing`, MS-201 → `zero`, MS-202 → `positive`, HS-301 → `missing`.
 
-### Bài 2 — Chỉ lấy sản phẩm có phí giao hàng hợp lệ
+### Exercise 2 — Only Retrieve Products With a Valid Shipping Fee
 
 ```sql
 SELECT p.sku, p.shipping.fee AS shippingFee
@@ -677,23 +677,23 @@ WHERE ISOBJECT(p.shipping)
   AND p.shipping.fee >= 0;
 ```
 
-**Đáp án dự kiến:** MS-202 có `fee = 30000`. KB-101 có phí null; KB-102 và HS-301 thiếu phí; MS-201 có shipping null.
+**Expected answer:** MS-202 has `fee = 30000`. KB-101 has null fee; KB-102 and HS-301 are missing fee; MS-201 has null shipping.
 
-### Bài 3 — Trường hợp phủ định điều kiện
+### Exercise 3 — Negating a Condition
 
-Cho `discount` là `NULL`, `MISSING`, `0` và `0.1`. Hỏi trường hợp nào được chọn bởi `NOT (discount > 0)`?
+Given `discount` values `NULL`, `MISSING`, `0`, and `0.1`, which case is selected by `NOT (discount > 0)`?
 
-**Đáp án:** Chỉ `0`, vì `0 > 0` là FALSE nên phủ định thành TRUE. Các giá trị `NULL` và `MISSING` vẫn không xác định, còn `0.1 > 0` là TRUE nên phủ định thành FALSE.
+**Answer:** Only `0`, because `0 > 0` is FALSE so its negation is TRUE. `NULL` and `MISSING` remain unknown, while `0.1 > 0` is TRUE so its negation is FALSE.
 
-### Bài 4 — Cách biểu đạt yêu cầu “có giá trị”
+### Exercise 4 — Expressing "Has a Value"
 
-Giải thích khác nhau giữa `discount IS NOT MISSING`, `discount IS VALUED` và `discount IS NOT VALUED`.
+Explain the difference between `discount IS NOT MISSING`, `discount IS VALUED`, and `discount IS NOT VALUED`.
 
-**Đáp án:** `IS NOT MISSING` chấp nhận cả `NULL` nếu trường tồn tại; `IS VALUED` chỉ chấp nhận giá trị khác `NULL` và `MISSING`; `IS NOT VALUED` tìm hai trạng thái `NULL` hoặc `MISSING`.
+**Answer:** `IS NOT MISSING` accepts `NULL` as long as the field exists; `IS VALUED` accepts only values other than `NULL` and `MISSING`; `IS NOT VALUED` matches both `NULL` and `MISSING` states.
 
-### Bài 5 — Dự đoán kết quả `AND` và `OR`
+### Exercise 5 — Predict the Result of `AND` and `OR`
 
-| Biểu thức | Đáp án |
+| Expression | Answer |
 | --- | --- |
 | `FALSE AND MISSING` | `FALSE` |
 | `TRUE AND MISSING` | `MISSING` |
@@ -701,15 +701,15 @@ Giải thích khác nhau giữa `discount IS NOT MISSING`, `discount IS VALUED` 
 | `FALSE OR NULL` | `NULL` |
 | `NOT MISSING` | `MISSING` |
 
-Hãy chạy `SELECT` các biểu thức này trong Query Workbench để quan sát rằng một cột có giá trị `MISSING` có thể không xuất hiện trong JSON object kết quả.
+Run a `SELECT` with these expressions in Query Workbench to observe that a column evaluating to `MISSING` may not appear in the resulting JSON object.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Couchbase — Boolean Logic](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/booleanlogic.html): logic bốn giá trị và cách diễn giải điều kiện.
-- [Couchbase — Logical Operators](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/logicalops.html): bảng chân trị `AND`, `OR` và `NOT`.
-- [Couchbase — Comparison Operators](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/comparisonops.html): `IS NULL`, `IS MISSING`, `IS VALUED` và phép so sánh.
+- [Couchbase — Boolean Logic](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/booleanlogic.html): four-valued logic and condition evaluation.
+- [Couchbase — Logical Operators](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/logicalops.html): truth tables for `AND`, `OR`, and `NOT`.
+- [Couchbase — Comparison Operators](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/comparisonops.html): `IS NULL`, `IS MISSING`, `IS VALUED`, and comparisons.
 - [Couchbase — Conditional Functions for Unknowns](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/condfununknown.html): `IFMISSING`, `IFNULL`, `IFMISSINGORNULL`, `COALESCE`, `NULLIF`.
-- [Couchbase — Type Functions](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/typefun.html): `ISNUMBER`, `ISOBJECT` và các hàm kiểm tra kiểu JSON.
-- [Spring Data Couchbase — Couchbase Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): truy vấn `@Query`, biến SpEL `#n1ql` và ràng buộc tham số.
+- [Couchbase — Type Functions](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/typefun.html): `ISNUMBER`, `ISOBJECT`, and JSON type-checking functions.
+- [Spring Data Couchbase — Couchbase Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): `@Query` queries, `#n1ql` SpEL variables, and parameter binding.
 
-**Ghi nhớ:** `NULL` nghĩa là thuộc tính có giá trị JSON `null`; `MISSING` nghĩa là không có giá trị tại đường dẫn đang truy cập. `WHERE` chỉ chọn khi kết quả là **TRUE**, trong khi `AND`/`OR`/`NOT` có thể tạo ra `NULL` hoặc `MISSING`. Hãy dùng `IS MISSING`, `IS VALUED`, `IS NOT VALUED` và các hàm xử lý giá trị mặc định theo đúng ý nghĩa nghiệp vụ, đặc biệt khi kết hợp SQL++ với entity mapping và Repository `@Query` của Spring Data Couchbase.
+**Remember:** `NULL` means the property holds the JSON value `null`; `MISSING` means there is no value at the accessed path. `WHERE` selects only when the result is **TRUE**, while `AND`/`OR`/`NOT` can produce `NULL` or `MISSING`. Use `IS MISSING`, `IS VALUED`, `IS NOT VALUED`, and default-handling functions according to your exact business semantics, especially when combining SQL++ with Spring Data Couchbase entity mapping and Repository `@Query`.

@@ -1,165 +1,165 @@
-# Chuyển đổi kiểu, nhiều giá trị và điều kiện không hợp lệ
+# Type Conversion, Multi-Value Parameters, and Invalid Conditions
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Một bộ lọc web thường bắt đầu bằng các chuỗi như `state=ACTIVE`, `minPrice=10.00` hoặc nhiều lần xuất hiện của cùng một tham số. Repository không nên phải tự đoán các chuỗi này có nghĩa gì.
+A web filter often starts with strings such as `state=ACTIVE`, `minPrice=10.00`, or multiple occurrences of the same parameter. Repositories should not have to guess what those strings mean.
 
-Bài học thuộc chương **Bộ lọc và payload web** của module **SPRING_DATA_COMMONS**. Trọng tâm là chuyển dữ liệu HTTP thành điều kiện có kiểu, xác định ngữ nghĩa nhiều giá trị và từ chối điều kiện không hợp lệ trước khi gọi tầng dữ liệu.
+This lesson belongs to the **Web Filters and Payloads** chapter of the **SPRING_DATA_COMMONS** module. The focus is on converting HTTP data into typed conditions, defining multi-value semantics, and rejecting invalid conditions before reaching the data layer.
 
-Các abstraction của Spring Data như repository, Querydsl integration và Query by Example có thể tiếp nhận điều kiện theo những cách khác nhau. Khả năng thực thi vẫn phụ thuộc từng module store; Commons không cung cấp một ngôn ngữ truy vấn HTTP tự động áp dụng giống nhau cho mọi kho dữ liệu.
+Spring Data abstractions such as repositories, Querydsl integration, and Query by Example accept conditions in different ways. Execution capabilities still depend on each store module; Commons does not provide an HTTP query language that automatically applies uniformly to every data store.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt lỗi cú pháp, lỗi chuyển đổi kiểu và lỗi quan hệ giữa các điều kiện.
-2. Quy định cách hiểu tham số lặp, scalar và collection.
-3. Xử lý thiếu, rỗng, null và giá trị không được hỗ trợ.
-4. Tạo một bộ lọc có kiểu cùng response lỗi có cấu trúc.
-5. Áp dụng đúng cơ chế binding của MVC, payload JSON và Querydsl.
+1. Distinguish syntax errors, type conversion errors, and cross-condition relationship errors.
+2. Specify how repeated parameters, scalars, and collections are interpreted.
+3. Handle missing, empty, null, and unsupported values.
+4. Build a typed filter along with structured error responses.
+5. Properly apply MVC binding, JSON payloads, and Querydsl mechanisms.
 
-Ví dụ chính dùng Java 17 trở lên, Spring MVC và `ProblemDetail` của Spring Framework 6 trở lên. Các đoạn mã được hiểu là những đơn vị mã nguồn riêng trong cùng package khi thực hành.
+The main examples use Java 17 or higher, Spring MVC, and `ProblemDetail` from Spring Framework 6 or higher. The code snippets are meant to be separate source units in the same package during practice.
 
-## 1. Ba giai đoạn cần phân biệt
+## 1. Three Stages to Distinguish
 
 ~~~mermaid
 flowchart LR
-    A["Chuỗi query hoặc payload"] --> B["Kiểm tra tên và số giá trị"]
-    B --> C["Chuyển đổi kiểu"]
-    C --> D["Kiểm tra quan hệ điều kiện"]
-    D --> E["Bộ lọc có kiểu"]
-    E --> F["Thêm phạm vi được phép"]
-    F --> G["Truy vấn theo module store"]
+    A["Query string or payload"] --> B["Validate parameter names and value counts"]
+    B --> C["Type conversion"]
+    C --> D["Validate condition relationships"]
+    D --> E["Typed filter"]
+    E --> F["Add permitted scope"]
+    F --> G["Query via store module"]
 ~~~
 
-Ví dụ:
+Examples:
 
-| Đầu vào | Vấn đề |
+| Input | Problem |
 |---|---|
-| `minPrice=ten` | Không chuyển được thành giá |
-| `state=UNKNOWN` | Không thuộc tập trạng thái được hỗ trợ |
-| `minPrice=100&maxPrice=10` | Hai giá đều có kiểu hợp lệ nhưng khoảng bị đảo |
-| `available=true&available=false` | Scalar nhận nhiều giá trị |
-| `state=ACTIVE&state=PAUSED` | Hợp lệ nếu hợp đồng quy định nhiều trạng thái |
-| `supplierCost=0` | Tên điều kiện không nằm trong hợp đồng public |
-| `createdFrom=2026-01-01` | Thiếu thông tin thời điểm theo hợp đồng có offset |
+| `minPrice=ten` | Cannot be converted to a price |
+| `state=UNKNOWN` | Not in the set of supported statuses |
+| `minPrice=100&maxPrice=10` | Both prices have valid types, but the range is inverted |
+| `available=true&available=false` | Scalar received multiple values |
+| `state=ACTIVE&state=PAUSED` | Valid if the contract specifies multiple statuses |
+| `supplierCost=0` | Condition name is not part of the public contract |
+| `createdFrom=2026-01-01` | Missing time-of-day/offset under an offset-based contract |
 
-Conversion chỉ trả lời “chuỗi có chuyển thành kiểu đích không?”. Validation còn phải trả lời “giá trị và tổ hợp điều kiện đó có hợp lệ với endpoint này không?”.
+Conversion only answers "can the string be converted to the target type?". Validation must also answer "are that value and combination of conditions valid for this endpoint?".
 
-Một query hợp lệ về kiểu cũng không chứng minh người gọi được đọc mọi dữ liệu phù hợp. Phạm vi tenant hoặc quyền truy cập cần được áp dụng riêng.
+A type-valid query also does not prove the caller is allowed to read all matching records. Tenant scope or access permissions must be applied separately.
 
-## 2. Định nghĩa hợp đồng nhiều giá trị trước khi binding
+## 2. Defining the Multi-Value Contract Before Binding
 
-Ta thiết kế endpoint minh họa:
+Let's design an illustrative endpoint:
 
 ~~~http
 GET /products/search?state=ACTIVE&state=PAUSED&minPrice=10.00&maxPrice=100.00&available=true
 ~~~
 
-Các tham số được phép:
+Permitted parameters:
 
-| Tên | Số giá trị | Kiểu và quy tắc |
+| Name | Value count | Type and rules |
 |---|---|---|
-| `id` | Từ 1 đến 50 nếu xuất hiện | UUID dạng chuẩn, nhiều ID mang nghĩa IN |
-| `state` | Từ 1 đến 50 nếu xuất hiện | `ACTIVE`, `PAUSED` hoặc `ARCHIVED`, nhiều giá trị mang nghĩa IN |
-| `minPrice` | Tối đa 1 | Giá không âm, tối đa 12 chữ số phần nguyên và 2 chữ số phần lẻ |
-| `maxPrice` | Tối đa 1 | Cùng quy tắc với minPrice |
-| `createdFrom` | Tối đa 1 | Thời điểm ISO-8601 có offset, cận dưới bao gồm |
-| `createdBefore` | Tối đa 1 | Thời điểm ISO-8601 có offset, cận trên không bao gồm |
-| `available` | Tối đa 1 | Chỉ nhận `true` hoặc `false` viết thường |
+| `id` | 1 to 50 if present | Standard UUID format; multiple IDs mean IN |
+| `state` | 1 to 50 if present | `ACTIVE`, `PAUSED`, or `ARCHIVED`; multiple values mean IN |
+| `minPrice` | At most 1 | Non-negative price, up to 12 integer digits and 2 fractional digits |
+| `maxPrice` | At most 1 | Same rules as minPrice |
+| `createdFrom` | At most 1 | ISO-8601 instant with offset, inclusive lower bound |
+| `createdBefore` | At most 1 | ISO-8601 instant with offset, exclusive upper bound |
+| `available` | At most 1 | Accepts only lowercase `true` or `false` |
 
-Đây là chính sách của ví dụ, không phải mặc định chung của Spring MVC.
+This is the example's policy, not a general Spring MVC default.
 
-Những quy ước bổ sung:
+Additional conventions:
 
-- Không xuất hiện tham số nghĩa là không thêm điều kiện client tương ứng.
-- Nếu tham số xuất hiện nhưng không có giá trị hoặc chỉ có khoảng trắng, request không hợp lệ.
-- Các giá trị được bỏ khoảng trắng đầu/cuối trước khi chuyển đổi.
-- Một giá trị sau giải mã dài hơn 128 ký tự bị từ chối trong ví dụ.
-- Scalar lặp bị từ chối, kể cả các giá trị giống nhau.
-- Phần tử lặp hợp lệ trong collection được loại trùng.
-- Nếu một phần tử sai, toàn bộ request bị từ chối; không bỏ phần tử đó rồi truy vấn phần còn lại.
-- Tham số không được hỗ trợ bị từ chối.
+- Absence of a parameter means no corresponding client condition is added.
+- If a parameter is present with no value or only whitespace, the request is invalid.
+- Values are trimmed of leading/trailing whitespace before conversion.
+- A decoded value longer than 128 characters is rejected in this example.
+- Repeated scalars are rejected, even if the values are identical.
+- Valid duplicate elements in a collection are deduplicated.
+- If one element is invalid, the entire request is rejected; do not drop that element and query the rest.
+- Unsupported parameters are rejected.
 
-### IN trong một trường, AND giữa các trường
+### IN Within One Field, AND Across Fields
 
-Request:
+The request:
 
 ~~~http
 GET /products/search?state=ACTIVE&state=PAUSED&available=true
 ~~~
 
-được hiểu là:
+is interpreted as:
 
 ~~~text
 (state = ACTIVE OR state = PAUSED)
 AND available = true
-AND các điều kiện phạm vi bắt buộc của server
+AND mandatory server scope conditions
 ~~~
 
-Nó không có nghĩa một sản phẩm phải có đồng thời hai trạng thái.
+It does not mean a product must simultaneously have both statuses.
 
-Nếu `state` là một collection property trên domain, ý nghĩa “chứa một”, “chứa tất cả” hoặc “giao không rỗng” lại là những lựa chọn khác. Không suy ra toán tử chỉ từ việc URL có nhiều giá trị.
+If `state` were a collection property on the domain, "contains any", "contains all", or "non-empty intersection" would be different choices. Do not infer the operator solely from the URL containing multiple values.
 
-### Không tự coi dấu phẩy là dấu phân cách
+### Do Not Implicitly Treat Commas as Delimiters
 
-Hợp đồng ví dụ dùng tham số lặp:
+The example contract uses repeated parameters:
 
 ~~~http
 ?state=ACTIVE&state=PAUSED
 ~~~
 
-Nó không chấp nhận `state=ACTIVE,PAUSED` như hai trạng thái. Nếu muốn hỗ trợ CSV, phải định nghĩa cú pháp, escaping và giới hạn riêng.
+It does not accept `state=ACTIVE,PAUSED` as two statuses. If you want to support CSV, you must define its own syntax, escaping, and limits.
 
-Không dùng `Map<String, String>` nếu cần giữ mọi giá trị của một tên tham số. `MultiValueMap<String, String>` giữ được danh sách giá trị, thuận tiện cho việc kiểm tra cardinality.
+Do not use `Map<String, String>` if you need to preserve all values for a parameter name. `MultiValueMap<String, String>` preserves the list of values, making cardinality checks convenient.
 
-Spring MVC hỗ trợ đọc nhiều giá trị và map tham số như mô tả trong [RequestParam](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/requestparam.html).
+Spring MVC supports reading multiple values and parameter maps as described in [RequestParam](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/requestparam.html).
 
-## 3. Thiếu, rỗng, false và null là những trạng thái khác nhau
+## 3. Missing, Empty, false, and null Are Distinct States
 
-| Đầu vào | Ý nghĩa trong ví dụ |
+| Input | Meaning in the example |
 |---|---|
-| Không có `available` | Không thêm điều kiện availability |
-| `available=false` | Chỉ lấy dữ liệu thỏa availability bằng false |
-| `available=` | Lỗi giá trị rỗng |
-| `available=null` | Chuỗi “null”, không phải Java null; không hợp lệ |
-| Không có `state` | Không thêm điều kiện state từ client |
-| `state=` | Lỗi phần tử rỗng |
-| `state=ACTIVE&state=` | Toàn bộ request không hợp lệ |
+| `available` omitted | Do not add an availability condition |
+| `available=false` | Retrieve only records where availability equals false |
+| `available=` | Empty value error |
+| `available=null` | The string "null", not Java null; invalid |
+| `state` omitted | Do not add a client state condition |
+| `state=` | Empty element error |
+| `state=ACTIVE&state=` | Entire request invalid |
 
-Đây là lý do bộ lọc tùy chọn thường dùng wrapper `Boolean` thay vì primitive `boolean`. Null có thể biểu diễn “không thêm điều kiện”, còn false vẫn là một điều kiện thực.
+This is why optional filters typically use the wrapper `Boolean` instead of primitive `boolean`. Null can represent "do not add a condition", while false remains a real condition.
 
-Không dùng:
+Do not use:
 
 ~~~java
 Boolean.parseBoolean(rawValue)
 ~~~
 
-như một phép kiểm tra boolean nghiêm ngặt. API này trả false cho nhiều chuỗi không phải true, nên một lỗi nhập liệu có thể bị biến thành điều kiện false. Xem [Boolean.parseBoolean](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Boolean.html#parseBoolean(java.lang.String)).
+as a strict boolean check. That API returns false for many non-true strings, so an input typo could silently turn into a false condition. See [Boolean.parseBoolean](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Boolean.html#parseBoolean(java.lang.String)).
 
-Nếu API hỗ trợ lọc bản ghi có một property bằng null, nên có toán tử hoặc tham số rõ ràng, chẳng hạn `hasDescription=false`. Đừng tự diễn giải chuỗi `"null"` thành toán tử null cho mọi trường.
+If the API supports filtering records where a property is null, provide an explicit operator or parameter, such as `hasDescription=false`. Do not interpret the string `"null"` as a null operator for every field.
 
-### Không “sửa hộ” điều kiện sai thành truy vấn rộng hơn
+### Do Not "Fix" Invalid Conditions into Broader Queries
 
-Nếu `state=UNKNOWN` bị bỏ qua, request có thể trở thành “không lọc state”. Điều đó khác hẳn ý định của client.
+If `state=UNKNOWN` is ignored, the request could turn into "no state filter". That differs completely from the client's intent.
 
-Tương tự, đổi giá không hợp lệ thành 0 hoặc khoảng thời gian sai thành không có khoảng có thể tạo ra tập kết quả ngoài mong đợi. Chỉ dùng giá trị mặc định khi hợp đồng thực sự quy định như vậy.
+Similarly, turning an invalid price into 0 or an invalid time range into no range can produce unexpected result sets. Only use default values when the contract explicitly specifies them.
 
-## 4. Chuyển đổi có kiểu bằng ConversionService
+## 4. Typed Conversion with ConversionService
 
-Spring MVC có thể chuyển đổi các tham số trực tiếp sang kiểu đích, ví dụ:
+Spring MVC can convert parameters directly to target types, for example:
 
 ~~~java
 public Object find(
     @RequestParam("minPrice") BigDecimal minPrice
 ) {
-    // Chữ ký minh họa, chưa phải implementation của endpoint.
+    // Illustrative signature, not an endpoint implementation yet.
 }
 ~~~
 
-Tuy nhiên, khi cần kiểm soát cả scalar lặp, tên lạ và định dạng nghiêm ngặt, ta có thể đọc các giá trị thô rồi chuyển đổi có chủ đích.
+However, when you need to enforce repeated-scalar checks, unknown names, and strict formats together, you can read raw values and convert them explicitly.
 
-`ConversionService` là API chuyển đổi kiểu của Spring. `Converter<S, T>` cho phép khai báo một quy tắc có kiểu. Converter phải an toàn khi được tái sử dụng giữa các request. Xem [Spring Type Conversion](https://docs.spring.io/spring-framework/reference/core/validation/convert.html).
+`ConversionService` is Spring's type conversion API. `Converter<S, T>` lets you declare a typed rule. Converters must be safe for reuse across requests. See [Spring Type Conversion](https://docs.spring.io/spring-framework/reference/core/validation/convert.html).
 
-Trong ví dụ, ta tạo conversion service riêng cho bộ lọc này:
+In the example, we create a dedicated conversion service for this filter:
 
 ~~~java
 public enum ProductState {
@@ -251,28 +251,28 @@ public final class ProductFilterConversions {
 }
 ~~~
 
-Conversion service này được dùng trực tiếp bởi parser ở phần sau. Nó không được đăng ký như một cấu hình conversion toàn cục, vì các endpoint khác có thể có hợp đồng khác về giá hoặc boolean.
+This conversion service is used directly by the parser in the next section. It is not registered as a global conversion configuration, since other endpoints may have different contracts for prices or booleans.
 
-Quy tắc giá cố ý không chấp nhận dấu phẩy thập phân, ký pháp số mũ hoặc số âm. Giới hạn hai chữ số phần lẻ là lựa chọn của endpoint minh họa, không phải quy tắc áp dụng cho mọi loại tiền tệ.
+The price rule intentionally rejects decimal commas, scientific notation, and negative numbers. The two-fractional-digit limit is a choice for this illustrative endpoint, not a rule applicable to every currency.
 
-### Thời điểm cần offset rõ ràng
+### Instants Require Explicit Offsets
 
-Hai chuỗi:
+The two strings:
 
 ~~~text
 2026-01-01T00:00:00Z
 2026-01-01T07:00:00+07:00
 ~~~
 
-biểu diễn cùng một thời điểm và được chuẩn hóa về `Instant`. Chuỗi không có offset không xác định được cùng một ý nghĩa mà không có quy ước timezone bổ sung.
+represent the same instant and are normalized to `Instant`. A string without an offset cannot determine the same meaning without an additional timezone convention.
 
-Khi đặt offset dương trong query string theo cách mã hóa form, dấu `+` phải được mã hóa phù hợp, chẳng hạn `%2B07:00`. Nếu dùng dấu cộng thô, tầng giải mã có thể biến nó thành khoảng trắng.
+When placing a positive offset in a form-encoded query string, the `+` sign must be encoded properly, such as `%2B07:00`. If a raw plus sign is used, the decoding layer may turn it into a space.
 
-Các formatter ISO được mô tả trong [DateTimeFormatter](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/format/DateTimeFormatter.html).
+ISO formatters are described in [DateTimeFormatter](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/format/DateTimeFormatter.html).
 
-## 5. Model bộ lọc và lỗi có cấu trúc
+## 5. Filter Model and Structured Errors
 
-Bộ lọc sau conversion không còn chứa chuỗi tùy ý:
+After conversion, the filter no longer holds arbitrary strings:
 
 ~~~java
 import java.math.BigDecimal;
@@ -296,15 +296,15 @@ public record ProductFilter(
 }
 ~~~
 
-Trong model này:
+In this model:
 
-- Set rỗng nghĩa là client không thêm điều kiện membership.
-- Null ở một scalar nghĩa là không thêm điều kiện tương ứng.
-- False ở `available` vẫn phải được giữ và áp dụng.
+- An empty set means the client added no membership condition.
+- Null on a scalar means no corresponding condition was added.
+- False on `available` must still be preserved and applied.
 
-Model không tự quyết định SQL, MongoDB criteria hoặc Querydsl expression. Việc đó thuộc adapter truy vấn của module store.
+The model does not dictate SQL, MongoDB criteria, or Querydsl expressions. That responsibility belongs to the store module's query adapter.
 
-Ta định nghĩa một lỗi không chứa nguyên giá trị đầu vào:
+We define an error that does not echo raw input values:
 
 ~~~java
 public record FilterViolation(
@@ -333,12 +333,12 @@ public final class InvalidProductFilter extends RuntimeException {
 }
 ~~~
 
-`code` là mã ổn định để client xử lý. `message` giúp diễn giải cho người dùng. Không cần buộc client so khớp nguyên văn một exception message của thư viện conversion.
+`code` is a stable machine-readable code for clients to handle. `message` provides a human-readable explanation. Clients should not be forced to match verbatim exception messages from conversion libraries.
 
 
-## 6. Parser kiểm tra cả kiểu và quan hệ điều kiện
+## 6. Parser Validating Both Types and Condition Relationships
 
-Parser dưới đây dùng cùng conversion service cho từng phần tử, không để cơ chế tách CSV làm thay đổi hợp đồng tham số lặp:
+The parser below uses the same conversion service per element, without letting CSV splitting alter the repeated-parameter contract:
 
 ~~~java
 import java.math.BigDecimal;
@@ -565,34 +565,34 @@ public final class ProductFilterParser {
 }
 ~~~
 
-Có vài chi tiết quan trọng:
+There are several important details:
 
-1. Parser ghi nhận lỗi của từng phần tử nhưng không trả về một bộ lọc hợp lệ một phần.
-2. Scalar lặp bị phát hiện trước khi chọn giá trị.
-3. Mọi lỗi được kiểm tra trước khi tạo kết quả để tầng truy vấn sử dụng.
-4. Lỗi cấu hình như thiếu converter không được cố ý đổi thành lỗi đầu vào bằng một `catch RuntimeException` quá rộng.
-5. Giới hạn số lượng được xét trên số giá trị nhận được trước khi loại trùng.
+1. The parser records per-element errors and never returns a partially valid filter.
+2. Repeated scalars are detected before picking any value.
+3. All errors are checked before constructing a result for the query layer.
+4. Configuration bugs such as missing converters are not turned into input errors by an overly broad `catch RuntimeException`.
+5. Value count limits are evaluated on the received values before deduplication.
 
-Các giới hạn của parser là chính sách ứng dụng. Hạ tầng HTTP vẫn cần có giới hạn request, số lượng tham số và kích thước phù hợp; parser không thay thế việc cấu hình hạ tầng đó.
+Parser limits are application policies. The HTTP infrastructure still needs appropriate request, parameter count, and size limits; the parser does not replace configuring that infrastructure.
 
-### Khoảng giá và khoảng thời gian có cận khác nhau
+### Price Ranges and Time Ranges Have Different Bounds
 
-Ví dụ chọn:
+The example chooses:
 
 ~~~text
 minPrice <= price <= maxPrice
 createdFrom <= createdAt < createdBefore
 ~~~
 
-Khoảng giá có hai cận bằng nhau vẫn có nghĩa: tìm đúng một mức giá.
+A price range with equal bounds still makes sense: finding an exact price.
 
-Khoảng thời gian có cận trên không bao gồm và hai cận bằng nhau được coi là không hợp lệ theo chính sách của endpoint này. Parser không tự đổi chỗ hai cận.
+A time range with an exclusive upper bound and equal bounds is considered invalid under this endpoint's policy. The parser does not automatically swap the two bounds.
 
-Một API khác có thể chọn trả tập rỗng cho một số khoảng thay vì báo lỗi. Điều cần thiết là tài liệu, validator và truy vấn phải cùng theo một quy ước.
+Another API might choose to return an empty set for certain ranges instead of raising an error. What matters is that documentation, validator, and query follow the exact same convention.
 
-## 7. Chuyển lỗi thành response HTTP có cấu trúc
+## 7. Translating Errors into Structured HTTP Responses
 
-Controller advice chỉ xử lý exception đầu vào do parser của ví dụ tạo ra:
+The controller advice handles only the input exception produced by the example parser:
 
 ~~~java
 import org.springframework.http.HttpStatus;
@@ -627,13 +627,13 @@ public class ProductFilterErrorAdvice {
 }
 ~~~
 
-Với request:
+With the request:
 
 ~~~http
 GET /products/search?state=ACTIVE&state=UNKNOWN
 ~~~
 
-response có thể là:
+the response can be:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -656,15 +656,15 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Cấu hình MVC/JSON phù hợp cần render các extension property của `ProblemDetail`. Xem [Spring MVC Error Responses](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-rest-exceptions.html).
+Appropriate MVC/JSON configuration is needed to render `ProblemDetail` extension properties. See [Spring MVC Error Responses](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-rest-exceptions.html).
 
-Advice này chưa bao quát mọi lỗi có thể xảy ra trước controller, chẳng hạn body JSON hỏng, lỗi type mismatch của một đối số MVC khác hoặc validation ở method parameter. Nếu API muốn một envelope lỗi thống nhất, cần xử lý những nhóm đó trong chính sách lỗi chung.
+This advice does not cover every error that can happen before the controller, such as malformed JSON bodies, type mismatches on other MVC arguments, or method parameter validation. If the API wants a unified error envelope, handle those categories in the global error policy.
 
-Không chuyển lỗi database thành `400` chỉ vì request có bộ lọc. Lỗi cú pháp/điều kiện thuộc client; lỗi cấu hình hoặc hạ tầng cần được phân loại theo nguyên nhân thực.
+Do not turn database errors into `400` simply because the request has filters. Syntax/condition errors belong to the client; configuration or infrastructure errors must be classified by their true cause.
 
-## 8. Controller chỉ truy vấn sau khi parse thành công
+## 8. Controller Queries Only After Successful Parsing
 
-Các cổng dưới đây giữ ví dụ độc lập với JPA, MongoDB hoặc store cụ thể:
+The ports below keep the example independent of JPA, MongoDB, or a specific store:
 
 ~~~java
 import java.util.List;
@@ -739,54 +739,54 @@ public class ProductSearchController {
 }
 ~~~
 
-Để chạy ứng dụng thật, cần implementation của `ProductSearchPort`, `CurrentTenant` và cấu hình xác thực/ngữ cảnh phù hợp. Tenant phải đến từ ngữ cảnh server đã kiểm tra, không phải một tham số lọc tùy ý.
+To run a real application, you need implementations of `ProductSearchPort`, `CurrentTenant`, and appropriate authentication/context configuration. The tenant must come from a verified server context, not an arbitrary filter parameter.
 
-Ví dụ dùng giới hạn kết quả cố định 100 để tập trung vào điều kiện lọc. Nó chưa cung cấp tổng hoặc điều hướng phân trang. Nếu bổ sung `page`, `size` hoặc `sort`, phải mở rộng hợp đồng và xử lý chúng ở đúng resolver/chính sách thay vì để parser hiện tại tự suy đoán.
+The example uses a fixed result limit of 100 to stay focused on filter conditions. It does not provide totals or pagination navigation yet. If adding `page`, `size`, or `sort`, expand the contract and process them in the proper resolver/policy rather than letting the current parser guess.
 
-Parser được tái sử dụng, còn danh sách lỗi và tập giá trị là biến cục bộ của mỗi lần parse. Không lưu điều kiện của request hiện tại vào field dùng chung.
+The parser is reused, while error lists and value sets are local variables per parse invocation. Never store the current request's conditions in shared fields.
 
-## 9. Adapter truy vấn phải giữ đúng ý nghĩa bộ lọc
+## 9. Query Adapter Must Preserve Filter Semantics
 
-Implementation của cổng đọc có thể diễn giải điều kiện theo dạng khái niệm:
+The read port implementation can interpret conditions conceptually as:
 
 ~~~text
-tenant = tenant từ ngữ cảnh server
+tenant = tenant from server context
 
-AND id IN ids                         nếu ids không rỗng
-AND state IN states                   nếu states không rỗng
-AND price >= minPrice                 nếu có minPrice
-AND price <= maxPrice                 nếu có maxPrice
-AND createdAt >= createdFrom          nếu có createdFrom
-AND createdAt < createdBefore         nếu có createdBefore
-AND available = available             nếu available khác null
+AND id IN ids                         if ids is non-empty
+AND state IN states                   if states is non-empty
+AND price >= minPrice                 if minPrice is present
+AND price <= maxPrice                 if maxPrice is present
+AND createdAt >= createdFrom          if createdFrom is present
+AND createdAt < createdBefore         if createdBefore is present
+AND available = available             if available is non-null
 ~~~
 
-Đây là mô tả logic, chưa phải câu SQL chạy trực tiếp.
+This is a logical description, not directly executable SQL.
 
-Khi áp dụng boolean, cần kiểm tra:
+When applying boolean values, check:
 
 ~~~java
 if (filter.available() != null) {
-    // Thêm điều kiện bằng chính giá trị true hoặc false.
+    // Add condition matching the exact true or false value.
 }
 ~~~
 
-Nếu chỉ thêm điều kiện khi `Boolean.TRUE.equals(filter.available())`, request `available=false` có thể bị mất điều kiện.
+If you only add the condition when `Boolean.TRUE.equals(filter.available())`, a request with `available=false` can lose its condition.
 
-Cũng cần tôn trọng quy ước set rỗng của model: trong ví dụ nó biểu diễn không có điều kiện membership do client, không phải yêu cầu thực thi một toán tử IN rỗng.
+Also respect the model's empty-set convention: in this example it represents no client membership condition, not a request to execute an empty IN operator.
 
-### Hợp lệ nhưng không có kết quả khác với không hợp lệ
+### Valid with No Results Differs from Invalid
 
-Một bộ lọc có thể hoàn toàn hợp lệ nhưng không có sản phẩm phù hợp. Trường hợp đó trả kết quả rỗng theo hợp đồng endpoint, không phải lỗi chuyển đổi.
+A filter can be completely valid yet match no products. That case returns an empty result per the endpoint contract, not a conversion error.
 
-Không tự coi một tổ hợp như `state=ARCHIVED&available=true` là sai nếu nghiệp vụ chưa cấm nó. Khả năng hai điều kiện không cùng khớp dữ liệu hiện tại khác với một điều kiện không hợp lệ về ngữ nghĩa.
+Do not assume a combination like `state=ARCHIVED&available=true` is invalid unless business rules explicitly forbid it. Two conditions matching no current rows differs from a semantically invalid condition.
 
-Adapter phải sử dụng API query/parameter binding của module store. Không ghép các giá trị chuỗi đã nhận vào một biểu thức truy vấn thủ công rồi coi conversion là đủ để bảo đảm mọi khía cạnh của truy vấn.
+The adapter must use the store module's query/parameter binding APIs. Never concatenate received string values into a manual query string and assume conversion guarantees every aspect of the query.
 
 
-## 10. JSON payload không đi qua cùng một cơ chế conversion
+## 10. JSON Payloads Do Not Go Through the Same Conversion Mechanism
 
-Với một API tìm kiếm bằng JSON:
+For a JSON-based search API:
 
 ~~~http
 POST /products/search
@@ -802,9 +802,9 @@ Content-Type: application/json
 }
 ~~~
 
-body được đọc bởi `HttpMessageConverter`. Cơ chế deserialization JSON và cấu hình của nó khác với việc parser gọi `ConversionService` trên từng chuỗi query.
+the body is read by an `HttpMessageConverter`. JSON deserialization and its configuration differ from a parser calling `ConversionService` on each query string.
 
-Ví dụ một request DTO:
+Example request DTO:
 
 ~~~java
 import java.math.BigDecimal;
@@ -839,42 +839,42 @@ public record ProductSearchRequest(
 }
 ~~~
 
-Khi dùng `@Valid @RequestBody ProductSearchRequest request` trong một handler, cần có Bean Validation provider và converter JSON phù hợp. Việc đọc `Instant` còn cần cấu hình hỗ trợ thời gian của converter đang dùng.
+When using `@Valid @RequestBody ProductSearchRequest request` in a handler, a Bean Validation provider and compatible JSON converter are required. Reading `Instant` also requires time support configured on the converter in use.
 
-Trong DTO minh họa:
+In the illustrative DTO:
 
-- Collection không được rỗng nếu có giá trị; null vẫn được phép vì field là tùy chọn.
-- Phần tử null trong collection bị validation từ chối.
-- Giá được kiểm tra không âm và số chữ số.
-- Quan hệ giữa min/max hoặc hai thời điểm vẫn cần validator liên trường.
+- Collections must be non-empty if present; null is still allowed since the fields are optional.
+- Null elements inside collections are rejected by validation.
+- Prices are validated as non-negative and within digit limits.
+- Relationships between min/max or two instants still require a cross-field validator.
 
-Với `Set`, constraint `@Size` kiểm tra số phần tử sau khi deserialization đã tạo tập, không kiểm tra độ dài mảng JSON trước khi loại trùng. Nếu cần giới hạn trên số giá trị được gửi như parser query ở trên, nên nhận `List`, kiểm tra kích thước trước rồi mới tạo set; giới hạn body cũng cần được cấu hình ở hạ tầng phù hợp.
+With `Set`, `@Size` checks element count after deserialization has built the set, not the JSON array length prior to deduplication. If you need an upper bound on submitted elements like the query parser above, accept a `List`, validate size first, and then build a set; body size limits must also be configured in the appropriate infrastructure.
 
-Tên field JSON không được hỗ trợ và các khóa JSON trùng nhau chịu chính sách của JSON parser/converter. Một record không tự bảo đảm mọi field lạ đều tạo lỗi. Nếu hợp đồng yêu cầu từ chối chúng, cần cấu hình và kiểm thử cơ chế đó riêng; nhiều giá trị trong payload nên được biểu diễn bằng mảng đã định nghĩa.
+Unsupported JSON field names and duplicate JSON keys are governed by the JSON parser/converter policy. A record does not automatically guarantee unknown fields cause errors. If the contract requires rejecting them, configure and test that mechanism separately; multiple values in a payload should be represented by defined arrays.
 
-Nếu hợp đồng muốn phân biệt field không xuất hiện với field có JSON null, một record chứa các giá trị nullable thông thường chưa đủ để giữ thông tin hiện diện đó. Cần model hoặc cơ chế theo dõi presence thích hợp.
+If the contract must distinguish an omitted field from a field with JSON null, a record with ordinary nullable values is insufficient to preserve presence information. A model or mechanism that tracks presence is needed.
 
-Không stringify mọi field của payload rồi đưa lại vào parser query chỉ để dùng chung code. Nên dùng chung phần validation/ngữ nghĩa của model có kiểu, còn cú pháp HTTP được xử lý ở từng adapter.
+Do not stringify every payload field and feed it back into the query parser just to share code. Share validation/semantics on the typed model, while handling HTTP syntax in each adapter.
 
-### Các nhóm lỗi có thể xảy ra ở thời điểm khác nhau
+### Error Categories Can Occur at Different Stages
 
-| Nhóm | Ví dụ |
+| Category | Example |
 |---|---|
-| Không đọc được payload | JSON hỏng hoặc giá trị không chuyển được về kiểu đích |
-| Constraint của một field | Giá âm hoặc collection quá lớn |
-| Constraint liên trường | minPrice lớn hơn maxPrice |
-| Constraint nghiệp vụ | Toán tử không được hỗ trợ với trường đã chọn |
-| Phạm vi dữ liệu | Người gọi không được áp dụng một điều kiện hoặc đọc một tập dữ liệu |
+| Unreadable payload | Malformed JSON or value cannot convert to target type |
+| Single-field constraint | Negative price or collection too large |
+| Cross-field constraint | minPrice greater than maxPrice |
+| Business constraint | Unsupported operator for the chosen field |
+| Data scope | Caller cannot apply a condition or read a dataset |
 
-Bean Validation thường diễn ra sau khi body đã được deserialize thành object. Vì vậy, không kỳ vọng một constraint nghiệp vụ luôn xử lý được chuỗi đã làm converter thất bại trước đó.
+Bean Validation typically runs after the body has been deserialized into an object. Therefore, do not expect a business constraint to handle strings that already failed in the converter earlier.
 
-Xem [RequestBody](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/requestbody.html) và [Spring MVC Validation](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-validation.html).
+See [RequestBody](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/requestbody.html) and [Spring MVC Validation](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-validation.html).
 
-### Projected payload của Spring Data
+### Spring Data's Projected Payload
 
-Spring Data Web Support cũng có thể bind payload vào interface projection với `@ProjectedPayload` và các biểu thức JSONPath, khi có các dependency tương ứng.
+Spring Data Web Support can also bind payloads into interface projections with `@ProjectedPayload` and JSONPath expressions, when the required dependencies are present.
 
-Ví dụ một interface đọc dữ liệu nguồn:
+Example of an interface reading source data:
 
 ~~~java
 import java.util.List;
@@ -893,24 +893,24 @@ public interface SearchPayload {
 }
 ~~~
 
-Ví dụ này chỉ mô tả cách lấy giá trị từ payload có cấu trúc phù hợp; nó chưa kiểm tra trạng thái, giá, số lượng hoặc quan hệ giữa điều kiện.
+This example only describes extracting values from a suitably structured payload; it does not validate statuses, prices, counts, or cross-condition relationships.
 
-Sau extraction, cần đưa dữ liệu qua các bước conversion/validation đã chọn trước khi tạo truy vấn. Việc có getter trong projection không chứng minh giá trị đã đáp ứng hợp đồng nghiệp vụ.
+After extraction, pass data through the chosen conversion/validation steps before building a query. Having getters on a projection does not prove values satisfy the business contract.
 
-Hạ tầng đăng ký và dependency được mô tả trong [Spring Data Web Databinding Support](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions-web.html#core.web.binding).
+Infrastructure registration and dependencies are described in [Spring Data Web Databinding Support](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions-web.html#core.web.binding).
 
-## 11. Querydsl: first và all phải khớp ngữ nghĩa nhiều giá trị
+## 11. Querydsl: first and all Must Match Multi-Value Semantics
 
-Với store có tích hợp Querydsl, Spring Data có thể tạo `Predicate` từ query string thông qua web support. Chức năng này cần hạ tầng Querydsl và domain/Q-type phù hợp; không áp dụng mặc nhiên cho mọi repository.
+For stores with Querydsl integration, Spring Data can build a `Predicate` from the query string via web support. This feature requires Querydsl infrastructure and compatible domain/Q-types; it does not apply implicitly to every repository.
 
-`QuerydslBindings` cho phép tùy biến:
+`QuerydslBindings` enables customization:
 
-- `first(...)` xử lý một giá trị, lấy giá trị đầu khi có nhiều giá trị.
-- `all(...)` tiếp nhận các giá trị để xác định một predicate chung.
+- `first(...)` processes a single value, taking the first value when multiple values exist.
+- `all(...)` receives the values to construct a combined predicate.
 
-Do đó, dùng `first(...)` không có nghĩa scalar lặp sẽ bị từ chối. Nếu hợp đồng cấm lặp, cần kiểm tra cardinality ở một vị trí phù hợp còn quan sát được request thô.
+Thus, using `first(...)` does not mean repeated scalars are rejected. If the contract forbids repetition, check cardinality at an appropriate point that still observes the raw request.
 
-Ví dụ customizer cho hai property membership:
+Example customizer for two membership properties:
 
 ~~~java
 import java.util.Optional;
@@ -942,46 +942,46 @@ public final class PublicProductBindings
 }
 ~~~
 
-`QProduct` ở đoạn này là Q-type đã được tạo cho domain của ứng dụng có hỗ trợ Querydsl. Đây là cấu hình thay thế minh họa, không phải thành phần bắt buộc của parser ở phần 6. Khi dùng, cần gắn customizer vào binding thực tế, chẳng hạn qua thuộc tính `bindings` của `@QuerydslPredicate`.
+`QProduct` here is the Q-type generated for the Querydsl-capable application domain. This is an illustrative alternative configuration, not a required component of the parser in section 6. When using it, attach the customizer to the actual binding, such as via `@QuerydslPredicate`'s `bindings` attribute.
 
-Cho phép một property được bind khác với cam kết “property lạ luôn tạo 400”. Một allowlist giới hạn các đường dẫn có thể tham gia binding, nhưng không tự thay thế chính sách validation lỗi đầu vào.
+Allowing a property to be bound differs from guaranteeing "unknown properties always produce 400". An allowlist restricts which paths can participate in binding, but does not replace input validation error policies.
 
-Ngoài ra, resolver tạo predicate có thể chạy trước khi thân controller được gọi. Đừng giả định một bước kiểm tra raw parameter ở thân controller luôn diễn ra trước mọi lỗi conversion của resolver.
+In addition, the resolver building the predicate may run before the controller body is invoked. Do not assume a raw parameter check inside the controller body always runs before resolver conversion errors.
 
-Hợp đồng API của các phương thức được mô tả trong [QuerydslBindings](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/querydsl/binding/QuerydslBindings.html).
+Method API contracts are documented in [QuerydslBindings](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/querydsl/binding/QuerydslBindings.html).
 
-### Không suy ra range từ hai giá trị một cách ngầm định
+### Do Not Implicitly Infer a Range from Two Values
 
-Một binding nhận hai số có thể được thiết kế thành:
+A binding receiving two numbers could be designed as:
 
-- Hai giá trị equality nối OR.
-- Hai cận của một khoảng.
-- Một tổ hợp không hợp lệ nếu property chỉ được chọn một lần.
+- Two equality values joined with OR.
+- Two bounds of a range.
+- An invalid combination if the property may only be specified once.
 
-Tên tham số, số phần tử và thứ tự cận phải được công bố. Không mặc định mọi collection hai phần tử đều là khoảng.
+Parameter names, element counts, and bound ordering must be published. Never assume every two-element collection represents a range.
 
-Với khoảng thời gian trong bài, tham số có tên riêng `createdFrom` và `createdBefore` giúp ý nghĩa rõ hơn việc phụ thuộc vị trí trong một danh sách không được mô tả.
+For time ranges in this lesson, distinctly named parameters `createdFrom` and `createdBefore` make the meaning clearer than relying on position in an undocumented list.
 
-## 12. Query by Example không thay thế mọi bộ lọc
+## 12. Query by Example Does Not Replace Every Filter
 
-Query by Example phù hợp với một số nhu cầu tìm theo thuộc tính của probe và matcher. Nó không tự biến mọi model bộ lọc thành một ngôn ngữ hỗ trợ IN, khoảng và nhóm điều kiện tùy ý.
+Query by Example fits certain needs for querying by probe properties and matchers. It does not automatically turn every filter model into a language supporting IN, ranges, and arbitrary condition groups.
 
-Đừng sao chép `ProductFilter` vào một entity rồi kỳ vọng:
+Do not copy `ProductFilter` into an entity and expect:
 
-- Set trạng thái trở thành IN trên một scalar.
-- minPrice/maxPrice tự biến thành hai cận của cùng property.
-- Một nhóm OR bên trong được giữ nguyên.
-- Primitive mặc định luôn được hiểu là không có điều kiện.
+- A set of statuses to become IN on a scalar.
+- minPrice/maxPrice to automatically become two bounds on the same property.
+- An internal OR group to be preserved.
+- Default primitives to always be interpreted as no condition.
 
-Đặc biệt, primitive như boolean false có thể bị coi là giá trị cần match, trong khi nullable wrapper giúp giữ khái niệm “không có điều kiện” theo thiết kế thích hợp.
+In particular, primitives such as boolean false may be treated as values to match, whereas nullable wrappers help preserve the "no condition" concept when designed properly.
 
-Hãy chọn abstraction truy vấn theo khả năng store và ngữ nghĩa cần thực thi. Tham khảo giới hạn trong [Spring Data Commons — Query by Example](https://docs.spring.io/spring-data/commons/reference/query-by-example.html).
+Choose query abstractions based on store capabilities and required semantics. Review the limitations in [Spring Data Commons — Query by Example](https://docs.spring.io/spring-data/commons/reference/query-by-example.html).
 
-## 13. Kiểm thử request đúng và request sai
+## 13. Testing Valid and Invalid Requests
 
-Một unit test converter chỉ kiểm tra phép đổi kiểu đơn lẻ. Cần kiểm thử thêm đường đi từ HTTP để xác nhận tham số lặp được giữ, advice trả đúng lỗi và request sai không gọi tầng dữ liệu.
+A converter unit test only checks single-value conversion. Also test the HTTP path to confirm repeated parameters are preserved, the advice returns the proper error, and invalid requests never call the data layer.
 
-Ví dụ sử dụng controller, parser và advice ở các phần trước:
+Example using the controller, parser, and advice from earlier sections:
 
 ~~~java
 import java.util.List;
@@ -1096,68 +1096,68 @@ class ProductFilterWebTest {
 }
 ~~~
 
-Mẫu này cần JUnit, Mockito, spring-test, JSONPath và converter JSON phù hợp. Đây là code thực hành, không phải báo cáo đã chạy test trên ứng dụng store cụ thể.
+This sample requires JUnit, Mockito, spring-test, JSONPath, and an appropriate JSON converter. It is practice code, not a test report run against a specific store application.
 
-Standalone setup kiểm tra các thành phần được đưa trực tiếp vào test. Nó chưa chứng minh authentication, cấu hình converter toàn cục hoặc Querydsl resolver trong application context đã hoạt động đúng.
+Standalone setup tests only the components passed directly into the test. It does not prove authentication, global converter configuration, or Querydsl resolvers in the full application context are working properly.
 
-### Ma trận đầu vào cần kiểm tra thêm
+### Additional Input Matrix to Test
 
-| Request hoặc tình huống | Kết quả theo hợp đồng ví dụ |
+| Request or scenario | Result per example contract |
 |---|---|
-| Không có filter | Không có điều kiện client; vẫn có phạm vi server và giới hạn kết quả |
-| `available=false` | Giữ điều kiện false |
+| No filters | No client conditions; server scope and result limit still apply |
+| `available=false` | Preserves false condition |
 | `available=maybe` | 400 |
-| `state=ACTIVE,PAUSED` | 400 vì endpoint không dùng CSV |
-| `state=ACTIVE&state=ACTIVE` | Hợp lệ, loại trùng |
+| `state=ACTIVE,PAUSED` | 400 because the endpoint does not use CSV |
+| `state=ACTIVE&state=ACTIVE` | Valid, deduplicated |
 | `state=` | 400 |
 | `minPrice=` | 400 |
 | `minPrice=-1` | 400 |
-| `minPrice=1e3` | 400 theo cú pháp giá của query endpoint này |
-| `minPrice=10&maxPrice=10` | Hợp lệ, khoảng giá bằng một giá trị |
-| Hai cận thời gian bằng nhau | 400 theo chính sách khoảng của ví dụ |
-| Thời điểm không có offset | 400 |
-| Hai thời điểm khác offset nhưng cùng instant | Chuẩn hóa về cùng thời điểm trước khi so sánh |
-| UUID không đúng dạng chuẩn | 400 |
-| Hơn 50 giá trị của một collection | 400 |
-| Tên tham số không được hỗ trợ | 400 |
-| Bộ lọc hợp lệ không có bản ghi phù hợp | Kết quả rỗng, không phải lỗi conversion |
+| `minPrice=1e3` | 400 per this query endpoint's price syntax |
+| `minPrice=10&maxPrice=10` | Valid, range equals a single price |
+| Two equal time bounds | 400 per the example's range policy |
+| Instant without offset | 400 |
+| Two instants with different offsets representing the same instant | Normalized to the same instant before comparison |
+| Non-canonical UUID | 400 |
+| More than 50 values in a collection | 400 |
+| Unsupported parameter name | 400 |
+| Valid filter with no matching records | Empty result, not a conversion error |
 
-Với repository thật, cần kiểm tra predicate cuối cùng giữ đúng AND/IN, các cận thời gian và tenant. Unit test parser không chứng minh adapter truy vấn đã áp dụng model đúng.
+With a real repository, verify the final predicate preserves AND/IN, time bounds, and tenant scope. Parser unit tests do not prove the query adapter applied the model correctly.
 
-## 14. Những lỗi dễ làm thay đổi ý nghĩa truy vấn
+## 14. Mistakes That Easily Alter Query Semantics
 
-| Cách làm | Hệ quả |
+| Approach | Consequence |
 |---|---|
-| Đọc bằng map scalar rồi bỏ mất các giá trị lặp | Không còn kiểm tra được đúng cardinality |
-| Chọn phần tử đầu mà không công bố | Các thành phần có thể hiểu request khác nhau |
-| Bỏ phần tử collection không chuyển được | Tạo truy vấn khác yêu cầu thay vì báo lỗi |
-| Chuyển boolean lạ thành false | Lỗi nhập liệu trở thành điều kiện thật |
-| Đổi rỗng thành null cho mọi field | Không còn phân biệt thiếu với giá trị sai |
-| Tự đổi chỗ hai cận | Che một lỗi của client và làm khó chẩn đoán |
-| Dùng Double cho giá cần độ chính xác thập phân | Có thể làm sai ngữ nghĩa so sánh |
-| Dùng timezone mặc định của server một cách ngầm định | Cùng request có thể đổi nghĩa giữa môi trường |
-| Bỏ qua mọi tên property không biết | Có thể vô tình làm bộ lọc rộng hơn |
-| Cho client thay tenant qua query | Trộn điều kiện lựa chọn với phạm vi được phép |
-| Catch mọi RuntimeException thành 400 | Che lỗi lập trình hoặc cấu hình |
-| Ghép request thành câu query thô | Bỏ qua ranh giới query binding của store |
+| Reading into a scalar map and dropping repeated values | Can no longer validate cardinality accurately |
+| Picking the first element without documenting it | Components may interpret the request differently |
+| Dropping unconvertible collection elements | Produces a different query instead of failing |
+| Converting unknown booleans to false | Input errors turn into real conditions |
+| Turning empty into null for every field | Can no longer distinguish missing from invalid values |
+| Automatically swapping two bounds | Hides client errors and hinders diagnosis |
+| Using Double for prices needing decimal precision | Can distort comparison semantics |
+| Relying implicitly on server default timezone | Same request changes meaning across environments |
+| Ignoring all unknown property names | Can accidentally widen filters |
+| Letting clients switch tenant via query | Mixes selection conditions with authorized scope |
+| Catching all RuntimeExceptions as 400 | Hides programming or configuration bugs |
+| Concatenating request values into raw query strings | Bypasses the store's query binding boundaries |
 
-Không phải mọi endpoint đều cần một parser riêng dài như ví dụ. Với bộ lọc đơn giản, typed request DTO và binding sẵn có có thể đủ. Khi dùng chúng, vẫn cần xác định những quy tắc mà binding mặc định không kiểm tra, nhất là scalar lặp, trường lạ và quan hệ giữa nhiều field.
+Not every endpoint needs a long custom parser like the example. For simple filters, a typed request DTO and built-in binding may suffice. When using them, still identify the rules that default binding does not validate, especially repeated scalars, unknown fields, and cross-field relationships.
 
-## 15. Bài thực hành
+## 15. Hands-on Exercise
 
-Thiết kế một endpoint lọc dữ liệu theo khả năng của một module store:
+Design a data-filtering endpoint matching the capabilities of a store module:
 
-1. Liệt kê tên tham số public và tập toán tử được phép.
-2. Đánh dấu rõ scalar, collection và quy tắc cho tham số lặp.
-3. Viết quy ước cho thiếu, rỗng, null và false.
-4. Chọn định dạng số, enum và thời điểm không phụ thuộc ngầm vào môi trường.
-5. Chuyển đổi từng giá trị về kiểu đích rồi kiểm tra quan hệ liên trường.
-6. Trả mã lỗi ổn định và vị trí lỗi của từng phần tử.
-7. Bảo đảm một phần tử sai làm request thất bại theo hợp đồng đã chọn.
-8. Áp dụng phạm vi dữ liệu từ ngữ cảnh server độc lập với filter của client.
-9. Nếu dùng Querydsl hoặc QBE, đối chiếu khả năng thật với từng toán tử cần hỗ trợ.
-10. Kiểm thử cả request hợp lệ không có dữ liệu lẫn request không hợp lệ.
-11. Xác minh request sai không gọi tầng truy vấn.
-12. Công bố giới hạn số lượng và chính sách nâng cấp hợp đồng.
+1. List public parameter names and permitted operators.
+2. Clearly mark scalars, collections, and rules for repeated parameters.
+3. Document conventions for missing, empty, null, and false.
+4. Choose number, enum, and instant formats that do not implicitly depend on the environment.
+5. Convert each value to the target type, then validate cross-field relationships.
+6. Return stable error codes and per-element error locations.
+7. Ensure a single invalid element fails the request according to the chosen contract.
+8. Enforce data scope from the server context independently of client filters.
+9. If using Querydsl or QBE, verify actual capabilities for every operator you intend to support.
+10. Test both valid requests with empty results and invalid requests.
+11. Verify invalid requests do not invoke the query layer.
+12. Publish value-count limits and contract evolution policies.
 
-Điều cần giữ xuyên suốt là: **dữ liệu HTTP được đọc đúng số lượng, chuyển sang đúng kiểu, kiểm tra đúng ngữ nghĩa rồi mới trở thành điều kiện truy vấn; khả năng của repository hoặc store không thay thế hợp đồng và validation ở biên web.**
+The principle to keep throughout is: **HTTP data is read with the right cardinality, converted to the right type, and validated semantically before becoming query conditions; repository or store capabilities never replace contracts and validation at the web boundary.**

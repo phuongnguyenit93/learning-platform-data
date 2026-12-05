@@ -1,83 +1,83 @@
-# Quan sát mô hình: Định danh mô hình yêu cầu và mô hình thực tế phản hồi
+# Model Observability: Requested Model vs. Actual Reported Response Model Identity
 
-## 1. Bài toán: một yêu cầu có thể mang hai định danh model
+## 1. The Problem: One Request Can Carry Two Model Identifiers
 
-Trong một ứng dụng Spring AI, nhóm phát triển thường cấu hình một tên mô hình cho lời gọi chat, ví dụ `answer-model-prod`. Nhưng mô hình được **provider hoặc gateway báo trong phản hồi** có thể mang tên khác, ví dụ một tên phiên bản cụ thể. Nếu chỉ lưu tên cấu hình, dashboard có nguy cơ quy kết độ trễ, token và chi phí cho sai model.
+In a Spring AI application, developers often configure a model name for a chat call, such as `answer-model-prod`. However, the model **reported by the provider or gateway in the response** may carry a different name, such as a specific revision name. If you only store the configured name, dashboards risk attributing latency, tokens, and costs to the wrong model.
 
-Spring AI hỗ trợ quan sát **hai định danh riêng biệt** trong một thao tác `ChatModel`:
+Spring AI supports observing **two distinct identifiers** within a single `ChatModel` operation:
 
-- `gen_ai.request.model` — tên mô hình mà yêu cầu được gửi tới, theo cách instrumentation ghi nhận.
-- `gen_ai.response.model` — tên mô hình đã tạo phản hồi, **theo thông tin phía phản hồi cung cấp**.
+- `gen_ai.request.model` — the model name the request was sent to, as recorded by instrumentation.
+- `gen_ai.response.model` — the model name that generated the response, **according to information provided by the response side**.
 
-Hai giá trị có thể bằng nhau, khác nhau hoặc một giá trị có thể không có. Sự khác nhau **không tự chứng minh** rằng nhà cung cấp đã âm thầm đổi model; alias, deployment, API gateway và cơ chế báo metadata đều có thể ảnh hưởng cách đặt tên.
+The two values may be equal, different, or one may be missing. A difference **does not by itself prove** that the provider silently switched models; aliases, deployments, API gateways, and metadata reporting mechanisms can all affect naming.
 
-Bài học này thuộc chương **Quan sát mô hình** của module `SPRING_AI_EVALUATION_OBSERVABILITY`. Trong module, việc chấm relevance, fact checking, kiểm thử RAG/tool calling cần được đối chiếu với metrics, traces, chi phí và độ trễ theo các phiên bản prompt, model và pipeline. Định danh đúng model là điều kiện nền tảng để các phép so sánh đó có ý nghĩa.
+This lesson belongs to the **Model Observability** chapter of the `SPRING_AI_EVALUATION_OBSERVABILITY` module. In this module, relevance scoring, fact checking, and RAG/tool-calling testing need to be correlated with metrics, traces, cost, and latency across prompt, model, and pipeline versions. Correctly identifying the model is a foundational prerequisite for making those comparisons meaningful.
 
-**Mục tiêu sau bài học:**
+**Objectives after this lesson:**
 
-1. Phân biệt model **được yêu cầu** với model **được phản hồi báo về**, cùng vai trò của provider.
-2. Đọc `gen_ai.request.model`, `gen_ai.response.model` trong observation và `ChatResponseMetadata.getModel()` trong Java.
-3. Giải thích các trường hợp giống/khác/thiếu tên model mà không suy diễn vượt bằng chứng.
-4. Thiết kế cách theo dõi alias, deployment, gateway, fallback, streaming và retry.
-5. Viết mã Java, test kiểm tra metadata và truy vấn Prometheus phục vụ chẩn đoán.
-6. Liên kết danh tính model với kết quả đánh giá và quản lý cardinality/bảo mật dữ liệu.
+1. Distinguish between the **requested** model and the **response-reported** model, along with the provider's role.
+2. Read `gen_ai.request.model` and `gen_ai.response.model` in observations and `ChatResponseMetadata.getModel()` in Java.
+3. Explain identical, differing, or missing model-name cases without inferring beyond the evidence.
+4. Design tracking for aliases, deployments, gateways, fallbacks, streaming, and retries.
+5. Write Java code, metadata verification tests, and Prometheus queries for diagnostics.
+6. Link model identity to evaluation results and manage cardinality and data security.
 
-## 2. Vị trí của hai định danh trong Spring AI
+## 2. Where the Two Identifiers Live in Spring AI
 
-Spring AI quan sát model call qua Micrometer. Với implementation được hỗ trợ, thao tác `ChatModel.call(...)` hoặc `stream(...)` tạo observation `gen_ai.client.operation`.
+Spring AI observes model calls through Micrometer. For supported implementations, calling `ChatModel.call(...)` or `stream(...)` creates a `gen_ai.client.operation` observation.
 
 ~~~mermaid
 flowchart LR
-    A["Ứng dụng / Evaluation suite"] --> O["ChatOptions / Prompt"]
+    A["Application / Evaluation suite"] --> O["ChatOptions / Prompt"]
     O --> M["ChatModel"]
-    M --> R["Yêu cầu tới provider/gateway"]
-    R --> P["Model được định tuyến"]
-    P --> S["Phản hồi provider"]
+    M --> R["Request to provider/gateway"]
+    R --> P["Routed model"]
+    P --> S["Provider response"]
     M -.->|request.model| OBS["gen_ai.client.operation"]
     S -.->|response.model| OBS
     S --> META["ChatResponseMetadata"]
-    META -.->|getModel()| X["Kiểm tra ứng dụng"]
-    OBS --> T["Metrics và traces"]
+    META -.->|getModel()| X["Application check"]
+    OBS --> T["Metrics and traces"]
 ~~~
 
-Sơ đồ phản ánh **dòng dữ liệu khái niệm**. Spring AI không trực tiếp chứng kiến mọi lựa chọn nội bộ của provider, nên `response.model` là danh tính **được báo cáo**, không phải chứng thực phần cứng hoặc binary model đã thực thi.
+The diagram reflects the **conceptual data flow**. Spring AI does not directly witness every internal provider decision, so `response.model` is the **reported** identity, not cryptographic attestation of the hardware or model binary executed.
 
-| Thuộc tính | Đến từ đâu | Câu hỏi trả lời | Giới hạn |
+| Attribute | Source | Question Answered | Limitation |
 | --- | --- | --- | --- |
-| `gen_ai.system` | ChatModel instrumentation | Provider nào nhận lời gọi? | Thường là định danh provider tích hợp, chưa chắc là backend cuối của gateway |
-| `gen_ai.request.model` | Model/options của lời gọi theo instrumentation | Ứng dụng đã yêu cầu tên nào? | Có thể là alias hoặc deployment, không phải version thực |
-| `gen_ai.response.model` | Metadata của response khi có | Phía phản hồi khai báo model nào đã tạo kết quả? | Có thể thiếu, chuẩn hóa, giữ nguyên alias hoặc do gateway ghi |
-| `gen_ai.response.id` | Response ID khi provider báo | ID phản hồi nào cần truy vết? | **Không phải** tên model |
-| `ChatResponseMetadata.getModel()` | Metadata của `ChatResponse` | Trong Java, phản hồi báo tên model nào? | Có thể `null`/rỗng và phụ thuộc provider |
+| `gen_ai.system` | ChatModel instrumentation | Which provider received the call? | Usually the integrated provider identifier, not necessarily the final backend behind a gateway |
+| `gen_ai.request.model` | Call model/options per instrumentation | Which name did the application request? | May be an alias or deployment, not the actual revision |
+| `gen_ai.response.model` | Response metadata when available | Which model did the response claim produced the result? | May be missing, normalized, keep the alias, or be written by a gateway |
+| `gen_ai.response.id` | Response ID when reported by provider | Which response ID needs tracing? | **Not** the model name |
+| `ChatResponseMetadata.getModel()` | `ChatResponse` metadata | In Java, which model name does the response report? | May be `null`/blank and depends on the provider |
 
-Theo tài liệu Spring AI, bốn khóa `gen_ai.operation.name`, `gen_ai.system`, `gen_ai.request.model` và `gen_ai.response.model` được thiết kế là **low-cardinality keys** cho observation của `ChatModel`. Chúng có thể xuất trong cả metrics và traces với điều kiện instrumentation/provider thực sự cung cấp giá trị.
+According to the Spring AI documentation, the four keys `gen_ai.operation.name`, `gen_ai.system`, `gen_ai.request.model`, and `gen_ai.response.model` are designed as **low-cardinality keys** for the `ChatModel` observation. They can appear in both metrics and traces provided the instrumentation and provider actually supply the values.
 
-**Tránh nhầm tầng:** observation của `ChatClient` có `gen_ai.system=spring_ai` vì nó đo hoạt động framework. Để xem provider và tên model của cuộc gọi, cần nhìn `gen_ai.client.operation` ở **tầng ChatModel**.
+**Avoid layer confusion:** `ChatClient` observations have `gen_ai.system=spring_ai` because they measure framework activity. To inspect the provider and model name of a call, look at `gen_ai.client.operation` at the **ChatModel layer**.
 
-## 3. Ba lớp tên model trong một hệ thống thực
+## 3. Three Layers of Model Names in a Real System
 
-Một hệ thống có thể có **ít nhất ba tên**:
+A system can have **at least three names**:
 
-1. **Logical model/role:** tên do ứng dụng tự đặt, như `answer-primary`, `judge-stable` hoặc `cheap-classifier`.
-2. **Requested model:** giá trị thật được gửi trong yêu cầu API, như `production-chat-alias` hoặc tên deployment.
-3. **Reported model:** `response.model` hoặc `ChatResponseMetadata.getModel()` được phía trả lời cung cấp.
+1. **Logical model/role:** an application-assigned name, such as `answer-primary`, `judge-stable`, or `cheap-classifier`.
+2. **Requested model:** the actual value sent in the API request, such as `production-chat-alias` or a deployment name.
+3. **Reported model:** `response.model` or `ChatResponseMetadata.getModel()` supplied by the responding side.
 
-Đôi khi còn lớp thứ tư là **actual backend identity**: model phiên bản cụ thể mà gateway/provider thực sự thực thi. Lớp này chỉ có thể được xác minh qua thông tin kiểm toán đáng tin cậy của gateway/provider; tên được báo trong response có thể là bằng chứng, nhưng không nhất thiết là bằng chứng đầy đủ.
+Sometimes there is a fourth layer, the **actual backend identity**: the specific model version that the gateway/provider actually executed. This layer can only be verified through authoritative audit information from the gateway/provider; the name reported in the response is supporting evidence, not necessarily conclusive proof.
 
 ~~~mermaid
 flowchart TD
-    L["Vai trò: answer-primary"] --> C["Cấu hình: production-chat-alias"]
+    L["Role: answer-primary"] --> C["Config: production-chat-alias"]
     C --> Q["Request: model = production-chat-alias"]
     Q --> G["Gateway / deployment router"]
-    G --> V["Backend model thực thi"]
+    G --> V["Executing backend model"]
     V --> P["Response: reported model"]
     Q --> O["gen_ai.request.model"]
     P --> R["gen_ai.response.model"]
-    G -.->|routing logs nếu có| A["Bằng chứng kiểm toán"]
+    G -.->|routing logs if available| A["Audit evidence"]
     V -.->|backend identity| A
 ~~~
 
-Ví dụ minh họa (không phải tên model hoặc bản ghi thực tế):
+Illustrative example (not real model names or actual records):
 
 ~~~text
 workflow_role       = answer
@@ -88,28 +88,28 @@ gateway_route_id    = route-17
 backend_deployment  = deployment-west-2
 ~~~
 
-Một dashboard chỉ lưu `configured_alias=support-prod` sẽ bỏ lỡ khả năng cấu hình backend của alias đã thay đổi. Nhưng nếu dashboard chỉ lưu `reported_model`, có thể không biết người vận hành đã yêu cầu alias nào. Để phân tích đúng, **lưu cả hai**, kèm phiên bản routing/config nếu có.
+A dashboard that only stores `configured_alias=support-prod` misses the possibility that the alias's backend configuration changed. Conversely, if the dashboard only stores `reported_model`, operators may not know which alias was originally requested. For accurate analysis, **store both**, along with the routing/config version if available.
 
-### 3.1. Vì sao cùng tên vẫn chưa chắc cùng model?
+### 3.1. Why Same Name Still Does Not Guarantee Same Model
 
-Ngay cả khi:
+Even when:
 
 ~~~text
 gen_ai.request.model  = support-prod
 gen_ai.response.model = support-prod
 ~~~
 
-thì hai chuỗi bằng nhau chỉ xác nhận **tên được yêu cầu và tên được báo trùng nhau**. Nếu `support-prod` là một alias thay đổi mục tiêu, backend có thể đã được nâng phiên bản mà hai nhãn không đổi.
+two equal strings only confirm that **the requested name and reported name match**. If `support-prod` is a mutable alias whose target changed, the backend may have been upgraded to a newer revision without either label changing.
 
-Ngược lại, khi hai chuỗi khác nhau, đó là tín hiệu **cần điều tra**, không phải bằng chứng về hành vi sai của provider.
+Conversely, when the two strings differ, that is a signal **to investigate**, not proof of improper provider behavior.
 
-## 4. ChatOptions: xác định tên model được yêu cầu
+## 4. ChatOptions: Determining the Requested Model Name
 
-Trong Spring AI, `ChatOptions.getModel()` thể hiện tên model trong options portable. Provider còn có options riêng, ví dụ `OpenAiChatOptions`. Cấu hình model có thể đặt khi khởi tạo bean hoặc ghi đè ở **lượt gọi cụ thể**.
+In Spring AI, `ChatOptions.getModel()` represents the model name in portable options. Providers also offer specific options, such as `OpenAiChatOptions`. The model configuration can be set at bean initialization or overridden on a **specific call**.
 
-### 4.1. Cấu hình mặc định lúc khởi động
+### 4.1. Default Configuration at Startup
 
-Ví dụ `application.yml` cho ứng dụng dùng OpenAI Chat Model:
+Example `application.yml` for an application using the OpenAI Chat Model:
 
 ~~~yaml
 spring:
@@ -121,13 +121,13 @@ spring:
         model: example-chat-model
 ~~~
 
-`example-chat-model` là **giá trị minh họa**, phải đổi sang tên có thật và được provider tài khoản sử dụng hỗ trợ. Tên property có thể thay đổi theo major version của Spring AI; ví dụ dựa trên tài liệu Spring AI hiện hành, không phải cấu hình phổ quát cho mọi bản phát hành.
+`example-chat-model` is an **illustrative value** that must be replaced with a real model name supported by your provider account. Property names may change across Spring AI major versions; this example is based on current Spring AI documentation, not a universal configuration for all releases.
 
-Nếu ứng dụng đang sử dụng một phiên bản Spring AI cũ có prefix `spring.ai.openai.chat.options.model`, hãy kiểm tra tài liệu **đúng phiên bản dependency**. Khi nâng cấp, không nên trộn thuộc tính cấu hình từ hai dòng version.
+If an application uses an older Spring AI version with the `spring.ai.openai.chat.options.model` prefix, check the documentation for the **exact dependency version**. When upgrading, do not mix configuration properties from two different version lines.
 
-### 4.2. Ghi đè model trong một lời gọi
+### 4.2. Overriding the Model in a Single Call
 
-Một ví dụ Java có thể truyền options riêng cho `Prompt`:
+A Java example passing per-call options to `Prompt`:
 
 ~~~java
 import org.springframework.ai.chat.model.ChatModel;
@@ -145,7 +145,7 @@ public final class ModelSelectionExample {
 
     public ChatResponse ask(String text, String requestedModel) {
         if (requestedModel == null || requestedModel.isBlank()) {
-            throw new IllegalArgumentException("Model name phải có giá trị");
+            throw new IllegalArgumentException("Model name must have a value");
         }
 
         Prompt prompt = new Prompt(
@@ -160,23 +160,23 @@ public final class ModelSelectionExample {
 }
 ~~~
 
-Đoạn này giả định `chatModel` là implementation **tương thích OpenAI ChatOptions**. Không truyền `OpenAiChatOptions` cho bất kỳ provider khác rồi coi đó là cách lựa chọn model portable.
+This snippet assumes `chatModel` is an implementation **compatible with OpenAI ChatOptions**. Do not pass `OpenAiChatOptions` to an arbitrary different provider and treat it as a portable model-selection mechanism.
 
-Với gọi `ChatModel.call(...)` trực tiếp, tài liệu Spring AI lưu ý **runtime options trong `Prompt` có thể thay thế đầy đủ startup options**. Tránh truyền chỉ một phần options rồi mặc định tất cả giá trị startup khác vẫn được giữ. Với `ChatClient`, cấu hình `defaultOptions(...)` và options ở từng prompt có cơ chế hợp nhất riêng; hãy đối chiếu bản đang sử dụng.
+When calling `ChatModel.call(...)` directly, the Spring AI documentation notes that **runtime options in `Prompt` can completely replace startup options**. Avoid passing partial options while assuming all other startup values remain intact. With `ChatClient`, `defaultOptions(...)` and per-prompt options have their own merge semantics; check the version you are using.
 
-### 4.3. Nên lưu requested model tại thời điểm nào?
+### 4.3. When Should the Requested Model Be Recorded?
 
-Có ít nhất ba thời điểm khác nhau:
+There are at least three distinct points in time:
 
-- Khi **deploy**, ứng dụng đọc tên model mặc định.
-- Khi **xây request**, code có thể ghi đè model theo loại case, user tier hoặc experiment.
-- Khi **provider nhận request**, SDK/gateway có thể chuẩn hóa các giá trị.
+- At **deployment**, the application reads the default model name.
+- When **building the request**, code may override the model by case type, user tier, or experiment.
+- When the **provider receives the request**, the SDK/gateway may normalize values.
 
-Để đo chính xác **lượt gọi cụ thể**, nên dùng `gen_ai.request.model` của observation hoặc ghi lại options **đã áp dụng sau khi quyết định cấu hình**. Chỉ lưu tên model mặc định trong YAML có thể sai khi có runtime override.
+To accurately measure a **specific call**, use `gen_ai.request.model` from the observation or record the **effective options after configuration resolution**. Storing only the default model name from YAML can be wrong whenever runtime overrides are used.
 
-## 5. Đọc tên model thực tế được phản hồi báo trong Java
+## 5. Reading the Actual Response-Reported Model Name in Java
 
-`ChatResponse` cung cấp `ChatResponseMetadata`, với getter `getModel()`.
+`ChatResponse` exposes `ChatResponseMetadata`, with the `getModel()` getter.
 
 ~~~java
 import org.springframework.ai.chat.model.ChatModel;
@@ -216,9 +216,9 @@ public final class ResponseModelInspector {
 }
 ~~~
 
-Đoạn code trả trạng thái thay thế để dễ đọc. Trong hệ thống thật, **không nên dùng** các chuỗi `NO_RESPONSE` hoặc `REPORTED_MODEL_MISSING` như thể chúng là tên model thật. Hãy giữ trường `reportedModel` là `null`/`Optional.empty()` và lưu trạng thái riêng để không làm méo biểu đồ.
+The snippet returns placeholder status strings for readability. In a real system, **do not treat** strings like `NO_RESPONSE` or `REPORTED_MODEL_MISSING` as if they were real model names. Keep the `reportedModel` field as `null`/`Optional.empty()` and store the status separately so charts are not skewed.
 
-Nếu cần cả **ID phản hồi** và **usage**:
+If you also need the **response ID** and **usage**:
 
 ~~~java
 ChatResponse response = chatModel.call(prompt);
@@ -229,15 +229,15 @@ if (response != null && response.getMetadata() != null) {
     String reportedModel = meta.getModel();
     var usage = meta.getUsage();
 
-    // responseId là ID của lần trả lời, KHÔNG phải model ID.
-    // reportedModel là tên model được phía phản hồi báo về.
-    // usage có thể thiếu, cần xử lý nullable.
+    // responseId is the ID of this response, NOT the model ID.
+    // reportedModel is the model name reported by the response side.
+    // usage may be missing; handle nullable values.
 }
 ~~~
 
-**Không nhầm `response.getResult().getOutput().getText()` với metadata.** Lời gọi lấy nội dung văn bản (hoặc `ChatClient.call().content()`) không bảo đảm còn giữ đầy đủ thông tin response model cho lớp gọi.
+**Do not confuse `response.getResult().getOutput().getText()` with metadata.** Extracting just the text content (or `ChatClient.call().content()`) does not preserve response model metadata for the caller.
 
-### 5.1. Ví dụ: lưu cặp requested/reported dưới dạng record
+### 5.1. Example: Storing the Requested/Reported Pair as a Record
 
 ~~~java
 public record ModelIdentity(
@@ -261,16 +261,16 @@ public record ModelIdentity(
 }
 ~~~
 
-`differsByName()` chỉ so sánh **chuỗi**. Nó **không tuyên bố backend đã chuyển model**. Nếu ứng dụng cần chuẩn hóa tên model, phải dùng một mapping có nguồn tin cậy và version; không tùy ý bỏ suffix phiên bản hoặc ép lowercase để che các khác biệt có ý nghĩa.
+`differsByName()` only compares **strings**. It **does not claim the backend switched models**. If the application needs to normalize model names, use a trusted, versioned mapping; do not arbitrarily strip version suffixes or force lowercase in ways that mask meaningful differences.
 
-Ví dụ ghép dữ liệu:
+Data assembly example:
 
 ~~~java
 String requestedModel = "support-prod";
 
 ChatResponse response = chatModel.call(
         new Prompt(
-                "Thời hạn đổi trả đơn online là bao lâu?",
+                "What is the return window for online orders?",
                 OpenAiChatOptions.builder()
                         .model(requestedModel)
                         .build()
@@ -294,37 +294,37 @@ System.out.println("Different by name: "
         + identity.differsByName());
 ~~~
 
-Code trên giả định import của `ChatModel`, `Prompt`, `ChatResponse` và `OpenAiChatOptions` đã có. Giá trị `support-prod` là **alias minh họa**: provider thật có thể từ chối nếu nó không được cấu hình.
+The code above assumes `ChatModel`, `Prompt`, `ChatResponse`, and `OpenAiChatOptions` are imported. The value `support-prod` is an **illustrative alias**: a real provider may reject it if it is not configured.
 
-## 6. Những tình huống khiến request.model và response.model khác nhau
+## 6. Scenarios Where request.model and response.model Differ
 
-| Tình huống | Ví dụ giả định | Cách giải thích hợp lý | Điều không thể kết luận ngay |
+| Scenario | Hypothetical Example | Reasonable Explanation | What Cannot Be Concluded Immediately |
 | --- | --- | --- | --- |
-| **Alias được provider giải quyết** | Request `chat-prod`, response `chat-revision-7` | Provider báo bản thực thi cụ thể | Chưa chứng minh không đúng hợp đồng |
-| **Gateway/router** | Request `balanced-chat`, response `model-B` | Gateway chọn backend theo rule | Không biết rule hoặc trọng số nếu không có gateway logs |
-| **Azure deployment** | Request một deployment name, response một model name | Tên deployment có thể khác model nền | Không tự biết chính xác revision nếu response không báo |
-| **Failover/fallback** | Request alias `primary`, response `backup-model` | Có thể đã đổi route hoặc retry sang provider khác | Không thể xác nhận fallback chỉ bằng hai chuỗi |
-| **Custom ChatModel adapter** | Request `logical-X`, response `engine-Y` | Adapter ánh xạ tên nội bộ | Cần kiểm tra implementation |
-| **Provider giữ nguyên alias** | Request `chat-prod`, response `chat-prod` | Có thể backend thực tế vẫn là revision khác | Hai tên bằng nhau không chứng minh binary model cố định |
-| **Missing metadata** | Request `model-X`, response không có model | Provider/SDK thiếu trường hoặc call lỗi | Không có nghĩa provider chạy “model rỗng” |
-| **Model override khi runtime** | Startup `model-A`, từng case chọn `model-B` | Request options thay thế model mặc định | Không nên dùng startup config làm nguồn chân lý cho từng call |
+| **Provider-resolved alias** | Request `chat-prod`, response `chat-revision-7` | Provider reports the concrete executing revision | Does not prove a contract violation |
+| **Gateway/router** | Request `balanced-chat`, response `model-B` | Gateway selects a backend by rule | Rules or weights are unknown without gateway logs |
+| **Azure deployment** | Request a deployment name, response a model name | Deployment name can differ from underlying model | Exact revision is unknown if response omits it |
+| **Failover/fallback** | Request alias `primary`, response `backup-model` | Traffic may have rerouted or retried to another provider | Cannot confirm fallback from two strings alone |
+| **Custom ChatModel adapter** | Request `logical-X`, response `engine-Y` | Adapter maps internal names | Implementation must be inspected |
+| **Provider preserves alias** | Request `chat-prod`, response `chat-prod` | Actual backend may still be a different revision | Matching strings do not prove a fixed model binary |
+| **Missing metadata** | Request `model-X`, response lacks model | Provider/SDK omitted the field or call failed | Does not mean the provider ran an "empty model" |
+| **Runtime model override** | Startup `model-A`, specific case picks `model-B` | Request options override the default model | Startup config should not be treated as per-call truth |
 
-Tất cả giá trị trong bảng là **minh họa**, không phải trạng thái thực tế của những provider được nêu.
+All values in the table are **illustrative**, not actual states of the named providers.
 
-### 6.1. Azure OpenAI: deployment name không đồng nhất model name
+### 6.1. Azure OpenAI: Deployment Name Is Not Identical to Model Name
 
-Theo tài liệu Spring AI dành cho Azure OpenAI, `deployment-name` là tên deployment, **khác khái niệm** với tên model. Một deployment là cấu hình do người vận hành tạo, và backend có thể được quản lý riêng.
+According to the Spring AI documentation for Azure OpenAI, `deployment-name` is the deployment name, a **distinct concept** from the model name. A deployment is an operator-created configuration, and the underlying backend can be managed separately.
 
-Vì vậy, trong dashboard:
+Therefore, in dashboards:
 
-- Lưu **tên deployment được yêu cầu** khi đó là giá trị cấu hình request.
-- Lưu **tên model phía phản hồi** nếu metadata có.
-- Nếu cần theo dõi revision hoặc khu vực triển khai thực sự, dùng thêm **metadata quản trị Azure/gateway có thẩm quyền**.
-- Tránh đưa toàn bộ endpoint URL hoặc khóa bí mật vào metric labels.
+- Record the **requested deployment name** when that is the request configuration value.
+- Record the **response-side model name** if metadata provides it.
+- If you need to track the actual revision or deployment region, add **authoritative Azure/gateway governance metadata**.
+- Avoid putting full endpoint URLs or secret keys into metric labels.
 
-### 6.2. Gateway có thể cung cấp routing audit độc lập
+### 6.2. Gateways Can Provide Independent Routing Audits
 
-Một gateway do tổ chức kiểm soát có thể ghi:
+An organization-controlled gateway can log:
 
 ~~~json
 {
@@ -337,33 +337,33 @@ Một gateway do tổ chức kiểm soát có thể ghi:
 }
 ~~~
 
-Đây là **schema nhật ký giả định của gateway**, không phải output Spring AI tự sinh. Nếu bạn kiểm soát router, record này giúp kiểm chứng việc ánh xạ tên và phân biệt việc provider trả nhãn bất thường với việc router có chủ đích chuyển backend.
+This is a **hypothetical gateway log schema**, not output automatically generated by Spring AI. If you control the router, this record helps verify name mapping and distinguish between a provider returning an unexpected label and the router intentionally switching backends.
 
-Đừng gắn route ID duy nhất vào **low-cardinality metric tag**. Dùng span/log có quản lý quyền để kết nối trace bằng ID; metric chỉ nên dùng các nhóm tên đã kiểm soát.
+Do not attach unique route IDs as **low-cardinality metric tags**. Use access-controlled spans/logs to correlate traces by ID; metrics should only use controlled name groups.
 
-### 6.3. Response model khác không nhất thiết là error
+### 6.3. A Different Response Model Is Not Necessarily an Error
 
-Một thay đổi tên model phản hồi có thể là **bình thường** sau khi nâng deployment hoặc chuyển alias. Chỉ báo lỗi khi dự án có **hợp đồng rõ ràng**: ví dụ một bộ evaluation phải cố định đúng revision trong một đợt regression.
+A change in the reported response model name can be **normal** after upgrading a deployment or switching an alias. Treat it as an error only when the project has an **explicit contract**: for example, an evaluation suite that must pin an exact revision during a regression run.
 
-Ngay cả với hợp đồng nghiêm ngặt, cần kiểm tra provider metadata và nguồn audit trước khi kết luận. Một label mismatch có thể do chuẩn hóa ký tự, phiên bản SDK hoặc tên deployment, không phải thay đổi năng lực của mô hình.
+Even with a strict contract, inspect provider metadata and audit sources before drawing conclusions. A label mismatch may stem from character normalization, SDK version, or deployment naming rather than a change in model capability.
 
-## 7. Phân biệt mismatch, missing và lỗi gọi model
+## 7. Distinguishing Mismatch, Missing, and Model Call Errors
 
-Một cách phân loại trạng thái ứng dụng:
+One way to classify application state:
 
-| Trạng thái tự định nghĩa | Điều kiện | Hành động |
+| Custom Status | Condition | Action |
 | --- | --- | --- |
-| `MATCHED_BY_NAME` | Cả hai tên có và trùng chính xác | Ghi nhận; vẫn cần version/routing audit khi cần |
-| `DIFFERENT_BY_NAME` | Hai tên có và khác chuỗi | Điều tra alias/deployment/gateway |
-| `REQUESTED_NAME_MISSING` | Thiếu tên trong cấu hình/observation | Kiểm tra options và instrumentation |
-| `REPORTED_NAME_MISSING` | Phản hồi không báo model | Kiểm tra metadata/provider, không tự điền 0 |
-| `BOTH_NAMES_MISSING` | Cả hai cùng thiếu | Kiểm tra code path và telemetry |
-| `MODEL_CALL_ERROR` | Timeout, rate limit, lỗi provider, exception | Ghi lỗi kỹ thuật riêng |
-| `ROUTING_NOT_VERIFIED` | Cần xác minh backend nhưng thiếu audit | Không tuyên bố đã định danh backend |
+| `MATCHED_BY_NAME` | Both names present and match exactly | Record; still apply version/routing audit when needed |
+| `DIFFERENT_BY_NAME` | Both names present and strings differ | Investigate alias/deployment/gateway |
+| `REQUESTED_NAME_MISSING` | Name missing from config/observation | Inspect options and instrumentation |
+| `REPORTED_NAME_MISSING` | Response did not report a model | Inspect metadata/provider; do not backfill 0 |
+| `BOTH_NAMES_MISSING` | Both are missing | Inspect code path and telemetry |
+| `MODEL_CALL_ERROR` | Timeout, rate limit, provider error, exception | Record technical error separately |
+| `ROUTING_NOT_VERIFIED` | Backend verification required but audit is missing | Do not claim backend identity is confirmed |
 
-Các trạng thái trên là **đề xuất của bài học**, không phải enum có sẵn của Spring AI. `MODEL_CALL_ERROR` có thể xảy ra ngay cả khi request model đã có, nhưng không có response model vì provider chưa hoàn tất.
+These statuses are **recommended by this lesson**, not a built-in Spring AI enum. `MODEL_CALL_ERROR` can happen even when a request model is present but no response model exists because the provider did not finish.
 
-### 7.1. Java: phân loại hai tên một cách quyết định
+### 7.1. Java: Deterministically Classifying Two Names
 
 ~~~java
 public enum ModelNameStatus {
@@ -405,9 +405,9 @@ public final class ModelNameClassifier {
 }
 ~~~
 
-Classifier cố tình **không tự động chuẩn hóa alias**. Khi cần ánh xạ `deployment-name → model`, bạn phải dùng bảng mapping được tổ chức phê duyệt, ghi version mapping và ngày hiệu lực.
+The classifier intentionally **does not auto-normalize aliases**. When mapping `deployment-name → model`, use an organization-approved mapping table recording the mapping version and effective date.
 
-### 7.2. Unit test không cần provider
+### 7.2. Unit Test Without a Provider
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -447,13 +447,13 @@ class ModelNameClassifierTest {
 }
 ~~~
 
-Unit test này chỉ kiểm tra cách phân loại **metadata**, không chứng minh model thật ở phía provider hoặc gateway.
+This unit test only verifies **metadata classification**, not the actual model running on the provider or gateway side.
 
-## 8. Metrics: xem request và response model trong Prometheus
+## 8. Metrics: Viewing Request and Response Models in Prometheus
 
-Đối với `ChatModel`, Spring AI sử dụng observation `gen_ai.client.operation`. Khi Micrometer xuất sang Prometheus, tên metric/label thường được chuẩn hóa dấu chấm thành gạch dưới.
+For `ChatModel`, Spring AI uses the `gen_ai.client.operation` observation. When Micrometer exports to Prometheus, metric and label names typically normalize dots to underscores.
 
-Ví dụ series **minh họa**:
+**Illustrative** series example:
 
 ~~~text
 gen_ai_client_operation_seconds_count{
@@ -465,9 +465,9 @@ gen_ai_client_operation_seconds_count{
 } 42
 ~~~
 
-Giá trị `42`, alias và tên model đều là **dữ liệu giả lập**. Một provider khác hoặc phiên bản instrument khác có thể có nhãn thiếu hoặc tên khác. Hãy nhìn dữ liệu thực tại `/actuator/prometheus` trước khi viết quy tắc cảnh báo.
+The value `42`, aliases, and model names are **simulated data**. A different provider or instrumentation version may have missing labels or different names. Inspect real data at `/actuator/prometheus` before writing alerting rules.
 
-### 8.1. Đếm các cặp request/response model
+### 8.1. Counting Request/Response Model Pairs
 
 ~~~promql
 sum by (
@@ -481,13 +481,13 @@ sum by (
 )
 ~~~
 
-Biểu đồ này trả lời: “Từ requested name nào, response model name nào đang xuất hiện?” Nó **không tự chứng minh tuyến backend** vì nhãn phản hồi vẫn đến từ metadata của model implementation/provider.
+This chart answers: "For each requested name, which response model names are appearing?" It **does not independently prove backend routing** because the response label still comes from the model implementation/provider metadata.
 
-### 8.2. Tìm cặp tên khác nhau
+### 8.2. Finding Differing Name Pairs
 
-**PromQL không hỗ trợ so sánh trực tiếp giá trị của hai label trên cùng một sample.** Biểu thức dạng `gen_ai_request_model!=gen_ai_response_model` trong bộ lọc PromQL không so hai label với nhau; nó chỉ so một label với **chuỗi ký tự cố định**. Vì vậy không nên dùng để tính mismatch rate.
+**PromQL does not support directly comparing the values of two labels on the same sample.** An expression like `gen_ai_request_model!=gen_ai_response_model` in a PromQL selector does not compare two labels against each other; it compares a label against a **literal string**. Therefore, do not use it to compute a mismatch rate.
 
-Cách đáng tin cậy là dùng `ModelNameClassifier` trong ứng dụng để phân loại từ hai giá trị metadata, sau đó ghi **metric riêng** `model_identity_checks_total` (counter) với tập nhãn giới hạn như provider, vai trò workflow và trạng thái:
+The reliable approach is to run `ModelNameClassifier` in the application to classify the two metadata values, then record a **custom metric** `model_identity_checks_total` (counter) with a bounded set of labels such as provider, workflow role, and status:
 
 ~~~text
 model_identity_checks_total{
@@ -497,7 +497,7 @@ model_identity_checks_total{
 } 5
 ~~~
 
-Ví dụ PromQL hợp lệ cho **tỷ lệ cặp tên khác nhau trên các cặp có đủ hai tên**, theo provider và vai trò:
+Valid PromQL example for the **ratio of differing name pairs among pairs having both names**, by provider and role:
 
 ~~~promql
 sum by (provider, workflow_role) (
@@ -513,27 +513,27 @@ sum by (provider, workflow_role) (
 )
 ~~~
 
-Đây là **metric và label do ứng dụng tự thiết kế**, không phải metric Spring AI tạo mặc định. Khi không có cặp tên đầy đủ trong cửa sổ quan sát, mẫu số bằng 0 hoặc không có series; dashboard cần hiển thị “không đủ dữ liệu”, không hiển thị 0% một cách tùy tiện. Nhãn `status` có tập giá trị nhỏ, tránh bùng nổ cardinality.
+These are **application-designed metrics and labels**, not default metrics created by Spring AI. When no complete pairs appear in the observation window, the denominator is 0 or the series is absent; dashboards should display "insufficient data" rather than arbitrarily showing 0%. The `status` label has a small value set, avoiding cardinality explosion.
 
-### 8.3. Thống kê tên phản hồi không được báo
+### 8.3. Tracking Unreported Response Names
 
-Prometheus có thể biểu diễn nhãn vắng mặt khác nhau theo exporter. Không nên dùng `gen_ai_response_model=""` rồi kết luận toàn bộ các cuộc gọi thiếu metadata, vì một số implementation dùng fallback value hoặc bỏ label. Để đo đáng tin cậy, hãy tạo counter `model_identity_checks_total{status="REPORTED_NAME_MISSING"}` ở lớp kiểm tra metadata.
+Prometheus exporters may represent absent labels differently. Do not filter `gen_ai_response_model=""` and conclude that all missing-metadata calls were captured, because some implementations use a fallback value or omit the label entirely. For reliable measurement, emit a counter `model_identity_checks_total{status="REPORTED_NAME_MISSING"}` at the metadata-inspection layer.
 
-**Lưu ý về mẫu số:** nếu `ChatResponseMetadata` không được trả vì exception, hãy tính `MODEL_CALL_ERROR` riêng; không nên gom mọi lỗi thành `REPORTED_NAME_MISSING`.
+**Denominator note:** if `ChatResponseMetadata` is absent due to an exception, count `MODEL_CALL_ERROR` separately; do not lump all failures into `REPORTED_NAME_MISSING`.
 
-## 9. Không gán nhãn tùy tiện: cardinality và tính nhất quán
+## 9. Do Not Assign Labels Arbitrarily: Cardinality and Consistency
 
-Theo Spring AI, `gen_ai.request.model` và `gen_ai.response.model` được thiết kế là **low-cardinality**. Điều đó giả định tên model đến từ một tập giới hạn, ví dụ một danh sách model/deployment đã cấu hình.
+According to Spring AI, `gen_ai.request.model` and `gen_ai.response.model` are designed to be **low-cardinality**. That assumes model names come from a bounded set, such as a configured list of models or deployments.
 
-Nhưng trong ứng dụng có model name tùy ý từ request của người dùng hoặc alias được tạo động, tập giá trị có thể rất lớn. Khi ấy:
+However, in an application accepting arbitrary user-supplied model names or dynamically generated aliases, the value set can grow very large. In that case:
 
-- Tránh gắn các biến không kiểm soát làm tag metric mới.
-- Cân nhắc **allowlist** hoặc bucket model family khi thiết kế các metric **do ứng dụng tự thêm**.
-- Giữ tên đầy đủ ở **traces/log có phân quyền** nếu thật sự cần điều tra.
-- Không ghi API key, full prompt, raw response, email, IP hoặc order ID vào label.
-- Không xóa toàn bộ khác biệt tên bằng cách chuẩn hóa mù quáng; có thể mất thông tin về revision.
+- Avoid attaching uncontrolled variables as new metric tags.
+- Consider an **allowlist** or model-family bucketing when designing **application-added** metrics.
+- Keep full names in **access-controlled traces/logs** if genuinely needed for investigation.
+- Never put API keys, full prompts, raw responses, emails, IPs, or order IDs into labels.
+- Do not erase all name differences via blind normalization; you may lose revision information.
 
-Một bảng ánh xạ có version, ví dụ:
+A versioned mapping table, for example:
 
 ~~~text
 alias           revision family        valid_from
@@ -542,11 +542,11 @@ chat-prod       family-A-revision-2    2026-11-15
 judge-stable    family-B-revision-3    2026-11-01
 ~~~
 
-là **dữ liệu ví dụ do hệ thống quản lý**, không phải Spring AI tự cung cấp. Ngày hiệu lực và owner của mapping phải do đội quản trị provider/gateway xác nhận.
+is **system-managed example data**, not automatically provided by Spring AI. Effective dates and mapping ownership must be confirmed by the provider/gateway administration team.
 
-## 10. Traces: kiểm tra một request cụ thể
+## 10. Traces: Inspecting a Specific Request
 
-Metrics cho biết tổng hợp theo model, còn trace giúp xem lịch sử xử lý một request có nhiều lời gọi.
+Metrics show aggregates by model, whereas traces let you inspect the processing history of a request involving multiple calls.
 
 ~~~text
 POST /api/ask                         traceId=abc...
@@ -564,68 +564,68 @@ POST /api/ask                         traceId=abc...
       gen_ai.response.model: family-B-revision-3
 ~~~
 
-Đây là **trace minh họa**, không phải trace đã thu thập. `quality.evaluation` là observation do ứng dụng tự định nghĩa. Quan hệ parent-child phụ thuộc tracing context thực tế, nhất là với streaming/async.
+This is an **illustrative trace**, not a collected trace. `quality.evaluation` is an application-defined observation. Parent-child relationships depend on actual tracing context, especially with streaming/async.
 
-Khi phân tích:
+When analyzing:
 
-1. Xác định `request.model` ở **model call tương ứng với answer**, không lấy nhầm judge.
-2. Đọc `response.model` của **cùng span** để so sánh chính xác theo từng cuộc gọi.
-3. Kiểm tra `gen_ai.response.id`, HTTP trace và log gateway nếu cần audit routing.
-4. Xem các model calls do retry/tool calling; một request người dùng có thể có nhiều cặp tên.
-5. Đọc lỗi, duration và token usage của từng lượt; đừng gộp chúng thành một model giả định.
+1. Identify `request.model` on the **model call corresponding to the answer**, not mistakenly the judge.
+2. Read `response.model` on the **same span** to compare accurately per call.
+3. Check `gen_ai.response.id`, HTTP traces, and gateway logs if routing needs auditing.
+4. Inspect model calls caused by retries/tool calling; a single user request may contain multiple name pairs.
+5. Read error, duration, and token usage per turn; do not collapse them into one hypothetical model.
 
-### 10.1. Các lỗi phổ biến khi đọc trace
+### 10.1. Common Pitfalls When Reading Traces
 
-- **Model được yêu cầu ở ChatClient khác model trên ChatModel:** vì runtime options, advisor hoặc đoạn code khác có thể override; xem model call thực tế.
-- **Có response model nhưng không có request model:** kiểm tra instrumentation/option và nguồn tag; không tự suy đoán.
-- **Có model span nhưng thiếu HTTP child span:** provider SDK hoặc streaming có thể không giữ quan hệ cha-con.
-- **Không thấy response model khi call lỗi:** một lỗi có thể xảy ra trước khi provider tạo metadata.
-- **Model name trùng nhưng token/latency đổi:** gateway có thể nâng backend sau alias mà không đổi nhãn.
+- **Requested model on ChatClient differs from ChatModel:** runtime options, advisors, or other code may override it; inspect the actual model call.
+- **Response model exists without request model:** inspect instrumentation/options and tag sources; do not guess.
+- **Model span exists without HTTP child span:** the provider SDK or streaming may not preserve parent-child linkage.
+- **No response model on failed calls:** an error may occur before the provider generates metadata.
+- **Model name matches while tokens/latency change:** a gateway may have upgraded the backend behind an alias without changing labels.
 
-## 11. Streaming, retry và fallback làm bài toán phức tạp hơn
+## 11. Streaming, Retries, and Fallbacks Complicate the Picture
 
 ### 11.1. Streaming
 
-Khi dùng `ChatModel.stream(...)`, dữ liệu đến theo nhiều phần. Không nên giả định **mọi chunk đều chứa model metadata đầy đủ** hoặc có một `ChatResponseMetadata` cuối cùng theo cùng cách như `call(...)`.
+When using `ChatModel.stream(...)`, data arrives in multiple chunks. Do not assume **every chunk carries full model metadata** or that a final `ChatResponseMetadata` arrives the exact same way as `call(...)`.
 
-Với ứng dụng cần lưu reported model trong streaming:
+For applications that need to record the reported model during streaming:
 
-- Dùng cơ chế gom/aggregator phản hồi được Spring AI hoặc ứng dụng hỗ trợ.
-- Chỉ đọc tên model từ metadata thật sự xuất hiện.
-- Nếu chưa nhận được hoặc stream bị hủy sớm, ghi `REPORTED_NAME_MISSING` hoặc `STREAM_INCOMPLETE` riêng.
-- Không chọn bừa model ID từ một chunk không đại diện cho kết quả cuối.
+- Use a response aggregation mechanism supported by Spring AI or the application.
+- Only read model names from metadata that actually arrives.
+- If none arrives or the stream cancels early, record `REPORTED_NAME_MISSING` or `STREAM_INCOMPLETE` separately.
+- Do not arbitrarily pick a model ID from a chunk that does not represent the final result.
 
-Duration của `gen_ai.client.operation` trong streaming cũng không nhất thiết bằng **time to first token (TTFT)**. Nếu mục tiêu là so TTFT giữa provider, phải instrument sự kiện chunk đầu riêng.
+The duration of `gen_ai.client.operation` during streaming also does not necessarily equal **time to first token (TTFT)**. If the goal is comparing TTFT across providers, instrument the first-chunk event separately.
 
-### 11.2. Retry
+### 11.2. Retries
 
-Nếu một lần gọi provider lỗi rồi được retry, có thể có:
+If a provider call fails and is retried, you might see:
 
 ~~~text
 attempt #1: requested=chat-prod, no response, error=timeout
 attempt #2: requested=chat-prod, reported=model-A-revision-2, success
 ~~~
 
-Không gộp thành một kết luận “tên model bị thiếu” ở lần thành công. Lưu rõ **attempt number**, lỗi và response metadata tương ứng. Không được dùng response của attempt #2 để gán cho request của attempt #1 khi kiểm toán.
+Do not collapse this into a "missing model name" finding on the successful call. Explicitly store the **attempt number**, error, and corresponding response metadata. Never attach attempt #2's response to attempt #1's request during audits.
 
-### 11.3. Fallback
+### 11.3. Fallbacks
 
-Nếu application hoặc gateway chuyển sang model dự phòng:
+If the application or gateway switches to a backup model:
 
 ~~~text
 attempt #1: requested=primary-model,  error=rate_limit
 attempt #2: requested=backup-model,   reported=backup-model, success
 ~~~
 
-Đây là **hai lượt gọi**, nên kết quả thuộc model dự phòng và chi phí cần tính theo lượt thành công. Nếu fallback diễn ra **bên trong gateway** sau một request mang alias chung, Spring AI có thể chỉ nhìn thấy requested alias và reported model; muốn kết luận có fallback, cần route logs hoặc metadata gateway xác thực.
+These are **two separate calls**, so the result belongs to the backup model and costs must be attributed to the successful call. If fallback occurs **inside a gateway** after a request bearing a shared alias, Spring AI may only see the requested alias and the reported model; confirming that fallback happened requires route logs or authoritative gateway metadata.
 
-### 11.4. Không dùng response model làm label chất lượng cuối cùng duy nhất
+### 11.4. Do Not Use Response Model as the Sole Final Quality Label
 
-Một luồng agent/tool có thể gọi lần lượt model A rồi model B, hoặc một answer model và một judge model. Một case cuối có thể liên quan nhiều `gen_ai.client.operation`. Khi ghi kết quả `RelevancyEvaluator`, hãy giữ danh sách các cuộc gọi theo vai trò/attempt hoặc xác định **cuộc gọi tạo answer cuối**, chứ không gán tùy tiện model đầu hay cuối của trace cho toàn bộ case.
+An agent/tool flow can call model A then model B, or an answer model and a judge model. A single final case may involve multiple `gen_ai.client.operation` spans. When recording `RelevancyEvaluator` results, keep the list of calls by role/attempt or identify **the call that produced the final answer**, rather than arbitrarily assigning the first or last model in the trace to the entire case.
 
-## 12. Tính chi phí và chất lượng theo đúng model
+## 12. Attributing Cost and Quality to the Right Model
 
-Tên model liên quan trực tiếp tới **định giá token** và **so sánh hiệu năng**. Ví dụ khi requested model là alias và reported model là tên revision:
+Model names directly affect **token pricing** and **performance comparisons**. For example, when the requested model is an alias and the reported model is a revision name:
 
 ~~~text
 requested_model     = chat-prod
@@ -635,9 +635,9 @@ output_tokens       = 210
 pricing_rule        = family-A, rate-version-2026-11
 ~~~
 
-Đây là ví dụ logic tính phí. **Không lấy một tên model bất kỳ rồi áp giá**: provider có thể tính phí theo deployment, tài khoản, khu vực, API hoặc model thực tế, tùy hợp đồng. Cần đối chiếu hóa đơn và bảng giá có hiệu lực.
+This is a pricing logic example. **Do not pick an arbitrary model name and apply a rate**: providers may bill by deployment, account, region, API, or actual model depending on the contract. Cross-check invoices and effective price sheets.
 
-Công thức token cost đơn giản:
+Simple token cost formula:
 
 ~~~text
 estimated_cost =
@@ -645,118 +645,118 @@ estimated_cost =
   + output_tokens / 1_000_000 * output_price_per_million
 ~~~
 
-Đây chỉ là ước lượng. Cache usage, reasoning tokens, retry, gateway và gói dịch vụ có thể tạo các dòng chi phí khác. Khi `reportedModel` thiếu, không nên tự động chọn mức giá rẻ nhất hoặc kết luận chi phí bằng 0.
+This is only an estimate. Cache usage, reasoning tokens, retries, gateways, and service tiers can introduce separate billing line items. When `reportedModel` is missing, do not automatically pick the cheapest rate or conclude the cost is zero.
 
-### 12.1. Một bảng kết quả regression cần lưu gì?
+### 12.1. What Should a Regression Results Table Store?
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 | --- | --- | --- |
-| `caseId` | `rag-058` | Liên kết case với dữ liệu gốc |
-| `datasetVersion` | `rag-set-v4` | Bảo đảm so sánh cùng dataset |
-| `answerPromptVersion` | `answer-v7` | Kiểm soát thay đổi prompt |
-| `requestedModel` | `chat-prod` | Biết cấu hình gọi của lượt answer |
-| `reportedModel` | `family-A-revision-2` | Biết provider đã báo model nào |
-| `provider` | `openai` | Phân tích theo nhà cung cấp |
-| `judgeRequestedModel` | `judge-stable` | Không nhầm judge với answer |
-| `judgeReportedModel` | `judge-revision-3` | Phát hiện thước đo thay đổi |
-| `relevancePass` | `true` | Kết quả chất lượng theo rubric |
-| `latencyMs` | `850` | Độ trễ lượt answer |
-| `inputTokens` / `outputTokens` | `1400 / 210` | Ước lượng chi phí |
-| `traceId` | `trace-123` | Truy vết request cụ thể |
+| `caseId` | `rag-058` | Links the case to source data |
+| `datasetVersion` | `rag-set-v4` | Ensures comparison on the same dataset |
+| `answerPromptVersion` | `answer-v7` | Tracks prompt changes |
+| `requestedModel` | `chat-prod` | Shows call configuration for the answer turn |
+| `reportedModel` | `family-A-revision-2` | Shows which model the provider reported |
+| `provider` | `openai` | Breaks down analysis by provider |
+| `judgeRequestedModel` | `judge-stable` | Avoids confusing judge with answer |
+| `judgeReportedModel` | `judge-revision-3` | Detects changes in the scoring yardstick |
+| `relevancePass` | `true` | Quality verdict per rubric |
+| `latencyMs` | `850` | Latency of the answer turn |
+| `inputTokens` / `outputTokens` | `1400 / 210` | Cost estimation |
+| `traceId` | `trace-123` | Traces a specific request |
 
-Tất cả giá trị là **schema minh họa**. Spring AI không tự cung cấp một record đầy đủ đúng như bảng. Tùy hệ thống, `caseId`, trace ID và model phiên bản phải được quản lý ở tầng workflow.
+All values represent an **illustrative schema**. Spring AI does not automatically provide a record matching this exact table. Depending on the system, `caseId`, trace ID, and model versions must be managed at the workflow layer.
 
-### 12.2. Vì sao cần lưu model của judge?
+### 12.2. Why Store the Judge's Model?
 
-Nếu answer model không đổi nhưng judge model được nâng phiên bản ẩn sau alias, tỷ lệ `PASS` của `RelevancyEvaluator` có thể biến động do **thước đo đã đổi**, không phải chatbot tốt/xấu hơn.
+If the answer model stays the same while the judge model is silently upgraded behind an alias, the `PASS` rate of `RelevancyEvaluator` can shift because **the yardstick changed**, not because the chatbot got better or worse.
 
-Đối với đánh giá so sánh A/B:
+For A/B comparative evaluations:
 
-1. Cố định tập dữ liệu, answer input và ngữ cảnh nếu mục tiêu là so model trả lời.
-2. Cố định judge model/rubric khi muốn so quality của answer model.
-3. Ghi **request và response model** của cả answer lẫn judge.
-4. Nếu phát hiện model khác dự kiến, ghi `EXPERIMENT_ENV_DRIFT` và điều tra trước khi gộp vào kết quả thống kê.
-5. Đối chiếu một tập mẫu có nhãn con người để tách judge drift khỏi answer drift.
+1. Pin the dataset, answer inputs, and context when the goal is comparing answer models.
+2. Pin the judge model/rubric when comparing answer-model quality.
+3. Record both **request and response models** for the answer as well as the judge.
+4. If an unexpected model is detected, flag `EXPERIMENT_ENV_DRIFT` and investigate before merging into aggregate statistics.
+5. Cross-check a human-labeled sample set to separate judge drift from answer drift.
 
-## 13. Bảo mật, tính riêng tư và khả năng tái hiện
+## 13. Security, Privacy, and Reproducibility
 
-Một trace chứa model name có thể trông vô hại, nhưng tên deployment nội bộ hoặc route metadata có thể tiết lộ cấu trúc vận hành. Vì vậy:
+A trace containing a model name may look harmless, but internal deployment names or route metadata can reveal operational topology. Therefore:
 
-- Chỉ ghi **những định danh cần thiết** cho mục đích đo lường.
-- Không đưa API key, bearer token, endpoint chứa thông tin bí mật vào tags.
-- Không gắn user ID, session ID, email, nội dung prompt hoặc response vào low-cardinality labels.
-- Dùng quyền truy cập và thời hạn lưu riêng cho dữ liệu kiểm toán gateway.
-- Với đa tenant, không tiết lộ tên deployment của tenant này cho tenant khác qua dashboard.
-- Nếu ứng dụng dùng alias xoay vòng, ghi mapping được quản trị theo version và ngày áp dụng.
+- Record only **the identifiers necessary** for measurement purposes.
+- Never put API keys, bearer tokens, or endpoints containing secrets into tags.
+- Never put user IDs, session IDs, emails, prompt contents, or responses into low-cardinality labels.
+- Apply dedicated access controls and retention periods to gateway audit data.
+- In multi-tenant setups, never expose one tenant's deployment name to another tenant via dashboards.
+- If the application uses rotating aliases, record managed mappings with version and effective date.
 
-Một pipeline cần tái hiện tốt nên lưu **version của routing policy**. Chỉ dựa vào `gen_ai.request.model` và `gen_ai.response.model` có thể không đủ khi backend được thay qua alias mà không cập nhật tên trong response.
+A reproducible pipeline should store the **routing policy version**. Relying solely on `gen_ai.request.model` and `gen_ai.response.model` can be insufficient when the backend changes behind an alias without updating the reported name.
 
-## 14. Chẩn đoán sự cố
+## 14. Troubleshooting
 
-| Hiện tượng | Giả thuyết nên kiểm tra | Cách xác minh |
+| Symptom | Hypothesis to Check | How to Verify |
 | --- | --- | --- |
-| `request.model` khác `response.model` | Alias, deployment, gateway routing hoặc cách provider ghi metadata | Kiểm tra response metadata và routing docs/logs |
-| `request.model` giống `response.model` nhưng chất lượng đổi | Backend thay dưới alias, prompt/data khác hoặc judge drift | Kiểm tra version, gateway audit, dataset và prompt |
-| `response.model` trống | Provider không báo, SDK không map hoặc call lỗi | Đọc `ChatResponseMetadata.getModel()` và trace error |
-| Dashboard chỉ có `gen_ai.system=spring_ai` | Đang đọc ChatClient observation, không phải ChatModel | Lọc `gen_ai.client.operation` |
-| Model startup là A nhưng request tag là B | Có runtime override trong Prompt/ChatClient | Xem options của đúng lời gọi |
-| Số lượt `model-A` tăng bất thường | Router thay rule hoặc traffic mix đổi | Xem routing policy và số request theo nhóm |
-| Cost tăng mà model name không đổi | Token tăng, tool/retry nhiều hơn hoặc bảng giá thay | Kiểm tra usage, số call và rate version |
-| Không có HTTP child span | Streaming/SDK thiếu propagation hoặc instrumentation | Xem trace provider và bản SDK |
-| Traces đầy đủ nhưng Prometheus thiếu model tag | Metadata thiếu, meter convention hoặc version exporter | So observation với endpoint `/actuator/prometheus` |
-| Tên model chứa hàng nghìn giá trị | Tên động/user-provided gây cardinality cao | Allowlist/mapping, đổi cách xuất metric custom |
+| `request.model` differs from `response.model` | Alias, deployment, gateway routing, or how the provider populates metadata | Inspect response metadata and routing docs/logs |
+| `request.model` equals `response.model` yet quality changed | Backend changed behind alias, prompt/data changed, or judge drift | Check versions, gateway audits, dataset, and prompts |
+| `response.model` is empty | Provider omitted it, SDK did not map it, or call failed | Inspect `ChatResponseMetadata.getModel()` and trace errors |
+| Dashboard only shows `gen_ai.system=spring_ai` | Reading ChatClient observation instead of ChatModel | Filter for `gen_ai.client.operation` |
+| Startup model is A but request tag is B | Runtime override in Prompt/ChatClient | Inspect options for that exact call |
+| `model-A` call count spikes unexpectedly | Router changed rules or traffic mix shifted | Inspect routing policy and request counts by group |
+| Cost increased while model name stayed unchanged | More tokens, more tool/retry turns, or pricing changed | Check usage, call counts, and rate version |
+| No HTTP child span | Streaming/SDK lacks propagation or instrumentation | Check provider trace and SDK version |
+| Traces are complete but Prometheus lacks model tags | Missing metadata, meter convention, or exporter version | Compare observation against `/actuator/prometheus` |
+| Model name has thousands of values | Dynamic/user-provided names causing high cardinality | Apply allowlist/mapping and adjust custom metric export |
 
-### Quy trình điều tra khuyến nghị
+### Recommended Investigation Workflow
 
-1. **Đọc đúng operation:** `gen_ai.client.operation` thay vì `spring.ai.chat.client`.
-2. **Xác định vai trò:** answer, judge, tool-assisted hoặc retry.
-3. **Ghi hai tên:** requested và reported, không suy diễn khi thiếu.
-4. **Đối chiếu model options:** startup config và runtime override.
-5. **Đối chiếu provider/router:** alias, deployment, audit, quy tắc chọn model.
-6. **Đối chiếu response metadata:** `getModel()`, `getId()`, usage nếu có.
-7. **Xem traces và chi phí:** duration, error, token, số attempts.
-8. **Xem quality:** kết quả relevance/fact checking theo dataset và judge đã cố định.
-9. **Kết luận với mức chắc chắn phù hợp:** name mismatch là **tín hiệu**, backend verification cần bằng chứng khác.
+1. **Read the right operation:** `gen_ai.client.operation` instead of `spring.ai.chat.client`.
+2. **Identify the role:** answer, judge, tool-assisted, or retry.
+3. **Record both names:** requested and reported, without guessing when missing.
+4. **Cross-check model options:** startup configuration and runtime overrides.
+5. **Cross-check provider/router:** aliases, deployments, audits, model selection rules.
+6. **Cross-check response metadata:** `getModel()`, `getId()`, and usage if present.
+7. **Inspect traces and cost:** duration, errors, tokens, attempt count.
+8. **Inspect quality:** relevance/fact-checking results under a fixed dataset and judge.
+9. **Conclude with calibrated confidence:** a name mismatch is a **signal**; confirming the backend requires additional evidence.
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercises
 
-### Bài 1. Ghi cặp model của một lời gọi
+### Exercise 1. Record the Model Pair for a Single Call
 
-Trong một ứng dụng Spring AI đang hoạt động, gọi `ChatModel.call(...)` với model trong `ChatOptions`, sau đó đọc `ChatResponseMetadata.getModel()`. Ghi lại cả hai tên và provider; chú thích nếu response không báo model.
+In a working Spring AI application, call `ChatModel.call(...)` with a model set in `ChatOptions`, then read `ChatResponseMetadata.getModel()`. Record both names and the provider; note if the response does not report a model.
 
-### Bài 2. Runtime override
+### Exercise 2. Runtime Override
 
-Cấu hình model A làm mặc định, nhưng ở một case dùng `OpenAiChatOptions.builder().model("model-B")`. Kiểm tra `gen_ai.request.model` trong observation thực tế; không lấy startup config làm kết luận về model được yêu cầu.
+Configure model A as the default, but in one test case use `OpenAiChatOptions.builder().model("model-B")`. Check `gen_ai.request.model` in the actual observation; do not rely on startup configuration to infer the requested model.
 
-### Bài 3. Tự phân loại trạng thái
+### Exercise 3. Self-Classify Statuses
 
-Cài đặt `ModelNameClassifier` và chạy các test `MATCHED_BY_NAME`, `DIFFERENT_BY_NAME`, `REQUESTED_NAME_MISSING` và `REPORTED_NAME_MISSING`. Giải thích vì sao classifier không thể xác minh backend model.
+Implement `ModelNameClassifier` and run tests for `MATCHED_BY_NAME`, `DIFFERENT_BY_NAME`, `REQUESTED_NAME_MISSING`, and `REPORTED_NAME_MISSING`. Explain why the classifier cannot verify the backend model.
 
-### Bài 4. Dashboard request/response model
+### Exercise 4. Request/Response Model Dashboard
 
-Xem `/actuator/prometheus` và xác định series `gen_ai_client_operation_seconds_count` cùng các label model. Viết PromQL tổng hợp theo cặp requested/reported. Thiết kế thêm một metric do ứng dụng tự ghi cho mismatch rate với các nhãn hữu hạn.
+Inspect `/actuator/prometheus` and locate the `gen_ai_client_operation_seconds_count` series along with its model labels. Write a PromQL query aggregating by requested/reported pairs. Also design an application-emitted metric for mismatch rate with bounded labels.
 
-### Bài 5. Alias drift trong regression suite
+### Exercise 5. Alias Drift in a Regression Suite
 
-Giả sử hai đợt đánh giá đều dùng requested model `chat-prod`, nhưng một đợt báo `model-A-revision-1` và đợt kia `model-A-revision-2`. Phân tích liệu có thể quy kết thay đổi pass rate cho prompt hay không. Xác định thông tin routing và judge model cần kiểm tra.
+Suppose two evaluation runs both use requested model `chat-prod`, but one reports `model-A-revision-1` and the other reports `model-A-revision-2`. Analyze whether the change in pass rate can be attributed to the prompt. Identify the routing and judge-model information that must be checked.
 
-### Bài 6. Failover và chi phí
+### Exercise 6. Failover and Cost
 
-Mô phỏng hai attempts: model chính lỗi, model dự phòng trả lời. Lập bảng requested/reported model, status, tokens, duration và chi phí cho từng attempt. Giải thích tại sao không được gán response metadata của attempt thành công cho attempt lỗi.
+Simulate two attempts: the primary model fails and the backup model answers. Build a table of requested/reported model, status, tokens, duration, and cost for each attempt. Explain why the response metadata from the successful attempt must not be attributed to the failed attempt.
 
-## 16. Tổng kết
+## 16. Summary
 
-`gen_ai.request.model` và `gen_ai.response.model` là hai định danh có ý nghĩa khác nhau trong quan sát `ChatModel` của Spring AI. Một bên là **tên model được yêu cầu**, bên kia là **tên model được phía phản hồi báo về**. `ChatResponseMetadata.getModel()` cho phép đọc danh tính được báo ở tầng Java.
+`gen_ai.request.model` and `gen_ai.response.model` are two identifiers with distinct meanings in Spring AI's `ChatModel` observation. One represents the **requested model name**, and the other represents the **model name reported by the response side**. `ChatResponseMetadata.getModel()` lets you read the reported identity at the Java layer.
 
-Chúng có thể khớp, khác hoặc thiếu vì alias, deployment, gateway, routing, runtime overrides, SDK hoặc lỗi gọi model. **Hai chuỗi khác nhau không tự chứng minh model bị chuyển sai; hai chuỗi trùng nhau cũng không bảo đảm backend không thay đổi**. Muốn biết model thật trong một hệ thống định tuyến phức tạp, cần kết hợp metadata với audit/routing evidence có thẩm quyền.
+They can match, differ, or be missing due to aliases, deployments, gateways, routing, runtime overrides, SDK behavior, or model call errors. **Two differing strings do not by themselves prove an unauthorized model switch; two matching strings do not guarantee the backend remained unchanged.** To know the actual model in a complex routing setup, combine metadata with authoritative audit/routing evidence.
 
-Khi đánh giá ứng dụng Spring AI qua dataset, RAG/tool calling, relevance và fact checking, hãy lưu đồng thời model **được yêu cầu** và model **được báo về** của cả answer và judge. Sau đó đối chiếu với traces, token usage, latency, chi phí, phiên bản prompt và pipeline để xác định nguyên nhân biến động chất lượng một cách có căn cứ.
+When evaluating a Spring AI application across datasets, RAG/tool calling, relevance, and fact checking, store both the **requested** and **reported** models for both the answer and the judge. Then correlate them with traces, token usage, latency, cost, prompt versions, and pipeline versions to pinpoint the root causes of quality shifts with solid evidence.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): `gen_ai.client.operation`, low-cardinality keys `gen_ai.request.model` và `gen_ai.response.model`, traces, token usage.
-- [Spring AI Reference — Chat Model API](https://docs.spring.io/spring-ai/reference/api/chatmodel.html): `ChatModel`, `ChatOptions.getModel()`, startup/runtime options và `ChatResponse`.
-- [Spring AI Reference — Chat Response Metadata](https://docs.spring.io/spring-ai/reference/api/usage-handling.html): `ChatResponseMetadata.getModel()`, `getId()` và `getUsage()`.
-- [Spring AI Reference — OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html): cấu hình model và ghi đè bằng `OpenAiChatOptions.builder().model(...)`.
-- [Spring AI Reference — Azure OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/azure-openai-chat.html): phân biệt deployment name với model name.
-- [Spring AI Reference — Observability Metrics](https://docs.spring.io/spring-ai/reference/observability/index.html): Prometheus model operation và các khóa chung để quan sát provider.
+- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): `gen_ai.client.operation`, low-cardinality keys `gen_ai.request.model` and `gen_ai.response.model`, traces, token usage.
+- [Spring AI Reference — Chat Model API](https://docs.spring.io/spring-ai/reference/api/chatmodel.html): `ChatModel`, `ChatOptions.getModel()`, startup/runtime options, and `ChatResponse`.
+- [Spring AI Reference — Chat Response Metadata](https://docs.spring.io/spring-ai/reference/api/usage-handling.html): `ChatResponseMetadata.getModel()`, `getId()`, and `getUsage()`.
+- [Spring AI Reference — OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html): model configuration and overriding with `OpenAiChatOptions.builder().model(...)`.
+- [Spring AI Reference — Azure OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/azure-openai-chat.html): distinguishing deployment name from model name.
+- [Spring AI Reference — Observability Metrics](https://docs.spring.io/spring-ai/reference/observability/index.html): Prometheus model operation metrics and common keys for observing providers.

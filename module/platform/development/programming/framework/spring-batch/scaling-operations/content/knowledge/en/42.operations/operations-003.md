@@ -1,64 +1,64 @@
-# Xem partition đang pending trong Spring Batch
+# Viewing Pending Partitions in Spring Batch
 
-Khi một Spring Batch job được chia thành nhiều partition, người vận hành thường muốn trả lời nhanh: **partition nào đã hoàn tất, partition nào đang chạy và partition nào vẫn đang chờ được xử lý?** Câu hỏi đặc biệt quan trọng khi tăng `gridSize`, giới hạn số worker, dùng `TaskExecutor` hoặc điều phối partition từ xa. Nếu nhìn sai trạng thái, ta có thể kết luận nhầm rằng job bị treo, tăng số luồng quá mức hoặc khởi chạy trùng công việc.
+When a Spring Batch job is split into multiple partitions, operators often need a quick answer to: **which partitions have completed, which are currently running, and which are still waiting to be processed?** This question becomes especially important when increasing `gridSize`, capping worker counts, using a `TaskExecutor`, or orchestrating partitions remotely. Misreading the state can lead to falsely concluding a job is hung, over-allocating threads, or launching duplicate work.
 
-Bài học này thuộc phần **Vận hành** của module **SPRING_BATCH_SCALING_OPERATIONS**: mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và các mô hình phân tán; đồng thời đo nút thắt, giữ thread safety, bảo đảm retry/restart và lựa chọn kiến trúc theo tài nguyên thực tế. Mục tiêu ở đây là xây dựng cách **quan sát partition đang pending** đủ chính xác để dùng khi vận hành và xử lý sự cố.
+This lesson belongs to the **Operations** section of the **SPRING_BATCH_SCALING_OPERATIONS** module: scaling Spring Batch for high-volume workloads using multi-threaded steps, parallel steps, partitioning, and distributed models, while measuring bottlenecks, preserving thread safety, guaranteeing retry/restartability, and selecting architectures aligned with real resource limits. The goal here is to establish a method for **observing pending partitions** accurately enough for day-to-day operations and incident triage.
 
-## 1. Hiểu đúng từ “pending”
+## 1. Understanding the Term "Pending"
 
-**`PENDING` không phải một giá trị chuẩn của `BatchStatus` trong Spring Batch.** Các trạng thái như `STARTING`, `STARTED`, `STOPPING`, `STOPPED`, `COMPLETED`, `FAILED`, `ABANDONED` và `UNKNOWN` được dùng trong metadata của batch. Từ *pending* là cách người vận hành mô tả một partition **được dự kiến xử lý nhưng chưa bắt đầu công việc thực tế**.
+**`PENDING` is not a standard `BatchStatus` value in Spring Batch.** Statuses such as `STARTING`, `STARTED`, `STOPPING`, `STOPPED`, `COMPLETED`, `FAILED`, `ABANDONED`, and `UNKNOWN` are what batch metadata uses. The word *pending* is how operators describe a partition **scheduled for processing that has not yet begun actual execution**.
 
-Cần phân biệt ba tình huống:
+Distinguish between three scenarios:
 
-| Tình huống | Dấu hiệu có thể quan sát | Cách hiểu |
+| Scenario | Observable signals | Interpretation |
 | --- | --- | --- |
-| Partition đã có `StepExecution`, chưa bắt đầu | Bản ghi step tồn tại; có thể đang `STARTING`, `START_TIME` còn `NULL` | **Ứng viên pending**; cần đối chiếu với executor hoặc hàng đợi |
-| Partition đã được lên kế hoạch nhưng chưa có bản ghi step hiển thị | Có trong danh sách partition dự kiến, không có trong snapshot metadata | **Chưa thấy trong repository**; có thể chưa được tạo hoặc transaction chưa commit |
-| Nhiệm vụ đã được gửi vào executor/broker nhưng worker chưa nhận | Queue depth hoặc thông tin pending message tăng; worker chưa ghi nhận tiến độ | **Đang đợi tài nguyên/điều phối**; metadata đơn lẻ không chứng minh được nguyên nhân |
+| Partition has a `StepExecution`, not yet started | Step record exists; may be `STARTING` with `START_TIME` still `NULL` | **Pending candidate**; cross-check with executor or queue |
+| Partition is planned but has no visible step record | Present in expected partition list, missing from metadata snapshot | **Not yet visible in repository**; may not be created yet or transaction uncommitted |
+| Task submitted to executor/broker but worker has not picked it up | Queue depth or pending message count rises; worker shows no progress | **Waiting for resources/orchestration**; metadata alone cannot prove root cause |
 
-Một partition `FAILED` hoặc `STOPPED` **không tự động là pending**. Nó có thể là ứng viên cần restart, nhưng chỉ khi cơ chế restart thực sự lên lịch chạy lại thì mới được xem là đang chờ lượt chạy mới. Tương tự, `STARTED` với bộ đếm không tăng có thể là tác vụ chậm, bị khóa hoặc mất kết nối; không nên tự ý đổi nhãn thành pending.
+A `FAILED` or `STOPPED` partition **is not automatically pending**. It may be a candidate for restart, but only once a restart mechanism actually schedules it to rerun can it be considered waiting for a new run turn. Similarly, `STARTED` with flat counters could indicate slow work, locking, or lost connectivity; do not relabel it as pending.
 
-> **Nguyên tắc:** metadata cho biết trạng thái `StepExecution`; executor/broker cho biết độ dài hàng đợi và khả năng cấp worker. Muốn kết luận *pending vì sao*, thường phải xem cả hai.
+> **Principle:** metadata tells you `StepExecution` status; the executor/broker tells you queue depth and worker availability. To conclude *why it is pending*, you usually must inspect both.
 
-## 2. Partition xuất hiện ở đâu trong luồng xử lý?
+## 2. Where Do Partitions Appear in the Processing Flow?
 
-Trong partitioned step, manager tạo hoặc lấy lại các `StepExecution` tương ứng với partition. `PartitionHandler` điều phối chúng tới các worker; worker xử lý phần dữ liệu được chỉ định và ghi kết quả về metadata theo kiến trúc triển khai.
+In a partitioned step, the manager creates or retrieves `StepExecution` records corresponding to partitions. `PartitionHandler` dispatches them to workers; workers process their assigned data slice and persist results back to metadata according to the deployment architecture.
 
 ```mermaid
 flowchart LR
-    P[Partitioner tạo các vùng dữ liệu] --> M[Manager step / splitter]
+    P[Partitioner creates data partitions] --> M[Manager step / splitter]
     M --> R[(JobRepository)]
     M --> H[PartitionHandler]
-    H --> Q[TaskExecutor hoặc broker]
+    H --> Q[TaskExecutor or broker]
     Q --> W1[Worker 1]
     Q --> W2[Worker 2]
     W1 --> R
     W2 --> R
-    R --> O[JobExplorer / truy vấn giám sát]
+    R --> O[JobExplorer / monitoring query]
     Q --> O
 ```
 
-Ví dụ: dữ liệu được chia thành 8 partition nhưng executor chỉ có 2 luồng. Hai partition có thể bắt đầu chạy ngay, các partition còn lại đợi có luồng trống. Tại một thời điểm, danh sách metadata có thể phản ánh vài `STARTED` và một số `STARTING`; trạng thái chính xác thay đổi theo thời điểm tạo bản ghi, commit transaction và lúc worker thực sự khởi động.
+For example: data is split into 8 partitions, but the executor only has 2 threads. Two partitions can start running immediately while the remaining partitions wait for a free thread. At a given instant, the metadata list may reflect a few `STARTED` and several `STARTING` records; the exact snapshot shifts depending on record creation timing, transaction commits, and when workers actually begin executing.
 
-Không có bảo đảm rằng **`gridSize = 8` luôn tạo đúng 8 bản ghi đang pending** trong mọi triển khai. Số partition thực tế do `Partitioner` quyết định; thứ tự tạo, thứ tự dispatch, restart và việc ghi metadata cũng ảnh hưởng đến snapshot.
+There is no guarantee that **`gridSize = 8` always creates exactly 8 pending records** in every deployment. The actual number of partitions is determined by the `Partitioner`; creation order, dispatch order, restarts, and metadata persistence timing also affect the snapshot.
 
-## 3. Xác định đúng job execution và tên partition
+## 3. Identifying the Right Job Execution and Partition Names
 
-Trước khi truy vấn, cần nắm các khóa định danh:
+Before querying, confirm the identifying keys:
 
-- **`JOB_INSTANCE_ID`** đại diện cho một job cùng bộ tham số nhận diện.
-- **`JOB_EXECUTION_ID`** đại diện cho một lần chạy cụ thể của job. Khi restart, thường xuất hiện `JobExecution` mới trong cùng `JobInstance`.
-- **`STEP_EXECUTION_ID`** định danh một lần thực thi step; mỗi partition được theo dõi bằng `StepExecution` tương ứng.
-- **`STEP_NAME`** là tên step trong repository. Partition thường có tên dạng `workerStep:partition0`, `workerStep:partition1`… nhưng tên cụ thể phụ thuộc vào step/partitioner được cấu hình.
+- **`JOB_INSTANCE_ID`** represents a job paired with its identifying parameters.
+- **`JOB_EXECUTION_ID`** represents one specific run of the job. On restart, a new `JobExecution` typically appears under the same `JobInstance`.
+- **`STEP_EXECUTION_ID`** identifies a single step execution; each partition is tracked via its corresponding `StepExecution`.
+- **`STEP_NAME`** is the step name in the repository. Partitions are commonly named like `workerStep:partition0`, `workerStep:partition1`, etc., though exact names depend on the configured step and partitioner.
 
-**Luôn lọc theo `JOB_EXECUTION_ID` cụ thể**, đồng thời đối chiếu đúng quy ước đặt tên partition của ứng dụng. Nếu chỉ lọc theo `JOB_INSTANCE_ID` hoặc tiền tố tên step, kết quả có thể trộn lần chạy trước với lần restart hiện tại. Trước khi dựa vào tiền tố `workerStep:`, hãy kiểm tra tên thực tế trong repository của chính job đang chạy.
+**Always filter by a specific `JOB_EXECUTION_ID`**, while matching your application's partition naming convention. Filtering only by `JOB_INSTANCE_ID` or step name prefix can mix previous runs with the current restart. Before relying on a prefix like `workerStep:`, verify the actual names stored in the repository for the running job.
 
-## 4. Xem snapshot từ bảng metadata
+## 4. Inspecting Snapshots from Metadata Tables
 
-Spring Batch thường lưu `StepExecution` trong bảng `BATCH_STEP_EXECUTION`. Với schema mặc định, câu SQL sau liệt kê các partition của một lần chạy:
+Spring Batch normally persists `StepExecution` rows in `BATCH_STEP_EXECUTION`. With the default schema, the following SQL lists partitions for a single run:
 
 ```sql
--- Tham số ví dụ:
+-- Sample parameters:
 -- :jobExecutionId = 42015
 -- :partitionNamePattern = 'workerStep:%'
 SELECT
@@ -78,9 +78,9 @@ WHERE se.JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY se.CREATE_TIME, se.STEP_EXECUTION_ID;
 ```
 
-Đây là SQL minh họa dùng **named parameters**. Hãy truyền tham số bằng JDBC/SQL client hỗ trợ bind; nếu chạy trực tiếp trong console thì thay các placeholder theo cú pháp của hệ quản trị cơ sở dữ liệu. Prefix `BATCH_` cũng có thể được cấu hình khác trong từng hệ thống.
+This illustrative SQL uses **named parameters**. Bind parameters using a JDBC/SQL client that supports them; if running directly in a console, substitute placeholders according to your database's syntax. The `BATCH_` prefix may also be customized per environment.
 
-Để tìm **ứng viên pending**, có thể dùng thêm điều kiện:
+To find **pending candidates**, you can add a filter:
 
 ```sql
 SELECT
@@ -97,9 +97,9 @@ WHERE se.JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY se.CREATE_TIME, se.STEP_EXECUTION_ID;
 ```
 
-Truy vấn này chỉ trả về **ứng viên**, không phải một danh sách pending được Spring Batch chứng nhận. Một partition có thể tạm thời ở `STARTING` trong lúc khởi tạo, chưa dispatch hoặc đang chờ worker; cũng có thể bị kẹt trước khi chuyển sang `STARTED`. Ngoài ra, partition chưa có bản ghi được commit sẽ không hiện ra trong kết quả SQL.
+This query returns **candidates**, not an official Spring Batch-certified pending list. A partition may briefly sit in `STARTING` during initialization, prior to dispatch, or while awaiting a worker; or it may be stuck before transitioning to `STARTED`. Moreover, partitions whose records have not yet been committed will not appear in SQL results.
 
-Để có bức tranh tổng quát, nhóm số lượng theo trạng thái:
+For an overall summary, group counts by status:
 
 ```sql
 SELECT se.STATUS, COUNT(*) AS PARTITION_COUNT
@@ -110,15 +110,15 @@ GROUP BY se.STATUS
 ORDER BY se.STATUS;
 ```
 
-Nếu cần xem **thời gian chờ**, có thể tính từ `CREATE_TIME` đến thời điểm quan sát đối với bản ghi chưa có `START_TIME`. Không nên đồng nhất khoảng này với thời gian chờ queue thực tế: `CREATE_TIME` được ghi tại lúc tạo metadata, chưa chắc trùng với thời điểm message được publish hoặc task được submit.
+To inspect **wait duration**, you can measure from `CREATE_TIME` to the observation timestamp for records lacking `START_TIME`. Do not equate this duration with true queue wait time: `CREATE_TIME` is recorded when metadata is created, which may not coincide with when a message was published or a task was submitted.
 
-### Khi không tìm thấy partition mong đợi
+### When expected partitions are missing
 
-Đừng vội coi việc thiếu bản ghi là lỗi worker. Hãy kiểm tra manager đã đến bước partition chưa, `Partitioner` có trả đủ khóa hay không, transaction tạo step execution đã commit chưa, tên partition có đúng prefix truy vấn hay không, và danh sách partition có thay đổi khi restart không. Muốn tính số partition **chưa được tạo**, cần một tập *expected partition keys* được lấy từ cấu hình/manifest của lần chạy và so sánh với tập `STEP_NAME` thực tế; bảng `BATCH_STEP_EXECUTION` tự nó không lưu một danh sách kỳ vọng độc lập để so sánh.
+Do not immediately assume missing records mean a worker failure. Check whether the manager reached the partition step, whether the `Partitioner` returned all expected keys, whether the step-execution creation transaction committed, whether partition names match your query prefix, and whether the partition list changed on restart. To count partitions **not yet created**, you need an *expected partition keys* set sourced from the run's configuration/manifest and compare it against actual `STEP_NAME` values; `BATCH_STEP_EXECUTION` itself does not store an independent expected list for comparison.
 
-## 5. Xem bằng `JobExplorer` trong ứng dụng Java
+## 5. Inspecting via `JobExplorer` in a Java Application
 
-Trong Spring Batch, `JobExplorer` cung cấp giao diện **chỉ đọc** để xem metadata. Ví dụ dưới đây dành cho ứng dụng Java 17+ sử dụng Spring Batch 5+, nhận `jobExecutionId` và tiền tố tên worker step đã xác định:
+In Spring Batch, `JobExplorer` provides a **read-only** interface for viewing metadata. The example below targets Java 17+ and Spring Batch 5+, taking a `jobExecutionId` and the resolved worker step name prefix:
 
 ```java
 import java.time.LocalDateTime;
@@ -192,84 +192,84 @@ public class PartitionPendingInspector {
 }
 ```
 
-Ví dụ đầu ra đã rút gọn:
+Abbreviated sample output:
 
-| Partition | `BatchStatus` | Phân loại vận hành | Gợi ý tiếp theo |
+| Partition | `BatchStatus` | Operational classification | Next suggestion |
 | --- | --- | --- | --- |
-| `workerStep:partition0` | `COMPLETED` | `DONE` | Không cần dispatch thêm |
-| `workerStep:partition1` | `STARTED` | `RUNNING_OR_BLOCKED` | Theo dõi `READ_COUNT`, `WRITE_COUNT`, thời gian cập nhật |
-| `workerStep:partition2` | `STARTING` | `PENDING_CANDIDATE` | Xem queue/executor và thời điểm tạo |
-| `workerStep:partition3` | `FAILED` | `NEEDS_RESTART_DECISION` | Xem lỗi và chính sách restart |
+| `workerStep:partition0` | `COMPLETED` | `DONE` | No further dispatch needed |
+| `workerStep:partition1` | `STARTED` | `RUNNING_OR_BLOCKED` | Monitor `READ_COUNT`, `WRITE_COUNT`, update timestamp |
+| `workerStep:partition2` | `STARTING` | `PENDING_CANDIDATE` | Check queue/executor and creation timestamp |
+| `workerStep:partition3` | `FAILED` | `NEEDS_RESTART_DECISION` | Check error and restart policy |
 
-Kết quả `JobExplorer` là **ảnh chụp tại thời điểm gọi**, không phải một stream trạng thái trực tiếp. Nếu hệ thống dùng partition naming khác, thay điều kiện lọc `startsWith` bằng một quy tắc khớp tên chính xác hơn. Với hàng chục nghìn partition, cân nhắc truy vấn SQL phân trang hoặc một cơ chế tổng hợp metrics có kiểm soát để tránh tải toàn bộ `StepExecution` liên tục.
+The `JobExplorer` result is a **point-in-time snapshot**, not a live status stream. If your system uses a different partition naming scheme, replace `startsWith` with a more exact matching rule. For tens of thousands of partitions, consider paginated SQL queries or controlled metric aggregation to avoid repeatedly loading every `StepExecution`.
 
-## 6. Đối chiếu với executor, broker và tài nguyên hệ thống
+## 6. Cross-Checking with Executors, Brokers, and System Resources
 
-Trạng thái `STARTING` chưa giải thích **vì sao** partition chưa chạy. Tùy mô hình triển khai, cần đo thêm:
+A `STARTING` status does not explain **why** a partition has not started running. Depending on your deployment model, measure additionally:
 
-| Mô hình | Quan sát nên có | Giải thích thường gặp |
+| Model | What to observe | Common explanation |
 | --- | --- | --- |
-| Local partitioning với `TaskExecutor` | Số luồng active, kích thước queue, pool size, tác vụ bị reject | Partition xếp hàng vì worker pool bận hoặc executor thiếu capacity |
-| Remote partitioning qua broker | Ready/pending messages, unacked/in-flight messages, consumer count, redelivery, worker heartbeat | Message chưa được nhận, consumer thiếu hoặc worker nhận rồi nhưng chưa phản hồi |
-| Worker đọc/ghi database | Connection pool active/waiting, DB locks, query latency, deadlock/timeout | Worker đã chạy nhưng bị nghẽn I/O, dễ bị nhầm thành pending |
-| Nhiều job đồng thời | Số worker dùng chung, CPU/memory, hạn mức container/pod | Tài nguyên bị tranh chấp giữa nhiều execution |
+| Local partitioning with `TaskExecutor` | Active thread count, queue size, pool size, rejected tasks | Partitions are queued because the worker pool is busy or executor lacks capacity |
+| Remote partitioning via broker | Ready/pending messages, unacked/in-flight messages, consumer count, redeliveries, worker heartbeats | Messages not yet consumed, too few consumers, or worker consumed without replying |
+| Workers reading/writing a database | Active/waiting connection pool, DB locks, query latency, deadlocks/timeouts | Worker is running but blocked on I/O, easily mistaken for pending |
+| Multiple concurrent jobs | Shared worker count, CPU/memory, container/pod limits | Resource contention across multiple executions |
 
-Chú ý: một message đang **unacked/in-flight** thường đã được một consumer nhận, vì vậy không nên cộng thẳng với số message chưa được nhận để suy ra “pending chưa khởi chạy”. Mỗi broker/executor có cách định nghĩa queue depth và độ trễ cập nhật riêng. Hãy dùng tên metric, ý nghĩa và đơn vị thực tế của nền tảng đang vận hành.
+Note: an **unacked/in-flight** message has typically already been picked up by a consumer, so do not simply add it to unconsumed messages to infer "pending not yet started." Each broker/executor defines queue depth and update lag differently. Use the actual metric names, semantics, and units of your platform.
 
-Một dashboard hữu ích có thể hiển thị theo từng `jobExecutionId`: số partition đã thấy trong repository, tổng theo `BatchStatus`, số `PENDING_CANDIDATE`, tuổi lớn nhất của candidate, queue depth, số worker active, số `FAILED`, cùng `READ_COUNT`/`WRITE_COUNT` và `LAST_UPDATED` của partition đang chạy. Lấy snapshot theo nhịp vừa phải (chẳng hạn 15–30 giây lúc điều tra) và điều chỉnh theo tải thực tế; không cần truy vấn metadata nhiều lần mỗi giây.
+A useful per-`jobExecutionId` dashboard displays: partitions visible in repository, counts by `BatchStatus`, `PENDING_CANDIDATE` count, oldest candidate age, queue depth, active workers, `FAILED` count, plus `READ_COUNT`/`WRITE_COUNT` and `LAST_UPDATED` of running partitions. Poll snapshots at a moderate cadence (e.g., every 15–30 seconds during investigation) adjusted to real load; there is no need to query metadata multiple times per second.
 
-## 7. Phân tích tình huống thực tế
+## 7. Analyzing a Realistic Scenario
 
-Giả sử một job xử lý 40 triệu bản ghi, `Partitioner` chia thành **8 partition**, `TaskExecutor` cho phép tối đa **2 partition chạy đồng thời**. Sau khi manager điều phối, quan sát được:
+Suppose a job processes 40 million records, the `Partitioner` splits them into **8 partitions**, and the `TaskExecutor` allows at most **2 partitions running concurrently**. After the manager dispatches work, you observe:
 
-| Chỉ số | Giá trị tại thời điểm quan sát |
+| Metric | Value at observation time |
 | --- | ---: |
-| Partition dự kiến | 8 |
+| Expected partitions | 8 |
 | `COMPLETED` | 0 |
 | `STARTED` | 2 |
-| `STARTING` và chưa có `START_TIME` | 6 |
-| Worker thread đang bận | 2/2 |
-| Queue executor | 6 task chờ (theo metric thực tế) |
+| `STARTING` with no `START_TIME` | 6 |
+| Busy worker threads | 2/2 |
+| Executor queue | 6 queued tasks (per live metrics) |
 
-Ở đây, sáu partition nhiều khả năng **đang chờ lượt chạy do giới hạn concurrency**. Đây có thể là hành vi bình thường, không phải sự cố. Cách đánh giá phù hợp là xem hai partition đang chạy có tiến độ, throughput đủ tốt và có được giải phóng để các partition kế tiếp khởi động không.
+Here, six partitions are very likely **waiting their turn due to concurrency limits**. This can be completely normal behavior, not an incident. The right assessment is to check whether the two running partitions are making steady progress, achieving good throughput, and freeing threads so the next partitions can begin.
 
-Nếu sau vài phút, hai partition vẫn `STARTED` nhưng `READ_COUNT`, `WRITE_COUNT` và `LAST_UPDATED` không đổi, queue vẫn đầy, cần kiểm tra worker thread dump, connection pool, database locks, thời gian chờ I/O và log lỗi. Nếu queue rỗng nhưng vẫn có sáu candidate `STARTING` kéo dài, cần kiểm tra lỗi submit/dispatch, transaction, health của manager/worker và khả năng metadata chưa được đồng bộ như kỳ vọng. **Không tự động tăng pool size** khi chưa xác định bottleneck; tăng concurrency có thể làm DB quá tải hoặc gây contention.
+If after several minutes the two partitions remain `STARTED` with unchanged `READ_COUNT`, `WRITE_COUNT`, and `LAST_UPDATED` while the queue stays full, inspect worker thread dumps, connection pools, database locks, I/O waits, and error logs. If the queue is empty yet six `STARTING` candidates persist, check submit/dispatch failures, transactions, manager/worker health, and whether metadata failed to sync as expected. **Do not automatically increase pool size** before identifying the bottleneck; raising concurrency can overload the DB or worsen contention.
 
-Khi restart job sau lỗi, phân tích lại theo **`JOB_EXECUTION_ID` của lần chạy mới** và xem trạng thái các partition từ lần chạy trước để giải thích quyết định chạy lại. Không được chỉ lấy danh sách `FAILED` rồi cưỡng bức chạy cùng một partition đồng thời; Spring Batch phải kiểm soát cơ chế restart và ranh giới dữ liệu để tránh xử lý trùng.
+When restarting a job after failure, re-analyze under the **new run's `JOB_EXECUTION_ID`** and review partition states from the prior run to explain restart decisions. Never simply grab the `FAILED` list and force-run the same partition concurrently; Spring Batch must govern restart mechanics and data boundaries to prevent duplicate processing.
 
-## 8. Runbook: xử lý partition chờ lâu
+## 8. Runbook: Handling Long-Waiting Partitions
 
-1. **Xác nhận execution:** lấy đúng `JOB_EXECUTION_ID`, tên manager/worker step và thời điểm job bắt đầu; kiểm tra manager còn `STARTED` hay đã dừng.
-2. **Lấy snapshot metadata:** liệt kê `STEP_NAME`, `STATUS`, `CREATE_TIME`, `START_TIME`, `LAST_UPDATED`, các bộ đếm tiến độ. Xác định ứng viên `STARTING` + `START_TIME IS NULL`, và các `FAILED`/`STOPPED` riêng biệt.
-3. **So với expected partition keys:** xác nhận số và khóa partition mà `Partitioner` dự kiến cho execution này; tìm partition chưa có bản ghi và kiểm tra quy ước đặt tên.
-4. **Xem tín hiệu điều phối:** kiểm tra queue depth, active workers, broker consumer/unacked messages, timeout, retry và lỗi submit/dispatch theo kiến trúc local hoặc remote.
-5. **Kiểm tra tiến độ và tài nguyên:** so sánh ít nhất hai snapshot để xem số partition hoàn tất có tăng hay không; đối chiếu CPU, bộ nhớ, DB pool, khóa DB, I/O và error logs.
-6. **Quyết định xử lý:** nếu worker bận và đang tiến triển, chờ có capacity; nếu hệ thống bị nghẽn, xử lý nút thắt; nếu có lỗi, dùng quy trình stop/restart chuẩn, dựa vào idempotency và thiết kế restart của reader/processor/writer.
-7. **Xác minh sau xử lý:** số partition còn chờ giảm, `COMPLETED` tăng, `FAILED` được xử lý đúng chính sách, và không có duplicate side effects.
+1. **Confirm the execution:** obtain the exact `JOB_EXECUTION_ID`, manager/worker step names, and job start time; verify whether the manager is still `STARTED` or stopped.
+2. **Capture a metadata snapshot:** list `STEP_NAME`, `STATUS`, `CREATE_TIME`, `START_TIME`, `LAST_UPDATED`, and progress counters. Separate `STARTING` + `START_TIME IS NULL` candidates from `FAILED`/`STOPPED` partitions.
+3. **Compare against expected partition keys:** confirm the partition count and keys expected by the `Partitioner` for this execution; locate missing partition records and verify naming conventions.
+4. **Check orchestration signals:** inspect queue depth, active workers, broker consumers/unacked messages, timeouts, retries, and submit/dispatch errors for your local or remote architecture.
+5. **Inspect progress and resources:** compare at least two snapshots to verify whether completed partition counts are rising; correlate CPU, memory, DB pools, DB locks, I/O, and error logs.
+6. **Decide on remediation:** if workers are busy and advancing, wait for capacity; if bottlenecked, resolve the bottleneck; if failed, follow standard stop/restart procedures grounded in reader/processor/writer idempotency and restart design.
+7. **Verify post-action:** pending partition count decreases, `COMPLETED` increases, `FAILED` partitions are handled per policy, and no duplicate side effects occur.
 
-Ví dụ điều kiện cảnh báo thực hành: `PENDING_CANDIDATE > 0` liên tục 5 phút **đồng thời** không có partition nào chuyển sang `STARTED`/`COMPLETED`, hoặc queue tăng liên tục trong khi worker active bằng 0. Các mốc 5 phút chỉ là ví dụ; cần thiết lập theo thời lượng chunk, SLA, grid size và hành vi khởi động thực tế, tránh báo động giả khi khối lượng xử lý có độ lệch lớn giữa các partition.
+Example practical alert condition: `PENDING_CANDIDATE > 0` continuously for 5 minutes **while** zero partitions transition to `STARTED`/`COMPLETED`, or queue depth climbs steadily while active workers equal 0. The 5-minute threshold is purely illustrative; calibrate it to chunk duration, SLA, grid size, and actual startup behavior to avoid false alarms when data volume varies widely across partitions.
 
-## 9. Các lỗi quan sát thường gặp
+## 9. Common Observation Mistakes
 
-- **Cho rằng `STARTING = PENDING` trong mọi trường hợp:** `STARTING` cũng bao gồm giai đoạn chuẩn bị chạy, hoặc có thể kéo dài vì lỗi trước khi worker báo `STARTED`.
-- **Đếm mọi `StepExecution` như partition:** bảng còn lưu manager step và các step khác; phải lọc đúng nhóm tên partition.
-- **Bỏ qua `JOB_EXECUTION_ID`:** dữ liệu giữa các lần restart có thể bị trộn, làm số lượng partition trông như tăng hoặc giảm vô lý.
-- **Suy ra pending bằng `gridSize - COMPLETED`:** phép trừ này lẫn cả partition đang chạy, failed, stopped và partition chưa tạo; `gridSize` cũng không nhất thiết bằng số partition thực tế.
-- **Chỉ tin vào queue:** queue chỉ thấy giai đoạn broker/executor quản lý; không chứa toàn bộ trạng thái xử lý và metadata.
-- **Coi `LAST_UPDATED` là heartbeat tuyệt đối:** tần suất cập nhật phụ thuộc transaction, commit interval và cách worker ghi metadata; thiếu cập nhật trong một khoảng ngắn chưa chứng minh worker chết.
-- **Scale out khi chưa đo bottleneck:** thêm worker có thể làm connection pool cạn, tăng lock contention hoặc vượt giới hạn tài nguyên.
+- **Assuming `STARTING = PENDING` in all cases:** `STARTING` also covers pre-execution setup, or may linger due to an error before the worker reports `STARTED`.
+- **Counting every `StepExecution` as a partition:** the table also stores the manager step and other steps; filter strictly by partition naming group.
+- **Ignoring `JOB_EXECUTION_ID`:** data across restarts can get mixed together, making partition counts appear to grow or shrink nonsensically.
+- **Inferring pending via `gridSize - COMPLETED`:** this subtraction lumps together running, failed, stopped, and uncreated partitions; `gridSize` also does not necessarily equal the actual partition count.
+- **Trusting only the queue:** the queue only shows what the broker/executor sees; it does not reflect complete processing state and metadata.
+- **Treating `LAST_UPDATED` as an absolute heartbeat:** update frequency depends on transactions, commit intervals, and how workers persist metadata; lack of updates over a short span does not prove a worker is dead.
+- **Scaling out before measuring the bottleneck:** adding workers can exhaust connection pools, increase lock contention, or hit resource limits.
 
-## 10. Bài thực hành tự kiểm tra
+## 10. Self-Check Practice Exercise
 
-**Bối cảnh:** một job remote partitioning tạo 12 partition. Snapshot từ repository cho thấy 3 `COMPLETED`, 4 `STARTED`, 4 `STARTING` chưa có thời điểm bắt đầu và 1 `FAILED`. Broker báo 4 ready messages, 0 unacked; có 4 consumer đang xử lý và throughput vẫn tăng.
+**Scenario:** a remote partitioning job creates 12 partitions. A repository snapshot shows 3 `COMPLETED`, 4 `STARTED`, 4 `STARTING` with no start time, and 1 `FAILED`. The broker reports 4 ready messages and 0 unacked; 4 consumers are actively processing and throughput continues rising.
 
-Hãy trả lời:
+Answer the following:
 
-1. Có bao nhiêu **ứng viên pending** theo quy tắc metadata trong bài?
-2. Vì sao không được kết luận job đang treo chỉ vì còn nhiều partition `STARTING`?
-3. Partition `FAILED` có được đưa vào số pending không? Bước vận hành tiếp theo là gì?
-4. Nếu ready messages giữ nguyên trong thời gian dài, thông số và log nào nên xem trước khi tăng số worker?
+1. How many **pending candidates** exist based on the metadata rule in this lesson?
+2. Why should you not conclude the job is hung just because several `STARTING` partitions remain?
+3. Should the `FAILED` partition be counted as pending? What is the next operational step?
+4. If ready messages stay unchanged for a long time, which metrics and logs should you check before adding workers?
 
-**Gợi ý đối chiếu:** (1) Có **4 ứng viên**; (2) bốn worker vẫn đang xử lý và tạo tiến độ, ready messages có thể đơn giản đang đợi capacity; (3) partition `FAILED` cần xem exception và chính sách restart, không tự động tính pending; (4) kiểm tra tốc độ xử lý, thời gian chạy mỗi partition, độ lệch dữ liệu, consumer health, connection pool, CPU/memory, khóa DB và thông tin retry/redelivery.
+**Reference hints:** (1) There are **4 candidates**; (2) four workers are still processing and making progress, so ready messages may simply be waiting for capacity; (3) the `FAILED` partition requires checking exceptions and restart policy, not automatically counting as pending; (4) check processing throughput, per-partition runtime, data skew, consumer health, connection pools, CPU/memory, DB locks, and retry/redelivery stats.
 
-Khi vận hành Spring Batch ở quy mô lớn, danh sách “partition đang pending” tốt nhất là một **phân loại vận hành có nguồn chứng cứ rõ ràng**: định danh đúng lần chạy, xem metadata `StepExecution`, đối chiếu queue/executor và theo dõi tiến độ theo thời gian. Cách này giúp nhận ra queue bình thường, thiếu worker, nghẽn tài nguyên hay lỗi dispatch trước khi can thiệp vào hệ thống.
+When operating Spring Batch at scale, the best "pending partitions list" is an **evidence-backed operational classification**: identify the exact run, inspect `StepExecution` metadata, cross-check queues/executors, and track progress over time. This approach distinguishes normal queuing, worker starvation, resource bottlenecks, and dispatch failures before you intervene in the system.

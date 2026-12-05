@@ -1,42 +1,42 @@
-# Dùng tag hoặc commit để xác định phiên bản cấu hình
+# Using Tags or Commits to Pin Configuration Versions
 
-Spring Cloud Config cho phép client yêu cầu cấu hình theo ba thông tin chính: tên ứng dụng, profile và label. Tên ứng dụng xác định dịch vụ cần cấu hình; profile xác định biến thể cấu hình theo môi trường hoặc mục đích chạy; label xác định phiên bản cấu hình trong backend. Khi dùng Git làm backend, label có thể trỏ tới branch, tag hoặc commit.
+Spring Cloud Config allows clients to request configuration using three main pieces of information: application name, profile, and label. Application name identifies the service to configure; profile identifies the configuration variant by environment or runtime purpose; label identifies the configuration version in the backend. When using Git as the backend, a label can point to a branch, tag, or commit.
 
-Việc chọn label ảnh hưởng trực tiếp đến khả năng tái lập triển khai. Nếu production luôn đọc một branch đang thay đổi, cùng một bản ứng dụng có thể nhận bộ cấu hình khác nhau ở hai thời điểm. Nếu production dùng tag phát hành được bảo vệ hoặc commit cụ thể, nhóm vận hành có thể xác định chính xác snapshot cấu hình mà client cần nhận. Bài học này tập trung vào cách dùng tag và commit để phát hành, truy vết và rollback cấu hình một cách có kiểm soát.
+Label selection directly affects deployment reproducibility. If production always reads a changing branch, the same application build can receive different configuration sets at two different times. If production uses a protected release tag or a specific commit, the operations team can pinpoint the exact configuration snapshot the client must receive. This lesson focuses on using tags and commits to release, trace, and roll back configuration in a controlled way.
 
-## 1. Phân biệt profile và label
+## 1. Distinguishing Profile and Label
 
-Profile và label giải quyết hai chiều khác nhau:
+Profile and label address two different dimensions:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| Application name | Ứng dụng nào cần cấu hình? | `order-service` |
-| Profile | Ứng dụng chạy theo biến thể nào? | `staging`, `production` |
-| Label | Cần phiên bản repository nào? | `config-release-2026.11.0`, một commit SHA |
+| Application name | Which application needs configuration? | `order-service` |
+| Profile | Which variant is the application running? | `staging`, `production` |
+| Label | Which repository version is needed? | `config-release-2026.11.0`, a commit SHA |
 
-Ví dụ, `order-service` có thể yêu cầu cấu hình với profile `production` và label `config-release-2026.11.0`. Profile production chọn các giá trị dành cho môi trường production; label chọn snapshot Git chứa các file cấu hình tại thời điểm phát hành.
+For example, `order-service` can request configuration with profile `production` and label `config-release-2026.11.0`. The production profile selects values intended for the production environment; the label selects the Git snapshot containing the configuration files at release time.
 
-Một snapshot có thể chứa nhiều file profile. Vì vậy, cùng một label có thể cung cấp cấu hình staging hoặc production tùy profile mà client yêu cầu. Đây là cơ sở để kiểm thử một phiên bản cấu hình rồi promote chính snapshot đó qua các môi trường, trong khi mỗi môi trường vẫn nhận giá trị phù hợp.
+A single snapshot can contain multiple profile files. Therefore, the same label can provide staging or production configuration depending on the profile requested by the client. This is the foundation for testing one configuration version and promoting that exact snapshot across environments while each environment still receives its appropriate values.
 
-## 2. Label của Git backend có thể trỏ tới đâu?
+## 2. What Can a Git Backend Label Point To?
 
-Git có nhiều loại reference. Spring Cloud Config Git backend có thể dùng label để chọn branch, tag hoặc commit:
+Git has several reference types. Spring Cloud Config's Git backend can use a label to select a branch, tag, or commit:
 
-| Loại label | Đặc điểm | Trường hợp phù hợp |
+| Label Type | Characteristics | Appropriate Use Case |
 |---|---|---|
-| Branch, ví dụ `main` | Trỏ tới commit đầu nhánh và thay đổi khi có commit mới | Phát triển liên tục, môi trường thử nghiệm cần nhận cấu hình mới |
-| Tag, ví dụ `config-release-2026.11.0` | Đánh dấu một phiên bản phát hành; có thể bảo vệ để không bị di chuyển hoặc xóa | Staging, production và các đợt phát hành cần truy vết |
-| Commit SHA | Xác định trực tiếp một commit cụ thể | Pin chính xác snapshot, điều tra sự cố hoặc tái lập triển khai |
+| Branch, e.g., `main` | Points to the branch tip commit and changes when new commits arrive | Continuous development, test environments needing latest configuration |
+| Tag, e.g., `config-release-2026.11.0` | Marks a release version; can be protected against moving or deletion | Staging, production, and releases requiring traceability |
+| Commit SHA | Directly identifies a specific commit | Pinning an exact snapshot, incident investigation, or reproducible deployment |
 
-Branch thuận tiện cho phát triển nhưng là reference có thể thay đổi. Nếu client yêu cầu `main` vào hôm nay và ngày mai, kết quả có thể khác dù cấu hình client không đổi.
+Branches are convenient for development but are mutable references. If a client requests `main` today and tomorrow, the result can differ even though client configuration did not change.
 
-Tag thường dễ đọc hơn commit SHA và có thể mang ý nghĩa phát hành. Tag không tự bất biến về mặt kỹ thuật: người có quyền vẫn có thể xóa hoặc tạo lại tag trỏ tới commit khác. Để tag thực sự đáng tin cậy, repository cần bảo vệ quy tắc tạo, cập nhật và xóa tag.
+Tags are usually easier to read than commit SHAs and can carry release semantics. Tags are not technically immutable by themselves: authorized users can still delete or recreate a tag pointing to a different commit. For tags to be genuinely trustworthy, the repository must enforce rules protecting tag creation, updates, and deletion.
 
-Commit SHA xác định nội dung commit cụ thể. Dùng đầy đủ SHA giúp tránh nhầm lẫn do dạng rút gọn có thể không còn duy nhất khi repository lớn lên. Commit SHA là lựa chọn phù hợp khi cần ghi lại chính xác commit mà hệ thống đã sử dụng.
+A commit SHA identifies the exact commit content. Using the full SHA avoids ambiguity where a shortened form may stop being unique as the repository grows. Commit SHAs are the right choice when you need to record the exact commit the system used.
 
-## 3. Cấu hình Config Server và Config Client
+## 3. Configuring Config Server and Config Client
 
-Config Server dùng Git backend để đọc repository. Có thể cấu hình nhánh mặc định rõ ràng thay vì phụ thuộc vào giá trị mặc định của phiên bản thư viện:
+Config Server uses the Git backend to read the repository. Configure the default branch explicitly instead of relying on library version defaults:
 
 ```yaml
 server:
@@ -51,9 +51,9 @@ spring:
           default-label: main
 ```
 
-`default-label` xác định label Git mà server sử dụng khi request không chỉ định label. Giá trị mặc định có thể khác theo phiên bản Spring Cloud Config; hãy khai báo rõ để tránh phụ thuộc vào mặc định lịch sử của nhánh Git.
+`default-label` specifies the Git label the server uses when a request omits a label. Default values can vary across Spring Cloud Config versions; declare it explicitly to avoid depending on historical Git branch defaults.
 
-Config Client có thể chỉ định label bằng `spring.cloud.config.label`. Ví dụ:
+Config Client can specify a label with `spring.cloud.config.label`. For example:
 
 ```yaml
 spring:
@@ -68,92 +68,92 @@ spring:
       label: config-release-2026.11.0
 ```
 
-Client cần khai báo label từ nguồn cấu hình có sẵn trước khi tải cấu hình tập trung, chẳng hạn biến môi trường hoặc cấu hình triển khai. Không nên đặt duy nhất label cần dùng bên trong chính bộ cấu hình mà client phải tải mới biết được label đó.
+The client must declare the label from a configuration source available before fetching centralized configuration, such as an environment variable or deployment config. Do not place the required label solely inside the remote configuration set that the client would have to fetch first in order to learn that label.
 
-Ví dụ có thể truyền label từ môi trường triển khai:
+For example, the label can be passed from the deployment environment:
 
 ```bash
 SPRING_CLOUD_CONFIG_LABEL=config-release-2026.11.0
 SPRING_PROFILES_ACTIVE=production
 ```
 
-Khi request tới Config Server, endpoint REST có dạng tổng quát:
+When requesting Config Server, the REST endpoint has the general form:
 
 ```text
 /{application}/{profile}/{label}
 ```
 
-Ví dụ:
+For example:
 
 ```text
 https://config.example.internal/order-service/production/config-release-2026.11.0
 ```
 
-Endpoint trên yêu cầu cấu hình của `order-service`, profile `production`, tại label đã chỉ định. Cần bảo vệ endpoint bằng TLS và xác thực/phân quyền phù hợp vì response có thể chứa thông tin cấu hình nội bộ.
+The endpoint above requests configuration for `order-service`, profile `production`, at the specified label. Protect the endpoint with TLS and appropriate authentication/authorization because responses can contain internal configuration details.
 
-## 4. Tạo tag phát hành cho repository cấu hình
+## 4. Creating a Release Tag for the Configuration Repository
 
-Một quy trình đơn giản là merge thay đổi đã review vào nhánh tích hợp, kiểm tra commit, sau đó tạo tag phát hành. Nên ưu tiên annotated tag để lưu thông điệp và metadata phát hành.
+A straightforward workflow is to merge reviewed changes into the integration branch, verify the commit, and then create a release tag. Prefer annotated tags to store release messages and metadata.
 
-Ví dụ:
+For example:
 
 ```bash
-# Xem commit đang được chọn để phát hành
+# Inspect the commit selected for release
 git log -1 --oneline
 
-# Tạo annotated tag tại commit hiện tại
+# Create an annotated tag at the current commit
 git tag -a config-release-2026.11.0 -m "Configuration release 2026.11.0"
 
-# Đẩy tag lên remote
+# Push the tag to the remote
 git push origin config-release-2026.11.0
 ```
 
-Nếu cần tạo tag cho một commit đã xác định, truyền commit SHA làm đối số cuối:
+If you need to tag a specific commit, pass the commit SHA as the last argument:
 
 ```bash
 git tag -a config-release-2026.11.0 FULL_COMMIT_SHA -m "Configuration release 2026.11.0"
 ```
 
-`FULL_COMMIT_SHA` là chỗ giữ chỗ; thay bằng SHA đầy đủ đã được kiểm tra trong repository. Không dùng nguyên văn chuỗi giữ chỗ trong lệnh thực tế.
+`FULL_COMMIT_SHA` is a placeholder; replace it with the full SHA verified in the repository. Do not use the literal placeholder string in actual commands.
 
-Sau khi tạo tag, xác minh tag trỏ đúng commit:
+After creating the tag, verify that it points to the right commit:
 
 ```bash
 git show --no-patch --format=fuller config-release-2026.11.0
 git rev-parse config-release-2026.11.0^{commit}
 ```
 
-Sau đó, kiểm tra tag đã xuất hiện trên remote và Config Server có thể đọc được label này. Việc tạo tag thành công ở máy local chưa đảm bảo tag đã được đẩy lên remote mà Config Server truy cập.
+Then confirm the tag appears on the remote and Config Server can read this label. Creating a tag successfully on a local machine does not guarantee the tag has been pushed to the remote that Config Server accesses.
 
-## 5. Quy trình phát hành cấu hình có thể tái lập
+## 5. A Reproducible Configuration Release Workflow
 
-Một quy trình release tốt cần liên kết được pull request, commit, tag, kết quả kiểm thử và môi trường đang chạy.
+A solid release workflow should link pull requests, commits, tags, test results, and running environments.
 
-1. **Tạo thay đổi:** nhóm sở hữu cập nhật file cấu hình và mở pull request.
-2. **Review:** kiểm tra ý nghĩa thuộc tính, phạm vi ứng dụng/profile bị ảnh hưởng và rủi ro vận hành.
-3. **Kiểm tra tự động:** parse YAML, kiểm tra schema, phát hiện secret, xác minh quy ước tên và gọi thử Config Server.
-4. **Merge:** đưa thay đổi đã duyệt vào nhánh tích hợp.
-5. **Chốt snapshot:** ghi nhận commit SHA và tạo tag phát hành trỏ đúng commit đó.
-6. **Kiểm thử staging:** cấu hình client hoặc môi trường staging sử dụng tag này; xác minh ứng dụng nhận đúng property source và hành vi mong muốn.
-7. **Promote production:** dùng cùng tag cho production, với profile production.
-8. **Lưu dấu vết:** ghi lại tag, commit SHA, thời điểm phát hành, người phê duyệt và các dịch vụ bị ảnh hưởng.
+1. **Create change:** the owning team updates configuration files and opens a pull request.
+2. **Review:** check property semantics, affected application/profile scope, and operational risk.
+3. **Automated checks:** YAML parsing, schema validation, secret detection, naming convention checks, and test calls to Config Server.
+4. **Merge:** merge approved changes into the integration branch.
+5. **Lock snapshot:** record the commit SHA and create a release tag pointing to that exact commit.
+6. **Staging verification:** configure the staging client or environment to use this tag; verify the application receives the right property sources and expected behavior.
+7. **Promote to production:** use the same tag for production, with the production profile.
+8. **Record audit trail:** log the tag, commit SHA, release timestamp, approver, and affected services.
 
-Ví dụ cùng một tag `config-release-2026.11.0` có thể được dùng như sau:
+For example, the same `config-release-2026.11.0` tag can be used like this:
 
-| Môi trường | Application | Profile | Label |
+| Environment | Application | Profile | Label |
 |---|---|---|---|
 | Staging | `order-service` | `staging` | `config-release-2026.11.0` |
 | Production | `order-service` | `production` | `config-release-2026.11.0` |
 | Staging | `inventory-service` | `staging` | `config-release-2026.11.0` |
 | Production | `inventory-service` | `production` | `config-release-2026.11.0` |
 
-Mỗi ứng dụng/profile nhận các file phù hợp trong cùng snapshot Git. Khi có thay đổi riêng cho production, thay đổi đó phải được đưa vào một snapshot mới và phát hành theo quy trình; không sửa tag cũ để cập nhật ngầm nội dung.
+Each application/profile receives matching files within the same Git snapshot. When a production-specific change is needed, that change must go into a new snapshot and follow the release process; do not modify an existing tag to silently update contents.
 
-## 6. Dùng commit SHA khi cần pin chính xác
+## 6. Using Commit SHAs When Exact Pinning Is Needed
 
-Tag giúp con người nhận diện phiên bản; commit SHA giúp máy móc và người vận hành xác định chính xác commit. Có thể dùng SHA đầy đủ làm label trong `spring.cloud.config.label` nếu Git backend và phiên bản Spring Cloud Config đang triển khai hỗ trợ cách phân giải commit label.
+Tags help humans identify versions; commit SHAs help machines and operators identify the exact commit. A full SHA can be used as the label in `spring.cloud.config.label` if the Git backend and deployed Spring Cloud Config version support resolving commit labels.
 
-Ví dụ:
+For example:
 
 ```yaml
 spring:
@@ -162,7 +162,7 @@ spring:
       label: FULL_COMMIT_SHA
 ```
 
-Trong pipeline phát hành, có thể ghi cả tag và SHA vào metadata triển khai:
+In a release pipeline, both tag and SHA can be recorded in deployment metadata:
 
 ```text
 CONFIG_LABEL=config-release-2026.11.0
@@ -171,90 +171,90 @@ APPLICATION=order-service
 PROFILE=production
 ```
 
-Tag cung cấp tên phát hành dễ đọc; SHA cho phép xác minh tag vẫn trỏ tới đúng commit. Nếu có yêu cầu kiểm toán cao, pipeline có thể lưu SHA cùng phiên bản ứng dụng trong deployment record hoặc artifact metadata.
+The tag provides a readable release name; the SHA lets you verify the tag still points to the same commit. Under strict audit requirements, pipelines can store the SHA alongside the application version in deployment records or artifact metadata.
 
-Không nên tự động giả định mọi Git backend đều xử lý mọi dạng label giống nhau. Cần thử endpoint Config Server với tag và commit SHA trên đúng phiên bản server trước khi đưa vào pipeline production. Với commit SHA, dùng full SHA và kiểm tra commit thuộc repository/remote mà Config Server đang clone.
+Do not assume every Git backend handles every label form identically. Test the Config Server endpoint with both tags and commit SHAs on the exact server version before adopting them in a production pipeline. For commit SHAs, use the full SHA and verify the commit belongs to the repository/remote Config Server clones.
 
-## 7. Branch, tag và commit: chọn cách nào?
+## 7. Branch, Tag, and Commit: Which Should You Choose?
 
-| Nhu cầu | Lựa chọn nên cân nhắc | Lý do |
+| Need | Option to Consider | Rationale |
 |---|---|---|
-| Môi trường phát triển cần cập nhật thường xuyên | Branch tích hợp như `main` hoặc `develop` | Mỗi commit mới có thể được thử nghiệm ngay |
-| Staging kiểm thử một bản cấu hình ứng viên | Tag ứng viên hoặc commit SHA | Kết quả kiểm thử gắn với một snapshot xác định |
-| Production cần tính tái lập | Tag phát hành được bảo vệ hoặc commit SHA | Không trôi theo commit mới trên branch |
-| Điều tra sự cố lịch sử | Commit SHA đã ghi trong deployment record | Xác định chính xác nội dung cấu hình tại thời điểm xảy ra lỗi |
-| Thử nghiệm thay đổi tạm thời | Branch riêng | Dễ thay đổi, bỏ hoặc merge sau khi thử nghiệm |
+| Development environment needing frequent updates | Integration branch such as `main` or `develop` | Every new commit can be tested immediately |
+| Staging testing a candidate configuration | Candidate tag or commit SHA | Test results are tied to a definite snapshot |
+| Production requiring reproducibility | Protected release tag or commit SHA | Does not drift with new commits on a branch |
+| Investigating a historical incident | Commit SHA recorded in deployment records | Pinpoints exact configuration content at the time of failure |
+| Testing temporary changes | Dedicated branch | Easy to modify, discard, or merge after testing |
 
-Không nên dùng branch mutable làm bằng chứng duy nhất cho một release production. Nếu vẫn dùng branch theo môi trường, phải ghi nhận commit thực tế đã được server phục vụ và có cách tái lập/rollback về commit đó.
+Do not rely on a mutable branch as the sole record of a production release. Even if environment branches are used, record the actual commit served by the server and maintain a way to reproduce or roll back to that commit.
 
-## 8. Bảo vệ tag và kiểm soát thay đổi
+## 8. Protecting Tags and Controlling Changes
 
-Tag có thể bị di chuyển hoặc xóa nếu người dùng có quyền phù hợp. Vì vậy, quy trình phát hành cần có chính sách bảo vệ tag:
+Tags can be moved or deleted by users with sufficient permissions. Therefore, release workflows need a tag protection policy:
 
-- Chỉ pipeline release hoặc nhóm được chỉ định mới có quyền tạo tag phát hành.
-- Chặn force update và xóa tag release trên remote nếu nền tảng Git hỗ trợ.
-- Không tái sử dụng tên tag đã phát hành cho một nội dung khác.
-- Nếu phát hiện lỗi sau phát hành, tạo tag phiên bản mới hoặc quay về tag cũ đã biết là tốt.
-- Có thể ký annotated tag để xác thực nguồn phát hành nếu tổ chức có hạ tầng quản lý khóa ký.
-- Lưu tag và commit SHA trong hồ sơ triển khai.
+- Only the release pipeline or designated owners may create release tags.
+- Block force-updates and deletion of release tags on the remote if the Git platform supports it.
+- Do not reuse an already-released tag name for different content.
+- If a defect is found after release, create a new version tag or roll back to an older known-good tag.
+- Annotated tags can be signed to authenticate release origin if the organization operates signing key infrastructure.
+- Record tags and commit SHAs in deployment records.
 
-Không nên xóa tag cũ chỉ để làm danh sách tag gọn hơn. Tag cũ là bằng chứng giúp xác định cấu hình đã được phân phối và là điểm quay lui khi cần. Chính sách lưu trữ có thể quy định thời hạn, nhưng phải đáp ứng yêu cầu truy vết và kiểm toán.
+Do not delete old tags merely to tidy up the tag list. Old tags serve as evidence of which configuration was distributed and provide rollback targets when needed. Retention policies may set age limits, provided they satisfy traceability and audit requirements.
 
-## 9. Rollback bằng tag hoặc commit
+## 9. Rolling Back with a Tag or Commit
 
-Khi cấu hình mới gây lỗi, rollback cần đưa client về snapshot đã biết là tốt. Có thể thực hiện bằng cách thay label triển khai về tag trước đó, sau đó refresh hoặc khởi động lại ứng dụng theo cơ chế đã thiết kế.
+When new configuration causes errors, rollback must return clients to a known-good snapshot. This can be done by changing the deployment label back to the previous tag, then refreshing or restarting the application according to the designed mechanism.
 
-Ví dụ:
+For example:
 
 ```text
-# Phiên bản đang gặp sự cố
+# Version experiencing issues
 SPRING_CLOUD_CONFIG_LABEL=config-release-2026.11.0
 
-# Phiên bản trước đã được xác minh
+# Previously verified version
 SPRING_CLOUD_CONFIG_LABEL=config-release-2026.10.3
 ```
 
-Sau khi đổi label, cần xác nhận client thực sự gửi request với label mới, Config Server trả đúng phiên bản và các instance đã áp dụng cấu hình. Nếu client chỉ đọc cấu hình khi khởi động, cần restart theo quy trình triển khai. Nếu dùng refresh hoặc Spring Cloud Bus, phải kiểm tra sự kiện đã tới các instance và bean liên quan có thể nhận giá trị mới.
+After changing the label, verify that the client actually sends requests with the new label, Config Server returns the right version, and instances have applied the configuration. If the client reads configuration only at startup, restart per the deployment procedure. If using refresh or Spring Cloud Bus, verify the event reached instances and relevant beans can accept the new values.
 
-Không nên tạo tag mới trỏ về nội dung cũ chỉ để rollback nếu tổ chức cần giữ nguyên lịch sử release. Có thể deploy lại tag cũ đã xác minh. Nếu cần phát hành bản sửa tiếp theo, tạo tag phiên bản mới với commit mới.
+Do not create a new tag pointing to old content solely for rollback if the organization needs to preserve release history. You can redeploy the previously verified old tag. When releasing a subsequent fix, create a new version tag with a new commit.
 
-## 10. Lỗi thường gặp
+## 10. Common Issues
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Config Server không tìm thấy label | Tag/branch chưa được push hoặc label viết sai | Kiểm tra remote refs và yêu cầu đúng endpoint |
-| Client nhận cấu hình mới dù không đổi label | Client đang dùng branch mutable | Pin tag hoặc commit SHA cho môi trường cần tái lập |
-| Tag local đúng nhưng server trả nội dung khác | Tag remote trỏ commit khác, cache/clone chưa cập nhật hoặc tag bị di chuyển | Xác minh remote tag, commit SHA và trạng thái repository của Config Server |
-| Hai môi trường khác nhau dù cùng label | Profile khác nhau hoặc nguồn cấu hình khác có độ ưu tiên cao hơn | Kiểm tra application, profile, property source và cấu hình local của client |
-| Rollback label nhưng instance vẫn giữ giá trị cũ | Client chưa refresh hoặc bean không hỗ trợ cập nhật nóng | Kiểm tra sự kiện refresh, trạng thái instance hoặc restart |
-| Release cũ không thể tái lập | Tag đã bị xóa/di chuyển hoặc commit không còn truy cập được | Bảo vệ tag, lưu SHA và duy trì khả năng truy cập repository lịch sử |
+| Config Server cannot find label | Tag/branch was not pushed or label is misspelled | Check remote refs and query the exact endpoint |
+| Client receives new configuration without label change | Client is using a mutable branch | Pin a tag or commit SHA for environments needing reproducibility |
+| Local tag is right but server returns different content | Remote tag points elsewhere, cache/clone not updated, or tag moved | Verify remote tag, commit SHA, and Config Server repository state |
+| Two environments differ despite same label | Different profiles or higher-precedence config source | Inspect application, profile, property sources, and client local config |
+| Rolled back label but instances retain old values | Client has not refreshed or bean does not support hot reload | Check refresh events, instance state, or restart |
+| Old release cannot be reproduced | Tag was deleted/moved or commit is no longer reachable | Protect tags, record SHAs, and preserve repository history access |
 
-Khi chẩn đoán, hãy ghi nhận đủ ba giá trị application, profile và label. Chỉ kiểm tra label là chưa đủ vì cùng một commit có thể chứa nhiều bộ cấu hình khác nhau theo ứng dụng và profile.
+When diagnosing, record all three values: application, profile, and label. Checking only the label is insufficient because the same commit can hold multiple configuration sets across applications and profiles.
 
-## 11. Checklist phát hành cấu hình
+## 11. Configuration Release Checklist
 
-Trước khi promote một snapshot cấu hình, nhóm phát hành có thể xác minh:
+Before promoting a configuration snapshot, the release team can verify:
 
-- [ ] Pull request đã được review bởi chủ sở hữu phù hợp.
-- [ ] CI đã kiểm tra cú pháp, schema và secret scanning.
-- [ ] Commit SHA đã được ghi lại.
-- [ ] Tag release đã được tạo và push lên remote.
-- [ ] Tag được bảo vệ khỏi cập nhật hoặc xóa ngoài quy trình.
-- [ ] Config Server trả đúng cấu hình cho application/profile/label cần phát hành.
-- [ ] Staging đã kiểm thử đúng tag dự kiến dùng cho production.
-- [ ] Deployment record lưu label, SHA, profile, ứng dụng và thời điểm.
-- [ ] Có tag hoặc commit trước đó đã xác minh để rollback.
+- [ ] Pull request has been reviewed by the appropriate owners.
+- [ ] CI passed syntax checks, schema checks, and secret scanning.
+- [ ] Commit SHA has been recorded.
+- [ ] Release tag has been created and pushed to the remote.
+- [ ] Tag is protected against out-of-process updates or deletion.
+- [ ] Config Server returns the expected configuration for the target application/profile/label.
+- [ ] Staging tested the exact tag planned for production.
+- [ ] Deployment record captures label, SHA, profile, application, and timestamp.
+- [ ] A previously verified tag or commit is available for rollback.
 
-## 12. Mục tiêu cần đạt sau bài học
+## 12. Learning Outcomes After This Lesson
 
-Sau bài này, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Giải thích được vai trò của label trong yêu cầu cấu hình của Spring Cloud Config.
-- Phân biệt branch, tag và commit SHA khi dùng Git backend.
-- Cấu hình `spring.cloud.config.label` ở Config Client và `default-label` ở Config Server.
-- Tạo và xác minh tag phát hành trỏ tới commit mong muốn.
-- Thiết kế quy trình kiểm thử staging và promote cùng snapshot sang production.
-- Bảo vệ tag release, lưu dấu vết commit và tránh thay đổi nội dung tag đã phát hành.
-- Rollback bằng tag hoặc commit đã biết là tốt và xác minh client đã nhận lại cấu hình.
+- Explain the role of labels in Spring Cloud Config configuration requests.
+- Distinguish branches, tags, and commit SHAs when using a Git backend.
+- Configure `spring.cloud.config.label` on Config Client and `default-label` on Config Server.
+- Create and verify a release tag pointing to the intended commit.
+- Design a workflow for staging verification and promoting the same snapshot to production.
+- Protect release tags, record commit provenance, and avoid altering released tag contents.
+- Roll back using a known-good tag or commit and verify clients received the reverted configuration.
 
-**Tự kiểm tra:** `order-service` đang chạy production với label `config-release-2026.10.3`. Nhóm phát hành thay đổi timeout và tạo tag `config-release-2026.11.0`, sau đó kiểm thử thành công ở staging. Hãy giải thích cách cấu hình production dùng đúng tag mới, dữ liệu nào cần ghi vào deployment record và cách quay lại phiên bản trước nếu sau refresh xuất hiện lỗi. Vì sao không nên chỉ cấu hình production đọc branch `main`?
+**Self-check:** `order-service` is running in production with label `config-release-2026.10.3`. The release team updates a timeout, creates tag `config-release-2026.11.0`, and verifies it successfully in staging. Explain how to configure production to use the exact new tag, what data should be written to the deployment record, and how to revert to the previous version if errors appear after a refresh. Why should production not simply be configured to read the `main` branch?

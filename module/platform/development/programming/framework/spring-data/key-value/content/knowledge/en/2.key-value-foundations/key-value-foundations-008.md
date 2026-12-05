@@ -1,14 +1,14 @@
-# Giới hạn của mô hình khi cần phép nối, ràng buộc và truy vấn phức tạp
+# Model Limitations for Joins, Constraints, and Complex Queries
 
-Mô hình khóa–giá trị phù hợp khi ứng dụng biết key cần đọc hoặc ghi và phần lớn thao tác tập trung quanh một bản ghi hoặc một nhóm dữ liệu có cấu trúc đơn giản. Khi nghiệp vụ cần nối nhiều loại dữ liệu, áp đặt nhiều ràng buộc liên bản ghi hoặc truy vấn theo nhiều điều kiện kết hợp, mô hình này đòi hỏi ứng dụng và adapter đảm nhiệm thêm công việc.
+The key–value model fits well when the application knows the key to read or write and most operations center on a single record or a simply structured group of data. When business requirements call for joining multiple data types, enforcing cross-record constraints, or querying across many combined conditions, this model shifts additional responsibility onto the application and adapter.
 
-Trong `SPRING_DATA_KEY_VALUE`, Repository và `KeyValueTemplate` cung cấp cách truy cập dữ liệu thống nhất thông qua keyspace, key và value. Chúng không tự biến một kho khóa–giá trị thành cơ sở dữ liệu quan hệ. Khả năng truy vấn, chỉ mục, tính nguyên tử, giao dịch và độ bền phụ thuộc vào `KeyValueAdapter` cùng backend thực tế. Đặc biệt, `MapKeyValueAdapter` lưu dữ liệu trong bộ nhớ và không nên được xem là bằng chứng rằng một backend khác có cùng khả năng.
+In `SPRING_DATA_KEY_VALUE`, repositories and `KeyValueTemplate` provide unified data access via keyspaces, keys, and values. They do not automatically turn a key–value store into a relational database. Querying capabilities, indexing, atomicity, transactions, and durability depend on the actual `KeyValueAdapter` and backend. In particular, `MapKeyValueAdapter` stores data in memory and should not be treated as proof that another backend shares the same capabilities.
 
-## 1. Vì sao phép nối không phải thao tác tự nhiên của key–value?
+## 1. Why Are Joins Not a Native Key–Value Operation?
 
-Trong cơ sở dữ liệu quan hệ, dữ liệu được chia thành bảng và có thể kết hợp bằng khóa ngoại cùng phép `JOIN`. Ví dụ, một đơn hàng có thể tham chiếu khách hàng bằng `customer_id`; truy vấn có thể kết hợp đơn hàng với khách hàng để trả về tên khách, địa chỉ và tổng tiền.
+In a relational database, data is organized into tables and can be combined via foreign keys and `JOIN` operations. For example, an order can reference a customer via `customer_id`; a query can join orders with customers to return the customer name, address, and total amount.
 
-Trong mô hình key–value, thao tác cơ bản thường có dạng:
+In the key–value model, fundamental operations generally take the form:
 
 ```text
 get(keyspace, key) -> value
@@ -16,9 +16,9 @@ put(keyspace, key, value)
 delete(keyspace, key)
 ```
 
-Backend được yêu cầu tìm value theo key. Một keyspace không mặc nhiên có quan hệ khóa ngoại với keyspace khác, và adapter không mặc nhiên có khả năng kết hợp hai tập value theo điều kiện tùy ý. Nếu cần thông tin ở nhiều keyspace, ứng dụng thường phải đọc từng phần, giữ các key liên kết hoặc duy trì một cấu trúc dữ liệu đã được chuẩn bị trước.
+The backend is asked to locate a value by key. One keyspace does not implicitly have a foreign-key relationship with another keyspace, and the adapter does not inherently combine two sets of values under arbitrary conditions. When data across multiple keyspaces is needed, the application must usually read each part separately, store linking keys, or maintain a pre-built data structure.
 
-Ví dụ dữ liệu có thể được lưu theo hai keyspace:
+For example, data may be stored across two keyspaces:
 
 ```text
 customers
@@ -28,27 +28,27 @@ orders
   O-900 -> { id: "O-900", customerId: "C-100", total: 1250000 }
 ```
 
-Muốn hiển thị đơn hàng cùng tên khách, ứng dụng phải lấy đơn hàng, đọc `customerId`, rồi lấy khách hàng tương ứng. Đó là nhiều lần tra cứu theo key, không phải một phép nối quan hệ do kho tự thực hiện.
+To display an order alongside the customer name, the application must fetch the order, read `customerId`, and then fetch the corresponding customer. That is a series of key-based lookups, not a relational join executed natively by the store.
 
-## 2. Ràng buộc dữ liệu thường chuyển lên tầng ứng dụng
+## 2. Data Constraints Often Move to the Application Layer
 
-Một hệ quản trị quan hệ có thể thực thi các ràng buộc như `PRIMARY KEY`, `FOREIGN KEY`, `UNIQUE`, `NOT NULL` và `CHECK`. Các ràng buộc này giúp dữ liệu được bảo vệ tại nơi lưu trữ, kể cả khi có nhiều thành phần cùng ghi.
+A relational database management system can enforce constraints such as `PRIMARY KEY`, `FOREIGN KEY`, `UNIQUE`, `NOT NULL`, and `CHECK`. These constraints protect data at the storage layer, even when multiple components write concurrently.
 
-Với một kho key–value, một số bảo đảm có thể tồn tại ở backend hoặc adapter cụ thể, nhưng không nên giả định rằng Spring Data KeyValue tự cung cấp toàn bộ ngữ nghĩa ràng buộc của cơ sở dữ liệu quan hệ.
+With a key–value store, certain guarantees may exist in a specific backend or adapter, yet you should not assume Spring Data KeyValue automatically provides full relational database constraint semantics.
 
-| Yêu cầu | Vấn đề trong mô hình key–value | Cách ứng dụng thường xử lý |
+| Requirement | Issue in the key–value model | How applications typically handle it |
 |---|---|---|
-| ID duy nhất | Key định danh bản ghi trong một keyspace, nhưng quy tắc duy nhất trên một thuộc tính khác ID không tự xuất hiện | Tạo key tra cứu phụ, kiểm tra trước khi ghi và dùng thao tác nguyên tử nếu backend hỗ trợ |
-| Tham chiếu hợp lệ | `customerId` trong đơn hàng có thể trỏ tới khách hàng không tồn tại | Kiểm tra bản ghi được tham chiếu trước khi ghi và xác định quy tắc khi xóa |
-| Trường bắt buộc | Value có thể thiếu trường nếu ứng dụng không kiểm tra | Validate ở tầng domain/service và kiểm tra dữ liệu khi đọc nếu cần |
-| Điều kiện giữa nhiều trường | Quy tắc như `quantity > 0` hoặc `startDate <= endDate` không tự được áp dụng bởi key–value abstraction | Đặt quy tắc trong domain model/service; kiểm thử mọi đường ghi |
-| Toàn vẹn giữa nhiều bản ghi | Cập nhật một key và key liên quan có thể không nằm trong cùng một giao dịch | Thiết kế thứ tự cập nhật, cơ chế bù, hoặc dùng backend có giao dịch phù hợp |
+| Unique ID | A key identifies a record within a keyspace, but uniqueness rules on non-ID properties do not arise automatically | Create secondary lookup keys, check before writing, and use atomic operations if supported by the backend |
+| Valid references | `customerId` in an order may point to a non-existent customer | Verify the referenced record before writing and define deletion rules |
+| Required fields | Values may omit fields if the application does not check them | Validate in the domain/service layer and check data on read if needed |
+| Cross-field conditions | Rules such as `quantity > 0` or `startDate <= endDate` are not automatically enforced by the key–value abstraction | Place rules in the domain model/service; test every write path |
+| Cross-record integrity | Updating one key and a related key may not fall inside the same transaction | Design update ordering, compensation mechanisms, or use a backend with appropriate transaction support |
 
-Ví dụ, `@Id` giúp Spring Data nhận diện thuộc tính định danh entity. Nó không đồng nghĩa với việc mọi thuộc tính khác đều có unique constraint, hay `customerId` tự trở thành foreign key được backend kiểm tra.
+For instance, `@Id` helps Spring Data recognize an entity's identifier property. It does not mean every other property has a unique constraint, nor that `customerId` becomes a backend-enforced foreign key.
 
-### Kiểm tra tham chiếu trước khi lưu
+### Checking References Before Saving
 
-Một dịch vụ có thể kiểm tra khách hàng tồn tại trước khi tạo đơn hàng:
+A service can verify that a customer exists before creating an order:
 
 ```java
 import java.math.BigDecimal;
@@ -66,19 +66,19 @@ public Order createOrder(String customerId, BigDecimal total) {
 }
 ```
 
-Kiểm tra này làm rõ quy tắc nghiệp vụ, nhưng nếu một tiến trình khác xóa khách hàng ngay sau bước kiểm tra, tham chiếu vẫn có thể trở nên không hợp lệ. Muốn loại bỏ khoảng đua đó cần bảo đảm nguyên tử phù hợp từ backend, một quy trình đồng bộ được thiết kế rõ ràng hoặc một mô hình dữ liệu khác.
+This check clarifies the business rule, yet if another process deletes the customer right after the check step, the reference can still become invalid. Eliminating that race window requires appropriate atomicity guarantees from the backend, a carefully designed synchronization flow, or a different data model.
 
-## 3. Truy vấn phức tạp cần được đánh giá theo năng lực adapter
+## 3. Complex Queries Must Be Evaluated Against Adapter Capabilities
 
-Repository có thể khai báo phương thức truy vấn dẫn xuất như `findByStatus` hoặc `findByCustomerId`. Tuy nhiên, việc Spring Data phân tích được tên phương thức không có nghĩa backend có chỉ mục hoặc có thể thực hiện truy vấn đó hiệu quả.
+A repository can declare derived query methods such as `findByStatus` or `findByCustomerId`. However, Spring Data's ability to parse the method name does not mean the backend has an index or can execute that query efficiently.
 
-Khi đánh giá một truy vấn, cần tách ba câu hỏi:
+When evaluating a query, separate three questions:
 
-1. **API có biểu diễn được điều kiện không?** Repository/query abstraction có thể tạo ra yêu cầu truy vấn tương ứng hay không?
-2. **Adapter có thực thi được điều kiện không?** Adapter có hỗ trợ loại predicate, phép so sánh, sắp xếp hoặc phân trang đang cần không?
-3. **Backend thực thi với chi phí nào?** Có chỉ mục phù hợp, có phải duyệt toàn bộ keyspace, có tải nhiều value về ứng dụng hay không?
+1. **Can the API express the condition?** Can the repository/query abstraction construct the corresponding query request?
+2. **Can the adapter execute the condition?** Does the adapter support the needed predicate types, comparisons, sorting, or pagination?
+3. **At what cost does the backend execute it?** Is there a suitable index, or must it scan the entire keyspace and pull many values into the application?
 
-Ví dụ, một phương thức tìm đơn hàng theo khách hàng và trạng thái có thể được viết:
+For example, a method finding orders by customer and status can be written as:
 
 ```java
 List<Order> findByCustomerIdAndStatus(
@@ -87,25 +87,25 @@ List<Order> findByCustomerIdAndStatus(
 );
 ```
 
-Đây là cách diễn đạt yêu cầu ở tầng Repository. Khả năng hỗ trợ và hiệu năng thực tế vẫn tùy query engine và adapter. Nếu backend không có chỉ mục cho `customerId` hoặc `status`, việc tìm có thể phải duyệt nhiều value. Nếu adapter không hỗ trợ tổ hợp điều kiện đó, cần thay đổi cách truy vấn hoặc cấu trúc dữ liệu.
+This expresses the requirement at the repository layer. Actual support and performance depend on the query engine and adapter. If the backend has no index for `customerId` or `status`, searching may have to scan many values. If the adapter does not support that combination of conditions, the query approach or data structure must change.
 
-Các nhu cầu sau thường cần được kiểm tra kỹ:
+The following requirements typically need careful inspection:
 
-- Nhiều điều kiện kết hợp bằng `AND`/`OR`, phủ định và điều kiện trên trường lồng nhau.
-- So sánh khoảng, tìm kiếm chuỗi, tìm kiếm gần đúng hoặc tìm kiếm toàn văn.
-- Sắp xếp theo nhiều trường và phân trang trên tập kết quả lớn.
-- Gom nhóm, đếm theo nhóm, tổng hợp, thống kê và truy vấn phân tích.
-- Kết hợp dữ liệu từ nhiều keyspace hoặc nhiều nguồn lưu trữ.
+- Multiple conditions combined with `AND`/`OR`, negation, and conditions on nested fields.
+- Range comparisons, string matching, fuzzy search, or full-text search.
+- Multi-field sorting and pagination over large result sets.
+- Grouping, group counts, aggregations, statistics, and analytical queries.
+- Combining data from multiple keyspaces or multiple storage sources.
 
-Không nên thiết kế API Repository trước rồi mặc định backend sẽ thực hiện mọi truy vấn như SQL. Hãy kiểm tra khả năng truy vấn mà adapter cung cấp và đo chi phí trên dữ liệu gần với quy mô thực tế.
+Do not design a repository API first and assume the backend will run every query like SQL. Inspect the query capabilities provided by the adapter and measure costs on data close to real scale.
 
-## 4. Các cách mô hình hóa khi cần dữ liệu liên quan
+## 4. Modeling Approaches When Related Data Is Needed
 
-Không có một cách duy nhất để xử lý quan hệ trong key–value. Lựa chọn phụ thuộc vào tần suất đọc/ghi, kích thước dữ liệu, yêu cầu nhất quán và kiểu truy vấn chính.
+There is no single way to handle relationships in key–value stores. The choice depends on read/write frequency, data size, consistency requirements, and primary query patterns.
 
-### Lưu tham chiếu giữa các entity
+### Storing References Between Entities
 
-Đơn hàng lưu `customerId`, còn khách hàng được lưu ở keyspace riêng. Khi cần thông tin khách hàng, ứng dụng đọc đơn hàng rồi đọc khách hàng.
+Orders store `customerId`, while customers are stored in their own keyspace. When customer details are needed, the application reads the order and then reads the customer.
 
 ```java
 import java.math.BigDecimal;
@@ -123,11 +123,11 @@ public class Order {
 }
 ```
 
-Ưu điểm là tránh sao chép toàn bộ thông tin khách hàng vào mọi đơn hàng. Thông tin khách được cập nhật tại một nơi. Đổi lại, màn hình cần nhiều dữ liệu phải thực hiện nhiều lần đọc và phải xử lý trường hợp tham chiếu không còn hợp lệ.
+The advantage is avoiding duplicating full customer details into every order. Customer information is updated in one place. In return, screens needing combined data must perform multiple reads and handle invalid references.
 
-### Nhúng bản chụp dữ liệu cần thiết
+### Embedding Required Data Snapshots
 
-Nếu màn hình lịch sử đơn hàng luôn cần tên và địa chỉ khách tại thời điểm mua, đơn hàng có thể lưu một bản chụp các trường đó:
+If an order history screen always needs the customer's name and address at purchase time, the order can store a snapshot of those fields:
 
 ```java
 public class OrderCustomerSnapshot {
@@ -137,11 +137,11 @@ public class OrderCustomerSnapshot {
 }
 ```
 
-Đơn hàng có thể chứa `OrderCustomerSnapshot` cùng với các trường của nó. Cách này giảm số lần đọc và giữ được thông tin tại thời điểm phát sinh giao dịch. Tuy nhiên, khi thông tin khách hàng thay đổi, bản chụp không tự cập nhật. Đây là chủ ý của mô hình nếu nghiệp vụ cần lịch sử; nếu cần dữ liệu hiện tại, phải có quy trình đồng bộ.
+The order can contain `OrderCustomerSnapshot` alongside its fields. This reduces read counts and preserves information as it stood at the time of the transaction. However, when customer details change, the snapshot does not update automatically. This is intentional if the domain requires history; if current data is needed, a synchronization process is required.
 
-### Duy trì key tra cứu phụ hoặc danh sách ID
+### Maintaining Secondary Lookup Keys or ID Lists
 
-Nếu thường xuyên cần tìm đơn hàng theo khách hàng, có thể duy trì một cấu trúc phụ:
+If finding orders by customer is needed frequently, a secondary structure can be maintained:
 
 ```text
 orders
@@ -151,29 +151,29 @@ orders-by-customer
   C-100 -> ["O-900", "O-901", "O-915"]
 ```
 
-Khi tạo hoặc xóa đơn hàng, ứng dụng cập nhật cả key đơn hàng và danh sách ID. Việc đọc danh sách theo khách hàng nhanh và trực tiếp hơn nếu adapter/backend hỗ trợ thao tác cần thiết. Nhưng cấu trúc phụ là dữ liệu được duy trì thêm: nếu một lần ghi thành công còn lần kia thất bại, danh sách có thể lệch so với keyspace `orders`.
+When creating or deleting an order, the application updates both the order key and the ID list. Reading the per-customer list is faster and more direct if the adapter/backend supports the required operations. However, the secondary structure is extra maintained data: if one write succeeds while the other fails, the list can drift out of sync with the `orders` keyspace.
 
-### Tạo bản chiếu phục vụ truy vấn
+### Building Projections for Queries
 
-Nếu một màn hình thường xuyên cần kết hợp nhiều dữ liệu, có thể tạo một value đã tổng hợp trước, ví dụ `customer-order-summary`. Luồng cập nhật nghiệp vụ sẽ duy trì bản chiếu đó khi đơn hàng hoặc khách hàng thay đổi.
+If a screen frequently needs to combine multiple pieces of data, a pre-aggregated value such as `customer-order-summary` can be created. Business update flows maintain that projection whenever orders or customers change.
 
-Cách này chuyển chi phí từ lúc đọc sang lúc ghi. Truy vấn đọc đơn giản hơn, nhưng bản chiếu có thể trễ hoặc cần tái tạo khi quy tắc tính toán thay đổi. Cần định nghĩa rõ nguồn dữ liệu chuẩn, cách xử lý sự kiện đến lặp, thứ tự cập nhật và quy trình sửa dữ liệu sai lệch.
+This approach shifts cost from read time to write time. Read queries become simpler, yet the projection may lag or need rebuilding when calculation rules change. Clearly define the canonical source of truth, duplicate-event handling, update ordering, and repair procedures for inconsistent data.
 
-## 5. Đánh đổi giữa tham chiếu, nhúng và dữ liệu phụ
+## 5. Trade-Offs Among References, Embedding, and Secondary Data
 
-| Chiến lược | Phù hợp khi | Chi phí và rủi ro |
+| Strategy | Suitable when | Costs and risks |
 |---|---|---|
-| Tham chiếu bằng ID | Dữ liệu liên quan được cập nhật độc lập; cần tránh sao chép | Nhiều lần đọc; tham chiếu có thể mồ côi |
-| Nhúng bản chụp | Mẫu đọc thường xuyên cần dữ liệu liên quan; chấp nhận snapshot | Dữ liệu lặp; có thể cũ so với nguồn |
-| Key tra cứu phụ | Cần tìm nhanh theo thuộc tính không phải ID | Phải cập nhật đồng bộ nhiều key; có thể lệch dữ liệu |
-| Bản chiếu/materialized view | Một mẫu truy vấn phức tạp được dùng thường xuyên | Tốn công duy trì, có độ trễ và cần cơ chế tái tạo |
-| Đọc rồi kết hợp ở ứng dụng | Số bản ghi liên quan ít và quy mô nhỏ | Nhiều lượt truy cập; dễ phát sinh N+1 và tăng độ trễ |
+| ID reference | Related data updates independently; duplication must be avoided | Multiple reads; references can become orphaned |
+| Embedded snapshot | Read patterns frequently need related data; snapshots are acceptable | Data duplication; can become stale relative to source |
+| Secondary lookup key | Fast lookup by a non-ID property is needed | Must synchronize multiple keys; data can drift |
+| Projection / materialized view | A complex query pattern is executed frequently | Maintenance overhead, lag, and need for rebuild mechanisms |
+| Read and combine in application | Few related records and small scale | Multiple access round-trips; prone to N+1 and higher latency |
 
-Một quy tắc hữu ích là thiết kế value và keyspace theo các mẫu truy cập quan trọng đã biết. Nếu mọi yêu cầu đều cần quét nhiều keyspace, kết hợp nhiều điều kiện và tổng hợp dữ liệu tùy ý, mô hình có thể đang bị ép làm công việc phù hợp hơn với một hệ quản trị truy vấn chuyên dụng.
+A useful rule is to design values and keyspaces around known primary access patterns. If every requirement demands scanning multiple keyspaces, combining arbitrary filters, and aggregating data ad hoc, the model may be forced to do work better suited to a dedicated query-oriented DBMS.
 
-## 6. Chi phí của việc kết hợp dữ liệu ở tầng ứng dụng
+## 6. Cost of Combining Data at the Application Layer
 
-Giả sử một trang hiển thị 50 đơn hàng và tên khách hàng của từng đơn. Cách đơn giản là đọc 50 đơn hàng, sau đó gọi `findById` cho từng khách. Nếu có nhiều đơn thuộc cùng khách, ứng dụng có thể tránh đọc lặp bằng cách gom các ID duy nhất trước.
+Suppose a page displays 50 orders and the customer name for each order. The straightforward way is to read 50 orders and then call `findById` for each customer. If multiple orders belong to the same customer, the application can avoid redundant reads by collecting unique IDs first.
 
 ```java
 import java.util.HashMap;
@@ -196,68 +196,67 @@ for (String customerId : customerIds) {
 }
 ```
 
-Ví dụ trên minh họa cách gom ID để không tải lại cùng một khách hàng nhiều lần. Nó vẫn thực hiện một lượt đọc cho mỗi ID duy nhất. Với số lượng lớn, độ trễ mạng, số lần gọi backend và bộ nhớ dùng để giữ kết quả có thể trở thành vấn đề. Một API đọc theo tập ID hoặc một bản chiếu phù hợp có thể giảm chi phí nếu adapter hỗ trợ.
+The example illustrates deduplicating IDs so the same customer is not loaded repeatedly. It still performs one read per unique ID. At larger scale, network latency, backend call counts, and memory used to hold results can become problematic. A batch-read API by ID set or an appropriate projection can reduce costs if supported by the adapter.
 
-Khi kết hợp ở ứng dụng, cần quan tâm:
+When combining data in the application, pay attention to:
 
-- Giới hạn số bản ghi đọc mỗi lần và kích thước value.
-- Số lượt gọi backend, độ trễ tổng và giới hạn kết nối.
-- Bản ghi liên quan bị xóa hoặc thay đổi trong lúc đang đọc.
-- Phân trang có ổn định khi dữ liệu thay đổi hay không.
-- Cách xử lý lỗi một phần khi một số lượt đọc thành công còn lượt khác thất bại.
+- Bounds on how many records are read per request and value sizes.
+- Backend call counts, cumulative latency, and connection limits.
+- Related records being deleted or modified while reads are in progress.
+- Whether pagination remains stable while data changes.
+- Partial-failure handling when some reads succeed and others fail.
 
-## 7. Tính nhất quán khi phải cập nhật nhiều key
+## 7. Consistency When Updating Multiple Keys
 
-Một thao tác nghiệp vụ có thể phải cập nhật nhiều value. Ví dụ, tạo đơn hàng đồng thời cần:
+A business operation may have to update multiple values. For example, creating an order simultaneously requires:
 
-1. Ghi đơn hàng vào keyspace `orders`.
-2. Thêm ID đơn hàng vào `orders-by-customer`.
-3. Cập nhật tổng số đơn của khách trong một bản chiếu.
+1. Writing the order into the `orders` keyspace.
+2. Adding the order ID to `orders-by-customer`.
+3. Updating the customer's total order count in a projection.
 
-Nếu backend hỗ trợ giao dịch nguyên tử bao trùm các thao tác này và adapter phơi bày khả năng đó, có thể dùng cơ chế giao dịch phù hợp. Nếu không, ứng dụng phải chấp nhận và quản lý trạng thái trung gian.
+If the backend supports atomic transactions spanning these operations and the adapter exposes that capability, an appropriate transaction mechanism can be used. Otherwise, the application must accept and manage intermediate states.
 
-Một quy trình có thể ghi nguồn dữ liệu chuẩn trước, sau đó cập nhật dữ liệu phụ bằng sự kiện hoặc tác vụ nền. Khi cập nhật phụ thất bại, hệ thống cần retry an toàn, tránh xử lý trùng và có cách đối soát để xây dựng lại dữ liệu phụ. Đây là trách nhiệm thiết kế của ứng dụng và backend; `KeyValueTemplate` không tự bảo đảm tính nguyên tử xuyên nhiều keyspace cho mọi adapter.
+A workflow can write the canonical source of truth first and then update secondary data via events or background jobs. When secondary updates fail, the system needs safe retries, idempotency against duplicate processing, and reconciliation to rebuild secondary data. This is a design responsibility of the application and backend; `KeyValueTemplate` does not automatically guarantee atomicity across multiple keyspaces for all adapters.
 
-Các câu hỏi cần trả lời trước khi chọn mô hình:
+Questions to answer before choosing a model:
 
-- Những key nào phải thay đổi cùng nhau để nghiệp vụ được xem là thành công?
-- Backend có hỗ trợ transaction hoặc compare-and-set/conditional write cần thiết không?
-- Nếu tiến trình dừng giữa hai lần ghi, trạng thái còn lại được phát hiện và phục hồi thế nào?
-- Có thể chạy lại thao tác mà không tạo dữ liệu trùng hoặc làm sai tổng số không?
-- Có nguồn dữ liệu chuẩn để tái tạo index phụ và bản chiếu không?
+- Which keys must change together for the business operation to count as successful?
+- Does the backend support the required transactions or compare-and-set/conditional writes?
+- If the process stops between two writes, how is the leftover state detected and recovered?
+- Can the operation be re-run without creating duplicate data or corrupting totals?
+- Is there an authoritative data source to rebuild secondary indexes and projections?
 
-## 8. Khi nào nên chọn mô hình khác?
+## 8. When Should You Choose a Different Model?
 
-Key–value là lựa chọn hợp lý nếu truy cập chủ yếu theo key, cấu trúc value tương đối ổn định và các mẫu đọc chính có thể dự đoán. Cần cân nhắc một công nghệ khác hoặc kết hợp nhiều hệ lưu trữ khi nghiệp vụ phụ thuộc mạnh vào:
+Key–value is a sound choice when access is primarily by key, value structures are relatively stable, and primary read patterns are predictable. Consider another technology or a polyglot persistence architecture when business logic depends heavily on:
 
-- Nhiều phép nối động giữa các tập dữ liệu.
-- Ràng buộc tham chiếu và tính duy nhất cần được bảo vệ ở tầng lưu trữ.
-- Truy vấn ad hoc với nhiều bộ lọc, sắp xếp và phân trang.
-- Báo cáo cần `GROUP BY`, aggregate hoặc phân tích trên nhiều chiều.
-- Giao dịch nhiều bản ghi với yêu cầu nguyên tử và cô lập rõ ràng.
-- Tìm kiếm toàn văn, tìm kiếm địa lý hoặc truy vấn đồ thị chuyên biệt.
+- Frequent dynamic joins across datasets.
+- Referential and uniqueness constraints that must be enforced at the storage layer.
+- Ad hoc queries with many filters, sorting, and pagination.
+- Reporting requiring `GROUP BY`, aggregations, or multi-dimensional analytics.
+- Multi-record transactions with strict atomicity and isolation requirements.
+- Full-text search, geospatial search, or specialized graph queries.
 
-Ví dụ, cơ sở dữ liệu quan hệ phù hợp khi nghiệp vụ cần join và ràng buộc liên bảng; công cụ tìm kiếm phù hợp với tìm kiếm văn bản và xếp hạng; hệ phân tích phù hợp với truy vấn tổng hợp trên lượng dữ liệu lớn. Có thể dùng key–value cho đường đọc theo ID có lưu lượng cao và dùng một hệ khác cho báo cáo, miễn là xác định được nguồn dữ liệu chuẩn và cách đồng bộ.
+For example, a relational database fits when business logic needs joins and cross-table constraints; a search engine fits text search and ranking; an analytical store fits aggregate queries over massive datasets. You can use key–value for high-traffic ID lookups and another system for reporting, provided the authoritative source and synchronization mechanism are clearly defined.
 
-Không phải mọi yêu cầu phức tạp đều buộc phải thay kho dữ liệu. Nếu truy vấn chỉ có một vài mẫu ổn định, key tra cứu phụ hoặc bản chiếu có thể giải quyết tốt. Quyết định nên dựa trên số lượng mẫu truy cập, quy mô dữ liệu, yêu cầu nhất quán, độ trễ chấp nhận được và chi phí vận hành.
+Not every complex requirement forces replacing the data store. If queries follow only a few stable patterns, secondary lookup keys or projections can solve them cleanly. Base the decision on the number of access patterns, data volume, consistency requirements, acceptable latency, and operational cost.
 
-## 9. Checklist đánh giá trước khi thiết kế
+## 9. Pre-Design Evaluation Checklist
 
-| Câu hỏi | Nếu câu trả lời là “có” |
+| Question | If the answer is "yes" |
 |---|---|
-| Có cần kết hợp nhiều keyspace trong một truy vấn tùy ý không? | Xem xét join ở ứng dụng, bản chiếu hoặc hệ quản trị truy vấn khác |
-| Có unique/foreign key constraint phải được bảo vệ khi nhiều tiến trình ghi đồng thời không? | Xác minh backend có constraint/transaction tương ứng; kiểm tra ở service đơn thuần có thể chưa đủ |
-| Có truy vấn nhiều điều kiện trên tập dữ liệu lớn không? | Kiểm tra index, query support và chi phí scan của adapter/backend |
-| Có cần sắp xếp, phân trang ổn định hoặc tổng hợp phức tạp không? | Xác minh API và backend hỗ trợ; cân nhắc cấu trúc dữ liệu phục vụ truy vấn |
-| Một nghiệp vụ cập nhật nhiều key không được phép dở dang không? | Cần transaction phù hợp hoặc thiết kế phục hồi nhất quán |
-| Dữ liệu phụ có thể tái tạo từ nguồn chuẩn không? | Xây dựng quy trình rebuild và đối soát trước khi dựa vào index/bản chiếu |
+| Do multiple keyspaces need to be combined in arbitrary queries? | Consider application-side joins, projections, or another query-capable DBMS |
+| Must unique/foreign-key constraints be enforced under concurrent writes across processes? | Verify whether the backend provides corresponding constraints/transactions; service-level checks alone may be insufficient |
+| Are there multi-condition queries over large datasets? | Check index support, query support, and scan cost of the adapter/backend |
+| Are stable sorting, pagination, or complex aggregations needed? | Verify API and backend support; consider query-oriented data structures |
+| Must a multi-key business update never be left half-finished? | Require appropriate transactions or design consistent recovery workflows |
+| Can secondary data be rebuilt from an authoritative source? | Build rebuild and reconciliation procedures before relying on indexes/projections |
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-- Key–value tối ưu cho truy cập theo key và các mẫu đọc/ghi đã xác định; phép join và truy vấn ad hoc không phải khả năng mặc định.
-- `@Id` xác định key của entity. Các ràng buộc unique, foreign key, check và tính nguyên tử giữa nhiều key cần được đánh giá theo backend cụ thể.
-- Repository có thể biểu diễn truy vấn, nhưng adapter/backend quyết định truy vấn nào được hỗ trợ và chi phí thực thi.
-- Tham chiếu, nhúng snapshot, key tra cứu phụ và bản chiếu là các cách tổ chức dữ liệu để phục vụ mẫu truy cập; mỗi cách có chi phí nhất quán riêng.
-- Khi dùng `MapKeyValueAdapter`, dữ liệu nằm trong bộ nhớ của tiến trình. Không suy ra khả năng transaction, index, độ bền hay khả năng mở rộng của backend khác từ adapter này.
-- Nếu nghiệp vụ thường xuyên cần join động, ràng buộc mạnh và phân tích phức tạp, hãy cân nhắc hệ lưu trữ phù hợp hơn hoặc kiến trúc kết hợp nhiều hệ.
-
+- Key–value is optimized for key-based access and well-defined read/write patterns; joins and ad hoc queries are not default capabilities.
+- `@Id` identifies an entity's key. Unique constraints, foreign keys, check constraints, and cross-key atomicity must be evaluated against the concrete backend.
+- Repositories can express queries, but the adapter/backend determines which queries are supported and their execution cost.
+- References, embedded snapshots, secondary lookup keys, and projections are ways to organize data for access patterns; each carries its own consistency cost.
+- When using `MapKeyValueAdapter`, data resides in process memory. Do not extrapolate transaction, indexing, durability, or scalability capabilities of another backend from this adapter.
+- If business needs frequently demand dynamic joins, strong constraints, and complex analytics, consider a more suitable storage system or a multi-store architecture.

@@ -1,226 +1,226 @@
-# Kế hoạch nâng cấp từng phần và tiêu chí quay lại phiên bản trước
+# Phased Upgrade Plan and Rollback Criteria
 
-Trong chương **Tương thích và nâng cấp** của **SPRING_CLOUD_KUBERNETES**, bài này hướng dẫn lập kế hoạch nâng cấp một hệ thống Spring chạy trên Kubernetes theo từng phạm vi nhỏ, đo kết quả và quyết định khi nào phải quay lại trạng thái đã biết tốt.
+In the **Compatibility and Upgrades** chapter of **SPRING_CLOUD_KUBERNETES**, this lesson guides you through planning an upgrade of a Spring system running on Kubernetes in small scopes, measuring outcomes, and deciding when to roll back to a known-good state.
 
-Phạm vi bao gồm bộ phiên bản Spring Boot/Spring Cloud/Spring Cloud Kubernetes, Kubernetes client, DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer, Configuration Watcher, RBAC và sức khỏe Pod. Chỉ đưa vào kế hoạch những tính năng ứng dụng thực sự sử dụng.
+The scope covers the Spring Boot/Spring Cloud/Spring Cloud Kubernetes version set, Kubernetes client, `DiscoveryClient`, ConfigMap, Secret, Spring Cloud LoadBalancer, Configuration Watcher, RBAC, and Pod health. Include only the features the application actually uses.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn đơn vị nâng cấp đủ nhỏ nhưng vẫn giữ bộ dependency tương thích.
-- Chuẩn bị trạng thái nền và dữ liệu cần để khôi phục.
-- Thiết kế các giai đoạn thử nghiệm, canary và mở rộng có tiêu chí đo.
-- Phân biệt khôi phục image với khôi phục toàn bộ trạng thái triển khai.
-- Xác định điều kiện quay lại, điều kiện phải dừng và trường hợp cần sửa tiến thay vì chạy image cũ.
+- Choose an upgrade unit small enough while still keeping a compatible dependency set.
+- Prepare baseline state and artifacts required for recovery.
+- Design testing, canary, and expansion phases with measurable criteria.
+- Distinguish rolling back an image from restoring the entire deployment state.
+- Define rollback criteria, halt criteria, and cases requiring a forward fix instead of running the old image.
 
-## 1. Nâng cấp từng phần là chia phạm vi triển khai
+## 1. Phased Upgrades Mean Partitioning Deployment Scope
 
-Một lỗi thường gặp là hiểu “từng phần” thành nâng riêng từng thư viện: đổi Spring Boot trước, giữ Spring Cloud không tương thích rồi tìm cách làm ứng dụng khởi động. Cách chia phù hợp hơn là:
+A common mistake is interpreting "phased" as upgrading one library at a time: bumping Spring Boot first, keeping an incompatible Spring Cloud, and trying to force the application to boot. A better partitioning is:
 
-> Trong một ứng dụng, thay một bộ phiên bản đã được xác nhận tương thích; trong hệ thống, triển khai bộ đó lần lượt cho từng nhóm ứng dụng hoặc từng nhóm nhận lưu lượng.
+> Within one application, replace a verified compatible version set; across a system, deploy that set sequentially to each application group or traffic slice.
 
-Đơn vị thay đổi có thể là:
+The unit of change can be:
 
-| Đơn vị | Ví dụ | Điều phải giữ đúng |
+| Unit | Example | What must remain valid |
 | --- | --- | --- |
-| Một ứng dụng | Nâng `catalog-api` trước các dịch vụ khác | Dependency trong tiến trình tương thích |
-| Một nhóm instance | Deployment canary tách biệt | Định tuyến và quan sát phân biệt được hai nhóm |
-| Một nhóm chức năng | Đổi đường nạp cấu hình sau khi nền runtime ổn định | Có phép kiểm chứng riêng cho thay đổi hành vi |
-| Một controller | Nâng Configuration Watcher | Tương thích với mọi ứng dụng mà controller còn điều khiển |
+| One application | Upgrade `catalog-api` ahead of other services | In-process dependencies are compatible |
+| One instance group | Separate canary Deployment | Routing and observability distinguish both groups |
+| One feature group | Switch config loading path after runtime baseline stabilizes | Dedicated verification exists for the behavior change |
+| One controller | Upgrade Configuration Watcher | Compatible with all applications the controller still manages |
 
-Bộ Spring Boot và Spring Cloud cần đối chiếu nguồn chính thức tại thời điểm chuẩn bị: [Spring Cloud](https://spring.io/projects/spring-cloud/) và [Spring project generations](https://spring.io/projects/generations/). Không dùng số major giống nhau để suy ra các dự án tương thích.
+Spring Boot and Spring Cloud sets must be cross-checked against official sources at preparation time: [Spring Cloud](https://spring.io/projects/spring-cloud/) and [Spring project generations](https://spring.io/projects/generations/). Do not use matching major numbers to infer project compatibility.
 
-Bài dùng ký hiệu **V0** cho image ứng dụng đang chạy tốt, **V1** cho image ứng viên, **R17/R18** cho revision cấu hình và **W0/W1** cho controller cũ/mới. Đây là ký hiệu kế hoạch, không phải số phiên bản sản phẩm hoặc khuyến nghị chọn một release cụ thể.
+This lesson uses **V0** for the known-good running application image, **V1** for the candidate image, **R17/R18** for configuration revisions, and **W0/W1** for the old/new controller. These are planning labels, not product version numbers or recommendations to choose a specific release.
 
-## 2. Lập hồ sơ hiện trạng trước khi đặt lịch nâng cấp
+## 2. Document Current State Before Scheduling the Upgrade
 
-### 2.1. Ghi lại bộ triển khai đang chạy
+### 2.1. Record the Running Deployment Set
 
-Hồ sơ cần phản ánh trạng thái thật của Pod, không chỉ nội dung một tệp build hoặc manifest trong Git.
+The record must reflect actual Pod state, not merely a build file or manifest in Git.
 
-| Thành phần | Thông tin cần lưu |
+| Component | Information to save |
 | --- | --- |
-| Ứng dụng | Commit, release ID, image digest và số replica |
-| Runtime/dependency | Java, Spring Boot, Spring Cloud BOM và các phiên bản thực tế được resolve |
-| Kubernetes client | Loại client và API discovery đang sử dụng |
-| Cấu hình | Nguồn nạp, namespace, tên ConfigMap/Secret, revision và profile |
-| Quyền | ServiceAccount, Role/RoleBinding và phạm vi namespace |
-| Discovery/LoadBalancer | Service, port, tiêu chí chọn instance và cách xử lý instance chưa Ready |
-| Watcher | Image, nguồn theo dõi, ánh xạ ứng dụng, HTTP/Bus và chiến lược refresh |
-| Vận hành | Probe, tài nguyên, HPA, quota, cơ chế triển khai và thời gian khởi động |
-| Dữ liệu liên quan | Hợp đồng API, message, cache/schema và credential còn hiệu lực |
+| Application | Commit, release ID, image digest, and replica count |
+| Runtime/dependencies | Java, Spring Boot, Spring Cloud BOM, and actually resolved versions |
+| Kubernetes client | Client type and discovery API in use |
+| Configuration | Loading source, namespace, ConfigMap/Secret names, revision, and profiles |
+| Permissions | ServiceAccount, Role/RoleBinding, and namespace scope |
+| Discovery/LoadBalancer | Service, port, instance selection rules, and unready instance handling |
+| Watcher | Image, watched sources, app mappings, HTTP/Bus, and refresh strategy |
+| Operations | Probes, resources, HPA, quotas, deployment mechanism, and startup time |
+| Related data | Active API contracts, messages, cache/schemas, and valid credentials |
 
-Lưu tham chiếu Secret hoặc phiên bản ở hệ thống quản lý bí mật; không chép giá trị Secret vào biên bản nâng cấp, log hoặc dashboard.
+Record Secret references or versions in your secret management system; do not copy Secret values into upgrade logs, runbooks, or dashboards.
 
-Image cũ phải còn lấy được từ registry. Ghi digest giúp nhận diện đúng nội dung image thay vì phụ thuộc một tag có thể được gán lại. Xem [quy tắc image tag và digest của Kubernetes](https://kubernetes.io/docs/concepts/containers/images/).
+Old images must still be pullable from the registry. Recording digests identifies exact image content instead of relying on a mutable tag that might be reassigned. See [Kubernetes image tag and digest rules](https://kubernetes.io/docs/concepts/containers/images/).
 
-### 2.2. Chọn đúng các tính năng cần kiểm tra
+### 2.2. Select the Exact Features Requiring Verification
 
-| Ứng dụng đang dùng | Phép kiểm chứng cần có |
+| Feature in use | Required verification |
 | --- | --- |
-| DiscoveryClient | Tìm đúng Service/namespace, đúng port và đúng instance |
-| ConfigMap qua API | Đọc bằng ServiceAccount thật, đúng tên/profile và giá trị hiệu lực |
-| ConfigMap qua volume | Tệp được mount đúng, Spring đọc đúng đường và đúng thời điểm |
-| Secret | Đọc đúng nguồn và kết nối thành công tới hệ thống đích |
-| Spring Cloud LoadBalancer | Request tới đúng tập instance, có xử lý instance rời nhóm |
-| Configuration Watcher | Thay đổi nguồn chỉ tác động đúng ứng dụng, từng Pod hội tụ về revision mới |
-| Chỉ dùng Service DNS và tệp mount | Kiểm chứng đường đó; không tự thêm DiscoveryClient hay Watcher |
+| `DiscoveryClient` | Finds the right Service/namespace, right port, and right instances |
+| ConfigMap via API | Reads using the real ServiceAccount, right name/profile, and effective values |
+| ConfigMap via volume | File mounts properly; Spring reads the right path at the right time |
+| Secrets | Reads the right source and connects successfully to target systems |
+| Spring Cloud LoadBalancer | Requests reach the right instance pool, handling departing instances |
+| Configuration Watcher | Source changes affect only target apps; each Pod converges to the new revision |
+| Only Service DNS and mounted files | Verify that path; do not add `DiscoveryClient` or Watcher unnecessarily |
 
-DiscoveryClient có lựa chọn namespace và tiêu chí tạo danh sách instance cần được đối chiếu theo phiên bản. Xem [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+`DiscoveryClient` has namespace options and instance-list criteria that must be checked against your version. See [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Không biến đợt nâng cấp thành dịp bật tất cả tính năng Spring Cloud Kubernetes. Mỗi tính năng bổ sung làm tăng số quyền, đường mạng và trạng thái cần khôi phục.
+Do not turn an upgrade into an occasion to turn on every Spring Cloud Kubernetes feature. Every added feature increases permissions, network paths, and state that must be restored on rollback.
 
-### 2.3. Ghi rõ điều không đổi trong từng giai đoạn
+### 2.3. State Explicitly What Stays Constant in Each Phase
 
-Ví dụ phạm vi của một bước đầu:
+Example scope for an initial step:
 
 ```text
-Mục tiêu: thay bộ dependency/runtime trong image V1.
-Cấu hình nghiệp vụ: giữ R17.
-Kubernetes client: giữ loại đang sử dụng.
-Đường nạp cấu hình: giữ cơ chế hiện tại.
-Discovery và LoadBalancer: giữ phạm vi Service/namespace.
-Watcher: giữ W0 và phạm vi thông báo hiện tại.
-Dữ liệu nghiệp vụ: chưa xóa hoặc đổi nghĩa trường cũ.
+Goal: replace the dependency/runtime set in image V1.
+Business configuration: keep R17.
+Kubernetes client: keep the currently used family.
+Configuration loading path: keep the current mechanism.
+Discovery and LoadBalancer: keep Service/namespace scope.
+Watcher: keep W0 and current notification scope.
+Business data: do not delete or change semantics of old fields yet.
 ```
 
-Đây là biện pháp giúp tìm nguyên nhân khi kết quả khác đi. Nếu thay đổi bắt buộc phải đi cùng nhau, ghi chúng thành một đơn vị triển khai và khôi phục chung.
+This helps isolate causes when outcomes diverge. If changes must move together, record them as a single combined deployment and recovery unit.
 
-## 3. Chuẩn bị ma trận tương thích và trạng thái cần khôi phục
+## 3. Prepare Compatibility Matrix and Restorable State
 
-### 3.1. Kiểm tra theo tổ hợp, không chỉ theo từng thành phần
+### 3.1. Test by Combination, Not Only by Individual Component
 
-| Tổ hợp | Vai trò | Điều kiện trước khi triển khai |
+| Combination | Role | Pre-deployment condition |
 | --- | --- | --- |
-| V0 + R17 + W0 | Trạng thái nền | Đang có bằng chứng hoạt động tốt |
-| V1 + R17 + W0 | Bước nâng image | Phải được kiểm chứng nếu đây là bước đầu |
-| V1 + R18 + W0 | Bước đổi cấu hình | Kiểm tra riêng ảnh hưởng của R18 |
-| V0 + R18 + W0 | Image cũ gặp cấu hình mới | Chỉ được xem là đường quay lại nếu đã kiểm chứng |
-| V0/V1 + W1 | Giai đoạn ứng dụng dùng chung controller mới | W1 phải hoạt động đúng với cả hai nhóm còn tồn tại |
+| V0 + R17 + W0 | Baseline state | Currently backed by healthy operational evidence |
+| V1 + R17 + W0 | Image upgrade step | Must be verified if this is the first step |
+| V1 + R18 + W0 | Configuration change step | Separately test the impact of R18 |
+| V0 + R18 + W0 | Old image meeting new config | Treat as a rollback path only if verified |
+| V0/V1 + W1 | Phase where apps share new controller | W1 must work properly with both coexisting groups |
 
-Một đường triển khai minh họa:
+Illustrative deployment path:
 
 ```mermaid
 flowchart LR
-    A["V0 + R17: trạng thái nền"] --> B["V1 + R17: nâng image"]
-    B --> C["V1 + R18: đổi cấu hình sau"]
-    B -->|nếu không đạt| A
-    C -->|khôi phục image và cấu hình| A
+    A["V0 + R17: baseline state"] --> B["V1 + R17: upgrade image"]
+    B --> C["V1 + R18: update config afterward"]
+    B -->|if criteria fail| A
+    C -->|restore image and config| A
 ```
 
-Đường quay từ V1 + R18 về V0 + R17 cần khôi phục **cả hai** thành phần nếu V0 không chấp nhận R18. Đổi riêng image về V0 chưa đưa hệ thống về trạng thái nền.
+Rolling back from V1 + R18 to V0 + R17 requires restoring **both** components if V0 cannot accept R18. Reverting only the image to V0 does not return the system to baseline.
 
-### 3.2. Tương thích build là điều kiện đầu, không phải điều kiện cuối
+### 3.2. Build Compatibility Is the First Gate, Not the Final Gate
 
-Spring Cloud có compatibility verifier để phát hiện một số tổ hợp Spring Boot không phù hợp. Việc tắt verifier không làm tổ hợp đó trở thành tương thích; kiểm tra này cũng không bao phủ mọi hành vi Kubernetes. Xem [Spring Cloud Compatibility Verification](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/common-abstractions.html#spring-cloud-compatibility-verification).
+Spring Cloud provides a compatibility verifier to catch certain incompatible Spring Boot combinations. Disabling the verifier does not make an invalid pair compatible; nor does this check cover all Kubernetes behaviors. See [Spring Cloud Compatibility Verification](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/common-abstractions.html#spring-cloud-compatibility-verification).
 
-Cần phân biệt:
+Distinguish four levels:
 
-1. Dependency resolve và ứng dụng có thể khởi động.
-2. Tích hợp Kubernetes hoạt động với quyền và cấu hình dự kiến.
-3. Phiên bản mới cùng tồn tại với phiên bản cũ qua API/message/dữ liệu.
-4. Trạng thái cũ vẫn có thể phục hồi sau các thay đổi đã thực hiện.
+1. Dependencies resolve and the application can start.
+2. Kubernetes integrations work with expected permissions and configuration.
+3. The new version coexists with the old version across APIs/messages/data.
+4. The old state remains recoverable after the applied changes.
 
-Một đợt nâng cấp không đạt điều kiện 3 hoặc 4 chưa có đường quay lại an toàn dù build xanh.
+An upgrade failing level 3 or 4 lacks a safe rollback path even with a green build.
 
-### 3.3. Chuẩn bị một bộ tham chiếu khôi phục
+### 3.3. Prepare a Recovery Reference Set
 
 ```yaml
 releaseId: catalog-before-upgrade
 application:
-  imageDigest: "DIGEST_V0_DA_XAC_MINH"
+  imageDigest: "VERIFIED_V0_DIGEST"
   configRef: catalog-config-r17
-  secretVersionRef: "PHIEN_BAN_CREDENTIAL_CON_HIEU_LUC"
+  secretVersionRef: "STILL_VALID_CREDENTIAL_VERSION"
   serviceAccount: catalog-runtime
   deploymentRevision: 12
 platform:
-  watcherRelease: "W0_DA_XAC_MINH"
+  watcherRelease: "VERIFIED_W0"
   routingRevision: "ROUTING_STABLE"
-  rbacRevision: "RBAC_TUONG_THICH_V0"
+  rbacRevision: "V0_COMPATIBLE_RBAC"
 ```
 
-Đây là mẫu hồ sơ, không phải Kubernetes resource để `kubectl apply`. Giá trị giữ chỗ phải được điền bằng bằng chứng từ môi trường triển khai; số revision 12 chỉ là ví dụ.
+This is a documentation template, not a Kubernetes resource for `kubectl apply`. Placeholders must be filled with evidence from your deployment environment; revision 12 is illustrative only.
 
-Giữ lại ConfigMap/Secret và các tham chiếu cần thiết trong toàn bộ thời hạn còn được phép quay lại. Chính sách dọn tài nguyên không được xóa chúng ngay khi V1 bắt đầu chạy.
+Retain ConfigMaps/Secrets and required references throughout the entire window in which rollback remains permitted. Resource-cleanup policies must not delete them as soon as V1 starts running.
 
-## 4. Thiết kế các giai đoạn và điều kiện chuyển bước
+## 4. Design Phases and Promotion Gates
 
-| Giai đoạn | Phạm vi | Nội dung kiểm chứng | Điều kiện chuyển tiếp |
+| Phase | Scope | Verification content | Promotion gate |
 | --- | --- | --- | --- |
-| Chuẩn bị | Chưa thay production | Tổ hợp phiên bản, image, cấu hình và đường khôi phục | Có đủ artifact và người chịu trách nhiệm |
-| Môi trường thử | Một bản sao đại diện | Khởi động, quyền, cấu hình, discovery và nghiệp vụ | Phép kiểm tra cần thiết đạt, đã diễn tập quay lại |
-| Canary | Một nhóm được định tuyến rõ | Hành vi V1 với dữ liệu và lưu lượng đại diện | Đạt ngưỡng và đủ mẫu/thời gian quan sát |
-| Mở rộng lần đầu | Một nhóm ứng dụng hoặc một phần lưu lượng | Tác động lên downstream, API server và controller | Không có hồi quy vượt tiêu chí |
-| Mở rộng tiếp | Các nhóm còn lại | Tính nhất quán giữa replica và năng lực chịu tải | Còn đủ sức chứa và đường khôi phục |
-| Ổn định | Toàn bộ phạm vi đã nâng | Tác vụ định kỳ, refresh, reconnect và đỉnh tải liên quan | Hết thời hạn quan sát đã chốt |
-| Dọn dẹp | Sau thời hạn quay lại | Quyền, nguồn cũ, artifact và cấu hình không dùng | Chấp nhận rõ trạng thái nền mới |
+| Preparation | Production untouched | Version set, images, configs, and recovery paths | Artifacts ready and owners assigned |
+| Test environment | Representative replica | Startup, permissions, config, discovery, and business logic | Required checks pass; rollback rehearsed |
+| Canary | Explicitly routed group | V1 behavior with representative data and traffic | Thresholds met with sufficient samples/window |
+| First expansion | One app group or traffic slice | Impact on downstreams, API server, and controllers | No regressions exceeding criteria |
+| Further expansion | Remaining groups | Cross-replica consistency and load capacity | Sufficient capacity and recovery path intact |
+| Stabilization | Full upgraded scope | Periodic jobs, refreshes, reconnects, and peak load | Defined observation window completes |
+| Cleanup | After rollback window closes | Unused permissions, old sources, artifacts, and configs | Explicit sign-off on the new baseline state |
 
-Tỷ lệ như 5% → 25% → 100% có thể dùng trong một kế hoạch, nhưng cần router hỗ trợ và phép đo xác nhận tỷ lệ thật. Số replica canary chia tổng replica không bảo đảm chính xác tỷ lệ request, nhất là khi có connection dài, session hoặc lưu lượng không đều.
+Percentages such as 5% → 25% → 100% can be used in a plan, provided routing supports them and measurements confirm actual traffic ratios. Dividing canary replicas by total replicas does not guarantee exact request shares, especially with long-lived connections, sticky sessions, or uneven traffic.
 
-Với ứng dụng ít traffic, có thể mở rộng thời gian quan sát hoặc tạo lưu lượng thử đại diện. Hết thời gian nhưng chưa đủ dữ liệu thì giữ bước, không tự đánh dấu đạt.
+For low-traffic applications, extend the observation window or generate representative synthetic traffic. If the timer expires without enough samples, hold at the gate rather than auto-marking pass.
 
-### 4.1. Thứ tự giữa nâng image, client và cơ chế cấu hình
+### 4.1. Ordering Image, Client, and Configuration Mechanism Upgrades
 
-Một trình tự thường dễ kiểm chứng:
+A sequence that is typically easy to verify:
 
-1. Chốt bộ phiên bản tương thích và tạo image V1.
-2. Kiểm chứng V1 với cấu hình và cách triển khai hiện có.
-3. Mở rộng V1 theo nhóm, giữ dữ liệu cấu hình ở R17.
-4. Sau khi ổn định, đổi từng cơ chế nếu cần: nạp Config Data, loại client hoặc đường discovery.
-5. Thực hiện thay đổi Watcher/reload trong một bước có phạm vi và cách quay lại riêng.
-6. Thu hẹp quyền và gỡ tương thích tạm sau khi hết thời hạn cần quay lại.
+1. Lock down the compatible version set and build image V1.
+2. Verify V1 against existing configuration and deployment style.
+3. Expand V1 by group while keeping configuration data at R17.
+4. Once stable, change individual mechanisms if needed: Config Data loading, client type, or discovery path.
+5. Perform Watcher/reload changes in a scoped step with its own rollback path.
+6. Narrow permissions and remove temporary compatibility bridges once the rollback window ends.
 
-Đây không phải thứ tự bắt buộc cho mọi hệ thống. Nếu controller cũ không hỗ trợ V1, phải chuẩn bị một controller/phạm vi riêng hoặc một bước cầu nối đã kiểm chứng trước.
+This is not a mandatory sequence for every system. If the legacy controller does not support V1, prepare a separate controller/scope or a verified bridge step first.
 
-Với chuyển bootstrap sang Config Data, không bật đồng thời hai cơ chế để thử giữ cả hai đường nạp. Quy tắc này được nêu trong [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html). Cần kiểm tra thêm nguồn thắng và giá trị hiệu lực sau chuyển đổi.
+When migrating bootstrap to Config Data, do not enable both mechanisms simultaneously to try keeping both loading paths. This rule is stated in [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html). Also verify winning sources and effective values after switching.
 
-## 5. Đặt tiêu chí dừng và quay lại trước khi triển khai
+## 5. Set Halt and Rollback Criteria Before Deploying
 
-Một tiêu chí có thể hành động phải nói rõ **phạm vi đo, đại lượng, ngưỡng, thời gian, cỡ mẫu và hành động**.
+An actionable criterion must specify **measurement scope, metric, threshold, time window, sample size, and action**.
 
-Các số dưới đây là ví dụ cho một API giả định. Khi dùng thực tế, thay bằng SLO, mức tải, chi phí lỗi và thời gian khôi phục đã chấp nhận của hệ thống.
+The numbers below are examples for a hypothetical API. In real use, replace them with your system's accepted SLOs, load levels, error budgets, and recovery times.
 
-| Tín hiệu | Ví dụ tiêu chí | Hành động đã định |
+| Signal | Example criterion | Defined action |
 | --- | --- | --- |
-| Lỗi nghiệp vụ nghiêm trọng | Một giao dịch có tác động sai hoặc không thể bảo toàn dữ liệu | Dừng mở rộng, chặn đường gây lỗi và xử lý sự cố ngay |
-| Sai phạm vi Watcher | Một refresh/shutdown ngoài nhóm được phép | Ngăn thông báo tới phạm vi sai và khôi phục định tuyến/controller phù hợp |
-| Lỗi request của canary | Tỷ lệ lỗi > 1% trong cửa sổ 5 phút, có ít nhất 1.000 request hợp lệ | Quay lại nếu xác nhận gắn với thay đổi và chưa có chặn khôi phục |
-| Độ trễ canary | p95 > 250 ms **và** > 1,25 lần nhóm ổn định cùng loại request trong 5 phút | Giữ bước hoặc quay lại theo mức ảnh hưởng đã chốt |
-| Khởi động | Pod không Ready trong ngân sách khởi động 180 giây của dịch vụ mẫu | Không mở traffic mới, điều tra hoặc khôi phục image |
-| Restart/OOM | Có OOM mới hoặc restart lặp sau giai đoạn làm nóng | Dừng mở rộng, so tài nguyên và lỗi runtime |
-| Cấu hình | Bất kỳ Pod thuộc nhóm đích còn sai revision sau thời hạn hội tụ đã chốt | Giữ bước, xác định nguồn và khôi phục nếu vượt ngân sách lỗi |
-| Discovery/LoadBalancer | Đường gọi bắt buộc không tìm thấy đúng instance/port | Dừng mở rộng, khôi phục cấu hình hoặc image tương ứng |
-| Khả năng quay lại | Credential cũ bị thu hồi hoặc dữ liệu đã mất tương thích | Dừng quy trình rollback image tự động, chuyển sang phương án phục hồi đã thiết kế |
+| Critical business error | A transaction produces wrong effects or risks data integrity | Halt expansion, block the failing path, and handle incident immediately |
+| Watcher scope error | A refresh/shutdown hits outside the permitted group | Stop notifications to wrong scope and restore right routing/controller |
+| Canary request errors | Error rate > 1% over a 5-minute window with at least 1,000 valid requests | Roll back if linked to the change and no recovery blocker exists |
+| Canary latency | p95 > 250 ms **and** > 1.25x the stable group for the same request type over 5 minutes | Hold or roll back according to agreed impact severity |
+| Startup | Pod not Ready within the sample service's 180-second startup budget | Do not route new traffic; investigate or restore image |
+| Restarts/OOM | New OOMs or repeated restarts after warm-up phase | Halt expansion; compare resources and runtime errors |
+| Configuration | Any Pod in the target group holds the wrong revision after the convergence deadline | Hold step, trace source, and restore if error budget exceeded |
+| Discovery/LoadBalancer | Mandatory call path fails to locate the right instance/port | Halt expansion; restore corresponding config or image |
+| Rollback viability | Old credentials revoked or data compatibility broken | Stop automated image rollback; switch to prepared recovery plan |
 
-Tỷ lệ lỗi cần có mẫu số rõ: số request phù hợp với phép đo, cùng endpoint hoặc nhóm nghiệp vụ, trong cùng khoảng thời gian. Xác định trước lỗi nào được tính; không thay định nghĩa để làm đẹp kết quả sau khi phát hiện hồi quy.
+Error rates require a clear denominator: eligible requests for that measurement, same endpoint or business group, within the same time window. Define upfront which errors count; do not redefine metrics to beautify results after a regression appears.
 
-Không gộp canary vào tổng toàn hệ thống rồi kết luận không có lỗi. Một nhóm nhỏ bị lỗi nhiều có thể bị che bởi lưu lượng lớn của nhóm ổn định.
+Do not fold canary metrics into system-wide aggregates and conclude there are no errors. A small failing group can be drowned out by high traffic on the stable group.
 
-### 5.1. Phân biệt ba quyết định
+### 5.1. Distinguish Three Decisions
 
-- **Giữ bước:** chưa đủ bằng chứng để mở rộng, trong khi phạm vi hiện tại vẫn đáp ứng điều kiện phục vụ.
-- **Quay lại:** có hồi quy vượt tiêu chí và trạng thái nền vẫn phục hồi được.
-- **Xử lý sự cố bằng phương án khác:** dữ liệu, credential hoặc điều kiện bên ngoài đã làm đường quay lại không còn hợp lệ.
+- **Hold:** insufficient evidence to expand while current scope still meets serving conditions.
+- **Roll back:** regression exceeds criteria and baseline state remains recoverable.
+- **Remediate via alternative path:** data, credentials, or external conditions invalidated the rollback path.
 
-Nếu cả V0 và V1 cùng suy giảm do một downstream chung, khôi phục V0 có thể không giải quyết nguyên nhân. Vẫn phải giảm tác động và dùng quy trình sự cố; không kéo dài thử nghiệm chỉ để chứng minh V1 vô can.
+If both V0 and V1 degrade together due to a shared downstream, restoring V0 may not solve the root cause. Still mitigate impact and follow incident procedures; do not prolong the experiment solely to prove V1 innocent.
 
-### 5.2. Theo dõi đúng chiều của dữ liệu
+### 5.2. Observe Along the Right Dimensions
 
-Dashboard cần phân biệt được `releaseId`, nhóm stable/canary, namespace và tuyến nghiệp vụ. Tên Pod có thể dùng để điều tra log; cần quản lý số lượng nhãn metric để tránh tạo quá nhiều chuỗi.
+Dashboards should distinguish `releaseId`, stable/canary groups, namespaces, and business routes. Pod names help investigate logs; manage metric label cardinality to avoid series explosion.
 
-Tối thiểu quan sát:
+Observe at minimum:
 
-- Lỗi, độ trễ và kết quả nghiệp vụ của từng nhóm.
-- Số Pod Ready, restart count, OOM và thời gian khởi động.
-- Khóa cấu hình demo/revision đã được áp dụng ở từng Pod.
-- Lỗi gọi Kubernetes API, reconnect hoặc throttling tăng bất thường.
-- Kết quả discovery và đường gọi downstream thực sự sử dụng LoadBalancer.
-- Kết quả gửi thông báo Watcher và thời gian hội tụ cấu hình.
+- Errors, latency, and business outcomes per group.
+- Ready Pod counts, restart counts, OOMs, and startup duration.
+- Demo/revision configuration keys active on each Pod.
+- Kubernetes API call errors, reconnects, or unusual throttling spikes.
+- Discovery results and actual downstream paths used by LoadBalancer.
+- Watcher notification delivery outcomes and configuration convergence times.
 
-HTTP 200 từ Actuator hoặc trạng thái Running của Pod chưa phải bằng chứng đầy đủ về giá trị cấu hình và nghiệp vụ. Spring Boot mô tả readiness/liveness và các giới hạn của probe tại [Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
+HTTP 200 from Actuator or Pod `Running` status is not sufficient proof of configuration values and business correctness. Spring Boot documents readiness/liveness and probe limits in [Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
 
-## 6. Cô lập canary cả ở lưu lượng lẫn cấu hình
+## 6. Isolate Canary Across Both Traffic and Configuration
 
-Hai nhóm có thể dùng hai Deployment và hai Service:
+Both groups can use two Deployments and two Services:
 
 ```yaml
 apiVersion: v1
@@ -252,44 +252,44 @@ spec:
       targetPort: http
 ```
 
-Selector của từng Deployment cũng phải chứa `track` tương ứng, khớp với nhãn Pod. Không để selector hai Deployment chồng lên nhau. Đây là thiết kế cho workload được chuẩn bị theo mô hình này; không sửa tùy tiện selector bất biến của một Deployment đang tồn tại.
+Each Deployment's selector must also include the matching `track`, aligned with Pod labels. Never let two Deployment selectors overlap. This design applies to workloads structured for this model; do not arbitrarily edit immutable selectors on an existing Deployment.
 
-Nếu Service nghiệp vụ chỉ chọn `app: catalog-api`, nó có thể chọn cả Pod canary ngoài ý định. Cách lựa chọn Pod của Service được mô tả trong [Service của Kubernetes](https://kubernetes.io/docs/concepts/services-networking/service/).
+If the business Service selects only `app: catalog-api`, it can unintentionally route to canary Pods. Service Pod selection is described in [Kubernetes Service](https://kubernetes.io/docs/concepts/services-networking/service/).
 
-Một router có thể phân phối tới hai Service theo trọng số hoặc quy tắc người dùng. Manifest trên chỉ tách đích; nó chưa cấu hình tỷ lệ 5% hay 25%. Thay Service selector toàn bộ từ stable sang canary là đổi nhóm đích, không phải cơ chế trọng số.
+A router can split traffic between the two Services by weight or user rules. The manifest above only separates targets; it does not configure a 5% or 25% split. Switching a Service selector wholesale from stable to canary changes target groups, not traffic weighting.
 
-### 6.1. Kiểm tra các đường có thể bỏ qua router
+### 6.1. Check Paths That Can Bypass the Router
 
-Ngay cả khi router đã chia lưu lượng, cần kiểm tra:
+Even when a router splits traffic, verify:
 
-- Caller dùng DiscoveryClient có nhìn thấy Service canary ngoài danh sách được phép không?
-- LoadBalancer của caller chọn tên Service nào và có cache instance không?
-- Có job, consumer hoặc lịch chạy nào thực hiện tác động nghiệp vụ mà không đi qua HTTP router không?
-- Canary có dùng chung ConfigMap mutable với stable không?
-- Watcher có ánh xạ một nguồn tới cả hai Service không?
-- Hai nhóm có ghi vào cache/message/schema chung mà V0 không hiểu không?
+- Can callers using `DiscoveryClient` see the canary Service outside allowed lists?
+- Which Service name does the caller's LoadBalancer pick, and does it cache instances?
+- Do any jobs, consumers, or cron tasks perform business side effects without passing through the HTTP router?
+- Does canary share a mutable ConfigMap with stable?
+- Does Watcher map one source to both Services?
+- Do both groups write to shared caches/messages/schemas that V0 cannot parse?
 
-Một canary không nhận traffic ngoài nhưng vẫn chạy scheduler ghi dữ liệu có thể tác động hệ thống ngay khi khởi động.
+A canary receiving zero external traffic while running a data-writing scheduler can still impact the system immediately upon startup.
 
-### 6.2. Cô lập Configuration Watcher
+### 6.2. Isolate Configuration Watcher
 
-Đổi nhãn hoặc annotation của nguồn có thể làm phạm vi refresh rộng hơn dự kiến. Khi nâng một nhóm ứng dụng, chốt:
+Changing source labels or annotations can widen refresh scope beyond expectations. When upgrading an application group, lock down:
 
-1. Controller nào chịu trách nhiệm cho nhóm đó.
-2. Namespace và tập nguồn nào được theo dõi.
-3. Tên ứng dụng/Service nào nhận thông báo.
-4. HTTP hoặc Bus truyền thông báo theo phạm vi nào.
-5. Khi quay lại sẽ gỡ hoặc khôi phục ánh xạ nào.
+1. Which controller owns that group.
+2. Which namespaces and source sets are watched.
+3. Which application/Service names receive notifications.
+4. Which scope HTTP or Bus delivers notifications to.
+5. Which mappings are removed or restored upon rollback.
 
-Không mặc định tăng replica Watcher hoặc chạy đồng thời W0/W1 trên cùng nguồn sẽ bảo đảm một lần thông báo. Cơ chế phối hợp, nhãn và giá trị mặc định phải kiểm tra theo đúng phiên bản. Xem [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+Do not assume adding Watcher replicas or running W0/W1 concurrently against the same source guarantees single delivery. Coordination mechanisms, labels, and defaults must be verified per exact version. See [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Nếu mục tiêu đợt đầu chỉ là nâng image, có thể giữ cấu hình ổn định và hoãn thay cơ chế refresh sang bước riêng. Điều này cần được thể hiện trong kế hoạch, không chỉ là thỏa thuận ngầm.
+If the initial wave aims only to upgrade the image, keep configuration steady and defer refresh mechanism changes to a separate step. Reflect this in the written plan rather than leaving it as an implicit understanding.
 
-## 7. Gắn image với revision cấu hình có thể khôi phục
+## 7. Bind Images to Recoverable Configuration Revisions
 
-### 7.1. Dùng nguồn có phiên bản cho cấu hình phát hành
+### 7.1. Use Versioned Sources for Release Configuration
 
-Trong ví dụ, mỗi revision có tên riêng:
+In the example, each revision has its own name:
 
 ```yaml
 apiVersion: v1
@@ -301,7 +301,7 @@ immutable: true
 data:
   application.yaml: |-
     demo:
-      banner: "Cấu hình nền đã kiểm chứng"
+      banner: "Verified baseline configuration"
       config-revision: "r17"
 ---
 apiVersion: v1
@@ -313,21 +313,21 @@ immutable: true
 data:
   application.yaml: |-
     demo:
-      banner: "Cấu hình ứng viên"
+      banner: "Candidate configuration"
       config-revision: "r18"
 ```
 
-Khi dữ liệu của một ConfigMap đã được đánh dấu immutable, không sửa `data` của đối tượng đó để tạo bản kế tiếp. Tạo tên mới rồi đổi tham chiếu của workload. Quy tắc này được mô tả trong [Immutable ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/#immutable-configmaps).
+Once a ConfigMap's data is marked immutable, do not edit its `data` to create the next version. Create a new name and update the workload's reference. This rule is documented in [Immutable ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/#immutable-configmaps).
 
-Tên có phiên bản và `immutable` không tự bảo đảm dữ liệu đúng; chúng giúp nhận diện và giữ nguyên bản đã kiểm chứng. Không xóa rồi tạo lại cùng tên để lách tính bất biến trong thời hạn còn cần khôi phục.
+Versioned names and `immutable` do not guarantee the data itself is valid; they identify and preserve verified snapshots. Do not delete and recreate under the same name to bypass immutability while recovery may still be needed.
 
-Nếu ứng dụng nạp ConfigMap qua Spring Cloud Kubernetes API, đưa tên nguồn phiên bản vào cấu hình khởi động và kiểm chứng giá trị hiệu lực. Nếu dùng tệp mount như mẫu sau, đưa tham chiếu ConfigMap vào Pod template. Hai đường này không có cùng yêu cầu RBAC.
+If the application loads ConfigMaps via the Spring Cloud Kubernetes API, place the versioned source name in startup configuration and verify effective values. If using mounted files as shown next, put the ConfigMap reference in the Pod template. These two paths carry different RBAC requirements.
 
-### 7.2. Ví dụ Pod template tham chiếu rõ cấu hình
+### 7.2. Example Pod Template Explicitly Referencing Configuration
 
-Manifest sau minh họa Deployment **mới trong lab** cho nhóm stable. Cần chuẩn bị namespace và image phù hợp trước; `IMAGE_V0_THEO_DIGEST` là chỗ giữ chỗ phải thay bằng image thật.
+The following manifest illustrates a **new lab Deployment** for the stable group. Prepare a suitable namespace and images beforehand; `IMAGE_V0_BY_DIGEST` is a placeholder to replace with a real image.
 
-Hai image V0/V1 của lab cần có ứng dụng web trên cổng 8080, Actuator với probe phù hợp và cấu hình đóng gói:
+Both lab images V0/V1 need a web app on port 8080, Actuator with appropriate probes, and packaged configuration:
 
 ```yaml
 spring:
@@ -340,7 +340,7 @@ management:
         enabled: true
 ```
 
-Đây là ví dụ đường đọc tệp, không yêu cầu thêm starter Kubernetes chỉ để mount volume. Với ứng dụng đang có nhiều nguồn import, phải giữ đúng tập nguồn của ứng dụng; không dùng đoạn mẫu này để vô tình thay hết nguồn hiện có.
+This is a file-reading example, requiring no extra Kubernetes starters just to mount a volume. For applications with multiple import sources, preserve the application's actual source list; do not let this snippet accidentally replace existing sources.
 
 ```yaml
 apiVersion: apps/v1
@@ -373,7 +373,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
         - name: app
-          image: IMAGE_V0_THEO_DIGEST
+          image: IMAGE_V0_BY_DIGEST
           ports:
             - name: http
               containerPort: 8080
@@ -403,32 +403,32 @@ spec:
             name: catalog-config-r17
 ```
 
-Để chuẩn bị Deployment canary riêng từ mẫu này, đổi **đồng bộ**:
+To derive a separate canary Deployment from this template, update **together**:
 
-- `metadata.name` thành `catalog-api-canary`.
-- `replicas` thành số replica thử nghiệm đã chọn.
-- `spec.selector.matchLabels.track` và `spec.template.metadata.labels.track` thành `canary`.
-- Image thành V1; bước đầu vẫn giữ ConfigMap R17.
+- `metadata.name` to `catalog-api-canary`.
+- `replicas` to the selected test replica count.
+- `spec.selector.matchLabels.track` and `spec.template.metadata.labels.track` to `canary`.
+- Image to V1; initially keep ConfigMap R17.
 
-Không đổi nhãn Pod mà quên selector của Deployment/Service. Khi sang bước cấu hình R18, đổi tên ConfigMap trong volume và annotation revision cùng lúc trong bản khai báo đã quản lý.
+Do not change Pod labels while forgetting Deployment/Service selectors. When moving to the R18 configuration step, update both the ConfigMap name in `volumes` and the revision annotation together in the managed manifest.
 
-Annotation chỉ là thông tin khai báo mong muốn. Muốn biết ứng dụng đã đọc revision nào, cần tín hiệu từ ứng dụng, chẳng hạn endpoint nội bộ hoặc log khởi động cho khóa demo không nhạy cảm. Endpoint kiểu `/internal/release` là hợp đồng tự thiết kế, không phải endpoint Spring Boot có sẵn.
+Annotations only declare desired metadata. To know which revision the application actually loaded, you need an application signal, such as an internal endpoint or startup log for a non-sensitive demo key. An endpoint like `/internal/release` is a custom contract, not a built-in Spring Boot endpoint.
 
-### 7.3. Hiểu giới hạn của rollout và probe
+### 7.3. Understand Limits of Rollouts and Probes
 
-`maxUnavailable: 0` yêu cầu giữ số replica khả dụng theo chiến lược rollout, nhưng còn cần quota và tài nguyên cho `maxSurge`. Nó không bảo đảm không có lỗi request trong mọi tình huống.
+`maxUnavailable: 0` requires maintaining available replicas during rollout, but still requires quota and capacity for `maxSurge`. It does not guarantee zero request errors in every situation.
 
-`progressDeadlineSeconds` giúp phát hiện rollout không tiến triển. Kubernetes báo điều kiện `ProgressDeadlineExceeded`; bản thân điều kiện đó không tự chạy rollback. Xem [Failed Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#failed-deployment).
+`progressDeadlineSeconds` detects stalled rollouts. Kubernetes reports a `ProgressDeadlineExceeded` condition; that condition itself does not run a rollback automatically. See [Failed Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#failed-deployment).
 
-Startup/readiness/liveness cần có ý nghĩa phù hợp với ứng dụng. Không dùng liveness để khởi động lại hàng loạt Pod chỉ vì một downstream dùng chung đang lỗi. Probe thành công cũng chưa kiểm chứng toàn bộ giao dịch nghiệp vụ.
+Startup/readiness/liveness probes must make sense for the application. Do not use liveness to mass-restart Pods merely because a shared downstream is degraded. Passing probes also do not test full business transactions.
 
-PodDisruptionBudget không thay cho chiến lược rollout hoặc việc bảo đảm sức chứa; cần hiểu phạm vi của nó đối với các loại gián đoạn. Xem [Disruptions](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/).
+`PodDisruptionBudget` does not replace rollout strategies or capacity planning; understand its scope regarding voluntary vs involuntary disruptions. See [Disruptions](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/).
 
-## 8. Thu thập bằng chứng trước và sau mỗi bước
+## 8. Collect Evidence Before and After Each Step
 
-Các lệnh trong bài dùng PowerShell ở môi trường thực hành đã chuẩn bị. Chúng minh họa thao tác cho người vận hành, không phải yêu cầu thực hiện một đợt nâng cấp production ngay.
+Commands in this lesson use PowerShell in a prepared lab environment. They illustrate operator actions, not a directive to execute a production upgrade immediately.
 
-### 8.1. Trước thay đổi
+### 8.1. Before Changes
 
 ```powershell
 kubectl config current-context
@@ -439,17 +439,17 @@ kubectl -n learning get service catalog-api -o yaml
 kubectl -n learning get configmap catalog-config-r17 -o yaml
 ```
 
-Đối chiếu ít nhất image, config reference, ServiceAccount, probe, selector và replica. Với Secret, chỉ lưu tham chiếu cần thiết và bằng chứng sử dụng được; không xuất toàn bộ giá trị để “sao lưu nhanh”.
+Compare at least image, config reference, ServiceAccount, probes, selectors, and replicas. For Secrets, save only necessary references and usability evidence; do not dump entire values as a "quick backup."
 
-Ghi riêng revision Deployment đã biết tốt, chẳng hạn `12`, sau khi xem chi tiết:
+Record the specific known-good Deployment revision, such as `12`, after inspecting details:
 
 ```powershell
 kubectl -n learning rollout history deployment/catalog-api --revision=12
 ```
 
-Đừng dùng “revision liền trước” làm đồng nghĩa với “bản tốt”. Giữa hai lần phát hành có thể đã có các lần sửa cấu hình hoặc rollout thất bại.
+Do not treat "immediately preceding revision" as synonymous with "known-good revision." Between two releases there may have been configuration edits or failed rollouts.
 
-### 8.2. Sau khi tạo/đổi nhóm ứng viên
+### 8.2. After Creating/Updating the Candidate Group
 
 ```powershell
 kubectl -n learning rollout status deployment/catalog-api-canary --timeout=180s
@@ -457,81 +457,81 @@ kubectl -n learning get pods -l app=catalog-api,track=canary -o wide
 kubectl -n learning get endpointslice -l kubernetes.io/service-name=catalog-api-canary
 ```
 
-EndpointSlice ở đây là cách người vận hành kiểm tra địa chỉ Service; nó không tự đổi Kubernetes API mà DiscoveryClient trong ứng dụng đang dùng.
+EndpointSlice here is how the operator inspects Service addresses; it does not change which Kubernetes API `DiscoveryClient` inside the application uses.
 
-Chọn rõ Pod để đọc log và kiểm tra revision:
+Pick a specific Pod to read logs and check revision:
 
 ```powershell
-$podName = 'TEN_POD_CANARY_DA_CHON'
+$podName = 'SELECTED_CANARY_POD_NAME'
 kubectl -n learning logs $podName -c app --tail=200
 kubectl -n learning describe pod $podName
 ```
 
-Nếu container đã restart và còn log lần trước:
+If the container restarted and previous logs exist:
 
 ```powershell
 kubectl -n learning logs $podName -c app --previous --tail=200
 ```
 
-Đối chiếu bằng chứng này với dashboard và phép kiểm tra nghiệp vụ. `rollout status` kết thúc thành công chỉ phản ánh điều kiện rollout, không thay cho khoảng quan sát ở mục 5.
+Cross-check this evidence with dashboards and business tests. `rollout status` completing reflects only rollout conditions; it does not replace the observation window in section 5.
 
-### 8.3. Khi có khác biệt, kiểm tra đúng tầng
+### 8.3. When Discrepancies Appear, Inspect the Right Layer
 
-| Dấu hiệu | Hướng kiểm tra có mục tiêu |
+| Symptom | Targeted investigation direction |
 | --- | --- |
-| Pod không tạo/không lên được | Image pull, quota, scheduling và tham chiếu ConfigMap/Secret |
-| Pod lên nhưng lỗi 403 tới Kubernetes API | ServiceAccount, verb, resource và namespace thực tế |
-| Giá trị cấu hình khác | Tên nguồn, profile, prefix và PropertySource có ưu tiên cao hơn |
-| Discovery thấy sai port/instance | Service, tập endpoint và cấu hình discovery |
-| Gọi downstream lỗi sau nâng | Đường LoadBalancer, cache instance, timeout và tương thích API |
-| Watcher gửi thành công nhưng bean cũ | Thời điểm đọc lại nguồn và vòng đời bean |
-| Chỉ một số Pod lỗi | Image/config revision và trạng thái của chính các Pod đó |
+| Pod fails to create/schedule | Image pull, quotas, scheduling, and ConfigMap/Secret references |
+| Pod starts yet returns 403 to Kubernetes API | Actual ServiceAccount, verbs, resources, and namespace |
+| Configuration values differ | Source name, profile, prefix, and higher-precedence `PropertySource` |
+| Discovery sees wrong port/instances | Service, endpoint set, and discovery settings |
+| Downstream calls fail after upgrade | LoadBalancer path, instance cache, timeouts, and API compatibility |
+| Watcher sends successfully yet beans stay stale | Source reload timing and bean lifecycle |
+| Only some Pods fail | Image/config revision and status of those specific Pods |
 
-Không dùng thay đổi RBAC toàn cluster hoặc tắt kiểm tra tương thích để làm biến mất triệu chứng rồi tiếp tục mở rộng.
+Do not use cluster-wide RBAC changes or disable compatibility verification to make symptoms disappear and keep expanding.
 
-## 9. Runbook quay lại phiên bản đã biết tốt
+## 9. Runbook to Roll Back to a Known-Good Version
 
-Một runbook cần có người ra quyết định và người thực hiện, thời hạn khôi phục, artifact chính xác, các bước theo thứ tự và phép kiểm tra kết thúc.
+A runbook needs a decision-maker and an executor, recovery deadline, exact artifacts, ordered steps, and exit checks.
 
-### Bước 1: dừng mở rộng và ngăn thay đổi tiếp theo
+### Step 1: Halt Expansion and Prevent Further Changes
 
-Dừng bước promotion của pipeline hoặc công cụ triển khai. Xác định ai đang quản lý trạng thái mong muốn để lần đồng bộ tiếp theo không tự đưa V1 trở lại.
+Stop pipeline promotion or deployment tooling. Identify what manages desired state so the next reconciliation loop does not re-apply V1 automatically.
 
-Nếu dùng Helm/GitOps, cập nhật hoặc quay lại release/commit ở nguồn được quản lý theo quy trình đó. Không để bản sửa trực tiếp trên cluster trở thành một trạng thái ngắn hạn rồi bị controller ghi đè.
+If using Helm/GitOps, update or revert the release/commit in the managed source per that workflow. Do not leave a direct cluster edit as a temporary state that a controller soon overwrites.
 
-Không đồng nhất “dừng pipeline” với “Pod V1 đã ngừng phục vụ”. Cần bước định tuyến tiếp theo.
+Do not equate "pipeline stopped" with "V1 Pods stopped serving." Routing steps must follow.
 
-### Bước 2: giảm tác động ở đường phục vụ
+### Step 2: Reduce Serving-Path Impact
 
-Với hai nhóm stable/canary, đưa phần lưu lượng ứng viên về nhóm stable đã xác nhận đủ sức chứa, rồi xử lý request/kết nối đang chạy theo cơ chế graceful shutdown của ứng dụng.
+With stable/canary groups, shift candidate traffic back to the stable group with confirmed sufficient capacity, then let in-flight requests/connections drain via the application's graceful shutdown mechanism.
 
-Đối với worker/consumer, cần cơ chế tương ứng cho message đang xử lý; chỉ gỡ route HTTP chưa dừng được tác động của chúng.
+For workers/consumers, use corresponding handling for in-flight messages; removing HTTP routes alone does not stop their effects.
 
-Nếu lỗi liên quan Watcher, ngăn thông báo sai tới đúng nhóm bị ảnh hưởng trước khi tái tạo Pod. Với controller dùng chung, tránh dừng toàn bộ controller mà chưa đánh giá các nhóm ứng dụng khác.
+If the issue involves Watcher, stop misrouted notifications to the affected group before recreating Pods. With shared controllers, avoid halting the entire controller without evaluating other application groups.
 
-### Bước 3: xác nhận trạng thái nền còn phục hồi được
+### Step 3: Confirm Baseline State Remains Recoverable
 
-Kiểm tra nhanh:
+Quick check:
 
-- V0 còn kéo được và chạy được trong môi trường hiện tại.
-- R17 cùng Secret/credential cần thiết còn tồn tại và còn được chấp nhận.
-- Role/RoleBinding và NetworkPolicy còn cho V0 thực hiện các đường bắt buộc.
-- V0 còn đọc được dữ liệu/message/schema đã phát sinh.
-- Định tuyến, Service và ánh xạ Watcher có thể khôi phục phù hợp.
-- Đã chọn đúng revision hoặc bộ manifest đã biết tốt.
+- V0 is still pullable and runnable in the current environment.
+- R17 and required Secrets/credentials still exist and remain accepted.
+- Role/RoleBindings and NetworkPolicies still permit V0's mandatory paths.
+- V0 can still read any data/messages/schemas produced.
+- Routing, Services, and Watcher mappings can be restored cleanly.
+- The exact known-good revision or manifest set is selected.
 
-Nếu có điều kiện không đạt, không tiếp tục một lệnh rollback image tự động theo quán tính. Chuyển sang phương án phục hồi hoặc sửa tiến đã chuẩn bị, đồng thời giảm tác động lên người dùng.
+If any condition fails, do not proceed with an automated image rollback blindly. Switch to the prepared recovery or forward-fix plan while mitigating user impact.
 
-### Bước 4: khôi phục đúng phạm vi trạng thái
+### Step 4: Restore the Exact Scope of State
 
-Có hai lựa chọn chính:
+There are two primary options:
 
-| Cách khôi phục | Điều kiện áp dụng |
+| Recovery method | When applicable |
 | --- | --- |
-| Khôi phục bản khai báo/release đã biết tốt | Cần đưa nhiều tài nguyên và cấu hình về một tổ hợp rõ ràng |
-| `kubectl rollout undo` | Cần khôi phục Pod template đã lưu và các tài nguyên ngoài template vẫn phù hợp |
+| Restore known-good declarative manifests/release | Multiple resources and configurations must return to one coherent combination |
+| `kubectl rollout undo` | Only the saved Pod template needs restoring and external resources still match |
 
-Ví dụ cho Deployment lab, sau khi đã xác nhận revision 12 chứa đúng V0 và tham chiếu R17:
+Example for the lab Deployment, after confirming revision 12 holds V0 and references R17:
 
 ```powershell
 kubectl -n learning rollout undo deployment/catalog-api --to-revision=12
@@ -539,108 +539,108 @@ kubectl -n learning rollout status deployment/catalog-api --timeout=180s
 kubectl -n learning get pods -l app=catalog-api,track=stable -o wide
 ```
 
-Cú pháp chọn revision được mô tả trong [kubectl rollout undo](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_rollout/kubectl_rollout_undo/).
+The revision-selection syntax is documented in [kubectl rollout undo](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_rollout/kubectl_rollout_undo/).
 
-Rollback Deployment chỉ khôi phục phần Pod template của revision. Nó không tự đưa nội dung ConfigMap/Secret, Service, RBAC, HPA, số replica mong muốn hoặc dữ liệu nghiệp vụ về bản cũ. Tham chiếu ConfigMap nằm trong template có thể quay lại tên R17, nhưng chính đối tượng R17 vẫn phải còn nguyên và sử dụng được. Xem [Rolling Back a Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-back-a-deployment).
+Deployment rollback restores only the revision's Pod template. It does not revert ConfigMap/Secret contents, Services, RBAC, HPAs, desired replica counts, or business data to older versions. A ConfigMap reference in the template may point back to R17, yet the R17 object itself must still exist intact and usable. See [Rolling Back a Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-back-a-deployment).
 
-Ví dụ chỉ thay image bằng `set image` có thể bỏ sót tham chiếu R18 trong volume hoặc biến môi trường. Ưu tiên khôi phục tổ hợp đã xác minh thay vì ghép thủ công nhiều trạng thái chưa từng được thử cùng nhau.
+For instance, changing only the image via `set image` can leave R18 referenced in volumes or environment variables. Prefer restoring a verified combination rather than manually stitching together states never tested together.
 
-### Bước 5: xác minh khôi phục theo kết quả, không chỉ theo câu lệnh
+### Step 5: Verify Recovery by Outcome, Not by Command Exit Code
 
-Sau khi công cụ báo hoàn tất:
+After tooling reports completion:
 
-1. Xác nhận từng Pod cần phục vụ đang chạy đúng image V0.
-2. Xác nhận ứng dụng đọc đúng R17 và dùng được Secret cần thiết.
-3. Kiểm tra discovery, đường LoadBalancer và giao dịch nghiệp vụ trọng yếu.
-4. Xác nhận lỗi/độ trễ trở về ngưỡng chấp nhận, không chỉ giảm do mất traffic.
-5. Kiểm tra không còn Watcher hoặc controller đưa cấu hình sai vào nhóm vừa khôi phục.
-6. Theo dõi lại trong cửa sổ xác nhận đã chốt.
+1. Confirm every serving Pod runs the right V0 image.
+2. Confirm the application loads R17 properly and can use required Secrets.
+3. Verify discovery, LoadBalancer paths, and critical business transactions.
+4. Confirm error rates and latency return within acceptable thresholds rather than merely dropping because traffic stopped.
+5. Verify no Watcher or controller pushes wrong configuration into the restored group.
+6. Re-monitor across the agreed confirmation window.
 
-Chỉ thu hẹp hoặc scale nhóm canary về 0 sau khi xác định ảnh hưởng tới request, message và tác vụ nền. Nếu cần giữ Pod để điều tra, cô lập đường gây tác động; việc giữ Pod chạy có thể vẫn cho scheduler hoạt động.
+Scale down or zero out the canary group only after determining impact on requests, messages, and background tasks. If keeping Pods for forensics, isolate traffic/triggers causing side effects; leaving a Pod running may keep schedulers active.
 
-### Bước 6: ghi lại nguyên nhân và điều kiện thử lại
+### Step 6: Document Root Cause and Retry Conditions
 
-Ghi rõ tổ hợp thất bại, tín hiệu kích hoạt, thời điểm, phạm vi ảnh hưởng và tổ hợp đã khôi phục. Chỉ thử lại sau khi có thay đổi giải quyết nguyên nhân hoặc phép kiểm chứng mới; không chạy đi chạy lại cùng một rollout để chờ may mắn.
+Record the failed combination, triggering signal, timestamp, blast radius, and restored combination. Retry only after a change addresses the root cause or new verification exists; do not repeatedly rerun the same rollout hoping for luck.
 
-## 10. Những thay đổi làm đường quay lại mất hiệu lực
+## 10. Changes That Invalidate the Rollback Path
 
-### 10.1. Đổi cấu trúc cấu hình
+### 10.1. Changing Configuration Structure
 
-Nếu R18 đổi tên `client.timeout-ms` thành một cấu trúc mà V0 không đọc được, cần một giai đoạn tương thích hoặc giữ R17 cho V0.
+If R18 renames `client.timeout-ms` into a structure V0 cannot read, either keep a compatibility phase or retain R17 for V0.
 
-Không giả định thêm thuộc tính luôn vô hại: binding, validation hoặc code có thể từ chối giá trị mới. Xóa thuộc tính rồi refresh cũng không bảo đảm khôi phục giá trị đã giữ trong bean.
+Do not assume adding a property is always harmless: binding, validation, or application code may reject new values. Deleting a property and refreshing also does not guarantee reverting values already held inside beans.
 
-### 10.2. Xoay credential
+### 10.2. Credential Rotation
 
-Giữ lại tham chiếu Secret cũ không giúp V0 nếu hệ thống đích đã thu hồi credential đó. Thời gian chồng lấn và cách chuyển client phải được xác định trong quy trình xoay Secret.
+Keeping an old Secret reference will not help V0 if the downstream system already revoked that credential. Overlap windows and client transition mechanics must be defined in the Secret rotation procedure.
 
-Nếu không được phép dùng lại credential cũ, phương án phục hồi có thể là V0 được cấu hình để dùng credential mới đã tương thích, hoặc image sửa tiến. Cần kiểm chứng phương án này trước, không chỉ lưu một bản Secret.
+If reusing the old credential is disallowed, recovery may require configuring V0 to use the new compatible credential, or rolling forward a patched image. Verify that path beforehand rather than merely saving an old Secret snapshot.
 
-### 10.3. Thay đổi dữ liệu và hợp đồng giao tiếp
+### 10.3. Data and Communication Contract Changes
 
-Trong thời gian V0/V1 cùng tồn tại, tránh xóa ngay trường mà V0 còn dùng hoặc phát message chỉ V1 hiểu.
+While V0/V1 coexist, avoid immediately deleting fields V0 still reads or publishing messages only V1 understands.
 
-Một hướng thiết kế là bổ sung khả năng tương thích trước, chuyển dần người sử dụng, rồi mới loại bỏ phần cũ sau thời hạn quay lại. Với dữ liệu đã ghi, cần phân biệt “dừng chạy V1” và “hoàn tác tác động V1 đã tạo”. Hai việc này không tương đương.
+One design pattern is adding compatibility first, migrating consumers gradually, and removing old parts only after the rollback window closes. For persisted writes, distinguish "stopping V1" from "reverting side effects V1 already created." Those two actions are not equivalent.
 
-Không tự chạy migration đảo chiều hoặc xóa dữ liệu để làm image cũ khởi động nếu chưa có kế hoạch bảo toàn dữ liệu và phép kiểm chứng tương ứng.
+Do not run reverse migrations or delete data to make an old image start without a data-preservation plan and corresponding tests.
 
-### 10.4. Thu hẹp quyền hoặc đổi controller quá sớm
+### 10.4. Narrowing Permissions or Switching Controllers Too Early
 
-Nếu đã gỡ quyền V0 cần hoặc xóa cấu hình W0, image cũ có thể không hoạt động sau rollback. Giữ các thành phần cần khôi phục trong thời hạn đã chốt, đồng thời hạn chế đúng phạm vi; không giữ quyền dư vô thời hạn.
+If permissions V0 needed were removed or W0 configuration was deleted, the old image may fail after rollback. Retain recovery-critical components for the agreed window while scoping them tightly; do not retain excess permissions indefinitely.
 
-Sau khi đóng thời hạn quay lại, việc xóa R17, gỡ tương thích tạm và thu hẹp quyền là một bước có chủ đích. Từ thời điểm đó, quy trình phục hồi dựa trên trạng thái nền mới.
+Once the rollback window closes, removing R17, dropping temporary compatibility, and narrowing permissions becomes an explicit step. From that point forward, recovery procedures rely on the new baseline state.
 
-## 11. Diễn tập với một tình huống cụ thể
+## 11. Rehearsing With a Concrete Scenario
 
-Giả sử `catalog-api` có ba replica stable chạy V0 + R17. Kế hoạch muốn nâng image lên V1 trước rồi mới đổi cấu hình R18.
+Suppose `catalog-api` has three stable replicas running V0 + R17. The plan upgrades the image to V1 first, then changes configuration to R18.
 
-### Lần thử một: phát hiện vấn đề từ canary
+### Attempt One: Catching an Issue From Canary
 
-Canary V1 + R17 nhận lưu lượng đại diện. Trong cửa sổ 5 phút có 1.200 request phù hợp phép đo, 18 request lỗi: tỷ lệ 1,5%. Nhóm stable cùng tuyến vẫn trong ngưỡng. Log cho thấy V1 chọn sai port của một downstream qua discovery.
+Canary V1 + R17 receives representative traffic. In a 5-minute window with 1,200 eligible requests, 18 fail: a 1.5% error rate. The stable group on the same route stays within thresholds. Logs show V1 picks the wrong port on a downstream via discovery.
 
-Đối chiếu tiêu chí ví dụ ở mục 5:
+Checking against the example criteria in section 5:
 
-- Đã đủ cỡ mẫu.
-- Lỗi vượt 1%.
-- Có bằng chứng liên hệ với khác biệt của V1.
-- V0 + R17 vẫn còn phục hồi được.
+- Sample size is sufficient.
+- Errors exceed 1%.
+- Evidence links to a difference in V1.
+- V0 + R17 remains recoverable.
 
-Quyết định là dừng mở rộng và đưa lưu lượng canary về stable. Không đổi dữ liệu cấu hình sang R18 trong khi lỗi image chưa được giải quyết.
+The decision is to halt expansion and drain canary traffic back to stable. Do not advance configuration data to R18 while the image bug remains unresolved.
 
-### Lần thử hai: tách hồi quy cấu hình
+### Attempt Two: Isolating a Configuration Regression
 
-Sau khi sửa và kiểm chứng lại V1 + R17, toàn bộ nhóm đích ổn định. Bước tiếp theo thử V1 + R18 trong phạm vi nhỏ; một số Pod không hội tụ về revision cấu hình dự kiến.
+After fixing and re-verifying V1 + R17, the entire target group stabilizes. The next step tests V1 + R18 in a small scope; several Pods fail to converge to the expected configuration revision.
 
-Nếu V0 không hỗ trợ R18, kế hoạch quay lại V0 phải khôi phục cả tham chiếu R17. Nếu vấn đề chỉ ở dữ liệu cấu hình và V1 + R17 vẫn tốt, có thể chọn khôi phục R17 trên V1 theo ma trận đã kiểm chứng, không nhất thiết đổi image.
+If V0 does not support R18, rolling back to V0 must also restore the R17 reference. If the issue lies solely in the configuration payload and V1 + R17 remains healthy, you can restore R17 on V1 per the verified matrix without necessarily changing the image.
 
-Bài diễn tập phải đo thời gian thực hiện và xác minh kết quả, thay vì chỉ kiểm tra lệnh rollback có trả mã thành công.
+The rehearsal must measure execution time and verify outcomes rather than merely checking whether the rollback command returned exit code 0.
 
-### Ngân sách khôi phục
+### Recovery Budget
 
-Có thể ước lượng:
+You can estimate:
 
 ```text
-Thời gian khôi phục =
-  thời gian phát hiện và ra quyết định
-  + thời gian đổi định tuyến/giảm tác động
-  + thời gian khôi phục tài nguyên và khởi động
-  + thời gian xác minh trạng thái phục vụ
+Recovery time =
+  detection and decision time
+  + routing switch / blast-radius reduction time
+  + resource restoration and startup time
+  + serving-state verification time
 ```
 
-Nếu yêu cầu phục hồi nhanh hơn thời gian kéo image và khởi động V0, cần chuẩn bị trước sức chứa của nhóm stable hoặc thay cách triển khai. Một con số RTO trong tài liệu không tự tạo ra khả năng phục hồi đó.
+If required recovery is faster than pulling and starting V0, pre-provision capacity in the stable group or change the deployment strategy. A target RTO written in a document does not create that recovery capability on its own.
 
-## 12. Tiêu chí hoàn tất kế hoạch nâng cấp
+## 12. Upgrade Plan Completion Criteria
 
-Trước khi mở rộng toàn bộ, cần có đủ:
+Before expanding across the full fleet, ensure all of the following are in place:
 
-- Bộ phiên bản tương thích, dependency thực tế và image digest đã chốt.
-- Phạm vi chức năng Spring Cloud Kubernetes cần dùng đã xác định.
-- Ma trận V0/V1 với cấu hình, controller và dữ liệu trong giai đoạn cùng tồn tại.
-- Artifact, quyền và credential cần cho khôi phục còn sử dụng được.
-- Định tuyến canary, nguồn cấu hình và phạm vi Watcher được cô lập phù hợp.
-- Ngưỡng lỗi/độ trễ, điều kiện sức khỏe, cỡ mẫu và cửa sổ quan sát có định nghĩa rõ.
-- Người ra quyết định, cách dừng promotion và runbook khôi phục đã diễn tập.
-- Bằng chứng từng replica dùng đúng image/cấu hình và nghiệp vụ vẫn hoạt động.
-- Thời hạn quay lại cùng bước dọn tài nguyên, quyền và tương thích tạm sau đó.
+- Compatible version set, actual dependencies, and image digests locked down.
+- Active Spring Cloud Kubernetes feature scope clearly defined.
+- V0/V1 matrix covering configuration, controllers, and data during coexistence.
+- Artifacts, permissions, and credentials needed for recovery remain usable.
+- Canary routing, configuration sources, and Watcher scope isolated properly.
+- Error/latency thresholds, health conditions, sample sizes, and observation windows defined clearly.
+- Decision-makers, promotion halts, and recovery runbooks rehearsed.
+- Evidence that every replica runs the right image/config and business flows still work.
+- Rollback window and subsequent cleanup of unused resources, permissions, and temporary compatibility scheduled.
 
-Nâng cấp từng phần đạt mục tiêu khi mỗi bước có phạm vi rõ, có bằng chứng để quyết định và có trạng thái phục hồi còn hiệu lực. Kế hoạch tốt phải trả lời được cả hai câu: **khi nào mở rộng V1** và **khi nào, bằng cách nào đưa hệ thống về một tổ hợp đã biết tốt**.
+A phased upgrade succeeds when each step has a clear scope, evidence-backed decision gates, and an intact recovery state. A solid plan answers both questions: **when to expand V1** and **when, and how, to return the system to a known-good combination**.

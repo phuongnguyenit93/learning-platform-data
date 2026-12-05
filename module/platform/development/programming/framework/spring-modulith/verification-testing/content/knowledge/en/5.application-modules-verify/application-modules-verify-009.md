@@ -1,24 +1,24 @@
-# Đọc thông tin vị trí và đường đi dependency trong `ApplicationModules.verify()`
+# Reading Location Information and Dependency Paths in `ApplicationModules.verify()`
 
-## 1. Vì sao cần đọc được dấu vết dependency?
+## 1. Why Is Reading Dependency Traces Important?
 
-Khi chạy `ApplicationModules.verify()`, ứng dụng Spring Modulith có thể báo lỗi vì một module truy cập package nội bộ, phụ thuộc vào module không được phép hoặc tạo **chu kỳ phụ thuộc**. Biết rằng “kiến trúc sai” vẫn chưa đủ để sửa: người phát triển cần xác định **lớp nào tạo quan hệ, quan hệ xuất phát từ vị trí nào trong mã và đường phụ thuộc nào gây vi phạm**.
+When running `ApplicationModules.verify()`, a Spring Modulith application can report errors because a module accesses an internal package, depends on a disallowed module, or forms a **dependency cycle**. Simply knowing that "the architecture is wrong" is not enough to fix it: developers need to identify **which class creates the relationship, where in the code the relationship originates, and which dependency path causes the violation**.
 
-Ví dụ, thông tin “`ordering` phụ thuộc sai vào `catalog`” còn khá rộng. Một báo cáo hữu ích hơn có thể cho biết `ordering.internal.CheckoutService` tham chiếu `catalog.internal.ProductJpaRepository` trong constructor. Từ đó, ta tìm đúng nơi sửa thành API công khai của `catalog`.
+For example, "the `ordering` module has an invalid dependency on `catalog`" is fairly broad. A more helpful report might tell you that `ordering.internal.CheckoutService` references `catalog.internal.ProductJpaRepository` in its constructor. From there, you can locate the exact spot to switch to `catalog`'s public API.
 
-Trong học phần `SPRING_MODULITH_VERIFICATION_TESTING`, việc đọc dấu vết là kỹ năng cầu nối giữa **kiểm chứng kiến trúc với `ApplicationModules`** và **sửa thiết kế**. Sau khi sửa, cần chạy lại bài test kiến trúc và các bài `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu, tích hợp phù hợp; cuối cùng đưa kết quả vào quality gate CI để ngăn hồi quy.
+In the `SPRING_MODULITH_VERIFICATION_TESTING` unit, reading traces is the bridge skill between **verifying architecture with `ApplicationModules`** and **fixing the design**. After fixing, you need to re-run the architecture test along with appropriate `@ApplicationModuleTest`, event testing, database testing, and integration tests; finally, feed the results into a CI quality gate to prevent regressions.
 
-**Mục tiêu của bài:**
+**Lesson objectives:**
 
-- Hiểu ý nghĩa của **module nguồn**, **module đích**, **kiểu nguồn**, **kiểu đích** và **vị trí mã nguồn**.
-- Phân biệt một **cạnh dependency trực tiếp** với một **đường đi gồm nhiều cạnh** trên đồ thị.
-- Đọc báo cáo về truy cập package nội bộ, phụ thuộc ngoài `allowedDependencies` và chu kỳ module.
-- Khoanh vùng kiểu Java và vị trí cần sửa ngay cả khi thông báo không cung cấp mọi dòng nguồn.
-- Dùng phép kiểm chứng trong JUnit/CI mà không che giấu lỗi.
+- Understand the meaning of **source module**, **target module**, **source type**, **target type**, and **source location**.
+- Distinguish a **direct dependency edge** from a **multi-edge path** on the graph.
+- Read reports about internal package access, dependencies outside `allowedDependencies`, and module cycles.
+- Isolate the Java type and location to fix even when the message does not provide every source line.
+- Use verification in JUnit/CI without hiding errors.
 
-## 2. Bắt đầu từ mô hình application module
+## 2. Starting from the Application Module Model
 
-Giả sử ứng dụng có cấu trúc:
+Suppose the application has the following structure:
 
 ```text
 src/main/java/com/acme/shop/
@@ -42,61 +42,61 @@ src/main/java/com/acme/shop/
         └── StockRepository.java
 ```
 
-Với chiến lược nhận diện module mặc định, `ordering`, `catalog`, `payment` và `inventory` là bốn application module vì là các package con trực tiếp dưới package ứng dụng. Kiểu đặt tại package gốc của module, như `catalog.ProductCatalog`, thuộc API mặc định; kiểu ở package con như `catalog.internal.ProductJpaRepository` được xem là nội bộ trừ khi có cơ chế xuất bản phù hợp.
+With the default module detection strategy, `ordering`, `catalog`, `payment`, and `inventory` are four application modules because they are direct subpackages under the application package. Types placed in a module's root package, such as `catalog.ProductCatalog`, belong to the default API; types in subpackages such as `catalog.internal.ProductJpaRepository` are considered internal unless an appropriate publication mechanism is configured.
 
-Spring Modulith có thể xác định **quan hệ phụ thuộc tĩnh giữa các kiểu Java** (thông qua phân tích kiến trúc dựa trên bytecode, ví dụ ArchUnit) rồi quy về **quan hệ giữa application module**. Vì vậy, báo cáo có thể nói về một cạnh ở mức module và kèm theo bằng chứng là lớp cụ thể ở mức Java.
+Spring Modulith can identify **static dependency relationships between Java types** (via bytecode-based architecture analysis, such as ArchUnit) and map them to **relationships between application modules**. Therefore, reports can describe a module-level edge accompanied by concrete Java-level class evidence.
 
 ```mermaid
 flowchart LR
-    S["ordering.CheckoutService"] -->|"tham chiếu kiểu"| T["catalog.ProductCatalog"]
-    A["Module ordering"] -->|"cạnh liên module"| B["Module catalog"]
+    S["ordering.CheckoutService"] -->|"type reference"| T["catalog.ProductCatalog"]
+    A["Module ordering"] -->|"inter-module edge"| B["Module catalog"]
 ```
 
-Trong ví dụ, nếu `CheckoutService` có field hoặc constructor parameter kiểu `ProductCatalog`, điều đó tạo một **cạnh trực tiếp** `ordering → catalog`. Bản thân cạnh chưa chắc sai: cần đối chiếu API đích, phạm vi phụ thuộc được phép và các quy tắc kiến trúc khác.
+In the example, if `CheckoutService` has a field or constructor parameter of type `ProductCatalog`, that creates a **direct edge** `ordering → catalog`. The edge itself is not necessarily wrong: it must be checked against the target API, allowed dependency scope, and other architectural rules.
 
-## 3. Năm mảnh thông tin cần lấy từ một báo cáo
+## 3. Five Pieces of Information to Extract from a Report
 
-Khi `verify()` thất bại, hãy tách thông tin ra theo bảng sau:
+When `verify()` fails, break the information down using the following table:
 
-| Thông tin | Cần hiểu gì? | Ví dụ |
+| Information | What to understand? | Example |
 | --- | --- | --- |
-| **Module nguồn** | Module đang phụ thuộc vào module khác | `ordering` |
-| **Kiểu nguồn** | Lớp/interface tạo ra tham chiếu tĩnh | `ordering.CheckoutService` |
-| **Kiểu đích** | Lớp/interface mà kiểu nguồn sử dụng | `catalog.internal.ProductJpaRepository` |
-| **Module đích** | Module sở hữu kiểu được sử dụng | `catalog` |
-| **Vị trí và luật** | Nơi khai báo/viết tham chiếu, nếu được báo; quy tắc bị vi phạm | `CheckoutService.java:18`, “API nội bộ” |
+| **Source module** | Module that depends on another module | `ordering` |
+| **Source type** | Class/interface creating the static reference | `ordering.CheckoutService` |
+| **Target type** | Class/interface used by the source type | `catalog.internal.ProductJpaRepository` |
+| **Target module** | Module owning the used type | `catalog` |
+| **Location and rule** | Where the reference is declared/written, if reported; violated rule | `CheckoutService.java:18`, "Internal API" |
 
-**Không phải phiên bản và quy tắc kiểm chứng nào cũng in đủ năm thông tin này**. Thông báo lỗi có thể nêu tên class đầy đủ, tên module, package, một location từ bytecode hoặc đường phụ thuộc nhiều module. Việc thiếu vị trí `file:line` trong output không có nghĩa không tồn tại vi phạm.
+**Not every library version and verification rule prints all five pieces of information.** Error messages may state fully qualified class names, module names, packages, a bytecode-derived location, or a multi-module dependency path. Missing `file:line` in the output does not mean no violation exists.
 
-### Module nguồn và module đích có thể suy từ package
+### Source and Target Modules Can Be Inferred from Packages
 
-Chẳng hạn:
+For example:
 
 ```text
 com.acme.shop.ordering.CheckoutService
 com.acme.shop.catalog.internal.ProductJpaRepository
 ```
 
-Trong mô hình mặc định:
+In the default model:
 
 - `com.acme.shop.ordering...` → module `ordering`.
-- `com.acme.shop.catalog.internal...` → module `catalog`, nhưng kiểu đích nằm ở **package con nội bộ**.
+- `com.acme.shop.catalog.internal...` → module `catalog`, while the target type resides in an **internal subpackage**.
 
-Nếu dự án dùng chiến lược nhận diện module tùy chỉnh, cần đối chiếu **mô hình module thực tế** thay vì tự đoán chỉ từ hai thành phần đầu của tên package.
+If the project uses a custom module detection strategy, consult the **actual module model** instead of guessing solely from the first two segments of the package name.
 
-### Location: `file:line` khác gì tên package?
+### Location: How Does `file:line` Differ from a Package Name?
 
-Trong các công cụ phân tích kiến trúc, vị trí nguồn đôi khi được biểu diễn như `(CheckoutService.java:18)`. Khi đó:
+In architecture analysis tools, source locations are sometimes displayed like `(CheckoutService.java:18)`. In that case:
 
-- `CheckoutService.java` là file liên quan đến quan hệ phụ thuộc.
-- `18` là vị trí dòng được gắn với quan hệ trong metadata phân tích, nếu có.
-- Tên kiểu cho biết **ai** tham chiếu; vị trí giúp tìm **ở đâu**.
+- `CheckoutService.java` is the file involved in the dependency relationship.
+- `18` is the line position attached to the relationship in analysis metadata, if available.
+- Type names tell you **who** references whom; location helps find **where**.
 
-Không nên mặc định số dòng trỏ đúng lệnh `import` hoặc đúng lời gọi mà bạn đang nghĩ tới. Tùy bytecode, debug information và loại tham chiếu, location có thể trỏ tới **khai báo field, constructor, signature hoặc một dòng sử dụng**; cũng có thể không xuất hiện. Khi file đã thay đổi sau biên dịch, cần build/test lại trước khi đối chiếu số dòng.
+Do not assume the line number points directly to the `import` statement or the exact call you have in mind. Depending on bytecode, debug information, and reference kind, the location may point to a **field declaration, constructor, signature, or usage line**; it may also be absent. When files have been edited since the last compile, rebuild/re-test before matching line numbers.
 
-## 4. Ví dụ đọc lỗi truy cập package nội bộ
+## 4. Example of Reading an Internal Package Access Error
 
-Giả sử `ordering.CheckoutService` tham chiếu repository thuộc `catalog.internal`:
+Suppose `ordering.CheckoutService` references a repository in `catalog.internal`:
 
 ```java
 // src/main/java/com/acme/shop/ordering/CheckoutService.java
@@ -118,9 +118,9 @@ public class CheckoutService {
 }
 ```
 
-Vì `ProductJpaRepository` nằm trong package con của `catalog` và chưa được xuất bản làm API, quan hệ này vi phạm đóng gói module.
+Because `ProductJpaRepository` resides in a subpackage of `catalog` and has not been published as an API, this relationship violates module encapsulation.
 
-Để luyện cách đọc, giả sử công cụ cung cấp thông tin **minh họa** sau. Đây **không phải thông báo nguyên văn hoặc định dạng được bảo đảm** của Spring Modulith:
+To practice reading, suppose the tool provides the following **illustrative** information. This is **not verbatim output or a guaranteed format** from Spring Modulith:
 
 ```text
 Architecture violation
@@ -130,16 +130,16 @@ Architecture violation
   At:   CheckoutService.java:9
 ```
 
-Phân tích:
+Analysis:
 
-1. `From` cho biết **kiểu nguồn** là `CheckoutService` thuộc `ordering`.
-2. `To` cho biết **kiểu đích** là `ProductJpaRepository` thuộc `catalog`.
-3. `catalog.internal` là vùng triển khai chưa công khai; đây là **lỗi ranh giới API**, không phải chỉ đơn thuần “ordering có import catalog”.
-4. `At`, nếu có trong output, là **đầu mối** để tìm chỗ khai báo hoặc dùng kiểu. Ở mã ví dụ, constructor và field đều tham chiếu repository, nên phải xem cả hai.
+1. `From` gives the **source type** `CheckoutService` belonging to `ordering`.
+2. `To` gives the **target type** `ProductJpaRepository` belonging to `catalog`.
+3. `catalog.internal` is an unpublished implementation area; this is an **API boundary error**, not merely "`ordering` imports `catalog`".
+4. `At`, if present in output, is a **clue** for finding the declaration or type usage. In the example code, both the constructor and field reference the repository, so both must be checked.
 
-### Cách sửa tận gốc
+### Fixing at the Root
 
-`catalog` nên công bố một giao diện nghiệp vụ:
+`catalog` should publish a business interface:
 
 ```java
 // src/main/java/com/acme/shop/catalog/ProductCatalog.java
@@ -150,7 +150,7 @@ public interface ProductCatalog {
 }
 ```
 
-`ordering` dùng interface công khai:
+`ordering` uses the public interface:
 
 ```java
 // src/main/java/com/acme/shop/ordering/CheckoutService.java
@@ -172,11 +172,11 @@ public class CheckoutService {
 }
 ```
 
-Implementation `ProductCatalog` và `ProductJpaRepository` vẫn thuộc `catalog.internal`. Sau thay đổi, **cạnh `ordering → catalog` vẫn tồn tại** nhưng đi qua API được công bố. Khi test báo lỗi, mục tiêu là **đổi hướng tham chiếu cụ thể**, không phải làm biến mất tên module `catalog` khỏi toàn bộ đồ thị.
+The `ProductCatalog` implementation and `ProductJpaRepository` remain in `catalog.internal`. After the change, **the `ordering → catalog` edge still exists** but goes through the published API. When a test reports an error, the goal is to **redirect the specific reference**, not to erase the `catalog` module name from the entire graph.
 
-## 5. Đường đi dependency khác một cạnh trực tiếp thế nào?
+## 5. How Does a Dependency Path Differ from a Direct Edge?
 
-Giả sử đồ thị có ba cạnh:
+Suppose the graph has three edges:
 
 ```mermaid
 flowchart LR
@@ -185,20 +185,20 @@ flowchart LR
     I --> P["payment"]
 ```
 
-Lúc này:
+At this point:
 
-- `ordering → catalog` là **cạnh trực tiếp**.
-- `catalog → inventory` là **cạnh trực tiếp**.
-- `inventory → payment` là **cạnh trực tiếp**.
-- `ordering → catalog → inventory → payment` là **đường đi nhiều bước**.
+- `ordering → catalog` is a **direct edge**.
+- `catalog → inventory` is a **direct edge**.
+- `inventory → payment` is a **direct edge**.
+- `ordering → catalog → inventory → payment` is a **multi-hop path**.
 
-**Không được tự kết luận có cạnh trực tiếp `ordering → payment`** chỉ vì một đường đi đến `payment` tồn tại. `ordering` có thể hoàn toàn không tham chiếu kiểu Java nào của `payment`.
+**Do not automatically conclude there is a direct edge `ordering → payment`** just because a path to `payment` exists. `ordering` might not reference any Java type from `payment` at all.
 
-Khi kiểm tra `allowedDependencies`, hãy tìm **quan hệ trực tiếp mà kiểu Java tạo ra**. Khi kiểm tra **chu kỳ**, lại phải xét **đường đi gồm nhiều cạnh**: một cạnh mới có thể khép một vòng vốn đã tồn tại dưới dạng đường mở.
+When checking `allowedDependencies`, look for **direct relationships created by Java types**. When checking **cycles**, however, you must evaluate **paths composed of multiple edges**: a new edge can close a loop that already existed as an open path.
 
-### Cách đọc cạnh và đường đi trong báo cáo
+### Reading Edges and Paths in Reports
 
-Báo cáo có thể hiển thị một danh sách quan hệ dạng:
+A report may display a list of relationships in a form such as:
 
 ```text
 ordering  --> catalog
@@ -206,19 +206,19 @@ catalog   --> inventory
 inventory --> payment
 ```
 
-Hãy coi mỗi hàng là **một quan hệ có hướng**. Nếu công cụ chỉ nêu danh sách module trong một chu kỳ, cần truy tìm **kiểu Java gây ra từng cạnh** để xác định vị trí sửa. Không nên ngộ nhận thứ tự các dòng trong thông báo là call stack runtime.
+Treat each row as **one directed relationship**. If the tool only lists the modules in a cycle, trace the **Java types causing each edge** to locate where to fix. Do not mistake the order of lines in the message for a runtime call stack.
 
-Một **dependency path** trong kiến trúc là đường trên **đồ thị phụ thuộc tĩnh**, khác **call stack** của JVM khi chương trình thực thi.
+An architectural **dependency path** is a path on the **static dependency graph**, which is different from the JVM **call stack** when the program runs.
 
-## 6. Đọc đường đi khi phát hiện chu kỳ module
+## 6. Reading Paths When a Module Cycle Is Detected
 
-Giả sử:
+Suppose:
 
-- `ordering.CheckoutService` tham chiếu `payment.PaymentFacade`.
-- `payment.PaymentFacade` tham chiếu `inventory.StockGateway`.
-- `inventory.StockGateway` tham chiếu `ordering.OrderQuery`.
+- `ordering.CheckoutService` references `payment.PaymentFacade`.
+- `payment.PaymentFacade` references `inventory.StockGateway`.
+- `inventory.StockGateway` references `ordering.OrderQuery`.
 
-Ta có:
+We have:
 
 ```mermaid
 flowchart LR
@@ -227,9 +227,9 @@ flowchart LR
     I -->|"StockGateway → OrderQuery"| O
 ```
 
-Đây là **chu kỳ gián tiếp ba module**: `ordering → payment → inventory → ordering`. Dù không có cặp module nào gọi ngược nhau trực tiếp, ta vẫn đi theo các cạnh và quay về đỉnh bắt đầu.
+This is an **indirect three-module cycle**: `ordering → payment → inventory → ordering`. Even though no pair of modules calls each other directly back and forth, following the edges still leads back to the starting node.
 
-Ví dụ output **minh họa về ý nghĩa**, không phải định dạng thật được bảo đảm:
+Example output **illustrating meaning**, not a guaranteed real format:
 
 ```text
 Cyclic module dependency:
@@ -241,46 +241,46 @@ Contributing references:
   inventory.StockGateway    -> ordering.OrderQuery
 ```
 
-Nếu công cụ chỉ in đường `ordering → payment → inventory → ordering` mà không ghi `Contributing references`, người phát triển phải **mở các lớp liên quan và tìm tham chiếu kiểu tạo từng cạnh**; không suy đoán một file duy nhất là nguyên nhân của cả vòng.
+If the tool only prints the path `ordering → payment → inventory → ordering` without listing `Contributing references`, the developer must **open the relevant classes and find the type references creating each edge**; do not guess that a single file is the cause of the whole cycle.
 
-### Tại sao phải tìm từng cạnh?
+### Why Must You Find Every Edge?
 
-Trong chu kỳ nhiều module, thay một quan hệ đúng cách có thể làm đứt đường khép kín. Ví dụ, nếu `inventory` chỉ cần biết thông tin tồn kho và không nên biết đơn hàng, cạnh `inventory → ordering` có thể là dấu hiệu sai trách nhiệm. Nhưng quyết định sửa phải dựa trên nghiệp vụ; không có quy tắc nào bảo “luôn xóa cạnh cuối cùng trong báo cáo”.
+In a multi-module cycle, properly changing one relationship can break the closed loop. For example, if `inventory` only needs stock information and should not know about orders, the `inventory → ordering` edge may indicate misplaced responsibility. However, the fix decision must be grounded in business logic; there is no rule saying "always remove the last edge in the report".
 
-Một cách ghi nhận hữu ích khi điều tra:
+A useful way to take notes during investigation:
 
-| Cạnh trong vòng | Kiểu nguồn | Kiểu đích | Câu hỏi thiết kế |
+| Edge in cycle | Source type | Target type | Design question |
 | --- | --- | --- | --- |
-| `ordering → payment` | `CheckoutService` | `PaymentFacade` | Nên gọi trực tiếp hay phát event/qua port? |
-| `payment → inventory` | `PaymentFacade` | `StockGateway` | Payment có thực sự phải truy vấn tồn kho? |
-| `inventory → ordering` | `StockGateway` | `OrderQuery` | Vì sao inventory cần biết ordering? |
+| `ordering → payment` | `CheckoutService` | `PaymentFacade` | Should it call directly, publish an event, or use a port? |
+| `payment → inventory` | `PaymentFacade` | `StockGateway` | Does payment really need to query stock? |
+| `inventory → ordering` | `StockGateway` | `OrderQuery` | Why does inventory need to know about ordering? |
 
-Sau khi chọn hướng xử lý, chạy lại `verify()` để biết vòng đã bị xóa và có còn các vi phạm khác không.
+After choosing a resolution direction, re-run `verify()` to check whether the cycle is gone and whether other violations remain.
 
-## 7. Đọc lỗi `allowedDependencies` và named interface
+## 7. Reading `allowedDependencies` and Named Interface Errors
 
-Một module có thể công bố API hợp lệ nhưng module nguồn **không được phép phụ thuộc** vào nó. Ví dụ `ordering/package-info.java`:
+A module can publish a valid API, yet the source module is **not permitted to depend** on it. For example, `ordering/package-info.java`:
 
 ```java
 @ApplicationModule(allowedDependencies = "catalog")
-package com.acme.shop.ordering;
+package com.example.shop.ordering;
 
 import org.springframework.modulith.ApplicationModule;
 ```
 
-Nếu `ordering.CheckoutService` tham chiếu `payment.PaymentFacade`, cạnh `ordering → payment` vi phạm danh sách trên, dù `PaymentFacade` nằm ngay trong package gốc của `payment`.
+If `ordering.CheckoutService` references `payment.PaymentFacade`, the `ordering → payment` edge violates the list above, even though `PaymentFacade` sits directly in `payment`'s root package.
 
-Khi đọc lỗi, phải tách hai khả năng:
+When reading errors, separate two possibilities:
 
-| Kiểu đích | Module nguồn cho phép? | API đích được công bố? | Luật vi phạm |
+| Target type | Allowed by source module? | Target API published? | Violated rule |
 | --- | --- | --- | --- |
-| `catalog.ProductCatalog` | Có, theo `catalog` | Có | Không vi phạm hai luật này |
-| `catalog.internal.ProductJpaRepository` | Module `catalog` có trong danh sách | Không | **Truy cập nội bộ** |
-| `payment.PaymentFacade` | Không, `payment` không được liệt kê | Có | **Ngoài `allowedDependencies`** |
+| `catalog.ProductCatalog` | Yes, via `catalog` | Yes | Does not violate these two rules |
+| `catalog.internal.ProductJpaRepository` | Module `catalog` is on the list | No | **Internal access** |
+| `payment.PaymentFacade` | No, `payment` is not listed | Yes | **Outside `allowedDependencies`** |
 
-### Named interface xuất hiện trong đường phụ thuộc ra sao?
+### How Do Named Interfaces Appear in Dependency Paths?
 
-Giả sử module `payment` công bố hợp đồng trong `payment.spi`:
+Suppose the `payment` module publishes a contract in `payment.spi`:
 
 ```java
 // payment/spi/package-info.java
@@ -299,73 +299,73 @@ public interface PaymentPort {
 }
 ```
 
-Module `ordering` được phép dùng phần API này khi khai báo:
+The `ordering` module is permitted to use this API region when declared as:
 
 ```java
 @ApplicationModule(allowedDependencies = {"catalog", "payment::spi"})
-package com.acme.shop.ordering;
+package com.example.shop.ordering;
 
 import org.springframework.modulith.ApplicationModule;
 ```
 
-Trong khai báo đó, `payment::spi` là **named interface `spi` của module `payment`**, không phải tên file hay chuỗi package Java. Một tham chiếu tới `payment.spi.PaymentPort` khác về quyền so với tham chiếu tới `payment.internal.PaymentProcessor`.
+In that declaration, `payment::spi` is the **named interface `spi` of module `payment`**, not a filename or Java package string. A reference to `payment.spi.PaymentPort` differs in permissions from a reference to `payment.internal.PaymentProcessor`.
 
-Nếu báo cáo cho biết `ordering` phụ thuộc vào `payment.PaymentFacade` trong khi chỉ cho phép `payment::spi`, hãy kiểm tra **API nào cụ thể** đã được mở. Việc một module xuất bản named interface không tự cấp quyền sử dụng mọi API khác của module đó.
+If the report states that `ordering` depends on `payment.PaymentFacade` while only `payment::spi` is allowed, check **which specific API** was opened. A module publishing a named interface does not automatically grant permission to use all other APIs of that module.
 
-**Lưu ý:** Một cạnh được phép theo `allowedDependencies` vẫn có thể tạo chu kỳ khi một đường đi ngược tồn tại. Khi đó phải đọc toàn bộ vòng, không chỉ riêng khai báo `package-info.java`.
+**Note:** An edge permitted by `allowedDependencies` can still form a cycle when a reverse path exists. In that case you must read the entire cycle, not just the `package-info.java` declaration.
 
-## 8. Phương pháp truy dấu từ thông báo tới mã nguồn
+## 8. A Method for Tracing from Message to Source Code
 
-Một quy trình gọn và lặp lại được:
+A concise and repeatable workflow:
 
-1. **Giữ lại thông báo lỗi đầy đủ** của bài test `verify()` trong log local/CI.
-2. **Ghi ra module nguồn và đích**, rồi xác định tên kiểu đầy đủ nếu output có.
-3. **Phân loại lỗi** thành: truy cập API nội bộ, phụ thuộc ngoài danh sách cho phép, hoặc chu kỳ đồ thị.
-4. **Tìm file nguồn** theo tên lớp, package và location được cung cấp. Khi `file:line` không rõ, tìm các tham chiếu kiểu của module đích trong module nguồn.
-5. **Đối chiếu mối quan hệ thực sự** ở field, constructor, method signature, inheritance, annotation hay lệnh gọi.
-6. **Sửa tại ranh giới nghiệp vụ**, chẳng hạn dùng API công khai, named interface phù hợp hoặc thay hướng giao tiếp.
-7. **Chạy lại `verify()` và test hành vi** liên quan để xác nhận cách sửa.
+1. **Keep the full error message** from the `verify()` test in local/CI logs.
+2. **Write down the source and target modules**, then identify fully qualified type names if present in the output.
+3. **Classify the error** as: internal API access, dependency outside allowed list, or graph cycle.
+4. **Locate the source file** using the provided class name, package, and location. When `file:line` is unclear, search for references to the target module's types inside the source module.
+5. **Inspect the actual relationship** in fields, constructors, method signatures, inheritance, annotations, or call sites.
+6. **Fix at the business boundary**, such as using a public API, an appropriate named interface, or changing communication direction.
+7. **Re-run `verify()` and related behavioral tests** to confirm the fix.
 
-Với dự án dùng `ripgrep`, có thể tìm nhanh trong mã nguồn như sau:
+In projects using `ripgrep`, you can search quickly in source code as follows:
 
 ```bash
-# Tìm những chỗ tham chiếu repository nội bộ
+# Find references to the internal repository
 rg -n "ProductJpaRepository" src/main/java
 
-# Tìm các kiểu xuất hiện trong đường chu kỳ
+# Find types appearing in the cycle path
 rg -n "PaymentFacade|StockGateway|OrderQuery" src/main/java
 
-# Tìm cấu hình allowedDependencies và named interface
+# Find allowedDependencies and named interface configurations
 rg -n "allowedDependencies|NamedInterface" src/main/java
 ```
 
-Đây là ví dụ lệnh khi dùng terminal của dự án có `rg`; không phải bước mà Spring Modulith tự chạy. Nếu hệ thống không có `rg`, có thể tìm bằng IDE. Quan trọng là kiểm tra **vị trí tham chiếu kiểu thực sự**, không chỉ dòng `import`.
+These are command examples when using a terminal in a project that has `rg`; they are not steps Spring Modulith runs on its own. If your system does not have `rg`, you can search in your IDE. What matters is checking the **actual type reference sites**, not just `import` lines.
 
-### Vì sao chỉ đọc `import` có thể khiến kết luận sai?
+### Why Can Reading Only `import` Lead to Wrong Conclusions?
 
-- Một `import` không được sử dụng có thể không còn xuất hiện thành phụ thuộc thực trong bytecode.
-- Một kiểu có thể được viết bằng **tên Java đầy đủ** mà không cần `import`.
-- Một phụ thuộc có thể nằm trong constructor, generic signature hoặc kế thừa, chứ không chỉ một lệnh gọi method.
+- An unused `import` may leave no actual dependency in bytecode.
+- A type can be written using its **fully qualified Java name** without an `import`.
+- A dependency can reside in a constructor, generic signature, or inheritance relationship, not just a method call.
 
-Nếu output chỉ ra lớp nguồn, hãy kiểm tra toàn bộ chữ ký và chỗ sử dụng kiểu. Với lỗi chu kỳ, đôi khi có nhiều kiểu trong cùng cặp module tạo các cạnh trùng hướng: sửa một tham chiếu nhưng vẫn còn tham chiếu khác, vòng chưa chắc biến mất.
+If the output points to a source class, inspect all signatures and type usage sites. For cycle errors, sometimes multiple types between the same pair of modules create same-direction edges: fixing one reference while another remains may still leave the cycle intact.
 
-## 9. Những nhầm lẫn khi đọc đường đi dependency
+## 9. Common Misconceptions When Reading Dependency Paths
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “`ordering → catalog → inventory` chứng minh ordering gọi inventory trực tiếp” | Đó là **đường đi**, không tự chứng minh có cạnh trực tiếp `ordering → inventory`. |
-| “Chỉ sửa file có dòng đầu tiên trong output là hết vòng” | Cần kiểm tra **mọi cạnh tạo chu kỳ**; output không nhất thiết xếp theo mức ưu tiên sửa. |
-| “Class `public` nên chắc chắn là API hợp lệ” | API application module còn tùy **package gốc/named interface** và luật `allowedDependencies`. |
-| “Lỗi báo ở `CheckoutService.java:18` nên cứ sửa `import` dòng đầu” | Location là gợi ý; cần xem **field, constructor, chữ ký hoặc chỗ sử dụng** thực sự. |
-| “Đường dependency chính là runtime call stack” | Đây là **quan hệ kiểu tĩnh**; JVM có thể có luồng gọi runtime khác. |
-| “Mỗi lần `verify()` chỉ có một lỗi” | Có thể có nhiều quan hệ vi phạm; cách tổng hợp báo cáo phụ thuộc phiên bản/cơ chế kiểm chứng. |
-| “Không thấy file:line nghĩa là verify không biết lớp nào lỗi” | Báo cáo có thể thiếu location; dựa vào module và tên kiểu để tìm tiếp. |
+| "`ordering → catalog → inventory` proves ordering calls inventory directly" | That is a **path**, not proof of a direct edge `ordering → inventory`. |
+| "Just editing the file on the first line of output eliminates the cycle" | You must inspect **every edge forming the cycle**; output is not necessarily ordered by fix priority. |
+| "The class is `public`, so it must be a valid API" | Application module APIs also depend on **root package / named interfaces** and `allowedDependencies` rules. |
+| "The error mentions `CheckoutService.java:18`, so just edit the `import` at the top" | Location is a hint; inspect the actual **field, constructor, signature, or usage site**. |
+| "A dependency path is the runtime call stack" | This is a **static type relationship**; the JVM may have a different runtime call flow. |
+| "Each `verify()` run reports only one error" | Multiple violating relationships can exist; how reports are aggregated depends on the version/verifier. |
+| "No `file:line` shown means verify does not know which class failed" | Reports may omit line locations; continue tracing using modules and type names. |
 
-Một điểm nữa: nếu file nguồn vừa được sửa sau khi build, vị trí từ kết quả cũ có thể lệch. Hãy build/test lại để có dấu vết mới trước khi truy nguyên sâu.
+One more point: if source files were edited after building, locations from older results can drift. Rebuild/re-test to get fresh traces before digging deep.
 
-## 10. Đưa việc đọc báo cáo vào bài kiểm thử JUnit
+## 10. Applying Report Reading in a JUnit Test
 
-Một bài kiểm thử kiến trúc:
+An architecture test:
 
 ```java
 // src/test/java/com/acme/shop/ModuleArchitectureTests.java
@@ -386,78 +386,78 @@ class ModuleArchitectureTests {
 }
 ```
 
-`ApplicationModules.of(ShopApplication.class)` tạo mô hình module. Nếu `verify()` phát hiện vi phạm, nó **ném ngoại lệ** và bài JUnit thất bại nếu ngoại lệ được truyền ra ngoài. Người phát triển đọc thông báo, xác định nguồn/đích/đường đi, sửa rồi chạy lại.
+`ApplicationModules.of(ShopApplication.class)` builds the module model. If `verify()` detects violations, it **throws an exception** and the JUnit test fails if the exception propagates out. Developers read the message, identify source/target/path, fix it, and re-run.
 
-**Không nên `catch` ngoại lệ rồi chỉ in log mà không ném lại**, vì JUnit có thể ghi nhận test thành công dù kiến trúc còn sai. Cũng không nên viết quality gate của ứng dụng thực bằng `assertThrows` để mong đợi kiến trúc sai.
+**Do not `catch` the exception and merely log it without rethrowing**, because JUnit may record the test as passing even while the architecture remains broken. Also do not write the real application's quality gate using `assertThrows` expecting broken architecture.
 
-Thông thường phép kiểm chứng này không cần khởi động đầy đủ Spring application context hay cơ sở dữ liệu, bởi mục tiêu là phân tích cấu trúc phụ thuộc tĩnh. Tuy nhiên, dự án phải có dependency Spring Modulith/JUnit phù hợp và bộ build/test phải thực sự thực thi bài test.
+Normally this verification does not need to start a full Spring application context or database, because its goal is static dependency structure analysis. However, the project must have compatible Spring Modulith/JUnit dependencies and the build/test tool must actually execute the test.
 
-### Nếu chỉ còn tên module, chưa có đường chi tiết?
+### What If Only Module Names Appear Without Detailed Paths?
 
-Báo cáo có thể ít thông tin hơn điều bạn cần. Khi đó:
+Reports may contain less detail than you want. When that happens:
 
-- Xác định package của module nguồn và các kiểu đích liên quan.
-- Tìm mọi quan hệ tĩnh từ module nguồn sang module đích trong IDE/code search.
-- Với vòng `A → B → C → A`, kiểm tra từng cặp `A → B`, `B → C`, `C → A` để tìm lớp tạo cạnh.
-- Sử dụng thông tin chẩn đoán hoặc các API mô hình module/kiến trúc **được phiên bản đang dùng hỗ trợ** nếu cần phân tích sâu; tránh giả định có một method hoặc định dạng trace cố định trên mọi phiên bản.
+- Identify the source module's package and relevant target types.
+- Search for all static references from the source module to the target module in your IDE/code search.
+- For a cycle `A → B → C → A`, inspect each pair `A → B`, `B → C`, `C → A` to find the classes creating each edge.
+- Use diagnostics or module/architecture model APIs **supported by your current version** if deeper inspection is needed; avoid assuming a fixed helper method or trace format across all versions.
 
-**Mục tiêu là có bằng chứng đủ để sửa**, không cố làm output trùng một ví dụ trên mạng.
+**The goal is having enough evidence to fix the issue**, not matching output to an online example.
 
-## 11. Sau khi sửa dependency, cần kiểm tra những gì?
+## 11. After Fixing Dependencies, What Else Needs Checking?
 
-`verify()` trả lời câu hỏi: **đồ thị phụ thuộc tĩnh có tuân thủ ranh giới đã công bố không?** Nó không chứng minh nghiệp vụ chạy đúng. Ví dụ đổi `CheckoutService` từ việc inject repository sang `ProductCatalog` có thể xóa lỗi đóng gói, nhưng implementation mới vẫn có thể truy vấn sai dữ liệu.
+`verify()` answers: **does the static dependency graph comply with published boundaries?** It does not prove business logic works properly. For instance, changing `CheckoutService` from injecting a repository to `ProductCatalog` removes the encapsulation error, yet the new implementation could still query wrong data.
 
-| Lớp kiểm tra | Câu hỏi | Công cụ/cách tiếp cận |
+| Verification layer | Question | Tools / approach |
 | --- | --- | --- |
-| Kiến trúc | Còn cạnh sai, đường chu kỳ hay vi phạm named interface không? | `ApplicationModules.of(...).verify()` |
-| Hành vi module | Bean và logic của từng module còn chạy đúng không? | `@ApplicationModuleTest`, unit test |
-| Sự kiện | Event được phát, nhận và xử lý đúng kịch bản chưa? | Kiểm thử sự kiện/kịch bản trong Spring Modulith |
-| Dữ liệu | Repository, mapping, transaction và rollback hoạt động đúng không? | Test tích hợp database |
-| Tích hợp ngoài | HTTP, payment gateway, message broker đáp ứng hợp đồng không? | Contract/integration test; Testcontainers khi phù hợp |
+| Architecture | Are there remaining invalid edges, cycle paths, or named interface violations? | `ApplicationModules.of(...).verify()` |
+| Module behavior | Do each module's beans and logic still run properly? | `@ApplicationModuleTest`, unit tests |
+| Events | Are events published, received, and processed properly in scenarios? | Event/scenario testing in Spring Modulith |
+| Data | Do repositories, mappings, transactions, and rollbacks work properly? | Database integration tests |
+| External integration | Do HTTP endpoints, payment gateways, and message brokers meet contracts? | Contract/integration tests; Testcontainers when appropriate |
 
-Một số liên kết động như HTTP URL, tên topic message broker, reflection hoặc dùng chung bảng dữ liệu **không nhất thiết tạo cạnh kiểu Java** giữa application module. Do đó, dù không thấy chúng trong báo cáo `verify()`, vẫn phải kiểm tra quy ước sở hữu dữ liệu và tương tác runtime bằng những test phù hợp.
+Some dynamic links such as HTTP URLs, message broker topic names, reflection, or sharing database tables **do not necessarily create Java type edges** between application modules. Therefore, even if they do not show up in `verify()` reports, data ownership conventions and runtime interactions must still be verified with appropriate tests.
 
-### Chọn sửa port hay sự kiện khi một đường tạo chu kỳ
+### Choosing a Port vs. an Event When a Path Forms a Cycle
 
-Nếu việc gọi trực tiếp làm phát sinh vòng, có thể cân nhắc:
+If direct calling creates a cycle, consider:
 
-- **Port/interface:** đặt hợp đồng ở module sở hữu nhu cầu, cho module cung cấp khả năng triển khai, từ đó đảo hướng phụ thuộc tĩnh.
-- **Domain event:** module phát sự kiện do nó sở hữu, module khác lắng nghe mà không tạo lời gọi ngược đến kiểu triển khai.
+- **Port/interface:** place the contract in the module owning the need and have the capability-providing module implement it, thereby inverting the static dependency direction.
+- **Domain event:** the module publishes an event it owns and another module listens without creating a reverse call to implementation types.
 
-Dù chọn cách nào, phải kiểm tra **chữ ký kiểu của các bên** còn tạo cạnh không mong muốn hay không. Sử dụng event không tự bảo đảm xử lý bất đồng bộ, retry, delivery hoặc transaction; những tính chất đó cần thiết kế và kiểm thử riêng.
+Whichever option you choose, verify **type signatures on all sides** to ensure no unwanted edge remains. Using events does not automatically guarantee asynchronous execution, retries, delivery, or transactions; those properties require dedicated design and testing.
 
-## 12. Bảo vệ khả năng truy vết trong quality gate CI
+## 12. Preserving Traceability in the CI Quality Gate
 
-Đặt bài test `ModuleArchitectureTests` trong `src/test/java` và để công cụ build chạy:
+Place the `ModuleArchitectureTests` test in `src/test/java` and let the build tool run it:
 
 ```bash
 # Maven Wrapper
 ./mvnw test
 
-# Hoặc Gradle Wrapper
+# Or Gradle Wrapper
 ./gradlew test
 ```
 
-Thiết lập job chạy test trên pull request và đặt thành **required check** của nhánh được bảo vệ:
+Configure a test job on pull requests and mark it as a **required check** on the protected branch:
 
 ```mermaid
 flowchart LR
-    PR["Pull request"] --> TEST["CI chạy JUnit"]
+    PR["Pull request"] --> TEST["CI runs JUnit"]
     TEST --> VERIFY["ApplicationModules.verify()"]
-    VERIFY -->|"Có vi phạm"| FAIL["Test failed; giữ log dấu vết"]
-    FAIL --> FIX["Đọc nguồn/đích, đường đi; sửa dependency"]
+    VERIFY -->|"Violations found"| FAIL["Test failed; keep trace logs"]
+    FAIL --> FIX["Read source/target, paths; fix dependency"]
     FIX --> TEST
-    VERIFY -->|"Không có vi phạm"| NEXT["Module / event / DB / integration tests"]
-    NEXT -->|"Tất cả đạt"| MERGE["Đủ điều kiện merge"]
+    VERIFY -->|"No violations"| NEXT["Module / event / DB / integration tests"]
+    NEXT -->|"All pass"| MERGE["Eligible to merge"]
 ```
 
-Nên giữ nguyên output lỗi của test trong log và lưu báo cáo build phù hợp để reviewer có thể xem **kiểu nguồn, kiểu đích, thông tin location/đường đi** mà không phải đoán. Một CI chỉ thực sự chặn hồi quy kiến trúc nếu **bài test được chạy** và **kết quả đạt là điều kiện bắt buộc để merge**.
+Keep full test error output in logs and preserve appropriate build reports so reviewers can inspect **source types, target types, and location/path information** without guessing. CI truly blocks architectural regressions only if **the test is run** and **a passing result is mandatory for merging**.
 
-Sau refactor, hãy chạy cả các bài test hành vi liên quan: sửa đúng graph không tự bảo đảm Spring wiring, event processing hoặc transaction đã đúng.
+After refactoring, also run related behavioral tests: fixing the graph alone does not guarantee Spring wiring, event processing, or transactions are correct.
 
-## 13. Bài tập thực hành đọc dependency path
+## 13. Hands-On Exercise: Reading Dependency Paths
 
-Giả sử một bài kiểm chứng cho thấy nội dung minh họa sau:
+Suppose a verification run shows the following illustrative output:
 
 ```text
 Violation A
@@ -470,28 +470,28 @@ Violation B
   Rule: module dependency cycle
 ```
 
-**Câu 1.** Ở Violation A, kiểu nguồn và đích là gì?
+**Question 1.** In Violation A, what are the source and target types?
 
-**Đáp án:** `ordering.CheckoutService` là nguồn; `catalog.internal.ProductJpaRepository` là đích. Cạnh liên module là `ordering → catalog`. Vấn đề nằm ở **kiểu đích thuộc API nội bộ chưa xuất bản**, không phải bản thân tên module `catalog`.
+**Answer:** `ordering.CheckoutService` is the source; `catalog.internal.ProductJpaRepository` is the target. The inter-module edge is `ordering → catalog`. The problem lies in the **target type belonging to an unpublished internal API**, not the `catalog` module name itself.
 
-**Câu 2.** `CheckoutService.java:18` cho phép khẳng định dòng 18 là lệnh `import` không?
+**Question 2.** Does `CheckoutService.java:18` let us assert that line 18 is an `import` statement?
 
-**Đáp án:** Không. Đó là một **gợi ý vị trí** theo thông tin công cụ cung cấp. Cần mở file, xem field, constructor, chữ ký hoặc lệnh dùng kiểu và đối chiếu với build hiện tại.
+**Answer:** No. It is a **location hint** based on information provided by the tool. You must open the file, inspect fields, constructors, signatures, or type usages, and compare against the current build.
 
-**Câu 3.** Violation B chứng minh có cạnh trực tiếp `ordering → inventory` không?
+**Question 3.** Does Violation B prove there is a direct edge `ordering → inventory`?
 
-**Đáp án:** Không. Đường đi gồm **ba cạnh trực tiếp**: `ordering → payment`, `payment → inventory`, `inventory → ordering`. Không suy ra thêm `ordering → inventory`.
+**Answer:** No. The path consists of **three direct edges**: `ordering → payment`, `payment → inventory`, `inventory → ordering`. Do not infer an extra `ordering → inventory` edge.
 
-**Câu 4.** Với Violation B, có cần mở đúng một lớp là sửa xong không?
+**Question 4.** For Violation B, is opening just a single class enough to finish fixing it?
 
-**Đáp án:** Chưa chắc. Cần xác định kiểu gây **mỗi cạnh trong vòng**, chọn hướng phụ thuộc cần thay đổi dựa trên trách nhiệm nghiệp vụ, sau đó chạy lại `verify()` để xác nhận không còn chu kỳ khác.
+**Answer:** Not necessarily. You must identify the types causing **each edge in the cycle**, choose which dependency direction to change based on business responsibilities, and then re-run `verify()` to confirm no other cycles remain.
 
-**Câu 5.** Violation A được sửa bằng `catalog.ProductCatalog` và `verify()` đạt. Có cần test database nữa không?
+**Question 5.** Violation A is fixed with `catalog.ProductCatalog` and `verify()` passes. Are database tests still needed?
 
-**Đáp án:** Có, nếu thay đổi liên quan truy vấn, mapping, transaction hoặc logic nghiệp vụ. `verify()` chỉ kiểm chứng cấu trúc module, không xác nhận dữ liệu và hành vi đúng.
+**Answer:** Yes, if the change involves queries, mappings, transactions, or business logic. `verify()` only verifies module structure, not data or behavioral correctness.
 
-**Câu 6.** Nếu CI báo xanh nhưng một vi phạm vẫn tồn tại, kiểm tra gì đầu tiên?
+**Question 6.** If CI reports green while a violation still exists, what should you check first?
 
-**Đáp án:** Xác nhận bài test `verify()` thực sự chạy, ngoại lệ không bị nuốt, cấu hình nhận diện module có đúng, và job được đặt làm required check trên nhánh bảo vệ.
+**Answer:** Confirm that the `verify()` test actually runs, exceptions are not swallowed, module detection configuration is correct, and the job is set as a required check on the protected branch.
 
-**Ghi nhớ:** Khi đọc kết quả `ApplicationModules.verify()`, hãy tách **vị trí mã nguồn** khỏi **đường đi trong đồ thị**, rồi truy theo **kiểu nguồn → kiểu đích → module sở hữu → luật kiến trúc**. Một cạnh trực tiếp là một quan hệ kiểu; một dependency path có thể gồm nhiều cạnh và khép thành chu kỳ. Sửa đúng chỗ dựa trên bằng chứng rồi chạy lại `verify()`, `@ApplicationModuleTest` và các test sự kiện, dữ liệu, tích hợp trước khi dùng CI để ngăn hồi quy.
+**Takeaway:** When reading `ApplicationModules.verify()` results, separate **source code locations** from **graph paths**, then trace along **source type → target type → owning module → architectural rule**. A direct edge is a single type relationship; a dependency path can span multiple edges and close into a cycle. Fix the exact spot based on evidence, then re-run `verify()`, `@ApplicationModuleTest`, and event, data, and integration tests before relying on CI to prevent regressions.

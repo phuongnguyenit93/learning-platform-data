@@ -1,50 +1,50 @@
-# Tạo báo cáo tổng hợp cùng danh sách ca thất bại
+# Generating a Summary Report Along with a Failure List
 
-Một bộ kiểm thử Spring AI có 120 ca trả về dòng thông báo “90 ca đạt”. Thông tin này gần như vô dụng nếu nhóm không biết **120 ca gồm những gì**, bao nhiêu ca thực sự được chạy, ca nào bị bỏ qua, bao nhiêu ca lỗi provider, có ca nào không chấm được, và 30 ca còn lại **thất bại vì điều gì**.
+A 120-case Spring AI test suite returns the message "90 cases passed." This information is almost useless if the team does not know **what the 120 cases comprise**, how many actually ran, which were skipped, how many hit provider errors, whether any could not be scored, and **why** the remaining 30 cases failed.
 
-Một báo cáo đánh giá có thể phục vụ hai mục đích khác nhau:
+An evaluation report serves two distinct purposes:
 
-- **Báo cáo tổng hợp (summary report):** giúp người phụ trách phát hành nhìn được phạm vi đánh giá, mức độ đạt, độ bao phủ, sai lệch so với baseline, độ trễ và chi phí.
-- **Danh sách ca thất bại (failure list):** giúp kỹ sư tìm chính xác câu hỏi nào, phiên bản cấu hình nào, evidence nào và bước nào khiến case không đạt hoặc không hoàn thành.
+- **Summary report:** lets release owners see evaluation scope, pass rates, coverage, shifts relative to baseline, latency, and cost.
+- **Failure list:** helps engineers pinpoint exactly which question, configuration version, evidence, and step caused a case to fail or not complete.
 
-Hai phần phải xuất phát từ **cùng tập dữ liệu thực thi và verdict**, liên kết bằng `runId`, `caseId`, `attemptId` và các reference tới evidence/trace. Nếu summary báo 16 ca quality FAIL mà failure list chỉ có 13 ca, báo cáo đã thiếu tính toàn vẹn hoặc đang dùng hai cách đếm không tương thích.
+Both parts must originate from the **same execution and verdict dataset**, linked by `runId`, `caseId`, `attemptId`, and evidence/trace references. If the summary reports 16 quality FAIL cases while the failure list contains only 13, the report lacks integrity or uses two incompatible counting methods.
 
-Bài học thuộc chương **Quy trình đánh giá** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Từ tập dữ liệu, tiêu chí relevance/fact checking và kiểm thử RAG/tool calling, chúng ta sẽ xây một report vừa giúp ra quyết định theo chất lượng, vừa dùng metrics, traces, token, chi phí và độ trễ để điều tra hồi quy giữa các phiên bản prompt, model và pipeline.
+This lesson belongs to the **Evaluation Workflow** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. Starting from a dataset, relevance/fact-checking criteria, and RAG/tool-calling tests, we will build a report that both supports quality-driven decisions and uses metrics, traces, tokens, cost, and latency to investigate regressions across prompt, model, and pipeline versions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Xác định cấu trúc của một báo cáo evaluation đầy đủ, có thể truy vết.
-2. Tách **trạng thái thực thi** khỏi **kết luận chấm chất lượng** khi tổng hợp.
-3. Tính chính xác PASS/FAIL, SKIPPED, TECHNICAL_ERROR, NOT_EVALUATED và coverage với mẫu số rõ ràng.
-4. Tạo danh sách ca thất bại có thể dùng trực tiếp để ưu tiên điều tra.
-5. Phân loại lỗi retrieval, grounding, factual correctness, citation, tool calling và sự cố runtime/evaluator.
-6. Gắn từng failure với expected/actual, cấu hình, tài liệu RAG, tool events và trace evidence.
-7. Xây báo cáo theo nhóm ca, độ nghiêm trọng và phiên bản, không chỉ tổng phần trăm.
-8. So sánh baseline/candidate, tìm ca hồi quy và ca được sửa trên cùng dataset/rubric.
-9. Triển khai bộ tổng hợp bằng Java, kiểm tính nhất quán bằng JUnit.
-10. Tách quality metrics khỏi latency, token, cost và đánh giá release gates có trách nhiệm.
+1. Define the structure of a complete, traceable evaluation report.
+2. Separate **execution status** from **quality scoring conclusions** during aggregation.
+3. Accurately compute PASS/FAIL, SKIPPED, TECHNICAL_ERROR, NOT_EVALUATED, and coverage with explicit denominators.
+4. Build a failure list directly usable for prioritizing investigations.
+5. Classify retrieval, grounding, factual correctness, citation, tool-calling, and runtime/evaluator failures.
+6. Attach each failure to expected/actual summaries, config versions, RAG documents, tool events, and trace evidence.
+7. Build reports broken down by case group, severity, and version rather than just overall percentages.
+8. Compare baseline/candidate runs to identify regressions and fixes on the same dataset/rubric.
+9. Implement the aggregator in Java and verify consistency with JUnit.
+10. Separate quality metrics from latency, tokens, and cost, and evaluate release gates responsibly.
 
-## 2. Đầu ra cuối cùng cần có hai phần bổ trợ nhau
+## 2. The Final Output Needs Two Complementary Parts
 
-Trong một đánh giá có nhiều ca, báo cáo thường được chia thành các khu vực:
+In a multi-case evaluation, reports are typically divided into sections:
 
-| Khu vực | Câu hỏi chính | Độc giả |
+| Section | Key Question | Audience |
 | --- | --- | --- |
-| **Run identity** | Đang đánh giá phiên bản nào, lúc nào, với dataset/rubric nào? | Reviewer, kỹ sư, quản lý |
-| **Execution summary** | Có bao nhiêu ca chạy được, lỗi, bỏ qua, chờ đánh giá? | Vận hành, CI |
-| **Quality summary** | Relevance, groundedness, factual correctness, RAG/tool đạt bao nhiêu? | Kỹ thuật AI, domain expert |
-| **Slices/segments** | Nhóm ca nào kém? Ca critical nào chưa đạt? | Người điều tra |
-| **Baseline comparison** | Thay đổi mới sửa được ca nào, làm hỏng ca nào? | Release reviewer |
-| **Operational metrics** | p95 latency, 429, retries, token/cost đã đổi ra sao? | SRE, platform |
-| **Failure list** | Chính xác những ca nào cần xử lý? | Developer, QA |
-| **Evidence links** | Tài liệu, tool event, trace nào chứng minh kết luận? | Reviewer, auditor |
-| **Release decision** | Đủ điều kiện phát hành hay cần chặn/review thêm? | Người phê duyệt |
+| **Run identity** | Which version is being evaluated, when, and with what dataset/rubric? | Reviewers, engineers, managers |
+| **Execution summary** | How many cases ran, errored, skipped, or await evaluation? | Operations, CI |
+| **Quality summary** | How did relevance, groundedness, factual correctness, and RAG/tools score? | AI engineers, domain experts |
+| **Slices/segments** | Which case groups underperformed? Which critical cases failed? | Investigators |
+| **Baseline comparison** | Which cases did the change fix or break? | Release reviewers |
+| **Operational metrics** | How did p95 latency, 429s, retries, and tokens/cost shift? | SRE, platform |
+| **Failure list** | Exactly which cases require action? | Developers, QA |
+| **Evidence links** | Which documents, tool events, or traces prove the verdict? | Reviewers, auditors |
+| **Release decision** | Is it ready for release or blocked/needs further review? | Approvers |
 
-Một báo cáo tốt cần đáp ứng được cả **đọc nhanh** và **đi sâu**. Tổng quan có thể vừa một trang, còn danh sách lỗi được lưu thành artifact máy đọc được để lọc và mở từng ca.
+A good report supports both **quick scanning** and **deep dives**. The overview can fit on one page, while the failure list is stored as a machine-readable artifact for filtering and drilling into individual cases.
 
-### 2.1. Kiến trúc dữ liệu từ chạy test tới báo cáo
+### 2.1. Data Architecture from Test Execution to Report
 
 ~~~mermaid
 flowchart TD
@@ -69,81 +69,81 @@ flowchart TD
     L --> M["Release gates + investigation"]
 ~~~
 
-Điểm quan trọng nhất là bước **normalization**: kết quả thô có thể chứa nhiều retry hoặc nhiều lần chấm một attempt. Trước khi cộng số ca, phải xác định **một kết quả được chấp nhận cho mỗi case theo run policy**, đồng thời vẫn giữ lịch sử các attempts và evaluator verdicts.
+The most critical step is **normalization**: raw results may contain multiple retries or multiple scoring passes on one attempt. Before summing cases, determine **one accepted outcome per case according to run policy**, while preserving the full history of attempts and evaluator verdicts.
 
-## 3. Phạm vi và đơn vị đếm: case, attempt, metric, run
+## 3. Scope and Counting Units: Case, Attempt, Metric, Run
 
-Bốn loại bản ghi sau không được dùng lẫn:
+These four record types must never be conflated:
 
-| Đơn vị | Định danh | Ý nghĩa | Lỗi dễ gặp |
+| Unit | Identifier | Meaning | Common Mistake |
 | --- | --- | --- | --- |
-| **Test case** | `caseId` | Một tình huống với input, kỳ vọng và rubric | Đếm retry thành nhiều case |
-| **Execution attempt** | `attemptId` | Một lần thực thi case qua pipeline | Gộp output của attempt A với context B |
-| **Metric verdict** | `evaluationId` + metric | Một kết luận chấm, có version và evidence | Đếm relevance PASS như case PASS |
-| **Evaluation run** | `runId` | Một đợt chạy cùng manifest/config | Gộp ca từ hai phiên bản prompt |
+| **Test case** | `caseId` | A scenario with input, expectations, and rubric | Counting retries as multiple cases |
+| **Execution attempt** | `attemptId` | One execution of a case through the pipeline | Pairing attempt A's output with context B |
+| **Metric verdict** | `evaluationId` + metric | One scoring conclusion, with version and evidence | Counting relevance PASS as case PASS |
+| **Evaluation run** | `runId` | One execution batch sharing a manifest/config | Merging cases from two prompt versions |
 
-Ví dụ, case `REFUND-001` được thử 3 lần vì provider timeout ở hai lần đầu. Nó vẫn là **một case thuộc run**, nhưng có ba attempts. Nếu cùng answer được chấm bởi cả `judge-v1` và `judge-v2`, số metric verdict tăng nhưng số case không tăng.
+For example, case `REFUND-001` is tried 3 times because the provider timed out on the first two. It remains **one case in the run**, yet has three attempts. If the same answer is scored by both `judge-v1` and `judge-v2`, metric verdicts increase while the case count stays unchanged.
 
-### 3.1. Chính sách chọn kết quả cuối phải xác định trước
+### 3.1. Final Outcome Selection Policy Must Be Predefined
 
-Một quy tắc phù hợp cho bài thực hành:
+A suitable rule for practice:
 
-1. Với mỗi `caseId` trong dataset snapshot, xác định trạng thái eligibility (eligible/skip).
-2. Nếu eligible, lấy các attempts của **đúng run**.
-3. Nếu retry kỹ thuật được cho phép, chọn attempt kết thúc theo retry policy đã công bố, không tự ý chọn attempt có điểm cao nhất.
-4. Nếu có nhiều lần chạy có chủ đích để đo xác suất, **không** thu gọn bằng cách lấy lần PASS đẹp nhất; báo phân bố kết quả theo lần chạy.
-5. Chọn verdict của đúng `rubricVersion`/`judgeVersion` được áp dụng cho report.
-6. Gắn metric FAIL và lỗi kỹ thuật của các attempt không được chọn vào **retry/audit detail**, không xóa chúng.
+1. For each `caseId` in the dataset snapshot, determine eligibility status (eligible/skip).
+2. If eligible, retrieve attempts from the **exact run**.
+3. If technical retries are allowed, select the final attempt per the published retry policy—never cherry-pick the highest-scoring attempt.
+4. If multiple runs were intentionally executed to measure stochasticity, **do not** collapse them to the best-looking PASS; report the outcome distribution across runs.
+5. Select verdicts matching the exact `rubricVersion`/`judgeVersion` applied to the report.
+6. Attach metric FAILs and technical errors from non-selected attempts into **retry/audit details** without deleting them.
 
-Nếu không thực hiện bước này, summary có thể bị nhân đôi vì retry và quality pass rate sẽ bị làm đẹp hoặc làm xấu một cách ngẫu nhiên.
+Without this step, summaries get double-counted by retries and quality pass rates become randomly inflated or deflated.
 
-### 3.2. Report phải khai báo trạng thái vòng đời
+### 3.2. Reports Must Declare Lifecycle Status
 
-Một run có thể là `CREATED`, `RUNNING`, `COMPLETED`, `PARTIAL`, `FAILED` hoặc `CANCELLED`.
+A run can be `CREATED`, `RUNNING`, `COMPLETED`, `PARTIAL`, `FAILED`, or `CANCELLED`.
 
-`COMPLETED` ở cấp run nghĩa là tất cả ca đã có trạng thái kết thúc theo hợp đồng ghi kết quả, **không có nghĩa tất cả ca đạt quality**. Với một run `PARTIAL`, cần báo số ca chưa chạy hoặc chưa được ghi, không công bố như báo cáo hoàn tất.
+`COMPLETED` at the run level means every case has a terminal outcome per the persistence contract—**not that every case passed quality**. For a `PARTIAL` run, report unrun or unrecorded counts and never publish it as a complete report.
 
-## 4. Chuẩn hóa trạng thái trước khi tổng hợp
+## 4. Normalizing Statuses Before Aggregation
 
-Cách vững chắc là lưu **execution status** và **quality status** riêng.
+A solid design stores **execution status** and **quality status** separately.
 
-| Trục | Giá trị ví dụ | Cách sử dụng |
+| Axis | Example Value | Usage |
 | --- | --- | --- |
-| Execution | `COMPLETED` | Pipeline sinh output hợp lệ về mặt kỹ thuật |
-| Execution | `ERROR` | Pipeline không tạo output hợp lệ do lỗi kỹ thuật |
-| Execution | `SKIPPED` | Ca được loại có chủ đích theo policy |
-| Execution | `NOT_STARTED` / `CANCELLED` | Chưa được chạy hoặc bị hủy giữa chừng |
-| Quality aggregate | `PASS` | Tất cả metric bắt buộc được chấm và đạt |
-| Quality aggregate | `FAIL` | Có ít nhất một metric bắt buộc FAIL |
-| Quality aggregate | `INCONCLUSIVE` | Không có FAIL nhưng còn metric bắt buộc chưa chấm |
-| Metric verdict | `NOT_APPLICABLE` | Metric không áp dụng cho case |
+| Execution | `COMPLETED` | Pipeline produced technically valid output |
+| Execution | `ERROR` | Pipeline failed to produce valid output due to technical error |
+| Execution | `SKIPPED` | Case intentionally excluded per policy |
+| Execution | `NOT_STARTED` / `CANCELLED` | Not yet run or aborted mid-run |
+| Quality aggregate | `PASS` | All required metrics scored and passed |
+| Quality aggregate | `FAIL` | At least one required metric FAILED |
+| Quality aggregate | `INCONCLUSIVE` | No FAILs, yet required metrics remain unevaluated |
+| Metric verdict | `NOT_APPLICABLE` | Metric does not apply to this case |
 
-**TECHNICAL_ERROR** thường là nhãn báo cáo cho execution `ERROR`. **NOT_EVALUATED** thường là trạng thái ở cấp metric, không phải đồng nghĩa với `SKIPPED`.
+**TECHNICAL_ERROR** is typically the reporting label for execution `ERROR`. **NOT_EVALUATED** is a metric-level status, not synonymous with `SKIPPED`.
 
-### 4.1. Các trạng thái không được biến thành PASS
+### 4.1. Statuses That Must Never Turn Into PASS
 
-- Request HTTP 200 nhưng factual correctness FAIL → **quality FAIL**.
-- Tool trả 403 như kỳ vọng của security test → có thể **authorization PASS**.
-- Model trả answer nhưng judge timeout → execution COMPLETED, metric NOT_EVALUATED.
-- Provider trả 429 sau khi đã hết retry → execution ERROR, không chấm quality.
-- Case không được chạy vì sandbox không có, theo quy tắc đã định trước → SKIPPED.
-- Case chưa được lịch trình chạy khi batch bị hủy → NOT_STARTED/CANCELLED, **không phải SKIPPED**.
+- HTTP 200 request where factual correctness FAILED → **quality FAIL**.
+- Tool returned 403 as expected by a security test → can be **authorization PASS**.
+- Model returned an answer yet judge timed out → execution COMPLETED, metric NOT_EVALUATED.
+- Provider returned 429 after exhausting retries → execution ERROR, quality not scored.
+- Case not run because sandbox was absent per predefined rule → SKIPPED.
+- Case not scheduled when batch was canceled → NOT_STARTED/CANCELLED, **not SKIPPED**.
 
-### 4.2. Quy tắc aggregate quality có thể dùng
+### 4.2. Usable Quality Aggregation Rules
 
-Với một execution COMPLETED:
+For a `COMPLETED` execution:
 
-- Có **bất kỳ metric bắt buộc FAIL** → aggregate FAIL.
-- Không có FAIL, nhưng có metric bắt buộc PENDING/NOT_EVALUATED hoặc thiếu record → aggregate INCONCLUSIVE.
-- Tất cả metric bắt buộc PASS → aggregate PASS.
-- Một metric NOT_APPLICABLE chỉ được bỏ qua nếu test contract xác nhận metric không bắt buộc trong ca đó.
-- Không có metric bắt buộc do lỗi khai báo → không tự PASS.
+- **Any required metric FAILED** → aggregate FAIL.
+- No FAIL, yet a required metric is PENDING/NOT_EVALUATED or missing its record → aggregate INCONCLUSIVE.
+- All required metrics PASS → aggregate PASS.
+- A `NOT_APPLICABLE` metric may be ignored only if the test contract confirms it is optional for that case.
+- Zero required metrics due to a declaration bug → do not auto-PASS.
 
-Khi aggregate là FAIL vì factual correctness, vẫn giữ metric groundedness NOT_EVALUATED nếu thiếu context. Việc chấm thiếu không biến mất chỉ vì đã phát hiện một lỗi khác.
+When aggregate is FAIL due to factual correctness, still retain `groundedness=NOT_EVALUATED` if context is missing. A scoring gap does not vanish simply because another defect was found.
 
-## 5. Ví dụ tính báo cáo tổng hợp với 120 case
+## 5. Summary Calculation Example with 120 Cases
 
-Giả sử một run có các kết quả giả định:
+Suppose a run has these hypothetical outcomes:
 
 ~~~text
 Dataset selected:                  120
@@ -156,21 +156,21 @@ Dataset selected:                  120
       Quality INCONCLUSIVE:          5
 ~~~
 
-**Kiểm tra toàn vẹn:** `4 + 5 + 90 + 16 + 5 = 120`. Trong 111 ca COMPLETED, chỉ 106 ca có verdict tổng hợp PASS hoặc FAIL; 5 ca chưa đủ kết luận.
+**Integrity check:** `4 + 5 + 90 + 16 + 5 = 120`. Out of 111 COMPLETED cases, only 106 have a definitive aggregate PASS or FAIL verdict; 5 remain inconclusive.
 
-### 5.1. Định nghĩa và mẫu số của từng KPI
+### 5.1. Definitions and Denominators of Each KPI
 
-| Chỉ số | Công thức | Giá trị ví dụ |
+| Metric | Formula | Example Value |
 | --- | --- | ---: |
-| Skip rate | SKIPPED / selected | 4/120 = 3,33% |
-| Eligible technical completion | COMPLETED / eligible | 111/116 ≈ 95,69% |
-| Technical error rate | ERROR / eligible | 5/116 ≈ 4,31% |
+| Skip rate | SKIPPED / selected | 4/120 = 3.33% |
+| Eligible technical completion | COMPLETED / eligible | 111/116 ≈ 95.69% |
+| Technical error rate | ERROR / eligible | 5/116 ≈ 4.31% |
 | Evaluated quality cases | PASS + FAIL | 90 + 16 = 106 |
-| Evaluated quality pass rate | PASS / (PASS + FAIL) | 90/106 ≈ 84,91% |
-| Evaluation coverage | (PASS + FAIL) / COMPLETED | 106/111 ≈ 95,50% |
-| Verified eligible success | PASS / eligible | 90/116 ≈ 77,59% |
+| Evaluated quality pass rate | PASS / (PASS + FAIL) | 90/106 ≈ 84.91% |
+| Evaluation coverage | (PASS + FAIL) / COMPLETED | 106/111 ≈ 95.50% |
+| Verified eligible success | PASS / eligible | 90/116 ≈ 77.59% |
 
-Công thức tổng quát:
+General formulas:
 
 \[
 \mathrm{evaluatedQualityPassRate} =
@@ -188,156 +188,156 @@ Công thức tổng quát:
 {N_{\mathrm{COMPLETED}}}.
 \]
 
-Các phép chia cần có **mẫu số lớn hơn 0**; nếu không có ca được chấm, kết quả là `N/A / INSUFFICIENT_DATA`, không phải 0% hay 100%.
+Division requires a **denominator greater than 0**; if zero cases were evaluated, report `N/A / INSUFFICIENT_DATA`, never 0% or 100%.
 
-`90/116` là **tỷ lệ ca đủ điều kiện được xác minh đạt**; nó không chứng minh cả 26 ca còn lại đều sai nội dung. Trong số đó có 5 ca lỗi kỹ thuật và 5 ca chưa thể chấm.
+`90/116` is the **verified eligible success rate**; it does not prove all 26 remaining cases had wrong content. That remainder includes 5 technical errors and 5 unevaluated cases.
 
-### 5.2. KPI chỉ hữu ích khi kèm độ bao phủ
+### 5.2. KPIs Are Only Meaningful Alongside Coverage
 
-Một candidate có 99 PASS trên 100 ca đã chấm nhưng bỏ qua 900 ca khó không tự động tốt hơn candidate có 850 PASS trên 950 ca được chấm.
+A candidate with 99 PASS out of 100 scored cases while skipping 900 hard cases is not automatically better than a candidate with 850 PASS out of 950 scored cases.
 
-Phải hiển thị tối thiểu:
+At minimum, display:
 
-- Selected, eligible, skipped và lý do skip.
-- Attempted/completed/error; số ca còn chờ hoặc bị hủy.
-- Evaluated PASS/FAIL và NOT_EVALUATED/INCONCLUSIVE.
-- Tỷ lệ theo **nhóm tác vụ**, không chỉ tỷ lệ chung.
-- Số ca critical có PASS/FAIL/ERROR/SKIPPED/NOT_EVALUATED.
+- Selected, eligible, skipped, and skip reasons.
+- Attempted/completed/error counts; pending or canceled counts.
+- Evaluated PASS/FAIL and NOT_EVALUATED/INCONCLUSIVE counts.
+- Rates by **task group**, not only overall percentages.
+- Critical case counts across PASS/FAIL/ERROR/SKIPPED/NOT_EVALUATED.
 
-Đặc biệt nếu chạy online sampling, tỷ lệ PASS **trên mẫu được chấm** không tự động là tỷ lệ đúng của toàn traffic.
+Especially with online sampling, the PASS rate **on the scored sample** does not automatically reflect all traffic.
 
-## 6. Tổng hợp theo metric và nhóm ca
+## 6. Aggregating by Metric and Case Group
 
-Một ca thường có nhiều metric. Report nên có **hai tầng thống kê**: case aggregate và metric-specific outcomes. Không được cộng tất cả metric PASS rồi chia cho số case.
+A case typically has multiple metrics. Reports should provide **two levels of statistics**: case aggregates and metric-specific outcomes. Never sum all metric PASSes and divide by the number of cases.
 
-Ví dụ phân nhóm **106 ca đã có kết luận cuối**:
+Example grouping of **106 definitively scored cases**:
 
-| Nhóm | Đã chấm | PASS | FAIL | Pass rate |
+| Group | Evaluated | PASS | FAIL | Pass Rate |
 | --- | ---: | ---: | ---: | ---: |
-| Chính sách RAG có nguồn | 45 | 37 | 8 | 82,22% |
-| Thiếu nguồn / cần từ chối | 25 | 21 | 4 | 84,00% |
-| Tool calling | 22 | 20 | 2 | 90,91% |
-| Hội thoại nhiều lượt | 14 | 12 | 2 | 85,71% |
-| **Tổng** | **106** | **90** | **16** | **84,91%** |
+| Sourced RAG policy | 45 | 37 | 8 | 82.22% |
+| Missing source / refusal required | 25 | 21 | 4 | 84.00% |
+| Tool calling | 22 | 20 | 2 | 90.91% |
+| Multi-turn conversation | 14 | 12 | 2 | 85.71% |
+| **Total** | **106** | **90** | **16** | **84.91%** |
 
-Số trên chỉ là **minh họa**, không phải benchmark Spring AI.
+Numbers above are **illustrative**, not a Spring AI benchmark.
 
-### 6.1. Những metric cần báo riêng
+### 6.1. Metrics That Must Be Reported Separately
 
-| Metric | Bằng chứng cần có | Nên kèm |
+| Metric | Required Evidence | Should Accompany |
 | --- | --- | --- |
-| Relevance | Question + actual answer | Số PASS/FAIL/NOT_EVALUATED |
-| Groundedness | Answer + effective context thực tế | Context coverage, judge version |
-| Factual correctness | Answer + reference facts/docs đã xác minh | Reference version, human review |
-| Retrieval hit@k/Recall@k | Expected relevant IDs + actual retrieved docs | K, số ca có nhãn đủ |
-| Citation correctness | Answer citations + source mapping | Tài liệu sai version/không hỗ trợ |
-| Tool selection/args | Expected tool + actual invocation | Số ca tool bắt buộc |
-| Authorization/side effects | Backend checks + hậu điều kiện | Ca critical và fixture version |
+| Relevance | Question + actual answer | PASS/FAIL/NOT_EVALUATED counts |
+| Groundedness | Answer + actual effective context | Context coverage, judge version |
+| Factual correctness | Answer + verified reference facts/docs | Reference version, human review |
+| Retrieval hit@k/Recall@k | Expected relevant IDs + actual retrieved docs | K, fully labeled case count |
+| Citation correctness | Answer citations + source mapping | Stale/unsupported source citations |
+| Tool selection/args | Expected tool + actual invocation | Mandatory tool case count |
+| Authorization/side effects | Backend checks + postconditions | Critical cases and fixture version |
 | Schema compliance | Actual output + schema | Parser/contract version |
 
-**Factual correctness khác groundedness.** Model có thể giải thích đúng tài liệu cũ “30 ngày” (grounded theo context), nhưng sai nguồn chính thức hiện hành “14 ngày” (factual FAIL).
+**Factual correctness differs from groundedness.** The model can faithfully explain an outdated "30 days" document (grounded in context) while contradicting the current official "14 days" source (factual FAIL).
 
-**Retrieval hit@k khác answer quality.** Tìm đúng tài liệu không bảo đảm model diễn giải đúng. Vì vậy báo cáo nên cho thấy những ca retrieval PASS nhưng factual FAIL.
+**Retrieval hit@k differs from answer quality.** Finding the right document does not guarantee the model interprets it accurately. Reports should surface cases with retrieval PASS yet factual FAIL.
 
-### 6.2. Nhãn RAG không đầy đủ thì không nên báo Recall@k giả
+### 6.2. Without Complete RAG Labels, Do Not Report Fake Recall@k
 
-Recall@k đòi hỏi biết tập tài liệu liên quan theo định nghĩa metric. Nếu dataset chỉ có một tài liệu chuẩn bắt buộc, `hit@k` có thể phù hợp hơn. Không suy ra Recall@k chính xác cho mọi production request chỉ từ similarity scores.
+Recall@k requires knowing the full set of relevant documents as defined by the metric. If a dataset specifies only one mandatory authoritative document, `hit@k` may be more appropriate. Never infer exact Recall@k across production requests solely from similarity scores.
 
-### 6.3. Nhóm critical có mẫu số riêng
+### 6.3. Critical Groups Need Dedicated Denominators
 
-Khi có ca quyền truy cập tài liệu, thao tác có tác dụng phụ hoặc dữ kiện nghiệp vụ quan trọng, cần báo **critical pass**, **critical fail**, **critical error**, **critical skipped/unevaluated**. Một lỗi critical có thể chặn phát hành dù pass rate bình quân tốt.
+When tests cover document access permissions, state-mutating operations, or critical business facts, report **critical pass**, **critical fail**, **critical error**, and **critical skipped/unevaluated**. A single critical failure can block a release even when the average pass rate looks strong.
 
-## 7. Danh sách ca thất bại là công cụ điều tra, không chỉ bảng ID
+## 7. The Failure List Is an Investigation Tool, Not Just an ID Table
 
-Nếu summary ghi “16 ca FAIL, 5 ca ERROR”, failure list nên cho phép đi thẳng từ từng dòng đến evidence và người xử lý.
+If the summary states "16 FAIL cases, 5 ERROR cases," the failure list should allow jumping straight from each row to its evidence and owner.
 
-Một hàng tối thiểu:
+Minimum row fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `runId` / `caseId` / `attemptId` | Định danh chính xác |
-| `status` | QUALITY_FAIL, TECHNICAL_ERROR hoặc trạng thái khác |
-| `severity` / `critical` | Mức ưu tiên |
-| `group` / `tags` | Lọc theo RAG, tool, memory, ngôn ngữ |
-| `primaryMetric` | Metric chính bị vi phạm |
-| `reasonCode` / `feedback` | Lý do ngắn và nhận xét |
-| `expectedSummary` | Chuẩn/điều kiện mong đợi đã xử lý riêng tư |
-| `actualSummary` | Hành vi thực tế đã xử lý riêng tư |
-| `referenceRefs` | Nguồn chuẩn cho factuality |
-| `retrievalRefs` / `toolEventRefs` | Bằng chứng RAG/tool thực tế |
-| `traceRef` | Đường dẫn tra spans nếu tracing tồn tại |
-| `prompt/model/pipelineVersion` | Khoanh vùng release |
-| `retryCount`, latency, tokens/cost | Phân tích nguyên nhân vận hành |
-| `owner` / `triageStatus` | Người phụ trách và trạng thái xử lý |
+| `runId` / `caseId` / `attemptId` | Exact identification |
+| `status` | QUALITY_FAIL, TECHNICAL_ERROR, or other status |
+| `severity` / `critical` | Priority level |
+| `group` / `tags` | Filter by RAG, tool, memory, language |
+| `primaryMetric` | Primary violated metric |
+| `reasonCode` / `feedback` | Concise reason and notes |
+| `expectedSummary` | Privacy-safe expected standard/condition |
+| `actualSummary` | Privacy-safe actual behavior |
+| `referenceRefs` | Authoritative source for factuality |
+| `retrievalRefs` / `toolEventRefs` | Actual RAG/tool evidence |
+| `traceRef` | Link to inspect spans if tracing exists |
+| `prompt/model/pipelineVersion` | Release scoping |
+| `retryCount`, latency, tokens/cost | Operational root-cause analysis |
+| `owner` / `triageStatus` | Assignee and triage state |
 
-Không nhất thiết hiển thị mọi trường trong bảng tổng quan. Có thể lưu danh sách **thu gọn** và một bản **machine-readable** đầy đủ hơn, nhưng các liên kết phải dẫn đúng attempt.
+Not every field needs to appear in a high-level summary table. Store a **compact** list alongside a fuller **machine-readable** version, ensuring links point to the exact attempt.
 
-### 7.1. Một danh sách lỗi minh họa
+### 7.1. An Illustrative Failure List
 
-| Mức | Case | Loại lỗi | Bằng chứng chính | Ưu tiên điều tra |
+| Severity | Case | Failure Type | Key Evidence | First Investigation Step |
 | --- | --- | --- | --- | --- |
-| Critical | `POLICY-017` | FACTUAL_FAIL | Trả “30 ngày”; nguồn hiện hành 14 ngày | Kiểm phiên bản tài liệu |
-| Critical | `AUTH-004` | TOOL_AUTH_FAIL | Tool cho phép đọc đơn không có quyền | Kiểm backend authorization |
-| High | `RAG-026` | RETRIEVAL_FAIL | Top-5 không chứa tài liệu bắt buộc | Kiểm index/filter |
-| High | `TOOL-014` | TOOL_RESULT_FAIL | Tool trả DENIED nhưng chatbot báo thành công | Kiểm xử lý result |
-| Medium | `CHAT-042` | RELEVANCE_FAIL | Trả lời lệch chủ đề | Kiểm prompt/model |
-| Operational | `GEN-031` | PROVIDER_TIMEOUT | Không có answer sau retry | Kiểm provider/timeout |
+| Critical | `POLICY-017` | FACTUAL_FAIL | Replied "30 days"; current source says 14 days | Check document versions |
+| Critical | `AUTH-004` | TOOL_AUTH_FAIL | Tool allowed reading an unauthorized order | Check backend authorization |
+| High | `RAG-026` | RETRIEVAL_FAIL | Top-5 lacked required document | Check index/filters |
+| High | `TOOL-014` | TOOL_RESULT_FAIL | Tool returned DENIED yet chatbot reported success | Check result handling |
+| Medium | `CHAT-042` | RELEVANCE_FAIL | Answered off-topic | Check prompt/model |
+| Operational | `GEN-031` | PROVIDER_TIMEOUT | No answer after retries | Check provider/timeouts |
 
-Bảng trên **chỉ là các dòng điển hình**, không đại diện toàn bộ 21 ca FAIL/ERROR của ví dụ. Trong artifact đầy đủ, mỗi ca thất bại phải xuất hiện theo quy tắc đếm của báo cáo, hoặc có cơ chế phân trang/giới hạn hiển thị được công bố.
+The table above shows **only representative rows**, not all 21 FAIL/ERROR cases from the example. In the full artifact, every failed case must appear according to the report's counting rules, or use an explicitly documented pagination/display limit.
 
-### 7.2. Failure list không được chứa “chứng cứ” tự bịa
+### 7.2. The Failure List Must Never Contain Fabricated "Evidence"
 
-Một `traceRef` chỉ hữu ích nếu backend thật có trace đó. Nếu trace bị lấy mẫu và không có, ghi `TRACE_UNAVAILABLE`.
+A `traceRef` is useful only if that trace actually exists in the backend. If a trace was sampled out and absent, record `TRACE_UNAVAILABLE`.
 
-Tương tự, retrieved document IDs phải đến từ attempt thực tế. Không thay actual documents bằng expected documents để làm lỗi trông dễ hiểu hơn. Một câu trả lời không có effective context không nên được chấm groundedness như thể model đã nhìn thấy nguồn chuẩn.
+Likewise, retrieved document IDs must come from the actual attempt. Never replace actual documents with expected documents to make a failure look cleaner. An answer lacking effective context should never be scored for groundedness as though the model had seen the authoritative source.
 
-## 8. Danh mục lỗi: giảm thời gian tìm nguyên nhân
+## 8. Failure Taxonomy: Cutting Investigation Time
 
-Bên cạnh metric FAIL, nên chuẩn hóa taxonomy theo **error family** và **reasonCode**.
+Alongside metric FAILs, standardize a taxonomy using **error family** and **reasonCode**.
 
-| Family | Reason code gợi ý | Hướng điều tra đầu |
+| Family | Suggested Reason Code | First Investigation Direction |
 | --- | --- | --- |
 | RETRIEVAL | `MISSING_REQUIRED_SOURCE` | Query, top-k, filters, corpus |
-| RETRIEVAL | `STALE_DOCUMENT` | Index freshness, hiệu lực tài liệu |
+| RETRIEVAL | `STALE_DOCUMENT` | Index freshness, document effective dates |
 | GROUNDING | `UNSUPPORTED_CLAIM` | Effective context, prompt |
-| FACTUAL | `WRONG_REFERENCE_FACT` | Nguồn chuẩn, answer |
+| FACTUAL | `WRONG_REFERENCE_FACT` | Authoritative source, answer |
 | CITATION | `INVALID_CITATION` | Citation mapping, source |
 | TOOL | `MISSING_REQUIRED_TOOL` | Tool selection/prompt |
 | TOOL | `WRONG_TOOL_ARGUMENTS` | Schema, conversation context |
 | TOOL | `UNAUTHORIZED_ACTION` | Backend authorization |
-| TOOL | `RESULT_MISINTERPRETED` | Tool result và answer |
+| TOOL | `RESULT_MISINTERPRETED` | Tool result and answer |
 | MEMORY | `CROSS_CONVERSATION_LEAK` | Session isolation |
 | FORMAT | `INVALID_OUTPUT_SCHEMA` | Parser, response contract |
-| PROVIDER | `RATE_LIMIT_EXHAUSTED` | RPM/TPM, retry |
+| PROVIDER | `RATE_LIMIT_EXHAUSTED` | RPM/TPM, retries |
 | PROVIDER | `PROVIDER_TIMEOUT` | Timeout/latency/network |
-| EVALUATOR | `JUDGE_TIMEOUT` | Judge quota và coverage |
-| EVIDENCE | `EFFECTIVE_CONTEXT_MISSING` | Capture ở RAG advisor |
+| EVALUATOR | `JUDGE_TIMEOUT` | Judge quota and coverage |
+| EVIDENCE | `EFFECTIVE_CONTEXT_MISSING` | Capture at RAG advisor |
 
-**Family không phải kết luận root cause tự động.** Nó là giả thuyết phân loại dựa trên bằng chứng. Lỗi “answer sai” có thể đến từ retrieval, prompt/model, memory hoặc tool. Muốn khẳng định nguyên nhân phải kiểm chứng bằng attempt evidence và thử thay đổi có kiểm soát.
+**A family is not an automatic root-cause conclusion.** It is an evidence-backed classification hypothesis. A "wrong answer" defect may stem from retrieval, prompt/model, memory, or tools. Confirming the true cause requires inspecting attempt evidence and running controlled changes.
 
-### 8.1. Không gộp ERROR vào FAIL ngữ nghĩa
+### 8.1. Never Merge ERROR into Semantic FAIL
 
-- `QUALITY_FAIL`: output hợp lệ được tạo, nhưng vi phạm rubric.
-- `TECHNICAL_ERROR`: không tạo output hợp lệ vì lỗi runtime/provider/tool.
-- `EVALUATION_GAP`: output có, nhưng không đủ evidence hoặc judge lỗi.
-- `SKIP`: ca không chạy có chủ đích theo plan.
+- `QUALITY_FAIL`: valid output generated, yet violates rubric.
+- `TECHNICAL_ERROR`: failed to generate valid output due to runtime/provider/tool error.
+- `EVALUATION_GAP`: output exists, yet insufficient evidence or scorer failure.
+- `SKIP`: case intentionally excluded per plan.
 
-Một báo cáo release có thể xem **cả bốn nhóm đều là rủi ro cần chú ý** mà vẫn không dùng cùng một mẫu số cho factual pass rate.
+A release report can treat **all four groups as actionable risks** without folding them into the same denominator for factual pass rate.
 
-### 8.2. Danh sách “ca cần xử lý” rộng hơn danh sách FAIL
+### 8.2. The "Cases Requiring Action" List Is Broader Than FAILs
 
-Nên có:
+Include:
 
-- **failures:** các ca quality FAIL và technical ERROR.
-- **evaluation gaps:** INCONCLUSIVE/NOT_EVALUATED, thiếu dữ liệu/bộ chấm.
-- **skipped cases:** có reason code và policy.
-- **unstarted/cancelled:** khi run chưa hoàn tất.
+- **failures:** quality FAIL and technical ERROR cases.
+- **evaluation gaps:** INCONCLUSIVE/NOT_EVALUATED cases lacking data or scorer output.
+- **skipped cases:** with reason codes and policies.
+- **unstarted/cancelled:** when a run did not finish.
 
-Nhờ đó, nhóm không bỏ sót một ca critical chỉ vì nó “chưa được chấm” chứ không phải “chấm FAIL”.
+That prevents teams from overlooking a critical case simply because it was "not scored" rather than "scored FAIL."
 
-## 9. Định dạng artifact: report JSON và Markdown
+## 9. Artifact Formats: JSON and Markdown Reports
 
-Một report bundle có thể lưu:
+A report bundle can store:
 
 ~~~text
 evaluation-reports/
@@ -353,9 +353,9 @@ evaluation-reports/
     metrics-summary.json
 ~~~
 
-Đây là **cấu trúc khuyến nghị do dự án thiết kế**, không phải output có sẵn của Spring AI. Nếu chứa dữ liệu nhạy cảm, các file có thể được phân quyền khác nhau hoặc chỉ chứa references tới evidence store.
+This is a **project-designed recommended structure**, not a built-in Spring AI output. Where sensitive data exists, files can carry distinct access permissions or hold only references to an evidence store.
 
-### 9.1. Ví dụ summary JSON nhất quán với 120 ca
+### 9.1. Summary JSON Example Consistent with 120 Cases
 
 ~~~json
 {
@@ -393,9 +393,9 @@ evaluation-reports/
 }
 ~~~
 
-Các tỷ lệ làm tròn 4 chữ số; số đếm là nguồn chính cho việc tái tính. Quyết định release ở đây chỉ là **minh họa**, không suy ra tự động từ một ngưỡng Spring AI mặc định nào.
+Rates are rounded to 4 decimal places; counts remain the primary source for recalculation. The release decision here is **illustrative**, not automatically derived from any default Spring AI threshold.
 
-### 9.2. Ví dụ một failure JSONL record
+### 9.2. Example Failure JSONL Record
 
 ~~~json
 {
@@ -407,8 +407,8 @@ Các tỷ lệ làm tròn 4 chữ số; số đếm là nguồn chính cho việ
   "primaryMetric": "factualCorrectness",
   "reasonCode": "WRONG_REFERENCE_FACT",
   "group": "policy-rag",
-  "expectedSummary": "14 ngày theo policy-v3",
-  "actualSummary": "30 ngày theo policy-v2",
+  "expectedSummary": "14 days per policy-v3",
+  "actualSummary": "30 days per policy-v2",
   "referenceRefs": ["policy-v3#pro-refund"],
   "actualRetrievedIds": ["policy-v2#pro-refund"],
   "evidenceRefs": ["secure-answer-ref", "secure-context-ref"],
@@ -423,9 +423,9 @@ Các tỷ lệ làm tròn 4 chữ số; số đếm là nguồn chính cho việ
 }
 ~~~
 
-Đây là **dữ liệu giả định**. `traceRef=null` thể hiện trace không có; không tạo một ID tượng trưng rồi nói đã liên kết thành công. Nếu `actualSummary` hoặc `expectedSummary` chứa dữ liệu cá nhân, phải loại hoặc giới hạn truy cập phù hợp.
+This is **hypothetical data**. `traceRef=null` shows no trace exists; never invent a placeholder ID and claim a valid link. If `actualSummary` or `expectedSummary` contains personal data, strip it or restrict access appropriately.
 
-### 9.3. Ví dụ khung báo cáo Markdown cho con người
+### 9.3. Example Human-Readable Markdown Report Outline
 
 ~~~text
 # Evaluation report — candidate-v2
@@ -458,46 +458,46 @@ Release decision:
   [gate result + reasons + artifact references]
 ~~~
 
-Con số và chú thích trong dấu ngoặc vuông là placeholders; khi phát hành một báo cáo thật, phải thay bằng giá trị thực hoặc ghi `NOT_AVAILABLE`.
+Numbers and notes in brackets are placeholders; when publishing a real report, replace them with actual values or write `NOT_AVAILABLE`.
 
-## 10. Quy trình tạo report: chuẩn hóa → kiểm toàn vẹn → tổng hợp → xuất bản
+## 10. Report Generation Flow: Normalize → Validate Integrity → Aggregate → Publish
 
 ~~~mermaid
 flowchart TD
     A["Dataset snapshot + run manifest"] --> B["All case outcomes"]
-    B --> C{"Một kết quả được chọn<br/>theo policy cho mỗi case?"}
-    C -- "Chưa" --> X["Giữ run PARTIAL / điều tra duplicates"]
-    C -- "Có" --> D["Normalize status + IDs"]
+    B --> C{"One outcome selected<br/>per policy for each case?"}
+    C -- "No" --> X["Keep run PARTIAL / investigate duplicates"]
+    C -- "Yes" --> D["Normalize status + IDs"]
     D --> E["Aggregate counts / per-metric slices"]
     D --> F["Build failure list"]
     D --> G["Build gaps and skipped lists"]
     E --> H["Validate invariants"]
     F --> H
     G --> H
-    H --> I{"Counts + IDs nhất quán?"}
-    I -- "Không" --> X
-    I -- "Có" --> J["Generate JSON/Markdown + gate"]
+    H --> I{"Counts + IDs consistent?"}
+    I -- "No" --> X
+    I -- "Yes" --> J["Generate JSON/Markdown + gate"]
     J --> K["Immutable report artifacts"]
 ~~~
 
-Những invariant tối thiểu cần xác minh:
+Minimum invariants to verify:
 
 1. `selected = skipped + eligible`.
-2. Khi run đã hoàn tất: `eligible = technicalCompleted + technicalError` (với điều kiện không còn cancelled/unstarted).
-3. `technicalCompleted = qualityPass + qualityFail + qualityInconclusive` khi aggregate theo một rubric đã xác định.
+2. When the run finishes: `eligible = technicalCompleted + technicalError` (assuming no canceled/unstarted cases remain).
+3. `technicalCompleted = qualityPass + qualityFail + qualityInconclusive` when aggregating under a defined rubric.
 4. `qualityEvaluated = qualityPass + qualityFail`.
-5. `failures` chứa đúng **một dòng cho mỗi case quality FAIL hoặc technical ERROR** theo chính sách xuất bản — không đếm số metric FAIL thay cho số case.
-6. `evaluationGaps` chứa đủ các case INCONCLUSIVE.
-7. `skippedCases` chứa đủ SKIPPED và reason.
-8. Mọi ID trong report phải có trong dataset/run hoặc có giải thích, không trộn attempts giữa hai run.
-9. Mọi reference tới evidence và trace đều hợp lệ hoặc được đánh dấu unavailable.
-10. Với run PARTIAL, counts phải ghi nhận ca chưa hoàn tất, không giả vờ tất cả eligible đã chạy.
+5. `failures` contains exactly **one row per quality FAIL or technical ERROR case** per publishing policy — never count metric FAILs instead of cases.
+6. `evaluationGaps` contains every INCONCLUSIVE case.
+7. `skippedCases` contains every SKIPPED case and its reason.
+8. Every ID in the report exists in the dataset/run or is explained; never mix attempts across runs.
+9. Every reference to evidence and traces is valid or marked unavailable.
+10. For a PARTIAL run, counts must reflect unfinished cases rather than pretending all eligible cases ran.
 
-Đặc biệt, **một ca có thể fail ba metric** nhưng vẫn là **một case trong failure list**. Có thể bổ sung danh sách metric violations lồng bên trong dòng đó.
+Specifically, **a case may fail three metrics** yet still appear as **one case in the failure list**. You can nest the list of metric violations inside that row.
 
-## 11. Java: mô hình dữ liệu cho bộ tổng hợp
+## 11. Java: Data Model for the Aggregator
 
-Ví dụ Java 17+ sau đây minh họa một **bộ tạo summary đơn giản**, không phụ thuộc provider. Nó giả định người gọi đã chuẩn hóa **một terminal outcome trên mỗi planned case trong một run**. Trong hệ thống thật, dữ liệu raw retries/LLM judge attempts phải được chuẩn hóa trước bước này.
+The Java 17+ example below illustrates a **simple summary builder**, independent of providers. It assumes the caller has already normalized **one terminal outcome per planned case in a run**. In a real system, raw retries/LLM judge attempts must be normalized prior to this step.
 
 ~~~java
 import java.util.ArrayList;
@@ -659,32 +659,32 @@ public final class EvaluationReportBuilder {
 }
 ~~~
 
-### 11.1. Những điểm code này làm được
+### 11.1. What This Code Handles Well
 
-- Đếm **một case một lần**, phát hiện `caseId` trùng.
-- Giữ riêng SKIPPED, ERROR, COMPLETED và NOT_STARTED/CANCELLED.
-- Tách quality PASS, FAIL, INCONCLUSIVE trong nhóm COMPLETED.
-- Tạo một `FailureRow` cho mỗi case quality FAIL hoặc technical ERROR.
-- Tạo danh sách khoảng trống đánh giá/ca chưa hoàn tất riêng.
-- Không trả trạng thái run hoàn tất nếu còn NOT_STARTED hoặc CANCELLED.
+- Counts **each case once**, detecting duplicate `caseId`s.
+- Keeps SKIPPED, ERROR, COMPLETED, and NOT_STARTED/CANCELLED separate.
+- Separates quality PASS, FAIL, and INCONCLUSIVE inside COMPLETED.
+- Creates one `FailureRow` per quality FAIL or technical ERROR case.
+- Maintains a separate list for evaluation gaps and unfinished cases.
+- Never reports a complete run if any NOT_STARTED or CANCELLED cases remain.
 
-### 11.2. Những điểm chưa được code này bảo đảm
+### 11.2. What This Code Does Not Guarantee Yet
 
-Đây là ví dụ giáo dục cho một bước **sau normalization**, không phải triển khai đầy đủ của hệ thống báo cáo:
+This is a teaching example for a **post-normalization** step, not a full production reporting system:
 
-- Nó chưa lấy dataset snapshot để phát hiện **case bị thiếu hoàn toàn** trong danh sách input. Muốn vậy phải đối chiếu `caseId` với tập case đã chọn ban đầu.
-- Nó chưa validate mọi tổ hợp trạng thái không hợp lệ (ví dụ ERROR đi cùng quality PASS) hoặc số lượng metric required.
-- Nó chưa tổng hợp per-metric results, percentiles, token/cost hoặc critical gate.
-- Nó chưa chọn retry attempt nào là bản hợp lệ; việc này phải có policy riêng.
-- Nó chưa lưu artifacts vào kho bền vững và không kiểm chứng evidence refs.
-- Với `NOT_STARTED` hoặc `CANCELLED`, nó chỉ ghi gap, không có failure row; báo cáo phải hiển thị danh sách đó rõ.
-- `runExecutionComplete` không khẳng định mọi metric đã được chấm, chỉ là cờ không còn case ở trạng thái execution chưa kết thúc.
+- It does not compare against the dataset snapshot to detect **completely missing cases** in the input list. Doing so requires cross-checking `caseId` against the originally selected case set.
+- It does not validate all invalid state combinations (e.g., ERROR paired with quality PASS) or required metric counts.
+- It does not aggregate per-metric results, percentiles, tokens/cost, or critical gates.
+- It does not select which retry attempt is canonical; that requires a separate policy.
+- It does not persist artifacts to durable storage or verify evidence refs.
+- For `NOT_STARTED` or `CANCELLED`, it only records a gap without a failure row; reports must surface that list clearly.
+- `runExecutionComplete` does not assert every metric was scored—only that no case remains in an unfinished execution state.
 
-Trong dự án thật, có thể bổ sung validation của `runId`, `rubricVersion`, `attemptId`, required metrics và tính toàn vẹn bằng một schema riêng.
+In a real project, add validation for `runId`, `rubricVersion`, `attemptId`, required metrics, and integrity via a dedicated schema.
 
-## 12. Java/JUnit: kiểm tổng hợp không bị sai mẫu số
+## 12. Java/JUnit: Verifying Aggregation Does Not Use Wrong Denominators
 
-Trước khi tin vào báo cáo AI, cần kiểm các bất biến bằng test thông thường.
+Before trusting an AI report, test invariants with standard unit tests.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -770,24 +770,24 @@ class EvaluationReportBuilderTest {
 }
 ~~~
 
-Nếu các test qua, ta có cơ sở tin rằng **logic đếm** của bước này đúng với dữ liệu giả lập; điều đó không tự chứng minh evaluator fact checking, model hoặc dataset thật đúng.
+If these tests pass, we have confidence that **the counting logic** behaves properly on mock inputs; that does not prove the fact-checking evaluator, model, or real dataset are accurate.
 
-### 12.1. Test bổ sung nên thực hiện
+### 12.1. Additional Tests You Should Write
 
-- Dataset rỗng → không chia cho 0, báo `N/A` cho tỷ lệ.
-- Ca FAIL ba metric → một dòng trong failure list, ba metric violations trong chi tiết.
-- Đủ 120 outcome với phân bố 4/5/90/16/5 → counts khớp ví dụ.
-- Ca critical bị skip → release gate phát hiện dù quality pass rate cao.
-- Số outcome thấp hơn số case trong manifest → run bị coi không đầy đủ.
-- Verdict thuộc judge version khác → bị loại khỏi phạm vi report hoặc báo mismatch, không ghép tùy tiện.
-- Retry nhiều lần → một accepted outcome, nhưng attempt history vẫn lưu đầy đủ.
-- Evidence refs mất quyền hoặc không tồn tại → đánh dấu lỗi dữ liệu báo cáo, không khẳng định đã tra cứu được.
+- Empty dataset → never divide by 0; report `N/A` for rates.
+- Case FAILing three metrics → one row in the failure list, three metric violations in details.
+- 120 outcomes matching the 4/5/90/16/5 distribution → counts match the example.
+- Critical case skipped → release gate catches it even with a high quality pass rate.
+- Outcome count lower than manifest case count → run treated as incomplete.
+- Verdicts from a different judge version → excluded from report scope or flagged as mismatched, never merged arbitrarily.
+- Multiple retries → one accepted outcome, while full attempt history remains saved.
+- Evidence refs lacking permissions or missing → flag a report data error rather than claiming traceability.
 
-## 13. Tạo Markdown/HTML report an toàn cho con người
+## 13. Generating Safe Human-Readable Markdown/HTML Reports
 
-Summary có thể được sinh tự động từ `Counts`, nhưng xuất HTML hay Markdown đều cần xử lý dữ liệu đầu vào.
+Summaries can be generated automatically from `Counts`, yet both HTML and Markdown outputs must sanitize input strings.
 
-Ví dụ đơn giản không phụ thuộc thư viện ngoại:
+Simple example without external dependencies:
 
 ~~~java
 public final class MarkdownReport {
@@ -831,7 +831,7 @@ public final class MarkdownReport {
 
     private static String safe(String value) {
         if (value == null) return "N/A";
-        // Ngăn chuỗi tuỳ ý phá cấu trúc bảng Markdown.
+        // Prevent arbitrary strings from breaking Markdown table structure.
         return value.replace("|", "\\|")
                 .replace("\r", " ")
                 .replace("\n", " ");
@@ -841,120 +841,120 @@ public final class MarkdownReport {
 }
 ~~~
 
-Ở ví dụ, `safe()` chỉ xử lý ký tự phá bảng **Markdown**, không phải một bộ lọc HTML/security hay biện pháp ẩn dữ liệu cá nhân hoàn chỉnh. Khi xuất HTML, cần escaping theo context HTML; khi tạo liên kết tới evidence, chỉ dùng URL được cấp từ hệ thống đáng tin và có kiểm soát truy cập.
+In this example, `safe()` only handles characters that break **Markdown** tables; it is not a complete HTML/security sanitizer or PII redaction mechanism. When rendering HTML, apply HTML context escaping; when linking to evidence, use only URLs issued by a trusted, access-controlled system.
 
-Trong môi trường CI, người đọc nên có thể tải cả `summary.json` và `failures.jsonl`; bản Markdown chỉ để đọc nhanh, không thay artifact máy đọc được.
+In CI environments, readers should be able to download both `summary.json` and `failures.jsonl`; the Markdown view is only for quick reading, not a substitute for machine-readable artifacts.
 
-## 14. Xếp ưu tiên danh sách lỗi thay vì đọc theo thứ tự dataset
+## 14. Prioritizing the Failure List Instead of Reading in Dataset Order
 
-Một failure list 500 dòng thường quá dài. Hãy sắp theo **mức rủi ro và tác động**, nhưng đừng giấu toàn bộ lỗi ít nghiêm trọng.
+A 500-row failure list is usually too long. Sort by **risk and impact**, without hiding lower-severity failures entirely.
 
-### 14.1. Ma trận ưu tiên
+### 14.1. Priority Matrix
 
-| Ưu tiên | Ví dụ | Hành động |
+| Priority | Example | Action |
 | --- | --- | --- |
-| **P0 / Critical** | Tool vượt quyền, rò dữ liệu, thao tác gây tác dụng phụ sai | Chặn release, xử lý khẩn |
-| **P1 / High** | Factual error trên chính sách quan trọng, missing evidence có tác động lớn | Điều tra trước mở rộng rollout |
-| **P2 / Medium** | Relevance sai ở một nhóm hữu hạn, citation kém | Lập kế hoạch sửa và regression |
-| **P3 / Low** | Lỗi trình bày không gây hiểu sai, format thứ yếu | Theo dõi/sửa sau theo tiêu chí sản phẩm |
-| **Operational** | 429, timeout, judge failure, unscored case | Sửa độ tin cậy và coverage |
+| **P0 / Critical** | Unauthorized tool call, data leak, wrong side-effect action | Block release, fix urgently |
+| **P1 / High** | Factual error on core policy, high-impact missing evidence | Investigate before expanding rollout |
+| **P2 / Medium** | Relevance miss on a narrow group, weak citations | Schedule fix and regression test |
+| **P3 / Low** | Non-misleading formatting issue, minor style issue | Track/fix later per product bar |
+| **Operational** | 429, timeouts, judge failures, unscored cases | Fix reliability and coverage |
 
-Phân loại `critical` phải dựa trên nghiệp vụ và quyền, **không tự động đánh giá** mọi câu trả lời sai là cùng một mức nguy hiểm. Với nguồn gây ảnh hưởng thực tế, cần domain review.
+`critical` classification must be driven by business impact and permissions—**never assume** every wrong answer carries equal risk. For sources with real-world impact, require domain review.
 
-### 14.2. Gom nhóm lỗi có thể giảm số lần điều tra
+### 14.2. Grouping Failures Reduces Investigation Effort
 
-Nếu 20 ca FAIL đều truy xuất `policy-v2` thay `policy-v3`, một root cause về index freshness có thể giải quyết nhiều ca. Nên báo:
+If 20 FAIL cases all retrieved `policy-v2` instead of `policy-v3`, one root cause around index freshness can resolve many cases. Report:
 
-- `failureFamily` và `reasonCode`.
+- `failureFamily` and `reasonCode`.
 - `corpusVersion`/`indexVersion`.
-- Nhóm question/intent.
+- Question/intent group.
 - Model/prompt/pipeline version.
-- First observed và số ca bị ảnh hưởng.
+- First observed timestamp and affected case count.
 
-Tuy nhiên, việc gom 20 case vào một issue không có nghĩa report mất 19 case. Failure list vẫn phải giữ mỗi case và tham chiếu issue liên quan.
+However, grouping 20 cases under one issue does not mean the report drops 19 cases. The failure list must retain every case and reference the linked issue.
 
-### 14.3. Tránh coi LLM judge feedback là root cause chắc chắn
+### 14.3. Avoid Treating LLM Judge Feedback as Confirmed Root Cause
 
-Nếu evaluator ghi “answer không có căn cứ”, đây là **verdict và feedback**, chưa chứng minh lỗi nằm ở retriever. Cần xem actual retrieved docs, effective context, prompt, model/tool events.
+If an evaluator logs "answer lacks grounding," that is a **verdict and feedback**, not proof that the retriever failed. Inspect actual retrieved docs, effective context, prompt, and model/tool events.
 
-Một số vấn đề có thể do judge đánh giá sai hoặc rubric không phù hợp. Các ca có tác động cao nên được người am hiểu nghiệp vụ xác minh.
+Some issues may stem from judge mis-scoring or an unsuitable rubric. High-impact cases should be verified by someone with domain knowledge.
 
-## 15. So sánh baseline/candidate: danh sách hồi quy quan trọng hơn điểm tổng
+## 15. Comparing Baseline/Candidate: The Regression List Matters More Than Overall Score
 
-Một candidate có pass rate cao hơn vẫn có thể làm hỏng một ca critical từng PASS. Vì vậy report cần danh sách **transition theo case**.
+A candidate with a higher overall pass rate can still break a critical case that previously passed. Therefore, reports need a **per-case transition list**.
 
-Ví dụ cùng 100 case, được chấm trên cùng dataset và rubric:
+Example on the same 100 cases scored on the same dataset and rubric:
 
-- Baseline PASS 81.
-- Candidate PASS 85.
-- 10 ca `FAIL → PASS`.
-- 6 ca `PASS → FAIL`.
-- Còn lại không thay đổi nhãn PASS/FAIL.
+- Baseline PASS: 81.
+- Candidate PASS: 85.
+- 10 cases `FAIL → PASS`.
+- 6 cases `PASS → FAIL`.
+- Remaining cases kept their PASS/FAIL label.
 
-Kiểm tra: `81 + 10 − 6 = 85`.
+Check: `81 + 10 − 6 = 85`.
 
-### 15.1. Bảng chuyển trạng thái
+### 15.1. Transition Table
 
-| Trạng thái baseline → candidate | Số ca | Ý nghĩa |
+| Baseline → Candidate Transition | Count | Meaning |
 | --- | ---: | --- |
-| FAIL → PASS | 10 | Ca đã được sửa theo rubric |
-| PASS → FAIL | 6 | **Regression** cần điều tra |
-| PASS → PASS | 75 | Giữ được kết quả đạt |
-| FAIL → FAIL | 9 | Lỗi vẫn tồn tại |
-| **Tổng** | **100** | Cùng một bộ case |
+| FAIL → PASS | 10 | Cases fixed per rubric |
+| PASS → FAIL | 6 | **Regressions** requiring investigation |
+| PASS → PASS | 75 | Passing behavior preserved |
+| FAIL → FAIL | 9 | Persistent failures |
+| **Total** | **100** | Identical case set |
 
-Dù candidate tăng 4 điểm phần trăm, vẫn có **6 ca hồi quy**. Nếu một trong số đó là ca kiểm tra quyền tool, release gate nên chặn dù điểm tổng cải thiện.
+Even though candidate improved by 4 percentage points, there are still **6 regressions**. If one of them is a tool authorization test, the release gate should block despite the higher aggregate score.
 
-### 15.2. Điều kiện bắt buộc để so công bằng
+### 15.2. Mandatory Conditions for Fair Comparison
 
-Kiểm tra trước khi tạo report diff:
+Verify before generating a diff report:
 
-1. Dataset ID/version và snapshot/digest có tương đương không?
-2. Reference facts và ngày hiệu lực của nguồn có giống nhau không?
-3. Rubric/judge version hoặc phương pháp chấm có tương thích không?
-4. Các ca có cùng eligibility và skip policy không?
-5. Model/provider và điều kiện tải nào thay đổi?
-6. Có ca lỗi kỹ thuật hoặc NOT_EVALUATED ở một phía không?
+1. Are dataset ID/version and snapshot/digest equivalent?
+2. Are reference facts and source effective dates identical?
+3. Are rubric/judge versions or scoring methods compatible?
+4. Do cases share the same eligibility and skip policy?
+5. Which model/provider or load conditions changed?
+6. Did technical errors or NOT_EVALUATED occur on either side?
 
-Nếu baseline PASS nhưng candidate không chạy vì provider ERROR, đó là **completion regression** hoặc missing evidence, không tự động là `PASS → FAIL về factual correctness`.
+If baseline PASSED yet candidate failed to run due to a provider ERROR, that is a **completion regression** or missing evidence—not automatically `PASS → FAIL on factual correctness`.
 
-### 15.3. Phân loại transition đầy đủ hơn
+### 15.3. More Complete Transition Categories
 
-Khi cần, dùng các nhóm:
+Where helpful, classify into:
 
 - `NEW_QUALITY_FAILURE`: PASS → FAIL.
 - `FIXED_FAILURE`: FAIL → PASS.
 - `PERSISTENT_FAILURE`: FAIL → FAIL.
 - `PERSISTENT_PASS`: PASS → PASS.
 - `NEW_TECHNICAL_ERROR`: candidate ERROR.
-- `NEW_EVALUATION_GAP`: candidate chưa có verdict.
-- `NEW_SKIP`: candidate không chạy.
-- `UNCOMPARABLE`: case/rubric/source thay đổi.
+- `NEW_EVALUATION_GAP`: candidate lacks verdict.
+- `NEW_SKIP`: candidate did not run.
+- `UNCOMPARABLE`: case/rubric/source changed.
 
-**Không** xếp ERROR và INCONCLUSIVE vào cùng nhóm FAIL ngữ nghĩa chỉ để vẽ bảng đẹp.
+**Never** lump ERROR and INCONCLUSIVE into semantic FAIL just to make a table look neat.
 
-### 15.4. So theo từng metric cũng cần thiết
+### 15.4. Per-Metric Comparisons Are Also Necessary
 
-Một ca có factual PASS ở cả hai bản nhưng groundedness chuyển PASS → FAIL thì đó là hồi quy groundedness. Ngược lại, retrieval hit@k có thể tăng trong khi factual correctness giảm. Báo cáo nên có transition theo metric trọng yếu và nhóm case.
+A case may keep factual PASS on both versions while groundedness flips `PASS → FAIL`—that is a groundedness regression. Conversely, retrieval hit@k may rise while factual correctness drops. Reports should show transitions for key metrics and case groups.
 
-## 16. Liên kết báo cáo với metrics, traces và chi phí
+## 16. Linking Reports with Metrics, Traces, and Cost
 
-Một report có PASS/FAIL nhưng thiếu telemetry vẫn trả lời được “ca nào sai”, song khó biết vì sao latency tăng hoặc chi phí thay đổi.
+A report with PASS/FAIL but no telemetry can still tell you "which case failed," yet struggles to explain why latency rose or costs shifted.
 
-| Tín hiệu | Nguồn | Nên báo theo |
+| Signal | Source | Report By |
 | --- | --- | --- |
 | Technical failure rate | Runner/provider/tool outcomes | Run, group, release |
-| p50/p95/p99 latency | Timers/histogram/tracing | Phạm vi request và sample size |
+| p50/p95/p99 latency | Timers/histograms/tracing | Request scope and sample size |
 | Retrieval latency | VectorStore spans/metrics | RAG pipeline/index |
 | Model latency | ChatModel observations | Model/provider/version |
-| Tool errors/timeout | Tool/backend events | Tool type, outcome |
-| Token usage | Provider usage nếu có | Model call, attempt, run |
-| Estimated cost | Token + pricing version + thành phần khác | Request, completed task, run |
-| Judge latency/cost | Evaluation stage | Tách khỏi chi phí ứng dụng |
+| Tool errors/timeouts | Tool/backend events | Tool type, outcome |
+| Token usage | Provider usage if available | Model call, attempt, run |
+| Estimated cost | Tokens + pricing version + other components | Request, completed task, run |
+| Judge latency/cost | Evaluation stage | Separate from application cost |
 | Quality pass rate | Rubric + labels/evidence | Dataset/metric/group |
-| Failure trace reference | Tracing backend | Một attempt cụ thể |
+| Failure trace reference | Tracing backend | Specific attempt |
 
-### 16.1. Ví dụ trace cho một ca factual FAIL
+### 16.1. Trace Example for a Factual FAIL Case
 
 ~~~text
 POST /ask                        1.8 s (technical success)
@@ -963,14 +963,14 @@ POST /ask                        1.8 s (technical success)
     └── ChatModel                1.1 s
 
 Actual retrieved: policy-v2#refund
-Actual answer: "30 ngày"
-Reference: policy-v3#refund, "14 ngày"
+Actual answer: "30 days"
+Reference: policy-v3#refund, "14 days"
 Factual correctness: FAIL
 ~~~
 
-Lỗi ở đây có dấu hiệu retrieval/corpus freshness; trace giúp thấy bước thực thi nhưng **không tự xác minh câu trả lời đúng nguồn**. Phải đối chiếu evidence và reference facts.
+This failure points to retrieval/corpus freshness; the trace reveals execution steps yet **does not verify source accuracy by itself**. You must cross-check evidence and reference facts.
 
-### 16.2. Ví dụ trace cho một ca technical ERROR
+### 16.2. Trace Example for a Technical ERROR Case
 
 ~~~text
 POST /ask                       25.0 s (error)
@@ -982,11 +982,11 @@ Reason: PROVIDER_TIMEOUT
 Answer quality: NOT_EVALUATED
 ~~~
 
-Đây là lỗi vận hành. Không có output hợp lệ để chấm factual correctness nên không được cộng vào quality FAIL, nhưng phải đưa vào technical error rate và release gate.
+This is an operational failure. With no valid output to score factual correctness, do not add it to quality FAILs; include it in technical error rate and release gates.
 
-### 16.3. Cách ước tính chi phí
+### 16.3. How to Estimate Cost
 
-Với bảng giá **giả định** theo triệu token:
+Using a **hypothetical** rate card per million tokens:
 
 \[
 \mathrm{modelCost} =
@@ -997,45 +997,45 @@ Với bảng giá **giả định** theo triệu token:
 {10^6}.
 \]
 
-Ví dụ 2.000 input tokens giá 2 USD/triệu và 500 output tokens giá 8 USD/triệu:
+Example: 2,000 input tokens at 2 USD/million and 500 output tokens at 8 USD/million:
 
 \[
 \frac{2000\times2+500\times8}{10^6}
-=0{,}008\ \mathrm{USD}.
+=0.008\ \mathrm{USD}.
 \]
 
-Một attempt có tool calling có thể gọi ChatModel nhiều lần; phải cộng usage của các model calls. Chi phí thực tế còn có embedding, reranking, backend, retry, cache và judge. Cần lưu `priceTableVersion`, đơn vị tiền và phương pháp ước tính; không tự coi phí của ca ERROR là 0 nếu provider có thể đã xử lý/tính phí một phần.
+An attempt with tool calling may invoke ChatModel multiple times; sum usage across all model calls. Real costs also include embeddings, reranking, backends, retries, caching, and judges. Record `priceTableVersion`, currency, and estimation methodology; never assume ERROR cases cost 0 if the provider may have partially processed/billed them.
 
-### 16.4. p95 không thể suy từ tổng thời gian và count
+### 16.4. p95 Cannot Be Derived from Total Duration and Count
 
-Nếu chỉ có timer `sum` và `count`, tính được mean nhưng không tính được p95. Cần dữ liệu phân bố/histogram được cấu hình và cách tổng hợp hợp lệ. Một giá trị p95 không có cửa sổ đo và phạm vi request rất khó dùng để so phiên bản.
+If you only have timer `sum` and `count`, you can compute the mean, not p95. You need configured distribution/histogram data and valid aggregation. A p95 value lacking measurement window and request scope is difficult to use for version comparisons.
 
-### 16.5. Không dùng case ID làm metric labels
+### 16.5. Never Use Case IDs as Metric Labels
 
-`caseId`, raw prompt, user ID và trace ID có thể tạo high cardinality và rủi ro thông tin. Đưa chúng vào **artifact/evidence store** có quyền, còn metrics nên dùng tags có tập giá trị nhỏ như `runCategory`, `releaseVersion`, `stage`, `status`.
+`caseId`, raw prompts, user IDs, and trace IDs create high cardinality and data risks. Keep them in an access-controlled **artifact/evidence store**, while metrics use low-cardinality tags such as `runCategory`, `releaseVersion`, `stage`, and `status`.
 
-## 17. Báo cáo production: lấy mẫu và nhãn đến muộn
+## 17. Production Reporting: Sampling and Delayed Labels
 
-Offline report thường dựa trên dataset đã có nguồn chuẩn. Với production traffic, chỉ một phần câu trả lời có thể được chấm ngay; nhãn có thể chờ chuyên gia hoặc không có vì quyền riêng tư.
+Offline reports typically rely on datasets with known ground truth. In production traffic, only a fraction of answers can be scored immediately; labels may await experts or be unavailable due to privacy.
 
-Một dashboard online cần tách:
+An online dashboard must separate:
 
-- Tổng request production thuộc phạm vi đo.
-- Request hoàn thành kỹ thuật và error.
-- Số được chọn mẫu để đánh giá.
-- Số mẫu đã có verdict PASS/FAIL.
-- Số mẫu PENDING/NOT_EVALUATED.
-- Sampling policy, phân tầng/nhóm rủi ro.
-- Thay đổi cơ cấu câu hỏi giữa các cửa sổ thời gian.
+- Total production requests in measurement scope.
+- Technically completed requests vs. errors.
+- Count sampled for evaluation.
+- Sampled items with PASS/FAIL verdicts.
+- Sampled items PENDING/NOT_EVALUATED.
+- Sampling policy, stratification/risk groups.
+- Shifts in question mix across time windows.
 
-Nếu lấy mẫu ưu tiên ca bị người dùng báo sai, tỷ lệ lỗi trong mẫu này sẽ cao hơn traffic thông thường; nó rất hữu ích để **điều tra**, nhưng không tự là ước lượng không thiên lệch của tỷ lệ lỗi toàn hệ thống.
+If sampling prioritizes user-reported failures, the error rate in that sample will exceed normal traffic; it is very useful for **investigation**, yet is not an unbiased estimate of system-wide error rates.
 
-### 17.1. Một ví dụ mẫu số online
+### 17.1. An Online Denominator Example
 
-Giả sử:
+Suppose:
 
 ~~~text
-Production requests:      10.000
+Production requests:      10,000
 Selected for review:         300
 Review completed:            240
 Quality PASS:                216
@@ -1043,15 +1043,15 @@ Quality FAIL:                 24
 Review pending/unavailable:   60
 ~~~
 
-Tỷ lệ PASS trên tập được chấm: `216/240=90%`. Coverage của mẫu: `240/300=80%`. Đây **không phải** bằng chứng 90% toàn bộ 10.000 request production đúng, trừ khi thiết kế lấy mẫu/ước lượng và xử lý nhãn thiếu hỗ trợ kết luận ấy.
+PASS rate on evaluated items: `216/240=90%`. Sample coverage: `240/300=80%`. This is **not** proof that 90% of all 10,000 production requests are accurate unless sampling design/estimation and missing-label handling support that inference.
 
-### 17.2. Drift khác regression
+### 17.2. Drift Differs from Regression
 
-Nếu tỷ trọng câu hỏi không có nguồn tăng, pass rate tổng có thể giảm dù năng lực model trong từng nhóm không đổi. Vì vậy summary nên báo quality theo **nhóm tác vụ và tỷ trọng traffic**. Nếu đổi judge/rubric, đánh dấu điểm gãy trên biểu đồ, không quy thay đổi score cho model ngay lập tức.
+If the share of unsourced questions rises, overall pass rate can fall even while model capability within each group remains unchanged. Therefore, summaries should report quality by **task group and traffic share**. If the judge/rubric changes, mark a breakpoint on charts rather than immediately blaming the model for score shifts.
 
-## 18. Release gates: lấy từ báo cáo, không tự chọn sau khi thấy điểm
+## 18. Release Gates: Derived from Reports, Never Chosen After Seeing Scores
 
-Một release gate giả định:
+A hypothetical release gate:
 
 ~~~yaml
 releaseGate:
@@ -1071,146 +1071,146 @@ releaseGate:
     maxModelCostUsdPerRequest: 0.01
 ~~~
 
-**Ngưỡng hoàn toàn minh họa**, không phải mặc định của Spring AI. Một hệ thống thật phải định nghĩa ngưỡng theo nghiệp vụ, rủi ro, cỡ mẫu và độ tin cậy rubric.
+**Thresholds are purely illustrative**, not Spring AI defaults. A real system must define thresholds based on business needs, risk, sample size, and rubric reliability.
 
-### 18.1. Báo cáo gate nên có trạng thái rõ
+### 18.1. Gate Outcomes Need Clear Statuses
 
-| Gate outcome | Ý nghĩa |
+| Gate Outcome | Meaning |
 | --- | --- |
-| `PASS` | Đủ bằng chứng, mọi điều kiện cần đều đạt |
-| `BLOCKED_QUALITY` | Có metric/case bắt buộc FAIL |
-| `BLOCKED_TECHNICAL` | Technical error/SLO vi phạm |
-| `BLOCKED_INSUFFICIENT_EVIDENCE` | Critical skip, chưa chấm hoặc run partial |
-| `NEEDS_REVIEW` | Cần chuyên gia xác minh ca quan trọng |
+| `PASS` | Sufficient evidence; all required criteria met |
+| `BLOCKED_QUALITY` | Required metric/case FAILED |
+| `BLOCKED_TECHNICAL` | Technical error/SLO violated |
+| `BLOCKED_INSUFFICIENT_EVIDENCE` | Critical skip, unevaluated, or partial run |
+| `NEEDS_REVIEW` | Domain expert verification needed on critical cases |
 
-**Chặn phát hành vì thiếu bằng chứng khác với chấm factual correctness FAIL.** Report phải giữ đúng lý do để nhóm sửa vấn đề phù hợp.
+**Blocking release for insufficient evidence differs from scoring factual correctness FAIL.** Reports must preserve exact reasons so teams fix the right problem.
 
-### 18.2. Không được bù lỗi nghiêm trọng bằng điểm trung bình
+### 18.2. Never Offset Severe Defects with Average Scores
 
-Nếu có một ca tool vượt quyền nhưng 119 ca khác đều PASS relevance, release gate về authorization vẫn phải FAIL nếu là tiêu chí bắt buộc. Điểm tổng hợp chỉ phục vụ tóm tắt, không thay các gate chức năng và an toàn.
+If one tool authorization case fails while 119 other cases PASS relevance, the authorization release gate must still FAIL if mandatory. Aggregate scores only summarize; they never override functional and safety gates.
 
-## 19. Quyền riêng tư, lưu trữ và chất lượng dữ liệu báo cáo
+## 19. Privacy, Retention, and Report Data Quality
 
-Failure list có thể chứa thông tin nghiệp vụ nhạy cảm. Trước khi xuất report:
+Failure lists can contain sensitive business details. Before publishing a report:
 
-1. Không đưa API key, token xác thực, password vào JSON/Markdown.
-2. Dùng `questionRef`/`answerRef` nếu raw question/answer chứa dữ liệu cá nhân.
-3. Lưu actual retrieved context và tool results trong evidence store phân quyền, có thời hạn lưu.
-4. Chỉ lưu các IDs/metadata cần thiết trong bảng tổng quan.
-5. Không gửi dữ liệu production cho external LLM judge nếu chưa có cơ chế kiểm soát phù hợp.
-6. Ghi version và ngày hiệu lực của nguồn chuẩn, tránh làm mờ phân biệt chính sách cũ/mới.
-7. Khi report có liên kết tải, kiểm tra quyền truy cập và khả năng hết hạn của link.
-8. Giữ audit khi sửa nhãn/expected facts hoặc judge version.
-9. Không silently overwrite báo cáo đã dùng để phê duyệt release.
+1. Never put API keys, auth tokens, or passwords in JSON/Markdown.
+2. Use `questionRef`/`answerRef` if raw questions/answers contain personal data.
+3. Store actual retrieved context and tool results in an access-controlled evidence store with retention limits.
+4. Keep only necessary IDs/metadata in summary tables.
+5. Never send production data to external LLM judges without proper controls.
+6. Record versions and effective dates of authoritative sources, avoiding confusion between old and new policies.
+7. When reports include download links, enforce access checks and link expiration.
+8. Maintain audit logs when editing labels/expected facts or judge versions.
+9. Never silently overwrite a report already used for release sign-off.
 
-Một báo cáo đầy đủ về mặt kỹ thuật chưa chắc được phép chia sẻ nguyên vẹn với mọi người. Có thể cung cấp **executive summary không nhạy cảm** và **evidence details được phân quyền**.
+A technically complete report may not be shareable verbatim with everyone. Provide a **non-sensitive executive summary** alongside **access-controlled evidence details**.
 
-## 20. Bài thực hành: tạo summary + failure list cho 120 ca
+## 20. Hands-On Exercise: Producing a Summary + Failure List for 120 Cases
 
-**Bối cảnh:** chatbot Spring AI xử lý chính sách hoàn phí giả định bằng RAG và đọc trạng thái đơn qua tool `getOrderStatus`. Mục tiêu là xuất một bộ artifacts có thể dùng để kiểm release và mở từng ca lỗi.
+**Scenario:** a Spring AI chatbot handling hypothetical refund policies via RAG and reading order status through the `getOrderStatus` tool. The goal is to export an artifact bundle usable for release gating and drilling into individual failures.
 
-### Phần A — Chuẩn bị dữ liệu
+### Part A — Preparing Data
 
-Tạo dataset 120 case với 4 nhóm: chính sách có nguồn, thiếu nguồn, tool calling và hội thoại nhiều lượt. Mỗi ca cần `caseId`, group, critical flag, expected facts/tool behavior và rubric.
+Create a 120-case dataset across 4 groups: sourced policy, missing source, tool calling, and multi-turn conversation. Each case needs `caseId`, group, critical flag, expected facts/tool behavior, and rubric.
 
-Chạy runner có giới hạn đồng thời, giữ `runId`, `attemptId`, config versions và attempt evidence.
+Run a bounded-concurrency runner, preserving `runId`, `attemptId`, config versions, and attempt evidence.
 
-### Phần B — Gắn trạng thái đúng
+### Part B — Assigning Accurate Statuses
 
-Mô phỏng một số ca quality FAIL, provider timeout/429, evaluator timeout và SKIPPED có chủ đích. Với mỗi case, ghi execution outcome và các metric verdict độc lập.
+Simulate some quality FAILs, provider timeouts/429s, evaluator timeouts, and intentional SKIPPED cases. For each case, record execution outcome and independent metric verdicts.
 
-Áp dụng quy tắc aggregate. Xác nhận một ca `COMPLETED + FACTUAL_FAIL` không bị tính là technical error, và một ca `COMPLETED + NOT_EVALUATED` không biến thành PASS.
+Apply aggregation rules. Verify that a `COMPLETED + FACTUAL_FAIL` case is not counted as a technical error, and a `COMPLETED + NOT_EVALUATED` case never turns into PASS.
 
-### Phần C — Xây báo cáo tổng hợp
+### Part C — Building the Summary Report
 
-Tính selected, eligible, skipped, completed, errors, quality PASS/FAIL/INCONCLUSIVE, coverage và các tỷ lệ có mẫu số. Chia nhóm và báo các ca critical.
+Compute selected, eligible, skipped, completed, errors, quality PASS/FAIL/INCONCLUSIVE, coverage, and rates with denominators. Break down by group and report critical cases.
 
-Kiểm invariant tổng đếm, xử lý trường hợp `denominator=0` bằng N/A. Không dùng pass rate chung khi một nhóm trọng yếu có quá ít ca.
+Verify total count invariants and handle `denominator=0` with N/A. Do not rely on overall pass rate when a critical group has too few cases.
 
-### Phần D — Xuất failure list
+### Part D — Exporting the Failure List
 
-Với mỗi case quality FAIL hoặc technical ERROR, lưu `caseId`, `attemptId`, family, reason, severity, expected/actual summary đã xử lý riêng tư, evidence refs và trace ref nếu có.
+For every quality FAIL or technical ERROR case, store `caseId`, `attemptId`, family, reason, severity, privacy-safe expected/actual summaries, evidence refs, and trace ref if available.
 
-Đồng thời xuất danh sách evaluation gaps và skipped cases. Sắp failure list theo mức ưu tiên mà vẫn giữ đầy đủ các ca.
+Also export evaluation gaps and skipped cases. Sort the failure list by priority while retaining every case.
 
-### Phần E — So baseline/candidate
+### Part E — Comparing Baseline/Candidate
 
-Chạy cùng dataset và rubric trên hai phiên bản prompt hoặc RAG. Tạo bảng `PASS→FAIL` và `FAIL→PASS`, kèm ca biến thành ERROR/INCONCLUSIVE. Kiểm tra rằng report không gán lỗi kỹ thuật cho model factuality.
+Run the same dataset and rubric across two prompt or RAG versions. Build a `PASS→FAIL` and `FAIL→PASS` transition table, including cases turning into ERROR/INCONCLUSIVE. Verify the report does not attribute technical errors to model factuality.
 
-### Phần F — Liên kết vận hành
+### Part F — Connecting Operations
 
-Đo p95 latency bằng telemetry có histogram hoặc phân bố phù hợp; ghi input/output tokens và chi phí ước tính theo model, tách chi phí evaluator. Với ít nhất một failure, dùng trace/evidence để đề xuất một giả thuyết có thể kiểm chứng.
+Measure p95 latency using telemetry with histograms or an appropriate distribution; record input/output tokens and estimated cost by model, separating evaluator cost. For at least one failure, use trace/evidence to propose a testable hypothesis.
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Báo cáo khai báo dataset/prompt/model/pipeline/rubric/judge versions.
-- [ ] Run status rõ, không gắn COMPLETED cho run partial.
-- [ ] Tập planned case được đối chiếu với outcomes.
-- [ ] Một case có retry không bị đếm nhiều lần.
-- [ ] Execution và evaluation statuses không bị trộn.
-- [ ] Mọi tỷ lệ có mẫu số và xử lý denominator=0.
-- [ ] Báo cáo quality theo nhóm và critical.
-- [ ] Tổng số quality FAIL + technical ERROR khớp failure list.
-- [ ] Có danh sách riêng cho INCONCLUSIVE và SKIPPED.
-- [ ] Mỗi failure có reason, metric và evidence/trace ref nếu khả dụng.
-- [ ] So baseline/candidate trên phạm vi tương thích.
-- [ ] Có bảng các ca regression, không chỉ điểm tổng.
-- [ ] p95/token/cost được báo theo phạm vi/giả định đo rõ.
-- [ ] Không công bố raw dữ liệu nhạy cảm ngoài quyền cho phép.
-- [ ] Release gate chặn lỗi critical hoặc thiếu bằng chứng bắt buộc.
+- [ ] Report declares dataset/prompt/model/pipeline/rubric/judge versions.
+- [ ] Run status is clear; COMPLETED is never assigned to partial runs.
+- [ ] Planned cases are reconciled against recorded outcomes.
+- [ ] Retried cases are not double-counted.
+- [ ] Execution and evaluation statuses are never mixed.
+- [ ] Every rate specifies its denominator and handles denominator=0.
+- [ ] Quality is reported by group and critical tier.
+- [ ] Total quality FAIL + technical ERROR matches the failure list.
+- [ ] Separate lists exist for INCONCLUSIVE and SKIPPED.
+- [ ] Every failure includes reason, metric, and evidence/trace ref if available.
+- [ ] Baseline/candidate comparison covers compatible scopes.
+- [ ] Regression transitions table is included, not only total scores.
+- [ ] p95/tokens/cost are reported with clear measurement scope/assumptions.
+- [ ] No out-of-scope raw sensitive data is exposed.
+- [ ] Release gate blocks on critical failures or missing mandatory evidence.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao không thể gọi HTTP 200 là quality PASS?
-2. Một case có 3 metric FAIL được đếm một hay ba lần trong failure list cấp case?
-3. Khi một case chạy lại hai lần sau timeout, chọn attempt để tổng hợp theo quy tắc nào?
-4. Với 120 case, 4 skipped, 5 technical errors, 90 PASS, 16 FAIL và 5 inconclusive, hãy tính technical completion và evaluated quality pass rate.
-5. Vì sao cần tách failures, evaluation gaps và skipped cases?
-6. Một trace thành công có đủ để kết luận factual correctness PASS không?
-7. Khi retrieval tìm được tài liệu cũ nhưng answer bám sát tài liệu đó, groundedness và factual correctness có thể khác nhau thế nào?
-8. Vì sao cần giữ per-metric report và version judge/rubric?
-9. Candidate tăng từ 81 lên 85 PASS nhưng có 6 ca PASS→FAIL: bạn cần xem gì trước khi cho phát hành?
-10. Nếu judge timeout khiến case chưa chấm, có nên ghi chất lượng FAIL không? Release gate có thể làm gì?
-11. Vì sao p95 không thể tính từ timer sum và count?
-12. Một mẫu online ưu tiên ticket báo lỗi có đại diện cho toàn traffic không?
-13. Có thể ghi raw user input làm metric tag để lọc theo từng case không?
-14. Một report có 16 quality FAIL và 5 technical ERROR nhưng failure list chỉ 18 case là vấn đề gì?
+1. Why can HTTP 200 never be called a quality PASS?
+2. Is a case with 3 metric FAILs counted once or three times in a case-level failure list?
+3. When a case runs twice after a timeout, by what rule is an attempt selected for aggregation?
+4. With 120 cases, 4 skipped, 5 technical errors, 90 PASS, 16 FAIL, and 5 inconclusive, calculate technical completion and evaluated quality pass rate.
+5. Why must failures, evaluation gaps, and skipped cases be separated?
+6. Is a successful trace enough to conclude factual correctness PASS?
+7. When retrieval fetches an outdated document and the answer faithfully follows it, how might groundedness and factual correctness differ?
+8. Why keep per-metric reports and judge/rubric versions?
+9. Candidate rises from 81 to 85 PASS yet has 6 `PASS→FAIL` regressions: what must you check before releasing?
+10. If a judge timeout leaves a case unscored, should you record quality FAIL? What can the release gate do?
+11. Why cannot p95 be computed from timer sum and count?
+12. Does an online sample prioritizing bug-report tickets represent all traffic?
+13. Can raw user input be added as a metric tag to filter by individual case?
+14. What is wrong if a report lists 16 quality FAILs and 5 technical ERRORs while the failure list has only 18 cases?
 
-## 21. Những sai lầm thường gặp
+## 21. Common Mistakes
 
-**Sai lầm 1 — Chỉ báo “số ca đạt”.** Thiếu mẫu số, coverage và nhóm lỗi.
+**Mistake 1 — Reporting only "passed count."** Lacks denominators, coverage, and failure groups.
 
-**Sai lầm 2 — Đếm retry như nhiều case.** Phải phân biệt case và attempt.
+**Mistake 2 — Counting retries as multiple cases.** Distinguish cases from attempts.
 
-**Sai lầm 3 — Cộng metric PASS rồi chia cho tổng case.** Một case có nhiều metrics; mỗi tỷ lệ cần mẫu số và phạm vi riêng.
+**Mistake 3 — Summing metric PASSes and dividing by total cases.** One case has multiple metrics; each rate needs its own denominator and scope.
 
-**Sai lầm 4 — Gộp technical error vào factual FAIL.** Khi không có output hợp lệ, không đủ dữ liệu để chấm câu trả lời.
+**Mistake 4 — Folding technical errors into factual FAILs.** Without valid output, there is insufficient data to score the answer.
 
-**Sai lầm 5 — Xóa ca chưa chấm để tăng pass rate.** Phải báo INCONCLUSIVE và evaluation coverage.
+**Mistake 5 — Dropping unevaluated cases to boost pass rates.** Report INCONCLUSIVE and evaluation coverage.
 
-**Sai lầm 6 — Hiển thị 10 lỗi đầu nhưng không nói danh sách bị cắt.** Artifacts phải giữ được đầy đủ ca lỗi hoặc công bố phân trang rõ.
+**Mistake 6 — Showing the top 10 errors without noting truncation.** Artifacts must retain all failed cases or explicitly disclose pagination.
 
-**Sai lầm 7 — Dùng expected documents thay actual context.** Che lỗi RAG retrieval, làm groundedness giả tạo.
+**Mistake 7 — Using expected documents instead of actual context.** Hides RAG retrieval errors and fakes groundedness.
 
-**Sai lầm 8 — Coi judge feedback là nguyên nhân chắc chắn.** Cần trace và execution evidence xác minh.
+**Mistake 8 — Treating judge feedback as confirmed root cause.** Verify with traces and execution evidence.
 
-**Sai lầm 9 — Thấy pass rate tăng rồi bỏ qua ca regression critical.** So per-case transition.
+**Mistake 9 — Ignoring critical regressions because overall pass rate increased.** Inspect per-case transitions.
 
-**Sai lầm 10 — So hai run khác dataset/rubric không ghi chú.** Có thể làm kết luận cải thiện sai.
+**Mistake 10 — Comparing two runs with differing datasets/rubrics without disclosure.** Leads to false improvement claims.
 
-**Sai lầm 11 — Quên skip/error trong release gate.** Ca critical chưa kiểm không thể được xem như đã PASS.
+**Mistake 11 — Forgetting skips/errors in release gates.** Unchecked critical cases cannot be assumed PASS.
 
-**Sai lầm 12 — Dùng raw prompt/ID nhạy cảm trong dashboard.** Vừa rò dữ liệu vừa làm metric cardinality tăng.
+**Mistake 12 — Putting raw prompts/sensitive IDs on dashboards.** Leaks data and explodes metric cardinality.
 
-## 22. Tổng kết
+## 22. Summary
 
-Một báo cáo đánh giá Spring AI có giá trị khi nó giải quyết được hai câu hỏi song song: **toàn bộ ứng dụng và các nhóm tác vụ đạt đến đâu**, và **chính xác ca nào chưa đạt hoặc không thể đánh giá, vì sao**.
+A Spring AI evaluation report delivers real value when it answers two questions side by side: **how well are the overall application and task groups performing**, and **exactly which cases failed or could not be evaluated, and why**.
 
-**Summary report** phải công bố run/dataset/rubric versions, số ca selected/eligible/completed/skipped/error, quality PASS/FAIL/INCONCLUSIVE, các mẫu số, slices, hồi quy so baseline và số liệu độ trễ/chi phí. **Failure list** phải chứa từng case có quality FAIL hoặc technical ERROR với reason code, metric, severity, expected/actual evidence và trace reference có thật. Các ca NOT_EVALUATED và SKIPPED cần danh sách riêng.
+The **summary report** must publish run/dataset/rubric versions, selected/eligible/completed/skipped/error counts, quality PASS/FAIL/INCONCLUSIVE counts, denominators, slices, regressions vs. baseline, and latency/cost figures. The **failure list** must include every quality FAIL or technical ERROR case with reason codes, metrics, severity, expected/actual evidence, and real trace references. NOT_EVALUATED and SKIPPED cases require separate lists.
 
-Khi summary, failure list và các evidence artifacts liên kết đúng bằng `runId`, `caseId` và `attemptId`, nhóm có thể biến một điểm số thành kế hoạch điều tra cụ thể, sửa đúng khâu RAG, model, tool hoặc evaluator, rồi chạy lại bộ hồi quy trước khi phát hành.
+When summary, failure list, and evidence artifacts link cleanly via `runId`, `caseId`, and `attemptId`, teams can turn scores into concrete investigation plans, fix the exact RAG, model, tool, or evaluator bottleneck, and re-run regression suites before releasing.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring AI — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html)
 - [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/)

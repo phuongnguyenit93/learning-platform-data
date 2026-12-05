@@ -1,78 +1,78 @@
-# Các môđun lõi, tích hợp terminal, cấu hình tự động và kiểm thử
+# Core Modules, Terminal Integration, Auto-Configuration, and Testing
 
-Spring Shell bổ sung mô hình ứng dụng dòng lệnh vào hệ sinh thái Spring. Thay vì tự đọc từng dòng từ `System.in`, tách token, chuyển kiểu đối số và quản lý vòng lặp nhập lệnh, ứng dụng có thể khai báo command dưới dạng bean Spring. Framework đảm nhiệm việc đăng ký, phân tích cú pháp, gọi command, nhận dữ liệu từ terminal và ghi kết quả ra màn hình.
+Spring Shell brings a command-line application model into the Spring ecosystem. Instead of manually reading lines from `System.in`, tokenizing input, converting argument types, and managing an input loop, an application can declare commands as Spring beans. The framework handles registration, parsing, command invocation, terminal input, and writing output to the screen.
 
-Để tổ chức một ứng dụng Spring Shell có thể bảo trì, cần hiểu bốn phần liên kết với nhau: môđun lõi xử lý command, lớp tích hợp terminal, cơ chế tự cấu hình của Spring Boot và bộ công cụ kiểm thử. Các phần này cũng thay đổi đáng kể giữa dòng 3.x và 4.x, vì vậy lựa chọn phiên bản và dependency cần được thực hiện cùng nhau.
+To organize a maintainable Spring Shell application, you need to understand four interconnected parts: the core command-processing module, the terminal integration layer, Spring Boot auto-configuration, and the testing toolkit. These parts also changed significantly between 3.x and 4.x, so version selection and dependency configuration should be decided together.
 
-## 1. Phiên bản và khả năng tương thích
+## 1. Versions and Compatibility
 
-Spring Shell đi theo các thế hệ Spring Framework và Spring Boot tương ứng. Dòng Spring Shell 4 được xây dựng trên Spring Framework 7 và yêu cầu Spring Boot 4 trở lên khi tích hợp với Spring Boot. Dự án vẫn dùng Spring Boot 3 nên tiếp tục chọn dòng Spring Shell 3.4.x tương thích với phiên bản Boot đang có. Không nên nâng riêng Spring Shell lên 4.x khi ứng dụng vẫn đang ở Boot 3.
+Spring Shell follows the corresponding Spring Framework and Spring Boot generations. The Spring Shell 4 line is built on Spring Framework 7 and requires Spring Boot 4 or higher when integrated with Spring Boot. Projects still using Spring Boot 3 should continue selecting the Spring Shell 3.4.x line compatible with their Boot version. Do not upgrade Spring Shell alone to 4.x while the application remains on Boot 3.
 
-Tại thời điểm cập nhật bài học, tài liệu chính thức liệt kê Spring Shell 4.0.4 và 3.4.3 trong các bản ổn định. Trước khi nâng cấp, hãy kiểm tra trang phát hành và ma trận tương thích của phiên bản cụ thể thay vì sao chép số phiên bản từ một dự án khác.
+At the time this lesson was updated, the official documentation lists Spring Shell 4.0.4 and 3.4.3 among stable releases. Before upgrading, check the release page and compatibility matrix for your exact version rather than copying version numbers from another project.
 
-Những thay đổi đáng chú ý khi chuyển từ 3.x sang 4.x:
+Notable changes when moving from 3.x to 4.x:
 
-| Khu vực | Spring Shell 3.x | Spring Shell 4.x |
+| Area | Spring Shell 3.x | Spring Shell 4.x |
 |---|---|---|
-| Tích hợp Spring Boot | Các phần lõi còn gắn với tích hợp Boot | `spring-shell-core` độc lập với Spring Boot; ứng dụng Boot dùng starter hoặc `spring-shell-core-autoconfigure` |
-| Terminal | JLine gắn chặt hơn với cách tổ chức môđun cũ | `spring-shell-core` không phụ thuộc JLine; thêm `spring-shell-jline` nếu cần terminal JLine |
-| Command annotation | Các annotation mới đã có; nhóm annotation cũ được duy trì trong giai đoạn chuyển tiếp | `@ShellComponent`, `@ShellMethod`, `@ShellOption` và các annotation cũ liên quan đã bị loại bỏ; dùng `@Component`, `@Command`, `@Argument`, `@Option` |
-| Môđun lệnh dựng sẵn | Có các môđun riêng như `spring-shell-standard` và `spring-shell-standard-commands` | Các môđun này được hợp nhất vào `spring-shell-core` |
-| Bảng và giao diện terminal | Có môđun `spring-shell-table` riêng | Phần bảng được chuyển vào `spring-shell-jline` |
-| Auto-configuration | Tên môđun `spring-shell-autoconfigure` | Đổi tên thành `spring-shell-core-autoconfigure` |
+| Spring Boot integration | Core components remained coupled to Boot integration | `spring-shell-core` is independent of Spring Boot; Boot apps use a starter or `spring-shell-core-autoconfigure` |
+| Terminal | JLine was more tightly coupled to the older module structure | `spring-shell-core` does not depend on JLine; add `spring-shell-jline` if a JLine terminal is needed |
+| Command annotations | New annotations existed; legacy annotations were retained during transition | `@ShellComponent`, `@ShellMethod`, `@ShellOption`, and related legacy annotations were removed; use `@Component`, `@Command`, `@Argument`, `@Option` |
+| Built-in command modules | Separate modules such as `spring-shell-standard` and `spring-shell-standard-commands` | These modules were merged into `spring-shell-core` |
+| Tables and terminal UI | Separate `spring-shell-table` module | Table support moved into `spring-shell-jline` |
+| Auto-configuration | Module named `spring-shell-autoconfigure` | Renamed to `spring-shell-core-autoconfigure` |
 
-Khi nâng cấp, nên đưa ứng dụng lên bản vá mới nhất của dòng 3.4.x trước, xử lý cảnh báo API đã deprecated, sau đó mới chuyển dependency và mã nguồn sang 4.x. Ngoài việc đổi annotation, cần rà soát package import, cấu hình terminal, môđun bảng, test annotation và cách build native image.
+When upgrading, bring the application to the latest patch release of the 3.4.x line first, address deprecated API warnings, and only then move dependencies and source code to 4.x. Beyond changing annotations, audit package imports, terminal configuration, the table module, test annotations, and native image builds.
 
-## 2. Các môđun chính và trách nhiệm
+## 2. Core Modules and Responsibilities
 
-Spring Shell được chia thành các môđun để ứng dụng chỉ cần kéo vào phần chức năng mà nó sử dụng. Tên môđun dưới đây mô tả cách tổ chức của dòng 4.x.
+Spring Shell is split into modules so an application only pulls in the capabilities it uses. The module names below describe the 4.x organization.
 
-| Môđun hoặc starter | Trách nhiệm | Khi nào cần |
+| Module or Starter | Responsibility | When Needed |
 |---|---|---|
-| `spring-shell-core` | Mô hình command, command parser, command registry, context thực thi, trạng thái thoát và các API lõi | Thành phần nền tảng của mọi ứng dụng Spring Shell |
-| `spring-shell-jline` | Tích hợp JLine: đọc dòng lệnh, chỉnh sửa dòng, lịch sử, gợi ý hoàn thành, tô sáng và các thành phần giao diện terminal | Khi cần trải nghiệm REPL tương tác phong phú |
-| `spring-shell-core-autoconfigure` | Tạo các bean cần thiết cho command registry, shell runner, lệnh chuẩn và cấu hình Spring Shell | Khi tích hợp môđun lõi với Spring Boot mà không dùng starter tiện ích |
-| `spring-shell-test` | API kiểm thử như `ShellTestClient`, `ShellScreen`, `ShellAssertions` và `ShellInputProvider` | Khi cần kiểm thử command và tương tác terminal |
-| `spring-shell-test-autoconfigure` | Hỗ trợ thiết lập Spring context cho kiểm thử, bao gồm annotation `@ShellTest` | Khi viết kiểm thử Spring Shell theo mô hình Spring Boot |
-| `spring-shell-starter` | Starter gom các dependency cơ bản để tạo ứng dụng Spring Shell | Lựa chọn thuận tiện cho ứng dụng Spring Boot |
-| `spring-shell-starter-jansi`, `spring-shell-starter-jni`, `spring-shell-starter-jna`, `spring-shell-starter-ffm` | Starter chọn provider terminal JLine tương ứng | Khi cần chọn cách JLine truy cập terminal theo môi trường triển khai |
-| `spring-shell-starter-test` | Starter cung cấp các dependency phục vụ kiểm thử | Khi viết test cho ứng dụng dùng Spring Shell starter |
+| `spring-shell-core` | Command model, command parser, command registry, execution context, exit status, and core APIs | Foundational component of every Spring Shell application |
+| `spring-shell-jline` | JLine integration: line reading, line editing, history, completion suggestions, highlighting, and terminal UI components | When a rich interactive REPL experience is needed |
+| `spring-shell-core-autoconfigure` | Creates beans needed for the command registry, shell runner, standard commands, and Spring Shell configuration | When integrating the core module with Spring Boot without a convenience starter |
+| `spring-shell-test` | Testing APIs such as `ShellTestClient`, `ShellScreen`, `ShellAssertions`, and `ShellInputProvider` | When testing commands and terminal interactions |
+| `spring-shell-test-autoconfigure` | Supports setting up the Spring context for testing, including the `@ShellTest` annotation | When writing Spring Shell tests in the Spring Boot style |
+| `spring-shell-starter` | Starter bundling basic dependencies for creating a Spring Shell application | Convenient default for Spring Boot applications |
+| `spring-shell-starter-jansi`, `spring-shell-starter-jni`, `spring-shell-starter-jna`, `spring-shell-starter-ffm` | Starters selecting the corresponding JLine terminal provider | When choosing how JLine accesses the terminal per deployment environment |
+| `spring-shell-starter-test` | Starter providing dependencies for testing | When writing tests for an application using a Spring Shell starter |
 
-Điểm quan trọng của thiết kế 4.x là `spring-shell-core` không bắt buộc ứng dụng phải dùng Spring Boot hoặc JLine. Ứng dụng có thể dùng API lõi với `java.io.Console`; khi cần Spring Boot thì thêm auto-configuration hoặc starter, còn khi cần trải nghiệm terminal dựa trên JLine thì thêm `spring-shell-jline` hay starter provider phù hợp.
+A key aspect of the 4.x design is that `spring-shell-core` does not require Spring Boot or JLine. An application can use the core API with `java.io.Console`; add auto-configuration or a starter when Spring Boot is needed, and add `spring-shell-jline` or an appropriate provider starter when a JLine-based terminal experience is required.
 
-Các starter Spring Shell đã đưa `spring-boot-starter` vào dependency graph. Vì vậy, khi dùng một starter Spring Shell, thường không cần khai báo thêm `spring-boot-starter` chỉ để khởi tạo ứng dụng.
+Spring Shell starters already bring `spring-boot-starter` into the dependency graph. Therefore, when using a Spring Shell starter, you generally do not need to declare `spring-boot-starter` separately just to bootstrap the application.
 
-## 3. Kiến trúc xử lý một command
+## 3. Command Processing Architecture
 
-Một phiên shell nhận dữ liệu từ bàn phím hoặc từ đối số tiến trình. `ShellRunner` điều phối chế độ chạy, `CommandParser` phân tích cú pháp và `CommandRegistry` cung cấp danh sách command đã đăng ký. Sau đó framework chuyển giá trị đối số sang kiểu Java, gọi phương thức command hoặc đối tượng `Command`, rồi đưa kết quả về đầu ra terminal.
+A shell session receives input from the keyboard or from process arguments. `ShellRunner` coordinates the execution mode, `CommandParser` parses the syntax, and `CommandRegistry` provides the list of registered commands. The framework then converts argument values to Java types, invokes the command method or `Command` object, and sends the result to terminal output.
 
 ```mermaid
 flowchart TD
-    A[Người dùng hoặc process arguments] --> B[Terminal và input provider]
+    A[User or process arguments] --> B[Terminal and input provider]
     B --> C[ShellRunner]
     C --> D[CommandParser]
     D <--> E[CommandRegistry]
     D --> F[Command target]
-    F --> G[Service và nghiệp vụ ứng dụng]
+    F --> G[Services and application business logic]
     G --> F
-    F --> H[Kết quả và trạng thái thực thi]
-    H --> I[Output writer và terminal]
+    F --> H[Result and execution status]
+    H --> I[Output writer and terminal]
 ```
 
-Các thành phần đảm nhiệm những nhiệm vụ khác nhau:
+Each component handles distinct responsibilities:
 
-- **Terminal và input provider** nhận ký tự, dòng lệnh hoặc dữ liệu được cung cấp từ script. Provider quyết định cách chương trình làm việc với terminal của hệ điều hành.
-- **`ShellRunner`** chạy vòng lặp tương tác hoặc thực thi command theo chế độ không tương tác. Mỗi application context chỉ có một `ShellRunner` hoạt động.
-- **`CommandParser`** tách tên command, subcommand, option và argument; áp dụng quy tắc trích dẫn, chuyển kiểu và chuẩn bị dữ liệu cho command target.
-- **`CommandRegistry`** lưu tập command mà ứng dụng có thể gọi. Registry mặc định được tạo từ các command bean trong Spring context và có thể được tùy chỉnh hoặc đăng ký command động.
-- **Command target** là phương thức được đánh dấu bằng annotation hoặc một bean triển khai API `Command`. Phần này nên điều phối lời gọi tới service thay vì chứa toàn bộ nghiệp vụ.
-- **Output writer và terminal** hiển thị kết quả. Với command annotation, giá trị trả về của phương thức được ghi ra output; với command lập trình trực tiếp, có thể ghi qua `CommandContext.outputWriter()`.
+- **Terminal and input provider** reads characters, command lines, or data supplied by scripts. The provider determines how the program interacts with the operating system's terminal.
+- **`ShellRunner`** runs the interactive loop or executes commands in non-interactive mode. Each application context has only one active `ShellRunner`.
+- **`CommandParser`** extracts the command name, subcommands, options, and arguments; applies quoting rules; performs type conversion; and prepares data for the command target.
+- **`CommandRegistry`** stores the set of commands callable by the application. The default registry is populated from command beans in the Spring context and can be customized or updated dynamically.
+- **Command target** is an annotated method or a bean implementing the `Command` API. This layer should delegate calls to services rather than containing all business logic itself.
+- **Output writer and terminal** displays results. For annotated commands, the method's return value is written to output; for programmatic commands, output can be written through `CommandContext.outputWriter()`.
 
-Việc tách lớp này giúp command không phải tự quản lý terminal. Cùng một nghiệp vụ có thể được gọi từ shell tương tác, lệnh chạy một lần trong script hoặc kiểm thử tự động.
+This separation keeps commands from managing the terminal directly. The same business logic can be invoked from an interactive shell, a one-off script command, or automated tests.
 
-### 3.1. Hai cách đăng ký command
+### 3.1. Two Ways to Register Commands
 
-Mô hình annotation phù hợp với phần lớn ứng dụng. Đặt các phương thức command trong một bean Spring, sau đó dùng `@Command` để khai báo tên và mô tả. Trong ứng dụng Spring Boot, auto-configuration tự xử lý việc đăng ký các command bean.
+The annotation model fits most applications. Place command methods inside a Spring bean, then use `@Command` to declare the name and description. In a Spring Boot application, auto-configuration handles registering command beans automatically.
 
 ```java
 import org.springframework.stereotype.Component;
@@ -83,30 +83,30 @@ import org.springframework.shell.core.command.annotation.Option;
 @Component
 class GreetingCommands {
 
-    @Command(name = "greet", description = "Chào một người dùng", group = "Lời chào")
+    @Command(name = "greet", description = "Greet a user", group = "Greetings")
     public String greet(
-            @Argument(index = 0, description = "Tên người dùng", defaultValue = "bạn") String name,
-            @Option(shortName = 's', longName = "suffix", description = "Hậu tố lời chào", defaultValue = "!") String suffix) {
-        return "Xin chào " + name + suffix;
+            @Argument(index = 0, description = "User name", defaultValue = "friend") String name,
+            @Option(shortName = 's', longName = "suffix", description = "Greeting suffix", defaultValue = "!") String suffix) {
+        return "Hello " + name + suffix;
     }
 }
 ```
 
-Người dùng có thể gọi:
+Users can invoke:
 
 ```text
 shell:> greet
-Xin chào bạn!
+Hello friend!
 
 shell:> greet Lan --suffix=!!!
-Xin chào Lan!!!
+Hello Lan!!!
 ```
 
-`@Argument` mô tả giá trị theo vị trí, còn `@Option` mô tả giá trị có tên. Có thể đặt option ở dạng `--key=value`, `--key value`, `-k=value` hoặc `-k value`. Khi giá trị chứa khoảng trắng, đặt nó trong dấu nháy đơn hoặc nháy kép. Nên ưu tiên option có tên cho tham số dễ gây nhầm lẫn hoặc có khả năng thay đổi thứ tự.
+`@Argument` describes positional values, whereas `@Option` describes named values. Options can be passed as `--key=value`, `--key value`, `-k=value`, or `-k value`. When a value contains spaces, wrap it in single or double quotes. Prefer named options for parameters that are easy to confuse or whose order might change.
 
-Với ứng dụng Spring không dùng Spring Boot, cần dùng `@EnableCommand` trên lớp cấu hình để bật đăng ký các lớp chứa phương thức `@Command`. Trong ứng dụng Spring Boot dùng auto-configuration, không cần thêm annotation này.
+For Spring applications not using Spring Boot, place `@EnableCommand` on a configuration class to enable registration of classes containing `@Command` methods. In a Spring Boot application using auto-configuration, you do not need to add this annotation.
 
-Mô hình lập trình trực tiếp phù hợp khi command được tạo động, cần logic đăng ký riêng hoặc không phù hợp với phương thức annotation:
+The programmatic model fits when commands are generated dynamically, require custom registration logic, or do not fit annotated methods:
 
 ```java
 @Bean
@@ -114,27 +114,27 @@ Command statusCommand() {
     return Command.builder()
             .name("status")
             .execute(context -> {
-                context.outputWriter().println("Ứng dụng đang sẵn sàng.");
+                context.outputWriter().println("Application is ready.");
             });
 }
 ```
 
-Chọn một mô hình theo nhu cầu của từng command. Với command thông thường, annotation giúp mã dễ đọc; với command cần điều khiển cách thực thi ở mức thấp, bean `Command` cho phép tùy biến trực tiếp hơn.
+Choose a model according to each command's needs. For typical commands, annotations keep code readable; for commands needing low-level execution control, a `Command` bean allows more direct customization.
 
-## 4. Tích hợp terminal với JLine
+## 4. Terminal Integration with JLine
 
-Terminal không chỉ là nơi in văn bản. Một ứng dụng tương tác cần xử lý con trỏ, phím mũi tên, phím xóa, lịch sử lệnh, màu ANSI, kích thước màn hình và tín hiệu từ terminal. Tự triển khai tất cả các hành vi này bằng `System.in` và `System.out` rất dễ phát sinh khác biệt giữa Windows, Linux, macOS, terminal tích hợp IDE và môi trường CI.
+A terminal is not just a place to print text. An interactive application needs to handle the cursor, arrow keys, backspace/delete keys, command history, ANSI colors, screen dimensions, and terminal signals. Implementing all of these behaviors directly with `System.in` and `System.out` easily leads to discrepancies across Windows, Linux, macOS, IDE-integrated terminals, and CI environments.
 
-JLine cung cấp lớp trừu tượng để Spring Shell làm việc với terminal. Khi JLine được đưa vào classpath, Spring Shell có thể dùng `JLineShellRunner`, `LineReader`, parser, completer và highlighter. Trải nghiệm tương tác có thể bao gồm:
+JLine provides the abstraction layer for Spring Shell to work with terminals. When JLine is on the classpath, Spring Shell can use `JLineShellRunner`, `LineReader`, parsers, completers, and highlighters. The interactive experience can include:
 
-- Chỉnh sửa dòng lệnh bằng các phím điều hướng và phím xóa.
-- Lưu và duyệt lịch sử command.
-- Hoàn thành tên command, option và giá trị phù hợp khi người dùng nhấn Tab.
-- Tô sáng cú pháp hoặc thành phần của dòng lệnh.
-- Hiển thị prompt và giao diện terminal tương tác.
-- Dùng các thành phần TUI để tạo lựa chọn, biểu mẫu hoặc luồng tương tác nhiều bước.
+- Editing command lines with navigation and deletion keys.
+- Storing and browsing command history.
+- Completing command names, options, and valid values when the user presses Tab.
+- Highlighting syntax or components of the command line.
+- Rendering prompts and interactive terminal interfaces.
+- Using TUI components to build selections, forms, or multi-step interactive flows.
 
-Spring Shell cung cấp các starter để chọn provider JLine:
+Spring Shell provides starters for selecting the JLine provider:
 
 | Starter | Provider |
 |---|---|
@@ -143,15 +143,15 @@ Spring Shell cung cấp các starter để chọn provider JLine:
 | `spring-shell-starter-jna` | JLine JNA |
 | `spring-shell-starter-ffm` | JLine FFM |
 
-Các provider hướng tới cùng mục tiêu nhưng có khác biệt về cách truy cập chức năng native và yêu cầu môi trường. FFM sử dụng Foreign Function and Memory API và yêu cầu JDK 22 trở lên. Khi dùng provider này, có thể cần cấp quyền native access cho JVM bằng tùy chọn `--enable-native-access=ALL-UNNAMED`. Hãy chọn provider dựa trên JDK, hệ điều hành và cách đóng gói thực tế của ứng dụng.
+These providers share the same goal but differ in how they access native capabilities and their environment requirements. FFM uses the Foreign Function and Memory API and requires JDK 22 or higher. When using this provider, you may need to grant native access to the JVM with the `--enable-native-access=ALL-UNNAMED` option. Choose a provider based on your JDK, operating system, and actual application packaging.
 
-Nếu ứng dụng không có JLine, Spring Shell 4 có thể dùng `SystemShellRunner` với `java.io.Console`. Với starter có JLine, chế độ tương tác sử dụng `JLineShellRunner`. Có thể thay đổi prompt qua `PromptProvider` hoặc tùy chỉnh cấu hình terminal qua `TerminalCustomizer` khi yêu cầu của ứng dụng vượt quá cấu hình mặc định.
+If an application does not include JLine, Spring Shell 4 can use `SystemShellRunner` with `java.io.Console`. With a JLine starter, interactive mode uses `JLineShellRunner`. You can customize the prompt via `PromptProvider` or adjust terminal settings via `TerminalCustomizer` when your application's requirements go beyond the defaults.
 
-## 5. Auto-configuration và cấu hình ứng dụng
+## 5. Auto-Configuration and Application Configuration
 
-Trong ứng dụng Spring Boot, starter giúp Spring Shell tự tạo các bean nền tảng. Khi ứng dụng khởi động, auto-configuration thiết lập command registry, parser, shell runner, các command chuẩn và cấu hình liên quan. Một `ApplicationRunner` có tên `springShellApplicationRunner` gọi shell runner đã được chọn.
+In a Spring Boot application, starters let Spring Shell automatically create foundational beans. When the application starts, auto-configuration sets up the command registry, parser, shell runner, standard commands, and related properties. An `ApplicationRunner` named `springShellApplicationRunner` invokes the selected shell runner.
 
-Ví dụ dependency Maven cho một ứng dụng dùng Spring Shell 4.0.4:
+Example Maven dependencies for an application using Spring Shell 4.0.4:
 
 ```xml
 <properties>
@@ -174,9 +174,9 @@ Ví dụ dependency Maven cho một ứng dụng dùng Spring Shell 4.0.4:
 </dependencies>
 ```
 
-Nếu muốn chọn provider JLine cụ thể, dùng starter provider phù hợp với môi trường thay cho starter cơ bản. Giữ các dependency Spring Shell cùng một phiên bản để tránh nạp các API không tương thích.
+If you want to select a specific JLine provider, use the starter matching your environment instead of the basic starter. Keep all Spring Shell dependencies on the same version to avoid loading incompatible APIs.
 
-Lớp khởi động Spring Boot có thể giữ cấu trúc thông thường:
+The Spring Boot entry-point class can keep its standard structure:
 
 ```java
 @SpringBootApplication
@@ -188,9 +188,9 @@ public class ShellApplication {
 }
 ```
 
-Các command bean trong package được component scan sẽ được đăng ký tự động. Những lệnh chuẩn như `help`, `clear`, `version` và `script` cũng được cấu hình qua auto-configuration; có thể bật hoặc tắt từng lệnh bằng property tương ứng.
+Command beans within component-scanned packages are registered automatically. Standard commands such as `help`, `clear`, `version`, and `script` are also configured via auto-configuration; each command can be enabled or disabled with its corresponding property.
 
-Ví dụ cấu hình trong `application.yml`:
+Example configuration in `application.yml`:
 
 ```yaml
 spring:
@@ -210,37 +210,37 @@ spring:
         enabled: true
 ```
 
-Một số property thường dùng:
+Commonly used properties:
 
-| Property | Tác dụng |
+| Property | Effect |
 |---|---|
-| `spring.shell.interactive.enabled` | Chọn shell tương tác hay không tương tác; mặc định là `true` |
-| `spring.shell.debug.enabled` | Bật thông tin debug, bao gồm stack trace khi command lỗi trong chế độ tương tác |
-| `spring.shell.command.help.enabled` | Bật hoặc tắt command `help` |
-| `spring.shell.command.clear.enabled` | Bật hoặc tắt command `clear` |
-| `spring.shell.command.version.enabled` | Bật hoặc tắt command `version` |
-| `spring.shell.command.script.enabled` | Bật hoặc tắt command `script` |
+| `spring.shell.interactive.enabled` | Selects interactive or non-interactive shell; defaults to `true` |
+| `spring.shell.debug.enabled` | Enables debug information, including stack traces when commands fail in interactive mode |
+| `spring.shell.command.help.enabled` | Enables or disables the `help` command |
+| `spring.shell.command.clear.enabled` | Enables or disables the `clear` command |
+| `spring.shell.command.version.enabled` | Enables or disables the `version` command |
+| `spring.shell.command.script.enabled` | Enables or disables the `script` command |
 
-Ở chế độ tương tác, người dùng nhập nhiều command liên tiếp cho đến khi thoát. Ở chế độ không tương tác, ứng dụng nhận command từ đối số tiến trình, thực thi rồi kết thúc. Chế độ này phù hợp cho cron, pipeline CI/CD, script triển khai và các tác vụ tự động:
+In interactive mode, users enter multiple commands sequentially until exiting. In non-interactive mode, the application receives a command from process arguments, executes it, and terminates. This mode suits cron jobs, CI/CD pipelines, deployment scripts, and automated tasks:
 
 ```bash
 java -jar catalog-cli.jar --spring.shell.interactive.enabled=false greet Lan
 ```
 
-Không nên để ứng dụng chờ prompt tương tác trong pipeline tự động. Hãy đặt `spring.shell.interactive.enabled=false` cho cấu hình chạy batch hoặc kiểm thử end-to-end chạy một command từ đối số tiến trình.
+Do not leave the application waiting at an interactive prompt in an automated pipeline. Set `spring.shell.interactive.enabled=false` for batch runs or end-to-end tests that execute a command from process arguments.
 
-## 6. Kiểm thử ứng dụng Spring Shell
+## 6. Testing Spring Shell Applications
 
-Kiểm thử command cần xác minh cả phần xử lý nghiệp vụ lẫn cách người dùng tương tác với shell. Nên chia kiểm thử theo lớp:
+Command testing needs to verify both business logic and how users interact with the shell. Divide tests into layers:
 
-1. **Unit test cho service** xác minh quy tắc nghiệp vụ, truy cập dữ liệu và xử lý lỗi mà không khởi động terminal.
-2. **Command test** xác minh tên command, phân tích option/argument, chuyển kiểu, thông báo lỗi và output hiển thị.
-3. **Interactive test** xác minh prompt, lịch sử, nhập dữ liệu bổ sung, phím điều khiển và cập nhật màn hình.
-4. **End-to-end test** khởi động ứng dụng như một tiến trình để kiểm tra cấu hình, dependency và cách command được gọi từ đối số tiến trình.
+1. **Service unit tests** verify business rules, data access, and error handling without starting a terminal.
+2. **Command tests** verify command names, option/argument parsing, type conversion, error messages, and displayed output.
+3. **Interactive tests** verify prompts, history, follow-up input, control keys, and screen updates.
+4. **End-to-end tests** start the application as a process to verify configuration, dependencies, and command invocation from process arguments.
 
-Spring Shell cung cấp `ShellTestClient` để gửi command và đọc nội dung màn hình. `ShellScreen` đại diện cho phần hiển thị, còn `ShellAssertions` cung cấp assertion cho nội dung đó. `@ShellTest` thiết lập context kiểm thử cho ứng dụng Spring Boot.
+Spring Shell provides `ShellTestClient` to send commands and read screen contents. `ShellScreen` represents the display output, while `ShellAssertions` provides assertions for that content. `@ShellTest` sets up the test context for a Spring Boot application.
 
-Ví dụ kiểm thử command `greet`:
+Example test for the `greet` command:
 
 ```java
 @ShellTest
@@ -254,16 +254,16 @@ class GreetingCommandsTests {
     void greetsTheGivenName() throws Exception {
         ShellScreen screen = client.sendCommand("greet Lan --suffix=?");
 
-        ShellAssertions.assertThat(screen).containsText("Xin chào Lan?");
+        ShellAssertions.assertThat(screen).containsText("Hello Lan?");
     }
 }
 ```
 
-`ShellTestClient` cũng giúp kiểm tra command không tồn tại và các trường hợp lỗi đầu vào. Với command cần đọc thêm dữ liệu trong lúc chạy, dùng `ShellInputProvider` để cấp trước nội dung nhập vào thay vì chờ người kiểm thử gõ trực tiếp.
+`ShellTestClient` also helps test non-existent commands and invalid input cases. For commands that read additional input during execution, use `ShellInputProvider` to pre-supply input rather than waiting for interactive typing.
 
-Với kiểm thử tương tác, tạo một interactive session, gửi chuỗi phím hoặc command, rồi đợi màn hình đạt trạng thái mong đợi. Có thể dùng Awaitility để chờ kết quả vì cập nhật màn hình terminal có thể diễn ra bất đồng bộ. Khi kiểm tra, ưu tiên nội dung văn bản mà người dùng nhìn thấy thay vì so sánh toàn bộ chuỗi escape ANSI, bởi định dạng terminal có thể khác nhau theo hệ điều hành và provider.
+For interactive tests, create an interactive session, send key sequences or commands, and wait for the screen to reach the expected state. You can use Awaitility to await results because terminal screen updates may occur asynchronously. When asserting, prefer checking visible text content over comparing full ANSI escape sequences, as terminal formatting can vary across operating systems and providers.
 
-Kiểm thử end-to-end có thể dùng `@SpringBootTest` và `OutputCaptureExtension` của Spring Boot. Tắt chế độ tương tác để tiến trình không chờ nhập liệu:
+End-to-end tests can use Spring Boot's `@SpringBootTest` and `OutputCaptureExtension`. Disable interactive mode so the process does not wait for input:
 
 ```java
 @SpringBootTest(
@@ -277,43 +277,43 @@ class ShellApplicationEndToEndTests {
 
     @Test
     void printsTheCommandOutput(CapturedOutput output) {
-        assertThat(output).contains("Xin chào Lan!");
+        assertThat(output).contains("Hello Lan!");
     }
 }
 ```
 
-Không nên dùng end-to-end test cho mọi trường hợp. `ShellTestClient` thuận tiện hơn khi cần kiểm tra nhiều command trong cùng test class; end-to-end test phù hợp để xác minh ứng dụng thực sự khởi động và nhận đúng đối số tiến trình.
+Do not use end-to-end tests for every scenario. `ShellTestClient` is more convenient when testing multiple commands in the same test class; end-to-end tests are suited for verifying that the application actually boots and receives process arguments properly.
 
-## 7. Lỗi thường gặp và cách xử lý
+## 7. Common Issues and How to Resolve Them
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra hoặc khắc phục |
+| Symptom | Common Cause | How to Check or Fix |
 |---|---|---|
-| Command không xuất hiện trong `help` | Lớp command không phải Spring bean, nằm ngoài component scan hoặc bị `excludeFilters` loại bỏ | Kiểm tra `@Component`, package scan và cấu hình đăng ký command |
-| Ứng dụng Spring không dùng Boot không nhận command annotation | Chưa bật đăng ký command target | Dùng `@EnableCommand` trên lớp cấu hình |
-| Không có lịch sử hoặc hoàn thành lệnh | JLine/provider không có trong classpath hoặc starter chưa phù hợp | Kiểm tra dependency JLine và chọn starter provider phù hợp |
-| Kiểm thử bị treo chờ nhập liệu | Shell vẫn chạy ở chế độ tương tác | Đặt `spring.shell.interactive.enabled=false` cho kiểm thử chạy từ process arguments |
-| Giá trị có dấu cách bị tách thành nhiều đối số | Giá trị chưa được đặt trong dấu nháy | Dùng dấu nháy đơn hoặc kép quanh giá trị |
-| Command hoạt động trên máy phát triển nhưng lỗi ở CI | Khác biệt terminal, quyền native hoặc JDK | Kiểm tra provider, TTY, phiên bản JDK và quyền native access |
-| Không biên dịch được sau khi nâng lên 4.x | Còn dùng annotation cũ hoặc import package cũ | Chuyển sang `@Command`, `@Argument`, `@Option` và cập nhật package theo API 4.x |
-| Ứng dụng Boot 3 gặp lỗi tương thích khi dùng Shell 4 | Chọn sai dòng phiên bản | Dùng Spring Shell 3.4.x phù hợp với Boot 3 hoặc nâng toàn bộ nền tảng lên Boot 4 trước |
+| Command does not appear in `help` | Command class is not a Spring bean, is outside component scan, or is excluded by `excludeFilters` | Check `@Component`, package scanning, and command registration configuration |
+| Non-Boot Spring app does not detect annotated commands | Command target registration is not enabled | Add `@EnableCommand` on a configuration class |
+| No command history or completion | JLine/provider is missing from the classpath or the starter is unsuitable | Check the JLine dependency and choose an appropriate provider starter |
+| Tests hang waiting for input | Shell is still running in interactive mode | Set `spring.shell.interactive.enabled=false` for tests running from process arguments |
+| Value containing spaces is split into multiple arguments | Value is not enclosed in quotes | Wrap the value in single or double quotes |
+| Command works on dev machine but fails in CI | Differences in terminal, native permissions, or JDK | Check the provider, TTY, JDK version, and native access permissions |
+| Fails to compile after upgrading to 4.x | Still using legacy annotations or old package imports | Switch to `@Command`, `@Argument`, `@Option`, and update packages per the 4.x API |
+| Boot 3 app hits compatibility errors with Shell 4 | Selected the wrong version line | Use Spring Shell 3.4.x compatible with Boot 3, or upgrade the entire platform to Boot 4 first |
 
-Nếu cần biên dịch thành native image bằng GraalVM, cần kiểm tra giới hạn của phiên bản đang dùng. Theo hướng dẫn di trú 4.x, tại thời điểm phát hành 4.0.0, đăng ký command bằng annotation chưa được hỗ trợ cho native compilation; mô hình đăng ký command bằng API lập trình là lựa chọn được hỗ trợ. Các thư viện terminal native cũng có thể yêu cầu metadata hoặc quyền truy cập riêng.
+If you need to compile into a GraalVM native image, check the limitations of the version in use. According to the 4.x migration guide, as of release 4.0.0, annotation-based command registration is not yet supported for native compilation; programmatic command registration is the supported option. Native terminal libraries may also require separate metadata or access permissions.
 
-## 8. Quy trình lựa chọn cấu hình cho một ứng dụng thực tế
+## 8. Configuration Selection Workflow for a Real Application
 
-Khi bắt đầu một dự án CLI mới, có thể thực hiện theo thứ tự sau:
+When starting a new CLI project, follow this sequence:
 
-1. Xác định phiên bản Spring Boot đang dùng, sau đó chọn Spring Shell 3.4.x hoặc 4.0.x theo ma trận tương thích.
-2. Thêm starter Spring Shell và starter kiểm thử cùng phiên bản. Chỉ chọn provider JLine cụ thể khi ứng dụng cần các tính năng terminal tương ứng.
-3. Đặt command trong các bean Spring theo nhóm chức năng; để command gọi service xử lý nghiệp vụ.
-4. Kiểm tra `help`, cách parse argument/option và output trong terminal thực tế.
-5. Cấu hình chế độ tương tác cho người dùng và chế độ không tương tác cho script, CI hoặc tác vụ chạy tự động.
-6. Viết unit test cho service, test command bằng `ShellTestClient`, sau đó thêm end-to-end test cho cách đóng gói và khởi chạy.
-7. Khi nâng cấp phiên bản, rà soát API bị loại bỏ, dependency môđun, provider terminal và test harness trước khi triển khai.
+1. Determine the Spring Boot version in use, then select Spring Shell 3.4.x or 4.0.x according to the compatibility matrix.
+2. Add the Spring Shell starter and test starter of the same version. Select a specific JLine provider only when the application needs the corresponding terminal features.
+3. Organize commands in Spring beans by functional group; let commands invoke services for business logic.
+4. Verify `help`, argument/option parsing, and output in an actual terminal.
+5. Configure interactive mode for human users and non-interactive mode for scripts, CI, or automated jobs.
+6. Write unit tests for services, command tests with `ShellTestClient`, and end-to-end tests for packaging and startup.
+7. When upgrading versions, review removed APIs, module dependencies, terminal providers, and the test harness before deployment.
 
-Một ứng dụng Spring Shell tốt có thể chạy trong terminal tương tác lẫn pipeline tự động, giữ nghiệp vụ trong service Spring thông thường và để framework quản lý phần nhập lệnh, phân tích cú pháp, đăng ký command cùng output. Nắm được ranh giới giữa `spring-shell-core`, JLine, auto-configuration và test support giúp lựa chọn dependency chính xác, xử lý lỗi dễ hơn và nâng cấp phiên bản có kiểm soát.
+A well-designed Spring Shell application runs smoothly in both interactive terminals and automated pipelines, keeps business logic in standard Spring services, and lets the framework manage command input, parsing, registration, and output. Understanding the boundaries between `spring-shell-core`, JLine, auto-configuration, and test support enables accurate dependency choices, easier troubleshooting, and controlled version upgrades.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell – Building and Starters](https://docs.spring.io/spring-shell/reference/building.html)
 - [Spring Shell – Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html)

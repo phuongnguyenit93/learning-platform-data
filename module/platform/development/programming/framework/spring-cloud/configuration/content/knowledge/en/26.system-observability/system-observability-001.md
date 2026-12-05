@@ -1,12 +1,12 @@
-# Theo dõi health của Config Server và các repository
+# Monitoring Config Server and Repository Health
 
-Config Server chỉ hữu ích khi có thể cung cấp đúng Environment cho ứng dụng yêu cầu. Một tiến trình Java đang chạy và trả HTTP 200 ở endpoint health chưa chắc đã đọc được Git repository, truy vấn được database hoặc lấy được secret từ Vault. Vì vậy, cần theo dõi cả sức khỏe của Config Server lẫn khả năng đọc các repository theo những application, profile và label thực tế.
+A Config Server is only useful when it can provide the right Environment to requesting applications. A running Java process returning HTTP 200 on the health endpoint does not guarantee it can read the Git repository, query the database, or retrieve secrets from Vault. Therefore, you need to monitor both the health of the Config Server itself and its ability to read repositories across actual applications, profiles, and labels.
 
-Spring Boot Actuator cung cấp health endpoint; Spring Cloud Config Server bổ sung health indicator để kiểm tra khả năng truy xuất cấu hình từ EnvironmentRepository. Có thể cấu hình các context đại diện để health check kiểm tra đúng repository và phiên bản cấu hình cần phục vụ. Khi đưa vào load balancer hoặc Kubernetes, hãy phân biệt liveness với readiness: backend lỗi thường khiến node không sẵn sàng phục vụ, nhưng không nhất thiết có nghĩa process cần bị khởi động lại.
+Spring Boot Actuator provides health endpoints; Spring Cloud Config Server adds a health indicator to check the ability to retrieve configuration from `EnvironmentRepository`. Representative contexts can be configured so health checks verify the exact repositories and configuration versions that must be served. When integrating with a load balancer or Kubernetes, distinguish liveness from readiness: a backend failure typically renders a node unready to serve traffic, but does not necessarily mean the process needs to be restarted.
 
-## 1. Các lớp cần quan sát
+## 1. Layers to Observe
 
-Health của hệ thống cấu hình gồm nhiều lớp:
+The health of a configuration system spans multiple layers:
 
 ~~~mermaid
 flowchart TD
@@ -22,20 +22,20 @@ flowchart TD
     H --> D
 ~~~
 
-| Lớp | Câu hỏi cần trả lời | Tín hiệu quan sát |
+| Layer | Question to Answer | Observable Signals |
 |---|---|---|
-| Process | JVM và ứng dụng còn hoạt động không? | Liveness, process/JVM metrics |
-| HTTP server | Config Server có nhận request không? | Readiness, request rate, latency, HTTP status |
-| Repository abstraction | Server có tạo được Environment không? | Config Server health indicator |
-| Backend cụ thể | Git, JDBC, Vault hoặc filesystem có truy cập được không? | Health check, backend logs, connection/query metrics |
-| Cấu hình thực tế | Application/profile/label quan trọng có trả đủ property không? | Environment endpoint, metadata, smoke test |
-| Client impact | Các dịch vụ có lấy được cấu hình và khởi động không? | Client logs, startup failures, refresh results |
+| Process | Are the JVM and application still running? | Liveness, process/JVM metrics |
+| HTTP server | Is the Config Server accepting requests? | Readiness, request rate, latency, HTTP status |
+| Repository abstraction | Can the server build an Environment? | Config Server health indicator |
+| Specific backend | Are Git, JDBC, Vault, or the filesystem accessible? | Health checks, backend logs, connection/query metrics |
+| Actual configuration | Do critical applications/profiles/labels return complete properties? | Environment endpoint, metadata, smoke tests |
+| Client impact | Can services fetch configuration and start up? | Client logs, startup failures, refresh results |
 
-Không nên gom tất cả thành một tín hiệu duy nhất. Một Config Server có thể UP nhưng một repository hoặc một label riêng đang lỗi; ngược lại, một backend phụ có thể lỗi nhưng các ứng dụng không sử dụng backend đó vẫn hoạt động bình thường.
+Do not collapse everything into a single signal. A Config Server can be UP while a specific repository or label is failing; conversely, a secondary backend may fail while applications that do not use it continue running normally.
 
-## 2. Thêm Spring Boot Actuator vào Config Server
+## 2. Adding Spring Boot Actuator to Config Server
 
-Config Server cần Actuator để expose health endpoint. Với Maven:
+Config Server needs Actuator to expose health endpoints. With Maven:
 
 ~~~xml
 <dependencies>
@@ -50,7 +50,7 @@ Config Server cần Actuator để expose health endpoint. Với Maven:
 </dependencies>
 ~~~
 
-Ứng dụng Config Server cũng cần bật server mode:
+The Config Server application also needs server mode enabled:
 
 ~~~java
 import org.springframework.boot.SpringApplication;
@@ -67,7 +67,7 @@ public class ConfigServerApplication {
 }
 ~~~
 
-Expose health và info qua HTTP:
+Expose health and info over HTTP:
 
 ~~~yaml
 management:
@@ -80,9 +80,9 @@ management:
       show-details: when-authorized
 ~~~
 
-Actuator chỉ expose một tập endpoint giới hạn theo mặc định. Chỉ thêm endpoint thực sự cần cho monitoring. Không expose `env`, `configprops`, `beans` hoặc endpoint quản trị rộng ra mạng công cộng chỉ để công cụ giám sát đọc được health.
+Actuator only exposes a limited set of endpoints by default. Only add endpoints actually needed for monitoring. Do not expose `env`, `configprops`, `beans`, or broad administrative endpoints to public networks just so a monitoring tool can read health.
 
-Nếu dùng management port hoặc base path riêng, URL health thay đổi theo cấu hình:
+If using a separate management port or base path, the health URL changes according to the configuration:
 
 ~~~yaml
 management:
@@ -95,17 +95,17 @@ management:
         include: health,info
 ~~~
 
-Khi đó endpoint health nằm tại `/manage/health` trên port 9001. Hãy cấu hình load balancer và monitoring dùng đúng port/path; không mặc định mọi deployment đều sử dụng `/actuator/health` trên cổng ứng dụng.
+In that case, the health endpoint resides at `/manage/health` on port 9001. Configure the load balancer and monitoring to use the right port/path; do not assume every deployment uses `/actuator/health` on the application port.
 
-## 3. Đọc health tổng thể
+## 3. Reading Overall Health
 
-Gọi endpoint:
+Call the endpoint:
 
 ~~~bash
 curl --fail https://config-server.internal/actuator/health
 ~~~
 
-Một response thành công có dạng khái niệm:
+A successful response conceptually looks like this:
 
 ~~~json
 {
@@ -124,31 +124,31 @@ Một response thành công có dạng khái niệm:
 }
 ~~~
 
-Danh sách component chính xác phụ thuộc dependency, phiên bản Spring Boot/Spring Cloud và health contributor được đăng ký. Config Server health indicator thường xuất hiện dưới component `configServer`. Nếu health detail bị ẩn, người gọi không được cấp quyền có thể chỉ thấy trạng thái tổng thể.
+The exact component list depends on dependencies, Spring Boot/Spring Cloud versions, and registered health contributors. The Config Server health indicator usually appears under the `configServer` component. If health details are hidden, unauthorized callers may only see the overall status.
 
-`UP` có nghĩa các health contributor được cấu hình đã báo trạng thái tốt tại thời điểm kiểm tra. Nó không chứng minh tất cả application/profile/label trong repository đều hợp lệ, cũng không chứng minh mọi client đã nhận cấu hình mới.
+`UP` means the configured health contributors reported a healthy state at check time. It does not prove every application/profile/label in the repository is valid, nor does it prove every client has received new configuration.
 
-Có thể truy vấn riêng component nếu endpoint và quyền truy cập cho phép:
+You can query an individual component if endpoint settings and access permissions allow:
 
 ~~~bash
 curl --fail https://config-server.internal/actuator/health/configServer
 ~~~
 
-Nếu component ID khác trong phiên bản đang dùng, xem danh sách component trong response health tổng thể và dùng đúng ID được công bố. Không dựa vào một đường dẫn hard-code nếu đã tùy chỉnh health contributor.
+If the component ID differs in the version you use, inspect the component list in the overall health response and use the exact published ID. Do not rely on a hard-coded path if you have customized the health contributor.
 
-## 4. Config Server health indicator kiểm tra điều gì?
+## 4. What Does the Config Server Health Indicator Check?
 
-Spring Cloud Config Server có health indicator cho EnvironmentRepository. Theo mặc định, health indicator thực hiện một lần tra cứu Environment mẫu bằng repository đã cấu hình. Mục đích là xác nhận server có thể tạo Environment từ backend.
+Spring Cloud Config Server includes a health indicator for `EnvironmentRepository`. By default, the health indicator performs a sample Environment lookup using the configured repository. The purpose is to confirm the server can construct an Environment from the backend.
 
-Với Git backend, thao tác này có thể xác nhận repository có thể phục vụ context mẫu từ clone/cache hiện có. Không nên hiểu nó luôn buộc server fetch remote Git mới ở mỗi lần health check. Nếu cần xác nhận commit mới đã đến, hãy kiểm tra metadata `version` hoặc thực hiện smoke test theo label cụ thể.
+With a Git backend, this operation can confirm the repository can serve a sample context from the current local clone/cache. Do not assume it always forces the server to fetch the remote Git repository on every health check. If you need to confirm new commits have arrived, inspect the `version` metadata or run a smoke test against a specific label.
 
-Với JDBC, health check xác nhận truy vấn cấu hình mẫu có thể thực hiện qua repository. Với Vault hoặc composite backend, kết quả phụ thuộc cách EnvironmentRepository tương ứng đọc dữ liệu và xử lý lỗi. Một health check thành công ở context mặc định không đảm bảo mọi path, policy hoặc repository thành phần đều có thể phục vụ tất cả ứng dụng.
+With JDBC, the health check confirms a sample configuration query can execute via the repository. With Vault or a composite backend, the result depends on how the corresponding `EnvironmentRepository` reads data and handles errors. A successful health check on the default context does not guarantee every path, policy, or member repository can serve all applications.
 
-Health indicator hữu ích cho việc phát hiện lỗi backend phổ biến, nhưng cần bổ sung các kiểm tra đại diện cho những cấu hình quan trọng của hệ thống.
+The health indicator is useful for catching common backend failures, but it must be supplemented with representative checks for the system's critical configurations.
 
-## 5. Cấu hình health check theo application, profile và label
+## 5. Configuring Health Checks by Application, Profile, and Label
 
-Có thể khai báo các repository context cần được health indicator kiểm tra. Ví dụ:
+You can declare repository contexts for the health indicator to check. For example:
 
 ~~~yaml
 spring:
@@ -172,22 +172,22 @@ spring:
               label: main
 ~~~
 
-Mỗi entry đại diện một bộ ba application, profile và label mà Config Server cần thử đọc. Tên entry như `orders-production` là tên định danh của phép kiểm tra trong health report; `name` là application được yêu cầu.
+Each entry represents an application, profile, and label triple that Config Server should attempt to read. An entry key like `orders-production` is the check identifier in the health report; `name` is the requested application.
 
-Chọn các context có ý nghĩa vận hành:
+Choose contexts with operational meaning:
 
-- Ứng dụng quan trọng nhất trong production.
-- Profile đang được triển khai thực tế.
-- Label phát hành cần phục vụ.
-- Repository thành phần trong composite nếu chúng có đường truy cập riêng.
+- The most critical applications in production.
+- Profiles actually deployed in practice.
+- Release labels that need to be served.
+- Member repositories in a composite setup if they have separate access paths.
 
-Không cần liệt kê mọi tổ hợp profile và label nếu chúng không mang thêm giá trị chẩn đoán. Quá nhiều health check có thể tăng request backend, làm health endpoint chậm và khiến trạng thái tổng thể nhạy với những context ít quan trọng.
+There is no need to list every profile and label combination if they add no diagnostic value. Too many health checks can increase backend requests, slow down the health endpoint, and make overall status overly sensitive to low-priority contexts.
 
-Tên thuộc tính và khả năng cấu hình chi tiết có thể thay đổi theo release train. Hãy đối chiếu metadata cấu hình của đúng phiên bản Spring Cloud Config trong dự án khi dùng cấu hình health nâng cao.
+Exact property names and detailed configuration options may vary across release trains. Cross-check the configuration metadata of the exact Spring Cloud Config version in your project when using advanced health settings.
 
-## 6. Tắt hoặc điều chỉnh health check
+## 6. Disabling or Tuning Health Checks
 
-Trong một số môi trường, có thể tắt Config Server health indicator:
+In some environments, you can disable the Config Server health indicator:
 
 ~~~yaml
 spring:
@@ -198,18 +198,18 @@ spring:
           enabled: false
 ~~~
 
-Chỉ tắt khi có lý do rõ ràng, ví dụ backend health được giám sát bằng một cơ chế chuyên biệt khác và health contributor hiện tại gây kiểm tra quá tốn kém. Khi tắt, `/actuator/health` có thể vẫn báo UP dù Config Server không đọc được repository. Phải thay thế bằng tín hiệu readiness phù hợp nếu load balancer hoặc orchestrator dựa vào health để quyết định gửi traffic.
+Only disable it with a clear reason, such as when backend health is monitored by another dedicated mechanism and the current health contributor causes overly expensive checks. When disabled, `/actuator/health` may still report UP even if Config Server cannot read the repository. Replace it with an appropriate readiness signal if the load balancer or orchestrator relies on health to route traffic.
 
-Nếu health check chậm, trước hết xem số context được kiểm tra, thời gian truy cập backend, timeout và cache behavior. Không tăng timeout vô hạn hoặc tắt health chỉ để che giấu lỗi kết nối.
+If health checks are slow, first examine the number of checked contexts, backend access duration, timeouts, and cache behavior. Do not set unbounded timeouts or disable health merely to mask connectivity errors.
 
-## 7. Phân biệt liveness và readiness
+## 7. Distinguishing Liveness and Readiness
 
-Hai probe có mục đích khác nhau:
+The two probes serve different purposes:
 
-- **Liveness:** process còn hoạt động và có thể tiếp tục chạy không? Nếu liveness fail, orchestrator có thể restart container.
-- **Readiness:** instance có thể phục vụ request cấu hình ngay lúc này không? Nếu readiness fail, load balancer/orchestrator nên ngừng gửi request mới tới node đó.
+- **Liveness:** Is the process still alive and able to continue running? If liveness fails, the orchestrator may restart the container.
+- **Readiness:** Can the instance serve configuration requests right now? If readiness fails, the load balancer/orchestrator should stop sending new requests to that node.
 
-Bật health probes:
+Enable health probes:
 
 ~~~yaml
 management:
@@ -223,16 +223,16 @@ management:
         enabled: true
 ~~~
 
-Các URL thường dùng:
+Commonly used URLs:
 
 ~~~text
 /actuator/health/liveness
 /actuator/health/readiness
 ~~~
 
-Với Config Server, không nên đưa tất cả phụ thuộc từ xa vào liveness. Nếu Git remote tạm thời mất kết nối, restart liên tục mọi Config Server có thể làm tăng tải và gây mất khả năng phục vụ từ các clone/cache đang dùng được. Có thể đưa kiểm tra repository vào readiness theo yêu cầu hệ thống để node không nhận request mới khi không thể đọc cấu hình cần thiết.
+For Config Server, avoid putting all remote dependencies into liveness. If the Git remote temporarily loses connectivity, continuously restarting every Config Server can increase load and eliminate the ability to serve from usable clones/caches. Repository checks can be added to readiness based on system requirements so a node stops receiving new requests when it cannot read required configuration.
 
-Ví dụ thêm Config Server health contributor vào readiness group:
+Example of adding the Config Server health contributor to the readiness group:
 
 ~~~yaml
 management:
@@ -245,20 +245,20 @@ management:
           include: readinessState,configServer
 ~~~
 
-Tên contributor `configServer` cần được xác nhận từ health response thực tế. Nếu ứng dụng có custom health indicator hoặc phiên bản đặt ID khác, dùng đúng ID. Việc đưa backend vào readiness đồng nghĩa backend gián đoạn có thể làm node bị loại khỏi load balancer; hãy chọn chính sách này dựa trên khả năng phục vụ bằng cache và yêu cầu nhất quán.
+The `configServer` contributor name should be confirmed from the actual health response. If the application has custom health indicators or a version assigns a different ID, use the exact ID. Including the backend in readiness means a backend outage can remove nodes from the load balancer; choose this policy based on cache-serving capability and consistency requirements.
 
-## 8. Theo dõi Git repository
+## 8. Monitoring Git Repositories
 
-Với Git backend, cần theo dõi cả khả năng đọc clone cục bộ và trạng thái đồng bộ với remote:
+With a Git backend, monitor both the readability of the local clone and synchronization status with the remote:
 
-- Clone-on-start có thành công không?
-- Repository có branch/tag/commit label cần phục vụ không?
-- Credential đọc repository còn hợp lệ không?
-- Remote Git có timeout, rate limit hoặc lỗi TLS không?
-- Mỗi Config Server replica đang phục vụ commit nào?
-- Clone/cache có bị hỏng hoặc thiếu dung lượng không?
+- Did clone-on-start succeed?
+- Does the repository have the branch/tag/commit label that needs to be served?
+- Are repository read credentials still valid?
+- Is the Git remote experiencing timeouts, rate limits, or TLS errors?
+- Which commit is each Config Server replica serving?
+- Is the clone/cache corrupted or out of disk space?
 
-Ví dụ cấu hình Git:
+Example Git configuration:
 
 ~~~yaml
 spring:
@@ -272,53 +272,53 @@ spring:
           refresh-rate: 30
 ~~~
 
-`refresh-rate` điều khiển khoảng thời gian tối thiểu giữa các lần refresh repository theo cơ chế Git backend của phiên bản đang dùng; giá trị `0` thường yêu cầu fetch mỗi lần truy cập. Cân nhắc tải lên Git remote và độ trễ cập nhật trước khi chọn. Đừng giả định health check luôn ép refresh remote.
+`refresh-rate` controls the minimum interval between repository refreshes according to the Git backend mechanism of the version in use; a value of `0` typically requests a fetch on every access. Weigh load on the Git remote and update latency before choosing a value. Do not assume health checks always force a remote refresh.
 
-Environment response có thể chứa metadata như `version` khi backend cung cấp. Gọi endpoint đại diện:
+The Environment response can contain metadata such as `version` when provided by the backend. Call a representative endpoint:
 
 ~~~bash
 curl --fail \
   https://config-server.internal/orders-service/prod/release-2026.11
 ~~~
 
-So sánh `version`, `label`, `profiles` và các property source giữa các replica. Nếu dùng tag hoặc commit SHA bất biến, việc xác minh nhất quán dễ dự đoán hơn so với branch luôn thay đổi.
+Compare `version`, `label`, `profiles`, and property sources across replicas. Using immutable tags or commit SHAs makes verifying consistency much more predictable than using mutable branches.
 
-## 9. Theo dõi JDBC, Vault, native và composite repositories
+## 9. Monitoring JDBC, Vault, Native, and Composite Repositories
 
-Health check cần phản ánh cách backend thực sự được sử dụng:
+Health checks should reflect how each backend is actually used:
 
-| Backend | Kiểm tra nên có | Rủi ro cần theo dõi |
+| Backend | Recommended Checks | Risks to Monitor |
 |---|---|---|
-| JDBC | Truy vấn context đại diện, connection pool, schema | DB failover, timeout, replica lag, thiếu row |
-| Vault | Xác thực bằng identity của Config Server, đọc path được phép | Token/lease hết hạn, policy đổi, TLS hoặc Vault cluster lỗi |
-| Native filesystem | Đọc file đại diện, kiểm tra mount và quyền | Volume mất kết nối, file thiếu, rollout không atomic |
-| Composite | Kiểm tra từng nguồn thành phần và kết quả hợp nhất | Một backend lỗi, thứ tự ưu tiên thay đổi, dữ liệu không đồng bộ |
+| JDBC | Representative context query, connection pool, schema | DB failover, timeout, replica lag, missing rows |
+| Vault | Authentication using Config Server identity, reading permitted paths | Expired token/lease, policy changes, TLS or Vault cluster errors |
+| Native filesystem | Reading representative files, checking mounts and permissions | Disconnected volume, missing files, non-atomic rollouts |
+| Composite | Checking each member source and merged result | One backend failing, priority order changes, out-of-sync data |
 
-Với composite repository, một context tổng hợp có thể vẫn trả được Environment dù một backend không cung cấp dữ liệu cho key đó. Nếu backend thành phần là bắt buộc, hãy tạo health check riêng cho path hoặc context cần nó và theo dõi trạng thái từng nguồn.
+With a composite repository, an aggregated context might still return an Environment even if one backend fails to provide data for that key. If a member backend is required, create a dedicated health check for a path or context that requires it and track the status of each source.
 
-Không chỉ kiểm tra TCP port. Kết nối thành công chưa chứng minh identity có quyền đọc đúng path, database query chạy được hoặc Git label tồn tại.
+Do not check only the TCP port. A successful connection does not prove the identity has permission to read the right path, that the database query runs, or that the Git label exists.
 
-## 10. Kiểm tra cấu hình thực tế bằng Environment endpoint
+## 10. Verifying Actual Configuration via the Environment Endpoint
 
-Health indicator là kiểm tra tổng quát; để xác minh một cấu hình cụ thể, gọi endpoint Environment:
+The health indicator is a general check; to verify a specific configuration, call the Environment endpoint:
 
 ~~~bash
 curl --fail \
   https://config-server.internal/orders-service/prod/release-2026.11
 ~~~
 
-Kiểm tra:
+Verify:
 
-1. `name` đúng application.
-2. `profiles` đúng profile.
-3. `label` đúng ref yêu cầu.
-4. `version` khớp commit hoặc version backend mong đợi nếu được cung cấp.
-5. `propertySources` có đủ nguồn cấu hình.
-6. Các key bắt buộc tồn tại và có kiểu/giá trị hợp lệ.
+1. `name` matches the application.
+2. `profiles` matches the profile.
+3. `label` matches the requested ref.
+4. `version` matches the expected backend commit or version if provided.
+5. `propertySources` contains all required configuration sources.
+6. Required keys exist and have valid types/values.
 
-Không dump toàn bộ response vào log monitoring nếu có thể chứa dữ liệu nhạy cảm. Dùng script smoke test chỉ trích xuất metadata và key không nhạy cảm. Với secret đã được giải mã, chỉ kiểm tra sự hiện diện hoặc khả năng bind; không in plaintext.
+Do not dump the entire response into monitoring logs if it may contain sensitive data. Use a smoke test script that extracts only metadata and non-sensitive keys. For decrypted secrets, check only presence or bindability; do not print plaintext.
 
-Ví dụ PowerShell chỉ hiển thị metadata:
+PowerShell example displaying only metadata:
 
 ~~~powershell
 $environment = Invoke-RestMethod -Uri "https://config-server.internal/orders-service/prod/release-2026.11"
@@ -332,37 +332,37 @@ $environment = Invoke-RestMethod -Uri "https://config-server.internal/orders-ser
 }
 ~~~
 
-## 11. Dùng readiness qua load balancer
+## 11. Using Readiness via a Load Balancer
 
-Nếu có nhiều Config Server replica, load balancer nên chỉ gửi request tới node ready. Một cấu hình health check của load balancer có thể dùng:
+If there are multiple Config Server replicas, the load balancer should only route requests to ready nodes. A load balancer health check configuration might look like:
 
 ~~~text
 GET /actuator/health/readiness
 Expected status: 200
-Interval: theo SLO và thời gian phục hồi
-Timeout: ngắn hơn timeout request Config Client
-Unhealthy threshold: đủ để tránh loại node do một lỗi mạng thoáng qua
+Interval: based on SLO and recovery time
+Timeout: shorter than Config Client request timeout
+Unhealthy threshold: sufficient to avoid dropping nodes on a transient network glitch
 ~~~
 
-Đây là thông số khái niệm; giá trị cụ thể phụ thuộc hạ tầng. Tránh đặt interval quá ngắn khiến một đợt Git fetch chậm làm tất cả node bị đánh dấu unhealthy cùng lúc.
+These are conceptual parameters; exact values depend on infrastructure. Avoid setting an interval so short that a slow Git fetch causes all nodes to be marked unhealthy simultaneously.
 
-Nếu readiness có phụ thuộc repository, kiểm tra backend có khả năng phục vụ từ cache hay không. Một node không thể fetch remote nhưng vẫn có thể phục vụ cấu hình đã cache có thể được xem là ready trong một chính sách chấp nhận stale config; khi đó cần hiển thị trạng thái degraded riêng và đặt giới hạn độ cũ. Nếu cấu hình phải luôn mới nhất, readiness cần fail khi không xác nhận được nguồn.
+If readiness depends on repositories, check whether the backend can serve from cache. A node unable to fetch the remote but still able to serve cached configuration can be considered ready under a policy that accepts stale config; in that case, expose a separate degraded status and set a staleness limit. If configuration must always be up to date, readiness should fail when the source cannot be verified.
 
-## 12. Metrics và cảnh báo
+## 12. Metrics and Alerting
 
-Actuator health cho biết trạng thái tại thời điểm gọi; metrics cho biết xu hướng và mức độ ảnh hưởng:
+Actuator health shows status at the moment of the call; metrics show trends and impact:
 
-- Request rate và latency của endpoint Config Server.
-- Tỷ lệ HTTP 4xx/5xx và timeout.
-- Số request theo application/profile nếu có instrumentation an toàn.
-- JVM heap, garbage collection, CPU và thread usage.
-- Git fetch/clone duration và lỗi truy cập remote.
-- JDBC connection pool usage, query latency và failure rate.
+- Request rate and latency of Config Server endpoints.
+- HTTP 4xx/5xx rates and timeouts.
+- Request counts by application/profile if safely instrumented.
+- JVM heap, garbage collection, CPU, and thread usage.
+- Git fetch/clone duration and remote access errors.
+- JDBC connection pool usage, query latency, and failure rate.
 - Vault authentication/read failures.
-- Số replica ready và thời gian node bị loại khỏi pool.
-- Client startup failure, refresh failure và retry count.
+- Ready replica count and time a node spends removed from the pool.
+- Client startup failures, refresh failures, and retry counts.
 
-Nếu dùng Prometheus, thêm registry và expose endpoint:
+If using Prometheus, add the registry and expose the endpoint:
 
 ~~~xml
 <dependency>
@@ -379,97 +379,97 @@ management:
         include: health,info,prometheus
 ~~~
 
-Scrape `/actuator/prometheus` từ mạng monitoring được bảo vệ. Không tạo metric label có cardinality cao như commit SHA, request ID hoặc tên property tùy ý. Những metadata đó phù hợp hơn với log hoặc event.
+Scrape `/actuator/prometheus` from a secured monitoring network. Do not create high-cardinality metric labels such as commit SHA, request ID, or arbitrary property names. That metadata fits better in logs or events.
 
-Cảnh báo nên dựa trên triệu chứng ảnh hưởng:
+Alerts should be based on impact symptoms:
 
-- Không còn Config Server replica ready.
-- Tỷ lệ request Environment lỗi vượt ngưỡng.
-- Latency p95/p99 tăng kéo dài.
-- Repository health fail liên tục.
-- Config Server trả version cũ hơn release đã phê duyệt.
-- Vault/JDBC/Git auth lỗi.
-- Client không lấy được cấu hình trong thời gian startup hoặc refresh.
+- Zero Config Server replicas ready.
+- Environment request error rate exceeding threshold.
+- Sustained p95/p99 latency increase.
+- Repeated repository health failures.
+- Config Server returning an older version than the approved release.
+- Vault/JDBC/Git authentication failures.
+- Clients unable to retrieve configuration during startup or refresh.
 
-Không cảnh báo chỉ vì một lần health check chậm. Dùng cửa sổ đánh giá, số lần liên tiếp và mức độ ảnh hưởng tới dịch vụ.
+Do not alert on a single slow health check. Use evaluation windows, consecutive failure counts, and service impact severity.
 
-## 13. Logs và trace để tìm nguyên nhân
+## 13. Logs and Traces for Root-Cause Analysis
 
-Log cần giúp xác định request nào thất bại và ở backend nào:
+Logs should help identify which request failed and on which backend:
 
-- Correlation ID hoặc trace ID.
-- Config Server instance xử lý request.
-- Application, profile và label được yêu cầu.
-- Backend repository được chọn.
-- Thời gian xử lý và loại lỗi.
-- Commit/version được trả về nếu có.
+- Correlation ID or trace ID.
+- Config Server instance handling the request.
+- Requested application, profile, and label.
+- Selected backend repository.
+- Processing duration and error type.
+- Returned commit/version if available.
 
-Không log password, token, private key, plaintext secret hoặc toàn bộ property source. Với lỗi xác thực, ghi loại lỗi và principal đã được làm mờ theo chính sách, không ghi credential.
+Do not log passwords, tokens, private keys, plaintext secrets, or entire property sources. For authentication errors, record the error type and a masked principal per policy—never log credentials.
 
-Distributed tracing có thể nối request từ Config Client qua load balancer tới Config Server và backend nếu các thành phần đã được instrument. Trace nên giúp phân biệt thời gian chờ ở gateway, Config Server và backend. Không đưa giá trị cấu hình nhạy cảm vào span attribute.
+Distributed tracing can link requests from Config Client through the load balancer to Config Server and the backend if components are instrumented. Traces should help distinguish wait time at the gateway, Config Server, and backend. Do not put sensitive configuration values into span attributes.
 
-## 14. Bảo vệ health và monitoring endpoints
+## 14. Protecting Health and Monitoring Endpoints
 
-Health detail có thể tiết lộ hostname, repository name, backend path, lỗi xác thực hoặc topology nội bộ. Cần:
+Health details can reveal hostnames, repository names, backend paths, authentication errors, or internal topology. You should:
 
-- Chỉ expose endpoint cần thiết.
-- Giới hạn management port bằng private network hoặc network policy.
-- Bảo vệ health detail và metrics bằng authentication/authorization nếu phù hợp.
-- Dùng HTTPS khi endpoint đi qua mạng không tin cậy.
-- Chỉ cấp quyền read cho hệ thống monitoring.
-- Không expose Environment endpoint cho probe định kỳ.
-- Không hiển thị giá trị secret trong Actuator.
-- Tách endpoint phục vụ load balancer khỏi endpoint chi tiết cho operator nếu cần.
+- Expose only necessary endpoints.
+- Restrict the management port via private networks or network policies.
+- Protect health details and metrics with authentication/authorization where appropriate.
+- Use HTTPS when endpoints traverse untrusted networks.
+- Grant read-only access to monitoring systems.
+- Do not expose the Environment endpoint to periodic probes.
+- Do not display secret values in Actuator.
+- Separate the load balancer probe endpoint from detailed operator endpoints if needed.
 
-Readiness endpoint có thể được load balancer truy cập không xác thực trong mạng riêng, nhưng health details nên chỉ dành cho operator. Thiết kế cụ thể phải cân bằng giữa yêu cầu probe và chính sách bảo mật của nền tảng.
+The readiness endpoint may be accessed unauthenticated by the load balancer inside a private network, whereas health details should be restricted to operators. The exact design must balance probe requirements and platform security policies.
 
-## 15. Quy trình điều tra khi health báo DOWN
+## 15. Investigation Workflow When Health Reports DOWN
 
-Khi Config Server health chuyển DOWN hoặc readiness fail:
+When Config Server health transitions to DOWN or readiness fails:
 
-1. Xác định component nào báo DOWN trong health response.
-2. Kiểm tra Config Server process, HTTP server và resource usage.
-3. Xác định application/profile/label health check đang thất bại.
-4. Kiểm tra backend tương ứng: Git, JDBC, Vault, filesystem hoặc composite component.
-5. Xác minh network, DNS, TLS, credential và permission từ chính Config Server instance.
-6. Gọi Environment endpoint đại diện để lấy lỗi cụ thể; tránh in secret.
-7. So sánh các Config Server replica nếu triển khai nhiều node.
-8. Xác định lỗi là tạm thời, lỗi cấu hình hay thay đổi backend.
-9. Khôi phục backend hoặc rollback cấu hình; theo dõi readiness trước khi đưa node trở lại pool.
-10. Kiểm tra Config Client đã lấy lại được cấu hình và dịch vụ phụ thuộc đã phục hồi.
+1. Identify which component reports DOWN in the health response.
+2. Check the Config Server process, HTTP server, and resource usage.
+3. Identify which application/profile/label health check is failing.
+4. Inspect the corresponding backend: Git, JDBC, Vault, filesystem, or composite component.
+5. Verify network, DNS, TLS, credentials, and permissions directly from the Config Server instance.
+6. Call a representative Environment endpoint to capture the exact error; avoid printing secrets.
+7. Compare Config Server replicas if running multiple nodes.
+8. Determine whether the issue is transient, a configuration error, or a backend change.
+9. Restore the backend or roll back configuration; monitor readiness before returning the node to the pool.
+10. Verify that Config Clients have re-fetched configuration and dependent services have recovered.
 
-Nếu chỉ một repository context lỗi, xác định ứng dụng nào phụ thuộc vào context đó. Không nhất thiết phải loại mọi Config Server khỏi pool nếu các context khác vẫn được phục vụ và chính sách availability cho phép; tuy nhiên không được báo toàn hệ thống healthy khi một cấu hình bắt buộc đang không đọc được.
+If only one repository context is failing, determine which applications depend on that context. It may not be necessary to remove every Config Server from the pool if other contexts remain servable and availability policy permits; however, never report the entire system healthy while a mandatory configuration cannot be read.
 
-## 16. Lỗi thường gặp
+## 16. Common Issues
 
-| Hiện tượng | Nguyên nhân có thể có | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| `/actuator/health` UP nhưng client không lấy được config | Health chỉ kiểm tra context mẫu hoặc không kiểm tra label cần thiết | Thêm repository health check đại diện và smoke test Environment |
-| `configServer` DOWN | Repository không thể tạo Environment | Xem health detail, log backend và application/profile/label |
-| Git health UP nhưng cấu hình vẫn cũ | Local clone/cache chưa fetch commit mới | So sánh `version`, kiểm tra refresh-rate và remote fetch |
-| Chỉ một application bị lỗi | Context riêng hoặc profile-specific path thiếu/sai | Gọi đúng endpoint Environment cho application đó |
-| Vault health/read thất bại | Token, policy, lease hoặc TLS lỗi | Xác minh identity và path từ Config Server |
-| JDBC health fail | Database down, schema sai hoặc query timeout | Kiểm tra connection pool, schema và DB metrics |
-| Readiness liên tục flap | Probe quá nhạy hoặc backend timeout không ổn định | Điều chỉnh threshold, timeout và readiness dependency |
-| Tất cả node bị loại khỏi load balancer | Readiness phụ thuộc một backend đang lỗi toàn cục | Kiểm tra backend chung và chính sách degraded/cache |
-| Health detail không xuất hiện | `show-details` hoặc quyền truy cập không cho phép | Kiểm tra authorization và cấu hình Actuator |
-| Metrics endpoint 404 | Chưa thêm registry hoặc chưa expose endpoint | Kiểm tra dependency và management exposure |
+| `/actuator/health` UP but clients fail to fetch config | Health checks only a sample context or not the required label | Add representative repository health checks and Environment smoke tests |
+| `configServer` DOWN | Repository cannot build an Environment | Check health details, backend logs, and application/profile/label |
+| Git health UP but configuration is stale | Local clone/cache has not fetched new commits | Compare `version`, check `refresh-rate`, and remote fetch |
+| Only one application fails | Application-specific context or profile-specific path missing/wrong | Call the exact Environment endpoint for that application |
+| Vault health/read fails | Token, policy, lease, or TLS error | Verify identity and path from Config Server |
+| JDBC health fails | Database down, wrong schema, or query timeout | Check connection pool, schema, and DB metrics |
+| Readiness flaps continuously | Probe overly sensitive or unstable backend timeouts | Adjust thresholds, timeouts, and readiness dependencies |
+| All nodes removed from load balancer | Readiness depends on a globally failing backend | Inspect shared backend and degraded/cache policy |
+| Health details do not appear | `show-details` or access permissions disallow it | Check authorization and Actuator configuration |
+| Metrics endpoint returns 404 | Registry not added or endpoint not exposed | Check dependencies and management exposure |
 
-## 17. Checklist quan sát production
+## 17. Production Observability Checklist
 
-- [ ] Config Server có Actuator và chỉ expose endpoint cần thiết.
-- [ ] Health response có component Config Server khi phù hợp.
-- [ ] Đã cấu hình context health check đại diện cho application/profile/label quan trọng.
-- [ ] Đã xác định health check có kiểm tra local cache hay remote backend.
-- [ ] Liveness và readiness có mục đích riêng.
-- [ ] Readiness phản ánh khả năng phục vụ cấu hình theo SLO.
-- [ ] Git/JDBC/Vault/native/composite backend có tín hiệu giám sát phù hợp.
-- [ ] Có smoke test Environment cho các release/label quan trọng.
-- [ ] Đã so sánh version giữa các Config Server replica.
-- [ ] Có metrics về HTTP, JVM, backend latency và error rate.
-- [ ] Có cảnh báo theo triệu chứng và thời gian kéo dài.
-- [ ] Logs/traces không chứa secret hoặc toàn bộ cấu hình.
-- [ ] Health details và management endpoints được bảo vệ.
-- [ ] Có runbook điều tra DOWN, degraded và backend failover.
+- [ ] Config Server has Actuator and exposes only necessary endpoints.
+- [ ] Health response includes the Config Server component when applicable.
+- [ ] Representative health check contexts are configured for critical applications/profiles/labels.
+- [ ] Clarified whether health checks inspect local cache or remote backend.
+- [ ] Liveness and readiness serve distinct purposes.
+- [ ] Readiness reflects configuration-serving capability per SLO.
+- [ ] Git/JDBC/Vault/native/composite backends have appropriate monitoring signals.
+- [ ] Environment smoke tests exist for critical releases/labels.
+- [ ] Versions are compared across Config Server replicas.
+- [ ] Metrics exist for HTTP, JVM, backend latency, and error rates.
+- [ ] Alerts are based on symptoms and sustained duration.
+- [ ] Logs/traces contain no secrets or full configuration dumps.
+- [ ] Health details and management endpoints are secured.
+- [ ] Runbooks exist for investigating DOWN, degraded, and backend failover states.
 
-Theo dõi health hiệu quả cần trả lời được hai câu hỏi: Config Server còn hoạt động không, và nó có thể cung cấp đúng bộ cấu hình mà ứng dụng cần không. Actuator cùng Config Server health indicator tạo nền tảng kiểm tra; các context đại diện, Environment smoke tests, metrics backend và readiness policy giúp phát hiện lỗi có ý nghĩa vận hành. Khi phân biệt rõ liveness, readiness và độ mới của dữ liệu, đội vận hành có thể xử lý sự cố repository mà không tạo thêm gián đoạn do restart hoặc loại node sai cách.
+Effective health monitoring must answer two questions: is Config Server still running, and can it provide the exact configuration set applications require? Actuator together with the Config Server health indicator forms the checking foundation; representative contexts, Environment smoke tests, backend metrics, and readiness policies help detect operationally meaningful failures. By clearly separating liveness, readiness, and data freshness, operations teams can handle repository incidents without causing extra disruption from misguided restarts or node removals.

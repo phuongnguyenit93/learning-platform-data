@@ -1,62 +1,62 @@
-# Escape giá trị bộ lọc và phân biệt với escape DN
+# Escaping Filter Values and Distinguishing from DN Escaping
 
-## 1. Vì sao cần phân biệt hai kiểu escape?
+## 1. Why Must We Distinguish Two Types of Escaping?
 
-Ứng dụng LDAP thường nhận UID, email, tên nhóm hoặc DN từ request rồi dùng dữ liệu đó để tìm kiếm directory. Nếu nối input trực tiếp vào filter hoặc DN, ký tự trong dữ liệu có thể bị hiểu thành cú pháp.
+LDAP applications commonly receive UIDs, emails, group names, or DNs from requests and use that data to search the directory. If input is concatenated directly into a filter or DN, characters in the data can be interpreted as syntax.
 
-Ví dụ:
+Example:
 
 ```java
 String uid = request.getParameter("uid");
 String filter = "(uid=" + uid + ")";
 ```
 
-Nếu người dùng gửi:
+If a user sends:
 
 ```text
 *)(|(objectClass=*))
 ```
 
-thì filter sau khi nối chuỗi có thể trở thành:
+then the concatenated filter can become:
 
 ```text
 (uid=*)(|(objectClass=*)))
 ```
 
-Ý định tìm một UID đã biến thành biểu thức có thêm nhánh OR. Đây là **LDAP filter injection**.
+The intent to look up a single UID has turned into an expression with an extra OR branch. This is **LDAP filter injection**.
 
-Một lỗi khác xảy ra khi dựng DN bằng nối chuỗi:
+Another bug occurs when building DNs via string concatenation:
 
 ```java
 String dn = "uid=" + uid + ",ou=people,dc=example,dc=org";
 ```
 
-Nếu UID chứa dấu phẩy, dấu cộng hoặc backslash, chuỗi có thể bị phân tích thành nhiều RDN ngoài ý muốn.
+If the UID contains a comma, plus sign, or backslash, the string can be parsed into multiple unintended RDNs.
 
-LDAP có hai ngữ cảnh độc lập:
+LDAP has two independent contexts:
 
-- **RFC 4515 — Search Filter String Representation:** escape giá trị assertion trong filter.
-- **RFC 4514 — Distinguished Names:** escape giá trị AVA/RDN khi biểu diễn DN.
+- **RFC 4515 — Search Filter String Representation:** escapes assertion values inside filters.
+- **RFC 4514 — Distinguished Names:** escapes AVA/RDN values when representing DNs.
 
-Không dùng một hàm escape cho cả hai. Một chuỗi DN hợp lệ vẫn cần filter escaping nếu được chèn vào filter; filter escaping cũng không tạo ra một DN hợp lệ.
+Never use a single escape function for both. A valid DN string still needs filter escaping when placed inside a filter; filter escaping also does not produce a valid DN.
 
-Trong module **SPRING_DATA_LDAP**, Spring Data LDAP và Spring LDAP cung cấp repository, ODM, LdapQueryBuilder, LdapTemplate và công cụ dựng DN. Bài này tập trung vào ranh giới giữa dữ liệu và cú pháp khi truy vấn directory.
+Within the **SPRING_DATA_LDAP** module, Spring Data LDAP and Spring LDAP provide repositories, ODM, `LdapQueryBuilder`, `LdapTemplate`, and DN builders. This lesson focuses on the boundary between data and syntax when querying a directory.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt assertion value trong filter với giá trị RDN trong DN.
-2. Nhận diện các octet đặc biệt cần escape theo RFC 4515.
-3. Dựng DN bằng LdapNameBuilder thay vì nối chuỗi.
-4. Dùng LdapQueryBuilder, LdapEncoder.filterEncode hoặc JNDI parameterized search.
-5. Xử lý trường hợp filter tìm theo attribute chứa DN như member.
-6. Giữ attribute description, operator và cấu trúc filter dưới quyền kiểm soát của ứng dụng.
-7. Viết test với dấu sao, ngoặc, backslash, NUL, Unicode và dấu phẩy trong RDN.
+1. Distinguish assertion values in filters from RDN values in DNs.
+2. Identify the special octets requiring escaping per RFC 4515.
+3. Build DNs with `LdapNameBuilder` instead of string concatenation.
+4. Use `LdapQueryBuilder`, `LdapEncoder.filterEncode`, or JNDI parameterized search.
+5. Handle filters searching DN-valued attributes such as `member`.
+6. Keep attribute descriptions, operators, and filter structure under application control.
+7. Write tests covering asterisks, parentheses, backslashes, NUL, Unicode, and commas in RDNs.
 
-## 2. Cấu trúc của LDAP search filter
+## 2. Structure of an LDAP Search Filter
 
-RFC 4515 mô tả filter dạng chuỗi. Một số ví dụ:
+RFC 4515 defines the string representation of filters. Some examples:
 
 ```text
 (uid=linh)
@@ -66,19 +66,19 @@ RFC 4515 mô tả filter dạng chuỗi. Một số ví dụ:
 (mail=*)
 ```
 
-Một assertion cơ bản có dạng:
+A basic assertion has the form:
 
 ```text
 (attributeDescription=assertionValue)
 ```
 
-**Phần cần filter-escape là assertion value.** Attribute description, toán tử, dấu ngoặc và cấu trúc AND/OR/NOT là cú pháp filter. Không cho input tùy ý điều khiển những phần cấu trúc này.
+**The part requiring filter escaping is the assertion value.** The attribute description, operator, parentheses, and AND/OR/NOT structure are filter syntax. Never let arbitrary input control these structural parts.
 
-### 2.1. Các octet đặc biệt theo RFC 4515
+### 2.1. Special Octets per RFC 4515
 
-Trong assertion value, năm octet sau phải được biểu diễn bằng backslash và hai chữ số hex:
+Inside an assertion value, the following five octets must be represented by a backslash and two hex digits:
 
-| Octet | Ký tự | Escape |
+| Octet | Character | Escape |
 | --- | --- | --- |
 | 0x00 | NUL | `\00` |
 | 0x28 | `(` | `\28` |
@@ -86,61 +86,61 @@ Trong assertion value, năm octet sau phải được biểu diễn bằng backs
 | 0x2a | `*` | `\2a` |
 | 0x5c | `\` | `\5c` |
 
-Ví dụ:
+Example:
 
 ```text
-Đầu vào:
+Input:
 a*)(uid=*)\admin
 
-Assertion value đã encode:
+Encoded assertion value:
 a\2a\29\28uid=\2a\29\5cadmin
 
 Filter:
 (uid=a\2a\29\28uid=\2a\29\5cadmin)
 ```
 
-Filter parser giải mã escape hex thành dữ liệu. Các dấu ngoặc, wildcard và backslash trong input không còn thay đổi cấu trúc filter.
+The filter parser decodes hex escapes back into data. Parentheses, wildcards, and backslashes in the input no longer alter the filter structure.
 
-### 2.2. Unicode và UTF-8
+### 2.2. Unicode and UTF-8
 
-LDAP filter string sử dụng UTF-8. Khi phải escape octet ngoài các ký tự đặc biệt, cần tuân thủ quy tắc octet/UTF-8 của RFC 4515; không thay một Unicode code point thành một cặp hex tùy ý.
+LDAP filter strings use UTF-8. When escaping octets beyond the special characters, follow RFC 4515's octet/UTF-8 rules; never replace a Unicode code point with an arbitrary hex pair.
 
-Ví dụ, chuỗi tiếng Việt `Nguyễn Văn An` có thể được truyền dưới dạng Java Unicode string cho query builder. Nếu tự viết encoder, phải chuyển chuỗi sang UTF-8 bytes trước khi áp dụng quy tắc octet. Không tự encode/decode Unicode theo từng ký tự Java char.
+For instance, the Vietnamese string `Nguyễn Văn An` can be passed as a Java Unicode string to the query builder. If writing a custom encoder, convert the string to UTF-8 bytes before applying octet rules. Never encode/decode Unicode one Java `char` at a time.
 
-## 3. Escape DN theo RFC 4514
+## 3. Escaping DNs per RFC 4514
 
-DN là tên phân cấp của entry. Ví dụ:
+A DN is an entry's hierarchical name. Example:
 
 ```text
 uid=linh,ou=people,dc=example,dc=org
 ```
 
-Nếu UID chứa dấu phẩy, không thể chèn trực tiếp:
+If a UID contains a comma, it cannot be inserted raw:
 
 ```text
 uid=doe, john,ou=people,dc=example,dc=org
 ```
 
-Dấu phẩy bên trong giá trị RDN phải được escape:
+The comma inside the RDN value must be escaped:
 
 ```text
 uid=doe\, john,ou=people,dc=example,dc=org
 ```
 
-### 3.1. Những ký tự cần chú ý trong giá trị RDN
+### 3.1. Characters to Watch in RDN Values
 
-RFC 4514 quy định cách biểu diễn các ký tự đặc biệt. Các trường hợp thường cần escape:
+RFC 4514 specifies how to represent special characters. Cases commonly requiring escaping:
 
-- Dấu cách ở đầu hoặc cuối giá trị.
-- Dấu `#` ở đầu giá trị.
-- Dấu phẩy `,`, dấu cộng `+`, dấu nháy kép `"`.
-- Backslash `\`, dấu nhỏ hơn `<` và lớn hơn `>`.
-- Dấu chấm phẩy `;` và dấu bằng `=`.
-- NUL (0x00), thường biểu diễn bằng `\00`.
+- Leading or trailing spaces in a value.
+- A leading `#` character.
+- Commas `,`, plus signs `+`, double quotes `"`.
+- Backslashes `\`, less-than `<`, and greater-than `>`.
+- Semicolons `;` and equals signs `=`.
+- NUL (0x00), typically represented as `\00`.
 
-Các ký tự có quy tắc theo vị trí. Không tự viết hàm replace đơn giản nếu không xử lý đúng Unicode, byte và vị trí đầu/cuối.
+These characters follow positional rules. Do not write naive string-replace functions that fail to handle Unicode, bytes, and leading/trailing positions accurately.
 
-### 3.2. Dùng LdapNameBuilder để tạo DN
+### 3.2. Using `LdapNameBuilder` to Build DNs
 
 ```java
 import javax.naming.Name;
@@ -152,9 +152,9 @@ Name userDn = LdapNameBuilder
     .build();
 ```
 
-Builder tạo DN từ các thành phần RDN và xử lý biểu diễn giá trị. Không cần tự nối dấu phẩy hay đoán khi nào thêm backslash.
+The builder constructs the DN from RDN components and handles value representation. You do not need to concatenate commas or guess when to add backslashes.
 
-### 3.3. Phân tích DN đã có bằng LdapName
+### 3.3. Parsing an Existing DN with `LdapName`
 
 ```java
 import javax.naming.ldap.LdapName;
@@ -164,11 +164,11 @@ LdapName parsed = new LdapName(
 );
 ```
 
-Parse DN không đồng nghĩa tin tưởng DN đó. Ứng dụng vẫn cần kiểm tra DN có thuộc naming context/OU mà caller được phép thao tác hay không. Escape cú pháp không thay thế authorization.
+Parsing a DN does not mean trusting that DN. The application still must verify whether the DN belongs to a naming context/OU the caller is authorized to access. Syntactic escaping does not replace authorization.
 
-## 4. Khi filter chứa một DN: cần xử lý cả hai ngữ cảnh
+## 4. When a Filter Contains a DN: Handle Both Contexts
 
-Giả sử group có attribute DN-valued:
+Suppose a group has a DN-valued attribute:
 
 ```ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -178,10 +178,10 @@ cn: developers
 member: uid=doe\, john,ou=people,dc=example,dc=org
 ```
 
-Ứng dụng muốn tìm group theo member DN. Có hai bước:
+The application wants to find the group by member DN. There are two steps:
 
-1. **Dựng DN user:** escape giá trị UID trong RDN theo RFC 4514, tốt nhất bằng LdapNameBuilder.
-2. **Đưa DN vào filter:** chuỗi DN đã dựng trở thành assertion value, nên phải escape theo RFC 4515 nếu tự ghép raw filter.
+1. **Build the user DN:** escape the UID value inside the RDN per RFC 4514, ideally via `LdapNameBuilder`.
+2. **Place the DN into the filter:** the constructed DN string becomes an assertion value, so it must be escaped per RFC 4515 if assembling a raw filter.
 
 ```text
 UID input:
@@ -198,13 +198,13 @@ Filter assertion value:
   uid=doe\5c, john,ou=people,dc=example,dc=org
 ```
 
-Backslash của DN representation được filter-escape thành `\5c` khi chuỗi DN trở thành assertion value. Filter parser giải mã `\5c` thành backslash; server sau đó so sánh giá trị member theo semantics của DN.
+The backslash from the DN representation is filter-escaped to `\5c` when the DN string becomes an assertion value. The filter parser decodes `\5c` back into a backslash; the server then compares `member` values using DN semantics.
 
-Không escape DN string bằng RFC 4514 lần thứ hai. Bước ngoài là **filter escaping**, vì chuỗi DN lúc này nằm trong filter.
+Do not escape the DN string a second time with RFC 4514. The outer step is **filter escaping**, because the DN string is now sitting inside a filter.
 
-## 5. Cách 1: dùng Spring LdapQueryBuilder
+## 5. Approach 1: Using Spring `LdapQueryBuilder`
 
-Với truy vấn equality thông thường, ưu tiên query builder thay vì nối chuỗi:
+For typical equality queries, prefer the query builder over string concatenation:
 
 ```java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -228,24 +228,24 @@ List<String> names = ldapTemplate.search(
 );
 ```
 
-Query builder giữ cấu trúc filter do ứng dụng định nghĩa và encode assertion value khi dựng filter. UID là dữ liệu; objectClass, tên attribute, operator và search base là phần cấu trúc do code kiểm soát.
+The query builder preserves the application-defined filter structure and encodes assertion values when building the filter. `uid` is data; `objectClass`, attribute names, operators, and search base are structural parts controlled by code.
 
-### 5.1. Tránh nối input vào filter string
+### 5.1. Avoid Concatenating Input into Filter Strings
 
-Không viết:
+Do not write:
 
 ```java
 String filter = "(&(objectClass=inetOrgPerson)(uid=" + uid + "))";
 ldapTemplate.search(filter, mapper);
 ```
 
-Input có thể chứa ký tự làm thay đổi cấu trúc filter.
+Input may contain characters that alter filter structure.
 
-### 5.2. Attribute description và operator cũng phải được kiểm soát
+### 5.2. Attribute Descriptions and Operators Must Also Be Controlled
 
-Không chỉ assertion value mới có thể gây injection. Nếu API cho caller truyền attribute hoặc operator tùy ý, việc ghép những phần đó vào filter cũng có thể thay đổi cú pháp.
+Assertion values are not the only injection vector. If an API lets callers supply arbitrary attributes or operators, interpolating those parts into a filter can alter syntax as well.
 
-Dùng enum/allowlist:
+Use an enum/allowlist:
 
 ```java
 enum SearchField {
@@ -265,11 +265,11 @@ enum SearchField {
 }
 ```
 
-Nếu sản phẩm hỗ trợ advanced search, thiết kế query model có field/operator allowlist, giới hạn độ sâu và số điều kiện rồi tự dựng filter từ model. Không xem một filter string parse được là filter được phép thực thi.
+If a product supports advanced search, design a query model with field/operator allowlists, depth limits, and condition count bounds, then construct the filter from that model. Never treat a parseable filter string as an authorized filter.
 
-## 6. Cách 2: LdapEncoder.filterEncode
+## 6. Approach 2: `LdapEncoder.filterEncode`
 
-Spring LDAP có `LdapEncoder.filterEncode(String)` để encode giá trị dùng trong filter:
+Spring LDAP provides `LdapEncoder.filterEncode(String)` to encode values for filters:
 
 ```java
 import org.springframework.ldap.support.LdapEncoder;
@@ -281,9 +281,9 @@ String filter =
     "(&(objectClass=inetOrgPerson)(uid=" + safeValue + "))";
 ```
 
-Ở đây cấu trúc filter là hằng số do ứng dụng viết. Chỉ rawValue đến từ input và được filter-encode trước khi chèn.
+Here the filter structure is an application constant. Only `rawValue` comes from input and is filter-encoded prior to insertion.
 
-Kết quả minh họa:
+Illustrative result:
 
 ```text
 raw:
@@ -293,25 +293,25 @@ encoded:
 a\2a\29\28uid=\2a\29\5cadmin
 ```
 
-### 6.1. Chỉ encode một lần
+### 6.1. Encode Only Once
 
 ```java
 String once = LdapEncoder.filterEncode(rawValue);
-String twice = LdapEncoder.filterEncode(once); // Sai: double encoding
+String twice = LdapEncoder.filterEncode(once); // Wrong: double encoding
 ```
 
-Encode hai lần có thể biến backslash trong escape sequence đầu thành dữ liệu backslash, khiến server nhận giá trị khác input ban đầu.
+Encoding twice turns the backslash in the first escape sequence into literal backslash data, causing the server to receive a different value than the original input.
 
-Quy ước tốt:
+Good conventions:
 
-- Giữ biến rawValue cho dữ liệu gốc.
-- Encode tại ranh giới nơi giá trị được đưa vào filter.
-- Không truyền chuỗi đã encode qua nhiều tầng rồi encode tiếp.
-- Không lưu filter-encoded string làm dữ liệu nghiệp vụ.
+- Keep `rawValue` for the unencoded original data.
+- Encode at the boundary where the value enters the filter.
+- Never pass already-encoded strings across multiple layers that encode again.
+- Never persist filter-encoded strings as business data.
 
-### 6.2. Wildcard có chủ đích
+### 6.2. Intentional Wildcards
 
-Trong substring search, wildcard phải do **ứng dụng** thêm, không phải input tự điều khiển:
+In substring searches, wildcards must be added by the **application**, not controlled by input:
 
 ```java
 String safePrefix = LdapEncoder.filterEncode(userPrefix);
@@ -319,11 +319,11 @@ String filter =
     "(&(objectClass=inetOrgPerson)(cn=" + safePrefix + "*))";
 ```
 
-Dấu sao do người dùng nhập được encode thành literal `\2a`; dấu sao cuối do code thêm mới là wildcard. Với exact match, không thêm wildcard.
+Asterisks entered by the user are encoded as literal `\2a`; only the trailing asterisk appended by code acts as a wildcard. For exact matches, do not add wildcards.
 
-## 7. Cách 3: JNDI parameterized search
+## 7. Approach 3: JNDI Parameterized Search
 
-JNDI `DirContext.search` có overload nhận filter expression và mảng đối số:
+JNDI `DirContext.search` has an overload accepting a filter expression and an argument array:
 
 ```java
 import javax.naming.NamingEnumeration;
@@ -344,30 +344,30 @@ NamingEnumeration<SearchResult> results = context.search(
 try {
     while (results.hasMore()) {
         SearchResult result = results.next();
-        // Xử lý kết quả.
+        // Process results.
     }
 } finally {
     results.close();
 }
 ```
 
-Provider thay placeholder `{0}` bằng assertion value đã encode theo quy tắc LDAP filter. Không tự thay placeholder bằng String.replace hoặc String.format; dùng overload có tham số.
+The provider substitutes placeholder `{0}` with an assertion value encoded under LDAP filter rules. Never substitute placeholders manually using `String.replace` or `String.format`; use the parameterized overload.
 
-### 7.1. Placeholder chỉ dành cho assertion value
+### 7.1. Placeholders Are Only for Assertion Values
 
-Tham số hóa không có nghĩa có thể truyền tên attribute hoặc operator:
+Parameterization does not mean you can pass attribute names or operators:
 
 ```java
-// Không dùng placeholder để bind attribute description:
+// Do not use placeholders to bind attribute descriptions:
 context.search(base, "({0}={1})",
     new Object[] {attributeName, value}, controls);
 ```
 
-Filter arguments không biến attribute description thành identifier parameter giống SQL. Attribute, matching rule, operator và cấu trúc filter vẫn phải là hằng số hoặc được chọn từ allowlist.
+Filter arguments do not turn attribute descriptions into SQL-like identifier parameters. Attributes, matching rules, operators, and filter structure must remain constants or come from an allowlist.
 
-### 7.2. JNDI với DN-valued attribute
+### 7.2. JNDI with DN-Valued Attributes
 
-Đầu tiên dựng DN, sau đó truyền DN string làm filter argument:
+First build the DN, then pass the DN string as a filter argument:
 
 ```java
 Name memberDn = LdapNameBuilder.newInstance("dc=example,dc=org")
@@ -383,11 +383,11 @@ NamingEnumeration<SearchResult> groups = context.search(
 );
 ```
 
-JNDI encode chuỗi DN như assertion value của filter. DN đã được dựng bằng LdapNameBuilder; không filter-encode trước khi truyền vào API parameterized search vì có thể double-encode.
+JNDI encodes the DN string as a filter assertion value. The DN was constructed via `LdapNameBuilder`; do not filter-encode it before passing it to the parameterized search API, as that would double-encode it.
 
-## 8. Tìm kiếm attribute chứa DN bằng Spring LDAP
+## 8. Searching DN-Valued Attributes with Spring LDAP
 
-Ví dụ dùng member để tìm group có chứa user:
+Example using `member` to find groups containing a user:
 
 ```java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -403,47 +403,47 @@ LdapQuery groupsContainingUser = query()
     .and("member").is(memberDn.toString());
 ```
 
-Query builder encode giá trị memberDn theo ngữ cảnh filter. Chuỗi DN bên trong đã được dựng theo ngữ cảnh DN; đây là lý do không thể thay hai bước bằng một hàm escape chung.
+The query builder encodes `memberDn` in the filter context. The inner DN string was already constructed in the DN context; that is why two steps cannot be replaced by one generic escape function.
 
-Nếu dùng raw filter:
+If using a raw filter:
 
 ```java
 String filterDn = LdapEncoder.filterEncode(memberDn.toString());
 String filter = "(member=" + filterDn + ")";
 ```
 
-Chỉ chọn một trong hai cách:
+Choose strictly one approach:
 
-- Query builder/JNDI parameterized search: truyền raw DN string làm value, thư viện encode.
-- Raw filter string: gọi LdapEncoder.filterEncode đúng một lần trên DN string.
+- Query builder / JNDI parameterized search: pass the un-filter-encoded DN string as the value; the library encodes it.
+- Raw filter string: call `LdapEncoder.filterEncode` once on the DN string.
 
-Không truyền filterDn đã encode vào query builder hoặc parameterized search.
+Never pass an already-encoded `filterDn` into the query builder or parameterized search.
 
-## 9. So sánh filter escaping và DN escaping
+## 9. Comparing Filter Escaping and DN Escaping
 
-| Tiêu chí | Filter escaping — RFC 4515 | DN escaping — RFC 4514 |
+| Criterion | Filter escaping — RFC 4515 | DN escaping — RFC 4514 |
 | --- | --- | --- |
-| Ngữ cảnh | Assertion value trong filter. | Giá trị AVA/RDN trong DN. |
-| Mục tiêu | Ngăn dữ liệu trở thành cú pháp filter. | Ngăn dữ liệu trở thành dấu phân cách/cú pháp DN. |
-| Ký tự điển hình | NUL, `(`, `)`, `*`, backslash. | Space đầu/cuối, `#` đầu, `,`, `+`, quote, backslash, `<`, `>`, `;`, `=`, NUL. |
-| Công cụ | LdapEncoder.filterEncode, LdapQueryBuilder, JNDI filter arguments. | LdapNameBuilder, LdapName. |
-| Không dùng thay thế | Không dùng để dựng RDN. | Không dùng để chèn raw value vào filter. |
+| Context | Assertion value inside a filter. | AVA/RDN value inside a DN. |
+| Goal | Prevent data from becoming filter syntax. | Prevent data from becoming DN delimiters/syntax. |
+| Typical characters | NUL, `(`, `)`, `*`, backslash. | Leading/trailing space, leading `#`, `,`, `+`, quote, backslash, `<`, `>`, `;`, `=`, NUL. |
+| Tools | `LdapEncoder.filterEncode`, `LdapQueryBuilder`, JNDI filter arguments. | `LdapNameBuilder`, `LdapName`. |
+| Not interchangeable | Do not use to construct RDNs. | Do not use to insert raw values into filters. |
 
-**Ví dụ quan trọng:** DN `uid=doe\, john,ou=people,dc=example,dc=org` là giá trị của filter `(member=...)`. Backslash của DN phải được filter-escape thành `\5c` ở tầng ngoài. Filter parser giải mã backslash rồi directory mới xử lý DN value.
+**Important example:** The DN `uid=doe\, john,ou=people,dc=example,dc=org` is the value of the filter `(member=...)`. The DN's backslash must be filter-escaped to `\5c` at the outer layer. The filter parser decodes the backslash before the directory processes the DN value.
 
-## 10. Những phần của filter không được lấy từ input tùy ý
+## 10. Parts of a Filter That Must Never Come from Arbitrary Input
 
-| Thành phần | Nguồn phù hợp | Cách kiểm soát |
+| Component | Appropriate Source | How to Control |
 | --- | --- | --- |
-| Assertion value như UID/email | Request hoặc nghiệp vụ | Filter encoder/query builder/JNDI args. |
-| DN dùng làm value member | DN đã dựng hoặc đọc từ directory | Dựng/parse DN, rồi filter-encode ở tầng filter. |
-| Attribute description như uid, mail | Code/schema | Enum/allowlist. |
-| Operator =, >=, <=, ~= | Code/nghiệp vụ | Chọn từ enum/nhánh code cố định. |
-| AND/OR/NOT và ngoặc | Code | Dùng query/filter builder. |
-| Search base | Cấu hình/authorization policy | Giới hạn OU/naming context. |
-| Search scope | Code/policy | Chọn OBJECT/ONELEVEL/SUBTREE theo use case. |
+| Assertion values like UID/email | Request or business logic | Filter encoder / query builder / JNDI args. |
+| DN used as `member` value | Constructed DN or directory lookup | Build/parse DN, then filter-encode at filter layer. |
+| Attribute descriptions like `uid`, `mail` | Code / schema | Enum / allowlist. |
+| Operators `=`, `>=`, `<=`, `~=` | Code / business logic | Pick from fixed enum / code branches. |
+| AND/OR/NOT and parentheses | Code | Use query / filter builders. |
+| Search base | Configuration / authorization policy | Restrict to permitted OUs / naming contexts. |
+| Search scope | Code / policy | Choose `OBJECT`/`ONELEVEL`/`SUBTREE` per use case. |
 
-Không nhận nguyên filter string từ API công khai:
+Never accept a full filter string from a public API:
 
 ```json
 {
@@ -451,11 +451,11 @@ Không nhận nguyên filter string từ API công khai:
 }
 ```
 
-Nếu sản phẩm cần advanced search, thiết kế query model có field/operator allowlist, giới hạn độ sâu và số điều kiện, rồi tự dựng filter từ model. Không xem filter parse được là filter được phép thực thi.
+If a product needs advanced search, design a query model with field/operator allowlists, depth limits, and condition count limits, then build the filter from that model. Never treat a syntactically valid filter as an authorized filter.
 
-## 11. Unit test cho encoder và DN builder
+## 11. Unit Tests for Encoders and DN Builders
 
-### 11.1. Test RFC 4515 filter encoding
+### 11.1. Testing RFC 4515 Filter Encoding
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -481,9 +481,9 @@ class LdapFilterEncodingTests {
 }
 ```
 
-Test Unicode xác minh encoder không làm hỏng text thông thường. Encoding byte trên wire vẫn do provider thực hiện theo LDAP/UTF-8.
+The Unicode test verifies the encoder does not corrupt normal text. On-the-wire byte encoding is still handled by the provider under LDAP/UTF-8.
 
-### 11.2. Test DN builder với dấu phẩy
+### 11.2. Testing DN Builder with Commas
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -512,9 +512,9 @@ class LdapDnEncodingTests {
 }
 ```
 
-Test chứng minh dấu phẩy trong UID thuộc về một RDN, không tạo thêm RDN ngoài ý muốn.
+This test proves the comma in the UID stays within a single RDN rather than creating an unintended extra RDN.
 
-### 11.3. Test hai lớp escape
+### 11.3. Testing Two Layers of Escaping
 
 ```java
 @Test
@@ -533,11 +533,11 @@ void dnValueMustBeFilterEncodedWhenInsertedIntoRawFilter() {
 }
 ```
 
-DN builder tạo chuỗi DN có escape cho RDN; filter encoder escape backslash trong chuỗi DN thành `\5c`. Khi kiểm tra DN, ưu tiên so sánh Name thay vì so sánh chuỗi format.
+The DN builder produces an RDN-escaped DN string; the filter encoder escapes the backslash inside that DN string to `\5c`. When verifying DNs, prefer comparing `Name` objects over formatted strings.
 
-## 12. Integration test: truy vấn không bị filter injection
+## 12. Integration Test: Query Immune to Filter Injection
 
-Giả sử test directory có một vài user bình thường trong `ou=people`. Ta muốn chứng minh input chứa cú pháp filter vẫn được xem là một UID duy nhất:
+Suppose the test directory contains normal users under `ou=people`. We want to prove input containing filter syntax is still treated as a single UID value:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -572,18 +572,18 @@ class SafeLdapSearchTests {
                 (String) attrs.get("uid").get()
         );
 
-        // Fixture không có UID bằng payload này.
-        // Kết quả phải rỗng, không trả về toàn bộ people.
+        // The fixture has no UID matching this payload.
+        // Result must be empty, not returning all people.
         assertThat(results).isEmpty();
     }
 }
 ```
 
-Test này cần fixture có các user bình thường. Nếu code bị thay bằng nối filter thô, payload có thể làm query trả nhiều entry hoặc gây lỗi cú pháp; query builder giữ input như một assertion value.
+This test requires a fixture with normal users. If the code were replaced by raw filter concatenation, the payload could return multiple entries or trigger syntax errors; the query builder preserves the input as a single assertion value.
 
-## 13. Integration test: raw filter có DN-valued attribute
+## 13. Integration Test: Raw Filter with a DN-Valued Attribute
 
-Nếu ứng dụng cần raw filter vì cấu trúc phức tạp, hãy filter-encode DN string ở tầng ngoài:
+If an application needs a raw filter for complex structure, filter-encode the DN string at the outer layer:
 
 ```java
 Name memberDn = LdapNameBuilder
@@ -606,13 +606,13 @@ List<String> groups = ldapTemplate.search(
 );
 ```
 
-Fixture nên có một group chứa đúng member DN và một group khác không chứa DN đó. Xác minh group thứ nhất được tìm thấy, group thứ hai không được tìm thấy, kể cả khi DN có dấu phẩy trong RDN.
+The fixture should include one group containing that exact member DN and another without it. Verify that the first group is found and the second is not, even when the DN contains a comma in an RDN.
 
-Nếu có thể dùng LdapQueryBuilder hoặc JNDI parameterized search, ưu tiên chúng để giảm code tự ghép filter.
+Whenever `LdapQueryBuilder` or JNDI parameterized search suffices, prefer them to minimize manual filter assembly.
 
-## 14. Substring search và wildcard có kiểm soát
+## 14. Substring Search and Controlled Wildcards
 
-Tìm prefix có thể cần wildcard:
+Prefix searches may require wildcards:
 
 ```java
 String safePrefix = LdapEncoder.filterEncode(userPrefix);
@@ -620,91 +620,91 @@ String filter =
     "(&(objectClass=inetOrgPerson)(cn=" + safePrefix + "*))";
 ```
 
-Trong ví dụ, dấu sao do người dùng nhập được encode thành literal `\2a`; wildcard cuối do code thêm. Nếu muốn exact match, không thêm wildcard.
+In this example, asterisks entered by users are encoded as literal `\2a`; only the trailing wildcard added by code acts as a wildcard. For exact matches, do not append wildcards.
 
-Tách rõ use case:
+Separate use cases cleanly:
 
-- Exact match: encode toàn bộ input, không thêm wildcard.
-- Prefix match: encode input rồi thêm wildcard cố định ở cuối.
-- Suffix match: thêm wildcard cố định ở đầu.
-- Contains match: thêm wildcard cố định ở hai đầu.
+- Exact match: encode the whole input, add no wildcards.
+- Prefix match: encode input, then append a fixed trailing wildcard.
+- Suffix match: prepend a fixed leading wildcard.
+- Contains match: add fixed leading and trailing wildcards.
 
-Wildcard rộng có thể tạo query tốn kém. Ngoài escaping, cần giới hạn base DN, scope, time limit, size limit và rate.
+Broad wildcards can produce expensive queries. Beyond escaping, enforce base DN, scope, time limit, size limit, and rate limits.
 
-## 15. DN escaping không thay thế kiểm tra quyền
+## 15. DN Escaping Does Not Replace Authorization Checks
 
-DN có thể được dựng hợp lệ nhưng vẫn trỏ tới vùng caller không được phép:
+A DN can be validly constructed yet still point to an area the caller is not permitted to access:
 
 ```text
 cn=admins,ou=groups,dc=example,dc=org
 ```
 
-Nếu caller chỉ được quản lý group trong `ou=teams`, việc escape đúng DN không cấp quyền truy cập `ou=groups`.
+If a caller is only permitted to manage groups under `ou=teams`, escaping the DN properly does not grant access to `ou=groups`.
 
-Với thao tác theo DN:
+For DN-based operations:
 
-1. Dựng DN bằng builder hoặc parse bằng LdapName.
-2. Kiểm tra DN thuộc naming context/subtree được phép.
-3. Xác thực caller và authorization theo nghiệp vụ.
-4. Dùng LDAP bind identity có ACL phù hợp.
-5. Gửi thao tác qua TLS theo policy.
+1. Construct the DN with a builder or parse with `LdapName`.
+2. Verify the DN resides inside an allowed naming context/subtree.
+3. Authenticate the caller and enforce business authorization.
+4. Use an LDAP bind identity with appropriate ACLs.
+5. Send operations over TLS per policy.
 
-Escaping không thay thế ACL hoặc authorization.
+Escaping does not replace ACLs or authorization.
 
-## 16. Lỗi thường gặp
+## 16. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách sửa |
+| Mistake | Cause | Fix |
 | --- | --- | --- |
-| Filter trả quá nhiều kết quả | Nối raw input làm wildcard/AND/OR thành cú pháp. | Query builder, JNDI arguments hoặc filterEncode. |
-| Filter syntax error | Ngoặc, backslash hoặc NUL chưa được escape. | Escape assertion value theo RFC 4515. |
-| Không tìm thấy DN có dấu phẩy | DN được nối chuỗi hoặc escape sai. | LdapNameBuilder, LdapName. |
-| Tìm group theo member DN không khớp | DN đúng nhưng chưa filter-escape khi chèn raw filter. | Escape chuỗi DN theo RFC 4515 ở tầng ngoài. |
-| Query không khớp sau encoder | Double-encoding hoặc dùng nhầm DN encoder. | Encode đúng một lần, đúng context. |
-| Search attribute động gây lỗi | Input điều khiển attribute description/operator. | Allowlist field/operator; chỉ parameterize assertion value. |
-| Prefix search không hoạt động | Wildcard bị escape hoặc bị encode. | Ứng dụng thêm wildcard cố định sau khi encode prefix. |
-| UID Unicode tìm không khớp | Tự encode code point sai hoặc charset không như dự kiến. | Dùng Java Unicode string và provider UTF-8; kiểm tra server/schema. |
-| DN hợp lệ nhưng thao tác bị từ chối | ACL/authorization không cho phép. | Kiểm tra quyền; escaping không cấp quyền. |
-| Kết quả khác giữa server | Matching rule/schema khác nhau. | Test trên đúng directory và attribute syntax. |
+| Filter returns too many results | Concatenating raw input turns wildcards/AND/OR into syntax. | Use query builder, JNDI arguments, or `filterEncode`. |
+| Filter syntax error | Unescaped parentheses, backslashes, or NUL. | Escape assertion values per RFC 4515. |
+| Cannot find DN with comma | DN built via string concatenation or wrong escaping. | Use `LdapNameBuilder`, `LdapName`. |
+| Group search by member DN misses match | Valid DN was not filter-escaped when inserted into raw filter. | Filter-encode the DN string per RFC 4515 at the outer layer. |
+| Query misses after encoding | Double encoding or using a DN encoder by mistake. | Encode exactly once, in the right context. |
+| Dynamic attribute search fails | Input controls attribute description/operator. | Allowlist fields/operators; parameterize only assertion values. |
+| Prefix search fails | Wildcard got escaped or encoded. | Have the application append a fixed wildcard after encoding the prefix. |
+| Unicode UID search fails | Manual code-point encoding error or unexpected charset. | Use Java Unicode strings and provider UTF-8; check server/schema. |
+| Valid DN operation rejected | ACL/authorization forbids it. | Check permissions; escaping does not grant access. |
+| Results differ across servers | Different matching rules/schemas. | Test against the target directory and attribute syntax. |
 
-## 17. Checklist bảo mật filter và DN
+## 17. Filter and DN Security Checklist
 
-- [ ] Đã phân biệt RFC 4515 filter escaping và RFC 4514 DN escaping.
-- [ ] Không nối input thô vào filter string.
-- [ ] Assertion value được encode đúng một lần.
-- [ ] Attribute description và operator lấy từ code/allowlist.
-- [ ] AND/OR/NOT và search scope do ứng dụng kiểm soát.
-- [ ] Dùng LdapQueryBuilder hoặc JNDI parameterized search cho query động.
-- [ ] Khi filter chứa DN, dựng DN trước rồi filter-encode chuỗi DN nếu ghép raw filter.
-- [ ] Không filter-encode DN trước khi truyền vào API tự encode parameter.
-- [ ] Dùng LdapNameBuilder/LdapName, không nối DN từ input.
-- [ ] Không dùng split dấu phẩy để phân tích DN.
-- [ ] Wildcard substring do ứng dụng chủ động thêm.
-- [ ] Có test với sao, ngoặc, backslash, NUL, Unicode và dấu phẩy.
-- [ ] Có giới hạn base DN, scope, size/time limit và rate.
-- [ ] Kiểm tra authorization/ACL độc lập với escaping.
-- [ ] Không ghi raw filter, password hoặc dữ liệu nhạy cảm vào log rộng.
+- [ ] Distinguished RFC 4515 filter escaping from RFC 4514 DN escaping.
+- [ ] Never concatenate raw input into filter strings.
+- [ ] Assertion values are encoded exactly once.
+- [ ] Attribute descriptions and operators come from code/allowlists.
+- [ ] AND/OR/NOT and search scope are controlled by the application.
+- [ ] Use `LdapQueryBuilder` or JNDI parameterized search for dynamic queries.
+- [ ] When a filter contains a DN, build the DN first and filter-encode the DN string if assembling a raw filter.
+- [ ] Never filter-encode a DN before passing it to APIs that auto-encode parameters.
+- [ ] Use `LdapNameBuilder`/`LdapName`, never concatenate DNs from input.
+- [ ] Never split DNs on commas to parse them.
+- [ ] Substring wildcards are added deliberately by the application.
+- [ ] Tests cover asterisks, parentheses, backslashes, NUL, Unicode, and commas.
+- [ ] Base DN, scope, size/time limits, and rate limits are enforced.
+- [ ] Authorization/ACLs are verified independently of escaping.
+- [ ] Never log raw filters, passwords, or sensitive data broadly.
 
-## 18. Bài tập vận dụng
+## 18. Practice Exercises
 
-1. Escape giá trị `*)(|(objectClass=*))` để dùng làm assertion value trong `(uid=...)`. Giải thích vì sao nó không còn thay đổi cấu trúc filter.
-2. Tạo DN cho UID `doe, john` bằng LdapNameBuilder. Viết biểu diễn DN sau khi escape.
-3. Tạo filter tìm `(member=<user DN>)`. Vì sao phải filter-escape DN string dù DN đã được escape theo RFC 4514?
-4. Viết cùng một truy vấn equality bằng LdapQueryBuilder, LdapEncoder.filterEncode và JNDI parameterized search.
-5. Một API nhận attribute, operator và value. Phần nào được parameterize/escape? Phần nào phải dùng allowlist?
-6. Thiết kế prefix search sao cho dấu sao trong input là ký tự literal còn wildcard cuối do ứng dụng thêm.
-7. Vì sao double-encoding `\2a` thành `\5c2a` làm thay đổi giá trị tìm kiếm?
-8. Viết JUnit test cho NUL, ngoặc, backslash và Unicode.
-9. Giải thích tại sao DN builder đúng không có nghĩa caller được phép thao tác entry đó.
-10. Thiết kế integration test với hai group, chỉ một group chứa DN user có dấu phẩy trong RDN; xác minh filter không trả nhầm group.
+1. Escape the value `*)(|(objectClass=*))` for use as an assertion value in `(uid=...)`. Explain why it can no longer alter the filter structure.
+2. Build a DN for UID `doe, john` using `LdapNameBuilder`. Write the escaped DN representation.
+3. Build a filter searching `(member=<user DN>)`. Why must the DN string be filter-escaped even though the DN was already escaped per RFC 4514?
+4. Write the same equality query using `LdapQueryBuilder`, `LdapEncoder.filterEncode`, and JNDI parameterized search.
+5. An API receives an attribute, operator, and value. Which part should be parameterized/escaped? Which parts must use an allowlist?
+6. Design a prefix search so that an asterisk in the input acts as a literal character while the trailing wildcard is added by the application.
+7. Why does double-encoding `\2a` into `\5c2a` change the searched value?
+8. Write JUnit tests covering NUL, parentheses, backslashes, and Unicode.
+9. Explain why a properly built DN does not imply the caller is authorized to modify that entry.
+10. Design an integration test with two groups where only one contains a user DN with a comma in its RDN; verify the filter does not return the wrong group.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
-- [RFC 4515 — String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): cú pháp filter, assertion value và escaping octet.
-- [RFC 4514 — String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): cú pháp DN và escaping RDN/AVA.
-- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511): SearchRequest, filter representation, search scope và result.
-- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): LdapQueryBuilder, LdapQuery, LdapTemplate và search APIs.
-- [Spring LDAP API — LdapEncoder](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/support/LdapEncoder.html): filterEncode cho assertion value.
-- [Spring LDAP API — LdapNameBuilder](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/support/LdapNameBuilder.html): dựng DN từ RDN components.
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): repository query methods và ODM.
-- [Oracle Java SE — DirContext](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/DirContext.html): JNDI search với filter expression và arguments.
-- [Oracle JNDI Tutorial — LDAP Search](https://docs.oracle.com/javase/jndi/tutorial/ldap/search/search.html): search filter và parameterized search.
+- [RFC 4515 — String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): filter syntax, assertion values, and octet escaping.
+- [RFC 4514 — String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): DN syntax and RDN/AVA escaping.
+- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511): SearchRequest, filter representation, search scope, and results.
+- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `LdapQueryBuilder`, `LdapQuery`, `LdapTemplate`, and search APIs.
+- [Spring LDAP API — LdapEncoder](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/support/LdapEncoder.html): `filterEncode` for assertion values.
+- [Spring LDAP API — LdapNameBuilder](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/support/LdapNameBuilder.html): building DNs from RDN components.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): repository query methods and ODM.
+- [Oracle Java SE — DirContext](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/DirContext.html): JNDI search with filter expressions and arguments.
+- [Oracle JNDI Tutorial — LDAP Search](https://docs.oracle.com/javase/jndi/tutorial/ldap/search/search.html): search filters and parameterized search.

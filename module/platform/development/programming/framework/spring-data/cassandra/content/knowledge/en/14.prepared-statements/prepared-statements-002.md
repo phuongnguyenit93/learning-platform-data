@@ -1,29 +1,29 @@
-# Gắn tham số thay vì ghép dữ liệu trực tiếp vào CQL
+# Binding Parameters Instead of Concatenating Data into CQL
 
-Trong ứng dụng dùng **Spring Data Cassandra**, giá trị truy vấn thường đến từ request HTTP, sự kiện hoặc dữ liệu nghiệp vụ: mã khách hàng, mã đơn hàng, ghi chú, khoảng thời gian, số lượng kết quả. Nếu chèn trực tiếp các giá trị này vào chuỗi **CQL (Cassandra Query Language)** bằng phép nối chuỗi, mã nguồn sẽ khó đọc, dễ sai cú pháp khi gặp dấu nháy, dễ sai kiểu dữ liệu và có nguy cơ **CQL injection**.
+In applications using **Spring Data Cassandra**, query values typically come from HTTP requests, events, or business data: customer IDs, order IDs, notes, time ranges, and result counts. If these values are inserted directly into a **CQL (Cassandra Query Language)** string via concatenation, the code becomes hard to read, prone to syntax errors when quotes appear, susceptible to data type mismatches, and exposed to **CQL injection** risks.
 
-**Prepared statement** giải quyết vấn đề bằng cách giữ **cấu trúc câu lệnh CQL cố định** và truyền dữ liệu riêng qua **bind markers** (`?` hoặc `:name`). Java driver chuẩn bị câu lệnh, nhận metadata kiểu dữ liệu, sau đó thực thi nhiều lần với các giá trị khác nhau. Trong Spring Data Cassandra, cùng nguyên tắc này xuất hiện ở `CqlSession`, `CqlTemplate`, `CassandraTemplate` và repository.
+**Prepared statements** solve this by keeping the **CQL statement structure fixed** and passing data separately through **bind markers** (`?` or `:name`). The Java driver prepares the statement, receives type metadata, and then executes it many times with different values. In Spring Data Cassandra, the same principle appears across `CqlSession`, `CqlTemplate`, `CassandraTemplate`, and repositories.
 
-Bài học thuộc chương **Prepared statement** của module **SPRING_DATA_CASSANDRA**. Ví dụ sử dụng API Apache Cassandra Java driver **4.x** và **Spring Data Cassandra 4.5.x**. Cú pháp và chi tiết API có thể thay đổi theo phiên bản; cần đối chiếu dependency của dự án trước khi tích hợp.
+This lesson belongs to the **Prepared statement** chapter of the **SPRING_DATA_CASSANDRA** module. Examples use the Apache Cassandra Java driver **4.x** and **Spring Data Cassandra 4.5.x** APIs. Syntax and API details may vary by version; cross-check your project dependencies before integrating.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích khác biệt giữa **ghép dữ liệu vào chuỗi CQL** và **gắn dữ liệu bằng bind marker**.
-2. Dùng `CqlSession.prepare(...)`, `PreparedStatement` và `BoundStatement` để ghi/đọc dữ liệu theo đúng kiểu.
-3. Sử dụng bind marker theo **vị trí** và **tên**, tránh hoán đổi sai thứ tự tham số.
-4. Phân biệt chỗ **được bind** (giá trị dữ liệu, `LIMIT`, `TTL` trong cú pháp hỗ trợ) với chỗ **không bind được** (tên bảng/cột và cấu trúc CQL).
-5. Biết cách Spring Data Cassandra chuẩn bị/gắn tham số qua `CqlTemplate`, `CassandraTemplate` và `@Query`.
-6. Tái sử dụng statement hợp lý; hiểu cache phía driver/server, metadata và tác động lên định tuyến partition.
-7. Xử lý `null`, `UNSET`, phân trang, consistency và lỗi kiểu dữ liệu mà không quay về nối chuỗi.
+1. Explain the difference between **concatenating data into a CQL string** and **binding data using bind markers**.
+2. Use `CqlSession.prepare(...)`, `PreparedStatement`, and `BoundStatement` to write and read data with proper types.
+3. Use **positional** and **named** bind markers, avoiding accidental parameter order swaps.
+4. Distinguish where **binding is allowed** (data values, `LIMIT`, `TTL` in supported syntax) from where **it is not** (table/column names and CQL structure).
+5. Understand how Spring Data Cassandra prepares and binds parameters via `CqlTemplate`, `CassandraTemplate`, and `@Query`.
+6. Reuse statements appropriately; understand driver/server-side caching, metadata, and the impact on partition routing.
+7. Handle `null`, `UNSET`, pagination, consistency, and data type errors without falling back to string concatenation.
 
-## 2. Bắt đầu bằng một bảng phù hợp truy vấn
+## 2. Starting with a query-driven table
 
-Giả sử một ứng dụng quản lý hồ sơ khách hàng. Mẫu truy vấn chính là **đọc hoặc cập nhật hồ sơ bằng `customer_id`**, vì vậy dùng `customer_id` làm partition key:
+Suppose an application manages customer profiles. The primary query pattern is **reading or updating a profile by `customer_id`**, so `customer_id` is used as the partition key:
 
 ```sql
--- Chỉ là cấu hình thực hành một node, không dùng nguyên dạng cho production.
+-- Single-node practice configuration only; do not use verbatim in production.
 CREATE KEYSPACE IF NOT EXISTS sdc_bind_lab
 WITH replication = {
     'class': 'SimpleStrategy',
@@ -38,28 +38,28 @@ CREATE TABLE IF NOT EXISTS sdc_bind_lab.customer_profiles (
 );
 ```
 
-Trong môi trường sản xuất nhiều datacenter, hãy dùng replication strategy và replication factor phù hợp thiết kế thực tế; bài này tập trung vào **cách truyền giá trị an toàn**, không phải chiến lược đặt replica.
+In a multi-datacenter production environment, use a replication strategy and replication factor suited to your actual design; this lesson focuses on **passing values safely**, not replica placement strategy.
 
-Ví dụ một row:
+Example row:
 
 | `customer_id` | `display_name` | `note` |
 |---|---|---|
-| `11111111-1111-1111-1111-111111111111` | `Nguyen A` | `O'Brien da xac nhan don` |
+| `11111111-1111-1111-1111-111111111111` | `Nguyen A` | `O'Brien confirmed the order` |
 
-Dữ liệu tên và ghi chú ở đây chỉ là ví dụ. Đáng chú ý, `O'Brien` có **dấu nháy đơn**: đây là một trong những trường hợp thường gây lỗi khi dùng phép nối chuỗi.
+The name and note here are just examples. Notably, `O'Brien` contains a **single quote**: this is one of the cases that commonly causes errors when using string concatenation.
 
-## 3. Cách không nên làm: ghép giá trị trực tiếp vào CQL
+## 3. What not to do: concatenating values directly into CQL
 
-Ví dụ Java không nên sử dụng:
+Java example you should not use:
 
 ```java
 UUID customerId = UUID.fromString(
     "11111111-1111-1111-1111-111111111111"
 );
 
-String note = "O'Brien da xac nhan don";
+String note = "O'Brien confirmed the order";
 
-// KHÔNG NÊN: dữ liệu được ghép trực tiếp thành cú pháp CQL.
+// DO NOT: data is concatenated directly into CQL syntax.
 String unsafeCql =
     "UPDATE sdc_bind_lab.customer_profiles SET note = '" + note +
     "' WHERE customer_id = " + customerId;
@@ -67,35 +67,35 @@ String unsafeCql =
 session.execute(unsafeCql);
 ```
 
-Chuỗi được tạo ra có dạng:
+The resulting string looks like:
 
 ```sql
 UPDATE sdc_bind_lab.customer_profiles
-SET note = 'O'Brien da xac nhan don'
+SET note = 'O'Brien confirmed the order'
 WHERE customer_id = 11111111-1111-1111-1111-111111111111;
 ```
 
-Trong CQL, dấu `'` trong `O'Brien` làm giá trị chuỗi bị kết thúc giữa chừng. Câu lệnh có thể **lỗi cú pháp**; trong tình huống dữ liệu ác ý và cấu trúc ghép phức tạp hơn, việc đưa input vào cú pháp cũng có thể tạo rủi ro injection.
+In CQL, the `'` in `O'Brien` terminates the string literal prematurely. The statement can fail with a **syntax error**; with malicious input and more complex concatenated structures, injecting input into syntax also introduces injection risks.
 
-Những hạn chế khác của cách ghép:
+Other drawbacks of concatenation:
 
-- `timestamp`, `uuid`, `decimal` và các collection cần biểu diễn literal đúng cú pháp CQL; định dạng chuỗi tùy tiện rất dễ sai.
-- Khi mỗi giá trị tạo một chuỗi khác, ứng dụng khó tái sử dụng một câu lệnh chuẩn bị và metadata của nó.
-- Log lỗi có thể in ra dữ liệu khách hàng hoặc trường nhạy cảm đã bị nhúng vào CQL.
-- Việc escape thủ công từng ký tự theo ngữ cảnh rất dễ thiếu sót và **không phải chiến lược an toàn lâu dài**.
-- Các chuỗi CQL được dựng động khó kiểm thử, bảo trì và kiểm tra chính sách truy cập.
+- `timestamp`, `uuid`, `decimal`, and collections require valid CQL literal syntax; ad-hoc string formatting is error-prone.
+- When every value produces a different string, the application struggles to reuse a prepared statement and its metadata.
+- Error logs may print customer data or sensitive fields embedded inside the CQL string.
+- Manually escaping characters per context is easy to miss and **is not a sustainable security strategy**.
+- Dynamically built CQL strings are hard to test, maintain, and audit for access policies.
 
-**Không cần biết một payload injection cụ thể mới thấy vấn đề**: chỉ một dấu nháy hợp lệ trong tên người dùng đã làm phép nối chuỗi trở nên mong manh.
+**You do not need a crafted injection payload to see the problem**: a single valid apostrophe in a user's name already makes string concatenation brittle.
 
-### 3.1. Vì sao chỉ escape dấu nháy vẫn chưa đủ?
+### 3.1. Why is escaping quotes alone not enough?
 
-Trong CQL, một literal text có thể được viết bằng cách nhân đôi dấu nháy đơn, chẳng hạn `'O''Brien'`. Tuy nhiên, việc thay `'` thành `''` bằng code riêng **không thay thế prepared statement** vì còn nhiều kiểu dữ liệu và vị trí cú pháp khác.
+In CQL, a text literal can be written by doubling single quotes, such as `'O''Brien'`. However, replacing `'` with `''` in custom code **does not replace prepared statements**, because there are many other data types and syntactic positions.
 
-Hơn nữa, các input như **tên bảng, tên cột, hướng sắp xếp** không được xử lý như literal text. Không thể có một hàm “escape mọi thứ” để vừa sinh identifier, vừa bảo vệ giá trị và thay thế hoàn toàn việc thiết kế query.
+Furthermore, inputs like **table names, column names, and sort directions** are not treated as text literals. There is no single "escape everything" function that can safely generate identifiers, protect values, and completely replace proper query design.
 
-## 4. Cách nên làm: cấu trúc CQL cố định + dữ liệu được bind
+## 4. What to do instead: fixed CQL structure + bound data
 
-Dùng placeholder `?` trong CQL:
+Use `?` placeholders in CQL:
 
 ```java
 String cql = """
@@ -105,41 +105,41 @@ String cql = """
     """;
 ```
 
-Khi thực thi, driver bind `note` thành giá trị của cột `text` và `customerId` thành giá trị `uuid`. Chúng không được ghép vào một chuỗi CQL mới.
+At execution time, the driver binds `note` as the value for the `text` column and `customerId` as a `uuid` value. They are not concatenated into a new CQL string.
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng Java
+    participant App as Java Application
     participant Driver as Java driver
     participant DB as Cassandra node
     App->>Driver: prepare("UPDATE ... note = ? WHERE customer_id = ?")
-    Driver->>DB: PREPARE (cấu trúc CQL)
-    DB-->>Driver: prepared id + metadata kiểu dữ liệu
+    Driver->>DB: PREPARE (CQL structure)
+    DB-->>Driver: prepared id + data type metadata
     Driver-->>App: PreparedStatement
     App->>Driver: bind(note, customerId)
-    Driver->>DB: EXECUTE (prepared id + giá trị đã mã hóa)
-    DB-->>Driver: kết quả ghi
+    Driver->>DB: EXECUTE (prepared id + encoded values)
+    DB-->>Driver: write result
     Driver-->>App: ResultSet
 ```
 
-Chu trình **prepare** có thể được tái sử dụng nhiều lần. Khi kết quả chuẩn bị còn trong cache, lần gọi tiếp theo thường không cần server phân tích cú pháp cùng một CQL lại từ đầu.
+The **prepare** cycle can be reused many times. When the preparation result remains cached, subsequent calls generally do not require the server to parse the same CQL from scratch.
 
-### 4.1. Những lợi ích chính
+### 4.1. Key benefits
 
-| Lợi ích | Giải thích |
+| Benefit | Explanation |
 |---|---|
-| **Tách dữ liệu khỏi cú pháp** | Dấu nháy, ký tự đặc biệt trong `text` được mã hóa như **giá trị**, không được phân tích thành mã CQL |
-| **An toàn kiểu dữ liệu** | Prepared metadata mô tả kiểu CQL; driver có thể kiểm tra codec/giá trị trước khi gửi |
-| **Tái sử dụng** | Một câu `INSERT/SELECT/UPDATE` được prepare có thể bind nhiều bộ tham số |
-| **Giảm overhead lặp lại** | Server có thể tái dùng kết quả parse, driver có thể tái dùng metadata |
-| **Hỗ trợ routing** | Khi đủ partition key, driver có thể xác định routing key và ưu tiên replica phù hợp |
-| **Dễ quan sát** | Có thể ghi nhận loại câu lệnh và thời gian thực thi mà không cần ghi giá trị nhạy cảm |
+| **Separates data from syntax** | Quotes and special characters in `text` are encoded as **values**, not parsed as CQL code |
+| **Type safety** | Prepared metadata describes CQL types; the driver can validate codecs/values before sending |
+| **Reusability** | A single prepared `INSERT/SELECT/UPDATE` can be bound with many parameter sets |
+| **Reduced repeated overhead** | The server can reuse parse results and the driver can reuse metadata |
+| **Routing support** | When the full partition key is present, the driver can compute the routing key and prefer appropriate replicas |
+| **Observability** | Statement types and execution latencies can be recorded without logging sensitive values |
 
-Prepared statement **không tự làm mọi truy vấn nhanh hơn**: `SELECT * FROM table` không có `WHERE` dù được prepare vẫn có thể quét rộng. Điều quyết định phạm vi đọc vẫn là **partition key, clustering columns, index và access pattern**.
+Prepared statements **do not automatically make every query faster**: `SELECT * FROM table` without a `WHERE` clause can still perform a wide scan even when prepared. What governs read scope is still **partition keys, clustering columns, indexes, and access patterns**.
 
-## 5. Java driver 4.x: ví dụ ghi bằng PreparedStatement
+## 5. Java driver 4.x: write example with PreparedStatement
 
-Một cách viết thực tế là tạo `PreparedStatement` một lần trong DAO/service gắn với `CqlSession` đang hoạt động.
+A practical pattern is to create `PreparedStatement` instances once in a DAO/service tied to an active `CqlSession`.
 
 ```java
 import java.time.Instant;
@@ -189,18 +189,18 @@ public class CustomerProfileWriter {
 }
 ```
 
-Điểm cần chú ý:
+Key points to note:
 
-- `session.prepare(...)` tạo object mô tả câu CQL đã chuẩn bị.
-- `insertProfile.bind(...)` tạo **`BoundStatement` mới** chứa dữ liệu đã gắn.
-- **Thứ tự tham số** của `bind(...)` phải trùng thứ tự các dấu `?` từ trái sang phải.
-- `UUID` tương ứng `uuid`, `Instant` tương ứng `timestamp`, còn `String` tương ứng `text` theo codec được driver hỗ trợ.
-- Cùng `insertProfile` được dùng cho nhiều khách hàng khác nhau; **không phải prepare một câu mới cho mỗi khách**.
-- Không tạo và đóng `CqlSession` mỗi request; ứng dụng Spring Boot thường quản lý một session dùng chung cùng connection pool.
+- `session.prepare(...)` creates an object describing the prepared CQL statement.
+- `insertProfile.bind(...)` creates a **new `BoundStatement`** containing the bound data.
+- The **parameter order** in `bind(...)` must match the order of `?` markers from left to right.
+- `UUID` maps to `uuid`, `Instant` maps to `timestamp`, and `String` maps to `text` via driver-supported codecs.
+- The same `insertProfile` is reused for many different customers; **you do not prepare a new statement per customer**.
+- Do not open and close `CqlSession` per request; Spring Boot applications typically manage a shared session with connection pooling.
 
-**Cần nhớ semantics của Cassandra:** `INSERT` thường là **upsert**. Bind parameter chỉ giải quyết việc chuyển dữ liệu an toàn, **không tự thêm `IF NOT EXISTS`** hay đảm bảo bản ghi được tạo mới. Nếu yêu cầu “chỉ ghi khi chưa có”, dùng conditional CQL và kiểm tra `ResultSet.wasApplied()`.
+**Remember Cassandra semantics:** `INSERT` is typically an **upsert**. Parameter binding only addresses safe data transfer; it **does not add `IF NOT EXISTS`** or guarantee the row is newly created. If you require "write only if absent," use conditional CQL and check `ResultSet.wasApplied()`.
 
-### 5.1. Thử với dữ liệu chứa dấu nháy
+### 5.1. Testing with data containing quotes
 
 ```java
 UUID id = UUID.fromString(
@@ -208,17 +208,17 @@ UUID id = UUID.fromString(
 );
 
 CustomerProfileWriter writer = new CustomerProfileWriter(session);
-writer.insert(id, "Nguyen A", "O'Brien da xac nhan don");
-writer.changeNote(id, "Ghi chu co ky tu ' va dau -- binh thuong");
+writer.insert(id, "Nguyen A", "O'Brien confirmed the order");
+writer.changeNote(id, "Note containing ' quote and -- comment characters");
 ```
 
-Trong các lời gọi này, `'` và `--` là **nội dung của giá trị text**, không làm biến đổi câu `INSERT` hay `UPDATE` đã được chuẩn bị. Cassandra lưu chính giá trị truyền vào (trong giới hạn kiểu cột và các quy tắc CQL).
+In these calls, `'` and `--` are **contents of the text value**, and do not alter the prepared `INSERT` or `UPDATE` statement. Cassandra stores the exact passed value (within column type limits and CQL rules).
 
-Trong bài thực hành `cqlsh`, nếu muốn viết literal tương ứng, bạn phải escape chuỗi theo CQL, chẳng hạn `'O''Brien da xac nhan don'`. Nhưng ở Java, **hãy bind value thay vì tự escape**.
+In `cqlsh` exercises, if you want to write the equivalent literal, you have to escape the string per CQL rules, such as `'O''Brien confirmed the order'`. In Java, however, **bind values instead of escaping manually**.
 
-## 6. Bind theo vị trí, theo tên và tính bất biến của BoundStatement
+## 6. Positional binding, named binding, and BoundStatement immutability
 
-### 6.1. Bind theo vị trí
+### 6.1. Positional binding
 
 ```java
 PreparedStatement prepared = session.prepare("""
@@ -235,19 +235,19 @@ BoundStatement statement = prepared.bind()
 session.execute(statement);
 ```
 
-Index bắt đầu từ **0**:
+Indexing starts at **0**:
 
-| Vị trí | Marker | Giá trị |
+| Position | Marker | Value |
 |---|---|---|
 | 0 | `display_name = ?` | `"Nguyen A"` |
 | 1 | `note = ?` | `"O'Brien"` |
 | 2 | `customer_id = ?` | `UUID customerId` |
 
-Dùng index giúp giải quyết trường hợp cùng một cột xuất hiện nhiều lần, ví dụ `created_at >= ? AND created_at < ?`. Tuy nhiên, nếu sửa thứ tự CQL mà quên sửa thứ tự bind, lỗi có thể xuất hiện khi chạy hoặc tệ hơn là dữ liệu hợp lệ về kiểu nhưng bị hoán đổi ý nghĩa.
+Using indices handles cases where the same column appears multiple times, such as `created_at >= ? AND created_at < ?`. However, if you edit the CQL order and forget to update the bind order, runtime errors can occur—or worse, type-valid values can be silently swapped in meaning.
 
-### 6.2. Bind bằng tên marker
+### 6.2. Binding by marker name
 
-Java driver hỗ trợ marker dạng `:name`:
+The Java driver supports `:name` markers:
 
 ```java
 PreparedStatement prepared = session.prepare("""
@@ -265,58 +265,58 @@ BoundStatement statement = prepared.bind()
 session.execute(statement);
 ```
 
-Với tên rõ ràng, mã Java ít phụ thuộc vào thứ tự xuất hiện của từng placeholder. Java driver cũng có thể đặt tên marker `?` theo cột tương ứng, nhưng khi một cột xuất hiện nhiều lần, tên có thể **không phân biệt được từng vị trí**. Trong tình huống đó, sử dụng marker theo vị trí hoặc đặt tên rõ ràng.
+With explicit names, Java code depends less on the positional order of placeholders. The Java driver can also name `?` markers after their corresponding columns, but when a column appears multiple times, the name may **not distinguish each position**. In that situation, use positional markers or explicit distinct names.
 
-**Không nhầm tên bind marker với tên bảng/cột.** Trong `:customer_id`, dấu `:` cho biết một **giá trị** được bind vào vị trí tương ứng của điều kiện, không phải tên cột được chọn động.
+**Do not confuse bind marker names with table/column names.** In `:customer_id`, the `:` indicates a **value** bound at that condition's position, not a dynamically chosen column name.
 
-### 6.3. BoundStatement là immutable
+### 6.3. BoundStatement is immutable
 
-Với Java driver 4.x, các setter trên `BoundStatement` trả về **object mới**. Ví dụ sau không đúng:
+In Java driver 4.x, setters on `BoundStatement` return a **new object**. The following example is incorrect:
 
 ```java
 BoundStatement statement = prepared.bind();
 
-statement.setString("note", "Da kiem tra"); // Kết quả bị bỏ qua.
+statement.setString("note", "Verified"); // Return value is discarded.
 statement.setUuid("customer_id", customerId);
 
-session.execute(statement); // Có thể vẫn còn biến UNSET.
+session.execute(statement); // Variables may still be UNSET.
 ```
 
-Phải nhận lại giá trị:
+You must capture the returned value:
 
 ```java
 BoundStatement statement = prepared.bind();
-statement = statement.setString("note", "Da kiem tra");
+statement = statement.setString("note", "Verified");
 statement = statement.setUuid("customer_id", customerId);
 session.execute(statement);
 ```
 
-Hoặc chain:
+Or chain calls:
 
 ```java
 BoundStatement statement = prepared.bind()
-    .setString("note", "Da kiem tra")
+    .setString("note", "Verified")
     .setUuid("customer_id", customerId);
 ```
 
-Nếu có nhiều setter hoặc execution options, dùng `boundStatementBuilder()` để tránh các object trung gian:
+When setting many fields or execution options, use `boundStatementBuilder()` to avoid intermediate objects:
 
 ```java
 BoundStatement statement = prepared.boundStatementBuilder()
-    .setString("note", "Da kiem tra")
+    .setString("note", "Verified")
     .setUuid("customer_id", customerId)
     .build();
 ```
 
-**Phân biệt concurrency:** `PreparedStatement` mặc định có thể dùng chung giữa nhiều luồng, `BoundStatement` immutable có thể chia sẻ an toàn, nhưng `BoundStatementBuilder` **mutable**, không nên được chia sẻ giữa các request/luồng.
+**Concurrency distinction:** `PreparedStatement` is thread-safe by default and can be shared across threads, and immutable `BoundStatement` instances can be shared safely, whereas `BoundStatementBuilder` is **mutable** and should not be shared across requests or threads.
 
-## 7. Gắn đúng kiểu: UUID, thời gian và null
+## 7. Binding the right types: UUID, time, and null
 
-### 7.1. Đúng Java type cho CQL type
+### 7.1. Right Java type for each CQL type
 
-| CQL type | Java type thông dụng trong driver 4.x | Cách bind |
+| CQL type | Common Java type in driver 4.x | How to bind |
 |---|---|---|
-| `uuid` | `UUID` | `setUuid(...)` hoặc `bind(UUID)` |
+| `uuid` | `UUID` | `setUuid(...)` or `bind(UUID)` |
 | `text` / `varchar` | `String` | `setString(...)` |
 | `timestamp` | `Instant` | `setInstant(...)` |
 | `int` | `int` / `Integer` | `setInt(...)` |
@@ -324,12 +324,12 @@ BoundStatement statement = prepared.boundStatementBuilder()
 | `decimal` | `BigDecimal` | `setBigDecimal(...)` |
 | `date` | `LocalDate` | `setLocalDate(...)` |
 
-Metadata của prepared statement giúp driver biết kiểu CQL của từng vị trí. Đừng tự biến timestamp thành một chuỗi tùy ý theo múi giờ máy ứng dụng, hoặc biến decimal thành `double` khi nghiệp vụ cần chính xác số thập phân.
+Prepared statement metadata tells the driver the CQL type of each position. Do not convert a timestamp into an arbitrary string in the application's local timezone, or convert a `decimal` into a `double` when business logic requires exact decimal precision.
 
-Ví dụ query theo thời gian của một partition:
+Example of a time-range query within a partition:
 
 ```sql
--- Bảng minh họa thêm cho các đơn hàng:
+-- Additional illustrative table for orders:
 CREATE TABLE IF NOT EXISTS sdc_bind_lab.orders_by_customer_month (
     customer_id uuid,
     order_month text,
@@ -340,7 +340,7 @@ CREATE TABLE IF NOT EXISTS sdc_bind_lab.orders_by_customer_month (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-Dùng `Instant` cho khoảng thời gian:
+Using `Instant` for the time range:
 
 ```java
 PreparedStatement findInRange = session.prepare("""
@@ -362,21 +362,21 @@ BoundStatement statement = findInRange.bind(
 session.execute(statement);
 ```
 
-`customer_id` + `order_month` là **toàn bộ composite partition key**. `created_at` là clustering column đầu tiên nên điều kiện phạm vi có đường truy cập phù hợp. **Bind marker không làm hợp lệ một truy vấn CQL sai quy tắc partition/clustering.**
+`customer_id` + `order_month` form the **full composite partition key**. `created_at` is the first clustering column, so the range condition has a valid access path. **Bind markers do not make a CQL query valid if it violates partition/clustering rules.**
 
-### 7.2. CQL NULL và UNSET không giống nhau
+### 7.2. CQL NULL and UNSET are not the same
 
-Trong các mutation, có ba trạng thái cần phân biệt:
+In mutations, three states must be distinguished:
 
-| Trạng thái của biến | Ý nghĩa thường gặp khi ghi |
+| Variable state | Typical meaning during a write |
 |---|---|
-| Giá trị cụ thể | Ghi giá trị tương ứng |
-| `NULL` | Với regular column, có thể tạo tombstone/xóa giá trị đang có |
-| `UNSET` | Bỏ qua việc ghi cột tương ứng, không thay nó trong mutation |
+| Concrete value | Writes the corresponding value |
+| `NULL` | For a regular column, may create a tombstone / delete the existing value |
+| `UNSET` | Skips writing that column, leaving it unchanged in the mutation |
 
-Với native protocol v4 trở lên (Cassandra 2.2+), driver hỗ trợ `UNSET` cho biến ở những vị trí CQL cho phép.
+With native protocol v4 and above (Cassandra 2.2+), the driver supports `UNSET` for variables in allowed CQL positions.
 
-Ví dụ đã prepare:
+Prepared example:
 
 ```java
 PreparedStatement update = session.prepare("""
@@ -386,7 +386,7 @@ PreparedStatement update = session.prepare("""
     """);
 ```
 
-**Xóa giá trị `note`:**
+**Clearing `note`:**
 
 ```java
 BoundStatement clearNote = update.bind()
@@ -397,7 +397,7 @@ BoundStatement clearNote = update.bind()
 session.execute(clearNote);
 ```
 
-**Giữ nguyên `note`, chỉ đổi `updated_at`:**
+**Keeping `note` unchanged, updating only `updated_at`:**
 
 ```java
 BoundStatement keepNote = update.bind()
@@ -408,45 +408,45 @@ BoundStatement keepNote = update.bind()
 session.execute(keepNote);
 ```
 
-`UNSET` **không thể thay thế `NULL` ở mọi vị trí**: partition/clustering key và các biến cần thiết của điều kiện CQL phải được cung cấp hợp lệ. Hãy kiểm tra quy tắc protocol và statement tương ứng.
+`UNSET` **cannot replace `NULL` everywhere**: partition/clustering keys and required CQL condition variables must be validly supplied. Check protocol and statement rules accordingly.
 
-**Cẩn thận khi dùng mapper:** tùy cách `CassandraTemplate` hoặc mapper xử lý null property, hành vi ghi bỏ qua cột và ghi null có thể khác nhau. Không suy ra semantics chỉ từ loại Java object; integration test mutation cần thiết khi dữ liệu có TTL/tombstone.
+**Be careful with mappers:** depending on how `CassandraTemplate` or a mapper handles null properties, skipping a column vs. writing null can behave differently. Never infer semantics solely from the Java object type; integration-test mutations when data involves TTLs/tombstones.
 
-## 8. Bind giá trị được ở đâu? Không được ở đâu?
+## 8. Where can values be bound? Where can't they?
 
-Bind marker đại diện cho **giá trị dữ liệu** tại các vị trí CQL hỗ trợ, không phải một mảnh cú pháp bất kỳ.
+Bind markers represent **data values** in supported CQL positions, not arbitrary syntax fragments.
 
-### 8.1. Các vị trí điển hình hợp lệ
+### 8.1. Typical valid positions
 
 ```sql
--- Giá trị khóa trong WHERE.
+-- Key value in WHERE.
 SELECT display_name
 FROM sdc_bind_lab.customer_profiles
 WHERE customer_id = ?;
 
--- Giá trị ghi và khóa trong INSERT.
+-- Written values and keys in INSERT.
 INSERT INTO sdc_bind_lab.customer_profiles
 (customer_id, display_name, note)
 VALUES (?, ?, ?);
 
--- Giá trị trong UPDATE.
+-- Values in UPDATE.
 UPDATE sdc_bind_lab.customer_profiles
 SET note = ?
 WHERE customer_id = ?;
 
--- Giá trị trong điều kiện CAS/LWT.
+-- Values in CAS/LWT condition.
 INSERT INTO sdc_bind_lab.customer_profiles
 (customer_id, display_name)
 VALUES (?, ?)
 IF NOT EXISTS;
 
--- LIMIT cũng có thể nhận bind marker.
+-- LIMIT can also accept a bind marker.
 SELECT customer_id, display_name
 FROM sdc_bind_lab.customer_profiles
 LIMIT ?;
 ```
 
-CQL còn hỗ trợ bind marker cho các giá trị thích hợp của `TTL` và `TIMESTAMP`, ví dụ:
+CQL also supports bind markers for appropriate `TTL` and `TIMESTAMP` values, for example:
 
 ```sql
 INSERT INTO sdc_bind_lab.customer_profiles
@@ -455,26 +455,26 @@ VALUES (?, ?)
 USING TTL ?;
 ```
 
-**Ràng buộc:** `LIMIT` được bind vẫn phải được validate về miền giá trị ở ứng dụng. Ví dụ giới hạn một API trong khoảng **1..100** để người dùng không yêu cầu trả hàng triệu row. `LIMIT 20` khi không có `WHERE` vẫn **không tạo danh sách 20 hàng mới nhất toàn cluster**.
+**Constraint:** a bound `LIMIT` must still be range-validated in the application. For example, cap an API within **1..100** so callers cannot request millions of rows. `LIMIT 20` without a `WHERE` clause still **does not produce the 20 newest rows across the entire cluster**.
 
-### 8.2. Tên bảng, tên cột, lệnh CQL không thể là bind value
+### 8.2. Table names, column names, and CQL clauses cannot be bound values
 
-Những ví dụ sau **không phải CQL prepared hợp lệ**:
+The following examples are **not valid prepared CQL**:
 
 ```sql
--- Sai: bind marker không thay được tên bảng.
+-- Invalid: a bind marker cannot replace a table name.
 SELECT * FROM ? WHERE customer_id = ?;
 
--- Sai: bind marker không thay được tên cột.
+-- Invalid: a bind marker cannot replace a column name.
 SELECT * FROM sdc_bind_lab.customer_profiles WHERE ? = ?;
 
--- Sai: bind marker không đại diện một câu ORDER BY tùy ý.
+-- Invalid: a bind marker cannot represent an arbitrary ORDER BY clause.
 SELECT * FROM sdc_bind_lab.orders_by_customer_month
 WHERE customer_id = ? AND order_month = ?
 ORDER BY ?;
 ```
 
-Một cách xử lý yêu cầu chọn bảng/cột động có kiểm soát là **allowlist**:
+One controlled way to handle dynamic table/column selection is an **allowlist**:
 
 ```java
 public final class TableSelector {
@@ -484,20 +484,20 @@ public final class TableSelector {
             case "profiles" -> "sdc_bind_lab.customer_profiles";
             case "orders" -> "sdc_bind_lab.orders_by_customer_month";
             default -> throw new IllegalArgumentException(
-                "Bang khong duoc ho tro"
+                "Unsupported table"
             );
         };
     }
 }
 ```
 
-Ứng dụng chỉ dùng chuỗi tên bảng được **định nghĩa sẵn** trong code/config đáng tin cậy. Không đưa thẳng input như `request.getParameter("table")` vào CQL.
+The application uses only table name strings **predefined** in trusted code or configuration. Never feed raw input such as `request.getParameter("table")` directly into CQL.
 
-Nếu cần sắp xếp theo các trường khác nhau, chọn trong một tập **mẫu CQL hợp lệ đã biết**. Với Cassandra, `ORDER BY` còn phải tuân thủ clustering columns và ràng buộc partition key; validate cú pháp thôi chưa đủ.
+If you need to sort by different fields, select from a set of **known valid CQL templates**. In Cassandra, `ORDER BY` must also conform to clustering columns and partition key constraints; syntactic validation alone is not enough.
 
-### 8.3. Truy vấn động nên thay đổi cấu trúc có chủ đích
+### 8.3. Dynamic queries should change structure intentionally
 
-Giả sử client có thể truyền điều kiện `created_at >= ...` hoặc không. Đây là **hai cấu trúc CQL khác nhau**, nên chuẩn bị **hai statement cố định**:
+Suppose a client may or may not pass a `created_at >= ...` condition. These are **two distinct CQL structures**, so prepare **two fixed statements**:
 
 ```java
 PreparedStatement listMonth = session.prepare("""
@@ -515,11 +515,11 @@ PreparedStatement listSince = session.prepare("""
     """);
 ```
 
-Chọn `listMonth` hoặc `listSince` dựa trên request đã validate, rồi bind dữ liệu. Đừng tạo ra hàng nghìn chuỗi CQL gần giống nhau bằng cách chèn literal timestamp, vì như vậy làm phân mảnh cache prepared statement.
+Select `listMonth` or `listSince` based on the validated request, then bind the data. Do not generate thousands of nearly identical CQL strings by embedding timestamp literals, as that fragments the prepared statement cache.
 
-## 9. Gắn LIMIT đúng cách mà vẫn tránh đọc rộng
+## 9. Binding LIMIT properly while avoiding wide scans
 
-Ví dụ một DAO đọc các đơn hàng của một khách trong tháng:
+Example DAO reading a customer's orders within a month:
 
 ```java
 import java.util.ArrayList;
@@ -549,7 +549,7 @@ public class MonthlyOrderReader {
         UUID customerId, String month, int requestedLimit
     ) {
         if (requestedLimit < 1 || requestedLimit > 100) {
-            throw new IllegalArgumentException("limit phai tu 1 den 100");
+            throw new IllegalArgumentException("limit must be between 1 and 100");
         }
 
         List<UUID> ids = new ArrayList<>();
@@ -564,26 +564,26 @@ public class MonthlyOrderReader {
 }
 ```
 
-Thứ tự danh sách trong **một partition** dựa trên clustering order `created_at DESC`. Một câu không có `WHERE customer_id = ... AND order_month = ...` sẽ không mang cùng tính chất về hiệu năng, cho dù cùng bind `LIMIT = 20`.
+The ordering within **one partition** relies on the clustering order `created_at DESC`. A query without `WHERE customer_id = ... AND order_month = ...` will not have the same performance characteristics, even with the same bound `LIMIT = 20`.
 
-Không dùng:
+Do not use:
 
 ```java
-// Không nên: đọc dữ liệu rộng về Java rồi mới lọc/sắp xếp.
+// Do not: read wide data into Java and filter/sort there.
 session.execute("SELECT * FROM sdc_bind_lab.orders_by_customer_month");
 ```
 
-khi nghiệp vụ chỉ cần một partition. **Prepared statement giúp câu CQL được xử lý/bind đúng, không tự thiết kế lại schema Cassandra cho bạn**.
+when the business logic only needs a single partition. **Prepared statements help CQL statements get processed and bound properly; they do not redesign your Cassandra schema for you.**
 
-## 10. Spring Data Cassandra: CqlTemplate, CassandraTemplate và Repository
+## 10. Spring Data Cassandra: CqlTemplate, CassandraTemplate, and Repository
 
-Không phải lúc nào cũng cần tự gọi `session.prepare(...)`. Spring Data đã tích hợp cơ chế chuẩn bị câu lệnh trong nhiều lớp API.
+You do not always need to call `session.prepare(...)` manually. Spring Data integrates statement preparation across multiple API layers.
 
-### 10.1. CqlTemplate: truyền CQL cố định cùng args
+### 10.1. CqlTemplate: passing fixed CQL with args
 
-`CqlTemplate` hỗ trợ các overload có danh sách tham số. Khi cung cấp **CQL và args**, template thực hiện prepare/bind phù hợp thay vì buộc lập trình viên nối giá trị vào chuỗi.
+`CqlTemplate` provides overloads taking a parameter list. When given **CQL and args**, the template performs appropriate preparation/binding instead of forcing developers to concatenate values into strings.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.UUID;
@@ -614,9 +614,9 @@ public class CustomerNameReader {
 }
 ```
 
-`queryForObject` dùng cho trường hợp mong đợi một row/một cột và có thể có ngoại lệ nếu không đúng số lượng row. Nếu “không tìm thấy hồ sơ” là tình huống bình thường, hãy thiết kế cách trả `Optional`/xử lý ngoại lệ hoặc dùng API đọc khác phù hợp.
+`queryForObject` is intended for cases expecting a single row and a single column and can throw an exception if the row count does not match. If "profile not found" is a normal case, design a way to return `Optional`, handle the exception, or use another suitable read API.
 
-Tham khảo một ví dụ ghi:
+A write example for reference:
 
 ```java
 cqlTemplate.execute(
@@ -625,18 +625,18 @@ cqlTemplate.execute(
     SET note = ?
     WHERE customer_id = ?
     """,
-    "O'Brien da xac nhan don",
+    "O'Brien confirmed the order",
     customerId
 );
 ```
 
-Cần nhớ `execute` cho write có thể trả trạng thái applied; **ghi không điều kiện** không chứng minh row đã tồn tại trước đó. Muốn kiểm tra điều kiện, phải dùng CQL `IF NOT EXISTS`/`IF EXISTS` và xử lý kết quả theo quy tắc LWT.
+Keep in mind that `execute` for a write may return an applied status; an **unconditional write** does not prove the row existed beforehand. To check conditions, use CQL `IF NOT EXISTS`/`IF EXISTS` and handle the result according to LWT rules.
 
-### 10.2. CassandraTemplate: ánh xạ entity và chuẩn bị mặc định
+### 10.2. CassandraTemplate: entity mapping and default preparation
 
-`CassandraTemplate` ánh xạ dữ liệu giữa Java entity và Cassandra row. Theo tài liệu Spring Data Cassandra 4.5, prepared statement được **bật mặc định** trong template và có thể điều khiển bằng `setUsePreparedStatements(true/false)` khi cần.
+`CassandraTemplate` maps data between Java entities and Cassandra rows. According to the Spring Data Cassandra 4.5 documentation, prepared statements are **enabled by default** in the template and can be controlled via `setUsePreparedStatements(true/false)` when needed.
 
-Giả sử có entity `CustomerProfile` ánh xạ bảng `customer_profiles`:
+Suppose we have a `CustomerProfile` entity mapping the `customer_profiles` table:
 
 ```java
 import java.time.Instant;
@@ -677,9 +677,9 @@ public class CustomerProfile {
 }
 ```
 
-`CqlSession` của Spring Boot phải trỏ đúng keyspace `sdc_bind_lab` nếu dùng `@Table("customer_profiles")` không định danh keyspace trực tiếp.
+Spring Boot's `CqlSession` must point to the `sdc_bind_lab` keyspace if `@Table("customer_profiles")` does not specify the keyspace directly.
 
-Một method dùng `CassandraTemplate`:
+A method using `CassandraTemplate`:
 
 ```java
 import java.util.UUID;
@@ -712,13 +712,13 @@ public class CustomerProfileLookup {
 }
 ```
 
-**Điểm dễ nhầm:** `SimpleStatement.newInstance(cql, id)` là một object statement của **Java driver**. Khi chuyển `SimpleStatement` vào `CassandraTemplate` và cơ chế chuẩn bị được bật, **template trích query + parameters và chuẩn bị/bind** theo cách Spring Data quy định. Nhưng nếu gọi thẳng `session.execute(SimpleStatement.newInstance(...))`, đó **không đương nhiên** là `PreparedStatement`; driver có thể thực thi simple statement với values theo giao thức của nó.
+**Common pitfall:** `SimpleStatement.newInstance(cql, id)` is a **Java driver** statement object. When passing a `SimpleStatement` to `CassandraTemplate` with preparation enabled, **the template extracts the query and parameters and prepares/binds them** as defined by Spring Data. However, if you call `session.execute(SimpleStatement.newInstance(...))` directly, it is **not automatically** a `PreparedStatement`; the driver may execute it as a simple statement with values according to its protocol.
 
-Spring Data cũng hỗ trợ `template.selectOne(Query.query(Criteria.where("customer_id").is(id)), CustomerProfile.class)`. Query API tạo statement từ mapping metadata, thường không cần viết tay chuỗi CQL.
+Spring Data also supports `template.selectOne(Query.query(Criteria.where("customer_id").is(id)), CustomerProfile.class)`. The Query API builds statements from mapping metadata, usually without needing hand-written CQL strings.
 
-### 10.3. Repository: không tự ghép input trong @Query
+### 10.3. Repository: do not concatenate input in @Query
 
-Định nghĩa repository:
+Repository definition:
 
 ```java
 import java.util.Optional;
@@ -739,28 +739,28 @@ public interface CustomerProfileRepository
 }
 ```
 
-Ở đây `?0` là **cú pháp tham chiếu tham số phương thức của Spring Data repository**, khác với dấu `?` ở **CQL prepared statement** của Java driver. Spring Data tạo và bind câu truy vấn tương ứng khi thực thi; giá trị `customerId` không được nối như literal UUID vào chuỗi query trong source code.
+Here `?0` is **Spring Data repository's method parameter reference syntax**, which differs from `?` in a Java driver **CQL prepared statement**. Spring Data creates and binds the corresponding query at execution time; `customerId` is not concatenated as a UUID literal into the query string in source code.
 
-Với một truy vấn đơn giản theo primary key, `repository.findById(customerId)` đã đủ và thường phù hợp hơn việc định nghĩa `@Query` dư thừa. Ví dụ `@Query` chủ yếu để chỉ rõ cách Spring Data nhận giá trị đầu vào.
+For a simple primary-key lookup, `repository.findById(customerId)` is sufficient and usually preferable to defining a redundant `@Query`. The `@Query` example mainly illustrates how Spring Data receives input parameters.
 
-**Lưu ý:** method tên đẹp hoặc `@Query` có marker không làm truy vấn regular column không có index trở thành truy vấn tốt. Nếu `findByNote(String note)` sinh điều kiện theo `note` (regular column, không có index), Cassandra vẫn có thể từ chối hoặc cần lọc rộng. Truy vấn luôn phải phù hợp thiết kế bảng.
+**Note:** a clean method name or a `@Query` with markers does not turn an unindexed regular-column query into a good query. If `findByNote(String note)` generates a condition on `note` (an unindexed regular column), Cassandra may still reject it or require wide filtering. Queries must always fit the table design.
 
-### 10.4. Bảng so sánh API
+### 10.4. API comparison table
 
-| API | Cách dùng bind | Mức kiểm soát |
+| API | How binding is used | Level of control |
 |---|---|---|
-| `CqlSession.prepare(...)` | `PreparedStatement.bind(...)`, `BoundStatement` | Cao nhất: statement, codec, consistency, paging, timeout |
-| `CqlTemplate` | `queryForObject(cql, type, args...)` hoặc callback | CQL thủ công nhưng tự quản lý prepare/bind và ngoại lệ Spring |
-| `CassandraTemplate` | `Query/Criteria`, `SimpleStatement` hoặc entity API | Mapping entity, prepared statement mặc định bật |
-| `CassandraRepository` | Method parameters, `@Query`, query derivation | Code ngắn, truy vấn theo domain model |
+| `CqlSession.prepare(...)` | `PreparedStatement.bind(...)`, `BoundStatement` | Highest: statements, codecs, consistency, paging, timeouts |
+| `CqlTemplate` | `queryForObject(cql, type, args...)` or callbacks | Manual CQL, but manages prepare/bind and Spring exception translation |
+| `CassandraTemplate` | `Query/Criteria`, `SimpleStatement`, or entity API | Entity mapping, prepared statements enabled by default |
+| `CassandraRepository` | Method parameters, `@Query`, query derivation | Concise code, domain-model-driven queries |
 
-Cả bốn cách đều cần **CQL hợp lệ và schema theo truy vấn**. Lựa chọn abstraction nên dựa trên tính phức tạp câu truy vấn và nhu cầu kiểm soát metadata/driver.
+All four approaches still require **valid CQL and query-driven schemas**. Choosing an abstraction should be based on query complexity and how much metadata/driver control you need.
 
-## 11. Chuẩn bị một lần, bind nhiều lần và cache hoạt động ra sao?
+## 11. Prepare once, bind many times—and how caching works
 
-### 11.1. PreparedStatement không phải BoundStatement
+### 11.1. PreparedStatement is not BoundStatement
 
-`PreparedStatement` đại diện **cấu trúc query + metadata đã chuẩn bị**, có thể tái sử dụng. `BoundStatement` đại diện **một lần thực thi với bộ giá trị cụ thể**.
+`PreparedStatement` represents the **prepared query structure and metadata**, which can be reused. `BoundStatement` represents **a single execution with a specific set of values**.
 
 ```java
 PreparedStatement find = session.prepare("""
@@ -781,42 +781,42 @@ session.execute(forA);
 session.execute(forB);
 ```
 
-Hai request dùng chung `find` nhưng **không chia sẻ object builder mutable** hoặc ghi đè giá trị tham số của request khác.
+Two requests share `find` without **sharing a mutable builder object** or overwriting another request's parameter values.
 
-### 11.2. Cache nằm ở đâu?
+### 11.2. Where does caching live?
 
-Java driver 4.x và Cassandra có cache/metadata liên quan prepared statements:
+Java driver 4.x and Cassandra maintain caches/metadata for prepared statements:
 
-| Lớp | Vai trò |
+| Layer | Role |
 |---|---|
-| **Ứng dụng** | Giữ tham chiếu `PreparedStatement` trong DAO/service để tránh gọi prepare liên tục |
-| **Driver `CqlSession`** | Có cache prepared statement theo query string và execution parameters phù hợp |
-| **Cassandra node** | Nhận `PREPARE`, phân tích CQL và giữ prepared metadata/ID để dùng lại |
-| **Giao thức** | Khi chạy, gửi prepared ID và các giá trị đã mã hóa thay vì parse lại toàn bộ câu text |
+| **Application** | Holds `PreparedStatement` references in DAOs/services to avoid calling prepare repeatedly |
+| **Driver `CqlSession`** | Caches prepared statements by query string and relevant execution parameters |
+| **Cassandra node** | Receives `PREPARE`, parses CQL, and keeps prepared metadata/ID for reuse |
+| **Protocol** | On execution, sends the prepared ID and encoded values instead of re-parsing the full text |
 
-Cache phía driver trong Java driver 4.x khiến việc chuẩn bị lại **cùng CQL** không nhất thiết gửi round-trip mới. Nhưng vẫn nên prepare các query tĩnh **một lần theo vòng đời DAO/session**, không gọi trên mỗi request nếu không cần.
+Driver-side caching in Java driver 4.x means re-preparing the **same CQL** does not necessarily trigger a new network round-trip. Still, prepare static queries **once over the DAO/session lifecycle** rather than calling prepare on every request unnecessarily.
 
-Cache key chú ý **chuỗi CQL chính xác** và các execution parameters dùng để chuẩn bị. Khác whitespace hoặc chèn literal khác có thể tạo các entry riêng. Đừng tạo vô số query variant chỉ vì `customerId`, `timestamp` hoặc `LIMIT` khác nhau; các giá trị đó nên là bind parameters.
+The cache key takes into account the **exact CQL string** and execution parameters used for preparation. Different whitespace or embedded literals create separate entries. Do not generate countless query variants just because `customerId`, `timestamp`, or `LIMIT` differs; those values belong in bind parameters.
 
-### 11.3. Tái chuẩn bị trên nhiều node
+### 11.3. Re-preparing across multiple nodes
 
-Cassandra không yêu cầu mọi node có sẵn cùng prepared metadata tại mọi thời điểm. Driver có thể chuẩn bị trên các node liên quan; khi coordinator trả `UNPREPARED`, driver thường **reprepare rồi thử lại**. Điều này có thể tạo thêm độ trễ nhất thời, đặc biệt khi node restart hoặc topology thay đổi.
+Cassandra does not guarantee every node holds the exact same prepared metadata in memory at all times. The driver can prepare across relevant nodes; when a coordinator returns `UNPREPARED`, the driver typically **re-prepares and retries**. This can introduce transient latency spikes, especially during node restarts or topology changes.
 
-Không nên xử lý lỗi `UNPREPARED` bằng cách tự đổi toàn bộ ứng dụng sang ghép CQL string. Nếu sự cố xảy ra nhiều, kiểm tra:
+Do not react to `UNPREPARED` errors by switching the whole application to CQL string concatenation. If it happens frequently, inspect:
 
-- Version và cấu hình Java driver.
-- Tần suất node restart và trạng thái cluster.
-- Số lượng query text khác nhau do ứng dụng tạo.
-- Kích thước/eviction của prepared cache, đặc biệt nếu prepare quá nhiều literal-variant.
-- Thời điểm deploy schema và schema agreement.
+- Java driver version and configuration.
+- Node restart frequency and cluster health.
+- Number of distinct query texts generated by the application.
+- Prepared cache size/eviction, especially if preparing many literal variants.
+- Schema deployment timing and schema agreement.
 
-Một số phiên bản driver cung cấp metric `cql-prepared-cache-size`. Đo kèm số statement được chuẩn bị, request latency và tỷ lệ reprepare; **không** tự khẳng định “prepare luôn nhanh hơn” cho một query chỉ chạy một lần.
+Some driver versions expose a `cql-prepared-cache-size` metric. Measure it alongside prepared statement counts, request latency, and re-prepare rates; **do not** blindly claim "preparing is always faster" for a query executed only once.
 
-### 11.4. Schema change và SELECT *
+### 11.4. Schema changes and SELECT *
 
-Prepared result metadata có thể phụ thuộc vào danh sách cột. Với Cassandra **3.x và các giao thức đời cũ**, việc prepare `SELECT *` rồi thêm/xóa cột có thể gây stale result metadata và decode sai dữ liệu trong những tình huống nhất định.
+Prepared result metadata can depend on the column list. In Cassandra **3.x and older protocols**, preparing `SELECT *` and later adding/dropping columns can cause stale result metadata and data decoding errors in certain situations.
 
-Ví dụ tốt hơn:
+Better example:
 
 ```sql
 SELECT customer_id, display_name, note, updated_at
@@ -824,7 +824,7 @@ FROM sdc_bind_lab.customer_profiles
 WHERE customer_id = ?;
 ```
 
-thay vì:
+instead of:
 
 ```sql
 SELECT *
@@ -832,15 +832,15 @@ FROM sdc_bind_lab.customer_profiles
 WHERE customer_id = ?;
 ```
 
-Cassandra 4 cùng native protocol v5 bổ sung cơ chế xử lý stale result metadata tốt hơn, nhưng **liệt kê các cột cần dùng** vẫn giúp contract của API rõ ràng, giảm dữ liệu không cần thiết và dễ kiểm soát migration.
+Cassandra 4 with native protocol v5 improves stale result metadata handling, yet **explicitly listing needed columns** still keeps the API contract clear, reduces unnecessary payload, and makes migrations easier to control.
 
-Khi thay đổi tên bảng/cột, kiểu dữ liệu hoặc schema chính, cần quản lý **migration** và tương thích nhiều phiên bản ứng dụng. Prepared statement không phải một loại migration và không tự sửa những câu CQL trở nên không hợp lệ.
+When changing table/column names, data types, or primary schemas, manage **migrations** and compatibility across multiple application versions. Prepared statements are not a migration tool and will not fix queries that have become invalid.
 
-## 12. Prepared statement, consistency và paging
+## 12. Prepared statements, consistency, and paging
 
-### 12.1. Gắn dữ liệu và consistency level là hai quyết định khác nhau
+### 12.1. Parameter binding and consistency level are two separate decisions
 
-Một `BoundStatement` có thể cấu hình consistency level:
+A `BoundStatement` can configure a consistency level:
 
 ```java
 import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
@@ -851,68 +851,68 @@ BoundStatement statement = prepared.bind(customerId)
 session.execute(statement);
 ```
 
-Đoạn trên giả định `prepared` tương ứng query có **một** marker `customer_id = ?`, và cluster đã có replication strategy phù hợp. `LOCAL_QUORUM` là ví dụ, không phải lựa chọn mặc định cho mọi hệ thống.
+This snippet assumes `prepared` corresponds to a query with **one** `customer_id = ?` marker and that the cluster has a suitable replication strategy. `LOCAL_QUORUM` is an example, not a universal default for every system.
 
-Bind parameter cho phép driver biết partition key và có thể định tuyến tốt hơn; **consistency level** quy định điều kiện phản hồi của replica. Cả hai không thay thế nhau và không làm query không có partition key trở thành hiệu quả.
+Bound parameters let the driver identify the partition key for better routing; **consistency level** governs replica response requirements. Neither replaces the other, and neither makes a query without a partition key efficient.
 
-### 12.2. LIMIT khác paging
+### 12.2. LIMIT is different from paging
 
-`LIMIT ?` giới hạn **tổng số row trả về từ statement**. `setPageSize(...)` của driver giới hạn số row mỗi trang fetch (subject to protocol/server constraints).
+`LIMIT ?` caps the **total number of rows returned by the statement**. Driver `setPageSize(...)` limits the number of rows fetched per page (subject to protocol/server constraints).
 
-Ví dụ:
+Example:
 
 ```java
 BoundStatement statement = latest.bind(customerId, "2026-11", 100)
     .setPageSize(20);
 ```
 
-Giả sử `latest` là prepared query `WHERE customer_id = ? AND order_month = ? LIMIT ?`. Statement có giới hạn tối đa **100 row**, trong khi driver thường lấy kết quả theo các trang **20 row** (có thể cần nhiều lượt fetch).
+Suppose `latest` is the prepared query `WHERE customer_id = ? AND order_month = ? LIMIT ?`. The statement caps total results at **100 rows**, while the driver typically fetches results in pages of **20 rows** (potentially requiring multiple fetch round-trips).
 
-- `LIMIT` không tự tạo thứ tự toàn cầu trên nhiều partition.
-- Paging state không phải `OFFSET` có thể nhảy tới trang bất kỳ.
-- Đọc toàn bộ các trang vẫn tiêu thụ toàn bộ dữ liệu trong phạm vi kết quả; fetch size nhỏ không “cứu” một truy vấn quét rất rộng.
-- Khi triển khai cursor HTTP, phải giữ nguyên query shape và bind values tương ứng, tránh tái sử dụng paging state cho truy vấn khác.
+- `LIMIT` does not establish a global order across multiple partitions.
+- Paging state is not an `OFFSET` that lets you jump to an arbitrary page.
+- Reading through all pages still consumes the entire result scope; a small fetch size does not "rescue" a very wide scan.
+- When implementing an HTTP cursor, preserve the exact query shape and matching bind values, and avoid reusing paging state for a different query.
 
-### 12.3. Timeout và idempotence
+### 12.3. Timeouts and idempotence
 
-Dù sử dụng prepared statement, một `INSERT` hoặc `UPDATE` vẫn có thể timeout/mất kết nối sau khi server đã thực hiện mutation. Retry phải dựa trên **tính idempotent của thao tác nghiệp vụ**, không phải chỉ vì câu lệnh đã được prepare.
+Even when using prepared statements, an `INSERT` or `UPDATE` can time out or lose connection after the server has already applied the mutation. Retries must be based on the **idempotency of the business operation**, not merely on the statement being prepared.
 
-Một số statement có thể được đánh dấu idempotent để driver thực hiện các cơ chế retry/speculative execution phù hợp; **đừng đánh dấu một lệnh tăng counter hoặc tạo side effect không idempotent là idempotent** chỉ để giảm lỗi. Với `INSERT IF NOT EXISTS` hoặc CAS version, retry sau timeout có thể nhận `[applied] = false` dù request đầu đã thành công; cần idempotency key và đối soát khi đó là yêu cầu nghiệp vụ.
+Statements can be marked idempotent so the driver can apply appropriate retry or speculative execution policies; **do not mark a counter increment or an operation with non-idempotent side effects as idempotent** just to reduce errors. With `INSERT IF NOT EXISTS` or CAS versioning, a retry after timeout might return `[applied] = false` even though the first request succeeded; use idempotency keys and reconciliation when required by business logic.
 
-## 13. Những lỗi phổ biến khi bind parameters
+## 13. Common errors when binding parameters
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 |---|---|---|
-| `InvalidQueryException`, syntax error với dấu `?` | Dùng marker ở nơi CQL không cho phép hoặc gửi CQL marker qua công cụ không chuẩn bị statement | Kiểm tra cú pháp, dùng driver prepare/bind |
-| `CodecNotFoundException` hoặc `IllegalArgumentException` | Java type không phù hợp kiểu CQL hoặc truyền thừa/thiếu args | So khớp prepared variable metadata và codec |
-| Kết quả sai mặc dù CQL chạy | Đổi thứ tự các marker cùng kiểu, ví dụ hai `text` bị đảo | Dùng named markers hoặc test đối chiếu tham số |
-| `BoundStatement` còn UNSET | Gọi setter nhưng bỏ qua object immutable được trả về | Chain hoặc gán lại object |
-| `Invalid null key` | Bind null/UNSET vào partition key bắt buộc | Validate key trước khi thực thi |
-| Nhiều truy vấn `PREPARE` và cache phình | Dựng CQL có literal thay đổi theo request | Cố định query shape, chuyển giá trị sang marker |
-| `UNPREPARED` xuất hiện nhiều | Node khởi động lại, cache server mất entry, query variants quá lớn | Quan sát cluster, driver reprepare và cache |
-| Query vẫn rất chậm dù được prepare | Thiếu partition key, nhiều tombstone/partition, index kém | Sửa schema/query và đo I/O, latency |
-| `?0` được gửi thẳng vào `session.prepare` | Nhầm cú pháp tham số của repository `@Query` với CQL marker | Dùng `?`/`:name` cho driver, `?0` trong Spring repository |
-| `SELECT *` sau đổi schema gây lỗi decode | Prepared result metadata cũ trong cấu hình/version có giới hạn | Liệt kê cột, phối hợp schema migration và version |
-| `LIMIT ?` được bind bằng số quá lớn | Không validate request limit | Giới hạn range của limit và bảo vệ API |
-| Tưởng bound parameter bảo vệ mọi truy vấn động | Tên bảng/cột/ORDER BY vẫn được ghép từ input | Dùng allowlist và những query shape đã được thiết kế |
+| `InvalidQueryException`, syntax error near `?` | Using a marker where CQL disallows it, or sending CQL with markers through a non-preparing API | Check syntax, use driver prepare/bind |
+| `CodecNotFoundException` or `IllegalArgumentException` | Java type incompatible with CQL type, or wrong argument count | Match prepared variable metadata and codecs |
+| Wrong results even though CQL runs | Swapped order of markers of the same type (e.g., two `text` markers reversed) | Use named markers or tests verifying parameter alignment |
+| `BoundStatement` still has UNSET | Called setter while discarding the returned immutable object | Chain or reassign the returned object |
+| `Invalid null key` | Bound null/UNSET to a required partition key | Validate keys before execution |
+| Many `PREPARE` calls and bloated cache | Building CQL with per-request literals | Fix the query shape, move values to markers |
+| Frequent `UNPREPARED` errors | Node restarts, server cache evictions, too many query variants | Inspect cluster health, driver reprepare, and cache |
+| Query still very slow even when prepared | Missing partition key, many tombstones/partitions, poor index | Fix schema/query and measure I/O and latency |
+| `?0` passed straight into `session.prepare` | Confusing repository `@Query` parameter syntax with CQL markers | Use `?`/`:name` for driver, `?0` in Spring repository |
+| `SELECT *` decode errors after schema change | Stale prepared result metadata in older setups/versions | List columns explicitly, coordinate schema migrations and versions |
+| `LIMIT ?` bound with a huge number | Missing validation on requested limit | Cap the limit range and protect the API |
+| Assuming bound parameters secure all dynamic queries | Table/column/`ORDER BY` still concatenated from input | Use allowlists and pre-designed query shapes |
 
-### 13.1. Quy trình chẩn đoán
+### 13.1. Diagnostic workflow
 
-1. **Xác định statement thực tế**: CQL cố định hay CQL được ghép động? Tham số nào được bind?
-2. **Kiểm tra schema CQL**: kiểu cột, partition key, clustering, tên keyspace/table.
-3. **Kiểm tra metadata binder**: thứ tự/kiểu tham số, `NULL`/`UNSET`, codec Java driver.
-4. **Kiểm tra phiên bản**: Cassandra Server, Java driver, Spring Data Cassandra và giao thức.
-5. **Tách lỗi prepare và execute**: lỗi syntax/schema có thể xảy ra ngay ở `prepare()`; timeout/consistency thường xảy ra ở execution.
-6. **Đánh giá hiệu năng**: có sử dụng được partition routing, query có đọc quá rộng, cache prepared có quá nhiều variant không?
-7. **Kiểm tra dữ liệu đầu vào đặc biệt**: dấu nháy, Unicode, chuỗi rỗng, timezone, giá trị null, UUID không hợp lệ.
+1. **Identify the actual statement**: Is the CQL fixed or dynamically concatenated? Which parameters are bound?
+2. **Check the CQL schema**: column types, partition key, clustering, keyspace/table names.
+3. **Check binder metadata**: parameter order/types, `NULL`/`UNSET`, Java driver codecs.
+4. **Check versions**: Cassandra Server, Java driver, Spring Data Cassandra, and protocol version.
+5. **Separate prepare errors from execution errors**: syntax/schema issues often surface right at `prepare()`; timeout/consistency errors typically happen at execution.
+6. **Assess performance**: Is partition routing active, is the query reading too widely, are there too many variants in the prepared cache?
+7. **Test edge-case inputs**: quotes, Unicode, empty strings, timezones, null values, invalid UUIDs.
 
-Không log các bind values chứa thông tin nhạy cảm chỉ để debug. Ưu tiên log **query identifier**, tên thao tác, thời gian, trạng thái lỗi, endpoint và correlation ID theo chính sách bảo mật.
+Never log bind values containing sensitive data just for debugging. Prefer logging a **query identifier**, operation name, duration, error status, endpoint, and correlation ID in accordance with security policy.
 
-## 14. Bài tập thực hành
+## 14. Hands-on exercises
 
-### Bài 1 — Sửa code nối chuỗi
+### Exercise 1 — Fixing string concatenation code
 
-Cho đoạn code:
+Given the snippet:
 
 ```java
 String cql = "UPDATE sdc_bind_lab.customer_profiles " +
@@ -921,11 +921,11 @@ String cql = "UPDATE sdc_bind_lab.customer_profiles " +
 session.execute(cql);
 ```
 
-**Yêu cầu:** Viết lại bằng `session.prepare("UPDATE ... SET note = ? WHERE customer_id = ?")` và `bind(note, customerId)`. Thử với `note = "O'Brien"` và giải thích vì sao dữ liệu không bị diễn giải thành cú pháp.
+**Task:** Rewrite it using `session.prepare("UPDATE ... SET note = ? WHERE customer_id = ?")` and `bind(note, customerId)`. Test with `note = "O'Brien"` and explain why the data is not interpreted as CQL syntax.
 
-### Bài 2 — Phân biệt marker theo vị trí và theo tên
+### Exercise 2 — Positional vs. named markers
 
-Cho query:
+Given the query:
 
 ```sql
 SELECT order_id
@@ -936,11 +936,11 @@ WHERE customer_id = ?
   AND created_at < ?;
 ```
 
-**Yêu cầu:** Gán đúng thứ tự `UUID`, `String`, `Instant`, `Instant`. Sau đó viết lại bằng marker `:customer_id`, `:month`, `:from_time`, `:to_time`.
+**Task:** Bind parameters in the right order: `UUID`, `String`, `Instant`, `Instant`. Then rewrite using named markers `:customer_id`, `:month`, `:from_time`, `:to_time`.
 
-**Gợi ý:** Hai thời điểm cùng là `Instant` nên đảo thứ tự có thể **không gây lỗi codec** nhưng làm sai khoảng thời gian truy vấn.
+**Hint:** Because both timestamps are `Instant`, swapping them will **not trigger a codec error** but will query the wrong time window.
 
-### Bài 3 — Giải thích ví dụ immutable
+### Exercise 3 — Explaining the immutability example
 
 ```java
 BoundStatement statement = prepared.bind();
@@ -948,13 +948,13 @@ statement.setUuid(0, customerId);
 session.execute(statement);
 ```
 
-**Câu hỏi:** Lỗi ở đâu? Hãy sửa bằng phép gán lại hoặc chain setter.
+**Question:** Where is the bug? Fix it using reassignment or setter chaining.
 
-**Đáp án:** `setUuid` trả một `BoundStatement` mới; đoạn code bỏ qua giá trị trả về.
+**Answer:** `setUuid` returns a new `BoundStatement`; the code discards the return value.
 
-### Bài 4 — Nhận diện marker không hợp lệ
+### Exercise 4 — Spotting invalid markers
 
-Chọn câu có thể dùng marker:
+Select the clauses where a marker can be used:
 
 - `WHERE customer_id = ?`
 - `LIMIT ?`
@@ -962,67 +962,67 @@ Chọn câu có thể dùng marker:
 - `WHERE ? = customer_id`
 - `USING TTL ?`
 
-**Đáp án:** Những vị trí giá trị như `customer_id = ?`, `LIMIT ?` và `TTL ?` là hợp lệ trong cú pháp hỗ trợ. Tên bảng hoặc cột không được thay bằng bind marker.
+**Answer:** Value positions such as `customer_id = ?`, `LIMIT ?`, and `TTL ?` are valid in supported syntax. Table or column names cannot be replaced with bind markers.
 
-### Bài 5 — Giảm số query variant
+### Exercise 5 — Reducing query variants
 
-Một endpoint sinh CQL:
+An endpoint generates CQL:
 
 ```java
 String cql = "SELECT display_name FROM sdc_bind_lab.customer_profiles " +
     "WHERE customer_id = " + customerId;
 ```
 
-Sau 100.000 request với 100.000 khách, ứng dụng tạo nhiều chuỗi CQL khác nhau.
+After 100,000 requests for 100,000 customers, the app produces many distinct CQL strings.
 
-**Yêu cầu:** Chuyển sang một query cố định với marker `?`, dùng `PreparedStatement` được giữ trong DAO và tạo `BoundStatement` mới cho mỗi customerId. Giải thích tác động lên prepared cache và routing key.
+**Task:** Switch to a single fixed query with a `?` marker, hold a `PreparedStatement` in the DAO, and create a new `BoundStatement` for each `customerId`. Explain the effect on the prepared cache and routing keys.
 
-### Bài 6 — NULL hay UNSET?
+### Exercise 6 — NULL or UNSET?
 
-Có query `UPDATE ... SET note = ?, updated_at = ? WHERE customer_id = ?`.
+Given `UPDATE ... SET note = ?, updated_at = ? WHERE customer_id = ?`.
 
-**Yêu cầu:** Viết hai đoạn bind: một đoạn **xóa `note`** bằng `setToNull(0)`, một đoạn **giữ nguyên `note`** bằng `unset(0)`. Giải thích nguy cơ tombstone và giới hạn của `UNSET`.
+**Task:** Write two binding snippets: one that **clears `note`** using `setToNull(0)`, and one that **preserves `note`** using `unset(0)`. Explain tombstone risks and the limitations of `UNSET`.
 
-### Bài 7 — API truy cập theo khóa
+### Exercise 7 — Key-based access API
 
-Hãy viết endpoint lấy hồ sơ theo `customer_id` bằng `CassandraTemplate.selectOne(SimpleStatement, CustomerProfile.class)` hoặc repository `findById`. Giải thích vì sao không cần `findAll()` rồi lọc trong Java, và tại sao prepared statement không giải quyết một full-table scan.
+Write an endpoint retrieving a profile by `customer_id` using `CassandraTemplate.selectOne(SimpleStatement, CustomerProfile.class)` or repository `findById`. Explain why you should not call `findAll()` and filter in Java, and why prepared statements do not fix a full-table scan.
 
-### Bài 8 — Đọc mã Spring Data
+### Exercise 8 — Reading Spring Data code
 
-Trong repository:
+In a repository:
 
 ```java
 @Query("SELECT * FROM customer_profiles WHERE customer_id = ?0")
 Optional<CustomerProfile> lookupByCustomer(UUID id);
 ```
 
-**Câu hỏi:** `?0` thuộc cú pháp nào? Nếu viết Java driver `session.prepare(...)` trực tiếp, marker tương ứng sẽ là gì?
+**Question:** Which syntax does `?0` belong to? If written directly with the Java driver's `session.prepare(...)`, what would the corresponding marker be?
 
-**Đáp án:** `?0` là marker tham số theo index của Spring Data repository. Driver CQL dùng `?` hoặc `:name`.
+**Answer:** `?0` is Spring Data repository's index-based parameter marker. Driver CQL uses `?` or `:name`.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. **Vì sao không nên ghép String vào CQL?** Dễ sai cú pháp, sai kiểu, rủi ro injection, sinh nhiều query text khó cache và có thể lộ dữ liệu qua log.
-2. **PreparedStatement có chứa dữ liệu customerId của một request cụ thể không?** Không. `BoundStatement` mới chứa bộ giá trị cho lần thực thi.
-3. **`PreparedStatement.bind(...)` làm gì?** Gắn giá trị vào bind variables và tạo statement có thể thực thi.
-4. **BoundStatement 4.x có mutable không?** Implementation mặc định immutable; setter trả object mới. Builder mutable và không thread-safe.
-5. **Có thể bind tên bảng `FROM ?` không?** Không. Cần tên được chọn từ allowlist hoặc những query shape tin cậy.
-6. **Có thể bind `LIMIT` không?** Có, với CQL hỗ trợ; ứng dụng vẫn phải validate giá trị và phạm vi truy vấn.
-7. **Đã prepare query nhưng không có partition key thì có nhanh không?** Không nhất thiết; có thể vẫn quét rộng.
-8. **Spring Data Cassandra 4.5 có tự sử dụng prepared statements trong CassandraTemplate không?** Có, mặc định bật; kiểm tra cấu hình thực tế và các overload.
-9. **Khác biệt giữa CqlTemplate và Java driver trực tiếp?** `CqlTemplate` giúp quản lý prepare/bind và chuyển ngoại lệ Spring; driver cho kiểm soát chi tiết `PreparedStatement`/`BoundStatement`.
-10. **Tại sao `UNSET` khác `NULL`?** `UNSET` bỏ qua cập nhật cột; `NULL` trong mutation thường thể hiện xóa/tombstone.
-11. **Có nên prepare một câu CQL riêng cho từng UUID khác nhau?** Không. Giữ query cố định, bind UUID khác nhau.
-12. **Prepared statement có bảo đảm tính nhất quán của dữ liệu không?** Không. Consistency level, replication và cơ chế conditional write là các quyết định riêng.
+1. **Why shouldn't you concatenate Strings into CQL?** Error-prone syntax and types, injection risks, hard-to-cache query text variants, and potential data exposure in logs.
+2. **Does a `PreparedStatement` contain a specific request's `customerId` value?** No. `BoundStatement` holds the values for a given execution.
+3. **What does `PreparedStatement.bind(...)` do?** Binds values to bind variables and creates an executable statement.
+4. **Is BoundStatement in 4.x mutable?** The default implementation is immutable; setters return a new object. The builder is mutable and not thread-safe.
+5. **Can you bind a table name as `FROM ?`?** No. Table names must come from an allowlist or trusted query shapes.
+6. **Can you bind `LIMIT`?** Yes, in supported CQL syntax; the application must still validate the value and query scope.
+7. **If a query is prepared but lacks a partition key, will it be fast?** Not necessarily; it may still perform a wide scan.
+8. **Does Spring Data Cassandra 4.5 automatically use prepared statements in CassandraTemplate?** Yes, enabled by default; verify your actual configuration and method overloads.
+9. **What is the difference between CqlTemplate and the Java driver directly?** `CqlTemplate` manages prepare/bind and Spring exception translation; the raw driver gives fine-grained control over `PreparedStatement`/`BoundStatement`.
+10. **Why is `UNSET` different from `NULL`?** `UNSET` skips updating the column; `NULL` in a mutation typically represents deletion/tombstone.
+11. **Should you prepare a separate CQL statement for each distinct UUID?** No. Keep the query fixed and bind different UUIDs.
+12. **Do prepared statements guarantee data consistency?** No. Consistency level, replication, and conditional writes are separate decisions.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Cassandra Java Driver 4.19 — Prepared statements](https://apache.github.io/cassandra-java-driver/4.19.0/core/statements/prepared/): `prepare`, `bind`, named markers, cache, `UNSET` và reprepare.
-- [Apache Cassandra Java Driver 4.19 — Performance](https://apache.github.io/cassandra-java-driver/4.19.0/core/performance/): chi phí prepare, routing và thực hành dùng lại statement.
-- [Apache Cassandra Java Driver 4.19 — PreparedStatement API](https://apache.github.io/cassandra-java-driver/4.19.0/api/com/datastax/oss/driver/api/core/cql/PreparedStatement.html): `bind` và `boundStatementBuilder`.
-- [Apache Cassandra Java Driver 4.19 — SettableByIndex API](https://apache.github.io/cassandra-java-driver/4.19.0/api/com/datastax/oss/driver/api/core/data/SettableByIndex.html): `setToNull`, `setUuid`, `setInstant` và các kiểu dữ liệu.
-- [Spring Data Cassandra 4.5 — Prepared Statements](https://www.springframework.org/spring-data/cassandra/reference/4.5/cassandra/prepared-statements.html): `CqlTemplate`, `CassandraTemplate`, chuẩn bị mặc định và cache ở driver.
-- [Spring Data Cassandra 4.5 — CqlTemplate API](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/cql/CqlTemplate.html): overload nhận CQL và arguments.
-- [Spring Data Cassandra — Repository Query Methods](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html): tham số repository, query derivation và query options.
-- [Apache Cassandra — CQL Reference](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/cql_singlefile.html): bind markers trong giá trị, `LIMIT`, `TTL`, `TIMESTAMP` và prepared cache.
-- [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/): partition key, clustering columns và thiết kế bảng theo truy vấn.
+- [Apache Cassandra Java Driver 4.19 — Prepared statements](https://apache.github.io/cassandra-java-driver/4.19.0/core/statements/prepared/): `prepare`, `bind`, named markers, cache, `UNSET`, and reprepare.
+- [Apache Cassandra Java Driver 4.19 — Performance](https://apache.github.io/cassandra-java-driver/4.19.0/core/performance/): preparation cost, routing, and statement reuse practices.
+- [Apache Cassandra Java Driver 4.19 — PreparedStatement API](https://apache.github.io/cassandra-java-driver/4.19.0/api/com/datastax/oss/driver/api/core/cql/PreparedStatement.html): `bind` and `boundStatementBuilder`.
+- [Apache Cassandra Java Driver 4.19 — SettableByIndex API](https://apache.github.io/cassandra-java-driver/4.19.0/api/com/datastax/oss/driver/api/core/data/SettableByIndex.html): `setToNull`, `setUuid`, `setInstant`, and data types.
+- [Spring Data Cassandra 4.5 — Prepared Statements](https://www.springframework.org/spring-data/cassandra/reference/4.5/cassandra/prepared-statements.html): `CqlTemplate`, `CassandraTemplate`, default preparation, and driver caching.
+- [Spring Data Cassandra 4.5 — CqlTemplate API](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/cql/CqlTemplate.html): overloads accepting CQL and arguments.
+- [Spring Data Cassandra — Repository Query Methods](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html): repository parameters, query derivation, and query options.
+- [Apache Cassandra — CQL Reference](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/cql_singlefile.html): bind markers in values, `LIMIT`, `TTL`, `TIMESTAMP`, and prepared cache.
+- [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/): partition keys, clustering columns, and query-driven table design.

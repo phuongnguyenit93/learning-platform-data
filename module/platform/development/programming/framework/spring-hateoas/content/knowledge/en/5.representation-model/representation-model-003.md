@@ -1,40 +1,40 @@
-# Thêm link vào model
+# Adding links to a model
 
-Trong Spring HATEOAS, một representation model chứa dữ liệu của tài nguyên và các liên kết hypermedia mô tả cách client có thể điều hướng tiếp. Khi thêm link vào model, server công bố những quan hệ như `self`, `products`, `category` hoặc `activate` cùng với URL đích tương ứng. Client đọc quan hệ (`rel`) để hiểu ý nghĩa của liên kết và theo URL (`href`) do server cung cấp.
+In Spring HATEOAS, a representation model contains resource data and hypermedia links that describe how clients can navigate further. When adding links to a model, the server advertises relations such as `self`, `products`, `category`, or `activate` along with their target URLs. Clients read the relation (`rel`) to understand the meaning of the link and follow the URL (`href`) provided by the server.
 
-`RepresentationModel` là lớp cơ sở để tạo representation có liên kết. Các kiểu như `EntityModel` và `CollectionModel` cũng kế thừa cơ chế này, vì vậy có thể dùng cùng cách `add(...)` để gắn link. Spring HATEOAS cung cấp `WebMvcLinkBuilder` để tạo URL từ mapping của controller, giúp liên kết phản ánh endpoint đang được ứng dụng công bố.
+`RepresentationModel` is the base class for creating representations with links. Types such as `EntityModel` and `CollectionModel` also inherit this mechanism, so the same `add(...)` approach can be used to attach links. Spring HATEOAS provides `WebMvcLinkBuilder` to build URLs from controller mappings, ensuring that links reflect the endpoints exposed by the application.
 
-## Cấu trúc của một link
+## Structure of a link
 
-Một link hypermedia có hai thành phần cơ bản:
+A hypermedia link has two fundamental parts:
 
-- `rel` (relation): tên quan hệ, cho biết link dẫn tới đâu hoặc có ý nghĩa gì đối với tài nguyên hiện tại.
-- `href`: địa chỉ đích mà client có thể truy cập.
+- `rel` (relation): the relation name, indicating where the link leads or what it means for the current resource.
+- `href`: the target address that the client can access.
 
-Ví dụ một tài nguyên sản phẩm có thể chứa các quan hệ:
+For example, a product resource might contain these relations:
 
-| Relation | Ý nghĩa | Ví dụ đích |
+| Relation | Meaning | Example target |
 |---|---|---|
-| `self` | Chính tài nguyên hiện tại | `/api/products/42` |
-| `products` | Tập hợp sản phẩm | `/api/products` |
-| `category` | Danh mục của sản phẩm | `/api/categories/7` |
-| `reviews` | Các đánh giá liên quan | `/api/products/42/reviews` |
-| `activate` | Hướng tương tác kích hoạt sản phẩm | `/api/products/42/activate` |
+| `self` | The current resource itself | `/api/products/42` |
+| `products` | The product collection | `/api/products` |
+| `category` | The product's category | `/api/categories/7` |
+| `reviews` | Related reviews | `/api/products/42/reviews` |
+| `activate` | Interaction direction to activate the product | `/api/products/42/activate` |
 
-`self` là quan hệ chuẩn thường có trong representation của một tài nguyên. Những quan hệ như `products`, `category` hoặc `activate` là quan hệ do API lựa chọn; cần đặt tên ổn định và mô tả ngữ nghĩa rõ ràng để client có thể sử dụng lâu dài.
+`self` is a standard relation typically present in a resource representation. Relations like `products`, `category`, or `activate` are relations chosen by the API; they should be named stably with clear semantics so clients can rely on them over time.
 
-Quan hệ `activate` chỉ nói rằng server công bố một hướng tương tác có ý nghĩa kích hoạt. Bản thân `rel` và `href` trong HAL cơ bản không mô tả đầy đủ HTTP method hay payload của request. Nếu client cần khám phá chi tiết biểu mẫu hoặc dữ liệu đầu vào, API cần công bố affordance bằng media type phù hợp.
+The `activate` relation only states that the server advertises an interaction direction with activation semantics. On their own, `rel` and `href` in basic HAL do not fully describe the HTTP method or request payload. If clients need to discover form details or input data, the API needs to expose affordances using an appropriate media type.
 
-## Tạo link từ controller bằng WebMvcLinkBuilder
+## Building links from controllers with WebMvcLinkBuilder
 
-Spring HATEOAS cung cấp `WebMvcLinkBuilder` để xây dựng URL từ các mapping Spring MVC. Hai phương thức thường dùng là `linkTo(...)` và `methodOn(...)`:
+Spring HATEOAS provides `WebMvcLinkBuilder` to construct URLs from Spring MVC mappings. Two commonly used methods are `linkTo(...)` and `methodOn(...)`:
 
-- `methodOn(Controller.class).method(arguments)` tạo tham chiếu tới phương thức controller và cung cấp các tham số đường dẫn cần thiết.
-- `linkTo(...)` đọc mapping từ tham chiếu đó để tạo link builder.
-- `withSelfRel()` gắn quan hệ `self`.
-- `withRel("name")` gắn một quan hệ do API định nghĩa.
+- `methodOn(Controller.class).method(arguments)` creates a reference to the controller method and supplies the required path arguments.
+- `linkTo(...)` reads the mapping from that reference to create a link builder.
+- `withSelfRel()` attaches the `self` relation.
+- `withRel("name")` attaches an API-defined relation.
 
-Ví dụ, controller có endpoint đọc một sản phẩm:
+For example, a controller with an endpoint to read a product:
 
 ```java
 @RestController
@@ -78,7 +78,7 @@ public class ProductController {
 }
 ```
 
-Có thể tạo hai link như sau:
+Two links can be created as follows:
 
 ```java
 Link self = linkTo(methodOn(ProductController.class).one(productId))
@@ -88,11 +88,11 @@ Link products = linkTo(methodOn(ProductController.class).all())
         .withRel("products");
 ```
 
-`methodOn(...)` cho phép Spring HATEOAS suy ra đường dẫn từ mapping, thay vì phải nối chuỗi `"/api/products/" + productId`. Khi route được thay đổi, link được tạo từ controller sẽ theo mapping mới. Client cũng không cần phân tích cấu trúc chuỗi URL để suy ra ID hay loại tài nguyên.
+`methodOn(...)` lets Spring HATEOAS derive the path from the mapping instead of concatenating strings like `"/api/products/" + productId`. When a route changes, links generated from the controller automatically follow the new mapping. Clients also do not need to parse URL string structures to infer IDs or resource types.
 
-### Dùng quan hệ chuẩn
+### Using standard relations
 
-Spring HATEOAS định nghĩa `IanaLinkRelations` cho một số quan hệ chuẩn. Ví dụ, có thể dùng các hằng `SELF`, `NEXT`, `PREV`, `FIRST` và `LAST` khi chúng đúng với ý nghĩa liên kết. Phương thức `page(int page)` trong controller ví dụ ở trên minh họa một endpoint có tham số trang:
+Spring HATEOAS defines `IanaLinkRelations` for several standard relations. For example, constants such as `SELF`, `NEXT`, `PREV`, `FIRST`, and `LAST` can be used when they match the link's meaning. The `page(int page)` method in the controller example above illustrates an endpoint with a page parameter:
 
 ```java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -101,11 +101,11 @@ Link next = linkTo(methodOn(ProductController.class).page(1))
         .withRel(IanaLinkRelations.NEXT);
 ```
 
-Đối với quan hệ riêng của ứng dụng, dùng tên mô tả rõ nghiệp vụ, chẳng hạn `reviews`, `category` hoặc `activate`. Không nên dùng cùng một tên `rel` cho các ý nghĩa khác nhau giữa những endpoint.
+For application-specific relations, use names that clearly describe the business meaning, such as `reviews`, `category`, or `activate`. Do not reuse the same `rel` name for different meanings across endpoints.
 
-## Thêm link vào EntityModel
+## Adding links to EntityModel
 
-`EntityModel<T>` bọc một đối tượng nội dung cùng các liên kết. Đây là lựa chọn thuận tiện khi dữ liệu response đã có trong DTO và chỉ cần bổ sung hypermedia.
+`EntityModel<T>` wraps a content object together with links. This is a convenient choice when the response data already exists in a DTO and only hypermedia needs to be added.
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -129,11 +129,11 @@ model.add(
 );
 ```
 
-Phương thức `add(...)` nhận một hoặc nhiều `Link`. Có thể tạo link trước rồi thêm từng link, hoặc thêm nhiều link trong một lần gọi. Model giữ cả nội dung `ProductResponse` và danh sách liên kết để Spring HATEOAS tuần tự hóa thành representation hypermedia.
+The `add(...)` method accepts one or more `Link` instances. You can create links first and add them one by one, or add multiple links in a single call. The model holds both the `ProductResponse` content and the link list so Spring HATEOAS can serialize it into a hypermedia representation.
 
-## Thêm link vào lớp kế thừa RepresentationModel
+## Adding links to a subclass of RepresentationModel
 
-Khi muốn kiểm soát trực tiếp cấu trúc representation, có thể tạo lớp riêng kế thừa `RepresentationModel<T>`. Tham số generic thường là chính lớp con, ví dụ `RepresentationModel<ProductModel>`.
+When you want direct control over the representation structure, you can create a custom class extending `RepresentationModel<T>`. The generic parameter is usually the subclass itself, such as `RepresentationModel<ProductModel>`.
 
 ```java
 import java.math.BigDecimal;
@@ -167,7 +167,7 @@ public class ProductModel extends RepresentationModel<ProductModel> {
 }
 ```
 
-Sau khi khởi tạo `ProductModel`, có thể gắn link trực tiếp:
+After instantiating `ProductModel`, links can be attached directly:
 
 ```java
 ProductModel model = new ProductModel(
@@ -183,11 +183,11 @@ model.add(linkTo(methodOn(ProductController.class)
         .all()).withRel("products"));
 ```
 
-Vì `ProductModel` kế thừa `RepresentationModel`, nó có sẵn cơ chế lưu và quản lý link. Các trường dữ liệu vẫn do lớp con định nghĩa; các link được thêm qua `add(...)` và được bộ tuần tự hóa hypermedia xử lý khi controller trả model.
+Because `ProductModel` extends `RepresentationModel`, it already has the mechanism to store and manage links. Data fields are still defined by the subclass; links are added via `add(...)` and handled by the hypermedia serializer when the controller returns the model.
 
-Chọn `EntityModel` khi chỉ cần bọc DTO. Chọn lớp kế thừa `RepresentationModel` khi representation có cấu trúc riêng hoặc cần tái sử dụng các hành vi biểu diễn. Cả hai cách đều cho phép client nhận dữ liệu cùng liên kết.
+Choose `EntityModel` when you only need to wrap a DTO. Choose a `RepresentationModel` subclass when the representation has a custom structure or needs reusable presentation behavior. Both approaches allow clients to receive data together with links.
 
-Khi quy tắc tạo link được dùng lại ở nhiều endpoint, có thể gom chúng vào một assembler:
+When link-building rules are reused across multiple endpoints, they can be consolidated into an assembler:
 
 ```java
 import org.springframework.hateoas.server.RepresentationModelAssembler;
@@ -223,11 +223,11 @@ public class ProductModelAssembler
 }
 ```
 
-Assembler chuyển đổi đối tượng miền thành `ProductModel` và tập trung quy tắc thêm link. Controller có thể gọi `assembler.toModel(product)` ở endpoint chi tiết hoặc dùng cùng assembler cho từng phần tử trong collection. Phương thức `publish(...)` là endpoint hành động minh họa và cần được khai báo trong controller của ứng dụng.
+The assembler converts the domain object into `ProductModel` and centralizes link-addition rules. A controller can call `assembler.toModel(product)` in the detail endpoint or use the same assembler for each element in a collection. The `publish(...)` method is an illustrative action endpoint and needs to be declared in the application's controller.
 
-## Dùng Link.of khi đã có URI
+## Using Link.of when a URI is already available
 
-Trong trường hợp URI đã được cung cấp từ một cấu hình hoặc nguồn bên ngoài, có thể tạo link trực tiếp bằng `Link.of(href, rel)`:
+When a URI is provided from configuration or an external source, you can create a link directly using `Link.of(href, rel)`:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -235,11 +235,11 @@ import org.springframework.hateoas.Link;
 model.add(Link.of("https://catalog.example.com/products", "catalog"));
 ```
 
-Cách này hữu ích với một đích cố định hoặc một tài nguyên ở hệ thống khác. Với endpoint thuộc chính ứng dụng Spring MVC, nên ưu tiên `linkTo(methodOn(...))` để URL bám theo mapping và ngữ cảnh request. Không tự tạo URL ngoài dự kiến hoặc nhận URI không đáng tin cậy từ dữ liệu người dùng rồi đưa thẳng vào response.
+This approach is useful for a fixed target or a resource in another system. For endpoints belonging to the Spring MVC application itself, prefer `linkTo(methodOn(...))` so URLs follow mappings and the request context. Do not construct unexpected URLs manually or accept untrusted URIs from user input and place them directly into the response.
 
-## Gắn link theo trạng thái nghiệp vụ
+## Attaching links based on business state
 
-Một lợi ích quan trọng của hypermedia là server có thể chỉ công bố các hướng tương tác phù hợp với trạng thái tài nguyên và quyền của người gọi. Ví dụ, sản phẩm đang ở trạng thái `DRAFT` có thể có link `publish`; sản phẩm đã `PUBLISHED` có thể có link `reviews`.
+A key benefit of hypermedia is that the server can advertise only the interactions appropriate for the resource state and the caller's permissions. For example, a product in `DRAFT` status might have a `publish` link; a `PUBLISHED` product might have a `reviews` link.
 
 ```java
 ProductModel model = new ProductModel(
@@ -262,13 +262,13 @@ if (product.hasReviews()) {
 }
 ```
 
-Điều kiện trong ví dụ đại diện cho quy tắc nghiệp vụ của ứng dụng. Có thể xét thêm quyền của người dùng trước khi công bố link hành động. Việc link không xuất hiện giúp client biết thao tác hiện không được công bố; tuy nhiên, endpoint vẫn phải kiểm tra quyền và trạng thái khi nhận request vì dữ liệu có thể thay đổi sau thời điểm response được tạo.
+The conditions in the example represent the application's business rules. User permissions can also be checked before advertising action links. The absence of a link tells the client that the operation is currently not offered; however, the endpoint must still validate permissions and state when handling a request because data can change after the response was created.
 
-Không nên thêm mọi action link vào mọi tài nguyên rồi để client tự đoán thao tác nào hợp lệ. Cũng không nên xem sự vắng mặt của link là cơ chế bảo mật duy nhất. Server luôn là nơi thực thi quyền truy cập và quy tắc nghiệp vụ.
+Do not add every action link to every resource and leave the client to guess which operation is valid. Nor should the absence of a link be treated as the sole security mechanism. The server is always where access permissions and business rules are enforced.
 
-## Thêm link cho collection và phân trang
+## Adding links for collections and pagination
 
-`CollectionModel<T>` cũng kế thừa `RepresentationModel`, vì vậy có thể thêm link cho cả tập hợp:
+`CollectionModel<T>` also extends `RepresentationModel`, so links can be added for the entire collection:
 
 ```java
 List<ProductModel> products = productService.findAll().stream()
@@ -281,20 +281,20 @@ collection.add(linkTo(methodOn(ProductController.class).all())
         .withSelfRel());
 ```
 
-Liên kết `self` ở đây mô tả collection hiện tại. Nếu API hỗ trợ phân trang, response có thể có thêm `next`, `prev`, `first` và `last`. Spring HATEOAS hỗ trợ `PagedModel` và tích hợp với Spring Data để tạo các liên kết điều hướng trang. Client nên theo các link được trả về thay vì tự ghép tham số `page` và `size`.
+The `self` link here describes the current collection. If the API supports pagination, the response can also include `next`, `prev`, `first`, and `last`. Spring HATEOAS supports `PagedModel` and integrates with Spring Data to generate page navigation links. Clients should follow the returned links instead of assembling `page` and `size` parameters themselves.
 
-Khi thêm link cho collection, cần phân biệt link của collection với link của từng phần tử. `self` của collection trỏ tới danh sách; `self` của mỗi `ProductModel` trỏ tới một sản phẩm cụ thể.
+When adding links to a collection, distinguish collection-level links from individual item links. The collection's `self` points to the list; each `ProductModel`'s `self` points to a specific product.
 
-## Response HAL sau khi thêm link
+## HAL response after adding links
 
-Khi controller trả một representation model và client yêu cầu HAL JSON, Spring HATEOAS chuyển các liên kết thành thuộc tính `_links`:
+When a controller returns a representation model and the client requests HAL JSON, Spring HATEOAS converts the links into the `_links` property:
 
 ```http
 GET /api/products/42
 Accept: application/hal+json
 ```
 
-Response minh họa:
+Sample response:
 
 ```json
 {
@@ -315,13 +315,13 @@ Response minh họa:
 }
 ```
 
-Trong ví dụ, mỗi khóa dưới `_links` là một quan hệ; `href` là URL của link. Client có thể tìm `_links.reviews.href` để đi tới đánh giá mà không cần tự xây dựng URL từ ID sản phẩm. Với response collection, các phần tử thường được đặt trong `_embedded`, tùy theo collection relation và cấu hình hypermedia.
+In the example, each key under `_links` is a relation; `href` is the link URL. The client can look up `_links.reviews.href` to navigate to reviews without building the URL from the product ID. For collection responses, elements are typically placed inside `_embedded`, depending on the collection relation and hypermedia configuration.
 
-HAL cơ bản biểu diễn quan hệ và đích của link. Nếu cần mô tả method, content type hoặc trường đầu vào của một thao tác, hãy bổ sung affordance và sử dụng media type mà client hỗ trợ, chẳng hạn HAL-FORMS.
+Basic HAL represents link relations and targets. If you need to describe the HTTP method, content type, or input fields of an operation, add affordances and use a media type that clients support, such as HAL-FORMS.
 
-## Đọc và kiểm tra link trên model
+## Reading and checking links on a model
 
-`RepresentationModel` cung cấp các phương thức để kiểm tra hoặc truy xuất link đã thêm:
+`RepresentationModel` provides methods to check or retrieve added links:
 
 ```java
 boolean hasSelf = model.hasLink("self");
@@ -331,18 +331,18 @@ Optional<Link> reviewsLink = model.getLink("reviews");
 Link selfLink = model.getRequiredLink("self");
 ```
 
-- `add(...)`: thêm một hoặc nhiều link vào model.
-- `hasLinks()`: kiểm tra model có link hay không.
-- `hasLink(rel)`: kiểm tra có link theo quan hệ được chỉ định hay không.
-- `getLink(rel)`: lấy link theo quan hệ dưới dạng `Optional`.
-- `getRequiredLink(rel)`: lấy link bắt buộc; lỗi được ném ra nếu quan hệ không tồn tại.
-- `getLinks()`: lấy tập hợp link của model.
+- `add(...)`: adds one or more links to the model.
+- `hasLinks()`: checks whether the model has any links.
+- `hasLink(rel)`: checks whether a link exists for the specified relation.
+- `getLink(rel)`: retrieves the link for the relation as an `Optional`.
+- `getRequiredLink(rel)`: retrieves a required link; throws an error if the relation does not exist.
+- `getLinks()`: retrieves the model's link collection.
 
-Khi truy xuất một quan hệ có thể không xuất hiện theo trạng thái, nên dùng `getLink(...)` hoặc `hasLink(...)` để xử lý trường hợp không có link. Chỉ dùng `getRequiredLink(...)` khi hợp đồng của model bảo đảm quan hệ đó luôn tồn tại.
+When retrieving a relation that may be absent depending on state, use `getLink(...)` or `hasLink(...)` to handle the missing-link case. Only use `getRequiredLink(...)` when the model contract guarantees that the relation always exists.
 
-## Kiểm thử các link đã thêm
+## Testing added links
 
-Kiểm thử nên xác nhận những quan hệ quan trọng được tuần tự hóa đúng trong response. Với MockMvc, có thể kiểm tra nội dung và `_links`:
+Tests should verify that important relations are properly serialized in the response. With MockMvc, you can verify both content and `_links`:
 
 ```java
 import org.springframework.hateoas.MediaTypes;
@@ -355,34 +355,34 @@ mockMvc.perform(get("/api/products/{id}", publishedProductId)
     .andExpect(jsonPath("$._links.reviews.href").exists());
 ```
 
-Với sản phẩm chưa được phép xuất bản, một kiểm thử khác nên xác nhận link `publish` không xuất hiện. Với sản phẩm đã xuất bản, kiểm tra link đó có xuất hiện nếu nghiệp vụ cho phép. Các kiểm thử theo trạng thái giúp bảo vệ hợp đồng điều hướng mà client sử dụng.
+For a product not yet allowed to be published, another test should confirm that the `publish` link does not appear. For a published product, verify that the link appears if business rules allow it. State-based tests protect the navigation contract that clients rely on.
 
-Khi API thay đổi mapping, kiểm thử cũng nên xác nhận client vẫn nhận được các quan hệ có ý nghĩa như `self`, `products` hoặc `reviews`. Không nên phụ thuộc vào việc URL luôn có cùng một chuỗi nếu mục tiêu là cho phép server thay đổi route; điều quan trọng là link đúng đích và giữ nguyên ngữ nghĩa của quan hệ.
+When an API changes mappings, tests should also confirm that clients still receive meaningful relations such as `self`, `products`, or `reviews`. Do not depend on the URL always having the exact same string if the goal is to allow the server to change routes; what matters is that the link points to the right target and preserves relation semantics.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to handle |
 |---|---|---|
-| Nối chuỗi URL bằng ID | Link dễ sai khi mapping thay đổi | Dùng `linkTo(methodOn(...))` |
-| Quên thêm `self` | Client khó nhận diện URI của tài nguyên hiện tại | Thêm link với `withSelfRel()` |
-| Đặt `rel` không có ngữ nghĩa ổn định | Client khó sử dụng link qua các phiên bản API | Chọn tên quan hệ rõ ràng và tài liệu hóa |
-| Thêm action link bất kể trạng thái | Client thấy thao tác không phù hợp | Chỉ thêm link khi nghiệp vụ và quyền cho phép |
-| Nghĩ rằng action link thay thế authorization | Endpoint có thể bị gọi trực tiếp khi trạng thái thay đổi | Kiểm tra quyền và điều kiện trong service/controller |
-| Dùng `getRequiredLink` cho quan hệ tùy chọn | Có thể phát sinh lỗi khi link không tồn tại | Dùng `getLink` hoặc `hasLink` |
-| Cho rằng HAL link mô tả toàn bộ request | Client không biết method hoặc payload | Dùng affordance và media type phù hợp khi cần |
+| Concatenating URL strings with IDs | Links easily break when mappings change | Use `linkTo(methodOn(...))` |
+| Forgetting to add `self` | Clients cannot easily identify the current resource URI | Add a link with `withSelfRel()` |
+| Using `rel` names without stable semantics | Clients struggle to use links across API versions | Choose clear relation names and document them |
+| Adding action links regardless of state | Clients see inappropriate actions | Only add links when business rules and permissions allow |
+| Thinking action links replace authorization | Endpoints can still be called directly when state changes | Validate permissions and conditions in service/controller |
+| Using `getRequiredLink` for optional relations | Errors can occur when the link is missing | Use `getLink` or `hasLink` |
+| Assuming HAL links describe the whole request | Clients do not know the method or payload | Use affordances and an appropriate media type when needed |
 
-## Quy trình thực hành
+## Practical workflow
 
-Khi thêm link vào một representation, có thể thực hiện theo thứ tự sau:
+When adding links to a representation, you can follow this order:
 
-1. Xác định tài nguyên và các quan hệ client cần khám phá.
-2. Chọn `EntityModel` để bọc DTO hoặc tạo lớp riêng kế thừa `RepresentationModel`.
-3. Dùng `linkTo(methodOn(...))` để tạo URL từ mapping controller.
-4. Gắn `self` và các link liên quan bằng `model.add(...)`.
-5. Chỉ thêm action link khi trạng thái nghiệp vụ và quyền hiện tại cho phép.
-6. Trả model từ controller và thương lượng media type phù hợp.
-7. Kiểm thử các quan hệ trong `_links`, bao gồm trường hợp link xuất hiện và không xuất hiện.
+1. Identify the resource and the relations clients need to discover.
+2. Choose `EntityModel` to wrap a DTO or create a custom class extending `RepresentationModel`.
+3. Use `linkTo(methodOn(...))` to build URLs from controller mappings.
+4. Attach `self` and related links using `model.add(...)`.
+5. Only add action links when current business state and permissions allow.
+6. Return the model from the controller and negotiate the appropriate media type.
+7. Test the relations in `_links`, including both when links appear and when they do not.
 
-## Kết luận
+## Conclusion
 
-Thêm link vào model là bước biến dữ liệu response thành một representation có khả năng điều hướng. `RepresentationModel` cung cấp cơ chế lưu link; `EntityModel` giúp bọc DTO; `WebMvcLinkBuilder` tạo URL theo mapping controller; còn `add(...)` gắn các quan hệ vào model. Khi quan hệ được đặt tên ổn định, link được công bố theo trạng thái nghiệp vụ và response được kiểm thử qua HAL, client có thể khám phá tài nguyên và thao tác mà không phải tự xây dựng cấu trúc URL.
+Adding links to a model is the step that turns response data into a navigable representation. `RepresentationModel` provides the link storage mechanism; `EntityModel` wraps DTOs; `WebMvcLinkBuilder` builds URLs from controller mappings; and `add(...)` attaches relations to the model. When relations are named stably, links are advertised according to business state, and responses are tested via HAL, clients can discover resources and actions without constructing URL structures themselves.

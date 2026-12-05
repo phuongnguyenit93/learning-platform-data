@@ -1,29 +1,29 @@
-# Ghi rõ phần được giả lập và phần giao thức cần kiểm tra riêng
+# Explicitly Documenting What Is Mocked and Which Protocol Layers Require Separate Verification
 
-## 1. Vì sao một bài kiểm thử security “xanh” vẫn có thể bỏ sót lỗi nghiêm trọng?
+## 1. Why Can a "Green" Security Test Still Miss Critical Vulnerabilities?
 
-Giả sử ứng dụng Java dùng Spring Security và có một API chỉ cho người sở hữu phạm vi `reports.read` truy cập. Nhóm phát triển viết MockMvc test với `jwt()`, đưa vào authority `SCOPE_reports.read` rồi nhận HTTP 200. Test này chứng minh quy tắc phân quyền với **Authentication đã được chuẩn bị trước**, nhưng chưa chứng minh chữ ký access token, issuer, audience hay thời hạn được kiểm tra.
+Suppose a Java application uses Spring Security and exposes an API restricted to callers holding the `reports.read` scope. The team writes a MockMvc test using `jwt()`, injects authority `SCOPE_reports.read`, and observes HTTP 200. That test proves authorization rules against a **pre-prepared Authentication**, yet it has not proved that the access token signature, issuer, audience, or expiration were checked.
 
-Tương tự, `oidcLogin()` có thể đặt `OidcUser` vào request mà không hề chuyển hướng trình duyệt tới nhà cung cấp danh tính, trao đổi authorization code hoặc xác minh ID Token. Một test dùng `with(csrf())` có thể chứng minh CSRF filter chấp nhận token đúng trong request giả, nhưng chưa chứng minh trình duyệt thực nhận đúng cookie và gửi token trong form.
+Similarly, `oidcLogin()` can attach an `OidcUser` to the request without redirecting a browser to the identity provider, exchanging an authorization code, or verifying an ID Token. A test using `with(csrf())` can prove the CSRF filter accepts a valid token on a mock request, yet does not prove a real browser receives the right cookie and submits the token in a form.
 
-Vì vậy, **ghi rõ phần được giả lập và phần giao thức cần kiểm tra riêng** là một yêu cầu về độ tin cậy của bộ kiểm thử, không chỉ là cách viết chú thích. Nếu nhóm chỉ nhìn vào kết quả 200/403 mà không biết đã bỏ qua bước nào, test có thể tạo cảm giác an toàn sai.
+Therefore, **explicitly documenting what is mocked and which protocol layers require separate verification** is a reliability requirement for the test suite, not merely a style convention for comments. If a team looks only at 200/403 outcomes without knowing which steps were skipped, tests can create a false sense of security.
 
-Bài này nằm trong chương **Cơ chế chuyên biệt** của module **SPRING_SECURITY_TESTING**, tập trung kiểm chứng xác thực, phân quyền và HTTP security bằng `spring-security-test` trên Servlet và Reactive. Công cụ chính là MockMvc, WebTestClient, `@WithMockUser`, SecurityContext và JWT/OAuth2/OIDC giả lập; riêng bài này mở rộng phương pháp đánh giá tới các giao thức hoặc cơ chế như Bearer JWT, opaque token, OAuth2/OIDC login, CSRF, session, SAML 2.0, X.509/mTLS và WebAuthn.
+This lesson sits in the **Specialized Mechanisms** chapter of the **SPRING_SECURITY_TESTING** module, focusing on verifying authentication, authorization, and HTTP security with `spring-security-test` on Servlet and Reactive stacks. Core tools include MockMvc, WebTestClient, `@WithMockUser`, SecurityContext, and mocked JWT/OAuth2/OIDC; this lesson specifically extends that evaluation framework to protocols and mechanisms such as Bearer JWT, opaque tokens, OAuth2/OIDC login, CSRF, sessions, SAML 2.0, X.509/mTLS, and WebAuthn.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chỉ ra điểm “cắt” trong security pipeline nơi bài test thay hành vi thật bằng mock hoặc fixture.
-2. Nêu chính xác các khẳng định được phép đưa ra từ `jwt()`, `opaqueToken()`, `oauth2Login()`, `oidcLogin()` và các mutator Reactive.
-3. Lập ma trận bổ sung test giao thức riêng cho chữ ký, thời gian, state, nonce, callback, certificate, cookie và replay.
-4. Viết test đủ quyền/bị từ chối, đồng thời không nhầm các kết quả ấy với xác minh token hoặc phiên đăng nhập thật.
-5. Ghi bằng chứng và giới hạn test vào mô tả, báo cáo coverage hoặc tài liệu review.
-6. Thiết kế các lớp unit, HTTP integration, protocol integration và E2E bổ sung nhau thay vì cố biến mọi test thành E2E.
+1. Pinpoint the "cut point" in the security pipeline where a test replaces real behavior with a mock or fixture.
+2. State precisely which claims can validly be drawn from `jwt()`, `opaqueToken()`, `oauth2Login()`, `oidcLogin()`, and Reactive mutators.
+3. Build a matrix for adding dedicated protocol tests covering signatures, timestamps, state, nonce, callbacks, certificates, cookies, and replay.
+4. Write authorized and denied tests without mistaking those results for real token or login-session verification.
+5. Record test evidence and limitations in test descriptions, coverage reports, or review notes.
+6. Structure complementary unit, HTTP integration, protocol integration, and E2E layers instead of trying to turn every test into E2E.
 
-## 2. Ba khái niệm phải tách bạch
+## 2. Three Concepts That Must Stay Distinct
 
-### 2.1. Giả lập Authentication
+### 2.1. Mocking Authentication
 
-Mock Authentication là cách **cung cấp danh tính hoặc authorities đã có** cho hệ thống đang được kiểm thử. Ví dụ:
+Mocking Authentication means **supplying an existing identity or authorities** to the system under test. For example:
 
 ```java
 mvc.perform(get("/api/reports")
@@ -32,75 +32,75 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-Với setup MockMvc có tích hợp Spring Security, `jwt()` giúp request có `JwtAuthenticationToken` giả. Nó phù hợp để trả lời: “Khi người dùng có quyền này, chính sách HTTP và business handler làm gì?”. Nó không trả lời: “Một compact JWT do bên ngoài gửi tới có vượt qua decoder, signature verification và token validators hay không?”.
+With MockMvc integrated with Spring Security, `jwt()` attaches a mocked `JwtAuthenticationToken` to the request. It is well suited for answering: "When a caller holds this permission, how do HTTP policies and business handlers behave?" It does not answer: "Does an externally submitted compact JWT pass the decoder, signature verification, and token validators?"
 
-### 2.2. Kiểm tra giao thức (protocol verification)
+### 2.2. Protocol Verification
 
-Kiểm tra giao thức là kiểm tra các bước kỹ thuật dẫn từ **dữ liệu bên ngoài chưa được tin cậy** thành một Authentication được chấp nhận. Ví dụ:
+Protocol verification tests the technical steps that turn **untrusted external input** into an accepted Authentication. For example:
 
-- JWT: parse compact token, xác minh JWS signature, issuer, audience, `exp`, `nbf`, thuật toán và key đúng.
-- Opaque token: gọi introspection endpoint; đọc kết quả `active`, scope, thời hạn và xử lý lỗi HTTP.
-- OAuth2/OIDC login: thực hiện authorization redirect, ràng buộc `state`, xử lý callback, đổi code, kiểm tra ID Token/nonce/issuer/audience theo flow.
-- SAML: kiểm tra response/assertion, chữ ký, điều kiện thời gian, recipient/destination, InResponseTo và chống replay.
-- X.509/mTLS: thực hiện TLS handshake, chain trust và policy client certificate.
-- WebAuthn: xác minh challenge, origin, RP ID, credential và chữ ký assertion.
+- JWT: parsing the compact token and verifying the JWS signature, issuer, audience, `exp`, `nbf`, algorithm, and right key.
+- Opaque token: calling the introspection endpoint, reading `active`, scope, and expiration, and handling HTTP errors.
+- OAuth2/OIDC login: performing the authorization redirect, binding `state`, handling the callback, exchanging the code, and verifying the ID Token/nonce/issuer/audience per flow.
+- SAML: checking response/assertion, signature, time conditions, recipient/destination, InResponseTo, and replay resistance.
+- X.509/mTLS: executing the TLS handshake, trust chain, and client certificate policy.
+- WebAuthn: verifying challenge, origin, RP ID, credential, and assertion signature.
 
-Một integration test dùng IdP/JWKS/introspection server **giả được kiểm soát** vẫn có thể chạy các bước protocol validation thật. “Giả server đối tác” khác hoàn toàn với “giả kết quả authentication”.
+An integration test using a **controlled mock** IdP/JWKS/introspection server can still run real protocol validation steps. "Mocking the partner server" is fundamentally different from "mocking the authentication outcome."
 
-### 2.3. Kiểm tra phân quyền (authorization)
+### 2.3. Authorization Testing
 
-Sau khi authentication thành công, hệ thống phải quyết định principal nào được thực hiện hành động nào:
+After authentication succeeds, the system must decide which principal is allowed to perform which action:
 
 - `hasRole("ADMIN")`, `hasAuthority("SCOPE_reports.read")`.
 - `@PreAuthorize`/`@PostAuthorize`, owner/tenant checks.
-- CSRF và các chính sách bảo vệ HTTP tùy đường đi.
-- Truy cập đúng, bị chặn 401/403 hoặc chuyển hướng theo `AuthenticationEntryPoint`.
+- CSRF and path-specific HTTP protection policies.
+- Permitted access, `401`/`403` rejections, or redirects via `AuthenticationEntryPoint`.
 
-Một test có thể kiểm tra authorization rất sâu mà **không kiểm tra authentication**, hoặc ngược lại. Mỗi kết luận phải thuộc đúng lớp đã thực sự chạy.
+A test can examine authorization thoroughly while **never testing authentication**, or vice versa. Every conclusion must belong strictly to the layer that actually executed.
 
-## 3. Bản đồ ranh giới tin cậy của các loại test
+## 3. Trust-Boundary Map Across Test Types
 
 ```mermaid
 flowchart LR
-    U["HTTP caller / browser<br/>dữ liệu chưa tin cậy"] --> P["Protocol input<br/>header, cookie, callback"]
+    U["HTTP caller / browser<br/>untrusted input"] --> P["Protocol input<br/>header, cookie, callback"]
     P --> V["Authentication validation<br/>decoder / provider / filter"]
     V --> A["Authentication + authorities"]
     A --> Z["Authorization<br/>SecurityFilterChain / method"]
     Z --> B["Controller / business logic"]
-    M["spring-security-test<br/>mockUser, jwt, oidcLogin..."] -. "Bỏ qua P và V; cung cấp A" .-> A
-    F["IdP/JWKS/introspection stub"] -. "Cung cấp dữ liệu giao thức<br/>nhưng V vẫn chạy thật" .-> V
+    M["spring-security-test<br/>mockUser, jwt, oidcLogin..."] -. "Skips P and V; supplies A" .-> A
+    F["IdP/JWKS/introspection stub"] -. "Supplies protocol data<br/>while V still runs for real" .-> V
 ```
 
-| Cấp độ | Điểm đầu vào của test | Có thể kết luận | Chưa thể kết luận |
+| Level | Test entry point | What can be concluded | What cannot yet be concluded |
 | --- | --- | --- | --- |
-| **L0 — Unit thuần** | Gọi class/method với object Java trực tiếp | Hàm mapping hoặc policy hoạt động theo fixture | HTTP filter, entry point, protocol |
-| **L1 — Mock Authentication + HTTP** | MockMvc/WebTestClient với `jwt()`, `mockUser()`… | Security chain xử lý quyền/route với Authentication có sẵn | Token thực, TLS, login callback |
-| **L2 — Raw protocol input + real validators** | Bearer JWT thật, form credential, session/cookie thật | Authentication filter/decoder/provider xác minh đầu vào trong cấu hình test | IdP production, public network, proxy/TLS nếu không được chạy |
-| **L3 — Protocol endpoint được stub** | JWKS/IdP/introspection/SAML peer giả qua HTTP | Tích hợp protocol parser, request/response, failure handling | Tính tương thích tuyệt đối với hệ thống production |
-| **L4 — E2E qua hạ tầng thật** | Browser/HTTP server, TLS, IdP test environment | Các bước được triển khai trong môi trường cụ thể phối hợp đúng | Mọi cấu hình, phiên bản hoặc sự cố tương lai |
+| **L0 — Pure unit** | Call classes/methods directly with Java objects | Mapping or policy function works on fixtures | HTTP filters, entry points, protocols |
+| **L1 — Mock Authentication + HTTP** | MockMvc/WebTestClient with `jwt()`, `mockUser()`, etc. | Security chain enforces permissions/routes given an Authentication | Real tokens, TLS, login callbacks |
+| **L2 — Raw protocol input + real validators** | Real Bearer JWT, form credentials, real session/cookies | Authentication filter/decoder/provider validates inputs under test config | Production IdP, public network, proxy/TLS if not exercised |
+| **L3 — Stubbed protocol endpoints** | Mock JWKS/IdP/introspection/SAML peer over HTTP | Integrates protocol parser, request/response, and error handling | Absolute compatibility with production systems |
+| **L4 — E2E over real infrastructure** | Browser/HTTP server, TLS, test IdP environment | Deployed steps in that environment interoperate properly | Every future config, version, or outage |
 
-**Không có cấp độ nào “tốt hơn tuyệt đối”.** L1 rất nhanh, ổn định và cần thiết để kiểm tra nhiều nhánh quyền; L2/L3 bảo vệ các ranh giới mà L1 bỏ qua; L4 giúp phát hiện sự khác biệt môi trường nhưng tốn chi phí và khó chẩn đoán hơn.
+**No single level is "universally superior."** L1 is fast, deterministic, and essential for covering many permission branches; L2/L3 guard the boundaries L1 skips; L4 catches environment discrepancies but costs more and is harder to diagnose.
 
-## 4. Quy tắc mô tả test: Setup → giả lập → xác minh → chưa xác minh
+## 4. Test Documentation Rule: Setup → Mocked → Verified → Unverified
 
-Một mô tả test đầy đủ nên chứa:
+A complete test description should state:
 
-1. **Đường vào:** gọi trực tiếp service, MockMvc/WebTestClient mock server hay HTTP server thật?
-2. **Danh tính:** được tạo bởi `@WithMockUser`, `jwt()`, decoder thật, form login, IdP callback hay chứng thư TLS?
-3. **Thành phần thật đã chạy:** filter chain, authentication manager, decoder, converter, repository, validator, controller nào?
-4. **Bằng chứng:** status, `WWW-Authenticate`, `Location`, body, principal, authorities, callback state, request tới endpoint giả nào?
-5. **Giới hạn:** credential/signature/cookie/TLS/remote identity flow nào chưa được chạy?
-6. **Test bổ sung:** tên hoặc nhóm ca sẽ xác minh giới hạn đó.
+1. **Entry point:** direct service call, MockMvc/WebTestClient mock server, or real HTTP server?
+2. **Identity source:** `@WithMockUser`, `jwt()`, real decoder, form login, IdP callback, or TLS certificate?
+3. **Real components executed:** which filter chain, authentication manager, decoder, converter, repository, validator, or controller?
+4. **Evidence:** status, `WWW-Authenticate`, `Location`, body, principal, authorities, callback state, or requests sent to which stub endpoint?
+5. **Limits:** which credentials/signatures/cookies/TLS/remote identity flows did not run?
+6. **Complementary tests:** name or suite covering those remaining limits.
 
-Ví dụ ghi trong review:
+Example review note:
 
-> Test `readerCanOpenReport`: MockMvc đi qua SecurityFilterChain, dùng `jwt()` đặt `SCOPE_reports.read`. Đã kiểm tra 200 và body báo cáo. **Không kiểm tra** parse JWT, chữ ký, issuer, audience, expiry. Nhóm `JwtResourceServerIntegrationTest` dùng raw Bearer và `JwtDecoder` thật để kiểm tra các bước đó.
+> Test `readerCanOpenReport`: MockMvc traverses SecurityFilterChain, uses `jwt()` setting `SCOPE_reports.read`. Verified 200 and report body. **Does not test** JWT parsing, signature, issuer, audience, or expiry. Suite `JwtResourceServerIntegrationTest` uses raw Bearer headers and the real `JwtDecoder` to verify those steps.
 
-Cách diễn đạt này có thể dài hơn một dòng assertion, nhưng nó ngăn việc diễn giải sai khả năng của suite.
+This phrasing takes longer than a single assertion line, yet prevents misrepresenting what the test suite actually guarantees.
 
-## 5. Servlet: mock JWT để kiểm tra quyền, không nhầm với kiểm tra chữ ký
+## 5. Servlet: Mock JWT for Permission Checks, Never Confuse with Signature Checks
 
-Ví dụ security policy:
+Example security policy:
 
 ```java
 @Configuration
@@ -119,7 +119,7 @@ class ReportsSecurity {
 }
 ```
 
-Controller cần có route thật, ví dụ `GET /api/reports/today` trả `"ready"`. Với `@SpringBootTest` và `@AutoConfigureMockMvc`, test:
+The controller needs a real route, e.g., `GET /api/reports/today` returning `"ready"`. With `@SpringBootTest` and `@AutoConfigureMockMvc`, test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -157,13 +157,13 @@ class ReportsAuthorizationTest {
 }
 ```
 
-Để test class chạy, nạp nó qua Spring TestContext phù hợp với `ReportsSecurity`, bean decoder cần thiết cho resource server configuration và route `/api/reports/today`. Class trên chỉ trình bày **các method test** và các import chính, không phải toàn bộ application source code.
+To run the test class, load it via a Spring TestContext configured with `ReportsSecurity`, the decoder bean required by the resource server setup, and route `/api/reports/today`. The class above presents **test methods** and primary imports rather than the entire application codebase.
 
-**Phạm vi chứng minh:** route/authority. `jwt().authorities(...)` đã cung cấp kết quả mapping, nên không chứng minh converter thực lấy scope claim thành `SCOPE_*`. Muốn kiểm tra mapping, hãy bỏ overrides authorities và chạy converter thực, hoặc test converter trực tiếp với claims phù hợp.
+**Proof scope:** route/authority enforcement. `jwt().authorities(...)` supplies the mapped authorities directly, so it does not prove the real converter maps the `scope` claim into `SCOPE_*`. To test mapping, drop the authority override and exercise the real converter, or test the converter directly with matching claims.
 
-### 5.1. Tích hợp JWT thật: khác ở đầu vào
+### 5.1. Real JWT Integration: Differs at the Input
 
-Ở integration test, gửi **raw compact token**:
+In integration tests, send a **raw compact token**:
 
 ```java
 String compactJwt = testJwtSigner.sign(
@@ -175,25 +175,25 @@ mvc.perform(get("/api/reports/today")
     .andExpect(status().isOk());
 ```
 
-`testJwtSigner` trong ví dụ là fixture do test triển khai bằng private key RSA hoặc HMAC key riêng; bean `JwtDecoder` thực trong context phải dùng trust configuration tương ứng. Đừng thay bean `JwtDecoder` bằng Mockito trong ca đang kiểm tra chữ ký.
+`testJwtSigner` in this example is a test fixture using a dedicated RSA private key or HMAC key; the real `JwtDecoder` bean in the context must use the matching trust configuration. Never replace the `JwtDecoder` bean with Mockito in tests verifying signatures.
 
-Những test phải bổ sung:
+Additional tests required:
 
-| Đầu vào | Thành phần phải chạy | Kỳ vọng thường gặp |
+| Input | Component that must run | Typical expectation |
 | --- | --- | --- |
-| JWT ký đúng, issuer/audience/expiry hợp lệ, đủ scope | Decoder + converters + authorization | 200 |
-| Không có Bearer | Entry point | 401, thường có Bearer challenge |
-| JWT sai chữ ký | JWS validation | 401 |
-| JWT sai `iss` | Issuer validator được cấu hình | 401 |
-| JWT sai `aud` | **Audience validator do ứng dụng cấu hình** | 401 |
-| JWT hết hạn quá clock skew | Timestamp validator | 401 |
-| JWT hợp lệ nhưng thiếu scope | Converter + authorization | 403 |
+| Validly signed JWT, valid issuer/audience/expiry, right scope | Decoder + converters + authorization | 200 |
+| Missing Bearer | Entry point | 401, typically with Bearer challenge |
+| JWT with invalid signature | JWS validation | 401 |
+| JWT with wrong `iss` | Configured issuer validator | 401 |
+| JWT with wrong `aud` | **Application-configured audience validator** | 401 |
+| JWT expired past clock skew | Timestamp validator | 401 |
+| Valid JWT lacking scope | Converter + authorization | 403 |
 
-**Lưu ý:** có claim `aud` trong token không bảo đảm resource server sẽ kiểm tra audience nếu ứng dụng chưa cấu hình validator tương ứng. Các ca cần được thiết kế theo contract thật, không tự suy luận mọi claim đều được framework mặc định enforce.
+**Note:** having an `aud` claim in a token does not guarantee the resource server checks audience unless the application has configured a matching validator. Design cases around your real contract rather than assuming the framework enforces every claim by default.
 
-## 6. Opaque bearer token: mock principal khác gọi introspection endpoint
+## 6. Opaque Bearer Tokens: Mocking Principal vs. Calling the Introspection Endpoint
 
-Trong Servlet, Spring Security Test có `opaqueToken()` để đặt `BearerTokenAuthentication` giả vào request, tương tự mục đích của `jwt()` nhưng dùng principal opaque:
+On Servlet, Spring Security Test provides `opaqueToken()` to place a mocked `BearerTokenAuthentication` onto the request, serving a role analogous to `jwt()` with an opaque principal:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -205,36 +205,36 @@ mvc.perform(get("/api/reports/today")
     .andExpect(status().isOk());
 ```
 
-Test này không chứng minh ứng dụng thực sự gửi HTTP request tới introspection endpoint, dùng client credentials đúng, xử lý `active: false`, timeout hay lỗi mạng.
+This test does not prove the application actually sends an HTTP request to the introspection endpoint, uses proper client credentials, or handles `active: false`, timeouts, or network errors.
 
-Một integration test opaque token cần:
+An opaque token integration test requires:
 
-1. Cấu hình `SecurityFilterChain` dùng `oauth2ResourceServer(oauth2 -> oauth2.opaqueToken(...))`.
-2. Cấu hình **OpaqueTokenIntrospector thật** trỏ tới HTTP stub server; không mock `introspect(...)` bằng Mockito.
-3. Gửi `Authorization: Bearer test-opaque-token` qua HTTP/MockMvc.
-4. HTTP stub nhận POST introspection, xác minh thông tin yêu cầu theo hợp đồng.
-5. Stub trả `active: true` với scope đủ/thiếu, `active: false`, response lỗi và timeout có kiểm soát.
-6. Assert 200/403/401 và hành vi khi service introspection không sẵn sàng; **không được fail open**.
+1. Configuring `SecurityFilterChain` with `oauth2ResourceServer(oauth2 -> oauth2.opaqueToken(...))`.
+2. Configuring a **real `OpaqueTokenIntrospector`** pointing to an HTTP stub server; never mock `introspect(...)` with Mockito.
+3. Sending `Authorization: Bearer test-opaque-token` over HTTP/MockMvc.
+4. Having the HTTP stub receive the introspection POST and validate request parameters per contract.
+5. Returning `active: true` with sufficient/insufficient scopes, `active: false`, error responses, and controlled timeouts.
+6. Asserting 200/403/401 and behavior when introspection is unavailable; **never fail open**.
 
 ```mermaid
 sequenceDiagram
     participant T as HTTP test
     participant R as Resource server
-    participant I as OpaqueTokenIntrospector thật
+    participant I as Real OpaqueTokenIntrospector
     participant S as HTTP introspection stub
     T->>R: Authorization: Bearer opaque-token
     R->>I: introspect(token)
     I->>S: HTTP POST introspection
     S-->>I: active, sub, scope ...
-    I-->>R: Authenticated principal hoặc lỗi
-    R-->>T: 200/401/403 theo policy
+    I-->>R: Authenticated principal or error
+    R-->>T: 200/401/403 per policy
 ```
 
-**Không tự kết luận mọi lỗi introspection sẽ trả chính xác 401.** Một hệ thống có thể chuyển lỗi phụ thuộc mạng thành 5xx/503 theo error handling policy. Điều bắt buộc là token **không được chấp nhận như một Authentication hợp lệ** nếu không có bằng chứng validation thích hợp.
+**Never assume every introspection error returns 401.** A system may map network dependency errors to 5xx/503 per its error-handling policy. What is mandatory is that the token **is never accepted as a valid Authentication** without proper validation evidence.
 
-## 7. OAuth2 Login: login mock chỉ chứng minh hậu đăng nhập
+## 7. OAuth2 Login: Login Mocks Prove Only Post-Login Behavior
 
-Với Spring Security OAuth2 Login, `oauth2Login()` tạo trạng thái người dùng đã đăng nhập để kiểm tra downstream authorization, ví dụ controller có `OAuth2AuthenticationToken`/`OAuth2User`:
+With Spring Security OAuth2 Login, `oauth2Login()` establishes a logged-in state to test downstream authorization, such as controllers expecting `OAuth2AuthenticationToken`/`OAuth2User`:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -249,31 +249,31 @@ mvc.perform(get("/account")
     .andExpect(status().isOk());
 ```
 
-**Đã kiểm tra:** Sau khi Authentication dạng OAuth2 User tồn tại, controller và chính sách truy cập hoạt động theo attributes đã cung cấp. **Chưa kiểm tra:** Authorization redirect, `state`, authorization code, PKCE, token endpoint, client secret, redirect URI, xác minh token/claim hay lưu authorized client trong flow thật.
+**Verified:** Once an OAuth2 User Authentication exists, the controller and access rules behave properly with the supplied attributes. **Unverified:** Authorization redirect, `state`, authorization code, PKCE, token endpoint, client secret, redirect URI, token/claim checks, or authorized-client persistence in the real flow.
 
-Để kiểm chứng giao thức OAuth2 Authorization Code:
+To verify the OAuth2 Authorization Code protocol:
 
-| Bước | Kích thích test | Bằng chứng nên assert |
+| Step | Test stimulus | Evidence to assert |
 | --- | --- | --- |
-| Bắt đầu authorization | Anonymous đến route bảo vệ hoặc `/oauth2/authorization/{registrationId}` | Redirect hợp lệ, đúng provider/client, `state` |
-| Giữ state | Khởi tạo login A và B độc lập | State riêng, không chấp nhận tráo callback |
-| PKCE khi có yêu cầu | Redirect authorization | `code_challenge`/method; token exchange có `code_verifier` phù hợp |
-| Callback | `code` + `state` đúng session/repository | Request được tiếp nhận qua OAuth2 login filter |
-| Token exchange | HTTP stub IdP trả token response | Client gửi grant/code/redirect URI và auth client đúng |
-| Lỗi callback | Sai/mất state, code giả, token endpoint lỗi | Từ chối, không tạo session authenticated |
-| Sau login | Truy cập endpoint bảo vệ | Principal, authorities và session/redirect sau login đúng |
+| Start authorization | Anonymous access to protected route or `/oauth2/authorization/{registrationId}` | Valid redirect, right provider/client, `state` |
+| State isolation | Initiate login A and B independently | Distinct states; reject swapped callbacks |
+| PKCE when required | Authorization redirect | `code_challenge`/method; token exchange sends matching `code_verifier` |
+| Callback | `code` + `state` matching session/repository | Request accepted by OAuth2 login filter |
+| Token exchange | HTTP stub IdP returns token response | Client sends matching grant/code/redirect URI and client auth |
+| Callback errors | Wrong/missing state, bogus code, token endpoint error | Rejected; no authenticated session created |
+| Post-login | Access protected endpoint | Right principal, authorities, and post-login session/redirect |
 
-HTTP stub IdP có thể trả response được kiểm soát; bài test vẫn cần dùng **OAuth2 login filters và authorization request repository thật**. Đừng chỉ mock `OAuth2AuthorizedClientService` rồi kết luận luồng state/PKCE đã được xác minh.
+The HTTP IdP stub can return controlled responses while tests still execute **the real OAuth2 login filters and authorization request repository**. Never mock only `OAuth2AuthorizedClientService` and conclude the state/PKCE flow is verified.
 
-### 7.1. Cẩn thận với URL có state ngẫu nhiên
+### 7.1. Watch Out for URLs Containing Random State
 
-Khi kiểm tra redirect, không so toàn bộ URL bao gồm `state` (hoặc `nonce`) cố định; hãy parse `Location`, xác nhận host/path/client/redirect URI trong allowlist, kiểm tra state không rỗng và ràng buộc với callback.
+When inspecting redirects, do not compare the entire URL against a hardcoded `state` (or `nonce`); parse `Location`, verify host/path/client/redirect URI against an allowlist, confirm `state` is non-empty, and correlate it in the callback.
 
-Không để test tự follow redirect nếu bạn cần khẳng định bước `302` được tạo ở đúng nơi. Một client tự theo redirect tới login page có thể khiến status cuối là 200 và che việc redirect sai đích.
+Do not configure tests to auto-follow redirects when verifying that a `302` occurs at the expected point. A client that silently follows redirects to a login page can produce a final 200 status and mask an incorrect redirect target.
 
-## 8. OIDC Login: ID Token claims giả chưa phải ID Token hợp lệ
+## 8. OIDC Login: Mocked ID Token Claims Are Not a Valid ID Token
 
-OIDC bổ sung lớp định danh trên OAuth2. MockMvc có `oidcLogin()` giúp tạo `OidcUser` và `OidcIdToken` giả:
+OIDC adds an identity layer atop OAuth2. MockMvc provides `oidcLogin()` to create a mocked `OidcUser` and `OidcIdToken`:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -286,22 +286,22 @@ mvc.perform(get("/profile")
     .andExpect(status().isOk());
 ```
 
-Đoạn này thích hợp khi controller đọc `OidcUser`, `sub` hoặc authorities. Nhưng **không có đủ bằng chứng** rằng ứng dụng đã:
+This suits controllers reading `OidcUser`, `sub`, or authorities. Yet it provides **insufficient evidence** that the application:
 
-- Nhận token từ token endpoint thực và giải mã JWS.
-- Kiểm tra chữ ký ID Token/JWK của đúng issuer.
-- Kiểm tra `iss`, `aud`, `azp` khi áp dụng, thời hạn và quy tắc OIDC tương ứng.
-- Đối chiếu `nonce` với giá trị đã tạo trước authorization.
-- Xử lý `at_hash`/`c_hash` ở những flow/response có yêu cầu.
-- Gọi UserInfo endpoint đúng cách và đối chiếu `sub` giữa UserInfo và ID Token nếu có dùng UserInfo.
+- Retrieved the token from a real token endpoint and decoded the JWS.
+- Verified the ID Token signature/JWK of the right issuer.
+- Checked `iss`, `aud`, `azp` where applicable, expiration, and OIDC validation rules.
+- Matched `nonce` against the value generated prior to authorization.
+- Handled `at_hash`/`c_hash` in flows/responses that require them.
+- Called the UserInfo endpoint properly and reconciled `sub` between UserInfo and the ID Token when UserInfo is used.
 
-**Kiểm chứng giao thức riêng:** chạy authorization-code/OIDC flow qua test IdP được kiểm soát, cung cấp signed ID Token và discovery/JWKS/UserInfo responses phù hợp. Thử ID Token sai issuer, audience, nonce hoặc signature; thử UserInfo khác subject; assert **không tạo session authenticated** khi điều kiện định danh không hợp lệ.
+**Dedicated protocol verification:** execute the authorization-code/OIDC flow through a controlled test IdP providing signed ID Tokens and matching discovery/JWKS/UserInfo responses. Test ID Tokens with the wrong issuer, audience, nonce, or signature, plus UserInfo with a mismatched subject; assert **no authenticated session is created** when identity conditions fail.
 
-Đừng lấy giá trị `email`, `preferred_username` hoặc `name` làm định danh bất biến mà không có hợp đồng ứng dụng. Trong OIDC, `iss + sub` thường là cặp định danh ổn định hơn cho một principal của issuer; cần test tránh trộn tài khoản khi các providers khác nhau trả cùng tên hiển thị.
+Do not treat `email`, `preferred_username`, or `name` as immutable identifiers without an application contract. In OIDC, `iss + sub` is generally a more stable identifier pair for an issuer's principal; test against account mixing when different providers return identical display names.
 
-## 9. Form Login, HTTP Basic, session và remember-me: ranh giới khác nhau
+## 9. Form Login, HTTP Basic, Sessions, and Remember-Me: Different Boundaries
 
-### 9.1. `@WithMockUser` không xác minh mật khẩu
+### 9.1. `@WithMockUser` Does Not Verify Passwords
 
 ```java
 @Test
@@ -312,7 +312,7 @@ void authenticatedUserCanRead() throws Exception {
 }
 ```
 
-Tập hợp principal/role được tạo bởi test listener, **không phải** do người dùng nhập mật khẩu. Muốn kiểm tra HTTP Basic, gửi header Basic qua filter/`AuthenticationManager`:
+The principal/role set is created by the test listener, **not** by a user submitting a password. To test HTTP Basic, send the Basic header through the filter/`AuthenticationManager`:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -327,11 +327,11 @@ mvc.perform(get("/api/me")
     .andExpect(status().isUnauthorized());
 ```
 
-Hai test cần một `UserDetailsService` và `PasswordEncoder` thực trong test context, với credential test có chủ đích; `httpBasic()` chỉ tạo header, còn security filters mới xử lý xác thực.
+Both tests require a real `UserDetailsService` and `PasswordEncoder` in the test context with intentional test credentials; `httpBasic()` only writes the header while security filters handle authentication.
 
-### 9.2. Form Login cần kiểm tra cả cookie/session
+### 9.2. Form Login Must Also Verify Cookies/Sessions
 
-`formLogin()` là request builder gửi form tới endpoint login; nó không giống `with(user())`:
+`formLogin()` is a request builder that submits a form to the login endpoint; it is not `with(user())`:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -350,17 +350,17 @@ mvc.perform(get("/api/me").session(session))
     .andExpect(status().isOk());
 ```
 
-Đây là mẫu yêu cầu application bật form login và session-based authentication; bảo đảm form submission đáp ứng CSRF/cấu hình thực và redirect theo success handler đã chọn. Tiếp theo nên thử password sai, session-fixation handling, logout invalidation và tái dùng session/cookie cũ để truy cập endpoint bảo vệ.
+This pattern assumes the app enables form login and session-based authentication; ensure form submission honors real CSRF/config and redirects per the chosen success handler. Next, test wrong passwords, session-fixation handling, logout invalidation, and replaying an old session/cookie against protected endpoints.
 
-**Không** dùng `with(user("alice"))` vào request sau logout để kết luận logout thất bại; helper tự cấp Authentication mới cho request sau đó. Trong test browser thực, cần quan sát `Set-Cookie`, `HttpOnly`, `Secure`, `SameSite` và điều kiện CSRF tương ứng.
+**Never** pass `with(user("alice"))` on a post-logout request to prove logout failed; the helper injects a fresh Authentication for that request. In real browser tests, verify `Set-Cookie`, `HttpOnly`, `Secure`, `SameSite`, and corresponding CSRF constraints.
 
-### 9.3. Remember-me cần cookie được ký/tra cứu thật
+### 9.3. Remember-Me Requires Real Cookie Signing/Lookup
 
-Một `remember-me` cookie giả với value `"alice"` không chứng minh hệ thống khôi phục session an toàn. Test giao thức remember-me nên cho remember-me filter/service thật tạo cookie, bỏ session đã login, rồi gửi cookie đó trong request mới. Thử cookie bị sửa, hết hạn, đổi key hoặc bị revoke theo implementation được dùng. Một số cấu hình lưu persistent tokens trong database; cần kho dữ liệu test cô lập để không trộn người dùng.
+A fake `remember-me` cookie with value `"alice"` does not prove the system restores sessions securely. Protocol tests for remember-me should let the real remember-me filter/service issue the cookie, discard the login session, and send the cookie in a fresh request. Test tampered cookies, expiration, key changes, or revocation per your implementation. Some setups persist tokens in a database; keep the test data store isolated so users never collide.
 
-## 10. CSRF: `csrf()` giúp kiểm tra filter, chưa đủ cho browser flow
+## 10. CSRF: `csrf()` Tests the Filter, Not the Full Browser Flow
 
-MockMvc có:
+MockMvc offers:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -374,60 +374,60 @@ mvc.perform(post("/api/notes")
     .andExpect(status().isOk());
 ```
 
-Test này cho thấy Spring Security chấp nhận **CSRF token do test helper tạo** cho request trong mock environment, nếu endpoint, authentication và policy phù hợp. Nó không khẳng định cookie-backed `CsrfTokenRepository`, browser form, token masking hoặc JavaScript client gửi lại header chính xác theo giao thức người dùng thật.
+This test shows Spring Security accepts a **CSRF token generated by the test helper** on a mock request, provided endpoint, authentication, and policy match. It does not confirm a cookie-backed `CsrfTokenRepository`, browser form, token masking, or JavaScript client sending the header properly in a real user flow.
 
-Muốn kiểm tra vòng đời CSRF thực:
+To test the real CSRF lifecycle:
 
-1. Gửi GET trong session/cookie mới để app phát token hoặc trả token qua contract đã cấu hình.
-2. Đọc `Set-Cookie`/form field/response header tương ứng; giữ nguyên cookie jar của kịch bản.
-3. Gửi POST có cookie/session và CSRF token hợp lệ → chấp nhận nếu quyền đủ.
-4. Thử thiếu token, sửa token hoặc token từ session khác **nếu repository ràng buộc theo session** → từ chối.
-5. Kiểm tra phản hồi 403 do CSRF khác với 403 do thiếu authority bằng hai ca đối chứng.
+1. Send a GET in a new session/cookie jar so the app issues a token or returns it per the configured contract.
+2. Read the corresponding `Set-Cookie`/form field/response header while preserving the scenario's cookie jar.
+3. Send a POST with that cookie/session and valid CSRF token → allowed when authorized.
+4. Test missing token, tampered token, or a token from another session **when the repository binds to session** → rejected.
+5. Verify a 403 due to CSRF differs from a 403 due to missing authority using two control cases.
 
-Cookie CSRF repository và session CSRF repository có contract khác nhau; không tự kết luận mọi token của session A sẽ bị từ chối trong session B. Muốn so sánh cross-session, phải biết repository thật đang dùng và cách client gửi token.
+Cookie CSRF repositories and session CSRF repositories have different contracts; never assume every token from session A is rejected in session B. To test cross-session behavior, verify the real repository and how clients submit tokens.
 
-## 11. SAML 2.0: principal giả khác với assertion đã được xác minh
+## 11. SAML 2.0: A Mocked Principal Differs from a Verified Assertion
 
-Một ứng dụng SAML Service Provider cần xử lý response/assertion của Identity Provider, thường kèm chữ ký XML, thời hạn, audience restriction, destination/recipient và correlation với authentication request. Trong một test service/controller, có thể đặt một `Saml2Authentication` đã được tạo sẵn nếu chỉ muốn xem ứng dụng xử lý người dùng/attributes sau login.
+A SAML Service Provider app processes an Identity Provider's response/assertion, typically with XML signatures, validity timestamps, audience restrictions, destination/recipient, and correlation with the authentication request. In controller/service tests, you can supply a pre-built `Saml2Authentication` if you only want to test how the app handles post-login users and attributes.
 
-**Lúc này đã giả lập:** kết quả xác thực SAML, principal và authorities. **Chưa kiểm tra:** XML signature verification, canonicalization, certificate trust, `InResponseTo`, `Destination`, `Recipient`, `NotBefore/NotOnOrAfter`, audience, replay protection hay session establishment.
+**What is mocked here:** SAML authentication outcome, principal, and authorities. **What remains unverified:** XML signature verification, canonicalization, certificate trust, `InResponseTo`, `Destination`, `Recipient`, `NotBefore`/`NotOnOrAfter`, audience, replay protection, and session creation.
 
-Không cần ép toàn bộ XML SAML vào mọi test authorization. Thay vào đó:
+You do not need full SAML XML in every authorization test. Instead:
 
-| Mục tiêu | Cách kiểm tra phù hợp |
+| Goal | Appropriate test approach |
 | --- | --- |
-| Controller hiển thị tên, roles từ SAML principal | Authentication fixture có attributes được chọn |
-| Assertion được ký bởi IdP được tin cậy | SAML authentication provider/resolver thật với metadata/certificate test |
-| Response bị sửa sau ký | Signed response bị chỉnh sửa → từ chối |
-| Assertion hết hạn | Conditions/subject-confirmation time validation thật |
-| Response dành cho SP khác | Audience/destination/recipient mismatch → từ chối |
-| Request/response correlation | Đúng/sai `InResponseTo`, đúng session/repository |
-| Chống replay | Gửi lại response/assertion và kiểm tra theo cơ chế replay protection ứng dụng triển khai |
+| Controller displays name/roles from SAML principal | Authentication fixture with selected attributes |
+| Assertion signed by a trusted IdP | Real SAML authentication provider/resolver with test metadata/certificate |
+| Response modified after signing | Mutated signed response → rejected |
+| Expired assertion | Real conditions/subject-confirmation time validation |
+| Response meant for another SP | Audience/destination/recipient mismatch → rejected |
+| Request/response correlation | Matching/mismatched `InResponseTo`, matching session/repository |
+| Replay protection | Resubmit response/assertion and verify per the app's implemented replay protection |
 
-Khi dùng test IdP, tạo certificate/key **dành riêng test** và dữ liệu assertion có hiệu lực thời gian ổn định. Nếu ứng dụng không có cơ chế replay cache, đừng ghi “đã test chống replay” chỉ vì signature đúng; cần định nghĩa rõ cách ngăn reuse assertion và xác minh đúng cơ chế đó.
+When using a test IdP, generate **test-only** certificates/keys and stable assertion timestamps. If the app lacks a replay cache, never write "tested replay protection" merely because the signature was valid; explicitly define how assertion reuse is prevented and test that mechanism.
 
-## 12. X.509 và mTLS: request có certificate khác TLS handshake thật
+## 12. X.509 and mTLS: A Request Attribute Is Not a Real TLS Handshake
 
-Trên Servlet, một test có thể mô phỏng certificate có mặt trong request (ví dụ dùng `x509()` của Spring Security MockMvc Test nếu phiên bản hỗ trợ), qua đó kiểm tra cách `X509AuthenticationFilter` lấy thông tin subject hoặc ánh xạ người dùng. Nhưng mock request **không mở TLS socket** và không chứng minh client certificate đã được TLS stack xác minh.
+On Servlet, a test can simulate a certificate present on the request (for example using Spring Security MockMvc Test's `x509()` where supported) to test how `X509AuthenticationFilter` extracts the subject or maps users. Yet a mock request **opens no TLS socket** and does not prove the TLS stack validated the client certificate.
 
-Tách hai phần:
+Separate two concerns:
 
-- **Application-level X.509 mapping:** filter đọc certificate attribute, trích xuất principal bằng regex/mapping đã cấu hình, tìm user và gắn Authentication.
-- **Transport-level mTLS:** server yêu cầu client certificate, validate certificate chain, trust store, thời hạn, EKU/usage theo policy, hostname/endpoint và certificate revocation nếu triển khai; có thể có reverse proxy thực hiện TLS termination.
+- **Application-level X.509 mapping:** the filter reads the certificate attribute, extracts the principal via configured regex/mapping, looks up the user, and attaches Authentication.
+- **Transport-level mTLS:** the server requires a client certificate, validates the certificate chain, truststore, expiry, EKU/usage per policy, hostname/endpoint, and certificate revocation if enabled; a reverse proxy may perform TLS termination.
 
-Thử nghiệm giao thức mTLS cần embedded server hoặc proxy test chạy HTTPS với trust store test, client có/không có certificate và certificate tin cậy/không tin cậy. Có thể kiểm tra handshake thất bại **trước khi** request vào controller; không phải mọi lỗi TLS đều xuất hiện dưới dạng HTTP 401.
+Testing the mTLS protocol requires an embedded server or test proxy running HTTPS with a test truststore, clients with/without certificates, and trusted/untrusted certificates. Handshake failures can happen **before** a request ever reaches the controller; not every TLS error surfaces as HTTP 401.
 
-Nếu production TLS được terminate tại proxy và proxy đưa danh tính vào header, phải kiểm tra **trust boundary proxy → ứng dụng**. Không tin một header `X-Client-Cert` do caller bên ngoài tự gửi; cần xác minh proxy loại bỏ/ghi đè header đó hoặc ứng dụng chỉ nhận từ kênh đáng tin cậy.
+If production TLS terminates at a proxy that forwards identity via headers, test the **proxy → app trust boundary**. Never trust an `X-Client-Cert` header sent directly by an external caller; verify the proxy strips/overwrites that header or the app accepts it only over a trusted channel.
 
-## 13. WebAuthn/passkey và MFA: Authentication đã có không chứng minh xác minh challenge
+## 13. WebAuthn/Passkeys and MFA: An Existing Authentication Does Not Prove Challenge Verification
 
-Các cơ chế đăng nhập không dựa vào password đơn thuần thường có nhiều bước và trạng thái tạm:
+Login mechanisms not relying solely on passwords typically span multiple steps and temporary state:
 
-**WebAuthn/passkey** cần challenge, relying party ID (RP ID), origin, credential ID, public key, chữ ký assertion, user verification/presence theo policy, sign counter hoặc cơ chế phát hiện clone phù hợp với loại authenticator.
+**WebAuthn/passkeys** require challenges, relying party ID (RP ID), origin, credential ID, public key, assertion signature, user verification/presence per policy, and sign counter or clone-detection checks appropriate to the authenticator type.
 
-**MFA/step-up authentication** có thể yêu cầu xác thực yếu tố bổ sung dựa trên session hiện tại, challenge TTL, số lần thử, ràng buộc action/risk level và đánh dấu phiên đã hoàn tất bước nâng quyền.
+**MFA/step-up authentication** may demand second-factor verification bound to the current session, challenge TTL, attempt limits, action/risk binding, and marking the session as elevated.
 
-Nếu test chỉ:
+If a test only writes:
 
 ```java
 mvc.perform(get("/payments/approve")
@@ -436,23 +436,23 @@ mvc.perform(get("/payments/approve")
     .andExpect(status().isOk());
 ```
 
-thì chỉ chứng minh **ủy quyền sau khi đã có `MFA_VERIFIED`**. Nó không chứng minh authenticator đã ký challenge, TOTP/OTP hợp lệ hay step-up token được tạo an toàn.
+it only proves **authorization given `MFA_VERIFIED`**. It does not prove an authenticator signed a challenge, a TOTP/OTP was valid, or a step-up token was securely minted.
 
-Giao thức cần test riêng:
+Protocols requiring separate tests:
 
-| Giao thức | Positive case | Negative case bắt buộc cân nhắc |
+| Protocol | Positive case | Mandatory negative cases to consider |
 | --- | --- | --- |
-| WebAuthn | Assertion ký bởi credential đã đăng ký, challenge/origin/RP ID đúng | Sai challenge, origin, RP ID, chữ ký hoặc credential ID |
-| WebAuthn registration | Tạo credential mới theo policy RP | Attestation/credential dữ liệu sai, duplicate credential, user presence/verification policy |
-| OTP/TOTP | Mã đúng trong cửa sổ thời gian đã cấu hình | Sai mã, replay, brute-force/rate limit, vượt TTL |
-| Step-up/MFA | User được đánh dấu level phù hợp **sau khi** challenge hoàn tất | Chưa MFA, thử dùng state của session khác, hết hạn, hạ level |
-| Recovery code | Code hợp lệ chỉ dùng một lần | Dùng lại code, code thuộc user khác |
+| WebAuthn | Assertion signed by registered credential, right challenge/origin/RP ID | Wrong challenge, origin, RP ID, signature, or credential ID |
+| WebAuthn registration | Create new credential per RP policy | Invalid attestation/credential data, duplicate credential, user presence/verification policy |
+| OTP/TOTP | Valid code within configured time window | Wrong code, replay, brute-force/rate limit, expired TTL |
+| Step-up/MFA | User marked at right level **after** challenge completes | No MFA yet, state from another session, expired, downgrade |
+| Recovery code | Valid code usable once only | Reusing code, code belonging to another user |
 
-Không đoán rằng framework mặc định đã có tất cả chính sách rate limiting, replay hoặc anti-cloning; nhiều hành vi thuộc vào implementation và cấu hình ứng dụng.
+Never assume the framework ships all rate-limiting, replay, or anti-cloning policies by default; much of that behavior depends on application implementation and configuration.
 
-## 14. Reactive/WebFlux: cùng nguyên tắc, khác test helpers
+## 14. Reactive/WebFlux: Same Principles, Different Test Helpers
 
-Trong WebFlux, sử dụng `WebTestClient` và security WebFilters. Mock server cần tích hợp `springSecurity()`:
+In WebFlux, use `WebTestClient` and security WebFilters. The mock server must apply `springSecurity()`:
 
 ```java
 WebTestClient baseClient =
@@ -462,7 +462,7 @@ WebTestClient baseClient =
         .build();
 ```
 
-Các mutator thường dùng:
+Common mutators:
 
 ```java
 import static org.springframework.security.test.web.reactive.server
@@ -494,13 +494,13 @@ baseClient.mutateWith(mockOidcLogin())
     .expectStatus().isOk();
 ```
 
-Các request mẫu yêu cầu controller/routes, `SecurityWebFilterChain` và test context tương ứng; đoạn code minh họa cách **gắn danh tính giả cho từng request**, không phải test class độc lập có thể chạy ngay. `mockOAuth2Login()` có thể dùng tương tự khi controller cần `OAuth2User` thay vì `OidcUser`.
+These sample requests require corresponding controllers/routes, `SecurityWebFilterChain`, and test context; the snippet shows how to **attach a mocked identity per request**, not a standalone runnable test class. `mockOAuth2Login()` can be used similarly when a controller expects `OAuth2User` instead of `OidcUser`.
 
-**Trong Reactive, mock Authentication nằm trong Reactor Context** của request/subscription. Không tự lấy `SecurityContextHolder` ThreadLocal làm bằng chứng rằng publisher đã có principal. Nếu test method security trực tiếp bằng `@WithMockUser`, cần TestContext listeners phù hợp, bao gồm `ReactorContextTestExecutionListener` hoặc cấp context tường minh bằng `contextWrite(ReactiveSecurityContextHolder.withAuthentication(...))`.
+**In Reactive, mocked Authentication lives in the Reactor Context** of the request/subscription. Never inspect ThreadLocal `SecurityContextHolder` as proof that a publisher has a principal. When testing method security directly with `@WithMockUser`, ensure proper TestContext listeners such as `ReactorContextTestExecutionListener`, or populate context explicitly via `contextWrite(ReactiveSecurityContextHolder.withAuthentication(...))`.
 
-### 14.1. Muốn test token thật trong WebFlux?
+### 14.1. Want to Test Real Tokens in WebFlux?
 
-Sử dụng **`ReactiveJwtDecoder` thật**, ký compact JWT bằng fixture test và gửi:
+Use the **real `ReactiveJwtDecoder`**, sign a compact JWT with a test fixture, and send it:
 
 ```java
 baseClient.get().uri("/api/reports")
@@ -510,79 +510,79 @@ baseClient.get().uri("/api/reports")
     .expectStatus().isOk();
 ```
 
-Không dùng `mockJwt()` trong ca này. Nếu `WebTestClient.bindToServer()` đang kết nối HTTP server thật, các mutator mock authentication cũng **không thể** đưa Authentication từ tiến trình test sang server qua socket; chỉ credential HTTP thật mới tới được server.
+Do not use `mockJwt()` in this case. When `WebTestClient.bindToServer()` connects to a real HTTP server, mock-authentication mutators **cannot** send an Authentication from the test process to the server over a socket; only real HTTP credentials reach the server.
 
-## 15. Custom authentication filter/provider: test ranh giới của chính bạn
+## 15. Custom Authentication Filters/Providers: Test Your Own Boundaries
 
-Ứng dụng có thể tự thêm `OncePerRequestFilter`, `AuthenticationConverter`, `AuthenticationProvider` hoặc reactive `AuthenticationWebFilter` để hỗ trợ API key, signed webhook, HMAC request, tenant header hay một cơ chế SSO nội bộ.
+Applications may add `OncePerRequestFilter`, `AuthenticationConverter`, `AuthenticationProvider`, or reactive `AuthenticationWebFilter` to support API keys, signed webhooks, HMAC requests, tenant headers, or internal SSO mechanisms.
 
-Lỗi thường gặp là mock luôn kết quả cuối:
+A common mistake is always mocking the final output:
 
 ```java
 when(customAuthenticationProvider.authenticate(any()))
     .thenReturn(authenticatedUser);
 ```
 
-Như vậy test business có thể đúng, nhưng **không xác minh bộ chuyển đổi credential, chữ ký hoặc replay policy**. Hãy xác định từng ranh giới:
+That may validate business behavior, yet **never verifies the credential converter, signature, or replay policy**. Identify each boundary:
 
-1. **Extraction:** filter đọc credential từ đúng header/cookie/query? Có từ chối thiếu/giả dạng?
-2. **Canonicalization:** nếu signed request, ứng dụng ký/kiểm tra đúng method, URI, body, timestamp và charset?
-3. **Validation:** thuật toán xác minh chữ ký/khóa, credential store, nonce và hạn?
-4. **Context:** Authentication được đặt và được dọn đúng request/Reactor subscription?
-5. **Authorization:** authority/tenant/owner được kiểm tra không?
-6. **Failure path:** thông báo lỗi không rò rỉ token/secret, không tự fail open?
+1. **Extraction:** does the filter read credentials from the right header/cookie/query? Does it reject missing/malformed inputs?
+2. **Canonicalization:** for signed requests, does the app sign/verify the exact method, URI, body, timestamp, and charset?
+3. **Validation:** signature/key verification algorithm, credential store, nonce, and expiration?
+4. **Context:** is Authentication populated and cleared properly per request/Reactor subscription?
+5. **Authorization:** are authority/tenant/owner checks enforced?
+6. **Failure path:** do error responses leak no tokens/secrets and never fail open?
 
-Với HMAC webhook, ví dụ, một test chỉ đặt `X-Signature: valid` rồi mock verifier là test **xử lý sau xác thực**, không phải test mật mã. Cần thêm test ký request thật với test key và thay đổi body/timestamp/nonce để xác minh request bị từ chối khi nội dung thay đổi.
+With an HMAC webhook, for example, a test that merely sets `X-Signature: valid` and mocks the verifier tests **post-authentication handling**, not cryptography. Add tests that sign real requests with a test key and mutate body/timestamp/nonce to confirm altered requests are rejected.
 
-## 16. Cách xây ma trận claim-to-evidence cho từng mechanism
+## 16. Building a Claim-to-Evidence Matrix per Mechanism
 
-Không nên ghi chung “Test authentication = PASS”. Bảng dưới giúp trả lời chính xác mức bao phủ.
+Never write simply "Authentication test = PASS." The table below clarifies exact coverage.
 
-| Cơ chế | Test giả lập nên có | Protocol integration phải bổ sung khi dùng cơ chế đó |
+| Mechanism | Mocked tests to include | Protocol integration tests required when using that mechanism |
 | --- | --- | --- |
-| Username + password | `@WithMockUser`, `with(user())`, mock user trong WebFlux | `formLogin()`/Basic thật, password encoder, account lock, login success/failure |
-| Session/cookie | Request có user giả, role/owner checks | Login/logout, session fixation, cookie flags, invalidation, timeout |
-| CSRF | `with(csrf())` hoặc `mutateWith(csrf())`, negative thiếu token | GET phát token, POST cùng cookie/session, token sai/mất, cookie repository |
-| JWT resource server | `jwt()`/`mockJwt()` với claims/authorities rõ ràng | Raw JWT, signature, issuer, audience, timestamps, converter, JWKS nếu dùng |
-| Opaque bearer | `opaqueToken()`/`mockOpaqueToken()` | HTTP introspection thật, active/scope/error/timeout |
+| Username + password | `@WithMockUser`, `with(user())`, `mockUser` in WebFlux | Real `formLogin()`/Basic, password encoder, account lock, login success/failure |
+| Session/cookie | Request with mocked user, role/owner checks | Login/logout, session fixation, cookie flags, invalidation, timeout |
+| CSRF | `with(csrf())` or `mutateWith(csrf())`, negative missing-token case | GET issues token, POST with cookie/session, bad/missing token, cookie repository |
+| JWT resource server | `jwt()`/`mockJwt()` with explicit claims/authorities | Raw JWT, signature, issuer, audience, timestamps, converter, JWKS if used |
+| Opaque bearer | `opaqueToken()`/`mockOpaqueToken()` | Real HTTP introspection, active/scope/error/timeout |
 | OAuth2 Login | `oauth2Login()`/`mockOAuth2Login()` | Redirect, state, PKCE, callback, code exchange, session |
 | OIDC Login | `oidcLogin()`/`mockOidcLogin()` | OAuth2 flow + ID Token/nonce/JWKS/UserInfo validation |
 | SAML 2.0 | Authenticated principal fixture | Signed XML, metadata, conditions, InResponseTo, destination, replay |
-| X.509/mTLS | Request certificate/identity mapping giả | TLS handshake, trust chain, certificate validation, proxy boundary |
-| WebAuthn | User đã có credential/authority | Challenge, RP/origin, public-key signature, credential state |
-| MFA/step-up | Authority/claim cho level xác thực | Challenge TTL, rate limit, session binding, replay/upgrade |
-| Custom API key/HMAC | Provider/verifier mock trong unit test | Actual header parsing, signature/secret, nonce/timestamp, failure modes |
+| X.509/mTLS | Mocked request certificate/identity mapping | TLS handshake, trust chain, certificate validation, proxy boundary |
+| WebAuthn | User with mocked credential/authority | Challenge, RP/origin, public-key signature, credential state |
+| MFA/step-up | Authority/claim representing assurance level | Challenge TTL, rate limit, session binding, replay/elevation |
+| Custom API key/HMAC | Mocked provider/verifier in unit tests | Actual header parsing, signature/secret, nonce/timestamp, failure modes |
 
-**Mục đích của bảng không phải buộc một dự án triển khai tất cả cơ chế.** Chỉ chọn những dòng hệ thống thực sự dùng, rồi ghi rõ lý do các hạng mục chưa áp dụng.
+**This table is not meant to force a project to implement every mechanism.** Pick only the rows your system actually uses, and document clearly why the remaining items do not apply.
 
-## 17. Viết assertions đúng với lớp bảo mật
+## 17. Writing Assertions Matched to the Security Layer
 
-### 17.1. 200 chứng minh điều gì?
+### 17.1. What Does a 200 Prove?
 
-Một 200 ở protected endpoint chỉ có giá trị nếu:
+A 200 on a protected endpoint is meaningful only if:
 
-- Endpoint thực sự tồn tại và được security chain phù hợp bảo vệ.
-- Test chứng minh request anonymous hoặc thiếu quyền bị từ chối.
-- Danh tính được cấp ở lớp mong muốn (mock hoặc credential thật).
-- Controller/service trả dữ liệu đúng principal, tenant, owner hoặc phạm vi.
+- The endpoint genuinely exists and is covered by the right security chain.
+- Tests prove anonymous or unauthorized requests are rejected.
+- Identity is supplied at the intended layer (mock or real credentials).
+- Controller/service returns data scoped to the right principal, tenant, owner, or scope.
 
-Nếu rule `permitAll()` bắt request trước, token có thể không cần để nhận 200. Test positive phải đi kèm negative.
+If a `permitAll()` rule intercepts the request earlier, a token might not even be needed to get 200. Positive tests must be paired with negative controls.
 
-### 17.2. 401, 403, redirect không có cùng nguyên nhân
+### 17.2. 401, 403, and Redirects Have Different Root Causes
 
-| Phản hồi | Ý nghĩa thường gặp | Bẫy kiểm thử |
+| Response | Typical meaning | Testing trap |
 | --- | --- | --- |
-| 401 + `WWW-Authenticate` | Chưa có Authentication hợp lệ với Basic/Bearer | Đừng dùng mock user để test password/JWT invalid |
-| 403 | Đã authenticated nhưng không được quyền; hoặc bị CSRF chặn | Đừng kết luận luôn do thiếu role |
-| 302/3xx + `Location` | Browser được đưa đến login/OAuth2 authorization | Không chỉ assert status, cần kiểm tra đích và state |
-| TLS handshake failure | Client certificate không được TLS chấp nhận | Không kỳ vọng nhất thiết có HTTP response 401 |
-| 5xx/503 | Service xác thực phụ thuộc bị lỗi theo error policy | Không được biến lỗi dependency thành authenticated success |
+| 401 + `WWW-Authenticate` | No valid Authentication for Basic/Bearer | Never use a mock user to test invalid passwords/JWTs |
+| 403 | Authenticated yet unauthorized; or blocked by CSRF | Do not blindly assume missing role |
+| 302/3xx + `Location` | Browser sent to login / OAuth2 authorization | Assert destination and state, not just status |
+| TLS handshake failure | Client certificate rejected by TLS | Do not necessarily expect an HTTP 401 response |
+| 5xx/503 | Dependent authentication service failed per error policy | Never convert dependency outages into authenticated success |
 
-Với OAuth2/OIDC/SAML, test redirect không chứng minh callback đã được xử lý, và test callback thành công không tự chứng minh tất cả negative cases đã được chặn. Viết test theo **từng giai đoạn** và kiểm tra trạng thái sau mỗi giai đoạn.
+With OAuth2/OIDC/SAML, testing the redirect does not prove the callback succeeded, and a succeeding callback test does not prove all negative cases are blocked. Write tests **stage by stage** and assert state after each stage.
 
-### 17.3. Đặt tên test theo phần đã chứng minh
+### 17.3. Name Tests After What They Actually Prove
 
-Nên:
+Prefer:
 
 ```java
 readerWithMockJwtCanAccessReports()
@@ -592,100 +592,100 @@ oidcCallbackWithWrongStateDoesNotCreateSession()
 invalidClientCertificateFailsTlsHandshake()
 ```
 
-Tránh:
+Avoid:
 
 ```java
-jwtIsSecure()       // Quá rộng: chưa biết đã test lớp nào.
-oauth2Works()       // Không nêu redirect, token hay user mapping.
-authenticationTest() // Không nêu credential và expected behavior.
+jwtIsSecure()        // Too broad: unclear which layer was tested.
+oauth2Works()        // Fails to name redirects, tokens, or user mapping.
+authenticationTest() // Fails to name credentials and expected behavior.
 ```
 
-Tên test và report cùng phản ánh một ranh giới tin cậy giúp việc review, sửa lỗi và truy vết yêu cầu bảo mật dễ hơn.
+Test names and reports reflecting the exact trust boundary make reviews, debugging, and security requirement traceability much easier.
 
-## 18. Dữ liệu thử nghiệm, tính cô lập và chống false positive
+## 18. Test Data, Isolation, and Preventing False Positives
 
-Càng nhiều bước giao thức, càng dễ có state bị dùng lại giữa các test:
+The more protocol steps involved, the easier it is for state to leak across tests:
 
-- JWT signing key và decoder trust root phải tương ứng; không sử dụng private key production.
-- Refresh/access token, `OAuth2AuthorizedClientService` và principal name phải được tạo/cleanup theo đúng phạm vi.
-- `state`, `nonce`, PKCE verifier, SAML request ID, WebAuthn challenge và MFA session state phải **riêng từng flow** khi yêu cầu.
-- Session/cookie jar của Alice và Bob không được dùng lẫn; test login nên giữ toàn bộ chuỗi yêu cầu trong cùng `@Test`.
-- Các response do HTTP stub cung cấp cần có timestamp có kiểm soát; các test expiry không dựa vào `Thread.sleep` dài.
-- Spring TestContext có thể cache bean giữa các test: một mock được reset không xóa tự động session/Redis/database/JWKS cache.
-- Không ghi JWT, refresh token, client secret, signing key hoặc certificate private key vào log CI.
-- Những cơ chế có replay cache cần test với request ID/nonce khác nhau và trường hợp tái sử dụng có chủ đích.
+- JWT signing keys and decoder trust roots must match; never use production private keys.
+- Refresh/access tokens, `OAuth2AuthorizedClientService`, and principal names must be created and cleaned up within the right scope.
+- `state`, `nonce`, PKCE verifiers, SAML request IDs, WebAuthn challenges, and MFA session state must be **per-flow** where required.
+- Alice's and Bob's sessions/cookie jars must never mix; login tests should keep the full request sequence inside one `@Test`.
+- Responses from HTTP stubs should use controlled timestamps; expiry tests must not rely on long `Thread.sleep` calls.
+- Spring TestContext can cache beans across tests: resetting a mock does not automatically clear sessions, Redis, databases, or JWKS caches.
+- Never print JWTs, refresh tokens, client secrets, signing keys, or certificate private keys to CI logs.
+- Mechanisms with replay caches must be tested with distinct request IDs/nonces and intentional reuse cases.
 
-### 18.1. Test cross-user/cross-flow là một lớp bảo vệ quan trọng
+### 18.1. Cross-User / Cross-Flow Tests Are a Critical Guardrail
 
-Một flow login thành công cho Alice **không** chứng minh Bob bị từ chối truy cập dữ liệu của Alice. Tương tự, callback OAuth2 có state đúng **không** chứng minh state của session A không thể tái sử dụng trong session B. Hãy bổ sung negative cross-user/cross-flow theo threat model thật.
+A successful login flow for Alice **does not** prove Bob is denied access to Alice's data. Likewise, an OAuth2 callback with valid state **does not** prove session A's state cannot be reused in session B. Add negative cross-user/cross-flow cases aligned with your real threat model.
 
-Đừng tạo hai `@Test` phụ thuộc thứ tự “A login trước, B kiểm tra cookie sau”. Nếu cần nhiều bước, giữ chuỗi trong một test có setup và teardown rõ ràng.
+Never create two order-dependent `@Test` methods like "A logs in first, B checks the cookie next." When multiple steps are needed, keep the sequence inside a single test with clear setup and teardown.
 
-## 19. Mẫu tài liệu bàn giao phạm vi kiểm thử
+## 19. Template for Documenting Test Coverage Boundaries
 
-Với mỗi nhóm test, tạo một bản ghi nhỏ. Ví dụ:
+For each test group, keep a compact record. Example:
 
-| Trường | Nội dung ví dụ |
+| Field | Example content |
 | --- | --- |
-| **Tên nhóm** | `ReportsJwtAuthorizationMockMvcTest` |
-| **Cấp độ** | L1 — mock Authentication qua `jwt()` |
-| **Điểm vào** | MockMvc + SecurityFilterChain thật |
-| **Dữ liệu giả lập** | `JwtAuthenticationToken` với `SCOPE_reports.read` |
-| **Đã kiểm tra** | Route `/api/reports` trả 200 khi đủ scope; 403 khi thiếu scope |
-| **Chưa kiểm tra** | Parse compact JWT, JWS signature, issuer, audience, exp, JWKS |
-| **Bằng chứng** | Test cases và status/body |
-| **Test bổ sung** | `ReportsJwtProtocolIntegrationTest`: Bearer JWT thật với decoder thật |
-| **Mức độ kết luận** | “Authorization đúng theo Authentication fixture”, không phải “JWT protocol đúng hoàn toàn” |
+| **Group name** | `ReportsJwtAuthorizationMockMvcTest` |
+| **Level** | L1 — mocked Authentication via `jwt()` |
+| **Entry point** | MockMvc + real SecurityFilterChain |
+| **Mocked data** | `JwtAuthenticationToken` with `SCOPE_reports.read` |
+| **Verified** | Route `/api/reports` returns 200 with sufficient scope; 403 when missing scope |
+| **Unverified** | Compact JWT parsing, JWS signature, issuer, audience, exp, JWKS |
+| **Evidence** | Test cases and status/body |
+| **Complementary tests** | `ReportsJwtProtocolIntegrationTest`: real Bearer JWT with real decoder |
+| **Conclusion scope** | "Authorization matches Authentication fixture," not "Full JWT protocol verified" |
 
-Với cơ chế OIDC, các trường tương ứng có thể là:
+For OIDC, the corresponding fields might be:
 
-| Trường | Nội dung ví dụ |
+| Field | Example content |
 | --- | --- |
-| **Tên nhóm** | `ProfileOidcPrincipalTest` |
-| **Cấp độ** | L1 — `oidcLogin()` |
-| **Dữ liệu giả lập** | `OidcUser`, ID Token claims và authorities |
-| **Đã kiểm tra** | Domain mapper dùng `iss` + `sub`, trả profile đúng user |
-| **Chưa kiểm tra** | OIDC redirect, state, nonce, token exchange, signature, UserInfo |
-| **Test bổ sung** | `OidcAuthorizationCodeFlowIT` với IdP/JWKS/UserInfo stub |
+| **Group name** | `ProfileOidcPrincipalTest` |
+| **Level** | L1 — `oidcLogin()` |
+| **Mocked data** | `OidcUser`, ID Token claims, and authorities |
+| **Verified** | Domain mapper uses `iss` + `sub`, returns right user profile |
+| **Unverified** | OIDC redirect, state, nonce, token exchange, signature, UserInfo |
+| **Complementary tests** | `OidcAuthorizationCodeFlowIT` with IdP/JWKS/UserInfo stubs |
 
-Nếu suite chưa có test bổ sung, ghi trạng thái **chưa kiểm chứng** hoặc **rủi ro còn lại**; đừng tự chuyển thành “PASS” dựa trên một test có điểm cắt cao hơn.
+If the suite lacks complementary tests yet, mark the status as **unverified** or **residual risk**; never upgrade it to "PASS" based solely on a higher-level mock test.
 
-## 20. Bài thực hành
+## 20. Practice Exercises
 
-**Bài 1 — Phân loại test.** Cho các lệnh `with(user())`, `with(jwt())`, `with(oidcLogin())`, `mockJwt()`, HTTP header Bearer JWT ký thật, và form login có session. Lập bảng chỉ ra loại Authentication fixture, lớp security thật và protocol nào bị bỏ qua.
+**Exercise 1 — Classify tests.** Given `with(user())`, `with(jwt())`, `with(oidcLogin())`, `mockJwt()`, an HTTP header with a genuinely signed Bearer JWT, and form login with session. Build a table identifying the Authentication fixture type, real security layer, and which protocol steps are bypassed.
 
-**Bài 2 — JWT: mock so với decoder thật.** Viết hai test cùng endpoint báo cáo: một dùng `jwt()` với scope đúng, một gửi JWT RSA ký thật với `JwtDecoder`. Thêm wrong signature, wrong issuer, expired và missing scope; giải thích vì sao ca mock không thể thay các ca này.
+**Exercise 2 — JWT: mock vs. real decoder.** Write two tests targeting the same report endpoint: one using `jwt()` with the right scope, and one sending an RSA-signed JWT through `JwtDecoder`. Add wrong signature, wrong issuer, expired, and missing scope cases; explain why the mock test cannot replace these.
 
-**Bài 3 — Opaque token.** Viết test `opaqueToken()` cho authorization, rồi dùng introspection HTTP stub và introspector thật để thử `active=true`, `active=false`, sai scope và service error.
+**Exercise 3 — Opaque tokens.** Write an `opaqueToken()` test for authorization, then use an HTTP introspection stub and the real introspector to test `active=true`, `active=false`, wrong scope, and service errors.
 
-**Bài 4 — OAuth2/OIDC.** Dùng `oauth2Login()` và `oidcLogin()` để test controller principal mapping. Sau đó xây flow integration với IdP stub: redirect, `state`/PKCE, callback, ID Token/nonce, UserInfo. Ghi rõ check nào được test nào đảm nhận.
+**Exercise 4 — OAuth2/OIDC.** Use `oauth2Login()` and `oidcLogin()` to test controller principal mapping. Then build an integration flow with an IdP stub: redirect, `state`/PKCE, callback, ID Token/nonce, and UserInfo. Document which test owns each check.
 
-**Bài 5 — Cookie và CSRF.** Với application bật form login/session và CSRF, so sánh `@WithMockUser`, `formLogin()` và `with(csrf())`. Thực hiện một flow browser-like dùng cookie jar thật trong test và thử token thiếu/sai.
+**Exercise 5 — Cookies and CSRF.** On an app with form login/session and CSRF enabled, compare `@WithMockUser`, `formLogin()`, and `with(csrf())`. Run a browser-like flow using a real cookie jar in tests and test missing/invalid tokens.
 
-**Bài 6 — SAML hoặc mTLS.** Chọn cơ chế dự án thực sự dùng. Viết một test mapping principal sau Authentication và một test protocol negative: SAML sai chữ ký/conditions hoặc certificate không được TLS trust. Tránh kết luận cả hai test bao phủ cùng một lớp.
+**Exercise 6 — SAML or mTLS.** Pick the mechanism your project actually uses. Write one post-Authentication principal mapping test and one negative protocol test: invalid SAML signature/conditions or an untrusted TLS certificate. Avoid claiming both tests cover the same layer.
 
-**Bài 7 — MFA/WebAuthn.** Đặt một quyền giả `MFA_VERIFIED` để kiểm tra policy, rồi thiết kế test challenge/signature hoặc TOTP/replay riêng. Không ghi “MFA hoạt động” khi mới chỉ thêm GrantedAuthority vào mock request.
+**Exercise 7 — MFA/WebAuthn.** Inject a mocked `MFA_VERIFIED` authority to test policy, then design separate challenge/signature or TOTP/replay tests. Never claim "MFA works" when you only added a GrantedAuthority to a mock request.
 
-**Bài 8 — Báo cáo traceability.** Với một endpoint thực, điền mẫu ở mục 19 và mô tả tối thiểu một lỗ hổng kiểm chứng còn lại. Đề xuất test cấp độ L2/L3 có dữ liệu giả cô lập để đóng lỗ hổng đó.
+**Exercise 8 — Traceability report.** For a real endpoint, fill out the template in section 19 and document at least one remaining verification gap. Propose an L2/L3 test with isolated fixtures to close that gap.
 
-**Tiêu chí hoàn thành:** Người học giải thích được *đã giả lập ở đâu*, *đã xác minh thật ở đâu* và *cần thêm test gì*. Bộ test có ít nhất một ca **được phép**, một ca **bị từ chối vì authorization** và các ca **từ chối credential/protocol** tương ứng cơ chế thực sự triển khai, không gộp mọi kết quả vào một nhãn “authentication test”.
+**Completion criteria:** learners can explain *what was mocked*, *what was verified for real*, and *which tests still need to be added*. The suite includes at least one **allowed** case, one **authorization-denied** case, and **credential/protocol rejection** cases matching the deployed mechanism, without lumping every outcome under a single "authentication test" label.
 
-## 21. Tài liệu tham khảo
+## 21. References
 
-- [Spring Security — Testing with MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html): tích hợp SecurityFilterChain vào Servlet HTTP tests.
-- [Spring Security — Testing OAuth2 with MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html): `jwt()`, `opaqueToken()`, `oauth2Login()` và `oidcLogin()`.
-- [Spring Security — Testing HTTP Basic](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/http-basic.html): tạo HTTP Basic request để authentication filter xử lý.
-- [Spring Security — Testing Form Login](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/form-login.html): `formLogin()` và lifecycle của form submission.
+- [Spring Security — Testing with MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html): integrating SecurityFilterChain into Servlet HTTP tests.
+- [Spring Security — Testing OAuth2 with MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html): `jwt()`, `opaqueToken()`, `oauth2Login()`, and `oidcLogin()`.
+- [Spring Security — Testing HTTP Basic](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/http-basic.html): building HTTP Basic requests for authentication filters.
+- [Spring Security — Testing Form Login](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/form-login.html): `formLogin()` and form submission lifecycle.
 - [Spring Security — Testing CSRF](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html): `with(csrf())`.
-- [Spring Security — JWT Resource Server (Servlet)](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): decoder, signature và validation.
+- [Spring Security — JWT Resource Server (Servlet)](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): decoder, signatures, and validation.
 - [Spring Security — Opaque Tokens (Servlet)](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/opaque-token.html): introspection.
 - [Spring Security — OAuth2 Login](https://docs.spring.io/spring-security/reference/servlet/oauth2/login/index.html): authorization-code login flow.
 - [Spring Security — SAML 2.0 Login](https://docs.spring.io/spring-security/reference/servlet/saml2/login/index.html): SP, IdP, assertion validation.
-- [Spring Security — X.509](https://docs.spring.io/spring-security/reference/servlet/authentication/x509.html): authentication dựa trên client certificate.
+- [Spring Security — X.509](https://docs.spring.io/spring-security/reference/servlet/authentication/x509.html): client-certificate authentication.
 - [Spring Security — Testing WebFlux Authentication](https://docs.spring.io/spring-security/reference/reactive/test/web/authentication.html): `mockUser()`.
 - [Spring Security — Testing OAuth2 on WebTestClient](https://docs.spring.io/spring-security/reference/reactive/test/web/oauth2.html): `mockJwt()`, `mockOAuth2Login()`, `mockOidcLogin()`.
-- [Spring Security — WebFlux Testing Setup](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html): `springSecurity()` và `WebTestClient`.
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): authorization code và state.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID Token, nonce, UserInfo và OIDC validation.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): Bearer credentials/challenges.
-- [Web Authentication: WebAuthn Level 3](https://www.w3.org/TR/webauthn-3/): challenge, origin, RP ID và credential validation.
+- [Spring Security — WebFlux Testing Setup](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html): `springSecurity()` and `WebTestClient`.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): authorization code and state.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID Token, nonce, UserInfo, and OIDC validation.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): Bearer credentials and challenges.
+- [Web Authentication: WebAuthn Level 3](https://www.w3.org/TR/webauthn-3/): challenge, origin, RP ID, and credential validation.

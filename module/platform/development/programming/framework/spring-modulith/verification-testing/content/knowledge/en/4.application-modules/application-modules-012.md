@@ -1,61 +1,61 @@
-# Dùng mô hình làm đầu vào cho các công cụ khác
+# Using the Model as Input for Other Tools
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xem `ApplicationModules` như một **mô hình kiến trúc dùng chung** cho nhiều công cụ, thay vì chỉ là đối tượng để gọi `verify()`.
-2. Chuyển cùng một mô hình vào `Documenter` để tạo sơ đồ và *Application Module Canvas* phục vụ tài liệu thiết kế.
-3. Xuất metadata dưới dạng JSON bằng `ApplicationModulesExporter`, đồng thời biết khi nào nên tạo báo cáo riêng từ các API của mô hình.
-4. Xây dựng báo cáo dependency có thứ tự ổn định để hệ thống CI, công cụ review hoặc dashboard nội bộ có thể tiêu thụ.
-5. Phân biệt việc **xuất tài liệu lúc build/test** với việc **công bố metadata ở runtime** qua Spring Boot Actuator và quan sát tương tác module.
-6. Kết hợp tái sử dụng mô hình, kiểm tra danh sách module, `verify()`, `@ApplicationModuleTest` và kiểm thử tích hợp thành quality gate phù hợp.
+1. Treat `ApplicationModules` as a **shared architectural model** for multiple tools, rather than just an object on which to call `verify()`.
+2. Pass the same model into `Documenter` to generate diagrams and *Application Module Canvases* for design documentation.
+3. Export metadata as JSON using `ApplicationModulesExporter`, and know when to build custom reports from the model's APIs.
+4. Build deterministically ordered dependency reports so CI systems, review tools, or internal dashboards can consume them.
+5. Distinguish between **generating documentation at build/test time** and **exposing metadata at runtime** via Spring Boot Actuator and observing module interactions.
+6. Combine model reuse, module list checks, `verify()`, `@ApplicationModuleTest`, and integration tests into an appropriate quality gate.
 
-Bài thuộc chương **ApplicationModules** của lộ trình **SPRING_MODULITH_VERIFICATION_TESTING**. Dịch vụ học tập này tập trung kiểm chứng ranh giới ứng dụng Spring Modulith, kiểm thử module, sự kiện, cơ sở dữ liệu và tích hợp, đồng thời thiết lập quality gate CI ngăn phụ thuộc sai và hồi quy. Ở bài này, ta mở rộng cách dùng mô hình: **phân tích một lần, khai thác cho nhiều đầu ra**, nhưng vẫn phân biệt kết quả phân tích tĩnh với hành vi runtime.
+This lesson belongs to the **ApplicationModules** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** track. This learning track focuses on verifying Spring Modulith application boundaries, testing modules, events, databases, and integrations, as well as establishing CI quality gates to prevent invalid dependencies and regressions. In this lesson, we expand how the model is used: **analyze once, leverage for multiple outputs**, while still distinguishing static analysis results from runtime behavior.
 
-## 1. Ý tưởng: một mô hình, nhiều người tiêu thụ
+## 1. Idea: One Model, Multiple Consumers
 
-`ApplicationModules` là biểu diễn của các application module đã được Spring Modulith nhận diện từ lớp/package ứng dụng. Mỗi `ApplicationModule` chứa thông tin về định danh, package nền, API được công bố, kiểu nội bộ và quan hệ phụ thuộc được phân tích.
+`ApplicationModules` is the representation of application modules recognized by Spring Modulith from the application class/package. Each `ApplicationModule` holds information about its identifier, base package, exposed APIs, internal types, and analyzed dependencies.
 
-Từ đó, các nhóm công cụ khác nhau có thể cần những **lát cắt** thông tin khác nhau:
+From this, different toolchains may need different **slices** of information:
 
-| Người tiêu thụ | Dữ liệu cần lấy từ mô hình | Đầu ra hoặc hành động |
+| Consumer | Data Taken from the Model | Output or Action |
 | --- | --- | --- |
-| `ApplicationModules.verify()` | Ranh giới và các dependency trong mô hình | Kiểm thử thất bại khi vi phạm quy tắc kiến trúc |
-| `Documenter` | Module, dependency, thành phần nổi bật | Sơ đồ PlantUML, Module Canvas, tài liệu tổng hợp |
-| `ApplicationModulesExporter` | Metadata các module | JSON để lưu, chuyển hoặc xử lý bằng công cụ khác |
-| Báo cáo tự viết | ID, base package, danh sách dependency trực tiếp | CSV, bảng Markdown, dữ liệu cho dashboard |
-| Test hợp đồng kiến trúc | Tập module, quyền sở hữu package, các cạnh dependency | Assertion JUnit chạy trong CI |
-| Hạ tầng runtime của Spring Modulith | Metadata/module arrangement phù hợp runtime | Actuator, observability và tracing khi cấu hình thêm |
+| `ApplicationModules.verify()` | Boundaries and dependencies in the model | Test fails when architectural rules are violated |
+| `Documenter` | Modules, dependencies, notable components | PlantUML diagrams, Module Canvases, aggregated docs |
+| `ApplicationModulesExporter` | Module metadata | JSON for storage, transfer, or processing by other tools |
+| Custom reports | ID, base package, direct dependency list | CSV, Markdown tables, dashboard data |
+| Architecture contract tests | Module set, package ownership, dependency edges | JUnit assertions executed in CI |
+| Spring Modulith runtime infrastructure | Metadata/module arrangement suited for runtime | Actuator, observability, and tracing when configured |
 
 ```mermaid
 flowchart TB
-    S["Mã Java, package, annotation<br/>và classpath"] --> M["ApplicationModules.of(...)"]
+    S["Java code, packages, annotations,<br/>and classpath"] --> M["ApplicationModules.of(...)"]
     M --> V["verify() + JUnit<br/>Quality gate"]
-    M --> D["Documenter<br/>Sơ đồ + Canvas"]
+    M --> D["Documenter<br/>Diagrams + Canvases"]
     M --> J["ApplicationModulesExporter<br/>JSON"]
-    M --> R["Bộ xuất tự viết<br/>CSV / dashboard"]
-    J -.-> T["Công cụ khác<br/>Phân tích, so sánh, lưu trữ"]
+    M --> R["Custom exporter<br/>CSV / dashboard"]
+    J -.-> T["Other tools<br/>Analysis, comparison, storage"]
     D -.-> T
     R -.-> T
 ```
 
-Sơ đồ trên là **luồng dữ liệu ở giai đoạn phân tích/build**. Các tính năng Actuator và observability chạy trong Spring application context cần cấu hình/thành phần runtime riêng; không tự xuất hiện chỉ vì bài test đã tạo `ApplicationModules`.
+The diagram above depicts **data flow during the analysis/build phase**. Actuator and observability features running inside a Spring application context require separate runtime configuration/components; they do not appear automatically just because a test created `ApplicationModules`.
 
-### Những điều mô hình làm được và không làm được
+### What the Model Can and Cannot Do
 
-Mô hình giúp trả lời: “Có những module nào?”, “Ranh giới package nằm ở đâu?”, “Một module biết module nào khác?”, “Những kiểu nào được công bố?”. Nó không tự xác nhận:
+The model helps answer: "Which modules exist?", "Where are package boundaries?", "Which other modules does a module know about?", and "Which types are exposed?". It does not verify on its own that:
 
-- Spring bean sẽ khởi tạo thành công trong môi trường triển khai.
-- Repository đã kết nối đúng database hoặc transaction đã commit.
-- Sự kiện thực sự được phát, listener xử lý thành công hay có retry đúng.
-- Các tương tác thực tế tại runtime có tần suất hoặc độ trễ như thế nào.
+- Spring beans will instantiate successfully in the deployment environment.
+- Repositories connect to the right database or transactions commit.
+- Events are actually published, handled successfully by listeners, or retried properly.
+- Actual runtime interactions occur with a particular frequency or latency.
 
-Từ mô hình có thể tạo **đồ thị dependency tĩnh**; để có **trace cuộc gọi thật**, phải dùng công cụ observability và chạy ứng dụng.
+From the model you can generate a **static dependency graph**; to obtain **real call traces**, you must use observability tools and run the application.
 
-## 2. Ví dụ xuyên suốt: ứng dụng bán hàng
+## 2. Running Example: E-Commerce Application
 
-Ta dùng package gốc `com.example.shop` với ba module nghiệp vụ:
+We use the root package `com.example.shop` with three business modules:
 
 ```text
 src/main/java/com/example/shop/
@@ -73,21 +73,21 @@ src/main/java/com/example/shop/
         └── OrderNotificationListener.java
 ```
 
-Trong đó:
+Here:
 
-- `catalog` công bố `ProductCatalog` để kiểm tra sản phẩm.
-- `orders` sử dụng API này trong quá trình tạo đơn hàng.
-- `notifications` lắng nghe sự kiện `OrderPlaced` được công bố bởi `orders`.
+- `catalog` exposes `ProductCatalog` to check product availability.
+- `orders` uses this API during order creation.
+- `notifications` listens to the `OrderPlaced` event published by `orders`.
 
 ```mermaid
 flowchart LR
-    N["notifications"] -->|"lắng nghe OrderPlaced"| O["orders"]
-    O -->|"dùng ProductCatalog"| C["catalog"]
+    N["notifications"] -->|"listens to OrderPlaced"| O["orders"]
+    O -->|"uses ProductCatalog"| C["catalog"]
 ```
 
-Đây là **chiều dependency tĩnh**: module listener tham chiếu kiểu sự kiện trong `orders`, nên có cạnh `notifications → orders`. Việc `orders` phát sự kiện không tự tạo một cạnh ngược tới `notifications`.
+This is the **static dependency direction**: the listener module references the event type in `orders`, creating the edge `notifications → orders`. Having `orders` publish an event does not automatically create a reverse edge to `notifications`.
 
-Lớp ứng dụng:
+Application class:
 
 ```java
 // src/main/java/com/example/shop/ShopApplication.java
@@ -105,7 +105,7 @@ public class ShopApplication {
 }
 ```
 
-API công khai của `catalog`:
+Public API of `catalog`:
 
 ```java
 // src/main/java/com/example/shop/catalog/ProductCatalog.java
@@ -116,7 +116,7 @@ public interface ProductCatalog {
 }
 ```
 
-Một service thuộc module `orders`:
+A service in the `orders` module:
 
 ```java
 // src/main/java/com/example/shop/orders/internal/OrderService.java
@@ -140,7 +140,7 @@ class OrderService {
 }
 ```
 
-Sự kiện của `orders` và listener ở `notifications`:
+`orders` event and listener in `notifications`:
 
 ```java
 // src/main/java/com/example/shop/orders/OrderPlaced.java
@@ -167,11 +167,11 @@ class OrderNotificationListener {
 }
 ```
 
-Các lớp trên giúp công cụ phát hiện dependency. Để chạy ứng dụng thật, cần thêm các bean triển khai `ProductCatalog` và luồng tạo/publish `OrderPlaced` tương ứng; ví dụ này **chỉ thiết lập cấu trúc để minh họa mô hình**, không tuyên bố đã cung cấp ứng dụng nghiệp vụ hoàn chỉnh.
+These classes allow tools to detect dependencies. To run a real application, you must add beans implementing `ProductCatalog` and the corresponding `OrderPlaced` creation/publishing flow; this example **only sets up the structure to illustrate the model**, without claiming to provide a complete business application.
 
-## 3. Tạo mô hình một lần và xác minh phạm vi
+## 3. Building the Model Once and Verifying Scope
 
-Trong một bài test JUnit 5:
+In a JUnit 5 test:
 
 ```java
 // src/test/java/com/example/shop/ModuleModelTests.java
@@ -195,7 +195,7 @@ class ModuleModelTests {
 }
 ```
 
-Với cách phát hiện module mặc định, đầu ra mong đợi:
+With default module detection, expected output:
 
 ```text
 catalog
@@ -203,13 +203,13 @@ notifications
 orders
 ```
 
-Việc gắn `ApplicationModules` vào một field cho phép các test trong cùng lớp **tái sử dụng một đối tượng mô hình**. Nếu nhiều lớp test hoặc công cụ dùng mô hình, có thể tạo nó tại một phương thức factory chung trong test sources; điều quan trọng là **mọi công cụ sử dụng cùng root, classpath và chiến lược phát hiện**, không phải buộc chúng phải chia sẻ cùng object trong bộ nhớ.
+Storing `ApplicationModules` in a field lets tests in the same class **reuse a single model instance**. If multiple test classes or tools use the model, you can create it in a shared factory method in test sources; what matters is that **every tool uses the same root, classpath, and detection strategy**, not that they must share the exact same object in memory.
 
-`ApplicationModules.of(...)` không khởi động Spring application context. Vì vậy, việc kiểm tra module inventory và xuất sơ đồ/JSON từ mô hình có thể chạy như bài test cấu trúc, không cần `@SpringBootTest`.
+`ApplicationModules.of(...)` does not start a Spring application context. Therefore, checking the module inventory and exporting diagrams/JSON from the model can run as structural tests without `@SpringBootTest`.
 
-### Bảo vệ phạm vi trước khi xuất dữ liệu
+### Protecting Scope Before Exporting Data
 
-Không nên đưa một mô hình chỉ có hai module vào dashboard khi thiết kế yêu cầu ba. Hãy viết assertion kiểm tra input:
+Do not feed a two-module model into a dashboard when the design requires three. Write assertions checking the input:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -227,13 +227,13 @@ void moduleInventoryMustBeComplete() {
 }
 ```
 
-Đoạn code trên là phương thức test bổ sung trong `ModuleModelTests`. Nó dùng chính field `modules` đã khởi tạo ở trên. Chỉ khóa toàn bộ tập định danh khi nhóm đã thống nhất danh sách module; nếu hệ thống thường xuyên thêm module hợp lệ, kiểm tra tập module bắt buộc sẽ phù hợp hơn.
+The snippet above is an additional test method inside `ModuleModelTests`. It uses the same `modules` field initialized earlier. Only lock down the entire identifier set when the team has agreed on a fixed module list; if the system frequently adds valid modules, checking a mandatory module set is more suitable.
 
-**Thứ tự triển khai nên là:** xác định root và inventory → xác minh ranh giới → tạo tài liệu/xuất dữ liệu. Một đầu ra đẹp không có giá trị nếu mô hình được dựng từ package gốc sai hoặc đã loại trừ mất phần nghiệp vụ cần kiểm tra.
+**The recommended order is:** verify root and inventory → verify boundaries → generate documentation/export data. A polished output has no value if the model was built from the wrong root package or omitted business areas that needed checking.
 
-## 4. Đưa `ApplicationModules` vào `Documenter`
+## 4. Feeding `ApplicationModules` into `Documenter`
 
-`org.springframework.modulith.docs.Documenter` là công cụ Spring Modulith dùng trực tiếp mô hình để sinh tài liệu kiến trúc. Đây là ví dụ rõ nhất của mẫu thiết kế **model as input**:
+`org.springframework.modulith.docs.Documenter` is the Spring Modulith tool that consumes the model directly to generate architectural documentation. It is the clearest example of the **model as input** pattern:
 
 ```java
 // src/test/java/com/example/shop/ModuleDocumentationTests.java
@@ -260,17 +260,17 @@ class ModuleDocumentationTests {
 }
 ```
 
-Quan sát ba tác vụ:
+Observe the three operations:
 
-| Phương thức của `Documenter` | Đầu ra |
+| `Documenter` Method | Output |
 | --- | --- |
-| `writeModulesAsPlantUml()` | Sơ đồ tổng quan và quan hệ giữa các application module |
-| `writeIndividualModulesAsPlantUml()` | Sơ đồ riêng cho từng module với các quan hệ liên quan |
-| `writeModuleCanvases()` | Bảng *Application Module Canvas*: base package, Spring components, aggregate roots, sự kiện, cấu hình... tùy metadata được nhận diện |
+| `writeModulesAsPlantUml()` | Overview diagram and relationships between application modules |
+| `writeIndividualModulesAsPlantUml()` | Individual diagram for each module with its relevant relationships |
+| `writeModuleCanvases()` | *Application Module Canvas* tables: base package, Spring components, aggregate roots, events, configuration, etc., depending on detected metadata |
 
-Theo mặc định, file tài liệu được sinh vào thư mục `spring-modulith-docs` bên trong **thư mục output của công cụ build** (ví dụ `target/spring-modulith-docs` với Maven). Vị trí thực tế phụ thuộc build tool và cấu hình `Documenter`.
+By default, documentation files are generated into the `spring-modulith-docs` folder inside the **build tool's output directory** (e.g., `target/spring-modulith-docs` for Maven). The exact location depends on the build tool and `Documenter` configuration.
 
-`Documenter` thường được đặt ở **test scope** qua artifact `spring-modulith-docs` hoặc starter test phù hợp; không cần đưa vào production chỉ để sinh sơ đồ trong CI. Ví dụ khai báo Gradle khi dự án đã quản lý phiên bản Spring Modulith qua BOM:
+`Documenter` is typically placed in **test scope** via the `spring-modulith-docs` artifact or an appropriate test starter; there is no need to include it in production just to generate diagrams in CI. Example Gradle declaration when the project already manages Spring Modulith versions via BOM:
 
 ```groovy
 dependencies {
@@ -279,11 +279,11 @@ dependencies {
 }
 ```
 
-Starter test của Spring Modulith bao gồm công cụ test và `spring-modulith-docs` ở những phiên bản hỗ trợ cấu trúc starter tương ứng. Nếu chỉ dùng riêng `Documenter`, dự án có thể phụ thuộc trực tiếp vào `org.springframework.modulith:spring-modulith-docs` ở test scope. Không tự trộn các phiên bản Spring Boot/Spring Modulith không tương thích; chọn BOM theo bộ phiên bản dự án.
+Spring Modulith's test starter includes test utilities and `spring-modulith-docs` in versions supporting that starter layout. If you only use `Documenter` standalone, the project can depend directly on `org.springframework.modulith:spring-modulith-docs` in test scope. Do not mix incompatible Spring Boot/Spring Modulith versions; select the BOM matching your project's version set.
 
-### Tùy chọn kiểu sơ đồ
+### Choosing Diagram Style Options
 
-Nếu nhóm muốn xuất sơ đồ UML thay vì phụ thuộc vào kiểu mặc định của phiên bản:
+If the team wants to export UML diagrams instead of relying on the version's default style:
 
 ```java
 import org.springframework.modulith.docs.Documenter;
@@ -297,9 +297,9 @@ new Documenter(modules).writeModulesAsPlantUml(
         DiagramOptions.defaults().withStyle(DiagramStyle.UML));
 ```
 
-Với nhu cầu hiển thị theo kiểu C4, có thể chọn `DiagramStyle.C4`. Hãy chọn cấu hình **rõ ràng** nếu nhóm cần tài liệu nhất quán qua các lần cập nhật Spring Modulith.
+For C4-style rendering, choose `DiagramStyle.C4`. Configure style **explicitly** if the team needs consistent documentation across Spring Modulith upgrades.
 
-### Chỉ sinh sơ đồ cho một module
+### Generating a Diagram for Only One Module
 
 ```java
 ApplicationModules modules =
@@ -310,23 +310,23 @@ var orders = modules.getModuleByName("orders").orElseThrow();
 new Documenter(modules).writeModuleAsPlantUml(orders);
 ```
 
-Phương thức này phù hợp khi nhóm cần một sơ đồ ngắn để review riêng thay đổi của module `orders`, thay vì sinh lại toàn bộ tài liệu để đọc thủ công.
+This method fits when the team needs a focused diagram to review changes in the `orders` module alone, instead of regenerating all documentation for manual reading.
 
-### Tài liệu sinh ra có nghĩa gì?
+### What Does the Generated Documentation Mean?
 
-Một sơ đồ được sinh từ mô hình giúp người đọc nhìn thấy **dependency mà bộ phân tích phát hiện**. Nó không phải một trace của những lời gọi đã xảy ra ở runtime. Application Module Canvas cũng được tạo từ các dấu hiệu/framework metadata, nên những dữ liệu như sự kiện công bố, aggregate root hoặc configuration properties có thể phụ thuộc cách mã được gắn annotation và cách dự án cung cấp metadata.
+A diagram generated from the model shows readers **the dependencies detected by the analyzer**. It is not a trace of calls that occurred at runtime. Application Module Canvases are also built from framework annotations/metadata, so details like published events, aggregate roots, or configuration properties can depend on how code is annotated and how the project supplies metadata.
 
-Không nên khẳng định “không có sự kiện” chỉ vì canvas không liệt kê kiểu sự kiện chưa được nhận diện theo quy ước mà Documenter hỗ trợ.
+Do not claim "there are no events" merely because a canvas does not list an event type not recognized under the conventions supported by Documenter.
 
-## 5. Xuất metadata JSON bằng `ApplicationModulesExporter`
+## 5. Exporting JSON Metadata with `ApplicationModulesExporter`
 
-Khi công cụ nhận dữ liệu là một chương trình khác, JSON thường dễ tích hợp hơn văn bản `toString()`. Spring Modulith cung cấp:
+When the consumer is another program, JSON is usually easier to integrate than `toString()` text. Spring Modulith provides:
 
 ```java
 org.springframework.modulith.core.util.ApplicationModulesExporter
 ```
 
-Để tạo JSON từ mô hình:
+To produce JSON from the model:
 
 ```java
 package com.example.shop;
@@ -355,9 +355,9 @@ class ModuleJsonExportTests {
 }
 ```
 
-`toJson()` xuất mô hình module dạng JSON cơ bản; `toFullJson()` chứa thêm chi tiết như named interfaces. Đây là **chuỗi JSON** chứ không tự ghi một file vào đích tùy ý. Nếu cần tạo file, code test hoặc task build phải ghi chuỗi ra vị trí được cấu hình.
+`toJson()` exports the module model as basic JSON; `toFullJson()` includes additional details such as named interfaces. These return **JSON strings** rather than automatically writing files to arbitrary destinations. If you need a file, test code or a build task must write the string to a configured path.
 
-Ví dụ ghi payload đầy đủ vào một thư mục output được truyền từ bên ngoài:
+Example writing the full payload to an externally provided output path:
 
 ```java
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -381,17 +381,17 @@ static void writeJsonReport(
 }
 ```
 
-Đây là một **helper** để đặt trong lớp hỗ trợ test hoặc tool xuất báo cáo, không phải API có sẵn tên `writeJsonReport` của Spring Modulith. Khi chạy build, hãy truyền một `Path` nằm trong thư mục báo cáo/artifact của Gradle hoặc Maven.
+This is a **helper** to place in a test support class or report exporter tool, not a built-in Spring Modulith API named `writeJsonReport`. When running a build, pass a `Path` inside Gradle's or Maven's report/artifact directory.
 
-### Tại sao không dùng JSON nguyên vẹn làm snapshot vàng?
+### Why Not Use Raw JSON as a Golden Snapshot?
 
-JSON của exporter là hợp đồng theo **phiên bản thư viện**, không nhất thiết là schema ổn định vĩnh viễn cho mọi công cụ nội bộ. Mỗi lần nâng cấp framework, tên trường hoặc mức chi tiết có thể thay đổi.
+The exporter's JSON is a **library-versioned** contract, not necessarily a permanently stable schema for all internal tools. On each framework upgrade, field names or detail levels may change.
 
-Nếu chỉ cần bảo vệ kiến trúc, ưu tiên **assertion trực tiếp lên API** (tập module, package, cạnh dependency), thay vì so sánh toàn bộ JSON dạng text. Nếu dịch vụ ngoài cần dựa lâu dài vào JSON, hãy có tầng adapter, version schema và kiểm thử hợp đồng của **format do nhóm tự quản lý**.
+If you only need to guard architecture, prefer **direct assertions against the API** (module set, packages, dependency edges) over comparing raw JSON text. If external services must rely long-term on JSON, introduce an adapter layer, schema versioning, and contract tests for a **team-owned format**.
 
-## 6. Viết adapter riêng: báo cáo cạnh dependency dạng CSV
+## 6. Writing a Custom Adapter: CSV Dependency Edge Report
 
-Ví dụ nhóm muốn nạp các cạnh module vào dashboard hoặc hệ thống phân tích đồ thị. Không cần bóc tách `toString()`: có thể chuyển trực tiếp API mô hình thành danh sách `source,target`.
+Suppose the team wants to feed module edges into a dashboard or graph analysis system. Rather than parsing `toString()`, you can transform the model API directly into a `source,target` list.
 
 ```java
 // src/test/java/com/example/shop/ModuleDependencyCsvTests.java
@@ -424,7 +424,7 @@ class ModuleDependencyCsvTests {
 }
 ```
 
-Với ví dụ ở mục 2, báo cáo dự kiến:
+With the example in section 2, expected report:
 
 ```csv
 source,target
@@ -432,26 +432,26 @@ notifications,orders
 orders,catalog
 ```
 
-Giải thích:
+Explanation:
 
-1. `modules.stream()` duyệt **module nguồn**.
-2. `getDirectDependencies(modules)` lấy quan hệ **trực tiếp**, không lẫn đường bắc cầu.
-3. `uniqueModules()` loại trùng module đích khi có nhiều tham chiếu Java cùng đích.
-4. `sorted()` tạo thứ tự ổn định cho báo cáo hoặc diff.
-5. `Stream.concat(...)` thêm dòng header trước khi in.
+1. `modules.stream()` iterates over **source modules**.
+2. `getDirectDependencies(modules)` retrieves **direct** relationships, without mixing in transitive paths.
+3. `uniqueModules()` deduplicates target modules when multiple Java references share the same target.
+4. `sorted()` creates a deterministic order for reporting or diffing.
+5. `Stream.concat(...)` prepends the header row before printing.
 
-Mẫu này dùng tên định danh module làm giá trị CSV; nếu xuất **display name** hoặc văn bản tự do có dấu phẩy, dấu nháy hoặc xuống dòng, phải dùng thư viện CSV thực hiện escape đúng chuẩn. Không mở rộng cách nối chuỗi trên thành bộ xuất CSV tổng quát không có quy tắc escape.
+This pattern uses module identifier names as CSV values; if exporting **display names** or free-form text containing commas, quotes, or newlines, use a proper CSV library that handles escaping according to standards. Do not extend the string concatenation above into a general-purpose CSV exporter without escaping rules.
 
-### Báo cáo cả module không có dependency
+### Reporting Modules Without Dependencies Too
 
-CSV cạnh không hiển thị module không có cạnh đi ra hoặc đi vào, ví dụ `catalog` trong kịch bản đơn giản. Nếu một công cụ cần dựng **đồ thị đầy đủ**, nên xuất hai tập dữ liệu riêng:
+An edge CSV does not show modules with no incoming or outgoing edges, such as `catalog` in a simpler scenario. If a tool needs to construct the **full graph**, export two separate datasets:
 
-| Tập dữ liệu | Các cột | Ý nghĩa |
+| Dataset | Columns | Meaning |
 | --- | --- | --- |
-| `modules.csv` | `id,basePackage` | Mọi node, kể cả node cô lập |
-| `dependencies.csv` | `source,target` | Các cạnh trực tiếp giữa các node |
+| `modules.csv` | `id,basePackage` | Every node, including isolated nodes |
+| `dependencies.csv` | `source,target` | Direct edges between nodes |
 
-Ví dụ lấy node:
+Example extracting nodes:
 
 ```java
 ApplicationModules modules =
@@ -466,21 +466,21 @@ modules.stream()
                 module.getBasePackage().getName()));
 ```
 
-Với định danh và package Java ở ví dụ, cách nối chuỗi là đủ để minh họa. Dữ liệu có trường mở rộng phải được mã hóa/escape theo format đầu ra đã chọn.
+For the Java identifiers and packages in this example, string formatting suffices for illustration. Data with arbitrary fields must be encoded/escaped according to the chosen output format.
 
-### Đừng suy luận độ chặt từ số cạnh
+### Do Not Infer Coupling Strength from Edge Count
 
-Một hệ thống có ít cạnh chưa chắc kiến trúc tốt, vì có thể:
+A system with few edges is not automatically well architected, because:
 
-- Nhiều trách nhiệm không liên quan bị gộp trong cùng một module.
-- Một cạnh module che nhiều tham chiếu kiểu Java khác nhau.
-- Các phần mã quan trọng bị bỏ ngoài phạm vi phân tích.
+- Multiple unrelated responsibilities may be lumped into a single module.
+- One module-level edge can hide many different Java type references.
+- Important parts of the codebase may have been excluded from analysis.
 
-Đồ thị làm nổi bật các quan hệ tĩnh, nhưng không thay thế việc xem cohesion, quyền sở hữu dữ liệu và luồng nghiệp vụ.
+Graphs highlight static relationships, but do not replace examining cohesion, data ownership, and business flows.
 
-## 7. Dùng mô hình để tạo quality gate trong JUnit/CI
+## 7. Using the Model to Build a Quality Gate in JUnit/CI
 
-Đầu ra cho tài liệu, JSON và CSV giúp **quan sát**. Để ngăn hồi quy, cần chuyển mong đợi thành assertion không phụ thuộc format của công cụ xuất.
+Outputs for documentation, JSON, and CSV support **observation**. To prevent regressions, convert expectations into assertions that do not depend on exporter output formatting.
 
 ```java
 // src/test/java/com/example/shop/ModuleArchitectureGateTests.java
@@ -530,31 +530,31 @@ class ModuleArchitectureGateTests {
 }
 ```
 
-Bài test kiểm tra ba lớp kỳ vọng:
+The test checks three layers of expectations:
 
-| Assertion | Mục tiêu | Vì sao cần |
+| Assertion | Goal | Why It Is Needed |
 | --- | --- | --- |
-| Tập định danh | Dùng **đúng mô hình** để xuất dữ liệu | Nếu phạm vi quét sai, sơ đồ/JSON cũng sai |
-| Danh sách dependency riêng của `orders` | Không phát sinh cạnh ngoài thiết kế | Một dependency có thể hợp lệ theo mặc định nhưng không đúng hợp đồng nhóm |
-| `verify()` | Không vi phạm các ranh giới kiến trúc được Spring Modulith kiểm chứng | Phát hiện vòng, truy cập trái phép vào nội bộ, `allowedDependencies` |
+| Identifier set | Use **the right model** for exporting data | If scan scope is wrong, diagrams/JSON will also be wrong |
+| `orders`'s own dependency list | Prevent unintended edges outside design | A dependency may be valid under default rules yet violate the team's contract |
+| `verify()` | Violate no architectural boundaries checked by Spring Modulith | Catches cycles, unauthorized internal access, `allowedDependencies` |
 
-Ở dự án lớn, tránh khóa cả đồ thị bằng những assertion quá giòn. Chỉ chặn những module và cạnh mà nhóm đã thống nhất là **hợp đồng kiến trúc**, còn tài liệu sinh ra được dùng để thảo luận những thay đổi hợp lệ khác.
+In large projects, avoid locking down the entire graph with overly brittle assertions. Only restrict the modules and edges the team has agreed are **architectural contracts**, while using generated docs to discuss other valid changes.
 
-### Thứ tự thực hiện trong pipeline
+### Pipeline Execution Order
 
 ```mermaid
 flowchart TD
-    A["Biên dịch mã và test classes"] --> B["Dựng ApplicationModules"]
-    B --> C["Assert inventory + ranh giới"]
+    A["Compile code and test classes"] --> B["Build ApplicationModules"]
+    B --> C["Assert inventory + boundaries"]
     C --> D["verify()"]
-    D --> E["Sinh PlantUML / Canvas / JSON"]
-    E --> F["Lưu artifact hoặc đưa vào tài liệu"]
-    D --> G["Chạy test module và tích hợp khi cần"]
-    G --> H["Cho phép merge khi quality gate đạt"]
+    D --> E["Generate PlantUML / Canvas / JSON"]
+    E --> F["Save artifacts or include in docs"]
+    D --> G["Run module and integration tests as needed"]
+    G --> H["Allow merge when quality gate passes"]
     F --> H
 ```
 
-Một ví dụ JUnit kết hợp các bước trong một test:
+A JUnit example combining steps in one test:
 
 ```java
 package com.example.shop;
@@ -579,41 +579,41 @@ class ModuleDocumentationGateTests {
 }
 ```
 
-Tác vụ tạo tài liệu chạy **sau** bước xác minh trong test này. Nếu `verify()` thất bại, test dừng trước khi tạo artifact của lần chạy đó. Trong dự án nhiều test song song, cũng cần cấu hình output tách biệt hoặc thứ tự task phù hợp để tránh ghi đè artifact của nhau.
+Documentation generation runs **after** the verification step in this test. If `verify()` fails, the test stops before producing artifacts for that run. In projects with parallel test execution, also configure separate output directories or appropriate task ordering to avoid overwriting each other's artifacts.
 
-### Chạy qua build tool
+### Running via the Build Tool
 
-Trong dự án đã cấu hình phụ thuộc tương thích và JUnit:
+In a project configured with compatible dependencies and JUnit:
 
 ```bash
 ./gradlew test
 ```
 
-Hoặc:
+Or:
 
 ```bash
 ./mvnw test
 ```
 
-Sau đó cấu hình CI lưu **thư mục output thực tế** của `Documenter` và các báo cáo tự viết như một build artifact. Việc sinh file trong build directory **không đồng nghĩa** hệ thống CI tự động đính kèm file vào báo cáo: đó là việc của pipeline.
+Then configure CI to archive `Documenter`'s **actual output directory** and custom reports as build artifacts. Generating files in the build directory **does not mean** the CI system automatically attaches them to build reports: that is the pipeline's responsibility.
 
-Đừng dùng tên file, thứ tự module ngẫu nhiên hoặc snapshot toàn bộ JSON làm tín hiệu thành công duy nhất. Tín hiệu chất lượng chính phải là kết quả assertion và các test đã chạy.
+Do not use filenames, arbitrary module order, or full JSON snapshots as the sole success signal. The primary quality signal must be the results of assertions and executed tests.
 
-## 8. Khi công cụ khác cần cấu trúc module ở runtime
+## 8. When Other Tools Need Module Structure at Runtime
 
-Những ví dụ trước tạo `ApplicationModules` trong bài test hoặc lúc build. Với hệ thống vận hành, Spring Modulith còn có các thành phần riêng để tiêu thụ thông tin module.
+The previous examples construct `ApplicationModules` in tests or at build time. For running systems, Spring Modulith also provides dedicated components to consume module information.
 
-### Spring Boot Actuator: endpoint `modulith`
+### Spring Boot Actuator: the `modulith` Endpoint
 
-Khi ứng dụng có `spring-modulith-actuator` và Spring Boot Actuator được cấu hình, có thể cung cấp metadata module qua endpoint:
+When the application includes `spring-modulith-actuator` and Spring Boot Actuator is configured, module metadata can be exposed via the endpoint:
 
 ```http
 GET /actuator/modulith
 ```
 
-Metadata trả về biểu diễn các module, base package, tên hiển thị và dependency dưới dạng dữ liệu phù hợp cho hệ thống quản trị/quan sát, tùy phiên bản và cấu hình.
+The returned metadata represents modules, base packages, display names, and dependencies in a format suitable for management/observability tools, depending on version and configuration.
 
-Nếu dự án đã quản lý phiên bản qua BOM, một cách khai báo trong Gradle là:
+If the project manages versions via BOM, one way to declare it in Gradle is:
 
 ```groovy
 dependencies {
@@ -622,29 +622,29 @@ dependencies {
 }
 ```
 
-Có thể dùng `spring-modulith-starter-insight` để lấy các thành phần Actuator và observability phù hợp cùng nhau khi version của dự án hỗ trợ starter đó. Cần cấu hình Spring Boot management endpoints, quyền truy cập và hạ tầng giám sát theo chính sách triển khai.
+You can use `spring-modulith-starter-insight` to bring in compatible Actuator and observability components together when your project version supports that starter. Configure Spring Boot management endpoints, access permissions, and monitoring infrastructure according to deployment policies.
 
-**Bảo mật:** Không mở public endpoint mô tả package nội bộ, tên module và sơ đồ dependency chỉ để tiện debug. Metadata kiến trúc có thể tiết lộ cấu trúc hệ thống; khi cần truy cập, bảo vệ bằng mạng nội bộ, xác thực và phân quyền phù hợp.
+**Security:** Do not expose public endpoints describing internal packages, module names, and dependency graphs merely for debugging convenience. Architectural metadata can reveal system structure; when access is needed, protect it with internal networking, authentication, and proper authorization.
 
-### Observability không chỉ là một bản xuất JSON
+### Observability Is More Than a JSON Export
 
-Spring Modulith observability có thể gắn thông tin module vào **span/trace và metric** của tương tác thực tế. Để thấy trace trong công cụ như Zipkin hoặc Grafana, cần runtime instrumentation và hạ tầng telemetry tương ứng.
+Spring Modulith observability can attach module information to **spans/traces and metrics** of real interactions. To see traces in tools like Zipkin or Grafana, you need runtime instrumentation and corresponding telemetry infrastructure.
 
-So sánh:
+Comparison:
 
-| Phương án | Dữ liệu mang tính gì? | Khi nào sử dụng |
+| Option | Nature of Data | When to Use |
 | --- | --- | --- |
-| `Documenter` | Cấu trúc kiến trúc **tĩnh** trong mã tại build/test | Tài liệu thiết kế, code review |
-| `ApplicationModulesExporter` | Metadata mô hình **tĩnh** dạng JSON | Truyền dữ liệu cho công cụ khác |
-| Actuator `/actuator/modulith` | Metadata module của ứng dụng khi chạy | Tra cứu kiến trúc tại môi trường runtime đã bảo vệ |
-| Spring Modulith observability | Tương tác **được quan sát khi chạy** | Theo dõi trace/metric giữa module, phân tích vận hành |
-| `@ApplicationModuleTest` và integration test | Hành vi đã được thực thi trong môi trường test | Kiểm chứng bean, sự kiện, database, transaction |
+| `Documenter` | **Static** architectural structure in code at build/test time | Design documentation, code review |
+| `ApplicationModulesExporter` | **Static** model metadata as JSON | Feeding data to external tools |
+| Actuator `/actuator/modulith` | Module metadata of the running application | Inspecting architecture in a secured runtime environment |
+| Spring Modulith observability | Interactions **observed at runtime** | Tracing/metrics across modules, operational analysis |
+| `@ApplicationModuleTest` and integration tests | Behavior executed in a test environment | Verifying beans, events, databases, transactions |
 
-**Đừng trộn lẫn:** Một dependency xuất hiện trong sơ đồ tĩnh không chứng minh lời gọi đó đã được thực hiện. Ngược lại, một module có ít lời gọi trong trace không chứng minh dependency tĩnh đã hợp lệ.
+**Do not conflate them:** A dependency appearing in a static diagram does not prove that call was executed. Conversely, a module showing few calls in traces does not prove static dependencies are valid.
 
-### Metadata sinh khi build và metadata runtime
+### Build-Time Generated Metadata vs. Runtime Metadata
 
-Ở những phiên bản Spring Modulith hỗ trợ (chẳng hạn **1.4+**), `Documenter.writeModuleMetadata()` có thể sinh metadata để đóng gói/phục vụ các tính năng runtime.
+In supporting Spring Modulith versions (such as **1.4+**), `Documenter.writeModuleMetadata()` can generate metadata to package/serve runtime features.
 
 ```java
 ApplicationModules modules =
@@ -653,105 +653,105 @@ ApplicationModules modules =
 new Documenter(modules).writeModuleMetadata();
 ```
 
-Thao tác này tạo file trong **vùng output của quá trình build**, không có nghĩa file đã tự nằm trong artifact triển khai. Nếu sử dụng cách cung cấp metadata có sẵn để giảm việc phân tích lại khi khởi động, cần đảm bảo quy trình build thực sự đóng gói resource vào classpath ở vị trí tương thích với Spring Modulith và kiểm tra sự tương ứng với mã được triển khai.
+This operation creates files in **the build's output area**, which does not automatically mean those files are included in the deployment artifact. If using precomputed metadata to reduce startup analysis overhead, ensure the build process packages the resources onto the classpath at a Spring Modulith-compatible location and verify consistency with deployed code.
 
-Với dự án chưa có nhu cầu preload metadata ở runtime, không cần thêm bước sinh metadata này chỉ để hoàn thành báo cáo tài liệu. Cũng không nên nhầm `writeModuleMetadata()` với `ApplicationModulesExporter.toFullJson()`: một bên hướng đến file metadata cho build/runtime, bên kia trả về chuỗi JSON để caller tự xử lý.
+For projects with no need to preload metadata at runtime, there is no need to add this metadata generation step just to complete documentation reports. Also do not confuse `writeModuleMetadata()` with `ApplicationModulesExporter.toFullJson()`: one targets build/runtime metadata files, while the other returns a JSON string for the caller to handle.
 
-## 9. Bốn lỗi tích hợp phổ biến
+## 9. Four Common Integration Mistakes
 
-### Lỗi A — Các công cụ tạo mô hình từ hai root khác nhau
+### Mistake A — Tools Build Models from Two Different Roots
 
 ```java
-// Tool tài liệu
+// Documentation tool
 ApplicationModules docsModel =
         ApplicationModules.of(ShopApplication.class);
 
-// Tool thống kê tự viết
+// Custom statistics tool
 ApplicationModules reportModel =
         ApplicationModules.of("com.example.shop.orders");
 ```
 
-Nếu dùng package `orders` làm điểm bắt đầu cho tool thống kê, số module và các cạnh có thể khác đáng kể so với mô hình toàn ứng dụng. **Không thể so sánh trực tiếp hai output** rồi kết luận một trong hai công cụ bị lỗi.
+If the statistics tool starts from the `orders` package, the module count and edges can differ drastically from the whole-application model. **You cannot compare the two outputs directly** and conclude one of the tools has a bug.
 
-Giải pháp: định nghĩa một nguồn khởi tạo chung (ví dụ luôn từ `ShopApplication.class`) và test inventory ở mọi pipeline quan trọng.
+Fix: define a single shared initialization source (e.g., always from `ShopApplication.class`) and run inventory tests across all critical pipelines.
 
-### Lỗi B — Chỉ so sánh số module
+### Mistake B — Comparing Only Module Counts
 
-Hai mô hình đều có ba module nhưng định danh khác nhau:
+Two models both have three modules yet different identifiers:
 
 ```text
 Model A: catalog, orders, notifications
 Model B: catalog, orders, shared
 ```
 
-Số module bằng nhau không bảo vệ việc `notifications` biến mất. So sánh **tập định danh** hoặc ánh xạ ID → base package khi đó là hợp đồng được phê duyệt.
+Matching module counts does not guard against `notifications` disappearing. Compare **the identifier set** or the ID → base package mapping when that is an approved contract.
 
-### Lỗi C — Dashboard chỉ lấy cạnh, quên node cô lập
+### Mistake C — Dashboard Reads Only Edges and Forgets Isolated Nodes
 
-Một module chưa tham chiếu module nào và chưa có module khác dùng nó có thể không có dòng nào trong `dependencies.csv`. Nếu chỉ nhập CSV cạnh, dashboard có thể làm biến mất module đó.
+A module that references no other module and is used by no other module may have no row in `dependencies.csv`. If a dashboard only imports the edge CSV, that module may vanish from view.
 
-Hãy xuất **module inventory** riêng, rồi ghép các cạnh với tập module đã được phát hiện. Điều này giúp phân biệt một node không có dependency với một node chưa được quét.
+Export the **module inventory** separately, then join edges with the discovered module set. This distinguishes a node with zero dependencies from a node that was never scanned.
 
-### Lỗi D — Giả định tài liệu/metadata là kết quả test hành vi
+### Mistake D — Assuming Docs/Metadata Are Behavioral Test Results
 
-Sơ đồ có module `orders` và `notifications`, kể cả với mũi tên sự kiện, không chứng minh listener nhận được sự kiện trong transaction thực. JSON exporter cũng không thể xác minh trạng thái cơ sở dữ liệu.
+A diagram showing `orders` and `notifications`, even with an event arrow, does not prove the listener receives events inside a real transaction. Nor can the JSON exporter verify database state.
 
-Khi có luồng sự kiện, bổ sung `@ApplicationModuleTest` và assertion về sự kiện hoặc test tích hợp; khi có repository và transaction, dùng test database với môi trường phù hợp.
+When event flows exist, add `@ApplicationModuleTest` and event assertions or integration tests; when repositories and transactions exist, use database tests with an appropriate environment.
 
-### Bảng chẩn đoán nhanh
+### Quick Diagnostic Table
 
-| Triệu chứng | Nguồn gốc có thể | Việc cần làm |
+| Symptom | Possible Origin | Action to Take |
 | --- | --- | --- |
-| Documenter thiếu module | Root, classpath, detection strategy hoặc filter sai | In inventory từ đúng `ApplicationModules` |
-| JSON và sơ đồ không cùng số module | Hai consumer dựng hai model khác nhau | Dùng chung cấu hình khởi tạo và assert inventory |
-| Sơ đồ có cạnh ngoài dự kiến | Code tạo dependency mới | Xem `getDirectDependencies(modules)` và chạy `verify()` |
-| Tệp không xuất hiện trong CI artifact | Pipeline không thu gom output directory | Cấu hình upload/publish artifact theo build tool |
-| `/actuator/modulith` không khả dụng | Thiếu runtime dependencies hoặc endpoint exposure/config | Kiểm tra Actuator, security và cấu hình runtime |
-| Dashboard thiếu module độc lập | Chỉ nhập danh sách cạnh | Xuất thêm tập node từ `modules.stream()` |
-| Tài liệu đúng nhưng Spring context lỗi | Mô hình tĩnh không khởi động runtime | Dùng `@ApplicationModuleTest`/integration tests |
-| Sau upgrade định dạng JSON thay đổi | Tool phụ thuộc schema bên trong framework | Có adapter/schema version và contract test riêng |
+| `Documenter` misses a module | Wrong root, classpath, detection strategy, or filter | Print inventory from the exact `ApplicationModules` |
+| JSON and diagrams show different module counts | Two consumers build two different models | Share initialization configuration and assert inventory |
+| Diagram shows an unexpected edge | Code introduced a new dependency | Inspect `getDirectDependencies(modules)` and run `verify()` |
+| Files missing from CI artifacts | Pipeline does not collect the output directory | Configure artifact upload/publish per build tool |
+| `/actuator/modulith` unavailable | Missing runtime dependencies or endpoint exposure/config | Check Actuator, security, and runtime configuration |
+| Dashboard misses standalone modules | Only importing the edge list | Also export the node set from `modules.stream()` |
+| Docs look right, yet Spring context fails | Static model does not initialize runtime | Use `@ApplicationModuleTest`/integration tests |
+| JSON format changes after upgrade | Tool depends on internal framework schema | Maintain an adapter/schema version and separate contract tests |
 
-## 10. Bài thực hành: xây pipeline tài liệu và quality gate
+## 10. Hands-On Exercise: Building a Documentation and Quality Gate Pipeline
 
-**Bối cảnh:** Nhóm phát triển cần vừa kiểm tra kiến trúc của `catalog`, `orders`, `notifications`, vừa cung cấp sơ đồ và dữ liệu cho tài liệu nội bộ. Kỹ thuật viên CI muốn một đầu ra ổn định và không bị sai phạm vi khi có refactor package.
+**Context:** The development team needs to both verify the architecture of `catalog`, `orders`, and `notifications`, and supply diagrams and data for internal docs. CI engineers want deterministic outputs and protection against scope drift during package refactoring.
 
-**Các bước thực hiện:**
+**Steps:**
 
-1. Tạo cây package và những kiểu Java ở mục 2, bảo đảm `ShopApplication` nằm tại `com.example.shop`.
-2. Tạo một field `ApplicationModules modules = ApplicationModules.of(ShopApplication.class)` trong lớp test kiến trúc và in ID module theo thứ tự tăng dần.
-3. Viết assertion cho tập `catalog`, `orders`, `notifications`; thêm `modules.verify()`.
-4. Truyền **cùng mô hình** vào `Documenter`, sinh sơ đồ tổng quan và canvas, quan sát các phần được thể hiện.
-5. Dùng `ApplicationModulesExporter(modules).toJson()` và `toFullJson()` để so sánh mức độ chi tiết, tránh hard-code cả JSON vào assertion.
-6. Xây bộ xuất CSV hai phần: danh sách node (`id,basePackage`) và cạnh (`source,target`), sắp xếp trước khi xuất.
-7. Trong nhánh thử nghiệm, đổi một package hoặc tạo dependency mới; quan sát những đầu ra thay đổi, rồi để assertion/`verify()` phát hiện vi phạm đã xác định.
-8. Trong pipeline, thu gom thư mục `spring-modulith-docs` và các báo cáo được sinh; kiểm tra artifact có thực sự được đính kèm khi build thành công.
-9. Khi có luồng `OrderPlaced` và xử lý database thực, viết `@ApplicationModuleTest` hoặc integration test chứng minh publish/consume sự kiện và trạng thái transaction đúng; không lấy việc sinh sơ đồ thành công làm bằng chứng runtime.
+1. Create the package tree and Java types from section 2, ensuring `ShopApplication` sits in `com.example.shop`.
+2. Declare a field `ApplicationModules modules = ApplicationModules.of(ShopApplication.class)` in the architecture test class and print module IDs in ascending order.
+3. Write assertions for the set `catalog`, `orders`, `notifications`; add `modules.verify()`.
+4. Pass **the same model** into `Documenter`, generate the overview diagram and canvases, and inspect the generated sections.
+5. Use `ApplicationModulesExporter(modules).toJson()` and `toFullJson()` to compare detail levels, avoiding hardcoding full JSON in assertions.
+6. Build a two-part CSV exporter: node list (`id,basePackage`) and edge list (`source,target`), sorted before printing.
+7. On a practice branch, move a package or introduce a new dependency; observe which outputs change, then let assertions/`verify()` catch the defined violation.
+8. In the pipeline, collect the `spring-modulith-docs` directory and generated reports; verify artifacts are actually attached on successful builds.
+9. When an `OrderPlaced` flow and real database handling exist, write `@ApplicationModuleTest` or integration tests proving event publishing/consumption and transaction state are correct; do not treat successful diagram generation as runtime proof.
 
-**Tiêu chí hoàn thành:**
+**Completion Criteria:**
 
-- Biết tạo và chia sẻ một `ApplicationModules` tới ít nhất hai consumer khác nhau.
-- Phân biệt sơ đồ/JSON/CSV với assertion JUnit và `verify()`.
-- Xuất dữ liệu ổn định, giữ được các module không có dependency.
-- Chỉ ra được những điều cần cấu hình riêng khi muốn đưa metadata vào Actuator hoặc hệ thống observability.
-- Có quality gate CI ngăn hồi quy về phạm vi mô hình và phụ thuộc sai, song song với test runtime khi cần.
+- Know how to create and share one `ApplicationModules` instance with at least two different consumers.
+- Distinguish diagrams/JSON/CSV from JUnit assertions and `verify()`.
+- Export deterministic data that preserves modules without dependencies.
+- Point out what must be configured separately when exposing metadata to Actuator or observability systems.
+- Have a CI quality gate preventing model scope regressions and invalid dependencies, alongside runtime tests where needed.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Vì sao nên kiểm tra inventory module trước khi truyền `ApplicationModules` vào `Documenter` hoặc `ApplicationModulesExporter`?
-2. `Documenter.writeModuleCanvases()` và `Documenter.writeModulesAsPlantUml()` phục vụ hai nhu cầu khác nhau như thế nào?
-3. Tại sao không nên dùng `modules.toString()` làm format tích hợp lâu dài cho một công cụ bên ngoài?
-4. `toJson()` và `toFullJson()` khác nhau ở điểm nào? Vì sao cần version schema/adapter nếu dashboard phụ thuộc lâu dài vào output?
-5. Vì sao một CSV chỉ chứa cột `source,target` có thể làm mất thông tin module không có cạnh?
-6. Có thể coi một sơ đồ có `notifications → orders` là bằng chứng rằng listener của `OrderPlaced` đã chạy thành công không?
-7. Sự khác biệt giữa `Documenter.writeModuleMetadata()`, endpoint `/actuator/modulith` và runtime observability là gì?
-8. Nếu sơ đồ, JSON và JUnit report chỉ có hai module thay vì ba, nên điều tra thành phần **đầu vào nào** trước tiên?
-9. Vì sao `verify()` vẫn cần kết hợp `@ApplicationModuleTest` và test database/sự kiện cho một hệ thống thực?
+1. Why should you check the module inventory before passing `ApplicationModules` to `Documenter` or `ApplicationModulesExporter`?
+2. How do `Documenter.writeModuleCanvases()` and `Documenter.writeModulesAsPlantUml()` serve two different needs?
+3. Why should `modules.toString()` not be used as a long-term integration format for an external tool?
+4. How do `toJson()` and `toFullJson()` differ? Why is schema/adapter versioning needed if a dashboard depends long-term on the output?
+5. Why can a CSV containing only `source,target` columns lose information about modules without edges?
+6. Can a diagram showing `notifications → orders` be taken as proof that the `OrderPlaced` listener ran successfully?
+7. What is the difference between `Documenter.writeModuleMetadata()`, the `/actuator/modulith` endpoint, and runtime observability?
+8. If diagrams, JSON, and JUnit reports show only two modules instead of three, which **input component** should you investigate first?
+9. Why does `verify()` still need to be paired with `@ApplicationModuleTest` and database/event tests for a real system?
 
-## Tổng kết
+## Summary
 
-`ApplicationModules` không chỉ là đối tượng để gọi `verify()`: nó là **nguồn dữ liệu kiến trúc chung** có thể truyền trực tiếp cho `Documenter`, `ApplicationModulesExporter`, bộ xuất báo cáo tùy chỉnh và các bài kiểm thử JUnit. Hãy xây mô hình từ đúng root, **assert inventory trước**, dùng API có cấu trúc để tạo sơ đồ, JSON/CSV và quality gate, rồi quản lý các artifact được sinh trong CI. Khi cần quan sát runtime, dùng thành phần Actuator/observability phù hợp và bảo vệ quyền truy cập. Mọi đầu ra từ mô hình tĩnh vẫn cần được bổ sung bằng `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu và tích hợp để xác nhận hành vi hệ thống.
+`ApplicationModules` is not just an object on which to call `verify()`: it is a **shared architectural data source** that can be passed directly into `Documenter`, `ApplicationModulesExporter`, custom report exporters, and JUnit tests. Build the model from the right root, **assert inventory first**, use structured APIs to generate diagrams, JSON/CSV, and quality gates, and manage generated artifacts in CI. When runtime observation is needed, use the appropriate Actuator/observability components and secure access properly. All outputs from the static model still need to be complemented by `@ApplicationModuleTest`, event testing, database testing, and integration testing to confirm system behavior.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith — Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html)
 - [Spring Modulith — ApplicationModules API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html)

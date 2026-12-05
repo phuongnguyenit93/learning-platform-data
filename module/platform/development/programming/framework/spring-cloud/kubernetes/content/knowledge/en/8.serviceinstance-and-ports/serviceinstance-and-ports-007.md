@@ -1,32 +1,32 @@
-# Đưa label, annotation và thông tin tài nguyên vào metadata
+# Exposing labels, annotations, and resource info in metadata
 
-> Chương: ServiceInstance và cổng — Module: SPRING_CLOUD_KUBERNETES.
+> Chapter: ServiceInstance and Ports — Module: SPRING_CLOUD_KUBERNETES.
 
-Một `ServiceInstance` cho biết đích dịch vụ qua các thuộc tính như tên dịch vụ, host, cổng và URI. Khi cần biết backend thuộc nhóm nào, Service nằm ở namespace nào hoặc Pod đang chạy bản dựng nào, các thuộc tính địa chỉ chưa đủ. Metadata bổ sung ngữ cảnh để ứng dụng quan sát, phân loại và thực hiện những chính sách đã được thiết kế rõ ràng.
+A `ServiceInstance` identifies a service target through properties such as service name, host, port, and URI. When you need to know which group a backend belongs to, which namespace the Service resides in, or which build revision a Pod runs, address properties alone are not enough. Metadata adds context so applications can observe, classify, and enforce explicitly designed policies.
 
-Trong Spring Cloud Kubernetes, dữ liệu này có thể đến từ label và annotation của Service, thông tin cổng, namespace, loại Service hoặc metadata của Pod đứng sau endpoint. Điều quan trọng là giữ đúng nguồn và phạm vi của từng trường, thay vì gom mọi thông tin Kubernetes thành một map không còn phân biệt ý nghĩa.
+In Spring Cloud Kubernetes, this data can come from Service labels and annotations, port information, namespace, Service type, or metadata from the Pod backing the endpoint. What matters is preserving the exact source and scope of each field rather than collapsing all Kubernetes details into an undifferentiated map.
 
-Bài học tập trung vào cách cấu hình và đọc metadata trong DiscoveryClient. Spring Cloud LoadBalancer chỉ sử dụng những khóa mà chính sách của nó hiểu. ConfigMap, Secret và Configuration Watcher phục vụ bài toán cấu hình; không cần thêm chúng chỉ để đưa label của Service vào kết quả khám phá.
+This lesson focuses on configuring and reading metadata in `DiscoveryClient`. Spring Cloud LoadBalancer only uses the keys understood by its configured policies. ConfigMap, Secret, and Configuration Watcher serve configuration management; you do not need to add them merely to expose Service labels in discovery results.
 
-## 1. Phân biệt ba lớp metadata
+## 1. Distinguishing three metadata layers
 
-Từ “metadata” xuất hiện ở cả Kubernetes và Spring nhưng không chỉ cùng một cấu trúc.
+The word "metadata" appears in both Kubernetes and Spring, yet it does not refer to the same structure.
 
-| Lớp dữ liệu | Ví dụ | Phạm vi |
+| Data Layer | Example | Scope |
 | --- | --- | --- |
-| `metadata` của đối tượng Kubernetes | `name`, `namespace`, `uid`, `labels`, `annotations` trên một Service | Một đối tượng API cụ thể |
-| `ServiceInstance.getMetadata()` | `Map<String, String>` | Góc nhìn của Spring về một instance, có thể chứa dữ liệu được ánh xạ từ nhiều nguồn |
-| Metadata mở rộng của Pod | Map label và annotation của Pod liên quan | Từng backend, phụ thuộc implementation và tùy chọn khám phá |
+| Kubernetes object `metadata` | `name`, `namespace`, `uid`, `labels`, `annotations` on a Service | A single specific API object |
+| `ServiceInstance.getMetadata()` | `Map<String, String>` | Spring's view of an instance, which may hold data mapped from multiple sources |
+| Extended Pod metadata | Map of labels and annotations of the associated Pod | Per backend, depending on implementation and discovery options |
 
-Không phải toàn bộ `ObjectMeta` của Kubernetes được tự động sao chép vào `ServiceInstance.getMetadata()`. Ngược lại, một khóa trong map của Spring có thể là khóa tổng hợp do thư viện tạo, không phải label nguyên bản trên Service.
+Not every field of Kubernetes `ObjectMeta` is automatically copied into `ServiceInstance.getMetadata()`. Conversely, a key in Spring's map may be a synthesized key produced by the library rather than an original label on the Service.
 
-Một cách đọc luôn cần trả lời đủ bốn câu hỏi: giá trị đến từ đâu, thuộc Service hay Pod, có được ánh xạ tự động không và thành phần nào sẽ sử dụng nó.
+A proper reading always answers four questions: where the value originates, whether it belongs to the Service or the Pod, whether it is mapped automatically, and which component consumes it.
 
-## 2. Chọn label và annotation theo ý nghĩa
+## 2. Choosing labels and annotations by meaning
 
-Label phù hợp để tổ chức, phân loại và chọn tài nguyên. Annotation phù hợp với thông tin mô tả bổ sung, ví dụ liên kết runbook hoặc ghi chú vận hành. Cả hai đều là map có khóa và giá trị dạng chuỗi, nhưng giá trị label chịu giới hạn cú pháp chặt hơn. Xem [Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/) và [Annotations](https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/).
+Labels are suited for organizing, classifying, and selecting resources. Annotations are suited for descriptive supplementary information, such as runbook links or operational notes. Both are string-to-string maps, though label values follow stricter syntax rules. See [Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/) and [Annotations](https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/).
 
-Ví dụ Service `inventory` trong namespace `shop`:
+Example `inventory` Service in the `shop` namespace:
 
 ```yaml
 apiVersion: v1
@@ -39,7 +39,7 @@ metadata:
     learning.example.com/tier: backend
     learning.example.com/owner: catalog-team
   annotations:
-    learning.example.com/owner: "Nhóm Danh mục sản phẩm"
+    learning.example.com/owner: "Product Catalog Team"
     learning.example.com/runbook: "https://ops.example.com/runbooks/inventory"
     learning.example.com/build-revision: "svc-definition-v1"
 spec:
@@ -57,11 +57,11 @@ spec:
       targetPort: management
 ```
 
-Trong ví dụ, các Pod backend được giả định khai báo cổng `http:8080` và `management:9090`, đồng thời mang nhãn phù hợp với selector. Manifest trên mô tả Service; nó không tạo Pod hoặc ứng dụng backend.
+In this example, the backend Pods are assumed to declare ports `http:8080` and `management:9090` and carry labels matching the selector. The manifest above describes the Service; it does not create Pods or the backend application.
 
-Chú ý khóa `learning.example.com/owner` xuất hiện trong cả label lẫn annotation với hai giá trị khác nhau. Kubernetes cho phép điều này vì chúng nằm trong hai map riêng. Khi chuyển vào một map phẳng của Spring, cần phân biệt nguồn để tránh đè giá trị.
+Notice that the key `learning.example.com/owner` appears in both labels and annotations with two different values. Kubernetes allows this because they live in two separate maps. When projecting into a flat Spring map, distinguish their sources to avoid overwriting values.
 
-Giá trị có vẻ là số hoặc boolean vẫn nên được viết như chuỗi nếu đặt trong label hoặc annotation:
+Values that look numeric or boolean should still be written as strings when placed in labels or annotations:
 
 ```yaml
 metadata:
@@ -71,11 +71,11 @@ metadata:
     learning.example.com/audit-enabled: "true"
 ```
 
-Annotation có thể chứa nội dung dài hoặc JSON, nhưng ứng dụng đọc metadata vẫn nhận chuỗi. Chỉ phân tích cấu trúc đó khi có hợp đồng dữ liệu, giới hạn kích thước và cách xử lý lỗi rõ ràng.
+Annotations can hold long text or JSON, yet an application reading metadata still receives strings. Only parse structured content when there is an explicit data contract, size limit, and error-handling strategy.
 
-## 3. Bật ánh xạ và đặt prefix rõ ràng
+## 3. Enabling mapping and setting clear prefixes
 
-Ví dụ cấu hình ứng dụng Spring chạy trong cluster, sử dụng Kubernetes DiscoveryClient:
+Example configuration for a Spring application running in the cluster using Kubernetes `DiscoveryClient`:
 
 ```yaml
 spring:
@@ -101,45 +101,45 @@ spring:
           add-pod-annotations: false
 ```
 
-Đây là cấu hình của ứng dụng đọc discovery, không phải annotation cần thêm vào Service. Dùng bộ phiên bản Spring Boot, Spring Cloud và Spring Cloud Kubernetes tương thích do dự án quản lý; đối chiếu thuộc tính với nhánh tài liệu đúng phiên bản.
+This is configuration on the application reading discovery, not an annotation to add to the Service. Use compatible Spring Boot, Spring Cloud, and Spring Cloud Kubernetes versions managed by your project; cross-check properties against the documentation branch for your exact version.
 
-| Thuộc tính trong `spring.cloud.kubernetes.discovery.metadata` | Chức năng |
+| Property under `spring.cloud.kubernetes.discovery.metadata` | Function |
 | --- | --- |
-| `add-labels` | Đưa label của Service vào metadata trả về |
-| `labels-prefix` | Thêm tiền tố vào khóa label khi xuất ra map |
-| `add-annotations` | Đưa annotation của Service vào metadata trả về |
-| `annotations-prefix` | Thêm tiền tố vào khóa annotation khi xuất ra map |
-| `add-ports` | Thêm thông tin cổng vào metadata |
-| `ports-prefix` | Đặt tiền tố cho các khóa cổng |
-| `add-pod-labels` | Yêu cầu thêm label của Pod liên quan nếu implementation có thể lấy được |
-| `add-pod-annotations` | Yêu cầu thêm annotation của Pod liên quan |
+| `add-labels` | Includes Service labels in the returned metadata |
+| `labels-prefix` | Prepends a prefix to label keys when exporting to the map |
+| `add-annotations` | Includes Service annotations in the returned metadata |
+| `annotations-prefix` | Prepends a prefix to annotation keys when exporting to the map |
+| `add-ports` | Adds port information to metadata |
+| `ports-prefix` | Sets the prefix for port keys |
+| `add-pod-labels` | Requests adding labels of the associated Pod if the implementation can retrieve them |
+| `add-pod-annotations` | Requests adding annotations of the associated Pod |
 
-Tên và giá trị mặc định của các tùy chọn được công bố trong [Common application properties](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html). Ví dụ ghi rõ các giá trị cần dùng để người đọc không phải suy đoán dựa trên mặc định.
+Option names and defaults are published in [Common application properties](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html). The example spells out explicit values so readers do not have to guess defaults.
 
-Prefix là chuỗi được ghép với khóa gốc. Hãy tự viết dấu chấm cuối nếu đó là quy ước muốn có. Với cấu hình trên:
+A prefix is a string prepended to the original key. Include the trailing dot yourself if that is your convention. With the configuration above:
 
 ```text
-learning.example.com/owner của label
+learning.example.com/owner from label
     -> svc.label.learning.example.com/owner
 
-learning.example.com/owner của annotation
+learning.example.com/owner from annotation
     -> svc.annotation.learning.example.com/owner
 ```
 
-Dấu `/` trong khóa Kubernetes vẫn là một phần của khóa map. Nó không tự biến thành thuộc tính lồng nhau hoặc dấu chấm.
+The `/` in a Kubernetes key remains part of the map key. It does not turn into nested properties or dots automatically.
 
-Đặt prefix tách biệt cũng giúp tránh dùng nhầm khóa ứng dụng với những khóa tổng hợp như `k8s_namespace` và `type`. Không dựa vào thứ tự ghi đè khi hai nguồn cùng sinh một khóa.
+Using distinct prefixes also prevents colliding application keys with synthesized keys such as `k8s_namespace` and `type`. Never rely on overwrite order when two sources emit the same key.
 
-## 4. Đọc kết quả và hiểu thông tin tài nguyên có sẵn
+## 4. Reading results and understanding built-in resource metadata
 
-Với Service ở mục 2, backend có hai cổng đúng như giả định và cấu hình ở mục 3, một phần metadata minh họa là:
+With the Service from section 2, a backend exposing the two assumed ports, and the configuration from section 3, an illustrative metadata snippet is:
 
 ```json
 {
   "svc.label.app.kubernetes.io/name": "inventory",
   "svc.label.learning.example.com/tier": "backend",
   "svc.label.learning.example.com/owner": "catalog-team",
-  "svc.annotation.learning.example.com/owner": "Nhóm Danh mục sản phẩm",
+  "svc.annotation.learning.example.com/owner": "Product Catalog Team",
   "svc.annotation.learning.example.com/runbook": "https://ops.example.com/runbooks/inventory",
   "svc.annotation.learning.example.com/build-revision": "svc-definition-v1",
   "port.http": "8080",
@@ -149,30 +149,30 @@ Với Service ở mục 2, backend có hai cổng đúng như giả định và 
 }
 ```
 
-Đây là dữ liệu dự kiến để giải thích cách ánh xạ, không phải log thu được từ một cluster cụ thể. Thứ tự khóa trong JSON không mang ý nghĩa.
+This is expected data explaining how mapping works, not logs captured from a specific cluster. Key order in JSON carries no meaning.
 
-Spring Cloud Kubernetes mô tả label, annotation, thông tin cổng và các khóa namespace, loại Service trong [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+Spring Cloud Kubernetes documents labels, annotations, port info, namespace keys, and Service type keys in [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Các trường sau không nên bị nhầm lẫn:
+The following fields should not be confused:
 
-| Dữ liệu cần biết | Nơi nên đọc trước | Điều không nên suy diễn |
+| Data Needed | Where to Read First | What Not to Infer |
 | --- | --- | --- |
-| Tên Service | `instance.getServiceId()` | Không mặc định tồn tại thêm khóa `metadata.name` |
-| Host và cổng chính | `instance.getHost()`, `instance.getPort()` | Các khóa cổng phụ không tự thay cổng chính |
-| Namespace được xuất trong map | `metadata.get("k8s_namespace")` | Không suy namespace từ một label cùng tên |
-| Loại Service | `metadata.get("type")` | Không đồng nhất `ClusterIP` với trạng thái khỏe của backend |
-| Label và annotation của Service | Khóa sau khi thêm prefix đã cấu hình | Không coi đó là label riêng của Pod |
-| UID, resourceVersion của tài nguyên | Đối tượng Kubernetes nguồn, nếu ứng dụng thực sự cần | Không giả định có sẵn khóa tương ứng trong metadata phẳng |
+| Service name | `instance.getServiceId()` | Do not assume an extra `metadata.name` key exists |
+| Primary host and port | `instance.getHost()`, `instance.getPort()` | Secondary port keys do not replace the primary port |
+| Namespace exported in map | `metadata.get("k8s_namespace")` | Do not infer namespace from an identically named label |
+| Service type | `metadata.get("type")` | Do not equate `ClusterIP` with backend health |
+| Service labels and annotations | Keys after prepending configured prefixes | Do not treat them as Pod-specific labels |
+| Resource UID, resourceVersion | Source Kubernetes object, if actually needed | Do not assume matching keys exist in flat metadata |
 
-`getMetadata()` trả các giá trị dạng `String`. Vì vậy, `"9090"` cần được phân tích nếu ứng dụng thật sự cần một số nguyên. Nếu chỉ muốn gọi cổng chính đã được chọn, dùng trực tiếp `getPort()` sẽ rõ ràng hơn.
+`getMetadata()` returns `String` values. Thus, `"9090"` must be parsed if the application genuinely needs an integer. If you only want to call the selected primary port, calling `getPort()` directly is clearer.
 
-Trong ví dụ này, Service port và backend port cố ý bằng nhau. Khi hai giá trị khác nhau, phải đối chiếu đường khám phá và phiên bản implementation để biết thông tin cổng nào đang được đưa vào map. Không lấy một khóa phụ rồi thay `getPort()` một cách tùy tiện.
+In this example, the Service port and backend port are intentionally equal. When the two differ, check your discovery path and implementation version to know which port values are placed into the map. Never grab a secondary key and override `getPort()` arbitrarily.
 
-`add-ports: true` không khiến client tự gửi request tới cổng quản trị. Tương tự, thêm một label `track: canary` chưa tạo ra phân phối lưu lượng canary; phải có chính sách lựa chọn đọc và hiểu thông tin đó.
+`add-ports: true` does not make the client send requests to the management port automatically. Likewise, adding a `track: canary` label does not create canary traffic splitting by itself; a selection policy must explicitly read and interpret that metadata.
 
-## 5. Đọc metadata trong ứng dụng Spring
+## 5. Reading metadata in a Spring application
 
-Ví dụ dùng Java 17 trở lên, Spring Web và starter discovery Fabric8. Các dependency sau được đặt trong dự án Spring Boot đã quản lý BOM tương thích:
+This example uses Java 17 or later, Spring Web, and the Fabric8 discovery starter. These dependencies are placed in a Spring Boot project managed by a compatible BOM:
 
 ```xml
 <dependency>
@@ -185,7 +185,7 @@ Ví dụ dùng Java 17 trở lên, Spring Web và starter discovery Fabric8. Cá
 </dependency>
 ```
 
-Ứng dụng chính bật discovery và đặt cùng package cha với controller:
+The main application enables discovery and sits in the same parent package as the controller:
 
 ```java
 package example.metadata;
@@ -203,7 +203,7 @@ public class Application {
 }
 ```
 
-Để quan sát metadata, nên tạo bản chiếu chỉ chứa những khóa cần dùng. Đừng sửa trực tiếp map nhận từ client: nó có thể thuộc dữ liệu được cache hoặc được chia sẻ giữa các thành phần.
+To inspect metadata, create a projection containing only the keys you need. Never mutate the map returned by the client directly: it may belong to cached data or be shared across components.
 
 ```java
 package example.metadata;
@@ -278,16 +278,15 @@ public class InventoryMetadataController {
 }
 ```
 
-Controller giữ nguyên giá trị chuỗi rỗng nếu nó thật sự tồn tại; không dùng một giá trị mặc định để che việc thiếu khóa. Việc thiếu khóa có thể do tùy chọn ánh xạ bị tắt, prefix khác, đối tượng nguồn không có dữ liệu hoặc implementation trả một dạng instance khác.
+The controller preserves empty-string values if they actually exist; it does not substitute a default value to mask missing keys. Missing keys can happen because mapping options are disabled, a different prefix is used, the source object lacks that data, or the implementation returns a different instance type.
 
-Endpoint trên dành cho quan sát nội bộ, chưa kiểm tra kết nối tới backend và chưa áp dụng chính sách định tuyến. Khi đưa vào môi trường thật, đặt sau cơ chế kiểm soát truy cập vì phản hồi chứa địa chỉ và thông tin vận hành.
+The endpoint above is for internal observation; it does not test backend connectivity and does not enforce routing policies. In real environments, place it behind access controls because the response exposes addresses and operational metadata.
 
-Nếu cần lọc theo owner, hãy đọc đúng khóa từ Service trong cấu hình này:
+If you need to filter by owner, read the exact Service key under this configuration:
 
 ```java
 boolean belongsToCatalogTeam = "catalog-team".equals(
         instance.getMetadata().get("svc.label.learning.example.com/owner"));
 ```
 
-Đó chỉ là một biểu thức phân loại. Muốn dùng nó để chọn backend cần thiết kế thêm cách xử lý khi không có ứng viên, khi thiếu khóa và khi dữ liệu thay đổi.
-
+That is solely a classification expression. To use it for backend selection, design handling for zero candidates, missing keys, and changing data.

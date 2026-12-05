@@ -1,23 +1,23 @@
-# SessionDestroyedEvent và đóng kết nối gắn với phiên đã kết thúc
+# SessionDestroyedEvent and Closing Connections Bound to Terminated Sessions
 
-WebSocket là kết nối hai chiều có thể tồn tại lâu sau khi HTTP handshake hoàn tất. Trong ứng dụng dùng Spring Security và Spring Session, kết nối WebSocket thường được mở bởi một người dùng đã xác thực qua HttpSession. Nếu session hết hạn, bị xóa khi logout hoặc bị thu hồi bởi quản trị viên, WebSocket vẫn có thể còn mở nếu ứng dụng không đóng kết nối tương ứng.
+WebSocket is a bidirectional connection that can persist long after the HTTP handshake completes. In applications using Spring Security and Spring Session, WebSocket connections are typically opened by a user authenticated through `HttpSession`. If the session expires, is deleted on logout, or is revoked by an administrator, the WebSocket can remain open unless the application closes the corresponding connection.
 
-Spring Session phát các sự kiện vòng đời session, trong đó `SessionDestroyedEvent` là sự kiện nền cho trường hợp session bị xóa hoặc hết hạn. Khi tích hợp WebSocket, ứng dụng có thể dùng sự kiện này để tìm các kết nối được mở từ session đã kết thúc và đóng chúng. Spring Session có hỗ trợ tích hợp WebSocket để theo dõi mối liên hệ giữa HTTP session và WebSocket connection; với phiên bản hoặc kiến trúc tùy chỉnh, ứng dụng có thể cần một registry riêng.
+Spring Session emits session lifecycle events, among which `SessionDestroyedEvent` is the base event for when a session is deleted or expires. When integrating WebSocket, the application can use this event to locate connections opened under the terminated session and close them. Spring Session includes WebSocket integration support to track the association between HTTP sessions and WebSocket connections; for custom versions or architectures, the application may need a dedicated registry.
 
-Bài học này giải thích nguồn gốc và giới hạn của `SessionDestroyedEvent`, cách ánh xạ HTTP session với WebSocket connection, cách đóng kết nối an toàn và idempotent, cùng những điểm cần chú ý khi sự kiện được phát trong môi trường Redis/JDBC nhiều instance.
+This lesson explains the origins and limitations of `SessionDestroyedEvent`, how to map HTTP sessions to WebSocket connections, how to close connections safely and idempotently, and key considerations when events are emitted in multi-instance Redis/JDBC environments.
 
-## 1. Vì sao session kết thúc nhưng WebSocket vẫn có thể mở?
+## 1. Why Can a WebSocket Stay Open When a Session Ends?
 
-HTTP session và WebSocket connection có vòng đời khác nhau:
+HTTP sessions and WebSocket connections have different lifecycles:
 
-- HTTP session được quản lý bởi Servlet container hoặc Spring Session repository.
-- WebSocket connection được duy trì bởi server và client sau quá trình handshake.
-- SecurityContext có thể được đọc tại thời điểm handshake để xác định principal.
-- Việc xóa session trong Redis/JDBC không tự gửi một lệnh TCP/WebSocket close đến client.
+- An HTTP session is managed by the Servlet container or a Spring Session repository.
+- A WebSocket connection is maintained by the server and client after the handshake.
+- `SecurityContext` may be read at handshake time to identify the principal.
+- Deleting a session in Redis/JDBC does not automatically send a TCP/WebSocket close command to the client.
 
-Ví dụ, người dùng đăng nhập và mở một WebSocket để nhận thông báo. Sau đó họ bấm logout ở một tab khác. Spring Security invalidate HttpSession và Spring Session xóa session khỏi repository. Nếu không có cơ chế liên kết session với WebSocket, socket đã mở có thể tiếp tục nhận message dù session gốc không còn tồn tại.
+For example, a user logs in and opens a WebSocket to receive notifications. Later they click logout in another tab. Spring Security invalidates `HttpSession` and Spring Session deletes the session from the repository. Without a mechanism linking the session to the WebSocket, the open socket may keep receiving messages even though the original session no longer exists.
 
-Đây là vấn đề cả về tài nguyên và bảo mật. Một kết nối còn mở có thể giữ buffer, subscription và state trong memory; nếu ứng dụng tiếp tục gửi dữ liệu riêng tư qua socket, người dùng có thể vẫn nhận dữ liệu sau khi phiên đăng nhập đã bị thu hồi.
+This is both a resource issue and a security issue. An open connection retains buffers, subscriptions, and state in memory; if the application keeps sending private data over the socket, the user could still receive data after their login session has been revoked.
 
 ```mermaid
 sequenceDiagram
@@ -26,30 +26,30 @@ sequenceDiagram
     participant S as Spring Session
     participant W as WebSocket connection
     B->>A: HTTP login
-    A->>S: Lưu session và SecurityContext
-    B->>A: WebSocket handshake với cookie session
-    A->>W: Mở kết nối gắn với session
-    Note over B,W: Socket tồn tại độc lập với HTTP request
+    A->>S: Save session and SecurityContext
+    B->>A: WebSocket handshake with session cookie
+    A->>W: Open connection bound to session
+    Note over B,W: Socket persists independently of HTTP requests
     B->>A: POST /logout
-    A->>S: Invalidate và xóa session
+    A->>S: Invalidate and delete session
     S-->>A: SessionDestroyedEvent
-    A->>W: Đóng socket liên kết với session
+    A->>W: Close socket linked to session
     W-->>B: Close frame
 ```
 
-Mục tiêu là khi session kết thúc, mọi kết nối WebSocket được mở dưới danh tính/session đó phải được đóng hoặc bị vô hiệu hóa theo chính sách ứng dụng.
+The goal is that when a session ends, every WebSocket connection opened under that identity/session is closed or disabled according to application policy.
 
-## 2. SessionDestroyedEvent là gì?
+## 2. What Is SessionDestroyedEvent?
 
-Spring Session định nghĩa sự kiện vòng đời session trong package `org.springframework.session.events`. `SessionDestroyedEvent` biểu thị một session đã bị hủy. Các sự kiện cụ thể như `SessionDeletedEvent` và `SessionExpiredEvent` là những trường hợp thường gặp:
+Spring Session defines session lifecycle events in the `org.springframework.session.events` package. `SessionDestroyedEvent` represents a session that has been destroyed. Specific events such as `SessionDeletedEvent` and `SessionExpiredEvent` are common subtypes:
 
-| Sự kiện | Ý nghĩa |
+| Event | Meaning |
 | --- | --- |
-| `SessionDestroyedEvent` | Sự kiện tổng quát cho một session đã kết thúc |
-| `SessionDeletedEvent` | Session bị xóa chủ động, ví dụ do logout hoặc thao tác delete |
-| `SessionExpiredEvent` | Session hết hạn theo idle timeout hoặc cơ chế expiration của repository |
+| `SessionDestroyedEvent` | General event for a session that has ended |
+| `SessionDeletedEvent` | Session explicitly deleted, e.g., by logout or a delete operation |
+| `SessionExpiredEvent` | Session expired due to idle timeout or repository expiration mechanism |
 
-Listener có thể lắng nghe kiểu cha `SessionDestroyedEvent` để xử lý chung cả xóa chủ động lẫn hết hạn:
+A listener can listen for the parent `SessionDestroyedEvent` type to handle both explicit deletion and expiration uniformly:
 
 ```java
 import org.springframework.context.event.EventListener;
@@ -62,53 +62,53 @@ public class SessionLifecycleListener {
     @EventListener
     public void onSessionDestroyed(SessionDestroyedEvent event) {
         String sessionId = event.getSessionId();
-        // Tìm và đóng WebSocket connection gắn với sessionId.
+        // Find and close WebSocket connections bound to sessionId.
     }
 }
 ```
 
-API event cụ thể có thể khác nhẹ theo phiên bản Spring Session; hãy dùng phương thức lấy session ID hoặc Session mà phiên bản dự án cung cấp. Không suy đoán session ID từ cookie hoặc log.
+Exact event APIs may vary slightly across Spring Session versions; use the methods to obtain the session ID or `Session` provided by your project's version. Never guess session IDs from cookies or logs.
 
-Điểm quan trọng: sự kiện là thông báo về thay đổi vòng đời session. Nó không tự đóng socket, không tự tìm principal và không bảo đảm mọi tác vụ cleanup của ứng dụng đã hoàn tất. Ứng dụng phải có cơ chế theo dõi quan hệ giữa session và kết nối.
+Crucial point: the event is a notification of a session lifecycle change. It does not close sockets on its own, does not resolve principals on its own, and does not guarantee all application cleanup tasks have completed. The application must have a mechanism to track the relationship between sessions and connections.
 
-## 3. Khi nào sự kiện được phát?
+## 3. When Is the Event Published?
 
-Các nguồn phát sự kiện thường gồm:
+Common sources of events include:
 
-- Người dùng logout và Spring Security invalidate HttpSession.
-- Quản trị viên thu hồi session qua Spring Session repository.
-- Session hết hạn theo idle timeout và repository phát hiện expiration.
-- Tác vụ cleanup phát hiện và xử lý các session hết hạn.
+- The user logs out and Spring Security invalidates `HttpSession`.
+- An administrator revokes a session via the Spring Session repository.
+- The session expires per idle timeout and the repository detects expiration.
+- A cleanup task detects and processes expired sessions.
 
-Thời điểm phát sự kiện phụ thuộc repository và hạ tầng:
+Event emission timing depends on the repository and infrastructure:
 
-- Với Redis, sự kiện hết hạn có thể phụ thuộc Redis keyspace notifications và listener của Spring Session. Notification expiration không nhất thiết xuất hiện đúng thời điểm TTL về 0; Redis có thể phát sự kiện khi key được xử lý hết hạn.
-- Với JDBC, session hết hạn thường được phát hiện khi repository hoặc tác vụ cleanup kiểm tra dữ liệu. Nếu cleanup chạy theo lịch, thời điểm event có thể trễ so với thời điểm idle timeout đạt ngưỡng.
-- Với repository tùy chỉnh, implementation phải chủ động publish event nếu muốn các listener nhận biết session destroyed.
+- With Redis, expiration events may depend on Redis keyspace notifications and Spring Session listeners. Expiration notifications do not necessarily appear at the exact instant TTL hits 0; Redis can emit the event when the key is processed as expired.
+- With JDBC, session expiration is typically detected when the repository or cleanup task inspects the data. If cleanup runs on a schedule, the event time may lag behind when the idle timeout threshold was reached.
+- With custom repositories, the implementation must actively publish events if listeners are expected to observe session destruction.
 
-Không giả định tất cả repository phát event giống nhau hoặc mọi sự kiện đều được broadcast tới mọi instance. Hãy kiểm tra implementation, cấu hình event publisher và khả năng phân phối event trong topology thực tế.
+Do not assume all repositories emit events identically or that every event is broadcast to every instance. Check the implementation, event publisher configuration, and event delivery capabilities in your actual topology.
 
-### 3.1. Redis keyspace notifications
+### 3.1. Redis Keyspace Notifications
 
-Redis repository có thể dựa vào keyspace notifications để nhận biết key session hết hạn hoặc bị xóa. Redis phải được cấu hình cho nhóm event mà Spring Session cần. Trong nhiều cấu hình, nhóm keyevent expiration và generic delete được bật bằng một giá trị tương tự `Egx`; giá trị chính xác cần đối chiếu với phiên bản Spring Session, Redis và cách repository được cấu hình.
+A Redis repository can rely on keyspace notifications to detect when session keys expire or are deleted. Redis must be configured for the event groups Spring Session needs. In many setups, expiration and generic delete keyevent groups are enabled with a value like `Egx`; verify the exact setting against your Spring Session version, Redis version, and repository configuration.
 
-Một số môi trường managed Redis không cho phép ứng dụng tự thay đổi `notify-keyspace-events`. Khi đó, quản trị viên cần cấu hình ở cấp dịch vụ hoặc chọn cách triển khai khác được hỗ trợ. Không tự thay đổi cấu hình production nếu chưa đánh giá tác động tới các ứng dụng khác đang dùng Redis.
+Some managed Redis environments do not allow applications to modify `notify-keyspace-events` themselves. In those cases, an administrator must configure it at the service level or choose another supported deployment approach. Do not alter production settings without assessing the impact on other applications sharing Redis.
 
-Nếu expiration notification bị tắt hoặc không tới được listener, session có thể bị xóa khỏi Redis nhưng listener không nhận `SessionExpiredEvent`; WebSocket cleanup dựa vào event sẽ không chạy. Cần kiểm tra Redis config, pub/sub connectivity và log của message listener container.
+If expiration notifications are disabled or fail to reach the listener, a session may be removed from Redis without the listener receiving `SessionExpiredEvent`; event-driven WebSocket cleanup will not run. Check Redis config, pub/sub connectivity, and logs of the message listener container.
 
-### 3.2. JDBC cleanup
+### 3.2. JDBC Cleanup
 
-Với JDBC, một session có thể đã quá idle timeout nhưng bản ghi vẫn tồn tại cho đến khi repository hoặc cleanup task xử lý. Khi cleanup phát hiện và xóa session, event có thể được publish ở node thực hiện thao tác. Không nên giả định mọi application node tự động nhận event chỉ vì chúng cùng truy cập một database.
+With JDBC, a session may have passed its idle timeout while the record still exists until the repository or cleanup task processes it. When cleanup detects and deletes the session, the event may be published only on the node performing that operation. Do not assume every application node automatically receives the event simply because they access the same database.
 
-Nếu các WebSocket connection được phân bố trên nhiều node, phải bảo đảm event cleanup được truyền tới node đang giữ socket. Có thể dùng event bus/message broker chung, một cơ chế notification được hỗ trợ, hoặc một registry phân tán kèm cơ chế gửi lệnh đóng tới đúng node.
+If WebSocket connections are distributed across multiple nodes, ensure cleanup events are propagated to the node holding the socket. You can use a shared event bus/message broker, a supported notification mechanism, or a distributed registry paired with a mechanism to send close commands to the owning node.
 
-## 4. Liên kết WebSocket với HTTP session
+## 4. Linking WebSockets with the HTTP Session
 
-Để đóng đúng kết nối, ứng dụng phải biết WebSocket connection nào được mở từ HTTP session nào. Không dùng WebSocket session ID thay cho HTTP session ID; đây là hai định danh khác nhau.
+To close the right connection, the application must know which WebSocket connection was opened from which HTTP session. Do not use the WebSocket session ID in place of the HTTP session ID; these are two distinct identifiers.
 
-Trong quá trình handshake, browser gửi session cookie. Server có thể đọc HttpSession hiện tại và lưu session ID vào handshake attributes. Với STOMP, các attributes này có thể được đưa vào session attributes của message để xử lý ở các interceptor hoặc registry.
+During the handshake, the browser sends the session cookie. The server can read the current `HttpSession` and store the session ID in handshake attributes. With STOMP, these attributes can be placed into message session attributes for handling in interceptors or registries.
 
-Một HandshakeInterceptor minh họa:
+An illustrative `HandshakeInterceptor`:
 
 ```java
 import jakarta.servlet.http.HttpSession;
@@ -152,28 +152,28 @@ public class HttpSessionIdHandshakeInterceptor
             ServerHttpResponse response,
             WebSocketHandler wsHandler,
             Exception exception) {
-        // Không cần xử lý thêm trong ví dụ tối giản.
+        // No additional handling needed in this minimal example.
     }
 }
 ```
 
-Ví dụ dùng `jakarta.servlet` phù hợp các dòng Spring Framework/Spring Boot mới; dự án dùng Servlet API cũ có thể cần package `javax.servlet`. Đây là ví dụ cho handshake tùy chỉnh, không phải yêu cầu phải tự viết interceptor nếu Spring Session WebSocket integration đã quản lý việc này.
+The example uses `jakarta.servlet`, matching modern Spring Framework/Spring Boot releases; projects on older Servlet APIs may require the `javax.servlet` package. This is an example for a custom handshake, not a requirement to write your own interceptor if Spring Session WebSocket integration already manages it.
 
-Session ID là dữ liệu nhạy cảm. Chỉ giữ nó trong memory/registry hoặc metadata nội bộ cần thiết; không đưa vào URL, message body gửi cho client, log hoặc metric label.
+The session ID is sensitive data. Keep it only in memory/registries or required internal metadata; never place it in URLs, message bodies sent to clients, logs, or metric labels.
 
-## 5. Dùng hỗ trợ WebSocket có sẵn của Spring Session
+## 5. Using Spring Session's Built-in WebSocket Support
 
-Spring Session có tích hợp WebSocket cho ứng dụng STOMP/WebSocket. Tích hợp này có thể:
+Spring Session includes WebSocket integration for STOMP/WebSocket applications. This integration can:
 
-- Gắn thông tin HTTP session với WebSocket/STOMP session trong quá trình handshake và connect.
-- Theo dõi quan hệ giữa HTTP session và các WebSocket connection.
-- Cập nhật thời gian truy cập session khi nhận message, tùy interceptor và cấu hình.
-- Lắng nghe sự kiện session destroyed để đóng các WebSocket connection liên quan.
-- Dọn registry khi WebSocket disconnect.
+- Bind HTTP session information to the WebSocket/STOMP session during handshake and connect.
+- Track the relationship between the HTTP session and WebSocket connections.
+- Update session access time when messages arrive, depending on interceptors and configuration.
+- Listen for session destroyed events to close associated WebSocket connections.
+- Clean up the registry when WebSockets disconnect.
 
-Trong các phiên bản cung cấp `AbstractSessionWebSocketMessageBrokerConfigurer`, lớp cấu hình này đăng ký các thành phần Spring Session cần thiết cho WebSocket message broker. Ở các phiên bản mới hơn, API cấu hình có thể thay đổi hoặc được thay bằng thành phần khác; hãy dùng hướng dẫn đúng phiên bản thay vì sao chép class đã deprecated hoặc không còn tồn tại.
+In versions providing `AbstractSessionWebSocketMessageBrokerConfigurer`, this configuration class registers the required Spring Session components for the WebSocket message broker. In newer versions, configuration APIs may change or be replaced by other components; follow the guidance for your exact version rather than copying deprecated or removed classes.
 
-Mẫu cấu hình theo phong cách API cũ:
+Configuration pattern following the classic API style:
 
 ```java
 @Configuration
@@ -194,22 +194,22 @@ public class WebSocketConfig
 }
 ```
 
-Đoạn cấu hình chỉ minh họa vị trí tích hợp session-aware WebSocket trong các phiên bản có API này; generic signature và hook có thể khác theo phiên bản. Nếu Spring Session đã cung cấp `WebSocketRegistryListener` và interceptor tương ứng, không tạo thêm một registry khác làm cùng nhiệm vụ mà chưa xác định rõ quyền sở hữu và thứ tự cleanup.
+The snippet merely illustrates where session-aware WebSocket integration fits in versions having this API; generic signatures and hooks may differ by version. If Spring Session already provides `WebSocketRegistryListener` and the corresponding interceptor, do not create a second registry doing the same job without clearly defining ownership and cleanup ordering.
 
-Với raw WebSocket handler hoặc kiến trúc không dùng STOMP, có thể cần registry riêng. Dù dùng tích hợp có sẵn hay tự quản lý, yêu cầu cốt lõi vẫn là ánh xạ từ HTTP session ID sang tập WebSocket connection và đóng tập đó khi nhận event.
+With raw WebSocket handlers or architectures not using STOMP, a custom registry may be needed. Whether using built-in integration or managing it yourself, the core requirement remains mapping an HTTP session ID to a set of WebSocket connections and closing that set when receiving the event.
 
-## 6. Registry ánh xạ session ID sang WebSocket connection
+## 6. Registry Mapping Session IDs to WebSocket Connections
 
-Nếu tự quản lý, cấu trúc dữ liệu có thể là:
+If managing it yourself, the data structures might be:
 
 ```java
 Map<String, Set<WebSocketSession>> connectionsByHttpSessionId;
 Map<String, String> httpSessionIdByWebSocketId;
 ```
 
-Map thứ nhất giúp tìm tất cả socket khi một HTTP session bị hủy. Map thứ hai giúp xóa nhanh liên kết khi một WebSocket disconnect. Tập connection nên an toàn khi nhiều thread cùng thêm/xóa, ví dụ dùng `ConcurrentHashMap` và concurrent set.
+The first map helps locate all sockets when an HTTP session is destroyed. The second map helps quickly remove the link when a WebSocket disconnects. Connection sets must be thread-safe for concurrent additions/removals, such as using `ConcurrentHashMap` and concurrent sets.
 
-Interface minh họa:
+Illustrative interface:
 
 ```java
 public interface WebSocketConnectionRegistry {
@@ -222,7 +222,7 @@ public interface WebSocketConnectionRegistry {
 }
 ```
 
-Đăng ký connection sau khi handshake thành công và gỡ đăng ký khi connection đóng. Khi session destroyed:
+Register the connection after the handshake succeeds and unregister it when the connection closes. When the session is destroyed:
 
 ```java
 @Component
@@ -243,20 +243,20 @@ public class CloseSocketsOnSessionDestroyed {
 }
 ```
 
-`WebSocketConnectionRegistry` là abstraction do ứng dụng triển khai; Spring Session không cung cấp một bean có tên này. Khi dùng built-in WebSocket integration, listener/registry tương ứng đã được tích hợp và không cần viết lại ví dụ này.
+`WebSocketConnectionRegistry` is an application-implemented abstraction; Spring Session does not provide a bean with this name. When using built-in WebSocket integration, the corresponding listener/registry is already integrated and you do not need to rewrite this example.
 
-## 7. Đóng WebSocket connection đúng cách
+## 7. Closing WebSocket Connections Properly
 
-Đóng kết nối nên:
+Closing connections should:
 
-1. Lấy snapshot các connection đang gắn với session ID.
-2. Loại bỏ mapping khỏi registry hoặc đánh dấu đang đóng để ngăn xử lý lặp.
-3. Kiểm tra connection còn mở.
-4. Gửi close frame với status/reason phù hợp.
-5. Ghi nhận lỗi đóng nếu transport đã mất.
-6. Xóa mọi mapping còn lại trong finally.
+1. Take a snapshot of the connections currently bound to the session ID.
+2. Remove mappings from the registry or mark them as closing to prevent duplicate handling.
+3. Check that the connection is still open.
+4. Send a close frame with an appropriate status/reason.
+5. Record close errors if the transport has already dropped.
+6. Remove any remaining mappings in a `finally` block.
 
-Ví dụ phần lõi:
+Core loop example:
 
 ```java
 for (WebSocketSession socket : sockets) {
@@ -265,194 +265,194 @@ for (WebSocketSession socket : sockets) {
             socket.close(new CloseStatus(1000, "HTTP session ended"));
         }
         catch (IOException ex) {
-            // Ghi lỗi kỹ thuật bằng correlation ID; không log session ID.
+            // Log technical error with correlation ID; do not log session ID.
         }
     }
 }
 ```
 
-Close code `1000` biểu thị đóng bình thường. Ứng dụng có thể dùng application-specific code trong phạm vi được WebSocket protocol cho phép nếu client cần phân biệt lý do, nhưng không gửi thông tin nhạy cảm trong close reason.
+Close code `1000` indicates normal closure. The application may use application-specific codes within the range permitted by the WebSocket protocol if clients need to distinguish reasons, but never send sensitive information in the close reason.
 
-Đóng connection có thể cạnh tranh với thread đang gửi message. Với STOMP hoặc WebSocket handler có nhiều sender, dùng cơ chế đồng bộ/concurrent decorator phù hợp của Spring để tránh đồng thời ghi frame không an toàn. Không giữ lock registry trong khi chờ I/O hoặc thực hiện close có thể chậm; lấy snapshot trước rồi đóng bên ngoài lock.
+Closing a connection can race with a thread currently sending a message. With STOMP or WebSocket handlers having multiple senders, use Spring's appropriate synchronization/concurrent decorator mechanisms to avoid unsafe concurrent frame writes. Do not hold a registry lock while waiting on I/O or performing potentially slow closes; take a snapshot first and close outside the lock.
 
-Không block event loop trong ứng dụng reactive. Với WebSocket Servlet/STOMP, tránh để việc đóng hàng loạt socket giữ một lock toàn cục hoặc làm chậm event listener xử lý các session khác.
+Do not block the event loop in reactive applications. With Servlet/STOMP WebSockets, avoid letting bulk socket closures hold a global lock or stall the event listener handling other sessions.
 
-## 8. Cleanup idempotent và tránh rò rỉ registry
+## 8. Idempotent Cleanup and Preventing Registry Leaks
 
-Sự kiện session destroyed và WebSocket disconnect có thể đến gần như đồng thời. Ví dụ, browser đã đóng tab ngay trước khi session hết hạn. Listener có thể nhận event sau khi connection đã được gỡ khỏi registry.
+Session destruction events and WebSocket disconnects can arrive almost simultaneously. For instance, the browser closed the tab right before the session expired. The listener may receive the event after the connection has already been removed from the registry.
 
-Vì vậy:
+Therefore:
 
-- `unregister` phải an toàn nếu connection đã bị xóa.
-- `closeByHttpSessionId` phải chấp nhận session ID không còn trong registry.
-- Chỉ đóng socket còn mở.
-- Xóa mapping ở cả hai chiều.
-- Không giữ reference tới WebSocketSession sau khi disconnect.
-- Có timeout hoặc reconciliation để phát hiện mapping mồ côi nếu event bị mất.
+- `unregister` must be safe if the connection was already removed.
+- `closeByHttpSessionId` must tolerate a session ID no longer in the registry.
+- Only close sockets that are still open.
+- Clean up mappings in both directions.
+- Do not retain references to `WebSocketSession` after disconnect.
+- Have timeouts or reconciliation to catch orphaned mappings if events are lost.
 
-Một triển khai nên xử lý các thao tác lặp mà không phát sinh lỗi nghiêm trọng. Event trùng hoặc disconnect lặp không được làm dừng listener thread hay ngăn cleanup các connection còn lại.
+An implementation should handle repeated operations without throwing critical errors. Duplicate events or repeated disconnects must not halt the listener thread or block cleanup of remaining connections.
 
-Đừng chỉ xóa map session-to-socket mà quên map socket-to-session; điều đó tạo memory leak. Ngược lại, không giữ session ID trong một map không giới hạn thời gian nếu socket đã đóng.
+Do not clear only the session-to-socket map while forgetting the socket-to-session map; that causes a memory leak. Conversely, do not retain session IDs in an unbounded map once sockets have closed.
 
-## 9. Multi-instance: event phải đến đúng node đang giữ socket
+## 9. Multi-Instance: Events Must Reach the Node Holding the Socket
 
-Trong hệ thống nhiều instance, WebSocket connection thường được giữ trong memory của node đã nhận handshake. Session có thể được lưu ở Redis/JDBC dùng chung, nhưng registry socket cục bộ không tự chia sẻ giữa các JVM.
+In multi-instance systems, a WebSocket connection is usually held in memory on the node that received the handshake. Sessions may be stored in shared Redis/JDBC, yet the local socket registry is not automatically shared across JVMs.
 
-Ví dụ:
+For example:
 
-- Handshake của Alice đến node A; socket được giữ trong memory A.
-- Request logout đến node B.
-- B xóa session khỏi Redis.
-- B nhận `SessionDeletedEvent`, nhưng socket của Alice nằm ở A.
+- Alice's handshake hits node A; the socket lives in A's memory.
+- Her logout request hits node B.
+- B deletes the session from Redis.
+- B receives `SessionDeletedEvent`, yet Alice's socket lives on A.
 
-Nếu event chỉ được publish trong ApplicationContext của B, listener ở B không thể đóng socket đang nằm ở A. Cần một cơ chế phân phối thông báo tới node A hoặc một registry/command channel phân tán.
+If the event is only published within B's `ApplicationContext`, a listener on B cannot close a socket residing on A. You need a mechanism to deliver notifications to node A or a distributed registry/command channel.
 
-Các cách triển khai:
+Implementation approaches:
 
-1. **Event broadcast qua Redis Pub/Sub hoặc message broker:** mọi node đang giữ WebSocket subscribe cùng topic và lọc theo session ID.
-2. **Registry phân tán có owner node:** lưu mapping session ID → node ID; khi session destroyed, gửi lệnh close tới node sở hữu socket.
-3. **WebSocket gateway chuyên biệt:** gateway quản lý connection và nhận lệnh revoke từ dịch vụ session/authentication.
+1. **Event broadcast via Redis Pub/Sub or message broker:** every node holding WebSockets subscribes to the same topic and filters by session ID.
+2. **Distributed registry with owner node:** store a `session ID -> node ID` mapping; when the session is destroyed, send a close command to the node owning the socket.
+3. **Dedicated WebSocket gateway:** the gateway manages connections and receives revocation commands from the session/authentication service.
 
-Nếu dùng Spring Session Redis, keyspace notification có thể được nhiều instance subscribe, tùy cấu hình listener container và Redis deployment. Nhưng không mặc định mọi loại event hoặc mọi topology đều broadcast đúng một lần tới mọi node. Kiểm tra bằng integration test qua ít nhất hai JVM.
+If using Spring Session Redis, keyspace notifications can be subscribed to by multiple instances depending on the listener container configuration and Redis deployment. However, do not assume every event type or every topology broadcasts reliably to every node. Verify with integration tests across at least two JVMs.
 
-Với JDBC, event phát từ cleanup task trên một node có thể chỉ nằm trong context node đó. Nếu socket nằm ở node khác, cần event bus/notification riêng hoặc cơ chế khác để truyền lệnh. Không dựa vào sticky session: logout request và WebSocket connection có thể được xử lý ở các node khác nhau.
+With JDBC, events emitted from a cleanup task on one node may stay solely within that node's context. If sockets reside on other nodes, a separate event bus/notification or another mechanism is required to relay the command. Do not rely on sticky sessions: logout requests and WebSocket connections can still be processed on different nodes.
 
-## 10. Session hết hạn không đồng nghĩa socket tự timeout
+## 10. Session Expiration Does Not Mean the Socket Times Out Automatically
 
-WebSocket connection không tự động đóng chỉ vì cookie session hết hạn. Sau handshake, browser không gửi lại cookie cho mỗi frame như HTTP request thông thường. Nếu không có cơ chế lifecycle, kết nối có thể tồn tại vượt quá idle timeout của HTTP session.
+A WebSocket connection does not automatically close merely because the session cookie expired. After the handshake, the browser does not resend cookies on every frame like standard HTTP requests. Without a lifecycle mechanism, a connection can outlive the HTTP session's idle timeout.
 
-Một số tích hợp Spring Session cập nhật lastAccessTime khi nhận WebSocket message. Khi đó hoạt động trên socket có thể giữ session sống lâu hơn; cần xác định chính sách mong muốn:
+Some Spring Session integrations update `lastAccessTime` when WebSocket messages arrive. In that case, socket activity can keep the session alive longer; define the desired policy clearly:
 
-- Nếu message WebSocket được coi là hoạt động của người dùng, cập nhật lastAccessTime có thể phù hợp.
-- Nếu chỉ heartbeat kỹ thuật được gửi định kỳ, không nên mặc định heartbeat giữ đăng nhập vô thời hạn.
-- Nếu chính sách yêu cầu session hết hạn theo hoạt động HTTP, cần phân biệt heartbeat với thao tác nghiệp vụ.
-- Nếu session bị thu hồi chủ động, socket phải đóng theo event/command, bất kể heartbeat gần nhất.
+- If WebSocket messages count as user activity, updating `lastAccessTime` may be appropriate.
+- If only technical heartbeats are sent periodically, do not let heartbeats keep login alive indefinitely by default.
+- If policy requires sessions to expire based on HTTP activity, separate heartbeats from business operations.
+- If a session is actively revoked, the socket must close via event/command regardless of the most recent heartbeat.
 
-Không dùng ping/pong WebSocket làm bằng chứng rằng người dùng vẫn được xác thực hoặc còn quyền. Ping/pong chỉ kiểm tra kết nối ở tầng transport.
+Do not use WebSocket ping/pong as proof that the user is still authenticated or authorized. Ping/pong only checks connectivity at the transport layer.
 
-## 11. SecurityContext và quyền trên message sau handshake
+## 11. SecurityContext and Message Permissions After Handshake
 
-Spring Security thường xác định principal tại handshake. Với STOMP, principal có thể được gắn với WebSocket session và được dùng khi xử lý message. Khi HttpSession bị hủy, không nên giả định principal đã gắn vào socket tự biến mất.
+Spring Security typically resolves the principal at the handshake. With STOMP, the principal can be bound to the WebSocket session and used when processing messages. When `HttpSession` is destroyed, do not assume the principal bound to the socket vanishes on its own.
 
-Đóng socket theo `SessionDestroyedEvent` là một phần của revoke. Ngoài ra, với các thao tác nhạy cảm:
+Closing the socket on `SessionDestroyedEvent` is part of revocation. Additionally, for sensitive operations:
 
-- Kiểm tra quyền tại message authorization layer.
-- Không tin user ID hoặc role do client gửi trong payload.
-- Không dùng một giá trị principal từ handshake làm quyền vĩnh viễn nếu chính sách cho phép thu hồi quyền giữa phiên.
-- Nếu cần, kiểm tra account status/security version trước khi xử lý message nhạy cảm.
-- Sau khi nhận close, client phải dừng gửi message và xóa state UI liên quan.
+- Enforce permissions at the message authorization layer.
+- Do not trust a user ID or role sent by the client in the payload.
+- Do not treat a principal captured at handshake as permanent authority if policy allows mid-session privilege revocation.
+- If needed, check account status/security version before processing sensitive messages.
+- After receiving close, the client must stop sending messages and clear related UI state.
 
-Một request WebSocket message đã bắt đầu xử lý trước event destroy có thể vẫn chạy. Nếu cần ngăn side effect sau thu hồi, kiểm tra trạng thái phiên/quyền tại điểm nghiệp vụ trước khi commit.
+A WebSocket message request that started processing right before the destroy event may still execute. If side effects must be prevented after revocation, check session/permission state at the business boundary before committing.
 
-## 12. Event timing, lỗi và tính nhất quán
+## 12. Event Timing, Errors, and Consistency
 
-`SessionDestroyedEvent` là tín hiệu cleanup, không phải cơ chế giao dịch phân tán. Có thể có độ trễ giữa lúc session bị xóa trong repository và lúc listener đóng socket:
+`SessionDestroyedEvent` is a cleanup signal, not a distributed transaction mechanism. There can be lag between when the session is deleted in the repository and when the listener closes the socket:
 
-- Redis expiration notification có thể đến trễ.
-- JDBC cleanup có thể chạy theo lịch.
-- Message broker có thể retry hoặc tạm thời mất kết nối.
-- Listener có thể lỗi khi socket đã đóng hoặc node đang shutdown.
+- Redis expiration notifications can arrive late.
+- JDBC cleanup may run on a schedule.
+- Message brokers can retry or temporarily lose connectivity.
+- Listeners can encounter errors if the socket already closed or the node is shutting down.
 
-Thiết kế nên chấp nhận event có thể lặp, trễ hoặc bị bỏ lỡ trong một số failure mode:
+Designs should tolerate events arriving duplicated, delayed, or missed under some failure modes:
 
-- Listener idempotent.
-- Retry có giới hạn cho lỗi tạm thời.
-- Metric cho số event nhận, số socket đóng, lỗi close và độ trễ xử lý.
-- Reconciliation định kỳ cho mapping socket mồ côi.
-- Heartbeat/idle timeout ở tầng WebSocket để giải phóng kết nối mất chủ.
-- Kiểm tra quyền tại message handler đối với thao tác nhạy cảm.
+- Idempotent listeners.
+- Bounded retries for transient errors.
+- Metrics for events received, sockets closed, close errors, and processing latency.
+- Periodic reconciliation for orphaned socket mappings.
+- Heartbeats/idle timeouts at the WebSocket layer to release abandoned connections.
+- Permission checks in message handlers for sensitive operations.
 
-Không dùng event listener làm nơi duy nhất thực hiện side effect nghiệp vụ không thể mất. Nếu việc đóng kết nối phải được theo dõi bền vững, ghi lệnh revoke vào outbox hoặc queue bền vững rồi để worker/node xử lý và xác nhận.
+Do not use an event listener as the sole place to perform critical, non-droppable business side effects. If connection closure must be durably tracked, write the revocation command to an outbox or durable queue and have workers/nodes process and acknowledge it.
 
-## 13. Quan sát và chẩn đoán
+## 13. Observability and Diagnostics
 
-Các metric hữu ích:
+Useful metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Số WebSocket connection đang mở | Theo dõi tài nguyên và phát hiện socket mồ côi |
-| Số connection theo node | Xác định node đang giữ socket |
-| Session destroyed events nhận được | Kiểm tra repository event pipeline |
-| Số socket được đóng sau event | Đo hiệu quả cleanup |
-| Độ trễ từ event đến close | Đánh giá thời gian revoke |
-| Lỗi khi close | Phát hiện transport hoặc concurrency problem |
-| Mapping không có socket tương ứng | Phát hiện registry leak |
-| Event backlog/retry | Phát hiện broker hoặc listener bị nghẽn |
+| Open WebSocket connections | Track resources and detect orphaned sockets |
+| Connections per node | Identify which nodes hold sockets |
+| Session destroyed events received | Verify the repository event pipeline |
+| Sockets closed after event | Measure cleanup effectiveness |
+| Latency from event to close | Evaluate revocation responsiveness |
+| Errors during close | Detect transport or concurrency problems |
+| Mappings without matching sockets | Detect registry leaks |
+| Event backlog/retries | Detect stalled brokers or listeners |
 
-Log nên dùng correlation ID, node ID, event type và số lượng connection bị tác động. Không log session ID, cookie, access token, principal secret hoặc nội dung message riêng tư. Nếu cần nối sự kiện với một người dùng, dùng một định danh audit phù hợp chính sách dữ liệu, không dùng session ID làm metric label.
+Logs should include correlation ID, node ID, event type, and count of affected connections. Never log session IDs, cookies, access tokens, principal secrets, or private message contents. If an event must be tied to a user, use an audit identifier compliant with data policy—never use the session ID as a metric label.
 
-Khi điều tra socket không đóng:
+When investigating a socket that did not close:
 
-1. Xác minh session thực sự đã bị delete/expire trong repository.
-2. Xác minh repository có phát event tương ứng trong cấu hình hiện tại.
-3. Kiểm tra listener có nhận event hay không.
-4. Xác minh registry có mapping đúng giữa HTTP session và socket.
-5. Với nhiều node, xác minh event/close command đến node đang giữ socket.
-6. Kiểm tra lỗi close, executor saturation và mapping cleanup.
+1. Verify the session was actually deleted/expired in the repository.
+2. Verify the repository emits the corresponding event under the current configuration.
+3. Check whether the listener received the event.
+4. Verify the registry holds the correct mapping between HTTP session and socket.
+5. With multiple nodes, verify the event/close command reaches the node holding the socket.
+6. Check close errors, executor saturation, and mapping cleanup.
 
-## 14. Kiểm thử SessionDestroyedEvent và WebSocket cleanup
+## 14. Testing SessionDestroyedEvent and WebSocket Cleanup
 
-Nên có integration test dùng repository thật và WebSocket server thực. Mock event chỉ kiểm tra listener logic, không chứng minh Redis/JDBC phát event đúng hoặc event đi tới node sở hữu socket.
+Write integration tests using a real repository and real WebSocket server. Mocking events only tests listener logic; it does not prove Redis/JDBC emits events properly or that events reach the node owning the socket.
 
-Các kịch bản quan trọng:
+Important scenarios:
 
-1. **Logout:** mở WebSocket bằng session đã xác thực, logout qua HTTP và xác nhận server đóng socket liên kết.
-2. **Expiration:** không hoạt động vượt idle timeout, chờ repository phát event và xác nhận socket đóng.
-3. **Admin revoke:** xóa session theo principal từ node B trong khi WebSocket nằm ở node A; xác nhận A nhận được close command.
-4. **Nhiều socket một session:** mở nhiều kết nối từ cùng HTTP session và xác nhận tất cả đều đóng khi session destroyed.
-5. **Nhiều session một principal:** xóa một session và xác nhận chỉ các socket của session đó bị đóng; các thiết bị/session khác vẫn hoạt động.
-6. **Disconnect trước event:** client đóng socket trước, sau đó event đến; listener không lỗi và registry không rò rỉ.
-7. **Event lặp:** publish/đưa cùng một destroy event nhiều lần; cleanup vẫn idempotent.
-8. **Event trễ hoặc mất:** mô phỏng broker/Redis notification gián đoạn và xác nhận reconciliation/timeout xử lý socket mồ côi.
-9. **Concurrent message:** gửi message cùng lúc với session destroy; xác nhận thao tác nhạy cảm kiểm tra trạng thái trước side effect.
-10. **Node shutdown:** đóng các socket thuộc node trước khi ứng dụng tắt và xóa registry local.
+1. **Logout:** open a WebSocket with an authenticated session, log out over HTTP, and verify the server closes the linked socket.
+2. **Expiration:** remain inactive past the idle timeout, wait for the repository to emit the event, and verify the socket closes.
+3. **Admin revoke:** delete a session by principal from node B while the WebSocket resides on node A; verify A receives the close command.
+4. **Multiple sockets per session:** open multiple connections from the same HTTP session and verify all close when the session is destroyed.
+5. **Multiple sessions per principal:** delete one session and verify only that session's sockets close; other devices/sessions continue working.
+6. **Disconnect before event:** client closes the socket first, then the event arrives; listener does not error and the registry does not leak.
+7. **Duplicate events:** publish/deliver the same destroy event multiple times; cleanup remains idempotent.
+8. **Delayed or lost events:** simulate broker/Redis notification disruption and verify reconciliation/timeout handles orphaned sockets.
+9. **Concurrent messages:** send a message concurrently with session destruction; verify sensitive operations check state before side effects.
+10. **Node shutdown:** close sockets belonging to the node before the application exits and clear the local registry.
 
-Với Redis, kiểm tra keyspace notification và listener container trong môi trường test. Với JDBC, kiểm tra cleanup job và cơ chế phát event; nếu cần đóng socket ở node khác, test cả đường truyền event phân tán. Không dùng Thread.sleep cố định dài để chờ event; dùng latch, polling có timeout hoặc StepVerifier/awaitility phù hợp với loại test.
+With Redis, test keyspace notifications and the listener container in the test environment. With JDBC, test the cleanup job and event emission mechanism; if sockets on another node must close, test the distributed event path as well. Avoid long fixed `Thread.sleep` calls waiting for events; use latches, polling with timeouts, or `StepVerifier`/Awaitility as suited to the test type.
 
-## 15. Các lỗi thường gặp
+## 15. Common Pitfalls
 
-- **Chỉ xóa HttpSession:** WebSocket đã mở có thể tiếp tục tồn tại nếu không có listener/registry liên kết.
-- **Dùng WebSocket session ID để tìm HTTP session:** hai ID có mục đích và vòng đời khác nhau.
-- **Không đăng ký disconnect cleanup:** registry giữ reference tới socket đã đóng.
-- **Chỉ có registry local trong multi-instance:** event ở node B không thể đóng socket nằm trong memory node A.
-- **Giả định event phát đúng thời điểm TTL:** Redis/JDBC expiration detection có thể trễ.
-- **Tắt Redis keyspace notifications:** session có thể hết hạn mà listener không nhận event.
-- **Đóng socket trong khi giữ global lock:** một connection chậm có thể chặn cleanup của các connection khác.
-- **Cho rằng close frame thu hồi request đang chạy:** message handler đã bắt đầu có thể tiếp tục; cần kiểm tra quyền ở điểm nghiệp vụ.
-- **Để heartbeat giữ session sống ngoài ý muốn:** phân biệt traffic kỹ thuật với hoạt động người dùng.
-- **Ghi session ID vào log:** làm lộ định danh có thể dùng để truy cập phiên.
-- **Xem event listener là durable queue:** event có thể trễ, lặp hoặc mất theo failure mode của repository/broker.
+- **Only deleting `HttpSession`:** open WebSockets can persist if there is no linked listener/registry.
+- **Using the WebSocket session ID to look up the HTTP session:** the two IDs have different purposes and lifecycles.
+- **Not registering disconnect cleanup:** the registry retains references to closed sockets.
+- **Local-only registry in multi-instance setups:** events on node B cannot close sockets in node A's memory.
+- **Assuming events fire at the exact TTL instant:** Redis/JDBC expiration detection can lag.
+- **Disabling Redis keyspace notifications:** sessions can expire without listeners receiving events.
+- **Closing sockets while holding a global lock:** one slow connection can block cleanup of others.
+- **Assuming a close frame cancels an in-flight request:** an already-started message handler may keep running; enforce permissions at the business boundary.
+- **Letting heartbeats keep sessions alive unintentionally:** separate technical traffic from user activity.
+- **Writing session IDs to logs:** exposes identifiers usable to hijack sessions.
+- **Treating event listeners as durable queues:** events can be delayed, duplicated, or lost depending on repository/broker failure modes.
 
-## 16. Checklist triển khai
+## 16. Implementation Checklist
 
-Trước khi phát hành, xác nhận:
+Before releasing, confirm:
 
-- [ ] Đã bật Spring Session WebSocket integration phù hợp với phiên bản hoặc có registry tùy chỉnh rõ ràng.
-- [ ] Mỗi WebSocket connection được liên kết với đúng HTTP session ID.
-- [ ] `SessionDestroyedEvent` được xử lý cho cả session deleted và expired.
-- [ ] Redis keyspace notifications hoặc JDBC cleanup/event pipeline được cấu hình và kiểm thử.
-- [ ] Disconnect luôn gỡ mapping khỏi registry.
-- [ ] Destroy listener đóng mọi socket gắn với session và hoạt động idempotent.
-- [ ] Multi-instance event/command đến được node đang giữ socket.
-- [ ] Close không giữ global lock và không block reactive event loop.
-- [ ] Heartbeat không vô tình gia hạn session trái chính sách.
-- [ ] Message handler kiểm tra quyền cho thao tác nhạy cảm.
-- [ ] Có metric cho event, close latency, connection count và registry leak.
-- [ ] Đã kiểm thử logout, expiration, admin revoke, event trễ/lặp và nhiều node.
-- [ ] Log không chứa session ID, cookie hoặc token.
+- [ ] Spring Session WebSocket integration appropriate for your version is enabled, or a clear custom registry is in place.
+- [ ] Every WebSocket connection is linked to the proper HTTP session ID.
+- [ ] `SessionDestroyedEvent` is handled for both deleted and expired sessions.
+- [ ] Redis keyspace notifications or the JDBC cleanup/event pipeline is configured and tested.
+- [ ] Disconnects always remove mappings from the registry.
+- [ ] The destroy listener closes all sockets bound to the session and operates idempotently.
+- [ ] Multi-instance events/commands reach the node holding the socket.
+- [ ] Closing does not hold a global lock and does not block a reactive event loop.
+- [ ] Heartbeats do not inadvertently extend sessions against policy.
+- [ ] Message handlers check permissions for sensitive operations.
+- [ ] Metrics exist for events, close latency, connection counts, and registry leaks.
+- [ ] Logout, expiration, admin revocation, delayed/duplicate events, and multi-node setups have been tested.
+- [ ] Logs contain no session IDs, cookies, or tokens.
 
-## 17. Tự kiểm tra kiến thức
+## 17. Self-Check Knowledge
 
-Bạn đã nắm được bài học nếu có thể trả lời:
+You have mastered this lesson if you can answer:
 
-- Vì sao xóa session không tự đóng một WebSocket đã mở?
-- `SessionDestroyedEvent` khác `SessionDeletedEvent` và `SessionExpiredEvent` như thế nào?
-- Vì sao cần ánh xạ HTTP session ID sang WebSocket connection ID?
-- Spring Session WebSocket integration hỗ trợ theo dõi và đóng socket ra sao?
-- Redis keyspace notification và JDBC cleanup ảnh hưởng thời điểm phát event như thế nào?
-- Vì sao listener local ở node B không thể tự đóng socket nằm trong node A?
-- Vì sao cleanup phải idempotent và gỡ mapping khi disconnect?
-- Vì sao close socket không dừng message handler đã chạy?
-- Cần kiểm thử gì để xác nhận logout hoặc expiration đóng đúng socket trên nhiều instance?
+- Why does deleting a session not automatically close an open WebSocket?
+- How does `SessionDestroyedEvent` differ from `SessionDeletedEvent` and `SessionExpiredEvent`?
+- Why is it necessary to map HTTP session IDs to WebSocket connection IDs?
+- How does Spring Session WebSocket integration help track and close sockets?
+- How do Redis keyspace notifications and JDBC cleanup affect when events are emitted?
+- Why can a local listener on node B not directly close a socket residing on node A?
+- Why must cleanup be idempotent and remove mappings on disconnect?
+- Why does closing a socket not halt an already-running message handler?
+- What must be tested to confirm logout or expiration closes the right sockets across multiple instances?
 
-`SessionDestroyedEvent` cung cấp tín hiệu để ứng dụng dọn các tài nguyên gắn với một session đã kết thúc. Để đóng WebSocket đúng, cần liên kết connection với HTTP session, nhận event từ repository, định tuyến việc đóng tới node đang giữ socket và dọn registry an toàn khi các sự kiện đến trễ hoặc lặp. Spring Session có tích hợp WebSocket hỗ trợ nhiều phần của quy trình; hãy dùng đúng API của phiên bản dự án và kiểm thử event propagation trên topology thực tế thay vì giả định xóa session sẽ tự đóng mọi socket.
+`SessionDestroyedEvent` provides the signal for an application to clean up resources tied to a terminated session. To close WebSockets properly, link connections to the HTTP session, receive repository events, route close actions to the node holding the socket, and clean up the registry safely when events arrive late or duplicated. Spring Session's WebSocket integration handles many parts of this workflow; use the API matching your project's version and test event propagation across your actual topology instead of assuming deleting a session automatically closes every socket.

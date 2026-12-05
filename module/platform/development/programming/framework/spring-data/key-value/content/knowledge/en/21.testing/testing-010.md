@@ -1,67 +1,67 @@
-# Tái hiện mất cập nhật và điều kiện tranh chấp bằng nhiều luồng
+# Reproducing Lost Updates and Race Conditions with Multiple Threads
 
-Map adapter của Spring Data KeyValue có thể dùng ConcurrentHashMap để bảo vệ các thao tác Map riêng lẻ trước truy cập đồng thời. Điều đó không làm cho một chuỗi nghiệp vụ gồm đọc, tính toán rồi ghi trở thành nguyên tử. Hai luồng vẫn có thể đọc cùng một giá trị cũ, cùng tính ra kết quả mới và lần lượt ghi đè lên nhau. Đây là tình huống mất cập nhật (lost update).
+The Spring Data KeyValue Map adapter can use ConcurrentHashMap to protect individual Map operations from concurrent access. That does not make a business sequence consisting of reading, computing, and then writing atomic. Two threads can still read the same stale value, compute new results, and sequentially overwrite each other. This is a lost update scenario.
 
-Một dạng tranh chấp khác xuất hiện khi ứng dụng kiểm tra ID chưa tồn tại rồi mới insert. Nếu hai luồng cùng kiểm tra trước khi một luồng ghi, cả hai có thể cùng thấy ID đang trống. Đây là lỗi check-then-act, còn gọi là time-of-check to time-of-use (TOCTOU).
+Another race condition appears when the application checks that an ID does not exist before inserting. If two threads both check before either writes, both can observe the ID as unused. This is a check-then-act bug, also known as time-of-check to time-of-use (TOCTOU).
 
-Có thể tái hiện hai tình huống bằng nhiều luồng và công cụ đồng bộ của Java như CountDownLatch hoặc CyclicBarrier. Các test nên điều khiển thứ tự interleaving một cách tường minh thay vì dựa vào Thread.sleep(), vì sleep chỉ làm thay đổi xác suất xảy ra race và khiến test thiếu ổn định.
+Both scenarios can be reproduced using multiple threads and Java synchronization utilities such as CountDownLatch or CyclicBarrier. Tests should control interleaving order explicitly rather than relying on Thread.sleep(), since sleeping only alters race probabilities and makes tests flaky.
 
-## 1. Phân biệt thread-safe với atomic nghiệp vụ
+## 1. Distinguishing Thread-Safety from Business Atomicity
 
-MapKeyValueAdapter với cấu hình mặc định sử dụng ConcurrentHashMap làm Map nền. Điều này giúp các thao tác như get, put, remove hoặc containsKey hoạt động an toàn theo hợp đồng của Map đồng thời. Nếu ứng dụng truyền một Map tùy chỉnh không hỗ trợ truy cập đồng thời, không thể mặc định có cùng bảo đảm này.
+By default, MapKeyValueAdapter uses ConcurrentHashMap as its backing Map. This allows operations such as get, put, remove, or containsKey to execute safely under the concurrent Map contract. If the application supplies a custom Map that does not support concurrent access, the same guarantee cannot be assumed.
 
-Nhưng một nghiệp vụ thường gồm nhiều thao tác:
+However, a business operation often consists of multiple steps:
 
 ~~~text
-Đọc giá trị hiện tại
+Read current value
        |
        v
-Tính giá trị mới
+Compute new value
        |
        v
-Ghi giá trị mới
+Write new value
 ~~~
 
-Nếu hai luồng chạy xen kẽ, cả hai có thể đọc cùng một giá trị trước khi một trong hai ghi. Mỗi thao tác Map riêng lẻ vẫn thread-safe, nhưng toàn bộ chuỗi không nguyên tử.
+If two threads interleave, both can read the same value before either writes. Each individual Map operation remains thread-safe, yet the overall sequence is not atomic.
 
-Ví dụ bộ đếm ban đầu bằng 0:
+Example of a counter starting at 0:
 
 ~~~text
-Thread A đọc 0             Thread B đọc 0
+Thread A reads 0           Thread B reads 0
       |                          |
       v                          v
-Tính 0 + 1 = 1             Tính 0 + 1 = 1
+Computes 0 + 1 = 1         Computes 0 + 1 = 1
       |                          |
       v                          v
-Ghi 1                      Ghi 1
+Writes 1                   Writes 1
       \                          /
        \                        /
         v                      v
-             Giá trị cuối = 1
+              Final value = 1
 ~~~
 
-Hai lần tăng đã được yêu cầu nhưng giá trị chỉ tăng một đơn vị. Một cập nhật đã bị mất.
+Two increments were requested, yet the value only increased by one. One update was lost.
 
-Các khái niệm cần phân biệt:
+Concepts to distinguish:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Thread-safe operation | Một thao tác đơn lẻ có thể được gọi đồng thời mà không phá vỡ cấu trúc nội bộ |
-| Atomic operation | Thao tác được quan sát như một bước không thể bị xen vào giữa |
-| Atomic read-modify-write | Đọc, tính toán và ghi được thực hiện như một đơn vị nguyên tử |
-| Isolation | Một thao tác hoặc test không bị trạng thái đồng thời khác làm sai kết quả quan sát |
-| Lost update | Một lần ghi dựa trên dữ liệu cũ ghi đè kết quả của lần cập nhật khác |
-| TOCTOU | Điều kiện được kiểm tra và hành động dựa trên điều kiện đó bị tách rời, tạo cửa sổ cho luồng khác xen vào |
+| Thread-safe operation | A single operation can be invoked concurrently without corrupting internal structure |
+| Atomic operation | An operation observed as an indivisible step that cannot be interleaved |
+| Atomic read-modify-write | Reading, computing, and writing executed as a single atomic unit |
+| Isolation | One operation or test is not skewed by other concurrent state |
+| Lost update | A write based on stale data overwrites the result of another update |
+| TOCTOU | Checking a condition and acting on it are separated, creating a window for another thread to interleave |
 
-## 2. Vì sao ConcurrentHashMap không tự ngăn lost update?
+## 2. Why Does ConcurrentHashMap Not Automatically Prevent Lost Updates?
 
-Giả sử store đang giữ:
+Suppose the store holds:
 
 ~~~java
 Map<String, Counter> counters = new ConcurrentHashMap<>();
 ~~~
 
-Đoạn code sau có thể mất cập nhật:
+The following code can lose updates:
 
 ~~~java
 Counter current = counters.get("C-1");
@@ -69,21 +69,21 @@ int nextValue = current.getValue() + 1;
 counters.put("C-1", new Counter("C-1", nextValue));
 ~~~
 
-ConcurrentHashMap bảo vệ lời gọi get và put riêng lẻ. Hai lời gọi không được gộp thành một transaction. Luồng khác có thể chạy sau get nhưng trước put.
+ConcurrentHashMap protects individual get and put calls. The two calls are not combined into a single transaction. Another thread can run after get and before put.
 
-Trong Spring Data KeyValue, cùng vấn đề có thể xuất hiện ở luồng:
+In Spring Data KeyValue, the same issue can arise in this flow:
 
-1. Gọi KeyValueOperations.findById để đọc entity.
-2. Tính trạng thái mới trong service.
-3. Gọi KeyValueOperations.update để ghi entity.
+1. Call KeyValueOperations.findById to read the entity.
+2. Compute the new state in the service.
+3. Call KeyValueOperations.update to write the entity.
 
-Repository hoặc template giúp chuẩn hóa API truy cập dữ liệu; chúng không mặc định biến một chuỗi read-modify-write thành thao tác nguyên tử trên Map adapter.
+Repositories or templates standardize the data-access API; they do not automatically turn a read-modify-write sequence into an atomic operation on the Map adapter.
 
-Một điểm riêng của Map adapter là nó thường giữ object reference trực tiếp. Hai lần đọc cùng một ID có thể trả về cùng instance đang được Map giữ. Nếu hai luồng sửa trực tiếp field trên cùng object, chương trình còn có thêm data race trên chính object đó. Test lost update nên chủ động chụp giá trị scalar trước khi đồng bộ và tạo object mới để ghi, qua đó làm rõ tình huống read-modify-write bị mất cập nhật.
+A specific detail of the Map adapter is that it typically holds object references directly. Two reads of the same ID can return the exact same instance held by the Map. If two threads mutate fields directly on that same object, the program also suffers a data race on the object itself. Lost-update tests should capture scalar values before synchronization and instantiate a new object when writing, isolating the lost-update read-modify-write scenario clearly.
 
-## 3. Chuẩn bị entity Counter
+## 3. Preparing the Counter Entity
 
-Entity sau lưu một giá trị đếm theo ID:
+The following entity stores a counter value by ID:
 
 ~~~java
 package com.example.keyvalue.counter;
@@ -133,17 +133,17 @@ public interface CounterRepository
 }
 ~~~
 
-Trong các ví dụ tiếp theo, có thể dùng CounterRepository hoặc KeyValueOperations. Để làm rõ hành vi của template, ví dụ integration test sử dụng KeyValueOperations trực tiếp.
+In the following examples, either CounterRepository or KeyValueOperations can be used. To highlight template behavior, the integration test example uses KeyValueOperations directly.
 
-## 4. Tái hiện lost update theo cách xác định
+## 4. Reproducing Lost Updates Deterministically
 
-Một test concurrency tốt cần ép hai luồng đọc xong giá trị cũ trước khi cho phép bất kỳ luồng nào ghi. CountDownLatch phù hợp với việc này:
+A good concurrency test forces both threads to finish reading the old value before allowing either thread to write. CountDownLatch fits this well:
 
-- `bothRead` đếm số luồng đã đọc snapshot.
-- `allowWrites` giữ các luồng lại sau khi đọc.
-- Test chính chờ cả hai luồng đến điểm đồng bộ, sau đó mới mở cổng ghi.
+- `bothRead` counts how many threads have read the snapshot.
+- `allowWrites` holds threads back after reading.
+- The main test waits for both threads to reach the sync point, then opens the write gate.
 
-Nhờ vậy, test không phụ thuộc vào tốc độ máy hoặc Thread.sleep().
+This way, the test does not depend on machine speed or Thread.sleep().
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -227,39 +227,39 @@ class LostUpdateIntegrationTest {
 }
 ~~~
 
-Test này cố ý xác nhận kết quả sai của thao tác read-modify-write không được bảo vệ. Hai luồng cùng đọc giá trị 0, mỗi luồng tạo replacement có giá trị 1, rồi ghi. Kết quả cuối là 1 thay vì 2.
+This test intentionally asserts the incorrect outcome of an unprotected read-modify-write. Both threads read 0, each builds a replacement with value 1, and both write. The final result is 1 instead of 2.
 
-Test chỉ có ý nghĩa khi cả hai luồng dùng cùng một KeyValueOperations và cùng adapter/store. Nếu mỗi luồng nhận một application context hoặc store riêng, chúng không tranh chấp cùng dữ liệu.
-Ví dụ giả định test context đã cấu hình KeyValueOperations với Map adapter và chỉ dùng một store chung cho hai task.
+The test is only meaningful when both threads share the same KeyValueOperations and the same adapter/store. If each thread receives its own application context or store, they do not contend on the same data.
+The example assumes the test context has configured KeyValueOperations with a Map adapter and shares a single store across both tasks.
 
-### Vì sao tạo replacement object mới?
+### Why Create a New Replacement Object?
 
-Map adapter có thể trả về cùng object reference khi đọc. Nếu test chỉ gọi snapshot.setValue(snapshot.getValue() + 1) trên cùng instance, hai luồng có thể đua nhau đọc và ghi field của cùng object. Kết quả khi đó phụ thuộc thêm vào data race trên field.
+The Map adapter may return the same object reference on reads. If the test merely called `snapshot.setValue(snapshot.getValue() + 1)` on the same instance, both threads would race reading and writing the same object's field. The outcome would then also depend on a field-level data race.
 
-Trong test trên, mỗi luồng đọc một giá trị int vào biến cục bộ trước khi chờ. Sau khi được mở cổng, mỗi luồng tạo một Counter mới và ghi lại cùng ID. Điều này cô lập đúng cửa sổ lost update ở mức read-modify-write.
+In the test above, each thread reads an int value into a local variable before waiting. Once the gate opens, each thread creates a new Counter and writes back to the same ID. This cleanly isolates the lost-update window at the read-modify-write level.
 
-### Không dùng sleep để ép race
+### Do Not Use Sleep to Force a Race
 
-Đoạn sau không bảo đảm hai luồng cùng đọc giá trị cũ:
+The following does not guarantee both threads read the old value:
 
 ~~~java
 Thread.sleep(100);
 ~~~
 
-Một máy nhanh hoặc chậm, tải hệ thống khác nhau hay lịch chạy thread khác nhau có thể làm test lúc PASS lúc FAIL. CountDownLatch và CyclicBarrier biểu diễn trực tiếp điều kiện đồng bộ mà test cần.
+Faster or slower machines, varying system load, or different thread scheduling can cause the test to randomly PASS or FAIL. CountDownLatch and CyclicBarrier directly express the synchronization condition the test requires.
 
-## 5. Tái hiện race condition kiểu check-then-put
+## 5. Reproducing a Check-Then-Put Race Condition
 
-Một thao tác tạo mới thường có ý định:
+A creation operation often intends:
 
 ~~~text
-Nếu ID chưa tồn tại:
-    ghi entity
-Ngược lại:
-    báo duplicate
+If ID does not exist:
+    write entity
+Else:
+    report duplicate
 ~~~
 
-Nếu bước kiểm tra và bước ghi là hai thao tác độc lập, hai luồng có thể cùng nhìn thấy ID chưa tồn tại:
+If the check step and write step are two independent operations, two threads can both see the ID as missing:
 
 ~~~text
 Thread A: contains(id) -> false
@@ -268,9 +268,9 @@ Thread A: put(id, A)
 Thread B: put(id, B)
 ~~~
 
-Map cuối cùng chỉ có một entry tại ID đó, nhưng cả hai luồng đều có thể đã quyết định rằng ID còn trống. Giá trị ghi sau có thể thay thế giá trị ghi trước.
+The Map ends up with only one entry at that ID, yet both threads may have concluded the ID was free. The later write can replace the earlier write.
 
-Test dưới đây tạo một cửa đồng bộ ngay sau bước kiểm tra. Nó mô phỏng chính xác cửa sổ TOCTOU của chuỗi contains rồi put:
+The test below places a synchronization gate right after the check step. It accurately simulates the TOCTOU window of a contains-then-put sequence:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -337,27 +337,27 @@ class CheckThenPutRaceTest {
 }
 ~~~
 
-Hai future đều trả về true vì cả hai luồng đã kiểm tra trước khi bất kỳ luồng nào ghi. Sau đó hai lần put cùng khóa được thực hiện; Map chỉ giữ một entry và giá trị cuối phụ thuộc thứ tự ghi.
+Both futures return true because both threads checked before either wrote. Two puts to the same key then execute; the Map keeps only one entry, and the final value depends on write order.
 
-Test này cố ý mô phỏng phần primitive contains/put để điều khiển interleaving. Nó chứng minh rằng hai thao tác riêng lẻ không tạo thành một thao tác insert-if-absent nguyên tử. Khi cần kiểm tra trực tiếp đường đi qua KeyValueTemplate.insert, có thể dùng adapter test double chặn sau contains, hoặc viết test integration cạnh tranh nhiều lần và xác minh hợp đồng của adapter. Không nên kết luận một test stress không tái hiện được race đồng nghĩa chuỗi thao tác đã nguyên tử.
+This test intentionally exercises the contains/put primitives to control interleaving. It proves that two separate operations do not form an atomic insert-if-absent operation. When testing the `KeyValueTemplate.insert` path directly, you can use an adapter test double that pauses after contains, or write a contended integration test repeated multiple times and verify the adapter's contract. Never conclude that a sequence is atomic just because a stress test failed to reproduce the race.
 
-## 6. Vì sao unique ID không giải quyết mọi race?
+## 6. Why Unique IDs Do Not Solve Every Race
 
-Tạo ID ngẫu nhiên hoặc UUID giảm nguy cơ hai request hợp lệ chọn cùng một khóa. Tuy nhiên, nếu nghiệp vụ yêu cầu một mã do người dùng chọn phải duy nhất, ID ngẫu nhiên không thay thế kiểm tra uniqueness.
+Generating random IDs or UUIDs reduces the chance that two valid requests pick the same key. However, if business rules require a user-chosen code to be unique, random IDs cannot replace uniqueness checks.
 
-Ví dụ:
+For example:
 
-- Hai request cùng tạo mã sản phẩm SKU-100.
-- Cả hai kiểm tra keyspace chưa có SKU-100.
-- Cả hai cùng ghi.
+- Two requests both create product code SKU-100.
+- Both verify the keyspace does not contain SKU-100 yet.
+- Both write.
 
-Nếu backend chỉ cung cấp check rồi put, cả hai có thể cùng nghĩ mình tạo thành công. Dùng khóa duy nhất chỉ giải quyết va chạm do ID được sinh độc lập; nó không giải quyết tranh chấp trên cùng một ID nghiệp vụ.
+If the backend only provides check-then-put, both can believe they succeeded. Using unique keys only prevents collisions between independently generated IDs; it does not resolve contention on the same business ID.
 
-Đối với query, unique ID cũng không cô lập các test hoặc request khỏi dữ liệu khác trong cùng keyspace. Một query findAll vẫn có thể nhìn thấy mọi entry.
+For queries, unique IDs also do not isolate tests or requests from other data in the same keyspace. A `findAll` query can still see every entry.
 
-## 7. Race condition khi sửa trực tiếp object reference
+## 7. Race Conditions When Mutating Object References Directly
 
-MapKeyValueAdapter thường lưu object reference. Nếu hai luồng đọc cùng một Counter và sửa trực tiếp:
+MapKeyValueAdapter typically stores object references. If two threads read the same Counter and mutate it directly:
 
 ~~~java
 Counter counter = operations.findById("C-1", Counter.class)
@@ -367,20 +367,20 @@ counter.setValue(counter.getValue() + 1);
 operations.update("C-1", counter);
 ~~~
 
-Hai luồng có thể cùng truy cập field value trên cùng instance. Trường value kiểu int không phải volatile và phép cộng không phải atomic. Việc Map bên ngoài là ConcurrentHashMap không làm các field trong Counter trở thành thread-safe.
+Both threads can access the `value` field on the same instance simultaneously. The `int` field `value` is not volatile and addition is not atomic. The outer Map being a ConcurrentHashMap does not make fields inside Counter thread-safe.
 
-Các cách giảm rủi ro:
+Ways to reduce risk:
 
-- Dùng immutable entity hoặc tạo replacement object thay vì mutate object đang được chia sẻ.
-- Không giữ entity mutable trong nhiều thread nếu không có quy tắc đồng bộ.
-- Đóng gói read-modify-write trong một primitive atomic của store.
-- Dùng version check hoặc compare-and-set nếu adapter hỗ trợ.
+- Use immutable entities or create replacement objects instead of mutating shared objects.
+- Do not hold mutable entities across threads without synchronization rules.
+- Encapsulate read-modify-write in an atomic store primitive.
+- Use version checks or compare-and-set if supported by the adapter.
 
-Tạo replacement object giúp tránh data race trên object cũ, nhưng tự nó không ngăn lost update. Nếu hai thread cùng đọc snapshot 0 rồi cùng ghi replacement 1, vẫn mất một cập nhật.
+Creating a replacement object avoids data races on the old object, but does not prevent lost updates by itself. If two threads both read snapshot 0 and write replacement 1, one update is still lost.
 
-## 8. Giải pháp trong một JVM: khóa toàn bộ read-modify-write
+## 8. Single-JVM Solution: Locking the Entire Read-Modify-Write
 
-Nếu ứng dụng chỉ chạy một instance và tất cả luồng cập nhật đều đi qua cùng service instance, có thể dùng synchronized hoặc Lock để bảo vệ toàn bộ chuỗi đọc, tính toán và ghi.
+If the application runs as a single instance and all update paths go through the same service instance, you can use synchronized or a Lock to guard the entire read, compute, and write sequence.
 
 ~~~java
 package com.example.keyvalue.counter;
@@ -413,24 +413,24 @@ public class CounterService {
 }
 ~~~
 
-Khóa phải bao trùm cả thao tác đọc và ghi. Nếu chỉ khóa lời gọi update, hai luồng vẫn có thể cùng đọc giá trị cũ trước khi lấy khóa.
+The lock must span both the read and the write. If only the update call is locked, two threads can still read the same old value before acquiring the lock.
 
-Ví dụ trên dùng một lock chung cho mọi counter. Nếu có nhiều ID độc lập và tải cao, có thể cần chiến lược khóa theo ID; khi đó phải quản lý vòng đời lock để không tạo một Map lock tăng vô hạn.
+The example above uses one shared lock for all counters. If there are many independent IDs under high load, a per-ID locking strategy may be needed; in that case, manage lock lifecycles carefully so you do not create an unboundedly growing Map of locks.
 
-Giới hạn của synchronized:
+Limitations of synchronized:
 
-- Chỉ đồng bộ các luồng dùng cùng monitor trong cùng JVM.
-- Không bảo vệ trước một service instance khác hoặc một tiến trình khác.
-- Không bảo vệ nếu có code khác ghi trực tiếp qua KeyValueOperations mà bỏ qua CounterService.
-- Không cung cấp transaction bền vững hoặc rollback.
+- Only synchronizes threads sharing the same monitor within the same JVM.
+- Does not protect against another service instance or another process.
+- Does not protect if other code writes directly via KeyValueOperations bypassing CounterService.
+- Does not provide durable transactions or rollback.
 
-Vì vậy, đây là biện pháp phù hợp cho một ứng dụng đơn tiến trình với một đường ghi được kiểm soát, không phải cơ chế khóa phân tán.
+Therefore, this is suitable for a single-process application with a controlled write path, not a distributed locking mechanism.
 
-## 9. Dùng primitive atomic của backend
+## 9. Using Atomic Backend Primitives
 
-Nếu backend có thao tác atomic như increment, compare-and-set hoặc put-if-absent, nên đóng gói thao tác đó ở adapter hoặc một port hạ tầng chuyên biệt.
+If the backend offers atomic operations such as increment, compare-and-set, or put-if-absent, encapsulate those operations in the adapter or a dedicated infrastructure port.
 
-Ví dụ contract theo khả năng:
+Example capability contract:
 
 ~~~java
 public interface AtomicCounterStore {
@@ -445,7 +445,7 @@ public interface AtomicCounterStore {
 }
 ~~~
 
-Service chỉ yêu cầu một thao tác nghiệp vụ atomic:
+The service simply requests one atomic business operation:
 
 ~~~java
 public int increment(String id) {
@@ -453,7 +453,7 @@ public int increment(String id) {
 }
 ~~~
 
-Implementation phải dùng primitive mà backend thật sự bảo đảm nguyên tử. Ví dụ với một ConcurrentMap chuyên dụng:
+The implementation must use a primitive that the backend genuinely guarantees to be atomic. Example with a dedicated ConcurrentMap:
 
 ~~~java
 import java.util.concurrent.ConcurrentHashMap;
@@ -472,57 +472,57 @@ public int increment(String id) {
 }
 ~~~
 
-Đây là ví dụ cho một store chuyên dụng, không phải API mà KeyValueOperations hoặc MapKeyValueAdapter tự cung cấp. Nếu dùng Redis, database hoặc backend khác, implementation cần gọi lệnh atomic/transaction phù hợp của hệ thống đó.
+This is an example for a dedicated store, not an API provided out of the box by KeyValueOperations or MapKeyValueAdapter. If using Redis, a database, or another backend, the implementation must call that system's appropriate atomic/transaction command.
 
-Đừng giả định có thể lấy Map nội bộ của MapKeyValueAdapter rồi gọi compute trên mọi keyspace. Hợp đồng KeyValueAdapter không cung cấp một phương thức atomic read-modify-write tổng quát.
+Do not assume you can grab MapKeyValueAdapter's internal Map and call compute across arbitrary keyspaces. The KeyValueAdapter contract does not provide a general atomic read-modify-write method.
 
-## 10. Optimistic locking và version
+## 10. Optimistic Locking and Versions
 
-Một chiến lược khác là optimistic locking: mỗi entity mang version; cập nhật chỉ thành công nếu version hiện tại ở store vẫn bằng version mà caller đã đọc.
+Another strategy is optimistic locking: each entity carries a version; an update succeeds only if the current version in the store still equals the version the caller read.
 
-Luồng mong muốn:
+Desired flow:
 
 ~~~text
-Đọc entity có version 5
+Read entity with version 5
         |
         v
-Tính giá trị mới, version dự kiến 5
+Compute new value, expected version 5
         |
         v
-UPDATE nếu version vẫn là 5
+UPDATE if version is still 5
         |
     +---+---+
     |       |
     v       v
-  Thành   Conflict:
-  công    đã có luồng ghi trước
+ Success  Conflict:
+          another thread wrote first
 ~~~
 
-Để bảo vệ lost update, kiểm tra version và ghi giá trị mới phải là một thao tác có điều kiện nguyên tử ở backend. Chỉ thêm field @Version vào entity không tự đảm bảo adapter thực hiện compare-and-set.
+To prevent lost updates, checking the version and writing the new value must be a single atomic conditional operation in the backend. Merely adding an `@Version` field to an entity does not guarantee the adapter executes compare-and-set.
 
-Trước khi dựa vào optimistic locking, xác minh:
+Before relying on optimistic locking, verify:
 
-- Adapter có hỗ trợ versioning hay không.
-- Version được khởi tạo và tăng ở thời điểm nào.
-- Backend có thể kiểm tra version cũ và ghi version mới nguyên tử không.
-- Xung đột được chuyển thành exception nào.
-- Service có retry hay trả lỗi conflict cho caller.
+- Whether the adapter supports versioning.
+- When the version is initialized and incremented.
+- Whether the backend can atomically check the old version and write the new version.
+- Which exception conflicts are translated into.
+- Whether the service retries or returns a conflict error to the caller.
 
-Map adapter mặc định không nên được xem là một hệ thống optimistic locking chỉ vì entity có @Version. Cần có implementation hoặc cơ chế bổ sung thực sự bảo vệ thao tác cập nhật có điều kiện.
+The default Map adapter should not be treated as an optimistic locking system simply because an entity has `@Version`. An implementation or additional mechanism that genuinely guards conditional updates is required.
 
-## 11. Không nhầm repository save với atomic update
+## 11. Do Not Confuse Repository Save with Atomic Update
 
-Repository save chọn insert hoặc update dựa trên trạng thái mới của entity theo EntityInformation. Quyết định này giải quyết semantics persistence cơ bản, không giải quyết tranh chấp giữa nhiều thread.
+Repository save chooses insert or update based on entity newness according to EntityInformation. That decision resolves basic persistence semantics, not multi-thread contention.
 
-Ví dụ hai luồng cùng đọc Product, thay đổi hai field khác nhau rồi gọi save. Nếu mỗi luồng ghi một snapshot toàn entity, lần ghi sau có thể ghi đè field mà luồng trước vừa cập nhật. Đây cũng là lost update, dù ID không đổi và cả hai lần save đều thành công.
+For example, two threads read the same Product, modify two different fields, and call save. If each thread writes a full-entity snapshot, the second write can overwrite the field the first thread just updated. This is also a lost update, even though the ID did not change and both saves succeeded.
 
-Nếu ứng dụng chỉ cần thay đổi một field, cân nhắc một thao tác cập nhật field atomic ở backend thay vì đọc toàn entity rồi ghi lại toàn bộ snapshot. Nếu backend không hỗ trợ, dùng lock hoặc cơ chế version có điều kiện.
+If the application only needs to change one field, consider an atomic field-level update operation in the backend instead of reading the whole entity and rewriting the entire snapshot. If the backend does not support it, use locking or conditional versioning.
 
-## 12. Kiểm thử giải pháp đồng bộ
+## 12. Testing the Synchronization Solution
 
-Sau khi thêm cơ chế bảo vệ, cần có test chứng minh kết quả cuối cùng bằng tổng số thao tác đã hoàn thành.
+After adding a protection mechanism, write a test proving the final result equals the total number of completed operations.
 
-Ví dụ với service synchronized, chạy hai luồng tăng cùng counter:
+Example with the synchronized service, running two threads incrementing the same counter:
 
 ~~~java
 @Autowired
@@ -558,118 +558,118 @@ void synchronizedServiceKeepsBothIncrements() throws Exception {
 }
 ~~~
 
-Test này giả định cả hai task gọi cùng một instance CounterService. Nếu test tạo hai service instance riêng, mỗi instance có monitor khác nhau và synchronized không bảo vệ chúng khỏi nhau.
+This test assumes both tasks invoke the same CounterService instance. If the test creates two separate service instances, each has a different monitor and synchronized does not protect them from each other.
 
-Với atomic backend primitive, test tương tự nên gọi nhiều increment đồng thời và xác nhận giá trị cuối bằng tổng số lần gọi thành công. Ngoài giá trị cuối, cần kiểm tra số thao tác thất bại, retry và exception conflict nếu API có các trạng thái đó.
+For atomic backend primitives, similar tests should invoke multiple increments concurrently and assert the final value equals the total successful calls. Beyond the final value, also check failed operation counts, retries, and conflict exceptions if the API exposes those states.
 
-## 13. Kiểm thử tranh chấp với nhiều luồng ổn định
+## 13. Writing Stable Multi-Threaded Contention Tests
 
-Một test concurrency có thể thất bại do timeout hoặc deadlock nếu không quản lý executor và latch cẩn thận. Áp dụng các nguyên tắc:
+A concurrency test can fail with timeouts or deadlocks if executors and latches are not managed carefully. Apply these principles:
 
-1. Dùng CountDownLatch hoặc CyclicBarrier để điều khiển điểm đồng bộ.
-2. Đặt timeout cho await và Future.get để test không treo vô hạn.
-3. Mở latch trong finally để giải phóng thread kể cả khi assertion thất bại.
-4. Gọi shutdownNow và chờ executor kết thúc.
-5. Lấy kết quả Future để exception trong worker thread được ném lại test thread.
-6. Dọn keyspace trước và sau test.
-7. Không chạy song song nhiều test dùng chung keyspace nếu chúng không có isolation.
+1. Use CountDownLatch or CyclicBarrier to control synchronization points.
+2. Set timeouts on await and Future.get so tests never hang indefinitely.
+3. Release latches in finally to unblock threads even if assertions fail.
+4. Call shutdownNow and await executor termination.
+5. Retrieve Future results so exceptions in worker threads are rethrown to the test thread.
+6. Clean up the keyspace before and after tests.
+7. Do not run multiple tests sharing the same keyspace in parallel without isolation.
 
-Nếu muốn kiểm tra nhiều thread hơn, tăng số worker và số vòng lặp, nhưng giữ nguyên cách đồng bộ rõ ràng. Test stress bổ sung bằng chứng về khả năng chịu tải; test có barrier vẫn hữu ích để tái hiện chính xác interleaving đã biết.
+To test more threads, increase worker counts and iterations while keeping synchronization explicit. Stress tests add evidence of load handling; barrier-based tests remain essential for deterministically reproducing known interleavings.
 
-## 14. Các tình huống tranh chấp khác cần nhận diện
+## 14. Other Race Conditions to Recognize
 
-| Tình huống | Cửa sổ tranh chấp | Hệ quả có thể xảy ra |
+| Scenario | Contention Window | Possible Consequence |
 |---|---|---|
-| Check-then-put | Giữa contains và put | Hai caller cùng nghĩ ID chưa tồn tại |
-| Read-modify-write | Giữa read và update | Mất cập nhật |
-| Delete-then-insert | Giữa delete và insert | Luồng khác đọc trạng thái tạm thời hoặc chiếm ID |
-| Read-then-delete | Giữa read và delete | Xóa object đã được cập nhật bởi luồng khác |
-| Query-then-act | Giữa query điều kiện và hành động | Dữ liệu thay đổi sau khi kiểm tra điều kiện |
-| Shared mutable entity | Trong lúc nhiều thread sửa cùng object | Data race và trạng thái không nhất quán |
+| Check-then-put | Between contains and put | Two callers both think the ID does not exist |
+| Read-modify-write | Between read and update | Lost update |
+| Delete-then-insert | Between delete and insert | Another thread reads transient state or claims the ID |
+| Read-then-delete | Between read and delete | Deletes an object already updated by another thread |
+| Query-then-act | Between conditional query and action | Data changes after checking the condition |
+| Shared mutable entity | While multiple threads mutate the same object | Data race and inconsistent state |
 
-Với mỗi luồng nghiệp vụ, hãy xác định invariant cần giữ và điểm nào phải được thực hiện nguyên tử. Không phải mọi thao tác đều cần lock; chỉ bảo vệ những chuỗi thao tác mà tính đúng đắn phụ thuộc vào việc không có cập nhật xen giữa.
+For each business flow, identify which invariants must hold and which points must execute atomically. Not every operation needs a lock; only protect sequences whose correctness depends on no updates interleaving in between.
 
-## 15. Phạm vi bảo đảm theo loại adapter
+## 15. Scope of Guarantees by Adapter Type
 
-| Cơ chế | Nhiều thread trong một JVM | Nhiều instance/JVM | Ghi chú |
+| Mechanism | Multiple Threads in One JVM | Multiple Instances/JVMs | Notes |
 |---|---|---|---|
-| ConcurrentHashMap | Thao tác Map riêng lẻ an toàn luồng | Không chia sẻ store | Không tự atomic hóa read-modify-write |
-| synchronized trong service | Có, nếu cùng instance/monitor | Không | Mọi đường ghi phải dùng cùng lock |
-| AtomicInteger/ConcurrentMap primitive | Có, trong store đó | Không nếu store không chia sẻ | Atomic theo phạm vi primitive và khóa tương ứng |
-| Distributed lock | Có thể | Có thể | Cần lease, timeout, fencing và xử lý lỗi đúng |
-| Backend transaction/CAS | Theo bảo đảm backend | Theo bảo đảm backend | Phù hợp khi cần cập nhật có điều kiện giữa nhiều instance |
+| ConcurrentHashMap | Individual Map operations are thread-safe | Store is not shared | Does not automatically make read-modify-write atomic |
+| synchronized in service | Yes, if sharing the same instance/monitor | No | Every write path must use the same lock |
+| AtomicInteger/ConcurrentMap primitive | Yes, within that store | No if store is not shared | Atomic within the scope of the primitive and its key |
+| Distributed lock | Possible | Possible | Requires leases, timeouts, fencing, and proper error handling |
+| Backend transaction/CAS | Per backend guarantees | Per backend guarantees | Suitable when conditional updates across instances are needed |
 
-Map adapter là store trong bộ nhớ của một tiến trình. Nếu ứng dụng chạy nhiều replica, mỗi replica thường có Map riêng. Một lock Java trên replica A không ngăn replica B cập nhật dữ liệu của nó; thậm chí hai replica có thể không chia sẻ cùng dataset.
+The Map adapter is an in-memory store for a single process. If an application runs multiple replicas, each replica normally has its own Map. A Java lock on replica A does not stop replica B from updating its data; the two replicas may not even share the same dataset.
 
-Khi cần trạng thái chung giữa nhiều instance, dùng backend chia sẻ có semantics atomic phù hợp. Không cố mở rộng synchronized hoặc static lock thành một cơ chế phân tán.
+When shared state across multiple instances is required, use a shared backend with appropriate atomic semantics. Do not try to stretch synchronized or static locks into a distributed mechanism.
 
-## 16. Các lỗi thường gặp khi viết concurrency test
+## 16. Common Mistakes When Writing Concurrency Tests
 
-### Dùng Thread.sleep để mong race xuất hiện
+### Using Thread.sleep hoping a race appears
 
-Sleep không bảo đảm interleaving. Dùng barrier hoặc latch để ép hai luồng tới cùng điểm.
+Sleep does not guarantee interleaving. Use a barrier or latch to force threads to the same point.
 
-### Chỉ assert rằng không có exception
+### Only asserting that no exception occurred
 
-Hai lần ghi có thể đều thành công nhưng kết quả vẫn mất cập nhật. Hãy assert giá trị cuối và số thao tác đã hoàn thành.
+Both writes can succeed while still losing an update. Assert the final value and the count of completed operations.
 
-### Dùng hai adapter khác nhau trong test lost update
+### Using two different adapters in a lost-update test
 
-Hai adapter có store riêng không tranh chấp cùng dữ liệu. Đảm bảo mọi thread dùng chung adapter/store.
+Two adapters with separate stores do not contend on the same data. Ensure all threads share the same adapter/store.
 
-### Sửa trực tiếp cùng object reference
+### Mutating the same object reference directly
 
-Map adapter có thể trả cùng instance cho nhiều caller. Nếu muốn kiểm tra lost update ở mức read-modify-write, chụp giá trị trước khi đồng bộ và ghi replacement object.
+The Map adapter can return the same instance to multiple callers. To test lost updates at the read-modify-write level, capture values before synchronization and write replacement objects.
 
-### Quên lấy kết quả Future
+### Forgetting to retrieve Future results
 
-Exception trong worker thread có thể không được quan sát nếu test không gọi get hoặc join. Luôn thu kết quả và để lỗi được truyền về test thread.
+Exceptions in worker threads may go unobserved if the test does not call get or join. Always collect results so errors propagate to the test thread.
 
-### Không giải phóng latch khi test lỗi
+### Not releasing latches when a test fails
 
-Một worker có thể bị chờ vô hạn. Đặt timeout và mở latch trong finally.
+A worker thread may block indefinitely. Set timeouts and release latches inside finally.
 
-### Nghĩ ConcurrentHashMap bảo đảm insert duy nhất qua contains rồi put
+### Assuming ConcurrentHashMap guarantees unique inserts via contains then put
 
-Hai thao tác riêng không nguyên tử. Cần putIfAbsent, compute hoặc primitive tương đương, hoặc một cơ chế đồng bộ bao trùm cả chuỗi.
+Two separate operations are not atomic. Use putIfAbsent, compute, an equivalent primitive, or synchronization covering the full sequence.
 
-### Cho rằng @Version tự giải quyết race
+### Assuming @Version solves races automatically
 
-Version chỉ bảo vệ nếu adapter thực thi kiểm tra và cập nhật có điều kiện nguyên tử. Xác minh implementation trước khi dựa vào nó.
+Versions only protect if the adapter enforces atomic conditional checking and updating. Verify the implementation before relying on it.
 
-## 17. Checklist tái hiện và xử lý race condition
+## 17. Checklist for Reproducing and Handling Race Conditions
 
-- [ ] Đã xác định invariant nghiệp vụ cần bảo vệ.
-- [ ] Đã xác định chuỗi thao tác nào phải atomic.
-- [ ] Test dùng chung một adapter/store khi tái hiện tranh chấp.
-- [ ] Test điều khiển interleaving bằng latch hoặc barrier.
-- [ ] Test không dùng sleep làm cơ chế đồng bộ.
-- [ ] Test có timeout cho latch và Future.
-- [ ] Executor được shutdown trong finally.
-- [ ] Exception từ worker thread được truyền về test thread.
-- [ ] Lost update test chụp snapshot trước khi mở cổng ghi.
-- [ ] Check-then-put test xác nhận cả hai luồng cùng thấy ID chưa tồn tại.
-- [ ] Đã phân biệt Map operation thread-safe với atomic nghiệp vụ.
-- [ ] Cơ chế synchronized chỉ được dùng trong phạm vi một JVM và một lock chung.
-- [ ] Adapter được xác minh có hỗ trợ CAS, version hoặc primitive atomic trước khi dựa vào chúng.
-- [ ] Đã đánh giá trường hợp nhiều instance cùng truy cập backend.
+- [ ] Identified the business invariants to protect.
+- [ ] Identified which operation sequences must be atomic.
+- [ ] Test shares a single adapter/store when reproducing contention.
+- [ ] Test controls interleaving with latches or barriers.
+- [ ] Test does not use sleep as a synchronization mechanism.
+- [ ] Test sets timeouts on latches and Futures.
+- [ ] Executor is shut down in finally.
+- [ ] Exceptions from worker threads propagate to the test thread.
+- [ ] Lost-update test captures snapshots before opening the write gate.
+- [ ] Check-then-put test verifies both threads observe the ID as absent.
+- [ ] Distinguished thread-safe Map operations from business atomicity.
+- [ ] synchronized is used only within one JVM and one shared lock.
+- [ ] Adapter is verified to support CAS, versioning, or atomic primitives before relying on them.
+- [ ] Multi-instance concurrent access to the backend has been evaluated.
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercises
 
-1. Vì sao ConcurrentHashMap không ngăn được lost update khi code thực hiện get, tính toán rồi put?
-2. Điều gì xảy ra nếu hai thread cùng đọc Counter có value bằng 0 rồi ghi replacement value bằng 1?
-3. CountDownLatch giúp tái hiện lost update một cách xác định như thế nào?
-4. Vì sao Thread.sleep không phải công cụ đồng bộ phù hợp trong concurrency test?
-5. Check-then-put có thể tạo race condition ra sao khi hai request dùng cùng ID?
-6. Vì sao ID duy nhất không thay thế atomic insert-if-absent?
-7. Synchronized trong một service instance bảo vệ được những luồng nào và không bảo vệ được những luồng nào?
-8. Khi nào cần primitive atomic của backend hoặc compare-and-set?
-9. Vì sao chỉ thêm @Version chưa đủ để khẳng định Map adapter ngăn được lost update?
-10. Vì sao một lock trong JVM không bảo vệ dữ liệu dùng chung giữa nhiều replica?
+1. Why does ConcurrentHashMap not prevent lost updates when code performs get, computes, and then puts?
+2. What happens if two threads both read a Counter with value 0 and write a replacement with value 1?
+3. How does CountDownLatch help reproduce lost updates deterministically?
+4. Why is Thread.sleep not an appropriate synchronization tool in concurrency tests?
+5. How can check-then-put create a race condition when two requests use the same ID?
+6. Why do unique IDs not replace atomic insert-if-absent?
+7. Which threads does synchronized inside a service instance protect, and which does it not?
+8. When are backend atomic primitives or compare-and-set needed?
+9. Why is merely adding @Version insufficient to claim the Map adapter prevents lost updates?
+10. Why does a JVM lock fail to protect shared data across multiple replicas?
 
-**Gợi ý:** Chạy test lost update với hai worker, sau đó sửa service để khóa toàn bộ read-modify-write và chạy lại. So sánh giá trị cuối. Tiếp tục thay lock bằng một primitive atomic của store để thấy khác biệt về phạm vi bảo đảm.
+**Hint:** Run the lost-update test with two workers, then update the service to lock the entire read-modify-write and re-run. Compare the final values. Next, replace the lock with an atomic store primitive to observe the difference in scope of guarantees.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data KeyValue – Map Repositories](https://docs.spring.io/spring-data/keyvalue/reference/4.1/keyvalue/repository/map-repositories.html)
 - [Spring Data KeyValue – KeyValueOperations API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/KeyValueOperations.html)

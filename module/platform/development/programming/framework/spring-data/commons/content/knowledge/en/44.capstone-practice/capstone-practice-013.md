@@ -1,86 +1,86 @@
-# Rà soát ranh giới Commons/store và kế hoạch nâng phiên bản
+# Reviewing the Commons/Store Boundary and Version Upgrade Plan
 
-Trong chương **Thực hành tổng hợp** của **SPRING_DATA_COMMONS**, bài này kết nối các kiến thức về Repository, CRUD, derived queries, phân trang, sắp xếp, projection và auditing thành một cuộc rà soát trước khi nâng phiên bản.
+In the **Capstone Practice** chapter of **SPRING_DATA_COMMONS**, this lesson connects knowledge of Repository, CRUD, derived queries, pagination, sorting, projections, and auditing into a pre-upgrade review.
 
-Kết quả cần đạt là một bản phân định trách nhiệm rõ ràng: phần nào là hợp đồng dùng chung, phần nào cần được xác minh ở module lưu trữ, và bằng chứng nào cho phép chuyển sang bước triển khai tiếp theo. Kế hoạch nâng phiên bản phải bao gồm hành vi ứng dụng và dữ liệu, bên cạnh việc mã nguồn biên dịch thành công.
+The target deliverable is a clear allocation of responsibilities: which parts belong to the shared contract, which parts must be verified against the storage module, and which evidence authorizes moving to the next rollout step. A version upgrade plan must cover application behavior and data alongside successful code compilation.
 
-## 1. Tình huống thực hành và sản phẩm đầu ra
+## 1. Practice Scenario and Deliverables
 
-Giả sử ứng dụng quản lý danh mục có hai adapter:
+Suppose a catalog management application has two adapters:
 
-- **JPA** lưu danh mục gốc trong cơ sở dữ liệu quan hệ.
-- **MongoDB** lưu mô hình đọc phục vụ một màn hình tra cứu.
+- **JPA** stores the master catalog in a relational database.
+- **MongoDB** stores a read model serving a lookup screen.
 
-Application service làm việc với các quy tắc nghiệp vụ như tenant, trạng thái sản phẩm và giá. Mỗi adapter có repository, mapping và cấu hình hạ tầng riêng. Trong tình huống này, mô hình đọc MongoDB được đồng bộ sau thay đổi danh mục; yêu cầu về độ trễ đồng bộ là một phần của hợp đồng ứng dụng.
+The application service works with business rules such as tenant, product status, and price. Each adapter has its own repository, mapping, and infrastructure configuration. In this scenario, the MongoDB read model is synchronized after catalog changes; synchronization latency requirements are part of the application contract.
 
-Đây là tình huống giả định dùng để thực hành, không phải kết quả kiểm kê một dự án có sẵn. Nếu dự án chỉ có một store, vẫn thực hiện đầy đủ các bước rà soát cho store đó.
+This is a hypothetical practice scenario, not an audit of an existing project. If a project uses only a single store, still perform all review steps thoroughly for that store.
 
-Bản rà soát cần trả lời được bốn câu hỏi:
+The review must answer four questions:
 
-1. Repository này được factory của module nào tạo và truy cập dữ liệu nào?
-2. Hành vi nào được biểu diễn bằng API Commons nhưng do store quyết định khi thực thi?
-3. Bộ phiên bản đích có tương thích từ nền tảng đến driver và máy chủ dữ liệu không?
-4. Sau nâng cấp, bằng chứng nào xác nhận hành vi đúng và việc quay lui khả thi?
+1. Which module factory creates this repository, and which data does it access?
+2. Which behaviors are expressed with Commons APIs yet determined at execution time by the store?
+3. Is the target version stack compatible from the platform down through drivers and data servers?
+4. After upgrading, what evidence confirms correct behavior and feasible rollback?
 
-Không cần chuyển store để nâng phiên bản. Cũng không mặc định rằng nâng Spring Data đồng nghĩa với phải đổi mọi tầng của ứng dụng cùng một lúc.
+You do not need to switch stores to upgrade versions. Nor should you assume upgrading Spring Data requires rewriting every application layer simultaneously.
 
-## 2. Hiểu ranh giới giữa hợp đồng và thực thi
+## 2. Understanding the Boundary Between Contract and Execution
 
-`Repository<T, ID>` ghi nhận kiểu domain và ID; các interface CRUD hoặc phân trang bổ sung hợp đồng thao tác. Module như JPA hay MongoDB cung cấp phần triển khai phù hợp công nghệ lưu trữ. Khả năng của một extension phải được đối chiếu với store sử dụng. Xem [Core concepts của Spring Data](https://docs.spring.io/spring-data/jpa/reference/repositories/core-concepts.html).
+`Repository<T, ID>` declares domain and ID types; CRUD or pagination interfaces add operational contracts. Modules like JPA or MongoDB supply implementations suited to their storage technology. Capabilities of any extension must be checked against the store in use. See [Spring Data Core concepts](https://docs.spring.io/spring-data/jpa/reference/repositories/core-concepts.html).
 
 ```mermaid
 flowchart TD
-    A["Application service: quy tắc nghiệp vụ"] --> B["Hợp đồng: Repository / Pageable / Sort / Example"]
-    B --> C{"Adapter lưu trữ được cấu hình"}
+    A["Application service: business rules"] --> B["Contract: Repository / Pageable / Sort / Example"]
+    B --> C{"Configured storage adapter"}
     C --> D["Spring Data JPA: repository, mapping, transaction"]
     C --> E["Spring Data MongoDB: repository, mapping, session"]
     D --> F["JPA provider + JDBC driver + database"]
     E --> G["MongoDB driver + MongoDB server"]
 ```
 
-Bảng sau là khung phân định trách nhiệm khi rà soát:
+The following table provides a framework for dividing responsibilities during review:
 
-| Khả năng | Phần dùng chung cần nhận diện | Phần phải kiểm chứng ở store |
+| Capability | Shared part to identify | Store-specific part to verify |
 | --- | --- | --- |
-| Repository | Kiểu domain, ID, hợp đồng method | Factory, repository implementation, phạm vi scanning |
-| CRUD | Chữ ký `save`, `findById`, `delete` | Phát hiện đối tượng mới, cách ghi, lifecycle, concurrency |
-| Derived query | Tên method và các thuộc tính được tham chiếu | Toán tử được hỗ trợ, truy vấn sinh ra, mapping đường dẫn |
-| Phân trang | `Pageable`, `Page`, `Slice` | Cách giới hạn kết quả, count query, chi phí đọc |
-| Sắp xếp | Danh sách thuộc tính, chiều, gợi ý null handling | Collation, thứ tự null, mapping và khả năng dùng index |
-| Projection | Kiểu đầu ra hoặc view dữ liệu | Cột/field được tải, ánh xạ constructor, truy vấn bổ sung |
-| QBE, Querydsl | Cách mô tả điều kiện và executor | Mức hỗ trợ của module, phép so khớp và truy vấn thực tế |
-| Auditing | Metadata thời gian/người thao tác và SPI cung cấp giá trị | Cách bật, listener/callback và đường ghi có đi qua chúng không |
-| Reactive | Hợp đồng trả publisher và các API liên quan | Driver, luồng thực thi, transaction context, thao tác blocking |
-| AOT/native | Thông tin cần để dựng ứng dụng | Mapping, proxy, converter và đường truy vấn của adapter |
+| Repository | Domain type, ID, method contracts | Factory, repository implementation, scanning scope |
+| CRUD | Signatures of `save`, `findById`, `delete` | New-entity detection, write path, lifecycle, concurrency |
+| Derived query | Method names and referenced properties | Supported operators, generated query, path mapping |
+| Pagination | `Pageable`, `Page`, `Slice` | Result limiting mechanics, count query, read cost |
+| Sorting | Property list, direction, null-handling hints | Collation, null ordering, mapping, and index usability |
+| Projection | Output type or data view | Fetched columns/fields, constructor mapping, extra queries |
+| QBE, Querydsl | Predicate expression and executors | Module support level, matching semantics, actual queries |
+| Auditing | Timestamp/actor metadata and provider SPI | Activation method, listeners/callbacks, whether write paths pass through them |
+| Reactive | Publisher-returning contracts and related APIs | Driver, execution model, transaction context, blocking calls |
+| AOT/native | Information required to bootstrap the application | Adapter mappings, proxies, converters, and query paths |
 
-Bảng này là một cách tổ chức công việc của bài thực hành. Nó không phải tuyên bố rằng tất cả hàng đều được mọi store hỗ trợ ngang nhau.
+This table organizes the practice review workflow. It does not claim every row is supported identically across all stores.
 
-Một dấu hiệu cần chú ý là tài liệu nội bộ dùng câu “Spring Data luôn làm…” nhưng không nêu module và điều kiện. Hãy chuyển câu đó thành một phát biểu có phạm vi, chẳng hạn: “Trong adapter JPA này, với cấu hình transaction hiện tại, thao tác đọc sau ghi nhìn thấy thay đổi theo kịch bản đã kiểm chứng”.
+One warning sign to watch for is internal documentation stating "Spring Data always does..." without naming the module and conditions. Rewrite such claims into scoped statements, such as: "In this JPA adapter, under the current transaction configuration, read-after-write observes changes in the verified scenario."
 
-## 3. Lập danh sách repository và gắn đúng store
+## 3. Inventorying Repositories and Binding the Right Store
 
-### 3.1. Ghi nhận theo từng repository
+### 3.1. Recording per Repository
 
-Dùng một bảng như sau trong bản rà soát:
+Use a table like the following in your review document:
 
-| Mục cần ghi nhận | Ví dụ trong tình huống thực hành |
+| Item to record | Example in practice scenario |
 | --- | --- |
-| Repository và package | `ProductJpaRepository` ở `example.catalog.jpa` |
-| Domain và ID | `JpaProduct`, ID kiểu `Long` |
-| Interface chuyên biệt | `JpaRepository<JpaProduct, Long>` |
-| Mapping domain | JPA entity, bảng và tên cột đã xác định |
-| Hạ tầng dùng để thực thi | EntityManagerFactory, transaction manager, datasource |
-| Các method đặc biệt | Derived query, custom query, projection, bulk operation |
-| Vai trò dữ liệu | Danh mục gốc hay mô hình đọc |
-| Bằng chứng kiểm tra | Khởi tạo bean đúng, đọc/ghi đúng nơi, kiểm tra hành vi |
+| Repository and package | `ProductJpaRepository` in `example.catalog.jpa` |
+| Domain and ID | `JpaProduct`, ID type `Long` |
+| Specialized interface | `JpaRepository<JpaProduct, Long>` |
+| Domain mapping | JPA entity, explicit table and column names |
+| Execution infrastructure | `EntityManagerFactory`, transaction manager, datasource |
+| Special methods | Derived queries, custom queries, projections, bulk operations |
+| Data role | Master catalog or read model |
+| Verification evidence | Correct bean instantiation, reads/writes hit right store, behavioral checks |
 
-Repository chỉ có tên kết thúc bằng `JpaRepository` chưa đủ chứng minh nó thuộc JPA. Cần xem type hierarchy, mapping và cấu hình khởi tạo thật sự của ứng dụng khi thực hiện rà soát.
+A repository merely ending in `JpaRepository` does not prove it belongs to JPA. Inspect the type hierarchy, mappings, and actual application bootstrap configuration during the review.
 
-### 3.2. Tránh mơ hồ khi có nhiều module
+### 3.2. Avoiding Ambiguity with Multiple Modules
 
-Khi có nhiều repository factory trên classpath, Spring Data dùng chế độ cấu hình chặt để xác định module phù hợp. Type hierarchy chuyên biệt, annotation domain và phạm vi quét là những căn cứ cần kiểm tra. Một base interface generic có `@NoRepositoryBean` giúp tránh tạo bean cho chính base interface, nhưng không tự lựa chọn store cho các repository con. Xem [Using Repositories with Multiple Spring Data Modules](https://docs.spring.io/spring-data/commons/reference/repositories/definition.html#repositories.multiple-modules).
+When multiple repository factories exist on the classpath, Spring Data applies strict configuration mode to assign modules. Specialized type hierarchies, domain annotations, and scanning scopes are the signals to verify. A generic base interface annotated with `@NoRepositoryBean` prevents creating a bean for the base interface itself, but does not select a store for child repositories automatically. See [Using Repositories with Multiple Spring Data Modules](https://docs.spring.io/spring-data/commons/reference/repositories/definition.html#repositories.multiple-modules).
 
-Ví dụ base interface chọn lọc thao tác:
+Example of a selective base interface:
 
 ```java
 import java.util.Optional;
@@ -94,10 +94,10 @@ public interface CatalogAccess<T, ID> extends Repository<T, ID> {
 }
 ```
 
-Hai repository cụ thể bổ sung dấu hiệu công nghệ rõ ràng:
+Two concrete repositories add explicit technology signals:
 
 ```java
-// Thuộc package example.catalog.jpa
+// In package example.catalog.jpa
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface ProductJpaRepository
@@ -107,7 +107,7 @@ public interface ProductJpaRepository
 ```
 
 ```java
-// Thuộc package example.catalog.mongo
+// In package example.catalog.mongo
 import org.springframework.data.mongodb.repository.MongoRepository;
 
 public interface ProductMongoRepository
@@ -116,9 +116,9 @@ public interface ProductMongoRepository
 }
 ```
 
-`JpaProduct` và `MongoProduct` là hai kiểu persistence riêng trong ví dụ, có mapping phù hợp adapter. `CatalogAccess` nằm trong package dùng chung và được import ở hai adapter. Việc kế thừa repository chuyên biệt cũng làm lộ thêm các thao tác của interface đó; base interface chọn lọc không giới hạn lại những method đã được kế thừa.
+`JpaProduct` and `MongoProduct` are two distinct persistence models in the example, mapped to fit their respective adapters. `CatalogAccess` lives in a shared package and is imported by both adapters. Extending specialized repository interfaces also exposes those interfaces' methods; a selective base interface does not re-restrict methods inherited from sibling parent interfaces.
 
-Phạm vi quét có thể được chỉ rõ:
+Scanning scopes can be specified explicitly:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -136,47 +136,47 @@ class CatalogMongoConfiguration {
 }
 ```
 
-Đoạn cấu hình minh họa phạm vi repository scanning, chưa phải cấu hình hoàn chỉnh cho datasource hoặc MongoDB client. Nếu có nhiều bean hạ tầng cùng loại, cần gắn repository với đúng factory, template và transaction manager theo cấu hình module.
+This configuration snippet illustrates repository scanning scopes, not complete datasource or MongoDB client setup. If multiple infrastructure beans of the same type exist, bind repositories to the right factory, template, and transaction manager per module configuration.
 
-Trong tình huống thực hành, không gắn cả mapping JPA lẫn MongoDB vào cùng một lớp chỉ để tái sử dụng tên thuộc tính. Hai persistence model riêng giúp nhận diện adapter, chiến lược ID và cách ánh xạ. Có thể dùng chung value object hoặc DTO ở nơi phù hợp với thiết kế nghiệp vụ.
+In this practice scenario, do not place both JPA and MongoDB mappings on the same class merely to reuse property names. Two separate persistence models clarify adapter ownership, ID strategies, and mappings. Value objects or DTOs can still be shared where appropriate for the business design.
 
-## 4. Rà soát CRUD và transaction theo đường đi thực tế
+## 4. Reviewing CRUD and Transactions Along Real Execution Paths
 
-### 4.1. Hợp đồng save không mô tả toàn bộ cách ghi
+### 4.1. The `save` Contract Does Not Describe Every Write Detail
 
-Khi đọc mã ứng dụng, đánh dấu những chỗ dựa vào một giả định chưa được xác minh:
+When reading application code, flag places relying on unverified assumptions:
 
-- `save` luôn tương đương một câu SQL `UPDATE`.
-- Thay đổi entity trong bộ nhớ luôn được lưu giống nhau ở mọi store.
-- `saveAll` luôn là một lần ghi theo lô ở driver.
-- Giá trị ID có sẵn luôn đủ để xác định đối tượng đã tồn tại.
+- `save` always corresponds to a SQL `UPDATE`.
+- In-memory entity mutations persist identically across every store.
+- `saveAll` is always a single driver-level batch write.
+- A non-null ID is always sufficient to identify an existing entity.
 
-Thay mỗi giả định bằng một kịch bản kiểm chứng: tạo mới, sửa đối tượng có sẵn, ghi dữ liệu với ID tự cấp, cập nhật cạnh tranh và quan sát dữ liệu sau khi đọc lại. Dùng đối tượng được trả về từ thao tác lưu khi logic tiếp theo cần trạng thái lưu trữ đã cập nhật.
+Replace each assumption with a verification scenario: create new, update existing, write with pre-assigned ID, concurrent update, and inspect data after re-reading. Use the instance returned from the save operation whenever downstream logic needs updated persisted state.
 
-Ở JPA, transaction của các method CRUD kế thừa và transaction của query method tự khai báo cần được phân biệt; transaction bên ngoài application service cũng ảnh hưởng ranh giới thực thi. Xem [Transactionality của Spring Data JPA](https://docs.spring.io/spring-data/jpa/reference/jpa/transactions.html).
+In JPA, distinguish transactions on inherited CRUD methods from transactions on custom-declared query methods; outer application-service transactions also shape execution boundaries. See [Spring Data JPA Transactionality](https://docs.spring.io/spring-data/jpa/reference/jpa/transactions.html).
 
-### 4.2. Xác định manager và tài nguyên tham gia
+### 4.2. Identifying Participating Managers and Resources
 
-Trong bài thực hành, một method service vừa sửa danh mục gốc vừa cập nhật mô hình đọc phải được phân tích theo từng tài nguyên:
+In this practice exercise, a service method that both updates the master catalog and writes to the read model must be analyzed per resource:
 
-| Thao tác | Tài nguyên | Câu hỏi bắt buộc |
+| Operation | Resource | Mandatory question |
 | --- | --- | --- |
-| Sửa giá danh mục gốc | Datasource JPA | Có tham gia đúng transaction manager không? |
-| Ghi mô hình đọc | MongoDB | Có session/transaction tương ứng không? |
-| Báo thành công | API hoặc message | Thành công phản ánh phần nào của luồng? |
-| Thử lại sau lỗi | Một hoặc cả hai store | Ghi lại có tạo dữ liệu trùng hoặc ghi đè trạng thái mới hơn không? |
+| Update master catalog price | JPA datasource | Does it join the right transaction manager? |
+| Write read model | MongoDB | Is there a corresponding session/transaction? |
+| Report success | API or message | Which part of the flow does success represent? |
+| Retry on failure | One or both stores | Could retrying duplicate records or overwrite newer state? |
 
-Một annotation `@Transactional` sử dụng manager JPA không tự tạo giao dịch nguyên tử bao phủ cả MongoDB. Với MongoDB, hỗ trợ transaction cần hạ tầng transaction/session và điều kiện máy chủ tương ứng; xem [Sessions & Transactions](https://docs.spring.io/spring-data/mongodb/reference/mongodb/client-session-transactions.html).
+A `@Transactional` annotation bound to a JPA manager does not automatically create an atomic transaction covering MongoDB as well. For MongoDB, transaction support requires session/transaction infrastructure and matching server prerequisites; see [Sessions & Transactions](https://docs.spring.io/spring-data/mongodb/reference/mongodb/client-session-transactions.html).
 
-Với mô hình đọc đồng bộ bất đồng bộ của bài tập, cần định nghĩa rõ trạng thái “danh mục đã lưu nhưng mô hình đọc chưa cập nhật”, khả năng thử lại và giới hạn độ trễ được chấp nhận. Nếu ứng dụng có yêu cầu nguyên tử khác, lựa chọn cơ chế phối hợp phải được đánh giá riêng; tên interface Commons không giải quyết yêu cầu đó.
+With the exercise's asynchronous read-model sync, explicitly define the state "catalog saved but read model not yet updated", retry behavior, and acceptable synchronization lag. If an application has stricter atomicity needs, evaluate coordination mechanisms separately; Commons interface names do not solve distributed atomicity.
 
-Không thay đổi mô hình nhất quán dữ liệu trong lúc nâng dependency mà chưa đưa nó vào phạm vi kiểm chứng. Nếu cả hai thay đổi đều cần thiết, lập bằng chứng chấp nhận riêng cho từng thay đổi.
+Do not change data-consistency models mid-dependency-upgrade without bringing that change into test scope. If both changes are needed, produce separate acceptance evidence for each.
 
-## 5. Rà soát truy vấn, phân trang và projection
+## 5. Reviewing Queries, Pagination, and Projections
 
-### 5.1. Derived query và bộ lọc
+### 5.1. Derived Queries and Filters
 
-Xét method minh họa trên domain có các thuộc tính `tenantId`, `status`, `price`, `productKey`:
+Consider an illustrative method on a domain with properties `tenantId`, `status`, `price`, and `productKey`:
 
 ```java
 Page<JpaProduct> findByTenantIdAndStatus(
@@ -186,13 +186,13 @@ Page<JpaProduct> findByTenantIdAndStatus(
 );
 ```
 
-Tên method mô tả điều kiện theo thuộc tính domain. Việc dịch điều kiện và các toán tử được hỗ trợ cần đối chiếu tài liệu store. Các từ khóa chung không chứng minh rằng một đường dẫn quan hệ, so khớp chuỗi hoặc truy vấn khai báo sẽ hoạt động giống nhau ở hai adapter. Xem [Defining Query Methods](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html).
+The method name expresses predicates over domain properties. Predicate translation and supported operators must be verified against store documentation. Shared keywords do not prove that a relationship path, string match, or declared query works identically across two adapters. See [Defining Query Methods](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html).
 
-Trong bản rà soát, ghi rõ từng query method được gọi từ luồng nào và bất biến nào phải giữ. Ví dụ: “mọi trang danh mục chỉ chứa sản phẩm của tenant hiện tại”. Với QBE hoặc Querydsl, bất biến này phải xuất hiện trong chính `Example` hoặc predicate được thực thi; không tự kế thừa điều kiện từ một query method khác.
+In your review, document which flow calls each query method and which invariants must hold—for example: "every catalog page contains only products belonging to the current tenant." With QBE or Querydsl, that invariant must appear in the executed `Example` or predicate itself; it is never inherited automatically from another query method.
 
-### 5.2. Phân trang và sắp xếp
+### 5.2. Pagination and Sorting
 
-Giữ thứ tự xác định cho bộ dữ liệu kiểm chứng:
+Keep deterministic ordering for verification datasets:
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -206,15 +206,15 @@ Pageable pageable = PageRequest.of(
 );
 ```
 
-Trong ví dụ, `productKey` là khóa nghiệp vụ duy nhất trong phạm vi tenant. Cùng một `Pageable` chỉ có ý nghĩa đúng khi đường truy vấn đã giữ điều kiện tenant và các thuộc tính được mapping tương ứng.
+In this example, `productKey` is a unique business key within a tenant's scope. The same `Pageable` is meaningful only when the query path already enforces the tenant predicate and maps the referenced properties accurately.
 
-Đối chiếu cả thứ tự ID hoặc khóa nghiệp vụ lẫn `totalElements`, không chỉ số phần tử trong trang. Khi có `null`, khác biệt hoa thường hoặc ký tự đặc biệt, xác nhận quy tắc mong đợi và collation của store. Đừng xem `Sort` như một lời bảo đảm rằng hai hệ quản trị có cùng mọi quy tắc so sánh.
+Compare both ID/business-key order and `totalElements`, not merely item count per page. When `null` values, casing differences, or special characters are possible, verify expected rules and store collations. Never treat `Sort` as a guarantee that two database engines apply identical comparison rules.
 
-Thứ tự phụ giúp kết quả xác định trên dữ liệu cố định. Nếu dữ liệu bị sửa giữa các lần đọc trang, offset pagination vẫn có thể thay đổi vị trí phần tử; cần phân biệt điều đó với lỗi do nâng phiên bản.
+Secondary tie-breaker sorting keeps results deterministic on static data. If data mutates between page reads, offset pagination can still shift item positions; distinguish that behavior from upgrade regressions.
 
-### 5.3. Projection và dữ liệu thực sự được đọc
+### 5.3. Projections and Actually Fetched Data
 
-Ví dụ một interface projection:
+Example of an interface projection:
 
 ```java
 import java.math.BigDecimal;
@@ -226,74 +226,74 @@ public interface ProductSummary {
 }
 ```
 
-Kiểu đầu ra là một phần của hợp đồng projection; khả năng tối ưu field được tải cần xem ở module. Việc ánh xạ entity sang DTO sau khi truy vấn không tự thay đổi lượng dữ liệu đã lấy từ store. Xem [Projections của Spring Data](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html).
+The output type is part of the projection contract; field-fetch optimization depends on the module. Mapping entities to DTOs after querying does not automatically alter how much data was fetched from the store. See [Spring Data Projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html).
 
-Trước và sau nâng cấp, xác nhận giá trị field, quy tắc `null`, tên thuộc tính/alias, số truy vấn và các truy cập dữ liệu phát sinh khi đọc projection. Nếu trả kết quả ra HTTP, giữ hình dạng phản hồi theo hợp đồng ứng dụng; không mặc định việc đổi thư viện sẽ duy trì mọi chi tiết serialize của một kiểu nội bộ.
+Before and after upgrading, confirm field values, `null` handling, property/alias names, query counts, and any extra data accesses triggered when reading projections. If returning results over HTTP, preserve response shapes per the application contract; do not assume a library upgrade preserves every internal-type serialization detail.
 
-## 6. Rà soát auditing, reactive và AOT theo phạm vi sử dụng
+## 6. Reviewing Auditing, Reactive, and AOT by Usage Scope
 
 ### 6.1. Auditing
 
-Các annotation như `@CreatedDate`, `@LastModifiedDate`, `@CreatedBy`, `@LastModifiedBy` cung cấp metadata chung, nhưng hạ tầng auditing phải được bật theo store. Nếu chỉ theo dõi thời gian, không bắt buộc có `AuditorAware`; nếu theo dõi người thao tác, phải xác định đúng nguồn auditor. Xem [Auditing của Spring Data Commons](https://docs.spring.io/spring-data/commons/reference/auditing.html).
+Annotations like `@CreatedDate`, `@LastModifiedDate`, `@CreatedBy`, and `@LastModifiedBy` provide shared metadata markers, while auditing infrastructure must still be enabled per store. If tracking only timestamps, `AuditorAware` is optional; if tracking actors, configure an accurate auditor provider. See [Spring Data Commons Auditing](https://docs.spring.io/spring-data/commons/reference/auditing.html).
 
-Đặt ra kịch bản cho từng adapter thực tế có auditing:
+Define scenarios for each adapter that actually uses auditing:
 
-1. Tạo đối tượng với thời gian và auditor có thể kiểm soát trong môi trường kiểm thử.
-2. Đọc lại và kiểm tra các field tạo mới theo chính sách đã cấu hình.
-3. Sửa ở thời điểm khác, kiểm tra field tạo mới được giữ và field cập nhật thay đổi đúng.
-4. Lặp lại với những đường ghi riêng như bulk update hoặc thao tác template nếu ứng dụng có sử dụng, xác định đường nào đi qua callback/listener.
+1. Create an object with controllable time and auditor in the test environment.
+2. Re-read and verify creation fields per configured policy.
+3. Modify at a later time; verify creation fields stay intact and modification fields update properly.
+4. Repeat for special write paths like bulk updates or template operations if the application uses them, identifying which paths pass through callbacks/listeners.
 
-Không dùng một phép kiểm tra rằng “timestamp khác null” làm bằng chứng đầy đủ. Cần quan sát đúng đối tượng, đúng đường ghi và đúng principal hoặc tài khoản hệ thống.
+Do not use a check that "timestamp is non-null" as complete proof. Observe the exact object, exact write path, and exact principal or system account.
 
 ### 6.2. Reactive
 
-Nếu ứng dụng có adapter reactive, ghi rõ repository, driver, nguồn context và transaction manager tương ứng. Một method trả về `Mono` không đủ chứng minh toàn bộ thao tác bên trong là non-blocking.
+If the application has a reactive adapter, document the corresponding repository, driver, context source, and transaction manager. Returning `Mono` from a method does not prove every underlying operation is non-blocking.
 
-Đối với kế hoạch nâng cấp, giữ nguyên mô hình thực thi trừ khi yêu cầu thay đổi nó đã được đưa vào phạm vi. Chuyển từ blocking sang reactive là thay đổi cần kiểm chứng thêm về context, tài nguyên và cách tiêu thụ publisher, không chỉ đổi kiểu trả về.
+For an upgrade plan, keep the execution model unchanged unless changing it is explicitly in scope. Migrating from blocking to reactive requires re-verifying context propagation, resources, and publisher consumption—not merely changing return types.
 
-### 6.3. AOT và native image
+### 6.3. AOT and Native Images
 
-Nếu sản phẩm phát hành native executable, kiểm tra các đường chạy có repository proxy, converter, projection và auditing mà ứng dụng sử dụng. Biên dịch Java hoặc khởi động executable chưa xác nhận được một query branch chỉ chạy khi người dùng chọn một bộ lọc cụ thể.
+If the product ships native executables, test paths involving repository proxies, converters, projections, and auditing used by the application. Java compilation or executable startup alone does not verify a query branch executed only when a user picks a specific filter.
 
-Ghi rõ việc kiểm chứng nào chạy trên JVM và việc nào chạy trên native executable. Chỉ đưa thay đổi metadata hoặc cấu hình native vào kế hoạch khi có nhu cầu và bằng chứng liên quan.
+Document which checks ran on the JVM and which ran on the native executable. Add native metadata or configuration changes to the plan only when backed by need and relevant evidence.
 
-## 7. Xác định bộ phiên bản đích
+## 7. Pinning the Target Version Stack
 
-Nâng cấp cần một ma trận tương thích, không chỉ một số phiên bản của `spring-data-commons`. Spring Data cung cấp release train BOM để phối hợp phiên bản các module; các module trong cùng train có thể mang số major/minor khác nhau. Spring Boot cũng quản lý các phiên bản Spring Data theo bộ dependency của nó. Xem [Dependencies của Spring Data Commons](https://docs.spring.io/spring-data/commons/reference/dependencies.html).
+Upgrading requires a compatibility matrix, not just a single version number for `spring-data-commons`. Spring Data provides a release train BOM to coordinate module versions; modules in the same train may carry different major/minor numbers. Spring Boot also manages Spring Data versions through its dependency set. See [Spring Data Commons Dependencies](https://docs.spring.io/spring-data/commons/reference/dependencies.html).
 
-Bảng thu thập thông tin cho dự án triển khai:
+Information-gathering table for an implementation project:
 
-| Lớp | Hiện tại cần ghi gì? | Phiên bản đích cần xác nhận gì? |
+| Layer | What to record for current state | What to verify for target version |
 | --- | --- | --- |
-| JDK | Phiên bản dùng khi build và runtime | Baseline và hỗ trợ của nền tảng đích |
-| Spring Boot nếu có | Phiên bản, parent/BOM thực sự có hiệu lực | Dependency management và hướng dẫn migration |
-| Spring Framework | Phiên bản đã resolve | Yêu cầu của Spring Data và Boot đích |
-| Spring Data | Commons, store module, release train | Bộ phiên bản tương thích, các override chủ động |
-| Persistence provider | Ví dụ JPA provider đang dùng | Tính tương thích namespace, mapping, runtime |
-| Driver | JDBC hoặc MongoDB driver | Tương thích với framework và máy chủ |
-| Máy chủ dữ liệu | Engine, version, cấu hình liên quan | Dải hỗ trợ và tính năng truy vấn/transaction cần dùng |
-| Thành phần mở rộng | Querydsl, converter, serializer, native toolchain nếu có | API, code generation và khả năng tích hợp |
+| JDK | Build and runtime versions | Baseline and support of target platform |
+| Spring Boot (if used) | Effective version and parent/BOM | Dependency management and migration guides |
+| Spring Framework | Resolved version | Requirements of target Spring Data and Boot |
+| Spring Data | Commons, store modules, release train | Compatible version set and intentional overrides |
+| Persistence provider | e.g., active JPA provider | Namespace, mapping, and runtime compatibility |
+| Driver | JDBC or MongoDB driver | Compatibility with framework and server |
+| Data server | Engine, version, relevant config | Support window and required query/transaction features |
+| Extensions | Querydsl, converters, serializers, native toolchain if any | APIs, code generation, and integration support |
 
-Phải phân biệt phiên bản khai báo với phiên bản dependency đã resolve. Một dependency bắc cầu hoặc override có thể khiến phiên bản chạy thật khác điều người đọc cấu hình tưởng tượng.
+Distinguish declared versions from resolved dependency versions. A transitive dependency or override can cause the running version to differ from what a quick glance at build configuration suggests.
 
-Trong bài, gọi bộ hiện tại là **R0** và bộ đích là **R1**. Đây là nhãn để lập kế hoạch; khi áp dụng, thay bằng số phiên bản cụ thể và ngày chốt tài liệu. Không chọn một số “mới nhất” không có ngày tham chiếu làm tiêu chí nghiệm thu.
+In this lesson, call the current stack **R0** and the target stack **R1**. These are planning labels; when executing, replace them with concrete version numbers and cutoff dates. Never pick an undated "latest" label as an acceptance criterion.
 
-Đọc release notes và migration guide của những thế hệ đã đi qua, cùng tài liệu đúng store. Khi nâng Spring Boot, xem cả thay đổi Boot và provider/driver được Boot quản lý. BOM giúp phối hợp dependency, còn tính đúng của truy vấn và dữ liệu vẫn cần được ứng dụng kiểm chứng.
+Read release notes and migration guides across every crossed generation alongside store-specific docs. When upgrading Spring Boot, review Boot changes as well as Boot-managed providers and drivers. A BOM coordinates dependencies, while query and data correctness must still be verified by the application.
 
-## 8. Phân loại thay đổi trước khi sửa mã
+## 8. Classifying Changes Before Editing Code
 
-| Nhóm thay đổi | Ví dụ cần nhận diện | Bằng chứng cần có |
+| Change category | Examples to identify | Required evidence |
 | --- | --- | --- |
-| API nguồn | Chữ ký, kiểu trả về, import bị đổi | Mã sử dụng biên dịch trên R1 |
-| Type hierarchy | Repository phân trang và CRUD được tách | Các thao tác ứng dụng cần vẫn được khai báo |
-| Khởi tạo | Binding store, scanning, bean hạ tầng | Application context đúng và không mơ hồ |
-| Hành vi | So khớp chuỗi, projection, auditing | Kết quả hồi quy trên dữ liệu xác định |
-| Mapping và dữ liệu | Converter, kiểu số, enum, thời gian | R0/R1 đọc ghi theo điều kiện tương thích đã chọn |
-| Vận hành | Truy vấn, connection, timeout, native metadata | Quan sát trên tải và môi trường đại diện |
+| Source API | Changed signatures, return types, imports | Consumer code compiles on R1 |
+| Type hierarchy | Separation of paging and CRUD repositories | All needed application operations remain declared |
+| Bootstrap | Store binding, scanning, infrastructure beans | Valid, unambiguous application context |
+| Behavior | String matching, projections, auditing | Regression pass on deterministic data |
+| Mapping and data | Converters, numeric types, enums, timestamps | R0/R1 read/write under chosen compatibility conditions |
+| Operations | Queries, connections, timeouts, native metadata | Observations under representative load and environment |
 
-### 8.1. Ví dụ thay đổi hierarchy từ thế hệ 3.0
+### 8.1. Example Hierarchy Change from Generation 3.0
 
-Từ Spring Data 3.0, các repository sorting không còn mặc định kế thừa CRUD như trước. Nếu ứng dụng dùng base interface chung và cần cả hai nhóm thao tác, thể hiện cả hai hợp đồng:
+Starting in Spring Data 3.0, sorting repositories no longer extend CRUD by default. If an application uses a shared base interface and needs both operation groups, declare both contracts:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -307,42 +307,42 @@ public interface PagedCatalogAccess<T, ID>
 }
 ```
 
-Đây là thay đổi cần kiểm tra khi đi qua mốc liên quan, không phải thao tác bắt buộc sửa ở mọi dự án. Repository chuyên biệt có thể đã cung cấp các khả năng cần thiết. Xem [Defining Repository Interfaces](https://docs.spring.io/spring-data/commons/reference/repositories/definition.html).
+This is a change to check when crossing that milestone, not a mandatory edit for every project. Store-specific repositories may already provide the needed capabilities. See [Defining Repository Interfaces](https://docs.spring.io/spring-data/commons/reference/repositories/definition.html).
 
-### 8.2. Ví dụ deprecated theo phiên bản: TypedSort
+### 8.2. Example Version Deprecation: TypedSort
 
-Javadoc API 4.1 đánh dấu `Sort.TypedSort` deprecated từ 4.1 và chỉ ra hướng thay thế bằng `Sort.by(TypedPropertyPath...)`. Deprecated không đồng nghĩa API đã bị xóa trong chính phiên bản đó. Khi R1 có API thay thế, lập việc chuyển biểu thức và kiểm chứng lại danh sách tiêu chí, chiều và thứ tự phụ. Xem [Javadoc TypedSort](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Sort.TypedSort.html).
+The 4.1 API Javadoc marks `Sort.TypedSort` as deprecated since 4.1 and points to `Sort.by(TypedPropertyPath...)` as the replacement. Deprecated does not mean the API was already removed in that same release. Once R1 provides the replacement API, schedule migrating the expression and re-verifying criteria lists, directions, and secondary ordering. See [TypedSort Javadoc](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Sort.TypedSort.html).
 
-Một phát hiện tốt trong bản rà soát phải nêu được “mã nào bị ảnh hưởng, từ mốc nào, hành vi nào cần giữ”. Tránh chỉ ghi “sửa deprecated” rồi coi hết cảnh báo là hoàn tất.
+A good review finding states "which code is affected, since which milestone, and which behavior must be preserved." Avoid writing merely "fix deprecations" and treating zero compiler warnings as completion.
 
-### 8.3. Namespace và mapping khi đổi thế hệ
+### 8.3. Namespaces and Mappings Across Generations
 
-Nếu bộ đích chuyển nền tảng persistence sang namespace khác, kiểm tra import annotation, provider và thư viện bổ sung theo cùng thế hệ. Việc một annotation có cùng tên ngắn như `Id` hoặc `Entity` không chứng minh nó thuộc đúng hệ mapping.
+If the target stack moves persistence platforms to a new namespace, verify annotation imports, providers, and companion libraries belong to the same generation. Simply sharing a short annotation name like `Id` or `Entity` does not prove it belongs to the right mapping system.
 
-Tương tự, việc đổi converter của enum, thời gian hoặc số thập phân phải được xem là thay đổi có thể ảnh hưởng dữ liệu đã lưu. Cần kiểm tra các bản ghi do R0 tạo trước khi ghi dữ liệu bằng R1.
+Similarly, changing converters for enums, timestamps, or decimals must be treated as a change that can affect already-persisted data. Test reading records created by R0 before writing data with R1.
 
-## 9. Kế hoạch nâng cấp theo các mốc có điều kiện ra
+## 9. Phased Upgrade Plan with Exit Gates
 
-| Mốc | Công việc | Điều kiện để đi tiếp |
+| Milestone | Tasks | Exit gate to proceed |
 | --- | --- | --- |
-| P0 — Chốt baseline R0 | Ghi bộ dependency, cấu hình, luồng nghiệp vụ và kết quả đối chiếu | Tái hiện được hành vi hiện tại trên dữ liệu kiểm thử |
-| P1 — Chọn R1 | Chốt ma trận tương thích và đọc các thay đổi liên quan | Không còn thành phần quan trọng thiếu xác nhận hỗ trợ |
-| P2 — Chuẩn bị mã | Xử lý cấu hình mơ hồ, sửa API cũ khi còn tương thích R0 | R0 vẫn giữ kết quả baseline sau các sửa chuẩn bị |
-| P3 — Đổi bộ dependency | Nâng đồng bộ theo chiến lược dependency management đã chọn | Biên dịch và khởi tạo đúng các repository |
-| P4 — Kiểm chứng adapter | Chạy kịch bản đọc, ghi, transaction, query, projection, auditing | Các bất biến và kết quả mong đợi được xác nhận |
-| P5 — Kiểm chứng tương thích dữ liệu | Kiểm tra dữ liệu cũ, dữ liệu mới và các bản ứng dụng chạy đồng thời nếu có | Xác định rõ điều kiện triển khai và quay lui |
-| P6 — Triển khai có quan sát | Phát hành theo phạm vi giới hạn phù hợp hệ thống | Chỉ số và dữ liệu nằm trong ngưỡng đã chốt |
-| P7 — Kết thúc giai đoạn chuyển tiếp | Bỏ cấu hình hoặc đường tương thích tạm thời | Hết nhu cầu chạy R0 và dữ liệu đã sẵn sàng cho bước thu gọn |
+| P0 — Lock baseline R0 | Record dependency set, config, business flows, and baseline outputs | Current behavior is reproducible on test data |
+| P1 — Select R1 | Finalize compatibility matrix and review relevant changes | No critical component lacks verified support |
+| P2 — Prepare code | Resolve ambiguous config, update legacy APIs while still R0-compatible | R0 retains baseline results after prep edits |
+| P3 — Switch dependency set | Upgrade together per chosen dependency-management strategy | Compiles and instantiates all repositories properly |
+| P4 — Verify adapters | Run read, write, transaction, query, projection, auditing scenarios | Invariants and expected results are confirmed |
+| P5 — Verify data compatibility | Test old data, new data, and mixed-version concurrent runs if applicable | Rollout and rollback prerequisites are clear |
+| P6 — Observed rollout | Release to a limited scope suited to the system | Metrics and data remain within defined thresholds |
+| P7 — End transition phase | Remove temporary compatibility config or dual paths | R0 no longer needed and data is ready for cleanup |
 
-Không bắt buộc mỗi mốc phải là một đợt phát hành. Tuy nhiên, cần tách được bằng chứng để khi có lỗi biết vấn đề đến từ dependency, mã ứng dụng, cấu hình hay chuyển đổi dữ liệu.
+Each milestone does not have to be a separate release. However, evidence must stay separable so failures can be traced to dependencies, application code, configuration, or data conversion.
 
-Trong từng mốc, ghi người chịu trách nhiệm về mã ứng dụng, hạ tầng store và dữ liệu. Một việc chưa có bằng chứng không được đánh dấu xong chỉ vì việc ở mốc sau đã bắt đầu.
+At each milestone, assign owners for application code, store infrastructure, and data. Never mark a task complete without evidence merely because work on a later milestone has started.
 
-## 10. Thiết kế đối chiếu trước và sau nâng cấp
+## 10. Designing Before-and-After Upgrade Comparisons
 
-Dùng tập dữ liệu nhỏ có mục đích, với giá biểu diễn theo cùng đơn vị nghiệp vụ:
+Use a small, purposeful dataset with prices expressed in the same business unit:
 
-| productKey | tenantId | status | price |
+| `productKey` | `tenantId` | `status` | `price` |
 | --- | --- | --- | --- |
 | A1 | tenant-a | ACTIVE | 100 |
 | A2 | tenant-a | ACTIVE | 100 |
@@ -350,73 +350,73 @@ Dùng tập dữ liệu nhỏ có mục đích, với giá biểu diễn theo c�
 | A4 | tenant-a | ACTIVE | 120 |
 | B1 | tenant-b | ACTIVE | 90 |
 
-Với bộ lọc `tenant-a`, `ACTIVE`, sắp xếp `price ASC, productKey ASC`, kết quả mong đợi là **A1, A2, A4**. Trang kích thước hai có `[A1, A2]` rồi `[A4]`, tổng kết quả bằng `3`.
+With filter `tenant-a`, `ACTIVE`, sorted `price ASC, productKey ASC`, expected results are **A1, A2, A4**. Page size 2 yields `[A1, A2]` then `[A4]`, with total count `3`.
 
-So sánh bằng khóa nghiệp vụ thay vì yêu cầu ID vật lý của hai store giống nhau. Nếu kiểm chứng một adapter trước và sau nâng cấp, vẫn cần kiểm tra thêm ID và kiểu dữ liệu persistence theo hợp đồng của adapter đó.
+Compare via business keys instead of requiring physical IDs across two stores to match. When verifying a single adapter before and after an upgrade, still verify its IDs and persistence data types under that adapter's contract.
 
-| Kịch bản | Nội dung đối chiếu | Lỗi có thể phát hiện |
+| Scenario | What to compare | Defects it can catch |
 | --- | --- | --- |
-| Truy vấn theo tenant | Tập khóa trả về | Thiếu điều kiện hoặc thay đổi binding |
-| Hai sản phẩm cùng giá | Thứ tự A1 trước A2 | Mất tiêu chí sắp xếp phụ |
-| Phân trang | Content, tổng, ranh giới trang | Count khác tập lọc hoặc chia trang sai |
-| Projection | Giá trị field, null, query phát sinh | Mapping hoặc truy vấn bổ sung ngoài dự kiến |
-| Tạo và sửa | Dữ liệu sau khi đọc lại | Khác cách nhận diện mới/cũ hoặc ghi dữ liệu |
-| Cập nhật cạnh tranh nếu có versioning | Kết quả của hai lần sửa cạnh tranh | Mất cơ chế phát hiện xung đột |
-| Auditing | Thời gian tạo/sửa và auditor | Hạ tầng hoặc context chưa hoạt động |
-| Transaction | Trạng thái sau lỗi giữa luồng | Ranh giới rollback không đúng giả định |
-| Đồng bộ mô hình đọc | Giá trị và độ trễ quan sát | Khác mapping, thử lại hoặc thứ tự xử lý |
-| Native nếu sử dụng | Chính đường truy vấn được gọi | Nhánh runtime thiếu hỗ trợ hoặc metadata |
+| Query by tenant | Returned key set | Missing predicate or binding change |
+| Two products with equal price | Order A1 before A2 | Lost secondary sort criterion |
+| Pagination | Content, totals, page boundaries | Count diverges from filter or wrong paging math |
+| Projection | Field values, nulls, generated queries | Broken mapping or unexpected extra queries |
+| Create and update | Data after re-read | Altered newness detection or write path |
+| Concurrent updates (if versioned) | Outcome of two competing edits | Lost conflict detection |
+| Auditing | Creation/modification timestamps and auditor | Inactive infrastructure or missing context |
+| Transactions | State after mid-flow failure | Rollback boundary breaks assumptions |
+| Read-model sync | Values and observed latency | Mapping, retry, or ordering drift |
+| Native (if used) | Exact queried path | Missing runtime support or metadata |
 
-Những kịch bản ghi hoặc phát sinh auditing cần môi trường dữ liệu riêng cho mỗi lần chạy. Không so R0 với R1 trên hai trạng thái dữ liệu đã bị thay đổi khác nhau rồi quy mọi sai khác cho thư viện.
+Write scenarios or auditing tests need isolated data environments per run. Never compare R0 and R1 against differently mutated data states and blame every discrepancy on library changes.
 
-Đặt ngưỡng vận hành trước khi xem kết quả. Chẳng hạn, dự án có thể chọn giới hạn số truy vấn cho một màn hình và mức tăng độ trễ p95 chấp nhận được. Các ngưỡng ấy là quyết định của hệ thống, không phải tiêu chuẩn mặc định của Spring Data.
+Set operational thresholds before looking at results. For instance, a project may cap query count per screen and acceptable p95 latency increase. Those thresholds are system decisions, not Spring Data defaults.
 
-Một mock repository phù hợp kiểm tra logic application service, nhưng không chứng minh adapter sinh truy vấn, mapping hay transaction đúng. Bằng chứng về store cần quan sát trên hạ tầng tương ứng và dữ liệu đại diện.
+A mocked repository suits testing application service orchestration, yet cannot prove an adapter generates valid queries, mappings, or transactions. Store evidence must come from real store infrastructure and representative data.
 
-## 11. Kế hoạch triển khai và quay lui
+## 11. Rollout and Rollback Planning
 
-### 11.1. Xác định điều kiện quay lui từ dữ liệu
+### 11.1. Deriving Rollback Conditions from Data
 
-Cần phân biệt hai việc:
+Distinguish two separate actions:
 
-- Đưa binary và cấu hình ứng dụng từ R1 về R0.
-- Khôi phục hoặc xử lý dữ liệu đã được R1 ghi.
+- Reverting application binaries and config from R1 back to R0.
+- Restoring or reconciling data already written by R1.
 
-Quay lui ứng dụng chỉ khả thi nếu R0 còn đọc và xử lý được dữ liệu hiện tại. Một bản sao binary R0 không tự giải quyết dữ liệu mới có enum, kiểu mã hóa hoặc cấu trúc khác mà R0 không hiểu.
+Application rollback is feasible only if R0 can still read and process current data. An R0 binary artifact cannot magically parse new records containing enums, encodings, or structures unknown to R0.
 
-Trước P6, trả lời các câu hỏi cụ thể:
+Before P6, answer concrete questions:
 
-1. R1 đọc được toàn bộ mẫu dữ liệu do R0 tạo chưa?
-2. Trong cửa sổ quay lui, R0 có đọc được dữ liệu mới do R1 ghi không?
-3. Nếu R0 và R1 cùng chạy, chúng có chấp nhận cùng hợp đồng schema hoặc document không?
-4. Nếu mô hình đọc bị sai, có thể dựng lại từ danh mục gốc bằng cách nào?
-5. Nếu cần phục hồi dữ liệu, phạm vi thời gian và giao dịch phát sinh sau bản sao lưu được xử lý ra sao?
+1. Can R1 read all sample data created by R0?
+2. During the rollback window, can R0 read new data written by R1?
+3. If R0 and R1 run concurrently, do both accept the same schema or document contract?
+4. If the read model becomes corrupted, how can it be rebuilt from the master catalog?
+5. If data recovery is required, how are the time window and transactions occurring after backup handled?
 
-### 11.2. Triển khai theo phạm vi đã chốt
+### 11.2. Scoped Rollout
 
-Trong tình huống thực hành, có thể giới hạn trước một phần luồng đọc để quan sát query, mapping và projection trên R1. Với luồng ghi, chỉ tăng phạm vi khi đã xác minh tương thích dữ liệu và tính đúng của quá trình đồng bộ.
+In the practice scenario, you can limit initial exposure to a slice of read traffic to observe queries, mappings, and projections on R1. For write flows, expand scope only after verifying data compatibility and sync correctness.
 
-Nếu dùng chiến lược mở rộng rồi thu gọn schema, giữ các thành phần mà R0 còn cần trong giai đoạn chạy song song. Chỉ xóa chúng khi kết thúc cửa sổ tương thích. Việc thay cấu trúc dữ liệu phá vỡ R0 phải được nêu như một mốc thay đổi điều kiện quay lui.
+When using an expand-and-contract schema strategy, retain fields R0 still requires during parallel execution. Remove them only once the compatibility window closes. Schema changes that break R0 must be documented as a point where rollback conditions change.
 
-Các tín hiệu để dừng mở rộng triển khai nên có liên hệ với hành vi: sai tập sản phẩm theo tenant, count không đúng, lỗi mapping dữ liệu cũ, auditing mất principal, tỷ lệ lỗi ghi hoặc độ trễ đồng bộ vượt ngưỡng đã định.
+Stop-rollout signals should tie directly to observable behavior: wrong product set per tenant, wrong counts, legacy-data mapping failures, auditing losing principals, write error rates, or sync latency breaching thresholds.
 
-Không nhân đôi thao tác ghi chỉ để so kết quả hai phiên bản nếu thao tác đó có side effect. Các kịch bản đối chiếu phải tính đến ID, auditing, sự kiện và khả năng xử lý lặp của chính ứng dụng.
+Do not duplicate side-effecting write operations purely to compare two versions side by side. Comparison scenarios must account for IDs, auditing, events, and the application's own idempotency handling.
 
-## 12. Mẫu kết luận rà soát cho bài thực hành
+## 12. Review Conclusion Template for the Practice Exercise
 
-Một kết luận có thể kiểm chứng nên ghi ngắn gọn theo các nội dung sau:
+A verifiable conclusion should summarize the following sections concisely:
 
-| Nội dung | Cách ghi đạt yêu cầu |
+| Section | Acceptable summary content |
 | --- | --- |
-| Phạm vi | Nêu adapter, các luồng đọc/ghi và môi trường cần nâng |
-| Ranh giới Commons/store | Liệt kê hợp đồng dùng chung và các hành vi đã gắn với store |
-| Binding repository | Nêu package, domain, factory và hạ tầng liên quan |
-| Bộ R0/R1 | Ghi phiên bản đã resolve, bộ quản lý dependency và ngày chốt |
-| Thay đổi mã | Nêu API/cấu hình bị ảnh hưởng và bất biến cần giữ |
-| Bằng chứng | Ghi kịch bản, dữ liệu, kết quả mong đợi/thực tế và sai khác còn mở |
-| Dữ liệu | Nêu khả năng đọc dữ liệu cũ/mới, chạy song song và tái dựng mô hình đọc |
-| Phát hành | Nêu phạm vi ban đầu, ngưỡng quan sát và điều kiện quay lui |
+| Scope | List adapters, read/write flows, and environments being upgraded |
+| Commons/store boundary | List shared contracts and behaviors owned by each store |
+| Repository binding | State packages, domains, factories, and related infrastructure |
+| R0/R1 stacks | Record resolved versions, dependency manager, and cutoff date |
+| Code changes | State affected APIs/configurations and invariants to preserve |
+| Evidence | Record scenarios, fixtures, expected/actual results, and open discrepancies |
+| Data | State old/new data readability, parallel-run status, and read-model rebuild path |
+| Rollout | State initial scope, monitoring thresholds, and rollback criteria |
 
-Tránh kết luận chung chung như “Commons đã ổn” hoặc “JPA/MongoDB đều hỗ trợ repository nên không có rủi ro”. Một cách diễn đạt hữu ích hơn là: “Hai adapter đã được kiểm chứng cho các luồng được liệt kê; tập khóa, metadata phân trang và auditing giữ đúng hợp đồng; phần tương thích dữ liệu còn mở được nêu rõ trước mốc triển khai”. Chỉ sử dụng kết luận đó khi thực sự có bằng chứng.
+Avoid vague conclusions like "Commons is fine" or "Both JPA and MongoDB support repositories so there is zero risk." A more useful phrasing is: "Both adapters were verified for the listed flows; key sets, pagination metadata, and auditing uphold their contracts; remaining data-compatibility items are listed explicitly prior to rollout." Use such a statement only when backed by real evidence.
 
-Bài thực hành hoàn thành khi người đọc bản rà soát biết chính xác trách nhiệm của Commons, trách nhiệm của từng store, thay đổi nào cần áp dụng và điều kiện nào cho phép nâng cấp hoặc quay lui. Đây là cách biến kiến thức abstraction dùng chung thành một kế hoạch vận hành được trên ứng dụng cụ thể.
+This practice is complete when anyone reading the review knows precisely what Commons owns, what each store owns, which edits are required, and what conditions authorize upgrading or rolling back. That is how shared-abstraction knowledge turns into an actionable operational plan for a real application.

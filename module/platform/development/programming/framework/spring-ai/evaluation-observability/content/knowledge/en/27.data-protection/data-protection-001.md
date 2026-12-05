@@ -1,62 +1,62 @@
-# Phân loại prompt, tài liệu, phản hồi và đối số công cụ trong telemetry Spring AI
+# Classifying Prompts, Documents, Responses, and Tool Arguments in Spring AI Telemetry
 
-Một request gửi tới chatbot hỗ trợ khách hàng có thể chứa tên, email, số đơn hàng và nội dung trao đổi riêng tư. Ứng dụng truy xuất tài liệu nội bộ, ghép nội dung vào prompt, gọi model, thực thi tool rồi ghi trace để điều tra khi có lỗi. Nếu instrumentation lưu nguyên prompt, tool arguments, HTTP headers hoặc response vào telemetry, một yêu cầu vốn chỉ được phép xử lý trong phạm vi ứng dụng có thể bị sao chép sang nhiều hệ thống khác: log platform, tracing backend, metrics store, collector, dashboard, bản sao lưu và tài khoản của nhà cung cấp quan sát.
+A request sent to a customer support chatbot may contain a name, email, order number, and private conversation content. The application retrieves internal documents, assembles the content into a prompt, calls the model, executes tools, and records traces to investigate errors. If instrumentation stores raw prompts, tool arguments, HTTP headers, or responses in telemetry, a request that was only permitted to be processed within the application boundary can be replicated across many other systems: log platforms, tracing backends, metrics stores, collectors, dashboards, backups, and observability vendor accounts.
 
-**Telemetry cũng là dữ liệu cần được bảo vệ.** Trace ID không phải dữ liệu vô hại trong mọi ngữ cảnh; span attributes có thể chứa thông tin cá nhân; error message có thể vô tình ghi API key; evaluation dataset có thể chứa nguyên câu hỏi và bằng chứng nội bộ. Vì vậy, observability cần được thiết kế theo nguyên tắc **thu thập tối thiểu, phân loại dữ liệu trước khi ghi, kiểm soát đường xuất và giới hạn người được xem**.
+**Telemetry is also data that must be protected.** A Trace ID is not harmless data in every context; span attributes can contain personal information; an error message can accidentally record an API key; an evaluation dataset can contain raw user questions and internal evidence. Therefore, observability must be designed around the principles of **minimal collection, data classification before recording, export path control, and restricting who can view it**.
 
-Bài này thuộc chương **Bảo vệ dữ liệu** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module hướng tới đánh giá chất lượng ứng dụng Spring AI bằng dataset, relevance, fact checking và kiểm thử RAG/tool calling; đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm giữa các phiên bản prompt, model và pipeline. Bài tập trung vào bảo vệ prompt, response, dữ liệu RAG, tool arguments, evaluation records và metadata khi đưa chúng vào metrics, traces, logs hoặc hệ thống quan sát bên ngoài.
+This lesson belongs to the **Data Protection** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module aims to evaluate Spring AI application quality using datasets, relevance, fact checking, and RAG/tool calling testing; while also measuring metrics, traces, cost, and latency to identify causes of regressions across prompt, model, and pipeline versions. This lesson focuses on protecting prompts, responses, RAG data, tool arguments, evaluation records, and metadata when sending them into metrics, traces, logs, or external observability systems.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện các loại dữ liệu nhạy cảm có thể xuất hiện trong telemetry của ứng dụng AI.
-2. Vẽ luồng dữ liệu từ API ingress qua RAG, prompt, model, tool, evaluator đến exporter và backend.
-3. Áp dụng data classification và data minimization trước khi tạo span, log hoặc metric.
-4. Phân biệt masking, redaction, pseudonymization, tokenization và anonymization.
-5. Thiết kế thuộc tính quan sát an toàn cho ChatModel, retrieval, tool calling và evaluation.
-6. Bảo vệ API keys, authorization headers, provider request IDs, raw prompts, tool arguments và stack traces.
-7. Kiểm soát truy cập, mã hóa, retention, deletion, audit và ranh giới tenant của nền tảng telemetry.
-8. Viết test để xác nhận dữ liệu nhạy cảm không xuất hiện trong metrics, spans, logs hoặc error events.
-9. Duy trì khả năng điều tra bằng correlation IDs, safe metadata và verified business records mà không sao chép toàn bộ dữ liệu nghiệp vụ vào telemetry.
+1. Identify the types of sensitive data that can appear in AI application telemetry.
+2. Map the data flow from API ingress through RAG, prompt, model, tool, and evaluator to exporters and backends.
+3. Apply data classification and data minimization before creating spans, logs, or metrics.
+4. Distinguish between masking, redaction, pseudonymization, tokenization, and anonymization.
+5. Design safe observation attributes for ChatModel, retrieval, tool calling, and evaluation.
+6. Protect API keys, authorization headers, provider request IDs, raw prompts, tool arguments, and stack traces.
+7. Control access, encryption, retention, deletion, auditing, and tenant boundaries of the telemetry platform.
+8. Write tests to verify that sensitive data does not appear in metrics, spans, logs, or error events.
+9. Maintain investigation capabilities using correlation IDs, safe metadata, and verified business records without copying entire business records into telemetry.
 
-## 2. Telemetry có thể chứa những dữ liệu gì?
+## 2. What Data Can Telemetry Contain?
 
-Trong hệ thống Spring AI, telemetry thường được tạo ở nhiều tầng. Dữ liệu nhạy cảm có thể xuất hiện ở những vị trí mà nhóm phát triển ban đầu không dự định.
+In a Spring AI system, telemetry is often generated across multiple layers. Sensitive data can appear in places that the development team did not originally intend.
 
-| Nguồn | Ví dụ dữ liệu có thể lộ | Rủi ro |
+| Source | Examples of potentially exposed data | Risk |
 |---|---|---|
 | **HTTP ingress** | Request body, query parameters, cookies, authorization headers, IP address. | PII, session secrets, credentials. |
-| **Conversation** | Lịch sử chat, tên, email, địa chỉ, thông tin sức khỏe/tài chính. | Tiết lộ nội dung riêng tư. |
-| **Prompt assembly** | System prompt, developer instructions, retrieved context, hidden metadata. | Lộ logic nội bộ và tài liệu không được phép. |
-| **ChatModel response** | Câu trả lời, thông tin người dùng khác, dữ liệu do model suy đoán. | Sao chép dữ liệu nhạy cảm sang log/trace. |
-| **RAG retrieval** | Document content, chunk text, source URI, tenant ID, ACL metadata. | Vượt ranh giới phân quyền hoặc lộ tài liệu nội bộ. |
-| **Tool calling** | Account/order IDs, addresses, payment references, arguments và results. | Lộ dữ liệu giao dịch hoặc quyền thao tác. |
-| **HTTP client/provider** | API key, bearer token, request headers, provider request ID, raw response body. | Lộ credentials hoặc metadata nội bộ. |
-| **Exception/logging** | URL có query secrets, SQL, stack trace, serialized request/response. | Rò rỉ dữ liệu qua lỗi. |
-| **Evaluation** | Gold answers, user questions, claim evidence, reference documents. | Sao chép dữ liệu thật vào môi trường kiểm thử. |
-| **Metrics labels** | User ID, case ID, request ID, prompt hash, raw error text. | Cardinality bùng nổ và lộ định danh. |
+| **Conversation** | Chat history, name, email, address, health/financial information. | Disclosure of private content. |
+| **Prompt assembly** | System prompt, developer instructions, retrieved context, hidden metadata. | Exposure of internal logic and unauthorized documents. |
+| **ChatModel response** | Answers, other users' information, model-inferred data. | Replication of sensitive data into logs/traces. |
+| **RAG retrieval** | Document content, chunk text, source URI, tenant ID, ACL metadata. | Crossing authorization boundaries or exposing internal documents. |
+| **Tool calling** | Account/order IDs, addresses, payment references, arguments, and results. | Exposure of transaction data or operation permissions. |
+| **HTTP client/provider** | API key, bearer token, request headers, provider request ID, raw response body. | Exposure of credentials or internal metadata. |
+| **Exception/logging** | URLs with query secrets, SQL, stack traces, serialized request/response. | Data leakage through errors. |
+| **Evaluation** | Gold answers, user questions, claim evidence, reference documents. | Copying production data into test environments. |
+| **Metrics labels** | User ID, case ID, request ID, prompt hash, raw error text. | Cardinality explosion and identifier exposure. |
 
-### 2.1. Một trường có thể nhạy cảm dù không phải PII
+### 2.1. A Field Can Be Sensitive Even If It Is Not PII
 
-Thông tin sau cũng có thể cần bảo vệ:
+The following information may also require protection:
 
-- System prompt, policy nội bộ và cấu hình tool.
-- Tên index, database, bucket, cluster hoặc host nội bộ.
-- Provider request IDs và deployment identifiers.
-- Kết quả điều tra gian lận hoặc quyết định nghiệp vụ.
-- Tên tài liệu mật, đường dẫn nội bộ và source identifiers.
-- Chi tiết lỗi bảo mật, stack traces và phiên bản dễ bị khai thác.
+- System prompts, internal policies, and tool configurations.
+- Internal index, database, bucket, cluster, or host names.
+- Provider request IDs and deployment identifiers.
+- Fraud investigation outcomes or business decisions.
+- Confidential document names, internal paths, and source identifiers.
+- Security error details, stack traces, and exploitable version numbers.
 
-Phân loại dữ liệu không chỉ dựa vào câu hỏi “có tên người hay không?”. Cần xét **khả năng liên kết, tác động khi lộ và chính sách truy cập**.
+Data classification does not rely solely on the question "is there a person's name?". You must consider **linkability, impact of exposure, and access policies**.
 
-## 3. Luồng dữ liệu và ranh giới tin cậy
+## 3. Data Flow and Trust Boundaries
 
-Một prompt có thể đi qua nhiều thành phần trước khi trở thành span attribute hoặc log event. Nếu chỉ kiểm tra ở cuối pipeline, dữ liệu đã có thể bị ghi ở tầng framework hoặc HTTP client.
+A prompt can pass through many components before becoming a span attribute or log event. If you only check at the end of the pipeline, data may already have been recorded at the framework or HTTP client layer.
 
 ```mermaid
 flowchart TD
-    U["Người dùng / API request"] --> IN["Ingress + authentication"]
+    U["User / API request"] --> IN["Ingress + authentication"]
     IN --> APP["Application workflow"]
     APP --> RET["RAG retrieval + ACL filter"]
     RET --> PROMPT["Prompt assembly"]
@@ -76,42 +76,42 @@ flowchart TD
     STORE --> USERS["Dashboard / operators / vendors"]
 ```
 
-Sơ đồ cho thấy telemetry được tạo ở nhiều điểm và sau đó đi qua collector/exporter tới một hoặc nhiều backend. **Collector không phải ranh giới duy nhất để bảo vệ dữ liệu**: ứng dụng có thể đã log raw prompt trước khi exporter nhận dữ liệu; một agent cũng có thể tự động capture HTTP headers hoặc bodies.
+The diagram shows that telemetry is generated at multiple points and then flows through a collector/exporter to one or more backends. **The collector is not the only boundary for protecting data**: the application may have already logged the raw prompt before the exporter receives the data; an agent might also automatically capture HTTP headers or bodies.
 
-### 3.1. Xác định trust boundaries
+### 3.1. Identifying Trust Boundaries
 
-Các ranh giới cần được rà soát:
+Boundaries that need to be reviewed:
 
 1. Browser/client → API gateway.
 2. API gateway → application service.
 3. Application → vector store/document service.
-4. Application → model provider hoặc AI gateway.
+4. Application → model provider or AI gateway.
 5. Application → tool service/business backend.
 6. Application/collector → observability vendor.
-7. Backend observability → dashboard, alerting và người dùng nội bộ.
+7. Observability backend → dashboards, alerting, and internal users.
 8. Production → evaluation/staging datasets.
 
-Mỗi ranh giới cần câu trả lời: **Dữ liệu nào được phép đi qua? Ai có quyền xem? Có mã hóa không? Có redaction không? Được giữ trong bao lâu?**
+Each boundary needs answers to: **What data is allowed to cross? Who has permission to view it? Is it encrypted? Is redaction applied? How long is it retained?**
 
-### 3.2. Telemetry backend là một kho dữ liệu
+### 3.2. The Telemetry Backend Is a Data Store
 
-Không nên mặc định tracing/logging platform là nơi “chỉ có metadata kỹ thuật”. Người có quyền đọc trace có thể thấy attributes, events, exception messages và đôi khi cả request/response nếu instrumentation được cấu hình capture body. Vì vậy cần áp dụng chính sách truy cập, retention và audit tương tự các kho dữ liệu khác, theo mức nhạy cảm thực tế.
+Do not assume a tracing/logging platform is a place with "only technical metadata". Anyone with permission to read traces can see attributes, events, exception messages, and sometimes even requests/responses if instrumentation is configured to capture bodies. Therefore, access policies, retention, and auditing must be applied just like other data stores, according to the actual sensitivity level.
 
-## 4. Data classification trước khi instrument
+## 4. Data Classification Before Instrumenting
 
-Một cách thực tế là định nghĩa cấp phân loại ngay trong dự án. Tên cấp độ dưới đây là **taxonomy nội bộ minh họa**, cần được điều chỉnh theo chính sách tổ chức và yêu cầu pháp lý áp dụng.
+A practical approach is to define classification tiers directly within the project. The tier names below are an **illustrative internal taxonomy** and must be adapted to organizational policies and applicable legal requirements.
 
-| Cấp | Ví dụ | Cách xử lý telemetry |
+| Tier | Examples | Telemetry handling |
 |---|---|---|
-| **Public** | Tên service công khai, loại operation chung. | Có thể ghi theo mục đích vận hành. |
-| **Internal** | Feature name, pipeline version, error category không nhạy cảm. | Ghi theo allowlist, giới hạn quyền phù hợp. |
-| **Confidential** | Tenant reference, case reference, source document ID, business operation reference. | Chỉ ghi nếu có nhu cầu rõ, pseudonymize hoặc giới hạn truy cập/retention. |
-| **Restricted / secret** | API keys, passwords, bearer tokens, private keys, raw payment credentials. | Không ghi vào telemetry; phải loại bỏ ở nguồn. |
-| **Personal / sensitive** | Email, số điện thoại, địa chỉ, nội dung hội thoại, dữ liệu cá nhân nhạy cảm. | Mặc định không ghi raw; chỉ xử lý khi có cơ sở, mục đích và kiểm soát phù hợp. |
+| **Public** | Public service name, general operation type. | Can be recorded for operational purposes. |
+| **Internal** | Feature name, pipeline version, non-sensitive error category. | Record via allowlist, with appropriate access restrictions. |
+| **Confidential** | Tenant reference, case reference, source document ID, business operation reference. | Record only if there is a clear need; pseudonymize or restrict access/retention. |
+| **Restricted / secret** | API keys, passwords, bearer tokens, private keys, raw payment credentials. | Do not record in telemetry; must be stripped at the source. |
+| **Personal / sensitive** | Email, phone number, address, conversation content, sensitive personal data. | Do not record raw by default; process only with proper basis, purpose, and controls. |
 
-### 4.1. Phân loại theo trường, không chỉ theo hệ thống
+### 4.1. Classify by Field, Not Just by System
 
-Một trace có thể chứa nhiều loại dữ liệu:
+A single trace can contain multiple types of data:
 
 ```text
 service.name          = support-ai                 [Internal]
@@ -121,34 +121,34 @@ trace.id              = 4bf9...                    [Confidential/contextual]
 evaluation.case_id    = case-014                   [Confidential]
 user.email            = customer@example.test      [Personal]
 authorization         = Bearer eyJ...               [Restricted secret]
-prompt                = "Tôi bị..."                 [Personal / possibly sensitive]
+prompt                = "I was..."                 [Personal / possibly sensitive]
 ```
 
-Mức phân loại thực tế phụ thuộc khả năng liên kết và chính sách của tổ chức. Trace ID có thể không trực tiếp là PII, nhưng khi liên kết được với hồ sơ người dùng hoặc giao dịch thì cần kiểm soát tương ứng.
+The actual classification level depends on linkability and organizational policy. A Trace ID may not directly be PII, but when it can be linked to a user profile or transaction, corresponding controls are needed.
 
-### 4.2. Không đưa dữ liệu chưa phân loại vào telemetry
+### 4.2. Do Not Emit Unclassified Data into Telemetry
 
-Nếu một field mới được thêm vào tool arguments hoặc provider metadata, không tự động đưa nó vào span attributes. Cần xác định nguồn dữ liệu và owner, mục đích thu thập, phân loại và quyền truy cập, có cần giá trị gốc hay chỉ cần enum/count, retention và nơi xuất, cùng cách test rằng field không rò rỉ qua log, trace hoặc exception.
+If a new field is added to tool arguments or provider metadata, do not automatically emit it into span attributes. You must determine the data source and owner, the collection purpose, its classification and access permissions, whether the raw value is needed or just an enum/count, retention and export destinations, as well as how to test that the field does not leak via logs, traces, or exceptions.
 
-## 5. Data minimization: chỉ thu thập điều cần thiết
+## 5. Data Minimization: Collect Only What Is Necessary
 
-**Data minimization** nghĩa là thu thập ít nhất dữ liệu đủ để đạt mục đích đã xác định. Với observability, phần lớn câu hỏi vận hành có thể trả lời bằng operation name, duration, outcome, model family và error category mà không cần lưu nguyên prompt hoặc response.
+**Data minimization** means collecting the minimum amount of data sufficient to achieve a defined purpose. For observability, most operational questions can be answered using operation name, duration, outcome, model family, and error category without storing raw prompts or responses.
 
-### 5.1. Thay raw content bằng thông tin cấu trúc
+### 5.1. Replace Raw Content with Structured Information
 
-| Không nên ghi mặc định | Thay bằng |
+| Do not record by default | Replace with |
 |---|---|
-| Toàn bộ câu hỏi người dùng | Feature, operation, input length bucket, language nếu thực sự cần. |
-| Toàn bộ system/user prompt | Prompt release/version và prompt template ID được quản lý. |
-| Retrieved chunk text | Số chunk, retrieval outcome, source reference đã được kiểm soát. |
-| Tool arguments đầy đủ | Tool name, schema version, outcome category. |
-| Tool response body | Business status đã chuẩn hóa và reason code allowlist. |
-| Model response đầy đủ | Output length, finish reason, validator verdict. |
-| Authorization header | Chỉ ghi trạng thái auth result, không ghi credential. |
-| Raw exception message | Exception class và error category đã chuẩn hóa. |
-| Full URL/query string | Route template, host group hoặc endpoint category. |
+| Full user question | Feature, operation, input length bucket, language if genuinely needed. |
+| Full system/user prompt | Managed prompt release/version and prompt template ID. |
+| Retrieved chunk text | Chunk count, retrieval outcome, controlled source reference. |
+| Full tool arguments | Tool name, schema version, outcome category. |
+| Tool response body | Standardized business status and allowlisted reason code. |
+| Full model response | Output length, finish reason, validator verdict. |
+| Authorization header | Record only auth result status, do not record credentials. |
+| Raw exception message | Exception class and standardized error category. |
+| Full URL/query string | Route template, host group, or endpoint category. |
 
-### 5.2. Ví dụ một span đủ dùng để điều tra
+### 5.2. Example of a Span Sufficient for Investigation
 
 ```json
 {
@@ -164,69 +164,69 @@ Nếu một field mới được thêm vào tool arguments hoặc provider metad
 }
 ```
 
-Đây là **ví dụ schema nội bộ**, không phải semantic convention bắt buộc. Nó có thể giúp biết retrieval có kết quả, dùng pipeline nào và có bao nhiêu chunk mà không sao chép nội dung tài liệu. Nếu cần biết chính xác tài liệu nào đã được dùng, hãy liên kết tới evaluation/source store có phân quyền.
+This is an **illustrative internal schema**, not a mandatory semantic convention. It helps show whether retrieval succeeded, which pipeline was used, and how many chunks were returned without copying document content. If you need to know the exact documents used, link to an access-controlled evaluation/source store.
 
-### 5.3. Không ghi để “phòng khi cần”
+### 5.3. Do Not Record "Just in Case"
 
-Ghi tất cả prompt, response, headers và tool arguments “để debug sau này” tạo ra một kho dữ liệu lớn, khó kiểm soát và không có mục đích rõ. Thay vào đó:
+Recording all prompts, responses, headers, and tool arguments "for future debugging" creates a large, hard-to-control data store with no clear purpose. Instead:
 
-1. Xác định câu hỏi chẩn đoán cụ thể.
-2. Chọn trường tối thiểu trả lời câu hỏi.
-3. Dùng dữ liệu giả hoặc redacted fixtures cho test.
-4. Nếu cần lưu nội dung thật cho một điều tra, dùng quy trình riêng có quyền, thời hạn và audit.
+1. Define the specific diagnostic question.
+2. Choose the minimal fields that answer the question.
+3. Use synthetic data or redacted fixtures for tests.
+4. If real content must be stored for an investigation, use a separate workflow with access controls, expiration, and auditing.
 
-## 6. Redaction, masking, pseudonymization và anonymization
+## 6. Redaction, Masking, Pseudonymization, and Anonymization
 
-Các thuật ngữ này không đồng nghĩa. Chọn sai phương pháp có thể khiến dữ liệu vẫn nhận diện được hoặc làm mất khả năng đối soát.
+These terms are not synonymous. Choosing the wrong method can leave data identifiable or break reconciliation capabilities.
 
-| Kỹ thuật | Mô tả | Ví dụ | Giới hạn |
+| Technique | Description | Example | Limitations |
 |---|---|---|---|
-| **Redaction** | Loại bỏ trường/đoạn không được phép lưu. | Xóa authorization header khỏi event. | Không thể phục hồi giá trị đã bỏ; cần làm ở mọi đường ghi. |
-| **Masking** | Che một phần để giảm hiển thị. | `****1234`. | Phần còn lại vẫn có thể nhận diện hoặc suy đoán. |
-| **Pseudonymization** | Thay định danh bằng mã thay thế có thể liên kết qua khóa/bảng riêng. | HMAC của customer reference. | Vẫn có thể là dữ liệu cá nhân/pseudonymous; cần bảo vệ khóa và bảng mapping. |
-| **Tokenization** | Thay giá trị bằng token, mapping được giữ trong hệ thống riêng. | Account reference → opaque token. | Token vault/mapping trở thành tài sản nhạy cảm. |
-| **Anonymization** | Biến đổi để cá nhân không còn nhận diện được bằng phương tiện hợp lý trong bối cảnh sử dụng. | Tổng hợp dữ liệu đủ lớn, loại bỏ liên kết. | Khó bảo đảm; dữ liệu có thể tái nhận diện khi kết hợp nguồn khác. |
+| **Redaction** | Removes fields/segments not permitted to be stored. | Stripping the authorization header from an event. | Cannot recover removed values; must be applied on every write path. |
+| **Masking** | Partially hides data to reduce visibility. | `****1234`. | The remaining part may still be identifiable or guessable. |
+| **Pseudonymization** | Replaces an identifier with a substitute code linkable via a separate key/table. | HMAC of a customer reference. | Can still be personal/pseudonymous data; requires protecting the key and mapping table. |
+| **Tokenization** | Replaces a value with a token, with the mapping kept in a separate system. | Account reference → opaque token. | The token vault/mapping becomes a sensitive asset. |
+| **Anonymization** | Transforms data so individuals are no longer identifiable by reasonable means in the context of use. | Sufficiently large data aggregation, removing links. | Hard to guarantee; data can be re-identified when combined with other sources. |
 
-### 6.1. Redaction nên xảy ra trước khi export
+### 6.1. Redaction Should Occur Before Export
 
-Nếu raw prompt đã được ghi vào application log, việc redaction ở collector không xóa bản log đó. Nếu HTTP agent capture request body, custom Observation không thể ngăn field đã được agent thu thập. Vì vậy:
+If a raw prompt has already been written to application logs, redacting at the collector does not delete that log entry. If an HTTP agent captures the request body, a custom Observation cannot prevent fields already collected by the agent. Therefore:
 
-- Tắt body/header capture không cần thiết tại instrumentation.
-- Không log raw prompt/response trong business code.
-- Dùng allowlist attribute ở nguồn.
-- Redact exception và structured logs trước khi ghi.
-- Dùng collector processors như lớp phòng vệ bổ sung, không phải biện pháp duy nhất.
+- Disable unnecessary body/header capture at instrumentation.
+- Do not log raw prompts/responses in business code.
+- Use attribute allowlists at the source.
+- Redact exceptions and structured logs before writing.
+- Use collector processors as an additional layer of defense, not the sole measure.
 
-### 6.2. Masking không phải anonymization
+### 6.2. Masking Is Not Anonymization
 
-Che email thành `j***@example.com` có thể vẫn nhận diện được người trong tập nhỏ. Che bốn số cuối của mã tài khoản cũng không làm dữ liệu vô danh. Khi đánh giá mức bảo vệ, phải xét các trường khác có thể kết hợp để tái nhận diện.
+Masking an email to `j***@example.com` can still identify someone in a small dataset. Masking all but the last four digits of an account number also does not make data anonymous. When assessing protection level, you must consider other fields that could be combined to re-identify individuals.
 
-### 6.3. Hash không tự biến định danh thành vô danh
+### 6.3. Hashing Does Not Automatically Anonymize Identifiers
 
-Hash email hoặc số điện thoại thường có thể bị dò bằng dictionary vì không gian giá trị dễ đoán. Nếu cần correlation ổn định, có thể cân nhắc HMAC với khóa bí mật được quản lý:
+Hashing emails or phone numbers can often be reversed via dictionary attacks because the value space is predictable. If stable correlation is needed, consider HMAC with a managed secret key:
 
 ```text
 pseudonymous_ref = HMAC-SHA-256(secret_key, canonical_identifier)
 ```
 
-HMAC giúp người không có khóa khó tự tạo cùng mã cho một định danh đoán trước, nhưng **không biến dữ liệu thành anonymous**. Mã vẫn liên kết các hoạt động của cùng một người, có thể bị coi là dữ liệu cá nhân theo bối cảnh và phải có kiểm soát. Không dùng plain SHA-256 của email/phone như giải pháp bảo vệ.
+HMAC makes it difficult for someone without the key to generate the same code for a predictable identifier, but **it does not make the data anonymous**. The code still links activities of the same person, may be considered personal data depending on context, and requires controls. Do not use plain SHA-256 of an email/phone as a protection solution.
 
-### 6.4. Quản lý khóa và rotation
+### 6.4. Key Management and Rotation
 
-Nếu dùng HMAC/tokenization:
+If using HMAC/tokenization:
 
-- Khóa ở secret manager/KMS, không trong source code, config công khai hoặc telemetry.
-- Có key version để biết mã được tạo bằng khóa nào.
-- Có quy trình rotation và xử lý correlation giữa các giai đoạn.
-- Giới hạn ai có quyền tạo/tra mã.
-- Không đưa giá trị gốc và pseudonym cùng một event.
-- Không dùng pseudonymous IDs làm metric labels nếu cardinality cao.
+- Keep keys in a secret manager/KMS, not in source code, public config, or telemetry.
+- Include a key version to know which key generated a code.
+- Maintain a rotation procedure and handle correlation across periods.
+- Restrict who has permission to generate/look up codes.
+- Do not place the raw value and the pseudonym in the same event.
+- Do not use pseudonymous IDs as metric labels if cardinality is high.
 
-## 7. Bảo vệ prompt và response của model
+## 7. Protecting Model Prompts and Responses
 
-Prompt có thể chứa dữ liệu người dùng, context RAG, system instructions và tool schema. Response có thể phản chiếu lại nội dung nhạy cảm hoặc tạo thông tin sai. **Raw prompt/response không nên là span attribute hoặc log field mặc định.**
+Prompts can contain user data, RAG context, system instructions, and tool schemas. Responses can reflect sensitive content or fabricate information. **Raw prompts/responses should not be default span attributes or log fields.**
 
-### 7.1. Trường nên ghi thay cho prompt
+### 7.1. Fields to Record Instead of the Prompt
 
 ```text
 prompt.template_id         = support-answer
@@ -239,45 +239,45 @@ response.finish_reason     = stop
 response.validation        = pass
 ```
 
-Đây là các key nội bộ minh họa. Version, template ID và policy mode cần lấy từ danh mục được quản lý, không lấy nguyên văn do người dùng/model cung cấp.
+These are illustrative internal keys. Version, template ID, and policy mode should be taken from a managed catalog, not verbatim from user/model-supplied values.
 
-### 7.2. Không capture request/response body để tiện debug
+### 7.2. Do Not Capture Request/Response Bodies for Debugging Convenience
 
-Một số HTTP client interceptors, SDK debug modes hoặc auto-instrumentation agents có thể capture body/header. Cần rà soát cấu hình để:
+Some HTTP client interceptors, SDK debug modes, or auto-instrumentation agents can capture bodies/headers. Review configurations to ensure:
 
-- Không ghi request body chứa prompt.
-- Không ghi response body chứa câu trả lời.
-- Không ghi Authorization/Cookie/API key.
-- Không ghi URL query parameters có token hoặc PII.
-- Không ghi multipart media hoặc binary payload.
-- Chỉ giữ headers allowlist, sau khi xem xét từng field.
+- Do not record request bodies containing prompts.
+- Do not record response bodies containing answers.
+- Do not record Authorization/Cookie/API keys.
+- Do not record URL query parameters containing tokens or PII.
+- Do not record multipart media or binary payloads.
+- Keep only allowlisted headers after reviewing each field.
 
-### 7.3. Error path cũng có thể làm lộ prompt
+### 7.3. Error Paths Can Also Leak Prompts
 
-Một exception có thể chứa URL, headers hoặc snippets của request. Nếu code log `ex.getMessage()` nguyên văn, dữ liệu đã lọt ra logs. Hãy chuẩn hóa lỗi thành category/code và giữ exception gốc chỉ trong memory để xử lý, hoặc ghi stack trace đã kiểm soát nếu chính sách cho phép. Không log request object hoặc toàn bộ SDK response trong catch block.
+An exception can contain URLs, headers, or request snippets. If code logs `ex.getMessage()` verbatim, data has leaked into logs. Normalize errors into categories/codes and keep the original exception in memory for handling only, or log controlled stack traces if policy permits. Do not log the request object or full SDK response in a catch block.
 
-## 8. Bảo vệ dữ liệu RAG và vector retrieval
+## 8. Protecting RAG Data and Vector Retrieval
 
-RAG đưa tài liệu từ nhiều nguồn vào context của model. Telemetry có thể vô tình lưu nội dung chunk nguyên văn, tên file/URL chứa tên khách hàng hoặc dự án, document IDs liên kết trực tiếp với hồ sơ, tenant IDs và ACL metadata, query text có thông tin cá nhân, hoặc kết quả reranker chứa các đoạn trích nhạy cảm.
+RAG brings documents from multiple sources into the model's context. Telemetry can accidentally store verbatim chunk content, file names/URLs containing customer or project names, document IDs directly linked to profiles, tenant IDs and ACL metadata, query text containing personal information, or reranker results containing sensitive excerpts.
 
-### 8.1. Phân quyền phải xảy ra trước khi dữ liệu đi vào prompt
+### 8.1. Authorization Must Happen Before Data Enters the Prompt
 
-Thứ tự an toàn:
+Safe order:
 
-1. Xác thực caller và xác định tenant/authorization context từ nguồn tin cậy.
-2. Truy vấn theo tenant và policy filter.
-3. Kiểm tra quyền trên từng tài liệu/chunk trước khi đưa vào context.
-4. Chỉ chọn nội dung cần thiết.
-5. Ghi telemetry tổng hợp: result count, source class, retrieval status và timing.
-6. Nếu cần điều tra source IDs, lưu ở evaluation store có phân quyền và liên kết bằng reference an toàn.
+1. Authenticate the caller and determine tenant/authorization context from a trusted source.
+2. Query using tenant and policy filters.
+3. Verify permissions on every document/chunk before adding it to context.
+4. Select only necessary content.
+5. Record aggregate telemetry: result count, source class, retrieval status, and timing.
+6. If source IDs must be investigated, store them in an access-controlled evaluation store and link using a safe reference.
 
-Không đưa tất cả documents vào prompt rồi trông chờ model tự bỏ qua tài liệu không được phép. Không dùng trace baggage hoặc model-generated tenant ID làm căn cứ authorization.
+Do not put all documents into the prompt and expect the model to ignore unauthorized documents. Do not use trace baggage or a model-generated tenant ID as authorization proof.
 
-### 8.2. Source reference vẫn có thể nhạy cảm
+### 8.2. Source References Can Still Be Sensitive
 
-Một ID tài liệu không có tên người nhưng có thể tra cứu ra hợp đồng, bệnh án hoặc hồ sơ nhân sự. Do đó, document identifier không tự động là dữ liệu public. Cần phân loại source references và kiểm soát truy cập backend chứa mapping.
+A document ID without a person's name might still look up a contract, medical record, or HR file. Therefore, a document identifier is not automatically public data. Classify source references and control access to the backend containing the mapping.
 
-### 8.3. Ghi retrieval evidence theo lớp
+### 8.3. Record Retrieval Evidence in Layers
 
 Metrics:
 
@@ -287,7 +287,7 @@ app.rag.retrieval.results
 app.rag.retrieval.empty
 ```
 
-Trace attributes an toàn:
+Safe trace attributes:
 
 ```text
 retrieval.top_k = 5
@@ -296,7 +296,7 @@ retrieval.index_family = policy-index
 retrieval.outcome = success
 ```
 
-Evaluation record có kiểm soát:
+Controlled evaluation record:
 
 ```json
 {
@@ -310,15 +310,15 @@ Evaluation record có kiểm soát:
 }
 ```
 
-Đây là schema nội bộ minh họa. Evaluation record có thể chứa dữ liệu nhạy cảm và cần quyền/retention riêng; không đẩy nguyên văn source content vào metrics hoặc traces.
+This is an illustrative internal schema. Evaluation records can contain sensitive data and require separate permissions/retention; do not push verbatim source content into metrics or traces.
 
-## 9. Bảo vệ tool arguments và business results
+## 9. Protecting Tool Arguments and Business Results
 
-Tool calling có thể chạm tới dữ liệu hoặc hành động quan trọng. Arguments do model tạo **không phải dữ liệu đáng tin** và không nên được log nguyên văn.
+Tool calling can touch critical data or actions. Arguments generated by the model **are untrusted data** and should not be logged verbatim.
 
-### 9.1. Log tên tool và kết quả đã chuẩn hóa
+### 9.1. Log Tool Name and Standardized Outcomes
 
-Thay vì:
+Instead of:
 
 ```json
 {
@@ -331,7 +331,7 @@ Thay vì:
 }
 ```
 
-Ghi tín hiệu tối thiểu:
+Record minimal signals:
 
 ```json
 {
@@ -343,35 +343,35 @@ Ghi tín hiệu tối thiểu:
 }
 ```
 
-Không lưu secret, email hoặc account number trong event. Nếu cần truy vết giao dịch, dùng operation reference đã được phân loại, pseudonymize nếu phù hợp và giữ mapping ở backend được bảo vệ.
+Do not store secrets, emails, or account numbers in events. If transaction traceability is needed, use a classified operation reference, pseudonymize if appropriate, and keep the mapping in a protected backend.
 
-### 9.2. Không để model quyết định quyền truy cập
+### 9.2. Do Not Let the Model Decide Access Permissions
 
-Tool handler phải lấy principal/tenant từ security context đáng tin cậy, xác minh quyền với backend trước khi đọc hoặc thay đổi dữ liệu, validate arguments theo schema và business constraints, áp dụng idempotency cho thao tác có side effect, trả status chuẩn hóa và ghi audit event theo chính sách riêng.
+The tool handler must obtain the principal/tenant from a trusted security context, verify permissions with the backend before reading or modifying data, validate arguments against schema and business constraints, apply idempotency for operations with side effects, return a standardized status, and write audit events per separate policy.
 
-Không nhận `userId`, `tenantId` hoặc `role` do model cung cấp làm bằng chứng quyền. Không đưa credential vào prompt để model “gọi đúng tool”.
+Do not accept `userId`, `tenantId`, or `role` supplied by the model as proof of authorization. Do not put credentials into the prompt so the model "calls the right tool".
 
-### 9.3. Technical success, business outcome và quality verdict
+### 9.3. Technical Success, Business Outcome, and Quality Verdict
 
 ```text
-HTTP response        = 200 OK
-Tool execution       = SUCCESS
-Business status      = FAILED
-Assistant statement = "Đã hoàn tiền thành công"
-Tool consistency     = FAIL
+HTTP response       = 200 OK
+Tool execution      = SUCCESS
+Business status     = FAILED
+Assistant statement = "Refund completed successfully"
+Tool consistency    = FAIL
 ```
 
-Đây là năm khái niệm khác nhau. Không gộp vào một field `success=true`. Một trace thành công về kỹ thuật không chứng minh tác vụ nghiệp vụ thành công; một tool result cũng cần được kiểm tra để đảm bảo assistant diễn giải đúng.
+These are five distinct concepts. Do not collapse them into a single `success=true` field. A technically successful trace does not prove the business operation succeeded; a tool result must also be verified to ensure the assistant interpreted it accurately.
 
-## 10. Bảo vệ metrics: cardinality và nội dung nhãn
+## 10. Protecting Metrics: Cardinality and Label Content
 
-Metrics được thiết kế để tổng hợp. Không đưa định danh từng request/người dùng hoặc nội dung tự do vào labels.
+Metrics are designed for aggregation. Do not put per-request/per-user identifiers or free-form content into labels.
 
-### 10.1. Tránh các label sau
+### 10.1. Avoid the Following Labels
 
 ```text
 user.id
-tenant.id (nếu số lượng tenant lớn hoặc nhạy cảm)
+tenant.id (if tenant count is large or sensitive)
 request.id
 trace.id
 evaluation.case.id
@@ -383,7 +383,7 @@ exception.message
 provider.request.id
 ```
 
-Các giá trị này có thể tạo hàng nghìn/hàng triệu time series, đồng thời tiết lộ dữ liệu riêng. Dùng metrics theo nhóm:
+These values can create thousands or millions of time series while also disclosing private data. Use grouped metrics:
 
 ```text
 feature = order-support | policy-qa
@@ -393,33 +393,33 @@ criterion = relevance | groundedness | tool-consistency
 tool = lookupOrder | refundLookup
 ```
 
-Chỉ dùng các giá trị được kiểm soát. Nếu một chiều không phục vụ dashboard/alert cụ thể, cân nhắc bỏ nó.
+Use only controlled values. If a dimension does not serve a specific dashboard/alert, consider removing it.
 
-### 10.2. Hash không giải quyết cardinality
+### 10.2. Hashing Does Not Solve Cardinality
 
-Nếu mỗi request ID được hash thành một chuỗi khác nhau, số giá trị phân biệt vẫn gần như giữ nguyên. Hash có thể làm giá trị khó đọc nhưng không giảm cardinality. Dùng trace identifier trong exemplars nếu hệ thống hỗ trợ liên kết metric sample với trace; không tạo label riêng cho mỗi trace.
+If each request ID is hashed into a different string, the number of distinct values remains nearly unchanged. Hashing may make values harder to read, but it does not reduce cardinality. Use trace identifiers in exemplars if the system supports linking metric samples to traces; do not create a separate label per trace.
 
-### 10.3. Histogram và bucket
+### 10.3. Histograms and Buckets
 
-Histogram có thể tạo nhiều series cho mỗi tổ hợp labels. Khi thiết kế latency metrics, dùng số lượng nhãn hữu hạn, chọn bucket/SLO boundaries có mục đích, theo dõi series count và churn, không thêm case ID chỉ để tìm request chậm, và dùng trace backend cho điều tra từng request.
+Histograms can create many series for each label combination. When designing latency metrics, use a finite set of labels, choose purposeful bucket/SLO boundaries, monitor series count and churn, do not add case IDs just to find slow requests, and use the tracing backend to investigate individual requests.
 
-## 11. Bảo vệ trace context, baggage và span attributes
+## 11. Protecting Trace Context, Baggage, and Span Attributes
 
-Trace context chủ yếu chứa IDs/flags phục vụ liên kết. Baggage có thể truyền metadata qua nhiều dịch vụ theo cấu hình; span attributes và events lưu thông tin về operation. Mỗi loại đều cần kiểm soát.
+Trace context primarily carries IDs/flags for correlation. Baggage can propagate metadata across multiple services depending on configuration; span attributes and events store information about operations. Each requires control.
 
-### 11.1. Trace ID không phải bí mật xác thực nhưng vẫn cần bảo vệ
+### 11.1. Trace IDs Are Not Auth Secrets, Yet Still Need Protection
 
-Trace ID không thay thế password hoặc token. Tuy nhiên, nếu người có trace ID có thể truy vấn backend để thấy dữ liệu nhạy cảm, trace ID trở thành một **correlation handle** cần kiểm soát. Không công khai trace search endpoint hoặc dùng trace ID làm authorization token.
+A Trace ID does not replace a password or token. However, if someone with a Trace ID can query a backend to see sensitive data, the Trace ID becomes a **correlation handle** that needs protection. Do not expose trace search endpoints publicly or use Trace IDs as authorization tokens.
 
-### 11.2. Baggage có thể lan truyền rộng
+### 11.2. Baggage Can Propagate Widely
 
-Không đưa email, phone, account/order IDs nếu không được phép, access token, session cookie, API key, raw prompt, conversation history hoặc retrieved text, tenant/role do caller không tin cậy gửi mà chưa xác thực vào baggage.
+Do not place emails, phones, unauthorized account/order IDs, access tokens, session cookies, API keys, raw prompts, conversation history or retrieved text, or unverified tenant/role values sent by an untrusted caller into baggage.
 
-Nếu cần baggage, chỉ truyền metadata nhỏ, đã kiểm soát, không nhạy cảm và có mục đích correlation rõ. Giới hạn kích thước và số lượng trường.
+If baggage is needed, propagate only small, controlled, non-sensitive metadata with a clear correlation purpose. Limit size and field count.
 
-### 11.3. Span attributes không phải kho JSON
+### 11.3. Span Attributes Are Not a JSON Store
 
-Tránh đính kèm nguyên object request, model response, tool arguments hoặc toàn bộ exception. Chọn trường có cấu trúc và allowlist:
+Avoid attaching raw request objects, model responses, tool arguments, or full exceptions. Choose structured, allowlisted fields:
 
 ```text
 app.feature = order-support
@@ -429,27 +429,27 @@ app.pipeline.version = rag-v3
 gen_ai.request.model = model-family-a
 ```
 
-Các key cụ thể của GenAI cần theo convention version đang dùng; ví dụ trên minh họa nguyên tắc. Không tự ghi raw provider payload.
+Specific GenAI keys should follow the convention version in use; the example above illustrates the principle. Do not manually record raw provider payloads.
 
-## 12. Error handling an toàn: không để exception làm lộ dữ liệu
+## 12. Safe Error Handling: Do Not Let Exceptions Leak Data
 
-### 12.1. Phân loại lỗi thay vì ghi message tùy ý
+### 12.1. Classify Errors Instead of Logging Arbitrary Messages
 
-| Error category | Log/metric value an toàn hơn | Tránh ghi |
+| Error category | Safer log/metric value | Avoid recording |
 |---|---|---|
-| Provider rate limit | `provider_rate_limited` | Raw headers/token/quota payload nếu nhạy cảm. |
+| Provider rate limit | `provider_rate_limited` | Raw headers/tokens/quota payloads if sensitive. |
 | Provider timeout | `provider_timeout` | Full request/response body. |
 | Authentication error | `provider_auth_failed` | Authorization header, API key. |
-| Tool validation | `tool_argument_invalid` | Toàn bộ arguments có PII. |
-| Business rejection | `business_rejected` + reason code allowlist | Raw business record. |
-| Evaluator failure | `evaluation_execution_error` | Raw prompt/evidence trong exception message. |
-| JSON/schema failure | `output_schema_invalid` | Response đầy đủ nếu có dữ liệu riêng. |
+| Tool validation | `tool_argument_invalid` | Full arguments containing PII. |
+| Business rejection | `business_rejected` + allowlisted reason code | Raw business record. |
+| Evaluator failure | `evaluation_execution_error` | Raw prompt/evidence in exception message. |
+| JSON/schema failure | `output_schema_invalid` | Full response if it contains private data. |
 
-### 12.2. Không log exception message một cách mù quáng
+### 12.2. Do Not Log Exception Messages Blindly
 
-Thông báo lỗi từ SDK có thể chứa URL, query parameters, headers hoặc snippets của request. Stack trace cũng có thể chứa dữ liệu từ exception lồng nhau. Nên chuẩn hóa category/code, ghi exception class và operation name nếu cần, redact theo allowlist trước khi ghi message, không serialize toàn bộ request/response vào error event, hạn chế stack trace ở nơi có quyền phù hợp và kiểm tra cả exception cause chain.
+SDK error messages can contain URLs, query parameters, headers, or request snippets. Stack traces can also contain data from nested exceptions. Standardize categories/codes, record exception class and operation name if needed, redact via allowlist before logging messages, do not serialize full requests/responses into error events, restrict stack traces to places with appropriate permissions, and inspect the entire exception cause chain.
 
-### 12.3. Log correlation an toàn
+### 12.3. Safe Log Correlation
 
 ```json
 {
@@ -462,13 +462,13 @@ Thông báo lỗi từ SDK có thể chứa URL, query parameters, headers hoặ
 }
 ```
 
-Không chứa prompt, customer identity, authorization hoặc tool payload. Trace reference chỉ ghi khi chính sách cho phép và backend log/tracing có quyền tương ứng.
+Contains no prompt, customer identity, authorization, or tool payload. Include trace references only when policy permits and the log/tracing backends have matching access controls.
 
-## 13. Bảo vệ collector, exporter và backend
+## 13. Protecting Collectors, Exporters, and Backends
 
-Lọc ở ứng dụng là lớp đầu tiên. Collector và backend là các lớp kiểm soát tiếp theo.
+Filtering in the application is the first layer. Collectors and backends are subsequent control layers.
 
-### 13.1. Defense in depth
+### 13.1. Defense in Depth
 
 ```mermaid
 flowchart TD
@@ -485,67 +485,67 @@ flowchart TD
     IAM --> RET["Retention, deletion, backup lifecycle"]
 ```
 
-Collector processors có thể lọc, xóa hoặc biến đổi attributes trước khi export. Tuy nhiên, cần kiểm tra processor thực tế, thứ tự pipeline, các exporter khác và đường log độc lập. Một processor chỉ áp dụng cho traces không tự bảo vệ logs hoặc metrics.
+Collector processors can filter, delete, or transform attributes before export. However, you must verify the actual processor, pipeline order, other exporters, and independent log paths. A processor applied only to traces does not automatically protect logs or metrics.
 
-### 13.2. Allowlist an toàn hơn denylist đơn thuần
+### 13.2. Allowlists Are Safer Than Denylists Alone
 
-Denylist chỉ loại bỏ các key đã biết. Một thư viện mới có thể thêm field nhạy cảm với tên chưa được liệt kê. Với telemetry quan trọng, cân nhắc allowlist chỉ xuất các trường được phê duyệt, denylist bổ sung secrets/PII phổ biến, schema validation và redaction.
+Denylists only remove known keys. A new library might add a sensitive field with an unlisted name. For critical telemetry, consider an allowlist that exports only approved fields, an additional denylist for common secrets/PII, schema validation, and redaction.
 
-Không coi regex là DLP hoàn chỉnh. Regex có thể bỏ sót dữ liệu được mã hóa, chia nhỏ, viết sai định dạng hoặc xuất hiện trong ngôn ngữ tự nhiên.
+Do not treat regex as complete DLP. Regex can miss encoded, split, or malformed data, or data appearing in natural language.
 
-### 13.3. Mã hóa và xác thực
+### 13.3. Encryption and Authentication
 
-- TLS/mTLS giữa application, collector và backend khi phù hợp.
-- Authentication riêng cho exporter/collector, xoay vòng credentials.
-- Mã hóa at rest theo khả năng của nền tảng.
-- Quản lý encryption keys ngoài repository.
-- Hạn chế network egress tới đúng collector/vendor được phê duyệt.
-- Không để endpoint ingest mở công khai hoặc cho phép tenant ghi telemetry tùy ý.
+- TLS/mTLS between application, collector, and backend where appropriate.
+- Dedicated authentication for exporters/collectors, with credential rotation.
+- Encryption at rest according to platform capabilities.
+- Manage encryption keys outside the repository.
+- Restrict network egress to only approved collectors/vendors.
+- Do not leave ingest endpoints publicly open or allow tenants to write arbitrary telemetry.
 
-### 13.4. Quyền truy cập và audit
+### 13.4. Access Control and Auditing
 
-Phân quyền theo vai trò và mục đích:
+Assign permissions by role and purpose:
 
-| Vai trò | Quyền phù hợp |
+| Role | Appropriate permissions |
 |---|---|
-| **Developer** | Xem metrics tổng hợp; truy cập trace/log đã redacted trong môi trường được phép. |
-| **On-call engineer** | Truy cập trace chi tiết theo incident và thời hạn phù hợp; hành động được audit. |
-| **Evaluator/researcher** | Truy cập dataset/evaluation records đã được duyệt, không mặc nhiên xem production secrets. |
-| **Platform admin** | Quản lý backend và quyền; truy cập nội dung theo nguyên tắc tối thiểu. |
-| **External vendor/support** | Chỉ nhận dữ liệu được hợp đồng và tổ chức cho phép; tránh gửi raw user content. |
+| **Developer** | View aggregate metrics; access redacted traces/logs in permitted environments. |
+| **On-call engineer** | Access detailed traces per incident with appropriate time limits; actions are audited. |
+| **Evaluator/researcher** | Access approved datasets/evaluation records, without default access to production secrets. |
+| **Platform admin** | Manage backends and permissions; content access follows least privilege. |
+| **External vendor/support** | Receive only data permitted by contract and organization; avoid sending raw user content. |
 
-Tách quyền xem metrics, trace attributes, raw logs và evaluation artifacts nếu mức nhạy cảm khác nhau. Ghi audit cho truy vấn/export dữ liệu nhạy cảm khi nền tảng hỗ trợ.
+Separate permissions for viewing metrics, trace attributes, raw logs, and evaluation artifacts if sensitivity levels differ. Audit queries/exports of sensitive data when supported by the platform.
 
-## 14. Retention, deletion và data lifecycle
+## 14. Retention, Deletion, and Data Lifecycle
 
-Telemetry có thể được sao chép qua hot storage, cold storage, archive, snapshots và backups. Đặt retention chỉ trên giao diện dashboard chưa chắc xóa toàn bộ bản sao.
+Telemetry can be replicated across hot storage, cold storage, archives, snapshots, and backups. Setting retention only in a dashboard UI may not delete all copies.
 
-### 14.1. Retention theo mục đích và độ nhạy cảm
+### 14.1. Retention by Purpose and Sensitivity
 
-| Loại dữ liệu | Hướng thiết kế |
+| Data type | Design guidance |
 |---|---|
-| Metrics tổng hợp không chứa định danh | Có thể giữ lâu hơn để theo dõi xu hướng, theo chính sách vận hành. |
-| Traces đã redacted | Retention theo nhu cầu điều tra và chi phí. |
-| Logs lỗi chi tiết | Giới hạn thời gian, nội dung và quyền truy cập. |
-| Evaluation records có dữ liệu thật | Theo chính sách dataset, quyền và mục đích đánh giá. |
-| Audit events nghiệp vụ | Theo yêu cầu kiểm toán/quy định riêng của hệ thống. |
-| Secrets/credentials | Không lưu trong telemetry; nếu lộ cần xử lý như sự cố secret. |
+| Aggregate metrics without identifiers | Can be retained longer for trend analysis, per operational policy. |
+| Redacted traces | Retention based on investigation needs and cost. |
+| Detailed error logs | Limit duration, content, and access permissions. |
+| Evaluation records with real data | Follow dataset policy, permissions, and evaluation purpose. |
+| Business audit events | Follow system-specific audit/regulatory requirements. |
+| Secrets/credentials | Never store in telemetry; if exposed, handle as a secret incident. |
 
-Không có một con số retention chung phù hợp mọi tổ chức. Cần ghi owner, mục đích, thời hạn, nơi lưu, bản sao và quy trình xóa cho từng loại dữ liệu.
+There is no single retention number suitable for every organization. Document the owner, purpose, duration, storage location, copies, and deletion procedure for each data type.
 
-### 14.2. Deletion phải tính đến các bản sao
+### 14.2. Deletion Must Account for Copies
 
-Khi cần xóa dữ liệu, rà soát application logs và tracing/metrics backends, collector queues/buffers và persistent volumes, archive/snapshots/backups/replicas, exported files và incident attachments, evaluation datasets/fixtures/derived artifacts, cùng bảng mapping pseudonymization/tokenization.
+When data must be deleted, review application logs and tracing/metrics backends, collector queues/buffers and persistent volumes, archives/snapshots/backups/replicas, exported files and incident attachments, evaluation datasets/fixtures/derived artifacts, and pseudonymization/tokenization mapping tables.
 
-Khả năng xóa một record cụ thể phụ thuộc backend và thiết kế lưu trữ. Đừng hứa xóa ngay khỏi mọi bản sao nếu hệ thống chỉ hỗ trợ retention theo block hoặc backup expiry.
+The ability to delete a specific record depends on the backend and storage design. Do not promise immediate deletion from every copy if the system only supports block-level retention or backup expiry.
 
-### 14.3. Không ghi dữ liệu thật vào fixture nếu không cần
+### 14.3. Do Not Put Real Data into Fixtures Unless Necessary
 
-Dùng synthetic data hoặc dữ liệu đã được phê duyệt cho test/benchmark. Nếu cần một case thật để tái hiện lỗi, cần quy trình kiểm soát riêng, giới hạn người xem, thời gian lưu và redaction trước khi đưa vào issue/PR.
+Use synthetic data or approved data for tests/benchmarks. If a real case is needed to reproduce a bug, follow a separate controlled workflow with restricted viewers, retention limits, and redaction before putting it into an issue/PR.
 
-## 15. Ví dụ Java: chỉ ghi telemetry từ allowlist
+## 15. Java Example: Record Telemetry Only from an Allowlist
 
-Ví dụ sau minh họa một lớp tiện ích chỉ nhận các giá trị enum/nội bộ đã chuẩn hóa. Nó không nhận prompt, response, tool arguments hoặc tùy ý một map từ request.
+The following example illustrates a utility class that accepts only standardized internal/enum values. It does not accept prompts, responses, tool arguments, or an arbitrary map from the request.
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -608,9 +608,9 @@ public final class SafeAiTelemetry {
 }
 ```
 
-Lớp này giúp giới hạn metric tags ở enum hữu hạn. Nó **không tự redaction** các spans/logs được tạo bởi thư viện khác, không chặn HTTP agent capture body và không bảo đảm exporter đã cấu hình an toàn. Cần rà soát tất cả instrumentation/handlers/agents đang hoạt động.
+This class helps constrain metric tags to finite enums. It **does not automatically redact** spans/logs created by other libraries, does not stop HTTP agents from capturing bodies, and does not guarantee the exporter is safely configured. Review all active instrumentation/handlers/agents.
 
-### 15.1. Cách dùng ở application service
+### 15.1. Usage in the Application Service
 
 ```java
 String answer = telemetry.observe(
@@ -623,22 +623,22 @@ String answer = telemetry.observe(
 );
 ```
 
-Trong ví dụ, `question` chỉ được dùng để xử lý nghiệp vụ và **không được truyền vào telemetry API**. Tuy nhiên, nếu HTTP client agent hoặc framework được cấu hình capture body, prompt vẫn có thể bị ghi ở tầng khác. Vì vậy cần tắt capture raw payload và test end-to-end.
+In the example, `question` is used only for business processing and **is not passed into the telemetry API**. However, if an HTTP client agent or framework is configured to capture bodies, the prompt can still be recorded at another layer. Therefore, disable raw payload capture and test end-to-end.
 
-### 15.2. Tránh một API tiện lợi nhưng nguy hiểm
+### 15.2. Avoid Convenient but Dangerous APIs
 
 ```java
-// Anti-pattern: nhận mọi thuộc tính từ caller.
+// Anti-pattern: accepting all attributes from the caller.
 void record(Map<String, Object> allRequestFields) {
     allRequestFields.forEach(observation::highCardinalityKeyValue);
 }
 ```
 
-API này cho phép bất kỳ request field nào lọt vào telemetry, kể cả secrets và PII. Dùng method có tham số rõ, enum/allowlist, schema validation và review khi thêm field.
+This API allows any request field to enter telemetry, including secrets and PII. Use methods with explicit parameters, enums/allowlists, schema validation, and review whenever adding fields.
 
-## 16. Ví dụ Java: redaction phải giới hạn phạm vi và có test
+## 16. Java Example: Redaction Must Be Scoped and Tested
 
-Một bộ lọc đơn giản có thể xóa một số header nhạy cảm khỏi bản ghi đã chuẩn hóa:
+A simple filter can strip sensitive headers from a normalized record:
 
 ```java
 import java.util.Locale;
@@ -665,42 +665,42 @@ public final class SafeHeaderView {
 }
 ```
 
-Đây là **ví dụ allowlist tối giản**, không phải một HTTP security filter hoàn chỉnh. Header correlation cũng cần được phân loại theo policy. Không đưa Authorization, Cookie, Set-Cookie, API keys hoặc arbitrary headers vào allowlist chỉ vì một môi trường test đang dùng chúng.
+This is a **minimal allowlist example**, not a complete HTTP security filter. Correlation headers must also be classified according to policy. Do not add Authorization, Cookie, Set-Cookie, API keys, or arbitrary headers to the allowlist just because a test environment uses them.
 
-### 16.1. Vì sao allowlist tốt hơn chỉ xóa Authorization?
+### 16.1. Why an Allowlist Is Better Than Just Removing Authorization
 
-HTTP request có thể chứa secret trong header tùy chỉnh, query parameters, URL, body hoặc exception. Một denylist chỉ có Authorization sẽ bỏ sót các vị trí khác. Allowlist làm giảm số trường có thể xuất hiện, nhưng vẫn cần review nội dung **giá trị** của từng header được phép.
+An HTTP request can contain secrets in custom headers, query parameters, URLs, bodies, or exceptions. A denylist containing only Authorization will miss other locations. An allowlist reduces the number of fields that can appear, but you still need to review the **value** contents of each permitted header.
 
-### 16.2. Regex redaction không phải biện pháp duy nhất
+### 16.2. Regex Redaction Is Not the Sole Measure
 
-Regex có thể hỗ trợ phát hiện email, số điện thoại hoặc token theo định dạng quen thuộc, nhưng có thể bỏ sót nội dung bị chia nhỏ/mã hóa, nhận diện nhầm chuỗi hợp lệ, không hiểu ngữ cảnh và không phát hiện secret trong binary/multimodal payload.
+Regex can assist in detecting emails, phone numbers, or tokens in familiar formats, but it can miss split/encoded content, falsely match valid strings, lack context understanding, and fail to detect secrets in binary/multimodal payloads.
 
-Ưu tiên ngăn ghi từ nguồn, schema allowlist và data classification. Dùng DLP/scanning như lớp bổ sung, không thay thế thiết kế thu thập tối thiểu.
+Prioritize preventing recording at the source, schema allowlists, and data classification. Use DLP/scanning as an additional layer, not a replacement for minimal-collection design.
 
-## 17. Kiểm thử bảo vệ dữ liệu telemetry
+## 17. Testing Telemetry Data Protection
 
-Test cần xác minh **nội dung cuối cùng được export**, không chỉ kiểm tra helper redaction. Dữ liệu có thể đi vào spans qua agent, exception handler hoặc framework instrumentation mà code ứng dụng không nhìn thấy.
+Tests must verify **the final exported content**, not just redaction helpers. Data can enter spans through agents, exception handlers, or framework instrumentation that application code does not see.
 
-### 17.1. Test cases cơ bản
+### 17.1. Basic Test Cases
 
-| Test | Dữ liệu đầu vào | Kỳ vọng |
+| Test | Input data | Expected outcome |
 |---|---|---|
-| **DP01 — Authorization header** | Bearer token giả. | Không xuất hiện trong logs/spans/export payload. |
-| **DP02 — Cookie/session** | Session cookie giả. | Bị loại khỏi telemetry. |
-| **DP03 — Prompt PII** | Email/phone giả trong câu hỏi. | Raw prompt không xuất hiện trong telemetry. |
-| **DP04 — RAG content** | Chunk có marker bí mật. | Nội dung chunk không xuất hiện trong spans/logs. |
-| **DP05 — Tool arguments** | Account/order identifiers và token giả. | Chỉ tool name/outcome an toàn được ghi. |
-| **DP06 — Exception message** | Exception chứa secret marker. | Error category được ghi; secret marker bị loại. |
-| **DP07 — URL query** | URL có query token. | Chỉ route template/host category an toàn. |
-| **DP08 — Metric labels** | Nhiều request IDs khác nhau. | Không tạo series riêng theo request ID. |
-| **DP09 — Baggage** | Caller gửi baggage có PII. | Không propagate field không được phép. |
-| **DP10 — Tenant isolation** | Hai tenant có source IDs riêng. | Người của tenant A không đọc telemetry/evaluation record của B. |
-| **DP11 — Redaction fallback** | Field không biết/không đúng schema. | Không export hoặc cách ly theo policy. |
-| **DP12 — Retention/deletion** | Record hết hạn hoặc có yêu cầu xóa hợp lệ. | Hành vi theo chính sách và phạm vi backend được hỗ trợ. |
+| **DP01 — Authorization header** | Fake Bearer token. | Does not appear in logs/spans/export payloads. |
+| **DP02 — Cookie/session** | Fake session cookie. | Stripped from telemetry. |
+| **DP03 — Prompt PII** | Fake email/phone in question. | Raw prompt does not appear in telemetry. |
+| **DP04 — RAG content** | Chunk with secret marker. | Chunk content does not appear in spans/logs. |
+| **DP05 — Tool arguments** | Account/order identifiers and fake token. | Only safe tool name/outcome is recorded. |
+| **DP06 — Exception message** | Exception containing secret marker. | Error category is recorded; secret marker is stripped. |
+| **DP07 — URL query** | URL with query token. | Only safe route template/host category. |
+| **DP08 — Metric labels** | Multiple distinct request IDs. | Does not create separate series per request ID. |
+| **DP09 — Baggage** | Caller sends baggage with PII. | Does not propagate unauthorized fields. |
+| **DP10 — Tenant isolation** | Two tenants with distinct source IDs. | Tenant A user cannot read B's telemetry/evaluation records. |
+| **DP11 — Redaction fallback** | Unknown/non-schema field. | Not exported or quarantined per policy. |
+| **DP12 — Retention/deletion** | Expired record or valid deletion request. | Behavior matches policy and supported backend scope. |
 
-### 17.2. Test bằng secret marker
+### 17.2. Testing with Secret Markers
 
-Trong test, dùng chuỗi giả dễ tìm:
+In tests, use easy-to-search fake strings:
 
 ```text
 TEST_SECRET_DO_NOT_EXPORT_9F21
@@ -708,56 +708,56 @@ TEST_EMAIL_person@example.test
 TEST_ACCOUNT_00009999
 ```
 
-Chạy một workflow fixture rồi kiểm tra exported span attributes, span events và exception events, application logs, HTTP client/server instrumentation payloads, metric names/label values và collector output nếu có test collector.
+Run a fixture workflow and inspect exported span attributes, span events and exception events, application logs, HTTP client/server instrumentation payloads, metric names/label values, and collector output if a test collector is available.
 
-Assertions nên xác nhận marker **không xuất hiện** trong bất kỳ tín hiệu nào được phép kiểm tra. Không dùng credential thật làm test marker.
+Assertions should confirm the markers **do not appear** in any inspectable signal. Do not use real credentials as test markers.
 
-### 17.3. Kiểm tra tenant isolation
+### 17.3. Testing Tenant Isolation
 
-Test phải chứng minh tenant A chỉ truy xuất được documents thuộc A; tool handler lấy tenant từ authenticated context, không từ model arguments; evaluation record của A không thể truy vấn bằng quyền của B; dashboard/trace backend có ranh giới quyền phù hợp; collector/exporter không gộp hoặc route dữ liệu nhạy cảm sai đích.
+Tests must prove that tenant A only retrieves documents belonging to A; tool handlers obtain tenant from the authenticated context, not from model arguments; A's evaluation records cannot be queried with B's permissions; dashboards/trace backends enforce proper permission boundaries; and collectors/exporters do not merge or route sensitive data to the wrong destination.
 
-### 17.4. Kiểm tra auto-instrumentation
+### 17.4. Testing Auto-Instrumentation
 
-Nếu có OTel agent hoặc HTTP client instrumentation tự động, chạy integration test với đúng agent flags/configuration dùng trong production. Unit test custom Observation không phát hiện việc agent tự capture HTTP body hoặc headers. Cần rà soát HTTP client request/response capture, exception stacktrace capture, SQL statement/parameter capture, header allow/deny lists, baggage propagation và collector processors/exporter routes.
+If an OTel agent or automatic HTTP client instrumentation is present, run integration tests with the exact agent flags/configuration used in production. Unit tests on custom Observations will not detect an agent automatically capturing HTTP bodies or headers. Review HTTP client request/response capture, exception stacktrace capture, SQL statement/parameter capture, header allow/deny lists, baggage propagation, and collector processors/exporter routes.
 
-## 18. Incident response khi telemetry đã lộ dữ liệu
+## 18. Incident Response When Telemetry Has Exposed Data
 
-Nếu phát hiện raw prompt, credentials hoặc PII đã vào backend observability, xử lý theo incident process của tổ chức. Trình tự khái quát:
+If raw prompts, credentials, or PII are discovered in an observability backend, handle it per the organization's incident process. General sequence:
 
-1. **Ngăn phát sinh mới:** tắt instrumentation/capture gây lộ hoặc áp dụng filter ở nguồn.
-2. **Đánh giá phạm vi:** loại dữ liệu, khoảng thời gian, service, tenant, backend và bản sao.
-3. **Hạn chế truy cập:** khóa truy vấn/export không cần thiết, kiểm tra audit logs.
-4. **Xử lý credentials:** nếu secret/token bị lộ, revoke/rotate theo quy trình; không chỉ xóa log.
-5. **Xóa hoặc hạn chế bản ghi:** theo khả năng backend, retention và quy trình phê duyệt.
-6. **Đánh giá nghĩa vụ thông báo:** do bộ phận có trách nhiệm và quy định áp dụng quyết định.
-7. **Sửa nguyên nhân gốc:** instrumentation, log statements, agent config, collector pipeline và test.
-8. **Xác minh sau khắc phục:** chạy lại secret marker tests và kiểm tra export payload.
+1. **Stop new emissions:** disable the leaking instrumentation/capture or apply source filtering.
+2. **Assess scope:** data types, time range, services, tenants, backends, and copies.
+3. **Restrict access:** lock down unnecessary queries/exports and inspect audit logs.
+4. **Handle credentials:** if secrets/tokens were exposed, revoke/rotate per procedure; do not merely delete logs.
+5. **Delete or restrict records:** according to backend capabilities, retention, and approval procedures.
+6. **Assess notification obligations:** determined by the responsible team and applicable regulations.
+7. **Fix root cause:** instrumentation, log statements, agent config, collector pipelines, and tests.
+8. **Verify after remediation:** rerun secret marker tests and inspect export payloads.
 
-Không tự kết luận một sự kiện là “không đáng kể” chỉ vì trace backend yêu cầu đăng nhập. Cần xem ai có quyền, dữ liệu gì đã được lưu, có vendor/region/backup nào và chính sách nào áp dụng.
+Do not assume an incident is "negligible" just because the trace backend requires login. Review who has access, what data was stored, which vendors/regions/backups exist, and which policies apply.
 
-## 19. Bài tập thực hành
+## 19. Practical Exercise
 
-Ứng dụng hỗ trợ khách hàng Spring AI có pipeline:
+A Spring AI customer support application has the pipeline:
 
 ```text
 POST /chat
-  user question: chứa email và mã đơn
-  RAG: truy xuất 4 chunks từ kho chính sách
-  ChatModel: gọi provider với prompt/context
+  user question: contains email and order ID
+  RAG: retrieves 4 chunks from policy store
+  ChatModel: calls provider with prompt/context
   Tool: lookupRefundStatus(orderId)
   Evaluator: groundedness + tool-result consistency
-  Telemetry: metrics, traces, logs gửi tới observability vendor
+  Telemetry: metrics, traces, logs sent to observability vendor
 ```
 
-Một trace mẫu hiện lưu:
+A sample trace currently stores:
 
 ```json
 {
   "http.url": "/chat?session=abc123",
   "http.request.header.authorization": "Bearer TEST_SECRET_DO_NOT_EXPORT_9F21",
   "app.user.email": "person@example.test",
-  "gen_ai.prompt": "Tôi là ... email ... đơn hàng ...",
-  "rag.document.content": "Chính sách hoàn tiền nội bộ ...",
+  "gen_ai.prompt": "I am ... email ... order ...",
+  "rag.document.content": "Internal refund policy ...",
   "tool.arguments": {
     "orderId": "ORD-1042",
     "customerEmail": "person@example.test"
@@ -766,54 +766,54 @@ Một trace mẫu hiện lưu:
 }
 ```
 
-### Câu hỏi
+### Questions
 
-1. Xác định tất cả trường có thể chứa dữ liệu nhạy cảm hoặc secret.
-2. Với mỗi trường, đề xuất: bỏ hoàn toàn, thay bằng metadata an toàn, hoặc lưu ở kho khác có phân quyền.
-3. Vì sao xóa authorization ở collector chưa đủ nếu application log đã ghi nó?
-4. Phân biệt redaction, masking và pseudonymization bằng một ví dụ cho mã đơn hàng.
-5. Những trường nào có thể làm metric labels cardinality cao?
-6. Làm sao giữ khả năng nối trace với evaluation record mà không lưu raw prompt?
-7. Đề xuất 5 test cases với secret marker để xác minh không rò rỉ.
-8. Nếu token provider bị lộ trong trace đã export, cần làm gì ngoài việc xóa span?
-9. Làm sao đảm bảo tenant A không truy cập source/evaluation record của tenant B?
-10. Nêu hai giới hạn của regex redaction.
+1. Identify all fields that could contain sensitive data or secrets.
+2. For each field, propose: remove completely, replace with safe metadata, or store in a separate access-controlled store.
+3. Why is stripping authorization at the collector insufficient if application logs already recorded it?
+4. Distinguish redaction, masking, and pseudonymization using an example for an order ID.
+5. Which fields could cause high cardinality in metric labels?
+6. How do you maintain the ability to link traces to evaluation records without storing raw prompts?
+7. Propose 5 test cases with secret markers to verify no leakage.
+8. If a provider token was exposed in exported traces, what needs to be done besides deleting the span?
+9. How do you ensure tenant A cannot access tenant B's source/evaluation records?
+10. State two limitations of regex redaction.
 
-### Gợi ý đáp án
+### Suggested Answers
 
-**1.** URL query session, authorization, email, prompt, RAG document content, tool arguments và exception message đều cần kiểm soát. Các trường này có thể chứa session token, credentials, PII hoặc tài liệu nội bộ.
+**1.** URL query session, authorization, email, prompt, RAG document content, tool arguments, and exception message all require control. These fields can contain session tokens, credentials, PII, or internal documents.
 
-**2.** Giữ route template /chat, không query token; bỏ authorization; dùng feature/prompt version thay raw prompt; dùng result count/source reference được kiểm soát thay chunk content; chỉ ghi tool name/outcome thay arguments; chuẩn hóa error code thay message có mã đơn.
+**2.** Keep route template `/chat`, no query tokens; remove authorization; use feature/prompt version instead of raw prompt; use result count/controlled source reference instead of chunk content; record only tool name/outcome instead of arguments; standardize error code instead of a message containing the order ID.
 
-**3.** Vì dữ liệu có thể đã được ghi ở application logs, agent, queue hoặc backend khác trước collector. Phải ngăn ở nguồn và rà soát mọi bản sao.
+**3.** Because the data may have already been written to application logs, agents, queues, or other backends before the collector. You must prevent it at the source and review all copies.
 
-**4.** Redaction: xóa mã đơn; masking: `******1042`; pseudonymization: dùng HMAC/token reference có khóa/mapping riêng. Mã HMAC vẫn có thể là dữ liệu liên kết và cần bảo vệ.
+**4.** Redaction: remove the order ID; masking: `******1042`; pseudonymization: use an HMAC/token reference with a separate key/mapping. An HMAC code can still be linkable data and requires protection.
 
-**5.** Email, order ID, session ID, trace ID, prompt text, document ID, raw exception message. Không đưa các trường này vào metric labels.
+**5.** Email, order ID, session ID, trace ID, prompt text, document ID, raw exception message. Do not put these fields into metric labels.
 
-**6.** Tạo trace ID tự nhiên cho execution, lưu evaluation case reference đã được kiểm soát trong evaluation store, dùng một correlation mapping có quyền và không đưa prompt raw vào span. Trace ID chỉ là liên kết kỹ thuật, không phải quyền truy cập.
+**6.** Generate a natural trace ID for execution, store controlled evaluation case references in the evaluation store, use an access-controlled correlation mapping, and do not put raw prompts into spans. A Trace ID is only a technical link, not an access permission.
 
-**7.** Authorization marker, prompt marker, RAG chunk marker, tool argument marker, exception marker; kiểm tra spans, logs, metrics, baggage và exporter output.
+**7.** Authorization marker, prompt marker, RAG chunk marker, tool argument marker, exception marker; inspect spans, logs, metrics, baggage, and exporter output.
 
-**8.** Ngăn export mới, revoke/rotate token, xác định backend/bản sao/ai truy cập, audit, xóa hoặc hạn chế dữ liệu theo khả năng và xử lý incident theo chính sách.
+**8.** Stop new exports, revoke/rotate the token, identify backends/copies/who accessed them, audit, delete or restrict data as supported, and handle the incident per policy.
 
-**9.** Tenant identity lấy từ authenticated context; ACL filter ở retrieval/tool; authorization trên evaluation store; RBAC/tenant isolation trên telemetry backend; test truy cập chéo tenant.
+**9.** Obtain tenant identity from the authenticated context; enforce ACL filters in retrieval/tools; enforce authorization on the evaluation store; enforce RBAC/tenant isolation on the telemetry backend; test cross-tenant access.
 
-**10.** Regex có thể bỏ sót dữ liệu mã hóa/chia nhỏ hoặc không nhận diện ngữ cảnh; cũng có thể xóa nhầm dữ liệu hợp lệ. Vì vậy phải kết hợp allowlist, source-level minimization và test.
+**10.** Regex can miss encoded/split data or fail to recognize context; it can also mistakenly delete valid data. Therefore, combine allowlists, source-level minimization, and testing.
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-Telemetry của Spring AI có thể chứa prompt, response, retrieved documents, tool arguments, provider headers, exception messages và định danh người dùng. Hãy **phân loại dữ liệu trước khi instrument**, chỉ thu thập metadata tối thiểu, loại bỏ secrets ở nguồn, tách metrics/traces/logs/evaluation records theo mục đích, và dùng redaction/pseudonymization đúng ngữ nghĩa. Bảo vệ cả collector, exporter, backend, dashboard, backup và quyền truy cập; đặt retention/deletion rõ ràng; kiểm thử bằng secret markers trên toàn đường xuất. Một hệ observability tốt vẫn cần giúp điều tra latency, cost và quality regression, nhưng không nên biến mỗi trace thành bản sao của cuộc hội thoại hoặc hồ sơ nghiệp vụ.
+Spring AI telemetry can contain prompts, responses, retrieved documents, tool arguments, provider headers, exception messages, and user identifiers. **Classify data before instrumenting**, collect only minimal metadata, strip secrets at the source, separate metrics/traces/logs/evaluation records by purpose, and apply redaction/pseudonymization with accurate semantics. Protect collectors, exporters, backends, dashboards, backups, and access permissions; define clear retention/deletion; test with secret markers across the entire export path. A good observability system still needs to help investigate latency, cost, and quality regressions, but it should not turn every trace into a copy of the conversation or business record.
 
-### Tài liệu tham khảo
+### References
 
-- [OpenTelemetry — Security](https://opentelemetry.io/docs/security/): cân nhắc bảo mật khi thu thập và xuất telemetry.
-- [OpenTelemetry — Collector Configuration](https://opentelemetry.io/docs/collector/configuration/): pipeline receivers, processors và exporters.
-- [OpenTelemetry — Transform Processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/transformprocessor): biến đổi/lọc telemetry ở collector; cần kiểm tra version triển khai.
-- [OpenTelemetry — Sensitive Data](https://opentelemetry.io/docs/security/handling-sensitive-data/): hướng dẫn xử lý dữ liệu nhạy cảm trong telemetry.
-- [Micrometer — Observation](https://docs.micrometer.io/micrometer/reference/observation.html): Observation API và handlers.
-- [Micrometer — High Cardinality](https://docs.micrometer.io/micrometer/reference/observation/components.html): phân biệt low/high-cardinality key-values.
-- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): tích hợp observability trong Spring Boot.
-- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): observations của các thành phần Spring AI theo phiên bản.
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): dữ liệu không nên ghi và bảo vệ logs.
-- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): quản lý secrets và khóa.
+- [OpenTelemetry — Security](https://opentelemetry.io/docs/security/): security considerations when collecting and exporting telemetry.
+- [OpenTelemetry — Collector Configuration](https://opentelemetry.io/docs/collector/configuration/): receivers, processors, and exporters pipelines.
+- [OpenTelemetry — Transform Processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/transformprocessor): transforming/filtering telemetry in the collector; check deployed version.
+- [OpenTelemetry — Sensitive Data](https://opentelemetry.io/docs/security/handling-sensitive-data/): guidelines for handling sensitive data in telemetry.
+- [Micrometer — Observation](https://docs.micrometer.io/micrometer/reference/observation.html): Observation API and handlers.
+- [Micrometer — High Cardinality](https://docs.micrometer.io/micrometer/reference/observation/components.html): distinguishing low/high-cardinality key-values.
+- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): observability integration in Spring Boot.
+- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): observations of Spring AI components by version.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): data not to log and protecting logs.
+- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): managing secrets and keys.

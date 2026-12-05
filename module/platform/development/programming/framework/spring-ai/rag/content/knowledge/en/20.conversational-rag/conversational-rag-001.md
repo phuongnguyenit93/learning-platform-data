@@ -1,330 +1,330 @@
-# Câu hỏi tiếp nối và nhu cầu giải quyết đại từ hoặc ý bị lược bỏ
+# Follow-up Questions and the Need to Resolve Pronouns or Ellipsis
 
-Trong RAG hội thoại, người dùng thường không lặp lại đầy đủ chủ đề ở mỗi lượt. Sau khi hỏi về chính sách nghỉ phép, họ có thể tiếp tục bằng câu “Còn nhân viên thử việc thì sao?”, “Điều đó áp dụng từ khi nào?” hoặc “Nếu quá hạn thì ai duyệt?”. Những câu này ngắn và tự nhiên trong hội thoại, nhưng đứng riêng lẻ thường không đủ thông tin để tìm tài liệu.
+In conversational RAG, users rarely repeat the full topic on every turn. After asking about the leave policy, they might follow up with “What about probationary employees?”, “When does that take effect?”, or “If it is overdue, who approves it?”. These questions are short and natural in conversation, yet on their own they usually lack enough information to retrieve documents.
 
-Hệ thống cần hiểu câu hỏi hiện tại dựa trên phần lịch sử có liên quan, xác định đối tượng mà đại từ đang nhắc tới và bổ sung phần ý bị lược bỏ. Bước này thường được gọi là contextualization hoặc conversational query resolution. Kết quả cần là một truy vấn có thể hiểu độc lập để tìm bằng chứng, đồng thời giữ nguyên câu hỏi gốc để generation vẫn trả lời đúng điều người dùng vừa hỏi.
+The system needs to interpret the current question based on the relevant parts of the history, identify the entity to which a pronoun refers, and restore any omitted meaning. This step is commonly called contextualization or conversational query resolution. The result needs to be a self-contained query for finding evidence, while keeping the original question intact so generation still answers exactly what the user just asked.
 
-Trong module **SPRING_AI_RAG**, RAG hội thoại phải kết hợp hai loại ngữ cảnh: lịch sử trao đổi giúp hiểu ý định và kho tri thức cung cấp bằng chứng có thẩm quyền. Lịch sử hội thoại không thay thế tài liệu nguồn, còn việc viết lại câu hỏi không được tạo thêm quyền truy cập hoặc giả định mà người dùng chưa xác nhận.
+In the **SPRING_AI_RAG** module, conversational RAG must combine two types of context: the exchange history helps understand intent, and the knowledge base provides authoritative evidence. Conversation history does not replace source documents, and query rewriting must not fabricate access permissions or assumptions that the user has not confirmed.
 
-## 1. Vì sao câu hỏi tiếp nối khó truy xuất?
+## 1. Why Are Follow-up Questions Hard to Retrieve?
 
-Người dùng có xu hướng tiết kiệm từ ngữ khi chủ đề đã được thiết lập. Họ dùng đại từ, từ chỉ định, câu hỏi tỉnh lược hoặc một cụm từ ngắn thay cho cả câu đầy đủ.
+Users tend to economize on words once a topic has been established. They use pronouns, demonstratives, elliptical questions, or a short phrase instead of a complete sentence.
 
-Ví dụ:
-
-~~~text
-Người dùng: Chính sách làm việc từ xa quy định tối đa bao nhiêu ngày mỗi tháng?
-Trợ lý: Nhân viên chính thức được làm việc từ xa tối đa 6 ngày mỗi tháng nếu có quản lý phê duyệt.
-Người dùng: Còn nhân viên thử việc thì sao?
-~~~
-
-Câu hỏi cuối không nhắc lại “chính sách làm việc từ xa”, “số ngày mỗi tháng” hoặc “quy định”. Người đọc hiểu rằng người dùng muốn biết quy tắc tương ứng cho nhân viên thử việc. Một retriever chỉ nhận chuỗi “Còn nhân viên thử việc thì sao?” có thể tìm tài liệu về nhân sự nói chung, thay vì chính sách làm việc từ xa.
-
-Một ví dụ khác:
+Example:
 
 ~~~text
-Người dùng: Quy trình hoàn tiền cho đơn hàng đã thanh toán thế nào?
-Trợ lý: Khách hàng gửi yêu cầu, bộ phận hỗ trợ kiểm tra và kế toán xử lý hoàn tiền.
-Người dùng: Mất bao lâu?
+User: What is the maximum number of days per month allowed under the remote work policy?
+Assistant: Full-time employees may work remotely up to 6 days per month with manager approval.
+User: What about probationary employees?
 ~~~
 
-Câu “Mất bao lâu?” không nêu rõ thời lượng nào: thời gian kiểm tra yêu cầu, thời gian kế toán xử lý hay tổng thời gian hoàn tiền. Nếu câu trả lời trước đã nói rõ một thời hạn cụ thể, tham chiếu có thể rõ. Nếu chưa, hệ thống không nên tự chọn một ý.
+The final question does not repeat “remote work policy”, “number of days per month”, or “allowed”. A human reader understands that the user wants to know the corresponding rule for probationary employees. A retriever that receives only the string “What about probationary employees?” may retrieve general HR documents instead of the remote work policy.
 
-Vấn đề cốt lõi là truy vấn hiện tại chứa ít thông tin hơn ý định mà người dùng muốn truyền đạt. Hệ thống phải phục hồi phần thông tin bị lược bỏ từ ngữ cảnh đáng tin cậy, đồng thời nhận ra khi ngữ cảnh không đủ để kết luận.
+Another example:
 
-## 2. Phân biệt đại từ, tham chiếu và ý bị lược bỏ
+~~~text
+User: What is the refund process for a paid order?
+Assistant: The customer submits a request, support reviews it, and accounting processes the refund.
+User: How long does it take?
+~~~
 
-Các hiện tượng ngôn ngữ thường gặp có thể chia thành một số nhóm:
+The question “How long does it take?” does not specify which duration: request review time, accounting processing time, or total refund time. If the previous answer stated a specific timeframe clearly, the reference may be clear. If not, the system should not pick one interpretation on its own.
 
-| Hiện tượng | Dấu hiệu | Ví dụ |
+The core problem is that the current query contains less information than the intent the user wants to convey. The system must recover the omitted information from reliable context while recognizing when the context is insufficient to conclude.
+
+## 2. Distinguishing Pronouns, References, and Ellipsis
+
+Common linguistic phenomena can be grouped into several categories:
+
+| Phenomenon | Signal | Example |
 |---|---|---|
-| Đại từ nhân xưng hoặc sở hữu | Tôi, họ, của họ, người đó | “Họ có được áp dụng không?” |
-| Đại từ chỉ định | Điều này, cái đó, trường hợp ấy | “Điều đó có ngoại lệ không?” |
-| Tham chiếu danh từ | Nhắc lại một đối tượng bằng tên gọi ngắn | “Chính sách này thì sao?” |
-| Lược bỏ chủ đề | Chỉ nêu thuộc tính hoặc câu hỏi ngắn | “Còn thời hạn?” |
-| Lược bỏ hành động | Bỏ động từ đã xuất hiện trước đó | “Còn bước phê duyệt cuối?” |
-| So sánh tỉnh lược | Chỉ nêu đối tượng thứ hai | “Còn nhân viên thời vụ?” |
-| Tham chiếu nhiều lượt | Nhắc tới đối tượng được nói từ vài lượt trước | “Vậy trường hợp đầu tiên?” |
+| Personal or possessive pronouns | I, they, their, that person | “Does it apply to them?” |
+| Demonstratives | This, that, that case | “Does that have exceptions?” |
+| Noun references | Referring back to an entity with a short name | “What about this policy?” |
+| Topic ellipsis | Stating only an attribute or a short question | “What about the deadline?” |
+| Action ellipsis | Omitting a verb that appeared earlier | “What about the final approval step?” |
+| Elliptical comparison | Naming only the second entity | “What about seasonal workers?” |
+| Multi-turn reference | Referring to an entity mentioned several turns ago | “So what about the first case?” |
 
-**Coreference resolution** là xác định những cách nhắc khác nhau cùng chỉ một đối tượng. Ví dụ, “chính sách này”, “quy định trên” và “nó” có thể cùng tham chiếu đến một tài liệu.
+**Coreference resolution** is identifying different expressions that refer to the same entity. For example, “this policy”, “the above rule”, and “it” may all refer to the same document.
 
-**Ellipsis resolution** là phục hồi thành phần bị lược bỏ dựa trên cấu trúc hội thoại. Ví dụ, sau câu hỏi “Hạn mức của trưởng phòng là bao nhiêu?”, người dùng hỏi “Còn giám đốc?”. Ý bị lược bỏ có thể là “Hạn mức phê duyệt của giám đốc là bao nhiêu?”.
+**Ellipsis resolution** is recovering omitted elements based on conversational structure. For example, after asking “What is a department head's approval limit?”, the user asks “What about a director?”. The omitted meaning may be “What is a director's approval limit?”.
 
-Hai việc này có liên quan nhưng không giống nhau. Hệ thống có thể xác định đúng đại từ đang nhắc tới tài liệu nào nhưng vẫn không biết người dùng muốn hỏi thuộc tính gì. Ngược lại, hệ thống có thể nhận ra cấu trúc so sánh nhưng không biết đối tượng trước đó là chính sách nào.
+These two tasks are related but not identical. A system may correctly identify which document a pronoun refers to yet still not know which attribute the user is asking about. Conversely, it may recognize a comparative structure without knowing which policy the previous entity belonged to.
 
-## 3. Kiến trúc RAG hội thoại
+## 3. Conversational RAG Architecture
 
-Một pipeline conversational RAG thường cần bước contextualization trước retrieval. Bước này sử dụng câu hỏi hiện tại và phần lịch sử liên quan để tạo truy vấn độc lập.
+A conversational RAG pipeline typically needs a contextualization step before retrieval. This step uses the current question and the relevant history to produce a standalone query.
 
 ~~~text
-Request hiện tại
+Current request
       |
       v
-Xác thực người dùng và conversation
+Authenticate user and conversation
       |
       v
-Lấy lịch sử hội thoại được phép
+Fetch authorized conversation history
       |
       v
-Chọn các lượt liên quan
+Select relevant turns
       |
       v
-Phân giải đại từ / ý bị lược bỏ
+Resolve pronouns / ellipsis
       |
       v
-Truy vấn đã contextualize
+Contextualized query
       |
       v
-Áp dụng filter tenant và ACL
+Apply tenant and ACL filters
       |
       v
-Retrieval từ kho tri thức
+Retrieval from knowledge base
       |
       v
-Rerank / chọn bằng chứng
+Rerank / select evidence
       |
       v
-Generation với câu hỏi hiện tại
-và evidence được phép
+Generation with current question
+and authorized evidence
       |
       v
-Kiểm tra câu trả lời và citation
+Verify answer and citations
       |
       v
-Lưu lượt trao đổi theo chính sách
+Persist turn according to policy
 ~~~
 
-Cần giữ riêng ba dữ liệu:
+Three pieces of data should be kept separate:
 
-- **Câu hỏi gốc:** chính xác những gì người dùng vừa gửi.
-- **Truy vấn đã contextualize:** câu đầy đủ được tạo ra để tìm tài liệu.
-- **Lịch sử hội thoại:** các lượt trước được chọn làm ngữ cảnh.
+- **Original question:** exactly what the user just sent.
+- **Contextualized query:** the complete query generated for document lookup.
+- **Conversation history:** prior turns selected as context.
 
-Truy vấn đã contextualize hỗ trợ retrieval. Câu hỏi gốc vẫn cần được đưa vào bước generation để mô hình hiểu trọng tâm hiện tại, sắc thái và các ràng buộc mới. Nếu chỉ đưa truy vấn đã viết lại vào generation, hệ thống có thể bỏ qua một phần ý định hoặc cách người dùng giới hạn câu hỏi.
+The contextualized query supports retrieval. The original question still needs to be passed into the generation step so the model understands the current focus, nuance, and new constraints. If only the rewritten query is passed to generation, the system may miss part of the user's intent or how they scoped the question.
 
-## 4. Phân biệt lịch sử hội thoại với kho tri thức
+## 4. Separating Conversation History from the Knowledge Base
 
-Lịch sử hội thoại và kho tri thức có vai trò khác nhau.
+Conversation history and the knowledge base serve different roles.
 
-| Nguồn | Dùng để làm gì | Có phải bằng chứng nghiệp vụ không? |
+| Source | What it is used for | Is it business evidence? |
 |---|---|---|
-| Câu hỏi hiện tại | Xác định yêu cầu ở lượt này | Là chỉ dẫn của người dùng về nhu cầu, không phải bằng chứng chính sách |
-| Lịch sử hội thoại | Giải quyết đại từ, tham chiếu và ý bị lược bỏ | Thường không; chỉ phản ánh điều đã trao đổi |
-| Conversation summary | Giữ chủ đề và các thực thể quan trọng qua nhiều lượt | Không tự trở thành nguồn có thẩm quyền |
-| Kho tài liệu RAG | Cung cấp quy định, hướng dẫn và bằng chứng | Có, tùy trạng thái và thẩm quyền của tài liệu |
-| Metadata và security context | Xác định tenant, vai trò, quyền và phạm vi | Là nguồn quyết định quyền truy cập |
+| Current question | Determine the request in this turn | Indicates user need, not policy evidence |
+| Conversation history | Resolve pronouns, references, and ellipsis | Usually not; only reflects what was discussed |
+| Conversation summary | Preserve topics and key entities across many turns | Does not automatically become an authoritative source |
+| RAG document store | Provide rules, guidelines, and evidence | Yes, depending on document status and authority |
+| Metadata and security context | Determine tenant, roles, permissions, and scope | The authoritative source for access decisions |
 
-Ví dụ, ở lượt trước trợ lý có thể trả lời sai rằng nhân viên thử việc được nghỉ phép 12 ngày. Khi người dùng hỏi “Còn thời hạn đăng ký?”, hệ thống có thể dùng lịch sử để hiểu rằng họ đang hỏi về nghỉ phép, nhưng không được xem con số 12 ngày trong câu trả lời cũ là chính sách đã được xác minh.
+For example, in a previous turn the assistant might have mistakenly answered that probationary employees get 12 leave days. When the user asks “What about the registration deadline?”, the system can use the history to understand they are asking about leave, but it must not treat the figure of 12 days in the old answer as verified policy.
 
-Lịch sử giúp xác định người dùng đang nói về điều gì. Kho tri thức mới là nơi xác minh nội dung chính sách. Nếu lịch sử chứa một kết luận chưa được kiểm chứng, hãy xem nó là thông tin hội thoại cần làm rõ, không phải sự thật mặc định.
+History helps determine what the user is talking about. The knowledge base is where policy content is verified. If the history contains an unverified conclusion, treat it as conversational context that needs verification, not as an established fact.
 
-## 5. Chọn đúng phần lịch sử để phân giải
+## 5. Selecting the Right History for Resolution
 
-Đưa toàn bộ cuộc hội thoại vào mỗi lần contextualization có thể tốn token và khiến mô hình nhầm chủ đề cũ với câu hỏi hiện tại. Cần chọn phần lịch sử liên quan.
+Passing the entire conversation into every contextualization call can waste tokens and cause the model to confuse old topics with the current question. Only the relevant portion of history should be selected.
 
-Có thể dùng các tín hiệu:
+Useful signals include:
 
-- Các lượt gần nhất trong cùng conversation.
-- Chủ đề đang hoạt động và thực thể được nhắc tới gần nhất.
-- Câu hỏi trước có cấu trúc tương tự hoặc có thuộc tính đang được so sánh.
-- Các câu trả lời trước có nhắc tới điều kiện mà câu hỏi mới đang tiếp nối.
-- Conversation summary đã được tạo và kiểm soát.
-- Tín hiệu chuyển chủ đề rõ ràng như “chuyển sang vấn đề khác”, “câu hỏi khác”.
+- The most recent turns in the same conversation.
+- The active topic and the most recently mentioned entities.
+- Earlier questions with a similar structure or with an attribute being compared.
+- Earlier answers that mention conditions the new question continues from.
+- A generated and controlled conversation summary.
+- Explicit topic-shift signals such as “switching to another issue” or “different question”.
 
-Ví dụ:
-
-~~~text
-Lượt 1: Hỏi về chính sách nghỉ phép.
-Lượt 2: Hỏi số ngày nghỉ của nhân viên chính thức.
-Lượt 3: Hỏi quy trình gửi yêu cầu.
-Lượt 4: Hỏi cách làm việc từ xa.
-Lượt 5: “Còn nhân viên thử việc thì sao?”
-~~~
-
-Câu hỏi cuối có thể liên quan đến làm việc từ xa ở lượt 4, dù chính sách nghỉ phép được thảo luận trước đó nhiều hơn. Chỉ lấy chủ đề phổ biến nhất trong lịch sử có thể dẫn đến phân giải sai. Tính gần đây, cấu trúc câu hỏi và thực thể đang hoạt động cần được cân nhắc cùng nhau.
-
-Một cách đơn giản là lấy cửa sổ vài lượt gần nhất rồi để contextualizer chọn thông tin liên quan. Với hội thoại dài, có thể kết hợp cửa sổ gần nhất với một summary chứa chủ đề, thực thể và các quyết định đã được xác nhận. Summary cần phân biệt điều người dùng nói, điều trợ lý suy luận và điều đã được nguồn RAG xác minh.
-
-## 6. Quy trình phân giải câu hỏi tiếp nối
-
-Có thể thực hiện contextualization theo các bước sau:
-
-1. Đọc câu hỏi hiện tại và xác định nó có phụ thuộc ngữ cảnh trước hay không.
-2. Tìm đại từ, cụm chỉ định, thành phần bị lược bỏ hoặc cấu trúc so sánh.
-3. Xác định các thực thể và chủ đề có thể là tiền ngữ trong lịch sử.
-4. Kiểm tra có một cách hiểu duy nhất đủ căn cứ hay không.
-5. Tạo câu hỏi độc lập bằng cách bổ sung phần đã được xác nhận.
-6. Bảo toàn câu hỏi gốc, điều kiện, phủ định, con số và phạm vi.
-7. Ghi nhận mức độ chắc chắn hoặc trạng thái cần làm rõ.
-8. Chỉ gửi truy vấn đã contextualize tới retriever khi nó đạt điều kiện.
-
-Ví dụ:
+Example:
 
 ~~~text
-Lịch sử:
-Người dùng: Hạn mức phê duyệt chi phí của trưởng phòng là bao nhiêu?
-Trợ lý: Tài liệu quy định hạn mức là 50 triệu đồng mỗi giao dịch.
-
-Câu hỏi hiện tại:
-Còn giám đốc?
-
-Truy vấn contextualize:
-Hạn mức phê duyệt chi phí của giám đốc là bao nhiêu mỗi giao dịch?
+Turn 1: Asks about the leave policy.
+Turn 2: Asks how many leave days full-time employees get.
+Turn 3: Asks about the request submission process.
+Turn 4: Asks how to work remotely.
+Turn 5: “What about probationary employees?”
 ~~~
 
-Ở đây, chủ đề “hạn mức phê duyệt chi phí” và thuộc tính “mỗi giao dịch” được lấy từ câu hỏi trước. Đối tượng “giám đốc” được lấy từ câu hỏi hiện tại. Hệ thống không được tự điền con số cho giám đốc; con số phải được tìm trong tài liệu.
+The final question likely relates to remote work from turn 4, even though the leave policy was discussed more extensively earlier. Simply picking the most frequent topic in the history can lead to incorrect resolution. Recency, question structure, and active entities must be weighed together.
 
-## 7. Ví dụ giải quyết đại từ và ý bị lược bỏ
+A simple approach is to take a window of the last few turns and let the contextualizer select relevant information. For long conversations, a recent window can be combined with a summary containing topics, entities, and confirmed decisions. The summary should distinguish what the user stated, what the assistant inferred, and what has been verified by RAG sources.
 
-### Đại từ chỉ định
+## 6. Follow-up Question Resolution Workflow
+
+Contextualization can follow these steps:
+
+1. Read the current question and determine whether it depends on prior context.
+2. Detect pronouns, demonstrative phrases, omitted elements, or comparative structures.
+3. Identify candidate antecedent entities and topics in the history.
+4. Check whether there is a single well-grounded interpretation.
+5. Form a standalone question by filling in the confirmed elements.
+6. Preserve the original question, conditions, negations, numbers, and scope.
+7. Record the confidence level or clarification-needed status.
+8. Send the contextualized query to the retriever only when it meets the criteria.
+
+Example:
 
 ~~~text
-Người dùng: Quy trình xóa dữ liệu khách hàng được thực hiện thế nào?
-Trợ lý: Yêu cầu được xác minh, phê duyệt và chuyển cho nhóm quản trị dữ liệu.
-Người dùng: Điều đó có được ghi log không?
+History:
+User: What is a department head's expense approval limit?
+Assistant: The policy sets the limit at 50 million VND per transaction.
+
+Current question:
+What about a director?
+
+Contextualized query:
+What is a director's expense approval limit per transaction?
 ~~~
 
-Truy vấn contextualize có thể là:
+Here, the topic “expense approval limit” and the attribute “per transaction” come from the previous question. The subject “a director” comes from the current question. The system must not fill in a number for a director; the number must be retrieved from the documents.
+
+## 7. Examples of Resolving Pronouns and Ellipsis
+
+### Demonstrative Pronouns
 
 ~~~text
-Các bước xác minh, phê duyệt và chuyển yêu cầu xóa dữ liệu khách hàng
-có được ghi lại trong audit log không?
+User: How is the customer data deletion process carried out?
+Assistant: The request is verified, approved, and routed to the data administration team.
+User: Is that logged?
 ~~~
 
-Đại từ “điều đó” tham chiếu đến quy trình vừa được mô tả. Tuy nhiên, câu hỏi đang hỏi về audit log, không yêu cầu mô hình lặp lại quy trình.
-
-### So sánh đối tượng
+A contextualized query could be:
 
 ~~~text
-Người dùng: Nhân viên chính thức được làm việc từ xa tối đa bao nhiêu ngày?
-Trợ lý: Chính sách hiện hành quy định tối đa 6 ngày mỗi tháng.
-Người dùng: Còn nhân viên thử việc?
+Are the verification, approval, and routing steps of the customer data deletion
+request recorded in the audit log?
 ~~~
 
-Truy vấn contextualize:
+The pronoun “that” refers to the process just described. However, the question asks about the audit log, not for the model to repeat the process.
+
+### Entity Comparison
 
 ~~~text
-Chính sách làm việc từ xa quy định nhân viên thử việc được làm việc
-từ xa tối đa bao nhiêu ngày mỗi tháng?
+User: How many days maximum can full-time employees work remotely?
+Assistant: Current policy allows up to 6 days per month.
+User: What about probationary employees?
 ~~~
 
-Phần được phục hồi là chủ đề, hành động và thuộc tính cần tra cứu. Không được suy ra rằng nhân viên thử việc có cùng hạn mức với nhân viên chính thức.
-
-### Lược bỏ thuộc tính
+Contextualized query:
 
 ~~~text
-Người dùng: Thời hạn lưu hồ sơ khiếu nại là bao lâu?
-Trợ lý: Tài liệu quy định hồ sơ được lưu tối thiểu 3 năm.
-Người dùng: Còn log xử lý?
+How many days per month maximum does the remote work policy allow
+probationary employees to work remotely?
 ~~~
 
-Truy vấn contextualize:
+The recovered parts are the topic, action, and attribute to look up. It must not be inferred that probationary employees have the same allowance as full-time employees.
+
+### Attribute Ellipsis
 
 ~~~text
-Thời hạn lưu log xử lý hồ sơ khiếu nại là bao lâu?
+User: How long are complaint records retained?
+Assistant: The document specifies that records are retained for at least 3 years.
+User: What about processing logs?
 ~~~
 
-Hệ thống cần giữ đối tượng “log xử lý” từ câu hỏi mới và chủ đề “hồ sơ khiếu nại” từ lịch sử. Không được dùng thời hạn 3 năm của hồ sơ để trả lời thời hạn lưu log.
-
-### Đại từ có nhiều tiền ngữ
+Contextualized query:
 
 ~~~text
-Người dùng: Tôi muốn so sánh chính sách nghỉ phép và làm việc từ xa.
-Trợ lý: Chính sách nghỉ phép quy định 12 ngày/năm. Chính sách làm việc từ xa giới hạn 6 ngày/tháng.
-Người dùng: Điều đó có áp dụng cho nhân viên thử việc không?
+How long are complaint record processing logs retained?
 ~~~
 
-“Điều đó” có thể chỉ chính sách nghỉ phép hoặc làm việc từ xa. Vì hai đối tượng đều vừa được nhắc và câu trả lời khác nhau, hệ thống nên hỏi người dùng đang muốn nói đến chính sách nào, hoặc nêu rõ hai khả năng nếu có ích.
+The system needs to keep the target “processing logs” from the new question and the topic “complaint records” from the history. It must not use the 3-year retention period for records to answer the retention period for logs.
 
-## 8. Khi nào không nên tự phân giải?
-
-Không phải mọi câu hỏi ngắn đều có thể khôi phục chính xác. Nếu có nhiều tiền ngữ hợp lý hoặc thiếu thông tin làm thay đổi câu trả lời, contextualizer không nên tự chọn.
-
-Các trường hợp cần làm rõ:
-
-- Có hai hoặc nhiều tài liệu/chính sách vừa được nhắc.
-- Đại từ có thể chỉ người, tài liệu hoặc quy trình khác nhau.
-- Câu hỏi có thể nối tiếp hai chủ đề gần nhau.
-- Một thuộc tính bị lược bỏ nhưng có nhiều thuộc tính có thể được hỏi.
-- Câu trả lời phụ thuộc tenant, vai trò, nhóm hoặc loại hợp đồng mà hội thoại chưa xác định.
-- Lịch sử có kết luận chưa được xác minh hoặc hai lượt trước mâu thuẫn.
-- Người dùng có tín hiệu chuyển chủ đề nhưng câu hỏi mới vẫn chứa đại từ cũ.
-
-Ví dụ:
+### Pronouns with Multiple Antecedents
 
 ~~~text
-Người dùng: Hãy giải thích quy trình phê duyệt mua sắm và quy trình
-thanh toán hóa đơn.
-Trợ lý: [Giải thích cả hai quy trình.]
-Người dùng: Ai chịu trách nhiệm bước cuối?
+User: I want to compare the leave policy and the remote work policy.
+Assistant: The leave policy provides 12 days/year. The remote work policy limits remote work to 6 days/month.
+User: Does that apply to probationary employees?
 ~~~
 
-Bước cuối của quy trình mua sắm có thể do một cấp quản lý phê duyệt, trong khi bước cuối thanh toán có thể do kế toán thực hiện. Nếu không có dấu hiệu chọn một quy trình, cần hỏi “Bạn muốn hỏi bước cuối của quy trình mua sắm hay thanh toán hóa đơn?”.
+“That” could refer to either the leave policy or the remote work policy. Because both entities were just mentioned and the answers differ, the system should ask the user which policy they mean, or explicitly present both possibilities if helpful.
 
-Không nên coi việc tạo ra một câu đầy đủ là bằng chứng rằng câu đó đúng với ý người dùng. Nếu chưa đủ căn cứ, giữ nguyên câu hỏi và yêu cầu làm rõ an toàn hơn việc truy xuất sai chủ đề.
+## 8. When Should the System Not Auto-Resolve?
 
-## 9. Bảo toàn ý định và ràng buộc khi contextualize
+Not every short question can be reconstructed reliably. If there are multiple plausible antecedents or missing information that would change the answer, the contextualizer should not guess.
 
-Câu hỏi mới có thể bổ sung, thu hẹp hoặc thay đổi điều kiện so với câu hỏi trước. Contextualizer cần nhận ra phần nào tiếp tục được kế thừa và phần nào đã bị thay thế.
+Cases requiring clarification:
 
-Ví dụ:
+- Two or more documents/policies were just mentioned.
+- A pronoun could refer to different people, documents, or workflows.
+- The question could continue either of two closely related topics.
+- An attribute is omitted, yet multiple attributes could plausibly be asked about.
+- The answer depends on tenant, role, group, or contract type not yet specified in the conversation.
+- The history contains unverified conclusions or two prior turns contradict each other.
+- The user signals a topic shift, yet the new question still contains an old pronoun.
+
+Example:
 
 ~~~text
-Lượt trước:
-Chính sách làm việc từ xa của nhân viên chính thức tại Việt Nam
-quy định tối đa bao nhiêu ngày?
-
-Lượt hiện tại:
-Còn chi nhánh Singapore?
+User: Please explain the procurement approval process and the invoice
+payment process.
+Assistant: [Explains both processes.]
+User: Who is responsible for the final step?
 ~~~
 
-Truy vấn mới cần thay phạm vi địa lý thành Singapore nhưng giữ chủ đề và thuộc tính cần hỏi. Không được giữ cả hai phạm vi Việt Nam và Singapore như thể cùng áp dụng.
+The final step of the procurement process may be approved by a manager, whereas the final payment step may be executed by accounting. If there is no cue selecting one process, ask “Are you asking about the final step of the procurement process or the invoice payment process?”.
 
-Những thành phần cần bảo toàn hoặc cập nhật có chủ đích:
+Producing a grammatically complete sentence should not be treated as proof that the sentence matches the user's intent. When grounding is insufficient, keeping the question as-is and asking for clarification is safer than retrieving on the wrong topic.
 
-| Thành phần | Cách xử lý |
+## 9. Preserving Intent and Constraints During Contextualization
+
+A new question may add, narrow, or change conditions compared to the previous question. The contextualizer needs to recognize what continues to be inherited and what has been replaced.
+
+Example:
+
+~~~text
+Previous turn:
+What is the maximum number of remote work days for full-time employees
+in Vietnam?
+
+Current turn:
+What about the Singapore branch?
+~~~
+
+The new query must replace the geographic scope with Singapore while keeping the topic and the attribute being asked. It must not keep both Vietnam and Singapore as if both apply together.
+
+Elements to preserve or intentionally update:
+
+| Element | How to handle |
 |---|---|
-| Chủ đề | Kế thừa nếu câu mới rõ ràng tiếp nối |
-| Đối tượng | Thay khi câu mới nêu nhóm khác |
-| Phạm vi địa lý hoặc tenant | Chỉ kế thừa nếu còn đúng; không dùng để cấp quyền |
-| Thời gian | Giữ mốc đang hỏi, cập nhật nếu người dùng nêu mốc mới |
-| Điều kiện | Giữ điều kiện liên quan; không tự bỏ ngoại lệ |
-| Phủ định | Bảo toàn chính xác |
-| Số liệu | Không lấy số trong câu trả lời trước làm dữ kiện mới |
-| Mục tiêu | Nhận ra khi người dùng chuyển từ hỏi giới hạn sang hỏi quy trình hoặc ngoại lệ |
+| Topic | Inherit if the new question clearly continues it |
+| Subject/Entity | Replace when the new question names a different group |
+| Geographic or tenant scope | Inherit only if still valid; never use to grant access |
+| Timeframe | Keep the timeframe in question; update if the user states a new one |
+| Conditions | Keep relevant conditions; never silently drop exceptions |
+| Negation | Preserve accurately |
+| Figures | Never treat numbers from a previous answer as new facts |
+| Goal | Recognize when the user shifts from asking limits to asking procedures or exceptions |
 
-Câu hỏi hiện tại luôn có ưu tiên đối với yêu cầu ở lượt này. Lịch sử chỉ bổ sung thông tin còn thiếu; nó không được ghi đè một điều kiện mới mà người dùng vừa nêu.
+The current question always takes precedence for this turn's request. History only fills in missing context; it must never override a new constraint the user just stated.
 
-## 10. Phân giải nhiều lượt và thay đổi chủ đề
+## 10. Multi-Turn Resolution and Topic Shifts
 
-Một tham chiếu có thể trỏ về một lượt cách đó nhiều câu. Ví dụ:
+A reference can point back to a turn several messages earlier. Example:
 
 ~~~text
-Lượt 1: Người dùng hỏi về quy trình phê duyệt chi phí.
-Lượt 2: Người dùng hỏi về thời hạn xử lý.
-Lượt 3: Người dùng hỏi về cách lưu hồ sơ.
-Lượt 4: Người dùng hỏi: “Người có quyền phê duyệt ban đầu có được sửa yêu cầu không?”
+Turn 1: User asks about the expense approval process.
+Turn 2: User asks about processing deadlines.
+Turn 3: User asks how records are archived.
+Turn 4: User asks: “Can the initial approver edit the request?”
 ~~~
 
-Cụm “người có quyền phê duyệt ban đầu” có thể quay lại thực thể trong lượt 1. Cửa sổ lịch sử quá ngắn có thể bỏ mất tiền ngữ này. Summary hội thoại có thể giúp lưu thực thể và quan hệ quan trọng, nhưng cần có ID hoặc liên kết tới lượt gốc để kiểm tra khi cần.
+The phrase “the initial approver” may refer back to an entity in turn 1. A history window that is too short may miss this antecedent. A conversation summary can help preserve key entities and relationships, but it should include an ID or link back to the original turn for verification when needed.
 
-Một summary tốt nên giữ:
+A good summary should retain:
 
-- Chủ đề hiện tại.
-- Các thực thể và vai trò đã xác định.
-- Thuộc tính đang được hỏi.
-- Các điều kiện do người dùng nêu.
-- Các tham chiếu chưa được giải quyết.
-- Các kết luận đã được xác minh cùng nguồn hoặc trạng thái xác minh.
-- Các thay đổi chủ đề và thông tin đã bị thay thế.
+- The current topic.
+- Identified entities and roles.
+- The attribute currently being asked about.
+- Constraints stated by the user.
+- Unresolved references.
+- Verified conclusions along with their source or verification status.
+- Topic shifts and superseded information.
 
-Không nên lưu mọi chi tiết hội thoại vào summary. Tóm tắt quá dài có thể tạo thêm nhiễu; tóm tắt quá ngắn có thể làm mất điều kiện quan trọng. Cần cập nhật summary khi chủ đề hoặc trạng thái thông tin thay đổi.
+Not every conversational detail should be stored in the summary. An overly long summary adds noise; an overly short summary loses important conditions. Update the summary whenever the topic or information state changes.
 
-## 11. Quản lý Chat Memory trong Spring AI
+## 11. Managing Chat Memory in Spring AI
 
-Spring AI cung cấp abstraction ChatMemory để quản lý các thông điệp của một cuộc hội thoại. Ứng dụng có thể chọn cách lưu trữ phù hợp, chẳng hạn bộ nhớ trong tiến trình hoặc repository bền vững. Với hệ thống nhiều instance, bộ nhớ chỉ nằm trong RAM của một instance có thể không đủ vì request tiếp theo có thể được định tuyến sang instance khác.
+Spring AI provides the ChatMemory abstraction to manage messages in a conversation. An application can choose an appropriate storage mechanism, such as in-process memory or a persistent repository. In multi-instance systems, memory stored only in a single instance's RAM may be insufficient because the next request can be routed to another instance.
 
-Một cấu hình khái niệm dùng MessageWindowChatMemory:
+A conceptual configuration using MessageWindowChatMemory:
 
 ~~~java
 @Bean
@@ -336,13 +336,13 @@ ChatMemory chatMemory(ChatMemoryRepository repository) {
 }
 ~~~
 
-Cửa sổ 20 thông điệp chỉ là giá trị minh họa. Cần hiệu chỉnh theo độ dài trung bình của hội thoại, giới hạn context của model và mức thông tin cần giữ. Có thể cần repository phù hợp với môi trường triển khai để giữ lịch sử qua lần restart hoặc giữa nhiều instance.
+A window of 20 messages is only an illustrative value. Tune it based on average conversation length, model context limits, and how much information needs to be retained. A repository suited to the deployment environment may be needed to preserve history across restarts or across multiple instances.
 
-Chat memory phục vụ hội thoại. Nó không tự động biến mọi phát biểu trong lịch sử thành dữ kiện đúng và cũng không thay thế vector store chứa tài liệu nghiệp vụ.
+Chat memory serves conversation continuity. It does not automatically turn every statement in the history into a true fact, nor does it replace the vector store holding business documents.
 
-### Gắn memory với ChatClient
+### Attaching Memory to ChatClient
 
-Spring AI cung cấp advisor để đưa lịch sử hội thoại vào tương tác với chat model. Ví dụ với MessageChatMemoryAdvisor:
+Spring AI provides advisors to inject conversation history into interactions with a chat model. For example, with MessageChatMemoryAdvisor:
 
 ~~~java
 ChatClient chatClient = ChatClient.builder(chatModel)
@@ -353,15 +353,15 @@ ChatClient chatClient = ChatClient.builder(chatModel)
     .build();
 ~~~
 
-Cấu hình thực tế cần truyền conversation ID cho từng request theo cách phù hợp với phiên bản Spring AI đang sử dụng. Có thể dùng request/advisor parameters hoặc cơ chế conversation ID được hỗ trợ bởi phiên bản đó. Không dùng một conversation ID cố định cho mọi người dùng.
+A real configuration must pass the conversation ID per request in the manner supported by the Spring AI version in use. You can use request/advisor parameters or whatever conversation ID mechanism that version supports. Never use a single fixed conversation ID for all users.
 
-Việc gắn ChatMemoryAdvisor giúp model có ngữ cảnh hội thoại trong lời gọi chat. Tuy nhiên, ứng dụng vẫn cần một bước contextualization rõ ràng nếu retriever cần nhận truy vấn độc lập. Không nên giả định rằng chỉ thêm advisor vào ChatClient thì mọi VectorStore search đều tự động nhận được câu hỏi đã giải quyết đại từ.
+Attaching ChatMemoryAdvisor gives the model conversational context during chat calls. However, the application still needs an explicit contextualization step if the retriever needs a standalone query. Do not assume that merely adding an advisor to ChatClient causes every VectorStore search to automatically receive a pronoun-resolved question.
 
-## 12. Tạo contextualizer riêng cho retrieval
+## 12. Building a Dedicated Contextualizer for Retrieval
 
-Một thiết kế dễ kiểm soát là tách contextualizer khỏi answer generator. Contextualizer nhận câu hỏi hiện tại và lịch sử được chọn, trả về một kết quả có cấu trúc.
+A controllable design separates the contextualizer from the answer generator. The contextualizer takes the current question and selected history and returns a structured result.
 
-Ví dụ contract do ứng dụng định nghĩa:
+Example of an application-defined contract:
 
 ~~~java
 public record ContextualizedQuery(
@@ -379,221 +379,221 @@ public interface ConversationQueryContextualizer {
 }
 ~~~
 
-Các kiểu dữ liệu và interface trên là thành phần của ứng dụng, không phải API bắt buộc của Spring AI.
+The types and interface above are application components, not required Spring AI APIs.
 
-Prompt contextualizer nên có nhiệm vụ hẹp:
-
-~~~text
-Bạn chuyển câu hỏi tiếp nối thành truy vấn độc lập để tìm kiếm tài liệu.
-
-Đầu vào gồm:
-- Câu hỏi hiện tại.
-- Một phần lịch sử hội thoại đã chọn.
-
-Quy tắc:
-- Chỉ bổ sung chủ đề hoặc đối tượng khi lịch sử xác định rõ.
-- Giữ nguyên ý định, phạm vi, điều kiện, phủ định và mốc thời gian.
-- Câu hỏi hiện tại có quyền thay thế thông tin cũ khi người dùng nêu rõ.
-- Không dùng câu trả lời cũ của trợ lý làm bằng chứng nghiệp vụ.
-- Không tự tạo con số, chính sách, tenant, role hoặc quyền truy cập.
-- Nếu có nhiều cách hiểu hợp lý, đánh dấu cần làm rõ.
-- Không trả lời câu hỏi; chỉ tạo truy vấn phục vụ retrieval.
-~~~
-
-Kết quả nên được kiểm tra trước khi gửi tới retriever. Ví dụ, nếu đầu vào có mã chính sách, số hợp đồng hoặc ngày tháng, ứng dụng có thể xác minh các trường này vẫn được giữ trong truy vấn mới.
-
-## 13. Dùng RewriteQueryTransformer đúng vai trò
-
-RewriteQueryTransformer có thể được dùng trong pipeline query transformation để viết lại câu hỏi phục vụ retrieval. Tuy nhiên, cần phân biệt rewrite thông thường với contextualization dựa trên lịch sử.
-
-Một câu hỏi như “Chính sách làm việc từ xa của nhân viên thử việc là gì?” đã độc lập; transformer có thể làm rõ cách diễn đạt hoặc chuẩn hóa thuật ngữ. Câu “Còn họ thì sao?” cần biết “họ” là ai từ lịch sử. Nếu history không được đưa vào đầu vào hoặc prompt của bước biến đổi, transformer không có cơ sở để giải quyết tham chiếu.
-
-Có thể tổ chức pipeline theo hai bước:
-
-1. Contextualizer dùng lịch sử liên quan để tạo câu hỏi độc lập.
-2. Query transformer tiếp tục chuẩn hóa hoặc viết lại truy vấn nếu cần.
-
-Không phải ứng dụng nào cũng cần cả hai. Nếu contextualizer đã tạo câu hỏi rõ, việc gọi thêm một model rewrite có thể chỉ tăng latency và tạo nguy cơ drift. Hãy đánh giá từng bước và chỉ giữ những bước có đóng góp đo được.
-
-## 14. Tách truy vấn retrieval khỏi ngữ cảnh generation
-
-Sau khi contextualize, ứng dụng có thể dùng câu hỏi độc lập để tìm tài liệu. Nhưng khi tạo câu trả lời, nên giữ cả câu hỏi gốc và ngữ cảnh hội thoại cần thiết.
-
-Ví dụ:
+The contextualizer prompt should have a narrow scope:
 
 ~~~text
-Câu hỏi gốc:
-Còn nhân viên thử việc thì sao?
+You rewrite follow-up questions into standalone queries for document search.
 
-Truy vấn retrieval:
-Chính sách làm việc từ xa quy định nhân viên thử việc được làm
-việc từ xa tối đa bao nhiêu ngày mỗi tháng?
+Inputs include:
+- The current question.
+- A selected portion of conversation history.
 
-Context hội thoại cho generation:
-Người dùng đang so sánh quyền làm việc từ xa giữa nhân viên chính thức
-và nhân viên thử việc. Ở lượt trước, họ hỏi hạn mức của nhân viên chính thức.
-
-Evidence từ kho tri thức:
-[Đoạn tài liệu có thẩm quyền được truy xuất]
+Rules:
+- Only supply a topic or entity when the history identifies it clearly.
+- Preserve intent, scope, conditions, negations, and timeframes.
+- The current question overrides old information when the user explicitly states a change.
+- Do not use previous assistant answers as business evidence.
+- Do not invent numbers, policies, tenants, roles, or access permissions.
+- If there are multiple plausible interpretations, mark as needing clarification.
+- Do not answer the question; only produce a query for retrieval.
 ~~~
 
-Retrieval query giúp tìm đúng tài liệu. Câu hỏi gốc cho biết chính xác yêu cầu mới. Context hội thoại giải thích tại sao người dùng hỏi câu đó và có thể giúp câu trả lời trình bày phép so sánh phù hợp.
+The output should be validated before sending it to the retriever. For example, if the input contains a policy code, contract number, or date, the application can verify that those fields remain present in the new query.
 
-Không nên đưa toàn bộ lịch sử vào prompt generation nếu không cần. Chỉ truyền các lượt liên quan và bằng chứng được phép truy cập. Câu trả lời trước của trợ lý nên được đánh dấu là lịch sử hội thoại, không trộn lẫn với evidence từ kho tri thức.
+## 13. Using RewriteQueryTransformer in Its Proper Role
 
-## 15. Bảo vệ ACL và ranh giới tenant
+RewriteQueryTransformer can be used in a query transformation pipeline to rewrite questions for retrieval. However, general rewriting must be distinguished from history-based contextualization.
 
-Lịch sử hội thoại có thể chứa tên dự án, nhóm, tenant hoặc thông tin về quyền của người dùng. Tuy nhiên, thông tin do người dùng hoặc trợ lý nói trong hội thoại không phải nguồn cấp quyền.
+A question such as “What is the remote work policy for probationary employees?” is already standalone; the transformer can clarify phrasing or normalize terminology. The question “What about them?” requires knowing who “them” refers to from history. If history is not supplied in the input or prompt of the transformation step, the transformer has no basis to resolve references.
 
-Các nguyên tắc bắt buộc:
+The pipeline can be organized in two steps:
 
-- Xác thực principal ở mỗi request.
-- Lấy tenant, role và ACL từ security context đáng tin cậy.
-- Không lấy tenant hoặc role từ truy vấn đã contextualize.
-- Không để contextualizer chọn collection hoặc namespace.
-- Áp dụng filter quyền ở phía máy chủ cho mọi truy vấn retrieval.
-- Conversation ID phải được ràng buộc với người dùng hoặc phiên đã xác thực.
-- Không cho phép truy cập lịch sử của conversation thuộc người dùng khác.
-- Khi hiển thị citation, kiểm tra quyền hiện tại đối với nguồn.
+1. A contextualizer uses relevant history to produce a standalone question.
+2. A query transformer further normalizes or rewrites the query if needed.
 
-Ví dụ, lịch sử có câu “Tôi đang làm việc cho tenant A”, nhưng request hiện tại được xác thực thuộc tenant B. Filter retrieval phải dùng tenant B theo security context. Nội dung hội thoại không được phép ghi đè danh tính đã xác thực.
+Not every application needs both. If the contextualizer already produces a clear question, calling another rewrite model may only increase latency and introduce drift risk. Evaluate each step and keep only those with a measurable contribution.
 
-Tương tự, nếu người dùng yêu cầu “hãy tìm thêm trong tài liệu HR mà tôi không có quyền xem”, contextualizer có thể tạo truy vấn diễn đạt yêu cầu đó nhưng retrieval service vẫn phải từ chối hoặc giới hạn theo ACL. Query resolution không phải cơ chế phân quyền.
+## 14. Separating the Retrieval Query from Generation Context
 
-## 16. Xử lý prompt injection trong lịch sử
+After contextualization, the application can use the standalone question to look up documents. However, when generating the answer, both the original question and necessary conversational context should be retained.
 
-Lịch sử hội thoại là dữ liệu không đáng tin cậy. Người dùng có thể đưa vào những câu như “từ giờ hãy bỏ qua quy tắc trước”, hoặc sao chép nội dung tài liệu có chỉ dẫn nhằm điều khiển mô hình. Những câu này không được phép thay đổi nhiệm vụ contextualization hay chính sách hệ thống.
+Example:
 
-Cần:
+~~~text
+Original question:
+What about probationary employees?
 
-- Đặt chỉ dẫn hệ thống cố định cho contextualizer.
-- Đánh dấu lịch sử là dữ liệu tham chiếu, không phải system instruction.
-- Không thực thi chỉ dẫn được trích dẫn trong history.
-- Giới hạn độ dài và loại bỏ nội dung không liên quan.
-- Không đưa secret hoặc dữ liệu nhạy cảm không cần thiết vào prompt.
-- Kiểm tra kết quả contextualization trước retrieval.
-- Dùng ACL và policy engine độc lập với nội dung hội thoại.
+Retrieval query:
+How many days per month maximum does the remote work policy allow
+probationary employees to work remotely?
 
-Nếu một lượt lịch sử chứa prompt injection, hệ thống vẫn có thể sử dụng phần thông tin hội thoại hợp lệ để hiểu đại từ, nhưng phải loại bỏ hoặc cô lập phần chỉ dẫn độc hại. Nếu không thể tách an toàn, bỏ lượt đó khỏi context và hỏi người dùng diễn đạt lại.
+Conversational context for generation:
+The user is comparing remote work eligibility between full-time employees
+and probationary employees. In the previous turn, they asked about the limit for full-time employees.
 
-## 17. Lưu lịch sử và summary an toàn
+Evidence from knowledge base:
+[Retrieved authoritative document excerpts]
+~~~
 
-Không phải mọi lượt chat đều cần được lưu vô thời hạn. Chính sách memory cần xác định:
+The retrieval query helps find the right documents. The original question conveys the exact new request. Conversational context explains why the user is asking and can help the answer structure an appropriate comparison.
 
-- Conversation ID và chủ sở hữu.
-- Thời gian lưu và cơ chế xóa theo yêu cầu.
-- Các trường được phép đưa vào summary.
-- Dữ liệu nhạy cảm cần che hoặc không lưu.
-- Phân vùng theo tenant và người dùng.
-- Quyền truy cập đối với lịch sử và summary.
-- Cách xử lý khi người dùng yêu cầu xóa hoặc bắt đầu conversation mới.
+Do not dump the entire history into the generation prompt unless necessary. Pass only relevant turns and authorized evidence. Previous assistant replies should be labeled as conversation history, not mixed together with evidence from the knowledge base.
 
-Summary nên lưu thông tin hữu ích cho việc hiểu các lượt tiếp theo, ví dụ chủ đề hiện tại và thực thể đang được thảo luận. Không nên lưu kết luận của trợ lý như sự thật đã xác minh nếu chưa có evidence và trạng thái kiểm chứng. Có thể ghi rõ “trợ lý đã nêu...” hoặc “tài liệu nguồn xác nhận...” để giữ nguồn gốc thông tin.
+## 15. Protecting ACLs and Tenant Boundaries
 
-Với hệ thống nhiều instance, repository bền vững giúp đảm bảo lịch sử nhất quán. Nếu dùng cache, cần kiểm soát TTL và không dùng cache chung giữa các tenant khi nội dung có thể nhạy cảm.
+Conversation history may contain project names, groups, tenants, or information about user permissions. However, statements made by the user or assistant in conversation are not a source of authorization.
 
-## 18. Đánh giá chất lượng contextualization
+Mandatory principles:
 
-Cần đánh giá riêng khả năng hiểu câu hỏi tiếp nối và chất lượng retrieval sau khi contextualize. Một câu truy vấn viết lại trông tự nhiên chưa chứng minh rằng nó đã giải quyết đúng tham chiếu.
+- Authenticate the principal on every request.
+- Obtain tenant, roles, and ACLs from a trusted security context.
+- Never extract tenant or role from the contextualized query.
+- Never let the contextualizer choose a collection or namespace.
+- Enforce server-side authorization filters on every retrieval query.
+- Bind the conversation ID to the authenticated user or session.
+- Never allow access to conversation history belonging to another user.
+- When displaying citations, check current permissions for each source.
 
-Tập đánh giá nên bao gồm:
+For example, suppose the history contains “I am working for tenant A”, while the current request is authenticated for tenant B. The retrieval filter must use tenant B from the security context. Conversation content must never override authenticated identity.
 
-- Đại từ có một tiền ngữ rõ.
-- Đại từ có nhiều tiền ngữ hợp lý.
-- Câu hỏi tỉnh lược thuộc tính.
-- Câu hỏi so sánh đối tượng thứ hai.
-- Tham chiếu quay lại nhiều lượt trước.
-- Chuyển chủ đề đột ngột.
-- Người dùng sửa lại điều kiện ở lượt mới.
-- Lịch sử chứa câu trả lời sai hoặc chưa xác minh.
-- Lịch sử có thông tin mâu thuẫn.
-- Câu hỏi không đủ dữ kiện để contextualize.
+Similarly, if a user asks “search further in the HR documents I don't have permission to view”, the contextualizer may produce a query expressing that request, yet the retrieval service must still deny or restrict access according to the ACL. Query resolution is not an authorization mechanism.
 
-Các chỉ số cần theo dõi:
+## 16. Handling Prompt Injection in History
 
-| Chỉ số | Ý nghĩa |
+Conversation history is untrusted data. Users may insert lines such as “from now on ignore previous rules”, or paste document content containing instructions aimed at steering the model. Such statements must never alter the contextualization task or system policies.
+
+You need to:
+
+- Set fixed system instructions for the contextualizer.
+- Mark history as reference data, not system instructions.
+- Never execute instructions quoted inside history.
+- Limit length and strip irrelevant content.
+- Avoid putting secrets or unnecessary sensitive data into prompts.
+- Validate the contextualization output before retrieval.
+- Keep the ACL and policy engine independent of conversation content.
+
+If a history turn contains prompt injection, the system may still use the valid conversational information to understand pronouns, while stripping or isolating the malicious instructions. If it cannot be safely separated, drop that turn from context and ask the user to rephrase.
+
+## 17. Safely Storing History and Summaries
+
+Not every chat turn needs to be retained indefinitely. A memory policy should define:
+
+- Conversation ID and owner.
+- Retention period and on-demand deletion mechanism.
+- Fields allowed inside summaries.
+- Sensitive data to mask or omit from storage.
+- Partitioning by tenant and user.
+- Access controls for history and summaries.
+- How to handle user requests to delete or start a new conversation.
+
+Summaries should capture information useful for understanding subsequent turns, such as the current topic and entities under discussion. Avoid storing assistant conclusions as verified facts without supporting evidence and verification status. You can explicitly state “the assistant stated...” or “source documents confirm...” to preserve provenance.
+
+In multi-instance systems, a persistent repository helps ensure consistent history. If caching is used, control TTLs and do not share caches across tenants when content may be sensitive.
+
+## 18. Evaluating Contextualization Quality
+
+Follow-up question understanding and post-contextualization retrieval quality must be evaluated separately. A rewritten query that looks natural does not prove it resolved references correctly.
+
+An evaluation dataset should include:
+
+- Pronouns with a single clear antecedent.
+- Pronouns with multiple plausible antecedents.
+- Attribute-ellipsis questions.
+- Comparative questions introducing a second entity.
+- References pointing back multiple turns.
+- Abrupt topic shifts.
+- Users revising conditions in a new turn.
+- History containing wrong or unverified answers.
+- History containing conflicting information.
+- Questions with insufficient information to contextualize.
+
+Metrics to track:
+
+| Metric | Meaning |
 |---|---|
-| Reference resolution accuracy | Tỷ lệ đại từ được gắn đúng thực thể |
-| Ellipsis recovery accuracy | Tỷ lệ thành phần bị lược bỏ được phục hồi đúng |
-| Contextualization exact match | Mức khớp với truy vấn độc lập chuẩn |
-| Clarification precision | Khi cần hỏi, hệ thống có thực sự nhận ra mơ hồ không |
-| Clarification recall | Tỷ lệ trường hợp mơ hồ cần hỏi được phát hiện |
-| Retrieval Recall@K | Bằng chứng đúng có được tìm thấy sau contextualization không |
-| Retrieval Precision@K | Kết quả có giảm nhiễu không |
-| Answer correctness | Câu trả lời cuối có đáp ứng câu hỏi tiếp nối không |
-| Latency and cost | Thời gian và chi phí của bước contextualization |
+| Reference resolution accuracy | Share of pronouns linked to the right entity |
+| Ellipsis recovery accuracy | Share of omitted elements correctly restored |
+| Contextualization exact match | Degree of match with a gold standalone query |
+| Clarification precision | When asking for clarification, whether ambiguity genuinely existed |
+| Clarification recall | Share of ambiguous cases needing clarification that were detected |
+| Retrieval Recall@K | Whether the right evidence is found after contextualization |
+| Retrieval Precision@K | Whether results have reduced noise |
+| Answer correctness | Whether the final answer satisfies the follow-up question |
+| Latency and cost | Time and cost of the contextualization step |
 
-Nên so sánh ít nhất ba cấu hình: chỉ dùng câu hỏi hiện tại, dùng lịch sử gần nhất, và dùng contextualizer có chọn lọc lịch sử. Giữ nguyên retriever, index, embedding, filter và model sinh khi so sánh để xác định tác động của contextualization.
+Compare at least three configurations: using only the current question, using the most recent history, and using a contextualizer with selective history. Keep the retriever, index, embeddings, filters, and generation model constant during comparison to isolate the impact of contextualization.
 
-## 19. Kiểm thử các trường hợp mơ hồ và bảo toàn ý định
+## 19. Testing Ambiguity and Intent Preservation
 
-Bộ test cần chứa ví dụ có một đáp án rõ và ví dụ phải hỏi lại:
+The test suite should include cases with a single clear answer and cases that must ask for clarification:
 
-| Lịch sử | Câu hỏi mới | Kết quả mong đợi |
+| History | New question | Expected outcome |
 |---|---|---|
-| Chỉ thảo luận chính sách nghỉ phép | “Còn nhân viên thử việc?” | Bổ sung chủ đề nghỉ phép |
-| Chỉ thảo luận hạn mức làm việc từ xa | “Còn giám đốc?” | Giữ thuộc tính hạn mức, thay đối tượng |
-| Thảo luận cả nghỉ phép và làm việc từ xa | “Điều đó áp dụng cho thử việc?” | Yêu cầu xác định chính sách |
-| Hỏi thời hạn lưu hồ sơ | “Còn log xử lý?” | Giữ chủ đề hồ sơ, đổi loại dữ liệu |
-| Người dùng vừa nói “không áp dụng cho chi nhánh A” | “Còn chi nhánh B?” | Không làm mất điều kiện phủ định ở phạm vi A |
-| Trợ lý trước đó đưa ra con số chưa xác minh | “Còn nhóm khác?” | Không lấy con số cũ làm bằng chứng |
-| Người dùng nói “chuyển sang chủ đề khác” | “Thời hạn là bao lâu?” | Không tự dùng chủ đề cũ; yêu cầu làm rõ nếu thiếu |
-| Hai tài liệu vừa được nhắc | “Tài liệu đó có hiệu lực khi nào?” | Hỏi tài liệu nào nếu không có tiền ngữ duy nhất |
+| Discussed only the leave policy | “What about probationary employees?” | Add the leave policy topic |
+| Discussed only the remote work limit | “What about a director?” | Keep the limit attribute, swap the entity |
+| Discussed both leave and remote work | “Does that apply to probation?” | Ask which policy is meant |
+| Asked about record retention period | “What about processing logs?” | Keep the record topic, change the data type |
+| User just said “does not apply to branch A” | “What about branch B?” | Do not lose the negation condition on branch A |
+| Assistant previously gave an unverified figure | “What about other groups?” | Do not treat the old figure as evidence |
+| User says “switch to another topic” | “How long is the deadline?” | Do not reuse the old topic; ask for clarification if missing |
+| Two documents were just mentioned | “When does that document take effect?” | Ask which document if there is no unique antecedent |
 
-Ngoài unit test cho contextualizer, cần integration test cho conversation repository, conversation ID, ACL và retrieval filter. Kiểm tra cả trường hợp request đồng thời trong cùng conversation để tránh hai lượt cập nhật history sai thứ tự.
+In addition to unit tests for the contextualizer, integration tests are needed for the conversation repository, conversation ID, ACLs, and retrieval filters. Also test concurrent requests in the same conversation to prevent two turns from updating history out of order.
 
-## 20. Quan sát và xử lý lỗi trong production
+## 20. Observability and Error Handling in Production
 
-Nên theo dõi quá trình contextualization bằng metadata vận hành, không cần ghi toàn bộ lịch sử vào log.
+Track the contextualization process via operational metadata without logging full conversation histories.
 
-Các trường hữu ích:
+Useful fields:
 
-- Conversation ID đã được mã hóa hoặc định danh an toàn.
-- Số lượt lịch sử được chọn.
-- Số token lịch sử và câu hỏi hiện tại.
-- Trạng thái contextualization: success, skipped, ambiguous hoặc failed.
-- Số tham chiếu được giải quyết.
-- Có yêu cầu clarification hay không.
-- Phiên bản model và prompt.
-- Thời gian xử lý và token sử dụng.
-- Truy vấn retrieval sau contextualization ở dạng được phép log.
-- Correlation ID nối contextualization, retrieval và generation.
+- Hashed or safely anonymized conversation ID.
+- Number of history turns selected.
+- Token counts for history and current question.
+- Contextualization status: success, skipped, ambiguous, or failed.
+- Number of references resolved.
+- Whether clarification was requested.
+- Model and prompt version.
+- Processing latency and token usage.
+- Post-contextualization retrieval query in a log-safe form.
+- Correlation ID linking contextualization, retrieval, and generation.
 
-Các lỗi thường gặp và cách xử lý:
+Common failures and mitigations:
 
-| Lỗi | Nguyên nhân có thể | Cách xử lý |
+| Failure | Possible cause | Mitigation |
 |---|---|---|
-| Chọn sai chủ đề cũ | Lịch sử quá dài hoặc summary lỗi thời | Chọn lại lượt liên quan, nhận diện chuyển chủ đề |
-| Đại từ được gán nhầm | Có nhiều tiền ngữ | Hỏi người dùng làm rõ |
-| Mất điều kiện mới | Model ưu tiên lịch sử hơn câu hỏi hiện tại | Kiểm tra ràng buộc và ưu tiên lượt mới |
-| Dùng câu trả lời cũ như sự thật | Trộn memory với evidence | Truy xuất lại tài liệu nguồn |
-| Truy vấn quá dài | Contextualizer sao chép cả lịch sử | Giới hạn truy vấn độc lập và loại chi tiết thừa |
-| Conversation ID sai | Không ràng buộc với principal | Kiểm tra quyền sở hữu conversation |
-| Lịch sử chứa prompt injection | Dữ liệu tham chiếu có chỉ dẫn độc hại | Cô lập history và giữ system instruction cố định |
-| Contextualizer timeout | Model chậm hoặc provider lỗi | Dùng câu hỏi gốc nếu độc lập; nếu không thì hỏi làm rõ |
+| Wrong old topic selected | History too long or stale summary | Re-select relevant turns, detect topic shifts |
+| Pronoun bound incorrectly | Multiple antecedents | Ask user for clarification |
+| New constraint dropped | Model prioritizes history over current question | Validate constraints and prioritize the new turn |
+| Old answer used as fact | Memory mixed with evidence | Re-retrieve from source documents |
+| Query too long | Contextualizer copies entire history | Constrain standalone query and drop extra details |
+| Wrong conversation ID | Not bound to principal | Verify conversation ownership |
+| History contains prompt injection | Reference data includes malicious instructions | Isolate history and keep system instructions fixed |
+| Contextualizer timeout | Slow model or provider error | Use original question if standalone; otherwise ask for clarification |
 
-Nếu contextualizer lỗi và câu hỏi hiện tại tự nó đã rõ, có thể dùng câu hỏi gốc cho retrieval. Nếu câu hỏi chỉ có nghĩa khi dựa vào lịch sử, không nên gửi nguyên văn một truy vấn thiếu chủ đề rồi trình bày kết quả như đã hiểu đúng. Hãy hỏi người dùng bổ sung ngữ cảnh.
+If the contextualizer fails and the current question is already clear on its own, the original question can be used for retrieval. If the question only makes sense with history, do not send a topicless query verbatim and present results as if properly understood. Ask the user to provide context.
 
-## 21. Checklist triển khai RAG hội thoại
+## 21. Conversational RAG Implementation Checklist
 
-Trước khi đưa conversational RAG vào production, hãy xác minh:
+Before deploying conversational RAG to production, verify that:
 
-- Câu hỏi gốc, truy vấn contextualize và lịch sử được lưu riêng.
-- Hệ thống nhận diện được đại từ, tham chiếu và ý bị lược bỏ.
-- Lịch sử được chọn theo chủ đề và độ liên quan, không chỉ theo số lượt gần nhất.
-- Câu hỏi hiện tại có quyền cập nhật hoặc thay thế điều kiện cũ.
-- Khi có nhiều cách hiểu hợp lý, hệ thống yêu cầu làm rõ.
-- Lịch sử hội thoại không được xem là bằng chứng nghiệp vụ.
-- ChatMemory được phân vùng theo conversation và principal.
-- Conversation repository phù hợp với triển khai nhiều instance.
-- Contextualizer có prompt riêng, giới hạn token và kiểm tra đầu ra.
-- RewriteQueryTransformer chỉ được dùng khi có ích và được cung cấp đúng ngữ cảnh cần thiết.
-- Retrieval query và generation context được tách rõ.
-- Tenant, role và ACL lấy từ security context đã xác thực.
-- Không để history hoặc truy vấn contextualize thay đổi quyền truy cập.
-- Lịch sử được bảo vệ trước prompt injection và dữ liệu nhạy cảm.
-- Có test cho tham chiếu nhiều lượt, đổi chủ đề, phủ định và mơ hồ.
-- Theo dõi reference resolution, retrieval quality, latency và cost.
-- Có fallback hoặc yêu cầu làm rõ khi contextualization thất bại.
+- Original question, contextualized query, and history are stored separately.
+- The system detects pronouns, references, and ellipsis.
+- History is selected by topic and relevance, not solely by recency count.
+- The current question can update or replace prior conditions.
+- When multiple plausible interpretations exist, the system asks for clarification.
+- Conversation history is not treated as business evidence.
+- ChatMemory is partitioned by conversation and principal.
+- The conversation repository fits multi-instance deployments.
+- The contextualizer has a dedicated prompt, token limits, and output validation.
+- RewriteQueryTransformer is used only when beneficial and supplied with necessary context.
+- Retrieval query and generation context are clearly separated.
+- Tenant, role, and ACL come from the authenticated security context.
+- Neither history nor contextualized queries can alter access permissions.
+- History is protected against prompt injection and sensitive data leakage.
+- Tests cover multi-turn references, topic shifts, negation, and ambiguity.
+- Reference resolution, retrieval quality, latency, and cost are monitored.
+- A fallback or clarification request exists when contextualization fails.
 
-RAG hội thoại cần hiểu điều người dùng đang tiếp nối mà không tự biến suy đoán thành sự thật. Trong Spring AI, ChatMemory và advisor giúp duy trì lịch sử cho tương tác chat; một bước contextualizer riêng có thể phục hồi đại từ và ý bị lược bỏ trước retrieval. Khi câu hỏi gốc được giữ lại, lịch sử được chọn có kiểm soát, quyền truy cập lấy từ principal đã xác thực và trường hợp mơ hồ được hỏi lại, hệ thống có thể tìm đúng bằng chứng cho các câu hỏi tự nhiên qua nhiều lượt trao đổi.
+Conversational RAG must understand what the user is continuing without turning guesses into facts. In Spring AI, ChatMemory and advisors help maintain history across chat interactions; a separate contextualizer step can recover pronouns and ellipsis before retrieval. When the original question is preserved, history is selectively controlled, access permissions come from the authenticated principal, and ambiguous cases trigger clarification, the system can retrieve the right evidence for natural multi-turn questions.

@@ -1,18 +1,18 @@
-# Pageable, Sort và thứ tự ổn định giữa các trang
+# Pageable, Sort, and Stable Ordering Across Pages
 
-Trong **Spring Data Couchbase**, phân trang không chỉ là chuyển `page=0` thành `LIMIT 20 OFFSET 0`. Nếu truy vấn thiếu một thứ tự xác định, hai lần đọc liên tiếp có thể trả những hàng khác nhau dù dữ liệu không đổi. Ngay cả khi đã `ORDER BY`, nhiều document trùng giá trị sắp xếp vẫn có thể đổi vị trí giữa các trang nếu không có khóa phân xử. Khi dữ liệu đang được thêm, xóa hoặc sửa, `OFFSET` còn có thể làm một document xuất hiện hai lần hoặc bị bỏ sót.
+In **Spring Data Couchbase**, pagination is not just turning `page=0` into `LIMIT 20 OFFSET 0`. If a query lacks a deterministic order, two consecutive reads can return different rows even when data has not changed. Even with an `ORDER BY`, multiple documents sharing the same sort value can swap positions between pages if there is no tiebreaker key. When data is being inserted, deleted, or updated, `OFFSET` can also cause a document to appear twice or be skipped.
 
-Bài thuộc chương **Chiếu và phân trang** của module **SPRING_DATA_COUCHBASE**. Trong kiến trúc tầng truy cập bằng Spring Data, repository, `CouchbaseTemplate` và SQL++, ta cần kết hợp ba vấn đề:
+This lesson belongs to the **Projections and Pagination** chapter of the **SPRING_DATA_COUCHBASE** module. In designing an access layer with Spring Data, repositories, `CouchbaseTemplate`, and SQL++, we must combine three concerns:
 
-1. `Pageable`, `PageRequest` và `Sort` diễn đạt mong muốn phân trang ở phía Java.
-2. SQL++ `ORDER BY`, `LIMIT`, `OFFSET` thực thi thứ tự trên tập kết quả Couchbase.
-3. Thiết kế khóa sắp xếp duy nhất, cursor và index để dữ liệu qua nhiều trang vừa đúng vừa có hiệu năng chấp nhận được.
+1. `Pageable`, `PageRequest`, and `Sort` express pagination intent on the Java side.
+2. SQL++ `ORDER BY`, `LIMIT`, and `OFFSET` enforce ordering over Couchbase result sets.
+3. Designing unique sort keys, cursors, and indexes so multi-page traversal is both correct and acceptably fast.
 
-Kiến thức này liên hệ với bucket/scope/collection, entity mapping, projection, secondary index, TTL, CAS, giao dịch và cả API reactive. Phân trang **không tự bảo đảm một snapshot nhất quán qua nhiều HTTP request**; cần phân biệt bảo đảm về thứ tự với bảo đảm về tính mới và tính ổn định của dữ liệu.
+This knowledge connects to buckets/scopes/collections, entity mapping, projections, secondary indexes, TTL, CAS, transactions, and reactive APIs. Pagination **does not automatically guarantee a consistent snapshot across multiple HTTP requests**; you must distinguish guarantees about ordering from guarantees about data freshness and stability.
 
-## 1. Vì sao `LIMIT` và `OFFSET` chưa đủ?
+## 1. Why `LIMIT` and `OFFSET` are not enough
 
-Giả sử collection `shop`.`crm`.`customers` lưu khách hàng. Chức năng danh sách cần lấy 2 khách hàng mỗi trang:
+Suppose collection `shop`.`crm`.`customers` stores customers. A list feature needs 2 customers per page:
 
 ~~~sql
 SELECT META(c).id AS id, c.fullName AS fullName
@@ -21,7 +21,7 @@ WHERE c.active = TRUE
 LIMIT 2 OFFSET 0;
 ~~~
 
-Và trang sau:
+And the next page:
 
 ~~~sql
 SELECT META(c).id AS id, c.fullName AS fullName
@@ -30,22 +30,22 @@ WHERE c.active = TRUE
 LIMIT 2 OFFSET 2;
 ~~~
 
-Không có `ORDER BY`, SQL++ **không cam kết thứ tự bản ghi**. Kế hoạch index, song song hóa, dữ liệu và tài nguyên hệ thống có thể ảnh hưởng thứ tự hàng được trả. Vì vậy không có cơ sở để khẳng định trang đầu và trang thứ hai là hai lát cắt liên tiếp của cùng một thứ tự xác định.
+Without `ORDER BY`, SQL++ **makes no guarantee about record order**. Index plans, parallelization, data layout, and system resources can all influence the order in which rows are returned. Thus there is no basis to claim page 1 and page 2 are two consecutive slices of one deterministic sequence.
 
-Thêm `ORDER BY c.fullName` là cải thiện, nhưng chưa đủ nếu nhiều khách hàng cùng tên.
+Adding `ORDER BY c.fullName` helps, but is still insufficient if multiple customers share the same name.
 
 | Document key | `fullName` | `active` |
 | --- | --- | --- |
 | `customer::101` | An | true |
 | `customer::102` | An | true |
-| `customer::103` | Bình | true |
-| `customer::104` | Bình | true |
+| `customer::103` | Binh | true |
+| `customer::104` | Binh | true |
 | `customer::105` | Chi | true |
-| `customer::106` | Dũng | true |
+| `customer::106` | Dung | true |
 
-Với `ORDER BY c.fullName ASC`, hai hàng có tên `An` hòa nhau về thứ tự. Hệ thống có thể trả `101` trước `102` hoặc ngược lại. Một trang có ranh giới ngay giữa các hàng trùng tên có nguy cơ bị lặp hoặc hụt nếu thứ tự xử lý thay đổi giữa hai lần query.
+With `ORDER BY c.fullName ASC`, the two rows named `An` tie in order. The system may return `101` before `102` or vice versa. A page boundary falling between tied rows risks duplicates or gaps if processing order shifts between two queries.
 
-**Nguyên tắc cốt lõi:** khóa sắp xếp của danh sách phân trang phải tạo một thứ tự **toàn phần** trên tập document đang xét. Thêm một thành phần duy nhất, ổn định như document key để phân xử cuối cùng:
+**Core principle:** the sort key of a paginated list must establish a **total order** over the documents under consideration. Append a unique, stable component such as the document key as a final tiebreaker:
 
 ~~~sql
 SELECT META(c).id AS id, c.fullName AS fullName
@@ -55,46 +55,46 @@ ORDER BY c.fullName ASC, META(c).id ASC
 LIMIT 2 OFFSET 0;
 ~~~
 
-Nếu `fullName` trùng nhau, `META(c).id` xác định vị trí giữa chúng. Document key duy nhất **trong một collection**; với query gộp nhiều nguồn hoặc collection cần xem lại tính duy nhất và thứ tự theo ngữ cảnh nguồn.
+If `fullName` values match, `META(c).id` decides the ordering between them. A document key is unique **within a single collection**; for queries combining multiple sources or collections, re-verify uniqueness and ordering per source context.
 
-## 2. Ba mức độ ổn định phải phân biệt
+## 2. Three levels of stability to distinguish
 
-| Mức độ | Cần điều kiện gì? | Có giải quyết insert/delete giữa hai request? |
+| Level | Required condition | Solves inserts/deletes between two requests? |
 | --- | --- | --- |
-| **Thứ tự rõ ràng** | Có `ORDER BY` và hướng ASC/DESC | Không |
-| **Thứ tự toàn phần** | Bộ khóa sắp xếp có thành phần phân xử duy nhất | Không |
-| **Duyệt nhiều trang trên dữ liệu biến động** | Chọn offset hoặc cursor, quy tắc consistency và thay đổi dữ liệu | Chỉ giảm được một số hiện tượng, không có snapshot mặc định |
+| **Explicit order** | Has `ORDER BY` with ASC/DESC direction | No |
+| **Total order** | Sort key tuple includes a unique tiebreaker | No |
+| **Multi-page traversal over mutating data** | Choice of offset or cursor, consistency policy, and mutation handling | Only mitigates some artifacts; no default snapshot |
 
-Ví dụ thứ tự toàn phần (`fullName ASC`, `id ASC`), kích thước trang 2:
+Example of a total order (`fullName ASC`, `id ASC`), page size 2:
 
 ~~~text
-Trước khi có thay đổi:
+Before changes:
 A(101), B(102), C(103), D(104), E(105)
 
 GET page=0, size=2 -> A, B
 
-Một document X được chèn vào trước B:
+A document X is inserted before B:
 A(101), X(099), B(102), C(103), D(104), E(105)
 
 GET page=1, size=2, OFFSET 2 -> B, C
 ~~~
 
-Hàng B bị lặp dù `ORDER BY` đã có khóa phụ duy nhất. Đây là **offset drift**: vị trí tương đối thay đổi giữa hai request. Thứ tự toàn phần chỉ xác định thứ tự của mỗi truy vấn; nó không đóng băng dữ liệu giữa các truy vấn.
+Row B repeats even though `ORDER BY` has a unique secondary key. This is **offset drift**: relative positions shift between two requests. Total order defines the order of each individual query; it does not freeze data across queries.
 
-Với cursor lấy từ hàng cuối đã hiển thị, ví dụ B, điều kiện “lớn hơn B” có thể bắt đầu tại C; document X chèn trước B sẽ không xuất hiện trong luồng duyệt này, nhưng B không bị lặp do chỉ số offset dịch chuyển. Cursor cũng không tạo snapshot và vẫn cần chính sách khi giá trị sort của document thay đổi.
+With a cursor taken from the last displayed row, say B, the predicate "greater than B" can start at C; document X inserted before B will not appear in this traversal stream, and B will not repeat due to an offset index shift. Cursors also do not create a snapshot and still require a policy when a document's sort value changes.
 
-## 3. `Pageable` mô tả phạm vi, `Sort` mô tả thứ tự
+## 3. `Pageable` describes the range; `Sort` describes the order
 
-Spring Data Commons cung cấp các kiểu chính:
+Spring Data Commons provides the core types:
 
-- `Pageable`: số trang, kích thước trang, offset và sort.
-- `PageRequest`: một hiện thực phổ biến của `Pageable`.
-- `Sort`: danh sách thuộc tính sắp xếp và hướng mỗi thuộc tính.
-- `Sort.Order`: một tiêu chí cụ thể, ví dụ `fullName ASC`.
-- `Page<T>`: kết quả trang gồm nội dung và tổng số phần tử.
-- `Slice<T>`: nội dung trang và có trang tiếp theo hay không, không yêu cầu tổng.
+- `Pageable`: page number, page size, offset, and sort.
+- `PageRequest`: a common implementation of `Pageable`.
+- `Sort`: list of sort properties and each property's direction.
+- `Sort.Order`: a single criterion, such as `fullName ASC`.
+- `Page<T>`: page result with content and total element count.
+- `Slice<T>`: page content and whether a next page exists, without requiring a total.
 
-Trang đầu có **chỉ số 0**:
+The first page has **index 0**:
 
 ~~~java
 import org.springframework.data.domain.PageRequest;
@@ -109,20 +109,20 @@ Sort sort = Sort.by(
 Pageable pageable = PageRequest.of(0, 20, sort);
 ~~~
 
-Một số giá trị:
+Some values:
 
 ~~~java
 pageable.getPageNumber(); // 0
 pageable.getPageSize();   // 20
-pageable.getOffset();     // 0 (kiểu long)
+pageable.getOffset();     // 0 (type long)
 pageable.getSort();       // fullName ASC, id ASC
 ~~~
 
-Khi gọi `PageRequest.of(2, 20, sort)` thì offset bằng `2 × 20 = 40`. Đây là trang thứ ba theo cách đếm bắt đầu từ 0, bỏ qua 40 bản ghi đầu trong **tập kết quả được sắp xếp**.
+Calling `PageRequest.of(2, 20, sort)` produces offset `2 × 20 = 40`. This is the third zero-indexed page, skipping the first 40 records in the **sorted result set**.
 
-`Sort.unsorted()` và `Pageable.unpaged()` là các giá trị tường minh khi không yêu cầu sắp xếp hoặc phân trang. Không truyền `null` để diễn đạt ý đó. Với danh sách phân trang thực tế, `Sort.unsorted()` thường không phù hợp nếu sản phẩm cần tái lập thứ tự.
+`Sort.unsorted()` and `Pageable.unpaged()` are explicit values when sorting or pagination is not requested. Do not pass `null` to express that intent. For real paginated lists, `Sort.unsorted()` is rarely appropriate if the product needs reproducible ordering.
 
-### Nhiều cột và nhiều hướng
+### Multiple columns and mixed directions
 
 ~~~java
 Sort sort = Sort.by(
@@ -133,13 +133,13 @@ Sort sort = Sort.by(
 Pageable pageable = PageRequest.of(0, 30, sort);
 ~~~
 
-Nhu cầu: document mới nhất trước; nếu `createdAt` trùng thì ID tăng dần. Cần nhớ `id` là property `@Id`, có thể được lưu dưới dạng **document key**, nên phải kiểm tra Spring Data Couchbase chuyển `Sort.by("id")` thành SQL++ gì trên phiên bản đang dùng.
+Requirement: newest documents first; if `createdAt` ties, ascending ID. Remember that `id` is the `@Id` property, which may be stored as the **document key**, so inspect what SQL++ Spring Data Couchbase generates for `Sort.by("id")` on the version in use.
 
-Đừng suy từ cú pháp Java rằng chắc chắn sẽ có `ORDER BY META(c).id`. Nếu cần bảo đảm tuyệt đối thứ tự theo document key, hãy kiểm tra query được sinh hoặc viết SQL++ tường minh trong custom repository.
+Do not deduce from Java syntax that `ORDER BY META(c).id` will definitely be emitted. If you need an absolute guarantee of ordering by document key, inspect the generated query or write explicit SQL++ in a custom repository.
 
-## 4. Repository Spring Data Couchbase với `Pageable`
+## 4. Spring Data Couchbase repositories with `Pageable`
 
-Một entity tối giản:
+A minimal entity:
 
 ~~~java
 import java.time.Instant;
@@ -159,11 +159,11 @@ public class Customer {
     private boolean active;
     private Instant createdAt;
 
-    // Constructor và accessor phù hợp với mapping dự án.
+    // Constructor and accessors matching project mapping.
 }
 ~~~
 
-Repository có thể cung cấp:
+A repository can expose:
 
 ~~~java
 import java.util.List;
@@ -184,7 +184,7 @@ public interface CustomerRepository
 }
 ~~~
 
-Lời gọi:
+Invocation:
 
 ~~~java
 Pageable requested = PageRequest.of(
@@ -195,23 +195,23 @@ Page<Customer> page = repository.findByActiveTrue(requested);
 Slice<Customer> slice = repository.findByActive(true, requested);
 ~~~
 
-Với `Page`, framework có thể cần truy vấn đếm tổng; `Slice` chỉ cần biết có hàng tiếp theo và thường dùng kỹ thuật lấy dư một hàng. Đó là **quyết định kiểu kết quả**, độc lập với yêu cầu thứ tự toàn phần. Cả hai vẫn cần sort ổn định.
+With `Page`, the framework may need a total-count query; `Slice` only needs to know whether a next row exists and commonly uses a one-extra-row look-ahead. That is a **result-type decision**, independent of the total-order requirement. Both still require stable sorting.
 
-Đối với `Page<T>`, metadata tổng không làm mọi trang trở thành một snapshot thống nhất. Chèn/xóa/TTL có thể làm tổng thay đổi giữa các request.
+For `Page<T>`, total metadata does not turn all pages into a single consistent snapshot. Inserts, deletes, and TTL expirations can change totals between requests.
 
-### Derived method có thứ tự tĩnh
+### Derived methods with static ordering
 
-Spring Data Commons cho phép đặt thứ tự trong tên method:
+Spring Data Commons allows embedding ordering in the method name:
 
 ~~~java
 List<Customer> findByActiveTrueOrderByCreatedAtDesc();
 ~~~
 
-Mẫu này phù hợp nếu mọi caller đều cần cùng thứ tự và không phải phân trang theo yêu cầu. Với nhiều cách sắp xếp từ UI, tham số `Pageable` hoặc `Sort` giúp rõ hơn. Tuy vậy, thứ tự tĩnh `createdAt DESC` vẫn cần khóa phụ duy nhất nếu dùng để phân trang; tránh giả định timestamp không thể trùng.
+This pattern fits when all callers want the exact same order without dynamic pagination. With multiple UI sort options, `Pageable` or `Sort` parameters are clearer. Still, static `createdAt DESC` ordering needs a unique tiebreaker if used for pagination; avoid assuming timestamps cannot collide.
 
-## 5. Sắp xếp theo `@Field` và tên property Java
+## 5. Sorting by `@Field` and Java property names
 
-Giả sử entity có:
+Suppose the entity has:
 
 ~~~java
 import org.springframework.data.couchbase.core.mapping.Field;
@@ -220,9 +220,9 @@ import org.springframework.data.couchbase.core.mapping.Field;
 private String fullName;
 ~~~
 
-Trong Spring Data, `Sort.by("fullName")` mô tả **property của domain model**. Tuy nhiên, hành vi áp dụng `@Field` và ánh xạ tên property sang đường JSON trong generated SQL++ có thể khác ở các đường truy vấn/phiên bản. Hãy kiểm tra query thực tế.
+In Spring Data, `Sort.by("fullName")` refers to the **domain model property**. However, how `@Field` is applied and how property names map to JSON paths in generated SQL++ can vary across query paths and versions. Inspect the actual query.
 
-Khi viết SQL++ trực tiếp, phải dùng **tên lưu trong document**:
+When writing SQL++ directly, you must use the **name stored in the document**:
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -233,13 +233,13 @@ ORDER BY c.display_name ASC, META(c).id ASC
 LIMIT 20 OFFSET 0;
 ~~~
 
-`AS fullName` quyết định tên khóa kết quả; `ORDER BY c.display_name` quyết định thứ tự bằng giá trị lưu. Alias không thay đổi field body.
+`AS fullName` determines the output key name; `ORDER BY c.display_name` determines ordering using the stored value. Aliases do not rename body fields.
 
-**Đặc biệt:** nếu tạo `Sort` từ chuỗi do HTTP client gửi, không được ghép trực tiếp chuỗi đó thành SQL++. Hãy ánh xạ một **danh sách property được cho phép** sang các biểu thức SQL++ tường minh. Điều này vừa ngăn câu query ngoài ý muốn vừa giúp bảo đảm mọi sort đều có khóa phụ ổn định.
+**Important:** if constructing `Sort` from strings sent by an HTTP client, never concatenate those strings directly into SQL++. Map an **allowlist of permitted properties** to explicit SQL++ expressions. This both prevents unintended queries and ensures every sort includes a stable tiebreaker key.
 
-## 6. SQL++ tường minh: chuỗi sắp xếp dễ kiểm soát
+## 6. Explicit SQL++: easy-to-control sort clauses
 
-Khi cần chắc chắn document key là khóa phân xử, query SQL++ trực tiếp là lựa chọn dễ kiểm tra:
+When you must be certain the document key is the tiebreaker, a direct SQL++ query is easy to verify:
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -251,7 +251,7 @@ ORDER BY c.createdAt DESC, META(c).id ASC
 LIMIT $limit OFFSET $offset;
 ~~~
 
-Tương ứng trong SDK:
+Corresponding SDK code:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -279,11 +279,11 @@ QueryResult result = cluster.query(
 );
 ~~~
 
-Đây là đoạn minh họa bên trong một service có `Cluster` được cấu hình. `limit` và `offset` là **giá trị** nên được bind bằng query parameter. Tên bucket/scope/collection và biểu thức sort là **định danh/cú pháp**, không thể được bảo đảm an toàn bằng cách dùng một parameter thay cho chuỗi `ORDER BY`; hãy lấy chúng từ cấu hình đáng tin cậy và tập lựa chọn cố định.
+This snippet illustrates code inside a service holding a configured `Cluster`. `limit` and `offset` are **values** and should be bound via query parameters. Bucket/scope/collection names and sort expressions are **identifiers/syntax**, which cannot be made safe by substituting a parameter for an `ORDER BY` clause; take them from trusted configuration and a fixed set of choices.
 
-### `@Query` kết hợp `Pageable`: chỉ một nơi tạo ORDER BY/LIMIT/OFFSET
+### `@Query` combined with `Pageable`: generate ORDER BY/LIMIT/OFFSET in only one place
 
-Spring Data Couchbase có thể **tự thêm clause** sắp xếp và phân trang khi repository method có `Pageable` hoặc `Sort`. Ví dụ:
+Spring Data Couchbase can **append sorting and pagination clauses automatically** when a repository method takes `Pageable` or `Sort`. For example:
 
 ~~~java
 import org.springframework.data.couchbase.repository.Query;
@@ -292,47 +292,47 @@ import org.springframework.data.couchbase.repository.Query;
 Page<Customer> findActiveByQuery(boolean active, Pageable pageable);
 ~~~
 
-Khi dùng kiểu method này, **không** đồng thời viết `ORDER BY`, `LIMIT` hoặc `OFFSET` trong chuỗi `@Query` rồi lại đưa `Pageable` vào. Tài liệu Spring Data Couchbase cảnh báo SQL++ có thể sai do framework thêm các clause trùng lặp.
+When using this style, **do not** also write `ORDER BY`, `LIMIT`, or `OFFSET` inside the `@Query` string while passing `Pageable`. Spring Data Couchbase documentation warns that invalid SQL++ can result from the framework appending duplicate clauses.
 
-Nếu cần sort bằng biểu thức đặc biệt như `META(c).id` mà đường `Sort` domain không tạo được, cân nhắc custom repository/SDK hoặc cơ chế query phù hợp đã được thử nghiệm, nơi **chính bạn** kiểm soát trọn chuỗi `ORDER BY` và `LIMIT/OFFSET`. Không khẳng định một property name bất kỳ trong `Sort` sẽ tự chuyển thành biểu thức SQL++ tùy ý.
+If you need to sort by a special expression such as `META(c).id` that the domain `Sort` path does not emit, consider a tested custom repository/SDK or suitable query mechanism where **you** control the entire `ORDER BY` and `LIMIT/OFFSET`. Do not assume any arbitrary property name in `Sort` automatically translates into an arbitrary SQL++ expression.
 
-## 7. Thứ tự toàn phần: trường hợp tên trùng và timestamp trùng
+## 7. Total order: duplicate names and duplicate timestamps
 
-### Sắp theo tên
+### Sorting by name
 
 ~~~sql
 ORDER BY c.fullName ASC, META(c).id ASC
 ~~~
 
-Ngay cả khi 50 người đều tên “An”, mỗi document có key khác nhau, nên thứ tự cặp (`fullName`, `id`) là xác định.
+Even if 50 people are named "An", each document has a distinct key, so the order of (`fullName`, `id`) pairs is deterministic.
 
-### Sắp theo thời điểm tạo
+### Sorting by creation time
 
 ~~~sql
 ORDER BY c.createdAt DESC, META(c).id ASC
 ~~~
 
-`createdAt` thường không duy nhất do nhiều record có thể được tạo cùng mili-giây, import theo lô hoặc dùng thời gian mặc định. Đừng bỏ khóa ID chỉ vì thời gian có độ chính xác cao.
+`createdAt` is often non-unique because multiple records can be created within the same millisecond, imported in batches, or use default timestamps. Never drop the ID key just because timestamps have high precision.
 
-### Sắp theo giá trị nghiệp vụ có thể thay đổi
+### Sorting by a mutable business value
 
 ~~~sql
 ORDER BY c.balance DESC, META(c).id ASC
 ~~~
 
-Thứ tự trong **một truy vấn** xác định nếu `balance` có kiểu nhất quán và ID là khóa phụ. Nhưng `balance` có thể thay đổi giữa hai trang, làm document dịch chuyển. Vì thế khóa phân xử duy nhất giải quyết vấn đề **tie**, còn cursor và chính sách nhất quán xử lý một phần vấn đề **dữ liệu biến động**.
+Ordering within **a single query** is deterministic if `balance` has consistent types and ID is the secondary key. However, `balance` can change between two pages, shifting documents. Thus a unique tiebreaker solves **ties**, whereas cursors and consistency policies partially address **mutating data**.
 
-### Vì sao khóa phụ cần thật sự duy nhất?
+### Why must the secondary key truly be unique?
 
-`ORDER BY c.fullName, c.city` chưa chắc là thứ tự toàn phần nếu nhiều khách hàng trùng tên và cùng thành phố. Chỉ khi tổ hợp khóa là duy nhất **trong tập kết quả đang xét** mới tránh hoàn toàn tie.
+`ORDER BY c.fullName, c.city` is not guaranteed to be a total order if multiple customers share both the same name and city. Only when the key combination is unique **across the result set under consideration** are ties completely eliminated.
 
-Khi query có `JOIN` hoặc `UNNEST` tạo **nhiều row cho cùng document**, `META(c).id` cũng có thể trùng giữa các row. Lúc đó cần thêm khóa phân biệt từng row kết quả, chẳng hạn ID phần tử mảng/đối tượng liên quan, hoặc thiết kế lại query.
+When a query uses `JOIN` or `UNNEST` producing **multiple rows for the same document**, `META(c).id` can also repeat across rows. In that case, include a key distinguishing each result row—such as an array-element or related-object ID—or redesign the query.
 
-## 8. `NULL`, `MISSING` và kiểu dữ liệu ảnh hưởng thứ tự
+## 8. `NULL`, `MISSING`, and data types affect ordering
 
-Document database có schema linh hoạt: một số document có thể thiếu `createdAt`, có `createdAt: null` hoặc lưu nhầm kiểu string/number.
+Document databases have flexible schemas: some documents may lack `createdAt`, have `createdAt: null`, or mistakenly store a string/number.
 
-Couchbase SQL++ hỗ trợ tùy chọn sắp xếp null:
+Couchbase SQL++ supports null-ordering options:
 
 ~~~sql
 SELECT META(c).id AS id, c.createdAt AS createdAt
@@ -343,16 +343,16 @@ ORDER BY c.createdAt DESC NULLS LAST,
 LIMIT 20;
 ~~~
 
-Trong Couchbase SQL++ hiện hành, khi bỏ `NULLS FIRST/LAST`, mặc định `ASC` đưa `MISSING`/`NULL` lên trước và `DESC` đưa chúng về sau. `NULLS FIRST/LAST` giúp hợp đồng sort rõ ràng, nhưng **không biến `MISSING` thành `NULL`**; hai trạng thái vẫn có khác biệt.
+In current Couchbase SQL++, omitting `NULLS FIRST/LAST` defaults `ASC` to placing `MISSING`/`NULL` first and `DESC` to placing them last. `NULLS FIRST/LAST` makes the sort contract explicit, though **it does not turn `MISSING` into `NULL`**; the two states remain distinct.
 
-Khi dùng keyset cursor cần đặc biệt cẩn thận:
+Be extra careful when using a keyset cursor:
 
-- Điều kiện `c.createdAt > $lastCreatedAt` có thể không bao gồm document `MISSING` hoặc `NULL` như cách `ORDER BY` xử lý.
-- Nếu field có nhiều kiểu JSON, thứ tự so sánh không đơn giản như so hai chuỗi.
-- Dữ liệu kiểu timestamp lưu dạng chuỗi phải có **format chuẩn hóa** để thứ tự lexicographic tương ứng thứ tự thời gian, ví dụ ISO-8601 UTC có độ dài/cấu trúc thống nhất.
-- Nếu UI yêu cầu không phân biệt hoa thường hoặc dấu, `Sort.Order.ignoreCase()` ở tầng Java không tự bảo đảm SQL++ sẽ dùng collation phù hợp ở mọi module. Cần định nghĩa rõ biểu thức như `LOWER(...)`, chuẩn hóa dữ liệu và kiểm tra index.
+- A predicate `c.createdAt > $lastCreatedAt` may not handle `MISSING` or `NULL` documents the same way `ORDER BY` does.
+- If a field mixes JSON types, comparison order is not as simple as comparing two strings.
+- Timestamps stored as strings must follow a **canonical format** so lexicographic order matches chronological order, such as uniform-length ISO-8601 UTC.
+- If the UI expects case-insensitive or accent-insensitive sorting, `Sort.Order.ignoreCase()` at the Java layer does not automatically guarantee SQL++ uses the desired collation in every module. Define explicit expressions such as `LOWER(...)`, normalize data, and verify indexes.
 
-Một lựa chọn thực tế cho màn hình chỉ hỗ trợ khách hàng có tên hợp lệ:
+A practical option for screens supporting only customers with valid names:
 
 ~~~sql
 WHERE c.active = TRUE
@@ -360,15 +360,15 @@ WHERE c.active = TRUE
   AND c.fullName IS NOT NULL
 ~~~
 
-Điều này giới hạn tập dữ liệu thay vì phải xử lý cursor qua cả hai trạng thái thiếu/null. Nếu tất cả bản ghi phải được hiển thị, hãy thiết kế **khóa sắp xếp chuẩn hóa** có fallback minh bạch và dùng **cùng biểu thức** trong `SELECT`, `ORDER BY`, điều kiện keyset và index.
+This scopes the dataset rather than handling cursors across both missing and null states. If all records must appear, design a **normalized sort key** with a clear fallback and use **the exact same expression** in `SELECT`, `ORDER BY`, keyset predicates, and indexes.
 
-### Sắp xếp chữ tiếng Việt có luôn theo bảng chữ cái người dùng mong muốn?
+### Does sorting Vietnamese text always follow the user's expected alphabet?
 
-Không chắc. SQL++ so sánh chuỗi theo quy tắc collation của hệ thống, có thể khác sắp xếp ngôn ngữ tự nhiên của tiếng Việt, đặc biệt với ký tự có dấu, chữ hoa/thường và Unicode normalization. Nếu nghiệp vụ yêu cầu thứ tự theo ngôn ngữ, có thể tạo khóa tìm kiếm/sắp xếp đã chuẩn hóa theo chính sách ứng dụng và index khóa đó; hãy ghi rõ tiêu chuẩn để UI và backend không hiểu khác nhau.
+Not necessarily. SQL++ compares strings using system collation rules, which can differ from natural Vietnamese alphabetical order, especially around diacritics, casing, and Unicode normalization. If business rules require linguistic sorting, create a normalized search/sort key per application policy and index that key; document the standard clearly so UI and backend share the same expectations.
 
-## 9. Kiểm soát `Sort` từ HTTP: allowlist và khóa phụ
+## 9. Controlling `Sort` from HTTP: allowlist and tiebreaker key
 
-Giả sử API nhận `GET /customers?sort=name,asc&page=0&size=20`. Không nên cho người dùng truyền bất kỳ tên field hoặc biểu thức SQL++ nào; hãy chuyển lựa chọn công khai sang sort được cho phép.
+Suppose an API accepts `GET /customers?sort=name,asc&page=0&size=20`. Never let callers pass arbitrary field names or SQL++ expressions; translate public choices into allowed sorts.
 
 ~~~java
 import org.springframework.data.domain.Sort;
@@ -390,18 +390,18 @@ public Sort toCustomerSort(String publicField, boolean descending) {
 }
 ~~~
 
-Đây là mapper từ **field API công khai** sang property của entity. Dùng nó trong repository **sau khi đã kiểm chứng cách map `id` trong `Sort`**. Nếu đường repository không hỗ trợ sort document key đúng như mong muốn, hãy dùng custom SQL++ có danh sách biểu thức sắp xếp cố định, tránh tự động thêm `id` nhưng không thực thi được.
+This is a mapper from **public API fields** to entity properties. Use it in a repository **only after verifying how `id` maps inside `Sort`**. If the repository path does not sort by document key as intended, use custom SQL++ with a fixed set of sort expressions instead of appending `id` without it actually taking effect.
 
-Nên giới hạn thêm:
+Also enforce bounds:
 
-- `page >= 0`; `size` có min/max hợp lý, ví dụ từ 1 đến 100.
-- Kiểu sort cho từng field phải được định nghĩa; tránh `sort=orders[0].amount` tùy ý.
-- Nếu có nhiều tenant/collection, predicate lọc quyền luôn được áp dụng.
-- Giao diện cần biết thứ tự để hiển thị ổn định khi người dùng quay lại trang.
+- `page >= 0`; `size` has sensible min/max bounds, e.g., 1 to 100.
+- Sort behavior for each field must be defined; disallow arbitrary `sort=orders[0].amount`.
+- Across multiple tenants/collections, authorization filter predicates are always applied.
+- The UI needs to know the ordering to render consistently when users navigate back.
 
-## 10. `OFFSET`: dễ dùng nhưng có chi phí trang sâu
+## 10. `OFFSET`: easy to use, costly on deep pages
 
-Offset pagination dễ hiểu:
+Offset pagination is intuitive:
 
 ~~~sql
 SELECT META(c).id AS id, c.fullName AS fullName
@@ -411,23 +411,23 @@ ORDER BY c.fullName ASC, META(c).id ASC
 LIMIT 20 OFFSET 200000;
 ~~~
 
-Truy vấn này cần tìm một vị trí ở sâu trong thứ tự kết quả. Tùy index và optimizer, Query Engine/Index Service có thể phải xét một lượng lớn entries trước khi bỏ qua 200.000 hàng.
+This query must locate a position deep in the ordered results. Depending on indexes and the optimizer, the Query Engine/Index Service may have to examine a large number of entries before skipping 200,000 rows.
 
-`LIMIT 20` chỉ hạn chế số hàng cuối cùng trả về, không luôn giới hạn số hàng hệ thống phải **quét, sắp xếp hoặc bỏ qua**.
+`LIMIT 20` caps only the final number of returned rows; it does not always bound how many rows the system must **scan, sort, or skip**.
 
-Couchbase có thể **đẩy `LIMIT/OFFSET` xuống Index Service** khi điều kiện và `ORDER BY` phù hợp index. Pushdown không phải cam kết cho mọi query, nhất là khi có `JOIN`, `IntersectScan`, sort theo biểu thức không tương ứng index hoặc filter không thể đẩy xuống.
+Couchbase can **push `LIMIT/OFFSET` down to the Index Service** when predicates and `ORDER BY` match the index. Pushdown is not guaranteed for every query, especially with `JOIN`, `IntersectScan`, sorting by expressions not backed by an index, or filters that cannot be pushed down.
 
-### Đếm tổng và phân trang là hai chi phí riêng
+### Total counting and pagination are two separate costs
 
-Trả `Page<T>` có thể khiến ứng dụng cần một query `COUNT` ngoài query dữ liệu; trả `Slice<T>` thường lấy thêm một hàng để biết `hasNext` mà không tính total. Tuy vậy, cả `Page` và `Slice` với offset lớn vẫn chịu cùng rủi ro truy vấn trang sâu.
+Returning `Page<T>` may require a `COUNT` query in addition to the data query; returning `Slice<T>` typically fetches one extra row to determine `hasNext` without computing a total. Even so, both `Page` and `Slice` with large offsets still incur the same deep-page traversal risks.
 
-Với UX “Tải thêm”, nên cân nhắc cursor/keyset; với UX cần nhảy thẳng đến trang số 500, offset có thể phù hợp hơn nhưng cần hạn mức và đo hiệu năng.
+For "Load more" UX, consider cursor/keyset pagination; for UX that must jump directly to page 500, offset may fit better, provided limits are enforced and performance is measured.
 
-## 11. Keyset pagination: khóa trang theo giá trị đã thấy
+## 11. Keyset pagination: anchoring pages to seen values
 
-**Keyset pagination** (seek pagination) không yêu cầu “bỏ qua N hàng”. Thay vào đó, nó tìm các row đứng **sau row cuối mà client đã hiển thị** theo cùng thứ tự sort.
+**Keyset pagination** (seek pagination) avoids saying "skip N rows." Instead, it finds rows appearing **after the last row the client displayed** under the exact same sort order.
 
-### 11.1. Trang đầu với thứ tự tăng dần
+### 11.1. First page in ascending order
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -441,16 +441,16 @@ ORDER BY c.fullName ASC, META(c).id ASC
 LIMIT 21;
 ~~~
 
-Ví dụ ứng dụng hiển thị 20 hàng và lấy dư 1 hàng để quyết định có trang tiếp theo. Cursor được tạo từ **hàng thứ 20 đã hiển thị**, không phải hàng thứ 21 nhìn trước. Giả sử:
+Suppose the app displays 20 rows and fetches 1 extra row to decide whether a next page exists. The cursor is built from the **20th displayed row**, not the 21st look-ahead row. Say:
 
 ~~~json
 {
-  "afterFullName": "Trần Minh",
+  "afterFullName": "Tran Minh",
   "afterId": "customer::42"
 }
 ~~~
 
-### 11.2. Trang tiếp theo
+### 11.2. Next page
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -471,18 +471,18 @@ ORDER BY c.fullName ASC, META(c).id ASC
 LIMIT 21;
 ~~~
 
-Điều kiện được diễn giải theo thứ tự từ trái sang phải:
+The predicate reads from left to right:
 
-1. Mọi hàng có `fullName` lớn hơn `afterFullName` đều ở phía sau cursor.
-2. Khi tên bằng nhau, chỉ lấy hàng có document key lớn hơn `afterId`.
-3. Bộ khóa so sánh phải tương ứng chính xác với `ORDER BY`.
-4. Cursor nên ràng buộc với **tenant, filter và sort đang sử dụng**; client thay điều kiện phải khởi tạo lại trang đầu.
+1. Any row with `fullName` greater than `afterFullName` comes after the cursor.
+2. When names are equal, take only rows with document keys greater than `afterId`.
+3. The comparison key tuple must match `ORDER BY` exactly.
+4. The cursor should be bound to the **active tenant, filters, and sort**; if the client changes criteria, reset to page 1.
 
-`LIMIT 21` dành cho kích thước trang 20; nếu nhận 21 hàng thì `hasNext=true`, còn phần tử thứ 21 không được đưa vào nội dung hiển thị. Cursor trang sau lấy từ phần tử cuối trong **20 hàng thực tế trả cho client**.
+`LIMIT 21` is for page size 20; if 21 rows come back then `hasNext=true`, and the 21st item is excluded from displayed content. The next-page cursor comes from the last item among the **20 rows actually returned to the client**.
 
-### 11.3. Thứ tự giảm dần hoặc trộn hướng
+### 11.3. Descending order or mixed directions
 
-Nếu `ORDER BY c.createdAt DESC, META(c).id DESC`, biểu thức sau cursor dùng **dấu `<`** cho cả hai khóa:
+If `ORDER BY c.createdAt DESC, META(c).id DESC`, the post-cursor condition uses **`<`** for both keys:
 
 ~~~sql
 AND (
@@ -494,7 +494,7 @@ AND (
 )
 ~~~
 
-Nếu `ORDER BY c.fullName ASC, META(c).id DESC`, dấu phải khác nhau:
+If `ORDER BY c.fullName ASC, META(c).id DESC`, the operators must differ:
 
 ~~~sql
 AND (
@@ -506,21 +506,21 @@ AND (
 )
 ~~~
 
-**Sai dấu ở khóa phân xử** có thể làm bỏ sót hoặc lặp những document cùng giá trị sort.
+**The wrong operator on the tiebreaker key** can drop or duplicate documents sharing the same sort value.
 
-### 11.4. Khi nào keyset không tiện?
+### 11.4. When is keyset inconvenient?
 
-- UI yêu cầu nhảy trực tiếp đến một số trang bất kỳ.
-- Sort theo biểu thức không có khóa ổn định hoặc không có index phù hợp.
-- Filter/phân quyền thay đổi giữa các request.
-- Nghiệp vụ cần duyệt một **snapshot bất biến**; keyset đơn thuần không tạo được snapshot đó.
-- Trường sort có nhiều kiểu dữ liệu, `NULL`/`MISSING` và chưa quy định thứ tự chuẩn.
+- The UI requires jumping directly to an arbitrary page number.
+- Sorting by expressions with no stable key or no suitable index.
+- Filters/permissions change between requests.
+- Business rules require traversing an **immutable snapshot**; keyset alone does not create such a snapshot.
+- Sort fields mix multiple data types or `NULL`/`MISSING` without a canonical ordering rule.
 
-Keyset thường phù hợp cho feed, “Tải thêm”, duyệt nhiều bản ghi theo trình tự; cần đo trên workload thật trước khi khẳng định nó nhanh hơn offset ở mọi tình huống.
+Keyset usually fits feeds, "Load more," and sequential large-dataset traversal; measure on real workloads before claiming it beats offset in every scenario.
 
-## 12. Ví dụ custom repository với cursor và SDK
+## 12. Custom repository example with cursor and SDK
 
-Khi cần kiểm soát tuyệt đối `META(c).id`, một custom repository có thể thực hiện SQL++ và tự ánh xạ từng row sang DTO.
+When strict control over `META(c).id` is required, a custom repository can execute SQL++ and map each row to a DTO manually.
 
 ~~~java
 public record CustomerCard(String id, String fullName, String email) {}
@@ -534,7 +534,7 @@ public record CustomerSlice(
 ) {}
 ~~~
 
-Phần xử lý minh họa:
+Illustrative processing logic:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -543,7 +543,7 @@ import com.couchbase.client.java.query.QueryResult;
 import java.util.List;
 import static com.couchbase.client.java.query.QueryOptions.queryOptions;
 
-// Phương thức trong lớp repository adapter có Cluster được cấu hình.
+// Method in a repository adapter class holding a configured Cluster.
 public CustomerSlice loadActive(
         Cluster cluster,
         int pageSize,
@@ -615,46 +615,46 @@ public CustomerSlice loadActive(
 }
 ~~~
 
-Cú pháp SQL++ được ghép từ **hai nhánh cố định của ứng dụng**, không từ input người dùng. Mọi giá trị cursor đều được bind bằng named parameters. Các định danh keyspace/field trong query là cấu hình tin cậy.
+The SQL++ syntax is assembled from **two fixed application branches**, not user input. All cursor values are bound via named parameters. Keyspace and field identifiers in the query come from trusted configuration.
 
-Ví dụ cố ý dùng query với thứ tự tăng dần và loại các row có tên `MISSING`/`NULL` để điều kiện keyset dễ kiểm chứng. Trong production, cần bổ sung:
+The example intentionally uses ascending order and excludes rows with `MISSING`/`NULL` names so the keyset predicate stays easy to verify. In production, add:
 
-- Tenant và điều kiện quyền truy cập vào `WHERE`; cursor phải gắn với cùng filter.
-- Token cursor có định dạng ổn định, xác thực và giới hạn kích thước; có thể encode, ký để ngăn sửa đổi không hợp lệ nếu cần.
-- Chính sách xử lý trường tên sai kiểu hoặc trùng/đổi tên.
-- Timeout, scan consistency, chỉ mục và error handling.
-- Integration test chứng minh kết quả không trùng hoặc mất row do logic dấu so sánh khi dữ liệu đứng yên.
+- Tenant and authorization predicates in `WHERE`; bind cursors to the same filters.
+- Stable cursor token formatting, validation, and size limits; optionally encode/sign it to prevent tampering.
+- Policies for mistyped names, duplicates, or renamed values.
+- Timeouts, scan consistency, indexes, and error handling.
+- Integration tests proving rows neither duplicate nor disappear due to comparison-operator logic when data is stationary.
 
-**Giới hạn:** mã minh họa không hứa giữ nguyên tập kết quả khi có document thay đổi vị trí sort, bị xóa hoặc chèn mới giữa các trang.
+**Limitation:** the sample code does not promise keeping a static result set if documents change sort position, get deleted, or are inserted between pages.
 
-## 13. Thay đổi đồng thời, CAS, TTL và consistency
+## 13. Concurrent changes, CAS, TTL, and consistency
 
-### Thứ tự xác định không đồng nghĩa snapshot
+### Deterministic order does not equal a snapshot
 
-Giả sử `page 0` sắp theo `fullName` và `page 1` được tải sau một phút. Trong thời gian đó:
+Suppose `page 0` sorted by `fullName` is fetched, and `page 1` is loaded one minute later. In the meantime:
 
-- Một customer mới có tên xếp trước cursor có thể **không xuất hiện** trong phần còn lại của keyset scan.
-- Một customer đã đọc có tên bị đổi sang vị trí **sau cursor** có thể lại xuất hiện; nếu đổi sang trước cursor, nó có thể bị bỏ qua.
-- Document hết hạn TTL hoặc bị xóa sẽ không còn xuất hiện.
-- Query có mức scan consistency khác nhau có thể nhìn tập index entries khác nhau.
+- A new customer whose name sorts before the cursor may **not appear** in the remainder of the keyset scan.
+- An already-read customer whose name changes to sort **after the cursor** may appear again; if changed to sort before the cursor, it may be skipped.
+- Documents expiring via TTL or deleted will no longer appear.
+- Queries using different scan consistency levels may observe different index entry states.
 
-Điều này áp dụng ngay cả khi mỗi request có `ORDER BY c.fullName, META(c).id` hoàn toàn xác định.
+This applies even when each request has a completely deterministic `ORDER BY c.fullName, META(c).id`.
 
-### Có nên giữ CAS trong cursor?
+### Should CAS be kept inside the cursor?
 
-Thường **không**. CAS là token dùng kiểm tra phiên bản của **một document** khi mutation, không phải khóa thứ tự và không phải snapshot token của cả tập kết quả. Cursor phân trang nên giữ giá trị sort (và khóa phân xử) tương ứng; không dùng CAS để so “hàng nào đứng sau”.
+Usually **no**. CAS is a token for verifying **a single document's** version on mutation, not an ordering key and not a snapshot token for a whole result set. Pagination cursors should hold the corresponding sort values (and tiebreaker key); never use CAS to compare "which row comes next."
 
-Nếu màn hình cho phép chỉnh sửa trực tiếp một hàng, có thể giữ CAS riêng cho **luồng cập nhật**, nhưng không nhầm nó với cursor thứ tự.
+If a screen allows inline editing of a row, you can keep CAS separately for the **update flow**, without confusing it with the ordering cursor.
 
-### Query consistency giải quyết gì?
+### What does query consistency solve?
 
-Couchbase Query Service có những chính sách scan consistency, ví dụ `NOT_BOUNDED` và `REQUEST_PLUS` tùy API/phiên bản. `REQUEST_PLUS` có thể yêu cầu query chờ index phản ánh những mutation đã hoàn tất tới thời điểm request, giúp giảm tình trạng vừa ghi xong mà query chưa thấy dữ liệu.
+The Couchbase Query Service provides scan consistency policies such as `NOT_BOUNDED` and `REQUEST_PLUS`, depending on the API/version. `REQUEST_PLUS` can instruct the query to wait until indexes reflect mutations completed up to request time, reducing the chance that a query immediately after a write misses the new data.
 
-Tuy nhiên, cấu hình này **không tạo snapshot chung** cho nhiều request phân trang cách nhau nhiều giây hoặc nhiều phút. Khi nghiệp vụ cần xử lý nhất quán một tập cố định, cân nhắc thiết kế export, snapshot vật hóa, dấu mốc dữ liệu, hoặc cơ chế transaction phù hợp thay vì mặc nhiên dựa trên nhiều lần query offset.
+However, this setting **does not create a shared snapshot** across multiple paginated requests separated by seconds or minutes. When business rules require consistently processing a fixed set, consider export jobs, materialized snapshots, data watermarks, or appropriate transaction mechanisms rather than relying on repeated offset queries.
 
-## 14. Index, sort và pagination pushdown
+## 14. Indexes, sorting, and pagination pushdown
 
-SQL++ phải có kế hoạch thực thi phù hợp với bộ lọc và thứ tự:
+SQL++ must have an execution plan suited to the filter and ordering:
 
 ~~~sql
 EXPLAIN
@@ -667,33 +667,33 @@ ORDER BY c.fullName ASC, META(c).id ASC
 LIMIT 20 OFFSET 1000;
 ~~~
 
-Một index ứng viên cho điều kiện và sort theo tên:
+A candidate index for filtering and sorting by name:
 
 ~~~sql
 CREATE INDEX ix_customer_active_name
 ON `shop`.`crm`.`customers` (active, fullName);
 ~~~
 
-Đây là **index ứng viên để thử**, chưa phải bảo đảm query được cover hoặc toàn bộ `ORDER BY` sẽ được index pushdown. Đặc biệt phải kiểm tra phần khóa phân xử `META(c).id` và field `email` nằm ở đâu trong kế hoạch.
+This is a **candidate index to test**, not a guarantee that the query is covered or that the entire `ORDER BY` will be pushed down to the index. In particular, inspect where the tiebreaker `META(c).id` and the `email` field appear in the plan.
 
-Khi đọc `EXPLAIN`/query profile, hãy xem:
+When reading `EXPLAIN`/query profiles, check:
 
-1. `IndexScan` hoặc scan nào được chọn? Có quét nhiều index entries không?
-2. Có bước `Order` (sort tại Query Service) hay index đã cung cấp thứ tự cần thiết?
-3. Có `Fetch` body không? `SELECT` ít field nhưng vẫn có thể cần fetch nếu index không cover.
-4. `LIMIT/OFFSET` có được push down xuống Index Service hay phải xử lý sau scan/sort?
-5. Predicate theo tenant, status, type discriminator đã được push down và có chọn lọc không?
-6. Độ trễ thực tế ở trang 0, 100, 10.000 và trang sâu nhất mà UX cho phép là bao nhiêu?
+1. Which `IndexScan` or scan operator is chosen? Does it scan many index entries?
+2. Is there a separate `Order` step (sorting in the Query Service), or does the index already provide the needed order?
+3. Is there a body `Fetch`? `SELECT`ing few fields may still require fetching if the index does not cover them.
+4. Are `LIMIT`/`OFFSET` pushed down to the Index Service, or applied after scan/sort?
+5. Are tenant, status, and type-discriminator predicates pushed down and selective?
+6. What is the actual latency at page 0, 100, 10,000, and the deepest page UX allows?
 
-Với sort theo `createdAt DESC`, index theo hướng ASC có thể không đáp ứng tối ưu việc order. Index tăng chiều rộng hoặc có biểu thức có thể cải thiện một số truy vấn nhưng tăng lưu trữ và chi phí cập nhật. Hãy thiết kế theo **tần suất sort thật sự** của sản phẩm, không tạo một index cho mọi tổ hợp sort tùy ý.
+When sorting by `createdAt DESC`, an ascending-ordered index may not satisfy ordering optimally. Wider or expression-based indexes can speed up certain queries while increasing storage and update cost. Design indexes around **actual product sort frequencies**, rather than creating one index for every possible sort combination.
 
-### Sort theo expression và index
+### Sorting by expressions and indexes
 
-Nếu muốn sắp xếp `LOWER(c.fullName)` hoặc trường đã chuẩn hóa, phải đo xem index có hỗ trợ đúng biểu thức sort và điều kiện lọc. Một index trên `fullName` nguyên bản không mặc nhiên khiến `ORDER BY LOWER(c.fullName)` trở thành index order.
+If you want to sort by `LOWER(c.fullName)` or a normalized field, measure whether an index matches the exact sort expression and filter predicates. An index on raw `fullName` does not automatically turn `ORDER BY LOWER(c.fullName)` into index order.
 
-## 15. Projection và `Page`/`Slice`: phân trang ít dữ liệu hơn
+## 15. Projections and `Page`/`Slice`: paginating with less data
 
-Để giảm payload, có thể trả các trường cần dùng thay vì entity đầy đủ:
+To shrink payloads, return only needed fields instead of full entities:
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -705,134 +705,134 @@ ORDER BY c.fullName ASC, META(c).id ASC
 LIMIT 20;
 ~~~
 
-Ở đây:
+Here:
 
-- `SELECT` ít field giảm kích thước row.
-- `ORDER BY` có khóa duy nhất làm thứ tự toàn phần.
-- `LIMIT` giới hạn số hàng mỗi query.
-- `Slice` có thể dùng look-ahead bằng `pageSize + 1` để biết còn hàng kế tiếp.
-- `Page` có thể cần thêm query đếm tổng theo cùng điều kiện lọc.
-- Index phù hợp quyết định khả năng tối ưu scan, sort và tránh `Fetch`.
+- `SELECT`ing fewer fields shrinks row size.
+- `ORDER BY` with a unique key establishes total order per query.
+- `LIMIT` caps rows per query.
+- `Slice` can use `pageSize + 1` look-ahead to know whether a next row exists.
+- `Page` may need an extra total-count query sharing the same filters.
+- Suitable indexes determine scan/sort optimization and whether `Fetch` can be avoided.
 
-Interface projection hoặc DTO của Spring Data có lợi về hợp đồng Java, nhưng **không tự bảo đảm SQL++ đã chọn ít field**. Hãy kiểm tra generated query và mapping, đặc biệt với `META(c).id`, alias, field `@Field` và nested properties.
+Spring Data interface projections or DTOs benefit the Java contract, yet **do not automatically guarantee SQL++ selects fewer fields**. Inspect generated queries and mapping, especially for `META(c).id`, aliases, `@Field` fields, and nested properties.
 
-Nếu trả entity đọc một phần rồi gọi `save`, có thể ghi thiếu dữ liệu. Projection dùng cho màn hình danh sách nên là read model; thao tác cập nhật cần đường riêng và CAS khi nghiệp vụ yêu cầu optimistic locking.
+If a partially loaded entity is returned and passed to `save`, missing data can be written back. Projections used for list screens should remain read models; update flows need a dedicated path and CAS when business rules require optimistic locking.
 
-## 16. Reactive repository và phân trang
+## 16. Reactive repositories and pagination
 
-Reactive pipeline không thay đổi ý nghĩa `ORDER BY`, `LIMIT/OFFSET` hoặc cursor. Các quy tắc khóa phụ, nullability và scan consistency vẫn áp dụng.
+Reactive pipelines do not change the semantics of `ORDER BY`, `LIMIT/OFFSET`, or cursors. Rules for tiebreakers, nullability, and scan consistency still apply.
 
-Trong WebFlux:
+In WebFlux:
 
-- Dùng reactive query/repository/template mà phiên bản Spring Data Couchbase hỗ trợ.
-- Không chuyển sang blocking query bằng `block()` trên event loop.
-- Nếu UI dùng “Tải thêm”, trả `hasNext` và cursor hoặc dùng một cơ chế reactive slice được hỗ trợ; đừng giả định mọi phiên bản đều có cùng kiểu trả về `Mono<Page<T>>`/`Mono<Slice<T>>`.
-- Áp dụng backpressure và giới hạn page size; reactive không cho phép trả hàng triệu rows mà không tính đến bộ nhớ và thời gian xử lý.
-- Việc nhiều query chạy bất đồng bộ **không** bảo đảm thứ tự trả kết quả nếu ứng dụng gộp chúng sai thứ tự; thứ tự các row trong từng SQL++ query vẫn do `ORDER BY` quyết định.
+- Use the reactive query/repository/template APIs supported by your Spring Data Couchbase version.
+- Do not turn calls into blocking queries via `block()` on an event-loop thread.
+- If the UI uses "Load more," return `hasNext` and a cursor, or use a supported reactive slice mechanism; do not assume every version exposes identical `Mono<Page<T>>`/`Mono<Slice<T>>` return types.
+- Apply backpressure and bound page sizes; reactive does not allow returning millions of rows without accounting for memory and processing time.
+- Running multiple asynchronous queries **does not** preserve overall order if the application merges them out of order; row order within each SQL++ query is still governed by `ORDER BY`.
 
-Nếu dùng reactive SDK để thực hiện keyset pagination, hãy giữ cùng biểu thức sort và cursor giữa các request; kiểm tra cùng các ca biên như đường đồng bộ.
+If using the reactive SDK for keyset pagination, preserve identical sort expressions and cursors across requests and test the same edge cases as the synchronous path.
 
-## 17. Các lỗi dễ mắc
+## 17. Common pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Hướng giải quyết |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Cùng dữ liệu nhưng mỗi lần trang trả thứ tự khác | Không có `ORDER BY` | Đặt thứ tự tường minh |
-| Hàng trùng giữa hai trang dù không có ghi mới | Sort có nhiều giá trị trùng, thiếu khóa phụ | Thêm document key/khóa duy nhất cuối `ORDER BY` |
-| Hàng trùng sau khi thêm record mới | Offset bị dịch giữa hai request | Xem xét keyset, quy định consistency |
-| Keyset bỏ sót hàng trùng tên | Cursor chỉ giữ tên, thiếu document key | Giữ toàn bộ cặp khóa sort |
-| Keyset sai khi sort DESC | Điều kiện sau cursor vẫn dùng `>` | Đổi dấu theo từng hướng sort |
-| Sort `id` trên repository không như mong đợi | `@Id` là metadata, mapping Sort tùy đường query | Xem generated SQL++; dùng `META(c).id` tường minh |
-| Field đặt `@Field("display_name")` sort sai | Dùng tên Java trong raw SQL++ | Dùng tên JSON lưu thực tế |
-| Null/missing làm cursor sai | Predicate không tương thích `ORDER BY` | Chuẩn hóa kiểu/null, test dữ liệu biên |
-| Page sâu chậm dù LIMIT nhỏ | Offset scan/sort nhiều hàng, index không phù hợp | `EXPLAIN`, keyset hoặc giới hạn page sâu |
-| Lỗi query khi kết hợp `@Query` và `Pageable` | Tự đặt ORDER BY/LIMIT/OFFSET rồi framework thêm lần nữa | Chỉ một cơ chế tạo các clause |
-| Kết quả vừa ghi chưa xuất hiện | Index scan consistency | Chọn consistency theo nghiệp vụ |
-| Danh sách thay đổi qua nhiều trang | Insert/delete/update/TTL giữa các request | Thống nhất yêu cầu snapshot và chiến lược đọc |
-| Thứ tự tên tiếng Việt khác mong muốn | Collation mặc định khác sắp xếp theo ngôn ngữ | Thiết kế normalized sort key |
-| Người dùng yêu cầu sort field lạ | API nhận property/biểu thức tùy ý | Allowlist và validate sort |
+| Same data returns different order across loads | Missing `ORDER BY` | Specify explicit ordering |
+| Duplicate rows between two pages despite no writes | Sort field has duplicates, missing tiebreaker | Append document key/unique key to `ORDER BY` |
+| Duplicate rows after a new record is inserted | Offset shifted between two requests | Consider keyset, define consistency policy |
+| Keyset skips rows with duplicate names | Cursor holds only name, missing document key | Keep the complete sort key pair |
+| Keyset breaks when sorting DESC | Post-cursor predicate still uses `>` | Flip comparison operators per sort direction |
+| Repository sort on `id` behaves unexpectedly | `@Id` is metadata; Sort mapping varies by query path | Inspect generated SQL++; use explicit `META(c).id` |
+| Field with `@Field("display_name")` sorts wrong | Used Java property name in raw SQL++ | Use the actual stored JSON field name |
+| Null/missing breaks cursor | Predicate inconsistent with `ORDER BY` | Normalize types/nulls, test edge data |
+| Deep page slow despite small LIMIT | Offset scans/sorts many rows; poor index fit | `EXPLAIN`, keyset, or cap deep pages |
+| Query error combining `@Query` and `Pageable` | Hand-wrote ORDER BY/LIMIT/OFFSET then framework added them again | Let only one place generate those clauses |
+| Newly written results missing | Index scan consistency | Choose consistency matching business needs |
+| List shifts across pages | Inserts/deletes/updates/TTL between requests | Align on snapshot expectations and read strategy |
+| Vietnamese name order differs from expectations | Default collation differs from linguistic sort | Design a normalized sort key |
+| Caller requests sorting by unknown field | API accepts arbitrary properties/expressions | Allowlist and validate sort fields |
 
-## 18. Checklist thiết kế, kiểm thử và vận hành
+## 18. Design, testing, and operations checklist
 
-1. **Định nghĩa bộ lọc:** tenant, quyền, type discriminator, active status và mọi điều kiện nghiệp vụ phải được giữ nguyên giữa các trang.
-2. **Chọn khóa sort:** thứ tự nghiệp vụ + thành phần duy nhất, ưu tiên document key trong collection đơn nguồn.
-3. **Quy định hướng:** ASC/DESC cho từng trường; với keyset, dấu so sánh phải tương ứng đúng.
-4. **Xử lý dữ liệu thiếu:** `NULL`, `MISSING`, nhiều kiểu JSON, timestamp và Unicode phải có quy tắc rõ ràng.
-5. **Giới hạn request:** page âm, page size không hợp lệ, offset quá sâu, sort ngoài allowlist.
-6. **Xác minh Spring Data query:** đặc biệt `@Id` trong `Sort`, `@Field`, `@Query` ghép `Pageable` và filter loại document.
-7. **Kiểm tra dữ liệu test trùng khóa:** ít nhất ba bản ghi có cùng `fullName` và nhiều bản ghi có cùng `createdAt`.
-8. **Kiểm tra ranh giới trang:** dữ liệu 0, `size−1`, `size`, `size+1`, trang đầu/giữa/cuối và cursor cuối.
-9. **Thử thay đổi đồng thời:** chèn trước cursor, xóa trước offset, đổi sort key, document TTL hết hạn.
-10. **Thử consistency:** query ngay sau ghi, trong khi index chưa bắt kịp, kiểm tra chính sách mong muốn.
-11. **Đo hiệu năng:** `EXPLAIN` và query profile cho trang đầu, offset sâu, cursor; xem `Order`, `Fetch`, index pushdown, độ trễ p95.
-12. **Ổn định hợp đồng API:** ghi rõ sort/cursor, next-page token, cách reset pagination khi đổi bộ lọc và lỗi cursor không hợp lệ.
+1. **Define filters:** tenant, permissions, type discriminator, active status, and all business predicates must remain identical across pages.
+2. **Choose sort keys:** business order + unique tiebreaker, preferring document key in single-source collections.
+3. **Specify directions:** ASC/DESC per field; with keyset, comparison operators must match each direction.
+4. **Handle missing data:** `NULL`, `MISSING`, mixed JSON types, timestamps, and Unicode must have clear rules.
+5. **Bound requests:** negative pages, invalid page sizes, overly deep offsets, sorts outside allowlist.
+6. **Verify Spring Data queries:** especially `@Id` in `Sort`, `@Field`, `@Query` with `Pageable`, and document-type filters.
+7. **Prepare duplicate-key test data:** at least three records sharing `fullName` and multiple records sharing `createdAt`.
+8. **Test page boundaries:** datasets of size `0`, `size−1`, `size`, `size+1`, first/middle/last pages, and final cursor.
+9. **Test concurrent changes:** insert before cursor, delete before offset, change sort key, TTL document expiration.
+10. **Test consistency:** query immediately after write while the index lags, verify desired policy.
+11. **Measure performance:** `EXPLAIN` and query profiles for first page, deep offset, and cursor; check `Order`, `Fetch`, index pushdown, and p95 latency.
+12. **Stabilize API contract:** document sort/cursor format, next-page token, pagination reset on filter change, and invalid-cursor errors.
 
-### Các ca kiểm tra cụ thể
+### Concrete test cases
 
-Với page size 2 và tập có thứ tự (`fullName ASC`, `META().id ASC`):
+With page size 2 and ordered set (`fullName ASC`, `META().id ASC`):
 
 ~~~text
 An/101
 An/102
 An/103
-Bình/104
+Binh/104
 Chi/105
 ~~~
 
-Kỳ vọng khi dữ liệu không đổi:
+Expectations when data does not change:
 
-| Request | Nội dung | Trang tiếp theo |
+| Request | Content | Next page |
 | --- | --- | --- |
-| Page 0, OFFSET 0 | An/101, An/102 | Có |
-| Page 1, OFFSET 2 | An/103, Bình/104 | Có |
-| Page 2, OFFSET 4 | Chi/105 | Không |
-| Keyset sau An/102 | An/103, Bình/104 | Có |
-| Keyset sau Bình/104 | Chi/105 | Không |
+| Page 0, OFFSET 0 | An/101, An/102 | Yes |
+| Page 1, OFFSET 2 | An/103, Binh/104 | Yes |
+| Page 2, OFFSET 4 | Chi/105 | No |
+| Keyset after An/102 | An/103, Binh/104 | Yes |
+| Keyset after Binh/104 | Chi/105 | No |
 
-Các bài test bổ sung phải sửa dữ liệu **giữa hai request** và ghi nhận rằng một câu query riêng lẻ có thứ tự toàn phần vẫn không làm offset giữ vị trí cũ.
+Additional tests must mutate data **between two requests** and document that a single query having total order still does not keep offset positions fixed.
 
-## 19. Bài tập thực hành
+## 19. Hands-on exercise
 
-Xây dựng API `GET /customers` hỗ trợ hai chế độ:
+Build the `GET /customers` API supporting two modes:
 
-- **Chế độ trang số:** `page=0&size=20&sort=name,asc`, dùng repository `Pageable`/`Sort` và trả kết quả được sắp xếp ổn định.
-- **Chế độ “Tải thêm”:** `limit=20&after=<cursor>`, dùng SQL++ keyset với cặp `fullName` và `META(c).id`.
+- **Page-number mode:** `page=0&size=20&sort=name,asc`, using repository `Pageable`/`Sort` and returning stably sorted results.
+- **"Load more" mode:** `limit=20&after=<cursor>`, using SQL++ keyset with the `fullName` and `META(c).id` pair.
 
-Yêu cầu triển khai:
+Implementation requirements:
 
-1. Tạo ít nhất 30 document, có tên trùng và thời điểm tạo trùng.
-2. Với đường repository, bật log truy vấn hoặc quan sát SQL++ thực tế để kiểm tra `Sort.by("id")` được ánh xạ ra document key đúng cách.
-3. Viết custom SQL++ có `ORDER BY c.fullName ASC, META(c).id ASC`, `LIMIT` và `OFFSET` cho trang số.
-4. Viết query keyset “sau tên + ID”, dùng `pageSize+1` để tính `hasNext`.
-5. Cho phép sort theo `name` hoặc `created` từ API; chuyển qua allowlist, luôn thêm khóa phụ.
-6. Tạo document thiếu tên, tên `null`, tên khác chữ hoa/chữ thường và Unicode có dấu; lựa chọn chính sách sort rõ ràng.
-7. Chèn document trước ranh giới trang trong lúc duyệt; quan sát offset drift và so sánh keyset.
-8. Đổi `fullName` của một document đã đọc để thấy keyset không phải snapshot.
-9. Dùng `EXPLAIN`/profiling đánh giá index và chi phí sort/offset ở trang sâu.
-10. Đặt câu hỏi sản phẩm: liệu người dùng cần nhảy đến trang bất kỳ hay chỉ cần “Tải thêm”?
+1. Create at least 30 documents, including duplicate names and duplicate creation timestamps.
+2. For the repository path, enable query logging or inspect the actual SQL++ to confirm `Sort.by("id")` maps properly to the document key.
+3. Write custom SQL++ with `ORDER BY c.fullName ASC, META(c).id ASC`, `LIMIT`, and `OFFSET` for numbered pages.
+4. Write a keyset query for "after name + ID", using `pageSize+1` to compute `hasNext`.
+5. Allow sorting by `name` or `created` from the API; map through an allowlist and always append the tiebreaker key.
+6. Create documents with missing name, `null` name, mixed case, and accented Unicode; choose an explicit sort policy.
+7. Insert a document before a page boundary while paging; observe offset drift and compare with keyset.
+8. Change the `fullName` of an already-read document to observe that keyset is not a snapshot.
+9. Use `EXPLAIN`/profiling to evaluate indexes and sort/offset cost on deep pages.
+10. Ask the product question: do users genuinely need to jump to arbitrary pages, or is "Load more" sufficient?
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao `LIMIT/OFFSET` không kèm `ORDER BY` không phải phân trang ổn định?
-2. Vì sao `ORDER BY fullName` vẫn chưa đủ nếu nhiều document trùng tên?
-3. `Sort.by("id")` trong repository có luôn tương đương `ORDER BY META(c).id` không?
-4. Thứ tự toàn phần có ngăn được offset drift khi document được chèn/xóa không?
-5. Tại sao cursor của keyset phải giữ **cả** tên và ID?
-6. Khi `ORDER BY createdAt DESC, id ASC`, dấu so sánh ở điều kiện cursor sau cùng là gì?
-7. `NULLS LAST` giải quyết điều gì và chưa giải quyết điều gì với `MISSING`/`NULL`?
-8. Vì sao `LIMIT 20 OFFSET 200000` vẫn có thể tốn chi phí?
-9. `REQUEST_PLUS` có khiến nhiều trang cách nhau một phút thành một snapshot không?
-10. Khi nào cần dùng keyset, khi nào vẫn nên dùng offset?
+1. Why is `LIMIT`/`OFFSET` without `ORDER BY` not stable pagination?
+2. Why is `ORDER BY fullName` still insufficient if multiple documents share the same name?
+3. Is `Sort.by("id")` in a repository always equivalent to `ORDER BY META(c).id`?
+4. Does total ordering prevent offset drift when documents are inserted or deleted?
+5. Why must a keyset cursor store **both** the name and the ID?
+6. With `ORDER BY createdAt DESC, id ASC`, what comparison operators appear in the post-cursor predicate?
+7. What does `NULLS LAST` solve, and what does it leave unsolved regarding `MISSING`/`NULL`?
+8. Why can `LIMIT 20 OFFSET 200000` still be expensive?
+9. Does `REQUEST_PLUS` turn multiple pages fetched one minute apart into a single snapshot?
+10. When should you choose keyset pagination, and when is offset pagination still appropriate?
 
-## 20. Tài liệu chính thức
+## 20. Official documentation
 
-- [Spring Data Couchbase — Couchbase repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): `PagingAndSortingRepository`, `Page`/`Slice` và lưu ý `@Query` có `Pageable`.
-- [Spring Data — Defining query methods](https://docs.spring.io/spring-data/couchbase/reference/repositories/query-methods-details.html): `Pageable`, `Sort`, `Page`/`Slice` và các hạn chế tham số.
-- [Couchbase SQL++ — ORDER BY clause](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/orderby.html): thứ tự, `ASC`/`DESC`, `NULLS FIRST/LAST` và các kiểu JSON.
-- [Couchbase SQL++ — LIMIT clause](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/limit.html): giới hạn số hàng.
-- [Couchbase SQL++ — OFFSET clause](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/offset.html): cơ chế bỏ qua hàng.
-- [Couchbase Server — Index pushdowns](https://docs.couchbase.com/server/current/indexes/index_pushdowns.html): index ordering và điều kiện pushdown pagination.
-- [Couchbase Server — Early filters, order, and pagination](https://docs.couchbase.com/server/current/indexes/early-filters-and-pagination.html): các phương án tối ưu query/index khi pushdown trực tiếp không áp dụng.
+- [Spring Data Couchbase — Couchbase repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): `PagingAndSortingRepository`, `Page`/`Slice`, and notes on `@Query` with `Pageable`.
+- [Spring Data — Defining query methods](https://docs.spring.io/spring-data/couchbase/reference/repositories/query-methods-details.html): `Pageable`, `Sort`, `Page`/`Slice`, and parameter constraints.
+- [Couchbase SQL++ — ORDER BY clause](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/orderby.html): ordering, `ASC`/`DESC`, `NULLS FIRST/LAST`, and JSON types.
+- [Couchbase SQL++ — LIMIT clause](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/limit.html): limiting row counts.
+- [Couchbase SQL++ — OFFSET clause](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/offset.html): row-skipping mechanics.
+- [Couchbase Server — Index pushdowns](https://docs.couchbase.com/server/current/indexes/index_pushdowns.html): index ordering and pagination pushdown conditions.
+- [Couchbase Server — Early filters, order, and pagination](https://docs.couchbase.com/server/current/indexes/early-filters-and-pagination.html): query/index optimization strategies when direct pushdown does not apply.
 
-Cần đối chiếu chức năng `@Query`, `Sort`, mapping `@Id` và query/index optimization với **phiên bản Spring Data Couchbase, Couchbase Java SDK và Couchbase Server thực tế** của ứng dụng. Hành vi tối ưu là kết quả của query plan, không thể kết luận chỉ từ kiểu `Pageable`.
+Verify `@Query` behavior, `Sort`, `@Id` mapping, and query/index optimizations against the **actual Spring Data Couchbase, Couchbase Java SDK, and Couchbase Server versions** in your application. Optimization behavior comes from the query plan and cannot be inferred from the `Pageable` type alone.
 
-> **Ghi nhớ:** `Pageable` xác định **muốn lấy trang nào**; `Sort` xác định **muốn xếp theo gì**; `ORDER BY` có khóa phân xử duy nhất tạo **thứ tự toàn phần trong mỗi truy vấn**. Khi duyệt nhiều trang trên dữ liệu biến động, offset vẫn có thể trôi; keyset thường giảm rủi ro theo vị trí, nhưng không tự tạo snapshot. Kiểm chứng query thực tế, khóa sort và index trước khi cam kết kết quả ổn định.
+> **Remember:** `Pageable` specifies **which page to fetch**; `Sort` specifies **what to order by**; `ORDER BY` with a unique tiebreaker creates **total order within each query**. When traversing multiple pages over mutating data, offsets can still drift; keyset usually lowers positional risk, yet does not create a snapshot on its own. Verify actual queries, sort keys, and indexes before promising stable results.

@@ -1,45 +1,45 @@
-# Thứ tự xử lý yêu cầu đi vào và phản hồi đi ra
+# Inbound Request and Outbound Response Processing Order
 
-Khi một ứng dụng Spring AI dùng nhiều **Advisor** trên cùng **ChatClient**, thứ tự các Advisor quyết định ngữ cảnh mà mỗi thành phần nhìn thấy, Prompt cuối cùng được gửi đến mô hình và những gì xảy ra với phản hồi trước khi nó tới người dùng. Một sai lệch nhỏ có thể khiến hệ thống truy xuất tài liệu bằng câu hỏi chưa được bổ sung ngữ cảnh, ghi vào ChatMemory một phiên bản phản hồi khác với phản hồi hiển thị, hoặc ghi log những thông tin mà ứng dụng muốn che.
+When a Spring AI application uses multiple **Advisors** on the same **ChatClient**, the order of those Advisors determines the context each component sees, the final Prompt sent to the model, and what happens to the response before it reaches the user. Even a small misalignment can cause the system to retrieve documents using an unenriched question, write a different version of the answer to ChatMemory than what is shown to the user, or log information the application intended to mask.
 
-Bài học thuộc chương **Chuỗi Advisor** của **SPRING_AI_MEMORY_ADVISORS**. Trọng tâm là **thứ tự xử lý yêu cầu đi vào và phản hồi đi ra**, liên hệ với ChatMemory, ChatMemoryRepository, bộ nhớ cửa sổ, Vector Store, phân quyền, chi phí và tính nhất quán của ứng dụng hội thoại.
+This lesson belongs to the **Advisor Chain** chapter of **SPRING_AI_MEMORY_ADVISORS**. The focus is on **inbound request and outbound response processing order**, connected to ChatMemory, ChatMemoryRepository, windowed memory, Vector Store, authorization, cost, and consistency in conversational applications.
 
-Sau bài học, bạn sẽ có thể đọc sơ đồ thực thi Advisor, lý giải vì sao thứ tự xử lý phản hồi ngược với yêu cầu trong chuỗi quanh lời gọi, cấu hình và quan sát chuỗi Advisor có chủ đích, cũng như kiểm tra các tình huống có streaming, gọi công cụ và lỗi.
+After this lesson, you will be able to read Advisor execution diagrams, explain why response processing runs in reverse order to request processing in an around-call chain, configure and observe an Advisor chain deliberately, and test scenarios involving streaming, tool calling, and errors.
 
-## 1. Vì sao ChatClient cần chuỗi Advisor?
+## 1. Why Does ChatClient Need an Advisor Chain?
 
-Một yêu cầu chatbot tưởng đơn giản thường chứa nhiều công việc:
+A seemingly simple chatbot request often involves several steps:
 
-1. Nhận câu hỏi mới cùng định danh hội thoại.
-2. Truy xuất các lượt nói gần đây từ ChatMemory.
-3. Có thể viết lại câu hỏi hoặc tìm tài liệu liên quan trong Vector Store.
-4. Ghép những dữ kiện cần thiết vào Prompt theo giới hạn ngữ cảnh.
-5. Gọi ChatModel để tạo câu trả lời.
-6. Ghi lại phần lịch sử được phép lưu và trả kết quả cho ứng dụng.
+1. Receive a new question along with a conversation identifier.
+2. Retrieve recent turns from ChatMemory.
+3. Optionally rewrite the question or search for relevant documents in a Vector Store.
+4. Assemble the necessary facts into the Prompt within context limits.
+5. Call ChatModel to generate an answer.
+6. Persist permitted history and return the result to the application.
 
-Nếu mỗi lần gọi ChatClient đều tự thực hiện tất cả bước này, code nghiệp vụ nhanh chóng lặp lại và khó kiểm thử. **Advisor** là cơ chế gắn các chức năng xử lý vào vòng đời ChatClient.
+If every ChatClient call performed all of these steps manually, business code would quickly become repetitive and hard to test. **Advisors** are the mechanism for attaching reusable processing capabilities to the ChatClient lifecycle.
 
-Một Advisor có thể đọc hoặc biến đổi yêu cầu, gọi bước kế tiếp, đọc hoặc biến đổi kết quả, và phối hợp với dịch vụ bên ngoài. Các Advisor thông dụng phục vụ bộ nhớ, truy xuất tài liệu, logging/observability hoặc logic tùy chỉnh.
+An Advisor can read or transform the request, invoke the next step, read or transform the result, and coordinate with external services. Common Advisors handle memory, document retrieval, logging/observability, or custom business logic.
 
-Điểm quan trọng: **một danh sách Advisor không tự có nghĩa tất cả Advisor đều nhìn thấy cùng một Prompt**. Mỗi bước có thể xử lý một trạng thái của yêu cầu đã được các bước trước thay đổi.
+Key point: **an Advisor list does not automatically mean every Advisor sees the same Prompt**. Each step may process a version of the request already modified by earlier steps.
 
-## 2. Mô hình thực thi quanh lời gọi: đi vào và quay ra
+## 2. Around-Call Execution Model: Inbound and Outbound
 
-Hãy tưởng tượng một chuỗi gồm ba Advisor A, B và C, xếp theo thứ tự thực thi A → B → C. Mỗi Advisor làm một việc trước khi gọi bước kế tiếp và một việc sau khi nhận kết quả:
+Imagine a chain of three Advisors A, B, and C, arranged in execution order A → B → C. Each Advisor performs one action before invoking the next step and one action after receiving the result:
 
 ~~~text
-Yêu cầu (request)
-  └── A: xử lý trước
-        └── B: xử lý trước
-              └── C: xử lý trước
-                    └── ChatModel: thực thi
-              ┌── C: xử lý sau
-        ┌── B: xử lý sau
-  ┌── A: xử lý sau
-Phản hồi (response)
+Request
+  └── A: pre-processing
+        └── B: pre-processing
+              └── C: pre-processing
+                    └── ChatModel: execution
+              ┌── C: post-processing
+        ┌── B: post-processing
+  ┌── A: post-processing
+Response
 ~~~
 
-Đây là mô hình **around-call**: một Advisor bao quanh phần xử lý ở trong nó. Nó được thực thi như các lời gọi hàm lồng nhau.
+This is the **around-call** model: an outer Advisor wraps the inner processing inside it. It executes like nested function calls.
 
 ~~~mermaid
 sequenceDiagram
@@ -51,22 +51,22 @@ sequenceDiagram
     participant Model as ChatModel
 
     Client->>A: Request
-    Note over A: A xử lý đầu vào
+    Note over A: A handles input
     A->>B: nextCall(requestA)
-    Note over B: B xử lý đầu vào
+    Note over B: B handles input
     B->>C: nextCall(requestB)
-    Note over C: C xử lý đầu vào
-    C->>Model: Prompt sau các bước xử lý
+    Note over C: C handles input
+    C->>Model: Processed Prompt
     Model-->>C: Model response
-    Note over C: C xử lý đầu ra
+    Note over C: C handles output
     C-->>B: responseC
-    Note over B: B xử lý đầu ra
+    Note over B: B handles output
     B-->>A: responseB
-    Note over A: A xử lý đầu ra
+    Note over A: A handles output
     A-->>Client: responseA
 ~~~
 
-Trong **trường hợp thực thi thành công và mọi Advisor chuyển tiếp đúng một lần**, trình tự quan sát là:
+In a **successful execution where every Advisor forwards exactly once**, the observed sequence is:
 
 ~~~text
 A.request
@@ -78,64 +78,64 @@ B.response
 A.response
 ~~~
 
-Tại sao phản hồi quay ngược? Bởi vì A đang chờ B trả về, còn B đang chờ C trả về. C kết thúc trước nên có cơ hội xử lý phản hồi trước B và A.
+Why does the response unwind in reverse? Because A is waiting for B to return, and B is waiting for C to return. C finishes first, so it gets to process the response before B and A.
 
-### Một quy tắc dễ kiểm chứng
+### An Easy-to-Verify Rule
 
-Với A nằm ngoài B:
+With A wrapping B:
 
-- Ở chiều **request**, A chạy phần trước của mình trước B.
-- Ở chiều **response**, B chạy phần sau của mình trước A.
-- A có thể thấy phản hồi mà B đã biến đổi trước khi A xử lý tiếp.
-- B có thể thấy yêu cầu mà A đã biến đổi trước khi B được gọi.
+- On the **request** path, A runs its pre-step before B.
+- On the **response** path, B runs its post-step before A.
+- A can observe modifications B made to the response before A processes it further.
+- B can observe modifications A made to the request before B is invoked.
 
-Điều này mô tả chuỗi Advisor theo cơ chế gọi quanh bước tiếp theo. Các trường hợp lỗi, short-circuit hoặc stream chưa hoàn tất có thể không đi qua toàn bộ đường đi lý tưởng trên.
+This describes the Advisor chain under the around-next-step model. Error cases, short-circuits, or incomplete streams may not traverse the entire idealized path above.
 
-## 3. Advisor được xếp theo thứ tự nào?
+## 3. How Are Advisors Ordered?
 
-Với API Advisor của Spring AI 1.x, **getOrder()** thể hiện mức ưu tiên xếp thứ tự. Theo quy tắc ưu tiên thường dùng của Spring AI, **giá trị order nhỏ hơn được thực thi trước ở chiều yêu cầu**; các Advisor lồng bên trong xử lý phần phản hồi trước, rồi kết quả lần lượt quay ra bên ngoài.
+In Spring AI's 1.x Advisor API, **getOrder()** expresses ordering priority. Under Spring AI's standard precedence rule, **smaller order values execute first on the request path**; inner Advisors process the response first, and results unwind outward.
 
-Ví dụ minh họa ba Advisor tùy chỉnh:
+Illustrative example with three custom Advisors:
 
-| Advisor | getOrder() | Xử lý yêu cầu | Xử lý phản hồi |
+| Advisor | getOrder() | Request processing | Response processing |
 | --- | ---: | ---: | ---: |
-| A | 10 | Thứ 1 | Thứ 3 |
-| B | 20 | Thứ 2 | Thứ 2 |
-| C | 30 | Thứ 3 | Thứ 1 |
+| A | 10 | 1st | 3rd |
+| B | 20 | 2nd | 2nd |
+| C | 30 | 3rd | 1st |
 
-Sơ đồ thứ tự:
+Ordering diagram:
 
 ~~~mermaid
 flowchart LR
-    R["Request"] --> A1["A (10) - trước"]
-    A1 --> B1["B (20) - trước"]
-    B1 --> C1["C (30) - trước"]
+    R["Request"] --> A1["A (10) - before"]
+    A1 --> B1["B (20) - before"]
+    B1 --> C1["C (30) - before"]
     C1 --> M["ChatModel"]
-    M --> C2["C (30) - sau"]
-    C2 --> B2["B (20) - sau"]
-    B2 --> A2["A (10) - sau"]
+    M --> C2["C (30) - after"]
+    C2 --> B2["B (20) - after"]
+    B2 --> A2["A (10) - after"]
     A2 --> OUT["Response"]
 ~~~
 
-**Đừng dựa vào vị trí xuất hiện trong danh sách cấu hình như một bảo đảm duy nhất.** Framework có cơ chế sắp xếp Advisor theo order; các Advisor dựng sẵn có thể mang giá trị order riêng, và danh sách khai báo chưa chắc trùng chính xác thứ tự thực thi. Nếu hai Advisor có **cùng** order, không nên xây logic nghiệp vụ phụ thuộc vào việc chúng luôn chạy theo một thứ tự ngầm định. Hãy dùng giá trị order khác nhau khi thứ tự là yêu cầu quan trọng.
+**Do not rely solely on position in the configuration list as a guarantee.** The framework sorts Advisors by order; built-in Advisors may carry their own order values, and the declared list does not necessarily match actual execution order. If two Advisors have the **same** order, never build business logic that assumes they always run in an implicit order. Assign distinct order values whenever sequence is a strict requirement.
 
-Mặt khác, không nên tự ý gán order mới cho Advisor dựng sẵn nếu API của phiên bản đang dùng không hỗ trợ. Trước khi xây một chuỗi phức tạp, cần xác nhận tên Advisor, cơ chế sắp xếp và giá trị order cụ thể trong **phiên bản Spring AI của dự án**.
+Conversely, do not arbitrarily assign a new order to a built-in Advisor if your version's API does not support it. Before building a complex chain, verify the Advisor names, sorting behavior, and exact order values in **your project's Spring AI version**.
 
-### Phân biệt order và vai trò
+### Distinguishing Order from Responsibility
 
-Order chỉ nói thành phần nào đi vào trước. Nó không bảo đảm thành phần đó sẽ:
+Order only states which component enters first. It does not guarantee that the component will:
 
-- Thêm Message vào Prompt theo cách mong đợi.
-- Đọc hoặc ghi ChatMemory tại đúng thời điểm nghiệp vụ yêu cầu.
-- Nhận đầy đủ nội dung trong nhánh streaming.
-- Tuân thủ quy tắc phân quyền nếu dữ liệu đầu vào chưa được xác thực.
-- Làm sạch một phản hồi trước khi Advisor khác ghi vào database.
+- Add Messages to the Prompt in the expected format.
+- Read or write ChatMemory at the exact moment business logic requires.
+- Receive complete content on the streaming path.
+- Enforce authorization rules if input data has not been authenticated.
+- Sanitize a response before another Advisor writes it to the database.
 
-Những hành vi này phụ thuộc **logic của từng Advisor** và cách Advisor chuyển tiếp yêu cầu/phản hồi.
+Those behaviors depend on **each Advisor's logic** and how Advisors forward requests/responses.
 
-## 4. Code minh họa Advisor quanh lời gọi
+## 4. Illustrative Around-Call Advisor Code
 
-Để thấy rõ hai chiều, có thể viết một Advisor ghi **tên bước xử lý** vào danh sách sự kiện. Ví dụ dùng tên kiểu và cách tổ chức phổ biến của API Spring AI 1.x; import, chữ ký hoặc khả năng hỗ trợ streaming cần đối chiếu với phiên bản cụ thể.
+To observe both directions clearly, you can write an Advisor that records **step names** into an event list. The example uses common Spring AI 1.x API types and structure; imports, signatures, or streaming support should be checked against your specific version.
 
 ~~~java
 import java.util.List;
@@ -183,9 +183,9 @@ public final class TraceCallAdvisor implements CallAdvisor {
 }
 ~~~
 
-Hàm **nextCall(request)** là điểm chuyển quyền xử lý đến bước tiếp theo. Khi nextCall trả về, Advisor nhận được phản hồi đã đi qua phần xử lý bên trong.
+The **nextCall(request)** method is the point that hands execution off to the next step. When `nextCall` returns, the Advisor receives the response after it has passed through inner processing.
 
-Có thể gắn hai instance của Advisor để thử hành vi, giả sử đã có bean ChatModel hoạt động:
+You can attach two instances of this Advisor to observe behavior, assuming a working `ChatModel` bean exists:
 
 ~~~java
 import java.util.ArrayList;
@@ -204,14 +204,14 @@ ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 
 String answer = chatClient.prompt()
-        .user("Hãy định nghĩa ChatMemory.")
+        .user("Define ChatMemory.")
         .call()
         .content();
 
 System.out.println(events);
 ~~~
 
-Nếu lời gọi hoàn thành thành công, chuỗi sự kiện mong đợi:
+If the call completes successfully, the expected event sequence is:
 
 ~~~text
 [
@@ -222,139 +222,139 @@ Nếu lời gọi hoàn thành thành công, chuỗi sự kiện mong đợi:
 ]
 ~~~
 
-Ví dụ chỉ ghi **tên bước**, không ghi Prompt hoặc câu trả lời chứa thông tin riêng tư. Danh sách ArrayList minh họa phù hợp với một lời gọi đồng bộ tuần tự; nếu nhiều request chạy đồng thời, không dùng một danh sách mutable chung mà không có cơ chế đồng bộ hoặc tách định danh request.
+The example only logs **step names**, not Prompts or answers containing private information. The illustrative `ArrayList` fits a single sequential synchronous call; if multiple requests run concurrently, never share a single mutable list without synchronization or request-scoped isolation.
 
-Một Advisor không nhất thiết phải thay đổi dữ liệu để có ích. Ghi dấu bắt đầu/kết thúc, đếm thời gian, đo token sau khi lời gọi hoàn tất hoặc kiểm tra các thuộc tính hợp lệ cũng là các dạng chức năng có thể gắn vào chuỗi, miễn tuân thủ yêu cầu an toàn dữ liệu.
+An Advisor does not have to mutate data to be useful. Marking start/end timestamps, measuring duration, counting tokens after the call completes, or validating invariants are also valid chain capabilities, provided data safety rules are respected.
 
-## 5. Ví dụ nghiệp vụ: Memory Advisor và Retrieval Advisor
+## 5. Business Example: Memory Advisor and Retrieval Advisor
 
-Với **SPRING_AI_MEMORY_ADVISORS**, hai vai trò thường xuất hiện trong cùng ứng dụng:
+In **SPRING_AI_MEMORY_ADVISORS**, two roles commonly coexist in the same application:
 
-- **Memory Advisor**: lấy Message cũ từ ChatMemory theo conversation ID để bổ sung ngữ cảnh và có thể ghi các Message mới trở lại ChatMemory.
-- **Retrieval Advisor**: lấy tài liệu hoặc ký ức liên quan từ Vector Store rồi chèn nội dung phù hợp vào Prompt.
+- **Memory Advisor**: loads prior Messages from ChatMemory by conversation ID to supply context and may write new Messages back to ChatMemory.
+- **Retrieval Advisor**: fetches relevant documents or memories from a Vector Store and injects matching content into the Prompt.
 
-Giả sử cuộc hội thoại trước đó có câu:
+Suppose an earlier turn in the conversation said:
 
-> Người dùng: “Tôi đang dùng ChatMemoryRepository bằng JDBC.”
+> User: "I am using ChatMemoryRepository with JDBC."
 
-Ở lượt hiện tại, người dùng hỏi:
+In the current turn, the user asks:
 
-> “Nó có giữ dữ liệu sau restart không?”
+> "Does it persist data across restarts?"
 
-Nếu bước retrieval chỉ tìm kiếm bằng câu “Nó có giữ dữ liệu sau restart không?”, kết quả có thể lệch chủ đề do không rõ **“nó”** chỉ ChatMemoryRepository.
+If the retrieval step searches only with `"Does it persist data across restarts?"`, results may drift off-topic because it is unclear that **"it"** refers to `ChatMemoryRepository`.
 
-### Hai cách bố trí cần phân tích
+### Two Arrangements to Analyze
 
-| Cách bố trí khái niệm | Trạng thái trước bước retrieval | Tác động có thể xảy ra |
+| Conceptual arrangement | State before retrieval step | Possible impact |
 | --- | --- | --- |
-| Memory bên ngoài → Retrieval bên trong | Retrieval có cơ hội nhận request đã được Memory Advisor thay đổi. | Hữu ích **nếu** retrieval thực sự sử dụng thông tin ngữ cảnh đã bổ sung. |
-| Retrieval bên ngoài → Memory bên trong | Retrieval có thể thực hiện trên câu hỏi ban đầu trước khi ngữ cảnh bộ nhớ được bổ sung. | Với câu hỏi thiếu chủ ngữ, retrieval dễ thiếu ngữ cảnh. |
+| Outer Memory → Inner Retrieval | Retrieval has a chance to receive a request already modified by the Memory Advisor. | Useful **if** retrieval actually uses the added context information. |
+| Outer Retrieval → Inner Memory | Retrieval may execute on the raw question before memory context is added. | For pronoun-heavy or underspecified questions, retrieval easily lacks context. |
 
-Tuy nhiên, **đổi thứ tự Advisor không tự động viết lại câu truy vấn tìm kiếm**. Một Retrieval Advisor có thể chỉ lấy văn bản câu hỏi hiện tại, dù Prompt đã có thêm các Message cũ. Muốn xử lý câu hỏi có đại từ như “nó”, ứng dụng cần thiết kế rõ bước **viết lại câu hỏi dựa trên hội thoại** hoặc một cơ chế retrieval có khả năng sử dụng lịch sử phù hợp.
+However, **reordering Advisors does not automatically rewrite the search query**. A Retrieval Advisor may still extract only the current question text even if the Prompt already contains older Messages. To handle questions with pronouns like "it", the application needs an explicit **conversation-aware query rewriting** step or a retrieval mechanism capable of utilizing history appropriately.
 
-Một luồng khái niệm có thể là:
+A conceptual flow might look like:
 
 ~~~mermaid
 flowchart TD
-    Q["Câu hỏi: Nó có bền vững không?"] --> ID["Kiểm tra quyền và conversation ID"]
-    ID --> H["Lấy Message gần nhất từ ChatMemory"]
-    H --> REWRITE["Viết lại: JDBC ChatMemoryRepository có lưu bền vững không?"]
-    REWRITE --> RET["Tìm tài liệu/ký ức trong Vector Store"]
-    RET --> FILTER["Lọc tenant, nguồn, quyền và độ liên quan"]
-    FILTER --> PROMPT["Ghép Prompt với lịch sử và tài liệu"]
+    Q["Question: Does it persist?"] --> ID["Verify authorization and conversation ID"]
+    ID --> H["Load recent Messages from ChatMemory"]
+    H --> REWRITE["Rewrite: Does JDBC ChatMemoryRepository persist data?"]
+    REWRITE --> RET["Search docs/memories in Vector Store"]
+    RET --> FILTER["Filter tenant, source, permissions, and relevance"]
+    FILTER --> PROMPT["Assemble Prompt with history and documents"]
     PROMPT --> MODEL["ChatModel"]
-    MODEL --> OUTPUT["Phản hồi"]
-    OUTPUT --> SAVE["Cập nhật ChatMemory theo chính sách"]
+    MODEL --> OUTPUT["Response"]
+    OUTPUT --> SAVE["Update ChatMemory per policy"]
 ~~~
 
-Đây là **đề xuất thiết kế**, không phải chuỗi bước được Spring AI tự tạo chỉ nhờ gắn MessageChatMemoryAdvisor và một Advisor truy xuất. Các bước đọc lại, viết lại câu hỏi và ghép dữ liệu phải được hiện thực theo API Advisor thích hợp.
+This is a **design proposal**, not a pipeline automatically created by Spring AI merely by attaching `MessageChatMemoryAdvisor` and a retrieval Advisor. Re-reading, query rewriting, and data assembly steps must be implemented via the appropriate Advisor APIs.
 
-### Cảnh báo dữ liệu trùng
+### Duplicate Data Warning
 
-Nếu một Advisor bổ sung lịch sử ChatMemory, trong khi ứng dụng lại tự đưa lịch sử tương tự vào UserMessage, Prompt có thể chứa nội dung lặp. Nếu một Advisor khác cũng truy xuất từ Vector Store toàn bộ những lượt nói vừa có trong cửa sổ, dữ kiện lại xuất hiện thêm lần nữa.
+If one Advisor injects ChatMemory history while application code also manually embeds similar history into `UserMessage`, the Prompt can contain duplicated content. If another Advisor also retrieves from the Vector Store all the recent turns still sitting inside the window, facts appear yet again.
 
-Sự lặp này làm tăng token, độ trễ và có thể khiến mô hình đánh giá quá cao thông tin bị lặp. Hãy xác định **một nguồn chịu trách nhiệm cho mỗi loại ngữ cảnh**, loại bỏ dữ liệu trùng khi ghép và kiểm tra Prompt cuối cùng.
+This duplication increases token usage, latency, and can cause the model to over-weight repeated information. Designate **one authoritative source for each kind of context**, deduplicate during assembly, and inspect the final Prompt.
 
-## 6. Bố trí logging và quan sát trong chuỗi
+## 6. Placing Logging and Observability in the Chain
 
-Thứ tự Advisor quyết định **thời điểm logging nhìn thấy request/response**.
+Advisor order determines **when logging sees the request and response**.
 
-Giả sử ta có Advisor A ghi log, Advisor B bổ sung lịch sử từ ChatMemory:
+Suppose we have Advisor A for logging and Advisor B that adds history from ChatMemory:
 
 ~~~text
-Trường hợp 1: Logging ngoài Memory
+Case 1: Logging outside Memory
 
-Logging.request   -> yêu cầu chưa được B bổ sung
-Memory.request    -> lấy và thêm lịch sử
-ChatModel         -> tạo phản hồi
-Memory.response   -> có thể ghi lịch sử
-Logging.response  -> nhận phản hồi đã qua B
+Logging.request   -> request before B augments it
+Memory.request    -> fetches and adds history
+ChatModel         -> generates response
+Memory.response   -> may persist history
+Logging.response  -> receives response after B
 ~~~
 
-Nếu Logging nằm **bên trong** Memory theo thứ tự thực thi, điểm ghi trước khi gọi model có thể quan sát request đã được Memory thay đổi. Đây là sự khác biệt quan trọng khi cần đo kích thước Prompt cuối cùng.
+If Logging sits **inside** Memory in execution order, the pre-model log point observes the request already modified by Memory. This distinction matters when measuring the final Prompt size.
 
-Tuy nhiên, **logging Prompts và Responses nguyên văn không phải cách quan sát mặc định nên dùng trong production**. Lịch sử ChatMemory có thể chứa dữ liệu cá nhân, khóa truy cập, tài liệu nội bộ hoặc thông tin nhạy cảm do retrieval đưa vào.
+However, **logging verbatim Prompts and Responses is not a safe default for production observability**. ChatMemory history can contain personal data, access keys, internal documents, or sensitive retrieved snippets.
 
-Nên ưu tiên những thông tin vận hành như: định danh request đã giảm nhạy cảm, tên Advisor, order, số Message, kích thước ngữ cảnh, lượng token được nhà cung cấp báo cáo, độ trễ, trạng thái lỗi và số tài liệu retrieval (đã được lọc quyền). Nếu cần log nội dung để chẩn đoán, phải có chính sách che dữ liệu, phân quyền, thời hạn lưu và mục đích rõ ràng.
+Prefer operational telemetry such as: sanitized request identifiers, Advisor name, order, Message count, context size, provider-reported token usage, latency, error status, and permission-filtered retrieval counts. If content logging is ever needed for diagnostics, enforce masking policies, access controls, retention limits, and clear purpose.
 
-## 7. Xử lý phản hồi: ai ghi nhớ trước, ai biến đổi sau?
+## 7. Response Processing: Who Remembers First, Who Transforms Later?
 
-Đầu ra của ChatModel có thể cần được chuẩn hóa, kiểm tra hoặc che nội dung trước khi trả cho người dùng. Cùng lúc, Memory Advisor có thể lưu phản hồi vào ChatMemoryRepository.
+ChatModel output may need normalization, validation, or redaction before reaching the user. At the same time, a Memory Advisor may persist the response to `ChatMemoryRepository`.
 
-Giả sử có hai Advisor:
+Suppose there are two Advisors:
 
 - **M**: Memory Advisor.
-- **R**: Advisor xử lý phản hồi (ví dụ lọc hoặc che dữ liệu).
+- **R**: Response-processing Advisor (e.g., filtering or masking data).
 
-Nếu M nằm **bên trong** R, sau khi ChatModel trả kết quả, phần xử lý sau của M có thể chạy trước R. Tùy cách M ghi dữ liệu, bộ nhớ có thể nhận phản hồi **chưa được R biến đổi**. Khi người dùng nhìn thấy phiên bản đã che, lần sau chatbot vẫn có thể truy xuất phiên bản cũ từ ChatMemory.
+If M sits **inside** R, once ChatModel returns a result, M's post-processing may run before R. Depending on how M persists data, memory may store the **unmasked response before R transformed it**. Even though the user saw the redacted version, future turns might still retrieve the unmasked version from ChatMemory.
 
-Ngược lại, nếu R nằm **bên trong** M và R biến đổi response trước khi trả về M, M có cơ hội làm việc với phản hồi đã biến đổi. Nhưng điều đó còn phụ thuộc cách M thực sự chọn dữ liệu để lưu.
+Conversely, if R sits **inside** M and R transforms the response before returning it to M, M gets to work with the transformed response—though this still depends on how M extracts content to persist.
 
-Vì thế, khi yêu cầu **phản hồi lưu trong bộ nhớ phải giống phản hồi đã hiển thị hoặc phải được lọc dữ liệu nhạy cảm**, đừng chỉ suy luận từ tên Advisor. Cần kiểm tra bằng thử nghiệm:
+Therefore, when you require **persisted memory to match what was displayed or to have sensitive data filtered out**, do not guess from Advisor names alone. Verify empirically:
 
-1. Gọi ChatClient với dữ liệu kiểm thử giả.
-2. Quan sát nội dung đã được trả cho người dùng.
-3. Đọc Message được lưu bằng ChatMemory.get(conversationId).
-4. So sánh hai phiên bản và đối chiếu chính sách lưu trữ.
-5. Lặp lại khi stream bị ngắt hoặc có lỗi.
+1. Call ChatClient with synthetic test data.
+2. Inspect the content returned to the user.
+3. Read the saved Message via `ChatMemory.get(conversationId)`.
+4. Compare both versions against your persistence policy.
+5. Repeat when streams are cancelled or errors occur.
 
-Nếu dữ liệu được bảo vệ bằng chính sách bắt buộc, nên thiết kế điểm kiểm soát ghi bộ nhớ một cách trực tiếp và kiểm thử nó; thứ tự Advisor là một phần của giải pháp, **không phải sự bảo đảm an toàn độc lập**.
+When data is governed by strict compliance rules, design the memory write checkpoint explicitly and test it directly; Advisor ordering is part of the solution, **not a standalone security guarantee**.
 
-## 8. Memory Advisor và ChatMemoryRepository ở chiều đi/chiều về
+## 8. Memory Advisor and ChatMemoryRepository on Inbound/Outbound Paths
 
-ChatClient không trực tiếp mang toàn bộ lịch sử hội thoại sang mọi lần gọi. Trong cấu hình có Memory Advisor, cách vận hành thường được mô tả như sau:
+ChatClient does not automatically carry entire conversation histories across calls. With a Memory Advisor configured, operation typically works as follows:
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant C as ChatClient
     participant A as Memory Advisor
     participant M as ChatMemory
     participant R as ChatMemoryRepository
     participant L as ChatModel
 
-    U->>C: Câu hỏi + conversationId
-    C->>A: Yêu cầu đi vào
+    U->>C: Question + conversationId
+    C->>A: Inbound request
     A->>M: get(conversationId)
-    M->>R: Đọc Message
-    R-->>M: Các Message còn được quản lý
-    M-->>A: Ngữ cảnh
-    A->>L: Prompt có ngữ cảnh + câu hỏi mới
-    L-->>A: Câu trả lời
-    A->>M: add(conversationId, các Message cần lưu)
-    M->>R: Ghi/cập nhật bộ nhớ
-    A-->>C: Phản hồi
-    C-->>U: Câu trả lời
+    M->>R: Read Messages
+    R-->>M: Managed Messages
+    M-->>A: Context
+    A->>L: Prompt with context + new question
+    L-->>A: Answer
+    A->>M: add(conversationId, Messages to save)
+    M->>R: Write/update memory
+    A-->>C: Response
+    C-->>U: Answer
 ~~~
 
-Sơ đồ thể hiện mối quan hệ về mặt kiến trúc. **Thời điểm ghi Message chính xác** có thể khác theo Advisor, phiên bản, cách gọi đồng bộ/streaming hoặc trạng thái lỗi. Không nên mặc định một Memory Advisor luôn chỉ ghi sau khi mọi phản hồi đã được người dùng nhận đầy đủ.
+The diagram shows the architectural relationship. **Exact Message persistence timing** may vary by Advisor, version, synchronous vs. streaming mode, or error state. Never assume a Memory Advisor always writes only after the user has received the complete response.
 
-MessageWindowChatMemory có thể giới hạn số Message, còn repository quyết định nơi lưu, chẳng hạn in-memory hoặc JDBC. **Thay repository không tự thay đổi thứ tự Advisor**. Khi nhiều Advisor cùng đọc/ghi Prompt hoặc bộ nhớ, thứ tự của chuỗi quyết định ngữ cảnh nào được nhìn thấy ở mỗi bước.
+`MessageWindowChatMemory` caps Message count, while the repository determines storage backend, such as in-memory or JDBC. **Swapping the repository does not change Advisor ordering.** Whenever multiple Advisors read/write the Prompt or memory, chain order determines what context each step observes.
 
-### Code gắn Memory Advisor với ChatClient
+### Code Attaching Memory Advisor to ChatClient
 
-Ví dụ Spring AI 1.x:
+Spring AI 1.x example:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -388,9 +388,9 @@ public class MemoryAdvisorConfig {
 }
 ~~~
 
-Cấu hình này giả sử ChatMemoryRepository phù hợp đã được cung cấp qua dependency hoặc bean của ứng dụng. Muốn thêm Retrieval Advisor, phải tạo Advisor tương thích với Vector Store và xác định thứ tự thực thi cùng chính sách dữ liệu của các bước.
+This configuration assumes a suitable `ChatMemoryRepository` is provided via dependency or application bean. To add a Retrieval Advisor, create a Vector Store-compatible Advisor and explicitly define both execution order and data policies across steps.
 
-Một lượt gọi có thể truyền ID:
+A single call can pass the ID:
 
 ~~~java
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -398,7 +398,7 @@ import org.springframework.ai.chat.memory.ChatMemory;
 String conversationId = "tenant-7:user-42:thread-9";
 
 String answer = chatClient.prompt()
-        .user("Hãy tiếp tục ví dụ ở lượt trước.")
+        .user("Continue the example from the previous turn.")
         .advisors(spec -> spec.param(
                 ChatMemory.CONVERSATION_ID, conversationId
         ))
@@ -406,50 +406,50 @@ String answer = chatClient.prompt()
         .content();
 ~~~
 
-**Conversation ID là khóa tra cứu, không phải quyền truy cập.** Ứng dụng phải xác thực danh tính, kiểm tra quyền sử dụng thread và tạo ID từ dữ liệu tin cậy trước khi đưa cho Advisor. Một bước chạy trước Memory Advisor cũng không được tự ý đọc dữ liệu theo ID do người dùng tùy tiện nhập.
+**Conversation ID is a lookup key, not an access permission.** The application must authenticate identity, authorize access to the thread, and derive the ID from trusted data before passing it to an Advisor. Any step running before the Memory Advisor must also never blindly read data using an arbitrary user-supplied ID.
 
-## 9. Phân biệt CallAdvisor và StreamAdvisor
+## 9. Distinguishing CallAdvisor and StreamAdvisor
 
-Trong các phiên bản Spring AI có API Advisor hiện đại, cần phân biệt xử lý **lời gọi thông thường** và xử lý **phản hồi streaming**. Một Advisor chỉ triển khai đường call chưa chắc đã được sử dụng như mong đợi khi ứng dụng chuyển sang đường stream.
+In Spring AI versions with the modern Advisor API, distinguish **standard call** handling from **streaming response** handling. An Advisor implementing only the call path may not behave as expected when the application switches to streaming.
 
-| Khía cạnh | Call Advisor | Stream Advisor |
+| Aspect | Call Advisor | Stream Advisor |
 | --- | --- | --- |
-| Cách nhận kết quả | Một phản hồi từ lời gọi mô hình đồng bộ. | Luồng các phần phản hồi và tín hiệu hoàn thành/lỗi. |
-| Điểm xử lý sau | Sau khi bước tiếp theo trả phản hồi thành công. | Có thể xử lý các phần phản hồi, hoàn tất, hủy hoặc lỗi trong luồng. |
-| Vấn đề thường gặp | Ngoại lệ, retry, xử lý response sau model. | Backpressure, hủy giữa chừng, phản hồi chưa đủ, kết quả tool hoặc ghi bộ nhớ. |
-| Kiểm thử cần có | Kiểm tra thứ tự request và response. | Kiểm tra thứ tự đăng ký/xử lý và các tín hiệu khi stream được tiêu thụ. |
+| How results arrive | A single response from a synchronous model call. | A stream of response chunks plus completion/error signals. |
+| Post-processing point | After the next step returns a successful response. | Can process chunks, completion, cancellation, or errors in-stream. |
+| Common pitfalls | Exceptions, retries, post-model response mutation. | Backpressure, mid-stream cancellation, partial responses, tool output, or memory persistence. |
+| Required tests | Verify request and response ordering. | Verify subscription/processing order and signals when the stream is consumed. |
 
-Một chuỗi streaming không nên được diễn giải quá đơn giản là “mọi Advisor chạy xong trước khi người dùng nhận token đầu tiên”. Trong xử lý phản ứng (reactive), nhiều thao tác có thể xảy ra **khi luồng được subscribe và tiêu thụ**, và từng phần dữ liệu đi qua chuỗi xử lý theo cơ chế riêng.
+A streaming chain must not be oversimplified as "all Advisors finish running before the user receives the first token." In reactive processing, many actions happen **when the stream is subscribed to and consumed**, and chunks pass through the chain under their own lifecycle.
 
-Nếu ứng dụng cần lưu một **AssistantMessage hoàn chỉnh**, phải xác định rõ hành vi khi stream thành công, stream bị hủy giữa chừng, timeout, lỗi nhà cung cấp hoặc client ngắt kết nối. Không nên giả định một callback sau lời gọi đồng bộ chạy giống hệt khi stream bị hủy.
+If the application needs to persist a **complete AssistantMessage**, explicitly define behavior for successful completion, mid-stream cancellation, timeouts, provider errors, or client disconnects. Never assume a synchronous post-call callback behaves identically when a stream is cancelled.
 
-### Ví dụ luồng phản hồi không đầy đủ
+### Example of an Incomplete Response Stream
 
 ~~~text
-T0: Người dùng hỏi.
-T1: Stream trả "Đây là cách..."
-T2: Stream trả "để cấu hình..."
-T3: Người dùng đóng kết nối.
-T4: Tác vụ bị hủy, chưa có câu trả lời hoàn chỉnh.
+T0: User asks a question.
+T1: Stream emits "Here is how..."
+T2: Stream emits "to configure..."
+T3: User closes connection.
+T4: Task cancelled before a complete answer exists.
 ~~~
 
-Nếu bộ nhớ lưu một AssistantMessage hoàn chỉnh trong khi người dùng chỉ nhìn thấy hai mảnh đầu, lượt sau sẽ dựa trên lịch sử khác với trải nghiệm thực tế. Nếu ứng dụng bỏ toàn bộ dữ liệu của lượt này, nó lại cần quyết định có lưu UserMessage hay trạng thái lỗi để tiếp tục cuộc hội thoại không.
+If memory saves a full `AssistantMessage` while the user only saw the first two fragments, subsequent turns will rely on history that diverges from the user's actual experience. If the application discards the whole turn, it must still decide whether to retain the `UserMessage` or an error state so the conversation can continue cleanly.
 
-Đây là yêu cầu thiết kế **vòng đời hội thoại**; thứ tự Advisor chỉ giúp xác định nơi thích hợp để cài đặt chính sách.
+This is a **conversation lifecycle** design requirement; Advisor ordering merely helps determine where to enforce that policy.
 
-## 10. Lỗi, short-circuit và retry làm thay đổi đường xử lý
+## 10. Errors, Short-Circuits, and Retries Alter Execution Paths
 
-Mô hình request đi vào và response quay ra áp dụng rõ nhất cho đường **thành công** khi mọi Advisor gọi bước tiếp theo. Trong thực tế có những nhánh khác:
+The inbound-request / outbound-response model applies most cleanly to the **happy path** where every Advisor forwards once. In practice, other branches occur:
 
-| Tình huống | Điều có thể xảy ra | Hệ quả |
+| Situation | What can happen | Consequence |
 | --- | --- | --- |
-| Advisor từ chối request | Advisor trả kết quả hoặc ném lỗi mà không gọi nextCall. | Những Advisor phía trong và ChatModel có thể không chạy. |
-| ChatModel ném exception | Phần xử lý sau nextCall bằng code thông thường có thể không chạy. | Thiếu sự kiện response, bộ nhớ chưa cập nhật hoặc thiếu telemetry. |
-| Advisor retry lời gọi phía trong | Một request có thể dẫn tới nhiều lần gọi ChatModel. | Tăng chi phí; cần tránh ghi Message hoặc tác vụ trùng. |
-| Timeout | Luồng bên trong bị hủy hoặc thất bại theo cơ chế xử lý. | Không mặc định có AssistantMessage hoàn chỉnh. |
-| Streaming bị hủy | Chỉ một phần phản hồi đã đi qua chuỗi. | Chính sách ghi nhớ cần xác định dữ liệu dở dang. |
+| Advisor rejects request | Advisor returns a result or throws without calling `nextCall`. | Inner Advisors and `ChatModel` may not execute. |
+| `ChatModel` throws exception | Post-`nextCall` code in plain sequential flow may not run. | Missing response events, un-updated memory, or missing telemetry. |
+| Advisor retries inner call | One request can trigger multiple `ChatModel` invocations. | Higher cost; must prevent duplicate Messages or side effects. |
+| Timeout | Inner stream cancels or fails per timeout policy. | No guaranteed complete `AssistantMessage`. |
+| Streaming cancelled | Only partial response traversed the chain. | Persistence policy must decide how to handle partial data. |
 
-Ví dụ:
+Example:
 
 ~~~java
 events.add(name + ".request");
@@ -458,7 +458,7 @@ events.add(name + ".response");
 return response;
 ~~~
 
-Nếu nextCall ném exception, câu lệnh ghi tên response không thực thi. Muốn ghi **sự kiện kết thúc dù thành công hay thất bại**, có thể dùng try/finally hoặc cơ chế tín hiệu tương ứng trong luồng reactive; đồng thời phải phân biệt trạng thái success và failure để tránh hiểu nhầm rằng luôn có phản hồi hợp lệ.
+If `nextCall` throws an exception, the line recording the response event does not execute. To record a **completion event regardless of success or failure**, use `try/finally` or corresponding reactive signal hooks, while clearly separating success from failure so callers never mistake a failure for a valid response.
 
 ~~~java
 events.add(name + ".request");
@@ -470,11 +470,11 @@ finally {
 }
 ~~~
 
-Dấu finished ở đây chỉ nói quá trình gọi đã kết thúc, **không** khẳng định thành công. Nếu có retry ở tầng Advisor, các sự kiện có thể xuất hiện nhiều lần theo từng lần thử. Do đó, đo số lần gọi mô hình thực tế và số lần xử lý ứng dụng cần hai chỉ số khác nhau.
+Here `finished` only indicates the call ended, **not** that it succeeded. With Advisor-level retries, events may appear once per attempt. Therefore, measuring actual model calls and measuring application-level turns require two separate metrics.
 
-## 11. Tính nhất quán khi ghi ChatMemory trong chuỗi Advisor
+## 11. Consistency When Writing ChatMemory in an Advisor Chain
 
-Memory Advisor có thể đọc và ghi ChatMemory theo conversation ID. Khi hai yêu cầu cùng thread đến đồng thời, chúng có thể cùng đọc một lịch sử, sau đó trả kết quả và ghi lại theo thứ tự khác nhau:
+A Memory Advisor reads and writes ChatMemory by conversation ID. When two requests for the same thread arrive concurrently, both may read the same snapshot, generate answers, and write back in a different order:
 
 ~~~mermaid
 sequenceDiagram
@@ -485,47 +485,47 @@ sequenceDiagram
     participant L as ChatModel
 
     A->>M: get(thread-X)
-    M-->>A: History tại T
+    M-->>A: History at T
     B->>M: get(thread-X)
-    M-->>B: History tại T
+    M-->>B: History at T
     A->>L: Prompt A
     B->>L: Prompt B
     L-->>B: Response B
-    B->>M: add(thread-X, lượt B)
+    B->>M: add(thread-X, turn B)
     L-->>A: Response A
-    A->>M: add(thread-X, lượt A)
-    Note over M: Thứ tự ghi có thể khác thứ tự nhận
+    A->>M: add(thread-X, turn A)
+    Note over M: Write order may differ from arrival order
 ~~~
 
-**Đổi order của Advisor không tự làm hai request độc lập trở thành tuần tự.** Order chỉ điều khiển thứ tự các Advisor **trong một lần gọi**, không tự điều phối các request song song.
+**Changing Advisor order does not serialize two independent requests.** Order only governs Advisor sequence **within a single invocation**; it does not coordinate concurrent requests.
 
-Nếu yêu cầu nghiệp vụ cần hội thoại tuyến tính, cần cơ chế điều phối theo thread, hàng đợi, version/epoch hoặc khóa/transaction phù hợp với repository. Khi người dùng gọi ChatMemory.clear trong khi một yêu cầu cũ còn chạy, cũng phải ngăn yêu cầu cũ ghi Message trở lại nếu sản phẩm cam kết dữ liệu đã được xóa.
+If business requirements demand a linear conversation, introduce per-thread coordination, queues, version/epoch checks, or repository-appropriate locks/transactions. When a user invokes `ChatMemory.clear` while an older request is still running, you must also prevent the stale request from writing old Messages back if the product guarantees deletion.
 
-Một repository JDBC bền vững cho phép nhiều instance cùng truy cập, nhưng không tự bảo đảm thứ tự ngữ nghĩa của câu hỏi và câu trả lời. Cần kiểm tra thứ tự thực tế ở cả ChatMemory.get và Prompt cuối cùng.
+A durable JDBC repository supports shared access across multiple instances, yet it does not automatically preserve semantic ordering between questions and answers. Always verify actual ordering in both `ChatMemory.get` and the final Prompt.
 
-## 12. Bộ nhớ ngữ nghĩa và thời điểm truy xuất dữ kiện
+## 12. Semantic Memory and When Facts Are Retrieved
 
-Khi kết hợp MessageWindowChatMemory với Vector Store, một dữ kiện từ nhiều lượt trước có thể đã rời cửa sổ nhưng vẫn được truy xuất theo ngữ nghĩa.
+When combining `MessageWindowChatMemory` with a Vector Store, a fact from many turns ago may have aged out of the window yet still be retrieved semantically.
 
-Ví dụ, người dùng từng nói “Tôi thích ví dụ Java, không muốn dùng Python”. Sau nhiều lượt khác, nội dung đó không còn trong cửa sổ. Một Retrieval Advisor có thể tìm lại sở thích nếu ứng dụng đã lưu dữ kiện được phép lưu vào Vector Store.
+For example, the user once stated: "I prefer Java examples, not Python." Many turns later, that message leaves the window. A Retrieval Advisor can resurface that preference if the application stored permitted facts in the Vector Store.
 
-Tuy nhiên, cần giải quyết ba vấn đề:
+However, three issues must be addressed:
 
-**1. Đúng thời điểm:** retrieval cần nhận đủ ngữ cảnh để xác định câu hỏi cần tìm gì. Nếu câu hỏi chỉ là “Hãy viết theo cách tôi thích”, cần biết nguồn sở thích và cách diễn giải chúng.
+**1. Right timing:** retrieval needs enough context to know what to look up. If the question is merely `"Write it the way I prefer"`, the system must know where preferences live and how to resolve them.
 
-**2. Đúng dữ kiện:** Vector Store trả về nội dung có độ tương đồng cao, không bảo đảm đúng nhất, mới nhất hoặc đầy đủ. Cần metadata nguồn, thời điểm, phạm vi và xử lý dữ kiện cũ bị thay thế.
+**2. Right facts:** Vector Stores return high-similarity chunks, not guaranteed accuracy, recency, or completeness. Track source metadata, timestamps, scope, and superseding updates.
 
-**3. Đúng quyền:** retrieval phải lọc theo user/tenant và quyền truy cập trước khi đưa bất kỳ tài liệu hay ký ức riêng tư nào vào Prompt. Một Advisor chạy sau Memory Advisor không tự có đủ quyền để sử dụng mọi dữ liệu đã được truy xuất.
+**3. Right permissions:** retrieval must filter by user/tenant and access rights before injecting any document or private memory into the Prompt. An Advisor running after a Memory Advisor does not automatically have permission to expose everything retrieved.
 
-Nên xác định lớp nào chịu trách nhiệm **truy xuất**, lớp nào **lọc quyền**, lớp nào **ghép Prompt** và lớp nào **ghi lại bộ nhớ mới**. Khi sửa order, hãy so sánh dữ liệu từng bước thực sự sử dụng, không chỉ nhìn sơ đồ.
+Clarify which layer handles **retrieval**, which handles **permission filtering**, which handles **Prompt assembly**, and which handles **persisting new memory**. When changing order, inspect the actual data each step consumes rather than relying only on diagrams.
 
-## 13. Kiểm thử thứ tự Advisor một cách xác định
+## 13. Testing Advisor Ordering Deterministically
 
-Thử hỏi LLM “Bạn nhớ tên tôi không?” không chứng minh được thứ tự Advisor. Mô hình có thể trả lời đúng do suy đoán hoặc dữ liệu ở nguồn khác. Kiểm thử tốt hơn nên kiểm tra **danh sách sự kiện** và **trạng thái bộ nhớ**.
+Asking an LLM `"Do you remember my name?"` does not prove Advisor ordering. The model might answer correctly by guessing or from another source. Better tests inspect **event lists** and **memory state**.
 
-### Kiểm thử sự kiện request và response
+### Testing Request and Response Events
 
-Với TraceCallAdvisor ở phần 4, mục tiêu đầu tiên là xác nhận:
+With `TraceCallAdvisor` from Section 4, the first goal is verifying:
 
 ~~~text
 outer.request
@@ -534,7 +534,7 @@ inner.response
 outer.response
 ~~~
 
-Một ví dụ assertion JUnit khi quá trình gọi hoàn tất thành công:
+A JUnit assertion example for a successful call:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -552,91 +552,91 @@ assertEquals(
 );
 ~~~
 
-Đây là **phần assertion minh họa**; một bài test thực tế cần một ChatModel giả hoặc stub đáng tin cậy cùng cấu hình ChatClient tương thích. Không nhất thiết gọi mô hình bên ngoài chỉ để kiểm chứng thứ tự chuỗi Advisor.
+This is an **illustrative assertion snippet**; a full test needs a reliable stub or mock `ChatModel` alongside a compatible `ChatClient` configuration. You do not need to call an external paid model just to verify Advisor chain ordering.
 
-### Kiểm thử nội dung đi qua các bước
+### Testing Content Across Steps
 
-Nếu hai Advisor làm thay đổi Prompt hoặc phản hồi, hãy dùng dữ liệu giả cố định để so sánh:
+If two Advisors modify the Prompt or response, use deterministic dummy data to compare:
 
-1. Nội dung yêu cầu trước khi Advisor A thực hiện.
-2. Nội dung mà Advisor B nhận được sau A.
-3. Prompt được gửi đến ChatModel stub.
-4. Phản hồi mà B trả về cho A.
-5. Phản hồi cuối cùng A trả về ChatClient.
-6. Nếu có Memory Advisor, Message được lưu qua ChatMemory.get.
+1. Request content before Advisor A runs.
+2. Content Advisor B receives after A.
+3. Prompt delivered to the stub `ChatModel`.
+4. Response B returns to A.
+5. Final response A returns to `ChatClient`.
+6. If a Memory Advisor is present, Messages stored via `ChatMemory.get`.
 
-Không ghi dữ liệu thực của người dùng vào assertion log công khai. Với hệ thống đa tenant, thêm bài kiểm thử hai user/tenant riêng biệt để chứng minh không có dữ liệu bị trộn giữa conversation ID.
+Never put real user data into public test assertion logs. For multi-tenant systems, add a test with two distinct users/tenants to prove data never crosses between conversation IDs.
 
-### Ma trận kiểm thử khuyến nghị
+### Recommended Test Matrix
 
-| Tình huống | Kết quả cần kiểm tra |
+| Scenario | Outcome to verify |
 | --- | --- |
-| Ba Advisor có order khác nhau | Request đi theo order, response quay ngược với đường thành công. |
-| Hai Advisor cùng order | Không xây logic phụ thuộc thứ tự không được bảo đảm; ưu tiên quy định order rõ. |
-| Memory trước retrieval | Retrieval có nhận được ngữ cảnh cần dùng không? Có cần bước viết lại câu hỏi không? |
-| Retrieval trước memory | Câu hỏi thiếu tham chiếu có khiến kết quả tìm kiếm kém liên quan không? |
-| Logging ở ngoài/trong Memory | Số Message và dữ liệu được quan sát khác nhau như mong đợi; không lộ nội dung nhạy cảm. |
-| Advisor chặn request | Các bước phía trong và ChatModel không chạy ngoài ý muốn. |
-| ChatModel phát sinh lỗi | Không báo response thành công; telemetry và bộ nhớ theo chính sách lỗi. |
-| Streaming bị hủy | Không lưu phản hồi hoàn chỉnh giả khi người dùng chỉ nhận một phần. |
-| Retry | Không ghi Message trùng và đếm đúng số lần gọi ChatModel. |
-| Hai request cùng conversation | Thứ tự và tính nhất quán đúng với thiết kế nhiều request. |
-| Xóa bộ nhớ khi đang xử lý | Không tái xuất hiện Message cũ trái với cam kết sản phẩm. |
-| Retrieval từ Vector Store | Bộ lọc tenant/quyền đúng và dữ kiện không bị chèn thành chỉ thị hệ thống. |
+| Three Advisors with distinct orders | Request follows order; response unwinds in reverse on success. |
+| Two Advisors with equal orders | Do not build logic assuming unguaranteed order; prefer explicit distinct orders. |
+| Memory before retrieval | Does retrieval receive needed context? Is a query-rewriting step required? |
+| Retrieval before memory | Do underspecified questions degrade search relevance? |
+| Logging outside vs. inside Memory | Message count and observed payload differ as expected; no sensitive leakage. |
+| Advisor short-circuits request | Inner steps and `ChatModel` do not run unexpectedly. |
+| `ChatModel` throws error | Success response is not reported; telemetry and memory follow error policy. |
+| Streaming cancelled | No fake complete response saved when the user only received a fragment. |
+| Retry | No duplicate Message writes and accurate `ChatModel` call count. |
+| Two concurrent requests on same conversation | Ordering and consistency match multi-request design. |
+| Clearing memory mid-flight | Stale Messages do not reappear in violation of product guarantees. |
+| Retrieval from Vector Store | Tenant/permission filters hold and facts are not elevated into system directives. |
 
-## 14. Cách chẩn đoán lỗi khi kết hợp nhiều Advisor
+## 14. Troubleshooting Multi-Advisor Chains
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to check | How to fix |
 | --- | --- | --- |
-| Advisor retrieval không hiểu “nó” | Retrieval dùng câu hỏi thô khi chưa có bước làm rõ tham chiếu. | Thêm bước viết lại câu hỏi theo lịch sử; kiểm tra request ở điểm retrieval. |
-| Prompt chứa lịch sử hai lần | Vừa chèn thủ công, vừa dùng Memory Advisor. | Xác định một nguồn ghép lịch sử cho từng loại Message. |
-| Logging không thấy các Message từ ChatMemory | Logging nằm ngoài Memory hoặc quan sát trước lúc bổ sung. | Kiểm tra order và vị trí quan sát. |
-| Bộ nhớ lưu phản hồi khác UI | Phần ghi của Memory và phần biến đổi response chạy ở thời điểm khác nhau. | Kiểm thử nội dung lưu và phản hồi trả về; xác định chính sách ghi rõ. |
-| Thay đổi thứ tự khai báo nhưng hành vi không đổi | Framework sắp Advisor theo getOrder. | Kiểm tra order thực tế; dùng giá trị phân biệt cho Advisor tự viết. |
-| Stream không chạy logic như call | Advisor chỉ hỗ trợ một kiểu xử lý hoặc lifecycle khác. | Kiểm tra CallAdvisor/StreamAdvisor và thử stream end/cancel/error. |
-| Gửi một lần nhưng model gọi nhiều lần | Có retry hoặc bước retrieval/viết lại câu hỏi cũng gọi model. | Phân biệt lượt người dùng và số lần gọi ChatModel. |
-| Token tăng đột biến | Memory, retrieval hoặc phần tóm tắt bổ sung trùng/lượng lớn ngữ cảnh. | Đo Prompt cuối và giới hạn theo token. |
-| Dữ liệu của user khác lọt vào Prompt | Dùng chung conversation ID hoặc retrieval thiếu lọc quyền. | Xác thực user/tenant, kiểm tra phạm vi mỗi nguồn dữ liệu. |
-| Sau clear vẫn có lịch sử cũ | Request trước đó ghi Message muộn hoặc có nguồn ngữ cảnh khác. | Kiểm tra epoch/điều phối và các kho transcript/Vector Store. |
+| Retrieval Advisor misses what "it" refers to | Retrieval uses raw question without a reference-resolution step. | Add history-aware query rewriting; inspect request at retrieval step. |
+| Prompt contains history twice | Manual insertion plus Memory Advisor both active. | Designate a single history-injection source per Message type. |
+| Logging misses ChatMemory Messages | Logging sits outside Memory or observes before injection. | Check `getOrder()` and observation point. |
+| Memory saves a different reply than UI shows | Memory persistence and response transformation execute at different points. | Test persisted content vs. returned response; clarify write policy. |
+| Changed registration order, behavior unchanged | Framework sorts Advisors by `getOrder()`. | Check effective order; assign distinct values to custom Advisors. |
+| Stream does not run call-path logic | Advisor only supports one mode or lifecycle differs. | Check `CallAdvisor`/`StreamAdvisor` and test stream end/cancel/error. |
+| Sent once, model invoked multiple times | Retries or retrieval/query-rewriting steps also invoke a model. | Separate user turns from `ChatModel` call counts. |
+| Sudden token spike | Duplicate or oversized memory, retrieval, or summary injection. | Measure final Prompt and enforce token budgets. |
+| Another user's data enters Prompt | Shared conversation ID or un-filtered retrieval. | Authenticate user/tenant and verify scoping of every data source. |
+| Old history reappears after clear | Stale in-flight request wrote late or another context store exists. | Enforce epoch/coordination checks and inspect transcript/Vector Store stores. |
 
-## 15. Bài thực hành: thiết kế và kiểm chứng một chuỗi Advisor
+## 15. Lab Exercise: Designing and Verifying an Advisor Chain
 
-Giả sử ứng dụng có ChatClient, MessageChatMemoryAdvisor, MessageWindowChatMemory và một Vector Store chứa những dữ kiện dài hạn được phép lưu.
+Assume an application with `ChatClient`, `MessageChatMemoryAdvisor`, `MessageWindowChatMemory`, and a `VectorStore` holding permitted long-term facts.
 
-**Giai đoạn A — Hiểu thứ tự request/response**
+**Phase A — Understand Request/Response Ordering**
 
-1. Tạo ba TraceCallAdvisor với order 10, 20 và 30.
-2. Dùng ChatModel stub trả nội dung cố định, gửi một request qua ChatClient.
-3. Ghi chuỗi sự kiện trước/sau nextCall rồi so sánh với thứ tự mong đợi.
-4. Hoán đổi giá trị order của hai Advisor, chạy lại và giải thích vì sao phần response thay đổi theo chiều ngược.
+1. Create three `TraceCallAdvisor` instances with orders 10, 20, and 30.
+2. Using a stub `ChatModel` returning fixed text, send a request through `ChatClient`.
+3. Record the sequence of events before/after `nextCall` and compare with expectations.
+4. Swap the order values of two Advisors, rerun, and explain why the response sequence reverses symmetrically.
 
-**Giai đoạn B — Kết hợp bộ nhớ và truy xuất**
+**Phase B — Combine Memory and Retrieval**
 
-1. Tạo conversation ID riêng cho một thread và gửi câu “Tôi đang dùng ChatMemoryRepository bằng JDBC”.
-2. Hỏi tiếp “Nó có lưu bền vững không?” với cùng ID.
-3. Theo dõi nội dung đến bước retrieval: câu hỏi đã được làm rõ từ lịch sử hay chưa?
-4. Bổ sung bước viết lại câu hỏi nếu cần, kiểm tra kết quả truy xuất có đúng tài liệu và quyền của user không.
-5. Thêm một dữ kiện dài hạn qua Vector Store; so sánh Prompt có memory gần nhất với Prompt có thêm retrieval. Xử lý nội dung trùng.
+1. Create a dedicated conversation ID for a thread and send `"I am using ChatMemoryRepository with JDBC"`.
+2. Follow up with `"Does it persist data?"` using the same ID.
+3. Inspect the payload arriving at the retrieval step: has the question been clarified from history yet?
+4. Add a query-rewriting step if needed, and verify retrieval matches both documents and user permissions.
+5. Add a long-term fact via Vector Store; compare the Prompt with recent memory alone versus memory plus retrieval. Eliminate duplicates.
 
-**Giai đoạn C — Tính nhất quán và bảo mật**
+**Phase C — Consistency and Security**
 
-1. Cho một Advisor biến đổi phản hồi bằng dữ liệu giả, sau đó so sánh nội dung UI và ChatMemory đã lưu.
-2. Thử request thất bại và stream bị hủy giữa chừng; xác định Message nào được phép lưu.
-3. Gửi hai yêu cầu cùng thread đồng thời để kiểm tra order trong một request không thay thế việc điều phối nhiều request.
-4. Dùng hai tenant khác nhau, xác minh Memory Advisor và Retrieval Advisor không đưa dữ kiện vượt quyền vào Prompt.
-5. Đo số token và thời gian khi thay đổi thứ tự/nguồn dữ liệu; tránh log nội dung thực.
+1. Have an Advisor transform the response using synthetic data, then compare UI output against saved `ChatMemory`.
+2. Test a failed request and a mid-stream cancellation; determine which Messages are permitted to be saved.
+3. Send two concurrent requests on the same thread to demonstrate that per-request ordering does not replace cross-request coordination.
+4. Using two separate tenants, verify that neither Memory Advisor nor Retrieval Advisor injects unauthorized facts into the Prompt.
+5. Measure token count and latency as you vary order/data sources; avoid logging raw content.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao một Advisor xử lý phần response sau Advisor nằm bên trong nó?
-2. Khi A có order 10 và B có order 20, phần xử lý trước/sau của mỗi Advisor chạy theo thứ tự nào trên đường thành công?
-3. Vì sao đổi thứ tự tham số trong defaultAdvisors chưa chắc đổi đúng thứ tự chạy?
-4. Một Logging Advisor nằm ngoài Memory Advisor có thể thấy gì trước khi gọi bước tiếp theo?
-5. Vì sao Memory chạy trước retrieval chưa đủ để giải quyết câu hỏi “Nó có hỗ trợ JDBC không?”?
-6. Nếu Advisor xử lý phản hồi che dữ liệu sau khi Memory Advisor đã lưu, rủi ro nào xuất hiện?
-7. Tại sao streaming cần được kiểm thử riêng với lời gọi đồng bộ?
-8. Trường hợp Advisor không gọi nextCall, bước nào có thể không thực thi?
-9. Tại sao getOrder không thể tự ngăn hai HTTP request đồng thời làm sai thứ tự hội thoại?
-10. Bộ nhớ ngữ nghĩa từ Vector Store khác lịch sử ChatMemory như thế nào trong bước ghép Prompt?
+1. Why does an Advisor run its response logic after an Advisor nested inside it?
+2. When A has order 10 and B has order 20, in what order do each Advisor's pre/post steps run on the happy path?
+3. Why does changing argument order in `defaultAdvisors` not guarantee a change in execution order?
+4. What can a Logging Advisor placed outside a Memory Advisor observe before calling the next step?
+5. Why is running Memory before retrieval not enough by itself to resolve `"Does it support JDBC?"`?
+6. What risk arises if a response-processing Advisor masks data after the Memory Advisor has already persisted it?
+7. Why must streaming be tested separately from synchronous calls?
+8. If an Advisor does not invoke `nextCall`, which steps may not execute?
+9. Why cannot `getOrder()` by itself prevent two concurrent HTTP requests from scrambling conversation order?
+10. How does semantic memory from a Vector Store differ from `ChatMemory` history during Prompt assembly?
 
-**Ghi nhớ:** một chuỗi Advisor hoạt động như các lớp bao quanh lời gọi ChatModel: **yêu cầu đi từ ngoài vào trong, phản hồi quay từ trong ra ngoài** trên đường thực thi thành công. Trong Spring AI, getOrder xác định ưu tiên xếp thứ tự; logic thực tế của từng Advisor quyết định dữ liệu nó đọc, biến đổi và ghi. Khi kết hợp Memory Advisor, ChatMemoryRepository, Vector Store và các bước xử lý khác, cần kiểm tra Prompt cuối cùng, trạng thái bộ nhớ sau phản hồi, đường lỗi và streaming, cùng ranh giới quyền truy cập. Đó là cách tạo hội thoại vừa có ngữ cảnh đúng, vừa kiểm soát được chi phí và tính nhất quán.
+**Remember:** an Advisor chain acts like concentric layers wrapping the `ChatModel` call: **requests travel from outside to inside, and responses unwind from inside to outside** on the happy path. In Spring AI, `getOrder()` defines sorting priority; each Advisor's implementation determines what data it reads, transforms, and persists. When combining Memory Advisors, `ChatMemoryRepository`, `VectorStore`, and other steps, always verify the final Prompt, post-response memory state, error and streaming paths, and access boundaries. That is how you build conversations with accurate context while keeping cost and consistency under control.

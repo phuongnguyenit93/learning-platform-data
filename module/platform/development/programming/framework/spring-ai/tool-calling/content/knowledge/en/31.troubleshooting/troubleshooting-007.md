@@ -1,109 +1,109 @@
-# Return direct không có hiệu lực như mong đợi
+# Return Direct Does Not Take Effect as Expected
 
-Một lập trình viên đánh dấu một công cụ bằng @Tool(returnDirect = true), nhưng khi chạy vẫn thấy mô hình gọi thêm một lượt, diễn giải lại dữ liệu hoặc trả lời bằng một định dạng khác kết quả gốc. Đôi khi tool method đã chạy và trả về String chính xác nhưng ChatClient không dừng; đôi khi hệ thống trả ra tool call chưa được thực thi; có trường hợp chương trình tự gọi tiếp ChatModel dù ToolCallingManager đã báo returnDirect là true.
+A developer annotates a tool with `@Tool(returnDirect = true)`, yet at runtime the model still makes another round-trip, reinterprets the data, or replies in a different format from the raw result. Sometimes the tool method ran and returned the exact `String`, yet `ChatClient` did not stop; sometimes the system returns an unexecuted tool call; in other cases the program calls `ChatModel` again even though `ToolCallingManager` reported `returnDirect` as `true`.
 
-Muốn chẩn đoán đúng, cần xác định sự cố xảy ra **ở tầng khai báo metadata, tầng chọn và thực thi tool, tầng điều phối vòng lặp hay tầng chuyển kết quả đến caller**. Return direct không phải một lệnh yêu cầu model ngừng suy luận trong prompt. Đó là một flag của ToolMetadata được application/framework kiểm tra **sau khi tool đã được thực thi**.
+To diagnose accurately, pinpoint whether the fault lies **in the metadata declaration layer, the tool selection/execution layer, the loop orchestration layer, or the caller response layer**. Return direct is not a prompt instruction telling the model to stop reasoning. It is a `ToolMetadata` flag inspected by the application or framework **after the tool has been executed**.
 
-Bài này thuộc chương *Chẩn đoán sự cố* trong module Spring AI Tool Calling. Nó dùng Spring AI 2.1.0 làm mốc chính và lưu ý sự khác biệt với kiến trúc Spring AI 1.x. Các ví dụ tập trung vào @Tool, ToolCallback, ToolCallingManager, ToolCallingAdvisor, ToolExecutionResult, ChatClient, ChatModel và việc xử lý nhiều tool calls.
+This lesson belongs to the *Troubleshooting* chapter of the Spring AI Tool Calling module. It uses Spring AI 2.1.0 as the primary baseline and notes architectural differences from Spring AI 1.x. Examples focus on `@Tool`, `ToolCallback`, `ToolCallingManager`, `ToolCallingAdvisor`, `ToolExecutionResult`, `ChatClient`, `ChatModel`, and handling multiple tool calls.
 
-## 1. Hiểu đúng hợp đồng return direct
+## 1. Understand the Return-Direct Contract
 
-Spring AI hỗ trợ hai cách dùng kết quả một tool call:
+Spring AI supports two ways to handle the result of a tool call:
 
-1. **Mặc định (returnDirect = false):** công cụ chạy; application thêm tool response vào conversation; model có thể dùng response đó để suy luận và tạo câu trả lời tiếp.
-2. **Return direct (returnDirect = true):** công cụ chạy; application bỏ qua lần gửi kết quả ấy lại model và trả nội dung tool result trực tiếp cho caller.
+1. **Default (`returnDirect = false`):** the tool runs; the application appends the tool response to the conversation; the model can use that response to reason and generate the next reply.
+2. **Return direct (`returnDirect = true`):** the tool runs; the application skips sending that result back to the model and returns the tool result content directly to the caller.
 
-Với ChatClient tự động điều phối, ToolCallingAdvisor nhận ToolExecutionResult từ ToolCallingManager, kiểm tra returnDirect và quyết định kết thúc vòng lặp hay tiếp tục gọi mô hình.
+With automatic `ChatClient` orchestration, `ToolCallingAdvisor` receives `ToolExecutionResult` from `ToolCallingManager`, checks `returnDirect`, and decides whether to end the loop or call the model again.
 
 ~~~mermaid
 flowchart TD
-    A[Người dùng gọi ChatClient] --> B[ToolCallingAdvisor gọi model]
-    B --> C{Model có tool calls?}
-    C -- Không --> D[Trả câu trả lời của model]
-    C -- Có --> E[ToolCallingManager thực thi các callback]
-    E --> F{Toàn bộ tool call của lượt đều returnDirect?}
-    F -- Không --> G[Đưa tool responses lại model]
+    A[User calls ChatClient] --> B[ToolCallingAdvisor calls model]
+    B --> C{Model emitted tool calls?}
+    C -- No --> D[Return model answer]
+    C -- Yes --> E[ToolCallingManager executes callbacks]
+    E --> F{All tool calls in turn are returnDirect?}
+    F -- No --> G[Feed tool responses back to model]
     G --> B
-    F -- Có --> H[Chuyển tool results thành ChatResponse]
-    H --> I[Trả về caller, không gọi model thêm]
+    F -- Yes --> H[Convert tool results into ChatResponse]
+    H --> I[Return to caller without calling model again]
 ~~~
 
-Lưu ý: nhánh return direct chỉ xảy ra khi **model thật sự yêu cầu tool** và lời gọi đã được manager thực thi. Nếu model tự trả lời mà không yêu cầu tool, flag trên một tool chưa được gọi đương nhiên không có tác dụng.
+Note: the return-direct branch triggers only when **the model actually requested a tool** and the call was executed by the manager. If the model answered directly without requesting any tool, a flag on an uncalled tool naturally has no effect.
 
-### Return direct không có nghĩa là gì?
+### What Does Return Direct Not Mean?
 
-- Không có nghĩa @Tool method sẽ tự động được gọi mỗi khi người dùng nhắc đến nó.
-- Không đồng nghĩa controller REST sẽ bỏ qua toàn bộ mapping/serialization riêng của ứng dụng.
-- Không tự xác nhận input hợp lệ, kiểm tra quyền hoặc cấp phép side effect.
-- Không bảo đảm result được model diễn giải, dịch, rút gọn hoặc làm đẹp; mục đích của flag chính là bỏ qua bước ấy.
-- Không dừng được một vòng lặp thủ công nếu người viết vòng lặp không đọc ToolExecutionResult.returnDirect().
-- Không phải cờ bắt buộc model phát một tool call duy nhất thay vì nhiều tool calls.
-- Không áp dụng cho một phương thức Java được ứng dụng gọi trực tiếp ngoài framework tool-calling loop.
+- It does not mean the `@Tool` method will automatically run whenever the user mentions it.
+- It does not mean a REST controller skips all custom application mapping/serialization.
+- It does not automatically validate inputs, check permissions, or authorize side effects.
+- It does not ensure the result is interpreted, translated, summarized, or polished by the model; the entire point of the flag is to skip that step.
+- It cannot stop a manual loop if the loop author fails to check `ToolExecutionResult.returnDirect()`.
+- It is not a flag forcing the model to emit a single tool call instead of multiple tool calls.
+- It does not apply to a Java method invoked directly by application code outside the framework's tool-calling loop.
 
-## 2. Triệu chứng, nguyên nhân và điểm kiểm tra
+## 2. Symptoms, Causes, and First Checkpoints
 
-| Triệu chứng quan sát | Nguyên nhân thường gặp | Điểm kiểm tra trước tiên |
+| Observed Symptom | Common Cause | Where to Check First |
 |---|---|---|
-| Tool chạy nhưng model vẫn trả lời lại | ToolMetadata.returnDirect false, hoặc batch có một tool non-direct | Metadata của callback thực tế và toàn bộ tool calls trong response |
-| Tool không chạy, chỉ thấy yêu cầu function/tool call | Dùng ChatModel trực tiếp trong 2.x hoặc tắt ToolCallingAdvisor | Đường gọi ChatModel/ChatClient và advisor registration |
-| Chỉ chạy một vòng nhưng output không phải String kỳ vọng | ToolCallResultConverter đã serialize DTO; REST/UI map tiếp | Raw callback result, ChatResponse generation và response layer |
-| returnDirect=true trên annotation nhưng callback báo false | Factory programmatic tạo metadata khác, wrapper làm mất metadata, đăng ký nhầm callback | callback.getToolMetadata().returnDirect() của đúng callback được dispatch |
-| Một tool direct nhưng không dừng khi model gọi hai tool | Tool còn lại returnDirect=false | Danh sách tool calls trong cùng assistant response |
-| Luồng stream không hiện kết quả như mong muốn | Đọc chunk không phù hợp, client hủy subscription, filter/projection khác | ChatClient streaming response và final aggregation |
-| Đã bật returnDirect nhưng tool đòi người dùng xác nhận | requiresConfirmation làm manager tạm dừng trước execution | Metadata và ToolCallDecisions, approval flow |
-| Model gọi một tool khác có cùng tên | Catalog/resolver khác hoặc callback không đúng phiên bản | ToolDefinition.name, registry và metadata cuối cùng |
-| Một custom advisor vẫn làm thay đổi kết quả direct | Advisor sau tool loop transform ChatResponse hoặc code UI post-process | Advisor ordering và final response mapping |
-| Chỉ một số provider/model gặp lỗi | Provider không trả tool-call structure như kỳ vọng | ChatResponse.hasToolCalls và tool call name/arguments |
+| Tool runs yet model still replies again | `ToolMetadata.returnDirect` is false, or batch includes a non-direct tool | Actual callback metadata and all tool calls in the response |
+| Tool does not run; only function/tool call request appears | Calling `ChatModel` directly in 2.x or `ToolCallingAdvisor` disabled | `ChatModel`/`ChatClient` invocation path and advisor registration |
+| Only one round ran, yet output is not the expected `String` | `ToolCallResultConverter` serialized a DTO; REST/UI mapped it further | Raw callback result, `ChatResponse` generation, and response layer |
+| `returnDirect=true` on annotation, yet callback reports false | Programmatic factory built different metadata, wrapper dropped metadata, wrong callback registered | `callback.getToolMetadata().returnDirect()` on the exact dispatched callback |
+| One direct tool does not stop when model calls two tools | The other tool has `returnDirect=false` | List of tool calls in the same assistant response |
+| Stream does not show expected result | Reading wrong chunks, client cancelled subscription, different filter/projection | `ChatClient` streaming response and final aggregation |
+| `returnDirect` enabled, yet tool asks for user confirmation | `requiresConfirmation` pauses manager before execution | Metadata and `ToolCallDecisions`, approval flow |
+| Model calls a different tool with a similar/colliding name | Different catalog/resolver or wrong callback version | `ToolDefinition.name`, registry, and final metadata |
+| A custom advisor still modifies the direct result | Advisor outside the tool loop transforms `ChatResponse` or UI post-processes it | Advisor ordering and final response mapping |
+| Occurs only on certain providers/models | Provider does not return expected tool-call structure | `ChatResponse.hasToolCalls` and tool call name/arguments |
 
-Trình tự điều tra hiệu quả là: **xác nhận tool call có xảy ra → callback thực tế có metadata gì → tool execution result có returnDirect gì → advisor/manual loop có tôn trọng flag không → caller đọc dữ liệu ở đâu**.
+An effective investigation sequence is: **confirm a tool call occurred → inspect the actual callback's metadata → inspect `ToolExecutionResult.returnDirect()` → verify whether the advisor/manual loop respects the flag → inspect where the caller reads the output**.
 
-## 3. Kiểm tra đầu tiên: model có gọi đúng tool không?
+## 3. First Check: Did the Model Actually Call the Right Tool?
 
-Đừng kết luận return direct bị hỏng chỉ dựa vào câu trả lời cuối. Trong nhiều yêu cầu, model có thể không gọi tool:
+Do not conclude return direct is broken based only on the final reply. In many requests, the model might not call the tool:
 
 ~~~java
 @Component
 class ReportTools {
 
     @Tool(
-            description = "Lấy nội dung báo cáo đã được tạo theo mã",
+            description = "Fetch the content of an existing report by ID",
             returnDirect = true)
     public String fetchReport(
-            @ToolParam(description = "Mã báo cáo") String reportId) {
+            @ToolParam(description = "Report ID") String reportId) {
         return "REPORT:" + reportId;
     }
 }
 ~~~
 
-Gọi bằng ChatClient:
+Called via `ChatClient`:
 
 ~~~java
 String answer = ChatClient.create(chatModel)
         .prompt()
-        .user("Lấy nội dung báo cáo R-100 bằng công cụ fetchReport")
+        .user("Fetch report R-100 using the fetchReport tool")
         .tools(new ReportTools())
         .call()
         .content();
 ~~~
 
-Ví dụ trên khai báo đúng flag, nhưng **model vẫn là bên quyết định có phát tool call hay không**. Một prompt nhắc tên công cụ không phải bằng chứng model thực sự dùng nó. Khi debug, thu thập các tín hiệu:
+The snippet declares the flag properly, yet **the model still decides whether to emit a tool call**. A prompt mentioning a tool name is not proof that the model actually used it. When debugging, collect these signals:
 
-- ChatResponse.hasToolCalls ở model iteration đầu.
-- Tool call name và số lượng tool calls model tạo ra.
-- Callback nào được ToolCallingManager dispatch.
-- Kết quả và metadata của callback sau khi thực thi.
-- Số lượt gọi model trước và sau callback.
+- `ChatResponse.hasToolCalls` on the first model iteration.
+- Tool call names and count emitted by the model.
+- Which callback `ToolCallingManager` dispatched.
+- Return value and metadata of the callback after execution.
+- Model call count before and after the callback.
 
-Không nên log raw arguments, prompt chứa thông tin cá nhân hoặc tool result nhạy cảm. Chỉ log tên tool, tool-call ID, kết quả thành công/thất bại và các cờ metadata đã lọc.
+Avoid logging raw arguments, prompts with personal data, or sensitive tool results. Log only tool names, tool-call IDs, success/failure outcomes, and sanitized metadata flags.
 
-### Phân biệt ChatClient với ChatModel trong 2.x
+### Distinguish `ChatClient` From `ChatModel` in 2.x
 
-Với Spring AI 2.x:
+In Spring AI 2.x:
 
-- ChatClient mặc định tự đăng ký ToolCallingAdvisor và quản lý vòng gọi công cụ.
-- ChatModel trực tiếp chỉ gửi definitions cho model và nhận tool call request; **nó không tự thực thi công cụ**.
+- `ChatClient` auto-registers `ToolCallingAdvisor` by default and manages the tool loop.
+- Direct `ChatModel` only sends definitions to the model and receives tool-call requests; **it does not execute tools automatically**.
 
-Vì vậy, đoạn code này chỉ lấy phản hồi thô của model:
+Therefore, the code below only retrieves the raw model response:
 
 ~~~java
 ToolCallback[] callbacks = ToolCallbacks.from(new ReportTools());
@@ -113,37 +113,37 @@ ChatOptions options = ToolCallingChatOptions.builder()
         .build();
 
 ChatResponse response = chatModel.call(
-        new Prompt("Lấy báo cáo R-100", options));
+        new Prompt("Fetch report R-100", options));
 
-// response có thể chứa tool calls, nhưng callbacks chưa tự chạy.
+// response may contain tool calls, but callbacks have not run yet.
 ~~~
 
-Nếu đã chọn ChatModel trực tiếp thì phải tự thực thi qua ToolCallingManager và quyết định returnDirect trong vòng lặp thủ công; xem mục 8. Không dùng kết quả từ ChatModel trực tiếp để kết luận annotation returnDirect bị bỏ qua.
+If you chose direct `ChatModel`, you must execute via `ToolCallingManager` and check `returnDirect` inside your manual loop; see Section 8. Never use results from direct `ChatModel` to conclude the `returnDirect` annotation was ignored.
 
-### ChatClient có thể bị tắt tự điều phối
+### `ChatClient` Auto-Orchestration Can Be Disabled
 
-Trong Spring AI 2.1.0, auto-registration của ToolCallingAdvisor có thể bị tắt:
+In Spring AI 2.1.0, auto-registration of `ToolCallingAdvisor` can be turned off:
 
 ~~~properties
 spring.ai.chat.client.tool-calling.enabled=false
 ~~~
 
-Hoặc tắt cho riêng request:
+Or disabled for a single request:
 
 ~~~java
 ChatClientResponse response = chatClient.prompt()
-        .user("Lấy báo cáo R-100")
+        .user("Fetch report R-100")
         .tools(new ReportTools())
         .advisors(AdvisorParams.toolCallingAdvisorAutoRegister(false))
         .call()
         .chatClientResponse();
 ~~~
 
-Trong chế độ đó, tools vẫn có thể được gửi cho model, nhưng callback không được ChatClient tự động thực thi. Nếu ứng dụng chủ động dùng custom ToolAdvisor khác, hãy kiểm tra logic của nó; không giả định mọi custom advisor xử lý returnDirect như ToolCallingAdvisor gốc.
+In that mode, tools may still be sent to the model, yet callbacks are not executed automatically by `ChatClient`. If the application intentionally uses a custom `ToolAdvisor`, inspect its implementation; never assume every custom advisor handles `returnDirect` like the built-in `ToolCallingAdvisor`.
 
-## 4. Kiểm tra metadata trên ToolCallback thực tế
+## 4. Inspect Metadata on the Actual Runtime `ToolCallback`
 
-Return direct nằm trong ToolMetadata, không nằm trong JSON arguments, Prompt, ToolContext hoặc ToolDefinition.inputSchema.
+Return direct lives in `ToolMetadata`, not in JSON arguments, `Prompt`, `ToolContext`, or `ToolDefinition.inputSchema`.
 
 ~~~java
 ToolCallback[] callbacks = ToolCallbacks.from(new ReportTools());
@@ -157,42 +157,42 @@ for (ToolCallback callback : callbacks) {
 }
 ~~~
 
-Với ReportTools.fetchReport trong ví dụ, callback tương ứng phải có returnDirect=true. Nếu kết quả false, trước tiên kiểm tra:
+For `ReportTools.fetchReport` above, the callback must report `returnDirect=true`. If it reports `false`, check first:
 
-1. Annotation @Tool đang nằm trên đúng method được factory quét.
-2. Tool được truyền tới ChatClient chính là object/ToolCallback đã kiểm tra.
-3. Có ToolCallback bean, resolver hoặc registry khác khai báo cùng tên không.
-4. Wrapper/adapter có ủy quyền getToolMetadata() hay tự dựng metadata mặc định.
-5. Programmatic callback có thực sự được gắn ToolMetadata.returnDirect(true) không.
-6. Phiên bản dependency và import @Tool có khớp Spring AI hiện chạy không.
+1. `@Tool` sits on the exact method scanned by the factory.
+2. The tool passed to `ChatClient` is the exact object/`ToolCallback` inspected.
+3. Another `ToolCallback` bean, resolver, or registry declares the same name.
+4. A wrapper/adapter delegates `getToolMetadata()` instead of returning default metadata.
+5. A programmatic callback actually attached `ToolMetadata.returnDirect(true)`.
+6. Dependency versions and `@Tool` imports match the active Spring AI runtime.
 
-**Đừng chỉ kiểm tra @Tool trong source rồi cho rằng callback runtime chắc chắn mang flag đó.** Một function callback hoặc remote callback có thể được tạo từ nguồn khác mà không có annotation ấy.
+**Do not look only at `@Tool` in source code and assume the runtime callback carries that flag.** A function callback or remote callback may be built from a different source without that annotation.
 
-### Phân biệt ToolDefinition và ToolMetadata
+### Distinguish `ToolDefinition` and `ToolMetadata`
 
 ~~~text
 ToolDefinition:
-  name, description, inputSchema  -> model chọn tool và tạo arguments
+  name, description, inputSchema  -> model selects tool and builds arguments
 
 ToolMetadata:
-  returnDirect, requiresConfirmation, ... -> Spring AI điều phối tool
+  returnDirect, requiresConfirmation, ... -> Spring AI orchestrates tool
 
 ToolContext:
-  tenantId, actorId, correlation ID       -> dữ liệu nội bộ tới callback
+  tenantId, actorId, correlation ID       -> internal data passed to callback
 ~~~
 
-Nếu custom ToolCallback trả đúng name/schema nhưng getToolMetadata() bỏ qua cấu hình gốc, model vẫn chọn được tool và method vẫn chạy, nhưng ToolCallingAdvisor thấy returnDirect=false.
+If a custom `ToolCallback` returns the right name and schema while its `getToolMetadata()` ignores the original config, the model still selects the tool and the method still runs, yet `ToolCallingAdvisor` sees `returnDirect=false`.
 
-## 5. Khai báo returnDirect theo từng loại tool
+## 5. Declaring `returnDirect` by Tool Type
 
-### @Tool method
+### `@Tool` Method
 
 ~~~java
 class ExportTools {
 
     @Tool(
             name = "downloadReport",
-            description = "Trả nội dung báo cáo sẵn có theo mã, không sửa dữ liệu",
+            description = "Return existing report content by ID without modifying data",
             returnDirect = true)
     String downloadReport(String reportId) {
         return "REPORT:" + reportId;
@@ -200,9 +200,9 @@ class ExportTools {
 }
 ~~~
 
-Kiểm tra callback tạo từ chính object này bằng ToolCallbacks.from(...). Không dùng annotation returnDirect trên DTO hoặc service không được đăng ký như tool.
+Inspect the callbacks built from this exact object using `ToolCallbacks.from(...)`. Do not place `returnDirect` on DTOs or services that are not registered as tools.
 
-### MethodToolCallback khai báo programmatic
+### Programmatic `MethodToolCallback`
 
 ~~~java
 Method method = ReflectionUtils.findMethod(
@@ -210,7 +210,7 @@ Method method = ReflectionUtils.findMethod(
 
 ToolCallback callback = MethodToolCallback.builder()
         .toolDefinition(ToolDefinitions.builder(method)
-                .description("Trả nội dung báo cáo theo mã")
+                .description("Return report content by ID")
                 .build())
         .toolMethod(method)
         .toolObject(new ExportTools())
@@ -220,9 +220,9 @@ ToolCallback callback = MethodToolCallback.builder()
         .build();
 ~~~
 
-Đối với callback tạo thủ công, phải đặt returnDirect vào ToolMetadata gắn trên builder. Chỉ tự dựng ToolDefinition với description có câu "trả thẳng" không làm cờ kỹ thuật bật lên.
+For manually constructed callbacks, `returnDirect` must be placed in `ToolMetadata` on the builder. Putting "return directly" in the `ToolDefinition` description alone does not flip the technical flag.
 
-### FunctionToolCallback khai báo programmatic
+### Programmatic `FunctionToolCallback`
 
 ~~~java
 public record ReportRequest(String reportId) {
@@ -230,7 +230,7 @@ public record ReportRequest(String reportId) {
 
 ToolCallback callback = FunctionToolCallback
         .builder("downloadReport", (ReportRequest r) -> "REPORT:" + r.reportId())
-        .description("Lấy nội dung báo cáo theo mã")
+        .description("Fetch report content by ID")
         .inputType(ReportRequest.class)
         .toolMetadata(ToolMetadata.builder()
                 .returnDirect(true)
@@ -238,61 +238,61 @@ ToolCallback callback = FunctionToolCallback
         .build();
 ~~~
 
-Các lớp ReportRequest, ExportTools là fixture minh họa. Khi chạy, nên kiểm tra callback.getToolMetadata().returnDirect() ngay sau khi tạo và trước khi đăng ký vào ChatClient. Đừng nhầm constructor FunctionToolCallback với method @Tool mà bạn từng đánh dấu trong source: hai callback là hai đối tượng khác nhau, metadata có thể khác.
+`ReportRequest` and `ExportTools` are illustrative fixtures. At runtime, verify `callback.getToolMetadata().returnDirect()` right after building and before registering with `ChatClient`. Do not confuse a `FunctionToolCallback` constructor with a `@Tool` method annotated elsewhere in source: they are separate callback objects whose metadata can differ.
 
-## 6. Bẫy quan trọng nhất: nhiều tool calls trong cùng một model response
+## 6. Biggest Trap: Multiple Tool Calls in the Same Model Response
 
-Spring AI xét returnDirect **trên cả nhóm tool calls được model yêu cầu trong cùng một lượt**, không quyết định độc lập theo từng tool call rồi kết thúc ngay khi gặp một tool direct.
+Spring AI evaluates `returnDirect` **across the entire batch of tool calls requested by the model in the same turn**, rather than deciding per individual call and stopping upon hitting one direct tool.
 
-Ví dụ model yêu cầu hai công cụ cùng lúc:
+Suppose the model requests two tools at once:
 
-| Tool call | returnDirect | Kết luận cho toàn nhóm |
+| Tool Call | `returnDirect` | Outcome for the Whole Batch |
 |---|---|---|
-| downloadReport | true | Chưa đủ để return direct |
-| getReportMetadata | false | Toàn nhóm không direct |
+| `downloadReport` | `true` | Not enough to return direct |
+| `getReportMetadata` | `false` | Entire batch is non-direct |
 
-Kết quả: hai tool calls được thực thi theo quy tắc của manager, các tool results được đưa lại mô hình và vòng lặp tiếp tục. Đây là hành vi **đúng thiết kế**, không phải annotation bị vô hiệu hóa.
+Result: both tool calls run per manager rules, tool results are returned to the model, and the loop continues. This is **intentional by design**, not the annotation breaking.
 
-### Quy tắc tổng hợp
+### Aggregation Rule
 
 ~~~text
-Nếu model trả 1 tool call:
-    returnDirect của nhóm = returnDirect của tool đó
+If the model returns 1 tool call:
+    batch returnDirect = that tool's returnDirect
 
-Nếu model trả N tool calls cùng một iteration:
-    returnDirect của nhóm = AND(returnDirect của mọi tool được gọi)
+If the model returns N tool calls in the same iteration:
+    batch returnDirect = AND(returnDirect of every called tool)
 
-Chỉ cần một tool có returnDirect = false:
-    returnDirect của nhóm = false
-    => tool results được đưa lại model
+Even a single tool with returnDirect = false:
+    batch returnDirect = false
+    => tool results are sent back to the model
 ~~~
 
-Đừng nhầm hai lượt model liên tiếp với một nhóm nhiều tool calls. Khi lượt đầu chứa một tool direct duy nhất và được thực thi, advisor dừng vòng. Ngược lại, nếu model trả ba tool trong **cùng một response**, toàn bộ ba metadata được xét chung.
+Do not confuse two consecutive model turns with a single batch of multiple tool calls. When turn 1 has a single direct tool and runs, the advisor stops the loop. Conversely, if the model emits three tools in **one response**, all three metadata flags are combined.
 
-### Cách khắc phục khi muốn một công cụ dừng vòng
+### How to Handle When You Want a Tool to Stop the Loop
 
-1. Nếu tất cả kết quả có thể trả nguyên vẹn cho caller, cân nhắc đặt returnDirect=true cho mọi tool của nhóm, sau khi xác định format của nhiều kết quả.
-2. Nếu một tool phụ chỉ phục vụ chuẩn bị dữ liệu, thiết kế một tool cấp use case thực hiện phần đọc/ghép cần thiết trong service và trả một result duy nhất.
-3. Nếu cần mô hình diễn giải kết quả tổng hợp, dùng returnDirect=false và để model tiếp tục; không ép returnDirect để đạt mục tiêu trái ngược.
-4. Nếu cần quy tắc dừng riêng (ví dụ dừng khi một tool cụ thể chạy thành công bất kể tool khác), đó là một **chính sách điều phối tùy chỉnh**, không phải hành vi mặc định của returnDirect. Khi thiết kế lại, phải xem xét side effect, giới hạn gọi và thứ tự thực thi.
+1. If all outputs can be returned verbatim to the caller, consider setting `returnDirect=true` on every tool in the group after defining the multi-result format.
+2. If an auxiliary tool only prepares data, design a use-case-level tool that performs the reads/joins in the service and returns one consolidated result.
+3. If the model must interpret the combined output, set `returnDirect=false` and let the model continue; do not force `returnDirect` toward contradictory goals.
+4. If you need a custom stop rule (e.g., stop when a specific tool succeeds regardless of other tools), that is a **custom orchestration policy**, not default `returnDirect` behavior. When redesigning, account for side effects, call limits, and execution order.
 
-Không nên sửa mô tả của tool thành "hãy chỉ gọi một công cụ" rồi coi đó là bảo đảm. Model có thể vẫn phát nhiều tool calls; quy tắc an toàn phải nằm ở ứng dụng và được test với dữ liệu response thực tế.
+Do not rewrite tool descriptions to say "please call only one tool at a time" and treat that as a guarantee. The model can still emit multiple tool calls; safety rules must live in the application and be tested against real response shapes.
 
-### Trường hợp batch có tool bị từ chối hoặc chờ xác nhận
+### Batches With Rejected or Confirmation-Pending Tools
 
-Trong Spring AI 2.1.0, requiresConfirmation là cơ chế riêng. Nếu một tool call trong nhóm cần người phê duyệt, ToolCallingManager sẽ tạm dừng cả nhóm trước khi thực thi. Sau khi resume, nếu có một tool bị từ chối thì kết quả không được return direct như nhóm đã được chấp thuận đầy đủ.
+In Spring AI 2.1.0, `requiresConfirmation` is a separate mechanism. If any tool call in a batch requires human approval, `ToolCallingManager` pauses the entire batch before executing. After resuming, if any tool was denied, the batch will not return direct as a fully approved batch would.
 
-Vì vậy:
+Therefore:
 
-- **Chưa chạy tool:** đừng dùng returnDirect để giải thích tại sao vòng lặp tạm dừng.
-- **Sau phê duyệt:** kiểm tra kết quả ToolExecutionResult.returnDirect() của lần thực thi sau resume.
-- **Sau từ chối:** xử lý thông điệp từ chối theo policy; không ép trả direct một kết quả chưa thực thi.
+- **Before tools run:** never use `returnDirect` to explain why the loop paused.
+- **After approval:** inspect `ToolExecutionResult.returnDirect()` on the post-resume execution.
+- **After denial:** handle the denial message per policy; never force a direct return of an unexecuted result.
 
-## 7. Kiểm tra ToolCallingAdvisor và chế độ execution
+## 7. Check `ToolCallingAdvisor` and Execution Mode
 
-Một tool có metadata đúng chỉ là điều kiện cần. Chương trình vẫn phải đi qua thành phần điều phối thực thi và kiểm tra flag.
+Having valid metadata on the tool is only a necessary condition. Execution must also flow through the orchestrator that checks the flag.
 
-### ChatClient mặc định
+### Default `ChatClient`
 
 ~~~java
 ChatClient chatClient = ChatClient.builder(chatModel)
@@ -300,44 +300,44 @@ ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 
 String result = chatClient.prompt()
-        .user("Lấy báo cáo R-100")
+        .user("Fetch report R-100")
         .call()
         .content();
 ~~~
 
-Theo thiết kế Spring AI 2.1.0, ChatClient mặc định tự đăng ký một ToolCallingAdvisor nếu không bị tắt hoặc thay thế. Khi callback có returnDirect=true và model gọi duy nhất callback đó trong lượt, ToolCallingAdvisor thực thi, kiểm tra ToolExecutionResult.returnDirect(), dừng vòng và trả kết quả tool làm nội dung generation của ChatResponse.
+By Spring AI 2.1.0 design, `ChatClient` auto-registers `ToolCallingAdvisor` unless disabled or replaced. When the callback has `returnDirect=true` and the model invokes only that callback in the turn, `ToolCallingAdvisor` executes it, checks `ToolExecutionResult.returnDirect()`, stops the loop, and returns the tool output as the `ChatResponse` generation content.
 
-Điều này **không** có nghĩa String result được đưa thẳng qua network đến browser. Controller, SSE adapter, DTO mapper hoặc frontend có thể vẫn sửa, encode, trim hoặc bỏ qua field. Khi debug, phân biệt kết quả ở ChatClient với kết quả người dùng nhìn thấy.
+This **does not** mean the `String` result travels untouched over the network to a browser. Controllers, SSE adapters, DTO mappers, or frontends may still alter, encode, trim, or omit fields. When debugging, separate what `ChatClient` returns from what the end user sees.
 
-### Kiểm tra có ToolAdvisor tùy chỉnh không
+### Check for a Custom `ToolAdvisor`
 
-Spring AI 2.x có quy tắc mỗi advisor chain chỉ chứa một ToolAdvisor. Nếu ứng dụng dùng custom ToolAdvisor, ToolSearchToolCallingAdvisor hoặc subclass ToolCallingAdvisor, hãy kiểm tra chính implementation đang chạy:
+Spring AI 2.x enforces a rule of one `ToolAdvisor` per advisor chain. If the application uses a custom `ToolAdvisor`, `ToolSearchToolCallingAdvisor`, or a `ToolCallingAdvisor` subclass, inspect the exact implementation running:
 
-- Nó có gọi ToolCallingManager.executeToolCalls hay không?
-- Nó có kiểm tra ToolExecutionResult.returnDirect() trước lượt model tiếp theo không?
-- Có hook doBeforeCall/doAfterCall hoặc doFinalizeLoop biến đổi response không?
-- Có advisor ngoài vòng loop sửa final ChatClientResponse không?
-- Có một cấu hình đang tắt auto-registration hoặc thay bằng vòng điều phối khác không?
+- Does it call `ToolCallingManager.executeToolCalls`?
+- Does it check `ToolExecutionResult.returnDirect()` before the next model round?
+- Do `doBeforeCall`/`doAfterCall` or `doFinalizeLoop` hooks transform the response?
+- Does an advisor outside the loop modify the final `ChatClientResponse`?
+- Does a setting disable auto-registration or swap in a different orchestration loop?
 
-Khi custom loop cố tình bỏ qua returnDirect, đổi annotation ở method không thể sửa lỗi. Phải chỉnh policy tại nơi tiêu thụ ToolExecutionResult.
+When a custom loop intentionally ignores `returnDirect`, changing the method annotation cannot fix it. Adjust the policy where `ToolExecutionResult` is consumed.
 
-### Một lời gọi Java trực tiếp không kích hoạt returnDirect
+### A Direct Java Call Does Not Trigger `returnDirect`
 
 ~~~java
 String raw = reportTools.fetchReport("R-100");
 ~~~
 
-Dòng này chỉ là lời gọi Java. Annotation @Tool không can thiệp vào control flow của Java. Tương tự:
+This line is just a Java method invocation. The `@Tool` annotation does not intercept normal Java control flow. Similarly:
 
 ~~~java
 String raw = callback.call("{\"reportId\":\"R-100\"}");
 ~~~
 
-Đây là thực thi ToolCallback trực tiếp, trả một String. Nó không có vòng lặp model để dừng. Test loại này rất tốt để xác minh result conversion, nhưng không chứng minh ToolCallingAdvisor xử lý returnDirect đúng.
+This is direct `ToolCallback` execution returning a `String`. There is no model loop to terminate. Such tests are great for verifying result conversion, yet they do not prove `ToolCallingAdvisor` honors `returnDirect`.
 
-## 8. Khi tự điều phối bằng ChatModel, phải kiểm tra ToolExecutionResult
+## 8. When Orchestrating `ChatModel` Manually, Check `ToolExecutionResult`
 
-Trong Spring AI 2.1.0, ChatModel.call(prompt) không tự thực thi tool. Ứng dụng có thể tự xây vòng lặp; chính vòng lặp này phải tôn trọng returnDirect:
+In Spring AI 2.1.0, `ChatModel.call(prompt)` does not execute tools automatically. An application can write its own loop; that loop itself must honor `returnDirect`:
 
 ~~~java
 ChatModel model = ...;
@@ -348,7 +348,7 @@ ChatOptions options = ToolCallingChatOptions.builder()
         .toolCallbacks(callbacks)
         .build();
 
-Prompt prompt = new Prompt("Lấy báo cáo R-100", options);
+Prompt prompt = new Prompt("Fetch report R-100", options);
 ChatResponse response = model.call(prompt);
 
 while (response != null && response.hasToolCalls()) {
@@ -356,7 +356,7 @@ while (response != null && response.hasToolCalls()) {
             manager.executeToolCalls(prompt, response);
 
     if (execution.returnDirect()) {
-        // Không gọi model lần nữa. Chuyển các result sang caller.
+        // Do not call the model again. Return results directly to caller.
         List<Generation> directGenerations =
                 ToolExecutionResult.buildGenerations(execution);
         return new ChatResponse(directGenerations);
@@ -369,48 +369,48 @@ while (response != null && response.hasToolCalls()) {
 return response;
 ~~~
 
-Các biến model, manager và return được viết như phần thân của một service method trả ChatResponse. Điểm mấu chốt là **kiểm tra execution.returnDirect() ngay sau executeToolCalls và trước khi tạo request model mới**.
+`model`, `manager`, and `return` are shown as the body of a service method returning `ChatResponse`. The key step is **checking `execution.returnDirect()` right after `executeToolCalls` and before building a new model request**.
 
-### Ví dụ sai: luôn gọi model sau tool
+### Wrong Example: Always Calling the Model After Tools
 
 ~~~java
 while (response.hasToolCalls()) {
     ToolExecutionResult execution =
             manager.executeToolCalls(prompt, response);
 
-    // Sai: bỏ qua execution.returnDirect()
+    // Wrong: ignores execution.returnDirect()
     prompt = new Prompt(execution.conversationHistory(), options);
     response = model.call(prompt);
 }
 ~~~
 
-Ở đây mọi tool result, kể cả direct, đều quay lại model vì code ứng dụng tự làm thế. Thêm @Tool(returnDirect=true) không thay đổi vòng while này.
+Here every tool result—even direct ones—goes back to the model because application code unconditionally loops. Adding `@Tool(returnDirect=true)` does not alter this `while` loop.
 
-### Đừng chỉ return conversationHistory rồi tưởng đã trả final text
+### Do Not Return `conversationHistory` Assuming It Is Final Text
 
-ToolExecutionResult.conversationHistory() là danh sách messages gồm hội thoại và tool responses. Nó không tự là HTTP response body hoặc String dành cho người dùng. Khi muốn trả dạng ChatResponse, Spring AI có ToolExecutionResult.buildGenerations(execution) giúp chuyển tool results thành generations.
+`ToolExecutionResult.conversationHistory()` is a list of messages including dialogue and tool responses. It is not automatically an HTTP response body or user-facing `String`. When returning a `ChatResponse`, Spring AI provides `ToolExecutionResult.buildGenerations(execution)` to turn tool results into generations.
 
-Nếu API ngoài cần DTO riêng, hãy định nghĩa rõ cách lấy nội dung cần trả từ các tool results đã được xác thực và được phép. Đừng chỉ lấy message cuối rồi ép thành String khi một batch có thể chứa nhiều kết quả, hoặc khi response còn metadata quan trọng như tool-call ID.
+If an external API needs a dedicated DTO, define explicitly how to extract authorized, validated content from the tool results. Never just grab the last message and force it into a `String` when a batch may contain multiple outputs or carry essential metadata such as tool-call IDs.
 
-### Với ChatClient đã tắt auto ToolAdvisor
+### With `ChatClient` When Auto `ToolAdvisor` Is Off
 
-Nếu dùng ChatClient nhưng tự quản lý tool execution bằng AdvisorParams.toolCallingAdvisorAutoRegister(false), áp dụng cùng nguyên tắc:
+If using `ChatClient` while managing tool execution yourself via `AdvisorParams.toolCallingAdvisorAutoRegister(false)`, apply the same rules:
 
-1. Lấy ChatClientResponse hoặc ChatResponse đầy đủ để kiểm tra hasToolCalls.
-2. Truyền Prompt tương ứng và response đó cho ToolCallingManager.
-3. Nếu ToolExecutionResult.returnDirect() true thì kết thúc và trả trực tiếp.
-4. Chỉ khi false mới ghép conversationHistory vào prompt lượt tiếp theo.
+1. Inspect the full `ChatClientResponse` or `ChatResponse` for `hasToolCalls`.
+2. Pass the matching `Prompt` and response to `ToolCallingManager`.
+3. If `ToolExecutionResult.returnDirect()` is `true`, stop and return directly.
+4. Only when `false`, pass `conversationHistory` into the next turn's prompt.
 
-Không gọi lại một prompt mới thiếu lịch sử tool calls hoặc không mang tool callbacks cần thiết, vì provider có thể từ chối hoặc model không nhìn thấy kết quả đã thực thi.
+Never issue a follow-up prompt missing tool-call history or lacking the needed tool callbacks, as the provider may reject it or the model will miss the executed results.
 
-## 9. Return direct và định dạng kết quả
+## 9. Return Direct and Result Formatting
 
-Kết quả tool luôn được ToolCallResultConverter chuyển thành String cho giao thức tool calling. Converter mặc định dựa vào Jackson để serialize Java result. Điều này có hai hệ quả:
+Tool outputs are always converted to a `String` for the tool-calling protocol by `ToolCallResultConverter`. The default converter relies on Jackson to serialize Java results. This has two consequences:
 
-- Nếu tool trả DTO, caller có thể nhìn thấy JSON result thay vì một câu trả lời văn xuôi.
-- Nếu tool trả String hoặc một format tùy chỉnh, cần kiểm tra output thực tế ở callback boundary; đừng đoán dấu ngoặc kép, escape sequence hay whitespace từ kiểu Java trả về.
+- If a tool returns a DTO, the caller may see a raw JSON result instead of natural-language prose.
+- If a tool returns a `String` or custom format, inspect the actual output at the callback boundary; do not guess quotes, escape sequences, or whitespace from the Java return type.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record ReportPayload(
@@ -420,57 +420,57 @@ public record ReportPayload(
 }
 
 @Tool(
-        description = "Trả dữ liệu báo cáo để client hiển thị",
+        description = "Return report data for client display",
         returnDirect = true)
 ReportPayload getReport(String reportId) {
     return reportService.readAuthorized(reportId);
 }
 ~~~
 
-Đặt returnDirect không tự biến ReportPayload thành Markdown hay một summary bằng tiếng Việt. Nó trả tool result đã serialize, theo converter đang cấu hình. Nếu UI cần JSON có schema ổn định, hãy thiết kế DTO và kiểm thử converter; nếu UI cần văn bản đọc được, trả String đã format hoặc đặt custom ToolCallResultConverter phù hợp.
+Setting `returnDirect` does not automatically turn `ReportPayload` into Markdown or a localized summary. It returns the serialized tool result produced by the configured converter. If the UI expects JSON with a stable schema, design the DTO and test the converter; if the UI expects readable prose, return a formatted `String` or configure an appropriate custom `ToolCallResultConverter`.
 
-### Đừng sửa returnDirect để giải quyết lỗi serialization
+### Do Not Toggle `returnDirect` to Fix Serialization Bugs
 
-Nếu tool result "trông như" sai định dạng, kiểm tra:
+If a tool result "looks" malformed, inspect:
 
-1. Return type của method/Function callback.
-2. ToolCallResultConverter hiện được dùng.
-3. Giá trị callback.call(json) thực tế.
-4. ChatResponse generation content sau ToolCallingAdvisor.
-5. API/controller có serialize hoặc wrap kết quả thêm lần nữa không.
+1. The method or `Function` callback return type.
+2. The active `ToolCallResultConverter`.
+3. The actual `callback.call(json)` output.
+4. The `ChatResponse` generation content after `ToolCallingAdvisor`.
+5. Whether an API/controller serializes or wraps the result a second time.
 
-Ví dụ controller có thể trả:
+For example, a controller might return:
 
 ~~~java
 return Map.of("answer", chatClient.prompt().user(question)
         .call().content());
 ~~~
 
-HTTP response khi ấy là JSON có field answer, dù ChatClient đã return direct. Đây là định dạng response của ứng dụng, không phải lỗi của Spring AI.
+The HTTP response is then JSON with an `answer` field, even though `ChatClient` returned direct. That is application response formatting, not a Spring AI bug.
 
-### Return direct không đồng nghĩa "không còn token"
+### Return Direct Does Not Mean "Zero Tokens"
 
-Model vẫn phải được gọi **ít nhất một lượt** để quyết định tool nào cần dùng và tạo arguments. ReturnDirect tránh lần model continuation **sau** tool execution khi đủ điều kiện, chứ không tránh model call đầu tiên. Nếu thấy vẫn có một model request trước tool, đó là hành vi bình thường.
+The model must still be invoked **at least once** to choose the tool and generate arguments. `returnDirect` skips the model continuation **after** tool execution when eligible—not the initial model call. Seeing one model request before the tool executes is completely normal.
 
-## 10. Streaming: kiểm tra đúng kết quả cuối, không chỉ các chunk
+## 10. Streaming: Inspect the Final Aggregated Result, Not Just Raw Chunks
 
-Trong ChatClient streaming, ToolCallingAdvisor cũng hỗ trợ returnDirect. Nhưng kết quả stream gồm nhiều ChatResponse chunks, còn provider có thể stream từng phần arguments trước khi tool call hoàn chỉnh xuất hiện.
+In `ChatClient` streaming, `ToolCallingAdvisor` also supports `returnDirect`. However, streams emit multiple `ChatResponse` chunks, and providers may stream argument fragments before a complete tool call exists.
 
-Một số lỗi quan sát thường gặp:
+Common observation pitfalls:
 
-| Hiện tượng | Giải thích |
+| Symptom | Explanation |
 |---|---|
-| UI không thấy tool-call chunk trung gian | ToolCallingAdvisor có thể lọc chunk tool call khỏi stream trả về caller; advisor bên trong loop mới quan sát từng iteration |
-| UI thấy arguments từng mảnh rồi hiểu nhầm đã thực thi | Partial ToolCallPart không phải tool call hoàn chỉnh; manager chỉ xử lý call đã hoàn thiện |
-| Stream bị hủy trước kết quả tool | Cancellation có thể ngăn subscriber nhận final generation |
-| Tool chạy nhưng frontend không hiển thị trực tiếp | SSE mapper chỉ forward text hoặc bỏ qua loại chunk mang kết quả |
-| Model call count khó xác định | Một user turn có thể có nhiều model iterations; phải ghi theo iteration và theo tool call |
+| UI sees no intermediate tool-call chunks | `ToolCallingAdvisor` may filter tool-call chunks from the caller stream; an advisor inside the loop sees each iteration |
+| UI sees partial arguments and assumes execution happened | Partial `ToolCallPart` is not a complete tool call; manager processes only completed calls |
+| Stream cancels before tool result | Cancellation can prevent subscribers from receiving the final generation |
+| Tool runs yet frontend shows nothing directly | SSE mapper forwards only text or skips the chunk type carrying the result |
+| Model call count is unclear | One user turn can span multiple model iterations; log per iteration and per tool call |
 
-Khi debug, thử trước bằng blocking path:
+When debugging, try the blocking path first:
 
 ~~~java
 ChatResponse response = chatClient.prompt()
-        .user("Lấy báo cáo R-100")
+        .user("Fetch report R-100")
         .tools(new ReportTools())
         .call()
         .chatResponse();
@@ -478,13 +478,13 @@ ChatResponse response = chatClient.prompt()
 System.out.println(response.getResult().getOutput().getText());
 ~~~
 
-Nếu blocking path trả kết quả tool đúng và không có model continuation nhưng stream/UI sai, vấn đề có thể thuộc tầng streaming aggregator, subscriber hoặc response transformation, không phải @Tool metadata.
+If the blocking path returns the exact tool output without model continuation while streaming/UI misbehaves, the bug likely lives in the streaming aggregator, subscriber, or response transformer rather than `@Tool` metadata.
 
-Với streaming:
+With streaming:
 
 ~~~java
 Flux<ChatResponse> chunks = chatClient.prompt()
-        .user("Lấy báo cáo R-100")
+        .user("Fetch report R-100")
         .tools(new ReportTools())
         .stream()
         .chatResponse();
@@ -492,77 +492,77 @@ Flux<ChatResponse> chunks = chatClient.prompt()
 return chunks;
 ~~~
 
-Đây là đoạn bên trong một controller/service trả Flux. Khi UI chỉ cần text có thể dùng stream().content(), nhưng khi chẩn đoán hãy kiểm tra ChatResponse đầy đủ để không bỏ mất finish reason, tool-call parts hoặc metadata liên quan.
+This snippet lives inside a controller/service returning a `Flux`. When the UI needs only text, `stream().content()` works, yet during diagnostics inspect full `ChatResponse` objects so you do not miss finish reasons, tool-call parts, or related metadata.
 
-### Streaming thủ công cần tổng hợp trước khi kiểm tra returnDirect
+### Manual Streaming Must Aggregate Before Checking `returnDirect`
 
-Nếu tự điều phối ChatModel.stream hoặc ChatClient.stream đã tắt ToolAdvisor, không kiểm tra hasToolCalls trên từng chunk rời rạc. Trong Spring AI 2.1.0, ChatClientMessageAggregator / MessageAggregator giúp tổng hợp response một iteration rồi mới gọi ToolCallingManager. Sau manager.executeToolCalls, phải kiểm tra returnDirect như blocking path trước khi tạo stream model tiếp.
+If orchestrating `ChatModel.stream` or `ChatClient.stream` with `ToolAdvisor` disabled, never check `hasToolCalls` on individual chunks. In Spring AI 2.1.0, `ChatClientMessageAggregator` / `MessageAggregator` aggregates an iteration's response before invoking `ToolCallingManager`. After `manager.executeToolCalls`, check `returnDirect` just like the blocking path before starting another model stream.
 
-Không gọi callback dựa trên fragment JSON arguments chưa đầy đủ. Một ToolCallPart partial có thể thiếu id, name hoặc phần cuối của JSON; thực thi sớm có thể tạo side effect sai hoặc trùng.
+Never execute callbacks from incomplete JSON argument fragments. A partial `ToolCallPart` may lack an ID, name, or closing JSON braces; executing early can cause erroneous or duplicate side effects.
 
-### Return direct không đảm bảo client vẫn kết nối
+### Return Direct Does Not Guarantee the Client Is Still Connected
 
-Một tool có thể bắt đầu trước khi SSE subscriber bị hủy. Do đó:
+A tool may start running before an SSE subscriber cancels. Therefore:
 
-- Hủy subscription không đồng nghĩa tool đã rollback.
-- Direct result không tự hủy transaction hoặc gọi compensation.
-- Nếu tool tạo side effect, application service cần idempotency, operation state và khả năng truy vấn lại.
-- Với thao tác cần chạy sau khi client disconnect, dùng durable job/workflow rồi trả operation ID thay vì giữ tool execution gắn chặt với SSE connection.
+- Cancelling a subscription does not roll back a tool.
+- Returning direct does not automatically abort transactions or trigger compensation.
+- If a tool causes side effects, the application service needs idempotency, operation state, and status lookup.
+- For work that must finish after client disconnect, run a durable job/workflow and return an operation ID instead of coupling tool execution to the SSE connection.
 
-## 11. Những khác biệt giữa các phiên bản Spring AI
+## 11. Differences Across Spring AI Versions
 
-Spring AI 1.x và 2.x không dùng cùng cơ chế điều phối. Đọc nhầm tài liệu có thể dẫn đến cấu hình "đúng" nhưng không có tác dụng.
+Spring AI 1.x and 2.x use different orchestration mechanisms. Reading mismatched documentation can lead to "valid" configuration that does nothing.
 
-| Phiên bản | Ai quản lý tool loop mặc định? | Điểm kiểm tra returnDirect |
+| Version | Who Owns the Default Tool Loop? | Where to Check `returnDirect` |
 |---|---|---|
-| Spring AI 1.x | Vòng tool execution nội bộ ChatModel theo options của phiên bản | ToolCallback metadata và manager/model internal execution behavior |
-| Spring AI 2.0/2.1 | ToolCallingAdvisor trong ChatClient | ToolMetadata → ToolExecutionResult.returnDirect → ToolCallingAdvisor |
-| Spring AI 2.x dùng ChatModel trực tiếp | Ứng dụng phải tự điều phối | Chính vòng lặp tự viết phải kiểm tra execution.returnDirect |
+| Spring AI 1.x | Internal `ChatModel` tool execution loop per version options | `ToolCallback` metadata and manager/model internal execution behavior |
+| Spring AI 2.0/2.1 | `ToolCallingAdvisor` inside `ChatClient` | `ToolMetadata` → `ToolExecutionResult.returnDirect` → `ToolCallingAdvisor` |
+| Spring AI 2.x using direct `ChatModel` | Application must orchestrate itself | Your custom loop must check `execution.returnDirect` |
 
-Trong 1.x, có thể gặp ví dụ dùng internalToolExecutionEnabled(false) để tắt auto tool execution. Trong 2.x, per-ChatModel internal execution loop đã bị loại bỏ; không lấy flag cũ làm giải pháp cho lỗi returnDirect của ToolCallingAdvisor.
+In 1.x, you may encounter examples using `internalToolExecutionEnabled(false)` to turn off auto tool execution. In 2.x, the per-`ChatModel` internal execution loop was removed; do not treat that old flag as a fix for `ToolCallingAdvisor`'s `returnDirect`.
 
-Kiểm tra phiên bản thực sự qua dependency management của dự án và tài liệu tương ứng. Với Spring AI 2.1.0, xem cả API returnDirect, requiresConfirmation và hỗ trợ batch. Nếu cần so sánh giữa bản 1.0, 1.1, 2.0 và 2.1, hãy dùng test thực tế theo từng bản thay vì giả định một property hoạt động giống nhau.
+Confirm your actual version via dependency management and matching docs. For Spring AI 2.1.0, review `returnDirect`, `requiresConfirmation`, and batch support together. When comparing 1.0, 1.1, 2.0, and 2.1, run version-specific tests rather than assuming a property behaves identically.
 
-## 12. Chẩn đoán nhanh theo chuỗi bằng chứng
+## 12. Quick Evidence-Chain Diagnosis
 
-Thay vì thay đổi nhiều thứ cùng lúc, thu thập bằng chứng theo thứ tự:
+Instead of changing multiple things at once, gather evidence in sequence:
 
 ~~~mermaid
 flowchart TD
-    A[Tool không return direct như mong đợi] --> B{Tool callback có thực sự chạy?}
-    B -- Không --> C[Kiểm tra model tool call, ChatModel vs ChatClient, ToolAdvisor]
-    B -- Có --> D{Callback runtime returnDirect = true?}
-    D -- Không --> E[Kiểm tra annotation, factory, Function callback, wrapper]
-    D -- Có --> F{Batch có hơn một tool call?}
-    F -- Có --> G{Tất cả tool có returnDirect=true?}
-    G -- Không --> H[Đúng hành vi: gửi cả batch cho model]
-    G -- Có --> I[Kiểm tra ToolExecutionResult.returnDirect]
-    F -- Không --> I
+    A[Tool does not return direct as expected] --> B{Did tool callback actually run?}
+    B -- No --> C[Check model tool call, ChatModel vs ChatClient, ToolAdvisor]
+    B -- Yes --> D{Runtime callback returnDirect = true?}
+    D -- No --> E[Check annotation, factory, Function callback, wrapper]
+    D -- Yes --> F{Batch has more than one tool call?}
+    F -- Yes --> G{Do all tools have returnDirect=true?}
+    G -- No --> H[Expected behavior: whole batch sent to model]
+    G -- Yes --> I[Check ToolExecutionResult.returnDirect]
+    F -- No --> I
     I --> J{execution.returnDirect true?}
-    J -- Không --> K[Kiểm tra confirmation, error, custom manager, policy]
-    J -- Có --> L{Có gọi model thêm?}
-    L -- Có --> M[Manual loop/custom advisor bỏ qua flag]
-    L -- Không --> N[Kiểm tra result converter, ChatResponse, stream/UI mapping]
+    J -- No --> K[Check confirmation, error, custom manager, policy]
+    J -- Yes --> L{Was model called again?}
+    L -- Yes --> M[Manual loop/custom advisor ignored flag]
+    L -- No --> N[Check result converter, ChatResponse, stream/UI mapping]
 ~~~
 
-Checklist bằng chứng tối thiểu của một lần lỗi:
+Minimum evidence checklist for a failure:
 
-1. Spring AI version chính xác.
-2. Đường vào ChatClient.call(), ChatClient.stream() hay ChatModel.call()/stream().
-3. Có hay không ToolCallingAdvisor/ToolSearchToolCallingAdvisor/custom ToolAdvisor.
-4. Tool names được offer cho model trong request.
-5. Model trả bao nhiêu tool calls trong cùng response.
-6. getToolMetadata().returnDirect() của từng callback thực tế.
-7. ToolCallingManager có thực thi từng call thành công không.
-8. ToolExecutionResult.returnDirect() ở manager boundary.
-9. Số lượt model call trước và sau execution.
-10. Raw tool result String, ChatResponse generation text và HTTP/SSE payload cuối.
+1. Exact Spring AI version.
+2. Entry point: `ChatClient.call()`, `ChatClient.stream()`, or `ChatModel.call()/stream()`.
+3. Presence of `ToolCallingAdvisor`, `ToolSearchToolCallingAdvisor`, or a custom `ToolAdvisor`.
+4. Tool names offered to the model in the request.
+5. How many tool calls the model returned in the same response.
+6. `getToolMetadata().returnDirect()` on each actual runtime callback.
+7. Whether `ToolCallingManager` executed each call successfully.
+8. `ToolExecutionResult.returnDirect()` at the manager boundary.
+9. Model call count before and after execution.
+10. Raw tool result `String`, `ChatResponse` generation text, and final HTTP/SSE payload.
 
-Chỉ cần một dấu vết bị thiếu ở bước nào, hãy thu hẹp tìm kiếm ở bước đó trước. Ví dụ callback metadata=false thì chưa cần điều tra streaming. Nếu execution.returnDirect=true nhưng code tự gọi model tiếp, không cần sửa annotation.
+Whenever evidence is missing or fails at one step, narrow the search there first. For instance, if callback metadata is `false`, do not investigate streaming yet. If `execution.returnDirect` is `true` while code calls the model again, do not tweak annotations.
 
-## 13. Kiểm thử trực tiếp để loại trừ lỗi metadata
+## 13. Direct Unit Tests to Rule Out Metadata Bugs
 
-Test đầu tiên không cần mô hình thật. Tạo ToolCallback từ fixture có @Tool và kiểm tra metadata:
+The first test needs no live model. Build `ToolCallback` instances from a `@Tool` fixture and assert metadata:
 
 ~~~java
 class ReturnDirectToolTest {
@@ -585,11 +585,11 @@ class ReturnDirectToolTest {
 }
 ~~~
 
-Ví dụ dùng JUnit Jupiter và AssertJ; các import tương ứng phải được thêm vào file test thực tế. Assertion về callback.call chỉ chứng minh method/result converter hoạt động, **không tự chứng minh model loop đã dừng**.
+This example uses JUnit Jupiter and AssertJ; add the corresponding imports in real test files. Asserting `callback.call` only proves the method and result converter work—it **does not prove the model loop stopped**.
 
-### Kiểm thử toàn nhóm tool calls bằng manager
+### Testing a Multi-Tool Batch With the Manager
 
-Một test deterministic có thể tạo ChatResponse giả với hai tool calls. Dùng ToolCallingManager thật với callbacks của fixture, không cần ChatModel:
+A deterministic test can build a fake `ChatResponse` with two tool calls. Use a real `ToolCallingManager` with fixture callbacks, without any `ChatModel`:
 
 ~~~java
 class BatchTools {
@@ -613,7 +613,7 @@ void mixedBatchMustContinueToModel() {
             .toolCallbacks(tools)
             .build();
 
-    Prompt prompt = new Prompt("Lấy báo cáo và metadata", options);
+    Prompt prompt = new Prompt("Fetch report and metadata", options);
 
     AssistantMessage toolCalls = AssistantMessage.builder()
             .toolCalls(List.of(
@@ -634,11 +634,11 @@ void mixedBatchMustContinueToModel() {
 }
 ~~~
 
-Ở đây getReport có returnDirect=true nhưng getMetadata mặc định false. Vì vậy manager phải trả returnDirect=false cho toàn nhóm. Một test khác đặt @Tool(returnDirect=true) cho cả hai method và kiểm tra executed.returnDirect() là true.
+Here `getReport` has `returnDirect=true`, while `getMetadata` defaults to `false`. Therefore the manager must return `returnDirect=false` for the entire batch. A companion test marks both methods `@Tool(returnDirect=true)` and asserts `executed.returnDirect()` is `true`.
 
-Để test thực tế không phụ thuộc vào provider, tạo các assistant tool call messages bằng constructor của đúng version đang dùng. Bản 2.1.0 sử dụng AssistantMessage.ToolCall(id, type, name, arguments), với type thường là function.
+To keep tests independent of providers, construct assistant tool-call messages using the constructor for your exact version. Spring AI 2.1.0 uses `AssistantMessage.ToolCall(id, type, name, arguments)`, typically with type `function`.
 
-### Kiểm thử trường hợp một tool direct duy nhất
+### Testing a Single Direct Tool
 
 ~~~java
 @Test
@@ -648,7 +648,7 @@ void aSingleDirectToolReturnsDirect() {
     ChatOptions options = ToolCallingChatOptions.builder()
             .toolCallbacks(tools)
             .build();
-    Prompt prompt = new Prompt("Lấy báo cáo R-100", options);
+    Prompt prompt = new Prompt("Fetch report R-100", options);
 
     AssistantMessage oneCall = AssistantMessage.builder()
             .toolCalls(List.of(new AssistantMessage.ToolCall(
@@ -669,20 +669,20 @@ void aSingleDirectToolReturnsDirect() {
 }
 ~~~
 
-Test này chứng minh manager thực thi callback và tính đúng direct flag. Nó vẫn chưa chứng minh ChatClient/Advisor dừng gọi model; để có bằng chứng cuối, thêm integration test dùng scripted/fake ChatModel và đếm số lượt gọi.
+This test proves the manager runs the callback and computes the direct flag accurately. It still does not prove `ChatClient`/Advisor stops calling the model; for final proof, add an integration test using a scripted/fake `ChatModel` and count invocations.
 
-## 14. Integration test: đếm lượt model call
+## 14. Integration Test: Count Model Calls
 
-Đặt một fake ChatModel có kịch bản:
+Configure a scripted fake `ChatModel`:
 
-- **Call thứ nhất:** trả AssistantMessage chứa một tool call fetchReport.
-- **Call thứ hai (nếu xảy ra):** trả một câu "MODEL CONTINUED".
+- **First call:** returns an `AssistantMessage` containing one `fetchReport` tool call.
+- **Second call (if reached):** returns `"MODEL CONTINUED"`.
 
-Chạy ChatClient với ToolCallingAdvisor và ReportTools:
+Run `ChatClient` with `ToolCallingAdvisor` and `ReportTools`:
 
 ~~~java
 String answer = ChatClient.create(scriptedChatModel)
-        .prompt("Lấy báo cáo R-100")
+        .prompt("Fetch report R-100")
         .tools(new ReportTools())
         .call()
         .content();
@@ -691,59 +691,59 @@ assertThat(scriptedChatModel.callCount()).isEqualTo(1);
 assertThat(answer).contains("REPORT:R-100");
 ~~~
 
-Ở đây scriptedChatModel là fake do test tự triển khai, trả lời theo thứ tự đã định, không phải một class mặc định có sẵn với tên này trong Spring AI. Để test đáng tin:
+`scriptedChatModel` is a custom test fake returning scripted responses in sequence, not a built-in Spring AI class of that name. For reliable tests:
 
-1. Fake luôn phát tool call ở lượt đầu, không để model thực tự quyết định.
-2. Ghi nhận mỗi lần phương thức ChatModel.call được gọi.
-3. Nếu returnDirect=true và chỉ có một tool call, call count phải là 1.
-4. Đổi tool flag thành false rồi chạy lại: model continuation có thể khiến call count thành 2 và câu trả lời cuối là MODEL CONTINUED.
-5. Thêm một tool non-direct vào batch: cũng phải chạy lượt model thứ hai.
-6. Test cả ChatClient.call và ChatClient.stream nếu ứng dụng hỗ trợ streaming.
+1. Always have the fake emit the tool call on round 1 rather than letting a live model decide.
+2. Record every invocation of `ChatModel.call`.
+3. When `returnDirect=true` with one tool call, call count must equal 1.
+4. Flip the tool flag to `false` and re-run: model continuation should produce call count 2 and final answer `MODEL CONTINUED`.
+5. Add a non-direct tool to the batch: it must also trigger the second model round.
+6. Test both `ChatClient.call` and `ChatClient.stream` if your app supports streaming.
 
-Nếu không dùng fake ChatModel, có thể dùng Mockito với Answer trả ChatResponse lần một/lần hai, nhưng cần stub đúng API của ChatModel trên phiên bản dự án. Không dùng model provider thật cho test đếm vòng vì provider có thể chọn không gọi tool và làm kết quả không ổn định.
+Instead of a custom fake `ChatModel`, you can use Mockito with an `Answer` returning the first and second `ChatResponse`, stubbing the exact `ChatModel` API for your project version. Never rely on a live model provider for round-counting tests, as the provider might skip the tool call and make tests flaky.
 
-## 15. Lỗi, confirmation và side effect có thể che triệu chứng
+## 15. Errors, Confirmation, and Side Effects Can Mask Symptoms
 
-### Tool exception không tương đương với tool result hợp lệ
+### A Tool Exception Is Not a Valid Tool Result
 
-ToolCallback có thể ném ToolExecutionException hoặc lỗi parse JSON. ToolExecutionExceptionProcessor ở ToolCallingManager quyết định ném lỗi ra caller hay đưa thông báo lỗi vào tool response để model xử lý. Vì vậy việc có thêm model call sau lỗi chưa chắc là returnDirect bị bỏ qua; trước hết xác minh callback có thực sự trả kết quả thành công hay không.
+A `ToolCallback` can throw `ToolExecutionException` or fail JSON parsing. `ToolExecutionExceptionProcessor` in `ToolCallingManager` decides whether to throw out to the caller or place the error into a tool response for the model to handle. Thus, seeing another model call after a failure does not necessarily mean `returnDirect` was ignored; verify first whether the callback actually succeeded.
 
-Không bật returnDirect để che lỗi nghiệp vụ; không trả câu "SUCCESS" chỉ vì framework mong một String. Với tool có side effect, cần lưu operation state và idempotency để chống chạy lại sau timeout.
+Never enable `returnDirect` to hide business errors, and never return `"SUCCESS"` merely because the framework expects a `String`. For tools with side effects, store operation state and enforce idempotency to prevent duplicate runs after timeouts.
 
-### requiresConfirmation chạy trước callback
+### `requiresConfirmation` Runs Before the Callback
 
-Khi một tool yêu cầu confirmation, ToolCallingManager có thể tạm dừng cả batch để người dùng phê duyệt. Trong trạng thái đang chờ, không có tool result để return direct. Nếu ứng dụng chỉ dùng .call().content(), phản hồi tạm dừng có thể rỗng hoặc không đủ dữ liệu. Dùng .call().chatResponse() và ToolCallDecisions.awaitingDecision(response) để xác định trạng thái chờ phê duyệt.
+When a tool requires confirmation, `ToolCallingManager` can pause the entire batch for user approval. While paused, there is no tool result to return direct. If the app calls only `.call().content()`, the paused reply may appear empty or incomplete. Use `.call().chatResponse()` and `ToolCallDecisions.awaitingDecision(response)` to detect pending approval.
 
-Sau khi resume với đủ quyết định hợp lệ, chính ToolExecutionResult của batch đã được phê duyệt mới quyết định có return direct hay không. Một tool bị từ chối làm nhóm không return direct theo quy tắc của Spring AI 2.1.0.
+Once resumed with valid decisions, the `ToolExecutionResult` of the approved batch determines whether to return direct. A denied tool keeps the batch from returning direct under Spring AI 2.1.0 rules.
 
-### Return direct không bỏ qua security
+### Return Direct Does Not Bypass Security
 
-ReturnDirect không là shortcut cho authorization, confirmation, validation, quota hoặc audit. Tương tự, bypass model continuation có thể khiến kết quả thô được đưa thẳng đến API caller; hãy giới hạn dữ liệu nhạy cảm và kiểm tra quyền trước khi tool chạy.
+`returnDirect` is not a shortcut around authorization, confirmation, validation, quotas, or audits. Moreover, bypassing model continuation can pass raw outputs straight to the API caller; sanitize sensitive data and enforce permissions before running the tool.
 
-Nếu tool trả HTML, Markdown hoặc URL do bên thứ ba cung cấp, client phải xử lý nội dung theo loại tin cậy và chống injection/XSS. Không vì không đưa dữ liệu trở lại model mà mặc định result an toàn để render trực tiếp.
+If a tool returns third-party HTML, Markdown, or URLs, the client must treat the content according to its trust level and defend against injection/XSS. Skipping the model does not make output inherently safe to render verbatim.
 
-## 16. Ghi log chẩn đoán nhưng không làm rò rỉ thông tin
+## 16. Diagnostic Logging Without Leaking Information
 
-ReturnDirect có thể giảm một vòng model call nhưng sẽ khó điều tra nếu không biết callback nào thực sự chạy. Hãy ghi nhận dữ liệu tối thiểu theo từng user turn:
+`returnDirect` saves a model call, yet troubleshooting becomes hard if you do not know which callbacks actually executed. Log minimal fields per user turn:
 
-| Trường quan sát | Ví dụ | Mục đích |
+| Observation Field | Example | Purpose |
 |---|---|---|
-| runId / trace ID | opaque identifier | Ghép model invocation với callback |
-| framework version | 2.1.0 | Phân biệt hành vi 1.x/2.x |
-| entry point | ChatClient.call / stream / ChatModel.call | Biết ai sở hữu loop |
-| modelIteration | 1, 2, ... | Thấy có continuation không |
-| toolCallId + toolName | c1 / fetchReport | Phân biệt các lời gọi cùng tên |
-| toolCountInResponse | 1 hoặc 2 | Phát hiện nhóm mixed direct |
-| callbackDirect | true/false | Cờ trên đúng ToolCallback runtime |
-| executionDirect | true/false | Quyết định của ToolCallingManager |
-| executionOutcome | success / denied / failed | Phân biệt lỗi với kết quả hợp lệ |
-| finalSource | model / direct tool result | Xác minh output đến từ đâu |
+| `runId` / trace ID | opaque identifier | Correlate model invocation with callback |
+| framework version | 2.1.0 | Distinguish 1.x vs. 2.x behavior |
+| entry point | `ChatClient.call` / `stream` / `ChatModel.call` | Identify loop owner |
+| `modelIteration` | 1, 2, ... | See whether continuation happened |
+| `toolCallId` + `toolName` | `c1` / `fetchReport` | Distinguish calls sharing a tool name |
+| `toolCountInResponse` | 1 or 2 | Spot mixed-direct batches |
+| `callbackDirect` | true/false | Flag on actual runtime `ToolCallback` |
+| `executionDirect` | true/false | `ToolCallingManager` decision |
+| `executionOutcome` | success / denied / failed | Separate errors from valid outputs |
+| `finalSource` | model / direct tool result | Verify where output came from |
 
-Với metrics, không đưa raw JSON arguments, tool result, JWT, tenant secret hoặc user ID vào low-cardinality tags. Nếu cần điều tra một request cụ thể, dùng trace/log đã phân quyền với retention hợp lý.
+For metrics, never place raw JSON arguments, tool results, JWTs, tenant secrets, or user IDs into low-cardinality tags. To investigate a specific request, use access-controlled traces/logs with proper retention.
 
-Khi benchmark độ trễ, hãy đo số model calls và tổng latency từ đầu request đến response cuối. Một lần direct thành công có thể vẫn tốn thời gian thực thi công cụ, serialization hoặc network của controller. Không kết luận returnDirect không chạy chỉ vì latency không giảm đáng kể.
+When benchmarking latency, measure both model call count and end-to-end latency from request start to final response. A successful direct return still pays tool execution time, serialization, and controller networking. Never conclude `returnDirect` failed solely because overall latency barely dropped.
 
-### Mẫu thông điệp log an toàn
+### Safe Log Message Pattern
 
 ~~~text
 tool_iteration runId=... iter=1 toolCalls=2
@@ -753,35 +753,35 @@ tool_execution  runId=... groupDirect=false
 model_iteration runId=... iter=2
 ~~~
 
-Trong tình huống này, lượt model thứ hai là **đúng** vì nhóm mixed direct. Nếu chỉ log getReport.direct=true rồi báo lỗi framework, kết luận sẽ sai.
+In this scenario, the second model turn is **expected** because the batch has mixed direct flags. Logging only `getReport.direct=true` and blaming the framework would be the wrong conclusion.
 
-## 17. Bộ test hồi quy cần có
+## 17. Essential Regression Test Suite
 
-| Trường hợp | Kết quả kỳ vọng |
+| Case | Expected Outcome |
 |---|---|
-| Một @Tool(returnDirect=true) được gọi duy nhất | Tool chạy; manager direct=true; không có model continuation |
-| @Tool mặc định false | Tool chạy; manager direct=false; model có thể tiếp tục |
-| Một nhóm gồm hai tool đều direct=true | Manager direct=true cho toàn nhóm |
-| Nhóm một true, một false | Manager direct=false; toàn nhóm gửi lại model |
-| Model không gọi tool | Trả model answer; returnDirect không có tác dụng |
-| ChatModel trực tiếp chưa chạy manager | Chỉ có tool-call request; callback không chạy |
-| Manual loop đọc result.returnDirect() | Dừng đúng sau direct result |
-| Manual loop quên kiểm tra flag | Test bắt được model call ngoài ý muốn |
-| Programmatic FunctionToolCallback không có metadata | getToolMetadata().returnDirect() không true |
-| Wrapper callback không delegate metadata | Test contract phát hiện cờ bị mất |
-| Callback bị lỗi parse arguments | Không coi error path là direct success |
-| Tool cần confirmation | Tạm dừng trước execution; xử lý riêng |
-| Batch có một tool bị từ chối khi resume | Không return direct như nhóm được duyệt hết |
-| Stream hoàn tất | Tool result hiển thị phù hợp sau khi aggregation |
-| Stream bị hủy giữa chừng | Không giả định tool đã rollback hoặc client đã nhận final |
-| Controller wrap ChatResponse | Phân biệt result conversion và response DTO |
-| Tool trả DTO | Kiểm tra JSON string và client parser |
-| Tool có side effect | Permission/idempotency vẫn có hiệu lực |
-| Thay phiên bản Spring AI | Chạy lại contract test metadata, manager và advisor |
+| Single `@Tool(returnDirect=true)` called | Tool runs; manager `direct=true`; no model continuation |
+| Default `@Tool` (`false`) | Tool runs; manager `direct=false`; model may continue |
+| Batch of two tools both `direct=true` | Manager `direct=true` for whole batch |
+| Batch with one `true`, one `false` | Manager `direct=false`; entire batch returns to model |
+| Model calls no tool | Model answer returned; `returnDirect` has no effect |
+| Direct `ChatModel` without manager | Only tool-call request returned; callback does not run |
+| Manual loop checks `result.returnDirect()` | Stops cleanly after direct result |
+| Manual loop forgets flag check | Test catches unintended extra model call |
+| Programmatic `FunctionToolCallback` missing metadata | `getToolMetadata().returnDirect()` is not `true` |
+| Wrapper callback fails to delegate metadata | Contract test detects lost flag |
+| Callback fails argument parsing | Error path is not treated as direct success |
+| Tool requires confirmation | Pauses before execution; handled separately |
+| Batch has one denied tool on resume | Does not return direct like fully approved batch |
+| Stream completes | Tool result surfaces cleanly after aggregation |
+| Stream cancelled mid-way | Never assumes tool rolled back or client received final |
+| Controller wraps `ChatResponse` | Distinguishes result conversion from response DTO |
+| Tool returns DTO | Checks JSON string and client parser |
+| Tool has side effects | Permissions/idempotency remain enforced |
+| Spring AI version upgrade | Re-run contract tests for metadata, manager, and advisor |
 
-### Kiểm thử custom wrapper làm mất metadata
+### Testing a Custom Wrapper That Drops Metadata
 
-Một wrapper giám sát tool dễ vô tình làm sai returnDirect khi không ủy quyền ToolMetadata:
+A monitoring wrapper around a tool can easily break `returnDirect` if it forgets to delegate `ToolMetadata`:
 
 ~~~java
 public final class LoggedToolCallback implements ToolCallback {
@@ -814,7 +814,7 @@ public final class LoggedToolCallback implements ToolCallback {
 }
 ~~~
 
-Nếu wrapper bỏ getToolMetadata hoặc luôn trả ToolMetadata mặc định, tool vẫn có tên/schema đúng nhưng returnDirect có thể chuyển từ true sang false. Assertion quan trọng:
+If the wrapper omits `getToolMetadata` or always returns default `ToolMetadata`, the tool keeps its name and schema while `returnDirect` silently flips from `true` to `false`. Key assertion:
 
 ~~~java
 ToolCallback original = ToolCallbacks.from(new ReportTools())[0];
@@ -826,60 +826,60 @@ assertThat(wrapped.getToolMetadata().returnDirect())
         .isEqualTo(original.getToolMetadata().returnDirect());
 ~~~
 
-Test thêm returnDirect của wrapper trong một nhóm mixed tool calls, vì lỗi metadata có thể chỉ xuất hiện khi manager xét cả batch.
+Also test the wrapper's `returnDirect` behavior inside a mixed tool-call batch, because metadata bugs may only appear when the manager evaluates the full batch.
 
-## 18. Bài tập thực hành: tái hiện và xử lý bốn sự cố
+## 18. Hands-On Exercise: Reproduce and Fix Four Incidents
 
-Tạo ba công cụ:
+Create three tools:
 
-1. fetchReport(reportId), returnDirect=true, chỉ đọc báo cáo đã có.
-2. getReportMetadata(reportId), returnDirect=false, trả tác giả và ngày tạo.
-3. exportReport(reportId), returnDirect=true, có service bảo vệ quyền truy cập.
+1. `fetchReport(reportId)`, `returnDirect=true`, read-only access to an existing report.
+2. `getReportMetadata(reportId)`, `returnDirect=false`, returns author and creation date.
+3. `exportReport(reportId)`, `returnDirect=true`, protected by an access-control service.
 
-Thực hiện các bước:
+Perform these steps:
 
-1. Tạo ToolCallbacks.from(...) và assert metadata của từng tool.
-2. Dùng fake ChatModel trả đúng một tool call fetchReport, xác minh ChatClient chỉ gọi model một lần.
-3. Dùng fake trả hai tool calls fetchReport + getReportMetadata cùng lượt, xác minh vẫn có model continuation.
-4. Đổi getReportMetadata thành direct=true, xác minh manager direct=true cho nhóm.
-5. Dùng ChatModel.call trực tiếp, quan sát chỉ có tool-call request; thêm vòng manager và điều kiện result.returnDirect().
-6. Bỏ cố ý nhánh if(result.returnDirect()) rồi chạy lại để test phát hiện gọi model dư.
-7. Bọc exportReport bằng wrapper sai không delegate ToolMetadata; test fail. Sửa wrapper để test pass.
-8. Thử một response DTO chứa JSON và kiểm tra controller không double-serialize gây sai format.
-9. Chuyển sang stream, xác minh result sau khi aggregation và xử lý subscriber cancellation.
-10. Thêm requiresConfirmation cho exportReport và kiểm tra paused reply riêng với direct result.
+1. Build `ToolCallbacks.from(...)` and assert each tool's metadata.
+2. Use a fake `ChatModel` returning a single `fetchReport` tool call, verifying `ChatClient` calls the model only once.
+3. Use a fake returning both `fetchReport` + `getReportMetadata` in the same turn, verifying model continuation still runs.
+4. Change `getReportMetadata` to `direct=true` and verify manager `direct=true` for the batch.
+5. Call `ChatModel.call` directly and observe only a tool-call request; add a manager loop and `if (result.returnDirect())`.
+6. Intentionally remove `if (result.returnDirect())` and re-run so tests catch the redundant model call.
+7. Wrap `exportReport` in a broken wrapper that omits `ToolMetadata`; observe test failure, then fix the wrapper so the test passes.
+8. Test a DTO response containing JSON and verify the controller does not double-serialize into the wrong format.
+9. Switch to streaming, verify results after aggregation, and handle subscriber cancellation.
+10. Add `requiresConfirmation` to `exportReport` and verify paused replies separately from direct results.
 
-Ghi lại cho mỗi testcase: model call count, số tool calls trong batch, metadata của callback, ToolExecutionResult.returnDirect, raw tool result, final ChatResponse và lỗi nếu có. Chỉ coi lỗi đã được xử lý khi các chỉ số cho thấy lý do vòng lặp dừng/tiếp tục là xác định được.
+Record for every test case: model call count, tool calls in the batch, callback metadata, `ToolExecutionResult.returnDirect`, raw tool result, final `ChatResponse`, and any error. Consider the issue resolved only when metrics deterministically explain why the loop stopped or continued.
 
-## 19. Checklist trước khi kết luận return direct bị lỗi
+## 19. Pre-Conclusion Checklist Before Blaming Return Direct
 
-- [ ] Đã xác định đúng phiên bản Spring AI (1.x hay 2.0/2.1).
-- [ ] Model thật sự trả tool call có tên trùng callback cần dùng.
-- [ ] Callback runtime đúng là callback được đăng ký vào request, không phải bản khác cùng tên.
-- [ ] Đã kiểm tra getToolMetadata().returnDirect() trên callback thực tế.
-- [ ] @Tool hoặc programmatic builder thực sự đặt returnDirect=true.
-- [ ] Wrapper/adapter ủy quyền ToolDefinition, ToolMetadata và overload call.
-- [ ] Nếu có nhiều tool calls trong cùng response, tất cả có direct=true.
-- [ ] Không nhầm ChatModel trực tiếp với ChatClient tự động điều phối.
-- [ ] ToolCallingAdvisor đang hoạt động, không bị cấu hình tắt hoặc thay thế ngoài ý muốn.
-- [ ] Custom ToolAdvisor/manual loop kiểm tra ToolExecutionResult.returnDirect().
-- [ ] Confirmation và error path đã được phân biệt với execution thành công.
-- [ ] Nếu đã paused để phê duyệt, kết quả resume được xử lý theo quy tắc riêng.
-- [ ] Với stream, tool calls được tổng hợp đủ trước dispatch và final result không bị subscriber bỏ mất.
-- [ ] ToolCallResultConverter, ChatResponse, controller và UI không bị nhầm với nhau.
-- [ ] Đã đếm model calls thay vì suy đoán chỉ từ response text.
-- [ ] Có direct callback tests, manager tests và advisor integration tests có fake model.
-- [ ] Return direct không làm mất authorization, confirmation, audit hoặc idempotency.
-- [ ] Logs/metrics đã lọc thông tin nhạy cảm và không ghi raw tool arguments.
+- [ ] Confirmed exact Spring AI version (1.x vs. 2.0/2.1).
+- [ ] Model actually returned a tool call matching the target callback name.
+- [ ] The runtime callback is the exact one registered on the request, not a namesake elsewhere.
+- [ ] Inspected `getToolMetadata().returnDirect()` on the actual callback.
+- [ ] `@Tool` or programmatic builder explicitly sets `returnDirect=true`.
+- [ ] Wrappers/adapters delegate `ToolDefinition`, `ToolMetadata`, and both `call` overloads.
+- [ ] If multiple tool calls appear in one response, all of them have `direct=true`.
+- [ ] Not confusing direct `ChatModel` with auto-orchestrating `ChatClient`.
+- [ ] `ToolCallingAdvisor` is active and not unintentionally disabled or replaced.
+- [ ] Custom `ToolAdvisor`/manual loops check `ToolExecutionResult.returnDirect()`.
+- [ ] Confirmation pauses and error paths are separated from successful execution.
+- [ ] If paused for approval, resume output is handled by its dedicated rules.
+- [ ] In streaming, tool calls aggregate completely before dispatch and subscribers do not drop final results.
+- [ ] `ToolCallResultConverter`, `ChatResponse`, controller, and UI responsibilities are kept distinct.
+- [ ] Counted actual model calls instead of guessing from response text.
+- [ ] Direct callback tests, manager tests, and fake-model advisor integration tests are in place.
+- [ ] Return direct never weakens authorization, confirmation, auditing, or idempotency.
+- [ ] Logs/metrics filter sensitive info and never emit raw tool arguments.
 
-**Kết luận:** Khi returnDirect không có hiệu lực như mong đợi, bốn câu hỏi có giá trị nhất là: **(1)** có tool call thật không, **(2)** ToolCallback được thực thi có metadata direct=true không, **(3)** toàn bộ tool calls trong cùng lượt có direct=true không, và **(4)** thành phần đang sở hữu vòng lặp có tôn trọng ToolExecutionResult.returnDirect không. Nếu bốn điều kiện đã đúng mà output vẫn lạ, hãy chuyển sang kiểm tra result conversion, streaming và lớp API/client hiển thị kết quả. Chẩn đoán đúng ranh giới sẽ giúp sửa lỗi mà không thay đổi tool contract hoặc vô tình tạo side effect mới.
+**Conclusion:** when `returnDirect` fails to take effect as expected, the four most diagnostic questions are: **(1)** did a tool call actually occur, **(2)** does the executed `ToolCallback` have `direct=true` metadata, **(3)** do all tool calls in the same turn have `direct=true`, and **(4)** does the loop owner respect `ToolExecutionResult.returnDirect`? If all four hold yet output still looks unexpected, inspect result conversion, streaming, and the API/UI rendering layer. Pinpointing the exact boundary lets you fix the bug without breaking tool contracts or introducing unintended side effects.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 — Tool Calling: Return Direct, ToolMetadata, Result Conversion](https://docs.spring.io/spring-ai/reference/api/tools.html)
-- [Spring AI 2.1.0 — ToolCallingAdvisor: Return Direct, Ordering và Auto-Registration](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
-- [Spring AI 2.1.0 — ChatModel Tool Calling: ToolExecutionResult trong vòng lặp thủ công](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html)
-- [Spring AI 2.1.0 — Tool Call Confirmation: Pause, Resume và Return Direct](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html)
-- [Spring AI 2.1.x API — ToolMetadata và returnDirect()](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/metadata/ToolMetadata.html)
-- [Spring AI 2.1.x API — ToolExecutionResult và buildGenerations()](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/model/tool/ToolExecutionResult.html)
+- [Spring AI 2.1.0 — ToolCallingAdvisor: Return Direct, Ordering, and Auto-Registration](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
+- [Spring AI 2.1.0 — ChatModel Tool Calling: ToolExecutionResult in Manual Loops](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html)
+- [Spring AI 2.1.0 — Tool Call Confirmation: Pause, Resume, and Return Direct](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html)
+- [Spring AI 2.1.x API — ToolMetadata and returnDirect()](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/metadata/ToolMetadata.html)
+- [Spring AI 2.1.x API — ToolExecutionResult and buildGenerations()](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/model/tool/ToolExecutionResult.html)
 - [Spring AI 2.1.x API — @Tool annotation](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/annotation/Tool.html)

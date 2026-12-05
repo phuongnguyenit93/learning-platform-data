@@ -1,110 +1,110 @@
-# Tránh dùng một test type cho mọi rủi ro
+# Avoiding One Test Type for Every Risk
 
-> **Chương:** Test types  
-> **Phạm vi học tập:** `SPRING_MODULITH_VERIFICATION_TESTING` — kiểm chứng ranh giới kiến trúc ứng dụng Spring Modulith, quan hệ phụ thuộc module, `@ApplicationModuleTest`, sự kiện, database, tích hợp và quality gate CI.  
-> **Tư tưởng chính:** Không có một loại test nào đồng thời cho bằng chứng đáng tin cậy về logic nghiệp vụ, cấu trúc module, HTTP, persistence, transaction, sự kiện bất đồng bộ và khả năng phục hồi.
+> **Chapter:** Test types  
+> **Learning Scope:** `SPRING_MODULITH_VERIFICATION_TESTING` — verifying Spring Modulith application architectural boundaries, module dependencies, `@ApplicationModuleTest`, events, databases, integration, and CI quality gates.  
+> **Core Idea:** No single test type simultaneously provides reliable evidence for business logic, module structure, HTTP, persistence, transactions, asynchronous events, and failure recovery.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao **chỉ dùng unit test**, **chỉ dùng `@SpringBootTest`**, **chỉ dùng E2E**, hoặc **chỉ dùng `ApplicationModules.verify()`** đều để lại khoảng trống kiểm chứng.
-2. Phân loại rủi ro theo **nguồn lỗi**, **tác động**, **khả năng xảy ra** và **điểm quan sát**, thay vì chọn test theo sở thích công cụ.
-3. Lập danh mục test phù hợp cho ứng dụng Spring Modulith: unit, slice, application module, architectural, contract, event/integration, database và E2E.
-4. Phân biệt **chứng minh có event được phát**, **transaction đã commit**, **listener đã xử lý xong**, và **sự kiện có thể được phục hồi khi lỗi**.
-5. Chọn phạm vi Spring context nhỏ nhất còn đủ bằng chứng; hiểu trade-off giữa `@ApplicationModuleTest` và `@SpringBootTest`.
-6. Thiết kế *negative control* để kiểm tra một test thực sự phát hiện loại lỗi mà nó được giao bảo vệ.
-7. Xây dựng risk-based quality gate CI ngăn phụ thuộc sai và hồi quy mà không để test chậm làm tắc nghẽn phản hồi.
+1. Explain why relying **only on unit tests**, **only on `@SpringBootTest`**, **only on E2E**, or **only on `ApplicationModules.verify()`** leaves verification gaps.
+2. Classify risks by **fault source**, **impact**, **likelihood**, and **observation point**, instead of picking tests out of tool preference.
+3. Assemble a well-balanced test portfolio for a Spring Modulith application: unit, slice, application module, architectural, contract, event/integration, database, and E2E.
+4. Distinguish **proving an event was published**, **a transaction committed**, **a listener finished processing**, and **an event can recover on failure**.
+5. Pick the smallest Spring context scope that still provides sufficient evidence; understand trade-offs between `@ApplicationModuleTest` and `@SpringBootTest`.
+6. Design *negative controls* to verify a test actually catches the failure class it is meant to guard against.
+7. Build a risk-based CI quality gate that blocks invalid dependencies and regressions without letting slow tests bottleneck feedback.
 
-**Kết quả mong đợi:** Khi một pull request thay đổi module `orders`, bạn không trả lời “chạy toàn bộ `@SpringBootTest` là đủ”, mà xác định rõ mệnh đề nào cần unit test, mệnh đề nào cần architecture verification, event integration và E2E, cùng lý do.
+**Expected outcome:** When a pull request modifies the `orders` module, you do not say "running all `@SpringBootTest` is enough"; instead, you specify which claims require unit tests, architecture verification, event integration, and E2E, along with why.
 
-## 2. Sai lầm “một test type cho mọi rủi ro”
+## 2. The "One Test Type for Every Risk" Fallacy
 
-Một nhóm có thể đã viết hàng trăm unit test nhưng deployment vẫn thất bại vì cấu hình Spring bean sai. Nhóm khác có hàng chục E2E test chạy xanh nhưng vẫn để module `billing` import trực tiếp repository nội bộ của `orders`. Có nhóm khởi động `@SpringBootTest` cho cả phép nhân hai số, khiến CI chậm trong khi một assertion đơn giản vẫn chưa kiểm tra đúng edge case.
+A team might write hundreds of unit tests and still break deployment due to misconfigured Spring beans. Another team might have dozens of passing E2E tests while letting the `billing` module import `orders`'s internal repository directly. Another might boot `@SpringBootTest` just to multiply two numbers, slowing down CI while a simple assertion still misses edge cases.
 
-Vấn đề không nằm ở việc loại test đó “dở”. Vấn đề nằm ở **phạm vi bằng chứng không khớp với mệnh đề cần chứng minh**.
+The flaw is not that any particular test type is "bad." The flaw is a **mismatch between the evidence scope and the claim being proven**.
 
-### Bảy kiểu “đơn canh” dễ gặp
+### Seven Common "Monoculture" Patterns
 
-| Chỉ sử dụng… | Vẫn có thể xanh khi… | Vì sao còn khoảng trống? |
+| Relying solely on… | Can still pass when… | Why a gap remains |
 | --- | --- | --- |
-| **Unit test với mock** | Bean Spring không khởi tạo được, JPA query sai | Mock không tái tạo wiring và persistence thật |
-| **`@WebMvcTest`** | Service ghi sai DB hoặc không publish event | Web slice chỉ xác minh lớp MVC được nạp |
-| **`@DataJpaTest`** | Controller xử lý JSON sai, listener không đăng ký | Persistence slice không đi qua các module khác |
-| **`@ApplicationModuleTest` cho producer** | Consumer ở module khác không xử lý event | Context có thể không chứa listener consumer |
-| **`ApplicationModules.verify()`** | Tổng tiền sai, exception sai, event thiếu | Phân tích dependency graph, không chạy use case |
-| **`@SpringBootTest` cho tất cả** | Thời gian suite cao, khó khoanh vùng lỗi, thiếu edge case | Full context không tự tạo assertion đúng |
-| **E2E happy path** | Duplicate event tạo side effect trùng; module boundary bị phá | Một luồng thành công không bao phủ mọi failure mode |
+| **Unit tests with mocks** | Spring beans fail to start, JPA queries are wrong | Mocks do not reproduce real wiring or persistence |
+| **`@WebMvcTest`** | Service writes wrong DB data or skips publishing events | Web slice only verifies the loaded MVC layer |
+| **`@DataJpaTest`** | Controller mishandles JSON, listener isn't registered | Persistence slice does not traverse other modules |
+| **`@ApplicationModuleTest` for producer** | Consumer in another module fails to handle events | Context may exclude consumer listeners |
+| **`ApplicationModules.verify()`** | Totals are wrong, exceptions wrong, events missing | Analyzes dependency graph, does not execute use cases |
+| **`@SpringBootTest` for everything** | Suite runtime balloons, errors are hard to isolate, edge cases missed | Full context does not automatically create strong assertions |
+| **Happy-path E2E** | Duplicate events create duplicate side effects; module boundaries broken | A single success flow does not cover all failure modes |
 
-Mỗi loại test cho ra **một dạng quan sát**. Không nên gán cho kết quả xanh nhiều ý nghĩa hơn phạm vi mà test thực sự kiểm tra.
+Each test type produces **one kind of observation**. Never assign a green result more meaning than the scope the test actually exercised.
 
-### “Đủ nhiều test” không bằng “đủ loại bằng chứng”
+### "Lots of Tests" Does Not Equal "Diverse Evidence"
 
-Giả sử một endpoint tạo đơn luôn trả `201 Created` dù việc lưu dữ liệu sau đó thất bại. Viết 50 test chỉ kiểm tra status `201` có thể vẫn bỏ sót lỗi. Một integration test kiểm tra order đã commit, và một event integration test quan sát task ở consumer, cho những bằng chứng khác biệt mà 50 assertion status không cung cấp.
+Suppose an order endpoint always returns `201 Created` even when downstream persistence fails. Writing 50 tests asserting only status `201` can still miss the bug. One integration test checking the committed order, plus one event integration test observing the consumer's task, provide distinct evidence that 50 status assertions cannot supply.
 
-Do đó, **test portfolio** (danh mục kiểm thử) cần đa dạng **theo rủi ro**, không phải đa dạng chỉ để có nhiều annotation.
+Therefore, your **test portfolio** must diversify **by risk**, not merely to collect annotations.
 
-## 3. Bắt đầu từ rủi ro, không từ annotation
+## 3. Start from Risk, Not from Annotations
 
-Mẫu xác định một phép kiểm tra:
+Template for specifying a check:
 
 ~~~text
-Mệnh đề cần bảo vệ:
-    "Sau khi đơn được commit, fulfillment có một task đúng orderId."
+Claim to protect:
+    "After an order commits, fulfillment creates a task with the matching orderId."
 
-Rủi ro:
-    Listener không chạy / transaction chưa commit /
-    event payload sai / consumer ghi DB lỗi.
+Risk:
+    Listener does not run / transaction did not commit /
+    event payload wrong / consumer DB write fails.
 
-Kích thích (stimulus):
-    Gọi placeOrder(...) bằng dữ liệu hợp lệ.
+Stimulus:
+    Invoke placeOrder(...) with valid data.
 
-Điểm quan sát (oracle):
-    Đọc task qua API fulfillment, đúng orderId.
+Observation point (oracle):
+    Read the task via the fulfillment API with matching orderId.
 
-Thành phần phải chạy thật:
+Components that must run for real:
     Producer + consumer + transaction + event dispatch + persistence.
 
-Test type phù hợp:
-    Integration test nhiều module; chờ điều kiện async có timeout.
+Appropriate test type:
+    Multi-module integration test; bounded async wait condition.
 
-Điều chưa chứng minh:
-    Sự kiện vẫn sống sót khi restart;
-    module không có phụ thuộc package trái quy tắc.
+What remains unproven:
+    Whether events survive a restart;
+    whether modules have rule-violating package dependencies.
 ~~~
 
-Chỉ khi hoàn thành bản mô tả như trên mới chọn công cụ. Nếu rủi ro là phép tính làm tròn, unit test có thể đủ. Nếu rủi ro là unique constraint PostgreSQL khi hai transaction cạnh tranh, test dùng H2 hoặc mock database có thể không đủ.
+Choose the tool only after completing a specification like this. If the risk is rounding math, unit tests may suffice. If the risk is a PostgreSQL unique constraint under two racing transactions, tests using H2 or a mocked database may fall short.
 
-### Hai câu hỏi thiết yếu
+### Two Essential Questions
 
-**Câu hỏi 1: Lỗi thuộc tầng nào?** Logic, web adapter, JPA, Spring wiring, ranh giới module, event, transaction, network hay hạ tầng bên ngoài?
+**Question 1: Which layer can fail?** Logic, web adapter, JPA, Spring wiring, module boundaries, events, transactions, networking, or external infrastructure?
 
-**Câu hỏi 2: Bằng chứng phải quan sát ở đâu?** Giá trị Java trả về, ngoại lệ, HTTP response, row trong DB, event đã publish, side effect ở consumer, hoặc dependency graph?
+**Question 2: Where must evidence be observed?** Java return values, exceptions, HTTP responses, DB rows, published events, consumer side effects, or the dependency graph?
 
-Một test được chọn đúng khi nó kích hoạt **tầng có thể lỗi** và assert **đầu ra có thể bác bỏ mệnh đề**.
+A test is well chosen when it exercises **the layer that can fail** and asserts **an output capable of falsifying the claim**.
 
-## 4. Ma trận rủi ro → test type → bằng chứng
+## 4. Risk → Test Type → Evidence Matrix
 
-| Rủi ro thực tế | Test type ưu tiên | Assertion/bằng chứng | Loại không thay thế được |
+| Real risk | Preferred test type | Assertion / evidence | What cannot substitute for it |
 | --- | --- | --- | --- |
-| Tính tổng tiền sai | Unit | `BigDecimal` đúng cho dữ liệu biên | Không cần khởi động toàn ứng dụng |
-| HTTP validation sai | `@WebMvcTest` | Status `400`, JSON lỗi theo contract | Unit service không kiểm tra MVC binding |
-| JPA mapping/query sai | `@DataJpaTest` | Save/find/query và constraint | Mock repository không kiểm tra SQL |
-| API module không khởi tạo đúng bean | `@ApplicationModuleTest` | Gọi public API qua bean thật | Unit test `new Service()` không kiểm tra wiring |
-| Module phụ thuộc package `internal` sai | Architectural test | `ApplicationModules.verify()` phát hiện vi phạm | E2E xanh không chứng minh ranh giới |
-| Module consumer dùng sai public API | Contract/integration test | Input/return/exception theo hợp đồng | Java compile không phát hiện thay đổi ngữ nghĩa |
-| Producer quên phát event | Module test + `PublishedEvents` | Event đúng type/payload | Consumer mock không chứng minh publish thật |
-| Event không được xử lý sau commit | Cross-module integration | Task xuất hiện sau commit | `PublishedEvents` không chứng minh consumer |
-| Duplicate event tạo hai tác động | Reliability integration | Idempotency, retry state | Happy path một event không đủ |
-| Query phụ thuộc PostgreSQL dialect | Testcontainers với PostgreSQL | SQL/migration/constraint đúng | H2 không đại diện hoàn toàn |
-| Entry point HTTP không đi hết luồng | API E2E | POST rồi GET outcome, cùng ID | Gọi thẳng Java service không kiểm tra HTTP |
-| Event mất sau restart | Durable publication/recovery test | Pending state được phục hồi và xử lý tiếp | In-process test không chứng minh durability |
+| Wrong total calculation | Unit | Exact `BigDecimal` across boundary data | Does not need full application startup |
+| Wrong HTTP validation | `@WebMvcTest` | Status `400`, error JSON per contract | Service unit tests do not test MVC binding |
+| Broken JPA mapping/query | `@DataJpaTest` | Save/find/query and constraints | Mocked repositories do not test SQL |
+| Module API fails to wire beans | `@ApplicationModuleTest` | Call public API via real bean | `new Service()` unit tests do not check wiring |
+| Module imports `internal` package | Architectural test | `ApplicationModules.verify()` catches violation | Passing E2E does not prove boundaries |
+| Consumer misuses public API | Contract/integration test | Inputs/returns/exceptions match contract | Java compilation misses semantic changes |
+| Producer forgets to publish event | Module test + `PublishedEvents` | Event matches type/payload | Consumer mocks do not prove real publishing |
+| Event unhandled after commit | Cross-module integration | Task appears after commit | `PublishedEvents` does not prove consumer execution |
+| Duplicate events cause double effects | Reliability integration | Idempotency, retry state | Single-event happy path is insufficient |
+| Query relies on PostgreSQL dialect | Testcontainers with PostgreSQL | SQL/migrations/constraints work | H2 does not fully represent production |
+| HTTP entry point fails end-to-end | API E2E | POST then GET outcome, matching ID | Direct Java service calls do not check HTTP |
+| Events lost across restarts | Durable publication/recovery test | Pending state recovers and resumes | In-process tests do not prove durability |
 
-Bảng trên không có nghĩa **một rủi ro luôn chỉ cần đúng một test**. Ví dụ thay đổi `OrderPlaced` có thể cần producer module test, event contract test, consumer integration test và architectural test để kiểm tra các khía cạnh khác nhau của cùng thay đổi.
+This table does not imply **one risk always needs exactly one test**. For example, changing `OrderPlaced` may require a producer module test, event contract test, consumer integration test, and architectural test to inspect different facets of the same change.
 
-## 5. Case study xuyên suốt: orders → fulfillment
+## 5. Running Case Study: orders → fulfillment
 
-Giả sử ứng dụng Spring Modulith bán hàng có hai module:
+Suppose a Spring Modulith retail application has two modules:
 
 ~~~text
 com.example.shop
@@ -129,15 +129,15 @@ com.example.shop
             └── FulfillmentTaskRepository.java
 ~~~
 
-Theo chiến lược phát hiện module mặc định của Spring Modulith, `orders` và `fulfillment` là application module, package root mỗi module là API mặc định và package `internal` là phần implementation.
+Under Spring Modulith's default module detection strategy, `orders` and `fulfillment` are application modules, each module's root package is its default API, and `internal` is implementation.
 
-### Contract và luồng nghiệp vụ
+### Contract and Business Flow
 
-- `OrderManagement.placeOrder(customerId, amount)` tạo đơn, trả `orderId`.
-- `orders` publish `OrderPlaced(orderId)` trong transaction tạo đơn.
-- `fulfillment` nhận event sau khi transaction tạo đơn commit và tạo task.
-- `FulfillmentQueries.hasTask(orderId)` cho biết task đã xuất hiện.
-- REST API `POST /api/orders` có thể dùng `OrderManagement` và `GET /api/fulfillments/{id}` có thể quan sát kết quả.
+- `OrderManagement.placeOrder(customerId, amount)` creates an order and returns `orderId`.
+- `orders` publishes `OrderPlaced(orderId)` within the order-creation transaction.
+- `fulfillment` receives the event after the order-creation transaction commits and creates a task.
+- `FulfillmentQueries.hasTask(orderId)` reports whether the task exists.
+- REST API `POST /api/orders` can invoke `OrderManagement` and `GET /api/fulfillments/{id}` can observe the outcome.
 
 ~~~mermaid
 flowchart LR
@@ -147,31 +147,31 @@ flowchart LR
     E --> L["fulfillment listener"]
     L --> DB2[("Fulfillment DB")]
     L --> Q["FulfillmentQueries"]
-    A["Architecture test"] -. "kiểm tra dependency<br/>và API boundary" .-> O
-    A -. "kiểm tra dependency" .-> L
+    A["Architecture test"] -. "checks dependencies<br/>and API boundaries" .-> O
+    A -. "checks dependencies" .-> L
 ~~~
 
-**Phân biệt chiều phụ thuộc:** Runtime đi từ orders đến fulfillment qua event, nhưng listener của `fulfillment` import kiểu `orders.OrderPlaced`, vì thế dependency tĩnh là **`fulfillment → orders`**. Module `orders` không cần import implementation của `fulfillment`.
+**Distinguishing dependency direction:** At runtime flow goes from `orders` to `fulfillment` via events, yet `fulfillment`'s listener imports `orders.OrderPlaced`, so the static dependency is **`fulfillment → orders`**. The `orders` module never imports `fulfillment`'s implementation.
 
-### Các mệnh đề độc lập
+### Independent Claims
 
-| ID | Mệnh đề | Nếu chỉ có happy-path E2E thì sao? |
+| ID | Claim | What if you only have happy-path E2E? |
 | --- | --- | --- |
-| R1 | Tổng tiền và validation domain đúng | Có thể bỏ sót biên và tổ hợp dữ liệu |
-| R2 | HTTP JSON/validation đúng | Có thể chỉ kiểm tra request hợp lệ |
-| R3 | Order JPA mapping và query đúng | Có thể không thử constraint/SQL đặc biệt |
-| R4 | Bean trong orders được lắp đúng | E2E có thể phát hiện nhưng chẩn đoán lỗi chậm |
-| R5 | Ranh giới package/dependency hợp lệ | Có thể compile và E2E xanh dù import sai |
-| R6 | Event đúng type/payload được publish | E2E có thể báo timeout, khó chỉ ra publisher |
-| R7 | Consumer xử lý sau commit | Cần quan sát side effect, không chỉ response POST |
-| R8 | Duplicate/retry không tạo side effect trùng | Một event thành công không chứng minh |
-| R9 | HTTP journey hoạt động xuyên các module | Unit/module test không đi qua network entry point |
+| R1 | Totals and domain validation are right | May miss boundaries and input combinations |
+| R2 | HTTP JSON/validation works | May test only valid requests |
+| R3 | Order JPA mapping and queries work | May miss special constraints/SQL |
+| R4 | Beans inside `orders` wire properly | E2E may catch it, yet root-cause diagnosis is slow |
+| R5 | Package/dependency boundaries are valid | Can compile and pass E2E despite bad imports |
+| R6 | Event published with right type/payload | E2E may just time out without pinpointing publisher |
+| R7 | Consumer runs after commit | Must observe side effects, not just POST status |
+| R8 | Duplicates/retries create no double effects | One successful event proves nothing here |
+| R9 | HTTP journey works across modules | Unit/module tests skip the network entry point |
 
-Bộ test nên phân công **mỗi rủi ro cho lớp gần nguồn lỗi nhất**, đồng thời giữ một số integration/E2E test nối các lớp với nhau.
+The test suite should assign **each risk to the layer closest to its failure source**, while keeping a focused set of integration/E2E tests to connect layers together.
 
-## 6. Unit test cho rủi ro logic: nhanh nhưng có giới hạn
+## 6. Unit Tests for Logic Risks: Fast but Limited
 
-Ví dụ nghiệp vụ:
+Business example:
 
 ~~~java
 package com.example.shop.orders.internal.domain;
@@ -193,7 +193,7 @@ public final class OrderTotalCalculator {
 }
 ~~~
 
-JUnit test thuần Java:
+Pure Java JUnit test:
 
 ~~~java
 package com.example.shop.orders.internal.domain;
@@ -226,17 +226,17 @@ class OrderTotalCalculatorTest {
 }
 ~~~
 
-**Bằng chứng:** Logic tính tổng và validation với các input được thử đã đúng.
+**Evidence:** Total calculation and validation logic match expectations for tested inputs.
 
-**Không chứng minh:** Spring DI, `@Transactional`, JPA mapping, HTTP routing hoặc event listener. Vì vậy **chỉ viết unit test** cho mọi rủi ro trong ứng dụng Spring Modulith là thiếu.
+**Does not prove:** Spring DI, `@Transactional`, JPA mapping, HTTP routing, or event listeners. Thus **writing only unit tests** for every risk in a Spring Modulith application falls short.
 
-Ngược lại, gắn `@SpringBootTest` lên class trên nhưng vẫn chỉ gọi `new OrderTotalCalculator()` sẽ tạo Spring context mà không tăng phạm vi bằng chứng. Cần tránh lãng phí như vậy.
+Conversely, putting `@SpringBootTest` on the class above while still only calling `new OrderTotalCalculator()` creates a Spring context without expanding evidence. Avoid that waste.
 
-## 7. Slice test: bảo vệ adapter mà không khởi tạo cả ứng dụng
+## 7. Slice Tests: Protecting Adapters Without Booting the Whole App
 
-### 7.1. Web adapter: @WebMvcTest
+### 7.1. Web Adapter: @WebMvcTest
 
-Nếu cần chứng minh một request HTTP thiếu `customerId` bị từ chối, web slice cho phép chạy Spring MVC mapping, Bean Validation và JSON binding, còn service có thể được thay bằng mock.
+When you need to prove an HTTP request missing `customerId` is rejected, the web slice runs Spring MVC mapping, Bean Validation, and JSON binding while mocking the service.
 
 ~~~java
 package com.example.shop.orders.internal.web;
@@ -274,15 +274,15 @@ class OrderControllerWebTest {
 }
 ~~~
 
-**Giả định:** `OrderController` có request DTO với `@Valid` và ràng buộc `@NotBlank` cho `customerId`. Đây là trích đoạn minh họa test cho controller đã tồn tại, không phải toàn bộ source của controller.
+**Assumptions:** `OrderController` uses a request DTO with `@Valid` and `@NotBlank` on `customerId`. This is an illustrative test snippet for an existing controller, not the full controller source.
 
-`@MockitoBean` được giới thiệu trong Spring Framework 6.2 (thường Spring Boot 3.4+); các dự án Boot cũ có thể dùng `@MockBean`. Chọn annotation phù hợp với version thực tế.
+`@MockitoBean` was introduced in Spring Framework 6.2 (typically Spring Boot 3.4+); older Boot projects may use `@MockBean`. Pick the annotation matching your actual version.
 
-**Điều đã chứng minh:** Trong MVC slice đã cấu hình, request bị từ chối bằng status `400`. **Điều chưa chứng minh:** Service và repository thật hoạt động. Mock là lựa chọn đúng ở đây vì **service nằm ngoài điều đang kiểm tra**.
+**Proven:** Within the configured MVC slice, the request is rejected with status `400`. **Unproven:** Whether the real service and repository work. Mocking is the right choice here because **the service is outside what is being verified**.
 
-### 7.2. Persistence adapter: @DataJpaTest
+### 7.2. Persistence Adapter: @DataJpaTest
 
-Nếu rủi ro là entity mapping, repository query hoặc database constraint, hãy dùng persistence slice:
+When the risk involves entity mapping, repository queries, or database constraints, use the persistence slice:
 
 ~~~java
 package com.example.shop.orders.internal.persistence;
@@ -312,33 +312,33 @@ class OrderRepositoryTest {
 }
 ~~~
 
-**Giả định:** `OrderEntity` có constructor nhận `customerId` và repository được định nghĩa phù hợp. `@DataJpaTest` thường dùng transaction rollback cho test method và có thể thay datasource bằng embedded database theo cấu hình.
+**Assumptions:** `OrderEntity` has a constructor taking `customerId` and the repository is defined properly. `@DataJpaTest` typically wraps test methods in a rolled-back transaction and may substitute an embedded database per configuration.
 
-**Điều đã chứng minh:** JPA mapping và hoạt động của repository trong database test. **Điều chưa chứng minh:** Một event consumer được gọi sau commit, vì transaction của test có thể rollback.
+**Proven:** JPA mapping and repository behavior against the test database. **Unproven:** Whether an event consumer runs after commit, since the test transaction may roll back.
 
-### Rủi ro khác nhau cần slice khác nhau
+### Different Risks Need Different Slices
 
-- `@JsonTest` phù hợp cho serialization/deserialization.
-- `@RestClientTest` phù hợp cho adapter HTTP client và response mapping.
-- `@WebMvcTest` phù hợp cho MVC contract trong phạm vi slice.
-- `@DataJpaTest` phù hợp cho persistence adapter.
+- `@JsonTest` fits serialization/deserialization.
+- `@RestClientTest` fits HTTP client adapters and response mapping.
+- `@WebMvcTest` fits MVC contracts within slice scope.
+- `@DataJpaTest` fits persistence adapters.
 
-Không dùng riêng `@WebMvcTest` để tuyên bố SQL query đúng, và không dùng `@DataJpaTest` để tuyên bố REST API trả JSON đúng.
+Do not use `@WebMvcTest` alone to claim SQL queries work, and do not use `@DataJpaTest` alone to claim REST APIs emit valid JSON.
 
-## 8. Architectural test: bảo vệ điều mà test hành vi có thể bỏ sót
+## 8. Architectural Tests: Guarding What Behavioral Tests Miss
 
-Rủi ro đặc thù của Spring Modulith là một module truy cập implementation nội bộ của module khác, dù mã vẫn biên dịch.
+A Spring Modulith-specific risk is one module accessing another module's internal implementation, even when the code still compiles.
 
-Ví dụ tham chiếu sai trong module `fulfillment`:
+Example invalid reference inside `fulfillment`:
 
 ~~~java
-// Vi phạm ranh giới mặc định của module orders:
+// Violates the orders module's default boundary:
 import com.example.shop.orders.internal.persistence.OrderEntity;
 ~~~
 
-`OrderEntity` có thể khai báo Java `public`, nhưng nó **không nằm trong public API** của application module `orders`. Một E2E test tạo đơn vẫn có thể xanh dù dependency này tồn tại.
+`OrderEntity` may be declared Java `public`, yet it **is not part of the public API** of the `orders` application module. An order-creation E2E test can still pass despite this dependency.
 
-Bài kiểm thử kiến trúc:
+Architectural test:
 
 ~~~java
 package com.example.shop;
@@ -355,11 +355,11 @@ class ModuleArchitectureTest {
 }
 ~~~
 
-`ApplicationModules.verify()` phân tích mô hình module và các quy tắc kiến trúc, như vòng phụ thuộc, truy cập package ngoài API và giới hạn dependency được khai báo.
+`ApplicationModules.verify()` analyzes the module model and architectural rules, such as dependency cycles, access outside module APIs, and declared dependency limits.
 
-### Giới hạn dependency có chủ đích
+### Intentional Dependency Restrictions
 
-Giả sử `fulfillment` chỉ được phép phụ thuộc vào `orders`. Có thể đặt trong `fulfillment/package-info.java`:
+Suppose `fulfillment` is permitted to depend only on `orders`. You can declare in `fulfillment/package-info.java`:
 
 ~~~java
 @ApplicationModule(allowedDependencies = "orders")
@@ -368,17 +368,17 @@ package com.example.shop.fulfillment;
 import org.springframework.modulith.ApplicationModule;
 ~~~
 
-Cần cập nhật khi kiến trúc thật sự thay đổi; không thêm mọi module vào whitelist chỉ để test xanh.
+Update it only when the architecture truly changes; never add all modules to the whitelist just to pass tests.
 
-**Bằng chứng:** Quan hệ phụ thuộc và khả năng truy cập module API hợp lệ theo mô hình được phát hiện. **Không chứng minh:** Service được inject đúng hoặc business logic hoạt động. Do đó **chỉ dùng `ApplicationModules.verify()`** là không đủ cho các rủi ro runtime.
+**Evidence:** Dependencies and module API visibility conform to the detected model. **Does not prove:** That services inject cleanly or business logic works. Therefore **relying only on `ApplicationModules.verify()`** is insufficient for runtime risks.
 
-### Negative control
+### Negative Control
 
-Trong nhánh thực hành, cố ý cho `fulfillment` tham chiếu `orders.internal.persistence.OrderEntity`, rồi chạy `ModuleArchitectureTest`. Test phải đỏ và chỉ ra quan hệ sai. Sau đó hoàn nguyên. Nếu không đỏ, cần kiểm tra package detection, named interfaces và quy tắc đang được áp dụng.
+On a practice branch, deliberately have `fulfillment` reference `orders.internal.persistence.OrderEntity`, then run `ModuleArchitectureTest`. The test must turn red and identify the disallowed edge. Then revert. If it stays green, inspect package detection, named interfaces, and active rules.
 
-## 9. @ApplicationModuleTest: chứng minh module thật vận hành
+## 9. @ApplicationModuleTest: Proving Real Module Execution
 
-`@ApplicationModuleTest` nằm giữa unit/slice test và full integration. Nó khởi động Spring context với phạm vi application module và dependency theo bootstrap mode.
+`@ApplicationModuleTest` sits between unit/slice tests and full integration. It starts a Spring context scoped to an application module and dependencies per bootstrap mode.
 
 ~~~java
 package com.example.shop.orders;
@@ -404,23 +404,23 @@ class OrdersModuleTest {
 }
 ~~~
 
-Đoạn này giả định module có `OrderManagement.placeOrder(String)` và datasource/test fixture phù hợp. Trong bài test thực, nên xác minh thêm trạng thái order qua API truy vấn của module; **chỉ assert ID dương là bằng chứng tương đối yếu**.
+This snippet assumes the module provides `OrderManagement.placeOrder(String)` and suitable datasource/test fixtures. In a real test, also verify order state through the module's query API; **asserting only a positive ID is relatively weak evidence**.
 
-### Ba phạm vi bootstrap
+### Three Bootstrap Scopes
 
-| Mode | Những module được đưa vào context | Nên dùng khi |
+| Mode | Modules included in context | When to use |
 | --- | --- | --- |
-| `STANDALONE` | Module đặt test | Use case nội bộ không cần dependency thật |
-| `DIRECT_DEPENDENCIES` | Module đặt test và dependency trực tiếp | Cần contract/bean thật ở module được gọi |
-| `ALL_DEPENDENCIES` | Module đặt test và dependency bắc cầu | Luồng cần một chuỗi dependency theo thiết kế |
+| `STANDALONE` | Test's module | Internal use cases needing no real external dependencies |
+| `DIRECT_DEPENDENCIES` | Test's module and direct dependencies | Need real contracts/beans from called modules |
+| `ALL_DEPENDENCIES` | Test's module and transitive dependencies | Flow requires a dependency chain per design |
 
-Một test đặt trong `orders` với `DIRECT_DEPENDENCIES` **không tự nạp `fulfillment`** chỉ vì `fulfillment` đang subscribe `OrderPlaced`. Quan hệ tĩnh là `fulfillment → orders`; khi chọn bootstrap mode phải xét **chiều dependency của module chứa test**.
+A test placed in `orders` with `DIRECT_DEPENDENCIES` **does not automatically load `fulfillment`** merely because `fulfillment` subscribes to `OrderPlaced`. The static dependency is `fulfillment → orders`; when selecting bootstrap mode, check **the dependency direction of the test's module**.
 
-**Lạm dụng mode rộng:** Chuyển mọi test sang `ALL_DEPENDENCIES` hoặc `@SpringBootTest` chỉ để hết lỗi thiếu bean khiến suite chậm hơn, và có thể che một dependency/module boundary được thiết kế sai.
+**Abusing wide modes:** Switching every test to `ALL_DEPENDENCIES` or `@SpringBootTest` just to silence missing-bean errors slows down the suite and can mask a poorly designed dependency or module boundary.
 
-## 10. PublishedEvents: bằng chứng về publisher, không phải consumer
+## 10. PublishedEvents: Evidence About the Publisher, Not the Consumer
 
-Nếu `orders` publish `OrderPlaced`, một module test có thể quan sát event:
+When `orders` publishes `OrderPlaced`, a module test can observe the event:
 
 ~~~java
 package com.example.shop.orders;
@@ -451,23 +451,23 @@ class OrderPublicationTest {
 }
 ~~~
 
-**Giả định:** `orders.OrderPlaced` là kiểu event công khai có method `orderId()`; `OrderManagement` đã publish sự kiện trong use case; test có datasource phù hợp.
+**Assumptions:** `orders.OrderPlaced` is a public event type with `orderId()`; `OrderManagement` publishes the event in its use case; the test has an appropriate datasource.
 
-**Bằng chứng:** Ít nhất một `OrderPlaced` đã được publish với payload phù hợp. `anySatisfy(...)` không chứng minh **chính xác một event**; muốn bảo vệ cardinality cần thêm assertion số lượng theo API version đang dùng.
+**Evidence:** At least one `OrderPlaced` was published with the matching payload. `anySatisfy(...)` does not prove **exactly one event**; to enforce cardinality, add a count assertion using your library version's API.
 
-**Không chứng minh:** Producer đã commit, listener consumer đã chạy, side effect đã commit, event registry bền vững hay retry qua restart. Nếu câu hỏi là “fulfillment đã tạo task chưa?”, phải dùng test khác.
+**Does not prove:** That the producer committed, the consumer listener ran, consumer side effects committed, the event registry is durable, or retries survive restarts. If the question is "did `fulfillment` create a task?", use a different test.
 
-### Ranh giới contract sự kiện
+### Event Contract Boundaries
 
-`OrderPlaced` nên nằm ở public API của `orders`, không mang JPA entity, repository hoặc kiểu nội bộ. Nếu event bị đổi type/field, có thể cần contract test về payload và serialization khi đưa ra broker ngoài JVM. Architectural test giúp phát hiện import sai, nhưng không kiểm tra ngữ nghĩa của event payload.
+`OrderPlaced` belongs in `orders`'s public API and must not carry JPA entities, repositories, or internal types. If an event changes types/fields, you may need payload and serialization contract tests when crossing to an external broker outside the JVM. Architectural tests catch invalid imports, not semantic shifts in event payloads.
 
-## 11. Integration test: chứng minh consumer xử lý sau commit
+## 11. Integration Tests: Proving Consumers Process After Commit
 
-Một rủi ro khác hẳn producer publication là: **listener có đăng ký và side effect có xuất hiện không?**
+A very different risk from producer publication is: **is the listener registered and does the side effect appear?**
 
-Giả sử `fulfillment` có listener `@ApplicationModuleListener` nhận `OrderPlaced`, tạo task và công bố `FulfillmentQueries.hasTask(orderId)`. Với cấu hình Spring Modulith phù hợp, listener này thường thực thi bất đồng bộ và sau khi transaction của producer commit, trong transaction riêng.
+Suppose `fulfillment` has an `@ApplicationModuleListener` handling `OrderPlaced`, creating a task, and exposing `FulfillmentQueries.hasTask(orderId)`. With matching Spring Modulith configuration, this listener typically runs asynchronously after the producer's transaction commits, in its own transaction.
 
-Integration test cần cả hai module và database:
+The integration test needs both modules and a database:
 
 ~~~java
 package com.example.shop;
@@ -506,43 +506,43 @@ class OrdersFulfillmentIntegrationTest {
 }
 ~~~
 
-Đây là **khung test cho ứng dụng đã có repository, transaction manager, listener và datasource**. Nó sẽ không chạy độc lập nếu những thành phần đó chưa được triển khai.
+This is a **test skeleton for an application that already implements the repositories, transaction manager, listener, and datasource**. It will not run standalone without those components.
 
-**Bằng chứng:** Trong context và infrastructure test, lệnh tạo đơn dẫn đến task có thể đọc được qua API consumer. Awaitility chờ một điều kiện thực, có giới hạn; không phụ thuộc vào `Thread.sleep(...)`.
+**Evidence:** Within the test context and infrastructure, the order command results in a task readable through the consumer API. Awaitility waits for a real condition with a timeout rather than relying on `Thread.sleep(...)`.
 
-### Tại sao không đặt @Transactional lên test?
+### Why Not Put @Transactional on the Test?
 
-Nếu test **gọi bean trực tiếp** và có `@Transactional`, transaction service thường tham gia transaction của test, sau đó test framework có thể rollback. Listener chạy ở pha `AFTER_COMMIT` sẽ không nhận một commit thật. Bài test trên để transaction do service quản lý tự commit.
+If a test **calls beans directly** and carries `@Transactional`, the service transaction usually joins the test transaction, which the test framework may later roll back. Listeners running in the `AFTER_COMMIT` phase never see a real commit. The test above lets the service-managed transaction commit on its own.
 
-Nếu test gửi request HTTP qua embedded server, transaction phía server và test client là những boundary khác nhau; `@Transactional` của test client không tự rollback database mà server đã commit. Cần biết mình đang kiểm thử loại boundary nào.
+If a test sends HTTP requests through an embedded server, server-side and client-test transactions are separate boundaries; `@Transactional` on the client test does not roll back server-committed database changes. Always know which boundary you are testing.
 
-### Cạm bẫy assertion âm
+### Negative Assertion Pitfall
 
-Một assertion `assertThat(fulfillment.hasTask(id)).isFalse()` ngay sau rollback **không tự chứng minh** rằng task sẽ không xuất hiện sau đó. Với asynchronous listener, cần test rollback/dispatch theo cơ chế phù hợp, quan sát transaction state hoặc publication registry và kiểm soát window/synchronization của test.
+Asserting `assertThat(fulfillment.hasTask(id)).isFalse()` immediately after a rollback **does not by itself prove** a task won't appear moments later. For asynchronous listeners, test rollback/dispatch with suitable mechanisms, inspect transaction state or the publication registry, and control the test's timing window and synchronization.
 
-## 12. Reliability test: duplicate, retry và database thật
+## 12. Reliability Tests: Duplicates, Retries, and Real Databases
 
-**Rủi ro:** Listener nhận cùng event nhiều lần do retry, concurrent delivery hoặc replay. Một happy-path integration test không chứng minh idempotency.
+**Risk:** A listener receives the same event multiple times due to retries, concurrent delivery, or replay. A happy-path integration test does not prove idempotency.
 
 ~~~text
-Event OrderPlaced(42) lần 1 → fulfillment_task(order_id=42)
-Event OrderPlaced(42) lần 2 → phải không gây side effect trùng
+Event OrderPlaced(42) attempt 1 → fulfillment_task(order_id=42)
+Event OrderPlaced(42) attempt 2 → must cause no duplicate side effects
 ~~~
 
-### Những ca cần kiểm tra
+### Cases to Verify
 
-| Ca | Bằng chứng mong muốn |
+| Case | Desired evidence |
 | --- | --- |
-| Hai lần nhận tuần tự | Vẫn chỉ một task hợp lệ; handler không lỗi không xử lý |
-| Hai lần nhận đồng thời | Không phát sinh hai task; xử lý duplicate race hợp lệ |
-| Consumer thất bại tạm thời | Trạng thái/retry theo hợp đồng đã cấu hình |
-| Producer rollback | Không có side effect thuộc transaction bị rollback |
-| Restart trước khi xử lý xong | Publication pending được khôi phục nếu yêu cầu durability |
-| Event schema thay đổi | Consumer đọc được hoặc từ chối theo chính sách compatibility |
+| Two sequential deliveries | Still one valid task; handler throws no unhandled error |
+| Two concurrent deliveries | No two tasks created; duplicate race handled cleanly |
+| Transient consumer failure | Status/retries match configured policy |
+| Producer rollback | No side effects from rolled-back transactions |
+| Restart before completion | Pending publications recover if durability is required |
+| Event schema change | Consumer reads or rejects per compatibility policy |
 
-**Tại sao “đếm row = 1” chưa đủ?** Nếu database có unique constraint nhưng lần xử lý thứ hai ném ngoại lệ liên tục, dữ liệu cuối cùng vẫn chỉ một row nhưng cơ chế retry có thể mắc kẹt. Test phải xác minh cả **kết quả nghiệp vụ và failure handling** theo policy.
+**Why "row count = 1" is not enough:** If the database has a unique constraint yet the second delivery repeatedly throws unhandled exceptions, data stays at one row while retries may get stuck in a loop. Tests must verify both **business state and failure handling** per policy.
 
-Ví dụ race condition:
+Race condition example:
 
 ~~~text
 Listener A: existsByOrderId(42) -> false
@@ -551,25 +551,25 @@ Listener A: INSERT(42) -> commit
 Listener B: INSERT(42) -> unique violation
 ~~~
 
-Một thiết kế production cần database constraint và thao tác idempotent phù hợp, có thể là upsert hoặc xử lý duplicate exception an toàn. Không giả định “kiểm tra trước khi insert” đủ trong mọi tình huống đồng thời.
+A production design needs database constraints paired with idempotent operations, such as upserts or safe duplicate-exception handling. Never assume "check before insert" suffices under concurrency.
 
-### Durable publication registry
+### Durable Publication Registry
 
-Spring Modulith hỗ trợ quản lý event publications với các adapter bền vững khác nhau. **Khả năng persist, resubmit và retry phụ thuộc adapter, dependency và cấu hình cụ thể.** Một test chỉ chạy trong JVM không chứng minh sự kiện sống sót qua restart.
+Spring Modulith supports managing event publications with various durable adapters. **Persistence, resubmission, and retry behavior depend on the specific adapter, dependencies, and configuration.** Single-JVM tests do not prove events survive restarts.
 
-Nếu rủi ro kinh doanh là mất đơn giao hàng khi ứng dụng crash, phải có test failure/restart với storage thật được giữ lại, không chỉ `PublishedEvents`.
+If the business risk is losing fulfillment orders during an app crash, you need failure/restart tests against retained real storage, not just `PublishedEvents`.
 
-### Database đúng với rủi ro
+### Match the Database to the Risk
 
-H2 phù hợp để kiểm tra nhanh một số mapping/flow, nhưng không đại diện hoàn toàn cho PostgreSQL về SQL dialect, locking, isolation và constraint. Khi rủi ro nằm ở các tính chất đó, dùng PostgreSQL Testcontainers hoặc database tương thích production.
+H2 works well for fast feedback on simple mappings/flows, yet does not fully mirror PostgreSQL SQL dialects, locking, isolation, or constraints. When risks live in those traits, use PostgreSQL Testcontainers or a production-compatible database.
 
-Việc dùng Testcontainers làm test chậm hơn là một **chi phí đổi lấy bằng chứng thực tế**, không phải tối ưu kém. Điều sai là dùng container cho phép nhân đơn giản, hoặc mock database khi muốn kiểm tra race/transaction thật.
+The slower speed of Testcontainers is a **cost traded for real evidence**, not a bad optimization. What is wrong is using containers for simple multiplication, or mocking the database when verifying real races/transactions.
 
-## 13. Contract test: compiler xanh không có nghĩa API còn đúng
+## 13. Contract Tests: Green Compilation Does Not Mean the API Still Matches
 
-Hai module có thể import đúng public interface nhưng vẫn không tương thích về **ngữ nghĩa**.
+Two modules can import the exact right public interface and still mismatch in **semantics**.
 
-Ví dụ module `inventory` công bố:
+Suppose the `inventory` module exposes:
 
 ~~~java
 package com.example.shop.inventory;
@@ -586,9 +586,9 @@ public interface StockAvailability {
 }
 ~~~
 
-Nếu implementation đổi từ `Optional.empty()` thành `Optional.of(false)` với SKU không tồn tại, chữ ký Java không đổi và `ApplicationModules.verify()` vẫn có thể xanh. Nhưng module consumer có thể xử lý hai trạng thái theo nghiệp vụ khác nhau.
+If the implementation changes from `Optional.empty()` to `Optional.of(false)` for unknown SKUs, the Java signature stays identical and `ApplicationModules.verify()` still passes. Yet the consumer module may treat those two states very differently.
 
-**Provider contract test** nên inject bean thật của API và assert input/return/exception theo hợp đồng. **Consumer-facing test** nên chạy use case của module sử dụng API với provider thật (khi cần chứng minh tương tác), ví dụ:
+**Provider contract tests** should inject the API's real bean and assert inputs/returns/exceptions against the contract. **Consumer-facing tests** should exercise the calling module's use cases with the real provider (when verifying collaboration), for example:
 
 ~~~java
 package com.example.shop.ordering;
@@ -599,19 +599,19 @@ import org.springframework.modulith.test.ApplicationModuleTest.BootstrapMode;
 @ApplicationModuleTest(
         mode = BootstrapMode.DIRECT_DEPENDENCIES)
 class OrderingInventoryContractTest {
-    // Đặt trong module ordering,
-    // gọi API của ordering và xác minh kết quả
-    // nhận qua public API của inventory.
+    // Placed in the ordering module,
+    // invokes ordering's API and verifies results
+    // received through inventory's public API.
 }
 ~~~
 
-Đoạn trên là khung lựa chọn bootstrap, không phải test hoàn chỉnh. Nó giả định module `ordering` phụ thuộc trực tiếp `inventory`. Nếu cấu trúc module không có quan hệ đó thì mode này không tự đưa inventory vào context.
+This snippet is a bootstrap-mode skeleton, not a complete test. It assumes `ordering` directly depends on `inventory`. If the module graph lacks that edge, this mode will not bring `inventory` into the context automatically.
 
-**Không dùng kiến trúc verification thay cho behavioral contract test.** Cũng không dùng provider mock test làm bằng chứng rằng provider thật thực hiện hợp đồng.
+**Do not substitute architectural verification for behavioral contract tests.** Nor use provider mock tests as proof that the real provider honors its contract.
 
-## 14. E2E test: cần nhưng không nên gánh mọi trường hợp
+## 14. E2E Tests: Essential, Yet Should Not Carry Every Case
 
-Khi yêu cầu là “client gửi HTTP thực, cuối cùng đọc được kết quả ở endpoint công khai”, dùng API E2E với embedded server:
+When the requirement is "a client sends real HTTP and eventually reads the outcome at a public endpoint," use API E2E with an embedded server:
 
 ~~~java
 package com.example.shop;
@@ -670,64 +670,64 @@ class OrderJourneyE2ETest {
 }
 ~~~
 
-**Giả định:** REST controllers, JSON contract, event listener và database đã được ứng dụng triển khai. Trên CI phải dùng dữ liệu không đụng nhau giữa các test, ví dụ customer ID sinh riêng. Ví dụ trên minh họa cấu trúc E2E; cần điều chỉnh endpoint, authentication, body và schema theo hợp đồng thực tế.
+**Assumptions:** REST controllers, JSON contracts, event listeners, and the database are implemented. In CI, use non-colliding test data across tests, such as unique generated customer IDs. This example illustrates E2E structure; adjust endpoints, authentication, bodies, and schemas to match your real contract.
 
-**Bằng chứng:** HTTP request đi qua entry point, bean Spring, transaction, event và endpoint đọc kết quả trong môi trường test. **Không chứng minh:** Browser/UI hoạt động nếu không có browser, hoặc dịch vụ ngoài nếu chúng bị fake, hoặc mọi lỗi duplicate/retry.
+**Evidence:** HTTP requests traverse the entry point, Spring beans, transactions, events, and read endpoint in the test environment. **Does not prove:** That browser/UI works without a browser, external services work when faked, or every duplicate/retry bug is covered.
 
-### Vì sao không dồn hết assertion vào E2E?
+### Why Not Cram Every Assertion into E2E?
 
-- Khởi động toàn ứng dụng, database và HTTP server thường tốn chi phí lớn hơn unit/slice.
-- Khi E2E timeout, có nhiều nguồn lỗi: MVC, service, JPA, event, thread pool, transaction, listener, query.
-- E2E có thể chỉ kiểm tra một dữ liệu happy path, bỏ sót dữ liệu biên.
-- E2E chạy xanh dù module import class nội bộ trái quy tắc.
+- Starting the full application, database, and HTTP server usually costs far more than unit/slice tests.
+- When an E2E test times out, many layers could be at fault: MVC, service, JPA, events, thread pools, transactions, listeners, or queries.
+- E2E tests often exercise one happy-path dataset, missing edge cases.
+- E2E tests pass even when a module illegally imports internal classes.
 
-Giữ một số **journey nghiệp vụ trọng yếu** làm E2E quality gate, còn phần lớn logic và contract nên được kiểm tra gần nguồn lỗi.
+Reserve **key business journeys** for the E2E quality gate, while testing most logic and contracts closer to their fault sources.
 
-## 15. Chọn đúng hỗn hợp theo thay đổi cụ thể
+## 15. Picking the Right Mix for Specific Changes
 
-Không phải mọi pull request đều cần viết một test mới ở mỗi lớp. Hãy chọn theo **thay đổi và rủi ro mới**.
+Not every pull request needs a new test at every single layer. Pick based on **what changed and what new risks arose**.
 
-| Thay đổi | Test ưu tiên | Test bổ sung khi cần |
+| Change | Primary tests | Additional tests when needed |
 | --- | --- | --- |
-| Đổi công thức tính thuế | Unit với edge cases | Module test nếu wiring/currency policy thay đổi |
-| Thêm validation JSON | Web slice | API E2E nếu thay public contract quan trọng |
-| Đổi query JPQL sang native PostgreSQL | JPA integration với PostgreSQL | Module integration test cho use case |
-| Di chuyển class qua module package | `ApplicationModules.verify()` | Module test cho bean wiring mới |
-| Đổi signature public `OrderManagement` | Compile + provider/consumer contract | E2E nếu thay HTTP contract |
-| Đổi payload `OrderPlaced` | Producer `PublishedEvents` + consumer contract | Integration test với real listener |
-| Đổi listener sang async sau commit | Cross-module transaction/event integration | Rollback/failure timing tests |
-| Thêm retry event | Registry/reliability integration | E2E cho luồng thiết yếu |
-| Thêm security cho endpoint | Web/security slice | HTTP E2E với credential test thật |
-| Nâng Spring Boot/Modulith | Context/module/architecture + integration smoke | E2E trên luồng trọng yếu |
+| Tax formula change | Unit tests with edge cases | Module test if wiring/currency policy changed |
+| Add JSON validation | Web slice | API E2E if a critical public contract changed |
+| Switch JPQL query to native PostgreSQL | JPA integration with PostgreSQL | Module integration test for the use case |
+| Move class across module packages | `ApplicationModules.verify()` | Module test for new bean wiring |
+| Change public `OrderManagement` signature | Compile + provider/consumer contracts | E2E if HTTP contract changed |
+| Change `OrderPlaced` payload | Producer `PublishedEvents` + consumer contract | Integration test with real listener |
+| Switch listener to async after commit | Cross-module transaction/event integration | Rollback/failure timing tests |
+| Add event retries | Registry/reliability integration | E2E for essential flows |
+| Add security to an endpoint | Web/security slice | HTTP E2E with real test credentials |
+| Upgrade Spring Boot/Modulith | Context/module/architecture + integration smoke | E2E on critical flows |
 
-**Quy tắc ưu tiên:** Đặt test ở nơi việc thay đổi có thể thất bại, rồi thêm một cấp cao hơn để chứng minh đường nối khi dependency/transaction/giao thức là phần rủi ro.
+**Prioritization rule:** Place tests where the change can break, then add one higher layer to verify the seam whenever dependencies, transactions, or protocols carry risk.
 
-Không có tỷ lệ phần trăm unit/integration/E2E cố định áp dụng cho mọi dự án. Một ứng dụng event-driven nặng persistence sẽ cần nhiều integration tests hơn một thư viện thuật toán thuần Java.
+There is no fixed unit/integration/E2E percentage valid for every project. A persistence-heavy event-driven application needs more integration tests than a pure-Java algorithm library.
 
-## 16. Thiết kế danh mục kiểm thử theo “lỗ hổng bằng chứng”
+## 16. Designing a Test Portfolio Around "Evidence Gaps"
 
-Một danh mục cân bằng cho case study có thể như sau:
+A balanced portfolio for the case study might look like:
 
-| Test | Rủi ro chính | Điểm quan sát | Điều chưa chứng minh |
+| Test | Primary risk | Observation point | Unproven |
 | --- | --- | --- | --- |
-| `OrderTotalCalculatorTest` | Logic tiền | `BigDecimal` | Spring wiring |
-| `OrderControllerWebTest` | MVC validation | `MockMvc` status/JSON | Repository thật |
-| `OrderRepositoryTest` | JPA mapping | Query/flush | Event consumer |
-| `OrdersModuleTest` | Module wiring/use case | `OrderManagement` | HTTP entry point |
-| `ModuleArchitectureTest` | Dependency/package | `ApplicationModules.verify()` | Business behavior |
+| `OrderTotalCalculatorTest` | Monetary logic | `BigDecimal` | Spring wiring |
+| `OrderControllerWebTest` | MVC validation | `MockMvc` status/JSON | Real repository |
+| `OrderRepositoryTest` | JPA mapping | Queries/flush | Event consumer |
+| `OrdersModuleTest` | Module wiring/use cases | `OrderManagement` | HTTP entry point |
+| `ModuleArchitectureTest` | Dependencies/packages | `ApplicationModules.verify()` | Business behavior |
 | `OrderPublicationTest` | Producer contract | `PublishedEvents` | Consumer commit |
-| `OrdersFulfillmentIntegrationTest` | Giao tiếp sau commit | `FulfillmentQueries.hasTask(id)` | Durability khi restart |
-| `FulfillmentRetryTest` | Idempotency/retry | DB state + publication state | Mọi loại lỗi ngoài đời |
-| `OrderJourneyE2ETest` | HTTP journey | POST + eventual GET | Mọi edge case |
-| `PublicApiContractTest` | Hợp đồng API Java | Method result/exception | Wire format broker ngoài |
+| `OrdersFulfillmentIntegrationTest` | After-commit communication | `FulfillmentQueries.hasTask(id)` | Durability on restart |
+| `FulfillmentRetryTest` | Idempotency/retries | DB state + publication state | Every real-world failure mode |
+| `OrderJourneyE2ETest` | HTTP journey | POST + eventual GET | Every edge case |
+| `PublicApiContractTest` | Java API contract | Method results/exceptions | External broker wire format |
 
-Không nên xem bảng này như lệnh “phải viết đúng mười class”. Nó là **bản đồ mệnh đề** để đánh giá coverage theo risk. Một tổ chức có thể kết hợp vài mệnh đề vào một class nếu không làm mờ bằng chứng, nhưng nên giữ tên test và assertion riêng biệt.
+Do not treat this table as a mandate to "write exactly ten classes." It is a **claim map** for evaluating coverage by risk. A team may combine several claims into one class if it keeps evidence clear, while keeping test names and assertions distinct.
 
-### Truy vết bằng chứng
+### Evidence Traceability
 
 ~~~mermaid
 flowchart TD
-    R["Danh sách rủi ro"] --> CL["Mệnh đề có thể kiểm chứng"]
+    R["Risk list"] --> CL["Verifiable claims"]
     CL --> OR["Oracle & observation"]
     OR --> UT["Unit / slice"]
     OR --> MT["Module / architecture"]
@@ -739,11 +739,11 @@ flowchart TD
     ET --> CI
 ~~~
 
-Một mệnh đề bị bỏ trống ở bảng là tín hiệu cần xem xét, không được che bằng cách ghi “đã chạy `@SpringBootTest`” mà không có assertion tương ứng.
+An uncovered claim in the table is a gap to review—never paper over it by writing "ran `@SpringBootTest`" without matching assertions.
 
-## 17. Quality gate CI: đa dạng theo rủi ro, không chỉ theo tốc độ
+## 17. CI Quality Gates: Diversify by Risk, Not Only by Speed
 
-Một pipeline có thể phân lớp để trả kết quả sớm và vẫn giữ các phép kiểm tra nặng cần thiết:
+A pipeline can layer checks to give fast feedback while preserving necessary heavier tests:
 
 ~~~mermaid
 flowchart LR
@@ -751,135 +751,135 @@ flowchart LR
     F --> M["Module gate<br/>slice + @ApplicationModuleTest"]
     M --> I["Integration gate<br/>DB + event + contract"]
     I --> E["Critical E2E / reliability"]
-    E --> D{"Tất cả gate<br/>bắt buộc đạt?"}
-    D -- "Có" --> OK["Cho phép merge/release"]
-    D -- "Không" --> FIX["Sửa lỗi"]
+    E --> D{"All mandatory<br/>gates pass?"}
+    D -- "Yes" --> OK["Allow merge/release"]
+    D -- "No" --> FIX["Fix errors"]
 ~~~
 
-| Gate | Lỗi chính cần bắt | Gợi ý cadence |
+| Gate | Primary defects to catch | Suggested cadence |
 | --- | --- | --- |
-| **Unit** | Logic, validation, edge case | Mọi PR |
-| **Architectural verification** | Import sai API, vòng phụ thuộc, allowedDependencies | Mọi PR; bắt buộc |
-| **Slice** | HTTP/JPA/JSON adapter | Mọi PR |
-| **Module** | Spring wiring và use case trong module | Mọi PR cho module bị tác động |
-| **Contract** | API Java/event không tương thích | Mọi PR liên quan hoặc toàn bộ suite |
-| **Cross-module integration** | Transaction, listener, DB | Mọi PR cho luồng trọng yếu |
-| **Reliability** | Duplicate/retry/durable publication | CI có hạ tầng phù hợp; trước merge/release theo rủi ro |
-| **E2E** | Request từ entry point tới outcome cuối | Chọn các journey thiết yếu |
+| **Unit** | Logic, validation, edge cases | Every PR |
+| **Architectural verification** | Invalid API imports, cycles, `allowedDependencies` | Every PR; mandatory |
+| **Slice** | HTTP/JPA/JSON adapters | Every PR |
+| **Module** | Spring wiring and in-module use cases | Every PR touching affected modules |
+| **Contract** | Incompatible Java/event APIs | Every relevant PR or full suite |
+| **Cross-module integration** | Transactions, listeners, DB | Every PR for critical flows |
+| **Reliability** | Duplicates/retries/durable publications | Infra-enabled CI; pre-merge/release by risk |
+| **E2E** | Request from entry point to final outcome | Selected essential journeys |
 
-### Không dùng chạy chậm làm lý do xóa kiểm tra kiến trúc
+### Never Use Slowness as an Excuse to Drop Architecture Checks
 
-Architectural test với `ApplicationModules.verify()` không cần khởi tạo Spring context; nó thường là gate có chi phí hợp lý. Nếu CI chậm, đo lại context cache, database/container startup và những `@SpringBootTest` không cần thiết trước khi bỏ coverage.
+Architectural tests with `ApplicationModules.verify()` need no Spring context startup; they are usually a reasonably priced gate. If CI feels slow, measure context cache usage, database/container startup, and unnecessary `@SpringBootTest`s before cutting coverage.
 
-### Nhưng cũng không đưa mọi test vào một job duy nhất
+### Yet Do Not Cram Everything into a Single Job Either
 
-Tách unit/architecture và integration/E2E thành job có thể giúp trả phản hồi nhanh, nhưng phải đảm bảo job bắt buộc được chạy. Kiểm tra test discovery/tags/includes để không vô tình bỏ qua lớp kiểm tra. Song song nhiều job có thể tốn thêm tài nguyên và cold context/container startup, vì vậy cần đo theo môi trường thật.
+Splitting unit/architecture and integration/E2E into separate jobs can speed up early feedback, provided mandatory jobs still run. Audit test discovery/tags/includes so no test layer is accidentally skipped. Parallelizing many jobs consumes extra compute and cold context/container startups, so measure in your real environment.
 
-### Kiểm soát flakiness
+### Controlling Flakiness
 
-Event test bất đồng bộ phải chờ một **điều kiện cụ thể có timeout**; không dùng `Thread.sleep(...)` cố định. Database fixture phải cô lập, không phụ thuộc thứ tự test. Khi timeout, lưu log của publisher, listener, transaction và database để phân tích.
+Asynchronous event tests must await a **specific condition with a timeout**; never use fixed `Thread.sleep(...)`. Database fixtures must be isolated and independent of test order. When timeouts happen, preserve publisher, listener, transaction, and database logs for diagnosis.
 
-Đừng vô hiệu hóa một reliability test “flaky” mà không điều tra race, shared state, executor hoặc cấu hình CI. Một test không ổn định có thể cho thấy thiết kế bất đồng bộ đang có rủi ro thật.
+Never disable a "flaky" reliability test without investigating races, shared state, executors, or CI configuration. An intermittent test often reveals a real flaw in asynchronous design.
 
-## 18. Những phản mẫu cần nhận diện khi review pull request
+## 18. Anti-Patterns to Spot During Pull Request Reviews
 
-| Câu khẳng định trong review | Vì sao chưa đủ | Câu hỏi cần hỏi lại |
+| Review claim | Why it is insufficient | Follow-up question to ask |
 | --- | --- | --- |
-| “Có 100% unit coverage nên không cần integration.” | Unit mock bỏ qua wiring/database/event | Những dependency runtime nào chưa được chạy thật? |
-| “E2E xanh nên package dependency chắc đúng.” | Java `public` có thể cho import vào `internal` | `ApplicationModules.verify()` đang chạy không? |
-| “`PublishedEvents` có OrderPlaced nên shipping đã xử lý.” | Publisher khác consumer | Task nào đã commit và quan sát ở đâu? |
-| “`@SpringBootTest` cho mọi test là an toàn nhất.” | Context đầy đủ không sửa assertion yếu | Có thể dùng unit/slice/module để giảm chi phí mà vẫn đủ bằng chứng? |
-| “H2 xanh thì PostgreSQL cũng xanh.” | Dialect/constraint/locking khác nhau | SQL/migration nào phải chạy trên DB tương thích? |
-| “Không thấy task ngay sau rollback nên chắc không có event.” | Async chưa chạy cũng cho `false` | Đã quan sát pha commit/dispatch thế nào? |
-| “Unique key đảm bảo idempotency hoàn toàn.” | Concurrent duplicate vẫn có thể gây lỗi/retry | Handler có xử lý duplicate an toàn? |
-| “Không cần contract test, compiler đã kiểm tra type.” | Ngữ nghĩa có thể đổi mà signature giữ nguyên | Return/exception/payload có còn đúng kỳ vọng? |
-| “Test chạy lâu, bỏ gate này.” | Mất bằng chứng nếu gate bảo vệ rủi ro thực | Bottleneck là context, container hay test logic? |
+| "We have 100% unit coverage, so no integration tests needed." | Unit mocks skip wiring/database/events | Which runtime dependencies have never run for real? |
+| "E2E passed, so package dependencies must be clean." | Java `public` can still allow imports into `internal` | Is `ApplicationModules.verify()` running? |
+| "`PublishedEvents` has OrderPlaced, so shipping processed it." | Publisher is not the consumer | Which task committed and where was it observed? |
+| "`@SpringBootTest` on every test is safest." | Full context does not fix weak assertions | Could unit/slice/module tests cut cost without losing evidence? |
+| "H2 passes, so PostgreSQL will pass." | Dialects/constraints/locking differ | Which SQL/migrations must run on a compatible DB? |
+| "No task right after rollback, so no event fired." | Slow async execution also returns `false` | How were commit/dispatch phases observed? |
+| "Unique key guarantees complete idempotency." | Concurrent duplicates can still cause errors/retries | Does the handler recover safely from duplicates? |
+| "No contract tests needed; the compiler checks types." | Semantics can shift while signatures stay identical | Do returns/exceptions/payloads still match expectations? |
+| "Tests are slow; drop this gate." | Loses protection if the gate guards real risk | Is the bottleneck context, containers, or test logic? |
 
-**Quy tắc khi review:** Mỗi câu “đã được test” cần kèm **test nào, quan sát gì, trong môi trường nào và điều gì chưa được chứng minh**.
+**Review rule:** Every "it's tested" claim should name **which test, what it observed, in which environment, and what remains unproven**.
 
-## 19. Bài thực hành
+## 19. Hands-On Exercises
 
-### Bài A — Chia rủi ro cho đúng test type
+### Exercise A — Assigning Risks to the Right Test Type
 
-Cho các yêu cầu sau:
+Given these requirements:
 
-1. Tổng tiền không dùng `double` gây sai số.
-2. Controller trả HTTP 400 nếu thiếu customerId.
-3. `orders` không import `fulfillment.internal`.
-4. `OrderPlaced` chứa đúng orderId.
-5. Listener sau commit tạo task.
-6. PostgreSQL unique constraint chặn task trùng.
-7. Event còn có thể được phục hồi sau restart.
-8. Client tạo đơn qua HTTP và đọc task qua HTTP.
+1. Totals avoid `double` rounding errors.
+2. Controller returns HTTP 400 if `customerId` is missing.
+3. `orders` does not import `fulfillment.internal`.
+4. `OrderPlaced` carries the right `orderId`.
+5. After-commit listener creates a task.
+6. PostgreSQL unique constraint blocks duplicate tasks.
+7. Events can still recover after a restart.
+8. Client creates an order over HTTP and reads the task over HTTP.
 
-Với mỗi yêu cầu, chọn test type nhỏ nhất **đủ bằng chứng**, mô tả oracle và nêu một điều mà test không chứng minh.
+For each requirement, pick the smallest test type with **sufficient evidence**, describe the oracle, and name one thing that test does not prove.
 
-### Bài B — Bắt lỗi của cách “chỉ dùng unit test”
+### Exercise B — Catching the Failure of "Unit Tests Only"
 
-Một nhóm viết `OrderApplicationServiceTest`, mock `OrderRepository` và `ApplicationEventPublisher`. Tất cả test xanh, nhưng production không tạo được bean listener fulfillment.
+A team writes `OrderApplicationServiceTest`, mocking `OrderRepository` and `ApplicationEventPublisher`. All tests pass, yet production fails to instantiate the fulfillment listener bean.
 
-Hãy đề xuất thêm ít nhất hai phép kiểm tra: một bài module/integration liên quan tới Spring wiring, một bài integration quan sát side effect của consumer. Giải thích vì sao unit mock test vẫn hữu ích và không cần xóa nó.
+Propose at least two additional checks: one module/integration test verifying Spring wiring, and one integration test observing the consumer's side effect. Explain why the unit mock test remains useful and should not be deleted.
 
-### Bài C — Bắt lỗi của cách “chỉ dùng E2E”
+### Exercise C — Catching the Failure of "E2E Only"
 
-Một E2E test gửi POST và GET thành công. Sau đó developer import trực tiếp `orders.internal.persistence.OrderEntity` từ module `fulfillment`. Hãy viết `ModuleArchitectureTest` và cho biết vì sao E2E không bắt buộc thất bại.
+An E2E test sends POST and GET successfully. Later, a developer imports `orders.internal.persistence.OrderEntity` directly from `fulfillment`. Write `ModuleArchitectureTest` and explain why E2E does not necessarily fail.
 
-Tiếp theo, tạm tạo vi phạm trong nhánh thực hành để xác nhận test kiến trúc đỏ rồi hoàn nguyên.
+Next, temporarily introduce the violation on a practice branch to confirm the architecture test fails, then revert.
 
-### Bài D — Bắt lỗi của cách “chỉ dùng PublishedEvents”
+### Exercise D — Catching the Failure of "PublishedEvents Only"
 
-Producer test quan sát `OrderPlaced` đúng type và ID. Consumer listener bị bỏ `@ApplicationModuleListener` nhưng producer test vẫn xanh.
+The producer test observes `OrderPlaced` with the right type and ID. Someone removes `@ApplicationModuleListener` from the consumer listener, yet the producer test stays green.
 
-Hãy viết integration test đi qua hai module, có transaction commit và Awaitility chờ `FulfillmentQueries.hasTask(orderId)`. Chỉ ra điểm khác biệt giữa **event published** và **event handled**.
+Write a two-module integration test with a committed transaction and Awaitility waiting on `FulfillmentQueries.hasTask(orderId)`. Point out the difference between **event published** and **event handled**.
 
-### Bài E — Thiết kế test chống duplicate
+### Exercise E — Designing Anti-Duplicate Tests
 
-Giả sử `fulfillment` dùng `existsByOrderId(...)` rồi `save(...)`. Thiết kế test giao lại cùng event tuần tự và test chạy đồng thời. Đề xuất cơ chế idempotency ở database và cách xác minh lỗi duplicate được xử lý theo policy, thay vì chỉ đếm row.
+Suppose `fulfillment` uses `existsByOrderId(...)` then `save(...)`. Design both a sequential redelivery test and a concurrent delivery test. Propose a database idempotency mechanism and verify duplicate errors are handled per policy rather than merely counting rows.
 
-### Bài F — Lập quality gate cho một PR
+### Exercise F — Building a Quality Gate for a PR
 
-PR thay đổi `OrderPlaced`, JPA query và cấu hình listener async. Lập bảng gồm:
+A PR changes `OrderPlaced`, a JPA query, and async listener configuration. Create a table listing:
 
-- Mệnh đề/rủi ro mới.
-- Test cần chạy.
-- Hạ tầng bắt buộc: Spring context, DB, registry/broker.
-- Assertion có thể bác bỏ mệnh đề.
-- Job CI và điều kiện merge/release.
+- New claims/risks.
+- Tests to run.
+- Required infrastructure: Spring context, DB, registry/broker.
+- Assertions capable of falsifying each claim.
+- CI job and merge/release conditions.
 
-Không chấp nhận một hàng chỉ ghi “`@SpringBootTest`” mà không nói rõ bằng chứng.
+Do not accept a row that merely says "`@SpringBootTest`" without specifying the evidence.
 
-### Rubric tự đánh giá
+### Self-Assessment Rubric
 
-| Tiêu chí | Chưa đạt | Đạt |
+| Criterion | Needs work | Proficient |
 | --- | --- | --- |
-| Phân loại rủi ro | Chỉ liệt kê công cụ | Chỉ rõ failure mode và impact |
-| Chọn test type | Mặc định một loại cho tất cả | Phạm vi nhỏ nhất còn đủ bằng chứng |
-| Assertion | Chỉ kiểm tra không có exception | Kiểm tra output/state/vi phạm cụ thể |
-| Giới hạn | Khẳng định test xanh nghĩa là mọi thứ đúng | Nêu rõ non-claims của từng test |
-| Kiến trúc | Bỏ qua `verify()` | Có test ranh giới độc lập |
-| Bất đồng bộ | `sleep` cố định hoặc assert quá sớm | Await condition, transaction thật, timeout |
-| CI | Có test nhưng có thể bị skip | Job được chạy và bắt buộc đúng theo rủi ro |
+| Risk classification | Lists only tools | Identifies failure modes and impact |
+| Test type choice | Defaults to one type for all | Picks smallest scope with sufficient evidence |
+| Assertions | Checks only that no exception occurred | Verifies specific outputs/states/violations |
+| Boundaries | Claims passing tests mean everything works | States non-claims for each test |
+| Architecture | Skips `verify()` | Maintains an independent boundary test |
+| Asynchronous behavior | Fixed `sleep` or premature assertions | Awaits condition, real transactions, bounded timeout |
+| CI | Tests exist but may be skipped | Jobs run and block according to risk |
 
-## 20. Checklist tránh “một test type cho tất cả”
+## 20. Checklist to Avoid "One Test Type for Everything"
 
-- [ ] Đã viết mệnh đề kiểm chứng theo rủi ro, không chỉ theo annotation muốn dùng.
-- [ ] Đã có unit test cho logic thuần Java và các edge case quan trọng.
-- [ ] Đã dùng slice test để xác minh adapter thực mà không cần toàn ứng dụng.
-- [ ] Đã kiểm tra bean wiring và behavior ở phạm vi module khi cần.
-- [ ] Đã chạy `ApplicationModules.verify()` để bảo vệ package/API/allowedDependencies.
-- [ ] Đã có contract test cho public API hoặc sự kiện có consumer quan trọng.
-- [ ] Đã phân biệt producer event với consumer side effect.
-- [ ] Đã xác nhận transaction commit thật khi test listener sau commit.
-- [ ] Đã có chiến lược database thực/production-like cho SQL và constraint quan trọng.
-- [ ] Đã kiểm tra duplicate/retry/idempotency khi event có thể được giao lại.
-- [ ] Đã giữ E2E cho những hành trình công khai có giá trị, không thay toàn bộ test cấp thấp.
-- [ ] Đã ghi rõ mock/fake nào được dùng và bằng chứng nào vì thế chưa có.
-- [ ] Đã có negative control cho rule và test then chốt.
-- [ ] Đã đưa các test vào CI theo mức rủi ro và tránh tình trạng bị skip.
-- [ ] Đã đo chi phí Spring context/Testcontainers trước khi cắt giảm coverage.
+- [ ] Verifiable claims are written by risk, not merely by desired annotation.
+- [ ] Unit tests cover pure Java logic and important edge cases.
+- [ ] Slice tests verify real adapters without booting the full app.
+- [ ] Module-scoped bean wiring and behavior are verified where needed.
+- [ ] `ApplicationModules.verify()` runs to guard packages, APIs, and `allowedDependencies`.
+- [ ] Contract tests cover public APIs or events with important consumers.
+- [ ] Producer event emission is distinguished from consumer side effects.
+- [ ] Real transaction commits are verified when testing after-commit listeners.
+- [ ] Real/production-like database strategies cover critical SQL and constraints.
+- [ ] Duplicate/retry/idempotency behavior is tested whenever events can be redelivered.
+- [ ] E2E tests focus on high-value public journeys rather than replacing lower-level tests.
+- [ ] Mocks/fakes and the resulting unproven gaps are explicitly documented.
+- [ ] Negative controls exist for key rules and tests.
+- [ ] Tests are wired into CI by risk level and protected against silent skipping.
+- [ ] Spring context/Testcontainers costs are measured before cutting coverage.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-**Đừng dùng một test type cho mọi rủi ro.** Unit test giúp bảo vệ logic nhanh và rõ; slice test xác minh adapter; `@ApplicationModuleTest` kiểm tra wiring/use case trong module; `ApplicationModules.verify()` bảo vệ ranh giới dependency; contract test kiểm tra API module; integration test chứng minh transaction, event và consumer; reliability test bảo vệ retry/idempotency; E2E kiểm tra hành trình qua entry point công khai.
+**Do not use one test type for every risk.** Unit tests protect logic fast and clearly; slice tests verify adapters; `@ApplicationModuleTest` tests in-module wiring and use cases; `ApplicationModules.verify()` guards dependency boundaries; contract tests check module APIs; integration tests prove transactions, events, and consumers; reliability tests protect retries and idempotency; E2E tests verify journeys through public entry points.
 
-Một danh mục kiểm thử tốt không cần mọi test đều lớn, cũng không chỉ cần các test nhỏ. Nó cần **đúng bằng chứng ở đúng tầng**, với giới hạn được nói rõ và quality gate CI đủ mạnh để ngăn phụ thuộc sai lẫn hồi quy hành vi trong Spring Modulith.
+A strong test portfolio does not require every test to be huge, nor every test to be tiny. It requires **the right evidence at the right layer**, clearly stated limitations, and a CI quality gate strong enough to block both invalid dependencies and behavioral regressions in Spring Modulith.

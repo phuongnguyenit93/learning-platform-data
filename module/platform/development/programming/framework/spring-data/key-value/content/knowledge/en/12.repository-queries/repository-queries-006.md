@@ -1,12 +1,12 @@
-# Truyền tham số và lựa chọn kiểu kết quả đơn hoặc tập hợp
+# Passing Parameters and Choosing Single or Collection Return Types
 
-Trong Spring Data KeyValue, repository query method cho phép mô tả truy vấn bằng tên phương thức. Các tham số được truyền khi gọi method sẽ cung cấp giá trị cho những điều kiện được suy ra từ tên đó. Kiểu trả về thể hiện số lượng kết quả mà use case muốn nhận: một entity (thường qua `Optional<T>`) hoặc một tập entity (`List<T>`, `Iterable<T>`).
+In Spring Data KeyValue, repository query methods allow describing queries using method names. The parameters passed when invoking the method supply values for the conditions derived from that name. The return type expresses the cardinality that the use case expects to receive: a single entity (typically via `Optional<T>`) or a collection of entities (`List<T>`, `Iterable<T>`).
 
-Hai quyết định này có liên quan nhưng độc lập. Tham số xác định điều kiện tìm kiếm; kiểu trả về xác định hình dạng kết quả. Khai báo `Optional<Person>` không tự tạo ràng buộc duy nhất cho email, và khai báo `List<Person>` không tự giới hạn số lượng kết quả. Ứng dụng cần chọn kiểu phù hợp với quy tắc dữ liệu và xử lý trường hợp không tìm thấy hoặc có nhiều kết quả.
+These two decisions are related but independent. Parameters define the search criteria; the return type defines the shape of the result. Declaring `Optional<Person>` does not automatically enforce a uniqueness constraint on email, and declaring `List<Person>` does not limit the number of results. The application must choose types that match data rules and handle cases where nothing is found or multiple results exist.
 
-## 1. Chuẩn bị entity và repository
+## 1. Preparing the Entity and Repository
 
-Ví dụ sử dụng entity `Person` trong keyspace `people`:
+The example uses a `Person` entity in the `people` keyspace:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -51,7 +51,7 @@ public class Person {
 }
 ```
 
-Khai báo repository:
+Declaring the repository:
 
 ```java
 import java.util.List;
@@ -69,43 +69,43 @@ public interface PersonRepository extends KeyValueRepository<Person, String> {
 }
 ```
 
-`KeyValueRepository<Person, String>` xác định entity là `Person` và kiểu ID là `String`. Các phương thức bổ sung là derived query: Spring Data phân tích tên method, đối chiếu các property trong entity và tạo điều kiện truy vấn.
+`KeyValueRepository<Person, String>` specifies `Person` as the entity type and `String` as the ID type. The additional methods are derived queries: Spring Data parses the method names, matches them against properties on the entity, and generates the query conditions.
 
-`@KeySpace("people")` xác định vùng logic mà các truy vấn của repository hướng tới. Thuộc tính `id` được đánh dấu `@Id` xác định định danh từng Person trong vùng đó. Repository và query engine xử lý dữ liệu trong phạm vi entity này, không quét mọi keyspace của ứng dụng.
+`@KeySpace("people")` defines the logical region targeted by the repository's queries. The `id` property annotated with `@Id` identifies each `Person` within that region. The repository and query engine process data within this entity's scope without scanning every keyspace in the application.
 
-## 2. Cách truyền tham số vào derived query
+## 2. How Parameters Are Passed into Derived Queries
 
-Xét phương thức:
+Consider the method:
 
 ```java
 List<Person> findByStatusAndAgeGreaterThan(String status, int age);
 ```
 
-Tên method mô tả hai điều kiện được nối bằng `And`:
+The method name describes two conditions joined by `And`:
 
-1. `Status` tương ứng property `status`; toán tử mặc định là so sánh bằng.
-2. `AgeGreaterThan` tương ứng property `age` với toán tử lớn hơn.
+1. `Status` maps to the `status` property; the default operator is equality.
+2. `AgeGreaterThan` maps to the `age` property with the greater-than operator.
 
-Khi gọi:
+When invoked:
 
 ```java
 List<Person> adults = personRepository
     .findByStatusAndAgeGreaterThan("ACTIVE", 18);
 ```
 
-Tham số thứ nhất (`"ACTIVE"`) được gắn với điều kiện `status`; tham số thứ hai (`18`) được gắn với điều kiện `age > 18`. Thứ tự tham số trong chữ ký method phải khớp thứ tự các phần điều kiện trong tên method.
+The first parameter (`"ACTIVE"`) is bound to the `status` condition; the second parameter (`18`) is bound to the `age > 18` condition. Parameter order in the method signature must match the order of condition parts in the method name.
 
-Có thể diễn giải điều kiện theo dạng logic:
+The condition can be expressed logically as:
 
 ```text
 status = "ACTIVE" AND age > 18
 ```
 
-Đây là điều kiện trên property của entity, không phải tên cột SQL. Spring Data KeyValue dùng query creator và query engine của KeyValue để chuyển điều kiện thành truy vấn phù hợp với adapter.
+These are conditions on entity properties, not SQL column names. Spring Data KeyValue uses the KeyValue query creator and query engine to translate the condition into a query suitable for the adapter.
 
-### Tên tham số Java không quyết định cách gắn giá trị
+### Java Parameter Names Do Not Determine Value Binding
 
-Trong derived query, việc gắn tham số dựa trên cấu trúc tên method và thứ tự tham số, không dựa vào tên biến cục bộ ở nơi gọi. Ví dụ, đổi tên biến `age` thành `minimumAge` không làm thay đổi điều kiện:
+In derived queries, parameter binding is based on the method name structure and parameter order, not local variable names at the call site. For instance, renaming `age` to `minimumAge` does not change the condition:
 
 ```java
 int minimumAge = 18;
@@ -113,45 +113,45 @@ List<Person> result = personRepository
     .findByStatusAndAgeGreaterThan("ACTIVE", minimumAge);
 ```
 
-Điều quan trọng là kiểu dữ liệu và thứ tự giá trị truyền vào phải phù hợp với property và toán tử tương ứng.
+What matters is that the data types and order of passed arguments match the corresponding properties and operators.
 
-## 3. Chọn kiểu kết quả cho một entity
+## 3. Choosing a Return Type for a Single Entity
 
-Khi use case mong đợi không quá một kết quả, có thể dùng `Optional<T>`:
+When a use case expects at most one result, you can use `Optional<T>`:
 
 ```java
 Optional<Person> findByEmail(String email);
 ```
 
-`Optional<Person>` biểu diễn rõ hai tình huống:
+`Optional<Person>` clearly represents both outcomes:
 
-- `Optional` có giá trị: tìm thấy một Person.
-- `Optional.empty()`: không tìm thấy Person nào.
+- Present `Optional`: a `Person` was found.
+- `Optional.empty()`: no `Person` was found.
 
-Cách gọi:
+How to call it:
 
 ```java
 Person person = personRepository.findByEmail("an@example.test")
-    .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy người dùng"));
+    .orElseThrow(() -> new IllegalArgumentException("User not found"));
 ```
 
-Nếu method khai báo trả trực tiếp `Person`, kết quả không tìm thấy thường được biểu diễn bằng `null`. Dùng `Optional<Person>` giúp người gọi phải xử lý khả năng không có dữ liệu rõ ràng hơn.
+If a method declares a direct `Person` return type, a missing result is typically represented by `null`. Using `Optional<Person>` forces callers to handle the absence of data more explicitly.
 
-### Khi có nhiều kết quả cho kiểu đơn
+### When Multiple Results Exist for a Single Return Type
 
-Kiểu kết quả đơn thể hiện rằng truy vấn được kỳ vọng trả về tối đa một entity. Nó không tự tạo unique index hoặc ràng buộc duy nhất cho property. Nếu dữ liệu có nhiều entity cùng email mà method khai báo `Optional<Person>`, Spring Data có thể báo lỗi số lượng kết quả không phù hợp thay vì chọn tùy ý một entity.
+A single-entity return type expresses that the query is expected to return at most one entity. It does not automatically create a unique index or uniqueness constraint on the property. If the data contains multiple entities with the same email while the method declares `Optional<Person>`, Spring Data may throw an incorrect result size error rather than arbitrarily picking one entity.
 
-Vì vậy, chỉ dùng kiểu đơn khi quy tắc nghiệp vụ đảm bảo tính duy nhất hoặc truy vấn được giới hạn phù hợp. Nếu nhiều kết quả là hợp lệ, hãy dùng kiểu tập hợp.
+Therefore, use a single return type only when business rules guarantee uniqueness or the query is appropriately constrained. If multiple results are valid, use a collection return type.
 
-## 4. Chọn kiểu kết quả tập hợp
+## 4. Choosing a Collection Return Type
 
-Khi một điều kiện có thể khớp nhiều entity, dùng `List<T>` hoặc `Iterable<T>`:
+When a condition can match multiple entities, use `List<T>` or `Iterable<T>`:
 
 ```java
 List<Person> findByLastName(String lastName);
 ```
 
-Ví dụ:
+Example:
 
 ```java
 List<Person> people = personRepository.findByLastName("Nguyen");
@@ -161,32 +161,32 @@ for (Person person : people) {
 }
 ```
 
-Nếu không có entity nào khớp, kết quả tập hợp rỗng. Người gọi có thể duyệt kết quả mà không cần kiểm tra `null`.
+If no entities match, the returned collection is empty. Callers can iterate over the result without a `null` check.
 
-Một lựa chọn khác là `Iterable<Person>`:
+Another option is `Iterable<Person>`:
 
 ```java
 Iterable<Person> findByStatus(String status);
 ```
 
-`Iterable` phù hợp khi use case chỉ cần duyệt qua các phần tử. `List` phù hợp khi cần truy cập theo chỉ số hoặc dùng các thao tác của collection. Chuyển một `Iterable` thành `List` có thể materialize toàn bộ kết quả vào bộ nhớ, vì vậy cần cân nhắc kích thước tập dữ liệu.
+`Iterable` fits use cases that only need to iterate over elements. `List` fits when indexed access or collection operations are needed. Converting an `Iterable` to a `List` may materialize all results in memory, so consider dataset size.
 
-Không nên giả định kiểu `List` bảo đảm thứ tự ổn định nếu truy vấn không khai báo hoặc adapter không hỗ trợ sắp xếp. Nếu thứ tự là yêu cầu nghiệp vụ, hãy xác định cách sắp xếp được hỗ trợ và kiểm thử trên adapter thực tế.
+Do not assume `List` guarantees a stable order if the query does not declare sorting or the adapter does not support it. If ordering is a business requirement, define supported sorting and test against the actual adapter.
 
-## 5. So sánh kiểu đơn và kiểu tập hợp
+## 5. Comparing Single and Collection Return Types
 
-| Tình huống | Kiểu trả về thường dùng | Không tìm thấy | Nhiều kết quả |
+| Scenario | Common Return Type | Not Found | Multiple Results |
 |---|---|---|---|
-| Kỳ vọng tối đa một entity | `Optional<Person>` | `Optional.empty()` | Lỗi nếu nhiều kết quả vi phạm hợp đồng đơn |
-| Kỳ vọng tối đa một entity, cho phép null | `Person` | `null` | Lỗi nếu nhiều kết quả vi phạm hợp đồng đơn |
-| Có thể có nhiều entity | `List<Person>` | List rỗng | Trả các entity khớp |
-| Chỉ cần duyệt kết quả | `Iterable<Person>` | Iterable rỗng | Trả các entity khớp |
+| Expect at most one entity | `Optional<Person>` | `Optional.empty()` | Error if multiple results violate the single-result contract |
+| Expect at most one entity, nullable | `Person` | `null` | Error if multiple results violate the single-result contract |
+| May match multiple entities | `List<Person>` | Empty list | Returns matching entities |
+| Only need to iterate results | `Iterable<Person>` | Empty iterable | Returns matching entities |
 
-Chọn kiểu trả về dựa trên số lượng kết quả hợp lệ theo miền nghiệp vụ, không dựa vào số lượng bản ghi tình cờ đang có trong Map ở thời điểm viết code.
+Choose the return type based on the valid cardinality in the business domain, not on how many records happen to be in the Map at the time of writing code.
 
-## 6. Nhiều tham số và nhiều điều kiện
+## 6. Multiple Parameters and Multiple Conditions
 
-Một derived query có thể kết hợp nhiều property. Ví dụ:
+A derived query can combine multiple properties. Example:
 
 ```java
 List<Person> findByStatusAndLastName(String status, String lastName);
@@ -194,7 +194,7 @@ List<Person> findByStatusAndLastName(String status, String lastName);
 List<Person> findByStatusOrLastName(String status, String lastName);
 ```
 
-Với `findByStatusAndLastName`, cả hai điều kiện phải khớp. Với `findByStatusOrLastName`, một trong hai điều kiện có thể khớp. Khi gọi, truyền các giá trị theo đúng thứ tự:
+With `findByStatusAndLastName`, both conditions must match. With `findByStatusOrLastName`, either condition may match. When calling, pass values in the exact order:
 
 ```java
 List<Person> activeNguyen = personRepository
@@ -204,19 +204,19 @@ List<Person> activeOrNguyen = personRepository
     .findByStatusOrLastName("ACTIVE", "Nguyen");
 ```
 
-Tên property trong method phải khớp với mô hình entity. Nếu entity có `lastName`, dùng `findByLastName`; không tự đổi thành tên cột hoặc tên hiển thị khác.
+Property names in the method must match the entity model. If the entity has `lastName`, use `findByLastName`; do not substitute a column name or another display name.
 
-Các toán tử như `GreaterThan`, `LessThan`, `Like`, `In`, `Between` hoặc các từ khóa ignore-case chỉ nên dùng khi query creator và adapter của phiên bản đang sử dụng hỗ trợ. Không nên suy luận rằng mọi từ khóa trong toàn bộ hệ sinh thái Spring Data đều được hỗ trợ giống nhau trong mọi KeyValue adapter.
+Operators such as `GreaterThan`, `LessThan`, `Like`, `In`, `Between`, or ignore-case keywords should only be used when supported by the query creator and adapter of the version in use. Do not assume that every keyword across the entire Spring Data ecosystem is uniformly supported in every KeyValue adapter.
 
-## 7. Truy vấn theo một giá trị và theo tập giá trị
+## 7. Querying by a Single Value vs. a Set of Values
 
-Nếu query engine hỗ trợ toán tử `In`, có thể truyền một tập giá trị cho một property:
+If the query engine supports the `In` operator, you can pass a collection of values for a property:
 
 ```java
 List<Person> findByStatusIn(Iterable<String> statuses);
 ```
 
-Ví dụ:
+Example:
 
 ```java
 List<Person> people = personRepository.findByStatusIn(
@@ -224,41 +224,41 @@ List<Person> people = personRepository.findByStatusIn(
 );
 ```
 
-Ý định là tìm những Person có status thuộc tập giá trị truyền vào. Đây là ví dụ về cách một tham số có thể là collection; cần xác nhận toán tử `In` được query engine và adapter đang dùng hỗ trợ trước khi áp dụng.
+The intent is to find `Person` entities whose status belongs to the passed set of values. This illustrates how a parameter can be a collection; verify that the `In` operator is supported by your query engine and adapter before adopting it.
 
-Nếu use case cần một entity cho mỗi ID đã biết, có thể dùng phương thức kế thừa `findAllById(Iterable<ID> ids)`. Phương thức này tìm theo ID, khác với derived query theo property như `findByStatusIn`.
+If the use case needs one entity for each known ID, you can use the inherited `findAllById(Iterable<ID> ids)` method. This looks up by ID, which differs from a property-based derived query like `findByStatusIn`.
 
-## 8. Xử lý kết quả thiếu và kiểm tra tính duy nhất
+## 8. Handling Missing Results and Checking Uniqueness
 
-Không tìm thấy là một kết quả bình thường của truy vấn. Cách xử lý tùy use case:
+Not finding a record is a normal query outcome. How it is handled depends on the use case:
 
 ```java
 Optional<Person> optional = personRepository.findByEmail(email);
 
 if (optional.isEmpty()) {
-    // Trả phản hồi không tìm thấy hoặc thực hiện luồng tạo mới.
+    // Return a not-found response or execute the creation flow.
 }
 ```
 
-Nếu email được xem là duy nhất, cần bảo vệ quy tắc đó ở tầng nghiệp vụ và khi ghi dữ liệu. Derived query `findByEmail` chỉ mô tả điều kiện tìm; nó không tự ngăn hai Person lưu cùng email.
+If email is considered unique, enforce that rule in the business layer and on writes. The derived query `findByEmail` only describes a search condition; it does not stop two `Person` entities from being saved with the same email.
 
-Ví dụ kiểm tra trước khi tạo:
+Example check before creation:
 
 ```java
 public Person register(Person candidate) {
     if (personRepository.findByEmail(candidate.getEmail()).isPresent()) {
-        throw new IllegalStateException("Email đã được sử dụng");
+        throw new IllegalStateException("Email is already in use");
     }
 
     return personRepository.save(candidate);
 }
 ```
 
-Đây là kiểm tra nghiệp vụ đơn giản. Nếu nhiều request có thể đăng ký đồng thời, bước kiểm tra rồi lưu có thể gặp race condition. Cần cơ chế bảo vệ duy nhất phù hợp với adapter hoặc backend thực tế; một lần đọc trước khi ghi không tự tạo bảo đảm duy nhất nguyên tử.
+This is a simple business check. If multiple requests can register concurrently, the check-then-save sequence can suffer from a race condition. A uniqueness enforcement mechanism appropriate to the actual adapter or backend is needed; a read before a write does not provide an atomic uniqueness guarantee.
 
-## 9. Dùng query method trong service
+## 9. Using Query Methods in a Service
 
-Service có thể cung cấp API rõ ràng hơn cho các use case và che giấu cách repository đặt tên method:
+A service can expose clearer APIs for use cases and hide repository method naming details:
 
 ```java
 import java.util.List;
@@ -289,23 +289,23 @@ public class PersonSearchService {
 }
 ```
 
-Service có thể validate tham số trước khi gọi repository, ví dụ từ chối email rỗng hoặc giới hạn độ tuổi hợp lệ. Việc validate đầu vào giúp query method nhận các giá trị phù hợp với quy tắc miền.
+The service can validate parameters before calling the repository, such as rejecting empty emails or bounding valid ages. Input validation ensures query methods receive values consistent with domain rules.
 
-## 10. Giới hạn của query method trong KeyValue
+## 10. Limitations of Query Methods in KeyValue
 
-Derived query giúp viết truy vấn ngắn gọn, nhưng không làm cho mọi adapter có cùng khả năng hoặc hiệu năng.
+Derived queries make query declarations concise, but they do not give every adapter the same capabilities or performance.
 
-- Query creator phân tích tên method và tạo điều kiện dựa trên property của entity.
-- Query engine và adapter quyết định cách đánh giá điều kiện trên dữ liệu.
-- Map adapter có thể phải duyệt các value cho điều kiện không tra cứu trực tiếp bằng ID.
-- Không nên giả định có index, join, phân trang hoặc thứ tự kết quả nếu chưa được adapter hỗ trợ.
-- Kiểu trả về tập hợp có thể yêu cầu materialize nhiều entity và tăng mức dùng bộ nhớ.
+- The query creator parses method names and builds conditions from entity properties.
+- The query engine and adapter decide how conditions are evaluated against data.
+- The Map adapter may need to iterate through values for conditions that are not direct ID lookups.
+- Do not assume indexes, joins, paging, or result ordering unless supported by the adapter.
+- Collection return types may require materializing many entities and increase memory usage.
 
-Với dữ liệu lưu trong Map của JVM, dữ liệu thường mất khi tiến trình dừng hoặc khởi động lại. Khi tập dữ liệu lớn, nhiều instance cần chia sẻ dữ liệu hoặc cần bảo đảm giao dịch và độ bền, hãy đánh giá backend khác đáp ứng yêu cầu triển khai.
+For data stored in a JVM Map, data is typically lost when the process stops or restarts. When datasets are large, multiple instances need to share data, or transactional and durability guarantees are required, evaluate another backend that meets deployment requirements.
 
-## 11. Kiểm thử tham số và kiểu kết quả
+## 11. Testing Parameters and Return Types
 
-Kiểm thử nên bao gồm trường hợp không có kết quả, đúng một kết quả và nhiều kết quả:
+Tests should cover zero results, exactly one result, and multiple results:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -363,34 +363,34 @@ class PersonRepositoryTest {
 }
 ```
 
-Ví dụ minh họa cần chạy trong Spring test context có repository và adapter được cấu hình. Nếu các test dùng chung Map store, cần dọn dữ liệu hoặc dùng ID/email riêng để không phụ thuộc thứ tự chạy. Khi kiểm tra trường hợp nhiều kết quả cho method trả về `Optional`, hãy xác nhận hành vi lỗi của phiên bản Spring Data đang sử dụng.
+This illustrative example needs to run in a Spring test context with a configured repository and adapter. If tests share a Map store, clean up data or use distinct IDs/emails to avoid test execution order dependencies. When testing multiple results for a method returning `Optional`, verify the exact error behavior of the Spring Data version in use.
 
-## 12. Lỗi thường gặp
+## 12. Common Mistakes
 
-**Truyền tham số sai thứ tự.** Tham số được gắn theo thứ tự property trong tên method. Hãy đọc tên method và đối chiếu từng vị trí trong chữ ký.
+**Passing parameters in the wrong order.** Parameters are bound in the order properties appear in the method name. Read the method name and match each position in the signature.
 
-**Sai kiểu tham số.** Kiểu Java của tham số nên tương thích với property tương ứng. Ví dụ `age` là số nguyên thì không nên truyền chuỗi số nếu không có chuyển đổi được hỗ trợ.
+**Wrong parameter type.** The Java type of a parameter should be compatible with the corresponding property. For example, if `age` is an integer, do not pass a numeric string unless supported conversion is configured.
 
-**Dùng kiểu đơn khi dữ liệu có thể trùng.** `Optional<Person>` biểu diễn kết quả đơn; nó không thay thế ràng buộc duy nhất. Nếu nhiều kết quả hợp lệ, hãy dùng `List<Person>` hoặc `Iterable<Person>`.
+**Using a single return type when duplicates can exist.** `Optional<Person>` represents a single result; it does not replace a uniqueness constraint. If multiple results are valid, use `List<Person>` or `Iterable<Person>`.
 
-**Dùng tập hợp khi nghiệp vụ chỉ cho phép một kết quả.** `List` che giấu việc có dữ liệu trùng. Nếu property cần duy nhất, hãy kiểm tra và bảo vệ quy tắc đó ở tầng phù hợp.
+**Using a collection when business rules allow only one result.** `List` hides duplicate data. If a property must be unique, check and enforce that rule at the appropriate layer.
 
-**Cho rằng `List` tự sắp xếp.** Kiểu collection không tự định nghĩa thứ tự nghiệp vụ. Cần khai báo cách sắp xếp được hỗ trợ hoặc sắp xếp rõ ràng ở tầng ứng dụng.
+**Assuming `List` is automatically sorted.** A collection type does not define business ordering. Declare supported sorting or sort explicitly in the application layer.
 
-**Giả định mọi từ khóa đều được hỗ trợ.** Khả năng derived query phụ thuộc query creator và adapter. Kiểm thử trên adapter thật trước khi sử dụng toán tử nâng cao.
+**Assuming every keyword is supported.** Derived query capabilities depend on the query creator and adapter. Test on the real adapter before relying on advanced operators.
 
-**Quên phạm vi keyspace.** Repository quản lý một kiểu entity. Tham số truy vấn không khiến repository tìm trên mọi keyspace.
+**Forgetting keyspace scope.** A repository manages a single entity type. Query parameters do not make the repository search across all keyspaces.
 
-## 13. Checklist thiết kế repository query method
+## 13. Repository Query Method Design Checklist
 
-- Tên method tham chiếu đúng property của entity.
-- Số lượng, thứ tự và kiểu tham số khớp các điều kiện trong tên method.
-- Dùng `Optional<T>` hoặc entity đơn khi kết quả được kỳ vọng tối đa một.
-- Dùng `List<T>` hoặc `Iterable<T>` khi có thể có nhiều kết quả.
-- Xác định cách xử lý không tìm thấy và dữ liệu trùng.
-- Không nhầm kiểu trả về với ràng buộc duy nhất hoặc giới hạn số kết quả.
-- Chỉ dùng toán tử mà query creator và adapter hỗ trợ.
-- Không phụ thuộc thứ tự nếu chưa có quy tắc sắp xếp rõ ràng.
-- Kiểm thử trường hợp 0, 1 và nhiều kết quả trên adapter mục tiêu.
+- The method name references exact entity properties.
+- Parameter count, order, and types match the conditions in the method name.
+- Use `Optional<T>` or a single entity when at most one result is expected.
+- Use `List<T>` or `Iterable<T>` when multiple results are possible.
+- Define how missing results and duplicate data are handled.
+- Do not confuse the return type with a uniqueness constraint or result limit.
+- Use only operators supported by the query creator and adapter.
+- Do not depend on ordering without an explicit sort rule.
+- Test 0, 1, and multiple results against the target adapter.
 
-Truyền tham số đúng và chọn kiểu kết quả phù hợp giúp repository query method diễn đạt rõ hợp đồng của use case. Trong Spring Data KeyValue, điều kiện được xây dựng từ tên method và property của entity, còn kiểu trả về cho biết ứng dụng mong đợi một kết quả hay một tập kết quả; adapter sẽ quyết định cách thực thi truy vấn trên keyspace tương ứng.
+Passing parameters accurately and choosing the right return type help repository query methods express the use case's contract clearly. In Spring Data KeyValue, conditions are constructed from the method name and entity properties, while the return type states whether the application expects a single result or a collection; the adapter determines how the query executes against the corresponding keyspace.

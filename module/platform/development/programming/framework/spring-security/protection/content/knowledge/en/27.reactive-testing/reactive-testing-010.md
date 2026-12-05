@@ -1,13 +1,13 @@
-# Đối chiếu filter giả lập với HTTP server thực
+# Comparing Mock Filters Against a Live HTTP Server
 
-> **Chương:** Kiểm thử Reactive  
+> **Chapter:** Reactive Testing  
 > **Module:** `SPRING_SECURITY_HTTP_PROTECTION`  
-> **Mục tiêu:** So sánh đường đi request qua **WebFlux WebFilters/Spring Security** trong `WebTestClient` mock với đường đi qua **HTTP server thật**. Xác minh CSRF, CORS preflight, HTTP firewall, security headers, session cookie, authentication, redirect và ranh giới reverse proxy mà không đánh đồng “test xanh trên mock” với “trình duyệt ngoài Internet đã được bảo vệ”.  
-> **Ngữ cảnh phiên bản:** Spring Framework 6.2/7.x, Spring Security 6.5/7.x, Spring Boot 3.5/4.x, Java 17+, JUnit Jupiter. Ví dụ chọn **Spring Boot 3.5 imports** khi nhắc tới test annotations; Boot 4 có package tương ứng. Cần dùng các artifacts tương thích theo BOM.
+> **Goal:** Compare request execution through **WebFlux WebFilters / Spring Security** in mock `WebTestClient` against a **real HTTP server**. Verify CSRF, CORS preflight, HTTP firewall, security headers, session cookies, authentication, redirects, and reverse proxy boundaries without mistaking "green mock tests" for "public browser protection."  
+> **Version context:** Spring Framework 6.2/7.x, Spring Security 6.5/7.x, Spring Boot 3.5/4.x, Java 17+, JUnit Jupiter. Examples use **Spring Boot 3.5 imports** for test annotations; Boot 4 provides updated packages. Align dependencies via the BOM.
 
-## 1. Tình huống: mock trả 200 nhưng browser thật bị 401/403
+## 1. Scenario: Mock Returns 200 Yet Real Browsers Get 401/403
 
-Một nhóm phát triển có test sau:
+A team writes the following test:
 
 ```java
 client.mutateWith(mockUser("alice"))
@@ -17,29 +17,29 @@ client.mutateWith(mockUser("alice"))
     .expectStatus().isCreated();
 ```
 
-Test xanh và controller tạo đơn. Nhưng SPA ngoài đời gửi `POST /secure/orders` nhận 403, hoặc login thật vẫn nhận 401. Hai kết quả **không nhất thiết mâu thuẫn**:
+The test passes and the controller creates an order. Yet in production, the SPA's `POST /secure/orders` gets 403, or real login returns 401. Those outcomes **do not necessarily contradict each other**:
 
-- `mockUser("alice")` đặt một authentication **giả lập** vào mock exchange, không gửi Basic password, form cookie hay chữ ký JWT qua mạng.
-- `csrf()` từ `spring-security-test` cho mock request có điều kiện CSRF hợp lệ, **không** chứng minh browser đã bootstrap token, lưu `SESSION` cookie và gửi token thật.
-- `WebTestClient.bindToApplicationContext` dựng WebFlux handler chain với mock request/response, **không mở socket TCP**. Vì thế nó không tự kiểm HTTP parser, TLS termination, ingress rewrite, cookie browser restrictions hoặc network timeout.
-- Khi chạy `@SpringBootTest(webEnvironment = RANDOM_PORT)`, client gọi HTTP server bằng credentials/cookie/header **thật**. Thất bại lúc đó có thể chỉ ra đúng đường biên integration còn thiếu test.
+- `mockUser("alice")` injects a **simulated** authentication onto the mock exchange without sending a Basic password, form cookie, or JWT signature over the network.
+- `csrf()` from `spring-security-test` marks the mock request as satisfying CSRF—it **does not** prove the browser bootstrapped a token, stored the `SESSION` cookie, and sent a real token.
+- `WebTestClient.bindToApplicationContext` wires the WebFlux handler chain over mock request/response objects without **opening a TCP socket**. It skips HTTP parsers, TLS termination, ingress rewrites, browser cookie restrictions, and network timeouts.
+- Under `@SpringBootTest(webEnvironment = RANDOM_PORT)`, the client calls a live HTTP server with **real** credentials, cookies, and headers. Failures there expose the exact integration boundary missing test coverage.
 
-**Bài học trọng tâm:** test mock trả lời “Security WebFilters và handler phản ứng thế nào với một `ServerWebExchange` có đầu vào đã dựng?”, còn test live trả lời “một HTTP request đi qua socket/server adapter rồi vào filters có đúng kết quả không?”. Trình duyệt HTTPS sau CDN/proxy là tầng kiểm chứng thứ ba.
+**Key takeaway:** mock tests answer "How do Security WebFilters and handlers react to a pre-built `ServerWebExchange`?", while live tests answer "Does a real HTTP request traveling through sockets and server adapters into filters yield the right outcome?". HTTPS browsers behind CDNs/proxies form the third verification tier.
 
-### 1.1. Mục tiêu đạt được
+### 1.1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After completing this lesson, you will be able to:
 
-1. Mô tả `WebTestClient.bindToController`, `bindToApplicationContext`, `bindToServer`, `@WebFluxTest`, `@SpringBootTest(MOCK/RANDOM_PORT)` và khi nào chọn từng loại.
-2. Dựng cùng một fixture gồm global `WebFilter`, `SecurityWebFilterChain`, controller và side-effect counter; chạy bộ test **mock** và **HTTP thật** với cùng policy.
-3. Kiểm thử positive/negative cho authentication, authorization, CSRF, CORS preflight và response headers; hiểu vì sao mock mutators không thay credentials thật.
-4. Bootstrap `Mono<CsrfToken>`/`WebSession` và tự gửi cookie/token qua HTTP thật, không dùng `csrf()` bypass.
-5. Phân biệt HTTP firewall, URL normalization, HTTP method/parser và proxy rejection với kết quả từ business controller.
-6. Kiểm HTTP 3xx `Location`/headers và HTTPS/HSTS mà không tự nhận mock HTTPS là TLS handshake.
-7. Đối chiếu dữ liệu bất biến nên giống nhau giữa hai tầng với những yếu tố **không nên** assert bằng nhau (port, session ID, `Date`, timing).
-8. Tổ chức test isolation, CI test matrix và runbook chẩn đoán các sai lệch mock/live.
+1. Explain `WebTestClient.bindToController`, `bindToApplicationContext`, `bindToServer`, `@WebFluxTest`, and `@SpringBootTest(MOCK/RANDOM_PORT)` and when to choose each.
+2. Build one shared fixture containing a global `WebFilter`, `SecurityWebFilterChain`, controller, and side-effect counter, then run **mock** and **live HTTP** suites against the same policy.
+3. Write positive/negative tests for authentication, authorization, CSRF, CORS preflights, and response headers, understanding why mock mutators never replace real credentials.
+4. Bootstrap `Mono<CsrfToken>`/`WebSession` and send real cookies and tokens over HTTP without `csrf()` bypasses.
+5. Distinguish HTTP firewall rejections, URL normalization, HTTP method/parser rejections, and proxy blocks from business controller outcomes.
+6. Test HTTP 3xx `Location`/headers and HTTPS/HSTS without confusing mock HTTPS schemes with real TLS handshakes.
+7. Separate invariants that should match across tiers from transport-specific details you **must not** assert equal (ports, session IDs, `Date`, timing).
+8. Organize test isolation, a layered CI matrix, and a diagnostic runbook for mock vs live discrepancies.
 
-## 2. Hai đường đi request khác nhau từ đầu đến đâu?
+## 2. How Far Apart Are the Two Request Paths?
 
 ### 2.1. Mock `bindToApplicationContext`
 
@@ -66,19 +66,19 @@ WebHttpHandlerBuilder / HttpWebHandlerAdapter
   v
 WebTestClient response assertions
 
-Không có HTTP listener/TCP connection/TLS handshake/edge proxy.
+No HTTP listener / TCP connection / TLS handshake / edge proxy.
 ```
 
-`bindToApplicationContext` lấy Spring WebFlux configuration, WebFilter beans và controller declarations từ **cùng ApplicationContext**. Khi áp dụng `springSecurity()` theo Spring Security Test docs, các mock security configurers như `mockUser()`/`csrf()` có hiệu lực.
+`bindToApplicationContext` pulls Spring WebFlux config, `WebFilter` beans, and controllers from the **same `ApplicationContext`**. Applying `springSecurity()` per Spring Security Test docs activates mock security configurers like `mockUser()` and `csrf()`.
 
-Tuy vậy, **test context không tự giống production** nếu:
+Even so, **a test context does not automatically match production** if:
 
-- `@WebFluxTest` slice bỏ custom `SecurityWebFilterChain`/CORS/global filter khỏi context.
-- Test profile nạp cấu hình khác production.
-- Bạn tự viết `bindToController(new Controller(...))` nhưng không cung cấp Security WebFilters.
-- Một `@MockitoBean` đã thay auth repository/CSRF repo/decoder thật bằng mock.
+- A `@WebFluxTest` slice omits custom `SecurityWebFilterChain`, CORS, or global filters.
+- A test profile loads different rules from production.
+- You manually used `bindToController(new Controller(...))` without Security WebFilters.
+- A `@MockitoBean` replaced the real user store, CSRF repository, or JWT decoder with a mock.
 
-### 2.2. HTTP server thật với `RANDOM_PORT`
+### 2.2. Live HTTP Server with `RANDOM_PORT`
 
 ```text
 WebTestClient.bindToServer / @AutoConfigureWebTestClient
@@ -87,7 +87,7 @@ WebTestClient.bindToServer / @AutoConfigureWebTestClient
 HTTP client connector (TCP, HTTP headers, body, connection)
   |
   v
-localhost:<random-port> (Reactor Netty trong Boot WebFlux mặc định)
+localhost:<random-port> (Reactor Netty by default in Boot WebFlux)
   |
   v
 HTTP parser / server adapter -> ServerHttpRequest
@@ -95,17 +95,17 @@ HTTP parser / server adapter -> ServerHttpRequest
   v
 HttpWebHandlerAdapter -> Global WebFilters
   |
-  +--> CorsWebFilter (nếu được đặt trước Security)
+  +--> CorsWebFilter (if ordered ahead of Security)
   +--> WebFilterChainProxy / reactive firewall / SecurityWebFilterChain
   +--> DispatcherHandler / controller
   |
   v
-HTTP response bytes qua socket -> client assertions
+HTTP response bytes over socket -> client assertions
 ```
 
-`RANDOM_PORT` là **server HTTP thật**, thường không có TLS ở local test trừ khi cấu hình HTTPS server. Nó vẫn không đồng nghĩa đi qua **production CDN/WAF/ingress**, và cũng chưa chứng minh trình duyệt thực thi SameSite, CSP hay HSTS.
+`RANDOM_PORT` runs a **real HTTP server**, typically plaintext HTTP locally unless TLS is configured. It still bypasses **production CDNs, WAFs, and ingress**, and does not prove browsers enforce `SameSite`, CSP, or HSTS.
 
-### 2.3. Tầng thứ ba: browser HTTPS qua public entry point
+### 2.3. Third Tier: Browser HTTPS Over a Public Entry Point
 
 ```text
 Browser (Fetch/SOP/CORS/SameSite/CSP/HSTS)
@@ -123,44 +123,44 @@ Browser (Fetch/SOP/CORS/SameSite/CSP/HSTS)
           WebFlux app HTTP or HTTPS
 ```
 
-Khi nói “HTTP server thực”, hãy ghi rõ **thực đến đâu**: `RANDOM_PORT` nội bộ, app staging trực tiếp, hay hostname public sau edge. Những mức ấy có câu trả lời khác nhau về CSP trên HTML, HSTS và cookie flags.
+When saying "real HTTP server," specify **how real**: local `RANDOM_PORT`, direct staging app, or public hostname behind the edge. Each tier answers different questions about HTML CSP, HSTS, and cookie flags.
 
-## 3. Bảng so sánh các kiểu setup
+## 3. Comparison of Test Setups
 
-| Kiểu test | Có full Spring WebFilters? | Có server socket? | Mock principal/CSRF mutators? | Mục đích |
+| Test Type | Full Spring WebFilters? | Server Socket? | Mock Principal/CSRF Mutators? | Purpose |
 | --- | --- | --- | --- | --- |
-| `bindToController` | Không tự có global app filters | Không | Chỉ khi dựng Security test setup phù hợp | Unit controller và route/body mapping |
-| `bindToRouterFunction` | Không tự có full app context | Không | Tùy setup | Functional endpoint riêng |
-| `bindToApplicationContext` + `springSecurity()` | **Có** với WebFlux/Security beans trong context | Không | **Có** | Filter/Security integration nhanh |
-| `@WebFluxTest` | **Slice**, tùy bean được nạp/import | Không mặc định | Có khi setup phù hợp | Web layer isolation |
-| `@SpringBootTest(MOCK)` + WebTestClient | Full test context (theo profile) | Không | Có với mock binding/setup phù hợp | Full wiring nhưng mock request |
-| `@SpringBootTest(RANDOM_PORT)` | Full test context (theo profile) | **Có** | **Không dùng** mock mutators qua TCP | HTTP adapter/auth/cookies/filters thật |
-| `WebTestClient.bindToServer()` | Không nạp context trong client; gọi server đã chạy | **Có** | Không | Test endpoint server bất kỳ |
-| Browser E2E HTTPS | Theo topology public | Có + TLS + browser policy | Không | Xác nhận end-user CORS/CSP/cookie/HSTS |
+| `bindToController` | No global app filters by default | No | Only with matching Security setup | Controller and route/body mapping units |
+| `bindToRouterFunction` | No full app context by default | No | Depends on setup | Isolated functional endpoints |
+| `bindToApplicationContext` + `springSecurity()` | **Yes**, for WebFlux/Security beans in context | No | **Yes** | Fast filter and Security integration |
+| `@WebFluxTest` | **Slice**, depends on imported beans | No by default | Yes when wired properly | Web-layer isolation |
+| `@SpringBootTest(MOCK)` + WebTestClient | Full test context (per profile) | No | Yes with mock binding/setup | Full wiring with mock requests |
+| `@SpringBootTest(RANDOM_PORT)` | Full test context (per profile) | **Yes** | **Do not use** mock mutators over TCP | Real HTTP adapter, auth, cookies, filters |
+| `WebTestClient.bindToServer()` | Client loads no context; hits running server | **Yes** | No | Testing any live server endpoint |
+| Browser E2E HTTPS | Matches public topology | Yes + TLS + browser engine | No | End-user CORS/CSP/cookies/HSTS |
 
-> **Cần hiểu đúng “full WebFilters”:** `bindToApplicationContext` chạy **các filter beans trong context đã nạp**, không bảo đảm context ấy đã chứa mọi custom bean của ứng dụng thật. `bindToController` không phải phép thử đại diện cho security filter chain production nếu không chủ động lắp đặt nó.
+> **Understand "full WebFilters" accurately:** `bindToApplicationContext` executes **whatever filter beans exist in the loaded context**—it does not guarantee the context contains every production custom bean. `bindToController` does not represent the production security filter chain unless explicitly wired.
 
-## 4. Những gì thường giống và khác giữa mock và live
+## 4. What Should Match vs Differ Between Mock and Live
 
-| Thuộc tính | Nên giống khi cùng Security config | Có thể khác hợp lệ |
+| Property | Should Match Under Same Security Config | Can Legitimately Differ |
 | --- | --- | --- |
-| Protected path yêu cầu authentication | Có | Entry point/status khác nếu test profile/chain khác — **cần điều tra** |
-| POST thiếu CSRF bị từ chối | Có | Response body/timing/headers từ adapter khác |
-| CORS origin/method/header allowlist | Có | Edge/proxy có thể thêm, sửa, chặn preflight |
-| Header `X-Content-Type-Options`, CSP đã cấu hình | Có trên response do cùng chain tạo | HTTP parser/edge response không chạy Spring writer |
-| HSTS trên HTTPS | Có khi request được nhận là secure | HTTP local **không** nên có HSTS |
-| Side-effect counter nếu request bị chặn | Không tăng | Timing/race khi app fire-and-forget có thể khác; đó là bug cần sửa |
-| Session cookie & CSRF token **giá trị** | Chỉ đúng semantics | IDs/tokens random, không so byte-by-byte |
-| `Date`, `Server`, `Connection`, `Transfer-Encoding` | Không cần giống | Server adapter/gateway sở hữu hoặc thay đổi |
-| `Location` redirect | Public contract về đích/method | Absolute/relative representation, port/proxy tùy cấu hình |
-| URL encoded bytes, invalid HTTP headers | Không chắc giống | HTTP client/server parser và proxy có thể reject trước filters |
-| Latency, backpressure, connection pooling | Không | Chỉ live HTTP mới bộc lộ network/transport behavior |
+| Protected path requires auth | Yes | Entry point/status differs if profile/chain differs — **investigate** |
+| Tokenless POST rejected | Yes | Response body/timing/headers from server adapter |
+| CORS origin/method/header allowlist | Yes | Edge/proxy may add, alter, or intercept preflights |
+| `X-Content-Type-Options`, configured CSP | Yes on responses from same chain | Parser/edge responses bypass Spring writers |
+| HSTS on HTTPS | Yes when request is marked secure | Local HTTP **must not** emit HSTS |
+| Side-effect counter on rejected call | Zero | Fire-and-forget timing races indicate a real bug |
+| Session cookie & CSRF token **values** | Semantics only | Random IDs/tokens; never compare byte-for-byte |
+| `Date`, `Server`, `Connection`, `Transfer-Encoding` | No need to match | Owned/altered by server adapter or gateway |
+| Redirect `Location` | Target/method contract | Absolute vs relative, port/proxy per config |
+| Raw encoded URLs, malformed headers | Not guaranteed identical | HTTP client/server parsers and proxies may reject earlier |
+| Latency, backpressure, connection pools | No | Only live HTTP reveals network/transport behavior |
 
-**Không ép các test cho ra toàn bộ raw HTTP response giống hệt nhau.** So sánh **invariants của policy** và ghi rõ những khác biệt do transport/lớp sở hữu response.
+**Never force raw HTTP responses across tiers to be byte-identical.** Compare **policy invariants** while documenting transport and response-owner differences.
 
-## 5. Chọn dependencies và xác nhận WebFlux chứ không phải MVC
+## 5. Dependencies and Confirming WebFlux Rather Than MVC
 
-### 5.1. Gradle theo Spring Boot BOM
+### 5.1. Gradle with Spring Boot BOM
 
 ```groovy
 dependencies {
@@ -177,23 +177,23 @@ tasks.named('test') {
 }
 ```
 
-Nếu dùng Maven, cần `spring-boot-starter-webflux` và `spring-boot-starter-security` runtime, `spring-boot-starter-test` và `spring-security-test` với scope test. Đừng tự pin Spring Security 7 lên một Spring Boot/Framework version không tương thích.
+With Maven, include `spring-boot-starter-webflux` and `spring-boot-starter-security` at runtime, plus `spring-boot-starter-test` and `spring-security-test` in test scope. Never pin Spring Security 7 onto an incompatible Boot/Framework release line.
 
-### 5.2. Tên classes cần đúng stack
+### 5.2. Stack-Specific Class Names
 
 | Servlet MVC | Reactive WebFlux |
 | --- | --- |
 | `HttpSecurity`, `SecurityFilterChain` | `ServerHttpSecurity`, `SecurityWebFilterChain` |
 | `OncePerRequestFilter` | `WebFilter` |
-| `HttpServletRequest`/`HttpServletResponse` | `ServerWebExchange`, `ServerHttpRequest` |
+| `HttpServletRequest` / `HttpServletResponse` | `ServerWebExchange`, `ServerHttpRequest` |
 | `MockMvc` | `WebTestClient` |
 | `SecurityMockMvcRequestPostProcessors.csrf()` | `SecurityMockServerConfigurers.csrf()` |
 | `StrictHttpFirewall` | `StrictServerWebExchangeFirewall` (Security 6.4+) |
 | `org.springframework.web.filter.CorsFilter` | `org.springframework.web.cors.reactive.CorsWebFilter` |
 
-Nếu dự án tình cờ mang cả `spring-boot-starter-web` và `spring-boot-starter-webflux`, Spring Boot thường chọn MVC theo classpath rules trừ khi ép `spring.main.web-application-type=reactive`. Kiểm tra application type và actual server; **không** mặc định dùng WebFlux WebFilter trong một app đang chạy MVC.
+If a project accidentally includes both `spring-boot-starter-web` and `spring-boot-starter-webflux`, Spring Boot typically chooses MVC unless `spring.main.web-application-type=reactive` is set. Verify the active application type and server; **never** assume a WebFlux `WebFilter` runs in an MVC app.
 
-### 5.3. Spring Boot version của test annotations
+### 5.3. Spring Boot Test Annotation Versions
 
 ```java
 // Spring Boot 3.5:
@@ -203,11 +203,11 @@ import org.springframework.boot.test.autoconfigure.web.reactive.AutoConfigureWeb
 // import org.springframework.boot.webtestclient.autoconfigure.AutoConfigureWebTestClient;
 ```
 
-Các examples dưới đây dùng **Boot 3.5 package**. Boot 4 có module/test starter tách theo stack và import trên là tương ứng; không đưa cả hai imports vào một class. `@SpringBootTest` nằm ở `org.springframework.boot.test.context.SpringBootTest` trong cả hai dòng.
+The examples below use **Boot 3.5 packages**. Boot 4 splits test starter modules by stack with the updated import above; never mix both imports in one class. `@SpringBootTest` stays in `org.springframework.boot.test.context.SpringBootTest` in both lines.
 
-### 5.4. Không gọi build/tests tại STEP 4
+### 5.4. No Build Execution at Authoring Time
 
-Đây là bài viết Knowledge theo quy trình biên soạn. Người học có thể thực hành:
+This is an instructional Knowledge article. Learners can run:
 
 ```bash
 ./gradlew test --tests '*MockTransportSecurityTest'
@@ -215,40 +215,40 @@ Các examples dưới đây dùng **Boot 3.5 package**. Boot 4 có module/test s
 ./mvnw test
 ```
 
-Nhưng nội dung đang ở STEP 4 **chưa có xác nhận thực thi** trên một dự án hoàn chỉnh. QA học thuật, bản build và integration CI sẽ được kiểm riêng theo quy trình sau.
+Code snippets here are provided as patterns for study and have not been executed against a live repository during authoring.
 
-## 6. Fixture chung: cùng một ứng dụng cho cả mock và HTTP server
+## 6. Shared Fixture: One Application for Both Mock and HTTP Server
 
-Ta dựng một ứng dụng nhỏ với những thành phần sau:
+We build a compact application containing:
 
 ```text
 SideBySideDemoApplication (Spring Boot WebFlux)
  |
- +-- CorsWebFilter (global, order sớm nhất)
+ +-- CorsWebFilter (global, earliest order)
  |     +-- allowed Origin: https://spa.example.test
  |     +-- /secure/**, /csrf
  |
- +-- DiagnosticWebFilter (chỉ profile security-test)
+ +-- DiagnosticWebFilter (security-test profile only)
  |     +-- X-Demo-Filter: visited
  |
  +-- SecurityWebFilterChain
  |     +-- /public/**, /csrf permitAll
  |     +-- /secure/** authenticated
  |     +-- CSRF enabled (WebSession repository)
- |     +-- HTTP Basic cho test credential thật
- |     +-- CSP explicit + default security headers
+ |     +-- HTTP Basic for real credential tests
+ |     +-- Explicit CSP + default security headers
  |
  +-- DemoController
        +-- GET /public/ping
        +-- GET /public/redirect
-       +-- GET /csrf (consume Mono<CsrfToken>)
+       +-- GET /csrf (consumes Mono<CsrfToken>)
        +-- GET /secure/whoami
-       +-- POST /secure/orders (side effect count)
+       +-- POST /secure/orders (side-effect counter)
 ```
 
-**Điều kiện quan trọng:** Không dùng một Security config cho mock rồi một Security config khác cho live. Cả hai phải lấy **cùng app classes, profile và policy**, nếu không bạn sẽ so hai hệ thống khác nhau và kết luận thiếu cơ sở.
+**Crucial rule:** never use one Security config for mock tests and another for live tests. Both must load the **same application classes, profile, and policies**, or comparisons become meaningless.
 
-### 6.1. Điểm khởi động Spring Boot
+### 6.1. Spring Boot Entry Point
 
 ```java
 package com.example.transport;
@@ -264,9 +264,9 @@ public class SideBySideDemoApplication {
 }
 ```
 
-Đặt config, filter, controller bên dưới cùng package `com.example.transport` hoặc package con để component scan tìm thấy chúng.
+Place configs, filters, and controllers under `com.example.transport` (or subpackages) for component scanning.
 
-### 6.2. Store đếm nghiệp vụ để phát hiện request bị chặn vẫn gây side effect
+### 6.2. Ledger Counting Side Effects to Detect Blocked Requests Mutating State
 
 ```java
 package com.example.transport;
@@ -292,9 +292,9 @@ public class OrderLedger {
 }
 ```
 
-`OrderLedger` là **singleton test fixture**. Các test methods dùng `@BeforeEach` để reset và **không chạy song song** khi chia sẻ cùng instance. Trong production, kiểm side effect ở repository/database hoặc outbox bằng namespace riêng; `AtomicInteger` không phải cơ chế persistence thực.
+`OrderLedger` is a **test-fixture singleton**. Tests reset it in `@BeforeEach` and **must not run in parallel** while sharing the instance. In production suites, inspect isolated repository/database rows or outbox events; `AtomicInteger` is not persistent storage.
 
-### 6.3. Global `WebFilter` có dấu hiệu kiểm tra rõ ràng
+### 6.3. Global `WebFilter` with a Clear Diagnostic Marker
 
 ```java
 package com.example.transport;
@@ -324,11 +324,11 @@ public class DiagnosticWebFilter implements WebFilter {
 }
 ```
 
-**Đây là filter chẩn đoán chỉ cho test**, không phải security header cho production. Marker `X-Demo-Filter` cho biết **request đã đi qua global filter này**, chứ không tự chứng minh tất cả Security WebFilters/authorization đã chạy. Vì filter được đặt trước Spring Security, cả HTTP 401/403 do Security tạo có thể vẫn mang marker.
+**This is a test-only diagnostic filter**, not a production security header. The `X-Demo-Filter` marker shows **the request traversed this global filter**, not that all Security WebFilters or authorization ran. Because it runs before Spring Security, even Security-generated 401/403 responses carry the marker.
 
-Nếu request bị parser/gateway từ chối **trước** WebFlux, marker sẽ không xuất hiện. Nhưng **marker không xuất hiện không đủ kết luận parser gây lỗi**: một CORS preflight có thể được filter CORS sớm hơn xử lý và short-circuit.
+If a parser or gateway rejects a request **before** WebFlux, the marker is absent. Still, **absence of the marker does not prove parser failure**: an earlier CORS preflight filter may have short-circuited the request.
 
-### 6.4. Global CORS filter được đặt trước marker và Security
+### 6.4. Global CORS Filter Ordered Ahead of Marker and Security
 
 ```java
 package com.example.transport;
@@ -368,18 +368,18 @@ public class BrowserCorsConfig {
 }
 ```
 
-Đúng WebFlux package là `org.springframework.web.cors.reactive.CorsWebFilter`, **không** phải Servlet `org.springframework.web.filter.CorsFilter`. Chỉ cấp phép cụ thể origin/method/header cần thiết. `allowCredentials(true)` không được kết hợp với wildcard `allowedOrigins("*")`.
+Use the WebFlux package `org.springframework.web.cors.reactive.CorsWebFilter`, **not** Servlet `org.springframework.web.filter.CorsFilter`. Explicitly allowlist origins, methods, and headers, and never combine `allowCredentials(true)` with `allowedOrigins("*")`.
 
-`Authorization` được allowlist để browser SPA **có thể xin phép gửi** HTTP Basic/Bearer header khi flow thật cần; việc cho phép tên header qua CORS **không** xác thực nội dung hoặc cấp quyền của credential. Các tests preflight bên dưới chỉ yêu cầu `content-type,x-csrf-token` để tập trung vào CSRF, nhưng khi SPA gửi Authorization, bổ sung testcase `Access-Control-Request-Headers: authorization,content-type,x-csrf-token`.
+`Authorization` is allowlisted so an SPA **can ask permission to send** HTTP Basic or Bearer headers when a real flow needs them; permitting a header name in CORS **does not** validate or authorize credentials. The preflight tests below request only `content-type,x-csrf-token` to focus on CSRF, while an additional test covers `Access-Control-Request-Headers: authorization,content-type,x-csrf-token`.
 
-Với cấu hình này:
+With this setup:
 
-- Preflight OPTIONS `/secure/orders` từ `https://spa.example.test` được **CorsWebFilter** xử lý trước Security, không cần Basic/cookie.
-- Một actual GET/POST có Origin hợp lệ đi qua filter CORS, rồi mới đến `DiagnosticWebFilter` và Spring Security.
-- CORS preflight bị short-circuit **không chạy marker filter**; đây là kết quả được thiết kế chứ không phải test thiếu Security.
-- `/public/ping` không có CORS mapping. GET same-origin vẫn hoạt động; JavaScript cross-origin không tự được đọc response.
+- OPTIONS preflights to `/secure/orders` from `https://spa.example.test` are handled by **`CorsWebFilter`** ahead of Security without Basic auth or cookies.
+- Actual GET/POST requests with a valid Origin pass CORS, then hit `DiagnosticWebFilter` and Spring Security.
+- Short-circuited CORS preflights **never hit the marker filter**; that is by design, not a broken Security setup.
+- `/public/ping` has no CORS mapping: same-origin GETs work normally, while cross-origin JS cannot read its response.
 
-### 6.5. Spring Security chain: giữ CSRF, dùng HTTP Basic test-only
+### 6.5. Spring Security Chain: Keeping CSRF with Test-Only HTTP Basic
 
 ```java
 package com.example.transport;
@@ -409,7 +409,7 @@ public class DemoSecurityConfig {
             .httpBasic(Customizer.withDefaults())
             .formLogin(form -> form.disable())
             .csrf(Customizer.withDefaults())
-            // Global CorsWebFilter đã sở hữu CORS.
+            // Global CorsWebFilter already owns CORS.
             .cors(cors -> cors.disable())
             .headers(headers -> headers
                 .contentSecurityPolicy(csp -> csp.policyDirectives(
@@ -436,11 +436,11 @@ public class DemoSecurityConfig {
 }
 ```
 
-`{noop}` chỉ dành cho test profile. Trong ứng dụng production không được dùng plaintext password/noop encoder và phải cấu hình authentication phù hợp (hash password, OIDC, JWT...). Cấu hình `formLogin.disable()` giúp những test anonymous protected route trong ví dụ nhận 401 HTTP Basic, không bị redirect đến login page.
+`{noop}` is strictly for the test profile. Never ship plaintext or noop password encoders to production; configure real authentication (hashed passwords, OIDC, JWT). Disabling `formLogin` ensures anonymous requests to protected routes in this example return 401 HTTP Basic rather than redirecting to a login page.
 
-**Vì sao `.cors(cors -> cors.disable())` ở đây hợp lý?** Chúng ta đã đăng ký một global `CorsWebFilter` chạy **trước** Spring Security và muốn tránh hai CORS processors cùng tạo `Access-Control-Allow-Origin`. Trong một app **không có global filter**, disabling Security CORS sẽ khiến SPA cross-origin hoạt động sai. Phương án thay thế là **bỏ global filter** và bật `ServerHttpSecurity.cors(...)` với Reactive `CorsConfigurationSource`, nhưng phải dùng **một** chính sách được kiểm thử nhất quán.
+**Why is `.cors(cors -> cors.disable())` appropriate here?** Because we registered a global `CorsWebFilter` running **ahead** of Spring Security and want to avoid two CORS processors emitting duplicate `Access-Control-Allow-Origin` headers. In an app **without a global filter**, disabling Security CORS breaks cross-origin SPAs. Alternatively, **omit the global filter** and configure `ServerHttpSecurity.cors(...)` with a Reactive `CorsConfigurationSource`—always keep **one** consistent tested strategy.
 
-### 6.6. Controller để so từng kết quả
+### 6.6. Controller for Comparing Every Outcome
 
 ```java
 package com.example.transport;
@@ -520,24 +520,24 @@ public class DemoController {
 }
 ```
 
-`GET /csrf` **consume `Mono<CsrfToken>`** khi trả response, tạo điều kiện để WebSession repository sinh/lưu expected token và cấp cookie phiên phù hợp. Lấy attribute `Mono` rồi không subscribe là một test khác, không chứng minh CSRF bootstrap thành công.
+`GET /csrf` **consumes `Mono<CsrfToken>`** when producing the response, triggering the `WebSession` repository to generate/save the expected token and emit a session cookie. Grabbing the attribute `Mono` without subscribing is a different test and does not bootstrap CSRF.
 
-Trong Spring Security WebFlux 6.x/7.x, token expose có thể dùng XOR masking chống BREACH; vì thế **không tự thay bằng raw token**. Client lấy `CsrfPayload.token()` trả về và gửi cùng cookie phiên; mock `csrf()` helper chỉ phục vụ các test khác.
+In Spring Security WebFlux 6.x/7.x, the exposed token may use XOR masking against BREACH, so **never replace it with a raw token**. Clients submit the exact `CsrfPayload.token()` alongside the session cookie; the mock `csrf()` helper serves separate mock tests.
 
-### 6.7. Quy tắc fixture khi triển khai
+### 6.7. Fixture Deployment Rules
 
-- Tạo tất cả classes trong cùng package root để `@SpringBootApplication` scan được.
-- Bật profile `security-test` **cho cả mock và live classes**, để cùng test user store và marker filter được nạp.
-- Không chạy các tests dùng `OrderLedger.resetForTests()` song song trên cùng cached context.
-- Controller không ghi log password, session ID, CSRF token hay authorization header.
-- Endpoint `GET /csrf` phải `no-store`, không để CDN cache token cá nhân hóa.
-- Không đưa marker `X-Demo-Filter` hoặc test user store vào production profile.
+- Place all classes under the same root package so `@SpringBootApplication` scans them.
+- Activate the `security-test` profile **for both mock and live test classes** so the same test user store and marker filter load.
+- Do not run tests calling `OrderLedger.resetForTests()` in parallel on the same cached context.
+- Never log passwords, session IDs, CSRF tokens, or `Authorization` headers in controllers.
+- `GET /csrf` must set `no-store` so CDNs never cache personalized tokens.
+- Never include the `X-Demo-Filter` marker or test user store in production profiles.
 
-## 7. Lớp A: mock HTTP qua `bindToApplicationContext`
+## 7. Tier A: Mock HTTP via `bindToApplicationContext`
 
-Mục tiêu của lớp mock là **xác nhận behavior của WebFilters/Security/controller**, không kiểm password hay session cookie qua TCP.
+The mock tier **verifies WebFilter, Security, and controller behavior** without testing passwords or session cookies over TCP.
 
-### 7.1. Setup toàn application context, không chỉ controller
+### 7.1. Wiring the Full Application Context, Not Just the Controller
 
 ```java
 package com.example.transport;
@@ -571,7 +571,7 @@ class MockTransportSecurityTest {
 
     @BeforeEach
     void setup() {
-        // Giả định suite dùng ledger singleton chạy tuần tự.
+        // Assumes tests sharing the ledger singleton run sequentially.
         ledger.resetForTests();
         mock = WebTestClient
             .bindToApplicationContext(context)
@@ -581,15 +581,15 @@ class MockTransportSecurityTest {
             .build();
     }
 
-    // Các @Test mục 7–9 nằm trong lớp này.
+    // The @Test methods in Sections 7–9 belong inside this class.
 }
 ```
 
-`@SpringBootTest(MOCK)` **không mở socket**. `bindToApplicationContext` gắn vào Spring WebFlux `ApplicationContext`, `apply(springSecurity())` cung cấp test integration để áp dụng `mockUser()`/`csrf()`. Khi lớp trên dùng cùng application class/profile với live class ở mục 10, đối chiếu behavior có ý nghĩa.
+`@SpringBootTest(MOCK)` **opens no socket**. `bindToApplicationContext` attaches to the Spring WebFlux `ApplicationContext`, and `apply(springSecurity())` enables `mockUser()` and `csrf()`. Because this class uses the exact same application class and profile as Section 10's live class, comparisons stay valid.
 
-Nếu `@SpringBootTest` chưa biết web application là reactive do dự án lẫn MVC, cần chỉnh dependencies hoặc chỉ định `spring.main.web-application-type=reactive` đúng theo yêu cầu ứng dụng. Không ép property rồi giả vờ production cũng dùng Reactive nếu server thực vẫn MVC.
+If `@SpringBootTest` misidentifies the web type because MVC is also on the classpath, fix dependencies or set `spring.main.web-application-type=reactive` matching your app. Never force that property and pretend production uses Reactive if the live app actually runs MVC.
 
-### 7.2. Test marker của global WebFilter trên public GET
+### 7.2. Testing the Global WebFilter Marker on a Public GET
 
 ```java
 @Test
@@ -605,9 +605,9 @@ void mockPublicGetPassesDiagnosticWebFilter() {
 }
 ```
 
-Test này chứng minh **marker filter và Security header writer đều có mặt** trong mock application context. Nó **không** chứng minh server socket đã chạy — đó là mục đích của lớp live.
+This proves **both the marker filter and Security header writer ran** in the mock application context. It does **not** prove a server socket is listening—the live tier handles that.
 
-### 7.3. Anonymous request không được đi tới protected handler
+### 7.3. Anonymous Requests Must Not Reach Protected Handlers
 
 ```java
 @Test
@@ -620,9 +620,9 @@ void mockAnonymousGetIsDeniedBySecurity() {
 }
 ```
 
-Vì fixture bật HTTP Basic và tắt form login, anonymous protected request trả 401. Nếu app dùng form login, anonymous có thể nhận 302 `/login`; test phải so với **entry point của chain được chọn**, không gán cố định 401 cho tất cả ứng dụng.
+Because the fixture enables HTTP Basic and disables form login, anonymous protected calls return 401. In a form-login app, anonymous callers may get a 302 to `/login`; match assertions to your **selected chain's entry point** rather than hard-coding 401 for every app.
 
-### 7.4. `mockUser()` cho test authorization, không gọi password provider
+### 7.4. `mockUser()` Tests Authorization Without Invoking Password Providers
 
 ```java
 @Test
@@ -633,16 +633,16 @@ void mockUserCanReachHandlerWithoutHttpCredentials() {
         .expectStatus().isOk()
         .expectBody(String.class).isEqualTo("alice");
 
-    // Baseline anonymous KHÔNG bị mutate bởi request Alice.
+    // Anonymous baseline is NOT mutated by Alice's request.
     mock.get().uri("/secure/whoami")
         .exchange()
         .expectStatus().isUnauthorized();
 }
 ```
 
-Hai assertions cùng test giúp phát hiện tình huống vô tình lưu client đã `mockUser` vào field `mock`, khiến anonymous test sau hưởng principal Alice.
+Pairing both assertions catches accidentally storing a `mockUser`-mutated client in the `mock` field and leaking Alice's principal to subsequent anonymous tests.
 
-### 7.5. POST mock thiếu CSRF phải bị chặn, không có side effect
+### 7.5. Mock POST Without CSRF Must Be Blocked with Zero Side Effects
 
 ```java
 @Test
@@ -658,9 +658,9 @@ void mockPostWithUserButWithoutCsrfIsForbidden() {
 }
 ```
 
-Nếu test trên nhận 201, cần kiểm `SecurityWebFilterChain` có thật sự bật CSRF không, request có đi đúng chain không, và `WebTestClient` có được cấu hình `csrf()` ở baseline khiến token hợp lệ được gửi từ trước hay không.
+If this returns 201, check whether `SecurityWebFilterChain` enabled CSRF, whether the request hit the right chain, and whether `WebTestClient` had `csrf()` configured globally on the baseline client.
 
-### 7.6. POST mock `csrf()` chỉ là positive control
+### 7.6. Mock POST with `csrf()` Is Only a Positive Control
 
 ```java
 @Test
@@ -684,9 +684,9 @@ void mockPostCanPassWhenCsrfConditionIsSimulated() {
 }
 ```
 
-Test này chứng minh Security/handler chạy đúng **khi test infrastructure giả lập điều kiện CSRF hợp lệ**. Nó **không** kiểm `GET /csrf`, WebSession repository, HSTS cookie flags, Basic authentication password hoặc browser fetch.
+This proves Security and the handler work **when the test harness simulates valid CSRF**. It **does not** test `GET /csrf`, `WebSession` repositories, HSTS/cookie flags, Basic passwords, or browser `fetch`.
 
-### 7.7. Kiểm header và redirect trên mock response
+### 7.7. Checking Headers and Redirects on Mock Responses
 
 ```java
 @Test
@@ -715,13 +715,13 @@ void mockCspMatchesConfiguredPolicy() {
 }
 ```
 
-`Content-Security-Policy` trong fixture là **explicit**, không phải một CSP đầy đủ được Spring Security tự thêm mặc định. Trên production, nếu HTML được CDN phục vụ, CSP của JSON API **không** bảo vệ HTML bên CDN; cần test response owner thực.
+`Content-Security-Policy` here is **explicitly configured**, not a complete policy added automatically by Spring Security. In production, if HTML is served by a CDN, CSP on JSON APIs **does not** protect CDN HTML—test the real response owner.
 
-## 8. Mock CORS preflight: filter trước Security có thực sự short-circuit?
+## 8. Mock CORS Preflight: Does the Pre-Security Filter Truly Short-Circuit?
 
-### 8.1. Preflight đúng cấu trúc không có credentials
+### 8.1. Well-Formed Preflight Without Credentials
 
-Theo Spring WebFlux `CorsUtils.isPreFlightRequest`, preflight có method OPTIONS, `Origin` và `Access-Control-Request-Method`. `Access-Control-Request-Headers` chỉ cần khi actual request có những headers browser phải xin phép, **không phải điều kiện bắt buộc để nhận diện preflight**.
+Per Spring WebFlux `CorsUtils.isPreFlightRequest`, a preflight has method OPTIONS, `Origin`, and `Access-Control-Request-Method`. `Access-Control-Request-Headers` is sent only when the actual request includes headers needing approval and is **not required to recognize a preflight**.
 
 ```java
 @Test
@@ -746,9 +746,9 @@ void mockAllowedPreflightSkipsSecurityAndDiagnosticFilter() {
 }
 ```
 
-**Vì `CorsWebFilter` được đặt trước `DiagnosticWebFilter`**, preflight được xử lý trực tiếp tại CORS filter, nên không có marker. Đó là dấu hiệu **thứ tự đúng**; không phải “Security test bị bypass” theo nghĩa sai. Browser cũng không cần gửi cookie/session/CSRF token ở preflight.
+**Because `CorsWebFilter` sits ahead of `DiagnosticWebFilter`**, preflights terminate at the CORS filter with no marker header. That indicates **correct ordering**, not a "bypassed Security test." Browsers also omit cookies, sessions, and CSRF tokens on preflights.
 
-### 8.2. Origin lạ bị từ chối trước handler
+### 8.2. Untrusted Origin Rejected Before Handler
 
 ```java
 @Test
@@ -764,9 +764,9 @@ void mockUntrustedOriginPreflightIsRejected() {
 }
 ```
 
-Trong fixture có policy match path nhưng origin không được phép, `DefaultCorsProcessor` thường trả 403. **Không** mặc định mọi CORS deny luôn trả 403: nếu source không có policy cho URL, filter có thể trả 200 **nhưng không có ACAO**, và browser vẫn không cho phép cross-origin.
+When a policy matches the path yet denies the origin, `DefaultCorsProcessor` typically returns 403. **Never** assume every CORS denial returns 403: if no policy matches the URL, the filter may return 200 **with no ACAO**, and browsers still block cross-origin access.
 
-### 8.3. OPTIONS thiếu preflight headers có thể đi tiếp Security
+### 8.3. OPTIONS Missing Preflight Headers Proceeds to Security
 
 ```java
 @Test
@@ -779,9 +779,9 @@ void bareOptionsIsNotPreflight() {
 }
 ```
 
-Ở fixture này, OPTIONS không có Origin/`Access-Control-Request-Method` được chuyển tiếp tới Security; anonymous bị 401. Không viết test harness gửi một OPTIONS trống rồi dùng kết quả đó để kết luận **CORS preflight** đã bị auth filter chặn.
+Here, OPTIONS lacking `Origin` and `Access-Control-Request-Method` forwards to Security, where anonymous callers get 401. Never send a bare OPTIONS request and mistakenly claim **CORS preflight** was blocked by authentication.
 
-### 8.4. Actual request khác preflight
+### 8.4. Actual Requests Differ from Preflights
 
 ```java
 @Test
@@ -798,31 +798,31 @@ void mockActualCorsGetStillNeedsAuthentication() {
 }
 ```
 
-Đây là cặp assertions quan trọng:
+This assertion pair is crucial:
 
-- CORS đã xác nhận origin được phép **đọc response** theo browser CORS protocol.
-- Security vẫn yêu cầu **authentication** đối với protected resource.
+- CORS confirms the origin is permitted to **read the response** under browser CORS rules.
+- Security still demands **authentication** for protected resources.
 
-CORS allow-origin không tương đương `permitAll()`. Preflight pass không có nghĩa actual POST được bỏ qua CSRF hoặc authorization.
+CORS allow-origin does not equal `permitAll()`. A passing preflight never exempts actual POSTs from CSRF or authorization.
 
-## 9. Mock không nên dùng để “giả lập” mọi lỗi transport
+## 9. Mocks Should Not "Simulate" Every Transport Failure
 
-### 9.1. Vì sao mock filters không kiểm HTTP parser?
+### 9.1. Why Mock Filters Do Not Test the HTTP Parser
 
-`MockServerHttpRequest` cho phép tạo request object trực tiếp. Một HTTP client thật có thể:
+`MockServerHttpRequest` builds request objects directly in memory. Real HTTP clients and servers can:
 
-- tự normalize URI trước khi gửi,
-- từ chối header chứa CR/LF,
-- thay `Transfer-Encoding` hoặc `Content-Length`,
-- encode body theo charset,
-- tái sử dụng connection, có timeout, buffer/compress response,
-- gửi HTTP/2 hay HTTP/1.1 tùy server/cấu hình.
+- Normalize URIs before transmission,
+- Reject headers containing CR/LF,
+- Alter `Transfer-Encoding` or `Content-Length`,
+- Encode bodies by charset,
+- Reuse connections, time out, or buffer/compress responses,
+- Negotiate HTTP/2 vs HTTP/1.1.
 
-Vì vậy không dùng một mock `ServerWebExchange` có header/URI bất thường để suy chắc request bytes đó sẽ vượt qua parser Reactor Netty hoặc ingress. Ngược lại, khi parser đã reject HTTP bytes, filter/handler Spring **không có cơ hội xử lý**.
+Never construct a malformed mock `ServerWebExchange` and assume those bytes would survive Reactor Netty's parser or ingress. Conversely, when the HTTP parser rejects raw bytes early, Spring filters and handlers **never run**.
 
-### 9.2. Thử HTTP firewall cần chính xác phạm vi
+### 9.2. Keep HTTP Firewall Tests Properly Scoped
 
-Spring Security **6.4+** hỗ trợ Reactive `ServerWebExchangeFirewall`; mặc định `StrictServerWebExchangeFirewall` trong `WebFilterChainProxy` từ chối các request bất thường như double slash, semicolon hoặc percent-encoding đáng ngờ theo policy. Nhưng:
+Spring Security **6.4+** provides Reactive `ServerWebExchangeFirewall`; by default `StrictServerWebExchangeFirewall` in `WebFilterChainProxy` rejects double slashes, semicolons, and suspicious percent-encodings per policy. However:
 
 ```text
 Raw HTTP request
@@ -835,25 +835,25 @@ Raw HTTP request
    -> Controller?
 ```
 
-Nếu mỗi tầng đã normalize/reject khác nhau, có thể có 400/403/404 khác nhau cho cùng **ý định tấn công**. Đừng assert rằng một URL bất thường phải cho raw response giống nhau ở mock và live; hãy assert security invariant: **không được chạy handler/side effect hoặc bypass authorization**.
+Because each tier may normalize or reject differently, the same **malformed input** can yield 400, 403, or 404. Never insist that unusual URLs return identical status codes in mock and live; assert the security invariant: **handlers/side effects must never run and authorization must never be bypassed**.
 
-### 9.3. Tests có thể khác mà vẫn đúng
+### 9.3. Tests Can Differ and Still Both Be Valid
 
-| Request bất thường | Mock/Live có thể khác ở đâu? | Bất biến cần giữ |
+| Malformed Request | Where Mock vs Live Can Differ | Invariant to Preserve |
 | --- | --- | --- |
-| `/secure//orders` | URL normalization/client/HTTP firewall | Không bypass protected route |
-| `/secure/../public/ping` | Client path normalization, proxy rewrite | Không “đi lách” matcher/authorization |
-| `/secure;v=1/orders` | Matrix variables, semicolon policy | Không bất ngờ permitAll |
-| `%2F`, `%5C`, `%25` trong path | Percent decoding/encoded separators | Không rò dữ liệu hay bỏ qua firewall |
-| Lowercase/unknown HTTP method | Parser, firewall method allowlist | Không được thực thi unsafe operation trái policy |
-| Header chứa control chars | HTTP client/server parser có thể từ chối | Không header injection/response splitting |
-| Duplicate `Host`/`Content-Length` | HTTP parser/proxy protocol checks | Không request smuggling/desync |
+| `/secure//orders` | URL normalization / client / HTTP firewall | Must not bypass protected routes |
+| `/secure/../public/ping` | Client path normalization, proxy rewrites | Must not sidestep matchers/authorization |
+| `/secure;v=1/orders` | Matrix variables, semicolon rules | Must not accidentally `permitAll` |
+| `%2F`, `%5C`, `%25` in path | Percent decoding / encoded separators | Must not leak data or bypass firewall |
+| Lowercase/unknown HTTP method | Parser, firewall method allowlist | Must not execute unsafe operations |
+| Header with control chars | HTTP client/server parser may reject | Must prevent header injection / response splitting |
+| Duplicate `Host`/`Content-Length` | HTTP parser / proxy checks | Must prevent request smuggling / desync |
 
-Không tự xây test attack payload để vượt qua firewall trong môi trường thật không được phép. Với staging do bạn sở hữu, test các mẫu malformed có kiểm soát và không tắt firewall chỉ để status đồng nhất.
+Never fire attack payloads at environments you do not own. On your own staging servers, test controlled malformed cases without disabling the firewall just to force identical status codes.
 
-## 10. Lớp B: Spring Boot `RANDOM_PORT` sử dụng HTTP thật
+## 10. Tier B: Spring Boot `RANDOM_PORT` Using Real HTTP
 
-### 10.1. Cùng ứng dụng và profile, nhưng mở server socket
+### 10.1. Same App and Profile, Now with a Live Server Socket
 
 ```java
 package com.example.transport;
@@ -887,19 +887,19 @@ class LiveTransportSecurityTest {
         ledger.resetForTests();
     }
 
-    // Các tests mục 10–12 được viết trong class này.
+    // Tests in Sections 10–12 belong inside this class.
 }
 ```
 
-Spring Boot test context ở đây **khởi chạy HTTP server trên một port ngẫu nhiên**. `@AutoConfigureWebTestClient` cung cấp client đã bind đến live server khi môi trường là `RANDOM_PORT`; không cần hard-code `localhost:8080`. Đối với Boot 4, thay import bằng:
+Here Spring Boot **starts an HTTP server on a random port**. `@AutoConfigureWebTestClient` injects a client pre-bound to the live server so you never hard-code `localhost:8080`. For Boot 4, replace the import with:
 
 ```java
 import org.springframework.boot.webtestclient.autoconfigure.AutoConfigureWebTestClient;
 ```
 
-**Không gọi `.apply(springSecurity())` hay `.mutateWith(mockUser())` trên live network client để thay Basic credentials.** Những mutators dùng mock builder/exchange; qua TCP, server chỉ thấy HTTP bytes thật.
+**Never call `.apply(springSecurity())` or `.mutateWith(mockUser())` on a live network client to substitute for Basic credentials.** Those mutators require mock builders/exchanges; over TCP, the server sees only real HTTP bytes.
 
-### 10.2. HTTP thật vẫn nhận cùng marker và Security headers
+### 10.2. Real HTTP Still Emits the Same Marker and Security Headers
 
 ```java
 @Test
@@ -915,9 +915,9 @@ void livePublicGetHasSameFilterAndHeaderContract() {
 }
 ```
 
-So với mục 7.2, các **invariants** giống nhau: controller trả `pong`, global marker xuất hiện, Security thêm `nosniff`. Nhưng test live còn xác minh network adapter có thể nhận và trả request. Nó không chứng minh SSL/TLS nếu server đang dùng HTTP plaintext.
+Compared with Section 7.2, the **invariants** match: the controller returns `pong`, the global marker appears, and Security adds `nosniff`. Live tests also verify the network adapter accepts and serializes requests, though not SSL/TLS when running plaintext HTTP.
 
-### 10.3. Anonymous live HTTP trả 401 như mock
+### 10.3. Live Anonymous HTTP Returns 401 Just Like Mock
 
 ```java
 @Test
@@ -930,9 +930,9 @@ void liveAnonymousGetIsUnauthorized() {
 }
 ```
 
-Không có `mockUser` trong test. HTTP request thật không mang Authorization/cookie nên HTTP Basic authentication entry point trả 401. Nếu client bên ngoài đang lưu Basic/SESSION mặc định, test anonymous có thể trở thành authenticated và đánh mất negative control.
+No `mockUser` is used here. The real HTTP request omits `Authorization` and cookies, so the HTTP Basic entry point returns 401. If an external client retains default Basic/SESSION headers, anonymous tests turn authenticated and lose their negative control.
 
-### 10.4. HTTP Basic header thật cho Alice/Bob
+### 10.4. Real HTTP Basic Headers for Alice and Bob
 
 ```java
 @Test
@@ -957,11 +957,11 @@ void liveBasicAuthenticationIsBoundToRequestHeaders() {
 }
 ```
 
-Khác mock `mockUser()`, live request phải đi qua HTTP Basic decoding, `ReactiveAuthenticationManager`/user store và SecurityContext được tạo từ **credentials trong request**.
+Unlike `mockUser()`, live requests traverse HTTP Basic decoding, `ReactiveAuthenticationManager`/user stores, and build `SecurityContext` from **request credentials**.
 
-**Đây không phải phép thử an toàn khi dùng production credential.** Tài khoản `alice`/`bob` và password `test-password` chỉ có ở `security-test` profile trên local test server. Không ghi Basic header/credential vào logs/CI artifacts.
+**Never use production credentials in tests like this.** Accounts `alice`/`bob` and `test-password` exist solely in the `security-test` profile on the local test server. Never print Basic headers or credentials to logs or CI artifacts.
 
-### 10.5. Password sai không được chấp nhận
+### 10.5. Wrong Passwords Must Be Rejected
 
 ```java
 @Test
@@ -974,9 +974,9 @@ void liveInvalidBasicPasswordIsRejected() {
 }
 ```
 
-Mock `mockUser("alice")` **không thể phát hiện** user store sai password encoder, user disabled hoặc provider selection khác. Vì thế cần ít nhất một negative credential test ở live layer, nhất là khi thay identity provider hoặc Spring Security version.
+`mockUser("alice")` **cannot detect** a misconfigured password encoder, disabled user, or wrong authentication provider. Keep at least one negative credential test at the live layer, especially when upgrading Spring Security or changing identity providers.
 
-### 10.6. POST live thiếu CSRF vẫn phải chặn side effect
+### 10.6. Live POST Without CSRF Still Blocks Side Effects
 
 ```java
 @Test
@@ -993,17 +993,17 @@ void liveAuthenticatedPostWithoutCsrfIsForbidden() {
 }
 ```
 
-Đây là phép đối chiếu trực tiếp với test mock mục 7.5, nhưng **auth thật** khác mock. Một 403 có thể do CSRF hoặc authorization; để chứng minh nguyên nhân, bổ sung **positive control cùng credentials/session nhưng có CSRF token thật** ở mục 11.
+This directly mirrors Section 7.5's mock test, yet uses **real authentication**. A 403 can stem from CSRF or authorization; to prove which, pair it with a **positive control using the same credentials/session plus a real CSRF token** in Section 11.
 
-## 11. CSRF thực: bootstrap token và WebSession cookie qua TCP
+## 11. Real CSRF: Bootstrapping Tokens and `WebSession` Cookies Over TCP
 
-### 11.1. Luồng phải kiểm
+### 11.1. Flow to Verify
 
 ```text
 HTTP client
   |
   +-- GET /csrf
-  |     (không Basic cũng được do permitAll)
+  |     (no Basic needed thanks to permitAll)
   |     -> 200 JSON {headerName, token}
   |     -> Set-Cookie: SESSION=S1
   |
@@ -1016,9 +1016,9 @@ HTTP client
         -> 201 Created only when authenticated and CSRF valid
 ```
 
-Với `WebSessionServerCsrfTokenRepository` mặc định của WebFlux, **expected CSRF token nằm trong WebSession**. Spring Security 6.x/7.x có thể expose **XOR-masked token** chống BREACH, nên lấy đúng `token()` trả từ `GET /csrf`; đừng tự sinh raw `UUID` hoặc assert token exposed của hai GET phải giống nhau.
+With WebFlux's default `WebSessionServerCsrfTokenRepository`, **the expected CSRF token lives in `WebSession`**. Spring Security 6.x/7.x may emit an **XOR-masked token** against BREACH, so use the exact `token()` from `GET /csrf`—never invent a raw `UUID` or assert exposed tokens from two GETs are identical.
 
-### 11.2. Bootstrap trả cookie và token thật
+### 11.2. Bootstrap Returning Real Cookie and Token
 
 ```java
 import org.springframework.http.ResponseCookie;
@@ -1056,9 +1056,9 @@ BrowserCsrf bootstrapCsrf(WebTestClient client) {
 }
 ```
 
-Mã `BrowserCsrf` và `bootstrapCsrf` là **helpers đặt bên trong `LiveTransportSecurityTest`**. Default cookie name trong WebFlux session phổ biến là `SESSION`; Spring Session/custom `WebSessionIdResolver` có thể đổi tên, khi đó cập nhật helper theo runtime config. Nếu response không có session cookie, kiểm CSRF repository thực sự là WebSession, `Mono<CsrfToken>` đã được consume và session đã được commit chưa.
+`BrowserCsrf` and `bootstrapCsrf` are **helpers inside `LiveTransportSecurityTest`**. The common WebFlux default session cookie name is `SESSION`; if Spring Session or a custom `WebSessionIdResolver` renames it, update the helper to match runtime config. If the cookie is missing, verify the `WebSession` repository is active, `Mono<CsrfToken>` was consumed, and the session committed.
 
-### 11.3. Positive POST: credential + cookie + CSRF thật
+### 11.3. Positive POST: Real Credentials + Cookie + CSRF
 
 ```java
 @Test
@@ -1088,9 +1088,9 @@ void liveRealSessionAndCsrfTokenAllowPost() {
 }
 ```
 
-Lúc này test đã đi qua **real HTTP Basic**, `CsrfWebFilter`, `WebSessionServerCsrfTokenRepository`, cookie parsing và JSON codecs của server. Đây là chứng cứ mạnh hơn `.mutateWith(csrf())` cho flow cookie-backed browser, dù vẫn chưa áp dụng Chrome/Safari SameSite/third-party-cookie restrictions.
+This exercises **real HTTP Basic**, `CsrfWebFilter`, `WebSessionServerCsrfTokenRepository`, cookie parsing, and server JSON codecs. It is far stronger evidence for cookie-backed browser flows than `.mutateWith(csrf())`, though still does not enforce Chrome/Safari `SameSite` or third-party cookie restrictions.
 
-### 11.4. Negative control: cùng session nhưng thiếu CSRF token
+### 11.4. Negative Control: Same Session Without CSRF Token
 
 ```java
 @Test
@@ -1112,9 +1112,9 @@ void liveCookieAndAuthAloneDoNotBypassCsrf() {
 }
 ```
 
-Request này chứng minh `SESSION` cookie và Basic credentials **chưa đủ** để POST nếu CSRF policy đang bật cho unsafe methods.
+This proves a `SESSION` cookie and Basic credentials **are not enough** to POST when CSRF protection is active for unsafe methods.
 
-### 11.5. Negative control: token của session A với cookie session B
+### 11.5. Negative Control: Session A's Token with Session B's Cookie
 
 ```java
 @Test
@@ -1137,15 +1137,15 @@ void csrfFromAnotherWebSessionIsRejected() {
 }
 ```
 
-Test này giả định `WebSessionServerCsrfTokenRepository` và hai bootstrap requests **không mang cookie của nhau**. Nếu bạn đã cấu hình custom cookie jar tự động, hãy tạo hai client/jars độc lập. Nếu ứng dụng dùng `CookieServerCsrfTokenRepository`, expected token có semantics khác; **đừng gán invariant WebSession binding** cho cookie repo mà không kiểm triển khai thực.
+This assumes `WebSessionServerCsrfTokenRepository` and two bootstrap calls **without sharing cookies**. If you configured an automatic cookie jar, use two separate clients/jars. If your app uses `CookieServerCsrfTokenRepository`, expected-token semantics differ—**never assume `WebSession`-binding invariants** on a cookie repository without checking its implementation.
 
-### 11.6. Khi HTTP Basic và WebSession cùng xuất hiện
+### 11.6. When HTTP Basic and `WebSession` Coexist
 
-HTTP Basic trong fixture giúp xác minh password/provider trực tiếp; cookie `SESSION` chủ yếu phục vụ CSRF expected token. **Không suy** rằng Basic authentication đã được lưu dưới session và sẽ tồn tại nếu bỏ Authorization ở POST sau: behavior phụ thuộc `ServerSecurityContextRepository`/authentication chain. Với form login, login success/session fixation/saved request cần suite riêng và cookie authentication thật.
+HTTP Basic here verifies passwords/providers directly, while the `SESSION` cookie primarily carries the CSRF expected token. **Never assume** Basic authentication was persisted into the session and remains active if you drop `Authorization` on the next POST: behavior depends on `ServerSecurityContextRepository` and the authentication chain. For form login, test login success, session fixation, and saved requests with a dedicated suite and real session authentication cookies.
 
-## 12. CORS preflight live qua HTTP và quan hệ với Security
+## 12. Live CORS Preflight Over HTTP and Its Relationship to Security
 
-### 12.1. OPTIONS không cookie/auth vẫn phải qua global CORS trước Security
+### 12.1. Cookieless/Unauthenticated OPTIONS Must Hit Global CORS Before Security
 
 ```java
 @Test
@@ -1170,9 +1170,9 @@ void liveAllowedPreflightNeedsNoCredentials() {
 }
 ```
 
-Đối chiếu với mục 8.1: cả mock và live đều chứng minh **CORS filter short-circuit** trước marker/Security ở cùng app config. Đây cũng là test filter ordering thực sự ở server, không còn chỉ chạy trên mock handler builder.
+Compare with Section 8.1: both mock and live prove **the CORS filter short-circuits** ahead of the marker and Security under the same config. This also verifies real server filter ordering rather than just the mock handler builder.
 
-Khi frontend chủ động gắn `Authorization: Basic ...` hoặc `Authorization: Bearer ...`, browser có thể đưa `authorization` vào `Access-Control-Request-Headers`. Vì fixture đã allowlist header này, bổ sung test:
+When a frontend explicitly attaches `Authorization: Basic ...` or `Authorization: Bearer ...`, browsers add `authorization` to `Access-Control-Request-Headers`. Since our fixture allowlists it, add:
 
 ```java
 @Test
@@ -1191,9 +1191,9 @@ void livePreflightAllowsAuthorizationHeaderForBrowserClient() {
 }
 ```
 
-`Access-Control-Allow-Headers` chỉ cho phép browser **gửi tên header**; request actual vẫn phải vượt xác thực Basic/Bearer và CSRF nếu thuộc cookie-backed chain. OPTIONS preflight không được yêu cầu credential.
+`Access-Control-Allow-Headers` only lets the browser **send that header name**; actual requests still undergo Basic/Bearer authentication and CSRF if in a cookie-backed chain. OPTIONS preflights must never require credentials.
 
-### 12.2. Origin không được phép không nhận ACAO
+### 12.2. Disallowed Origins Receive No ACAO
 
 ```java
 @Test
@@ -1208,27 +1208,27 @@ void liveUntrustedOriginIsDeniedByCors() {
 }
 ```
 
-Nếu **mock 403 nhưng live 200/ACAO cho attacker**, kiểm version/profile, CORS beans order, reverse proxy/CORS headers và duplicate CORS owners. Nếu live OPTIONS bị 401 mà mock pass, xác minh request thực có đủ `Origin`/`Access-Control-Request-Method` và một proxy có yêu cầu auth trên OPTIONS hay không.
+If **mock returns 403 yet live returns 200/ACAO for an attacker**, inspect version/profile, CORS bean ordering, reverse proxy CORS headers, and duplicate CORS owners. If live OPTIONS returns 401 while mock passes, verify the live request includes `Origin`/`Access-Control-Request-Method` and check whether a proxy demands auth on OPTIONS.
 
-### 12.3. Preflight thành công chưa chứng minh actual POST hợp lệ
+### 12.3. Passing Preflight Does Not Prove Actual POST Succeeds
 
 ```text
 OPTIONS /secure/orders -> 200 + ACAO
-POST /secure/orders    -> 403 nếu thiếu CSRF
-POST /secure/orders    -> 401 nếu Basic credentials sai
-POST /secure/orders    -> 201 khi credentials + session + token hợp lệ
+POST /secure/orders    -> 403 if CSRF missing
+POST /secure/orders    -> 401 if Basic credentials invalid
+POST /secure/orders    -> 201 when credentials + session + token valid
 ```
 
-`WebTestClient` không tự tạo OPTIONS khi bạn gọi `.post()` như browser Fetch. Vì vậy test cả OPTIONS và actual POST **riêng**. Browser E2E mới chứng minh browser tự preflight trước request JSON/custom header và áp dụng CORS/cookie policies.
+`WebTestClient` does not automatically emit OPTIONS before `.post()` like browser Fetch. Test OPTIONS and actual POST **separately**. Browser E2E proves browsers emit preflights before JSON/custom-header requests and enforce CORS/cookie policies.
 
-## 13. Đối chiếu headers, `Location` redirect và HSTS
+## 13. Comparing Headers, `Location` Redirects, and HSTS
 
-### 13.1. Dùng cùng endpoint có redirect cố định
+### 13.1. Using the Same Fixed-Redirect Endpoint
 
-`GET /public/redirect` trong fixture trả `303 See Other` với `Location: /public/ping`. Cả mock lẫn live nên chứng minh:
+`GET /public/redirect` in our fixture returns `303 See Other` with `Location: /public/ping`. Both mock and live should confirm:
 
 ```java
-// Trong MockTransportSecurityTest:
+// In MockTransportSecurityTest:
 mock.get().uri("/public/redirect")
     .exchange()
     .expectStatus().isEqualTo(
@@ -1237,7 +1237,7 @@ mock.get().uri("/public/redirect")
     .expectHeader().valueEquals(
         "X-Content-Type-Options", "nosniff");
 
-// Trong LiveTransportSecurityTest:
+// In LiveTransportSecurityTest:
 live.get().uri("/public/redirect")
     .exchange()
     .expectStatus().isEqualTo(
@@ -1247,7 +1247,7 @@ live.get().uri("/public/redirect")
         "X-Content-Type-Options", "nosniff");
 ```
 
-Chỉ vì `WebTestClient` nhận một `303` không chứng minh browser **đã theo redirect**. Để kiểm đích:
+Merely receiving a `303` in `WebTestClient` does not prove a browser **followed the redirect**. Verify the target separately:
 
 ```java
 live.get().uri("/public/ping")
@@ -1256,11 +1256,11 @@ live.get().uri("/public/ping")
     .expectBody(String.class).isEqualTo("pong");
 ```
 
-Nên test **từng hop** trước khi dùng client/browser auto-follow; nếu chỉ assert status cuối 200, có thể bỏ qua `Location` bị đổi sang host lạ hoặc URL không an toàn.
+Test **each hop** before relying on auto-follow clients/browsers; asserting only the final 200 can mask a `Location` pointing to an untrusted host or unsafe URL.
 
-### 13.2. Kết quả của header writer cần nhìn trên 401/403/303
+### 13.2. Header Writer Output Must Be Checked on 401/403/303 Too
 
-Trong fixture, `DiagnosticWebFilter` chạy trước Spring Security và `SecurityWebFilterChain` có các header writers. Vì thế trên request đi tới Security có thể có:
+In our fixture, `DiagnosticWebFilter` runs before Spring Security and `SecurityWebFilterChain` attaches header writers. Thus, Security-handled errors also carry:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -1270,11 +1270,11 @@ Cache-Control: no-cache, no-store, max-age=0, must-revalidate
 Content-Security-Policy: default-src 'self'; object-src 'none'; frame-ancestors 'none'
 ```
 
-Headers có thể được sắp xếp/gộp khác nhau bởi HTTP adapter; dùng `expectHeader().value(...)` kiểm **semantics**, không snapshot nguyên response bytes. Đối với preflight bị `CorsWebFilter` short-circuit **trước Security**, không bắt buộc có Security headers như trên: đó là response do layer khác tạo.
+HTTP adapters may order or fold headers differently; assert **semantics** with `expectHeader().value(...)` rather than snapshotting raw response bytes. Preflights short-circuited by `CorsWebFilter` **before Security** do not have to carry Security's header writers—another layer owns that response.
 
-### 13.3. HSTS phụ thuộc HTTPS chứ không phụ thuộc tên lớp test
+### 13.3. HSTS Depends on HTTPS, Not the Test Class Name
 
-`Strict-Transport-Security` (HSTS) được browser dùng sau khi nhận qua **HTTPS**. Với `RANDOM_PORT` HTTP plaintext mặc định, thiếu HSTS thường là **đúng**:
+`Strict-Transport-Security` (HSTS) is enforced by browsers only once received over **HTTPS**. On default plaintext HTTP `RANDOM_PORT`, omitting HSTS is **correct**:
 
 ```java
 @Test
@@ -1287,7 +1287,7 @@ void liveHttpDoesNotEmitHstsOnPlaintext() {
 }
 ```
 
-Trong mock application context có thể dùng mock URI `https://localhost` để kiểm **logic header writer** theo scheme:
+In a mock application context, a mock `https://localhost` URI can exercise the **header writer's scheme logic**:
 
 ```java
 @Test
@@ -1304,30 +1304,30 @@ void mockSecureUriCanExerciseHstsWriterLogic() {
 }
 ```
 
-**Không tự gọi fakeHttps là TLS test.** Mock chỉ thay scheme của request object. Muốn chứng minh TLS handshake/certificate/HSTS từ public hostname, phải dùng server được cấu hình SSL hoặc gọi HTTPS staging qua gateway.
+**Never call `fakeHttps` a TLS test.** The mock only sets the URI scheme on the request object. Verifying TLS handshakes, certificates, and public-host HSTS requires an SSL-enabled server or HTTPS staging through the gateway.
 
-### 13.4. HSTS và HTTPS redirect là hai cơ chế riêng
+### 13.4. HSTS and HTTPS Redirects Are Separate Mechanisms
 
-| Khía cạnh | Kiểm thử | Không nên suy |
+| Aspect | What to Test | What Not to Infer |
 | --- | --- | --- |
-| HSTS trên HTTPS | `GET https://public.example.test/...` có STS | HTTP response cũng phải có STS |
-| HTTP → HTTPS | `GET http://...` trả 3xx `Location: https://...` | Có redirect nghĩa browser đã nhớ HSTS |
-| TLS termination | CDN/ingress trả HTTPS response | Backend HTTP tự biết scheme HTTPS nếu không trusted forwarded headers |
-| CSP on HTML | HTML origin/owner có enforcing CSP | JSON API có CSP sẽ bảo vệ HTML ở CDN |
-| `X-Frame-Options`/`frame-ancestors` | Kiểm trên HTML document | OPTIONS preflight phải có đủ headers này |
+| HSTS on HTTPS | `GET https://public.example.test/...` has STS | Plain HTTP must also emit STS |
+| HTTP → HTTPS | `GET http://...` returns 3xx `Location: https://...` | Redirect means browsers pinned HSTS |
+| TLS termination | CDN/ingress returns HTTPS responses | Backend HTTP knows HTTPS scheme without trusted forwarded headers |
+| CSP on HTML | HTML origin/owner has enforcing CSP | JSON API CSP protects CDN HTML |
+| `X-Frame-Options` / `frame-ancestors` | Verified on HTML document | OPTIONS preflight must carry all these headers |
 
-**Test mock và live HTTP localhost có thể cùng xanh mà public HTTPS vẫn sai** nếu ingress chưa giữ HSTS hoặc redirect Location chứa internal host.
+**Both mock and local HTTP tests can pass while public HTTPS fails** if ingress drops HSTS or emits internal hosts in redirect `Location` headers.
 
-### 13.5. Redirects từ auth khác controller redirect
+### 13.5. Auth Redirects Differ from Controller Redirects
 
-Fixture dùng HTTP Basic nên anonymous `/secure/whoami` trả **401**, không phải `302 /login`. Nếu app bật `formLogin`, endpoint browser protected có thể redirect tới login page; một `Bearer`-only API thường cần 401 với `WWW-Authenticate`, không HTML login redirect. Khi nâng cấp/migration:
+Our fixture uses HTTP Basic, so anonymous `/secure/whoami` returns **401** rather than `302 /login`. If an app enables `formLogin`, protected browser routes redirect to a login page, whereas a `Bearer`-only API returns 401 with `WWW-Authenticate` instead of an HTML login redirect. During upgrades or migrations:
 
 ```text
 Anonymous browser:
-  GET /account/home -> 302 Location: /login  (nếu form login)
+  GET /account/home -> 302 Location: /login  (if form login)
 
 Anonymous API:
-  GET /api/profile  -> 401                    (nếu Bearer-only)
+  GET /api/profile  -> 401                    (if Bearer-only)
 
 Controller PRG:
   POST /orders      -> 303 Location: /orders/{id}
@@ -1336,25 +1336,25 @@ HTTP gateway:
   GET http://...     -> 301/308 Location: https://...
 ```
 
-Mỗi loại có **response owner và contract khác nhau**. Test ở mock và live phải chọn đúng Security chain; không đặt một assertion 302 chung cho mọi route.
+Each has a **different response owner and contract**. Tests in both mock and live must target the right Security chain rather than expecting 302 everywhere.
 
-## 14. URL encoding và `StrictServerWebExchangeFirewall`
+## 14. URL Encoding and `StrictServerWebExchangeFirewall`
 
-### 14.1. Có ba nơi URL có thể biến đổi
+### 14.1. Three Places a URL Can Change
 
-Một request đường dẫn `/secure/../public/ping` có thể được:
+A request path like `/secure/../public/ping` can be transformed by:
 
-1. HTTP client normalize trước khi gửi.
-2. Proxy/ingress rewrite, decode, canonicalize hoặc reject.
-3. Reactor Netty parser/WebFlux request adaptation xử lý.
-4. `StrictServerWebExchangeFirewall` reject/wrap trước Security chain matching.
-5. `DispatcherHandler` match endpoint nếu còn được đi tiếp.
+1. The HTTP client normalizing before transmission.
+2. Proxies/ingress rewriting, decoding, canonicalizing, or rejecting.
+3. Reactor Netty's parser or WebFlux request adaptation.
+4. `StrictServerWebExchangeFirewall` rejecting/wrapping ahead of chain matching.
+5. `DispatcherHandler` routing if allowed through.
 
-Để test chính xác firewall, phải biết **dạng URL mà firewall thực sự nhìn thấy**. Một WebTestClient URI builder có thể encode/normalize khác với raw `curl --path-as-is`. Không dùng status khác nhau làm lý do tắt firewall.
+To test the firewall accurately, know **the exact URL shape reaching the firewall**. A `WebTestClient` URI builder may encode/normalize differently from raw `curl --path-as-is`. Never disable the firewall merely because status codes differ.
 
-### 14.2. Reactive firewall có từ phiên bản hỗ trợ
+### 14.2. Reactive Firewall Availability
 
-Spring Security 6.4+ cung cấp:
+Spring Security 6.4+ provides:
 
 ```java
 org.springframework.security.web.server.firewall.ServerWebExchangeFirewall
@@ -1362,11 +1362,11 @@ org.springframework.security.web.server.firewall.StrictServerWebExchangeFirewall
 org.springframework.security.web.server.firewall.ServerExchangeRejectedException
 ```
 
-`WebFilterChainProxy` áp dụng firewall mặc định cho request đi qua Security. Theo reference, firewall strict kiểm HTTP methods, path patterns và header/parameter characters để giảm bypass qua path normalization/encoding. Nó **không** phải một filter servlet `StrictHttpFirewall`, và những apps Security 6.0–6.3 có thể chưa có API Reactive firewall tương ứng.
+`WebFilterChainProxy` applies a default firewall to requests entering Security. Per the reference docs, the strict firewall inspects HTTP methods, path patterns, and header/parameter characters to prevent path-normalization/encoding bypasses. It is **not** Servlet `StrictHttpFirewall`, and apps on Security 6.0–6.3 lack this Reactive firewall API.
 
-**Đọc đúng đích của test:** nếu request bị loại ngay tại parser, không nhất thiết Spring tạo `ServerExchangeRejectedException`; nếu firewall reject, handler nghiệp vụ cũng không chạy. Kết luận theo **chuỗi bằng chứng**, không theo riêng status code.
+**Interpret test evidence accurately:** if the parser drops the request early, Spring will not emit `ServerExchangeRejectedException`; if the firewall rejects it, business handlers still never run. Reason from the **full evidence chain**, not status codes alone.
 
-### 14.3. Test kiểm thử path chuẩn trước, rồi mới bất thường
+### 14.3. Test Canonical Paths First, Then Unusual Ones
 
 ```java
 @Test
@@ -1383,12 +1383,12 @@ void canonicalPathHasExpectedAuthorization() {
 }
 ```
 
-Sau đó kiểm URL bất thường có kiểm soát. Không nhất thiết assert **mọi variant phải 400**: proxy có thể trả 404, client có thể canonicalize thành URL khác, hoặc gateway 400 trước app. Điều phải giữ: không có request “lách” từ protected namespace sang public/side-effect route và không để unauthorized user tạo order.
+Then test malformed URLs in a controlled manner. Avoid demanding **every variant return 400**: proxies may return 404, clients may canonicalize paths, or gateways may return 400 ahead of the app. The invariant is: no request may "slip" from a protected namespace to a public or side-effecting route, and no unauthorized caller may create an order.
 
-### 14.4. Sử dụng `curl --path-as-is` khi muốn giữ path
+### 14.4. Using `curl --path-as-is` When Preserving Raw Paths
 
 ```bash
-# Với server local đang chạy ở một cổng thực:
+# Against a local server running on a known port:
 curl -i --path-as-is \
   'http://localhost:8080/secure/../public/ping'
 
@@ -1396,11 +1396,11 @@ curl -i --path-as-is \
   'http://localhost:8080/secure//whoami'
 ```
 
-Lệnh dùng cổng 8080 **chỉ khi app đã chạy cổng đó**; với `RANDOM_PORT` hãy lấy cổng bằng `@LocalServerPort`/test output. `curl --path-as-is` tránh một số normalization ở curl, nhưng proxy/server vẫn có thể xử lý khác. Chạy chỉ trên server bạn sở hữu và giữ payload benign khi kiểm tra parser/firewall.
+Port 8080 applies **only when the app is actually running on 8080**; with `RANDOM_PORT`, read the port from `@LocalServerPort` or test output. `curl --path-as-is` prevents curl-side normalization, though proxies or servers may still normalize. Run only against servers you own with benign payloads.
 
-Trên Windows PowerShell 5.1, `curl` có thể là alias của `Invoke-WebRequest`; dùng `curl.exe` nếu muốn đúng flags của curl.
+In Windows PowerShell 5.1, `curl` may be an alias for `Invoke-WebRequest`; use `curl.exe` when passing curl flags.
 
-### 14.5. Test nội bộ và public URL phải xét cả prefix rewrite
+### 14.5. Internal vs Public URL Tests Must Account for Prefix Rewrites
 
 ```text
 Public:  https://api.example.test/gateway/secure/whoami
@@ -1409,34 +1409,34 @@ Backend: http://service:8080/secure/whoami
 Security matcher: /secure/**
 ```
 
-Nếu ingress không strip như dự kiến, ứng dụng có thể nhận `/gateway/secure/whoami` và fallback chain/HandlerMapping khác. Một test mock ở `/secure/whoami` không thấy lỗi edge mapping. Tạo smoke test **public staging URL** và check 401/200/headers theo đúng path canonical trong Spring.
+If ingress fails to strip `/gateway`, the app receives `/gateway/secure/whoami` and hits a fallback chain or `HandlerMapping`. Mock tests at `/secure/whoami` cannot see edge mapping bugs. Add **public staging URL** smoke tests verifying 401/200/headers on the canonical path Spring receives.
 
-### 14.6. Không bỏ qua method-security defense in depth
+### 14.6. Do Not Skip Method-Security Defense in Depth
 
-Path-based WebFlux authorization không đủ để chống mọi IDOR/tenant leak. Khi dữ liệu nhạy cảm gắn owner/tenant, dùng service-level `@PreAuthorize`/domain policy và tests “Bob gọi resource ID của Alice phải bị từ chối”. Firewall giúp canonicalize/reject đường dẫn bất thường, **không** quyết định quyền truy cập object-level.
+Path-based WebFlux authorization alone cannot stop all IDOR or tenant leaks. Whenever sensitive data belongs to an owner or tenant, enforce service-level `@PreAuthorize`/domain policies and test "Bob requesting Alice's resource ID must be denied." The firewall normalizes/rejects malformed paths; it **never** enforces object-level permissions.
 
-## 15. HTTP parser, codecs và kết nối: tại sao mock chưa đủ?
+## 15. HTTP Parsers, Codecs, and Connections: Why Mocks Are Insufficient
 
-### 15.1. `MockServerHttpRequest` không phải gói tin TCP
+### 15.1. `MockServerHttpRequest` Is Not a TCP Packet
 
-Trong mock mode, `WebTestClient` đưa dữ liệu từ request spec vào mock HTTP exchange. Đó là **mô hình request/response của Framework**, không phải những bytes thực sự đi qua socket. Các vấn đề transport cần live test:
+In mock mode, `WebTestClient` feeds request specs into a mock HTTP exchange. That is **Framework's in-memory request/response model**, not actual bytes crossing a socket. Transport behaviors requiring live tests include:
 
-| Nhóm vấn đề | Mock có thể kiểm | Live HTTP cần kiểm thêm |
+| Concern | What Mock Can Check | What Live HTTP Must Check |
 | --- | --- | --- |
-| JSON request/response | Jackson codec với test context | Headers `Content-Type/Length`, framing, HTTP charset qua adapter |
-| Body size | Một số giới hạn codec `maxInMemorySize` | Giới hạn Netty, gateway/WAF, 413 vs codec 500 |
-| Timeout | Reactor operator timeout, mock timeout config | Client connect/read timeout, slow server, connection reset |
-| Response streaming | `Flux<DataBuffer>`/`Flux<T>` API | Flush/chunking/backpressure/connection lifecycle |
-| Duplicate/malformed headers | Có thể tạo mock header map | Real HTTP parser có thể từ chối sớm |
-| Redirect | `status + Location` ở Spring handler | Host/scheme/port/URI encoder và proxy rewrites |
-| HTTPS | Giả lập request scheme | TLS handshake/certificate/SNI/HSTS theo hostname |
-| HTTP/2 | Không chứng minh framing | Client/server negotiation, multiplexing, downgrade |
+| JSON request/response | Jackson codec in test context | `Content-Type`/`Length`, framing, HTTP charset via adapter |
+| Body size | Some codec `maxInMemorySize` limits | Netty limits, gateway/WAF 413 vs codec 500 |
+| Timeouts | Reactor operator timeouts, mock configs | Client connect/read timeouts, slow servers, resets |
+| Response streaming | `Flux<DataBuffer>` / `Flux<T>` APIs | Flushing, chunking, backpressure, connection lifecycle |
+| Duplicate/malformed headers | Can inject arbitrary mock header map | Real HTTP parsers may reject early |
+| Redirects | `status + Location` in Spring handlers | Host/scheme/port/URI encoding and proxy rewrites |
+| HTTPS | Simulated request scheme | TLS handshake, certificates, SNI, hostname HSTS |
+| HTTP/2 | Does not verify framing | Client/server negotiation, multiplexing, downgrades |
 
-Không phải mọi API `WebFilter` bị ảnh hưởng; phần lớn business-level response có thể giống nhau. Nhưng chỉ test mock là thiếu chứng cứ cho request smuggling boundaries, header splitting, TLS hoặc reverse proxy behavior.
+Not every `WebFilter` is affected; most business responses match. Yet mock tests alone provide zero evidence on request smuggling boundaries, header splitting, TLS, or reverse proxies.
 
-### 15.2. Content negotiation và body serialization
+### 15.2. Content Negotiation and Body Serialization
 
-Một GET mock trả 200 với body Java object **không chứng minh** API gửi JSON đúng `Content-Type`/encoding đến client thật nếu test sử dụng decoder khác. Với live WebTestClient:
+A mock GET returning 200 with a Java object **does not prove** the API emits JSON with the right `Content-Type` and encoding to real clients if tests configure different decoders. With live `WebTestClient`:
 
 ```java
 @Test
@@ -1462,29 +1462,29 @@ void realHttpResponseUsesExpectedJsonContract() {
 }
 ```
 
-Tuy nhiên một live test đi thẳng tới localhost vẫn không tự kiểm gateway body-size rules hoặc CDN response transformations.
+Still, live tests hitting `localhost` directly bypass gateway body-size limits and CDN response transformations.
 
-### 15.3. Streaming/chunked transfer cần route riêng
+### 15.3. Streaming / Chunked Transfers Need Dedicated Routes
 
-`WebFlux` có thể trả `Flux<T>` streaming hoặc Server-Sent Events. Trong mock, mọi `DataBuffer`/publisher có thể được test mà không có network; ở HTTP thật có thêm:
+WebFlux can stream `Flux<T>` or Server-Sent Events. In mocks, `DataBuffer`/publishers run without a network; over live HTTP you also encounter:
 
-- Chunk flushing, client buffering và gateway `proxy_buffering`.
-- Client disconnect và cancellation/`doFinally` handling.
-- Response headers sau khi body đã bắt đầu commit.
-- Connection pooling và idle timeout của Reactor Netty.
-- Backpressure khi client đọc chậm.
+- Chunk flushing, client buffering, and gateway `proxy_buffering`.
+- Client disconnects, cancellation, and `doFinally` cleanup.
+- Setting response headers before the body begins committing.
+- Reactor Netty connection pooling and idle timeouts.
+- Backpressure under slow consumers.
 
-Nên có một **streaming-specific test fixture** và live test đo chunk arrivals/cleanup. Không suy “Flux đã phát 3 phần tử trong StepVerifier” nghĩa browser đã nhận 3 chunks ngay theo đúng thời gian.
+Build a **streaming-specific test fixture** and live tests checking chunk arrival and cleanup. Never assume "StepVerifier observed 3 Flux items" means browsers receive 3 timely chunks.
 
-### 15.4. Các trường hợp 400/413/500 không nhất thiết cùng nguồn
+### 15.4. 400, 413, and 500 Errors Do Not Share One Source
 
-`413 Payload Too Large` có thể do ingress giới hạn request trước WebFlux, hoặc custom handler trong app; `400 Bad Request` có thể do JSON parse/HTTP parser/firewall; `500` có thể do reactive pipeline exception sau khi filter đã chạy.
+`413 Payload Too Large` can come from ingress ahead of WebFlux or a custom app handler; `400 Bad Request` can come from JSON parsing, the HTTP parser, or the firewall; `500` can come from reactive pipeline errors after filters ran.
 
-**Chẩn đoán:** xem response owner, có marker từ `DiagnosticWebFilter` không, loại error (HTTP status, exception class), rồi so mock/live. Tránh ép tất cả malformed request tests vào một status cố định không đúng với tầng xử lý.
+**Diagnosis:** identify the response owner, check for the `DiagnosticWebFilter` marker, inspect error type (status, exception class), and compare mock vs live. Never force every malformed-request test to assert one arbitrary status regardless of which layer handled it.
 
-## 16. Dùng `bindToServer()` tường minh khi cần điều khiển HTTP client
+## 16. Using `bindToServer()` Explicitly for Direct HTTP Client Control
 
-`@AutoConfigureWebTestClient` với `RANDOM_PORT` thuận tiện, nhưng bạn cũng có thể tự tạo client trỏ tới port đã chạy:
+`@AutoConfigureWebTestClient` with `RANDOM_PORT` is convenient, or you can manually point a client at the running port:
 
 ```java
 import java.time.Duration;
@@ -1502,20 +1502,20 @@ WebTestClient rawHttpClient() {
 }
 ```
 
-Đoạn code là **fragment trong một `@SpringBootTest(RANDOM_PORT)` class**. Không gán nó vào mock test class không có port. `@LocalServerPort` package trên phù hợp Boot 3.x; ở Boot 4 hãy đối chiếu API package theo BOM.
+This is a **fragment for a `@SpringBootTest(RANDOM_PORT)` class**—never place it in a portless mock test. The `@LocalServerPort` package above fits Boot 3.x; on Boot 4, verify the package per your BOM.
 
-### 16.1. Vì sao không dùng cổng `8080` cố định?
+### 16.1. Why Avoid Hard-Coding Port `8080`?
 
-- Một CI worker khác có thể đã dùng cổng đó.
-- Build jobs song song có thể đụng cổng.
-- Container/reverse proxy hoặc developer machine có cấu hình khác.
-- Test có thể vô tình gọi một **server khác** đang chạy trên 8080 và cho kết quả sai.
+- Another CI worker may already bind that port.
+- Parallel build jobs collide on fixed ports.
+- Containers, proxies, or developer workstations vary.
+- Tests may accidentally talk to a **stale server** already listening on 8080 and report false passes.
 
-`RANDOM_PORT` loại tranh chấp cổng phổ biến, nhưng **không tự cô lập** database/Redis; nhiều test servers vẫn có thể trỏ tới cùng store.
+`RANDOM_PORT` eliminates port collisions, though it **does not isolate** shared databases or Redis—concurrent test servers can still collide on backing stores.
 
-### 16.2. Test client customization không sửa server Security
+### 16.2. Client Customizations Do Not Alter Server Security
 
-`WebTestClient.bindToServer().filter(ExchangeFilterFunction)` hoặc `defaultHeader` thay **HTTP client request**, không thay Spring `WebFilter` của server. Ví dụ:
+`WebTestClient.bindToServer().filter(ExchangeFilterFunction)` or `defaultHeader` modifies **outgoing client requests**, not server-side Spring `WebFilter`s. For example:
 
 ```java
 WebTestClient aliceOnly = rawHttpClient().mutate()
@@ -1524,39 +1524,39 @@ WebTestClient aliceOnly = rawHttpClient().mutate()
     .build();
 ```
 
-Client trên luôn thêm Basic header. Nếu lưu nó vào biến `live` dùng cho anonymous tests, negative control có thể fail do request không còn anonymous. **Giữ client baseline không credentials**, tạo local client riêng theo scenario.
+This client attaches Basic credentials to every request. Never assign it back to the shared `live` field used by anonymous tests, or negative controls will silently become authenticated. **Keep the baseline client credential-free** and derive per-scenario local clients.
 
-### 16.3. Không dùng `mockUser()`/`csrf()` từ mock builder qua TCP
+### 16.3. Never Use Mock `mockUser()`/`csrf()` Over TCP
 
-Sai về mặt ý nghĩa kiểm thử:
+Invalid test semantics:
 
 ```java
-// Không chứng minh real authentication/CSRF qua HTTP:
+// Does NOT test real authentication or CSRF over HTTP:
 // rawHttpClient().mutateWith(mockUser("alice")).mutateWith(csrf())
 ```
 
-Đúng trong live test:
+Correct in live tests:
 
 ```text
-Authorization: Basic/Bearer thật
-Cookie: SESSION=<id thật từ response GET>
-X-CSRF-TOKEN: <giá trị exposed thật>
+Real Authorization: Basic/Bearer
+Cookie: SESSION=<real ID from GET response>
+X-CSRF-TOKEN: <real exposed value>
 ```
 
-Nếu cần bypass authentication cho một **test-only integration fixture**, hãy giải thích rõ fixture đó kiểm logic nào, không báo rằng authentication password/JWT decoder đã được kiểm khi thực tế không.
+If a **test-only integration fixture** intentionally bypasses authentication, state clearly which logic that fixture tests rather than claiming real password or JWT decoding was verified.
 
-### 16.4. Test timeout có giới hạn rõ
+### 16.4. Give Test Timeouts Clear Bounds
 
-`responseTimeout(Duration.ofSeconds(5))` giới hạn thời gian chờ của test client; không đồng nghĩa server configured request timeout là 5 giây. Nếu test timeout:
+`responseTimeout(Duration.ofSeconds(5))` bounds how long the test client waits—it does not configure a 5-second server request timeout. When timeouts occur:
 
-- Có negative case để xác định request bị chặn ở client hay server.
-- Không dùng thời gian quá chặt trên CI máy yếu nếu chỉ kiểm business behavior.
-- Không dùng `Thread.sleep` dài để làm race/async state ổn định.
-- Với Reactor timers unit tests, có thể dùng `StepVerifier.withVirtualTime`; với socket real cần kiểm network thời gian thật.
+- Add negative tests showing whether client or server aborted.
+- Avoid overly tight timeouts on busy CI runners when testing business logic.
+- Avoid long `Thread.sleep` calls to stabilize async races.
+- Use `StepVerifier.withVirtualTime` for unit-testing Reactor timers, and real wall-clock timings for live sockets.
 
-## 17. Một bộ “contract” dùng lại cho mock và live
+## 17. Shared "Contract" Helpers Across Mock and Live
 
-Để thật sự **đối chiếu** thay vì copy hai bộ assertions rồi vô tình để chúng khác nhau, có thể gom những invariants chung thành helper:
+To genuinely **compare** tiers rather than duplicating assertions that drift apart, extract shared invariants into a helper:
 
 ```java
 package com.example.transport;
@@ -1587,62 +1587,62 @@ public final class SharedHttpContracts {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
-// Trong MockTransportSecurityTest:
+// In MockTransportSecurityTest:
 @Test void sharedContractViaMock() {
     SharedHttpContracts.assertPublicPing(mock);
     SharedHttpContracts.assertAnonymousDenied(mock);
 }
 
-// Trong LiveTransportSecurityTest:
+// In LiveTransportSecurityTest:
 @Test void sharedContractViaHttp() {
     SharedHttpContracts.assertPublicPing(live);
     SharedHttpContracts.assertAnonymousDenied(live);
 }
 ```
 
-**Lợi ích:** Nếu ai đổi contract của `/public/ping` từ 200 thành redirect, cả hai test modes phản ánh cùng một expectation. Các khác biệt hợp lệ phải nằm ở helpers riêng (mockUser vs Basic, mock csrf vs real token, HSTS/HTTP vs HTTPS).
+**Benefit:** if someone changes `/public/ping` from 200 to a redirect, both test tiers enforce the same contract. Transport-specific differences stay in separate helpers (`mockUser` vs Basic, mock `csrf()` vs real tokens, mock HTTPS vs real HTTPS).
 
-### 17.1. Không so token/cookie raw value giữa hai runs
+### 17.1. Never Compare Raw Token/Cookie Values Across Runs
 
-Những giá trị không nên snapshot/equal:
+Values you must not snapshot or assert byte-equal:
 
-- `SESSION` ID và CSRF token (random; XOR-masked values có thể đổi qua GET).
+- `SESSION` IDs and CSRF tokens (random; XOR-masked values even change across GETs).
 - `Date`, `Server`, `Connection`, `Transfer-Encoding`.
-- Ephemeral port, generated correlation IDs/traces.
-- Default error response body từ Netty vs mock hoặc edge (nếu không phải application contract).
+- Ephemeral ports and generated correlation IDs/traces.
+- Default Netty vs mock vs edge error bodies (unless part of your app contract).
 
-Nên assert **tồn tại, scope, flags, semantics** và khả năng dùng token/session đúng chỗ, không assert string phải giống byte-for-byte.
+Assert **presence, scope, flags, semantics**, and valid round-trip acceptance rather than byte-for-byte string equality.
 
-### 17.2. Đừng đồng nhất “cùng status” với “cùng security”
+### 17.2. Never Equate "Same Status" with "Same Security"
 
-`403` trên mock do CSRF; `403` trên live có thể do gateway CORS, authorization hoặc server CSRF. Vì vậy một security-sensitive test nên kiểm:
+A mock `403` from CSRF vs a live `403` from gateway CORS, authorization, or server CSRF look identical by status alone. Security-sensitive tests should verify:
 
-- request được gửi với/không có credential dự kiến,
-- cookie/header token thực sự hiện diện như thiết kế,
-- filter/service có được gọi hay không,
-- response CORS/WWW-Authenticate/Location headers,
-- **không có side effects** khi bị từ chối,
-- cùng request có positive control hợp lệ pass.
+- Requests sent with vs without expected credentials,
+- Cookies and token headers actually present per design,
+- Whether target filters and services executed,
+- Response `CORS` / `WWW-Authenticate` / `Location` headers,
+- **Zero side effects** upon rejection,
+- Positive control succeeding for the same route.
 
-Không log raw tokens/passwords để lấy bằng chứng; dùng test correlation IDs hoặc counters không nhạy cảm.
+Never log raw tokens or passwords for evidence; rely on non-sensitive correlation IDs or counters.
 
-## 18. Các lớp filter và cách xác định “request bị chặn ở đâu”
+## 18. Filter Layers and Pinpointing "Where Was the Request Blocked?"
 
-### 18.1. Global WebFilters khác internal Security WebFilters
+### 18.1. Global WebFilters Differ from Internal Security WebFilters
 
-Trong WebFlux có ít nhất hai cơ chế thứ tự:
+WebFlux has at least two ordering layers:
 
-1. **Global `WebFilter` beans** theo `Ordered`/`@Order`, thuộc `HttpHandler/WebHandler` pipeline.
-2. **Security filters bên trong `SecurityWebFilterChain`** được `ServerHttpSecurity` đặt theo `SecurityWebFiltersOrder` và một `WebFilterChainProxy` đại diện trong global chain.
+1. **Global `WebFilter` beans** ordered by `Ordered`/`@Order` in the `HttpHandler`/`WebHandler` pipeline.
+2. **Internal Security filters inside `SecurityWebFilterChain`** positioned by `ServerHttpSecurity` via `SecurityWebFiltersOrder`, represented globally by `WebFilterChainProxy`.
 
 ```text
 WebFlux global WebFilter order
   |
   +-- CorsWebFilter [HIGHEST_PRECEDENCE]
-  |      +-- preflight -> short-circuit
+  |      +-- preflight -> short-circuits
   |
   +-- DiagnosticWebFilter [HIGHEST_PRECEDENCE + 10]
   |      +-- X-Demo-Filter = visited
@@ -1658,9 +1658,9 @@ WebFlux global WebFilter order
   +-- DispatcherHandler -> route/controller
 ```
 
-**`@Order` trên `SecurityWebFilterChain` không phải cách xếp một global `CorsWebFilter`.** Còn `SecurityWebFiltersOrder` chỉ có nghĩa bên trong Security pipeline, không trực tiếp sắp xếp bean `DiagnosticWebFilter` toàn cục.
+**`@Order` on `SecurityWebFilterChain` does not order a global `CorsWebFilter`.** Conversely, `SecurityWebFiltersOrder` applies only inside the Security pipeline, not to the global `DiagnosticWebFilter` bean.
 
-### 18.2. Khi có nhiều SecurityWebFilterChain
+### 18.2. When Multiple `SecurityWebFilterChain` Beans Exist
 
 ```java
 @Bean
@@ -1674,53 +1674,53 @@ SecurityWebFilterChain api(ServerHttpSecurity http) {
         .oauth2ResourceServer(oauth2 -> oauth2
             .jwt(org.springframework.security.config
                 .Customizer.withDefaults()))
-        .csrf(csrf -> csrf.disable()) // Chỉ API thật sự Bearer-only.
+        .csrf(csrf -> csrf.disable()) // Strictly for Bearer-only APIs.
         .build();
 }
 ```
 
-**Code trên là fragment của cấu hình thay thế**, không đăng ký cùng `DemoSecurityConfig` hiện tại. API JWT cần Resource Server dependencies và `ReactiveJwtDecoder`. Không miễn CSRF cho browser cookie chain chỉ vì một API Bearer-only đang tồn tại.
+**This snippet is an alternative configuration fragment**—do not register alongside `DemoSecurityConfig` uncontrolled. A JWT API needs Resource Server dependencies and a `ReactiveJwtDecoder`. Never disable CSRF on browser cookie chains just because a Bearer-only API chain exists.
 
-Khi mock và live trả response khác nhau, hãy xác định:
+When mock and live differ, trace:
 
-- Request có đi qua global CORS/diagnostic filters?
-- Security proxy đã chọn chain nào theo path sau decode/rewrite?
-- CSRF/authorization thuộc chain đó ra sao?
-- Request bị từ chối trước hay sau controller?
-- Response được tạo tại app hay gateway?
+- Did the request pass global CORS and diagnostic filters?
+- Which chain did the Security proxy pick after decoding/rewriting the path?
+- What are that chain's CSRF and authorization rules?
+- Was the request rejected before or after reaching the controller?
+- Did the app or the gateway generate the response?
 
-Một test `/api/**` 401 và một test `/account/**` 302 có thể đều đúng nếu hai chains có contract khác nhau. Điều quan trọng là **cùng URL/method/auth inputs** trên cùng config phải giữ nguyên policy.
+An `/api/**` test returning 401 and an `/account/**` test returning 302 can both be right when governed by different chains. The rule is that **identical URL, method, and auth inputs** on the same config preserve the same policy.
 
-### 18.3. Có marker nhưng status 403 không đủ xác định layer
+### 18.3. Marker Present Plus 403 Does Not Pinpoint the Exact Layer
 
-Nếu `X-Demo-Filter: visited` xuất hiện, ta biết diagnostic filter đã chạy, nhưng 403 vẫn có thể do:
+Seeing `X-Demo-Filter: visited` proves the diagnostic filter ran, yet 403 could still originate from:
 
-- CORS filter khác đứng sau marker (trong cấu hình khác),
-- CSRF invalid/missing,
-- authorization thiếu role/scope,
-- custom `ServerAccessDeniedHandler`,
-- controller tự trả 403,
-- upstream response rewrite mà marker vẫn được giữ.
+- Another CORS filter ordered after the marker (in a different config),
+- Missing or invalid CSRF,
+- Missing role/scope in authorization,
+- A custom `ServerAccessDeniedHandler`,
+- The controller explicitly returning 403, or
+- Upstream rewriting keeping the marker.
 
-Muốn kết luận, cần **positive/negative controls** với một yếu tố thay đổi mỗi lần, hoặc diagnostics có correlation ID và counter theo layer. Không log full `Authentication`, password, JWT, session cookie và CSRF token.
+To pinpoint the cause, use **single-variable positive/negative controls** or sanitized per-layer diagnostics with correlation IDs and counters—never log full `Authentication`, passwords, JWTs, session cookies, or CSRF tokens.
 
-### 18.4. Không có marker cũng chưa chứng minh controller/filters không chạy
+### 18.4. Missing Marker Does Not Prove Controllers/Filters Never Ran
 
-Các trường hợp không có marker:
+Cases where the marker is absent:
 
-- Preflight được `CorsWebFilter` sớm hơn xử lý (đúng design).
-- HTTP parser hoặc gateway reject (app không thấy request).
-- Profile `security-test` không active nên DiagnosticWebFilter không tồn tại.
-- Request được route tới server khác.
-- Error handler/CDN strip header.
+- Preflight short-circuited earlier by `CorsWebFilter` (intended design).
+- HTTP parser or gateway rejected the request before the app saw it.
+- Profile `security-test` was inactive so `DiagnosticWebFilter` wasn't registered.
+- Traffic routed to a different server.
+- Error handler or CDN stripped headers.
 
-Vì thế một phép thử chẩn đoán nên ghi thêm **request id không nhạy cảm**, URL canonical, status/Location/allow-origin và server/app instance id. Marker là chỉ dấu có giới hạn, không phải nguồn sự thật duy nhất.
+Include **non-sensitive request IDs**, canonical URLs, status/`Location`/allow-origin, and instance IDs in diagnostics. A marker is a helpful clue, never the sole source of truth.
 
-## 19. Triển khai thực: proxy, cookie, HTTPS và session store
+## 19. Real Deployments: Proxies, Cookies, HTTPS, and Session Stores
 
-### 19.1. Lớp thứ ba phải có public staging HTTPS tests
+### 19.1. Tier Three Requires Public Staging HTTPS Tests
 
-Một local `RANDOM_PORT` server thường chạy HTTP; production có thể:
+Local `RANDOM_PORT` servers normally speak HTTP; production often looks like:
 
 ```text
 Browser https://app.example.com
@@ -1730,7 +1730,7 @@ Browser https://app.example.com
 CDN/WAF TLS termination
   |
   +-- OPTIONS preflight may be answered here
-  +-- CSP/HSTS/Cache-Control may be changed here
+  +-- CSP/HSTS/Cache-Control may be altered here
   +-- X-Forwarded-Proto / Host / prefix rewrite
   v
 Ingress / load balancer
@@ -1739,18 +1739,18 @@ Ingress / load balancer
 Reactive app pods + Redis session store
 ```
 
-Muốn so mock/live có ý nghĩa, bổ sung **public URL smoke tests** cho đường đi thực:
+For meaningful mock-to-live comparison, run **public URL smoke tests** over the real path:
 
-- OPTIONS có `Origin`/`Access-Control-Request-Method` đúng.
-- Actual POST có cookie/session/token, không bypass CSRF.
-- HTML response owner có CSP, HSTS/HTTPS hostname đúng.
-- Redirect không lặp hoặc rò internal host/port.
-- HTTP parser/WAF không thay URL thành path lọt sai security matcher.
-- Cookie `Secure`/`HttpOnly`/`SameSite`/`Domain`/`Path` được browser chấp nhận.
+- OPTIONS with proper `Origin` and `Access-Control-Request-Method`.
+- Actual POST with cookies, session, and token, never bypassing CSRF.
+- HTML owner serving proper CSP and HTTPS HSTS on the public hostname.
+- Redirects without loops or internal host/port leaks.
+- HTTP parsers/WAFs not rewriting paths past security matchers.
+- `Secure`/`HttpOnly`/`SameSite`/`Domain`/`Path` cookies accepted by browsers.
 
-### 19.2. Forwarded headers phải có trust boundary
+### 19.2. Forwarded Headers Require a Strict Trust Boundary
 
-Khi TLS kết thúc ở reverse proxy, app có thể chỉ thấy kết nối HTTP nội bộ:
+When TLS terminates at a reverse proxy, the app may see only internal HTTP:
 
 ```text
 Public: https://api.example.com/secure/whoami
@@ -1759,370 +1759,370 @@ X-Forwarded-Proto: https
 X-Forwarded-Host: api.example.com
 ```
 
-Spring Boot cung cấp `server.forward-headers-strategy` theo version, nhưng cấu hình chính xác phụ thuộc topology và mức độ tin cậy proxy. **Không tin `Forwarded`/`X-Forwarded-*` do người dùng Internet tự gửi**; nếu sai, attacker có thể ảnh hưởng absolute redirects, secure cookie detection hoặc generated URLs.
+Spring Boot provides `server.forward-headers-strategy` per version, configured strictly per topology and proxy trust. **Never trust client-supplied `Forwarded`/`X-Forwarded-*` headers from the open Internet**; attackers could forge absolute redirects, secure-cookie flags, or generated URLs.
 
-Kiểm trên public HTTPS:
+Verify on public HTTPS:
 
 ```http
 HTTP/1.1 302 Found
 Location: https://api.example.com/login
 ```
 
-Đích không được vô tình trở thành `http://service:8080/login` hoặc redirect quay vòng vì backend nghĩ request vẫn là HTTP.
+The destination must never become `http://service:8080/login` or loop because the backend still thinks the scheme is HTTP.
 
-### 19.3. Browser cookie khác WebTestClient thủ công
+### 19.3. Real Browser Cookies Differ from Manual `WebTestClient` Cookies
 
-WebTestClient cho phép bạn ghi:
+`WebTestClient` lets you attach:
 
 ```java
 .cookie("SESSION", sessionId)
 ```
 
-ngay cả khi browser thật **sẽ không gửi cookie đó** vì `Secure/SameSite/Domain/Path` hoặc third-party cookie restrictions. Một live HTTP test có thể xanh với cookie thủ công trong khi SPA thất bại.
+even when a real browser **refuses to send that cookie** due to `Secure`/`SameSite`/`Domain`/`Path` or third-party cookie blocking. Live HTTP tests can pass with manual cookies while the SPA fails.
 
-Browser E2E cần tách **ít nhất hai browser contexts** với cookie jars riêng để thử Alice/Bob và xác minh cross-site restrictions. `Access-Control-Allow-Credentials: true` không bắt browser gửi cookie nếu frontend không đặt `credentials: "include"` hoặc browser policy cấm.
+Browser E2E tests should isolate **at least two browser contexts** with separate cookie jars to test Alice vs Bob and cross-site limits. `Access-Control-Allow-Credentials: true` never forces browsers to send cookies if frontend JS omits `credentials: "include"` or browser policies forbid it.
 
-### 19.4. Multi-replica WebSession store không được giả định là shared
+### 19.4. Multi-Replica `WebSession` Stores Cannot Be Assumed Shared
 
-`GET /csrf` có thể tới pod A, trong khi `POST /secure/orders` tới pod B. Nếu `WebSessionServerCsrfTokenRepository` và authentication dựa vào **in-memory WebSession store riêng từng pod**, B có thể không tìm thấy session/token của A và trả 403.
+`GET /csrf` can hit pod A while `POST /secure/orders` hits pod B. If `WebSessionServerCsrfTokenRepository` and authentication use **pod-local in-memory `WebSession` stores**, pod B cannot find A's session/token and returns 403.
 
 ```text
-GET /csrf -> Pod A -> SESSION=S1, expected token T1 in A memory
+GET /csrf -> Pod A -> SESSION=S1, expected token T1 in A's memory
 POST /orders -> Pod B -> SESSION=S1 not found
                         -> CSRF validation fails
 ```
 
-Giải pháp có thể là Spring Session/Redis shared store hoặc sticky sessions phù hợp topology; sticky sessions không thay thế xử lý failover. Cần staging tests bắt chéo replicas, rolling deployment và serialization compatibility, không chỉ chạy local `RANDOM_PORT` một instance.
+Solutions include shared Spring Session/Redis stores or topology-appropriate sticky sessions (though sticky sessions alone do not cover failover). Run staging checks across replicas, rolling deployments, and serialization upgrades rather than relying only on single-instance `RANDOM_PORT`.
 
-### 19.5. CSP/HSTS/CORS owners khác nhau
+### 19.5. Different Owners for CSP, HSTS, and CORS
 
-| Response | Owner phổ biến | Cần test ở đâu? |
+| Response | Typical Owner | Where to Test |
 | --- | --- | --- |
-| `GET /index.html` SPA | CDN/Nginx | Public HTML HTTPS origin, CSP/Cache-Control |
-| `OPTIONS /api/**` | CDN/ingress hoặc CorsWebFilter | Public URL/browser preflight |
+| SPA `GET /index.html` | CDN / Nginx | Public HTTPS HTML origin, CSP, `Cache-Control` |
+| `OPTIONS /api/**` | CDN/ingress or `CorsWebFilter` | Public URL / browser preflight |
 | `GET /secure/whoami` | WebFlux app | Mock + live app + public route |
-| HTTP → HTTPS redirect | CDN/ingress hoặc Spring Security | Không follow ban đầu, kiểm từng `Location` |
-| `GET /csrf` | WebFlux app | Cookie/token/no-store + session round-trip |
-| Firewall rejection | WAF/parser/Security firewall | Xác định layer; kiểm không bypass |
+| HTTP → HTTPS redirect | CDN/ingress or Spring Security | Disable auto-follow first; inspect every `Location` |
+| `GET /csrf` | WebFlux app | Cookie/token/`no-store` + session round-trip |
+| Firewall rejection | WAF / parser / Security firewall | Identify layer; verify no bypass |
 
-Không bắt CSP/HSTS của JSON API “bảo vệ hộ” `index.html` từ CDN. Không đòi Spring Security thêm security headers lên response do ingress tạo trước khi request vào app.
+Never expect JSON API CSP/HSTS to protect CDN-served `index.html`. Never expect Spring Security to add headers to responses generated by ingress before reaching the app.
 
-## 20. Runbook chẩn đoán sai lệch mock/live
+## 20. Runbook for Diagnosing Mock vs Live Discrepancies
 
-### Lỗi A — Mock GET anonymous 401 nhưng live GET 200
+### Issue A — Mock Anonymous GET Returns 401, Live GET Returns 200
 
-Kiểm tra live client có `defaultHeaders(Authorization)`/cookie jar từ test khác hay không, profile có `permitAll` khác, đúng cổng/app instance không, và Security chain matcher có bị proxy rewrite không. Gửi một live GET hoàn toàn không credentials và một GET Basic đúng để có negative/positive controls.
+Check whether the live client carries `defaultHeaders(Authorization)` or a leftover cookie jar, whether profiles differ on `permitAll`, whether the test hit the right port/instance, and whether a proxy rewrote the path past a Security matcher. Run a credential-free live GET alongside a valid Basic GET for clean controls.
 
-### Lỗi B — Mock `mockUser("alice")` trả 200 nhưng live Basic Alice trả 401
+### Issue B — Mock `mockUser("alice")` Returns 200, Live Basic Alice Returns 401
 
-`mockUser` không kiểm password provider. Kiểm user store/password encoder, Basic header/credentials, Spring Security chain selected, password state, và authentication entry point. Không thêm `permitAll()` để chữa.
+`mockUser` skips password providers. Inspect the user store, password encoder, Basic header/credentials, matched Security chain, account state, and entry point. Never add `permitAll()` as a fix.
 
-### Lỗi C — Mock `csrf()` POST 201 nhưng live POST 403
+### Issue C — Mock `csrf()` POST Returns 201, Live POST Returns 403
 
-Live client có thể thiếu `SESSION` cookie hoặc actual exposed token, CSRF request handler raw/XOR mismatch, token stale sau login/logout, session store khác pod hoặc selected chain khác. Thử `GET /csrf`, gửi cùng cookie/header, giữ Basic credential, rồi so missing/invalid/valid token.
+The live client may lack the `SESSION` cookie or exposed token, the CSRF handler may expect masked vs raw, the token may be stale after login/logout, requests may hit different pods without shared sessions, or another chain matched. Call `GET /csrf`, preserve cookie/header and Basic auth, and compare missing/invalid/valid tokens.
 
-### Lỗi D — Live POST với session cookie và token vẫn 403
+### Issue D — Live POST with Session Cookie and Token Still Returns 403
 
-Kiểm `CsrfPayload.headerName` có gửi đúng, cookie `SESSION` có được gửi lại, XOR handler có nhận masked token, HTTP body/method đúng, authentication/authorization pass. Thêm positive GET protected route bằng cùng credentials để tách authentication khỏi CSRF.
+Verify `CsrfPayload.headerName`, `SESSION` cookie presence, XOR handler compatibility, body/method, and authentication/authorization. Add a positive protected GET using the same credentials to separate auth from CSRF.
 
-### Lỗi E — Mock CORS OPTIONS 200, live OPTIONS 401
+### Issue E — Mock CORS OPTIONS Returns 200, Live OPTIONS Returns 401
 
-Kiểm real request có đủ `Origin` và `Access-Control-Request-Method`; global `CorsWebFilter` có chạy trước Security không, proxy có yêu cầu auth với OPTIONS hay route tới app khác không. Không sửa bằng cách tắt authentication của actual POST.
+Check whether the live request includes `Origin` and `Access-Control-Request-Method`, whether global `CorsWebFilter` runs ahead of Security, whether a proxy demands auth on OPTIONS, or whether traffic hit a different app. Never disable authentication on actual POSTs as a workaround.
 
-### Lỗi F — OPTIONS live 200 nhưng browser vẫn báo CORS
+### Issue F — Live OPTIONS Returns 200, Yet Browser Still Reports CORS Errors
 
-Response có thể không có ACAO, allowed method/header không phù hợp, `Access-Control-Allow-Credentials` sai, hoặc CDN phát hai ACAO headers. Test **header semantics**, không chỉ status. Browser còn có CSP `connect-src`, third-party cookies và redirects riêng.
+The response may lack ACAO, omit allowed methods/headers, misset `Access-Control-Allow-Credentials`, or emit duplicate ACAO headers from a CDN. Assert **header semantics**, not just status codes. Also inspect browser CSP `connect-src`, third-party cookies, and redirects.
 
-### Lỗi G — Live CORS attacker Origin được chấp nhận nhưng mock từ chối
+### Issue G — Live CORS Accepts Attacker Origin While Mock Rejects It
 
-Kiểm double CORS processing ở edge/app, wildcard origin patterns, response rewrite của ingress, per-env allowlist và cache `Vary`. Không xem CORS là authentication; nhưng credentialed ACAO cho origin lạ là security regression.
+Check for duplicate edge/app CORS processing, overly broad origin patterns, ingress response rewrites, per-environment allowlists, and `Vary` caching. CORS is not authentication, yet granting credentialed ACAO to an untrusted origin is a security regression.
 
-### Lỗi H — Live redirect có host/port nội bộ
+### Issue H — Live Redirect Contains Internal Host/Port
 
-Kiểm trusted forwarded headers/proxy URL reconstruction, absolute redirect strategy, `Host` validation và baseUrl của test. Assert `Location` scheme/host/port/path theo public contract, không chỉ 3xx.
+Check trusted forwarded headers and proxy URL reconstruction, absolute redirect strategies, `Host` validation, and test `baseUrl`. Assert `Location` scheme, host, port, and path against your public contract rather than checking 3xx alone.
 
-### Lỗi I — Mock HTTPS có HSTS, HTTP live localhost không có
+### Issue I — Mock HTTPS Emits HSTS, Live Localhost HTTP Does Not
 
-Đây có thể là kết quả **đúng**: HSTS chỉ ghi trên HTTPS. Gọi public HTTPS hostname/certificate hợp lệ để kiểm HSTS thật; đừng ép HTTP plaintext phát STS.
+This is **expected behavior**: HSTS is emitted only over HTTPS. Test real HSTS against a public HTTPS hostname with a valid certificate rather than forcing STS on plaintext HTTP.
 
-### Lỗi J — Browser HTTPS redirect vòng lặp
+### Issue J — Browser HTTPS Redirects Infinitely
 
-Ingress TLS termination làm backend nhìn request là HTTP, Spring `redirectToHttps` và ingress cùng redirect hoặc forwarded strategy không đúng. Theo dõi từng hop không follow trước, xác định owner và trusted proxy scheme.
+Ingress TLS termination makes the backend see HTTP while both ingress and Spring issue redirects, or forwarded-header strategy is wrong. Trace each hop without auto-following, clarify redirect ownership, and configure trusted proxy schemes safely.
 
-### Lỗi K — Mock URL `/secure//whoami` 400 nhưng live 404
+### Issue K — Mock `/secure//whoami` Returns 400, Live Returns 404
 
-HTTP client/server/parser/gateway có thể normalize/reject ở các tầng khác nhau. Kiểm URI raw trên wire (bằng `curl --path-as-is` với app test-owned), route matching và firewall logs không nhạy cảm. Bất biến là không bypass authorization và không gây side effect.
+HTTP clients, servers, parsers, and gateways normalize or reject differently. Check wire-level raw URIs (`curl --path-as-is` on test-owned apps), route matching, and sanitized firewall logs. Keep the invariant intact: no authorization bypass and no side effects.
 
-### Lỗi L — Status 400 live không có `X-Demo-Filter`
+### Issue L — Live 400 Lacks `X-Demo-Filter`
 
-Có thể parser/gateway reject trước WebFlux, hoặc preflight CORS sớm short-circuit, hoặc test profile không active. Xem method/Origin/ACRM, server instance và marker behavior trên GET canonical; không tự suy 400 đều do firewall.
+The HTTP parser or gateway may have rejected the request before WebFlux, an earlier CORS preflight filter may have short-circuited, or `security-test` profile was inactive. Check method, `Origin`/ACRM, target server, and marker behavior on canonical GETs rather than assuming every 400 comes from the firewall.
 
-### Lỗi M — Body JSON khác nhau dù status đều 200/201
+### Issue M — JSON Bodies Differ Despite Both Returning 200/201
 
-Kiểm codecs/`Content-Type`/Accept, Jackson configuration, mock vs full context/slice, API version media type, filters sửa body, timestamp serialization và gateway transformations. Đừng so object memory identity; kiểm JSON contract/fields.
+Check codecs, `Content-Type`/`Accept`, Jackson config, mock vs full/slice context, API media types, body-modifying filters, timestamp formatting, and gateway transforms. Assert JSON contract fields rather than Java object identity.
 
-### Lỗi N — POST tạo hai đơn khi network retry
+### Issue N — POST Creates Two Orders on Network Retries
 
-Mock test có thể chỉ subscribe một lần, HTTP client/proxy có retry hoặc người dùng double-click POST. CSRF chỉ xác nhận tính hợp lệ request, **không bảo đảm idempotency**. Với nghiệp vụ quan trọng, dùng idempotency key/unique business constraints và test retries.
+Mock tests typically subscribe once, whereas HTTP clients/proxies retry or users double-click POST. CSRF validates request origin intent—it **does not guarantee idempotency**. Enforce idempotency keys or unique constraints for critical mutations and test retries.
 
-### Lỗi O — `@WebFluxTest` xanh, `RANDOM_PORT` lại dùng Security chain khác
+### Issue O — `@WebFluxTest` Is Green While `RANDOM_PORT` Hits Another Security Chain
 
-Slice có thể không import `SecurityWebFilterChain`/CorsWebFilter/CSRF repository custom. Dùng `@SpringBootTest(MOCK)` hoặc context test nạp full wiring để so với live; không chỉ bind controller rồi coi như có filter thật.
+The slice may have omitted custom `SecurityWebFilterChain`, `CorsWebFilter`, or CSRF repository beans. Use `@SpringBootTest(MOCK)` or full-wired contexts when comparing against live rather than binding controllers alone.
 
-### Lỗi P — `@SpringBootTest(MOCK)` xanh nhưng Netty body upload fail
+### Issue P — `@SpringBootTest(MOCK)` Is Green While Netty Body Uploads Fail
 
-Kiểm HTTP framing, max body size, content type, decoder, chunking, gateway 413, client timeout. Viết live streaming/upload tests, không kỳ vọng mock transport giải quyết giới hạn socket.
+Check HTTP framing, max body sizes, content types, decoders, chunking, gateway 413 limits, and client timeouts. Add live streaming/upload tests; mock transports never exercise socket limits.
 
-### Lỗi Q — Live test chỉ fail khi chạy cả suite
+### Issue Q — Live Test Fails Only When Running the Full Suite
 
-OrderLedger singleton hoặc Redis/WebSession/DB shared, client default headers/cookies, TestContext cache hoặc test song song gây data contamination. Dùng `@BeforeEach`/per-test namespace và không chia sẻ mutable client/cookie jar; đợi toàn bộ reactive publisher hoàn thành trước teardown.
+Shared `OrderLedger` singletons, shared Redis/`WebSession`/DBs, client default headers/cookies, TestContext caching, or parallel tests leak state. Reset cleanly in `@BeforeEach`, isolate namespaces, avoid sharing mutable clients/cookie jars, and await reactive completion before teardown.
 
-### Lỗi R — JWT mock pass nhưng signed JWT bị 401
+### Issue R — Mock JWT Passes While Signed JWT Returns 401
 
-`mockJwt()` tạo SecurityContext/JwtAuthenticationToken giả, không test chữ ký, issuer/audience/expiry, JWKS/network. Live API tests phải gửi token signed bởi test issuer và kiểm decoder thật, không dùng mock như chứng cứ crypto verification.
+`mockJwt()` injects a fake `SecurityContext`/`JwtAuthenticationToken` without testing signatures, issuers, audiences, expiry, or JWKS networking. Live API tests must submit tokens signed by a test issuer against the real decoder.
 
-### Lỗi S — CSRF test pass trực tiếp localhost nhưng fail qua CDN
+### Issue S — CSRF Tests Pass on Localhost Yet Fail Behind CDN
 
-CDN có thể cache `GET /csrf` trái `no-store`, strip `Set-Cookie`/CSRF header, rewrite cookie Path/Domain/SameSite hoặc requests tới nhiều pods không shared session. Test public HTTPS và multi-replica topology.
+CDNs may cache `GET /csrf` ignoring `no-store`, strip `Set-Cookie` or CSRF headers, rewrite cookie `Path`/`Domain`/`SameSite`, or route requests across pods lacking shared sessions. Test public HTTPS and multi-replica topologies.
 
-### Lỗi T — Security headers mất trên response do gateway tạo
+### Issue T — Security Headers Missing on Gateway-Generated Responses
 
-Spring header writers không thể sửa response edge tạo trước khi tới app (ví dụ HTTP → HTTPS redirect hoặc WAF reject). Xác định response owner; đặt HSTS/CSP/nosniff/cache policy thích hợp ở edge/HTML server nếu cần.
+Spring header writers cannot modify responses created by the edge before reaching the app (such as HTTP → HTTPS redirects or WAF blocks). Identify the response owner and set HSTS/CSP/nosniff/cache policies at the edge or HTML server.
 
-### Lỗi U — Không thấy authentication của request trong async service
+### Issue U — Request Authentication Missing Inside Async Services
 
-Reactive SecurityContext đi theo **Reactor Context/subscription**, không phải ThreadLocal Servlet. Nếu code fire-and-forget `subscribe()`, chuyển sang Thread tự tạo hoặc dùng static principal, có thể mất/rò context. Viết `StepVerifier`/`ReactiveSecurityContextHolder` unit tests và await composed publishers.
+Reactive `SecurityContext` flows via **Reactor Context/subscriptions**, not Servlet `ThreadLocal`. Fire-and-forget `subscribe()`, switching to custom threads, or static principals can drop or leak context. Write `StepVerifier`/`ReactiveSecurityContextHolder` tests and await composed publishers.
 
-### Lỗi V — “HTTP thật” nhưng thử nhầm server
+### Issue V — "Live HTTP" Actually Tested the Wrong Server
 
-Test bind cổng 8080 cố định có thể gọi app từ phiên chạy trước, hoặc public DNS trỏ vào staging cluster khác. Dùng `RANDOM_PORT`/`@LocalServerPort` hoặc kiểm health/version marker không nhạy cảm. Đừng dùng kết quả 200 của một server không xác định để đánh dấu Security suite PASS.
+Tests hard-coding port 8080 can hit a leftover process or another staging cluster via DNS. Use `RANDOM_PORT`/`@LocalServerPort` or check non-sensitive health/version markers—never pass a Security suite against an unverified server.
 
-## 21. Ma trận hồi quy: mock, HTTP local, HTTPS/browser
+## 21. Regression Matrix: Mock, Local HTTP, HTTPS/Browser
 
-Bảng sau không bắt mọi test chạy ba lần. Nó chỉ ra **cấp tối thiểu** để chứng minh từng claim. Ký hiệu **M** = mock context, **H** = HTTP thật local/test server, **B** = browser/public HTTPS staging.
+The table below does not mandate running every test three times; it specifies the **minimum tier** needed to prove each claim. **M** = mock context, **H** = real local/test HTTP server, **B** = browser / public HTTPS staging.
 
-| ID | Kịch bản | M | H | B | Bất biến |
+| ID | Scenario | M | H | B | Invariant |
 | --- | --- | --- | --- | --- | --- |
-| P01 | GET `/public/ping` | ✓ | ✓ | Tùy | 200, body đúng |
-| P02 | Global diagnostic filter marker | ✓ | ✓ | Tùy | Header marker trên actual request |
-| P03 | Security `nosniff` on public GET | ✓ | ✓ | ✓ nếu HTML owner | Header policy đúng |
-| P04 | CSP explicit | ✓ | ✓ | ✓ | Trên HTML document owner |
-| P05 | Anonymous `/secure/whoami` | ✓ | ✓ | Tùy | 401 Basic chain |
+| P01 | GET `/public/ping` | ✓ | ✓ | Optional | 200, expected body |
+| P02 | Global diagnostic filter marker | ✓ | ✓ | Optional | Marker header on actual requests |
+| P03 | Security `nosniff` on public GET | ✓ | ✓ | ✓ if HTML owner | Proper header policy |
+| P04 | Explicit CSP | ✓ | ✓ | ✓ | On HTML document owner |
+| P05 | Anonymous `/secure/whoami` | ✓ | ✓ | Optional | 401 on Basic chain |
 | P06 | Mock Alice `mockUser()` | ✓ | — | — | Authorization logic |
-| P07 | HTTP Basic Alice password đúng | — | ✓ | Tùy | 200, user Alice |
-| P08 | HTTP Basic password sai | — | ✓ | Tùy | 401, không có user |
-| P09 | HTTP Basic Bob | — | ✓ | Tùy | Principal Bob, không Alice |
-| P10 | POST mock thiếu `csrf()` | ✓ | — | — | 403, side effect 0 |
-| P11 | POST mock có `csrf()` | ✓ | — | — | 201, side effect 1 |
-| P12 | POST live có Basic, thiếu CSRF | — | ✓ | ✓ nếu browser session | 403, side effect 0 |
-| P13 | GET `/csrf` tạo token + session | ✓ nếu test thực | ✓ | ✓ | Exposed token + cookie/no-store |
-| P14 | POST live cookie/token đúng | — | ✓ | ✓ | 201, đúng owner |
-| P15 | POST live cookie, thiếu token | — | ✓ | ✓ | 403 |
-| P16 | POST live session B/token A | — | ✓ | Tùy | 403 với WebSession repo |
-| P17 | OPTIONS preflight allowlisted | ✓ | ✓ | ✓ | 2xx + ACAO/method/headers |
-| P18 | OPTIONS không cookie/auth | ✓ | ✓ | ✓ | Không cần authenticated user |
-| P19 | OPTIONS origin lạ | ✓ | ✓ | ✓ | Deny hoặc không ACAO theo policy |
-| P20 | Bare OPTIONS không Origin/ACRM | ✓ | ✓ | Tùy | Không nhầm là preflight |
-| P21 | Actual CORS GET không Basic | ✓ | ✓ | ✓ | CORS không bypass 401 |
-| P22 | `Vary` Origin/ACRM/ACRH | ✓ | ✓ | ✓ qua CDN | Cache không lẫn origins |
-| P23 | Controller redirect 303 | ✓ | ✓ | ✓ | Location safe |
-| P24 | Redirect target GET | ✓ | ✓ | ✓ | Không sai host/loop |
-| P25 | HTTP live thiếu HSTS | — | ✓ | — | HSTS chỉ trên HTTPS |
+| P07 | HTTP Basic Alice valid password | — | ✓ | Optional | 200, user Alice |
+| P08 | HTTP Basic wrong password | — | ✓ | Optional | 401, no user |
+| P09 | HTTP Basic Bob | — | ✓ | Optional | Principal Bob, not Alice |
+| P10 | Mock POST without `csrf()` | ✓ | — | — | 403, zero side effects |
+| P11 | Mock POST with `csrf()` | ✓ | — | — | 201, 1 side effect |
+| P12 | Live POST with Basic, no CSRF | — | ✓ | ✓ if browser session | 403, zero side effects |
+| P13 | GET `/csrf` creates token + session | ✓ if tested | ✓ | ✓ | Exposed token + cookie/`no-store` |
+| P14 | Live POST valid cookie + token | — | ✓ | ✓ | 201, right owner |
+| P15 | Live POST cookie without token | — | ✓ | ✓ | 403 |
+| P16 | Live POST session B / token A | — | ✓ | Optional | 403 under `WebSession` repo |
+| P17 | OPTIONS preflight allowlisted | ✓ | ✓ | ✓ | 2xx + ACAO/methods/headers |
+| P18 | OPTIONS without cookie/auth | ✓ | ✓ | ✓ | Requires no authenticated user |
+| P19 | OPTIONS untrusted origin | ✓ | ✓ | ✓ | Denied or no ACAO per policy |
+| P20 | Bare OPTIONS lacking Origin/ACRM | ✓ | ✓ | Optional | Not mistaken for preflight |
+| P21 | Actual CORS GET without Basic | ✓ | ✓ | ✓ | CORS does not bypass 401 |
+| P22 | `Vary` Origin/ACRM/ACRH | ✓ | ✓ | ✓ via CDN | Cache never mixes origins |
+| P23 | Controller 303 redirect | ✓ | ✓ | ✓ | Safe `Location` |
+| P24 | Redirect target GET | ✓ | ✓ | ✓ | No wrong host or loop |
+| P25 | Live HTTP lacks HSTS | — | ✓ | — | HSTS HTTPS-only |
 | P26 | Mock secure URI HSTS writer | ✓ | — | — | Header writer logic |
-| P27 | Public HTTPS HSTS/certificate | — | — | ✓ | Browser nhận policy đáng tin |
-| P28 | Public HTTP → HTTPS redirect | — | Tùy nếu app xử lý | ✓ | Location canonical/host |
-| P29 | App proxy prefix rewrite | — | Tùy | ✓ | Chọn đúng chain/route |
-| P30 | URL double slash/semicolon | ✓ nếu mock cho phép | ✓ | ✓ qua ingress | Không bypass auth |
-| P31 | Encoded slash/backslash | ✓ nếu mock cho phép | ✓ | ✓ qua ingress | Không path matcher bypass |
-| P32 | Invalid header control chars | Không đủ | ✓ | ✓ qua proxy | Parser/firewall không bị lách |
-| P33 | Body JSON media type | ✓ | ✓ | Tùy | Contract JSON đúng |
-| P34 | Large body/max size | ✓ codec | ✓ | ✓ qua ingress | Không chấp nhận payload trái limit |
-| P35 | Streaming flush/disconnect | Một phần | ✓ | ✓ nếu browser | Cancellation/cleanup đúng |
-| P36 | JWT mock principal/scopes | ✓ | — | — | Authorization đúng |
-| P37 | Signed JWT expiry/signature | — | ✓ | Tùy | Decoder thật từ chối token sai |
-| P38 | Session cookie SameSite/Secure | Một phần | Một phần | ✓ | Browser cookie policy đúng |
-| P39 | Cross-pod session/CSRF | — | ✓ với multi-pod | ✓ | Token session không thất lạc |
-| P40 | 401/403/no side effect trên retry | ✓ | ✓ | ✓ nếu cần | Không tạo đơn trái policy |
-| P41 | Static shared test data isolation | ✓ | ✓ | Tùy | Test order không đổi kết quả |
-| P42 | API vs browser multi-chain | ✓ | ✓ | ✓ nếu SPA | 401 API, 302 browser theo config |
-| P43 | CDN/WAF tạo response trước app | — | — | ✓ | Header owner đúng |
-| P44 | OAuth2 login/session/logout thật | Mock UI flow hạn chế | ✓ qua test IdP | ✓ | Cookie, state/nonce/CSRF đúng |
+| P27 | Public HTTPS HSTS/certificate | — | — | ✓ | Browser trusts and pins policy |
+| P28 | Public HTTP → HTTPS redirect | — | If app-handled | ✓ | Canonical `Location`/host |
+| P29 | App proxy prefix rewrite | — | If applicable | ✓ | Right chain/route matched |
+| P30 | URL double slash/semicolon | ✓ if allowed | ✓ | ✓ via ingress | No auth bypass |
+| P31 | Encoded slash/backslash | ✓ if allowed | ✓ | ✓ via ingress | No path-matcher bypass |
+| P32 | Invalid header control chars | Insufficient | ✓ | ✓ via proxy | Parser/firewall not bypassed |
+| P33 | JSON body media types | ✓ | ✓ | Optional | Proper JSON contract |
+| P34 | Large body / max size | ✓ codec | ✓ | ✓ via ingress | Oversized payloads rejected |
+| P35 | Streaming flush/disconnect | Partial | ✓ | ✓ if browser | Proper cancellation/cleanup |
+| P36 | Mock JWT principal/scopes | ✓ | — | — | Accurate authorization |
+| P37 | Signed JWT expiry/signature | — | ✓ | Optional | Real decoder rejects bad tokens |
+| P38 | Session cookie `SameSite`/`Secure` | Partial | Partial | ✓ | Valid browser cookie policy |
+| P39 | Cross-pod session/CSRF | — | ✓ multi-pod | ✓ | Session tokens never lost |
+| P40 | 401/403/zero side effects on retry | ✓ | ✓ | ✓ if needed | No unauthorized orders created |
+| P41 | Static shared test data isolation | ✓ | ✓ | Optional | Test order never changes outcomes |
+| P42 | API vs browser multi-chain | ✓ | ✓ | ✓ if SPA | 401 API, 302 browser per config |
+| P43 | CDN/WAF responds before app | — | — | ✓ | Correct header owner |
+| P44 | Real OAuth2 login/session/logout | Limited mock UI | ✓ via test IdP | ✓ | Cookies, state/nonce/CSRF valid |
 
-### 21.1. Các regression “red flags” nên chặn release
+### 21.1. Release-Blocking Regression "Red Flags"
 
-- Browser POST thiếu CSRF vẫn chạy nghiệp vụ ở cookie-authenticated route.
-- Request anonymous thực được truy cập protected resource dù mock 401.
-- API Bearer-only bị chuyển sang form-login fallback hoặc ngược lại một cách ngoài thiết kế.
-- Credentialed CORS cấp ACAO cho origin không tin cậy.
-- Redirect Location lấy từ URL không kiểm soát, chứa attacker host/internal host hoặc HTTPS downgrade.
-- URL encoded/normalized bất thường bypass Security matcher hay object-level authorization.
-- Public HTML mất CSP/HSTS policy theo threat model; browser nhận cookie không đúng security flags.
-- Test live pass khi gọi nhầm app/port hoặc mock helper bị dùng như chứng cứ ký JWT/CSRF token thực.
+- Tokenless browser POST executes business logic on a cookie-authenticated route.
+- Real anonymous requests access protected resources despite mock returning 401.
+- Bearer-only APIs fall into form-login fallback or vice versa unintentionally.
+- Credentialed CORS grants ACAO to an untrusted origin.
+- Redirect `Location` accepts unvalidated input, leaks attacker/internal hosts, or downgrades HTTPS.
+- Encoded/unnormalized URLs bypass Security matchers or object-level authorization.
+- Public HTML loses required CSP/HSTS, or browsers receive cookies lacking security flags.
+- Live tests pass against the wrong server/port, or mock helpers are cited as proof of real JWT/CSRF signature verification.
 
-### 21.2. Chọn test layer theo câu hỏi, không theo mức “mạnh nhất”
+### 21.2. Choose Test Tiers by Question, Not by "Maximum Weight"
 
-Không nhất thiết chạy toàn browser cho từng testcase: unit/mocked tests nhanh và cho thông báo lỗi rõ, dùng **một ít live HTTP tests chọn lọc** để chứng minh những assumptions của mock. Còn TLS/CDN/browser policy nằm ngoài localhost thì cần staging tests riêng. Cấu trúc phù hợp cho CI:
+Not every test needs a full browser: unit and mocked tests are fast and pinpoint logic bugs clearly, paired with **targeted live HTTP tests** verifying mock assumptions. TLS, CDN, and browser rules outside localhost require dedicated staging checks. A clean CI pipeline structure:
 
 ```text
-Stage 1: unit + WebTestClient mock (nhanh)
+Stage 1: unit + WebTestClient mock (fast)
 Stage 2: @SpringBootTest(RANDOM_PORT) (HTTP/security/CSRF)
 Stage 3: Testcontainers Redis/R2DBC/JWT issuer integration
 Stage 4: HTTPS staging/browser/ingress smoke checks
 ```
 
-Nếu Stage 2 khác Stage 1, đừng sửa expected một cách mù quáng: kiểm request inputs, profile, filter order và response owner. Nếu Stage 4 khác Stage 2, tập trung topology/cookie/CORS/CSP/redirect/TLS trước.
+When Stage 2 disagrees with Stage 1, never blindly tweak expectations—inspect request inputs, active profiles, filter ordering, and response owners. When Stage 4 disagrees with Stage 2, inspect topology, cookies, CORS, CSP, redirects, and TLS first.
 
-## 22. Bài tập thực hành đối chiếu mock và HTTP thực
+## 22. Practice Exercises Comparing Mock and Live HTTP
 
-### Bài 1 — Xác nhận đang dùng WebFlux
+### Exercise 1 — Confirming WebFlux Is Active
 
-Tạo ứng dụng chỉ có `spring-boot-starter-webflux` và `spring-boot-starter-security`. Log application type một cách an toàn (không in secrets), dùng `ServerHttpSecurity`/`SecurityWebFilterChain`. Thêm `spring-boot-starter-web` vào **nhánh thí nghiệm** để quan sát thay đổi web application type nếu Boot chọn Servlet theo classpath. Giải thích vì sao test `MockMvc` không chứng minh WebFlux `WebFilter` đã chạy.
+Create an app with only `spring-boot-starter-webflux` and `spring-boot-starter-security`. Safely log the application type (no secrets) and use `ServerHttpSecurity`/`SecurityWebFilterChain`. In an **experimental branch**, add `spring-boot-starter-web` to observe how Boot switches the web application type to Servlet. Explain why `MockMvc` tests never prove WebFlux `WebFilter`s ran.
 
-### Bài 2 — Một marker filter trong hai test modes
+### Exercise 2 — One Marker Filter in Two Test Modes
 
-Dùng `DiagnosticWebFilter` từ mục 6.3. Viết một test `bindToApplicationContext` và một test `RANDOM_PORT` cùng GET `/public/ping`, assert status 200, body `pong`, `X-Demo-Filter: visited` và `nosniff`. Vì sao chỉ một lần assert marker trên mock chưa đủ để chứng minh filter được gắn vào HTTP server thật?
+Using `DiagnosticWebFilter` from Section 6.3, write one `bindToApplicationContext` test and one `RANDOM_PORT` test calling `GET /public/ping`, asserting 200, `pong`, `X-Demo-Filter: visited`, and `nosniff`. Why is asserting the marker only in mock insufficient to prove the filter runs in the real HTTP server?
 
-### Bài 3 — Authentication mock so với HTTP Basic thật
+### Exercise 3 — Mock Authentication vs Real HTTP Basic
 
-Mock: `mutateWith(mockUser("alice"))` GET `/secure/whoami` trả Alice; baseline anonymous 401. Live: HTTP Basic Alice/password đúng trả Alice, password sai trả 401, Bob/password đúng trả Bob. Ghi rõ case nào kiểm authorization, case nào kiểm authentication provider/credentials.
+Mock: `mutateWith(mockUser("alice"))` on `GET /secure/whoami` returns Alice; anonymous baseline returns 401. Live: valid HTTP Basic Alice returns Alice, wrong password returns 401, valid Basic Bob returns Bob. Note which tests check authorization and which test authentication providers/credentials.
 
-### Bài 4 — POST không CSRF không được có side effect
+### Exercise 4 — Tokenless POST Must Have Zero Side Effects
 
-Mock: Alice `mockUser` POST không `csrf()` nhận 403 và ledger 0; thêm `csrf()` nhận 201. Live: POST Basic đúng nhưng không CSRF vẫn 403/ledger 0. Giải thích vì sao test mock positive chưa kiểm token repository.
+Mock: Alice `mockUser` POST without `csrf()` gets 403 and ledger 0; with `csrf()` gets 201. Live: valid Basic POST without CSRF still gets 403 and ledger 0. Explain why mock positive tests do not verify the token repository.
 
-### Bài 5 — WebSession token round-trip thật
+### Exercise 5 — Real `WebSession` Token Round-Trip
 
-Gọi GET `/csrf` qua `RANDOM_PORT`, lấy `SESSION` cookie và `CsrfPayload`, POST `/secure/orders` với Basic+cookie+header actual. Thử bỏ cookie, bỏ header và token của session khác; assert negative cases không tăng ledger. Đừng dùng `csrf()` helper trong suite này.
+Call `GET /csrf` over `RANDOM_PORT`, capture the `SESSION` cookie and `CsrfPayload`, and POST `/secure/orders` with Basic + cookie + actual header. Test omitting the cookie, omitting the header, and using another session's token, asserting rejected requests leave the ledger at 0. Do not use `csrf()` in this suite.
 
-### Bài 6 — XOR/BREACH và token exposed
+### Exercise 6 — XOR/BREACH and Exposed Tokens
 
-Thực hiện hai GET `/csrf` cùng một `SESSION` cookie, so exposed token qua version đang chạy. Không assert hai masked strings phải bằng nhau; thay vào đó dùng mỗi token trả về cho POST đúng session và kiểm hành vi. Giải thích sự khác biệt expected raw token trong repo với request handler exposed token.
+Call `GET /csrf` twice with the same `SESSION` cookie and compare exposed tokens on your version. Do not assert the two masked strings are equal; instead submit each returned token in a same-session POST and observe behavior. Explain the difference between raw expected tokens in the repo and exposed tokens from the handler.
 
-### Bài 7 — Preflight đi trước marker/Security
+### Exercise 7 — Preflight Running Ahead of Marker and Security
 
-Gửi OPTIONS `/secure/orders` với Origin allowlisted và `Access-Control-Request-Method: POST` qua mock/live. Assert 200 + ACAO, không Basic/session, không có `X-Demo-Filter`, ledger 0. Gửi bare OPTIONS thiếu Origin/ACRM và giải thích vì sao nó đi tiếp Security như request thường.
+Send OPTIONS `/secure/orders` with an allowlisted Origin and `Access-Control-Request-Method: POST` in both mock and live. Assert 200 + ACAO, no Basic/session needed, no `X-Demo-Filter`, and ledger 0. Send a bare OPTIONS missing Origin/ACRM and explain why it proceeds to Security like a normal request.
 
-### Bài 8 — CORS origin trái policy
+### Exercise 8 — Disallowed CORS Origins
 
-Gửi preflight từ `https://attacker.example`. Kiểm mock và live không cấp ACAO, thường 403 trong fixture. Sau đó test qua một staging ingress do bạn sở hữu để xác định CDN/WAF có thêm ACAO trùng hoặc vô tình mở wildcard credentials không. Không lấy CORS làm cơ chế authentication.
+Send preflights from `https://attacker.example`. Verify neither mock nor live grants ACAO (typically 403 in the fixture). Then test through a staging ingress you own to verify the CDN/WAF does not emit duplicate ACAO or open wildcard credentials. Never treat CORS as authentication.
 
-### Bài 9 — Actual POST sau preflight
+### Exercise 9 — Actual POST After Preflight
 
-Thử preflight 200 rồi actual POST thiếu CSRF nhận 403. Thêm Basic+SESSION+token đúng và nhận 201. Viết báo cáo ngắn phân biệt **permission của origin**, authentication và CSRF, vì sao cả ba cần kiểm độc lập.
+Verify preflight 200 followed by an actual POST missing CSRF returning 403. Add Basic + `SESSION` + valid token to get 201. Write a short note separating **origin permission**, authentication, and CSRF, and why all three need independent tests.
 
-### Bài 10 — Redirect controller và HTTPS
+### Exercise 10 — Controller Redirects and HTTPS
 
-Kiểm `GET /public/redirect` trả 303 `Location: /public/ping` trên mock/live, sau đó GET đích riêng. Trên staging HTTPS, kiểm redirect HTTP → HTTPS do edge hoặc Security (nếu có), HSTS trên HTTPS và không chứa internal hostname. Không auto-follow ngay ở bước assert 3xx đầu.
+Verify `GET /public/redirect` returns 303 `Location: /public/ping` in mock and live, then GET the target separately. On HTTPS staging, verify HTTP → HTTPS redirects from edge or Security (if enabled), HSTS on HTTPS, and absence of internal hostnames—without auto-following on the initial 3xx assertion.
 
-### Bài 11 — Kiểm URL normalization nhưng không bypass Security
+### Exercise 11 — Testing URL Normalization Without Bypassing Security
 
-Chọn các URL benign nhưng bất thường như double slash và semicolon trên server test-owned. Dùng WebTestClient URI builder và `curl --path-as-is`, ghi status/marker/response owner. Đừng cố “sửa” Spring firewall để chúng có đúng một status; invariant quan trọng là anonymous không truy cập resource protected và không tạo side effect.
+Use benign unusual paths like double slashes and semicolons against a test-owned server. Compare `WebTestClient`'s URI builder with `curl --path-as-is`, recording status, marker, and response owner. Never weaken Spring's firewall just to force a uniform status code; preserve the invariant that anonymous callers never reach protected resources or trigger side effects.
 
-### Bài 12 — Handler không tồn tại vs parser/firewall reject
+### Exercise 12 — Missing Handler vs Parser/Firewall Rejection
 
-So một URL canonical không có controller, một HTTP request malformed do parser reject, một request bị CORS filter reject và một request bị CSRF từ chối. Xây bảng gồm status, `X-Demo-Filter`, `Content-Type`, ACAO và side effects. Giải thích vì sao “404” đơn độc không chỉ ra Security đã bị bypass.
+Compare a canonical URL with no controller, a malformed HTTP request rejected by the parser, a request rejected by the CORS filter, and a request rejected by CSRF. Build a table of status, `X-Demo-Filter`, `Content-Type`, ACAO, and side effects. Explain why a standalone "404" does not imply Security was bypassed.
 
-### Bài 13 — Streaming/buffering
+### Exercise 13 — Streaming and Buffering
 
-Tạo endpoint `Flux<String>` trả Server-Sent Events theo nhiều emissions. Test unit bằng `StepVerifier`, mock WebTestClient và HTTP thật qua Reactor Netty. Thử client cancellation/slow consumer trong môi trường test, xác minh cleanup và không làm lộ principal qua subscription độc lập. Phân biệt chunks trên wire với values của publisher.
+Create a `Flux<String>` endpoint emitting Server-Sent Events. Test with `StepVerifier`, mock `WebTestClient`, and live HTTP over Reactor Netty. Test client cancellation and slow consumers in a test environment, verifying cleanup and confirming no principal leaks across independent subscriptions. Distinguish wire chunks from publisher emissions.
 
-### Bài 14 — Test client state isolation
+### Exercise 14 — Test Client State Isolation
 
-Trong live suite, tạo một WebTestClient có default Basic header Alice và một baseline anonymous. Gọi cùng URL và kiểm Alice 200, anonymous 401. Thử một cookie jar chứa `SESSION` cũ và xác nhận negative CSRF tests không tự dùng session từ trước. Không chia sẻ client có credentials giữa test classes.
+In the live suite, build a `WebTestClient` with a default Basic header for Alice alongside an anonymous baseline client. Call the same URL expecting Alice 200 and anonymous 401. Test a cookie jar holding an old `SESSION` and confirm negative CSRF tests do not accidentally reuse prior sessions. Never share credentialed clients across test classes.
 
-### Bài 15 — Reverse proxy rewrite ở staging
+### Exercise 15 — Staging Reverse Proxy Rewrites
 
-Ingress expose `/gateway/secure/whoami` nhưng app nhận `/secure/whoami`. So mock internal path, `RANDOM_PORT` internal path và public HTTPS path; kiểm security chain matcher/cookie Path/Location/HSTS. Tái hiện cấu hình strip-prefix sai trong dedicated test environment để xem vì sao status/route không giống mock.
+Ingress exposes `/gateway/secure/whoami` while the app receives `/secure/whoami`. Compare mock internal paths, `RANDOM_PORT` internal paths, and public HTTPS paths, verifying security matchers, cookie `Path`, `Location`, and HSTS. Reproduce a broken strip-prefix config in an isolated test environment to see why routes and statuses diverge from mock.
 
-### Bài 16 — Multi-pod session sharing
+### Exercise 16 — Multi-Pod Session Sharing
 
-Chạy hai instance WebFlux dùng shared Spring Session/Redis test container; ép GET `/csrf` vào pod A và POST với S1/token vào pod B. So với hai pod dùng riêng memory store. Bổ sung logout/session invalidation và rolling deploy smoke test; không ghi raw session/token vào artifacts.
+Run two WebFlux instances sharing a Redis/Spring Session test container; force `GET /csrf` to pod A and POST with S1/token to pod B. Compare against two pods with isolated in-memory stores. Add logout/session invalidation and rolling-deploy smoke tests without printing raw sessions or tokens into artifacts.
 
-### Bài 17 — Contract helper chung
+### Exercise 17 — Shared Contract Helpers
 
-Áp dụng `SharedHttpContracts.assertPublicPing`/`assertAnonymousDenied` cho mock và live. Bổ sung một contract cho CORS preflight allowlisted và redirect. Ghi một test tách riêng cho auth mock và HTTP Basic thật; giải thích tại sao không nên cố chia sẻ code `mockUser()`/`csrf()` sang TCP client.
+Apply `SharedHttpContracts.assertPublicPing`/`assertAnonymousDenied` to both mock and live suites. Add shared contracts for allowlisted CORS preflights and redirects. Keep separate tests for mock auth vs real HTTP Basic, explaining why `mockUser()`/`csrf()` cannot be shared onto TCP clients.
 
-### Bài 18 — CI phân lớp
+### Exercise 18 — Layered CI Pipeline
 
-Xây pipeline chạy mock suite ở mọi push, `RANDOM_PORT` suite với Redis/R2DBC Testcontainers ở merge request, staging HTTPS browser smoke sau deploy. Đo tỉ lệ false positives, runtime, khả năng định vị lỗi và dữ liệu leak giữa test runs. Thử đảo thứ tự test, chạy nhiều workers song song khi đã có namespace isolation.
+Design a pipeline running the mock suite on every push, the `RANDOM_PORT` suite with Redis/R2DBC Testcontainers on merge requests, and HTTPS staging browser smoke checks post-deploy. Measure false-positive rates, runtime, fault localization, and cross-test leakage. Verify test-order independence and parallel workers once namespace isolation is in place.
 
-## 23. Checklist triển khai bộ test bảo vệ HTTP WebFlux
+## 23. Checklist for Building a WebFlux HTTP Protection Test Suite
 
-- [ ] Xác nhận runtime là **Reactive WebFlux**, không dùng nhầm Servlet `HttpSecurity`/`CorsFilter`/`MockMvc`.
-- [ ] Spring Framework/Security/Boot/test dependencies tương thích theo BOM.
-- [ ] Mock và live dùng cùng application classes, active profile và Security policy khi cần đối chiếu.
-- [ ] Mock test sử dụng `bindToApplicationContext(context).apply(springSecurity())` để lấy WebFilters thật từ context.
-- [ ] Không coi `bindToController`/`@WebFluxTest` slice tự có toàn bộ custom filter/security chain.
-- [ ] Live test dùng `@SpringBootTest(RANDOM_PORT)` hoặc `bindToServer`, không gọi nhầm app cổng cũ.
-- [ ] Boot 3.5/4 package của `@AutoConfigureWebTestClient` được chọn đúng.
-- [ ] Global `WebFilter` order khác internal `SecurityWebFiltersOrder`/`SecurityWebFilterChain` order.
-- [ ] Marker/instrumentation chỉ bật test profile, không để lộ nội bộ vào production.
-- [ ] CORS filter owner được xác định: global trước Security **hoặc** Security-managed, không nhân đôi vô cớ.
-- [ ] CORS preflight OPTIONS có `Origin`/`Access-Control-Request-Method`, không cookie/auth.
-- [ ] Positive preflight assert **ACAO/method/header**, không chỉ status 200.
-- [ ] Negative origin/method/header preflight không được cấp quyền ngoài allowlist.
-- [ ] Không coi bare OPTIONS không ACRM là CORS preflight.
-- [ ] Actual CORS GET/POST vẫn đi qua authentication, authorization và CSRF phù hợp.
-- [ ] Anonymous protected route có negative control 401/302 theo chain.
-- [ ] Mock `mockUser()` chỉ dùng kiểm authorization, không coi là password authentication.
-- [ ] Live Basic/form/Bearer tests gửi credentials thực và có negative invalid-credential cases.
-- [ ] `mockJwt()` không được dùng thay JWT signature/expiry/issuer verification thật.
-- [ ] Mock `csrf()` có positive và negative controls, không nằm ở baseline client vô tình.
-- [ ] Live POST dùng actual CSRF token và WebSession cookie từ GET bootstrap, không dùng mock mutator.
-- [ ] CSRF cookie/token khác session không được lẫn khi dùng WebSession repository.
-- [ ] Cookie CSRF repo được test theo semantics riêng, không gán sai WebSession binding.
-- [ ] Side-effect counter/DB rows/events bằng 0 khi auth/CSRF bị chặn.
-- [ ] Security header `nosniff`, CSP explicit và cache-control được kiểm trên đúng response owner.
-- [ ] HSTS được kiểm ở **HTTPS**, không bắt HTTP plaintext phải có.
-- [ ] `Location` redirect kiểm scheme/host/path/port theo public contract, không chỉ status 3xx.
-- [ ] Public CDN/ingress redirects/CSP/HSTS được test ở edge, không suy từ localhost.
-- [ ] Trusted forwarded headers được cấu hình theo proxy boundary, không tin untrusted Host/X-Forwarded.
-- [ ] URL canonical/encoded/double slash/matrix variables có firewall/authorization tests riêng.
-- [ ] Không assert status 400 tuyệt đối cho mọi malformed URL nếu parser/proxy có thể khác.
-- [ ] HTTP parser/headers/body limits, streaming/timeout/connection behavior có live tests nếu threat model yêu cầu.
-- [ ] Không snapshot `SESSION`/CSRF token/`Date`/ephemeral port hoặc header ordering.
-- [ ] Test WebSession multi-replica nếu production có nhiều pods/shared session store.
-- [ ] Browser E2E kiểm CORS/CSP/HSTS/`SameSite`/`Secure` và cookie credential mode.
-- [ ] Test client credentials/default cookies không bị reuse ở anonymous tests.
-- [ ] `OrderLedger` singleton test reset an toàn, suite không chạy song song nếu còn shared state.
-- [ ] External Redis/DB cleanup chỉ trên namespace/test-owned data; không dọn production.
-- [ ] Reactive side effects/cleanup được compose/await, không fire-and-forget `subscribe()`.
-- [ ] Logs/CI artifacts không lộ raw CSRF/JWT/session cookies/Basic passwords.
-- [ ] Mỗi security-sensitive path có positive control, negative control và side-effect assertion.
-- [ ] CI chạy mock trước, HTTP server sau, public staging/browser theo topology.
-- [ ] Khi test khác nhau, đã xác định request inputs, selected chain, response owner và transport boundary trước khi sửa security config.
+- [ ] Runtime confirmed as **Reactive WebFlux**; never misusing Servlet `HttpSecurity`/`CorsFilter`/`MockMvc`.
+- [ ] Spring Framework, Security, Boot, and test dependencies aligned via the BOM.
+- [ ] Mock and live suites share the same application classes, active profiles, and Security policies when comparing behavior.
+- [ ] Mock tests use `bindToApplicationContext(context).apply(springSecurity())` to load real context WebFilters.
+- [ ] `bindToController` and `@WebFluxTest` slices are not assumed to include all custom filters/security chains automatically.
+- [ ] Live tests use `@SpringBootTest(RANDOM_PORT)` or `bindToServer`, avoiding stale fixed-port collisions.
+- [ ] Correct Boot 3.5 vs Boot 4 package chosen for `@AutoConfigureWebTestClient`.
+- [ ] Global `WebFilter` ordering is kept distinct from internal `SecurityWebFiltersOrder` / `SecurityWebFilterChain` ordering.
+- [ ] Diagnostic markers and instrumentation exist strictly in test profiles and never leak into production.
+- [ ] One clear CORS owner chosen: global ahead of Security **or** Security-managed, without unintended duplication.
+- [ ] CORS OPTIONS preflights include `Origin`/`Access-Control-Request-Method` without cookies or auth.
+- [ ] Positive preflights assert **ACAO, methods, and headers**, not just status 200.
+- [ ] Negative origin, method, and header preflights grant no permissions outside the allowlist.
+- [ ] Bare OPTIONS lacking ACRM is not mistaken for a CORS preflight.
+- [ ] Actual CORS GET/POST requests still pass through authentication, authorization, and CSRF.
+- [ ] Anonymous protected routes have 401/302 negative controls matching the active chain.
+- [ ] Mock `mockUser()` tests authorization only, never password authentication.
+- [ ] Live Basic/form/Bearer tests transmit real credentials and include invalid-credential negative cases.
+- [ ] `mockJwt()` is never used in place of real JWT signature, expiry, and issuer verification.
+- [ ] Mock `csrf()` has both negative and positive controls and is never set globally on the baseline client.
+- [ ] Live POSTs use actual CSRF tokens and `WebSession` cookies from a GET bootstrap without mock mutators.
+- [ ] Cross-session CSRF cookies/tokens are rejected under the `WebSession` repository.
+- [ ] Cookie CSRF repos are tested against their actual semantics without falsely assuming `WebSession` binding.
+- [ ] Side-effect counters, DB rows, and domain events stay at zero when auth or CSRF rejects a request.
+- [ ] `nosniff`, explicit CSP, and cache-control headers are verified on the actual response owner.
+- [ ] HSTS is tested over **HTTPS**, never demanded on plaintext HTTP.
+- [ ] Redirect `Location` assertions verify scheme, host, path, and port per public contract, not just 3xx.
+- [ ] Public CDN/ingress redirects, CSP, and HSTS are verified at the edge rather than inferred from localhost.
+- [ ] Trusted forwarded headers match proxy boundaries; untrusted `Host`/`X-Forwarded-*` headers are ignored.
+- [ ] Canonical, encoded, double-slash, and matrix-variable URLs have dedicated firewall/authorization tests.
+- [ ] Unusual URLs do not demand a single hard-coded 400 if parsers or proxies legally differ.
+- [ ] HTTP parser, header/body limits, streaming, timeouts, and connections have live tests where required by threat models.
+- [ ] Ephemeral values (`SESSION`, CSRF tokens, `Date`, ephemeral ports, header order) are never snapshot-asserted.
+- [ ] Multi-replica `WebSession` persistence is tested if production runs multiple pods or shared stores.
+- [ ] Browser E2E verifies CORS, CSP, HSTS, `SameSite`, `Secure`, and Fetch credential modes.
+- [ ] Client default credentials and cookies never bleed into anonymous tests.
+- [ ] Singleton test ledgers reset safely and avoid parallel execution while sharing state.
+- [ ] External Redis/DB cleanup targets test-owned namespaces only, never production data.
+- [ ] Reactive side effects and cleanups are composed/awaited rather than fire-and-forget `subscribe()`.
+- [ ] Logs and CI artifacts never expose raw CSRF tokens, JWTs, session cookies, or Basic passwords.
+- [ ] Every security-sensitive route has a positive control, negative control, and side-effect assertion.
+- [ ] CI runs fast mocks first, live HTTP servers second, and public staging/browser checks per topology.
+- [ ] Whenever tiers disagree, request inputs, selected chains, response owners, and transport boundaries are diagnosed before changing Security config.
 
-## 24. Tài liệu chính thức và nguồn bổ sung
+## 24. Official References and Further Reading
 
-1. [Spring Framework — WebTestClient](https://docs.spring.io/spring-framework/reference/testing/webtestclient.html) — `bindToController`, `bindToApplicationContext`, `bindToServer`, mock/live server setups và response assertions.
-2. [Spring Framework — Reactive Core / WebFlux](https://docs.spring.io/spring-framework/reference/web/webflux/reactive-spring.html) — `HttpHandler`, `WebHandler`, server adapters/Netty, filters và reactive contract.
-3. [Spring Boot 3.5 — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html) — `MOCK`/`RANDOM_PORT`, `@AutoConfigureWebTestClient`, server/client transaction boundaries.
-4. [Spring Boot current — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html) — package mới của `@AutoConfigureWebTestClient` trong Boot 4, WebFlux slice/full tests.
-5. [Spring Security — WebTestClient Security Setup](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html) — `apply(springSecurity())` và WebFlux test integration.
-6. [Spring Security — Reactive Authentication Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/authentication.html) — `mockUser`, `@WithMockUser`, principal/authorities test scope.
-7. [Spring Security — Reactive CSRF Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/csrf.html) — `csrf()` test mutator và phạm vi positive controls.
-8. [Spring Security — Reactive OAuth2/JWT Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/oauth2.html) — `mockJwt`/`mockOidcLogin`, giới hạn không test token decoder/issuer/signature.
-9. [Spring Security — WebFlux CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html) — `Mono<CsrfToken>`, WebSession repository, XOR/BREACH request handler.
-10. [Spring Security — WebFlux CORS](https://docs.spring.io/spring-security/reference/reactive/integrations/cors.html) — preflight không có cookie và CORS phải được xử lý trước authentication.
-11. [Spring Security — WebFlux Security Configuration](https://docs.spring.io/spring-security/reference/reactive/configuration/webflux.html) — `SecurityWebFilterChain`, matcher/order, Reactive Security DSL.
-12. [Spring Security — Reactive HTTP Security Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html) — nosniff, cache, CSP, HSTS trên HTTPS.
-13. [Spring Security — Reactive Firewall](https://docs.spring.io/spring-security/reference/reactive/exploits/firewall.html) — `ServerWebExchangeFirewall`, `StrictServerWebExchangeFirewall` và Security 6.4+ behavior.
-14. [Spring Security API — WebFilterChainProxy](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/WebFilterChainProxy.html) — chọn SecurityWebFilterChain và request firewall.
-15. [Spring Framework API — WebHttpHandlerBuilder](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/server/adapter/WebHttpHandlerBuilder.html) — WebFlux chain dựng từ ApplicationContext.
-16. [Spring Framework API — WebSession](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/server/WebSession.html) — session start/save/invalidate và session lifecycle.
-17. [Spring Session — Common Configurations](https://docs.spring.io/spring-session/reference/configuration/common.html) — Reactive WebSession ID/cookie resolver, shared session store/config.
-18. [MDN — CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS) — browser preflight, credentials, allow-origin/headers.
-19. [MDN — HSTS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security) — HTTPS-only, browser policy theo hostname.
-20. [OWASP — CSRF Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html) — cookie-bound credentials, token patterns và defense in depth.
-21. [OWASP — HTTP Security Response Headers](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html) — scope của security headers tại public HTTP entrypoint.
-22. [OWASP — Authorization](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) — default-deny, object-level/tenant authorization ngoài URL firewall.
+1. [Spring Framework — WebTestClient](https://docs.spring.io/spring-framework/reference/testing/webtestclient.html) — `bindToController`, `bindToApplicationContext`, `bindToServer`, mock/live setups, and assertions.
+2. [Spring Framework — Reactive Core / WebFlux](https://docs.spring.io/spring-framework/reference/web/webflux/reactive-spring.html) — `HttpHandler`, `WebHandler`, Netty server adapters, filters, and reactive contracts.
+3. [Spring Boot 3.5 — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html) — `MOCK`/`RANDOM_PORT`, `@AutoConfigureWebTestClient`, and server/client boundaries.
+4. [Spring Boot current — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html) — updated Boot 4 package for `@AutoConfigureWebTestClient`, WebFlux slice/full tests.
+5. [Spring Security — WebTestClient Security Setup](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html) — `apply(springSecurity())` and WebFlux test integration.
+6. [Spring Security — Reactive Authentication Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/authentication.html) — `mockUser`, `@WithMockUser`, and principal/authority test scope.
+7. [Spring Security — Reactive CSRF Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/csrf.html) — `csrf()` test mutator and positive-control scope.
+8. [Spring Security — Reactive OAuth2/JWT Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/oauth2.html) — `mockJwt`/`mockOidcLogin` and why they skip decoders/issuers/signatures.
+9. [Spring Security — WebFlux CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html) — `Mono<CsrfToken>`, `WebSession` repository, and XOR/BREACH request handlers.
+10. [Spring Security — WebFlux CORS](https://docs.spring.io/spring-security/reference/reactive/integrations/cors.html) — cookieless preflight and running CORS ahead of authentication.
+11. [Spring Security — WebFlux Security Configuration](https://docs.spring.io/spring-security/reference/reactive/configuration/webflux.html) — `SecurityWebFilterChain`, matchers/ordering, and Reactive Security DSL.
+12. [Spring Security — Reactive HTTP Security Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html) — nosniff, caching, CSP, and HTTPS HSTS.
+13. [Spring Security — Reactive Firewall](https://docs.spring.io/spring-security/reference/reactive/exploits/firewall.html) — `ServerWebExchangeFirewall`, `StrictServerWebExchangeFirewall`, and Security 6.4+ behavior.
+14. [Spring Security API — WebFilterChainProxy](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/WebFilterChainProxy.html) — selecting `SecurityWebFilterChain` and applying the request firewall.
+15. [Spring Framework API — WebHttpHandlerBuilder](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/server/adapter/WebHttpHandlerBuilder.html) — building WebFlux pipelines from `ApplicationContext`.
+16. [Spring Framework API — WebSession](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/server/WebSession.html) — session start/save/invalidation and lifecycle.
+17. [Spring Session — Common Configurations](https://docs.spring.io/spring-session/reference/configuration/common.html) — Reactive `WebSession` ID/cookie resolvers and shared session stores.
+18. [MDN — CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS) — browser preflights, credentials, and allow-origin/headers.
+19. [MDN — HSTS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security) — HTTPS-only, hostname-scoped browser policies.
+20. [OWASP — CSRF Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html) — cookie-bound credentials, token patterns, and defense in depth.
+21. [OWASP — HTTP Security Response Headers](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html) — scope of security headers at public HTTP entry points.
+22. [OWASP — Authorization](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) — default-deny and object/tenant-level authorization beyond URL firewalls.
 
-## 25. Tổng kết và tự đánh giá
+## 25. Summary and Self-Assessment
 
-**Ba tầng không thay thế nhau:**
+**Three non-interchangeable tiers:**
 
-1. **Mock WebFlux/WebTestClient**: kiểm filter chain, authorization, CSRF/CORS conditions, handler/header behavior trong context đã nạp; rất nhanh và xác định lỗi tốt, nhưng không có TCP/TLS/proxy.
-2. **HTTP server thật qua `RANDOM_PORT`/`bindToServer`**: kiểm HTTP adapter, authentication credentials thật, WebSession cookie/token, serialization/headers/redirects, parser và network behavior; vẫn có thể chỉ là HTTP localhost.
-3. **Browser HTTPS/public staging**: kiểm toàn đường đi CDN/ingress/TLS, CORS/CSP/HSTS/`SameSite` và redirect/cookie behavior của browser; đây là nơi những assumption của local test thường bị phá vỡ.
+1. **Mock WebFlux / `WebTestClient`**: verifies filter chains, authorization, CSRF/CORS conditions, handlers, and headers inside a loaded context; fast and diagnostic, yet lacks TCP/TLS/proxies.
+2. **Real HTTP server via `RANDOM_PORT` / `bindToServer`**: verifies HTTP adapters, real authentication credentials, `WebSession` cookies/tokens, serialization/headers/redirects, parsers, and network behavior; still often local plaintext HTTP.
+3. **Browser HTTPS / public staging**: verifies the full CDN/ingress/TLS path, CORS/CSP/HSTS/`SameSite`, and browser redirect/cookie rules—where local test assumptions most commonly break.
 
-**Câu hỏi tự đánh giá:** Tại sao `bindToApplicationContext` được coi là integration test của WebFilters nhưng vẫn là mock HTTP? `bindToController` khác ở điểm nào? Vì sao `mockUser()` không kiểm Basic password, còn `csrf()` không kiểm token/session round-trip? Khi nào một 200 OPTIONS vẫn có thể bị browser từ chối? Nếu preflight không mang `X-Demo-Filter` nhưng GET actual có, có nhất thiết filter bị mất không? Vì sao một POST thiếu CSRF phải assert cả 403 lẫn không có side effect? Làm thế nào dùng một `CsrfPayload` từ server thật với cookie session đúng? Vì sao HSTS vắng ở HTTP localhost nhưng có ở HTTPS mock scheme hoặc HTTPS public? Nếu URL double slash bị live Netty trả 404 nhưng mock firewall trả 400, invariant nào cần kiểm thay vì ép status giống nhau? `@LocalServerPort` và `RANDOM_PORT` giảm rủi ro gì? Khi reverse proxy strip-prefix sai hoặc không tin `Forwarded` đúng cách, Authorization/Location/cookie có thể lệch ra sao? Và bạn sẽ chọn những test nào trong mock, live HTTP, Redis multi-node và browser để chứng minh ứng dụng Spring Security WebFlux thực sự được bảo vệ qua toàn bộ đường đi request?
+**Self-assessment questions:** Why is `bindToApplicationContext` an integration test of WebFilters yet still mock HTTP? How does `bindToController` differ? Why does `mockUser()` not test Basic passwords, and why does `csrf()` not test token/session round-trips? When can a 200 OPTIONS still be rejected by a browser? If a preflight lacks `X-Demo-Filter` while an actual GET has it, is a filter necessarily missing? Why must a tokenless POST assert both 403 and zero side effects? How do you use a `CsrfPayload` from a real server with its matching session cookie? Why is HSTS absent on local HTTP yet present on mock HTTPS schemes or public HTTPS? If a double-slash URL returns 404 from live Netty while the mock firewall returns 400, what invariant should you assert instead of forcing identical statuses? What risks do `@LocalServerPort` and `RANDOM_PORT` eliminate? When a reverse proxy strips prefixes poorly or forwarded headers are untrusted, how can authorization, `Location`, and cookies drift? And which tests across mock, live HTTP, multi-node Redis, and real browsers prove your Spring Security WebFlux app is protected across the entire request path?

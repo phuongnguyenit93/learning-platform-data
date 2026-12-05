@@ -1,12 +1,12 @@
-# Quản lý vòng đời Driver, session và tài nguyên kết nối
+# Managing the Lifecycle of Driver, Sessions, and Connection Resources
 
-Trong ứng dụng Spring Data Neo4j (SDN), `Driver`, `Session`, transaction và connection pool đảm nhiệm những vai trò khác nhau. Hiểu đúng vòng đời của từng thành phần giúp ứng dụng dùng lại kết nối hiệu quả, tránh rò rỉ tài nguyên và bảo đảm các thao tác dữ liệu chạy trong đúng transaction.
+In a Spring Data Neo4j (SDN) application, the `Driver`, `Session`, transactions, and the connection pool each serve distinct roles. Understanding the lifecycle of each component helps the application reuse connections efficiently, avoid resource leaks, and ensure data operations execute within the proper transaction.
 
-Nguyên tắc vận hành thường dùng là: tạo một `Driver` dùng chung cho toàn ứng dụng, để Spring quản lý vòng đời của driver, mở session trong phạm vi thao tác cần thiết và đóng session ngay sau khi hoàn tất. Với nghiệp vụ dùng repository hoặc `Neo4jClient`, để transaction manager của Spring điều phối transaction. Chỉ quản lý session và transaction trực tiếp khi thực sự cần dùng Java Driver API ở mức thấp.
+The standard operating principle is: create one shared `Driver` for the entire application, let Spring manage the driver's lifecycle, open sessions scoped to the required unit of work, and close sessions immediately once finished. For business logic using repositories or `Neo4jClient`, let Spring's transaction manager coordinate transactions. Only manage sessions and transactions manually when you genuinely need the low-level Java Driver API.
 
-## 1. Kiến trúc kết nối trong ứng dụng SDN
+## 1. Connection Architecture in an SDN Application
 
-Một ứng dụng có thể truy cập Neo4j thông qua repository, `Neo4jTemplate`, `Neo4jClient` hoặc Java Driver trực tiếp. Các thành phần này cùng dựa trên `Driver` để giao tiếp với cơ sở dữ liệu.
+An application can access Neo4j through repositories, `Neo4jTemplate`, `Neo4jClient`, or the Java Driver directly. All of these components rely on the `Driver` to communicate with the database.
 
 ```mermaid
 flowchart TB
@@ -14,7 +14,7 @@ flowchart TB
     REPO["Neo4jRepository / Neo4jTemplate"]
     CLIENT["Neo4jClient"]
     TX["Spring transaction manager"]
-    DRIVER["Neo4j Driver<br/>dùng chung"]
+    DRIVER["Shared Neo4j<br/>Driver"]
     POOL["Connection pool"]
     DB["Neo4j database"]
 
@@ -29,21 +29,21 @@ flowchart TB
     POOL --> DB
 ```
 
-| Thành phần | Vai trò | Vòng đời nên dùng |
+| Component | Role | Recommended Lifecycle |
 |---|---|---|
-| `Driver` | Quản lý cấu hình kết nối, xác thực và pool kết nối tới Neo4j | Một instance dùng chung trong ứng dụng; đóng khi ứng dụng dừng |
-| `Session` | Tạo ngữ cảnh làm việc, chọn database và thực thi transaction | Ngắn hạn theo một đơn vị công việc; đóng sau khi dùng |
-| `Transaction` | Nhóm các câu lệnh thành một đơn vị đọc hoặc ghi có tính nhất quán | Bắt đầu và kết thúc trong phạm vi nghiệp vụ |
-| Connection pool | Tái sử dụng các kết nối mạng vật lý tới máy chủ Neo4j | Do `Driver` quản lý; tồn tại cùng vòng đời driver |
-| `Neo4jClient` / repository | Cung cấp API truy cập dữ liệu cho tầng ứng dụng | Được Spring quản lý và dùng lại như bean |
+| `Driver` | Manages connection settings, authentication, and the connection pool to Neo4j | Single shared application-wide instance; closed on application shutdown |
+| `Session` | Establishes a work context, selects the database, and executes transactions | Short-lived per unit of work; closed after use |
+| `Transaction` | Groups statements into a consistent unit of reads or writes | Starts and ends within the business scope |
+| Connection pool | Reuses physical network connections to the Neo4j server | Managed by `Driver`; lives for the driver's lifetime |
+| `Neo4jClient` / repository | Exposes data access APIs to the application layer | Managed and reused by Spring as beans |
 
-`Driver` không phải một kết nối TCP đơn lẻ. Nó là đối tượng cấp cao quản lý cấu hình, xác thực và các kết nối được cấp phát từ pool. `Session` cũng không phải một kết nối mạng chuyên dụng tồn tại vĩnh viễn. Session là ngữ cảnh thao tác; khi cần giao tiếp với máy chủ, driver lấy kết nối phù hợp từ pool.
+`Driver` is not a single TCP socket. It is a high-level object managing configuration, authentication, and connections allocated from the pool. Likewise, a `Session` is not a dedicated, permanent network connection. A session is an execution context; whenever server communication is needed, the driver borrows an appropriate connection from the pool.
 
-## 2. Driver: tạo một lần và dùng lại
+## 2. Driver: Create Once and Reuse
 
-`org.neo4j.driver.Driver` là đối tượng thread-safe, được thiết kế để chia sẻ giữa nhiều luồng. Việc tạo driver có chi phí và driver sở hữu pool kết nối, vì vậy không nên tạo mới driver cho từng request, từng repository hoặc từng lần gọi service.
+`org.neo4j.driver.Driver` is thread-safe and designed to be shared across multiple threads. Creating a driver carries overhead and owns a connection pool, so never create a new driver per request, per repository, or per service call.
 
-Trong ứng dụng Spring Boot, cách đơn giản nhất là cấu hình thuộc tính kết nối để Spring Boot tự tạo và quản lý driver:
+In a Spring Boot application, the simplest approach is configuring connection properties so Spring Boot creates and manages the driver automatically:
 
 ```yaml
 spring:
@@ -58,15 +58,15 @@ spring:
       max-connection-lifetime: 1h
 ```
 
-Ứng dụng lấy URI và thông tin xác thực từ biến môi trường hoặc hệ thống quản lý bí mật. Không đưa mật khẩu thật vào file cấu hình được commit lên kho mã nguồn. Giá trị mặc định trong ví dụ chỉ phục vụ môi trường phát triển; môi trường triển khai cần cấu hình riêng.
+The application pulls the URI and credentials from environment variables or a secret management system. Never put real passwords into configuration files committed to source control. The default values in the example are strictly for development; deployed environments require dedicated configuration.
 
-Các URI thường gặp gồm `neo4j://` cho kết nối Bolt có định tuyến, `bolt://` cho kết nối trực tiếp, và các biến thể `neo4j+s://`, `bolt+s://` để dùng TLS với chứng chỉ được tin cậy. `+ssc` là biến thể mã hóa chấp nhận chứng chỉ tự ký; chỉ dùng khi chính sách hạ tầng cho phép và đã hiểu cách xác minh danh tính máy chủ. Hãy chọn URI theo topology và cấu hình bảo mật thực tế của cụm Neo4j.
+Common URIs include `neo4j://` for routed Bolt connections, `bolt://` for direct connections, and `neo4j+s://` or `bolt+s://` for TLS with trusted certificates. `+ssc` is an encrypted variant accepting self-signed certificates; use it only when permitted by infrastructure policy and when you understand how server identity is verified. Choose the URI based on your Neo4j cluster's actual topology and security setup.
 
-Spring Boot auto-configuration cung cấp driver cho các bean SDN sử dụng. Vì vậy, nếu chỉ cần repository, `Neo4jTemplate` hoặc `Neo4jClient`, thường không cần tự tạo thêm một driver thứ hai.
+Spring Boot auto-configuration provides the driver for SDN beans to use. Therefore, if you only need repositories, `Neo4jTemplate`, or `Neo4jClient`, there is typically no need to manually create a second driver.
 
-### Khi nào cần tự khai báo Driver?
+### When Should You Declare a Driver Yourself?
 
-Chỉ tự tạo bean `Driver` khi cần cấu hình đặc biệt mà auto-configuration hiện tại không đáp ứng, hoặc ứng dụng có yêu cầu quản lý nhiều cụm Neo4j riêng biệt. Ví dụ cấu hình thủ công:
+Only create a `Driver` bean manually when you need specialized configuration not covered by existing auto-configuration, or when the application must manage multiple distinct Neo4j clusters. Manual configuration example:
 
 ```java
 @Configuration
@@ -92,13 +92,13 @@ public class Neo4jDriverConfiguration {
 }
 ```
 
-Ví dụ lược bỏ import. `@Bean` đăng ký một driver trong application context; `destroyMethod = "close"` yêu cầu Spring đóng driver khi bean bị hủy, từ đó giải phóng pool và các tài nguyên mạng. Khi tự cấu hình driver cho SDN, hãy bảo đảm `Neo4jClient`, template và transaction manager đều dùng đúng instance đó. Tránh vô tình để auto-configuration và cấu hình riêng tạo ra hai pool không cần thiết.
+Imports are omitted in this example. `@Bean` registers a driver in the application context; `destroyMethod = "close"` instructs Spring to close the driver when the bean is destroyed, releasing the pool and network resources. When manually configuring a driver for SDN, ensure `Neo4jClient`, the template, and the transaction manager all use that same instance. Avoid accidentally letting auto-configuration and custom config create two unnecessary pools.
 
-## 3. Session: ngữ cảnh làm việc ngắn hạn
+## 3. Session: Short-Lived Work Context
 
-Java Driver tạo session từ driver. Session có thể xác định database, access mode, bookmark và một số tùy chọn thực thi. Session không thread-safe, do đó không chia sẻ một session đang hoạt động giữa nhiều request hoặc nhiều luồng song song.
+The Java Driver creates sessions from the driver. A session can specify the database, access mode, bookmarks, and execution options. Sessions are not thread-safe, so never share an active session across multiple requests or concurrent threads.
 
-Mẫu sử dụng phổ biến là mở session trong phạm vi một thao tác, thực hiện công việc rồi đóng bằng `try-with-resources`:
+The standard pattern is opening a session for the scope of an operation, doing the work, and closing it with `try-with-resources`:
 
 ```java
 try (Session session = driver.session(
@@ -113,21 +113,21 @@ try (Session session = driver.session(
 }
 ```
 
-`try-with-resources` bảo đảm `Session.close()` được gọi cả khi câu truy vấn ném exception. Tên database trong ví dụ là `neo4j`; hãy thay bằng database mà ứng dụng được cấp quyền truy cập. Nếu dùng database mặc định, có thể bỏ cấu hình tên database tùy môi trường.
+`try-with-resources` guarantees `Session.close()` is called even if a query throws an exception. The database name in the example is `neo4j`; replace it with a database the application has permission to access. If using the default database, you can omit the database name setting depending on the environment.
 
-Session thường nhẹ hơn việc tự tạo driver, nhưng vẫn cần được đóng đúng lúc. Không giữ session trong field của singleton service, không lưu session vào cache và không truyền session qua ranh giới request. Nếu một tác vụ nền cần nhiều bước, hãy xác định phạm vi transaction phù hợp và tạo session cho tác vụ đó; không biến session thành tài nguyên dùng chung lâu dài.
+Creating a session is much lighter than creating a driver, yet sessions must still be closed promptly. Do not store a session in a singleton service field, cache a session, or pass a session across request boundaries. If a background task needs multiple steps, define an appropriate transaction boundary and create a session scoped to that task; never turn a session into a long-lived shared resource.
 
-### Session khác connection như thế nào?
+### How Does a Session Differ from a Connection?
 
-Một session có thể thực hiện nhiều transaction tuần tự. Trong quá trình đó, driver quản lý việc lấy và trả kết nối từ pool. Connection pool có thể phục vụ nhiều session theo thời gian, và một session không nên được hiểu là đang sở hữu riêng một socket cố định trong toàn bộ vòng đời.
+A single session can execute multiple sequential transactions. Along the way, the driver handles borrowing and returning connections from the pool. A connection pool serves many sessions over time, and a session should not be thought of as exclusively owning a fixed socket for its entire lifetime.
 
-Sự phân biệt này quan trọng khi xử lý tải đồng thời: tăng số session không có nghĩa là phải tạo cùng số driver hoặc mở cùng số kết nối vật lý. Số kết nối đang hoạt động bị chi phối bởi số thao tác đồng thời và giới hạn pool.
+This distinction matters under concurrent load: increasing the number of sessions does not mean creating the same number of drivers or opening the same number of physical connections. The number of active connections is governed by concurrent operations and pool limits.
 
-## 4. Transaction: xác định ranh giới nghiệp vụ
+## 4. Transaction: Defining Business Boundaries
 
-Transaction nhóm các câu lệnh cần được thực hiện như một đơn vị. Ví dụ, tạo một đánh giá phim có thể cần tạo node `Rating`, nối nó với `Viewer` và nối nó với `Movie`. Nếu một bước thất bại, ứng dụng thường muốn rollback toàn bộ thay đổi.
+A transaction groups statements that must execute as an atomic unit. For example, creating a movie rating may require creating a `Rating` node, linking it to a `Viewer`, and linking it to a `Movie`. If any step fails, the application usually wants all changes rolled back.
 
-Khi thao tác thông qua Spring Data Neo4j, hãy đặt ranh giới transaction ở tầng service bằng `@Transactional`:
+When working through Spring Data Neo4j, place transaction boundaries at the service layer with `@Transactional`:
 
 ```java
 @Service
@@ -155,21 +155,21 @@ public class RatingService {
 }
 ```
 
-Đây là ví dụ rút gọn; mapping liên kết của `Rating` và phần kiểm tra các node liên quan phụ thuộc mô hình miền của ứng dụng. `@Transactional` yêu cầu transaction manager của SDN điều phối transaction cho thao tác repository. Các lời gọi repository tham gia transaction đang hoạt động khi chúng dùng cùng cấu hình transaction và cùng hạ tầng driver.
+This is a concise example; association mappings on `Rating` and validation of related nodes depend on the application's domain model. `@Transactional` directs SDN's transaction manager to coordinate transactions for repository operations. Repository calls join the active transaction when they share the same transaction configuration and driver infrastructure.
 
-Trong ứng dụng Spring Boot có SDN, auto-configuration thường cung cấp transaction manager phù hợp khi driver đã được cấu hình. Với cấu hình thủ công, cần đăng ký `Neo4jTransactionManager` cho ứng dụng imperative. Ứng dụng reactive dùng cơ chế tương ứng `ReactiveNeo4jTransactionManager` và transaction context của Reactor.
+In a Spring Boot application with SDN, auto-configuration normally supplies the appropriate transaction manager once the driver is configured. With manual configuration, register `Neo4jTransactionManager` for imperative applications. Reactive applications use `ReactiveNeo4jTransactionManager` and Reactor's transaction context.
 
-Một số lưu ý khi dùng `@Transactional`:
+Key notes when using `@Transactional`:
 
-- Đặt annotation ở phương thức service đại diện cho một nghiệp vụ hoàn chỉnh, thay vì tạo transaction riêng cho từng câu lệnh nhỏ.
-- Trong mô hình proxy mặc định của Spring, lời gọi nội bộ từ một phương thức sang phương thức khác trong cùng object không đi qua proxy; không dựa vào self-invocation để mở transaction mới.
-- Transaction imperative thường gắn với luồng thực thi hiện tại. Khi chuyển công việc sang executor hoặc `@Async`, cần thiết kế transaction cho luồng công việc mới.
-- Không giữ transaction mở trong khi chờ người dùng, gọi dịch vụ ngoài lâu hoặc thực hiện công việc không liên quan đến cơ sở dữ liệu.
-- Với reactive stack, giữ chuỗi xử lý non-blocking và dùng transaction reactive; không gọi blocking API trong luồng reactive.
+- Place the annotation on a service method representing a complete business operation, rather than starting a separate transaction for each tiny statement.
+- Under Spring's default proxy model, internal calls from one method to another on the same object bypass the proxy; do not rely on self-invocation to start a new transaction.
+- Imperative transactions are typically bound to the current execution thread. When offloading work to an executor or `@Async`, design transaction handling for the new execution flow.
+- Do not keep transactions open while waiting on user input, slow external service calls, or non-database work.
+- With the reactive stack, keep processing non-blocking and use reactive transactions; do not call blocking APIs inside reactive flows.
 
-### Transaction thủ công với Java Driver
+### Manual Transactions with the Java Driver
 
-Khi cần dùng Driver API trực tiếp, có thể chọn `executeRead` hoặc `executeWrite`:
+When you need the Driver API directly, choose `executeRead` or `executeWrite`:
 
 ```java
 try (Session session = driver.session()) {
@@ -182,75 +182,75 @@ try (Session session = driver.session()) {
 }
 ```
 
-Các transaction function quản lý transaction và có thể thử lại khi gặp lỗi tạm thời mà driver xác định có thể phục hồi. Vì callback có thể được thực thi lại, không đặt side effect bên ngoài Neo4j vào callback, chẳng hạn gửi email, trừ khi thao tác đó được thiết kế idempotent hoặc được xử lý qua cơ chế phù hợp như outbox. Kết quả callback nên được tạo từ dữ liệu transaction.
+Transaction functions manage transaction lifecycles and can automatically retry on transient errors the driver deems recoverable. Because the callback may be retried, never place external side effects (outside Neo4j) inside the callback—such as sending emails—unless the action is idempotent or handled via an appropriate mechanism like an outbox. Callback return values should be derived from transaction data.
 
-Không mở transaction thủ công lồng bên trong một phương thức đã có `@Transactional` chỉ để thực hiện cùng nghiệp vụ. Chọn một cơ chế điều phối transaction nhất quán cho mỗi luồng công việc; nếu phải kết hợp nhiều API, cần hiểu rõ chúng có tham gia cùng transaction hay không.
+Do not open a manual transaction nested inside a method already annotated with `@Transactional` just to perform the same business operation. Pick one consistent transaction coordination mechanism per execution flow; if you must combine multiple APIs, verify whether they participate in the same transaction.
 
-## 5. Connection pool và các giới hạn quan trọng
+## 5. The Connection Pool and Key Limits
 
-Driver quản lý connection pool để tái sử dụng kết nối mạng. Khi một thao tác cần truy cập Neo4j, driver lấy một connection khả dụng; sau khi hoàn tất, connection được trả lại pool để thao tác khác dùng tiếp. Pool giúp tránh chi phí tạo kết nối mới liên tục và giới hạn mức sử dụng tài nguyên trên cả ứng dụng lẫn máy chủ.
+The Driver manages a connection pool to reuse network connections. When an operation needs to reach Neo4j, the driver borrows an available connection; once done, the connection returns to the pool for another operation. Pooling avoids the cost of repeatedly opening new connections and caps resource usage on both the application and the server.
 
-Các thiết lập thường cần xem xét:
+Settings commonly requiring review:
 
-| Thiết lập | Ý nghĩa | Cách lựa chọn |
+| Setting | Meaning | How to Choose |
 |---|---|---|
-| `maxConnectionPoolSize` | Số kết nối tối đa trong pool theo phạm vi driver/server address | Dựa trên tải đồng thời, giới hạn Neo4j và số instance ứng dụng |
-| `connectionAcquisitionTimeout` | Thời gian tối đa chờ lấy được connection | Đủ cho tải đỉnh hợp lý; timeout giúp phát hiện pool bão hòa |
-| `maxConnectionLifetime` | Tuổi thọ tối đa của connection trước khi được thay thế | Phù hợp với chính sách mạng, proxy và hạ tầng cơ sở dữ liệu |
-| `maxConnectionIdleTime` | Thời gian connection nhàn rỗi tối đa trước khi bị loại bỏ | Hữu ích khi hạ tầng đóng connection nhàn rỗi |
-| `connectionLivenessCheckTimeout` | Ngưỡng để kiểm tra connection nhàn rỗi còn hoạt động trước khi dùng lại | Cân bằng chi phí kiểm tra với độ ổn định mạng |
+| `maxConnectionPoolSize` | Maximum connections in the pool per driver/server address | Base on concurrent load, Neo4j limits, and number of app instances |
+| `connectionAcquisitionTimeout` | Maximum time to wait for a connection | Enough for reasonable peak load; timeouts surface pool saturation |
+| `maxConnectionLifetime` | Maximum lifetime of a connection before replacement | Align with network, proxy, and database infrastructure policies |
+| `maxConnectionIdleTime` | Maximum idle time before a connection is evicted | Useful when infrastructure drops idle connections |
+| `connectionLivenessCheckTimeout` | Threshold to test an idle connection before reusing it | Balance validation cost against network stability |
 
-Tên thuộc tính cấu hình có thể khác giữa Java Driver API và Spring Boot properties. Khi dùng Spring Boot, đặt giá trị theo namespace `spring.neo4j.pool`; khi tự tạo `Config`, dùng các phương thức builder tương ứng của phiên bản driver trong dự án.
+Configuration property names may differ between the Java Driver API and Spring Boot properties. When using Spring Boot, set values under the `spring.neo4j.pool` namespace; when building a `Config` object directly, use the builder methods of your project's driver version.
 
-Không nên đặt pool size thật lớn chỉ để tránh timeout. Nếu có nhiều instance ứng dụng, tổng số connection có thể xấp xỉ số instance nhân với giới hạn pool của mỗi instance. Ví dụ, 8 instance với giới hạn 50 connection có thể tạo ra nhu cầu tối đa khoảng 400 connection cho một địa chỉ máy chủ. Hãy đối chiếu với giới hạn máy chủ, tải thực tế và các ứng dụng khác dùng chung Neo4j.
+Avoid setting an enormous pool size merely to silence timeouts. With multiple application instances, total connections can approach the instance count multiplied by each instance's pool limit. For example, 8 instances with a limit of 50 connections can demand up to around 400 connections against a single server address. Check against server limits, real load, and other applications sharing Neo4j.
 
-### Nhận biết pool bị quá tải
+### Recognizing Pool Saturation
 
-Các dấu hiệu thường gặp gồm:
+Common symptoms include:
 
-- Request chờ lâu trước khi câu Cypher bắt đầu chạy.
-- Lỗi timeout khi lấy connection từ pool.
-- Số lượng thao tác đồng thời tăng nhưng throughput không tăng tương ứng.
-- Nhiều session hoặc transaction tồn tại quá lâu do ứng dụng không đóng tài nguyên hoặc truy vấn chạy chậm.
+- Requests wait a long time before Cypher statements begin executing.
+- Timeout errors when acquiring a connection from the pool.
+- Concurrency rises without a corresponding increase in throughput.
+- Many sessions or transactions stay open too long due to unclosed resources or slow queries.
 
-Khi gặp các dấu hiệu này, cần phân biệt thời gian chờ connection với thời gian thực thi Cypher. Kiểm tra session có được đóng, transaction có bị giữ mở, truy vấn có trả quá nhiều dữ liệu và số connection có phù hợp với tổng tải hay không. Tăng pool chỉ có ích nếu Neo4j và hạ tầng còn đủ năng lực xử lý.
+When these symptoms appear, distinguish connection acquisition wait time from Cypher execution time. Verify that sessions are closed, transactions are not held open, queries are not returning excessive data, and connection counts match total load. Increasing pool size only helps if Neo4j and underlying infrastructure still have spare capacity.
 
-## 6. Đóng tài nguyên đúng thời điểm
+## 6. Closing Resources at the Right Time
 
-Quy tắc đóng tài nguyên phụ thuộc vào đối tượng sở hữu nó:
+Resource closing rules depend on who owns the resource:
 
-| Tài nguyên | Ai sở hữu? | Khi nào đóng? |
+| Resource | Who Owns It? | When to Close? |
 |---|---|---|
-| `Driver` do Spring Boot auto-configure | Spring application context | Khi ứng dụng dừng hoặc context bị đóng |
-| `Driver` do ứng dụng khai báo bằng `@Bean` | Spring application context | Khai báo destroy method `close` hoặc cơ chế hủy bean tương đương |
-| `Session` tạo trực tiếp bằng `driver.session()` | Đoạn mã tạo session | Ngay sau khi hoàn tất; ưu tiên `try-with-resources` |
-| Transaction thủ công | Session / transaction function | Hoàn tất commit hoặc rollback trong phạm vi thao tác |
-| Repository, `Neo4jClient`, `Neo4jTemplate` do Spring tạo | Spring application context | Dùng lại như bean; không tự đóng sau mỗi lần gọi |
+| `Driver` auto-configured by Spring Boot | Spring application context | When the application stops or context closes |
+| `Driver` declared by the app via `@Bean` | Spring application context | Declare `destroyMethod = "close"` or equivalent bean destruction hook |
+| `Session` created directly via `driver.session()` | The code block creating the session | Immediately after completion; prefer `try-with-resources` |
+| Manual transaction | Session / transaction function | Commit or roll back within the operation scope |
+| Repository, `Neo4jClient`, `Neo4jTemplate` created by Spring | Spring application context | Reused as beans; never close after individual calls |
 
-Không gọi `driver.close()` sau mỗi request hoặc trong `finally` của từng service method. Việc đó sẽ đóng pool dùng chung và làm các request khác thất bại. Chỉ thành phần sở hữu driver ở cấp ứng dụng mới chịu trách nhiệm đóng nó, thường là Spring khi shutdown.
+Never call `driver.close()` after every request or inside a `finally` block of a service method. Doing so shuts down the shared pool and breaks other requests. Only the application-level owner of the driver is responsible for closing it—typically Spring on shutdown.
 
-Với session thủ công, nếu không dùng `try-with-resources`, phải gọi `close()` trong `finally`. Cần bảo đảm đường thoát do exception cũng đóng session. Đừng đóng driver khi vẫn còn service hoặc background worker có thể dùng nó.
+For manual sessions, if you cannot use `try-with-resources`, always call `close()` in a `finally` block. Ensure exception paths also close the session. Never close the driver while services or background workers might still use it.
 
-Khi ứng dụng nhận tín hiệu shutdown, Spring đóng application context và gọi lifecycle callback của các bean. Driver được đóng ở giai đoạn này để giải phóng connection pool và socket. Các tác vụ đang chạy cần có thời gian hoàn tất hợp lý trước khi context bị hủy; nếu hệ thống có job nền, cần phối hợp graceful shutdown của job executor với vòng đời datasource/driver.
+When the application receives a shutdown signal, Spring closes the application context and invokes bean lifecycle callbacks. The driver is closed at this stage to release the connection pool and sockets. In-flight tasks need reasonable time to finish before context teardown; if the system runs background jobs, coordinate graceful shutdown of job executors with the datasource/driver lifecycle.
 
-## 7. Chọn database, xác thực và bảo mật kết nối
+## 7. Database Selection, Authentication, and Connection Security
 
-Một driver có thể được dùng để tạo session làm việc với database cụ thể. Trong môi trường có nhiều database, hãy chỉ rõ database trong cấu hình session hoặc trong cấu hình SDN tương ứng để tránh phụ thuộc vào database mặc định.
+One driver can create sessions targeting specific databases. In multi-database environments, explicitly specify the database in session configuration or SDN configuration to avoid relying on the default database.
 
-Session cũng có thể được cấu hình access mode đọc hoặc ghi. Access mode là gợi ý định tuyến cho driver trong môi trường hỗ trợ routing; nó không thay thế quyền truy cập của tài khoản Neo4j và cũng không thay thế transaction semantics. Người dùng cơ sở dữ liệu vẫn cần được cấp đúng quyền.
+Sessions can also be configured with read or write access modes. Access mode is a routing hint to the driver in topologies supporting routing; it does not replace Neo4j account permissions or transaction semantics. Database users must still be granted appropriate privileges.
 
-Các nguyên tắc bảo mật kết nối:
+Connection security principles:
 
-- Dùng tài khoản ứng dụng có quyền tối thiểu cần thiết, tránh dùng tài khoản quản trị cho mọi service.
-- Lưu mật khẩu và token trong secret manager hoặc biến môi trường được bảo vệ.
-- Dùng URI TLS phù hợp khi kết nối qua mạng không tin cậy; quản lý trust chain và chứng chỉ đúng cách.
-- Không ghi password, token, thông tin xác thực hoặc dữ liệu nhạy cảm vào log.
-- Không vô hiệu hóa xác minh chứng chỉ chỉ để làm cho kết nối hoạt động trong môi trường triển khai.
-- Tách thông tin kết nối phát triển, kiểm thử và production; không để ứng dụng vô tình trỏ vào database production từ cấu hình local.
+- Use application accounts with least-privilege permissions rather than administrative accounts for every service.
+- Store passwords and tokens in a secret manager or protected environment variables.
+- Use appropriate TLS URIs over untrusted networks; manage trust chains and certificates properly.
+- Never log passwords, tokens, credentials, or sensitive data.
+- Never disable certificate verification just to make a connection work in a deployed environment.
+- Separate development, testing, and production connection details; never let local configuration accidentally point to a production database.
 
-## 8. Kiểm tra kết nối và xử lý lỗi
+## 8. Connectivity Checks and Troubleshooting
 
-Việc tạo đối tượng `Driver` không nhất thiết chứng minh máy chủ Neo4j đã truy cập được. Driver có thể được khởi tạo trước và chỉ mở kết nối khi có thao tác cần mạng. Nếu cần phát hiện cấu hình sai ngay khi khởi động, có thể chủ động gọi `verifyConnectivity()` trong bước health check hoặc startup phù hợp:
+Constructing a `Driver` object does not necessarily prove the Neo4j server is reachable. The Driver can initialize lazily and open network connections only when an operation requires the network. If you want to catch misconfiguration at startup, proactively call `verifyConnectivity()` in an appropriate health check or startup step:
 
 ```java
 @Component
@@ -269,55 +269,55 @@ public class Neo4jConnectivityCheck implements ApplicationRunner {
 }
 ```
 
-Đoạn mã minh họa một kiểm tra kết nối chủ động; ứng dụng có thể dùng health indicator thay vì tự kiểm tra trong `ApplicationRunner`. Cần quyết định chính sách khi Neo4j tạm thời chưa sẵn sàng: không cho ứng dụng khởi động, hay cho phép khởi động và báo trạng thái health chưa tốt. Không thực hiện kiểm tra kết nối quá dày trong từng request.
+This snippet illustrates an eager connectivity check; applications may instead rely on a health indicator rather than checking inside `ApplicationRunner`. Decide your policy when Neo4j is temporarily unavailable: fail startup or allow startup while reporting an unhealthy status. Avoid running connectivity checks excessively on every request.
 
-Một số lỗi thường gặp và hướng kiểm tra:
+Common errors and what to inspect:
 
-| Biểu hiện | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| Authentication failure | Sai username/password hoặc tài khoản bị khóa | Secret, user và quyền trên database |
-| Service unavailable / connection refused | Neo4j dừng, sai host/port hoặc mạng bị chặn | Trạng thái server, DNS, firewall và URI |
-| TLS handshake failure | Chứng chỉ hoặc trust configuration không phù hợp | URI scheme, certificate chain và trust settings |
-| Connection acquisition timeout | Pool cạn hoặc thao tác giữ connection quá lâu | Thời gian transaction, truy vấn chậm và pool sizing |
-| Transaction timeout / transient failure | Tải cao, xung đột ghi hoặc sự cố tạm thời | Log server, truy vấn, retry policy và idempotency |
-| Resource leak warning | Session không được đóng hoặc giữ quá lâu | Tìm nơi tạo session và bảo đảm đóng trên mọi nhánh |
+| Authentication failure | Incorrect username/password or locked account | Secrets, user, and database privileges |
+| Service unavailable / connection refused | Neo4j stopped, wrong host/port, or blocked network | Server status, DNS, firewall, and URI |
+| TLS handshake failure | Incompatible certificate or trust configuration | URI scheme, certificate chain, and trust settings |
+| Connection acquisition timeout | Pool exhausted or operations holding connections too long | Transaction duration, slow queries, and pool sizing |
+| Transaction timeout / transient failure | High load, write contention, or transient outage | Server logs, queries, retry policy, and idempotency |
+| Resource leak warning | Session not closed or held too long | Locate session creation sites and ensure closing on all paths |
 
-## 9. Những lỗi thiết kế vòng đời cần tránh
+## 9. Lifecycle Design Mistakes to Avoid
 
-| Cách làm sai | Hậu quả | Cách làm phù hợp |
+| Anti-Pattern | Consequence | Better Approach |
 |---|---|---|
-| Tạo `Driver` trong mỗi request | Tạo nhiều pool, tốn socket và tài nguyên | Dùng một driver bean được chia sẻ |
-| Giữ `Session` trong field của service singleton | Session bị chia sẻ đồng thời giữa nhiều luồng | Mở session ngắn hạn theo thao tác |
-| Không đóng session thủ công | Giữ tài nguyên và có thể làm pool thiếu connection | Dùng `try-with-resources` |
-| Đóng driver sau từng lần truy vấn | Làm hỏng kết nối của các request khác | Để Spring đóng driver khi shutdown |
-| Mở transaction quá rộng | Giữ connection lâu, tăng tranh chấp và độ trễ | Chọn ranh giới transaction theo nghiệp vụ |
-| Gọi API ngoài trong transaction callback có retry | Side effect có thể xảy ra nhiều lần | Tách side effect hoặc thiết kế idempotent/outbox |
-| Tăng pool mà không xem tổng số instance | Có thể làm quá tải Neo4j | Tính tổng connection và đo tải thực tế |
-| Trộn transaction Spring với transaction Driver thủ công | Khó đoán tính nhất quán và ranh giới commit | Dùng một cơ chế điều phối rõ ràng cho từng luồng |
+| Creating a `Driver` on every request | Spawns multiple pools, wastes sockets and resources | Use one shared driver bean |
+| Storing `Session` in a singleton service field | Session gets shared concurrently across threads | Open short-lived sessions per operation |
+| Not closing manual sessions | Leaks resources and can starve the pool | Use `try-with-resources` |
+| Closing the driver after every query | Breaks connections for other requests | Let Spring close the driver on shutdown |
+| Opening overly broad transactions | Holds connections long, increases contention and latency | Scope transaction boundaries to business units |
+| Calling external APIs inside a retryable transaction callback | Side effects may execute multiple times | Separate side effects or use idempotent/outbox designs |
+| Increasing pool size without checking total instances | Can overload Neo4j | Calculate total connections and measure actual load |
+| Mixing Spring transactions with manual Driver transactions | Unpredictable consistency and commit boundaries | Use one clear coordination mechanism per flow |
 
-## 10. Checklist vận hành
+## 10. Operational Checklist
 
-Trước khi triển khai, hãy kiểm tra các câu hỏi sau:
+Before deploying, review the following questions:
 
-1. Ứng dụng chỉ có một driver bean dùng chung cho cụm Neo4j cần kết nối hay chưa?
-2. Driver được Spring quản lý và có lifecycle đóng rõ ràng hay chưa?
-3. Mọi session tạo trực tiếp có được đóng ngay cả khi phát sinh exception hay chưa?
-4. Session có bị chia sẻ qua nhiều luồng hoặc lưu trong singleton service hay không?
-5. Transaction có bao trọn nghiệp vụ cần tính nguyên tử và kết thúc nhanh hay không?
-6. Cấu hình pool có phù hợp với số instance, tải đồng thời và giới hạn Neo4j hay không?
-7. URI, TLS, secret và quyền database có phù hợp với môi trường triển khai hay không?
-8. Health check có phát hiện được lỗi kết nối mà không tạo tải kiểm tra quá mức hay không?
-9. Log và metric có đủ thông tin phân biệt lỗi mạng, lỗi xác thực, pool timeout và truy vấn chậm hay không?
+1. Does the application have only one shared driver bean for the target Neo4j cluster?
+2. Is the Driver managed by Spring with a clear shutdown lifecycle?
+3. Is every directly created session guaranteed to close even when an exception occurs?
+4. Are any sessions shared across threads or stored in singleton services?
+5. Do transactions wrap atomic business units and finish quickly?
+6. Is pool sizing aligned with instance count, concurrent load, and Neo4j limits?
+7. Do URI, TLS, secrets, and database permissions match the target deployment environment?
+8. Do health checks detect connectivity failures without creating excessive probe load?
+9. Do logs and metrics provide enough signal to distinguish network errors, auth failures, pool timeouts, and slow queries?
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-1. Vì sao `Driver` nên là bean dùng chung trong khi `Session` nên có vòng đời ngắn?
-2. `Session` có phải là một kết nối TCP cố định không? Connection pool tham gia vào quá trình nào?
-3. Điều gì có thể xảy ra nếu một session được chia sẻ giữa hai request đồng thời?
-4. Vì sao `try-with-resources` phù hợp khi tạo session trực tiếp bằng Java Driver?
-5. Khi dùng repository trong service có `@Transactional`, thành phần nào điều phối transaction?
-6. Vì sao không nên gọi `driver.close()` sau mỗi lần gọi repository?
-7. Những thông số nào ảnh hưởng tới khả năng cấp phát connection khi tải tăng?
-8. Vì sao callback của `executeWrite` cần tránh side effect bên ngoài có thể lặp lại?
+1. Why should `Driver` be a shared bean while `Session` should be short-lived?
+2. Is a `Session` a fixed TCP connection? Where does the connection pool fit in?
+3. What can happen if a single session is shared between two concurrent requests?
+4. Why is `try-with-resources` well suited when creating a session directly with the Java Driver?
+5. When using a repository in a `@Transactional` service, which component coordinates the transaction?
+6. Why should you never call `driver.close()` after each repository call?
+7. Which parameters affect connection allocation capacity as load grows?
+8. Why should `executeWrite` callbacks avoid external side effects that could repeat?
 
-Khi nắm được các vòng đời này, người học có thể cấu hình kết nối Neo4j trong Spring Boot, xác định đúng ranh giới transaction, quản lý session thủ công an toàn và điều chỉnh connection pool dựa trên tải thực tế của ứng dụng Spring Data Neo4j.
+Once you master these lifecycles, you can configure Neo4j connectivity in Spring Boot, define proper transaction boundaries, manage manual sessions safely, and size connection pools based on the real workload of your Spring Data Neo4j application.

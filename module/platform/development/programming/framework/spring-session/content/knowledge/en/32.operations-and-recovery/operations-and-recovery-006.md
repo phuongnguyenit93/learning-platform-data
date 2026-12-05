@@ -1,114 +1,114 @@
-# Chính sách bộ nhớ Redis, eviction và rủi ro mất phiên đang hoạt động
+# Redis Memory Policies, Eviction, and the Risk of Losing Active Sessions
 
-Spring Session dùng Redis để lưu session bên ngoài JVM, nhờ đó nhiều instance ứng dụng có thể đọc cùng trạng thái phiên. Tuy nhiên, Redis vẫn là một kho dữ liệu có giới hạn bộ nhớ. Khi bộ nhớ đạt ngưỡng `maxmemory`, Redis áp dụng eviction policy để quyết định có xóa key hiện có hay từ chối lệnh ghi mới. Nếu policy cho phép eviction trên key session, một phiên vẫn còn thời hạn có thể biến mất trước khi người dùng đăng xuất hoặc hết idle timeout.
+Spring Session uses Redis to store sessions outside the JVM so multiple application instances can read the same session state. However, Redis remains a memory-bounded datastore. When memory reaches `maxmemory`, Redis applies an eviction policy to decide whether to delete existing keys or reject new writes. If the policy allows eviction of session keys, an unexpired session can vanish before the user logs out or hits the idle timeout.
 
-Eviction cần được phân biệt với expiration. Expiration là việc key hết TTL theo chính sách vòng đời session; eviction là việc Redis loại key để giải phóng bộ nhớ khi vượt giới hạn. Một session bị eviction có thể làm người dùng bị đăng xuất đột ngột, mất trạng thái giỏ hàng hoặc phải xác thực lại. Với ứng dụng coi session là trạng thái xác thực, chọn memory policy là quyết định về độ sẵn sàng và tính toàn vẹn của phiên, không chỉ là tối ưu cache.
+Eviction must be distinguished from expiration. Expiration occurs when a key reaches its TTL according to the session lifecycle policy; eviction occurs when Redis removes keys to reclaim memory upon hitting limits. An evicted session can log users out abruptly, lose shopping cart state, or force re-authentication. For applications treating sessions as authentication state, choosing a memory policy is a decision about session availability and integrity, not merely cache optimization.
 
-## 1. Redis memory policy ảnh hưởng đến Spring Session như thế nào?
+## 1. How Do Redis Memory Policies Affect Spring Session?
 
-Mỗi node ứng dụng Spring Session kết nối đến Redis dùng chung. Repository lưu session metadata và attribute thành một hoặc nhiều key/structure. Khi Redis hết headroom, policy quyết định key nào có thể bị loại hoặc lệnh ghi nào bị từ chối.
+Every Spring Session application node connects to the shared Redis deployment. The repository stores session metadata and attributes across one or more keys/structures. When Redis runs out of headroom, the policy decides which keys may be removed or which writes are rejected.
 
 ```mermaid
 flowchart TD
-    A[HTTP request có session cookie] --> B[Spring Session repository]
+    A[HTTP request with session cookie] --> B[Spring Session repository]
     B --> C[Redis session keys]
-    C --> D{Redis memory vượt maxmemory?}
-    D -->|Chưa| E[Đọc / ghi session bình thường]
-    D -->|Có| F{maxmemory-policy}
-    F -->|noeviction| G[Từ chối lệnh cần cấp phát thêm bộ nhớ]
-    F -->|allkeys-*| H[Có thể xóa key session đang hoạt động]
-    F -->|volatile-*| I[Chọn trong các key có TTL]
-    H --> J[Session có thể mất trước khi hết hạn]
+    C --> D{Redis memory exceeds maxmemory?}
+    D -->|No| E[Read / write session normally]
+    D -->|Yes| F{maxmemory-policy}
+    F -->|noeviction| G[Reject commands needing more memory]
+    F -->|allkeys-*| H[May delete active session keys]
+    F -->|volatile-*| I[Selects from keys with TTL]
+    H --> J[Session may be lost before expiration]
     I --> J
-    G --> K[Request save có thể lỗi]
+    G --> K[Save request may fail]
 ```
 
-Redis không hiểu ý nghĩa nghiệp vụ của key. Nếu key chứa session ID, cart state hoặc cache, Redis chỉ áp dụng policy theo tập key và tiêu chí như LRU/LFU/TTL. Namespace `spring:session` giúp phân biệt key ở mức tên, nhưng không tự tạo một vùng bộ nhớ được bảo vệ khỏi eviction.
+Redis does not understand the business meaning of keys. Whether a key holds a session ID, cart state, or cache entry, Redis applies the policy solely by key set and criteria such as LRU/LFU/TTL. The `spring:session` namespace separates keys by name, but it does not create a memory region shielded from eviction.
 
-## 2. Phân biệt expiration và eviction
+## 2. Distinguishing Expiration and Eviction
 
-Hai cơ chế có mục đích khác nhau:
+The two mechanisms serve different purposes:
 
-| Cơ chế | Điều kiện xảy ra | Mục đích | Tác động đến session |
+| Mechanism | Trigger condition | Purpose | Impact on session |
 |---|---|---|---|
-| Expiration/TTL | Key đã đến thời điểm hết hạn | Kết thúc dữ liệu theo vòng đời đã đặt | Session hết idle timeout hoặc key phụ hết hạn |
-| Eviction | Redis cần giải phóng bộ nhớ theo `maxmemory` policy | Giữ Redis trong giới hạn bộ nhớ | Session còn hạn vẫn có thể bị xóa nếu key đủ điều kiện |
-| Explicit delete | Ứng dụng gọi logout/invalidate hoặc quản trị thu hồi | Thu hồi session có chủ đích | Session bị xóa theo yêu cầu nghiệp vụ |
+| Expiration/TTL | Key has reached its expiration time | End data per configured lifecycle | Session hits idle timeout or auxiliary key expires |
+| Eviction | Redis needs to free memory per `maxmemory` policy | Keep Redis within memory limits | Unexpired session may still be deleted if key qualifies |
+| Explicit delete | App calls logout/invalidate or admin revokes | Intentional session revocation | Session deleted per business request |
 
-Ví dụ: session được cấu hình idle timeout 30 phút và người dùng vừa hoạt động cách đây 2 phút. Nếu Redis dùng `allkeys-lru`, key session vẫn có thể bị chọn eviction khi Redis cần bộ nhớ, dù TTL còn gần 28 phút. Đây không phải session expiration theo chính sách của ứng dụng.
+For example: a session has a 30-minute idle timeout and the user was active 2 minutes ago. If Redis uses `allkeys-lru`, the session key can still be chosen for eviction when Redis needs memory, even with nearly 28 minutes of TTL left. This is not session expiration under the application's policy.
 
-Ngược lại, nếu session hết TTL, Redis có thể loại key khi truy cập hoặc qua cơ chế expiration nền. Việc xóa vật lý có thể không xảy ra đúng một thời điểm tuyệt đối; repository vẫn cần kiểm tra trạng thái hết hạn theo semantics của Spring Session.
+Conversely, when a session reaches TTL, Redis may remove the key on access or via background expiration. Physical deletion may not happen at an exact instant; the repository still needs to verify expiration state per Spring Session semantics.
 
-Không dùng metric `expired_keys` để kết luận có eviction hay không. `expired_keys` và `evicted_keys` phản ánh hai nhóm sự kiện khác nhau; cần theo dõi riêng.
+Do not use `expired_keys` to conclude whether eviction is occurring. `expired_keys` and `evicted_keys` reflect two distinct event categories and must be monitored separately.
 
-## 3. Các nhóm `maxmemory-policy`
+## 3. `maxmemory-policy` Categories
 
-Redis có các nhóm policy phổ biến:
+Redis offers common policy groups:
 
-| Policy | Tập key có thể bị loại | Tiêu chí |
+| Policy | Eligible key set | Criteria |
 |---|---|---|
-| `noeviction` | Không loại key để giải phóng bộ nhớ | Lệnh cần thêm bộ nhớ có thể nhận lỗi OOM |
-| `allkeys-lru` | Mọi key | Ước lượng least recently used |
-| `allkeys-lfu` | Mọi key | Ước lượng least frequently used |
-| `allkeys-random` | Mọi key | Chọn ngẫu nhiên |
-| `volatile-lru` | Key có expiration/TTL | Ước lượng ít được dùng gần đây |
-| `volatile-lfu` | Key có expiration/TTL | Ước lượng tần suất truy cập thấp |
-| `volatile-random` | Key có expiration/TTL | Chọn ngẫu nhiên trong tập đủ điều kiện |
-| `volatile-ttl` | Key có expiration/TTL | Ưu tiên key còn TTL ngắn hơn |
+| `noeviction` | Evicts no keys to free memory | Commands needing more memory may receive OOM errors |
+| `allkeys-lru` | All keys | Approximate least recently used |
+| `allkeys-lfu` | All keys | Approximate least frequently used |
+| `allkeys-random` | All keys | Random selection |
+| `volatile-lru` | Keys with expiration/TTL | Approximate least recently used |
+| `volatile-lfu` | Keys with expiration/TTL | Approximate low access frequency |
+| `volatile-random` | Keys with expiration/TTL | Random selection among eligible keys |
+| `volatile-ttl` | Keys with expiration/TTL | Prefers keys with shorter remaining TTL |
 
-Redis dùng thuật toán xấp xỉ cho một số policy như LRU/LFU; không nên coi kết quả như thứ tự chính xác toàn bộ key. Các phiên bản Redis có thể có khác biệt nhỏ về cấu hình và metric, nên kiểm tra tài liệu của phiên bản triển khai.
+Redis uses approximation algorithms for policies such as LRU/LFU; do not treat selection as an exact global ordering across all keys. Redis versions can have minor configuration and metric differences, so check documentation for your deployed version.
 
 ### `noeviction`
 
-Khi đạt `maxmemory`, Redis không xóa key hiện có để lấy chỗ. Các thao tác đọc và lệnh không cần thêm bộ nhớ vẫn có thể hoạt động; lệnh cần cấp phát thêm có thể thất bại với lỗi OOM. Với session store, ưu điểm là Redis không tự chọn xóa một session đang hoạt động chỉ để nhận thêm dữ liệu cache khác.
+When `maxmemory` is reached, Redis does not delete existing keys to make room. Reads and commands requiring no extra memory can still succeed; commands requiring memory allocation may fail with OOM errors. For a session store, the benefit is that Redis will not unilaterally delete an active session just to accept new cache entries.
 
-Đổi lại, khi bộ nhớ đầy, việc tạo session mới hoặc lưu thay đổi có thể thất bại. Ứng dụng cần xử lý lỗi repository rõ ràng, cảnh báo sớm và có quy trình tăng capacity hoặc giải phóng dữ liệu an toàn. `noeviction` không làm Redis có thêm bộ nhớ; nó chuyển rủi ro từ mất ngẫu nhiên session hiện có sang lỗi ghi mới khi chạm giới hạn.
+In return, when memory is full, creating new sessions or saving changes can fail. The application needs clean repository error handling, early alerts, and a procedure to add capacity or safely free space. `noeviction` does not give Redis more memory; it shifts the risk from silent random loss of existing sessions to write errors upon hitting limits.
 
-### `allkeys-lru` và `allkeys-lfu`
+### `allkeys-lru` and `allkeys-lfu`
 
-Các policy này có thể xóa bất kỳ key nào, kể cả key session đang có TTL. Nếu Redis dùng chung cho cache và session, một session ít được truy cập gần đây có thể bị loại để nhường bộ nhớ cho cache nóng. `allkeys-lfu` cũng không hiểu session còn đang xác thực; một phiên ít request có thể bị coi là ít phổ biến.
+These policies can delete any key, including session keys carrying a TTL. If Redis is shared between cache and sessions, a less recently accessed session may be evicted to make room for hot cache entries. `allkeys-lfu` also does not know a session is still authenticated; a session with fewer requests can appear infrequently used.
 
-Không nên dùng `allkeys-lru`, `allkeys-lfu` hoặc `allkeys-random` cho một Redis instance mà dữ liệu session phải được giữ đến khi hết hạn hoặc bị thu hồi có chủ đích.
+Do not use `allkeys-lru`, `allkeys-lfu`, or `allkeys-random` for a Redis instance where session data must be retained until expiration or explicit revocation.
 
-### Nhóm `volatile-*`
+### The `volatile-*` Group
 
-Các policy `volatile-*` chỉ chọn key có expiration/TTL. Điều này không tự động khiến chúng an toàn cho session: session key thường có TTL chính là đối tượng có thể bị loại. `volatile-ttl` có thể ưu tiên key sắp hết hạn, nhưng key đó vẫn có thể đại diện cho người dùng đang hoạt động. `volatile-lru` và `volatile-lfu` cũng có thể xóa session có tần suất truy cập thấp.
+`volatile-*` policies only select keys with an expiration/TTL. That does not automatically make them safe for sessions: session keys typically carry a TTL and are therefore directly eligible for eviction. `volatile-ttl` prioritizes keys expiring sooner, yet those keys may still belong to active users. `volatile-lru` and `volatile-lfu` can also evict low-frequency active sessions.
 
-Ngoài ra, không phải mọi key liên quan đến repository đều nhất thiết có cùng TTL hoặc cùng cấu trúc. Nếu một số key/index không có expiration, chúng không nằm trong tập ứng viên của `volatile-*`, nhưng session data có TTL vẫn có thể bị loại. Cần hiểu key layout của đúng Spring Session repository/version trước khi dựa vào policy này.
+Furthermore, not every repository-related key necessarily shares the same TTL or structure. If certain index/auxiliary keys lack expirations, they fall outside `volatile-*` candidates while session data with TTL can still be evicted. Understand the exact Spring Session repository/version key layout before relying on these policies.
 
-## 4. Vì sao eviction có thể làm mất session đang hoạt động?
+## 4. Why Can Eviction Lose Active Sessions?
 
-Spring Session lưu dữ liệu phiên trong Redis, còn trình duyệt giữ session ID trong cookie. Khi key chứa session bị eviction:
+Spring Session keeps session data in Redis while the browser keeps the session ID in a cookie. When the session key is evicted:
 
-1. Trình duyệt vẫn gửi cookie có session ID cũ.
-2. Ứng dụng gọi repository để tìm session theo ID.
-3. Redis không còn dữ liệu session tương ứng.
-4. Spring Session không thể khôi phục `SecurityContext` và các attribute cũ.
-5. Request có thể được xem như không có session hợp lệ; ứng dụng có thể yêu cầu đăng nhập lại hoặc tạo session mới theo luồng.
+1. The browser still sends the cookie containing the old session ID.
+2. The application calls the repository to look up the session by ID.
+3. Redis no longer holds the corresponding session data.
+4. Spring Session cannot restore the `SecurityContext` or prior attributes.
+5. The request may be treated as having no valid session; the application may require re-login or create a new session per flow.
 
-Hậu quả phụ thuộc loại dữ liệu:
+Consequences depend on data type:
 
-- Người dùng bị đăng xuất ngoài dự kiến.
-- Giỏ hàng hoặc tiến trình checkout lưu trong session bị mất.
-- Flash attribute hoặc saved request biến mất.
-- CSRF state gắn với session không còn khớp.
-- Các ứng dụng chia sẻ session có thể đồng thời mất trạng thái.
-- Support khó điều tra nếu chỉ thấy session not-found mà không theo dõi `evicted_keys`.
+- Users are logged out unexpectedly.
+- Shopping carts or checkout progress stored in the session are lost.
+- Flash attributes or saved requests disappear.
+- Session-bound CSRF state no longer matches.
+- Applications sharing sessions may lose state simultaneously.
+- Support struggles to diagnose if they see only session not-found without tracking `evicted_keys`.
 
-Nếu dữ liệu nghiệp vụ quan trọng chỉ tồn tại trong session, eviction có thể gây mất dữ liệu thực tế. Session nên chứa trạng thái ngắn hạn có thể tái tạo hoặc khôi phục; đơn hàng, thanh toán, số dư và dữ liệu chuẩn phải được lưu trong kho nghiệp vụ có độ bền phù hợp.
+If critical business data exists solely in the session, eviction causes real data loss. Sessions should hold short-lived state that can be recreated or recovered; orders, payments, balances, and authoritative records must live in a business store with suitable durability.
 
-## 5. Khuyến nghị policy cho Redis chuyên dùng lưu session
+## 5. Policy Recommendations for Dedicated Session Redis
 
-Với Redis được dành riêng cho Spring Session, lựa chọn thường an toàn hơn là `noeviction` cùng capacity planning và cảnh báo đủ sớm. Cấu hình minh họa:
+For Redis dedicated to Spring Session, the generally safer choice is `noeviction` paired with capacity planning and early alerting. Illustrative configuration:
 
 ```text
 maxmemory 4gb
 maxmemory-policy noeviction
 ```
 
-Con số 4 GB chỉ là ví dụ; cần dựa trên số session đồng thời, kích thước session, replication, overhead, buffer và giới hạn hạ tầng. `maxmemory` không nên được đặt bằng toàn bộ RAM của máy/container vì Redis còn cần bộ nhớ cho overhead và hệ điều hành.
+The 4 GB figure is only an example; base sizing on concurrent sessions, session size, replication, overhead, buffers, and infrastructure limits. `maxmemory` must not be set to 100% of host/container RAM because Redis also needs memory for overhead and the operating system.
 
-Một cấu hình Spring Boot có thể đặt timeout và namespace:
+A Spring Boot configuration can set timeout and namespace:
 
 ```yaml
 spring:
@@ -119,84 +119,84 @@ spring:
       namespace: spring:session:production
 ```
 
-Đây là ví dụ property ở mức ứng dụng; memory policy được cấu hình ở Redis server hoặc dịch vụ Redis quản lý, không phải thuộc tính của Spring Session. Tên property và auto-configuration phụ thuộc phiên bản Spring Boot. Không nhầm `spring.session.timeout` với Redis `maxmemory` hoặc eviction policy.
+This is an application-level property example; memory policy is configured on the Redis server or managed Redis service, not as a Spring Session property. Property names and auto-configuration depend on the Spring Boot version. Do not confuse `spring.session.timeout` with Redis `maxmemory` or eviction policies.
 
-### Tách Redis session khỏi Redis cache
+### Separating Session Redis from Cache Redis
 
-Nếu cache cần eviction để tự cân bằng bộ nhớ, còn session cần giữ ổn định đến TTL/revoke, nên tách chúng thành các Redis deployment/cluster riêng. Dùng hai logical database hoặc hai key prefix trong cùng Redis process không tạo cách ly memory policy; một nhóm key vẫn có thể gây áp lực lên nhóm còn lại.
+If cache needs eviction to self-balance memory while sessions must persist until TTL/revocation, separate them into distinct Redis deployments/clusters. Using two logical databases or two key prefixes in the same Redis process provides no memory-policy isolation; one key group can still put pressure on the other.
 
-Tách riêng giúp:
+Separating them allows:
 
-- Chọn `noeviction` cho session và policy cache phù hợp cho cache.
-- Đặt quota/capacity và cảnh báo độc lập.
-- Tránh cache miss storm làm session store đầy.
-- Phân quyền, backup, maintenance và scaling riêng.
-- Giới hạn phạm vi sự cố khi cache bị tăng đột biến.
+- Choosing `noeviction` for sessions and a cache-appropriate policy for caches.
+- Setting independent quotas/capacities and alerts.
+- Preventing a cache-miss storm from filling the session store.
+- Independent permissions, backups, maintenance, and scaling.
+- Containing blast radius when cache usage spikes.
 
-Nếu không thể tách, cần tính tổng memory footprint và chọn policy theo loại dữ liệu có yêu cầu nghiêm ngặt nhất. Không mặc định `volatile-*` sẽ bảo vệ session chỉ vì cache key có TTL.
+If separation is impossible, calculate the combined memory footprint and select a policy meeting the strictest data requirement. Never assume `volatile-*` protects sessions merely because cache keys also have TTLs.
 
-## 6. Capacity planning cho session store
+## 6. Capacity Planning for the Session Store
 
-Ước lượng bộ nhớ cần dựa trên session hoạt động và kích thước payload thực tế:
+Memory estimates must be based on active sessions and real payload sizes:
 
 \[
 M_{sessions} \approx N_{active} \times S_{avg} \times F_{overhead}
 \]
 
-Trong đó:
+Where:
 
-- `N_active`: số session đồng thời ở thời điểm peak.
-- `S_avg`: kích thước dữ liệu session trung bình sau serialization.
-- `F_overhead`: hệ số tính thêm key/object metadata, allocator, index và cấu trúc Redis.
+- `N_active`: peak concurrent active sessions.
+- `S_avg`: average serialized session data size.
+- `F_overhead`: factor accounting for key/object metadata, allocator, indexes, and Redis structures.
 
-Sau đó cộng headroom cho tăng trưởng, replication/client buffers và vận hành:
+Then add headroom for growth, replication/client buffers, and operations:
 
 \[
 M_{planned} = M_{sessions} + M_{growth} + M_{replication} + M_{buffer} + M_{headroom}
 \]
 
-Đây là mô hình ước lượng. Redis memory overhead không thể suy ra chính xác chỉ từ kích thước JSON/serialized payload; đo `MEMORY USAGE`, `INFO memory` và dữ liệu thực tế trong môi trường tương tự production.
+This is an estimation model. Redis memory overhead cannot be deduced accurately from JSON/serialized payload size alone; measure `MEMORY USAGE`, `INFO memory`, and real data in a production-like environment.
 
-Ví dụ minh họa: 300.000 session hoạt động, mỗi session trung bình 3 KB payload. Payload thô khoảng 900 MB. Nếu tính thêm overhead key/structure, index và headroom, bộ nhớ cần thiết có thể cao hơn đáng kể. Không đặt `maxmemory=900MB` chỉ vì phép nhân payload cho ra 900 MB.
+Illustrative example: 300,000 active sessions averaging 3 KB payload each. Raw payload is about 900 MB. Including key/structure overhead, indexes, and headroom, required memory can be substantially higher. Never set `maxmemory=900MB` simply because multiplying payload sizes yielded 900 MB.
 
-### Dùng phân vị, không chỉ trung bình
+### Use Percentiles, Not Just Averages
 
-Một số session có thể lớn hơn nhiều do cart hoặc workflow. Đo p50/p95/p99 session size và số attribute. Capacity planning cần xem peak session count, burst login sau outage, campaign hoặc đầu giờ làm việc. Một đợt nhiều người đăng nhập lại cùng lúc có thể làm số session và write rate tăng đột biến.
+Some sessions can be much larger due to carts or workflows. Measure p50/p95/p99 session sizes and attribute counts. Capacity planning must consider peak session counts, post-outage login bursts, campaigns, and start-of-workday spikes. Many users re-logging in concurrently can cause session counts and write rates to spike sharply.
 
-## 7. Các thành phần bộ nhớ ngoài payload session
+## 7. Memory Components Beyond Session Payloads
 
-Redis process cần bộ nhớ cho nhiều thành phần:
+The Redis process consumes memory for multiple components:
 
-- Key và object metadata.
-- Hash/list/set hoặc cấu trúc index do repository tạo.
-- Allocator fragmentation và overhead nội bộ.
+- Key and object metadata.
+- Hash/list/set or index structures created by the repository.
+- Allocator fragmentation and internal overhead.
 - Client output/input buffers.
-- Replication backlog và buffers.
-- AOF rewrite hoặc RDB snapshot overhead tùy cấu hình/version.
-- Temporary memory cho lệnh lớn, fork và copy-on-write trong một số hoạt động persistence.
-- Bộ nhớ hệ điều hành/container và tiến trình phụ trợ.
+- Replication backlog and buffers.
+- AOF rewrite or RDB snapshot overhead depending on config/version.
+- Temporary memory for large commands, forks, and copy-on-write during persistence operations.
+- Operating system/container memory and sidecar/auxiliary processes.
 
-`maxmemory` là ngưỡng Redis dùng cho memory management, không phải tổng cam kết RAM mà container có thể sử dụng. Các vùng bộ nhớ được tính hoặc loại khỏi eviction accounting có thể khác theo phiên bản Redis. Cần quan sát cả `used_memory`, `used_memory_rss`, `mem_not_counted_for_evict` nếu có, memory fragmentation và cgroup/container memory.
+`maxmemory` is the threshold Redis uses for memory management, not the total RAM limit the container can consume. Regions counted toward or excluded from eviction accounting can differ across Redis versions. Observe `used_memory`, `used_memory_rss`, `mem_not_counted_for_evict` where available, memory fragmentation, and cgroup/container memory.
 
-Đặt giới hạn container đúng với tổng footprint dự kiến. Nếu Redis bị hệ điều hành OOM-kill trước khi policy nội bộ hoạt động, mọi session trên instance đó có thể mất khả năng truy cập hoặc cần failover.
+Size container limits for the full expected footprint. If the OS OOM-kills Redis before internal policies act, every session on that instance becomes inaccessible or triggers failover.
 
-## 8. Theo dõi `evicted_keys` và các chỉ số memory
+## 8. Tracking `evicted_keys` and Memory Metrics
 
-Các chỉ số nên thu thập liên tục:
+Metrics to collect continuously:
 
-| Chỉ số | Ý nghĩa | Cách dùng |
+| Metric | Meaning | How to use |
 |---|---|---|
-| `used_memory` | Bộ nhớ Redis đang tính toán sử dụng | So với `maxmemory` và xu hướng tăng |
-| `used_memory_peak` | Mức sử dụng cao nhất kể từ lần reset | Nhận biết peak đã xảy ra |
-| `used_memory_rss` | Bộ nhớ resident mà hệ điều hành thấy | Phát hiện fragmentation và áp lực RAM thực |
-| `mem_fragmentation_ratio` | Tỷ lệ RSS so với logical memory theo định nghĩa Redis | Theo dõi phân mảnh; không diễn giải đơn độc |
-| `evicted_keys` | Tổng số key đã bị eviction | Theo dõi delta/rate; session store kỳ vọng không tăng |
-| `expired_keys` | Tổng số key hết hạn được Redis xử lý | Phân biệt TTL với eviction |
-| `keyspace_hits` / `keyspace_misses` | Thống kê hit/miss của keyspace | Kết hợp với repository behavior, không đồng nhất mọi miss là session eviction |
-| OOM/write errors | Lệnh ghi thất bại do giới hạn memory | Cảnh báo session save/create không thành công |
-| Connected clients/buffers | Tài nguyên client và buffer | Phát hiện tăng kết nối hoặc buffer bất thường |
+| `used_memory` | Memory accounted for by Redis | Compare against `maxmemory` and watch growth trend |
+| `used_memory_peak` | Peak usage since last reset | Recognize historical peaks |
+| `used_memory_rss` | Resident memory seen by the OS | Detect fragmentation and real RAM pressure |
+| `mem_fragmentation_ratio` | Ratio of RSS to logical memory per Redis definition | Track fragmentation; do not interpret in isolation |
+| `evicted_keys` | Total keys evicted | Track delta/rate; expected not to rise in a session store |
+| `expired_keys` | Total expired keys processed by Redis | Distinguish TTL from eviction |
+| `keyspace_hits` / `keyspace_misses` | Keyspace hit/miss counters | Correlate with repository behavior; do not equate all misses with session eviction |
+| OOM/write errors | Writes rejected due to memory limits | Alert on failed session saves/creates |
+| Connected clients/buffers | Client and buffer resources | Detect anomalous connection or buffer growth |
 
-Lấy thông tin cơ bản:
+Retrieve baseline info:
 
 ```bash
 redis-cli INFO memory
@@ -205,385 +205,385 @@ redis-cli CONFIG GET maxmemory
 redis-cli CONFIG GET maxmemory-policy
 ```
 
-Trong production, dùng exporter/monitoring thay vì gọi lệnh thủ công liên tục. Một số dịch vụ managed Redis giới hạn `CONFIG GET`; dùng control plane và metrics do nhà cung cấp cung cấp.
+In production, use exporters/monitoring rather than polling manual commands continuously. Some managed Redis services restrict `CONFIG GET`; use the provider's control plane and exposed metrics.
 
-`evicted_keys` thường là counter tích lũy. Cần theo dõi tốc độ tăng trong khoảng thời gian, không chỉ giá trị tổng từ khi Redis khởi động. Nếu counter tăng trong session store, điều tra ngay policy và key nào đủ điều kiện; không chờ người dùng báo bị logout.
+`evicted_keys` is typically a cumulative counter. Track its rate of increase over time, not just the lifetime total since Redis started. If the counter rises in a session store, immediately investigate the policy and eligible keys; do not wait for users to report logouts.
 
-## 9. Cảnh báo và ngưỡng vận hành
+## 9. Alerts and Operational Thresholds
 
-Không có một ngưỡng phần trăm RAM phù hợp cho mọi Redis. Xác định cảnh báo theo capacity, tốc độ tăng và thời gian còn lại trước khi chạm giới hạn.
+No single RAM percentage threshold fits every Redis deployment. Define alerts based on capacity, growth rate, and time remaining before hitting limits.
 
-Các cảnh báo nên có:
+Recommended alerts:
 
-- `used_memory / maxmemory` vượt warning/critical threshold do SLO và tốc độ tăng quyết định.
-- `evicted_keys` tăng trong session deployment.
-- OOM/write errors xuất hiện.
-- RSS hoặc container memory tiến gần limit.
-- Memory growth bất thường so với active session count.
-- Session save latency và repository error rate tăng.
-- Session not-found/reauthentication tăng bất thường.
-- Replication lag, failover hoặc persistence backlog vượt ngưỡng.
+- `used_memory / maxmemory` exceeding warning/critical thresholds determined by SLOs and growth rates.
+- `evicted_keys` increasing in the session deployment.
+- OOM/write errors appearing.
+- RSS or container memory approaching limits.
+- Abnormal memory growth relative to active session counts.
+- Rising session save latency and repository error rates.
+- Anomalous spikes in session not-found/re-authentication events.
+- Replication lag, failover, or persistence backlog exceeding thresholds.
 
-Nên cảnh báo sớm đủ thời gian để tăng capacity hoặc giảm tải an toàn. Nếu bộ nhớ tăng 5% mỗi giờ, cảnh báo khi còn 1% headroom là quá muộn dù chưa có eviction.
+Alert early enough to scale capacity or shed load safely. If memory grows 5% per hour, alerting at 1% remaining headroom is already too late even before eviction starts.
 
-## 10. Session key và TTL trong Spring Session
+## 10. Session Keys and TTL in Spring Session
 
-Spring Session áp dụng idle timeout cho session và repository chuyển thời hạn này thành expiration/metadata phù hợp. Cấu trúc key, cách gia hạn TTL và xử lý expiration event phụ thuộc repository implementation và version.
+Spring Session applies an idle timeout to sessions, and the repository translates this lifetime into appropriate expirations/metadata. Key layouts, TTL renewal, and expiration event handling depend on repository implementation and version.
 
-Một số điểm cần nhớ:
+Key points to remember:
 
-- Session có TTL không có nghĩa nó được miễn eviction.
-- `volatile-*` có thể chọn key session vì session key có expiration.
-- Expiration event có thể được xử lý bất đồng bộ; không dùng event làm cơ chế duy nhất để quyết định session có hợp lệ hay không.
-- Redis keyspace notifications cần được cấu hình nếu ứng dụng dựa vào sự kiện expiration; dịch vụ managed có thể giới hạn cấu hình này.
-- Spring Session repository vẫn phải xác định session hết hạn khi load theo semantics của nó.
-- Không sửa TTL trực tiếp bằng `EXPIRE` cho key nội bộ nếu chưa hiểu cách repository duy trì key/index liên quan.
+- A session having a TTL does not exempt it from eviction.
+- `volatile-*` can select session keys precisely because session keys have expirations.
+- Expiration events may be processed asynchronously; never use events as the sole mechanism deciding session validity.
+- Redis keyspace notifications must be configured if the app relies on expiration events; managed services may restrict this configuration.
+- Spring Session repositories must still validate session expiration on load per their semantics.
+- Never alter TTL directly with `EXPIRE` on internal keys without understanding how the repository maintains related keys/indexes.
 
-Không giả định tất cả key nội bộ của Redis repository có cùng TTL. Một số implementation dùng key phục vụ expiration event hoặc index với thời hạn khác session data. Hãy kiểm tra tài liệu của đúng Spring Session version và không viết automation xóa key theo pattern rộng.
+Do not assume every internal Redis repository key shares the same TTL. Some implementations use auxiliary expiration-event or index keys with different lifetimes from session data. Check docs for your exact Spring Session version and avoid writing broad pattern-deletion automation.
 
-## 11. Vì sao eviction có thể khó phát hiện?
+## 11. Why Can Eviction Be Hard to Spot?
 
-Khi session key bị eviction, request kế tiếp có thể chỉ quan sát kết quả như session not-found. Nếu ứng dụng tạo session mới cho request đó, người dùng có thể thấy trạng thái anonymous mà không có exception rõ ràng.
+When a session key is evicted, the next request may simply observe session not-found. If the application mints a fresh session for that request, users may land in an anonymous state without an obvious exception.
 
-Để phân biệt:
+To distinguish:
 
-- Đối chiếu thời điểm session not-found với `evicted_keys` rate.
-- Kiểm tra key/session đã có TTL hết hạn hay bị xóa chủ động.
-- Theo dõi logout và administrative revoke event.
-- Gắn correlation ID vào request trace, không ghi session ID nguyên vẹn.
-- Đo tỷ lệ login lại bất thường và session creation rate.
-- Kiểm tra Redis failover/flush/restore events.
+- Correlate timestamps of session not-found spikes with the `evicted_keys` rate.
+- Check whether keys/sessions reached TTL or were explicitly deleted.
+- Track logout and administrative revocation events.
+- Attach correlation IDs to request traces without logging raw session IDs.
+- Measure abnormal re-login rates and session creation rates.
+- Check Redis failover/flush/restore events.
 
-Không kết luận mọi miss là eviction. Session có thể đã hết TTL, người dùng logout, cookie sai domain/path, ứng dụng dùng namespace khác hoặc session ID không hợp lệ.
+Do not conclude every miss is eviction. A session may have reached TTL, the user may have logged out, the cookie may have a mismatched domain/path, the app may use a different namespace, or the session ID may be invalid.
 
-## 12. Tác động khi nhiều node cùng dùng Redis
+## 12. Impact When Multiple Nodes Share Redis
 
-Trong cụm Spring Session, tất cả node cùng dùng repository. Nếu Redis eviction xóa key session, mọi node đều có thể không tìm thấy session đó. Sticky session không bảo vệ được dữ liệu đã mất ở Redis.
+In a Spring Session cluster, all nodes share the repository. If Redis eviction deletes a session key, every node loses access to that session. Sticky sessions cannot protect data already lost in Redis.
 
-Các hệ quả ở cấp cụm:
+Cluster-level consequences:
 
-- Nhiều người dùng bị logout gần cùng thời điểm.
-- Các node có thể đồng loạt tạo session mới, làm tăng write load.
-- Người dùng retry login hoặc request, tạo burst traffic.
-- Session event/cleanup không nhất thiết phản ánh đầy đủ nguyên nhân eviction.
-- Failover sang replica có thể giữ hoặc không giữ trạng thái gần nhất tùy replication/persistence và thời điểm sự cố.
+- Many users get logged out around the same time.
+- Nodes may simultaneously create new sessions, increasing write load.
+- Users retry logins or requests, creating traffic bursts.
+- Session events/cleanup may not clearly reflect eviction as the cause.
+- Failing over to a replica may or may not retain the latest state depending on replication/persistence and incident timing.
 
-Nếu dùng Redis Cluster, memory limit và eviction được áp dụng theo node/shard. Một shard nóng hoặc đầy có thể evict key trên shard đó dù tổng memory toàn cluster còn trống. Cần theo dõi từng shard, phân bố key và hot key; không chỉ xem trung bình toàn cluster.
+With Redis Cluster, memory limits and eviction apply per node/shard. One hot or full shard can evict keys on that shard even while cluster-wide average memory has free space. Monitor each shard, key distribution, and hot keys—never rely solely on cluster averages.
 
-## 13. Redis persistence và eviction là hai chủ đề khác nhau
+## 13. Redis Persistence and Eviction Are Separate Topics
 
-Eviction quyết định key nào bị loại khi memory policy cần giải phóng bộ nhớ. Persistence như RDB snapshot hoặc AOF quyết định dữ liệu được ghi xuống storage để phục hồi sau restart. Replica/failover quyết định khả năng tiếp tục phục vụ khi node gặp sự cố.
+Eviction decides which keys are dropped when the memory policy needs to reclaim space. Persistence such as RDB snapshots or AOF determines what is written to disk for restart recovery. Replicas/failover determine continued availability during node failures.
 
-Các cơ chế này không thay thế nhau:
+These mechanisms do not substitute for one another:
 
-- Bật AOF không ngăn `allkeys-lru` xóa session khi memory pressure.
-- Có replica không bảo đảm key bị eviction ở primary sẽ còn nguyên trên replica sau đồng bộ.
-- RDB snapshot có thể không chứa các thay đổi mới nhất kể từ snapshot.
-- `noeviction` không bảo đảm dữ liệu sống sót qua mất điện hoặc lỗi storage.
-- TTL hết hạn vẫn có thể xóa session dù persistence được bật.
+- Enabling AOF does not prevent `allkeys-lru` from deleting sessions under memory pressure.
+- Having a replica does not guarantee keys evicted on the primary remain intact on replicas after sync.
+- RDB snapshots may omit recent changes since the last snapshot.
+- `noeviction` does not guarantee data survives power loss or storage failure.
+- TTL expiration still removes sessions even when persistence is enabled.
 
-Đánh giá durability cần xem RDB/AOF policy, fsync, replication, failover, backup và recovery. Đánh giá eviction cần xem `maxmemory`, policy và memory headroom. Hai bộ cấu hình phải được kiểm tra riêng.
+Evaluating durability requires examining RDB/AOF policy, fsync, replication, failover, backups, and recovery. Evaluating eviction requires examining `maxmemory`, eviction policy, and memory headroom. Both configurations must be audited independently.
 
-## 14. Khi Redis chạm `maxmemory` với `noeviction`
+## 14. When Redis Hits `maxmemory` with `noeviction`
 
-Với `noeviction`, Redis từ chối lệnh cần thêm bộ nhớ khi vượt ngưỡng. Spring Session có thể gặp lỗi khi:
+With `noeviction`, Redis rejects commands requiring additional memory once past the limit. Spring Session can hit errors when:
 
-- Tạo session mới sau login.
-- Cập nhật attribute.
-- Gia hạn metadata/expiration cần ghi.
-- Ghi index hoặc cấu trúc phụ trợ.
+- Creating a new session after login.
+- Updating attributes.
+- Extending metadata/expiration requiring writes.
+- Writing indexes or auxiliary structures.
 
-Ứng dụng cần xử lý lỗi theo chính sách:
+The application must handle errors per policy:
 
-1. Không báo login thành công nếu session xác thực chưa được lưu và request sau không thể khôi phục trạng thái.
-2. Không nuốt exception từ repository rồi trả response thành công giả.
-3. Phân loại lỗi OOM khác với Redis unavailable hoặc timeout.
-4. Phát metric và alert ngay khi write fail.
-5. Có thể trả lỗi dịch vụ tạm thời phù hợp thay vì tạo session local không chia sẻ.
-6. Khôi phục headroom bằng tăng capacity hoặc xóa dữ liệu cache không quan trọng theo quy trình.
+1. Never report login success if the authenticated session was not saved and the next request cannot restore state.
+2. Never swallow repository exceptions and return fake success responses.
+3. Classify OOM errors separately from Redis unavailable or timeout errors.
+4. Emit metrics and alerts immediately when writes fail.
+5. Return an appropriate temporary service error rather than creating unshared local sessions.
+6. Restore headroom by scaling capacity or safely purging non-critical cache data per procedure.
 
-Không tự động chuyển sang local in-memory session khi Redis hết bộ nhớ. Cách fallback đó khiến các node có session khác nhau, làm sai giả định chia sẻ và có thể tạo lỗi xác thực khó dự đoán.
+Never fall back automatically to local in-memory sessions when Redis runs out of memory. That fallback leaves nodes with divergent session state, breaks shared-session assumptions, and creates unpredictable authentication bugs.
 
-## 15. Quy trình xử lý eviction hoặc memory pressure
+## 15. Procedure for Handling Eviction or Memory Pressure
 
-Khi thấy `evicted_keys` tăng hoặc memory tiến gần `maxmemory`:
+When `evicted_keys` rises or memory approaches `maxmemory`:
 
-1. **Xác nhận phạm vi:** Redis standalone, cluster hay managed service; node/shard nào đang đầy?
-2. **Kiểm tra policy:** lấy `maxmemory` và `maxmemory-policy` đang có hiệu lực.
-3. **Phân loại dữ liệu:** session, cache, queue, lock hay key ứng dụng khác có dùng chung instance?
-4. **Xem metric:** used memory, RSS, fragmentation, evicted/expired keys, OOM errors, client buffers.
-5. **Đối chiếu ứng dụng:** session not-found, login lại, save latency và repository exceptions.
-6. **Giữ nguyên dữ liệu cần thiết:** không chạy `FLUSHDB`/`FLUSHALL` để giảm memory.
-7. **Tăng headroom:** scale memory/shard hoặc chuyển cache không quan trọng sang store riêng.
-8. **Giảm tải an toàn:** giới hạn cache growth, session payload bất thường hoặc batch job gây burst.
-9. **Kiểm tra lại policy:** nếu session bị eviction, chuyển sang policy phù hợp sau khi đánh giá tác động và khả năng ghi.
-10. **Theo dõi sau phục hồi:** evicted rate về 0, OOM error hết, session save thành công và tỷ lệ login bất thường giảm.
+1. **Confirm scope:** standalone Redis, cluster, or managed service; which node/shard is full?
+2. **Check policy:** inspect active `maxmemory` and `maxmemory-policy`.
+3. **Classify data:** do sessions, caches, queues, locks, or other app keys share the instance?
+4. **Inspect metrics:** used memory, RSS, fragmentation, evicted/expired keys, OOM errors, client buffers.
+5. **Correlate with app:** session not-found rates, re-logins, save latency, and repository exceptions.
+6. **Preserve essential data:** never run `FLUSHDB`/`FLUSHALL` to free memory.
+7. **Increase headroom:** scale memory/shards or move non-critical caches to a separate store.
+8. **Shed load safely:** cap cache growth, oversized session payloads, or bursty batch jobs.
+9. **Re-verify policy:** if sessions are being evicted, switch to an appropriate policy after evaluating impact and write behavior.
+10. **Monitor post-recovery:** eviction rate returns to 0, OOM errors cease, session saves succeed, and abnormal login rates subside.
 
-Không đổi policy ngay trên production mà không xem xét dữ liệu hiện có và hành vi của lệnh ghi. Chuyển từ eviction policy sang `noeviction` có thể khiến write lỗi ngay nếu memory đã ở trên ngưỡng. Cần giải phóng hoặc mở rộng bộ nhớ trước và chuẩn bị xử lý lỗi ứng dụng.
+Never switch policies directly in production without evaluating existing data and write behavior. Switching from an eviction policy to `noeviction` can trigger immediate write failures if memory already sits at the limit. Free or expand memory first and prepare application error handling.
 
-## 16. Kiểm thử memory policy
+## 16. Testing Memory Policies
 
-Kiểm thử cần dùng Redis cô lập, không tạo áp lực memory trên instance dùng chung. Testcontainers có thể khởi chạy Redis với `maxmemory` nhỏ và policy xác định.
+Tests must run against an isolated Redis instance, never creating memory pressure on shared instances. Testcontainers can launch Redis with a small `maxmemory` and an explicit policy.
 
-Ví dụ lệnh khởi chạy cho một test container:
+Illustrative launch command for a test container:
 
 ```bash
 redis-server --maxmemory 32mb --maxmemory-policy noeviction
 ```
 
-Đây là cấu hình test minh họa. Mức 32 MB cần đủ lớn cho overhead Redis và workload của test; không suy ra capacity production từ con số này.
+This is an illustrative test configuration. 32 MB must be large enough for Redis overhead and test workload; never extrapolate production capacity from this figure.
 
-### Test với `noeviction`
+### Testing with `noeviction`
 
-1. Tạo session qua HTTP và lưu cookie.
-2. Ghi thêm dữ liệu test không liên quan cho đến khi Redis chạm memory limit.
-3. Xác nhận Redis từ chối lệnh cần cấp phát thêm.
-4. Xác nhận session đã lưu trước đó vẫn đọc được nếu chưa hết TTL và chưa bị xóa chủ động.
-5. Xác nhận request cần save session mới nhận lỗi phù hợp, không trả thành công giả.
-6. Giải phóng dữ liệu test, sau đó xác nhận repository hoạt động lại.
+1. Create a session over HTTP and retain the cookie.
+2. Write unrelated test data until Redis reaches the memory limit.
+3. Confirm Redis rejects commands requiring further allocation.
+4. Confirm the previously saved session remains readable if still within TTL and not explicitly deleted.
+5. Confirm requests needing to save new sessions receive an appropriate error rather than fake success.
+6. Release the test data, then confirm the repository operates normally again.
 
-### Test với policy có eviction
+### Testing with an Eviction Policy
 
-Trong container riêng, tạo session đang còn TTL rồi tạo memory pressure bằng key test. Xác nhận policy có thể làm key session biến mất nếu key đủ điều kiện. Test này chứng minh rủi ro, không phải cấu hình khuyến nghị cho session store.
+In an isolated container, create a session with remaining TTL and apply memory pressure using test keys. Confirm the policy can drop the session key if eligible. This test demonstrates the risk, not a recommended configuration for a session store.
 
-### Kiểm thử TTL riêng
+### Testing TTL Separately
 
-Tạo session có timeout ngắn, chờ expiration và xác nhận repository từ chối session hết hạn. Test phải phân biệt expiration bình thường với eviction; không chỉ quan sát key biến mất rồi kết luận TTL hoạt động.
+Create a session with a short timeout, wait for expiration, and confirm the repository rejects the expired session. Tests must distinguish normal expiration from eviction; do not merely observe a key disappearing and assume TTL works.
 
-## 17. Cấu hình Redis Cluster và managed Redis
+## 17. Redis Cluster and Managed Redis Configuration
 
-Trong Redis Cluster, mỗi shard có giới hạn memory và policy riêng. Một shard có thể đầy do phân bố key không đều hoặc hot key. Cần theo dõi `used_memory`, `evicted_keys` và OOM trên từng primary/shard.
+In Redis Cluster, each shard has its own memory limit and policy. One shard can fill up due to uneven key distribution or hot keys. Monitor `used_memory`, `evicted_keys`, and OOM per primary/shard.
 
-Với managed Redis:
+For managed Redis:
 
-- Kiểm tra policy mặc định của nhà cung cấp.
-- Xác nhận có thể đặt `maxmemory-policy` hay không.
-- Xác định `maxmemory` được tính theo node, shard hay plan.
-- Kiểm tra replica, failover và persistence semantics.
-- Xem metrics eviction và OOM do provider cung cấp.
-- Xác định behavior khi scale/resize hoặc vượt quota.
+- Check the provider's default policy.
+- Confirm whether `maxmemory-policy` can be customized.
+- Determine whether `maxmemory` applies per node, shard, or plan.
+- Check replica, failover, and persistence semantics.
+- Inspect provider-exposed eviction and OOM metrics.
+- Understand behavior during scaling/resizing or quota overages.
 
-Không giả định dịch vụ managed Redis mặc định dùng `noeviction`. Một số dịch vụ có policy hoặc giới hạn riêng. Cần kiểm tra cấu hình thực tế qua console/API và thử trong môi trường staging.
+Never assume a managed Redis service defaults to `noeviction`. Some services impose distinct policies or limits. Check actual runtime settings via console/API and test in staging.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Pitfalls
 
-| Sai lầm | Rủi ro | Cách làm phù hợp |
+| Pitfall | Risk | Proper approach |
 |---|---|---|
-| Dùng `allkeys-lru` cho Redis session | Session đang hoạt động có thể bị loại | Dùng Redis session riêng với `noeviction` và capacity phù hợp |
-| Nghĩ `volatile-*` bảo vệ session | Session có TTL vẫn là ứng viên eviction | Xác định key layout và policy; không coi TTL là bảo vệ |
-| Coi eviction là expiration | Không phát hiện mất phiên sớm | Theo dõi `evicted_keys` và `expired_keys` riêng |
-| Đặt `maxmemory` bằng payload thô | Thiếu overhead, buffer và headroom | Đo memory thực tế và lập ngân sách |
-| Dùng chung Redis cache và session | Cache growth có thể đẩy session ra khỏi memory | Tách deployment hoặc chọn policy theo yêu cầu session |
-| Chỉ xem memory trung bình cluster | Một shard có thể đầy trước các shard khác | Theo dõi từng node/shard |
-| Bật persistence rồi cho rằng không mất session | Persistence không ngăn eviction | Đánh giá eviction, replication và persistence riêng |
-| Nuốt OOM exception khi save | Ứng dụng có thể báo đăng nhập thành công nhưng session không tồn tại | Phân loại lỗi và fail đúng contract |
-| Dùng local session khi Redis đầy | Các node có trạng thái xác thực khác nhau | Báo lỗi tạm thời và phục hồi shared store |
-| Chạy `FLUSHALL` để lấy bộ nhớ | Mất toàn bộ session và dữ liệu Redis | Cô lập cache, scale hoặc cleanup đúng namespace |
+| Using `allkeys-lru` for session Redis | Active sessions can be dropped | Use dedicated session Redis with `noeviction` and adequate capacity |
+| Thinking `volatile-*` protects sessions | Sessions with TTL remain eviction candidates | Understand key layout and policy; never treat TTL as protection |
+| Treating eviction as expiration | Premature session loss goes undetected | Track `evicted_keys` and `expired_keys` separately |
+| Setting `maxmemory` equal to raw payload | Ignores overhead, buffers, and headroom | Measure real memory and budget headroom |
+| Sharing Redis between cache and sessions | Cache growth pushes sessions out of memory | Separate deployments or choose policy for session requirements |
+| Watching only cluster-average memory | One shard can fill before others | Monitor per node/shard |
+| Enabling persistence and assuming zero session loss | Persistence does not prevent eviction | Evaluate eviction, replication, and persistence independently |
+| Swallowing OOM exceptions on save | App may report login success while session does not exist | Classify errors and fail per contract |
+| Using local sessions when Redis is full | Nodes hold divergent auth states | Return temporary error and restore shared store |
+| Running `FLUSHALL` to reclaim memory | Loses all sessions and Redis data | Isolate caches, scale, or clean strictly within namespace |
 
-## 19. Checklist vận hành
+## 19. Operational Checklist
 
-- Dành Redis riêng cho session nếu session cần mức bảo vệ cao hơn cache.
-- Chọn `noeviction` khi ưu tiên giữ session hiện có và đã có capacity/headroom phù hợp.
-- Hiểu rõ `noeviction` khiến write mới thất bại khi hết memory.
-- Tránh `allkeys-*` cho store chứa session đang hoạt động.
-- Không coi `volatile-*` là an toàn; key session có TTL vẫn có thể bị loại.
-- Tách biệt expiration, explicit delete và eviction trong monitoring.
-- Tính memory theo active session count, payload distribution, overhead và replication/buffer.
-- Theo dõi `used_memory`, RSS, fragmentation, `evicted_keys`, `expired_keys` và OOM/write errors.
-- Theo dõi từng shard trong Redis Cluster và kiểm tra policy của managed Redis.
-- Không để cache hoặc batch workload chiếm headroom của session store.
-- Kiểm thử `noeviction`, memory pressure, TTL và repository error trên Redis cô lập.
-- Không nuốt lỗi save hoặc fallback sang local session khi Redis hết bộ nhớ.
-- Có runbook scale memory, giảm tải, chuyển cache và xác minh session sau phục hồi.
+- [ ] Dedicate a separate Redis for sessions if sessions need stronger protection than cache.
+- [ ] Choose `noeviction` when preserving existing sessions is prioritized alongside adequate capacity/headroom.
+- [ ] Understand clearly that `noeviction` causes new writes to fail when memory is full.
+- [ ] Avoid `allkeys-*` for stores holding active sessions.
+- [ ] Never treat `volatile-*` as safe; session keys with TTL can still be evicted.
+- [ ] Separate expiration, explicit deletion, and eviction in monitoring.
+- [ ] Size memory from active session count, payload distribution, overhead, and replication/buffers.
+- [ ] Monitor `used_memory`, RSS, fragmentation, `evicted_keys`, `expired_keys`, and OOM/write errors.
+- [ ] Monitor per shard in Redis Cluster and verify managed Redis policies.
+- [ ] Do not let caches or batch workloads consume session store headroom.
+- [ ] Test `noeviction`, memory pressure, TTL, and repository errors on isolated Redis.
+- [ ] Never swallow save errors or fall back to local sessions when Redis is out of memory.
+- [ ] Maintain runbooks for scaling memory, shedding load, relocating caches, and verifying sessions post-recovery.
 
-Redis eviction có thể xóa session còn hiệu lực nếu policy cho phép chọn key session; TTL không bảo vệ key khỏi mọi eviction policy. Với session store, `noeviction` thường là lựa chọn phù hợp khi cần tránh mất ngẫu nhiên phiên đang hoạt động, nhưng phải đi kèm capacity planning, headroom, monitoring và xử lý lỗi ghi khi Redis đầy. Tách Redis session khỏi cache, theo dõi eviction riêng với expiration và kiểm thử memory pressure trên môi trường cô lập giúp giảm nguy cơ người dùng bị logout hoặc mất trạng thái ngoài dự kiến.
-# Chính sách bộ nhớ Redis, eviction và rủi ro mất phiên đang hoạt động
+Redis eviction can delete valid sessions whenever the policy allows selecting session keys; TTL does not shield keys from all eviction policies. For a session store, `noeviction` is generally the right choice to avoid random loss of active sessions, provided it is paired with capacity planning, headroom, monitoring, and write-error handling when Redis fills up. Separating session Redis from caches, tracking eviction independently of expiration, and testing memory pressure in isolated environments reduce the risk of unexpected user logouts or lost state.
+# Redis Memory Policies, Eviction, and the Risk of Losing Active Sessions
 
-Spring Session thường dùng Redis để lưu session cho nhiều instance ứng dụng. Redis giữ session trong bộ nhớ và có thể đặt thời hạn cho key. Khi Redis đạt giới hạn bộ nhớ, chính sách maxmemory quyết định điều gì xảy ra với dữ liệu mới: Redis có thể loại bỏ key hiện có (eviction) hoặc từ chối các lệnh ghi. Lựa chọn này ảnh hưởng trực tiếp đến đăng nhập và trải nghiệm người dùng.
+Spring Session commonly uses Redis to store sessions across multiple application instances. Redis keeps sessions in memory and can attach expiration times to keys. When Redis reaches its memory limit, the `maxmemory` policy decides what happens to new data: Redis can remove existing keys (eviction) or reject write commands. This choice directly affects authentication and user experience.
 
-Với session xác thực, eviction không được xem như một cơ chế dọn cache vô hại. Nếu Redis loại bỏ key của một session vẫn còn thời hạn, request tiếp theo có thể không tìm thấy phiên và người dùng bị đăng xuất sớm. Ngược lại, chính sách noeviction giữ các key hiện có nhưng có thể khiến tạo hoặc cập nhật session thất bại khi bộ nhớ đầy. Cần chọn chính sách theo yêu cầu tính đúng đắn, dự trù dung lượng và giám sát chủ động.
+For authenticated sessions, eviction must not be treated as a harmless cache cleanup mechanism. If Redis drops a key for an unexpired session, the next request may not find the session and the user is logged out early. Conversely, `noeviction` preserves existing keys but can cause session creation or updates to fail when memory is full. Choose the policy based on correctness requirements, capacity planning, and proactive monitoring.
 
-## 1. Phân biệt expiration và eviction
+## 1. Distinguishing Expiration and Eviction
 
-Hai cơ chế đều có thể làm key biến mất khỏi Redis nhưng nguyên nhân và ý nghĩa khác nhau:
+Both mechanisms can cause keys to disappear from Redis, yet their causes and meanings differ:
 
-- **Expiration:** key bị hết hạn theo TTL do ứng dụng hoặc repository đặt. Với Spring Session, TTL liên quan đến max inactive interval của session. Đây là kết thúc vòng đời dự kiến.
-- **Eviction:** Redis chủ động loại bỏ key trước khi TTL hết hạn để đáp ứng chính sách maxmemory. Đây là phản ứng với áp lực bộ nhớ.
+- **Expiration:** the key expires according to the TTL set by the application or repository. With Spring Session, TTL ties to the session's max inactive interval. This is the intended end of lifecycle.
+- **Eviction:** Redis proactively removes keys before TTL expires to satisfy the `maxmemory` policy. This is a reaction to memory pressure.
 
-Ví dụ: session có idle timeout 30 phút. Nếu người dùng vẫn hoạt động sau 10 phút nhưng Redis loại bỏ key vì memory pressure, session mất sớm dù timeout nghiệp vụ chưa đến. Đây là eviction, không phải expiration.
+For example: a session has a 30-minute idle timeout. If the user is still active after 10 minutes yet Redis deletes the key due to memory pressure, the session is lost early before the business timeout arrives. That is eviction, not expiration.
 
-| Cơ chế | Tác nhân | Thời điểm | Ý nghĩa đối với session |
+| Mechanism | Actor | Timing | Meaning for session |
 | --- | --- | --- | --- |
-| Expiration | TTL và thời gian | Khi hết thời hạn | Phiên hết hạn theo chính sách |
-| Eviction | Redis maxmemory policy | Khi cần giải phóng bộ nhớ | Phiên có thể mất trước timeout |
-| Delete | Ứng dụng/logout/quản trị | Khi có lệnh xóa | Thu hồi có chủ đích |
-| Flush/restore | Vận hành hoặc sự cố | Theo thao tác hạ tầng | Có thể mất hoặc thay đổi nhiều session |
+| Expiration | TTL and time | When lifetime elapses | Session expired per policy |
+| Eviction | Redis `maxmemory` policy | When memory must be freed | Session may be lost before timeout |
+| Delete | App/logout/admin | On delete command | Intentional revocation |
+| Flush/restore | Operations or incident | Per infrastructure action | May lose or alter many sessions |
 
-Không dùng eviction thay cho TTL. TTL mô tả vòng đời session; eviction là biện pháp bảo vệ bộ nhớ của Redis.
+Never rely on eviction in place of TTL. TTL expresses session lifecycle; eviction is Redis's memory protection mechanism.
 
-## 2. Redis maxmemory hoạt động như thế nào?
+## 2. How Does Redis `maxmemory` Work?
 
-Redis có thể được cấu hình giới hạn bộ nhớ bằng maxmemory. Khi lượng bộ nhớ được tính cho dữ liệu vượt ngưỡng, Redis áp dụng maxmemory-policy:
+Redis can enforce a memory limit via `maxmemory`. When memory accounted for data exceeds the threshold, Redis applies `maxmemory-policy`:
 
-- Nếu policy cho phép eviction, Redis chọn một hoặc nhiều key đủ điều kiện để loại bỏ.
-- Nếu policy là noeviction, Redis từ chối những lệnh ghi làm vượt giới hạn và trả lỗi OOM.
-- Các lệnh đọc thường vẫn có thể hoạt động, nhưng các thao tác cần ghi hoặc cập nhật metadata có thể thất bại.
+- If the policy allows eviction, Redis selects one or more eligible keys to remove.
+- If the policy is `noeviction`, Redis rejects write commands that exceed the limit and returns an OOM error.
+- Read commands can usually continue working, while operations needing to write or update metadata can fail.
 
-Ví dụ cấu hình trong redis.conf:
+Example configuration in `redis.conf`:
 
 ~~~text
 maxmemory 2gb
 maxmemory-policy noeviction
 ~~~
 
-Đây là ví dụ minh họa. Giá trị maxmemory phải được chọn theo kích thước máy, giới hạn của managed Redis, replication, persistence, client buffers và phần headroom cần giữ. Không đặt maxmemory bằng toàn bộ RAM của máy nếu Redis còn cần bộ nhớ cho overhead hoặc hệ điều hành.
+This is an illustrative example. Choose `maxmemory` based on machine size, managed Redis limits, replication, persistence, client buffers, and required headroom. Never set `maxmemory` equal to total host RAM if Redis also needs memory for overhead or the operating system.
 
-Ở dịch vụ Redis managed, tham số có thể được cấu hình qua parameter group hoặc console của nhà cung cấp. Hãy kiểm tra giá trị hiệu lực ở runtime; file cấu hình của ứng dụng Spring không điều khiển maxmemory-policy của Redis server.
+On managed Redis services, parameters may be configured via parameter groups or provider consoles. Verify effective values at runtime; the Spring application config file does not control the Redis server's `maxmemory-policy`.
 
-## 3. Các nhóm eviction policy
+## 3. Eviction Policy Categories
 
-Redis hỗ trợ nhiều chính sách. Tên chính xác và hành vi chi tiết cần đối chiếu với phiên bản Redis đang vận hành, nhưng có thể chia thành hai nhóm:
+Redis supports several policies. Exact names and detailed behavior should be verified against your running Redis version, though they fall into two groups:
 
-| Nhóm policy | Phạm vi key có thể bị loại bỏ | Ý nghĩa |
+| Policy group | Scope of removable keys | Meaning |
 | --- | --- | --- |
-| noeviction | Không tự loại bỏ key | Lệnh ghi vượt giới hạn bị từ chối |
-| allkeys-lru | Mọi key | Ưu tiên key ít được truy cập gần đây |
-| allkeys-lfu | Mọi key | Ưu tiên key ít được truy cập thường xuyên |
-| allkeys-random | Mọi key | Chọn key ngẫu nhiên |
-| volatile-lru | Key có TTL | LRU trong tập key có expiration |
-| volatile-lfu | Key có TTL | LFU trong tập key có expiration |
-| volatile-random | Key có TTL | Ngẫu nhiên trong tập key có expiration |
-| volatile-ttl | Key có TTL | Ưu tiên key còn TTL ngắn |
+| `noeviction` | Does not automatically remove keys | Writes exceeding limit are rejected |
+| `allkeys-lru` | All keys | Prefers least recently accessed keys |
+| `allkeys-lfu` | All keys | Prefers least frequently accessed keys |
+| `allkeys-random` | All keys | Picks keys randomly |
+| `volatile-lru` | Keys with TTL | LRU among keys with expiration |
+| `volatile-lfu` | Keys with TTL | LFU among keys with expiration |
+| `volatile-random` | Keys with TTL | Random among keys with expiration |
+| `volatile-ttl` | Keys with TTL | Prefers keys with shorter remaining TTL |
 
-Với Redis session store, nhiều key session được quản lý với expiration. Do đó, volatile-* vẫn có thể loại bỏ dữ liệu session trước thời hạn. allkeys-* có phạm vi rộng hơn và có thể loại bỏ cả key không có TTL, bao gồm dữ liệu index hoặc key của ứng dụng khác nếu dùng chung instance.
+In a Redis session store, many session keys are managed with expiration. Hence `volatile-*` can still remove session data prematurely. `allkeys-*` has broader scope and can also remove keys without TTLs, including index data or keys belonging to other apps if sharing the instance.
 
-LRU và LFU tối ưu cho cache có thể tái tạo. Session xác thực không phải lúc nào cũng có thể tái tạo: mất session thường buộc người dùng đăng nhập lại và có thể ảnh hưởng quy trình đang thực hiện. Vì vậy, không chọn LRU/LFU chỉ vì chúng là lựa chọn phổ biến cho cache.
+LRU and LFU optimize for rebuildable caches. Authenticated sessions cannot always be rebuilt: losing a session usually forces users to log in again and can interrupt active workflows. Therefore, do not pick LRU/LFU merely because they are popular defaults for caching.
 
-## 4. Vì sao eviction gây mất phiên đang hoạt động?
+## 4. Why Does Eviction Cause Active Session Loss?
 
-Một session đang hoạt động có thể gồm:
+An active session may consist of:
 
-- Session hash/record chứa attributes và metadata.
-- TTL hoặc key expiration phục vụ vòng đời session.
-- Key phụ trợ hoặc index theo principal nếu dùng indexed repository.
+- A session hash/record holding attributes and metadata.
+- A TTL or key expiration supporting the session lifecycle.
+- Auxiliary keys or principal indexes if using an indexed repository.
 
-Nếu Redis loại bỏ key chứa session trước timeout, repository có thể không tìm thấy session ở request kế tiếp. Session ID trong cookie của browser vẫn còn, nhưng server không còn dữ liệu tương ứng. Ứng dụng thường phải xem phiên đó là không hợp lệ và yêu cầu xác thực lại.
+If Redis evicts the session key before timeout, the repository may fail to find the session on the next request. The session ID remains in the browser cookie, yet the server no longer holds matching data. The application typically must treat the session as invalid and require re-authentication.
 
-Eviction có thể gây:
+Eviction can cause:
 
-- Người dùng bị đăng xuất dù vẫn đang thao tác.
-- Giỏ hàng, wizard hoặc trạng thái tạm trong session bị mất.
-- Web flow đang thực hiện bị gián đoạn.
-- Tăng đột biến login traffic khi nhiều session bị loại bỏ.
-- Session index hoặc metadata phụ trợ không đồng bộ, tùy key bị loại bỏ và implementation.
-- Tăng tải lên Identity Provider hoặc dịch vụ xác thực.
+- Users getting logged out while actively working.
+- Loss of carts, wizards, or temporary session state.
+- Interrupted web flows in progress.
+- Spikes in login traffic when many sessions are dropped.
+- Out-of-sync session indexes or auxiliary metadata, depending on which keys were evicted and the implementation.
+- Elevated load on the Identity Provider or authentication service.
 
-Không dựa vào cookie còn tồn tại để kết luận session vẫn tồn tại. Cookie chỉ mang định danh; trạng thái session nằm trong repository.
+Never assume a session still exists just because its cookie is still present. The cookie carries only the identifier; session state lives in the repository.
 
-## 5. Chính sách khuyến nghị cho session store
+## 5. Recommended Policy for Session Stores
 
-Với session có ý nghĩa xác thực, lựa chọn thường an toàn hơn là dùng Redis riêng hoặc deployment riêng và đặt:
+For sessions carrying authentication significance, a safer choice is using a dedicated Redis or separate deployment and configuring:
 
 ~~~text
 maxmemory-policy noeviction
 ~~~
 
-Chính sách này ngăn Redis tự ý loại bỏ session key chỉ để giải phóng bộ nhớ. Khi đạt giới hạn, thao tác ghi mới có thể thất bại thay vì âm thầm làm mất phiên đang hoạt động.
+This policy stops Redis from unilaterally deleting session keys merely to free memory. Upon hitting the limit, new writes fail rather than silently dropping active sessions.
 
-Đây không có nghĩa hệ thống luôn hoạt động khi đầy bộ nhớ. Với noeviction:
+This does not mean the system keeps functioning normally when memory is full. With `noeviction`:
 
-- Tạo session mới có thể thất bại.
-- Cập nhật lastAccessedTime hoặc attributes có thể thất bại.
-- Logout hoặc thao tác xóa có thể vẫn cần xử lý theo khả năng backend, nhưng không nên giả định mọi command đều thành công.
-- Request có thể nhận lỗi từ repository nếu filter không lưu được session.
+- Creating new sessions can fail.
+- Updating `lastAccessedTime` or attributes can fail.
+- Logout or delete operations may still be handled depending on backend behavior, yet never assume every command succeeds.
+- Requests can receive repository exceptions if the filter cannot save the session.
 
-Ứng dụng cần xử lý lỗi kho theo hướng an toàn, không coi lỗi ghi session là thành công và không cho request được bảo vệ tiếp tục như thể session đã lưu bền vững. Hãy thiết kế capacity alert và mở rộng dung lượng trước khi chạm ngưỡng.
+Applications must handle store errors safely—never treat failed session writes as successes and never allow protected requests to proceed as if session state were durably saved. Set up capacity alerts and scale capacity before hitting thresholds.
 
-Nếu tổ chức chấp nhận mất session sớm như một cache policy, phải ghi rõ tác động nghiệp vụ, cách người dùng xác thực lại và các dữ liệu nào có thể mất. Không dùng policy eviction cho kho session xác thực chỉ vì cache Redis hiện có đã cấu hình như vậy.
+If an organization accepts premature session loss as a cache-like policy, explicitly document the business impact, how users re-authenticate, and which data may be lost. Do not apply an eviction policy to an authentication session store simply because an existing cache Redis already uses it.
 
-## 6. Không dùng chung Redis cache và session mà không phân tích policy
+## 6. Do Not Share Redis Between Cache and Sessions Without Policy Analysis
 
-Một Redis instance có thể được dùng cho nhiều mục đích:
+A single Redis instance may serve multiple roles:
 
 - Spring Session.
-- Cache dữ liệu có thể tái tạo.
-- Rate limit hoặc counter.
-- Queue/stream hoặc metadata.
-- Lock và coordination.
+- Cache for rebuildable data.
+- Rate limits or counters.
+- Queues/streams or metadata.
+- Locks and coordination.
 
-Các workload có đặc tính khác nhau. Cache có thể chấp nhận eviction; session xác thực thường cần giữ đến khi hết hạn hoặc được thu hồi. Nếu cùng một instance đặt allkeys-lru, key session có thể bị loại bỏ khi cache tăng trưởng. Nếu chuyển sang noeviction để bảo vệ session, cache write cũng có thể bị từ chối khi đầy.
+Each workload has distinct characteristics. Caches can tolerate eviction; authenticated sessions generally must remain until expiration or revocation. If a shared instance uses `allkeys-lru`, session keys can be evicted as the cache grows. If switched to `noeviction` to protect sessions, cache writes will also be rejected when full.
 
-Giải pháp:
+Solutions:
 
-- Tách session store khỏi cache store bằng Redis deployment/cluster riêng nếu có thể.
-- Dùng capacity, alert và maxmemory-policy riêng cho từng workload.
-- Dùng ACL và network isolation để giới hạn quyền truy cập.
-- Nếu buộc phải dùng chung, xác định rõ policy áp dụng cho toàn instance và đo tổng memory của tất cả workload.
+- Separate the session store from cache stores using distinct Redis deployments/clusters when possible.
+- Apply dedicated capacities, alerts, and `maxmemory-policy` per workload.
+- Use ACLs and network isolation to restrict access permissions.
+- If sharing is unavoidable, explicitly define the policy for the whole instance and measure total memory across all workloads.
 
-Chỉ dùng namespace khác nhau không tách maxmemory-policy. Redis logical database cũng không tạo giới hạn bộ nhớ hoặc eviction policy độc lập cho từng database.
+Merely using different namespaces does not separate `maxmemory-policy`. Redis logical databases also do not create independent memory limits or eviction policies per database.
 
-## 7. Dự trù bộ nhớ cho session
+## 7. Sizing Memory for Sessions
 
-Ước lượng bộ nhớ cần dựa trên số session đồng thời và kích thước thực tế:
+Memory estimation must rely on concurrent session count and real sizes:
 
 \[
 M_{sessions} \approx N_{active} \times S_{avg}
 \]
 
-Trong đó:
+Where:
 
-- \(N_{active}\): số session đồng thời ở giờ cao điểm.
-- \(S_{avg}\): kích thước trung bình của một session sau serialization và overhead.
+- \(N_{active}\): concurrent sessions at peak hours.
+- \(S_{avg}\): average size of one session including serialization and overhead.
 
-Ví dụ giả định 80.000 session đồng thời, kích thước trung bình 4 KiB:
+Illustrative example assuming 80,000 concurrent sessions at 4 KiB average size:
 
 \[
 80.000 \times 4\text{ KiB} \approx 312.5\text{ MiB}
 \]
 
-Đây chỉ là phần payload ước tính. Bộ nhớ thực tế cao hơn do Redis object overhead, key names, hash encoding, index, allocator fragmentation, replication buffers, persistence buffers và client connections. Dùng số đo từ workload thật thay cho kích thước Java object trong heap.
+This is only the estimated payload portion. Actual memory is higher due to Redis object overhead, key names, hash encoding, indexes, allocator fragmentation, replication buffers, persistence buffers, and client connections. Use measurements from real workloads rather than Java heap object sizes.
 
-Để dự trù:
+To size properly:
 
-1. Đo số session đồng thời theo giờ cao điểm.
-2. Lấy mẫu kích thước session trong Redis bằng công cụ phù hợp ở môi trường test.
-3. Tính phân vị p50/p95/p99 của session size, không chỉ trung bình.
-4. Đo số key phụ trợ và index do repository tạo.
-5. Cộng overhead, replication, persistence và headroom.
-6. Chạy load test với login, request đọc/sửa, logout và expiration.
-7. Dự báo tăng trưởng người dùng và thời gian retention.
+1. Measure concurrent sessions during peak hours.
+2. Sample session sizes in Redis using suitable tools in a test environment.
+3. Compute p50/p95/p99 percentiles of session size, not just averages.
+4. Measure auxiliary keys and indexes created by the repository.
+5. Add overhead, replication, persistence, and headroom.
+6. Run load tests covering login, read/modify requests, logout, and expiration.
+7. Forecast user growth and retention windows.
 
-Giảm kích thước session thường hiệu quả hơn chỉ tăng RAM. Tránh lưu object graph lớn, danh sách kết quả tìm kiếm, toàn bộ giỏ hàng hoặc dữ liệu có thể tải lại từ database.
+Shrinking session size is often more effective than just adding RAM. Avoid storing large object graphs, search result lists, entire shopping carts, or data reloadable from the database.
 
-## 8. Phân biệt maxmemory với RAM vật lý
+## 8. Distinguishing `maxmemory` from Physical RAM
 
-Redis có thể dùng bộ nhớ ngoài phần dữ liệu key/value:
+Redis consumes memory outside key/value payload data:
 
-- Metadata và overhead của từng key/object.
-- Bộ nhớ client buffers và replication backlog.
-- AOF/RDB persistence buffers và copy-on-write khi fork.
+- Metadata and overhead per key/object.
+- Client buffers and replication backlog.
+- AOF/RDB persistence buffers and copy-on-write during forks.
 - Allocator fragmentation.
-- Bộ nhớ của tiến trình và hệ điều hành.
+- Process and operating system memory.
 
-maxmemory là ngưỡng Redis dùng để áp dụng eviction policy; không phải cam kết rằng toàn bộ RAM còn lại được dành cho session data. Cần để headroom đủ cho hoạt động nền và các đợt tăng bộ nhớ tạm thời.
+`maxmemory` is the threshold Redis uses to apply eviction policies; it is not a promise that all remaining RAM belongs to session data. Leave enough headroom for background operations and temporary memory spikes.
 
-Các chỉ số thường cần theo dõi:
+Metrics commonly requiring observation:
 
-- used_memory và used_memory_peak.
-- maxmemory và maxmemory_policy.
-- used_memory_rss và fragmentation ratio.
-- connected_clients và client buffers.
-- replication backlog và trạng thái replica.
-- evicted_keys và expired_keys.
-- rejected_connections hoặc lỗi OOM trong log/metrics.
+- `used_memory` and `used_memory_peak`.
+- `maxmemory` and `maxmemory_policy`.
+- `used_memory_rss` and fragmentation ratio.
+- `connected_clients` and client buffers.
+- Replication backlog and replica status.
+- `evicted_keys` and `expired_keys`.
+- `rejected_connections` or OOM errors in logs/metrics.
 
-Ý nghĩa chi tiết của từng metric có thể thay đổi theo phiên bản và dịch vụ managed. Đọc cùng tài liệu của nhà cung cấp, không kết luận chỉ từ một chỉ số.
+Exact meanings of individual metrics can vary by version and managed service. Read alongside provider docs and never draw conclusions from one metric alone.
 
-## 9. TTL của Spring Session và Redis expiration
+## 9. Spring Session TTL and Redis Expiration
 
-Spring Session đặt thời hạn dựa trên max inactive interval. Khi session được sử dụng, lastAccessedTime được cập nhật theo request lifecycle và repository điều chỉnh expiration theo implementation.
+Spring Session sets lifetimes based on `maxInactiveInterval`. When a session is accessed, `lastAccessedTime` updates per the request lifecycle and the repository adjusts expiration per implementation.
 
-Ví dụ cấu hình timeout:
+Timeout configuration example:
 
 ~~~yaml
 spring:
@@ -595,85 +595,85 @@ spring:
       port: 6379
 ~~~
 
-Property có thể khác theo phiên bản Spring Boot. Cần xác nhận timeout runtime của ứng dụng và TTL thực tế của key trong Redis.
+Properties can differ by Spring Boot version. Confirm both runtime application timeout and actual key TTL in Redis.
 
-Redis expiration không nhất thiết xóa vật lý key đúng vào mili giây TTL chạm 0; Redis có cơ chế lazy và active expiration. Spring Session repository cũng có thể kiểm tra thời điểm hết hạn theo metadata và dùng key phụ trợ cho expiration event. Vì vậy:
+Redis expiration does not necessarily delete keys physically the millisecond TTL hits 0; Redis uses lazy and active expiration. Spring Session repositories may also verify expiration timestamps from metadata and use auxiliary keys for expiration events. Therefore:
 
-- Session đã hết hạn về mặt logic không nên được chấp nhận chỉ vì một key phụ trợ còn tồn tại.
-- Key vật lý còn một khoảng thời gian không có nghĩa session vẫn hợp lệ.
-- Expiration event có thể được phát trễ hoặc bị mất nếu notification không được cấu hình/nhận liên tục.
-- Eviction có thể loại bỏ key trước TTL.
+- A logically expired session must never be accepted just because an auxiliary key still exists.
+- A physical key lingering briefly does not mean the session remains valid.
+- Expiration events can arrive late or be lost if notifications are not continuously configured/received.
+- Eviction can remove keys prior to TTL.
 
-Không dùng số key Redis đang tồn tại làm số session hợp lệ mà không áp dụng semantics của repository.
+Never equate existing Redis key counts with valid session counts without applying repository semantics.
 
-## 10. Eviction và các key phụ trợ của Spring Session
+## 10. Eviction and Spring Session Auxiliary Keys
 
-Redis repository có thể quản lý nhiều key liên quan đến một session: dữ liệu session, expiration marker và index theo principal nếu dùng indexed repository. Cấu trúc cụ thể phụ thuộc implementation và phiên bản Spring Session.
+A Redis repository may manage multiple keys per session: session data, expiration markers, and principal indexes if using an indexed repository. Exact structures depend on Spring Session implementation and version.
 
-Nếu một số key bị eviction nhưng key khác còn tồn tại, có thể xuất hiện trạng thái phụ trợ không đồng bộ. Ví dụ index có thể còn tham chiếu đến session đã mất; một key expiration marker có thể không còn dữ liệu session tương ứng. Repository và cleanup logic có thể xử lý một phần tình huống này, nhưng không nên giả định mọi dạng eviction đều được dọn ngay và hoàn toàn.
+If some keys are evicted while others remain, out-of-sync auxiliary state can arise. For instance, an index may still reference a lost session, or an expiration marker key may lack corresponding session data. Repositories and cleanup logic handle parts of this, yet never assume every form of eviction cleans up immediately and completely.
 
-Hãy:
+Do:
 
-- Dùng repository API thay vì tự xóa một phần key nội bộ.
-- Không phụ thuộc trực tiếp vào tên key nội bộ nếu không có hợp đồng công khai.
-- Theo dõi session lookup miss và eviction count.
-- Kiểm tra indexed session lookup sau khi có eviction trong môi trường test.
-- Định kỳ đánh giá key phụ trợ tồn đọng nếu implementation cung cấp cách quan sát an toàn.
+- Use repository APIs rather than deleting partial internal keys manually.
+- Avoid coupling directly to internal key names without a public contract.
+- Monitor session lookup misses and eviction counts.
+- Test indexed session lookups after eviction in test environments.
+- Periodically assess leftover auxiliary keys if the implementation provides safe observation mechanisms.
 
-Không chạy lệnh xóa pattern rộng trên Redis production để sửa index nếu chưa biết đầy đủ key schema và tác động đến session đang hoạt động.
+Do not run broad pattern-delete commands on production Redis to repair indexes without knowing the full key schema and impact on active sessions.
 
-## 11. noeviction và lỗi ghi khi bộ nhớ đầy
+## 11. `noeviction` and Write Errors When Memory Is Full
 
-Với noeviction, Redis trả lỗi cho command ghi khi thao tác sẽ vượt maxmemory. Ứng dụng có thể gặp lỗi ở:
+With `noeviction`, Redis returns errors for write commands that would exceed `maxmemory`. The application can fail when:
 
-- Tạo session sau đăng nhập.
-- Cập nhật attribute hoặc lastAccessedTime.
-- Gia hạn expiration.
-- Cập nhật principal index.
-- Lưu SecurityContext khi authentication hoàn tất.
+- Creating a session after login.
+- Updating attributes or `lastAccessedTime`.
+- Extending expiration.
+- Updating the principal index.
+- Saving `SecurityContext` upon authentication completion.
 
-Tác động có thể là response 5xx hoặc lỗi trong quá trình commit response, tùy thời điểm repository ghi và exception handling. Không nên bắt lỗi rồi trả response thành công nếu session không được lưu; client có thể nhận cookie cho một session không tồn tại.
+Impact can be 5xx responses or errors while committing the response, depending on when the repository writes and how exceptions are handled. Never catch errors and return success if the session was not saved; the client could receive a cookie pointing to a non-existent session.
 
-Thiết kế xử lý:
+Handling design:
 
-- Phân biệt backend unavailable/OOM với session ID không tồn tại.
-- Ghi log có correlation ID và loại lỗi, không ghi session ID.
-- Trả lỗi có kiểm soát; không fail-open cho endpoint được bảo vệ.
-- Alert trước khi memory gần ngưỡng.
-- Tự động scale hoặc mở rộng dung lượng theo quy trình được kiểm soát.
-- Có runbook cho tình huống Redis đạt maxmemory.
+- Distinguish backend unavailable/OOM from non-existent session IDs.
+- Log correlation IDs and error types without logging session IDs.
+- Return controlled errors; never fail open for protected endpoints.
+- Alert before memory approaches thresholds.
+- Autoscale or expand capacity through controlled procedures.
+- Maintain a runbook for Redis hitting `maxmemory`.
 
-Không retry liên tục cùng một lệnh ghi khi memory vẫn đầy. Retry không giải phóng bộ nhớ và có thể làm tăng tải.
+Never continuously retry the same write while memory remains full. Retrying frees no memory and amplifies load.
 
-## 12. Persistence, replication và nguy cơ mất session
+## 12. Persistence, Replication, and Session Loss Risk
 
-Eviction không phải nguồn duy nhất gây mất session. Redis persistence và replication có trade-off:
+Eviction is not the only source of session loss. Redis persistence and replication carry trade-offs:
 
-- RDB snapshot có thể không chứa những thay đổi phát sinh sau lần snapshot gần nhất.
-- AOF với fsync theo chu kỳ có thể mất một lượng write gần đây khi máy chủ gặp sự cố, tùy cấu hình.
-- Replication thường bất đồng bộ; failover có thể chọn replica chưa nhận được các write mới nhất.
-- Restore backup cũ có thể làm mất session mới hoặc khôi phục session đã bị thu hồi.
+- RDB snapshots may omit changes made after the latest snapshot.
+- AOF with periodic fsync can lose a small window of recent writes on server crash, depending on configuration.
+- Replication is typically asynchronous; failover may promote a replica lacking the very latest writes.
+- Restoring an older backup can lose newer sessions or resurrect revoked sessions.
 
-Không có một cấu hình persistence duy nhất phù hợp mọi hệ thống. Session thường có thể được tạo lại bằng cách người dùng đăng nhập lại, nên tổ chức có thể chấp nhận một mức mất session nhất định. Nhưng cần phân biệt chấp nhận người dùng đăng nhập lại với chấp nhận request xác thực sai hoặc quyền cũ sống lại.
+No single persistence configuration suits every system. Sessions can often be recreated by asking users to log in again, so an organization may tolerate limited session loss. However, distinguish accepting user re-login from accepting invalid authentication or resurrected legacy permissions.
 
-Nếu yêu cầu session không mất khi failover, cần đánh giá durability, replication acknowledgement, managed service guarantees và cách triển khai. Các tùy chọn tăng durability có thể ảnh hưởng latency và throughput.
+If zero session loss across failover is required, evaluate durability, replication acknowledgements, managed service guarantees, and deployment architecture. Stronger durability options can affect latency and throughput.
 
-## 13. Giám sát eviction và áp lực bộ nhớ
+## 13. Monitoring Eviction and Memory Pressure
 
-Theo dõi Redis bằng metrics và cảnh báo:
+Monitor Redis with metrics and alerts:
 
-| Chỉ số | Cần quan sát | Dấu hiệu rủi ro |
-| --- | --- | --- |
-| used_memory / maxmemory | Mức sử dụng so với giới hạn | Tăng sát ngưỡng kéo dài |
-| evicted_keys | Số key bị loại bỏ | Tăng trong khi session store đang hoạt động |
-| expired_keys | Số key hết TTL | Tăng có thể là bình thường; cần so với session expiry |
-| rejected writes / OOM | Lệnh ghi bị từ chối | Session create/update thất bại |
-| used_memory_rss | RAM tiến trình thực tế | RSS cao bất thường so với dữ liệu |
-| fragmentation ratio | Phân mảnh allocator | Cần đánh giá reclaim/defrag |
-| connected_clients | Số client | Tăng bất thường hoặc buffer phình |
-| replication lag | Độ trễ replica | Failover có thể mất write gần đây |
+| Metric | What to watch | Risk signal |
+|---|---|---|
+| `used_memory` / `maxmemory` | Usage relative to limit | Sustained climb near threshold |
+| `evicted_keys` | Number of evicted keys | Rising while session store is active |
+| `expired_keys` | Number of TTL-expired keys | Rising may be normal; compare against session expiry |
+| rejected writes / OOM | Rejected write commands | Session create/update failures |
+| `used_memory_rss` | Actual process RAM | RSS abnormally high relative to data |
+| fragmentation ratio | Allocator fragmentation | Evaluate reclaim/defrag needs |
+| `connected_clients` | Client count | Unusual growth or bloated buffers |
+| replication lag | Replica delay | Failover risks losing recent writes |
 
-Có thể kiểm tra cấu hình và trạng thái bằng redis-cli trong môi trường có quyền phù hợp:
+Inspect configuration and state via `redis-cli` in environments with proper permissions:
 
 ~~~text
 CONFIG GET maxmemory
@@ -682,58 +682,58 @@ INFO memory
 INFO stats
 ~~~
 
-Managed Redis có thể chặn CONFIG GET hoặc chỉ hiển thị một phần. Dùng dashboard/metrics API của nhà cung cấp khi cần. Không đưa output có thông tin nhạy cảm vào log công khai.
+Managed Redis may block `CONFIG GET` or expose partial info. Use provider dashboards/metrics APIs as needed. Never place output containing sensitive details into public logs.
 
-Đặt cảnh báo ở nhiều ngưỡng, ví dụ warning khi memory vượt mức vận hành mục tiêu và critical trước khi chạm maxmemory. Ngưỡng cụ thể cần dựa trên tốc độ tăng trưởng và thời gian cần để mở rộng capacity.
+Set multi-tier alerts—for example, warning when memory exceeds target operating bands and critical before hitting `maxmemory`. Base exact thresholds on growth rates and the lead time needed to expand capacity.
 
-## 14. Kiểm thử eviction và noeviction
+## 14. Testing Eviction and `noeviction`
 
-Không thử ép Redis production đến maxmemory để xem session nào bị mất. Dùng Redis container hoặc instance thử nghiệm có giới hạn bộ nhớ nhỏ và dữ liệu giả.
+Never push production Redis to `maxmemory` to see which sessions disappear. Use a test container or staging Redis instance with a small memory cap and synthetic data.
 
-Các test nên bao gồm:
+Tests should cover:
 
-1. Tạo session với TTL đủ dài.
-2. Đọc lại để xác nhận session đang tồn tại.
-3. Với policy allkeys-lru hoặc volatile-lru, tạo memory pressure có kiểm soát và quan sát session có thể bị loại bỏ trước TTL.
-4. Với noeviction, làm đầy kho trong môi trường test và xác nhận write trả lỗi OOM.
-5. Xác nhận ứng dụng xử lý lỗi ghi mà không phát hành session cookie giả thành công.
-6. Xác nhận session ID đã mất không được chấp nhận như phiên hợp lệ.
-7. Kiểm tra principal index và key phụ trợ sau eviction.
-8. Kiểm thử failover/restore riêng để phân biệt mất key do eviction với mất write do durability.
+1. Create a session with a sufficiently long TTL.
+2. Read it back to verify the session exists.
+3. With `allkeys-lru` or `volatile-lru`, apply controlled memory pressure and observe that the session can be evicted prior to TTL.
+4. With `noeviction`, fill the test store and verify writes return OOM errors.
+5. Verify the application handles write errors without issuing a fake-success session cookie.
+6. Verify lost session IDs are not accepted as valid sessions.
+7. Check principal indexes and auxiliary keys after eviction.
+8. Test failover/restore separately to distinguish key loss from eviction versus write loss from durability.
 
-Kết quả test không nên phụ thuộc vào việc Redis chọn đúng một key cụ thể theo LRU/LFU; thuật toán có thể lấy mẫu và có tính gần đúng. Kiểm tra chính sách tổng thể và khả năng session bị mất sớm thay vì assertion cứng vào một key luôn bị chọn.
+Test outcomes should not depend on Redis picking one exact key under LRU/LFU; algorithms sample and approximate. Test overall policy behavior and early session-loss potential rather than asserting a specific key is always chosen.
 
-## 15. Quy trình ứng phó khi evicted_keys tăng
+## 15. Incident Response Procedure When `evicted_keys` Rises
 
-Khi phát hiện eviction trong session store:
+When eviction is detected in a session store:
 
-1. Xác nhận Redis instance/cluster có đang chứa session hay dùng chung với cache.
-2. Kiểm tra maxmemory, maxmemory-policy, used_memory và tốc độ tăng.
-3. Xác định eviction có trùng thời điểm người dùng bị logout hoặc session lookup miss không.
-4. Kiểm tra keyspace và index bằng công cụ an toàn; không dump session payload vào ticket.
-5. Giảm tải cache hoặc workload không quan trọng nếu đang dùng chung Redis.
-6. Mở rộng memory hoặc tách session store theo runbook.
-7. Nếu chuyển policy sang noeviction, đánh giá ngay nguy cơ write OOM và bảo đảm đủ capacity.
-8. Kiểm tra session bị mất có yêu cầu người dùng đăng nhập lại hay cần quy trình khôi phục nghiệp vụ.
-9. Theo dõi evicted_keys, OOM errors, session miss và login rate sau khi xử lý.
+1. Confirm whether the Redis instance/cluster holds only sessions or shares space with caches.
+2. Check `maxmemory`, `maxmemory-policy`, `used_memory`, and growth rate.
+3. Determine whether eviction timestamps match user logouts or session lookup misses.
+4. Inspect keyspace and indexes using safe tools; never dump session payloads into tickets.
+5. Shed cache or non-critical workloads if sharing Redis.
+6. Expand memory or split out the session store per runbook.
+7. If switching policy to `noeviction`, immediately assess write OOM risk and ensure adequate headroom.
+8. Determine whether lost sessions require users to log in again or require business recovery procedures.
+9. Monitor `evicted_keys`, OOM errors, session misses, and login rates after remediation.
 
-Không cố khôi phục session đã eviction bằng cách tái tạo session record từ cookie. Cookie không chứa attributes hoặc bằng chứng xác thực đủ để khôi phục trạng thái server. Người dùng cần xác thực lại theo quy trình an toàn.
+Do not attempt to recover evicted sessions by rebuilding session records from cookies. Cookies do not carry attributes or sufficient authentication proof to restore server state. Users must re-authenticate through a secure flow.
 
-## 16. Cấu hình vận hành tham khảo
+## 16. Reference Operational Configuration
 
-Một thiết kế tách session store có thể có:
+A separated session store design might look like:
 
 ~~~text
 Redis deployment: redis-session
-maxmemory: theo capacity plan, ví dụ 4gb
+maxmemory: per capacity plan, e.g., 4gb
 maxmemory-policy: noeviction
 TLS: enabled
-Authentication/ACL: riêng cho ứng dụng
-Persistence/replication: theo RPO/RTO
+Authentication/ACL: dedicated to application
+Persistence/replication: per RPO/RTO
 Monitoring: memory, evicted_keys, OOM, latency, replication lag
 ~~~
 
-Ứng dụng Spring Session:
+Spring Session application:
 
 ~~~yaml
 spring:
@@ -751,34 +751,34 @@ spring:
         enabled: true
 ~~~
 
-Đây là mẫu định hướng; kiểm tra property names và các tùy chọn có trong phiên bản Spring Boot/Spring Session đang dùng. maxmemory và maxmemory-policy được cấu hình ở Redis server, không nằm trong YAML Spring Session.
+This is an illustrative template; verify exact property names and options available in your Spring Boot/Spring Session version. `maxmemory` and `maxmemory-policy` are configured on the Redis server, not inside Spring Session YAML.
 
-## 17. Những lỗi thường gặp
+## 17. Common Pitfalls
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Direction to resolve |
 | --- | --- | --- |
-| Người dùng bị logout trước timeout | Session key bị eviction | Kiểm tra evicted_keys và maxmemory-policy |
-| Login thất bại khi Redis đầy | noeviction từ chối save session | Mở rộng capacity, giảm payload và xử lý OOM |
-| Cache hoạt động nhưng session mất | Cache và session dùng chung Redis có eviction | Tách deployment hoặc policy theo workload |
-| evicted_keys bằng 0 nhưng session vẫn mất | Có thể là expiration, delete, failover hoặc restore | Đối chiếu TTL, audit, replication và application logs |
-| Memory còn thấp nhưng Redis chạm maxmemory | Overhead, buffers, replication hoặc fragmentation | So sánh used_memory, RSS và headroom |
-| Index còn nhưng session không tìm thấy | Một key liên quan bị eviction hoặc cleanup chưa đồng bộ | Dùng repository API và kiểm tra index behavior |
-| Sau failover session mới mất | Replica chưa nhận write mới nhất | Kiểm tra replication lag và durability guarantees |
-| OOM log tăng liên tục | Retry write khi memory không giảm | Dừng retry vô hạn, mở rộng hoặc giảm tải |
+| Users logged out before timeout | Session keys evicted | Check `evicted_keys` and `maxmemory-policy` |
+| Logins fail when Redis is full | `noeviction` rejects session save | Expand capacity, shrink payloads, and handle OOM |
+| Cache works while sessions vanish | Cache and session share Redis with eviction | Separate deployments or align policy by workload |
+| `evicted_keys` is 0 yet sessions still vanish | Could be expiration, delete, failover, or restore | Cross-check TTL, audits, replication, and application logs |
+| Data memory looks low yet Redis hits `maxmemory` | Overhead, buffers, replication, or fragmentation | Compare `used_memory`, RSS, and headroom |
+| Index remains yet session not found | A related key was evicted or cleanup lagged | Use repository APIs and check index behavior |
+| New sessions vanish after failover | Replica had not received latest writes | Check replication lag and durability guarantees |
+| OOM logs climb continuously | Retrying writes while memory never drops | Stop infinite retries, scale out, or shed load |
 
-## 18. Checklist thiết kế và vận hành
+## 18. Design and Operations Checklist
 
-- [ ] Xác định Redis có chứa session xác thực hay chỉ cache có thể tái tạo.
-- [ ] Phân biệt TTL expiration với eviction do maxmemory.
-- [ ] Chọn noeviction cho session store khi yêu cầu giữ phiên đến timeout/thu hồi.
-- [ ] Dự trù memory theo session count, session size, key overhead, index và headroom.
-- [ ] Tách Redis session khỏi cache workload có policy eviction nếu có thể.
-- [ ] Không coi namespace hoặc logical database là isolation về maxmemory.
-- [ ] Theo dõi used_memory, maxmemory, evicted_keys, OOM và replication lag.
-- [ ] Xử lý write failure theo hướng an toàn, không phát hành session không được lưu.
-- [ ] Đặt TTL đúng với idle timeout và hiểu semantics expiration của repository.
-- [ ] Kiểm thử eviction/noeviction trong môi trường cô lập.
-- [ ] Có runbook khi eviction hoặc OOM tăng.
-- [ ] Đánh giá persistence, replication và restore như các nguồn mất session riêng biệt.
+- [ ] Determine whether Redis holds authentication sessions or only rebuildable cache.
+- [ ] Distinguish TTL expiration from `maxmemory` eviction.
+- [ ] Select `noeviction` for session stores when sessions must persist until timeout/revocation.
+- [ ] Budget memory from session counts, session sizes, key overhead, indexes, and headroom.
+- [ ] Separate session Redis from cache workloads using eviction policies when feasible.
+- [ ] Never treat namespaces or logical databases as `maxmemory` isolation.
+- [ ] Monitor `used_memory`, `maxmemory`, `evicted_keys`, OOM, and replication lag.
+- [ ] Handle write failures safely without issuing unsaved sessions.
+- [ ] Align TTL with idle timeout and understand repository expiration semantics.
+- [ ] Test eviction/`noeviction` in isolated environments.
+- [ ] Maintain runbooks for rising eviction or OOM events.
+- [ ] Evaluate persistence, replication, and restores as distinct sources of session loss.
 
-Redis eviction là cơ chế quản lý bộ nhớ, không phải chính sách vòng đời session. Với Spring Session, eviction một key có thể khiến người dùng mất phiên trước idle timeout; noeviction tránh loại bỏ key nhưng yêu cầu hệ thống chủ động quản lý dung lượng và xử lý lỗi ghi khi đầy. Thiết kế phù hợp thường là Redis riêng cho session, policy noeviction, TTL nhất quán, capacity headroom và giám sát eviction/OOM. Khi kết hợp load test và runbook rõ ràng, hệ thống có thể giảm nguy cơ mất phiên đang hoạt động và xử lý có kiểm soát khi kho session gặp áp lực bộ nhớ.
+Redis eviction is a memory management mechanism, not a session lifecycle policy. With Spring Session, evicting a key can drop user sessions before idle timeout; `noeviction` avoids dropping keys yet requires proactive capacity management and write-error handling when full. An appropriate design typically combines dedicated session Redis, `noeviction`, consistent TTLs, capacity headroom, and eviction/OOM monitoring. Paired with load tests and clear runbooks, systems reduce active session loss risk and handle session-store memory pressure predictably.

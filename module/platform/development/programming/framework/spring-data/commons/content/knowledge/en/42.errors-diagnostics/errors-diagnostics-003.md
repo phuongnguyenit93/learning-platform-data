@@ -1,26 +1,26 @@
-# Repository cơ sở thiếu @NoRepositoryBean
+# Base repository missing @NoRepositoryBean
 
-## Mục tiêu và phạm vi
+## Goals and scope
 
-Khi nhiều repository dùng chung các phương thức, ứng dụng thường tạo một interface cơ sở có tham số generic. Interface đó mô tả hợp đồng dùng lại, còn các repository con mới gắn với domain type cụ thể.
+When multiple repositories share common methods, applications often create a base interface with generic type parameters. That interface describes the reusable contract, while child repositories bind to concrete domain types.
 
-Nếu repository cơ sở bị phát hiện như một repository độc lập, framework có thể cố tạo bean cho một interface chưa có domain type cụ thể. Đây là một nguyên nhân thường gặp của lỗi khởi tạo liên quan đến generic hoặc kiểu không được store quản lý.
+If the base repository is detected as an independent repository, the framework may attempt to create a bean for an interface that does not yet have a concrete domain type. This is a common cause of initialization failures involving generics or types unmanaged by the store.
 
-Spring Data Commons cung cấp `@NoRepositoryBean` để biểu đạt rằng một repository interface không phải đích tạo repository bean độc lập.
+Spring Data Commons provides `@NoRepositoryBean` to express that a repository interface is not a target for creating an independent repository bean.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện interface cơ sở cần đánh dấu.
-- Hiểu vì sao thiếu annotation có thể làm ứng dụng không khởi động.
-- Phân biệt lỗi này với generic sai, entity mapping sai hoặc query method thiếu implementation.
-- Sửa đúng interface và giữ các repository con hoạt động.
-- Thiết kế kiểm thử hồi quy xác nhận quá trình scan và tạo repository thực.
+- Identify base interfaces that need the annotation.
+- Understand why omitting the annotation can prevent an application from starting.
+- Distinguish this error from incorrect generics, wrong entity mapping, or query methods missing implementations.
+- Fix the right interface and keep child repositories working.
+- Design regression tests that confirm actual repository scanning and creation.
 
-Ví dụ JPA minh họa triệu chứng cụ thể của một store. Commons cung cấp annotation và abstraction repository; thông báo lỗi cuối cùng còn phụ thuộc module, cấu hình và phiên bản.
+JPA examples illustrate store-specific symptoms. Commons provides the annotation and repository abstraction; exact error messages still depend on the module, configuration, and version.
 
-## 1. Phân biệt interface cơ sở với repository cụ thể
+## 1. Distinguish a base interface from a concrete repository
 
-Xét hai vai trò:
+Consider two roles:
 
 ```text
 BaseRepository<T, ID>
@@ -34,23 +34,23 @@ BaseRepository<T, ID>
             ID = Long
 ```
 
-BaseRepository chỉ là hợp đồng dùng chung. Nó chưa nói rằng T là Customer hay Product.
+`BaseRepository` is only a shared contract. It does not specify whether `T` is `Customer` or `Product`.
 
-CustomerRepository là repository cụ thể, từ đó framework có thể xác định domain type và ID type để tạo implementation phù hợp.
+`CustomerRepository` is a concrete repository, from which the framework can determine the domain type and ID type to create the appropriate implementation.
 
-| Interface | Vai trò | Có muốn tạo repository bean độc lập không? |
+| Interface | Role | Should a standalone repository bean be created? |
 |---|---|---|
-| BaseRepository<T, ID> | Hợp đồng cơ sở generic | Không |
-| CustomerRepository | Truy cập Customer | Có |
-| ProductRepository | Truy cập Product | Có |
+| BaseRepository<T, ID> | Generic base contract | No |
+| CustomerRepository | Access Customer | Yes |
+| ProductRepository | Access Product | Yes |
 
-Tên `BaseRepository`, `CommonRepository` hoặc `GenericRepository` không tự làm interface trở thành một tầng cơ sở được loại khỏi quá trình tạo bean.
+Names like `BaseRepository`, `CommonRepository`, or `GenericRepository` do not automatically make an interface a base layer excluded from bean creation.
 
-Tính chất generic cũng không phải lời khai báo đủ rõ rằng interface không được dùng độc lập.
+Being generic is also not a clear enough declaration that the interface is not meant to be used standalone.
 
-## 2. Ví dụ lỗi tối thiểu
+## 2. Minimal error example
 
-Repository cơ sở chưa được đánh dấu:
+Unannotated base repository:
 
 ```java
 package example.customer.persistence;
@@ -62,7 +62,7 @@ public interface BaseRepository<T, ID>
 }
 ```
 
-Repository cụ thể:
+Concrete repository:
 
 ```java
 package example.customer.persistence;
@@ -76,27 +76,27 @@ public interface CustomerRepository
 }
 ```
 
-Giả sử cả hai interface nằm trong phạm vi scan repository và ứng dụng dùng JPA.
+Suppose both interfaces fall within the repository scan scope and the application uses JPA.
 
-Framework có thể phát hiện BaseRepository như một candidate riêng. Trong quá trình tạo repository cho candidate này, domain type chưa được gắn với entity cụ thể.
+The framework may detect `BaseRepository` as a separate candidate. During repository creation for this candidate, the domain type is not yet bound to a concrete entity.
 
-Một triệu chứng minh họa có thể là:
+An illustrative symptom might be:
 
 ```text
-BeanCreationException: lỗi tạo repository bean 'baseRepository'
+BeanCreationException: error creating repository bean 'baseRepository'
 Caused by: IllegalArgumentException:
 Not a managed type: class java.lang.Object
 ```
 
-Đây là dạng thông báo minh họa, không phải stack trace đã chạy trong bài. Ở cấu hình khác, có thể gặp thông báo không phân giải được domain type hoặc một lỗi khởi tạo liên quan khác.
+This is an illustrative message format, not a stack trace run in this lesson. In another configuration, you might encounter an error saying the domain type cannot be resolved or another related initialization failure.
 
-Điều đáng chú ý là tên repository bean và domain type mà framework đang xử lý. Nếu bean lỗi là BaseRepository và kiểu domain là Object hoặc một generic chưa phân giải, cần kiểm tra interface cơ sở trước.
+What deserves attention is the repository bean name and domain type the framework is processing. If the failing bean is `BaseRepository` and the domain type is `Object` or an unresolved generic, inspect the base interface first.
 
-Không vội thêm Object vào danh sách entity hoặc cố ánh xạ Object thành một bảng để làm thông báo biến mất.
+Do not rush to add `Object` to the entity list or try to map `Object` to a table just to make the message disappear.
 
-## 3. Cách sửa đúng
+## 3. The proper fix
 
-Đánh dấu repository cơ sở bằng annotation của Commons:
+Mark the base repository with the Commons annotation:
 
 ```java
 package example.customer.persistence;
@@ -110,7 +110,7 @@ public interface BaseRepository<T, ID>
 }
 ```
 
-Giữ repository cụ thể với generic đầy đủ:
+Keep the concrete repository with full generics:
 
 ```java
 package example.customer.persistence;
@@ -124,115 +124,115 @@ public interface CustomerRepository
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
 ```text
 BaseRepository:
-    vẫn là superinterface của CustomerRepository
-    không phải đích tạo repository bean riêng
+    remains a superinterface of CustomerRepository
+    is not a target for creating a separate repository bean
 
 CustomerRepository:
-    được scan theo cấu hình
-    domain type là Customer
-    ID type là Long
-    được tạo repository implementation phù hợp store
+    scanned according to configuration
+    domain type is Customer
+    ID type is Long
+    a store-appropriate repository implementation is created
 ```
 
-Annotation không xóa hợp đồng CRUD mà repository con kế thừa. Nó cũng không tự loại các repository con khỏi quá trình tạo bean.
+The annotation does not remove the CRUD contract inherited by child repositories. Nor does it exclude child repositories from bean creation.
 
-Không gắn `@NoRepositoryBean` lên CustomerRepository nếu ứng dụng cần inject chính repository đó. Làm vậy có thể khiến bean cần dùng không được tạo.
+Do not place `@NoRepositoryBean` on `CustomerRepository` if the application needs to inject that repository itself. Doing so may prevent the required bean from being created.
 
-## 4. Annotation này điều khiển điều gì?
+## 4. What does this annotation control?
 
-`@NoRepositoryBean` được dùng trong cơ chế phát hiện và tạo repository để nhận diện interface không cần tạo repository bean riêng.
+`@NoRepositoryBean` is used in repository discovery and creation to identify interfaces that do not need a separate repository bean created.
 
-Nó không phải:
+It is not:
 
-- Annotation khai báo entity.
-- Cơ chế chọn transaction manager.
-- Cơ chế tự tạo implementation cho mọi method tùy biến.
-- Cơ chế phân quyền.
-- Cách chuyển repository thành chỉ đọc.
-- Cách loại domain type khỏi mapping của store.
-- Annotation chung để vô hiệu hóa mọi loại Spring bean.
+- An entity declaration annotation.
+- A mechanism to select a transaction manager.
+- A mechanism to auto-generate implementations for arbitrary custom methods.
+- An authorization mechanism.
+- A way to make a repository read-only.
+- A way to exclude a domain type from store mapping.
+- A general annotation to disable arbitrary Spring beans.
 
-Phân biệt với một số annotation khác:
+Distinguish it from several other annotations:
 
-| Annotation hoặc cơ chế | Trách nhiệm khác biệt |
+| Annotation or mechanism | Distinct responsibility |
 |---|---|
-| NoRepositoryBean | Đánh dấu repository interface không phải đích tạo repository bean riêng |
-| Repository | Stereotype của Spring; không thay thế NoRepositoryBean trên tầng repository cơ sở |
-| Entity trong JPA | Đánh dấu kiểu domain tham gia mapping JPA |
-| Document của document store | Cung cấp mapping theo module tương ứng |
-| Transactional | Mô tả ranh giới và thuộc tính giao dịch theo hạ tầng được cấu hình |
-| NoRepositoryBean trên repository thật | Có thể làm thiếu bean mà ứng dụng cần |
+| NoRepositoryBean | Marks a repository interface as not being a target for separate repository bean creation |
+| Repository | Spring stereotype; does not replace NoRepositoryBean on a base repository layer |
+| Entity in JPA | Marks a domain type participating in JPA mapping |
+| Document in document stores | Provides mapping for the corresponding module |
+| Transactional | Describes transaction boundaries and attributes for the configured infrastructure |
+| NoRepositoryBean on a real repository | Can cause a bean needed by the application to go missing |
 
-Thêm `@Repository` lên BaseRepository không giải quyết việc nó đang bị coi là một repository độc lập.
+Adding `@Repository` to `BaseRepository` does not solve the issue of it being treated as a standalone repository.
 
-Repository interface cũng thường được Spring Data đăng ký bằng repository scanning, không phải vì cần thêm stereotype lên mọi interface cụ thể.
+Repository interfaces are also typically registered by Spring Data via repository scanning, not because every concrete interface needs a stereotype added.
 
-## 5. Vì sao lỗi có thể khác nhau giữa các dự án?
+## 5. Why can the error differ across projects?
 
-Để lỗi xuất hiện, interface cơ sở phải thực sự nằm trong đường phát hiện hoặc tạo repository.
+For the error to occur, the base interface must actually lie on the repository discovery or creation path.
 
-Các yếu tố ảnh hưởng gồm:
+Contributing factors include:
 
-- Phạm vi package scan.
-- Module Spring Data có mặt.
-- Cách module xác định candidate thuộc store nào.
+- Package scan scope.
+- Present Spring Data modules.
+- How a module determines which store a candidate belongs to.
 - Generic hierarchy.
-- Mapping của domain.
-- Thời điểm khởi tạo repository.
-- Các filter hoặc cấu hình đăng ký riêng.
+- Domain mapping.
+- Repository initialization timing.
+- Custom filters or registration configurations.
 
-Trong dự án nhiều store, module có thể không nhận interface cơ sở là candidate của nó, hoặc ghi thông báo chưa xác định được store. Khi đó, lỗi có thể xuất hiện dưới dạng khác hoặc interface vô tình không được xử lý.
+In a multi-store project, a module might not accept the base interface as its candidate, or might log a message that the store could not be identified. In that case, the error may surface differently or the interface may be skipped inadvertently.
 
-Không thấy lỗi ở một cấu hình không chứng minh interface cơ sở đã được khai báo đúng. Khi phạm vi scan hoặc classpath thay đổi, candidate trước đó bị bỏ qua có thể bắt đầu được xử lý.
+Not seeing an error in one configuration does not prove the base interface was declared properly. When scan scope or the classpath changes, a previously skipped candidate may start getting processed.
 
-Ngược lại, không phải mọi thông báo `Not a managed type` đều do thiếu NoRepositoryBean. Nếu bean lỗi là CustomerRepository với domain Customer, cần điều tra mapping Customer và cấu hình store.
+Conversely, not every `Not a managed type` message is caused by a missing `NoRepositoryBean`. If the failing bean is `CustomerRepository` with domain `Customer`, investigate `Customer` mapping and store configuration.
 
-## 6. Đọc chuỗi lỗi theo repository và domain type
+## 6. Read the error chain by repository and domain type
 
-Một lỗi ở tầng service có thể chỉ là hậu quả:
+An error at the service layer may only be a consequence:
 
 ```text
-Service không được tạo
+Service could not be created
     |
-Không inject được CustomerRepository
+Cannot inject CustomerRepository
     |
-Một repository factory khởi tạo thất bại
+A repository factory initialization failed
     |
-Domain type hoặc mapping không hợp lệ
+Invalid domain type or mapping
 ```
 
-Các exception ngoài cùng như UnsatisfiedDependencyException hoặc BeanCreationException chưa mô tả đủ nguyên nhân.
+Outer exceptions like `UnsatisfiedDependencyException` or `BeanCreationException` do not describe the full cause.
 
-Quy trình chẩn đoán:
+Diagnostic workflow:
 
-1. Xác định repository bean đầu tiên thất bại.
-2. Đọc cause liên quan đến metadata, domain type hoặc query creation.
-3. Xem candidate là interface cơ sở hay repository cụ thể.
-4. Kiểm tra generic được gắn như thế nào ở interface đó.
-5. Kiểm tra annotation trên các interface cơ sở bị scan.
-6. Nếu domain đã cụ thể, kiểm tra mapping và module store.
-7. Xác nhận cấu hình scan đang bao phủ những package nào.
+1. Identify the first repository bean that failed.
+2. Read the cause related to metadata, domain type, or query creation.
+3. Check whether the candidate is a base interface or a concrete repository.
+4. Check how generics are bound on that interface.
+5. Check annotations on scanned base interfaces.
+6. If the domain is already concrete, check mapping and store module.
+7. Confirm which packages the scan configuration covers.
 
-Bảng định hướng:
+Guidance table:
 
-| Triệu chứng | Giả thuyết cần kiểm tra |
+| Symptom | Hypothesis to check |
 |---|---|
-| Bean lỗi là baseRepository, domain Object | Interface generic cơ sở bị tạo độc lập |
-| Bean lỗi là customerRepository, domain Customer | Mapping hoặc cấu hình store của Customer |
-| Không có bean CustomerRepository sau khi sửa | Repository cụ thể có bị đánh dấu NoRepositoryBean hoặc bị loại khỏi scan không? |
-| Lỗi query creation cho method mới ở base | Method chưa có implementation hoặc không phải derived query hợp lệ |
-| Có nhiều bean phù hợp kiểu BaseRepository | Các repository con đều gán được vào kiểu cơ sở |
-| Module không xác định được store | Repository/mapping và phạm vi nhiều store chưa đủ rõ |
+| Failing bean is baseRepository, domain Object | Generic base interface is being created standalone |
+| Failing bean is customerRepository, domain Customer | Mapping or store configuration for Customer |
+| Missing CustomerRepository bean after fixing | Was the concrete repository annotated with NoRepositoryBean or excluded from scan? |
+| Query creation error for a new method on base | Method lacks an implementation or is not a valid derived query |
+| Multiple beans match BaseRepository type | Child repositories are all assignable to the base type |
+| Module cannot identify store | Repository/mapping and multi-store boundaries are unclear |
 
-Ghi lại thông tin repository, domain và phase bị lỗi thường hữu ích hơn việc chỉ sao chép dòng exception cuối mà bỏ toàn bộ ngữ cảnh.
+Recording the repository, domain, and failing phase is usually more useful than copying only the last exception line while stripping away context.
 
-## 7. Nhiều tầng kế thừa cần biểu đạt vai trò rõ ràng
+## 7. Multiple inheritance levels need clear role expression
 
-Một ứng dụng có thể có nhiều interface trung gian:
+An application may have multiple intermediate interfaces:
 
 ```java
 import java.util.NoSuchElementException;
@@ -270,19 +270,19 @@ public interface CustomerRepository
 }
 ```
 
-Trong ví dụ, hai tầng cơ sở đều không được dùng độc lập nên được đánh dấu rõ ràng.
+In this example, both base layers are not used standalone, so both are clearly marked.
 
-Không giả định annotation trên một superinterface bất kỳ sẽ tự thay thế việc xem xét mọi interface cơ sở khác được scan. Đặc biệt, việc CrudRepository hoặc JpaRepository đã là abstraction của framework không làm mọi interface tự tạo kế thừa nó trở thành tầng cơ sở được loại đúng ý định.
+Do not assume an annotation on one superinterface automatically removes the need to inspect every other scanned base interface. In particular, the fact that `CrudRepository` or `JpaRepository` is already a framework abstraction does not make every custom interface extending it an intended excluded base layer.
 
-Method default trong RequiredRepository đã có thân thực thi và gọi hợp đồng findById được kế thừa.
+The `default` method in `RequiredRepository` already has an implementation body and invokes the inherited `findById` contract.
 
-Tuy nhiên, annotation không tự thêm transaction cho method default, không quyết định exception đó được chuyển thành HTTP status nào và không thay đổi chính sách không tìm thấy ở toàn ứng dụng.
+However, the annotation does not automatically add a transaction to the default method, does not decide which HTTP status that exception maps to, and does not alter application-wide not-found policies.
 
-Nếu nghiệp vụ cần exception riêng, hãy định nghĩa hợp đồng đó một cách có chủ đích.
+If business logic requires a specific exception, define that contract deliberately.
 
-## 8. Generic của repository con vẫn phải đúng
+## 8. Child repository generics must still be right
 
-Cách khai báo không nên dùng:
+Declaration to avoid:
 
 ```java
 @SuppressWarnings("rawtypes")
@@ -291,9 +291,9 @@ public interface CustomerRepository
 }
 ```
 
-BaseRepository có NoRepositoryBean nhưng repository con vẫn dùng raw type. Annotation không thể tự suy ra Customer và Long từ tên interface.
+`BaseRepository` has `NoRepositoryBean`, yet the child repository still uses a raw type. The annotation cannot infer `Customer` and `Long` from the interface name.
 
-Cách đúng:
+Proper way:
 
 ```java
 public interface CustomerRepository
@@ -301,22 +301,22 @@ public interface CustomerRepository
 }
 ```
 
-Các điểm cần kiểm tra:
+Points to verify:
 
-- Domain type cuối cùng đã được gắn với một class cụ thể chưa?
-- ID type có phù hợp mô hình lưu trữ không?
-- Có tầng generic trung gian làm mất thông tin type không?
-- Có import nhầm một class cùng tên từ package khác không?
+- Is the final domain type bound to a concrete class?
+- Does the ID type fit the storage model?
+- Is there an intermediate generic layer losing type information?
+- Was an identically named class accidentally imported from another package?
 
-Một lỗi ID type không khớp không nhất thiết luôn xuất hiện cùng một thông báo hoặc ở startup. Nó có thể bộc lộ ở binding, conversion hoặc khi thực thi method.
+An ID type mismatch does not always produce the same message or appear at startup. It may surface during binding, conversion, or method execution.
 
-Không dùng NoRepositoryBean như cách che một khai báo generic sai ở repository cụ thể.
+Do not use `NoRepositoryBean` to mask an incorrect generic declaration on a concrete repository.
 
-## 9. Phân biệt với lỗi entity chưa được store quản lý
+## 9. Distinguish from entities not managed by the store
 
-Ví dụ JPA cần domain được đăng ký đúng trong persistence unit.
+The JPA example requires the domain to be properly registered in the persistence unit.
 
-Entity tối thiểu cho các ví dụ:
+Minimal entity for the examples:
 
 ```java
 package example.customer.persistence;
@@ -353,23 +353,23 @@ public class Customer {
 }
 ```
 
-Ứng dụng còn cần schema, datasource, mapping scan và transaction infrastructure phù hợp. NoRepositoryBean không cung cấp các cấu hình đó.
+The application also requires appropriate schema, datasource, mapping scan, and transaction infrastructure. `NoRepositoryBean` does not provide those configurations.
 
-Nếu lỗi nói Customer không phải managed type, hãy xem:
+If the error says `Customer` is not a managed type, check:
 
-- Customer có đúng annotation của module không?
-- Entity có thuộc persistence unit mà repository dùng không?
-- Có nhiều EntityManagerFactory và repository đang nối nhầm không?
-- Có nhầm model dùng cho API với entity lưu trữ không?
-- Có cấu hình entity scan bị thiếu không?
+- Does `Customer` have the proper module annotation?
+- Does the entity belong to the persistence unit used by the repository?
+- Are there multiple `EntityManagerFactory` beans and is the repository wired to the wrong one?
+- Was an API model confused with a persistence entity?
+- Is entity scan configuration missing?
 
-Trong dự án nhiều store, cùng tên class hoặc cùng abstraction Repository không đồng nghĩa mọi module đều quản lý được domain đó.
+In a multi-store project, sharing a class name or the `Repository` abstraction does not mean every module can manage that domain.
 
-Không gắn NoRepositoryBean lên CustomerRepository để “sửa” lỗi mapping. Cách đó chỉ có thể làm repository biến mất, còn nguyên nhân mapping chưa được xử lý.
+Do not put `NoRepositoryBean` on `CustomerRepository` to "fix" a mapping error. That only makes the repository disappear while leaving the mapping cause unaddressed.
 
-## 10. Không tự tạo implementation cho method tùy biến
+## 10. It does not auto-generate implementations for custom methods
 
-Xét base repository sau:
+Consider the following base repository:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -383,36 +383,36 @@ public interface BaseRepository<T, ID>
 }
 ```
 
-NoRepositoryBean giúp BaseRepository không được tạo độc lập. Nhưng CustomerRepository kế thừa nó vẫn có method softDelete.
+`NoRepositoryBean` prevents `BaseRepository` from being created standalone. However, `CustomerRepository` extending it still inherits the `softDelete` method.
 
-Framework cần biết method đó được thực hiện bằng cách nào:
+The framework needs to know how that method is executed:
 
-- Implementation cơ sở có hỗ trợ không?
-- Có repository fragment tương ứng không?
-- Có method default không?
-- Có query khai báo hợp lệ theo module không?
-- Có thể phân tích như derived query không?
+- Does the base implementation support it?
+- Is there a corresponding repository fragment?
+- Is it a `default` method?
+- Is there a valid module-specific declared query?
+- Can it be parsed as a derived query?
 
-Nếu không có đường thực thi phù hợp, repository cụ thể vẫn có thể khởi tạo thất bại, chẳng hạn khi framework cố tạo query từ method không có ý nghĩa theo mô hình domain.
+Without a suitable execution path, the concrete repository can still fail initialization, such as when the framework attempts to build a query from a method that makes no sense in the domain model.
 
-Đó là vấn đề khác với việc base repository bị scan độc lập.
+That is a separate issue from the base repository being scanned standalone.
 
-Các hướng thiết kế có thể gồm:
+Possible design directions include:
 
-| Nhu cầu | Cơ chế cần xem xét |
+| Need | Mechanism to consider |
 |---|---|
-| Kết hợp các method repository đã có bằng logic ngắn | Default method khi phù hợp |
-| Tác vụ tùy biến cho một nhóm repository | Repository fragment |
-| Thay đổi implementation cơ sở theo module | Custom repository base class và cấu hình factory tương ứng |
-| Query được store hỗ trợ | Derived query hoặc query khai báo hợp lệ |
+| Combine existing repository methods with brief logic | `default` method when appropriate |
+| Custom behavior for a group of repositories | Repository fragment |
+| Change the base implementation per module | Custom repository base class and corresponding factory configuration |
+| Query supported by the store | Derived query or valid declared query |
 
-Không chỉ thêm NoRepositoryBean rồi giả định một method mới sẽ tự có hành vi.
+Do not merely add `NoRepositoryBean` and assume a new method will automatically gain behavior.
 
-Cũng không đặt tên method giống một nghiệp vụ rồi bỏ qua việc nó được route vào fragment hay parser. Khi có lỗi query creation, hãy kiểm tra phương thức nào thực sự được framework coi là query method.
+Nor should you name a method after a business action and ignore how it routes to a fragment or parser. When a query creation error occurs, check which method the framework is actually treating as a query method.
 
-## 11. Base repository chọn lọc phương thức
+## 11. Selective-method base repository
 
-Có trường hợp muốn chỉ công khai một phần API đọc:
+Sometimes you want to expose only a subset of read APIs:
 
 ```java
 import java.util.Optional;
@@ -430,7 +430,7 @@ public interface ReadOnlyRepository<T, ID>
 }
 ```
 
-Repository cụ thể:
+Concrete repository:
 
 ```java
 public interface CustomerReadRepository
@@ -438,36 +438,36 @@ public interface CustomerReadRepository
 }
 ```
 
-Các chữ ký trên tương ứng các thao tác đọc quen thuộc. Module store cần hỗ trợ việc thực hiện chúng theo hợp đồng repository.
+The signatures above correspond to familiar read operations. The store module must support executing them under the repository contract.
 
-Tên ReadOnlyRepository mô tả cách ứng dụng chọn API công khai. Nó không tự làm database chỉ đọc, không cấu hình transaction readOnly và không thay thế phân quyền.
+The name `ReadOnlyRepository` describes how the application selects its public API. It does not automatically make the database read-only, configure `readOnly` transactions, or replace authorization.
 
-NoRepositoryBean trong ví dụ chỉ kiểm soát việc ReadOnlyRepository không được tạo độc lập.
+`NoRepositoryBean` in the example only controls that `ReadOnlyRepository` is not created standalone.
 
-Nếu ứng dụng đồng thời có CustomerReadRepository và CustomerRepository, đó là hai repository cụ thể cần được cấu hình rõ ràng. Không ghép mọi phương án minh họa trong bài thành cùng một ứng dụng nếu chúng không cần thiết.
+If the application has both `CustomerReadRepository` and `CustomerRepository`, those are two concrete repositories that need clear configuration. Do not combine every illustrative option in this lesson into one application if they are unnecessary.
 
-## 12. Inject kiểu cơ sở có thể dẫn tới nhiều bean
+## 12. Injecting the base type can lead to multiple beans
 
-Sau khi sửa đúng, ứng dụng có thể có:
+After fixing properly, the application may have:
 
 ```text
 CustomerRepository extends BaseRepository<Customer, Long>
 ProductRepository extends BaseRepository<Product, Long>
 ```
 
-Các bean repository con đều gán được vào superinterface BaseRepository ở mức hệ thống kiểu.
+The child repository beans are all assignable to the `BaseRepository` superinterface at the type-system level.
 
-Vì vậy, đoạn inject quá rộng có thể gây mơ hồ:
+Therefore, an overly broad injection can cause ambiguity:
 
 ```java
 public GenericService(BaseRepository<?, ?> repository) {
-    // Có thể có nhiều candidate repository cụ thể.
+    // Multiple concrete repository candidates may exist.
 }
 ```
 
-Không suy rằng NoRepositoryBean có nghĩa `getBeansOfType(BaseRepository.class)` luôn rỗng. Bean của repository con vẫn có thể là một instance gán được vào kiểu đó.
+Do not infer that `NoRepositoryBean` means `getBeansOfType(BaseRepository.class)` is always empty. Beans of child repositories can still be instances assignable to that type.
 
-Trong service dùng Customer, thường nên phụ thuộc vào hợp đồng cụ thể:
+In a service using `Customer`, it is usually better to depend on the concrete contract:
 
 ```java
 public CustomerService(CustomerRepository customers) {
@@ -475,11 +475,11 @@ public CustomerService(CustomerRepository customers) {
 }
 ```
 
-Nếu thiết kế thật sự cần thu thập hoặc chọn nhiều repository, hãy có cơ chế chọn rõ ràng. Không đánh dấu các repository cụ thể bằng NoRepositoryBean chỉ để giảm số candidate inject.
+If a design genuinely needs to collect or choose among multiple repositories, provide an explicit selection mechanism. Do not mark concrete repositories with `NoRepositoryBean` just to reduce injection candidates.
 
-## 13. Repository cơ sở trung lập và repository cơ sở theo store
+## 13. Store-neutral base repository vs. store-specific base repository
 
-Một interface cơ sở có thể dùng abstraction Commons:
+A base interface can use Commons abstractions:
 
 ```java
 @NoRepositoryBean
@@ -488,7 +488,7 @@ public interface BaseRepository<T, ID>
 }
 ```
 
-Hoặc dùng abstraction riêng của một module:
+Or use a module-specific abstraction:
 
 ```java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -500,49 +500,49 @@ public interface JpaBaseRepository<T, ID>
 }
 ```
 
-JpaBaseRepository biểu đạt rõ sự phụ thuộc vào JPA. Không nên dùng nó làm cơ sở cho repository MongoDB hoặc R2DBC chỉ vì các store đều có thao tác CRUD.
+`JpaBaseRepository` clearly expresses a dependency on JPA. Do not use it as a base for MongoDB or R2DBC repositories just because those stores also have CRUD operations.
 
-Với dự án nhiều module:
+For multi-module projects:
 
-- Giữ phạm vi repository scan rõ ràng.
-- Nối từng nhóm repository với đúng hạ tầng store.
-- Đánh dấu các interface cơ sở không được tạo độc lập.
-- Đảm bảo repository cụ thể có domain và store đủ rõ.
-- Không dùng annotation để che tình trạng một repository bị nhiều nhóm cấu hình xử lý sai.
+- Keep repository scan scopes clear.
+- Connect each repository group to the right store infrastructure.
+- Mark base interfaces that must not be created standalone.
+- Ensure concrete repositories have sufficiently clear domain and store signals.
+- Do not use annotations to mask a situation where one repository is mishandled by multiple configuration groups.
 
-NoRepositoryBean giải quyết vai trò của interface cơ sở. Nó không phải cơ chế điều phối nhiều store hoặc đồng bộ dữ liệu xuyên hệ thống.
+`NoRepositoryBean` addresses the role of a base interface. It is not a multi-store coordination or cross-system data synchronization mechanism.
 
-## 14. Vì sao chỉ thu hẹp scan có thể chưa đủ?
+## 14. Why narrowing the scan alone may not be enough?
 
-Nếu chuyển BaseRepository ra ngoài phạm vi scan, lỗi tạo bean độc lập có thể biến mất. Đó có thể là một phần tổ chức package hợp lý, nhưng vẫn nên biểu đạt đúng vai trò của interface cơ sở bằng annotation.
+If `BaseRepository` is moved outside the scan scope, the standalone bean creation error may disappear. That can be part of a sensible package organization, yet you should still express the base interface's role via the annotation.
 
-Nếu không, một lần mở rộng scan sau này có thể làm lỗi quay lại.
+Otherwise, a later scan expansion can bring the error back.
 
-Cẩn thận với filter quá rộng. Một filter theo quan hệ assignable tới BaseRepository có thể loại cả CustomerRepository và ProductRepository vì chúng đều kế thừa BaseRepository.
+Be careful with overly broad filters. A filter assignable to `BaseRepository` can exclude both `CustomerRepository` and `ProductRepository` because both extend `BaseRepository`.
 
-Điều cần đạt là:
+What needs to be achieved is:
 
 ```text
-Loại đúng interface cơ sở khỏi đích tạo bean riêng.
-Giữ các repository cụ thể cần sử dụng.
+Exclude only the base interface from standalone bean creation targets.
+Keep the concrete repositories that need to be used.
 ```
 
-Không dùng một thay đổi scan diện rộng để làm lỗi biến mất mà không kiểm tra những repository nào đã bị mất.
+Do not use a sweeping scan change to make an error vanish without checking which repositories were lost.
 
-Nếu dự án có factory hoặc cơ chế đăng ký repository tùy biến, cần kiểm tra chính đường đăng ký đó. Không mặc định mọi đăng ký thủ công đều xử lý annotation y hệt cấu hình scan thông thường.
+If the project uses a custom factory or repository registration mechanism, inspect that exact registration path. Do not assume all manual registrations handle annotations identically to standard scan configuration.
 
-## 15. Kiểm thử hồi quy bằng context và repository thực
+## 15. Regression testing with a real context and repository
 
-Một test chỉ mock CustomerRepository không chạy repository scanning nên không thể phát hiện đầy đủ lỗi thiếu NoRepositoryBean.
+A test that only mocks `CustomerRepository` does not run repository scanning and therefore cannot reliably catch a missing `NoRepositoryBean` error.
 
-Kiểm thử hồi quy nên xác nhận:
+Regression tests should verify:
 
-1. Context có cấu hình repository thật khởi tạo thành công.
-2. Repository cụ thể được tạo.
-3. Domain và query method hoạt động với store kiểm thử.
-4. Interface cơ sở không trở thành repository bean riêng.
+1. A context with real repository configuration initializes successfully.
+2. The concrete repository is created.
+3. The domain and query methods work against a test store.
+4. The base interface does not become a separate repository bean.
 
-Ví dụ dùng Spring Boot, JPA, JUnit Jupiter và AssertJ:
+Example using Spring Boot, JPA, JUnit Jupiter, and AssertJ:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -598,86 +598,86 @@ class CustomerRepositoryBootstrapTest {
 }
 ```
 
-Ví dụ giả định:
+Example assumptions:
 
-- Profile repository-test dùng database kiểm thử riêng.
-- Customer và repository được scan đúng.
-- Email fixture chưa tồn tại theo cơ chế cô lập dữ liệu của test.
-- Tên bean mặc định của BaseRepository, nếu được tạo, là baseRepository.
-- Không có bean ứng dụng không liên quan được đặt cùng tên.
+- The `repository-test` profile uses an isolated test database.
+- `Customer` and the repository are scanned properly.
+- The fixture email does not yet exist under the test's data isolation mechanism.
+- The default bean name of `BaseRepository`, if created, is `baseRepository`.
+- No unrelated application bean shares the same name.
 
-Nếu dự án có bean name generator tùy biến, assertion về tên phải theo cấu hình đó. Không sao chép một tên bean giả định sang mọi dự án.
+If the project uses a custom bean name generator, assertions on names must reflect that configuration. Do not copy an assumed bean name blindly across every project.
 
-Test truy vấn xác nhận repository con vẫn hoạt động sau khi loại base interface khỏi đích tạo bean. Assertion âm về base bean bổ sung cho việc kiểm tra context, không thay thế nó.
+The query test confirms the child repository still works after excluding the base interface from bean creation targets. The negative assertion on the base bean complements context checks rather than replacing them.
 
-Không viết assertion rằng mọi bean gán được vào BaseRepository đều không tồn tại: repository con hợp lệ có thể nằm trong tập đó.
+Do not assert that no beans assignable to `BaseRepository` exist: valid child repositories can belong to that set.
 
-### Kiểm tra tình huống lỗi trong fixture riêng
+### Testing error scenarios in an isolated fixture
 
-Nếu cần minh họa hồi quy trước và sau sửa, có thể tạo hai cấu hình kiểm thử được cô lập:
+If you need to demonstrate before-and-after regression behavior, create two isolated test configurations:
 
-- Một cấu hình phát hiện interface cơ sở chưa đánh dấu.
-- Một cấu hình với interface cơ sở đã đánh dấu và domain hợp lệ.
+- One configuration that detects an unmarked base interface.
+- One configuration with the marked base interface and a valid domain.
 
-Không đặt fixture lỗi trong phạm vi scan chung của các test khác, vì nó có thể làm mọi context thất bại.
+Do not place the failing fixture inside the shared scan scope of other tests, because it can cause every context to fail.
 
-Assertion lỗi nên tập trung vào candidate và nguyên nhân liên quan. Không phụ thuộc toàn bộ stack trace hoặc một thông báo provider duy nhất nếu mục tiêu là kiểm tra vai trò của base interface.
+Error assertions should focus on the candidate and relevant cause. Do not rely on an entire stack trace or a single provider message when the goal is to verify the role of the base interface.
 
-## 16. Các cách sửa sai thường gặp
+## 16. Common incorrect fixes
 
-| Cách làm | Vì sao không giải quyết đúng vấn đề? |
+| Approach | Why it fails to solve the real problem |
 |---|---|
-| Gắn Entity lên Object hoặc kiểu generic | Không biến hợp đồng cơ sở thành domain cụ thể hợp lệ |
-| Gắn NoRepositoryBean lên repository cần inject | Có thể làm thiếu bean thật |
-| Thêm Repository lên base interface | Không khai báo rằng base không được tạo độc lập |
-| Dùng raw type ở repository con | Làm mất thông tin domain và ID |
-| Loại toàn bộ subtype của BaseRepository khỏi scan | Có thể loại cả repository cụ thể |
-| Đổi sang lazy để ứng dụng khởi động | Có thể chỉ dời lỗi tới lần dùng đầu |
-| Bỏ query method gây lỗi mà không hiểu routing | Có thể làm mất chức năng và chưa sửa cấu trúc repository |
-| Chỉ kiểm tra bằng mock | Không chạy factory và scan thực |
-| Kỳ vọng NoRepositoryBean tự thực hiện softDelete | Annotation không cung cấp implementation tùy biến |
-| Đổi cấu hình entity scan dù bean lỗi là generic base | Có thể không đúng nguyên nhân |
+| Putting Entity on Object or a generic type | Does not turn a base contract into a valid concrete domain |
+| Putting NoRepositoryBean on a repository that needs injection | Can cause the real bean to go missing |
+| Adding Repository on the base interface | Does not declare that the base must not be created standalone |
+| Using raw types on the child repository | Loses domain and ID information |
+| Excluding all subtypes of BaseRepository from scan | Can exclude concrete repositories too |
+| Switching to lazy so the application starts | May only defer the error until first use |
+| Removing the failing query method without understanding routing | May drop functionality without fixing repository structure |
+| Testing only with mocks | Does not run the real factory and scan |
+| Expecting NoRepositoryBean to implement softDelete | The annotation does not provide custom implementations |
+| Changing entity scan config even though the failing bean is the generic base | Likely targets the wrong cause |
 
-Cách sửa nên khớp với bằng chứng: interface cơ sở bị tạo độc lập thì đánh dấu đúng interface đó; domain cụ thể chưa được quản lý thì sửa mapping; method chưa có implementation thì sửa đường thực thi method.
+The fix should match the evidence: if a base interface is being created standalone, annotate that exact interface; if a concrete domain is unmanaged, fix mapping; if a custom method lacks an implementation, fix the method execution path.
 
-## 17. Quy trình xử lý một sự cố thực tế
+## 17. Real-world incident troubleshooting workflow
 
-Có thể thực hiện theo thứ tự:
+You can follow this order:
 
-1. Xác định thời điểm lỗi: context refresh, repository initialization hay lần dùng đầu.
-2. Tìm repository candidate đầu tiên thất bại.
-3. Đọc domain type và method liên quan trong chuỗi cause.
-4. Vẽ ngắn hierarchy của repository.
-5. Đánh dấu interface nào chỉ để dùng lại hợp đồng.
-6. Kiểm tra NoRepositoryBean trên các interface đó.
-7. Xác nhận repository cụ thể giữ generic đầy đủ.
-8. Kiểm tra riêng mapping và custom method nếu còn lỗi.
-9. Khởi tạo context kiểm thử với cấu hình store thật.
-10. Xác nhận repository cần dùng vẫn có bean và truy vấn được.
+1. Identify when the error occurs: context refresh, repository initialization, or first use.
+2. Find the first repository candidate that failed.
+3. Read the domain type and method involved in the cause chain.
+4. Sketch the repository hierarchy briefly.
+5. Identify which interfaces exist only to reuse contracts.
+6. Check `NoRepositoryBean` on those interfaces.
+7. Confirm concrete repositories retain full generics.
+8. Inspect mapping and custom methods separately if errors remain.
+9. Initialize a test context with real store configuration.
+10. Confirm the required repository still has a bean and can execute queries.
 
-Nếu thay đổi bootstrap hoặc scan làm lỗi không còn xuất hiện, vẫn cần xác minh repository có thực sự được tạo và sử dụng. “Không còn thấy lỗi” chưa đủ nếu chức năng đã vô tình bị loại khỏi cấu hình.
+If a bootstrap or scan change makes the error disappear, still verify that the repository is actually created and usable. "No longer seeing the error" is not enough if the feature was accidentally dropped from configuration.
 
-## 18. Bài thực hành
+## 18. Practice exercise
 
-Với một dự án kiểm thử có store được cấu hình:
+In a test project with a configured store:
 
-1. Tạo BaseRepository<T, ID> kế thừa CrudRepository.
-2. Tạo hai repository cụ thể gắn với hai domain type.
-3. Xác định interface nào cần NoRepositoryBean.
-4. Quan sát candidate và cause khi base interface chưa được đánh dấu trong cấu hình tái hiện lỗi.
-5. Thêm annotation đúng chỗ và xác nhận hai repository con vẫn hoạt động.
-6. Tạo một tầng generic trung gian và biểu đạt rõ vai trò cơ sở của nó.
-7. Thử một khai báo raw type trong fixture riêng và phân biệt lỗi generic.
-8. Thêm một method tùy biến chưa có implementation rồi phân biệt lỗi query creation.
-9. Viết kiểm thử context cùng một thao tác lưu và đọc trên repository cụ thể.
-10. Giải thích vì sao bean repository con vẫn gán được vào kiểu interface cơ sở.
+1. Create `BaseRepository<T, ID>` extending `CrudRepository`.
+2. Create two concrete repositories bound to two domain types.
+3. Identify which interface needs `NoRepositoryBean`.
+4. Observe the candidate and cause when the base interface is unmarked in a failure-reproduction config.
+5. Add the annotation in the right place and verify both child repositories still work.
+6. Create an intermediate generic layer and explicitly express its base role.
+7. Try a raw type declaration in an isolated fixture and distinguish the generic error.
+8. Add a custom method without an implementation and distinguish the query creation error.
+9. Write a context test together with a save and read operation on the concrete repository.
+10. Explain why child repository beans are still assignable to the base interface type.
 
-Các bước tái hiện lỗi phải được cô lập khỏi cấu hình dùng cho hoạt động bình thường. Mục tiêu là hiểu đường tạo repository, không chỉ ghi nhớ một annotation.
+Failure-reproduction steps must be isolated from the configuration used for normal operation. The goal is to understand the repository creation path, not merely memorize an annotation.
 
-## 19. Những điều cần nắm vững
+## 19. Things to master
 
-NoRepositoryBean biểu đạt rằng một repository interface không phải đích tạo repository bean độc lập. Đây là khai báo quan trọng đối với các tầng cơ sở generic được dùng để chia sẻ hợp đồng.
+`NoRepositoryBean` expresses that a repository interface is not a target for creating an independent repository bean. It is an essential declaration for generic base layers used to share contracts.
 
-Annotation giữ nguyên khả năng kế thừa của repository con, nhưng không sửa generic sai, entity mapping sai, method tùy biến thiếu implementation hoặc cấu hình nhiều store chưa rõ.
+The annotation preserves child repository inheritance, but does not fix wrong generics, broken entity mapping, custom methods missing implementations, or unclear multi-store configuration.
 
-Khi chẩn đoán, hãy bắt đầu từ repository candidate và domain type thực sự gây lỗi. Sau khi sửa, xác nhận cả việc base interface không có bean riêng lẫn việc repository cụ thể vẫn hoạt động với store được cấu hình.
+When diagnosing, start from the repository candidate and domain type actually causing the error. After fixing, verify both that the base interface has no standalone bean and that concrete repositories still work against the configured store.

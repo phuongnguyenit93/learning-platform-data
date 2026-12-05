@@ -1,98 +1,98 @@
-# Giới hạn số lần thử, thời gian chờ tăng dần và ngân sách yêu cầu
+# Attempt Limits, Exponential Backoff, and Request Budgets
 
-Trong ứng dụng **Spring Data Cassandra**, một thao tác đọc hoặc ghi Apache Cassandra có thể gặp lỗi tạm thời do node đang bận, kết nối chập chờn, timeout, chuyển đổi topology hoặc không đủ replica đáp ứng mức nhất quán yêu cầu. Thử lại (*retry*) đôi khi giúp thao tác thành công, nhưng thử lại không có giới hạn có thể khiến một sự cố nhỏ thành quá tải diện rộng.
+In a **Spring Data Cassandra** application, an Apache Cassandra read or write operation may encounter transient errors due to busy nodes, flaky connections, timeouts, topology changes, or insufficient replicas to satisfy the required consistency level. Retrying can sometimes help an operation succeed, yet unbounded retries can escalate a minor hiccup into a widespread overload.
 
-Bài này thuộc chủ đề **Xử lý lỗi**: thiết kế retry có kiểm soát cho `CassandraRepository`, `CassandraTemplate` và truy vấn CQL; phân biệt lỗi có thể thử lại với lỗi cần dừng; áp dụng **giới hạn số lần thử**, **exponential backoff có jitter**, **ngân sách thời gian cho yêu cầu** và **ngân sách lưu lượng retry**. Các chính sách này cần đi cùng thiết kế bảng theo truy vấn, partition key, consistency và paging vì retry không thể sửa được truy vấn vốn đã quá tốn tài nguyên.
+This lesson belongs to the **Error Handling** topic: designing controlled retries for `CassandraRepository`, `CassandraTemplate`, and CQL queries; separating retryable errors from stop conditions; and applying **attempt limits**, **exponential backoff with jitter**, **request time budgets**, and **retry traffic budgets**. These policies must pair with query-driven table design, partition keys, consistency, and paging, because retries cannot fix an inherently expensive query.
 
-## 1. Vì sao retry thiếu kiểm soát gây hại?
+## 1. Why Are Uncontrolled Retries Harmful?
 
-Giả sử ứng dụng nhận 1.000 yêu cầu/giây; mỗi yêu cầu đọc một hàng Cassandra. Nếu một lỗi tạm thời khiến mọi yêu cầu đều thử tối đa ba lần ngay lập tức, Cassandra có thể phải tiếp nhận gần **3.000 lượt đọc/giây** trong khi đang suy giảm khả năng phục vụ. Khi client, API gateway, service và Cassandra driver đều retry độc lập, số lượt gửi có thể nhân lên.
+Suppose an application handles 1,000 requests/second, each reading one Cassandra row. If a transient error causes every request to immediately attempt up to three times, Cassandra may suddenly face nearly **3,000 reads/second** while its capacity is already degraded. When the client, API gateway, service, and Cassandra driver each retry independently, attempt counts multiply.
 
-Ví dụ: gateway cho tối đa 3 lần gọi service và service cho tối đa 3 lần gọi Cassandra. Một yêu cầu người dùng có thể tạo tới **9 lượt gọi xuống Cassandra** (chưa tính retry hoặc speculative execution nội bộ của driver). Việc các client đồng loạt thử lại sau cùng một khoảng chờ cố định còn tạo đỉnh tải mới.
+For instance, a gateway allows up to 3 service calls and the service allows up to 3 Cassandra calls. A single user request can generate up to **9 calls down to Cassandra** (excluding internal driver retries or speculative execution). Clients retrying in lockstep after a fixed delay also create synchronized traffic spikes.
 
-Retry tốt phải đồng thời trả lời năm câu hỏi:
+Good retry design must simultaneously answer five questions:
 
-1. **Có nên thử lại không?** Lỗi có khả năng tạm thời và thao tác có an toàn khi thực hiện lại không?
-2. **Thử lại bao nhiêu lần?** Một lần gọi gồm tối đa bao nhiêu *attempt*, tính cả lần đầu?
-3. **Chờ bao lâu?** Có exponential backoff và jitter để tránh đồng bộ đỉnh tải không?
-4. **Còn đủ thời gian không?** Yêu cầu có deadline tổng thể; không retry khi kết quả đến quá muộn.
-5. **Hệ thống còn cho phép retry không?** Mỗi retry phải chịu giới hạn lưu lượng riêng, tránh khuếch đại tải.
+1. **Should we retry?** Is the error likely transient and is the operation safe to re-execute?
+2. **How many times?** What is the maximum number of *attempts* for a single call, including the initial try?
+3. **How long should we wait?** Is there exponential backoff with jitter to avoid synchronized load spikes?
+4. **Is there time left?** Does the request enforce an overall deadline so we stop retrying when results would arrive too late?
+5. **Can the system afford retries?** Does every retry respect a shared traffic budget to avoid amplifying load?
 
-## 2. Phân loại lỗi trước khi quyết định retry
+## 2. Classifying Errors Before Deciding to Retry
 
-Không nên cấu hình `retry mọi Exception`. Cần xét **loại lỗi**, **mức nhất quán**, **ngữ nghĩa truy vấn** và **thời gian còn lại**.
+Never configure `retry every Exception`. Evaluate **error type**, **consistency level**, **query semantics**, and **remaining time**.
 
-| Tình huống | Định hướng xử lý | Lý do |
+| Scenario | Handling Direction | Reason |
 | --- | --- | --- |
-| Lỗi kết nối tạm thời, node thay đổi, driver không tìm được node phù hợp | Có thể retry có giới hạn nếu còn deadline và thao tác an toàn | Có thể thành công khi chọn lại một kết nối/node; nếu cả cluster quá tải, retry thêm có thể làm nặng hơn |
-| `ReadTimeoutException` / lỗi đọc tạm thời | Cân nhắc retry với `SELECT` lũy đẳng, có backoff | Đọc lại thường không tạo tác động phụ; vẫn phải tránh tăng tải lên partition nóng |
-| `WriteTimeoutException` hoặc mất phản hồi sau ghi | **Kết quả chưa xác định**; chỉ retry khi đã chứng minh thao tác lũy đẳng hoặc có cơ chế đối soát | Replica có thể đã ghi thành công nhưng client chưa nhận xác nhận |
-| `UnavailableException`, không đủ replica ở consistency yêu cầu | Thường cần backoff và giới hạn; nếu kéo dài, trả lỗi sớm và xử lý sự cố | Retry liên tục không làm xuất hiện replica còn thiếu |
-| Cassandra quá tải, queue đầy hoặc service nhận `429/503` | Giảm tốc, giới hạn concurrency, tôn trọng `Retry-After` nếu giao thức có cung cấp | Lưu lượng retry có thể làm quá tải nghiêm trọng hơn |
-| CQL sai cú pháp, bảng/cột không tồn tại, bind sai kiểu, vi phạm quyền | Không retry | Lỗi sẽ không tự hết nếu không thay đổi cấu hình, truy vấn hoặc quyền |
-| Lỗi validation của nghiệp vụ, payload không hợp lệ | Không retry | Cùng đầu vào sẽ tiếp tục bị từ chối |
-| LWT trả `[applied] = false` | Đọc và xử lý trạng thái hiện có, không coi là lỗi mạng | Điều kiện không thỏa mãn là kết quả nghiệp vụ hợp lệ |
+| Transient connection errors, node changes, driver cannot find a suitable node | Bounded retry possible if deadline remains and operation is safe | Selecting another connection/node may succeed; if the whole cluster is overloaded, extra retries can worsen it |
+| `ReadTimeoutException` / transient read failure | Consider retrying idempotent `SELECT` with backoff | Re-reading normally causes no side effects; still avoid piling load onto hot partitions |
+| `WriteTimeoutException` or lost response after write | **Indeterminate outcome**; retry only when proven idempotent or reconciliation exists | Replicas may have already written successfully without the client receiving an ACK |
+| `UnavailableException`, insufficient replicas for requested consistency | Usually requires backoff and caps; if persistent, fail fast and remediate incident | Continuous retries will not conjure missing replicas |
+| Cassandra overloaded, queues full, or service receives `429/503` | Slow down, limit concurrency, honor `Retry-After` if provided by protocol | Retry traffic can worsen the overload |
+| Invalid CQL syntax, missing table/column, wrong bind type, permission denied | Do not retry | Errors will not clear without changing configuration, query, or permissions |
+| Business validation errors, invalid payloads | Do not retry | Identical inputs will keep being rejected |
+| LWT returns `[applied] = false` | Read and handle current state; do not treat as a network error | An unmet condition is a valid business outcome |
 
-Những lỗi như `ReadTimeoutException`, `WriteTimeoutException`, `UnavailableException`, `DriverTimeoutException` là các nhóm tiêu biểu của Java Driver hiện đại; tên lớp và khả năng tự retry phụ thuộc phiên bản driver và cấu hình. Một timeout phía client không bảo đảm rằng Cassandra chưa nhận hoặc chưa hoàn tất thao tác.
+Errors like `ReadTimeoutException`, `WriteTimeoutException`, `UnavailableException`, and `DriverTimeoutException` are representative modern Java Driver categories; exact class names and automatic retry eligibility depend on driver version and configuration. A client-side timeout does not guarantee Cassandra never received or completed the operation.
 
-**Không tự hạ mức consistency từ `QUORUM` xuống `ONE` khi retry.** Làm vậy có thể thay đổi cam kết về tính nhất quán của API, đặc biệt với đọc sau ghi hoặc nghiệp vụ cần xác minh dữ liệu. Nếu muốn hỗ trợ chế độ nhất quán yếu hơn, đó phải là quyết định thiết kế được công bố rõ ràng.
+**Do not automatically downgrade consistency from `QUORUM` to `ONE` on retry.** Doing so alters the API's consistency guarantees, especially for read-after-write flows or workflows needing verified data. Supporting weaker consistency must be an explicit, documented design decision.
 
-## 3. Điều kiện tiên quyết: thao tác phải an toàn khi gửi lại
+## 3. Prerequisite: The Operation Must Be Safe to Resend
 
-Trước khi chọn số lần retry, phân loại từng câu truy vấn theo **tính lũy đẳng (idempotency)**.
+Before choosing retry counts, classify each query by **idempotency**.
 
-| Loại thao tác | Có thể retry an toàn? | Điều kiện cần nhớ |
+| Operation Type | Safe to Retry? | Conditions to Remember |
 | --- | --- | --- |
-| `SELECT` theo đầy đủ primary key | Thường có | Đọc có thể trả dữ liệu khác nếu ghi đồng thời hoặc consistency khác; đây là thay đổi trạng thái hợp lệ, không phải lỗi của retry |
-| `INSERT`/`UPDATE` đặt cùng giá trị trên **cùng primary key** | Có thể, khi xét cả tác động nghiệp vụ | Tránh phát sinh ID mới mỗi attempt; chú ý timestamp, TTL và các side effect |
-| `DELETE` cùng một tài nguyên | Thường có về trạng thái logic | Cần xét tombstone, timestamp và tác động nghiệp vụ ngoài Cassandra |
-| `UPDATE counter`, thao tác cộng dồn | Không mặc định | Retry có thể làm tăng counter nhiều lần |
-| Thêm phần tử vào `list` hoặc ghi theo semantics không lũy đẳng | Không mặc định | Mỗi lần chạy lại có thể tạo thêm phần tử |
-| `INSERT ... IF NOT EXISTS` | Có thể dùng để phân xử cạnh tranh | Nếu timeout rồi retry nhận `[applied] = false`, lần đầu có thể đã thành công; cần đọc trạng thái hiện có |
-| Tạo đơn hàng/thanh toán/gửi thông báo | Chỉ khi có khóa chống trùng và cách đối soát | Một lần ghi Cassandra thành công không đồng nghĩa toàn bộ quy trình phân tán chỉ diễn ra một lần |
+| `SELECT` by full primary key | Usually yes | Reads may return different data under concurrent writes or differing consistency; this is a valid state change, not a retry bug |
+| `INSERT`/`UPDATE` setting identical values on the **same primary key** | Possible, once business effects are verified | Avoid generating new IDs per attempt; watch timestamps, TTLs, and external side effects |
+| `DELETE` on the same resource | Usually yes in logical state | Account for tombstones, timestamps, and non-Cassandra business effects |
+| `UPDATE counter`, accumulative mutations | Not by default | Retries can increment the counter multiple times |
+| Appending to a `list` or non-idempotent write semantics | Not by default | Each replay can insert extra elements |
+| `INSERT ... IF NOT EXISTS` | Can arbitrate contention | If a timeout then retry returns `[applied] = false`, the first attempt may have succeeded; read current state |
+| Order creation/payment/notification dispatch | Only with deduplication keys and reconciliation | One successful Cassandra write does not mean the whole distributed workflow ran once |
 
-Với DataStax Java Driver, thuộc tính `setIdempotent(true)` thông báo cho driver rằng câu lệnh được ứng dụng đánh giá là an toàn để thực hiện lại. **Driver không chứng minh điều đó thay ứng dụng**; đánh dấu sai có thể gây ghi trùng hoặc sai lệch dữ liệu. Ghi vào cùng partition key nhưng dùng `now()`, timestamp thay đổi, TTL được làm mới hoặc ID được sinh lại ở mỗi attempt vẫn cần xem xét riêng.
+In DataStax Java Driver, `setIdempotent(true)` informs the driver that the application deems the statement safe to re-execute. **The driver does not prove this on the application's behalf**; mislabeling can cause duplicate writes or corrupted data. Writes targeting the same partition key while calling `now()`, altering timestamps, refreshing TTLs, or regenerating IDs on each attempt still require separate analysis.
 
-Một nguyên tắc quan trọng: **khóa chống trùng phải giữ nguyên qua mọi retry của cùng yêu cầu logic**. Nếu mỗi attempt tạo một `order_id` mới, cơ chế giới hạn retry không ngăn được đơn hàng trùng. Với xử lý bất đồng bộ, event/message cũng cần ID ổn định để consumer nhận lại không gây tác động phụ hai lần.
+An essential rule: **the deduplication key must remain identical across all retries of the same logical request**. If each attempt generates a new `order_id`, retry limits will not prevent duplicate orders. For asynchronous processing, events/messages also need stable IDs so redelivery does not trigger duplicate side effects at consumers.
 
-## 4. Giới hạn số lần thử: đếm attempt và retry khác nhau
+## 4. Attempt Limits: Counting Attempts vs. Retries
 
-Quy ước rõ ràng khi cấu hình:
+Adopt clear conventions when configuring:
 
-- **`maxAttempts = 3`** nghĩa là tối đa ba lần thực thi: lần đầu + tối đa hai retry.
-- **`maxRetries = 2`** cũng tương đương tối đa ba attempt nếu không có lớp khác tự retry.
-- Không để từng tầng tùy ý áp dụng chính sách riêng. Chọn tầng sở hữu retry và tính tổng số attempt thực tế xuống Cassandra.
+- **`maxAttempts = 3`** means at most three executions: the initial attempt plus up to two retries.
+- **`maxRetries = 2`** likewise means up to three total attempts if no other layer retries independently.
+- Never let each layer apply uncoordinated policies. Choose one layer to own retries and calculate total actual attempts hitting Cassandra.
 
-Giới hạn có thể phụ thuộc loại tác vụ:
+Limits can vary by workload:
 
-| Loại công việc | Ví dụ chính sách khởi điểm | Mục đích |
+| Workload Type | Illustrative Starting Policy | Purpose |
 | --- | --- | --- |
-| API đọc đồng bộ, cần phản hồi nhanh | 1 lần đầu + tối đa 1–2 retry | Còn cơ hội khắc phục lỗi ngắn mà vẫn tôn trọng latency |
-| API ghi không bảo đảm lũy đẳng | Không retry tự động | Tránh tạo tác động phụ lặp |
-| API ghi có khóa chống trùng, có đối soát | Retry hữu hạn theo deadline | Giảm lỗi tạm thời nhưng không đánh đổi tính đúng |
-| Job nền có thể tiếp tục sau | Retry vài lần, sau đó đưa vào hàng chờ có lịch xử lý lại | Tránh giữ luồng vô hạn; theo dõi được yêu cầu thất bại |
+| Synchronous read API requiring low latency | 1 initial + up to 1–2 retries | Recovers from brief blips while respecting latency |
+| Write API without idempotency guarantees | No automatic retry | Prevents duplicate side effects |
+| Write API with deduplication keys and reconciliation | Bounded retries within deadline | Reduces transient failures without sacrificing correctness |
+| Background job able to resume later | Few immediate retries, then schedule onto retry queue | Avoids tying up threads indefinitely; tracks failed items |
 
-Đây là các **giá trị minh họa để bắt đầu đo đạc**, không phải mặc định khuyến nghị của Spring Data Cassandra. Số lần thích hợp phụ thuộc phân phối latency, mức tải, consistency và tính đúng của thao tác.
+These are **illustrative starting points for measurement**, not recommended defaults of Spring Data Cassandra. Appropriate limits depend on latency distribution, load, consistency, and operation correctness.
 
-## 5. Exponential backoff và jitter
+## 5. Exponential Backoff and Jitter
 
-Retry ngay lập tức thường thất bại vì điều kiện gây lỗi chưa thay đổi. Một cơ chế chờ phổ biến là **exponential backoff**: khoảng chờ lớn dần sau mỗi lần thất bại, nhưng có trần để không chờ quá lâu.
+Immediate retries frequently fail because the underlying fault condition has not cleared. A standard waiting strategy is **exponential backoff**: wait intervals grow after each failure, capped so delays never become excessive.
 
-Với `n = 1` là **lần retry đầu tiên**:
+With `n = 1` representing the **first retry**:
 
 \[
 d_{\mathrm{cap}}(n)=\min\left(d_{\max},d_0\,2^{n-1}\right)
 \]
 
-Trong đó `d_0` là độ trễ cơ sở và `d_{\max}` là trần độ trễ. Nếu tất cả client dùng đúng `d_{\mathrm{cap}}(n)`, chúng có thể thức dậy cùng thời điểm. Vì vậy, sử dụng **full jitter**:
+Where `d_0` is the base delay and `d_{\max}` is the delay cap. If all clients sleep for the exact `d_{\mathrm{cap}}(n)`, they can wake up simultaneously. Therefore, apply **full jitter**:
 
 \[
 d_{\mathrm{sleep}}(n)\sim U(0,d_{\mathrm{cap}}(n))
 \]
 
-Ví dụ, với `d_0 = 100 ms` và `d_{\max} = 800 ms`:
+For example, with `d_0 = 100 ms` and `d_{\max} = 800 ms`:
 
-| Retry thứ `n` | Trần chờ | Khoảng jitter có thể chọn |
+| Retry `n` | Wait Cap | Possible Jitter Range |
 | ---: | ---: | ---: |
 | 1 | 100 ms | 0–100 ms |
 | 2 | 200 ms | 0–200 ms |
@@ -100,58 +100,58 @@ Ví dụ, với `d_0 = 100 ms` và `d_{\max} = 800 ms`:
 | 4 | 800 ms | 0–800 ms |
 | 5 | 800 ms | 0–800 ms |
 
-Các giá trị trên biểu diễn **khoảng ngẫu nhiên**, không phải độ trễ cố định bắt buộc. Ở workload nhạy cảm với tải, có thể chọn khoảng tối thiểu phù hợp để tránh các retry gần như tức thì.
+These values represent **randomized ranges**, not mandatory fixed delays. In load-sensitive workloads, you can enforce a sensible minimum floor to avoid near-instantaneous retries.
 
-`Retry-After` là tín hiệu của một số giao thức HTTP và dịch vụ trung gian, **không phải header của CQL**. Nếu service/gateway trả thông tin này, chỉ thử lại sau thời điểm phù hợp **và chỉ khi deadline còn cho phép**. Nếu thời gian cần chờ vượt thời gian còn lại, kết thúc yêu cầu thay vì xếp thêm retry.
+`Retry-After` is a signal in some HTTP protocols and intermediaries, **not a CQL header**. If an upstream service/gateway returns it, retry only after the requested delay **and only if the deadline still allows it**. If the required wait exceeds remaining time, fail the request instead of scheduling another retry.
 
-## 6. Hai loại ngân sách: thời gian và lưu lượng retry
+## 6. Two Kinds of Budgets: Time and Retry Traffic
 
-### 6.1. Ngân sách thời gian cho từng yêu cầu (*request deadline*)
+### 6.1. Per-Request Time Budget (*Request Deadline*)
 
-Ví dụ một API có thời hạn đáp ứng **1.500 ms** từ lúc nhận request. Quá trình xác thực, ánh xạ entity, chọn connection, thực thi CQL, chờ backoff và tạo phản hồi đều tiêu tốn cùng ngân sách:
+Suppose an API has a **1,500 ms** response budget from the moment a request arrives. Authentication, entity mapping, connection selection, CQL execution, backoff waits, and response serialization all consume that same budget:
 
 ```text
-Client deadline:        1.500 ms
+Client deadline:        1,500 ms
   API / business logic:   200 ms
-  Ngân sách Cassandra:  1.100 ms
-  Dự phòng phản hồi:      200 ms
+  Cassandra budget:     1,100 ms
+  Response reserve:       200 ms
 
-Trong 1.100 ms dành cho Cassandra:
+Within the 1,100 ms reserved for Cassandra:
   attempt #1 + backoff + attempt #2 + backoff + attempt #3
-  Tất cả phải kết thúc trước khi ngân sách còn lại về 0.
+  All must finish before the remaining budget hits 0.
 ```
 
-**Timeout mỗi attempt** là giới hạn một lần gọi; **deadline** là giới hạn tổng của toàn bộ yêu cầu. Nếu thiết lập ba attempt, mỗi attempt timeout 1 giây, cộng hai lần chờ, tổng thời gian có thể vượt thời hạn API 1,5 giây nếu không kiểm soát deadline.
+**Per-attempt timeout** bounds a single call; **deadline** bounds the entire end-to-end request. Configuring three attempts with 1-second per-attempt timeouts plus two waits can easily exceed a 1.5-second API deadline unless the overall deadline is enforced.
 
-Quy tắc cho mỗi attempt:
+Rules for every attempt:
 
-1. Tính `remaining = deadline - now` bằng đồng hồ **monotonic** (như `System.nanoTime()` trong Java).
-2. Nếu `remaining <= 0`, dừng ngay, trả lỗi deadline/hết thời gian.
-3. Chọn `attemptTimeout = min(configuredPerAttemptTimeout, remaining)`.
-4. Chỉ ngủ backoff nếu khoảng chờ đó **và** thời gian tối thiểu cho attempt tiếp theo còn nằm trong deadline.
-5. Truyền deadline còn lại xuống các service phụ thuộc khi giao thức cho phép; hủy tác vụ không còn cần thiết nếu API hỗ trợ hủy.
+1. Compute `remaining = deadline - now` using a **monotonic** clock (such as `System.nanoTime()` in Java).
+2. If `remaining <= 0`, stop immediately and return a deadline/timeout error.
+3. Set `attemptTimeout = min(configuredPerAttemptTimeout, remaining)`.
+4. Sleep for backoff only if that wait **plus** minimum execution time for the next attempt still fits inside the deadline.
+5. Propagate remaining deadlines to downstream services where supported by protocol; cancel unneeded work if the API supports cancellation.
 
-Không cộng riêng các timeout của từng tầng rồi coi chúng là deadline tổng. Trong hệ thống gọi chuỗi, service con phải dùng **phần thời gian còn lại**, không bắt đầu lại đồng hồ khi nhận request.
+Do not simply sum individual layer timeouts and call that a total deadline. In chained service calls, downstream services must inherit the **remaining time budget**, never resetting the clock on arrival.
 
-### 6.2. Ngân sách lưu lượng retry (*retry budget*)
+### 6.2. Retry Traffic Budget (*Retry Budget*)
 
-Dù mỗi request chỉ thử lại hai lần, hàng nghìn request lỗi cùng lúc vẫn có thể tạo bão retry. Vì thế cần một **ngân sách retry chung** cho một service/luồng phụ thuộc, thường triển khai bằng token bucket hoặc giới hạn tỷ lệ retry.
+Even if each request retries only twice, thousands of simultaneous failing requests can still trigger a retry storm. Maintain a **shared retry budget** for a service or dependency path, typically implemented via a token bucket or retry-rate cap.
 
-Ví dụ thiết kế: dịch vụ xử lý khoảng 1.000 attempt đầu tiên trong mỗi phút và chỉ cấp ngân sách khoảng **100 attempt retry bổ sung/phút** (10% lưu lượng gốc), với một burst nhỏ được giới hạn. Mỗi attempt từ lần thứ hai trở đi phải tiêu thụ một token. Khi hết token, dừng retry và trả lỗi sớm để Cassandra có cơ hội phục hồi. Các số này dùng để minh họa; hệ thống thực cần chọn theo tải và SLO.
+Design example: a service handles roughly 1,000 initial attempts per minute and allocates a budget of roughly **100 extra retry attempts/minute** (10% of baseline traffic), with a small bounded burst. Every attempt from the second onward must consume a token. When tokens run dry, stop retrying and fail fast so Cassandra has breathing room to recover. These numbers are illustrative; real systems must calibrate against load and SLOs.
 
-Không nhầm lẫn ba cơ chế:
+Do not confuse these three mechanisms:
 
-| Cơ chế | Chặn điều gì? |
+| Mechanism | What Does It Prevent? |
 | --- | --- |
-| `maxAttempts` | Một yêu cầu lặp quá nhiều lần |
-| Deadline tổng | Một yêu cầu chiếm tài nguyên quá lâu |
-| Retry budget / token bucket | Tổng số request retry làm khuếch đại lưu lượng hệ thống |
+| `maxAttempts` | One request repeating too many times |
+| Overall deadline | One request holding resources too long |
+| Retry budget / token bucket | Total retry volume amplifying system-wide traffic |
 
-Ngoài ra, **concurrency limit** giới hạn số truy vấn đang chạy; nó bổ trợ cho retry budget, không thay thế. Với Cassandra bị nghẽn, giảm số request đồng thời hoặc giới hạn queue có thể hiệu quả hơn tăng số lần retry.
+Additionally, a **concurrency limit** caps in-flight queries; it complements a retry budget rather than replacing it. When Cassandra is congested, reducing concurrent requests or bounding queues is often far more effective than raising retry counts.
 
-## 7. Đặt chính sách retry ở đúng tầng
+## 7. Placing Retry Policies at the Right Layer
 
-Một luồng thường có nhiều lớp:
+A typical call path spans multiple layers:
 
 ```mermaid
 flowchart LR
@@ -161,20 +161,20 @@ flowchart LR
     D --> DB[(Cassandra cluster)]
 ```
 
-Có nhiều cơ chế có thể làm tăng số lượt truy vấn:
+Multiple mechanisms can multiply query executions:
 
-- HTTP client/gateway retry cả HTTP request;
-- thư viện resilience ở service như Spring Retry hoặc Resilience4j;
-- retry policy của **DataStax Java Driver**;
-- **speculative execution** của driver, phát thêm truy vấn khi phản hồi chậm.
+- HTTP client/gateway retrying the whole HTTP request;
+- service-tier resilience libraries like Spring Retry or Resilience4j;
+- **DataStax Java Driver** retry policies;
+- driver **speculative execution**, sending extra queries on slow responses.
 
-**Speculative execution không phải retry sau lỗi**: nó có thể gửi thêm truy vấn **song song** trước khi attempt đầu hoàn tất. Vì vậy số request thực tế ở Cassandra có thể lớn hơn số attempt mà service đếm. Đặc biệt phải cân nhắc với LWT và truy vấn ghi; không tùy tiện bật speculative execution cho thao tác chưa xác nhận lũy đẳng.
+**Speculative execution is not a post-error retry**: it can send extra queries **in parallel** before the first attempt finishes. Actual requests hitting Cassandra can thus exceed the attempt count tracked by the service. Pay particular attention to LWTs and writes; never enable speculative execution casually for operations whose idempotency is unproven.
 
-Chọn một tầng làm **chủ sở hữu chính sách retry ở mức nghiệp vụ**. Nếu cho phép driver retry các trường hợp được xác định an toàn, hãy tính chúng vào ngân sách tải thực tế; quan sát chỉ số driver và tránh thêm hai, ba vòng retry ngoài mà không có kế hoạch. Ở tầng service, deadline và ngân sách retry nên bao phủ cả tổng thời gian của tầng driver.
+Designate one layer as the **owner of business-level retry policy**. If the driver is allowed to retry well-defined safe cases, account for them in your load budget; monitor driver metrics and avoid stacking two or three uncoordinated outer retry loops. At the service tier, overall deadlines and retry budgets should encompass total time spent inside the driver.
 
-### Tham số cấu hình cần biết
+### Configuration Parameters to Know
 
-Trong Java Driver 4.x, khái niệm timeout yêu cầu được cấu hình bằng `basic.request.timeout`; từng câu lệnh cũng có thể ghi đè timeout. Ví dụ HOCON minh họa cho file cấu hình driver:
+In Java Driver 4.x, request timeouts are configured with `basic.request.timeout`; individual statements can also override timeout. Illustrative HOCON snippet for driver configuration:
 
 ```hocon
 datastax-java-driver {
@@ -182,13 +182,13 @@ datastax-java-driver {
 }
 ```
 
-Đây là **timeout một lần thực thi statement qua driver**, không phải deadline toàn bộ HTTP request. Cấu hình thực tế có thể được Spring Boot ánh xạ sang properties riêng theo phiên bản; cần kiểm tra phiên bản Spring Boot/Spring Data Cassandra/driver của dự án trước khi chọn khóa cấu hình tương ứng.
+This sets the **timeout for a single statement execution via the driver**, not the full HTTP request deadline. Actual settings may be mapped by Spring Boot into specific properties depending on version; check your project's Spring Boot / Spring Data Cassandra / driver versions before choosing configuration keys.
 
-Driver còn có retry policy điều khiển xử lý lỗi CQL; ứng dụng nên hiểu chính sách đang được nạp thay vì giả định driver luôn tự retry mọi timeout. Truy vấn `CassandraTemplate` và `CassandraRepository` vẫn đi qua tầng truy cập driver, nên các cơ chế retry/timeout nội bộ liên quan đến chúng.
+The driver also uses a retry policy governing CQL error handling; understand which policy is active rather than assuming the driver automatically retries every timeout. `CassandraTemplate` and `CassandraRepository` queries pass through the driver layer, so internal driver retry/timeout mechanisms apply to them.
 
-## 8. Ví dụ Java: đọc CQL với số lần thử, deadline, backoff và retry budget
+## 8. Java Example: Reading CQL with Attempt Limits, Deadline, Backoff, and Retry Budget
 
-Ví dụ này minh họa việc đọc **một hàng theo khóa chính**. Truy vấn `SELECT` phù hợp với retry hơn các thao tác ghi có tác động phụ. Mã dùng `CqlSession` để điều khiển timeout từng lần; khi triển khai với `CassandraRepository` hoặc `CassandraTemplate`, có thể áp dụng cùng chính sách ở service bao quanh thao tác truy cập dữ liệu.
+This example illustrates reading **a single row by primary key**. `SELECT` queries are far better candidates for retries than writes with side effects. The code uses `CqlSession` to control per-attempt timeouts; when implementing with `CassandraRepository` or `CassandraTemplate`, the same policy can wrap data access calls at the service boundary.
 
 ```java
 import java.time.Duration;
@@ -205,7 +205,7 @@ import com.datastax.oss.driver.api.core.servererrors.ReadTimeoutException;
 import com.datastax.oss.driver.api.core.servererrors.UnavailableException;
 
 public final class BudgetedCustomerReader {
-    private static final int MAX_ATTEMPTS = 3; // Gồm lần đầu.
+    private static final int MAX_ATTEMPTS = 3; // Includes initial attempt.
     private static final long DEADLINE_MS = 1_100;
     private static final long PER_ATTEMPT_MS = 400;
     private static final long BASE_BACKOFF_MS = 100;
@@ -214,7 +214,7 @@ public final class BudgetedCustomerReader {
     private final CqlSession session;
     private final RetryBudget retryBudget;
 
-    // Dùng token bucket chia sẻ ở tầng service trong môi trường thật.
+    // Use a shared service-level token bucket in production.
     public interface RetryBudget {
         boolean tryAcquireRetryToken();
     }
@@ -234,7 +234,7 @@ public final class BudgetedCustomerReader {
                 WHERE tenant_id = ? AND customer_id = ?
                 """)
             .addPositionalValues(tenantId, customerId)
-            .setIdempotent(true) // SELECT không tạo side effect.
+            .setIdempotent(true) // SELECT creates no side effects.
             .build();
 
         DriverException lastFailure = null;
@@ -250,7 +250,7 @@ public final class BudgetedCustomerReader {
 
             try {
                 return session.execute(query.setTimeout(attemptTimeout)).one();
-                // null nghĩa là không tìm thấy hàng; không phải lỗi để retry.
+                // null means row not found; not an error to retry.
             } catch (DriverException ex) {
                 lastFailure = ex;
                 if (attempt == MAX_ATTEMPTS
@@ -259,14 +259,14 @@ public final class BudgetedCustomerReader {
                     throw ex;
                 }
 
-                // attempt = 1 -> trần 100 ms; attempt = 2 -> 200 ms.
+                // attempt = 1 -> cap 100 ms; attempt = 2 -> 200 ms.
                 long cap = Math.min(MAX_BACKOFF_MS,
                     BASE_BACKOFF_MS * (1L << (attempt - 1)));
                 long delay = ThreadLocalRandom.current().nextLong(cap + 1);
                 long remainingMs = TimeUnit.NANOSECONDS.toMillis(
                     Math.max(0, deadline - System.nanoTime()));
 
-                // Không đợi nếu đã hết ngân sách cho lần tiếp theo.
+                // Do not sleep if budget for the next attempt is exhausted.
                 if (delay >= remainingMs) {
                     throw ex;
                 }
@@ -275,12 +275,12 @@ public final class BudgetedCustomerReader {
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                     throw new IllegalStateException(
-                        "Đã bị hủy trong lúc chờ retry", interrupted);
+                        "Interrupted while waiting to retry", interrupted);
                 }
             }
         }
         throw new IllegalStateException(
-            "Hết deadline đọc Cassandra", lastFailure);
+            "Cassandra read deadline exceeded", lastFailure);
     }
 
     private static boolean isRetryableReadError(DriverException ex) {
@@ -291,95 +291,95 @@ public final class BudgetedCustomerReader {
 }
 ```
 
-**Cách đọc ví dụ:**
+**Reading the example:**
 
-- Dùng thời gian monotonic để tính deadline; `setTimeout` bị giới hạn bởi phần deadline còn lại.
-- Chỉ retry nhóm lỗi tạm thời được chọn cho **truy vấn đọc**; các lỗi khác được ném ra ngay.
-- Mỗi retry phải lấy được token từ `RetryBudget`; triển khai thật cần cấu hình token bucket dùng chung và gắn số liệu quan sát.
-- Khoảng chờ được rút ngẫu nhiên theo full jitter; nếu ngân sách thời gian cạn, kết thúc.
-- `Row == null` là kết quả “không tìm thấy”; không nên retry chỉ vì chưa có dữ liệu.
-- Ví dụ mang tính đồng bộ, dùng `Thread.sleep`; trong WebFlux/reactive pipeline, thay bằng backoff bất đồng bộ để không chặn event loop.
+- Uses monotonic time to track the deadline; `setTimeout` is capped by remaining deadline time.
+- Retries only selected transient error classes for **read queries**; all other errors are thrown immediately.
+- Every retry must acquire a token from `RetryBudget`; production implementations should configure a shared token bucket with observability metrics.
+- Wait durations are sampled with full jitter; once the time budget expires, execution stops.
+- `Row == null` means "not found"; never retry simply because data is absent.
+- This example is synchronous using `Thread.sleep`; in WebFlux/reactive pipelines, use asynchronous backoff so the event loop is never blocked.
 
-**Giới hạn của ví dụ:** hàm phân loại chỉ minh họa ba nhóm lỗi thường gặp. Ứng dụng phải xem thêm nguyên nhân của `AllNodesFailedException`, phân biệt quá tải kéo dài và ghi nhận ngữ cảnh lỗi trước khi quyết định retry. Mã không đếm các retry/speculative execution tự phát sinh bên trong driver; cần cấu hình và đo lường chúng. Với read có latency rất cao, chi phí của `session.execute` và timeout có thể chiếm gần hết deadline, vì vậy cần đo đạc để chọn các mốc phù hợp.
+**Limits of this example:** the classifier only illustrates three common error types. Applications must also inspect causes inside `AllNodesFailedException`, distinguish sustained overload, and capture error context before deciding to retry. The code does not count internal driver retries/speculative executions; configure and monitor those separately. For very high-latency reads, `session.execute` overhead and timeouts can consume nearly the entire deadline, so benchmark to pick sensible bounds.
 
-## 9. Với ghi Cassandra, retry cần thêm đối soát
+## 9. For Cassandra Writes, Retries Also Require Reconciliation
 
-Đối với `INSERT`, `UPDATE` hoặc `DELETE`, timeout có thể xảy ra **sau khi một số replica đã nhận ghi**. Retry sẽ an toàn hơn khi:
+For `INSERT`, `UPDATE`, or `DELETE`, timeouts can happen **after some replicas already applied the write**. Retries become safer when:
 
-1. Tài nguyên có **primary key ổn định**, không sinh ID mới trong mỗi attempt.
-2. Thao tác là đặt trạng thái/giá trị mong muốn, hoặc có cơ chế kiểm tra đã hoàn tất.
-3. Với cùng yêu cầu logic, **idempotency key** và dữ liệu gửi lại không đổi.
-4. Nếu dùng `IF NOT EXISTS` / compare-and-set, ứng dụng phân biệt kết quả điều kiện không thỏa mãn với lỗi thực thi và có bước đọc lại khi kết quả không rõ.
-5. Các side effect bên ngoài Cassandra (thanh toán, email, message) được bảo vệ riêng.
+1. Resources have **stable primary keys**, never generating fresh IDs per attempt.
+2. The operation sets a target state/value, or includes a completion check.
+3. For the same logical request, **idempotency key** and payload remain identical.
+4. When using `IF NOT EXISTS` / compare-and-set, the app distinguishes unmet conditions from execution failures and reads back state when outcomes are unclear.
+5. Side effects outside Cassandra (payments, emails, messages) are protected independently.
 
-Ví dụ API tạo đơn hàng:
+Example order-creation API:
 
 ```mermaid
 flowchart TD
-    A[Nhận order request + idempotency key] --> B{Đã có kết quả cho khóa?}
-    B -->|Đã hoàn tất| C[Trả lại kết quả cũ]
-    B -->|Khóa dùng sai payload| X[Trả xung đột]
-    B -->|Chưa xử lý| D[Claim bằng LWT IF NOT EXISTS]
-    D -->|Giành quyền| E[Ghi đơn theo order_id ổn định]
-    D -->|Không giành được| F[Đọc trạng thái hiện có]
-    E --> G{Ghi đã được xác minh?}
-    G -->|Có| H[Đánh dấu completed và lưu kết quả]
-    G -->|Chưa rõ / timeout| I[Đối soát theo order_id, retry an toàn khi đủ điều kiện]
+    A[Receive order request + idempotency key] --> B{Result already exists for key?}
+    B -->|Completed| C[Return existing result]
+    B -->|Key used with different payload| X[Return conflict]
+    B -->|Not yet processed| D[Claim via LWT IF NOT EXISTS]
+    D -->|Claimed| E[Write order with stable order_id]
+    D -->|Not claimed| F[Read current state]
+    E --> G{Write verified?}
+    G -->|Yes| H[Mark completed and save result]
+    G -->|Unclear / timeout| I[Reconcile by order_id, safe retry when eligible]
     I --> G
     F --> B
 ```
 
-Không đặt một vòng retry mù xung quanh toàn bộ hàm “tạo đơn + trừ tiền + gửi email”. LWT giúp phân xử cập nhật có điều kiện trên dữ liệu Cassandra, nhưng không cung cấp giao dịch nguyên tử cho mọi thao tác qua các hệ thống.
+Do not wrap an entire "create order + charge payment + send email" method in a blind retry loop. LWT arbitrates conditional updates on Cassandra data, but does not supply atomic cross-system transactions.
 
-## 10. Trường hợp đặc biệt: paging, truy vấn nặng và job nền
+## 10. Special Cases: Paging, Heavy Queries, and Background Jobs
 
-**Paging:** Khi đọc nhiều trang qua `CassandraRepository` hoặc CQL paging state, mỗi trang có thể gây một lượt truy vấn mới. Deadline và retry budget cần tính trên toàn bộ việc lấy các trang, không chỉ trang đầu. Nếu đọc trang sau bị timeout, chỉ retry an toàn cho đúng thao tác đọc trang đó với paging state hợp lệ; tránh tự khởi động lại toàn bộ đợt quét rồi phát sinh xử lý trùng ở downstream. Giới hạn số trang và số bản ghi mỗi yêu cầu để tránh chiếm kết nối lâu.
+**Paging:** When reading multiple pages via `CassandraRepository` or CQL paging state, each page can trigger another query round-trip. Deadlines and retry budgets must span the entire multi-page fetch, not just the first page. If fetching a later page times out, retry only that page read safely with its valid paging state; avoid restarting the entire scan from scratch and causing duplicate downstream processing. Limit page count and row counts per request to avoid holding connections too long.
 
-**Partition nóng:** Retry truy vấn không có partition key phù hợp, dùng `ALLOW FILTERING` hay đọc partition quá lớn thường làm tình hình tệ hơn. Cách xử lý đúng là sửa mô hình dữ liệu theo truy vấn, giới hạn page size và giảm concurrency; backoff chỉ giảm tác động trong ngắn hạn.
+**Hot partitions:** Retrying queries lacking a proper partition key, using `ALLOW FILTERING`, or reading oversized partitions usually makes things worse. The real fix is aligning the data model with queries, bounding page size, and reducing concurrency; backoff only cushions short-term impact.
 
-**Job nền / consumer:** Nếu hết deadline của lần xử lý hiện tại, có thể đưa message vào queue với thời điểm xử lý lại thay vì giữ thread và ngủ hàng phút. Cần lưu số lần thử và event ID qua các lần xử lý, dùng dead-letter queue hoặc khu vực kiểm tra lỗi sau ngưỡng cho phép. Phân biệt retry nội bộ trong một lần nhận message với *redelivery* do broker; cả hai đều phải tôn trọng tính lũy đẳng.
+**Background jobs / consumers:** If the current attempt's deadline expires, requeue the message for delayed reprocessing rather than blocking threads for minutes. Track attempt counts and event IDs across executions, routing to a dead-letter queue or error inspection area past a threshold. Distinguish in-process retries during one message delivery from broker *redelivery*; both must respect idempotency.
 
-**Bảo vệ cluster:** Khi lỗi tăng mạnh, circuit breaker và giới hạn concurrency có thể từ chối nhanh yêu cầu mới thay vì tiếp tục thử lại trên một Cassandra cluster đang quá tải. Khi phục hồi, cho phép lưu lượng tăng dần để tránh nhiều request cùng quay lại một lúc.
+**Protecting the cluster:** When failures spike, circuit breakers and concurrency limits can fail fast on new requests instead of hammering an overloaded Cassandra cluster with retries. During recovery, ramp traffic back up gradually so bursts do not hit simultaneously.
 
-## 11. Quan sát, cảnh báo và kiểm thử
+## 11. Observability, Alerting, and Testing
 
-Không thể chọn chính sách retry chỉ bằng trực giác. Theo dõi tối thiểu:
+Retry policies cannot be chosen by intuition alone. Monitor at minimum:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Số attempt và retry trên mỗi request | Phát hiện retry vượt mức và retry lồng nhau |
-| Retry theo loại exception, CQL operation và consistency | Biết lỗi nào đang gây lặp; tránh gắn label chứa dữ liệu nhạy cảm/khóa riêng của user |
-| Số request hết deadline, số retry bị chặn do hết token | Phân biệt sự cố kết nối với quá tải kéo dài |
-| Latency p50/p95/p99 của API và CQL | Kiểm tra retry có làm trễ yêu cầu thành công hay không |
-| Lỗi `Unavailable`, read/write timeout, overload, connection failure | Theo dõi trạng thái cluster và driver |
-| Kích thước queue, concurrency, in-flight requests, token bucket | Phát hiện khả năng tạo bão retry |
-| Tỷ lệ trùng nghiệp vụ, LWT `[applied] = false` và tác vụ cần đối soát | Kiểm tra tính đúng sau timeout/ghi chưa rõ kết quả |
+| Attempts and retries per request | Detects excessive retries and stacked retries |
+| Retries by exception type, CQL operation, and consistency | Identifies which failures trigger retries; avoid labels containing sensitive data or user keys |
+| Deadline-exceeded requests, retries blocked by exhausted tokens | Distinguishes brief connectivity glitches from sustained overload |
+| API and CQL p50/p95/p99 latency | Checks whether retries delay successful requests |
+| `Unavailable`, read/write timeouts, overload, connection failures | Tracks cluster and driver health |
+| Queue depth, concurrency, in-flight requests, token bucket level | Spots budding retry storms |
+| Business duplicate rate, LWT `[applied] = false`, and reconciliation tasks | Verifies correctness after timeouts/indeterminate writes |
 
-Các kịch bản kiểm thử cần bao gồm:
+Test scenarios to include:
 
-1. **Lỗi tạm thời rồi phục hồi:** một lần đọc thất bại, lần sau thành công; số attempt không vượt giới hạn.
-2. **Lỗi kéo dài:** mọi attempt thất bại; service dừng theo deadline và retry budget, không treo vô hạn.
-3. **Lỗi không thể retry:** truy vấn sai hoặc input sai; chỉ thực hiện một attempt.
-4. **Đồng thời:** hàng trăm yêu cầu cùng lỗi; tổng retry bị giới hạn bởi token bucket, không tạo đỉnh tải vượt mục tiêu.
-5. **Hết deadline ngay trước backoff:** bỏ retry tiếp theo.
-6. **Ghi thành công nhưng mất phản hồi:** đối soát được tài nguyên đã tồn tại, không nhân đôi tác động nghiệp vụ.
-7. **Nhiều tầng cùng retry:** đo số truy vấn thực tế ở Cassandra, bao gồm driver retry và speculative execution.
-8. **Paged read lỗi ở trang giữa:** bảo toàn tiến trình đúng hợp đồng, không xử lý lại các trang trước.
-9. **Hủy request hoặc ngắt thread:** dừng chờ đúng cách và không giữ kết nối/tài nguyên không cần thiết.
+1. **Transient error followed by recovery:** one read fails, the next succeeds; attempts stay within cap.
+2. **Sustained failure:** all attempts fail; service stops cleanly at deadline and retry budget without hanging indefinitely.
+3. **Non-retryable error:** invalid query or bad input; executes exactly one attempt.
+4. **Concurrency:** hundreds of concurrent requests fail together; total retries are capped by the token bucket without exceeding target load spikes.
+5. **Deadline expires right before backoff:** skips the next retry.
+6. **Write succeeds but response is lost:** reconciliation detects existing resource without duplicating business effects.
+7. **Multiple layers configured to retry:** measures actual queries hitting Cassandra, including driver retries and speculative execution.
+8. **Paged read fails mid-stream:** preserves progress per contract without reprocessing earlier pages.
+9. **Request cancellation or thread interruption:** stops waiting cleanly without leaking connections or resources.
 
-Nên kiểm thử ở môi trường có số replica, consistency level và mô hình dữ liệu gần với production: độ trễ, lỗi partial và khả năng phục hồi thay đổi đáng kể theo topology.
+Test in environments matching production replica counts, consistency levels, and data models: latency, partial failures, and recovery characteristics change substantially with topology.
 
-## 12. Checklist áp dụng cho Spring Data Cassandra
+## 12. Checklist for Spring Data Cassandra
 
-- [ ] Phân loại từng truy vấn (đọc, ghi lũy đẳng, ghi không lũy đẳng, LWT, counter) trước khi cho retry.
-- [ ] Quy định rõ `maxAttempts` gồm cả lần đầu; tránh nhiều tầng cùng nhân số attempt.
-- [ ] Dùng exponential backoff với jitter và trần chờ; không retry ngay lập tức hàng loạt.
-- [ ] Có deadline tổng từ API đến CQL; timeout từng attempt không vượt thời gian còn lại.
-- [ ] Có retry budget dùng chung và giới hạn concurrency khi Cassandra suy giảm.
-- [ ] Kiểm tra cơ chế retry của driver và speculative execution; chỉ đánh dấu `setIdempotent(true)` khi chắc chắn.
-- [ ] Giữ nguyên khóa logic/primary key qua retry; đối soát khi ghi bị timeout và kết quả chưa xác định.
-- [ ] Không tự thay consistency level để che lỗi; ưu tiên sửa partition key, paging và truy vấn nặng.
-- [ ] Ghi metric số attempt, nguyên nhân retry, deadline exceeded, retry budget exhausted và kết quả đối soát.
-- [ ] Kiểm thử lỗi tạm thời, lỗi kéo dài, các request đồng thời, timeout sau ghi và hủy xử lý.
+- [ ] Classify each query (read, idempotent write, non-idempotent write, LWT, counter) before enabling retries.
+- [ ] Explicitly define `maxAttempts` including the initial try; avoid multi-layer attempt multiplication.
+- [ ] Use exponential backoff with jitter and a wait cap; avoid synchronized immediate retries.
+- [ ] Enforce end-to-end deadlines from API to CQL; cap per-attempt timeouts to remaining time.
+- [ ] Share a retry budget and concurrency limits when Cassandra degrades.
+- [ ] Inspect driver retry policies and speculative execution; set `setIdempotent(true)` only when certain.
+- [ ] Preserve logical/primary keys across retries; reconcile when write timeouts yield indeterminate outcomes.
+- [ ] Never alter consistency levels to hide failures; prioritize fixing partition keys, paging, and heavy queries.
+- [ ] Emit metrics for attempt counts, retry causes, exceeded deadlines, exhausted retry budgets, and reconciliation outcomes.
+- [ ] Test transient failures, sustained outages, concurrent failure bursts, post-write timeouts, and cancellations.
 
-**Kết luận:** Một chiến lược retry đáng tin cậy cho Spring Data Cassandra kết hợp **điều kiện được phép retry**, **số attempt hữu hạn**, **exponential backoff có jitter**, **deadline đầu cuối** và **ngân sách retry của hệ thống**. Đối với ghi Cassandra, còn phải bảo đảm tính lũy đẳng và có khả năng đối soát khi phản hồi bị mất. Mục tiêu của retry là phục hồi từ lỗi ngắn hạn trong giới hạn có kiểm soát, đồng thời bảo vệ cluster và tính đúng đắn của dữ liệu khi lỗi kéo dài.
+**Conclusion:** A dependable retry strategy for Spring Data Cassandra combines **retry eligibility**, **bounded attempts**, **exponential backoff with jitter**, **end-to-end deadlines**, and **system retry budgets**. For Cassandra writes, it also requires idempotency and reconciliation when responses are lost. The goal of retrying is recovering from brief failures within controlled limits while protecting the cluster and data correctness during prolonged incidents.

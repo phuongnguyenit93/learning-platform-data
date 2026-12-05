@@ -1,60 +1,60 @@
-# Giới hạn rollback khi mất kết nối hoặc thao tác bù thất bại
+# Rollback Limitations on Connection Loss or Compensation Failure
 
-Một service cập nhật LDAP theo nhiều bước: thay đổi thuộc tính nhân viên, gỡ nhân viên khỏi nhóm cũ, rồi thêm vào nhóm mới. Bước cuối phát sinh lỗi nghiệp vụ nên Spring bắt đầu rollback. Nhưng đúng lúc đó, kết nối LDAP bị ngắt. Ứng dụng không biết lệnh cập nhật cuối đã tới server chưa, cũng không thể gửi các thao tác bù còn lại.
+A service updates LDAP in multiple steps: modifying an employee attribute, removing the employee from the old group, and adding them to the new group. The final step triggers a business error, so Spring begins a rollback. Right at that moment, however, the LDAP connection drops. The application neither knows whether the final update reached the server nor can send the remaining compensating operations.
 
-Đây là giới hạn quan trọng của **compensating transaction** trong Spring LDAP. `ContextSourceTransactionManager` ghi nhận trạng thái trước các thao tác thay đổi và cố gắng thực hiện thao tác ngược để khôi phục dữ liệu. Cơ chế này chạy ở phía client, phụ thuộc kết nối LDAP và không tạo ra một transaction ACID do server quản lý. Nếu mất mạng làm transaction thất bại, Spring LDAP nêu rõ rằng transaction manager không thể khôi phục trạng thái; khả năng rollback có thể mất hoàn toàn. LDAP cũng không cung cấp isolation cho chuỗi thao tác bù này. [ContextSourceTransactionManager API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/transaction/compensating/manager/ContextSourceTransactionManager.html).
+This is a critical limitation of **compensating transactions** in Spring LDAP. `ContextSourceTransactionManager` records state before modifying operations and attempts to execute reverse operations to restore data. This mechanism runs client-side, depends on the LDAP connection, and does not create a server-managed ACID transaction. If a network failure causes a transaction to fail, Spring LDAP explicitly notes that the transaction manager cannot restore state; rollback capability can be lost completely. LDAP also provides no isolation for this sequence of compensating operations. [ContextSourceTransactionManager API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/transaction/compensating/manager/ContextSourceTransactionManager.html).
 
-Bài thuộc chương **Giao dịch bù trừ** của module `SPRING_DATA_LDAP`: truy cập dịch vụ thư mục LDAP qua Spring Data LDAP, ánh xạ entry phân cấp sang Java object, hiểu DN, `objectClass`, schema, repository, `LdapTemplate`, CRUD, filter an toàn, bảo mật kết nối và kiểm thử directory. Trọng tâm là nhận diện những trạng thái rollback không thể khẳng định, xử lý khi thao tác bù thất bại và thiết kế quy trình phục hồi có thể kiểm tra được.
+This lesson belongs to the **Compensating Transactions** chapter of the `SPRING_DATA_LDAP` module: accessing LDAP directory services through Spring Data LDAP, mapping hierarchical entries to Java objects, understanding DNs, `objectClass`, schemas, repositories, `LdapTemplate`, CRUD, safe filters, connection security, and directory testing. The focus is identifying indeterminate rollback states, handling compensation failures, and designing testable recovery workflows.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao rollback của `ContextSourceTransactionManager` là **bù trừ phía client**, không phải rollback server-side.
-- Phân biệt lỗi thao tác có LDAP response rõ ràng với trường hợp mất response và **không biết server đã áp dụng lệnh hay chưa**.
-- Mô tả cách Spring LDAP ghi lại trạng thái trước thao tác, tạo executor bù và chạy các thao tác bù theo thứ tự ngược.
-- Nhận diện nguyên nhân khiến compensation thất bại: network, ACL, schema, DN thay đổi, entry bị xóa hoặc dữ liệu bị writer khác sửa.
-- Hiểu giới hạn của rollback khi `DirContext` mất kết nối và khi cleanup của thao tác tạm thời thất bại.
-- Bảo toàn cả lỗi nghiệp vụ ban đầu và lỗi rollback trong log/diagnostic.
-- Không retry mù một thao tác ghi khi kết quả trước đó còn chưa xác định.
-- Thiết kế trạng thái `UNKNOWN`, nhật ký phục hồi bền vững, reconciliation và thao tác bù idempotent.
-- Kiểm tra trạng thái LDAP sau sự cố bằng một kết nối mới và một danh tính có quyền phù hợp.
-- Viết integration test có fault injection để xác minh rollback thành công, rollback thất bại và outcome không xác định.
+- Explain why `ContextSourceTransactionManager` rollback is **client-side compensation**, not server-side rollback.
+- Distinguish operation failures that have a clear LDAP response from lost-response cases where it is **unknown whether the server applied the command**.
+- Describe how Spring LDAP records pre-operation state, creates compensating executors, and runs compensating operations in reverse order.
+- Identify causes of compensation failure: network issues, ACLs, schemas, DN changes, deleted entries, or edits made by another writer.
+- Understand rollback limits when `DirContext` loses connectivity and when temporary-operation cleanup fails.
+- Preserve both the original business error and rollback errors in logs/diagnostics.
+- Avoid blindly retrying a write operation while the prior outcome remains unknown.
+- Design an `UNKNOWN` state, durable recovery journal, reconciliation, and idempotent compensating operations.
+- Inspect LDAP state after an incident using a fresh connection and an appropriately privileged identity.
+- Write integration tests with fault injection to verify successful rollback, failed rollback, and unknown outcomes.
 
-## 2. Rollback của Spring LDAP thực sự làm gì?
+## 2. What Does Spring LDAP Rollback Actually Do?
 
-LDAP core protocol định nghĩa các operation như Add, Delete, Modify và Modify DN. Mỗi request được server xử lý và trả response. Spring LDAP cung cấp `ContextSourceTransactionManager` để phối hợp nhiều thao tác thay đổi bằng cách **ghi nhận trạng thái cần thiết trước từng thao tác**, sau đó thực hiện các thao tác bù nếu transaction phải rollback.
+The core LDAP protocol defines operations such as Add, Delete, Modify, and Modify DN. Each request is processed by the server and returns a response. Spring LDAP provides `ContextSourceTransactionManager` to coordinate multiple modifying operations by **recording the necessary state before each operation**, and then executing compensating operations if the transaction must roll back.
 
-Một transaction có thể hình dung như sau:
+A transaction can be pictured as follows:
 
 ~~~text
-Bắt đầu transaction
+Begin transaction
   |
-  +-- Ghi lại trạng thái trước operation A
-  +-- Thực hiện operation A
+  +-- Record state before operation A
+  +-- Execute operation A
   |
-  +-- Ghi lại trạng thái trước operation B
-  +-- Thực hiện operation B
+  +-- Record state before operation B
+  +-- Execute operation B
   |
-  +-- Ghi lại trạng thái trước operation C
-  +-- Thực hiện operation C
+  +-- Record state before operation C
+  +-- Execute operation C
   |
-  +-- Thành công? -------------------- Có --> Commit/cleanup
+  +-- Succeeded? -------------------- Yes --> Commit/cleanup
                  |
-                 Không
-                 |
-                 v
-        Chạy compensation C
-        Chạy compensation B
-        Chạy compensation A
+                 No
                  |
                  v
-          Kết thúc rollback
+        Run compensation C
+        Run compensation B
+        Run compensation A
+                 |
+                 v
+           End rollback
 ~~~
 
-Mỗi operation sửa đổi được Spring LDAP hỗ trợ có recorder/executor tương ứng. Recorder thu thập dữ liệu trước thao tác; executor thực hiện thao tác, commit hoặc rollback tùy kết quả transaction. `DefaultCompensatingTransactionOperationManager` quản lý stack các executor và thực hiện rollback theo **thứ tự ngược**. [DefaultCompensatingTransactionOperationManager API](https://docs.spring.io/spring-ldap/reference/4.0/api/java/org/springframework/transaction/compensating/support/DefaultCompensatingTransactionOperationManager.html).
+Each Spring LDAP-supported modifying operation has a matching recorder/executor. The recorder captures pre-operation data; the executor performs the operation, commit, or rollback depending on the transaction outcome. `DefaultCompensatingTransactionOperationManager` manages the stack of executors and executes rollback in **reverse order**. [DefaultCompensatingTransactionOperationManager API](https://docs.spring.io/spring-ldap/reference/4.0/api/java/org/springframework/transaction/compensating/support/DefaultCompensatingTransactionOperationManager.html).
 
-Các operation được transaction-aware proxy theo dõi gồm:
+Operations tracked by the transaction-aware proxy include:
 
 - `bind`
 - `unbind`
@@ -62,69 +62,69 @@ Các operation được transaction-aware proxy theo dõi gồm:
 - `rename`
 - `modifyAttributes`
 
-Việc ghi nhận và bù trừ chỉ hoạt động khi các thao tác đi qua `TransactionAwareContextSourceProxy` gắn với đúng `ContextSource` của `ContextSourceTransactionManager`. Nếu một đoạn code bypass proxy và dùng một `ContextSource` khác, manager không thể ghi nhận đầy đủ các thay đổi đó. [Spring LDAP transaction manager](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/transaction/compensating/manager/ContextSourceTransactionManager.html).
+Recording and compensation only work when operations go through a `TransactionAwareContextSourceProxy` wired to the same `ContextSource` as `ContextSourceTransactionManager`. If code bypasses the proxy and uses a different `ContextSource`, the manager cannot fully track those changes. [Spring LDAP transaction manager](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/transaction/compensating/manager/ContextSourceTransactionManager.html).
 
-### 2.1. Vì sao không thể gọi đây là ACID rollback?
+### 2.1. Why Can This Not Be Called an ACID Rollback?
 
-Có ba giới hạn cần nhớ:
+There are three limits to keep in mind:
 
-1. **Client-side:** Spring ghi lại dữ liệu và gửi các operation ngược qua LDAP connection. Server không giữ một transaction chung cho toàn bộ chuỗi thao tác.
-2. **Không có isolation:** client khác có thể đọc hoặc sửa cùng entry trong lúc transaction của ứng dụng đang chạy.
-3. **Phụ thuộc network:** nếu lỗi transaction do network failure, transaction manager không có khả năng bảo đảm khôi phục trạng thái LDAP.
+1. **Client-side:** Spring records data and sends reverse operations over an LDAP connection. The server does not hold a single shared transaction across the entire sequence.
+2. **No isolation:** another client can read or edit the same entry while the application's transaction is running.
+3. **Network-dependent:** if a transaction fails due to a network failure, the transaction manager has no way to guarantee restoration of LDAP state.
 
-Vì vậy, “Spring đã gọi rollback” và “directory chắc chắn trở về đúng trạng thái ban đầu” là hai kết luận khác nhau. Cần biết thao tác bù đã được gửi, server có trả response thành công hay không, và trạng thái sau cùng đã được xác minh chưa.
+Therefore, "Spring invoked rollback" and "the directory has definitely returned to its exact initial state" are two different conclusions. You need to know whether compensating operations were sent, whether the server returned a success response, and whether the final state was verified.
 
-## 3. Bốn trạng thái cần phân biệt khi xử lý sự cố
+## 3. Four States to Distinguish During Incident Handling
 
-Trong vận hành, không nên chỉ có hai nhãn `SUCCESS` và `FAILED`. Với LDAP, ít nhất cần phân biệt:
+In operations, do not rely solely on `SUCCESS` and `FAILED` labels. With LDAP, at minimum distinguish:
 
-| Trạng thái | Ý nghĩa | Hành động tiếp theo |
+| State | Meaning | Next Action |
 |---|---|---|
-| `KNOWN_REJECTED` | Server trả LDAP result code xác nhận operation bị từ chối | Phân tích lỗi; với một Modify request bị trả lỗi, các thay đổi trong request đó không được áp dụng theo semantics của RFC 4511 |
-| `KNOWN_APPLIED` | Client nhận response thành công | Ghi nhận operation đã được server xác nhận |
-| `OUTCOME_UNKNOWN` | Request có thể đã tới server nhưng client không nhận được response | Đọc lại trạng thái trước khi retry hoặc bù |
-| `COMPENSATION_FAILED` | Một thao tác bù nhận lỗi hoặc không thể hoàn tất | Ghi nhận recovery cần xử lý |
-| `COMPENSATION_UNKNOWN` | Thao tác bù có thể đã được server áp dụng nhưng response bị mất | Reconcile trước khi thử lại |
-| `STATE_VERIFIED` | Đã đọc directory và xác nhận trạng thái khớp mục tiêu phục hồi | Đóng recovery record |
+| `KNOWN_REJECTED` | Server returned an LDAP result code confirming the operation was rejected | Analyze the error; for a single rejected Modify request, changes in that request are not applied per RFC 4511 semantics |
+| `KNOWN_APPLIED` | Client received a success response | Record that the server confirmed the operation |
+| `OUTCOME_UNKNOWN` | Request may have reached the server, but client received no response | Re-read state before retrying or compensating |
+| `COMPENSATION_FAILED` | A compensating operation returned an error or could not finish | Record that recovery requires handling |
+| `COMPENSATION_UNKNOWN` | Compensating operation may have been applied by the server, but response was lost | Reconcile before retrying |
+| `STATE_VERIFIED` | Re-read the directory and confirmed state matches recovery target | Close recovery record |
 
-`KNOWN_APPLIED` chỉ nói server đã trả response thành công cho operation đó. Nó không có nghĩa toàn bộ workflow nhiều operation đã hoàn tất. `STATE_VERIFIED` là kết quả của bước đối soát sau sự cố, không thể suy ra chỉ từ việc method Java không ném exception.
+`KNOWN_APPLIED` only means the server returned a success response for that single operation. It does not mean the whole multi-operation workflow succeeded. `STATE_VERIFIED` is the result of a post-incident reconciliation step and cannot be inferred merely from a Java method not throwing an exception.
 
-### 3.1. Một Modify request có tính atomic riêng
+### 3.1. A Single Modify Request Has Its Own Atomicity
 
-RFC 4511 quy định server trả một `ModifyResponse` cho một `ModifyRequest`. Nếu response báo lỗi, client có thể kỳ vọng không có modification nào trong request đó được áp dụng; nếu response báo thành công, tất cả các modification trong request đã được áp dụng. Nhưng nếu **không nhận được response**, client không thể xác định operation đã được áp dụng hay chưa. [RFC 4511 — LDAP Modify operation](https://www.rfc-editor.org/rfc/rfc4511).
+RFC 4511 specifies that the server returns a `ModifyResponse` for a `ModifyRequest`. If the response reports an error, the client can expect none of the modifications in that request were applied; if it reports success, all modifications in that request were applied. However, if **no response is received**, the client cannot determine whether the operation was applied. [RFC 4511 — LDAP Modify operation](https://www.rfc-editor.org/rfc/rfc4511).
 
 ~~~text
-Server trả resultCode = insufficientAccessRights
-  -> Biết request bị từ chối.
+Server returns resultCode = insufficientAccessRights
+  -> Known that the request was rejected.
 
-Server trả resultCode = success
-  -> Biết request đã hoàn tất.
+Server returns resultCode = success
+  -> Known that the request completed.
 
-TCP/TLS bị ngắt sau khi gửi request, trước khi nhận response
-  -> Không biết request đã được áp dụng hay chưa.
+TCP/TLS drops after sending request, before receiving response
+  -> Unknown whether the request was applied.
 ~~~
 
-Không được đổi `OUTCOME_UNKNOWN` thành `KNOWN_REJECTED` chỉ vì phía Java nhận `CommunicationException` hoặc `SocketException`.
+Never convert `OUTCOME_UNKNOWN` into `KNOWN_REJECTED` merely because Java threw `CommunicationException` or `SocketException`.
 
-## 4. Mất kết nối ở những thời điểm khác nhau
+## 4. Connection Loss at Different Moments
 
-Vị trí của lỗi trong vòng đời operation quyết định điều có thể kết luận:
+Where the failure occurs in the operation lifecycle determines what can be concluded:
 
-| Thời điểm mất kết nối | Điều client biết | Rủi ro |
+| Moment of Connection Loss | What the Client Knows | Risk |
 |---|---|---|
-| Trước khi tạo được kết nối | Request LDAP chưa thể được gửi qua connection đó | Thường chưa có thay đổi từ request này; vẫn cần xác nhận không có retry/connection khác |
-| Trong bind | Không thể hoàn tất phiên xác thực | Không thể giả định các thao tác sau đã chạy |
-| Trước khi gửi LDAP request | Nếu xác minh chắc chắn request chưa được gửi | Operation chưa được server nhận qua connection đó |
-| Sau khi gửi request, trước response | Không biết server đã áp dụng hay chưa | `OUTCOME_UNKNOWN` |
-| Sau response thành công, trước khi ghi trạng thái ứng dụng | LDAP đã xác nhận nhưng ứng dụng có thể chưa lưu được tiến độ | Journal có thể chưa phản ánh thay đổi |
-| Trong lúc chạy compensation | Không biết thao tác bù đã áp dụng hay chưa | `COMPENSATION_UNKNOWN` |
-| Trong cleanup của commit | Các operation chính có thể đã hoàn tất nhưng dữ liệu tạm chưa được dọn | Có thể còn entry tại temporary DN hoặc trạng thái cleanup chưa xác định |
+| Before establishing a connection | The LDAP request could not have been sent over that connection | Usually no change from this request; still verify no other retry/connection ran |
+| During bind | Cannot finish the authentication session | Cannot assume subsequent operations ran |
+| Before sending LDAP request | If verified that the request was never sent | Operation was not received by the server over that connection |
+| After sending request, before response | Unknown whether the server applied it | `OUTCOME_UNKNOWN` |
+| After success response, before persisting app state | LDAP confirmed it, but the app may not have saved progress | Journal may not reflect the change yet |
+| While running compensation | Unknown whether the compensating operation was applied | `COMPENSATION_UNKNOWN` |
+| During commit cleanup | Forward operations may have finished, but temporary data was not cleaned up | Entries at temporary DNs or unfinished cleanup states may remain |
 
-Spring LDAP nêu trực tiếp giới hạn network failure: khi transaction failure do lỗi mạng, `ContextSourceTransactionManager` không có cách nào khôi phục trạng thái directory; khả năng rollback có thể mất hoàn toàn. Vì vậy, một lỗi kết nối không tự chứng minh dữ liệu đã quay lại trước transaction.
+Spring LDAP states this network failure limit directly: when a transaction fails due to a network error, `ContextSourceTransactionManager` has no way to recover directory state; rollback capability can be completely lost. Consequently, a connection error does not prove data reverted to its pre-transaction state.
 
-### 4.1. Ví dụ: mất response sau khi thêm member vào group
+### 4.1. Example: Lost Response After Adding a Group Member
 
-Ứng dụng gửi:
+The application sends:
 
 ~~~java
 ModificationItem addMember = new ModificationItem(
@@ -138,78 +138,78 @@ ldapTemplate.modifyAttributes(
 );
 ~~~
 
-LDAP server có thể đã thêm `memberDn` vào group, nhưng connection bị đóng trước khi response về client. Java nhận exception và không biết member đã được thêm hay chưa.
+The LDAP server may have added `memberDn` to the group, yet the connection closed before the response reached the client. Java receives an exception and does not know whether the member was added.
 
-Nếu gọi lại ngay cùng lệnh `ADD_ATTRIBUTE`, server có thể trả `attributeOrValueExists` nếu lần đầu đã thành công. Nếu ứng dụng hiểu lỗi đó là “chưa thêm được” rồi thử thêm bằng cách khác, dữ liệu có thể càng khó đối soát.
+If you immediately re-invoke the same `ADD_ATTRIBUTE` command, the server may return `attributeOrValueExists` if the first attempt succeeded. If the application misreads that error as "still failed to add" and tries a different path, data reconciliation becomes even harder.
 
-Cách đúng là:
+The right approach is:
 
-1. Ghi nhận outcome là `UNKNOWN`.
-2. Kết nối lại tới đúng directory endpoint/naming context.
-3. Đọc entry group và thuộc tính `member`.
-4. So sánh trạng thái hiện tại với trạng thái trước và trạng thái mong muốn.
-5. Chọn hành động tiếp theo dựa trên kết quả đọc, không dựa trên suy đoán từ exception.
+1. Record the outcome as `UNKNOWN`.
+2. Reconnect to the proper directory endpoint/naming context.
+3. Read the group entry and its `member` attribute.
+4. Compare current state with prior state and desired state.
+5. Choose the next action based on what was read, not guesswork from the exception.
 
-## 5. Khi thao tác bù thất bại
+## 5. When a Compensating Operation Fails
 
-Một transaction có thể ghi nhận được dữ liệu ban đầu và gửi được thao tác bù, nhưng server từ chối thao tác đó. Các nguyên nhân phổ biến:
+A transaction may successfully capture initial data and send a compensating operation, only for the server to reject it. Common causes include:
 
-| Nguyên nhân | Ví dụ | Hậu quả |
+| Cause | Example | Consequence |
 |---|---|---|
-| Network vẫn chưa phục hồi | Connection mất khi rollback bắt đầu | Không gửi được operation bù hoặc không nhận được response |
-| ACL thay đổi | Service account không còn quyền sửa group | Compensation bị `insufficientAccessRights` |
-| Entry đã bị xóa | DN mục tiêu không còn tồn tại | Compensation nhắm tới DN không tồn tại |
-| Entry đã bị rename/move | Writer khác chuyển entry sang OU khác | DN cũ không còn trỏ tới entry dự kiến |
-| Dữ liệu bị writer khác sửa | Attribute hiện tại khác before-image | Bù mù có thể ghi đè thay đổi mới |
-| DN tạm bị chiếm | Temporary DN đã có entry khác | Rename/restore không thực hiện được |
-| Schema hoặc constraint | Thao tác bù tạo ra trạng thái không hợp lệ | Server từ chối modification |
-| Thiếu dữ liệu ban đầu | Account không đọc được một attribute cần khôi phục | Compensation không có đủ before-image |
-| Cleanup thất bại | Entry được giữ ở temporary location nhưng chưa xóa được | Dữ liệu tạm còn trong directory |
+| Network still down | Connection drops as rollback starts | Cannot send compensating operation or receive response |
+| ACL changed | Service account lost permission to edit group | Compensation hits `insufficientAccessRights` |
+| Entry already deleted | Target DN no longer exists | Compensation targets a nonexistent DN |
+| Entry renamed/moved | Another writer moved the entry to another OU | Old DN no longer points to the expected entry |
+| Data edited by another writer | Current attribute differs from before-image | Blind compensation may overwrite newer changes |
+| Temporary DN occupied | Another entry already exists at temporary DN | Rename/restore cannot run |
+| Schema or constraint | Compensating operation creates an invalid state | Server rejects modification |
+| Missing initial data | Account lacked read access to an attribute needed for restore | Compensation has an incomplete before-image |
+| Cleanup failure | Entry kept at temporary location could not be deleted | Temporary data remains in directory |
 
-**Rollback thất bại không có nghĩa mọi compensation đều thất bại.** Một số bước có thể đã được thực hiện, một số bước chưa chạy, một số bước có outcome không rõ. Hãy xem từng operation trong workflow và kiểm tra trạng thái directory thực tế.
+**A failed rollback does not mean every compensation failed.** Some steps may have executed, some did not run, and some have unknown outcomes. Inspect each operation in the workflow and verify actual directory state.
 
-### 5.1. Thao tác bù có thể không phải phép đảo đơn giản
+### 5.1. Compensation May Not Be a Simple Inverse
 
-Ví dụ:
+For example:
 
-- `bind` thường được bù bằng `unbind`.
-- `modifyAttributes` cần các `ModificationItem` ngược, dựa trên giá trị trước đó.
-- `rename` cần đổi DN về vị trí ban đầu.
-- `unbind` không thể luôn được bù bằng cách bind lại từ một bản sao attributes, vì có thể không đọc được toàn bộ thuộc tính ban đầu.
+- `bind` is usually compensated by `unbind`.
+- `modifyAttributes` requires inverse `ModificationItem`s based on prior values.
+- `rename` requires renaming the DN back to its original location.
+- `unbind` cannot always be compensated by re-binding from a copy of attributes, because reading all original attributes may not be permitted.
 
-Để xử lý trường hợp `unbind`, Spring LDAP dùng chiến lược đặc biệt: `UnbindOperationExecutor` có thể **rename entry tới một DN tạm** trong `performOperation()`. Khi commit, entry tạm mới được unbind; khi rollback, executor rename entry về DN ban đầu. [UnbindOperationExecutor API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/transaction/compensating/UnbindOperationExecutor.html).
+To handle `unbind`, Spring LDAP uses a special strategy: `UnbindOperationExecutor` can **rename the entry to a temporary DN** inside `performOperation()`. At commit, the temporary entry is unbound; at rollback, the executor renames the entry back to its original DN. [UnbindOperationExecutor API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/transaction/compensating/UnbindOperationExecutor.html).
 
-Nếu rollback rename thất bại, entry có thể còn ở DN tạm. Nếu cleanup trong commit thất bại, entry tạm có thể chưa được xóa. Vì vậy, quy trình vận hành phải biết cách tìm và đối soát temporary DN theo strategy/version đang dùng.
+If the rollback rename fails, the entry can remain at the temporary DN. If commit cleanup fails, the temporary entry may remain undeleted. Therefore, operational procedures must know how to find and reconcile temporary DNs per the active strategy and version.
 
-## 6. Ví dụ workflow nhiều bước và thứ tự bù
+## 6. Multi-Step Workflow Example and Compensation Order
 
-Giả sử nhân viên Lan được chuyển từ group `developers` sang `platform`. Workflow:
+Suppose employee Lan is transferred from group `developers` to `platform`. Workflow:
 
-1. Gỡ DN của Lan khỏi `developers`.
-2. Thêm DN của Lan vào `platform`.
-3. Cập nhật thuộc tính `description` của Lan.
+1. Remove Lan's DN from `developers`.
+2. Add Lan's DN to `platform`.
+3. Update Lan's `description` attribute.
 
-Nếu bước 3 thất bại do một lỗi nghiệp vụ, transaction manager sẽ yêu cầu các thao tác đã ghi nhận được bù theo thứ tự ngược:
+If step 3 fails due to a business error, the transaction manager requests recorded operations to be compensated in reverse order:
 
 ~~~mermaid
 sequenceDiagram
     participant S as MembershipService
     participant L as LDAP
-    S->>L: REMOVE member từ developers
+    S->>L: REMOVE member from developers
     L-->>S: success
-    S->>L: ADD member vào platform
+    S->>L: ADD member to platform
     L-->>S: success
     S->>L: MODIFY description
     L-->>S: error
-    Note over S: Bắt đầu compensation
-    S->>L: Bù ADD: REMOVE member khỏi platform
-    S->>L: Bù REMOVE: ADD member lại developers
-    L-->>S: Kết quả từng thao tác bù
+    Note over S: Begin compensation
+    S->>L: Compensate ADD: REMOVE member from platform
+    S->>L: Compensate REMOVE: ADD member back to developers
+    L-->>S: Outcome of each compensating operation
 ~~~
 
-Sơ đồ cho thấy **ý định** của compensation. Trong thực tế, operation bị server từ chối rõ ràng có thể chưa tạo thay đổi cần bù; recorder/executor quản lý chi tiết này. Không tự viết lại stack rollback theo suy đoán của ứng dụng.
+The diagram illustrates the **intent** of compensation. In practice, an operation clearly rejected by the server may not have created changes needing compensation; the recorder/executor manages those details. Never manually re-implement the rollback stack based on application guesswork.
 
-### 6.1. Ví dụ service imperative
+### 6.1. Imperative Service Example
 
 ~~~java
 import javax.naming.Name;
@@ -258,7 +258,7 @@ public class MembershipTransactionService {
             new ModificationItem[] { addToNew }
         );
 
-        // Giả lập lỗi nghiệp vụ sau hai thao tác LDAP.
+        // Simulate a business error after two LDAP operations.
         throw new IllegalStateException(
             "Simulated validation failure"
         );
@@ -266,20 +266,20 @@ public class MembershipTransactionService {
 }
 ~~~
 
-Điều kiện của ví dụ:
+Conditions for this example:
 
-- `LdapTemplate` phải dùng `TransactionAwareContextSourceProxy`.
-- `ldapTxManager` phải dùng đúng target `ContextSource` tương ứng.
-- `oldGroupDn` và `newGroupDn` nằm trong naming context được cấu hình.
-- Service account có quyền đọc dữ liệu cần ghi nhận và quyền thực hiện các thao tác bù.
-- Group `developers` vẫn còn ít nhất một member khác nếu schema `groupOfNames` yêu cầu `member` không rỗng.
-- `personDn` được xây dựng/kiểm tra từ dữ liệu đáng tin cậy; không lấy DN tùy ý từ client.
+- `LdapTemplate` must use `TransactionAwareContextSourceProxy`.
+- `ldapTxManager` must use the matching target `ContextSource`.
+- `oldGroupDn` and `newGroupDn` belong to the configured naming context.
+- The service account has permission to read data needed for recording and to run compensating operations.
+- The `developers` group still retains at least one other member if the `groupOfNames` schema forbids empty `member`.
+- `personDn` is built/validated from trusted data; never accept arbitrary DNs from clients.
 
-Exception runtime thoát khỏi method để transaction interceptor kích hoạt rollback. Không catch rồi bỏ qua exception ngay trong method transactional.
+The runtime exception escapes the method so the transaction interceptor triggers rollback. Never catch and discard exceptions inside a transactional method.
 
-### 6.2. Cấu hình ContextSource và transaction manager
+### 6.2. ContextSource and Transaction Manager Configuration
 
-Ví dụ cấu hình tường minh:
+Explicit configuration example:
 
 ~~~java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -314,24 +314,24 @@ class LdapTransactionConfiguration {
 }
 ~~~
 
-Đây là cấu hình minh họa theo API Spring LDAP được tham chiếu. Tên package và constructor có thể thay đổi giữa các major version; hãy đối chiếu dependency thực tế. Điểm không thay đổi trong mô hình là:
+This is an illustrative configuration following the referenced Spring LDAP API. Package names and constructors can change across major versions; verify against your actual dependencies. What remains invariant in this model is:
 
-- Transaction manager nhận **target ContextSource**.
-- `LdapTemplate` dùng **TransactionAwareContextSourceProxy** bọc target đó.
-- Hai bean phải tham chiếu cùng một target context source.
-- Các thao tác ghi phải đi qua proxy để được ghi nhận.
+- The transaction manager receives the **target ContextSource**.
+- `LdapTemplate` uses the **`TransactionAwareContextSourceProxy`** wrapping that target.
+- Both beans must reference the exact same target context source.
+- Write operations must pass through the proxy to be recorded.
 
-Không tạo `LdapTemplate` thứ hai dùng raw source rồi gọi nó bên trong cùng workflow; thao tác đi vòng ngoài proxy có thể không tham gia compensation.
+Do not create a second `LdapTemplate` backed by the raw source and invoke it inside the same workflow; operations bypassing the proxy will not participate in compensation.
 
-## 7. Giữ lại lỗi nghiệp vụ và lỗi rollback
+## 7. Preserving Both Business Errors and Rollback Errors
 
-Khi business method ném exception, Spring transaction interceptor gọi rollback. Nếu rollback cũng phát sinh lỗi hệ thống, exception quan sát ở caller có thể là `TransactionSystemException` hoặc một exception transaction khác tùy phiên bản và đường thực thi.
+When a business method throws an exception, the Spring transaction interceptor invokes rollback. If rollback itself triggers a system error, the exception observed by the caller may be `TransactionSystemException` or another transaction exception depending on version and execution path.
 
-Spring Framework cung cấp `TransactionSystemException` để biểu diễn lỗi hệ thống transaction; class này có các method `getApplicationException()` và `getOriginalException()` để truy cập lỗi ứng dụng ban đầu khi có. [TransactionSystemException API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/TransactionSystemException.html).
+Spring Framework provides `TransactionSystemException` to represent transaction system failures; this class exposes `getApplicationException()` and `getOriginalException()` to access the original application error when present. [TransactionSystemException API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/TransactionSystemException.html).
 
-### 7.1. Bắt lỗi ở bên ngoài transaction proxy
+### 7.1. Catching Errors Outside the Transaction Proxy
 
-Đặt facade không transactional gọi một bean transactional khác:
+Place a non-transactional facade calling a separate transactional bean:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -377,59 +377,59 @@ public class MembershipFacade {
 }
 ~~~
 
-`RecoveryRecorder` là thành phần ứng dụng cần tự triển khai để ghi nhật ký phục hồi bền vững. Ví dụ trên chỉ minh họa vị trí bắt lỗi; cần bổ sung dữ liệu operation, DN/aggregate identity đã được bảo vệ, trạng thái trước/sau và phân loại lỗi.
+`RecoveryRecorder` is an application component you implement to write durable recovery logs. The snippet above only shows where to catch errors; add operation metadata, protected DN/aggregate identity, before/after state, and error classification.
 
-Nếu rollback hoàn tất bình thường, caller thường nhận exception nghiệp vụ ban đầu. Nếu rollback có lỗi hệ thống, exception transaction có thể trở thành exception nổi bật. Không giả định một exception đơn lẻ luôn chứa đủ thông tin để khẳng định toàn bộ directory đã phục hồi.
+If rollback completes normally, callers typically receive the original business exception. If rollback hits a system failure, the transaction exception can surface instead. Never assume a single exception carries enough information to prove the entire directory was restored.
 
-### 7.2. Không nuốt lỗi hoặc gọi rollback lần thứ hai
+### 7.2. Do Not Swallow Errors or Invoke Rollback a Second Time
 
-Không làm:
+Do not do this:
 
 ~~~java
 try {
     transactionService.moveMember(...);
 } catch (Exception ex) {
     log.warn("LDAP failed", ex);
-    // Tiếp tục trả thành công cho caller.
+    // Continue and return success to the caller.
 }
 ~~~
 
-Và không gọi một rollback thủ công khác sau khi transaction proxy đã hoàn tất rollback. Nếu cần phục hồi, đó là **một workflow recovery mới** sau khi đã đọc trạng thái directory, không phải gọi lại transaction rollback đã kết thúc.
+And never invoke a second manual rollback after the transaction proxy has already finished rolling back. If recovery is still needed, that is a **new recovery workflow** after reading actual directory state, not re-running an already-finished transaction rollback.
 
-Hãy giữ cả:
+Always preserve:
 
-- Lỗi gốc khiến workflow phải rollback.
-- Lỗi phát sinh khi thực hiện compensation.
-- Operation nào đã được xác nhận thành công.
-- Operation nào có response lỗi rõ ràng.
-- Operation nào mất response và có outcome không xác định.
+- The original error that triggered rollback.
+- Any error thrown while executing compensation.
+- Which operations were confirmed succeeded.
+- Which operations returned a clear error response.
+- Which operations lost responses and have unknown outcomes.
 
-## 8. Phân biệt rollback không hoàn tất với rollback chưa được xác minh
+## 8. Distinguishing Incomplete Rollback from Unverified Rollback
 
-Có ba mức kết luận hữu ích:
+Three useful conclusion levels exist:
 
-| Mức kết luận | Điều đã biết | Có thể đóng sự cố? |
+| Conclusion Level | What Is Known | Safe to Close Incident? |
 |---|---|---|
-| `ROLLBACK_REQUESTED` | Transaction manager đã bắt đầu xử lý rollback | Chưa |
-| `COMPENSATION_EXECUTED` | Các thao tác bù đã chạy và trả thành công theo đường client | Chưa chắc đã xác minh trạng thái tổng thể |
-| `STATE_VERIFIED` | Đọc lại directory cho thấy trạng thái khớp before-image/mục tiêu phục hồi | Có thể đóng nếu không còn step pending |
+| `ROLLBACK_REQUESTED` | Transaction manager began processing rollback | No |
+| `COMPENSATION_EXECUTED` | Compensating operations ran and returned success on the client path | Not necessarily verified globally |
+| `STATE_VERIFIED` | Re-reading the directory shows state matches before-image/recovery target | Can close if no steps remain pending |
 
-Một rollback method kết thúc bình thường là tín hiệu tốt, nhưng với nghiệp vụ quan trọng, ứng dụng vẫn nên xác minh những invariant chính sau sự cố, đặc biệt nếu có replica, cache hoặc nhiều writer.
+A rollback method finishing normally is a positive signal, yet for critical business operations the application should still verify key invariants afterward—especially when replicas, caches, or multiple writers exist.
 
-Nếu rollback ném exception, không được ghi `ROLLBACK_COMPLETE`. Ghi `COMPENSATION_FAILED` hoặc `COMPENSATION_UNKNOWN` tùy loại lỗi và tạo recovery item.
+If rollback throws an exception, never log `ROLLBACK_COMPLETE`. Record `COMPENSATION_FAILED` or `COMPENSATION_UNKNOWN` depending on the error type and create a recovery item.
 
-## 9. Mất kết nối khi rollback đang diễn ra
+## 9. Connection Loss While Rollback Is in Progress
 
-Trường hợp này khác với mất kết nối ở operation nghiệp vụ:
+This scenario differs from connection loss during forward business operations:
 
-1. Operation A đã được server xác nhận.
-2. Operation B đã được server xác nhận.
-3. Operation C lỗi, transaction yêu cầu rollback.
-4. Compensation cho B gửi tới LDAP.
-5. Server có thể đã áp dụng bù cho B nhưng response bị mất.
-6. Compensation cho A có thể chưa được gửi hoặc không thể gửi vì connection không còn dùng được.
+1. Operation A was confirmed by the server.
+2. Operation B was confirmed by the server.
+3. Operation C failed; transaction requests rollback.
+4. Compensation for B is sent to LDAP.
+5. The server may have applied compensation for B, but the response was lost.
+6. Compensation for A may not have been sent or cannot be sent because the connection is dead.
 
-Trạng thái cuối cùng có thể là:
+The resulting state can look like:
 
 ~~~text
 Operation A: forward applied
@@ -440,73 +440,73 @@ Compensation A: not confirmed
 Overall state: PARTIAL_OR_UNKNOWN
 ~~~
 
-Không thể dựa vào stack trace để tự suy ra entry đang ở đâu. Phải kết nối lại, đọc dữ liệu và đối soát từng DN/attribute tham gia workflow.
+You cannot deduce where entries stand from a stack trace. You must reconnect, read data, and reconcile every DN/attribute involved in the workflow.
 
-### 9.1. Khi server trả response lỗi rõ ràng
+### 9.1. When the Server Returns a Clear Error Response
 
-Nếu compensation `REMOVE_ATTRIBUTE member=...` nhận `noSuchAttribute`, có thể entry đã không còn giá trị đó trước khi bù, hoặc một writer khác đã xóa. Không tự động coi mọi `noSuchAttribute` là thành công; cần xác minh trạng thái mong muốn và ý nghĩa nghiệp vụ.
+If compensating `REMOVE_ATTRIBUTE member=...` returns `noSuchAttribute`, the entry may have lacked that value before compensation, or another writer removed it. Do not automatically treat every `noSuchAttribute` as success; verify desired state and business semantics.
 
-Nếu compensation nhận `insufficientAccessRights`, đó là lỗi quyền; không retry liên tục bằng cùng principal. Nếu nhận `noSuchObject`, kiểm tra DN, parent, rename và endpoint trước khi quyết định phục hồi.
+If compensation returns `insufficientAccessRights`, that is an authorization error; do not keep retrying with the same principal. If it returns `noSuchObject`, inspect the DN, parent, renames, and endpoint before deciding how to recover.
 
-## 10. Tại sao concurrent writer có thể làm compensation nguy hiểm?
+## 10. Why Can Concurrent Writers Make Compensation Dangerous?
 
-`ContextSourceTransactionManager` không cung cấp isolation. Một client khác có thể thay đổi entry trong lúc transaction A đang chạy.
+`ContextSourceTransactionManager` provides no isolation. Another client can modify an entry while transaction A is running.
 
-Ví dụ:
+Example:
 
 ~~~text
-Ban đầu: description = "Developer"
+Initial: description = "Developer"
 
 Transaction A:
-  Đổi description thành "Platform Engineer"
+  Change description to "Platform Engineer"
 
 Client B:
-  Đổi description thành "Engineering Lead"
+  Change description to "Engineering Lead"
 
 Transaction A:
-  Bước sau thất bại
-  Compensation ghi lại "Developer"
+  Later step fails
+  Compensation writes back "Developer"
 ~~~
 
-Nếu compensation ghi đè bằng before-image cũ, thay đổi hợp lệ của client B có thể bị mất.
+If compensation overwrites using the stale before-image, Client B's valid edit is lost.
 
-Điều này không phải lỗi riêng của LDAP client. Nó là hệ quả của việc bù trừ bằng thao tác ghi mới trong một directory không có isolation chung cho chuỗi operation.
+This is not a bug unique to the LDAP client. It is a consequence of compensating with a new write operation in a directory without cross-operation isolation.
 
-### 10.1. Giảm nguy cơ ghi đè
+### 10.1. Reducing Overwrite Risk
 
-- Chỉ bù đúng attribute/value mà workflow sở hữu.
-- Không thay toàn bộ entry từ một snapshot cũ nếu chỉ cần sửa một thuộc tính.
-- Dùng giá trị bất biến hoặc version attribute nếu mô hình dữ liệu hỗ trợ.
-- Dùng LDAP Assertion Control (RFC 4528) khi server hỗ trợ để yêu cầu trạng thái hiện tại vẫn khớp điều kiện trước khi sửa.
-- Khi phát hiện trạng thái khác before-image và after-image dự kiến, chuyển sang reconciliation/manual review thay vì ghi đè.
-- Phân vùng ownership: tránh hai workflow cùng quản lý một attribute/entry nếu không có conflict policy.
+- Compensate only the specific attribute/value owned by the workflow.
+- Never replace an entire entry from an old snapshot when only one attribute changed.
+- Use immutable values or version attributes if supported by the data model.
+- Use LDAP Assertion Control (RFC 4528) when supported by the server to require that current state still matches a precondition before editing.
+- Whenever current state differs from both the before-image and expected after-image, route to reconciliation/manual review instead of overwriting.
+- Partition ownership: avoid having two workflows manage the same attribute/entry without a conflict policy.
 
-Assertion Control không tự tạo transaction nhiều entry; nó chỉ giúp một operation có điều kiện được thực hiện nếu assertion phù hợp.
+Assertion Control does not create a multi-entry transaction; it only lets a single operation execute conditionally if the assertion holds.
 
-## 11. Thiết kế compensation có thể retry an toàn
+## 11. Designing Compensation That Can Be Retried Safely
 
-Không phải mọi thao tác bù đều idempotent. Ví dụ:
+Not every compensating operation is idempotent. For example:
 
-- `ADD_ATTRIBUTE member=X` lần thứ hai có thể báo giá trị đã tồn tại.
-- `REMOVE_ATTRIBUTE member=X` có thể báo không có giá trị để xóa.
-- `rename oldDn -> newDn` có thể thất bại nếu entry đã được chuyển hoặc DN đích đang bị chiếm.
-- `unbind` có thể thất bại nếu entry đã bị xóa bởi writer khác.
+- A second `ADD_ATTRIBUTE member=X` can fail with attribute-value already exists.
+- A second `REMOVE_ATTRIBUTE member=X` can fail with no value to remove.
+- `rename oldDn -> newDn` can fail if the entry already moved or the target DN is occupied.
+- `unbind` can fail if another writer already deleted the entry.
 
-Trước khi retry, phải xác định **trạng thái hiện tại** và **trạng thái đích**.
+Before retrying, you must determine **current state** and **target state**.
 
-### 11.1. Mẫu reconciliation cho một giá trị member
+### 11.1. Reconciliation Pattern for a Single Member Value
 
-Mục tiêu nghiệp vụ là member `personDn` không còn nằm trong group `oldGroupDn`.
+The business goal is that `personDn` is no longer present in `oldGroupDn`.
 
-Quy trình:
+Procedure:
 
-1. Đọc group từ LDAP bằng một kết nối mới.
-2. Kiểm tra attribute `member`.
-3. Nếu giá trị đã vắng mặt, đánh dấu compensation đã đạt mục tiêu.
-4. Nếu giá trị vẫn còn, kiểm tra version/ownership và quyền ghi.
-5. Gửi thao tác xóa có điều kiện nếu server hỗ trợ; nếu không, áp dụng policy conflict đã định.
-6. Đọc lại để xác minh.
-7. Ghi kết quả cùng operation ID.
+1. Read the group from LDAP over a fresh connection.
+2. Inspect the `member` attribute.
+3. If the value is already absent, mark compensation as having reached its goal.
+4. If the value is still present, check version/ownership and write permissions.
+5. Send a conditional removal if supported by the server; otherwise apply the defined conflict policy.
+6. Re-read to verify.
+7. Persist the outcome alongside the operation ID.
 
 Pseudo-code:
 
@@ -535,32 +535,32 @@ public RecoveryResult ensureMemberAbsent(
 }
 ~~~
 
-`GroupSnapshot`, `directoryReader`, `directoryWriter`, `recoveryPolicy` và `RecoveryResult` là abstraction của ứng dụng, không phải class có sẵn trong Spring LDAP. Mục tiêu của ví dụ là mô tả cách **đọc trước, kiểm tra, sửa, đọc lại** thay vì retry blindly.
+`GroupSnapshot`, `directoryReader`, `directoryWriter`, `recoveryPolicy`, and `RecoveryResult` are application abstractions, not built-in Spring LDAP classes. The goal of this example is illustrating **read first, validate, modify, re-read** instead of blind retries.
 
-## 12. Nhật ký phục hồi bền vững
+## 12. Durable Recovery Journal
 
-Transaction manager lưu thông tin compensation cho transaction đang thực thi, nhưng ứng dụng cần một cơ chế riêng nếu muốn phục hồi sau khi JVM dừng, process crash hoặc network outage kéo dài.
+The transaction manager holds compensation data for an active transaction, but the application needs a separate mechanism to recover after JVM shutdown, process crashes, or prolonged network outages.
 
-Một recovery journal có thể lưu:
+A recovery journal can store:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `operation_id` | ID duy nhất cho workflow; dùng làm idempotency key |
-| `aggregate_key` | Khóa logic của người/nhóm, không nhất thiết là raw DN |
-| `target_dn_ref` | DN hoặc tham chiếu được bảo vệ/che trong log |
-| `operation_sequence` | Thứ tự operation trong workflow |
+| `operation_id` | Unique workflow ID; used as idempotency key |
+| `aggregate_key` | Logical key of person/group, not necessarily the raw DN |
+| `target_dn_ref` | DN or protected/masked reference for logging |
+| `operation_sequence` | Order of the operation in the workflow |
 | `operation_type` | `MODIFY`, `BIND`, `UNBIND`, `RENAME` |
-| `before_state` | Trạng thái trước thao tác cần để phục hồi |
-| `desired_state` | Trạng thái nghiệp vụ mong muốn |
+| `before_state` | Pre-operation state needed for recovery |
+| `desired_state` | Desired business state |
 | `forward_status` | `PLANNED`, `APPLIED`, `REJECTED`, `UNKNOWN` |
 | `compensation_status` | `NOT_REQUIRED`, `PENDING`, `APPLIED`, `FAILED`, `UNKNOWN` |
-| `attempt_count` | Số lần recovery đã thử |
-| `last_error` | Loại lỗi và thông tin đã được làm sạch |
-| `updated_at` | Thời điểm cập nhật trạng thái |
+| `attempt_count` | Number of recovery attempts tried |
+| `last_error` | Error category and sanitized details |
+| `updated_at` | Timestamp of last state update |
 
-Không ghi raw password, bind credentials hoặc toàn bộ dữ liệu cá nhân vào journal. `before_state` có thể chứa thông tin nhạy cảm; phải giới hạn quyền đọc, mã hóa và đặt retention phù hợp.
+Never store raw passwords, bind credentials, or full personal profiles in the journal. `before_state` can hold sensitive data; restrict read access, encrypt it, and enforce appropriate retention.
 
-### 12.1. Ví dụ state machine
+### 12.1. State Machine Example
 
 ~~~mermaid
 stateDiagram-v2
@@ -583,136 +583,136 @@ stateDiagram-v2
     STATE_VERIFIED --> [*]
 ~~~
 
-Đây là state machine nghiệp vụ minh họa. Spring LDAP không tự tạo các trạng thái này; ứng dụng phải lưu và quản lý.
+This is an illustrative business state machine. Spring LDAP does not automatically generate these states; the application must persist and manage them.
 
-### 12.2. Outbox không biến LDAP thành transaction ACID
+### 12.2. An Outbox Does Not Turn LDAP into an ACID Transaction
 
-Có thể lưu ý định thay đổi vào database outbox rồi để worker thực hiện LDAP workflow. Cách này giúp không mất **ý định công việc** khi process crash và cho phép retry/reconcile có kiểm soát.
+You can persist intended changes in a database outbox and let a worker execute the LDAP workflow. This prevents losing **business intent** on process crash and enables controlled retries and reconciliation.
 
-Nhưng database outbox và LDAP vẫn là hai hệ thống riêng. Không có transaction chung bao trùm cả database commit và nhiều LDAP operations chỉ vì dùng outbox. Worker vẫn phải xử lý `UNKNOWN`, compensation failure, idempotency và đối soát trạng thái directory.
+Still, the database outbox and LDAP remain two separate systems. Using an outbox does not create a single shared transaction spanning both the database commit and multiple LDAP operations. The worker must still handle `UNKNOWN`, compensation failures, idempotency, and directory state reconciliation.
 
-## 13. Không retry mù sau lỗi network
+## 13. Do Not Blindly Retry After Network Errors
 
-Một policy retry cần phân biệt operation đọc, ghi và compensation:
+A retry policy must distinguish reads, writes, and compensations:
 
-| Tình huống | Chính sách |
+| Scenario | Policy |
 |---|---|
-| Search lỗi connect trước khi gửi request | Có thể retry có giới hạn nếu deadline còn đủ |
-| Modify nhận LDAP response lỗi rõ ràng | Sửa nguyên nhân; không retry cùng request một cách máy móc |
-| Modify mất response | Đọc lại state trước khi quyết định retry |
-| Compensation nhận lỗi ACL/schema | Không retry liên tục; sửa quyền/schema hoặc chuyển review |
-| Compensation mất response | Đọc lại trạng thái rồi mới quyết định |
-| LDAP server báo busy/unavailable | Backoff có jitter, giới hạn attempt và tổng thời gian |
-| DN đích bị chiếm hoặc entry đã đổi vị trí | Reconcile theo định danh ổn định; không ghi đè mù |
+| Search connect failure before sending request | Can retry within limits if deadline permits |
+| Modify receives explicit LDAP error response | Fix root cause; do not mechanically retry the exact same request |
+| Modify loses response | Re-read state before deciding whether to retry |
+| Compensation hits ACL/schema error | Do not keep retrying; fix permissions/schema or escalate to review |
+| Compensation loses response | Re-read state before deciding |
+| LDAP server reports busy/unavailable | Exponential backoff with jitter, bounded attempts and total time |
+| Target DN occupied or entry moved | Reconcile using stable identifier; never overwrite blindly |
 
-Một retry vô hạn có thể tạo retry storm và làm LDAP server quá tải. Một retry ghi không idempotent có thể tạo dữ liệu trùng hoặc ghi đè thay đổi của client khác.
+Unbounded retries can trigger a retry storm and overload the LDAP server. Non-idempotent write retries can duplicate data or overwrite another client's edits.
 
-### 13.1. Quy tắc thực hành
+### 13.1. Practical Rules
 
-- Có deadline tổng cho workflow và từng attempt.
-- Dùng exponential backoff có jitter.
-- Giới hạn số lần thử.
-- Phân loại lỗi có thể phục hồi và lỗi không thể phục hồi.
-- Không retry sau khi caller đã hủy nếu operation ghi có outcome chưa rõ.
-- Ghi lại attempt và response/result code.
-- Khi vượt số lần retry, chuyển `MANUAL_REVIEW` hoặc queue phục hồi thay vì lặp mãi.
+- Enforce an overall deadline for the workflow and per attempt.
+- Use exponential backoff with jitter.
+- Cap the maximum number of attempts.
+- Classify retryable versus non-retryable errors.
+- Do not retry after caller cancellation if a write operation has an unknown outcome.
+- Log each attempt and response/result code.
+- Once retry budget is exhausted, move to `MANUAL_REVIEW` or a recovery queue instead of looping forever.
 
-## 14. Quy trình phục hồi khi directory mất kết nối
+## 14. Recovery Workflow When the Directory Reconnects
 
-Khi LDAP trở lại sau sự cố:
+When LDAP comes back online after an outage:
 
-1. **Dừng ghi mới vào aggregate bị ảnh hưởng** nếu chưa biết trạng thái hiện tại.
-2. Tìm recovery records ở `UNKNOWN`, `COMPENSATION_FAILED` hoặc `COMPENSATION_UNKNOWN`.
-3. Kết nối đúng LDAP endpoint/naming context bằng service account được cấp quyền đọc và phục hồi.
-4. Đọc các DN và attributes liên quan bằng connection mới.
-5. So sánh trạng thái thực tế với `before_state` và `desired_state`.
-6. Phân loại: đã trở về trạng thái cũ, đã ở trạng thái đích, trạng thái trung gian hoặc có conflict.
-7. Chỉ thực hiện compensation/retry nếu trạng thái hiện tại cho phép và không ghi đè thay đổi ngoài workflow.
-8. Đọc lại sau recovery và ghi `STATE_VERIFIED`.
-9. Nếu không thể xác định an toàn, giữ trạng thái pending và chuyển cho người vận hành.
+1. **Pause new writes to affected aggregates** while current state is unknown.
+2. Query recovery records in `UNKNOWN`, `COMPENSATION_FAILED`, or `COMPENSATION_UNKNOWN`.
+3. Connect to the right LDAP endpoint/naming context using a service account authorized to read and recover.
+4. Read relevant DNs and attributes over a fresh connection.
+5. Compare actual state against `before_state` and `desired_state`.
+6. Classify: back at old state, already at target state, intermediate state, or conflict.
+7. Execute compensation/retry only if current state permits and will not overwrite out-of-band edits.
+8. Re-read after recovery and mark `STATE_VERIFIED`.
+9. If safe determination is impossible, leave pending and escalate to an operator.
 
-### 14.1. Đọc từ đúng directory node
+### 14.1. Reading from the Right Directory Node
 
-Nếu directory có nhiều replica, một lần đọc từ node chưa đồng bộ có thể cho kết quả cũ. Reconciliation phải biết topology và consistency requirement:
+If a directory has multiple replicas, reading from an unsynchronized node can return stale data. Reconciliation must account for topology and consistency requirements:
 
-- Đọc từ writable/authoritative node nếu có quy định.
-- Không dùng một replica stale làm bằng chứng chắc chắn thao tác chưa được áp dụng.
-- Ghi nhận endpoint/node đã đọc.
-- Chờ replication theo policy nếu workflow phụ thuộc replication.
-- Không retry trên nhiều node một cách mù quáng.
+- Read from a writable/authoritative node when required.
+- Never treat a stale replica as proof an operation did not apply.
+- Record which endpoint/node was queried.
+- Wait for replication per policy if workflows depend on replication.
+- Never blindly retry across multiple nodes.
 
-## 15. Trường hợp unbind/rebind và DN tạm
+## 15. Unbind/Rebind Cases and Temporary DNs
 
-Spring LDAP có thể di chuyển entry tới một DN tạm khi thực hiện `unbind` hoặc `rebind`, bởi việc đọc đầy đủ tất cả attributes để dựng lại entry không phải lúc nào cũng khả thi. Nếu rollback, executor rename entry từ temporary DN về DN gốc; nếu commit, executor xóa entry khỏi vị trí tạm.
+Spring LDAP may move an entry to a temporary DN when executing `unbind` or `rebind`, because reading all attributes to rebuild an entry is not always feasible. On rollback, the executor renames the entry from the temporary DN back to the original DN; on commit, it deletes the entry from the temporary location.
 
-Điều này dẫn tới một số câu hỏi khi có lỗi:
+This raises several diagnostic questions when errors occur:
 
-- Entry có đang ở DN gốc hay DN tạm?
-- DN tạm được tạo theo strategy nào trong phiên bản đang dùng?
-- Parent của DN tạm còn tồn tại không?
-- Account có quyền rename giữa hai vị trí không?
-- Có một entry khác chiếm DN gốc trước khi rollback không?
-- Cleanup sau commit đã xóa entry tạm chưa?
+- Is the entry currently at the original DN or the temporary DN?
+- Which strategy in the current version generated the temporary DN?
+- Does the temporary DN's parent still exist?
+- Does the account have permission to rename between the two locations?
+- Did another entry claim the original DN before rollback?
+- Did post-commit cleanup delete the temporary entry?
 
-Không tự xây một quy tắc tìm temporary DN từ tên mặc định nếu chưa xác minh `TempEntryRenamingStrategy` và cấu hình thực tế. Với lỗi cleanup, cần dùng strategy/configuration của ứng dụng để tìm và đối soát đúng entry.
+Never invent a heuristic to find temporary DNs from default names without checking the actual `TempEntryRenamingStrategy` and configuration. For cleanup failures, use the application's configured strategy to locate and reconcile the exact entry.
 
-## 16. Mã LDAP hữu ích khi chẩn đoán compensation
+## 16. Useful LDAP Result Codes When Diagnosing Compensation
 
-| LDAP result code | Tên | Ý nghĩa thường gặp trong recovery |
+| LDAP Result Code | Name | Common Meaning in Recovery |
 |---:|---|---|
-| 16 | `noSuchAttribute` | Attribute/value cần xóa không còn tồn tại |
-| 19 | `constraintViolation` | Compensation vi phạm constraint |
-| 20 | `attributeOrValueExists` | Value đã có, có thể do operation trước đã thành công |
-| 21 | `invalidAttributeSyntax` | Giá trị bù không đúng syntax |
-| 32 | `noSuchObject` | DN hoặc parent không tìm được |
-| 34 | `invalidDNSyntax` | DN bù không hợp lệ |
-| 49 | `invalidCredentials` | Bind account không xác thực được |
-| 50 | `insufficientAccessRights` | Không đủ quyền thực hiện thao tác bù |
-| 51 | `busy` | Server tạm thời bận |
-| 52 | `unavailable` | Directory không sẵn sàng |
-| 53 | `unwillingToPerform` | Server từ chối thao tác theo policy/constraint |
-| 68 | `entryAlreadyExists` | DN đích đã tồn tại |
+| 16 | `noSuchAttribute` | Attribute/value to remove no longer exists |
+| 19 | `constraintViolation` | Compensation violates a constraint |
+| 20 | `attributeOrValueExists` | Value already present, possibly because the earlier operation succeeded |
+| 21 | `invalidAttributeSyntax` | Compensating value has invalid syntax |
+| 32 | `noSuchObject` | DN or parent cannot be found |
+| 34 | `invalidDNSyntax` | Compensating DN is invalid |
+| 49 | `invalidCredentials` | Bind account failed authentication |
+| 50 | `insufficientAccessRights` | Lacks permission to execute compensating operation |
+| 51 | `busy` | Server temporarily busy |
+| 52 | `unavailable` | Directory unavailable |
+| 53 | `unwillingToPerform` | Server rejects operation due to policy/constraint |
+| 68 | `entryAlreadyExists` | Target DN already exists |
 
-Mã lỗi chỉ cho biết kết quả của operation nhận response. Nếu response bị mất, client có thể không biết result code. Khi đó cần dùng trạng thái `UNKNOWN` và đọc lại.
+Result codes only describe operations that received a response. When a response is lost, the client does not know the result code—use `UNKNOWN` and re-read state.
 
-## 17. Kiểm soát quyền để compensation có thể chạy
+## 17. Controlling Permissions So Compensation Can Run
 
-Một lỗi thiết kế phổ biến là service account có đủ quyền cho thao tác nghiệp vụ nhưng **không đủ quyền cho thao tác ngược**.
+A common design mistake is giving the service account enough permissions for forward business operations while leaving it **short on permissions for reverse operations**.
 
-Ví dụ:
+Examples:
 
-- Có quyền thêm entry nhưng không có quyền xóa entry.
-- Có quyền xóa member khỏi group nhưng không được thêm lại.
-- Có quyền rename entry sang OU tạm nhưng không được rename về OU cũ.
-- Có quyền sửa `mail` nhưng không có quyền đọc giá trị cũ cần để bù.
-- Có quyền đọc entry nhưng không có quyền đọc một số attributes nhạy cảm.
+- Allowed to add an entry, but not allowed to delete it.
+- Allowed to remove a member from a group, but not allowed to add them back.
+- Allowed to rename an entry to a temporary OU, but not allowed to rename it back to the original OU.
+- Allowed to edit `mail`, but lacking read permission on the old value needed to compensate.
+- Allowed to read an entry, but restricted from reading sensitive attributes.
 
-Vì vậy, khi thiết kế ACL cho một workflow có compensation, cần kiểm tra **cả forward permission lẫn compensation permission** trên đúng DN/attribute.
+Therefore, when designing ACLs for a compensable workflow, verify **both forward permissions and compensation permissions** on the exact DNs and attributes.
 
-Không cấp quyền admin toàn directory chỉ để rollback dễ hơn. Hãy giới hạn quyền theo OU và operation cần thiết, rồi kiểm thử với đúng service account.
+Never grant directory-wide admin rights just to make rollback easier. Scope permissions to the required OUs and operations, and test with the real service account.
 
-## 18. Kiểm thử failure injection
+## 18. Failure Injection Testing
 
-Unit test với mock có thể xác minh ứng dụng phân loại exception và ghi recovery record. Nhưng để kiểm chứng giới hạn network và LDAP protocol, cần integration test với directory riêng hoặc proxy test có khả năng tạo lỗi mạng.
+Unit tests with mocks can verify exception classification and recovery record writes. However, to validate network limits and LDAP protocol behavior, you need integration tests against an isolated directory or test proxy capable of injecting network faults.
 
-### 18.1. Ma trận kiểm thử
+### 18.1. Test Matrix
 
-| Kịch bản | Cách tạo lỗi trong môi trường test | Kết quả cần kiểm chứng |
+| Scenario | How to Trigger Error in Test Env | What to Verify |
 |---|---|---|
-| Business exception sau hai Modify thành công | Ném runtime exception sau bước thứ hai | Spring gọi compensation theo thứ tự ngược |
-| Forward Modify bị LDAP từ chối | Dùng account thiếu quyền hoặc schema không hợp lệ | Request có response lỗi; kiểm tra trạng thái theo result code |
-| Response forward bị mất | Proxy cắt kết nối sau khi server nhận request | Client ghi `OUTCOME_UNKNOWN`; đọc lại trước retry |
-| Rollback connection bị mất | Ngắt network sau khi business exception kích hoạt rollback | Không báo `ROLLBACK_COMPLETE`; tạo recovery record |
-| Compensation bị ACL từ chối | Thu hồi quyền test cho operation ngược | Ghi `COMPENSATION_FAILED` và nguyên nhân |
-| Compensation response bị mất | Cắt kết nối sau khi server nhận operation bù | Ghi `COMPENSATION_UNKNOWN`; reconcile |
-| Entry bị rename bởi writer khác | Client thứ hai đổi DN giữa forward và rollback | Không ghi đè; phát hiện conflict |
-| Temporary DN cleanup lỗi | Chặn rename/unbind tại bước cleanup | Kiểm tra entry tạm còn tồn tại và được đối soát |
-| Replica lag | Đọc từ node chậm đồng bộ | Không kết luận từ replica stale |
-| Recovery chạy lại | Gửi cùng recovery job nhiều lần | Không tạo duplicate hoặc phá trạng thái đã đúng |
+| Business exception after two successful Modifies | Throw runtime exception after second step | Spring calls compensation in reverse order |
+| Forward Modify rejected by LDAP | Use under-privileged account or invalid schema | Request gets error response; inspect state per result code |
+| Forward response lost | Proxy cuts connection after server receives request | Client records `OUTCOME_UNKNOWN`; re-reads before retrying |
+| Rollback connection lost | Cut network after business exception triggers rollback | Does not report `ROLLBACK_COMPLETE`; creates recovery record |
+| Compensation rejected by ACL | Revoke test permission for reverse operation | Records `COMPENSATION_FAILED` and reason |
+| Compensation response lost | Cut connection after server receives undo operation | Records `COMPENSATION_UNKNOWN`; reconciles |
+| Entry renamed by another writer | Second client renames DN between forward and rollback | Does not overwrite; detects conflict |
+| Temporary DN cleanup error | Block rename/unbind during cleanup step | Check leftover temporary entry and reconcile |
+| Replica lag | Read from lagging node | Do not draw conclusions from stale replica |
+| Recovery re-run | Run the same recovery job multiple times | No duplicates or corruption of already-correct state |
 
-### 18.2. Test rollback thành công sau lỗi nghiệp vụ
+### 18.2. Testing Successful Rollback After a Business Error
 
-Một integration test cơ bản có thể kiểm tra trạng thái cuối của group:
+A basic integration test can verify final group state:
 
 ~~~java
 @Test
@@ -731,42 +731,42 @@ void restoresMembershipWhenLaterStepFails() {
 }
 ~~~
 
-`membershipService.moveMemberAndFail(...)` là method test-only hoặc test fixture được thiết kế để ném lỗi sau các thao tác forward. `directoryReader` nên đọc bằng một context mới, không dựa trên transaction-bound `DirContext` vừa được sử dụng trong workflow.
+`membershipService.moveMemberAndFail(...)` is a test-only method or test fixture designed to throw after the forward operations. `directoryReader` should read using a fresh context, not relying on the transaction-bound `DirContext` just used in the workflow.
 
-Test này chứng minh compensation đã đưa các invariant được kiểm tra về trạng thái mong muốn trên directory test. Nó không chứng minh mọi network failure đều có thể rollback.
+This test proves that compensation restored the checked invariants in the test directory. It does not prove every network failure can be rolled back.
 
-### 18.3. Test rollback thất bại
+### 18.3. Testing Failed Rollback
 
-Một test riêng cần chủ động làm cho thao tác bù bị từ chối, ví dụ thay đổi ACL test hoặc dùng một proxy LDAP test có thể từ chối operation ngược.
+A separate test should deliberately cause the compensating operation to be rejected—for example, by changing test ACLs or using a test LDAP proxy that rejects the reverse operation.
 
-Điều cần assert:
+What to assert:
 
-- Caller nhận exception transaction/system phù hợp với version.
-- Recovery journal ghi nhận operation ID và lỗi gốc.
-- Recovery status không bị ghi thành `STATE_VERIFIED`.
-- Directory được đọc lại để xác định step nào đã được áp dụng.
-- Không tự retry khi trạng thái chưa được xác định.
-- Sau khi sửa ACL hoặc khôi phục kết nối, recovery workflow có thể chạy lại an toàn.
+- Caller receives the version-appropriate transaction/system exception.
+- Recovery journal records the operation ID and original error.
+- Recovery status is not marked `STATE_VERIFIED`.
+- Directory is re-read to identify which steps were applied.
+- No automatic retry runs while state remains unverified.
+- After fixing ACLs or restoring connectivity, the recovery workflow can re-run safely.
 
-Không dựa vào một mock ném exception để khẳng định LDAP server đã áp dụng hoặc chưa áp dụng request.
+Never rely on a mock throwing an exception to prove whether the LDAP server applied or rejected a request.
 
-### 18.4. Test mất response
+### 18.4. Testing Lost Responses
 
-Mô phỏng network fault cần đặt ở vị trí **sau khi server đã nhận request nhưng trước khi client nhận response**. Đây là kịch bản quan trọng nhất để kiểm tra `OUTCOME_UNKNOWN`.
+Network fault injection must occur **after the server receives the request but before the client receives the response**. This is the most important scenario for verifying `OUTCOME_UNKNOWN`.
 
-Một proxy TCP/TLS hoặc LDAP test harness có thể giúp tạo tình huống này. Sau khi fault xảy ra:
+A TCP/TLS proxy or LDAP test harness can simulate this. After the fault occurs:
 
 1. Reconnect.
 2. Lookup entry/group.
-3. Kiểm tra giá trị đã thay đổi hay chưa.
-4. Chỉ retry khi trạng thái hiện tại và policy cho phép.
-5. Xác nhận recovery record chuyển sang trạng thái đúng.
+3. Check whether values changed.
+4. Retry only when current state and policy permit.
+5. Verify the recovery record transitions to the right state.
 
-Một test chỉ ngắt socket trước khi gửi request không tái hiện được ambiguity của response loss.
+A test that merely drops the socket before sending the request fails to reproduce the ambiguity of a lost response.
 
-## 19. Ghi log, metrics và cảnh báo
+## 19. Logging, Metrics, and Alerting
 
-Một log recovery nên mô tả operation mà không làm lộ dữ liệu directory:
+A recovery log should describe the operation without exposing directory data:
 
 ~~~text
 event=ldap.compensation.failed
@@ -780,36 +780,36 @@ ldapResult=insufficientAccessRights
 recoveryRequired=true
 ~~~
 
-Các metrics nên có:
+Metrics to collect:
 
-- Số transaction rollback được yêu cầu.
-- Số compensation hoàn tất.
-- Số compensation lỗi rõ ràng.
-- Số operation có outcome không xác định.
-- Số recovery job đang chờ.
-- Số lần retry và số lần chuyển manual review.
-- Thời gian từ lúc lỗi đến lúc state được xác minh.
-- Số entry còn ở temporary DN nếu ứng dụng có workflow sử dụng DN tạm.
+- Number of transaction rollbacks requested.
+- Number of compensations completed.
+- Number of explicit compensation failures.
+- Number of operations with unknown outcome.
+- Number of pending recovery jobs.
+- Retry counts and manual-review escalations.
+- Time from failure to verified state.
+- Count of entries remaining at temporary DNs if workflows use temporary DNs.
 
-Không dùng raw DN, UID, email hoặc filter có PII làm metric label. Dùng alias hoặc hash/ID tham chiếu có kiểm soát; thông tin chi tiết đặt trong log bảo vệ quyền truy cập.
+Never put raw DNs, UIDs, emails, or PII-containing filters into metric labels. Use controlled aliases or hashes/reference IDs; keep detailed diagnostics in access-controlled logs.
 
-### 19.1. Khi nào cần cảnh báo ngay?
+### 19.1. When to Alert Immediately
 
-- `OUTCOME_UNKNOWN` trên thao tác ghi quan trọng.
-- `COMPENSATION_FAILED` do ACL/schema.
-- Temporary DN còn tồn tại quá thời hạn.
-- Recovery queue tăng liên tục.
-- Một operation ID có nhiều lần retry nhưng không hội tụ.
-- Nhiều transaction cùng sửa một aggregate/entry.
-- LDAP node liên tục mất kết nối trong giai đoạn rollback.
+- `OUTCOME_UNKNOWN` on critical write operations.
+- `COMPENSATION_FAILED` due to ACL/schema errors.
+- Temporary DNs lingering past expiration.
+- Continuously growing recovery queue.
+- An operation ID retrying repeatedly without converging.
+- Multiple transactions editing the same aggregate/entry concurrently.
+- Repeated LDAP node disconnects during rollback phases.
 
-Đừng chỉ cảnh báo theo tổng số exception. Một lỗi read-only có thể ít nghiêm trọng hơn một compensation failure khiến trạng thái membership hoặc account không nhất quán.
+Do not alert solely on total exception count. A read-only error can be far less severe than a compensation failure leaving memberships or accounts inconsistent.
 
-## 20. API và thông báo cho caller khi rollback chưa chắc chắn
+## 20. APIs and Caller Responses When Rollback Is Uncertain
 
-Nếu một request cập nhật hồ sơ gặp lỗi và compensation cũng thất bại, không nên trả thông điệp “đã rollback, dữ liệu không thay đổi”.
+If a profile update fails and compensation also fails, never return a message saying "rolled back, data unchanged."
 
-Có thể trả response có operation ID để người gọi tra cứu:
+You can return a response with an operation ID for caller tracking:
 
 ~~~json
 {
@@ -819,93 +819,93 @@ Có thể trả response có operation ID để người gọi tra cứu:
 }
 ~~~
 
-Đây là response contract minh họa. API thực tế có thể dùng `500` hoặc `503` tùy nguyên nhân và khả năng retry, nhưng phải nói rõ **kết quả cập nhật chưa được xác minh**.
+This is an illustrative response contract. Production APIs may return `500` or `503` depending on cause and retryability, while clearly stating **the update outcome is not yet confirmed**.
 
-Không trả DN nội bộ, LDAP server host, bind DN, raw diagnostic message hoặc dữ liệu before-image cho caller không được phép xem.
+Never expose internal DNs, LDAP server hostnames, bind DNs, raw diagnostic messages, or before-image data to unauthorized callers.
 
-## 21. Khi nào cần dùng saga/reconciliation thay vì chỉ dựa vào transaction manager?
+## 21. When to Use Saga/Reconciliation Instead of Relying Only on the Transaction Manager
 
-Spring LDAP compensation hữu ích khi workflow nhỏ, các operation có thể đảo ngược và dữ liệu cần khôi phục có thể ghi nhận đầy đủ. Nhưng nếu nghiệp vụ có nhiều hệ thống, thời gian dài, nhiều writer hoặc cần phục hồi sau process crash, hãy thiết kế một saga/recovery workflow cấp ứng dụng:
+Spring LDAP compensation is useful for small workflows whose operations are reversible and whose restoration data can be captured completely. However, if a business flow spans multiple systems, lasts a long time, involves concurrent writers, or must recover across process crashes, design an application-level saga/recovery workflow:
 
-- Mỗi bước có operation ID và trạng thái bền vững.
-- Các thao tác được thiết kế idempotent hoặc có điều kiện.
-- Có thể đọc trạng thái hiện tại và đối chiếu với before/desired state.
-- Có bounded retry, backoff và dead-letter/manual review.
-- Có công cụ cho operator xem và xử lý recovery item.
-- Có audit trail về ai/worker nào thực hiện forward và compensation.
+- Each step has an operation ID and durable state.
+- Operations are idempotent or conditional.
+- Current state can be read and reconciled against before/desired state.
+- Bounded retries, backoff, and dead-letter/manual review exist.
+- Operators have tooling to inspect and resolve recovery items.
+- Audit trails capture which actor/worker ran forward and compensating steps.
 
-Nếu yêu cầu nghiệp vụ cần tính atomic mạnh giữa nhiều thay đổi LDAP, hãy đánh giá lại cách mô hình hóa: gom thay đổi vào một LDAP Modify request nếu cùng một entry và phù hợp semantics; dùng một thuộc tính trạng thái/flag để biểu diễn workflow; hoặc chọn một hệ thống lưu trữ có transaction phù hợp. Không dùng `@Transactional` như lời hứa atomicity cho nhiều LDAP entries.
+If business rules demand strict atomicity across multiple LDAP changes, re-evaluate your modeling: batch changes into a single LDAP Modify request if on the same entry and semantically sound; use a state/flag attribute to represent workflow phases; or choose a transactional storage system. Never use `@Transactional` as a promise of atomicity across multiple LDAP entries.
 
-## 22. Checklist xử lý rollback failure
+## 22. Rollback Failure Handling Checklist
 
-| Câu hỏi | Cần xác minh |
+| Question | What to Verify |
 |---|---|
-| Có đúng `ContextSource` và proxy? | Transaction manager dùng target; `LdapTemplate` dùng transaction-aware proxy |
-| Operation nào đã được server xác nhận? | Tách `APPLIED`, `REJECTED`, `UNKNOWN` |
-| Có operation nào mất response? | Không retry trước khi đọc lại trạng thái |
-| Compensation nào đã chạy? | Ghi theo sequence và operation ID |
-| Compensation có bị ACL/schema từ chối? | Xác minh quyền và result code |
-| Entry có bị đổi DN? | Tra cứu theo định danh ổn định và kiểm tra temporary DN |
-| Có writer khác thay đổi cùng entry? | So sánh before-image với state hiện tại |
-| Before-image có đầy đủ? | Có quyền đọc và lưu các giá trị cần khôi phục |
-| Có lỗi cleanup? | Kiểm tra temporary entry và bước commit cleanup |
-| Exception gốc còn được giữ? | Kiểm tra `TransactionSystemException` và cause/application exception |
-| Có recovery journal? | Trạng thái được lưu bền vững, không chỉ trong memory |
-| Retry có idempotent? | Kiểm tra state trước khi gửi lại |
-| Đã đọc lại directory? | Xác minh trên node phù hợp |
-| Có lộ PII/secret trong log? | Không để DN, credential và attribute nhạy cảm lộ ra |
-| Đã kiểm thử mất response? | Fault injection sau khi server nhận request |
-| Recovery đã hội tụ? | Chỉ đóng khi state được xác minh |
+| Are `ContextSource` and proxy wired right? | Transaction manager uses target; `LdapTemplate` uses transaction-aware proxy |
+| Which operations were confirmed by the server? | Separate `APPLIED`, `REJECTED`, `UNKNOWN` |
+| Did any operation lose its response? | Never retry before re-reading state |
+| Which compensations ran? | Track by sequence and operation ID |
+| Was compensation rejected by ACL/schema? | Verify permissions and result code |
+| Was the entry's DN changed? | Lookup via stable identifier and check temporary DNs |
+| Did another writer edit the same entry? | Compare before-image with current state |
+| Was the before-image complete? | Had read access and saved all values needed to restore |
+| Was there a cleanup error? | Inspect temporary entries and commit cleanup steps |
+| Was the original exception preserved? | Inspect `TransactionSystemException` and cause/application exception |
+| Is there a recovery journal? | State persisted durably, not only in memory |
+| Are retries idempotent? | Check state before resending |
+| Was the directory re-read? | Verified against an authoritative node |
+| Any PII/secrets leaked in logs? | No DNs, credentials, or sensitive attributes exposed |
+| Was lost response tested? | Fault injected after server received request |
+| Did recovery converge? | Close only once state is verified |
 
-## 23. Bài tập thực hành
+## 23. Practice Exercises
 
-### Bài 1 — Phân loại outcome
+### Exercise 1 — Classify Outcomes
 
-Một `modifyAttributes` gửi request tới LDAP nhưng client nhận `CommunicationException`. Phân loại kết quả là `KNOWN_REJECTED`, `KNOWN_APPLIED` hay `OUTCOME_UNKNOWN`? Nêu các bước cần thực hiện trước khi retry.
+A `modifyAttributes` request is sent to LDAP, and the client receives `CommunicationException`. Classify the result as `KNOWN_REJECTED`, `KNOWN_APPLIED`, or `OUTCOME_UNKNOWN`? List the steps required before retrying.
 
-### Bài 2 — Compensation theo thứ tự ngược
+### Exercise 2 — Reverse-Order Compensation
 
-Một workflow thực hiện `bind` entry mới, `modifyAttributes` của group và `rename` entry. Bước cuối ném exception. Liệt kê thứ tự compensation mà operation manager mặc định sử dụng và mô tả một nguyên nhân khiến mỗi bước bù có thể thất bại.
+A workflow executes `bind` on a new entry, `modifyAttributes` on a group, and `rename` on an entry. The final step throws an exception. List the compensation order used by the default operation manager and describe one reason each compensating step could fail.
 
-### Bài 3 — Mất response trong rollback
+### Exercise 3 — Lost Response During Rollback
 
-Operation B đã được áp dụng. Khi rollback, compensation cho B được gửi nhưng response bị mất. Tại sao không thể kết luận B đã được khôi phục? Hãy thiết kế một truy vấn đọc để xác minh trạng thái.
+Operation B was applied. During rollback, compensation for B is sent, but the response is lost. Why can you not conclude B was restored? Design a read query to verify state.
 
-### Bài 4 — Concurrent writer
+### Exercise 4 — Concurrent Writers
 
-Transaction A thay `description`; client B thay `description` trước khi A rollback. Tại sao compensation của A có thể ghi đè dữ liệu B? Đề xuất dùng attribute ownership hoặc Assertion Control để giảm nguy cơ.
+Transaction A changes `description`; client B changes `description` before A rolls back. Why might A's compensation overwrite B's data? Propose using attribute ownership or Assertion Control to mitigate the risk.
 
-### Bài 5 — Temporary DN
+### Exercise 5 — Temporary DNs
 
-Một `unbind` được chuyển tới DN tạm. Rollback mất kết nối trước khi rename trở lại. Hãy nêu cách tìm entry tạm theo strategy cấu hình, xác minh attributes và quyết định khôi phục an toàn.
+An `unbind` is moved to a temporary DN. Rollback loses connectivity before renaming back. Describe how to locate the temporary entry per configured strategy, verify its attributes, and decide on safe recovery.
 
-### Bài 6 — Exception diagnostics
+### Exercise 6 — Exception Diagnostics
 
-Một caller nhận `TransactionSystemException`. Hãy xác định cách lấy lỗi ứng dụng ban đầu, lỗi hệ thống rollback và cách ghi cả hai vào recovery journal mà không làm mất root cause.
+A caller receives `TransactionSystemException`. Identify how to extract both the original application exception and the rollback system exception, and how to log both in the recovery journal without losing the root cause.
 
-### Bài 7 — Recovery journal
+### Exercise 7 — Recovery Journal
 
-Thiết kế bảng lưu operation ID, DN reference, before-state, desired-state, forward status, compensation status, attempt count và last error. Nêu cách bảo vệ dữ liệu nhạy cảm trong before-state.
+Design a table storing operation ID, DN reference, before-state, desired-state, forward status, compensation status, attempt count, and last error. Explain how to protect sensitive data in before-state.
 
-### Bài 8 — Failure injection
+### Exercise 8 — Failure Injection
 
-Viết kế hoạch integration test cho ba trường hợp: LDAP từ chối compensation, response của forward Modify bị mất, response của compensation bị mất. Với mỗi trường hợp, xác định trạng thái journal và bước reconciliation.
+Write an integration test plan for three scenarios: LDAP rejects compensation, forward Modify response is lost, and compensation response is lost. For each case, specify the journal states and reconciliation steps.
 
-### Bài 9 — Idempotent compensation
+### Exercise 9 — Idempotent Compensation
 
-Một compensation xóa member khỏi group có thể được chạy nhiều lần. Thiết kế workflow kiểm tra membership trước khi gửi Modify và đọc lại sau khi gửi. Xử lý thế nào khi entry đã được client khác sửa?
+A compensation removing a member from a group might run multiple times. Design a workflow that checks membership before sending Modify and re-reads afterward. How do you handle the case where another client already modified the entry?
 
-### Bài 10 — Chọn kiến trúc phục hồi
+### Exercise 10 — Choosing a Recovery Architecture
 
-Một workflow cập nhật LDAP và database, có thể kéo dài vài phút và cần tiếp tục sau khi JVM restart. Vì sao một `@Transactional` bao quanh cả hai resource không đảm bảo XA? Hãy đề xuất saga/outbox với operation ID và reconciliation.
+A workflow updates LDAP and a database, can run for several minutes, and must resume after a JVM restart. Why does wrapping both resources in one `@Transactional` not guarantee XA? Propose a saga/outbox with operation IDs and reconciliation.
 
-## 24. Kết luận và tài liệu tham khảo
+## 24. Conclusion and References
 
-`ContextSourceTransactionManager` cung cấp **compensating transaction phía client**: Spring LDAP ghi nhận trạng thái trước các operation thay đổi và cố gắng khôi phục bằng các operation ngược. Cơ chế này hữu ích nhưng không phải ACID transaction. Network failure có thể làm mất hoàn toàn khả năng rollback; mất response sau khi gửi Modify khiến client không biết request đã được áp dụng hay chưa; concurrent writer có thể khiến compensation ghi đè dữ liệu mới.
+`ContextSourceTransactionManager` provides **client-side compensating transactions**: Spring LDAP records pre-operation state for modifying operations and attempts to restore it using reverse operations. This mechanism is helpful, but it is not an ACID transaction. Network failures can eliminate rollback capability entirely; losing a response after sending Modify leaves the client unable to tell whether the request applied; concurrent writers can cause compensation to overwrite newer data.
 
-Khi rollback hoặc một thao tác bù thất bại, hãy giữ riêng lỗi nghiệp vụ và lỗi rollback, ghi nhận trạng thái `UNKNOWN` khi không thể kết luận, reconnect và đọc directory để đối soát. Chỉ retry khi trạng thái hiện tại đã được kiểm tra và thao tác bù an toàn. Với workflow quan trọng hoặc kéo dài, cần recovery journal bền vững, idempotency, reconciliation, metrics và quy trình manual review.
+When rollback or a compensating operation fails, preserve the business error and rollback error separately, mark `UNKNOWN` whenever certainty is impossible, reconnect, and read the directory to reconcile. Retry only after verifying current state and confirming compensation is safe. For critical or long-running workflows, use a durable recovery journal, idempotency, reconciliation, metrics, and manual-review procedures.
 
-Tài liệu chính thức để đối chiếu:
+Official references:
 
 - [Spring LDAP — ContextSourceTransactionManager API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/transaction/compensating/manager/ContextSourceTransactionManager.html)
 - [Spring LDAP — DefaultCompensatingTransactionOperationManager API](https://docs.spring.io/spring-ldap/reference/4.0/api/java/org/springframework/transaction/compensating/support/DefaultCompensatingTransactionOperationManager.html)

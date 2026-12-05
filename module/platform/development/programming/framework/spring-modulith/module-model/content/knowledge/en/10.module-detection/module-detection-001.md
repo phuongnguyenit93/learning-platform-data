@@ -1,14 +1,14 @@
-# Chiến lược phát hiện module mặc định
+# Default Module Detection Strategy
 
-Bài này thuộc chương **Module detection** của module **SPRING_MODULITH_MODULE_MODEL**. Spring Modulith mô hình hóa một ứng dụng Spring Boot thành các application module để làm rõ ranh giới nghiệp vụ, API công khai và phụ thuộc giữa các package. Trước khi kiểm tra những ranh giới đó, framework cần xác định package nào tạo thành module.
+This lesson belongs to the **Module detection** chapter of the **SPRING_MODULITH_MODULE_MODEL** module. Spring Modulith models a Spring Boot application into application modules to clarify business boundaries, public APIs, and inter-package dependencies. Before verifying those boundaries, the framework needs to determine which packages constitute modules.
 
-Theo chiến lược mặc định, Spring Modulith xem **các package con trực tiếp của application base package là các application module**. Quy tắc này khiến cấu trúc package cấp cao trở thành một phần của thiết kế kiến trúc: mỗi package capability nằm ngay dưới package gốc ứng dụng có thể trở thành một module; các package lồng sâu hơn thường là phần bên trong module đó.
+Under the default strategy, Spring Modulith treats **direct sub-packages of the application base package as application modules**. This rule makes the top-level package structure part of the architectural design: each capability package located directly beneath the application root package can become a module; deeper nested packages are typically internal parts of that module.
 
-## 1. Application base package là mốc phát hiện
+## 1. The Application Base Package as the Detection Anchor
 
-Application base package thường là package chứa lớp chính được đánh dấu bằng `@SpringBootApplication`.
+The application base package is typically the package containing the main class annotated with `@SpringBootApplication`.
 
-Ví dụ:
+For example:
 
 ~~~java
 package com.acme.shop;
@@ -25,7 +25,7 @@ public class ShopApplication {
 }
 ~~~
 
-Trong ví dụ này, application base package là `com.acme.shop`. Khi xây dựng mô hình:
+In this example, the application base package is `com.acme.shop`. When building the model:
 
 ~~~java
 import org.springframework.modulith.core.ApplicationModules;
@@ -33,13 +33,13 @@ import org.springframework.modulith.core.ApplicationModules;
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 ~~~
 
-Spring Modulith sử dụng lớp ứng dụng làm điểm bắt đầu để xác định package gốc và khám phá các module theo chiến lược phát hiện mặc định.
+Spring Modulith uses the application class as the starting point to determine the root package and discover modules using the default detection strategy.
 
-Điều quan trọng là chọn đúng lớp ứng dụng. Nếu package gốc quá hẹp, một số capability có thể nằm ngoài phạm vi khám phá. Nếu package gốc đặt quá sâu, cấu trúc module được nhận diện có thể không phản ánh toàn bộ ứng dụng như nhóm mong muốn.
+Choosing the right application class is important. If the root package is too narrow, some capabilities may fall outside the discovery scope. If the root package is placed too deep, the recognized module structure may not reflect the entire application as the team intends.
 
-## 2. Quy tắc mặc định: package con trực tiếp là module
+## 2. The Default Rule: Direct Sub-packages Are Modules
 
-Giả sử ứng dụng bán hàng có cấu trúc:
+Suppose a sales application has the structure:
 
 ~~~text
 com.acme.shop
@@ -64,16 +64,16 @@ com.acme.shop
     └── PaymentUseCases.java
 ~~~
 
-Với application base package là `com.acme.shop`, các package con trực tiếp là:
+With the application base package `com.acme.shop`, the direct sub-packages are:
 
 - `com.acme.shop.order`
 - `com.acme.shop.inventory`
 - `com.acme.shop.customer`
 - `com.acme.shop.payment`
 
-Theo chiến lược mặc định, đây là bốn application module được phát hiện. Package `com.acme.shop.order.internal` và các package sâu hơn thuộc cấu trúc bên trong module order; chúng không tự trở thành module cấp cao ngang hàng với order.
+Under the default strategy, these are the four discovered application modules. The package `com.acme.shop.order.internal` and deeper packages belong to the internal structure of the order module; they do not automatically become top-level modules alongside order.
 
-Có thể biểu diễn quy tắc như sau:
+The rule can be illustrated as follows:
 
 ~~~text
 Application base package: com.acme.shop
@@ -92,25 +92,25 @@ Application base package: com.acme.shop
 └── payment     -> application module
 ~~~
 
-Cấp độ package trong cây là yếu tố quyết định vai trò mặc định. Một package có tên `internal`, `domain` hay `persistence` không tự tạo ra module mới nếu nó nằm sâu bên trong một module đã được nhận diện.
+The package level in the tree is the factor that determines its default role. A package named `internal`, `domain`, or `persistence` does not automatically create a new module if it sits deep inside an already recognized module.
 
-## 3. Vì sao chiến lược mặc định dùng package con trực tiếp?
+## 3. Why Does the Default Strategy Use Direct Sub-packages?
 
-Chiến lược này tạo ra một quy ước đơn giản và dễ dự đoán:
+This strategy establishes a simple and predictable convention:
 
-- **Ranh giới cấp cao rõ ràng:** mỗi package capability trực tiếp dưới package gốc là một module.
-- **Cấu trúc bên trong linh hoạt:** nhóm có thể chia module thành web, application, domain, persistence hoặc integration mà không biến mỗi tầng thành module cấp cao.
-- **Dễ khám phá:** người đọc có thể nhìn cây package để nhận biết những phần chính của ứng dụng.
-- **Hỗ trợ modular monolith:** các capability có thể cùng chạy trong một ứng dụng nhưng vẫn có ranh giới và phụ thuộc được kiểm tra.
-- **Ít cấu hình ban đầu:** nhóm có thể bắt đầu bằng quy ước package mà chưa cần khai báo riêng từng module.
+- **Clear top-level boundaries:** each capability package directly under the root package is a module.
+- **Flexible internal structure:** the team can divide a module into web, application, domain, persistence, or integration without turning each layer into a top-level module.
+- **Easy discoverability:** readers can look at the package tree to identify the main parts of the application.
+- **Supports a modular monolith:** capabilities can run together in one application while still having boundaries and dependencies verified.
+- **Minimal initial configuration:** the team can start with a package convention without having to declare each module individually.
 
-Đổi lại, nhóm cần tổ chức package cấp cao có chủ đích. Nếu package con trực tiếp được đặt theo technical layer, mô hình phát hiện có thể phản ánh các tầng kỹ thuật thay vì capability nghiệp vụ.
+In return, the team needs to organize top-level packages intentionally. If direct sub-packages are structured by technical layer, the discovered model may reflect technical layers rather than business capabilities.
 
-## 4. Cách tổ chức package làm thay đổi kết quả phát hiện
+## 4. How Package Organization Changes Detection Results
 
-So sánh hai cấu trúc sau.
+Compare the following two structures.
 
-Cấu trúc theo technical layer:
+Structure by technical layer:
 
 ~~~text
 com.acme.shop
@@ -126,9 +126,9 @@ com.acme.shop
     └── InventoryRepository.java
 ~~~
 
-Theo quy tắc mặc định, các package con trực tiếp là `controller`, `service` và `repository`. Đây sẽ là những ranh giới module được nhận diện theo cấu trúc, dù chúng không nhất thiết đại diện cho capability nghiệp vụ mà nhóm muốn bảo vệ.
+Under the default rule, the direct sub-packages are `controller`, `service`, and `repository`. These become the structurally recognized module boundaries, even though they do not necessarily represent the business capabilities the team wants to protect.
 
-Cấu trúc theo capability:
+Structure by capability:
 
 ~~~text
 com.acme.shop
@@ -147,15 +147,15 @@ com.acme.shop
         └── persistence
 ~~~
 
-Ở đây, `order` và `inventory` là package con trực tiếp, nên chúng trở thành module. Các technical layer nằm bên trong từng capability. Cấu trúc này thường phù hợp hơn khi mục tiêu là mô hình hóa modular monolith theo nghiệp vụ.
+Here, `order` and `inventory` are direct sub-packages, so they become modules. Technical layers reside inside each capability. This structure is usually better suited when the goal is modeling a business-aligned modular monolith.
 
-Vì vậy, trước khi áp dụng kiểm tra kiến trúc, hãy xem lại cây package cấp cao. Công cụ phát hiện module dựa trên quy ước; chất lượng của ranh giới phụ thuộc vào cách nhóm tổ chức package.
+Therefore, before applying architectural verification, review the top-level package tree. Module detection relies on convention; the quality of the boundaries depends on how the team organizes packages.
 
-## 5. Phân biệt module được phát hiện và package nội bộ
+## 5. Distinguishing Discovered Modules and Internal Packages
 
-Khi một package được phát hiện là module, package gốc của module đó cũng đóng vai trò API mặc định. Các package con của module thuộc phần nội bộ theo quy ước, trừ khi được công khai rõ ràng bằng named interface.
+When a package is detected as a module, that module's root package also serves as its default API. Sub-packages of the module belong to its internal part by convention, unless explicitly exposed via a named interface.
 
-Ví dụ:
+For example:
 
 ~~~text
 com.acme.shop.order
@@ -170,46 +170,46 @@ com.acme.shop.order
     └── OrderShippingDetails.java
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- `com.acme.shop.order` là module base package và cung cấp API mặc định.
-- `com.acme.shop.order.internal` là package nội bộ.
-- `com.acme.shop.order.shipping` vẫn nằm trong module order; nếu được đánh dấu bằng `@NamedInterface`, package này có thể trở thành một phần API được công khai có tên.
+- `com.acme.shop.order` is the module base package and provides the default API.
+- `com.acme.shop.order.internal` is an internal package.
+- `com.acme.shop.order.shipping` remains inside the order module; if annotated with `@NamedInterface`, this package can become part of a named exposed API.
 
-Không nên nhầm việc phát hiện module với việc công khai tất cả package con. Phát hiện xác định ranh giới module; API công khai xác định phần nào module khác được phép sử dụng.
+Module detection should not be confused with exposing all sub-packages. Detection defines module boundaries; the public API defines what other modules are allowed to use.
 
-## 6. Chọn application base package đúng cách
+## 6. Choosing the Application Base Package Properly
 
-Một số nguyên tắc thực tế giúp tránh kết quả phát hiện ngoài ý muốn:
+Several practical principles help avoid unintended detection results:
 
-**Đặt lớp ứng dụng ở package gốc bao trùm các capability.** Nếu các module chính là order, inventory và payment, một package như `com.acme.shop` thường phù hợp để chứa lớp `ShopApplication`.
+**Place the application class in a root package encompassing the capabilities.** If the main modules are order, inventory, and payment, a package like `com.acme.shop` is usually appropriate to hold `ShopApplication`.
 
-**Đặt capability thành package con trực tiếp.** Tránh đặt controller, service hoặc repository làm package con cấp cao nếu mục tiêu là phát hiện module theo nghiệp vụ.
+**Place capabilities as direct sub-packages.** Avoid placing controller, service, or repository as top-level sub-packages if the goal is business-aligned module detection.
 
-**Giữ các package dùng chung có chủ sở hữu rõ ràng.** Nếu có một package như `sharedkernel` hoặc `catalog` được thiết kế như module riêng, hãy đặt nó ở đúng cấp package để chiến lược mặc định nhận diện.
+**Keep shared packages clearly owned.** If there is a package such as `sharedkernel` or `catalog` designed as its own module, place it at the right package level for the default strategy to recognize it.
 
-**Không di chuyển lớp ứng dụng tùy tiện.** Trong Spring Boot, vị trí của `@SpringBootApplication` cũng ảnh hưởng đến phạm vi component scanning mặc định. Thay đổi package gốc có thể ảnh hưởng cả việc phát hiện module lẫn việc tìm bean; hãy kiểm tra cả hai khía cạnh khi tái cấu trúc.
+**Do not move the application class arbitrarily.** In Spring Boot, the location of `@SpringBootApplication` also affects the default component scanning scope. Changing the root package can affect both module detection and bean discovery; check both aspects when refactoring.
 
-**Không coi thư mục là bằng chứng duy nhất.** Spring Modulith làm việc với cấu trúc package và các kiểu Java được khám phá. Tên thư mục trong file system không tự tạo ra application module nếu không tương ứng với package trong mã nguồn.
+**Do not treat folders as the sole evidence.** Spring Modulith works with the package structure and discovered Java types. Directory names on the file system do not create an application module on their own if they do not correspond to packages in the source code.
 
-## 7. Khi nào cần chiến lược phát hiện khác?
+## 7. When Is Another Detection Strategy Needed?
 
-Quy tắc package con trực tiếp phù hợp với nhiều ứng dụng được tổ chức theo capability. Tuy nhiên, một số codebase legacy có cấu trúc package khác, hoặc nhóm muốn dùng một quy ước phát hiện riêng.
+The direct sub-package rule fits many capability-organized applications. However, some legacy codebases have a different package structure, or a team may want to use a custom detection convention.
 
-Spring Modulith có cơ chế chiến lược phát hiện module để tùy chỉnh cách xác định module. Khi cần thay đổi quy tắc mặc định, hãy kiểm tra API và cấu hình phù hợp với phiên bản Spring Modulith mà ứng dụng đang dùng, đồng thời ghi lại quy ước để cả nhóm hiểu được.
+Spring Modulith provides a module detection strategy mechanism to customize how modules are identified. When you need to change the default rule, check the API and configuration matching the Spring Modulith version the application uses, and document the convention so the whole team understands it.
 
-Trước khi tùy chỉnh, hãy tự hỏi:
+Before customizing, ask yourself:
 
-- Cấu trúc package hiện tại có thể điều chỉnh để phù hợp với quy tắc mặc định không?
-- Quy tắc riêng có thực sự phản ánh một cách tổ chức module nhất quán không?
-- Người mới vào dự án có thể dự đoán module nào được phát hiện chỉ từ cấu trúc package không?
-- Các bài kiểm tra kiến trúc có đang dùng cùng chiến lược với ứng dụng không?
+- Can the current package structure be adjusted to fit the default rule?
+- Does a custom rule truly reflect a consistent way of organizing modules?
+- Can newcomers to the project predict which modules are detected just from the package structure?
+- Are architectural tests using the same strategy as the application?
 
-Nếu có thể làm rõ cây package theo capability, quy ước mặc định thường giúp kiến trúc dễ đọc và ít bất ngờ hơn. Nếu cần chiến lược riêng, hãy coi nó là một quyết định kiến trúc cần được cấu hình và kiểm chứng nhất quán.
+If the package tree can be clarified by capability, the default convention usually keeps the architecture easier to read and less surprising. If a custom strategy is needed, treat it as an architectural decision that must be configured and verified consistently.
 
-## 8. Kiểm chứng các module được phát hiện
+## 8. Verifying Discovered Modules
 
-Có thể tạo một bài kiểm tra kiến trúc để yêu cầu Spring Modulith xây dựng và xác minh mô hình:
+You can create an architectural test to instruct Spring Modulith to build and verify the model:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -224,34 +224,34 @@ class ModularityTests {
 }
 ~~~
 
-Kiểm tra này giúp phát hiện các vi phạm trong mô hình module, chẳng hạn phụ thuộc vào package nội bộ hoặc quan hệ phụ thuộc không phù hợp với quy tắc đã khai báo.
+This test helps catch violations in the module model, such as dependencies on internal packages or dependency relationships that do not match declared rules.
 
-Khi kiểm tra thất bại, hãy xem xét:
+When the test fails, check:
 
-1. Lớp `ShopApplication` có nằm ở package gốc dự kiến không?
-2. Các capability có được đặt thành package con trực tiếp không?
-3. Có package technical layer nào vô tình trở thành module cấp cao không?
-4. Các package con bên trong module có đang bị consumer truy cập trực tiếp không?
-5. Các API và named interface đã phản ánh đúng hợp đồng mà module cần công khai chưa?
+1. Is `ShopApplication` in the expected root package?
+2. Are capabilities placed as direct sub-packages?
+3. Did any technical layer package accidentally become a top-level module?
+4. Are sub-packages inside a module being accessed directly by consumers?
+5. Do the APIs and named interfaces reflect the contracts the module intends to expose?
 
-`verify()` kiểm tra các quy tắc kiến trúc mà mô hình biểu diễn. Nó không tự đánh giá rằng cách chia capability là đúng nghiệp vụ; nhóm vẫn cần review trách nhiệm và quyền sở hữu của từng module.
+`verify()` checks the architectural rules represented by the model. It does not evaluate whether the capability split itself is business-correct; the team still needs to review the responsibilities and ownership of each module.
 
-## 9. Quy trình áp dụng chiến lược mặc định
+## 9. Workflow for Applying the Default Strategy
 
-Có thể thực hiện theo trình tự sau:
+You can follow this sequence:
 
-1. **Xác định lớp ứng dụng.** Tìm lớp có `@SpringBootApplication` và xác nhận package của lớp đó.
-2. **Xác định application base package.** Dùng package chứa lớp ứng dụng làm điểm bắt đầu.
-3. **Liệt kê package con trực tiếp.** Đây là các ứng viên module theo chiến lược mặc định.
-4. **Đối chiếu với capability.** Đảm bảo các package cấp cao đại diện cho trách nhiệm nghiệp vụ mong muốn.
-5. **Tổ chức phần nội bộ.** Đặt technical layer và chi tiết triển khai bên trong package module.
-6. **Xác định API công khai.** Dùng package gốc hoặc named interface cho những hợp đồng cần chia sẻ.
-7. **Kiểm tra phụ thuộc.** Chạy `ApplicationModules.verify()` và xử lý những truy cập vượt ranh giới.
+1. **Identify the application class.** Locate the class with `@SpringBootApplication` and confirm its package.
+2. **Determine the application base package.** Use the package containing the application class as the starting point.
+3. **List direct sub-packages.** These are the module candidates under the default strategy.
+4. **Cross-check against capabilities.** Ensure top-level packages represent the intended business responsibilities.
+5. **Organize internals.** Place technical layers and implementation details inside the module package.
+6. **Define public APIs.** Use the root package or named interfaces for contracts that need to be shared.
+7. **Verify dependencies.** Run `ApplicationModules.verify()` and address cross-boundary accesses.
 
-Khi ứng dụng phát triển, hãy xem lại cấu trúc package mỗi khi thêm capability hoặc di chuyển package. Một thay đổi vị trí có thể làm thay đổi module mà một kiểu thuộc về, từ đó ảnh hưởng đến API và dependency.
+As the application evolves, revisit the package structure whenever adding capabilities or moving packages. A location change can alter which module a type belongs to, thereby affecting APIs and dependencies.
 
-## Ghi nhớ
+## Key Takeaways
 
-Chiến lược phát hiện module mặc định của Spring Modulith dựa trên **các package con trực tiếp của application base package**. Nếu package gốc ứng dụng là `com.acme.shop`, các package `order`, `inventory`, `customer` và `payment` là những module cấp cao; các package lồng sâu bên trong thuộc cấu trúc của module tương ứng.
+Spring Modulith's default module detection strategy relies on **direct sub-packages of the application base package**. If the application root package is `com.acme.shop`, the packages `order`, `inventory`, `customer`, and `payment` are top-level modules; deeper nested packages belong to the structure of their respective modules.
 
-Hãy đặt application base package ở vị trí bao trùm ứng dụng và tổ chức package con trực tiếp theo capability nghiệp vụ. Cách làm này giúp mô hình module dễ dự đoán, API dễ xác định và các quy tắc phụ thuộc dễ kiểm chứng bằng Spring Modulith.
+Place the application base package so that it encompasses the application and organize direct sub-packages by business capability. Doing so makes the module model predictable, APIs easy to define, and dependency rules straightforward to verify with Spring Modulith.

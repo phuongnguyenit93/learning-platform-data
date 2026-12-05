@@ -1,31 +1,31 @@
-# Theo dõi phiên bản ứng dụng và khả năng tái hiện một lần chạy
+# Tracking Application Version and Run Reproducibility
 
-Khi một command Spring Shell tạo ra kết quả sai hoặc khác giữa hai lần thực thi, nhóm vận hành cần biết binary nào đã chạy, được build từ source nào, dùng cấu hình và dữ liệu nào, rồi tái hiện được lần chạy đó.
+When a Spring Shell command produces wrong output or behaves differently between two executions, operations teams need to know which binary ran, which source built it, which configuration and data it used, and then reproduce that run.
 
-Muốn làm được điều này, cần theo dõi hai lớp thông tin:
+To achieve this, track two layers of information:
 
-- **Nguồn gốc ứng dụng:** phiên bản phát hành, commit Git, thời điểm build, phiên bản Java, dependency và mã băm của artifact.
-- **Ngữ cảnh từng lần chạy:** command đã gọi, đầu vào, snapshot dữ liệu, cấu hình có hiệu lực, môi trường runtime, kết quả và mã thoát.
+- **Application provenance:** release version, Git commit, build time, Java version, dependencies, and artifact digest.
+- **Per-run context:** invoked command, inputs, data snapshots, effective configuration, runtime environment, outcome, and exit code.
 
-Spring Boot 3.3 cung cấp `BuildProperties`, `GitProperties` và Actuator `info` để công bố thông tin build. Spring Shell có thể dùng các bean này trong một command như `app version`. Ứng dụng cũng có thể ghi một run manifest để lưu ngữ cảnh của từng lần thực thi.
+Spring Boot 3.3 provides `BuildProperties`, `GitProperties`, and Actuator `info` to expose build details. Spring Shell can use these beans in a command like `app version`. The application can also write a run manifest capturing the context of each execution.
 
-## 1. Phân biệt phiên bản, build và lần chạy
+## 1. Distinguishing Version, Build, and Run
 
-Các giá trị dưới đây trả lời những câu hỏi khác nhau:
+The values below answer different questions:
 
-| Giá trị | Trả lời câu hỏi | Ví dụ |
+| Value | Question Answered | Example |
 |---|---|---|
-| Application version | Người dùng đang chạy bản phát hành nào? | `2.4.1` |
-| Source revision | Binary được tạo từ commit nào? | `8d2c4f1a...` |
-| Build identifier | Pipeline hoặc lần build nào tạo artifact? | `release-2026.11.26-1842` |
-| Artifact digest | File binary cụ thể có nội dung nào? | SHA-256 |
-| Dependency set | Các thư viện nào được đóng gói? | SBOM |
-| Run ID | Đây là lần thực thi cụ thể nào? | UUID |
-| Correlation ID | Những log/sự kiện nào thuộc cùng một thao tác? | `job-7c1...` |
+| Application version | Which release is the user running? | `2.4.1` |
+| Source revision | Which commit built the binary? | `8d2c4f1a...` |
+| Build identifier | Which pipeline or build produced the artifact? | `release-2026.11.26-1842` |
+| Artifact digest | What are the exact bytes of this binary file? | SHA-256 |
+| Dependency set | Which libraries are packaged inside? | SBOM |
+| Run ID | Which specific execution is this? | UUID |
+| Correlation ID | Which logs/events belong to the same operation? | `job-7c1...` |
 
-Không dùng riêng version như `2.4.1` để xác định binary. Hai artifact có thể cùng version nhưng được build từ hai commit khác nhau, có dependency khác nhau hoặc được tạo bởi hai pipeline khác nhau.
+Do not rely solely on a version like `2.4.1` to identify a binary. Two artifacts can share the same version while coming from different commits, different dependencies, or different build pipelines.
 
-Một bộ nhận diện có ích cho ứng dụng CLI thường gồm:
+A useful identifier set for a CLI application typically includes:
 
 ~~~text
 Application version : 2.4.1
@@ -37,25 +37,25 @@ Java runtime        : 17.0.12
 Run ID              : 4c8d...
 ~~~
 
-Application version, Git commit và Artifact SHA-256 nhận diện bản phần mềm. Run ID nhận diện một lần chạy. Mỗi lần gọi command có thể tạo một Run ID mới dù binary không thay đổi.
+Application version, Git commit, and Artifact SHA-256 identify the software build. Run ID identifies a single execution. Every command invocation can generate a new Run ID even though the binary has not changed.
 
-## 2. Tạo build metadata bằng Spring Boot
+## 2. Generating Build Metadata with Spring Boot
 
-Spring Boot Maven Plugin và Gradle Plugin có thể sinh file `META-INF/build-info.properties` chứa group, artifact, name và version. Khi file này có trên classpath, Spring Boot tự cấu hình bean `BuildProperties`.
+The Spring Boot Maven Plugin and Gradle Plugin can generate `META-INF/build-info.properties` containing group, artifact, name, and version. When this file is on the classpath, Spring Boot auto-configures a `BuildProperties` bean.
 
-`BuildProperties` cung cấp các phương thức:
+`BuildProperties` provides these methods:
 
 - `getGroup()`: group ID.
 - `getArtifact()`: artifact ID.
-- `getName()`: tên project.
-- `getVersion()`: phiên bản project.
-- `getTime()`: thời điểm build, nếu metadata có trường này.
+- `getName()`: project name.
+- `getVersion()`: project version.
+- `getTime()`: build timestamp, if present in metadata.
 
-Build metadata hữu ích cho command `app version`, log khởi động, báo cáo lỗi và endpoint Actuator.
+Build metadata is useful for an `app version` command, startup logs, error reports, and Actuator endpoints.
 
-### 2.1. Maven: sinh build-info
+### 2.1. Maven: Generating build-info
 
-Thêm execution `build-info` vào `spring-boot-maven-plugin`:
+Add the `build-info` execution to `spring-boot-maven-plugin`:
 
 ~~~xml
 <build>
@@ -81,13 +81,13 @@ Thêm execution `build-info` vào `spring-boot-maven-plugin`:
 </build>
 ~~~
 
-`build-info` tạo file dưới `target/classes/META-INF/build-info.properties` để đóng gói cùng ứng dụng. `time` có thể được đặt thành `off` hoặc loại khỏi `excludeInfoProperties` nếu không muốn đưa thời điểm build vào metadata.
+`build-info` creates a file under `target/classes/META-INF/build-info.properties` packaged with the application. `time` can be set to `off` or excluded via `excludeInfoProperties` if you do not want build time included in metadata.
 
-Ở pipeline cần ghi nhận thời điểm build, có thể giữ trường `build.time`, nhưng cần dùng một timestamp ổn định nếu mục tiêu là tái tạo artifact giống hệt. Không dùng thời điểm hiện tại một cách tùy tiện trong file build metadata.
+In pipelines that need to record build time, you can retain `build.time`, though a stable timestamp is needed if the goal is byte-identical reproducible artifacts. Avoid arbitrarily embedding the current wall-clock time in build metadata files.
 
-### 2.2. Gradle: sinh build-info
+### 2.2. Gradle: Generating build-info
 
-Với Spring Boot Gradle Plugin:
+With the Spring Boot Gradle Plugin:
 
 ~~~groovy
 springBoot {
@@ -97,7 +97,7 @@ springBoot {
 }
 ~~~
 
-Hoặc dùng cấu hình tối giản:
+Or minimal configuration:
 
 ~~~groovy
 springBoot {
@@ -105,24 +105,24 @@ springBoot {
 }
 ~~~
 
-Theo mặc định, `buildInfo()` tạo `build.time` bằng thời điểm build. Giá trị này thay đổi sau mỗi lần build, khiến task không thể ở trạng thái up-to-date và làm output thay đổi. Nếu ưu tiên tính lặp lại của artifact, loại trường `time` như ví dụ đầu.
+By default, `buildInfo()` sets `build.time` to the current build time. This value changes on every build, preventing the task from staying up-to-date and altering the output. If artifact repeatability is a priority, exclude `time` as in the first example.
 
-Có thể bổ sung các thuộc tính ổn định như build number do CI cấp, revision hoặc phiên bản Java. Chỉ thêm dữ liệu đã được chuẩn hóa và không chứa secret hay thông tin riêng tư của máy build.
+You can add stable properties such as a CI-provided build number, revision, or Java version. Only include normalized metadata containing no secrets or private build-machine details.
 
-## 3. Ghi nhận Git commit
+## 3. Recording the Git Commit
 
-Version cho biết bản phát hành, còn Git commit cho biết source revision. Hai bản build cùng version vẫn có thể đến từ hai commit khác nhau.
+Version identifies the release, whereas Git commit identifies the source revision. Two builds with the same version can still come from two different commits.
 
-Spring Boot có thể tự cấu hình `GitProperties` nếu `git.properties` nằm ở root classpath. Bean này cung cấp:
+Spring Boot auto-configures `GitProperties` if `git.properties` is at the classpath root. This bean provides:
 
-- `getBranch()`: tên branch.
-- `getCommitId()`: commit ID đầy đủ.
-- `getShortCommitId()`: commit ID rút gọn.
-- `getCommitTime()`: thời điểm commit.
+- `getBranch()`: branch name.
+- `getCommitId()`: full commit ID.
+- `getShortCommitId()`: abbreviated commit ID.
+- `getCommitTime()`: commit timestamp.
 
-### 3.1. Maven: tạo git.properties
+### 3.1. Maven: Generating git.properties
 
-Nếu dùng `spring-boot-starter-parent`, có thể khai báo Git Commit ID Plugin:
+When using `spring-boot-starter-parent`, you can declare the Git Commit ID Plugin:
 
 ~~~xml
 <build>
@@ -135,11 +135,11 @@ Nếu dùng `spring-boot-starter-parent`, có thể khai báo Git Commit ID Plug
 </build>
 ~~~
 
-Plugin tạo `git.properties` từ repository tại thời điểm build. Có thể cấu hình plugin để chỉ giữ các trường cần thiết. Nếu pipeline build từ source archive không có thư mục `.git`, cần cung cấp revision qua build metadata do CI truyền vào.
+The plugin generates `git.properties` from the repository at build time. You can configure the plugin to retain only needed fields. If a pipeline builds from a source archive lacking `.git`, supply the revision via CI-injected build metadata.
 
-### 3.2. Gradle: tạo git.properties
+### 3.2. Gradle: Generating git.properties
 
-Dùng plugin `gradle-git-properties`:
+Use the `gradle-git-properties` plugin:
 
 ~~~groovy
 plugins {
@@ -147,21 +147,21 @@ plugins {
 }
 ~~~
 
-Plugin tạo `git.properties` trong output resources. Có thể giới hạn các thuộc tính được ghi để tránh đưa thông tin môi trường không cần thiết vào artifact.
+The plugin writes `git.properties` into output resources. Restrict emitted properties to avoid bundling unnecessary environment details into the artifact.
 
-### 3.3. Lưu ý về branch và working tree
+### 3.3. Notes on Branch and Working Tree
 
-Commit ID đầy đủ là thông tin nhận diện source đáng tin cậy hơn tên branch. Branch có thể đổi tên hoặc bị xóa; pipeline cũng có thể checkout ở trạng thái detached HEAD.
+The full commit ID identifies source more reliably than branch names. Branches can be renamed or deleted, and pipelines frequently check out in a detached HEAD state.
 
-Nếu build từ working tree có thay đổi chưa commit, commit ID không mô tả đầy đủ source thực tế. Pipeline phát hành nên kiểm tra working tree sạch. Nếu cho phép build thử từ thay đổi chưa commit, hãy ghi trạng thái dirty và mã băm của patch hoặc source archive đã dùng.
+If building from a working tree with uncommitted changes, the commit ID does not fully describe the actual source. Release pipelines should enforce a clean working tree. If test builds from uncommitted changes are allowed, record the dirty status and the digest of the patch or source archive used.
 
-Không ghi nội dung patch riêng tư vào log hoặc run manifest. Chỉ lưu mã nhận diện và vị trí artifact đã được kiểm soát quyền truy cập.
+Never write private patch contents into logs or run manifests. Store only identifiers and access-controlled artifact locations.
 
-## 4. Hiển thị phiên bản bằng command Spring Shell
+## 4. Displaying Version via a Spring Shell Command
 
-Spring Shell không yêu cầu ứng dụng phải có một command version cố định. Có thể tự định nghĩa `app version` để người vận hành kiểm tra binary đang chạy.
+Spring Shell does not require applications to keep a fixed version command. You can define `app version` so operators can inspect the running binary.
 
-Ví dụ dùng `ObjectProvider` để command vẫn hoạt động khi metadata chưa được tạo:
+Example using `ObjectProvider` so the command still works when metadata has not been generated:
 
 ~~~java
 import org.springframework.beans.factory.ObjectProvider;
@@ -183,7 +183,7 @@ public class VersionCommands {
         this.gitProperties = gitProperties;
     }
 
-    @ShellMethod(key = "app version", value = "Hiển thị phiên bản ứng dụng.")
+    @ShellMethod(key = "app version", value = "Display application version.")
     public String version() {
         BuildProperties build = buildProperties.getIfAvailable();
         GitProperties git = gitProperties.getIfAvailable();
@@ -211,7 +211,7 @@ public class VersionCommands {
 }
 ~~~
 
-Sau khi cấu hình build-info và git.properties, người dùng có thể chạy:
+After configuring build-info and git.properties, users can run:
 
 ~~~text
 shell:>app version
@@ -221,13 +221,13 @@ Git commit  : 8d2c4f1a7b...
 Git branch  : release/2.4
 ~~~
 
-Nếu metadata chưa tồn tại, command hiển thị `unknown`. Trong pipeline phát hành, nên kiểm tra metadata là bắt buộc để tránh tạo artifact không có thông tin nhận diện.
+If metadata does not exist yet, the command displays `unknown`. In release pipelines, make metadata mandatory to avoid shipping unidentified artifacts.
 
-Có thể hiển thị thêm `build.getTime()` và `git.getCommitTime()` nếu tổ chức cần theo dõi thời điểm. Hai timestamp có ý nghĩa khác nhau: thời điểm tạo artifact và thời điểm commit source.
+You can also display `build.getTime()` and `git.getCommitTime()` if your organization tracks timestamps. The two timestamps mean different things: when the artifact was built versus when the source was committed.
 
-## 5. Dùng Actuator info khi ứng dụng có endpoint quản trị
+## 5. Using Actuator info When Management Endpoints Are Present
 
-Nếu ứng dụng có `spring-boot-starter-actuator`, endpoint `info` có thể công bố build và Git metadata:
+If the application includes `spring-boot-starter-actuator`, the `info` endpoint can expose build and Git metadata:
 
 ~~~yaml
 management:
@@ -237,17 +237,17 @@ management:
         include: health,info
 ~~~
 
-Spring Boot tự tạo các contributor khi có dữ liệu tương ứng:
+Spring Boot automatically creates contributors when the corresponding data exists:
 
-| Contributor | Nguồn dữ liệu |
+| Contributor | Data Source |
 |---|---|
 | `build` | `META-INF/build-info.properties` |
 | `git` | `git.properties` |
-| `env` | Các thuộc tính `info.*` |
-| `java` | Thông tin runtime Java |
-| `os` | Thông tin hệ điều hành |
+| `env` | `info.*` properties |
+| `java` | Java runtime details |
+| `os` | Operating system details |
 
-Có thể thêm thông tin do ứng dụng quản lý:
+You can add application-managed metadata:
 
 ~~~yaml
 info:
@@ -257,40 +257,40 @@ info:
     data-schema: "v5"
 ~~~
 
-Khi cần, tạo `InfoContributor` riêng để bổ sung metadata. Không đưa password, token, URL có credential, biến môi trường nhạy cảm hoặc toàn bộ cấu hình runtime vào endpoint này.
+When needed, create a custom `InfoContributor` to add metadata. Never include passwords, tokens, URLs with credentials, sensitive environment variables, or the full runtime configuration in this endpoint.
 
-`info` không được expose qua HTTP mặc định trong cấu hình thông thường; chỉ endpoint `health` được expose mặc định. Khi mở `info`, hãy giới hạn mạng truy cập và áp dụng xác thực/phân quyền phù hợp. Nếu không muốn công bố Git metadata, đặt `management.info.git.enabled=false`.
+`info` is not exposed over HTTP by default in standard configuration; only the `health` endpoint is exposed by default. When exposing `info`, restrict network access and apply proper authentication/authorization. To omit Git metadata, set `management.info.git.enabled=false`.
 
-Với CLI không chạy HTTP server, command `app version` thường phù hợp hơn. Không cần thêm Actuator chỉ để in version nếu ứng dụng không dùng các tính năng quản trị khác.
+For CLIs without an HTTP server, an `app version` command is usually a better fit. Do not add Actuator solely to print a version if the application uses no other management features.
 
-## 6. Phân biệt reproducible build và reproducible run
+## 6. Distinguishing Reproducible Builds from Reproducible Runs
 
-Hai khái niệm thường bị nhầm:
+Two concepts are frequently confused:
 
-| Khái niệm | Mục tiêu | Cách kiểm chứng |
+| Concept | Goal | Verification |
 |---|---|---|
-| Reproducible build | Cùng source, dependency và môi trường build tạo ra artifact byte-for-byte giống nhau | So sánh SHA-256 của các artifact độc lập |
-| Reproducible run | Cùng binary, input, cấu hình và trạng thái phụ thuộc tạo ra cùng kết quả logic | Chạy lại với run manifest và so sánh output |
+| Reproducible build | Identical source, dependencies, and build environment produce byte-for-byte identical artifacts | Compare SHA-256 digests of independent artifacts |
+| Reproducible run | Identical binary, inputs, configuration, and dependency state produce identical logical results | Replay with a run manifest and compare output |
 
-Một artifact reproducible không bảo đảm command tạo cùng kết quả ở mọi lần chạy. Ví dụ, command dùng `LocalDate.now()`, số ngẫu nhiên, thứ tự collection không ổn định hoặc dữ liệu từ API bên ngoài có thể trả kết quả khác nhau.
+A reproducible artifact does not guarantee a command produces identical results on every run. For example, commands using `LocalDate.now()`, random numbers, unstable collection ordering, or external API data can return different results.
 
-Ngược lại, hai lần chạy có thể cho cùng kết quả logic dù artifact khác byte, chẳng hạn khi build metadata chứa thời điểm build khác nhau. Vì vậy cần kiểm tra cả nguồn gốc binary và ngữ cảnh thực thi.
+Conversely, two runs can yield identical logical results even when artifacts differ by a few bytes, such as when build metadata embeds different build timestamps. That is why both binary provenance and execution context must be tracked.
 
-## 7. Làm cho artifact build có thể tái tạo
+## 7. Making Build Artifacts Reproducible
 
-Để tạo artifact giống hệt giữa các lần build, cần kiểm soát những đầu vào có thể thay đổi:
+To produce identical artifacts across builds, control inputs that can vary:
 
-- Source revision và trạng thái working tree.
-- Phiên bản JDK và compiler.
-- Phiên bản Gradle/Maven Wrapper và build plugin.
-- Phiên bản dependency, không dùng version range hoặc snapshot không được khóa.
-- Thứ tự file trong archive và timestamp của entry.
-- Build metadata có trường thời gian hoặc đường dẫn máy build.
-- Locale, timezone, encoding và biến môi trường được dùng trong build.
+- Source revision and working tree status.
+- JDK and compiler versions.
+- Gradle/Maven Wrapper and build plugin versions.
+- Dependency versions—avoid version ranges or unlocked snapshots.
+- File ordering inside archives and entry timestamps.
+- Build metadata containing timestamps or build-machine paths.
+- Locale, timezone, encoding, and environment variables used during the build.
 
-### 7.1. Maven: output timestamp ổn định
+### 7.1. Maven: Stable Output Timestamp
 
-Maven hỗ trợ `project.build.outputTimestamp` để các plugin đóng gói archive dùng timestamp ổn định:
+Maven supports `project.build.outputTimestamp` so archive packaging plugins use a deterministic timestamp:
 
 ~~~xml
 <properties>
@@ -298,20 +298,20 @@ Maven hỗ trợ `project.build.outputTimestamp` để các plugin đóng gói a
 </properties>
 ~~~
 
-Giá trị trên là ví dụ cố định. Trong pipeline thực tế, có thể cung cấp timestamp ổn định theo source revision hoặc release metadata. Không đặt nó thành thời điểm hiện tại ở mỗi lần build nếu muốn artifact byte-for-byte giống nhau.
+The value above is a fixed example. In real pipelines, supply a stable timestamp derived from the source revision or release metadata. Do not set it to the current time on every build if you want byte-for-byte identical artifacts.
 
-Kiểm tra các plugin đóng gói có hỗ trợ reproducible output. Có thể dùng Maven Artifact Plugin để so sánh hai lần build:
+Verify packaging plugins support reproducible output. You can use the Maven Artifact Plugin to compare two builds:
 
 ~~~bash
 ./mvnw clean install
 ./mvnw clean verify artifact:compare
 ~~~
 
-So sánh tại cùng máy giúp phát hiện timestamp hoặc thứ tự archive không ổn định. Để kiểm chứng mạnh hơn, build lại trên một môi trường độc lập với cùng source và build instructions.
+Comparing on the same machine catches unstable timestamps or archive entry ordering. For stronger verification, rebuild in an isolated environment from the same source and build instructions.
 
-### 7.2. Gradle: thứ tự archive và timestamp
+### 7.2. Gradle: Archive Ordering and Timestamps
 
-Với Gradle, cấu hình archive task:
+With Gradle, configure archive tasks:
 
 ~~~groovy
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
@@ -322,13 +322,13 @@ tasks.withType(AbstractArchiveTask).configureEach {
 }
 ~~~
 
-Gradle 9 đặt hai thuộc tính này theo hướng reproducible mặc định. Với phiên bản cũ hơn, cấu hình tường minh giúp tránh phụ thuộc vào default của từng bản Gradle.
+Gradle 9 enables these two settings for reproducibility by default. On earlier versions, explicit configuration avoids depending on per-version defaults.
 
-Dùng Gradle Wrapper và Java toolchain để cố định phiên bản build tool và JDK. Bật dependency locking nếu dự án cần bảo đảm dependency resolution không thay đổi giữa các lần build.
+Use the Gradle Wrapper and Java toolchains to pin build tool and JDK versions. Enable dependency locking if the project needs guaranteed identical dependency resolution across builds.
 
-### 7.3. Không để build metadata phá tính lặp lại
+### 7.3. Keep Build Metadata from Breaking Repeatability
 
-`build.time` là trường dễ làm artifact thay đổi. Gradle `buildInfo()` mặc định dùng thời điểm hiện tại và task sẽ luôn cần chạy lại. Loại `time` nếu không cần thông tin đó trong artifact:
+`build.time` easily makes artifacts differ. Gradle's `buildInfo()` uses the current time by default and forces the task to re-run every time. Exclude `time` if the artifact does not need it:
 
 ~~~groovy
 springBoot {
@@ -338,44 +338,44 @@ springBoot {
 }
 ~~~
 
-Với Maven, dùng `time=off` hoặc loại `time` khỏi `excludeInfoProperties`. Nếu vẫn cần timestamp, dùng giá trị ổn định được chia sẻ giữa các lần build của cùng source revision.
+With Maven, use `time=off` or remove `time` via `excludeInfoProperties`. If a timestamp is still required, use a deterministic value shared across builds of the same source revision.
 
-Thông tin build có thể chứa `version`, `commit` và `build ID` ổn định. Không nhúng hostname, username, thư mục workspace hoặc timestamp tùy ý vào artifact nếu các giá trị này không phục vụ mục đích truy vết.
+Build info can contain `version`, `commit`, and a stable `build ID`. Avoid embedding hostnames, usernames, workspace paths, or arbitrary timestamps when they do not serve traceability.
 
-## 8. Tính checksum và lưu SBOM
+## 8. Computing Checksums and Storing SBOMs
 
-Sau khi tạo artifact, tính SHA-256 để xác định chính xác file được phân phối:
+After building an artifact, compute its SHA-256 digest to identify the exact distributed file:
 
 ~~~bash
 sha256sum build/libs/inventory-shell.jar
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Get-FileHash .\build\libs\inventory-shell.jar -Algorithm SHA256
 ~~~
 
-Lưu digest trong release manifest hoặc hệ thống artifact repository. Khi tải binary để tái hiện lỗi, tính lại digest và so sánh với giá trị đã phát hành.
+Store the digest in the release manifest or artifact repository. When downloading a binary to reproduce an issue, recompute its digest and verify it against the published value.
 
-SBOM mô tả thành phần và phiên bản dependency trong artifact. Spring Boot hỗ trợ tạo CycloneDX SBOM qua Maven hoặc Gradle plugin. Lưu SBOM cạnh artifact để nhóm vận hành xác định dependency đã có trong bản phát hành.
+An SBOM describes components and dependency versions inside an artifact. Spring Boot supports generating CycloneDX SBOMs via Maven or Gradle plugins. Store the SBOM alongside the artifact so operations can identify which dependencies shipped in a release.
 
-Artifact digest và SBOM bổ sung cho nhau:
+Artifact digests and SBOMs complement each other:
 
-- Digest nhận diện byte của file.
-- SBOM mô tả thành phần phần mềm.
-- Git commit nhận diện source revision.
-- Build ID nhận diện pipeline tạo artifact.
+- Digest identifies the exact bytes of the file.
+- SBOM describes the software components.
+- Git commit identifies the source revision.
+- Build ID identifies the pipeline that produced the artifact.
 
-Không thay digest bằng version string hoặc tên file. Tên file có thể được giữ nguyên trong khi nội dung thay đổi.
+Do not substitute a version string or filename for a digest. Filenames can stay unchanged while contents change.
 
-Digest thường được tính sau khi đóng gói và lưu trong release manifest, artifact repository hoặc metadata của container image. Không thể nhúng SHA-256 của toàn bộ JAR vào chính JAR rồi mong giá trị đó vẫn khớp, vì việc thêm digest sẽ làm thay đổi nội dung cần hash. Nếu command cần hiển thị digest, pipeline có thể truyền digest qua metadata triển khai bên ngoài artifact.
+Digests are normally computed after packaging and stored in release manifests, artifact repositories, or container image metadata. You cannot embed the SHA-256 of the entire JAR inside the JAR itself and expect it to match, because adding the digest alters the bytes being hashed. If a command needs to show the digest, pipelines can supply it via external deployment metadata.
 
-## 9. Tạo run manifest cho mỗi lần thực thi
+## 9. Creating a Run Manifest for Every Execution
 
-Để tái hiện một lần chạy, cần lưu một bản ghi mô tả ngữ cảnh. Có thể gọi bản ghi này là `run-manifest.json` hoặc `run-manifest.yaml`.
+To reproduce a run, save a record describing the execution context. You can name this record `run-manifest.json` or `run-manifest.yaml`.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -423,35 +423,35 @@ Ví dụ:
 }
 ~~~
 
-Các trường trong manifest cần được chọn theo loại command. Command chỉ đọc báo cáo có thể cần snapshot dữ liệu, format và locale. Command thay đổi dữ liệu có thể cần thêm schema version, transaction reference và trạng thái side effect.
+Fields in the manifest should be chosen by command type. Read-only reporting commands may need data snapshots, formats, and locales. Data-mutating commands may also need schema version, transaction references, and side-effect state.
 
-### 9.1. Trường nên có trong run manifest
+### 9.1. Fields to Include in a Run Manifest
 
-| Nhóm | Trường gợi ý | Lý do |
+| Group | Suggested Fields | Reason |
 |---|---|---|
-| Nhận diện | `runId`, `correlationId` | Tìm log và output của một lần chạy |
-| Ứng dụng | version, commit, artifact digest | Biết chính xác binary |
-| Command | tên command, option đã làm sạch | Biết thao tác được thực hiện |
-| Input | reference, checksum, dataset version | Khôi phục đúng dữ liệu |
-| Configuration | profile, config fingerprint, feature flags | Khôi phục hành vi ứng dụng |
-| Runtime | Java, OS, architecture, locale, timezone | Phát hiện khác biệt môi trường |
-| Determinism | clock, random seed | Kiểm soát nguồn không xác định |
-| External systems | API version, database schema, snapshot ID | Xác định phụ thuộc bên ngoài |
-| Result | status, exit code, output digest, duration | So sánh kết quả |
+| Identity | `runId`, `correlationId` | Locate logs and outputs of a single run |
+| Application | version, commit, artifact digest | Identify the exact binary |
+| Command | command name, sanitized options | Know which operation ran |
+| Inputs | reference, checksum, dataset version | Restore identical input data |
+| Configuration | profile, config fingerprint, feature flags | Restore application behavior |
+| Runtime | Java, OS, architecture, locale, timezone | Spot environment differences |
+| Determinism | clock, random seed | Control sources of non-determinism |
+| External systems | API version, database schema, snapshot ID | Identify external dependencies |
+| Result | status, exit code, output digest, duration | Compare outcomes |
 
-Không lưu toàn bộ environment variables hoặc raw command line. Chỉ ghi các trường đã allow-list và đã loại bỏ thông tin xác thực.
+Never store full environment variables or raw command lines. Record only allowlisted fields with credentials stripped.
 
-### 9.2. Sinh Run ID và Correlation ID
+### 9.2. Generating Run ID and Correlation ID
 
-Tạo Run ID tại thời điểm bắt đầu command:
+Generate a Run ID when the command starts:
 
 ~~~java
 UUID runId = UUID.randomUUID();
 ~~~
 
-Run ID là định danh của lần chạy, không phải seed để làm kết quả tất định. Correlation ID có thể được truyền qua các service hoặc log khi một command gọi nhiều thành phần.
+Run ID identifies the execution, not a seed for deterministic output. Correlation ID can be propagated across services or logs when a command invokes multiple components.
 
-Log sự kiện theo cấu trúc:
+Log events in structured form:
 
 ~~~java
 log.info(
@@ -461,13 +461,13 @@ log.info(
         "report generate");
 ~~~
 
-Khi kết thúc, ghi cùng ID cùng trạng thái, thời gian xử lý và mã thoát. Không tạo ID mới ở mỗi lớp nếu mục tiêu là liên kết toàn bộ một lần chạy.
+At completion, log the same ID alongside status, duration, and exit code. Do not generate a fresh ID at every layer when the goal is linking an entire execution.
 
-## 10. Hash đầu vào và cấu hình
+## 10. Hashing Inputs and Configuration
 
-Đường dẫn file không đủ để xác định nội dung input. File có thể bị thay thế trong khi vẫn giữ nguyên tên. Với input file, nên ghi reference và checksum.
+A file path alone does not identify input contents. A file can be replaced while keeping the same name. For input files, record both the reference and checksum.
 
-Ví dụ tính SHA-256:
+Example computing SHA-256:
 
 ~~~java
 import java.io.InputStream;
@@ -491,42 +491,42 @@ public static String sha256(Path path) throws Exception {
 }
 ~~~
 
-Với cấu hình, chỉ fingerprint một tập thuộc tính đã được chọn và sắp xếp ổn định. Không hash toàn bộ Environment hoặc secret rồi đưa digest vào manifest; các giá trị có entropy thấp có thể bị dò ngược.
+For configuration, fingerprint only a selected, canonically sorted set of properties. Never hash the full `Environment` or secrets into a manifest digest; low-entropy secret values can be brute-forced.
 
-Ví dụ tập thuộc tính an toàn có thể gồm:
+A safe property set might include:
 
-- Tên profile.
-- Phiên bản schema.
-- Mã feature flag không nhạy cảm.
-- Định dạng báo cáo.
-- Locale và timezone.
-- Giới hạn xử lý đã công bố.
+- Profile name.
+- Schema version.
+- Non-sensitive feature flags.
+- Report format.
+- Locale and timezone.
+- Published processing limits.
 
-Nếu cần kiểm chứng cấu hình có chứa dữ liệu nhạy cảm, dùng một mã fingerprint được tạo bằng HMAC với khóa bảo vệ riêng. Không đưa khóa HMAC vào artifact, log hoặc run manifest.
+If you need to verify configuration that contains sensitive values, compute an HMAC fingerprint using a separately protected key. Never put the HMAC key inside the artifact, logs, or run manifest.
 
-## 11. Kiểm soát các nguồn không xác định khi chạy
+## 11. Controlling Sources of Non-Determinism at Runtime
 
-Ngay cả khi binary và input giống nhau, kết quả có thể thay đổi do thời gian, ngẫu nhiên, thứ tự dữ liệu hoặc hệ thống ngoài.
+Even with identical binaries and inputs, outcomes can vary due to time, randomness, data ordering, or external systems.
 
-| Nguồn thay đổi | Biện pháp kiểm soát |
+| Source of Variance | Control Measure |
 |---|---|
-| `LocalDate.now()` / `Instant.now()` | Inject `Clock` và ghi thời điểm tham chiếu |
-| Số ngẫu nhiên | Dùng seed có thể ghi lại và truyền vào generator |
-| Thứ tự collection | Sắp xếp theo khóa ổn định trước khi tính toán hoặc xuất |
-| Locale mặc định | Đặt locale tường minh |
-| Timezone mặc định | Đặt timezone tường minh |
-| Charset mặc định | Dùng UTF-8 hoặc charset được khai báo |
-| Dữ liệu database thay đổi | Dùng snapshot ID hoặc transaction-consistent export |
-| API bên ngoài thay đổi | Ghi version/response reference hoặc dùng fixture khi replay |
-| Feature flag thay đổi | Ghi giá trị flag có liên quan trong manifest |
-| Working directory khác | Dùng đường dẫn cấu hình rõ ràng và chuẩn hóa input path |
-| Rounding/format số | Quy định precision, scale và locale |
+| `LocalDate.now()` / `Instant.now()` | Inject `Clock` and record the reference time |
+| Random numbers | Use a recordable seed passed into the generator |
+| Collection ordering | Sort by a stable key before computing or exporting |
+| Default locale | Set locale explicitly |
+| Default timezone | Set timezone explicitly |
+| Default charset | Use UTF-8 or a declared charset |
+| Changing database data | Use a snapshot ID or transaction-consistent export |
+| Changing external APIs | Record version/response references or use fixtures on replay |
+| Changing feature flags | Record relevant flag values in the manifest |
+| Different working directory | Use explicit config paths and normalize input paths |
+| Number rounding/formatting | Specify precision, scale, and locale |
 
-Không phải mọi command đều cần deterministic tuyệt đối. Với command đọc dữ liệu trực tiếp từ hệ thống đang hoạt động, mục tiêu có thể là tái dựng đúng input và trạng thái phụ thuộc thay vì bảo đảm output không thay đổi.
+Not every command requires strict determinism. For commands reading live operational systems, the goal may be reconstructing the exact inputs and dependency states rather than guaranteeing identical output.
 
-### 11.1. Inject Clock
+### 11.1. Injecting Clock
 
-Không gọi trực tiếp `LocalDate.now()` trong nghiệp vụ cần tái hiện. Inject `Clock`:
+Do not call `LocalDate.now()` directly in reproducible business logic. Inject `Clock`:
 
 ~~~java
 import java.time.Clock;
@@ -543,7 +543,7 @@ class TimeConfiguration {
 }
 ~~~
 
-Service sử dụng clock:
+Service using the clock:
 
 ~~~java
 import java.time.Clock;
@@ -563,7 +563,7 @@ public class ReportService {
 }
 ~~~
 
-Trong test hoặc replay, cung cấp clock cố định:
+In tests or replays, supply a fixed clock:
 
 ~~~java
 Clock replayClock = Clock.fixed(
@@ -571,11 +571,11 @@ Clock replayClock = Clock.fixed(
         ZoneOffset.UTC);
 ~~~
 
-Manifest ghi thời điểm logic được sử dụng. Trường `startedAt` vẫn ghi thời gian thực tế của lần chạy để điều tra; trường `clock` ghi thời gian nghiệp vụ được dùng trong phép tính.
+The manifest records the logical clock used. `startedAt` still records the actual wall-clock time of the run for investigation; `clock` records the business timestamp used in calculations.
 
-### 11.2. Ghi seed cho phép tính ngẫu nhiên
+### 11.2. Recording Seeds for Randomized Calculations
 
-Nếu thuật toán sử dụng random, nhận seed từ tham số hoặc cấu hình:
+If an algorithm uses randomness, accept the seed from parameters or configuration:
 
 ~~~java
 import java.util.Random;
@@ -584,13 +584,13 @@ long seed = 12345L;
 Random random = new Random(seed);
 ~~~
 
-Ghi seed vào manifest nếu nó không chứa thông tin nhạy cảm. Dùng cùng thuật toán và cùng phiên bản runtime khi replay, vì cách triển khai random hoặc thư viện có thể thay đổi theo phiên bản.
+Record the seed in the manifest if it is non-sensitive. Use the same algorithm and runtime version during replay, as random implementations or libraries can vary across versions.
 
-Không dùng seed cố định cho mục đích bảo mật như tạo token, mật khẩu hoặc khóa. Seed cố định chỉ phù hợp với tính toán cần tái hiện.
+Never use a fixed seed for security purposes such as generating tokens, passwords, or keys. Fixed seeds are strictly for reproducible computation.
 
-## 12. Ghi run manifest trong ứng dụng
+## 12. Writing the Run Manifest in the Application
 
-Có thể mô hình hóa manifest bằng Java record:
+You can model the manifest with a Java record:
 
 ~~~java
 import java.time.Instant;
@@ -622,7 +622,7 @@ public record RunManifest(
 }
 ~~~
 
-Một service chịu trách nhiệm ghi manifest bằng Jackson:
+A service responsible for writing the manifest using Jackson:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -647,9 +647,9 @@ public class RunManifestWriter {
 }
 ~~~
 
-Đường dẫn output cần được cấu hình và kiểm soát quyền truy cập. Tên file có thể dùng Run ID để tránh ghi đè manifest của lần chạy trước.
+The output path should be configurable and access-controlled. Filenames can include the Run ID to avoid overwriting previous runs' manifests.
 
-Trong command, tạo Run ID và truyền cùng một context qua các bước:
+In the command, generate the Run ID and pass the same context through the steps:
 
 ~~~java
 import java.time.Clock;
@@ -663,7 +663,7 @@ public String generate(String input) {
     try {
         ReportResult result = reportService.generate(input);
         runRecorder.success(runId, startedAt, result);
-        return "Đã tạo báo cáo. Run ID: " + runId;
+        return "Report generated. Run ID: " + runId;
     }
     catch (RuntimeException ex) {
         runRecorder.failure(runId, startedAt, ex);
@@ -672,41 +672,41 @@ public String generate(String input) {
 }
 ~~~
 
-Ví dụ chỉ minh họa luồng. Trong ứng dụng thực tế, `runRecorder` cần nhận application version, Git commit, input hash, config fingerprint và kết quả. Chỉ lưu option đã làm sạch; không đưa raw input hoặc secret vào manifest.
+This example illustrates the flow only. In a real application, `runRecorder` needs the application version, Git commit, input hash, config fingerprint, and outcome. Store only sanitized options; never put raw input or secrets in the manifest.
 
-Nếu command thực hiện nhiều side effect, hãy ghi trạng thái `STARTED`, `SUCCESS`, `FAILED` hoặc `PARTIAL` và cập nhật manifest sau khi biết kết quả. Tránh ghi `SUCCESS` trước khi transaction hoặc tác vụ bên ngoài hoàn tất.
+If the command performs multiple side effects, record states like `STARTED`, `SUCCESS`, `FAILED`, or `PARTIAL` and update the manifest once the outcome is known. Avoid recording `SUCCESS` before transactions or external tasks complete.
 
-## 13. Tái hiện một lần chạy
+## 13. Reproducing a Run
 
-Khi có Run ID và manifest, quy trình tái hiện có thể thực hiện theo thứ tự:
+Given a Run ID and manifest, the reproduction workflow can proceed in order:
 
-1. Lấy artifact đúng version và Git commit.
-2. Tính SHA-256 của artifact và so sánh với digest trong manifest.
-3. Khôi phục dependency/SBOM và runtime tương ứng.
-4. Lấy lại input snapshot và kiểm tra checksum.
-5. Khôi phục các thuộc tính cấu hình được allow-list và fingerprint.
-6. Thiết lập locale, timezone, Clock và random seed đã ghi.
-7. Chạy đúng command với các option đã làm sạch.
-8. Thu thập output, exit code, log và manifest mới.
-9. So sánh kết quả logic với lần chạy gốc.
+1. Obtain the artifact matching the exact version and Git commit.
+2. Compute the artifact's SHA-256 and compare it against the manifest digest.
+3. Restore matching dependencies/SBOM and runtime.
+4. Fetch the input snapshot and verify its checksum.
+5. Restore allowlisted configuration properties and verify the fingerprint.
+6. Set the recorded locale, timezone, Clock, and random seed.
+7. Run the exact command with sanitized options.
+8. Collect the new output, exit code, logs, and manifest.
+9. Compare the logical outcome with the original run.
 
-Với command có side effect, không replay trực tiếp vào production. Dùng môi trường cô lập, database snapshot hoặc mock hệ thống ngoài để tránh xóa, gửi hoặc ghi dữ liệu lần thứ hai.
+For commands with side effects, never replay directly against production. Use an isolated environment, database snapshot, or mocked external systems to avoid deleting, sending, or writing data a second time.
 
-### 13.1. So sánh output
+### 13.1. Comparing Output
 
-Không phải mọi byte output đều cần giống nhau. Terminal output có thể chứa timestamp, Run ID, ANSI color hoặc thời lượng xử lý. Nên tách:
+Not every byte of output needs to match. Terminal output may contain timestamps, Run IDs, ANSI colors, or processing durations. Separate:
 
-- **Output nghiệp vụ:** dữ liệu báo cáo, kết quả tính toán, danh sách bản ghi.
-- **Thông tin vận hành:** Run ID, thời gian chạy, host và duration.
-- **Thông tin trình bày:** ANSI color, bảng, padding và line wrapping.
+- **Business output:** report data, computed results, record lists.
+- **Operational info:** Run ID, runtime timestamps, host, and duration.
+- **Presentation info:** ANSI colors, tables, padding, and line wrapping.
 
-Khi kiểm tra tính tái hiện, so sánh output nghiệp vụ đã chuẩn hóa. Nếu output là JSON, có thể chuẩn hóa thứ tự key và bỏ các trường vận hành thay đổi trước khi tính checksum.
+When verifying reproducibility, compare normalized business output. If output is JSON, canonicalize key order and strip varying operational fields before hashing.
 
-Không loại bỏ các trường có ý nghĩa nghiệp vụ chỉ để làm hai output giống nhau. Quy tắc chuẩn hóa phải được ghi rõ trong test.
+Never strip semantically meaningful business fields just to force two outputs to match. Document normalization rules explicitly in tests.
 
-## 14. Dùng run metadata trong log và báo cáo lỗi
+## 14. Using Run Metadata in Logs and Error Reports
 
-Mọi log quan trọng trong một lần chạy nên mang cùng Run ID hoặc Correlation ID:
+Every important log line in a run should carry the same Run ID or Correlation ID:
 
 ~~~java
 log.info(
@@ -716,7 +716,7 @@ log.info(
         result.outputReference());
 ~~~
 
-Khi xử lý lỗi:
+When handling errors:
 
 ~~~java
 log.error(
@@ -725,96 +725,96 @@ log.error(
         ex.getClass().getSimpleName());
 ~~~
 
-Người dùng có thể gửi Run ID cho nhóm vận hành. Nhóm vận hành dùng ID để tìm manifest, log và artifact liên quan. Thông báo CLI không cần hiển thị stack trace hoặc thông tin nội bộ.
+Users can send the Run ID to operations. Operations uses the ID to locate the related manifest, logs, and artifact. CLI messages do not need to show stack traces or internal details.
 
-Không dùng Run ID thay cho xác thực hoặc quyền truy cập. Đây là định danh truy vết, không phải bí mật hay credential.
+Never use a Run ID as authentication or an access token. It is a tracing identifier, not a secret or credential.
 
-## 15. Kiểm tra reproducible build
+## 15. Verifying Reproducible Builds
 
-Có thể kiểm chứng build reproducibility theo các bước:
+Build reproducibility can be verified with these steps:
 
-| Bước | Việc thực hiện | Kết quả cần có |
+| Step | Action | Expected Result |
 |---|---|---|
-| 1 | Checkout cùng commit ở hai workspace độc lập | Source revision giống nhau |
-| 2 | Dùng cùng JDK, Wrapper, plugin và dependency lock | Toolchain giống nhau |
-| 3 | Dùng cùng build arguments và output timestamp | Build input giống nhau |
-| 4 | Build artifact ở cả hai workspace | Có hai artifact độc lập |
-| 5 | Tính SHA-256 | Digest phải giống nhau |
-| 6 | Nếu khác, dùng diffoscope hoặc kiểm tra archive entries | Xác định file/metadata thay đổi |
+| 1 | Check out the same commit in two independent workspaces | Identical source revision |
+| 2 | Use the same JDK, Wrapper, plugins, and dependency lock | Identical toolchain |
+| 3 | Use the same build arguments and output timestamp | Identical build inputs |
+| 4 | Build the artifact in both workspaces | Two independent artifacts |
+| 5 | Compute SHA-256 | Digests must match |
+| 6 | If different, use diffoscope or inspect archive entries | Identify changed files/metadata |
 
-Một lần build lại trên cùng máy là bước kiểm tra ban đầu. Kiểm chứng mạnh hơn cần workspace hoặc container độc lập để phát hiện phụ thuộc vào username, thư mục hiện tại, timezone, file permissions hoặc biến môi trường.
+Rebuilding on the same machine is an initial check. Stronger verification uses separate workspaces or containers to detect dependencies on usernames, current directories, timezones, file permissions, or environment variables.
 
-## 16. Kiểm thử khả năng tái hiện một lần chạy
+## 16. Testing Run Reproducibility
 
-Nên có test cho cả metadata và hành vi:
+Write tests for both metadata and behavior:
 
-| Test | Điều cần xác nhận |
+| Test | What to Verify |
 |---|---|
-| Version command | Hiển thị version, artifact và commit đúng |
-| Thiếu build metadata | Hiển thị trạng thái chưa có metadata rõ ràng |
-| Git metadata | Commit ID được đọc đúng từ `git.properties` |
-| Run ID | Mỗi lần chạy có ID riêng và nhất quán trong log |
-| Run manifest | Có đủ input reference, config fingerprint và runtime |
-| Secret redaction | Password/token không xuất hiện trong manifest hoặc log |
-| Input checksum | Cùng file tạo cùng SHA-256 |
-| Clock replay | Cùng Clock và input tạo cùng ngày nghiệp vụ |
-| Random seed | Cùng seed tạo cùng chuỗi kết quả với cùng thuật toán |
-| Deterministic ordering | Cùng dữ liệu tạo cùng thứ tự output |
-| Replay integration | Chạy lại với manifest cho kết quả nghiệp vụ tương đương |
-| Artifact reproducibility | Hai build độc lập tạo cùng digest khi cấu hình yêu cầu |
+| Version command | Displays accurate version, artifact, and commit |
+| Missing build metadata | Clearly reports missing metadata state |
+| Git metadata | Commit ID is read properly from `git.properties` |
+| Run ID | Each run receives a unique ID consistent across logs |
+| Run manifest | Includes input reference, config fingerprint, and runtime |
+| Secret redaction | Passwords/tokens never appear in manifests or logs |
+| Input checksum | Identical file produces identical SHA-256 |
+| Clock replay | Identical Clock and input produce the same business date |
+| Random seed | Identical seed produces the same sequence with the same algorithm |
+| Deterministic ordering | Identical data produces identical output order |
+| Replay integration | Replaying from a manifest yields equivalent business results |
+| Artifact reproducibility | Two independent builds yield the same digest when configured |
 
-Test replay cần dùng fixture hoặc snapshot cố định. Nếu test kết nối tới database hoặc API đang thay đổi, kết quả không thể được xem là bằng chứng về tính tất định.
+Replay tests should use fixed fixtures or snapshots. If a test connects to a live changing database or API, its results cannot serve as proof of determinism.
 
-## 17. Lỗi thường gặp
+## 17. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ ghi application version | Không phân biệt được hai binary cùng version | Ghi commit ID và artifact digest |
-| Không sinh `build-info.properties` | `BuildProperties` không có dữ liệu | Bật Maven `build-info` hoặc Gradle `buildInfo()` |
-| Không tạo `git.properties` | Không truy ra source revision | Cấu hình Git Commit ID Plugin hoặc gradle-git-properties |
-| Build từ working tree dirty | Commit ID không mô tả hết source | Yêu cầu clean tree hoặc ghi trạng thái dirty và patch digest |
-| Giữ `build.time` thay đổi liên tục | Artifact/task output không lặp lại | Loại `time` hoặc dùng timestamp ổn định |
-| Chỉ so sánh tên file JAR | File cùng tên nhưng nội dung khác | So sánh SHA-256 |
-| Không lưu input snapshot | Không thể khôi phục đúng dữ liệu | Lưu reference và checksum của input |
-| Ghi toàn bộ command line | Có thể lộ password/token | Allow-list option và redaction |
-| Hash toàn bộ config có secret | Digest có thể hỗ trợ dò giá trị nhạy cảm | Fingerprint tập cấu hình an toàn hoặc dùng HMAC |
-| Dùng giờ hệ thống trực tiếp trong nghiệp vụ | Kết quả replay khác ngày hoặc timezone | Inject Clock và ghi thời điểm logic |
-| Dùng random không ghi seed | Không tái tạo được kết quả | Truyền và lưu seed cho phép tính cần replay |
-| Replay command có side effect trên production | Tạo dữ liệu trùng hoặc lặp thao tác | Dùng snapshot/môi trường cô lập |
-| Chỉ ghi Run ID trong log đầu | Khó liên kết log ở service khác | Truyền correlation context xuyên suốt |
-| Expose toàn bộ Actuator info | Lộ thông tin build và nội bộ | Giới hạn endpoint, xác thực và lọc trường |
+| Recording only application version | Cannot distinguish two binaries with the same version | Record commit ID and artifact digest |
+| Not generating `build-info.properties` | `BuildProperties` has no data | Enable Maven `build-info` or Gradle `buildInfo()` |
+| Not generating `git.properties` | Cannot trace back to source revision | Configure Git Commit ID Plugin or gradle-git-properties |
+| Building from a dirty working tree | Commit ID does not fully reflect source | Enforce clean trees or record dirty state and patch digest |
+| Leaving changing `build.time` enabled | Artifact/task outputs are non-repeatable | Exclude `time` or use a fixed timestamp |
+| Comparing only JAR filenames | Same filename can have different contents | Compare SHA-256 digests |
+| Not saving input snapshots | Cannot restore exact input data | Record input references and checksums |
+| Logging the full command line | Can leak passwords/tokens | Allowlist options and redact |
+| Hashing full config containing secrets | Digest can aid guessing sensitive values | Fingerprint safe config subset or use HMAC |
+| Calling system clock directly in business logic | Replay results vary by date or timezone | Inject Clock and record logical time |
+| Using random without saving seed | Results cannot be reproduced | Pass and store seeds for replayable computations |
+| Replaying side-effect commands on prod | Creates duplicate data or repeats actions | Use snapshots/isolated environments |
+| Logging Run ID only in the first line | Hard to correlate logs in other services | Propagate correlation context throughout |
+| Exposing full Actuator info | Leaks build and internal details | Restrict endpoints, authenticate, and filter fields |
 
-## 18. Quy trình vận hành đề xuất
+## 18. Recommended Operational Workflow
 
-1. Cấp application version rõ ràng cho mỗi bản phát hành.
-2. Gắn build-info và Git metadata vào artifact.
-3. Kiểm tra source tree sạch trước khi phát hành.
-4. Khóa JDK, build tool, plugin và dependency.
-5. Cấu hình archive reproducibility và timestamp ổn định.
-6. Tạo checksum SHA-256 và SBOM sau khi build.
-7. Cung cấp command `app version` để người dùng kiểm tra binary.
-8. Tạo Run ID cho mỗi lần chạy command quan trọng.
-9. Ghi run manifest gồm artifact, commit, input, config fingerprint và runtime.
-10. Ghi log với Run ID/Correlation ID và loại bỏ dữ liệu nhạy cảm.
-11. Dùng Clock, seed và snapshot khi cần replay kết quả.
-12. Kiểm thử hai build độc lập và chạy lại một số manifest đại diện.
+1. Assign a clear application version to every release.
+2. Embed build-info and Git metadata into artifacts.
+3. Verify a clean source tree before release.
+4. Pin JDK, build tools, plugins, and dependencies.
+5. Configure archive reproducibility and stable timestamps.
+6. Generate SHA-256 checksums and SBOMs after builds.
+7. Provide an `app version` command so users can inspect binaries.
+8. Generate a Run ID for every important command execution.
+9. Write a run manifest capturing artifact, commit, inputs, config fingerprint, and runtime.
+10. Log with Run ID/Correlation ID while stripping sensitive data.
+11. Use Clock, seeds, and snapshots when results need to be replayed.
+12. Test two independent builds and replay representative manifests.
 
-## 19. Tổng kết
+## 19. Summary
 
-Theo dõi phiên bản ứng dụng cần nhiều hơn một chuỗi version. Spring Boot 3.3 có thể sinh `BuildProperties` từ `META-INF/build-info.properties` và `GitProperties` từ `git.properties`. Dùng chúng để hiển thị version và commit bằng command `app version`, hoặc công bố qua Actuator `info` khi endpoint được bảo vệ phù hợp.
+Tracking application versions requires more than a version string. Spring Boot 3.3 can populate `BuildProperties` from `META-INF/build-info.properties` and `GitProperties` from `git.properties`. Use them to show version and commit via an `app version` command, or expose them through Actuator `info` when properly secured.
 
-Khả năng tái hiện một lần chạy cần nhận diện binary bằng commit và SHA-256, lưu input reference/checksum, cấu hình đã làm sạch, runtime, thời điểm nghiệp vụ, random seed và kết quả. Phân biệt reproducible build với reproducible run: một bên kiểm tra artifact byte-for-byte, bên kia kiểm tra hành vi khi chạy lại cùng ngữ cảnh.
+Run reproducibility requires identifying the binary by commit and SHA-256, saving input references/checksums, sanitized configuration, runtime details, logical timestamps, random seeds, and outcomes. Distinguish reproducible builds from reproducible runs: one verifies artifacts byte-for-byte, while the other verifies behavior when replayed with the same context.
 
-Khi có build metadata, SBOM, checksum và run manifest, nhóm vận hành có thể xác định binary, khôi phục đầu vào và cấu hình, chạy lại trong môi trường an toàn, rồi so sánh kết quả để tìm nguyên nhân khác biệt.
+With build metadata, SBOMs, checksums, and run manifests in place, operations teams can pinpoint the binary, restore inputs and configuration, replay in a safe environment, and compare results to uncover root causes of discrepancies.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot 3.3 — Generate Build Information and Git Information](https://docs.spring.io/spring-boot/3.3/how-to/build.html) — tạo BuildProperties, GitProperties, build-info và git.properties bằng Maven/Gradle.
-- [Spring Boot 3.3 — BuildProperties API](https://docs.spring.io/spring-boot/3.3/api/java/org/springframework/boot/info/BuildProperties.html) — group, artifact, version và build time.
-- [Spring Boot 3.3 — GitProperties API](https://docs.spring.io/spring-boot/3.3/api/java/org/springframework/boot/info/GitProperties.html) — branch, commit ID và commit time.
-- [Spring Boot 3.3 — Actuator Endpoints](https://docs.spring.io/spring-boot/docs/3.3.0-M1/reference/html/actuator.html) — Git và build information trong info endpoint.
-- [Spring Boot 3.3 — Gradle Plugin: Integrating with Actuator](https://docs.spring.io/spring-boot/3.3/gradle-plugin/integrating-with-actuator.html) — build-info properties và loại bỏ build.time để tăng repeatability.
-- [Maven — Configuring for Reproducible Builds](https://maven.apache.org/guides/mini/guide-reproducible-builds.html) — project.build.outputTimestamp, artifact comparison và build độc lập.
-- [Gradle — Reproducible Archives](https://docs.gradle.org/current/userguide/working_with_files.html#sec:reproducible_archives) — timestamp cố định và thứ tự file ổn định trong archive.
-- [Spring Boot — Generate a CycloneDX SBOM](https://docs.spring.io/spring-boot/how-to/build.html) — tạo SBOM bằng Maven hoặc Gradle.
-- [Reproducible Builds](https://reproducible-builds.org/) — nguyên tắc và phương pháp kiểm chứng artifact có thể tái tạo.
+- [Spring Boot 3.3 — Generate Build Information and Git Information](https://docs.spring.io/spring-boot/3.3/how-to/build.html) — generating BuildProperties, GitProperties, build-info, and git.properties with Maven/Gradle.
+- [Spring Boot 3.3 — BuildProperties API](https://docs.spring.io/spring-boot/3.3/api/java/org/springframework/boot/info/BuildProperties.html) — group, artifact, version, and build time.
+- [Spring Boot 3.3 — GitProperties API](https://docs.spring.io/spring-boot/3.3/api/java/org/springframework/boot/info/GitProperties.html) — branch, commit ID, and commit time.
+- [Spring Boot 3.3 — Actuator Endpoints](https://docs.spring.io/spring-boot/docs/3.3.0-M1/reference/html/actuator.html) — Git and build information in the info endpoint.
+- [Spring Boot 3.3 — Gradle Plugin: Integrating with Actuator](https://docs.spring.io/spring-boot/3.3/gradle-plugin/integrating-with-actuator.html) — build-info properties and excluding build.time for repeatability.
+- [Maven — Configuring for Reproducible Builds](https://maven.apache.org/guides/mini/guide-reproducible-builds.html) — project.build.outputTimestamp, artifact comparison, and independent builds.
+- [Gradle — Reproducible Archives](https://docs.gradle.org/current/userguide/working_with_files.html#sec:reproducible_archives) — fixed timestamps and deterministic file ordering in archives.
+- [Spring Boot — Generate a CycloneDX SBOM](https://docs.spring.io/spring-boot/how-to/build.html) — generating SBOMs with Maven or Gradle.
+- [Reproducible Builds](https://reproducible-builds.org/) — principles and methods for verifying reproducible artifacts.

@@ -1,27 +1,27 @@
-# Correlation header của batch message trong Spring Batch Integration
+# Correlation headers of batch messages in Spring Batch Integration
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Khi Spring Batch chạy theo mô hình **remote chunking** hoặc **remote partitioning**, một manager có thể gửi nhiều yêu cầu tới các worker thông qua Spring Integration và message broker. Các worker xử lý với thời gian khác nhau, phản hồi có thể đến không đúng thứ tự gửi, request có thể được giao lại và một số phản hồi có thể bị trễ hoặc thất lạc. Muốn biết **phản hồi này thuộc phần việc nào**, hệ thống cần một cơ chế liên kết request–reply đáng tin cậy.
+When Spring Batch runs in **remote chunking** or **remote partitioning** mode, a manager can send many requests to workers via Spring Integration and a message broker. Workers process at varying speeds, replies can arrive out of send order, requests can be redelivered, and some replies can be delayed or lost. To know **which unit of work a reply belongs to**, the system needs a reliable request–reply linking mechanism.
 
-**Correlation header** là một phần quan trọng của cơ chế đó. Tuy nhiên, correlation ID **không đồng nghĩa** với `messageId`, `JobExecutionId`, `StepExecutionId`, trace ID, message key hay idempotency key. Dùng sai một trong những định danh này có thể làm manager ghép nhầm reply, làm aggregator gộp sai message hoặc khiến một chunk được ghi nhiều lần sau retry.
+The **correlation header** is a vital part of that mechanism. However, correlation ID **does not mean** `messageId`, `JobExecutionId`, `StepExecutionId`, trace ID, message key, or idempotency key. Misusing any of these identifiers can cause the manager to mis-match replies, cause an aggregator to mix messages, or cause a chunk to be written multiple times after retries.
 
-Bài học thuộc chương **Spring Batch Integration** của module **SPRING_BATCH_SCALING_OPERATIONS**, với mục tiêu mở rộng workload dữ liệu lớn qua multi-threaded step, parallel steps, partitioning và các kiến trúc phân tán nhưng vẫn bảo đảm thread safety, retry/restart, đo bottleneck và khả năng vận hành.
+This lesson belongs to the **Spring Batch Integration** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, aimed at scaling high-volume workloads via multi-threaded steps, parallel steps, partitioning, and distributed architectures while ensuring thread safety, retry/restart, bottleneck measurement, and operability.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích correlation header ở cấp message, request–reply và nhóm message.
-- Phân biệt correlation ID với message ID, job/step execution ID, sequence, trace ID và idempotency key.
-- Thiết kế định danh liên kết request–reply khi nhiều chunk hoặc partition cùng chạy.
-- Hiểu vai trò của `correlationId`, `sequenceNumber`, `sequenceSize` trong Spring Integration.
-- Tổ chức việc truyền header qua AMQP/RabbitMQ, Kafka hoặc gateway mà không dựa vào giả định header luôn tự tồn tại.
-- Xử lý duplicate reply, timeout, late reply, broker redelivery và restart an toàn.
-- Xây test xác nhận không ghép nhầm message và không lặp side effect nghiệp vụ.
-- Đo latency, inflight requests và correlation errors khi scale worker.
+- Explain correlation headers at the message, request–reply, and message-group levels.
+- Distinguish correlation IDs from message IDs, job/step execution IDs, sequence numbers, trace IDs, and idempotency keys.
+- Design request–reply linking identifiers when many chunks or partitions run concurrently.
+- Understand the roles of `correlationId`, `sequenceNumber`, and `sequenceSize` in Spring Integration.
+- Propagate headers across AMQP/RabbitMQ, Kafka, or gateways without assuming headers survive automatically.
+- Handle duplicate replies, timeouts, late replies, broker redeliveries, and safe restarts.
+- Write tests confirming messages are never mis-matched and business side effects never repeat.
+- Measure latency, in-flight requests, and correlation errors when scaling workers.
 
-## 1. Vì sao phải tương quan request và reply?
+## 1. Why must requests and replies be correlated?
 
-Giả sử manager đã gửi ba chunk:
+Suppose the manager has sent three chunks:
 
 ~~~text
 09:00:00  Request A → Worker 1
@@ -29,7 +29,7 @@ Giả sử manager đã gửi ba chunk:
 09:00:02  Request C → Worker 3
 ~~~
 
-Vì khối lượng xử lý khác nhau, thứ tự phản hồi có thể là:
+Because processing costs vary, the reply order may be:
 
 ~~~text
 09:00:03  Reply B
@@ -37,7 +37,7 @@ Vì khối lượng xử lý khác nhau, thứ tự phản hồi có thể là:
 09:00:08  Reply A
 ~~~
 
-Nếu manager chỉ lấy **reply đến đầu tiên** gắn với **request gửi đầu tiên**, kết quả sẽ sai. Phải có định danh hoặc protocol state liên kết phản hồi với đúng yêu cầu gốc.
+If the manager simply pairs the **first reply to arrive** with the **first request sent**, results will be wrong. An identifier or protocol state must bind each reply back to the exact original request.
 
 ~~~mermaid
 sequenceDiagram
@@ -54,59 +54,59 @@ sequenceDiagram
     Q-->>M: Reply B
     A-->>Q: Reply A, correlation=A
     Q-->>M: Reply A
-    Note over M: Ghép B↔B, A↔A dù reply đảo thứ tự
+    Note over M: Match B↔B, A↔A even though replies arrive out of order
 ~~~
 
-**Correlation** giải đáp câu hỏi: *message này thuộc giao dịch hội thoại, phần việc logic hoặc nhóm message nào?* Tùy trường hợp, mục đích là:
+**Correlation** answers the question: *which conversation, logical work unit, or message group does this message belong to?* Depending on the case, the goal is to:
 
-1. Ghép một **reply** với **request** tương ứng.
-2. Gom các message con thành **một group** do splitter tạo ra.
-3. Liên kết log và metric giữa manager, broker và worker.
-4. Phát hiện reply đến trễ, message trùng hoặc phản hồi không còn thuộc request đang chờ.
+1. Match a **reply** to its corresponding **request**.
+2. Assemble child messages into **one group** produced by a splitter.
+3. Link logs and metrics across manager, broker, and workers.
+4. Detect late replies, duplicate messages, or responses no longer belonging to an active pending request.
 
-**Quan trọng:** correlation giúp **nhận dạng**, không tự đảm bảo message được xử lý đúng một lần, đúng thứ tự hoặc commit thành công.
+**Important:** correlation helps with **identification**; it does not by itself guarantee that a message is processed once, in order, or committed successfully.
 
-## 2. Không có một “ID” giải quyết tất cả bài toán
+## 2. No single “ID” solves every problem
 
-Các định danh xuất hiện cùng lúc trong một hệ thống batch:
+Identifiers appearing simultaneously in a batch system:
 
-| Định danh | Trả lời câu hỏi | Vòng đời điển hình |
+| Identifier | Question it answers | Typical lifecycle |
 | --- | --- | --- |
-| `MessageHeaders.ID` / message ID | Đây là message envelope nào? | Có thể thay đổi khi dựng/gửi lại message |
-| **Correlation ID** request–reply | Reply thuộc request hoặc hội thoại nào? | Thường ổn định trong một lượt request–reply logic |
-| **Correlation ID** của aggregator | Message thuộc group nào để ghép? | Chung cho các message con của một group |
-| `sequenceNumber` | Message ở vị trí nào trong một chuỗi/group? | Theo group, không mặc nhiên là thứ tự commit nghiệp vụ |
-| `sequenceSize` | Group dự kiến có bao nhiêu phần tử? | Theo splitter/aggregator nếu biết trước |
-| **JobInstance identity** | Lần xử lý logic nào theo JobParameters? | Có thể xuyên qua các lần restart |
-| **JobExecutionId** | Lần cố gắng thực thi job nào? | Thay đổi khi restart tạo JobExecution mới |
-| **StepExecutionId** | Execution của một step/partition cụ thể? | Thuộc JobExecution, có thể thay ở lần thực thi lại |
-| **Logical chunk ID** do ứng dụng định nghĩa | Đơn vị dữ liệu logic nào đang được xử lý? | Cần định nghĩa rõ để xử lý retry/replay |
-| **Idempotency key** | Side effect này đã được áp dụng chưa? | Bền vững theo thao tác nghiệp vụ |
-| **Trace ID / span ID** | Hoạt động này thuộc trace giám sát nào? | Theo trace/span, không thay thế business identity |
-| **Broker key/routing key** | Message được định tuyến vào đâu? | Theo topology và partition/queue |
+| `MessageHeaders.ID` / message ID | Which message envelope is this? | Can change when rebuilding/resending a message |
+| Request–reply **Correlation ID** | Which request or conversation does the reply belong to? | Usually stable within one logical request–reply exchange |
+| Aggregator **Correlation ID** | Which group does the message belong to for assembly? | Shared across child messages of one group |
+| `sequenceNumber` | Which position in a sequence/group is this message? | Per group; not automatically business commit order |
+| `sequenceSize` | How many elements is the group expected to have? | Set by splitter/aggregator when known upfront |
+| **JobInstance identity** | Which logical processing run by `JobParameters`? | Spans across restarts |
+| **JobExecutionId** | Which job execution attempt? | Changes when a restart creates a new `JobExecution` |
+| **StepExecutionId** | Which execution of a specific step/partition? | Belongs to `JobExecution`; may change on re-execution |
+| Application-defined **logical chunk ID** | Which logical data unit is being processed? | Must be clearly defined to handle retries/replays |
+| **Idempotency key** | Has this side effect already been applied? | Durable per business operation |
+| **Trace ID / span ID** | Which observability trace does this activity belong to? | Per trace/span; does not replace business identity |
+| **Broker key / routing key** | Where is the message routed? | Determined by topology and partition/queue |
 
-Các ID có thể được mang trong cùng message nhưng **không cùng ngữ nghĩa**. Ví dụ, dùng `messageId` làm khóa chống ghi trùng có thể thất bại khi broker hoặc ứng dụng tạo lại một message với ID mới cho cùng side effect.
+Different IDs may ride inside the same message yet **do not share the same semantics**. For example, using `messageId` as a duplicate-write guard fails when the broker or app recreates a message with a new ID for the same side effect.
 
-Tương tự, dùng chỉ một `jobExecutionId` làm correlation ID cho **mọi chunk** trong job sẽ không đủ để ghép riêng reply của chunk A với request A: hàng nghìn chunk có cùng giá trị.
+Likewise, using only `jobExecutionId` as the correlation ID for **every chunk** in a job is insufficient to pair chunk A's reply specifically with request A: thousands of chunks share that same value.
 
-### Một nguyên tắc thiết kế
+### A design principle
 
-**Một ID phải có một hợp đồng rõ ràng về phạm vi duy nhất, cách tạo, thời gian sống và hành vi khi retry/restart.** Nếu không thể viết ra hợp đồng đó, đừng dùng ID ấy để điều khiển logic quan trọng.
+**An ID must have an explicit contract covering uniqueness scope, generation, lifetime, and behavior across retries/restarts.** If you cannot write down that contract, do not use that ID to drive critical logic.
 
-## 3. Correlation header trong Spring Integration
+## 3. Correlation headers in Spring Integration
 
-Spring Integration dùng các message header để truyền metadata. Những header thường liên quan đến tương quan và nhóm message là:
+Spring Integration uses message headers to carry metadata. Headers commonly tied to message correlation and grouping are:
 
-- `correlationId`: định danh dùng để liên kết các message thuộc cùng conversation/group trong những component hỗ trợ.
-- `sequenceNumber`: số thứ tự của message trong chuỗi do component tạo ra.
-- `sequenceSize`: kích thước chuỗi hoặc nhóm kỳ vọng khi biết trước.
-- `replyChannel`: kênh nhận reply trong message-driven request–reply ở những mô hình gateway/channel hỗ trợ.
-- `errorChannel`: kênh xử lý lỗi trong flow tương ứng.
-- `id` và `timestamp`: metadata envelope của Spring Message.
+- `correlationId`: identifier linking messages belonging to the same conversation/group in supporting components.
+- `sequenceNumber`: position of the message within a sequence created by a component.
+- `sequenceSize`: expected sequence or group size when known upfront.
+- `replyChannel`: channel receiving replies in message-driven request–reply where gateway/channel models support it.
+- `errorChannel`: error-handling channel in the corresponding flow.
+- `id` and `timestamp`: Spring Message envelope metadata.
 
-Tên và cách framework tự tạo/copy các header phụ thuộc **component**, **phiên bản** và **message mapper**. Ví dụ, một splitter có thể tạo correlation/sequence cho các message con, còn một messaging gateway có thể tự quản lý correlation để khớp reply. Không được giả định rằng mọi header sẽ đi qua broker dưới cùng tên, cùng kiểu dữ liệu hoặc được chuyển tiếp mặc định.
+Exact header names and how the framework generates/copies them depend on **the component**, **version**, and **message mapper**. For instance, a splitter may generate correlation/sequence headers for child messages, while a messaging gateway manages correlation to match replies. Never assume every header crosses a broker under the same name, data type, or by default.
 
-### Hai tình huống correlation dễ nhầm
+### Two easily confused correlation scenarios
 
 **Request–reply correlation:**
 
@@ -114,35 +114,35 @@ Tên và cách framework tự tạo/copy các header phụ thuộc **component**
 Request chunk-17 ─────→ worker
 Reply chunk-17   ←───── worker
 
-Correlation biểu thị cùng một request/chunk
+Correlation represents the same request/chunk
 ~~~
 
 **Splitter–aggregator correlation:**
 
 ~~~text
-Input batch-X → split thành X-1, X-2, X-3
+Input batch-X → split into X-1, X-2, X-3
                        \      |      /
                        aggregator group X
 
-Correlation biểu thị cùng một GROUP
+Correlation represents the same GROUP
 ~~~
 
-Nếu sử dụng cùng một header cho cả hai ý nghĩa mà không thiết kế group identity riêng, aggregator có thể gom nhầm các reply hoặc gateway mất khả năng ghép chính xác.
+Using the same header for both meanings without designing separate group identities can cause an aggregator to merge replies incorrectly or a gateway to lose accurate matching.
 
-**Khuyến nghị:** phân biệt rõ **correlation do framework/protocol sở hữu** với **application correlation** do bạn bổ sung. Khi chưa hiểu component nào đang đọc `correlationId`, ưu tiên đặt header riêng như `batchLogicalCorrelationId` và không tùy tiện ghi đè header dành cho framework.
+**Recommendation:** clearly separate **framework/protocol-owned correlation** from **application correlation** that you add. When unsure which component reads `correlationId`, prefer a dedicated custom header like `batchLogicalCorrelationId` and avoid arbitrarily overwriting framework-owned headers.
 
-## 4. Vị trí correlation trong remote chunking
+## 4. Where correlation sits in remote chunking
 
-Ở remote chunking, **manager** thường là nơi dùng ItemReader và tạo chunk; các **worker** nhận chunk, chạy ItemProcessor/ItemWriter theo cấu hình rồi gửi phản hồi. Manager vẫn quản lý trạng thái của manager step.
+In remote chunking, the **manager** typically runs `ItemReader` and creates chunks; **workers** receive chunks, run configured `ItemProcessor`/`ItemWriter`, and send replies back. The manager maintains the manager step's state.
 
 ~~~mermaid
 flowchart LR
-    SRC[("Nguồn")] --> M["Manager Step<br/>read + chunk"]
+    SRC[("Source")] --> M["Manager Step<br/>read + chunk"]
     M --> OUT["Request outbound adapter"]
     OUT --> Q[["Broker requests"]]
     Q --> WA["Worker A"]
     Q --> WB["Worker B"]
-    WA --> DEST[("Đích")]
+    WA --> DEST[("Destination")]
     WB --> DEST
     WA --> REPLY[["Broker replies"]]
     WB --> REPLY
@@ -150,28 +150,28 @@ flowchart LR
     IN --> M
 ~~~
 
-Mỗi chunk đang được xử lý có thể liên quan đến:
+Each in-flight chunk may involve:
 
-- ID của manager JobExecution và manager StepExecution.
-- Định danh/sequence của chunk do giao thức hoặc ứng dụng cung cấp.
-- ID của request được gửi qua transport.
-- Correlation protocol cần cho gateway/reply matching.
-- Application correlation ID dùng cho logging/tracing/đối soát.
-- Idempotency key của item hoặc side effect thực tế.
+- Manager `JobExecution` ID and manager `StepExecution` ID.
+- Chunk identifier/sequence supplied by protocol or application.
+- Request ID sent over transport.
+- Protocol correlation needed by gateway/reply matching.
+- Application correlation ID for logging/tracing/reconciliation.
+- Idempotency key for items or actual side effects.
 
-Spring Batch Integration có hợp đồng request/reply cho remote chunking; **đừng tự thay payload hoặc header cốt lõi của framework** mà chưa kiểm tra phiên bản, vì manager còn phải nhận đúng response và cập nhật trạng thái.
+Spring Batch Integration defines a request/reply contract for remote chunking; **do not alter core framework payloads or headers** without checking version compatibility, because the manager relies on them to receive replies and update state.
 
-### Manager có thể nhận reply đảo thứ tự
+### Manager can receive replies out of order
 
-Nếu A mất 30 giây và B chỉ mất 2 giây, B sẽ về trước. Đây không phải lỗi. Hệ thống phải khớp reply theo hợp đồng protocol, chứ không lấy **thứ tự nhận** làm định danh.
+If A takes 30 seconds and B takes 2 seconds, B returns first. This is not an error. The system must match replies using the protocol contract, never **arrival order**.
 
-### Worker không nhất thiết có StepExecution riêng kiểu remote partitioning
+### Workers do not necessarily have per-partition StepExecutions like remote partitioning
 
-Remote chunking và remote partitioning khác nhau. Với **remote partitioning**, worker thực thi worker StepExecution đã được manager phân công; với **remote chunking**, worker xử lý các chunk do manager đọc. Không nên thiết kế correlation trong remote chunking với giả định rằng mọi worker đều có một StepExecution phân vùng tương ứng với từng chunk.
+Remote chunking and remote partitioning differ. In **remote partitioning**, workers execute worker `StepExecution`s assigned by the manager; in **remote chunking**, workers process chunks read by the manager. Do not design remote chunking correlation assuming every worker has a partitioned `StepExecution` per chunk.
 
-## 5. Vị trí correlation trong remote partitioning
+## 5. Where correlation sits in remote partitioning
 
-Remote partitioning dùng **StepExecutionRequest** hoặc hợp đồng yêu cầu thực thi partition tương ứng. Manager tạo các StepExecution theo partition, worker truy xuất metadata và chạy worker step.
+Remote partitioning uses **`StepExecutionRequest`** or an equivalent partition execution request contract. The manager creates per-partition `StepExecution`s, and workers retrieve metadata and run the worker step.
 
 ~~~mermaid
 sequenceDiagram
@@ -180,66 +180,66 @@ sequenceDiagram
     participant Q as Broker
     participant W as Worker
 
-    M->>R: Tạo StepExecution cho partition
+    M->>R: Create StepExecution for partition
     M->>Q: Request(partition, stepExecutionId)
-    Q->>W: Chuyển yêu cầu
-    W->>R: Truy xuất StepExecution/ExecutionContext
-    W->>W: Chạy worker step
-    W->>R: Lưu status/checkpoint
+    Q->>W: Deliver request
+    W->>R: Retrieve StepExecution/ExecutionContext
+    W->>W: Run worker step
+    W->>R: Persist status/checkpoint
     W-->>Q: Reply/Execution status
-    Q-->>M: Trả kết quả đúng partition
+    Q-->>M: Return result for matching partition
 ~~~
 
-Ở đây `stepExecutionId` có vai trò mạnh hơn khi tìm worker StepExecution. Nhưng vẫn cần phân biệt:
+Here `stepExecutionId` plays a central role in locating the worker `StepExecution`. Still, distinguish:
 
-- `stepExecutionId` là danh tính execution trong JobRepository.
-- Correlation request–reply là cách ghép yêu cầu giao tiếp với phản hồi.
-- Partition name/ExecutionContext xác định input nghiệp vụ.
-- Idempotency key bảo vệ side effect khi phần việc bị chạy lại.
+- `stepExecutionId` is the execution identity in `JobRepository`.
+- Request–reply correlation pairs a communication request with its response.
+- Partition name/`ExecutionContext` defines the business input.
+- Idempotency keys protect side effects when work re-runs.
 
-Nếu chỉ dùng partition name `partition-0` làm correlation giữa **hai JobExecution khác nhau**, các response trễ có thể bị nhầm. Cần giới hạn identity theo lần chạy, step hoặc một namespace phù hợp.
+Using only partition name `partition-0` as correlation across **two different `JobExecution`s** risks mixing late responses. Scope identity by run, step, or an appropriate namespace.
 
-## 6. Quy tắc xây correlation ID không bị va chạm
+## 6. Rules for building collision-free correlation IDs
 
-Một application correlation key thực dụng cho **một request chunk trong một lần thực thi** có thể gồm:
+A practical application correlation key for **one chunk request in one execution** might look like:
 
 ~~~text
 batch:jobExecution=901:stepExecution=945:chunk=000042
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- JobExecution 901 xác định lần chạy.
-- StepExecution 945 xác định manager step ở lần chạy đó.
-- `chunk=000042` phân biệt request trong step.
+- `jobExecution=901` identifies the run.
+- `stepExecution=945` identifies the manager step in that run.
+- `chunk=000042` distinguishes the request within the step.
 
-Đây là **đề xuất đặt tên của ứng dụng**, không phải định dạng chuẩn bắt buộc của Spring Batch hoặc broker.
+This is an **application naming suggestion**, not a mandatory standard format enforced by Spring Batch or brokers.
 
-### Những điều cần tránh
+### Things to avoid
 
-- Chỉ dùng `chunk=42`: dễ trùng giữa job/step.
-- Chỉ dùng `stepName=importStep`: cùng step name trong nhiều execution.
-- Chỉ dùng `jobExecutionId`: nhiều request trong cùng job.
-- Chỉ dùng timestamp millisecond: có thể trùng và không ổn định khi retry.
-- Tạo UUID mới mỗi lần retry rồi dùng nó làm idempotency key: mỗi retry trở thành “đơn vị mới”.
-- Mang toàn bộ dữ liệu cá nhân, token hoặc payload nhạy cảm vào correlation header.
-- Dùng key quá dài làm tăng kích thước message và metric cardinality không cần thiết.
+- Using only `chunk=42`: collides easily across jobs/steps.
+- Using only `stepName=importStep`: identical across multiple executions.
+- Using only `jobExecutionId`: shared across many requests in the same job.
+- Using only millisecond timestamps: can collide and changes on retries.
+- Generating a new UUID on every retry and using it as an idempotency key: turns every retry into a “new unit.”
+- Putting full personal data, tokens, or sensitive payloads in correlation headers.
+- Using overly long keys that bloat message sizes and metric cardinality unnecessarily.
 
-### Cách sử dụng ở nhiều vòng đời
+### Behavior across lifecycles
 
-| Tình huống | Hợp đồng ID mong muốn |
+| Scenario | Desired ID contract |
 | --- | --- |
-| Một request được phát đi lần đầu | ID duy nhất trong phạm vi request đang chờ |
-| Broker redeliver đúng request | Correlation logic vẫn nhận ra cùng request |
-| Manager gửi retry chủ đích | Gắn với cùng phần việc logic nhưng phân biệt attempt nếu cần |
-| Job restart thành JobExecution khác | Correlation protocol mới có thể khác; idempotency nghiệp vụ vẫn phải bảo vệ replay |
-| Một business event đi qua nhiều chunk/run | Idempotency dựa business key/event ID, không chỉ correlation ID |
+| Request sent for the first time | Unique ID among pending requests |
+| Broker redelivers the exact request | Correlation logic still recognizes the same request |
+| Manager sends an intentional retry | Tied to the same logical work, distinguishing attempts if needed |
+| Job restarts as a new `JobExecution` | Protocol correlation may be new; business idempotency still protects replays |
+| A business event crosses multiple chunks/runs | Idempotency relies on business key/event ID, not correlation ID alone |
 
-**Đặc biệt:** các số thứ tự chunk tự tăng có thể phụ thuộc vào cách manager đọc và tạo chunk. Khi restart, bạn không được mặc định rằng chunk số 42 chứa đúng tập item trước đó. Nếu cần chống lặp xuyên restart, hãy gắn deduplication với **business key và nội dung/tác dụng nghiệp vụ**, hoặc một logical work ID đã được lưu bền vững.
+**Important:** auto-incrementing chunk sequence numbers can depend on how the manager reads and chunks data. Across a restart, never assume chunk 42 holds the exact same items as before. If deduplication must span restarts, bind it to **business keys and business operations/effects**, or a durably persisted logical work ID.
 
-## 7. Header correlation không phải idempotency key
+## 7. Correlation headers are not idempotency keys
 
-Giả sử manager gửi một chunk, worker ghi DB thành công nhưng reply bị mất. Request có thể được gửi lại theo chính sách. Correlation ID giúp nhận biết đó là **cùng cuộc hội thoại/phần việc**, nhưng không ngăn câu SQL chạy lần hai.
+Suppose the manager sends a chunk, the worker commits to the DB, and the reply is lost. The request may be redelivered per policy. Correlation ID identifies it as **the same conversation/work unit**, yet does not stop SQL from executing a second time.
 
 ~~~mermaid
 sequenceDiagram
@@ -250,72 +250,72 @@ sequenceDiagram
 
     M->>Q: Request corr=C42
     Q->>W: Request corr=C42
-    W->>D: COMMIT dữ liệu
-    W--xM: Reply thất lạc
-    Q-->>W: Redelivery corr=C42 (tùy cấu hình)
-    W->>D: Cần chống lặp side effect
+    W->>D: COMMIT data
+    W--xM: Reply lost
+    Q-->>W: Redelivery corr=C42 (per config)
+    W->>D: Must guard against duplicate side effects
     W-->>M: Reply corr=C42
 ~~~
 
-Nếu writer làm `UPDATE counter = counter + 1` khi cùng event chạy lại, kết quả có thể tăng hai lần. Để tránh, cần **idempotent writer** hoặc một ledger/unique constraint trên khóa nghiệp vụ nằm trong transaction phù hợp.
+If the writer runs `UPDATE counter = counter + 1` when the same event re-runs, the counter increments twice. To prevent this, use an **idempotent writer** or a ledger/unique constraint on the business key within the appropriate transaction.
 
-### Phân biệt hai câu hỏi
+### Distinguish two questions
 
-- *“Reply này thuộc request nào?”* → correlation.
-- *“Tác dụng nghiệp vụ của request này đã commit chưa?”* → idempotency/transaction/reconciliation.
+- *“Which request does this reply belong to?”* → correlation.
+- *“Have this request's business effects already committed?”* → idempotency/transactions/reconciliation.
 
-Giải quyết đúng câu đầu tiên không tự giải quyết câu thứ hai.
+Solving the first question correctly does not automatically solve the second.
 
-## 8. Correlation ID và sequence header không bảo đảm thứ tự commit
+## 8. Correlation IDs and sequence headers do not guarantee commit order
 
-Các header `sequenceNumber` và `sequenceSize` thường xuất hiện khi splitter đánh dấu message để aggregator phục hồi nhóm. Tuy nhiên:
+`sequenceNumber` and `sequenceSize` headers often appear when a splitter tags messages so an aggregator can rebuild a group. However:
 
-1. Sequence number nói về **vị trí logic trong nhóm**, không phải thời gian commit.
-2. Hai worker có thể nhận các sequence theo thứ tự rồi hoàn tất đảo thứ tự.
-3. Retry làm một sequence xuất hiện lại.
-4. Group size có thể không biết trước với luồng streaming hoặc group biến thiên.
-5. Aggregate group đầy đủ không chứng minh mọi side effect đã commit theo đúng business order.
+1. Sequence numbers express **logical position in a group**, not commit time.
+2. Two workers can receive sequential messages and finish in reverse order.
+3. Retries cause a sequence number to reappear.
+4. Group size may be unknown upfront in streaming flows or variable groups.
+5. Assembling a complete group does not prove all side effects committed in business order.
 
-Ví dụ:
+Example:
 
 ~~~text
-sequenceNumber=1 → worker A: chậm 10 giây
-sequenceNumber=2 → worker B: nhanh 1 giây
-sequenceNumber=3 → worker C: nhanh 2 giây
+sequenceNumber=1 → worker A: slow 10 seconds
+sequenceNumber=2 → worker B: fast 1 second
+sequenceNumber=3 → worker C: fast 2 seconds
 
 Reply/commit: 2, 3, 1
 ~~~
 
-Nếu nghiệp vụ cần sự kiện version 1 trước version 2, phải thiết kế **key affinity**, sequence guard ở DB hoặc mô hình xử lý tuần tự phù hợp. Header correlation chỉ giúp xác định group, không biến các worker thành một hàng đợi xử lý tuần tự.
+If business rules require event version 1 before version 2, design **key affinity**, DB sequence guards, or sequential processing where required. Correlation headers only identify groups; they do not turn workers into a serial FIFO queue.
 
-## 9. Thiết kế application header riêng để không phá framework
+## 9. Designing custom application headers without breaking the framework
 
-Khi Spring Batch Integration hoặc messaging gateway quản lý request/reply correlation, ứng dụng có thể thêm các header phục vụ audit/tracing mà **không ghi đè header protocol**.
+When Spring Batch Integration or a messaging gateway manages request/reply correlation, the application can add headers for audit/tracing while **avoiding overwriting protocol headers**.
 
-Một bộ header tự định nghĩa:
+A custom header set:
 
-| Header của ứng dụng | Ý nghĩa |
+| Application header | Meaning |
 | --- | --- |
-| `batchLogicalCorrelationId` | Liên kết log/metric của một logical chunk request |
-| `batchRunKey` | Danh tính business run/cutoff được xác định |
-| `batchManagerStepExecutionId` | ID manager StepExecution phục vụ điều tra |
-| `batchWorkKey` | ID phần việc logic có ranh giới bền vững nếu ứng dụng có |
-| `batchAttempt` | Số lượt gửi lại ở **tầng ứng dụng**, nếu được theo dõi |
-| `batchPayloadVersion` | Phiên bản hợp đồng message/payload |
+| `batchLogicalCorrelationId` | Links logs/metrics for one logical chunk request |
+| `batchRunKey` | Identified business run/cutoff identity |
+| `batchManagerStepExecutionId` | Manager `StepExecution` ID for investigation |
+| `batchWorkKey` | Durable-boundary logical work ID if defined by the application |
+| `batchAttempt` | **Application-layer** retry attempt count, if tracked |
+| `batchPayloadVersion` | Message/payload contract version |
 
-Đây là **tên ứng dụng đề xuất**, không phải header Spring Batch tự cung cấp. Khi dùng thực tế, hai phía phải cùng thống nhất tên, kiểu và quyền sở hữu header.
+These are **suggested application names**, not headers provided automatically by Spring Batch. In practice, both sides must agree on header names, types, and ownership.
 
-**Bộ quy tắc:**
+**Rules:**
 
-- Framework sở hữu header correlation/reply/sequence dùng cho protocol thì không thay đổi tùy tiện.
-- Custom header được bảo toàn qua converter/adapter chỉ khi cấu hình mapper hỗ trợ.
-- Dữ liệu cần thiết cho tính đúng phải được xác minh từ metadata hoặc payload có hợp đồng, **không tin một header chưa được xác thực**.
-- Tên header và cách serialize cần đủ ổn định để manager/worker khác phiên bản đọc được.
-- Không đặt các object Java có kiểu tùy biến khó serialize làm giá trị header qua broker nếu không có contract rõ.
+- Do not arbitrarily modify framework-owned correlation/reply/sequence headers used by the protocol.
+- Custom headers survive converters/adapters only when mapper configuration permits them.
+- Data needed for correctness must be verified against metadata or contract payloads—**never trust an unvalidated header**.
+- Header names and serialization must be stable enough for manager/worker version skew.
+- Do not place custom Java objects that are hard to serialize into broker headers without an explicit contract.
 
-## 10. Ví dụ Java: tạo application correlation header
+## 10. Java example: creating application correlation headers
 
-Ví dụ dưới đây dùng **Spring Messaging** để đính kèm header vào một message có sẵn. Nó không thay thế giao thức remote chunking; đây là một lớp metadata có thể được dùng ở ranh giới flow đã được thiết kế.
+The example below uses **Spring Messaging** to attach headers to an existing message. It does not replace the remote chunking protocol; it is a metadata layer usable at designed flow boundaries.
 
 ~~~java
 import org.springframework.messaging.Message;
@@ -368,15 +368,15 @@ public final class BatchCorrelationHeaders {
 }
 ~~~
 
-### Điểm cần chú ý
+### Points to note
 
-- `MessageBuilder.fromMessage` lấy message có sẵn làm cơ sở, tránh tự bỏ payload và các header hữu ích.
-- Ví dụ **không** ghi đè `correlationId` hoặc `replyChannel` của framework.
-- Một header `batchAttempt` phân biệt lượt thử về mặt quan sát; **không** tự biến attempt thành khóa duy nhất của side effect.
-- Khi gửi qua broker, cần xác nhận converter và header mapper thực sự chuyển các custom header này.
-- Nếu cùng một message được tái tạo, `MessageHeaders.ID` có thể khác; đừng dùng nó để so sánh logical chunk.
+- `MessageBuilder.fromMessage` uses the existing message as a base so payloads and useful headers are not dropped.
+- The example does **not** overwrite framework `correlationId` or `replyChannel`.
+- A `batchAttempt` header distinguishes attempts for observability; **do not** turn attempt numbers into unique side-effect keys.
+- When sending over a broker, confirm converters and header mappers actually propagate these custom headers.
+- If the same message is rebuilt, `MessageHeaders.ID` can differ; never use it to compare logical chunks.
 
-Ví dụ tạo correlation ID từ một phạm vi **thực sự ổn định trong một StepExecution**:
+Example generating a correlation ID from a scope **genuinely stable within one `StepExecution`**:
 
 ~~~java
 public static String correlationForExecution(
@@ -397,13 +397,13 @@ public static String correlationForExecution(
 }
 ~~~
 
-**Giới hạn:** chỉ dùng `logicalChunkSequence` khi ứng dụng/giao thức đã xác định nó rõ và quản lý tính duy nhất. Không giả định mọi chunk luôn có cùng số sequence sau restart. Nếu chỉ cần logging, có thể dùng một request ID riêng nhưng phải phân biệt rõ với idempotency key.
+**Limitation:** use `logicalChunkSequence` only when the application/protocol defines it clearly and manages uniqueness. Never assume every chunk keeps the same sequence number after a restart. If only needed for logging, a separate request ID works as long as it is kept distinct from idempotency keys.
 
-## 11. Khi nào sử dụng header correlation chuẩn của Spring Integration?
+## 11. When to use standard Spring Integration correlation headers?
 
-Spring Integration cung cấp hằng số cho các header liên quan đến correlation/sequence thông qua `IntegrationMessageHeaderAccessor` ở các phiên bản tương ứng.
+Spring Integration provides constants for correlation/sequence headers via `IntegrationMessageHeaderAccessor` in the corresponding versions.
 
-Ví dụ **message của một workflow application-defined**, không đụng vào giao thức remote chunking hiện có:
+Example of a **message in an application-defined workflow**, leaving the existing remote chunking protocol untouched:
 
 ~~~java
 import org.springframework.integration.IntegrationMessageHeaderAccessor;
@@ -434,37 +434,37 @@ public static Message<String> groupedMessage(
 }
 ~~~
 
-Với group ba phần tử, cả ba message có cùng `groupId`, nhưng `sequenceNumber` lần lượt là 1, 2 và 3.
+For a three-element group, all three messages share `groupId`, while `sequenceNumber` is 1, 2, and 3 respectively.
 
-**Không áp dụng máy móc đoạn này lên remote chunking request:** nếu framework/gateway đang sử dụng header correlation của nó để ghép riêng từng chunk, ghi đè bằng một group ID chung có thể làm sai request/reply matching.
+**Do not apply this blindly onto remote chunking requests:** if the framework/gateway uses its own correlation header to match individual chunks, overwriting it with a shared group ID can break request/reply matching.
 
-### Hướng dẫn chọn
+### Selection guide
 
-- **Spring Integration splitter/aggregator do bạn thiết kế:** dùng correlation/sequence chuẩn theo hợp đồng component, xác nhận release strategy.
-- **Gateway/remote chunking protocol do framework thiết lập:** để component sở hữu header protocol, thêm header riêng cho application correlation nếu cần.
-- **Tracing/observability:** dùng trace context chuyên biệt và ứng dụng header ổn định, không tùy tiện biến trace ID thành group key.
+- **Application-designed Spring Integration splitter/aggregator:** use standard correlation/sequence headers per component contract and verify the release strategy.
+- **Framework-configured gateway/remote chunking protocol:** let the component own protocol headers; add separate headers for application correlation if needed.
+- **Tracing/observability:** use dedicated trace contexts and stable application headers; never arbitrarily turn trace IDs into group keys.
 
-## 12. Request–reply gateway và correlation lifecycle
+## 12. Request–reply gateways and correlation lifecycle
 
-Trong Spring Integration, messaging gateway là một trong các cách biểu diễn request–reply. Một gateway có thể dùng các header như reply channel, error channel hoặc metadata riêng để liên kết request với response.
+In Spring Integration, a messaging gateway is one way to represent request–reply. A gateway may use headers such as reply channel, error channel, or private metadata to bind requests to responses.
 
-Khi vượt qua ranh giới **process/broker**:
+When crossing a **process/broker boundary**:
 
-- Một `replyChannel` trong JVM có thể là đối tượng hoặc kênh tạm **không thể serialize nguyên dạng**.
-- Inbound/outbound gateway của broker có thể dùng destination/reply-to và broker correlation property tương ứng.
-- Có adapter chuyển đổi header từ Spring Message sang message property của broker.
-- Timeout có thể làm caller không còn chờ, dù worker đang hoàn thành.
-- Reply đến trễ cần được xử lý thay vì ghép nhầm sang request mới.
+- An in-JVM `replyChannel` may be a temporary object or channel **that cannot be serialized as-is**.
+- Broker inbound/outbound gateways may use destination/`reply-to` and corresponding broker correlation properties.
+- Adapters convert headers between Spring Message and broker message properties.
+- Timeouts can cause the caller to stop waiting even while the worker is finishing.
+- Late replies must be handled rather than mis-matched onto a new request.
 
-**Do đó, không tự copy toàn bộ Spring Message headers sang JSON rồi gửi qua broker.** Hãy sử dụng các adapter/gateway hỗ trợ, định nghĩa contract cho các header được phép qua transport, và kiểm tra behavior của version đang chạy.
+**Therefore, do not copy all Spring Message headers blindly into JSON and ship them over a broker.** Use supported adapters/gateways, define a contract for headers permitted over transport, and test behavior on your running version.
 
-### Một quy tắc an toàn
+### A safe rule
 
-Nếu gateway tự tạo protocol correlation ID, **đừng sửa ID đó** ở middleware tùy biến. Có thể thêm `batchLogicalCorrelationId` để log, và giữ gateway correlation trong lớp transport.
+If a gateway generates its own protocol correlation ID, **do not alter that ID** in custom middleware. Add `batchLogicalCorrelationId` for logging and leave gateway correlation in the transport layer.
 
-## 13. AMQP/RabbitMQ: correlation ID và reply-to
+## 13. AMQP/RabbitMQ: correlation ID and reply-to
 
-Trong AMQP, message có thể có các property như **correlation ID** và **reply-to**. Spring Integration AMQP adapter/gateway có cơ chế map message và các property này, với chi tiết phụ thuộc phiên bản và cấu hình.
+In AMQP, messages can carry properties such as **correlation ID** and **reply-to**. Spring Integration AMQP adapters/gateways provide mechanisms to map messages and these properties, with details depending on version and configuration.
 
 ~~~mermaid
 flowchart LR
@@ -474,54 +474,54 @@ flowchart LR
     REP --> M
 ~~~
 
-### Những điều cần kiểm tra
+### Things to verify
 
-1. Manager gửi request qua **đúng exchange/routing key/queue**.
-2. Worker đọc request bằng message converter tương thích.
-3. Correlation property từ AMQP hoặc header protocol được giữ nhất quán.
-4. Worker reply về **đúng destination** mà manager đang chờ.
-5. Khi nhiều request cùng outstanding, manager ghép reply theo correlation, không theo FIFO.
-6. Nếu worker commit DB rồi mất reply, retry/redelivery được giải quyết bằng idempotency.
-7. Nếu dùng một reply queue chung cho nhiều manager instances, không để instance này nhận và làm thất lạc reply của instance khác ngoài cơ chế gateway hỗ trợ.
-8. Cấu hình acknowledgement, consumer concurrency, prefetch và timeout không tạo vòng retry vô hạn.
+1. Manager sends requests through the **exact exchange/routing key/queue**.
+2. Workers read requests using a compatible message converter.
+3. AMQP correlation properties or protocol headers are preserved consistently.
+4. Workers reply to the **exact destination** the manager is waiting on.
+5. With multiple concurrent outstanding requests, the manager matches replies by correlation, not FIFO.
+6. If a worker commits DB then loses the reply, retry/redelivery is handled via idempotency.
+7. When sharing one reply queue across multiple manager instances, prevent one instance from consuming and losing another instance's replies outside supported gateway mechanisms.
+8. Acknowledgements, consumer concurrency, prefetch, and timeouts do not create infinite retry loops.
 
-### Đừng nhầm các trường
+### Do not confuse these fields
 
-| Trường/thông tin | Vai trò |
+| Field / info | Role |
 | --- | --- |
-| AMQP correlation ID | Hỗ trợ liên kết request–reply ở tầng transport/gateway |
-| AMQP reply-to | Cho biết reply cần được gửi tới đâu |
-| Spring Integration `correlationId` | Header framework có thể dùng cho conversation/group |
-| Application `batchLogicalCorrelationId` | Liên kết audit/trace theo định nghĩa ứng dụng |
-| Job/StepExecution IDs | Xác định trạng thái thực thi trong Spring Batch |
-| Business idempotency key | Ngăn side effect bị áp dụng lại |
+| AMQP correlation ID | Supports request–reply linking at the transport/gateway layer |
+| AMQP reply-to | Indicates where replies should be sent |
+| Spring Integration `correlationId` | Framework header usable for conversations/groups |
+| Application `batchLogicalCorrelationId` | Application-defined audit/trace correlation |
+| Job/StepExecution IDs | Identify execution state inside Spring Batch |
+| Business idempotency key | Prevents side effects from being applied again |
 
-Các giá trị này **không nhất thiết giống nhau**. Một gateway có thể xử lý correlation protocol mà ứng dụng chỉ cần quan sát qua header riêng.
+These values **are not necessarily identical**. A gateway can manage protocol correlation while the application observes via its own dedicated header.
 
-## 14. Kafka: partition key không phải correlation ID
+## 14. Kafka: partition keys are not correlation IDs
 
-Với Kafka, **message key** thường dùng để xác định partition đích. Các record cùng key có thể được append vào cùng topic partition theo quy tắc producer/partitioner phù hợp, nhưng Kafka không tự tạo quan hệ request–reply chỉ từ key đó.
+In Kafka, a **message key** is commonly used to determine the target partition. Records sharing a key can be appended to the same topic partition under matching producer/partitioner rules, yet Kafka does not automatically create request–reply semantics from that key alone.
 
-Một thiết kế request–reply qua Kafka cần làm rõ:
+A request–reply design over Kafka must clarify:
 
-- Topic request và reply.
-- Cách mang correlation ID qua Kafka headers hoặc payload theo converter.
-- Consumer group, topic partition và worker ownership.
-- Cách manager xác định reply thuộc request đang chờ.
-- Offset commit, retry, duplicate delivery và message retention.
-- Cách dùng key để giữ thứ tự theo aggregate nếu nghiệp vụ cần, **tách** khỏi request–reply correlation.
+- Request and reply topics.
+- How correlation IDs travel via Kafka headers or converter-managed payloads.
+- Consumer groups, topic partitions, and worker ownership.
+- How the manager matches a reply to its pending request.
+- Offset commits, retries, duplicate deliveries, and message retention.
+- Using keys to preserve per-aggregate ordering when business logic requires it—**separate** from request–reply correlation.
 
-**Không dùng Kafka key làm idempotency key theo thói quen.** Nếu key chỉ là `customer-42`, nhiều giao dịch hợp lệ của khách hàng đó có cùng key; dedupe theo key sẽ bỏ mất công việc.
+**Do not habitually use a Kafka key as an idempotency key.** If the key is just `customer-42`, many legitimate transactions for that customer share the same key; deduplicating by key would drop valid work.
 
-### Kafka header value
+### Kafka header values
 
-Kafka record headers thường là cặp tên và **byte array**. Nếu ứng dụng tự map `batchLogicalCorrelationId`, hãy thống nhất encoding, ví dụ UTF-8, và viết integration test để xác nhận header được phục hồi đúng kiểu.
+Kafka record headers are name and **byte array** pairs. If the application maps `batchLogicalCorrelationId` itself, agree on encoding (such as UTF-8) and write integration tests verifying headers round-trip back into the right type.
 
-Đừng suy đoán rằng `String` ở Spring Message sẽ trở thành `String` tương đương ở mọi consumer. Header mapper và message converter phải được kiểm chứng bằng round-trip test.
+Never guess that a `String` on a Spring Message becomes an equivalent `String` on every consumer. Header mappers and message converters must be verified with round-trip tests.
 
-## 15. Splitter, aggregator và hai cấp correlation
+## 15. Splitters, aggregators, and two levels of correlation
 
-Spring Integration có các pattern **Splitter** (tách một message thành nhiều phần) và **Aggregator** (gom lại thành một group). Đây là nơi `correlationId` cùng `sequenceNumber`, `sequenceSize` thường có ý nghĩa rõ.
+Spring Integration provides **Splitter** (splitting one message into parts) and **Aggregator** (assembling parts back into a group) patterns. This is where `correlationId`, `sequenceNumber`, and `sequenceSize` typically carry clear meaning.
 
 ~~~mermaid
 flowchart TB
@@ -532,152 +532,152 @@ flowchart TB
     X1 --> AGG["Aggregator group X"]
     X2 --> AGG
     X3 --> AGG
-    AGG --> OUT["Kết quả đã gom"]
+    AGG --> OUT["Assembled result"]
 ~~~
 
-### Sự khác biệt then chốt
+### The crucial difference
 
-Nếu một job có 200 chunk requests cần 200 replies, **mọi reply không nên tự động có cùng correlation ID chỉ vì thuộc cùng job** nếu manager/gateway dựa trên correlation đó để ghép một request cụ thể.
+If a job has 200 chunk requests needing 200 replies, **all replies should not automatically share one correlation ID just because they belong to the same job** if the manager/gateway relies on that correlation to match individual requests.
 
-Nếu cố ý tạo **một group gồm 200 replies** để chờ toàn bộ job, có thể dùng một *group ID* chung, nhưng phải bổ sung **request ID từng chunk** riêng. Đây là hai cấp:
+If you intentionally form **a group of 200 replies** to wait for the whole job, you can use a shared *group ID*, provided you add a separate **per-chunk request ID**. Those are two levels:
 
 ~~~text
 jobGroupId       = job-901-step-945
 chunkRequestId   = job-901-step-945-chunk-000042
 ~~~
 
-- `jobGroupId` để gộp 200 kết quả nếu thuật toán aggregator yêu cầu.
-- `chunkRequestId` để định danh mỗi request/reply.
-- `businessIdempotencyKey` cho side effect của từng item/chunk.
+- `jobGroupId` aggregates 200 results if the aggregator algorithm requires it.
+- `chunkRequestId` identifies each individual request/reply.
+- `businessIdempotencyKey` guards each item/chunk's side effects.
 
-Không nhầm khái niệm “tương quan theo nhóm” với “tương quan request–reply”.
+Never confuse “group correlation” with “request–reply correlation.”
 
-### Sequence size có thể không cố định
+### Sequence size may not be fixed
 
-Với streaming, filter, retry hoặc tập dữ liệu chưa xác định trước, số thành viên group có thể không biết. Một aggregator dựa cứng vào `sequenceSize=200` có thể chờ mãi nếu group thật không có đủ phần tử.
+With streaming, filtering, retries, or initially unknown datasets, group membership count may not be known upfront. An aggregator hard-wired to `sequenceSize=200` can wait forever if the actual group has fewer elements.
 
-Chọn **release strategy**, timeout, partial results và recovery theo yêu cầu nghiệp vụ, không mặc định mọi splitter group đều có kích thước biết trước.
+Choose **release strategies**, timeouts, partial-result handling, and recovery based on business needs—never assume every splitter group has an upfront known size.
 
-## 16. Aggregator: correlation đúng nhưng release strategy sai vẫn nguy hiểm
+## 16. Aggregators: right correlation with the wrong release strategy is still dangerous
 
-Một aggregator thường cần:
+An aggregator typically requires:
 
-1. **Correlation strategy** xác định message thuộc group nào.
-2. **Message store** lưu các message trong group.
-3. **Release strategy** quyết định khi nào group đủ điều kiện hoàn thành.
-4. **Group timeout/expiry** để xử lý group còn thiếu.
-5. **Duplicate handling** khi message cùng phần việc được gửi lại.
-6. **Output processing** sau khi group được release.
+1. **Correlation strategy** determining which group a message belongs to.
+2. **Message store** holding in-progress group messages.
+3. **Release strategy** deciding when the group is ready to complete.
+4. **Group timeout/expiry** to handle incomplete groups.
+5. **Duplicate handling** when a message for the same work is redelivered.
+6. **Output processing** once the group releases.
 
-Nếu correlation ID bị đặt thành chỉ một `jobName`:
+If the correlation ID is set to just `jobName`:
 
 ~~~text
 group = "nightly-import"
 ~~~
 
-thì **hai JobExecution chạy đồng thời** có thể bị gom chung. Phải có namespace đủ phân biệt:
+then **two concurrently running `JobExecution`s** can get merged together. Use a sufficiently distinct namespace:
 
 ~~~text
 group = "nightly-import:jobExecution=901:managerStep=945"
 ~~~
 
-Nhưng nếu job restart thành JobExecution khác, nhóm cũ có thể còn tồn tại trong message store; cần chính sách expire/cleanup và phân biệt run mới.
+Even then, if a job restarts as a new `JobExecution`, the old group may still sit in the message store; you need expiry/cleanup policies and run isolation.
 
-### Message store và restart
+### Message stores and restarts
 
-Một aggregator chỉ dùng **in-memory message store** có thể mất các message đang chờ khi JVM chết. Nếu business yêu cầu phục hồi group state qua crash, cần một message store bền vững hoặc thiết kế đối soát/đọc lại rõ ràng, cùng transaction semantics phù hợp.
+An aggregator using only an **in-memory message store** loses waiting messages if the JVM dies. If business requirements demand surviving crashes across group states, use a durable message store or explicit reconciliation/re-read design with matching transaction semantics.
 
-**Gom đủ reply không tự đồng nghĩa writer đúng dữ liệu.** Nếu worker ghi lỗi hoặc có side effect ngoài transaction, cần phản hồi trạng thái và đối soát nghiệp vụ, không chỉ đếm số message.
+**Collecting all replies does not automatically mean writers wrote accurate data.** If workers failed or had non-transactional side effects, inspect execution statuses and reconcile business records rather than merely counting messages.
 
-## 17. Timeout: correlation vẫn đúng nhưng request có thể hết hạn
+## 17. Timeouts: correlation stays valid while the request may expire
 
-Giả sử manager gửi `C42` và chờ 20 giây. Worker bị chậm vì DB, sau 30 giây mới trả reply:
+Suppose the manager sends `C42` and waits 20 seconds. A worker is slowed by the DB and replies after 30 seconds:
 
 ~~~text
 T+00s  Request C42
-T+20s  Manager timeout, không còn caller chờ
-T+30s  Reply C42 đến
+T+20s  Manager timeout, no caller waiting anymore
+T+30s  Reply C42 arrives
 ~~~
 
-Reply vẫn **đúng correlation** nhưng có thể không còn một request active để ghép. Hệ thống phải có chính sách:
+The reply still has the **right correlation**, yet there may no longer be an active request waiting to pair with it. The system needs policies to:
 
-- Ghi nhận reply muộn vào log và metric.
-- Kiểm tra metadata nếu worker có thể đã commit.
-- Không ghép reply C42 sang request C43.
-- Không tự động tạo side effect mới chỉ vì reply không đến trước timeout.
-- Có cách xử lý trạng thái “đã commit nhưng chưa được xác nhận” an toàn.
+- Record late replies in logs and metrics.
+- Check metadata in case the worker already committed.
+- Never pair reply `C42` with request `C43`.
+- Never automatically trigger new side effects simply because a reply missed the timeout.
+- Safely handle the “committed but unconfirmed” state.
 
-### Timeout không phải hủy transaction
+### Timeout does not cancel a transaction
 
-Một request timeout ở manager **không đảm bảo** worker đã dừng. Trong hệ thống phân tán, caller ngừng chờ và worker tiếp tục chạy là trạng thái bình thường có thể xảy ra. Nếu gửi lại phần việc mà không kiểm tra worker cũ, có thể xuất hiện **hai worker xử lý cùng logical work**.
+A manager request timeout **does not guarantee** the worker stopped. In distributed systems, a caller giving up while a worker keeps running is a normal failure mode. Re-dispatching the work without checking the prior worker can result in **two workers processing the same logical work**.
 
-Correlation ID giúp phát hiện các thông điệp thuộc cùng phần việc, nhưng logic **ownership, fencing, idempotency và JobRepository status** mới là công cụ xử lý sự cố thực.
+Correlation IDs help identify messages belonging to the same work unit, while **ownership, fencing, idempotency, and `JobRepository` status** are the real incident-handling tools.
 
-## 18. Duplicate reply và duplicate request
+## 18. Duplicate replies and duplicate requests
 
-Không chỉ request có thể được giao lại; reply cũng có thể bị nhận lại do retry/offset/ack.
+Not only can requests be redelivered; replies can also be received multiple times due to retries/offsets/acks.
 
-### Ví dụ trường hợp
+### Example scenario
 
 ~~~text
 Manager outstanding: C42
-Worker đã xử lý C42, gửi Reply C42
-Manager nhận Reply C42 và đánh dấu xong
-Broker hoặc adapter giao lại Reply C42
+Worker processed C42, sent Reply C42
+Manager receives Reply C42 and marks done
+Broker or adapter redelivers Reply C42
 ~~~
 
-Nếu manager coi mỗi reply là một kết quả mới và tăng `completedCount` lần hai, aggregator có thể release sai group. Cần nhận diện reply trùng bằng **request identity + trạng thái đã xử lý**, tùy hợp đồng framework.
+If the manager treats every reply as a brand-new result and increments `completedCount` twice, an aggregator can release a group prematurely. Identify duplicate replies using **request identity + already-processed state**, per framework contract.
 
-### State machine logic
+### Logical state machine
 
 ~~~mermaid
 flowchart TD
     A["Request C42: SENT"] --> B["WAITING_REPLY"]
-    B -->|Reply hợp lệ lần đầu| C["COMPLETED"]
+    B -->|First valid reply| C["COMPLETED"]
     B -->|Timeout| D["UNKNOWN / RECONCILE"]
-    D -->|Metadata xác nhận hoàn thành| C
-    D -->|Cần thực thi lại an toàn| E["RETRY_PENDING"]
+    D -->|Metadata confirms completion| C
+    D -->|Safe to re-execute| E["RETRY_PENDING"]
     E --> B
     C -->|Duplicate reply| F["IGNORE + AUDIT"]
     F --> C
 ~~~
 
-Đây là mô hình ứng dụng để suy luận, **không phải state machine nội bộ chuẩn của Spring Batch Integration**. Hệ thống thật phải theo giao thức và metadata cụ thể của framework.
+This is an application model for reasoning, **not the exact internal state machine of Spring Batch Integration**. Real systems must follow the framework's specific protocol and metadata.
 
-Không dùng correlation ID một mình làm bằng chứng rằng request đã thành công; nó chỉ định danh phần việc. Cần kiểm tra response status và kết quả execution.
+Never use correlation ID alone as proof that a request succeeded; it only identifies the work unit. Always check response status and execution outcomes.
 
-## 19. Restart: khi JobExecutionId thay đổi
+## 19. Restarts: when JobExecutionId changes
 
-Một điểm dễ bị bỏ qua là **JobInstance** và **JobExecution** không cùng vòng đời.
+An easily overlooked detail is that **`JobInstance`** and **`JobExecution`** do not share the same lifecycle.
 
-Ví dụ:
+Example:
 
 ~~~text
-JobInstance "daily-close" với businessDate=2026-11-25
+JobInstance "daily-close" with businessDate=2026-11-25
     JobExecution 901: FAILED
-    JobExecution 907: restart cùng JobInstance
+    JobExecution 907: restart same JobInstance
 ~~~
 
-Nếu correlation ID dùng `jobExecutionId` làm namespace, request cũ thuộc 901 và request mới thuộc 907, giúp tránh nhầm reply giữa hai execution. Nhưng nghiệp vụ của 907 có thể cần **xử lý lại dữ liệu mà 901 đã ghi một phần**.
+If correlation IDs namespace by `jobExecutionId`, old requests belong to 901 and new ones to 907, preventing cross-execution reply mix-ups. Yet 907's business logic may still need to **reprocess data that 901 partially wrote**.
 
-Vì vậy:
+Therefore:
 
-- Correlation protocol có thể mới theo JobExecution.
-- Partition/chunk identity cần được xác định theo hợp đồng restart.
-- Idempotency key phải bảo vệ side effect nghiệp vụ qua các execution.
-- Reader/checkpoint có thể thay đổi nhóm item đi trong một chunk sau rollback/restart.
-- Reply từ execution cũ có thể tới muộn sau khi execution mới đã bắt đầu.
-- Không tự đổi window/range input của cùng công việc logic khi restart nếu checkpoint còn phụ thuộc nó.
+- Protocol correlation may be fresh per `JobExecution`.
+- Partition/chunk identity must follow the restart contract.
+- Idempotency keys must protect business side effects across executions.
+- Readers/checkpoints may regroup items into different chunks after a rollback/restart.
+- Replies from an older execution may arrive late after a new execution starts.
+- Never alter the input window/range of the same logical work on restart while checkpoints depend on it.
 
-### Tránh “ID đúng nhưng dữ liệu khác”
+### Avoiding “same ID, different data”
 
-Nếu correlation dựa `chunkSequence=42` và sau restart chunk 42 chứa **tập item khác**, dùng nó để dedupe sẽ bỏ mất dữ liệu. Định danh chỉ có ý nghĩa nếu cả hai phía thống nhất **nó định danh cái gì**.
+If correlation relies on `chunkSequence=42` and after a restart chunk 42 contains **a different set of items**, using it for deduplication will drop data. An identifier is meaningful only if both sides agree on **what it identifies**.
 
-**Thực hành tốt:** phục hồi ở cấp metadata/StepExecution của Spring Batch và idempotency theo business key; dùng correlation ID để điều tra và liên kết hội thoại, không dùng làm toàn bộ cơ chế restart.
+**Best practice:** recover at Spring Batch's metadata/`StepExecution` level with business-key idempotency; use correlation IDs for investigation and conversation linking, not as the entire restart mechanism.
 
-## 20. Lưu trạng thái chống lặp ở database
+## 20. Persisting deduplication state in a database
 
-Giả sử một chunk chứa nhiều thao tác ghi. Nếu các thao tác cần lặp lại an toàn xuyên job restart, có thể tạo ledger theo **business event ID**, thay vì dedupe theo message ID.
+Suppose a chunk contains multiple write operations. If operations must be safely repeatable across job restarts, maintain a ledger keyed by **business event ID** rather than deduplicating by message ID.
 
 ~~~sql
 CREATE TABLE applied_business_event (
@@ -687,29 +687,29 @@ CREATE TABLE applied_business_event (
 );
 ~~~
 
-Khi worker xử lý event:
+When a worker processes an event:
 
-1. Xác định `event_id` duy nhất theo nguồn nghiệp vụ.
-2. Kiểm tra hoặc cố ghi `event_id` vào ledger theo transaction an toàn.
-3. Nếu event đã có, xác nhận payload hash khớp; nếu khác là conflict.
-4. Nếu chưa có, thực hiện update/insert nghiệp vụ trong **cùng transaction** với ledger.
-5. Commit cả hai cùng nhau hoặc rollback cả hai.
+1. Determine the unique `event_id` from the business source.
+2. Check or attempt to insert `event_id` into the ledger in a safe transaction.
+3. If the event already exists, verify `payload_hash` matches; if different, treat as conflict.
+4. If absent, execute business updates/inserts in the **same transaction** as the ledger insert.
+5. Commit both together or roll back both.
 
-### Vì sao chỉ `SELECT` rồi `INSERT` là chưa đủ?
+### Why `SELECT` followed by `INSERT` is not enough
 
-Hai worker có thể cùng thấy chưa có event rồi cùng insert. Cần **unique constraint** và cách xử lý xung đột trong transaction, không dựa vào kiểm tra read-before-write không khóa.
+Two workers can both see no row and both try to insert. Use a **unique constraint** and transactional conflict handling instead of unlocked read-before-write checks.
 
-### Với API ngoài
+### For external APIs
 
-Nếu worker gửi payment/email/HTTP, ledger DB nội bộ **không tự atomically commit** với dịch vụ ngoài. Có thể cần idempotency key do API hỗ trợ, transactional outbox, inbox, retry có giới hạn và quy trình đối soát.
+If a worker triggers payments/emails/HTTP calls, an internal DB ledger **does not atomically commit** with the external service. You may need API-supported idempotency keys, a transactional outbox, an inbox, bounded retries, and reconciliation jobs.
 
-Correlation ID của chunk vẫn hữu ích trong log, nhưng side effect cần được bảo vệ ở cấp nghiệp vụ.
+Chunk correlation IDs remain valuable in logs, while side effects must be guarded at the business layer.
 
-## 21. Logging và tracing: correlation phải đi qua nhiều process
+## 21. Logging and tracing: correlation must cross process boundaries
 
-Một log chỉ có dòng `worker processed chunk` rất khó điều tra khi có hàng nghìn worker messages. Cần liên kết **manager → broker → worker → reply**.
+A log line reading only `worker processed chunk` is nearly impossible to debug across thousands of worker messages. You must link **manager → broker → worker → reply**.
 
-Một mẫu log dạng key-value:
+Example key-value log pattern:
 
 ~~~text
 service=batch-manager
@@ -722,7 +722,7 @@ worker=unassigned
 status=SENT
 ~~~
 
-Worker khi nhận:
+When the worker receives it:
 
 ~~~text
 service=batch-worker
@@ -733,7 +733,7 @@ chunkStatus=PROCESSING
 elapsedMs=154
 ~~~
 
-Manager nhận reply:
+When the manager receives the reply:
 
 ~~~text
 service=batch-manager
@@ -744,86 +744,86 @@ status=COMPLETED
 elapsedMs=297
 ~~~
 
-Dữ liệu giả định. Nếu `traceparent`/tracing context được truyền qua messaging, có thể liên kết các span với cùng trace. Nhưng trace/span ID không nên dùng thay cho business key hoặc idempotency key.
+Illustrative data. If `traceparent`/tracing context propagates over messaging, spans link under the same trace. Still, trace/span IDs must not replace business keys or idempotency keys.
 
-### Cardinality và bảo mật
+### Cardinality and security
 
-- Correlation ID thường có số giá trị rất lớn. **Không** đưa từng ID làm label của Prometheus histogram/counter.
-- Nên dùng correlation ID trong **structured logs hoặc tracing**, với retention và sampling phù hợp.
-- Không đưa tài khoản, email, token, password hoặc dữ liệu nhạy cảm dạng thô vào correlation header.
-- Giới hạn chiều dài và charset của header, đặc biệt khi đi qua nhiều broker/middleware.
-- Mỗi service cần tuân thủ xác thực/ủy quyền cho message; correlation ID **không phải chứng chỉ tin cậy**.
+- Correlation IDs typically have huge cardinality. **Never** put individual IDs as Prometheus histogram/counter labels.
+- Put correlation IDs in **structured logs or distributed traces** with appropriate retention and sampling.
+- Never place account numbers, emails, tokens, passwords, or raw sensitive data inside correlation headers.
+- Bound header length and character set, especially across multiple brokers/middleware.
+- Every service must enforce message authentication/authorization; a correlation ID is **not a trust credential**.
 
-## 22. Metric cần đo khi số chunk/worker tăng
+## 22. Metrics to track as chunks and workers scale
 
-Correlation hữu ích cho quan sát chi tiết, nhưng metric tổng hợp cần tránh cardinality quá cao.
+Correlation aids detailed debugging, whereas aggregated metrics must avoid excessive cardinality.
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `requests_sent_total` | Số yêu cầu đã phát |
-| `replies_received_total` | Số reply nhận được, kể cả duplicate nếu định nghĩa vậy |
-| `replies_matched_total` | Reply ghép thành công với request active |
-| `orphan_replies_total` | Reply không tìm được request active |
-| `duplicate_replies_total` | Reply trùng phần việc đã hoàn tất |
-| `request_timeout_total` | Request vượt thời gian chờ |
-| `inflight_requests` | Số request chưa có kết quả xác định |
-| `request_to_reply_latency` | Thời gian từ gửi tới reply |
-| `broker_queue_age` | Thời gian message nằm chờ |
-| `worker_processing_latency` | Thời gian xử lý worker |
-| `business_dedupe_total` | Số side effect bị ngăn lặp bằng idempotency |
-| `reconciliation_failures_total` | Số lần đối soát sai dữ liệu |
+| `requests_sent_total` | Requests emitted |
+| `replies_received_total` | Replies received, including duplicates if defined that way |
+| `replies_matched_total` | Replies successfully matched to active requests |
+| `orphan_replies_total` | Replies with no matching active request |
+| `duplicate_replies_total` | Duplicate replies for already-completed work |
+| `request_timeout_total` | Requests exceeding wait timeout |
+| `inflight_requests` | Requests without a resolved outcome |
+| `request_to_reply_latency` | Time from send to reply |
+| `broker_queue_age` | Time messages wait in queue |
+| `worker_processing_latency` | Worker processing time |
+| `business_dedupe_total` | Duplicate side effects prevented by idempotency |
+| `reconciliation_failures_total` | Data reconciliation mismatches |
 
-**Phải định nghĩa cách tính.** `replies_received_total` có thể lớn hơn `requests_sent_total` do reply trùng hoặc phạm vi cửa sổ đo; không được suy diễn là job có nhiều phần việc hơn. Kết quả cuối vẫn cần xem `readCount`, `writeCount`, rollback/skip, DB metrics và độ đúng dữ liệu.
+**Define exact semantics.** `replies_received_total` can exceed `requests_sent_total` due to duplicates or measurement windows; never infer the job gained extra work. Final validation still depends on `readCount`, `writeCount`, rollback/skip counts, DB metrics, and data correctness.
 
-### Công thức capacity đơn giản
+### Simple capacity formula
 
-Nếu manager phát 5.000 requests/s nhưng worker chỉ hoàn thành 4.000 requests/s, backlog có thể tăng khoảng 1.000 requests/s trong một hệ thống có queue trung gian và tốc độ ổn định. Tăng correlation fields không làm hệ thống xử lý nhanh hơn; nó giúp **nhìn thấy** phần việc đang nằm ở đâu.
+If the manager emits 5,000 requests/s while workers finish 4,000 requests/s, backlog grows by roughly 1,000 requests/s in a system with an intermediate queue at steady rates. Adding correlation fields does not speed up processing; it lets you **see** where work is sitting.
 
-Khi số inflight tăng, cần giới hạn concurrency, broker capacity, connection pool và timeout; đừng tạo vô hạn request chỉ vì manager đọc nhanh.
+As in-flight counts climb, cap concurrency, broker capacity, connection pools, and timeouts—never generate unbounded requests merely because the manager reads fast.
 
-## 23. Lỗi header mapper: correlation biến mất qua broker
+## 23. Header mapper bugs: correlation vanishes across the broker
 
-Một trong những lỗi thực tế khó phát hiện là header tồn tại trong message nội bộ của manager, nhưng sau khi chuyển qua broker thì worker không còn thấy.
+One of the hardest production issues to spot is a header present in the manager's internal message that disappears before reaching the worker after crossing a broker.
 
-Ví dụ:
+Example:
 
 ~~~text
 Manager Spring Message:
     batchLogicalCorrelationId = C42
 
 Outbound mapper:
-    chỉ copy một số header được cho phép
+    only copies certain allowlisted headers
 
 Broker message:
-    không có batchLogicalCorrelationId
+    lacks batchLogicalCorrelationId
 
 Worker:
     correlation missing
 ~~~
 
-Nguyên nhân có thể gồm:
+Possible causes include:
 
-- Header mapper không cho phép custom header.
-- Message converter không hỗ trợ kiểu dữ liệu của giá trị.
-- Cấu hình producer/consumer dùng tên header khác nhau.
-- Gateway thay/loại bỏ một số header protocol cho request–reply.
-- Payload transform tạo message mới nhưng không copy metadata cần thiết.
-- Adapter qua nhiều giao thức làm đổi encoding từ String sang bytes.
-- Tên header bị chuẩn hóa theo quy tắc của broker/mapper.
-- Một message retry được tạo mới nhưng code quên đính lại application headers.
+- Header mapper does not allowlist custom headers.
+- Message converter does not support the value's data type.
+- Producer and consumer configurations use different header names.
+- Gateway replaces or strips certain protocol headers for request–reply.
+- Payload transformer constructs a fresh message without copying required metadata.
+- Multi-protocol bridges alter encoding from `String` to raw bytes.
+- Header names get normalized by broker/mapper rules.
+- A retried message is newly built and forgets to reattach application headers.
 
-### Hướng khắc phục
+### Remediation steps
 
-1. Định nghĩa **header contract** theo từng transport.
-2. Dùng kiểu giá trị đơn giản và encoding được hỗ trợ.
-3. Kiểm tra chiều outbound→broker→inbound bằng integration test.
-4. Tránh chuyển nguyên các header **nội bộ không serialize được** qua wire.
-5. Log sự thiếu header tại boundary, không âm thầm tự tạo một correlation ID mới rồi coi request cũ như request mới.
-6. Tách logic correlation mà framework tạo khỏi custom correlation phục vụ audit.
+1. Define an explicit **header contract** per transport.
+2. Use simple value types and supported encodings.
+3. Verify outbound → broker → inbound with integration tests.
+4. Avoid shipping **non-serializable internal** headers over the wire.
+5. Log missing headers at boundaries rather than silently minting a new correlation ID and treating an old request as new.
+6. Keep framework-managed correlation separate from custom audit correlation.
 
-## 24. Ví dụ Java: ghép reply bằng application correlation trong test
+## 24. Java example: matching replies via application correlation in tests
 
-Đoạn mã sau minh họa một **reply do ứng dụng tự xây**, không can thiệp response nội bộ của Spring Batch Integration. Nó cho thấy cách giữ application correlation khi tạo reply message.
+The snippet below illustrates an **application-built reply**, without interfering with Spring Batch Integration's internal responses. It shows how to preserve application correlation when constructing a reply message.
 
 ~~~java
 import org.springframework.messaging.Message;
@@ -853,9 +853,9 @@ public final class ReplyFactory {
 }
 ~~~
 
-**Không làm điều này thay cho framework remote chunking reply handler.** Nếu framework đang xử lý request/reply, hãy giữ nguyên hợp đồng response và chỉ thêm instrumentation/headers bằng cơ chế được hỗ trợ. Mã trên là ví dụ application-level request–reply để hiểu cách sử dụng header.
+**Do not substitute this for the framework's remote chunking reply handler.** When the framework handles request/reply, keep its response contract intact and only attach instrumentation/headers via supported mechanisms. The code above is an application-level request–reply example demonstrating header propagation.
 
-### Test với hai reply đảo thứ tự
+### Test with two out-of-order replies
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -887,7 +887,7 @@ class ReplyFactoryTest {
         Message<String> replyA = ReplyFactory.reply(
                 requestA, "result-A");
 
-        // Reply B đến trước Reply A vẫn nhận dạng đúng.
+        // Reply B arriving before Reply A is still identified properly.
         assertEquals(
                 "request-B",
                 replyB.getHeaders().get(
@@ -900,70 +900,70 @@ class ReplyFactoryTest {
 }
 ~~~
 
-Test JUnit 5 này kiểm tra **tính bảo toàn application header trong bộ nhớ**. Nó **không** kiểm tra broker, gateway protocol hoặc transaction side effect. Cần integration test thực mới chứng minh message converter và adapter hoạt động đúng.
+This JUnit 5 test verifies **in-memory application header preservation**. It does **not** test brokers, gateway protocols, or transactional side effects. Real integration tests are needed to prove message converters and adapters behave properly.
 
-## 25. Kiểm thử request/reply qua middleware thật
+## 25. Testing request/reply across real middleware
 
-Một kế hoạch kiểm thử có giá trị nên có các nhóm sau:
+A worthwhile test plan covers these groups:
 
 ### 25.1. Round-trip header mapping
 
-- Manager gửi request có application header C42.
-- Kiểm tra broker lưu property/header mong đợi.
-- Worker nhận request và đọc lại C42 đúng kiểu/encoding.
-- Worker trả reply và manager đọc lại correlation theo contract.
-- Kiểm tra `replyChannel`/broker reply destination do gateway sử dụng không bị ghi đè sai.
+- Manager sends a request carrying application header `C42`.
+- Verify the broker stores the expected property/header.
+- Worker receives the request and reads `C42` with the right type/encoding.
+- Worker sends a reply and manager reads correlation back per contract.
+- Verify `replyChannel`/broker reply destination used by the gateway is not overwritten improperly.
 
-### 25.2. Concurrency và reply đảo thứ tự
+### 25.2. Concurrency and out-of-order replies
 
-- Gửi ít nhất 100 request có correlation khác nhau.
-- Dùng hai hoặc nhiều worker tạo delay ngẫu nhiên.
-- Kiểm tra mỗi response ghép đúng request.
-- Không group reply theo `jobName` hoặc `stepName` đơn lẻ.
-- Không suy ra thứ tự commit từ reply arrival.
+- Send at least 100 requests with distinct correlations.
+- Use two or more workers with randomized delays.
+- Verify every response matches its exact request.
+- Do not group replies solely by `jobName` or `stepName`.
+- Never infer commit order from reply arrival order.
 
-### 25.3. Lỗi và redelivery
+### 25.3. Failures and redelivery
 
-| Tình huống | Kết quả kỳ vọng |
+| Scenario | Expected outcome |
 | --- | --- |
-| Worker chết trước commit | Work chưa commit được chạy lại an toàn |
-| Worker chết sau commit trước reply | Correlation vẫn đúng và side effect không nhân đôi |
-| Reply B đến trước A | B ghép B, A ghép A |
-| Duplicate reply A | Không đánh dấu thêm một work item đã hoàn thành |
-| Request timeout | Không gắn reply đến trễ sang request khác |
-| Retry tạo message mới | Application correlation và business dedupe vẫn được xác định |
-| Job restart | Request cũ không làm sai execution mới; output idempotent |
-| Header custom bị lọc | Phát hiện thiếu header, không im lặng coi như hợp lệ |
-| Manager/worker khác phiên bản | Converter và protocol vẫn tương thích hoặc fail rõ |
-| Broker queue backlog tăng | Có giới hạn inflight và metric phù hợp |
+| Worker dies before commit | Uncommitted work re-runs safely |
+| Worker dies after commit before reply | Correlation stays accurate and side effects do not double |
+| Reply B arrives before A | B matches B, A matches A |
+| Duplicate reply A | Does not mark another work item completed |
+| Request timeout | Late reply is never matched onto a different request |
+| Retry builds a new message | Application correlation and business deduplication still hold |
+| Job restart | Old requests do not corrupt the new execution; output is idempotent |
+| Custom header stripped | Missing header is detected, never silently treated as valid |
+| Manager/worker version skew | Converters and protocol stay compatible or fail loudly |
+| Broker queue backlog grows | In-flight limits and appropriate metrics respond |
 
-### 25.4. Đối soát nghiệp vụ
+### 25.4. Business reconciliation
 
-Không chỉ kiểm tra số reply. Với cùng dataset và business cutoff:
+Do not check reply counts alone. Using the same dataset and business cutoff:
 
-1. So sánh số business key hợp lệ ở nguồn với đích.
-2. Kiểm tra duplicate/thiếu record.
-3. Kiểm tra checksum hoặc giá trị đầu ra theo business key.
-4. Tạo retry/crash rồi so kết quả với lần chạy không lỗi.
-5. Kiểm tra StepExecution/JobExecution metadata và các trạng thái kết thúc phù hợp.
-6. Kiểm tra side effect ngoài transaction (HTTP/API) bằng idempotency hoặc ledger.
+1. Compare valid business key counts at source vs. destination.
+2. Check for duplicate or missing records.
+3. Verify checksums or output values by business key.
+4. Inject retries/crashes and compare outcomes against a clean run.
+5. Check `StepExecution`/`JobExecution` metadata and terminal statuses.
+6. Verify non-transactional side effects (HTTP/API) via idempotency or ledgers.
 
-## 26. Tình huống thực tế: 20 triệu giao dịch, 16 worker
+## 26. Real-world scenario: 20 million transactions, 16 workers
 
-Một doanh nghiệp chạy job chuẩn hóa **20.000.000 giao dịch** mỗi đêm. Manager đọc dữ liệu nguồn và gửi chunk 500 item cho các worker JVM; processor gọi dịch vụ quy tắc và writer upsert vào DB đích.
+An enterprise runs a nightly job normalizing **20,000,000 transactions**. The manager reads source data and sends 500-item chunks to worker JVMs; processors call a rule service and writers upsert into the target DB.
 
-Số chunk lý tưởng khi không filter/skip và mỗi chunk đủ 500 item:
+Ideal chunk count with no filtering/skipping and full 500-item chunks:
 
 \[
 N_{\mathrm{chunks}}=
-\frac{20.000.000}{500}=40.000
+\frac{20,000,000}{500}=40,000
 \]
 
-Giả sử manager có thể có hàng trăm request đang inflight. Cần ghép **40.000 lượt kết quả logic** với đúng request, dù worker hoàn thành đảo thứ tự.
+Suppose the manager can have hundreds of requests in flight. It must match **40,000 logical outcomes** to their exact requests, even as workers finish out of order.
 
-### Thiết kế định danh
+### Identifier design
 
-Giả sử manager đang ở:
+Suppose the manager is at:
 
 ~~~text
 jobExecutionId=901
@@ -971,7 +971,7 @@ managerStepExecutionId=945
 businessRunKey=2026-11-25-normalization
 ~~~
 
-Một request minh họa:
+An illustrative request:
 
 ~~~json
 {
@@ -983,135 +983,135 @@ Một request minh họa:
     "batchManagerStepExecutionId": 945,
     "batchAttempt": 0
   },
-  "description": "Ví dụ minh họa, không phải protocol wire của Spring Batch"
+  "description": "Illustrative example, not Spring Batch's wire protocol"
 }
 ~~~
 
-Manager/gateway vẫn sử dụng correlation và payload **theo giao thức Spring Batch Integration thực tế**; các custom header trên phục vụ log/audit nếu adapter cho phép.
+Manager/gateway still use correlation and payloads **per the actual Spring Batch Integration protocol**; the custom headers above support logging/auditing when adapters permit them.
 
-### Một sự cố mô phỏng
+### Simulated incident
 
-1. Worker 5 xử lý chunk 42 và commit thành công.
-2. Reply 42 thất lạc vì broker disconnect.
-3. Worker 8 hoàn thành chunk 43 trước; reply 43 tới manager.
-4. Manager không được coi reply 43 là reply 42.
-5. Sau timeout, chunk 42 được kiểm tra metadata và retry/redelivery nếu chính sách yêu cầu.
-6. Writer dùng business transaction ID và unique/upsert đúng ngữ nghĩa để không ghi trùng.
-7. Application correlation C42 nối log của các lượt thử; attempt cho biết vòng gửi lại, không phải khóa của giao dịch nghiệp vụ.
+1. Worker 5 processes chunk 42 and commits successfully.
+2. Reply 42 is lost due to a broker disconnect.
+3. Worker 8 finishes chunk 43 earlier; reply 43 reaches the manager.
+4. Manager must never treat reply 43 as reply 42.
+5. After timeout, chunk 42's metadata is checked and retried/redelivered if policy requires.
+6. Writer uses business transaction IDs and proper unique/upsert semantics to avoid duplicate writes.
+7. Application correlation `C42` ties logs across attempts; attempt indicates retry count, not the business transaction key.
 
-### Benchmark giả định
+### Hypothetical benchmark
 
-| Worker | Throughput output | p95 request–reply latency | Orphan/late replies | Nhận xét |
+| Workers | Output throughput | p95 request–reply latency | Orphan/late replies | Observation |
 | ---: | ---: | ---: | ---: | --- |
-| 1 | 3.000 item/s | 300 ms | Thấp | Baseline |
-| 4 | 9.000 item/s | 430 ms | Thấp | Có ích |
-| 8 | 13.500 item/s | 650 ms | Trung bình | Gần trần DB |
-| 16 | 14.100 item/s | 1.600 ms | Cao | Contention/queue tăng |
-| 24 | 13.800 item/s | 2.400 ms | Cao | Thêm worker phản tác dụng |
+| 1 | 3,000 items/s | 300 ms | Low | Baseline |
+| 4 | 9,000 items/s | 430 ms | Low | Beneficial |
+| 8 | 13,500 items/s | 650 ms | Medium | Approaching DB ceiling |
+| 16 | 14,100 items/s | 1,600 ms | High | Rising contention/queuing |
+| 24 | 13,800 items/s | 2,400 ms | High | Adding workers backfires |
 
-Tất cả số liệu trong bảng là **giả định**. Orphan/late reply có thể phản ánh timeout quá ngắn, network/broker, slow worker hoặc cấu hình gateway; không thể kết luận nguyên nhân chỉ từ một cột metric.
+All figures in the table are **hypothetical**. Orphan/late replies may reflect overly short timeouts, network/broker delays, slow workers, or gateway settings; root cause cannot be deduced from a single metric column alone.
 
-Ở 16 worker, latency tăng trong khi throughput chỉ cải thiện nhẹ so với 8 worker. Correlation/trace giúp phân biệt việc chờ broker với chờ worker/DB, nhưng **không tự tăng throughput**.
+At 16 workers, latency jumps while throughput barely improves over 8 workers. Correlation/tracing helps distinguish waiting on the broker from waiting on workers/DB, yet **does not increase throughput by itself**.
 
-### Quyết định kiến trúc
+### Architectural decision
 
-Nếu processor là nút thắt và DB còn dư, thêm worker có thể phù hợp. Nếu manager reader hoặc DB đích đã đạt trần, cần tối ưu nguồn/đích hoặc xem lại kiến trúc. Với business data có thể chia thành các partition độc lập, remote partitioning có thể giảm nhu cầu manager gửi tất cả item qua broker.
+If the processor is the bottleneck and DB headroom remains, adding workers may help. If the manager reader or target DB is already saturated, optimize source/target or revisit the architecture. When business data splits into independent partitions, remote partitioning can reduce the need for the manager to push every item through the broker.
 
-**Điểm quan trọng:** không chọn số worker dựa trên số reply/s nếu kết quả nghiệp vụ có duplicate hoặc sai sau restart.
+**Key point:** never choose a worker count based on replies/s if business outputs contain duplicates or errors after restarts.
 
-## 27. Những nhầm lẫn thường gặp
+## 27. Common misconceptions
 
-| Nhận định | Cách hiểu đúng |
+| Claim | Accurate understanding |
 | --- | --- |
-| “correlationId chính là messageId.” | Message ID xác định envelope; correlation liên kết conversation/group. |
-| “Mọi chunk trong cùng job có thể dùng cùng correlationId.” | Nếu protocol cần request–reply riêng, dùng cùng ID có thể gây nhầm reply; group ID là mục đích khác. |
-| “JobExecutionId là khóa chống lặp nghiệp vụ.” | Restart có JobExecution mới; dedupe nên dựa business event/work identity thích hợp. |
-| “sequenceNumber quyết định thứ tự DB commit.” | Không. Nó chủ yếu biểu diễn vị trí logic; worker có thể hoàn tất đảo thứ tự. |
-| “Kafka key là correlationId.” | Key định tuyến partition; không tự liên kết request/reply. |
-| “RabbitMQ reply-to và correlation ID là một.” | Reply-to định tuyến reply; correlation ID nhận dạng hội thoại. |
-| “Gateway luôn gửi mọi header qua broker.” | Header mapper/converter có thể loại hoặc chuyển đổi kiểu header. |
-| “Có correlation đúng thì không thể ghi trùng.” | Correlation không thay idempotency/transaction. |
-| “Có đủ số reply thì mọi side effect đúng.” | Cần kiểm tra status và đối soát dữ liệu nghiệp vụ. |
-| “Reply đến trễ có thể khớp request mới nhất.” | Phải ghép theo ID/protocol, không theo thời gian đến. |
-| “Timeout ở manager đã dừng worker.” | Worker có thể còn chạy hoặc đã commit. |
-| “Trace ID có thể dùng làm khóa nghiệp vụ.” | Tracing có vòng đời khác business identity. |
-| “Cứ copy toàn bộ Spring headers lên wire là được.” | Có header nội bộ không serializable hoặc do gateway quản lý. |
-| “Aggregation group ID nên giống request ID của từng chunk.” | Hai mức tương quan có phạm vi khác nhau. |
-| “Log từng correlationId thành metric label sẽ hữu ích.” | Cardinality rất lớn; nên ghi chi tiết vào logs/traces. |
+| “`correlationId` is the same as `messageId`.” | Message ID identifies the envelope; correlation links a conversation/group. |
+| “All chunks in the same job can share one `correlationId`.” | If the protocol needs per-request matching, sharing one ID causes reply mix-ups; group IDs serve a different purpose. |
+| “`JobExecutionId` is the business deduplication key.” | Restarts get a new `JobExecution`; deduplication should use a proper business event/work identity. |
+| “`sequenceNumber` dictates DB commit order.” | No. It primarily denotes logical position; workers can finish out of order. |
+| “Kafka key is the correlation ID.” | Keys route partitions; they do not link requests and replies automatically. |
+| “RabbitMQ reply-to and correlation ID are the same thing.” | Reply-to routes the reply; correlation ID identifies the conversation. |
+| “Gateways always ship every header through the broker.” | Header mappers/converters can filter headers or alter their types. |
+| “Having valid correlation makes duplicate writes impossible.” | Correlation does not replace idempotency/transactions. |
+| “Receiving all replies guarantees all side effects succeeded.” | Check status and reconcile business data. |
+| “A late reply can match the most recent request.” | Replies must match by ID/protocol, never by arrival timestamp. |
+| “A manager timeout stopped the worker.” | The worker may still be running or may already have committed. |
+| “Trace IDs can serve as business keys.” | Tracing has a different lifecycle from business identity. |
+| “Just copy all Spring headers onto the wire.” | Some internal headers are non-serializable or owned by gateways. |
+| “Aggregation group ID should equal each chunk's request ID.” | Two correlation levels have distinct scopes. |
+| “Logging every `correlationId` as a metric label is helpful.” | Cardinality explodes; keep granular IDs in logs/traces. |
 
-## 28. Checklist thiết kế correlation header
+## 28. Correlation header design checklist
 
-- [ ] Đã xác định rõ đây là correlation cho **request–reply** hay **aggregator group**.
-- [ ] Biết thành phần nào sở hữu `correlationId`, `replyChannel`, `sequenceNumber`, `sequenceSize`.
-- [ ] Không tự ghi đè protocol header do Spring Batch Integration/gateway quản lý.
-- [ ] Application correlation ID có namespace đủ duy nhất theo run/step/chunk cần thiết.
-- [ ] Không dùng timestamp hay một JobExecutionId duy nhất làm ID cho mọi request.
-- [ ] Có business idempotency key tách biệt để xử lý retry/restart.
-- [ ] Header value đơn giản, bounded, không chứa dữ liệu nhạy cảm.
-- [ ] Đã kiểm tra header mapper qua transport bằng integration test.
-- [ ] Correlation ID được giữ/có thể truy xuất ở manager, worker và reply boundary.
-- [ ] Reply đến đảo thứ tự vẫn khớp đúng request.
-- [ ] Duplicate/late/orphan reply có policy và metric rõ.
-- [ ] Timeout không được suy luận là worker chắc chắn dừng.
-- [ ] Restart không ghép message cũ sang execution mới.
-- [ ] Nếu dùng aggregator, group key đủ phân biệt các execution và group state có TTL/recovery.
-- [ ] Có giới hạn inflight requests, timeout/retry và backpressure.
-- [ ] Có structured log với correlation, StepExecution, worker và attempt.
-- [ ] Không đưa correlationId động thành high-cardinality metric label.
-- [ ] Đã thử worker crash sau commit, reply mất, redelivery, duplicate và broker reconnect.
-- [ ] Có đối soát business key/side effect sau lỗi.
-- [ ] Chỉ tăng worker khi throughput cùng correctness và khả năng vận hành được xác minh.
+- [ ] Clearly identified whether correlation is for **request–reply** or an **aggregator group**.
+- [ ] Know which component owns `correlationId`, `replyChannel`, `sequenceNumber`, and `sequenceSize`.
+- [ ] Do not overwrite protocol headers managed by Spring Batch Integration/gateways.
+- [ ] Application correlation IDs have a sufficiently unique namespace per run/step/chunk as needed.
+- [ ] Do not use timestamps or a single `JobExecutionId` as the ID for every request.
+- [ ] Have a separate business idempotency key for handling retries/restarts.
+- [ ] Header values are simple, bounded, and contain no sensitive data.
+- [ ] Header mappers verified end-to-end across transport with integration tests.
+- [ ] Correlation IDs preserved/accessible across manager, worker, and reply boundaries.
+- [ ] Out-of-order replies still match their exact requests.
+- [ ] Duplicate/late/orphan replies have clear policies and metrics.
+- [ ] Timeouts are never assumed to mean workers definitely stopped.
+- [ ] Restarts do not route old messages into new executions.
+- [ ] If using an aggregator, group keys isolate executions and group state has TTL/recovery.
+- [ ] In-flight requests, timeouts/retries, and backpressure are bounded.
+- [ ] Structured logs include correlation, `StepExecution`, worker, and attempt.
+- [ ] Dynamic `correlationId`s are not exposed as high-cardinality metric labels.
+- [ ] Tested worker crash after commit, lost reply, redelivery, duplicates, and broker reconnect.
+- [ ] Business key/side-effect reconciliation runs after failures.
+- [ ] Scale workers only after throughput, correctness, and operability are verified.
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-check questions
 
-**1. Vì sao `correlationId` và `MessageHeaders.ID` không nên coi là một?**
+**1. Why should `correlationId` and `MessageHeaders.ID` not be treated as the same thing?**
 
-Vì message ID thường là danh tính envelope; một request có thể được dựng/gửi lại với envelope khác. Correlation định nghĩa quan hệ giữa request, reply hoặc group và cần hợp đồng ổn định theo mục đích đó.
+Because message ID is typically an envelope identity; a request can be rebuilt/resent in a new envelope. Correlation defines the relationship between a request, reply, or group and needs a stable contract for that purpose.
 
-**2. Nếu manager gửi chunk A rồi B nhưng reply B về trước, điều gì phải xảy ra?**
+**2. If the manager sends chunk A then B, and reply B arrives first, what must happen?**
 
-Reply B phải được ghép đúng request B; A vẫn còn outstanding cho đến khi có kết quả hoặc timeout/reconciliation. Không gán reply dựa trên thứ tự nhận.
+Reply B must match request B; A remains outstanding until its result arrives or timeout/reconciliation resolves it. Never assign replies by arrival order.
 
-**3. Một job có 10.000 chunk, có nên dùng cùng `jobExecutionId` làm correlation ID của mọi chunk không?**
+**3. A job has 10,000 chunks; should the same `jobExecutionId` be used as the correlation ID for every chunk?**
 
-Không nếu cần phân biệt request/reply từng chunk. `jobExecutionId` có thể là một phần namespace, nhưng cần thêm step/chunk request identity riêng.
+No, if per-chunk request/reply matching is needed. `jobExecutionId` can be part of a namespace, paired with a distinct step/chunk request identity.
 
-**4. `sequenceNumber` và `sequenceSize` có ý nghĩa gì?**
+**4. What do `sequenceNumber` and `sequenceSize` mean?**
 
-Chúng có thể mô tả vị trí và kích thước một group để splitter/aggregator quản lý. Chúng không tự bảo đảm worker commit theo thứ tự.
+They can describe position and size within a group for splitters/aggregators to manage. They do not guarantee workers commit in sequence.
 
-**5. Vì sao Kafka key không thay thế correlation header?**
+**5. Why does a Kafka key not replace a correlation header?**
 
-Kafka key thường phục vụ định tuyến/partitioning. Request–reply cần một ID để ghép response với request, cùng reply topic/protocol phù hợp.
+Kafka keys primarily handle partition routing. Request–reply needs an ID pairing responses to requests along with an appropriate reply topic/protocol.
 
-**6. Sau khi worker commit thành công nhưng reply mất, chỉ có correlation ID có chống ghi trùng được không?**
+**6. After a worker commits successfully but loses its reply, can correlation ID alone prevent duplicate writes?**
 
-Không. Cần idempotent writer, unique constraint/ledger hoặc idempotency ở API và kiểm tra trạng thái execution.
+No. You need idempotent writers, unique constraints/ledgers, or API idempotency plus execution status checks.
 
-**7. Vì sao application header có thể biến mất giữa manager và worker?**
+**7. Why might an application header disappear between manager and worker?**
 
-Header mapper/converter có thể lọc header, đổi kiểu hoặc không serialize header đó; cần round-trip test với broker thật.
+Header mappers/converters may filter it, alter its type, or fail to serialize it; round-trip tests with a real broker are required.
 
-**8. Nếu gateway tự quản lý `correlationId`, ứng dụng muốn có ID để trace log nên làm gì?**
+**8. If the gateway manages `correlationId` itself, what should the app do to get an ID for log tracing?**
 
-Dùng một custom header riêng như `batchLogicalCorrelationId` và xác nhận adapter truyền nó. Không ghi đè protocol correlation mà chưa hiểu giao thức.
+Use a separate custom header such as `batchLogicalCorrelationId` and confirm adapters propagate it. Do not overwrite protocol correlation without understanding the protocol.
 
-**9. Khi job restart thành JobExecution mới, có thể dùng correlation cũ làm idempotency key không?**
+**9. When a job restarts as a new `JobExecution`, can old correlation IDs serve as idempotency keys?**
 
-Không mặc định. Cùng dữ liệu có thể được xử lý lại trong execution khác; idempotency phải dựa trên business operation identity đủ ổn định và được lưu bền vững.
+Not by default. The same data can be reprocessed in a different execution; idempotency must rely on a stable, durably persisted business operation identity.
 
-**10. Aggregator đã nhận đủ số reply có bảo đảm dữ liệu đúng không?**
+**10. Does an aggregator receiving all expected replies guarantee the data is accurate?**
 
-Không. Còn cần kiểm tra response status, transaction, retry/skip, business key và side effect ngoài DB.
+No. You still must inspect response statuses, transactions, retries/skips, business keys, and non-DB side effects.
 
-**11. Vì sao không đưa mỗi correlation ID làm label metric?**
+**11. Why not expose each correlation ID as a metric label?**
 
-Vì số giá trị có thể bằng số message/chunk, tạo high cardinality rất lớn. Nên dùng logs/traces cho ID chi tiết, metric tổng hợp cho latency/counters.
+Because cardinality can match the total message/chunk count, causing massive label explosion. Keep detailed IDs in logs/traces and use aggregated metrics for latency and counters.
 
-**12. Trong remote partitioning, `StepExecutionId` có vai trò gì khác remote chunking?**
+**12. In remote partitioning, how does `StepExecutionId`'s role differ from remote chunking?**
 
-Worker remote partitioning thường truy xuất và thực thi một StepExecution được manager tạo sẵn; remote chunking thường truyền các chunk mà manager đã đọc. Vì vậy không nên giả định mỗi chunk có một worker StepExecution riêng kiểu partition.
+Remote partitioning workers typically retrieve and execute a pre-created `StepExecution` from the manager; remote chunking ships chunks read by the manager. Thus, do not assume every chunk has a partitioned worker `StepExecution`.
 
 ---
 
-**Ghi nhớ:** **Correlation header là cơ chế liên kết message**, không phải cơ chế đảm bảo exactly-once hoặc thứ tự xử lý. Trong Spring Batch Integration, phải phân biệt correlation của gateway/request–reply với group của splitter/aggregator; phân biệt chúng với JobExecution, StepExecution, message ID, trace ID và idempotency key. Thiết kế tốt giữ protocol header đúng chủ sở hữu, truyền application header nhất quán qua middleware, xử lý reply đảo thứ tự/đến trễ và bảo vệ dữ liệu bằng transaction, checkpoint, idempotency và đối soát sau restart. Mục tiêu là **scale worker mà không ghép nhầm phần việc và không làm sai dữ liệu**.
+**Takeaway:** **Correlation headers are a message-linking mechanism**, not an exactly-once or ordering guarantee. In Spring Batch Integration, distinguish gateway/request–reply correlation from splitter/aggregator groups, and separate both from `JobExecution`, `StepExecution`, message IDs, trace IDs, and idempotency keys. Good design leaves protocol headers with their owners, propagates application headers consistently across middleware, handles out-of-order/late replies, and protects data with transactions, checkpoints, idempotency, and post-restart reconciliation. The goal is **scaling workers without mis-matching work or corrupting data**.

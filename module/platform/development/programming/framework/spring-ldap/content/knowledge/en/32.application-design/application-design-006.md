@@ -1,60 +1,60 @@
-# Kiểm soát cache dữ liệu thư mục và thời gian hết hạn
+# Controlling Directory Data Caching and Expiration
 
-## 1. Vì sao cache LDAP phải là quyết định thiết kế ứng dụng?
+## 1. Why Must LDAP Caching Be an Application Design Decision?
 
-Một ứng dụng dùng **Spring LDAP** thường tra cứu cùng tài khoản nhiều lần: lấy tên hiển thị để dựng giao diện, đọc email công việc, xác định phòng ban, kiểm tra nhóm hoặc tìm DN của một entry. Đọc trực tiếp từ directory cho mọi request tạo độ trễ mạng, tiêu thụ connection của **ContextSource**, tăng tải LDAP server và khiến ứng dụng nhạy cảm với các đợt chậm kết nối.
+An application using **Spring LDAP** often looks up the same account repeatedly: fetching a display name to render the UI, reading a work email, resolving a department, checking groups, or locating an entry's DN. Reading directly from the directory on every request introduces network latency, consumes **ContextSource** connections, increases load on the LDAP server, and makes the application sensitive to connection slowdowns.
 
-Cache giúp giảm số lần truy vấn nhưng tạo ra một nguồn dữ liệu **có thể cũ hơn directory**. Ví dụ:
+Caching reduces query volume, yet introduces a data source **that can lag behind the directory**. For example:
 
-1. Lúc 09:00, ứng dụng cache nhóm LDAP của nhân viên Lan với TTL 5 phút.
-2. Lúc 09:01, quản trị viên xóa Lan khỏi nhóm được phép truy cập tài liệu mật.
-3. Lúc 09:03, API vẫn đọc group membership từ cache.
-4. Nếu API dùng kết quả cũ để cấp quyền, Lan có thể tiếp tục truy cập dù đã bị thu hồi quyền trên directory.
+1. At 09:00, the application caches employee Lan's LDAP groups with a 5-minute TTL.
+2. At 09:01, an administrator removes Lan from the group permitted to access confidential documents.
+3. At 09:03, the API still reads group membership from the cache.
+4. If the API uses the stale result to authorize access, Lan can continue accessing resources despite being revoked in the directory.
 
-TTL 5 phút có thể chấp nhận được với **tên hiển thị**, nhưng thường không đáp ứng yêu cầu **thu hồi quyền ngay lập tức**. Vì vậy câu hỏi không chỉ là *“bật cache ở đâu?”* mà là *“dữ liệu nào được cache, cũ tối đa bao lâu, ai được dùng kết quả cũ và khi nào phải đọc LDAP?”*
+A 5-minute TTL may be acceptable for a **display name**, yet typically fails requirements for **immediate permission revocation**. Thus the question is not simply *"where do we turn caching on?"* but *"which data may be cached, how stale can it get, who may use stale data, and when must we read LDAP directly?"*
 
-Trong chương **Thiết kế ứng dụng**, chúng ta xây ranh giới giữa **domain/application service** và LDAP adapter, quy định tính tươi mới theo loại dữ liệu, dùng **LdapTemplate** cùng Caffeine cho cache có TTL, xử lý invalidation, outage, multi-instance và kiểm thử. Kiến thức này cũng áp dụng nếu đổi sang **LdapClient** hoặc Spring LDAP ODM: công nghệ truy vấn có thể thay đổi, còn hợp đồng về độ tươi mới và an toàn phải được giữ.
+In the **Application Design** chapter, we build the boundary between the **domain/application service** and the LDAP adapter, define freshness policies by data category, use **LdapTemplate** alongside Caffeine for TTL-bounded caching, and handle invalidation, outages, multi-instance setups, and testing. These principles also apply if you switch to **LdapClient** or Spring LDAP ODM: the query technology can change while the freshness and safety contract remains intact.
 
-## 2. Các khái niệm cần phân biệt
+## 2. Key Concepts to Distinguish
 
-| Thuật ngữ | Ý nghĩa | Hệ quả thiết kế |
+| Term | Meaning | Design Consequence |
 | --- | --- | --- |
-| **Cache hit** | Có kết quả trong cache còn hiệu lực | Không phải gọi LDAP cho request đó |
-| **Cache miss** | Không có kết quả hoặc đã hết hạn | Phải đọc nguồn dữ liệu theo chính sách |
-| **TTL (Time To Live)** | Khoảng thời gian một bản cache được xem là hợp lệ | Giới hạn tuổi bản cache trong hệ thống đang lưu |
-| **Expire after write** | Hết hạn sau một khoảng từ lúc ghi/cache refresh | Người dùng truy cập liên tục vẫn không làm dữ liệu sống mãi |
-| **Expire after access** | Gia hạn thời gian tồn tại sau mỗi lần truy cập | Dễ giữ dữ liệu cũ rất lâu nếu request thường xuyên |
-| **Negative caching** | Cache kết quả hợp lệ “không tìm thấy” | Giảm tải miss lặp lại nhưng làm chậm việc nhận ra entry mới |
-| **Invalidation** | Chủ động loại một key/nhóm key khỏi cache | Giảm độ trễ cập nhật khi có sự kiện đáng tin cậy |
-| **Stale data** | Dữ liệu còn trong cache nhưng không còn giống nguồn | Có thể chỉ ảnh hưởng hiển thị hoặc gây lỗi phân quyền |
-| **Cache stampede** | Nhiều request cùng đọc lại một key khi hết hạn | Tạo đỉnh tải LDAP nếu không đồng bộ việc nạp cache |
+| **Cache hit** | A valid result is present in the cache | No LDAP call needed for that request |
+| **Cache miss** | No entry or entry has expired | Must read the data source per policy |
+| **TTL (Time To Live)** | Duration for which a cached entry is considered valid | Caps entry age in the storing cache |
+| **Expire after write** | Expires a fixed time after write/refresh | Continuous reads will not keep data alive forever |
+| **Expire after access** | Resets expiration on every read | Easily keeps stale data alive indefinitely under frequent traffic |
+| **Negative caching** | Caches valid "not found" outcomes | Reduces repeated miss load, but delays recognizing newly created entries |
+| **Invalidation** | Actively evicts a key or group of keys | Reduces update lag when reliable events exist |
+| **Stale data** | Data still in cache that no longer matches the source | May affect only display, or cause authorization bugs |
+| **Cache stampede** | Many concurrent requests re-read a key on expiration | Causes LDAP traffic spikes unless cache loading is coordinated |
 
-TTL của cache cục bộ **không bảo đảm** dữ liệu phản ánh thay đổi từ LDAP trong chính khoảng thời gian đó nếu LDAP đang trả dữ liệu cũ từ một replica, có quá trình đồng bộ upstream, hoặc ứng dụng có thêm cache khác. Độ trễ tổng thể phải xem cả đường đi từ **nguồn ghi → LDAP/replica → cache → người dùng**.
+A local cache TTL **does not guarantee** data reflects LDAP changes within that window if LDAP itself returns stale data from a replica, has upstream sync lag, or sits behind additional caches. End-to-end staleness must consider the entire path from **write source → LDAP/replica → cache → user**.
 
-## 3. Phân loại dữ liệu trước khi đặt TTL
+## 3. Classify Data Before Setting TTLs
 
-Không nên dùng một TTL chung cho mọi thuộc tính LDAP. Một chính sách ban đầu có thể như sau; **các giá trị chỉ là ví dụ để thảo luận**, phải được điều chỉnh theo SLA, tần suất thay đổi và mức rủi ro thực tế.
+Never apply a single TTL across all LDAP attributes. An initial policy might look like the following; **these numbers are illustrative starting points** and must be tuned to actual SLAs, change frequency, and risk levels.
 
-| Loại dữ liệu | Ví dụ | Chính sách minh họa | Khi dữ liệu cũ |
+| Data Category | Examples | Illustrative Policy | When Data Is Stale |
 | --- | --- | --- | --- |
-| Hồ sơ phục vụ hiển thị | **cn**, tên hiển thị, ảnh đại diện nhỏ | Cache 2–10 phút, có invalidation | Tên/ảnh xuất hiện muộn; thường chấp nhận được |
-| Thuộc tính liên hệ | **mail**, phòng ban, số điện thoại công việc | Cache 1–5 phút tùy nghiệp vụ | Có thể gửi thông báo sai người, nên thận trọng |
-| Danh mục tổ chức | Tên đơn vị, OU phục vụ tìm kiếm | Cache có hạn và làm mới định kỳ | Cấu trúc cây hoặc đường dẫn entry thay đổi |
-| Kết quả tìm kiếm không có entry | Không tìm thấy **uid=lan** | Negative TTL rất ngắn, ví dụ 5–15 giây | Entry mới tạo chưa được thấy ngay |
-| Group/entitlement phục vụ giao diện | Nhóm hiển thị trong trang quản trị | TTL ngắn và invalidation | Giao diện hiển thị vai trò cũ |
-| Group/entitlement quyết định quyền | **member**, **memberOf** hoặc thông tin thu hồi quyền | Không tùy tiện dùng cache hồ sơ; cần freshness contract riêng, có thể kiểm tra nguồn trực tiếp | Có nguy cơ cấp quyền sau khi bị thu hồi |
-| Trạng thái khóa/vô hiệu hóa tài khoản | Account disabled, trạng thái xác thực | Chính sách an ninh riêng, ưu tiên kiểm tra đáng tin cậy ở điểm ra quyết định | Rủi ro cho phép tài khoản đã bị khóa |
-| Mật khẩu, credential, kết quả bind mật khẩu | Password, kết quả đăng nhập | **Không cache** bằng cơ chế cache hồ sơ | Rủi ro bảo mật và che thay đổi credential |
+| Display profile data | **cn**, display name, small avatar | Cache 2–10 minutes, with invalidation | Name/photo updates appear slightly late; usually acceptable |
+| Contact attributes | **mail**, department, work phone | Cache 1–5 minutes depending on business need | Could send notifications to the wrong person; exercise caution |
+| Organizational catalog | Unit names, OUs used for lookup | Bounded cache with periodic refresh | Tree structure or entry paths change |
+| Empty search results | **uid=lan** not found | Very short negative TTL, e.g., 5–15 seconds | Newly provisioned entries are not visible immediately |
+| Groups/entitlements for UI display | Groups shown in an admin dashboard | Short TTL with invalidation | UI displays outdated roles |
+| Groups/entitlements governing permissions | **member**, **memberOf**, or revocation state | Do not casually reuse profile caches; define a dedicated freshness contract, possibly checking the source directly | Risk of granting access after revocation |
+| Account lock/disable status | Account disabled, auth state | Dedicated security policy prioritizing reliable checks at decision points | Risk of permitting a locked account |
+| Passwords, credentials, bind results | Passwords, login outcomes | **Do not cache** using profile caching mechanisms | Security risk and masks credential changes |
 
-Nếu ứng dụng có giới hạn “thu hồi quyền phải có hiệu lực trong 30 giây”, hãy thiết kế toàn bộ chuỗi đọc và invalidation đáp ứng giới hạn đó. TTL cục bộ 30 giây **chưa đủ** nếu directory replica chậm thêm 60 giây. Trong các use case cực kỳ nhạy cảm, cần kiểm tra trực tuyến tại nguồn được tin cậy, cơ chế session/token revocation hoặc chính sách **fail closed** khi không thể xác minh quyền.
+If the application has a requirement like "permission revocation must take effect within 30 seconds," design the entire read and invalidation chain to satisfy that bound. A 30-second local TTL is **not enough** if a directory replica lags by another 60 seconds. For highly sensitive use cases, check directly against an authoritative source, use session/token revocation, or apply a **fail-closed** policy when permissions cannot be verified.
 
-### Độ tươi mới là yêu cầu của use case
+### Freshness Is a Use-Case Requirement
 
-Một trang hồ sơ có thể chấp nhận **displayName** cũ 5 phút. Nhưng API **DeleteDocument** không nên tự động dùng bản group membership 5 phút đó để quyết định quyền xóa. Thiết kế phù hợp là tách **DirectoryProfileReader** và **DirectoryAuthorizationReader** hoặc đặt chính sách freshness rõ ở những port khác nhau.
+A profile page may tolerate a 5-minute-old **displayName**. However, a **DeleteDocument** API should not automatically rely on that 5-minute-old group membership to decide deletion rights. The right design is to split **DirectoryProfileReader** and **DirectoryAuthorizationReader**, or specify explicit freshness policies on separate ports.
 
-Đừng trả một DTO gồm email, tên, nhóm và cờ khóa tài khoản từ một cache chung rồi dùng mọi trường cho mọi loại quyết định. Cách này khiến TTL của thuộc tính ít rủi ro vô tình chi phối kết quả bảo mật.
+Do not return a single DTO containing email, name, groups, and account-lock flags from one shared cache and reuse every field across every decision. Doing so lets the TTL of a low-risk attribute dictate security outcomes.
 
-## 4. Cache nằm ở lớp nào?
+## 4. Which Layer Owns the Cache?
 
 ~~~mermaid
 flowchart TB
@@ -74,39 +74,39 @@ flowchart TB
     EVICT -. "invalidate" .-> CACHE
 ~~~
 
-**Domain** không biết dữ liệu đến từ cache hay LDAP. **Port** mô tả dữ liệu nghiệp vụ; **LDAP adapter** quản lý DN, schema, filter, **LdapTemplate** và các exception thư mục. **Cache decorator** quản lý key, TTL, giới hạn số entry và invalidation.
+The **domain** does not know whether data came from a cache or LDAP. The **port** describes business data; the **LDAP adapter** manages DNs, schemas, filters, **LdapTemplate**, and directory exceptions. The **cache decorator** manages keys, TTLs, capacity limits, and invalidation.
 
-Tách cache khỏi LDAP adapter mang lại ba lợi ích:
+Separating the cache from the LDAP adapter provides three benefits:
 
-1. Có thể kiểm thử logic cache bằng một fake port mà không dựng LDAP server.
-2. Có thể đổi Caffeine sang Redis hoặc Spring Cache mà không sửa domain.
-3. Có thể tắt cache cho một use case nhạy cảm nhưng vẫn tái sử dụng adapter truy vấn LDAP.
+1. You can unit-test caching logic with a fake port without standing up an LDAP server.
+2. You can swap Caffeine for Redis or Spring Cache without touching domain logic.
+3. You can bypass caching for a sensitive use case while still reusing the LDAP query adapter.
 
-Nếu ứng dụng có nhiều nguồn directory, cache phải phân biệt **directory source** và **tenant** tương ứng. Nếu kết quả tìm kiếm phụ thuộc vào quyền đọc của principal đang bind, cache kết quả dùng chung giữa principal có thể làm lộ dữ liệu. Chỉ dùng cache chung khi dữ liệu và quyền đọc của mọi consumer trong phạm vi đó thực sự tương đương.
+If the application connects to multiple directory sources, the cache must distinguish **directory source** and **tenant** accordingly. If search results depend on the bind principal's read permissions, sharing cached results across principals can leak data. Share a cache only when the data and read permissions for all consumers in that scope are truly equivalent.
 
-## 5. Thiết kế cache key: không dùng mỗi tên hiển thị
+## 5. Designing Cache Keys: Never Use Display Names Alone
 
-Cache key quyết định hai request có được dùng cùng một kết quả hay không. Cần bao gồm mọi yếu tố làm thay đổi ý nghĩa của truy vấn:
+The cache key determines whether two requests can share a result. Include every factor that changes the meaning of a query:
 
-| Yếu tố | Vì sao quan trọng? |
+| Factor | Why It Matters |
 | --- | --- |
-| **Directory source ID** | Cùng login có thể thuộc hai directory độc lập |
-| **Tenant hoặc phạm vi tổ chức** | Các tenant có thể dùng cùng login |
-| **Loại truy vấn** | Tìm theo **uid** khác tìm theo email hoặc DN |
-| **Định danh truy vấn** | Login, entry UUID hoặc group ID theo hợp đồng |
-| **Phạm vi/search base** | Query trong **ou=people** khác truy vấn toàn bộ cây |
-| **Projection / bộ attribute** | Cache hồ sơ công khai không được trả thay cho kết quả chứa thuộc tính quản trị |
-| **Ngữ cảnh quyền đọc nếu có** | Không chia sẻ dữ liệu vốn bị giới hạn theo principal hoặc ACL |
+| **Directory source ID** | The same login may exist in two independent directories |
+| **Tenant or organizational scope** | Different tenants may share login names |
+| **Query type** | Looking up by **uid** differs from looking up by email or DN |
+| **Query identifier** | Login, entry UUID, or group ID per contract |
+| **Search scope / base** | Querying inside **ou=people** differs from searching the whole tree |
+| **Projection / attribute set** | A public profile cache must not serve queries expecting admin attributes |
+| **Read permission context (if applicable)** | Do not share data restricted by principal or ACL |
 
-Ví dụ key cho ứng dụng một directory: **(sourceId="corp-ldap", lookupType="uid", login="lan")**. Nếu cần cache theo ID bền vững, dùng **entryUUID** (theo schema OpenLDAP) hoặc **objectGUID** (Active Directory) kèm source ID. **DN có thể đổi khi rename hoặc move OU**, nên không nên mặc định là identity ổn định; nếu cache DN tạm để thao tác entry, cần invalidation khi entry di chuyển.
+Example key for a single-directory app: **(sourceId="corp-ldap", lookupType="uid", login="lan")**. If caching by stable ID, use **entryUUID** (per OpenLDAP schema) or **objectGUID** (Active Directory) alongside the source ID. **A DN can change when entries are renamed or moved across OUs**, so do not assume it is a stable identity; if temporarily caching DNs for entry operations, invalidate when entries move.
 
-Với login có phân biệt chữ hoa/chữ thường theo schema, không tự động gọi **toLowerCase()** khi chưa xác định matching rule. Chuẩn hóa key phải nhất quán với cách LDAP tra cứu. Việc chuyển **" Lan "** thành **"lan"** hay gộp các Unicode variant chỉ hợp lệ nếu domain và directory cùng quy định. Một lựa chọn an toàn ban đầu là **giữ chính xác giá trị đầu vào đã qua validation**, chấp nhận một số cache miss bổ sung.
+For case-sensitive logins per schema, do not blindly call **toLowerCase()** without verifying matching rules. Key normalization must match how LDAP searches. Trimming **" Lan "** to **"lan"** or folding Unicode variants is valid only if both the domain and directory define it. A safe starting point is **keeping the exact validated input**, accepting a few extra cache misses.
 
-**Không tạo key từ mật khẩu, token, secret hoặc raw filter**. Nếu dữ liệu phục vụ nhiều loại search, dùng key có cấu trúc thay vì ghép chuỗi không có delimiter rõ ràng.
+**Never build keys from passwords, tokens, secrets, or raw filters.** If serving multiple search types, use structured keys instead of concatenating strings without unambiguous delimiters.
 
-## 6. Xây port đọc directory và adapter Spring LDAP
+## 6. Building the Directory Reader Port and Spring LDAP Adapter
 
-Ví dụ dùng **Java 17**, **Spring LDAP** và một OpenLDAP giả định có **uid**, **cn**, **mail**, **entryUUID**. Mỗi khai báo **public** thuộc một file Java riêng.
+Examples use **Java 17**, **Spring LDAP**, and a hypothetical OpenLDAP server with **uid**, **cn**, **mail**, and **entryUUID**. Each **public** declaration lives in its own Java file.
 
 ~~~java
 // domain/DirectorySubject.java
@@ -139,7 +139,7 @@ public interface DirectoryPersonReader {
 }
 ~~~
 
-Lỗi kỹ thuật được chuyển thành lỗi ứng dụng, để cache không cần phân tích exception của Spring LDAP:
+Technical errors are translated into application errors so the cache never has to inspect Spring LDAP exceptions:
 
 ~~~java
 // application/DirectoryFailure.java
@@ -164,7 +164,7 @@ public final class DirectoryFailure extends RuntimeException {
 }
 ~~~
 
-Adapter chịu trách nhiệm giao tiếp directory và ánh xạ sang model:
+The adapter handles directory communication and mapping to the model:
 
 ~~~java
 // infrastructure/ldap/SpringLdapDirectoryPersonReader.java
@@ -196,7 +196,7 @@ public final class SpringLdapDirectoryPersonReader
     @Override
     public Optional<DirectoryPerson> findByLogin(String login) {
         if (login == null || login.isBlank()) {
-            throw new IllegalArgumentException("Login không được rỗng");
+            throw new IllegalArgumentException("Login must not be blank");
         }
 
         LdapQuery query = LdapQueryBuilder.query()
@@ -216,7 +216,7 @@ public final class SpringLdapDirectoryPersonReader
                                 || uid == null || uid.isBlank()) {
                             throw new DirectoryFailure(
                                     DirectoryFailure.Code.INVALID_DATA,
-                                    "Entry thiếu định danh bắt buộc");
+                                    "Entry is missing required identifiers");
                         }
                         return new DirectoryPerson(
                                 new DirectorySubject("corp-ldap", id),
@@ -228,7 +228,7 @@ public final class SpringLdapDirectoryPersonReader
             if (rows.size() > 1) {
                 throw new DirectoryFailure(
                         DirectoryFailure.Code.INVALID_DATA,
-                        "Có nhiều entry trùng login");
+                        "Multiple entries matched the same login");
             }
             return rows.stream().findFirst();
         } catch (org.springframework.ldap.CommunicationException ex) {
@@ -245,15 +245,15 @@ public final class SpringLdapDirectoryPersonReader
 }
 ~~~
 
-Đây là adapter đọc **một nguồn LDAP**. Với nhiều directory, chọn adapter/ContextSource theo source ID đã được xác thực ở application layer. Với Active Directory, mapper **objectGUID** thường đọc kiểu nhị phân; không dùng code đọc **entryUUID** của OpenLDAP cho mọi server.
+This adapter reads from **one LDAP source**. With multiple directories, select the adapter/ContextSource using a source ID validated at the application layer. With Active Directory, an **objectGUID** mapper typically reads binary bytes; do not reuse OpenLDAP **entryUUID** string reading across all servers.
 
-**LdapQueryBuilder** escape giá trị filter; không nối chuỗi filter từ login. **base("ou=people")** trong ví dụ tương đối với **ContextSource.base = dc=example,dc=org**. Nếu truy vấn không có entry, adapter trả **Optional.empty()**; lỗi mạng, bind thiếu quyền hoặc dữ liệu sai **không được chuyển thành kết quả rỗng**.
+**LdapQueryBuilder** escapes filter values; never concatenate filter strings from login. **base("ou=people")** in the example is relative to **ContextSource.base = dc=example,dc=org**. If the query finds no entry, the adapter returns **Optional.empty()**; network failures, insufficient bind permissions, or invalid data **must never be turned into an empty result**.
 
-## 7. Cache decorator với TTL riêng cho kết quả có và không có tài khoản
+## 7. Cache Decorator with Separate TTLs for Present and Absent Accounts
 
-Ví dụ dùng **Caffeine 3.x** làm cache in-memory trong ứng dụng Spring. Bổ sung dependency Caffeine và hỗ trợ tạo bean của ứng dụng theo công cụ build đang dùng. Ví dụ không yêu cầu bật annotation **@EnableCaching**, vì chúng ta dùng trực tiếp Caffeine API.
+The example uses **Caffeine 3.x** as an in-memory cache in a Spring application. Add the Caffeine dependency and bean support according to your build tool. The example does not require **@EnableCaching**, because we use the Caffeine API directly.
 
-Ta đặt **TTL 3 phút cho hồ sơ tồn tại**, **TTL 10 giây cho kết quả không tìm thấy**, và **maximumSize 10.000 entry**. Caffeine dùng thời gian đơn điệu cho expiry qua **Ticker**, tránh phụ thuộc thay đổi đồng hồ hệ thống.
+We set a **3-minute TTL for existing profiles**, a **10-second TTL for not-found results**, and **maximumSize of 10,000 entries**. Caffeine uses monotonic time for expiration via **Ticker**, avoiding dependence on wall-clock shifts.
 
 ~~~java
 // infrastructure/cache/CachedDirectoryPersonReader.java
@@ -292,7 +292,7 @@ public final class CachedDirectoryPersonReader
         this(delegate, Ticker.systemTicker());
     }
 
-    // Constructor có thể dùng trong unit test với fake ticker.
+    // Constructor usable in unit tests with a fake ticker.
     CachedDirectoryPersonReader(
             DirectoryPersonReader delegate, Ticker ticker) {
         this.delegate = delegate;
@@ -321,7 +321,7 @@ public final class CachedDirectoryPersonReader
                     public long expireAfterRead(
                             LookupKey key, LookupValue value,
                             long currentTime, long currentDuration) {
-                        // Đọc không kéo dài TTL của bản ghi.
+                        // Reads do not extend the entry's TTL.
                         return currentDuration;
                     }
                 })
@@ -331,7 +331,7 @@ public final class CachedDirectoryPersonReader
     @Override
     public Optional<DirectoryPerson> findByLogin(String login) {
         if (login == null || login.isBlank()) {
-            throw new IllegalArgumentException("Login không được rỗng");
+            throw new IllegalArgumentException("Login must not be blank");
         }
 
         LookupKey key = new LookupKey(SOURCE_ID, login);
@@ -350,76 +350,76 @@ public final class CachedDirectoryPersonReader
 }
 ~~~
 
-**Giải thích hành vi:**
+**Behavior explained:**
 
-1. **Caffeine.get(key, mappingFunction)** thực hiện nạp đồng bộ theo key khi miss, giúp giảm nhiều request cùng lúc đổ vào LDAP cho *một key* (single-flight trong phạm vi một cache instance).
-2. **LookupValue(Optional.empty())** là negative cache thật sự; không dựa vào cách một abstraction khác xử lý giá trị **null**.
-3. Kết quả thành công được cache theo **expire-after-write**. Nhiều lượt đọc không gia hạn TTL vô hạn.
-4. Nếu delegate ném **DirectoryFailure**, hàm nạp không trả **LookupValue**, vì vậy **lỗi kết nối/permission không được cache thành “không có tài khoản”**.
-5. Dùng **@Primary** để application inject port mặc định được cache; **@Qualifier("ldapPersonReader")** giúp decorator gọi adapter thật thay vì tự tham chiếu.
-6. Constructor nhận **Ticker** cho phép unit test TTL mà không phải gọi **Thread.sleep()**. Trong sản phẩm có thể đưa cấu hình TTL/size ra properties riêng theo loại dữ liệu.
+1. **Caffeine.get(key, mappingFunction)** loads synchronously per key on miss, reducing concurrent requests hitting LDAP for the *same key* (single-flight within one cache instance).
+2. **LookupValue(Optional.empty())** is genuine negative caching; it does not depend on how another abstraction handles **null**.
+3. Successful results are cached with **expire-after-write**. Repeated reads do not extend the TTL indefinitely.
+4. If the delegate throws **DirectoryFailure**, the loader does not return a **LookupValue**, so **connection/permission errors are never cached as "account does not exist."**
+5. **@Primary** ensures the application injects the cached port by default; **@Qualifier("ldapPersonReader")** lets the decorator call the real adapter without self-referencing.
+6. The **Ticker** constructor lets unit tests verify TTL without calling **Thread.sleep()**. In production, TTL and size settings can be externalized into properties per data type.
 
-**Giới hạn ví dụ:** đây là cache cục bộ cho một directory source và dữ liệu hồ sơ hiển thị. Lớp này không xử lý phân quyền, không cung cấp freshness mạnh, không tự phát sự kiện invalidation sang các node khác. Không sử dụng cùng cache này để quyết định cho phép một tài khoản đã bị khóa truy cập dữ liệu nhạy cảm.
+**Example scope limits:** this is a local cache for a single directory source and display profile data. It does not handle authorization, provide strong freshness, or broadcast invalidations to other nodes. Never use this same cache to decide whether a locked account can access sensitive data.
 
-**Chú ý thiết kế:** nếu có một command vừa ghi LDAP vừa sửa dữ liệu cache, giá trị trong cache vẫn có thể cũ vì request đang nạp hoặc một thay đổi từ bên ngoài. Invalidation làm giảm xác suất đọc dữ liệu cũ nhưng không thay thế cơ chế đảm bảo thứ tự/phiên bản khi cần tính nhất quán chặt.
+**Design note:** if a command writes to LDAP and updates cached data, cached values can still go stale due to in-flight loads or external changes. Invalidation lowers the probability of stale reads, yet does not replace ordering/versioning mechanisms when strict consistency is needed.
 
-## 8. TTL nên bắt đầu từ giới hạn dữ liệu cũ được phép
+## 8. TTLs Should Start from the Allowed Staleness Budget
 
-Một TTL tốt không chỉ dựa trên tỷ lệ cache hit. Hãy đặt **ngân sách độ trễ tươi mới** theo use case.
+A good TTL is not based solely on cache hit ratio. Define a **freshness latency budget** per use case.
 
-Ví dụ công ty yêu cầu email hiển thị cập nhật trong tối đa 4 phút sau khi HR sửa:
+For example, suppose a company requires display email updates to appear within at most 4 minutes after HR edits them:
 
 ~~~text
-Tổng độ trễ tối đa (ước tính) =
-  độ trễ từ HR sang directory
-  + độ trễ LDAP replication/nguồn đọc
-  + tuổi bản cache
-  + độ trễ giao diện/những cache tiếp theo
+Estimated maximum total lag =
+  HR-to-directory propagation lag
+  + LDAP replication / read-source lag
+  + cache entry age
+  + UI / downstream cache lag
 ~~~
 
-Giả sử quá trình HR→LDAP có thể mất 60 giây, LDAP replica mất thêm 30 giây và frontend cache 30 giây. Khi đó backend cache **4 phút** sẽ vượt ngân sách 4 phút trong trường hợp xấu nhất. Cần cân bằng các thành phần, thường bằng TTL ngắn hơn và invalidation dựa trên sự kiện đáng tin cậy.
+Suppose HR→LDAP takes up to 60 seconds, the LDAP replica adds 30 seconds, and the frontend caches for 30 seconds. Then a **4-minute** backend cache would exceed the 4-minute budget in the worst case. Balance all stages, usually with shorter TTLs and event-driven invalidation from reliable sources.
 
-### Expire after write và expire after access
+### Expire After Write vs. Expire After Access
 
-Với directory, **expireAfterWrite** thường là điểm khởi đầu rõ ràng hơn vì một bản hồ sơ phải được làm mới sau thời gian cố định dù bị truy cập liên tục. **ExpireAfterAccess** hữu ích cho thu hồi bộ nhớ của dữ liệu ít truy cập nhưng không nên dùng như **chính sách freshness duy nhất** cho thông tin có thể thay đổi.
+For directory data, **expireAfterWrite** is usually the clearer starting point because a profile record should refresh after a fixed interval even under continuous reads. **ExpireAfterAccess** helps reclaim memory for rarely accessed items, yet should not be used as the **sole freshness policy** for mutable information.
 
-**Refresh ahead / refreshAfterWrite** có thể làm tải phân bố đều hơn, song cần hiểu semantics của thư viện: kết quả cũ đôi khi tiếp tục được phục vụ trong lúc refresh bất đồng bộ, còn refresh thất bại có thể khiến bản cũ tiếp tục tồn tại cho đến khi bị loại. Đừng coi **refreshAfterWrite** là một hard TTL cho quyền truy cập. Nếu cần giới hạn cứng, thiết kế thời điểm hết hạn tuyệt đối và hành vi khi refresh không thành công.
+**Refresh ahead / refreshAfterWrite** can smooth load distribution, but understand your library's semantics: stale results may continue to be served during async refreshes, and failed refreshes may leave stale entries alive until evicted. Never treat **refreshAfterWrite** as a hard TTL for access control. If a hard bound is required, design an explicit absolute expiration and defined behavior when refresh fails.
 
-### TTL âm (negative TTL) cần ngắn
+### Negative TTL Must Stay Short
 
-Nếu directory trả lời “chưa có uid=lan” và ứng dụng cache 10 phút, một người vừa được provisioning sẽ không thấy tài khoản mới dù LDAP đã tạo. Negative TTL nên ngắn hơn positive TTL trong nhiều hệ thống; với luồng đăng ký quan trọng có thể **không cache kết quả vắng mặt**.
+If the directory responds "uid=lan does not exist" and the app caches that for 10 minutes, a newly provisioned user will not see their account even after LDAP creates it. Negative TTLs should be shorter than positive TTLs in most systems; for critical onboarding flows, consider **not caching absent results at all**.
 
-Negative caching còn có rủi ro khi LDAP đang dùng search base sai hoặc ACL che kết quả. Chỉ cache **empty từ một truy vấn hoàn tất thành công với cấu hình/semantics được kiểm chứng**, không cache exception hoặc tự suy diễn mọi search rỗng là user bị xóa.
+Negative caching is also risky when LDAP uses a wrong search base or ACLs hide entries. Only cache **empty results from a completed query with verified configuration/semantics**; never cache exceptions or infer from every empty search that a user was deleted.
 
-## 9. Invalidation khi LDAP hoặc ứng dụng thay đổi
+## 9. Invalidation When LDAP or the Application Changes
 
-TTL là **cơ chế dự phòng**. Nếu ứng dụng vừa ghi thành công dữ liệu directory, nên chủ động invalidate key liên quan:
+TTL is a **safety net**. If the application has just successfully written directory data, actively invalidate the affected keys:
 
 ~~~java
-// Trong tầng application/infrastructure sau khi LDAP write được xác nhận:
+// In the application/infrastructure layer after the LDAP write is confirmed:
 ldapWriter.replaceEmail(subject, "new@example.org");
 cachedDirectoryPersonReader.invalidate(oldLogin);
-// Nếu login đã đổi: invalidate cả key cũ và key mới.
+// If login changed: invalidate both old and new keys.
 ~~~
 
-Khi cập nhật một tài khoản, nhiều cache key có thể cùng tham chiếu đến nó: **uid**, email, stable ID, danh sách thuộc OU và nhóm có chứa entry đó. Nếu chỉ invalidate **cache tìm theo uid** mà quên **cache tìm theo email**, dữ liệu vẫn có thể cũ ở một đường truy vấn khác.
+When updating an account, multiple cache keys may reference it: **uid**, email, stable ID, OU membership lists, and groups containing the entry. If you invalidate only the **uid lookup cache** and forget the **email lookup cache**, data stays stale along another query path.
 
-| Nguồn thay đổi | Phương án invalidation |
+| Change Source | Invalidation Approach |
 | --- | --- |
-| Ứng dụng ghi attribute bằng LdapTemplate/ODM | Sau khi xác nhận thao tác thành công, invalidate các key bị ảnh hưởng |
-| Đổi DN, đổi login hoặc move OU | Invalidate khóa theo tên cũ và mới, các projection và cache group liên quan |
-| Quản trị viên sửa trực tiếp trên LDAP | Dùng change notification/sync feed nếu directory hỗ trợ, hoặc đối soát/TTL |
-| HR/IdM sửa LDAP qua hệ thống khác | Nhận sự kiện có nguồn tin cậy, xử lý idempotent và đối soát |
-| Directory replica chậm | Xác minh thay đổi trên nguồn đọc phù hợp, không nạp lại từ replica cũ rồi tin đã mới |
-| Cập nhật có kết quả không xác định do timeout | Không tự điền cache bằng dữ liệu lệnh mong muốn; đọc lại/xác minh rồi invalidate |
+| Application writes attributes via LdapTemplate/ODM | After confirming the write succeeded, invalidate affected keys |
+| DN change, login change, or OU move | Invalidate keys under both old and new names, projections, and related group caches |
+| Admin edits LDAP directly | Use change notifications/sync feeds if supported by the directory, or reconciliation/TTL |
+| HR/IdM updates LDAP via another system | Consume events from a trusted source, process idempotently, and reconcile |
+| Lagging directory replica | Verify changes against an appropriate read source; do not reload from a stale replica and treat it as fresh |
+| Update outcome unknown due to timeout | Do not populate cache with desired command data; re-read/verify, then invalidate |
 
-**Sự kiện invalidation có thể đến muộn, trùng hoặc sai thứ tự.** Nếu có thể, dùng event ID và version/sequence do hệ thống nguồn thực sự bảo đảm để deduplicate và xác định phiên bản mới. Không mặc định mọi LDAP server có change log hoặc sequence toàn cục.
+**Invalidation events can arrive late, duplicated, or out of order.** When possible, use an event ID and version/sequence guaranteed by the source system to deduplicate and identify newer versions. Never assume every LDAP server provides a change log or global sequence number.
 
-Trong ứng dụng nhiều instance, gọi **invalidate()** trên một node chỉ xóa cache của node đó. Cần cơ chế broadcast (message bus/pub-sub), một cache dùng chung với quy định nhất quán phù hợp, hoặc TTL đủ ngắn để thỏa yêu cầu. Nếu event mất, TTL và job đối soát là tuyến phòng vệ bổ sung.
+In multi-instance deployments, calling **invalidate()** on one node clears only that node's cache. You need a broadcast mechanism (message bus/pub-sub), a shared cache with appropriate consistency semantics, or a TTL short enough to satisfy requirements. If events are dropped, TTL and reconciliation jobs act as secondary defenses.
 
-## 10. Tránh dữ liệu cũ ghi đè bản mới sau invalidation
+## 10. Preventing Stale Data from Overwriting Fresh Data After Invalidation
 
-Xét một tình huống race:
+Consider a race condition:
 
 ~~~mermaid
 sequenceDiagram
@@ -429,42 +429,42 @@ sequenceDiagram
     participant B as Directory update / event
     A->>Cache: miss(uid=lan)
     Cache->>LDAP: search(uid=lan)
-    Note over LDAP: Trả dữ liệu cũ
-    B->>LDAP: cập nhật mail
+    Note over LDAP: Returns stale data
+    B->>LDAP: update mail
     B->>Cache: invalidate(uid=lan)
-    LDAP-->>Cache: dữ liệu cũ đến trễ
-    Note over Cache: Loader có thể làm xuất hiện lại bản cũ
-    A-->>Cache: đọc kết quả
+    LDAP-->>Cache: stale data arrives late
+    Note over Cache: Loader may reintroduce stale entry
+    A-->>Cache: reads result
 ~~~
 
-Với cache đơn giản, **invalidate một key chưa tự tạo cam kết mạnh rằng mọi request đang chạy sẽ không nạp lại phiên bản cũ**. Hành vi cụ thể phụ thuộc việc nạp cache có đồng bộ hay không, thiết kế event và thứ tự thao tác. Cần xác định yêu cầu của hệ thống trước khi chọn cơ chế:
+With a simple cache, **invalidating a key does not automatically guarantee that in-flight requests will not repopulate an older version**. Exact behavior depends on whether cache loading is synchronous, event design, and operation ordering. Clarify system requirements before choosing a mechanism:
 
-- Nếu chỉ dùng cho hiển thị, có thể chấp nhận stale tối đa theo TTL và dựa thêm vào invalidation.
-- Nếu cần **read-your-writes** trong cùng một use case, có thể trả model vừa được server xác nhận từ thao tác ghi, hoặc buộc đọc từ nguồn nhất quán phù hợp thay vì lấy qua cache dùng chung.
-- Nếu bắt buộc loại bỏ version cũ sau một sự kiện, dùng **version/epoch theo subject** và từ chối lưu kết quả nạp mang epoch cũ; điều này cần triển khai đồng bộ và thử race thực tế.
-- Nếu cần **thu hồi quyền ngay**, không đặt tính đúng đắn của authorization phụ thuộc vào cache hồ sơ không có freshness guarantee.
+- If used solely for display, you can accept bounded staleness up to the TTL alongside invalidation.
+- If **read-your-writes** is needed within a use case, return the model confirmed by the write operation or force a read from a suitably consistent source instead of a shared cache.
+- If old versions must be strictly rejected after an event, track a **per-subject version/epoch** and refuse to store loads carrying an older epoch; this requires synchronized implementation and race testing.
+- If **immediate permission revocation** is required, never make authorization correctness depend on a profile cache lacking freshness guarantees.
 
-Khác biệt giữa **đã invalidate** và **đã quan sát được bản mới** cần được thể hiện rõ trong API nội bộ, giám sát và kiểm thử.
+The difference between **invalidated** and **fresh version observed** should be reflected clearly in internal APIs, monitoring, and tests.
 
-## 11. Tình huống LDAP không khả dụng: có được dùng cache cũ?
+## 11. When LDAP Is Unavailable: Can You Serve Stale Cache?
 
-Một outage có thể xảy ra do lỗi mạng, timeout, service account không bind được hoặc certificate TLS hết hạn. Hệ thống phải định nghĩa chính sách riêng cho từng use case.
+An outage can stem from network failures, timeouts, a service account unable to bind, or expired TLS certificates. The system must define an explicit policy per use case.
 
-| Use case | Có thể dùng dữ liệu cũ? | Lý do |
+| Use Case | Can Serve Stale Data? | Reason |
 | --- | --- | --- |
-| Hiển thị tên trong trang lịch sử | Có thể, kèm nhãn thời điểm dữ liệu được lấy nếu cần | Sai lệch hiển thị thường ít nghiêm trọng |
-| Gửi email công việc | Tùy chính sách; cân nhắc kiểm tra lại | Email cũ có thể gửi sai người |
-| Đăng ký thành viên mới theo danh tính LDAP | Thường phải xác minh danh tính hiện hành | Cache có thể giữ account đã xóa hoặc đổi |
-| Kiểm tra nhóm để cấp quyền nhạy cảm | **Không fallback tùy tiện** | Có nguy cơ duy trì quyền bị thu hồi |
-| Xác thực mật khẩu | **Không dùng cache hồ sơ để xác thực** | Bind/IdP cần cơ chế xác thực riêng |
+| Displaying names on a history page | Yes, optionally noting when data was fetched | Display lag is usually low-severity |
+| Sending work emails | Policy-dependent; consider re-verifying | Stale email may deliver to the wrong person |
+| Enrolling a new member by LDAP identity | Usually must verify current identity | Cache may retain deleted or changed accounts |
+| Checking groups for sensitive authorization | **Do not arbitrarily fall back** | Risk of preserving revoked permissions |
+| Password authentication | **Never use profile cache for authentication** | Bind/IdP requires a dedicated auth flow |
 
-**Stale-if-error** có thể là một tính năng có ích cho dữ liệu phi bảo mật, nhưng phải được thiết kế tường minh: lưu timestamp **fetchedAt**, quy định **maxStale**, loại lỗi nào cho phép fallback, và phản hồi cho consumer rằng dữ liệu đang cũ. Cache với hard TTL trong ví dụ Caffeine phía trên **không có stale-if-error**; khi quá hạn, việc load lỗi được truyền ra ngoài.
+**Stale-if-error** can be useful for non-security data, but must be explicitly designed: store a **fetchedAt** timestamp, define **maxStale**, specify which error types allow fallback, and signal to consumers that data is stale. The hard-TTL Caffeine cache above **does not provide stale-if-error**; once expired, load failures propagate outward.
 
-Đừng bắt **CommunicationException** rồi trả **Optional.empty()** hoặc trả mặc định “không thuộc nhóm nào” cho mọi trường hợp. **Không tìm thấy**, **không thể xác minh** và **không có quyền** là các trạng thái khác nhau. Với quyết định bảo mật, chính sách thường phải từ chối nếu không thể xác minh, đồng thời trả lỗi dịch vụ phù hợp thay vì báo sai rằng account đã biến mất.
+Never catch **CommunicationException** and return **Optional.empty()** or default to "belongs to no groups" everywhere. **Not found**, **unable to verify**, and **unauthorized** are distinct states. For security decisions, the policy should typically deny when unable to verify, while returning an appropriate service error rather than falsely claiming the account disappeared.
 
-## 12. Cấu hình LDAP an toàn và hiệu năng
+## 12. Secure and Performant LDAP Configuration
 
-Ví dụ Spring Boot cấu hình connection với **LDAPS**:
+Spring Boot example configuring connections with **LDAPS**:
 
 ~~~yaml
 spring:
@@ -476,48 +476,48 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-Các nguyên tắc hạ tầng ảnh hưởng trực tiếp tới cache:
+Infrastructure principles that directly affect caching:
 
-1. **LDAPS hoặc StartTLS** phải được cấu hình đúng và xác minh certificate/hostname; không tắt TLS verification chỉ để giảm timeout.
-2. **ContextSource** dùng principal có quyền tối thiểu. Nếu ACL tạo ra tập kết quả khác nhau theo tài khoản bind, không chia sẻ cache ngoài phạm vi quyền tương đương.
-3. Đặt **connect/read timeout**, giới hạn search base/filter, kích thước kết quả và cách xử lý referral. Một cache miss không được biến thành request LDAP không giới hạn thời gian.
-4. **Pooling** giảm chi phí connection nhưng phải tương thích TLS/StartTLS và trạng thái bind. Không chia sẻ bừa bãi connection đã xác thực bằng principal khác.
-5. Khi chọn **LdapTemplate** hay **LdapClient/ODM**, giữ mapper dữ liệu trong adapter; cache chứa DTO ứng dụng tối thiểu thay vì **DirContextOperations**, **Attributes**, context kết nối hoặc đối tượng có vòng đời truy cập LDAP.
-6. **Không cache** mật khẩu, password hash, userPassword, token, bind credential hoặc exception thô. Cân nhắc hạn chế **PII** trong memory dump, Redis, log và backup.
+1. **LDAPS or StartTLS** must be properly configured with certificate and hostname verification; never disable TLS verification just to reduce timeouts.
+2. **ContextSource** uses a least-privilege principal. If ACLs yield different result sets depending on the bind account, never share cached entries across unequal permission scopes.
+3. Configure **connect/read timeouts**, search base/filter limits, result size limits, and referral handling. A cache miss must never turn into an unbounded LDAP request.
+4. **Pooling** reduces connection overhead but must be compatible with TLS/StartTLS and bind state. Never carelessly share connections authenticated under another principal.
+5. Whether choosing **LdapTemplate** or **LdapClient/ODM**, keep data mappers inside the adapter; cache minimal application DTOs rather than **DirContextOperations**, **Attributes**, connection contexts, or LDAP-lifecycle objects.
+6. **Never cache** passwords, password hashes, userPassword, tokens, bind credentials, or raw exceptions. Watch out for **PII** exposure in memory dumps, Redis, logs, and backups.
 
-Nếu dùng cache phân tán như Redis, cần cân nhắc **TLS**, authentication, namespace tenant, ACL, mã hóa dữ liệu nhạy cảm khi cần, giới hạn TTL, eviction policy và dung lượng lưu trữ. Cache phân tán tạo một phụ thuộc vận hành mới; không vì vậy mà bỏ qua giới hạn freshness của LDAP.
+If using a distributed cache like Redis, evaluate **TLS**, authentication, tenant namespacing, ACLs, encryption of sensitive data where required, TTL bounds, eviction policies, and memory capacity. A distributed cache introduces a new operational dependency; do not let that distract from LDAP freshness bounds.
 
-## 13. Giới hạn dung lượng, chống stampede và đo hiệu quả
+## 13. Capacity Limits, Stampede Protection, and Measuring Effectiveness
 
-TTL không tự giới hạn bộ nhớ. Một endpoint cho phép tìm vô số login ngẫu nhiên có thể tạo rất nhiều negative entry. Cần **maximumSize**, hạn chế query đầu vào, rate limiting và TTL âm ngắn.
+TTLs alone do not bound memory. An endpoint allowing lookups of arbitrary random logins can flood the cache with negative entries. You need **maximumSize**, input validation, rate limiting, and short negative TTLs.
 
-**Cache stampede:** sau một đợt hết hạn hàng loạt, nhiều request cùng miss và cùng truy vấn LDAP. Ví dụ Caffeine dùng **Cache.get(key, loader)** để giảm tải cho một key trong cùng process. Với nhiều node, mỗi node vẫn có thể gọi LDAP một lần cho cùng key; khi số node lớn, cân nhắc jitter TTL, prewarming có kiểm soát hoặc cơ chế distributed coordination phù hợp.
+**Cache stampede:** after mass expiration, many concurrent requests miss and query LDAP simultaneously. The Caffeine example uses **Cache.get(key, loader)** to coalesce loads per key within a single process. Across multiple nodes, each node may still query LDAP once per key; with many nodes, consider TTL jitter, controlled prewarming, or appropriate distributed coordination.
 
-**Không prewarm toàn bộ directory** nếu không có nhu cầu thật, vì có thể gây tải lớn, lưu dữ liệu nhạy cảm không cần thiết và giữ các entry hiếm dùng trong bộ nhớ. Với danh sách LDAP lớn, còn phải lưu ý pagination, server size limit, dữ liệu thay đổi giữa các trang; cache một trang kết quả không mặc định tạo snapshot nhất quán.
+**Do not prewarm the entire directory** without a genuine need, as it creates heavy load, caches unnecessary sensitive data, and retains rarely used entries in memory. With large LDAP lists, also account for pagination, server size limits, and data changing between pages; caching a single page does not inherently create a consistent snapshot.
 
-Theo dõi tối thiểu:
+Monitor at a minimum:
 
-| Chỉ số | Dùng để chẩn đoán |
+| Metric | What It Diagnoses |
 | --- | --- |
-| **Hit/miss ratio** theo loại key | Cache có thực sự giảm số lần truy vấn không |
-| **LDAP request rate / p95–p99 latency** | Tải và độ trễ tại miss, phát hiện stampede |
-| **Cache size / eviction count** | Dung lượng và mức churn |
-| **Negative cache hit rate** | Có nhiều lookup không tồn tại hoặc truy vấn bất thường không |
-| **Age of data / staleness incidents** | Có vi phạm freshness SLA không |
-| **Invalidation lag / event backlog** | Sự kiện từ IdM/HR tới các node có chậm không |
-| **Directory error rate** | Phân biệt outage với dữ liệu không tồn tại |
-| **Authorization decision freshness** | Kiểm soát riêng với các quyết định quyền, nếu có cache chuyên biệt |
+| **Hit/miss ratio** by key type | Whether caching actually reduces directory queries |
+| **LDAP request rate / p95–p99 latency** | Load and latency on misses; detects stampedes |
+| **Cache size / eviction count** | Capacity pressure and churn |
+| **Negative cache hit rate** | High volume of nonexistent lookups or anomalous queries |
+| **Age of data / staleness incidents** | Whether freshness SLAs are violated |
+| **Invalidation lag / event backlog** | Whether IdM/HR events reach nodes slowly |
+| **Directory error rate** | Distinguishes outages from absent data |
+| **Authorization decision freshness** | Tracked separately for permission checks if a dedicated cache exists |
 
-Không ghi login, email hoặc DN đầy đủ như **metric label** vì cardinality rất cao và có thể làm lộ dữ liệu cá nhân. Dùng directory source, loại thao tác, mã lỗi và nhóm mức tuổi dữ liệu; log chi tiết chỉ khi thật cần và phải kiểm soát truy cập.
+Never put logins, emails, or full DNs into **metric labels**, because cardinality explodes and personal data leaks. Use directory source, operation type, error code, and data-age buckets; log details only when genuinely necessary and under strict access control.
 
-## 14. Kiểm thử TTL và invalidation
+## 14. Testing TTL and Invalidation
 
-### 14.1. Unit test với fake port và fake ticker
+### 14.1. Unit Tests with Fake Port and Fake Ticker
 
-Ví dụ constructor package-private nhận **Ticker** ở phần 7 cho phép kiểm thử thời gian mà không chờ thực:
+The package-private **Ticker** constructor in section 7 lets you test time progression without waiting in real time:
 
 ~~~java
-// Trong package infrastructure.cache; mã minh họa cho @Test của JUnit 5.
+// In package infrastructure.cache; illustrative code for a JUnit 5 @Test.
 java.util.concurrent.atomic.AtomicInteger reads =
         new java.util.concurrent.atomic.AtomicInteger();
 java.util.concurrent.atomic.AtomicLong nanos =
@@ -543,58 +543,58 @@ cached.findByLogin("lan");
 org.junit.jupiter.api.Assertions.assertEquals(2, reads.get());
 ~~~
 
-Các test khác cần kiểm tra **Optional.empty()** hết hạn sau 10 giây; **DirectoryFailure** không bị cache; gọi **invalidate("lan")** khiến request kế tiếp đọc lại LDAP; hai login khác nhau tạo hai key; truy cập nhiều lần **không gia hạn TTL**.
+Additional tests should verify that **Optional.empty()** expires after 10 seconds; **DirectoryFailure** is never cached; calling **invalidate("lan")** forces the next request to re-read LDAP; two distinct logins produce two keys; and repeated reads **do not extend TTL**.
 
-### 14.2. Integration test với directory thật hoặc test container
+### 14.2. Integration Tests with a Real Directory or Test Container
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expected Behavior |
 | --- | --- |
-| LDAP có một entry | Cache dữ liệu, lần đọc tiếp theo không truy vấn LDAP trong TTL |
-| Không có entry | Negative cache tồn tại ngắn, rồi được refresh |
-| Tạo account sau một negative hit | Entry mới được thấy khi invalidate hoặc negative TTL hết |
-| Sửa **cn/mail** ngoài ứng dụng | Giao diện cập nhật khi có invalidation/TTL phù hợp |
-| Đổi **uid** hoặc chuyển OU | Các key liên quan được invalidate; không tái dùng DN cũ |
-| Group bị thu hồi | Authorization tuân theo freshness contract riêng, không chấp nhận cache hồ sơ cũ |
-| LDAP server dừng đột ngột | Miss trả lỗi hạ tầng; không biến thành empty |
-| LDAP thiếu quyền hoặc TLS lỗi | Lỗi phân loại rõ và không bị cache như kết quả |
-| Nhiều request cùng miss một key | Không tạo số lượng search tương đương số request trong một node |
-| Hai node cùng cache rồi có sự kiện đổi tài khoản | Cả hai node nhận invalidation hoặc hết TTL theo SLA |
+| LDAP has one matching entry | Data is cached; subsequent reads within TTL do not query LDAP |
+| No entry exists | Negative cache persists briefly, then refreshes |
+| Account created after a negative hit | New entry becomes visible after invalidation or negative TTL expiry |
+| **cn/mail** edited outside the app | UI updates once invalidation/TTL takes effect |
+| **uid** changed or OU moved | Affected keys are invalidated; old DN is not reused |
+| Group membership revoked | Authorization honors its own freshness contract rather than stale profile cache |
+| LDAP server stops abruptly | Miss returns an infrastructure error; never becomes empty |
+| LDAP lacks permission or TLS fails | Error is clearly classified and never cached as a result |
+| Multiple concurrent misses for one key | Does not trigger one search per request within a single node |
+| Two nodes cache an entry, then an update event arrives | Both nodes receive invalidation or expire within SLA |
 
-### 14.3. Kiểm thử race condition và failure
+### 14.3. Race Condition and Failure Testing
 
-Thực hiện các tình huống có thứ tự kiểm soát: request A bắt đầu load trước, B sửa LDAP và invalidate, A hoàn tất muộn; một sự kiện bị gửi hai lần; một node lỡ sự kiện; replica còn trả dữ liệu cũ; cache backend unavailable; và LDAP đồng thời cũng unavailable. Kiểm tra chính sách fallback theo từng use case, không chỉ kiểm tra cache hit.
+Execute controlled sequences: Request A begins loading first, B updates LDAP and invalidates, A finishes late; an event is delivered twice; one node misses an event; a replica still returns stale data; the cache backend is unavailable; and LDAP is simultaneously unavailable. Verify fallback policies per use case rather than testing cache hits alone.
 
-Nếu dùng Spring Cache annotation **@Cacheable**, cần lưu ý proxy của Spring (self-invocation có thể không đi qua cache), key expression, null/Optional handling của provider, TTL của cache manager và cách **@CacheEvict** hoạt động giữa các node. Việc thêm annotation không tự mang lại freshness, negative cache TTL khác nhau hoặc distributed invalidation.
+If using Spring Cache annotations (**@Cacheable**), watch out for Spring proxies (self-invocation bypasses the cache), key expressions, provider null/Optional handling, cache manager TTLs, and how **@CacheEvict** behaves across nodes. Adding an annotation does not automatically provide freshness guarantees, distinct negative-cache TTLs, or distributed invalidation.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-| Lỗi thiết kế | Hệ quả | Cách sửa |
+| Design Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Cache mọi thuộc tính LDAP bằng một TTL 10 phút | Group/quyền và hồ sơ cùng stale | Phân loại theo mục đích sử dụng và freshness SLA |
-| Dùng **expireAfterAccess** cho dữ liệu phân quyền | Request thường xuyên giữ quyền cũ mãi | Giới hạn tuổi tuyệt đối và chính sách thu hồi quyền riêng |
-| Cache kết quả bind/mật khẩu | Sai mô hình bảo mật, có thể che thay đổi credential | Xác thực trực tiếp qua cơ chế chuyên trách |
-| Cache empty quá lâu | User mới tạo bị coi là không tồn tại | Negative TTL ngắn, invalidate khi provisioning |
-| Bắt exception LDAP rồi cache **Optional.empty()** | Outage bị coi là user đã xóa | Lỗi hạ tầng không đi vào cache kết quả |
-| Chỉ dùng **login** làm key trong multi-tenant | Rò rỉ dữ liệu giữa nguồn/tenant | Key gồm source, tenant và ngữ cảnh truy vấn |
-| Chỉ xóa cache ở một instance | Node khác tiếp tục trả dữ liệu cũ | Broadcast invalidation/cache chung cùng TTL phòng vệ |
-| Invalidate chỉ cache theo UID khi email đổi | Các đường truy vấn khác còn stale | Xác định mọi index/key bị ảnh hưởng |
-| Tưởng cache hit ratio cao là đủ | Có thể tăng sự cố quyền truy cập | Đo freshness và lỗi stale theo use case |
-| Dùng cache hồ sơ làm nguồn cấp quyền | Quyền bị thu hồi muộn | Cổng authorization và freshness contract riêng |
-| Không giới hạn negative entry hoặc query rate | Tốn RAM và tăng tải directory | Maximum size, input validation, rate limit |
+| Caching all LDAP attributes with a single 10-minute TTL | Groups/permissions go stale alongside profiles | Classify by purpose and freshness SLA |
+| Using **expireAfterAccess** for authorization data | Frequent requests keep stale permissions alive forever | Enforce absolute age limits and dedicated revocation policies |
+| Caching bind/password results | Breaks security model and hides credential changes | Authenticate directly through a dedicated mechanism |
+| Caching empty results for too long | Newly created users appear nonexistent | Keep negative TTL short and invalidate on provisioning |
+| Catching LDAP exceptions and caching **Optional.empty()** | Outages look like deleted users | Never store infrastructure errors in the result cache |
+| Using only **login** as the key in multi-tenant setups | Data leaks across sources/tenants | Include source, tenant, and query context in keys |
+| Evicting cache on only one instance | Other nodes keep serving stale data | Broadcast invalidation or shared cache with defensive TTL |
+| Invalidating only the UID cache when email changes | Other lookup paths remain stale | Identify and evict every affected index/key |
+| Assuming a high cache hit ratio is enough | Can increase authorization incidents | Measure freshness and stale-data incidents per use case |
+| Using a profile cache as an authorization source | Permission revocations take effect late | Use a dedicated authorization port and freshness contract |
+| Leaving negative entries or query rates unbounded | Exhausts RAM and loads the directory | Enforce maximum size, input validation, and rate limits |
 
-## 16. Bài tập thực hành
+## 16. Practice Exercise
 
-Một công ty dùng OpenLDAP quản lý nhân viên và nhóm. Ứng dụng Spring Boot cho phép xem hồ sơ, mời nhân viên vào workspace và truy cập tài liệu mật. Tên hiển thị được phép chậm 5 phút; sau khi bị xóa khỏi nhóm **confidential-readers**, nhân viên phải bị từ chối truy cập trong tối đa 30 giây. Ứng dụng có ba instance, đọc từ hai LDAP replica với độ trễ replication không cố định.
+A company uses OpenLDAP to manage employees and groups. A Spring Boot application supports viewing profiles, inviting employees to workspaces, and accessing confidential documents. Display names may lag by up to 5 minutes; after removal from the **confidential-readers** group, access must be denied within at most 30 seconds. The application runs three instances reading from two LDAP replicas with non-fixed replication lag.
 
-Hãy thiết kế:
+Design:
 
-1. **Hai port hoặc hai chính sách đọc**: hồ sơ hiển thị và quyền truy cập. Chọn dữ liệu nào được cache, TTL và hành vi khi LDAP mất kết nối.
-2. **Cache key** bao gồm directory source, tenant, loại truy vấn và ID; giải thích vì sao login, DN và stable ID có vòng đời khác nhau.
-3. **Negative cache** cho lookup user: TTL bao nhiêu để không làm chậm provisioning? Khi có sự kiện create/delete sẽ invalidate key nào?
-4. **Invalidation cho ba instance**: cách nhận event, xử lý event trùng/bị mất, fallback TTL và giám sát độ trễ.
-5. **Trường hợp replica trễ hơn 30 giây**: thay đổi nguồn kiểm tra quyền hoặc cơ chế thu hồi quyền thế nào để vẫn đáp ứng SLA?
-6. **Unit/integration test** dùng fake ticker, LDAP test server, mô phỏng outage, cache stampede, stale dữ liệu và race giữa load với invalidate.
+1. **Two ports or two read policies**: display profiles vs. access authorization. Choose which data is cached, TTLs, and behavior when LDAP disconnects.
+2. **Cache keys** including directory source, tenant, query type, and ID; explain why login, DN, and stable ID have different lifecycles.
+3. **Negative cache** for user lookups: what TTL avoids slowing down provisioning? Which keys are invalidated on create/delete events?
+4. **Invalidation across three instances**: how events are received, how duplicate/dropped events are handled, fallback TTL, and lag monitoring.
+5. **When replica lag exceeds 30 seconds**: how to change the authorization check source or revocation mechanism so the SLA still holds.
+6. **Unit/integration tests** using a fake ticker, LDAP test server, simulated outages, cache stampedes, stale data, and load-vs-invalidation races.
 
-Tự đánh giá thiết kế qua bốn câu hỏi: **Bản cache cũ tối đa bao lâu? Ai được phép dùng dữ liệu cũ? Khi dữ liệu thay đổi, những key nào bị vô hiệu? Khi directory không xác minh được, hệ thống phản hồi thế nào?**
+Evaluate your design against four questions: **How stale can a cached entry get at most? Who is permitted to use stale data? Which keys are invalidated when data changes? How does the system respond when the directory cannot be verified?**
 
-**Kết luận:** cache LDAP là một phần của hợp đồng dữ liệu trong ứng dụng, không chỉ là tối ưu hiệu năng. Thiết kế tốt tách cache khỏi adapter Spring LDAP, dùng key đủ ngữ cảnh, TTL dương và âm phù hợp, invalidation có kiểm soát và cơ chế đối phó race/outage. Dữ liệu hồ sơ có thể chấp nhận stale theo SLA hiển thị; thông tin xác thực và phân quyền cần chính sách tươi mới chặt chẽ hơn, nhất là khi quyền bị thu hồi.
+**Conclusion:** LDAP caching is part of the application's data contract, not merely a performance optimization. Good design separates caching from the Spring LDAP adapter, uses context-rich keys, sets appropriate positive and negative TTLs, applies controlled invalidation, and handles races and outages explicitly. Profile data can accept display-SLA staleness; authentication and authorization require stricter freshness policies, especially when permissions are revoked.

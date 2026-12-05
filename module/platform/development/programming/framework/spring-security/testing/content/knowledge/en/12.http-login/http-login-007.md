@@ -1,57 +1,57 @@
-# Đăng nhập thành công khác với đăng nhập thất bại nhưng vẫn có phiên cũ
+# Successful Login vs. Failed Login with an Existing Session
 
-Trong ứng dụng Spring Security dùng đăng nhập bằng biểu mẫu HTTP, một yêu cầu đăng nhập **thất bại** không nhất thiết khiến mọi yêu cầu tiếp theo trở thành **chưa xác thực**. Nếu trình duyệt đang giữ phiên HTTP đã đăng nhập trước đó, lần nhập sai mật khẩu có thể bị từ chối trong khi quyền truy cập từ phiên cũ vẫn còn hiệu lực. Kiểm thử cần phân biệt kết quả của **lần thử đăng nhập mới** với trạng thái xác thực **được lưu từ trước trong phiên**.
+In a Spring Security application using HTTP form login, a **failed** login request does not necessarily make all subsequent requests **unauthenticated**. If the browser is holding an HTTP session authenticated from an earlier login, a wrong-password attempt may be rejected while access from the old session remains valid. Tests must distinguish the outcome of the **new login attempt** from the authentication state **previously stored in the session**.
 
-Bài này tập trung vào Spring Security trên **Servlet stack**, kiểm thử bằng **MockMvc** và **spring-security-test**. Đây là một trường hợp điển hình trong chương **Đăng nhập qua HTTP** của module **SPRING_SECURITY_TESTING**: kiểm chứng thực tế việc xác thực, bảo vệ endpoint và hành vi phiên bằng những yêu cầu HTTP đi qua chuỗi bộ lọc bảo mật.
+This lesson focuses on Spring Security on the **Servlet stack**, tested with **MockMvc** and **spring-security-test**. It is a classic case in the **HTTP Login** chapter of the **SPRING_SECURITY_TESTING** module: verifying real authentication, endpoint protection, and session behavior using HTTP requests that travel through the security filter chain.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt đăng nhập thành công, đăng nhập sai trên phiên mới và đăng nhập sai trên phiên đã xác thực.
-- Giải thích vai trò khác nhau của phản hồi HTTP, SecurityContext của yêu cầu hiện tại và SecurityContext lưu trong HttpSession.
-- Dùng MockMvc để gửi POST /login với CSRF hợp lệ, giữ và tái sử dụng MockHttpSession, rồi truy cập tài nguyên được bảo vệ.
-- Viết assertion đúng với **chính sách phiên** của ứng dụng: giữ phiên cũ hay chủ động hủy phiên khi đăng nhập thất bại.
-- Nhận ra các phép kiểm tra có thể cho kết quả đánh lừa, như chỉ kiểm tra mã 302 hoặc dùng @WithMockUser để thay thế luồng đăng nhập thật.
+- Distinguish successful login, wrong-password login on a new session, and wrong-password login on an already-authenticated session.
+- Explain the different roles of the HTTP response, the current request's SecurityContext, and the SecurityContext stored in HttpSession.
+- Use MockMvc to send POST /login with valid CSRF, retain and reuse MockHttpSession, and access a protected resource.
+- Write assertions matching the application's **session policy**: keeping the old session or actively invalidating it upon failed login.
+- Recognize checks that can produce misleading results, such as asserting only status 302 or using @WithMockUser in place of the real login flow.
 
-## 2. Ba tình huống cần kiểm thử riêng
+## 2. Three Scenarios to Test Separately
 
-Giả sử Alice có tài khoản hợp lệ, endpoint /private yêu cầu đăng nhập, và ứng dụng dùng form login mặc định của Spring Security.
+Suppose Alice has a valid account, endpoint /private requires login, and the application uses Spring Security's default form login.
 
-| Tình huống | Yêu cầu gửi đi | Kết quả lần thử đăng nhập | Truy cập /private sau đó |
+| Scenario | Request Sent | Login Attempt Result | Subsequent Access to /private |
 | --- | --- | --- | --- |
-| A. Đăng nhập đúng | POST /login với mật khẩu đúng | Thành công; có Authentication của Alice | Cho phép với phiên đã xác thực |
-| B. Đăng nhập sai, phiên ban đầu chưa xác thực | POST /login với mật khẩu sai | Thất bại; không tạo phiên đăng nhập hợp lệ | Bị chuyển tới trang đăng nhập theo cấu hình form login |
-| C. Đăng nhập sai **trên phiên Alice đã xác thực** | POST /login với mật khẩu sai và mang lại cookie phiên cũ | Lần thử mới thất bại | **Phụ thuộc chính sách phiên**; cấu hình minh họa bên dưới vẫn cho phép |
+| A. Valid login | POST /login with correct password | Succeeds; Alice's Authentication created | Allowed with authenticated session |
+| B. Wrong login, initially unauthenticated session | POST /login with wrong password | Fails; no valid login session created | Redirected to login page per form login configuration |
+| C. Wrong login **on Alice's already-authenticated session** | POST /login with wrong password carrying old session cookie | New attempt fails | **Depends on session policy**; illustrative config below still allows access |
 
-Trường hợp C là trọng tâm. Một yêu cầu POST bị chuyển hướng tới /login?error không chứng minh rằng người dùng đã mất quyền của phiên trước. Ngược lại, GET /private thành công sau POST sai **không chứng minh** lần nhập mật khẩu sai đã được chấp nhận: quyền truy cập có thể đến từ lần xác thực đúng trước đó.
+Scenario C is the key focus. A POST redirected to /login?error does not prove the user lost the previous session's access. Conversely, a successful GET /private after a wrong POST **does not prove** the wrong password was accepted: access may come from the earlier valid authentication.
 
-### Trạng thái xác thực được lưu ở đâu?
+### Where Is Authentication State Stored?
 
-Với cơ chế lưu SecurityContext trong HttpSession thường dùng ở Servlet:
+With the typical Servlet mechanism that stores SecurityContext in HttpSession:
 
-1. Trước khi xử lý yêu cầu, Spring Security có thể nạp SecurityContext đã lưu trong phiên vào ngữ cảnh của yêu cầu.
-2. Khi POST /login xác thực **thành công**, bộ lọc đăng nhập thiết lập Authentication mới; thành phần lưu SecurityContext duy trì trạng thái xác thực để những yêu cầu sau sử dụng. Chiến lược chống session fixation có thể đổi session ID.
-3. Khi POST /login xác thực **thất bại**, bộ lọc xóa SecurityContext đang gắn với lần thử hiện tại và gọi failure handler. Việc này **không đồng nghĩa** với xóa SecurityContext đã lưu trong HttpSession hay vô hiệu hóa toàn bộ phiên cũ.
-4. Ở GET /private tiếp theo, nếu HttpSession vẫn chứa SecurityContext cũ và ứng dụng chưa hủy nó, Spring Security có thể nạp lại Authentication hợp lệ từ phiên đó.
+1. Before handling a request, Spring Security can load the SecurityContext stored in the session into the current request context.
+2. When POST /login authenticates **successfully**, the login filter sets the new Authentication; the SecurityContext repository persists the authentication state for future requests. Session fixation protection strategies may change the session ID.
+3. When POST /login authentication **fails**, the filter clears the SecurityContext associated with the current attempt and invokes the failure handler. This **is not synonymous** with deleting the SecurityContext stored in HttpSession or invalidating the entire old session.
+4. On the next GET /private, if HttpSession still holds the old SecurityContext and the application has not invalidated it, Spring Security can reload the valid Authentication from that session.
 
 ~~~text
-Phiên S đã đăng nhập Alice
+Session S authenticated as Alice
     |
     +-- GET /private ----------------------> 200 OK (Alice)
     |
-    +-- POST /login (mật khẩu sai) --------> 302 /login?error
-    |                                        lần thử mới bị từ chối
+    +-- POST /login (wrong password) ------> 302 /login?error
+    |                                        new attempt is rejected
     |
-    +-- GET /private, vẫn dùng phiên S ----> 200 OK (Alice)
-                                             nếu phiên cũ được giữ
+    +-- GET /private, still using S -------> 200 OK (Alice)
+                                             if old session is kept
 ~~~
 
-Lưu ý: đây là hành vi có thể quan sát với **cấu hình mẫu** của bài. Một ứng dụng có failure handler riêng, chính sách vô hiệu hóa phiên, hoặc cơ chế lưu SecurityContext khác có thể cho kết quả khác; kiểm thử phải thể hiện quy tắc mong muốn của chính ứng dụng.
+Note: this is observable behavior with this lesson's **sample configuration**. An application with a custom failure handler, a session invalidation policy, or a different SecurityContext storage mechanism may yield a different result; tests must reflect the intended rule of your own application.
 
-## 3. Chuẩn bị ứng dụng Servlet tối thiểu
+## 3. Setting Up a Minimal Servlet Application
 
-Với dự án Spring Boot Servlet, cần các dependency tương ứng:
+For a Spring Boot Servlet project, the corresponding dependencies are required:
 
 ~~~gradle
 dependencies {
@@ -63,7 +63,7 @@ dependencies {
 }
 ~~~
 
-Giả sử ứng dụng đã có lớp khởi động Spring Boot và quét được hai lớp sau. Cấu hình dùng trang đăng nhập và URL xử lý POST /login mặc định; /private yêu cầu xác thực.
+Assume the application already has a Spring Boot main class and scans the two classes below. The configuration uses the default login page and POST /login processing URL; /private requires authentication.
 
 ~~~java
 @Configuration
@@ -101,7 +101,7 @@ class PrivateController {
 }
 ~~~
 
-Các import chính cho cấu hình:
+Main imports for the configuration:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -118,11 +118,11 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 ~~~
 
-Mã hóa mật khẩu dạng {noop} chỉ phục vụ ví dụ kiểm thử có dữ liệu cố định. Trong ứng dụng thật, hãy sử dụng PasswordEncoder phù hợp, chẳng hạn BCrypt.
+`{noop}` password encoding is solely for test examples with fixed data. In real applications, use an appropriate PasswordEncoder such as BCrypt.
 
-## 4. Bộ kiểm thử MockMvc theo ba tình huống
+## 4. MockMvc Test Suite Across the Three Scenarios
 
-Đặt lớp kiểm thử trong package được cấu hình bởi ứng dụng Spring Boot. Dùng @SpringBootTest và @AutoConfigureMockMvc để chạy SecurityFilterChain cùng các thành phần MVC thực tế. Mỗi phép kiểm tra dùng yêu cầu HTTP đi qua bộ lọc bảo mật; không gắn sẵn danh tính bằng @WithMockUser.
+Place the test class in a package scanned by the Spring Boot application. Use @SpringBootTest and @AutoConfigureMockMvc to run the real SecurityFilterChain and MVC components. Each check sends HTTP requests through the security filters; do not pre-attach an identity with @WithMockUser.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -182,11 +182,11 @@ class HttpLoginSessionTests {
             throws Exception {
         MockHttpSession oldSession = loginSuccessfully();
 
-        // Chứng minh phiên cũ đã được xác thực trước lần thử sai.
+        // Prove the old session was already authenticated before the failed attempt.
         mvc.perform(get("/private").session(oldSession))
             .andExpect(status().isOk());
 
-        // Lần thử đăng nhập mới thất bại.
+        // New login attempt fails.
         mvc.perform(post("/login")
                 .session(oldSession)
                 .with(csrf())
@@ -195,7 +195,7 @@ class HttpLoginSessionTests {
             .andExpect(status().is3xxRedirection())
             .andExpect(redirectedUrl("/login?error"));
 
-        // Cấu hình mặc định minh họa vẫn nhận phiên đăng nhập cũ.
+        // Illustrative default configuration still accepts the old login session.
         mvc.perform(get("/private").session(oldSession))
             .andExpect(status().isOk())
             .andExpect(content().string("secret"));
@@ -218,22 +218,22 @@ class HttpLoginSessionTests {
 }
 ~~~
 
-**Vì sao phải tái sử dụng chính oldSession?** Với MockMvc, mỗi lần gọi perform là một yêu cầu độc lập. Nếu bỏ .session(oldSession), lần GET cuối có thể không mang trạng thái đã xác thực; phép thử lúc đó không còn kiểm tra tình huống phiên cũ. Hãy lấy phiên **sau khi đăng nhập thành công**, vì Spring Security có thể thay đổi session ID khi xác thực.
+**Why must the exact oldSession be reused?** With MockMvc, each perform call is an independent request. If you omit .session(oldSession), the final GET will not carry the authenticated state; the test would no longer test the old-session scenario. Always capture the session **after successful login**, because Spring Security may change the session ID during authentication.
 
-**Vì sao POST /login cần .with(csrf())?** Spring Security thường bật CSRF protection cho yêu cầu thay đổi trạng thái. Nếu thiếu token, POST có thể bị chặn với 403 trước khi UsernamePasswordAuthenticationFilter kiểm tra mật khẩu. Khi đó phép thử đang đo CSRF, không đo đăng nhập sai. Có thể dùng helper formLogin() của spring-security-test cho luồng đăng nhập; ví dụ chủ động dùng post() và csrf() để thấy rõ các tham số và phiên.
+**Why does POST /login need .with(csrf())?** Spring Security typically enables CSRF protection for state-changing requests. Without a token, POST can be blocked with 403 before UsernamePasswordAuthenticationFilter checks the password. In that case the test measures CSRF, not a failed login. You can use spring-security-test's formLogin() helper for login flows; the example deliberately uses post() and csrf() to show the parameters and session clearly.
 
-**Vì sao không chỉ khẳng định unauthenticated() sau lần thử sai có phiên cũ?** Trạng thái của một yêu cầu thất bại khác với trạng thái xác thực mà yêu cầu kế tiếp nạp lại từ phiên. Mục tiêu của ca thứ ba là kiểm chứng quyền truy cập **sau** sự kiện đăng nhập sai, nên phép đo rõ nhất là GET /private với cùng MockHttpSession.
+**Why not just assert unauthenticated() after a failed attempt on an old session?** The state of a failed request differs from the authentication state that the next request reloads from the session. The goal of the third case is to verify access **after** the failed login event, so the clearest measurement is GET /private with the same MockHttpSession.
 
-## 5. Nếu yêu cầu nghiệp vụ là hủy phiên cũ khi nhập sai?
+## 5. What If the Business Requirement Is to Invalidate the Old Session on Wrong Input?
 
-Có hai chính sách hợp lệ tùy sản phẩm:
+There are two valid policies depending on the product:
 
-| Chính sách | Hành vi mong muốn | Assertion quyết định |
+| Policy | Desired Behavior | Decisive Assertion |
 | --- | --- | --- |
-| Giữ phiên đã đăng nhập | Thử đăng nhập lại sai không tự đăng xuất Alice | Sau POST sai, GET /private với phiên cũ vẫn trả 200 |
-| Hủy phiên khi đăng nhập sai | Thử đăng nhập lại sai làm mất quyền từ phiên trước | Phiên cũ bị invalidate; GET tiếp theo không còn quyền truy cập |
+| Keep logged-in session | A failed re-login attempt does not log Alice out automatically | After failed POST, GET /private with old session still returns 200 |
+| Invalidate session on failed login | A failed re-login attempt revokes access from the previous session | Old session is invalidated; subsequent GET no longer has access |
 
-Nếu yêu cầu là chính sách thứ hai, ứng dụng phải **thực thi** nó trong cấu hình bảo mật. Chẳng hạn, với Servlet form login có thể khai báo failure handler chủ động vô hiệu hóa HttpSession:
+If the requirement is the second policy, the application must **enforce** it in its security configuration. For example, with Servlet form login you can declare a failure handler that actively invalidates HttpSession:
 
 ~~~java
 .formLogin(form -> form.failureHandler((request, response, error) -> {
@@ -245,9 +245,9 @@ Nếu yêu cầu là chính sách thứ hai, ứng dụng phải **thực thi** 
 }))
 ~~~
 
-Trong đoạn này, HttpSession là kiểu jakarta.servlet.http.HttpSession. Đoạn failure handler thay thế cách xử lý thất bại mặc định; tùy sản phẩm có thể cần bổ sung hiển thị thông báo lỗi, ghi log hoặc chính sách điều hướng phù hợp. Không nên mặc định rằng Spring Security sẽ tự invalidate session trên mọi lần sai mật khẩu.
+In this snippet, HttpSession is of type jakarta.servlet.http.HttpSession. The failure handler replaces default failure handling; depending on the product, you may need to add error display, logging, or appropriate routing policy. Never assume Spring Security automatically invalidates the session on every wrong password.
 
-Với chính sách hủy phiên, một kiểm thử đặc trưng là:
+With a session-invalidation policy, a typical test is:
 
 ~~~java
 MockHttpSession oldSession = loginSuccessfully();
@@ -262,38 +262,38 @@ mvc.perform(post("/login")
 
 assertThat(oldSession.isInvalid()).isTrue();
 
-// Yêu cầu mới không còn một phiên xác thực hợp lệ.
+// New request no longer has a valid authenticated session.
 mvc.perform(get("/private"))
     .andExpect(status().is3xxRedirection());
 ~~~
 
-Không tái sử dụng một đối tượng MockHttpSession đã bị invalidate để giả lập phiên hợp lệ. Trong hệ thống thật, cookie mang session ID cũ cũng không thể khôi phục phiên đã bị vô hiệu hóa ở phía server.
+Do not reuse an invalidated MockHttpSession object to simulate a valid session. In a real system, a cookie carrying the old session ID also cannot restore a session that has been invalidated server-side.
 
-## 6. Những kết luận sai thường gặp
+## 6. Common Misconceptions
 
-| Quan sát khi chạy test | Điều thực sự cần kiểm tra |
+| Observation During Test Run | What Actually Needs Checking |
 | --- | --- |
-| POST /login trả 302 | Redirect tới đâu? Thành công hay /login?error? Có Authentication mới không? |
-| POST /login trả 403 | Token CSRF hợp lệ chưa? Yêu cầu có đi đến bộ lọc đăng nhập không? |
-| Sau nhập sai, GET /private vẫn 200 | Yêu cầu có mang session đã xác thực trước đó không? Chính sách có yêu cầu hủy nó không? |
-| Đăng nhập đúng nhưng GET /admin trả 403 | Tài khoản đã xác thực có đủ authority/role để truy cập endpoint không? |
-| Test dùng @WithMockUser vẫn truy cập được /private | Annotation đã tạo danh tính giả lập cho test; chưa hề kiểm chứng username, password và login filter |
-| Mỗi perform() kiểm thử riêng đều đúng | Chưa chắc đã kiểm chứng dòng đời của **cùng một phiên** qua nhiều yêu cầu |
+| POST /login returns 302 | Where does it redirect? Success or /login?error? Is there a new Authentication? |
+| POST /login returns 403 | Is the CSRF token valid? Did the request even reach the login filter? |
+| After wrong password, GET /private is still 200 | Did the request carry a previously authenticated session? Does policy require invalidating it? |
+| Correct login yet GET /admin returns 403 | Does the authenticated account have the required authority/role to access the endpoint? |
+| Test with @WithMockUser still reaches /private | The annotation created a mocked identity for the test; it never tested username, password, or the login filter |
+| Each isolated perform() test passes | It may not have verified the lifecycle of **the same session** across multiple requests |
 
-Cần tách các khái niệm HTTP status, authentication và authorization: 302 có thể là redirect đăng nhập hoặc redirect báo lỗi; 401 thường xuất hiện khi dùng cơ chế entry point khác như HTTP Basic/Bearer; 403 có thể đến từ CSRF hoặc thiếu quyền. Một mã phản hồi đơn lẻ không đủ để suy ra tình trạng của HttpSession.
+Separate the concepts of HTTP status, authentication, and authorization: 302 can be a login redirect or an error redirect; 401 typically appears with other entry point mechanisms like HTTP Basic/Bearer; 403 can come from CSRF or missing permissions. A single status code is not enough to infer the state of HttpSession.
 
-## 7. Liên hệ Reactive và JWT/OAuth2
+## 7. Connection to Reactive and JWT/OAuth2
 
-Đối với **Reactive**, sử dụng WebTestClient và cấu hình WebFlux Security tương ứng. Hãy giữ cookie/phiên WebSession giữa các yêu cầu khi kiểm thử luồng đăng nhập thật. Kỹ thuật mutateWith(mockUser(...)) hữu ích để giả lập một người dùng đã xác thực, nhưng cũng không thay thế kiểm thử POST login và hành vi phiên.
+For **Reactive**, use WebTestClient and the corresponding WebFlux Security configuration. Keep the WebSession cookie/session across requests when testing a real login flow. `mutateWith(mockUser(...))` is useful for simulating an authenticated user, yet likewise does not replace testing POST login and session behavior.
 
-Đối với API **stateless** dùng JWT Bearer, một access token cũ có thể tiếp tục hợp lệ sau khi người dùng gửi sai thông tin đăng nhập lần khác, trừ khi có cơ chế thu hồi token hoặc trạng thái phiên riêng. Khi đó cần kiểm tra token được gửi trong Authorization header và chính sách thu hồi của hệ thống; không suy diễn kết quả từ HttpSession.
+For **stateless** APIs using JWT Bearer tokens, an old access token can remain valid after a user sends wrong credentials in another attempt, unless a separate token revocation or session state mechanism exists. In that case, test the token sent in the Authorization header and the system's revocation policy; do not infer results from HttpSession.
 
-## 8. Tự luyện tập
+## 8. Self-Practice
 
-1. Giữ nguyên cấu hình mẫu, thêm assert rằng /private chuyển hướng khi truy cập từ một MockHttpSession mới chưa xác thực. So sánh với cùng endpoint dùng session lấy từ login thành công.
-2. Đổi mật khẩu trong POST thứ hai thành giá trị sai nhưng giữ nguyên oldSession. Giải thích vì sao redirect /login?error và GET /private = 200 có thể cùng đúng.
-3. Thêm failure handler invalidate phiên. Thay assertion ca thứ ba để phản ánh chính sách mới và kiểm tra oldSession.isInvalid().
-4. Thử bỏ .with(csrf()) khỏi POST. Quan sát response và giải thích tại sao kết quả 403 không chứng minh mật khẩu sai đã được xử lý.
-5. Thêm endpoint chỉ cho ROLE_ADMIN. Kiểm chứng Alice có thể đã đăng nhập hợp lệ nhưng vẫn bị 403 do thiếu quyền; phân biệt kết luận này với lỗi xác thực.
+1. Keep the sample configuration and add an assertion that /private redirects when accessed from a new unauthenticated MockHttpSession. Compare with the same endpoint using the session obtained from successful login.
+2. Change the password in the second POST to an invalid value while keeping oldSession. Explain why redirecting to /login?error and GET /private = 200 can both be true.
+3. Add a session-invalidating failure handler. Update the third case's assertions to reflect the new policy and check oldSession.isInvalid().
+4. Try removing .with(csrf()) from the POST. Observe the response and explain why a 403 result does not prove the wrong password was processed.
+5. Add an endpoint restricted to ROLE_ADMIN. Verify that Alice can be validly authenticated yet still receive 403 due to missing permissions; distinguish this conclusion from an authentication failure.
 
-**Điểm cần ghi nhớ:** Khi kiểm thử HTTP login, hãy hỏi đồng thời hai câu: **lần thử thông tin đăng nhập này thành công hay thất bại?** và **phiên nào sẽ được sử dụng ở yêu cầu tiếp theo?** Chỉ bằng cách kiểm thử cả hai, ta mới nhận ra đúng hành vi mà Spring Security và chính sách ứng dụng đang áp dụng.
+**Key takeaway:** When testing HTTP login, ask two questions at the same time: **did this credential attempt succeed or fail?** and **which session will be used on the next request?** Only by testing both do we accurately observe the behavior enforced by Spring Security and the application's policy.

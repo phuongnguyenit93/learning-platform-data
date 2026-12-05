@@ -1,40 +1,40 @@
-# Chuyển máy chủ khi timeout khác khi sai quyền hoặc sai cấu hình
+# Failing Over on Timeout vs. Permission or Configuration Errors
 
-Một Config Client có thể được cấu hình với nhiều địa chỉ Spring Cloud Config Server để tiếp tục khởi động khi một máy chủ không truy cập được. Tuy nhiên, không phải lỗi nào cũng nên khiến client chuyển sang máy chủ kế tiếp. Timeout khi thiết lập kết nối thường là dấu hiệu máy chủ hiện tại không sẵn sàng; HTTP 401/403 thường cho biết danh tính hoặc quyền truy cập sai; HTTP 404 thường cho biết application, profile, label hoặc tài nguyên cấu hình không tồn tại. Chuyển máy chủ trong mọi trường hợp có thể che giấu lỗi cấu hình và làm các instance nhận dữ liệu không đồng nhất.
+A Config Client can be configured with multiple Spring Cloud Config Server addresses so it can continue starting up when one server is unreachable. However, not every error should cause the client to switch to the next server. A timeout while establishing a connection usually indicates the current server is unavailable; HTTP 401/403 usually indicates invalid identity or permissions; HTTP 404 usually indicates the application, profile, label, or configuration resource does not exist. Failing over on every error can mask configuration bugs and cause instances to receive inconsistent data.
 
-Spring Cloud Config Client cung cấp `spring.cloud.config.multiple-uri-strategy` để lựa chọn hành vi khi có nhiều Config Server URI. `ALWAYS` cho phép thử URL tiếp theo khi request đến URL hiện tại gặp lỗi. `CONNECTION_TIMEOUT_ONLY` chỉ chuyển URL khi kết nối bị timeout. Chiến lược này giúp phân biệt lỗi không thể kết nối với lỗi nhận được phản hồi HTTP có ý nghĩa.
+Spring Cloud Config Client provides `spring.cloud.config.multiple-uri-strategy` to choose the behavior when multiple Config Server URIs are configured. `ALWAYS` allows trying the next URL when a request to the current URL fails. `CONNECTION_TIMEOUT_ONLY` switches URLs only when the connection times out. This strategy helps distinguish unreachable servers from meaningful HTTP responses.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Cấu hình nhiều Config Server URI cho Config Client.
-- Phân biệt connection timeout, read timeout, connection refused và lỗi HTTP.
-- Chọn `ALWAYS` hoặc `CONNECTION_TIMEOUT_ONLY` theo chính sách failover.
-- Hiểu vì sao 401/403/404 thường cần sửa cấu hình thay vì đổi máy chủ.
-- Kết hợp failover với retry, timeout và fail-fast mà không kéo dài khởi động ngoài dự kiến.
-- Bảo đảm các Config Server replica phục vụ cùng revision và chính sách truy cập.
-- Kiểm thử failover bằng fault injection và quan sát kết quả ở client.
+- Configure multiple Config Server URIs for a Config Client.
+- Distinguish connection timeout, read timeout, connection refused, and HTTP errors.
+- Choose `ALWAYS` or `CONNECTION_TIMEOUT_ONLY` based on your failover policy.
+- Understand why 401/403/404 usually require fixing configuration rather than switching servers.
+- Combine failover with retry, timeout, and fail-fast without unexpectedly prolonging startup.
+- Ensure Config Server replicas serve the same revision and access policies.
+- Test failover with fault injection and observe the outcome on the client.
 
-## 1. Vì sao cần phân loại lỗi trước khi failover?
+## 1. Why Classify Errors Before Failing Over?
 
-Giả sử ứng dụng `catalog-service` được cấu hình hai Config Server:
+Suppose the `catalog-service` application is configured with two Config Servers:
 
-- `config-a.internal`: máy chủ chính trong vùng triển khai.
-- `config-b.internal`: máy chủ dự phòng ở vùng khác.
+- `config-a.internal`: primary server in the deployment zone.
+- `config-b.internal`: backup server in another zone.
 
-Nếu `config-a` không phản hồi do mạng bị gián đoạn, chuyển sang `config-b` có thể giúp ứng dụng tiếp tục lấy cấu hình. Nhưng nếu `config-a` trả về HTTP 403 vì token của client thiếu quyền, `config-b` có thể trả cùng lỗi vì hai server dùng chung policy. Chuyển máy chủ chỉ làm tăng thời gian chờ và khiến nguyên nhân thật khó nhận ra.
+If `config-a` does not respond due to a network disruption, failing over to `config-b` lets the application keep fetching configuration. But if `config-a` returns HTTP 403 because the client's token lacks permissions, `config-b` may return the same error because both servers share the same policy. Switching servers only increases wait time and makes the root cause harder to spot.
 
-Tình huống khác: `config-a` trả HTTP 404 vì request dùng sai profile hoặc label. Nếu `config-b` có dữ liệu cũ hoặc cấu trúc repository khác, client có thể khởi động với cấu hình khác thay vì báo rằng request không hợp lệ.
+Another scenario: `config-a` returns HTTP 404 because the request uses the wrong profile or label. If `config-b` has stale data or a different repository structure, the client might start up with different configuration instead of reporting that the request was invalid.
 
-Do đó, failover cần trả lời hai câu hỏi:
+Therefore, failover must answer two questions:
 
-1. Lỗi cho biết máy chủ hiện tại không thể phục vụ request hay cho biết chính request/credential đang sai?
-2. Máy chủ tiếp theo có cùng dữ liệu, quyền truy cập và khả năng phục vụ application/profile/label đó không?
+1. Does the error mean the current server cannot serve the request, or that the request/credentials themselves are wrong?
+2. Does the next server have the same data, access permissions, and ability to serve that application/profile/label?
 
-## 2. Nhiều Config Server URI
+## 2. Multiple Config Server URIs
 
-Trong cấu hình Config Client sử dụng `spring.cloud.config.uri`, có thể khai báo danh sách URL phân tách bằng dấu phẩy:
+In Config Client configuration using `spring.cloud.config.uri`, you can declare a comma-separated list of URLs:
 
 ```yaml
 spring:
@@ -48,15 +48,15 @@ spring:
       request-read-timeout: 5000
 ```
 
-Client thử các URI theo cơ chế của phiên bản Spring Cloud Config đang sử dụng. `request-connect-timeout` giới hạn thời gian thiết lập kết nối; `request-read-timeout` giới hạn thời gian chờ response sau khi kết nối đã được thiết lập. Hai timeout này có ý nghĩa khác nhau khi quyết định failover.
+The client tries the URIs according to the mechanism of the Spring Cloud Config version in use. `request-connect-timeout` limits the time to establish a connection; `request-read-timeout` limits the time waiting for a response after the connection is established. These two timeouts have different implications for failover decisions.
 
-Danh sách URI không tự đồng nghĩa với load balancing cho mọi request. Trong mô hình failover tuần tự, client sử dụng URL theo thứ tự và chuyển sang URL khác khi lỗi thỏa chiến lược đã chọn. Nếu cần phân phối tải thường xuyên giữa nhiều Config Server, hãy dùng load balancer hoặc service discovery theo kiến trúc đã triển khai.
+A URI list is not automatically equivalent to load balancing across every request. In sequential failover, the client uses URLs in order and switches to another URL when an error satisfies the chosen strategy. If you need regular load distribution across multiple Config Servers, use a load balancer or service discovery per your deployed architecture.
 
-Tên thuộc tính và cơ chế chọn nhiều URI có thể phụ thuộc phiên bản/release train. Hãy kiểm tra cấu hình của phiên bản dự án, nhất là khi chuyển từ bootstrap context cũ sang Config Data import.
+Property names and multi-URI selection mechanics can depend on the version/release train. Check your project version's configuration, especially when migrating from the legacy bootstrap context to Config Data import.
 
-### Lưu ý khi dùng Config Data import
+### Note when using Config Data import
 
-Ví dụ `spring.cloud.config.uri` ở trên mô tả cách cấu hình danh sách URL của Config Client trong cơ chế hỗ trợ thuộc tính này. Với Config Data hiện đại, địa chỉ Config Server thường được khai báo ngay trong `spring.config.import`:
+The `spring.cloud.config.uri` example above describes how to configure a Config Client URL list in mechanisms that support this property. With modern Config Data, the Config Server address is typically declared directly in `spring.config.import`:
 
 ```yaml
 spring:
@@ -64,18 +64,18 @@ spring:
     import: "configserver:https://config-a.internal:8888"
 ```
 
-Không tự chuyển ví dụ danh sách URI thành nhiều mục `configserver:` độc lập rồi coi chúng chắc chắn là một nhóm failover. Nhiều import có thể được xử lý như nhiều nguồn Config Data và tham gia precedence, khác với một danh sách endpoint dự phòng. Cách khai báo nhiều server cho Config Data và mức hỗ trợ `multiple-uri-strategy` cần được xác nhận theo đúng release train đang dùng; hãy kiểm thử bằng cách làm endpoint đầu timeout và quan sát URI thực tế được gọi.
+Do not blindly convert a URI list example into multiple standalone `configserver:` entries and assume they definitely form a failover group. Multiple imports can be processed as multiple Config Data sources participating in precedence, unlike a backup endpoint list. How multiple servers are declared for Config Data and the level of `multiple-uri-strategy` support must be confirmed for your exact release train; test by forcing the first endpoint to time out and observing which URI is actually called.
 
-## 3. Hai chiến lược multiple-uri-strategy
+## 3. Two `multiple-uri-strategy` Options
 
-`spring.cloud.config.multiple-uri-strategy` kiểm soát khi nào Config Client thử URI tiếp theo trong danh sách.
+`spring.cloud.config.multiple-uri-strategy` controls when Config Client tries the next URI in the list.
 
-| Chiến lược | Hành vi | Trường hợp phù hợp |
+| Strategy | Behavior | When Suitable |
 |---|---|---|
-| `ALWAYS` | Thử URI tiếp theo khi request tới URI hiện tại thất bại, bao gồm nhiều loại lỗi kết nối hoặc HTTP. | Các endpoint là bản sao tương đương, chính sách cho phép failover khi server trả lỗi và hệ thống có cách phát hiện lỗi cấu hình riêng. |
-| `CONNECTION_TIMEOUT_ONLY` | Chỉ chuyển sang URI tiếp theo khi kết nối đến URI hiện tại bị timeout. | Muốn tránh che giấu lỗi HTTP như 401, 403 hoặc 404 và chỉ failover khi không thiết lập được kết nối trong thời hạn. |
+| `ALWAYS` | Tries the next URI when the request to the current URI fails, covering many connection or HTTP errors. | Endpoints are equivalent replicas, policy allows failing over on server errors, and the system has separate detection for configuration mistakes. |
+| `CONNECTION_TIMEOUT_ONLY` | Switches to the next URI only when connecting to the current URI times out. | Want to avoid masking HTTP errors like 401, 403, or 404, failing over only when a connection cannot be established in time. |
 
-Ví dụ chọn failover chỉ khi connect timeout:
+Example selecting failover only on connect timeout:
 
 ```yaml
 spring:
@@ -84,7 +84,7 @@ spring:
       multiple-uri-strategy: CONNECTION_TIMEOUT_ONLY
 ```
 
-Ví dụ cho phép thử URI tiếp theo khi gặp lỗi rộng hơn:
+Example allowing fallback to the next URI on a broader set of errors:
 
 ```yaml
 spring:
@@ -93,82 +93,82 @@ spring:
       multiple-uri-strategy: ALWAYS
 ```
 
-Không nên chọn `ALWAYS` chỉ vì muốn hệ thống “tự chạy tiếp”. Khi lỗi do token, TLS trust, sai profile hoặc dữ liệu không tồn tại, fallback có thể biến lỗi rõ ràng thành một lần khởi động thành công với dữ liệu khác.
+Do not choose `ALWAYS` merely to make the system "keep running anyway." When failures stem from tokens, TLS trust, wrong profiles, or missing data, fallback can turn a clear error into a startup that succeeds with different data.
 
-## 4. Connection timeout khác read timeout
+## 4. Connection Timeout vs. Read Timeout
 
-Một request đến Config Server có hai giai đoạn mạng quan trọng:
+A request to Config Server has two key network phases:
 
-1. Thiết lập kết nối TCP/TLS tới server.
-2. Gửi request và chờ server xử lý rồi trả response.
+1. Establishing the TCP/TLS connection to the server.
+2. Sending the request and waiting for the server to process and return a response.
 
-`request-connect-timeout` giới hạn giai đoạn đầu. `request-read-timeout` giới hạn thời gian chờ dữ liệu phản hồi. Nếu kết nối đã thành công nhưng server xử lý lâu, đây là read timeout, không phải connection timeout.
+`request-connect-timeout` bounds the first phase. `request-read-timeout` bounds the wait time for response data. If the connection succeeded but the server takes too long to process, that is a read timeout, not a connection timeout.
 
 ```text
 Config Client                    Config Server
      |                                  |
-     |------ TCP/TLS connect ---------->|  connect timeout áp dụng ở đây
+     |------ TCP/TLS connect ---------->|  connect timeout applies here
      |                                  |
      |------ HTTP request ------------->|
-     |                                  |  xử lý request
-     |<----- HTTP response -------------|  read timeout áp dụng khi chờ
+     |                                  |  process request
+     |<----- HTTP response -------------|  read timeout applies while waiting
 ```
 
-Với `CONNECTION_TIMEOUT_ONLY`, read timeout không phải điều kiện failover theo tên chiến lược. Nếu server chấp nhận kết nối nhưng treo khi đọc Git hoặc truy vấn backend, client có thể hết read timeout mà không thử URL tiếp theo. Nếu muốn failover với read timeout hoặc các lỗi rộng hơn, cần đánh giá `ALWAYS` và tác động của việc che giấu lỗi ứng dụng.
+With `CONNECTION_TIMEOUT_ONLY`, a read timeout is not a failover condition as the strategy name indicates. If the server accepts the connection but hangs while reading Git or querying the backend, the client may hit the read timeout without trying the next URL. If you want failover on read timeouts or broader errors, evaluate `ALWAYS` and the impact of masking application errors.
 
-Connection refused và DNS resolution failure cũng khác timeout. Chúng có thể thất bại ngay mà không chờ hết connect timeout. Không giả định `CONNECTION_TIMEOUT_ONLY` sẽ xử lý mọi trường hợp server không thể truy cập; kiểm thử hành vi thực tế với phiên bản HTTP client và Spring Cloud đang dùng.
+Connection refused and DNS resolution failures also differ from timeouts. They can fail immediately without waiting out the connect timeout. Do not assume `CONNECTION_TIMEOUT_ONLY` handles every unreachable-server case; test actual behavior with your HTTP client and Spring Cloud version.
 
-## 5. Phân loại lỗi HTTP
+## 5. Classifying HTTP Errors
 
-Khi Config Server trả HTTP response, client đã kết nối và nhận được phản hồi. Mã trạng thái thường cung cấp thông tin để xác định có nên thử URL khác hay không.
+When Config Server returns an HTTP response, the client has already connected and received a reply. The status code usually provides clues about whether to try another URL.
 
-| Lỗi | Ý nghĩa thường gặp | Hướng xử lý |
+| Error | Common Meaning | Direction to Handle |
 |---|---|---|
-| `401 Unauthorized` | Thiếu hoặc sai thông tin xác thực | Kiểm tra token, username/password, issuer, audience và credential rotation. |
-| `403 Forbidden` | Danh tính đã xác thực nhưng không có quyền | Kiểm tra role, scope, ACL và policy trên Config Server/backend. |
-| `404 Not Found` | Application, profile, label hoặc endpoint không tồn tại | Kiểm tra `spring.application.name`, active profiles, label và URL. |
-| `400 Bad Request` | Request không hợp lệ hoặc tham số sai | Kiểm tra encoding, tên profile/label và định dạng request. |
-| `429 Too Many Requests` | Server hoặc gateway giới hạn lưu lượng | Kiểm tra rate limit và backoff; không tạo thêm tải bằng retry dồn dập. |
-| `5xx` | Lỗi nội bộ Config Server hoặc dependency phía server | Kiểm tra log server, Git/Vault backend, broker hoặc database liên quan. |
+| `401 Unauthorized` | Missing or invalid authentication credentials | Check tokens, username/password, issuer, audience, and credential rotation. |
+| `403 Forbidden` | Authenticated identity lacks permissions | Check roles, scopes, ACLs, and policies on Config Server/backend. |
+| `404 Not Found` | Application, profile, label, or endpoint does not exist | Check `spring.application.name`, active profiles, label, and URL. |
+| `400 Bad Request` | Invalid request or malformed parameters | Check encoding, profile/label names, and request format. |
+| `429 Too Many Requests` | Server or gateway is rate limiting traffic | Check rate limits and backoff; do not add load with aggressive retries. |
+| `5xx` | Internal Config Server error or server-side dependency failure | Check server logs, Git/Vault backend, broker, or related database. |
 
-Trong `CONNECTION_TIMEOUT_ONLY`, các HTTP status không phải connection timeout nên không phải lý do chuyển URI. Với `ALWAYS`, client có thể thử URI tiếp theo khi request thất bại; điều đó hữu ích nếu server đầu tiên thực sự lỗi, nhưng cũng có thể che giấu 401/403/404 nếu server sau trả kết quả thành công.
+Under `CONNECTION_TIMEOUT_ONLY`, HTTP statuses are not connection timeouts and therefore are not grounds for switching URIs. With `ALWAYS`, the client can try the next URI when a request fails; that helps if the first server truly failed, yet it can also mask 401/403/404 if a later server returns a successful response.
 
-Một phản hồi 404 không phải lúc nào cũng có nghĩa toàn bộ Config Server bị lỗi. Có thể chỉ một application/profile/label không tồn tại. Không nên chuyển sang server dự phòng nếu server đó có dữ liệu khác và làm request tưởng như thành công.
+A 404 response does not always mean the entire Config Server is broken. Perhaps only a single application/profile/label is missing. Do not fail over to a backup server if that server holds different data and makes the request appear to succeed.
 
-## 6. Ma trận quyết định failover
+## 6. Failover Decision Matrix
 
-Ma trận dưới đây mô tả cách hai chiến lược phân biệt các lỗi phổ biến. Kết quả cuối cùng vẫn phụ thuộc loại exception mà HTTP client và phiên bản Spring Cloud phát sinh.
+The matrix below describes how the two strategies distinguish common failures. The final outcome still depends on the exception types thrown by the HTTP client and Spring Cloud version.
 
-| Tình huống | `CONNECTION_TIMEOUT_ONLY` | `ALWAYS` | Khuyến nghị vận hành |
+| Scenario | `CONNECTION_TIMEOUT_ONLY` | `ALWAYS` | Operational Recommendation |
 |---|---|---|---|
-| TCP connect timeout | Thử URI tiếp theo | Thử URI tiếp theo | Failover hợp lý nếu server dự phòng tương đương. |
-| Read timeout | Không chuyển chỉ vì read timeout | Có thể thử URI tiếp theo | Điều tra server/backend chậm; đặt read timeout hợp lý. |
-| Connection refused | Không được đảm bảo vì không phải timeout | Có thể thử URI tiếp theo | Kiểm tra process, port, firewall và readiness. |
-| DNS resolution failure | Không được đảm bảo là timeout | Có thể thử URI tiếp theo | Sửa DNS/service discovery; không coi là lỗi xác thực. |
-| HTTP 401 | Không chuyển | Có thể chuyển | Sửa credential; tránh fallback che lỗi auth. |
-| HTTP 403 | Không chuyển | Có thể chuyển | Sửa policy/role/ACL. |
-| HTTP 404 | Không chuyển | Có thể chuyển | Sửa application/profile/label hoặc đồng bộ repository. |
-| HTTP 5xx | Không chuyển chỉ vì status 5xx | Có thể chuyển | Xác minh replica sau có cùng backend/revision. |
+| TCP connect timeout | Tries next URI | Tries next URI | Reasonable failover if the backup server is equivalent. |
+| Read timeout | Does not switch solely on read timeout | May try next URI | Investigate slow server/backend; set sensible read timeouts. |
+| Connection refused | Not guaranteed since it is not a timeout | May try next URI | Check process, port, firewall, and readiness. |
+| DNS resolution failure | Not guaranteed to be a timeout | May try next URI | Fix DNS/service discovery; do not treat as an auth failure. |
+| HTTP 401 | Does not switch | May switch | Fix credentials; avoid fallback masking auth errors. |
+| HTTP 403 | Does not switch | May switch | Fix policy/role/ACL. |
+| HTTP 404 | Does not switch | May switch | Fix application/profile/label or sync repository. |
+| HTTP 5xx | Does not switch solely on 5xx status | May switch | Verify the next replica shares the same backend/revision. |
 
-Nếu chiến lược được chọn không cho phép failover, client sẽ xử lý lỗi theo retry/fail-fast/optional import đã cấu hình. Không nên diễn giải “không chuyển server” thành “ứng dụng luôn dừng”; chính sách khởi động là lớp điều khiển riêng.
+If the chosen strategy does not permit failover, the client handles the failure according to the configured retry/fail-fast/optional import rules. Do not interpret "does not switch servers" as "the application always halts"; startup policy is a separate control layer.
 
-## 7. Vì sao không nên dùng failover để chữa lỗi quyền?
+## 7. Why Not Use Failover to Work Around Permission Errors?
 
-Giả sử `config-a` trả 403 do token chỉ có quyền đọc `catalog-service/dev`, trong khi ứng dụng yêu cầu profile `prod`. Nếu `config-b` có policy rộng hơn và trả cấu hình thành công, `ALWAYS` có thể khiến client khởi động mà không báo lỗi quyền.
+Suppose `config-a` returns 403 because a token only has permission to read `catalog-service/dev`, while the application requests the `prod` profile. If `config-b` has a broader policy and returns the configuration successfully, `ALWAYS` can allow the client to start up without surfacing the permission error.
 
-Điều này tạo ra ba rủi ro:
+This creates three risks:
 
-- **Sai lệch quyền giữa replica:** hai Config Server không áp dụng cùng policy hoặc cùng danh tính truy cập backend.
-- **Sai lệch cấu hình:** server dự phòng có thể phục vụ revision hoặc profile khác.
-- **Khó kiểm toán:** lỗi quyền ở server đầu tiên bị che bởi response thành công từ server sau.
+- **Permission drift across replicas:** two Config Servers do not enforce the same policy or use the same backend access identity.
+- **Configuration drift:** the backup server may serve a different revision or profile.
+- **Difficult auditing:** a permission error on the first server is hidden by a successful response from a subsequent server.
 
-Hãy đồng bộ cấu hình security, secret, truststore, policy và quyền Git/Vault giữa các replica. Nếu một replica trả 403 trong khi replica khác trả 200, đó là lỗi triển khai cần sửa, không phải trạng thái failover bình thường.
+Synchronize security configuration, secrets, truststores, policies, and Git/Vault permissions across replicas. If one replica returns 403 while another returns 200, that is a deployment defect to fix, not normal failover behavior.
 
-## 8. Vì sao không nên dùng failover để chữa sai application/profile/label?
+## 8. Why Not Use Failover to Work Around Wrong Application/Profile/Label?
 
-Config Server nhận context từ `spring.application.name`, active profiles và label. Nếu một thành phần sai, mọi replica đúng cấu hình đều có thể trả lỗi tương tự.
+Config Server derives context from `spring.application.name`, active profiles, and label. If one of these is wrong, every properly configured replica should return a similar error.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -179,24 +179,24 @@ spring:
       label: release-2026-11
 ```
 
-Nếu Git repository chỉ có label `release-2026-10`, lỗi không tồn tại label phải được xử lý ở quy trình phát hành. Chuyển server không giúp ích nếu tất cả server cùng đọc một repository. Nếu server dự phòng có label cũ hơn và trả response, ứng dụng có thể nhận cấu hình không đúng release.
+If the Git repository only has the `release-2026-10` label, the missing-label error must be fixed in the release process. Switching servers does not help if all servers read the same repository. If a backup server holds an older label and returns a response, the application may receive configuration for the wrong release.
 
-Quy trình đúng là xác minh Environment endpoint với đúng application/profile/label trước khi rollout client. Nếu label được tạo riêng cho từng replica hoặc repository chưa đồng bộ, cần sửa tính nhất quán backend.
+The proper workflow is to verify the Environment endpoint with the exact application/profile/label before rolling out clients. If labels were created per replica or repositories are out of sync, fix backend consistency.
 
-## 9. Retry khác failover
+## 9. Retry vs. Failover
 
-Retry là thử lại request sau một khoảng chờ. Failover là chuyển sang một server khác. Hai cơ chế giải quyết các vấn đề khác nhau:
+Retry means reattempting a request after a waiting period. Failover means switching to another server. The two mechanisms solve different problems:
 
-| Cơ chế | Mục đích | Ví dụ |
+| Mechanism | Purpose | Example |
 |---|---|---|
-| Retry | Cho lỗi tạm thời ở cùng endpoint cơ hội tự phục hồi | Git backend hoặc Config Server vừa quá tải trong thời gian ngắn. |
-| Failover | Chuyển endpoint khi server hiện tại không thể phục vụ theo chính sách | Config Server vùng A bị mất kết nối. |
-| Fail-fast | Quyết định ứng dụng có dừng khởi động khi không lấy được cấu hình hay không | Production không thể chạy với cấu hình thiếu. |
-| Optional import | Cho phép bỏ qua nguồn Config Data không sẵn sàng | Local development có thể chạy với cấu hình mặc định. |
+| Retry | Give a transient error on the same endpoint a chance to recover | Git backend or Config Server briefly overloaded. |
+| Failover | Switch endpoints when the current server cannot serve per policy | Zone A Config Server loses connectivity. |
+| Fail-fast | Decide whether the application halts startup when configuration cannot be fetched | Production cannot run with missing configuration. |
+| Optional import | Allow skipping an unavailable Config Data source | Local development can run with default configuration. |
 
-Không đặt retry quá lớn cùng với nhiều URI và timeout dài. Tổng thời gian khởi động có thể tăng theo số lần thử, số URI và thời gian chờ của mỗi request.
+Do not combine large retry counts with many URIs and long timeouts. Total startup time can multiply by the number of attempts, number of URIs, and wait time per request.
 
-Ví dụ cấu hình retry trong các chế độ Config Client hỗ trợ Spring Retry:
+Example retry configuration in Config Client modes supporting Spring Retry:
 
 ```yaml
 spring:
@@ -209,11 +209,11 @@ spring:
         multiplier: 1.5
 ```
 
-Các thuộc tính retry và dependency cần thiết phụ thuộc cách ứng dụng dùng legacy bootstrap hay Config Data import và phiên bản Spring Cloud. Xác nhận retry đang áp dụng cho request nào, thứ tự giữa retry và failover ra sao, thay vì giả định hai cơ chế luôn được xếp theo một thứ tự cố định.
+Retry properties and required dependencies depend on whether the application uses legacy bootstrap or Config Data import and on the Spring Cloud version. Verify which requests retry applies to and the ordering between retry and failover rather than assuming a fixed order.
 
-## 10. Fail-fast và optional Config Data import
+## 10. Fail-Fast and Optional Config Data Import
 
-Hai lựa chọn này ảnh hưởng đến hành vi khởi động khi không lấy được cấu hình:
+These two options control startup behavior when configuration cannot be retrieved:
 
 ```yaml
 spring:
@@ -221,7 +221,7 @@ spring:
     import: "configserver:https://config-a.internal:8888"
 ```
 
-Import không có `optional:` biểu thị nguồn cấu hình bắt buộc trong Config Data. Nếu không thể lấy cấu hình, ứng dụng có thể không khởi động. Trong môi trường local có thể cho phép bỏ qua nguồn:
+An import without `optional:` represents a mandatory configuration source in Config Data. If configuration cannot be fetched, the application may fail to start. In local environments, skipping the source can be allowed:
 
 ```yaml
 spring:
@@ -229,87 +229,87 @@ spring:
     import: "optional:configserver:https://config-a.internal:8888"
 ```
 
-Với legacy bootstrap, `spring.cloud.config.fail-fast` điều khiển việc thất bại khởi động khi không lấy được Config Server. Với Config Data import, tiền tố `optional:` là yếu tố quan trọng quyết định nguồn có bắt buộc hay không. Không sao chép một thuộc tính fail-fast từ cấu hình bootstrap cũ sang Config Data rồi cho rằng nó thay thế semantics của `optional:`.
+With legacy bootstrap, `spring.cloud.config.fail-fast` controls startup failure when Config Server cannot be reached. With Config Data import, the `optional:` prefix is the key factor determining whether a source is mandatory. Do not copy a fail-fast property from an old bootstrap configuration into Config Data and assume it replaces `optional:` semantics.
 
-Trong production, nếu ứng dụng cần secret, endpoint hoặc policy từ Config Server để hoạt động đúng, không nên dùng optional chỉ để bỏ qua lỗi kết nối. Ứng dụng khởi động với cấu hình mặc định thiếu có thể tạo ra lỗi khó phát hiện hoặc chạy sai môi trường.
+In production, if an application needs secrets, endpoints, or policies from Config Server to function correctly, do not use optional just to ignore connection errors. An application starting with incomplete defaults can cause hard-to-detect bugs or run against the wrong environment.
 
-## 11. Replica phải phục vụ cùng một cấu hình
+## 11. Replicas Must Serve the Same Configuration
 
-Failover chỉ an toàn khi các Config Server có thể thay thế nhau về dữ liệu và chính sách. Kiểm tra các yếu tố:
+Failover is safe only when Config Servers are interchangeable in data and policy. Check these factors:
 
-- Cùng repository URI, backend type và quyền truy cập Git/Vault/Consul.
-- Cùng application/profile/label resolution.
-- Cùng phiên bản cấu hình hoặc cùng một revision bất biến.
-- Cùng key material nếu cần giải mã `{cipher}`.
-- Cùng authentication, authorization, TLS trust và policy.
-- Cùng cách xử lý composite repository, thứ tự property source và default label.
-- Cùng quy tắc refresh/fetch để không có replica phục vụ dữ liệu cũ kéo dài.
+- Same repository URI, backend type, and Git/Vault/Consul access permissions.
+- Same application/profile/label resolution.
+- Same configuration version or the same immutable revision.
+- Same key material if `{cipher}` decryption is needed.
+- Same authentication, authorization, TLS trust, and policies.
+- Same composite repository handling, property source ordering, and default label.
+- Same refresh/fetch rules so no replica serves stale data for extended periods.
 
-Với Git backend, mỗi Config Server có thể giữ local clone riêng. Nếu `refresh-rate` hoặc thời điểm fetch khác nhau, server A và B có thể trả revision khác nhau trong một khoảng thời gian. Dùng label/tag bất biến cho release và xác minh trường `version` trong Environment response.
+With a Git backend, each Config Server may maintain its own local clone. If `refresh-rate` or fetch timings differ, server A and B may return different revisions for some time. Use immutable labels/tags for releases and verify the `version` field in the Environment response.
 
-Với Vault hoặc Consul, cần bảo đảm replica có cùng namespace, mount, path, ACL và version secret. Nếu dùng mã hóa, tất cả replica phải giải mã được cùng ciphertext trong giai đoạn triển khai.
+With Vault or Consul, ensure replicas share the same namespace, mount, path, ACLs, and secret versions. If using encryption, all replicas must be able to decrypt the same ciphertext during deployment phases.
 
-## 12. Bảo vệ danh sách URI và kết nối TLS
+## 12. Securing the URI List and TLS Connections
 
-Mỗi URI trong danh sách cần được kiểm tra độc lập:
+Every URI in the list must be verified independently:
 
-- Hostname phải phân giải đúng và certificate phải hợp lệ cho hostname đó.
-- Truststore của client phải tin CA của tất cả endpoint.
-- Credential và scope phải được chấp nhận đồng nhất ở các replica.
-- Firewall/network policy phải cho phép client đến từng endpoint dự phòng.
-- Không đưa username/password hoặc token vào URL nếu có thể tránh; URL có thể xuất hiện trong log và process metadata.
-- Không tắt hostname verification hoặc certificate validation để làm cho failover hoạt động.
+- Hostname must resolve properly and the certificate must be valid for that hostname.
+- The client's truststore must trust the CAs of all endpoints.
+- Credentials and scopes must be accepted uniformly across replicas.
+- Firewall/network policies must allow the client to reach every backup endpoint.
+- Avoid putting usernames/passwords or tokens in URLs whenever possible; URLs can appear in logs and process metadata.
+- Do not disable hostname verification or certificate validation to make failover work.
 
-Nếu các endpoint dùng certificate CA khác nhau, client cần truststore chứa đủ CA được phê duyệt. Nếu endpoint yêu cầu mTLS, certificate client và private key phải được cấp an toàn, có thể sử dụng cho từng endpoint theo chính sách PKI.
+If endpoints use different CA certificates, the client needs a truststore containing all approved CAs. If endpoints require mTLS, client certificates and private keys must be securely provisioned and usable for each endpoint per PKI policy.
 
-Một endpoint dự phòng không hữu ích nếu chỉ được kiểm tra khi sự cố xảy ra. Đưa health/readiness và một phép thử lấy Environment vào kiểm tra định kỳ có kiểm soát.
+A backup endpoint is not useful if it is only tested during an incident. Include health/readiness and a sample Environment fetch check in controlled periodic verification.
 
-## 13. Load balancing và service discovery là lựa chọn khác
+## 13. Load Balancing and Service Discovery as Alternatives
 
-Danh sách nhiều URI phù hợp với failover tĩnh. Nếu Config Server được đăng ký trong service registry hoặc nằm sau một load balancer, có thể dùng discovery/load balancing để chọn instance.
+A static multi-URI list fits static failover. If Config Server is registered in a service registry or sits behind a load balancer, you can use discovery/load balancing to select an instance.
 
-| Mô hình | Cách chọn server | Khi phù hợp |
+| Pattern | How Server Is Selected | When Suitable |
 |---|---|---|
-| Nhiều URI tĩnh | Client thử danh sách URI theo chiến lược failover | Môi trường ít thay đổi, endpoint dự phòng cố định. |
-| Load balancer | Proxy/load balancer phân phối request đến replica healthy | Muốn phân phối tải và health-based routing ở tầng hạ tầng. |
-| Service discovery | Client tìm service ID rồi load balance qua instance | Hạ tầng đã có registry và client-side load balancing. |
+| Static multi-URI | Client tries URI list according to failover strategy | Infrequently changing environment, fixed backup endpoints. |
+| Load balancer | Proxy/load balancer distributes requests to healthy replicas | Want load distribution and health-based routing at the infrastructure layer. |
+| Service discovery | Client looks up service ID then load balances across instances | Infrastructure already has a registry and client-side load balancing. |
 
-Không cấu hình đồng thời nhiều cơ chế định tuyến nếu chưa xác định rõ thứ tự. Ví dụ, nếu `configserver` import đi qua load balancer, danh sách URI tĩnh bên trong client có thể không cần thiết. Hãy chọn một lớp chịu trách nhiệm health check và failover để dễ quan sát.
+Do not configure multiple routing mechanisms simultaneously without clearly determining precedence. For example, if `configserver` import already routes through a load balancer, a static URI list inside the client may be unnecessary. Pick one layer responsible for health checks and failover for easier observability.
 
-## 14. Cách kiểm thử từng loại lỗi
+## 14. How to Test Each Failure Type
 
-Một kiểm thử failover cần chứng minh cả điều kiện chuyển server lẫn điều kiện không chuyển server.
+A failover test must prove both when the client switches servers and when it does not.
 
-| Bài kiểm thử | Cách mô phỏng | Kết quả mong đợi với `CONNECTION_TIMEOUT_ONLY` |
+| Test Case | How to Simulate | Expected Result with `CONNECTION_TIMEOUT_ONLY` |
 |---|---|---|
-| Connect timeout | Drop packet hoặc làm endpoint không phản hồi khi bắt tay kết nối | Client thử URI tiếp theo. |
-| Read timeout | Cho phép kết nối nhưng làm server trì hoãn response quá read timeout | Không chuyển chỉ vì read timeout; request thất bại theo timeout/retry policy. |
-| Connection refused | Dừng listener hoặc đóng port | Không giả định sẽ failover; xác minh behavior của HTTP client. |
-| 401 | Cấp token sai hoặc hết hạn | Không chuyển; lỗi xác thực được báo rõ. |
-| 403 | Dùng token thiếu scope/ACL | Không chuyển; sửa policy. |
-| 404 | Yêu cầu label hoặc profile không tồn tại | Không chuyển; sửa request hoặc phát hành cấu hình. |
-| 5xx | Làm Config Server trả lỗi nội bộ | Không chuyển chỉ theo điều kiện connection timeout. |
+| Connect timeout | Drop packets or make endpoint unresponsive during connection handshake | Client tries the next URI. |
+| Read timeout | Allow connection but have server delay response past read timeout | Does not switch solely due to read timeout; request fails per timeout/retry policy. |
+| Connection refused | Stop listener or close port | Do not assume failover; verify HTTP client behavior. |
+| 401 | Supply invalid or expired token | Does not switch; authentication error is clearly reported. |
+| 403 | Use token lacking scope/ACL | Does not switch; fix policy. |
+| 404 | Request a non-existent label or profile | Does not switch; fix request or publish configuration. |
+| 5xx | Make Config Server return an internal error | Does not switch solely under connection-timeout condition. |
 
-Lặp lại các bài test với `ALWAYS` để xác nhận URI tiếp theo được thử khi lỗi xảy ra, đồng thời kiểm tra xem fallback có che giấu lỗi 401/403/404 hay không. Chỉ dùng môi trường test hoặc staging; không cố tình làm gián đoạn Config Server production để thử.
+Repeat the test cases with `ALWAYS` to confirm the next URI is attempted on failure, while checking whether fallback masks 401/403/404 errors. Use only test or staging environments; never deliberately disrupt production Config Servers to test.
 
-## 15. Quan sát và chẩn đoán
+## 15. Observability and Diagnostics
 
-Để biết client đã failover hay chưa, cần ghi nhận metadata vừa đủ:
+To tell whether a client failed over, capture just enough metadata:
 
-- URI đã thử (ẩn userinfo/query chứa credential nếu có).
-- Loại lỗi: connect timeout, read timeout, connection refused, TLS, HTTP status.
-- Thời gian kết nối và thời gian nhận response.
-- URI nào trả kết quả thành công.
-- Application, profile, label và revision `version` của Environment.
-- Số lần retry và thời gian khởi động tổng cộng.
+- URIs attempted (redacting userinfo/query containing credentials if present).
+- Error type: connect timeout, read timeout, connection refused, TLS, HTTP status.
+- Connection time and response time.
+- Which URI returned a successful result.
+- Application, profile, label, and Environment `version` revision.
+- Retry count and total startup duration.
 
-Không ghi access token, password, secret trong Environment hoặc toàn bộ property source. Log lỗi 401/403 nên có request ID và danh tính đã được che/mã hóa phù hợp để đội vận hành tra cứu audit log.
+Do not log access tokens, passwords, secrets in the Environment, or entire property sources. Logs for 401/403 errors should include a request ID and a suitably masked/encoded identity so operations can look up audit logs.
 
-Khi chỉ một số instance gặp lỗi, so sánh danh sách URI, DNS resolution, truststore, credential, active profile và revision. Khác biệt giữa các instance thường cho thấy lỗi rollout hoặc cấu hình runtime hơn là lỗi chung của Config Server.
+When only some instances fail, compare their URI lists, DNS resolution, truststores, credentials, active profiles, and revisions. Differences across instances usually indicate a rollout or runtime configuration error rather than a global Config Server outage.
 
-## 16. Ví dụ chính sách cho production
+## 16. Production Policy Example
 
-Giả sử `catalog-service` có hai Config Server replica với cùng Git repository, label phát hành và policy:
+Suppose `catalog-service` has two Config Server replicas with the same Git repository, release label, and policy:
 
 ```yaml
 spring:
@@ -323,31 +323,31 @@ spring:
       request-read-timeout: 5000
 ```
 
-Chính sách được chọn:
+Chosen policy:
 
-1. Nếu không thiết lập được kết nối đến `config-a` trong 2 giây, client thử `config-b`.
-2. Nếu `config-a` kết nối được nhưng trả 401/403/404, client báo lỗi để đội vận hành sửa credential, policy hoặc request.
-3. Nếu `config-a` kết nối được nhưng không trả dữ liệu trong 5 giây, client xử lý read timeout theo retry/fail-fast policy; không coi đây là connect timeout.
-4. Cả hai server phải trả cùng `version` cho application/profile/label được yêu cầu.
-5. Nếu không server nào cung cấp cấu hình bắt buộc, production instance không được khởi động với cấu hình mặc định thiếu.
+1. If a connection to `config-a` cannot be established within 2 seconds, the client tries `config-b`.
+2. If `config-a` connects but returns 401/403/404, the client surfaces the error so operations can fix credentials, policy, or the request.
+3. If `config-a` connects but does not return data within 5 seconds, the client handles the read timeout per retry/fail-fast policy; it does not treat this as a connect timeout.
+4. Both servers must return the same `version` for the requested application/profile/label.
+5. If neither server provides mandatory configuration, the production instance must not start with incomplete default configuration.
 
-Đây là ví dụ chính sách, không phải một bộ timeout tối ưu cho mọi hệ thống. Đo thời gian kết nối và thời gian Config Server đọc backend trong điều kiện tải thực tế để chọn giá trị phù hợp.
+This is a policy example, not an optimal timeout set for every system. Measure connection times and Config Server backend read times under real load conditions to select appropriate values.
 
-## 17. Những điểm cần ghi nhớ
+## 17. Key Takeaways
 
-- `spring.cloud.config.multiple-uri-strategy` điều khiển điều kiện thử URI tiếp theo khi có nhiều Config Server URL.
-- `ALWAYS` cho phép chuyển URL khi request thất bại rộng hơn; có thể che giấu lỗi HTTP nếu replica không nhất quán.
-- `CONNECTION_TIMEOUT_ONLY` chỉ failover khi kết nối timeout; read timeout, connection refused, DNS và HTTP status không được mặc định xem là cùng loại lỗi.
-- 401/403 thường là lỗi xác thực/phân quyền; 404 thường là sai application/profile/label hoặc endpoint.
-- `request-connect-timeout` khác `request-read-timeout`; đặt timeout hợp lý để giới hạn thời gian chờ.
-- Retry, failover, fail-fast và optional import là các cơ chế riêng; cần tính tổng thời gian khởi động.
-- Các Config Server replica phải đồng bộ repository revision, label, key material, TLS, authentication và policy.
-- Kiểm thử cả trường hợp phải failover lẫn trường hợp tuyệt đối không được fallback.
-- Log loại lỗi, URI đã thử và revision, nhưng không ghi token hoặc secret.
+- `spring.cloud.config.multiple-uri-strategy` controls when to try the next URI when multiple Config Server URLs are configured.
+- `ALWAYS` allows switching URLs across broader request failures; it can mask HTTP errors if replicas are inconsistent.
+- `CONNECTION_TIMEOUT_ONLY` fails over only on connection timeout; read timeouts, connection refused, DNS, and HTTP statuses are not treated by default as the same failure class.
+- 401/403 are typically authentication/authorization errors; 404 is typically a wrong application/profile/label or endpoint.
+- `request-connect-timeout` differs from `request-read-timeout`; set sensible timeouts to bound wait times.
+- Retry, failover, fail-fast, and optional import are separate mechanisms; calculate total startup duration.
+- Config Server replicas must synchronize repository revisions, labels, key material, TLS, authentication, and policies.
+- Test both cases that must fail over and cases that must never fall back.
+- Log error types, attempted URIs, and revisions, but never log tokens or secrets.
 
-Failover tốt giúp Config Client tiếp tục lấy cấu hình khi một Config Server thực sự không thể kết nối. Phân loại đúng timeout và lỗi HTTP giúp hệ thống phát hiện sớm sai quyền hoặc sai context, đồng thời ngăn một replica dự phòng trả về cấu hình khác với release đã được phê duyệt.
+Well-designed failover lets Config Client continue fetching configuration when a Config Server is genuinely unreachable. Properly distinguishing timeouts from HTTP errors helps systems catch permission or context mistakes early while preventing a backup replica from returning configuration that differs from the approved release.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Config – Client](https://docs.spring.io/spring-cloud-config/reference/client.html)
 - [Spring Boot – Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html)

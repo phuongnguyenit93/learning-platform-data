@@ -1,40 +1,40 @@
-# Cấu hình broker và kết nối trên Config Server cùng các client
+# Configuring the Broker and Connections on Config Server and Clients
 
-Spring Cloud Bus giúp phân phối sự kiện giữa nhiều ứng dụng Spring Boot thông qua một message broker. Trong hệ thống Spring Cloud Config, Config Server và các Config Client cùng kết nối tới broker để một sự kiện như refresh có thể được gửi từ một instance và nhận bởi các instance khác.
+Spring Cloud Bus distributes events across multiple Spring Boot applications through a message broker. In a Spring Cloud Config setup, Config Server and Config Clients connect to the broker so an event such as a refresh can be sent from one instance and received by others.
 
-Để Bus hoạt động, các thành phần tham gia phải dùng cấu hình broker tương thích: cùng loại binder, cùng địa chỉ broker, cùng destination và thông tin xác thực phù hợp. Config Server thường là nơi phát sự kiện sau khi cấu hình đã được cập nhật; mỗi Config Client nhận sự kiện rồi tự đọc lại cấu hình từ Config Server. Broker phân phối tín hiệu, còn nội dung cấu hình vẫn được lấy từ Config Server theo application, profile và label của từng client.
+For the Bus to work, participating components must use compatible broker settings: the same binder type, the same broker address, the same destination, and appropriate credentials. Config Server is typically the point that publishes events after configuration has been updated; each Config Client receives the event and re-reads configuration from Config Server. The broker distributes the signal, while the configuration content itself is still fetched from Config Server according to each client's application, profile, and label.
 
-## 1. Kiến trúc kết nối
+## 1. Connection Architecture
 
-Spring Cloud Bus dựa trên Spring Cloud Stream binder để kết nối với message broker. Hai lựa chọn thường gặp là RabbitMQ và Apache Kafka. Trong một triển khai, Config Server và các Config Client cần cùng tham gia vào một Bus destination để nhận và phát sự kiện trên cùng kênh.
+Spring Cloud Bus relies on a Spring Cloud Stream binder to connect to a message broker. Two common choices are RabbitMQ and Apache Kafka. In a deployment, Config Server and Config Clients must join the same Bus destination to send and receive events over the same channel.
 
 ```mermaid
 flowchart LR
     Git[(Config Repository)] --> CS[Config Server]
-    CS -->|Đọc cấu hình| C1[Config Client A]
-    CS -->|Đọc cấu hình| C2[Config Client B]
-    CS -->|Đọc cấu hình| C3[Config Client C]
-    CS <-->|Publish / consume events| B[(RabbitMQ hoặc Kafka)]
+    CS -->|Read configuration| C1[Config Client A]
+    CS -->|Read configuration| C2[Config Client B]
+    CS -->|Read configuration| C3[Config Client C]
+    CS <-->|Publish / consume events| B[(RabbitMQ or Kafka)]
     C1 <-->|Consume / publish events| B
     C2 <-->|Consume / publish events| B
     C3 <-->|Consume / publish events| B
 ```
 
-Vai trò của từng thành phần:
+Role of each component:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Config Repository | Lưu phiên bản cấu hình được quản lý |
-| Config Server | Cung cấp Environment theo application/profile/label và có thể phát sự kiện Bus |
-| Config Client | Nhận sự kiện, đọc lại cấu hình từ Config Server và cập nhật Environment |
-| Message broker | Chuyển tiếp sự kiện giữa các ứng dụng tham gia Bus |
-| Actuator Bus endpoint | Cung cấp HTTP endpoint để người vận hành phát sự kiện như refresh |
+| Config Repository | Stores managed configuration versions |
+| Config Server | Serves `Environment` by application/profile/label and can publish Bus events |
+| Config Client | Receives events, reloads configuration from Config Server, and updates `Environment` |
+| Message broker | Forwards events between applications participating in the Bus |
+| Actuator Bus endpoint | Provides an HTTP endpoint for operators to publish events such as refresh |
 
-Bus không tự đẩy toàn bộ nội dung YAML hoặc properties qua broker. Sự kiện báo cho các client biết cần thực hiện hành động; mỗi client kết nối tới Config Server để lấy cấu hình phù hợp với chính nó. Do đó, Config Server vẫn phải truy cập được từ các client tại thời điểm refresh.
+The Bus does not push full YAML or properties contents through the broker. The event tells clients that an action is needed; each client connects to Config Server to retrieve the configuration matching its own identity. Therefore, Config Server must remain reachable from clients at refresh time.
 
-## 2. Chọn broker và dependency
+## 2. Choosing the Broker and Dependencies
 
-Mỗi ứng dụng tham gia Bus cần dependency Spring Cloud Bus tương ứng với broker đã chọn. Với Maven, có thể dùng một trong hai starter sau:
+Each application participating in the Bus needs the Spring Cloud Bus dependency matching the chosen broker. With Maven, you can use one of the following two starters:
 
 **RabbitMQ:**
 
@@ -54,9 +54,9 @@ Mỗi ứng dụng tham gia Bus cần dependency Spring Cloud Bus tương ứng 
 </dependency>
 ```
 
-Config Server và từng Config Client cần starter tương ứng nếu đều tham gia gửi/nhận sự kiện. Các client vẫn cần `spring-cloud-starter-config`; Config Server vẫn cần `spring-cloud-config-server`. Thành phần expose HTTP trigger cần Spring Boot Actuator.
+Config Server and every Config Client need the corresponding starter if they participate in sending/receiving events. Clients still need `spring-cloud-starter-config`; Config Server still needs `spring-cloud-config-server`. The component exposing the HTTP trigger needs Spring Boot Actuator.
 
-Ví dụ dependencies cốt lõi của Config Server dùng RabbitMQ:
+Example core dependencies for a Config Server using RabbitMQ:
 
 ```xml
 <dependencies>
@@ -75,7 +75,7 @@ Ví dụ dependencies cốt lõi của Config Server dùng RabbitMQ:
 </dependencies>
 ```
 
-Ví dụ dependencies cốt lõi của một Config Client:
+Example core dependencies for a Config Client:
 
 ```xml
 <dependencies>
@@ -94,11 +94,11 @@ Ví dụ dependencies cốt lõi của một Config Client:
 </dependencies>
 ```
 
-Nếu dùng Kafka, thay `spring-cloud-starter-bus-amqp` bằng `spring-cloud-starter-bus-kafka` ở tất cả ứng dụng tham gia cùng Bus. Quản lý phiên bản Spring Boot và Spring Cloud bằng BOM tương thích; không tự ghép phiên bản starter khác release train.
+If using Kafka, replace `spring-cloud-starter-bus-amqp` with `spring-cloud-starter-bus-kafka` across all applications joining the same Bus. Manage Spring Boot and Spring Cloud versions with a compatible BOM; do not mix starter versions across release trains manually.
 
-## 3. Cấu hình chung của Bus
+## 3. Shared Bus Configuration
 
-Các ứng dụng tham gia cần thống nhất destination của Bus. Thuộc tính phổ biến là `spring.cloud.bus.destination`; nếu không khai báo, Spring Cloud Bus sử dụng destination mặc định của phiên bản đang dùng (thường là `springCloudBus`). Đặt rõ destination giúp cấu hình giữa server và client dễ đối chiếu:
+Participating applications must agree on the Bus destination. The common property is `spring.cloud.bus.destination`; if omitted, Spring Cloud Bus uses the default destination of the version in use (typically `springCloudBus`). Setting the destination explicitly makes server and client configurations easier to compare:
 
 ```yaml
 spring:
@@ -107,13 +107,13 @@ spring:
       destination: config-events
 ```
 
-Giá trị này phải nhất quán trên Config Server và các Config Client cùng tham gia một Bus. Nếu một client dùng destination khác, nó có thể kết nối broker thành công nhưng không nhận sự kiện phát trên destination còn lại.
+This value must be consistent across Config Server and all Config Clients joining the same Bus. If a client uses a different destination, it may connect to the broker successfully but fail to receive events published on the other destination.
 
-Không dùng chung một destination cho các hệ thống không cùng phạm vi tin cậy hoặc không cùng vòng đời vận hành. Có thể tách destination theo môi trường hoặc nhóm dịch vụ để tránh sự kiện từ môi trường thử nghiệm ảnh hưởng tới production.
+Do not share a single destination across systems that do not share the same trust boundary or operational lifecycle. Separate destinations by environment or service group to prevent events from a test environment from affecting production.
 
-## 4. Cấu hình RabbitMQ trên Config Server và client
+## 4. Configuring RabbitMQ on Config Server and Clients
 
-Với RabbitMQ, mỗi ứng dụng cần biết địa chỉ broker, virtual host và credential được cấp. Ví dụ cấu hình dùng biến môi trường để cung cấp thông tin nhạy cảm:
+With RabbitMQ, each application needs the broker address, virtual host, and assigned credentials. Example configuration using environment variables for sensitive settings:
 
 ```yaml
 spring:
@@ -130,15 +130,15 @@ spring:
       destination: config-events
 ```
 
-Ví dụ local dùng `localhost:5672` và TLS tắt để minh họa. Trong môi trường dùng chung, cấp broker URL, username, password và virtual host từ secret manager hoặc nền tảng triển khai; bật TLS và xác minh chứng chỉ theo chính sách hạ tầng.
+The local example uses `localhost:5672` and TLS disabled for illustration. In shared environments, supply the broker URL, username, password, and virtual host from a secret manager or deployment platform; enable TLS and verify certificates according to infrastructure policy.
 
-Áp dụng cấu hình kết nối tương ứng trên Config Server và từng Config Client. Các ứng dụng phải có quyền publish và consume trên destination cần thiết. Nên cấp tài khoản riêng hoặc quyền tối thiểu cho từng nhóm ứng dụng thay vì dùng tài khoản quản trị broker.
+Apply the corresponding connection configuration on Config Server and each Config Client. Applications must have publish and consume permissions on the required destination. Provision dedicated accounts or least-privilege permissions per application group rather than using a broker administrator account.
 
-RabbitMQ thường dùng exchange/queue được binder quản lý theo destination và cấu hình binding. Không cần tự tạo thủ công topology nếu ứng dụng đã được cấu hình để binder tự khai báo và tài khoản có quyền phù hợp. Nếu hạ tầng yêu cầu quản trị topology thủ công, hãy đồng bộ tên destination, exchange, queue và quyền truy cập với cấu hình binder của phiên bản đang dùng.
+RabbitMQ typically uses exchanges/queues managed by the binder based on the destination and binding configuration. There is no need to create topology manually if applications are configured for automatic binder declaration and accounts have appropriate permissions. If infrastructure requires manual topology management, align destination names, exchanges, queues, and access permissions with your version's binder configuration.
 
-### 4.1. Cấu hình bằng host và port
+### 4.1. Configuring with Host and Port
 
-Nếu không dùng `addresses`, có thể khai báo host và port riêng:
+If not using `addresses`, you can declare host and port separately:
 
 ```yaml
 spring:
@@ -152,11 +152,11 @@ spring:
       enabled: true
 ```
 
-Port `5671` thường được dùng cho AMQPS, nhưng endpoint thực tế phụ thuộc cấu hình broker. Không mặc định rằng chỉ đổi port là đã bật TLS; cần bật SSL và cấu hình trust/certificate phù hợp.
+Port `5671` is commonly used for AMQPS, though the actual endpoint depends on broker configuration. Do not assume changing the port alone enables TLS; you must enable SSL and configure an appropriate truststore/certificate.
 
-## 5. Cấu hình Kafka trên Config Server và client
+## 5. Configuring Kafka on Config Server and Clients
 
-Với Kafka, các ứng dụng cần trỏ tới cùng cluster và dùng cùng destination topic cho Bus:
+With Kafka, applications must point to the same cluster and use the same destination topic for the Bus:
 
 ```yaml
 spring:
@@ -170,9 +170,9 @@ spring:
       destination: config-events
 ```
 
-Ví dụ trên dùng `PLAINTEXT` cho local lab. Trong môi trường production, sử dụng `SASL_SSL` hoặc cơ chế bảo mật được Kafka cluster hỗ trợ, đồng thời cấp truststore/credential qua secret manager hoặc biến môi trường được bảo vệ.
+The example above uses `PLAINTEXT` for a local lab. In production environments, use `SASL_SSL` or the security mechanism supported by the Kafka cluster, and provide truststores/credentials via a secret manager or protected environment variables.
 
-Ví dụ minh họa cấu hình SASL:
+Illustrative SASL configuration example:
 
 ```yaml
 spring:
@@ -188,13 +188,13 @@ spring:
       destination: config-events
 ```
 
-`BUS_KAFKA_SASL_JAAS_CONFIG` phải được cấp dưới dạng secret; không ghi chuỗi JAAS chứa username/password vào repository. Tên cơ chế SASL và security protocol phải khớp cấu hình listener của Kafka cluster.
+`BUS_KAFKA_SASL_JAAS_CONFIG` must be supplied as a secret; never write a JAAS string containing usernames/passwords into the repository. The SASL mechanism name and security protocol must match the Kafka cluster listener configuration.
 
-Kafka binder quản lý producer/consumer và subscription theo destination. Kiểm tra quyền ACL cho topic, consumer group và các thao tác metadata mà binder cần. Nếu topic được tạo sẵn, xác nhận retention, replication factor và số partition phù hợp với tiêu chuẩn vận hành của cluster.
+The Kafka binder manages producers/consumers and subscriptions per destination. Verify ACL permissions for topics, consumer groups, and metadata operations required by the binder. If the topic is pre-created, confirm retention, replication factor, and partition count match cluster operational standards.
 
-## 6. Giữ cấu hình Bus đồng nhất giữa các ứng dụng
+## 6. Keeping Bus Configuration Consistent Across Applications
 
-Một hệ thống có Config Server và nhiều client có thể dùng cùng một đoạn cấu hình Bus chung. Ví dụ tệp local hoặc cấu hình triển khai của từng ứng dụng:
+A system with Config Server and multiple clients can share a common Bus configuration block. Example local file or deployment configuration for each application:
 
 ```yaml
 spring:
@@ -211,22 +211,22 @@ spring:
       enabled: true
 ```
 
-Nếu chọn Kafka, thay phần `spring.rabbitmq` bằng `spring.kafka` tương ứng. Không cấu hình một nửa ứng dụng dùng RabbitMQ và nửa còn lại dùng Kafka trong cùng một Bus destination rồi kỳ vọng chúng tự giao tiếp; hai broker không chia sẻ message nếu không có cầu nối được thiết kế riêng.
+If choosing Kafka, replace the `spring.rabbitmq` section with the corresponding `spring.kafka` block. Do not configure half the applications for RabbitMQ and the other half for Kafka on the same Bus destination expecting them to communicate automatically; the two brokers do not share messages without a purpose-built bridge.
 
-Các giá trị cần nhất quán:
+Values that must remain consistent:
 
-- Loại Bus starter/binder.
-- Địa chỉ cluster hoặc broker.
+- Bus starter/binder type.
+- Cluster or broker address.
 - `spring.cloud.bus.destination`.
-- Cơ chế xác thực và quyền publish/consume.
-- TLS, trust chain và chính sách mạng.
-- Cấu hình identity của từng instance nếu tổ chức tùy chỉnh Bus ID.
+- Authentication mechanism and publish/consume permissions.
+- TLS, trust chain, and network policies.
+- Per-instance identity configuration if the organization customizes Bus IDs.
 
-Spring Cloud Bus tạo định danh instance để tránh xử lý lặp lại sự kiện do chính instance phát ra và để hỗ trợ định tuyến. Mặc định framework tạo ID dựa trên thông tin ứng dụng/instance. Nếu tùy chỉnh `spring.cloud.bus.id`, phải bảo đảm ID duy nhất cho từng instance đang chạy; ID trùng có thể làm định tuyến hoặc loại trừ sự kiện không như mong muốn.
+Spring Cloud Bus generates an instance identifier to avoid reprocessing events emitted by the instance itself and to support routing. By default, the framework builds the ID from application/instance metadata. If you customize `spring.cloud.bus.id`, guarantee that the ID is unique for every running instance; duplicate IDs can cause unexpected routing or event suppression.
 
-## 7. Expose endpoint phát sự kiện refresh
+## 7. Exposing the Refresh-Publishing Endpoint
 
-Để gửi sự kiện refresh qua Bus, ứng dụng phát sự kiện cần có Bus starter và Actuator endpoint `busrefresh`. Ví dụ trên Config Server:
+To send refresh events via the Bus, the publishing application needs the Bus starter and the `busrefresh` Actuator endpoint. Example on Config Server:
 
 ```yaml
 management:
@@ -236,100 +236,100 @@ management:
         include: health,info,busrefresh
 ```
 
-Sau khi cấu hình mới đã được commit vào backend và Config Server có thể đọc phiên bản mới, gửi POST:
+Once new configuration has been committed to the backend and Config Server can read the new version, send a POST:
 
 ```bash
 curl -i -X POST "https://config-server.internal/actuator/busrefresh"
 ```
 
-Endpoint phát một sự kiện refresh lên Bus. Các Config Client tham gia nhận sự kiện sẽ đọc lại cấu hình từ Config Server. Mỗi client dùng application/profile/label riêng của nó để lấy đúng bộ cấu hình.
+The endpoint publishes a refresh event onto the Bus. Participating Config Clients receive the event and reload configuration from Config Server. Each client uses its own application/profile/label to fetch the right configuration set.
 
-Nếu muốn phát sự kiện từ một Config Client hoặc một ứng dụng quản trị khác, ứng dụng đó cũng phải tham gia cùng Bus và được phép publish. Thông thường chọn một điểm phát sự kiện rõ ràng, chẳng hạn Config Server hoặc một control service, để dễ kiểm soát quyền và audit.
+If you want to publish events from a Config Client or another administrative application, that application must also join the same Bus and have publish permission. Usually, a clear single publishing point—such as Config Server or a control service—is chosen to simplify access control and auditing.
 
-### 7.1. Làm mới theo phạm vi đích
+### 7.1. Scoping Refreshes to a Target Destination
 
-Một số phiên bản Spring Cloud Bus hỗ trợ endpoint có destination path để giới hạn sự kiện cho một nhóm ứng dụng/instance phù hợp. Ví dụ dạng endpoint:
+Some versions of Spring Cloud Bus support an endpoint with a destination path to restrict the event to a matching group of applications/instances. Example endpoint form:
 
 ```text
 POST /actuator/busrefresh/{destination}
 ```
 
-Destination được so khớp với định danh Bus của ứng dụng theo quy tắc của phiên bản đang dùng. Hãy kiểm tra tài liệu phiên bản và thử trên môi trường staging trước khi sử dụng trong production. Nếu không truyền destination, sự kiện refresh thường được phát cho các instance tham gia Bus.
+The destination is matched against applications' Bus identifiers according to the rules of the version in use. Check your version's documentation and test in staging before using in production. If destination is omitted, the refresh event is typically broadcast to participating Bus instances.
 
-## 8. Kiểm tra kết nối broker và sự kiện đầu tiên
+## 8. Verifying Broker Connectivity and the First Event
 
-Nên xác minh từng tầng trước khi thử refresh toàn hệ thống:
+Verify each layer before attempting a system-wide refresh:
 
-1. **Kiểm tra mạng:** từ Config Server và từng client, xác nhận DNS, route, firewall và port broker có thể truy cập.
-2. **Kiểm tra xác thực:** xác nhận username/password, virtual host hoặc Kafka ACL được chấp nhận.
-3. **Kiểm tra TLS:** xác minh certificate, hostname và trust chain nếu dùng TLS.
-4. **Kiểm tra binder:** đọc log khởi động để xác nhận binder tạo kết nối và binding thành công.
-5. **Kiểm tra destination:** xác nhận tất cả ứng dụng dùng cùng `spring.cloud.bus.destination`.
-6. **Kiểm tra instance identity:** bảo đảm Bus ID không trùng nếu đã tùy chỉnh.
-7. **Phát sự kiện thử:** gọi `busrefresh` trên môi trường thử nghiệm và quan sát log nhận event ở các client.
-8. **Xác minh cấu hình:** kiểm tra client đã đọc giá trị mới từ Config Server và bean hỗ trợ refresh đã áp dụng thay đổi.
+1. **Network check:** from Config Server and each client, confirm DNS, routes, firewalls, and broker ports are reachable.
+2. **Authentication check:** confirm username/password, virtual host, or Kafka ACLs are accepted.
+3. **TLS check:** verify certificates, hostnames, and trust chains if using TLS.
+4. **Binder check:** inspect startup logs to confirm the binder creates connections and bindings successfully.
+5. **Destination check:** confirm all applications use the same `spring.cloud.bus.destination`.
+6. **Instance identity check:** ensure Bus IDs do not collide if customized.
+7. **Test event:** call `busrefresh` in a test environment and observe event-receipt logs on clients.
+8. **Configuration check:** verify clients read the new values from Config Server and refresh-capable beans applied the changes.
 
-Để kiểm tra broker ở mức hạ tầng, có thể dùng công cụ quản trị RabbitMQ hoặc Kafka để quan sát connection, exchange/topic, queue/consumer group, message rate và consumer lag. Không chỉ dựa vào việc Config Server trả HTTP 200: endpoint có thể nhận yêu cầu nhưng client vẫn không nhận event nếu binding hoặc destination sai.
+To inspect the broker at the infrastructure level, use RabbitMQ or Kafka administration tools to observe connections, exchanges/topics, queues/consumer groups, message rates, and consumer lag. Do not rely solely on Config Server returning HTTP 200: the endpoint may accept the request while clients still fail to receive the event if bindings or destinations are misconfigured.
 
-## 9. Theo dõi và xử lý lỗi
+## 9. Monitoring and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể có | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Config Server không khởi động | Thiếu Bus starter, broker URL sai hoặc credential không hợp lệ | Kiểm tra dependency, log binder, hostname và quyền broker |
-| Client kết nối broker nhưng không nhận event | Destination khác, binding lỗi hoặc client không tham gia cùng Bus | So sánh `spring.cloud.bus.destination`, binder và log consumer |
-| Một số client nhận, số khác không | Network, credential, ACL hoặc consumer binding riêng của instance | Kiểm tra connection, consumer status và log từng client |
-| `busrefresh` trả `404` | Endpoint chưa expose hoặc sai management path/port | Kiểm tra `management.endpoints.web.exposure.include`, base path và management port |
-| `busrefresh` trả `401`/`403` | Thiếu xác thực, quyền hoặc bị CSRF chặn | Kiểm tra SecurityFilterChain và quyền endpoint quản trị |
-| Client nhận event nhưng cấu hình không đổi | Config Server chưa có dữ liệu mới hoặc client dùng sai profile/label | Gọi Environment endpoint và kiểm tra metadata của client |
-| Một số bean vẫn giữ giá trị cũ | Bean không hỗ trợ rebind/refresh scope hoặc đã sao chép giá trị | Kiểm tra bean lifecycle, `@RefreshScope` và hành vi thực tế |
-| Sự kiện bị xử lý lặp hoặc định tuyến bất thường | Bus ID tùy chỉnh bị trùng hoặc nhiều ứng dụng phát event ngoài dự kiến | Kiểm tra ID instance và log event origin/destination |
-| Kafka consumer lag tăng | Client xử lý chậm, broker quá tải hoặc cấu hình consumer chưa phù hợp | Quan sát lag, throughput, partition và lỗi consumer |
-| RabbitMQ queue tồn đọng | Client ngừng consume, queue binding hoặc quyền truy cập sai | Kiểm tra queue depth, consumer count, connection và broker logs |
+| Config Server fails to start | Missing Bus starter, invalid broker URL, or invalid credentials | Check dependencies, binder logs, hostname, and broker permissions |
+| Client connects to broker but misses events | Mismatched destination, binding failure, or client not in the same Bus | Compare `spring.cloud.bus.destination`, binder config, and consumer logs |
+| Some clients receive, others do not | Network, credentials, ACLs, or instance-specific consumer binding | Check connections, consumer status, and individual client logs |
+| `busrefresh` returns `404` | Endpoint not exposed or wrong management path/port | Check `management.endpoints.web.exposure.include`, base path, and management port |
+| `busrefresh` returns `401`/`403` | Missing authentication, permissions, or blocked by CSRF | Inspect `SecurityFilterChain` and admin endpoint permissions |
+| Client receives event but config unchanged | Config Server lacks new data or client uses wrong profile/label | Call the Environment endpoint and inspect client metadata |
+| Some beans retain old values | Bean does not support rebind/refresh scope or copied the value | Inspect bean lifecycle, `@RefreshScope`, and runtime behavior |
+| Events duplicated or routed abnormally | Duplicate custom Bus IDs or unexpected apps publishing events | Check instance IDs and event origin/destination logs |
+| Kafka consumer lag increases | Slow client processing, overloaded broker, or suboptimal consumer config | Monitor lag, throughput, partitions, and consumer errors |
+| RabbitMQ queue builds backlog | Clients stopped consuming, wrong queue binding, or access permissions | Check queue depth, consumer count, connections, and broker logs |
 
-Khi sự kiện đã được nhận nhưng một client không lấy được cấu hình, điều tra đường kết nối client-to-Config-Server riêng với đường kết nối client-to-broker. Hai kết nối này phục vụ hai mục đích khác nhau và có thể lỗi độc lập.
+When an event is received but a client fails to fetch configuration, investigate the client-to-Config-Server path separately from the client-to-broker path. These two connections serve different purposes and can fail independently.
 
-## 10. Bảo mật broker và endpoint quản trị
+## 10. Securing the Broker and Administrative Endpoints
 
-Bus có khả năng phát tín hiệu làm thay đổi hành vi nhiều ứng dụng, vì vậy broker và endpoint phát sự kiện đều là thành phần quản trị quan trọng.
+Because the Bus can broadcast signals that change the behavior of many applications, both the broker and the event-publishing endpoint are critical administrative components.
 
-- Dùng TLS cho kết nối giữa ứng dụng và broker; xác minh certificate thay vì bỏ qua lỗi trust.
-- Cấp tài khoản hoặc principal riêng với quyền tối thiểu để publish/consume đúng destination.
-- Tách broker vhost, topic hoặc ACL giữa dev, staging và production.
-- Lưu credential trong secret manager hoặc hệ thống secret của nền tảng; không commit mật khẩu, SASL JAAS hoặc private key.
-- Giới hạn mạng truy cập broker và management endpoint.
-- Bảo vệ `/actuator/busrefresh` bằng authentication, authorization và HTTPS.
-- Ghi audit người phát sự kiện, thời điểm, destination và kết quả; không log nội dung bí mật.
-- Theo dõi broker availability, connection count, queue depth hoặc consumer lag.
+- Use TLS for connections between applications and the broker; verify certificates instead of ignoring trust errors.
+- Provision dedicated accounts or principals with least-privilege permissions to publish/consume only the intended destination.
+- Separate broker vhosts, topics, or ACLs across dev, staging, and production.
+- Store credentials in a secret manager or the platform's secret system; never commit passwords, SASL JAAS strings, or private keys.
+- Restrict network access to the broker and management endpoints.
+- Protect `/actuator/busrefresh` with authentication, authorization, and HTTPS.
+- Audit who published events, timestamps, destinations, and outcomes; do not log secret contents.
+- Monitor broker availability, connection counts, queue depth, or consumer lag.
 
-Không expose toàn bộ Actuator endpoints chỉ để sử dụng Bus. Chỉ expose endpoint cần thiết và cấu hình quyền truy cập cụ thể. Với Spring Security, POST có thể cần CSRF token tùy cấu hình; không tắt CSRF toàn cục chỉ để endpoint hoạt động.
+Do not expose all Actuator endpoints just to use the Bus. Expose only necessary endpoints and configure explicit access rules. With Spring Security, POST requests may require a CSRF token depending on configuration; do not disable CSRF globally just to make the endpoint work.
 
-## 11. Quy trình thay đổi cấu hình cho nhiều client
+## 11. Workflow for Updating Configuration Across Multiple Clients
 
-Một quy trình vận hành an toàn có thể thực hiện như sau:
+A safe operational workflow can follow these steps:
 
-1. Thay đổi cấu hình trong Git, JDBC, Vault hoặc backend đang sử dụng; review và phát hành phiên bản theo quy trình.
-2. Kiểm tra Config Server trả về giá trị mới cho application/profile/label đại diện.
-3. Xác nhận Config Server và các client đều đang kết nối cùng broker, destination và cơ chế bảo mật.
-4. Phát `POST /actuator/busrefresh` từ điểm quản trị được ủy quyền.
-5. Quan sát log sự kiện ở các client và trạng thái consumer trên broker.
-6. Xác minh từng nhóm ứng dụng đã đọc cấu hình mới; kiểm tra bean và chức năng nghiệp vụ.
-7. Theo dõi lỗi, độ trễ và trạng thái instance sau refresh.
-8. Nếu thay đổi gây sự cố, khôi phục phiên bản cấu hình trước rồi phát sự kiện refresh mới hoặc rolling restart nếu property không thể cập nhật nóng.
+1. Modify configuration in Git, JDBC, Vault, or the active backend; review and release versions per workflow.
+2. Verify Config Server returns the new values for a representative application/profile/label.
+3. Confirm Config Server and clients are connected to the same broker, destination, and security setup.
+4. Issue `POST /actuator/busrefresh` from an authorized administrative point.
+5. Observe event logs on clients and consumer status on the broker.
+6. Verify each application group loaded the new configuration; inspect beans and business functionality.
+7. Monitor errors, latency, and instance health after refresh.
+8. If a change causes an incident, restore the previous configuration version and publish a new refresh event—or perform a rolling restart if the property cannot be hot-reloaded.
 
-Bus phân phối sự kiện, không bảo đảm mọi bean đều có thể thay đổi nóng. Những cấu hình ảnh hưởng tới cổng server, SSL context, pool hoặc tài nguyên chỉ đọc lúc khởi tạo có thể vẫn cần restart/redeploy. Với thay đổi quan trọng, có thể refresh theo nhóm nhỏ và xác minh trước khi mở rộng phạm vi.
+The Bus distributes events; it does not guarantee every bean can be hot-reloaded. Settings affecting server ports, SSL contexts, pools, or startup-only resources may still require a restart/redeploy. For high-impact changes, refresh a small group and verify before expanding the scope.
 
-## 12. Checklist triển khai
+## 12. Deployment Checklist
 
-- [ ] Config Server có Bus starter phù hợp với broker đã chọn.
-- [ ] Mọi Config Client cần nhận event có cùng Bus starter/binder.
-- [ ] Tất cả ứng dụng trỏ tới đúng broker cluster.
-- [ ] `spring.cloud.bus.destination` giống nhau trong cùng phạm vi Bus.
-- [ ] Credential, TLS, vhost/topic và ACL đã được kiểm tra.
-- [ ] Bus ID mặc định hoặc tùy chỉnh là duy nhất theo instance.
-- [ ] Actuator expose `busrefresh` tại đúng management port/base path.
-- [ ] Endpoint phát sự kiện được bảo vệ bằng xác thực và phân quyền.
-- [ ] Đã thử một sự kiện trên staging và xác nhận client nhận event.
-- [ ] Đã xác minh client đọc lại cấu hình và bean áp dụng giá trị mới.
-- [ ] Có giám sát broker và phương án rollback/restart.
+- [ ] Config Server has the Bus starter matching the selected broker.
+- [ ] All Config Clients needing events have the same Bus starter/binder.
+- [ ] All applications point to the right broker cluster.
+- [ ] `spring.cloud.bus.destination` matches across the same Bus scope.
+- [ ] Credentials, TLS, vhost/topic, and ACLs are verified.
+- [ ] Default or custom Bus ID is unique per instance.
+- [ ] Actuator exposes `busrefresh` on the right management port/base path.
+- [ ] The event-publishing endpoint is protected by authentication and authorization.
+- [ ] Tested an event in staging and confirmed clients receive the event.
+- [ ] Verified clients reload configuration and beans apply the new values.
+- [ ] Broker monitoring and a rollback/restart plan are in place.
 
-Khi Config Server và các Config Client cùng kết nối một broker, dùng destination thống nhất và được cấp quyền phù hợp, Spring Cloud Bus có thể phân phối sự kiện refresh đến nhiều instance. Vận hành ổn định đòi hỏi kiểm tra cả hai đường đi: sự kiện qua broker và việc từng client đọc lại cấu hình từ Config Server. Kết hợp bảo mật, giám sát và xác minh sau refresh giúp thay đổi cấu hình được áp dụng có kiểm soát trên toàn hệ thống.
+When Config Server and Config Clients connect to the same broker, use a consistent destination, and have appropriate permissions, Spring Cloud Bus can distribute refresh events to many instances. Stable operations require verifying both paths: event delivery through the broker and each client's configuration reload from Config Server. Combining security, monitoring, and post-refresh verification ensures configuration changes are applied in a controlled manner across the system.

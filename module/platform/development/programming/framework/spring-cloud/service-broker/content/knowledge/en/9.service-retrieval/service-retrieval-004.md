@@ -1,64 +1,64 @@
-# Phân biệt trạng thái instance với trạng thái thao tác `last_operation`
+# Distinguishing Instance State from `last_operation` State
 
-## Hai câu hỏi khác nhau trong vòng đời service broker
+## Two Different Questions in the Service Broker Lifecycle
 
-Khi nền tảng làm việc với một service broker, có hai loại trạng thái rất dễ bị nhầm lẫn:
+When a platform interacts with a service broker, two types of state are easily confused:
 
-- **Trạng thái service instance:** tài nguyên dịch vụ hiện đang ở tình trạng nào trong vòng đời của nó, ví dụ đang tạo, sẵn sàng, đang cập nhật, đang thu hồi hoặc đã thu hồi.
-- **Trạng thái thao tác `last_operation`:** thao tác bất đồng bộ gần nhất mà broker tiếp nhận đã tiến triển đến đâu, ví dụ đang chạy, thành công hoặc thất bại.
+- **Service instance state:** what condition the service resource is currently in within its lifecycle, such as creating, ready, updating, deprovisioning, or deprovisioned.
+- **`last_operation` operation state:** how far the latest asynchronous operation accepted by the broker has progressed, such as in progress, succeeded, or failed.
 
-Hai trạng thái có liên quan nhưng không đồng nghĩa. Một instance có thể vẫn sử dụng được dù lần update gần nhất thất bại; ngược lại, một thao tác provision có thể đã được tiếp nhận nhưng instance chưa sẵn sàng cho ứng dụng. Nếu gộp hai khái niệm thành một cột trạng thái, broker dễ trả lời sai cho nền tảng, retry sai thao tác hoặc cho phép binding vào tài nguyên chưa sẵn sàng.
+The two states are related but not synonymous. An instance may still be usable even if its latest update failed; conversely, a provision operation may have been accepted while the instance is not yet ready for applications. Merging both concepts into a single status column easily causes the broker to give wrong answers to the platform, retry the wrong operation, or allow binding to an unready resource.
 
-Trong module `SPRING_CLOUD_SERVICE_BROKER`, Spring Cloud Open Service Broker cung cấp lớp tích hợp Open Service Broker API (OSB API). Ứng dụng broker cần lưu trạng thái tài nguyên và trạng thái từng operation một cách riêng biệt, sau đó ánh xạ đúng loại trạng thái vào endpoint retrieve hoặc `last_operation`.
+In the `SPRING_CLOUD_SERVICE_BROKER` module, Spring Cloud Open Service Broker provides the Open Service Broker API (OSB API) integration layer. The broker application must persist resource state and per-operation state separately, then map the appropriate state to the retrieve or `last_operation` endpoint.
 
-## Trạng thái service instance là gì?
+## What Is Service Instance State?
 
-Service instance đại diện cho một tài nguyên dịch vụ được provision theo một service và plan, chẳng hạn database PostgreSQL, Redis deployment, queue hoặc bucket. Trạng thái instance mô tả vòng đời và khả năng sử dụng của tài nguyên đó.
+A service instance represents a service resource provisioned under a service and plan, such as a PostgreSQL database, Redis deployment, queue, or bucket. Instance state describes the lifecycle and usability of that resource.
 
-Một broker có thể định nghĩa state machine nội bộ như sau:
+A broker might define an internal state machine as follows:
 
-| Trạng thái nội bộ | Ý nghĩa | Hành vi nghiệp vụ thường gặp |
+| Internal State | Meaning | Typical Business Behavior |
 |---|---|---|
-| `REQUESTED` | Đã ghi nhận yêu cầu provision. | Kiểm tra dữ liệu và lên lịch tạo tài nguyên. |
-| `PROVISIONING` | Tài nguyên đang được tạo. | Chưa cấp binding cho consumer nếu dịch vụ chưa sẵn sàng. |
-| `READY` | Tài nguyên đã được tạo và đạt điều kiện sẵn sàng. | Cho phép retrieve, bind và các thao tác được hỗ trợ. |
-| `UPDATING` | Broker đang thay đổi plan hoặc cấu hình. | Áp dụng chính sách sử dụng trong thời gian chuyển tiếp. |
-| `UPDATE_FAILED` | Lần cập nhật thất bại. | Đối soát cấu hình thực tế và xác định instance còn sử dụng được hay không. |
-| `DEPROVISIONING` | Tài nguyên đang được thu hồi. | Chặn binding mới và điều phối cleanup. |
-| `DEPROVISIONED` | Tài nguyên đã được giải phóng. | Không còn được sử dụng như một instance đang hoạt động. |
-| `ERROR` | Trạng thái không xác định hoặc cần can thiệp. | Reconciliation hoặc xử lý vận hành. |
+| `REQUESTED` | Provision request has been recorded. | Validate input and schedule resource creation. |
+| `PROVISIONING` | Resource is being created. | Do not issue consumer bindings while the service is unready. |
+| `READY` | Resource has been created and meets readiness criteria. | Allow retrieve, bind, and supported operations. |
+| `UPDATING` | Broker is changing plan or configuration. | Apply transition usage policies. |
+| `UPDATE_FAILED` | Update attempt failed. | Reconcile actual configuration and determine whether the instance remains usable. |
+| `DEPROVISIONING` | Resource is being reclaimed. | Block new bindings and orchestrate cleanup. |
+| `DEPROVISIONED` | Resource has been released. | No longer used as an active instance. |
+| `ERROR` | Unknown state or requires intervention. | Reconciliation or operational handling. |
 
-Các tên trên là ví dụ cho mô hình nội bộ của broker, không phải tập giá trị `state` chuẩn mà OSB API yêu cầu trong response retrieve. Broker có thể dùng tên khác hoặc tách thêm trạng thái theo đặc tính của provider.
+These names are examples for a broker's internal model, not a standard set of `state` values required by the OSB API in a retrieve response. A broker can use different names or split additional states depending on provider characteristics.
 
-Trạng thái instance nên phản ánh điều mà broker biết về tài nguyên thực tế. Ví dụ, không đặt `READY` chỉ vì đã gửi lệnh tạo database thành công; cần xác định tiêu chí sẵn sàng như database tồn tại, endpoint có thể truy cập và quyền cần thiết đã được cấu hình.
+Instance state should reflect what the broker knows about the actual resource. For example, do not set `READY` merely because a database creation command was sent successfully; define readiness criteria such as database existence, reachable endpoint, and configured permissions.
 
-## Trạng thái `last_operation` là gì?
+## What Is `last_operation` State?
 
-`last_operation` được dùng để nền tảng theo dõi một thao tác bất đồng bộ đã được broker tiếp nhận. Endpoint trả lời câu hỏi: *thao tác đó đã hoàn tất chưa và kết quả ra sao?*
+`last_operation` is used by the platform to track an asynchronous operation accepted by the broker. The endpoint answers the question: *has that operation finished, and what was the outcome?*
 
-Với service instance, nền tảng polling:
+For a service instance, the platform polls:
 
 ```http
 GET /v2/service_instances/{instance_id}/last_operation
 ```
 
-Với thao tác trên binding, endpoint có thêm `binding_id`:
+For a binding operation, the endpoint includes `binding_id`:
 
 ```http
 GET /v2/service_instances/{instance_id}/service_bindings/{binding_id}/last_operation
 ```
 
-Response `last_operation` của service instance sử dụng ba giá trị `state` theo OSB API:
+The service instance `last_operation` response uses three `state` values per the OSB API:
 
-| `state` | Ý nghĩa |
+| `state` | Meaning |
 |---|---|
-| `in progress` | Operation vẫn đang được xử lý. |
-| `succeeded` | Operation đã hoàn tất thành công. |
-| `failed` | Operation đã thất bại. |
+| `in progress` | Operation is still being processed. |
+| `succeeded` | Operation completed successfully. |
+| `failed` | Operation failed. |
 
-Đây là trạng thái của một lần thực hiện, không phải trạng thái tổng quát của tài nguyên. Nền tảng tiếp tục polling khi nhận `in progress` và dừng khi nhận `succeeded` hoặc `failed`.
+This is the state of a single execution, not the overall state of the resource. The platform continues polling when it receives `in progress` and stops when it receives `succeeded` or `failed`.
 
-Ví dụ response:
+Example response:
 
 ```http
 HTTP/1.1 200 OK
@@ -68,37 +68,37 @@ Content-Type: application/json
 ```json
 {
   "state": "in progress",
-  "description": "Đang tạo database và cấu hình quyền truy cập."
+  "description": "Creating database and configuring access permissions."
 }
 ```
 
-Khi hoàn tất:
+When completed:
 
 ```json
 {
   "state": "succeeded",
-  "description": "Database đã được tạo và kiểm tra kết nối thành công."
+  "description": "Database created and connectivity verified successfully."
 }
 ```
 
-Không đưa các trạng thái nội bộ như `PROVISIONING`, `READY` hoặc `UPDATE_FAILED` vào trường `state` của response `last_operation`. Hãy ánh xạ chúng sang ba giá trị mà giao thức quy định.
+Do not put internal states such as `PROVISIONING`, `READY`, or `UPDATE_FAILED` into the `state` field of a `last_operation` response. Map them to the three protocol-defined values.
 
-## Endpoint retrieve service instance trả lời điều gì?
+## What Does the Retrieve Service Instance Endpoint Answer?
 
-OSB API có capability tùy chọn để nền tảng truy vấn thông tin của một service instance đã tồn tại. Khi broker công bố `instances_retrievable: true` trong catalog, nền tảng có thể gọi:
+The OSB API provides an optional capability for the platform to query information about an existing service instance. When the broker advertises `instances_retrievable: true` in its catalog, the platform can call:
 
 ```http
 GET /v2/service_instances/{instance_id}?service_id={service_id}&plan_id={plan_id}
 ```
 
-Ví dụ:
+Example:
 
 ```http
 GET /v2/service_instances/instance-42?service_id=postgres-service&plan_id=standard HTTP/1.1
 X-Broker-API-Version: 2.17
 ```
 
-Response có thể chứa thông tin instance mà broker được phép công bố, chẳng hạn `dashboard_url`:
+The response may contain instance details the broker is permitted to disclose, such as `dashboard_url`:
 
 ```http
 HTTP/1.1 200 OK
@@ -111,77 +111,77 @@ Content-Type: application/json
 }
 ```
 
-Retrieve service instance giúp nền tảng xác nhận hoặc lấy lại thông tin về instance đã tồn tại. Nó không phải endpoint polling operation và không có nghĩa broker phải trả một state machine chung như `READY` hoặc `PROVISIONING` trong response. Khả năng retrieve là tùy chọn; broker cần công bố capability tương ứng và tuân theo hợp đồng phiên bản OSB API được hỗ trợ.
+Retrieve service instance helps the platform confirm or re-fetch information about an existing instance. It is not an operation polling endpoint and does not imply the broker must return a generic state machine value like `READY` or `PROVISIONING` in the response. Retrievability is optional; the broker must advertise the corresponding capability and conform to the supported OSB API version contract.
 
-Vì vậy, cần phân biệt:
+Therefore, distinguish clearly:
 
-| Endpoint | Câu hỏi được trả lời | Dữ liệu trọng tâm |
+| Endpoint | Question Answered | Core Data |
 |---|---|---|
-| `GET /v2/service_instances/{instance_id}` | Instance có tồn tại và broker có thể trả thông tin gì về nó? | Thông tin instance theo retrieve contract, ví dụ dashboard URL. |
-| `GET /v2/service_instances/{instance_id}/last_operation` | Operation bất đồng bộ gần nhất đang chạy hay đã kết thúc? | `state`, `description` và các thuộc tính kết quả được hỗ trợ. |
+| `GET /v2/service_instances/{instance_id}` | Does the instance exist, and what information can the broker return about it? | Instance info per the retrieve contract, such as dashboard URL. |
+| `GET /v2/service_instances/{instance_id}/last_operation` | Is the latest asynchronous operation still running or finished? | `state`, `description`, and supported result attributes. |
 
-Nếu nền tảng cần biết một operation provision vừa hoàn tất hay chưa, nó phải dùng `last_operation` sau response `202 Accepted`. Một request retrieve không thay thế chu kỳ polling đó.
+If the platform needs to know whether a just-started provision operation has finished, it must use `last_operation` after receiving `202 Accepted`. A retrieve request does not replace that polling cycle.
 
-## Quan hệ giữa instance state và operation state
+## Relationship Between Instance State and Operation State
 
-Một operation làm thay đổi instance state, nhưng hai bản ghi cần được quản lý riêng. Ví dụ:
+An operation transitions instance state, yet the two records must be managed separately. For example:
 
 ```mermaid
 flowchart TD
     A["Instance: REQUESTED"] --> B["Operation provision: in progress"]
-    B --> C["Provider tạo tài nguyên"]
+    B --> C["Provider creates resource"]
     C --> D["Operation provision: succeeded"]
     D --> E["Instance: READY"]
     E --> F["Operation update: in progress"]
-    F --> G["Provider cập nhật cấu hình"]
+    F --> G["Provider updates configuration"]
     G --> H["Operation update: failed"]
-    H --> I["Instance: READY hoặc ERROR\ntùy kết quả thực tế"]
+    H --> I["Instance: READY or ERROR\ndepending on actual outcome"]
 ```
 
-Ví dụ trong sơ đồ cho thấy một update có thể thất bại nhưng instance vẫn giữ cấu hình cũ và tiếp tục hoạt động. Một trường hợp khác là provider đã áp dụng một phần thay đổi; lúc đó instance có thể cần chuyển sang `ERROR` hoặc trạng thái nội bộ khác cho đến khi reconciliation xác định được tình trạng thực tế.
+The diagram shows that an update can fail while the instance retains its prior configuration and continues operating. Another case is when the provider applied partial changes; the instance may then need to transition to `ERROR` or another internal state until reconciliation determines the actual condition.
 
-Các tình huống điển hình:
+Typical scenarios:
 
-| Operation | Operation state | Instance state có thể có | Giải thích |
+| Operation | Operation State | Possible Instance State | Explanation |
 |---|---|---|---|
-| Provision | `in progress` | `PROVISIONING` | Tài nguyên chưa sẵn sàng. |
-| Provision | `succeeded` | `READY` | Tài nguyên đã đạt tiêu chí sẵn sàng. |
-| Provision | `failed` | `ERROR` hoặc chưa có instance hoàn chỉnh | Có thể đã tạo một phần tài nguyên cần cleanup. |
-| Update | `in progress` | `UPDATING` | Đang áp dụng cấu hình đích. |
-| Update | `failed` | `READY` hoặc `ERROR` | Phụ thuộc instance cũ còn hoạt động và provider đã thay đổi đến đâu. |
-| Deprovision | `in progress` | `DEPROVISIONING` | Tài nguyên đang được thu hồi. |
-| Deprovision | `succeeded` | `DEPROVISIONED` | Tài nguyên đã được giải phóng. |
-| Deprovision | `failed` | `READY`, `ERROR` hoặc trạng thái cleanup dở dang | Phải đối soát trước khi nhận request tiếp theo. |
+| Provision | `in progress` | `PROVISIONING` | Resource is not yet ready. |
+| Provision | `succeeded` | `READY` | Resource has met readiness criteria. |
+| Provision | `failed` | `ERROR` or no complete instance | Partial resources may have been created requiring cleanup. |
+| Update | `in progress` | `UPDATING` | Applying target configuration. |
+| Update | `failed` | `READY` or `ERROR` | Depends on whether the old instance still works and how far the provider progressed. |
+| Deprovision | `in progress` | `DEPROVISIONING` | Resource is being reclaimed. |
+| Deprovision | `succeeded` | `DEPROVISIONED` | Resource has been released. |
+| Deprovision | `failed` | `READY`, `ERROR`, or partial cleanup state | Must reconcile before accepting subsequent requests. |
 
-Bảng này mô tả ánh xạ nghiệp vụ có thể dùng trong broker; nó không phải một bảng ánh xạ bắt buộc của OSB API. Broker cần xác định trạng thái instance dựa trên kết quả provider và chính sách dịch vụ.
+This table illustrates business mappings usable inside a broker; it is not a mandatory OSB API mapping table. The broker must determine instance state based on provider results and service policies.
 
-## `instance_usable` và `update_repeatable` bổ sung điều gì?
+## What Do `instance_usable` and `update_repeatable` Add?
 
-Trong response polling service instance, OSB API có các thuộc tính tùy chọn giúp nền tảng hiểu hậu quả khi một operation thất bại:
+In a service instance polling response, the OSB API includes optional attributes that help the platform understand the consequences when an operation fails:
 
-- `instance_usable`: cho biết service instance còn có thể sử dụng hay không sau thất bại, khi thuộc tính này được áp dụng.
-- `update_repeatable`: cho biết nền tảng có thể lặp lại yêu cầu update hay không sau thất bại, khi thuộc tính này được áp dụng.
+- `instance_usable`: indicates whether the service instance is still usable after a failure, when applicable.
+- `update_repeatable`: indicates whether the platform can repeat the update request after a failure, when applicable.
 
-Ví dụ một update thất bại nhưng broker xác nhận instance vẫn dùng được:
+Example of a failed update where the broker confirms the instance remains usable:
 
 ```json
 {
   "state": "failed",
-  "description": "Không thể mở rộng storage; cấu hình trước đó vẫn đang hoạt động.",
+  "description": "Unable to expand storage; previous configuration remains active.",
   "instance_usable": true,
   "update_repeatable": true
 }
 ```
 
-Hai thuộc tính này không phải trạng thái thay thế cho `state` và không nên được dùng như một state machine mới. `state: failed` vẫn nói rằng operation thất bại; `instance_usable` nói về khả năng sử dụng của tài nguyên sau thất bại, còn `update_repeatable` hướng dẫn nền tảng về khả năng thử lại update.
+These two attributes are not replacement states for `state` and should not be treated as a new state machine. `state: failed` still means the operation failed; `instance_usable` describes the resource's usability after failure, while `update_repeatable` guides the platform on retrying the update.
 
-Broker chỉ nên trả những thuộc tính tùy chọn này khi có đủ thông tin đáng tin cậy. Nếu provider timeout và broker chưa xác định được cấu hình thực tế, không nên đoán `instance_usable: true`. Hãy giữ trạng thái cần reconciliation và trả thông tin phù hợp với khả năng mà broker xác nhận được.
+A broker should only return these optional attributes when backed by reliable evidence. If a provider times out and the broker cannot determine the actual configuration, do not guess `instance_usable: true`. Keep the state marked for reconciliation and return information consistent with what the broker has verified.
 
-## Lưu instance và operation thành hai mô hình dữ liệu
+## Storing Instance and Operation as Two Data Models
 
-Một thiết kế phổ biến là tách bảng service instance khỏi bảng operation.
+A common design separates the service instance table from the operation table.
 
-### Bản ghi instance
+### Instance Record
 
 ```text
 service_instance
@@ -197,7 +197,7 @@ created_at
 updated_at
 ```
 
-### Bản ghi operation
+### Operation Record
 
 ```text
 service_operation
@@ -216,57 +216,57 @@ provider_job_id
 error_code
 ```
 
-`instance_state` mô tả tài nguyên; `operation_state` mô tả lần xử lý. Một instance có thể có nhiều operation nối tiếp theo thời gian, vì vậy operation record cần có ID riêng và liên kết đến `instance_id`. Không ghi đè toàn bộ lịch sử operation bằng một cột `last_operation_state` duy nhất nếu hệ thống cần audit, retry hoặc điều tra sự cố.
+`instance_state` describes the resource; `operation_state` describes the execution attempt. An instance can have multiple sequential operations over time, so operation records need their own IDs and links to `instance_id`. Do not overwrite all operation history with a single `last_operation_state` column if the system requires auditing, retries, or incident investigation.
 
-Trong mỗi thời điểm, broker có thể giữ một operation hiện hành cho instance để phục vụ endpoint `last_operation`, đồng thời lưu lịch sử các operation trước đó. Cần xác định rõ operation nào được xem là gần nhất và ngăn hai operation không tương thích cùng thay đổi một instance.
+At any time, the broker can track a current operation per instance for the `last_operation` endpoint while retaining history of prior operations. Clearly define which operation counts as the latest and prevent two incompatible operations from mutating the same instance simultaneously.
 
-## Cập nhật hai loại trạng thái một cách nhất quán
+## Updating Both State Types Consistently
 
-Một quy trình bất đồng bộ cần cập nhật operation và instance state theo các bước có thể phục hồi:
+An asynchronous workflow should update operation and instance state in recoverable steps:
 
-1. Xác thực request và đọc instance hiện tại.
-2. Kiểm tra instance có cho phép loại operation mới hay không.
-3. Tạo operation record với `operation_state = IN_PROGRESS`.
-4. Chuyển instance sang trạng thái nội bộ tương ứng, ví dụ `PROVISIONING` hoặc `UPDATING`.
-5. Lưu operation, instance revision và job vào kho bền vững trước khi trả `202 Accepted`.
-6. Worker gọi provider và cập nhật tiến độ.
-7. Khi provider xác nhận kết quả, cập nhật operation thành `SUCCEEDED` hoặc `FAILED`.
-8. Cập nhật instance state dựa trên tài nguyên thực tế và kết quả operation.
-9. Endpoint `last_operation` đọc operation state; các nghiệp vụ khác đọc instance state.
+1. Validate the request and read the current instance.
+2. Check whether the instance permits the new operation type.
+3. Create an operation record with `operation_state = IN_PROGRESS`.
+4. Transition the instance to the corresponding internal state, e.g., `PROVISIONING` or `UPDATING`.
+5. Persist the operation, instance revision, and job to durable storage before returning `202 Accepted`.
+6. Worker calls the provider and updates progress.
+7. When the provider confirms the result, update the operation to `SUCCEEDED` or `FAILED`.
+8. Update instance state based on the actual resource and operation outcome.
+9. The `last_operation` endpoint reads operation state; other workflows read instance state.
 
-Không giữ transaction database mở trong suốt thời gian chờ API cloud hoặc database provider. Có thể dùng transaction ngắn để ghi operation và trạng thái ban đầu, outbox hoặc hàng đợi bền vững để phát job, rồi transaction khác để ghi kết quả. Nếu worker bị dừng, job và trạng thái phải đủ để khởi động lại hoặc reconciliation.
+Do not hold a database transaction open while waiting on cloud APIs or database providers. Use a short transaction to record the operation and initial state, an outbox or durable queue to dispatch the job, and another transaction to save the outcome. If a worker crashes, the persisted job and state must suffice for restart or reconciliation.
 
-## Xử lý retry và request đến đồng thời
+## Handling Retries and Concurrent Requests
 
-Nền tảng có thể polling nhiều lần cùng một operation. Các request polling đó phải đọc cùng một operation record, không tạo operation mới và không khởi chạy lại công việc provider.
+The platform may poll the same operation multiple times. Those polling requests must read the same operation record without creating a new operation or restarting provider work.
 
-Với request lifecycle mới, broker cần kiểm tra trạng thái instance và operation hiện hành:
+For new lifecycle requests, the broker must check the current instance and operation state:
 
-| Tình huống | Cách xử lý |
+| Situation | Handling |
 |---|---|
-| Provision đang chạy, nền tảng retry cùng request | Trả kết quả nhất quán với operation hiện tại; không tạo tài nguyên thứ hai. |
-| Update đang chạy, nhận thêm update khác | Tuần tự hóa hoặc từ chối xung đột theo chính sách; không để hai worker ghi đè cấu hình. |
-| Deprovision đã bắt đầu, nhận bind mới | Từ chối bind mới theo trạng thái instance. |
-| Operation đã terminal, nền tảng polling lại | Trả lại trạng thái cuối đã lưu. |
-| Provider timeout, kết quả chưa rõ | Reconciliation trước khi retry hành động có thể gây tác dụng phụ. |
+| Provision in progress, platform retries same request | Return a response consistent with the current operation; do not create a second resource. |
+| Update in progress, another update arrives | Serialize or reject conflict per policy; do not let two workers overwrite configuration. |
+| Deprovision started, new bind arrives | Reject new bind based on instance state. |
+| Operation reached terminal state, platform polls again | Return the persisted final state. |
+| Provider timeout, outcome unknown | Reconcile before retrying actions that may cause side effects. |
 
-Dùng optimistic locking hoặc khóa theo `instance_id` để ngăn nhiều worker thay đổi instance cùng lúc. Operation ID giúp phân biệt lần xử lý; idempotency key hoặc fingerprint request giúp nhận diện retry của cùng một yêu cầu.
+Use optimistic locking or lock by `instance_id` to prevent multiple workers from mutating an instance concurrently. Operation IDs distinguish execution attempts; idempotency keys or request fingerprints help identify retries of the same request.
 
-## Tích hợp trong Spring Cloud Open Service Broker
+## Integration in Spring Cloud Open Service Broker
 
-Trong Spring Cloud Open Service Broker, phần service instance thường được triển khai qua service handler tương ứng với các thao tác create, retrieve, update, delete và last operation. Tên method, request model và response model phụ thuộc phiên bản thư viện đang dùng, vì vậy cần đối chiếu Javadoc của dependency trước khi triển khai cụ thể.
+In Spring Cloud Open Service Broker, service instance handling is typically implemented via service handlers corresponding to create, retrieve, update, delete, and last operation. Method names, request models, and response models depend on the library version in use, so consult your dependency's Javadoc before implementing.
 
-Nên tách trách nhiệm thành các thành phần:
+Separate responsibilities into distinct components:
 
-- `ServiceInstanceRepository`: đọc và cập nhật trạng thái tài nguyên.
-- `OperationRepository`: lưu trạng thái và lịch sử operation.
-- `ProvisioningCoordinator`: điều phối create/update/delete.
-- `LastOperationService`: trả trạng thái operation theo `instance_id` và operation ID.
-- `InstanceRetrievalService`: trả thông tin instance khi broker công bố khả năng retrieve.
-- `ProviderAdapter`: gọi hệ thống thực tế và kiểm tra khả năng sử dụng tài nguyên.
-- `ReconciliationService`: đối chiếu trạng thái broker với provider sau timeout hoặc lỗi không xác định.
+- `ServiceInstanceRepository`: reads and updates resource state.
+- `OperationRepository`: stores operation state and history.
+- `ProvisioningCoordinator`: orchestrates create/update/delete.
+- `LastOperationService`: returns operation status by `instance_id` and operation ID.
+- `InstanceRetrievalService`: returns instance details when the broker advertises retrieval capability.
+- `ProviderAdapter`: invokes the actual backend system and checks resource usability.
+- `ReconciliationService`: reconciles broker state with the provider after timeouts or unknown errors.
 
-Ví dụ pseudocode cho hai luồng đọc:
+Pseudocode example for both read flows:
 
 ```java
 public Mono<InstanceDetails> retrieveInstance(String instanceId) {
@@ -286,11 +286,11 @@ public Mono<LastOperationDetails> retrieveLastOperation(
 }
 ```
 
-Đây là pseudocode ở domain layer, không phải chữ ký interface cố định của Spring Cloud Open Service Broker. `InstanceDetails`, `LastOperationDetails`, repository và exception là kiểu nội bộ minh họa. Adapter framework cần ánh xạ hai kết quả sang response model tương ứng: retrieve instance response và last-operation response. Trạng thái nội bộ vẫn được dùng để quyết định nghiệp vụ, nhưng không tự thêm nó vào retrieve response hoặc trả vào trường `state` của `last_operation`.
+This is domain-layer pseudocode, not a fixed interface signature of Spring Cloud Open Service Broker. `InstanceDetails`, `LastOperationDetails`, repositories, and exceptions are illustrative internal types. The framework adapter must map both results to the corresponding response models: retrieve instance response and last-operation response. Internal state continues to drive business decisions, but must not be added arbitrarily to the retrieve response or returned in `last_operation`'s `state` field.
 
-## Ví dụ hoàn chỉnh: provision bất đồng bộ
+## Complete Example: Asynchronous Provisioning
 
-Giả sử nền tảng yêu cầu tạo PostgreSQL instance `instance-42`:
+Suppose the platform requests creation of PostgreSQL instance `instance-42`:
 
 ```http
 PUT /v2/service_instances/instance-42?accepts_incomplete=true HTTP/1.1
@@ -307,7 +307,7 @@ Content-Type: application/json
 }
 ```
 
-Broker lưu instance ở trạng thái nội bộ `PROVISIONING` và operation `provision-42` ở `IN_PROGRESS`, sau đó trả:
+The broker persists the instance in internal state `PROVISIONING` and operation `provision-42` in `IN_PROGRESS`, then returns:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -320,13 +320,13 @@ Content-Type: application/json
 }
 ```
 
-Khi nền tảng polling:
+When the platform polls:
 
 ```http
 GET /v2/service_instances/instance-42/last_operation?service_id=postgres-service&plan_id=standard&operation=provision-42 HTTP/1.1
 ```
 
-Nếu provider vẫn đang tạo database, broker trả `state: in progress`. Khi database đã sẵn sàng, broker cập nhật operation thành `SUCCEEDED`, instance thành `READY` rồi trả:
+If the provider is still creating the database, the broker returns `state: in progress`. Once the database is ready, the broker updates the operation to `SUCCEEDED`, the instance to `READY`, and returns:
 
 ```json
 {
@@ -335,44 +335,44 @@ Nếu provider vẫn đang tạo database, broker trả `state: in progress`. Kh
 }
 ```
 
-Sau đó, nếu broker công bố `instances_retrievable: true`, nền tảng có thể gọi endpoint retrieve để lấy thông tin instance:
+Afterward, if the broker advertises `instances_retrievable: true`, the platform can call the retrieve endpoint to fetch instance information:
 
 ```http
 GET /v2/service_instances/instance-42?service_id=postgres-service&plan_id=standard HTTP/1.1
 ```
 
-Retrieve response cung cấp thông tin theo retrieve contract. Nó không phải một lần polling mới và không thay thế trạng thái operation đã hoàn tất.
+The retrieve response provides details per the retrieve contract. It is not a new poll and does not replace the completed operation state.
 
-## Các lỗi thường gặp
+## Common Pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng `PROVISIONING` làm giá trị `last_operation.state` | Response không đúng tập giá trị OSB API. | Ánh xạ sang `in progress`. |
-| Coi `succeeded` đồng nghĩa tài nguyên luôn khỏe mạnh | Bỏ sót lỗi runtime xảy ra sau operation. | Theo dõi health riêng với operation lifecycle. |
-| Coi `failed` nghĩa instance chắc chắn không dùng được | Có thể ngừng một instance vẫn giữ cấu hình cũ và hoạt động. | Xác định khả năng sử dụng thực tế; trả `instance_usable` khi phù hợp. |
-| Dùng retrieve endpoint để polling | Không nhận được trạng thái operation theo hợp đồng. | Poll `last_operation` sau `202 Accepted`. |
-| Lưu instance state và operation state trong cùng một field | Mất khả năng phân biệt tài nguyên với lần xử lý. | Tách hai mô hình dữ liệu. |
-| Polling tạo operation mới | Mỗi lần hỏi trạng thái lại kích hoạt công việc provider. | Poll chỉ đọc operation đã lưu. |
-| Cho phép update và deprovision chạy đồng thời | Trạng thái và tài nguyên provider có thể bị hỏng. | Khóa hoặc kiểm soát revision theo instance. |
-| Xóa operation ngay khi terminal | Nền tảng retry polling có thể không nhận được kết quả cuối. | Lưu terminal operation theo retention policy. |
-| Đánh dấu instance `READY` trước khi provider xác nhận | Nền tảng có thể bind vào tài nguyên chưa sẵn sàng. | Chỉ chuyển state sau khi kiểm tra điều kiện readiness. |
+| Using `PROVISIONING` as the `last_operation.state` value | Response violates OSB API allowed values. | Map to `in progress`. |
+| Treating `succeeded` as guaranteeing the resource stays healthy | Misses runtime failures occurring after the operation. | Monitor health separately from operation lifecycle. |
+| Treating `failed` as meaning the instance is definitely unusable | May take down an instance still running on its old config. | Verify actual usability; return `instance_usable` when appropriate. |
+| Using the retrieve endpoint for polling | Fails to deliver operation status per contract. | Poll `last_operation` after `202 Accepted`. |
+| Storing instance state and operation state in the same field | Loses ability to distinguish resource from execution attempt. | Separate the two data models. |
+| Polling creates a new operation | Every status query triggers provider work again. | Polling only reads persisted operations. |
+| Allowing update and deprovision concurrently | State and provider resources can become corrupted. | Lock or enforce revision checks per instance. |
+| Deleting operations immediately upon terminal state | Platform polling retries may miss the final result. | Retain terminal operations per retention policy. |
+| Marking instance `READY` before provider confirmation | Platform may bind to an unready resource. | Transition state only after readiness checks pass. |
 
-## Checklist kiểm tra
+## Verification Checklist
 
-1. Mô hình instance state và operation state được lưu riêng.
-2. State nội bộ không bị trả nhầm vào trường `last_operation.state`.
-3. `last_operation.state` chỉ dùng `in progress`, `succeeded` hoặc `failed`.
-4. Operation có ID và liên kết đúng với `instance_id`.
-5. Request polling không khởi chạy lại công việc provider.
-6. Operation terminal được giữ đủ lâu để xử lý polling retry.
-7. Instance chỉ chuyển `READY` khi tài nguyên thực sự đạt tiêu chí sẵn sàng.
-8. Khi update thất bại, broker xác định instance còn sử dụng được hay không.
-9. `instance_usable` và `update_repeatable` chỉ được trả khi có căn cứ.
-10. Retrieve service instance chỉ được sử dụng khi broker công bố capability tương ứng.
-11. Retrieve response không bị nhầm với response `last_operation`.
-12. Các operation xung đột trên cùng instance được tuần tự hóa hoặc phát hiện.
-13. Timeout và worker restart có thể phục hồi qua operation record và reconciliation.
+1. Instance state and operation state models are persisted separately.
+2. Internal states are not accidentally returned in `last_operation.state`.
+3. `last_operation.state` uses only `in progress`, `succeeded`, or `failed`.
+4. Operations have IDs and link accurately to `instance_id`.
+5. Polling requests never restart provider work.
+6. Terminal operations are retained long enough to handle polling retries.
+7. Instance transitions to `READY` only when the resource genuinely meets readiness criteria.
+8. When an update fails, the broker determines whether the instance remains usable.
+9. `instance_usable` and `update_repeatable` are returned only when backed by verified facts.
+10. Retrieve service instance is used only when the broker advertises the corresponding capability.
+11. Retrieve responses are not confused with `last_operation` responses.
+12. Conflicting operations on the same instance are serialized or detected.
+13. Timeouts and worker restarts are recoverable via operation records and reconciliation.
 
-## Kết luận
+## Conclusion
 
-Trạng thái instance mô tả tình trạng tài nguyên mà broker quản lý; trạng thái `last_operation` mô tả kết quả của một thao tác bất đồng bộ cụ thể. Endpoint retrieve cung cấp thông tin về instance khi broker hỗ trợ capability đó, còn endpoint `last_operation` phục vụ polling sau `202 Accepted`. Tách riêng hai loại trạng thái trong dữ liệu, điều phối và response giúp nền tảng hiểu đúng tài nguyên, retry đúng operation và tránh cấp binding hoặc thu hồi tài nguyên dựa trên một trạng thái không còn phù hợp.
+Instance state describes the condition of the resource managed by the broker; `last_operation` state describes the outcome of a specific asynchronous operation. The retrieve endpoint supplies instance information when the broker supports that capability, while `last_operation` serves polling after `202 Accepted`. Separating both state types across persistence, orchestration, and responses enables the platform to understand resources accurately, retry operations safely, and avoid issuing bindings or reclaiming resources based on an outdated or mismatched state.

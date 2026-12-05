@@ -1,66 +1,66 @@
-# Kiểm thử ánh xạ đối tượng và dữ liệu có cấu trúc không hợp lệ
+# Testing Object Mapping and Invalid Structured Output
 
-Spring AI có thể yêu cầu model trả về dữ liệu có cấu trúc để ứng dụng ánh xạ thành Java object, chẳng hạn DTO, record hoặc danh sách kết quả. Cách làm này giúp code nghiệp vụ xử lý dữ liệu theo kiểu rõ ràng thay vì phân tích một đoạn văn bản tự do. Tuy nhiên, model vẫn có thể trả JSON sai cú pháp, thiếu trường, sai kiểu, giá trị ngoài miền hoặc một object đúng cấu trúc nhưng sai quy tắc nghiệp vụ.
+Spring AI can instruct a model to return structured data so the application can map it into Java objects such as DTOs, records, or lists of results. This approach allows business code to work with strongly typed data rather than parsing free-form text. However, a model can still return malformed JSON, missing fields, wrong types, out-of-range values, or a structurally valid object that violates business rules.
 
-Vì vậy, không nên coi việc gọi `entity(MyType.class)` thành công là bằng chứng dữ liệu đã đáng tin cậy. Ứng dụng cần kiểm thử từng ranh giới: chuyển text thành object, ánh xạ JSON sang kiểu Java, kiểm tra constraint và xác minh quy tắc miền trước khi dùng dữ liệu để trả lời, lưu trữ hoặc thực hiện hành động.
+Therefore, a successful call to `entity(MyType.class)` should never be treated as proof that the data is trustworthy. The application must test each boundary: parsing text into an object, mapping JSON into Java types, validating constraints, and verifying domain rules before using the data to respond, persist, or trigger actions.
 
-Bài học này tập trung vào cách kiểm thử structured output và object mapping trong ứng dụng Spring AI. Bạn sẽ xây dựng fixture đầu vào, kiểm tra dữ liệu hợp lệ/không hợp lệ, phân biệt lỗi parse với lỗi validation, kiểm tra hành vi của converter và xác nhận lỗi được xử lý an toàn ở tầng ứng dụng.
+This lesson focuses on testing structured output and object mapping in Spring AI applications. You will build input fixtures, test valid and invalid data, distinguish parse errors from validation errors, test converter behavior, and confirm that failures are handled safely at the application layer.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt JSON syntax, object mapping, Bean Validation và business validation.
-- Dùng `BeanOutputConverter` hoặc `ChatClient.entity(...)` để chuyển output thành Java type.
-- Thiết kế DTO/record có kiểu dữ liệu và constraint rõ ràng.
-- Kiểm thử thiếu trường, null, sai kiểu, enum lạ, ngày sai định dạng, số ngoài miền và field không mong đợi.
-- Kiểm thử collection, object lồng nhau và dữ liệu có quan hệ giữa nhiều trường.
-- Xử lý lỗi chuyển đổi bằng exception của ứng dụng.
-- Kiểm thử mà không cần gọi model thật trong mọi trường hợp.
-- Viết integration/contract test để theo dõi khác biệt giữa provider và model.
-- Ngăn dữ liệu chưa được xác thực gây side effect.
+- Distinguish JSON syntax, object mapping, Bean Validation, and business validation.
+- Use `BeanOutputConverter` or `ChatClient.entity(...)` to convert output into Java types.
+- Design DTOs/records with clear data types and constraints.
+- Test missing fields, nulls, wrong types, unknown enums, malformed dates, out-of-range numbers, and unexpected fields.
+- Test collections, nested objects, and cross-field relationships.
+- Handle conversion failures with application-specific exceptions.
+- Test without calling a real model in every scenario.
+- Write integration/contract tests to monitor differences across providers and models.
+- Prevent unvalidated data from causing side effects.
 
-## 1. Bốn bước cần kiểm thử riêng
+## 1. Four Steps to Test Separately
 
-Một response dạng JSON có thể đi qua bốn bước:
+A JSON-formatted response may pass through four stages:
 
-1. **Parse:** chuỗi đầu ra có phải JSON hợp lệ không?
-2. **Mapping:** JSON có ánh xạ được sang kiểu Java mong đợi không?
-3. **Validation:** object đã tạo có thỏa các constraint về trường và giá trị không?
-4. **Business validation:** object có phù hợp với trạng thái và quy tắc nghiệp vụ hiện tại không?
+1. **Parse:** Is the output string valid JSON?
+2. **Mapping:** Does the JSON map cleanly to the expected Java type?
+3. **Validation:** Does the resulting object satisfy field and value constraints?
+4. **Business validation:** Is the object consistent with the current state and business rules?
 
-Ví dụ, model trả:
+For example, the model returns:
 
 ~~~json
 {
-  "summary": "Đơn hàng đang được vận chuyển.",
+  "summary": "The order is currently in transit.",
   "estimatedDays": -4,
   "priority": "URGENT"
 }
 ~~~
 
-JSON trên có thể parse được. Nếu DTO có trường `Integer estimatedDays` và `String priority`, mapping cũng có thể thành công. Nhưng `estimatedDays = -4` không hợp lệ, và `URGENT` có thể không thuộc enum priority được nghiệp vụ cho phép.
+The JSON above parses cleanly. If the DTO has `Integer estimatedDays` and `String priority`, mapping may also succeed. Yet `estimatedDays = -4` is invalid, and `URGENT` may not belong to the business-approved priority enum.
 
 ~~~mermaid
 flowchart TD
-    A["Raw model output"] --> B{"JSON parse được?"}
-    B -->|Không| X["Parse error"]
-    B -->|Có| C{"Map sang Java type?"}
-    C -->|Không| Y["Mapping error"]
-    C -->|Có| D["Bean Validation"]
-    D --> E{"Constraint đạt?"}
-    E -->|Không| Z["Validation error"]
-    E -->|Có| F["Business validation"]
-    F --> G{"Quy tắc nghiệp vụ đạt?"}
-    G -->|Không| H["Domain error"]
-    G -->|Có| I["Dữ liệu được phép sử dụng"]
+    A["Raw model output"] --> B{"Valid JSON syntax?"}
+    B -->|No| X["Parse error"]
+    B -->|Yes| C{"Maps to Java type?"}
+    C -->|No| Y["Mapping error"]
+    C -->|Yes| D["Bean Validation"]
+    D --> E{"Constraints satisfied?"}
+    E -->|No| Z["Validation error"]
+    E -->|Yes| F["Business validation"]
+    F --> G{"Business rules satisfied?"}
+    G -->|No| H["Domain error"]
+    G -->|Yes| I["Data permitted for use"]
 ~~~
 
-Mỗi bước cần loại test và cách xử lý khác nhau. Một chuỗi JSON hợp lệ không bảo đảm object hợp lệ; object hợp lệ về kiểu cũng không bảo đảm nghiệp vụ đúng.
+Each step requires different test types and handling strategies. Valid JSON syntax does not guarantee a valid object; a type-valid object does not guarantee valid business semantics.
 
-## 2. Structured output trong Spring AI
+## 2. Structured Output in Spring AI
 
-Spring AI cung cấp abstraction `StructuredOutputConverter<T>` để chuyển nội dung văn bản từ model thành kiểu dữ liệu Java. `BeanOutputConverter<T>` là một implementation phổ biến, dùng thông tin kiểu Java để hướng dẫn định dạng đầu ra và chuyển JSON thành object.
+Spring AI provides the `StructuredOutputConverter<T>` abstraction to convert text output from a model into Java types. `BeanOutputConverter<T>` is a common implementation that uses Java type metadata to guide output formatting and convert JSON into objects.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record DeliveryAdvice(
@@ -74,50 +74,50 @@ BeanOutputConverter<DeliveryAdvice> converter =
 
 String rawJson = """
     {
-      "summary": "Đơn hàng đang được vận chuyển.",
+      "summary": "The order is currently in transit.",
       "estimatedDays": 2,
-      "nextSteps": ["Theo dõi mã vận đơn", "Chờ cập nhật từ đơn vị giao hàng"]
+      "nextSteps": ["Track the shipping number", "Wait for carrier updates"]
     }
     """;
 
 DeliveryAdvice advice = converter.convert(rawJson);
 ~~~
 
-Khi dùng `ChatClient`, có thể yêu cầu kết quả được chuyển thành kiểu mong muốn:
+When using `ChatClient`, you can request the result to be converted into the target type:
 
 ~~~java
 DeliveryAdvice advice = chatClient.prompt()
-    .user("Tạo hướng dẫn ngắn cho trạng thái đơn hàng đang vận chuyển.")
+    .user("Generate brief guidance for an order currently in transit.")
     .call()
     .entity(DeliveryAdvice.class);
 ~~~
 
-`entity(...)` giúp code gọi model ngắn gọn. Nó không thay thế validation nghiệp vụ. Nếu ứng dụng cần kiểm soát rõ raw output, exception mapping, converter hoặc bước kiểm tra trung gian, hãy giữ các bước đó trong một service/adapter riêng.
+`entity(...)` keeps model invocation code concise. It does not replace business validation. If the application needs explicit control over raw output, exception mapping, converters, or intermediate checks, keep those steps in a dedicated service/adapter.
 
-### 2.1. Converter giúp gì?
+### 2.1. What Does a Converter Do?
 
-Converter có thể:
+A converter can:
 
-- Cung cấp format hoặc hướng dẫn cấu trúc để model tạo output.
-- Chuyển JSON text thành Java bean/record.
-- Chuyển đổi kiểu dữ liệu theo cấu hình mapping.
-- Báo lỗi khi nội dung không thể chuyển đổi.
+- Provide format or structural instructions so the model generates matching output.
+- Convert JSON text into a Java bean/record.
+- Convert data types according to mapping configuration.
+- Throw an error when content cannot be converted.
 
-Converter không bảo đảm:
+A converter does not guarantee:
 
-- Model luôn tuân thủ format.
-- Mọi trường bắt buộc đều có giá trị hợp lệ.
-- Giá trị đúng với hệ thống nghiệp vụ.
-- Dữ liệu không chứa nội dung nhạy cảm hoặc prompt injection.
-- Provider hỗ trợ cùng một chế độ structured output.
+- That the model always obeys the format.
+- That every required field has a valid value.
+- That values match business system rules.
+- That the data is free of sensitive content or prompt injection.
+- That every provider supports the same structured output mode.
 
-Structured output là một hợp đồng cần được kiểm tra ở phía ứng dụng. Nếu provider có chế độ JSON schema hoặc constrained output, hãy dùng khi phù hợp, nhưng vẫn xác thực dữ liệu sau khi nhận.
+Structured output is a contract that must be verified on the application side. If a provider supports native JSON schema or constrained output modes, use them when appropriate, but still validate the data upon receipt.
 
-### 2.2. Chọn kiểu dữ liệu cụ thể
+### 2.2. Choosing Concrete Data Types
 
-Nên dùng DTO/record có trường rõ ràng khi ứng dụng cần một schema ổn định. `Map<String, Object>` linh hoạt nhưng làm tăng số nhánh kiểm tra và lỗi ép kiểu ở code downstream.
+Use DTOs/records with explicit fields when the application needs a stable schema. `Map<String, Object>` is flexible, but it increases defensive checks and casting errors in downstream code.
 
-Ví dụ:
+Example:
 
 ~~~java
 public enum TicketCategory {
@@ -138,13 +138,13 @@ public record TicketClassification(
 ) {}
 ~~~
 
-Khi model trả một giá trị enum không tồn tại, mapping có thể thất bại. Đây là lỗi dữ liệu cần xử lý, không nên tự động đổi thành một giá trị hợp lệ mà không có policy rõ ràng.
+When the model returns a nonexistent enum value, mapping may fail. This is a data error that must be handled; do not silently coerce it to a valid value without an explicit policy.
 
-## 3. Thiết kế DTO có thể xác thực
+## 3. Designing Validatable DTOs
 
-DTO nên mô tả đúng dữ liệu ứng dụng chấp nhận. Dùng kiểu cụ thể thay cho chuỗi tự do khi có thể, và khai báo constraint ở các trường có miền giá trị rõ ràng.
+DTOs should accurately model the data the application accepts. Use concrete types instead of free-form strings whenever possible, and declare constraints on fields with well-defined value domains.
 
-Định nghĩa `DeliveryAdvice` ở phần này là phiên bản đầy đủ có constraint của DTO minh họa ở phần trước. Trong dự án, chỉ khai báo một record và bổ sung constraint trực tiếp vào định nghĩa đó.
+The `DeliveryAdvice` definition in this section is the full constrained version of the illustrative DTO from the previous section. In a real project, declare only one record and place the constraints directly on that definition.
 
 ~~~java
 public record DeliveryStep(
@@ -159,23 +159,23 @@ public record DeliveryAdvice(
 ) {}
 ~~~
 
-Các constraint trong ví dụ:
+Constraints in the example:
 
-| Constraint | Ý nghĩa |
+| Constraint | Meaning |
 |---|---|
-| `@NotNull` | Giá trị phải tồn tại. |
-| `@NotBlank` | Chuỗi phải có nội dung khác khoảng trắng. |
-| `@NotEmpty` | Collection phải có ít nhất một phần tử. |
-| `@Size` | Giới hạn độ dài chuỗi hoặc số phần tử. |
-| `@Min`, `@Max` | Giới hạn số nguyên. |
-| `@Positive`, `@PositiveOrZero` | Giới hạn dấu của số. |
-| `@Valid` | Kiểm tra tiếp các object lồng nhau hoặc phần tử trong collection. |
+| `@NotNull` | Value must be present. |
+| `@NotBlank` | String must contain non-whitespace characters. |
+| `@NotEmpty` | Collection must contain at least one element. |
+| `@Size` | Limits string length or element count. |
+| `@Min`, `@Max` | Limits integer bounds. |
+| `@Positive`, `@PositiveOrZero` | Constrains numeric sign. |
+| `@Valid` | Cascades validation to nested objects or collection elements. |
 
-Không phải mọi trường đều cần constraint. Hãy đặt constraint theo hợp đồng nghiệp vụ, tránh giới hạn tùy tiện khiến một output hợp lệ bị từ chối.
+Not every field needs a constraint. Define constraints based on the business contract, avoiding arbitrary limits that reject legitimate outputs.
 
-### 3.1. Dùng kiểu số phù hợp
+### 3.1. Using Appropriate Numeric Types
 
-Nếu trường biểu diễn số ngày, số lượng hoặc điểm nguyên, chọn `Integer`/`Long` và giới hạn rõ ràng. Nếu trường biểu diễn tiền, dùng `BigDecimal` thay cho `double` để tránh sai số nhị phân.
+If a field represents day counts, quantities, or integer scores, choose `Integer`/`Long` with explicit bounds. If a field represents money, use `BigDecimal` instead of `double` to avoid binary floating-point rounding errors.
 
 ~~~java
 public record PriceEstimate(
@@ -184,11 +184,11 @@ public record PriceEstimate(
 ) {}
 ~~~
 
-Sau mapping, kiểm tra currency thuộc danh sách được hỗ trợ và scale/precision phù hợp. `@DecimalMin` chỉ kiểm tra cận số; nó không kiểm tra quy tắc tiền tệ hoặc phép tính có đúng không.
+After mapping, verify that `currency` is in the supported allowlist and that scale/precision are appropriate. `@DecimalMin` only checks the numeric bound; it does not check currency rules or arithmetic correctness.
 
-### 3.2. Kiểm tra trường lồng nhau
+### 3.2. Validating Nested Fields
 
-Với object lồng nhau, đặt `@Valid` ở field hoặc phần tử collection:
+For nested objects, place `@Valid` on the field or collection element type:
 
 ~~~java
 public record ContactDraft(
@@ -202,13 +202,13 @@ public record SupportSummary(
 ) {}
 ~~~
 
-Nếu không cascade validation, object con có thể tồn tại nhưng các constraint bên trong không được kiểm tra. Test cần có fixture chứng minh constraint lồng nhau thực sự được áp dụng.
+Without cascaded validation, the nested object may exist while its inner constraints go unchecked. Tests should include fixtures proving that nested constraints are actually enforced.
 
-## 4. Kiểm thử converter độc lập với model
+## 4. Testing the Converter Independently of the Model
 
-Phần lớn lỗi mapping có thể được kiểm thử bằng chuỗi JSON fixture. Không cần gọi provider để xác nhận một trường số không thể map thành enum hoặc một JSON bị thiếu dấu ngoặc.
+Most mapping errors can be tested using JSON string fixtures. You do not need to call a provider to prove that a non-numeric string cannot map to an integer or that JSON missing a closing brace fails to parse.
 
-Ví dụ JUnit:
+JUnit example:
 
 ~~~java
 class DeliveryAdviceConverterTest {
@@ -220,11 +220,11 @@ class DeliveryAdviceConverterTest {
     void mapsValidJsonToDeliveryAdvice() {
         String json = """
             {
-              "summary": "Đơn hàng đang vận chuyển.",
+              "summary": "The order is in transit.",
               "estimatedDays": 2,
               "nextSteps": [
-                {"action": "Theo dõi vận đơn", "dayOffset": 0},
-                {"action": "Liên hệ hỗ trợ nếu chậm", "dayOffset": 3}
+                {"action": "Track shipment", "dayOffset": 0},
+                {"action": "Contact support if delayed", "dayOffset": 3}
               ]
             }
             """;
@@ -232,20 +232,20 @@ class DeliveryAdviceConverterTest {
         DeliveryAdvice result = converter.convert(json);
 
         assertThat(result.summary())
-            .isEqualTo("Đơn hàng đang vận chuyển.");
+            .isEqualTo("The order is in transit.");
         assertThat(result.estimatedDays()).isEqualTo(2);
         assertThat(result.nextSteps()).hasSize(2);
         assertThat(result.nextSteps().get(0).action())
-            .isEqualTo("Theo dõi vận đơn");
+            .isEqualTo("Track shipment");
     }
 }
 ~~~
 
-Test này xác nhận converter có thể map fixture thành đúng cấu trúc object. Nó không xác nhận model thật sẽ luôn trả JSON giống fixture.
+This test confirms the converter can map the fixture into the right object structure. It does not confirm that a real model will always return JSON matching the fixture.
 
-### 4.1. Kiểm tra round-trip khi phù hợp
+### 4.1. Testing Round-Trip Serialization When Appropriate
 
-Nếu ứng dụng tự serialize DTO thành JSON ở một bước khác, có thể kiểm tra serialize rồi deserialize:
+If the application also serializes the DTO to JSON in another step, you can test serialization followed by deserialization:
 
 ~~~java
 String json = objectMapper.writeValueAsString(expected);
@@ -255,35 +255,35 @@ DeliveryAdvice actual =
 assertThat(actual).isEqualTo(expected);
 ~~~
 
-Round-trip hữu ích để kiểm tra Jackson mapping và annotation. Tuy nhiên, nó không thay thế fixture lấy từ raw output thực tế, vì serializer của ứng dụng có thể tạo JSON sạch hơn những gì model trả về.
+Round-trip tests help verify Jackson mappings and annotations. However, they do not replace fixtures taken from real raw outputs, because the application's serializer may produce cleaner JSON than a model returns.
 
-## 5. Bộ fixture cho dữ liệu không hợp lệ
+## 5. Fixture Matrix for Invalid Data
 
-Hãy lập fixture theo từng kiểu lỗi thay vì chỉ có một trường hợp JSON sai. Bảng dưới đây là ma trận đầu vào nên có:
+Build fixtures for each error category rather than having only a single invalid JSON case. The table below outlines the input matrix to cover:
 
-| Nhóm | Ví dụ | Bước phát hiện |
+| Category | Example | Detection Stage |
 |---|---|---|
-| JSON malformed | Thiếu dấu ngoặc, dấu phẩy thừa, string chưa đóng | Parse |
-| Root type sai | Trả array khi cần object hoặc ngược lại | Mapping |
-| Thiếu field | Không có `summary` | Mapping hoặc validation tùy kiểu/constraint |
-| Field null | `estimatedDays: null` | Mapping hoặc validation |
-| Sai kiểu | `estimatedDays: "hai ngày"` | Mapping |
-| Numeric overflow | Số lớn hơn miền của `Integer` | Mapping |
-| Enum không tồn tại | `priority: "CRITICAL_NOW"` | Mapping |
-| Date sai định dạng | `2026-15-40` | Mapping |
-| Collection sai kiểu | `nextSteps` là object thay vì array | Mapping |
-| Nested object thiếu field | `action` bị thiếu | Mapping hoặc validation |
-| Unknown property | Có thêm `internalSecret` | Tùy cấu hình mapper/schema |
-| Giá trị ngoài miền | `estimatedDays: -5` | Validation |
-| Chuỗi rỗng | `summary: "   "` | Validation |
-| Quan hệ trường sai | `endDate` trước `startDate` | Business validation |
-| Dữ liệu mâu thuẫn | Trạng thái `DELIVERED` nhưng ETA còn ở tương lai | Business validation |
+| Malformed JSON | Missing brace, trailing comma, unclosed string | Parse |
+| Wrong root type | Returns array when object expected or vice versa | Mapping |
+| Missing field | No `summary` | Mapping or validation depending on type/constraints |
+| Null field | `estimatedDays: null` | Mapping or validation |
+| Wrong type | `estimatedDays: "two days"` | Mapping |
+| Numeric overflow | Number larger than `Integer` range | Mapping |
+| Nonexistent enum | `priority: "CRITICAL_NOW"` | Mapping |
+| Malformed date | `2026-15-40` | Mapping |
+| Wrong collection type | `nextSteps` is an object instead of an array | Mapping |
+| Nested object missing field | `action` missing | Mapping or validation |
+| Unknown property | Extra `internalSecret` field | Depends on mapper/schema configuration |
+| Out-of-range value | `estimatedDays: -5` | Validation |
+| Blank string | `summary: "   "` | Validation |
+| Invalid cross-field relation | `endDate` before `startDate` | Business validation |
+| Contradictory data | Status `DELIVERED` with future ETA | Business validation |
 
-Điểm quan trọng: không giả định mọi trường hợp thiếu field đều làm Jackson ném exception. Với record/bean có wrapper type, field thiếu có thể trở thành `null`; Bean Validation mới là bước phát hiện.
+Important note: do not assume every missing field causes Jackson to throw an exception. For records/beans with wrapper types, a missing field may become `null`; Bean Validation is what catches it.
 
-## 6. Kiểm thử JSON malformed và lỗi mapping
+## 6. Testing Malformed JSON and Mapping Errors
 
-Tạo các fixture ngắn để kiểm tra parser:
+Create short fixtures to test the parser:
 
 ~~~java
 @ParameterizedTest
@@ -299,9 +299,9 @@ void rejectsMalformedJson(String raw) {
 }
 ~~~
 
-Exception cụ thể có thể thay đổi theo phiên bản Spring AI/Jackson và cách converter được cấu hình. Ở test của adapter ứng dụng, nên kiểm tra exception miền mà adapter cam kết phát ra thay vì khóa toàn bộ test vào implementation detail của thư viện.
+The exact exception type may vary across Spring AI/Jackson versions and converter configurations. In application adapter tests, assert the domain exception your adapter promises to throw rather than coupling tests to library implementation details.
 
-Ví dụ adapter:
+Adapter example:
 
 ~~~java
 public class StructuredResponseMapper {
@@ -323,7 +323,7 @@ public class StructuredResponseMapper {
 }
 ~~~
 
-Test adapter:
+Adapter test:
 
 ~~~java
 @Test
@@ -334,11 +334,11 @@ void wrapsMalformedJsonAsApplicationException() {
 }
 ~~~
 
-Không đưa raw output vào exception message trả cho client. Có thể giữ cause để chẩn đoán trong log nội bộ đã được kiểm soát.
+Do not include raw output in exception messages returned to clients. You can retain the cause for diagnostics in controlled internal logs.
 
-## 7. Kiểm thử dữ liệu map được nhưng không hợp lệ
+## 7. Testing Mapped-but-Invalid Data
 
-Đây là nhóm test quan trọng vì parse thành công thường tạo cảm giác dữ liệu đã an toàn.
+This test group is critical because successful parsing often creates a false sense of data safety.
 
 ~~~java
 class DeliveryAdviceValidationTest {
@@ -349,9 +349,9 @@ class DeliveryAdviceValidationTest {
     @Test
     void acceptsValidAdvice() {
         DeliveryAdvice advice = new DeliveryAdvice(
-            "Đơn hàng đang vận chuyển.",
+            "The order is in transit.",
             2,
-            List.of(new DeliveryStep("Theo dõi vận đơn", 0))
+            List.of(new DeliveryStep("Track shipment", 0))
         );
 
         assertThat(validator.validate(advice)).isEmpty();
@@ -360,9 +360,9 @@ class DeliveryAdviceValidationTest {
     @Test
     void rejectsNegativeEstimatedDays() {
         DeliveryAdvice advice = new DeliveryAdvice(
-            "Đơn hàng đang vận chuyển.",
+            "The order is in transit.",
             -3,
-            List.of(new DeliveryStep("Theo dõi vận đơn", 0))
+            List.of(new DeliveryStep("Track shipment", 0))
         );
 
         Set<ConstraintViolation<DeliveryAdvice>> violations =
@@ -376,7 +376,7 @@ class DeliveryAdviceValidationTest {
     @Test
     void validatesNestedSteps() {
         DeliveryAdvice advice = new DeliveryAdvice(
-            "Đơn hàng đang vận chuyển.",
+            "The order is in transit.",
             2,
             List.of(new DeliveryStep(" ", -1))
         );
@@ -391,11 +391,11 @@ class DeliveryAdviceValidationTest {
 }
 ~~~
 
-`Validator` cần được cung cấp bởi Jakarta Bean Validation implementation trong test runtime. Trong Spring Boot, có thể inject `jakarta.validation.Validator` vào service; unit test thuần có thể tạo validator từ `Validation.buildDefaultValidatorFactory()`.
+A `Validator` must be supplied by a Jakarta Bean Validation implementation on the test classpath. In Spring Boot, `jakarta.validation.Validator` can be injected into services; standalone unit tests can construct one via `Validation.buildDefaultValidatorFactory()`.
 
-### 7.1. Kiểm tra thiếu field và null
+### 7.1. Testing Missing Fields and Nulls
 
-Với DTO:
+Given the DTO:
 
 ~~~java
 public record Advice(
@@ -404,25 +404,25 @@ public record Advice(
 ) {}
 ~~~
 
-Các fixture cần phân biệt:
+Fixtures should distinguish:
 
 ~~~json
-{"summary": "Đang giao"}
+{"summary": "In transit"}
 ~~~
 
 ~~~json
-{"summary": "Đang giao", "estimatedDays": null}
+{"summary": "In transit", "estimatedDays": null}
 ~~~
 
 ~~~json
 {"summary": "   ", "estimatedDays": 2}
 ~~~
 
-Tùy converter và Jackson configuration, hai fixture đầu có thể map thành object với `estimatedDays == null`; validation mới phát hiện constraint. Fixture cuối map thành công nhưng vi phạm `@NotBlank`.
+Depending on the converter and Jackson configuration, the first two fixtures may map into an object with `estimatedDays == null`; validation is what catches the constraint violation. The last fixture maps cleanly but violates `@NotBlank`.
 
-### 7.2. Kiểm tra enum và giá trị lạ
+### 7.2. Testing Enums and Unknown Values
 
-Nếu DTO dùng enum:
+If the DTO uses an enum:
 
 ~~~java
 public enum Priority {
@@ -432,83 +432,83 @@ public enum Priority {
 public record Classification(Priority priority) {}
 ~~~
 
-Fixture `"priority": "URGENT"` có thể gây mapping error. Không nên cấu hình enum unknown tự động thành `null` hoặc giá trị mặc định trừ khi đó là policy có chủ đích và có test chứng minh hành vi.
+A `"priority": "URGENT"` fixture can trigger a mapping error. Do not configure unknown enum values to silently turn into `null` or a default value unless that is an intentional policy backed by tests proving the behavior.
 
-Nếu muốn chấp nhận giá trị chưa biết để tương thích schema, có thể dùng enum `UNKNOWN` hoặc trường string rồi kiểm tra allowlist ở tầng ứng dụng. Hãy chọn một cách nhất quán và ghi rõ trong contract.
+If you want to accept unknown values for schema compatibility, consider an `UNKNOWN` enum constant or a string field checked against an allowlist at the application layer. Pick one consistent strategy and document it in the contract.
 
-### 7.3. Kiểm tra unknown fields
+### 7.3. Testing Unknown Fields
 
-Model có thể thêm field ngoài schema:
+A model may add fields outside the schema:
 
 ~~~json
 {
-  "summary": "Đang giao",
+  "summary": "In transit",
   "estimatedDays": 2,
   "internalSecret": "unexpected-value"
 }
 ~~~
 
-Ứng dụng cần quyết định rõ:
+The application must decide clearly:
 
-- Strict: từ chối unknown property để phát hiện schema drift.
-- Tolerant: bỏ qua field lạ khi có lý do tương thích, nhưng không đưa nó vào DTO hoặc persistence.
+- Strict: reject unknown properties to detect schema drift.
+- Tolerant: ignore unknown fields for compatibility reasons, without persisting them or exposing them in the DTO.
 
-Hành vi phụ thuộc `ObjectMapper`/converter configuration. Không giả định `FAIL_ON_UNKNOWN_PROPERTIES` luôn bật hoặc luôn tắt. Test bằng đúng cấu hình mapper được ứng dụng sử dụng.
+Behavior depends on `ObjectMapper`/converter configuration. Never assume `FAIL_ON_UNKNOWN_PROPERTIES` is always enabled or always disabled. Test using the exact mapper configuration used by the application.
 
-## 8. Kiểm thử định dạng ngày, số và coercion
+## 8. Testing Date Formats, Numbers, and Coercion
 
-Jackson có thể chuyển đổi một số kiểu dữ liệu theo cấu hình. Ví dụ, chuỗi `"2"` đôi khi được coercion thành số nguyên; một chuỗi ngày có thể map nếu format phù hợp. Hành vi này nên được xác định bằng test.
+Jackson can coerce certain data types depending on configuration. For example, the string `"2"` may be coerced into an integer; a date string may map if its format matches. This behavior should be pinned down by tests.
 
-### 8.1. Ngày tháng
+### 8.1. Dates
 
-Với `LocalDate`, xác định định dạng API muốn chấp nhận, ví dụ ISO `yyyy-MM-dd`. Test:
+For `LocalDate`, define the format the API accepts, such as ISO `yyyy-MM-dd`. Test:
 
-- Ngày hợp lệ.
-- Ngày không tồn tại.
-- Chuỗi có timezone khi DTO không mong đợi timezone.
-- Null hoặc thiếu field.
-- Giá trị ngày nằm ngoài khoảng nghiệp vụ.
+- Valid dates.
+- Nonexistent dates.
+- Strings containing a timezone when the DTO does not expect a timezone.
+- Null or missing fields.
+- Date values outside the valid business range.
 
-Nếu cần timestamp có timezone, dùng `Instant` hoặc `OffsetDateTime` theo semantics của nghiệp vụ. Không chuyển đổi ngầm ngày địa phương thành thời điểm UTC nếu chưa xác định timezone.
+If a timestamp with a timezone is required, use `Instant` or `OffsetDateTime` per business semantics. Never implicitly convert a local date into a UTC instant without a defined timezone.
 
-### 8.2. Numeric coercion và overflow
+### 8.2. Numeric Coercion and Overflow
 
-Test các trường hợp:
+Test these cases:
 
-- Số nguyên đúng kiểu.
-- Số thập phân cho trường integer.
-- Chuỗi số thay cho number.
-- Chuỗi không phải số.
-- Số vượt giới hạn kiểu.
-- Giá trị âm hoặc vượt ngưỡng nghiệp vụ.
+- Properly typed integers.
+- Decimals supplied for an integer field.
+- Numeric strings supplied instead of JSON numbers.
+- Non-numeric strings.
+- Numbers exceeding type bounds.
+- Negative values or values exceeding business thresholds.
 
-Nếu contract yêu cầu JSON number, cân nhắc cấu hình mapper nghiêm ngặt để không chấp nhận string coercion. Dùng đúng `ObjectMapper` được cấu hình trong ứng dụng; test mapper tự tạo với mặc định khác có thể không phản ánh production.
+If the contract requires JSON numbers, consider configuring the mapper strictly to disallow string coercion. Use the exact `ObjectMapper` configured in the application; a test mapper constructed with different defaults may not reflect production.
 
-### 8.3. BigDecimal và tiền tệ
+### 8.3. BigDecimal and Currency
 
-Với tiền, kiểm tra:
+For money, check:
 
-- Giá trị không âm.
-- Precision/scale phù hợp.
-- Currency nằm trong allowlist.
-- Tổng tiền khớp với các dòng chi tiết nếu có.
-- Không chấp nhận NaN/Infinity nếu input có thể biểu diễn qua kiểu số khác.
+- Non-negative values.
+- Appropriate precision/scale.
+- Currency in an allowlist.
+- Totals matching line items if applicable.
+- Rejecting `NaN`/`Infinity` if input could be represented via other numeric types.
 
-Không tin tổng tiền do model tự tính nếu backend có dữ liệu gốc để tính lại. Model có thể giải thích kết quả; backend nên thực hiện phép tính chính xác.
+Never trust totals computed by the model when the backend already holds the authoritative source data to compute them itself. The model can explain results; the backend should perform exact calculations.
 
-## 9. Business validation sau khi map
+## 9. Business Validation After Mapping
 
-Một object có thể thỏa mọi annotation nhưng vẫn mâu thuẫn với nghiệp vụ.
+An object can satisfy every annotation yet still contradict business rules.
 
-Ví dụ:
+Examples:
 
-- Ngày kết thúc sớm hơn ngày bắt đầu.
-- Tổng tiền không bằng tổng các dòng.
-- Trạng thái `DELIVERED` nhưng lại có ngày giao dự kiến trong tương lai.
-- Model đề xuất hoàn tiền lớn hơn số tiền đã thanh toán.
-- Ticket có priority `HIGH` nhưng category không nằm trong workflow hỗ trợ.
+- End date earlier than start date.
+- Total amount does not equal the sum of line items.
+- Status `DELIVERED` paired with a future estimated delivery date.
+- Model proposes a refund larger than the paid amount.
+- Ticket has priority `HIGH`, but the category is not in the supported workflow.
 
-Đặt quy tắc liên trường trong domain service hoặc validator riêng:
+Place cross-field rules in a domain service or dedicated validator:
 
 ~~~java
 public void validateEstimate(
@@ -530,18 +530,18 @@ public void validateEstimate(
 }
 ~~~
 
-Trong ứng dụng thực tế, dùng enum cho order status. Nếu quy tắc phụ thuộc ngày hiện tại, truyền `Clock` vào validator để kiểm thử thời gian một cách xác định. Ví dụ trên minh họa business rule; quy tắc thật cần theo domain của sản phẩm.
+In a real application, use an enum for order status. If rules depend on the current date, inject a `Clock` into the validator so time-based logic can be tested deterministically. The example above illustrates a business rule; real rules must match your product domain.
 
-Test business validation cần kiểm tra cả biên hợp lệ và không hợp lệ. Không chỉ test case thất bại.
+Business validation tests should cover both valid and invalid boundaries. Do not test only failure cases.
 
-## 10. Kiểm thử với ChatClient.entity(...)
+## 10. Testing with ChatClient.entity(...)
 
-Khi service dùng `ChatClient` để nhận DTO, có thể tách hai loại test:
+When a service uses `ChatClient` to receive a DTO, separate tests into two groups:
 
-1. Test converter/mapper bằng raw JSON fixture.
-2. Test service orchestration bằng mock `ChatClient` hoặc abstraction riêng của ứng dụng.
+1. Test the converter/mapper using raw JSON fixtures.
+2. Test service orchestration using a mocked `ChatClient` or an application-specific abstraction.
 
-Ví dụ service giữ ranh giới parse và validation:
+Example service maintaining the parse and validation boundary:
 
 ~~~java
 public class AdviceService {
@@ -574,19 +574,19 @@ public class AdviceService {
 }
 ~~~
 
-Test service cần xác nhận:
+Service tests should confirm:
 
-- Output hợp lệ được trả về.
-- Output null hoặc lỗi mapping được chuyển thành exception ứng dụng phù hợp.
-- Object map được nhưng vi phạm constraint bị từ chối.
-- Business validator được gọi trước persistence/action.
-- Khi output không hợp lệ, không có side effect.
+- Valid output is returned.
+- Null output or mapping failures are converted into the appropriate application exception.
+- Mapped objects that violate constraints are rejected.
+- The business validator is called before persistence/actions.
+- When output is invalid, no side effects occur.
 
-Nếu mock fluent API của `ChatClient` quá phức tạp, tạo interface nhỏ của ứng dụng như `AdviceGenerator` để bọc lời gọi Spring AI. Khi đó service test mock interface này; converter và adapter được kiểm thử riêng.
+If mocking `ChatClient`'s fluent API is too complex, create a small application interface such as `AdviceGenerator` to wrap the Spring AI call. Service tests then mock that interface, while the converter and adapter are tested separately.
 
-## 11. Test không được để output AI gây side effect
+## 11. Tests Must Prevent AI Output from Causing Side Effects
 
-Đây là điều kiện quan trọng trong các ứng dụng có tool hoặc thao tác nghiệp vụ.
+This is a critical safeguard in applications with tools or business mutations.
 
 ~~~java
 @Test
@@ -595,7 +595,7 @@ void invalidStructuredOutputDoesNotCreateRefund() {
         .thenReturn(new RefundAdvice(
             "Approve refund",
             new BigDecimal("-500.00"),
-            "Vì khách hàng yêu cầu"
+            "Because the customer requested it"
         ));
 
     assertThatThrownBy(() -> refundService.proposeRefund("order-1"))
@@ -605,158 +605,158 @@ void invalidStructuredOutputDoesNotCreateRefund() {
 }
 ~~~
 
-Test này xác nhận output sai không kích hoạt gateway. Trong hệ thống thật, backend vẫn phải kiểm tra quyền, trạng thái đơn hàng, số tiền và yêu cầu xác nhận độc lập với nội dung model.
+This test confirms that invalid output does not trigger the gateway. In a real system, the backend must still verify permissions, order status, amounts, and confirmation requirements independently of the model's content.
 
-Với thao tác có side effect, kiểm tra thứ tự:
+For operations with side effects, verify the order of checks:
 
 1. Parse.
 2. Validate DTO.
-3. Validate business rule.
-4. Authorize người dùng.
-5. Kiểm tra trạng thái hiện tại.
-6. Yêu cầu xác nhận nếu cần.
-7. Thực hiện thao tác.
-8. Lưu audit record.
+3. Validate business rules.
+4. Authorize the user.
+5. Check current state.
+6. Require confirmation if needed.
+7. Execute the operation.
+8. Record an audit entry.
 
-## 12. Kiểm thử prompt/schema contract
+## 12. Testing the Prompt/Schema Contract
 
-Structured output converter có thể tạo format hướng dẫn dựa trên Java type. Có thể kiểm tra format được tạo chứa các trường quan trọng, nhưng tránh snapshot toàn bộ chuỗi format nếu thứ tự hoặc mô tả có thể thay đổi giữa phiên bản.
+A structured output converter can generate formatting instructions based on the Java type. You can verify that the generated format contains key field names, but avoid snapshotting the entire format string if ordering or phrasing can change between library versions.
 
-Nên kiểm tra:
+Check that:
 
-- Tên trường bắt buộc xuất hiện.
-- Kiểu dữ liệu dự kiến được mô tả.
-- Enum values được giới hạn nếu contract cần.
-- Prompt không chứa field nội bộ hoặc secret.
-- System instruction và user data được phân tách đúng.
+- Required field names appear.
+- Expected data types are described.
+- Enum values are constrained when required by the contract.
+- The prompt does not include internal fields or secrets.
+- System instructions and user data are properly separated.
 
-Nếu provider hỗ trợ JSON schema hoặc constrained decoding, kiểm tra cấu hình request thực sự gửi schema/format mà bạn mong đợi. Đừng chỉ kiểm tra prompt text rồi suy luận provider đã bật chế độ constrained output.
+If the provider supports native JSON schema or constrained decoding, verify that the request configuration actually sends the schema/format you expect. Do not inspect prompt text alone and assume the provider enabled constrained output mode.
 
-Khi schema DTO thay đổi:
+When the DTO schema changes:
 
-- Cập nhật fixture hợp lệ.
-- Thêm fixture không hợp lệ cho field mới.
-- Kiểm tra compatibility với output đã lưu hoặc consumer cũ.
-- Xem xét versioning nếu nhiều service cùng dùng contract.
+- Update valid fixtures.
+- Add invalid fixtures for new fields.
+- Check compatibility with stored outputs or older consumers.
+- Consider versioning if multiple services share the contract.
 
-## 13. Property-based testing và fuzzing
+## 13. Property-Based Testing and Fuzzing
 
-Fixture thủ công phù hợp với các case đã biết. Với miền số, chuỗi và collection, property-based test giúp kiểm tra nhiều giá trị biên hơn.
+Hand-written fixtures work well for known cases. For numeric, string, and collection domains, property-based tests help explore more boundary values.
 
-Các property có thể kiểm tra:
+Properties you can verify:
 
-- `estimatedDays` âm luôn bị từ chối.
-- `summary` chỉ có whitespace luôn bị từ chối.
-- `nextSteps` rỗng luôn bị từ chối.
-- Mỗi `DeliveryStep` đều được validate.
-- Tổng tiền âm không được chấp nhận.
-- Unknown enum không trở thành một enum hợp lệ ngoài ý muốn.
-- Raw output vượt giới hạn kích thước bị chặn trước parse.
+- Negative `estimatedDays` is always rejected.
+- Whitespace-only `summary` is always rejected.
+- Empty `nextSteps` is always rejected.
+- Every `DeliveryStep` is validated.
+- Negative total amounts are rejected.
+- Unknown enums never silently become a valid enum value.
+- Raw outputs exceeding the size limit are blocked before parsing.
 
-Fuzzing nên dùng payload giả, có giới hạn thời gian và kích thước. Kiểm tra parser không treo, không tiêu thụ bộ nhớ bất thường và không làm lộ exception detail cho client.
+Fuzzing should use synthetic payloads with strict time and memory bounds. Verify that the parser does not hang, consume excessive memory, or leak exception details to clients.
 
-Không cần fuzz provider thật. Fuzz tầng parser, mapper và validator bằng dữ liệu local để test ổn định, rẻ và có thể lặp lại.
+Do not fuzz a real provider. Fuzz the parser, mapper, and validator layers using local data so tests remain stable, cheap, and repeatable.
 
-## 14. Integration test với provider thật
+## 14. Integration Testing with a Real Provider
 
-Unit test không thể chứng minh provider luôn tuân thủ schema. Nên có một tập integration test nhỏ để kiểm tra:
+Unit tests cannot prove that a provider always obeys the schema. Maintain a small integration test suite to check:
 
-- Provider/model có hỗ trợ structured output mode đã chọn không.
-- Converter/schema có được truyền đúng trong request không.
-- Model trả đúng kiểu root object/array.
-- Enum, date, nested collection và optional field được xử lý ra sao.
-- Lỗi provider hoặc refusal được biểu diễn như thế nào.
-- Latency, token usage và tỷ lệ output không parse được.
+- Whether the provider/model supports the chosen structured output mode.
+- Whether the converter/schema is passed properly in requests.
+- Whether the model returns the right root object/array type.
+- How enums, dates, nested collections, and optional fields are handled.
+- How provider errors or refusals are represented.
+- Latency, token usage, and the rate of unparseable outputs.
 
-Do model có tính không tất định, integration test không nên yêu cầu text hoặc giá trị sinh ra giống tuyệt đối một fixture. Thay vào đó, xác nhận:
+Because models are non-deterministic, integration tests should not require generated text or values to match a fixture verbatim. Instead, assert that:
 
-- Output parse được.
-- DTO đạt constraint.
-- Business invariants không bị vi phạm.
-- Các field bắt buộc có mặt.
-- Không có dữ liệu nhạy cảm không mong đợi.
+- The output parses cleanly.
+- The DTO satisfies constraints.
+- Business invariants are not violated.
+- Required fields are present.
+- No unexpected sensitive data appears.
 
-Dùng dữ liệu test tổng hợp và tránh gửi PII thật đến provider trong test tự động.
+Use synthetic test data and avoid sending real PII to providers in automated tests.
 
-## 15. Streaming và structured output
+## 15. Streaming and Structured Output
 
-Nếu ứng dụng nhận JSON qua streaming, các chunk riêng lẻ thường chưa phải JSON hoàn chỉnh. Không parse từng chunk như một object hoàn chỉnh trừ khi ứng dụng sử dụng giao thức incremental JSON parser được thiết kế cho việc đó.
+When an application receives JSON via streaming, individual chunks are usually not complete JSON objects. Do not parse each chunk as a complete object unless the application uses an incremental JSON parser protocol designed for that purpose.
 
-Các lựa chọn:
+Options:
 
-- Buffer toàn bộ nội dung rồi parse/validate khi stream kết thúc.
-- Dùng định dạng event có schema rõ ràng nếu ứng dụng cần cập nhật từng phần.
-- Chỉ hiển thị trạng thái tiến trình trong lúc chờ object hoàn chỉnh.
-- Không thực hiện side effect khi mới nhận một phần JSON.
+- Buffer the full content, then parse/validate when the stream completes.
+- Use a well-defined event schema if the application needs partial updates.
+- Show only progress status while waiting for the complete object.
+- Never execute side effects upon receiving only partial JSON.
 
-Test cần bao gồm stream kết thúc bình thường, stream bị ngắt giữa JSON, chunk rỗng, lỗi provider giữa chừng và output cuối không hợp lệ.
+Tests should cover normal stream completion, stream interruption mid-JSON, empty chunks, mid-stream provider errors, and invalid final output.
 
-## 16. Error mapping cho structured output
+## 16. Error Mapping for Structured Output
 
-Ứng dụng nên phân biệt lỗi parse, mapping, constraint và business:
+The application should distinguish parse, mapping, constraint, and business errors:
 
-| Lỗi | Mã nội bộ gợi ý | Xử lý |
+| Error | Suggested Internal Code | Handling |
 |---|---|---|
-| JSON malformed | `AI_OUTPUT_PARSE_FAILED` | Không dùng output; có thể thử một lần sửa có kiểm soát |
-| JSON không map được | `AI_OUTPUT_MAPPING_FAILED` | Ghi nhận schema mismatch; không thực hiện side effect |
-| Constraint violation | `AI_OUTPUT_VALIDATION_FAILED` | Từ chối object; cân nhắc regenerate theo policy |
-| Business rule violation | `AI_OUTPUT_BUSINESS_INVALID` | Đọc lại dữ liệu có thẩm quyền hoặc yêu cầu xử lý khác |
-| Output bị từ chối | `AI_OUTPUT_REFUSED` | Trả trạng thái phù hợp với contract |
-| Provider error | `AI_PROVIDER_FAILED` | Phân loại timeout/rate limit/unavailable riêng |
+| Malformed JSON | `AI_OUTPUT_PARSE_FAILED` | Do not use output; optionally attempt one controlled repair |
+| Unmappable JSON | `AI_OUTPUT_MAPPING_FAILED` | Record schema mismatch; execute no side effects |
+| Constraint violation | `AI_OUTPUT_VALIDATION_FAILED` | Reject object; consider regenerating per policy |
+| Business rule violation | `AI_OUTPUT_BUSINESS_INVALID` | Re-read authoritative data or require alternative handling |
+| Refused output | `AI_OUTPUT_REFUSED` | Return status aligned with contract |
+| Provider error | `AI_PROVIDER_FAILED` | Classify timeout/rate limit/unavailable separately |
 
-Không nhất thiết trả tất cả lỗi này thành HTTP `400`. Đây thường là lỗi của upstream/model hoặc output boundary; client có thể nhận `502`, `503` hoặc mã nghiệp vụ theo contract của API. Giữ chi tiết kỹ thuật trong log nội bộ, trả thông điệp an toàn cùng request ID.
+Not all of these errors should be returned as HTTP `400`. They are typically upstream/model or output-boundary failures; clients may receive `502`, `503`, or a domain error code per the API contract. Keep technical details in internal logs and return a safe message with a request ID.
 
-Nếu thử yêu cầu model sửa JSON, giới hạn số lần và chi phí. Không gửi lại dữ liệu nhạy cảm không cần thiết chỉ để sửa dấu phẩy hoặc tên field.
+If attempting to ask the model to repair JSON, cap the number of attempts and cost. Do not resend unnecessary sensitive data just to fix a comma or field name.
 
-## 17. Những lỗi kiểm thử thường gặp
+## 17. Common Testing Pitfalls
 
-| Cách làm | Vấn đề | Cách cải thiện |
+| Practice | Issue | Improvement |
 |---|---|---|
-| Chỉ test một JSON hợp lệ | Không phát hiện malformed/invalid cases | Dùng ma trận fixture theo parse, mapping, validation, business |
-| Coi `entity()` thành công là đủ | Bỏ qua constraint và business rules | Validate DTO sau mapping |
-| Test bằng model thật cho mọi case | Chậm, tốn chi phí và không ổn định | Test converter/mapper bằng fixture và fake |
-| So sánh nguyên văn câu trả lời | Thất bại vì model sinh nội dung khác | Kiểm tra schema, invariant và tiêu chí nghiệp vụ |
-| Không test unknown fields | Không biết hành vi khi schema drift | Cấu hình strict/tolerant rõ ràng và test |
-| Chỉ test root object | Bỏ sót nested object/list | Dùng `@Valid` và fixture lồng nhau |
-| Chấp nhận enum lạ thành default | Che giấu dữ liệu model sai | Dùng enum policy rõ ràng hoặc reject |
-| Gọi gateway trước khi validate | Output lỗi có thể gây side effect | Validate và authorize trước action |
-| Parse từng chunk streaming | Chunk chưa phải JSON hoàn chỉnh | Buffer hoặc dùng incremental protocol |
-| Trả raw exception cho client | Lộ nội dung model/provider | Chuẩn hóa error code và request ID |
+| Testing only one valid JSON | Misses malformed/invalid cases | Use a fixture matrix across parse, mapping, validation, and business rules |
+| Treating `entity()` success as sufficient | Skips constraints and business rules | Validate the DTO after mapping |
+| Testing with a real model for every case | Slow, costly, and flaky | Test converters/mappers with fixtures and fakes |
+| Comparing responses verbatim | Fails because models vary phrasing | Check schemas, invariants, and business criteria |
+| Not testing unknown fields | Unknown behavior during schema drift | Configure strict/tolerant mode explicitly and test it |
+| Testing only the root object | Misses nested objects/lists | Use `@Valid` and nested fixtures |
+| Accepting unknown enums as defaults | Hides invalid model data | Use an explicit enum policy or reject |
+| Calling gateway before validation | Invalid output can cause side effects | Validate and authorize before actions |
+| Parsing each streaming chunk | Chunks are not complete JSON | Buffer or use an incremental protocol |
+| Returning raw exceptions to clients | Leaks model/provider internals | Standardize error codes and request IDs |
 
-## 18. Bài tập thực hành
+## 18. Hands-On Exercise
 
-Xây dựng chức năng phân loại ticket bằng structured output:
+Build a ticket classification feature using structured output:
 
-1. Định nghĩa `TicketCategory`, `TicketPriority` và `TicketClassification`.
-2. Khai báo constraint cho category, priority và rationale.
-3. Tạo `BeanOutputConverter<TicketClassification>`.
-4. Viết fixture JSON hợp lệ và xác nhận object mapping.
-5. Viết fixture malformed JSON, root type sai, thiếu field, null, enum lạ và unknown property.
-6. Viết test Bean Validation cho rationale rỗng và field bắt buộc thiếu.
-7. Viết business validator kiểm tra category có phù hợp workflow hỗ trợ không.
-8. Bọc converter bằng adapter chuyển exception thư viện thành exception ứng dụng.
-9. Test service không lưu ticket hoặc gọi tool khi output không hợp lệ.
-10. Tạo một integration test với model thật để kiểm tra schema contract.
-11. Nếu có streaming, test stream bị ngắt trước khi JSON hoàn chỉnh.
-12. Ghi nhận parse failure rate, mapping failure rate và validation failure rate mà không log raw output.
+1. Define `TicketCategory`, `TicketPriority`, and `TicketClassification`.
+2. Declare constraints for category, priority, and rationale.
+3. Create a `BeanOutputConverter<TicketClassification>`.
+4. Write a valid JSON fixture and verify object mapping.
+5. Write fixtures for malformed JSON, wrong root type, missing fields, nulls, unknown enums, and unknown properties.
+6. Write Bean Validation tests for blank rationale and missing required fields.
+7. Write a business validator checking whether the category fits the supported workflow.
+8. Wrap the converter in an adapter that translates library exceptions into application exceptions.
+9. Test that the service does not persist tickets or invoke tools when output is invalid.
+10. Create an integration test with a real model to verify the schema contract.
+11. If streaming is used, test stream interruption before JSON completes.
+12. Track parse failure rate, mapping failure rate, and validation failure rate without logging raw output.
 
-Hoàn thành khi mọi fixture có kết quả xác định, output không hợp lệ bị chặn trước side effect và integration test chỉ kiểm tra hợp đồng cấu trúc thay vì nội dung văn bản cố định.
+The exercise is complete when every fixture produces a deterministic outcome, invalid output is blocked before side effects, and the integration test checks only the structural contract rather than fixed text content.
 
-## 19. Những điểm cần nhớ
+## 19. Key Takeaways
 
-- Structured output chuyển văn bản model thành Java object; nó không tự bảo đảm dữ liệu đúng.
-- Kiểm thử riêng parse, mapping, Bean Validation và business validation.
-- Dùng DTO/record và kiểu dữ liệu cụ thể để mô tả hợp đồng.
-- Thiếu field có thể tạo `null` thay vì lỗi mapping; constraint mới phát hiện được trường hợp này.
-- Test sai kiểu, enum lạ, date sai, numeric overflow, unknown field và nested object.
-- Dùng raw JSON fixture để test converter mà không cần gọi model thật.
-- Kiểm thử với đúng `ObjectMapper`/converter configuration của ứng dụng.
-- Không thực hiện side effect trước khi parse, validate, authorize và kiểm tra trạng thái nghiệp vụ.
-- Integration test với model thật nên kiểm tra schema/invariant, không so sánh câu trả lời nguyên văn.
-- Với streaming, chỉ parse khi có object hoàn chỉnh hoặc dùng incremental protocol có thiết kế rõ ràng.
-- Chuẩn hóa exception và không trả raw model output hoặc stack trace cho client.
+- Structured output converts model text into Java objects; it does not automatically guarantee data validity.
+- Separately test parsing, mapping, Bean Validation, and business validation.
+- Use DTOs/records and concrete data types to express the contract.
+- Missing fields can produce `null` instead of mapping errors; constraints are what catch those cases.
+- Test wrong types, unknown enums, invalid dates, numeric overflow, unknown fields, and nested objects.
+- Use raw JSON fixtures to test converters without calling a real model.
+- Test using the application's actual `ObjectMapper`/converter configuration.
+- Never perform side effects before parsing, validating, authorizing, and checking business state.
+- Integration tests with real models should assert schemas/invariants, not verbatim text matches.
+- For streaming, parse only when the object is complete or use a well-designed incremental protocol.
+- Standardize exceptions and never return raw model outputs or stack traces to clients.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI — Structured Output](https://docs.spring.io/spring-ai/reference/api/structured-output-converter.html)
 - [Spring AI — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html)

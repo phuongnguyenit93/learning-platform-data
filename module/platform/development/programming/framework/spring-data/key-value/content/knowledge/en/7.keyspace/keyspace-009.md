@@ -1,43 +1,43 @@
-# Ảnh hưởng của đổi tên lớp hoặc keyspace đến dữ liệu hiện có
+# Impact of Renaming a Class or Keyspace on Existing Data
 
-Trong Spring Data KeyValue, một bản ghi được định vị bằng **keyspace** và **key**. Keyspace xác định vùng dữ liệu của một loại entity; key thường được lấy từ thuộc tính được đánh dấu `@Id`. Khi đổi tên lớp entity hoặc đổi keyspace, địa chỉ mà ứng dụng dùng để tìm dữ liệu có thể thay đổi. Nếu ứng dụng bắt đầu đọc ở địa chỉ mới trong khi dữ liệu vẫn nằm ở địa chỉ cũ, thao tác đọc sẽ không tìm thấy bản ghi.
+In Spring Data KeyValue, a record is located by its **keyspace** and **key**. The keyspace identifies the data region of an entity type; the key is typically derived from the property annotated with `@Id`. When an entity class or a keyspace is renamed, the address the application uses to locate data can change. If the application begins reading at the new address while data still resides at the old address, read operations will fail to find the record.
 
-Điểm cần kiểm tra là cách ứng dụng phân giải keyspace. Nếu keyspace được cấu hình tường minh bằng `@KeySpace`, đổi tên lớp Java có thể không làm thay đổi keyspace. Nếu resolver suy ra keyspace từ tên lớp, đổi tên hoặc chuyển package có thể làm địa chỉ thay đổi. Đổi giá trị `@KeySpace` luôn là thay đổi namespace mà metadata entity yêu cầu sử dụng.
+The key point to check is how the application resolves keyspaces. If the keyspace is configured explicitly with `@KeySpace`, renaming the Java class may leave the keyspace unchanged. If the resolver derives the keyspace from the class name, renaming the class or moving its package can change the address. Changing the `@KeySpace` value always changes the namespace that entity metadata requests.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích keyspace là một phần của địa chỉ bản ghi.
-- Phân biệt đổi tên lớp entity với đổi giá trị keyspace.
-- Nhận biết khi nào đổi tên lớp làm thay đổi keyspace theo quy tắc của resolver.
-- Giải thích vì sao đổi keyspace có thể khiến ứng dụng không đọc được dữ liệu cũ.
-- Thiết kế quy trình di chuyển dữ liệu từ keyspace cũ sang keyspace mới.
-- Lập kế hoạch tương thích khi triển khai thay đổi metadata entity.
+- Explain that a keyspace is part of a record's address.
+- Distinguish renaming an entity class from changing a keyspace value.
+- Identify when renaming a class alters the keyspace under the resolver's rules.
+- Explain why changing a keyspace can prevent the application from reading old data.
+- Design a workflow to migrate data from an old keyspace to a new keyspace.
+- Plan compatibility when deploying entity metadata changes.
 
-## 1. Keyspace là một phần của địa chỉ bản ghi
+## 1. Keyspace Is Part of the Record Address
 
-Trong Spring Data KeyValue, keyspace tạo vùng tên logic cho một loại entity. ID xác định một bản ghi bên trong vùng đó.
+In Spring Data KeyValue, a keyspace creates a logical namespace for an entity type. The ID identifies a record within that region.
 
-Có thể biểu diễn địa chỉ logic như sau:
+The logical address can be expressed as:
 
 \[
-\text{Địa chỉ bản ghi} = (\text{keyspace}, \text{key})
+\text{Record address} = (\text{keyspace}, \text{key})
 \]
 
-Ví dụ:
+Example:
 
-| Keyspace | Key | Ý nghĩa |
+| Keyspace | Key | Meaning |
 |---|---|---|
-| `products` | `SKU-01` | Sản phẩm có mã SKU-01 |
-| `products` | `SKU-02` | Sản phẩm có mã SKU-02 |
-| `customers` | `SKU-01` | Một khách hàng có ID cùng chuỗi SKU-01 |
+| `products` | `SKU-01` | Product with code SKU-01 |
+| `products` | `SKU-02` | Product with code SKU-02 |
+| `customers` | `SKU-01` | A customer whose ID is the same string SKU-01 |
 
-Hai bản ghi có cùng key nhưng khác keyspace vẫn là hai địa chỉ khác nhau. Vì vậy, việc đổi keyspace có thể ảnh hưởng tới toàn bộ cách ứng dụng định vị các bản ghi thuộc entity đó.
+Two records with the same key but different keyspaces are still two distinct addresses. Therefore, changing a keyspace can affect the entire way the application locates records belonging to that entity.
 
-### Metadata quyết định keyspace
+### Metadata Determines the Keyspace
 
-Entity có thể khai báo keyspace tường minh:
+An entity can declare its keyspace explicitly:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -69,17 +69,17 @@ public class Product {
 }
 ~~~
 
-Trong ví dụ này, keyspace là `products`, còn ID của từng entity được lấy từ thuộc tính `id`. Địa chỉ của sản phẩm `SKU-01` là `(products, SKU-01)`.
+In this example, the keyspace is `products`, and each entity's ID is taken from the `id` property. The address of product `SKU-01` is `(products, SKU-01)`.
 
-Nếu entity không khai báo keyspace tường minh, cách tạo keyspace phụ thuộc vào `KeySpaceResolver` đang được cấu hình. Resolver có thể sử dụng tên lớp hoặc một quy tắc khác. Vì vậy, khi đánh giá tác động của rename, hãy kiểm tra resolver thực tế của ứng dụng thay vì giả định mọi ứng dụng đều dùng cùng một quy tắc.
+If an entity does not declare a keyspace explicitly, how the keyspace is determined depends on the configured `KeySpaceResolver`. The resolver may use the class name or another rule. Therefore, when assessing the impact of a rename, inspect the application's actual resolver rather than assuming every application follows the same rule.
 
-## 2. Đổi tên lớp entity ảnh hưởng thế nào?
+## 2. How Does Renaming an Entity Class Affect Data?
 
-Đổi tên lớp Java có hai trường hợp chính.
+Renaming a Java class falls into two main cases.
 
-### Trường hợp A: Keyspace được khai báo tường minh
+### Case A: Keyspace Is Explicitly Declared
 
-Giả sử trước khi refactor, lớp có tên `Product`:
+Suppose before refactoring, the class is named `Product`:
 
 ~~~java
 @KeySpace("products")
@@ -89,7 +89,7 @@ public class Product {
 }
 ~~~
 
-Sau khi đổi tên lớp thành `CatalogItem`, annotation vẫn giữ nguyên:
+After renaming the class to `CatalogItem`, the annotation stays the same:
 
 ~~~java
 @KeySpace("products")
@@ -99,17 +99,17 @@ public class CatalogItem {
 }
 ~~~
 
-Keyspace vẫn là `products`. Nếu ID vẫn là `SKU-01`, địa chỉ logic vẫn là `(products, SKU-01)`.
+The keyspace remains `products`. If the ID is still `SKU-01`, the logical address remains `(products, SKU-01)`.
 
-Như vậy, đổi tên lớp không nhất thiết làm thay đổi keyspace. Việc giữ giá trị `@KeySpace` ổn định giúp tách tên lớp trong mã nguồn khỏi namespace lưu trữ.
+Thus, renaming a class does not necessarily change the keyspace. Keeping the `@KeySpace` value stable decouples class names in source code from storage namespaces.
 
-Tuy nhiên, còn phải kiểm tra những phụ thuộc khác vào kiểu Java. Repository generic, mapper, converter, cấu hình scan, serializer hoặc dữ liệu có lưu thông tin kiểu lớp có thể cần cập nhật. Với adapter Map giữ object Java trực tiếp, object cũ trong bộ nhớ vẫn là instance của kiểu đã được tạo trước đó; đổi tên lớp không biến instance đó thành kiểu mới.
+However, you must still check other dependencies on the Java type. Repository generics, mappers, converters, scan configurations, serializers, or stored data containing class type information may need updates. With a Map adapter holding Java objects directly, old objects in memory remain instances of the previously created type; renaming the class does not turn those existing instances into the new type.
 
-### Trường hợp B: Keyspace được suy ra từ tên lớp
+### Case B: Keyspace Is Derived from the Class Name
 
-Nếu `KeySpaceResolver` của ứng dụng lấy tên lớp làm keyspace, đổi tên lớp có thể làm thay đổi namespace.
+If the application's `KeySpaceResolver` uses the class name as the keyspace, renaming the class can change the namespace.
 
-Ví dụ trước refactor:
+Example before refactoring:
 
 ~~~java
 public class Product {
@@ -118,28 +118,28 @@ public class Product {
 }
 ~~~
 
-Resolver có thể phân giải entity vào keyspace dựa trên tên `Product`. Sau khi đổi lớp thành `CatalogItem`, resolver có thể trả về keyspace mới dựa trên tên `CatalogItem`.
+The resolver may resolve the entity to a keyspace based on the name `Product`. After renaming the class to `CatalogItem`, the resolver may return a new keyspace based on the name `CatalogItem`.
 
-Khi đó, dữ liệu đã lưu ở keyspace cũ vẫn có thể còn nguyên trong adapter, nhưng truy vấn qua metadata mới sẽ tìm trong keyspace mới. Ứng dụng có thể nhận kết quả không tìm thấy dù bản ghi cũ vẫn tồn tại.
+In that situation, data saved in the old keyspace may still sit intact in the adapter, yet queries using the new metadata search in the new keyspace. The application may receive not-found results even though the old records still exist.
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 flowchart TD
-    A["Trước refactor: Product"] --> B["Resolver tạo keyspace cũ"]
-    B --> C["(keyspace cũ, SKU-01)"]
-    D["Sau refactor: CatalogItem"] --> E["Resolver tạo keyspace mới"]
-    E --> F["(keyspace mới, SKU-01)"]
-    C -. "Hai địa chỉ khác nhau" .- F
+    A["Before refactor: Product"] --> B["Resolver produces old keyspace"]
+    B --> C["(old keyspace, SKU-01)"]
+    D["After refactor: CatalogItem"] --> E["Resolver produces new keyspace"]
+    E --> F["(new keyspace, SKU-01)"]
+    C -. "Two different addresses" .- F
 ~~~
 
-Việc đổi tên package cũng có thể tác động nếu resolver sử dụng fully qualified class name. Hãy xác minh quy tắc cụ thể trước khi di chuyển lớp.
+Renaming a package can also have an impact if the resolver uses the fully qualified class name. Verify the exact rule before moving classes.
 
-## 3. Đổi giá trị @KeySpace ảnh hưởng thế nào?
+## 3. How Does Changing the `@KeySpace` Value Affect Data?
 
-Khác với rename class, đổi giá trị annotation là một thay đổi trực tiếp của namespace.
+Unlike renaming a class, changing the annotation value is a direct change to the namespace.
 
-Trước thay đổi:
+Before the change:
 
 ~~~java
 @KeySpace("products")
@@ -149,7 +149,7 @@ public class Product {
 }
 ~~~
 
-Sau thay đổi:
+After the change:
 
 ~~~java
 @KeySpace("catalog-items")
@@ -159,64 +159,64 @@ public class Product {
 }
 ~~~
 
-Một entity có ID `SKU-01` trước đây được định vị bằng:
+An entity with ID `SKU-01` was previously located by:
 
 ~~~text
 (products, SKU-01)
 ~~~
 
-Metadata mới yêu cầu tìm theo:
+The new metadata searches by:
 
 ~~~text
 (catalog-items, SKU-01)
 ~~~
 
-Key không đổi nhưng keyspace đã đổi. Template sử dụng metadata hiện tại nên không tự động tìm lại dữ liệu ở namespace cũ. Đổi annotation cũng không tự di chuyển, sao chép hay xóa dữ liệu trong adapter.
+The key did not change, but the keyspace did. The template uses current metadata, so it will not automatically look back in the old namespace. Changing the annotation also does not move, copy, or delete data in the adapter.
 
-### Dấu hiệu thường gặp
+### Common Symptoms
 
-Sau khi đổi keyspace, ứng dụng có thể có các biểu hiện:
+After changing a keyspace, the application may show symptoms such as:
 
-- `findById(id, Product.class)` trả về không tìm thấy.
-- Repository đọc entity không thấy dữ liệu đã tạo trước thay đổi.
-- Dữ liệu cũ vẫn xuất hiện khi truy cập qua lớp hoặc resolver dùng keyspace cũ.
-- Ứng dụng vô tình tạo bản ghi mới trong keyspace mới với cùng ID, trong khi bản cũ vẫn còn ở keyspace cũ.
+- `findById(id, Product.class)` returns not found.
+- Repositories reading entities do not see data created before the change.
+- Old data still appears when accessed via a class or resolver using the old keyspace.
+- The application unintentionally creates a new record in the new keyspace with the same ID, while the old record remains in the old keyspace.
 
-Không nên kết luận dữ liệu đã mất chỉ dựa trên việc truy vấn qua metadata mới không tìm thấy. Hãy kiểm tra namespace cũ và cơ chế lưu trữ của adapter.
+Do not conclude data is lost solely because querying via new metadata finds nothing. Inspect the old namespace and the adapter's storage mechanism.
 
-## 4. Phân biệt rename class, rename keyspace và đổi ID
+## 4. Distinguishing Class Rename, Keyspace Rename, and ID Change
 
-Ba thay đổi sau tác động tới các phần khác nhau của địa chỉ:
+The following changes affect different parts of the address:
 
-| Thay đổi | Thành phần thay đổi | Tác động có thể xảy ra |
+| Change | Changed Component | Potential Impact |
 |---|---|---|
-| Đổi tên lớp | Kiểu Java | Keyspace đổi nếu resolver dựa vào tên lớp; mapping hoặc serializer cũng có thể bị ảnh hưởng |
-| Đổi `@KeySpace` | Keyspace | Template tìm ở namespace mới; dữ liệu cũ không tự chuyển |
-| Đổi thuộc tính `@Id` | Key | Entity được định vị bằng key mới; key cũ có thể vẫn còn |
-| Đổi thuộc tính thường như `name` | Value | Địa chỉ logic không đổi nếu keyspace và ID giữ nguyên |
+| Renaming class | Java type | Keyspace changes if resolver relies on class name; mapping or serializers may also be affected |
+| Changing `@KeySpace` | Keyspace | Template searches in the new namespace; old data does not move automatically |
+| Changing `@Id` property | Key | Entity is located by a new key; old key may still remain |
+| Changing regular property such as `name` | Value | Logical address does not change if keyspace and ID stay the same |
 
-Ví dụ, đổi tên sản phẩm từ `Bàn phím` thành `Bàn phím cơ` không làm thay đổi địa chỉ `(products, SKU-01)`. Nhưng đổi ID thành `SKU-02` hoặc đổi keyspace thành `catalog-items` sẽ làm thay đổi địa chỉ.
+For example, changing a product's name from `Keyboard` to `Mechanical Keyboard` does not change the address `(products, SKU-01)`. However, changing the ID to `SKU-02` or changing the keyspace to `catalog-items` changes the address.
 
-Đây là lý do cần xem keyspace và ID như hợp đồng định danh của dữ liệu. Thay đổi hợp đồng này cần được lên kế hoạch như một lần di chuyển dữ liệu.
+This is why keyspace and ID should be treated as the data's identification contract. Changing this contract must be planned as a data migration.
 
-## 5. Quy trình di chuyển sang keyspace mới
+## 5. Procedure for Migrating to a New Keyspace
 
-Nếu cần đổi keyspace, ứng dụng phải có kế hoạch để dữ liệu cũ được đọc, chuyển đổi và xác minh. Một quy trình tổng quát gồm các bước sau:
+If changing a keyspace is necessary, the application must have a plan for reading, transforming, and verifying old data. A general procedure includes the following steps:
 
-1. **Xác định namespace cũ và mới.** Ghi lại giá trị keyspace, quy tắc resolver và kiểu entity đang dùng.
-2. **Kiểm kê dữ liệu cũ.** Xác định số lượng bản ghi, định dạng ID, phiên bản schema và những tham chiếu liên quan.
-3. **Xác định chiến lược tương thích.** Quyết định có cần đọc cả hai namespace trong giai đoạn chuyển tiếp hay không.
-4. **Đọc dữ liệu từ keyspace cũ.** Dùng metadata hoặc lớp tương thích trỏ tới namespace cũ.
-5. **Chuyển đổi và ghi dữ liệu mới.** Ánh xạ sang entity mới và ghi vào keyspace đích.
-6. **Xác minh dữ liệu đích.** Kiểm tra số lượng, ID, các thuộc tính quan trọng và khả năng đọc bằng metadata mới.
-7. **Chuyển luồng đọc/ghi sang namespace mới.** Chỉ làm sau khi xác minh đạt yêu cầu.
-8. **Xóa dữ liệu cũ theo chính sách.** Giữ lại bản cũ trong thời gian cần thiết để rollback hoặc đối soát.
+1. **Identify the old and new namespaces.** Record the keyspace values, resolver rules, and entity types in use.
+2. **Inventory old data.** Determine record counts, ID formats, schema versions, and related references.
+3. **Define a compatibility strategy.** Decide whether both namespaces must be readable during the transition period.
+4. **Read data from the old keyspace.** Use metadata or a compatibility class pointing to the old namespace.
+5. **Transform and write new data.** Map to the new entity and write into the target keyspace.
+6. **Verify target data.** Check record counts, IDs, key properties, and readability with the new metadata.
+7. **Switch read/write traffic to the new namespace.** Do this only after verification passes.
+8. **Delete old data according to policy.** Retain old records for as long as needed for rollback or reconciliation.
 
-Không nên xóa keyspace cũ ngay sau khi đổi annotation. Nếu ứng dụng có thể ghi vào cả hai nơi trong thời gian chuyển tiếp, cần xác định cách xử lý ghi trùng, lỗi một phía và xung đột cập nhật.
+Do not delete the old keyspace immediately after changing the annotation. If the application can write to both places during transition, define how to handle duplicate writes, partial failures, and update conflicts.
 
-### Minh họa hai kiểu entity trong giai đoạn chuyển tiếp
+### Illustrating Two Entity Types During Transition
 
-Một lớp tương thích có thể trỏ tới keyspace cũ:
+A compatibility class can point to the old keyspace:
 
 ~~~java
 @KeySpace("products")
@@ -240,7 +240,7 @@ public class LegacyProduct {
 }
 ~~~
 
-Entity đích dùng keyspace mới:
+The target entity uses the new keyspace:
 
 ~~~java
 @KeySpace("catalog-items")
@@ -269,7 +269,7 @@ public class CatalogItem {
 }
 ~~~
 
-Với một ID cụ thể, luồng chuyển đổi có thể được minh họa như sau:
+For a specific ID, the conversion flow can be illustrated as follows:
 
 ~~~java
 LegacyProduct oldProduct =
@@ -285,73 +285,72 @@ if (oldProduct != null) {
         operations.findById("SKU-01", CatalogItem.class);
 
     if (verified == null) {
-        throw new IllegalStateException("Không xác minh được dữ liệu mới");
+        throw new IllegalStateException("Unable to verify new data");
     }
 
-    // Chỉ xóa bản cũ sau khi xác minh và khi chính sách migration cho phép.
+    // Delete the old record only after verification and when the migration policy permits.
     operations.delete("SKU-01", LegacyProduct.class);
 }
 ~~~
 
-Đây là minh họa cho một bản ghi và giả định adapter hỗ trợ các thao tác được gọi. Một migration thực tế cần xử lý phân trang hoặc duyệt toàn bộ dữ liệu, lỗi từng bản ghi, ghi lặp an toàn, xung đột và khả năng tiếp tục sau khi tiến trình bị gián đoạn. Không nên dùng đoạn mã mẫu như một migration production hoàn chỉnh.
+This illustrates a single record and assumes the adapter supports the invoked operations. A real migration must handle pagination or full-dataset scanning, per-record errors, idempotent retries, conflicts, and resuming after process interruption. Do not use this sample snippet as a complete production migration.
 
-## 6. Chiến lược triển khai tương thích
+## 6. Compatible Deployment Strategies
 
-Một thay đổi keyspace có thể cần nhiều phiên bản ứng dụng cùng hoạt động trong một khoảng thời gian. Cần quyết định cách các phiên bản cũ và mới truy cập dữ liệu.
+A keyspace change may require multiple application versions to run side by side for a period of time. Decide how old and new versions access data.
 
-### Chuyển đổi một lần khi ngừng ghi
+### One-Time Cutover with Writes Paused
 
-Dừng các luồng ghi, sao lưu hoặc snapshot dữ liệu nếu adapter hỗ trợ, chạy migration, xác minh rồi triển khai phiên bản dùng keyspace mới. Cách này dễ reasoning hơn nhưng cần cửa sổ bảo trì.
+Stop write traffic, back up or snapshot data if the adapter supports it, run the migration, verify, and deploy the version using the new keyspace. This approach is easier to reason about but requires a maintenance window.
 
-### Chuyển đổi theo giai đoạn
+### Phased Cutover
 
-Phiên bản mới có thể đọc keyspace mới trước và fallback sang keyspace cũ trong thời gian chuyển tiếp. Khi đọc bản ghi cũ, ứng dụng chuyển đổi và ghi lại vào namespace mới. Cần có quy tắc rõ ràng để tránh dữ liệu cũ ghi đè dữ liệu mới.
+The new version can read the new keyspace first and fall back to the old keyspace during transition. When reading an old record, the application converts and writes it back into the new namespace. Clear rules are needed to prevent stale old data from overwriting newer data.
 
-### Dual-write có kiểm soát
+### Controlled Dual-Write
 
-Trong giai đoạn chuyển đổi, ứng dụng có thể ghi cả keyspace cũ và mới. Cách này giúp phiên bản cũ tiếp tục đọc được dữ liệu, nhưng cần xử lý trường hợp một lần ghi thành công ở một nơi và thất bại ở nơi còn lại. Nếu không có transaction chung, cần cơ chế retry, đối soát hoặc log migration.
+During transition, the application can write to both the old and new keyspaces. This keeps the old version able to read data, but requires handling cases where a write succeeds in one place and fails in the other. Without a shared transaction, you need retry, reconciliation, or migration logging mechanisms.
 
-Không có một chiến lược phù hợp cho mọi adapter. Hãy cân nhắc quy mô dữ liệu, khả năng transaction, thời gian downtime, khả năng rollback và việc các phiên bản ứng dụng có chạy song song hay không.
+No single strategy fits every adapter. Consider data scale, transaction support, downtime tolerance, rollback capability, and whether application versions run concurrently.
 
-## 7. Giới hạn khi dùng MapKeyValueAdapter
+## 7. Limitations When Using `MapKeyValueAdapter`
 
-MapKeyValueAdapter lưu dữ liệu trong bộ nhớ của tiến trình. Điều này ảnh hưởng trực tiếp tới cách thực hành migration:
+`MapKeyValueAdapter` stores data in the process's memory. This directly affects migration practice:
 
-- Dữ liệu trong Map không tự tồn tại qua lần ứng dụng dừng hoặc khởi động lại.
-- Hai application context hoặc hai tiến trình có thể có các vùng Map độc lập.
-- Không thể coi việc đổi annotation rồi restart là một migration dữ liệu bền vững; dữ liệu Map cũ vốn đã mất khi tiến trình kết thúc.
-- Có thể thử nghiệm việc đọc keyspace cũ và ghi keyspace mới trong cùng một tiến trình, khi cả hai metadata entity cùng truy cập adapter đang giữ dữ liệu.
+- Data in the Map does not automatically survive stopping or restarting the application.
+- Two application contexts or two processes can have independent Map regions.
+- Changing an annotation and restarting cannot be treated as a durable data migration; old Map data is already lost when the process terminates.
+- You can test reading from the old keyspace and writing to the new keyspace within the same process, while both entity metadata definitions access the adapter holding the data.
 
-Khi yêu cầu dữ liệu tồn tại lâu dài, cần dùng adapter kết nối tới kho lưu trữ có độ bền phù hợp và áp dụng chiến lược backup, migration, xác minh tương ứng với kho đó.
+When data must persist long-term, use an adapter connected to a store with appropriate durability and apply backup, migration, and verification strategies matching that store.
 
-## 8. Checklist trước khi đổi tên lớp hoặc keyspace
+## 8. Checklist Before Renaming a Class or Keyspace
 
-Trước khi hợp nhất thay đổi vào phiên bản phát hành, hãy trả lời các câu hỏi sau:
+Before merging changes into a release, answer these questions:
 
-- Resolver hiện tại lấy keyspace từ `@KeySpace`, tên lớp hay một quy tắc tùy chỉnh?
-- Đổi package hoặc tên lớp có làm đổi kết quả của resolver không?
-- Giá trị `@KeySpace` mới có giữ nguyên địa chỉ dữ liệu cũ không?
-- Repository, converter, serializer hoặc cấu hình scan nào phụ thuộc tên lớp?
-- Dữ liệu hiện có nằm ở namespace nào và có thể đọc bằng metadata cũ không?
-- Migration có xử lý được dữ liệu lớn, lỗi giữa chừng và chạy lại không?
-- Khi nào chuyển đọc/ghi sang namespace mới?
-- Cần giữ dữ liệu cũ bao lâu để rollback hoặc đối soát?
-- Adapter đang dùng có độ bền và khả năng transaction như thế nào?
+- Does the current resolver obtain the keyspace from `@KeySpace`, the class name, or a custom rule?
+- Will changing the package or class name change the resolver's result?
+- Does the new `@KeySpace` value preserve the address of existing data?
+- Which repositories, converters, serializers, or scan configurations depend on the class name?
+- Which namespace holds existing data, and can it be read with the old metadata?
+- Does the migration handle large datasets, mid-flight failures, and reruns?
+- When will read/write traffic switch to the new namespace?
+- How long must old data be retained for rollback or reconciliation?
+- What durability and transaction capabilities does the current adapter provide?
 
-Nếu chỉ muốn đổi tên lớp cho mã nguồn dễ hiểu hơn, hãy cân nhắc giữ nguyên `@KeySpace` tường minh. Nếu muốn đổi namespace vì lý do nghiệp vụ, hãy tạo một kế hoạch migration riêng.
+If you only want to rename a class to make source code clearer, consider keeping `@KeySpace` explicit and unchanged. If you must change the namespace for business reasons, create a dedicated migration plan.
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-1. Một entity có `@KeySpace("products")` và ID `SKU-01`. Địa chỉ logic của nó là gì?
-2. Nếu đổi tên lớp `Product` thành `CatalogItem` nhưng giữ nguyên `@KeySpace("products")`, keyspace có đổi không?
-3. Nếu resolver lấy tên lớp làm keyspace, đổi package có thể ảnh hưởng thế nào?
-4. Vì sao đổi `@KeySpace("products")` thành `@KeySpace("catalog-items")` khiến truy vấn qua metadata mới không tìm thấy dữ liệu cũ?
-5. Tại sao cần xác minh dữ liệu đích trước khi xóa keyspace cũ?
-6. Vì sao restart ứng dụng dùng MapKeyValueAdapter không phải cách bảo toàn dữ liệu để migration?
+1. An entity has `@KeySpace("products")` and ID `SKU-01`. What is its logical address?
+2. If you rename the `Product` class to `CatalogItem` while keeping `@KeySpace("products")`, does the keyspace change?
+3. If the resolver uses the class name as the keyspace, how can changing the package affect it?
+4. Why does changing `@KeySpace("products")` to `@KeySpace("catalog-items")` cause queries via the new metadata to miss old data?
+5. Why should target data be verified before deleting the old keyspace?
+6. Why is restarting an application using `MapKeyValueAdapter` not a way to preserve data for migration?
 
-**Gợi ý trả lời:** địa chỉ là cặp keyspace và ID; annotation tường minh giữ namespace ổn định qua rename class; resolver dựa trên fully qualified name có thể trả keyspace khác; metadata mới tìm namespace mới; xác minh tránh mất dữ liệu khi chuyển đổi; Map adapter không có độ bền qua lần khởi động.
+**Answer hints:** the address is the keyspace and ID pair; an explicit annotation keeps the namespace stable across class renames; a resolver based on the fully qualified name may return a different keyspace; new metadata looks in the new namespace; verification prevents data loss during cutover; the Map adapter has no durability across restarts.
 
-## Kết luận
+## Conclusion
 
-Keyspace là một phần của địa chỉ logic `(keyspace, key)`. Đổi tên lớp chỉ làm thay đổi keyspace khi quy tắc phân giải phụ thuộc tên lớp; khai báo `@KeySpace` tường minh giúp giữ namespace ổn định khi refactor tên Java. Đổi giá trị keyspace làm thay đổi nơi template tìm dữ liệu và không tự di chuyển bản ghi cũ. Hãy kiểm tra resolver, giữ metadata ổn định khi chỉ refactor mã nguồn và thực hiện migration có xác minh trước khi chuyển hẳn sang namespace mới.
-
+A keyspace is part of the logical address `(keyspace, key)`. Renaming a class changes the keyspace only when the resolution rule depends on the class name; declaring `@KeySpace` explicitly keeps the namespace stable when refactoring Java names. Changing the keyspace value changes where the template looks for data and does not automatically migrate old records. Always check the resolver, keep metadata stable during code-only refactorings, and execute a verified migration before switching fully to a new namespace.

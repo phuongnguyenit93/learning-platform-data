@@ -1,78 +1,78 @@
-# Entity bất biến, phương thức wither và bản sao có ID
+# Immutable Entities, Wither Methods, and Copies with an ID
 
-## 1. Vì sao entity bất biến vẫn có thể nhận ID mới?
+## 1. Why Can an Immutable Entity Still Receive a New ID?
 
-Một entity có thể chưa có ID khi ứng dụng tạo nó, nhưng có ID sau khi được lưu. Với entity mutable, framework có thể cập nhật field hoặc gọi setter. Với entity immutable, cách biểu diễn thay đổi là tạo một object mới chứa ID và giữ lại phần trạng thái còn lại.
+An entity may lack an ID when the application creates it, yet have an ID after being saved. With a mutable entity, the framework can update a field or call a setter. With an immutable entity, the way to represent a change is to create a new object containing the ID while preserving the rest of the state.
 
 ```text
-Trước khi lưu:
+Before saving:
   O1 = PurchaseOrder(id = null, orderNumber = "PO-001", ...)
 
-Datastore sinh và trả identifier:
+Datastore generates and returns identifier:
   id = 101L
 
-Sau khi hoàn tất lưu và ánh xạ kết quả:
+After completing save and mapping the result:
   O2 = PurchaseOrder(id = 101L, orderNumber = "PO-001", ...)
 ```
 
-`O1` không cần bị sửa. `O2` là một snapshot khác, phản ánh trạng thái đã nhận ID. Một phương thức **wither**, chẳng hạn `withId`, có thể cung cấp đường tạo bản sao này cho hạ tầng mapping.
+`O1` does not need to be mutated. `O2` is a different snapshot reflecting the state after receiving the ID. A **wither** method, such as `withId`, can supply this copy path to the mapping infrastructure.
 
-Trong chương **Khởi tạo và gán thuộc tính** của **SPRING_DATA_COMMONS**, chủ đề này nối ba kiến thức: metadata nhận diện identifier, cơ chế cập nhật thuộc tính immutable và hợp đồng trả kết quả của repository. Điểm cần nhớ ngay từ đầu là: **hãy sử dụng entity mà thao tác lưu trả về**.
+In the **Object Instantiation and Properties** chapter of **SPRING_DATA_COMMONS**, this topic connects three concepts: identifier metadata recognition, immutable property update mechanisms, and repository return contracts. The key point to remember right from the start is: **always use the entity returned by the save operation**.
 
-Phạm vi áp dụng phải được xác định theo module. Commons cung cấp abstraction và hạ tầng mapping chung; khả năng sinh ID, kiểu ID, cách population và callback phụ thuộc datastore. Với Spring Data JPA, entity còn chịu quy tắc của JPA và persistence provider. Không thể suy ra rằng mọi lớp `final` chỉ có constructor đầy đủ đều trở thành một JPA entity hợp lệ.
+Applicability scope must be checked per module. Commons provides shared abstractions and mapping infrastructure; ID generation capabilities, ID types, population details, and callbacks depend on the datastore. With Spring Data JPA, entities are also governed by JPA and persistence provider rules. You cannot infer that any `final` class with only a full constructor automatically becomes a valid JPA entity.
 
-## 2. Bất biến là bất biến trạng thái, không phải không có chuyển đổi
+## 2. Immutability Means State Immutability, Not Lack of Transitions
 
-### 2.1. Những đặc điểm thường thấy
+### 2.1. Common Characteristics
 
-Một thiết kế immutable thường có:
+An immutable design typically has:
 
-- Field được gán trong constructor và không thay đổi sau đó.
-- Không có setter làm thay đổi trạng thái object hiện tại.
-- Phương thức cập nhật trả một object mới.
-- Không để collection hoặc object mutable bên trong bị sửa từ bên ngoài.
+- Fields assigned in the constructor and unchanged afterward.
+- No setters that mutate the current object's state.
+- Update methods that return a new object.
+- No exposure of internal mutable collections or objects allowing external mutation.
 
-`final` là một phần của thiết kế, nhưng chưa đủ để bảo đảm toàn bộ trạng thái bất biến:
+`final` is part of the design, yet not enough by itself to guarantee full state immutability:
 
 ```java
 private final List<OrderLine> lines;
 ```
 
-Field này không thể trỏ sang list khác sau khi constructor hoàn tất. Tuy nhiên, nếu list vẫn mutable và được lộ trực tiếp, phần tử của nó vẫn có thể bị thêm hoặc xóa.
+This field cannot be reassigned to point to a different list after the constructor completes. However, if the list itself is mutable and exposed directly, elements can still be added or removed.
 
-Có thể dùng `List.copyOf` để lấy một bản chụp list không cho phép sửa qua API list. Nhưng phép sao chép đó không biến từng phần tử mutable thành immutable. Ví dụ trong bài dùng `OrderLine` chỉ chứa `String` và `int`, giúp trạng thái bên trong đơn giản và ổn định.
+You can use `List.copyOf` to obtain a list snapshot that forbids modification through the list API. Still, that copy does not make mutable elements immutable. The example in this article uses `OrderLine` containing only `String` and `int`, keeping internal state simple and stable.
 
-### 2.2. Mỗi bản sao đại diện cho một trạng thái
+### 2.2. Each Copy Represents a State
 
 ```text
-O1: chưa có ID
-O2: đã có ID
-O3: đã có ID, danh sách hàng đã thay đổi
+O1: no ID yet
+O2: has ID
+O3: has ID, line list changed
 ```
 
-Có thể cả ba cùng liên quan đến một vòng đời nghiệp vụ. Điều đó không yêu cầu chúng là cùng một object Java.
+All three can belong to a single business lifecycle. That does not require them to be the exact same Java object.
 
-Bất biến không cấm cập nhật dữ liệu. Nó yêu cầu mỗi lần cập nhật được biểu diễn bằng một giá trị mới, còn giá trị cũ vẫn giữ trạng thái cũ.
+Immutability does not forbid updating data. It requires each update to be represented by a new value, while the old value retains its old state.
 
-## 3. Phân biệt ba khái niệm về identity
+## 3. Distinguishing Three Concepts of Identity
 
-| Khái niệm | Ví dụ | Điều cần phân biệt |
+| Concept | Example | What to distinguish |
 |---|---|---|
-| Tham chiếu Java | `before == after` | Hai biến có trỏ đúng một object không? |
-| Identifier lưu trữ | `id = 101L` | Nhận diện bản ghi/entity trong phạm vi datastore và kiểu tương ứng |
-| Khóa nghiệp vụ | `orderNumber = "PO-001"` | Giá trị nghiệp vụ, có thể có quy tắc duy nhất riêng |
+| Java reference | `before == after` | Do two variables point to the exact same object? |
+| Storage identifier | `id = 101L` | Identifies the record/entity within the datastore and corresponding type |
+| Business key | `orderNumber = "PO-001"` | Business value, which may have its own uniqueness rule |
 
-Sau khi lưu một entity immutable, `before == after` có thể là `false`, dù hai object cùng thể hiện một đơn hàng ở các thời điểm khác nhau.
+After saving an immutable entity, `before == after` can be `false` even though both objects represent the same order at different points in time.
 
-Identifier lưu trữ cũng không tự quyết định kết quả `equals`. Nếu class không override `equals`, nó kế thừa semantics so sánh object của `Object`. Nếu class có `equals` riêng hoặc là record, semantics lại phụ thuộc cách định nghĩa đó.
+The storage identifier also does not automatically determine `equals` behavior. If a class does not override `equals`, it inherits `Object`'s reference comparison semantics. If the class defines custom `equals` or is a record, semantics depend on that definition.
 
-Không dùng một phép kiểm tra tham chiếu để kết luận entity đã được lưu hay chưa. Cũng không xem ID của hai loại entity khác nhau là cùng identity chỉ vì chúng có cùng giá trị số.
+Do not use a reference-equality check to conclude whether an entity has been saved. Nor should you treat IDs of two different entity types as the same identity merely because they share the same numeric value.
 
-## 4. Hợp đồng của một wither
+## 4. Contract of a Wither
 
-### 4.1. Với thuộc tính `id`, tên thường là `withId`
+### 4.1. For the `id` Property, the Name Is Usually `withId`
 
-Một wither điển hình có dạng:
+A typical wither has the form:
 
 ```java
 public PurchaseOrder withId(Long id) {
@@ -80,67 +80,67 @@ public PurchaseOrder withId(Long id) {
 }
 ```
 
-Phương thức nhận giá trị mới cho một thuộc tính và trả entity có giá trị đó. Nó không sửa `this`.
+The method takes a new value for one property and returns an entity with that value. It does not mutate `this`.
 
-Để dễ được hạ tầng mapping nhận diện và sử dụng, nên cung cấp tên và chữ ký rõ ràng theo quy ước:
+To make it easy for the mapping infrastructure to recognize and use, provide a clear name and signature following convention:
 
-| Thành phần | Ví dụ |
+| Component | Example |
 |---|---|
-| Thuộc tính Java | `id` |
-| Phương thức | `withId` |
-| Tham số | Một giá trị đúng kiểu của `id` |
-| Kiểu trả về | Kiểu entity cụ thể |
-| Tác dụng | Trả bản sao giữ các thuộc tính khác |
+| Java property | `id` |
+| Method | `withId` |
+| Parameter | A value of `id`'s exact type |
+| Return type | The concrete entity type |
+| Effect | Returns a copy preserving all other properties |
 
-Một phương thức fluent tên `id(...)`, `assignKey(...)` hoặc một builder có `build()` không mặc nhiên là wither của property `id`.
+A fluent method named `id(...)`, `assignKey(...)`, or a builder with `build()` is not automatically a wither for the `id` property.
 
-Tên được suy theo **thuộc tính domain**, không phải chỉ theo tên cột/field của datastore. Nếu property Java tên `id` được ánh xạ sang tên lưu trữ `order_id`, không vì vậy mà tự đổi wither thành `withOrderId`.
+The name is derived from the **domain property**, not solely from the datastore column/field name. If a Java property named `id` is mapped to storage name `order_id`, do not rename the wither to `withOrderId` because of that.
 
-### 4.2. Wither không phải setter
+### 4.2. A Wither Is Not a Setter
 
 ```java
-// Setter: sửa chính object hiện tại.
+// Setter: mutates the current object itself.
 public void setId(Long id) {
     this.id = id;
 }
 ```
 
 ```java
-// Wither: trả object có trạng thái mới.
+// Wither: returns an object with new state.
 public PurchaseOrder withId(Long id) {
     return new PurchaseOrder(id, this.orderNumber, this.lines);
 }
 ```
 
-Setter ở ví dụ so sánh chỉ phù hợp với field mutable. Không thể dùng nó để gán lại một field `final` sau khi constructor đã hoàn tất.
+The setter in the comparison example is only appropriate for mutable fields. It cannot be used to reassign a `final` field after the constructor has completed.
 
-Với wither, phía gọi phải giữ lại kết quả:
+With a wither, the caller must retain the result:
 
 ```java
 PurchaseOrder identified = draft.withId(101L);
 ```
 
-Lời gọi dưới đây bỏ mất bản sao:
+The call below discards the copy:
 
 ```java
 draft.withId(101L);
 ```
 
-Sau lời gọi bị bỏ kết quả, biến `draft` vẫn trỏ object cũ. Đây là cùng loại lỗi tư duy như bỏ kết quả của một phép biến đổi trên `String` immutable.
+After the discarded call, the `draft` variable still points to the old object. This is the same category of mental mistake as discarding the result of a transformation on an immutable `String`.
 
-### 4.3. Wither nên là phép tạo giá trị có thể dự đoán
+### 4.3. A Wither Should Be a Predictable Value Creator
 
-Wither cần bảo toàn trạng thái không được thay đổi. Không nên đặt vào đó thao tác ghi database, phát sự kiện nghiệp vụ hoặc gọi API bên ngoài chỉ vì mapping có thể dùng phương thức này.
+A wither needs to preserve unchanged state. Do not put database writes, business event publishing, or external API calls inside it just because mapping may invoke the method.
 
-Một converter có thể chọn đường tạo object khác tùy ngữ cảnh. Không có lý do để coi việc gọi `withId` là một thông báo chắc chắn rằng một insert vừa hoàn tất.
+A converter may choose a different object-creation path depending on context. There is no reason to treat calling `withId` as a guaranteed notification that an insert has just completed.
 
-Có thể tối ưu trả lại `this` khi giá trị không thay đổi nếu thiết kế cho phép. Bởi vậy, hợp đồng wither không bắt buộc mọi lần gọi đều có tham chiếu mới; điều quan trọng là object nhận được biểu diễn trạng thái yêu cầu.
+An optimization to return `this` when the value is unchanged is acceptable if the design permits it. Thus, the wither contract does not require every call to allocate a new reference; what matters is that the returned object represents the requested state.
 
-## 5. Ví dụ đầy đủ: đơn hàng immutable
+## 5. Complete Example: Immutable Purchase Order
 
-Các kiểu dưới đây minh họa domain Java và các điểm mở rộng mapping. Để chạy với một repository thật, ứng dụng còn cần module lưu trữ, mapping aggregate và cấu hình datastore phù hợp. Kiểu ID `Long` được chọn để minh họa, không phải kiểu ID sinh tự động dùng chung cho mọi datastore.
+The types below illustrate the Java domain and mapping extension points. To run with a real repository, the application also needs a store module, aggregate mapping, and matching datastore configuration. The `Long` ID type is chosen for illustration, not as a universal auto-generated ID type for every datastore.
 
-### 5.1. Giá trị dòng hàng
+### 5.1. Order Line Value Object
 
 ```java
 package com.example.orders;
@@ -158,9 +158,9 @@ public record OrderLine(String sku, int quantity) {
 }
 ```
 
-Trong ví dụ này, dòng hàng là một value object: không có thao tác thay đổi `sku` hoặc `quantity` của instance hiện tại. Module áp dụng cần hỗ trợ mapping kiểu thành phần tương ứng nếu lưu cả danh sách dòng hàng.
+In this example, an order line is a value object: there are no operations mutating `sku` or `quantity` on an existing instance. The target module must support mapping the corresponding component type if the entire list of order lines is stored.
 
-### 5.2. Aggregate có ID nullable trước khi lưu
+### 5.2. Aggregate with Nullable ID Before Save
 
 ```java
 package com.example.orders;
@@ -222,77 +222,77 @@ public final class PurchaseOrder {
 }
 ```
 
-Có năm quyết định trong thiết kế:
+There are five decisions in this design:
 
-1. `Long` cho phép biểu diễn trạng thái chưa có ID bằng `null`.
-2. Persistence constructor nhận đầy đủ `id`, `orderNumber` và `lines`.
-3. Factory `draft` phục vụ ứng dụng tạo đơn mới; nó không được đánh dấu làm persistence creator.
-4. `withId` thay identifier nhưng giữ nguyên số đơn và nội dung dòng hàng.
-5. `withLines` thay nội dung nhưng giữ identifier hiện tại.
+1. `Long` allows representing the pre-ID state with `null`.
+2. The persistence constructor accepts all of `id`, `orderNumber`, and `lines`.
+3. The `draft` factory serves the application in creating new orders; it is not annotated as a persistence creator.
+4. `withId` changes the identifier while preserving the order number and line contents.
+5. `withLines` changes the contents while keeping the current identifier.
 
-`List.copyOf` chặn sửa cấu trúc list thông qua giá trị trả từ `getLines`. Trong mô hình này, các phần tử `OrderLine` cũng là immutable, nên phía gọi không thể sửa trạng thái dòng hàng đã nằm trong đơn bằng setter.
+`List.copyOf` blocks structural modification of the list through the value returned from `getLines`. In this model, `OrderLine` elements are also immutable, so callers cannot mutate the state of lines already inside an order using setters.
 
-`@Id` nhận diện property identifier cho mapping hỗ trợ annotation ấy. Nó không tự khai báo sequence, identity column hoặc một bộ sinh `Long` cho mọi module.
+`@Id` identifies the identifier property for mappings that support that annotation. It does not by itself declare a sequence, identity column, or `Long` generator for every module.
 
-### 5.3. Persistence constructor khác factory nghiệp vụ
+### 5.3. Persistence Constructor Differs from Business Factory
 
-Khi đọc một đơn đã tồn tại, mapper cần khả năng tạo object có ID sẵn. Vì thế constructor nhận `id` là một lựa chọn rõ ràng:
+When reading an existing order, the mapper needs the ability to create an object with an existing ID. Therefore, a constructor accepting `id` is a clear choice:
 
 ```text
 new PurchaseOrder(101L, "PO-001", linesFromStore)
 ```
 
-Nếu mapper lại dùng một factory luôn đặt `id = null`, nó sẽ cần một đường bổ sung identifier sau đó. Factory nghiệp vụ và creator dùng để materialize dữ liệu có thể có mục đích khác nhau; không nên đánh dấu creator chỉ theo thói quen.
+If instead the mapper used a factory that always sets `id = null`, it would need a subsequent path to add the identifier. A business factory and a creator used to materialize data can have different purposes; do not annotate a creator out of habit.
 
-Tên tham số creator phải có metadata phù hợp để nối với property. Với Java class thông thường, biên dịch kèm tên tham số, chẳng hạn qua tùy chọn `-parameters`, là một cách phổ biến. Annotation chọn creator không tự bù được mọi thông tin tên đang thiếu.
+Creator parameter names must have appropriate metadata to bind to properties. For ordinary Java classes, compiling with parameter names—for example via the `-parameters` flag—is a common approach. The creator-selection annotation does not fill in missing name metadata on its own.
 
-## 6. Lúc đọc và lúc lưu có thể dùng đường khác nhau
+## 6. Reads and Saves May Use Different Paths
 
-### 6.1. Đọc từ datastore: ID có thể đi thẳng qua constructor
+### 6.1. Reading from the Datastore: ID Can Pass Directly Through the Constructor
 
-Giả sử nguồn dữ liệu đã có:
+Suppose the data source already has:
 
 ```text
 id          = 101L
 orderNumber = "PO-001"
-lines       = các dòng hàng đã chuyển đổi
+lines       = converted order lines
 ```
 
-Với persistence constructor đầy đủ của `PurchaseOrder`, mapper có thể truyền cả ba giá trị khi tạo object. Khi ấy `id` đã được cung cấp qua creator và không cần population lại bằng `withId` trong lượt đọc thông thường.
+With `PurchaseOrder`'s full persistence constructor, the mapper can pass all three values when instantiating the object. In that case `id` is already supplied through the creator and does not need to be populated again via `withId` during a normal read.
 
-Điều này giải thích vì sao đặt breakpoint ở `withId` rồi đọc repository có thể không thấy phương thức chạy, dù entity và mapping hoàn toàn hợp lệ.
+This explains why setting a breakpoint in `withId` and reading from a repository might not hit the method, even though the entity and mapping are completely valid.
 
-### 6.2. Population: wither xử lý phần trạng thái chưa qua creator
+### 6.2. Population: Wither Handles State Not Supplied via Creator
 
-Nếu một model khác có creator chưa nhận `id`, identifier có thể được bổ sung sau khi có instance ban đầu. Với thuộc tính immutable và wither phù hợp, hạ tầng mapping có thể dùng wither và thay instance hiện tại bằng kết quả trả về.
+If a different model has a creator that does not accept `id`, the identifier can be populated after the initial instance exists. With an immutable property and an appropriate wither, the mapping infrastructure can invoke the wither and replace the current instance with the returned result.
 
 ```text
-creator -> instance chưa có ID
-population identifier -> withId(...)
-property accessor -> giữ instance mới
-converter -> trả instance mới nhất
+creator -> instance without ID
+identifier population -> withId(...)
+property accessor -> holds new instance
+converter -> returns latest instance
 ```
 
-Property accessor có thể giữ tham chiếu entity bên trong. Sau một phép cập nhật tạo bản sao, việc lấy object hiện tại từ accessor quan trọng hơn việc tiếp tục dùng tham chiếu đã lưu trước khi cập nhật.
+A property accessor can hold the entity reference internally. After an update step that creates a copy, retrieving the current object from the accessor matters more than continuing to use the reference held before the update.
 
-### 6.3. Lưu entity mới: ID có thể chỉ xuất hiện sau thao tác ghi
+### 6.3. Saving a New Entity: ID May Only Appear After the Write
 
-Đối với datastore sinh identifier khi insert, lúc bắt đầu lưu ứng dụng chưa biết ID. Sau khi nhận identifier, module phải biểu diễn entity đã có ID trong kết quả lưu.
+For a datastore that generates identifiers on insert, at the start of saving the application does not yet know the ID. After receiving the identifier, the module must represent the entity with the ID in the save result.
 
-Với hạ tầng hỗ trợ kiểu immutable và wither tương ứng, cập nhật này có thể đi qua `withId`. Module khác có thể tái tạo object bằng đường khác. Không nên viết logic ứng dụng phụ thuộc số lần framework gọi wither.
+With infrastructure supporting immutable types and a corresponding wither, this update may go through `withId`. Other modules may reconstruct the object through another path. Do not write application logic that depends on how many times the framework calls the wither.
 
-| Ngữ cảnh | ID đã có trước creator? | Vai trò có thể có của wither |
+| Context | Is ID present before creator? | Possible role of wither |
 |---|---|---|
-| Đọc và creator nhận `id` | Có | Không cần để gán lại ID |
-| Đọc và creator không nhận `id` | Chưa nằm trong instance | Có thể dùng để population ID |
-| Lưu mới, datastore cấp ID sau insert | Chưa có trong entity đầu vào | Có thể tạo bản sao có ID |
-| Entity đã có ID, không có thay đổi liên quan | Có | Không nhất thiết được gọi |
+| Read where creator accepts `id` | Yes | Not needed to reassign ID |
+| Read where creator does not accept `id` | Not yet in instance | May be used to populate ID |
+| New save, datastore assigns ID after insert | Not yet in input entity | May create copy with ID |
+| Entity already has ID, no related change | Yes | Not necessarily called |
 
-## 7. Luôn tiếp tục từ kết quả của `save`
+## 7. Always Continue from the Return Value of `save`
 
-### 7.1. Ví dụ đồng bộ
+### 7.1. Synchronous Example
 
-Một repository minh họa dùng abstraction Commons:
+An illustrative repository using Commons abstractions:
 
 ```java
 package com.example.orders;
@@ -304,7 +304,7 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Repository còn cần được module lưu trữ cụ thể tạo implementation. Các lời gọi sau giả định datastore và module đã được cấu hình để sinh, ghi và trả identifier phù hợp:
+The repository still needs an implementation generated by a concrete store module. The following calls assume the datastore and module are configured to generate, persist, and return an appropriate identifier:
 
 ```java
 PurchaseOrder draft = PurchaseOrder.draft(
@@ -316,18 +316,18 @@ PurchaseOrder saved = repository.save(draft);
 Long generatedId = saved.getId();
 ```
 
-Hợp đồng `CrudRepository.save` yêu cầu phía gọi dùng instance trả về cho các thao tác tiếp theo vì thao tác lưu có thể thay đổi hoàn toàn instance entity.
+The `CrudRepository.save` contract requires the caller to use the returned instance for further operations because saving may change the entity instance completely.
 
-Với model immutable đang xét:
+For the immutable model under discussion:
 
 ```text
-draft.getId() -> vẫn null
-saved.getId() -> ID được trả về, nếu cơ chế sinh ID đã cấu hình thành công
+draft.getId() -> still null
+saved.getId() -> returned ID, if ID generation is configured successfully
 ```
 
-Không kiểm tra thành công bằng điều kiện `saved != draft`: một implementation có thể trả cùng instance nếu không cần thay trạng thái. Điều cần kiểm tra là kết quả lưu và trạng thái được trả theo hợp đồng của module.
+Do not check success using `saved != draft`: an implementation may return the same instance if no state change is needed. What to verify is the save outcome and returned state per the module's contract.
 
-### 7.2. Lỗi phổ biến: bỏ kết quả rồi dùng draft
+### 7.2. Common Mistake: Ignoring the Result and Using draft
 
 ```java
 repository.save(draft);
@@ -335,29 +335,29 @@ repository.save(draft);
 Long id = draft.getId();
 ```
 
-Câu lệnh đầu bỏ mất entity kết quả. Với `PurchaseOrder` immutable, không có cơ sở để biến `draft` tự trỏ sang bản sao có ID.
+The first statement discards the resulting entity. With an immutable `PurchaseOrder`, there is no mechanism for `draft` to automatically rebind itself to the copy with the ID.
 
-Lỗi này thường lan sang tầng API: response được tạo từ draft sẽ thiếu identifier dù bản ghi đã được lưu thành công. Hãy tạo response từ `saved`.
+This mistake often leaks into the API layer: a response built from `draft` will lack the identifier even though the record was saved successfully. Build the response from `saved`:
 
 ```java
 PurchaseOrder saved = repository.save(draft);
 return saved.getId();
 ```
 
-Kiểu trả về cụ thể của service có thể là một DTO; nguyên tắc vẫn là lấy dữ liệu từ kết quả lưu.
+The service's concrete return type may be a DTO; the principle remains taking data from the save result.
 
-### 7.3. Lưu lại draft có thể bị coi là một lần tạo mới nữa
+### 7.3. Saving draft Again May Be Treated as Another Insert
 
 ```java
 repository.save(draft);
 repository.save(draft);
 ```
 
-Nếu cơ chế nhận diện entity mới của module dựa vào identifier `null` trong trường hợp này, cả hai lần có thể bị xem là lưu entity mới. Tùy datastore và ràng buộc, kết quả có thể là hai bản ghi, lỗi khóa duy nhất hoặc hành vi khác theo chiến lược ghi.
+If the module's new-entity detection relies on a `null` identifier in this case, both calls may be treated as saving a new entity. Depending on the datastore and constraints, the outcome may be two records, a unique key violation, or other behavior per write strategy.
 
-Không kết luận rằng gọi `save` hai lần trên cùng tham chiếu Java luôn có tính idempotent.
+Do not conclude that calling `save` twice on the same Java reference is always idempotent.
 
-Khi cần tiếp tục thay đổi entity đã lưu:
+When you need to make further changes to a saved entity:
 
 ```java
 PurchaseOrder saved = repository.save(draft);
@@ -368,43 +368,43 @@ PurchaseOrder changed = saved.withLines(
 PurchaseOrder updated = repository.save(changed);
 ```
 
-`changed` giữ identifier của `saved`. Việc module chọn insert, update, merge hoặc upsert vẫn theo cơ chế state detection và semantics của nó. Giữ đúng ID là một phần của luồng trạng thái, không phải một quy tắc ghi phổ quát cho mọi datastore.
+`changed` preserves `saved`'s identifier. Whether the module chooses insert, update, merge, or upsert still follows its state detection mechanism and semantics. Keeping the right ID is part of state flow, not a universal write rule across all datastores.
 
-## 8. Có ID trong object không đồng nghĩa đã có bản ghi
+## 8. Having an ID on an Object Does Not Mean a Record Exists
 
-### 8.1. `withId` chỉ tạo trạng thái trong bộ nhớ
+### 8.1. `withId` Only Creates In-Memory State
 
 ```java
 PurchaseOrder identified = draft.withId(999L);
 ```
 
-Phép gọi này không gửi query, không insert, không kiểm tra bản ghi `999L` đã tồn tại và không dành trước identifier tại datastore.
+This call sends no query, performs no insert, does not check whether record `999L` exists, and does not reserve an identifier in the datastore.
 
-Nếu tiếp tục lưu `identified`, module sẽ áp dụng cơ chế nhận diện trạng thái và thao tác ghi của nó. Không dùng `withId` như một cách thay thế cho API cấp ID hoặc thao tác lưu.
+If you go on to save `identified`, the module will apply its state detection and write operations. Do not use `withId` as a substitute for an ID allocation API or a save operation.
 
-### 8.2. ID do ứng dụng cấp cần thiết kế state detection phù hợp
+### 8.2. Application-Assigned IDs Require Suitable State Detection Design
 
-Có hệ thống tạo UUID, khóa nghiệp vụ hoặc identifier khác ngay trong ứng dụng trước khi lưu. Entity có ID non-null khi đó vẫn có thể chưa tồn tại trong datastore.
+Some systems generate UUIDs, business keys, or other identifiers directly in the application prior to saving. An entity with a non-null ID can then still not exist in the datastore.
 
-Cách repository xác định entity mới phụ thuộc module và metadata, có thể xét identifier, version hoặc cơ chế `Persistable`. Vì vậy:
+How a repository determines whether an entity is new depends on the module and metadata, potentially inspecting the identifier, version, or `Persistable` mechanism. Therefore:
 
-- Không áp dụng máy móc điều kiện “ID non-null nghĩa là đã tồn tại”.
-- Không đặt `null` vào một identifier do ứng dụng cấp chỉ để ép framework chọn insert.
-- Nếu cần tùy chỉnh state detection, sử dụng cơ chế được module hỗ trợ và kiểm tra cùng lifecycle của nó.
+- Do not mechanically apply the rule "non-null ID means already exists".
+- Do not set `null` on an application-assigned identifier just to force the framework to choose insert.
+- If custom state detection is needed, use a mechanism supported by the module and verify it alongside its lifecycle.
 
-Trong ví dụ chính, giả định đơn giản là entity mới chưa có ID và datastore sẽ cấp ID. Khi đổi chiến lược cấp ID, cần đánh giá lại giả định đó.
+In the main example, the simple assumption is that a new entity has no ID yet and the datastore will assign one. When changing the ID allocation strategy, re-evaluate that assumption.
 
-### 8.3. Kiểu primitive dễ làm trạng thái chưa có ID kém rõ
+### 8.3. Primitives Easily Obscure the "No ID Yet" State
 
-Với `long`, giá trị Java mặc định là `0`; không thể biểu diễn `null`. Một số cơ chế nhận diện trạng thái có quy tắc cho giá trị primitive, nhưng không nên suy rộng một quy tắc duy nhất sang mọi module.
+With `long`, the Java default value is `0`; it cannot represent `null`. Some state-detection mechanisms have rules for primitive values, but you should not generalize one single rule to every module.
 
-Dùng `Long` trong ví dụ làm trạng thái chưa có identifier dễ đọc hơn. Điều này không tự cấu hình bộ sinh ID và không thay cho việc kiểm tra chính sách identifier của datastore.
+Using `Long` in the example makes the pre-identifier state clearer to read. This does not automatically configure an ID generator and does not replace checking the datastore's identifier policy.
 
-## 9. Bản sao phải giữ đủ trạng thái
+## 9. Copies Must Preserve Complete State
 
-### 9.1. Không gọi lại factory tạo mới trong `withId`
+### 9.1. Do Not Call the Creation Factory Inside `withId`
 
-Một implementation sai:
+An incorrect implementation:
 
 ```java
 public PurchaseOrder withId(Long id) {
@@ -412,9 +412,9 @@ public PurchaseOrder withId(Long id) {
 }
 ```
 
-Factory `draft` luôn trả entity có ID `null`. Phương thức trên nhận `id` nhưng làm mất giá trị ấy, nên kết quả không đáp ứng hợp đồng của wither.
+The `draft` factory always returns an entity with a `null` ID. The method above accepts `id` yet loses that value, so the result fails the wither contract.
 
-Một lỗi khác là bỏ mất dữ liệu không liên quan:
+Another bug is dropping unrelated data:
 
 ```java
 public PurchaseOrder withId(Long id) {
@@ -425,9 +425,9 @@ public PurchaseOrder withId(Long id) {
 }
 ```
 
-Bản sao có ID nhưng nội dung đơn đã bị thay thế. Đây là lỗi mất trạng thái, không phải lỗi sinh ID.
+The copy has the ID, but the order contents have been overwritten. This is a state-loss bug, not an ID-generation bug.
 
-Bản đúng trong ví dụ giữ `orderNumber` và `lines`:
+The correct version in the example preserves `orderNumber` and `lines`:
 
 ```java
 public PurchaseOrder withId(Long id) {
@@ -435,39 +435,39 @@ public PurchaseOrder withId(Long id) {
 }
 ```
 
-### 9.2. Thêm field mới phải rà soát các phép sao chép
+### 9.2. Adding New Fields Requires Reviewing Every Copy Path
 
-Khi model phát triển, thêm field vào constructor chưa đủ. Cần xem lại tất cả factory, wither và phép cập nhật để bảo toàn field đó.
+As a model evolves, adding a field to the constructor is not enough. Review all factories, withers, and update paths to preserve that field.
 
-| Thuộc tính thêm vào | Lỗi nếu bản sao không giữ đúng |
+| Added property | Failure if copy does not preserve it properly |
 |---|---|
-| Địa chỉ giao hàng | Bản sao có ID nhưng mất nơi giao |
-| Trạng thái nghiệp vụ | Đơn đã xử lý bị quay về trạng thái khởi tạo |
-| Version | Mất thông tin dùng cho nhận diện trạng thái hoặc kiểm tra ghi đồng thời |
-| Thời điểm tạo | Metadata bị đặt lại hoặc không còn phản ánh bản ghi |
-| Giá trị do datastore tính | Kết quả lưu không còn phản ánh trạng thái mới nhất |
+| Delivery address | Copy gets an ID but loses the delivery destination |
+| Business status | A processed order reverts to its initial status |
+| Version | Loses information used for state detection or concurrency checks |
+| Creation timestamp | Metadata is reset or no longer reflects the record |
+| Datastore-computed value | Save result no longer reflects the latest state |
 
-Không có yêu cầu mọi cache transient phải được sao chép nguyên xi; cache có thể được tính lại theo thiết kế. Điều cần bảo toàn là trạng thái có ý nghĩa theo hợp đồng entity và mapping.
+There is no requirement to copy every transient cache verbatim; caches can be recomputed by design. What must be preserved is meaningful state under the entity and mapping contract.
 
-### 9.3. `@Version` đòi hỏi giữ phiên bản mới nhất
+### 9.3. `@Version` Requires Preserving the Latest Version
 
-Nếu module hỗ trợ optimistic locking bằng property version, entity immutable có thể có thêm field final tương ứng và đường cập nhật phù hợp.
+If a module supports optimistic locking via a version property, an immutable entity may have an additional final field and matching update path.
 
-Khi sao chép chỉ để thay ID, giữ version đang có. Khi thay nội dung đơn, tiếp tục giữ version hiện tại của snapshot để datastore có thông tin kiểm tra. Khi lưu trả về version mới, dùng entity mới đó cho lần xử lý tiếp theo.
+When copying solely to set the ID, keep the existing version. When changing order contents, keep the snapshot's current version so the datastore has the check value. When saving returns a new version, use that new entity for subsequent processing.
 
-Không tự đặt version về `null` hoặc `0` trong mọi wither. Thao tác này có thể phá state detection hoặc optimistic locking. Quy tắc khởi tạo/tăng version phải theo module.
+Do not reset version to `null` or `0` in every wither. That can break state detection or optimistic locking. Version initialization and increment rules must follow the module.
 
-Bất biến không tự giải quyết lost update: hai snapshot cùng ID vẫn có thể được sửa và lưu đồng thời. Cần cơ chế kiểm soát ghi đồng thời tương ứng nếu nghiệp vụ yêu cầu.
+Immutability does not solve lost updates automatically: two snapshots with the same ID can still be modified and saved concurrently. Use an appropriate concurrency control mechanism if business logic requires it.
 
-### 9.4. Auditing có thể bổ sung trạng thái ngoài ID
+### 9.4. Auditing May Populate State Beyond the ID
 
-Khi module hỗ trợ auditing cho immutable model, các giá trị như thời điểm tạo hoặc sửa cũng cần một đường cập nhật hợp lệ. Một wither đặt ID mà làm rơi các field auditing có thể khiến kết quả cuối thiếu dữ liệu vừa được callback bổ sung.
+When a module supports auditing for immutable models, values such as creation or modification timestamps also need a valid update path. A wither setting the ID that drops auditing fields can cause the final result to lack data just populated by callbacks.
 
-Không tự gán thời gian hiện tại bên trong mọi `withId`. Wither là thao tác tạo bản sao theo property; thời điểm nghiệp vụ và metadata auditing cần được quản lý ở đúng lifecycle.
+Do not assign the current time inside every `withId`. A wither is a property-level copy operation; business timestamps and auditing metadata should be managed in the proper lifecycle.
 
-## 10. Chuỗi wither phải bắt đầu từ object mới nhất
+## 10. Wither Chains Must Start from the Latest Object
 
-Với entity immutable, luồng cập nhật được diễn tả bằng chuỗi giá trị:
+With immutable entities, update flows are expressed as value chains:
 
 ```java
 PurchaseOrder identified = draft.withId(101L);
@@ -475,7 +475,7 @@ PurchaseOrder changed = identified.withLines(
         List.of(new OrderLine("BOOK-01", 5)));
 ```
 
-Hoặc nối trực tiếp:
+Or chained directly:
 
 ```java
 PurchaseOrder changed = draft
@@ -483,25 +483,25 @@ PurchaseOrder changed = draft
         .withLines(List.of(new OrderLine("BOOK-01", 5)));
 ```
 
-Đây là minh họa phép sao chép trong bộ nhớ. Giá trị `101L` trong đoạn code không được tự coi là ID do datastore vừa cấp.
+This illustrates in-memory copying. The `101L` literal in the snippet must not be assumed to be a freshly datastore-assigned ID.
 
-Lỗi thường gặp là rẽ nhánh từ draft cũ:
+A common mistake is branching off from the old `draft`:
 
 ```java
 PurchaseOrder identified = draft.withId(101L);
 
-// Lỗi luồng dữ liệu nếu mục đích là giữ ID đã nhận ở identified.
+// Data-flow bug if the goal is to keep the ID received in identified.
 PurchaseOrder changed = draft.withLines(
         List.of(new OrderLine("BOOK-01", 5)));
 ```
 
-`changed` vẫn có ID `null`, vì nó được sao chép từ `draft`. `identified` có ID nhưng không được dùng trong bước cập nhật tiếp theo.
+`changed` still has a `null` ID because it was copied from `draft`. `identified` has the ID, yet is not used in the next update step.
 
-Khi đọc code service, hãy lần theo biến làm nguồn cho từng bản sao. Đây là cách nhanh để tìm lỗi mất ID hoặc mất version.
+When reading service code, trace the source variable for each copy. That is a fast way to spot lost IDs or lost versions.
 
-## 11. Record có phải tự có wither không?
+## 11. Do Records Automatically Have Withers?
 
-Java record là một lựa chọn thuận tiện để biểu diễn dữ liệu immutable, nhưng Java không tự sinh phương thức `withId`.
+Java records are a convenient option for representing immutable data, but Java does not automatically generate a `withId` method.
 
 ```java
 public record NoteSnapshot(Long id, String text) {
@@ -512,46 +512,46 @@ public record NoteSnapshot(Long id, String text) {
 }
 ```
 
-Ví dụ này minh họa semantics Java. Để dùng làm entity hoặc DTO được mapping, vẫn cần module hỗ trợ và metadata phù hợp. Record cũng chỉ immutable theo các component; một component trỏ đến list mutable vẫn đòi hỏi thiết kế defensive copy.
+This example illustrates Java semantics. To use it as a mapped entity or DTO, you still need module support and appropriate metadata. A record is also only immutable across its components; a component pointing to a mutable list still requires a defensive copy design.
 
-Khi record được materialize qua canonical constructor có đủ identifier, không cần wither chỉ để gán lại ID vừa đi qua constructor. Nếu một lifecycle cần cập nhật thuộc tính sau đó, có thể cần cơ chế sao chép phù hợp.
+When a record is materialized via a canonical constructor that already receives the identifier, no wither is needed just to reassign the ID that already passed through the constructor. If a lifecycle requires updating a property later, a suitable copy mechanism may be needed.
 
-Record tự có `equals` và `hashCode` theo các component. Hai snapshot cùng ID nhưng khác nội dung vì vậy có thể không bằng nhau. Đây là so sánh giá trị record, không phải một lời khẳng định về persistent identity.
+Records automatically provide `equals` and `hashCode` across their components. Two snapshots with the same ID but different content may therefore be unequal. This is record value equality, not an assertion about persistent identity.
 
-## 12. `equals`, `hashCode` và collection
+## 12. `equals`, `hashCode`, and Collections
 
-### 12.1. Hai entity mới đều có ID `null` chưa chắc là cùng entity
+### 12.1. Two New Entities Both Having `null` ID Are Not Necessarily the Same Entity
 
-Nếu tự viết `equals` chỉ dựa vào `Objects.equals(id, other.id)`, hai đơn chưa lưu đều có ID `null` có thể bị coi là bằng nhau. Điều này có thể làm mất phần tử khi đưa vào set.
+If you write `equals` solely based on `Objects.equals(id, other.id)`, two unsaved orders both having `null` IDs may be treated as equal. That can drop elements when inserted into a set.
 
-Cần chọn semantics equality theo domain, chẳng hạn object identity, một khóa nghiệp vụ ổn định có bảo đảm phù hợp hoặc một quy tắc identifier được thiết kế cẩn thận. Không có một implementation duy nhất đúng cho mọi entity.
+Choose equality semantics aligned with the domain, such as object identity, a stable business key with suitable guarantees, or a carefully designed identifier rule. There is no single `equals` implementation right for every entity.
 
-`PurchaseOrder` trong ví dụ không override `equals`/`hashCode`; không được suy ra hai bản sao bằng nhau chỉ vì có cùng `orderNumber` hoặc ID.
+`PurchaseOrder` in the example does not override `equals`/`hashCode`; do not assume two copies are equal merely because they share an `orderNumber` or ID.
 
-### 12.2. Bản sao có ID không tự thay thế object trong set/map
+### 12.2. A Copy with an ID Does Not Automatically Replace the Object in a Set or Map
 
-Giả sử ứng dụng đã đặt draft vào một collection, rồi nhận bản sao `saved`. Collection vẫn chứa object ban đầu, trừ khi ứng dụng cập nhật nó.
+Suppose the application placed `draft` into a collection, then received the copy `saved`. The collection still holds the original object unless the application updates it.
 
-Nếu equality dựa vào ID hoặc toàn bộ trạng thái, bản sao có thể có semantics equality/hash khác draft. Không thể giả định `set.contains(saved)` luôn đúng vì set đã chứa draft.
+If equality is based on ID or full state, the copy may have different equality/hash semantics than `draft`. You cannot assume `set.contains(saved)` is always true just because the set already holds `draft`.
 
-Điểm khác với entity mutable là hash của **chính draft immutable** không bị thay đổi bởi `withId`; wither tạo object khác. Vấn đề nằm ở việc collection còn giữ snapshot cũ và cách ứng dụng quản lý snapshot mới.
+The difference from a mutable entity is that the hash of the **immutable `draft` itself** is not altered by `withId`; the wither creates a different object. The issue lies in the collection still holding the old snapshot and how the application manages the new snapshot.
 
-Nếu dùng map theo ID, chỉ đưa entity vào map có khóa lưu trữ sau khi đã có identifier hợp lệ, hoặc chọn một khóa tạm/khóa nghiệp vụ phù hợp cho giai đoạn trước lưu.
+If using a map keyed by ID, only insert entities into a storage-keyed map once a valid identifier exists, or pick a suitable temporary or business key for the pre-save stage.
 
-## 13. Quy tắc tương tự trong repository reactive
+## 13. The Same Rule in Reactive Repositories
 
-Với module có hỗ trợ `ReactiveCrudRepository`, entity mới nhất được phát ra trong publisher kết quả:
+In modules supporting `ReactiveCrudRepository`, the latest entity is emitted in the result publisher:
 
 ```java
 return reactiveRepository.save(draft)
         .map(saved -> saved.getId());
 ```
 
-Giá trị trả từ chuỗi này là kết quả reactive chứa ID, không phải ID đồng bộ đã có sẵn tại lúc xây dựng pipeline. Thao tác cần được thực thi theo lifecycle subscription của ứng dụng để nhận kết quả.
+The return value of this chain is a reactive result containing the ID, not a synchronous ID already available when building the pipeline. The operation must be executed per the application's subscription lifecycle to receive the result.
 
-Không tạo response từ draft ở một bước khác rồi kỳ vọng draft sẽ được sửa sau khi publisher hoàn tất.
+Do not build a response from `draft` in another step expecting `draft` to be mutated once the publisher completes.
 
-Nếu tiếp tục lưu một thay đổi, nối từ entity được phát ra:
+If saving a subsequent change, chain from the emitted entity:
 
 ```java
 return reactiveRepository.save(draft)
@@ -562,30 +562,30 @@ return reactiveRepository.save(draft)
         });
 ```
 
-Đoạn code minh họa cách truyền trạng thái qua pipeline, không yêu cầu phải ghi hai lần cho nghiệp vụ thông thường. Quy tắc transaction, concurrency và mapping vẫn thuộc module reactive đang dùng.
+This snippet illustrates passing state through a pipeline, not a requirement to write twice for normal operations. Transaction, concurrency, and mapping rules remain governed by the reactive module in use.
 
-## 14. Bảng chẩn đoán các lỗi thường gặp
+## 14. Diagnostic Table for Common Errors
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Cách xử lý |
+| Symptom | Cause to investigate | Resolution |
 |---|---|---|
-| Lưu thành công nhưng response không có ID | Response lấy từ draft thay vì kết quả `save` | Dùng entity trả về |
-| Gọi `withId` nhưng biến cũ vẫn không có ID | Bỏ kết quả wither | Gán hoặc truyền tiếp bản sao |
-| `withId` chạy nhưng kết quả vẫn có ID `null` | Wither gọi factory tạo mới hoặc bỏ tham số | Tạo bản sao dùng đúng ID đầu vào |
-| Bản sao có ID nhưng thiếu dữ liệu khác | Constructor/wither không bảo toàn field | Rà soát mọi đường sao chép |
-| Đọc entity không gọi `withId` | ID đã được truyền vào creator | Kiểm tra metadata và object cuối, không dựa vào số lần gọi |
-| Có `@Id` nhưng không có ID được sinh | Chưa cấu hình hoặc datastore không hỗ trợ chiến lược đang giả định | Kiểm tra cơ chế sinh ID của module/datastore |
-| Hai lần lưu dẫn đến hai lần tạo mới | Tiếp tục dùng snapshot chưa có ID hoặc state detection không phù hợp | Truyền entity kết quả và kiểm tra chính sách nhận diện entity mới |
-| Cập nhật gặp lỗi version | Dùng snapshot cũ hoặc bản sao làm mất version | Giữ version và xử lý xung đột theo module |
-| Bên ngoài sửa được nội dung entity | Lộ collection hoặc phần tử mutable | Defensive copy và thiết kế value object phù hợp |
-| Không materialize được lớp immutable | Creator, tên tham số hoặc đường cập nhật không hợp lệ | Kiểm tra metadata và khả năng mapping thực tế |
+| Save succeeds but response lacks ID | Response taken from `draft` instead of `save` result | Use the returned entity |
+| Called `withId` but old variable still lacks ID | Discarded wither return value | Assign or pass the copy forward |
+| `withId` runs yet result still has `null` ID | Wither calls creation factory or ignores parameter | Create copy using the actual input ID |
+| Copy has ID but lacks other data | Constructor/wither fails to preserve fields | Review all copy paths |
+| Reading entity does not invoke `withId` | ID was already passed into creator | Inspect metadata and final object, do not rely on call count |
+| `@Id` present but no ID generated | Unconfigured or datastore does not support assumed strategy | Check ID generation mechanism of module/datastore |
+| Two saves result in two inserts | Continuing to use snapshot without ID or unsuitable state detection | Pass resulting entity and check new-entity detection policy |
+| Update hits version error | Used stale snapshot or copy dropped version | Preserve version and handle conflicts per module |
+| External code can mutate entity contents | Exposed mutable collection or elements | Defensive copy and appropriate value object design |
+| Cannot materialize immutable class | Invalid creator, parameter names, or update path | Check metadata and actual mapping capabilities |
 
-Khi chẩn đoán lỗi mapping, cần biết property nào đang được cập nhật và converter/provider nào thực hiện. Repository chỉ là điểm gọi; lỗi có thể phát sinh trong creator, conversion, wither hoặc cơ chế lưu trữ bên dưới.
+When diagnosing mapping failures, identify which property is being updated and which converter/provider performs it. The repository is only the call site; the error can originate in the creator, conversion, wither, or underlying storage mechanism.
 
-## 15. Kiểm chứng thiết kế theo hai lớp
+## 15. Two-Layer Design Verification
 
-### 15.1. Kiểm tra semantics của wither độc lập với datastore
+### 15.1. Verify Wither Semantics Independently of the Datastore
 
-Có thể quan sát trực tiếp:
+You can observe directly:
 
 ```java
 PurchaseOrder draft = PurchaseOrder.draft(
@@ -594,71 +594,71 @@ PurchaseOrder draft = PurchaseOrder.draft(
 
 PurchaseOrder identified = draft.withId(101L);
 
-// draft.getId() vẫn null.
-// identified.getId() là 101L.
-// identified giữ nguyên orderNumber và nội dung lines.
-// draft và identified là hai instance khác nhau trong implementation này.
+// draft.getId() is still null.
+// identified.getId() is 101L.
+// identified preserves orderNumber and lines content.
+// draft and identified are two different instances in this implementation.
 ```
 
-Các thuộc tính cần xác nhận:
+Properties to confirm:
 
-- Object đầu vào giữ trạng thái ban đầu.
-- Kết quả có ID yêu cầu.
-- Phần trạng thái không đổi được bảo toàn.
-- Với `withLines`, ID được giữ khi thay nội dung.
-- Collection không thể bị sửa từ bên ngoài theo hợp đồng immutable đã chọn.
+- The input object retains its original state.
+- The result has the requested ID.
+- Unchanged state is preserved.
+- With `withLines`, the ID is preserved when changing line contents.
+- The collection cannot be mutated externally per the chosen immutable contract.
 
-Các kiểm tra này chứng minh code domain đúng, nhưng chưa chứng minh module thực sự nhận diện wither hoặc sinh ID được.
+These checks verify the domain code is sound, though they do not prove the module actually recognizes the wither or generates IDs.
 
-### 15.2. Kiểm tra tích hợp với module lưu trữ thật
+### 15.2. Verify Integration with a Real Store Module
 
-Dùng datastore hoặc môi trường tích hợp phù hợp với ứng dụng để kiểm tra:
+Use a datastore or integration environment appropriate to the application to test:
 
-1. Tạo draft không có ID.
-2. Lưu qua repository và giữ entity trả về.
-3. Xác nhận ID được cấp theo cấu hình.
-4. Đọc lại bằng ID đó và đối chiếu dữ liệu nghiệp vụ.
-5. Tạo thay đổi từ entity đã lưu, lưu tiếp và kiểm tra semantics ghi mà module cam kết.
-6. Nếu dùng version/auditing, xác nhận các giá trị này không bị mất qua bản sao.
+1. Create a draft without an ID.
+2. Save via the repository and retain the returned entity.
+3. Confirm the ID is assigned according to configuration.
+4. Read back by that ID and verify business data.
+5. Create a change from the saved entity, save again, and verify the module's promised write semantics.
+6. If using version/auditing, confirm these values are not lost across copies.
 
-Mock repository trả sẵn một entity có ID có thể kiểm tra service dùng đúng kết quả. Nó không kiểm chứng việc mapper thật gọi wither, truyền creator argument hoặc nhận generated key từ datastore.
+A mock repository returning a pre-built entity with an ID can test that a service uses the returned result properly. It does not verify that the real mapper invokes the wither, passes creator arguments, or retrieves generated keys from the datastore.
 
-Không dùng điều kiện duy nhất `saved != draft` làm tiêu chí kiểm thử tích hợp. Một cơ chế hợp lệ có thể chọn đường materialization khác; hãy kiểm tra dữ liệu và hợp đồng vòng đời thực tế.
+Do not use the single condition `saved != draft` as an integration test criterion. A valid mechanism may choose a different materialization path; verify actual data and lifecycle contracts.
 
-## 16. Bài thực hành
+## 16. Hands-On Exercises
 
-### Bài 1: sửa luồng làm mất ID
+### Exercise 1: Fix a Flow That Loses the ID
 
-Bắt đầu bằng service bỏ kết quả `save` rồi tạo response từ draft. Điều chỉnh để response lấy từ entity trả về. Trong kiểm thử service, cho repository trả một bản sao có ID khác với object đầu vào để lỗi không bị che bởi việc mock trả cùng tham chiếu.
+Start with a service that discards the `save` result and builds the response from `draft`. Adjust it so the response reads from the returned entity. In the service test, configure the repository to return a copy with an ID different from the input object so the bug is not masked by a mock returning the same reference.
 
-Kết quả cần chứng minh response chứa ID từ kết quả lưu, không phải từ giả định entity đầu vào bị sửa.
+The result must prove the response contains the ID from the save outcome rather than assuming the input entity was mutated.
 
-### Bài 2: bảo toàn trạng thái qua các wither
+### Exercise 2: Preserve State Across Withers
 
-Thêm một thuộc tính nghiệp vụ immutable vào entity, chẳng hạn `deliveryAddress`. Cập nhật constructor, factory, `withId` và `withLines`.
+Add an immutable business property to the entity, such as `deliveryAddress`. Update the constructor, factory, `withId`, and `withLines`.
 
-Tạo chuỗi draft → bản sao có ID → bản sao đổi nội dung. Xác nhận địa chỉ không biến mất ở bất kỳ bước nào và ID vẫn còn sau khi đổi nội dung.
+Build the chain draft → copy with ID → copy with updated lines. Confirm the address does not disappear at any step and the ID remains after updating the lines.
 
-### Bài 3: quan sát hai đường nhận ID
+### Exercise 3: Observe Two Paths for Receiving the ID
 
-Trong module hỗ trợ immutable mapping, so sánh một lượt đọc với creator nhận đủ ID và một lượt lưu mới được datastore cấp ID. Quan sát object kết quả và đường cập nhật mà converter dùng.
+In a module supporting immutable mapping, compare a read whose creator accepts the ID against a fresh save where the datastore assigns the ID. Observe the resulting object and the update path used by the converter.
 
-Mục tiêu là hiểu vì sao wither có thể được dùng trong ngữ cảnh này nhưng không cần trong ngữ cảnh khác. Không thay creator chỉ để buộc breakpoint phải chạy.
+The goal is to understand why a wither may be used in one context yet unnecessary in another. Do not alter the creator merely to force a breakpoint to trigger.
 
-### Bài 4: nhận diện snapshot cũ
+### Exercise 4: Spot a Stale Snapshot
 
-Tạo một biến draft, nhận một biến saved rồi cố ý tạo thay đổi từ draft. Giải thích vì sao bản sao đổi nội dung bị mất ID. Sửa bằng cách tạo thay đổi từ saved.
+Create a `draft` variable, receive a `saved` variable, then intentionally derive a change from `draft`. Explain why the updated copy lost its ID. Fix it by deriving the change from `saved`.
 
-Nếu bài thực hành có version, thực hiện tương tự với version để thấy lỗi truyền snapshot cũ không chỉ liên quan identifier.
+If the exercise includes versioning, do the same with version to see that passing a stale snapshot affects more than just the identifier.
 
-## 17. Các điểm cần nhớ
+## 17. Key Takeaways
 
-- Entity immutable nhận trạng thái mới bằng bản sao; object ban đầu không cần bị sửa.
-- Wither như `withId` phải trả entity có giá trị mới và giữ phần trạng thái còn lại.
-- Creator nhận đủ ID có thể khiến lượt đọc không cần gọi wither cho identifier.
-- `@Id` nhận diện identifier; cơ chế sinh ID thuộc module và datastore.
-- Luôn tiếp tục từ entity mà `save` trả về, kể cả khi đang quen với entity mutable.
-- Tạo bản sao có ID trong bộ nhớ không chứng minh bản ghi đã tồn tại.
-- Version, auditing và field nghiệp vụ phải được bảo toàn qua các phép sao chép.
-- Tham chiếu Java, equality và persistent identity là các khái niệm khác nhau.
-- Kiểm tra domain và kiểm tra tích hợp mapping giải quyết những câu hỏi khác nhau; cần biết mình đang xác nhận lớp nào.
+- Immutable entities receive new state via copies; the original object need not be mutated.
+- A wither like `withId` must return an entity with the new value while preserving all remaining state.
+- A creator receiving the ID may make reads avoid calling the wither for the identifier.
+- `@Id` identifies the identifier property; ID generation belongs to the module and datastore.
+- Always continue from the entity returned by `save`, even if you are accustomed to mutable entities.
+- Creating an in-memory copy with an ID does not prove a record exists in storage.
+- Version, auditing, and business fields must be preserved across copy operations.
+- Java references, equality, and persistent identity are distinct concepts.
+- Domain tests and mapping integration tests answer different questions; know which layer you are verifying.

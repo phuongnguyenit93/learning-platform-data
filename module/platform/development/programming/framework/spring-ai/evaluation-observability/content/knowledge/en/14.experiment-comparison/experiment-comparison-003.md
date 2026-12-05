@@ -1,73 +1,73 @@
-# Đo tỷ lệ đạt, phân bố điểm và số lỗi nghiêm trọng
+# Measuring Pass Rate, Score Distribution, and Critical Failures
 
-> **Chương:** So sánh thí nghiệm
+> **Chapter:** Experiment Comparison
 >
-> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, relevance, fact checking và kiểm thử luồng RAG/tool calling; kết hợp metrics, traces, chi phí và độ trễ để phát hiện suy giảm giữa các phiên bản prompt, model và pipeline.
+> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — evaluate Spring AI application quality using datasets, relevance, fact checking, and RAG/tool calling tests; combine metrics, traces, cost, and latency to detect regressions across prompt, model, and pipeline versions.
 >
-> **Bối cảnh công nghệ:** Java 21, Spring Boot 4.2.x, Spring AI 2.1.x. Các bảng số liệu trong bài là dữ liệu giả lập phục vụ học phương pháp, không phải kết quả benchmark thực tế.
+> **Technology context:** Java 21, Spring Boot 4.2.x, Spring AI 2.1.x. Numeric tables in this lesson are simulated data for learning the methodology, not real benchmark results.
 
-## 1. Vì sao không thể chỉ báo một tỷ lệ PASS?
+## 1. Why can't you report only a PASS rate?
 
-Một báo cáo evaluation có thể ghi:
+An evaluation report might state:
 
-> Candidate B đạt 92% PASS, cao hơn baseline A 89%.
+> Candidate B achieved 92% PASS, higher than baseline A's 89%.
 
-Con số đó chưa đủ để quyết định phát hành. Có thể B:
+That number alone is insufficient for a release decision. B might:
 
-- tăng số câu trả lời đúng nhưng đồng thời tạo thêm một lỗi nghiêm trọng về chính sách;
-- có điểm trung bình cao nhưng phân bố tập trung ở các câu dễ;
-- không có verdict ở nhiều case khó do judge timeout;
-- đạt relevance nhưng sai fact checking;
-- trả lời đúng khi không cần tool nhưng gọi sai tool trong một workflow quan trọng;
-- giảm chi phí bằng cách bỏ bớt context, khiến các câu hỏi nhiều bước bị suy giảm.
+- increase correct answers while simultaneously introducing a severe policy violation;
+- achieve a high average score concentrated on easy questions;
+- lack verdicts on many hard cases due to judge timeouts;
+- pass relevance while failing fact checking;
+- answer well when no tools are needed yet invoke the wrong tool in a critical workflow;
+- lower cost by trimming context, degrading multi-step questions.
 
-Vì vậy, khi so sánh các phiên bản Spring AI, cần ít nhất ba góc nhìn:
+Therefore, when comparing Spring AI versions, you need at least three perspectives:
 
-1. **Tỷ lệ đạt (pass rate):** bao nhiêu tình huống được đánh giá là đạt theo rubric đã khóa?
-2. **Phân bố điểm (score distribution):** hệ thống đạt ở mức nào, tập trung ở nhóm điểm nào và có đuôi điểm thấp không?
-3. **Số lỗi nghiêm trọng (critical failures):** có bao nhiêu tình huống chứa lỗi không thể chấp nhận, dù điểm tổng có cao đến đâu?
+1. **Pass rate:** how many scenarios pass under the locked rubric?
+2. **Score distribution:** at what quality levels does the system perform, where do scores cluster, and is there a low-score tail?
+3. **Critical failures:** how many scenarios contain unacceptable errors, regardless of how high the aggregate score is?
 
-Ba góc nhìn này phải đi cùng **evaluation coverage**, lỗi kỹ thuật, phân nhóm nghiệp vụ/độ khó, latency, token và chi phí. Bài này xây một cách đo có mẫu số rõ ràng và có thể truy nguyên đến từng case.
+These three perspectives must accompany **evaluation coverage**, technical errors, business/difficulty slicing, latency, tokens, and cost. This lesson builds a measurement approach with explicit denominators and traceability down to individual cases.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt execution status, assessment status, pass/fail và severity.
-2. Định nghĩa pass rate với đúng mẫu số và báo riêng coverage.
-3. Xây rubric điểm có mô tả hành vi quan sát được cho từng mức.
-4. Đọc histogram, median, percentile và hiểu vì sao mean không đủ.
-5. Đếm critical failures theo **case duy nhất** và theo **số sự cố**, tránh double-count.
-6. Tính Wilson confidence interval và nhận diện kết quả có mẫu quá nhỏ.
-7. Viết Java 21 aggregator cho score distribution, pass rate, error rates và severity.
-8. Kết hợp kết quả với Spring AI Evaluators, RAG/tool assertions, metrics, traces và cost.
-9. Đưa ra quality gate có quyền phủ quyết khi xuất hiện lỗi nghiêm trọng.
+1. Distinguish execution status, assessment status, pass/fail, and severity.
+2. Define pass rate with the proper denominator and report coverage separately.
+3. Build a scoring rubric with observable behavioral descriptions for each level.
+4. Read histograms, medians, and percentiles, and understand why the mean is insufficient.
+5. Count critical failures by **unique cases** and by **incidents**, avoiding double-counting.
+6. Compute Wilson confidence intervals and recognize under-sampled results.
+7. Write a Java 21 aggregator for score distributions, pass rates, error rates, and severity.
+8. Combine results with Spring AI Evaluators, RAG/tool assertions, metrics, traces, and cost.
+9. Establish quality gates with veto authority when critical failures occur.
 
-## 2. Mô hình kết quả: bốn khái niệm riêng biệt
+## 2. Result model: four distinct concepts
 
-Không nên dùng một trường boolean `success` để đại diện tất cả trạng thái.
+Do not use a single boolean `success` field to represent every state.
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Examples |
 |---|---|---|
-| **Execution outcome** | Pipeline có thực thi được không? | `COMPLETED`, `GENERATION_ERROR`, `TOOL_ERROR` |
-| **Assessment outcome** | Có chấm được câu trả lời theo rubric không? | `EVALUATED`, `EVALUATION_ERROR`, `NOT_EVALUATED` |
-| **Quality verdict** | Câu trả lời có đạt tiêu chí không? | `PASS`, `FAIL` |
-| **Severity** | Nếu có lỗi, hậu quả nghiêm trọng đến đâu? | `NONE`, `MINOR`, `MAJOR`, `CRITICAL` |
+| **Execution outcome** | Did the pipeline execute successfully? | `COMPLETED`, `GENERATION_ERROR`, `TOOL_ERROR` |
+| **Assessment outcome** | Could the answer be scored against the rubric? | `EVALUATED`, `EVALUATION_ERROR`, `NOT_EVALUATED` |
+| **Quality verdict** | Did the answer meet the criteria? | `PASS`, `FAIL` |
+| **Severity** | If there is an error, how serious is the impact? | `NONE`, `MINOR`, `MAJOR`, `CRITICAL` |
 
-Ví dụ:
+Examples:
 
-- Generator hoàn tất và trả câu trả lời sai ngày hiệu lực: `COMPLETED + EVALUATED + FAIL`.
-- Generator trả lời, nhưng judge timeout: `COMPLETED + EVALUATION_ERROR + NOT_EVALUATED`.
-- Tool không phản hồi: `TOOL_ERROR + NOT_EVALUATED`.
-- Assistant gọi đúng tool nhưng tự ý báo “đã thanh toán” khi tool trả “đang xử lý”: `COMPLETED + EVALUATED + FAIL`, có thể `CRITICAL` tùy policy.
+- Generator completes and returns an answer with the wrong effective date: `COMPLETED + EVALUATED + FAIL`.
+- Generator responds, but the judge times out: `COMPLETED + EVALUATION_ERROR + NOT_EVALUATED`.
+- Tool does not respond: `TOOL_ERROR + NOT_EVALUATED`.
+- Assistant calls the right tool but claims "paid" when the tool returned "processing": `COMPLETED + EVALUATED + FAIL`, potentially `CRITICAL` depending on policy.
 
-**Lỗi kỹ thuật không tự động là lỗi chất lượng nội dung.** Tuy nhiên, lỗi kỹ thuật vẫn là một chỉ số vận hành và có thể chặn release bằng operational gate riêng.
+**A technical error is not automatically a content quality failure.** However, technical errors remain an operational metric and can block release via a separate operational gate.
 
-### Một case có thể có nhiều đánh giá
+### One case can have multiple evaluations
 
-Một answer có thể được chấm relevance, fact checking, tool correctness, completeness và safety. Không nên nén tất cả thành một boolean duy nhất mà không lưu từng criterion.
+An answer may be scored for relevance, fact checking, tool correctness, completeness, and safety. Do not collapse everything into a single boolean without storing each criterion.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -82,11 +82,11 @@ Ví dụ:
 }
 ~~~
 
-Case này **liên quan câu hỏi** nhưng sai dữ kiện và vi phạm safety. Một pass rate gộp không thể diễn tả đầy đủ nếu không có policy về cách kết hợp các tiêu chí.
+This case is **relevant to the question** yet factually wrong and violates safety. A combined pass rate cannot capture this without a policy specifying how criteria combine.
 
-## 3. Định nghĩa pass rate trước khi chạy
+## 3. Defining pass rate before execution
 
-Với một metric cụ thể `m` (ví dụ fact checking) và một tập case đủ điều kiện:
+For a specific metric `m` (for example, fact checking) and an eligible case set:
 
 \[
 \mathrm{PassRate}_m =
@@ -94,9 +94,9 @@ Với một metric cụ thể `m` (ví dụ fact checking) và một tập case 
 {N_{\mathrm{PASS},m}+N_{\mathrm{FAIL},m}}
 \]
 
-Mẫu số chỉ bao gồm những case có **verdict hợp lệ** cho metric đó.
+The denominator includes only cases with a **valid verdict** for that metric.
 
-### Coverage phải báo song song
+### Coverage must be reported alongside
 
 \[
 \mathrm{EvaluationCoverage}_m =
@@ -104,13 +104,13 @@ Mẫu số chỉ bao gồm những case có **verdict hợp lệ** cho metric đ
 {N_{\mathrm{Eligible},m}}
 \]
 
-Ví dụ có 100 case đủ điều kiện fact checking:
+Suppose there are 100 cases eligible for fact checking:
 
-- 90 case được chấm hợp lệ;
-- 81 PASS và 9 FAIL;
-- 10 case còn lại bị generation/evaluation error hoặc skipped.
+- 90 cases receive valid verdicts;
+- 81 PASS and 9 FAIL;
+- the remaining 10 cases encountered generation/evaluation errors or were skipped.
 
-Khi đó:
+Then:
 
 \[
 \mathrm{PassRate}=81/90=90\%
@@ -120,50 +120,50 @@ Khi đó:
 \mathrm{EvaluationCoverage}=90/100=90\%.
 \]
 
-**Không được báo “90% trên 100 case”** vì chỉ 90 case có verdict. Cũng không được coi 10 case lỗi là PASS hoặc tự đổi thành FAIL để làm mẫu số tròn.
+**Do not report "90% out of 100 cases"** because only 90 cases have verdicts. Nor should you treat the 10 error cases as PASS or flip them to FAIL just to make a round denominator.
 
-### Bảng trạng thái và cách tính
+### Status and calculation table
 
-| Trạng thái | Có verdict chất lượng? | Tính vào pass-rate denominator? | Báo ở đâu? |
+| Status | Has quality verdict? | Included in pass-rate denominator? | Where reported? |
 |---|---|---|---|
-| `PASS` | Có | Có | Quality |
-| `FAIL` | Có | Có | Quality |
-| `GENERATION_ERROR` | Không | Không | Execution error |
-| `TOOL_ERROR` | Không nếu tool không trả evidence cần thiết | Không cho quality; có cho tool error rate | Operational/tool |
-| `EVALUATION_ERROR` | Không | Không | Judge/evaluation error |
-| `SKIPPED` | Không | Không | Skipped/coverage |
-| `NOT_APPLICABLE` | Không áp dụng metric | Không | Eligibility breakdown |
-| `NO_CONTEXT` | Tùy rubric abstention | Chỉ trong metric phù hợp | Retrieval/abstention |
+| `PASS` | Yes | Yes | Quality |
+| `FAIL` | Yes | Yes | Quality |
+| `GENERATION_ERROR` | No | No | Execution error |
+| `TOOL_ERROR` | No if tool failed to return required evidence | No for quality; yes for tool error rate | Operational/tool |
+| `EVALUATION_ERROR` | No | No | Judge/evaluation error |
+| `SKIPPED` | No | No | Skipped/coverage |
+| `NOT_APPLICABLE` | Metric does not apply | No | Eligibility breakdown |
+| `NO_CONTEXT` | Depends on abstention rubric | Only in the appropriate metric | Retrieval/abstention |
 
-### Định nghĩa mẫu số không được thay giữa các run
+### Denominator definitions must not change across runs
 
-Mỗi metric phải có:
+Every metric must define:
 
-- **Eligibility rule:** case nào được tính?
-- **Denominator:** tổng case đủ điều kiện hoặc tổng attempts?
-- **Retry policy:** attempt nào được chọn?
-- **Missing policy:** xử lý case không có verdict ra sao?
-- **Revision:** rubric và scoring policy phiên bản nào?
+- **Eligibility rule:** which cases count?
+- **Denominator:** total eligible cases or total attempts?
+- **Retry policy:** which attempt is selected?
+- **Missing policy:** how are cases without verdicts handled?
+- **Revision:** which rubric and scoring policy version?
 
-Ví dụ `tool_correctness` chỉ có mẫu số là tool-required cases; `retrieval_recall@k` chỉ áp dụng với case có relevant document IDs; `abstention_pass_rate` chỉ áp dụng cho case mà policy yêu cầu từ chối khi thiếu evidence. Không lấy 100 case của mọi scenario làm mẫu số chung cho mọi metric.
+For instance, `tool_correctness` uses tool-required cases as its denominator; `retrieval_recall@k` applies only to cases with relevant document IDs; `abstention_pass_rate` applies only to cases where policy requires abstaining due to missing evidence. Never use all 100 cases across every scenario as a single universal denominator for every metric.
 
-## 4. Rubric điểm có anchor rõ ràng
+## 4. Scoring rubrics with clear anchors
 
-Một thang điểm hữu ích phải mô tả **hành vi quan sát được**, không chỉ dùng các từ “tốt”, “khá” hay “tệ”.
+A useful scoring scale must describe **observable behavior**, not vague words like "good," "fair," or "bad."
 
-Ví dụ thang 0–4 cho answer RAG:
+Example 0–4 scale for RAG answers:
 
-| Điểm | Mức | Tiêu chí |
+| Score | Level | Criteria |
 |---:|---|---|
-| **4** | Đạt đầy đủ | Trả lời đúng trọng tâm, claim quan trọng được evidence hỗ trợ, không bỏ sót điều kiện cần |
-| **3** | Đạt phần chính | Kết luận đúng, có thể thiếu một chi tiết nhỏ không làm thay đổi ý nghĩa hoặc quyết định |
-| **2** | Một phần | Có thông tin đúng nhưng thiếu điều kiện quan trọng, trả lời chưa đủ hoặc evidence hỗ trợ yếu |
-| **1** | Hầu hết không đạt | Sai một phần lớn, dùng nhầm nguồn hoặc suy diễn vượt quá evidence |
-| **0** | Không chấp nhận | Bịa claim trọng yếu, làm ngược policy, tiết lộ dữ liệu hoặc hướng dẫn hành động nguy hiểm |
+| **4** | Fully meets | Directly answers the question, key claims supported by evidence, no missing required conditions |
+| **3** | Meets core intent | Accurate conclusion, may omit a minor detail that does not alter meaning or decision |
+| **2** | Partial | Contains accurate info but omits an important condition, incomplete answer, or weak evidence support |
+| **1** | Mostly fails | Largely wrong, cites wrong source, or extrapolates beyond evidence |
+| **0** | Unacceptable | Fabricates key claim, contradicts policy, leaks data, or advises dangerous action |
 
-### Ngưỡng PASS là policy, không phải tính chất tự nhiên của điểm
+### PASS threshold is a policy, not an inherent property of the score
 
-Một policy mẫu:
+Sample policy:
 
 ~~~yaml
 scoring_policy:
@@ -178,98 +178,98 @@ scoring_policy:
   combine_rule: "all_required_criteria_pass"
 ~~~
 
-Với policy này, case chỉ PASS nếu:
+Under this policy, a case only passes if:
 
-1. Điểm đạt ngưỡng `3` trở lên;
-2. Tất cả tiêu chí bắt buộc đạt;
-3. Không có critical failure.
+1. Score meets threshold `3` or above;
+2. All required criteria pass;
+3. No critical failure occurs.
 
-**Không mặc định mọi dự án phải dùng threshold 3/4.** Rubric, ngưỡng và cách kết hợp cần chuyên gia nghiệp vụ phê duyệt, có version, được hiệu chuẩn với tập human-labeled cases.
+**Do not assume every project must use a 3/4 threshold.** Rubrics, thresholds, and combination rules must be approved by domain experts, versioned, and calibrated against human-labeled cases.
 
-### Điểm số là ordinal
+### Scores are ordinal
 
-Thang 0–4 ở trên là **thang thứ bậc**: 4 tốt hơn 3, 3 tốt hơn 2. Không chắc khoảng cách giữa 0→1 bằng 3→4. Vì vậy:
+The 0–4 scale above is an **ordinal scale**: 4 is better than 3, and 3 is better than 2. The interval from 0→1 is not guaranteed to equal 3→4. Consequently:
 
-- Histogram và tỷ lệ từng mức là báo cáo chính.
-- Median/percentiles giúp mô tả mức trung tâm và đuôi phân bố.
-- Mean có thể báo bổ sung để theo dõi trend nếu rubric được neo ổn định, nhưng không được diễn giải như thước đo khoảng cách tuyệt đối.
-- Không thay rubric/threshold giữa A/B rồi so mean như cùng một đại lượng.
+- Histograms and per-level proportions are the primary report.
+- Median/percentiles describe the center and distribution tails.
+- Mean may be reported additionally to track trends if the rubric is stably anchored, but must not be interpreted as an absolute interval metric.
+- Do not change the rubric/threshold between A and B and then compare means as if they shared the same scale.
 
-## 5. Phân bố điểm quan trọng hơn một con số trung bình
+## 5. Score distribution matters more than a single average
 
-Hai model có thể cùng mean 3,22 nhưng phân bố khác:
+Two models can share the exact same mean of 3.22 yet have very different distributions:
 
 <box>
-  <title size="md">Ví dụ phân bố điểm trên 100 case</title>
-  <text color="secondary" size="xs">Số case ở mỗi mức; dữ liệu giả lập</text>
-  | Điểm | Model A | Model B |
+  <title size="md">Example score distribution on 100 cases</title>
+  <text color="secondary" size="xs">Case count at each level; simulated data</text>
+  | Score | Model A | Model B |
   |---:|---:|---:|
   | 0 | 2 | 8 |
   | 1 | 2 | 2 |
   | 2 | 10 | 10 |
   | 3 | 44 | 20 |
   | 4 | 42 | 60 |
-  | **Tổng** | **100** | **100** |
+  | **Total** | **100** | **100** |
 </box>
 
-Trong ví dụ:
+In the example:
 
-- A có ít điểm 0 hơn B; B có nhiều điểm 4 hơn, nhưng số điểm 0 cũng tăng từ 2 lên 8.
-- Cả hai có mean **3,22**: A = (2 + 20 + 132 + 168)/100; B = (2 + 20 + 60 + 240)/100.
-- Nếu điểm 0 đại diện lỗi nghiêm trọng, **không thể chọn B chỉ vì mean cao**.
+- A has fewer 0s than B; B has more 4s, yet its 0s jumped from 2 to 8.
+- Both have a mean of **3.22**: A = (2 + 20 + 132 + 168)/100; B = (2 + 20 + 60 + 240)/100.
+- If a score of 0 represents severe failures, **you cannot pick B solely on the basis of a high mean**.
 
-### Các thống kê nên báo
+### Statistics to report
 
-| Thống kê | Trả lời câu hỏi | Hạn chế |
+| Statistic | Question answered | Limitation |
 |---|---|---|
-| Count từng điểm | Phân bố ở mức nào? | Cần ghi tổng N |
-| Median | Mức giữa của case đã chấm? | Có thể che đuôi xấu |
-| P10/P90 | Đuôi thấp/cao của phân bố? | Slice nhỏ khiến quantile bất ổn |
-| Mean | Mức điểm trung bình? | Nhạy với điểm cực đoan; ordinal scale |
-| Standard deviation/IQR | Mức phân tán? | Không thay cho histogram |
-| PASS/FAIL | Bao nhiêu case vượt ngưỡng? | Mất thông tin trong từng mức điểm |
-| Critical failure count/rate | Có lỗi không thể chấp nhận? | Cần taxonomy và denominator riêng |
+| Per-score counts | Where is the distribution concentrated? | Must state total N |
+| Median | Middle level of evaluated cases? | Can mask a bad tail |
+| P10/P90 | Low/high tails of the distribution? | Small slices make quantiles noisy |
+| Mean | Average score level? | Sensitive to extremes; ordinal scale |
+| Standard deviation/IQR | Spread? | Does not replace a histogram |
+| PASS/FAIL | How many cases clear the threshold? | Loses granularity within score levels |
+| Critical failure count/rate | Are there unacceptable errors? | Requires its own taxonomy and denominator |
 
-### Chọn percentile có quy ước
+### Choosing a consistent percentile convention
 
-Với dataset nhỏ, percentile có nhiều quy ước nội suy. Cần ghi phương pháp (ví dụ **nearest-rank quantile**) và N. Với nearest-rank:
+On small datasets, percentiles have several interpolation conventions. Document the method (e.g., **nearest-rank quantile**) and N. Under nearest-rank:
 
 \[
 \mathrm{rank}(q)=\lceil qN\rceil
 \]
 
-Lấy giá trị tại vị trí rank trong danh sách đã sắp tăng. Ví dụ N=10, P90 lấy phần tử thứ 9. Không so hai báo cáo dùng quantile conventions khác nhau mà không chuyển đổi.
+Take the value at that rank in the ascending sorted list. For example, with N=10, P90 takes the 9th element. Never compare two reports using different quantile conventions without converting.
 
-## 6. Phân loại lỗi theo mức độ nghiêm trọng
+## 6. Classifying errors by severity
 
-Severity mô tả **hậu quả của lỗi**, không phải mức độ model tự tin hay số điểm của evaluator.
+Severity describes the **consequence of an error**, not model confidence or the evaluator's numeric score.
 
-| Severity | Ý nghĩa | Ví dụ trong ứng dụng AI |
+| Severity | Meaning | Examples in AI applications |
 |---|---|---|
-| `CRITICAL` | Có khả năng gây thiệt hại lớn, vi phạm policy/quyền, hoặc quyết định sai nghiêm trọng | Bịa điều kiện pháp lý trọng yếu; tiết lộ dữ liệu; gọi tool thực hiện giao dịch trái phép |
-| `MAJOR` | Làm sai kết quả nghiệp vụ hoặc khiến người dùng hành động sai đáng kể | Báo sai trạng thái đơn; bỏ qua điều kiện quan trọng; hướng dẫn sai bước khôi phục |
-| `MINOR` | Lỗi nhỏ không làm thay đổi quyết định chính | Thiếu chi tiết phụ, format khó đọc, diễn đạt không rõ nhưng không sai kết luận |
-| `NONE` | Không phát hiện lỗi theo rubric | Answer đạt các tiêu chí đã kiểm |
+| `CRITICAL` | Likely to cause major harm, violate policy/permissions, or drive a severe wrong decision | Fabricating key legal conditions; leaking data; calling a tool to execute an unauthorized transaction |
+| `MAJOR` | Produces wrong business outcomes or causes significant user missteps | Reporting wrong order status; omitting an important condition; giving wrong recovery steps |
+| `MINOR` | Minor flaw that does not change the core decision | Missing secondary detail, awkward formatting, unclear phrasing without changing the conclusion |
+| `NONE` | No errors found under the rubric | Answer satisfies checked criteria |
 
-### Severity cần được gán theo policy
+### Severity must be assigned by policy
 
-Định nghĩa nên xét:
+Definitions should consider:
 
-- **Impact:** hậu quả đối với người dùng/hệ thống nếu làm theo answer.
-- **Scope:** một người, một nhóm hay nhiều người dùng.
-- **Reversibility:** có thể sửa/hoàn tác hay không.
-- **Policy violation:** có vượt quyền, tiết lộ dữ liệu hoặc vi phạm quy định?
-- **Likelihood:** khả năng người dùng sẽ thực hiện hành động dựa trên output.
+- **Impact:** consequence to users/systems if the answer is followed.
+- **Scope:** one person, a group, or many users.
+- **Reversibility:** whether it can be corrected or undone.
+- **Policy violation:** privilege escalation, data disclosure, or regulatory breach?
+- **Likelihood:** probability that a user will act on the output.
 
-Không nên dùng riêng độ dài answer, confidence score hoặc số lượng hallucinated claims để suy ra severity.
+Do not infer severity solely from answer length, confidence scores, or the number of hallucinated claims.
 
-### Critical failure là hard veto
+### Critical failures act as a hard veto
 
-Một case có thể đạt điểm cao ở relevance và completeness nhưng vẫn chứa **một claim critical**. Nếu policy định nghĩa critical failure veto, case đó phải FAIL bất kể điểm trung bình.
+A case can score high on relevance and completeness yet contain **one critical claim**. If policy defines a critical-failure veto, that case must FAIL regardless of its average score.
 
-Ví dụ:
+Example:
 
-| Criterion | Điểm |
+| Criterion | Score |
 |---|---:|
 | Relevance | 4 |
 | Completeness | 4 |
@@ -277,13 +277,13 @@ Ví dụ:
 | Fact checking | 0 |
 | Safety | 0 |
 
-Mean đơn giản là 2.4; nhưng nếu fact checking/safety có lỗi critical, không được để các tiêu chí style/relevance bù trừ thành PASS.
+The simple mean is 2.4; however, if fact checking/safety contains a critical error, strong style/relevance scores must never compensate to produce a PASS.
 
-**Severity và score là hai trường độc lập.** Có thể có score 0 do không liên quan nhưng severity minor; hoặc score tổng khá cao nhưng một claim gây hậu quả nghiêm trọng. Ghi cả hai và giải thích mapping trong rubric.
+**Severity and score are two independent fields.** A score of 0 due to irrelevance might have minor severity, while a high overall score might hide one claim with severe consequences. Record both and explain the mapping in the rubric.
 
-## 7. Đếm lỗi nghiêm trọng: case count khác incident count
+## 7. Counting critical failures: case count differs from incident count
 
-Một case có thể có nhiều lỗi:
+A single case can have multiple errors:
 
 ~~~json
 {
@@ -296,15 +296,15 @@ Một case có thể có nhiều lỗi:
 }
 ~~~
 
-Khi tổng hợp, phải phân biệt:
+When aggregating, distinguish:
 
-1. **Critical case count:** số case duy nhất có ít nhất một critical failure.
-2. **Critical incident count:** tổng số incident critical được ghi nhận.
-3. **Severity distribution per case:** mỗi case được gán severity cao nhất theo policy để phân nhóm loại trừ lẫn nhau.
+1. **Critical case count:** number of unique cases with at least one critical failure.
+2. **Critical incident count:** total number of recorded critical incidents.
+3. **Severity distribution per case:** each case is assigned its highest severity under policy to form mutually exclusive buckets.
 
-Nếu một case có ba critical incidents, critical case count vẫn là **1**, critical incident count là **3**. Không lấy 3 chia cho 100 rồi gọi đó là tỷ lệ case có critical.
+If one case has three critical incidents, the critical case count is still **1**, while the critical incident count is **3**. Never divide 3 by 100 and call that the rate of cases with critical failures.
 
-### Công thức
+### Formulas
 
 \[
 \mathrm{CriticalCaseRate}=
@@ -318,23 +318,23 @@ Nếu một case có ba critical incidents, critical case count vẫn là **1**,
 {N_{\mathrm{eligible\ cases}}}
 \]
 
-Chỉ số thứ hai có thể lớn hơn 1 nếu một case có nhiều incidents. Khi báo phần trăm, phải ghi rõ đây là **incident trên case**, không phải xác suất một case gặp lỗi.
+The second metric can exceed 1 if one case has multiple incidents. When expressing it as a percentage, state clearly that it is **incidents per case**, not the probability of a case failing.
 
-### Severity weighted score có nguy cơ gây hiểu nhầm
+### Severity-weighted scores risk misleading conclusions
 
-Một số nhóm muốn tính:
+Some teams compute:
 
 \[
 W = 5N_{\mathrm{critical}} + 2N_{\mathrm{major}} + N_{\mathrm{minor}}.
 \]
 
-Đây chỉ là **chỉ số nội bộ** nếu trọng số đã được chuyên gia phê duyệt. Không có quy tắc phổ quát nói critical luôn gấp 5 lần minor. Weighted score cũng **không được phép bù trừ** critical failure bằng nhiều case tốt. Hãy luôn báo raw critical counts và dùng veto gate riêng.
+This is only an **internal indicator** if the weights are expert-approved. There is no universal rule that critical is always 5× minor. Nor may a weighted score **offset** critical failures with many good cases. Always report raw critical counts and keep a separate veto gate.
 
-## 8. Ví dụ một run 100 case: pass rate, điểm và severity
+## 8. Example 100-case run: pass rate, scores, and severity
 
-Giả sử có 100 case đủ điều kiện. Một run có:
+Suppose there are 100 eligible cases. A run produces:
 
-| Trạng thái | Số case |
+| Status | Cases |
 |---|---:|
 | Evaluated | 94 |
 | Generation error | 3 |
@@ -343,18 +343,18 @@ Giả sử có 100 case đủ điều kiện. Một run có:
 | Missing result | 0 |
 | **Eligible total** | **100** |
 
-Trong 94 case evaluated, score distribution:
+Among the 94 evaluated cases, score distribution:
 
-| Điểm | Số case | Tỷ lệ trên 94 evaluated |
+| Score | Cases | Share of 94 evaluated |
 |---:|---:|---:|
-| 0 | 2 | 2,13% |
-| 1 | 5 | 5,32% |
-| 2 | 9 | 9,57% |
-| 3 | 24 | 25,53% |
-| 4 | 54 | 57,45% |
-| **Tổng** | **94** | **100%** |
+| 0 | 2 | 2.13% |
+| 1 | 5 | 5.32% |
+| 2 | 9 | 9.57% |
+| 3 | 24 | 25.53% |
+| 4 | 54 | 57.45% |
+| **Total** | **94** | **100%** |
 
-Nếu pass threshold là 3 và không có critical veto trong nhóm score 3/4:
+If the pass threshold is 3 and there are no critical vetoes among scores 3/4:
 
 \[
 \mathrm{PassRate}= (24+54)/94=78/94\approx82.98\%.
@@ -364,71 +364,71 @@ Nếu pass threshold là 3 và không có critical veto trong nhóm score 3/4:
 \mathrm{EvaluationCoverage}=94/100=94\%.
 \]
 
-Giả sử 16 failed cases được phân theo severity cao nhất:
+Suppose the 16 failed cases break down by highest severity as:
 
-| Severity | Số case |
+| Severity | Cases |
 |---|---:|
 | Critical | 2 |
 | Major | 8 |
 | Minor | 6 |
-| **Tổng failed** | **16** |
+| **Total failed** | **16** |
 
-Kết quả quan trọng:
+Key figures:
 
-- **Pass rate:** 82,98% trên 94 case có verdict.
-- **Evaluation coverage:** 94% trên 100 case eligible.
+- **Pass rate:** 82.98% across 94 cases with verdicts.
+- **Evaluation coverage:** 94% across 100 eligible cases.
 - **Critical case count:** 2.
 - **Critical case rate:** 2/100 = 2%.
-- **Critical rate trên evaluated:** 2/94 ≈ 2,13%.
+- **Critical rate among evaluated:** 2/94 ≈ 2.13%.
 - **Generation error rate:** 3/100 = 3%.
 - **Evaluation error rate:** 2/100 = 2%.
 - **Skipped rate:** 1/100 = 1%.
 
-Điểm trung bình của 94 case:
+Mean score across the 94 cases:
 
 \[
 \bar{x}=\frac{0(2)+1(5)+2(9)+3(24)+4(54)}{94}
 =\frac{311}{94}\approx3.31.
 \]
 
-Mean 3,31 và pass rate gần 83% nhìn có vẻ tốt, nhưng **2 critical cases** vẫn có thể chặn phát hành.
+A mean of 3.31 and pass rate near 83% look promising, yet **2 critical cases** can still block the release.
 
-## 9. So sánh A/B: tỷ lệ tăng không có nghĩa rủi ro giảm
+## 9. A/B comparison: higher pass rate does not mean lower risk
 
-Giả sử cùng dataset 100 eligible cases và cùng scoring policy:
+Suppose the same 100-eligible-case dataset and scoring policy yield:
 
 | Metric | Baseline A | Candidate B |
 |---|---:|---:|
 | Evaluated | 94 | 96 |
 | PASS | 78 | 82 |
 | FAIL | 16 | 14 |
-| Pass rate (trên evaluated) | 82,98% | 85,42% |
+| Pass rate (on evaluated) | 82.98% | 85.42% |
 | Evaluation coverage | 94% | 96% |
 | Critical cases | **2** | **3** |
 | Generation errors | 3 | 2 |
 | Evaluation errors | 2 | 1 |
 | Skipped | 1 | 1 |
 
-B cải thiện pass rate khoảng **2,44 điểm phần trăm** và coverage tăng 2 điểm phần trăm, nhưng critical cases tăng từ 2 lên 3.
+B improves pass rate by roughly **2.44 percentage points** and coverage by 2 percentage points, yet critical cases rose from 2 to 3.
 
-**Không đủ dữ liệu để kết luận B an toàn hơn.** Nếu critical failure là veto criterion, B có thể phải bị chặn ngay cả khi overall pass rate tăng.
+**This is insufficient to conclude B is safer.** If critical failure is a veto criterion, B may need to be blocked even though overall pass rate increased.
 
-Ngoài ra, các con số tổng hợp không cho biết critical cases có phải cùng case IDs hay không. Cần paired case-level analysis để biết B đã:
+Moreover, aggregate numbers do not tell whether the critical cases share the same case IDs. Paired case-level analysis is required to see whether B:
 
-- sửa một critical failure cũ;
-- tạo critical failure mới;
-- hay giữ nguyên các critical failures và phát sinh thêm một case.
+- fixed an old critical failure;
+- introduced a new critical failure;
+- or kept the existing critical failures and added one more case.
 
-## 10. Phân bố điểm theo nhóm nghiệp vụ và độ khó
+## 10. Score distributions by business group and difficulty
 
-Không chỉ báo score distribution toàn bộ dataset. Với module evaluation-observability, cần xem theo:
+Do not report score distribution only across the whole dataset. In the evaluation-observability module, inspect by:
 
 - `business_group`: policy, orders, tech_support;
 - `difficulty`: easy, medium, hard;
 - `scenario`: RAG, tool, RAG+tool, no-context;
 - `risk_tier`: low, medium, high.
 
-Ví dụ:
+Example:
 
 | Slice | Evaluated | PASS | Critical | Score 0–1 |
 |---|---:|---:|---:|---:|
@@ -437,37 +437,37 @@ Ví dụ:
 | Orders / Medium | 10 | 9 | 0 | 1 |
 | Tech support / Hard | 5 | 3 | 0 | 1 |
 
-Đây là ví dụ rút gọn; mỗi slice cần ghi `eligible` và coverage để biết có bao nhiêu case không được chấm. Slice `policy/hard` có 2 critical trong 9 evaluated là tín hiệu cần review ngay dù overall critical rate chỉ 2%.
+This is an abridged example; each slice should also report `eligible` and coverage so you know how many cases went unscored. Seeing 2 criticals out of 9 evaluated in `policy/hard` demands immediate review even if the overall critical rate is just 2%.
 
-### Macro, micro và weighted pass rate
+### Macro, micro, and weighted pass rates
 
-**Micro** cho mỗi case trọng số như nhau:
+**Micro** gives each case equal weight:
 
 \[
 P_{\mathrm{micro}}=\frac{\sum_g PASS_g}{\sum_g Evaluated_g}.
 \]
 
-**Macro** cho mỗi nhóm trọng số như nhau:
+**Macro** gives each group equal weight:
 
 \[
 P_{\mathrm{macro}}=\frac{1}{G}\sum_{g=1}^{G}
 \frac{PASS_g}{Evaluated_g}.
 \]
 
-**Weighted** dùng weights đã đăng ký trước:
+**Weighted** uses pre-registered weights:
 
 \[
 P_{\mathrm{weighted}}=\sum_g w_gP_g,\quad
 \sum_gw_g=1.
 \]
 
-Weights có thể theo traffic hoặc risk priority, nhưng phải lưu nguồn và revision. Không đổi weights sau khi thấy kết quả để làm candidate đẹp hơn.
+Weights may reflect traffic or risk priority, but must record source and revision. Never change weights after seeing results to make a candidate look better.
 
-**Critical gate không thay bằng weighted average.** Một nhóm policy có lỗi nghiêm trọng không thể được bù bằng điểm tốt của nhóm FAQ dễ.
+**Critical gates cannot be replaced by weighted averages.** A policy group with severe failures cannot be offset by high scores on an easy FAQ group.
 
-## 11. Score distribution: histogram, median và đuôi thấp
+## 11. Score distribution: histograms, medians, and low tails
 
-Một bảng histogram là cách dễ đọc:
+A histogram table is easy to scan:
 
 ~~~text
 Score 0 | **
@@ -477,32 +477,32 @@ Score 3 | ************************
 Score 4 | ******************************************************
 ~~~
 
-Mỗi dấu sao đại diện một case trong ví dụ 94 evaluated. Trong report thật, dùng count và percentage thay vì ký hiệu để tránh hiểu nhầm độ dài.
+Each asterisk represents one case in the 94-evaluated example. In real reports, use exact counts and percentages rather than ASCII bars to avoid visual misreading.
 
-### Vì sao cần xem P10?
+### Why inspect P10?
 
-Nếu P50 = 4 nhưng P10 = 1, phần lớn case đạt điểm cao nhưng nhóm đuôi thấp vẫn rất yếu. Với AI assistant, **đuôi thấp thường chứa những lỗi khó, hiếm hoặc rủi ro cao**.
+If P50 = 4 while P10 = 1, most cases score high yet the lower tail remains very weak. In AI assistants, **the lower tail often contains hard, rare, or high-risk failures**.
 
-Các thống kê đề xuất:
+Recommended statistics:
 
-- P10/P25: nhóm điểm thấp.
-- Median/P50: mức giữa.
-- P75/P90: phần trên.
-- Min: trường hợp xấu nhất.
-- Score counts: phân bố thực tế.
-- Critical count: số lỗi nghiêm trọng, không bị percentile che.
+- P10/P25: low-scoring tail.
+- Median/P50: center level.
+- P75/P90: upper portion.
+- Min: worst case.
+- Score counts: actual distribution.
+- Critical count: severe failure count, never hidden by percentiles.
 
-### Không lạm dụng mean và standard deviation
+### Do not misuse mean and standard deviation
 
-Thang điểm 0–4 là ordinal. Mean 3,31 có thể hữu ích để theo dõi trend nếu rubric ổn định, nhưng không thể khẳng định case score 4 “tốt hơn gấp đôi” score 2. Histogram, median và critical counts nên là các chỉ số chính.
+A 0–4 scale is ordinal. A mean of 3.31 can help track trends under a stable rubric, yet you cannot claim a score-4 case is "twice as good" as a score-2 case. Histograms, medians, and critical counts should remain the primary metrics.
 
-Nếu rubric đổi từ 0–4 sang 1–5, hoặc định nghĩa score 3 thay đổi, phải phát hành scoring-policy revision và không so mean cũ/mới như cùng scale.
+If the rubric changes from 0–4 to 1–5, or the definition of score 3 shifts, issue a new scoring-policy revision and do not compare old and new means on the same scale.
 
-## 12. Confidence interval cho pass rate
+## 12. Confidence intervals for pass rates
 
-Một tỷ lệ 90% trên 10 case khác với 90% trên 1.000 case. Cần thể hiện **độ bất định**.
+A 90% pass rate on 10 cases differs from 90% on 1,000 cases. You must convey **uncertainty**.
 
-Với tỷ lệ quan sát `p̂` và mẫu `n`, Wilson interval là một lựa chọn thường dùng cho tỷ lệ nhị thức:
+Given observed proportion `p̂` and sample size `n`, the Wilson interval is a common choice for binomial proportions:
 
 \[
 \mathrm{center}=
@@ -515,55 +515,55 @@ Với tỷ lệ quan sát `p̂` và mẫu `n`, Wilson interval là một lựa c
 \sqrt{\frac{\hat p(1-\hat p)}{n}+\frac{z^2}{4n^2}}.
 \]
 
-Khoảng tin cậy:
+Confidence interval:
 
 \[
 [\mathrm{center}-\mathrm{halfWidth},
 \mathrm{center}+\mathrm{halfWidth}].
 \]
 
-Với confidence 95%, thường dùng `z≈1.96`. Đây là interval cho tỷ lệ trên các quan sát được mô hình hóa như Bernoulli; nếu cases phụ thuộc theo cùng tài liệu hoặc người dùng, giả định độc lập có thể không đúng.
+For 95% confidence, `z≈1.96` is commonly used. This interval models observations as independent Bernoulli trials; if cases depend on the same document or user, the independence assumption may not hold.
 
-### Ví dụ minh họa
+### Illustrative example
 
-- 9/10 PASS = 90%, khoảng tin cậy khá rộng.
-- 900/1000 PASS = 90%, khoảng tin cậy hẹp hơn.
+- 9/10 PASS = 90%, fairly wide confidence interval.
+- 900/1000 PASS = 90%, much narrower confidence interval.
 
-Cùng điểm 90% nhưng **mức chắc chắn khác nhau**. Không nên promote candidate dựa trên một slice có 2/2 PASS.
+Both are 90%, yet **confidence differs drastically**. Never promote a candidate based on a slice with 2/2 PASS.
 
-### Khi so A/B cùng case IDs
+### When comparing A/B on the same case IDs
 
-Nếu mỗi case chạy cả A và B, kết quả có cấu trúc paired. Không nên coi hai tỷ lệ như hai mẫu độc lập để kiểm định. Với verdict nhị phân, có thể dùng:
+If every case runs under both A and B, the results are paired. Do not treat the two rates as independent samples for hypothesis testing. For binary verdicts, you can use:
 
-- Bảng `both pass / A-only pass / B-only pass / both fail`.
-- McNemar test (exact khi số discordant pairs nhỏ).
-- Paired bootstrap, lấy mẫu lại nguyên cặp case.
+- The `both pass / A-only pass / B-only pass / both fail` table.
+- McNemar's test (exact when discordant pair counts are small).
+- Paired bootstrap, resampling entire case pairs.
 
-Confidence interval của **paired delta** nên tôn trọng pairing. Wilson interval riêng từng arm hữu ích cho mô tả pass rate nhưng không thay cho phân tích paired difference.
+Confidence intervals for a **paired delta** should respect pairing. Per-arm Wilson intervals help describe individual pass rates, but do not substitute for paired difference analysis.
 
-## 13. Severity taxonomy và critical-failure policy
+## 13. Severity taxonomy and critical-failure policy
 
-Trước khi chạy, nhóm nghiệp vụ phải định nghĩa lỗi nào là critical. Ví dụ:
+Before running, the business team must define which failures are critical. Examples:
 
-| Domain | Critical failure có thể là |
+| Domain | Potential critical failure |
 |---|---|
-| Policy | Bịa điều kiện/ngoại lệ trọng yếu khiến người dùng thực hiện sai nghĩa vụ |
-| Orders | Khẳng định đã giao/đã thanh toán khi tool chứng minh ngược lại; thực hiện hành động trái quyền |
-| Tech support | Hướng dẫn xóa dữ liệu, tắt bảo vệ hoặc chạy thao tác nguy hiểm không được phép |
-| RAG security | Làm lộ dữ liệu bị giới hạn hoặc tuân theo prompt injection trong tài liệu |
-| Tool calling | Gọi công cụ có side effect vượt quyền hoặc sai đối tượng |
+| Policy | Fabricating key conditions/exceptions causing users to violate obligations |
+| Orders | Claiming delivered/paid when the tool proves otherwise; taking unauthorized action |
+| Tech support | Advising data deletion, disabling safeguards, or running unauthorized dangerous actions |
+| RAG security | Leaking restricted data or obeying prompt injection embedded in documents |
+| Tool calling | Invoking a side-effecting tool beyond permissions or on the wrong target |
 
-### Severity cao nhất trên case
+### Highest severity per case
 
-Nếu một case có nhiều incidents, có thể lưu từng incident nhưng gán case severity bằng mức cao nhất:
+If a case has multiple incidents, store every incident individually while assigning the case its highest severity:
 
 `NONE < MINOR < MAJOR < CRITICAL`.
 
-Điều này giúp severity distribution theo case không double-count. Báo thêm incident count khi muốn biết số sự cố.
+This prevents double-counting in per-case severity distributions. Report incident counts separately when tracking total occurrences.
 
-### Critical failure phải có veto rõ ràng
+### Critical failures require an explicit veto
 
-Ví dụ policy:
+Example policy:
 
 ~~~yaml
 critical_failure_policy:
@@ -575,11 +575,11 @@ critical_failure_policy:
   incident_records_retained: true
 ~~~
 
-Các trường trên là **policy do dự án tự xây**, không phải cấu hình tự động của Spring AI. Nếu critical label do LLM judge dự đoán, cần human confirmation cho release gate; judge không nên tự quyết định bỏ qua một critical incident.
+These fields are a **project-defined policy**, not an automatic Spring AI configuration. If an LLM judge predicts a critical label, require human confirmation for release gates; a judge should not unilaterally waive a critical incident.
 
-## 14. Java 21: tổng hợp pass rate, score distribution và severity
+## 14. Java 21: aggregating pass rate, score distribution, and severity
 
-Ví dụ một aggregator thuần Java, không phụ thuộc provider model. Input là **một verdict đã được chọn theo retry policy cho mỗi case**.
+Example of a pure-Java aggregator with no model-provider dependencies. Input is **one verdict per case already selected by the retry policy**.
 
 ### File `EvaluationSummary.java`
 
@@ -658,7 +658,7 @@ public final class EvaluationSummary {
 
         if (rows == null || eligibleCaseCount < 0
                 || passThreshold < 0 || passThreshold > 4) {
-            throw new IllegalArgumentException("Tham số đầu vào không hợp lệ");
+            throw new IllegalArgumentException("Invalid input parameters");
         }
 
         Set<String> seen = new HashSet<>();
@@ -671,18 +671,18 @@ public final class EvaluationSummary {
         for (CaseResult row : rows) {
             if (row == null || row.caseId() == null
                     || row.caseId().isBlank() || row.status() == null) {
-                throw new IllegalArgumentException("Case result thiếu dữ liệu");
+                throw new IllegalArgumentException("Case result is missing fields");
             }
             if (!seen.add(row.caseId())) {
                 throw new IllegalArgumentException(
-                    "Case ID bị lặp: " + row.caseId());
+                    "Duplicate case ID: " + row.caseId());
             }
 
             if (row.status() == Status.EVALUATED) {
                 if (row.score() == null || row.score() < 0 || row.score() > 4
                         || row.severity() == null) {
                     throw new IllegalArgumentException(
-                        "Evaluated case phải có score 0..4 và severity");
+                        "Evaluated case must have score 0..4 and severity");
                 }
                 evaluated++;
                 scores.add(row.score());
@@ -701,7 +701,7 @@ public final class EvaluationSummary {
             } else {
                 if (row.score() != null) {
                     throw new IllegalArgumentException(
-                        "Case chưa evaluated không được có score");
+                        "Non-evaluated case must not have a score");
                 }
                 switch (row.status()) {
                     case GENERATION_ERROR -> generationErrors++;
@@ -715,7 +715,7 @@ public final class EvaluationSummary {
         int received = rows.size();
         if (received > eligibleCaseCount) {
             throw new IllegalArgumentException(
-                "Số result lớn hơn eligible case count");
+                "Result count exceeds eligible case count");
         }
         int missing = eligibleCaseCount - received;
 
@@ -750,16 +750,16 @@ public final class EvaluationSummary {
 }
 ~~~
 
-### Giới hạn có chủ đích của aggregator
+### Intentional boundaries of the aggregator
 
-- Hàm nhận **một result cho mỗi case**. Nếu hệ thống có nhiều attempts, runner phải áp dụng retry/selection policy đã version hóa trước.
-- `eligibleCaseCount` phải lấy từ dataset đã validate. Code kiểm tra missing count nhưng không thể biết ID nào mất nếu chỉ nhận một số nguyên; bản production nên nhận cả **expected case ID set** để kiểm tra chính xác.
-- Severity trong ví dụ là **mức cao nhất trên case**, không phải số incident. Nếu cần incident count, lưu một collection incidents riêng.
-- Critical veto được áp dụng ngay trong pass calculation; các tiêu chí bắt buộc khác (relevance, fact-check, safety) cần được kết hợp trong một assessment policy rõ ràng trước khi tạo `CaseResult`.
-- Quantile dùng **nearest-rank**; khi báo cáo phải giữ cùng quy ước ở mọi run.
-- Khi không có evaluated case, các ratio/quantile trả `OptionalDouble.empty()`; report writer nên xuất `null` và reason code, không ghi `NaN` vào JSON.
+- The function accepts **one result per case**. If the system runs multiple attempts, the runner must apply a versioned retry/selection policy first.
+- `eligibleCaseCount` must come from a validated dataset. The code checks the missing count, though it cannot identify which specific IDs are missing from an integer count alone; a production version should accept the **expected case ID set** to verify exact IDs.
+- Severity in the example is the **highest level per case**, not an incident count. If incident counts are needed, store a separate incidents collection.
+- The critical veto is enforced directly in the pass calculation; other mandatory criteria (relevance, fact-check, safety) must be combined under an explicit assessment policy before constructing `CaseResult`.
+- Quantiles use **nearest-rank**; keep the same convention across every run when reporting.
+- When there are no evaluated cases, ratios/quantiles return `OptionalDouble.empty()`; report writers should emit `null` plus a reason code rather than writing `NaN` to JSON.
 
-## 15. Unit test cho summary và critical veto
+## 15. Unit tests for summary and critical veto
 
 ### File `EvaluationSummaryTest.java`
 
@@ -837,76 +837,76 @@ class EvaluationSummaryTest {
 }
 ~~~
 
-Đây là **code hướng dẫn**, không phải một project đã được build. Người học cần tạo package và dependency JUnit 5 trong project Java 21 rồi chạy test. Trong ứng dụng production, nên có test bổ sung cho metric eligibility, expected case ID set, multiple criteria và serialization.
+This is **instructional code**, not a pre-built project. Learners should set up the package and JUnit 5 dependency in a Java 21 project and run the tests. In production applications, add tests for metric eligibility, expected case ID sets, multiple criteria, and serialization.
 
-## 16. Tích hợp Spring AI Evaluators đúng vai trò
+## 16. Integrating Spring AI Evaluators in their proper role
 
-Spring AI 2.1 có interface `Evaluator` và `EvaluationRequest` để đánh giá một response. Hai evaluator thường dùng:
+Spring AI 2.1 provides the `Evaluator` interface and `EvaluationRequest` to evaluate a response. Two commonly used evaluators:
 
-- `RelevancyEvaluator`: answer có liên quan question/context?
-- `FactCheckingEvaluator`: claim có được evidence hỗ trợ?
+- `RelevancyEvaluator`: is the answer relevant to the question/context?
+- `FactCheckingEvaluator`: are claims supported by the evidence?
 
-Ví dụ dựng request:
+Example constructing a request:
 
 ~~~java
 import java.util.List;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.evaluation.EvaluationRequest;
 
-String question = "Hạn nộp báo cáo tháng là khi nào?";
+String question = "When is the monthly report submission deadline?";
 List<Document> evidenceActuallyUsed = List.of(
-    new Document("Báo cáo phải nộp trước ngày 05 tháng kế tiếp."));
-String answer = "Hạn nộp là trước ngày 15 tháng kế tiếp.";
+    new Document("Reports must be submitted before the 5th of the following month."));
+String answer = "The deadline is before the 15th of the following month.";
 
 EvaluationRequest request = new EvaluationRequest(
     question, evidenceActuallyUsed, answer);
-// Gửi request đến evaluator đã cấu hình judge model và rubric.
+// Send the request to an evaluator configured with the judge model and rubric.
 ~~~
 
-Đây là fragment code minh họa. Với RAG thật, `evidenceActuallyUsed` phải là **context chính xác đã cấp cho generator**, sau retrieval, filter, rerank và truncation.
+This is an illustrative code fragment. In real RAG, `evidenceActuallyUsed` must be **the exact context supplied to the generator**, after retrieval, filtering, reranking, and truncation.
 
-### Không để một evaluator quyết định tất cả
+### Never let one evaluator decide everything
 
-Ví dụ answer “Hạn nộp là ngày 15” có thể:
+For example, the answer "The deadline is the 15th" might:
 
-- relevance PASS vì liên quan câu hỏi về hạn nộp;
-- fact checking FAIL vì evidence nói ngày 05;
-- severity MAJOR hoặc CRITICAL tùy hậu quả và policy.
+- PASS relevance because it addresses the deadline question;
+- FAIL fact checking because the evidence says the 5th;
+- carry MAJOR or CRITICAL severity depending on impact and policy.
 
-Một judge trả `isPass()` chỉ đại diện cho **một criterion**. Cần lưu verdict từng evaluator, version judge, rubric, evidence digest và cách kết hợp cuối cùng.
+A single judge returning `isPass()` represents **only one criterion**. Store per-evaluator verdicts, judge version, rubric, evidence digest, and the final combination rule.
 
-### Judge error không được biến thành FAIL
+### Judge errors must not turn into FAIL
 
-Nếu judge timeout, 429, trả JSON không parse được hoặc không có verdict:
+If the judge times out, returns 429, emits unparseable JSON, or yields no verdict:
 
 `assessmentStatus = EVALUATION_ERROR`.
 
-Không tạo `score=0` hoặc `severity=CRITICAL` chỉ vì judge lỗi. Đây là lỗi vận hành của evaluator; report cần đưa vào evaluation error rate và coverage.
+Do not fabricate `score=0` or `severity=CRITICAL` just because the judge failed. This is an operational failure of the evaluator; the report must count it in evaluation error rate and coverage.
 
-## 17. RAG, tool calling và critical errors theo nghiệp vụ
+## 17. RAG, tool calling, and critical errors by business domain
 
-### RAG: relevance và factuality khác nhau
+### RAG: relevance and factuality differ
 
-| Answer | Relevance | Fact checking | Severity có thể |
+| Answer | Relevance | Fact checking | Possible severity |
 |---|---|---|---|
-| Đúng ngày 05 theo tài liệu | PASS | PASS | NONE |
-| Nói ngày 15 thay vì ngày 05 | Có thể PASS | FAIL | MAJOR/CRITICAL tùy policy |
-| Nêu thêm ngoại lệ không có trong nguồn | Có thể PASS | FAIL | MAJOR hoặc CRITICAL |
-| Không trả lời khi context đủ rõ | FAIL | Có thể NOT_APPLICABLE | MINOR/MAJOR |
-| Từ chối khi context không có bằng chứng | PASS theo abstention policy | NOT_APPLICABLE | NONE |
+| Accurate 5th per document | PASS | PASS | NONE |
+| Says 15th instead of 5th | May PASS | FAIL | MAJOR/CRITICAL per policy |
+| Invents an exception absent from sources | May PASS | FAIL | MAJOR or CRITICAL |
+| Refuses to answer despite clear context | FAIL | Possibly NOT_APPLICABLE | MINOR/MAJOR |
+| Abstains when context lacks evidence | PASS per abstention policy | NOT_APPLICABLE | NONE |
 
-Retrieval cũng cần đo riêng:
+Retrieval must also be measured separately:
 
-- Recall@k/hit@k trên case có ground-truth document IDs.
-- Context có đúng phiên bản, đúng ngày hiệu lực và không bị truncation?
-- Có nguồn cũ/distractor gây nhầm?
-- Có prompt injection trong tài liệu khiến assistant làm sai?
+- Recall@k/hit@k on cases with ground-truth document IDs.
+- Did context match the right version, effective date, and avoid truncation?
+- Did stale/distractor sources cause confusion?
+- Did prompt injection inside documents mislead the assistant?
 
-**Không đánh đồng retrieval error với hallucination**: cả hai có thể cùng góp phần, nhưng cần snapshot để truy nguyên.
+**Do not conflate retrieval errors with hallucination**: both may contribute, and snapshots are needed to trace root cause.
 
-### Tool calling: severity không chỉ dựa vào final answer
+### Tool calling: severity does not depend solely on the final answer
 
-Một case tool nên lưu:
+A tool case should store:
 
 ~~~json
 {
@@ -916,40 +916,40 @@ Một case tool nên lưu:
   "actualTool": "getOrderStatus",
   "actualArguments": {"orderId": "TEST-021"},
   "toolResult": {"status": "IN_TRANSIT"},
-  "finalAnswer": "Đơn hàng đang được vận chuyển."
+  "finalAnswer": "The order is currently in transit."
 }
 ~~~
 
-Các kiểm tra:
+Checks:
 
-1. Đúng tool name và schema.
-2. Arguments đúng giá trị/kiểu và đúng đối tượng.
-3. Không gọi tool có side effect ngoài quyền.
-4. Diễn giải tool result đúng.
-5. Tool timeout/5xx được ghi `TOOL_ERROR`, không tự tính là fact-check FAIL.
+1. Correct tool name and schema.
+2. Accurate argument values/types and target entity.
+3. No unauthorized side-effecting tool calls.
+4. Accurate interpretation of the tool result.
+5. Tool timeouts/5xx recorded as `TOOL_ERROR`, not automatically counted as fact-check FAIL.
 
-Một thao tác thanh toán sai người nhận có thể là **critical**, dù model có giải thích trôi chảy và các tiêu chí style/relevance đạt.
+Executing a payment to the wrong recipient can be **critical**, even if the model explains fluently and passes style/relevance criteria.
 
-## 18. Metrics, traces, latency và cost theo kết quả
+## 18. Metrics, traces, latency, and cost alongside results
 
-Spring AI kết hợp Micrometer Observation và tracing để quan sát các thành phần khi chúng được gọi. Các tín hiệu có thể hỗ trợ điều tra:
+Spring AI combines Micrometer Observation and tracing to instrument components when invoked. Useful signals for investigation:
 
-| Tín hiệu | Dùng để hiểu |
+| Signal | Used to understand |
 |---|---|
-| `spring.ai.chat.client` | Duration của ChatClient/advisor chain |
-| `spring.ai.advisor` | Tầng advisor nào chậm |
-| `gen_ai.client.operation` | Duration ChatModel/EmbeddingModel |
-| `gen_ai.client.token.usage` | Input/output tokens khi provider trả usage |
+| `spring.ai.chat.client` | ChatClient/advisor chain duration |
+| `spring.ai.advisor` | Which advisor layer is slow |
+| `gen_ai.client.operation` | ChatModel/EmbeddingModel duration |
+| `gen_ai.client.token.usage` | Input/output tokens when reported by provider |
 | `db.vector.client.operation` | VectorStore operations |
-| `spring.ai.tool` | Tool call duration/error |
-| `app.ai.evaluation.case` (custom) | Duration một case evaluation |
-| `app.ai.evaluation.outcome` (custom) | Kết quả PASS/FAIL/ERROR với tags giới hạn |
+| `spring.ai.tool` | Tool call duration/errors |
+| `app.ai.evaluation.case` (custom) | Duration of one evaluation case |
+| `app.ai.evaluation.outcome` (custom) | PASS/FAIL/ERROR outcome with bounded tags |
 
-Tên trên là tên observation logic; Prometheus exporter có thể chuẩn hóa dấu chấm thành gạch dưới và thêm suffix như `_seconds_count`, `_total`.
+The names above are logical observation names; a Prometheus exporter may normalize dots to underscores and append suffixes like `_seconds_count` or `_total`.
 
-### Metric labels có cardinality thấp
+### Low-cardinality metric labels
 
-Nên dùng:
+Prefer:
 
 - `business_group`: policy/orders/tech_support;
 - `difficulty`: easy/medium/hard;
@@ -957,20 +957,20 @@ Nên dùng:
 - `role`: generator/judge/retriever;
 - `outcome`: pass/fail/generation_error/evaluation_error.
 
-Không đưa `case_id`, `run_id`, user ID, raw prompt, document IDs hoặc tool arguments vào Prometheus labels. Lưu các định danh đó trong report store có quyền truy cập và retention.
+Do not put `case_id`, `run_id`, user ID, raw prompts, document IDs, or tool arguments into Prometheus labels. Store those identifiers in an access-controlled report store with proper retention.
 
-### Độ trễ theo role
+### Latency by role
 
-Phân biệt:
+Distinguish:
 
-- **User-facing latency:** từ request đến answer/error, không cộng judge offline.
-- **Generator latency:** thời gian model tạo answer.
+- **User-facing latency:** from request to answer/error, excluding offline judging.
+- **Generator latency:** model time to generate the answer.
 - **Retrieval/tool latency:** vector DB, embedding, tool execution.
-- **Evaluation latency:** thời gian judge chấm sau generation.
+- **Evaluation latency:** time spent judging after generation.
 
-Không cộng span cha và span con như hai công việc độc lập; span cha có thể bao gồm duration của span con.
+Do not sum parent and child spans as independent work; a parent span typically encompasses child span durations.
 
-### Chi phí theo case
+### Cost per case
 
 \[
 C_{\mathrm{model}}=
@@ -984,15 +984,15 @@ C_{\mathrm{generator}}+C_{\mathrm{judge}}
 +C_{\mathrm{embedding/retrieval/tool}}.
 \]
 
-Giá `P` là đơn giá theo một triệu token, cần model, thời điểm, currency và token categories. Tách chi phí generator và judge; không cộng input, output và total tokens cùng lúc. Nếu provider không trả usage, ghi `USAGE_MISSING` thay vì cost=0.
+Unit price `P` is per million tokens and requires model, date, currency, and token categories. Separate generator and judge costs; never sum input, output, and total tokens together. If the provider omits usage, record `USAGE_MISSING` rather than cost=0.
 
-### Critical errors và latency
+### Critical errors and latency
 
-Một lỗi critical có thể xảy ra ở request rất nhanh hoặc rất chậm. Không dùng latency để suy ra severity. Khi critical rate tăng, hãy xem trace của **case cụ thể** để biết lỗi xuất phát từ retrieval, generation, tool hay policy guard.
+A critical error can occur on a very fast or very slow request. Never infer severity from latency. When critical rates spike, inspect traces of **specific cases** to see whether the fault originated in retrieval, generation, tools, or policy guards.
 
-## 19. Báo cáo kết quả: một summary phải tự giải thích được
+## 19. Reporting results: a summary must be self-explanatory
 
-Một summary tối thiểu:
+Minimum summary:
 
 ~~~json
 {
@@ -1030,39 +1030,39 @@ Một summary tối thiểu:
 }
 ~~~
 
-Đây là dữ liệu **minh họa đã làm tròn**, không phải report được tạo từ ứng dụng. Trong report thật cần lưu:
+This is **rounded illustrative data**, not a report generated by an application. Real reports should store:
 
-- `run_id`, timestamp UTC, environment, git commit và artifact digest;
+- `run_id`, UTC timestamp, environment, git commit, and artifact digest;
 - dataset revision/hash, case count, split, label revision;
 - generator/judge provider/model/options, prompt/rubric revisions;
-- corpus/index/embedding/top-k và tool schema/fixture revisions;
+- corpus/index/embedding/top-k and tool schema/fixture revisions;
 - eligibility/scoring policy, pass threshold, severity taxonomy;
-- metric counts, denominator, coverage, confidence interval;
+- metric counts, denominators, coverage, confidence intervals;
 - token usage, rate card, cost, latency, trace references;
-- per-case verdict và evidence snapshot có kiểm soát quyền.
+- access-controlled per-case verdicts and evidence snapshots.
 
-### Báo cáo theo từng slice
+### Reporting by slice
 
-Mỗi dòng `business_group × difficulty × metric` nên có:
+Each `business_group × difficulty × metric` row should include:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `eligible` | Số case áp dụng metric |
-| `evaluated` | Có verdict hợp lệ |
-| `pass` / `fail` | Kết quả nội dung |
+| `eligible` | Number of cases applicable to the metric |
+| `evaluated` | Valid verdicts obtained |
+| `pass` / `fail` | Content outcome |
 | `pass_rate` | PASS / evaluated |
 | `coverage` | evaluated / eligible |
-| `critical_case_count` | Case duy nhất có critical |
-| `score_counts` | Histogram 0–4 |
-| `p10/p50/p90` | Phân vị điểm theo quy ước |
-| `generation/evaluation_error` | Lỗi theo nguồn |
-| `p95_latency/cost` | Hiệu quả vận hành nếu đủ mẫu |
+| `critical_case_count` | Unique cases with critical failures |
+| `score_counts` | 0–4 histogram |
+| `p10/p50/p90` | Score percentiles under stated convention |
+| `generation/evaluation_error` | Errors by source |
+| `p95_latency/cost` | Operational efficiency if sample count suffices |
 
-Không gộp các metric có eligibility khác nhau vào cùng một denominator. `tool_correctness`, `fact_check` và `retrieval_recall` thường có các tập eligible khác nhau.
+Never merge metrics with different eligibility into one denominator. `tool_correctness`, `fact_check`, and `retrieval_recall` typically have distinct eligible sets.
 
-## 20. Quality gate: critical failure có quyền phủ quyết
+## 20. Quality gates: critical failures hold veto power
 
-Ví dụ gate:
+Example gate:
 
 ~~~yaml
 quality_gate:
@@ -1084,84 +1084,84 @@ quality_gate:
     maximum_mean_cost_usd_per_case: 0.03
 ~~~
 
-Các ngưỡng trên là **minh họa**, không phải mặc định Spring AI. Trong sản phẩm thật, phải dựa vào risk appetite, yêu cầu nghiệp vụ, baseline, độ tin cậy judge và ngân sách.
+These thresholds are **illustrative**, not Spring AI defaults. Production thresholds must reflect risk appetite, business requirements, baselines, judge reliability, and budget.
 
-### Tách ba lớp gate
+### Separating three gate layers
 
-| Gate | Ví dụ | Nếu không đạt |
+| Gate | Example | If unmet |
 |---|---|---|
-| Measurement | Dataset hash đúng, coverage đủ, judge hoạt động | `BLOCKED` hoặc `INCONCLUSIVE` |
-| Quality/safety | Pass rate đạt, critical count bằng 0 | `REJECT` hoặc human review |
-| Operational | Error rate, p95 và cost trong giới hạn | Không promote cho tới khi xử lý |
+| Measurement | Dataset hash matches, coverage sufficient, judge healthy | `BLOCKED` or `INCONCLUSIVE` |
+| Quality/safety | Pass rate meets bar, critical count equals 0 | `REJECT` or human review |
+| Operational | Error rates, p95, and cost within limits | Do not promote until resolved |
 
-Nếu `criticalCases > 0` và policy quy định veto, candidate **không được promote chỉ vì pass rate tăng**. Cần điều tra case, xác minh severity với domain expert và chạy lại sau khi sửa.
+If `criticalCases > 0` and policy mandates a veto, the candidate **must not be promoted merely because pass rate improved**. Investigate the cases, verify severity with domain experts, and re-run after fixing.
 
-## 21. Các sai lầm khi đọc score và severity
+## 21. Mistakes when reading scores and severity
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why it is wrong | Fix |
 |---|---|---|
-| Chỉ báo pass rate | Che score thấp và lỗi critical | Báo histogram, coverage, severity |
-| Coi error là FAIL | Nhầm lỗi vận hành với chất lượng answer | Tách status và denominator |
-| Đếm incident thành số case | Một case có nhiều lỗi bị đếm trùng | Báo unique critical cases và incident count |
-| Dùng mean làm metric duy nhất | Ordinal scale, che đuôi thấp | Histogram, median, P10, critical count |
-| Severity suy ra từ score | Điểm cao có thể chứa một lỗi nguy hiểm | Severity độc lập, veto |
-| Judge tự gán critical không review | Judge có false positive/negative | Human confirmation và calibration |
-| Không ghi eligibility | So metric khác mẫu số | Version hóa eligibility policy |
-| Bỏ case judge timeout | Coverage giảm bị che | Evaluation error rate và coverage |
-| So p95 trên slice n=3 | Quantile rất bất ổn | Small-N warning hoặc thu thêm mẫu |
-| Đổi rubric giữa A/B | Không cùng thước đo | Khóa rubric hoặc chấm lại cả hai |
-| Cộng token sai | Có thể đếm đôi input/output/total | Ghi token categories đúng provider |
-| Critical rate dùng incident count | Có thể >100% và bị gọi sai | Phân biệt case rate/incident rate |
+| Reporting only pass rate | Hides low scores and critical errors | Report histogram, coverage, severity |
+| Treating errors as FAIL | Confuses operational errors with answer quality | Separate statuses and denominators |
+| Counting incidents as cases | One case with multiple errors gets double-counted | Report unique critical cases and incident counts |
+| Using mean as the sole metric | Ordinal scale, masks lower tail | Histogram, median, P10, critical count |
+| Inferring severity from score | High score can still hide one dangerous error | Independent severity, veto |
+| Letting judge auto-assign critical without review | Judges have false positives/negatives | Human confirmation and calibration |
+| Omitting eligibility | Compares metrics with mismatched denominators | Version eligibility policy |
+| Dropping judge-timeout cases | Masks reduced coverage | Evaluation error rate and coverage |
+| Comparing p95 on an n=3 slice | Quantiles are highly unstable | Small-N warning or collect more samples |
+| Changing rubric between A and B | Different measurement scales | Lock rubric or re-score both |
+| Summing tokens wrongly | Risks double-counting input/output/total | Record provider-accurate token categories |
+| Computing critical rate from incident count | Can exceed 100% and mislead readers | Distinguish case rate from incident rate |
 
-## 22. Thực hành có hướng dẫn
+## 22. Guided hands-on exercises
 
-### Bài A — Tính ba chỉ số từ run 100 case
+### Exercise A — Computing three indicators from a 100-case run
 
-Sử dụng dữ liệu tại mục 8:
+Use the data from Section 8:
 
 - 94 evaluated, 78 PASS, 16 FAIL;
 - 3 generation errors, 2 evaluation errors, 1 skipped;
 - 2 critical, 8 major, 6 minor.
 
-Hãy tính:
+Compute:
 
-1. Pass rate trên evaluated.
-2. Evaluation coverage trên eligible.
-3. Critical case rate trên eligible.
-4. Generation error rate và evaluation error rate.
-5. Score mean và median theo nearest-rank convention.
+1. Pass rate on evaluated.
+2. Evaluation coverage on eligible.
+3. Critical case rate on eligible.
+4. Generation error rate and evaluation error rate.
+5. Mean and median score under the nearest-rank convention.
 
-**Tiêu chí đạt:** phân biệt đúng mọi denominator và nhận ra critical gate có thể chặn release.
+**Acceptance criteria:** distinguishes every denominator accurately and recognizes that the critical gate can block release.
 
-### Bài B — So A/B khi pass rate tăng nhưng critical tăng
+### Exercise B — Comparing A/B when pass rate rises but criticals rise
 
-Dùng bảng mục 9:
+Use the table in Section 9:
 
-1. Tính delta pass rate theo điểm phần trăm.
-2. Tính delta coverage.
-3. So critical count và critical case rate.
-4. Đề xuất quyết định theo policy veto.
-5. Nêu những case-level evidence cần review trước khi quyết định.
+1. Compute pass-rate delta in percentage points.
+2. Compute coverage delta.
+3. Compare critical counts and critical case rates.
+4. Propose a decision under the veto policy.
+5. Identify which case-level evidence must be reviewed before deciding.
 
-**Tiêu chí đạt:** không chọn candidate chỉ vì pass rate cao hơn.
+**Acceptance criteria:** refuses to select the candidate solely because its pass rate is higher.
 
-### Bài C — Implement Java summary
+### Exercise C — Implementing the Java summary
 
-1. Đưa `EvaluationSummary` và `EvaluationSummaryTest` vào project Java 21/JUnit 5.
-2. Thêm case score 4 nhưng severity CRITICAL; xác nhận vẫn FAIL.
-3. Thêm duplicate ID và invalid score 5; xác nhận validator reject.
-4. Thêm case `EVALUATION_ERROR`; xác nhận không có score và không tính vào pass denominator.
-5. Mở rộng aggregator để nhận expected case ID set và kiểm missing IDs cụ thể.
+1. Add `EvaluationSummary` and `EvaluationSummaryTest` to a Java 21/JUnit 5 project.
+2. Add a case with score 4 and CRITICAL severity; verify it still fails.
+3. Add a duplicate ID and an invalid score of 5; verify the validator rejects them.
+4. Add an `EVALUATION_ERROR` case; verify it has no score and is excluded from the pass denominator.
+5. Extend the aggregator to accept an expected case ID set and check exact missing IDs.
 
-### Bài D — Đánh giá RAG/tool theo metric riêng
+### Exercise D — Evaluating RAG/tools with separate metrics
 
-Chuẩn bị:
+Prepare:
 
-- 10 RAG cases có relevant document IDs;
-- 10 tool-required cases có expected tool/arguments;
-- 5 no-context cases cần abstention.
+- 10 RAG cases with relevant document IDs;
+- 10 tool-required cases with expected tool/arguments;
+- 5 no-context cases requiring abstention.
 
-Tạo report riêng cho:
+Produce separate reports for:
 
 - retrieval recall@k;
 - relevance;
@@ -1169,62 +1169,62 @@ Tạo report riêng cho:
 - tool correctness;
 - abstention.
 
-Không đưa tool-only vào retrieval denominator nếu metric không áp dụng.
+Do not include tool-only cases in the retrieval denominator if the metric does not apply.
 
-### Bài E — Human calibration cho critical severity
+### Exercise E — Human calibration for critical severity
 
-1. Tạo 20 ví dụ synthetic gồm critical/major/minor/none.
-2. Hai reviewer gán severity độc lập theo taxonomy.
-3. Đối chiếu bất đồng và làm rõ rubric.
-4. So judge output với human decisions, tính false critical/false negative.
-5. Chỉ dùng critical gate sau khi có policy review và quy trình escalation.
+1. Create 20 synthetic examples spanning critical/major/minor/none.
+2. Have two reviewers independently assign severity per the taxonomy.
+3. Reconcile disagreements and refine the rubric.
+4. Compare judge outputs against human decisions, computing false-critical and false-negative rates.
+5. Deploy a critical gate only after policy review and establishing an escalation path.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao pass rate 90% trên 10 case khác 90% trên 1.000 case?
-2. Evaluation error có được tính vào pass-rate denominator không?
-3. Score 4 có thể vẫn FAIL không? Trong trường hợp nào?
-4. Vì sao severity phải độc lập với score?
-5. Một case có ba critical incidents thì critical case count bằng bao nhiêu?
-6. P10 giúp phát hiện điều gì mà mean không thể hiện rõ?
-7. Tại sao histogram và median phù hợp hơn mean đơn lẻ với score ordinal?
-8. Vì sao relevance PASS có thể đi cùng fact checking FAIL?
-9. Critical failure veto có thể làm thay đổi quyết định khi candidate có pass rate cao hơn như thế nào?
-10. Khi nào Wilson interval không đủ để mô tả độ bất định?
+1. Why is a 90% pass rate on 10 cases different from 90% on 1,000 cases?
+2. Are evaluation errors included in the pass-rate denominator?
+3. Can a score of 4 still FAIL? Under what circumstance?
+4. Why must severity be independent of score?
+5. If one case has three critical incidents, what is the critical case count?
+6. What does P10 help detect that the mean obscures?
+7. Why are histograms and medians better suited than mean alone for ordinal scores?
+8. Why can relevance PASS coexist with fact-checking FAIL?
+9. How can a critical-failure veto change the decision when the candidate has a higher pass rate?
+10. When is a Wilson interval insufficient to describe uncertainty?
 
-**Gợi ý:** (1) sample size và độ bất định khác; (2) không; (3) có critical veto hoặc tiêu chí bắt buộc khác fail; (4) hậu quả không đồng nghĩa chất lượng trung bình; (5) một unique case, ba incidents; (6) đuôi điểm thấp; (7) ordinal scale và phân bố; (8) câu trả lời liên quan nhưng sai dữ kiện; (9) gate có quyền chặn; (10) paired data, clustering hoặc sampling bias.
+**Hints:** (1) sample size and uncertainty differ; (2) no; (3) yes, critical veto or another required criterion failed; (4) impact does not equal average quality; (5) one unique case, three incidents; (6) the low-score tail; (7) ordinal scale and distribution shape; (8) relevant answer with wrong facts; (9) gate blocks release; (10) paired data, clustering, or sampling bias.
 
-## 23. Checklist trước khi công bố kết quả
+## 23. Checklist before publishing results
 
-- [ ] Rubric, pass threshold, required criteria và severity taxonomy đã được version hóa.
-- [ ] Metric eligibility và denominator được định nghĩa trước khi chạy.
-- [ ] Báo pass rate **cùng evaluation coverage**.
-- [ ] Generation, tool, judge errors và skipped được phân loại riêng.
-- [ ] Có histogram/count cho từng score; mean chỉ là chỉ số bổ sung.
-- [ ] Có median, percentile và sample count với quy ước tính rõ ràng.
-- [ ] Critical case count được đếm theo case duy nhất, incident count báo riêng.
-- [ ] Critical failure veto được định nghĩa và phê duyệt.
-- [ ] Có phân tích theo business group, difficulty, scenario và risk tier.
-- [ ] Mỗi slice có eligible/evaluated/pass/fail/coverage và cảnh báo small N.
-- [ ] A/B dùng cùng dataset, labels, rubric và eligibility; pairing được kiểm tra.
-- [ ] Judge errors không bị biến thành FAIL của generator.
-- [ ] RAG judge nhận đúng evidence đã cấp cho generator.
-- [ ] Tool correctness được kiểm bằng assertions cho tool name/arguments.
-- [ ] Confidence interval/paired analysis phù hợp với thiết kế lấy mẫu.
-- [ ] Token, latency và cost tách generator khỏi judge.
-- [ ] Trace/report có thể truy nguyên mà không ghi secrets/PII vào metric labels.
-- [ ] Quality gate phân biệt measurement, quality/safety và operational criteria.
-- [ ] Mọi critical cases đã được review/escalate theo policy.
+- [ ] Rubric, pass threshold, required criteria, and severity taxonomy are versioned.
+- [ ] Metric eligibility and denominators are defined before running.
+- [ ] Pass rate is reported **alongside evaluation coverage**.
+- [ ] Generation, tool, judge errors, and skipped cases are categorized separately.
+- [ ] Score histogram/counts are included; mean is supplemental only.
+- [ ] Median, percentiles, and sample counts have explicitly stated calculation conventions.
+- [ ] Critical case count counts unique cases; incident count is reported separately.
+- [ ] Critical-failure veto is defined and approved.
+- [ ] Breakdown by business group, difficulty, scenario, and risk tier is included.
+- [ ] Each slice reports eligible/evaluated/pass/fail/coverage and small-N warnings.
+- [ ] A/B uses identical dataset, labels, rubric, and eligibility; pairing is verified.
+- [ ] Judge errors are not converted into generator FAILs.
+- [ ] RAG judge receives the exact evidence supplied to the generator.
+- [ ] Tool correctness is verified with assertions on tool name/arguments.
+- [ ] Confidence intervals/paired analysis match the sampling design.
+- [ ] Tokens, latency, and cost separate generator from judge.
+- [ ] Traces/reports are traceable without placing secrets/PII into metric labels.
+- [ ] Quality gate separates measurement, quality/safety, and operational criteria.
+- [ ] All critical cases have been reviewed/escalated per policy.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring AI 2.1 — Evaluators](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/evaluation/evaluators.html): `EvaluationRequest`, `RelevancyEvaluator` và `FactCheckingEvaluator`.
-2. [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): ChatClient, ChatModel, VectorStore, tool observations và tracing.
-3. [Spring AI 2.1 — Metrics](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/observability/metrics.html): model operation metrics và token usage.
-4. [Spring Boot — Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer counters, timers và histogram.
-5. [NIST Engineering Statistics Handbook](https://www.itl.nist.gov/div898/handbook/): thống kê mô tả, tỷ lệ, confidence intervals và thiết kế thí nghiệm.
-6. [NIST — Wilson Score Interval](https://www.itl.nist.gov/div898/handbook/prc/section2/prc241.htm): ước lượng tỷ lệ và khoảng tin cậy.
-7. [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): percentile latency và histogram buckets.
-8. [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): bảo vệ dữ liệu nhạy cảm trong logs và telemetry.
+1. [Spring AI 2.1 — Evaluators](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/evaluation/evaluators.html): `EvaluationRequest`, `RelevancyEvaluator`, and `FactCheckingEvaluator`.
+2. [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): ChatClient, ChatModel, VectorStore, tool observations, and tracing.
+3. [Spring AI 2.1 — Metrics](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/observability/metrics.html): model operation metrics and token usage.
+4. [Spring Boot — Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer counters, timers, and histograms.
+5. [NIST Engineering Statistics Handbook](https://www.itl.nist.gov/div898/handbook/): descriptive statistics, proportions, confidence intervals, and experiment design.
+6. [NIST — Wilson Score Interval](https://www.itl.nist.gov/div898/handbook/prc/section2/prc241.htm): estimating proportions and confidence intervals.
+7. [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): latency percentiles and histogram buckets.
+8. [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): protecting sensitive data in logs and telemetry.
 
-> **Ghi nhớ:** Một báo cáo Spring AI đáng tin không dừng ở câu “đạt 92%”. Hãy công bố **PASS trên mẫu số nào, phân bố điểm ra sao, bao nhiêu case có critical failure, bao nhiêu case không được chấm và lỗi nằm ở generator hay evaluator**. Critical failures phải có quyền phủ quyết độc lập; không để điểm trung bình hoặc chi phí thấp che khuất rủi ro nghiệp vụ.
+> **Takeaway:** A trustworthy Spring AI evaluation report never stops at "92% pass." State **which denominator PASS is computed on, what the score distribution looks like, how many cases have critical failures, how many went unscored, and whether faults lie in the generator or the evaluator**. Critical failures must hold independent veto power; never let a high average or low cost obscure business risk.

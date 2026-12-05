@@ -1,59 +1,59 @@
-# Phụ thuộc do kế thừa hoặc triển khai interface
+# Dependencies from Inheritance or Interface Implementation
 
-Trong Java, một class có thể phụ thuộc vào class hoặc interface của module khác **chỉ bằng việc khai báo `extends` hoặc `implements`**. Không cần tạo đối tượng, gọi phương thức hay chạy ứng dụng: tên kiểu ở mệnh đề kế thừa/triển khai đã thiết lập quan hệ phụ thuộc trong mã nguồn và bytecode.
+In Java, a class can depend on a class or interface in another module **merely by declaring `extends` or `implements`**. No object creation, method invocation, or application execution is required: the type name in the inheritance/implementation clause establishes the dependency relationship in source code and bytecode.
 
-Đây là chủ đề của chương **Dependency rules** thuộc `SPRING_MODULITH_VERIFICATION_TESTING`. Trong phạm vi học phần, chúng ta dùng `ApplicationModules` và các quy tắc phụ thuộc để kiểm chứng ranh giới kiến trúc Spring Modulith, đồng thời thực hành `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu, tích hợp và tích hợp quality gate trong CI nhằm ngăn phụ thuộc sai và hồi quy. Bài này tập trung vào **hướng phụ thuộc do `extends`/`implements`**, khi nào quan hệ đó hợp lệ, khi nào vượt ranh giới module, và cách kiểm chứng.
+This topic belongs to the **Dependency rules** chapter of `SPRING_MODULITH_VERIFICATION_TESTING`. Within this course scope, we use `ApplicationModules` and dependency rules to verify Spring Modulith architectural boundaries, while practicing `@ApplicationModuleTest`, event testing, database testing, integration testing, and CI quality gates to prevent invalid dependencies and regressions. This lesson focuses on **dependency direction caused by `extends`/`implements`**, when that relationship is valid, when it crosses module boundaries, and how to verify it.
 
-## 1. Kế thừa tạo cạnh phụ thuộc theo hướng nào?
+## 1. Which Direction Does Inheritance Create a Dependency Edge?
 
-Giả sử ứng dụng có hai application module:
+Suppose an application has two application modules:
 
-- **A = `sales`**: quản lý quy tắc khuyến mại của kênh bán hàng.
-- **B = `pricing`**: công bố hợp đồng tính chiết khấu.
+- **A = `sales`**: manages promotional rules for a sales channel.
+- **B = `pricing`**: exposes the discount calculation contract.
 
-Nếu `sales.WebCampaignDiscount implements pricing.DiscountPolicy` thì **`sales → pricing`**. Module `sales` biết interface của `pricing` để biên dịch và thực hiện hợp đồng. Điều đó **không có nghĩa `pricing` phải biết lớp `WebCampaignDiscount`**.
+If `sales.WebCampaignDiscount implements pricing.DiscountPolicy`, then **`sales → pricing`**. The `sales` module knows `pricing`'s interface in order to compile and fulfill the contract. That **does not mean `pricing` must know the `WebCampaignDiscount` class**.
 
 ```mermaid
 flowchart LR
-    A["sales<br/>(lớp triển khai)"] -->|"implements pricing.DiscountPolicy"| B["pricing<br/>(sở hữu interface)"]
+    A["sales<br/>(implementing class)"] -->|"implements pricing.DiscountPolicy"| B["pricing<br/>(interface owner)"]
 ```
 
-Tương tự, `class SalesRule extends PricingRule` tạo `sales → pricing` nếu `PricingRule` thuộc module `pricing`. **Mũi tên đi từ lớp con/kiểu triển khai về kiểu cha hoặc interface được nhắc đến**, chứ không đi theo chiều gọi phương thức tại runtime.
+Similarly, `class SalesRule extends PricingRule` creates `sales → pricing` if `PricingRule` belongs to the `pricing` module. **The arrow points from the subclass/implementing type toward the referenced superclass or interface**, not in the direction of runtime method calls.
 
-Một điểm cần nhớ: `extends`/`implements` là phụ thuộc **tĩnh ở mức Java**. Dù một subclass không ghi đè phương thức nào, dù `@Override` bị bỏ đi, hay dù chưa có bean nào được tạo, quan hệ kiểu vẫn tồn tại.
+One point to remember: `extends`/`implements` is a **static Java-level** dependency. Even if a subclass overrides no methods, even if `@Override` is omitted, or even if no bean has been created, the type relationship still exists.
 
-## 2. Nhận diện các dạng kế thừa và triển khai
+## 2. Recognizing Forms of Inheritance and Implementation
 
-| Khai báo trong module A | Kiểu thuộc B | Hướng phụ thuộc | Ý nghĩa |
+| Declaration in module A | Type belonging to B | Dependency direction | Meaning |
 | --- | --- | --- | --- |
-| `class AService extends BBaseService` | Lớp cha `BBaseService` | A → B | A kế thừa hành vi/trạng thái do B định nghĩa |
-| `class APolicy implements BPolicy` | Interface `BPolicy` | A → B | A cam kết thực hiện hợp đồng thuộc B |
-| `interface AContract extends BContract` | Interface cha `BContract` | A → B | API của A mở rộng hợp đồng B |
-| `record AEvent(...) implements BMarker` | Interface `BMarker` | A → B | Record vẫn có thể triển khai interface |
-| `class APolicy extends ABase implements BPolicy` | `ABase` thuộc A, `BPolicy` thuộc B | A → B | Cạnh xuyên module do `implements`, không phải `extends ABase` |
+| `class AService extends BBaseService` | Superclass `BBaseService` | A → B | A inherits behavior/state defined by B |
+| `class APolicy implements BPolicy` | Interface `BPolicy` | A → B | A commits to fulfilling a contract owned by B |
+| `interface AContract extends BContract` | Superinterface `BContract` | A → B | A's API extends B's contract |
+| `record AEvent(...) implements BMarker` | Interface `BMarker` | A → B | Records can still implement interfaces |
+| `class APolicy extends ABase implements BPolicy` | `ABase` in A, `BPolicy` in B | A → B | The cross-module edge comes from `implements`, not `extends ABase` |
 
-**Không phải mọi `extends` đều là phụ thuộc giữa application module.** Ví dụ, `class X extends RuntimeException` chỉ tham chiếu kiểu thuộc thư viện Java chuẩn, không hình thành cạnh đến một application module khác của ứng dụng. Tương tự, `implements Serializable` là phụ thuộc đến API Java, không phải đến module nghiệp vụ.
+**Not every `extends` is an inter-application-module dependency.** For example, `class X extends RuntimeException` only references a standard Java library type and does not form an edge to another application module in the application. Similarly, `implements Serializable` is a dependency on a Java API, not on a business module.
 
-Trong Java, class thường chỉ được `extends` **một class**, nhưng có thể `implements` **nhiều interface**. Một interface cũng có thể `extends` nhiều interface. Vì vậy một khai báo có thể tạo cạnh đến nhiều module:
+In Java, a class can normally `extends` **only one class**, but can `implements` **multiple interfaces**. An interface can also `extends` multiple interfaces. Therefore, a single declaration can create edges to multiple modules:
 
 ```java
-// Minh họa cú pháp: BPolicy thuộc pricing, CAuditable thuộc audit
+// Syntax illustration: BPolicy belongs to pricing, CAuditable belongs to audit
 class CampaignPolicy implements BPolicy, CAuditable {
-    // Phải hiện thực các phương thức trừu tượng theo hợp đồng.
+    // Must implement the abstract methods according to the contract.
 }
 ```
 
-Nếu class này thuộc `sales` thì hình thành các cạnh `sales → pricing` và `sales → audit`. Đây là ví dụ minh họa quan hệ kiểu; các interface giả định không phải API có sẵn của Spring Modulith.
+If this class belongs to `sales`, it forms the edges `sales → pricing` and `sales → audit`. This example illustrates type relationships; the hypothetical interfaces are not built-in Spring Modulith APIs.
 
-## 3. Ví dụ thực tế: module A triển khai interface công khai của B
+## 3. Practical Example: Module A Implements B's Public Interface
 
-Xét cấu trúc package:
+Consider the package structure:
 
 ```text
 com.example.shop
 ├── ShopApplication.java
 ├── pricing                            ← module B
-│   ├── DiscountPolicy.java           ← API mặc định của pricing
+│   ├── DiscountPolicy.java           ← default API of pricing
 │   ├── PricingService.java
 │   └── internal
 │       └── DefaultPricingRules.java
@@ -64,9 +64,9 @@ com.example.shop
         └── SalesCampaignService.java
 ```
 
-Ở cách phát hiện module mặc định, `pricing` và `sales` là hai application module; package con `pricing.internal` là chi tiết bên trong `pricing`. Interface nằm trực tiếp trong package `pricing` là một phần API mặc định của module đóng.
+Under default module detection, `pricing` and `sales` are two application modules; the sub-package `pricing.internal` is an internal detail of `pricing`. Interfaces located directly in the `pricing` package form part of the closed module's default API.
 
-Module `pricing` định nghĩa hợp đồng cho những quy tắc giảm giá có thể được mở rộng:
+The `pricing` module defines an extensible contract for discount rules:
 
 ```java
 // com/example/shop/pricing/DiscountPolicy.java
@@ -80,7 +80,7 @@ public interface DiscountPolicy {
 }
 ```
 
-Module `sales` triển khai hợp đồng đó:
+The `sales` module implements that contract:
 
 ```java
 // com/example/shop/sales/WebCampaignDiscount.java
@@ -105,9 +105,9 @@ public class WebCampaignDiscount implements DiscountPolicy {
 }
 ```
 
-Ở ví dụ này, chỉ riêng `implements DiscountPolicy` đã đủ chứng minh **`sales → pricing`**. Những phương thức `supports` và `discount` làm hợp đồng có ích ở runtime, nhưng không phải điều kiện để quan hệ kiểu xuất hiện. Annotation `@Component` của Spring giúp đăng ký bean; nó không đảo chiều phụ thuộc giữa hai application module.
+In this example, `implements DiscountPolicy` alone is enough to establish **`sales → pricing`**. The `supports` and `discount` methods make the contract useful at runtime, but they are not required for the type relationship to exist. Spring's `@Component` annotation registers the bean; it does not invert the dependency between the two application modules.
 
-Module `pricing` có thể nhận mọi bean triển khai chính interface **do nó sở hữu**, mà không import class cụ thể của `sales`:
+The `pricing` module can receive all beans implementing the interface **it owns itself**, without importing concrete classes from `sales`:
 
 ```java
 // com/example/shop/pricing/PricingService.java
@@ -131,15 +131,15 @@ public class PricingService {
 }
 ```
 
-Khi chạy trong một Spring context quét được các bean phù hợp, `WebCampaignDiscount` có thể được đưa vào danh sách `DiscountPolicy`. Đây là **quan hệ cộng tác tại runtime**: `pricing` có thể gọi một implementation do `sales` cung cấp. Còn **đồ thị phụ thuộc kiểu** của các đoạn mã trên chỉ có cạnh `sales → pricing`; `PricingService` dùng kiểu `DiscountPolicy` thuộc chính `pricing` và không nhắc tên `WebCampaignDiscount`.
+When running in a Spring context that scans the relevant beans, `WebCampaignDiscount` can be populated into the `DiscountPolicy` list. This is a **runtime collaboration relationship**: `pricing` can invoke an implementation provided by `sales`. Meanwhile, the **type dependency graph** of the code above only has the `sales → pricing` edge; `PricingService` uses the `DiscountPolicy` type belonging to `pricing` itself and does not mention `WebCampaignDiscount`.
 
-Điều này quan trọng cho thiết kế plugin/extension: **module sở hữu interface không cần biết trước tất cả module sẽ triển khai interface đó**. Cách tách này có thể giúp tránh chu trình, dù vẫn cần kiểm thử kết quả wiring thực tế.
+This matters for plugin/extension design: **the module owning the interface does not need to know in advance all modules that will implement it**. This separation helps avoid cycles, though actual wiring results still need to be tested.
 
-## 4. Kế thừa lớp cha: phụ thuộc sâu hơn một hợp đồng
+## 4. Extending a Superclass: Deeper Coupling Than a Contract
 
-Khi dùng `extends`, lớp con thường kế thừa các phương thức và có thể cả hành vi được bảo vệ (`protected`), khiến mức ghép nối lớn hơn việc chỉ triển khai interface.
+When using `extends`, a subclass typically inherits methods and potentially `protected` behavior, resulting in tighter coupling than merely implementing an interface.
 
-Giả sử `pricing` cung cấp một lớp cơ sở ở package API:
+Suppose `pricing` provides a base class in its API package:
 
 ```java
 // com/example/shop/pricing/AbstractDiscountPolicy.java
@@ -155,7 +155,7 @@ public abstract class AbstractDiscountPolicy implements DiscountPolicy {
 }
 ```
 
-Module `sales` kế thừa:
+The `sales` module extends it:
 
 ```java
 // com/example/shop/sales/LoyaltyDiscount.java
@@ -180,15 +180,15 @@ public class LoyaltyDiscount extends AbstractDiscountPolicy {
 }
 ```
 
-`LoyaltyDiscount` chỉ có một mệnh đề `extends` trỏ đến lớp của B, nhưng qua lớp cha nó cũng thực hiện hợp đồng `DiscountPolicy`. Cạnh xuyên module vẫn là **`sales → pricing`**. Module B thay đổi constructor, phương thức `protected` hoặc hành vi của `AbstractDiscountPolicy` có thể buộc module A phải thay đổi hoặc gây hồi quy. Vì vậy khi chỉ cần hợp đồng, **ưu tiên interface và composition**; chỉ công bố lớp cơ sở để kế thừa khi B thực sự muốn hỗ trợ kiểu mở rộng này.
+`LoyaltyDiscount` has only an `extends` clause pointing to B's class, yet through its superclass it also fulfills the `DiscountPolicy` contract. The cross-module edge remains **`sales → pricing`**. Changes in module B to constructors, `protected` methods, or `AbstractDiscountPolicy` behavior can force module A to change or cause regressions. Thus, when only a contract is needed, **prefer interfaces and composition**; only expose base classes for inheritance when B genuinely intends to support that extension style.
 
-Nếu lớp cơ sở nằm trong `pricing.internal.AbstractDiscountPolicy` thì việc `sales extends` lớp đó là **truy cập nội bộ xuyên module** đối với module đóng, cho dù class có modifier `public` và mã Java biên dịch được trên classpath.
+If the base class resides in `pricing.internal.AbstractDiscountPolicy`, then `sales extends` that class constitutes **cross-module internal access** for a closed module, even if the class has the `public` modifier and the Java code compiles on the classpath.
 
-> Lưu ý: trong ví dụ trên `DiscountPolicy`, `AbstractDiscountPolicy` và `LoyaltyDiscount` đều là các kiểu minh họa của ứng dụng. `extends` và `implements` là cú pháp Java thông thường; Spring Modulith không đòi hỏi phải thêm annotation đặc biệt để các quan hệ kiểu này tồn tại.
+> Note: in the example above, `DiscountPolicy`, `AbstractDiscountPolicy`, and `LoyaltyDiscount` are all illustrative application types. `extends` and `implements` are standard Java syntax; Spring Modulith does not require special annotations for these type relationships to exist.
 
-## 5. Interface kế thừa interface và quan hệ bắc cầu
+## 5. Interface Extending Interface and Transitive Relationships
 
-Một interface của A có thể mở rộng interface của B:
+An interface in A can extend an interface in B:
 
 ```java
 // com/example/shop/pricing/DiscountPolicy.java
@@ -210,23 +210,23 @@ public interface SalesDiscountPolicy extends DiscountPolicy {
 }
 ```
 
-`SalesDiscountPolicy` chứa `extends DiscountPolicy`, do đó có cạnh **`sales → pricing`**, dù chưa có class nào implement `SalesDiscountPolicy`. Phụ thuộc nằm ngay trên **định nghĩa API của A**. Bất kỳ kiểu nào triển khai `SalesDiscountPolicy` cũng phải tuân thủ các nghĩa vụ interface kế thừa từ `DiscountPolicy`.
+`SalesDiscountPolicy` contains `extends DiscountPolicy`, so there is a **`sales → pricing`** edge, even before any class implements `SalesDiscountPolicy`. The dependency lies right on **A's API definition**. Any type implementing `SalesDiscountPolicy` must also fulfill the inherited interface obligations from `DiscountPolicy`.
 
-Phân biệt:
+Distinguish:
 
-- **Phụ thuộc trực tiếp:** A nhắc đến kiểu thuộc B bằng `extends`/`implements`.
-- **Quan hệ phụ thuộc bắc cầu trong đồ thị:** A → B và B → C tạo đường A → B → C. Điều đó không có nghĩa A đã trực tiếp import kiểu C.
-- **Kế thừa kiểu bắc cầu:** `AImpl extends ABase`, trong khi `ABase implements BInterface`. Class `AImpl` có thể là một `BInterface` theo luật kiểu Java, nhưng cần xem **nơi khai báo quan hệ** để đánh giá các cạnh trực tiếp mà bộ phân tích ghi nhận.
+- **Direct dependency:** A names a type belonging to B via `extends`/`implements`.
+- **Transitive dependency relationship in the graph:** A → B and B → C form a path A → B → C. That does not mean A directly imported type C.
+- **Transitive type inheritance:** `AImpl extends ABase`, while `ABase implements BInterface`. Class `AImpl` is a `BInterface` under Java typing rules, but inspect **where the relationship is declared** to evaluate the direct edges recorded by the analyzer.
 
-Đặc biệt, đừng suy luận kiểu “`pricing` có thể gọi implementation ở `sales` nên `pricing → sales`”. Chỉ khi mã của `pricing` thực sự tham chiếu đến kiểu do `sales` sở hữu thì mới có căn cứ cho cạnh Java tĩnh `pricing → sales`.
+In particular, do not reason that "`pricing` can call the implementation in `sales`, so `pricing → sales`". Only when `pricing`'s code actually references a type owned by `sales` is there a basis for a static Java edge `pricing → sales`.
 
-## 6. Kế thừa/triển khai khi nào vi phạm Dependency rules?
+## 6. When Does Inheritance/Implementation Violate Dependency Rules?
 
-Một cạnh A → B **không mặc nhiên là lỗi**. Spring Modulith xét đồng thời tính chu trình, quyền dùng module khác và bề mặt API được công bố.
+An edge A → B is **not automatically an error**. Spring Modulith simultaneously evaluates cycles, permission to use other modules, and the exposed API surface.
 
-### 6.1. Vượt ranh giới package nội bộ
+### 6.1. Crossing Internal Package Boundaries
 
-Giả sử module `pricing` có:
+Suppose module `pricing` has:
 
 ```java
 // com/example/shop/pricing/internal/BaseJpaDiscountCalculator.java
@@ -237,7 +237,7 @@ public abstract class BaseJpaDiscountCalculator {
 }
 ```
 
-Và module `sales` khai báo:
+And module `sales` declares:
 
 ```java
 // com/example/shop/sales/internal/SalesJpaDiscountCalculator.java
@@ -253,13 +253,13 @@ class SalesJpaDiscountCalculator extends BaseJpaDiscountCalculator {
 }
 ```
 
-Dù `BaseJpaDiscountCalculator` là `public`, nó nằm ở `pricing.internal`. Với mô hình module đóng, `sales` **không được kế thừa kiểu nội bộ đó** trừ khi package tương ứng được công bố hợp lệ. Việc làm này còn làm `sales` phụ thuộc vào chi tiết lưu trữ của `pricing`.
+Even though `BaseJpaDiscountCalculator` is `public`, it resides in `pricing.internal`. Under the closed-module model, `sales` **cannot inherit from that internal type** unless the corresponding package is properly exposed. Doing so also couples `sales` to `pricing`'s persistence details.
 
-Hướng sửa là công bố một interface nhỏ ở API `pricing` (ví dụ `DiscountPolicy`) và để A triển khai interface đó; giữ việc thao tác JPA trong nội bộ B. Không nên chuyển toàn bộ repository/entity của B ra package API chỉ để hợp thức hóa quan hệ kế thừa.
+The fix is to expose a small interface in `pricing`'s API (such as `DiscountPolicy`) and have A implement it, keeping JPA handling internal to B. Do not move B's entire repository/entity into the API package just to legitimize an inheritance relationship.
 
-### 6.2. Vi phạm danh sách phụ thuộc được phép
+### 6.2. Violating the Allowed-Dependencies List
 
-Nếu tại package gốc module `sales` có:
+If the root package of the `sales` module has:
 
 ```java
 // com/example/shop/sales/package-info.java
@@ -269,37 +269,37 @@ Nếu tại package gốc module `sales` có:
 package com.example.shop.sales;
 ```
 
-thì `sales` được phép phụ thuộc vào **API được công bố** của `pricing`. Bản thân chuỗi `"pricing"` chỉ thể hiện **chính sách cho phép**, không tự sinh cạnh. `WebCampaignDiscount implements DiscountPolicy` tạo cạnh thực tế hợp lệ nếu các điều kiện khác thỏa mãn.
+then `sales` is allowed to depend on `pricing`'s **exposed API**. The string `"pricing"` itself only expresses the **allow policy**, and does not generate an edge by itself. `WebCampaignDiscount implements DiscountPolicy` creates a valid actual edge if other conditions are met.
 
-Ngược lại:
+Conversely:
 
 ```java
-// Giả định AuditedDiscount thuộc module audit, không thuộc pricing
+// Assuming AuditedDiscount belongs to module audit, not pricing
 class SalesDiscount implements com.example.shop.audit.AuditedDiscount {
-    // Cần triển khai các phương thức theo contract tương ứng.
+    // Must implement methods according to the corresponding contract.
 }
 ```
 
-Nếu `sales` chỉ cho phép phụ thuộc `pricing`, mệnh đề `implements` dẫn tới **`sales → audit`** và có thể làm `verify()` thất bại. Việc class chưa được Spring scan hoặc chưa xuất hiện trong một luồng nghiệp vụ không hợp thức hóa phụ thuộc.
+If `sales` only permits depending on `pricing`, the `implements` clause produces **`sales → audit`** and can cause `verify()` to fail. The fact that the class has not yet been Spring-scanned or does not appear in a business flow does not legitimize the dependency.
 
-### 6.3. Chu trình phát sinh khi module B tham chiếu ngược module A
+### 6.3. Cycle Created When Module B References Module A Back
 
-Ví dụ:
+Example:
 
-1. `sales.WebCampaignDiscount implements pricing.DiscountPolicy` tạo **`sales → pricing`**.
-2. Một class trong `pricing` lại viết `@Import(sales.WebCampaignDiscount.class)` hoặc khai báo trường kiểu `sales.WebCampaignDiscount`, tạo **`pricing → sales`**.
+1. `sales.WebCampaignDiscount implements pricing.DiscountPolicy` creates **`sales → pricing`**.
+2. A class in `pricing` writes `@Import(sales.WebCampaignDiscount.class)` or declares a field of type `sales.WebCampaignDiscount`, creating **`pricing → sales`**.
 
 ```mermaid
 flowchart LR
     S[sales] -->|"implements DiscountPolicy"| P[pricing]
-    P -->|"import WebCampaignDiscount.class"| S
+    P -->|"imports WebCampaignDiscount.class"| S
 ```
 
-Đó là **vòng phụ thuộc giữa application module**. Nó xuất hiện ở cấp mã Java dù dependency injection khi chạy có thể vẫn thực hiện được. Trong mô hình mở rộng bằng interface, thường nên để `pricing` chỉ biết `DiscountPolicy` và Spring tự tìm các implementation, thay vì để `pricing` import từng lớp ở `sales`.
+That is a **dependency cycle between application modules**. It exists at the Java code level even if runtime dependency injection can still succeed. In an interface-based extension model, `pricing` should normally only know `DiscountPolicy` and let Spring discover implementations, rather than having `pricing` import concrete classes in `sales`.
 
-## 7. Named interface: chỉ công bố một nhóm hợp đồng cho A
+## 7. Named Interface: Exposing Only a Group of Contracts to A
 
-Nếu `pricing` muốn dành một package riêng cho hợp đồng extension, có thể đặt `DiscountPolicy` trong `pricing.spi` rồi công bố package đó bằng named interface:
+If `pricing` wants to dedicate a separate package to extension contracts, it can place `DiscountPolicy` in `pricing.spi` and expose that package as a named interface:
 
 ```java
 // com/example/shop/pricing/spi/package-info.java
@@ -318,7 +318,7 @@ public interface DiscountPolicy {
 }
 ```
 
-Và tại `sales`:
+And in `sales`:
 
 ```java
 // com/example/shop/sales/package-info.java
@@ -328,34 +328,34 @@ Và tại `sales`:
 package com.example.shop.sales;
 ```
 
-Khi `sales` viết `class WebDiscount implements pricing.spi.DiscountPolicy`, cạnh **`sales → pricing`** là phụ thuộc đến named interface `spi` được phép. Nếu thay bằng `extends pricing.internal.AbstractDiscountPolicy` thì sẽ vi phạm vì kiểu nội bộ không thuộc `pricing::spi`.
+When `sales` writes `class WebDiscount implements pricing.spi.DiscountPolicy`, the **`sales → pricing`** edge is an allowed dependency on the `spi` named interface. Replacing it with `extends pricing.internal.AbstractDiscountPolicy` causes a violation because the internal type does not belong to `pricing::spi`.
 
-**Hai tầng kiểm soát khác nhau:** `@NamedInterface("spi")` nói *phần nào của pricing được công bố*, còn `allowedDependencies = "pricing::spi"` nói *sales được phép sử dụng phần nào*. Chỉ có mệnh đề `implements`/`extends` (hoặc tham chiếu Java thực tế khác) mới thể hiện việc A thật sự phụ thuộc vào B.
+**Two separate layers of control:** `@NamedInterface("spi")` states *which part of pricing is exposed*, whereas `allowedDependencies = "pricing::spi"` states *which part sales is allowed to use*. Only an actual `implements`/`extends` clause (or other real Java reference) shows that A actually depends on B.
 
-## 8. Interface, đảo ngược phụ thuộc và sở hữu hợp đồng
+## 8. Interfaces, Dependency Inversion, and Contract Ownership
 
-Câu “dùng interface để đảo ngược phụ thuộc” dễ bị hiểu sai. Với một interface thuộc **B**:
+The phrase "using an interface to invert dependencies" is easily misunderstood. With an interface owned by **B**:
 
 ```text
 sales.WebCampaignDiscount implements pricing.DiscountPolicy
 ```
 
-thì hướng phụ thuộc mã nguồn vẫn là **`sales → pricing`**. Điều được đảo ngược thường là **quan hệ biết implementation cụ thể** hoặc chiều điều khiển lúc chạy: `pricing` gọi object được inject qua interface, không cần phụ thuộc compile-time vào class `sales`.
+the source-code dependency direction is still **`sales → pricing`**. What is inverted is **knowledge of concrete implementations** or runtime control flow: `pricing` calls the object injected via the interface without needing a compile-time dependency on `sales` classes.
 
-Nếu mục tiêu kiến trúc là **A không được phụ thuộc B**, chỉ thay `new ConcreteB()` bằng `BInterface` nằm trong B **chưa loại bỏ A → B**. Phải cân nhắc **chuyển quyền sở hữu interface** sang một module hợp đồng thích hợp hoặc thay đổi cách các module tương tác. Việc chọn module sở hữu hợp đồng phụ thuộc vào trách nhiệm nghiệp vụ, chứ không chỉ do mong muốn làm test pass.
+If the architectural goal is **A must not depend on B**, merely replacing `new ConcreteB()` with a `BInterface` located inside B **does not remove A → B**. You must consider **moving interface ownership** to an appropriate contract module or changing how the modules interact. Choosing which module owns a contract depends on business responsibilities, not merely wanting tests to pass.
 
-Một số nguyên tắc khi thiết kế:
+Some design guidelines:
 
-| Lựa chọn | Khi phù hợp | Rủi ro cần kiểm soát |
+| Choice | When appropriate | Risk to control |
 | --- | --- | --- |
-| A `implements` interface API của B | B định nghĩa extension point, A là plugin | B không được quay lại phụ thuộc class cụ thể ở A |
-| A `extends` abstract class API của B | B chủ đích hỗ trợ tái sử dụng hành vi và ổn định base class | Thay đổi `protected` method, constructor hoặc hành vi nền có thể làm A hỏng |
-| A `extends` class ở `B.internal` | Thường là thiết kế cần sửa | Vượt ranh giới, kéo chi tiết implementation vào A |
-| A `implements` interface do A sở hữu | Không có cạnh xuyên module từ chính mệnh đề `implements` này | Những field/constructor/call bên trong vẫn có thể tạo các cạnh khác |
+| A `implements` B's API interface | B defines an extension point, A is a plugin | B must not reach back to depend on concrete classes in A |
+| A `extends` B's API abstract class | B intentionally supports behavior reuse and keeps base class stable | Changes to `protected` methods, constructors, or base behavior can break A |
+| A `extends` a class in `B.internal` | Usually a design that needs fixing | Crosses boundaries, pulls implementation details into A |
+| A `implements` an interface owned by A | No cross-module edge from this `implements` clause itself | Internal fields/constructors/calls may still create other edges |
 
-## 9. Kiểm chứng bằng `ApplicationModules.verify()`
+## 9. Verifying with `ApplicationModules.verify()`
 
-Khai báo một test JUnit ở package gốc của ứng dụng:
+Declare a JUnit test in the application's root package:
 
 ```java
 // src/test/java/com/example/shop/ModularityTests.java
@@ -373,24 +373,24 @@ class ModularityTests {
 }
 ```
 
-Khi chạy, `verify()` kiểm tra các ràng buộc áp dụng lên mô hình application module, bao gồm **không có chu trình**, **không truy cập phần nội bộ ngoài API được công bố**, và **tuân thủ `allowedDependencies` nếu có**.
+When executed, `verify()` checks the constraints applied to the application module model, including **no cycles**, **no accessing internals outside published APIs**, and **adherence to `allowedDependencies` if specified**.
 
-Phân tích cấu trúc dựa trên mã đã biên dịch có thể thấy quan hệ superclass/interface mà không cần khởi động Spring context. Vì vậy nó phù hợp để bắt hồi quy kiểu “chỉ thêm `implements`/`extends`” nhưng làm sai đồ thị phụ thuộc.
+Structural analysis based on compiled code can observe superclass/interface relationships without starting a Spring context. Therefore, it is well suited to catching regressions like "just adding `implements`/`extends`" that corrupt the dependency graph.
 
-| Thay đổi | Kết quả mong đợi theo quy tắc ví dụ |
+| Change | Expected result under example rules |
 | --- | --- |
-| `sales.WebCampaignDiscount implements pricing.DiscountPolicy`; `sales` được phép dùng `pricing` | Hợp lệ |
-| `sales.SalesJpaDiscountCalculator extends pricing.internal.BaseJpaDiscountCalculator`, package chưa công bố | Vi phạm API nội bộ |
-| `sales.SalesDiscount implements audit.AuditedDiscount` khi `allowedDependencies = "pricing"` | Vi phạm module được phép |
-| `sales implements pricing.DiscountPolicy` và `pricing` import ngược class ở `sales` | Vi phạm do chu trình |
+| `sales.WebCampaignDiscount implements pricing.DiscountPolicy`; `sales` is allowed to use `pricing` | Valid |
+| `sales.SalesJpaDiscountCalculator extends pricing.internal.BaseJpaDiscountCalculator`, unexposed package | Internal API violation |
+| `sales.SalesDiscount implements audit.AuditedDiscount` when `allowedDependencies = "pricing"` | Allowed-module violation |
+| `sales implements pricing.DiscountPolicy` and `pricing` imports a class in `sales` | Violation due to cycle |
 
-**Lưu ý:** tên class, bố trí package, chế độ phát hiện module và phiên bản Spring Modulith phải khớp ứng dụng cụ thể. Test trên là mã minh họa; có thể cần bổ sung dependency kiểm thử và cấu hình dự án. Không có kết quả kiểm chứng cho ứng dụng thật nếu chưa chạy bài test trong chính dự án đó.
+**Note:** class names, package layout, module detection mode, and Spring Modulith version must match the specific application. The test above is illustrative code; test dependencies and project configuration may need to be added. There is no verification result for a real application until the test has been run in that project itself.
 
-## 10. Kiểm thử tích hợp bổ sung với `@ApplicationModuleTest`
+## 10. Complementary Integration Testing with `@ApplicationModuleTest`
 
-`ApplicationModules.verify()` trả lời **kiến trúc có hợp lệ không**; nó không xác nhận bean của `WebCampaignDiscount` được scan, inject, hay thực sự tính giá đúng trong môi trường chạy.
+`ApplicationModules.verify()` answers **whether the architecture is valid**; it does not confirm that `WebCampaignDiscount`'s bean is scanned, injected, or actually computes prices accurately in the runtime environment.
 
-Để kiểm tra hành vi runtime của module `sales`, có thể bổ sung một test trong package của nó:
+To test the runtime behavior of the `sales` module, you can add a test in its package:
 
 ```java
 // src/test/java/com/example/shop/sales/SalesModuleTests.java
@@ -406,47 +406,47 @@ class SalesModuleTests {
 
     @Test
     void startsWithModulesSalesDirectlyDependsOn() {
-        // Thêm assertions về bean, hợp đồng và nghiệp vụ tùy bài test.
+        // Add assertions on beans, contracts, and business logic depending on the test.
     }
 }
 ```
 
-Chế độ `DIRECT_DEPENDENCIES` đưa các module phụ thuộc trực tiếp vào phạm vi khởi tạo của test, phù hợp để kiểm thử wiring khi A dùng API của B. Với ví dụ `sales → pricing`, bài kiểm thử có thể cần đến bean và cấu hình của `pricing`; các assertion cụ thể phải dựa trên nghiệp vụ thật.
+`DIRECT_DEPENDENCIES` brings direct dependency modules into the test's bootstrap scope, making it suitable for testing wiring when A uses B's API. In the `sales → pricing` example, the test may require beans and configuration from `pricing`; concrete assertions must be based on real business logic.
 
-Ngoài ra, nếu interface được triển khai để nhận sự kiện hoặc xử lý dữ liệu, cần kiểm thử cả luồng phát/nhận sự kiện, transaction boundary, repository và cơ sở dữ liệu liên quan. **Sự hợp lệ của `implements` trên đồ thị không chứng minh listener đã chạy hoặc dữ liệu đã lưu đúng**; ngược lại, runtime test pass cũng không thay cho quy tắc kiến trúc.
+Furthermore, if an interface is implemented to handle events or process data, you must test the event publication/consumption flow, transaction boundaries, repositories, and related databases as well. **Validity of `implements` in the graph does not prove that a listener ran or data was saved correctly**; conversely, passing runtime tests does not substitute for architectural rules.
 
-Để tạo quality gate CI, đưa `ModularityTests` vào tác vụ test thường xuyên, rồi chạy song song hoặc tiếp sau các integration test quan trọng. Pipeline cần báo lỗi khi `verify()` phát hiện một cạnh sai do `extends`/`implements`. Không cần viết một thuật toán tự quét chuỗi `extends` trong source vì kiểm tra cấu trúc sẽ xét mô hình kiểu của code biên dịch đáng tin cậy hơn.
+To establish a CI quality gate, include `ModularityTests` in the regular test task and run it alongside or prior to key integration tests. The pipeline should fail when `verify()` detects an invalid edge caused by `extends`/`implements`. There is no need to write a custom script scanning `extends` strings in source code, because structural checks inspect the compiled code's type model far more reliably.
 
-## 11. Tình huống tự kiểm tra
+## 11. Self-Check Scenarios
 
-Giả sử các module `sales`, `pricing`, `audit` được nhận diện đúng; `sales` chỉ có `allowedDependencies = "pricing"`; module `pricing` là module đóng và chỉ công bố API mặc định ở package gốc.
+Suppose modules `sales`, `pricing`, and `audit` are properly recognized; `sales` only has `allowedDependencies = "pricing"`; and `pricing` is a closed module exposing only its default API in the root package.
 
-Phân tích các khai báo sau, biết tất cả đều nằm trong module `sales`:
+Analyze the following declarations, given that all reside in the `sales` module:
 
-| Khai báo | Có tạo cạnh nào? | Nhận xét |
+| Declaration | Edge created? | Assessment |
 | --- | --- | --- |
-| `class WebDiscount implements pricing.DiscountPolicy` | `sales → pricing` | Hợp lệ nếu `DiscountPolicy` thuộc API mặc định |
-| `class WebDiscount extends pricing.internal.BaseDiscount` | `sales → pricing` | Vi phạm vì kế thừa class nội bộ |
-| `interface SalesPolicy extends pricing.DiscountPolicy` | `sales → pricing` | Dù chưa có implementation, vẫn có phụ thuộc kiểu |
-| `class SalesAuditor implements audit.Auditable` | `sales → audit` | Vi phạm `allowedDependencies` |
-| `class SalesError extends RuntimeException` | Không có cạnh đến `pricing` chỉ từ `extends` này | Superclass thuộc Java chuẩn |
-| `class SalesPolicy implements sales.SalesContract` | Không có cạnh xuyên module chỉ từ `implements` này | Cả hai kiểu thuộc `sales` |
+| `class WebDiscount implements pricing.DiscountPolicy` | `sales → pricing` | Valid if `DiscountPolicy` belongs to the default API |
+| `class WebDiscount extends pricing.internal.BaseDiscount` | `sales → pricing` | Violation because it extends an internal class |
+| `interface SalesPolicy extends pricing.DiscountPolicy` | `sales → pricing` | Even without an implementation yet, a type dependency exists |
+| `class SalesAuditor implements audit.Auditable` | `sales → audit` | Violates `allowedDependencies` |
+| `class SalesError extends RuntimeException` | No edge to `pricing` from this `extends` alone | Superclass belongs to standard Java |
+| `class SalesPolicy implements sales.SalesContract` | No cross-module edge from this `implements` alone | Both types belong to `sales` |
 
-**Câu hỏi 1:** Nếu `pricing.PricingService` chỉ inject `List<DiscountPolicy>`, còn `sales` có `WebDiscount implements DiscountPolicy`, `pricing` có phụ thuộc kiểu trực tiếp vào `sales.WebDiscount` không?
+**Question 1:** If `pricing.PricingService` only injects `List<DiscountPolicy>`, while `sales` has `WebDiscount implements DiscountPolicy`, does `pricing` have a direct type dependency on `sales.WebDiscount`?
 
-**Trả lời:** Không, với các khai báo vừa nêu. `pricing` nhắc đến interface do chính nó sở hữu; `sales` nhắc đến interface `pricing`. Spring có thể gắn bean `WebDiscount` vào danh sách lúc chạy, nhưng không nên đảo chiều mũi tên phụ thuộc tĩnh vì cơ chế injection.
+**Answer:** No, given those declarations. `pricing` names the interface it owns itself; `sales` names `pricing`'s interface. Spring can wire the `WebDiscount` bean into the list at runtime, but you must not reverse the static dependency arrow because of the injection mechanism.
 
-**Câu hỏi 2:** Nếu đổi `WebDiscount implements DiscountPolicy` thành `WebDiscount extends pricing.internal.AbstractDiscountPolicy`, điều gì cần kiểm tra đầu tiên?
+**Question 2:** If `WebDiscount implements DiscountPolicy` is changed to `WebDiscount extends pricing.internal.AbstractDiscountPolicy`, what should be checked first?
 
-**Trả lời:** Kiểm tra `AbstractDiscountPolicy` có nằm trong API được công bố của `pricing` không. Với package `internal` chưa công bố, thay đổi đó vi phạm ranh giới bất kể Java cho phép `extends` một class `public`. Tiếp theo xem thay đổi có tạo chu trình hay vi phạm `allowedDependencies` khác hay không.
+**Answer:** Check whether `AbstractDiscountPolicy` lies in `pricing`'s exposed API. With an unexposed `internal` package, that change violates boundaries even though Java allows extending a `public` class. Next, check whether the change creates a cycle or violates another `allowedDependencies` rule.
 
-**Câu hỏi 3:** Nếu bỏ `@Component` khỏi `WebDiscount` thì `sales → pricing` có mất đi không?
+**Question 3:** If `@Component` is removed from `WebDiscount`, does `sales → pricing` disappear?
 
-**Trả lời:** Không. Bean có thể không còn được Spring đăng ký tự động, nhưng mệnh đề `implements DiscountPolicy` vẫn giữ nguyên phụ thuộc kiểu. Đây là minh chứng rõ nhất cho sự khác biệt giữa kiểm chứng kiến trúc tĩnh và kiểm thử wiring runtime.
+**Answer:** No. The bean may no longer be automatically registered by Spring, but the `implements DiscountPolicy` clause still preserves the type dependency. This is the clearest illustration of the difference between static architecture verification and runtime wiring testing.
 
-Khi review một `extends` hoặc `implements` mới, hãy hỏi: **Kiểu cha/interface do module nào sở hữu? Module đó có công bố kiểu này không? Module hiện tại có được phép phụ thuộc không? Có tham chiếu ngược dẫn đến chu trình không?** Sau đó chạy `ApplicationModules.verify()` và các bài `@ApplicationModuleTest`/integration test phù hợp. Đây là cách giữ ranh giới Spring Modulith rõ ràng ngay cả khi cơ chế kế thừa và dependency injection khiến dòng điều khiển runtime trông như đi theo hướng khác.
+When reviewing a new `extends` or `implements`, ask: **Which module owns the superclass/interface? Does that module expose this type? Is the current module allowed to depend on it? Is there any reverse reference creating a cycle?** Then run `ApplicationModules.verify()` and appropriate `@ApplicationModuleTest`/integration tests. This keeps Spring Modulith boundaries clear even when inheritance and dependency injection make runtime control flow appear to go the opposite direction.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals: Application Modules, Named Interfaces, Allowed Dependencies](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

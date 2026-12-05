@@ -1,44 +1,44 @@
-# Không tìm thấy repository hoặc quét nhầm loại repository
+# Repository Not Found or Wrong Repository Type Scanned
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lỗi repository không được phát hiện với lỗi repository bị gắn nhầm Spring Data module.
-- Xác định package scan mặc định của Spring Boot và phạm vi scan của `@EnableNeo4jRepositories`.
-- Cấu hình package repository bằng `basePackages` hoặc `basePackageClasses`.
-- Phân biệt repository scanning với entity scanning.
-- Khai báo repository theo kiểu Neo4j để tránh mơ hồ khi classpath có nhiều Spring Data module.
-- Sử dụng `@NoRepositoryBean` đúng cách cho generic base repository.
-- Phát hiện package scan chồng lấn, filter loại nhầm repository và cấu hình auto-configuration bị vô hiệu hóa.
-- Chẩn đoán lỗi bằng log khởi động, condition evaluation report và kiểm tra ApplicationContext.
+- Distinguish between an undetected repository error and a repository bound to the wrong Spring Data module.
+- Determine Spring Boot's default package scanning scope and the scanning scope of `@EnableNeo4jRepositories`.
+- Configure repository packages using `basePackages` or `basePackageClasses`.
+- Distinguish repository scanning from entity scanning.
+- Declare repositories with Neo4j-specific types to avoid ambiguity when multiple Spring Data modules are on the classpath.
+- Use `@NoRepositoryBean` properly for generic base repositories.
+- Detect overlapping package scans, filters excluding the wrong repositories, and disabled auto-configuration.
+- Diagnose errors using startup logs, the condition evaluation report, and ApplicationContext inspection.
 
-## 1. Nhận diện hai nhóm lỗi khác nhau
+## 1. Identifying Two Distinct Error Categories
 
-Khi Spring Data Neo4j (SDN) không tạo được repository bean, lỗi thường thuộc một trong hai nhóm:
+When Spring Data Neo4j (SDN) fails to create a repository bean, the error typically falls into one of two categories:
 
-**Repository không được phát hiện**
+**Repository is not detected**
 
-Spring không tạo bean cho interface repository. Khi inject vào service hoặc test, ứng dụng có thể báo:
+Spring does not create a bean for the repository interface. When injected into a service or test, the application may report:
 
 ```text
 NoSuchBeanDefinitionException:
 No qualifying bean of type 'com.example.graph.PersonRepository' available
 ```
 
-Nguyên nhân thường nằm ở package scan, cấu hình repository, dependency hoặc filter.
+The root cause usually lies in package scanning, repository configuration, dependencies, or filters.
 
-**Repository được phát hiện nhưng gắn nhầm store**
+**Repository is detected but bound to the wrong store**
 
-Ứng dụng có nhiều Spring Data module, chẳng hạn JPA và Neo4j. Một repository dùng interface chung như `CrudRepository` có thể không xác định rõ thuộc module nào. Spring Data chuyển sang strict repository configuration mode để phân loại repository. Nếu thông tin về repository và domain class không đủ rõ, repository có thể bị bỏ qua hoặc cấu hình không đúng store.
+The application has multiple Spring Data modules, such as JPA and Neo4j. A repository using a generic interface like `CrudRepository` may not clearly indicate which module it belongs to. Spring Data switches to strict repository configuration mode to classify repositories. If information about the repository and domain class is insufficient, the repository may be skipped or configured against the wrong store.
 
-Hai lỗi này cần cách kiểm tra khác nhau. Nếu bean hoàn toàn không tồn tại, hãy kiểm tra scan trước. Nếu log nói nhiều store module cùng tồn tại hoặc repository không xác định được store, hãy kiểm tra kiểu repository và annotation trên domain class.
+These two errors require different checks. If the bean does not exist at all, check scanning first. If the logs state that multiple store modules coexist or a repository's store cannot be determined, check the repository type and annotations on the domain class.
 
-## 2. Spring Boot quét repository từ package nào?
+## 2. Which Package Does Spring Boot Scan for Repositories?
 
-Khi dùng Spring Boot, auto-configuration mặc định quét các repository trong auto-configuration packages. Thông thường, package gốc được lấy từ class có `@SpringBootApplication` hoặc `@EnableAutoConfiguration`.
+When using Spring Boot, auto-configuration scans repositories within the auto-configuration packages by default. Typically, the root package is derived from the class annotated with `@SpringBootApplication` or `@EnableAutoConfiguration`.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 com.example.app
@@ -49,9 +49,9 @@ com.example.app
     └── PersonRepository.java
 ```
 
-Nếu `Application.java` nằm trong package `com.example.app`, các package con `domain` và `repository` nằm trong phạm vi mặc định.
+If `Application.java` resides in the `com.example.app` package, the subpackages `domain` and `repository` are within the default scope.
 
-Ví dụ class khởi động:
+Example startup class:
 
 ```java
 package com.example.app;
@@ -68,7 +68,7 @@ public class Application {
 }
 ```
 
-Một lỗi phổ biến là đặt class khởi động quá sâu:
+A common mistake is placing the startup class too deep:
 
 ```text
 com.example.app.bootstrap
@@ -78,9 +78,9 @@ com.example.app.graph.repository
 └── PersonRepository.java
 ```
 
-Package `com.example.app.bootstrap` không bao phủ package anh em `com.example.app.graph.repository`. Auto-configuration package mặc định không quét ngược lên package cha rồi đi xuống các nhánh khác.
+The `com.example.app.bootstrap` package does not cover the sibling package `com.example.app.graph.repository`. Default auto-configuration scanning does not walk up to the parent package and back down into other branches.
 
-Cách sửa thường dùng là đặt class khởi động tại package gốc chung:
+The usual fix is to place the startup class in a common root package:
 
 ```text
 com.example.app
@@ -90,13 +90,13 @@ com.example.app
     └── repository
 ```
 
-Nếu không thể thay đổi vị trí class khởi động, khai báo repository package tường minh bằng `@EnableNeo4jRepositories`.
+If you cannot move the startup class, explicitly declare the repository package via `@EnableNeo4jRepositories`.
 
-## 3. Phạm vi mặc định của @EnableNeo4jRepositories
+## 3. Default Scope of @EnableNeo4jRepositories
 
-`@EnableNeo4jRepositories` kích hoạt repository infrastructure của SDN. Khi không khai báo `value`, `basePackages` hoặc `basePackageClasses`, Spring quét package chứa class cấu hình được gắn annotation.
+`@EnableNeo4jRepositories` enables SDN's repository infrastructure. When neither `value`, `basePackages`, nor `basePackageClasses` is specified, Spring scans the package containing the annotated configuration class.
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.app.config;
@@ -110,9 +110,9 @@ public class Neo4jRepositoryConfiguration {
 }
 ```
 
-Trong ví dụ này, package được quét mặc định là `com.example.app.config`, không phải tự động là toàn bộ `com.example.app`.
+In this example, the default scanned package is `com.example.app.config`, not automatically all of `com.example.app`.
 
-Nếu repository nằm ở `com.example.app.graph.repository`, cần chỉ rõ package:
+If repositories reside in `com.example.app.graph.repository`, specify the package explicitly:
 
 ```java
 @Configuration
@@ -123,7 +123,7 @@ public class Neo4jRepositoryConfiguration {
 }
 ```
 
-Có thể truyền nhiều package:
+Multiple packages can be passed:
 
 ```java
 @Configuration
@@ -137,13 +137,13 @@ public class Neo4jRepositoryConfiguration {
 }
 ```
 
-`value` là alias của `basePackages`, vì vậy không khai báo đồng thời cả hai thuộc tính trong cùng annotation.
+`value` is an alias for `basePackages`, so do not declare both attributes simultaneously on the same annotation.
 
-## 4. Dùng basePackageClasses để tránh sai tên package
+## 4. Using basePackageClasses to Avoid Misspelled Package Names
 
-Chuỗi package trong `basePackages` dễ sai khi refactor. SDN hỗ trợ `basePackageClasses` như một cách khai báo an toàn theo kiểu Java.
+Package strings in `basePackages` easily break during refactoring. SDN supports `basePackageClasses` as a type-safe Java approach.
 
-Tạo marker interface trong package repository:
+Create a marker interface in the repository package:
 
 ```java
 package com.example.app.graph.repository;
@@ -152,7 +152,7 @@ public interface Neo4jRepositoryPackage {
 }
 ```
 
-Dùng marker class:
+Use the marker class:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -166,9 +166,9 @@ public class Neo4jRepositoryConfiguration {
 }
 ```
 
-Spring sẽ quét package chứa `Neo4jRepositoryPackage` và các package con. Marker không cần chứa method hay logic nghiệp vụ.
+Spring scans the package containing `Neo4jRepositoryPackage` and its subpackages. The marker does not need any methods or business logic.
 
-Có thể dùng chính repository interface làm marker:
+You can also use the repository interface itself as the marker:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -182,22 +182,22 @@ public class Neo4jRepositoryConfiguration {
 }
 ```
 
-Cách này phù hợp nếu package của repository interface chính là package cần quét. Nếu cần quét nhiều package, truyền nhiều marker class.
+This works well if the repository interface's package is the exact package to scan. If you need to scan multiple packages, pass multiple marker classes.
 
-## 5. Phân biệt repository scanning và entity scanning
+## 5. Distinguishing Repository Scanning from Entity Scanning
 
-Hai cơ chế này có mục đích khác nhau:
+These two mechanisms serve different purposes:
 
-| Cơ chế | Thành phần được tìm | Annotation/cấu hình |
+| Mechanism | Components discovered | Annotation/configuration |
 | --- | --- | --- |
-| Repository scanning | Interface repository cần tạo proxy bean | `@EnableNeo4jRepositories` hoặc Boot auto-configuration |
-| Entity scanning | Domain class cần mapping | `@Node`, `@RelationshipProperties` và cấu hình `@EntityScan` khi cần |
+| Repository scanning | Repository interfaces needing proxy beans | `@EnableNeo4jRepositories` or Boot auto-configuration |
+| Entity scanning | Domain classes needing mapping | `@Node`, `@RelationshipProperties`, and `@EntityScan` when needed |
 
-`@EntityScan` không thay thế `@EnableNeo4jRepositories`. Nếu `Person` được phát hiện nhưng `PersonRepository` nằm ngoài package scan, repository bean vẫn không được tạo.
+`@EntityScan` does not replace `@EnableNeo4jRepositories`. If `Person` is discovered but `PersonRepository` lies outside the repository scan package, the repository bean still will not be created.
 
-Ngược lại, nếu repository đã được tạo nhưng SDN không ánh xạ được domain class hoặc relationship properties, hãy kiểm tra mapping context và entity scanning.
+Conversely, if the repository is created but SDN cannot map the domain class or relationship properties, check the mapping context and entity scanning.
 
-Ví dụ entity:
+Entity example:
 
 ```java
 package com.example.app.graph.domain;
@@ -236,13 +236,13 @@ public interface PersonRepository
 }
 ```
 
-Nếu domain nằm ngoài auto-configuration packages, có thể cấu hình entity scan riêng bằng `@EntityScan(basePackageClasses = Person.class)` theo phiên bản Spring Boot đang dùng.
+If domain classes reside outside auto-configuration packages, configure entity scanning separately via `@EntityScan(basePackageClasses = Person.class)` according to the Spring Boot version in use.
 
-## 6. Repository nên mở rộng Neo4jRepository
+## 6. Repositories Should Extend Neo4jRepository
 
-Khi chỉ dùng một Spring Data module, repository mở rộng `CrudRepository` có thể hoạt động vì chỉ có một repository factory phù hợp trên classpath. Nhưng trong ứng dụng có nhiều module, nên khai báo rõ store mà repository thuộc về.
+When using a single Spring Data module, a repository extending `CrudRepository` can work because there is only one matching repository factory on the classpath. However, in applications with multiple modules, explicitly declare which store the repository belongs to.
 
-Repository Neo4j:
+Neo4j repository:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -252,7 +252,7 @@ public interface PersonRepository
 }
 ```
 
-Repository JPA:
+JPA repository:
 
 ```java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -262,29 +262,29 @@ public interface PersonJpaRepository
 }
 ```
 
-Các interface store-specific giúp Spring Data nhận biết repository nào thuộc Neo4j và repository nào thuộc JPA.
+Store-specific interfaces help Spring Data recognize which repository belongs to Neo4j and which belongs to JPA.
 
-Không nên dùng cùng một interface chung để cố gắng đại diện cho hai persistence technology. Mỗi store có repository factory, mapping và transaction semantics riêng.
+Do not use the same generic interface to try to represent two persistence technologies. Each store has its own repository factory, mapping, and transaction semantics.
 
-## 7. Strict repository configuration mode khi có nhiều Spring Data module
+## 7. Strict Repository Configuration Mode with Multiple Spring Data Modules
 
-Khi classpath chứa nhiều repository factory, Spring Data chuyển sang strict repository configuration mode. Ví dụ phổ biến là ứng dụng có cả:
+When the classpath contains multiple repository factories, Spring Data switches to strict repository configuration mode. Common examples include applications having both:
 
 - Spring Data Neo4j.
 - Spring Data JPA.
 - Spring Data MongoDB.
 - Spring Data Redis.
 
-Strict mode dùng thông tin repository và domain class để xác định store phù hợp.
+Strict mode uses repository and domain class information to identify the matching store.
 
-Có hai tín hiệu chính:
+There are two primary signals:
 
-1. Repository mở rộng interface đặc thù của module, ví dụ `Neo4jRepository` hoặc `JpaRepository`.
-2. Domain class mang annotation đặc thù của module, ví dụ `@Node` của SDN hoặc `@Entity` của JPA.
+1. The repository extends a module-specific interface, such as `Neo4jRepository` or `JpaRepository`.
+2. The domain class carries a module-specific annotation, such as SDN's `@Node` or JPA's `@Entity`.
 
-Nếu repository chỉ mở rộng `Repository<T, ID>` hoặc `CrudRepository<T, ID>`, đồng thời domain class không có annotation phân biệt store, Spring Data không thể xác định chắc chắn repository thuộc module nào.
+If a repository only extends `Repository<T, ID>` or `CrudRepository<T, ID>`, and the domain class has no store-distinguishing annotation, Spring Data cannot reliably determine which module owns the repository.
 
-Ví dụ dễ gây mơ hồ:
+Ambiguous example:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -294,13 +294,13 @@ public interface PersonRepository
 }
 ```
 
-Nếu classpath chỉ có một Spring Data module, interface trên có thể được bind vào module đó. Khi nhiều module cùng hiện diện, đừng dựa vào hành vi này. Hãy dùng `Neo4jRepository` hoặc bảo đảm domain class có annotation `@Node` phù hợp và không bị gắn annotation store khác gây xung đột.
+If only one Spring Data module is on the classpath, this interface may be bound to that module. When multiple modules are present, do not rely on this behavior. Use `Neo4jRepository` or ensure the domain class has the appropriate `@Node` annotation and does not carry conflicting annotations from another store.
 
-## 8. Tránh domain class có annotation của nhiều store
+## 8. Avoiding Domain Classes Annotated for Multiple Stores
 
-Một domain class được gắn cả annotation JPA và SDN có thể làm strict mode mất khả năng phân biệt nếu repository chỉ dùng interface chung.
+A domain class carrying both JPA and SDN annotations can prevent strict mode from disambiguating when the repository uses only a generic interface.
 
-Ví dụ không nên dùng khi repository cần được phân loại tự động:
+Example to avoid when repositories need automatic classification:
 
 ```java
 import jakarta.persistence.Entity;
@@ -313,9 +313,9 @@ public class Person {
 }
 ```
 
-Nếu cùng class mang cả `@Entity` và `@Node`, một repository generic có thể là ứng viên của nhiều store. Spring Data không thể suy ra duy nhất module cần sử dụng.
+If the same class carries both `@Entity` and `@Node`, a generic repository becomes a candidate for multiple stores. Spring Data cannot uniquely infer which module to use.
 
-Nên tách domain model theo persistence technology:
+Separate domain models by persistence technology:
 
 ```text
 com.example.app
@@ -331,13 +331,13 @@ com.example.app
         └── PersonJpaRepository.java
 ```
 
-Nếu có lý do nghiệp vụ để chia sẻ model, cần cấu hình repository package và store-specific interface rõ ràng, đồng thời hiểu rõ giới hạn mapping của từng module.
+If there is a business reason to share a model, explicitly configure repository packages and store-specific interfaces, and clearly understand the mapping constraints of each module.
 
-## 9. Dùng @NoRepositoryBean cho generic base repository
+## 9. Using @NoRepositoryBean for Generic Base Repositories
 
-Ứng dụng thường tạo base repository để chia sẻ method hoặc convention giữa nhiều repository. Spring Data không nên tạo bean cho interface trung gian còn giữ generic type variable.
+Applications often define a base repository to share methods or conventions across multiple repositories. Spring Data should not instantiate a bean for an intermediate interface that still retains generic type variables.
 
-Dùng `@NoRepositoryBean`:
+Use `@NoRepositoryBean`:
 
 ```java
 import org.springframework.data.repository.NoRepositoryBean;
@@ -349,7 +349,7 @@ public interface BaseGraphRepository<T, ID>
 }
 ```
 
-Repository cụ thể kế thừa base interface:
+Concrete repository extending the base interface:
 
 ```java
 public interface PersonRepository
@@ -357,19 +357,19 @@ public interface PersonRepository
 }
 ```
 
-Ở đây:
+Here:
 
-- `BaseGraphRepository` là interface trung gian, không được tạo bean trực tiếp.
-- `PersonRepository` cung cấp domain type cụ thể `Person` và ID type `Long`.
-- Vì base interface mở rộng `Neo4jRepository`, repository cụ thể vẫn có dấu hiệu store-specific của SDN.
+- `BaseGraphRepository` is an intermediate interface and will not have a bean created directly.
+- `PersonRepository` supplies the concrete domain type `Person` and ID type `Long`.
+- Because the base interface extends `Neo4jRepository`, the concrete repository still carries SDN's store-specific signal.
 
-Nếu quên `@NoRepositoryBean`, Spring có thể cố tạo repository cho interface generic và không xác định được domain type thực tế. Nếu gắn nhầm annotation này lên repository cụ thể, Spring sẽ bỏ qua repository đó.
+If you forget `@NoRepositoryBean`, Spring may attempt to create a repository for the generic interface and fail to resolve a concrete domain type. If you mistakenly put this annotation on a concrete repository, Spring will ignore that repository.
 
-## 10. Package repository chồng lấn giữa các store
+## 10. Overlapping Repository Packages Across Stores
 
-Trong ứng dụng dùng JPA và Neo4j, không nên cấu hình cả hai module quét cùng một package rộng.
+In an application using both JPA and Neo4j, do not configure both modules to scan the same broad package.
 
-Ví dụ cấu hình dễ gây vấn đề:
+Problematic configuration example:
 
 ```java
 @EnableJpaRepositories(
@@ -383,9 +383,9 @@ public class PersistenceConfiguration {
 }
 ```
 
-Hai registrar có thể cùng nhìn thấy các repository interface trong cùng phạm vi. Nếu interface không có dấu hiệu store rõ ràng, có thể phát sinh cảnh báo strict mode, repository bị bỏ qua hoặc bean registration xung đột.
+Both registrars can see the same repository interfaces within that scope. If an interface lacks a clear store marker, strict mode warnings, skipped repositories, or bean registration conflicts may occur.
 
-Tách package theo store:
+Separate packages by store:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -403,7 +403,7 @@ public class PersistenceConfiguration {
 }
 ```
 
-Cấu trúc package:
+Package structure:
 
 ```text
 com.example.app
@@ -415,15 +415,15 @@ com.example.app
         └── PersonJpaRepository.java
 ```
 
-Nếu cần nhiều cấu hình repository Neo4j, bảo đảm các package được chia có chủ đích và không đăng ký cùng interface qua nhiều registrar.
+If multiple Neo4j repository configurations are needed, ensure packages are intentionally partitioned and the same interface is not registered by multiple registrars.
 
-## 11. Kiểm tra includeFilters, excludeFilters và nested repository
+## 11. Checking includeFilters, excludeFilters, and Nested Repositories
 
-`@EnableNeo4jRepositories` hỗ trợ `includeFilters` và `excludeFilters` để tinh chỉnh tập interface được phát hiện.
+`@EnableNeo4jRepositories` supports `includeFilters` and `excludeFilters` to refine the set of discovered interfaces.
 
-Một filter include có thể thu hẹp tập ứng viên hơn nữa. Nếu filter không khớp repository nào, kết quả là không có repository bean được đăng ký.
+An include filter can narrow the candidate set further. If the filter matches no repositories, no repository beans are registered.
 
-Ví dụ minh họa loại repository cụ thể:
+Example illustrating exclusion of a specific repository:
 
 ```java
 import org.springframework.context.annotation.ComponentScan;
@@ -442,9 +442,9 @@ public class Neo4jRepositoryConfiguration {
 }
 ```
 
-Nếu không có yêu cầu lọc đặc biệt, hãy bỏ filter và dùng package scan đơn giản. Khi repository biến mất sau một thay đổi cấu hình, kiểm tra lại các filter trước khi sửa domain model.
+If you have no special filtering needs, remove filters and use plain package scanning. When a repository disappears after a configuration change, check the filters before modifying the domain model.
 
-Các repository interface khai báo lồng bên trong class cũng cần lưu ý. Thuộc tính `considerNestedRepositories` mặc định là `false`; nếu chủ ý đặt repository trong class khác, bật thuộc tính này hoặc chuyển interface thành top-level type:
+Repository interfaces nested inside another class also need attention. The `considerNestedRepositories` attribute defaults to `false`; if you intentionally place a repository inside another class, enable this attribute or move the interface to a top-level type:
 
 ```java
 @EnableNeo4jRepositories(
@@ -456,13 +456,13 @@ public class Neo4jRepositoryConfiguration {
 }
 ```
 
-Thông thường, top-level repository interface dễ tìm kiếm, kiểm thử và tổ chức package hơn.
+Usually, top-level repository interfaces are easier to search, test, and organize by package.
 
-## 12. Kiểm tra dependency và auto-configuration
+## 12. Checking Dependencies and Auto-Configuration
 
-Repository scanning chỉ hoạt động khi repository infrastructure của SDN có mặt trên classpath và cấu hình được kích hoạt.
+Repository scanning only works when SDN's repository infrastructure is on the classpath and configuration is active.
 
-Với Spring Boot, dependency thường dùng là:
+With Spring Boot, the standard dependency is:
 
 ```gradle
 dependencies {
@@ -470,85 +470,85 @@ dependencies {
 }
 ```
 
-Nếu quản lý dependency bằng Spring Boot plugin hoặc BOM, để dependency management chọn phiên bản tương thích. Tránh khai báo thủ công các phiên bản Spring Data Neo4j, Spring Data Commons và Spring Boot không tương thích với nhau.
+If managing dependencies with the Spring Boot plugin or BOM, let dependency management select compatible versions. Avoid manually declaring incompatible versions of Spring Data Neo4j, Spring Data Commons, and Spring Boot.
 
-Kiểm tra các điểm sau:
+Check the following:
 
-- Starter hoặc `spring-data-neo4j` có trong runtime classpath.
-- Repository interface mở rộng API đúng của phiên bản SDN.
-- Không loại repository auto-configuration bằng cấu hình tùy chỉnh.
-- Không vô tình exclude `Neo4jRepositoriesAutoConfiguration` khi dùng Boot auto-configuration.
-- Không khai báo một cấu hình thủ công khác khiến package scan hoặc repository infrastructure bị thay thế ngoài dự kiến.
-- Các profile và conditional configuration chứa `@EnableNeo4jRepositories` có thực sự được kích hoạt.
+- The starter or `spring-data-neo4j` is on the runtime classpath.
+- Repository interfaces extend the proper API for the SDN version.
+- Repository auto-configuration is not disabled by custom configuration.
+- `Neo4jRepositoriesAutoConfiguration` was not accidentally excluded when relying on Boot auto-configuration.
+- No other manual configuration unexpectedly replaces package scanning or repository infrastructure.
+- Profiles and conditional configurations containing `@EnableNeo4jRepositories` are actually active.
 
-Nếu ứng dụng tự cấu hình SDN thay vì dùng Boot auto-configuration, cần khai báo repository scanning và hạ tầng tương ứng một cách rõ ràng.
+If the application configures SDN manually instead of using Boot auto-configuration, explicitly declare repository scanning and the corresponding infrastructure.
 
-## 13. Phân biệt lỗi repository với lỗi kết nối Neo4j
+## 13. Distinguishing Repository Errors from Neo4j Connection Errors
 
-Không phải mọi lỗi liên quan Neo4j đều là lỗi repository scan.
+Not every Neo4j-related error is a repository scanning issue.
 
-| Dấu hiệu | Khả năng nguyên nhân |
+| Symptom | Likely cause |
 | --- | --- |
-| `NoSuchBeanDefinitionException` cho `PersonRepository` | Repository chưa được phát hiện hoặc bị loại khỏi scan |
-| Log strict repository configuration nói không xác định được store | Interface generic hoặc domain annotation mơ hồ |
-| `Not a managed type` hoặc lỗi mapping tương đương | Domain class chưa được nhận diện/ánh xạ đúng hoặc dùng sai API theo phiên bản |
-| `No qualifying bean` cho `Neo4jClient` hoặc `Neo4jTemplate` | Neo4j data auto-configuration hoặc bean hạ tầng chưa được tạo |
-| Lỗi authentication/connection refused khi gọi method repository | Repository bean đã tồn tại nhưng Driver không kết nối được Neo4j |
-| Lỗi query/unknown property khi gọi method | Repository đã được tạo; cần kiểm tra derived query, mapping hoặc Cypher |
+| `NoSuchBeanDefinitionException` for `PersonRepository` | Repository was not discovered or was excluded from scan |
+| Strict repository configuration log saying store cannot be determined | Generic interface or ambiguous domain annotations |
+| `Not a managed type` or equivalent mapping error | Domain class not recognized/mapped properly or wrong API version used |
+| `No qualifying bean` for `Neo4jClient` or `Neo4jTemplate` | Neo4j data auto-configuration or infrastructure beans were not created |
+| Authentication/connection refused error when calling a repository method | Repository bean exists, but Driver cannot connect to Neo4j |
+| Query/unknown property error when calling a method | Repository was created; check derived query, mapping, or Cypher |
 
-Nếu Spring khởi động và inject được repository nhưng method gọi tới Neo4j thất bại vì URI, credential hoặc database, đó là lỗi kết nối/runtime. Sửa package scan sẽ không giải quyết được lỗi này.
+If Spring starts up and injects the repository, but calling a method against Neo4j fails due to URI, credentials, or database issues, that is a connection/runtime error. Changing package scanning will not fix it.
 
-## 14. Quy trình chẩn đoán từng bước
+## 14. Step-by-Step Diagnostic Workflow
 
-Khi gặp lỗi không tìm thấy repository, hãy kiểm tra theo thứ tự:
+When encountering a repository-not-found error, check in order:
 
-1. **Xác nhận dependency:** kiểm tra starter SDN hoặc thư viện SDN có trong runtime classpath.
-2. **Xác định package gốc:** tìm class `@SpringBootApplication` và package chứa repository.
-3. **Kiểm tra package scan mặc định:** repository có nằm trong auto-configuration packages không?
-4. **Kiểm tra cấu hình thủ công:** nếu có `@EnableNeo4jRepositories`, package mặc định là package của class cấu hình đó trừ khi đã chỉ định base package.
-5. **Dùng marker class:** chuyển sang `basePackageClasses` để tránh chuỗi package sai.
-6. **Kiểm tra domain mapping:** entity có được khai báo bằng `@Node` phù hợp và được mapping context nhận biết không?
-7. **Kiểm tra strict mode:** repository có mở rộng `Neo4jRepository` hoặc domain type có annotation `@Node` không?
-8. **Kiểm tra generic base:** interface trung gian có `@NoRepositoryBean` chưa?
-9. **Kiểm tra package chồng lấn:** JPA, MongoDB hoặc store khác có quét cùng package không?
-10. **Kiểm tra filter và nested type:** include/exclude filters có loại nhầm interface không; repository lồng có cần `considerNestedRepositories` không?
-11. **Kiểm tra profile/condition:** cấu hình repository có bị vô hiệu hóa bởi profile hoặc conditional bean không?
-12. **Kiểm tra context:** xác nhận repository bean có trong ApplicationContext trước khi điều tra kết nối database.
+1. **Confirm dependencies:** Verify the SDN starter or SDN library is on the runtime classpath.
+2. **Identify the root package:** Locate the `@SpringBootApplication` class and the package containing the repository.
+3. **Check default package scanning:** Is the repository inside the auto-configuration packages?
+4. **Check manual configuration:** If `@EnableNeo4jRepositories` is present, its default package is the configuration class's package unless a base package is specified.
+5. **Use marker classes:** Switch to `basePackageClasses` to avoid misspelled package strings.
+6. **Check domain mapping:** Is the entity annotated with `@Node` properly and recognized by the mapping context?
+7. **Check strict mode:** Does the repository extend `Neo4jRepository` or does the domain type have `@Node`?
+8. **Check generic base interfaces:** Does the intermediate interface have `@NoRepositoryBean`?
+9. **Check overlapping packages:** Are JPA, MongoDB, or other stores scanning the same package?
+10. **Check filters and nested types:** Are include/exclude filters wrongly excluding the interface; does a nested repository need `considerNestedRepositories`?
+11. **Check profiles/conditions:** Is the repository configuration disabled by a profile or conditional bean?
+12. **Inspect the context:** Confirm the repository bean exists in the ApplicationContext before investigating database connectivity.
 
-Không thay đổi nhiều cấu hình cùng lúc. Mỗi lần chỉ sửa một nguyên nhân nghi ngờ và khởi động lại context để xác nhận.
+Do not change multiple configurations at once. Fix one suspected cause at a time and restart the context to confirm.
 
-## 15. Đọc log và condition evaluation report
+## 15. Reading Logs and the Condition Evaluation Report
 
-Khi dùng Spring Boot, chạy ứng dụng với tùy chọn `--debug` để hiển thị condition evaluation report. Report giúp xác định auto-configuration nào được áp dụng, bị bỏ qua hoặc không thỏa điều kiện.
+When using Spring Boot, run the application with `--debug` to print the condition evaluation report. The report shows which auto-configurations were applied, skipped, or failed conditions.
 
-Ví dụ:
+Example:
 
 ```bash
 ./gradlew bootRun --args='--debug'
 ```
 
-Với ứng dụng đóng gói:
+For a packaged application:
 
 ```bash
 java -jar app.jar --debug
 ```
 
-Tìm các thông tin liên quan:
+Look for relevant details:
 
-- Neo4j repository auto-configuration có được áp dụng không.
-- Có cấu hình nào đã cung cấp repository infrastructure khiến auto-configuration lùi lại không.
-- Driver, client và template có được tạo không.
-- Package repository nào đang được scan.
-- Log strict repository configuration có xuất hiện không.
-- Repository cụ thể được nhận diện là candidate của module nào.
+- Whether Neo4j repository auto-configuration was applied.
+- Whether another configuration already supplied repository infrastructure causing auto-configuration to back off.
+- Whether the Driver, client, and template were created.
+- Which repository packages are being scanned.
+- Whether strict repository configuration logs appear.
+- Which module a specific repository was identified as a candidate for.
 
-Condition evaluation report giải thích quyết định auto-configuration. Nó không thay thế việc kiểm tra package scan do `@EnableNeo4jRepositories` hoặc custom registrar thực hiện.
+The condition evaluation report explains auto-configuration decisions. It does not replace verifying package scans performed by `@EnableNeo4jRepositories` or custom registrars.
 
-Trong ứng dụng có Actuator, endpoint `conditions` có thể hỗ trợ quan sát condition report nếu endpoint được bật và được bảo vệ phù hợp. Không công khai endpoint diagnostics ra mạng không tin cậy.
+In applications with Actuator, the `conditions` endpoint can assist in inspecting the condition report if enabled and properly secured. Do not expose diagnostic endpoints on untrusted networks.
 
-## 16. Kiểm tra repository bean trong ApplicationContext
+## 16. Verifying Repository Beans in ApplicationContext
 
-Có thể viết một test context nhỏ để xác nhận repository đã được đăng ký:
+You can write a small context test to confirm the repository is registered:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -572,50 +572,50 @@ class RepositoryRegistrationTest {
 }
 ```
 
-Nếu muốn kiểm tra đúng bean name:
+If you want to verify the exact bean name:
 
 ```java
 assertThat(context.containsBean("personRepository")).isTrue();
 ```
 
-Tên bean mặc định thường được suy ra từ tên interface theo quy tắc bean naming của Spring Data, nhưng khi chẩn đoán nên kiểm tra theo type trước để tránh phụ thuộc vào tên.
+Default bean names are typically derived from the interface name per Spring Data's bean naming rules, but when diagnosing, check by type first to avoid depending on the name.
 
-Test context không nhất thiết phải gọi database nếu mục tiêu chỉ là xác nhận repository proxy được đăng ký. Nếu test dùng `@DataNeo4jTest`, cần cấu hình Neo4j test database theo đúng yêu cầu của test slice.
+A context test does not necessarily have to hit the database if the goal is solely to verify that the repository proxy is registered. If the test uses `@DataNeo4jTest`, configure a Neo4j test database according to the test slice's requirements.
 
-## 17. Bảng tổng hợp nguyên nhân và cách sửa
+## 17. Summary Table of Causes and Fixes
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Repository nằm ngoài package của Application | Auto-configuration package quá hẹp | Đặt main class ở package gốc hoặc dùng `@EnableNeo4jRepositories` |
-| Repository nằm ngoài package của config class | `@EnableNeo4jRepositories` không có base package | Chỉ rõ `basePackages` hoặc `basePackageClasses` |
-| Entity scan đúng nhưng repository không có | Nhầm entity scan với repository scan | Cấu hình `@EnableNeo4jRepositories` |
-| Repository generic bị bỏ qua | Strict mode không xác định được store | Mở rộng `Neo4jRepository` |
-| Domain class không phân biệt store | Thiếu `@Node` hoặc có annotation store mơ hồ | Dùng annotation SDN và model riêng |
-| Generic base repository bị tạo bean | Thiếu `@NoRepositoryBean` | Đánh dấu interface trung gian |
-| Repository lồng không được tìm thấy | `considerNestedRepositories` mặc định false | Bật thuộc tính hoặc chuyển thành top-level interface |
-| Repository biến mất sau khi thêm filter | `includeFilters` hoặc `excludeFilters` không đúng | Bỏ filter hoặc sửa pattern |
-| JPA và Neo4j cùng scan một package | Package scan chồng lấn | Tách package theo store |
-| Không có Neo4j repository infrastructure | Thiếu dependency hoặc auto-configuration bị exclude | Kiểm tra starter và condition report |
-| Repository bean tồn tại nhưng query không chạy | Lỗi kết nối, mapping hoặc query | Chẩn đoán Driver, entity mapping và Cypher |
+| Repository lies outside Application's package | Auto-configuration package is too narrow | Move main class to root package or use `@EnableNeo4jRepositories` |
+| Repository lies outside config class's package | `@EnableNeo4jRepositories` has no base package | Specify `basePackages` or `basePackageClasses` |
+| Entity scan works but repository is missing | Confusing entity scan with repository scan | Configure `@EnableNeo4jRepositories` |
+| Generic repository is skipped | Strict mode cannot determine the store | Extend `Neo4jRepository` |
+| Domain class does not distinguish store | Missing `@Node` or ambiguous store annotations | Use SDN annotations and separate models |
+| Generic base repository gets a bean created | Missing `@NoRepositoryBean` | Annotate the intermediate interface |
+| Nested repository is not found | `considerNestedRepositories` defaults to false | Enable the attribute or extract as top-level interface |
+| Repository disappears after adding filter | Incorrect `includeFilters` or `excludeFilters` | Remove filter or fix pattern |
+| JPA and Neo4j scan the same package | Overlapping package scans | Separate packages per store |
+| No Neo4j repository infrastructure | Missing dependency or auto-configuration excluded | Check starter and condition report |
+| Repository bean exists but queries fail | Connection, mapping, or query error | Diagnose Driver, entity mapping, and Cypher |
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Spring Boot mặc định quét Neo4j repositories từ package nào?
-2. Khi không khai báo base package, `@EnableNeo4jRepositories` quét package nào?
-3. `basePackages` khác `basePackageClasses` như thế nào?
-4. Vì sao `@EntityScan` không sửa được lỗi repository bean bị thiếu?
-5. Strict repository configuration mode xuất hiện khi nào?
-6. Vì sao repository nên mở rộng `Neo4jRepository` trong ứng dụng có cả JPA và SDN?
-7. Annotation `@Node` giúp Spring Data phân biệt repository ra sao?
-8. Vì sao một domain class có cả `@Entity` và `@Node` có thể gây mơ hồ cho repository generic?
-9. `@NoRepositoryBean` có vai trò gì với generic base repository?
-10. `considerNestedRepositories` có giá trị mặc định là gì?
-11. Package scan chồng lấn giữa JPA và Neo4j có thể gây ra vấn đề nào?
-12. Làm thế nào xác định auto-configuration Neo4j bị bỏ qua?
-13. Phân biệt lỗi `NoSuchBeanDefinitionException` với lỗi authentication khi gọi repository như thế nào?
-14. Có thể dùng ApplicationContext để xác nhận repository proxy đã được đăng ký ra sao?
+1. From which package does Spring Boot scan Neo4j repositories by default?
+2. When no base package is specified, which package does `@EnableNeo4jRepositories` scan?
+3. How does `basePackages` differ from `basePackageClasses`?
+4. Why does `@EntityScan` not fix a missing repository bean error?
+5. When does strict repository configuration mode activate?
+6. Why should a repository extend `Neo4jRepository` in an application with both JPA and SDN?
+7. How does the `@Node` annotation help Spring Data classify repositories?
+8. Why can a domain class carrying both `@Entity` and `@Node` create ambiguity for a generic repository?
+9. What role does `@NoRepositoryBean` play for generic base repositories?
+10. What is the default value of `considerNestedRepositories`?
+11. What problems can overlapping package scans between JPA and Neo4j cause?
+12. How do you determine whether Neo4j auto-configuration was skipped?
+13. How do you distinguish `NoSuchBeanDefinitionException` from an authentication error when calling a repository?
+14. How can `ApplicationContext` be used to verify a repository proxy has been registered?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot – Working with NoSQL Technologies: Neo4j repositories](https://docs.spring.io/spring-boot/reference/data/nosql.html)
 - [Spring Data Neo4j – Defining Repository Interfaces](https://docs.spring.io/spring-data/neo4j/reference/repositories/definition.html)
@@ -623,8 +623,8 @@ Test context không nhất thiết phải gọi database nếu mục tiêu chỉ
 - [Spring Data Neo4j – EnableNeo4jRepositories API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/repository/config/EnableNeo4jRepositories.html)
 - [Spring Boot – Auto-configuration diagnostics](https://docs.spring.io/spring-boot/reference/using/auto-configuration.html)
 
-## Kết luận
+## Conclusion
 
-Lỗi không tìm thấy repository thường bắt đầu từ phạm vi package scan hoặc repository infrastructure chưa được kích hoạt. Hãy kiểm tra package của class `@SpringBootApplication`, phạm vi mặc định của `@EnableNeo4jRepositories`, dependency SDN và các filter trước khi sửa mapping.
+Repository-not-found errors usually stem from package scanning scope or repository infrastructure not being enabled. Check the package of the `@SpringBootApplication` class, the default scope of `@EnableNeo4jRepositories`, SDN dependencies, and filters before modifying mappings.
 
-Khi ứng dụng có nhiều Spring Data module, hãy khai báo repository theo store cụ thể bằng `Neo4jRepository`, dùng `@Node` cho domain graph và `@NoRepositoryBean` cho interface generic trung gian. Tách package repository giữa Neo4j và JPA để tránh scan chồng lấn. Cuối cùng, xác nhận repository proxy có trong ApplicationContext và dùng condition report để phân biệt lỗi auto-configuration với lỗi kết nối hoặc truy vấn ở runtime.
+When an application has multiple Spring Data modules, declare repositories with store-specific types via `Neo4jRepository`, use `@Node` for the graph domain, and put `@NoRepositoryBean` on intermediate generic interfaces. Separate Neo4j and JPA repository packages to prevent overlapping scans. Finally, verify the repository proxy exists in the ApplicationContext and use the condition report to separate auto-configuration issues from runtime connection or query failures.

@@ -1,12 +1,12 @@
-# Chọn module theo annotation riêng
+# Selecting Modules by Custom Annotation
 
-Spring Modulith có sẵn các cách phát hiện application module phổ biến: mặc định chọn package con trực tiếp của package chứa lớp Spring Boot application; chiến lược `explicitly-annotated` chọn package được đánh dấu bằng `@ApplicationModule` hoặc jMolecules `@Module`. Nhưng một dự án có thể đã có quy ước riêng, chẳng hạn đánh dấu capability bằng annotation `@BusinessModule`, `@BoundedContext` hoặc `@FeatureArea`.
+Spring Modulith provides built-in ways to detect application modules: by default, it selects direct subpackages of the package containing the Spring Boot application class; the `explicitly-annotated` strategy selects packages annotated with `@ApplicationModule` or jMolecules `@Module`. However, a project may already have its own convention, such as marking capabilities with `@BusinessModule`, `@BoundedContext`, or `@FeatureArea`.
 
-Trong trường hợp đó, ta có thể tự định nghĩa annotation ở cấp package và triển khai `ApplicationModuleDetectionStrategy` để chọn những package mang annotation ấy. Cách này giúp module model phản ánh quy ước kiến trúc của tổ chức, trong khi Spring Modulith vẫn tiếp tục cung cấp kiểm tra dependency, API boundary và tài liệu hóa module.
+In that case, you can define a package-level annotation yourself and implement `ApplicationModuleDetectionStrategy` to select packages carrying that annotation. This keeps the module model aligned with your organization's architectural conventions, while Spring Modulith continues to provide dependency verification, API boundaries, and module documentation.
 
-## 1. Khi nào cần annotation riêng?
+## 1. When do you need a custom annotation?
 
-Giả sử ứng dụng bán hàng tổ chức code theo namespace:
+Suppose an e-commerce application organizes its code by namespace:
 
 ```text
 com.acme.shop
@@ -22,22 +22,22 @@ com.acme.shop
     └── monitoring
 ```
 
-Nhóm muốn các package `business.order`, `business.inventory`, `business.customer`, `integration.payment` và `integration.shipping` trở thành application module. Những package `business`, `integration` chỉ là namespace để nhóm code, còn `support.monitoring` không phải capability cần quản lý như module.
+The team wants the `business.order`, `business.inventory`, `business.customer`, `integration.payment`, and `integration.shipping` packages to become application modules. The `business` and `integration` packages are merely namespaces for grouping code, while `support.monitoring` is not a capability that needs to be managed as a module.
 
-Có thể dùng `@ApplicationModule` trên từng package cùng chiến lược `explicitly-annotated`. Tuy nhiên, nếu tổ chức đã có một annotation thống nhất để đánh dấu bounded context hoặc capability, tạo thêm một marker riêng có thể làm kiến trúc nhất quán với các quy ước sẵn có.
+You could use `@ApplicationModule` on each package along with the `explicitly-annotated` strategy. However, if the organization already has a standardized annotation to mark a bounded context or capability, creating a dedicated marker can keep the architecture consistent with existing conventions.
 
-Một annotation riêng phù hợp khi:
+A custom annotation is appropriate when:
 
-- Nhiều dự án trong tổ chức đã dùng cùng một marker cho module hoặc bounded context.
-- Muốn phân biệt package module với package chỉ dùng để nhóm namespace.
-- Muốn annotation mang thêm metadata riêng của tổ chức, ví dụ mã domain hoặc nhóm sở hữu.
-- Quy tắc chọn module không thể diễn đạt gọn bằng package con trực tiếp hoặc marker tích hợp sẵn.
+- Multiple projects across the organization already use the same marker for a module or bounded context.
+- You want to distinguish module packages from packages used solely as grouping namespaces.
+- You want the annotation to carry additional organization-specific metadata, such as a domain code or owning team.
+- The module selection rule cannot be expressed cleanly via direct subpackages or built-in markers.
 
-Nếu `@ApplicationModule` hoặc `@Module` của jMolecules đã đáp ứng nhu cầu, hãy ưu tiên chiến lược có sẵn. Custom annotation kéo theo một strategy và cấu hình cần được duy trì.
+If `@ApplicationModule` or jMolecules `@Module` already meets your needs, prefer the built-in strategy. A custom annotation brings along a strategy and configuration that must be maintained.
 
-## 2. Định nghĩa annotation đánh dấu package
+## 2. Defining a package-marking annotation
 
-Trước tiên, tạo annotation riêng. Vì mục tiêu là đánh dấu package, dùng `ElementType.PACKAGE`:
+First, create the custom annotation. Because the target is marking packages, use `ElementType.PACKAGE`:
 
 ```java
 package com.acme.shop.architecture;
@@ -55,19 +55,19 @@ public @interface BusinessModule {
 }
 ```
 
-Ba metadata quan trọng:
+Three important metadata pieces:
 
-- `@Target(ElementType.PACKAGE)` giới hạn annotation vào package declaration. Nhờ vậy, không thể vô tình dùng nó trên class hoặc method.
-- `@Retention(RetentionPolicy.RUNTIME)` giữ annotation trong metadata của package ở runtime, thuận tiện cho công cụ phân tích và reflection.
-- `@Documented` giúp marker xuất hiện trong Javadoc của package.
+- `@Target(ElementType.PACKAGE)` restricts the annotation to package declarations. That prevents accidentally applying it to a class or method.
+- `@Retention(RetentionPolicy.RUNTIME)` retains the annotation in package metadata at runtime, which is convenient for analysis tools and reflection.
+- `@Documented` ensures the marker appears in package Javadoc.
 
-Annotation này chỉ là marker do ứng dụng định nghĩa. Bản thân nó không làm Spring Modulith nhận package thành module. Việc chọn package sẽ do `ApplicationModuleDetectionStrategy` thực hiện ở bước tiếp theo.
+This annotation is simply an application-defined marker. By itself, it does not make Spring Modulith recognize a package as a module. Package selection will be performed by `ApplicationModuleDetectionStrategy` in the next step.
 
-## 3. Gắn marker vào `package-info.java`
+## 3. Placing the marker in `package-info.java`
 
-Java không có cú pháp gắn annotation trực tiếp vào một thư mục. Package annotation được khai báo trong `package-info.java` của package tương ứng.
+Java has no syntax to attach an annotation directly to a directory. Package annotations are declared in the `package-info.java` file of the corresponding package.
 
-Ví dụ, đánh dấu module `order`:
+For example, marking the `order` module:
 
 `src/main/java/com/acme/shop/business/order/package-info.java`
 
@@ -76,7 +76,7 @@ Ví dụ, đánh dấu module `order`:
 package com.acme.shop.business.order;
 ```
 
-Đánh dấu module `inventory`:
+Marking the `inventory` module:
 
 `src/main/java/com/acme/shop/business/inventory/package-info.java`
 
@@ -85,22 +85,22 @@ package com.acme.shop.business.order;
 package com.acme.shop.business.inventory;
 ```
 
-Và `customer`:
+And `customer`:
 
 ```java
 @com.acme.shop.architecture.BusinessModule
 package com.acme.shop.business.customer;
 ```
 
-Các package `integration.payment` và `integration.shipping` cũng được đánh dấu theo cách tương tự. Không đánh dấu `com.acme.shop.business` hoặc `com.acme.shop.integration` nếu chúng chỉ là namespace và không phải module thực sự.
+The `integration.payment` and `integration.shipping` packages are marked in the same way. Do not mark `com.acme.shop.business` or `com.acme.shop.integration` if they are only namespaces and not actual modules.
 
-Một package không có marker vẫn là package Java bình thường. Nó có thể nằm bên trong module cha hoặc ngoài các module mà nhóm muốn quản lý. Vì vậy, marker cần được đặt tại đúng package root của capability.
+A package without the marker remains a regular Java package. It can sit inside a parent module or outside the modules the team wants to govern. Therefore, place the marker on the exact root package of each capability.
 
-## 4. Viết `ApplicationModuleDetectionStrategy`
+## 4. Writing `ApplicationModuleDetectionStrategy`
 
-`ApplicationModuleDetectionStrategy` có phương thức `getModuleBasePackages(JavaPackage rootPackage)`. Spring Modulith gọi phương thức này với package gốc được suy ra từ lớp Spring Boot application. Strategy cần trả về một `Stream<JavaPackage>` gồm những package sẽ trở thành root package của application module.
+`ApplicationModuleDetectionStrategy` defines the `getModuleBasePackages(JavaPackage rootPackage)` method. Spring Modulith calls this method with the root package derived from the Spring Boot application class. The strategy must return a `Stream<JavaPackage>` containing the packages that will become application module root packages.
 
-Ta có thể dùng `JavaPackage.getSubPackagesAnnotatedWith(…)` để tìm tất cả package con mang annotation riêng:
+You can use `JavaPackage.getSubPackagesAnnotatedWith(…)` to find all subpackages carrying the custom annotation:
 
 ```java
 package com.acme.shop.architecture;
@@ -120,21 +120,21 @@ public class BusinessModuleDetectionStrategy
 }
 ```
 
-Phương thức `getSubPackagesAnnotatedWith(BusinessModule.class)` trả về các package con có khai báo marker `@BusinessModule`. Nó tìm trong các package nằm dưới root package, vì vậy những package lồng nhau cũng có thể được phát hiện nếu chúng được đánh dấu.
+The `getSubPackagesAnnotatedWith(BusinessModule.class)` method returns subpackages that declare the `@BusinessModule` marker. It searches within packages beneath the root package, so nested packages can also be detected if they are annotated.
 
-Strategy không cần tự duyệt từng class hoặc tự phân tích tên package bằng chuỗi. `JavaPackage` đã cung cấp abstraction cho package tree và API tìm package có annotation.
+The strategy does not need to manually iterate over every class or parse package names as strings. `JavaPackage` already provides an abstraction for the package tree and an API for finding annotated packages.
 
-Hãy bảo đảm strategy luôn trả về một stream hợp lệ. Nếu không tìm thấy package nào, trả về stream rỗng; không trả về `null`:
+Make sure the strategy always returns a valid stream. If no packages are found, return an empty stream; never return `null`:
 
 ```java
 return Stream.empty();
 ```
 
-Trong ví dụ chính, `rootPackage.getSubPackagesAnnotatedWith(BusinessModule.class)` tự trả về stream rỗng nếu không có package phù hợp.
+In the main example, `rootPackage.getSubPackagesAnnotatedWith(BusinessModule.class)` naturally returns an empty stream if no matching packages exist.
 
-## 5. Đăng ký strategy bằng cấu hình Spring Modulith
+## 5. Registering the strategy via Spring Modulith configuration
 
-Khai báo class strategy trong `application.yml`:
+Declare the strategy class in `application.yml`:
 
 ```yaml
 spring:
@@ -142,21 +142,21 @@ spring:
     detection-strategy: com.acme.shop.architecture.BusinessModuleDetectionStrategy
 ```
 
-Hoặc trong `application.properties`:
+Or in `application.properties`:
 
 ```properties
 spring.modulith.detection-strategy=com.acme.shop.architecture.BusinessModuleDetectionStrategy
 ```
 
-Giá trị của property là fully qualified class name của implementation. Spring Modulith sử dụng strategy này khi xây dựng application module model.
+The property value is the fully qualified class name of the implementation. Spring Modulith uses this strategy when building the application module model.
 
-Nếu custom strategy chỉ phục vụ kiểm tra kiến trúc hoặc sinh tài liệu trong test, có thể đặt class và cấu hình tương ứng trong test source set/test configuration. Nếu ứng dụng sử dụng các runtime component của Spring Modulith như `ApplicationModuleInitializer`, Actuator hoặc observability dựa trên module model, strategy cần có mặt trên runtime classpath; khi đó cần khai báo `spring-modulith-core` như dependency compile-time theo hướng dẫn của phiên bản đang dùng.
+If the custom strategy is only used for architecture verification or generating documentation in tests, you can place the class and corresponding configuration in the test source set and test configuration. If the application uses Spring Modulith runtime components such as `ApplicationModuleInitializer`, Actuator, or observability features based on the module model, the strategy must be on the runtime classpath; in that case, declare `spring-modulith-core` as a compile-time dependency according to the guide for your version.
 
-Trong Spring Modulith hiện hành, đăng ký strategy bằng property `spring.modulith.detection-strategy` là cách được tài liệu chính thức hướng dẫn. Các hướng dẫn cũ từng dùng `META-INF/spring.factories`; không nên sao chép cơ chế đăng ký cũ vào dự án mới nếu phiên bản hiện tại đã hỗ trợ property trên.
+In current Spring Modulith versions, registering the strategy via the `spring.modulith.detection-strategy` property is the officially documented approach. Older guides used `META-INF/spring.factories`; avoid copying that older registration mechanism into new projects if your current version supports the property above.
 
-## 6. Module model sau khi áp dụng marker riêng
+## 6. The module model after applying a custom marker
 
-Với package tree đã đánh dấu, strategy sẽ chọn các module root sau:
+With the annotated package tree, the strategy selects the following module roots:
 
 ```text
 com.acme.shop
@@ -172,21 +172,21 @@ com.acme.shop
 │   ├── payment               @BusinessModule
 │   └── shipping              @BusinessModule
 └── support
-    └── monitoring            không có marker
+    └── monitoring            no marker
 ```
 
-Module model có năm module: `business.order`, `business.inventory`, `business.customer`, `integration.payment` và `integration.shipping`. Các package `business`, `integration`, `support` không được chọn chỉ vì chúng là package con trực tiếp của application root; strategy custom chỉ trả về package mang marker.
+The module model contains five modules: `business.order`, `business.inventory`, `business.customer`, `integration.payment`, and `integration.shipping`. The `business`, `integration`, and `support` packages are not selected merely because they are direct subpackages of the application root; the custom strategy only returns packages carrying the marker.
 
-Tên logic của module được Spring Modulith suy ra từ vị trí package trong module arrangement. Marker `@BusinessModule` ở ví dụ trên chỉ quyết định package nào được chọn; nó không tự đặt tên module hoặc tạo `displayName`.
+The logical name of each module is inferred by Spring Modulith from its package location in the module arrangement. In the example above, the `@BusinessModule` marker only decides which packages are selected; it does not set the module name or generate a `displayName`.
 
-## 7. Kết hợp marker riêng với metadata `@ApplicationModule`
+## 7. Combining a custom marker with `@ApplicationModule` metadata
 
-Marker riêng và `@ApplicationModule` có thể phục vụ hai vai trò khác nhau:
+A custom marker and `@ApplicationModule` can serve two distinct roles:
 
-- `@BusinessModule` xác định package nào được chọn làm module root.
-- `@ApplicationModule` cung cấp metadata Spring Modulith như `displayName`, `allowedDependencies` hoặc `type`.
+- `@BusinessModule` determines which package is selected as a module root.
+- `@ApplicationModule` supplies Spring Modulith metadata such as `displayName`, `allowedDependencies`, or `type`.
 
-Ví dụ, package `order` mang cả hai annotation:
+For example, the `order` package carries both annotations:
 
 ```java
 @com.acme.shop.architecture.BusinessModule
@@ -200,33 +200,33 @@ Ví dụ, package `order` mang cả hai annotation:
 package com.acme.shop.business.order;
 ```
 
-Custom strategy chỉ tìm `@BusinessModule`, nhưng Spring Modulith vẫn có thể đọc metadata `@ApplicationModule` của package được chọn. Như vậy, marker riêng không buộc nhóm phải tự xây dựng lại các thuộc tính kiến trúc đã có sẵn trong framework.
+The custom strategy only looks for `@BusinessModule`, yet Spring Modulith can still read the `@ApplicationModule` metadata on the selected package. Thus, a custom marker does not force the team to rebuild architectural attributes that the framework already provides.
 
-Hãy xác nhận tên module thực tế trong module model trước khi ghi `allowedDependencies`, đặc biệt khi package được đặt sâu dưới các namespace như `business.order`. Không giả định tên logical module luôn giống segment cuối nếu ứng dụng dùng cấu hình naming hoặc nguồn module tùy chỉnh.
+Confirm the actual module names in the module model before writing `allowedDependencies`, especially when packages sit deeper under namespaces like `business.order`. Do not assume the logical module name always matches the last segment if the application uses custom naming or module source configurations.
 
-## 8. Marker riêng không thay thế Named Interface
+## 8. A custom marker does not replace Named Interfaces
 
-`@BusinessModule` chọn package nào là module root. Nó không tự công bố các package con của module thành API và cũng không xác định package nào là Named Interface.
+`@BusinessModule` selects which package is a module root. It does not automatically expose a module's subpackages as APIs, nor does it determine which packages are Named Interfaces.
 
-Ví dụ, module `order` vẫn có thể có cấu trúc:
+For example, the `order` module can still have the following structure:
 
 ```text
 business.order
-├── OrderManagement.java       API package mặc định
+├── OrderManagement.java       default API package
 ├── events
 │   ├── package-info.java      @NamedInterface("events")
 │   └── OrderPlaced.java
 └── internal
-    └── OrderRepository.java  implementation nội bộ
+    └── OrderRepository.java  internal implementation
 ```
 
-Package `events` vẫn cần `@NamedInterface("events")` nếu module khác được phép sử dụng event ở đó. Package `internal` vẫn là implementation nội bộ. Việc chọn module theo marker riêng không làm thay đổi quy tắc đóng gói mặc định của Spring Modulith.
+The `events` package still needs `@NamedInterface("events")` if other modules are allowed to use events there. The `internal` package remains an internal implementation. Selecting modules via a custom marker does not alter Spring Modulith's default encapsulation rules.
 
-Tương tự, marker không tự cấu hình Spring component scanning, JPA entity scanning, repository scanning hoặc cấu hình component của ứng dụng. Nó chỉ tham gia phát hiện module trong module model. Nếu package module nằm ngoài phạm vi component scan của Spring Boot, nhóm vẫn phải xử lý cấu hình scan riêng.
+Similarly, the marker does not automatically configure Spring component scanning, JPA entity scanning, repository scanning, or application component configuration. It only participates in module detection within the module model. If module packages lie outside Spring Boot's component scan scope, the team must still configure scanning separately.
 
-## 9. Kiểm tra module được phát hiện
+## 9. Verifying detected modules
 
-Sau khi đăng ký strategy, tạo module model và in các module để xác nhận:
+After registering the strategy, build the module model and print the modules to confirm:
 
 ```java
 package com.acme.shop;
@@ -249,15 +249,15 @@ class ModuleDetectionTests {
 }
 ```
 
-Kiểm tra output để xác nhận:
+Inspect the output to verify:
 
-- Mọi package mang `@BusinessModule` đều trở thành module root.
-- Package không có marker không bị chọn nhầm thành module.
-- Nested package được đánh dấu có xuất hiện như nested module theo ý định hay không.
-- `@ApplicationModule` metadata như `displayName` và `allowedDependencies` được áp dụng đúng.
-- Dependency và package boundary tuân thủ các quy tắc đã khai báo.
+- Every package carrying `@BusinessModule` becomes a module root.
+- Unmarked packages are not mistakenly selected as modules.
+- Annotated nested packages appear as nested modules as intended.
+- `@ApplicationModule` metadata such as `displayName` and `allowedDependencies` are applied properly.
+- Dependencies and package boundaries conform to declared rules.
 
-`verify()` kiểm tra cấu trúc của module model đã phát hiện. Nó không biết danh sách module mà nhóm dự định có. Vì vậy, nên bổ sung một completeness test so sánh tập module root mong đợi với module thực tế:
+`verify()` validates the structure of the detected module model. It does not know which list of modules the team intended to have. Therefore, add a completeness test comparing the expected set of module roots against the actual modules:
 
 ```java
 package com.acme.shop;
@@ -293,41 +293,41 @@ class ExpectedModulesTests {
 }
 ```
 
-Test này phát hiện cả package bị quên marker lẫn package bị đánh dấu thừa. Kết hợp completeness test với `verify()` giúp bảo vệ hai yêu cầu riêng: phát hiện đúng danh sách module và kiểm tra dependency/boundary của các module đó.
+This test catches both packages where the marker was forgotten and packages marked unnecessarily. Combining a completeness test with `verify()` protects two distinct requirements: detecting the right list of modules and verifying the dependencies/boundaries of those modules.
 
-## 10. Giới hạn và lựa chọn thay thế
+## 10. Limitations and alternatives
 
-Custom annotation đem lại tính linh hoạt nhưng cũng tạo thêm một quy ước mà nhóm phải duy trì. Trước khi áp dụng rộng, hãy cân nhắc các lựa chọn sau:
+A custom annotation brings flexibility, but it also creates an extra convention the team must maintain. Before adopting it broadly, weigh these options:
 
-| Nhu cầu | Cách phù hợp |
+| Need | Suitable approach |
 | --- | --- |
-| Module nằm ở package con trực tiếp của application root | Detection mặc định `direct-sub-packages` |
-| Muốn đánh dấu module bằng `@ApplicationModule` hoặc jMolecules `@Module` | `explicitly-annotated` |
-| Muốn chọn package bằng annotation riêng của tổ chức | Custom `ApplicationModuleDetectionStrategy` và marker annotation |
-| Muốn điều chỉnh cách nhận diện Named Interface theo quy ước riêng | Override `detectNamedInterfaces(…)` trong strategy |
-| Muốn đóng góp module từ package root khác hoặc nguồn độc lập | Xem `ApplicationModuleSourceFactory` và `@Modulithic(additionalPackages = …)` |
+| Modules are direct subpackages of the application root | Default `direct-sub-packages` detection |
+| Want to mark modules with `@ApplicationModule` or jMolecules `@Module` | `explicitly-annotated` |
+| Want to select packages with an organization-specific annotation | Custom `ApplicationModuleDetectionStrategy` and marker annotation |
+| Want to customize Named Interface detection by a custom convention | Override `detectNamedInterfaces(…)` in the strategy |
+| Want to contribute modules from another root package or independent source | See `ApplicationModuleSourceFactory` and `@Modulithic(additionalPackages = …)` |
 
-Nếu marker riêng chỉ khác tên nhưng không mang lại quy tắc hoặc metadata có giá trị, dùng `@ApplicationModule` có sẵn sẽ đơn giản hơn. Custom strategy nên tập trung vào một quy tắc chọn module dễ hiểu, ổn định và có test bảo vệ.
+If a custom marker only differs in name without providing valuable rules or metadata, using the built-in `@ApplicationModule` is simpler. A custom strategy should focus on a clear, stable module selection rule backed by tests.
 
-## 11. Những lỗi thường gặp
+## 11. Common pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Không có module nào được phát hiện | Marker chưa được gắn hoặc strategy không tìm đúng annotation | Kiểm tra `package-info.java`, `@Target(PACKAGE)` và class marker được truyền vào `getSubPackagesAnnotatedWith()` |
-| Annotation có trong source nhưng không được tìm thấy | `package-info.java` chưa được biên dịch hoặc retention/metadata không phù hợp | Kiểm tra compiled package metadata và dùng retention phù hợp như `RUNTIME` |
-| Package namespace bị chọn nhầm | Strategy dùng package con trực tiếp thay vì lọc marker | Trả về đúng stream package được đánh dấu |
-| Module bị thiếu trong test nhưng runtime có | Test không nạp property strategy hoặc dùng classpath khác | Đồng bộ `spring.modulith.detection-strategy` và source set |
-| `@ApplicationModule` metadata không xuất hiện | Marker custom chỉ chọn package nhưng package metadata chưa được khai báo đúng | Đặt `@ApplicationModule` trong đúng `package-info.java` hoặc metadata type theo quy ước hỗ trợ |
-| Consumer không được phép dùng event | Nhầm marker module với Named Interface | Công bố package event bằng `@NamedInterface` và khai báo dependency phù hợp |
-| Component không được Spring tạo bean | Nhầm module detection với component scanning | Kiểm tra riêng base package của Spring Boot component scan |
+| No modules are detected | Marker is not attached or strategy searches for the wrong annotation | Check `package-info.java`, `@Target(PACKAGE)`, and the marker class passed to `getSubPackagesAnnotatedWith()` |
+| Annotation exists in source but is not found | `package-info.java` was not compiled or retention/metadata is unsuitable | Check compiled package metadata and use an appropriate retention such as `RUNTIME` |
+| Namespace package is mistakenly selected | Strategy uses direct subpackages instead of filtering by marker | Return only the stream of annotated packages |
+| Module is missing in tests but present at runtime | Tests do not load the strategy property or use a different classpath | Align `spring.modulith.detection-strategy` and source sets |
+| `@ApplicationModule` metadata does not appear | Custom marker only selects the package, while package metadata was not declared properly | Place `@ApplicationModule` in the appropriate `package-info.java` or supported metadata type |
+| Consumer is not allowed to use an event | Confusing a module marker with a Named Interface | Expose the event package with `@NamedInterface` and declare appropriate dependencies |
+| Component is not created as a Spring bean | Confusing module detection with component scanning | Separately check Spring Boot's component scan base packages |
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-Để chọn application module theo annotation riêng, hãy tạo marker annotation ở cấp package, gắn marker vào `package-info.java` của từng module và triển khai `ApplicationModuleDetectionStrategy` để trả về các package được đánh dấu. `JavaPackage.getSubPackagesAnnotatedWith()` giúp tìm các package đó mà không cần tự duyệt tên hoặc class.
+To select application modules by a custom annotation, create a package-level marker annotation, attach the marker to each module's `package-info.java`, and implement `ApplicationModuleDetectionStrategy` to return the annotated packages. `JavaPackage.getSubPackagesAnnotatedWith()` helps locate those packages without manually scanning names or classes.
 
-Đăng ký strategy bằng `spring.modulith.detection-strategy` trỏ đến fully qualified class name. Custom marker chỉ quyết định package nào trở thành module root; `@ApplicationModule` vẫn có thể cung cấp metadata, `@NamedInterface` vẫn công bố API ở package con, còn Spring component scanning vẫn là cơ chế riêng. Cuối cùng, kiểm tra module model và duy trì test so sánh module root mong đợi để bảo đảm không thiếu hoặc thừa module khi quy ước package thay đổi.
+Register the strategy via `spring.modulith.detection-strategy` pointing to the fully qualified class name. A custom marker only decides which packages become module roots; `@ApplicationModule` can still supply metadata, `@NamedInterface` still exposes subpackage APIs, and Spring component scanning remains a separate mechanism. Finally, inspect the module model and maintain a test comparing expected module roots to ensure no modules are missed or added unexpectedly as package conventions evolve.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith 2.2 — Fundamentals: Customizing Module Detection](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith API — `ApplicationModuleDetectionStrategy`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleDetectionStrategy.html)

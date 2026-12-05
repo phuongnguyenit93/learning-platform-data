@@ -1,77 +1,77 @@
-# ErrorHandler của container và RabbitListenerErrorHandler
+# Container ErrorHandler and RabbitListenerErrorHandler
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong **Spring AMQP**, producer dùng **RabbitTemplate** phát message tới RabbitMQ; **exchange** định tuyến qua **binding** đến queue, còn **@RabbitListener** thực hiện xử lý nghiệp vụ. Khi consumer gặp lỗi, một câu hỏi quan trọng là: **ai thấy lỗi đầu tiên, ai quyết định thử lại, khi nào message được ACK/NACK, và khi nào nó vào dead-letter queue (DLQ)?**
+In **Spring AMQP**, producers use **RabbitTemplate** to publish messages to RabbitMQ; **exchanges** route them via **bindings** to queues, and **@RabbitListener** executes business logic. When a consumer encounters an error, a critical question arises: **who sees the error first, who decides whether to retry, when is the message ACKed/NACKed, and when does it go to a dead-letter queue (DLQ)?**
 
-Spring AMQP có **hai tầng error handler dễ bị nhầm lẫn**:
+Spring AMQP has **two error-handler layers that are easily confused**:
 
-1. **ErrorHandler của listener container**, thường là **ConditionalRejectingErrorHandler**. Nó xử lý lỗi đi ra đến tầng container, phân loại lỗi fatal và ảnh hưởng quyết định reject/requeue.
-2. **RabbitListenerErrorHandler**, gắn trực tiếp với một endpoint **@RabbitListener(errorHandler="...")**. Nó được gọi trong tầng annotation listener adapter, có thể quan sát raw AMQP Message, converted Spring Messaging Message và exception; có thể **trả kết quả** hoặc **ném exception tiếp**.
+1. **The listener container's ErrorHandler**, typically **ConditionalRejectingErrorHandler**. It handles errors reaching the container layer, classifies fatal errors, and influences reject/requeue decisions.
+2. **RabbitListenerErrorHandler**, attached directly to a **@RabbitListener(errorHandler="...")** endpoint. It is invoked inside the annotation listener adapter layer, can inspect the raw AMQP Message, converted Spring Messaging Message, and exception, and can either **return a result** or **rethrow the exception**.
 
-Bài thuộc chương **Xử lý lỗi**, tập trung vào điểm khác nhau, thứ tự xử lý, ví dụ cấu hình thực tế và các tình huống message không hợp lệ, DB tạm mất kết nối, retry, dead-letter, transaction và idempotency.
+This lesson belongs to the **Error Handling** chapter and focuses on their differences, execution order, practical configuration examples, and scenarios involving invalid messages, temporary DB disconnects, retries, dead-lettering, transactions, and idempotency.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **container ErrorHandler** với **RabbitListenerErrorHandler** theo phạm vi, thời điểm, chữ ký và trách nhiệm.
-2. Mô tả luồng lỗi từ **MessageConverter → @RabbitListener → RabbitListenerErrorHandler → container ErrorHandler → broker**.
-3. Hiểu **ConditionalRejectingErrorHandler**, **FatalExceptionStrategy**, các lỗi conversion/argument fatal và các tùy chọn **rejectManual**, **discardFatalsWithXDeath**.
-4. Cấu hình handler bằng **SimpleRabbitListenerContainerFactory.setErrorHandler(...)** và **@RabbitListener(errorHandler=...)**.
-5. Biết khi nào **return** trong RabbitListenerErrorHandler làm lỗi được xem là đã xử lý, khi nào **throw** khiến container tiếp tục xử lý.
-6. Thiết kế retry hữu hạn, DLQ, ACK và idempotent consumer, tránh poison-message loop hoặc mất message do nuốt lỗi.
+1. Distinguish **container ErrorHandler** from **RabbitListenerErrorHandler** by scope, timing, signature, and responsibility.
+2. Describe the error flow from **MessageConverter → @RabbitListener → RabbitListenerErrorHandler → container ErrorHandler → broker**.
+3. Understand **ConditionalRejectingErrorHandler**, **FatalExceptionStrategy**, fatal conversion/argument errors, and the **rejectManual** and **discardFatalsWithXDeath** options.
+4. Configure handlers via **SimpleRabbitListenerContainerFactory.setErrorHandler(...)** and **@RabbitListener(errorHandler=...)**.
+5. Know when **returning** from RabbitListenerErrorHandler treats the error as handled, and when **throwing** lets the container continue processing it.
+6. Design bounded retries, DLQs, ACKs, and idempotent consumers while avoiding poison-message loops or message loss from swallowing errors.
 
-## 1. Bối cảnh: một lỗi có thể xảy ra trước hoặc trong listener
+## 1. Context: An Error Can Happen Before or Inside the Listener
 
-Một message không nhất thiết chỉ thất bại trong code nghiệp vụ. Xem các tình huống:
+A message does not fail only inside business code. Consider these scenarios:
 
-- Message có body JSON sai cú pháp, converter không thể tạo DTO.
-- JSON hợp lệ nhưng thiếu trường bắt buộc, gây **MethodArgumentNotValidException** khi validate.
-- DTO hợp lệ nhưng gọi database bị timeout.
-- Một API thanh toán nhận lệnh nhưng connection đứt trước khi trả kết quả.
-- Listener xử lý xong DB nhưng ACK bị mất, message được broker giao lại.
-- Retry hết lượt, cần chuyển message tới DLQ để kiểm tra.
+- A message has syntactically invalid JSON, so the converter cannot build the DTO.
+- The JSON is valid, but a required field is missing, causing **MethodArgumentNotValidException** during validation.
+- The DTO is valid, but calling the database times out.
+- A payment API receives a command, yet the connection drops before returning a result.
+- The listener finishes DB writes, but the ACK is lost and the broker redelivers the message.
+- Retries are exhausted, so the message needs to go to a DLQ for inspection.
 
 ~~~mermaid
 flowchart TD
     P["RabbitTemplate publish"] --> X{"orders.events exchange"}
     X --> Q[("orders.created.work queue")]
-    Q --> C["Listener container nhận delivery"]
+    Q --> C["Listener container receives delivery"]
     C --> V["AMQP converter + listener adapter"]
-    V --> D{"Chuyển đổi thành công?"}
-    D -->|"Không"| H["@RabbitListener errorHandler<br/>khi adapter hỗ trợ"]
-    D -->|"Có"| L["@RabbitListener method"]
-    L --> B{"Handler thành công?"}
-    B -->|"Có"| A["ACK theo ackMode"]
-    B -->|"Không"| H
-    H --> T{"Return hay throw?"}
-    T -->|"Return kết quả, xử lý hợp lệ"| R["Adapter tiếp tục reply/complete"]
+    V --> D{"Conversion succeeded?"}
+    D -->|"No"| H["@RabbitListener errorHandler<br/>when supported by adapter"]
+    D -->|"Yes"| L["@RabbitListener method"]
+    L --> B{"Handler succeeded?"}
+    B -->|"Yes"| A["ACK per ackMode"]
+    B -->|"No"| H
+    H --> T{"Return or throw?"}
+    T -->|"Return result, valid handling"| R["Adapter continues reply/complete"]
     T -->|"Throw"| E["Container ErrorHandler"]
-    E --> F{"Fatal hoặc policy?"}
-    F -->|"Reject không requeue"| DLQ["DLX / DLQ nếu cấu hình"]
+    E --> F{"Fatal or policy?"}
+    F -->|"Reject without requeue"| DLQ["DLX / DLQ if configured"]
     F -->|"Requeue"| Q
 ~~~
 
-Đây là **sơ đồ khái niệm**, không có nghĩa mọi lỗi đều phải đi qua RabbitListenerErrorHandler. Nếu endpoint không cấu hình handler ấy, hoặc lỗi xảy ra trước khi listener adapter kiểm soát được message, exception có thể đi thẳng tới container.
+This is a **conceptual diagram** and does not mean every error must pass through `RabbitListenerErrorHandler`. If the endpoint does not configure one, or the failure occurs before the listener adapter gains control of the message, the exception can go straight to the container.
 
-**ErrorHandler không phải message recoverer, không phải DLX và không phải RabbitAdmin.** Một exception được đánh dấu reject không requeue chỉ dẫn đến DLQ khi **broker có dead-letter topology phù hợp**.
+**An ErrorHandler is not a message recoverer, not a DLX, and not RabbitAdmin.** Marking an exception as reject-without-requeue only routes to a DLQ when the **broker has an appropriate dead-letter topology**.
 
-## 2. So sánh hai ErrorHandler
+## 2. Comparing the Two ErrorHandlers
 
-| Tiêu chí | ErrorHandler của container | RabbitListenerErrorHandler |
+| Criterion | Container ErrorHandler | RabbitListenerErrorHandler |
 | --- | --- | --- |
 | Interface | **org.springframework.util.ErrorHandler** | **org.springframework.amqp.rabbit.listener.api.RabbitListenerErrorHandler** |
-| Đặt ở đâu? | Listener container/factory | **@RabbitListener(errorHandler="beanName")** |
-| Phạm vi | Các endpoint/consumer dùng container hoặc factory đã cấu hình | Endpoint được gắn tên handler |
-| Input chính | **Throwable** | Raw AMQP Message, AMQP Channel (API mới), converted Spring Messaging Message (có thể null), **ListenerExecutionFailedException** |
-| Tầng xử lý | Container, phía ngoài listener adapter | Annotated listener adapter, gần method nghiệp vụ hơn |
-| Có thể trả reply không? | **Không**; handleError trả void | **Có**; return value có thể được xử lý theo request/reply |
-| Điều khiển reject/requeue | Thông qua exception/fatal classification, phối hợp chính sách container | Có thể ném **AmqpRejectAndDontRequeueException**, **ImmediateRequeueAmqpException** để chuyển quyền xử lý xuống container |
-| Lỗi JSON trước khi method chạy | Có thể xử lý exception nhận được từ adapter/container | Một số phiên bản gọi handler với converted message **null** khi lỗi conversion trong adapter |
-| Use case chính | Quy tắc fatal của toàn nhóm listener, log/metric, tránh redelivery vô hạn | Chính sách lỗi từng method, response chuẩn hóa cho request/reply, bổ sung ngữ cảnh endpoint |
+| Where configured? | Listener container/factory | **@RabbitListener(errorHandler="beanName")** |
+| Scope | Endpoints/consumers using the configured container or factory | The endpoint specifying that handler name |
+| Primary input | **Throwable** | Raw AMQP Message, AMQP Channel (newer API), converted Spring Messaging Message (may be null), **ListenerExecutionFailedException** |
+| Processing layer | Container, outside the listener adapter | Annotated listener adapter, closer to the business method |
+| Can return a reply? | **No**; `handleError` returns void | **Yes**; return value can be processed as a request/reply |
+| Controlling reject/requeue | Via exception/fatal classification, coordinated with container policy | Can throw **AmqpRejectAndDontRequeueException** or **ImmediateRequeueAmqpException** to hand decision down to container |
+| JSON error before method runs | Can handle exceptions received from adapter/container | Some versions invoke the handler with converted message **null** when conversion fails inside the adapter |
+| Primary use case | Fatal rules across listener groups, logging/metrics, preventing infinite redelivery | Per-method error policy, standardized request/reply error responses, adding endpoint context |
 
-**Không thay thế lẫn nhau:** cấu hình một **@RabbitListener(errorHandler="...")** không vô hiệu hóa error handler ở container. Nếu endpoint handler ném lỗi tiếp, container vẫn có cơ hội phân loại và quyết định xử lý theo cấu hình.
+**They do not replace each other:** configuring **@RabbitListener(errorHandler="...")** does not disable the container's error handler. If the endpoint handler rethrows, the container still gets the chance to classify and act according to its configuration.
 
-### 2.1. Thứ tự khi listener ném lỗi
+### 2.1. Execution Order When a Listener Throws
 
 ~~~mermaid
 sequenceDiagram
@@ -81,73 +81,73 @@ sequenceDiagram
     participant L as @RabbitListener method
     participant H as RabbitListenerErrorHandler
     participant E as Container ErrorHandler
-    B->>C: Delivery OrderCreated
+    B->>C: Deliver OrderCreated
     C->>A: Invoke adapter
     A->>L: invoke method
     L--xA: throw business exception
     A->>H: handleError(raw, channel, converted, wrapped error)
-    alt Handler trả kết quả
+    alt Handler returns a result
         H-->>A: return result
-        A-->>C: xử lý reply/complete theo endpoint
-        C-->>B: ACK theo mode nếu thành công
-    else Handler ném exception
+        A-->>C: process reply/complete per endpoint
+        C-->>B: ACK per mode if successful
+    else Handler throws an exception
         H--xA: throw
         A--xC: propagate
         C->>E: handleError(Throwable)
-        E--xC: reject marker hoặc rethrow
-        C-->>B: reject/requeue hoặc DLX theo policy
+        E--xC: reject marker or rethrow
+        C-->>B: reject/requeue or DLX per policy
     end
 ~~~
 
-Nếu một handler **trả bình thường** và adapter hoàn thành việc xử lý thành công, với **AcknowledgeMode.AUTO** container có thể gửi ACK; vì vậy **trả kết quả để che giấu lỗi nghiệp vụ chưa xử lý** có thể làm mất cơ hội retry.
+If a handler **returns normally** and the adapter completes processing, under **AcknowledgeMode.AUTO** the container may send an ACK; therefore, **returning a result to mask an unhandled business error** can forfeit retry opportunities.
 
-## 3. ErrorHandler ở container: ConditionalRejectingErrorHandler
+## 3. Container ErrorHandler: ConditionalRejectingErrorHandler
 
-Spring AMQP thường dùng **ConditionalRejectingErrorHandler** mặc định cho message listener container. Đây là một triển khai của **org.springframework.util.ErrorHandler**, có phương thức:
+Spring AMQP typically uses **ConditionalRejectingErrorHandler** by default for message listener containers. It implements **org.springframework.util.ErrorHandler**, with the method:
 
 ~~~java
 void handleError(Throwable t);
 ~~~
 
-Nó kiểm tra exception/cause chain. Với các lỗi được đánh giá **fatal**, handler ném **AmqpRejectAndDontRequeueException**, nhằm không đưa một message rõ ràng không xử lý được quay vòng qua queue vô hạn.
+It inspects the exception and cause chain. For errors judged **fatal**, the handler throws **AmqpRejectAndDontRequeueException** so a clearly unprocessable message is not cycled infinitely through the queue.
 
-### 3.1. Các lỗi fatal mặc định đáng chú ý
+### 3.1. Notable Default Fatal Errors
 
-Trong các nhánh Spring AMQP 3.x, **DefaultExceptionStrategy** có thể coi những lỗi sau là fatal khi chúng là nguyên nhân liên quan tới listener execution:
+In Spring AMQP 3.x branches, **DefaultExceptionStrategy** can treat the following errors as fatal when they are causes related to listener execution:
 
-| Ngoại lệ | Nguồn lỗi thường gặp | Vì sao retry y nguyên ít hữu ích? |
+| Exception | Common Error Source | Why Retrying As-Is Rarely Helps |
 | --- | --- | --- |
-| **org.springframework.amqp.support.converter.MessageConversionException** | AMQP MessageConverter không đọc được body/content type | Body/metadata không đổi qua retry |
-| **org.springframework.messaging.converter.MessageConversionException** | Conversion bổ sung ở Spring Messaging | Không khớp kiểu đích method |
-| **MethodArgumentNotValidException** | @Valid hoặc Bean Validation ở argument | Dữ liệu không đáp ứng ràng buộc |
-| **MethodArgumentTypeMismatchException** | Argument sai type của method | Không thể invoke endpoint tương ứng |
-| **NoSuchMethodException** | Dispatch không tìm được handler phù hợp | Sai contract/method mapping |
-| **ClassCastException** | Type mismatch theo đường adapter | Payload không phù hợp với type xử lý |
+| **org.springframework.amqp.support.converter.MessageConversionException** | AMQP MessageConverter cannot read body/content type | Body/metadata do not change across retries |
+| **org.springframework.messaging.converter.MessageConversionException** | Additional conversion in Spring Messaging | Incompatible with target method parameter types |
+| **MethodArgumentNotValidException** | `@Valid` or Bean Validation on argument | Data fails validation constraints |
+| **MethodArgumentTypeMismatchException** | Argument does not match method parameter type | Cannot invoke the matching endpoint |
+| **NoSuchMethodException** | Dispatch cannot find a suitable handler | Contract/method mapping mismatch |
+| **ClassCastException** | Type mismatch along adapter path | Payload incompatible with expected type |
 
-**Đây không phải bảng khẳng định mọi RuntimeException đều fatal.** Lỗi database, timeout HTTP hay một business exception thông thường cần chính sách riêng. Ngoài ra, danh sách fatal mặc định là chính sách của **Spring AMQP**, không phải phân loại tự động của RabbitMQ broker.
+**This table does not claim every RuntimeException is fatal.** Database errors, HTTP timeouts, or regular business exceptions need dedicated policies. Furthermore, the default fatal list is a **Spring AMQP** policy, not an automatic classification by the RabbitMQ broker.
 
-### 3.2. Tại sao defaultRequeueRejected=true chưa đủ để đoán kết quả?
+### 3.2. Why `defaultRequeueRejected=true` Is Not Enough to Predict Outcomes
 
-Một container có thể cấu hình:
+A container may configure:
 
 ~~~java
 factory.setDefaultRequeueRejected(true);
 ~~~
 
-Giá trị này thường cho phép requeue khi listener thất bại **mà không có chỉ thị khác**. Tuy nhiên, **ConditionalRejectingErrorHandler** có thể xác định lỗi conversion là fatal và ném **AmqpRejectAndDontRequeueException**, **ghi đè** hành vi requeue mặc định.
+This value normally allows requeueing when a listener fails **without any other directive**. However, **ConditionalRejectingErrorHandler** can identify a conversion error as fatal and throw **AmqpRejectAndDontRequeueException**, **overriding** the default requeue behavior.
 
-Vì thế:
+Thus:
 
-- **Lỗi DB tạm thời:** có thể được requeue nếu không có retry/recoverer chỉ định khác.
-- **Lỗi JSON fatal:** thường bị reject **không requeue** theo chiến lược mặc định.
-- **Lỗi do application chủ động ném AmqpRejectAndDontRequeueException:** yêu cầu reject không requeue.
-- **Lỗi do application ném ImmediateRequeueAmqpException:** yêu cầu requeue theo cơ chế hỗ trợ.
+- **Transient DB error:** may be requeued if no other retry/recoverer dictates otherwise.
+- **Fatal JSON error:** typically rejected **without requeue** under the default strategy.
+- **Application explicitly throws AmqpRejectAndDontRequeueException:** requests reject without requeue.
+- **Application throws ImmediateRequeueAmqpException:** requests requeue via supported mechanism.
 
-**Requeue=true không phải delayed retry**: message có thể được giao lại rất nhanh và tạo poison-message loop nếu thất bại liên tục.
+**Requeue=true is not delayed retry**: messages can be redelivered very rapidly, creating a poison-message loop if failures persist.
 
-### 3.3. Tự mở rộng FatalExceptionStrategy
+### 3.3. Extending FatalExceptionStrategy Yourself
 
-Bạn có thể muốn coi **InvalidOrderEventException** là lỗi vĩnh viễn, trong khi lỗi kết nối database có thể thử lại. Một hướng an toàn là **mở rộng DefaultExceptionStrategy**, giữ nguyên các lỗi fatal mặc định:
+You may want to treat **InvalidOrderEventException** as a permanent error while allowing database connection errors to retry. A safe approach is to **extend DefaultExceptionStrategy**, preserving default fatal errors:
 
 ~~~java
 import org.springframework.amqp.rabbit.listener.ConditionalRejectingErrorHandler;
@@ -163,7 +163,7 @@ public class OrderFatalExceptionStrategy
 }
 ~~~
 
-**InvalidOrderEventException** là exception nghiệp vụ do ứng dụng định nghĩa:
+**InvalidOrderEventException** is an application-defined business exception:
 
 ~~~java
 public class InvalidOrderEventException extends RuntimeException {
@@ -173,7 +173,7 @@ public class InvalidOrderEventException extends RuntimeException {
 }
 ~~~
 
-Khi khởi tạo container factory, cung cấp strategy cho container error handler:
+When initializing the container factory, pass the strategy to the container error handler:
 
 ~~~java
 factory.setErrorHandler(
@@ -181,13 +181,13 @@ factory.setErrorHandler(
                 new OrderFatalExceptionStrategy()));
 ~~~
 
-**Không viết FatalExceptionStrategy để đánh dấu mọi exception là fatal** nếu hệ thống có lỗi mạng/DB tạm thời: bạn có thể reject rồi làm mất cơ hội retry một công việc hợp lệ.
+**Do not write a FatalExceptionStrategy that marks every exception fatal** if your system experiences transient network/DB errors: you could reject valid work and lose retry opportunities.
 
-### 3.4. x-death và discardFatalsWithXDeath
+### 3.4. `x-death` and `discardFatalsWithXDeath`
 
-RabbitMQ có thể thêm **x-death** khi message đã đi qua dead-letter flow. Một topology dùng TTL + DLX đưa message từ retry queue về work queue có thể khiến **message lỗi vĩnh viễn chạy vòng lặp**.
+RabbitMQ can add **x-death** once a message has passed through a dead-letter flow. A topology using TTL + DLX to return messages from a retry queue to the work queue can cause **permanently failing messages to loop**.
 
-**ConditionalRejectingErrorHandler** có tùy chọn **discardFatalsWithXDeath**. Trong các phiên bản có tính năng này, mặc định một message **đã có x-death và lại bị coi là fatal** có thể được **log rồi discard**, để chặn chu kỳ DLQ/retry vô tận.
+**ConditionalRejectingErrorHandler** provides the **discardFatalsWithXDeath** option. In versions supporting this feature, by default a message that **already carries `x-death` and is again classified as fatal** can be **logged and discarded** to break endless DLQ/retry cycles.
 
 ~~~java
 ConditionalRejectingErrorHandler errorHandler =
@@ -196,11 +196,11 @@ errorHandler.setDiscardFatalsWithXDeath(true);
 factory.setErrorHandler(errorHandler);
 ~~~
 
-**Cảnh báo:** discard không tương đương “chắc chắn được giữ lại trong DLQ”. Nếu việc giữ forensic record là bắt buộc, hãy thiết kế **parking queue, audit storage hoặc quy trình cách ly riêng**, theo dõi metric discard và kiểm thử thực tế với đúng RabbitMQ/Spring AMQP version. Chỉ tắt cơ chế này khi đã có cách chặn vòng lặp khác.
+**Warning:** discard is not equivalent to "guaranteed retention in the DLQ." If preserving forensic records is mandatory, design a **parking queue, audit storage, or dedicated quarantine workflow**, track discard metrics, and test against your exact RabbitMQ/Spring AMQP versions. Only disable this setting once another loop-prevention mechanism is in place.
 
-### 3.5. Fatal error khi ackMode=MANUAL
+### 3.5. Fatal Errors When `ackMode=MANUAL`
 
-Một số lỗi conversion xảy ra **trước khi listener được gọi**, nên với **MANUAL** ứng dụng không có cơ hội basicAck/basicNack. Để tránh message treo unacked, các phiên bản Spring AMQP hiện đại mặc định **reject fatal message ngay cả trong MANUAL** (tùy chọn **rejectManual=true**).
+Some conversion errors happen **before the listener is invoked**, so under **MANUAL** the application has no opportunity to call `basicAck`/`basicNack`. To prevent messages from getting stuck unacked, modern Spring AMQP versions default to **rejecting fatal messages even in MANUAL** (the **rejectManual=true** option).
 
 ~~~java
 ConditionalRejectingErrorHandler errorHandler =
@@ -209,11 +209,11 @@ errorHandler.setRejectManual(true);
 factory.setErrorHandler(errorHandler);
 ~~~
 
-**Không hiểu điều này là Spring tự quản lý mọi ACK của MANUAL.** Với những message đã vào listener thành công, ứng dụng vẫn chịu trách nhiệm xác nhận theo chế độ MANUAL. **setRejectManual(false)** có thể để lại những delivery fatal trong trạng thái unacked; cần hiểu kỹ trước khi chỉnh.
+**Do not interpret this as Spring managing all MANUAL ACKs.** For messages that successfully enter the listener, the application remains responsible for acknowledging under MANUAL mode. **`setRejectManual(false)`** can leave fatal deliveries stuck unacked; understand the trade-offs before changing it.
 
-## 4. RabbitListenerErrorHandler: xử lý lỗi gần method
+## 4. RabbitListenerErrorHandler: Handling Errors Close to the Method
 
-Interface **RabbitListenerErrorHandler** cho phép endpoint **@RabbitListener** gắn handler lỗi theo tên bean.
+The **RabbitListenerErrorHandler** interface lets a **@RabbitListener** endpoint attach an error handler by bean name.
 
 ~~~java
 @RabbitListener(
@@ -225,11 +225,11 @@ public void onOrder(OrderCreated event) {
 }
 ~~~
 
-Đây **không phải** tên bean container factory hay một thuộc tính trong MessageConverter. Handler chỉ áp dụng cho endpoint được chỉ định.
+This is **not** a container factory bean name or a property on `MessageConverter`. The handler applies only to the specified endpoint.
 
-### 4.1. Chữ ký API khác nhau theo phiên bản
+### 4.1. API Signature Differs Across Versions
 
-Trong các nhánh cũ, chữ ký interface gồm ba tham số:
+In older branches, the interface signature took three parameters:
 
 ~~~java
 Object handleError(
@@ -239,7 +239,7 @@ Object handleError(
         throws Exception;
 ~~~
 
-Từ **Spring AMQP 3.1.3**, API còn cung cấp **Channel**. Trong **Spring AMQP 3.2.x**, chữ ký abstract được dùng với **bốn tham số**:
+Since **Spring AMQP 3.1.3**, the API also exposes **Channel**. In **Spring AMQP 3.2.x**, the abstract signature takes **four parameters**:
 
 ~~~java
 Object handleError(
@@ -250,41 +250,41 @@ Object handleError(
         throws Exception;
 ~~~
 
-Vì vậy **lambda ba tham số từ ví dụ cũ có thể không compile với 3.2.x**. Bài này chọn **Spring AMQP 3.2.x** cho ví dụ đầy đủ dưới đây; nếu codebase là 3.0/3.1 hoặc 4.x, đối chiếu **RabbitListenerErrorHandler** của phiên bản đang dùng.
+Consequently, **three-parameter lambdas from older examples will not compile with 3.2.x**. This lesson uses **Spring AMQP 3.2.x** for the complete examples below; if your codebase uses 3.0/3.1 or 4.x, check **RabbitListenerErrorHandler** for your exact version.
 
-### 4.2. Ý nghĩa từng tham số
+### 4.2. Meaning of Each Parameter
 
-| Tham số | Kiểu | Cần lưu ý |
+| Parameter | Type | What to Watch Out For |
 | --- | --- | --- |
-| **rawMessage** | org.springframework.amqp.core.Message | Body byte[], AMQP properties và metadata nhận; có thể chưa giải mã được |
-| **channel** | com.rabbitmq.client.Channel | Dùng khi cần thao tác manual ack/nack rất có kiểm soát |
-| **convertedMessage** | org.springframework.messaging.Message&lt;?&gt; | Có thể **null** nếu conversion thất bại trước khi tạo Spring Messaging Message |
-| **exception** | ListenerExecutionFailedException | Wrapper chứa nguyên nhân; có thể lấy **getCause()** và thông tin message thất bại |
+| **rawMessage** | org.springframework.amqp.core.Message | `byte[]` body, AMQP properties, and delivery metadata; may not be decoded yet |
+| **channel** | com.rabbitmq.client.Channel | Used when highly controlled manual ack/nack is needed |
+| **convertedMessage** | org.springframework.messaging.Message&lt;?&gt; | May be **null** if conversion failed before creating the Spring Messaging Message |
+| **exception** | ListenerExecutionFailedException | Wrapper containing the cause; exposes **getCause()** and failed message details |
 
-Kể từ các bản vá **Spring AMQP 2.2.18**, trường hợp converter lỗi trong annotated listener adapter có thể vẫn gọi **RabbitListenerErrorHandler** với **convertedMessage=null**. Vì vậy code trong handler **phải kiểm tra null** trước khi gọi getPayload()/getHeaders().
+Since **Spring AMQP 2.2.18** patch releases, converter failures inside the annotated listener adapter can still invoke **RabbitListenerErrorHandler** with **convertedMessage=null**. Handler code **must null-check** it before calling `getPayload()`/`getHeaders()`.
 
-**Không mặc định mọi lỗi trước method đều đi qua handler endpoint**: lỗi ở tầng container, connection, khai báo queue, hoặc điểm xử lý trước adapter có thể được xử lý khác.
+**Do not assume every pre-method error goes through the endpoint handler**: errors at the container, connection, queue declaration, or pre-adapter stages may be handled differently.
 
-### 4.3. Return khác throw như thế nào?
+### 4.3. How Return Differs from Throw
 
-| Hành động của RabbitListenerErrorHandler | Tác động |
+| Action by RabbitListenerErrorHandler | Effect |
 | --- | --- |
-| **return một object** | Adapter xem là kết quả xử lý; nếu có **replyTo/@SendTo**, có thể gửi như reply |
-| **return null** | Thường không có reply; nếu adapter hoàn tất bình thường, container có thể ACK trong AUTO |
-| **throw exception gốc** | Lỗi tiếp tục ra container; container ErrorHandler/retry policy có thể quyết định reject/requeue |
-| **throw AmqpRejectAndDontRequeueException** | Báo hiệu không requeue để đi DLQ nếu cấu hình |
-| **throw ImmediateRequeueAmqpException** | Yêu cầu requeue theo semantics hỗ trợ |
-| **Log rồi return khi nghiệp vụ chưa xong** | Rủi ro **ACK nhầm** và mất cơ hội retry |
+| **return an object** | Adapter treats it as the handling result; if **replyTo/@SendTo** exists, may send it as a reply |
+| **return null** | Usually no reply; if the adapter completes normally, the container may ACK in AUTO |
+| **throw original exception** | Error propagates to container; container ErrorHandler/retry policy can decide reject/requeue |
+| **throw AmqpRejectAndDontRequeueException** | Signals no requeue so it routes to DLQ if configured |
+| **throw ImmediateRequeueAmqpException** | Requests requeue per supported semantics |
+| **Log and return when business work is incomplete** | Risk of **accidental ACK** and losing retry capability |
 
-**Trả về ErrorResponse không phải thao tác dead-letter.** Trong request/reply, response sẽ được gửi qua reply route phù hợp. Với listener một chiều không có reply destination, một object trả về có thể gây lỗi không xác định được reply destination; nếu muốn xác nhận một event đã được xử lý theo hướng khác, cần ghi bền vững kết quả trước khi return.
+**Returning an ErrorResponse is not a dead-letter operation.** In request/reply, the response is sent over the appropriate reply route. For a one-way listener with no reply destination, returning an object can fail due to a missing reply destination; if you intend to acknowledge an event handled down another path, durably persist the outcome before returning.
 
-## 5. Ví dụ Spring Boot hoàn chỉnh: hai tầng handler
+## 5. Complete Spring Boot Example: Two Handler Layers
 
-Giả sử Order Service phát sự kiện **OrderCreated**, Audit Service ghi projection từ queue **orders.created.work**. Nếu payload sai contract, message cần cách ly; nếu database tạm lỗi, ứng dụng cần retry có giới hạn.
+Suppose an Order Service emits **OrderCreated** events, and an Audit Service writes projections from queue **orders.created.work**. If the payload violates the contract, the message must be quarantined; if the database fails temporarily, the application needs bounded retries.
 
-Các ví dụ dùng **Java 17**, **Spring Boot 3.x** (nhánh phù hợp với **Spring AMQP 3.2.x**) và RabbitMQ AMQP 0.9.1. Cần **spring-boot-starter-amqp** cùng Jackson JSON trên classpath và vhost/user có quyền tương ứng.
+Examples use **Java 17**, **Spring Boot 3.x** (matching **Spring AMQP 3.2.x**), and RabbitMQ AMQP 0.9.1. Ensure **spring-boot-starter-amqp** and Jackson JSON are on the classpath with appropriate vhost/user permissions.
 
-### 5.1. DTO và exception nghiệp vụ
+### 5.1. DTO and Business Exception
 
 ~~~java
 package com.example.orders;
@@ -296,9 +296,9 @@ public record OrderCreated(
 }
 ~~~
 
-Exception **InvalidOrderEventException** được định nghĩa ở mục 3.3, dùng khi DTO parse được nhưng vi phạm contract.
+The **InvalidOrderEventException** exception defined in section 3.3 is thrown when the DTO parses cleanly but violates the business contract.
 
-### 5.2. Exchange, queue, binding và DLQ
+### 5.2. Exchange, Queue, Binding, and DLQ
 
 ~~~java
 package com.example.orders;
@@ -353,11 +353,11 @@ public class OrderTopology {
 }
 ~~~
 
-**RabbitAdmin** hoặc công cụ provisioning cần khai báo resources. **Queue durable** và exchange durable là nền tảng, nhưng độ tin cậy publish còn đòi **publisher confirms/mandatory returns**, message persistent và chiến lược retry/outbox thích hợp.
+**RabbitAdmin** or a provisioning tool must declare these resources. A **durable queue** and durable exchange are foundational, but publish reliability still requires **publisher confirms/mandatory returns**, persistent messages, and an appropriate retry/outbox strategy.
 
-RabbitMQ **dead-letter** khi message bị reject không requeue và queue có DLX/binding tương ứng. Nếu thiếu DLX hoặc không route tới queue đích, message có thể bị loại; hãy kiểm tra topology và giám sát DLQ.
+RabbitMQ **dead-letters** when a message is rejected without requeue and the queue has a matching DLX/binding. Without a DLX or route to a target queue, messages may be dropped; verify the topology and monitor the DLQ.
 
-### 5.3. JSON converter và container ErrorHandler
+### 5.3. JSON Converter and Container ErrorHandler
 
 ~~~java
 package com.example.orders;
@@ -415,16 +415,16 @@ public class OrderListenerConfiguration {
 }
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- **setErrorHandler(...)** đặt handler ở **container** cho những listener dùng factory này.
-- **ConditionalRejectingErrorHandler** phân loại lỗi fatal và chuyển thành reject không requeue khi thích hợp.
-- **setDefaultRequeueRejected(false)** là lựa chọn demo để những lỗi không được phục hồi không chạy requeue loop; với transient DB error phải bổ sung retry có giới hạn trước khi rơi vào DLQ.
-- **AcknowledgeMode.AUTO** cho phép container gửi ACK sau khi xử lý thành công; nếu endpoint error handler ném lỗi tiếp, container xử lý thất bại theo policy.
-- **DefaultClassMapper** dùng alias ổn định, hạn chế trusted packages. Đây là bảo vệ type resolution, **không thay thế validation payload**.
-- Các cấu hình Spring Boot auto-configured factory có thể không được áp dụng tự động nếu bạn tạo factory riêng như ở đây.
+- **setErrorHandler(...)** attaches the handler at the **container** level for listeners using this factory.
+- **ConditionalRejectingErrorHandler** classifies fatal errors and converts them into reject-without-requeue when appropriate.
+- **setDefaultRequeueRejected(false)** is chosen for the demo so unrecovered errors do not spin in a requeue loop; for transient DB errors, add bounded retries before falling through to the DLQ.
+- **AcknowledgeMode.AUTO** lets the container ACK upon successful handling; if the endpoint error handler rethrows, the container handles the failure per policy.
+- **DefaultClassMapper** uses a stable alias and restricts trusted packages. This protects type resolution; it **does not replace payload validation**.
+- Spring Boot auto-configured factory settings may not apply automatically when you define a custom factory bean like this.
 
-### 5.4. RabbitListenerErrorHandler gắn vào endpoint
+### 5.4. RabbitListenerErrorHandler Attached to the Endpoint
 
 ~~~java
 package com.example.orders;
@@ -443,7 +443,7 @@ public class OrderEndpointErrorConfiguration {
 
     @Bean
     RabbitListenerErrorHandler orderEndpointErrorHandler() {
-        // Spring AMQP 3.2.x: lambda có bốn tham số.
+        // Spring AMQP 3.2.x: four-parameter lambda.
         return (rawMessage, channel, convertedMessage, exception) -> {
             String eventId = rawMessage.getMessageProperties().getMessageId();
             Throwable cause = exception.getCause();
@@ -462,18 +462,18 @@ public class OrderEndpointErrorConfiguration {
                         "Invalid OrderCreated event: " + eventId, exception);
             }
 
-            // Transient/unknown error: container + retry policy xử lý.
+            // Transient/unknown error: handled by container + retry policy.
             throw exception;
         };
     }
 }
 ~~~
 
-**Không ghi toàn bộ rawMessage.getBody() vào log** nếu message có thông tin nhạy cảm. Trong các lỗi đặc biệt, rawMessage/metadata cũng cần được kiểm tra an toàn trước khi dùng; không để logic log gây ra exception mới che khuất lỗi gốc.
+**Never write the entire `rawMessage.getBody()` to logs** if messages contain sensitive data. In edge-case failures, `rawMessage` and metadata should also be checked safely before access; do not let logging code throw a new exception that masks the original error.
 
-Với **exception** được gói qua nhiều lớp, kiểm tra **getCause()** có thể chưa đủ để xác định root cause. Production nên có utility phân tích cause chain và chiến lược phân loại ổn định, nhưng không dựa vào nội dung **exception.getMessage()** không có cấu trúc để quyết định tài chính/giao dịch.
+With deeply wrapped **exceptions**, checking **getCause()** once may not reach the root cause. Production code should use a utility to inspect the cause chain and a stable classification strategy, rather than relying on unstructured **exception.getMessage()** text for financial/transactional decisions.
 
-### 5.5. Listener và producer
+### 5.5. Listener and Producer
 
 ~~~java
 package com.example.orders;
@@ -534,25 +534,25 @@ public class OrderPublisher {
 }
 ~~~
 
-Ví dụ cố tình dùng một converter chung để producer gắn **__TypeId__=order.created.v1** và consumer hiểu DTO cùng alias. Với các service độc lập, từng service có thể ánh xạ cùng alias sang class Java nội bộ tương ứng.
+This example intentionally shares a converter so the producer sets **__TypeId__=order.created.v1** and the consumer resolves the DTO using the same alias. Across independent services, each service can map the same alias to its own local Java class.
 
-**OrderProjectionService** là dependency nghiệp vụ phải do ứng dụng cài đặt, chịu trách nhiệm transaction/idempotency. Không coi snippet là hệ thống production đầy đủ nếu chưa thêm publisher confirms, outbox, retry hữu hạn, TLS/secret và giám sát.
+**OrderProjectionService** is a business dependency implemented by the application, responsible for transactions/idempotency. Do not treat this snippet as production-ready without adding publisher confirms, an outbox, bounded retries, TLS/secrets, and monitoring.
 
-### 5.6. Kiểm chứng đường đi của ba tình huống
+### 5.6. Tracing the Paths of Three Scenarios
 
-| Tình huống | Điểm lỗi | RabbitListenerErrorHandler | Container ErrorHandler / ACK |
+| Scenario | Failure Point | RabbitListenerErrorHandler | Container ErrorHandler / ACK |
 | --- | --- | --- | --- |
-| Event hợp lệ, DB ghi xong | Không có | Không chạy | Container AUTO ACK |
-| DTO hợp lệ nhưng totalAmount âm | Listener throw InvalidOrderEventException | Ghi log, ném reject không requeue | Container xử lý reject; broker DLX nếu có |
-| JSON không giải mã được | Converter/adapter trước method | **Có thể** gọi với convertedMessage null | Nếu lỗi vẫn propagate: default fatal classification, reject không requeue |
-| DB timeout | Listener/service throw | Ghi log, ném tiếp | Theo retry policy; trong config demo defaultRequeueRejected=false nên reject sau khi không được phục hồi |
-| Mất connection trước broker nhận ACK | Sau khi handler thành công | Không nhất thiết chạy | RabbitMQ có thể redeliver; idempotency bảo vệ DB |
+| Valid event, DB write succeeds | None | Does not run | Container AUTO ACK |
+| Valid DTO, negative totalAmount | Listener throws InvalidOrderEventException | Logs, throws reject without requeue | Container handles reject; broker DLX if configured |
+| Undecodable JSON | Converter/adapter before method | **May** be invoked with `convertedMessage` null | If error still propagates: default fatal classification, reject without requeue |
+| DB timeout | Listener/service throws | Logs, rethrows | Per retry policy; in demo config `defaultRequeueRejected=false` rejects when unrecovered |
+| Connection lost before broker receives ACK | After handler succeeds | Does not necessarily run | RabbitMQ may redeliver; idempotency protects DB |
 
-**Container ErrorHandler không phải lớp “luôn ghi log cuối cùng”** nếu lỗi đã được endpoint handler xử lý hoàn toàn bằng return, hoặc bị retry advice/recoverer hấp thụ theo một chính sách khác.
+**The container ErrorHandler is not always the "final logger"** if the error was completely handled by an endpoint handler returning a value, or absorbed by a retry advice/recoverer under another policy.
 
-## 6. Khi RabbitListenerErrorHandler trả ErrorResponse
+## 6. When RabbitListenerErrorHandler Returns an ErrorResponse
 
-Một tình huống riêng là **request/reply qua RabbitMQ**. Consumer nhận request, validate và trả reply; nếu validation thất bại, thay vì để sender timeout, endpoint có thể trả **ErrorResponse** đã chuẩn hóa.
+A specific scenario is **request/reply over RabbitMQ**. The consumer receives a request, validates it, and returns a reply; if validation fails, instead of letting the sender time out, the endpoint can return a standardized **ErrorResponse**.
 
 ~~~java
 package com.example.orders;
@@ -584,28 +584,28 @@ public OrderValidationResponse validate(OrderValidationRequest request) {
 }
 ~~~
 
-Ví dụ này **giả định** queue request, DTO **OrderValidationRequest/OrderValidationResponse**, reply-to và converter phù hợp đã được cấu hình. Để reply JSON đúng, cần bảo đảm listener reply converter có thể serialize **ValidationErrorResponse** và sender nhận được response theo hợp đồng request/reply.
+This example **assumes** the request queue, **OrderValidationRequest/OrderValidationResponse** DTOs, reply-to, and matching converter are configured. For the JSON reply to work, ensure the listener reply converter can serialize **ValidationErrorResponse** and the sender accepts responses per the request/reply contract.
 
-Nếu **RabbitListenerErrorHandler trả một ErrorResponse**, exception **có thể được xem là đã xử lý** và container ACK trong AUTO. Đó là hành vi có chủ đích khi consumer thực sự đã trả lời yêu cầu **“invalid request”**; không nên dùng cùng cách cho một event one-way bị lỗi DB mà vẫn cần retry.
+If **RabbitListenerErrorHandler returns an ErrorResponse**, the exception **may be treated as handled** and the container ACKs in AUTO mode. That is intentional when the consumer has genuinely replied **"invalid request"**; do not use the same pattern for a one-way event that failed on DB access and still needs retrying.
 
-### 6.1. returnExceptions=true không phải lựa chọn mặc định nên bật
+### 6.1. `returnExceptions=true` Is Not a Setting to Enable by Default
 
-**@RabbitListener(returnExceptions="true")** hỗ trợ gửi exception về sender trong request/reply theo cơ chế **RemoteInvocationResult** và adapter. Cơ chế này truyền exception qua serialization, thường phù hợp hơn với **SimpleMessageConverter** trong một hệ thống Java được tin cậy; **không phù hợp để gửi exception tùy ý qua JSON**.
+**@RabbitListener(returnExceptions="true")** sends exceptions back to the sender in request/reply via **RemoteInvocationResult** and adapter mechanics. This mechanism transmits exceptions via serialization, generally suited to **SimpleMessageConverter** inside a trusted Java ecosystem; it is **not suitable for sending arbitrary exceptions over JSON**.
 
-Trong hệ thống nhiều ngôn ngữ/service, thường nên trả về **error DTO** có code/message không nhạy cảm, phân biệt lỗi nghiệp vụ và lỗi hạ tầng, thay vì serialize exception/stack trace nội bộ qua broker.
+In polyglot/microservice architectures, prefer returning an **error DTO** with non-sensitive code/message fields distinguishing business vs. infrastructure errors, instead of serializing internal exceptions/stack traces across the broker.
 
-**Không nhầm với DLQ:** returnExceptions trả thông tin cho caller; **không tự chuyển request lỗi sang dead-letter queue**.
+**Do not confuse with a DLQ:** `returnExceptions` returns information to the caller; it **does not route failed requests to a dead-letter queue**.
 
-## 7. Khi nào cần retry interceptor thay vì ErrorHandler?
+## 7. When Do You Need a Retry Interceptor Instead of an ErrorHandler?
 
-**ErrorHandler là nơi phân loại/phản ứng khi lỗi xảy ra**, không phải một scheduler retry có backoff tự động.
+**An ErrorHandler classifies/reacts when an error occurs**; it is not an automatic retry scheduler with backoff.
 
-Một bài toán thực tế có hai nhóm:
+Real systems deal with two groups:
 
-- **Permanent:** JSON sai, schemaVersion không hỗ trợ, tenant/account không hợp lệ, tham số thiếu. Retry cùng message nhiều lần không giúp.
-- **Transient:** database tạm không sẵn sàng, timeout API ngoài, connection pool cạn, service phụ thuộc chập chờn. Cần retry **hữu hạn**, delay/backoff và quan sát.
+- **Permanent:** malformed JSON, unsupported `schemaVersion`, invalid tenant/account, missing parameters. Retrying the exact same message multiple times will not help.
+- **Transient:** database temporarily unavailable, external API timeout, exhausted connection pool, flaky dependency service. Needs **bounded** retries, delay/backoff, and observability.
 
-Với listener container, Spring Retry có **RetryOperationsInterceptor** và các recoverer. Ví dụ cấu hình có thể thêm advice chain:
+For listener containers, Spring Retry offers **RetryOperationsInterceptor** and recoverers. An example configuration adds an advice chain:
 
 ~~~java
 import org.springframework.amqp.rabbit.config.RetryInterceptorBuilder;
@@ -619,39 +619,39 @@ factory.setAdviceChain(
                 .build());
 ~~~
 
-Đây là **đoạn cấu hình bổ sung** cho factory ở mục 5.3, cần **Spring Retry** trên classpath và dùng API tương thích. **maxAttempts(3)** bao gồm lần đầu; khi thất bại sau các lượt retry, recoverer ném reject không requeue để có thể tới DLQ.
+This is an **additional configuration snippet** for the factory in section 5.3, requiring **Spring Retry** on the classpath and compatible APIs. **maxAttempts(3)** includes the initial attempt; once retries are exhausted, the recoverer throws reject-without-requeue so the message can go to a DLQ.
 
-**Thứ tự advice/recoverer/error handler và việc error handler endpoint ném loại exception nào** ảnh hưởng retry thực tế. Nếu nghiệp vụ đánh dấu một event là permanent trước khi đến retry advice, không nên tiếp tục retry nó chỉ vì interceptor đặt chung một chính sách rộng. Để phân loại chính xác, dùng RetryPolicy chọn exception hoặc tách flow permanent/transient theo contract.
+**The order of advice/recoverer/error handler and what exception type the endpoint error handler throws** affect actual retry behavior. If business logic flags an event as permanent before it reaches the retry advice, do not keep retrying it simply because a broad interceptor policy was applied. To classify accurately, configure a selective `RetryPolicy` or separate permanent/transient flows by contract.
 
-### 7.1. Retry đồng bộ khác retry qua broker
+### 7.1. Synchronous Retry vs. Broker-Based Retry
 
-| Phương án | Diễn ra ở đâu? | Ưu điểm | Giới hạn |
+| Approach | Where Does It Happen? | Advantages | Limitations |
 | --- | --- | --- | --- |
-| **Stateless retry interceptor** | Trong lần xử lý listener | Dễ triển khai, retry lỗi tạm thời nhanh | Giữ thread/consumer, không thay message body |
-| **Broker requeue ngay** | RabbitMQ giao lại sau reject | Không phải tự lên lịch | Dễ tạo hot loop, không có backoff mặc định |
-| **TTL + DLX retry queue** | Queue riêng với TTL rồi quay lại main queue | Có khoảng chờ broker-side | Cần chống vòng lặp, quản lý x-death/retention |
-| **Ứng dụng ghi job lỗi rồi ACK** | Database/job scheduler bền vững | Kiểm soát chính sách và delay | Chỉ ACK sau khi **job đã được lưu bền** |
-| **Quarantine/DLQ** | Queue riêng giữ poison messages | Hỗ trợ điều tra và replay | Không tự sửa payload, cần vận hành |
+| **Stateless retry interceptor** | Inside the listener invocation | Easy to set up, fast recovery for brief blips | Holds thread/consumer, does not alter message body |
+| **Immediate broker requeue** | RabbitMQ redelivers after reject | No custom scheduling needed | Prone to hot loops, no built-in backoff |
+| **TTL + DLX retry queue** | Dedicated queue with TTL returning to main queue | Broker-side delay | Needs loop prevention, `x-death`/retention management |
+| **App persists failed job then ACKs** | Durable database/job scheduler | Full policy and delay control | Only ACK after the **job is durably persisted** |
+| **Quarantine/DLQ** | Dedicated queue holding poison messages | Aids investigation and replay | Does not fix payloads automatically; needs operations |
 
-**Không dùng ErrorHandler chỉ để log rồi return** nếu mục tiêu thực sự là retry. Muốn container biết message thất bại, phải ném lỗi phù hợp hoặc đưa trách nhiệm xử lý vào một storage bền vững trước khi xác nhận.
+**Do not use an ErrorHandler merely to log and return** when the real intent is to retry. To let the container know processing failed, throw an appropriate exception or durably persist the work elsewhere before acknowledging.
 
-### 7.2. ErrorHandler không tự động xóa toàn bộ nguy cơ duplicate
+### 7.2. An ErrorHandler Does Not Automatically Eliminate Duplicate Risk
 
-Trong **AcknowledgeMode.AUTO**, nếu DB commit xong nhưng ACK chưa đến RabbitMQ, message có thể redeliver. Nếu publisher đã retry vì mất confirm, có thể còn có **hai lần publish của cùng event**. Hai hiện tượng khác nhau nhưng đều khiến consumer nhìn thấy cùng eventId nhiều lần.
+Under **AcknowledgeMode.AUTO**, if the DB commit finishes but the ACK never reaches RabbitMQ, the message can be redelivered. If the publisher retried due to a lost confirm, there may also be **two publishes of the same event**. Those are distinct failure modes, yet both cause the consumer to see the same `eventId` multiple times.
 
-Thiết kế consumer nên idempotent bất kể đã cấu hình handler và DLQ tốt đến đâu.
+Design consumers to be idempotent regardless of how well error handlers and DLQs are configured.
 
-## 8. ACK/NACK khi có ErrorHandler: AUTO, MANUAL, NONE
+## 8. ACK/NACK with an ErrorHandler: AUTO, MANUAL, NONE
 
-| Chế độ | Khi endpoint handler return bình thường | Khi exception tiếp tục ra container |
+| Mode | When Endpoint Handler Returns Normally | When Exception Propagates to Container |
 | --- | --- | --- |
-| **AUTO** | Container có thể ACK theo policy; không có nghĩa DB đã commit nếu code xử lý sai | ErrorHandler/retry/recoverer chi phối reject/requeue |
-| **MANUAL** | **Ứng dụng vẫn phải ACK/NACK** nếu chưa có cơ chế phù hợp xác nhận | Các lỗi fatal trước method có thể được container reject theo **rejectManual**; lỗi nghiệp vụ cần quản lý tag cẩn thận |
-| **NONE** | Broker auto-ack khi giao delivery, không chờ handler | Không dựa vào broker để redeliver message đã auto-ack |
+| **AUTO** | Container may ACK per policy; does not mean DB committed if code mishandled the error | Container ErrorHandler/retry/recoverer drives reject/requeue |
+| **MANUAL** | **Application must still ACK/NACK** unless another mechanism confirmed | Pre-method fatal errors may be rejected by container per **rejectManual**; business errors require careful tag handling |
+| **NONE** | Broker auto-acks upon delivery without waiting for handler | Cannot rely on the broker to redeliver auto-acked messages |
 
-### 8.1. Ví dụ MANUAL với Channel
+### 8.1. MANUAL Example with Channel
 
-Trong Spring AMQP 3.2.x, RabbitListenerErrorHandler nhận **Channel** ở tham số thứ hai. Nếu dùng MANUAL, có thể quyết định NACK ở handler, nhưng phải tránh double ack/nack.
+In Spring AMQP 3.2.x, `RabbitListenerErrorHandler` receives **Channel** as its second parameter. Under MANUAL, you can decide to NACK inside the handler, while guarding against double ack/nack.
 
 ~~~java
 @Bean
@@ -659,34 +659,34 @@ RabbitListenerErrorHandler manualRejectingErrorHandler() {
     return (raw, channel, converted, exception) -> {
         long tag = raw.getMessageProperties().getDeliveryTag();
 
-        // Chỉ minh họa một nhánh reject có chủ đích.
-        // Cần đảm bảo tag chưa ACK/NACK trước đó.
+        // Illustrates an intentional reject branch only.
+        // Must ensure the tag has not already been ACKed/NACKed.
         channel.basicReject(tag, false);
         return null;
     };
 }
 ~~~
 
-**Không nên copy nguyên ví dụ này lên production mà không kiểm tra trạng thái ACK.** Khi convertedMessage null hoặc lỗi xảy ra trước method, broker/container có thể có policy riêng. Manual reject phải dùng **đúng channel và deliveryTag**, xử lý IOException, đồng thời bảo đảm không có tầng khác ACK/NACK cùng delivery.
+**Do not copy this snippet verbatim to production without tracking ACK state.** When `convertedMessage` is null or the failure occurs before the method, the broker/container may have separate policies. Manual rejection must use the **exact channel and deliveryTag**, handle `IOException`, and ensure no other layer ACKs/NACKs the same delivery.
 
-Nếu mục tiêu chỉ là **không requeue lỗi vĩnh viễn** ở chế độ AUTO, **throw AmqpRejectAndDontRequeueException** thường rõ ràng và ít rủi ro hơn tự gọi Channel trong endpoint handler.
+If your goal is simply **not to requeue permanent errors** in AUTO mode, **throwing AmqpRejectAndDontRequeueException** is usually cleaner and less error-prone than calling `Channel` manually inside an endpoint handler.
 
-### 8.2. Các loại exception điều khiển flow
+### 8.2. Flow-Control Exception Types
 
-| Exception | Ý nghĩa chính |
+| Exception | Primary Meaning |
 | --- | --- |
-| **AmqpRejectAndDontRequeueException** | Yêu cầu message bị reject không requeue |
-| **ImmediateRequeueAmqpException** | Yêu cầu requeue theo container semantics |
-| **ImmediateAcknowledgeAmqpException** | Chỉ thị xử lý acknowledgement đặc biệt; không dùng để giấu lỗi chưa xử lý |
-| **ListenerExecutionFailedException** | Wrapper ghi nhận lỗi xử lý listener, có thông tin failed message |
-| **MessageConversionException** | Lỗi giải mã message theo converter |
-| **MethodArgumentNotValidException** | Lỗi validation argument trước khi method thực thi |
+| **AmqpRejectAndDontRequeueException** | Requests rejecting the message without requeue |
+| **ImmediateRequeueAmqpException** | Requests requeue per container semantics |
+| **ImmediateAcknowledgeAmqpException** | Directs special acknowledgement handling; never use to hide unhandled errors |
+| **ListenerExecutionFailedException** | Wrapper recording listener execution failure with failed message details |
+| **MessageConversionException** | Failure decoding message via converter |
+| **MethodArgumentNotValidException** | Argument validation failure before method execution |
 
-Lớp exception **không tự sinh DLQ**: RabbitMQ chỉ dead-letter theo trigger và topology được cấu hình; nếu missing DLX/binding, message có thể bị loại.
+Exception classes **do not create a DLQ on their own**: RabbitMQ only dead-letters according to configured triggers and topology; if DLX/binding is missing, messages may be dropped.
 
-## 9. Fatal errors và x-death: tránh vòng lặp DLQ
+## 9. Fatal Errors and `x-death`: Avoiding DLQ Loops
 
-Giả sử một worker nhận message sai JSON và bị dead-letter vào **orders.created.dlq**. Operator hoặc một retry policy tự động đẩy message đó lại work queue. Lỗi giống hệt xảy ra lần thứ hai.
+Suppose a worker receives malformed JSON and it gets dead-lettered to **orders.created.dlq**. An operator or automated retry policy pushes that message back to the work queue. The exact same failure happens a second time.
 
 ~~~text
 orders.created.work
@@ -698,42 +698,42 @@ orders.dlx → orders.created.dlq
 orders.created.work
     │ [same fatal conversion]
     ▼
-... vòng lặp nếu không có giới hạn ...
+... loops if unbounded ...
 ~~~
 
-Nếu message đã có **x-death** và lỗi lại được phân loại fatal, **ConditionalRejectingErrorHandler** có thể áp chính sách **discardFatalsWithXDeath**. Điều này là **chống vòng lặp**, nhưng không thay cho quy trình cách ly an toàn.
+If a message already has **x-death** and fails again with a fatal error, **ConditionalRejectingErrorHandler** can apply **discardFatalsWithXDeath**. This is **loop prevention**, not a replacement for a safe quarantine process.
 
-Một thiết kế vận hành chặt chẽ cần:
+A rigorous operational design needs:
 
-1. **Lưu raw message/metadata có kiểm soát**, không rò dữ liệu nhạy cảm.
-2. **Theo dõi lý do DLX**, queue gốc và lần retry; lưu eventId/correlationId khi có.
-3. **Đặt giới hạn số lượt retry** và xác định điểm chuyển parking queue.
-4. **Không đẩy lại vô hạn tự động** khi schema chưa được consumer hỗ trợ.
-5. **Không để việc discard xảy ra âm thầm** đối với các sự kiện nghiệp vụ quan trọng; có metric/cảnh báo và audit theo chính sách bảo mật.
+1. **Controlled retention of raw messages/metadata** without leaking sensitive fields.
+2. **Tracking DLX reason**, source queue, and retry count; recording `eventId`/`correlationId` when available.
+3. **Setting max retry limits** and defining a cutoff into a parking queue.
+4. **Never replaying infinitely automatically** when the consumer does not yet support the schema.
+5. **Never letting discards happen silently** for critical business events; emit metrics/alerts and audit logs per security policy.
 
-### x-death không phải số lần xử lý nghiệp vụ chính xác
+### `x-death` Is Not an Exact Business Processing Count
 
-Header x-death mô tả lịch sử **dead-lettering** của message theo RabbitMQ. Nó **không đếm mọi lần retry nội bộ** của Spring Retry interceptor và **không đếm mọi duplicate do publisher publish lại**.
+The `x-death` header records a message's **dead-lettering** history according to RabbitMQ. It **does not count internal retries** by Spring Retry interceptors and **does not count duplicates** caused by publisher retries.
 
-Nếu muốn biết một event đã xử lý bao nhiêu lần, cần định nghĩa và lưu **attemptId/attemptCount** ở nơi quản lý retry phù hợp thay vì suy ra chỉ từ x-death.
+To know how many times an event was processed, define and store **attemptId/attemptCount** in your retry-management layer instead of inferring it solely from `x-death`.
 
-## 10. Idempotency: ErrorHandler không tạo exactly-once
+## 10. Idempotency: An ErrorHandler Does Not Provide Exactly-Once
 
-Tưởng tượng hai sự cố:
+Imagine two incidents:
 
 ~~~text
-A. Publisher gửi OrderCreated(eventId=e-101), mất confirm rồi gửi lại.
-   Broker có thể chứa hai message cùng eventId.
+A. Publisher sends OrderCreated(eventId=e-101), loses confirm, and resends.
+   The broker may hold two messages with the same eventId.
 
-B. Consumer ghi database thành công, nhưng connection mất trước ACK.
-   RabbitMQ có thể giao lại delivery cũ.
+B. Consumer writes to the database successfully, but connection drops before ACK.
+   RabbitMQ may redeliver the original delivery.
 ~~~
 
-Một handler lỗi dù tốt cũng **không ngăn tự động** hai khả năng trên. Consumer cần xác định một event đã có tác động nghiệp vụ trước đó hay chưa.
+Even a well-configured error handler **cannot automatically prevent** these two scenarios. Consumers must determine whether an event has already produced its business effect.
 
-### 10.1. Transactional deduplication
+### 10.1. Transactional Deduplication
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 CREATE TABLE processed_events (
@@ -772,174 +772,174 @@ public class OrderProjectionService {
             "order-projection", event.eventId());
 
         if (inserted == 0) {
-            return; // Duplicate, không thực hiện tác động lần hai.
+            return; // Duplicate, do not apply side effects a second time.
         }
 
         repository.apply(event);
-        // Cùng DB transaction với processed_events.
+        // Same DB transaction as processed_events.
     }
 }
 ~~~
 
-**OrderProjectionRepository** là repository do ứng dụng triển khai. Cần đảm bảo cùng transaction manager/database và transaction thực sự commit trước khi listener trả bình thường. Nếu ghi projection lỗi, transaction phải rollback cả processed_events.
+**OrderProjectionRepository** is an application-implemented repository. Ensure it shares the same transaction manager/database and that the transaction actually commits before the listener returns normally. If writing the projection fails, the transaction must roll back `processed_events` as well.
 
-Với tác động ngoài DB như gửi email/thanh toán, nên dùng **notification outbox**, provider idempotency key và reconciliation; một DB transaction cục bộ không thể rollback email đã được gửi.
+For external side effects such as sending emails or charging payments, use a **notification outbox**, provider idempotency keys, and reconciliation; a local DB transaction cannot roll back an email that has already been sent.
 
-### 10.2. Retry phải giữ eventId cố định
+### 10.2. Retries Must Preserve a Fixed `eventId`
 
-Nếu producer gặp timeout confirm và thử lại, **không sinh eventId mới** cho cùng event. Dùng eventId ổn định từ bản ghi outbox gốc, CorrelationData/attemptId riêng cho mỗi lần publish và metric duplicate ở consumer.
+If a producer hits a confirm timeout and retries, **do not generate a new `eventId`** for the same event. Keep the stable `eventId` from the original outbox record, use a separate `CorrelationData`/attemptId per publish attempt, and track duplicate metrics on the consumer.
 
-**redelivered=false không chứng minh chưa xử lý**: bản sao do publisher retry là một publish mới và có thể được giao lần đầu với flag false.
+**`redelivered=false` does not prove an event has not been processed**: a duplicate from a publisher retry is a brand-new publish and can arrive for the first time with the flag set to `false`.
 
-## 11. Xử lý lỗi có transaction và async listener
+## 11. Error Handling with Transactions and Async Listeners
 
-### 11.1. Transaction database và container ACK
+### 11.1. Database Transactions and Container ACK
 
-Trong mô hình thông thường:
+In the standard model:
 
 ~~~text
 Delivery
-  → @RabbitListener gọi service
-  → service mở DB transaction
-  → ghi projection + processed_events
+  → @RabbitListener calls service
+  → service opens DB transaction
+  → writes projection + processed_events
   → COMMIT
-  → service return, listener return
-  → container ACK theo policy
+  → service returns, listener returns
+  → container ACKs per policy
 ~~~
 
-Nếu DB rollback, exception cần đi ra để container biết xử lý thất bại. Nếu code catch exception rồi return **không có kế hoạch phục hồi bền vững**, container AUTO có thể ACK nhầm.
+If the DB rolls back, the exception must propagate out so the container knows processing failed. If code catches the exception and returns **without a durable recovery plan**, an AUTO container may ACK by mistake.
 
-Nếu **channelTransacted=true**, broker còn cần commit AMQP channel; đó **không phải** distributed transaction nguyên tử giữa RabbitMQ và database.
+If **channelTransacted=true**, the broker also has to commit the AMQP channel; that is **not** an atomic distributed transaction between RabbitMQ and the database.
 
-### 11.2. Async return types
+### 11.2. Async Return Types
 
-Với **@RabbitListener** trả **CompletableFuture** hoặc **Mono**, Spring AMQP hiện đại hỗ trợ điều phối ACK theo **async completion**, thường yêu cầu MANUAL mode được container xử lý phù hợp. Từ Spring AMQP 3.0.5, **RabbitListenerErrorHandler** còn được tích hợp cho một số luồng async failure; hành vi cụ thể phải đối chiếu version.
+For **@RabbitListener** methods returning **CompletableFuture** or **Mono**, modern Spring AMQP supports coordinating ACKs with **async completion**, often requiring MANUAL mode handled appropriately by the container. Since Spring AMQP 3.0.5, **RabbitListenerErrorHandler** is also integrated into certain async failure flows; verify exact behavior for your version.
 
-**Không return một CompletableFuture đã complete trong khi việc thật tiếp tục ở background** rồi cho rằng ACK sẽ đợi công việc. Future phải đại diện cho **toàn bộ kết quả cần xác nhận**.
+**Do not return an already-completed CompletableFuture while actual work continues in the background** assuming the ACK will wait for the work. The future must represent the **entire outcome requiring acknowledgement**.
 
-Khi async error handler được gọi, cần đặc biệt chú ý reply, exception completion và cách ACK/NACK. Không viết error handler sync/async giả định giống hệt nhau ở mọi phiên bản.
+When an async error handler is invoked, pay close attention to replies, exception completion, and ACK/NACK mechanics. Do not write sync and async error handlers assuming identical behavior across all versions.
 
-## 12. Observability: theo dõi cả lỗi và kết quả thực tế
+## 12. Observability: Tracking Both Errors and Actual Outcomes
 
-Chỉ log stack trace trong ErrorHandler là không đủ. Nên quan sát ít nhất:
+Logging stack traces inside an ErrorHandler is not enough. Monitor at least:
 
-| Metric/log | Ý nghĩa |
+| Metric/Log | Meaning |
 | --- | --- |
-| **listener_error_total** theo exception class | Lỗi phát sinh từ handler/adapter |
-| **conversion_error_total** | Poison JSON, type headers/schema không khớp |
-| **fatal_reject_total** | Lỗi bị reject không requeue |
-| **requeue_total / redeliver rate** | Dấu hiệu retry nóng hoặc connection gián đoạn |
-| **retry_attempt_total** | Số lần retry nội bộ ứng dụng, khác x-death |
-| **dlq_messages_ready** | Backlog lỗi cần điều tra |
-| **fatal_discard_with_xdeath_total** | Message bị discard bởi chiến lược chống vòng lặp |
-| **queue_unacked** | Delivery đã giao nhưng chưa ACK; quan trọng với MANUAL |
-| **handler_duration_p95/p99** | Độ trễ xử lý nghiệp vụ |
-| **duplicate_event_total** | EventId đã có trong processed_events |
-| **publisher_confirm_nack / returns** | Lỗi phía phát, độc lập với consumer error handler |
+| **listener_error_total** by exception class | Errors originating from handler/adapter |
+| **conversion_error_total** | Poison JSON, mismatched type headers/schema |
+| **fatal_reject_total** | Failures rejected without requeue |
+| **requeue_total / redeliver rate** | Signs of hot retries or intermittent connections |
+| **retry_attempt_total** | Application-internal retry count, distinct from `x-death` |
+| **dlq_messages_ready** | Error backlog requiring investigation |
+| **fatal_discard_with_xdeath_total** | Messages discarded by loop-prevention policy |
+| **queue_unacked** | Delivered messages awaiting ACK; critical for MANUAL |
+| **handler_duration_p95/p99** | Business processing latency |
+| **duplicate_event_total** | `eventId` already present in `processed_events` |
+| **publisher_confirm_nack / returns** | Sender-side failures, independent of consumer error handlers |
 
-Log hữu ích nên có **eventId**, **correlationId**, **queue**, **routing key**, **consumer id**, **exception category**, **attemptNo**, **decision=ACK/REQUEUE/DLX/DISCARD**. Không log raw payload hoặc credentials có dữ liệu nhạy cảm.
+Useful logs should include **eventId**, **correlationId**, **queue**, **routing key**, **consumer id**, **exception category**, **attemptNo**, and **decision=ACK/REQUEUE/DLX/DISCARD**. Never log raw payloads or credentials containing sensitive data.
 
-**ErrorHandler chỉ biết exception trong quá trình xử lý; nó không chứng minh publisher đã route message hoặc external API đã hoàn tất.** Kết hợp RabbitMQ Management/Micrometer Observation với DB và trạng thái nghiệp vụ.
+**The ErrorHandler only knows about exceptions during processing; it does not prove the publisher routed the message or that an external API completed.** Combine RabbitMQ Management/Micrometer Observation with DB and business state.
 
-## 13. Những lỗi cấu hình phổ biến
+## 13. Common Configuration Mistakes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Đã cấu hình errorHandler trên @RabbitListener nhưng factory không thay đổi | Nhầm **RabbitListenerErrorHandler** với **container ErrorHandler** | Chọn đúng API: annotation hoặc factory.setErrorHandler |
-| Handler endpoint không được gọi | Sai bean name, chưa bật annotation infrastructure, lỗi xảy ra ngoài adapter | Kiểm tra id, bean, converter, log container |
-| Handler lambda không compile | Dùng signature 3 tham số trên API có 4 tham số | Kiểm tra Spring AMQP version và interface |
-| NullPointerException trong error handler | **convertedMessage=null** khi lỗi conversion | Kiểm tra null; đọc rawMessage an toàn |
-| Error DTO return nhưng không có reply | Listener một chiều, thiếu replyTo/@SendTo | Chỉ trả DTO trong request/reply đã cấu hình |
-| Lỗi nghiệp vụ nhưng broker ACK | Handler catch + return, recoverer coi lỗi handled | Propagate exception hoặc ghi bền trách nhiệm trước return |
-| JSON lỗi bị requeue liên tục | Không có fatal policy phù hợp hoặc custom handler thay mặc định | Dùng ConditionalRejectingErrorHandler và DLQ |
-| DB timeout bị đưa DLQ ngay | defaultRequeueRejected=false nhưng không có bounded retry | Thêm retry interceptor/policy cho lỗi tạm thời |
-| Message vào DLQ rồi biến mất ở lần phát lại | discardFatalsWithXDeath của handler | Quan sát discard và thiết kế parking queue |
-| Message treo unacked ở MANUAL | Quên ACK/NACK hoặc rejectManual bị thay đổi | Kiểm tra channel/tag, fatal before method, mode |
-| Duplicate sau reconnect | ACK thất lạc hoặc publisher retry | Idempotency theo eventId, unique constraint |
-| DLQ không nhận message bị reject | Thiếu DLX, binding hoặc quyền | Kiểm tra RabbitMQ topology và queue type |
-| Retry count không khớp x-death | Retry nội bộ không dead-letter | Theo dõi attempt riêng |
-| Log quá nhiều payload nhạy cảm | ErrorHandler log toàn body/headers | Redact, sampling, RBAC, retention phù hợp |
-| Bật returnExceptions khi dùng JSON | Java exception không JSON-friendly | Error DTO ổn định hoặc propagate tới container |
+| Configured `errorHandler` on `@RabbitListener`, but factory did not change | Confused **RabbitListenerErrorHandler** with **container ErrorHandler** | Use the right API: annotation attribute or `factory.setErrorHandler` |
+| Endpoint handler not invoked | Wrong bean name, annotation infrastructure disabled, error occurred outside adapter | Check id, bean, converter, container logs |
+| Handler lambda fails to compile | Used 3-parameter signature against 4-parameter API | Check Spring AMQP version and interface signature |
+| `NullPointerException` inside error handler | **convertedMessage=null** on conversion failure | Null-check; read `rawMessage` safely |
+| Error DTO returned but no reply arrives | One-way listener lacking `replyTo`/`@SendTo` | Return DTOs only in configured request/reply flows |
+| Business error occurs yet broker ACKs | Handler caught and returned, or recoverer treated error as handled | Propagate exception or durably persist responsibility before returning |
+| Malformed JSON requeues continuously | Missing fatal policy or custom handler replaced default | Use `ConditionalRejectingErrorHandler` and a DLQ |
+| DB timeout sent straight to DLQ | `defaultRequeueRejected=false` without bounded retry | Add a retry interceptor/policy for transient errors |
+| Message enters DLQ then vanishes on replay | Handler's `discardFatalsWithXDeath` | Monitor discards and design a parking queue |
+| Messages stuck unacked in MANUAL | Forgot ACK/NACK or `rejectManual` altered | Check channel/tag, pre-method fatals, mode |
+| Duplicates after reconnect | Lost ACK or publisher retry | Idempotency by `eventId`, unique constraint |
+| DLQ does not receive rejected messages | Missing DLX, binding, or permissions | Inspect RabbitMQ topology and queue type |
+| Retry count mismatches `x-death` | In-memory retries do not dead-letter | Track attempt counts separately |
+| Logs leak too much sensitive payload | ErrorHandler logs full body/headers | Redact, sample, enforce RBAC and proper retention |
+| Enabled `returnExceptions` with JSON | Java exceptions are not JSON-friendly | Return a stable error DTO or propagate to container |
 
-### Quy trình chẩn đoán theo tầng
+### Layered Diagnostic Workflow
 
-1. **Xác định nguồn lỗi:** connection/container, message conversion, method argument, nghiệp vụ hay reply generation?
-2. **Kiểm tra handler được gọi:** RabbitListenerErrorHandler của endpoint hay container ErrorHandler?
-3. **Xem exception thật và cause chain:** ListenerExecutionFailedException có bọc nguyên nhân gì?
-4. **Kiểm tra mode ACK:** AUTO/MANUAL/NONE, defaultRequeueRejected, rejectManual và action đã gọi.
-5. **Kiểm tra policy retry:** advice chain/recoverer có return bình thường hay throw tiếp không?
-6. **Kiểm tra broker:** queue ready/unacked, DLX/DLQ, x-death, redelivery, consumer count.
-7. **Kiểm tra nghiệp vụ:** DB đã commit chưa? eventId đã được xử lý? External API có kết quả bất định không?
-8. **Thử trên queue test:** thay một yếu tố mỗi lần, quan sát metric và kết quả ACK/DLQ.
+1. **Identify error source:** connection/container, message conversion, method argument, business logic, or reply generation?
+2. **Check which handler ran:** endpoint `RabbitListenerErrorHandler` or container `ErrorHandler`?
+3. **Inspect actual exception and cause chain:** what does `ListenerExecutionFailedException` wrap?
+4. **Check ACK mode:** AUTO/MANUAL/NONE, `defaultRequeueRejected`, `rejectManual`, and action invoked.
+5. **Check retry policy:** did advice chain/recoverer return normally or rethrow?
+6. **Check broker:** queue ready/unacked, DLX/DLQ, `x-death`, redeliveries, consumer count.
+7. **Check business state:** did DB commit? Is `eventId` already processed? Does an external API have an uncertain state?
+8. **Test on a test queue:** change one variable at a time and observe metrics and ACK/DLQ results.
 
-## 14. Bài tập thực hành
+## 14. Hands-On Exercises
 
-### Bài 1 — So sánh hai ErrorHandler
+### Exercise 1 — Comparing the Two ErrorHandlers
 
-Tạo **orders.created.work** với SimpleRabbitListenerContainerFactory và một **@RabbitListener(errorHandler="orderEndpointErrorHandler")**. Cố ý ném InvalidOrderEventException. Log thứ tự endpoint handler và container handler; giải thích khi nào một trong hai không được gọi.
+Create **orders.created.work** with `SimpleRabbitListenerContainerFactory` and a **@RabbitListener(errorHandler="orderEndpointErrorHandler")**. Intentionally throw `InvalidOrderEventException`. Log the invocation order of the endpoint handler and container handler; explain when one of them is not called.
 
-### Bài 2 — JSON sai trước method
+### Exercise 2 — Malformed JSON Before Method Invocation
 
-Dùng Jackson2JsonMessageConverter, publish một message có **contentType=application/json** nhưng body sai cú pháp. Xác minh listener method chưa chạy. Quan sát **convertedMessage=null** nếu adapter gọi RabbitListenerErrorHandler; đối chiếu container fatal classification và DLQ. Không dùng queue production để thử.
+Using `Jackson2JsonMessageConverter`, publish a message with **contentType=application/json** and a syntactically invalid body. Verify the listener method never runs. Observe **convertedMessage=null** if the adapter invokes `RabbitListenerErrorHandler`; compare with container fatal classification and DLQ delivery. Never test on a production queue.
 
-### Bài 3 — Return hay throw?
+### Exercise 3 — Return or Throw?
 
-Tạo hai biến thể endpoint handler: (a) trả null sau khi ghi bền job lỗi; (b) ném AmqpRejectAndDontRequeueException. Với **AUTO**, so sánh kết quả ACK/DLQ. Giải thích vì sao return bình thường nhưng chưa ghi trách nhiệm phục hồi có thể mất công việc.
+Create two endpoint handler variants: (a) return `null` after durably persisting a failed job; (b) throw `AmqpRejectAndDontRequeueException`. Under **AUTO**, compare ACK/DLQ results. Explain why returning normally without durably recording recovery responsibility can lose work.
 
-### Bài 4 — Thay FatalExceptionStrategy
+### Exercise 4 — Customizing FatalExceptionStrategy
 
-Mở rộng **DefaultExceptionStrategy.isUserCauseFatal** để đánh dấu InvalidOrderEventException, nhưng giữ DB timeout là transient. Kiểm thử payload tổng tiền âm so với database offline và ghi lại đường xử lý từng trường hợp.
+Extend **DefaultExceptionStrategy.isUserCauseFatal** to flag `InvalidOrderEventException` while keeping DB timeouts transient. Test a negative-amount payload versus an offline database and document the handling path for each case.
 
-### Bài 5 — Retry có giới hạn
+### Exercise 5 — Bounded Retry
 
-Thêm stateless retry interceptor với **maxAttempts=3** và exponential backoff. Mô phỏng DB lỗi hai lần rồi thành công lần ba; quan sát message không vào DLQ. Sau đó để DB lỗi mãi và kiểm tra recoverer dẫn tới reject không requeue.
+Add a stateless retry interceptor with **maxAttempts=3** and exponential backoff. Simulate DB failures twice followed by success on the third attempt; verify the message does not go to the DLQ. Next, let the DB fail continuously and verify the recoverer triggers reject without requeue.
 
-### Bài 6 — MANUAL và fatal conversion
+### Exercise 6 — MANUAL Mode and Fatal Conversion
 
-Đặt **ackMode=MANUAL**, prefetch=3 và truyền poison JSON. Quan sát **rejectManual=true** xử lý lỗi không tới method. Sau đó nhận message hợp lệ nhưng quên ACK, xem RabbitMQ unacked tăng. Giải thích sự khác biệt.
+Set **ackMode=MANUAL**, `prefetch=3`, and send poison JSON. Observe **rejectManual=true** handling errors that never reach the method. Then consume a valid message without ACKing and watch RabbitMQ `unacked` climb. Explain the difference.
 
-### Bài 7 — x-death và replay
+### Exercise 7 — `x-death` and Replay
 
-Gửi message lỗi vào DLQ, dùng công cụ test phát lại message còn x-death vào work queue. Quan sát cơ chế chống vòng lặp của ConditionalRejectingErrorHandler. Thiết kế parking queue/audit để không đánh mất dữ liệu cần điều tra.
+Send a failing message to the DLQ, then use a test tool to replay the message carrying `x-death` back into the work queue. Observe `ConditionalRejectingErrorHandler`'s loop-prevention behavior. Design a parking queue/audit trail so investigative data is not lost.
 
-### Bài 8 — Request/reply ErrorResponse
+### Exercise 8 — Request/Reply ErrorResponse
 
-Dùng @RabbitListener trả reply và RabbitListenerErrorHandler trả **ValidationErrorResponse** khi request sai. Cấu hình reply-to/@SendTo và JSON converter; chứng minh sender nhận error DTO, không nhầm với DLQ hoặc thrown exception serialization.
+Use a `@RabbitListener` returning a reply and a `RabbitListenerErrorHandler` returning **ValidationErrorResponse** on invalid requests. Configure `reply-to`/`@SendTo` and a JSON converter; prove the sender receives the error DTO rather than confusing it with a DLQ or thrown-exception serialization.
 
-### Bài 9 — Duplicate do ACK thất lạc
+### Exercise 9 — Duplicates Due to Lost ACK
 
-Ghi một eventId vào processed_events cùng transaction nghiệp vụ, sau đó mô phỏng mất connection trước consumer ACK. Khi broker giao lại, xác minh listener bỏ qua tác động trùng rồi ACK bình thường. Giải thích vì sao ErrorHandler tự nó không tạo exactly-once.
+Insert an `eventId` into `processed_events` inside the business transaction, then simulate a connection drop before consumer ACK. When the broker redelivers, verify the listener skips the duplicate side effect and ACKs normally. Explain why an ErrorHandler alone cannot provide exactly-once delivery.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. **org.springframework.util.ErrorHandler** và **RabbitListenerErrorHandler** khác nhau ở lớp nào?
-2. Tại sao lỗi JSON có thể xảy ra trước khi method @RabbitListener chạy?
-3. Container mặc định làm gì với một số lỗi fatal conversion?
-4. **defaultRequeueRejected=true** có bảo đảm mọi lỗi được requeue không?
-5. **convertedMessage=null** trong RabbitListenerErrorHandler có thể xảy ra khi nào?
-6. Trong Spring AMQP 3.2.x, RabbitListenerErrorHandler có bao nhiêu tham số?
-7. Khi endpoint handler **return ErrorResponse**, broker có tự dead-letter message lỗi không?
-8. Vì sao return null từ endpoint handler có thể khiến container AUTO ACK?
-9. Ý nghĩa và rủi ro của **discardFatalsWithXDeath** là gì?
-10. **rejectManual=true** có làm Spring quản lý mọi ACK của mode MANUAL không?
-11. **x-death** có đếm mọi lần RetryOperationsInterceptor retry không?
-12. Tại sao cần cùng một DB transaction cho processed_events và tác động nghiệp vụ?
-13. Khi nào nên dùng **AmqpRejectAndDontRequeueException** thay vì **ImmediateRequeueAmqpException**?
-14. Bật **returnExceptions=true** có phù hợp làm JSON contract giữa microservices không?
-15. Cần những metric nào để phân biệt retry loop, conversion error và DB outage?
+1. At which layers do **org.springframework.util.ErrorHandler** and **RabbitListenerErrorHandler** differ?
+2. Why can JSON errors happen before the `@RabbitListener` method executes?
+3. What does the default container handler do with certain fatal conversion errors?
+4. Does **defaultRequeueRejected=true** guarantee every error gets requeued?
+5. When can **convertedMessage=null** occur inside `RabbitListenerErrorHandler`?
+6. In Spring AMQP 3.2.x, how many parameters does `RabbitListenerErrorHandler` take?
+7. When an endpoint handler **returns an ErrorResponse**, does the broker automatically dead-letter the failing message?
+8. Why can returning `null` from an endpoint handler cause an AUTO container to ACK?
+9. What are the purpose and risk of **discardFatalsWithXDeath**?
+10. Does **rejectManual=true** make Spring manage all ACKs in MANUAL mode?
+11. Does **x-death** count every retry made by `RetryOperationsInterceptor`?
+12. Why must `processed_events` and business side effects share the same DB transaction?
+13. When should you use **AmqpRejectAndDontRequeueException** instead of **ImmediateRequeueAmqpException**?
+14. Is enabling **returnExceptions=true** suitable as a JSON contract between microservices?
+15. Which metrics distinguish a retry loop, conversion errors, and a DB outage?
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official References
 
-- [Spring AMQP 3.2 — Handling Exceptions for Annotated Listeners](https://docs.spring.io/spring-amqp/reference/3.2/amqp/receiving-messages/async-annotation-driven/error-handling.html): RabbitListenerErrorHandler, returnExceptions, converted message null và reply semantics.
-- [Spring AMQP 3.2 — Exception Handling](https://docs.spring.io/spring-amqp/reference/3.2/amqp/exception-handling.html): ConditionalRejectingErrorHandler, fatal exceptions, x-death và rejectManual.
-- [Spring AMQP 3.2 API — RabbitListenerErrorHandler](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/amqp/rabbit/listener/api/RabbitListenerErrorHandler.html): chữ ký mới nhận Channel trong nhánh 3.2.
-- [Spring AMQP 3.2 API — AbstractRabbitListenerContainerFactory](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/amqp/rabbit/config/AbstractRabbitListenerContainerFactory.html): setErrorHandler và các thuộc tính container factory.
-- [Spring AMQP 3.2 API — ConditionalRejectingErrorHandler](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/amqp/rabbit/listener/ConditionalRejectingErrorHandler.html): DefaultExceptionStrategy, rejectManual, discardFatalsWithXDeath.
-- [Spring AMQP — Listener Retry](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): retry/recovery và lỗi broker.
-- [Spring AMQP — Asynchronous @RabbitListener Return Types](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-returns.html): async completion và acknowledgement.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ACK/NACK, requeue, publisher confirm.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-letter trigger, x-death, định tuyến và chính sách DLX.
+- [Spring AMQP 3.2 — Handling Exceptions for Annotated Listeners](https://docs.spring.io/spring-amqp/reference/3.2/amqp/receiving-messages/async-annotation-driven/error-handling.html): `RabbitListenerErrorHandler`, `returnExceptions`, null converted messages, and reply semantics.
+- [Spring AMQP 3.2 — Exception Handling](https://docs.spring.io/spring-amqp/reference/3.2/amqp/exception-handling.html): `ConditionalRejectingErrorHandler`, fatal exceptions, `x-death`, and `rejectManual`.
+- [Spring AMQP 3.2 API — RabbitListenerErrorHandler](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/amqp/rabbit/listener/api/RabbitListenerErrorHandler.html): updated signature receiving `Channel` in 3.2.
+- [Spring AMQP 3.2 API — AbstractRabbitListenerContainerFactory](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/amqp/rabbit/config/AbstractRabbitListenerContainerFactory.html): `setErrorHandler` and container factory properties.
+- [Spring AMQP 3.2 API — ConditionalRejectingErrorHandler](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/amqp/rabbit/listener/ConditionalRejectingErrorHandler.html): `DefaultExceptionStrategy`, `rejectManual`, `discardFatalsWithXDeath`.
+- [Spring AMQP — Listener Retry](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): retry/recovery and broker failures.
+- [Spring AMQP — Asynchronous @RabbitListener Return Types](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-returns.html): async completion and acknowledgement.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ACK/NACK, requeue, and publisher confirms.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-letter triggers, `x-death`, routing, and DLX policies.
 
 ---
 
-**Ghi nhớ:** **RabbitListenerErrorHandler** là lớp xử lý lỗi ở **từng @RabbitListener endpoint**: có thể trả reply/đánh dấu lỗi đã xử lý hoặc ném tiếp. **Container ErrorHandler**, thường là **ConditionalRejectingErrorHandler**, xử lý lỗi ở tầng container và phân loại **fatal** để tránh requeue vô hạn. **Return bình thường có thể dẫn tới ACK**, còn **reject không requeue chỉ đi DLQ khi topology hỗ trợ**. Hai handler không thay thế retry policy, DLQ, publisher confirms, transaction hay idempotency. Hãy quản lý lỗi theo tầng, không nuốt lỗi nghiệp vụ chưa hoàn tất và theo dõi cả **redelivery, unacked, DLQ, conversion errors, DB commit và duplicate eventId**.
+**Key takeaway:** **RabbitListenerErrorHandler** handles errors at an **individual `@RabbitListener` endpoint**: it can return a reply/mark the error handled or rethrow. The **container ErrorHandler**, typically **ConditionalRejectingErrorHandler**, handles errors at the container layer and classifies **fatal** failures to prevent infinite requeueing. **Returning normally can result in an ACK**, whereas **rejecting without requeue only routes to a DLQ when the topology supports it**. Neither handler replaces retry policies, DLQs, publisher confirms, transactions, or idempotency. Manage errors by layer, never swallow unfinished business failures, and monitor **redeliveries, unacked, DLQ, conversion errors, DB commits, and duplicate `eventId`s**.

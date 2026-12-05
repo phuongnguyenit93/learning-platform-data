@@ -1,92 +1,92 @@
-# Giới hạn in-flight chunk trong Spring Batch: backpressure để tăng tốc mà không quá tải
+# Limiting In-Flight Chunks in Spring Batch: Backpressure to Scale Without Overload
 
-Khi mở rộng Spring Batch từ một Step tuần tự lên 8–32 worker threads hoặc sang remote chunking, câu hỏi đầu tiên thường là: **“Cần bao nhiêu worker để xử lý nhanh hơn?”** Nhưng nếu manager tạo chunk nhanh hơn tốc độ writer và database có thể commit, số chunk đang chờ có thể tăng liên tục. Hệ quả là bộ nhớ đầy, connection pool cạn, timeout tăng, broker backlog lớn và retry tạo thêm tải.
+When scaling Spring Batch from a sequential Step to 8–32 worker threads or to remote chunking, the first question is often: **"How many workers do we need to process faster?"** Yet if the manager generates chunks faster than writers and the database can commit, the number of pending chunks can grow continuously. The result is memory exhaustion, connection pool starvation, rising timeouts, large broker backlogs, and retries generating even more load.
 
-Bài học **“Giới hạn in-flight chunk”**, thuộc chương **Backpressure** của module **SPRING_BATCH_SCALING_OPERATIONS**, tập trung vào cách kiểm soát **số chunk đã được nhận vào pipeline nhưng chưa hoàn tất**, thay vì chỉ tăng thread pool. Đây là một phần của mục tiêu module: mở rộng Spring Batch cho workload dữ liệu lớn qua multi-threaded step, parallel steps, partitioning và các mô hình phân tán; đo bottleneck, bảo đảm thread safety, retry/restart và vận hành phù hợp tài nguyên thực tế.
+The lesson **"Limiting In-Flight Chunks"**, in the **Backpressure** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, focuses on controlling **the number of chunks admitted into the pipeline that have not yet completed**, rather than merely enlarging the thread pool. This supports the module's overall goal: scaling Spring Batch for large data workloads via multi-threaded steps, parallel steps, partitioning, and distributed models; measuring bottlenecks; preserving thread safety and retry/restart semantics; and operating within real resource limits.
 
-**Kết luận cốt lõi:** *Giới hạn in-flight chunk là giới hạn lượng công việc chưa hoàn tất, không chỉ là giới hạn số thread đang chạy.* Muốn nó có tác dụng, phải đặt cơ chế chặn **trước khi phát sinh thêm công việc không thể giữ trong bộ nhớ**, và phải giải phóng slot theo một định nghĩa completion chính xác.
+**Core conclusion:** *Limiting in-flight chunks bounds the amount of unfinished work, not just the number of running threads.* For it to work, the gate must be placed **before generating extra work that cannot fit in memory**, and slots must be released only according to an accurate completion definition.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Định nghĩa và đo **in-flight chunk**, khác biệt với active workers, queued tasks và committed chunks.
-- Ước lượng capacity bằng throughput, latency, RAM, DB pool và số request đang chờ.
-- Dùng **bounded executor** và **admission control bằng semaphore** đúng vòng đời, tránh permit leak.
-- Hiểu giới hạn của `TaskExecutor` trong multi-threaded Step và thay đổi liên quan `throttleLimit` ở Spring Batch 5.x.
-- Áp dụng backpressure cho local partitioning, remote partitioning và đặc biệt remote chunking request/reply.
-- Xử lý overload, timeout, broker redelivery, stop/restart và job correctness.
-- Viết test, metric, dashboard, alert và runbook cho vận hành production.
+- Define and measure **in-flight chunks**, distinguishing them from active workers, queued tasks, and committed chunks.
+- Estimate capacity using throughput, latency, RAM, DB pools, and pending request counts.
+- Use a **bounded executor** and **semaphore-based admission control** with proper lifecycle handling, avoiding permit leaks.
+- Understand `TaskExecutor` limits in multi-threaded Steps and changes around `throttleLimit` in Spring Batch 5.x.
+- Apply backpressure to local partitioning, remote partitioning, and especially remote chunking request/reply flows.
+- Handle overload, timeouts, broker redelivery, stop/restart, and job correctness.
+- Write tests, metrics, dashboards, alerts, and runbooks for production operations.
 
-## 1. In-flight chunk là gì?
+## 1. What Is an In-Flight Chunk?
 
-Một *chunk* trong Spring Batch là đơn vị xử lý một nhóm item theo cơ chế chunk-oriented Step: đọc item, xử lý, ghi và kết thúc transaction theo lifecycle. *In-flight* là trạng thái của **công việc đã được chấp nhận vào pipeline nhưng chưa được xác nhận hoàn tất theo contract**.
+A *chunk* in Spring Batch is the unit of processing a group of items in a chunk-oriented Step: reading items, processing, writing, and completing the transaction per lifecycle. *In-flight* describes the state of **work that has been accepted into the pipeline but has not yet been confirmed complete under the contract**.
 
-Ví dụ một hệ thống cục bộ có 4 thread xử lý và 8 task trong hàng đợi:
-
-```text
-Đã nhận 12 chunk tasks
-   ├── 4 chunk đang chạy
-   └── 8 chunk đang xếp hàng
-       = 12 chunk chưa hoàn tất
-```
-
-Trong định nghĩa **accepted-but-not-completed**, cả 12 đều in-flight; không chỉ 4 chunk đang chạy.
-
-Với remote chunking:
+For example, a local system with 4 worker threads and 8 tasks in the queue:
 
 ```text
-Manager đã gửi 20 ChunkRequest
-  - 5 request worker đang xử lý
-  - 7 request nằm trên broker hoặc đã được worker prefetch
-  - 8 request chờ reply / đang có trạng thái không chắc chắn
-
-Nếu chưa có reply hoàn tất hợp lệ hoặc reconciliation:
-  in-flight phía manager = 20
+Accepted 12 chunk tasks
+   ├── 4 chunks currently running
+   └── 8 chunks waiting in queue
+       = 12 unfinished chunks
 ```
 
-Các số chỉ minh họa, và 3 nhóm trên có thể cần phân rã sâu hơn tùy contract broker. Cần **không đếm một request trong hai nhóm** nếu đang lập bảng cộng.
+Under the **accepted-but-not-completed** definition, all 12 are in-flight; not just the 4 currently running chunks.
 
-### Định nghĩa phải ghi vào tài liệu vận hành
+With remote chunking:
 
-Có ít nhất ba đại lượng:
+```text
+Manager has sent 20 ChunkRequests
+  - 5 requests currently processed by workers
+  - 7 requests sitting on the broker or prefetched by workers
+  - 8 requests awaiting replies / in an uncertain state
 
-| Đại lượng | Định nghĩa | Phù hợp để điều khiển gì? |
+Without valid completion replies or reconciliation:
+  manager-side in-flight = 20
+```
+
+These numbers are illustrative, and the 3 buckets above may need finer breakdown depending on the broker contract. Ensure you **never double-count a request in two buckets** when summing totals.
+
+### Definitions to Document in Operational Docs
+
+There are at least three quantities:
+
+| Quantity | Definition | What Is It Useful For Controlling? |
 | --- | --- | --- |
-| **Active chunk executions** | Chunk thực sự đang thực thi read/process/write hoặc chờ commit trên worker | CPU, DB pool, concurrency |
-| **Queued chunk tasks** | Chunk đã được nhận vào executor/broker nhưng chưa được bắt đầu | RAM, queue delay, nguy cơ backlog |
-| **Outstanding/in-flight chunks** | Chunk đã được tiếp nhận/dispatch nhưng chưa đạt completion theo contract | Giới hạn công việc chưa hoàn tất |
+| **Active chunk executions** | Chunks actively executing read/process/write or waiting on commit in workers | CPU, DB pool, concurrency |
+| **Queued chunk tasks** | Chunks accepted into the executor/broker but not yet started | RAM, queue delay, backlog risk |
+| **Outstanding/in-flight chunks** | Chunks admitted/dispatched that have not yet reached contractual completion | Bounding unfinished work |
 
-Hệ thống có thể có **in-flight=100 nhưng active=8**. Tăng số thread không chắc cải thiện throughput nếu database đã bị lock. Quan trọng hơn, **giới hạn queue nhưng không giới hạn outstanding remote requests** vẫn có thể đẩy quá nhiều công việc vào broker.
+A system can have **in-flight=100 while active=8**. Adding threads will not improve throughput if the database is already lock-bound. More importantly, **bounding local queues without bounding outstanding remote requests** can still flood the broker with too much work.
 
-## 2. Một chunk bắt đầu và kết thúc in-flight khi nào?
+## 2. When Does a Chunk Begin and End Being In-Flight?
 
-Định nghĩa hợp lý tùy kiến trúc:
+The right boundary depends on the architecture:
 
-### Multi-threaded Step trong cùng JVM
+### Multi-Threaded Step in the Same JVM
 
-- **Bắt đầu:** khi một chunk task được **admit** để submit vào executor, trước khi task bị đưa vào queue.
-- **Kết thúc:** task hoàn tất bình thường hoặc kết thúc exceptional sau khi framework đã xử lý outcome theo lifecycle; không được giải phóng permit khi task vẫn chạy.
-- **Không nên:** lấy số item đã read làm tiêu chí đóng slot, vì writer/commit có thể còn đang xử lý.
+- **Begins:** when a chunk task is **admitted** for submission to the executor, before entering the queue.
+- **Ends:** when the task finishes normally or completes exceptionally after the framework handles the outcome per lifecycle; never release the permit while the task is still running.
+- **Avoid:** using read item counts to close a slot, since the writer/commit may still be executing.
 
-### Remote chunking
+### Remote Chunking
 
-- **Bắt đầu:** manager tạo và chấp nhận một logical `ChunkRequest` để gửi đi.
-- **Kết thúc:** manager xác nhận outcome tương ứng sau khi nhận và xử lý reply thành công, hoặc sau quy trình terminal failure/reconciliation đã chứng minh request không còn pending.
-- **Không nên:** giải phóng slot ngay khi `send()` trả về hoặc khi broker ACK publish. ACK transport không đồng nghĩa worker đã commit và manager đã chấp nhận kết quả.
+- **Begins:** when the manager creates and admits a logical `ChunkRequest` for dispatch.
+- **Ends:** when the manager confirms the corresponding outcome after receiving and processing a valid reply, or after a terminal failure/reconciliation procedure proves the request is no longer pending.
+- **Avoid:** releasing the slot immediately when `send()` returns or when the broker ACKs the publish. Transport ACK does not mean the worker committed and the manager accepted the outcome.
 
-### Remote partitioning
+### Remote Partitioning
 
-Đơn vị công việc tự nhiên thường là **worker `StepExecution`/partition**, không phải từng chunk do manager gửi. Trong mỗi worker, chunk được quản lý bởi Step local của worker. Có thể giới hạn số partition đang thực thi **và** số chunk/connections ở từng worker, nhưng không được gọi mọi partition là một chunk.
+The natural unit of work is usually a **worker `StepExecution`/partition**, not each individual chunk dispatched by the manager. Inside each worker, chunks are managed by the worker's local Step. You can bound both the number of executing partitions **and** per-worker chunks/connections, but never label every partition a chunk.
 
-**Đơn vị đo là một phần của API vận hành.** Đặt metric tên `batch_inflight_chunks` cho remote partitioning nhưng đo số worker StepExecutions sẽ gây nhầm lẫn; nên có metric `partition_inflight` riêng.
+**Units are part of the operational API.** Naming a metric `batch_inflight_chunks` for remote partitioning while measuring worker `StepExecution`s causes confusion; use a separate `partition_inflight` metric.
 
-## 3. Sơ đồ pipeline và vị trí cần đặt backpressure
+## 3. Pipeline Diagram and Where to Place Backpressure
 
 ```mermaid
 flowchart LR
-    I["Input / Reader"] --> A{"Admission control\ncòn slot?"}
-    A -- "Không" --> WAIT["Chờ có giới hạn\nhoặc reject/slow producer"]
+    I["Input / Reader"] --> A{"Admission control\nslot free?"}
+    A -- "No" --> WAIT["Bounded wait\nor reject/slow producer"]
     WAIT --> A
-    A -- "Có" --> Q["Bounded queue"]
+    A -- "Yes" --> Q["Bounded queue"]
     Q --> W["Workers"]
     W --> DB[("Writer DB / API")]
     W --> C["Completion / commit result"]
@@ -94,132 +94,132 @@ flowchart LR
     RELEASE --> A
 ```
 
-Đặt admission **sau khi manager đã đọc và giữ hàng nghìn chunk trong RAM** có thể quá muộn. Producer cần bị làm chậm **trước khi tiếp tục tạo thêm chunk payload** không có nơi lưu.
+Placing admission **after the manager has already read and buffered thousands of chunks in RAM** can be too late. The producer must be slowed **before continuing to materialize extra chunk payloads** with nowhere to store them.
 
-Một kiến trúc tốt thường có **hai lớp giới hạn**:
+A sound architecture typically combines **two layers of limits**:
 
-1. **Concurrency limit:** bảo vệ số hoạt động thật sự đang chạy, ví dụ tối đa 8 writer chunks dùng database.
-2. **Backlog/in-flight limit:** bảo vệ tổng số chunk đã nhận nhưng chưa hoàn tất, ví dụ tối đa 16 task gồm 8 running và 8 queued.
+1. **Concurrency limit:** protects truly active execution, e.g., at most 8 writer chunks hitting the database.
+2. **Backlog/in-flight limit:** protects total accepted-but-unfinished chunks, e.g., at most 16 tasks comprising 8 running and 8 queued.
 
-Còn có các giới hạn độc lập cho **số item/bytes mỗi chunk**, kích thước buffer của reader, HTTP connection pool, broker prefetch và tổng job concurrency.
+Independent bounds also apply to **items/bytes per chunk**, reader buffer sizes, HTTP connection pools, broker prefetch, and overall job concurrency.
 
-## 4. Vì sao chỉ tăng thread pool dẫn tới quá tải?
+## 4. Why Does Increasing Only the Thread Pool Cause Overload?
 
-Giả sử writer mất trung bình 500 ms để hoàn tất một chunk, worker concurrency=8, và manager có khả năng tạo chunk nhanh hơn:
+Suppose the writer takes an average of 500 ms to complete a chunk, worker concurrency=8, and the manager can generate chunks faster:
 
-- Khả năng hoàn tất lý thuyết ban đầu ~ 16 chunks/s nếu cả 8 worker luôn bận và latency 0,5 s.
-- Manager có thể tạo 60 chunks/s.
-- Nếu không giới hạn admission, backlog sẽ tăng trung bình ~ 44 chunks/s trong trạng thái minh họa.
-- Sau 60 giây có thể có khoảng 2.640 chunk pending, chưa tính retry và redelivery.
+- Theoretical initial completion capacity ~ 16 chunks/s if all 8 workers stay busy at 0.5 s latency.
+- The manager can generate 60 chunks/s.
+- Without admission bounds, backlog grows by roughly ~ 44 chunks/s in this illustrative state.
+- After 60 seconds, roughly 2,640 chunks can be pending, excluding retries and redeliveries.
 
-Các phép tính chỉ dùng cho minh họa trong một khoảng ổn định; thực tế latency tăng khi DB quá tải, nên tốc độ hoàn tất còn có thể giảm.
+These numbers only illustrate a steady interval; in reality, latency climbs as the DB overloads, so completion rate can even drop.
 
-**Triệu chứng thường thấy:**
+**Common symptoms:**
 
-- Heap, allocation rate và GC tăng.
-- Task queue, broker lag, unacknowledged messages tăng.
-- Queue wait p95/p99 tăng dù executor CPU chưa chạm 100%.
-- DB connection pool pending và lock wait tăng.
-- Transaction timeout; retry sinh thêm request làm hạ tầng nghẽn hơn.
-- Stop/restart kéo dài vì còn nhiều công việc in-flight có kết quả không chắc chắn.
+- Heap, allocation rate, and GC pressure rise.
+- Task queues, broker lag, and unacknowledged messages grow.
+- Queue wait p95/p99 climbs even while executor CPU stays below 100%.
+- DB connection pool pending waits and lock waits increase.
+- Transaction timeouts; retries generate extra requests that worsen infrastructure congestion.
+- Stop/restart drags on because many in-flight items have uncertain outcomes.
 
-Backpressure tránh *tích tụ không giới hạn*, nhưng không sửa được SQL thiếu index hoặc writer có side effect không idempotent.
+Backpressure prevents *unbounded accumulation*, though it does not fix missing SQL indexes or non-idempotent writer side effects.
 
-## 5. Định luật Little và giới hạn in-flight
+## 5. Little's Law and In-Flight Limits
 
-Trong một hệ thống ổn định, **Little’s Law** cho phép liên hệ số công việc đồng thời, throughput và thời gian tồn tại:
+In a steady-state system, **Little's Law** relates concurrency, throughput, and residence time:
 
 \[
 L = \lambda W
 \]
 
-Trong đó:
+Where:
 
-- \(L\): số công việc trung bình ở trong hệ thống.
-- \(\lambda\): throughput hoàn tất trung bình (chunks/s).
-- \(W\): thời gian trung bình một chunk nằm trong phạm vi đang đo (s).
+- \(L\): average number of work units inside the system.
+- \(\lambda\): average completion throughput (chunks/s).
+- \(W\): average time a chunk spends inside the measured boundary (s).
 
-Ví dụ mục tiêu 24 chunks/s, latency trung bình từ admit tới completion 0,5 s:
+For example, targeting 24 chunks/s with an average admit-to-completion latency of 0.5 s:
 
 \[
 L = 24 \times 0.5 = 12\text{ chunks}
 \]
 
-Khoảng 12 outstanding chunks là một **điểm bắt đầu để benchmark**. Nó không phải công thức bảo đảm rằng đặt limit=12 sẽ đạt 24 chunks/s: DB pool, độ lệch chunk, transaction locks và startup overhead có thể khiến throughput thấp hơn.
+Roughly 12 outstanding chunks is a **starting point for benchmarking**. It is not a guarantee that setting limit=12 achieves 24 chunks/s: DB pools, chunk skew, transaction locks, and startup overhead can push throughput lower.
 
-**Cần dùng cùng ranh giới đo:** nếu \(W\) chỉ đo thời gian writer xử lý nhưng \(L\) bao cả queued chunks, công thức sẽ bị dùng sai. Muốn tính tổng in-flight, đo latency **admit → terminal completion** gồm queue delay.
+**Use matching measurement boundaries:** if \(W\) measures only writer execution time while \(L\) includes queued chunks, the formula is misapplied. To size total in-flight, measure **admit → terminal completion** latency including queue delay.
 
-### Cân nhắc p95/p99
+### Considering p95/p99
 
-Little’s Law áp dụng cho **giá trị trung bình** trong điều kiện ổn định. Có thể dùng p95 latency làm tín hiệu đặt một giới hạn thận trọng đối với spike, nhưng **không thay \(W\) bằng p95 rồi tuyên bố phương trình vẫn chính xác**. Hãy đo p50/p95/p99 để kiểm tra tail latency và queueing.
+Little's Law applies to **averages** under steady state. You can use p95 latency as a signal to set a conservative cap against spikes, but **do not plug p95 into \(W\) and claim the equation remains exact**. Measure p50/p95/p99 to inspect tail latency and queueing.
 
-## 6. Giới hạn in-flight theo memory và kích thước chunk
+## 6. Bounding In-Flight by Memory and Chunk Size
 
-Không phải mọi chunk có kích thước như nhau. Nếu mỗi chunk chứa 200 item và dữ liệu trong RAM trung bình 2 KiB/item, payload ước tính 400 KiB/chunk:
+Not all chunks are equal in size. If each chunk holds 200 items averaging 2 KiB/item in RAM, estimated payload is 400 KiB/chunk:
 
 \[
 M_{\text{payload}} \approx N_{\text{inflight}}
 \times \text{chunkSize} \times \text{avgItemBytes}
 \]
 
-Với \(N=16\):
+With \(N=16\):
 
 \[
 M_{\text{payload}} \approx 16 \times 200 \times 2\,\mathrm{KiB}
 \approx 6.25\,\mathrm{MiB}
 \]
 
-**Đây mới chỉ là payload thô giả định**; không tính object headers, collections, copies do serializer, JDBC buffers, reader prefetch, HTTP requests, retry state, stack/threads, broker client buffers hay GC overhead. Với object graph Java lớn, footprint thực có thể cao hơn đáng kể.
+**This covers only the hypothetical raw payload**; it omits object headers, collections, serializer copies, JDBC buffers, reader prefetch, HTTP requests, retry state, thread stacks, broker client buffers, and GC overhead. For large Java object graphs, actual footprint can be considerably higher.
 
-### Kích thước không đều
+### Uneven Chunk Sizes
 
-Nếu 1% chunk chứa dữ liệu rất lớn, giới hạn theo **số chunk** chưa đủ. Có thể bổ sung:
+If 1% of chunks carry massive payloads, bounding solely by **chunk count** is insufficient. You can add:
 
-- `maxItemsPerChunk` hoặc giới hạn byte size khi tạo request.
-- Admission theo **weighted permits/byte budget** thay vì mỗi chunk luôn chiếm 1 permit.
-- Giới hạn tổng bytes in-flight ở manager và tổng bytes prefetched ở worker.
-- Stream/manifest pointer cho payload lớn thay vì serialize cả object graph vào `ExecutionContext`.
-- Kiểm tra worst-case/percentile, không chỉ average.
+- `maxItemsPerChunk` or a byte-size cap when building requests.
+- Admission using **weighted permits / byte budgets** instead of 1 permit per chunk.
+- Bounding total in-flight bytes at the manager and prefetched bytes at workers.
+- Streaming/manifest pointers for large payloads instead of serializing huge object graphs into `ExecutionContext`.
+- Checking worst-case/percentiles, not just averages.
 
-**Số chunk nhỏ chưa chắc nghĩa là memory thấp.** Một chunk chứa một file 2 GiB đưa vào RAM vẫn có thể làm OOM.
+**A small chunk count does not guarantee low memory.** A single chunk loading a 2 GiB file into RAM can still cause an OOM.
 
-## 7. Các giới hạn phải phối hợp
+## 7. Limits Must Work Together
 
-| Lớp tài nguyên | Cấu hình thường gặp | Nếu chỉ giới hạn lớp này |
+| Resource Layer | Common Setting | If Only This Layer Is Bounded |
 | --- | --- | --- |
-| Worker concurrency | Executor core/max pool size | Queue có thể tăng |
-| Executor queue | `queueCapacity` hữu hạn | Producer vẫn submit đến khi queue đầy, sau đó reject |
-| Outstanding chunk tasks | Semaphore/window trước submit | Tạo backpressure cho producer |
-| Chunk size | `chunk(n)` | Giảm item mỗi chunk, không giới hạn số chunk outstanding |
-| JDBC connection pool | `maximumPoolSize` | Worker có thể block lâu và giữ RAM |
-| Broker prefetch | Consumer prefetch/receive batch size | Manager có thể publish không giới hạn |
-| Broker queue retention | TTL/size policies | Không thay thế admission ở producer |
-| Remote request window | Manager limit uncompleted requests | Cần ack/reply tracking và timeout recovery |
-| Job/partition concurrency | Số StepExecutions đang active | Chưa giới hạn chunks/task queue bên trong worker |
-| Global cluster capacity | Shared quota/admission | Mỗi JVM limiter riêng có thể cộng lại vượt DB budget |
+| Worker concurrency | Executor core/max pool size | Queue can still grow |
+| Executor queue | Finite `queueCapacity` | Producer keeps submitting until full, then gets rejected |
+| Outstanding chunk tasks | Semaphore/window before submit | Creates backpressure toward the producer |
+| Chunk size | `chunk(n)` | Shrinks items per chunk, does not bound outstanding chunks |
+| JDBC connection pool | `maximumPoolSize` | Workers may block long and hold RAM |
+| Broker prefetch | Consumer prefetch/receive batch size | Manager can still publish unboundedly |
+| Broker queue retention | TTL/size policies | Does not replace producer-side admission |
+| Remote request window | Manager caps uncompleted requests | Needs ack/reply tracking and timeout recovery |
+| Job/partition concurrency | Active `StepExecution` count | Does not bound chunks/task queues inside workers |
+| Global cluster capacity | Shared quota/admission | Independent per-JVM limiters can sum past DB budget |
 
-**Công thức tư duy:** end-to-end capacity chịu giới hạn của **nút thắt nhỏ nhất**. Ví dụ 16 chunk workers nhưng DB pool chỉ dành 6 connections cho job đó, tăng worker thường chỉ làm thread chờ connection và tăng tail latency.
+**Mental rule:** end-to-end capacity is bounded by the **narrowest bottleneck**. For example, with 16 chunk workers but a DB pool allocating only 6 connections to that job, adding workers mainly leaves threads waiting for connections and raises tail latency.
 
-## 8. Bounded queue không đồng nghĩa bounded in-flight an toàn
+## 8. Bounded Queue Does Not Equal Safe Bounded In-Flight
 
-Một `ThreadPoolTaskExecutor` có `corePoolSize=8`, `maxPoolSize=8`, `queueCapacity=8` giữ tối đa khoảng 16 task được accepted trong executor tại một thời điểm. Nhưng điều gì xảy ra khi submit task thứ 17?
+A `ThreadPoolTaskExecutor` with `corePoolSize=8`, `maxPoolSize=8`, `queueCapacity=8` holds at most roughly 16 accepted tasks in the executor at once. What happens when task #17 is submitted?
 
-- Nếu dùng **AbortPolicy**, executor có thể từ chối task; phải xử lý lỗi đúng.
-- Nếu dùng **CallerRunsPolicy**, thread đang submit có thể tự chạy task; điều này tạo feedback nhưng **thay đổi thread thực thi và latency của producer**.
-- Nếu dùng policy **Discard/DiscardOldest**, task có thể biến mất âm thầm — **không chấp nhận được** với Batch cần correctness.
-- Nếu có **unbounded submission buffer trước executor**, queue của executor không còn kiểm soát tổng outstanding work.
+- With **AbortPolicy**, the executor rejects the task; errors must be handled properly.
+- With **CallerRunsPolicy**, the submitting thread executes the task itself; this creates feedback but **changes the execution thread and producer latency**.
+- With **Discard/DiscardOldest** policies, tasks can vanish silently — **unacceptable** for batch jobs requiring correctness.
+- With an **unbounded submission buffer before the executor**, the executor queue no longer controls total outstanding work.
 
-**Tách hai mục tiêu:** giới hạn tài nguyên executor và đảm bảo không làm rơi công việc. Với Spring Batch, không biến queue overflow thành “bỏ qua chunk” trừ khi đó là một policy nghiệp vụ được định nghĩa và chứng minh đầy đủ.
+**Separate two goals:** bounding executor resources and ensuring no work is dropped. In Spring Batch, never turn queue overflow into "skip the chunk" unless that is an explicitly defined and proven business policy.
 
-## 9. Giải pháp local: chặn trước submit bằng Semaphore
+## 9. Local Solution: Gating Before Submit with a Semaphore
 
-`Semaphore` có thể giới hạn số chunk tasks đã được chấp nhận nhưng chưa kết thúc ở **một JVM**. Ý tưởng:
+A `Semaphore` can cap accepted-but-unfinished chunk tasks within **a single JVM**. Idea:
 
-1. Producer xin 1 permit **trước khi submit**.
-2. Không còn permit thì **chờ** theo policy; producer không tiếp tục bơm task vào queue.
-3. Khi task kết thúc thành công hoặc exceptional, **release** đúng một lần.
-4. Nếu executor từ chối submission, release permit đã xin.
-5. Ghi metric outstanding = capacity − availablePermits.
+1. Producer acquires 1 permit **before submitting**.
+2. If no permits remain, it **waits** per policy; the producer stops pumping tasks into the queue.
+3. When the task finishes normally or exceptionally, **release** exactly once.
+4. If the executor rejects the submission, release the acquired permit.
+5. Export outstanding metric = capacity − availablePermits.
 
 ```mermaid
 sequenceDiagram
@@ -228,30 +228,30 @@ sequenceDiagram
     participant Q as Bounded executor
     participant W as Worker
     P->>S: acquire()
-    alt Còn permit
+    alt Permit available
         S-->>P: Permit granted
         P->>Q: execute(chunk task)
         Q->>W: Run task
         W->>W: Read/process/write/commit lifecycle
         W->>S: release exactly once (finally)
-    else Hết permit
-        S-->>P: Block hoặc reject theo policy
-        Note over P: Không tạo thêm backlog không giới hạn
+    else No permit left
+        S-->>P: Block or reject per policy
+        Note over P: No unbounded backlog created
     end
 ```
 
-### Những ràng buộc quan trọng
+### Key Constraints
 
-- Đặt limiter ở **đúng nơi framework submit task**, không chỉ trước một log hay listener.
-- Không gọi `acquire()` sau khi đọc hàng nghìn chunk vào một collection.
-- Tránh block trong transaction DB đang giữ lock/connection và chờ chính worker cần tài nguyên đó.
-- Một phép `release()` dư sẽ làm mất giới hạn. Một phép release thiếu sẽ khiến pipeline bị kẹt.
-- Nếu dùng policy executor làm rơi task mà không throw, `finally` của task **không chạy**, nên phải cấm silent discard.
-- Khi shutdown hủy các task queued mà không chạy, cần cơ chế cleanup/cancellation riêng; wrapper demo chưa thay thế một lifecycle manager hoàn chỉnh.
+- Place the limiter **right where the framework submits tasks**, not merely in front of a log or listener.
+- Never call `acquire()` after reading thousands of chunks into a collection.
+- Avoid blocking inside a DB transaction holding locks/connections while waiting on the very workers that need those resources.
+- One extra `release()` breaks the bound. One missing release stalls the pipeline.
+- If an executor policy drops tasks without throwing, the task's `finally` **never runs**, so silent discard must be forbidden.
+- When shutdown cancels queued tasks without running them, dedicated cleanup/cancellation handling is needed; a demo wrapper does not replace a full lifecycle manager.
 
-## 10. Java: TaskExecutor có giới hạn outstanding tasks
+## 10. Java: TaskExecutor Limiting Outstanding Tasks
 
-Ví dụ dưới dùng Spring `TaskExecutor` và semaphore. Nó bao quanh **task do executor nhận**, không mặc định bao quanh mọi request ngoài JVM. Phù hợp minh họa local multi-threaded Step/TaskExecutorPartitionHandler khi nơi submit thực sự dùng executor này.
+The example below uses Spring `TaskExecutor` and a semaphore. It wraps **tasks received by the executor**, not arbitrary external off-JVM requests by default. It illustrates local multi-threaded Steps or `TaskExecutorPartitionHandler` when submissions actually flow through this executor.
 
 ```java
 package example.batch.backpressure;
@@ -293,8 +293,8 @@ public final class PermitBoundTaskExecutor implements TaskExecutor {
                     interrupted);
         }
 
-        // Bảo vệ đúng một release, kể cả khi execute() chạy inline
-        // và exception từ task được truyền ngược cho submitter.
+        // Guard against double release, even when execute() runs inline
+        // and an exception from the task propagates back to the submitter.
         AtomicBoolean released = new AtomicBoolean(false);
 
         Runnable wrapped = () -> {
@@ -308,9 +308,9 @@ public final class PermitBoundTaskExecutor implements TaskExecutor {
         try {
             delegate.execute(wrapped);
         } catch (RuntimeException | Error failure) {
-            // Nếu delegate từ chối task trước khi chạy: trả permit.
-            // Nếu delegate chạy inline rồi propagate lỗi:
-            // AtomicBoolean tránh release lần thứ hai.
+            // If delegate rejects task before running: return permit.
+            // If delegate runs inline and propagates error:
+            // AtomicBoolean prevents a second release.
             releaseOnce(released);
             throw failure;
         }
@@ -332,25 +332,25 @@ public final class PermitBoundTaskExecutor implements TaskExecutor {
 }
 ```
 
-### Bốn điều ví dụ giải quyết
+### Four Things This Example Solves
 
-1. **Chặn producer** khi đã có `maxOutstandingTasks` task chưa xong.
-2. **Không vượt permit budget** do lỗi thả permit hai lần trong đường exception đồng bộ.
-3. **Trả permit khi task kết thúc exceptional** bởi `finally`.
-4. **Trả permit khi executor reject** một submission chưa thực thi.
+1. **Blocks the producer** once `maxOutstandingTasks` tasks are unfinished.
+2. **Never exceeds the permit budget** due to double-releasing on synchronous exception paths.
+3. **Releases the permit when a task ends exceptionally** via `finally`.
+4. **Releases the permit when the executor rejects** an unexecuted submission.
 
-### Bốn giới hạn của ví dụ
+### Four Limitations of This Example
 
-1. Đây là **in-memory limiter cho một JVM**, không phải global distributed semaphore.
-2. Nếu executor có policy **silent discard** hoặc executor shutdown hủy một task queued mà không chạy `wrapped`, permit có thể bị giữ mãi. Production cần chặn admission khi shutdown và xử lý dropped/cancelled tasks rõ.
-3. Nếu `task.run()` bị treo vô hạn, permit cũng bị giữ vô hạn; cần timeout, cancellation, health check và chính sách recovery phù hợp. Không giải phóng permit sớm trong khi task vẫn tiếp tục chạy.
-4. Đo `outstandingTasks()` chỉ mô tả tasks qua wrapper này, không gồm các buffer/queue ở các tầng khác. Muốn giới hạn một **chunk logic**, phải xác nhận mỗi task tương ứng một đơn vị chunk ở chính integration đang chạy.
+1. It is an **in-memory limiter for a single JVM**, not a global distributed semaphore.
+2. If the executor uses a **silent discard** policy or shutdown cancels queued tasks without running `wrapped`, permits can leak permanently. Production code must block admission during shutdown and explicitly reconcile dropped/cancelled tasks.
+3. If `task.run()` hangs indefinitely, the permit is held indefinitely; timeouts, cancellation, health checks, and recovery policies are required. Never release a permit early while the task continues executing.
+4. `outstandingTasks()` measures only tasks passing through this wrapper, excluding buffers/queues at other layers. To cap **logical chunks**, confirm each task maps to one chunk unit in your actual integration.
 
-**Không dùng một `static Semaphore` để tự tạo “global budget” xuyên nhiều JVM.** Process khác không nhìn thấy bộ đếm đó.
+**Never use a `static Semaphore` pretending to enforce a "global budget" across multiple JVMs.** Other processes cannot see that counter.
 
-## 11. Cấu hình executor có bounded queue và policy rõ ràng
+## 11. Configuring an Executor with Bounded Queue and Explicit Policy
 
-`ThreadPoolTaskExecutor` cần queue hữu hạn; giữ `corePoolSize=maxPoolSize` để mô hình concurrency dễ hiểu.
+`ThreadPoolTaskExecutor` needs a finite queue; keep `corePoolSize=maxPoolSize` for an easy-to-reason-about concurrency model.
 
 ```java
 package example.batch.backpressure;
@@ -390,21 +390,21 @@ public class ChunkExecutorConfiguration {
 }
 ```
 
-**Cơ chế:** nếu có tối đa 16 tasks được accepted và mỗi task release permit khi hoàn tất, submitter phải đợi. Queue của executor cũng chỉ nhận tối đa 8 tác vụ đang chờ.
+**Mechanism:** with at most 16 accepted tasks and each task releasing its permit on completion, submitters must wait. The executor's queue also accepts at most 8 waiting tasks.
 
-**Không ngầm khẳng định sẽ luôn có 8 chunk đang chạy.** Spring Batch Step có thể có **cơ chế throttle ở tầng Step**, transaction manager hoặc tài nguyên I/O giới hạn thêm. Active concurrency thực tế phải **đo trên đúng phiên bản và cấu hình**.
+**Do not assume 8 chunks will always run simultaneously.** A Spring Batch Step may impose **Step-level throttling**, or transaction managers and I/O resources may constrain concurrency further. Always **measure actual active concurrency on your exact version and config**.
 
-### Vì sao dùng AbortPolicy?
+### Why Use AbortPolicy?
 
-`AbortPolicy` tạo lỗi rõ ràng nếu vượt giới hạn executor hoặc executor đã shutdown. Với wrapper đồng bộ cấu hình 16 permits/16 slots, trạng thái bình thường giúp producer chờ trước khi queue overflow; nhưng lúc shutdown/race, reject vẫn có thể xảy ra. Quan trọng là lỗi được **nhận biết**, không bỏ chunk âm thầm.
+`AbortPolicy` surfaces an explicit error if executor limits are exceeded or the executor has shut down. With the synchronous wrapper set to 16 permits / 16 slots, steady operation makes the producer wait before queue overflow; during shutdown or races, rejections can still happen. The key is that failures are **surfaced**, never silently dropping chunks.
 
-### Vì sao không chọn CallerRunsPolicy mặc định?
+### Why Not Default to CallerRunsPolicy?
 
-`CallerRunsPolicy` có thể hữu ích để tạo backpressure ở một số pipeline đơn giản, nhưng trong Batch có thể làm chunk task chạy trên **thread submitter/điều phối**. Điều này có thể ảnh hưởng Step context, transaction, listener assumptions và latency của manager. Chỉ dùng nếu đã thử đúng contract; không xem nó là chiến lược bảo toàn tính đúng đắn tự động.
+`CallerRunsPolicy` can provide backpressure in simple pipelines, yet in Batch it can run chunk tasks on the **submitting/coordinating thread**. That can affect Step context, transactions, listener assumptions, and manager latency. Use it only after testing the exact contract; never assume it preserves correctness automatically.
 
-## 12. Gắn TaskExecutor vào multi-threaded chunk Step
+## 12. Wiring TaskExecutor into a Multi-Threaded Chunk Step
 
-Một Step chunk-oriented dùng Spring Batch 5.x có thể cấu hình `TaskExecutor`:
+A chunk-oriented Step in Spring Batch 5.x can configure a `TaskExecutor`:
 
 ```java
 import org.springframework.batch.core.Step;
@@ -437,43 +437,43 @@ public Step parallelImportStep(
 }
 ```
 
-`RawOrder`/`NormalizedOrder`/reader/processor/writer là thành phần ứng dụng, chưa tạo project chạy độc lập. **Phần quan trọng là vị trí gắn executor có giới hạn**.
+`RawOrder`, `NormalizedOrder`, reader, processor, and writer are application components—not a standalone runnable project. **The essential detail is wiring the bounded executor here.**
 
-### Rất quan trọng: thread safety và restart
+### Crucial: Thread Safety and Restartability
 
-Gắn `TaskExecutor` không biến stateful `ItemReader` thành thread-safe:
+Attaching a `TaskExecutor` does not make stateful `ItemReader`s thread-safe:
 
-- Nhiều chunk threads có thể chia sẻ **một `StepExecution` và `StepExecutionContext`**.
-- `JdbcCursorItemReader`, `FlatFileItemReader` hoặc reader tùy chỉnh có cursor mutable có thể không hỗ trợ concurrent reads.
-- `@StepScope` là scope theo **StepExecution**, không phải theo thread; không tự cấp reader riêng cho mỗi chunk thread.
-- `synchronized read()` có thể chống race ở read nhưng **không tự bảo đảm thứ tự commit**.
-- Khi chunk B commit trước chunk A, checkpoint con trỏ đơn có thể bỏ sót item A sau crash/restart.
+- Multiple chunk threads may share **one `StepExecution` and `StepExecutionContext`**.
+- `JdbcCursorItemReader`, `FlatFileItemReader`, or custom cursor-based readers may not support concurrent reads.
+- `@StepScope` scopes beans per **StepExecution**, not per thread; it does not hand a separate reader to each chunk thread.
+- `synchronized read()` prevents read races, yet **does not guarantee commit ordering**.
+- If chunk B commits before chunk A, a single-cursor checkpoint can skip item A after a crash/restart.
 
-Do đó, trước khi dùng multi-threaded chunk Step cho workload cần restart chắc chắn, kiểm tra **contract hỗ trợ concurrency của reader/writer**, và cân nhắc **partitioning với mỗi worker StepExecution/reader riêng** khi cần checkpoint theo phạm vi độc lập.
+Therefore, before using a multi-threaded chunk Step for workloads requiring strict restartability, verify **reader/writer concurrency contracts**, and consider **partitioning with dedicated worker StepExecutions/readers** whenever independent checkpointing is needed.
 
-## 13. Spring Batch 5.x: không dựa duy nhất vào throttleLimit
+## 13. Spring Batch 5.x: Do Not Rely Solely on throttleLimit
 
-Trong các hướng dẫn cũ, bạn có thể gặp:
+In older guides, you may see:
 
 ```java
-// API lịch sử; throttleLimit được đánh dấu deprecated ở Spring Batch 5.
+// Historical API; throttleLimit is deprecated in Spring Batch 5.
 .taskExecutor(taskExecutor)
 .throttleLimit(8)
 ```
 
-Ở Spring Batch 5.x, `throttleLimit` được đánh dấu deprecated và hướng mở rộng được tài liệu framework mô tả là dùng **custom `RepeatOperations`/`stepOperations`** nếu cần thay cơ chế throttle hiện tại. Vì vậy:
+In Spring Batch 5.x, `throttleLimit` is deprecated and the framework documentation points to **custom `RepeatOperations`/`stepOperations`** when replacing the default throttle mechanism. Therefore:
 
-- Đừng coi `throttleLimit(8)` là chiến lược backpressure lâu dài.
-- Đừng ngầm suy rằng `TaskExecutor.maxPoolSize=8` ⇒ Step chắc chắn có 8 chunks thực thi đồng thời.
-- Giới hạn **outstanding tasks của executor** và giới hạn **số lần lặp/submit do Step quản lý** có thể cùng tồn tại.
-- Nếu cần concurrency lớn hơn giới hạn nội bộ hiện hành, cần nghiên cứu và cấu hình `RepeatOperations` phù hợp với phiên bản **đang pin**, rồi load-test behavior.
-- Nếu chưa cần vượt giới hạn nội bộ, wrapper permit + bounded queue giúp kiểm soát admission ngay tại executor; vẫn phải đo thực tế.
+- Do not treat `throttleLimit(8)` as a long-term backpressure strategy.
+- Do not assume `TaskExecutor.maxPoolSize=8` guarantees the Step runs 8 chunks concurrently.
+- **Executor outstanding-task limits** and **Step-managed repeat/submit limits** can coexist.
+- If you need concurrency beyond current internal defaults, study and configure `RepeatOperations` for your **pinned version** and load-test its behavior.
+- If you do not need to exceed internal defaults, a permit wrapper + bounded queue enforces admission right at the executor; still measure in practice.
 
-**Không tự viết custom `RepeatOperations` bằng cách thay vài hàm callback khi chưa hiểu restart/exception propagation.** Đây là hạ tầng Step ảnh hưởng trực tiếp tới commit/retry/rollback; cần integration tests chuyên biệt trước khi đưa production.
+**Never write custom `RepeatOperations` by tweaking a few callbacks without understanding restart and exception propagation.** This is core Step infrastructure directly affecting commit/retry/rollback; write dedicated integration tests before production rollout.
 
-## 14. Khi nào bounded executor vẫn chưa đủ?
+## 14. When Is a Bounded Executor Still Not Enough?
 
-Giả sử reader ở manager đọc sẵn 10.000 chunks vào một `List<Chunk<?>>`, rồi mới submit từng chunk vào executor có semaphore. Executor đúng là chỉ có 16 tasks outstanding, **nhưng 9.984 chunks đã nằm trong RAM**.
+Suppose the manager reader pre-loads 10,000 chunks into a `List<Chunk<?>>` before submitting each chunk to a semaphore-guarded executor. The executor indeed has only 16 outstanding tasks, **yet 9,984 chunks already sit in RAM**.
 
 ```text
 Anti-pattern:
@@ -482,42 +482,42 @@ Anti-pattern:
       boundedExecutor.execute(() -> write(chunk));
   }
 
-Vẫn có bộ nhớ tăng theo toàn bộ input.
+Memory still grows proportionally to the entire input.
 ```
 
-Phòng vệ:
+Defenses:
 
-- Đảm bảo admission xảy ra **trước khi materialize** payload không được quản lý.
-- Giữ producer/reader làm việc theo nhu cầu; không prefetch vô hạn.
-- Bounded queue phải áp dụng cả các buffer của middleware/adapter trước executor.
-- Tách metadata chunk nhỏ khỏi payload nặng nếu kiến trúc cho phép.
-- Với remote chunking, **không đọc/thành lập thêm ChunkRequest** khi request window đã đầy.
+- Ensure admission happens **before materializing** unmanaged payloads.
+- Keep producers/readers demand-driven; avoid unbounded prefetching.
+- Apply bounded queues to middleware/adapter buffers upstream of the executor as well.
+- Separate lightweight chunk metadata from heavy payloads where architecture permits.
+- In remote chunking, **stop reading/building new `ChunkRequest`s** when the request window is full.
 
-Khi wrapper chỉ kiểm soát task ở Step engine, cần kiểm tra **đường thực thi của reader/framework** xem việc tạo chunk xảy ra trước hay trong task, thay vì tự khẳng định có thể chặn ở bất kỳ vị trí nào.
+When a wrapper only gates tasks at the Step engine, inspect the **reader/framework execution path** to verify whether chunk materialization occurs before or inside the task, rather than assuming you can block anywhere.
 
-## 15. Stop, failure và shutdown: phải đóng slot thế nào?
+## 15. Stop, Failure, and Shutdown: How Should Slots Be Closed?
 
-`finally { permits.release(); }` giải phóng slot khi task **trả quyền điều khiển**, không phải khi Job report `COMPLETED`. Với local task, đây là ranh giới tự nhiên của wrapper. Nhưng có ba tình huống:
+`finally { permits.release(); }` releases a slot when the task **returns control**, not when the Job reports `COMPLETED`. For local tasks, that is the wrapper's natural boundary. Yet three tricky cases arise:
 
-| Tình huống | Slot | Hành động đúng |
+| Situation | Slot | Correct Action |
 | --- | --- | --- |
-| Task hoàn tất | Release đúng một lần | Tiếp tục nhận chunk mới |
-| Task ném exception | Release trong finally, framework xử lý failure | Không nuốt exception |
-| Executor từ chối submission | Release và propagate exception | Không bỏ task âm thầm |
-| Task đang chạy bị interrupt | Release **khi task thực sự kết thúc** | Không release chỉ vì đã gửi interrupt |
-| Task queued bị `shutdownNow()` loại khỏi queue | Wrapper `run()` không chạy → chưa release | Shutdown controller cần reconcile queued tasks |
-| JVM crash | Permit bộ nhớ biến mất cùng process | JobRepository/transaction quyết định restart, không dùng RAM để suy output đã commit |
-| Task deadlock/hang | Permit giữ đến khi có kết quả | Timeout/health check/cancel có kiểm soát, không force-release khi task vẫn có side effect |
+| Task succeeds | Released exactly once | Continue admitting new chunks |
+| Task throws exception | Released in `finally`; framework handles failure | Never swallow exception |
+| Executor rejects submission | Released and exception propagated | Never silently drop task |
+| Running task is interrupted | Released **when the task actually finishes** | Never release just because interrupt was sent |
+| Queued task removed by `shutdownNow()` | Wrapper `run()` never executes → unreleased | Shutdown controller must reconcile queued tasks |
+| JVM crash | In-memory permits vanish with process | `JobRepository`/transactions govern restart; never infer committed output from RAM |
+| Task deadlocks/hangs | Permit held until outcome resolves | Bounded timeouts/health checks/cancellation; never force-release while task may still write |
 
-Đừng gọi `permits.release()` trong một timer chỉ vì task chạy quá 30 giây nếu task **vẫn tiếp tục ghi DB**. Permit bị thả sớm cho phép producer nạp thêm việc song song với task cũ, khiến cap mất tác dụng và có nguy cơ xử lý trùng.
+Never call `permits.release()` from a timer simply because a task ran past 30 seconds if the task **is still writing to the DB**. Releasing the permit early lets the producer admit parallel work alongside the old task, breaking the cap and risking duplicate processing.
 
-## 16. Local partitioning: giới hạn worker Step executions
+## 16. Local Partitioning: Bounding Worker Step Executions
 
-Với local partitioning, manager tách một Step thành nhiều worker `StepExecution`, mỗi worker có `ExecutionContext` riêng. `TaskExecutorPartitionHandler` có thể dùng một `TaskExecutor` để thực thi các worker Steps, nên bounded TaskExecutor có thể giúp giới hạn **outstanding worker-step tasks**.
+In local partitioning, the manager splits one Step into multiple worker `StepExecution`s, each with its own `ExecutionContext`. `TaskExecutorPartitionHandler` can use a `TaskExecutor` to run worker Steps, so a bounded `TaskExecutor` helps bound **outstanding worker-step tasks**.
 
 ```mermaid
 flowchart TB
-    M["Manager PartitionStep"] --> P["Partitioner tạo logical ranges"]
+    M["Manager PartitionStep"] --> P["Partitioner creates logical ranges"]
     P --> Q["Bounded TaskExecutor\nmax outstanding worker tasks"]
     Q --> W1["workerStep:range-000"]
     Q --> W2["workerStep:range-001"]
@@ -530,42 +530,42 @@ flowchart TB
     W3 --> REPO
 ```
 
-**Đơn vị limit ở đây là worker StepExecution**, không nhất thiết mỗi chunk. Mỗi worker Step có thể commit hàng trăm chunks trong suốt đời nó. Nếu worker Step lại cấu hình multi-threaded chunks, có thể có nhiều concurrency layer cần giới hạn riêng.
+**The limited unit here is a worker `StepExecution`**, not necessarily each chunk. Each worker Step can commit hundreds of chunks over its lifetime. If the worker Step itself uses multi-threaded chunks, multiple concurrency layers need separate bounds.
 
-### GridSize và concurrency khác nhau
+### GridSize and Concurrency Differ
 
-`gridSize` thường ảnh hưởng số partition mà `Partitioner` được đề nghị tạo/handler quản lý; **không phải cam kết số threads đồng thời**. Ví dụ:
+`gridSize` typically influences how many partitions the `Partitioner` is hinted to create / the handler manages; **it is not a promise of concurrent threads**. For example:
 
-- `gridSize=64`: có thể tạo 64 logical partitions.
-- Executor pool 8 threads: có thể chỉ 8 worker StepExecutions thực thi đồng thời.
-- Context của 64 partitions vẫn tạo metadata overhead ở JobRepository.
-- Mỗi worker chunk size 200 không có nghĩa manager có 64×200 items trong RAM.
+- `gridSize=64`: may produce 64 logical partitions.
+- 8-thread executor pool: at most 8 worker `StepExecution`s execute concurrently.
+- Contexts for 64 partitions still create `JobRepository` metadata overhead.
+- Each worker having chunk size 200 does not mean the manager holds 64×200 items in RAM.
 
-Cần giữ **partition name → logical input range/bucket** ổn định qua restart. Không thay hash bucket count chỉ để thay concurrency nếu có các partition `COMPLETED` cần được nhận diện lại.
+Keep **partition name → logical input range/bucket** stable across restarts. Never change hash bucket counts merely to tweak concurrency if `COMPLETED` partitions must still be recognized.
 
-## 17. Remote partitioning: limit theo worker capacity và broker
+## 17. Remote Partitioning: Bound by Worker Capacity and Broker
 
-Trong remote partitioning, manager gửi `StepExecutionRequest`, worker JVM thực thi một worker StepExecution. Backpressure cần quan tâm:
+In remote partitioning, the manager sends `StepExecutionRequest`s and worker JVMs run worker `StepExecution`s. Backpressure must consider:
 
-- **Số worker StepExecutions đang được giao/active**.
-- **Khả năng xử lý thật** của worker cluster.
-- Broker queue depth/prefetch và consumer concurrency.
-- Pool kết nối DB/CPU/memory của worker.
-- Chính sách timeout/redelivery và kết quả StepExecution trên JobRepository.
+- **Active/dispatched worker `StepExecution` count**.
+- **Actual processing capacity** of the worker cluster.
+- Broker queue depth/prefetch and consumer concurrency.
+- Worker DB connection pools, CPU, and memory.
+- Timeout/redelivery policies and `StepExecution` results in `JobRepository`.
 
-Nếu manager dispatch 500 partitions trong khi cluster chỉ có 10 worker slots, hàng trăm request có thể tích tụ trong broker. Nếu broker có disk và retention phù hợp, backlog có thể chấp nhận ở mức thiết kế, nhưng phải đặt ngưỡng và có phương án giảm producer; không mặc nhiên giới hạn số message bằng concurrency.
+If the manager dispatches 500 partitions while the cluster has only 10 worker slots, hundreds of requests pile up in the broker. If the broker has adequate disk and retention, some backlog may be acceptable by design, yet you must set thresholds and a way to throttle the producer; do not assume message count automatically equals concurrency.
 
-**Mỗi `StepExecution` có định danh và state bền vững**. Một in-memory semaphore trong manager chỉ điều tiết dispatch khi manager còn sống; restart phải dựa vào JobRepository/broker/dedup protocol để xác định partition nào đã hoàn tất, chứ không dùng permits cũ.
+**Each `StepExecution` has a durable identity and state.** An in-memory semaphore in the manager only throttles dispatch while the manager lives; restarts must rely on `JobRepository`/broker/dedup protocols to tell which partitions finished, never old permits.
 
-## 18. Remote chunking: tại sao phải giới hạn outstanding requests?
+## 18. Remote Chunking: Why Bound Outstanding Requests?
 
-Trong remote chunking điển hình:
+In typical remote chunking:
 
-1. Manager đọc item và tạo `ChunkRequest`.
-2. Request được publish lên broker.
-3. Worker nhận chunk, processor/writer xử lý và commit theo transaction của worker.
-4. Worker gửi `ChunkResponse`.
-5. Manager xử lý response và tiếp tục/ghi nhận tiến độ theo Step protocol.
+1. Manager reads items and builds `ChunkRequest`s.
+2. Requests are published to the broker.
+3. Workers receive chunks, run processor/writer, and commit inside worker transactions.
+4. Workers send `ChunkResponse`s.
+5. Manager processes responses and advances/records progress per Step protocol.
 
 ```mermaid
 sequenceDiagram
@@ -576,172 +576,172 @@ sequenceDiagram
     participant D as Worker DB
     participant R as Reply broker
     M->>G: acquire logical request slot
-    G-->>M: granted (nếu còn)
-    M->>Q: Publish ChunkRequest với identity/correlation
+    G-->>M: granted (if available)
+    M->>Q: Publish ChunkRequest with identity/correlation
     Q->>W: Deliver request
     W->>D: Process/write/commit
     W->>R: Send ChunkResponse
     R->>M: Reply
     M->>M: Correlate + accept terminal outcome
-    M->>G: release slot sau terminal outcome hợp lệ
+    M->>G: release slot after valid terminal outcome
 ```
 
-### Vì sao không release khi publish?
+### Why Not Release on Publish?
 
-Một `send()` thành công chỉ chứng minh middleware **đã chấp nhận gửi/nhận** theo protocol, không chứng minh worker đã xử lý. Nếu giải phóng slot ngay, manager có thể publish vô hạn requests nhanh hơn cluster xử lý.
+A successful `send()` only proves middleware **accepted transmission/receipt** per protocol, not that a worker processed it. Releasing the slot immediately lets the manager publish unbounded requests faster than the cluster can process them.
 
-### Vì sao không release trên mọi timeout?
+### Why Not Release on Every Timeout?
 
-Nếu worker đã commit nhưng reply bị mất, trạng thái request **không chắc chắn**. Release permit rồi coi request mất hẳn có thể làm manager quên chunk chưa được ghi nhận; publish request khác có thể khiến skip/restart không nhất quán.
+If a worker already committed but the reply was lost, request state is **uncertain**. Releasing the permit and treating the request as lost can make the manager forget an unrecorded chunk; publishing another request can cause inconsistent skips/restarts.
 
-Khi timeout, request cần chuyển sang trạng thái **UNKNOWN/RECONCILE/RETRY** theo protocol; giải phóng slot chỉ khi đã có quy trình quyết định rõ outcome hoặc reassign có idempotency, không chỉ vì timer hết hạn.
+On timeout, transition the request to **UNKNOWN/RECONCILE/RETRY** per protocol; release the slot only after a clear outcome decision or idempotent reassignment, never just because a timer expired.
 
-## 19. Quản lý cửa sổ in-flight remote theo state machine
+## 19. Managing a Remote In-Flight Window as a State Machine
 
-Một mô hình khái niệm có các trạng thái:
+A conceptual model has these states:
 
 ```mermaid
 stateDiagram-v2
     [*] --> ADMITTED
-    ADMITTED --> SENT: Publish đã được chấp nhận
-    ADMITTED --> FAILED: Chưa gửi được chắc chắn
-    SENT --> REPLIED: Nhận reply tương ứng
-    SENT --> UNKNOWN: Reply timeout / worker mất
-    UNKNOWN --> SENT: Retry/recover theo protocol
+    ADMITTED --> SENT: Publish accepted
+    ADMITTED --> FAILED: Definitely unsent
+    SENT --> REPLIED: Matching reply received
+    SENT --> UNKNOWN: Reply timeout / worker lost
+    UNKNOWN --> SENT: Retry/recover per protocol
     UNKNOWN --> RECONCILED: Query business state / durable ledger
-    REPLIED --> COMPLETED: Xác nhận outcome
+    REPLIED --> COMPLETED: Outcome confirmed
     REPLIED --> FAILED: Terminal failure
-    RECONCILED --> COMPLETED: Outcome đã xác nhận
-    RECONCILED --> FAILED: Outcome đã xác nhận lỗi
+    RECONCILED --> COMPLETED: Outcome confirmed
+    RECONCILED --> FAILED: Failure outcome confirmed
     COMPLETED --> [*]
     FAILED --> [*]
 ```
 
-**Định nghĩa terminal failure:** request không còn bị xử lý/không có outstanding side effect chưa biết hoặc đã có recovery plan rõ; không phải chỉ một network timeout.
+**Definition of terminal failure:** the request is no longer executing / has no unknown outstanding side effects or has an explicit recovery plan; not merely a network timeout.
 
-Với request đang `UNKNOWN`, cần biết:
+For a request in `UNKNOWN`, determine:
 
-- Có thể đã commit DB không?
-- Broker có thể redeliver không?
-- Worker nào đang xử lý request?
-- Manager đã nhận reply nhưng chưa persist checkpoint chưa?
-- Có unique business operation key nào để dedupe không?
+- Might it have already committed to the DB?
+- Might the broker redeliver it?
+- Which worker was handling the request?
+- Did the manager receive the reply without persisting its checkpoint yet?
+- Does a unique business operation key exist for deduplication?
 
-**Không implement state machine bền vững chỉ bằng một `ConcurrentHashMap`.** Map trong RAM mất sau manager crash; JobRepository, broker state, work table/outbox và quy trình restart mới là nền tảng phục hồi thực tế.
+**Never implement a durable state machine solely with a `ConcurrentHashMap`.** An in-memory map vanishes on manager crash; `JobRepository`, broker state, a work table/outbox, and restart procedures form the real recovery foundation.
 
-## 20. Request identity, reply correlation và idempotency
+## 20. Request Identity, Reply Correlation, and Idempotency
 
-Một logical remote chunk request cần định danh để manager có thể ghép reply và xử lý duplicate:
+A logical remote chunk request needs identifiers so the manager can correlate replies and handle duplicates:
 
-| Trường | Mục đích | Lưu ý |
+| Field | Purpose | Notes |
 | --- | --- | --- |
-| JobInstance/business batch identity | Gắn công việc với snapshot logic | Không đồng nhất với token xác thực |
-| JobExecution/StepExecution ID | Gắn request với execution đang xử lý | Có thể thay sau restart; không đủ làm business dedupe key |
-| Request sequence/correlation ID | Ghép reply với request | Không mặc định là unique business operation qua nhiều lần restart |
-| Input snapshot ID | Tránh áp request lên input khác | Phải ổn định hoặc có version |
-| Business operation ID/item IDs | Dedupe output và side effects | Không thay đổi chỉ vì message được redeliver |
-| Reply status/worker diagnostics | Phát hiện terminal/transient outcome | Không chứa credential hoặc payload nhạy cảm |
+| JobInstance / business batch identity | Ties work to a logical snapshot | Not to be confused with auth tokens |
+| JobExecution / StepExecution ID | Ties request to the active execution | Can change on restart; insufficient as business dedupe key |
+| Request sequence / correlation ID | Matches reply to request | Not automatically a unique business operation across restarts |
+| Input snapshot ID | Prevents applying requests against mutated inputs | Must be immutable or versioned |
+| Business operation ID / item IDs | Deduplicates outputs and side effects | Must not change simply on message redelivery |
+| Reply status / worker diagnostics | Distinguishes terminal vs. transient outcomes | Must not carry credentials or sensitive payloads |
 
-Một request có thể được giao **at-least-once**. Nếu worker commit DB rồi crash trước ACK/reply, broker/manager có thể gửi lại. Vì vậy giới hạn in-flight **không thay thế idempotent writer**.
+A request can be delivered **at-least-once**. If a worker commits to the DB and crashes before ACK/reply, the broker/manager may resend it. Hence in-flight limits **do not replace idempotent writers**.
 
-### Chống reply duplicate
+### Guarding Against Duplicate Replies
 
-Khi reply đến:
+When a reply arrives:
 
-1. Kiểm tra correlation với request đã biết.
-2. Xác minh reply tương ứng đúng execution/protocol version.
-3. Chỉ chuyển trạng thái request từ pending sang terminal **một lần**.
-4. Chỉ giải phóng slot một lần; reply trùng không làm tăng capacity.
-5. Nếu reply đến sau timeout/reassignment, dùng durable state và reconciliation; không giải phóng slot cho request mới không liên quan.
+1. Verify correlation against a known request.
+2. Verify the reply matches the right execution/protocol version.
+3. Transition request state from pending to terminal **only once**.
+4. Release the slot only once; duplicate replies must never inflate capacity.
+5. If a reply arrives after timeout/reassignment, rely on durable state and reconciliation; never release a slot belonging to an unrelated new request.
 
-**Một reply trùng không được làm semaphore có thêm permit.** Đây là lỗi đặc biệt nguy hiểm khi manager dùng callback bất đồng bộ.
+**A duplicate reply must never grant the semaphore an extra permit.** This bug is especially dangerous when managers use async callbacks.
 
-## 21. Broker prefetch không phải manager in-flight limit
+## 21. Broker Prefetch Is Not a Manager In-Flight Limit
 
-Broker có thể có cấu hình như AMQP prefetch, Kafka consumer batch/poll capacity hoặc request batch size; các thông số này giới hạn lượng message mà **consumer lấy/đang giữ**, không nhất thiết hạn chế **manager publish**.
+Brokers offer settings like AMQP prefetch, Kafka consumer batch/poll limits, or request batch sizes; these cap how many messages **consumers pull/hold**, not necessarily **manager publishes**.
 
-Ví dụ:
+Example:
 
 ```text
-Manager publish 1000 ChunkRequests
+Manager publishes 1,000 ChunkRequests
 Broker prefetch=5
-Có 10 consumers => khoảng 50 messages có thể được consumers giữ cùng lúc
-950 messages còn lại vẫn có thể nằm trong broker backlog
+With 10 consumers => roughly 50 messages may be held by consumers at once
+The remaining 950 messages can still sit in broker backlog
 ```
 
-Đó là ví dụ đơn giản theo cơ chế prefetch của broker tương ứng; semantics chính xác phụ thuộc loại middleware, ack mode, consumer concurrency và framework adapter.
+This is a simplified illustration of broker prefetch mechanics; exact semantics depend on middleware type, ack mode, consumer concurrency, and framework adapters.
 
-**Ba giới hạn độc lập:**
+**Three independent limits:**
 
-- **Producer window:** manager được dispatch tối đa N logical chunks chưa có terminal reply.
-- **Broker buffering/prefetch:** số requests broker/consumer đang giữ.
-- **Worker concurrency:** số requests đang được process/write/commit.
+- **Producer window:** manager may dispatch at most N logical chunks lacking terminal replies.
+- **Broker buffering/prefetch:** requests held by the broker/consumers.
+- **Worker concurrency:** requests actively processed/written/committed.
 
-Nếu worker concurrency=10 nhưng manager window=1, throughput có thể bị hạn chế mạnh. Nếu manager window=10.000 nhưng worker capacity=10, backlog/memory/timeout risk tăng. Cần cân bằng các lớp.
+If worker concurrency=10 while manager window=1, throughput can be severely throttled. If manager window=10,000 while worker capacity=10, backlog/memory/timeout risks spike. Balance all layers.
 
-## 22. Timeout, retry và backpressure có thể tạo vòng lặp xấu
+## 22. Timeouts, Retries, and Backpressure Can Form a Vicious Cycle
 
-Giả sử DB đang chậm:
+Suppose the DB slows down:
 
 ```mermaid
 flowchart LR
-    S["DB latency tăng"] --> T["Chunk completion chậm"]
-    T --> F["In-flight slots đầy"]
+    S["DB latency rises"] --> T["Chunk completion slows"]
+    T --> F["In-flight slots fill up"]
     F --> Q["Manager/broker backlog"]
-    Q --> TIME["Timeout tăng"]
+    Q --> TIME["Timeouts increase"]
     TIME --> RETRY["Retry/redelivery"]
     RETRY --> S
 ```
 
-Backpressure đúng phải **giảm tốc độ producer**, không để timeout tạo thêm requests vô hạn:
+Proper backpressure must **slow the producer**, rather than letting timeouts spawn unbounded extra requests:
 
-- Đặt timeout đủ phù hợp p95/p99 **khi đã tính queue delay**, không chỉ thời gian xử lý business.
-- Retry budget hữu hạn, backoff/jitter và phân loại lỗi.
-- Không retry ngay một chunk vẫn có khả năng đang thực thi ở worker khác.
-- Có request identity và business idempotency.
-- Giới hạn độ dài queue và in-flight window.
-- Cảnh báo saturation/queue age **trước khi** toàn hệ thống timeout.
+- Set timeouts appropriate for p95/p99 **including queue delay**, not just business processing time.
+- Enforce finite retry budgets, backoff/jitter, and error classification.
+- Do not immediately retry a chunk that may still be executing on another worker.
+- Maintain request identity and business idempotency.
+- Bound queue length and in-flight windows.
+- Alert on saturation/queue age **before** the whole system times out.
 
-**Tăng timeout đơn thuần** có thể che việc manager window quá lớn; giảm timeout đơn thuần có thể tạo nhiều duplicate attempts hơn. Cần đánh giá cả concurrency, DB pool và end-to-end latency.
+**Blindly raising timeouts** can mask an oversized manager window; blindly lowering timeouts can trigger more duplicate attempts. Evaluate concurrency, DB pools, and end-to-end latency together.
 
-## 23. Retry count và in-flight count có quan hệ thế nào?
+## 23. How Do Retry Count and In-Flight Count Relate?
 
-Một logical chunk có thể trải qua nhiều processing attempts. Muốn dùng in-flight window chính xác phải phân biệt:
+One logical chunk may undergo multiple processing attempts. To operate an in-flight window accurately, distinguish:
 
-- **Logical in-flight chunks**: số công việc logic chưa terminal.
-- **Physical attempts in-flight**: số execution/request attempts đang chạy hoặc chưa có kết quả chắc chắn.
-- **Retry events**: số lần cơ chế retry thử lại.
-- **Broker redeliveries**: số lần middleware giao lại request.
+- **Logical in-flight chunks**: logical work units not yet terminal.
+- **Physical in-flight attempts**: execution/request attempts running or awaiting certain outcome.
+- **Retry events**: how many times retry logic re-attempted.
+- **Broker redeliveries**: how many times middleware redelivered a request.
 
 ```text
 Chunk business operation K
-  Attempt 1 -> worker commit nhưng reply mất
-  Attempt 2 -> broker redeliver, writer dedupe
+  Attempt 1 -> worker commits, but reply is lost
+  Attempt 2 -> broker redelivers, writer deduplicates
 
-Logical chunks pending: 1 (trước khi outcome được xác nhận)
-Physical attempts xảy ra: 2
-Business effects mong muốn: 1
+Pending logical chunks: 1 (until outcome is confirmed)
+Physical attempts occurred: 2
+Desired business effects: 1
 ```
 
-**Không dùng phép trừ `sentChunks - receivedReplies` một cách mù quáng** nếu replies có thể duplicated, late hoặc không tương ứng đúng request. Nên có request state/dedup và gauge được tính theo **unique logical request identities**.
+**Do not blindly compute `sentChunks - receivedReplies`** if replies can be duplicated, late, or mismatched. Maintain request state/dedup and compute gauges over **unique logical request identities**.
 
-Mọi metric attempts cần chỉ rõ đơn vị: retry ở Batch step, HTTP client, DB transaction hay broker. Lỗi worker có thể tạo nested retries; việc tăng số retryLimit có thể làm saturation tệ hơn.
+Every attempt metric must specify its unit: Batch step retries, HTTP client retries, DB transaction retries, or broker redeliveries. Worker failures can trigger nested retries; raising `retryLimit` can worsen saturation.
 
-## 24. Transaction: slot completion và business commit không phải một
+## 24. Transactions: Slot Completion and Business Commit Are Not the Same
 
-Trong Spring Batch, chunk transaction thường ràng buộc DML nếu writer và transaction manager cùng resource. Nhưng có nhiều mô hình thực tế:
+In Spring Batch, chunk transactions normally bind DML when writer and transaction manager share the same resource. Yet real architectures vary:
 
-| Mô hình | Commit boundary | Rủi ro in-flight |
+| Model | Commit Boundary | In-Flight Risk |
 | --- | --- | --- |
-| Local chunk, writer/repository cùng DB transaction | DML + metadata có thể commit đồng nhất | Task kết thúc exceptional phải giải phóng slot nhưng Step fail đúng |
-| JobRepository DB-A, writer DB-B | Hai local transaction độc lập | Output commit nhưng checkpoint chưa persist |
-| Remote chunking | Manager reader/context, worker DB transaction và broker reply riêng | Publish/ack/reply không atomic với worker commit |
-| External REST/email writer | Side effect ngoài transaction Spring Batch | Retry tạo tác dụng lặp |
-| Transactional outbox | DB state + outbox event trong một DB transaction | Publisher có thể gửi trùng sau crash |
+| Local chunk, writer/repository in same DB transaction | DML + metadata commit atomically | Exceptional task termination must release slot while failing Step cleanly |
+| `JobRepository` on DB-A, writer on DB-B | Two independent local transactions | Output commits while checkpoint fails to persist |
+| Remote chunking | Manager reader/context, worker DB transaction, and broker reply are separate | Publish/ack/reply are not atomic with worker commit |
+| External REST/email writer | Side effect outside Spring Batch transaction | Retries duplicate side effects |
+| Transactional outbox | DB state + outbox event in one DB transaction | Publisher can duplicate sends after crash |
 
-**Slot release là hành vi điều phối**, không phải bằng chứng dữ liệu đã commit ở mọi resource. Với remote chunking, manager cần có terminal outcome được xác nhận theo protocol; với local task, wrapper release khi task kết thúc và Step xử lý failure tiếp.
+**Slot release is an orchestration action**, not proof that data committed across every resource. In remote chunking, the manager needs a confirmed terminal outcome per protocol; for local tasks, the wrapper releases on task exit and the Step handles failures downstream.
 
-### Idempotent writer minh họa
+### Illustrative Idempotent Writer
 
 ```sql
 CREATE TABLE processed_orders (
@@ -751,8 +751,8 @@ CREATE TABLE processed_orders (
     PRIMARY KEY (batch_id, order_id)
 );
 
--- PostgreSQL: ví dụ idempotent cho state hiện tại
--- khi cùng business operation phải sinh cùng amount.
+-- PostgreSQL: idempotent example for current state
+-- when the same business operation must produce the same amount.
 INSERT INTO processed_orders
     (batch_id, order_id, normalized_amount)
 VALUES
@@ -761,184 +761,184 @@ ON CONFLICT (batch_id, order_id)
 DO UPDATE SET normalized_amount = EXCLUDED.normalized_amount;
 ```
 
-Với ledger cộng dồn, event streaming, tài khoản tài chính hay API tạo giao dịch, phải dùng operation ID/dedup và business invariant phù hợp; không giả định UPSERT nào cũng ngăn double side effect.
+For additive ledgers, event streaming, financial accounts, or transaction-creating APIs, enforce operation IDs/dedup and business invariants; never assume every UPSERT prevents double side effects.
 
-## 25. Backpressure và restart: điều gì được persist?
+## 25. Backpressure and Restart: What Gets Persisted?
 
-`ExecutionContext` lưu **checkpoint và metadata job/step**, không tự lưu số semaphore permits trong RAM như một state có thể phục hồi chính xác.
+`ExecutionContext` stores **checkpoints and job/step metadata**, not in-memory semaphore permits as exact recoverable state.
 
 ```text
-Trước crash:
+Before crash:
   In-flight local tasks = 12
-  Đã commit một số chunks
-  Một số tasks đang chạy / queued
+  Some chunks committed
+  Some tasks running / queued
 
-Sau restart:
-  Semaphore mới được khởi tạo
-  JobRepository được dùng để xác định checkpoint
-  Input snapshot + writer idempotency giúp xử lý lại an toàn
+After restart:
+  Fresh Semaphore initialized
+  JobRepository used to determine checkpoint
+  Input snapshot + writer idempotency enable safe reprocessing
 ```
 
-**Không đưa object `Semaphore`, `Executor`, `Thread` hoặc list mọi in-flight payload vào `ExecutionContext`.** Chúng không đại diện cho resource có thể khôi phục giữa JVMs và có thể làm metadata lớn/serializer lỗi.
+**Never put `Semaphore`, `Executor`, `Thread`, or lists of all in-flight payloads into `ExecutionContext`.** They do not represent cross-JVM recoverable resources and can bloat metadata or break serialization.
 
-Đối với remote chunking cần logic bền vững để biết request đã sent/chưa terminal, có thể thông qua JobRepository/protocol riêng, broker state hoặc durable request ledger; thiết kế tùy framework/middleware. Một semaphore mới **không được coi là bằng chứng các request cũ đã kết thúc**.
+For remote chunking needing durable tracking of sent/non-terminal requests, use `JobRepository`/protocol state, broker state, or a durable request ledger depending on your framework/middleware. A fresh semaphore **must never be treated as proof that old requests finished**.
 
-### Input snapshot và reader checkpoint
+### Input Snapshots and Reader Checkpoints
 
-Nếu producer bị chặn nhưng reader đã advance quá nhiều, khi crash bạn phải xác định phần nào được commit. Với multi-threaded Step, chunk commit đảo thứ tự có thể làm cursor đơn không an toàn. Với remote chunking, manager reader state gắn với kết quả request/reply và transaction tương ứng; phải kiểm tra fault tolerance/restart theo chính phiên bản tích hợp đang dùng.
+If a producer blocks after the reader already advanced far ahead, you must determine what committed upon crash. In a multi-threaded Step, out-of-order chunk commits can make a single cursor unsafe. In remote chunking, manager reader state ties to request/reply outcomes and corresponding transactions; verify fault tolerance/restart semantics on your exact integration version.
 
-Backpressure là **kiểm soát tải**, không phải thuật toán checkpoint. Cả hai phải được thiết kế và kiểm thử riêng.
+Backpressure is **load control**, not a checkpointing algorithm. Both must be designed and tested independently.
 
-## 26. Tính toán giới hạn ban đầu theo bottleneck
+## 26. Sizing Initial Limits Around the Bottleneck
 
-Ví dụ workload:
+Example workload:
 
 - `chunkSize=250` items.
-- Một chunk cần trung bình 0,4 giây xử lý và commit, chưa tính queue delay.
-- DB cho phép tối đa khoảng 8 concurrent writer transactions ổn định ở tải hiện tại.
-- Phân tích memory cho thấy tối đa 16 chunk payload outstanding là mức có thể chấp nhận.
-- Mục tiêu 15 chunks/s (tương đương khoảng 3.750 items/s nếu mọi item được ghi).
+- One chunk averages 0.4 seconds to process and commit, excluding queue delay.
+- DB supports at most roughly 8 concurrent writer transactions steadily under current load.
+- Memory analysis shows at most 16 outstanding chunk payloads fit comfortably.
+- Target throughput is 15 chunks/s (roughly 3,750 items/s if every item is written).
 
-Từ throughput và latency trung bình:
+From target throughput and average latency:
 
 \[
 L_{\text{needed}} \approx 15 \times 0.4 = 6
 \]
 
-Bắt đầu thử với worker concurrency 6–8, outstanding window 8–16, queue nhỏ thay vì không giới hạn. Sau đó load-test:
+Start testing with worker concurrency 6–8, outstanding window 8–16, and a small queue instead of unbounded. Then load-test:
 
-| Cấu hình thử | Active worker cap | Outstanding window | Điều cần kiểm tra |
+| Trial Config | Active Worker Cap | Outstanding Window | What to Check |
 | --- | ---: | ---: | --- |
-| A | 4 | 8 | Throughput và queue wait thấp? |
-| B | 6 | 12 | Đạt target chunks/s? |
-| C | 8 | 16 | DB locks/connection wait tăng không? |
-| D | 12 | 24 | Có vượt DB/memory budget? (không mặc định triển khai) |
+| A | 4 | 8 | Are throughput and queue wait low? |
+| B | 6 | 12 | Does it hit target chunks/s? |
+| C | 8 | 16 | Do DB locks/connection waits climb? |
+| D | 12 | 24 | Does it breach DB/memory budgets? (do not deploy blindly) |
 
-**Đừng áp số 16 từ ví dụ làm mặc định Spring Batch.** Quyết định phải dựa trên p95/p99 latency, RAM, DB pool/locks, broker behavior, các job khác cùng resource và SLO.
+**Do not treat 16 from this example as a Spring Batch default.** Base decisions on p95/p99 latency, RAM, DB pools/locks, broker behavior, co-resident jobs sharing resources, and SLOs.
 
-### Cách hiểu kết quả
+### Interpreting Results
 
-- Nếu throughput tăng và DB latency ổn: có thể scale tốt.
-- Nếu throughput gần như không đổi nhưng p99 latency/rollback tăng: đã chạm bottleneck.
-- Nếu in-flight luôn full còn active nhỏ: đang tắc queue/scheduler hoặc downstream dependency.
-- Nếu active luôn full, queue gần 0, CPU/DB còn dư: xem xét tăng concurrency có kiểm soát.
-- Nếu queue age tăng liên tục: admission/window chưa phản ánh tốc độ tiêu thụ thực hoặc consumer bị kẹt.
+- Throughput rises and DB latency stays stable: scaling well.
+- Throughput plateaus while p99 latency/rollbacks rise: hit the bottleneck.
+- In-flight stays full while active stays low: blocked in queue/scheduler or downstream dependency.
+- Active stays full, queue near 0, CPU/DB spare: consider raising concurrency cautiously.
+- Queue age climbs continuously: admission/window does not reflect real drain speed or consumers are stuck.
 
-## 27. Metrics cần có để đo backpressure
+## 27. Metrics Required to Measure Backpressure
 
-| Metric | Kiểu / đơn vị | Ý nghĩa |
+| Metric | Type / Unit | Meaning |
 | --- | --- | --- |
-| `batch_chunk_inflight` | Gauge, chunks | Outstanding tasks/requests theo contract |
-| `batch_chunk_active` | Gauge, chunks | Chunk tasks đang thực thi |
-| `batch_chunk_queued` | Gauge, tasks | Chờ trong executor |
-| `batch_chunk_admission_wait` | Timer, seconds | Producer bị chặn khi thiếu permits |
-| `batch_chunk_queue_wait` | Timer, seconds | Submit → bắt đầu chạy |
+| `batch_chunk_inflight` | Gauge, chunks | Outstanding tasks/requests per contract |
+| `batch_chunk_active` | Gauge, chunks | Currently executing chunk tasks |
+| `batch_chunk_queued` | Gauge, tasks | Waiting in executor |
+| `batch_chunk_admission_wait` | Timer, seconds | Producer blocked awaiting permits |
+| `batch_chunk_queue_wait` | Timer, seconds | Submit → execution start |
 | `batch_chunk_completion_latency` | Timer, seconds | Admit → terminal completion |
-| `batch_chunk_completed_total` | Counter, chunks | Chunk terminal success/failure phân loại |
-| `batch_chunk_rejected_total` | Counter, tasks | Executor reject/closed |
-| `batch_chunk_timeout_total` | Counter, requests | Hết thời gian chờ, **chưa chắc worker chưa commit** |
-| `batch_remote_request_unknown` | Gauge, requests | Trạng thái outcome chưa xác minh |
-| `batch_broker_redelivery_total` | Counter, messages | Broker giao lại message |
-| `batch_chunk_retries_total` | Counter, attempts | Phải định nghĩa cấp độ và điểm instrument |
+| `batch_chunk_completed_total` | Counter, chunks | Terminal chunk success/failure breakdown |
+| `batch_chunk_rejected_total` | Counter, tasks | Executor rejections/closed |
+| `batch_chunk_timeout_total` | Counter, requests | Wait timed out—**does not prove worker failed to commit** |
+| `batch_remote_request_unknown` | Gauge, requests | Unverified outcome state |
+| `batch_broker_redelivery_total` | Counter, messages | Broker message redeliveries |
+| `batch_chunk_retries_total` | Counter, attempts | Must specify layer and instrumentation point |
 | `batch_job_repository_update_latency` | Timer, seconds | Metadata bottleneck |
 | DB pool active/pending, lock waits | Gauge/Timer | Writer bottleneck |
-| Committed items/s | Rate | Kết quả sản xuất thực, không phải số tasks submit |
+| Committed items/s | Rate | Real production output, not submitted task count |
 
-Đây là **tên metric ví dụ do ứng dụng tự định nghĩa**, không được xem là tên built-in mà Spring Batch/Micrometer bảo đảm có sẵn.
+These are **illustrative application-defined metric names**, not built-in names guaranteed by Spring Batch/Micrometer.
 
-### Metric nào giúp phát hiện leak?
+### Which Metrics Reveal Leaks?
 
-- `inFlight` không giảm dù active=0, queue=0, worker không chạy.
-- `admissionWait` p99 tăng liên tục.
-- `rejectedTotal` tăng khi executor đã shutdown hoặc capacity mismatch.
-- Remote `unknownRequests` tồn tại lâu không có reconciliation progress.
+- `inFlight` never drops even with active=0, queue=0, and no running workers.
+- `admissionWait` p99 climbs continuously.
+- `rejectedTotal` spikes on shutdown or capacity mismatches.
+- Remote `unknownRequests` linger without reconciliation progress.
 
-Tuy vậy, active=0, queue=0, in-flight>0 có thể là **request remote đang chờ reply hợp lệ**, không tự kết luận permit leak. Cần nhìn đúng state model.
+Still, active=0, queue=0, in-flight>0 can represent **remote requests legitimately awaiting replies**, not automatically a permit leak. Inspect the proper state model.
 
-## 28. Micrometer: đo admission wait và outstanding
+## 28. Micrometer: Measuring Admission Wait and Outstanding Work
 
-Ví dụ một decorator đo duration chờ permit; wrapper ở mục 10 cần được thiết kế mở rộng để gọi instrumentation **tại lúc acquire/release**, thay vì cập nhật gauge bằng cách tự đọc biến không đồng bộ.
+Example decorator measuring permit wait duration; the wrapper from section 10 should be extended to call instrumentation **at acquire/release time**, rather than polling variables asynchronously to update gauges.
 
 ```java
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 
-// Pseudocode tích hợp trên PermitBoundTaskExecutor:
+// Integration pseudocode inside PermitBoundTaskExecutor:
 Timer admissionWait = Timer.builder("batch.chunk.admission.wait")
         .description("Time spent waiting for a slot")
         .tag("step", "parallelImportStep")
         .register(meterRegistry);
 
-// Đăng ký gauge trên instance executor có vòng đời rõ:
+// Register gauge on an executor instance with clear lifecycle:
 Gauge.builder("batch.chunk.inflight", boundedExecutor,
                 e -> e.outstandingTasks())
         .tag("step", "parallelImportStep")
         .register(meterRegistry);
 
-// Khi đưa timer vào execute(): đo riêng thời gian acquire().
-// Không gọi acquire() hai lần chỉ để đo!
+// When adding timer to execute(): time acquire() directly.
+// Never call acquire() twice just to measure!
 long started = System.nanoTime();
-// semaphore.acquire() ở đúng một vị trí trong implementation
+// semaphore.acquire() at the single acquire point in implementation
 admissionWait.record(
         System.nanoTime() - started,
         java.util.concurrent.TimeUnit.NANOSECONDS);
 ```
 
-Đây là **mẫu tích hợp**, không phải một class độc lập chạy ngay: `meterRegistry`, `boundedExecutor`, semaphore thuộc component của ứng dụng. Muốn code production, đưa `record(...)` vào chính đường `acquire()` của wrapper, và quản lý meter lifecycle khi Step/Job được tạo lại.
+This is an **integration pattern**, not a standalone runnable class: `meterRegistry`, `boundedExecutor`, and the semaphore belong to application components. In production code, place `record(...)` directly around the wrapper's `acquire()` call and manage meter lifecycles when Steps/Jobs are recreated.
 
-### Lựa chọn tags
+### Choosing Tags
 
-Nên dùng các tag cardinality thấp như `job_name`, `logical_step_name`, `resource_pool`, `result`. Tránh tạo một series cho từng:
+Prefer low-cardinality tags like `job_name`, `logical_step_name`, `resource_pool`, `result`. Avoid creating a separate time series per:
 
-- `JobExecutionId` hoặc `StepExecutionId`.
+- `JobExecutionId` or `StepExecutionId`.
 - Item ID, chunk ID, correlation ID.
-- Partition name nếu có hàng nghìn partitions.
-- Exception message hoặc SQL.
-- Credential, access token, tenant secret.
+- Partition name when there are thousands of partitions.
+- Exception message or SQL text.
+- Credentials, access tokens, tenant secrets.
 
-Các ID chi tiết nên nằm trong **structured logs/traces đã phân quyền** khi điều tra cụ thể, không làm tags cho mọi time series.
+Granular IDs belong in **access-controlled structured logs/traces** for targeted debugging, not as labels on every time series.
 
-## 29. Quan sát queue và consumer
+## 29. Observing Queues and Consumers
 
-Với `ThreadPoolTaskExecutor` có thể quan sát số thread đang active và queue size qua API/underlying executor phù hợp với framework version, nhưng cần phân biệt:
+With `ThreadPoolTaskExecutor`, you can inspect active threads and queue size via APIs/underlying executor matching your framework version, while keeping these distinct:
 
-- `activeCount`: số worker threads đang hoạt động.
-- `queueSize`: tasks chờ.
-- `outstandingTasks` của wrapper: tasks đã admit chưa hoàn tất.
-- `JobRepository`: Step metrics như commitCount, rollbackCount, readCount, writeCount.
-- `inFlightRemote`: requests chờ terminal reply/reconciliation.
+- `activeCount`: actively executing worker threads.
+- `queueSize`: waiting tasks.
+- wrapper `outstandingTasks`: admitted tasks not yet completed.
+- `JobRepository`: Step metrics such as `commitCount`, `rollbackCount`, `readCount`, `writeCount`.
+- `inFlightRemote`: requests awaiting terminal reply/reconciliation.
 
-**Không dùng `StepExecution.readCount` làm số in-flight items.** Reader có thể đọc item trước commit, filter/skip/retry, và metadata có thể lag so với RAM.
+**Never use `StepExecution.readCount` as the in-flight item count.** Readers can read ahead of commits, items get filtered/skipped/retried, and metadata updates can lag behind RAM state.
 
-### Dashboard ba lớp
+### Three-Layer Dashboard
 
-| Lớp | Panel cần hiển thị | Mục đích |
+| Layer | Panels to Show | Purpose |
 | --- | --- | --- |
-| Producer/manager | In-flight window, admission wait, send rate | Có đang sản xuất quá nhanh? |
-| Broker/executor | Queue depth/oldest age, active workers, rejections | Backlog bị giữ ở đâu? |
-| Consumer/DB | Commit latency, DB pool wait, throughput, failure/retry | Nút thắt thực tế nằm ở đâu? |
+| Producer/manager | In-flight window, admission wait, send rate | Are we producing too fast? |
+| Broker/executor | Queue depth/oldest age, active workers, rejections | Where is backlog sitting? |
+| Consumer/DB | Commit latency, DB pool wait, throughput, failures/retries | Where is the real bottleneck? |
 
-Khi tăng concurrency, hãy đo **throughput đã commit** và correctness, không dùng số message đã publish làm proxy cho thành công.
+When increasing concurrency, measure **committed throughput** and correctness—never use published message counts as a proxy for success.
 
-## 30. PromQL minh họa cho dashboard
+## 30. Illustrative PromQL for Dashboards
 
-Nếu ứng dụng có export metrics như các tên ví dụ ở mục trước:
+Assuming the application exports metrics matching the example names above:
 
 ```promql
-# Giá trị in-flight trung bình theo Step logic.
+# Average in-flight per logical Step.
 avg by (step) (batch_chunk_inflight)
 ```
 
 ```promql
-# Tốc độ chunk terminal success (tên/tags tùy ứng dụng).
+# Terminal chunk success rate (names/tags depend on app).
 sum by (step) (
   rate(batch_chunk_completed_total{result="success"}[5m])
 )
 ```
 
 ```promql
-# Độ trễ admission p95 nếu metric được export dạng histogram.
+# p95 admission wait latency if exported as a histogram.
 histogram_quantile(
   0.95,
   sum by (le, step) (
@@ -954,36 +954,36 @@ sum by (queue) (
 )
 ```
 
-**Tên metrics và suffix phải được xác minh từ exporter thực tế.** Micrometer `Timer` tên `batch.chunk.admission.wait` có thể map thành `batch_chunk_admission_wait_seconds...` nếu backend Prometheus được cấu hình phù hợp; **không mặc định histogram buckets được bật**. Đừng tạo alert “không có data” rồi suy rằng không có queueing.
+**Verify exact metric names and suffixes against your live exporter.** A Micrometer `Timer` named `batch.chunk.admission.wait` may map to `batch_chunk_admission_wait_seconds...` when Prometheus is configured accordingly; **never assume histogram buckets are enabled by default**. Do not build a "missing data" alert and infer zero queueing.
 
-### Phân tích bằng xu hướng
+### Trend-Based Analysis
 
-- In-flight đạt cap liên tục và admission wait tăng: backpressure đang tác dụng, cần xem downstream.
-- Throughput vẫn tăng, commit latency ổn: có thể thử tăng window trong memory budget.
-- Throughput giảm và retry/rollback tăng: giảm concurrency/tuning DB.
-- Broker queue age tăng và redelivery tăng: request/reply hoặc worker đang bị nghẽn.
-- In-flight không giảm dù worker không còn task: điều tra leak, cancellation hoặc remote UNKNOWN requests.
+- In-flight stays pinned at cap and admission wait rises: backpressure is working; inspect downstream.
+- Throughput still rises and commit latency stays steady: you may cautiously test a larger window within memory budget.
+- Throughput drops while retries/rollbacks rise: lower concurrency / tune DB.
+- Broker queue age and redeliveries rise: request/reply path or workers are congested.
+- In-flight refuses to drop despite idle workers: investigate leaks, cancellations, or remote `UNKNOWN` requests.
 
-## 31. Load test có kiểm soát
+## 31. Controlled Load Testing
 
-Bước benchmark nên dùng input snapshot giống nhau và output DB reset/đối soát:
+Benchmarks should use identical input snapshots and reset/reconcile output DBs:
 
-1. **Baseline:** Step tuần tự với chunk size cố định, đo throughput và commit latency.
-2. **Bật bounded executor:** 2/4/8 workers, window và queue được công bố.
-3. **Tăng producer pressure:** tạo input đủ lớn để queue thật sự đạt cap.
-4. **Giả lập DB chậm:** delay writer/transaction ở môi trường test, kiểm queue không tăng vô hạn.
-5. **Giả lập exception:** writer fail và rollback, kiểm permit được release.
-6. **Giả lập executor reject:** shutdown hoặc capacity mismatch, kiểm không mất task và Step báo lỗi.
-7. **Giả lập stop:** graceful shutdown rồi forced crash; kiểm JobRepository/restart.
-8. **Remote fault injection:** worker commit nhưng manager không nhận reply, broker redelivery.
-9. **Đối soát output:** tập business keys và giá trị, không chỉ `COMPLETED`.
-10. **So sánh SLO:** p95/p99 latency, throughput thực, queue age, RAM/GC, DB locks và chi phí retries.
+1. **Baseline:** sequential Step with fixed chunk size; measure throughput and commit latency.
+2. **Enable bounded executor:** 2/4/8 workers, published window and queue bounds.
+3. **Raise producer pressure:** feed enough input so the queue genuinely hits its cap.
+4. **Simulate slow DB:** delay writer/transactions in test env; verify queue does not grow unbounded.
+5. **Simulate exceptions:** fail writer and trigger rollback; verify permits are released.
+6. **Simulate executor rejection:** shutdown or capacity mismatch; verify zero dropped tasks and Step reports failure.
+7. **Simulate stops:** graceful shutdown then forced crash; verify `JobRepository`/restart behavior.
+8. **Remote fault injection:** worker commits while manager misses reply; broker redelivery.
+9. **Reconcile outputs:** verify business key sets and values, not just `COMPLETED`.
+10. **Compare against SLOs:** p95/p99 latency, real throughput, queue age, RAM/GC, DB locks, and retry cost.
 
-**Không chỉ đo thời gian chạy một lần khi hệ thống rảnh.** Khi có các job khác chung DB pool, hiệu năng có thể khác đáng kể; backpressure phải phản ánh tổng tải tài nguyên.
+**Do not measure only a single run on an otherwise idle system.** When co-resident jobs share the DB pool, performance can shift markedly; backpressure must reflect combined resource load.
 
-## 32. Unit test: không vượt giới hạn concurrent execution
+## 32. Unit Test: Never Exceed Concurrent Execution Limit
 
-Ví dụ JUnit kiểm tra các task qua executor wrapper, dùng `ThreadPoolTaskExecutor` thật và `AtomicInteger` để quan sát max active. Test này không thay thế việc kiểm outstanding queue ở integration test.
+JUnit example verifying tasks through the executor wrapper using a real `ThreadPoolTaskExecutor` and `AtomicInteger` to observe max active threads. This test does not replace checking outstanding queues in integration tests.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -1042,11 +1042,11 @@ class PermitBoundTaskExecutorTest {
 }
 ```
 
-**Test xác nhận điều gì?** Không quá 3 worker tasks đồng thời và cuối cùng wrapper có 0 outstanding. Vì window=6, executor queue cap=3, 40 tasks sẽ được submit dần thay vì tồn tại đồng thời trong queue.
+**What this test verifies:** at most 3 concurrent worker tasks and 0 outstanding tasks in the wrapper at the end. With window=6 and executor queue cap=3, the 40 tasks are submitted incrementally rather than piling up in the queue simultaneously.
 
-**Test chưa xác nhận:** đúng 6 outstanding ở mọi thời điểm, behavior khi shutdownNow drops queued tasks, transaction/reader thread safety, Step restart, hoặc remote request lifecycle. Phải test riêng.
+**What this test does not verify:** holding exactly 6 outstanding at all times, `shutdownNow` dropping queued tasks, transaction/reader thread safety, Step restarts, or remote request lifecycles. Test those separately.
 
-### Test exception và release permit
+### Testing Exceptions and Permit Release
 
 ```java
 @Test
@@ -1078,44 +1078,44 @@ void releasesPermitAfterFailedTask() throws Exception {
 }
 ```
 
-Đây là **khung test failure path** minh họa, sử dụng các imports/`@Test` từ class ở trên. Để assert permit đã release, cần một tín hiệu test sau `wrapped.finally` hoặc polling có timeout; **`CountDownLatch` bên trong task có thể mở trước khi wrapper thả permit**, nên không được assert `outstandingTasks()==0` ngay lập tức sau latch mà thiếu đồng bộ.
+This is an illustrative **failure-path test skeleton**, reusing imports/`@Test` from the class above. To assert the permit was released, await a signal placed after `wrapped`'s `finally` or poll with a bounded timeout; **a `CountDownLatch` inside the task can open before the wrapper releases the permit**, so never assert `outstandingTasks()==0` immediately after that latch without proper synchronization.
 
-## 33. Integration test: fail giữa chunk và restart
+## 33. Integration Test: Mid-Chunk Failure and Restart
 
-Một test Spring Batch đúng cần `JobRepository` bền vững và writer transaction tương tự production.
+A proper Spring Batch test requires a durable `JobRepository` and writer transactions matching production.
 
-### Kịch bản
+### Scenario
 
 ```text
-Input:            1.000 orders có business key
+Input:            1,000 orders with business keys
 Chunk size:       100
 Executor:         4 running + 4 queued
 Admission window: 8
-DB output:        processed_orders có PK(batchId, orderId)
+DB output:        processed_orders with PK(batchId, orderId)
 
 Run #1:
   2 chunks commit
-  chunk kế tiếp bị inject writer exception
-  Step FAILED hoặc xử lý theo fault-tolerant policy
+  next chunk gets an injected writer exception
+  Step ends FAILED or per fault-tolerant policy
 
-Kiểm:
-  outstanding trở về 0 khi tất cả tasks đã kết thúc
-  không task bị silent discard
-  JobRepository lưu Step state đúng lifecycle
-  output đã commit có business keys như kỳ vọng
+Verify:
+  outstanding returns to 0 once all tasks finish
+  zero tasks silently discarded
+  JobRepository stores Step state per lifecycle
+  committed outputs contain expected business keys
 
 Run #2:
-  Restart cùng JobInstance / identifying JobParameters
-  Reader checkpoint và transaction semantics đúng
-  Kết thúc và đối soát đủ 1.000 key, không duplicate effect
+  Restart same JobInstance / identifying JobParameters
+  Reader checkpoint and transaction semantics behave correctly
+  Completes and reconciles all 1,000 keys with zero duplicate effects
 ```
 
-**Cẩn trọng ở multi-threaded Step:** đừng mặc định “2 chunks commit” nghĩa là “ID 1..200 đã commit” nếu chunk có thể hoàn tất đảo thứ tự. Muốn test checkpoint theo vị trí rõ ràng, dùng Step tuần tự hoặc partitioned worker Steps với phạm vi riêng. Nếu chọn multi-threaded Step, chủ động test commit đảo thứ tự và chứng minh data correctness theo business keys.
+**Caution with multi-threaded Steps:** never assume "2 chunks committed" means "IDs 1..200 committed" when chunks can finish out of order. To test positional checkpoints cleanly, use a sequential Step or partitioned worker Steps with isolated ranges. If using a multi-threaded Step, actively test out-of-order commits and prove data correctness by business keys.
 
-### SQL đối soát
+### Reconciliation SQL
 
 ```sql
--- Dùng khi mỗi input cần đúng một output trong cùng batch/snapshot.
+-- Use when each input requires exactly one output in the same batch/snapshot.
 SELECT s.id
 FROM staging_orders s
 LEFT JOIN processed_orders p
@@ -1124,7 +1124,7 @@ LEFT JOIN processed_orders p
 WHERE s.batch_id = :batchId
   AND p.order_id IS NULL;
 
--- Phát hiện output không thuộc tập input.
+-- Detect outputs not belonging to the input set.
 SELECT p.order_id
 FROM processed_orders p
 LEFT JOIN staging_orders s
@@ -1133,142 +1133,142 @@ LEFT JOIN staging_orders s
 WHERE p.batch_id = :batchId
   AND s.id IS NULL;
 
--- Tổng số và giá trị output.
+-- Output row count and total amount.
 SELECT COUNT(*) AS output_count,
        SUM(normalized_amount) AS amount_sum
 FROM processed_orders
 WHERE batch_id = :batchId;
 ```
 
-Nếu processor filter/skip hoặc một input sinh nhiều output, điều chỉnh truy vấn theo hợp đồng nghiệp vụ. Unique constraint giúp ngăn duplicate keys, nhưng **không đảm bảo dữ liệu đã đúng số tiền hay đúng version**.
+If processors filter/skip or one input produces multiple outputs, adapt queries to the business contract. Unique constraints prevent duplicate keys, yet **do not guarantee the stored amounts or versions are right**.
 
-## 34. Fault injection cho remote request window
+## 34. Fault Injection for Remote Request Windows
 
-| Lỗi | Cách giả lập | Điều phải kiểm tra |
+| Fault | How to Simulate | What Must Be Verified |
 | --- | --- | --- |
-| Worker xử lý chậm | Delay processor/writer | Manager dừng dispatch khi N requests pending |
-| Broker queue đầy | Giới hạn queue/storage trong test | Producer có feedback, không tạo backlog vô hạn |
-| Reply trễ | Delay reply | Slot vẫn được giữ đúng; timeout có policy |
-| Reply mất | Drop reply sau DB commit | Request đi vào UNKNOWN/reconcile, không coi chưa commit |
-| Reply trùng | Gửi hai replies cùng correlation | Release slot **một lần** |
-| Broker redelivery | Giao cùng request hai lần | Worker idempotent; không tăng logical outstanding sai |
-| Manager crash | Kill khi N requests đang pending | Restart đọc state/metadata phù hợp; không dựa permit RAM |
-| Worker crash trước commit | Kill process mid transaction | Rollback/retry theo contract |
-| Worker crash sau commit | Kill trước ack/reply | Duplicate attempt không nhân đôi business effect |
-| Poison chunk | Luôn ném lỗi | Retry budget và DLQ/failure policy, không giữ slot vô hạn |
-| Scale 1 → 20 workers | Tăng consumer concurrency | DB pool không bị vượt capacity |
-| Thay chunk size | 100 → 1000 | Memory budget/transaction latency vẫn đạt |
-| API 429/503 | Mock throttling downstream | Backoff/jitter, giảm pressure, không retry storm |
+| Slow worker | Delay processor/writer | Manager stops dispatching once N requests are pending |
+| Full broker queue | Cap queue/storage in test | Producer gets feedback, never builds unbounded backlog |
+| Late reply | Delay reply | Slot remains held appropriately; timeout follows policy |
+| Lost reply | Drop reply after DB commit | Request enters UNKNOWN/reconcile, not assumed uncommitted |
+| Duplicate reply | Send two replies with same correlation | Slot released **once** |
+| Broker redelivery | Deliver same request twice | Worker is idempotent; logical outstanding does not drift |
+| Manager crash | Kill while N requests are pending | Restart reads proper state/metadata; never relies on RAM permits |
+| Worker crash before commit | Kill process mid-transaction | Rollback/retry per contract |
+| Worker crash after commit | Kill before ack/reply | Duplicate attempt does not double business effects |
+| Poison chunk | Always throws | Retry budget and DLQ/failure policy apply; slot not held forever |
+| Scale 1 → 20 workers | Raise consumer concurrency | DB pool capacity is not breached |
+| Change chunk size | 100 → 1000 | Memory budget/transaction latency still pass |
+| API 429/503 | Mock downstream throttling | Backoff/jitter lowers pressure, avoiding retry storm |
 
-**Tiêu chí PASS:** không chỉ “queue không vượt N”. Cần xác nhận **không mất chunk, không double commit side effects, đúng StepExecution/JobRepository state và đúng dữ liệu sau restart**.
+**PASS criteria:** not just "queue stayed ≤ N." Confirm **zero lost chunks, zero double-committed side effects, accurate `StepExecution`/`JobRepository` state, and verified data after restart**.
 
-## 35. Những hiểu lầm về giới hạn in-flight
+## 35. Common Misconceptions About In-Flight Limits
 
-| Hiểu lầm | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “Có 8 threads nghĩa là in-flight=8” | Còn queued tasks và remote outstanding requests |
-| “Chỉ cần queueCapacity=8 là backpressure end-to-end” | Có thể có buffer trước queue/broker |
-| “Broker prefetch=8 giới hạn manager publish=8” | Prefetch chủ yếu điều khiển consumer delivery |
-| “Giới hạn in-flight thay thế checkpoint” | Capacity khác restart correctness |
-| “Release permit khi send() xong” | Worker có thể chưa bắt đầu/commit |
-| “Timeout nghĩa là worker rollback” | Worker có thể đã commit nhưng reply mất |
-| “Có semaphore thì không thể duplicate” | Redelivery/retry vẫn xử lý lại |
-| “CallerRunsPolicy luôn an toàn cho Spring Batch” | Thay execution thread, có thể ảnh hưởng assumptions |
-| “DiscardPolicy chỉ bỏ chunk quá tải, rồi job vẫn ổn” | Silent data loss |
-| “Tăng chunk size luôn giảm áp lực” | Memory/transaction locks có thể tăng |
-| “Tăng concurrency luôn tăng throughput” | DB pool/lock contention có thể thành bottleneck |
-| “Release permit theo timer là xử lý hung task” | Task cũ có thể vẫn ghi DB |
-| “Một in-memory semaphore là global cluster limiter” | Mỗi JVM có state riêng |
-| “GridSize là số chunk chạy song song” | Partition count không phải chunk concurrency |
-| “Spring Batch 5 vẫn nên dùng throttleLimit như trước” | API deprecated; cần xét custom RepeatOperations/version |
-| “Metric readCount là số item in-flight” | Reader/commit/retry khác lifecycle |
-| “Job COMPLETED là không có mất dữ liệu” | Cần business reconciliation |
+| "8 threads means in-flight=8" | Also includes queued tasks and remote outstanding requests |
+| "`queueCapacity=8` alone gives end-to-end backpressure" | Upstream buffers may sit before the queue/broker |
+| "Broker `prefetch=8` limits manager publishes to 8" | Prefetch mainly governs consumer deliveries |
+| "In-flight limits replace checkpoints" | Capacity bounds differ from restart correctness |
+| "Release permit when `send()` finishes" | Worker may not have started or committed yet |
+| "Timeout means the worker rolled back" | Worker may have committed while the reply was lost |
+| "Having a semaphore prevents duplicates" | Redeliveries/retries still reprocess work |
+| "`CallerRunsPolicy` is always safe for Spring Batch" | Changes execution thread and can break assumptions |
+| "`DiscardPolicy` just drops excess chunks and the job stays fine" | Silent data loss |
+| "Larger chunk size always reduces pressure" | Memory and transaction locks can rise |
+| "Higher concurrency always increases throughput" | DB pool/lock contention can become the bottleneck |
+| "Releasing permits on a timer fixes hung tasks" | The old task may still be writing to the DB |
+| "An in-memory semaphore is a global cluster limiter" | Each JVM maintains separate state |
+| "`GridSize` is the number of concurrent chunks" | Partition count is not chunk concurrency |
+| "Spring Batch 5 should still use `throttleLimit` as before" | API is deprecated; evaluate custom `RepeatOperations`/version |
+| "`readCount` is the in-flight item count" | Reader/commit/retry have different lifecycles |
+| "Job `COMPLETED` means no data was lost" | Requires business reconciliation |
 
-## 36. Runbook khi backlog tăng hoặc pipeline bị kẹt
+## 36. Runbook When Backlog Grows or Pipeline Stalls
 
-1. **Xác định đơn vị đang đo:** chunk tasks, worker partitions hay remote ChunkRequests? Cùng tên “in-flight” nhưng khác nghĩa dẫn tới thao tác sai.
-2. **Kiểm Job/Step status và JobRepository:** JobInstance, JobExecution, StepExecution, commit/rollback, restart attempts.
-3. **Nhìn ba số:** outstanding, active, queued; thêm queue age và admission wait.
-4. **Kiểm executor:** pool size, queueCapacity, rejection handler, shutdown state, có silent discard không?
-5. **Kiểm DB:** active/pending connections, slow SQL, lock waits, transaction duration, deadlock/timeouts.
-6. **Kiểm remote:** broker lag/prefetch, request/reply correlation, UNKNOWN requests, DLQ/redelivery và worker health.
-7. **Kiểm permit release:** task hoàn tất exceptional? submit reject? queued tasks bị cancel khi shutdown? reply duplicate?
-8. **Không tăng window ngay** nếu downstream đang lỗi; có thể cần giảm producer/concurrency.
-9. **Dừng phát sinh backlog mới** theo admission/throttle hoặc điều phối stop hợp lệ; tránh hủy task bằng cách sửa metadata.
-10. **Đối soát công việc chưa chắc chắn:** những chunk có DB commit nhưng manager chưa nhận reply phải có dedupe/reconciliation.
-11. **Thử phục hồi trên môi trường đại diện**, bảo đảm input snapshot và partition mapping giữ ổn định.
-12. **Restart có kiểm soát**, kiểm throughput, latency, queue age và business output sau phục hồi.
+1. **Identify the measured unit:** local chunk tasks, worker partitions, or remote `ChunkRequest`s? Calling different things "in-flight" leads to wrong actions.
+2. **Check Job/Step status and `JobRepository`:** `JobInstance`, `JobExecution`, `StepExecution`, commits/rollbacks, restart attempts.
+3. **Check three numbers:** outstanding, active, queued; add queue age and admission wait.
+4. **Inspect the executor:** pool size, `queueCapacity`, rejection handler, shutdown state, any silent discards?
+5. **Inspect the DB:** active/pending connections, slow SQL, lock waits, transaction duration, deadlocks/timeouts.
+6. **Inspect remote state:** broker lag/prefetch, request/reply correlation, `UNKNOWN` requests, DLQ/redeliveries, and worker health.
+7. **Inspect permit releases:** exceptional task completions? rejected submissions? queued tasks cancelled at shutdown? duplicate replies?
+8. **Do not immediately raise the window** if downstream is failing; you may need to throttle the producer/concurrency.
+9. **Stop new backlog generation** via admission/throttling or proper stop coordination; avoid cancelling tasks by editing metadata.
+10. **Reconcile uncertain work:** chunks that committed DB while the manager missed replies require dedupe/reconciliation.
+11. **Test recovery in a representative environment**, keeping input snapshots and partition mappings stable.
+12. **Controlled restart**, verifying throughput, latency, queue age, and business outputs post-recovery.
 
-### Hai tình huống đối lập
+### Two Opposite Failure Signatures
 
-**A. Window luôn full, active cũng full, DB pool pending cao:** backend quá tải. Ưu tiên tối ưu SQL/index, giảm concurrency, xem xét chunk size và backoff.
+**A. Window always full, active also full, DB pool pending high:** backend overloaded. Prioritize SQL/index tuning, reducing concurrency, reviewing chunk size, and adding backoff.
 
-**B. Window luôn full nhưng active thấp, queue nhỏ, DB khỏe:** có thể có permit leak, message UNKNOWN chờ mãi, blocked producer/scheduler hoặc một bottleneck upstream khác. Kiểm state transitions/logs theo request identity và task completion.
+**B. Window always full while active is low, queue is small, DB is healthy:** possible permit leak, `UNKNOWN` messages stuck forever, blocked producer/scheduler, or an upstream bottleneck. Trace state transitions/logs by request identity and task completion.
 
-Đây là dấu hiệu để khoanh vùng, không phải chẩn đoán chắc chắn nếu chưa xem toàn pipeline.
+These are clues for triage, not final diagnoses before inspecting the whole pipeline.
 
-## 37. Checklist production: giới hạn in-flight chunk
+## 37. Production Checklist: Limiting In-Flight Chunks
 
-- [ ] Định nghĩa rõ một in-flight unit là chunk local, chunk remote hay worker StepExecution.
-- [ ] Có giới hạn cả active concurrency và accepted-but-not-completed backlog.
-- [ ] Admission diễn ra **trước** khi tạo buffer/payload lớn không được quản lý.
-- [ ] Executor `corePoolSize`/`maxPoolSize`/`queueCapacity` hữu hạn và đã được load-test.
-- [ ] Không dùng silent discard policy với Batch workload cần correctness.
-- [ ] Nếu dùng CallerRunsPolicy, đã test thread/transaction/scope assumptions.
-- [ ] Semaphore acquire/release đúng một lần và xử lý executor rejection.
-- [ ] Có chiến lược shutdown/cancellation cho task queued chưa chạy.
-- [ ] Hung task không làm permit bị force-release khi tác vụ vẫn đang ghi.
-- [ ] Đã kiểm tra Spring Batch 5.x `throttleLimit` deprecation và Step-level concurrency limit thực.
-- [ ] Chunk size/item bytes và heap/GC trong worst-case đáp ứng memory budget.
-- [ ] DB connection pool, max inflight writes và transaction locks phù hợp concurrency.
-- [ ] Reader/writer/processor thread-safe theo mô hình Step đang dùng.
-- [ ] Multi-threaded Step có checkpoint/restart contract đúng dưới commit đảo thứ tự.
-- [ ] Local partitioning giới hạn **worker StepExecutions** và giữ partition mapping ổn định.
-- [ ] Remote partitioning giới hạn dispatch theo worker capacity và broker backlog.
-- [ ] Remote chunking có **manager outstanding request window** và reply correlation.
-- [ ] Không release remote slot chỉ vì publish ACK hoặc timeout chưa xác minh outcome.
-- [ ] Reply trùng/redelivery không làm double-release permits hay double business effect.
-- [ ] Có retry budget, backoff và logic xử lý UNKNOWN/poison messages.
-- [ ] In-memory limiter không được xem là state bền vững qua manager/JVM crash.
-- [ ] JobRepository và output transaction topology đã được kiểm tra.
-- [ ] Writer idempotent hoặc có dedupe/outbox/compensation phù hợp.
-- [ ] Có metrics outstanding/active/queued/admission wait/completion latency.
-- [ ] Có alerts queue saturation, timeout/unknown backlog, DB pool pressure, retries.
-- [ ] Metric tags cardinality thấp; IDs chi tiết nằm ở log/traces được kiểm soát.
-- [ ] Đã benchmark với nhiều window sizes/concurrency và tải downstream xấu.
-- [ ] Đã test executor reject, shutdown, worker crash, manager crash, reply loss/duplicate.
-- [ ] Đã đối soát output bằng business keys/giá trị sau restart và trước publish.
+- [ ] Clearly defined whether one in-flight unit is a local chunk, remote chunk, or worker `StepExecution`.
+- [ ] Bounded both active concurrency and accepted-but-not-completed backlog.
+- [ ] Admission occurs **before** creating large unmanaged buffers/payloads.
+- [ ] Executor `corePoolSize`/`maxPoolSize`/`queueCapacity` are finite and load-tested.
+- [ ] Silent discard policies are never used for batch workloads needing correctness.
+- [ ] If `CallerRunsPolicy` is used, thread/transaction/scope assumptions are tested.
+- [ ] Semaphore acquire/release executes exactly once and handles executor rejections.
+- [ ] Shutdown/cancellation strategy exists for unstarted queued tasks.
+- [ ] Hung tasks do not trigger forced permit releases while still writing.
+- [ ] Checked Spring Batch 5.x `throttleLimit` deprecation and actual Step-level concurrency behavior.
+- [ ] Worst-case chunk size/item bytes and heap/GC stay within memory budgets.
+- [ ] DB connection pool, max in-flight writes, and transaction locks match concurrency.
+- [ ] Readers/writers/processors are thread-safe for the chosen Step model.
+- [ ] Multi-threaded Steps preserve checkpoint/restart contracts under out-of-order commits.
+- [ ] Local partitioning bounds **worker `StepExecution`s** and preserves stable partition mappings.
+- [ ] Remote partitioning bounds dispatch to worker capacity and broker backlog.
+- [ ] Remote chunking enforces a **manager outstanding request window** and reply correlation.
+- [ ] Remote slots are never released solely on publish ACK or unverified timeouts.
+- [ ] Duplicate replies/redeliveries neither double-release permits nor duplicate business effects.
+- [ ] Retry budgets, backoff, and handling for `UNKNOWN`/poison messages exist.
+- [ ] In-memory limiters are not treated as durable state across manager/JVM crashes.
+- [ ] `JobRepository` and output transaction topology have been verified.
+- [ ] Writers are idempotent or backed by dedup/outbox/compensation mechanisms.
+- [ ] Metrics cover outstanding, active, queued, admission wait, and completion latency.
+- [ ] Alerts cover queue saturation, timeout/unknown backlogs, DB pool pressure, and retries.
+- [ ] Metric tags have low cardinality; granular IDs live in access-controlled logs/traces.
+- [ ] Benchmarked across varying window sizes/concurrency and degraded downstream load.
+- [ ] Tested executor rejections, shutdown, worker crashes, manager crashes, and lost/duplicate replies.
+- [ ] Reconciled outputs by business keys/values after restarts and before publishing.
 
-## 38. Bài tập và câu hỏi tự kiểm tra
+## 38. Exercises and Self-Check Questions
 
-1. Phân biệt active chunks, queued chunk tasks và outstanding/in-flight chunks.
-2. Executor có 6 threads đang chạy và 10 task queued, chưa có task hoàn tất. Theo định nghĩa accepted-but-not-completed, in-flight bao nhiêu?
-3. Vì sao `ThreadPoolTaskExecutor.queueCapacity(10)` không tự giới hạn số request mà manager có thể publish lên broker?
-4. Sử dụng Little’s Law: mục tiêu 25 chunks/s, latency trung bình admit-to-complete 0,4 s. Số outstanding trung bình xấp xỉ bao nhiêu?
-5. Vì sao không thể thay average latency bằng p95 trong phương trình Little’s Law mà vẫn gọi kết quả là định luật chính xác?
-6. Chunk chứa 500 items × 4 KiB/item, window=20. Payload thô khoảng bao nhiêu, và cần tính thêm loại overhead nào?
-7. `CallerRunsPolicy` có thể tạo backpressure, nhưng những rủi ro nào khi producer là thread điều phối của Batch Step?
-8. Vì sao `DiscardOldestPolicy` nguy hiểm cho pipeline ETL có yêu cầu không mất item?
-9. Giải thích tại sao `Semaphore.release()` cần được thực hiện **đúng một lần** khi task kết thúc hoặc bị reject.
-10. Với `shutdownNow`, có trường hợp queued task không chạy `finally` không? Khắc phục thế nào?
-11. Nếu task bị treo và chưa kết thúc, có nên force-release permit chỉ vì timeout 30 giây không?
-12. Vì sao ở Spring Batch 5.x không nên dựa duy nhất vào `throttleLimit`?
-13. Giữa `gridSize=64` và 8 worker threads, số partitions và concurrency khác nhau thế nào?
-14. Một Step có 10 partitions, mỗi worker chạy 100 chunks. Limiter manager theo worker StepExecution có giới hạn trực tiếp 1.000 chunks không?
-15. Trong remote chunking, tại sao permit chỉ được release sau terminal outcome hợp lệ thay vì khi `send()` trả về?
-16. Worker đã commit DB nhưng reply bị mất. Tình trạng request là gì và manager nên làm gì?
-17. Tại sao broker prefetch không phải manager outstanding request limit?
-18. Tại sao semaphore trong RAM không phục hồi trạng thái remote requests sau manager crash?
-19. Phân biệt physical retry attempts và logical in-flight chunks khi request bị redeliver hai lần.
-20. Thiết kế test để tạo duplicate reply và chứng minh không có double-release permits.
-21. Thiết kế fault injection để kill worker ngay sau commit nhưng trước reply, rồi chứng minh business output không trùng.
-22. Những metric nào giúp nhận biết DB bottleneck, leak permits và over-buffering?
-23. Vì sao giới hạn in-flight không tự sửa lỗi reader checkpoint khi multi-threaded chunks commit đảo thứ tự?
-24. Khi tăng window từ 8 lên 32 mà throughput không tăng, p99 latency/rollback tăng, bạn sẽ quyết định gì?
-25. Hãy đề xuất một ngưỡng in-flight dựa trên throughput mục tiêu, RAM, DB pool và cách xác nhận bằng load test.
+1. Distinguish active chunks, queued chunk tasks, and outstanding/in-flight chunks.
+2. An executor has 6 running threads and 10 queued tasks, with none completed yet. Under the accepted-but-not-completed definition, how many are in-flight?
+3. Why does `ThreadPoolTaskExecutor.queueCapacity(10)` not automatically cap how many requests a manager can publish to a broker?
+4. Using Little's Law: target 25 chunks/s, average admit-to-complete latency 0.4 s. Roughly how many outstanding chunks on average?
+5. Why can't you plug p95 latency into Little's Law instead of average latency and claim the result is exact?
+6. A chunk holds 500 items × 4 KiB/item with window=20. Roughly how large is the raw payload, and what other overhead must be added?
+7. `CallerRunsPolicy` can induce backpressure, yet what risks arise when the producer is a Batch Step coordinating thread?
+8. Why is `DiscardOldestPolicy` dangerous for an ETL pipeline requiring zero lost items?
+9. Explain why `Semaphore.release()` must execute **exactly once** when a task finishes or is rejected.
+10. With `shutdownNow`, can a queued task skip its `finally` block? How do you handle that?
+11. If a task hangs and hasn't finished, should you force-release its permit simply because a 30-second timeout elapsed?
+12. Why should Spring Batch 5.x designs not rely solely on `throttleLimit`?
+13. Given `gridSize=64` and 8 worker threads, how do partition count and concurrency differ?
+14. A Step has 10 partitions, each worker running 100 chunks. Does a manager limiter on worker `StepExecution` directly cap all 1,000 chunks?
+15. In remote chunking, why should a permit be released only after a valid terminal outcome rather than when `send()` returns?
+16. A worker committed to the DB, yet its reply was lost. What state is the request in, and what should the manager do?
+17. Why is broker prefetch not a manager outstanding-request limit?
+18. Why can't an in-memory semaphore restore remote request state after a manager crash?
+19. Distinguish physical retry attempts from logical in-flight chunks when a request is redelivered twice.
+20. Design a test producing duplicate replies and proving zero double-released permits.
+21. Design a fault-injection test killing a worker right after commit but before reply, then proving zero duplicate business outputs.
+22. Which metrics reveal a DB bottleneck, permit leaks, and over-buffering?
+23. Why doesn't limiting in-flight chunks automatically fix reader checkpoint bugs when multi-threaded chunks commit out of order?
+24. When raising the window from 8 to 32 yields no extra throughput while p99 latency and rollbacks climb, what decision should you make?
+25. Propose an initial in-flight threshold based on target throughput, RAM, and DB pool, plus how to validate it with load testing.
 
-## Kết luận
+## Conclusion
 
-**Giới hạn in-flight chunk là cơ chế backpressure tại điểm nhận việc, không chỉ là số thread hay kích thước queue.** Trong Spring Batch cục bộ, bounded `TaskExecutor` kết hợp admission control có thể ngăn outstanding tasks tăng không kiểm soát. Trong partitioning, giới hạn cần tính theo worker `StepExecution`. Trong remote chunking, manager phải quản lý **request window từ dispatch tới terminal outcome**, đồng thời xử lý reply trễ, timeout, redelivery và kết quả không chắc chắn.
+**Limiting in-flight chunks is a backpressure mechanism at the work-intake boundary, not merely a thread count or queue size.** In local Spring Batch, a bounded `TaskExecutor` combined with admission control keeps outstanding tasks from growing unchecked. In partitioning, bounds should track worker `StepExecution`s. In remote chunking, the manager must govern **the request window from dispatch to terminal outcome**, while handling late replies, timeouts, redeliveries, and uncertain results.
 
-Backpressure giúp hệ thống **không tự quá tải**, nhưng không tự bảo đảm **restartability hay exactly-once business effects**. Để scale an toàn, hãy kết hợp **capacity limit, bounded memory, transaction/idempotency, fault injection, JobRepository checkpoint và đối soát output**. Chọn ngưỡng dựa trên phép đo end-to-end và tài nguyên thực, thay vì tăng concurrency đến khi job bắt đầu thất bại.
+Backpressure keeps the system from **overloading itself**, yet does not guarantee **restartability or exactly-once business effects** on its own. To scale safely, combine **capacity limits, bounded memory, transactions/idempotency, fault injection, `JobRepository` checkpoints, and output reconciliation**. Choose thresholds from end-to-end measurements and real resources rather than raising concurrency until jobs start failing.

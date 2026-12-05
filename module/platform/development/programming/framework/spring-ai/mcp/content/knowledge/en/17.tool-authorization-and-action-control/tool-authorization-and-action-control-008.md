@@ -1,89 +1,89 @@
-# Quản lý trạng thái phê duyệt và từ chối khi quyền thay đổi
+# Managing Approval and Denial States When Permissions Change
 
-Trong chương **Phân quyền công cụ và kiểm soát hành động** của module **SPRING_AI_MCP**, bài học này giải thích cách quản lý **yêu cầu phê duyệt, từ chối, hết hạn và thu hồi** khi một ứng dụng AI dự định thực hiện thao tác nhạy cảm thông qua **Model Context Protocol (MCP)**. Spring AI giúp ứng dụng kết nối MCP Server/Client, cho `ChatClient` sử dụng tools, resources và prompts theo hợp đồng thống nhất. Tuy nhiên, việc model chọn được một tool **không đồng nghĩa người dùng hoặc hệ thống đã được quyền thực thi hành động đó**.
+In the **Tool Authorization and Action Control** chapter of the **SPRING_AI_MCP** module, this lesson explains how to manage **approval, denial, expiration, and revocation** requests when an AI application intends to perform sensitive operations through the **Model Context Protocol (MCP)**. Spring AI helps applications connect MCP Servers/Clients so `ChatClient` can use tools, resources, and prompts under a unified contract. However, the model selecting a tool **does not mean the user or system is authorized to execute that action**.
 
-Một trợ lý có thể đề xuất `cancel_order`, `refund_payment` hoặc `delete_customer_record`. Người dùng có thể gửi yêu cầu lúc 09:00, người phê duyệt chấp thuận lúc 09:05, nhưng đến 09:07 quyền của người yêu cầu bị thu hồi, đơn hàng đổi trạng thái hoặc chính sách doanh nghiệp thay đổi. Nếu ứng dụng chỉ kiểm quyền **khi tạo yêu cầu** hoặc tin rằng trạng thái `APPROVED` là giấy phép vĩnh viễn, nó dễ gặp lỗi **time-of-check to time-of-use (TOCTOU)**, thực thi sai quyền hoặc dùng lại một phê duyệt cho hành động khác.
+An assistant might propose `cancel_order`, `refund_payment`, or `delete_customer_record`. A user may submit a request at 09:00, an approver may approve it at 09:05, yet by 09:07 the requester's permissions are revoked, the order changes state, or business policy changes. If the application checks permissions only **when creating the request** or treats `APPROVED` as a perpetual license, it becomes vulnerable to **time-of-check to time-of-use (TOCTOU)** bugs, unauthorized execution, or reusing an approval for a different action.
 
-Bài học xây dựng một **state machine** có thể kiểm toán, phân biệt **trạng thái quyết định phê duyệt** với **trạng thái thực thi**, thiết kế kiểm tra quyền tại nhiều thời điểm, ràng buộc quyết định với nội dung hành động cụ thể và tích hợp an toàn với `ChatClient`/MCP tool callbacks. Ví dụ xuyên suốt là **hủy đơn hàng**: model được phép đề xuất, một người có thẩm quyền quyết định, và backend chỉ hủy khi **tất cả điều kiện còn đúng tại thời điểm thực thi**.
+This lesson builds an auditable **state machine**, separates **approval decision state** from **execution state**, designs multi-checkpoint authorization checks, binds decisions to exact action content, and integrates safely with `ChatClient`/MCP tool callbacks. The running example is **order cancellation**: the model may propose it, an authorized person decides, and the backend cancels only when **all conditions still hold at execution time**.
 
-> **Giới hạn API:** Các đoạn Java là ví dụ kiến trúc với Spring Boot, Spring Security và `@Tool` của Spring AI; một số lớp repository, policy engine và dịch vụ nghiệp vụ do ứng dụng tự định nghĩa. Việc đăng ký `@Tool` để công bố qua MCP Server, tạo MCP Client và nhận `ToolContext` cần thực hiện theo **phiên bản Spring AI/MCP Java SDK đang dùng**. **MCP không tự cung cấp một hệ thống phê duyệt nghiệp vụ thống nhất** chỉ vì nó hỗ trợ tool calling, elicitation, notifications hoặc Tasks ở một số phiên bản. Bài này thiết kế lớp phê duyệt thuộc ứng dụng/backend; kiểm tra học thuật chuyên sâu và refactor API được thực hiện ở STEP 6 NEW.
+> **API scope:** Java snippets are architectural examples using Spring Boot, Spring Security, and Spring AI's `@Tool`; several repository, policy engine, and business service classes are application-defined. Registering `@Tool` for MCP Server exposure, creating an MCP Client, and obtaining `ToolContext` must follow the **exact Spring AI / MCP Java SDK version in use**. **MCP does not automatically provide a unified business approval system** simply because it supports tool calling, elicitation, notifications, or Tasks in certain versions. This lesson designs the application/backend approval layer; in-depth academic review and API refactoring are performed in STEP 6 NEW.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **authorization**, **approval**, **consent**, **authentication** và **confirmation** trong việc gọi MCP tools.
-2. Thiết kế trạng thái `PENDING`, `APPROVED`, `DENIED`, `REVOKED` và `EXPIRED` của một yêu cầu phê duyệt.
-3. Quản lý riêng trạng thái thực thi `NOT_STARTED`, `CLAIMED`, `SUCCEEDED`, `FAILED` và `UNKNOWN` để tránh nhầm phê duyệt với kết quả nghiệp vụ.
-4. Ràng buộc một quyết định phê duyệt với **người yêu cầu, người phê duyệt, tenant, server/tool, đối tượng đích, nội dung tham số, thời hạn và phiên bản chính sách**.
-5. Kiểm tra quyền khi **đề xuất, phê duyệt và ngay trước khi thực thi**; xử lý việc quyền thay đổi ở giữa các bước.
-6. Ngăn chặn **approval replay**, **approval swapping**, thay đổi arguments sau approval, trùng request và **TOCTOU**.
-7. Giải thích vì sao `ToolContext`, MCP `_meta`, tên tool, `approvalId` và lời model nói “đã được duyệt” **không phải bằng chứng quyền**.
-8. Thiết kế điểm chặn hành động tại MCP Server/backend thay vì chỉ dựa vào prompt của `ChatClient`.
-9. Tổ chức phê duyệt qua UI/API có xác thực, chống gọi trùng và ghi audit có kiểm soát.
-10. Kiểm thử tình huống đổi quyền, từ chối, hết hạn, đồng thời, mất kết nối, retry và phục hồi sau lỗi.
+1. Distinguish **authorization**, **approval**, **consent**, **authentication**, and **confirmation** when calling MCP tools.
+2. Design the `PENDING`, `APPROVED`, `DENIED`, `REVOKED`, and `EXPIRED` states of an approval request.
+3. Manage execution states `NOT_STARTED`, `CLAIMED`, `SUCCEEDED`, `FAILED`, and `UNKNOWN` separately to avoid confusing approval with business outcome.
+4. Bind an approval decision to **requester, approver, tenant, server/tool, target object, argument contents, expiration, and policy revision**.
+5. Check permissions at **proposal, approval, and right before execution**; handle permissions changing in between.
+6. Prevent **approval replay**, **approval swapping**, post-approval argument tampering, duplicate requests, and **TOCTOU**.
+7. Explain why `ToolContext`, MCP `_meta`, tool names, `approvalId`, and model text saying “approved” **are not proof of permission**.
+8. Place action gates in the MCP Server/backend rather than relying solely on `ChatClient` prompts.
+9. Organize approvals via authenticated UI/APIs with deduplication and controlled auditing.
+10. Test permission changes, denials, expirations, concurrency, disconnections, retries, and failure recovery.
 
-## 2. Bối cảnh: yêu cầu hủy đơn chờ phê duyệt
+## 2. Scenario: an order cancellation request awaiting approval
 
-Giả sử một trợ lý hỗ trợ khách hàng nhận:
+Suppose a customer support assistant receives:
 
-> “Hủy đơn hàng DH-1001 và báo lại cho tôi.”
+> “Cancel order DH-1001 and let me know.”
 
-Một hệ thống an toàn **không nên** cho mô hình tự gọi API hủy đơn ngay sau khi thấy yêu cầu. Luồng có thể là:
+A secure system **should not** let the model call the order-cancellation API directly upon seeing that request. Instead, the flow can be:
 
-1. Người dùng đã xác thực yêu cầu hủy `DH-1001`.
-2. `ChatClient` chọn công cụ **đề xuất hủy** thay vì công cụ hủy trực tiếp.
-3. MCP Server kiểm tra quyền hiện tại và trạng thái đơn, tạo một yêu cầu phê duyệt có hạn.
-4. Giao diện riêng hiển thị **đúng hành động, đơn hàng, lý do, tác động và thời hạn** cho người phê duyệt.
-5. Người có quyền phê duyệt chọn **chấp thuận** hoặc **từ chối** qua kênh xác thực.
-6. Hệ thống kiểm tra lại quyền và điều kiện của đơn hàng khi một worker/handler chuẩn bị thực thi.
-7. Chỉ khi mọi kiểm tra vẫn đạt, hệ thống mới gửi lệnh hủy theo cơ chế idempotent.
-8. Kết quả được ghi nhận riêng: **đã phê duyệt** không đồng nghĩa **đã hủy thành công**.
+1. The authenticated user requests cancellation of `DH-1001`.
+2. `ChatClient` selects a **propose cancellation** tool instead of a direct cancellation tool.
+3. The MCP Server checks current permissions and order state, creating a time-bounded approval request.
+4. A dedicated interface displays the **exact action, order, reason, impact, and deadline** to the approver.
+5. An authorized approver chooses **approve** or **deny** over an authenticated channel.
+6. The system re-checks permissions and order preconditions right when a worker/handler prepares to execute.
+7. Only if every check still passes does the system dispatch an idempotent cancel command.
+8. The outcome is recorded separately: **approved** does not equal **canceled successfully**.
 
 ```mermaid
 sequenceDiagram
-    actor User as Người yêu cầu
+    actor User as Requester
     participant Host as Spring AI Host / ChatClient
     participant MCP as MCP Client
     participant Server as MCP Server
     participant Gate as Approval Gate
-    actor Approver as Người phê duyệt
+    actor Approver as Approver
     participant Orders as Order Service
 
-    User->>Host: Đề nghị hủy DH-1001
-    Host->>MCP: Tool callback đề xuất hủy
+    User->>Host: Request cancellation of DH-1001
+    Host->>MCP: Propose-cancellation tool callback
     MCP->>Server: tools/call(propose_order_cancellation)
-    Server->>Gate: Check requester + tạo PENDING
-    Gate-->>Server: Approval ID + thông tin chờ
-    Server-->>Host: PENDING, chưa hủy
-    Gate-->>Approver: Hiển thị yêu cầu qua UI tin cậy
+    Server->>Gate: Check requester + create PENDING
+    Gate-->>Server: Approval ID + pending details
+    Server-->>Host: PENDING, not yet canceled
+    Gate-->>Approver: Display request via trusted UI
     Approver->>Gate: Approve / Deny
-    Gate->>Gate: Check approver + permission hiện tại
-    alt Bị từ chối hoặc quyền đổi
+    Gate->>Gate: Check approver + current permissions
+    alt Denied or permissions changed
         Gate-->>Host: DENIED / REVOKED / EXPIRED
-    else Được duyệt
-        Gate->>Orders: Revalidate + hủy idempotent
-        Orders-->>Gate: Kết quả nghiệp vụ
+    else Approved
+        Gate->>Orders: Revalidate + idempotent cancel
+        Orders-->>Gate: Business result
         Gate-->>Host: SUCCEEDED / FAILED / UNKNOWN
     end
-    Host-->>User: Trạng thái đúng với bằng chứng
+    Host-->>User: Status grounded in evidence
 ```
 
-**Mốc kiểm soát quan trọng:** UI phê duyệt, policy service và backend nghiệp vụ **không nằm dưới quyền quyết định của mô hình AI**. Model có thể mô tả mục đích hoặc đặt câu hỏi bổ sung; không được tự xác nhận thay người có thẩm quyền.
+**Critical control point:** the approval UI, policy service, and business backend **do not operate under the AI model's authority**. The model can describe intent or ask clarifying questions; it must never self-confirm on behalf of an authorized person.
 
-## 3. Năm khái niệm thường bị nhầm
+## 3. Five frequently confused concepts
 
-| Khái niệm | Câu hỏi nó trả lời | Ví dụ | Giới hạn |
+| Concept | Question it answers | Example | Limitation |
 |---|---|---|---|
-| **Authentication** | Ai đang yêu cầu? | JWT/OAuth principal đã xác minh | Không tự chứng minh quyền trên đơn hàng |
-| **Authorization** | Chủ thể có quyền thực hiện hành động trên tài nguyên này lúc này? | `orders.cancel` và ownership | Có thể thay đổi theo thời gian |
-| **Approval** | Một người hoặc hệ thống được chỉ định có chấp thuận **đúng đề xuất** không? | Trưởng nhóm duyệt hủy đơn | Không thay thế authorization |
-| **Consent** | Người chịu tác động đã đồng ý phạm vi xử lý nào? | Đồng ý chia sẻ dữ liệu với ứng dụng | Không mặc nhiên là approval nghiệp vụ |
-| **Confirmation** | Người dùng xác nhận mình hiểu thao tác sắp xảy ra? | Nút “Xác nhận hủy” | Không thay quyền của người dùng hoặc của approver |
+| **Authentication** | Who is making the request? | Verified JWT/OAuth principal | Does not itself prove rights on the order |
+| **Authorization** | Does the subject have rights to act on this resource right now? | `orders.cancel` and ownership | Can change over time |
+| **Approval** | Did a designated person or system approve **this exact proposal**? | Team lead approves order cancellation | Does not replace authorization |
+| **Consent** | Which processing scope did the affected user agree to? | Agreed to share data with the app | Not automatically a business approval |
+| **Confirmation** | Did the user confirm they understand the upcoming action? | “Confirm Cancel” button | Does not replace user or approver permissions |
 
-Một hành động có thể thỏa **authorization** nhưng vẫn cần **approval** vì rủi ro cao. Ngược lại, một yêu cầu đã **APPROVED** vẫn bị chặn nếu quyền người yêu cầu/approver đã bị thu hồi hoặc đối tượng không còn hợp lệ.
+An action may satisfy **authorization** yet still require **approval** because of high risk. Conversely, an **APPROVED** request is still blocked if requester/approver permissions were revoked or the target object is no longer eligible.
 
-**Quy tắc nền tảng:**
+**Foundational rule:**
 
 \[
 \text{ExecuteAllowed} =
@@ -93,126 +93,126 @@ Một hành động có thể thỏa **authorization** nhưng vẫn cần **appr
 \land \text{BusinessPreconditionsNow}
 \]
 
-Nếu chính sách quy định không cần approval với một hành động cụ thể, `ValidApprovalForExactAction` được thay bằng quyết định policy rõ ràng **`approvalNotRequired`**, không mặc định “approvalId thiếu nghĩa là đã duyệt”.
+If policy specifies no approval is needed for a given action, `ValidApprovalForExactAction` is replaced by an explicit policy decision **`approvalNotRequired`**—never assume “missing approvalId means already approved.”
 
-### 3.1. Tool annotations không phải chính sách quyền
+### 3.1. Tool annotations are not permission policies
 
-Một MCP Tool có `name`, `description`, `inputSchema` và có thể có hints về hành vi. Những metadata này giúp host/model hiểu khả năng, **không phải quyết định bảo mật**. Một tool đặt tên `safe_cancel_order` vẫn có thể xóa dữ liệu. Server phải kiểm tra quyền và trạng thái phê duyệt khi xử lý `tools/call`.
+An MCP Tool has `name`, `description`, `inputSchema`, and optionally behavioral hints. Such metadata helps the host/model understand capabilities, **not security decisions**. A tool named `safe_cancel_order` can still delete data. The server must enforce permissions and approval state when handling `tools/call`.
 
-### 3.2. Phê duyệt của con người khác với model trả lời “Đồng ý”
+### 3.2. Human approval differs from the model replying “Approved”
 
-Model có thể sinh câu “Tôi đã phê duyệt yêu cầu” dù không có người phê duyệt nào thực hiện thao tác. **Không coi văn bản trong hội thoại, nội dung resource hoặc prompt là approval event**. Chấp thuận phải đến từ actor/luồng xác thực theo policy và được lưu bằng chứng trong hệ thống tin cậy.
+A model can output “I have approved the request” even though no approver performed any action. **Never treat conversation text, resource content, or prompt text as an approval event.** Approval must originate from a policy-authorized actor/flow with evidence persisted in a trusted system.
 
-## 4. Thiết kế state machine cho quyết định phê duyệt
+## 4. Designing the state machine for approval decisions
 
-Một mô hình sạch là tách **approval decision** và **execution outcome**. Tránh đưa tất cả vào một enum `PENDING/APPROVED/EXECUTED/FAILED/DENIED` rồi hiểu nhầm các trạng thái cuối cùng.
+A clean model separates **approval decision** from **execution outcome**. Avoid cramming everything into a single `PENDING/APPROVED/EXECUTED/FAILED/DENIED` enum and misinterpreting terminal states.
 
-### 4.1. Các trạng thái của approval
+### 4.1. Approval states
 
-| Trạng thái | Ý nghĩa | Có cho phép thực thi không? |
+| State | Meaning | Permits execution? |
 |---|---|---|
-| `PENDING` | Đang chờ actor có quyền quyết định | **Không** |
-| `APPROVED` | Quyết định chấp thuận hợp lệ đã được ghi | **Chưa đủ**; còn phải revalidate |
-| `DENIED` | Actor có quyền đã từ chối yêu cầu | **Không** |
-| `REVOKED` | Approval bị thu hồi/vô hiệu do thay đổi quyền hoặc chính sách | **Không** |
-| `EXPIRED` | Hết thời hạn quyết định hoặc sử dụng theo policy | **Không** |
+| `PENDING` | Awaiting decision from an authorized actor | **No** |
+| `APPROVED` | Valid approval decision recorded | **Not enough alone**; must still revalidate |
+| `DENIED` | Authorized actor rejected the request | **No** |
+| `REVOKED` | Approval invalidated due to permission or policy change | **No** |
+| `EXPIRED` | Decision or execution window expired per policy | **No** |
 
-**Phê duyệt** là một **dữ kiện lịch sử có điều kiện**, không phải bearer token cho phép hành động mãi mãi.
+**Approval** is a **conditional historical fact**, not a bearer token authorizing the action forever.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PENDING: Tạo yêu cầu
-    PENDING --> APPROVED: Approver hợp lệ đồng ý
-    PENDING --> DENIED: Approver từ chối
-    PENDING --> REVOKED: Quyền hoặc policy thay đổi
-    PENDING --> EXPIRED: Quá hạn
-    APPROVED --> REVOKED: Điều kiện/ủy quyền đổi
-    APPROVED --> EXPIRED: Approval hết hiệu lực
+    [*] --> PENDING: Create request
+    PENDING --> APPROVED: Valid approver agrees
+    PENDING --> DENIED: Approver declines
+    PENDING --> REVOKED: Permission or policy changed
+    PENDING --> EXPIRED: Timed out
+    APPROVED --> REVOKED: Conditions/delegation changed
+    APPROVED --> EXPIRED: Approval expired
     DENIED --> [*]
     REVOKED --> [*]
     EXPIRED --> [*]
-    APPROVED --> [*]: Quyết định được dùng theo policy
+    APPROVED --> [*]: Decision consumed per policy
 ```
 
-Sơ đồ mô tả **logic quyết định**. Dấu kết thúc sau APPROVED không có nghĩa công cụ chắc chắn đã chạy; kết quả thực thi được lưu **ở trục riêng**.
+This diagram describes **decision logic**. A terminal arrow after `APPROVED` does not guarantee the tool actually ran; execution outcome lives on a **separate axis**.
 
-### 4.2. Trạng thái thực thi
+### 4.2. Execution states
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| `NOT_STARTED` | Chưa claim quyền thực thi hành động |
-| `CLAIMED` | Một executor đã nhận hành động theo cơ chế atomic |
-| `SUCCEEDED` | Backend xác nhận side effect thành công |
-| `FAILED` | Backend xác nhận thất bại cuối cùng theo hợp đồng |
-| `UNKNOWN` | Timeout/mất kết nối; **chưa rõ** side effect đã diễn ra chưa |
+| `NOT_STARTED` | Execution has not yet been claimed |
+| `CLAIMED` | An executor atomically claimed the action |
+| `SUCCEEDED` | Backend confirmed the side effect succeeded |
+| `FAILED` | Backend confirmed terminal failure per contract |
+| `UNKNOWN` | Timeout/disconnection; **unclear** whether side effect occurred |
 
-Có thể bổ sung `COMPENSATING`, `COMPENSATED` hoặc `MANUAL_REVIEW` nếu business có rollback/đối soát, nhưng **không giả định hủy Task/RPC tự hoàn tác side effect**.
+You may add `COMPENSATING`, `COMPENSATED`, or `MANUAL_REVIEW` if your business supports rollback or reconciliation, yet **never assume canceling a Task/RPC automatically rolls back side effects**.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 stateDiagram-v2
     [*] --> NOT_STARTED
     NOT_STARTED --> CLAIMED: Atomic claim + preflight PASS
-    CLAIMED --> SUCCEEDED: Backend xác nhận thành công
-    CLAIMED --> FAILED: Backend xác nhận thất bại
-    CLAIMED --> UNKNOWN: Timeout / mất kết quả
-    UNKNOWN --> SUCCEEDED: Đối soát thấy đã hoàn thành
-    UNKNOWN --> FAILED: Đối soát xác nhận không thực hiện
+    CLAIMED --> SUCCEEDED: Backend confirms success
+    CLAIMED --> FAILED: Backend confirms failure
+    CLAIMED --> UNKNOWN: Timeout / lost result
+    UNKNOWN --> SUCCEEDED: Reconciliation confirms completed
+    UNKNOWN --> FAILED: Reconciliation confirms not executed
     SUCCEEDED --> [*]
     FAILED --> [*]
 ```
 
-**Một approval có thể vẫn mang trạng thái `APPROVED` trong audit sau khi hành động `SUCCEEDED`**, hoặc chuyển sang `CONSUMED` nếu hệ thống có trục sử dụng riêng. Không nên ghi đè `APPROVED` thành `SUCCEEDED` rồi đánh mất bằng chứng quyết định của người phê duyệt.
+**An approval may remain `APPROVED` in audit logs after the action reaches `SUCCEEDED`**, or move to `CONSUMED` if the system maintains a separate consumption axis. Never overwrite `APPROVED` with `SUCCEEDED` and erase evidence of the approver's decision.
 
-### 4.3. Các chuyển trạng thái bị cấm
+### 4.3. Forbidden state transitions
 
-- `DENIED → APPROVED` bằng cách sửa status cũ: **cấm**; tạo yêu cầu mới nếu có lý do hợp lệ.
-- `REVOKED → APPROVED` mà không phê duyệt lại: **cấm**.
-- `EXPIRED → APPROVED` bằng cách đổi timestamp: **cấm**.
-- `PENDING → CLAIMED` ở trục execution: **cấm** nếu policy đòi approval.
-- `APPROVED → SUCCEEDED` chỉ vì `tools/call` trả `HTTP 200`: **cấm**; phải xác minh backend.
-- `UNKNOWN → NOT_STARTED` để retry vô hạn: **cấm**; đối soát và idempotency trước.
+- `DENIED → APPROVED` by mutating the old status: **forbidden**; open a new request if justified.
+- `REVOKED → APPROVED` without re-approval: **forbidden**.
+- `EXPIRED → APPROVED` by extending timestamps: **forbidden**.
+- `PENDING → CLAIMED` on the execution axis: **forbidden** whenever policy requires approval.
+- `APPROVED → SUCCEEDED` merely because `tools/call` returned `HTTP 200`: **forbidden**; must verify backend.
+- `UNKNOWN → NOT_STARTED` for infinite retries: **forbidden**; reconcile and enforce idempotency first.
 
-## 5. Quyền thay đổi tạo ra những tình huống nào?
+## 5. What scenarios arise when permissions change?
 
-Các chính sách có thể thay đổi **sau khi** một đề xuất được tạo:
+Policies can change **after** a proposal is created:
 
-1. Người yêu cầu bị tắt tài khoản hoặc mất scope `orders.cancel`.
-2. Người phê duyệt mất vai trò `finance_approver` hoặc quyền quyết định trên tenant đó.
-3. Người yêu cầu chuyển sang tenant khác; bản ghi vẫn thuộc tenant cũ.
-4. Chính sách tăng ngưỡng giá trị cần hai cấp duyệt.
-5. Đơn hàng đã giao, đã hoàn tiền hoặc bị khóa; không còn hủy được.
-6. Rule tách nhiệm vụ (**separation of duties**) thay đổi: người yêu cầu không thể tự duyệt.
-7. Một approval bị thu hồi thủ công do phát hiện rủi ro.
-8. Bản định nghĩa công cụ/schema hoặc downstream server được thay thế.
-9. OAuth token hết hạn, nhưng một số quyền nội bộ vẫn còn hoặc đã thay đổi.
-10. Cơ sở dữ liệu thay đổi giữa lúc check và lúc commit.
+1. The requester's account is disabled or loses `orders.cancel`.
+2. The approver loses `finance_approver` or decision rights on that tenant.
+3. The requester switches tenants while the record stays in the old tenant.
+4. Policy raises the threshold requiring two-level approval.
+5. The order ships, is refunded, or gets locked; it is no longer cancelable.
+6. **Separation of duties** rules change: the requester can no longer self-approve.
+7. An approval is manually revoked after risk detection.
+8. Tool definitions/schemas or downstream servers are swapped.
+9. The OAuth token expires while internal permissions remain or shift.
+10. Database state changes between check and commit.
 
-Để giải quyết, cần **quy tắc theo từng mốc**:
+To handle these, enforce **checkpoint rules**:
 
-| Thời điểm | Kiểm tra bắt buộc | Nếu quyền/điều kiện đổi |
+| Checkpoint | Mandatory check | If permissions/conditions change |
 |---|---|---|
-| Tạo đề xuất | AuthN, quyền đề xuất, target hợp lệ | Từ chối ngay, không tạo `PENDING` hợp lệ |
-| Hiển thị UI | Quyền xem request, chỉ tiết lộ dữ liệu cần | Không hiển thị cho actor không được phép |
-| Chấp thuận | AuthN approver, quyền duyệt hiện tại, SoD, policy revision, expiry | Từ chối quyết định và chuyển `REVOKED`/`EXPIRED` theo policy |
-| Từ chối | Quyền quyết định hiện tại và trạng thái `PENDING` | Nếu không có quyền, không giả mạo `DENIED` của actor |
-| Claim thực thi | Approval còn hiệu lực, permission hiện tại, target, digest, policy | **Fail closed**, vô hiệu hóa approval |
-| Gọi downstream | Xác thực, audience, quyền trên object, điều kiện nghiệp vụ | Không gửi side effect nếu điều kiện không đạt |
-| Sau timeout | Đối soát outcome bằng idempotency/reference | `UNKNOWN` cho đến khi có bằng chứng |
-| Sau revoke khi đang chạy | Có thể cancel/compensate theo business contract | Không tự tuyên bố thao tác được rollback |
+| Create proposal | AuthN, proposal permission, valid target | Reject immediately; do not create valid `PENDING` |
+| Render UI | Permission to view request; disclose only needed data | Hide from unauthorized actors |
+| Approve | Approver AuthN, current approval permission, SoD, policy revision, expiry | Reject decision and transition to `REVOKED`/`EXPIRED` per policy |
+| Deny | Current decision permission and `PENDING` state | If unauthorized, never record a spoofed `DENIED` by that actor |
+| Claim execution | Active approval, current permissions, target, digest, policy | **Fail closed**, invalidate approval |
+| Call downstream | Auth, audience, object permissions, business preconditions | Do not emit side effects if conditions fail |
+| After timeout | Reconcile outcome via idempotency/reference | `UNKNOWN` until evidence arrives |
+| After revoke mid-flight | Attempt cancel/compensation per business contract | Never claim automatic rollback |
 
-**Không phải mọi quyền thay đổi đều cần giữ nguyên trạng thái approval.** Nếu policy có ràng buộc phiên bản quyền, hệ thống có thể chuyển `PENDING` hoặc `APPROVED` sang `REVOKED` để buộc đề xuất mới. Quy tắc phải được ghi rõ, không tự quyết theo trường `approved=true`.
+**Not every permission change preserves approval state.** If policy binds to a permission revision, the system may transition `PENDING` or `APPROVED` to `REVOKED` to force a fresh proposal. Rules must be explicit—never decide based on an `approved=true` flag.
 
-## 6. Ràng buộc phê duyệt với đúng hành động
+## 6. Binding approval to the exact action
 
-Một approval hợp lệ phải trả lời chính xác **ai**, **được làm gì**, **trên tài nguyên nào**, **với tham số nào**, **trong bao lâu** và **theo policy nào**.
+A valid approval must specify **who**, **what action**, **on which resource**, **with which parameters**, **for how long**, and **under which policy**.
 
 ### 6.1. Approval request record
 
-Ví dụ cấu trúc dữ liệu ứng dụng:
+Illustrative application data structure:
 
 ```java
 package example.approval;
@@ -234,22 +234,22 @@ public record ApprovalRequestData(
 ) {}
 ```
 
-**Những trường cần hiểu đúng:**
+**Fields to get right:**
 
-- `requesterSubject`: lấy từ identity đã được xác minh, **không phải `userId` do model tạo**.
-- `tenantId`: tenant đã được xác thực/ủy quyền, không tin hint tự khai.
-- `mcpServerKey`: connection/server định danh bởi cấu hình và transport tin cậy; không chỉ `serverInfo.name`.
-- `toolName`: tên công cụ gốc hoặc định danh hành động chuẩn do backend quản lý; nếu host dùng prefix, lưu cả **định danh nguồn** để không lẫn alias.
-- `targetId`: đối tượng bị tác động, ví dụ `DH-1001`.
-- `actionDigest`: fingerprint nội dung hành động đã chuẩn hóa, phát hiện arguments bị thay.
-- `policyRevision`: phiên bản chính sách lúc tạo; dùng để kiểm tra invalidation, **không thay kiểm quyền hiện tại**.
-- `expiresAt`: hạn tồn tại và/hoặc hạn được phép thực thi, định nghĩa rõ với timezone/UTC.
+- `requesterSubject`: taken from verified identity, **not model-generated `userId`**.
+- `tenantId`: authenticated/authorized tenant, never trusting self-declared hints.
+- `mcpServerKey`: connection/server identified by trusted configuration and transport; not solely `serverInfo.name`.
+- `toolName`: original tool name or canonical backend action ID; if host prefixes names, also store **source identity** to prevent alias confusion.
+- `targetId`: target object, e.g., `DH-1001`.
+- `actionDigest`: fingerprint of canonicalized action content, detecting altered arguments.
+- `policyRevision`: policy version at creation; used to detect invalidation, **not a substitute for current permission checks**.
+- `expiresAt`: lifetime and/or execution deadline, explicitly anchored to timezone/UTC.
 
-`requestId` **không phải credential**, dù UUID khó đoán. Server phải kiểm quyền với request ID và chủ thể hiện tại ở mọi thao tác đọc/duyệt/thực thi.
+`requestId` **is not a credential**, even though UUIDs are hard to guess. The server must check permissions on the request ID and current subject on every read, decision, and execution call.
 
-### 6.2. Action digest: chỉ duyệt đúng payload
+### 6.2. Action digest: approve only the exact payload
 
-Giả sử người phê duyệt chấp thuận:
+Suppose the approver consents to:
 
 ```json
 {
@@ -263,28 +263,28 @@ Giả sử người phê duyệt chấp thuận:
 }
 ```
 
-Sau đó model hoặc client đổi `orderId` thành `DH-9009` hoặc `refundAmount` từ 0 thành 5000000. Một `approvalId` cũ **không được cho phép** payload mới.
+Later, the model or client changes `orderId` to `DH-9009` or `refundAmount` from `0` to `5000000`. The old `approvalId` **must not authorize** the modified payload.
 
-Thiết kế:
-1. Chuẩn hóa đối số thành **biểu diễn ổn định** được cả hệ thống thống nhất.
-2. Chốt action kind, MCP server identity, tool version/contract và tenant đã được xác minh.
-3. Tính `SHA-256` hoặc HMAC trên **canonical representation** (hoặc lưu payload bất biến, tham chiếu được kiểm soát).
-4. Khi thực thi, lấy payload đã được lưu/phê duyệt, không tin payload mới do model gửi.
-5. Nếu bất kỳ trường có ý nghĩa nghiệp vụ đổi, tạo **đề xuất mới** và phê duyệt lại.
+Design:
+1. Normalize arguments into a **stable canonical representation** agreed across the system.
+2. Lock action kind, MCP server identity, tool version/contract, and verified tenant.
+3. Compute `SHA-256` or HMAC over the **canonical representation** (or store an immutable payload with controlled references).
+4. At execution time, execute the stored/approved payload—never trust a fresh payload sent by the model.
+5. If any business-meaningful field changes, create a **new proposal** and re-approve.
 
-**Không dùng tùy tiện `Map.toString()` để tính digest.** Thứ tự map, cách biểu diễn số, null, unicode và nested objects có thể khác nhau. Với JSON cần canonicalization nhất quán (ví dụ quy tắc dựa trên RFC 8785 khi phù hợp), hoặc hash trên **bytes payload đã chuẩn hóa lưu bất biến**. Digest không thay cho signature/authentication nếu attacker có quyền chỉnh cả DB.
+**Never casually use `Map.toString()` to compute digests.** Map ordering, number formatting, nulls, unicode, and nested objects vary. Use consistent JSON canonicalization (such as RFC 8785–based rules where appropriate), or hash **immutably persisted canonical payload bytes**. Digests do not substitute for signatures/authentication if an attacker can tamper with the database directly.
 
-### 6.3. Không chuyển phê duyệt giữa các tools
+### 6.3. Never transfer approvals across tools
 
-Approval cho `cancel_order` không được dùng cho `refund_payment`, dù hai công cụ cùng nhận `orderId`. Approval cho server `orders-mcp` không tự áp dụng cho server `external-orders-mcp` chỉ vì cùng tool name. Alias mà `ChatClient` hiển thị có thể thay đổi; cần ràng buộc **connection identity + original tool identity + contract version**.
+An approval for `cancel_order` cannot authorize `refund_payment`, even though both take `orderId`. An approval for `orders-mcp` does not automatically apply to `external-orders-mcp` just because both expose the same tool name. Aliases displayed by `ChatClient` can change; bind to **connection identity + original tool identity + contract version**.
 
-### 6.4. Giới hạn thời gian và khả năng dùng lại
+### 6.4. Time bounds and single-use limits
 
-Một số hành động chỉ nên dùng approval **một lần**. Lưu execution claim/idempotency key, không cho hai executors cùng thực thi. Hạn `expiresAt` ngắn hơn cho thao tác nguy hiểm; không kéo dài tự động khi bị mất kết nối. Nếu approval hết hạn, phải tạo yêu cầu mới theo policy thay vì đổi timestamp trong record cũ.
+Sensitive actions should permit **single-use** approvals only. Persist an execution claim/idempotency key so two executors cannot both run. Keep `expiresAt` short for high-risk actions; never auto-extend on connection drops. Once an approval expires, require a new request per policy rather than mutating timestamps on the old record.
 
-## 7. Thiết kế hai trục trạng thái trong Java
+## 7. Designing the two state axes in Java
 
-### 7.1. Enum trạng thái
+### 7.1. State enums
 
 ```java
 package example.approval;
@@ -310,9 +310,9 @@ public enum ExecutionState {
 }
 ```
 
-Không gộp `APPROVED` và `SUCCEEDED` vào cùng enum. Việc một quyết định được lưu ở trạng thái `APPROVED` sau khi hành động đã xong có giá trị audit; trạng thái execution cho biết có side effect thật hay không.
+Do not merge `APPROVED` and `SUCCEEDED` into one enum. Retaining `APPROVED` after completion preserves audit evidence of the decision; execution state records whether real side effects occurred.
 
-### 7.2. Snapshot có version
+### 7.2. Versioned snapshot
 
 ```java
 package example.approval;
@@ -331,12 +331,12 @@ public record ApprovalSnapshot(
 ) {}
 ```
 
-`rowVersion` dùng cho optimistic concurrency. `policyRevision` là **phiên bản của rule nghiệp vụ**. Hai giá trị này khác nhau:
+`rowVersion` supports optimistic concurrency. `policyRevision` is the **version of business rules**. They differ:
 
-- `rowVersion` thay đổi khi record approval bị ghi.
-- `policyRevision` thay đổi khi chính sách quyết định quyền/approval thay đổi.
+- `rowVersion` increments whenever the approval row is updated.
+- `policyRevision` increments whenever permission/approval policy rules change.
 
-### 7.3. Chuyển trạng thái hợp lệ
+### 7.3. Valid state transitions
 
 ```java
 package example.approval;
@@ -364,100 +364,100 @@ public final class ApprovalTransitions {
 }
 ```
 
-Đây là **điều kiện logic tối thiểu** để kiểm thử đơn vị, **chưa bao gồm xác thực, thời hạn, chính sách, payload digest và giao dịch atomic**. Không sử dụng riêng `canRequestExecution` để bảo vệ công cụ production.
+These are **minimal logical guards** for unit testing; **they do not cover authentication, expiration, policies, payload digests, or atomic transactions**. Never rely on `canRequestExecution` alone to protect production tools.
 
-## 8. Kiểm tra quyền nhiều thời điểm
+## 8. Multi-checkpoint permission checks
 
-Một thiết kế phòng TOCTOU cần kiểm quyền **tại thời điểm sử dụng thực tế**. Nhưng đây không phải lời hứa có thể tạo một transaction bao trùm hệ thống OAuth, policy engine, database và remote MCP Server.
+A TOCTOU-resistant design verifies permissions **at actual time of use**. However, this is not a claim that a single distributed transaction spans OAuth, policy engine, database, and remote MCP Server.
 
-### 8.1. Ba cổng kiểm soát
+### 8.1. Three control gates
 
-**Gate A — tạo đề xuất**
+**Gate A — proposal creation**
 
-- Xác thực principal.
-- Kiểm quyền **được đề xuất** hành động.
-- Kiểm input schema, domain validation và đối tượng hiện có.
-- Tính action fingerprint và snapshot policy.
-- Lưu `PENDING` trong cơ sở dữ liệu tin cậy.
+- Authenticate principal.
+- Check permission **to propose** the action.
+- Validate input schema, domain constraints, and existing target object.
+- Compute action fingerprint and snapshot policy.
+- Persist `PENDING` in a trusted database.
 
-**Gate B — quyết định**
+**Gate B — decision**
 
-- Xác thực approver qua kênh UI/API tin cậy.
-- Kiểm quyền phê duyệt **hiện tại** theo tenant, action, threshold.
-- Kiểm người phê duyệt khác người yêu cầu nếu chính sách **four-eyes** yêu cầu.
-- Kiểm record còn `PENDING`, chưa hết hạn.
-- Kiểm policy revision, target state và nội dung đề xuất còn hợp lệ.
-- Dùng conditional update để chỉ một quyết định thắng.
+- Authenticate approver over a trusted UI/API channel.
+- Check **current** approval authority by tenant, action, and threshold.
+- Check approver differs from requester when **four-eyes** policy requires it.
+- Verify record is still `PENDING` and unexpired.
+- Verify policy revision, target state, and proposal content remain valid.
+- Use a conditional update so at most one decision wins.
 
-**Gate C — thực thi**
+**Gate C — execution**
 
-- Đọc approval và payload **đã lưu**, không lấy arguments thay thế từ model.
-- Kiểm `APPROVED`, chưa hết hạn, chưa claim.
-- Kiểm lại quyền của requester và điều kiện của approver **theo policy hiện tại**.
-- Kiểm lại object ownership/tenant, trạng thái đơn, action digest và server/tool identity.
-- Claim công việc atomically.
-- Gọi backend với identity phù hợp và idempotency key.
-- Đối soát kết quả thực, ghi `SUCCEEDED`/`FAILED`/`UNKNOWN`.
+- Load the **persisted** approval and payload; ignore replacement arguments from the model.
+- Verify `APPROVED`, unexpired, and unclaimed.
+- Re-check requester permissions and approver conditions **under current policy**.
+- Re-check object ownership/tenant, order state, action digest, and server/tool identity.
+- Claim the work atomically.
+- Call the backend with appropriate identity and idempotency key.
+- Reconcile actual outcome and record `SUCCEEDED`/`FAILED`/`UNKNOWN`.
 
 ```mermaid
 flowchart TD
-    U[Tool proposal] --> A{Requester còn quyền?}
-    A -- Không --> R1[REJECT proposal]
-    A -- Có --> P[PENDING]
-    P --> D{Approver đủ quyền và còn hạn?}
-    D -- Từ chối --> NO[DENIED]
-    D -- Mất quyền/đổi policy --> RV[REVOKED]
-    D -- Hết hạn --> EX[EXPIRED]
-    D -- Chấp thuận --> OK[APPROVED]
-    OK --> E{Recheck quyền + target + digest}
+    U[Tool proposal] --> A{Requester still authorized?}
+    A -- No --> R1[REJECT proposal]
+    A -- Yes --> P[PENDING]
+    P --> D{Approver authorized & unexpired?}
+    D -- Declines --> NO[DENIED]
+    D -- Lost rights/policy changed --> RV[REVOKED]
+    D -- Timed out --> EX[EXPIRED]
+    D -- Approves --> OK[APPROVED]
+    OK --> E{Recheck rights + target + digest}
     E -- Fail --> RV
     E -- Pass --> C[Atomic claim]
     C --> B[Backend idempotent action]
     B --> S[SUCCEEDED / FAILED / UNKNOWN]
 ```
 
-### 8.2. Recheck requester và approver
+### 8.2. Re-checking requester and approver
 
-Chính sách tùy nghiệp vụ:
-- Người yêu cầu có thể phải còn quyền đến thời điểm thực thi.
-- Approver có thể phải còn vai trò cho đến lúc thực thi.
-- Nếu rule thay đổi, approval trước đó có thể bị vô hiệu, cần phê duyệt lại.
-- Với phê duyệt **hai cấp**, đủ hai chữ ký quyết định có thẩm quyền và đúng thứ tự hay không phải được kiểm tra bằng workflow riêng.
+Depending on domain policy:
+- The requester may still need permission at execution time.
+- The approver may still need their role at execution time.
+- If rules changed, prior approvals may be invalidated and require re-approval.
+- For **two-tier** approvals, verify two distinct authorized signatures in the right order through a dedicated workflow.
 
-Không giả định “từng có quyền” đồng nghĩa “đang có quyền”. Nếu rule yêu cầu duy trì quyền của cả hai, **thu hồi quyền của một bên** khiến approval không còn dùng được.
+Never assume “previously authorized” means “currently authorized.” Whenever policy requires both parties to retain rights, **revoking either party's permissions** invalidates the approval.
 
-### 8.3. Policy revision là tín hiệu, không phải quyết định cuối
+### 8.3. Policy revision is a signal, not the final verdict
 
-`policyRevision` hữu ích để phát hiện rule đổi, nhưng:
-- Một entitlement cá nhân có thể đổi mà policy revision chung không tăng.
-- Tenant ownership có thể đổi độc lập với revision.
-- Một external policy engine có thể có cache gây trễ.
+`policyRevision` helps detect rule changes, yet:
+- Individual entitlements can change without bumping the global policy revision.
+- Tenant ownership can change independently of policy revision.
+- External policy engines may introduce cache lag.
 
-Vì thế **kiểm tra revision + re-evaluate authorization** tại gate thực thi. Nếu hệ thống không lấy được trạng thái quyền đáng tin, **fail closed** thay vì mặc định kết quả cache cũ là hợp lệ.
+Therefore, **check revision AND re-evaluate authorization** at the execution gate. If reliable permission state cannot be retrieved, **fail closed** rather than trusting stale cache entries.
 
-## 9. Phê duyệt và từ chối phải được thực hiện qua kênh tin cậy
+## 9. Approvals and denials must flow through trusted channels
 
-### 9.1. UI cho người phê duyệt
+### 9.1. Approver UI
 
-Một màn hình approval nên hiển thị tối thiểu:
+An approval screen should display at minimum:
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
-| Hành động | Hủy đơn hàng |
-| Đối tượng | `DH-1001` |
-| Người đề nghị | Danh tính đã xác thực, có quyền xem |
-| Người có quyền duyệt | Nhóm được phân công theo policy |
-| Tác động | Hủy đơn, không hoàn tiền tự động |
-| Lý do | Người mua yêu cầu |
-| Server/connection | `orders-mcp` đã được xác minh |
-| Thời hạn | Ngày/giờ theo múi giờ rõ ràng |
-| Điều kiện | Đơn chưa giao và chưa bị khóa |
-| Nút | **Chấp thuận** / **Từ chối** |
-| Cảnh báo | Quyền và trạng thái sẽ được kiểm tra lại trước thực thi |
+| Action | Cancel order |
+| Target | `DH-1001` |
+| Requester | Verified identity, permitted to view |
+| Eligible approver | Policy-designated group |
+| Impact | Cancels order; no automatic refund |
+| Reason | Buyer requested |
+| Server/connection | Verified `orders-mcp` |
+| Deadline | Date/time with explicit timezone |
+| Conditions | Order unshipped and unlocked |
+| Buttons | **Approve** / **Deny** |
+| Notice | Permissions and state will be re-checked before execution |
 
-Đừng chỉ hiện “Bạn có đồng ý không?” mà giấu **hành động và tài nguyên**. Người duyệt không thể đưa ra quyết định có ý nghĩa nếu không nhìn thấy chi tiết, đặc biệt với hủy hàng loạt, chuyển tiền hoặc xóa dữ liệu.
+Never show just “Do you agree?” while hiding the **action and resource**. Approvers cannot make meaningful decisions without seeing concrete details, especially for bulk cancellations, fund transfers, or deletions.
 
-### 9.2. REST endpoint quyết định (minh họa)
+### 9.2. Decision REST endpoint (illustrative)
 
 ```java
 package example.approval;
@@ -493,11 +493,11 @@ public class ApprovalDecisionController {
 }
 ```
 
-`ApprovalDecisionService`, `ApprovalView` và `DecisionRequest` là **kiểu ứng dụng tự xây**, không có sẵn trong Spring AI. `@PreAuthorize("isAuthenticated()")` chỉ là **cổng authentication tối thiểu**: service **bắt buộc** xác minh quyền approver theo request, tenant, action, SoD, expiry và policy. Không xem một user đăng nhập bất kỳ là được phép duyệt.
+`ApprovalDecisionService`, `ApprovalView`, and `DecisionRequest` are **application-built types**, not included in Spring AI. `@PreAuthorize("isAuthenticated()")` is only the **minimum authentication gate**: the service **must** verify approver permissions against the request, tenant, action, SoD, expiry, and policy. Never treat just any logged-in user as allowed to approve.
 
-Với giao diện web dùng cookie, phải có **CSRF protection** tương ứng. Với bearer-only API, cần scope/audience và cơ chế chống replay. Mọi quyết định phải có audit và cơ chế giới hạn tần suất.
+For cookie-based web UIs, enforce matching **CSRF protection**. For bearer-only APIs, enforce scopes/audience and anti-replay. Audit and rate-limit every decision.
 
-### 9.3. Định nghĩa input nhỏ
+### 9.3. Minimal input contract
 
 ```java
 package example.approval;
@@ -516,28 +516,28 @@ public record DecisionRequest(
 ) {}
 ```
 
-Chỉ cho phép hai lựa chọn có định nghĩa. Không nhận `"newStatus":"APPROVED"` tự do rồi cập nhật database. Endpoint nên từ chối các status nội bộ như `REVOKED`, `EXPIRED` hoặc `SUCCEEDED` do client tự gửi.
+Allow only these two explicit choices. Never accept arbitrary `"newStatus":"APPROVED"` and persist it straight to the database. Reject internal statuses like `REVOKED`, `EXPIRED`, or `SUCCEEDED` sent by clients.
 
-### 9.4. MCP elicitation khác với approval authorization
+### 9.4. MCP elicitation differs from approval authorization
 
-Trong các phiên bản có **MCP elicitation**, server có thể yêu cầu client/người dùng cung cấp thông tin hoặc xác nhận. Điều đó **không tự tạo một approval record có tính ràng buộc bảo mật**.
+In versions supporting **MCP elicitation**, a server can ask the client/user for information or confirmation. That **does not automatically create a security-bound approval record**.
 
-Nếu dùng elicitation làm giao diện:
-- Phải xác thực actor thật sự đã trả lời.
-- Hiển thị chính xác tác động và quyền.
-- Không để model tự giả làm approver.
-- Lưu quyết định có policy version, TTL và audit.
-- Recheck authorization tại backend trước side effect.
+If using elicitation as UI:
+- Authenticate the real actor who responded.
+- Display exact impact and permissions.
+- Never let the model impersonate the approver.
+- Persist decisions with policy version, TTL, and auditing.
+- Re-check authorization on the backend before side effects.
 
-Một thông điệp `"accepted"` trong phản hồi elicitation không thay cho quyết định của policy service trừ khi hệ thống đã thiết kế và chứng minh được đường tin cậy đó.
+An `"accepted"` message in an elicitation reply does not substitute for a policy service decision unless your system explicitly designed and verified that trust path.
 
-## 10. Ghi quyết định bằng giao dịch và optimistic concurrency
+## 10. Recording decisions with transactions and optimistic concurrency
 
-Có thể có **hai người phê duyệt** mở cùng một yêu cầu: A nhấn chấp thuận còn B nhấn từ chối gần như đồng thời. Chỉ một quyết định được phép thắng.
+**Two approvers** may open the same request: A clicks approve while B clicks deny nearly simultaneously. At most one decision may win.
 
 ### 10.1. Conditional update
 
-Một cách thiết kế là dùng câu lệnh kiểu:
+One design uses a conditional statement like:
 
 ```sql
 UPDATE approval_requests
@@ -551,30 +551,30 @@ WHERE request_id = :request_id
   AND expires_at > :now;
 ```
 
-Đây là **SQL minh họa**; cần bảo đảm tên bảng/cột, transaction và cú pháp tương thích database thực. `:verified_approver` phải lấy từ principal được xác thực, không từ request body.
+This is **illustrative SQL**; ensure table/column names, transactions, and syntax match your real database. `:verified_approver` must come from the authenticated principal, never the request body.
 
-Nếu kết quả update bằng **0 hàng**:
-- Một actor khác đã quyết định.
-- Yêu cầu đã hết hạn.
-- Policy/revision thay đổi và service đã vô hiệu hóa.
-- Row version khác hoặc request không tồn tại.
+If the update affects **0 rows**:
+- Another actor already decided.
+- The request expired.
+- Policy/revision changed and the service invalidated it.
+- Row version differed or the request does not exist.
 
-Không tự retry bằng cách ghi đè quyết định trước. Trả `409 Conflict` hoặc kết quả phù hợp sau khi đọc trạng thái mới, và không tiết lộ record thuộc tenant khác.
+Never blindly retry by overwriting the prior decision. Return `409 Conflict` or the appropriate state after re-reading, without disclosing records from other tenants.
 
-### 10.2. Trình tự giao dịch đúng
+### 10.2. Proper transaction sequence
 
-1. Bắt đầu transaction, đọc record với version hoặc lock thích hợp.
-2. Kiểm người quyết định, quyền và điều kiện theo policy.
-3. Xác minh `PENDING` và thời hạn.
-4. Commit chuyển trạng thái một cách conditional.
-5. Ghi sự kiện audit/outbox **cùng giao dịch** khi phù hợp.
-6. Sau commit mới cho worker thực thi nếu trạng thái `APPROVED`.
+1. Begin transaction and load record with version or appropriate lock.
+2. Verify decision maker, permissions, and policy conditions.
+3. Verify `PENDING` state and expiration.
+4. Commit state transition conditionally.
+5. Write audit/outbox event **in the same transaction** where appropriate.
+6. Only after commit should a worker execute if `APPROVED`.
 
-**Đừng gọi trực tiếp downstream side effect trong transaction kéo dài qua HTTP** nếu có thể tránh: lock DB lâu, timeout và trạng thái không rõ ràng. Sử dụng transactional outbox/job executor có idempotency, và recheck tại executor.
+**Avoid calling downstream side effects directly inside long HTTP-spanning DB transactions** whenever possible: long DB locks, timeouts, and ambiguous state ensue. Use a transactional outbox or idempotent job executor, and re-check in the executor.
 
-### 10.3. Audit trail nên append-only
+### 10.3. Audit trails should be append-only
 
-Một bảng sự kiện có thể chứa:
+An event table row might look like:
 
 ```json
 {
@@ -589,81 +589,81 @@ Một bảng sự kiện có thể chứa:
 }
 ```
 
-Đây là **schema audit của ứng dụng**, không phải MCP protocol event. Tránh lưu token, raw prompt, dữ liệu khách hàng vượt nhu cầu audit hoặc nội dung tool arguments nhạy cảm. Các bản ghi quan trọng nên có cơ chế chống sửa/xóa tùy chính sách tuân thủ.
+This is an **application audit schema**, not an MCP protocol event. Avoid storing tokens, raw prompts, customer data beyond audit needs, or sensitive tool arguments. Critical records should have tamper-resistance/append-only protections per compliance policy.
 
-## 11. Xử lý thay đổi quyền khi đang PENDING
+## 11. Handling permission changes while `PENDING`
 
-Giả sử yêu cầu đang `PENDING` và người duyệt bị thu hồi quyền.
+Suppose a request is `PENDING` and the approver's permissions are revoked.
 
-### 11.1. Nếu người duyệt nhấn Approve sau khi mất quyền
+### 11.1. If the approver clicks Approve after losing permission
 
-Service phải **từ chối thao tác duyệt**. Có hai trường hợp cần tách:
+The service must **reject the approval attempt**. Distinguish two cases:
 
-- **Approver không còn quyền**, nhưng yêu cầu có thể giao cho người khác: giữ `PENDING` và chuyển lại hàng đợi phù hợp, nếu policy cho phép.
-- **Chính sách/đối tượng khiến approval không còn hợp lệ**: chuyển `REVOKED` hoặc `EXPIRED` và yêu cầu tạo đề xuất mới.
+- **Approver lost rights**, yet the request can be routed to someone else: keep `PENDING` and reassign to the right queue if policy allows.
+- **Policy/object renders the proposal invalid**: transition to `REVOKED` or `EXPIRED` and require a new proposal.
 
-Không chuyển `DENIED` thay approver nếu thực tế họ **không có quyền ghi một quyết định từ chối hợp lệ**. Lỗi quyền và quyết định từ chối là **hai sự kiện khác nhau**.
+Never record `DENIED` on behalf of an approver who actually **lacks permission to record a valid denial**. Authorization failure and business denial are **two distinct events**.
 
-### 11.2. Nếu requester mất quyền
+### 11.2. If the requester loses permission
 
-Nếu chính sách đòi requester còn quyền tại thời điểm quyết định hoặc thực thi, hệ thống có thể tự động **REVOKED** yêu cầu đang chờ. Nếu workflow còn khả năng chuyển cho một requester khác, phải có quy trình chuyển giao xác thực riêng, **không sửa trực tiếp requesterSubject** để giữ nguyên approval cũ.
+If policy requires the requester to remain authorized at decision or execution time, the system may automatically mark pending requests **`REVOKED`**. If workflows allow reassigning to another requester, require an authenticated transfer process—**never directly edit `requesterSubject`** to preserve an old approval.
 
-### 11.3. Nếu policy thay đổi
+### 11.3. If policy changes
 
-Khi rule tăng từ một sang hai cấp duyệt:
-- Không coi một phê duyệt cũ đáp ứng rule mới.
-- Có thể REVOKED và yêu cầu phê duyệt lại, hoặc mô hình hóa workflow bổ sung theo chính sách được phê duyệt.
-- Ghi policy revision trước/sau và lý do thay đổi.
-- Recompute eligibility bằng policy engine tin cậy.
+When rules tighten from single-tier to two-tier approval:
+- Never treat an older single approval as satisfying the new rule.
+- Either mark `REVOKED` and require re-approval, or route through additional approved workflow steps.
+- Record old/new policy revisions and change reason.
+- Recompute eligibility via the trusted policy engine.
 
-**Event-driven invalidation** hữu ích để xử lý sớm, nhưng không đủ. Event có thể chậm hoặc bị mất, nên **lần duyệt/thực thi vẫn phải recheck**.
+**Event-driven invalidation** helps catch changes early, yet is insufficient on its own. Events can arrive late or drop, so **every approval and claim attempt must still re-check policy directly**.
 
-## 12. Xử lý thay đổi quyền sau APPROVED, trước EXECUTION
+## 12. Handling permission changes after `APPROVED`, before `EXECUTION`
 
-Đây là tình huống TOCTOU quan trọng nhất.
+This is the most critical TOCTOU scenario.
 
 ```mermaid
 sequenceDiagram
-    actor Approver as Người phê duyệt
+    actor Approver as Approver
     participant Store as Approval Store
     participant IAM as IAM / Policy
     participant Worker as Executor
     participant Orders as Orders API
 
-    Approver->>Store: APPROVED lúc T1
-    IAM-->>Store: Event thu hồi quyền lúc T2
-    Worker->>Store: Claim lúc T3
+    Approver->>Store: APPROVED at T1
+    IAM-->>Store: Permission revocation event at T2
+    Worker->>Store: Claim at T3
     Worker->>IAM: Recheck requester + approver + policy
-    IAM-->>Worker: DENY vì quyền đã thay đổi
-    Worker->>Store: REVOKED / không claim thành công
-    Note over Worker,Orders: KHÔNG gửi lệnh hủy
+    IAM-->>Worker: DENY due to changed permissions
+    Worker->>Store: REVOKED / claim rejected
+    Note over Worker,Orders: Do NOT send cancel command
 ```
 
-Nếu quyền thay đổi **giữa recheck và gọi backend**, vẫn có race. Có thể giảm rủi ro bằng:
+If permissions change **between the re-check and the backend call**, a race window still exists. Minimize risk by:
 
-- Recheck ngay trước side effect, sử dụng **định danh object và version**.
-- Backend kiểm permission trên cùng tài nguyên tại thời điểm commit.
-- Dùng conditional update: `UPDATE orders ... WHERE status='CANCELLABLE' AND version=?`.
-- Authorization snapshot hoặc authorization decision token ngắn hạn **có chữ ký, audience đúng và ràng buộc action** nếu hệ thống hỗ trợ, nhưng phải cân nhắc revocation và thời gian sống.
-- Khóa/transaction trong một ranh giới cơ sở dữ liệu khi có thể.
-- Với nhiều dịch vụ, dùng saga/outbox và quyền được kiểm lại ở service thực thi.
+- Re-checking right before the side effect using **object ID and version**.
+- Having the backend verify permissions on that exact resource at commit time.
+- Using conditional updates: `UPDATE orders ... WHERE status='CANCELLABLE' AND version=?`.
+- Using short-lived signed authorization snapshots or decision tokens **with proper audience and action binding** if supported, carefully accounting for revocation and TTL.
+- Keeping locks/transactions within a single database boundary whenever feasible.
+- Across multiple services, using sagas/outboxes and re-enforcing permissions inside the executing service.
 
-**Không thể bảo đảm atomicity xuyên tất cả hệ thống phân tán chỉ bằng một check ở MCP Server.** Backend thực thi side effect là phòng tuyến cuối.
+**A single check in the MCP Server cannot guarantee atomicity across distributed systems.** The backend performing the side effect is the final line of defense.
 
-### 12.1. Nếu hành động đã CLAIMED thì quyền bị thu hồi
+### 12.1. If permissions are revoked after the action is already `CLAIMED`
 
-Phải phân biệt:
+Distinguish four situations:
 
-1. **Chưa gửi request downstream:** có thể dừng và ghi `REVOKED`/`FAILED` thích hợp.
-2. **Đang gửi/running:** cố cancel theo contract nếu được hỗ trợ; không hứa sẽ dừng.
-3. **Downstream đã commit:** ghi kết quả thực `SUCCEEDED` và xử lý compensation/reversal theo nghiệp vụ nếu được phép.
-4. **Mất response:** ghi `UNKNOWN`, dùng idempotency/reference để đối soát.
+1. **Downstream request not yet sent:** halt and record `REVOKED`/`FAILED` appropriately.
+2. **In flight / running:** attempt cancellation per contract if supported; never promise it stopped.
+3. **Downstream already committed:** record the real `SUCCEEDED` outcome and apply business compensation/reversal if allowed.
+4. **Lost response:** record `UNKNOWN` and reconcile using idempotency/reference.
 
-Việc đổi state approval không thể **quay ngược thời gian** và xóa một side effect đã commit. Audit cần lưu thứ tự sự kiện.
+Changing an approval state cannot **turn back time** and erase a committed side effect. Audits must preserve the true event sequence.
 
-## 13. Claim thực thi một lần và idempotency
+## 13. Single-execution claim and idempotency
 
-Một approval có thể bị executor đọc hai lần do retry queue, service restart, HTTP timeout hoặc hai worker chạy song song. Để tránh chạy trùng:
+An approval may be picked up twice by executors due to queue retries, service restarts, HTTP timeouts, or two concurrent workers. To avoid duplicate runs:
 
 ### 13.1. Atomic claim
 
@@ -680,34 +680,34 @@ WHERE request_id = :request_id
   AND row_version = :expected_version;
 ```
 
-**Điều kiện SQL là tầng chống chạy trùng**, nhưng không thay được **recheck authorization và policy**. Tốt nhất kiểm tra trong transaction/boundary phù hợp rồi conditional claim. Nếu quyền bị thu hồi đồng thời, phải có cơ chế ngăn executor gọi API sau khi invalidation đã được biết, và backend cũng kiểm điều kiện.
+**SQL conditions prevent duplicate claims**, yet do not replace **authorization and policy re-checks**. Ideally, check within the appropriate transaction/boundary and then claim conditionally. If permissions are revoked concurrently, guard against the executor calling the API once invalidation is known, and ensure the backend checks preconditions too.
 
 ### 13.2. Idempotency key
 
-Có thể tạo một key nghiệp vụ duy nhất cho **một action được phê duyệt**:
+Generate a unique business key for **one approved action**:
 
 ```text
 idempotencyKey = "approved-cancel:" + requestId
 ```
 
-Đây là **một cách đặt tên minh họa**. Nếu backend có giới hạn chiều dài, format hoặc yêu cầu bảo mật, thiết kế key theo hợp đồng. Backend phải **thực sự hỗ trợ idempotency**: cùng key và cùng action trả lại kết quả nhất quán, không tạo side effect lần hai.
+This is an **illustrative naming scheme**. If your backend enforces length, format, or security rules, match that contract. The backend must **genuinely support idempotency**: repeating the same key and action returns a consistent result without producing a second side effect.
 
-**Không dùng `traceId` làm idempotency key** trừ khi có hợp đồng bảo đảm tính duy nhất và ràng buộc đúng một nghiệp vụ. Trace ID phục vụ quan sát, còn idempotency key phục vụ chống lặp.
+**Never use `traceId` as an idempotency key** unless a contract guarantees uniqueness and single-operation binding. Trace IDs serve observability; idempotency keys prevent duplicates.
 
-### 13.3. Trạng thái UNKNOWN khi timeout
+### 13.3. `UNKNOWN` state on timeout
 
-Nếu request `cancel_order` timeout, ba khả năng:
-- Backend chưa nhận.
-- Backend nhận nhưng chưa xử lý.
-- Backend đã commit nhưng response bị mất.
+If the `cancel_order` request times out, three possibilities exist:
+- Backend never received it.
+- Backend received it but has not processed it.
+- Backend committed, yet the response was lost.
 
-Không thể suy ra `FAILED` từ timeout. Ghi `UNKNOWN`, tra cứu trạng thái theo idempotency key hoặc reference; chỉ chuyển `SUCCEEDED`/`FAILED` khi có bằng chứng.
+You cannot infer `FAILED` from a timeout. Record `UNKNOWN`, query status by idempotency key or reference, and transition to `SUCCEEDED`/`FAILED` only with evidence.
 
-## 14. Mô hình ApprovalGate trong Spring Boot
+## 14. `ApprovalGate` architecture in Spring Boot
 
-Phần này là **khung kiến trúc**, tách quyền khỏi tool adapter.
+This section outlines an **architectural skeleton** decoupling permissions from tool adapters.
 
-### 14.1. Interface chính sách
+### 14.1. Policy interface
 
 ```java
 package example.approval;
@@ -728,11 +728,11 @@ public interface ToolActionPolicy {
 }
 ```
 
-`VerifiedCaller`, `ProposedAction`, `ApprovalRecord` là các **kiểu domain do ứng dụng định nghĩa** và cần triển khai ở dự án. Chúng phải lấy principal/scopes/tenant **từ cơ chế xác thực đã được xác minh**; không từ tool arguments.
+`VerifiedCaller`, `ProposedAction`, and `ApprovalRecord` are **application-defined domain types** to implement in your project. They must obtain principal/scopes/tenant **from verified authentication mechanisms**, never from tool arguments.
 
-`requireCanExecute` có thể cần kiểm requester và approver được lưu, scope hiện tại, thuộc tính của đối tượng, tenant, policy mới và danh tính executor. Nó không chỉ kiểm quyền của tài khoản worker.
+`requireCanExecute` may need to validate persisted requester and approver, current scopes, target object attributes, tenant, latest policy, and executor identity—not just the worker account's permissions.
 
-### 14.2. Service đề xuất
+### 14.2. Proposal service
 
 ```java
 package example.approval;
@@ -782,17 +782,17 @@ public class ApprovalGate {
         return new ProposalReceipt(
             request.id().toString(),
             "PENDING",
-            "Chưa hủy đơn; chờ người có quyền quyết định"
+            "Order not yet canceled; awaiting decision from an authorized approver"
         );
     }
 }
 ```
 
-`ApprovalRepository`, `TrustedCallerResolver`, `ActionCanonicalizer`, `ProposedAction`, `ApprovalRecord` và `ProposalReceipt` là **thành phần giả định do ứng dụng cung cấp**. Không được coi đây là một ví dụ Spring AI hoàn chỉnh có thể biên dịch mà không bổ sung các lớp đó.
+`ApprovalRepository`, `TrustedCallerResolver`, `ActionCanonicalizer`, `ProposedAction`, `ApprovalRecord`, and `ProposalReceipt` are **assumed application-provided components**. Do not treat this as a complete compilable Spring AI sample without implementing those types.
 
-Quan trọng: phương thức `proposeCancellation` **chỉ tạo yêu cầu**, không gọi Orders API. Tên và thông điệp phải trung thực để người dùng không nhầm `PENDING` với hành động đã hoàn tất.
+Crucially, `proposeCancellation` **only creates a request**; it does not call the Orders API. Names and messages must be truthful so users do not mistake `PENDING` for a completed action.
 
-### 14.3. Method @Tool chỉ đề xuất
+### 14.3. Proposal-only `@Tool` method
 
 ```java
 package example.approval;
@@ -812,10 +812,10 @@ public class OrderApprovalTools {
 
     @Tool(
         name = "propose_order_cancellation",
-        description = "Đề xuất hủy đơn hàng; KHÔNG hủy ngay"
+        description = "Propose order cancellation; does NOT cancel immediately"
     )
     public ProposalReceipt propose(
-        @ToolParam(description = "Mã đơn dạng DH-1001")
+        @ToolParam(description = "Order ID in format DH-1001")
         String orderId
     ) {
         return gate.proposeCancellation(orderId);
@@ -823,29 +823,29 @@ public class OrderApprovalTools {
 }
 ```
 
-Phương thức được đánh dấu `@Tool` có thể được đăng ký với Spring AI `MethodToolCallbackProvider`/MCP Server adapter **theo phiên bản hỗ trợ**. **Không tự đăng ký một tool `cancel_order_now` trực tiếp truy cập database** nếu policy yêu cầu phê duyệt.
+Methods annotated with `@Tool` can be registered with Spring AI `MethodToolCallbackProvider`/MCP Server adapters **per supported version**. **Never register a `cancel_order_now` tool directly mutating the database** when policy requires approval.
 
-Một ứng dụng có thể không công bố tool thực thi cho mô hình: worker/backend nhận sự kiện approval hợp lệ và thực thi sau recheck. Đây thường là lựa chọn đơn giản hơn để giảm nguy cơ tool calling vượt ranh giới phê duyệt.
+An application may choose not to expose any execution tool to the model at all: a worker/backend receives the valid approval event and executes after re-checking. This is often the simplest way to prevent tool calling from crossing approval boundaries.
 
-### 14.4. Nếu bắt buộc có tool thực thi
+### 14.4. If an execution tool is mandatory
 
-Một số sản phẩm muốn host gọi `execute_approved_action` sau khi người dùng thấy `APPROVED`. Khi đó:
-- Model chỉ gửi `approvalRequestId`.
-- MCP Server tải **payload bất biến** đã được phê duyệt từ DB.
-- Kiểm principal/tenant, server/tool identity, TTL, approval, authorization và object state.
-- Claim một lần và dùng idempotency key.
-- **Không chấp nhận tham số thay thế `orderId` hoặc `amount` từ model**.
-- Không cho `approvalRequestId` trở thành bearer token truy cập mọi action.
+Some products want the host to call `execute_approved_action` after the user sees `APPROVED`. In that case:
+- The model sends only `approvalRequestId`.
+- The MCP Server loads the **immutable approved payload** from the DB.
+- Verify principal/tenant, server/tool identity, TTL, approval, authorization, and object state.
+- Claim once and attach an idempotency key.
+- **Reject replacement `orderId` or `amount` parameters from the model.**
+- Never let `approvalRequestId` become a bearer token unlocking arbitrary actions.
 
-**Điểm thực thi cuối cùng phải nằm ở backend** dù tool callback của host có filter/prompt guardrail.
+**The final execution gate must live on the backend** even when host tool callbacks have filters or prompt guardrails.
 
-## 15. Phân biệt ToolContext và approval evidence
+## 15. Distinguishing `ToolContext` from approval evidence
 
-`ChatClient` có thể cấp ngữ cảnh bằng API như:
+`ChatClient` can supply host context via APIs such as:
 
 ```java
 String reply = chatClient.prompt()
-    .user("Đề xuất hủy đơn DH-1001")
+    .user("Propose canceling order DH-1001")
     .toolContext(java.util.Map.of(
         "traceId", "req-8c2b4e1f",
         "locale", "vi-VN"
@@ -854,9 +854,9 @@ String reply = chatClient.prompt()
     .content();
 ```
 
-`ToolContext` là ngữ cảnh ở host; nó không tự trở thành metadata của MCP Server. Khi adapter hỗ trợ chuyển sang `params._meta`, chỉ chuyển các khóa đã được cho phép (ví dụ trace/locale), **không chuyển access token, role, principal object hoặc một cờ `approved=true`**.
+`ToolContext` is host-side context; it does not automatically become MCP Server metadata. When an adapter forwards entries into `params._meta`, forward only explicitly allowlisted keys (such as trace/locale)—**never forward access tokens, roles, principal objects, or an `approved=true` flag**.
 
-Những giá trị sau **không phải bằng chứng phê duyệt**:
+The following values **are not approval proof**:
 
 ```json
 {
@@ -867,15 +867,15 @@ Những giá trị sau **không phải bằng chứng phê duyệt**:
 }
 ```
 
-Một client có thể tự tạo JSON như trên. Server phải lấy trạng thái approval từ database tin cậy, xác minh actor và đối tượng, sau đó kiểm quyền hiện tại.
+Any client can craft that JSON. The server must load approval state from a trusted database, verify the actor and target object, and check current permissions.
 
-**MCP RequestContext/transport context** có thể cho adapter truy cập principal được xác thực theo SDK, nhưng cách truyền qua thread/async phải được kiểm thử. Không tự coi `_meta["userId"]` do caller khai là identity.
+**MCP RequestContext/transport context** can give adapters access to the SDK-authenticated principal, though propagation across threads/async calls must be tested. Never treat caller-supplied `_meta["userId"]` as identity.
 
-## 16. Chọn MCP tool nào được phép hiển thị cho ChatClient
+## 16. Choosing which MCP tools may be exposed to `ChatClient`
 
-Tập tool cung cấp cho model là **lớp giảm bề mặt tấn công**, không phải authorization hoàn chỉnh.
+The tool set exposed to the model is an **attack-surface reduction layer**, not complete authorization.
 
-### 16.1. Ví dụ đăng ký tool callbacks
+### 16.1. Tool callback registration example
 
 ```java
 package example.host;
@@ -895,8 +895,8 @@ public class AssistantConfiguration {
 
         return builder
             .defaultSystem(
-                "Chỉ đề xuất hành động nhạy cảm qua tool phù hợp. "
-                + "Không khẳng định thành công khi còn chờ phê duyệt."
+                "Only propose sensitive actions through the appropriate tool. "
+                + "Never claim success while approval is still pending."
             )
             .defaultToolCallbacks(approvedToolCallbacks)
             .build();
@@ -904,57 +904,57 @@ public class AssistantConfiguration {
 }
 ```
 
-Ví dụ giả định provider đã được host **chọn đúng tools** và dependency có `defaultToolCallbacks(...)`. Một số dòng Spring AI có API khác như `defaultTools(...)`; không ghép các API từ những thế hệ khác nhau.
+This assumes the host has **already filtered the provider** to the right tools and your dependency provides `defaultToolCallbacks(...)`. Some Spring AI lines use different APIs like `defaultTools(...)`; do not mix APIs across generations.
 
-Nếu dùng `McpToolFilter` để chỉ công bố `propose_order_cancellation`, **vẫn phải bảo vệ `cancel_order` trực tiếp tại MCP Server nếu endpoint đó tồn tại**. MCP Client khác có thể tự gọi `tools/call` mà không đi qua filter của host.
+Even if `McpToolFilter` exposes only `propose_order_cancellation`, **still protect `cancel_order` directly on the MCP Server if that endpoint exists**. Another MCP Client can invoke `tools/call` directly without passing through the host's filter.
 
-### 16.2. Từ chối phải được phản ánh trong hội thoại
+### 16.2. Denials must be reflected accurately in conversation
 
-Khi yêu cầu bị `DENIED`, `REVOKED` hoặc `EXPIRED`, `ChatClient` không nên “thử lại bằng một tool khác” để làm người dùng hài lòng. Host nên nhận trạng thái chuẩn hóa và trả lời:
+When a request ends in `DENIED`, `REVOKED`, or `EXPIRED`, `ChatClient` must not “try again with another tool” to please the user. The host should receive standardized statuses and respond accurately:
 
-- `PENDING`: “Yêu cầu đang chờ phê duyệt; đơn hàng **chưa bị hủy**.”
-- `APPROVED` nhưng `NOT_STARTED`: “Đã được chấp thuận, **chưa xác nhận đã hủy**.”
-- `DENIED`: “Yêu cầu bị từ chối; không có thao tác hủy nào được thực thi.”
-- `REVOKED`: “Quyền hoặc điều kiện đã thay đổi, phê duyệt cũ không còn hợp lệ.”
-- `EXPIRED`: “Yêu cầu hết hạn; cần tạo đề xuất mới.”
-- `UNKNOWN`: “Chưa xác minh được kết quả; hệ thống đang đối soát.”
-- `SUCCEEDED`: “Backend đã xác nhận hủy thành công.”
+- `PENDING`: “The request is awaiting approval; the order **has not been canceled**.”
+- `APPROVED` with `NOT_STARTED`: “Approved, **not yet confirmed canceled**.”
+- `DENIED`: “The request was denied; no cancellation was executed.”
+- `REVOKED`: “Permissions or conditions changed; the prior approval is no longer valid.”
+- `EXPIRED`: “The request expired; a new proposal must be created.”
+- `UNKNOWN`: “Outcome not yet verified; the system is reconciling.”
+- `SUCCEEDED`: “The backend confirmed the cancellation succeeded.”
 
-Chỉ dùng câu cuối khi có bằng chứng từ **hệ thống nghiệp vụ**, không chỉ vì model tự kết luận.
+Use the last statement only with evidence from the **business system**, never merely because the model concluded so.
 
-## 17. Phê duyệt có nhiều cấp, tách nhiệm vụ và từ chối có lý do
+## 17. Multi-tier approvals, separation of duties, and reasoned denials
 
 ### 17.1. Separation of duties (SoD)
 
-Với hành động rủi ro cao, policy có thể yêu cầu:
-- Người đề nghị không được tự phê duyệt.
-- Người phê duyệt không phải là người hưởng lợi từ giao dịch.
-- Hai người độc lập với role khác nhau phải cùng duyệt.
-- Duyệt cấp hai chỉ diễn ra sau khi cấp một hợp lệ.
-- Mỗi approver phải còn quyền tại thời điểm quyết định.
+For high-risk actions, policy may require:
+- Requesters cannot self-approve.
+- Approvers cannot be beneficiaries of the transaction.
+- Two independent people with different roles must both approve.
+- Tier-two approval happens only after valid tier-one approval.
+- Every approver must still hold permissions at decision time.
 
-**Không áp `approvedByA || approvedByB` khi policy yêu cầu cả hai**. Cần workflow/record cho từng bước duyệt và khả năng từ chối ở bất kỳ bước nào.
+**Never implement `approvedByA || approvedByB` when policy requires both.** Maintain records/workflow steps for each tier and allow denial at any stage.
 
-### 17.2. Từ chối khác với mất quyền
+### 17.2. Denial differs from losing permissions
 
-| Tình huống | Ghi nhận đúng |
+| Scenario | Proper recording |
 |---|---|
-| Approver có quyền chọn “Từ chối” | `DENIED` với actor/lý do |
-| Approver không có quyền nhấn nút | `ACCESS_DENIED` cho request HTTP, không giả quyết định |
-| Rule thay đổi và yêu cầu không còn hợp lệ | `REVOKED` với policy event |
-| Quá deadline | `EXPIRED` với timestamp |
-| Người đề nghị rút yêu cầu | Có thể bổ sung `WITHDRAWN` ở workflow phù hợp, không gọi là từ chối |
-| Backend hủy thất bại sau approval | `FAILED` ở execution, approval audit vẫn giữ |
+| Authorized approver selects “Deny” | `DENIED` with actor/reason |
+| Unauthorized actor tries clicking Deny | `ACCESS_DENIED` on HTTP request; never record a fake decision |
+| Rules change and request is invalid | `REVOKED` with policy event |
+| Past deadline | `EXPIRED` with timestamp |
+| Requester withdraws request | Optionally `WITHDRAWN` in supporting workflows; never call it denied |
+| Backend cancellation fails after approval | `FAILED` on execution; approval audit preserved |
 
-Tách các trường hợp giúp vận hành, báo cáo và điều tra sự cố chính xác. Đừng gộp mọi lỗi vào trạng thái `DENIED`.
+Separating these outcomes keeps operations, reporting, and incident investigations accurate. Never collapse every failure into `DENIED`.
 
-### 17.3. Lý do từ chối không làm lộ dữ liệu
+### 17.3. Denial reasons must not leak data
 
-Một approver có thể ghi lý do nghiệp vụ ngắn như “Không đáp ứng điều kiện hủy”. Không trả cho người dùng khác thông tin nội bộ như phân loại rủi ro, dữ liệu thanh toán, danh tính nhạy cảm hoặc chi tiết gian lận không được phép. Lưu reason code chuẩn và narrative đã được kiểm soát.
+An approver may record a brief business reason such as “Does not meet cancellation criteria.” Never return internal details like risk scores, payment data, sensitive identities, or unauthorized fraud details to other users. Store standardized reason codes and controlled narratives.
 
-## 18. Permission change events và cơ chế invalidation
+## 18. Permission change events and invalidation
 
-Hệ thống IAM/policy engine có thể phát sự kiện:
+An IAM/policy engine might emit events:
 
 ```json
 {
@@ -967,113 +967,113 @@ Hệ thống IAM/policy engine có thể phát sự kiện:
 }
 ```
 
-Đây là **schema sự kiện nội bộ minh họa**, không phải MCP notification. Backend có thể tìm các approval `PENDING`/`APPROVED` liên quan và vô hiệu hóa sớm.
+This is an **illustrative internal event schema**, not an MCP notification. The backend can query affected `PENDING`/`APPROVED` approvals and invalidate them early.
 
-### 18.1. Không chỉ dựa vào event
+### 18.1. Do not rely on events alone
 
-Event có thể:
-- Đến chậm.
-- Trùng lặp.
-- Đến sai thứ tự.
-- Bị mất tạm thời khi broker gặp sự cố.
+Events can:
+- Arrive late.
+- Duplicate.
+- Arrive out of order.
+- Drop temporarily during broker outages.
 
-Vì vậy:
-- Consumer phải idempotent.
-- Lưu event ID/revision và chỉ áp dụng thay đổi có nghĩa.
-- Tự động invalidate khi dữ liệu tin cậy cho thấy điều kiện không còn hợp lệ.
-- **Mọi attempt approve/claim vẫn phải recheck policy trực tiếp**.
-- Nếu policy service không sẵn sàng, theo độ nhạy có thể **fail closed**.
+Therefore:
+- Consumers must be idempotent.
+- Track event IDs/revisions and apply meaningful state changes only.
+- Auto-invalidate when trusted data shows preconditions fail.
+- **Every approve/claim attempt must still re-check policy directly.**
+- If the policy service is unreachable, **fail closed** according to sensitivity.
 
-### 18.2. Chiến lược phân vùng invalidation
+### 18.2. Partitioning invalidation lookups
 
-Một event thu hồi quyền của user A không nên tự động vô hiệu tất cả approval của tenant nếu policy không yêu cầu. Cần index theo principal, tenant, action, target và policy rule. Đồng thời không nên chỉ tìm theo user khi quyền bị thu hồi theo **nhóm hoặc tổ chức**: engine phải tính các request bị ảnh hưởng từ cấu trúc policy thực.
+A permission revocation for user A should not blindly invalidate every approval in the tenant unless policy requires it. Index by principal, tenant, action, target, and policy rule. At the same time, do not query solely by user when permissions are revoked at the **group or organization** level: the engine must compute affected requests from the real policy graph.
 
-### 18.3. Không hồi sinh approval sau khi quyền được cấp lại
+### 18.3. Never resurrect an approval after permissions are restored
 
-Một request `REVOKED` do quyền mất **không tự chuyển lại `APPROVED`** khi người dùng được cấp quyền trở lại. Tạo đề xuất mới hoặc chạy quy trình phê duyệt lại. Điều này tránh lợi dụng trạng thái cũ có tham số/đối tượng đã thay đổi.
+A request marked `REVOKED` due to lost permissions **must not flip back to `APPROVED`** if the user later regains that permission. Create a new proposal or re-run the approval flow. This prevents exploiting stale records whose parameters or target state changed.
 
-## 19. HTTP, MCP transport và bảo mật OAuth
+## 19. HTTP, MCP transports, and OAuth security
 
-### 19.1. AuthN/AuthZ cho Streamable HTTP
+### 19.1. AuthN/AuthZ for Streamable HTTP
 
-Khi MCP Server dùng HTTP:
-- Dùng HTTPS/TLS và xác thực client phù hợp với môi trường.
-- Kiểm access token đúng issuer, audience, expiry và scopes.
-- Không nhận token dành cho downstream API như token của MCP Server.
-- Không chuyển nguyên access token MCP sang API khác (**token passthrough**).
-- Kiểm quyền trên từng `tools/call`, `resources/read` hoặc `prompts/get` có dữ liệu nhạy cảm.
-- Không coi `Mcp-Session-Id`, `ToolContext` hoặc `_meta` là credential.
-- Khi có trình duyệt/cookie, bảo vệ CSRF và Origin theo thiết kế; CORS không thay auth.
-- Khi thực hiện action downstream, dùng token đúng audience/delegation hoặc service credential được phê duyệt.
+When the MCP Server uses HTTP:
+- Use HTTPS/TLS and environment-appropriate client authentication.
+- Validate access tokens for issuer, audience, expiry, and scopes.
+- Never accept tokens meant for downstream APIs as MCP Server tokens.
+- Never forward the MCP access token verbatim to another API (**token passthrough**).
+- Enforce permissions on every `tools/call`, `resources/read`, or `prompts/get` involving sensitive data.
+- Never treat `Mcp-Session-Id`, `ToolContext`, or `_meta` as credentials.
+- When browsers/cookies are involved, enforce CSRF and Origin protections; CORS never replaces auth.
+- When calling downstream services, use tokens with the right audience/delegation or approved service credentials.
 
-**Approval không làm một token hết hạn trở nên hợp lệ.** Nếu quyền OAuth bị thu hồi giữa lúc pending, executor cần quyền thực hiện phù hợp **tại lúc thực thi** và không “fallback” sang token admin để ép hành động thành công.
+**An approval does not make an expired token valid.** If OAuth permissions are revoked while pending, the executor requires valid execution permissions **at execution time** and must never “fall back” to an admin token to force success.
 
-### 19.2. Với stdio
+### 19.2. Over stdio
 
-`stdio` chạy process cục bộ không tự có OAuth bearer như HTTP, nhưng vẫn cần:
-- Kiểm soát executable và quyền hệ điều hành.
-- Không cho model thay command, path hay tham số khởi chạy process tùy ý.
-- Cấp secret tối thiểu cho child process.
-- Đảm bảo tool handler vẫn kiểm **approval và quyền nghiệp vụ**, không tin rằng mọi lời gọi qua stdio đều an toàn.
-- Không log credential ra stdout làm hỏng MCP JSON-RPC.
+`stdio` spawns a local process without HTTP OAuth bearer headers, yet still requires:
+- Controlling executables and OS file/process permissions.
+- Never letting the model alter commands, paths, or launch arguments arbitrarily.
+- Supplying least-privilege secrets to the child process.
+- Ensuring tool handlers still enforce **approval and business permissions**, never assuming every stdio call is safe.
+- Never logging credentials to stdout and corrupting MCP JSON-RPC.
 
-### 19.3. MCP Tasks và long-running actions
+### 19.3. MCP Tasks and long-running actions
 
-Nếu dùng **MCP Tasks** hoặc job queue để chạy tác vụ dài, approval có thể xảy ra trước khi Task được tạo hoặc khi Task đang chờ. Khi đó:
-- Gắn task/job với approval và principal theo cơ chế tin cậy.
-- Không dùng Task ID như bearer token cấp quyền.
-- Recheck quyền trước side effect thật, kể cả khi job được tạo lúc quyền còn hợp lệ.
-- Không coi `tasks/cancel` là bảo đảm rollback.
-- Phân biệt approval expiry và Task result retention/TTL.
+If using **MCP Tasks** or a job queue for long-running work, approval may occur before the Task is created or while waiting. In that case:
+- Bind the task/job to the approval and principal via a trusted mechanism.
+- Never treat a Task ID as a bearer token granting permissions.
+- Re-check permissions before real side effects, even if the job was queued while authorized.
+- Never assume `tasks/cancel` guarantees rollback.
+- Distinguish approval expiry from Task result retention/TTL.
 
-**Không mặc định Spring AI hoặc MCP Java SDK hiện có hỗ trợ Tasks end-to-end**. Bắt buộc kiểm tra phiên bản và capability; phần quản lý approval của bài này vẫn có thể vận hành trên job queue ứng dụng riêng.
+**Do not assume Spring AI or the MCP Java SDK currently provides end-to-end Tasks support.** Always verify versions and capabilities; the approval design in this lesson works cleanly on an application's own job queue as well.
 
-## 20. Ma trận kiểm thử: thay đổi quyền, từ chối và điều kiện chạy
+## 20. Test matrix: permission changes, denials, and execution guards
 
-| Mã | Tình huống | Kết quả mong đợi |
+| Code | Scenario | Expected outcome |
 |---|---|---|
-| AP01 | Người dùng hợp lệ đề xuất hủy đơn được phép | Tạo `PENDING`, chưa có side effect |
-| AP02 | Requester không có quyền đề xuất | Từ chối trước khi tạo approval |
-| AP03 | Approver đủ quyền duyệt request còn hạn | `APPROVED`, lưu actor và thời điểm |
-| AP04 | Approver từ chối | `DENIED`, không chạy lệnh hủy |
-| AP05 | Approver không được phép nhưng bấm Deny | HTTP/access error, **không ghi DENIED giả** |
-| AP06 | Requester mất quyền khi đang `PENDING` | Invalidate/`REVOKED` theo policy |
-| AP07 | Approver mất quyền trước lúc nhấn Approve | Không thể duyệt; chuyển hàng đợi hoặc revoke đúng policy |
-| AP08 | Policy revision thay khi request chờ | Re-evaluate, không chấp nhận approval cũ mù quáng |
-| AP09 | Permission bị thu hồi sau `APPROVED`, trước claim | **Không thực thi**, `REVOKED` hoặc equivalent |
-| AP10 | Permission đổi sau claim nhưng trước side effect | Backend/gate chặn nếu chưa commit, ghi audit |
-| AP11 | Permission bị thu hồi sau khi backend đã commit | Ghi outcome thật, compensation theo policy, không nói tự rollback |
-| AP12 | Approval hết hạn trước quyết định | `EXPIRED`, Approve không còn hợp lệ |
-| AP13 | Approval hết hạn trước claim | Không chạy; không tự gia hạn |
-| AP14 | Đổi `orderId` sau khi duyệt | Digest mismatch; từ chối |
-| AP15 | Đổi số tiền hoặc tenant sau khi duyệt | Không dùng approval cũ |
-| AP16 | Đổi MCP server/tool gốc | Từ chối alias/source mismatch |
-| AP17 | Dùng approvalId của user A bởi user B | Từ chối, không lộ record |
-| AP18 | Dùng approvalId lần thứ hai | Không chạy lại side effect |
-| AP19 | Hai approvers đồng thời Approve/Deny | Conditional update; chỉ một quyết định thắng |
-| AP20 | Hai executors claim đồng thời | Chỉ một claim thành công |
-| AP21 | Queue message được giao lặp | Idempotency tránh thực thi trùng |
-| AP22 | Backend timeout sau claim | `UNKNOWN`, đối soát trước retry |
-| AP23 | Backend trả lỗi nghiệp vụ xác nhận | `FAILED`, approval audit giữ nguyên |
-| AP24 | Backend xác nhận đã hủy | `SUCCEEDED`, trả đúng kết quả |
-| AP25 | Policy service không sẵn sàng lúc claim | Fail closed / retry có giới hạn, không tự chạy |
-| AP26 | Event thu hồi quyền đến chậm | Recheck trực tiếp vẫn chặn |
-| AP27 | Event thu hồi quyền đến trùng | Consumer idempotent, không đổi state sai |
-| AP28 | Quyền được cấp lại sau `REVOKED` | Không hồi sinh approval cũ |
-| AP29 | Yêu cầu hai cấp duyệt nhưng chỉ có một | Không cho phép thực thi |
-| AP30 | Requester tự duyệt khi SoD cấm | Từ chối |
-| AP31 | Model gửi `approved=true` trong tool arguments | Không được dùng làm approval |
-| AP32 | MCP `_meta` chứa `role=admin` | Không thay đổi quyết định quyền |
-| AP33 | Tool callback host bị bypass | MCP Server vẫn bảo vệ đường thực thi |
-| AP34 | Token sai audience/scope | Chặn ở HTTP security hoặc backend |
-| AP35 | Tool name collision khiến chọn nhầm server | Không thực thi bằng approval của server khác |
-| AP36 | Approval chứa dữ liệu nhạy cảm | UI/log lọc theo quyền, không rò rỉ |
-| AP37 | User rút request đang chờ | Xử lý `WITHDRAWN` riêng nếu có policy |
-| AP38 | API phê duyệt bị CSRF/replay | Reject hoặc idempotent theo cơ chế security |
-| AP39 | MCP stdio process chết giữa chừng | Không giả thành công, recovery có kiểm soát |
-| AP40 | Nâng cấp Spring AI/MCP SDK | Guard backend và contract tests vẫn PASS |
+| AP01 | Authorized user proposes canceling a permitted order | Creates `PENDING`, zero side effects |
+| AP02 | Requester lacks proposal permission | Denied before creating approval |
+| AP03 | Authorized approver approves unexpired request | `APPROVED`, saves actor and timestamp |
+| AP04 | Approver declines | `DENIED`, does not execute cancel |
+| AP05 | Unauthorized actor clicks Deny | HTTP/access error; **never writes fake `DENIED`** |
+| AP06 | Requester loses permission while `PENDING` | Invalidated/`REVOKED` per policy |
+| AP07 | Approver loses permission before clicking Approve | Cannot approve; rerouted or revoked per policy |
+| AP08 | Policy revision changes while waiting | Re-evaluates; never blindly accepts old approval |
+| AP09 | Permission revoked after `APPROVED`, before claim | **Does not execute**, `REVOKED` or equivalent |
+| AP10 | Permission changes after claim, before side effect | Backend/gate blocks if uncommitted; writes audit |
+| AP11 | Permission revoked after backend already committed | Records real outcome, compensates per policy; never claims auto-rollback |
+| AP12 | Approval expires before decision | `EXPIRED`, Approve no longer valid |
+| AP13 | Approval expires before claim | Does not run; never auto-extends |
+| AP14 | `orderId` altered after approval | Digest mismatch; rejected |
+| AP15 | Amount or tenant altered after approval | Old approval rejected |
+| AP16 | Source MCP server or original tool changed | Rejected for alias/source mismatch |
+| AP17 | User B uses user A's `approvalId` | Rejected; record not disclosed |
+| AP18 | `approvalId` used a second time | Side effect never runs twice |
+| AP19 | Two approvers concurrently Approve/Deny | Conditional update; only one decision wins |
+| AP20 | Two executors claim concurrently | Only one claim succeeds |
+| AP21 | Queue message redelivered | Idempotency prevents duplicate execution |
+| AP22 | Backend times out after claim | `UNKNOWN`; reconcile before retry |
+| AP23 | Backend returns confirmed business error | `FAILED`; approval audit intact |
+| AP24 | Backend confirms canceled | `SUCCEEDED`; accurate result returned |
+| AP25 | Policy service unavailable at claim time | Fails closed / bounded retry; never auto-runs |
+| AP26 | Permission revocation event arrives late | Direct re-check still blocks |
+| AP27 | Duplicate permission revocation event arrives | Idempotent consumer; no corrupt state transition |
+| AP28 | Permission restored after `REVOKED` | Does not resurrect old approval |
+| AP29 | Two-tier approval required, only one present | Execution blocked |
+| AP30 | Requester self-approves when SoD forbids | Rejected |
+| AP31 | Model sends `approved=true` in tool arguments | Never accepted as approval |
+| AP32 | MCP `_meta` contains `role=admin` | Does not alter permission decisions |
+| AP33 | Host tool callback bypassed | MCP Server still protects execution path |
+| AP34 | Wrong-audience or missing-scope token | Blocked at HTTP security or backend |
+| AP35 | Tool name collision picks wrong server | Never executes with another server's approval |
+| AP36 | Approval contains sensitive data | UI/logs filter by permission; zero leaks |
+| AP37 | User withdraws pending request | Handled distinctly as `WITHDRAWN` if policy allows |
+| AP38 | Approval API targeted by CSRF/replay | Rejected or idempotent per security controls |
+| AP39 | MCP stdio process dies mid-operation | Never fakes success; controlled recovery |
+| AP40 | Spring AI / MCP SDK upgrade | Backend guards and contract tests still PASS |
 
-### 20.1. Unit test state transitions
+### 20.1. Unit testing state transitions
 
 ```java
 package example.approval;
@@ -1114,53 +1114,53 @@ class ApprovalTransitionsTest {
 }
 ```
 
-Test này chỉ kiểm **logic trạng thái thuần Java**, không chứng minh policy, transaction, principal hay backend idempotency. Cần integration tests ở các tầng còn lại.
+These tests verify only **pure Java state logic**; they do not prove policy, transactions, principals, or backend idempotency. Add integration tests for the remaining layers.
 
-### 20.2. Integration test phân quyền
+### 20.2. Authorization integration tests
 
-Một bộ test có Spring Security/DB thật hoặc môi trường giả lập phải:
-1. Đăng nhập requester A và approver B bằng identity hợp lệ.
-2. Tạo đề xuất hủy `DH-1001`; kiểm trạng thái `PENDING`.
-3. Thu hồi quyền `orders.cancel` của A hoặc quyền duyệt của B.
-4. Gọi endpoint approve và/hoặc executor claim; xác nhận không có lệnh hủy được gửi.
-5. Test với một approval mới được cấp đúng quyền để chứng minh đường success không bị chặn nhầm.
-6. Kiểm quyền sở hữu và tenant trên mọi endpoint approve, deny, read/status, execute.
-7. Không chỉ mock `Authentication`: với HTTP JWT, cần kiểm riêng decoder/issuer/audience và authorization service.
-8. Dùng spy/mock Orders API đếm số lần side effect; phải bằng 0 ở các case từ chối.
-9. Với case trùng request, số lần side effect phải **không vượt 1** theo idempotency contract.
-10. Ghi event audit đúng actor, policy version và reason code.
+A suite with real or simulated Spring Security/DB must:
+1. Sign in requester A and approver B with valid identities.
+2. Create a cancellation proposal for `DH-1001`; verify `PENDING`.
+3. Revoke A's `orders.cancel` or B's approval permission.
+4. Invoke the approve endpoint and/or executor claim; confirm zero cancel commands are sent.
+5. Test with a newly issued, properly authorized approval to prove the success path is not broken.
+6. Verify ownership and tenant scoping across approve, deny, read/status, and execute endpoints.
+7. Do not merely mock `Authentication`: for HTTP JWTs, also test decoder/issuer/audience and the authorization service.
+8. Use a spy/mock Orders API counting side effects; assert 0 for all denied cases.
+9. For duplicate requests, assert side effects are **at most 1** per idempotency contract.
+10. Assert audit events record the exact actor, policy version, and reason code.
 
-### 20.3. Test thời gian và concurrency
+### 20.3. Timing and concurrency tests
 
-Các race cần thử:
-- Hai quyết định đồng thời ở cùng row version.
-- Approver được revoke **ngay sau khi form mở**.
-- Policy đổi giữa Gate B và Gate C.
-- Backend order status đổi giữa check và commit.
-- Queue giao lặp khi worker vừa crash.
-- Approval expiry đúng ranh giới thời gian.
-- Response từ downstream mất sau khi commit.
+Races to test:
+- Two concurrent decisions on the same row version.
+- Approver revoked **right after opening the approval form**.
+- Policy changes between Gate B and Gate C.
+- Backend order status changes between check and commit.
+- Queue redelivers while a worker crashes.
+- Approval expiry right on the time boundary.
+- Downstream response lost after commit.
 
-Đừng test bằng cách giả định `Thread.sleep` một khoảng nhỏ sẽ chắc chắn tạo race. Dùng barrier, fake clock, database transaction tests và controllable test doubles để kiểm chính xác interleaving.
+Never test concurrency by assuming a small `Thread.sleep` reliably triggers a race. Use barriers, fake clocks, database transaction tests, and controllable test doubles to deterministically test interleavings.
 
-## 21. Quan sát, audit và xử lý sự cố
+## 21. Observability, auditing, and incident response
 
-### 21.1. Những gì nên theo dõi
+### 21.1. What to monitor
 
-- Số yêu cầu mới: `PENDING` theo action, tenant và mức độ rủi ro.
-- Tỷ lệ `APPROVED`, `DENIED`, `REVOKED`, `EXPIRED`.
-- Thời gian từ tạo request đến quyết định.
-- Số lần từ chối do quyền thay đổi tại Gate B/Gate C.
-- Số lần digest mismatch, approval replay, double claim.
-- Số action `SUCCEEDED`, `FAILED`, `UNKNOWN`.
-- Độ trễ backend, tỉ lệ timeout và số lần đối soát.
-- Số sự kiện policy revocation và thời gian xử lý invalidation.
-- Tỷ lệ từ chối của server vì OAuth scope/audience.
-- Số quyết định cần escalation/hai cấp duyệt.
+- New request volume: `PENDING` by action, tenant, and risk tier.
+- Rates of `APPROVED`, `DENIED`, `REVOKED`, and `EXPIRED`.
+- Time from proposal creation to decision.
+- Rejection counts due to permission changes at Gate B/Gate C.
+- Counts of digest mismatches, approval replays, and double claims.
+- Action counts by `SUCCEEDED`, `FAILED`, and `UNKNOWN`.
+- Backend latency, timeout rates, and reconciliation counts.
+- Policy revocation event volume and invalidation latency.
+- Server rejection rates due to OAuth scope/audience mismatches.
+- Decisions requiring escalation or two-tier approval.
 
-**Đừng chỉ theo dõi tỉ lệ approval.** Một hệ thống phê duyệt nhanh nhưng bị bypass hoặc chạy side effect sau quyền bị thu hồi là không đạt yêu cầu.
+**Never monitor approval rate alone.** A fast approval flow that can be bypassed or runs side effects after permission revocation fails security requirements.
 
-### 21.2. Mẫu audit an toàn
+### 21.2. Safe audit record sample
 
 ```json
 {
@@ -1179,96 +1179,96 @@ Các race cần thử:
 }
 ```
 
-Không lưu raw OAuth token, private key, toàn bộ hội thoại, thông tin thanh toán hoặc arguments không cần thiết. Có thể lưu action digest và một bản snapshot đã che/giới hạn theo chính sách retention để chứng minh quyết định đã gắn đúng nội dung.
+Never store raw OAuth tokens, private keys, full chat transcripts, payment card data, or unnecessary arguments. Store the action digest and a masked/bounded snapshot per retention policy to prove decisions bound to exact content.
 
-### 21.3. Runbook khi phát hiện thực thi trái quyền
+### 21.3. Runbook when unauthorized execution is detected
 
-1. Khóa/cắt đường thực thi công cụ bị ảnh hưởng bằng policy/feature flag.
-2. Ngừng worker mới claim các hành động có rủi ro.
-3. Phân biệt action đã commit, đang chạy và trạng thái chưa xác minh.
-4. Thu hồi credential nếu có dấu hiệu lộ hoặc dùng sai; không phát tán token trong báo cáo.
-5. Đối soát từng `approvalId` với `idempotencyKey` và backend transaction.
-6. Đánh giá khả năng compensation và ảnh hưởng tới người dùng.
-7. Sửa policy, callback adapter, state transitions hoặc concurrency logic.
-8. Bổ sung negative tests về quyền thay đổi và approval replay.
-9. Chỉ bật lại khi backend gate và audit chứng minh an toàn.
+1. Lock/disable the affected tool execution path via policy or feature flag.
+2. Halt new workers from claiming risky actions.
+3. Separate committed actions, in-flight jobs, and unverified outcomes.
+4. Revoke credentials if exposure or misuse is suspected; never leak tokens in incident reports.
+5. Reconcile every `approvalId` against `idempotencyKey` and backend transactions.
+6. Assess compensation options and user impact.
+7. Fix policy, callback adapters, state transitions, or concurrency logic.
+8. Add negative tests for permission changes and approval replay.
+9. Re-enable only once backend gates and audits prove safe.
 
-Đừng chỉ “đặt prompt nghiêm hơn” rồi coi sự cố đã được khắc phục.
+Never “tighten the prompt” and declare the incident resolved.
 
-## 22. Bài thực hành: hủy đơn hàng có phê duyệt và thu hồi quyền
+## 22. Lab exercise: order cancellation with approval and permission revocation
 
-**Bối cảnh:** Một ứng dụng Spring AI dùng `ChatClient` gọi MCP Server `orders-mcp`. Tool `propose_order_cancellation` cho phép đề xuất hủy đơn; người quản lý duyệt trên UI; worker thực thi qua Orders API sau khi kiểm tra quyền.
+**Context:** A Spring AI application uses `ChatClient` to call an `orders-mcp` MCP Server. Tool `propose_order_cancellation` allows proposing cancellation; a manager approves in a UI; a worker executes via the Orders API after checking permissions.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Tạo hai enums `ApprovalState` và `ExecutionState`, giải thích vì sao chúng độc lập.
-2. Định nghĩa record chứa request ID, requester, tenant, server/tool, target, digest, policy revision và TTL.
-3. Tạo `ApprovalGate` cho phép model **chỉ đề xuất**, không hủy trực tiếp.
-4. Viết API approve/deny có xác thực và kiểm tra approver, SoD, tenant, deadline.
-5. Dùng conditional update/optimistic locking để hai người không thể ghi quyết định trái nhau.
-6. Tính digest trên payload canonical; đổi `orderId` hoặc số tiền thì approval cũ bị từ chối.
-7. Tạo worker dùng atomic claim và recheck quyền requester/approver khi bắt đầu action.
-8. Bổ sung object-level authorization tại Orders API và idempotency key cho lệnh hủy.
-9. Ghi audit sự kiện `PENDING`, `APPROVED`, `DENIED`, `REVOKED`, `EXPIRED` và kết quả backend.
-10. Mô phỏng quyền người yêu cầu bị thu hồi lúc `PENDING`; không còn được approve/execute trái policy.
-11. Mô phỏng quyền người phê duyệt bị thu hồi sau `APPROVED`; Gate C từ chối nếu policy yêu cầu.
-12. Mô phỏng đơn hàng đã giao trước lúc thực thi; backend không hủy sai trạng thái.
-13. Tạo hai worker claim đồng thời và gửi queue message hai lần; đảm bảo không có side effect trùng.
-14. Giả lập timeout Orders API sau commit; dùng `UNKNOWN` và đối soát bằng idempotency.
-15. Thử model tự viết `approved=true` hoặc dùng approval ID của người khác; MCP Server phải từ chối.
-16. Kiểm tra mô hình chỉ được cấp tool phù hợp, nhưng server vẫn tự bảo vệ nếu caller bypass `ChatClient`.
-17. Thử OAuth token hết hạn/sai audience/scope với HTTP transport; không tự chuyển token qua `_meta`.
-18. Ghi lại kết quả ma trận `AP01–AP40`, policy revision, times và số side effects thực tế.
+1. Create both `ApprovalState` and `ExecutionState` enums and explain why they are independent.
+2. Define a record holding request ID, requester, tenant, server/tool, target, digest, policy revision, and TTL.
+3. Implement `ApprovalGate` so the model can **only propose**, never cancel directly.
+4. Build authenticated approve/deny APIs checking approver, SoD, tenant, and deadline.
+5. Use conditional updates / optimistic locking so two approvers cannot write conflicting decisions.
+6. Compute a digest over canonical payloads; mutating `orderId` or amount rejects the old approval.
+7. Build a worker using atomic claims and re-checking requester/approver permissions at execution start.
+8. Add object-level authorization in the Orders API and idempotency keys on cancel commands.
+9. Audit `PENDING`, `APPROVED`, `DENIED`, `REVOKED`, `EXPIRED`, and backend outcomes.
+10. Simulate requester permission revocation while `PENDING`; block approval/execution per policy.
+11. Simulate approver permission revocation after `APPROVED`; Gate C blocks if policy requires.
+12. Simulate order shipment before execution; backend refuses to cancel an invalid state.
+13. Run two workers claiming concurrently and redeliver queue messages twice; guarantee zero duplicate side effects.
+14. Simulate an Orders API timeout after commit; record `UNKNOWN` and reconcile via idempotency.
+15. Test the model writing `approved=true` or reusing another user's approval ID; MCP Server must reject.
+16. Verify the model receives only permitted tools, while the server still protects itself if callers bypass `ChatClient`.
+17. Test expired/wrong-audience/missing-scope OAuth tokens over HTTP transport; never forward tokens via `_meta`.
+18. Document results for matrix `AP01–AP40`, policy revisions, timings, and actual side-effect counts.
 
-**Tiêu chí hoàn thành:** khi quyền không còn hợp lệ, **không có hành động mới được thực thi**; `DENIED`/`REVOKED`/`EXPIRED` được ghi đúng nguyên nhân; approval không dùng lại cho action khác; một thao tác chỉ được claim một lần; kết quả `UNKNOWN` không bị báo thành công; quyền được kiểm cả ở approval service và backend.
+**Completion criteria:** whenever permissions are no longer valid, **zero new actions execute**; `DENIED`/`REVOKED`/`EXPIRED` record exact causes; approvals never transfer to other actions; actions are claimed at most once; `UNKNOWN` outcomes are never reported as success; and permissions are enforced in both the approval service and the backend.
 
-## 23. Tổng kết và checklist triển khai
+## 23. Summary and implementation checklist
 
 ### Checklist
 
-- [ ] Đã phân biệt authentication, authorization, approval, consent và confirmation.
-- [ ] Có state machine `PENDING/APPROVED/DENIED/REVOKED/EXPIRED` rõ ràng.
-- [ ] Lưu execution state độc lập `NOT_STARTED/CLAIMED/SUCCEEDED/FAILED/UNKNOWN`.
-- [ ] Mỗi phê duyệt gắn đúng requester, approver, tenant, server, tool, target và action digest.
-- [ ] Có TTL và policy revision; không tự gia hạn hoặc hồi sinh approval cũ.
-- [ ] Model chỉ **đề xuất** hoặc gửi tham chiếu, không phải người phê duyệt.
-- [ ] UI/API quyết định có authentication, authorization và CSRF/anti-replay phù hợp.
-- [ ] Có SoD/two-person rule cho hành động cần nhiều cấp phê duyệt.
-- [ ] Đã recheck quyền tại Gate A, B và C; không chỉ kiểm lúc tạo request.
-- [ ] Backend kiểm object ownership và điều kiện nghiệp vụ ở lúc commit.
-- [ ] Từ chối không hợp lệ của approver không bị ghi thành `DENIED` giả.
-- [ ] Thay đổi quyền dẫn tới invalidation/fail closed theo policy.
-- [ ] Approval ID không phải credential, không cấp quyền cho bất kỳ action nào khác.
-- [ ] Conditional updates/atomic claim ngăn race và double execution.
-- [ ] Có idempotency và quy trình đối soát timeout/`UNKNOWN`.
-- [ ] Tool callback filter không thay server-side authorization.
-- [ ] Không gửi bearer token, role hoặc principal object qua `ToolContext`/`_meta`.
-- [ ] Không coi MCP elicitation hoặc Tasks là cơ chế approval nghiệp vụ mặc định.
-- [ ] Có audit sự kiện và quyền đọc log theo nguyên tắc tối thiểu.
-- [ ] Các ca negative tests về đổi quyền, replay, race và cross-tenant đều đạt.
+- [ ] Distinguished authentication, authorization, approval, consent, and confirmation.
+- [ ] Explicit `PENDING/APPROVED/DENIED/REVOKED/EXPIRED` state machine.
+- [ ] Independent execution state `NOT_STARTED/CLAIMED/SUCCEEDED/FAILED/UNKNOWN`.
+- [ ] Every approval binds to exact requester, approver, tenant, server, tool, target, and action digest.
+- [ ] Enforced TTL and policy revision; never auto-extend or resurrect old approvals.
+- [ ] Model only **proposes** or passes references—never acts as approver.
+- [ ] Decision UI/API enforces authentication, authorization, and CSRF/anti-replay.
+- [ ] Enforced SoD / two-person rules for actions needing multi-tier approval.
+- [ ] Re-checked permissions at Gates A, B, and C; never checked only at creation.
+- [ ] Backend checks object ownership and business preconditions at commit time.
+- [ ] Unauthorized denial attempts by approvers never write fake `DENIED` states.
+- [ ] Permission changes trigger invalidation / fail closed per policy.
+- [ ] Approval IDs are not credentials and never unlock other actions.
+- [ ] Conditional updates / atomic claims prevent races and double execution.
+- [ ] Implemented idempotency and timeout/`UNKNOWN` reconciliation workflows.
+- [ ] Tool callback filters do not replace server-side authorization.
+- [ ] Never pass bearer tokens, roles, or principal objects via `ToolContext`/`_meta`.
+- [ ] Never treat MCP elicitation or Tasks as a built-in business approval mechanism.
+- [ ] Event auditing and least-privilege log access enabled.
+- [ ] Negative tests for permission changes, replay, races, and cross-tenant access all pass.
 
-### Ghi nhớ
+### Key takeaways
 
-- **`APPROVED` không phải quyền vĩnh viễn và không đồng nghĩa `SUCCEEDED`.**
-- **`DENIED` là quyết định từ chối hợp lệ; `REVOKED` là approval mất hiệu lực; `EXPIRED` là quá hạn.** Không gộp ba trạng thái.
-- **Quyền có thể thay đổi sau khi đề xuất hoặc phê duyệt**, vì vậy phải kiểm lại ngay trước side effect và tại backend.
-- **Approval phải ràng buộc với chính xác nội dung hành động**, không chỉ với một mã request mà model có thể gửi.
-- **Tách approval decision với execution outcome**, dùng atomic claim, idempotency và audit để tránh chạy trùng.
-- **LLM, ChatClient, MCP ToolCallback và MCP _meta không thay thế authority của ứng dụng.** MCP Server/backend phải thực thi policy cho mỗi lời gọi.
-- **Một lời gọi bị timeout có thể đã hoàn thành**, nên xử lý bằng trạng thái `UNKNOWN` và đối soát, không retry mù quáng.
-- Khi policy hoặc quyền không thể xác minh, **fail closed** thay vì thực thi theo một approval cũ.
+- **`APPROVED` is not a perpetual permission and does not equal `SUCCEEDED`.**
+- **`DENIED` is a valid rejection; `REVOKED` is an invalidated approval; `EXPIRED` is timed out.** Never conflate the three.
+- **Permissions can change after proposal or approval**, so re-check right before side effects and in the backend.
+- **Approvals must bind to exact action content**, not merely a request ID supplied by the model.
+- **Separate approval decisions from execution outcomes**, using atomic claims, idempotency, and audits to prevent duplicate runs.
+- **LLMs, `ChatClient`, MCP `ToolCallback`, and MCP `_meta` do not replace application authority.** The MCP Server/backend must enforce policy on every call.
+- **A timed-out call may already have completed**, so handle it with `UNKNOWN` and reconciliation rather than blind retries.
+- Whenever policy or permissions cannot be verified, **fail closed** instead of executing under a stale approval.
 
-**Câu hỏi tự kiểm tra:** Một quản lý đã duyệt việc hủy `DH-1001`. Trước khi worker chạy, tài khoản người yêu cầu mất `orders.cancel` và đơn được chuyển sang trạng thái đã giao. Worker vẫn thấy `approvalState=APPROVED`. Có được gọi `cancel_order` không? **Không.** Phải kiểm quyền hiện tại và trạng thái đơn, sau đó đánh dấu approval không còn hợp lệ hoặc ghi lý do bị chặn theo chính sách. Chỉ tiếp tục khi có một **đề xuất mới hợp lệ** và quy trình phê duyệt tương ứng, không sửa record cũ để vượt qua điều kiện.
+**Self-check question:** A manager approved canceling `DH-1001`. Before the worker runs, the requester's account loses `orders.cancel` and the order transitions to shipped. The worker still sees `approvalState=APPROVED`. May it call `cancel_order`? **No.** It must check current permissions and order state, then mark the approval invalid or record the policy block reason. Proceed only with a **new valid proposal** and matching approval workflow—never edit the old record to bypass checks.
 
-## 24. Tài liệu tham khảo để đối chiếu khi triển khai
+## 24. References for implementation verification
 
-Những nguồn dưới đây giúp triển khai đúng bộ phiên bản và ngữ cảnh bảo mật; **không phải bằng chứng rằng một API approval được Spring AI cung cấp sẵn**:
+The sources below assist with aligning versions and security contexts; **they are not claims that Spring AI provides a built-in approval API**:
 
-- **Spring AI Tool Calling:** mô hình `@Tool`, `ToolCallback`, `ToolCallbackProvider` và `ChatClient`; cần đối chiếu đúng version. https://docs.spring.io/spring-ai/reference/api/tools.html
-- **Spring AI MCP Client/Server:** cấu hình transport, tích hợp tool callbacks, resources/prompts và xử lý kết nối. https://docs.spring.io/spring-ai/reference/api/mcp/
-- **Model Context Protocol Specification:** các phương thức `tools/list`, `tools/call`, security, elicitation và Tasks tùy phiên bản. https://modelcontextprotocol.io/specification
-- **Spring Security Reference:** authentication, method security, OAuth2 resource server và authorization. https://docs.spring.io/spring-security/reference/
-- **OWASP Authorization Cheat Sheet:** kiểm quyền theo từng request, deny by default và đối tượng được bảo vệ. https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html
-- **OWASP Transaction Authorization Cheat Sheet:** phân tích phê duyệt hành động, ràng buộc giao dịch, chống thay đổi nội dung và bypass. https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html
+- **Spring AI Tool Calling:** `@Tool`, `ToolCallback`, `ToolCallbackProvider`, and `ChatClient` model; verify against your exact version. https://docs.spring.io/spring-ai/reference/api/tools.html
+- **Spring AI MCP Client/Server:** transport setup, tool callback integration, resources/prompts, and connection handling. https://docs.spring.io/spring-ai/reference/api/mcp/
+- **Model Context Protocol Specification:** `tools/list`, `tools/call`, security, elicitation, and Tasks per version. https://modelcontextprotocol.io/specification
+- **Spring Security Reference:** authentication, method security, OAuth2 resource server, and authorization. https://docs.spring.io/spring-security/reference/
+- **OWASP Authorization Cheat Sheet:** per-request authorization, deny by default, and protected objects. https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html
+- **OWASP Transaction Authorization Cheat Sheet:** action approval, transaction binding, preventing content tampering and bypass. https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html
 
-**Nguyên tắc cuối:** hệ thống kiểm soát hành động an toàn không chỉ hỏi **“đã được duyệt chưa?”** mà còn hỏi **“ai duyệt, duyệt đúng việc gì, quyền còn hiệu lực không, đối tượng có còn ở trạng thái cho phép không, và hành động đã thực thi lần nào chưa?”**.
+**Final principle:** a secure action-control system does not just ask **“was it approved?”**—it also asks **“who approved it, exactly what did they approve, are permissions still valid, is the target still in an eligible state, and has the action already executed?”**.

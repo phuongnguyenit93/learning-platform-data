@@ -1,68 +1,68 @@
-# Kiểm thử acknowledgement
+# Acknowledgement Testing
 
-*Xác nhận broker chỉ giải phóng message hoặc tiến offset sau khi consumer xử lý theo đúng chính sách*
+*Confirming that the broker only releases a message or advances the offset after the consumer processes it according to policy*
 
-Khi application event được externalize từ Spring Modulith sang RabbitMQ hoặc Kafka, producer gửi message và consumer nhận message ở hai tiến trình độc lập. Consumer cần thông báo cho broker rằng message đã được xử lý đến mức nào. Với RabbitMQ, cơ chế này là acknowledgement (ACK), negative acknowledgement (NACK) hoặc reject. Với Kafka, consumer ghi nhận tiến độ bằng cách commit offset của partition. Kiểm thử acknowledgement xác nhận message không bị xác nhận quá sớm, lỗi có thể được giao lại và tiến độ chỉ tiến lên theo đúng hợp đồng.
+When application events are externalized from Spring Modulith to RabbitMQ or Kafka, the producer sends messages and the consumer receives them in two independent processes. The consumer must inform the broker how far message processing has progressed. With RabbitMQ, this mechanism is acknowledgement (ACK), negative acknowledgement (NACK), or reject. With Kafka, the consumer records progress by committing a partition offset. Acknowledgement testing confirms that messages are not acknowledged too early, errors can be redelivered, and progress advances strictly according to contract.
 
-ACK là ranh giới quan trọng giữa việc nhận message và việc hoàn tất side effect. Nếu ACK trước khi dữ liệu nghiệp vụ được commit, ứng dụng có thể mất message khi tiến trình dừng. Nếu xử lý thành công nhưng ACK bị mất, broker có thể giao lại message. Vì vậy, consumer vẫn cần idempotency ngay cả khi acknowledgement được cấu hình đúng.
+ACK is the critical boundary between receiving a message and completing side effects. If you ACK before business data commits, the application can lose messages when a process stops. If processing succeeds but the ACK is lost, the broker may redeliver the message. Therefore, consumers still need idempotency even when acknowledgement is configured properly.
 
-## 1. Phân biệt các loại acknowledgement
+## 1. Distinguishing acknowledgement types
 
-Không có một cơ chế ACK chung cho mọi broker. Trước khi viết test, cần xác định chính xác đang kiểm tra xác nhận ở phía producer, consumer hay tiến độ đọc:
+There is no single ACK mechanism shared across all brokers. Before writing tests, identify precisely whether you are verifying producer-side confirmation, consumer-side acknowledgement, or read progress:
 
-| Cơ chế | Phía | Ý nghĩa |
+| Mechanism | Side | Meaning |
 |---|---|---|
-| Publisher confirm (RabbitMQ) | Producer | Broker xác nhận đã xử lý publish theo giao thức confirm |
-| Publisher return (RabbitMQ) | Producer | Thông báo message `mandatory` không được route đến queue nào |
-| Consumer ACK (RabbitMQ) | Consumer | Consumer xác nhận một hoặc nhiều delivery đã xử lý |
-| Consumer NACK/reject (RabbitMQ) | Consumer | Consumer từ chối delivery; có thể requeue hoặc dead-letter tùy cờ và cấu hình |
-| Offset commit (Kafka) | Consumer | Ghi nhận vị trí tiếp theo cần đọc cho một partition và consumer group |
+| Publisher confirm (RabbitMQ) | Producer | Broker confirms it handled the publish under the confirm protocol |
+| Publisher return (RabbitMQ) | Producer | Notifies that a `mandatory` message could not be routed to any queue |
+| Consumer ACK (RabbitMQ) | Consumer | Consumer confirms one or more deliveries have been processed |
+| Consumer NACK/reject (RabbitMQ) | Consumer | Consumer rejects deliveries; may requeue or dead-letter depending on flags and configuration |
+| Offset commit (Kafka) | Consumer | Records the next position to read for a partition and consumer group |
 
-Publisher confirm không chứng minh consumer đã xử lý message. Consumer ACK không chứng minh side effect ở một dịch vụ bên ngoài đã hoàn tất nếu handler xác nhận quá sớm. Kafka offset commit cũng không phải ACK cho từng record theo giao thức RabbitMQ; nó ghi nhận tiến độ đọc của consumer group.
+A publisher confirm does not prove the consumer processed the message. A consumer ACK does not prove side effects in an external service completed if the handler acknowledges too early. A Kafka offset commit is also not a per-record ACK like in RabbitMQ; it records the read progress of a consumer group.
 
-## 2. Xác định hợp đồng acknowledgement của consumer
+## 2. Defining the consumer's acknowledgement contract
 
-Trước khi kiểm thử, viết rõ điều kiện nào cho phép consumer xác nhận message:
+Before testing, clearly write down the conditions under which the consumer is allowed to acknowledge a message:
 
-- Dữ liệu nghiệp vụ đã được ghi bền vững chưa?
-- Transaction database đã commit trước ACK chưa?
-- Lỗi tạm thời có được retry hoặc requeue không?
-- Lỗi vĩnh viễn có được chuyển đến dead-letter destination không?
-- Một batch có được xác nhận toàn bộ khi chỉ một record thành công không?
-- Khi tiến trình dừng giữa xử lý và ACK, message sẽ được giao lại như thế nào?
-- Nếu ACK đã gửi nhưng phản hồi bị mất, consumer có chịu được duplicate không?
+- Has the business data been durably persisted?
+- Did the database transaction commit before ACK?
+- Are transient errors retried or requeued?
+- Are permanent errors routed to a dead-letter destination?
+- Should an entire batch be acknowledged if only one record succeeded?
+- When the process stops between processing and ACK, how will the message be redelivered?
+- If an ACK was sent but the response was lost, can the consumer tolerate duplicates?
 
-Với listener cập nhật read model trong cùng database, một quy tắc an toàn phổ biến là commit transaction cập nhật projection trước khi xác nhận delivery. Với side effect bên ngoài, cần idempotency key hoặc trạng thái đối soát vì ACK không thể tạo transaction nguyên tử với API từ xa.
+For a listener updating a read model in the same database, a common safe rule is to commit the projection update transaction before acknowledging delivery. For external side effects, you need an idempotency key or reconciliation state because an ACK cannot form an atomic transaction with a remote API.
 
-## 3. RabbitMQ: ACK, NACK và reject
+## 3. RabbitMQ: ACK, NACK, and reject
 
-RabbitMQ giao message đến consumer với delivery tag gắn với channel. Consumer có thể:
+RabbitMQ delivers messages to consumers with a delivery tag bound to a channel. A consumer can:
 
-- `basicAck`: xác nhận message đã xử lý.
-- `basicNack`: từ chối một hoặc nhiều delivery; có thể chọn requeue.
-- `basicReject`: từ chối một delivery; có thể chọn requeue.
+- `basicAck`: confirm the message has been processed.
+- `basicNack`: reject one or more deliveries; optionally requeue.
+- `basicReject`: reject a single delivery; optionally requeue.
 
-Nếu `requeue=false`, message bị từ chối có thể được dead-letter nếu queue có cấu hình dead-letter exchange; nếu không có DLX, message có thể bị loại bỏ. Nếu `requeue=true`, message được đưa lại queue và có thể được giao lại ngay. Requeue liên tục khi dependency vẫn lỗi có thể tạo vòng lặp nóng.
+If `requeue=false`, a rejected message can be dead-lettered if the queue has a dead-letter exchange configured; if there is no DLX, the message may be discarded. If `requeue=true`, the message returns to the queue and may be redelivered immediately. Continuous requeuing while a dependency keeps failing can create a hot loop.
 
-`deliveryTag` chỉ có ý nghĩa trong channel đã nhận message và phải được ACK/NACK trên chính channel đó. Cờ `multiple=true` áp dụng xác nhận hoặc từ chối cho các delivery chưa xác nhận đến delivery tag được chỉ định; dùng sai có thể xác nhận nhầm message đang xử lý song song.
+A `deliveryTag` is only meaningful within the channel that received the message and must be ACKed/NACKed on that same channel. The `multiple=true` flag applies the acknowledgement or rejection to all unacknowledged deliveries up to the specified delivery tag; misusing it can accidentally acknowledge messages still being processed concurrently.
 
-## 4. Kiểm thử ACK tự động trong Spring AMQP
+## 4. Testing automatic ACK in Spring AMQP
 
-Spring AMQP có các chế độ acknowledgement của listener container:
+Spring AMQP provides listener container acknowledgement modes:
 
-| Chế độ | Hành vi khái quát | Điều cần kiểm thử |
+| Mode | General behavior | What to test |
 |---|---|---|
-| `NONE` | Broker tự xác nhận khi giao message theo chế độ auto-ack của giao thức | Message không còn được giữ để redelivery nếu consumer chết sau khi nhận |
-| `AUTO` | Container ACK khi listener hoàn tất thành công; exception được xử lý theo error handler/retry configuration | Thành công thì ACK; lỗi đi theo retry/reject policy |
-| `MANUAL` | Listener tự quyết định ACK/NACK/reject | ACK chỉ sau side effect; nhánh lỗi có quyết định rõ ràng |
+| `NONE` | Broker auto-acknowledges on delivery under protocol auto-ack mode | Messages are not retained for redelivery if the consumer crashes after receipt |
+| `AUTO` | Container ACKs when the listener finishes normally; exceptions are handled via error handler/retry configuration | Success ACKs; failures follow retry/reject policy |
+| `MANUAL` | Listener explicitly decides ACK/NACK/reject | ACK only after side effects; error paths make explicit decisions |
 
-`AUTO` là chế độ thường dùng khi listener trả về bình thường sau xử lý thành công và ném exception khi cần container xử lý lỗi. Cần kiểm tra cấu hình retry, requeue và dead-letter đi kèm; chỉ nhìn tên `AUTO` không đủ để biết message lỗi sẽ đi đâu.
+`AUTO` is commonly used when the listener returns normally after successful processing and throws exceptions when the container should handle failures. You must verify the accompanying retry, requeue, and dead-letter configuration; looking at the name `AUTO` alone does not tell you where failed messages go.
 
-Với `MANUAL`, listener hoặc thành phần xử lý phải gửi ACK/NACK rõ ràng. Nếu listener quên ACK, delivery có thể ở trạng thái unacknowledged và được giao lại khi channel đóng. Nếu ACK trước khi transaction commit, dữ liệu có thể mất tính nhất quán.
+With `MANUAL`, the listener or processor must explicitly send ACK/NACK. If the listener forgets to ACK, the delivery can stay unacknowledged and be redelivered when the channel closes. If it ACKs before the transaction commits, data consistency can be lost.
 
-## 5. Ví dụ listener manual acknowledgement
+## 5. Manual acknowledgement listener example
 
-Ví dụ dưới đây minh họa việc chỉ ACK sau khi service nghiệp vụ trả về thành công:
+The example below illustrates only ACKing after the business service returns successfully:
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -96,13 +96,13 @@ class PaymentMessageListener implements ChannelAwareMessageListener {
 }
 ```
 
-`decode` là hàm giải mã theo converter/hợp đồng của ứng dụng. Ví dụ minh họa phân nhánh lỗi; trong production cần cấu hình DLX cho message reject, tránh requeue tức thì không giới hạn và xử lý trường hợp chính thao tác ACK/NACK thất bại. Nếu `handler.handle` dùng transaction, phải bảo đảm transaction đã commit trước khi phương thức trả về và listener gửi ACK.
+`decode` is a decoding function matching the application's converter/contract. The example illustrates error branching; in production you should configure a DLX for rejected messages, avoid unbounded immediate requeuing, and handle cases where the ACK/NACK operation itself fails. If `handler.handle` uses a transaction, ensure the transaction commits before the method returns and the listener sends the ACK.
 
-Không giữ channel hoặc delivery tag để ACK từ một thread tùy ý sau khi channel đã đóng. Nếu xử lý bất đồng bộ, cần dùng cơ chế container hỗ trợ asynchronous listener và acknowledgement tương ứng với phiên bản Spring AMQP; không tự chuyển delivery tag qua thread mà không kiểm soát vòng đời channel.
+Do not hold onto a channel or delivery tag to ACK from an arbitrary thread after the channel has closed. If processing asynchronously, use container-supported asynchronous listener and acknowledgement mechanisms appropriate to your Spring AMQP version; do not pass delivery tags across threads without controlling channel lifecycle.
 
-## 6. Kiểm thử RabbitMQ ACK khi xử lý thành công
+## 6. Testing RabbitMQ ACK on successful processing
 
-Một integration test có thể khởi chạy RabbitMQ bằng Testcontainers, khai báo queue và gửi một message. Sau khi listener xử lý thành công, kiểm tra message không còn trong queue và side effect đã được ghi nhận.
+An integration test can start RabbitMQ via Testcontainers, declare the queue, and send a message. After the listener processes it successfully, verify that the message is no longer in the queue and the side effect was recorded.
 
 ```java
 @Testcontainers
@@ -133,82 +133,82 @@ class RabbitAcknowledgementTest {
 }
 ```
 
-Queue, exchange, binding, DTO và cấu hình container là fixture của ứng dụng. Test dùng polling có timeout để chờ side effect; sau đó xác nhận message đã được ACK và không còn sẵn sàng trong queue. Không dùng `receive()` làm bằng chứng duy nhất: message có thể đã được consumer nhận nhưng vẫn unacknowledged. Khi cần kiểm tra chính xác trạng thái broker, kết hợp queue depth/management API hoặc test consumer chuyên dụng.
+The queue, exchange, binding, DTO, and container configuration are application fixtures. The test uses bounded polling to wait for the side effect, then confirms the message was ACKed and is no longer available in the queue. Do not rely on `receive()` as sole proof: a message might have been received by a consumer while still remaining unacknowledged. When you need exact broker state, combine queue depth/management API checks or a dedicated test consumer.
 
-## 7. Kiểm thử NACK, requeue và dead-letter
+## 7. Testing NACK, requeue, and dead-letter
 
-Tạo các kịch bản riêng cho từng chính sách lỗi:
+Create separate scenarios for each failure policy:
 
-1. Listener gặp lỗi tạm thời và NACK với `requeue=true`; message có thể được giao lại.
-2. Listener gặp lỗi dữ liệu vĩnh viễn và reject với `requeue=false`; message được route đến DLX nếu queue cấu hình DLX.
-3. Retry có giới hạn; sau số lần thử quy định, message đi vào dead-letter queue.
-4. Consumer bị dừng trước ACK; message unacknowledged được requeue khi channel/connection đóng.
-5. Dependency phục hồi; message retry được xử lý và ACK thành công.
+1. Listener hits a transient error and NACKs with `requeue=true`; the message can be redelivered.
+2. Listener hits a permanent data error and rejects with `requeue=false`; the message is routed to the DLX if the queue configures one.
+3. Bounded retry; after the configured number of attempts, the message enters the dead-letter queue.
+4. Consumer stops before ACK; the unacknowledged message is requeued when the channel/connection closes.
+5. Dependency recovers; the retried message is processed and ACKed successfully.
 
-Không chỉ assert rằng message “xuất hiện lại” mà không kiểm tra số lần giao. Một cấu hình requeue tức thì có thể làm listener lặp vô hạn và khiến test treo. Dùng retry có backoff hoặc giới hạn số lần, đồng thời theo dõi redelivery metadata và dead-letter count.
+Do not merely assert that the message "reappears" without checking the delivery count. An immediate-requeue configuration can trap the listener in an infinite loop and hang the test. Use retries with backoff or bounded attempts while tracking redelivery metadata and dead-letter counts.
 
-## 8. Kiểm thử cửa sổ lỗi giữa commit và ACK
+## 8. Testing the failure window between commit and ACK
 
-Đây là tình huống quan trọng nhất để kiểm chứng idempotency:
+This is the most important scenario for verifying idempotency:
 
-1. Consumer nhận message.
-2. Handler cập nhật database và transaction commit.
-3. Tiến trình dừng hoặc channel đóng trước khi ACK được broker ghi nhận.
-4. RabbitMQ giao lại message.
-5. Consumer nhận duplicate và phải không lặp side effect.
+1. Consumer receives the message.
+2. Handler updates the database and commits the transaction.
+3. Process stops or channel closes before the ACK is recorded by the broker.
+4. RabbitMQ redelivers the message.
+5. Consumer receives the duplicate and must not repeat the side effect.
 
-Test nên mô phỏng việc handler đã commit nhưng ACK không xảy ra, sau đó khởi động hoặc cho consumer nhận lại message. Xác nhận database chỉ có một kết quả nghiệp vụ, inbox chỉ ghi một event ID và lần giao lại được ACK sau khi handler nhận diện duplicate.
+The test should simulate the handler committing while ACK fails to occur, then restart or let the consumer receive the message again. Verify the database has only one business outcome, the inbox records only one event ID, and the redelivery is ACKed after the handler identifies the duplicate.
 
-Không thể tạo transaction nguyên tử giữa database ứng dụng và ACK RabbitMQ chỉ bằng cách đặt `@Transactional` trên listener. Nếu dùng transaction synchronization hoặc channel transaction, cần hiểu rõ phạm vi và thứ tự commit; vẫn cần idempotency để bảo vệ các tình huống mất kết nối và kết quả không rõ ràng.
+You cannot create an atomic transaction between the application database and a RabbitMQ ACK simply by putting `@Transactional` on a listener. If using transaction synchronization or channel transactions, understand their scope and commit order; idempotency is still required to guard against disconnects and indeterminate outcomes.
 
-## 9. Publisher confirm khác consumer ACK
+## 9. Publisher confirms differ from consumer ACKs
 
-Khi test producer RabbitMQ, publisher confirm xác nhận broker đã xử lý publish theo giao thức confirm. Nếu producer dùng `mandatory`, publisher return giúp phát hiện message không route được đến queue. Hai tín hiệu này không chứng minh consumer đã xử lý message.
+When testing a RabbitMQ producer, publisher confirms verify that the broker handled the publish under the confirm protocol. If the producer uses `mandatory`, publisher returns help catch messages that could not route to any queue. Neither signal proves a consumer processed the message.
 
-Một bộ test producer có thể kiểm tra:
+A producer test suite can verify:
 
-- Broker confirm publish thành công.
-- Broker trả lỗi hoặc confirm bị timeout.
-- Message `mandatory` không có binding tạo publisher return.
-- Message có binding đến đúng queue.
-- Ứng dụng xử lý trường hợp confirm không rõ ràng mà không phát sinh side effect trùng ở consumer.
+- Broker confirms a successful publish.
+- Broker returns an error or confirm times out.
+- A `mandatory` message with no binding triggers a publisher return.
+- A message with a binding reaches the right queue.
+- The application handles indeterminate confirm outcomes without causing duplicate side effects at the consumer.
 
-Khi Spring Modulith externalization adapter gửi event, cần xác định adapter hoàn tất publication theo thời điểm nào: sau khi gọi API publish, sau publisher confirm hay theo semantics riêng của integration. Event Publication Registry ghi nhận trạng thái của publication theo cơ chế adapter; không mặc định trạng thái `completed` có nghĩa consumer bên ngoài đã hoàn tất xử lý nghiệp vụ.
+When a Spring Modulith externalization adapter sends an event, determine at what point the adapter marks the publication complete: after calling the publish API, after publisher confirm, or under integration-specific semantics. The Event Publication Registry records publication status according to the adapter's mechanism; do not assume `completed` means external consumers finished business processing.
 
-## 10. Kafka: offset commit là acknowledgement tiến độ
+## 10. Kafka: offset commit is progress acknowledgement
 
-Kafka không dùng per-message consumer ACK giống RabbitMQ. Consumer đọc record từ partition và commit offset thể hiện vị trí tiếp theo cần đọc. Nếu consumer commit offset trước khi dữ liệu nghiệp vụ bền vững, record có thể bị bỏ qua sau restart. Nếu dữ liệu đã commit nhưng offset chưa được commit, record có thể được đọc lại.
+Kafka does not use per-message consumer ACKs like RabbitMQ. Consumers read records from partitions and commit an offset representing the next position to read. If a consumer commits the offset before business data is durable, records can be skipped after a restart. If data commits before the offset commits, records can be read again.
 
-Với Spring Kafka, `AckMode` quyết định thời điểm container commit offset:
+With Spring Kafka, `AckMode` determines when the container commits offsets:
 
-| AckMode | Hành vi khái quát |
+| AckMode | General behavior |
 |---|---|
-| `RECORD` | Commit sau khi listener xử lý từng record thành công |
-| `BATCH` | Commit sau khi tất cả record trong batch poll được xử lý thành công |
-| `TIME` / `COUNT` / `COUNT_TIME` | Commit theo điều kiện thời gian, số record hoặc kết hợp |
-| `MANUAL` | Listener gọi `Acknowledgment.acknowledge()`; container commit theo semantics của mode |
-| `MANUAL_IMMEDIATE` | Yêu cầu commit ngay khi acknowledge trên consumer thread; hành vi cần được xác nhận theo cấu hình/version |
+| `RECORD` | Commits after the listener processes each record successfully |
+| `BATCH` | Commits after all records in the polled batch are processed successfully |
+| `TIME` / `COUNT` / `COUNT_TIME` | Commits based on time, record count, or a combination |
+| `MANUAL` | Listener calls `Acknowledgment.acknowledge()`; container commits per mode semantics |
+| `MANUAL_IMMEDIATE` | Requests an immediate commit when acknowledged on the consumer thread; verify behavior per configuration/version |
 
-Tên và chi tiết hỗ trợ có thể khác theo phiên bản Spring Kafka. Kiểm tra tài liệu phiên bản dự án và cấu hình `enable.auto.commit`, error handler, transaction và concurrency trước khi viết assertion.
+Mode names and support details may vary by Spring Kafka version. Check your project version's documentation as well as `enable.auto.commit`, error handler, transaction, and concurrency configuration before writing assertions.
 
-## 11. Kiểm thử Kafka offset và redelivery
+## 11. Testing Kafka offsets and redelivery
 
-Với Kafka, test nên xác nhận offset chỉ tiến sau khi xử lý thành công theo AckMode đã chọn. Có thể dùng Kafka Testcontainer hoặc môi trường broker tương thích, tạo topic riêng và consumer group riêng cho từng test.
+With Kafka, tests should confirm that the offset only advances after successful processing under the chosen `AckMode`. You can use a Kafka Testcontainer or compatible broker environment with a dedicated topic and consumer group per test.
 
-Các tình huống:
+Scenarios:
 
-- Listener xử lý thành công; offset của partition tiến đến vị trí kế tiếp.
-- Listener ném exception; offset không tiến vượt qua record chưa xử lý nếu chính sách retry yêu cầu xử lý lại.
-- Consumer dừng sau DB commit nhưng trước offset commit; record được đọc lại và consumer idempotent.
-- Batch có một record lỗi; offset không vượt qua record chưa hoàn tất theo semantics của container/error handler.
-- Rebalance xảy ra khi consumer đang xử lý; partition được giao lại và record chưa commit được xử lý an toàn.
-- Consumer group khác đọc cùng topic độc lập; offset của group này không ảnh hưởng group kia.
+- Listener succeeds; the partition offset advances to the next position.
+- Listener throws an exception; the offset does not advance past the unprocessed record if the retry policy requires reprocessing.
+- Consumer stops after DB commit but before offset commit; the record is read again and the consumer is idempotent.
+- A batch contains one failing record; the offset does not pass the incomplete record under container/error handler semantics.
+- A rebalance occurs while the consumer is processing; partitions are reassigned and uncommitted records are processed safely.
+- Another consumer group reads the same topic independently; one group's offset does not affect the other.
 
-Đọc offset đã commit bằng `AdminClient` hoặc API phù hợp và so sánh với vị trí mong đợi. Nhớ rằng offset commit thường là offset tiếp theo cần đọc, không phải số thứ tự record vừa xử lý. Test phải xét partition cụ thể, không lấy một offset đơn lẻ đại diện cho toàn topic.
+Read committed offsets using `AdminClient` or an appropriate API and compare against the expected position. Remember that a committed offset is normally the next offset to read, not the sequence number of the last processed record. Tests must inspect specific partitions rather than treating a single offset as representative of the whole topic.
 
-## 12. Kiểm thử manual acknowledgement trong Spring Kafka
+## 12. Testing manual acknowledgement in Spring Kafka
 
-Với `MANUAL` hoặc `MANUAL_IMMEDIATE`, listener nhận `Acknowledgment` và quyết định khi nào xác nhận:
+With `MANUAL` or `MANUAL_IMMEDIATE`, the listener receives an `Acknowledgment` and decides when to acknowledge:
 
 ```java
 import org.springframework.kafka.annotation.KafkaListener;
@@ -235,49 +235,49 @@ class PaymentKafkaListener {
 }
 ```
 
-Container factory cần được cấu hình AckMode tương ứng và auto commit phải được kiểm soát theo hướng dẫn Spring Kafka. Nếu `handler.handle` ném exception, listener không gọi acknowledge; error handler quyết định retry, seek hoặc dead-letter theo cấu hình. Nếu handler trả về trước khi transaction database commit, offset có thể được commit quá sớm; bảo đảm transaction hoàn tất trước khi acknowledge.
+The container factory must be configured with the matching `AckMode`, and auto-commit must be controlled according to Spring Kafka guidance. If `handler.handle` throws an exception, the listener does not call `acknowledge`; the error handler decides retry, seek, or dead-letter according to configuration. If the handler returns before the database transaction commits, the offset may commit too early; ensure the transaction completes before acknowledging.
 
-Với `MANUAL`, không giả định lệnh acknowledge luôn commit ngay tại dòng gọi; nó được xử lý theo semantics của container. Nếu cần kiểm tra commit tức thời, xem xét `MANUAL_IMMEDIATE` và thực thi trên consumer thread theo tài liệu phiên bản đang dùng.
+With `MANUAL`, do not assume calling `acknowledge` always commits synchronously at that exact line; it is processed according to container semantics. If you need to test immediate commits, look into `MANUAL_IMMEDIATE` and execute on the consumer thread according to your version's documentation.
 
-## 13. Kiểm thử batch và thứ tự acknowledgement
+## 13. Testing batches and acknowledgement ordering
 
-Khi một poll trả nhiều record, commit offset của partition có thể xác nhận tiến độ qua một dải record. Nếu record ở offset 12 lỗi nhưng consumer đã xử lý offset 13 và commit 14, lần khởi động lại có thể bỏ qua record 12. Vì vậy, chỉ commit offset liên tục đã xử lý thành công trong từng partition.
+When a poll returns multiple records, committing a partition offset acknowledges progress across a range of records. If the record at offset 12 fails while the consumer processes offset 13 and commits 14, a restart can skip record 12. Therefore, only commit contiguous offsets that were successfully processed within each partition.
 
-Với RabbitMQ, `basicAck(deliveryTag, multiple=true)` cũng có thể xác nhận tất cả delivery chưa ACK đến tag đó. Nếu consumer xử lý song song và message có thời gian hoàn tất khác nhau, xác nhận nhiều delivery dựa trên tag lớn nhất có thể ACK nhầm message nhỏ hơn vẫn đang chạy. Chỉ dùng multiple ACK khi thứ tự hoàn tất được kiểm soát.
+With RabbitMQ, `basicAck(deliveryTag, multiple=true)` can also confirm all unACKed deliveries up to that tag. If consumers process in parallel and messages finish at different speeds, confirming multiple deliveries based on the highest tag can mistakenly ACK lower-tag deliveries still in flight. Only use multiple ACKs when completion order is controlled.
 
-Test batch nên cố ý làm một record/message ở giữa thất bại, xác nhận các record trước/sau không làm tiến checkpoint vượt qua vị trí lỗi và sau retry dữ liệu không bị mất hoặc lặp side effect.
+Batch tests should intentionally fail a record/message in the middle, verify that surrounding records do not advance the checkpoint past the failed position, and verify that after retry no data is lost or side effects duplicated.
 
-## 14. Kết hợp acknowledgement với transaction và idempotency
+## 14. Combining acknowledgement with transactions and idempotency
 
-ACK/offset commit và transaction database là hai cơ chế độc lập trong nhiều cấu hình phổ biến. Có thể xảy ra hai cửa sổ lỗi:
+ACK/offset commit and database transactions are two independent mechanisms in many common configurations. Two failure windows can happen:
 
-- **Database commit trước, ACK thất bại:** message được giao lại; handler phải phát hiện duplicate.
-- **ACK/offset commit trước, database rollback:** broker nghĩ message đã xong nhưng dữ liệu nghiệp vụ chưa được ghi; có nguy cơ mất xử lý.
+- **Database commits first, ACK fails:** the message is redelivered; the handler must detect duplicates.
+- **ACK/offset commits first, database rolls back:** the broker thinks the message is done while business data was never saved; processing risks being lost.
 
-Quy tắc phổ biến là chỉ xác nhận sau khi side effect trong database đã commit. Kết hợp inbox table có unique constraint `(consumer_name, event_id)` và cập nhật read model trong cùng transaction. Nếu message được giao lại, inbox ngăn side effect lặp; handler có thể xác nhận duplicate an toàn.
+The common rule is to acknowledge only after the database side effects have committed. Combine an inbox table with a unique constraint `(consumer_name, event_id)` and update the read model in the same transaction. If the message is redelivered, the inbox prevents repeated side effects; the handler can safely acknowledge the duplicate.
 
-Với side effect bên ngoài, truyền idempotency key ổn định đến API đích hoặc dùng outbox/process manager và đối soát. Không tuyên bố exactly-once end-to-end chỉ vì broker có ACK hoặc Kafka có offset commit.
+For external side effects, pass a stable idempotency key to the target API or use an outbox/process manager with reconciliation. Do not claim end-to-end exactly-once merely because the broker has ACKs or Kafka has offset commits.
 
-## 15. Kiểm thử với Testcontainers và dữ liệu cô lập
+## 15. Testing with Testcontainers and isolated data
 
-Broker test cần dùng destination và consumer group riêng để tránh message tồn từ test khác. Testcontainers giúp kiểm tra broker thật trong pipeline:
+Broker tests need dedicated destinations and consumer groups to avoid leftover messages from other tests. Testcontainers helps verify real brokers in pipelines:
 
-- RabbitMQ: kiểm tra queue, exchange, binding, delivery tag, ACK/NACK, requeue, DLX, publisher confirm và return.
-- Kafka: kiểm tra topic, partition, consumer group, offset commit, rebalance và redelivery.
-- Consumer: dùng database test có transaction và unique constraint tương tự môi trường chạy.
-- Cleanup: drain hoặc xóa destination do test sở hữu; không purge queue/topic dùng chung khi test chạy song song.
+- RabbitMQ: test queues, exchanges, bindings, delivery tags, ACK/NACK, requeue, DLX, publisher confirms, and returns.
+- Kafka: test topics, partitions, consumer groups, offset commits, rebalances, and redelivery.
+- Consumer: use a test database with transactions and unique constraints matching the runtime environment.
+- Cleanup: drain or delete test-owned destinations; do not purge shared queues/topics when tests run in parallel.
 
-Dùng polling với timeout hữu hạn để chờ side effect hoặc offset commit. Không dùng `Thread.sleep` cố định làm bằng chứng ACK đã hoàn tất. Khi test cần kiểm tra message chưa bị ACK, quan sát trạng thái unacknowledged/queue hoặc offset commit; một lần `receive()` trả về `null` chưa đủ chứng minh không có delivery đang được consumer giữ.
+Use polling with finite timeouts to wait for side effects or offset commits. Do not use fixed `Thread.sleep` as proof that an ACK completed. When a test needs to verify a message has not been ACKed yet, inspect unacknowledged/queue state or committed offsets; a single `receive()` returning `null` does not prove no delivery is being held by a consumer.
 
-## 16. Những điểm cần nhớ
+## 16. Key takeaways
 
-- RabbitMQ consumer ACK/NACK và Kafka offset commit là hai semantics khác nhau.
-- Publisher confirm không phải consumer ACK; publisher return chỉ báo message không route được khi dùng mandatory.
-- Với RabbitMQ, kiểm thử `AUTO` và `MANUAL`, ACK/NACK/reject, requeue, redelivery và DLX.
-- Với Kafka, kiểm thử AckMode, offset theo partition, batch, retry và rebalance.
-- Chỉ xác nhận sau khi side effect cần bảo vệ đã bền vững; xử lý duplicate bằng idempotency.
-- Kiểm thử cửa sổ lỗi giữa database commit và ACK/offset commit.
-- Event Publication Registry theo dõi publication phía Spring Modulith; không mặc định nó chứng minh consumer ngoài đã hoàn tất nghiệp vụ.
-- Dùng broker thật/Testcontainers, destination cô lập và assertion có timeout để tránh test sai hoặc chập chờn.
+- RabbitMQ consumer ACK/NACK and Kafka offset commits have two different semantics.
+- Publisher confirms are not consumer ACKs; publisher returns only flag unrouted messages when using mandatory mode.
+- With RabbitMQ, test `AUTO` and `MANUAL`, ACK/NACK/reject, requeue, redelivery, and DLX.
+- With Kafka, test `AckMode`, per-partition offsets, batches, retries, and rebalances.
+- Acknowledge only after protected side effects are durable; handle duplicates via idempotency.
+- Test the failure window between database commit and ACK/offset commit.
+- The Event Publication Registry tracks publications on the Spring Modulith side; do not assume it proves external consumers completed business processing.
+- Use real brokers/Testcontainers, isolated destinations, and timeout-bounded assertions to avoid false or flaky tests.
 
-Khi acknowledgement được kiểm thử theo đúng semantics của từng broker, transaction được hoàn tất trước khi xác nhận và consumer chịu được redelivery, ứng dụng có thể phục hồi sau lỗi mà không âm thầm bỏ message hoặc nhân đôi side effect. Kết hợp kiểm thử ACK với Event Publication Registry, retry và idempotency giúp externalization trong Spring Modulith đáng tin cậy hơn.
+When acknowledgement is tested according to each broker's semantics, transactions complete before acknowledging, and consumers tolerate redelivery, the application can recover from failures without silently dropping messages or duplicating side effects. Combining ACK testing with the Event Publication Registry, retries, and idempotency makes Spring Modulith externalization much more reliable.

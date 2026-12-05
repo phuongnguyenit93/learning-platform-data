@@ -1,61 +1,61 @@
-# Ưu tiên ca phủ định bên cạnh ca truy cập thành công
+# Prioritizing Negative Cases Alongside Successful Access Cases
 
-Một test xác nhận Alice gọi `GET /api/documents/a-1` và nhận `200 OK` là cần thiết, nhưng nó **chưa chứng minh API được bảo vệ**. Endpoint có thể vẫn trả 200 cho người chưa đăng nhập, Bob xem được tài liệu của Alice, tài khoản không có quyền admin gọi được lệnh quản trị, hoặc request thay đổi dữ liệu thiếu CSRF token vẫn được chấp nhận.
+A test confirming that Alice calls `GET /api/documents/a-1` and receives `200 OK` is necessary, yet it **does not prove the API is protected**. The endpoint might still return 200 to unauthenticated users, let Bob read Alice's document, let a non-admin account invoke administrative commands, or accept state-changing requests missing a CSRF token.
 
-Trong chương **Bộ kiểm thử và CI** của module **`SPRING_SECURITY_TESTING`**, mục tiêu là kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên Servlet/MockMvc và Reactive/WebTestClient. Các helper như `@WithMockUser`, `SecurityContext`, `jwt()`, `opaqueToken()`, `oauth2Login()` hay `oidcLogin()` giúp chuẩn bị danh tính thử nghiệm. Tuy nhiên, **bộ test chỉ có ca truy cập thành công sẽ bỏ sót đúng những ranh giới cần từ chối truy cập**. Bài này trình bày cách ưu tiên, thiết kế, chứng minh và đưa các ca phủ định vào CI bên cạnh happy path.
+In the **Test Suites and CI** chapter of the **`SPRING_SECURITY_TESTING`** module, the objective is to verify authentication, authorization, and real HTTP protection using `spring-security-test` on Servlet/MockMvc and Reactive/WebTestClient. Helpers such as `@WithMockUser`, `SecurityContext`, `jwt()`, `opaqueToken()`, `oauth2Login()`, and `oidcLogin()` help prepare test identities. However, **a test suite containing only successful access cases will miss the exact boundaries that must deny access**. This lesson presents how to prioritize, design, prove, and integrate negative cases into CI alongside happy paths.
 
-Sau bài học, bạn sẽ:
+After this lesson, you will be able to:
 
-- Chuyển chính sách quyền thành **cặp ca được phép và bị từ chối**, có ít nhất một phản ví dụ cho mỗi ranh giới quan trọng.
-- Phân biệt `401 Unauthorized`, `403 Forbidden`, redirect login `302`, lỗi CSRF và tài nguyên không tồn tại.
-- Kiểm tra thiếu Authentication, thiếu role/scope, truy cập sai chủ sở hữu (IDOR/BOLA), sai tenant, CSRF và đường đi xác thực JWT/OAuth2/OIDC ở **đúng lớp**.
-- Viết `MockMvc` và `WebTestClient` tests đi qua security filter chain thật; tránh test pass vì `@WithMockUser` hoặc `jwt()` đã bỏ qua bước đang cần kiểm chứng.
-- Xây dựng test có dữ liệu ổn định, không làm rò session/user/token giữa các case và xác nhận **không có side effect khi bị chặn**.
-- Ưu tiên P0 negative regressions trong pipeline CI, nhưng vẫn giữ positive controls để tránh hệ thống “chặn tất cả” mà bộ test vẫn xanh.
+- Turn permission policies into **pairs of allow and deny cases**, with at least one counterexample for every critical boundary.
+- Distinguish `401 Unauthorized`, `403 Forbidden`, login redirects `302`, CSRF failures, and non-existent resources.
+- Test missing Authentication, missing roles/scopes, wrong-owner access (IDOR/BOLA), wrong tenant, CSRF, and JWT/OAuth2/OIDC authentication paths at **the right layer**.
+- Write `MockMvc` and `WebTestClient` tests that traverse the real security filter chain; avoid tests passing because `@WithMockUser` or `jwt()` bypassed the step under verification.
+- Build tests with deterministic data, avoiding session/user/token leakage across cases and verifying **zero side effects when denied**.
+- Prioritize P0 negative regressions in the CI pipeline while keeping positive controls so a "deny everything" system cannot leave the suite green.
 
-## 1. Vì sao happy path xanh chưa nói lên tính an toàn?
+## 1. Why does a green happy path not prove safety?
 
-Giả sử quy tắc nghiệp vụ là:
+Suppose the business rule is:
 
-> Người dùng đã đăng nhập được xem tài liệu của mình. Người có `DOCUMENT_AUDIT` xem được tài liệu của người khác. Chỉ `ROLE_ADMIN` được xem báo cáo quản trị. Request thay đổi dữ liệu từ browser phải đi qua bảo vệ CSRF thích hợp.
+> Logged-in users may view their own documents. Users with `DOCUMENT_AUDIT` may view other users' documents. Only `ROLE_ADMIN` may view administrative reports. Browser state-changing requests must pass appropriate CSRF protection.
 
-Một test “Alice đọc tài liệu Alice → 200” có thể xanh ngay cả khi:
+A test "Alice reads Alice's document → 200" can stay green even when:
 
-1. Developer bỏ `.authenticated()` và anonymous cũng xem được dữ liệu.
-2. Service đọc theo ID nhưng quên kiểm tra chủ tài liệu; Bob xem được dữ liệu Alice (**Broken Object Level Authorization**, thường gọi IDOR).
-3. Điều kiện `hasRole("ADMIN")` vô tình thành `authenticated()`.
-4. CSRF bị vô hiệu hóa trên endpoint dùng cookie/session mà vẫn cho POST thay đổi trạng thái.
-5. Test tạo một `Authentication` giả nên không phát hiện token header bị bỏ qua hoặc decoder không chạy.
+1. A developer removed `.authenticated()` and anonymous users can also view data.
+2. The service fetches by ID but forgets to check document ownership; Bob can read Alice's data (**Broken Object Level Authorization**, commonly called IDOR).
+3. `hasRole("ADMIN")` accidentally became `authenticated()`.
+4. CSRF was disabled on a cookie/session endpoint that still accepts state-changing POSTs.
+5. The test builds a simulated `Authentication` and therefore fails to catch that the token header is ignored or the decoder is not running.
 
-Do đó, mỗi hành vi bảo mật nên có **bất biến được phép** và **bất biến từ chối**:
+Therefore, each security behavior should have both **allow invariants** and **deny invariants**:
 
 ```text
-CHO PHÉP:
-  Alice đã xác thực + tài liệu của Alice         -> 200 và đúng nội dung
-  Admin + ROLE_ADMIN                             -> 200 với route admin
+ALLOW:
+  Authenticated Alice + Alice's document         -> 200 and accurate content
+  Admin + ROLE_ADMIN                             -> 200 on admin route
 
-TỪ CHỐI:
-  Anonymous + endpoint riêng                     -> 401 / redirect login
-  Bob + tài liệu Alice                           -> 403 hoặc 404 theo policy
-  Alice thiếu ROLE_ADMIN + route admin           -> 403
-  Alice + POST thiếu CSRF trong flow cần CSRF    -> 403
-  Bearer hợp lệ nhưng thiếu scope cần thiết       -> 403
-  Bearer không hợp lệ                            -> 401
+DENY:
+  Anonymous + private endpoint                   -> 401 / login redirect
+  Bob + Alice's document                         -> 403 or 404 per policy
+  Alice lacking ROLE_ADMIN + admin route         -> 403
+  Alice + POST missing CSRF in CSRF flow         -> 403
+  Valid Bearer lacking required scope            -> 403
+  Invalid Bearer                                 -> 401
 ```
 
-**Negative test không chỉ là một phép thử status 4xx.** Nó phải kiểm chứng rằng hành động bị cấm **không xảy ra**. Nếu DELETE trả 403 nhưng record vẫn bị xóa, test chỉ assert status đã bỏ sót lỗi rất nghiêm trọng.
+**A negative test is not merely a 4xx status check.** It must verify that the forbidden action **did not happen**. If DELETE returns 403 yet the record is still deleted, a status-only test misses a critical vulnerability.
 
-### Không nhất thiết một ca dương tương ứng đúng một ca âm
+### One positive case does not necessarily correspond to just one negative case
 
-Một route có thể đi qua nhiều ranh giới: authentication, role, tenant, object owner, CSRF, request validation, method security và token expiry. Vì vậy một ca 200 thường cần **nhiều ca phủ định**. Ưu tiên theo rủi ro và theo nơi ra quyết định, không chạy theo tỷ lệ số test dương/âm cố định.
+A route can cross multiple boundaries: authentication, role, tenant, object owner, CSRF, request validation, method security, and token expiry. Thus a single 200 case often requires **multiple negative cases**. Prioritize by risk and decision points rather than chasing a fixed positive-to-negative ratio.
 
 ```mermaid
 flowchart TD
-    A["Một quy tắc quyền"] --> B["Đúng user + action + object: allow"]
+    A["One permission rule"] --> B["Right user + action + object: allow"]
     A --> C["Anonymous: deny"]
-    A --> D["User thiếu role/scope: deny"]
-    A --> E["Sai owner hoặc tenant: deny"]
-    A --> F["Thiếu CSRF/token hợp lệ: deny"]
+    A --> D["User lacking role/scope: deny"]
+    A --> E["Wrong owner or tenant: deny"]
+    A --> F["Missing/invalid CSRF or token: deny"]
     B --> G["CI regression gate"]
     C --> G
     D --> G
@@ -63,49 +63,49 @@ flowchart TD
     F --> G
 ```
 
-## 2. Đọc đúng 401, 403, 302 và lỗi ở các tầng khác nhau
+## 2. Interpreting 401, 403, 302, and failures across layers
 
-HTTP status có ý nghĩa **trong ngữ cảnh cấu hình security hiện tại**, không phải theo một bảng cố định áp dụng cho mọi hệ thống.
+HTTP statuses carry meaning **within the context of the current security configuration**, not according to a fixed table applicable to every system.
 
-| Tình huống | Phản hồi thường gặp | Điều cần kiểm tra |
+| Situation | Typical response | What to check |
 | --- | --- | --- |
-| Anonymous gọi API Basic/Bearer được bảo vệ | `401 Unauthorized` | Authentication entry point, có thể có `WWW-Authenticate` |
-| Anonymous gọi trang có form login | `302` đến trang login | Assert `Location`/redirect thay vì ép 401 |
-| Đã authenticated nhưng thiếu role/authority | `403 Forbidden` | Authorization thực sự chặn |
-| Browser POST thiếu/sai CSRF token | `403 Forbidden` | CSRF filter có thể chặn **trước** kiểm tra Authentication |
-| Object không tồn tại | `404 Not Found` | Khác với không đủ quyền, trừ khi chính sách cố ý che giấu |
-| Cross-user/tenant object | `403` hoặc `404` | Thống nhất contract, kiểm tra fixture tồn tại |
-| Bearer token sai/hết hạn | Thường `401` từ Resource Server | Cần test decoder/introspector, không chỉ mock principal |
-| OAuth2 login callback lỗi | Có thể `302 /login?error` | Failure handler theo cấu hình, không phải HTTP code của IdP |
+| Anonymous calls protected Basic/Bearer API | `401 Unauthorized` | Authentication entry point, possibly `WWW-Authenticate` |
+| Anonymous calls page with form login | `302` to login page | Assert `Location`/redirect instead of forcing 401 |
+| Authenticated but lacking role/authority | `403 Forbidden` | Authorization actually blocks |
+| Browser POST missing/invalid CSRF token | `403 Forbidden` | CSRF filter may block **before** Authentication check |
+| Object does not exist | `404 Not Found` | Distinct from insufficient permission, unless policy intentionally hides existence |
+| Cross-user/tenant object | `403` or `404` | Consistent contract; verify fixture exists |
+| Wrong/expired Bearer token | Usually `401` from Resource Server | Requires decoder/introspector test, not just mock principal |
+| OAuth2 login callback failure | May be `302 /login?error` | Configured failure handler, not IdP's HTTP code |
 
-**Lưu ý về thứ tự filter:** nếu muốn kiểm tra “anonymous bị từ chối vì chưa đăng nhập” ở `POST` có bật CSRF, hãy đưa **CSRF token hợp lệ** vào request. Nếu không, `CsrfFilter` có thể trả 403 trước, khiến bạn không biết authentication entry point sẽ hoạt động ra sao.
+**Filter-order note:** if you want to verify "anonymous is rejected because of no login" on a CSRF-enabled `POST`, include a **valid CSRF token** in the request. Otherwise, `CsrfFilter` may return 403 first, leaving you unaware of how the authentication entry point behaves.
 
-Với browser session, một `302` có thể là redirect sau đăng nhập thành công **hoặc** redirect về màn hình login khi lỗi. Do đó chỉ `status().is3xxRedirection()` không đủ; cần assert `redirectedUrl(...)` và trạng thái được phép/bị chặn ở request tiếp theo.
+With browser sessions, a `302` can be a redirect after successful login **or** a redirect back to the login screen on failure. Hence `status().is3xxRedirection()` alone is insufficient; assert `redirectedUrl(...)` and the allowed/denied state on the subsequent request.
 
-## 3. Xếp hạng ca phủ định theo rủi ro
+## 3. Ranking negative cases by risk
 
-Một nhóm P0 nên chạy ở mọi pull request, đặc biệt với thay đổi liên quan xác thực, phân quyền hoặc bảo vệ tài nguyên:
+A P0 group should run on every pull request, especially for changes affecting authentication, authorization, or resource protection:
 
-| Mức | Ví dụ kiểm thử | Mục tiêu |
+| Tier | Example checks | Goal |
 | --- | --- | --- |
-| **P0 — bắt buộc** | Anonymous không xem dữ liệu riêng; user thường không vào admin; khác owner/tenant không xem được record; CSRF của browser action; token không hợp lệ không được nhận | Chặn regression cấp quyền trái phép |
-| **P1 — thường xuyên** | Scope/role mapping, method security, logout/session replay, refresh/introspection error, OAuth2 state mismatch | Chứng minh các boundary vận hành đúng |
-| **P2 — tích hợp chuyên sâu** | mTLS handshake, CRL/OCSP, timeout IdP, Redis session, race condition, key rotation, proxy forwarding | Kiểm tra hệ thống và phụ thuộc bên ngoài |
+| **P0 — mandatory** | Anonymous cannot view private data; regular user cannot enter admin; different owner/tenant cannot view records; CSRF on browser actions; invalid tokens are rejected | Block unauthorized-access regressions |
+| **P1 — frequent** | Scope/role mapping, method security, logout/session replay, refresh/introspection errors, OAuth2 state mismatch | Prove boundaries operate correctly |
+| **P2 — deep integration** | mTLS handshake, CRL/OCSP, IdP timeout, Redis session, race conditions, key rotation, proxy forwarding | Verify system and external dependencies |
 
-Đây là **khung ưu tiên gợi ý**, không phải xếp hạng mức nguy hiểm cố định. Nếu một hệ thống lấy mTLS làm boundary chính, các test handshake bị từ chối có thể là P0; nếu doanh nghiệp lưu dữ liệu tài chính đa tenant, IDOR/cross-tenant phải thuộc nhóm blocker.
+This is a **suggested prioritization framework**, not a rigid severity classification. If a system uses mTLS as its primary boundary, rejected-handshake tests may be P0; if an organization stores multi-tenant financial data, IDOR/cross-tenant checks must be merge blockers.
 
-Cách chọn thực dụng cho một endpoint mới:
+Practical checklist for a new endpoint:
 
-1. Viết một **positive control** với principal và dữ liệu đúng.
-2. Thêm negative case cho **anonymous** hoặc thiếu chứng thực.
-3. Thêm case **authenticated nhưng thiếu quyền**; với dữ liệu cá nhân, thêm **sai owner/tenant**.
-4. Nếu có side effect, kiểm chứng data store/outbound call **không đổi** khi bị chặn.
-5. Với browser state-changing request, kiểm tra CSRF có/không hợp lệ theo threat model.
-6. Với Bearer/OAuth2/OIDC, bổ sung negative test ở đúng tầng decoder/introspector/callback khi cần xác minh cơ chế thật.
+1. Write one **positive control** with the right principal and data.
+2. Add a negative case for **anonymous** or missing credentials.
+3. Add an **authenticated but insufficient authority** case; for personal data, add **wrong owner/tenant**.
+4. If there are side effects, verify the data store/outbound call **remains unchanged** when denied.
+5. For browser state-changing requests, test valid/missing/invalid CSRF according to the threat model.
+6. For Bearer/OAuth2/OIDC, add negative tests at the real decoder/introspector/callback layer when verifying the actual mechanism.
 
-## 4. Ứng dụng Servlet mẫu có cả đường được phép và bị chặn
+## 4. Sample Servlet application with both allowed and blocked paths
 
-Ví dụ dùng Java 17+, Spring Boot 3.x, Spring Security 6.x với:
+The example uses Java 17+, Spring Boot 3.x, Spring Security 6.x with:
 
 ```text
 Implementation:
@@ -117,9 +117,9 @@ Test:
   spring-security-test
 ```
 
-Để có response dễ assert, API mẫu dùng HTTP Basic cho Authentication; **CSRF vẫn bật** để minh họa endpoint thay đổi dữ liệu.
+To make responses straightforward to assert, the sample API uses HTTP Basic for Authentication; **CSRF remains enabled** to demonstrate state-changing endpoints.
 
-### 4.1. Application và SecurityFilterChain
+### 4.1. Application and SecurityFilterChain
 
 ```java
 import org.springframework.boot.SpringApplication;
@@ -160,17 +160,17 @@ class NegativeSecurityConfig {
                         .anyRequest().permitAll())
                 .httpBasic(Customizer.withDefaults())
                 .formLogin(AbstractHttpConfigurer::disable)
-                // Giữ CSRF mặc định cho ví dụ POST bên dưới.
+                // Keep default CSRF for the POST example below.
                 .build();
     }
 }
 ```
 
-`hasRole("ADMIN")` tìm authority `ROLE_ADMIN`; `authenticated()` chỉ bảo đảm request có principal đã xác thực, **không tự biết bản ghi thuộc ai**. Vì vậy, owner check cần đặt ở tầng dữ liệu/service.
+`hasRole("ADMIN")` checks for authority `ROLE_ADMIN`; `authenticated()` only guarantees the request has an authenticated principal, **not who owns a record**. Therefore, ownership checks belong in the data/service layer.
 
-Việc giữ CSRF trong ví dụ không có nghĩa mọi API Bearer stateless đều phải bảo vệ CSRF giống browser: chính sách thực tế phụ thuộc cách client gửi credential và khả năng trình duyệt tự đính kèm credential. Không sao chép cấu hình này mà không đánh giá threat model.
+Keeping CSRF enabled in this example does not imply every stateless Bearer API needs browser-style CSRF protection: real policy depends on how clients transmit credentials and whether browsers attach credentials automatically. Do not copy this configuration without evaluating your threat model.
 
-### 4.2. DocumentView và method-level ownership
+### 4.2. DocumentView and method-level ownership
 
 ```java
 public class DocumentView {
@@ -221,7 +221,7 @@ class DocumentService {
 }
 ```
 
-`@PostAuthorize` được sử dụng **chỉ cho truy vấn đọc**. Với lệnh cập nhật/xóa, kiểm tra sau lời gọi có thể quá muộn vì side effect đã xảy ra. Các hệ thống lớn nên giới hạn dữ liệu theo owner/tenant ngay từ query, kết hợp method security khi phù hợp.
+`@PostAuthorize` is used **only for read queries**. For updates/deletes, checking after invocation can be too late because side effects have already occurred. Large systems should restrict data by owner/tenant right in the query, combined with method security where appropriate.
 
 ### 4.3. Controller
 
@@ -266,11 +266,11 @@ class NegativeSecurityDemoController {
 }
 ```
 
-Controller gọi `DocumentService` qua Spring bean (AOP proxy), để `@PostAuthorize` thực sự có hiệu lực. Không tạo `new DocumentService()` trong test rồi kết luận method security đã chạy.
+The controller calls `DocumentService` via a Spring bean (AOP proxy) so `@PostAuthorize` actually takes effect. Do not instantiate `new DocumentService()` in a test and conclude method security ran.
 
-## 5. Bộ test MockMvc: positive controls bên cạnh negative cases
+## 5. MockMvc test suite: positive controls alongside negative cases
 
-`@SpringBootTest` và `@AutoConfigureMockMvc` sử dụng security filter chain của ứng dụng. `SecurityMockMvcRequestPostProcessors.user(...)` tạo Authentication test cho request; `csrf()` mô phỏng CSRF token hợp lệ.
+`@SpringBootTest` and `@AutoConfigureMockMvc` use the application's security filter chain. `SecurityMockMvcRequestPostProcessors.user(...)` builds a test `Authentication` for the request; `csrf()` simulates a valid CSRF token.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -388,32 +388,32 @@ class SecurityPolicyMvcTest {
 }
 ```
 
-Ở đây **cùng URL** nhưng input bảo mật khác nhau dẫn đến kết quả đối lập:
+Here, **the same URL** with different security inputs produces opposite outcomes:
 
-- `Alice → /api/docs/a-1` trả 200, trong khi `Bob → /api/docs/a-1` trả 403. Đây là test object-level authorization, không chỉ route authorization.
-- `Root + ROLE_ADMIN` được 200, `Alice + ROLE_USER` bị 403. Nó cho thấy rule `hasRole` được thực thi.
-- POST có CSRF hợp lệ được chấp nhận; POST có thiếu/sai CSRF bị 403.
-- Anonymous với CSRF hợp lệ vẫn bị 401 — vì đã **tách** điều kiện CSRF khỏi điều kiện Authentication trong test.
+- `Alice → /api/docs/a-1` returns 200, while `Bob → /api/docs/a-1` returns 403. This tests object-level authorization, not just route authorization.
+- `Root + ROLE_ADMIN` gets 200; `Alice + ROLE_USER` gets 403. That shows `hasRole` is enforced.
+- POST with valid CSRF is accepted; POST with missing/invalid CSRF returns 403.
+- Anonymous with valid CSRF still returns 401 — because the test **separated** the CSRF condition from the Authentication condition.
 
-**Giới hạn của `user("alice")`:** post-processor không kiểm tra password, HTTP Basic header hay form login. Nếu bài test cần chứng minh user/password thực sự được chấp nhận hoặc từ chối, phải tạo request qua cơ chế credential của ứng dụng; helper ở đây chỉ kiểm tra authorization sau khi có Authentication.
+**Limitation of `user("alice")`:** the post-processor does not check passwords, HTTP Basic headers, or form login. If a test must prove real user/password acceptance or rejection, send the request through the application's credential mechanism; this helper only checks authorization once `Authentication` exists.
 
-### Positive control ngăn test âm “xanh giả”
+### Positive controls prevent "false green" negative tests
 
-Nếu fixture a-1 không tồn tại, một test kỳ vọng Bob nhận 404 có thể PASS dù code **không kiểm tra owner**. Vì vậy phải có control test Alice đọc **cùng bản ghi** thành công. Tương tự, một test “danh sách không có bản ghi tenant B” có thể PASS nếu API luôn trả danh sách rỗng; cần khẳng định bản ghi tenant A vẫn hiện diện.
+If fixture `a-1` does not exist, a test expecting Bob to receive 404 might PASS even if the code **never checks ownership**. Therefore you must have a control test where Alice reads **the same record** successfully. Similarly, a "list contains no tenant B records" test could PASS if the API always returns an empty list; verify that tenant A's records remain present.
 
-## 6. Matrix cho role, authority và scope
+## 6. Matrix for role, authority, and scope
 
-Spring Security phân biệt chuỗi authority nguyên văn. `roles("ADMIN")` tạo `ROLE_ADMIN`; `authorities("ADMIN")` giữ `ADMIN`, không tự đổi tiền tố. JWT scope thường được quy ước thành `SCOPE_...` khi có converter tương ứng.
+Spring Security distinguishes authority strings verbatim. `roles("ADMIN")` creates `ROLE_ADMIN`; `authorities("ADMIN")` keeps `ADMIN` without adding a prefix. JWT scopes are commonly mapped to `SCOPE_...` when a matching converter is present.
 
-| Danh tính | Granted authorities | Rule `hasRole("ADMIN")` | Kết quả |
+| Identity | Granted authorities | `hasRole("ADMIN")` rule | Outcome |
 | --- | --- | --- | --- |
-| Root | `ROLE_ADMIN` | Đạt | 200 |
-| Alice | `ROLE_USER` | Không đạt | 403 |
-| Bob | `ADMIN` | Không đạt | 403 |
-| Service | `SCOPE_admin` | Không đạt | 403 |
-| Anonymous | Không có Authentication | Không đạt | 401 với HTTP Basic |
+| Root | `ROLE_ADMIN` | Pass | 200 |
+| Alice | `ROLE_USER` | Fail | 403 |
+| Bob | `ADMIN` | Fail | 403 |
+| Service | `SCOPE_admin` | Fail | 403 |
+| Anonymous | No Authentication | Fail | 401 with HTTP Basic |
 
-Khi có nhiều kiểu quyền gần giống nhau, dùng `@ParameterizedTest` với dữ liệu rõ ràng:
+When there are several closely related authority shapes, use `@ParameterizedTest` with explicit data:
 
 ```java
 import java.util.stream.Stream;
@@ -442,28 +442,28 @@ void nonAdminAuthoritiesAreDenied(
 }
 ```
 
-Đặt `deniedAdminCases()` và `nonAdminAuthoritiesAreDenied(...)` trong `SecurityPolicyMvcTest` ở mục 5. Test dương `ROLE_ADMIN → 200` vẫn phải tồn tại: một endpoint bị khóa hoàn toàn sẽ có thể làm tất cả parameterized negative cases xanh.
+Place `deniedAdminCases()` and `nonAdminAuthoritiesAreDenied(...)` inside `SecurityPolicyMvcTest` from section 5. The positive test `ROLE_ADMIN → 200` must still exist: a completely locked-down endpoint would make all parameterized negative cases pass.
 
-### “Chỉ sai một điều kiện” là nguyên tắc quan trọng
+### "Only one condition wrong" is a core rule
 
-Khi test một kiểm tra quyền, hãy làm **các tiền điều kiện trước đó hợp lệ**:
+When testing a permission check, make **all preceding preconditions valid**:
 
-| Điều muốn kiểm tra | Phần đầu vào phải hợp lệ | Điều duy nhất cố tình sai |
+| Check under test | Inputs that must be valid | Single intentionally invalid condition |
 | --- | --- | --- |
-| Authentication | Route/method và CSRF phù hợp | Không có principal |
-| Admin role | Đã xác thực | Không có `ROLE_ADMIN` |
-| Object ownership | Đã xác thực và có quyền vào route, CSRF đúng nếu cần | ID thuộc user khác |
-| CSRF | User có đủ quyền thực thi | Token CSRF thiếu/sai |
-| JWT decoder | Bearer header và route phù hợp | Token invalid/expired |
-| OAuth2 callback | Authorization request/session đúng | State khác/code lặp/token exchange fail |
+| Authentication | Matching route/method and CSRF | No principal |
+| Admin role | Authenticated | Missing `ROLE_ADMIN` |
+| Object ownership | Authenticated with route access, valid CSRF if needed | ID belongs to another user |
+| CSRF | Principal with sufficient permission | Missing/invalid CSRF token |
+| JWT decoder | Matching Bearer header and route | Invalid/expired token |
+| OAuth2 callback | Real authorization request/session | Different state/replayed code/token exchange failure |
 
-Một test `DELETE` dùng Bob mà thiếu CSRF nhận 403 **không chứng minh** owner check đã chạy; `CsrfFilter` có thể chặn trước. Khi muốn test owner, hãy cung cấp CSRF hợp lệ.
+A `DELETE` test using Bob without CSRF that gets 403 **does not prove** the owner check ran; `CsrfFilter` may have blocked earlier. When testing ownership, supply a valid CSRF token.
 
-## 7. Ca phủ định còn phải chứng minh không có side effect
+## 7. Negative cases must also prove zero side effects
 
-Một response `403` không đủ an toàn nếu server **đã thay đổi trạng thái trước khi từ chối**. Với các hành động DELETE, cập nhật quyền, chuyển tiền, gửi email hoặc phát sự kiện, hãy quan sát cả hệ quả nghiệp vụ.
+A `403` response is not safe if the server **already mutated state before rejecting**. For DELETE, permission updates, money transfers, email sending, or event publishing, observe business outcomes as well.
 
-Ví dụ nếu project có `DELETE /api/docs/{id}` và một repository lưu trữ thật:
+For instance, if the project has `DELETE /api/docs/{id}` and a real backing repository:
 
 ```java
 @Test
@@ -483,9 +483,9 @@ void deniedDeleteLeavesDocumentUnchanged() throws Exception {
 }
 ```
 
-Đây là **bài tập mở rộng**, chưa chạy nguyên xi với ứng dụng mẫu `Map` ở mục 4: cần bổ sung DELETE endpoint, repository có `findById(...)`, rule kiểm tra quyền trước khi xóa và fixture thực. Test chỉ đáng tin khi controller và repository trong assertion sử dụng **cùng data store**.
+This is an **extension exercise** that does not run verbatim against the `Map` sample app in section 4: you must add a DELETE endpoint, a repository with `findById(...)`, pre-delete authorization rules, and real fixtures. The test is only trustworthy when the controller and the assertion repository use **the same data store**.
 
-Với một outbound gateway có thể dùng mock trong Spring test context:
+For an outbound gateway that can be mocked in the Spring test context:
 
 ```java
 mvc.perform(post("/api/payments")
@@ -496,52 +496,52 @@ mvc.perform(post("/api/payments")
                         + "\"amount\":1000}"))
         .andExpect(status().isForbidden());
 
-// paymentGateway là mock được inject vào application context.
+// paymentGateway is a mock injected into the application context.
 verifyNoInteractions(paymentGateway);
 ```
 
-Snipet này giả định app có POST payments, một ownership policy từ chối Bob và một gateway test mock phù hợp. Nó không thay thế test cổng thanh toán thật, nhưng chứng minh request bị từ chối **không khởi phát outbound call**.
+This snippet assumes the app has a payments POST endpoint, an ownership policy denying Bob, and a suitable mock gateway bean. It does not replace testing the real payment gateway, yet proves that the denied request **triggers no outbound call**.
 
-Một bộ kiểm thử lệnh nhạy cảm nên kiểm tra: không thay đổi record, không gửi event/email, không làm lộ thông tin trong body lỗi, không phát token/session mới, và không lưu trạng thái giúp request tiếp theo vượt qua policy.
+A sensitive-command test suite should verify: no record mutations, no events/emails sent, no information leaks in error bodies, no new tokens/sessions issued, and no persisted state enabling subsequent requests to bypass policy.
 
-**Cảnh báo:** đừng dùng `@PostAuthorize` làm kiểm tra quyền duy nhất cho thao tác ghi. Khi method đã gây side effect rồi mới có quyết định “deny”, phản hồi 403 không cứu được dữ liệu. Phải kiểm tra quyền trước thao tác, hoặc dùng transaction và điều kiện owner/tenant bảo đảm nguyên tử.
+**Warning:** never rely on `@PostAuthorize` as the sole authorization check for write operations. Once a method has caused side effects before deciding to "deny", a 403 response cannot undo the data mutation. Authorize before mutating, or enforce atomic owner/tenant predicates within the transaction.
 
-## 8. Phủ định JWT, opaque token và OAuth2/OIDC ở đúng tầng
+## 8. Negating JWT, opaque tokens, and OAuth2/OIDC at the right layer
 
-Các helper của `spring-security-test` giúp tạo `Authentication` nhanh. Nhưng test chỉ có ý nghĩa nếu nó chạy qua đúng **boundary cần kiểm chứng**.
+`spring-security-test` helpers build `Authentication` quickly. Still, a test is only meaningful if it traverses the **boundary under verification**.
 
-### 8.1. JWT: token đã được chấp nhận nhưng thiếu scope
+### 8.1. JWT: accepted token lacking scope
 
-Giả định một Servlet Resource Server có route `GET /api/reports` yêu cầu `SCOPE_reports.read`, cấu hình `oauth2ResourceServer().jwt()` và controller trả 200 khi được phép:
+Assume a Servlet Resource Server with `GET /api/reports` requiring `SCOPE_reports.read`, configured with `oauth2ResourceServer().jwt()`, and a controller returning 200 when permitted:
 
 ```java
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import static org.springframework.security.test.web.servlet.request
         .SecurityMockMvcRequestPostProcessors.jwt;
 
-// Positive control: có quyền truy cập.
+// Positive control: has access permission.
 mvc.perform(get("/api/reports")
             .with(jwt().authorities(
                     new SimpleGrantedAuthority(
                             "SCOPE_reports.read"))))
         .andExpect(status().isOk());
 
-// Negative control: có Authentication nhưng thiếu quyền.
+// Negative control: has Authentication, lacks permission.
 mvc.perform(get("/api/reports")
             .with(jwt().authorities(
                     new SimpleGrantedAuthority("SCOPE_other"))))
         .andExpect(status().isForbidden());
 ```
 
-Đây là **mẫu cho ứng dụng Resource Server**, không chạy trực tiếp với HTTP Basic application ở mục 4. `jwt()` tạo `JwtAuthenticationToken` thử nghiệm, **không gọi `JwtDecoder`** và không kiểm tra chữ ký/issuer/expiration. Nó phù hợp để kiểm tra authorization **sau khi xác thực**.
+This is a **template for a Resource Server app**; it does not run directly with the HTTP Basic app from section 4. `jwt()` builds a test `JwtAuthenticationToken`, **never calls `JwtDecoder`**, and checks neither signature, issuer, nor expiration. It is suitable for checking **post-authentication** authorization.
 
-### 8.2. JWT hỏng: gửi Authorization header thật qua filter
+### 8.2. Malformed JWT: sending a real Authorization header through the filter
 
-Nếu muốn kiểm tra đường nhận bearer sai, request phải vào filter và decoder thực tế của ứng dụng. Ví dụ với `JwtDecoder` đã được mock trong test context:
+To test the path receiving a bad bearer token, the request must hit the application's real filter and decoder. Example with a mocked `JwtDecoder` in the test context:
 
 ```java
-// Giả định app có resource-server chain, route /api/reports
-// và @MockitoBean JwtDecoder jwtDecoder trong test class.
+// Assumes the app has a resource-server chain, /api/reports route,
+// and @MockitoBean JwtDecoder jwtDecoder in the test class.
 when(jwtDecoder.decode("malformed-test-token"))
         .thenThrow(new BadJwtException("invalid test token"));
 
@@ -553,42 +553,42 @@ mvc.perform(get("/api/reports")
 verify(jwtDecoder).decode("malformed-test-token");
 ```
 
-Các import cần có là `org.springframework.security.oauth2.jwt.BadJwtException`, `org.springframework.http.HttpHeaders`, Mockito `when/verify` và `JwtDecoder`. `@MockitoBean` có trên Spring Framework 6.2+; nếu dùng phiên bản cũ hơn, chọn cơ chế test bean override tương thích.
+Required imports are `org.springframework.security.oauth2.jwt.BadJwtException`, `org.springframework.http.HttpHeaders`, Mockito `when/verify`, and `JwtDecoder`. `@MockitoBean` is available in Spring Framework 6.2+; on older versions, use a compatible test bean override mechanism.
 
-Test này chứng minh **bearer filter đưa chuỗi token tới decoder và từ chối khi decoder báo lỗi**. Để chứng minh validation mật mã, dùng decoder thật cùng test keys, issuer/audience/clock validators; không gọi mock decoder test là “đã kiểm chữ ký”.
+This test proves **the bearer filter forwards the token string to the decoder and rejects when the decoder fails**. To prove cryptographic validation, use a real decoder with test keys and issuer/audience/clock validators; do not call a mocked-decoder test "signature verified".
 
-**Bộ ba quan trọng cho Resource Server:**
-- Bearer thiếu/hỏng/hết hạn → 401.
-- Bearer được chấp nhận nhưng thiếu authority → 403.
-- Bearer được chấp nhận và đủ authority → 200.
+**Essential triad for a Resource Server:**
+- Missing/malformed/expired Bearer → 401.
+- Accepted Bearer lacking authority → 403.
+- Accepted Bearer with sufficient authority → 200.
 
-Nếu chỉ có 401 cho token hỏng và 200 cho token tốt, bạn chưa chứng minh API chặn **token hợp lệ nhưng ít quyền**.
+If you only have 401 for bad tokens and 200 for good tokens, you have not proved the API blocks **valid tokens with insufficient permissions**.
 
-### 8.3. Opaque token và introspection
+### 8.3. Opaque tokens and introspection
 
-`opaqueToken()` / `mockOpaqueToken()` tạo principal từ introspection giả lập và thường không gọi endpoint introspection thật. Dùng chúng cho positive/negative scope sau khi có Authentication.
+`opaqueToken()` / `mockOpaqueToken()` construct a principal from simulated introspection and typically do not call a real introspection endpoint. Use them for positive/negative scope checks after `Authentication`.
 
-Để test token inactive/không hợp lệ, gửi `Authorization: Bearer ...` qua Resource Server và điều khiển `OpaqueTokenIntrospector` hoặc `ReactiveOpaqueTokenIntrospector` trong test. Kiểm tra introspector được gọi và response 401/403 theo chính sách; lỗi hạ tầng introspection cần contract riêng, không mặc định mọi failure đều giống token invalid.
+To test inactive/invalid tokens, send `Authorization: Bearer ...` through the Resource Server and control `OpaqueTokenIntrospector` or `ReactiveOpaqueTokenIntrospector` in tests. Verify the introspector is invoked and responses match 401/403 per policy; introspection infrastructure failures need their own contract rather than assuming every failure behaves like an invalid token.
 
 ### 8.4. OAuth2/OIDC Login
 
-| Mục tiêu | Công cụ phù hợp | Ca phủ định |
+| Goal | Suitable tool | Negative cases |
 | --- | --- | --- |
-| Endpoint sau OAuth2 Login | `oauth2Login()` / `mockOAuth2Login()` | User đã login nhưng thiếu authority |
-| Endpoint sau OIDC Login | `oidcLogin()` / `mockOidcLogin()` | OidcUser đúng nhưng không có quyền nghiệp vụ |
-| Authorization-code callback thật | MockMvc/WebTestClient + IdP stub | `access_denied`, `invalid_grant`, callback replay |
-| OIDC state/nonce validation | Authorization request/session và token validation thật | State mismatch, nonce sai |
-| OAuth2 client outbound | Authorized client manager/repository + HTTP stub | Thiếu token/scope, token endpoint fail |
+| Endpoints after OAuth2 Login | `oauth2Login()` / `mockOAuth2Login()` | Logged-in user lacking authority |
+| Endpoints after OIDC Login | `oidcLogin()` / `mockOidcLogin()` | Valid OidcUser lacking business permission |
+| Real authorization-code callback | MockMvc/WebTestClient + IdP stub | `access_denied`, `invalid_grant`, callback replay |
+| OIDC state/nonce validation | Real authorization request/session and token validation | State mismatch, wrong nonce |
+| Outbound OAuth2 client | Authorized client manager/repository + HTTP stub | Missing token/scope, token endpoint failure |
 
-`oidcLogin()` không thực hiện redirect, token exchange hay ID token validation. Nếu yêu cầu “callback lặp không tạo login mới” là ca P0, phải tạo authorization request, giữ state và session rồi mô phỏng callback/token endpoint. Mock principal test trả lời câu hỏi khác.
+`oidcLogin()` does not execute redirects, token exchanges, or ID token validation. If "replayed callback does not create a new login" is a P0 requirement, you must create the authorization request, preserve state and session, and simulate the callback/token endpoint. Mock-principal tests answer a different question.
 
-### 8.5. Không quên object authorization sau khi có scope
+### 8.5. Do not forget object authorization after having a scope
 
-Token `SCOPE_documents.read` có thể cho phép đọc tài liệu **của tenant hiện tại**, không phải tài liệu thuộc mọi tenant. Hãy thêm ca token hợp lệ/đủ scope nhưng truy cập sai owner hoặc tenant; đọc claim ID từ principal đáng tin và đối chiếu với resource thật ở service/query.
+A `SCOPE_documents.read` token may allow reading documents **for the current tenant**, not documents belonging to all tenants. Add cases with a valid, sufficiently scoped token accessing the wrong owner or tenant; read the trusted ID claim from the principal and compare against the real resource in the service/query.
 
-## 9. WebFlux: cùng tư duy, dùng WebTestClient
+## 9. WebFlux: same mindset, using WebTestClient
 
-Spring WebFlux dùng `SecurityWebFilterChain` và Reactor Context, không dùng Servlet `MockMvc`. Một cấu hình tối thiểu để test role:
+Spring WebFlux uses `SecurityWebFilterChain` and the Reactor Context rather than Servlet `MockMvc`. A minimal configuration for testing roles:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -615,7 +615,7 @@ class ReactiveNegativeSecurityConfig {
 }
 ```
 
-Giả định một WebFlux application có controller `GET /api/me` trả `Mono<String>` là principal name và `GET /api/admin` trả nội dung cho admin. Test:
+Assume a WebFlux application has a `GET /api/me` controller returning `Mono<String>` with the principal name and `GET /api/admin` returning admin content. Tests:
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -683,15 +683,15 @@ class ReactiveSecurityNegativeTest {
 }
 ```
 
-Mẫu test yêu cầu **Spring Boot WebFlux context** chứa cấu hình/2 controller endpoints tương ứng; không trộn Servlet application sample vào cùng context. `bindToApplicationContext(...)` và `apply(springSecurity())` tích hợp WebFlux security chain; `bindToController(...)` trần không tự chứng minh Spring Security filters được chạy.
+This test template requires a **Spring Boot WebFlux context** containing the corresponding configuration and two controller endpoints; do not mix the Servlet sample app into the same context. `bindToApplicationContext(...)` and `apply(springSecurity())` integrate the WebFlux security chain; bare `bindToController(...)` does not prove Spring Security filters execute.
 
-Với API WebFlux thay đổi state và CSRF được bật:
+For a state-changing WebFlux API with CSRF enabled:
 
 ```java
 import static org.springframework.security.test.web.reactive.server
         .SecurityMockServerConfigurers.csrf;
 
-// Giả định POST /api/actions đã tồn tại.
+// Assumes POST /api/actions exists.
 client.mutateWith(mockUser("alice"))
         .post().uri("/api/actions")
         .exchange().expectStatus().isForbidden();
@@ -702,48 +702,48 @@ client.mutateWith(mockUser("alice"))
         .exchange().expectStatus().isOk();
 ```
 
-Đây là snippet mở rộng cần endpoint POST có rule phù hợp. Với API Bearer stateless không dựa vào cookie, chính sách CSRF có thể khác; không đặt “thiếu CSRF luôn phải 403” thành một quy tắc áp dụng mọi HTTP service.
+This is an extension snippet requiring a matching POST endpoint rule. For stateless Bearer APIs not relying on cookies, the CSRF policy may differ; do not treat "missing CSRF must always return 403" as a universal rule across all HTTP services.
 
-Với Reactive method security, dùng Spring bean đã được proxy và `StepVerifier` với `ReactiveSecurityContextHolder.withAuthentication(...)` để kiểm tra `AccessDeniedException`. Các helper `mockJwt()`/`mockOidcLogin()` không thay thế test decoder/token exchange.
+For Reactive method security, use a proxied Spring bean and `StepVerifier` with `ReactiveSecurityContextHolder.withAuthentication(...)` to verify `AccessDeniedException`. Helpers `mockJwt()`/`mockOidcLogin()` do not replace decoder/token exchange tests.
 
-## 10. Negative test phải đi tới đúng lớp từ chối
+## 10. Negative tests must reach the intended denial layer
 
-Một 403 có thể **đúng mã nhưng sai nguyên nhân**:
+A `403` can be **the right status code for the wrong reason**:
 
 ```text
 Request -> CSRF -> Authentication -> HTTP authorization
         -> Controller -> Method authorization -> Repository/Side effect
 ```
 
-Nếu Bob gọi DELETE mà thiếu CSRF, `CsrfFilter` chặn trước và test vẫn xanh dù owner check bị xóa. Hãy **chỉ cố ý làm sai một điều kiện tại một thời điểm**, giữ các tiền điều kiện trước đó hợp lệ.
+If Bob calls DELETE without CSRF, `CsrfFilter` blocks first and the test remains green even if the ownership check is removed. **Intentionally break only one condition at a time**, keeping all earlier preconditions valid.
 
-| Boundary muốn kiểm tra | Thiết lập bắt buộc | Bằng chứng |
+| Boundary under test | Required setup | Evidence |
 | --- | --- | --- |
-| Authentication | HTTP method và CSRF phù hợp | 401/redirect; không tạo Authentication |
-| Role | Authenticated, CSRF hợp lệ nếu cần | Thiếu đúng authority → 403 |
-| Ownership | Route đủ quyền, fixture tồn tại | Sai owner → 403/404 đúng policy |
-| CSRF | Principal đủ quyền | Token thiếu/sai → 403 |
-| Bearer decoding | Route và Authorization header đúng | Decoder/introspector được gọi, bad token → 401 |
-| OAuth2 callback | Session/authorization request thật | State invalid/replay bị từ chối; không gọi token endpoint ngoài ý muốn |
-| Denied write | Repository và gateway được kiểm soát | 403 + không thay đổi dữ liệu/outbound |
+| Authentication | Valid HTTP method and CSRF | 401/redirect; no Authentication created |
+| Role | Authenticated, valid CSRF if needed | Missing exact authority → 403 |
+| Ownership | Route permitted, fixture exists | Wrong owner → 403/404 matching policy |
+| CSRF | Principal with sufficient permission | Missing/invalid token → 403 |
+| Bearer decoding | Matching route and Authorization header | Decoder/introspector invoked, bad token → 401 |
+| OAuth2 callback | Real session/authorization request | Invalid/replayed state rejected; no unintended token endpoint call |
+| Denied write | Controlled repository and gateway | 403 + zero data/outbound mutations |
 
-**Gợi ý test review:** nếu ai đó loại bỏ `hasRole("ADMIN")` hoặc `@PostAuthorize`, negative case tương ứng **phải thất bại**. Đây là cách suy nghĩ tương tự mutation testing, giúp đánh giá liệu test thật sự bảo vệ bất biến, không chỉ thực thi một đoạn code.
+**Test review hint:** if someone removes `hasRole("ADMIN")` or `@PostAuthorize`, the corresponding negative case **must fail**. This mirrors mutation testing thinking and checks whether a test truly protects an invariant rather than merely executing lines of code.
 
-Đừng dùng `@AutoConfigureMockMvc(addFilters = false)` cho security regression. Với MockMvc tự cấu hình, phải áp dụng `springSecurity()` hoặc security filter chain tương ứng. Một standalone controller test không chứng minh khả năng chặn của filter.
+Never use `@AutoConfigureMockMvc(addFilters = false)` for security regressions. With manually configured MockMvc, apply `springSecurity()` or the matching security filter chain. A standalone controller test does not prove filter blocking behavior.
 
-## 11. Đưa ca phủ định bắt buộc vào CI
+## 11. Bringing mandatory negative cases into CI
 
-Không cần chạy toàn bộ TLS/IdP/Redis integration suite nặng tại mỗi lần commit, nhưng **ca phủ định P0 phải có đường chạy đáng tin và không bị bỏ qua khi merge**.
+You do not need to run the entire heavy TLS/IdP/Redis integration suite on every commit, yet **P0 negative cases must have a reliable execution path and never be skipped at merge time**.
 
-| Test layer | Ví dụ | Nhịp chạy |
+| Test layer | Examples | Cadence |
 | --- | --- | --- |
-| Unit/security policy | Role/tenant policy, authority conversion | Mọi PR |
-| Servlet/Reactive integration | 200/401/403, IDOR, CSRF, filter/method chain | Mọi PR |
-| Authentication integration | JWT decoder, opaque introspector, OAuth2 stub callback | PR liên quan và CI thường xuyên |
-| External store | Session, remember-me, authorized client trong Redis/JDBC | CI có hạ tầng phù hợp |
-| End-to-end/transport | mTLS, proxy trust, browser OAuth2 login | CI chuyên sâu/theo rủi ro |
+| Unit/security policy | Role/tenant policy, authority conversion | Every PR |
+| Servlet/Reactive integration | 200/401/403, IDOR, CSRF, filter/method chain | Every PR |
+| Authentication integration | JWT decoder, opaque introspector, OAuth2 stub callback | Relevant PRs and regular CI |
+| External store | Session, remember-me, authorized client in Redis/JDBC | CI with appropriate infrastructure |
+| End-to-end/transport | mTLS, proxy trust, browser OAuth2 login | Specialized/risk-based CI |
 
-### Gắn nhãn `@Tag` để nhận diện security negatives
+### Tagging with `@Tag` to identify security negatives
 
 ```java
 import org.junit.jupiter.api.Tag;
@@ -758,9 +758,9 @@ void regularUserCannotReadAdminReport() throws Exception {
 }
 ```
 
-Đây là ví dụ tagging, không phải yêu cầu tạo bản sao test trùng với mục 5. Thêm method vào test class có `MockMvc mvc` và imports tương ứng. Đừng dùng tag này để **loại toàn bộ positive tests** khỏi task `test` mặc định.
+This is a tagging example, not a request to duplicate the test from section 5. Add the method inside a test class that has `MockMvc mvc` and the corresponding imports. Do not use this tag to **exclude all positive tests** from the default `test` task.
 
-Ví dụ Gradle Kotlin DSL khi project dùng Java plugin, JUnit Jupiter và source set `test`:
+Gradle Kotlin DSL example when the project uses the Java plugin, JUnit Jupiter, and the `test` source set:
 
 ```kotlin
 import org.gradle.api.tasks.testing.Test
@@ -778,9 +778,9 @@ tasks.register<Test>("securityNegativeTest") {
 }
 ```
 
-Task riêng hữu ích để chạy nhanh hoặc phân loại reports. Task `test` tổng quát vẫn nên kiểm tra cả positive, negative và các unit tests khác. Với project multi-module hoặc custom source sets, điều chỉnh cấu hình tương ứng.
+A dedicated task is useful for fast runs or categorizing reports. The general `test` task should still run positive, negative, and other unit tests. Adjust configuration for multi-module projects or custom source sets.
 
-### Minh họa pipeline GitHub Actions
+### GitHub Actions pipeline illustration
 
 ```yaml
 name: Security regression
@@ -815,76 +815,76 @@ jobs:
           path: '**/build/test-results/**/*.xml'
 ```
 
-Đây là workflow **minh họa trong bài học**, không tạo file CI thật trong nhiệm vụ này. Để triển khai, cần Gradle wrapper/task, JDK và permissions phù hợp; kiểm tra/pin versions của actions theo chính sách supply chain. Không gắn `continue-on-error: true` lên security test bắt buộc. Có thể tối ưu việc chạy trùng negative cases trong hai task sau khi bảo đảm merge gate không bỏ sót.
+This is an **illustrative workflow in the lesson**, not creating a real CI file in this task. To deploy it, you need the right Gradle wrapper/tasks, JDK, and permissions; verify/pin action versions per supply chain policy. Never put `continue-on-error: true` on mandatory security tests. You can optimize duplicate runs of negative cases across both tasks once you guarantee the merge gate never skips them.
 
-## 12. Test isolation, dữ liệu chính xác và lỗi “xanh giả”
+## 12. Test isolation, accurate data, and "false green" bugs
 
-Các ca âm chỉ đáng tin nếu fixture và môi trường của chúng được kiểm soát:
+Negative cases are only trustworthy if their fixtures and environments are controlled:
 
-- **Session/cookie:** không vô tình tái sử dụng `MockHttpSession`, remember-me cookie hoặc OAuth2 state từ test khác.
-- **SecurityContext:** không đặt `@WithMockUser` toàn class nếu cần anonymous tests. Nếu tự đặt context vào thread, dọn theo lifecycle.
-- **Authorized clients:** xóa theo `registrationId`/`principalName`; `SecurityContextHolder.clearContext()` không xóa dữ liệu persistent.
-- **Database:** dùng fixture owner/tenant riêng và cleanup; `@Transactional` trên test thread không đảm bảo rollback các thao tác từ HTTP server/thread khác.
-- **Clock:** kiểm tra token expiry với test `Clock`/thời gian xác định, tránh `Thread.sleep()` và phụ thuộc đồng hồ CI.
-- **External systems:** dùng test server/stub hoặc mock đúng boundary, không phụ thuộc IdP production hoặc secrets thật.
-- **Parallel tests:** mỗi test có ID/namespace riêng, tránh static mutable sessions/tokens và `deleteAll()` trên shared store.
-- **Lỗi hạ tầng:** HTTP 500 do DB lỗi không phải bằng chứng authorization đã làm việc.
-- **Data fixture:** nếu Bob nhận 404 cho tài liệu a-1, phải có positive control chứng minh **Alice vẫn đọc a-1 thành công**; nếu không 404 có thể do tài liệu không tồn tại.
+- **Session/cookie:** never accidentally reuse a `MockHttpSession`, remember-me cookie, or OAuth2 state from another test.
+- **SecurityContext:** do not place `@WithMockUser` on the whole class if anonymous tests are needed. If manually setting context on threads, clear it per lifecycle.
+- **Authorized clients:** delete by `registrationId`/`principalName`; `SecurityContextHolder.clearContext()` does not remove persisted data.
+- **Database:** use dedicated owner/tenant fixtures and cleanup; `@Transactional` on the test thread does not guarantee rolling back work performed by another HTTP server/thread.
+- **Clock:** test token expiry with a test `Clock`/deterministic time, avoiding `Thread.sleep()` and reliance on the CI system clock.
+- **External systems:** use a test server/stub or mock at the right boundary, never depending on a production IdP or real secrets.
+- **Parallel tests:** give each test its own ID/namespace, avoiding static mutable sessions/tokens and `deleteAll()` on shared stores.
+- **Infrastructure errors:** HTTP 500 from a DB failure is not evidence that authorization worked.
+- **Data fixture:** if Bob gets 404 for document `a-1`, there must be a positive control proving **Alice still reads `a-1` successfully**; otherwise 404 could simply mean the document does not exist.
 
-Một anti-pattern là nới `status().isForbidden()` thành `status().is4xxClientError()` chỉ để test xanh. Khi đó một response lỗi ở tầng khác có thể bị hiểu nhầm thành bảo vệ đúng.
+An anti-pattern is relaxing `status().isForbidden()` to `status().is4xxClientError()` just to make a test pass. Doing so lets an error response from another layer be mistaken for proper protection.
 
-Những sai lầm khác:
-1. Dùng `jwt()` để tuyên bố chữ ký JWT đã được verify.
-2. Dùng `opaqueToken()` để tuyên bố introspection HTTP chạy thật.
-3. Dùng `oidcLogin()` để tuyên bố OIDC state/nonce/code exchange đã qua kiểm tra.
-4. Bỏ CSRF khỏi test negative write rồi nghĩ 403 là do owner rule.
-5. Test danh sách rỗng nhưng không chứng minh dữ liệu hợp lệ vẫn hiện diện.
-6. Chỉ kiểm tra 403, bỏ qua side effect.
-7. Vô tình test endpoint public do matcher/filter chain bị cấu hình sai.
-8. Chỉ chạy ca âm thủ công, không đưa vào CI bắt buộc.
+Other mistakes:
+1. Using `jwt()` to claim the JWT signature was verified.
+2. Using `opaqueToken()` to claim real HTTP introspection ran.
+3. Using `oidcLogin()` to claim OIDC state/nonce/code exchange was verified.
+4. Omitting CSRF from a negative write test and assuming 403 came from the ownership rule.
+5. Testing an empty list without proving valid data remains present.
+6. Checking only 403 and ignoring side effects.
+7. Accidentally testing a public endpoint due to misconfigured matchers/filter chains.
+8. Running negative cases only manually without putting them in mandatory CI.
 
-## 13. Checklist và bài tập
+## 13. Checklist and exercises
 
-### Checklist review endpoint mới
+### New-endpoint review checklist
 
-- [ ] Có mô tả **ai**, **hành động** gì, **object/tenant** nào và rule áp dụng.
-- [ ] Có **positive control** đúng principal, quyền và fixture.
-- [ ] Có **anonymous negative** theo entry point thực tế: 401 hoặc redirect.
-- [ ] Có ca **authenticated nhưng thiếu role/authority/scope**.
-- [ ] Có ca **sai owner/tenant**, với tài liệu thật sự tồn tại.
-- [ ] Có valid/invalid/missing CSRF khi endpoint/trình duyệt cần bảo vệ CSRF.
-- [ ] Denied writes không thay đổi DB, event, gateway hoặc dữ liệu bên ngoài.
-- [ ] Test đi qua đúng `SecurityFilterChain`/`SecurityWebFilterChain` và method proxy.
-- [ ] Nếu cần credential/token thật, đã test decoder/introspector/login flow riêng.
-- [ ] Dữ liệu, session, clock, stubs và cleanup không phụ thuộc test order.
-- [ ] Negative P0 nằm trong **CI gate bắt buộc**.
-- [ ] Bỏ thử một rule quan trọng sẽ làm ít nhất một negative test tương ứng đỏ.
+- [ ] Clearly states **who**, what **action**, which **object/tenant**, and which rule applies.
+- [ ] Has a **positive control** with the right principal, authority, and fixture.
+- [ ] Has an **anonymous negative** matching the real entry point: 401 or redirect.
+- [ ] Has an **authenticated but insufficient role/authority/scope** case.
+- [ ] Has a **wrong owner/tenant** case, with an actually existing document.
+- [ ] Has valid/invalid/missing CSRF cases when the endpoint/browser needs CSRF protection.
+- [ ] Denied writes do not mutate DB, events, gateways, or external state.
+- [ ] Tests traverse the real `SecurityFilterChain`/`SecurityWebFilterChain` and method proxy.
+- [ ] If real credentials/tokens are required, decoder/introspector/login flows are tested separately.
+- [ ] Data, sessions, clocks, stubs, and cleanup do not depend on test order.
+- [ ] P0 negatives live in a **mandatory CI gate**.
+- [ ] Temporarily removing a critical rule causes at least one matching negative test to turn red.
 
-### Bài tập 1 — Admin positive/negative
+### Exercise 1 — Admin positive/negative
 
-Dùng MockMvc viết `ROLE_ADMIN → 200`, `ROLE_USER → 403`, `ADMIN` không tiền tố → 403, `SCOPE_admin` → 403. Đưa ba ca denied vào một parameterized test và giữ success test riêng.
+Using MockMvc, write `ROLE_ADMIN → 200`, `ROLE_USER → 403`, unprefixed `ADMIN` → 403, `SCOPE_admin` → 403. Put the three denied cases into one parameterized test and keep the success test separate.
 
-### Bài tập 2 — IDOR/BOLA
+### Exercise 2 — IDOR/BOLA
 
-Tạo a-1 của Alice và b-1 của Bob. Viết Alice đọc a-1, Bob đọc b-1, Alice bị từ chối b-1, Bob bị từ chối a-1. Nếu contract chọn 404 để che sự tồn tại, giải thích cách tránh false positive khi fixture không có record.
+Create `a-1` owned by Alice and `b-1` owned by Bob. Write Alice reads `a-1`, Bob reads `b-1`, Alice is denied `b-1`, and Bob is denied `a-1`. If the contract chooses 404 to hide existence, explain how to prevent false positives when fixtures lack records.
 
-### Bài tập 3 — CSRF và filter order
+### Exercise 3 — CSRF and filter order
 
-Với `POST /api/actions`, viết Alice có CSRF → 200, Alice thiếu CSRF → 403, Alice có CSRF sai → 403, anonymous có CSRF hợp lệ → 401. Giải thích tại sao anonymous thiếu CSRF có thể bị chặn ở CSRF filter trước authentication.
+For `POST /api/actions`, write Alice with CSRF → 200, Alice without CSRF → 403, Alice with invalid CSRF → 403, anonymous with valid CSRF → 401. Explain why anonymous without CSRF can be blocked at the CSRF filter before authentication.
 
-### Bài tập 4 — Denied side effect
+### Exercise 4 — Denied side effects
 
-Thêm một lệnh DELETE và repository. Khi Bob cố xóa a-1, test vừa assert bị từ chối vừa query lại a-1 chứng minh không đổi. Với outbound action, verify mock gateway chưa được gọi.
+Add a DELETE command and repository. When Bob tries to delete `a-1`, the test both asserts denial and re-queries `a-1` to prove it is unchanged. For an outbound action, verify the mock gateway was never called.
 
-### Bài tập 5 — JWT ở hai lớp
+### Exercise 5 — JWT at two layers
 
-Một test dùng `jwt().authorities(...)` cho thiếu `SCOPE_reports.read` → 403. Một test khác gửi `Authorization: Bearer malformed-test-token` qua `JwtDecoder` mock → 401. Phân biệt rõ authentication và authorization boundaries.
+One test uses `jwt().authorities(...)` for missing `SCOPE_reports.read` → 403. Another test sends `Authorization: Bearer malformed-test-token` through a mocked `JwtDecoder` → 401. Clearly distinguish the authentication and authorization boundaries.
 
-### Bài tập 6 — WebFlux và CI
+### Exercise 6 — WebFlux and CI
 
-Chuyển cặp admin 200/403 sang WebTestClient có `springSecurity()`. Gắn `@Tag("security-negative")` vào ca P0. Cho CI chạy ca này trước khi merge. Thử loại bỏ rule admin trên một nhánh thực hành: test nào phải fail?
+Port the admin 200/403 pair to `WebTestClient` with `springSecurity()`. Tag the P0 case with `@Tag("security-negative")`. Configure CI to run it before merge. Try removing the admin rule on a practice branch: which tests must fail?
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Security — MockMvc Test Support](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html)
 - [Spring Security — MockMvc Request Post Processors](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/request-post-processors.html)
@@ -894,7 +894,4 @@ Chuyển cặp admin 200/403 sang WebTestClient có `springSecurity()`. Gắn `@
 - [Spring Security — CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html)
 - [JUnit 5 — Parameterized Tests](https://junit.org/junit5/docs/current/user-guide/#writing-tests-parameterized-tests)
 
-**Kết luận:** Một security test suite đáng tin không chỉ hỏi “người được phép có nhận 200 không?” mà còn chứng minh **người chưa đăng nhập, thiếu quyền hoặc truy cập sai dữ liệu bị từ chối đúng**, không làm phát sinh side effect. Ca phủ định cần positive control, tiền điều kiện chính xác, assertions ở đúng tầng và dữ liệu cô lập. Đưa các bất biến quan trọng vào **CI bắt buộc** để việc thay đổi code về sau không vô tình mở rộng quyền truy cập.
-
-
-
+**Conclusion:** A trustworthy security test suite does not merely ask "does an authorized user get 200?" — it proves **unauthenticated users, users lacking permission, or users accessing the wrong data are properly denied**, without triggering side effects. Negative cases need positive controls, exact preconditions, assertions at the right layer, and isolated data. Put critical invariants into **mandatory CI** so future code changes never accidentally widen access.

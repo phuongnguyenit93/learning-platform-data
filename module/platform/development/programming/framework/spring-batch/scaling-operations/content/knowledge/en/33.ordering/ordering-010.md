@@ -1,99 +1,99 @@
-# Kiểm thử out-of-order completion
+# Testing Out-of-Order Completion
 
-Một Spring Batch job chia 12 triệu giao dịch thành tám partitions có thể phát công việc theo thứ tự `partition0 → partition1 → ... → partition7` nhưng nhận kết quả theo thứ tự `partition3 → partition1 → partition7 → ... → partition0`. Điều này **không mặc nhiên là lỗi**: worker xử lý trên các thread/node khác nhau, dữ liệu có độ phức tạp khác nhau, database lock hoặc broker queue cũng tạo độ trễ khác nhau. Lỗi xuất hiện khi hệ thống **đồng nhất thứ tự hoàn tất với thứ tự nghiệp vụ**, kết hợp sai response, ghi đè trạng thái mới bằng kết quả cũ, hoặc công bố dữ liệu chưa đủ chỉ vì một worker đã báo xong.
+A Spring Batch job splitting 12 million transactions into eight partitions may dispatch work in order `partition0 → partition1 → ... → partition7` yet receive outcomes in order `partition3 → partition1 → partition7 → ... → partition0`. This is **not automatically a bug**: workers run on separate threads/nodes, data complexity varies, and database locks or broker queues introduce varying latencies. Bugs appear when a system **equates completion order with business order**, miscorrelates responses, overwrites newer state with older results, or publishes incomplete data simply because one worker reported completion.
 
-Bài học **“Kiểm thử out-of-order completion”** thuộc chương **Ordering** của module **SPRING_BATCH_SCALING_OPERATIONS**. Module nghiên cứu mở rộng Spring Batch qua multi-threaded step, parallel steps, partitioning và mô hình phân tán, đồng thời đo bottleneck, bảo đảm thread safety, retry/restart và vận hành theo tài nguyên thực. Chủ đề tập trung vào cách **chủ động tạo, quan sát và kiểm định** việc các chunk, partition và worker step **hoàn tất không cùng thứ tự được dispatch**, thay vì chỉ kiểm một JobExecution có trạng thái `COMPLETED`.
+The **“Testing Out-of-Order Completion”** lesson belongs to the **Ordering** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. The module explores scaling Spring Batch via multi-threaded steps, parallel steps, partitioning, and distributed models, alongside bottleneck measurement, thread safety, retry/restart, and resource-driven architecture choices. This topic focuses on how to **actively force, observe, and verify** chunks, partitions, and worker steps **completing out of dispatch order**, rather than checking only that a `JobExecution` ends with status `COMPLETED`.
 
-> **Nguyên tắc:** trong xử lý song song, **đúng dữ liệu** không nhất thiết đòi **đúng thứ tự kết thúc**. Chỉ áp đặt ordering ở nơi hợp đồng nghiệp vụ thực sự yêu cầu; còn ở những nơi không yêu cầu, test phải **chấp nhận mọi thứ tự hoàn tất hợp lệ** nhưng vẫn kiểm tra coverage, idempotency, correlation và kết quả bền vững.
+> **Principle:** in parallel processing, **correct data** does not necessarily demand **ordered completion**. Enforce ordering only where the business contract genuinely requires it; everywhere else, tests must **tolerate any valid completion order** while still verifying coverage, idempotency, correlation, and durable outcomes.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **source order, dispatch order, start order, processor order, commit order, reply order, observed completion order và publication order**.
-2. Giải thích vì sao local partitioning, remote partitioning, remote chunking và multi-threaded step có thể tạo **out-of-order completion**.
-3. Tạo test **deterministic** bằng `CountDownLatch`/barrier để ép worker B hoàn tất trước worker A mà không phụ thuộc `Thread.sleep`.
-4. Kiểm tra `JobRepository` và `StepExecution` theo **partition identity**, không suy ra từ vị trí trong một danh sách callback.
-5. Phân biệt lời gọi writer/processor đã trả về với **transaction đã commit thành công**.
-6. Chứng minh reply đến đảo thứ tự vẫn được ghép đúng `correlationId`, `JobExecutionId`, `StepExecutionId` và `chunkSequence`.
-7. Tách **unordered completion** hợp lệ khỏi **missing, duplicate, stale, corrupted hoặc uncommitted completion**.
-8. Kiểm tra idempotency, retry/restart, late reply và fencing khi worker cũ hoàn thành sau worker mới.
-9. Thiết kế **reorder buffer, contiguous watermark, per-key ordering và publication barrier** nếu downstream cần đọc theo thứ tự.
-10. Đo straggler, head-of-line blocking và tail latency để biết khi nào bảo toàn thứ tự đáng chi phí.
+1. Distinguish **source order, dispatch order, start order, processor order, commit order, reply order, observed completion order, and publication order**.
+2. Explain why local partitioning, remote partitioning, remote chunking, and multi-threaded steps can produce **out-of-order completion**.
+3. Write **deterministic** tests using `CountDownLatch`/barriers to force worker B to finish before worker A without relying on `Thread.sleep`.
+4. Inspect `JobRepository` and `StepExecution` by **partition identity**, rather than inferring from callback list positions.
+5. Distinguish a returning writer/processor call from a **successfully committed transaction**.
+6. Prove replies arriving out of order still correlate cleanly to `correlationId`, `JobExecutionId`, `StepExecutionId`, and `chunkSequence`.
+7. Separate valid **unordered completion** from **missing, duplicate, stale, corrupted, or uncommitted completion**.
+8. Test idempotency, retry/restart, late replies, and fencing when an old worker finishes after a new worker.
+9. Design **reorder buffers, contiguous watermarks, per-key ordering, and publication barriers** when downstream requires ordered reads.
+10. Measure stragglers, head-of-line blocking, and tail latency to know when preserving order is worth the cost.
 
-**Tình huống xuyên suốt:** job `dailyLedgerImport` nhận các record có `batchKey=ledger-2026-11-26` và `sequenceNo` tăng dần, chia thành bốn ranges. Worker xử lý `range 2000–2999` có dữ liệu nhẹ và commit xong trước `range 0–999` vốn có thao tác đối soát nặng. Ta cần xác nhận (a) mọi giao dịch được ghi đúng một lần, (b) manager không coi reply của range 2 là reply của range 0, và (c) nếu downstream yêu cầu publish theo sequence thì không được để `sequenceNo=2000` nhìn thấy trước khi `0–1999` sẵn sàng theo hợp đồng.
+**Running scenario:** job `dailyLedgerImport` ingests records with `batchKey=ledger-2026-11-26` and ascending `sequenceNo`, split across four ranges. The worker handling `range 2000–2999` has lightweight data and commits before `range 0–999`, which performs heavy reconciliation. We need to verify (a) every transaction is written exactly once, (b) the manager never mistakes range 2's reply for range 0's reply, and (c) if downstream requires sequenced publication, `sequenceNo=2000` must never become visible before `0–1999` is ready per contract.
 
-## 2. “Out of order” là thứ tự nào?
+## 2. “Out of Order” — Which Order?
 
-Có nhiều trục thứ tự không được trộn lẫn:
+There are multiple ordering axes not to conflate:
 
-| Thứ tự | Ví dụ | Điều hệ thống có thể đảm bảo |
+| Order | Example | What the System Can Guarantee |
 | --- | --- | --- |
-| **Source order** | Record ID 10, 11, 12 trong file hoặc query | `ORDER BY`/file ordering trong một reader |
-| **Partition mapping** | `p0=[0,1000)`, `p1=[1000,2000)` | Stable map và không overlap |
-| **Dispatch order** | Manager gửi p0 trước p1 | Thứ tự gọi send, **không** đảm bảo nhận |
-| **Start order** | Worker p1 bắt đầu trước p0 | Scheduler/broker quyết định |
-| **Processor order** | Item 101 xử lý xong trước 100 | Concurrency, retry, blocking |
-| **Commit order** | DB transaction p2 commit trước p0 | Transaction scheduler/locks |
-| **Reply order** | Response p2 đến manager trước p0 | Network, broker, worker runtime |
-| **Observed completion** | Manager ghi nhận p2 COMPLETED trước p0 | Metadata and callbacks |
-| **Publication order** | Downstream nhìn thấy p0 rồi p1 | Chỉ khi có publication protocol |
+| **Source order** | Record IDs 10, 11, 12 in a file or query | `ORDER BY` / file order within one reader |
+| **Partition mapping** | `p0=[0,1000)`, `p1=[1000,2000)` | Stable mapping without overlaps |
+| **Dispatch order** | Manager sends p0 before p1 | Send invocation order; does **not** guarantee arrival order |
+| **Start order** | Worker p1 starts before p0 | Determined by scheduler/broker |
+| **Processor order** | Item 101 finishes processing before 100 | Concurrency, retries, blocking |
+| **Commit order** | DB transaction p2 commits before p0 | Transaction scheduler / locks |
+| **Reply order** | Response p2 reaches manager before p0 | Network, broker, worker runtime |
+| **Observed completion** | Manager records p2 `COMPLETED` before p0 | Metadata and callbacks |
+| **Publication order** | Downstream sees p0 then p1 | Only with an explicit publication protocol |
 
-**Đừng viết một assertion `replySequence == dispatchSequence` nếu contract không đòi điều đó.** Tương tự, `JobExecution.getStepExecutions()` trả tập thực thi; thứ tự iterate của collection hoặc thứ tự log **không** phải cam kết hoàn tất theo partition.
+**Never write an assertion `replySequence == dispatchSequence` if the contract does not demand it.** Likewise, `JobExecution.getStepExecutions()` returns a collection of executions; iteration order or log order **is not** a per-partition completion commitment.
 
-## 3. “Hoàn tất” phải có định nghĩa rõ
+## 3. “Completion” Must Have an Explicit Definition
 
-Trong Spring Batch có các mốc khác nhau:
+In Spring Batch there are distinct milestones:
 
 ~~~text
-Worker nhận request
-  → reader/processor xong
-  → writer.write(...) trả về
-  → chunk transaction COMMIT
-  → StepExecution status được framework tổng hợp/persist
-  → worker phát reply/status
-  → manager correlate và ghi nhận outcome
-  → toàn batch được verify/publish
+Worker receives request
+  → reader/processor finish
+  → writer.write(...) returns
+  → chunk transaction COMMITs
+  → StepExecution status aggregated/persisted by framework
+  → worker emits reply/status
+  → manager correlates and records outcome
+  → whole batch verified/published
 ~~~
 
-Một worker có thể đã commit nhiều chunk rồi thất bại trước khi metadata/reply được xác nhận. Một response có thể đến manager sau timeout dù business output đã commit. Vì vậy:
+A worker can commit several chunks then crash before metadata/reply confirmation. A response can reach the manager after timeout even though business output already committed. Therefore:
 
-- **Method completion** không đồng nghĩa database commit.
-- **Chunk commit** không đồng nghĩa toàn partition đã xong.
-- **Worker step COMPLETED** không đồng nghĩa mọi business effects đã được đối soát.
-- **Broker ACK/reply publish** không đồng nghĩa manager đã correlate đúng.
-- **Manager aggregation COMPLETED** không đồng nghĩa downstream đã thấy một batch được công bố.
+- **Method completion** does not equal database commit.
+- **Chunk commit** does not equal full partition completion.
+- **Worker step `COMPLETED`** does not equal full reconciliation of all business effects.
+- **Broker ACK / reply publish** does not equal accurate manager correlation.
+- **Manager aggregation `COMPLETED`** does not equal downstream observing a published batch.
 
-Khi nói “kiểm thử out-of-order completion”, phải nêu **mốc completion** đang ép đảo thứ tự. Nếu chỉ kiểm hai processor callbacks, không được tuyên bố đã kiểm đảo **transaction commit order**.
+When saying “testing out-of-order completion”, specify **which completion milestone** is being inverted. Checking two processor callbacks does not prove you tested inverted **transaction commit order**.
 
-## 4. Mô hình nào dễ xuất hiện completion đảo thứ tự?
+## 4. Which Patterns Commonly Exhibit Out-of-Order Completion?
 
-| Mô hình Spring Batch | Đơn vị làm việc đồng thời | Cơ chế đảo thứ tự | Test trọng tâm |
+| Spring Batch Pattern | Concurrent Work Unit | Reordering Mechanism | Primary Test Focus |
 | --- | --- | --- | --- |
-| **Local partitioning** | Nhiều worker `StepExecution` trong cùng JVM | Executor scheduling, range skew, DB lock | Partition identity và StepExecution outcomes |
-| **Remote partitioning** | Worker steps trong các JVM/nodes | Broker queue, node load, DB I/O, retry | Worker status, reply correlation, late completion |
-| **Remote chunking** | Các `ChunkRequest` từ manager reader | Worker pool, network, chunk weight, redelivery | Chunk sequence/correlation, in-flight outcomes |
-| **Multi-threaded step** | Nhiều chunks trong một `StepExecution` | Thread schedule và shared components | Reader/writer thread safety, checkpoint/order |
-| **Parallel steps/flows** | Các independent flows | Chi phí và dependencies khác nhau | Join/flow transitions và output barriers |
+| **Local partitioning** | Multiple worker `StepExecution`s in one JVM | Executor scheduling, range skew, DB locks | Partition identity and `StepExecution` outcomes |
+| **Remote partitioning** | Worker steps across JVMs/nodes | Broker queues, node load, DB I/O, retries | Worker statuses, reply correlation, late completion |
+| **Remote chunking** | `ChunkRequest`s from manager reader | Worker pools, network, chunk weights, redeliveries | Chunk sequence/correlation, in-flight outcomes |
+| **Multi-threaded step** | Multiple chunks inside one `StepExecution` | Thread scheduling and shared components | Reader/writer thread safety, checkpoints/ordering |
+| **Parallel steps/flows** | Independent flows | Varying costs and dependencies | Join/flow transitions and output barriers |
 
-**Trọng tâm khác nhau:** remote partitioning giao một **worker step/ExecutionContext**; remote chunking gửi **items trong chunk** và manager thường giữ reader. Một test chỉ gửi nhiều messages qua `ExecutorChannel` trong cùng JVM **không** chứng minh middleware remote có routing/ACK/redelivery đúng.
+**Different focus areas:** remote partitioning dispatches a **worker step/`ExecutionContext`**; remote chunking sends **items inside chunks** while the manager typically owns the reader. A test passing messages through an in-JVM `ExecutorChannel` **does not** prove remote middleware routing/ACK/redelivery works.
 
-## 5. Một ví dụ đảo thứ tự hoàn tất hợp lệ
+## 5. An Example of Valid Out-of-Order Completion
 
 ~~~text
-Manager dispatch:   P0 ---- P1 ---- P2 ---- P3
+Manager dispatch:    P0 ---- P1 ---- P2 ---- P3
 
-Worker P0:          [=======================]  hoàn tất thứ 4
-Worker P1:             [========]               hoàn tất thứ 2
-Worker P2:                [===]                  hoàn tất thứ 1
-Worker P3:                   [==========]        hoàn tất thứ 3
+Worker P0:           [=======================]  finishes 4th
+Worker P1:              [========]               finishes 2nd
+Worker P2:                 [===]                  finishes 1st
+Worker P3:                    [==========]        finishes 3rd
 
 Completion observed: P2, P1, P3, P0
 ~~~
 
-Nếu các partitions có **business keys không giao nhau**, writer idempotent và mỗi partition cuối cùng đều thành công, thứ tự `P2,P1,P3,P0` có thể hoàn toàn đúng. Nhưng nếu consumer mong chờ event `sequence=0` trước `sequence=2000`, cần một **publication/reordering layer** riêng.
+If partitions hold **disjoint business keys**, the writer is idempotent, and every partition eventually succeeds, the order `P2,P1,P3,P0` can be completely valid. However, if consumers expect `sequence=0` before `sequence=2000`, a separate **publication/reordering layer** is required.
 
-### Sơ đồ luồng xử lý
+### Processing Flow Diagram
 
 ~~~mermaid
 sequenceDiagram
@@ -111,29 +111,29 @@ sequenceDiagram
     W1-->>M: Reply P1 COMPLETED
     W0->>DB: Commit output P0
     W0-->>M: Reply P0 COMPLETED
-    Note over M: Aggregate theo partition identity, không theo vị trí reply
+    Note over M: Aggregate by partition identity, not reply position
 ~~~
 
-Đây là **sơ đồ logic**; trong một deployment nhất định manager có thể quan sát trạng thái qua JobRepository thay vì một reply flow giống như hình. Test phải gắn với topology thật.
+This is a **logical diagram**; in a given deployment the manager may observe status via `JobRepository` rather than a reply flow exactly like this. Tests must match your real topology.
 
-## 6. Bất biến chính: unordered success phải vẫn đúng dữ liệu
+## 6. Core Invariant: Unordered Success Must Still Yield Exact Data
 
-Với một snapshot đầu vào bất biến:
+Given an immutable input snapshot:
 
-1. **Coverage:** mỗi business record expected thuộc đúng một partition/range hoặc một nhóm được hợp đồng cho phép.
-2. **No overlap:** một record không được giao cho hai workers ngoài recovery/retry có chủ đích.
-3. **Identity:** completion nào cũng gắn đúng `jobExecutionId`, `stepExecutionId`, `partitionName` hoặc `chunkSequence`.
-4. **Outcome:** chỉ coi COMPLETED khi work thật đạt điều kiện commit/validation, không phải chỉ nhận response.
-5. **Idempotency:** retry/redelivery không tạo duplicate logical effect, kể cả khi completion đến muộn.
-6. **Reconciliation:** output key/value và filtered/quarantined set đúng, không chỉ `COUNT(*)`.
-7. **Stable restart:** partition map/source version không đổi trong cùng JobInstance nếu cần phục hồi checkpoint.
-8. **Publication:** nếu có thứ tự nghiệp vụ, downstream chỉ nhìn những kết quả đã qua gate thích hợp.
+1. **Coverage:** every expected business record belongs to one exact partition/range or contractually allowed group.
+2. **No overlap:** no record is assigned to two workers outside intentional recovery/retries.
+3. **Identity:** every completion carries the exact `jobExecutionId`, `stepExecutionId`, `partitionName`, or `chunkSequence`.
+4. **Outcome:** mark `COMPLETED` only when work actually satisfies commit/validation conditions, not merely upon receiving a response.
+5. **Idempotency:** retries/redeliveries produce zero duplicate logical effects, even when completions arrive late.
+6. **Reconciliation:** output keys/values and filtered/quarantined sets match, not merely `COUNT(*)`.
+7. **Stable restart:** partition map and source version stay unchanged within the same `JobInstance` when checkpoint recovery is needed.
+8. **Publication:** when business ordering applies, downstream sees results only after passing the proper gate.
 
-**Test cần có cả happy path và negative controls.** Ví dụ sửa cố ý code correlate theo chỉ số `pending[0]` thay vì request ID: test phải phát hiện P2 reply bị gán nhầm P0. Nếu test vẫn xanh, assertion chưa đủ sức bảo vệ correctness.
+**Tests need both happy paths and negative controls.** For example, deliberately break correlation code to index `pending[0]` instead of request ID: tests must catch P2's reply being misattributed to P0. If tests stay green, assertions are too weak to protect correctness.
 
-## 7. Fixture dữ liệu cho phép kiểm tra độc lập
+## 7. Data Fixture Enabling Independent Verification
 
-Một fixture PostgreSQL tối giản:
+A minimal PostgreSQL fixture:
 
 ~~~sql
 CREATE TABLE staged_ledger (
@@ -157,33 +157,33 @@ CREATE INDEX idx_ledger_source_range
     ON staged_ledger(batch_key, sequence_no);
 ~~~
 
-Tạo 4.000 records với `sequence_no` thuộc `[0,4000)`, chia thành bốn ranges nửa mở `[0,1000)`, `[1000,2000)`, `[2000,3000)` và `[3000,4000)`. Thêm fixture phụ cho:
+Seed 4,000 records with `sequence_no` in `[0,4000)`, divided into four half-open ranges `[0,1000)`, `[1000,2000)`, `[2000,3000)`, and `[3000,4000)`. Add sub-fixtures for:
 
-- **Sparse IDs:** 1, 5, 100, 2001, 3999 để kiểm reader không nhầm `endExclusive`.
-- **Hai tenants/batches:** IDs giống nhau nhưng `batchKey` khác để kiểm isolation.
-- **Một partition rất chậm:** chèn failpoint, không dùng random delay.
-- **Zero/one item:** kiểm empty/degenerate partition không treo barrier.
-- **Duplicate delivery có chủ đích:** cùng logical request được chạy lại; business key vẫn đúng.
-- **Value mismatch:** cùng ID nhưng netAmount/sourceHash khác; writer phải phát hiện conflict.
+- **Sparse IDs:** 1, 5, 100, 2001, 3999 to verify readers handle `endExclusive` accurately.
+- **Two tenants/batches:** identical IDs with different `batchKey`s to verify isolation.
+- **One very slow partition:** inject a failpoint rather than random delays.
+- **Zero/one item:** verify empty/degenerate partitions never hang the barrier.
+- **Intentional duplicate delivery:** re-run the same logical request; business keys remain accurate.
+- **Value mismatch:** same ID with differing `netAmount`/`sourceHash`; writer must catch conflicts.
 
-**Nguồn phải bất biến trong một lượt benchmark/restart.** Nếu staging thay đổi sau khi manager chốt partition map, test có thể thấy gap/overlap giả hoặc kết quả phụ thuộc timing source mutation.
+**Sources must stay immutable across a benchmark/restart.** If staging changes after the manager fixes the partition map, tests can see phantom gaps/overlaps or timing-dependent mutations.
 
-## 8. Test pyramid: test điều gì ở tầng nào?
+## 8. Test Pyramid: What to Test at Which Layer?
 
-| Tầng | Mục tiêu | Công cụ/phương pháp |
+| Layer | Goal | Tools / Methods |
 | --- | --- | --- |
-| **Unit** | Pure ordering aggregator, contiguous gate, correlation map | JUnit 5, fake completion events |
-| **Concurrency component** | Chứng minh P1 kết thúc trước P0 deterministic | `ExecutorService`, `CountDownLatch` |
-| **Spring Batch integration** | Worker StepExecutions + DB commit + partition metadata | `@SpringBatchTest`, `JobLauncherTestUtils`, PostgreSQL |
-| **Broker integration** | Out-of-order replies, redelivery, late message | Hai JVM, RabbitMQ/JMS/Kafka theo topology |
-| **Crash/restart** | Partial commits, stale owner, new JobExecution | Kill child JVM/process, durable DB/JobRepository |
-| **Load/performance** | Stragglers, buffer, head-of-line blocking | Thống kê p95/p99, queue age, throughput |
+| **Unit** | Pure ordering aggregators, contiguous gates, correlation maps | JUnit 5, synthetic completion events |
+| **Concurrency component** | Prove P1 finishes before P0 deterministically | `ExecutorService`, `CountDownLatch` |
+| **Spring Batch integration** | Worker `StepExecution`s + DB commits + partition metadata | `@SpringBatchTest`, `JobLauncherTestUtils`, PostgreSQL |
+| **Broker integration** | Out-of-order replies, redeliveries, late messages | Two JVMs, RabbitMQ/JMS/Kafka matching topology |
+| **Crash/restart** | Partial commits, stale owners, new `JobExecution` | Kill child JVM/process, durable DB/`JobRepository` |
+| **Load/performance** | Stragglers, buffers, head-of-line blocking | p95/p99 stats, queue age, throughput |
 
-**Không phải mọi test đều cần broker/cluster**, nhưng không dùng một fake in-memory channel để kết luận broker guarantees. Nếu bài test chỉ kiểm pure correlation function, fake events là đủ; nếu kiểm reply routing, phải có transport và consumer topology thật.
+**Not every test needs a broker/cluster**, yet never use a fake in-memory channel to claim broker guarantees. If testing a pure correlation function, synthetic events suffice; if testing reply routing, use real transport and consumer topology.
 
-## 9. Tạo đảo thứ tự có chủ đích bằng CountDownLatch
+## 9. Deliberately Inducing Reordering With `CountDownLatch`
 
-**Không dùng** `Thread.sleep(1000)` rồi dự đoán P0 sẽ xong chậm hơn P1. Scheduler, CI, GC và database có thể làm kết quả đảo ngược. Dùng hai latches:
+**Never use** `Thread.sleep(1000)` expecting P0 to finish slower than P1. Schedulers, CI runners, GC, and databases can flip timings. Use two latches:
 
 ~~~java
 final class OutOfOrderGate {
@@ -209,11 +209,11 @@ final class OutOfOrderGate {
 }
 ~~~
 
-Khi slow worker tới failpoint, nó báo đã bắt đầu và chờ. Test runner đợi tín hiệu, chạy fast worker, chờ **fast completion thực**, rồi mới nhả slow worker. Như vậy test **chủ động tạo thứ tự** thay vì chỉ đo timing ngẫu nhiên.
+When the slow worker reaches the failpoint, it signals start and blocks. The test runner waits for that signal, lets the fast worker finish, verifies **actual fast completion**, and only then releases the slow worker. Thus the test **actively enforces the order** rather than hoping for lucky timing.
 
-**Cần timeout và `finally`**: nếu fast worker lỗi hoặc assert fail giữa chừng, phải release slow worker và shutdown executor, tránh để CI treo. Đặt failpoint tại **đúng milestone** định kiểm: nếu chặn trước `processor.process`, ta mới chứng minh processor/worker completion order, **không tự chứng minh commit order**.
+**Include timeouts and `finally` blocks:** if the fast worker errors or an assertion fails mid-test, release the slow worker and shut down the executor so CI never hangs. Place the failpoint at **the exact milestone under test**: blocking before `processor.process` proves processor/worker completion order, **not automatically commit order**.
 
-## 10. Ví dụ JUnit 5: P1 hoàn tất trước P0
+## 10. JUnit 5 Example: P1 Completes Before P0
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -262,34 +262,34 @@ class OutOfOrderCompletionTest {
 }
 ~~~
 
-Đây là **concurrency component test**, chưa chạy Spring Batch, DB hay middleware. Nó chứng minh rằng **completion callbacks có thể đảo thứ tự dispatch** và test có thể ép điều đó đáng tin. Phần sau sẽ nâng thành worker `StepExecution` thật và transaction/broker outcome.
+This is a **concurrency component test**, without Spring Batch, DB, or middleware. It proves **completion callbacks can invert dispatch order** and tests can force that reliably. Later sections upgrade this to real worker `StepExecution`s and transaction/broker outcomes.
 
-**Một cách đọc test đúng:** `completionOrder.add` là event sau khi code trong task đến điểm định nghĩa “completed”. Nếu muốn chứng minh **database đã commit**, không được ghi event ngay ở `ItemWriter.write`; cần đo ở post-commit hook hoặc query từ transaction khác sau commit.
+**Reading the test accurately:** `completionOrder.add` records when task code reached its “completed” point. To prove **the database committed**, never record the event inside `ItemWriter.write`; measure in a post-commit hook or query from another transaction after commit.
 
-## 11. Tách completion order khỏi identity và payload
+## 11. Separating Completion Order From Identity and Payload
 
-Một manager nhận responses `P2,P0,P1` nhưng dữ liệu dự kiến là `{P0,P1,P2}`. **Assertion đúng**:
+Suppose a manager receives responses `P2,P0,P1` while expected partitions are `{P0,P1,P2}`. **Proper assertions:**
 
 ~~~text
 Observed completion order:  P2 → P0 → P1
 Expected partition set:     {P0,P1,P2}
 
-PASS khi:
-  mỗi expected partition có đúng một final logical outcome hợp lệ,
-  mỗi outcome gắn đúng partition + execution identity,
-  không có extra/missing completion,
-  mọi business effects được xác nhận đúng.
+PASS when:
+  each expected partition has exactly one valid final logical outcome,
+  each outcome carries the exact partition + execution identity,
+  zero extra/missing completions exist,
+  all business effects are verified accurate.
 ~~~
 
-Sai:
+Wrong:
 
 ~~~java
 assertEquals(List.of("P0", "P1", "P2"), receivedReplyNames);
 ~~~
 
-Nếu hệ thống **không có yêu cầu** đúng thứ tự reply, assertion này tạo false failure. Ngược lại, chỉ `assertEquals(3, receivedReplyNames.size())` có thể bỏ sót `P1` xuất hiện hai lần và `P2` biến mất.
+If the system **has no reply-order requirement**, this assertion causes false failures. Conversely, merely asserting `assertEquals(3, receivedReplyNames.size())` misses `P1` appearing twice and `P2` disappearing.
 
-Test đúng cần so sánh **tập identity**, kiểm **bội số và trạng thái**:
+Proper tests compare **identity sets**, verifying **multiplicity and state**:
 
 ~~~java
 List<String> received = List.of("P2", "P0", "P1");
@@ -299,11 +299,11 @@ assertEquals(expected, new HashSet<>(received));
 assertEquals(expected.size(), received.size());
 ~~~
 
-Nhưng **đếm size/tập vẫn chưa kiểm payload**: nếu reply `P2` chứa kết quả của `P0` do bug serialization/correlation, danh sách tên vẫn đẹp. Cần assert `StepExecutionId`, source range/checksum và business output đúng theo partition.
+Still, **checking size/set alone does not verify payload**: if reply `P2` carried `P0`'s payload due to a serialization/correlation bug, the name list still looks fine. Assert `StepExecutionId`, source range/checksum, and exact business output per partition.
 
-## 12. Completion collector không được phụ thuộc vị trí nhận
+## 12. Completion Collectors Must Never Depend on Arrival Position
 
-Ví dụ mô hình aggregator ở lớp ứng dụng (không phải API Spring Batch nội bộ):
+Application-layer aggregator model (not internal Spring Batch APIs):
 
 ~~~java
 record PartitionOutcome(
@@ -334,18 +334,18 @@ final class PartitionOutcomeCollector {
 }
 ~~~
 
-**Ý nghĩa:** lần nhận đầu tiên ghi theo `stepExecutionId`, reply lặp **cùng nội dung** có thể được nhận idempotently; reply cùng ID nhưng khác payload là conflict. Không dùng `List.add` rồi ghép phần tử thứ i của replies với phần tử thứ i của dispatch.
+**Meaning:** first arrival records by `stepExecutionId`, duplicate replies **with identical content** are accepted idempotently, and same ID with differing payloads throws a conflict. Never use `List.add` and match the i-th reply to the i-th dispatch.
 
-**Giới hạn quan trọng:**
+**Important limitations:**
 
-- `ConcurrentHashMap` là **in-memory**; không bảo vệ trạng thái sau manager JVM crash. Production cần dựa `JobRepository`, durable request ledger hoặc protocol reply phù hợp.
-- `stepExecutionId` chỉ đủ khi gắn đúng job/repository namespace; nếu tương tác nhiều JobRepositories hoặc tenants, khóa tổng hợp phải mang đầy đủ namespace.
-- Khi restart, worker StepExecution mới có ID khác; **logical partitionName** có thể giống, nên không gộp outcome của attempt cũ và mới chỉ bằng một map key quá đơn giản.
-- `status="COMPLETED"` là thông tin reply, **không tự chứng minh DB commit hay JobRepository status** nếu reply không đáng tin.
+- `ConcurrentHashMap` is **in-memory**; it does not survive a manager JVM crash. Production relies on `JobRepository`, a durable request ledger, or an appropriate reply protocol.
+- `stepExecutionId` suffices only within its job/repository namespace; across multiple `JobRepository` instances or tenants, composite keys must include the full namespace.
+- On restart, a new worker `StepExecution` gets a new ID; **logical `partitionName`** stays the same, so never merge outcomes across attempts with an overly naive map key.
+- `status="COMPLETED"` is reply payload metadata, **not proof of DB commit or `JobRepository` status** if replies are untrusted.
 
-## 13. Dùng Half-open ranges để loại trừ overlap
+## 13. Using Half-Open Ranges to Eliminate Overlap
 
-Trong local/remote partitioning, một lỗi có thể giả dạng out-of-order: hai workers cùng đọc record tại boundary. Mỗi partition nên có một range ổn định:
+In local/remote partitioning, one bug can masquerade as out-of-order behavior: two workers reading the same boundary record. Every partition should own a stable half-open range:
 
 ~~~text
 P0: [0, 1000)
@@ -365,21 +365,21 @@ WHERE batch_key = :batchKey
 ORDER BY sequence_no;
 ~~~
 
-`ORDER BY` đảm bảo thứ tự đọc **trong query này**, không đảm bảo commit, reply hoặc publish order giữa các workers. `BETWEEN start AND endExclusive` thường sai vì `BETWEEN` inclusive ở cả hai đầu.
+`ORDER BY` ensures read order **within this query**, not commit, reply, or publish order across workers. `BETWEEN start AND endExclusive` is usually wrong because `BETWEEN` is inclusive on both ends.
 
-**Unit test partition map** cần chứng minh:
+**Partition-map unit tests** must prove:
 
-1. Mọi range có `start < end` trừ empty-work policy được định nghĩa.
-2. `end(P0)=start(P1)` và tương tự cho các ranges liền kề.
-3. Union ranges bằng domain expected của snapshot.
-4. Không có record nào xuất hiện ở hai partitions trong happy-path không retry.
-5. Partition names và bounds giữ nguyên khi restart cùng JobInstance.
+1. Every range has `start < end` unless an explicit empty-work policy applies.
+2. `end(P0)=start(P1)` and likewise for all adjacent ranges.
+3. The union of ranges equals the snapshot's expected domain.
+4. No record appears in two partitions on a non-retry happy path.
+5. Partition names and bounds stay unchanged across restarts of the same `JobInstance`.
 
-Như vậy một test **đảo completion order** sẽ không bị nhiễu bởi lỗi **partition overlap**.
+That way an **inverted completion order** test is never polluted by **partition overlap** bugs.
 
-## 14. @StepScope giúp tách reader state, không ép completion order
+## 14. `@StepScope` Isolates Reader State, Not Completion Order
 
-Worker step nhận `ExecutionContext` riêng:
+Each worker step receives its own `ExecutionContext`:
 
 ~~~java
 @Bean
@@ -416,13 +416,13 @@ JdbcCursorItemReader<LedgerInput> partitionReader(
 }
 ~~~
 
-`LedgerInput` là record/domain class của ứng dụng. Đây là khung Spring Batch 5.x/Java 17+, cần cấu hình datasource, import, test schema và bean wiring phù hợp. `@StepScope` giúp tạo reader state riêng per StepExecution, nhưng **không đồng bộ thời điểm kết thúc** của workers. Processor/writer singleton có mutable fields vẫn có thể bị race.
+`LedgerInput` is an application record/domain class. This is a Spring Batch 5.x / Java 17+ skeleton needing DataSource config, imports, test schema, and bean wiring. `@StepScope` gives each `StepExecution` separate reader state, yet **does not synchronize when workers finish**. Singleton processors/writers with mutable fields can still race.
 
-**Không đổi source version hoặc partition boundaries** trong lúc một JobInstance đang restart. Checkpoint đúng về mặt position nhưng đọc nguồn đã thay đổi có thể làm kết quả sai dù mọi completion spans đều đúng identity.
+**Never change source version or partition boundaries** while restarting a `JobInstance`. Position-accurate checkpoints reading a mutated source produce corrupt data even when every completion span has the right identity.
 
-## 15. TaskExecutorPartitionHandler và thứ tự thực thi
+## 15. `TaskExecutorPartitionHandler` and Execution Order
 
-Ví dụ cấu hình local partitioning (Spring Batch 5.x):
+Local partitioning configuration example (Spring Batch 5.x):
 
 ~~~java
 @Bean
@@ -460,13 +460,13 @@ Step managerStep(
 }
 ~~~
 
-`gridSize(4)` **không cam kết** đúng bốn threads active hoặc các partitions bắt đầu/hoàn tất theo thứ tự map insertion. Executor queue, partitioner, DB pool và workload quyết định thực tế. Test phải có **ít nhất hai workers thực thi đồng thời**; nếu pool vô tình dùng một thread, out-of-order test ép P1 xong trước P0 sẽ timeout/fail thay vì xanh giả.
+`gridSize(4)` **does not promise** exactly four active threads or partitions starting/finishing in map insertion order. Executor queues, the partitioner, DB pools, and workload decide actual execution. Tests must run **at least two workers concurrently**; if the pool accidentally has one thread, an out-of-order test forcing P1 before P0 will fail/time out rather than passing falsely.
 
-**Không thêm `.taskExecutor(...)` vào worker chunk step** khi đang test thuần local partitioning, trừ khi cố ý kiểm hai tầng concurrency. Nếu làm thế, source reader/ItemStream thread safety và commit order trở nên phức tạp hơn.
+**Never add `.taskExecutor(...)` to the worker chunk step** when testing pure local partitioning unless intentionally testing two concurrency layers. Doing so complicates reader/`ItemStream` thread safety and commit order.
 
-## 16. Hook kiểm thử vào worker StepExecution
+## 16. Hooking Tests Into Worker `StepExecution`s
 
-Để test thực sự chạy trong Spring Batch, dùng một listener **chỉ bật ở test profile**, có gates riêng cho một partition:
+To run a real Spring Batch test, attach a listener **enabled only in the test profile** with partition-specific gates:
 
 ~~~java
 final class PartitionCompletionGate implements StepExecutionListener {
@@ -515,13 +515,13 @@ final class PartitionCompletionGate implements StepExecutionListener {
 }
 ~~~
 
-**Cảnh báo về ngữ nghĩa:** `afterStep` cho biết **listener được gọi** sau worker step logic, **không nhất thiết** báo metadata `StepExecution` đã được persist hoặc transaction ngoài DB đã commit tất cả. Chỉ dùng `afterStepOrder` để khẳng định **callback order**. Sau khi `JobExecution` kết thúc, test còn phải truy vấn JobRepository và business DB.
+**Semantics warning:** `afterStep` tells you **the listener ran** after worker step logic; it does **not necessarily** mean `StepExecution` metadata has persisted or all external DB transactions committed. Use `afterStepOrder` only to assert **callback order**. Once `JobExecution` finishes, tests must also query `JobRepository` and the business DB.
 
-Gates dùng chung trong **một test run duy nhất**; tạo listener/probe mới hoặc reset test context giữa các tests để latches không bị kế thừa từ test trước.
+Gates are single-use per **test run**; instantiate a fresh listener/probe or reset test contexts between tests so latches never carry over from prior tests.
 
-## 17. @SpringBatchTest: ép worker StepExecution đảo thứ tự
+## 17. `@SpringBatchTest`: Forcing Worker `StepExecution`s Out of Order
 
-Một integration-test skeleton:
+An integration-test skeleton:
 
 ~~~java
 @SpringBatchTest
@@ -566,13 +566,13 @@ class LocalPartitionCompletionIntegrationTest {
 }
 ~~~
 
-`seedImmutableLedger`, `assertExpectedWorkerStepStates` và `assertExactLedgerKeysAndValues` là **test helpers ứng dụng cần tự viết**. Cấu hình test phải gắn `PartitionCompletionGate` vào **worker Step**, dùng `TaskExecutor` ít nhất hai active workers, partitioner sinh các ranges không rỗng, và inject Job bean đúng cho `JobLauncherTestUtils` nếu project có nhiều jobs. `JobLauncher` test setup phải cho phép test thread đợi `JobExecution` return theo contract launcher đang dùng; khi có `TaskExecutorJobLauncher` bất đồng bộ, test cần chờ status cuối qua JobRepository thay vì mặc định `launchJob` trả sau completion.
+`seedImmutableLedger`, `assertExpectedWorkerStepStates`, and `assertExactLedgerKeysAndValues` are **application test helpers you write**. Test config must attach `PartitionCompletionGate` to the **worker Step**, use a `TaskExecutor` with at least two active workers, have the partitioner emit non-empty ranges, and inject the right `Job` bean into `JobLauncherTestUtils` if multiple jobs exist. Your `JobLauncher` test setup must let the test thread wait for `JobExecution` return per launcher semantics; with an asynchronous `TaskExecutorJobLauncher`, poll final status in `JobRepository` instead of assuming `launchJob` returns post-completion.
 
-**Không dùng đơn lẻ `assertFalse(job.isDone())` làm bằng chứng concurrency**; tín hiệu `gate.waitForFastAfterStep()` khi P0 vẫn bị chặn mới là bằng chứng **có một worker khác vượt qua điểm chặn**.
+**Never use `assertFalse(job.isDone())` alone as proof of concurrency**; `gate.waitForFastAfterStep()` firing while P0 stays blocked is what proves **another worker overtook the blocked one**.
 
-## 18. Xác minh worker StepExecution theo ID, không theo thứ tự collection
+## 18. Verifying Worker `StepExecution`s by ID, Not Collection Order
 
-Sau job:
+After the job:
 
 ~~~java
 Map<String, StepExecution> byStepName = execution
@@ -593,24 +593,24 @@ assertTrue(byStepName.values().stream()
         .allMatch(s -> s.getStatus() == BatchStatus.COMPLETED));
 ~~~
 
-Nếu có **restart**, cùng logical partition name có thể có **nhiều StepExecutions qua những JobExecutions khác nhau**; chỉ chọn một execution cụ thể hoặc group theo `JobExecutionId + StepExecutionId`. Trong test một happy-path JobExecution, map tên giúp phát hiện partition thiếu/trùng; trong forensic job history phải giữ tất cả attempts.
+Across **restarts**, the same logical partition name can have **multiple `StepExecution`s across distinct `JobExecution`s**; filter to a specific execution or group by `JobExecutionId + StepExecutionId`. On a single happy-path `JobExecution`, mapping by name detects missing/duplicate partitions; in forensic job history, keep all attempts.
 
-**Đừng dùng thứ tự `execution.getStepExecutions().iterator()` làm bằng chứng temporal order**. Thứ tự repository collection không phải completion ordering contract.
+**Never treat `execution.getStepExecutions().iterator()` order as proof of temporal order.** Repository collection order is not a completion ordering contract.
 
-## 19. Commit order phải đo sau transaction, không sau writer callback
+## 19. Commit Order Must Be Measured Post-Transaction, Not Post-Writer-Callback
 
-Trong chunk-oriented step, `ItemWriter.write` chạy trong transaction. Nếu test làm:
+In a chunk-oriented step, `ItemWriter.write` executes inside a transaction. If a test does:
 
 ~~~java
 void write(Chunk<? extends Output> items) {
     delegate.write(items);
-    completionOrder.add("committed"); // SAI: commit chưa chắc xảy ra
+    completionOrder.add("committed"); // WRONG: commit is not guaranteed yet
 }
 ~~~
 
-Một exception có thể xảy ra sau khi writer trả về và làm transaction rollback. Event ấy chỉ là **writer-invoked**, không phải **commit-verified**.
+An exception can occur after the writer returns and roll back the transaction. That event is only **writer-invoked**, not **commit-verified**.
 
-Khi dùng Spring-managed transaction, có thể instrument outcome như sau:
+With Spring-managed transactions, instrument outcomes like this:
 
 ~~~java
 void registerCommitProbe(String partition,
@@ -628,20 +628,20 @@ void registerCommitProbe(String partition,
 }
 ~~~
 
-**Ràng buộc:** callback chỉ báo transaction manager đã thông báo commit **ở resource đang quản lý**. Nó không có nghĩa remote broker ACK hoặc mọi external side effects cùng commit. Nếu JobRepository dùng DB khác, callback business DB không xác nhận đồng thời metadata DB. Test nên **query output từ một connection/transaction khác** sau callback để xác minh committed rows thật, đồng thời kiểm JobRepository ở mốc framework hoàn tất.
+**Constraint:** this callback tells you only that the transaction manager reported commit **on the managed resource**. It does not mean a remote broker ACKed or external side effects committed too. If `JobRepository` uses a separate DB, the business DB callback does not simultaneously confirm the metadata DB. Tests should **query outputs from another connection/transaction** after the callback to verify committed rows, and check `JobRepository` once the framework completes.
 
-**Phân biệt trong assertions:**
+**Distinguish in assertions:**
 
-- `afterStepOrder`: thời điểm callback `afterStep`.
-- `chunkCommitEvents`: business transaction commits đã quan sát.
-- `replyReceivedOrder`: thứ tự manager nhận replies.
-- `publishedSequenceOrder`: thứ tự downstream được phép nhìn dữ liệu.
+- `afterStepOrder`: when `afterStep` callbacks ran.
+- `chunkCommitEvents`: observed business transaction commits.
+- `replyReceivedOrder`: order the manager received replies.
+- `publishedSequenceOrder`: order downstream is permitted to observe data.
 
-Chúng có thể khác nhau và **đều hợp lệ** nếu hợp đồng dữ liệu được bảo vệ.
+These can all differ and **still be valid** when data contracts are protected.
 
-## 20. Đồng thời không đồng nghĩa muốn commit theo thứ tự nào cũng được
+## 20. Concurrency Does Not Mean Arbitrary Commit Order Is Always Safe
 
-Đối với **upsert độc lập theo business key** `(batch_key,sequence_no)`, P2 commit trước P0 không làm output sai về tập khóa/giá trị. Nhưng các tác động **phụ thuộc lịch sử** có thể không giao hoán:
+For **independent upserts by business key** `(batch_key,sequence_no)`, P2 committing before P0 does not corrupt output keys or values. However, **history-dependent effects** may not commute:
 
 ~~~text
 Event E1: account.balance = 100
@@ -652,24 +652,24 @@ E1 → E2 → E3  => 240
 E1 → E3 → E2  => 220
 ~~~
 
-Nếu workers hoàn tất đảo thứ tự và apply các operations như các transaction độc lập, kết quả có thể sai. Không đủ chỉ unique `eventId`; cần **per-account serialization, sequence gate, optimistic version check hoặc ordered fold**.
+If workers finish out of order and apply operations as independent transactions, results break. Unique `eventId`s alone are insufficient; you need **per-account serialization, sequence gates, optimistic version checks, or ordered folds**.
 
-**Đối chiếu hai bài toán:**
+**Comparing two classes of problems:**
 
-| Đặc tính nghiệp vụ | Cho phép out-of-order commit? | Giải pháp |
+| Business Characteristic | Out-of-Order Commit Allowed? | Solution |
 | --- | --- | --- |
-| Insert record theo unique key không phụ thuộc nhau | Thường có | Idempotency + set/value reconciliation |
-| Tính tổng giao hoán với operation ledger | Có thể, nếu phép tổng/rounding và dedup đúng | Ledger + atomic reduce |
-| Update “latest status” theo event version | Chỉ nếu stale version bị từ chối | Compare-and-set version |
-| Xử lý debit/credit theo lịch sử tài khoản | Không tự do | Per-key ordered processing/ledger |
-| Xuất báo cáo theo sequence bắt buộc | Completion có thể đảo, publication phải ordered | Reorder buffer/contiguous watermark |
-| Duyệt file CSV rồi ghi append vào một file chung | Không an toàn nếu không có protocol | Per-partition files + merge theo sequence |
+| Independent record inserts by unique key | Usually yes | Idempotency + set/value reconciliation |
+| Commutative summation with operation ledger | Possible if arithmetic/rounding and dedup hold | Ledger + atomic reduce |
+| “Latest status” updates by event version | Only if stale versions are rejected | Compare-and-set version |
+| Debit/credit processing on account history | Never freely | Per-key ordered processing / ledger |
+| Exporting a report in mandatory sequence | Completion can skew; publication must be ordered | Reorder buffer / contiguous watermark |
+| Scanning CSV and appending to one shared file | Unsafe without protocol | Per-partition files + sequenced merge |
 
-Hãy **định nghĩa phép biến đổi có giao hoán không** trước khi chọn chiến lược ordering, không cứ thấy output commit đảo thứ tự là thêm global mutex làm mất scaling.
+Always **determine whether transformations commute** before choosing an ordering strategy, rather than slapping a global mutex onto every out-of-order commit and losing scalability.
 
-## 21. Remote chunking: dispatch C1 trước nhưng nhận C2 trước
+## 21. Remote Chunking: Dispatch C1 First Yet Receive C2 First
 
-Trong **remote chunking**, manager giữ reader và gửi nhiều `ChunkRequest` tới workers qua middleware. Các requests có thể đến workers khác nhau hoặc một worker có thể chậm bất thường:
+In **remote chunking**, the manager owns the reader and sends `ChunkRequest`s to workers via middleware. Requests can reach different workers, or one worker can stall:
 
 ~~~mermaid
 sequenceDiagram
@@ -682,25 +682,25 @@ sequenceDiagram
     Q->>A: C1
     Q->>B: C2
     B-->>M: Reply C2 COMMITTED/processed
-    Note over M: C1 vẫn pending, không gán Reply C2 cho C1
+    Note over M: C1 stays pending; never assign C2's reply to C1
     A-->>M: Reply C1 COMMITTED/processed
-    Note over M: Đủ cả hai logical outcomes mới qua barrier
+    Note over M: Pass barrier only after both logical outcomes arrive
 ~~~
 
-**Điều phải kiểm trong test:**
+**What tests must verify:**
 
-1. Request C1 và C2 có **identity độc lập**; sequence phải gắn cùng `JobExecution/StepExecution` hoặc batch namespace thích hợp.
-2. Manager nhận C2 trước nhưng chỉ chuyển state của **C2** sang completed; C1 vẫn pending.
-3. Không coi C2 là “chunk cuối” của toàn batch nếu C1 chưa có outcome hợp lệ.
-4. Nếu C2 reply trùng, chỉ ghi nhận **một logical completion**, nhưng phải detect nếu nội dung khác.
-5. Nếu C1 rollback, manager phản ánh failure/retry theo policy thay vì cộng bù status bằng C2.
-6. Sau retry, writer bảo đảm business effects đúng dù cùng ChunkRequest được redeliver.
+1. Requests C1 and C2 carry **independent identities**; sequences tie to `JobExecution`/`StepExecution` or an appropriate batch namespace.
+2. Manager receives C2 first yet transitions **only C2** to completed; C1 stays pending.
+3. Never treat C2 as the batch's “last chunk” while C1 lacks a valid outcome.
+4. If C2's reply duplicates, record **one logical completion**, yet flag conflicts if contents differ.
+5. If C1 rolls back, the manager handles failure/retry per policy rather than letting C2 mask status.
+6. After retries, writers guarantee accurate business effects even when the same `ChunkRequest` is redelivered.
 
-**Không ép manager khởi tạo một chunk mới chỉ khi reply trước đã về nếu nghiệp vụ không cần order.** Làm vậy serialize toàn pipeline và đánh mất lợi ích remote chunking. Thay vào đó, dùng **bounded in-flight budget và correlation per request**.
+**Never force the manager to dispatch the next chunk only after the previous reply returns when business rules do not require order.** That serializes the pipeline and forfeits remote chunking gains. Instead, use **bounded in-flight budgets and per-request correlation**.
 
-## 22. Correlation keys phải đầy đủ hơn chunkSequence
+## 22. Correlation Keys Must Carry More Than `chunkSequence`
 
-Một protocol ứng dụng có thể dùng envelope:
+An application protocol may use envelopes:
 
 ~~~java
 record ReplyKey(
@@ -716,22 +716,22 @@ record ChunkResult(
         String payloadHash) {}
 ~~~
 
-Các kiểu trên là **lớp minh họa của ứng dụng**, không phải chữ ký constructor của `ChunkRequest`/`ChunkResponse` trong Spring Batch. Metadata sẵn có và header mapping phải lấy theo **phiên bản Spring Batch/Spring Integration đang chạy**.
+These types are **illustrative application classes**, not Spring Batch `ChunkRequest`/`ChunkResponse` constructor signatures. Pull available metadata and header mappings from **your running Spring Batch / Spring Integration version**.
 
-**Bẫy thường gặp:** hai executions cùng có `chunkSequence=17`, nhưng một thuộc `JobExecution 845` và một thuộc `846`. Nếu registry chỉ keyed theo sequence, reply của execution cũ có thể “đánh dấu xong” chunk của execution mới. Tương tự, một message bị redeliver có thể mang cùng logical request nhưng delivery attempt khác.
+**Common pitfall:** two executions both have `chunkSequence=17`, one from `JobExecution 845` and one from `846`. If the registry keys solely by sequence, a late reply from the old execution can falsely mark the new execution's chunk done. Similarly, redeliveries carry the same logical request on a different delivery attempt.
 
-### Quy tắc correlation
+### Correlation Rules
 
-- Ghép reply theo **đúng request hiện hành**, không theo index của list dispatch.
-- Kiểm job/step execution identity và source snapshot version.
-- Lưu trạng thái `pending/committed/failed/unknown` theo protocol.
-- Với duplicate reply **cùng ID và cùng outcome**, xử lý idempotently.
-- Với cùng ID nhưng **khác outcome/payload hash**, alert/reconcile; không chấp nhận last-write-wins.
-- Với reply của execution đã hết hiệu lực, ghi `stale_reply` và điều tra committed side effects, không tự gán vào execution hiện hành.
+- Match replies to **the exact active request**, never by dispatch list index.
+- Verify job/step execution identity and source snapshot version.
+- Track `pending/committed/failed/unknown` states per protocol.
+- For duplicate replies with **same ID and same outcome**, handle idempotently.
+- For same ID with **differing outcome/payload hash**, alert/reconcile; never allow last-write-wins.
+- For replies belonging to expired executions, log `stale_reply` and reconcile committed side effects rather than attaching to the current execution.
 
-## 23. Unit test synthetic replies đến sai thứ tự
+## 23. Unit Testing Out-of-Order Synthetic Replies
 
-Một fake correlation registry đủ để kiểm riêng logic order:
+A minimal fake correlation registry suffices to test ordering logic in isolation:
 
 ~~~java
 final class ChunkReplyRegistry {
@@ -793,57 +793,57 @@ void acceptsOutOfOrderRepliesWithoutMixingRequests() {
 }
 ~~~
 
-**Giới hạn:** `allHaveOutcomes()` chỉ nói đã thấy một result cho mỗi expected key, **không tự phân biệt mọi outcome là thành công**. Production phải kiểm status, StepExecution và business reconciliation trước khi aggregate success. Registry trên còn **in-memory**, không dùng làm durable pending ledger qua manager crash.
+**Limit:** `allHaveOutcomes()` only states one result arrived per expected key, **not automatically distinguishing whether every outcome succeeded**. Production must inspect statuses, `StepExecution`s, and business reconciliation before aggregating success. This registry is also **in-memory**, unsuitable as a durable pending ledger across manager crashes.
 
-## 24. Tại sao ACK và reply không đồng nghĩa transaction hoàn tất?
-
-~~~text
-T1 Worker nhận C1
-T2 Worker xử lý items
-T3 DB commit thành công
-T4 Worker gửi ChunkResponse
-T5 Broker ACK request / reply transport xác nhận
-T6 Manager nhận reply và correlate
-~~~
-
-Tùy container/broker, ACK có thể đến trước/sau reply hoặc bị mất; những mốc này **không cùng một ACID transaction** mặc định.
-
-Kịch bản:
+## 24. Why Do ACK and Reply Not Equal Completed Transaction?
 
 ~~~text
-Worker B commit C2 ở T3.
-B chết trước khi gửi response ở T4.
-Broker redeliver C2 tới Worker C.
-C xử lý lại nhưng writer idempotent, không tạo effect lần hai.
-Manager cuối cùng nhận outcome hợp lệ.
+T1 Worker receives C1
+T2 Worker processes items
+T3 DB commit succeeds
+T4 Worker sends ChunkResponse
+T5 Broker ACKs request / reply transport confirms
+T6 Manager receives reply and correlates
 ~~~
 
-Trace có thể hiển thị hai attempts, nhưng business output chỉ có **một logical operation**. **Không lấy số reply, số ACK hoặc số lần gọi writer làm số item đã commit mới**.
+Depending on container/broker, ACKs can occur before/after replies or get lost; these milestones **do not share one ACID transaction** by default.
 
-**Test bắt buộc:** inject crash **sau commit nhưng trước reply**, sau đó query DB và kiểm broker redelivery/correlation. Nếu dùng một fake `ItemWriter` trả về không chứng minh DB commit, test sẽ không bảo vệ đúng khoảng lỗi.
-
-## 25. Remote partitioning: worker step P2 hoàn tất trước P0
-
-Trong remote partitioning, manager phân phối `StepExecutionRequest` và worker thường có reader riêng theo `ExecutionContext`. Có deployment nhận reply rõ, có deployment lấy kết quả từ JobRepository; **điểm chung** là worker StepExecutions có identity và outcome riêng.
-
-**Test tình huống:**
+Scenario:
 
 ~~~text
-Manager JobExecution 845 gửi P0, P1, P2.
-Worker A giữ P0 do DB lock hoặc injected gate.
-Worker B xử lý xong P2 và persist StepExecution COMPLETED.
-Worker C xử lý xong P1.
-Worker A cuối cùng xử lý xong P0.
-Manager aggregate tất cả theo StepExecution identity.
+Worker B commits C2 at T3.
+B crashes before sending response at T4.
+Broker redelivers C2 to Worker C.
+C reprocesses, yet idempotent writer creates no second effect.
+Manager eventually receives a valid outcome.
 ~~~
 
-**Assertion:** P2 COMPLETED trước P0 **không** khiến manager đánh dấu `P0 COMPLETED`; `StepExecution` của P2 chứa đúng range/key/response. Khi tất cả worker outcomes hợp lệ, manager có thể COMPLETED và downstream publish theo batch barrier nếu cần.
+Traces may show two attempts, while business output records **one logical operation**. **Never treat reply counts, ACK counts, or writer call counts as newly committed item counts.**
 
-### Không giả định reply của remote partitioning luôn cùng kiểu
+**Mandatory test:** inject a crash **after commit but before reply**, then query the DB and verify broker redelivery/correlation. Using a fake `ItemWriter` that returns without proving a real DB commit leaves that failure window untested.
 
-`TaskExecutorPartitionHandler` chạy trong một JVM; remote partitioning qua Spring Batch Integration có thể dùng gateway/handler, broker và shared repository. **Cách manager xác định worker đã hoàn tất** phụ thuộc cấu hình remote partitioning cụ thể. Kiểm thử phải xem dữ liệu ở **mốc framework thực dùng** chứ không tự dựng một reply contract không tồn tại trong deployment.
+## 25. Remote Partitioning: Worker Step P2 Finishes Before P0
 
-## 26. Late reply sau restart: cùng partition, khác execution
+In remote partitioning, the manager dispatches `StepExecutionRequest`s and each worker usually creates its own reader from `ExecutionContext`. Some deployments use explicit replies, while others poll `JobRepository`; **in common**, worker `StepExecution`s carry distinct identities and outcomes.
+
+**Test scenario:**
+
+~~~text
+Manager JobExecution 845 dispatches P0, P1, P2.
+Worker A stalls on P0 due to DB lock or injected gate.
+Worker B finishes P2 and persists StepExecution COMPLETED.
+Worker C finishes P1.
+Worker A finally finishes P0.
+Manager aggregates all by StepExecution identity.
+~~~
+
+**Assertion:** P2 reaching `COMPLETED` before P0 **never** causes the manager to mark `P0 COMPLETED`; P2's `StepExecution` holds its own range/key/response. Once all worker outcomes are valid, the manager reaches `COMPLETED` and downstream publishes per batch barrier if needed.
+
+### Never Assume Remote Partitioning Replies Always Share One Shape
+
+`TaskExecutorPartitionHandler` runs inside one JVM; remote partitioning via Spring Batch Integration can use gateways/handlers, brokers, and shared repositories. **How the manager learns a worker finished** depends on your exact remote partitioning configuration. Tests must inspect **the real milestone your framework uses** rather than inventing a reply contract absent from deployment.
+
+## 26. Late Reply After Restart: Same Partition, Different Execution
 
 ~~~mermaid
 sequenceDiagram
@@ -852,48 +852,48 @@ sequenceDiagram
     participant M2 as Manager JobExecution 846
     participant B as Worker B StepExecution 901
     M1->>A: P0, old execution
-    Note over A: Tạm pause / reply chậm
+    Note over A: Paused / slow reply
     M2->>B: P0, restart execution
     B-->>M2: P0 COMPLETED (current execution)
     A-->>M2: P0 reply old execution 884
     Note over M2: Reject stale reply / reconcile old business side effects
 ~~~
 
-**Không dùng duy nhất `partitionName=P0` để xác nhận reply sau restart**. Với cùng logical partition, worker StepExecution ID và JobExecution ID có thể khác; reply cũ có thể đến sau khi manager mới bắt đầu. Điều cần làm:
+**Never rely solely on `partitionName=P0` to accept replies after restart.** For the same logical partition, worker `StepExecution` IDs and `JobExecution` IDs differ; an old reply can arrive after the new manager starts. Required actions:
 
-- Nhận diện `jobInstanceId/jobExecutionId/stepExecutionId` và request attempt.
-- Chỉ ghi nhận completion cho **execution hiện hành hoặc outcome durable theo restart policy**.
-- Không để stale result ghi đè `FAILED/RETRYING/COMPLETED` mới.
-- Nếu worker cũ đã commit business effects, cần **idempotency, fencing hoặc reconciliation**; “bỏ reply cũ” không có nghĩa effects của nó đã rollback.
-- Không tự coi lease timeout là bằng chứng worker cũ đã chết; worker có thể sống lại sau GC pause/network partition.
+- Identify `jobInstanceId/jobExecutionId/stepExecutionId` and request attempt.
+- Record completions only for **the active execution or durable outcomes valid under restart policy**.
+- Never let a stale result overwrite a newer `FAILED/RETRYING/COMPLETED`.
+- If the old worker already committed business effects, rely on **idempotency, fencing, or reconciliation**; “dropping an old reply” does not roll back its side effects.
+- Never treat a lease timeout as proof the old worker is dead; a worker can wake up after a GC pause or network partition.
 
-## 27. Out-of-order completion và per-key ordering
+## 27. Out-of-Order Completion and Per-Key Ordering
 
-Thứ tự **toàn cục** thường rất tốn kém. Nhiều nghiệp vụ chỉ đòi **thứ tự trong một key**, ví dụ mỗi `accountId` cần áp dụng events theo `accountSequence`; hai accounts độc lập có thể xử lý song song.
+**Global** ordering is often expensive. Many domains require only **per-key ordering**, e.g., each `accountId` applies events by `accountSequence` while independent accounts run concurrently.
 
 ~~~text
-Account A: A1 -> A2 -> A3   (phải giữ thứ tự A)
-Account B: B1 -> B2 -> B3   (phải giữ thứ tự B)
+Account A: A1 -> A2 -> A3   (must keep A's order)
+Account B: B1 -> B2 -> B3   (must keep B's order)
 
-Các bước hợp lệ:
+Valid sequences:
   A1, B1, B2, A2, A3, B3
 
-Không hợp lệ:
-  A2 trước A1 trên business sink của A.
+Invalid:
+  A2 before A1 on A's business sink.
 ~~~
 
-Phương án:
+Approaches:
 
-1. **Partition by business key**: một key chỉ thuộc một serial worker/stream được bảo đảm.
-2. **Optimistic version gate**: update `WHERE current_version = event_version - 1`.
-3. **Reorder per key**: giữ events tương lai trong bounded buffer tới khi missing earlier sequence đến.
-4. **Event-sourced ledger/fold**: lưu immutable events rồi rebuild ordered view theo key.
+1. **Partition by business key:** each key belongs to one guaranteed serial worker/stream.
+2. **Optimistic version gate:** update `WHERE current_version = event_version - 1`.
+3. **Reorder per key:** buffer future events in a bounded buffer until missing earlier sequences arrive.
+4. **Event-sourced ledger/fold:** store immutable events and rebuild ordered views per key.
 
-**Không lấy global UUID, broker offset của topic-partition khác hoặc worker completion timestamp làm thứ tự nghiệp vụ.** Sequence phải được producer/nguồn tin cậy xác định theo hợp đồng.
+**Never use random UUIDs, broker offsets from different topic-partitions, or worker completion timestamps as business ordering.** Sequences must be defined by an authoritative producer/source under contract.
 
-## 28. SQL optimistic sequencing cho một aggregate
+## 28. SQL Optimistic Sequencing for One Aggregate
 
-Giả sử bảng account state lưu version:
+Suppose the account state table tracks version:
 
 ~~~sql
 CREATE TABLE account_state (
@@ -902,8 +902,8 @@ CREATE TABLE account_state (
     balance       NUMERIC(18, 2) NOT NULL
 );
 
--- Sự kiện có sequence :eventVersion và amount delta;
--- chỉ áp dụng khi đúng phiên bản kế tiếp.
+-- Event has sequence :eventVersion and delta;
+-- apply only when matching the exact next version.
 UPDATE account_state
 SET version_no = :eventVersion,
     balance = balance + :delta
@@ -911,32 +911,32 @@ WHERE account_id = :accountId
   AND version_no = :eventVersion - 1;
 ~~~
 
-Kiểm **số hàng affected**:
+Check **affected row count**:
 
-- **1 row:** event đúng version kế tiếp đã áp dụng trong transaction đó.
-- **0 rows với state version thấp hơn expected:** event đến quá sớm; giữ pending/retry có giới hạn.
-- **0 rows với state version bằng/cao hơn event:** duplicate hoặc stale; kiểm ledger/payload trước khi bỏ qua.
-- **0 rows vì không có account:** cần policy initial state/create, không tự đổ lỗi ordering.
+- **1 row:** the exact next-version event applied in that transaction.
+- **0 rows with state version lower than expected:** event arrived early; keep pending / retry with bounds.
+- **0 rows with state version equal to or higher than event:** duplicate or stale; verify ledger/payload before skipping.
+- **0 rows because account does not exist:** needs an initialization/creation policy rather than blaming ordering.
 
-**Không chỉ dùng `ON CONFLICT DO NOTHING` cho ledger mà bỏ qua value check.** Một event cùng ID nhưng delta khác là data conflict cần fail/alert. Cần ghi operation ledger và business state **trong cùng transaction** để chống replay tạo double-apply.
+**Never use `ON CONFLICT DO NOTHING` alone on the ledger while skipping value checks.** Same event ID with a different delta is a data conflict requiring failure/alerting. Record the operation ledger and business state **in the same transaction** to prevent replays from double-applying.
 
-### Test out-of-order cho account
+### Out-of-Order Test for an Account
 
 ~~~text
 Initial account.version=0, balance=100
-Submit event(version=2, delta=20) trước event(version=1, delta=10)
+Submit event(version=2, delta=20) before event(version=1, delta=10)
 
-Event v2 UPDATE affected 0 -> pending (không đánh dấu success)
+Event v2 UPDATE affected 0 -> pending (do not mark success)
 Event v1 UPDATE affected 1 -> balance=110, version=1
 Retry v2 UPDATE affected 1 -> balance=130, version=2
 Duplicate v1 must NOT apply -> balance stays 130
 ~~~
 
-Đây là **sequencing strategy ở business sink**, khác với việc yêu cầu mọi worker hoàn tất theo thứ tự; workers vẫn có thể process/precompute song song, chỉ **commit effects phụ thuộc** cần được kiểm soát.
+This is a **business-sink sequencing strategy**, distinct from forcing all workers to finish in order; workers can still process/precompute in parallel while **dependent effect commits** are controlled.
 
-## 29. Khi downstream yêu cầu ordered visibility, dùng reorder buffer
+## 29. When Downstream Requires Ordered Visibility, Use a Reorder Buffer
 
-Nếu output được xử lý song song nhưng downstream cần đọc theo sequence, tách hai khái niệm:
+If work executes concurrently yet downstream must read in sequence, separate two concepts:
 
 ~~~text
 Workers:
@@ -947,24 +947,24 @@ Staging:
   not-yet-completed = {C0}
 
 Publication:
-  không publish C1/C2 nếu contract yêu cầu prefix C0..Cn
-  C0 finished -> publish C0, C1, C2 theo logical order
+  do not publish C1/C2 if contract requires contiguous prefix C0..Cn
+  C0 finished -> publish C0, C1, C2 in logical order
 ~~~
 
-**In-memory reorder buffer** phù hợp làm unit-test model, nhưng production cần:
+An **in-memory reorder buffer** works well as a unit-test model, while production needs:
 
-- Bounded memory/disk quota vì một chunk đầu kẹt lâu có thể khiến hàng triệu chunks sau bị giữ.
-- Durable status/payload reference để restart không mất items đã hoàn tất.
-- Dedup và conflict check khi reply đến nhiều lần.
-- Timeout/recovery khi chunk bị thiếu vĩnh viễn.
-- Fencing để worker cũ không publish stale data.
-- Publication cursor/pointer cập nhật atomic tại nơi downstream thực sự đọc.
+- Bounded memory/disk quotas because one stalled head chunk can hold back millions of later chunks.
+- Durable status/payload references so restarts never lose finished items.
+- Deduplication and conflict checks when replies arrive multiple times.
+- Timeouts/recovery when a chunk is permanently missing.
+- Fencing so stale workers cannot publish stale data.
+- Atomic updates to the publication cursor/pointer where downstream actually reads.
 
-**Không giả định “cứ đưa kết quả vào `TreeMap` là xong ordering”**: nếu publisher ghi file/event/DB trước khi checkpoint hoặc crash giữa publish và cursor update, phải có idempotent publish/reconciliation.
+**Never assume “putting results into a `TreeMap` solves ordering”:** if a publisher writes a file/event/DB before checkpointing or crashes between publish and cursor update, idempotent publish/reconciliation is mandatory.
 
-## 30. Java reorder buffer có kiểm tra duplicate
+## 30. Java Reorder Buffer With Duplicate Checks
 
-Mô hình thuần in-memory cho unit test:
+Pure in-memory model for unit tests:
 
 ~~~java
 record VerifiedResult(long sequenceNo, String payloadHash) {}
@@ -1029,11 +1029,11 @@ void onlyContiguousResultsBecomeVisible() {
 }
 ~~~
 
-**Giới hạn:** code lưu toàn bộ `seenHashes` và `pending` trong RAM, sẽ tăng memory không giới hạn với stream lớn; `nextExpected++` cần kiểm overflow khi sequence tới giới hạn `long`. Nó **không thực hiện DB/file/broker publish**, và chỉ trả về những records **có thể** công bố. Production phải giữ durable ledger/pointer và gọi publisher với transaction/CAS/idempotency tương ứng.
+**Limitations:** this stores all `seenHashes` and `pending` entries in RAM, growing unboundedly on large streams; `nextExpected++` needs overflow guards near `Long.MAX_VALUE`. It **does not perform DB/file/broker publication**, returning only records **eligible** to publish. Production must maintain durable ledgers/pointers and publish with transactions/CAS/idempotency.
 
-## 31. Durable publication cursor thay vì buffer RAM vô hạn
+## 31. Durable Publication Cursor Instead of Unbounded RAM Buffers
 
-Với job hàng triệu records/chunks, một cách tốt hơn là giữ outcomes ở **staging table** và công bố bằng **contiguous cursor**:
+For jobs with millions of records/chunks, a better approach stores outcomes in a **staging table** and publishes via a **contiguous cursor**:
 
 ~~~sql
 CREATE TABLE verified_segment (
@@ -1054,17 +1054,17 @@ CREATE TABLE publication_cursor (
 );
 ~~~
 
-Trong một **DB transaction ngắn**, publisher:
+Inside a **short DB transaction**, the publisher:
 
-1. `SELECT publication_cursor ... FOR UPDATE` theo batch.
-2. Lấy `next_sequence=N`; chỉ chọn `verified_segment` có `start_seq=N`, `status='VALIDATED'` và `end_exclusive > N`.
-3. Xác nhận **segment không overlap/corrupt**, nguồn và payload immutable, các business effects tương ứng đã commit.
-4. Tăng cursor tới `end_exclusive` (và `cursor_version`) dưới cùng transaction.
-5. Tiếp tục với segment kế nếu nó bắt đầu đúng cursor mới, cho tới khi gặp gap hoặc hết work.
+1. `SELECT publication_cursor ... FOR UPDATE` for the batch.
+2. Reads `next_sequence=N`; selects only a `verified_segment` with `start_seq=N`, `status='VALIDATED'`, and `end_exclusive > N`.
+3. Verifies **no segment overlap/corruption**, immutable source/payloads, and committed business effects.
+4. Advances the cursor to `end_exclusive` (and `cursor_version`) in the same transaction.
+5. Continues to the next segment if it starts at the new cursor, until hitting a gap or finishing work.
 
-**Điều kiện tiên quyết quan trọng:** staging segments phải có **partition map/snapshot ổn định, không có ranges giao nhau**, và validator phải đánh dấu VALIDATED chỉ khi **mọi expected record của segment** có outcome đúng. Nếu source IDs sparse, “liên tục” nghĩa là **thứ tự các segments đã định nghĩa trong manifest**, không nhất thiết mọi số nguyên giữa min/max đều là một record có thật.
+**Crucial prerequisite:** staging segments must have a **stable partition map/snapshot with non-overlapping ranges**, and validators must mark `VALIDATED` only after **every expected record in the segment** has a valid outcome. When source IDs are sparse, “contiguous” means **segments in manifest order**, not necessarily every integer between min and max being a real record.
 
-### Mẫu transaction có cursor lock
+### Transaction Pattern With Cursor Lock
 
 ~~~sql
 BEGIN;
@@ -1074,10 +1074,10 @@ FROM publication_cursor
 WHERE batch_key = :batchKey
 FOR UPDATE;
 
--- Publisher ứng dụng chọn segment có
+-- Application publisher selects segment with
 -- start_seq = next_sequence, status = VALIDATED.
--- Nếu không tồn tại: dừng, không nhảy qua gap.
--- Sau khi kiểm chứng segment và source version:
+-- If none exists: stop; do not jump across the gap.
+-- After verifying segment and source version:
 
 UPDATE publication_cursor
 SET next_sequence = :verifiedEndExclusive,
@@ -1088,221 +1088,221 @@ WHERE batch_key = :batchKey
 COMMIT;
 ~~~
 
-Đây là **phác thảo giao dịch**: application phải kiểm số row updated, bắt buộc giữ lock/CAS trên cursor, và bảo vệ immutable segment state. Nếu kết quả được **đọc từ DB** theo predicate `sequence_no < publication_cursor.next_sequence`, cursor có thể là **logical visibility gate**. Nếu xuất ra Kafka/S3/filesystem, DB cursor update **không tự atomically publish** những tài nguyên đó; dùng **transactional outbox, immutable versioned artifacts và consumer idempotency** theo topology.
+This is a **transaction sketch**: the application must verify updated row counts, enforce cursor locking/CAS, and protect immutable segment states. When consumers **read directly from the DB** using `sequence_no < publication_cursor.next_sequence`, the cursor serves as a **logical visibility gate**. When publishing to Kafka/S3/filesystem, updating the DB cursor **does not atomically publish** those external targets; pair with **transactional outboxes, immutable versioned artifacts, and consumer idempotency** per topology.
 
-## 32. Out-of-order không có nghĩa có thể “nhảy watermark”
+## 32. Out-of-Order Does Not Mean You Can “Jump the Watermark”
 
-Ví dụ test với các segments:
+Example segment test:
 
 ~~~text
 Expected: [0,100), [100,200), [200,300), [300,400)
 
 Completion order: [200,300), [300,400), [0,100), [100,200)
 
-Cursor lúc đầu = 0
-Receive [200,300) -> cursor vẫn 0
-Receive [300,400) -> cursor vẫn 0
-Receive [0,100)   -> cursor thành 100
-Receive [100,200) -> cursor có thể thành 400
+Initial cursor = 0
+Receive [200,300) -> cursor stays 0
+Receive [300,400) -> cursor stays 0
+Receive [0,100)   -> cursor becomes 100
+Receive [100,200) -> cursor can become 400
 ~~~
 
-**Negative test cần có:**
+**Mandatory negative tests:**
 
-- Nhận `[200,300)` trước rồi **không** được cho cursor thành 300.
-- Nhận `[0,100)` nhưng status FAILED → cursor vẫn 0.
-- Nhận `[0,100)` với checksum sai → fail/alert, cursor vẫn 0.
-- Nhận trùng `[100,200)` cùng hash → no-op; khác hash → conflict.
-- `[100,200)` chồng với `[150,250)` → reject/điều tra, không tự merge.
-- Cursor update thành công nhưng publisher crash trước ACK → retry phải nhận biết cursor đã tiến, không phát event lặp bừa.
-- Whole-batch rule yêu cầu **tất cả partitions đạt VALIDATED** trước khi công bố bất kỳ record nào → không dùng prefix cursor như thay thế hoàn toàn; dùng **batch-level publication barrier**.
+- Receiving `[200,300)` first **must not** advance the cursor to 300.
+- Receiving `[0,100)` with status `FAILED` → cursor stays 0.
+- Receiving `[0,100)` with bad checksum → fail/alert, cursor stays 0.
+- Receiving duplicate `[100,200)` with matching hash → no-op; differing hash → conflict.
+- `[100,200)` overlapping `[150,250)` → reject/investigate, never auto-merge.
+- Cursor updates cleanly yet publisher crashes before ACK → retry recognizes cursor already moved and avoids duplicate emission.
+- Whole-batch rule requiring **all partitions `VALIDATED`** before exposing any record → do not treat a prefix cursor as sufficient; use a **batch-level publication barrier**.
 
-**Có hai contract khác nhau:** *ordered streaming visibility* cho phép prefix 0..N được đọc khi N an toàn; *all-or-nothing batch visibility* yêu cầu chỉ công bố toàn bộ khi batch đầy đủ. Test phải biết contract nào đang được triển khai.
+**Two distinct contracts exist:** *ordered streaming visibility* exposes prefixes `0..N` once `N` is safe; *all-or-nothing batch visibility* exposes everything only when the full batch is ready. Tests must match whichever contract is implemented.
 
-## 33. Head-of-line blocking là giá phải trả cho ordered publication
+## 33. Head-of-Line Blocking Is the Cost of Ordered Publication
 
 ~~~text
-P0 xử lý 90 giây
-P1/P2/P3 hoàn tất sau 2 giây
+P0 takes 90 seconds
+P1/P2/P3 finish in 2 seconds
 
-Nếu unordered publish:
-  P1/P2/P3 có thể visible sớm; P0 tới sau.
+Under unordered publish:
+  P1/P2/P3 become visible early; P0 arrives later.
 
-Nếu global contiguous publication:
-  P1/P2/P3 phải chờ P0 -> time-to-first-prefix tăng.
+Under global contiguous publication:
+  P1/P2/P3 must wait for P0 -> time-to-first-prefix grows.
 ~~~
 
-Đây là **head-of-line blocking** ở publication gate. Tăng workers giúp throughput compute/commit, nhưng **không** giải quyết gap của P0 nếu P0 là partition chậm nhất.
+This is **head-of-line blocking** at the publication gate. Adding workers boosts compute/commit throughput yet **cannot** fill P0's gap if P0 is the slowest partition.
 
-Phương án giảm chi phí:
+Ways to cut this cost:
 
-- Giảm granularity của segment đầu để gap được lấp sớm hơn.
-- Phân tải cân bằng theo số records/cost, không chỉ ID range.
-- Giới hạn reorder buffer và dùng backpressure khi pending gap kéo dài.
-- Dùng **per-key ordering** thay global nếu nghiệp vụ cho phép.
-- Ưu tiên xử lý missing earlier segment mà không làm starve những workload khác.
-- Báo alert cho oldest gap/straggler; không tự bỏ qua nó nếu không có data-loss policy.
+- Shrink initial segment granularity so head gaps close sooner.
+- Balance partitions by record count/cost rather than ID range width alone.
+- Bound reorder buffers and apply backpressure on prolonged pending gaps.
+- Use **per-key ordering** instead of global when business rules permit.
+- Prioritize missing earlier segments without starving other workloads.
+- Alert on oldest gap / straggler; never silently skip without an explicit data-loss policy.
 
-**Không dùng “đợi 5 giây rồi publish luôn”** làm fallback nếu contract bắt buộc contiguous order. Timeout là signal để **fail/retry/escalate**, không phải bằng chứng rằng một segment chưa commit có thể được bỏ qua an toàn.
+**Never fall back to “wait 5 seconds then publish anyway”** if contiguous order is contracted. A timeout signals **fail/retry/escalate**, not proof an uncommitted segment is safe to skip.
 
-## 34. Kafka, RabbitMQ và JMS: transport order khác completion order
+## 34. Kafka, RabbitMQ, and JMS: Transport Order Differs From Completion Order
 
-| Transport | Order guarantee thường gặp | Điều không được suy ra |
+| Transport | Typical Order Guarantee | What Not to Deduce |
 | --- | --- | --- |
-| **Kafka** | Broker giữ thứ tự offset **trong một topic-partition**; consumer đọc theo offset khi thiết kế đúng | Nhiều consumers/async tasks không thể process/commit đảo thứ tự |
-| **RabbitMQ** | Queue có thứ tự enqueue/delivery theo những điều kiện cụ thể | Nhiều consumers/prefetch/requeue không làm completion FIFO toàn cục |
-| **JMS** | Provider/session có ordering contract theo cấu hình | Nhiều sessions/consumers hoặc redelivery có completion order như gửi |
-| **Spring Integration DirectChannel** | Lời gọi handler thường đồng bộ theo thread của sender | Async gateway/broker tương đương |
-| **ExecutorChannel/TaskExecutor** | Tasks được điều phối qua executor | Thứ tự bắt đầu/kết thúc giống thứ tự submit |
+| **Kafka** | Broker preserves offset order **within one topic-partition**; consumers read by offset when configured right | Multiple consumers/async tasks cannot process/commit out of order |
+| **RabbitMQ** | Queues maintain enqueue/delivery order under specific conditions | Multiple consumers/prefetch/requeues still yield global FIFO commits |
+| **JMS** | Provider/session ordering per configuration | Multiple sessions/consumers or redeliveries finish in send order |
+| **Spring Integration `DirectChannel`** | Handler calls typically run synchronously on sender thread | Async gateways/brokers behave identically |
+| **`ExecutorChannel`/`TaskExecutor`** | Tasks dispatch via executor | Start/completion order matches submission order |
 
-Ngay cả khi **transport delivery order được giữ**, worker A xử lý message đầu mất 5 giây còn worker B xử lý message sau 100 ms; **completion vẫn có thể đảo thứ tự** nếu có concurrency.
+Even when **transport delivery order holds**, worker A takes 5 seconds on the first message while worker B takes 100 ms on the second; **completions still invert** under concurrency.
 
-### Chọn partition key đúng
+### Choosing the Right Partition Key
 
-Nếu Kafka dùng `accountId` làm message key, các events cho cùng key thường được ánh xạ tới cùng topic-partition theo partitioning strategy. Nhưng ứng dụng consumer phải bảo vệ **sequential processing/offset commit** nếu nghiệp vụ cần order; đẩy từng message lên một executor không có gate có thể làm effects commit đảo thứ tự ngay trong cùng Kafka partition.
+If Kafka uses `accountId` as the message key, events for the same key normally map to the same topic-partition under the partitioning strategy. Still, the consumer application must enforce **sequential processing/offset commits** if business needs order; dispatching each message onto an ungated executor can commit effects out of order inside the very same Kafka partition.
 
-**Không coi broker offset của hai topic-partitions khác nhau là global order**, và không dùng Kafka transport ordering để thay business dedup/sequence checks khi retries hay replay.
+**Never treat broker offsets from two different topic-partitions as a global order**, and never use Kafka transport ordering to replace business dedup/sequence checks across retries or replays.
 
-## 35. Out-of-order completion khi multi-threaded step
+## 35. Out-of-Order Completion in a Multi-Threaded Step
 
-Multi-threaded step và partitioned step dễ bị nhầm. Trong **multi-threaded step**, các chunk work có thể được thực thi trên nhiều threads **trong một StepExecution**, nên cùng reader/ItemStream state có thể là điểm nhạy cảm.
+Multi-threaded steps and partitioned steps are easy to mix up. In a **multi-threaded step**, chunks run across multiple threads **inside one `StepExecution`**, making shared reader/`ItemStream` state sensitive.
 
 ~~~text
 Chunk 1 read/submit
 Chunk 2 read/submit
 Chunk 3 read/submit
 
-Chunk 2 commit trước Chunk 1.
-Chunk 3 có thể fail và rollback.
+Chunk 2 commits before Chunk 1.
+Chunk 3 may fail and roll back.
 ~~~
 
-**Test cần:**
+**Tests must check:**
 
-1. Kiểm reader và writer có thread-safe theo cách chúng được dùng (hoặc serialize component không thread-safe).
-2. Giao source snapshot/record IDs ổn định; không dùng vị trí callback để suy ra record order.
-3. So tập business keys và values, kiểm chunk rollback/retry.
-4. Kiểm `ExecutionContext` checkpoint/restart khi chunk completions không cùng thứ tự đọc.
-5. Nếu output yêu cầu order, stage theo sequence và publish qua gate thay vì multiple threads append cùng file.
+1. Reader and writer are thread-safe as used (or non-thread-safe components are serialized).
+2. Assign stable source snapshot/record IDs; never infer record order from callback position.
+3. Reconcile business key sets and values; test chunk rollbacks/retries.
+4. Test `ExecutionContext` checkpoints/restarts when chunk completions invert read order.
+5. If output requires ordering, stage by sequence and publish through a gate rather than letting threads append to one file.
 
-**Không quảng cáo checkpoint exactly-once chỉ vì `saveState(true)`**: trong multi-threaded step, stateful reader và checkpoint semantics phức tạp hơn; thiết kế theo giới hạn của reader/version đang dùng và dùng idempotent writer/snapshot.
+**Never claim exactly-once checkpoints merely from `saveState(true)`:** in multi-threaded steps, stateful readers and checkpoint semantics are subtle; design within your reader/version limits and use idempotent writers/snapshots.
 
-## 36. Parallel flows: hoàn tất branch sớm không bảo đảm toàn job sẵn sàng
+## 36. Parallel Flows: Early Branch Completion Does Not Mean the Whole Job Is Ready
 
-Một job có hai branches:
+A job with two branches:
 
 ~~~mermaid
 flowchart TD
     J["Job start"] --> SPL["Split / parallel flows"]
-    SPL --> A["Flow A: import khách hàng (nhanh)"]
-    SPL --> B["Flow B: cập nhật tài khoản (chậm)"]
+    SPL --> A["Flow A: import customers (fast)"]
+    SPL --> B["Flow B: update accounts (slow)"]
     A --> JOIN["Join / next dependent step"]
     B --> JOIN
     JOIN --> PUB["Validate + publish"]
 ~~~
 
-Flow A `COMPLETED` trước B là bình thường. **Step công bố phụ thuộc cả hai** phải chờ/kiểm trạng thái kết thúc thích hợp; không được publish từ listener của A chỉ vì branch A thành công.
+Flow A reaching `COMPLETED` before B is normal. **A downstream publish step depending on both** must wait for and verify terminal states properly; never publish from A's listener merely because A succeeded.
 
 Test:
 
-- Cố ý chặn B trong khi A hoàn tất.
-- Xác minh publisher chưa chạy trước khi B đạt outcome hợp lệ.
-- Cho B thất bại; publisher vẫn không đánh dấu batch hoàn tất.
-- Restart theo JobInstance/snapshot và kiểm branches đã hoàn tất không tạo business effects trùng.
+- Intentionally block B while A finishes.
+- Verify the publisher has not run before B achieves a valid outcome.
+- Fail B; verify the publisher still never marks the batch complete.
+- Restart by `JobInstance`/snapshot and verify already-completed branches cause zero duplicate business effects.
 
-**Cẩn trọng:** thứ tự các callbacks `afterStep` giữa branches không phải ordering contract. Quy tắc phụ thuộc phải nằm ở **job flow/publication state** rõ ràng.
+**Caution:** `afterStep` callback order across branches is not an ordering contract. Dependencies belong explicitly in **job flow / publication state**.
 
-## 37. Khi nào nên cố ép global order?
+## 37. When Should You Force Global Order?
 
-| Nhu cầu | Có cần global ordering? | Giải pháp ưu tiên |
+| Need | Global Ordering Needed? | Preferred Solution |
 | --- | --- | --- |
-| Bulk import rows độc lập | Thường không | Cho phép completion đảo, verify tập khóa |
-| Event updates cho một account | Chỉ **per-key** | Key partition + sequence/CAS |
-| Báo cáo CSV phải sort theo số thứ tự | Output ordered, worker completion không cần ordered | Parallel stage + sort/merge |
-| Whole-batch publication | Không đòi commit order, chỉ **visibility barrier** | Batch manifest VALIDATED/PUBLISHED |
-| Một external API đòi sequential calls | Có trong phạm vi API/key | Serial executor/queue theo key |
-| Reconciliation totals giao hoán | Không, nếu phép tính và dedup đúng | Independent commits + aggregate |
-| Financial ledger sequence pháp lý | Theo ledger contract, có thể mạnh | Durable sequence ledger, explicit ordering gate |
+| Bulk import independent rows | Usually no | Allow inverted completion, verify key sets |
+| Event updates for one account | **Per-key** only | Keyed partition + sequence/CAS |
+| CSV report sorted by sequence number | Ordered output, unordered worker completion | Parallel staging + sort/merge |
+| Whole-batch publication | No commit order needed; **visibility barrier** only | Batch manifest `VALIDATED`/`PUBLISHED` |
+| External API requiring sequential calls | Yes within API/key scope | Serial executor/queue per key |
+| Commutative reconciliation totals | No, if math and dedup are sound | Independent commits + aggregation |
+| Regulatory financial ledger sequence | Per ledger contract; may be strict | Durable sequence ledger, explicit ordering gate |
 
-**Tradeoff:** global order thường tăng coupling giữa workers, khiến một straggler kéo chậm tất cả, tạo lock contention và head-of-line blocking. Hãy giữ order **chỉ trong vùng bắt buộc**, và cho phép compute/validation độc lập chạy song song khi có thể.
+**Trade-off:** global ordering increases worker coupling, lets one straggler stall everyone, and creates lock contention and head-of-line blocking. Keep ordering **strictly within required boundaries**, letting independent compute/validation run concurrently wherever safe.
 
-## 38. Performance test: thứ tự đảo có gây backlog không?
+## 38. Performance Tests: Does Reordering Cause Backlogs?
 
-Đo những chỉ số:
+Measure these signals:
 
-| Metric | Điều trả lời |
+| Metric | Question Answered |
 | --- | --- |
-| `worker_step_duration_seconds` | Partition nào là straggler? |
-| `chunk_commit_duration_seconds` | DB commit hoặc lock wait có chậm? |
-| `completion_lag_seconds` | Dispatch → outcome hợp lệ lâu bao nhiêu? |
-| `reply_out_of_order_total` | Có bao nhiêu reply đến sau logical request khác đã hoàn tất? |
-| `reply_stale_total` | Outcome của execution cũ còn đến? |
-| `reorder_pending_segments` | Bao nhiêu segments đã validated nhưng chưa visible? |
-| `reorder_pending_bytes` | Bộ đệm ordering đang tốn bao nhiêu bytes? |
-| `publication_gap_oldest_age` | Segment thấp nhất đang thiếu đã chờ bao lâu? |
-| `publication_watermark` | Prefix liên tục đã verified tới đâu? |
-| `consumer_end_to_end_p99` | Ordered visibility ảnh hưởng SLA thế nào? |
-| `business_reconciliation_mismatch` | Có thiếu/trùng/sai output không? |
+| `worker_step_duration_seconds` | Which partition is the straggler? |
+| `chunk_commit_duration_seconds` | Are DB commits or lock waits slow? |
+| `completion_lag_seconds` | How long from dispatch → valid outcome? |
+| `reply_out_of_order_total` | How many replies arrived after a later logical request finished? |
+| `reply_stale_total` | Are outcomes from old executions still arriving? |
+| `reorder_pending_segments` | How many segments are validated yet not visible? |
+| `reorder_pending_bytes` | How many bytes is the ordering buffer consuming? |
+| `publication_gap_oldest_age` | How long has the lowest missing segment stalled? |
+| `publication_watermark` | How far has the verified contiguous prefix advanced? |
+| `consumer_end_to_end_p99` | How does ordered visibility impact SLAs? |
+| `business_reconciliation_mismatch` | Are any outputs missing, duplicated, or wrong? |
 
-**Không đưa `recordId`, `chunkSequence` hay `StepExecutionId` làm metric labels cho mọi item**: time-series cardinality sẽ tăng mạnh. Ghi các IDs này vào logs/traces/DB manifest với retention/access phù hợp.
+**Never put `recordId`, `chunkSequence`, or `StepExecutionId` as metric labels per item:** time-series cardinality explodes. Record those IDs in access-controlled logs/traces/DB manifests.
 
-### Bài test tải với straggler
+### Load Test With a Straggler
 
 ~~~text
-1. Run baseline: 4 partitions cùng thời gian.
-2. Cố ý làm P0 chậm gấp 10 lần.
-3. So unordered publication vs contiguous publication.
-4. Đo worker throughput, job makespan, pending buffer bytes,
-   time-to-first-visible và p99 record-to-visible latency.
-5. Thử partition nhỏ hơn hoặc per-key ordering.
-6. Đảm bảo mọi phương án có reconciliation PASS.
+1. Baseline run: 4 equal-duration partitions.
+2. Intentionally make P0 10x slower.
+3. Compare unordered publication vs. contiguous publication.
+4. Measure worker throughput, job makespan, pending buffer bytes,
+   time-to-first-visible, and p99 record-to-visible latency.
+5. Try smaller segments or per-key ordering.
+6. Ensure every variant passes full reconciliation.
 ~~~
 
-**Không so p99 của các loại latency khác nhau**: `worker.compute_p99` và `record-to-visible_p99` có thể chênh lệch lớn vì reorder wait, dù cùng workload.
+**Never compare p99s of different latency definitions:** `worker.compute_p99` and `record-to-visible_p99` diverge dramatically under reorder waits for the same workload.
 
-## 39. Failure injection: kiểm thử những khoảng thời gian khó
+## 39. Fault Injection: Testing Difficult Timing Windows
 
-| ID | Điểm gây lỗi/đảo order | Điều bắt buộc phải xác minh |
+| ID | Fault / Reordering Point | What Must Be Verified |
 | --- | --- | --- |
-| T01 | Chặn P0 tại `beforeStep`, để P1 hoàn tất trước | Callback order đảo có chủ đích; Job/DB vẫn đúng |
-| T02 | P2 commit nhanh hơn P0 | Commit events theo đúng resource; query DB xác nhận |
-| T03 | C2 reply trước C1 | Manager giữ C1 pending; correlate C2 theo key |
-| T04 | C1 và C2 reply đồng thời | Registry thread-safe, không mất/đếm trùng |
-| T05 | C2 reply hai lần giống nhau | Một logical outcome; duplicate metric |
-| T06 | C2 reply lần hai nhưng payload khác | Reject/conflict, không last-write-wins |
-| T07 | C3 reply dù chưa dispatch | Unknown correlation; không mark job COMPLETED |
-| T08 | P0 rollback sau writer callback | Không ghi “committed” từ method callback |
-| T09 | P0 FAILED, P1/P2 COMPLETED | Job/manager fail theo policy, partial commits được đối soát |
-| T10 | Restart same JobInstance, partition names ổn định | Re-run failed work đúng, writer replay-safe |
-| T11 | Reply cũ của JobExecution 845 đến sau restart 846 | Không match sang execution 846; reconcile old effects |
-| T12 | Worker crash sau DB commit trước reply | Redelivery/retry không áp dụng business effect hai lần |
-| T13 | Worker crash trước DB commit | Rollback/partial chunk recover đúng |
-| T14 | Two JVM workers giành cùng logical partition | Global ownership/StepExecution protocol, không xử lý trùng sai |
-| T15 | Chuyển source snapshot/range trước restart | Detect mismatch, không sử dụng checkpoint sai |
-| T16 | Reorder buffer nhận seq 2, 1, 0 | Trước 0 không release; sau 0 release 0,1,2 |
-| T17 | Segments trùng range hoặc hash khác | Reject/alert, cursor không nhảy |
-| T18 | Publisher crash sau cursor update | Idempotent replay/outbox, không publish trùng |
-| T19 | Segment đầu chậm, segment sau nhanh | Pending buffer bounded, head-of-line latency đo được |
-| T20 | Worker output phụ thuộc account sequence | State version/CAS chặn v2 trước v1 |
-| T21 | Reply routing tới manager không sở hữu request | Không ghép nhầm pending registry; alert |
-| T22 | Broker redelivery khi consumer restart | Attempt mới có identity rõ, business dedup |
-| T23 | Executor pool chỉ một thread | Deterministic overlap test thất bại như mong đợi |
-| T24 | Source file/input record có size rất lệch | Straggler/p99 và publication buffer phản ánh đúng |
+| T01 | Block P0 at `beforeStep`, let P1 finish first | Callback order deliberately inverted; Job/DB stay accurate |
+| T02 | P2 commits faster than P0 | Commit events recorded on actual resource; verified via DB query |
+| T03 | C2 replies before C1 | Manager keeps C1 pending; correlates C2 by key |
+| T04 | C1 and C2 reply concurrently | Registry thread-safe; no dropped or double-counted outcomes |
+| T05 | C2 replies twice identically | Single logical outcome; duplicate metric incremented |
+| T06 | C2 replies twice with differing payloads | Rejected/conflict; no last-write-wins |
+| T07 | C3 replies despite never being dispatched | Unknown correlation; never marks job `COMPLETED` |
+| T08 | P0 rolls back after writer callback | Never logs “committed” from method callback |
+| T09 | P0 `FAILED`, P1/P2 `COMPLETED` | Job/manager fails per policy; partial commits reconciled |
+| T10 | Restart same `JobInstance` with stable partition names | Failed work re-runs cleanly; writer is replay-safe |
+| T11 | Stale reply from `JobExecution` 845 arrives after restart 846 | Never matched to 846; old effects reconciled |
+| T12 | Worker crashes after DB commit before reply | Redelivery/retry applies zero duplicate business effects |
+| T13 | Worker crashes before DB commit | Rollback/partial chunks recover cleanly |
+| T14 | Two JVM workers claim same logical partition | Global ownership/`StepExecution` protocol prevents duplicate writes |
+| T15 | Source snapshot/range mutates before restart | Mismatch detected; stale checkpoints rejected |
+| T16 | Reorder buffer receives seq 2, 1, 0 | Holds before 0; emits 0,1,2 once 0 arrives |
+| T17 | Overlapping segment ranges or differing hashes | Rejected/alerted; cursor never jumps |
+| T18 | Publisher crashes right after cursor update | Idempotent replay/outbox prevents duplicate publish |
+| T19 | Head segment slow, tail segments fast | Pending buffer bounded; head-of-line latency measured |
+| T20 | Worker output depends on account sequence | State version/CAS blocks v2 ahead of v1 |
+| T21 | Reply routed to manager that did not dispatch request | Never corrupts pending registry; alerted |
+| T22 | Broker redelivers during consumer restart | New attempt carries clear identity; business deduplicated |
+| T23 | Executor pool has only one thread | Deterministic overlap test fails as expected |
+| T24 | Source file/input records have skewed sizes | Straggler/p99 and publication buffers reflect skew |
 
-**Không phải mọi test đều thuộc cùng suite:** T01–T07, T16–T17 thích hợp ở unit/integration; các T11–T14, T18, T21–T22 đòi database/broker/process thật và cơ chế tiêm lỗi chính xác. Sau mọi bài test fault, phải có **data reconciliation**; test chỉ thấy exception đúng vẫn chưa đủ.
+**Not every test belongs in the same suite:** T01–T07 and T16–T17 fit unit/component tests; T11–T14, T18, and T21–T22 require a real DB/broker/process and precise fault injection. After every fault test, run **data reconciliation**; merely seeing the expected exception is insufficient.
 
-## 40. Broker integration test với hai JVM và reply đảo thứ tự
+## 40. Broker Integration Test With Two JVMs and Out-of-Order Replies
 
-Đối với remote chunking hoặc remote partitioning thật, một test `DirectChannel` trong JVM không chứng minh được broker delivery/redelivery, connection loss hay reply routing. Harness hợp lý:
+For real remote chunking or remote partitioning, an in-JVM `DirectChannel` test cannot prove broker delivery/redelivery, dropped connections, or reply routing. A solid harness:
 
-1. Khởi động một broker kiểm soát (RabbitMQ/JMS/Kafka theo topology) và PostgreSQL cho business/JobRepository.
-2. Chạy manager và **ít nhất hai worker JVM/process riêng** với cùng source snapshot.
-3. Gắn `requestCorrelationId` và `JobExecution/StepExecution/chunkSequence` theo protocol; không dùng trace ID thay thế.
-4. Cho worker A nhận request sớm nhưng chặn trước commit/reply tại hook có handshake.
-5. Worker B nhận request sau và hoàn tất, gửi reply tới manager trước.
-6. Xác minh **manager correlated B**, A vẫn pending, không đổi nhầm StepExecution/chunk state.
-7. Release A; xác nhận manager kết thúc đúng và output đủ key/value.
-8. Lặp với duplicate reply, out-of-order ACK, stale reply sau restart và worker process kill.
+1. Start a controlled broker (RabbitMQ/JMS/Kafka matching topology) and PostgreSQL for business/`JobRepository`.
+2. Launch the manager and **at least two separate worker JVMs/processes** against the same source snapshot.
+3. Attach `requestCorrelationId` and `JobExecution`/`StepExecution`/`chunkSequence` per protocol; never substitute trace IDs.
+4. Let worker A pick up its request early but block before commit/reply via a handshake hook.
+5. Worker B picks up a later request, finishes, and sends its reply to the manager first.
+6. Verify **the manager correlated B** while A stays pending without corrupting `StepExecution`/chunk states.
+7. Release A; verify clean manager completion and complete output keys/values.
+8. Repeat with duplicate replies, out-of-order ACKs, stale replies post-restart, and worker process kills.
 
-### Một event envelope để debug
+### Event Envelope for Debugging
 
 ~~~json
 {
@@ -1319,66 +1319,66 @@ Test:
 }
 ~~~
 
-Envelope này là **log/audit model minh họa**, không phải JSON schema mặc định của Spring Batch. Trong thực tế một message có thể không chứa cả partition name lẫn chunk sequence; chọn các fields có nghĩa theo **loại giao thức**. Không dựa vào `deliveryAttempt` để quyết định idempotency nếu middleware không cung cấp attempt number bền vững; business logical key mới là nguồn dedup.
+This envelope is an **illustrative log/audit model**, not a default Spring Batch JSON schema. In practice a message might not carry both partition name and chunk sequence; pick meaningful fields for **your protocol type**. Never rely on `deliveryAttempt` for idempotency unless middleware guarantees durable attempt numbers; business logical keys remain the deduplication source.
 
-### Không đánh giá ACK như commit
+### Never Equate ACK With Commit
 
-Broker ACK có thể xác nhận **delivery đã được nhận/xử lý theo policy consumer**, nhưng không mặc định là business DB COMMIT; thứ tự các events phụ thuộc transaction/broker container config. Khi test crash sau commit trước ACK, expect redelivery/reconciliation **có thể** diễn ra. Khẳng định exactly-once chỉ khi đã có transactional/integrated protocol chứng minh theo scope rõ.
+A broker ACK confirms **delivery was received/handled per consumer policy**, not by default a business DB `COMMIT`; event ordering depends on transaction/broker container settings. When testing a crash after commit before ACK, expect redelivery/reconciliation **may** occur. Claim exactly-once only when an integrated transactional protocol proves it within a clear scope.
 
-## 41. Test crash và restart phải có trạng thái durable
+## 41. Crash and Restart Tests Must Have Durable State
 
-Một test chỉ throw exception từ processor **không mô phỏng** việc worker JVM bị kill ngay sau transaction commit. Với crash thật:
+A test throwing an exception inside a processor **does not simulate** killing a worker JVM right after transaction commit. For real crashes:
 
 ~~~text
 Child JVM Worker A:
-  - nhận C1
-  - mở business transaction
-  - COMMIT
-  - báo test hook COMMIT_CONFIRMED
-  - chờ tại điểm trước reply ACK
+  - receives C1
+  - opens business transaction
+  - COMMITs
+  - signals test hook COMMIT_CONFIRMED
+  - waits before reply ACK
 
 Test runner:
-  - nhận COMMIT_CONFIRMED qua kênh điều khiển
-  - kill worker A
-  - giữ nguyên DB và broker volumes
+  - receives COMMIT_CONFIRMED over control channel
+  - kills worker A
+  - preserves DB and broker volumes
 
 Worker B:
-  - redelivery/recovery theo protocol
-  - verify idempotency key/payload
-  - reply outcome hợp lệ
+  - redelivery/recovery per protocol
+  - verifies idempotency key/payload
+  - replies with valid outcome
 
 Manager:
-  - correlate đúng request hiện hành
-  - JobRepository/ledger và output cuối đúng
+  - correlates active request cleanly
+  - JobRepository/ledger and final output stay accurate
 ~~~
 
-**Không kill theo `sleep(500)`** vì không biết transaction đã commit chưa. Test hook phải báo **sau commit outcome được xác minh**. Đồng thời cần test rollback case trước commit, và trường hợp outcome **không xác định** khi network bị ngắt đúng lúc commit response.
+**Never kill based on `sleep(500)`**, as you cannot know whether the transaction committed. Test hooks must signal **after commit outcome is confirmed**. Also test pre-commit rollbacks and **indeterminate** outcomes when connections drop mid-commit response.
 
-### Restart theo JobInstance
+### Restarting by `JobInstance`
 
-Trong Spring Batch, restart thường dùng lại **identifying JobParameters**, tạo `JobExecution` mới cho cùng `JobInstance` khi previous execution đủ điều kiện restart. Partition name/ExecutionContext/source snapshot phải ổn định. Không thêm `run.id` mới rồi gọi đó là test restart; đó có thể là **JobInstance khác**.
+In Spring Batch, restarts reuse **identifying `JobParameters`**, creating a new `JobExecution` under the same `JobInstance` when the prior execution is restartable. Partition names, `ExecutionContext`, and source snapshots must remain stable. Never supply a fresh `run.id` and call it a restart test; that creates a **different `JobInstance`**.
 
-Nếu JVM bị kill khiến metadata còn `STARTED/UNKNOWN`, không assume `JobLauncher` sẽ tự nhận biết process đã chết. Cần **runbook recovery** và các kiểm tra trạng thái/liveness theo framework và deployment; không sửa bảng `BATCH_STEP_EXECUTION` thành COMPLETED để “đi qua” phần còn lỗi.
+If a killed JVM leaves metadata in `STARTED`/`UNKNOWN`, never assume `JobLauncher` automatically detects the dead process. Establish a **recovery runbook** and liveness/state checks matching your framework and deployment; never patch `BATCH_STEP_EXECUTION` to `COMPLETED` to “skip past” failed work.
 
-## 42. Kiểm thử outcome sau restart
+## 42. Verifying Outcomes After Restart
 
-Sau failure/restart, nên assert tối thiểu:
+After failure/restart, assert at minimum:
 
-1. `JobInstanceId` giữ nguyên và `JobExecutionId` mới theo hợp đồng restart.
-2. Partition names/source ranges/source version không bị đổi.
-3. StepExecutions cũ và mới được phân biệt; reply cũ không match nhầm.
-4. Source expected keys/values **không thiếu/không thừa/không sai**.
-5. Business operation đã commit trước crash **không được áp dụng lần hai**.
-6. Những work chưa commit được replay đúng và có final outcome.
-7. Toàn bộ expected work hoàn tất, không có pending request/dangling partition bị bỏ qua.
-8. Nếu có contiguous publish cursor, nó không nhảy qua gap, kể cả khi late reply về sau.
-9. Các trạng thái `FAILED/RETRY/UNKNOWN` không bị count như logical success.
-10. Dashboard/audit ghi nhận retry/redelivery nhưng không inflate committed throughput.
+1. `JobInstanceId` stays identical and `JobExecutionId` increments per restart contract.
+2. Partition names, source ranges, and source version stay unchanged.
+3. Old and new `StepExecution`s are kept distinct; old replies never miscorrelate.
+4. Expected source keys/values have **zero missing, extra, or wrong items**.
+5. Business operations committed before the crash **are never applied twice**.
+6. Uncommitted work replays cleanly to valid final outcomes.
+7. All expected work finishes with no dangling pending requests or skipped partitions.
+8. If using a contiguous publish cursor, it never jumps a gap even when late replies arrive later.
+9. `FAILED`/`RETRY`/`UNKNOWN` states are never counted as logical successes.
+10. Dashboards/audits track retries/redeliveries without inflating committed throughput.
 
-SQL kiểm gap:
+SQL to verify gaps:
 
 ~~~sql
--- Expected valid input thiếu trong sink.
+-- Expected valid input missing in sink.
 SELECT s.sequence_no
 FROM staged_ledger s
 LEFT JOIN ledger_output o
@@ -1387,7 +1387,7 @@ LEFT JOIN ledger_output o
 WHERE s.batch_key = :batchKey
   AND o.sequence_no IS NULL;
 
--- Output ngoài source snapshot.
+-- Output outside source snapshot.
 SELECT o.sequence_no
 FROM ledger_output o
 LEFT JOIN staged_ledger s
@@ -1397,143 +1397,143 @@ WHERE o.batch_key = :batchKey
   AND s.sequence_no IS NULL;
 ~~~
 
-Hai truy vấn phải **không có row** nếu mọi input đều tạo đúng một output. Với filter/quarantine hoặc cardinality khác, mở rộng tập expected theo policy. **Cần kiểm thêm netAmount, tenantId, sourceHash/ruleVersion** để phát hiện giá trị sai dù keys đúng.
+Both queries must return **0 rows** when every input yields one output. With filtering/quarantine or different cardinality, adjust expected sets per policy. **Also check `netAmount`, `tenantId`, and `sourceHash`/`ruleVersion`** to catch corrupted values even when keys match.
 
-## 43. Nguyên nhân khiến test “out-of-order” bị flaky
+## 43. Why “Out-of-Order” Tests Become Flaky
 
-| Triệu chứng | Nguyên nhân | Cách sửa |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Test lúc pass lúc fail | `Thread.sleep` thay barrier | Latches + explicit milestone + timeouts |
-| Hangs CI khi pool nhỏ | Barrier cần 4 tasks nhưng pool chỉ 2 | Chỉ cần 2 participants, pool đủ, bounded waits |
-| Assert callbacks sai | Dựa vào unordered collection iteration | Explicit concurrent completion log |
-| Tracing hiển thị order khác metadata | Span/clock skew/callback boundaries khác | Định nghĩa mốc và correlate exact IDs |
-| Test ghi “committed” dù rollback | Ghi event trong `write()` | `afterCommit` + query DB riêng |
-| Test xanh dù partition overlap | Writer `ON CONFLICT DO NOTHING` che trùng | Unit ranges + visit audit happy-path |
-| Test xanh dù reply lẫn request | Chỉ assert số replies | Correlation ID + execution identity + values |
-| Retry test đòi processor gọi đúng một lần | Retry/rollback có thể gọi lại | Assert logical business effect |
-| Test restart thực ra chạy job mới | Thay identifying JobParameters | Same JobInstance; compare IDs |
-| Snapshot thay đổi giữa test runs | Fixture không isolate/persist | Stable batchKey/version và cleanup riêng |
-| Broker fake không redeliver | In-memory channel/test double | Transport integration + worker kill |
-| Reorder buffer che memory leak | Test chỉ 3 segments | Stress with gap/bytes/timeout |
-| Slow partition giả bằng CPU vô hạn | Tạo noise/CI variance | Controlled gates/failpoints, timed perf suite riêng |
-| Test dùng chung singleton gate qua các runs | Latch đã countDown từ lần trước | New instance/context per run |
+| Test passes sometimes, fails others | `Thread.sleep` instead of barriers | Latches + explicit milestones + timeouts |
+| CI hangs on small pools | Barrier needs 4 tasks yet pool has 2 | Need only 2 participants, sufficient pool, bounded waits |
+| Wrong callback assertions | Relying on unordered collection iteration | Explicit concurrent completion log |
+| Tracing shows order differing from metadata | Span/clock skew or different callback boundaries | Define exact milestones and correlate IDs |
+| Test logs “committed” despite rollback | Recording inside `write()` | `afterCommit` + separate DB query |
+| Test passes despite partition overlap | Writer `ON CONFLICT DO NOTHING` hides duplicates | Unit-test ranges + happy-path visit audit |
+| Test passes despite reply mix-up | Asserting only reply count | Correlation ID + execution identity + values |
+| Retry test expects processor called once | Retries/rollbacks invoke again | Assert logical business effects |
+| Restart test actually runs a new job | Mutated identifying `JobParameters` | Same `JobInstance`; compare IDs |
+| Snapshot mutates across test runs | Fixtures not isolated/persisted cleanly | Stable `batchKey`/version and proper cleanup |
+| Fake broker never redelivers | In-memory channel / test double | Transport integration + worker kill |
+| Reorder buffer hides memory leak | Testing only 3 segments | Stress-test gaps/bytes/timeouts |
+| Slow partition faked via busy CPU loop | Creates noise / CI variance | Controlled gates/failpoints; separate timed perf suite |
+| Tests share singleton gate across runs | Latch already counted down from prior test | Fresh instance/context per test |
 
-**Test instrumentation cũng phải thread-safe:** dùng `ConcurrentLinkedQueue`, `ConcurrentHashMap`, `AtomicInteger` khi nhiều workers ghi cùng log/audit; tránh `ArrayList.add` không đồng bộ rồi đổ lỗi cho batch code khi test tự bị race.
+**Test instrumentation itself must be thread-safe:** use `ConcurrentLinkedQueue`, `ConcurrentHashMap`, and `AtomicInteger` when multiple workers record logs/audits; avoid unsynchronized `ArrayList.add` and blaming batch code for test-harness races.
 
-## 44. Runbook: manager nhận reply không theo thứ tự
+## 44. Runbook: Manager Receives Replies Out of Order
 
-1. **Xác định contract**: completion có được unordered không? Nếu cần order, là **per-key, per-partition hay toàn batch**?
-2. **Chọn ranh giới**: dispatch, worker start, chunk DB commit, StepExecution final, broker reply hay publication?
-3. **Khoanh vùng IDs**: JobInstance/JobExecution, StepExecution, partition/chunk sequence, request correlation, source snapshot.
-4. **Kiểm broker/worker**: reply thật đến theo thứ tự nào, có redelivery/duplicate/late replies không, producer/consumer routing có đúng không?
-5. **Kiểm JobRepository**: worker StepExecutions nào đã hoàn tất, failed, unknown; manager aggregation có bị timeout không?
-6. **Kiểm business DB**: partial chunk commits, missing/extra keys, value conflicts và idempotency ledger.
-7. **Kiểm stale owners**: job restart đã cấp execution mới nhưng worker cũ còn process không? Sink có fencing/quiescence đúng không?
-8. **Kiểm publication**: watermark/prefix đã tiến đúng chưa, có gap thấp bị bỏ qua không, backlog/bytes của reorder buffer thế nào?
-9. **Chọn recovery**: tiếp tục chờ trong budget, retry missing work có idempotency, quarantine conflict hoặc fail job; không gán reply sai.
-10. **Verify sau xử lý**: exact source/output coverage, business values, metadata outcomes và publication order.
-11. **Tối ưu nếu cần**: giảm straggler, điều chỉnh partition granularity, per-key order, queue fairness hoặc buffer capacity.
-12. **Đóng incident**: lưu execution IDs, request IDs, timestamps, commit evidence và các failure-injection tests mới.
+1. **Confirm contract:** is unordered completion allowed? If ordering is required, is it **per-key, per-partition, or whole-batch**?
+2. **Pick the boundary:** dispatch, worker start, chunk DB commit, `StepExecution` final, broker reply, or publication?
+3. **Collect IDs:** `JobInstance`/`JobExecution`, `StepExecution`, partition/chunk sequence, request correlation, source snapshot.
+4. **Inspect broker/workers:** in what order did replies actually arrive; were there redeliveries, duplicates, or late replies; is producer/consumer routing right?
+5. **Inspect `JobRepository`:** which worker `StepExecution`s finished, failed, or are unknown; did manager aggregation time out?
+6. **Inspect business DB:** partial chunk commits, missing/extra keys, value conflicts, and idempotency ledgers.
+7. **Check stale owners:** did a restart issue a new execution while an old worker kept processing? Does the sink enforce fencing/quiescence?
+8. **Inspect publication:** did watermarks/prefixes advance properly, were low gaps skipped, and what is the reorder buffer backlog/bytes?
+9. **Choose recovery:** keep waiting within budget, replay missing work idempotently, quarantine conflicts, or fail the job — never misattribute replies.
+10. **Verify post-recovery:** exact source/output coverage, business values, metadata outcomes, and publication order.
+11. **Optimize if needed:** reduce stragglers, tune partition granularity, per-key ordering, queue fairness, or buffer capacity.
+12. **Close the incident:** archive execution IDs, request IDs, timestamps, commit evidence, and new fault-injection tests.
 
-### Tình huống A — P2 trả trước P0, mọi thứ đúng
+### Scenario A — P2 Replies Before P0, Everything Is Valid
 
 ~~~text
-P2 StepExecution COMPLETED, đúng range, DB rows verified.
-P0 vẫn PROCESSING, chưa đến SLA timeout.
-Manager pending P0, không match sai reply.
-Publication buffer giữ P2 nếu cần strict prefix.
+P2 StepExecution COMPLETED, exact range, DB rows verified.
+P0 still PROCESSING, within SLA timeout.
+Manager keeps P0 pending without mismatching replies.
+Publication buffer holds P2 if strict prefix is required.
 
-=> Không cần coi out-of-order là lỗi.
-   Theo dõi P0 và buffer; publish khi contract cho phép.
+=> Do not treat out-of-order as an error.
+   Monitor P0 and buffer; publish when contract allows.
 ~~~
 
-### Tình huống B — reply C2 tới hai lần, lần hai khác payload
+### Scenario B — Reply C2 Arrives Twice, Second Differs in Payload
 
 ~~~text
 requestCorrelationId=R2, chunkSequence=2
 First reply: COMPLETED, hash=abc
 Second reply: COMPLETED, hash=def
 
-=> Conflict/corruption hoặc request identity reuse.
-   Không last-write-wins, không mark success bừa;
-   tra request ledger, source snapshot, worker attempts.
+=> Conflict/corruption or request identity reuse.
+   No last-write-wins, no blind success marking;
+   inspect request ledger, source snapshot, worker attempts.
 ~~~
 
-### Tình huống C — reply cũ đến sau restart
+### Scenario C — Old Reply Arrives After Restart
 
 ~~~text
 Old JobExecution=845, WorkerStepExecution=884, partition=P0
 Current JobExecution=846, WorkerStepExecution=901, partition=P0
 Late reply references 845/884
 
-=> Không cập nhật 846/901 từ reply cũ.
-   Đối soát business effects của 845, dùng replay-safe
-   writer và recovery contract cho current execution.
+=> Never update 846/901 from old reply.
+   Reconcile business effects of 845, use replay-safe
+   writer and recovery contract for current execution.
 ~~~
 
-**Không sửa JobRepository thành COMPLETED, xóa request queue hoặc ép publisher nhảy qua sequence gap** chỉ để dashboard hết pending. Đó là hành động có thể che mất dữ liệu hoặc tạo duplicate.
+**Never force `JobRepository` to `COMPLETED`, purge request queues, or push publishers past sequence gaps** just to clear pending alerts on a dashboard. Doing so hides data loss or creates duplicates.
 
-## 45. Bài thực hành cuối bài
+## 45. End-of-Lesson Lab
 
-**Yêu cầu:** tạo Spring Batch 5.x/Java 17+ job xử lý **4.000 records** từ immutable PostgreSQL staging, bốn partitions trong một JVM, output có unique `(batchKey,sequenceNo)`, sau đó mở rộng một biến thể remote chunking qua broker.
+**Requirement:** build a Spring Batch 5.x / Java 17+ job processing **4,000 records** from immutable PostgreSQL staging across four partitions in one JVM, writing output with unique `(batchKey,sequenceNo)`, then extend a remote chunking variant over a broker.
 
-**Phần A — local partitioning**
+**Part A — Local Partitioning**
 
-1. Chia `[0,4000)` theo bốn ranges nửa mở, snapshot/version ổn định.
-2. Dùng `TaskExecutorPartitionHandler` với pool tối thiểu hai workers.
-3. Gắn `PartitionCompletionGate`: giữ partition0 tại `beforeStep`, cho partition1 xử lý và tới `afterStep` trước.
-4. Assert order `P1 trước P0` theo mốc callback, rồi release P0.
-5. Assert Job/worker StepExecution statuses, exact source/output keys và values.
-6. Instrument commit-verified events để phân biệt callback order với transaction outcome.
+1. Split `[0,4000)` into four half-open ranges with a stable snapshot/version.
+2. Use `TaskExecutorPartitionHandler` with a pool of at least two workers.
+3. Attach `PartitionCompletionGate`: hold partition0 at `beforeStep`, let partition1 process and reach `afterStep` first.
+4. Assert callback order `P1 before P0`, then release P0.
+5. Assert Job/worker `StepExecution` statuses and exact source/output keys and values.
+6. Instrument commit-verified events to distinguish callback order from transaction outcomes.
 
-**Phần B — logical completion/reply**
+**Part B — Logical Completion / Replies**
 
-7. Tạo fake registry và đưa replies `C2,C0,C1`; manager nhận mọi outcome đúng identity.
-8. Gửi C2 duplicate giống nội dung, rồi duplicate khác hash; test lần đầu no-op, lần sau conflict.
-9. Dựng reorder buffer; gửi `2,1,0`; test chỉ release dải `0,1,2` khi đủ.
-10. Kiểm publication cursor DB không tiến qua gap hoặc status FAILED.
+7. Build a fake registry and feed replies `C2,C0,C1`; manager records every outcome by identity.
+8. Send an identical duplicate C2, then a different-hash duplicate; verify first is no-op and second flags conflict.
+9. Build a reorder buffer; feed `2,1,0`; verify `0,1,2` releases only once complete.
+10. Verify DB publication cursor never jumps a gap or `FAILED` status.
 
-**Phần C — failure/restart**
+**Part C — Failure / Restart**
 
-11. Tiêm lỗi permanent vào partition0 sau một vài chunks; kiểm partition1 có thể đã commit trước.
-12. Restart cùng JobInstance, giữ source snapshot và verify idempotent writer.
-13. Gửi stale reply của execution cũ khi execution mới đang chạy; test reject/correlate đúng.
-14. Kill worker JVM sau commit trước reply trên broker thật, quan sát redelivery và một logical effect.
+11. Inject a permanent error in partition0 after a few chunks; verify partition1 may already have committed.
+12. Restart the same `JobInstance`, keep source snapshot intact, and verify the idempotent writer.
+13. Inject a stale reply from the old execution while the new execution runs; test rejection/correlation.
+14. Kill a worker JVM post-commit before reply on a real broker; observe redelivery and one logical effect.
 
-**Phần D — performance**
+**Part D — Performance**
 
-15. Cho P0 chậm có kiểm soát, so unordered publish và contiguous publication.
-16. Đo p95/p99 record-to-visible, reorder pending bytes, oldest gap age và job makespan.
-17. Thử granularity nhỏ hơn hoặc per-key ordering và đánh giá tradeoff latency/throughput.
+15. Intentionally slow P0 and compare unordered vs. contiguous publication.
+16. Measure p95/p99 record-to-visible latency, reorder pending bytes, oldest gap age, and job makespan.
+17. Test finer granularity or per-key ordering and evaluate the latency/throughput trade-off.
 
-**Tiêu chí đạt:** test **chủ động tạo được** completion đảo thứ tự, không có assertion phụ thuộc FIFO ngoài contract, dữ liệu đủ/đúng/không trùng, reply được correlate đúng sau retry/restart, và publication bảo toàn sequence **chỉ ở nơi nghiệp vụ yêu cầu**.
+**Pass criteria:** tests **actively force** inverted completion order, zero assertions assume undocumented FIFO, data is complete/accurate/duplicate-free, replies correlate cleanly across retries/restarts, and publication preserves sequence **strictly where business requires it**.
 
-## 46. Checklist trước production
+## 46. Pre-Production Checklist
 
-- [ ] Đã định nghĩa rõ **thứ tự** đang nói: source, dispatch, start, process, commit, reply, completion hay publication.
-- [ ] Đã phân biệt completion hợp lệ ngoài thứ tự với duplicate/missing/stale/failed/unknown outcome.
-- [ ] Tạo test đảo thứ tự deterministic bằng `CountDownLatch`/barrier, không dựa `Thread.sleep`.
-- [ ] Mọi gates có timeout, giải phóng trong `finally` và không dùng lại instance giữa test runs.
-- [ ] `gridSize`, executor pool và số partitions đủ để có ít nhất hai workers concurrent thực tế.
-- [ ] Partition ranges/IDs ổn định, không overlap/gap và đúng source snapshot/tenant.
-- [ ] Reader state tách per `StepExecution`, writer shared component an toàn trong concurrency.
-- [ ] `JobRepository` assertions dựa StepExecution identity, không dựa thứ tự iterator.
-- [ ] Không coi `ItemWriter.write`/`afterStep`/broker ACK là bằng chứng cho mọi transaction đã commit.
-- [ ] Có commit-outcome probe đúng resource và business DB reconciliation.
-- [ ] Remote reply correlation dùng request/execution identity, không dùng FIFO hoặc trace ID.
-- [ ] Duplicate reply cùng nội dung no-op, khác nội dung conflict; unknown/stale reply được quản trị.
-- [ ] Late reply sau restart không ghi đè outcome của JobExecution/StepExecution mới.
-- [ ] Business effects idempotent, có ledger/payload verification khi retry/redelivery.
-- [ ] Nếu nghiệp vụ cần per-key sequence, sink có ordering/version gate thực thi.
-- [ ] Nếu cần ordered publication, có bounded reorder buffer/durable cursor không vượt gaps.
-- [ ] Whole-batch atomic visibility có gate riêng; không nhầm với contiguous prefix.
-- [ ] Backpressure và recovery xử lý khi straggler giữ buffer quá lâu.
-- [ ] Broker ordering guarantees được xác minh đúng transport/consumer topology đang chạy.
-- [ ] Có test hai JVM, out-of-order replies, worker kill, stale owner, redelivery và restart.
-- [ ] Input/output được đối soát key/value/source version, không chỉ `COUNT(*)`.
-- [ ] Có metrics về pending/gap age, completion lag, stale reply, p99 và memory buffer.
-- [ ] Không dùng high-cardinality IDs làm metric tags; dùng logs/traces/manifest phù hợp.
-- [ ] CI có unit/component/integration/crash/performance tests với fixture độc lập.
-- [ ] Runbook không cho phép sửa metadata hoặc nhảy sequence gap mù quáng.
+- [ ] Clearly defined which **order** is discussed: source, dispatch, start, process, commit, reply, completion, or publication.
+- [ ] Distinguished valid out-of-order completion from duplicate/missing/stale/failed/unknown outcomes.
+- [ ] Deterministic reordering tests use `CountDownLatch`/barriers, never `Thread.sleep`.
+- [ ] All gates have timeouts, release inside `finally`, and are never reused across test runs.
+- [ ] `gridSize`, executor pool, and partition counts allow at least two genuinely concurrent workers.
+- [ ] Partition ranges/IDs are stable, free of overlaps/gaps, and match source snapshots/tenants.
+- [ ] Reader state isolates per `StepExecution`; shared writer components are concurrency-safe.
+- [ ] `JobRepository` assertions check `StepExecution` identity, never iterator order.
+- [ ] `ItemWriter.write`, `afterStep`, and broker ACKs are never treated as proof every transaction committed.
+- [ ] Commit-outcome probes sit on the right resource and pair with business DB reconciliation.
+- [ ] Remote reply correlation uses request/execution identity, never FIFO or trace IDs.
+- [ ] Duplicate replies with matching content no-op; differing content conflicts; unknown/stale replies are handled.
+- [ ] Late replies post-restart never overwrite outcomes of newer `JobExecution`/`StepExecution` runs.
+- [ ] Business effects are idempotent with ledger/payload verification on retry/redelivery.
+- [ ] If per-key sequences are required, sinks enforce ordering/version gates.
+- [ ] If ordered publication is required, bounded reorder buffers / durable cursors never skip gaps.
+- [ ] Whole-batch atomic visibility has its own gate rather than relying on contiguous prefixes alone.
+- [ ] Backpressure and recovery handle stragglers stalling buffers too long.
+- [ ] Broker ordering guarantees are verified against your actual transport/consumer topology.
+- [ ] Tests cover two JVMs, out-of-order replies, worker kills, stale owners, redeliveries, and restarts.
+- [ ] Inputs/outputs reconcile keys/values/source versions, not merely `COUNT(*)`.
+- [ ] Metrics track pending/gap age, completion lag, stale replies, p99 latencies, and buffer memory.
+- [ ] High-cardinality IDs are excluded from metric tags; appropriate logs/traces/manifests carry them.
+- [ ] CI runs unit/component/integration/crash/performance tests with isolated fixtures.
+- [ ] Runbooks forbid ad-hoc metadata edits or blindly jumping sequence gaps.
 
-**Ghi nhớ:** **kiểm thử out-of-order completion** là kiểm tra xem Spring Batch và kiến trúc điều phối có **vẫn đúng khi thứ tự hoàn tất khác thứ tự gửi việc** hay không. Chỉ riêng callback order đảo không chứng minh lỗi; cần kiểm **identity, commit outcome, JobRepository, business keys/values, retry/restart và reply correlation**. Nếu đầu ra bắt buộc đúng sequence, hãy **tách parallel processing khỏi ordered publication** bằng per-key gate, immutable staging và contiguous cursor có recovery, rồi đo chi phí head-of-line blocking. Kết quả mong muốn là **song song ở phần được phép**, giữ thứ tự ở **ranh giới thật sự cần**, và kiểm chứng cả hai bằng tests có điều kiện ép lỗi rõ ràng.
+**Remember:** **testing out-of-order completion** means proving Spring Batch and your orchestration logic **remain correct when completion order diverges from dispatch order**. Inverted callback order alone does not prove a bug; verify **identity, commit outcomes, `JobRepository`, business keys/values, retries/restarts, and reply correlation**. Whenever output strictly requires sequence, **decouple parallel processing from ordered publication** using per-key gates, immutable staging, and recoverable contiguous cursors, then measure head-of-line blocking cost. The goal is **parallelism wherever permitted**, ordering at **genuinely necessary boundaries**, and tests that actively prove both via explicit fault injection.

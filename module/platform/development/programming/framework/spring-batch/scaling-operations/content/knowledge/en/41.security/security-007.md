@@ -1,32 +1,32 @@
-# Không ghi token vào log khi vận hành Spring Batch phân tán
+# Never Log Tokens When Operating Distributed Spring Batch
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện **access token, refresh token, API key, session cookie, mật khẩu, client secret, signed URL, chuỗi kết nối chứa credentials** và các bí mật khác không được đưa vào logs, traces, metrics hoặc metadata.
-- Hiểu vì sao rủi ro tăng lên khi **multi-threaded step, parallel steps, partitioning, remote chunking/partitioning**, nhiều worker JVM và môi trường Kubernetes cùng chia sẻ log pipeline.
-- Phân biệt dữ liệu có thể ghi để **quan sát job** (job name do ứng dụng kiểm soát, trạng thái, số bản ghi, thời lượng, mã lỗi đã phân loại) với **bí mật cần loại bỏ** khỏi mọi đường ghi nhận.
-- Không đưa token vào `JobParameters`, `JobExecutionContext`, `StepExecutionContext`, partition manifest, broker payload hoặc command-line arguments.
-- Sử dụng secret provider/workload identity và nguyên tắc **least privilege** để worker lấy credentials tại lúc cần, thay vì truyền token qua metadata và logs.
-- Viết Java 17/Spring Batch 5.x với **SLF4J allowlist logging, listener an toàn, HTTP client không dump header/body** và quản lý MDC khi thread pool tái sử dụng thread.
-- Hiểu giới hạn của **regex masking**: chỉ là lớp dự phòng, không thay việc ngăn ghi secrets từ nguồn.
-- Thiết kế kiểm thử JUnit 5 với **secret giả**, capture log và kiểm tra exception, MDC, structured JSON, HTTP debug, retries và restart.
-- Lập quy trình ứng phó khi token đã xuất hiện trong log: hạn chế truy cập, thu hồi/rotate, kiểm tra phạm vi lộ, bảo tồn bằng chứng và xử lý dữ liệu đã phát tán.
-- Giữ được **khả năng chẩn đoán lỗi, throughput, retry/restart và business correctness** mà không đánh đổi an toàn thông tin.
+- Identify **access tokens, refresh tokens, API keys, session cookies, passwords, client secrets, signed URLs, connection strings containing credentials**, and other secrets that must never enter logs, traces, metrics, or metadata.
+- Understand why risks multiply when **multi-threaded steps, parallel steps, partitioning, remote chunking/partitioning**, multiple worker JVMs, and Kubernetes environments share a logging pipeline.
+- Distinguish data safe to log for **job observability** (application-controlled job names, statuses, record counts, durations, classified error codes) from **secrets that must be stripped** from every recording path.
+- Keep tokens out of `JobParameters`, `JobExecutionContext`, `StepExecutionContext`, partition manifests, broker payloads, and command-line arguments.
+- Use secret providers/workload identities and the **least-privilege** principle so workers fetch credentials when needed instead of passing tokens through metadata and logs.
+- Write Java 17/Spring Batch 5.x code with **SLF4J allowlist logging, safe listeners, HTTP clients that do not dump headers/bodies**, and proper MDC management when thread pools reuse threads.
+- Understand the limits of **regex masking**: it is only a fallback layer, not a substitute for stopping secrets from being logged at the source.
+- Design JUnit 5 tests using **synthetic tokens**, log capture, and checks for exceptions, MDC, structured JSON, HTTP debug output, retries, and restarts.
+- Establish an incident response workflow when a token has appeared in logs: restrict access, revoke/rotate, scope exposure, preserve evidence, and handle dispersed copies.
+- Preserve **troubleshooting capability, throughput, retry/restart, and business correctness** without sacrificing information security.
 
-## 1. Bài toán thực tế: một dòng log làm lộ toàn bộ quyền của worker
+## 1. Real-World Problem: One Log Line Exposes All Worker Permissions
 
-Module **SPRING_BATCH_SCALING_OPERATIONS** tập trung mở rộng Spring Batch cho dữ liệu lớn qua multi-threaded step, parallel steps, partitioning và các mô hình phân tán. Khi số worker tăng, số process, luồng, thông điệp và vị trí thu thập logs cũng tăng theo.
+The **SPRING_BATCH_SCALING_OPERATIONS** module focuses on scaling Spring Batch for high data volumes through multi-threaded steps, parallel steps, partitioning, and distributed models. As worker counts rise, the number of processes, threads, messages, and log collection points rises with them.
 
-Giả sử một worker cần access token để gọi dịch vụ kiểm tra đơn hàng. Người phát triển thêm:
+Suppose a worker needs an access token to call an order validation service. A developer adds:
 
 ~~~java
-// ANTI-PATTERN – tuyệt đối không dùng với token thật.
+// ANTI-PATTERN – never use this with a real token.
 log.info("Starting worker, token={}", accessToken);
 ~~~
 
-Trong production, dòng này không chỉ đi vào console của một process. Nó có thể lan qua:
+In production, this line does not stay inside a single process console. It can spread across:
 
 ~~~mermaid
 flowchart LR
@@ -38,42 +38,42 @@ flowchart LR
     I --> X["Users, integrations, exports"]
 ~~~
 
-Nếu token còn hiệu lực, bất kỳ ai đọc được dòng log có thể có cơ hội sử dụng quyền mà token đại diện. Việc token được che trên dashboard **không** chứng minh bản ghi gốc trong collector, archive hay alert đã được xóa hoặc bảo vệ.
+If the token is still valid, anyone able to read that log line may gain the opportunity to exercise the permissions it represents. Masking the token in the dashboard UI **does not** prove the original entry in the collector, archive, or alerts was deleted or protected.
 
-**Quy tắc cốt lõi:** Không viết token vào log ngay từ nguồn. Thiết kế observability bằng **trường dữ liệu an toàn được cho phép**, không dump đối tượng rồi hy vọng lớp masking bắt được mọi định dạng bí mật.
+**Core rule:** Never write tokens to logs at the source. Design observability around **explicitly allowlisted safe fields**, instead of dumping objects and hoping a masking layer catches every secret format.
 
-## 2. “Token” trong bài này bao gồm những gì?
+## 2. What Does "Token" Cover in This Lesson?
 
-| Dạng dữ liệu | Ví dụ về cấu trúc, không phải giá trị thật | Vì sao nhạy cảm? |
+| Data Type | Structural Example (Not a Real Value) | Why Is It Sensitive? |
 | --- | --- | --- |
-| OAuth access token | Header `Authorization: Bearer [REDACTED]` | Có thể cấp quyền API trong thời hạn hiệu lực |
-| OAuth refresh token | Field `refresh_token` | Có thể dùng xin access token mới, thường nhạy cảm hơn |
-| API key | `X-API-Key` / `api_key` | Quyền phụ thuộc scope/quota của khóa |
-| Client secret | `client_secret` | Cho phép ứng dụng xác thực tới identity provider |
-| Session cookie | `Cookie` / `Set-Cookie` | Có thể tái sử dụng phiên làm việc |
-| Signed URL | URL có chữ ký/tham số truy cập | URL tự mang quyền, kể cả không có header Authorization |
-| DB password / JDBC credentials | `spring.datasource.password` | Quyền truy cập database/JobRepository |
-| Broker credentials | SASL password, connection secret | Quyền publish/consume queue/topic |
-| Private key / certificate key | PEM private key, service account key | Có thể ký hoặc giả mạo danh tính workload |
-| Secret-bearing request body | JSON chứa password, OTP, token | Có thể bị lộ qua body logging/exception |
-| One-time setup token | Enrollment/bootstrap token | Dù ngắn hạn vẫn có thể bị sử dụng trong cửa sổ hiệu lực |
+| OAuth access token | Header `Authorization: Bearer [REDACTED]` | Grants API permissions during its validity window |
+| OAuth refresh token | Field `refresh_token` | Can mint new access tokens; often longer-lived and more sensitive |
+| API key | `X-API-Key` / `api_key` | Permissions follow the key's scope/quota |
+| Client secret | `client_secret` | Allows applications to authenticate to an identity provider |
+| Session cookie | `Cookie` / `Set-Cookie` | Enables session reuse/hijacking |
+| Signed URL | URL carrying signature/access query params | Self-authorizing URL, even without an Authorization header |
+| DB password / JDBC credentials | `spring.datasource.password` | Access to business databases / `JobRepository` |
+| Broker credentials | SASL password, connection secret | Permission to publish/consume queues/topics |
+| Private key / certificate key | PEM private key, service account key | Can sign payloads or impersonate workload identity |
+| Secret-bearing request body | JSON holding password, OTP, token | Can leak through body logging/exceptions |
+| One-time setup token | Enrollment/bootstrap token | Even short-lived, usable within its validity window |
 
-**Không dùng việc token “chỉ sống 5 phút” để biện minh cho logging.** Collector có thể lưu log trong nhiều tháng; một attacker nhận thông báo ngay vẫn có thể dùng token trong 5 phút đó.
+**Never use "the token only lives 5 minutes" to justify logging it.** Collectors can retain logs for months; an attacker watching alerts in real time can still exploit the token during those 5 minutes.
 
-### Phân loại theo mục đích
+### Classification by Purpose
 
-- **Secret:** tuyệt đối không ghi giá trị; có thể ghi *loại secret* hoặc một mã lỗi không tiết lộ nội dung.
-- **Identifier hạn chế:** `jobExecutionId`, `partitionName`, tenant/reference ID có thể đủ dùng để điều tra nhưng phải kiểm tra phân quyền và chính sách dữ liệu. Không đưa các định danh có PII vào metric labels.
-- **Dữ liệu quan sát cho phép:** tên step cố định của ứng dụng, `BatchStatus`, `ExitStatus` đã kiểm soát, số read/write/skip/rollback, mã HTTP, latency và error category.
-- **Payload nghiệp vụ:** không đồng nghĩa token, nhưng vẫn có thể chứa thông tin cá nhân/bí mật; mặc định **không dump**.
+- **Secret:** never log its value; you may log the *secret type* or a non-disclosing error code.
+- **Restricted identifier:** `jobExecutionId`, `partitionName`, tenant/reference IDs may be needed for investigation, subject to authorization and data policies. Never put PII-bearing identifiers into metric labels.
+- **Allowed observability data:** fixed application step names, `BatchStatus`, controlled `ExitStatus`, read/write/skip/rollback counts, HTTP status codes, latency, and error categories.
+- **Business payload:** not synonymous with a token, yet may still contain personal/confidential data; **do not dump** by default.
 
-### Không log token dưới dạng một phần, hash hay encode mà chưa có lý do nghiệp vụ
+### Never Log Partial, Hashed, or Encoded Tokens Without Justification
 
-Đừng tự tiện ghi 8 ký tự đầu/cuối, Base64 hay SHA-256 của token rồi gọi là “an toàn”. Token prefix có thể tiết lộ cấu trúc; hash ổn định có thể trở thành **correlation identifier bí mật**, hỗ trợ dò khớp một tập token có entropy thấp. Nếu cần correlation, dùng **request ID/trace ID được tạo riêng**, không suy ra trực tiếp từ secret.
+Do not arbitrarily log the first/last 8 characters, Base64, or SHA-256 of a token and call it "safe." A token prefix can reveal structure; a deterministic hash becomes a **secret correlation identifier**, enabling brute-force matching against low-entropy token sets. When correlation is needed, generate a **dedicated request ID/trace ID** unrelated to the secret.
 
-## 3. Threat model cho một job chạy trên nhiều máy
+## 3. Threat Model for a Multi-Machine Job
 
-Khi một job phân tán, token có thể đi qua nhiều biên tin cậy:
+In a distributed job, tokens can cross multiple trust boundaries:
 
 ~~~mermaid
 flowchart TD
@@ -92,61 +92,61 @@ flowchart TD
     L --> OBS["Central logging + archives"]
 ~~~
 
-Các rủi ro chính:
+Primary risks:
 
-1. **Nhiều nơi ghi:** một dòng debug ở worker có thể được sao chép vào log agent, exporter, tracing và alert.
-2. **Không đồng nhất quyền đọc:** developer có thể không đọc được Secret Manager nhưng lại xem được log dashboard.
-3. **Lưu dài hạn:** job chạy vài phút, còn metadata backups/log retention kéo dài.
-4. **Remote payload:** manager gửi yêu cầu cho worker qua broker; bất kỳ secret nào trong payload có thể bị ghi khi retry hoặc DLQ.
-5. **Crash/exception:** stack trace, exception message, framework debug hoặc dump có thể tiết lộ headers/query.
-6. **Thread reuse:** MDC chứa token hoặc tenant nhạy cảm có thể còn trong thread sau khi worker xử lý item tiếp theo.
-7. **Restart/rolling deploy:** metadata cũ và logs từ node cũ vẫn tồn tại dù đã rotate secret.
+1. **Multiple write points:** one debug line in a worker can be replicated across log agents, exporters, tracing, and alerts.
+2. **Asymmetric read permissions:** a developer might lack Secret Manager access yet still view log dashboards.
+3. **Long retention:** a job runs for minutes, whereas metadata backups and log archives persist much longer.
+4. **Remote payloads:** the manager dispatches work to workers over a broker; any secret inside the payload can be recorded on retries or DLQs.
+5. **Crashes/exceptions:** stack traces, exception messages, framework debug logs, or dumps can expose headers/queries.
+6. **Thread reuse:** MDC carrying tokens or sensitive tenant data can remain on a thread when the worker processes the next item.
+7. **Restarts/rolling deploys:** old metadata and logs from retired nodes linger even after secret rotation.
 
-### Mục tiêu bảo vệ
+### Protection Goals
 
-- Worker chỉ nhận **quyền tối thiểu** để làm công việc.
-- Token chỉ hiện diện trong runtime cần nó, không được gửi qua metadata/messaging nếu có cách lấy lại an toàn.
-- Không có secret trong logs, metric labels, tracing baggage, task parameters, file paths, exception payload hoặc báo cáo vận hành.
-- Khi token cần đổi, workers lấy token mới theo lifecycle và retry/restart vẫn đúng nghiệp vụ.
+- Workers receive only **least-privilege permissions** needed for their work.
+- Tokens live only inside the runtime needing them—never shipped through metadata/messaging when they can be fetched securely.
+- Zero secrets in logs, metric labels, tracing baggage, task parameters, file paths, exception payloads, or operational reports.
+- When tokens rotate, workers fetch new tokens per lifecycle while retries/restarts stay business-correct.
 
-## 4. Những vị trí rò rỉ thường gặp trong Spring Batch
+## 4. Common Leak Locations in Spring Batch
 
-| Vị trí | Cách rò rỉ | Cách tránh |
+| Location | How It Leaks | How to Avoid |
 | --- | --- | --- |
-| `JobParameters` | Log/toString hoặc persisted `BATCH_JOB_EXECUTION_PARAMS` | Chỉ lưu snapshot ID/manifest key đã phân loại an toàn, không lưu token |
-| `JobExecutionContext` | Serialize vào `BATCH_JOB_EXECUTION_CONTEXT`; debug dump | Lưu references an toàn, checkpoint tối thiểu |
-| `StepExecutionContext` | Partition state/restart metadata; custom `toString` | Không đưa access token, API key, signed URL |
-| `StepExecution` / `JobExecution` | Log cả object hoặc toàn bộ nested context | Log field allowlist: IDs/status/counters |
-| `ItemReader` / `ItemProcessor` | Log input item/payload với embedded credentials | Log số lượng/loại lỗi, không dump item |
-| `ItemWriter` | Log request body/SQL bindings | Chỉ log operation type, SQLSTATE, số affected rows |
-| HTTP client | Header `Authorization`, `Cookie`, URL query, raw body | Tắt wiretap/raw logging; không log request object |
-| JDBC/Hikari | URL có password/query, driver debug, bind values | Không ghi password vào JDBC URL, giới hạn SQL parameter logging |
-| Remote partition request | Message headers/context có secret | Worker tự lấy token, message chỉ chứa safe identifiers |
-| Remote chunk request | Item payload có secret hoặc full HTTP DTO | Sanitized contract, schema allowlist, encryption/retention |
-| Broker retry/DLQ | Đưa raw message/headers vào troubleshooting log | Log message ID/type/status, hạn chế quyền xem payload |
-| Listener | Log `Throwable`, `ExitStatus.exitDescription` hoặc context | Log mã lỗi đã chuẩn hóa, không in nguyên exception message |
-| Structured logging/MDC | `MDC.put("token", ...)` rồi encoder ghi toàn bộ MDC | MDC chỉ chứa safe correlation fields, dọn sau scope |
-| Tracing/APM | `http.request.header.authorization`, full URL, request body | Không capture secrets ở attributes/events/baggage |
-| CI/test reports | JUnit failure in raw request/fixture | Token giả và sanitizer, không lưu fixture chứa secret thật |
-| Kubernetes events | Command args/env dump, application startup output | Không truyền token trên command line, bảo vệ runtime config |
+| `JobParameters` | `toString`/logging or persisted in `BATCH_JOB_EXECUTION_PARAMS` | Store only safely classified snapshot IDs/manifest keys, never tokens |
+| `JobExecutionContext` | Serialized into `BATCH_JOB_EXECUTION_CONTEXT`; debug dumps | Store safe references, minimal checkpoints |
+| `StepExecutionContext` | Partition state/restart metadata; custom `toString` | Never store access tokens, API keys, or signed URLs |
+| `StepExecution` / `JobExecution` | Logging the entire object or nested contexts | Log allowlisted fields: IDs/statuses/counters |
+| `ItemReader` / `ItemProcessor` | Logging input items/payloads with embedded credentials | Log counts/error categories, never dump items |
+| `ItemWriter` | Logging request bodies/SQL bindings | Log only operation type, SQLSTATE, affected row counts |
+| HTTP client | `Authorization`, `Cookie` headers, URL queries, raw bodies | Disable wiretap/raw logging; never log request objects |
+| JDBC/Hikari | URLs with passwords/queries, driver debug, bind values | Keep passwords out of JDBC URLs, restrict SQL parameter logging |
+| Remote partition request | Message headers/context carrying secrets | Workers fetch their own tokens; messages carry only safe identifiers |
+| Remote chunk request | Item payloads containing secrets or full HTTP DTOs | Sanitized contracts, schema allowlists, encryption/retention |
+| Broker retry/DLQ | Writing raw messages/headers to troubleshooting logs | Log message ID/type/status; restrict payload viewing rights |
+| Listeners | Logging `Throwable`, `ExitStatus.exitDescription`, or context | Log normalized error codes, never raw exception messages |
+| Structured logging/MDC | `MDC.put("token", ...)` with encoder dumping all MDC keys | Keep only safe correlation fields in MDC; clean up after scope |
+| Tracing/APM | `http.request.header.authorization`, full URLs, request bodies | Never capture secrets in span attributes/events/baggage |
+| CI/test reports | JUnit failures printing raw requests/fixtures | Use synthetic tokens and sanitizers; never store real-secret fixtures |
+| Kubernetes events | Command args/env dumps, application startup output | Never pass tokens on command line; protect runtime configs |
 
-**“Không có log statement trực tiếp” chưa đồng nghĩa an toàn.** Một HTTP library ở `DEBUG/TRACE` có thể tự ghi Authorization header mà code ứng dụng không gọi logger.
+**"Having no direct log statement" does not guarantee safety.** An HTTP library set to `DEBUG/TRACE` can log the Authorization header on its own without application code calling a logger.
 
-## 5. Không đưa token vào JobParameters
+## 5. Never Put Tokens into JobParameters
 
-`JobParameters` được dùng để định danh `JobInstance` và giữ tham số chạy job; trong JDBC `JobRepository`, chúng được **persist** để hỗ trợ audit và restart. Chúng cũng có thể xuất hiện trong logging/tostring/admin endpoints tùy ứng dụng.
+`JobParameters` identify a `JobInstance` and hold job launch arguments; in a JDBC `JobRepository`, they are **persisted** for auditing and restarts. They may also surface in logs, `toString()`, or admin endpoints depending on the application.
 
 ~~~java
-// ANTI-PATTERN: token bị biến thành tham số job được persist.
+// ANTI-PATTERN: token becomes a persisted job parameter.
 JobParameters unsafe = new JobParametersBuilder()
         .addString("accessToken", token, true)
         .addString("snapshotId", "snap-demo", true)
         .toJobParameters();
 ~~~
 
-Ngay cả khi `identifying=false`, giá trị tham số vẫn có thể được lưu trong metadata. Thay flag không làm token an toàn.
+Even with `identifying=false`, the parameter value can still be persisted in metadata. Flipping the flag does not make a token safe.
 
-### Tham số job nên chứa gì?
+### What Should JobParameters Contain?
 
 ~~~java
 import org.springframework.batch.core.JobParameters;
@@ -158,29 +158,29 @@ JobParameters safeParameters = new JobParametersBuilder()
         .toJobParameters();
 ~~~
 
-`snapshotId` và `sourceType` ở đây là giá trị giả, đã được phân loại **không nhạy cảm**. Trong production, ngay cả snapshot ID hoặc tên khách hàng có thể là dữ liệu hạn chế; cần áp chính sách dữ liệu. Token không nằm trong tham số job, cũng không được đưa vào một parameter tên khác như `trackingId`.
+`snapshotId` and `sourceType` here are dummy values classified as **non-sensitive**. In production, even snapshot IDs or customer names may be restricted data; apply data policies accordingly. Tokens belong neither in job parameters nor disguised under another parameter name like `trackingId`.
 
-### Job API và command line
+### Job APIs and Command Lines
 
-- Không truyền `--accessToken=...` qua command-line args khi khởi chạy Spring Boot; command line có thể hiện trong process listings/operational logs.
-- Không dùng URL query `?access_token=...` cho endpoint launch job; URL có thể được access log/proxy lưu.
-- Không để người dùng gửi “token ẩn” vào `JobParameters` dưới field tùy ý rồi log toàn bộ request.
-- Dùng identity của scheduler/worker để cấp quyền khởi chạy và quyền gọi downstream, tách khỏi business parameters.
+- Never pass `--accessToken=...` via command-line args when launching Spring Boot; command lines can show up in process listings and operational logs.
+- Never use URL query `?access_token=...` on job-launch endpoints; URLs get recorded in access logs and proxies.
+- Never allow callers to smuggle an "embedded token" inside `JobParameters` under arbitrary fields and log the whole request.
+- Use scheduler/worker identities to authorize launches and downstream calls, decoupled from business parameters.
 
-## 6. Không lưu token trong ExecutionContext hay partition manifest
+## 6. Never Store Tokens in ExecutionContext or Partition Manifests
 
-`ExecutionContext` dùng lưu **state phục hồi**, không phải secret storage. Với PostgreSQL/JDBC JobRepository, state được serialize xuống bảng metadata và có thể tồn tại qua restart, export hoặc backup.
+`ExecutionContext` stores **recovery state**, not secrets. With a PostgreSQL/JDBC JobRepository, state is serialized into metadata tables and can survive across restarts, exports, and backups.
 
 ~~~java
-// ANTI-PATTERN: sẽ bị persist và dễ dump trong debug.
+// ANTI-PATTERN: persisted and easily dumped during debugging.
 stepExecution.getExecutionContext()
         .putString("bearerToken", accessToken);
 ~~~
 
-Thiết kế an toàn hơn:
+Safer design:
 
 ~~~java
-// Lưu dữ liệu phi bí mật đủ để tái tạo công việc.
+// Store non-secret data sufficient to reconstruct the work.
 stepExecution.getExecutionContext()
         .putString("snapshotId", "snapshot-demo-001");
 stepExecution.getExecutionContext()
@@ -189,19 +189,19 @@ stepExecution.getExecutionContext()
         .putLong("endExclusive", 2001L);
 ~~~
 
-Các key `snapshotId`, `startInclusive`, `endExclusive` giúp restart/partition đúng mà không cần ghi token. Worker khi chạy lại sẽ xin credential mới từ hệ thống quản lý secrets.
+Keys like `snapshotId`, `startInclusive`, and `endExclusive` enable accurate restarts/partitioning without recording tokens. When a worker restarts, it requests fresh credentials from the secrets management system.
 
-### Remote partitioning
+### Remote Partitioning
 
-Nếu `Partitioner` tạo map context cho nhiều workers, chỉ gửi những thông tin cần phân công như **partition name, immutable input key/range, snapshot version**. Đừng gửi `Authorization`, `client_secret` hoặc signed URL trong `StepExecutionRequest`/payload mà manager có thể log hoặc broker giữ lại.
+When a `Partitioner` builds context maps for multiple workers, include only assignment metadata such as **partition name, immutable input key/range, and snapshot version**. Never send `Authorization`, `client_secret`, or signed URLs inside `StepExecutionRequest`/payloads that managers might log or brokers retain.
 
-### Signed URL cũng là token
+### Signed URLs Are Also Tokens
 
-Một URL tới object storage có query signature và expiry chính là bearer credential. Nếu phải dùng URL có chữ ký, không lưu nguyên URL trong `ExecutionContext`/JobParameters và không log `URI.toString()`. Ưu tiên object key + identity của worker có quyền truy cập theo nguyên tắc tối thiểu. Nếu luồng công việc không thể thay cách cấp signed URL, áp dụng cơ chế lưu/chuyển riêng đã được đánh giá bảo mật, không coi “đó chỉ là đường dẫn” là đủ.
+An object-storage URL with a query signature and expiration is itself a bearer credential. If signed URLs must be used, never persist the raw URL in `ExecutionContext`/JobParameters and never log `URI.toString()`. Prefer object keys combined with a least-privilege worker identity. If the workflow cannot avoid signed URLs, apply a dedicated security-reviewed storage/transport mechanism rather than assuming "it's just a path."
 
-## 7. Secret provider tại worker: credential được cấp ở lúc sử dụng
+## 7. Secret Providers on Workers: Provision Credentials Just-in-Time
 
-Một thiết kế phổ biến:
+A common design:
 
 ~~~mermaid
 sequenceDiagram
@@ -210,50 +210,50 @@ sequenceDiagram
     participant W as Worker
     participant P as Secret Provider / Workload Identity
     participant A as Downstream API
-    M->>J: Lưu snapshotId, partition state (không token)
+    M->>J: Store snapshotId, partition state (no token)
     M->>W: Dispatch input key / partition ID
-    W->>P: Xin token theo identity + scope
-    P-->>W: Short-lived token (qua kênh an toàn)
-    W->>A: Authorization header (không log)
+    W->>P: Request token by identity + scope
+    P-->>W: Short-lived token (over secure channel)
+    W->>A: Authorization header (never logged)
     A-->>W: HTTP status
-    W->>J: Update progress/checkpoint (không token)
+    W->>J: Update progress/checkpoint (no token)
 ~~~
 
-Nguyên tắc:
+Principles:
 
-- Mỗi worker có **workload identity** hoặc credential bootstrap được quản lý an toàn; manager không cần phân phát raw downstream token.
-- Credential có **scope/TTL tối thiểu** cho những API mà worker cần.
-- Provider hỗ trợ refresh/rotation và retry khi token hết hạn theo contract; lỗi auth 401 không được retry vô hạn bằng token đã hết hạn.
-- Người phát triển không thêm secret vào log để “kiểm tra refresh hoạt động”; theo dõi **token source category/refresh outcome**, không theo dõi giá trị.
-- Phân quyền Secret Manager/Vault/IAM phải ngăn worker A lấy token của tenant hoặc service mà A không có nhiệm vụ xử lý.
+- Each worker has a securely managed **workload identity** or bootstrap credential; the manager never distributes raw downstream tokens.
+- Credentials carry the **minimum scope/TTL** for the APIs that worker needs.
+- The provider supports refresh/rotation and contract-defined retries on expiration; 401 auth errors must not be retried infinitely with an expired token.
+- Developers must not add secrets to logs to "verify refresh works"; monitor **token source category/refresh outcome**, never token values.
+- Secret Manager/Vault/IAM permissions must prevent worker A from fetching tokens belonging to tenants or services A is not assigned to handle.
 
-### Giao diện Java: không có khả năng log token ngoài ý muốn
+### Java Interface: No Accidental Token Logging
 
 ~~~java
 public interface AccessTokenProvider {
-    // Trả về token cho scope đã được cho phép theo workload identity.
+    // Returns a token for an authorized scope based on workload identity.
     String obtainForScope(String audience);
 }
 ~~~
 
-Giao diện đơn giản không tự biến String thành secret-safe. Java String có thể còn trong heap cho tới GC, có thể xuất hiện trong crash dump/debugger. **Biện pháp chính vẫn là access control, thời hạn ngắn, không persist và không log.** Không hứa rằng dùng `char[]` có thể xóa sạch mọi bản sao token vì HTTP client thường cần chuyển đổi nội bộ.
+A clean interface alone does not make `String` memory-safe. Java Strings can linger on the heap until GC and show up in crash dumps/debuggers. **Primary defenses remain access control, short lifetimes, zero persistence, and zero logging.** Do not claim `char[]` wipes every copy, since HTTP clients commonly convert values internally.
 
-### Không nhét token vào Singleton mutable field để “tối ưu”
+### Never Stuff Tokens into a Mutable Singleton Field to "Optimize"
 
-Một singleton có field `currentAccessToken` dùng chung cho nhiều tenants/scopes dễ xảy ra cross-tenant token mix khi multi-threaded/parallel steps. Secret provider nên quản lý cache an toàn theo scope/audience/workload và có expiration/refresh rõ. Không dùng `ThreadLocal` làm nơi lưu token lâu dài, đặc biệt khi thread pool tái sử dụng threads.
+A singleton holding a `currentAccessToken` field shared across multiple tenants/scopes easily causes cross-tenant token mix-ups under multi-threaded/parallel steps. The secret provider should manage caches safely keyed by scope/audience/workload with explicit expiration/refresh. Never use `ThreadLocal` for long-lived token caching, especially when thread pools reuse threads.
 
-## 8. Viết SLF4J logs theo allowlist, không log cả object
+## 8. Write SLF4J Logs Using an Allowlist, Never Log Whole Objects
 
-**Allowlist logging** nghĩa là mỗi log event chỉ ghi những field đã được xét là an toàn. Không biến đối tượng Java thành chuỗi rồi mong rằng tất cả nested fields đã được mask.
+**Allowlist logging** means each log event records only fields explicitly vetted as safe. Do not stringify Java objects hoping all nested fields are masked.
 
 ~~~java
-// ANTI-PATTERN: request hoặc jobExecution có thể chứa token.
+// ANTI-PATTERN: request or jobExecution may contain tokens.
 log.debug("HTTP request={}", request);
 log.info("Job execution={}", jobExecution);
 log.warn("Failed context={}", stepExecution.getExecutionContext());
 ~~~
 
-Ví dụ tốt hơn:
+Better example:
 
 ~~~java
 import org.slf4j.Logger;
@@ -270,8 +270,8 @@ public final class SafeBatchEvents {
             long writeCount,
             String normalizedStatus) {
 
-        // stableStepType và normalizedStatus phải được
-        // lấy từ danh mục cố định, không phải text từ input.
+        // stableStepType and normalizedStatus must come from
+        // fixed enumerations, never free-form input text.
         LOG.info(
                 "event=batch_step_completed step_type={} " +
                 "status={} read_count={} write_count={}",
@@ -298,32 +298,32 @@ public final class SafeBatchEvents {
 }
 ~~~
 
-### Cần xác minh cả *giá trị* của field allowlist
+### Verify the *Values* of Allowlisted Fields Too
 
-Field name `operation` nghe an toàn nhưng nếu giá trị được lấy từ full URL hoặc request body thì vẫn có thể lộ token. Chỉ dùng tên service/operation **đã kiểm soát** như `orders-api`/`fetchSnapshot`; không truyền raw URL, SQL, request headers, response body hoặc exception message.
+A field named `operation` sounds safe, yet if populated from a full URL or request body it can still leak a token. Supply only **controlled** service/operation names like `orders-api`/`fetchSnapshot`; never pass raw URLs, SQL, request headers, response bodies, or exception messages.
 
-### Parameterized logging chưa phải sanitizer
+### Parameterized Logging Is Not a Sanitizer
 
-`log.info("token={}", token)` vẫn lộ token dù sử dụng placeholder `{}`. Placeholder giúp trì hoãn format, **không** có nghĩa logger tự redact tham số.
+`log.info("token={}", token)` still exposes the token despite using the `{}` placeholder. Placeholders defer string formatting; they **do not** mean the logger automatically redacts arguments.
 
-## 9. Không log exception message, stack trace một cách mù quáng
+## 9. Never Log Exception Messages or Stack Traces Blindly
 
-Các exception từ HTTP client, JDBC driver, identity provider và serializer có thể chứa:
+Exceptions thrown by HTTP clients, JDBC drivers, identity providers, and serializers can contain:
 
-- Request URL có signed query string.
-- Full response body có field `access_token` hoặc `client_secret`.
-- Header `Authorization`/`Cookie` nếu middleware đưa chúng vào exception.
-- JDBC URL chứa username/password hoặc SQL literal có secret.
-- Các thông tin đầu vào do người dùng kiểm soát, có thể tự chứa secret.
+- Request URLs with signed query strings.
+- Full response bodies containing `access_token` or `client_secret` fields.
+- `Authorization`/`Cookie` headers if middleware embeds them in exceptions.
+- JDBC URLs containing usernames/passwords or SQL literals holding secrets.
+- User-controlled input data that itself contains secrets.
 
 ~~~java
-// ANTI-PATTERN: e.getMessage() hoặc Throwable toString
-// có thể chứa request/URL/header/data chưa được sanitize.
+// ANTI-PATTERN: e.getMessage() or Throwable toString
+// may include unsanitized requests/URLs/headers/data.
 log.error("Call failed: {}", exception.getMessage());
 log.error("Call failed", exception);
 ~~~
 
-Thay bằng **phân loại lỗi an toàn** rồi ghi những field đã duyệt:
+Replace with **safe error classification** and log only approved fields:
 
 ~~~java
 import java.io.IOException;
@@ -353,21 +353,21 @@ public final class SafeFailureReporter {
     public void record(String fixedOperation, Throwable failure) {
         LOG.warn("event=step_failure operation={} error_category={}",
                 fixedOperation, category(failure));
-        // Không truyền failure, failure.getMessage() hay stack trace
-        // vào logging call ở đường nhạy cảm.
+        // Never pass failure, failure.getMessage(), or stack traces
+        // into logging calls on sensitive paths.
     }
 }
 ~~~
 
-Đây là một cách **giảm rủi ro logging**, không phải lý do để che thông tin lỗi cần điều tra. Có thể giữ trace ID, error code, HTTP status, DB SQLSTATE (sau khi review) và tham chiếu tới hệ thống audit có quyền phù hợp; raw exception detail chỉ được thu thập qua cơ chế phân quyền/retention chuyên biệt nếu chính sách bảo mật cho phép, với secret filtering đã kiểm tra.
+This is a **logging risk reduction** technique, not an excuse to hide diagnostic info needed for troubleshooting. You can keep trace IDs, error codes, HTTP statuses, DB SQLSTATEs (after review), and references to an appropriately permissioned audit store; raw exception details should only be captured via a dedicated, access-controlled/retention-bounded mechanism with tested secret filtering if security policy allows.
 
-### Một bẫy của log framework
+### A Logging Framework Trap
 
-`log.warn("Failed {}", safeId, exception)` ở SLF4J có thể nhận đối số Throwable cuối và ghi stack trace, kể cả khi format string chỉ có một placeholder. Test phải xác minh **log event không chứa Throwable proxy**, không chỉ kiểm tra chuỗi formatted message.
+In SLF4J, `log.warn("Failed {}", safeId, exception)` treats the trailing `Throwable` argument as an exception and prints its stack trace, even though the format string has only one placeholder. Tests must assert **log events carry no Throwable proxy**, not just check the formatted message string.
 
-## 10. HTTP client: header Authorization chỉ đi tới downstream, không đi vào logger
+## 10. HTTP Clients: Authorization Headers Go Only Downstream, Never to the Logger
 
-Ví dụ Java 17 `java.net.http.HttpClient` dùng token để gọi API nhưng chỉ log mã HTTP, thời gian và tên operation cố định.
+Java 17 `java.net.http.HttpClient` example using a token to call an API while logging only HTTP status, duration, and a fixed operation name:
 
 ~~~java
 import java.io.IOException;
@@ -436,32 +436,32 @@ public final class OrdersApiClient {
 }
 ~~~
 
-**Quan trọng:** snippet này minh họa **không ghi token** trong application log. Nó chưa xử lý retries, idempotency, rate limiting, authentication refresh hay HTTP status 429/503; đó là logic phải thiết kế riêng theo mục tiêu batch. Token vẫn hiện diện tạm trong header runtime, nhưng không được log hoặc persist.
+**Important:** this snippet illustrates **keeping tokens out of application logs**. It does not handle retries, idempotency, rate limiting, token refresh, or HTTP 429/503; design that logic separately to fit batch requirements. The token still exists transiently in the runtime header, yet is never logged or persisted.
 
-### URL và header cũng phải được kiểm soát
+### URLs and Headers Must Be Controlled Too
 
-- Không log `endpoint.toString()` nếu endpoint có query, credential hoặc path chứa bí mật.
-- Không log nguyên `HttpRequest`, `HttpResponse` hoặc headers vì chúng có thể chứa Authorization/Cookie.
-- Không bật HTTP wire logging trên production để “debug retry nhanh hơn”.
-- Nếu cần phân biệt endpoint, ghi **fixed route name** hoặc operation enum, không ghi full URL.
-- Không log body vì JSON có thể chứa credentials và dữ liệu khách hàng.
-- Nếu thư viện HTTP bên dưới tự log, cấu hình của thư viện phải được kiểm tra riêng; việc application chỉ ghi status **không chặn** wiretap ngoài ý muốn.
+- Never log `endpoint.toString()` if the endpoint can carry queries, credentials, or sensitive paths.
+- Never log raw `HttpRequest`, `HttpResponse`, or headers since they can include Authorization/Cookie.
+- Never turn on HTTP wire logging in production to "debug retries faster."
+- When distinguishing endpoints, log a **fixed route name** or operation enum, not the full URL.
+- Never log bodies since JSON may carry credentials and customer data.
+- If the underlying HTTP library logs independently, inspect its logger configuration separately; having application code log only status **does not block** unintended wiretapping.
 
-## 11. MDC và thread pool: tránh lộ dữ liệu qua luồng được tái sử dụng
+## 11. MDC and Thread Pools: Prevent Data Leaks Across Reused Threads
 
-`MDC` (Mapped Diagnostic Context) của SLF4J giúp thêm correlation fields vào log của một thread. Khi Spring Batch dùng `TaskExecutor`, pool có thể tái sử dụng cùng thread cho nhiều chunk/partition/step. Nếu không cleanup, MDC từ công việc trước có thể xuất hiện trong log công việc sau.
+SLF4J's `MDC` (Mapped Diagnostic Context) attaches correlation fields to a thread's logs. When Spring Batch uses a `TaskExecutor`, the pool can reuse the same thread across multiple chunks, partitions, or steps. Without cleanup, MDC entries from previous work can appear in later logs.
 
 ~~~java
 // ANTI-PATTERN.
 MDC.put("authorization", accessToken);
 MDC.put("tenant", rawTenantName);
 processChunk();
-// Thiếu cleanup trong finally.
+// Missing cleanup in finally.
 ~~~
 
-Ngay cả khi encoder không hiển thị MDC hiện tại, token nằm trong MDC có thể được một appender/tracer khác serialize sau này. **Không bao giờ lưu token vào MDC, baggage hoặc ThreadLocal để phục vụ logging.**
+Even if the current encoder hides MDC, tokens inside MDC can later be serialized by another appender or tracer. **Never store tokens in MDC, baggage, or ThreadLocals for logging.**
 
-### Gắn correlation ID an toàn và luôn khôi phục state
+### Setting Safe Correlation IDs and Always Restoring State
 
 ~~~java
 import java.util.Objects;
@@ -481,7 +481,7 @@ public final class BatchMdcScope {
 
         String previous = MDC.get(JOB_EXECUTION_ID);
         try {
-            // ID số nội bộ phải được chính sách observability cho phép.
+            // Internal numeric ID must be approved by observability policy.
             MDC.put(JOB_EXECUTION_ID,
                     Long.toString(jobExecutionId));
             action.run();
@@ -496,23 +496,23 @@ public final class BatchMdcScope {
 }
 ~~~
 
-Đoạn này khôi phục key mà nó đã sửa thay vì `MDC.clear()` toàn bộ context, tránh xóa correlation fields của caller khác. `MDC.clear()` có thể phù hợp ở ranh giới do ứng dụng toàn quyền sở hữu, nhưng không nên gọi tùy tiện khi thư viện khác quản lý trace fields.
+This restores only the key it modified rather than calling `MDC.clear()` globally, avoiding wiping correlation fields belonging to an outer caller. `MDC.clear()` can make sense at boundaries fully owned by the application, yet should not be called blindly where other libraries manage trace fields.
 
-### Với TaskExecutor và thread switching
+### With TaskExecutor and Thread Switching
 
-- `MDC` thường gắn với thread; async work không được bảo đảm tự nhận đúng context của caller.
-- Nếu có `TaskDecorator` để copy MDC, phải **lọc chỉ những key an toàn**, và cleanup sau khi task kết thúc.
-- Không copy nguyên `MDC.getCopyOfContextMap()` khi map có thể chứa user data hoặc token.
-- Khi remote worker là JVM khác, dùng **correlation ID an toàn** trong message; không serialise MDC gốc.
-- Test một executor có đúng một thread: chạy task A, sau đó task B và assert key của A không bị rò sang B.
+- `MDC` is thread-bound; async tasks do not automatically inherit the caller's context.
+- If a `TaskDecorator` copies MDC, **filter strictly to safe keys** and clean up when the task finishes.
+- Never copy `MDC.getCopyOfContextMap()` wholesale when the map might hold user data or tokens.
+- When remote workers live in separate JVMs, pass a **safe correlation ID** in the message contract; never serialize raw MDC.
+- Test with a single-thread executor: run task A, then task B, and assert A's key never leaks into B.
 
-### Tại sao không log toàn bộ MDC?
+### Why Not Log the Entire MDC?
 
-Cấu hình log format với `%X` hoặc JSON encoder tự động đưa tất cả MDC fields có thể làm lộ một key mới được đội khác thêm vào. Ưu tiên các key allowlist cụ thể như `%X{batch.job_execution_id}` nếu đã duyệt, và kiểm thử config với synthetic sentinel.
+Log patterns with `%X` or JSON encoders that dump all MDC fields automatically can leak a new key added by another team later. Prefer explicit allowlisted keys like `%X{batch.job_execution_id}` once approved, and verify config using synthetic sentinels.
 
-## 12. Spring Batch StepExecutionListener: log trạng thái, không log context
+## 12. Spring Batch StepExecutionListener: Log Status, Never Log Context
 
-Một listener thường được dùng để theo dõi thời gian và kết quả của step. Đừng log nguyên `StepExecution` hoặc `JobExecution` vì nested state, exception/exit descriptions và custom `toString` có thể chứa thông tin nhạy cảm.
+Listeners commonly track step timing and outcomes. Never log whole `StepExecution` or `JobExecution` objects because nested state, exception/exit descriptions, and custom `toString()` methods may contain sensitive data.
 
 ~~~java
 import org.slf4j.Logger;
@@ -549,27 +549,27 @@ public final class SafeStepExecutionListener
                 execution.getSkipCount(),
                 execution.getRollbackCount());
 
-        // Không thay đổi ExitStatus do step/framework đã xác định.
+        // Do not alter the ExitStatus determined by the step/framework.
         return null;
     }
 }
 ~~~
 
-`StepExecutionListener.afterStep` có thể trả `null` để không bổ sung `ExitStatus` mới. Đây là ví dụ API Spring Batch 5.x; khi wiring thực tế phải đăng ký listener với step. `step_name` chỉ được xem là an toàn khi do cấu hình ứng dụng kiểm soát, không tạo trực tiếp bằng input nhạy cảm.
+`StepExecutionListener.afterStep` can return `null` to leave the existing `ExitStatus` untouched. This uses Spring Batch 5.x APIs; in real wiring, register the listener on the step. `step_name` is safe only when controlled by application configuration, not constructed directly from sensitive input.
 
-### Những field không nên ghi từ StepExecution
+### Fields Never to Log from StepExecution
 
-- `execution.getExecutionContext().toString()`: có state reader/partition và có thể bị đưa nhầm secret.
-- `execution.getJobExecution().getJobParameters().toString()`: metadata có thể chứa tham số nhạy cảm do ai đó đặt trước đó.
-- `execution.getFailureExceptions()`: Throwable có thể chứa header/body/URL khi framework/driver tạo exception.
-- `execution.getExitStatus().getExitDescription()`: mô tả lỗi có thể chứa stack trace hoặc text từ exception.
-- DTO nguyên bản của item lỗi trong `SkipListener`: có thể chứa token lẫn payload nghiệp vụ.
+- `execution.getExecutionContext().toString()`: holds reader/partition state and may accidentally carry secrets.
+- `execution.getJobExecution().getJobParameters().toString()`: metadata may hold sensitive parameters set earlier.
+- `execution.getFailureExceptions()`: `Throwable`s may carry headers/bodies/URLs placed there by frameworks/drivers.
+- `execution.getExitStatus().getExitDescription()`: error descriptions may hold stack traces or exception text.
+- Raw failed item DTOs inside `SkipListener`: may contain tokens alongside business payloads.
 
-Thay vào đó, log **mã lỗi đã phân loại** và các counts; nếu cần điều tra chi tiết, dùng trace ID và nguồn thông tin được bảo vệ phù hợp.
+Instead, log **classified error codes** and counts; for deep investigation, use trace IDs and properly protected diagnostic stores.
 
-## 13. Cấu hình logging: không bật wiretap hoặc toàn bộ MDC
+## 13. Logging Configuration: Never Enable Wiretap or Full MDC
 
-Cấu hình logging phải được xem xét ở **mức ứng dụng, thư viện và hạ tầng**. Một ví dụ Logback giản lược giúp hạn chế đường xuất hiện Throwable và MDC ngoài ý muốn:
+Logging configuration must be reviewed at **application, library, and infrastructure levels**. A minimal Logback example limiting unintended Throwable and MDC exposure:
 
 ~~~xml
 <configuration>
@@ -598,38 +598,38 @@ Cấu hình logging phải được xem xét ở **mức ứng dụng, thư vi�
 </configuration>
 ~~~
 
-Đây chỉ là **mẫu giảm rủi ro**, không phải cấu hình an toàn cho mọi appender/version. `%nopex` ngăn tự động bổ sung Throwable stack trace của Logback pattern này; **không redact `%msg`**. Một thông điệp tự ghi token trong `msg` vẫn sẽ lộ. Không thay tất cả exception logs bằng cách tắt stack trace vĩnh viễn nếu hệ thống cần forensic; thay bằng error taxonomy, correlation và cơ chế log chi tiết **được bảo vệ riêng** theo chính sách.
+This is solely a **risk-reduction template**, not guaranteed safe across every appender or version. `%nopex` suppresses automatic Throwable stack traces in this Logback pattern; it **does not redact `%msg`**. A log message explicitly printing a token in `%msg` will still leak. Never eliminate all exception logging permanently if systems need forensics; combine error taxonomy, correlation, and **separately protected** detailed logging per policy.
 
-### Checklist cấu hình thực tế
+### Practical Configuration Checklist
 
-1. Xác định logger categories của HTTP client thực đang sử dụng (Apache HttpClient 4/5, Reactor Netty, JDK HttpClient, OkHttp...), không giả định bốn logger ví dụ là đầy đủ.
-2. Tắt wire logging hoặc bảo đảm cấu hình không thể dump raw Authorization/Cookie/query/body.
-3. Không bật `TRACE` tràn lan cho `org.springframework.security`, JDBC parameter binding, Spring Integration broker adapters hoặc HTTP codecs.
-4. Với JSON encoder, kiểm soát các field `mdc`, `arguments`, `exception`, `stack_trace`; nhiều encoder có behavior khác pattern console.
-5. Kiểm tra cả stdout, file appenders, async appenders và remote appender.
-6. Nếu có APM agent tự capture headers/bodies, cấu hình **denylist attributes** ở agent/exporter và test; app logging sạch không đảm bảo tracer sạch.
-7. Bảo vệ endpoint cấu hình/Actuator; không tạo một admin endpoint “dump config để debug” chứa secrets.
-8. Review thay đổi logging config trong CI/CD, đặc biệt khi chuyển INFO sang DEBUG lúc incident.
+1. Identify the exact logger categories of the HTTP client actually used (Apache HttpClient 4/5, Reactor Netty, JDK HttpClient, OkHttp, etc.); never assume the four example loggers are exhaustive.
+2. Disable wire logging or confirm configuration cannot dump raw Authorization/Cookie/query/body.
+3. Never enable broad `TRACE` for `org.springframework.security`, JDBC parameter binding, Spring Integration broker adapters, or HTTP codecs.
+4. With JSON encoders, inspect `mdc`, `arguments`, `exception`, and `stack_trace` fields; many encoders behave differently from console patterns.
+5. Check stdout, file appenders, async appenders, and remote appenders alike.
+6. If an APM agent auto-captures headers/bodies, configure **attribute denylists** at the agent/exporter and test; clean app logs do not guarantee clean traces.
+7. Protect configuration/Actuator endpoints; never build an admin endpoint that "dumps config for debugging" containing secrets.
+8. Review logging config changes in CI/CD, especially when toggling INFO to DEBUG during incidents.
 
-### Không coi regex mask là hàng rào duy nhất
+### Never Treat Regex Masking as the Sole Barrier
 
-Nếu vẫn dùng masking converter/filter để giảm tác hại, nó phải được kiểm thử với nhiều case. Nhưng không thể chứng minh lọc hết mọi secret có thể tồn tại khi dữ liệu bị chia thành nhiều trường, encode, truncate hoặc xuất dưới dạng khác.
+If you still use a masking converter/filter to reduce damage, test it against diverse cases. Still, you can never prove it catches every possible secret when data is split across fields, encoded, truncated, or formatted differently.
 
-## 14. JDBC, SQL và connection URL: tránh secrets trong statement logs
+## 14. JDBC, SQL, and Connection URLs: Keep Secrets Out of Statement Logs
 
-Spring Batch có thể dùng JDBC cho reader, writer và `JobRepository`. Những nơi dễ lộ credentials:
+Spring Batch can use JDBC for readers, writers, and `JobRepository`. Common credential leak spots:
 
 ~~~java
-// ANTI-PATTERN: URL chứa secret dưới dạng query.
+// ANTI-PATTERN: URL carries secrets in query parameters.
 String jdbcUrlWithPassword =
         "jdbc:postgresql://db.internal:5432/orders" +
         "?user=some-user&password=not-a-real-password";
 
-// ANTI-PATTERN: ghi nguyên URL hoặc exception có thể lộ secret.
+// ANTI-PATTERN: logging the raw URL or exception can leak the secret.
 log.info("Connecting to {}", jdbcUrlWithPassword);
 ~~~
 
-Ví dụ an toàn về cấu hình theo vai trò (giá trị password **không** được hardcode vào bài cấu hình thật):
+Safe role-based configuration example (passwords are **never** hardcoded in real config files):
 
 ~~~yaml
 spring:
@@ -646,32 +646,32 @@ logging:
     org.springframework.jdbc.core: WARN
 ~~~
 
-`"[provided securely at runtime]"` là **placeholder mô tả**, không phải credential hoặc cách inject thực tế. Production dùng secret injection được hỗ trợ, workload identity/secret manager hoặc cơ chế cung cấp credentials phù hợp. Environment variables cũng có rủi ro hiển thị qua process configuration, dump hoặc diagnostics và phải được bảo vệ.
+`"[provided securely at runtime]"` is a **descriptive placeholder**, not a real credential or injection mechanism. Production uses supported secret injection, workload identity/secret managers, or appropriate credential delivery. Environment variables also risk exposure via process configs, dumps, or diagnostics and must be protected.
 
-### Cẩn trọng với SQL bind values
+### Beware of SQL Bind Values
 
-Một câu SQL parameterized giúp tránh SQL injection, nhưng `TRACE` của JDBC framework/driver có thể hiển thị **bound parameter values**. Nếu một bind parameter là token, email, tenant ID hoặc payload nhạy cảm thì giá trị có thể xuất hiện trong logs dù SQL có dấu `?`.
+Parameterized SQL prevents SQL injection, yet `TRACE` logging in JDBC frameworks/drivers can print **bound parameter values**. If a bind parameter is a token, email, tenant ID, or sensitive payload, its value can enter logs despite `?` placeholders.
 
-- Không log `PreparedStatement.toString()` hoặc full SQL kèm literal values.
-- Không biến token thành query parameter hoặc JDBC URL.
-- Không viết `log.debug("params={}", jdbcParams)` cho map chứa secrets.
-- Kiểm tra datasource proxy/P6Spy/log4jdbc/SQL observability plugin nếu được cài trong môi trường; chúng có thể ghi SQL và binding tự động.
-- Hikari metrics như active/idle/pending **không cần** username/password và là lựa chọn tốt hơn để điều tra connection pressure.
+- Never log `PreparedStatement.toString()` or full SQL with literal values.
+- Never turn tokens into query parameters or JDBC URL components.
+- Never write `log.debug("params={}", jdbcParams)` for maps containing secrets.
+- Audit datasource proxies/P6Spy/log4jdbc/SQL observability plugins if installed; they can log SQL and bindings automatically.
+- Hikari metrics such as active/idle/pending **need no** username/password and are far safer for diagnosing connection pressure.
 
-### Spring Batch metadata không phải password vault
+### Spring Batch Metadata Is Not a Password Vault
 
-`BATCH_JOB_EXECUTION_PARAMS` và các context tables có thể được backup, truy vấn bởi vận hành hoặc xuất sang môi trường QA. Mã hóa database at rest có ích nhưng **không làm token trở nên an toàn để lưu trong metadata**, vì ứng dụng/DB user/diagnostic có thể đọc plaintext theo đường ứng dụng.
+`BATCH_JOB_EXECUTION_PARAMS` and context tables may be backed up, queried by ops, or exported to QA environments. Database encryption at rest helps, yet **does not make tokens safe to store in metadata**, because applications, DB users, and diagnostic tools can read plaintext via application paths.
 
-## 15. Remote partitioning và remote chunking: đừng đưa secrets qua message
+## 15. Remote Partitioning and Remote Chunking: Never Ship Secrets in Messages
 
-Trong distributed Spring Batch, hai mô hình phổ biến có khác nhau:
+In distributed Spring Batch, the two common models differ:
 
-- **Remote partitioning:** manager giao các `StepExecution`/partition input keys cho worker, worker thường tự đọc và xử lý data.
-- **Remote chunking:** manager đọc items và gửi chunk requests, worker xử lý/ghi rồi trả reply.
+- **Remote partitioning:** manager assigns `StepExecution`/partition input keys to workers; workers normally read and process data themselves.
+- **Remote chunking:** manager reads items and sends chunk requests; workers process/write and return replies.
 
-Cả hai cần cơ chế auth tới DB/API/broker, nhưng credentials **không nên nằm trong message payload** chỉ vì worker đang ở process khác.
+Both need auth to DBs/APIs/brokers, yet credentials **should not ride inside message payloads** merely because workers live in separate processes.
 
-### Hợp đồng message theo allowlist
+### Allowlisted Message Contract
 
 ~~~json
 {
@@ -687,51 +687,51 @@ Cả hai cần cơ chế auth tới DB/API/broker, nhưng credentials **không n
 }
 ~~~
 
-Đây là **JSON minh họa**, không nhất thiết là wire format mặc định của Spring Batch. Các field cũng cần được phân loại trước khi log; ví dụ snapshotRef có thể là dữ liệu nhạy cảm ở một domain khác. Không thêm `accessToken`, `Authorization`, signed URL hay secret manager bearer key.
+This is **illustrative JSON**, not necessarily Spring Batch's default wire format. Fields must still be classified before logging; e.g., `snapshotRef` could be sensitive in another domain. Never add `accessToken`, `Authorization`, signed URLs, or secret manager bearer keys.
 
-### Nếu worker cần credential, ai cung cấp?
+### If Workers Need Credentials, Who Supplies Them?
 
-Worker dùng workload identity/secret provider với policy quyền riêng. Không dùng “manager gọi Secret Manager một lần rồi phát cùng token cho tất cả worker” trừ khi có kiến trúc quản trị secrets đã được đánh giá, có lifecycle/rotation/audit phù hợp; ngay cả vậy **không được log token**.
+Workers use workload identities/secret providers with separate permission policies. Avoid "manager calls Secret Manager once and broadcasts the same token to all workers" unless backed by a security-reviewed secret-broker architecture with proper lifecycle/rotation/auditing; even then, **never log the token**.
 
-### Broker DLQ và retry
+### Broker DLQs and Retries
 
-Một message bị retry có thể được ghi trong broker DLQ, inspect tools, alert hoặc diagnostics. Nếu payload có token, chỉ một exception dẫn tới DLQ cũng đủ lưu token lâu dài. Bảo mật phải áp ở **message schema**, không chỉ log line.
+A retried message can land in a broker DLQ, inspection tools, alerts, or diagnostics. If the payload contains a token, a single exception routing to a DLQ persists that token long-term. Security must be enforced in the **message schema**, not only in log lines.
 
 ~~~java
-// ANTI-PATTERN: listener log toàn bộ message sau lỗi.
+// ANTI-PATTERN: listener logs the whole message on failure.
 log.error("Remote work failed, message={}", remoteMessage);
 ~~~
 
-Thay bằng message type, correlation ID an toàn, attempt count đã chuẩn hóa và failure category. Không đưa full `MessageHeaders` hoặc broker properties vào log; chúng có thể chứa authentication, tracing baggage hoặc user-defined headers.
+Log instead the message type, safe correlation ID, normalized attempt count, and failure category. Never dump full `MessageHeaders` or broker properties; they can hold auth tokens, tracing baggage, or custom headers.
 
-### Broker credentials cũng phải được bảo vệ
+### Broker Credentials Must Be Protected Too
 
-Không ghi SASL password, broker connection strings có secret, certificate private key hoặc authentication handshake trong log. TLS bảo vệ đường truyền nhưng không bảo vệ plaintext đã bị ghi ở manager/worker/collector.
+Never log SASL passwords, broker connection strings containing secrets, certificate private keys, or authentication handshakes. TLS protects data in transit, not plaintext written inside the manager, workers, or log collectors.
 
-## 16. Trace và metrics: token có thể lộ ngay cả khi không dùng log.info
+## 16. Traces and Metrics: Tokens Can Leak Even Without `log.info`
 
-Observability thường có ba kênh:
+Observability typically spans three channels (plus correlation context):
 
-| Kênh | Giá trị hữu ích | Không được gắn |
+| Channel | Useful Signals | Never Attach |
 | --- | --- | --- |
-| **Logs** | Event type, step type, HTTP status, error category | Token, raw headers/body, signed URL, full exception nhạy cảm |
-| **Metrics** | Chunk duration, retry/rollback count, queue depth, Hikari pending | Token, API key, customer email hoặc item ID làm label |
-| **Traces** | Span kind, service/operation, latency, retry spans | Authorization/Cookie headers, full URL có secret, request/response body |
-| **Baggage/MDC** | Safe correlation ID hoặc trace ID | Token, refresh token, credentials, PII không được phép |
+| **Logs** | Event type, step type, HTTP status, error category | Tokens, raw headers/bodies, signed URLs, sensitive full exceptions |
+| **Metrics** | Chunk duration, retry/rollback counts, queue depth, Hikari pending | Tokens, API keys, customer emails, or item IDs as labels |
+| **Traces** | Span kind, service/operation, latency, retry spans | Authorization/Cookie headers, full URLs with secrets, request/response bodies |
+| **Baggage/MDC** | Safe correlation ID or trace ID | Tokens, refresh tokens, credentials, unauthorized PII |
 
-### Metrics: dữ liệu nhạy cảm và cardinality
+### Metrics: Sensitive Data and Cardinality
 
-Không dùng:
+Do not do this:
 
 ~~~java
-// ANTI-PATTERN: mỗi token sinh một time series riêng!
+// ANTI-PATTERN: every token spawns its own time series!
 Counter.builder("batch.api.calls")
         .tag("token", accessToken)
         .register(registry)
         .increment();
 ~~~
 
-Metric backend có thể lưu labels lâu hơn log retention; token trở thành một phần **index**. Dùng labels có số giá trị giới hạn:
+Metric backends may retain labels longer than logs; the token becomes part of an **index**. Use bounded-cardinality labels:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -749,73 +749,73 @@ public final class SafeBatchMetrics {
 }
 ~~~
 
-Code là ví dụ về label an toàn; trong thực tế nên lưu Counter một lần và increment lúc có call, không khởi tạo meter trong mỗi request. Đặt `jobExecutionId`/`recordId` vào labels cũng có thể gây cardinality cao dù không phải secret.
+This snippet illustrates safe labels; in practice, store the `Counter` once and increment per call rather than registering a meter on every request. Putting `jobExecutionId`/`recordId` in labels also causes high cardinality even though they are not secrets.
 
 ### Tracing
 
-- Chỉ ghi span name như `orders-api POST`, không full `http.url` nếu URL mang signed query.
-- Tắt capture request/response body và các header nhạy cảm tại instrumentation/agent.
-- Không gắn token vào baggage: baggage có thể được truyền qua HTTP tới nhiều service và xuất hiện ở logs.
-- Một span attribute “masked” ở exporter không đảm bảo **local span events/logs và storage trước exporter** không từng chứa secret.
-- Khi cần đối chiếu request, dùng trace ID độc lập với token.
+- Record only span names such as `orders-api POST`, never full `http.url` when URLs carry signed queries.
+- Disable request/response body and sensitive header capture at the instrumentation/agent level.
+- Never put tokens into baggage: baggage propagates across HTTP to downstream services and shows up in their logs.
+- A span attribute "masked" at the exporter does not prove **local span events/logs or pre-exporter buffers** never held the secret.
+- When request correlation is needed, use a trace ID independent of tokens.
 
-## 17. Regex masking có thể giúp giảm thiệt hại, nhưng không đủ
+## 17. Regex Masking Helps Reduce Damage, Yet Is Never Enough
 
-Một filter có thể thay chuỗi giống `Bearer xyz` bằng `Bearer [REDACTED]`. Đây là **defense in depth**; không nên dùng như biện pháp chính.
+A filter can replace patterns like `Bearer xyz` with `Bearer [REDACTED]`. This is **defense in depth**; never rely on it as the primary control.
 
-### Những cách token có thể vượt mask
+### Ways Tokens Slip Past Masks
 
-1. Header ghi là `authorization`, `AUTHORIZATION`, hoặc custom `X-Auth`.
-2. Token nằm ở JSON field `credential`/`session`/`refreshToken` thay vì `access_token`.
-3. Token ở query string, URL-encoded hoặc Base64 encoded.
-4. Logger chỉ ghi một đoạn token, phần còn lại trong một field khác.
-5. Token nằm trong nested object `toString` hoặc stack trace.
-6. Log shipper/tracer ghi bản raw **trước** khi masking filter chạy.
-7. Một thành phần dùng JSON encoder mà filter chỉ hỗ trợ text pattern.
-8. JWT có line breaks/truncation hoặc service-specific token format.
-9. Header `Cookie` chứa nhiều session tokens trong cùng một giá trị.
-10. Retry lỗi làm raw request bị ghi trong một thư viện khác, nằm ngoài filter của app.
+1. Header logged as `authorization`, `AUTHORIZATION`, or custom `X-Auth`.
+2. Token sits in JSON field `credential`/`session`/`refreshToken` instead of `access_token`.
+3. Token sits in a query string, URL-encoded or Base64-encoded.
+4. Logger logs half the token in one field and the rest in another.
+5. Token sits inside a nested object's `toString()` or stack trace.
+6. Log shipper/tracer records the raw entry **before** the masking filter runs.
+7. A component uses a JSON encoder while the filter handles only plain text patterns.
+8. JWTs split by line breaks/truncation or service-specific token formats.
+9. A `Cookie` header carries multiple session tokens in one value.
+10. Failed retries trigger raw request logging inside a third-party library outside the app's filter.
 
-### Thứ tự phòng vệ
+### Order of Defense
 
 ~~~text
-1. Không đưa secret vào JobParameters/ExecutionContext/message.
-2. Không ghi request/response/exception object nguyên bản.
-3. Chỉ log fields allowlist ở mã ứng dụng.
-4. Tắt thư viện wire logs/tracing sensitive capture.
-5. Redaction/masking như hàng rào dự phòng.
-6. Giới hạn quyền truy cập/retention/exports.
-7. Dùng synthetic secret tests trên toàn log pipeline.
-8. Rotate/revoke kịp thời nếu lộ.
+1. Keep secrets out of JobParameters/ExecutionContext/messages.
+2. Never log raw request/response/exception objects.
+3. Log only allowlisted fields in application code.
+4. Disable library wire logs and sensitive tracing capture.
+5. Apply redaction/masking as a backup barrier.
+6. Restrict access, retention, and exports.
+7. Run synthetic secret tests across the entire log pipeline.
+8. Rotate/revoke promptly if exposed.
 ~~~
 
-### Khi bắt buộc dùng masking
+### When Masking Must Be Used
 
-- Review pattern cùng threat model, test cả chữ hoa/thường và encoding.
-- Test structured fields trước khi serialize nếu logger hỗ trợ.
-- Không ghi giá trị secret vào masking diagnostics để “biết đã mask gì”.
-- Đánh giá memory/CPU overhead khi logging nhiều threads.
-- Dùng pattern đã biên dịch immutable hoặc implementation thread-safe; tránh global mutable `lastSeenToken` có thể gây rò giữa các threads.
-- Đừng khẳng định **masking 100%** vì không thể bao quát mọi secret format và mọi logger mà không giới hạn nguồn dữ liệu.
+- Review patterns against the threat model; test casing variations and encodings.
+- Test structured fields before serialization if the logger supports it.
+- Never log raw secret values inside masking diagnostics to "show what was masked."
+- Evaluate memory/CPU overhead under multi-threaded logging.
+- Use immutable precompiled patterns or thread-safe implementations; avoid global mutable `lastSeenToken` state that can leak across threads.
+- Never claim **100% masking** because you cannot cover every secret format and every logger without restricting data at the source.
 
-## 18. Logging contract cho chunk, retry và restart
+## 18. Logging Contract for Chunks, Retries, and Restarts
 
-Một job scaling cần đủ dữ liệu để debug throughput, retry và restart **mà không log tokens**.
+A scaled job needs enough observability to debug throughput, retries, and restarts **without logging tokens**.
 
-| Event | Trường nên ghi | Không nên ghi |
+| Event | Fields to Log | Fields NOT to Log |
 | --- | --- | --- |
-| Job started | job type, safe job execution ID, snapshot category | JobParameters toàn bộ, token, raw launch request |
-| Step started | step type, step execution ID, worker role | ExecutionContext toàn bộ, reader credential |
-| Chunk committed | step ID, item count, duration, retry count | Raw items, SQL bound values, auth header |
-| Retry attempt | error category, attempt index, backoff ms, dependency type | Exception message/stack chưa review, raw API response |
-| Worker redispatch | partition name an toàn, owner epoch, delivery number | Broker message body/headers chứa secret |
+| Job started | job type, safe job execution ID, snapshot category | Full JobParameters, tokens, raw launch request |
+| Step started | step type, step execution ID, worker role | Full ExecutionContext, reader credentials |
+| Chunk committed | step ID, item count, duration, retry count | Raw items, SQL bind values, auth headers |
+| Retry attempt | error category, attempt index, backoff ms, dependency type | Unreviewed exception messages/stacks, raw API responses |
+| Worker redispatch | safe partition name, owner epoch, delivery number | Broker message bodies/headers holding secrets |
 | API call | fixed operation, status code, duration | Full URL/query, Authorization, Cookie, request body |
-| Job failed | JobExecution ID, status, normalized error code | `Throwable.toString`, ExitDescription raw, secrets từ context |
-| Job restarted | same job identity, recovery outcome, checkpoint category | Serialized context, key/secret provider response |
-| Credential refreshed | audience category, success/fail, refresh latency | Old/new token, refresh token, token hash |
-| Reconciliation | expected/actual counts, mismatch count | Danh sách payload nhạy cảm vào global log |
+| Job failed | JobExecution ID, status, normalized error code | `Throwable.toString`, raw ExitDescription, context secrets |
+| Job restarted | same job identity, recovery outcome, checkpoint category | Serialized context, key/secret provider responses |
+| Credential refreshed | audience category, success/fail, refresh latency | Old/new tokens, refresh tokens, token hashes |
+| Reconciliation | expected/actual counts, mismatch count | Sensitive payload lists in global logs |
 
-### Mẫu log hữu ích
+### Useful Log Examples
 
 ~~~text
 INFO event=batch_step_finished step_type=orders-import status=COMPLETED read_count=250000 write_count=250000 rollback_count=0
@@ -825,13 +825,13 @@ WARN event=downstream_call_failure service=orders-api operation=postBatch error_
 INFO event=worker_credential_refresh audience=orders.write result=SUCCESS elapsed_ms=75
 ~~~
 
-Những dòng trên không chứa secret thật. Trong production, cần xem xét cả việc những identifier/metric nào được phép chia sẻ giữa tenants và logs aggregator.
+These lines contain zero real secrets. In production, also check which identifiers/metrics are permitted to be shared across tenants and log aggregators.
 
-## 19. Unit test: dùng token giả và capture log để kiểm chứng
+## 19. Unit Testing: Use Synthetic Tokens and Log Capture to Verify
 
-Không cần và **không được dùng token production thật** để kiểm tra logger. Thay bằng một chuỗi sentinel rõ ràng **không có quyền truy cập**, cố tình đặt nó trong exception message hoặc fixture; test phải xác nhận logger không để lộ chuỗi này.
+Never use **real production tokens** to test loggers—there is zero need. Substitute an obvious sentinel string **with no real access**, intentionally placing it inside exception messages or fixtures; tests must assert loggers never emit that string.
 
-Ví dụ JUnit 5 với Logback `ListAppender` (cần `logback-classic` trong test runtime):
+JUnit 5 example with Logback `ListAppender` (requires `logback-classic` on test classpath):
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -847,7 +847,7 @@ import org.slf4j.LoggerFactory;
 
 class SafeFailureReporterTest {
 
-    // Giá trị giả, không có hiệu lực xác thực.
+    // Synthetic value with zero authentication validity.
     private static final String SYNTHETIC_TOKEN =
             "SYNTHETIC-DO-NOT-LOG-TEST-ONLY-7fa2";
 
@@ -877,8 +877,8 @@ class SafeFailureReporterTest {
             assertTrue(messages.contains(
                     "error_category=DOWNSTREAM_IO"));
 
-            // Chặn trường hợp Throwable được gắn riêng vào event
-            // rồi bị JSON encoder hoặc appender khác ghi ra.
+            // Guard against Throwable attached separately to the event
+            // and later serialized by a JSON encoder or another appender.
             assertTrue(captured.list.stream()
                     .allMatch(e -> e.getThrowableProxy() == null));
         } finally {
@@ -889,36 +889,36 @@ class SafeFailureReporterTest {
 }
 ~~~
 
-**Ý nghĩa test:** nó chứng minh đường gọi `SafeFailureReporter.record(...)` không ghi raw exception message hoặc gắn Throwable vào **Logback event trong phạm vi unit test**. Nó **không chứng minh** tất cả logging của HTTP client, Spring Batch, broker, OpenTelemetry hay log collector đã an toàn. Những lớp đó cần test tích hợp riêng.
+**What this test proves:** it proves calling `SafeFailureReporter.record(...)` neither logs raw exception messages nor attaches Throwables to **Logback events within unit-test scope**. It **does not prove** HTTP clients, Spring Batch, brokers, OpenTelemetry, or log collectors are all safe. Those layers require dedicated integration tests.
 
-### Mở rộng fixture với nhiều kiểu bí mật
+### Expanding Fixtures Across Secret Shapes
 
-Một test suite có thể tạo các **sentinel không thật** ở các vị trí:
+A test suite can inject **synthetic non-real sentinels** into:
 
-- `Authorization: Bearer SYNTHETIC...`, refresh token field, API key header.
-- Cookie hoặc `Set-Cookie`.
-- Signed query string/URL trong exception message.
-- JSON body nested field `credentials.accessToken`.
-- JDBC URL có `password=SYNTHETIC...`.
-- Metadata `ExecutionContext` bị code thử nghiệm vô ý chứa sentinel.
-- Broker request/reply/DLQ message chứa sentinel.
-- MDC/baggage có field bị cấm.
+- `Authorization: Bearer SYNTHETIC...`, refresh token fields, API key headers.
+- `Cookie` or `Set-Cookie`.
+- Signed query strings/URLs inside exception messages.
+- Nested JSON body field `credentials.accessToken`.
+- JDBC URLs containing `password=SYNTHETIC...`.
+- Test fixtures where code mistakenly places a sentinel in `ExecutionContext`.
+- Broker request/reply/DLQ messages containing sentinels.
+- MDC/baggage containing forbidden fields.
 
-Bằng chứng cần bao gồm bản ghi **trước và sau serializer/appender/collector**, không chỉ formatted message tại Java logger, bởi vì một encoder có thể tự nối exception, arguments hoặc MDC vào JSON.
+Evidence must inspect records **both before and after serializers/appenders/collectors**, not merely formatted Java logger messages, because encoders can automatically append exceptions, arguments, or MDC to JSON.
 
-### Kiểm tra allowlist thay vì chặn một chuỗi duy nhất
+### Test Allowlists Rather Than Blocking One Single String
 
-Nếu chỉ assert thiếu đúng một sentinel, code khác vẫn có thể lộ token thật ở định dạng khác. Kết hợp kiểm thử:
+If you assert only the absence of one specific sentinel, other code can still leak real tokens in another format. Combine checks across:
 
-1. **Nguồn:** các API logging không nhận raw secret-bearing objects.
-2. **Schema:** sự kiện cho phép có field nào, field nào tuyệt đối cấm.
-3. **Dữ liệu:** sentinel không xuất hiện trên tất cả sinks.
-4. **Cấu hình:** wiretap/SQL bind logging/tracing sensitive capture bị tắt hoặc có redaction đã test.
-5. **Quyền:** người xem dashboard/log archive không đương nhiên có quyền xem credentials.
+1. **Source:** logging APIs never accept raw secret-bearing objects.
+2. **Schema:** which fields events allow and which are strictly forbidden.
+3. **Data:** sentinels appear in zero output sinks.
+4. **Configuration:** wiretap/SQL bind logging/sensitive trace capture are disabled or verified redacted.
+5. **Authorization:** viewers of dashboards/log archives do not automatically get credential access.
 
-## 20. Kiểm thử MDC không rò giữa hai tác vụ trên cùng thread
+## 20. Testing MDC Against Leaks Between Tasks on the Same Thread
 
-Spring Batch nhiều thread dễ gặp vấn đề **context cross-contamination** vì executor tái sử dụng worker thread. Unit test có thể cho hai tasks chạy tuần tự trên **một thread thực**.
+Multi-threaded Spring Batch is prone to **context cross-contamination** because executors reuse worker threads. A unit test can run two tasks sequentially on **one real thread**.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -939,8 +939,8 @@ class BatchMdcScopeTest {
                     assertEquals("101",
                         MDC.get("batch.job_execution_id")));
 
-                // Sau khi scope kết thúc, key do scope thêm
-                // không còn bị giữ trong thread của executor.
+                // After scope exit, the key added by the scope
+                // is no longer retained on the executor thread.
                 return MDC.get("batch.job_execution_id");
             });
 
@@ -959,19 +959,19 @@ class BatchMdcScopeTest {
 }
 ~~~
 
-**Giới hạn:** test này kiểm tra một key correlation an toàn. Nếu application từng đặt raw token vào MDC của worker, phải **sửa nguồn tạo key đó**; việc `BatchMdcScope` xóa job ID không tự xóa một field bí mật do component khác tạo.
+**Limitation:** this test verifies one safe correlation key. If the application ever placed a raw token into a worker's MDC, you must **fix the source creating that key**; `BatchMdcScope` removing a job ID will not remove a secret field set by another component.
 
-### Thử cả exceptional path
+### Test Exceptional Paths Too
 
-Một task cố tình ném `IllegalStateException` bên trong `withJobExecutionId(...)`. Dù task thất bại, khối `finally` vẫn phải khôi phục MDC; thread sau không được thấy ID của công việc trước. Với structured encoder, cần test JSON output có đúng allowlist fields.
+Make a task intentionally throw `IllegalStateException` inside `withJobExecutionId(...)`. Even when the task fails, the `finally` block must restore MDC; the subsequent task on that thread must not see the previous job's ID. With structured encoders, verify JSON output adheres strictly to allowlisted fields.
 
-### Remote worker không kế thừa MDC như object Java
+### Remote Workers Do Not Inherit MDC as Java Objects
 
-Một worker trên node khác không thể dùng MDC của manager để suy ra token hoặc quyền. Truyền một **safe correlation ID** trong message contract; ở worker, nhập vào MDC theo whitelist, dọn trong `finally` và không tự động copy mọi message headers vào MDC.
+A worker on another node cannot read the manager's MDC to infer tokens or permissions. Pass a **safe correlation ID** in the message contract; on the worker, populate MDC from an allowlist, clean up in `finally`, and never copy all message headers blindly into MDC.
 
-## 21. Integration test toàn pipeline: từ lỗi tới log archive
+## 21. Full-Pipeline Integration Testing: From Failure to Log Archive
 
-Unit test ở ứng dụng là lớp đầu. Để nói “không ghi token vào log” ở mức vận hành, cần kiểm tra một đường đi thực tế:
+Application unit tests are just the first layer. To claim "no tokens logged" operationally, test a realistic end-to-end path:
 
 ~~~mermaid
 flowchart LR
@@ -983,228 +983,228 @@ flowchart LR
     I --> C["Sentinel scan + schema assertion"]
 ~~~
 
-### Kịch bản end-to-end gợi ý
+### Suggested End-to-End Scenario
 
-1. Khởi tạo **token giả không thể dùng để xác thực** và test API/server giả trong môi trường cô lập.
-2. Job chạy một Step gửi request bằng HTTP client thật với header Authorization chứa sentinel.
-3. Server giả trả HTTP 503 và một response body cố tình nhắc lại sentinel.
-4. Processor/writer phát sinh exception có message chứa sentinel.
-5. Retry/backoff và listener cùng được kích hoạt; ít nhất một StepExecution FAILED rồi restart.
-6. Để middleware giả/broker test tạo một message redelivery hoặc DLQ entry có payload kiểm soát.
-7. Thu gom stdout/stderr, file appender, JSON logs, collector index, traces, diagnostic events và alert payload của **test environment**.
-8. Scan token giả và kiểm tra schema allowlist; không được thấy sentinel hoặc secret-bearing headers.
-9. Kiểm tra log vẫn có event type, status, duration, error category, retry count và safe correlation ID để debug.
-10. Lặp trên multi-threaded step, parallel steps, manager và nhiều worker JVM; không chỉ một process.
+1. Provision a **non-functional synthetic token** and a mock API/server in an isolated test environment.
+2. Run a job Step sending requests via the real HTTP client with an Authorization header carrying the sentinel.
+3. Have the mock server return HTTP 503 with a response body intentionally echoing the sentinel.
+4. Have the processor/writer throw an exception whose message includes the sentinel.
+5. Trigger retry/backoff and listeners; let at least one StepExecution reach FAILED and then restart.
+6. Let test middleware/broker generate a redelivered message or DLQ entry with controlled payload.
+7. Collect stdout/stderr, file appenders, JSON logs, collector indices, traces, diagnostic events, and alert payloads in the **test environment**.
+8. Scan for the synthetic token and validate allowlisted schemas; zero sentinels or secret-bearing headers may appear.
+9. Verify logs still retain event type, status, duration, error category, retry count, and safe correlation ID for debugging.
+10. Repeat across multi-threaded steps, parallel steps, manager, and multiple worker JVMs—not just a single process.
 
-### Test ở điểm nào để tránh false confidence?
+### Where to Inspect to Avoid False Confidence
 
-- **Trước appender:** kiểm tra event fields/Throwable/MDC.
-- **Sau encoder:** kiểm tra JSON/text thực đã ghi.
-- **Sau shipper:** một số collector tự thêm metadata, request body hoặc stack trace.
-- **Trên APM:** trace attributes/events/baggage có thể được capture độc lập với logging.
-- **Trên DLQ:** message payload đã được retain dù không xuất hiện trong stdout.
-- **Trong JobRepository:** query metadata fixtures test để phát hiện secret trong params/context; nhớ chỉ dùng test data và quyền đọc phù hợp.
+- **Before appender:** check event fields/Throwable/MDC.
+- **After encoder:** check actual serialized JSON/text emitted.
+- **After shipper:** some collectors inject metadata, request bodies, or stack traces.
+- **In APM:** trace attributes/events/baggage may be captured independently of logging.
+- **In DLQ:** message payloads stay retained even if absent from stdout.
+- **In JobRepository:** query test metadata fixtures to spot secrets in params/context; use strictly test data and appropriate read privileges.
 
-**Không đưa token thật vào CI/CD** để test. Nếu secret thật vô tình xuất hiện trong logs của CI, xử lý như incident chứ không chỉ xóa artifact.
+**Never inject real tokens into CI/CD** for testing. If a real secret ever leaks into CI logs, treat it as a security incident rather than just deleting the build artifact.
 
-## 22. Token rotation, retry và restart: worker phải lấy credential mới an toàn
+## 22. Token Rotation, Retry, and Restart: Workers Must Acquire Fresh Credentials Safely
 
-Spring Batch có thể chạy hàng giờ; access token có thể hết hạn giữa Step. Thiết kế credential lifecycle phải **khác** business checkpoint:
+Spring Batch jobs can run for hours; access tokens can expire mid-Step. Credential lifecycles must stay **separate** from business checkpoints:
 
 ~~~text
-T0  Worker chạy partition P, đọc snapshot V.
-T1  Worker lấy token từ identity provider.
-T2  Worker gọi API, ghi batch output.
-T3  Token hết hạn hoặc bị thu hồi.
-T4  Provider refresh/issue token mới theo scope.
-T5  Worker tiếp tục partition từ checkpoint hợp lệ.
+T0  Worker runs partition P, reading snapshot V.
+T1  Worker obtains token from identity provider.
+T2  Worker calls API, writes batch output.
+T3  Token expires or is revoked.
+T4  Provider refreshes/issues a fresh scoped token.
+T5  Worker resumes partition from a valid checkpoint.
 ~~~
 
-Không lưu token T1 vào `StepExecutionContext` để restart từ T5. **Checkpoint lưu vị trí dữ liệu**, còn provider cấp credential theo identity hiện thời.
+Never store token T1 in `StepExecutionContext` to resume at T5. **Checkpoints store data position**, while the provider issues credentials for the current identity.
 
-### Phân biệt lỗi xác thực và lỗi nghiệp vụ
+### Distinguish Auth Failures from Business Failures
 
-- **401:** token có thể hết hạn hoặc thiếu quyền. Có thể thử một lần refresh có kiểm soát nếu contract cho phép; 401 lặp lại phải fail/alert, không retry vô hạn.
-- **403:** thường là vấn đề quyền/scope, cần fail rõ và kiểm tra IAM; không tự nâng quyền worker.
-- **429/503:** downstream rate limit/overload, dùng backoff, quota và bounded concurrency, nhưng không log response body/header nhạy cảm.
-- **Timeout sau POST:** không biết server có commit hay chưa; retry phải có idempotency key/ledger và validation.
-- **Token provider unreachable:** fail/stop có policy và không fallback sang hardcoded credential hoặc token từ log/metadata.
+- **401:** token may be expired or lack permissions. Attempt a single controlled refresh if the contract permits; repeated 401s must fail/alert rather than retrying infinitely.
+- **403:** usually a permission/scope problem—fail clearly and inspect IAM; never self-elevate worker privileges.
+- **429/503:** downstream rate limiting/overload—use backoff, quotas, and bounded concurrency without logging sensitive response bodies/headers.
+- **Timeout after POST:** uncertain whether the server committed; retries require idempotency keys/ledgers and validation.
+- **Token provider unreachable:** fail/stop per policy; never fall back to hardcoded credentials or tokens scraped from logs/metadata.
 
-### Credential cache trong nhiều thread
+### Multi-Threaded Credential Caching
 
-Nếu 32 worker threads cùng phát hiện token hết hạn, provider có thể bị “refresh storm”. Thiết kế cache/refresh an toàn theo workload/audience, có giới hạn concurrency, nhưng không ghi token vào diagnostics để kiểm tra đồng bộ. Đo **refresh count, refresh latency, result code**, không đo hoặc log raw token.
+If 32 worker threads detect token expiry simultaneously, they can trigger a "refresh storm" against the provider. Design thread-safe caching/refresh keyed by workload/audience with concurrency limits, without logging tokens to debug synchronization. Measure **refresh count, refresh latency, and result codes**, never raw tokens.
 
-### Restart trên node khác
+### Restarting on Another Node
 
-Khi một partition được giao lại worker mới, worker phải có quyền lấy credential theo **vai trò và scope của mình**. Không dựa vào token cũ được mã hóa trong checkpoint. Nếu worker cũ còn hoạt động, ngoài bảo mật còn cần ownership/fencing để tránh double writes.
+When a partition is reassigned to a new worker, that worker must obtain credentials using **its own role and scope**. Never rely on stale tokens serialized inside checkpoints. If the old worker might still be alive, also enforce ownership/fencing to prevent double writes.
 
-## 23. Vận hành trên Kubernetes, cloud và hệ thống thu thập log
+## 23. Operating on Kubernetes, Cloud, and Log Collectors
 
-Trong Kubernetes, một container ghi log ra stdout có thể bị collect bởi node agent và lưu ở hệ thống ngoài cluster. Việc đưa token vào stdout có thể tạo bản sao ngoài phạm vi kiểm soát của application.
+In Kubernetes, container stdout logs can be harvested by node agents and stored outside the cluster. Writing a token to stdout creates copies beyond the application's control.
 
-### Cần xem xét
+### Areas to Review
 
-- **Secrets as environment variables:** có thể lộ qua diagnostics/process dumps/config inspection nếu quyền không phù hợp. Không in toàn bộ environment lúc startup.
-- **Mounted secret volumes:** hạn chế quyền file, không in file contents; hỗ trợ rotation khi nền tảng/app cho phép.
-- **ServiceAccount/workload identity:** gán quyền tối thiểu, không dùng quyền manager cho mọi worker.
-- **HTTP ingress/service mesh/proxy logs:** tắt logging raw Authorization/Cookie, signed query; quản lý trace sampling và redaction.
-- **kubectl logs / central dashboards:** phân quyền theo project/team/environment, không cho người dùng không liên quan xem toàn bộ logs của service có đặc quyền.
-- **Core dumps/heap dumps:** có thể chứa token trong RAM dù application không log; bảo vệ, mã hóa, hạn chế export và retention.
-- **Kubernetes Events và command args:** không đưa token vào command-line launch options.
-- **JobRepository backups và broker retention:** metadata/message không được chứa secret từ đầu; encryption at rest không thay nguyên tắc này.
-- **Log archive và export:** tránh sao chép logs ra ticket/email/chat/public artifact không có kiểm soát.
+- **Secrets as environment variables:** can leak via diagnostics/process dumps/config inspection if permissions are loose. Never print the full environment at startup.
+- **Mounted secret volumes:** restrict file permissions, never print file contents; support rotation where platform/app permit.
+- **ServiceAccount/workload identity:** assign least privilege; never share manager permissions across all workers.
+- **HTTP ingress/service mesh/proxy logs:** disable logging raw Authorization/Cookie headers or signed queries; manage trace sampling and redaction.
+- **`kubectl logs` / central dashboards:** enforce RBAC per project/team/environment; never let unrelated users read logs of privileged services.
+- **Core dumps/heap dumps:** can hold tokens in RAM even when apps never log them; encrypt, restrict exports, and enforce short retention.
+- **Kubernetes Events and command args:** never pass tokens in command-line launch options.
+- **JobRepository backups and broker retention:** keep secrets out of metadata/messages from the start; encryption at rest does not override this principle.
+- **Log archives and exports:** avoid copying logs into tickets, emails, chats, or public artifacts without controls.
 
-### Mẫu phân quyền theo vai trò
+### Role-Based Permission Pattern
 
-| Thành phần | Quyền tối thiểu |
+| Component | Least Privilege |
 | --- | --- |
-| Scheduler | Quyền gọi JobLauncher có kiểm soát; không cần token downstream |
-| Manager | Phân phối partition/chunk, ghi metadata; không phát token API |
-| Worker reader | Chỉ đọc snapshot/source trong phạm vi được giao |
-| Worker writer | Chỉ ghi target/table/topic cần thiết |
-| Secret provider client | Xin token cho đúng audience/scope; không truy cập mọi secret |
-| Observability operator | Đọc số liệu/traces an toàn; không có quyền Secret Manager mặc định |
-| Security incident responder | Quyền điều tra hạn chế theo quy trình và audit |
-| Backup/retention service | Lưu/encrypt/expire dữ liệu theo policy, không tự xuất secrets |
+| Scheduler | Controlled permission to invoke JobLauncher; needs no downstream tokens |
+| Manager | Dispatches partitions/chunks, writes metadata; does not distribute API tokens |
+| Worker reader | Reads only assigned snapshot/source scope |
+| Worker writer | Writes only required target/table/topic |
+| Secret provider client | Requests tokens for exact audience/scope; cannot read all secrets |
+| Observability operator | Reads safe metrics/traces; holds no default Secret Manager read access |
+| Security incident responder | Scoped investigation permissions under formal workflow and audit |
+| Backup/retention service | Stores/encrypts/expires data per policy; never exports secrets arbitrarily |
 
-Không nhầm “log đã được mã hóa khi lưu” với “có thể ghi token vào log”: người có quyền đọc index/decrypt vẫn nhận được token plaintext.
+Never confuse "logs are encrypted at rest" with "it's fine to log tokens": anyone authorized to query the index or decrypt logs still receives plaintext tokens.
 
-## 24. Bảng đánh giá rủi ro và ưu tiên xử lý
+## 24. Risk Assessment and Remediation Priority Table
 
-| Rủi ro | Khả năng ảnh hưởng | Dấu hiệu | Ưu tiên |
+| Risk | Potential Impact | Indicator | Priority |
 | --- | --- | --- | --- |
-| Log trực tiếp `Authorization` header | Token có thể bị sử dụng ngay | Token xuất hiện trong stdout/index | **Chặn ngay, revoke/rotate** |
-| Token trong `JobParameters` | Tồn tại trong metadata/backups | Param string có key bí mật | **Sửa nguồn + xử lý dữ liệu cũ** |
-| Signed URL trong context | Quyền truy cập object bị lộ qua snapshot | URL query signature trong metadata/logs | **Loại khỏi state** |
-| HTTP wiretap ở DEBUG | Lộ nhiều requests đồng loạt | Raw header/body logs | **Tắt/cấu hình logging** |
-| MDC token trên pooled thread | Rò giữa jobs hoặc tenants | MDC key xuất hiện trong event khác | **Sửa nguồn và cleanup** |
-| Broker DLQ chứa token | Lưu dài hạn, nhiều người có quyền inspect | Message raw payload/headers | **Đổi contract + bảo vệ DLQ** |
-| Tracing capture Authorization | Secret ở APM spans/baggage | Header attribute trên trace | **Tắt capture + xóa/quản trị retention** |
-| JDBC URL có password | Connection secret bị log tự động | Driver/config exception với URL | **Đổi cách inject credential** |
-| Log archive đọc quá rộng | Tăng phạm vi lộ | ACL rộng, export tùy ý | **Siết quyền, audit access** |
-| Masking regex không bao phủ | Lộ dạng encode/field mới | Synthetic leak test fail | **Allowlist tại nguồn + tests** |
+| Direct `Authorization` header logging | Token exploitable immediately | Token appears in stdout/index | **Block immediately, revoke/rotate** |
+| Token in `JobParameters` | Persists in metadata/backups | Param string has secret key | **Fix source + purge legacy data** |
+| Signed URL in context | Object access exposed via snapshots | Query signature in metadata/logs | **Remove from state** |
+| HTTP wiretap at DEBUG | Mass exposure across requests | Raw header/body logs | **Disable/reconfigure logging** |
+| MDC token on pooled thread | Cross-job or cross-tenant leaks | MDC key bleeds into other events | **Fix source and enforce cleanup** |
+| Broker DLQ holding tokens | Long retention, broad inspection access | Raw payload/headers in messages | **Fix contract + secure DLQ** |
+| Tracing captures Authorization | Secrets in APM spans/baggage | Header attribute on traces | **Disable capture + purge/manage retention** |
+| JDBC URL contains password | Connection secrets auto-logged | Driver/config exception with URL | **Change credential injection** |
+| Overly broad log archive access | Widens exposure blast radius | Broad ACLs, unrestricted exports | **Tighten ACLs, audit accesses** |
+| Masking regex misses formats | New encodings/fields leak | Synthetic leak tests fail | **Enforce allowlist at source + tests** |
 
-Bảng là **định hướng threat modeling**, không thay việc đánh giá dữ liệu, mức độ ảnh hưởng và chính sách tổ chức.
+This table guides **threat modeling** and does not replace formal data classification, impact analysis, and organizational policy.
 
-## 25. Ma trận kiểm thử bảo mật cho multi-threaded, partitioned và distributed jobs
+## 25. Security Test Matrix for Multi-Threaded, Partitioned, and Distributed Jobs
 
-| Kịch bản | Kích hoạt | Oracle / kỳ vọng |
+| Scenario | Trigger | Oracle / Expectation |
 | --- | --- | --- |
-| Reader nhận token từ provider | Dùng token giả trong test runtime | Token không có trong params/context/logs |
-| Processor xử lý JSON có `access_token` | Dùng payload giả | Không dump payload vào log/trace |
-| Writer gọi API trả 503 | Body/exception chứa sentinel | Logger chỉ có status/category |
-| JDBC connection fail | Connection config giả có secret sentinel | Driver exception không xuất ở application log |
-| StepExecution FAILED | ExitDescription chứa test sentinel | Safe listener không in raw description |
-| Multi-threaded chunks | Nhiều threads cùng lỗi | Không log token, không gắn sai context |
-| Parallel steps | Hai flows gọi hai APIs khác nhau | Không trộn audience/token hoặc MDC |
-| Local partitioning | Partition input keys khác nhau | Không copy secret vào `StepExecutionContext` |
-| Remote partitioning | Manager dispatch 100 partitions | Request schema không có credentials |
-| Remote chunking | Message redelivery sau commit | Không in raw message headers/body |
-| Broker DLQ | Poison chunk giả | DLQ không có token; access control đúng |
-| HTTP wiretap enabled trong fixture | Cố ý bật trên test riêng | Sentinel scan phải phát hiện, CI fail |
-| Tracing/APM capture | Synthetic header/URL | Span attributes không chứa sentinel |
-| Token expiry | Server trả 401 | Provider refresh an toàn, không log token cũ/mới |
-| Worker crash/restart | Replay từ JobRepository | Token được lấy lại qua provider, không persist |
-| Rolling deploy | Old/new worker logging configs | Cả hai version giữ allowlist contract |
-| Core/heap dump workflow | Simulate diagnostic collection | Chỉ người được phép đọc, retention được kiểm soát |
-| Log collector export | Gửi synthetic event | Index/archive/alert không chứa token |
-| Logback MDC encoder | Thêm field bị cấm trong test | Schema/review ngăn field và pipeline báo lỗi |
-| Business reconciliation | Retry sau mất reply | Output đúng, logs không chứa secrets |
+| Reader fetches token from provider | Synthetic token in test runtime | Token absent from params/context/logs |
+| Processor handles JSON with `access_token` | Synthetic payload | Payload never dumped to logs/traces |
+| Writer gets HTTP 503 | Body/exception carries sentinel | Logger records only status/category |
+| JDBC connection failure | Mock config with secret sentinel | Driver exception kept out of app logs |
+| StepExecution FAILED | ExitDescription carries test sentinel | Safe listener omits raw description |
+| Multi-threaded chunks | Multiple threads fail concurrently | Zero token logs, zero context cross-leak |
+| Parallel steps | Two flows call two distinct APIs | No audience/token or MDC mix-ups |
+| Local partitioning | Distinct partition input keys | No secrets copied into `StepExecutionContext` |
+| Remote partitioning | Manager dispatches 100 partitions | Request schema holds zero credentials |
+| Remote chunking | Message redelivery after commit | Raw headers/bodies never printed |
+| Broker DLQ | Synthetic poison chunk | DLQ contains no tokens; ACLs enforced |
+| HTTP wiretap enabled in fixture | Deliberately turned on in negative test | Sentinel scan catches it and fails CI |
+| Tracing/APM capture | Synthetic header/URL | Span attributes contain zero sentinels |
+| Token expiry | Server returns 401 | Provider refreshes cleanly without logging old/new tokens |
+| Worker crash/restart | Replay from JobRepository | Fresh token fetched from provider, never persisted |
+| Rolling deploy | Old/new worker logging configs | Both versions preserve allowlist contract |
+| Core/heap dump workflow | Simulate diagnostic capture | Readable only by authorized roles, retention enforced |
+| Log collector export | Emit synthetic event | Indices/archives/alerts contain zero tokens |
+| Logback MDC encoder | Inject forbidden field in test | Schema/review rejects field and pipeline alerts |
+| Business reconciliation | Retry after lost reply | Output accurate, logs contain zero secrets |
 
-### Test đồng thời không chỉ là tìm chuỗi
+### Concurrency Testing Goes Beyond String Search
 
-Ở nhiều worker, cần kiểm tra cả **đúng quyền và đúng audience**: worker A không dùng token của B; retry không làm token của tenant khác được gắn vào request; worker cũ bị thu hồi quyền không tiếp tục ghi sai khi failover. Không ghi token thật để phân biệt — dùng synthetic provider ghi **logical token IDs giả** trong test harness riêng.
+Across multiple workers, also verify **exact permissions and audience scoping**: worker A cannot use B's token; retries never attach another tenant's token; an evicted old worker loses permissions and cannot continue writing during failover. Never log real tokens to tell them apart—use a synthetic provider logging **fake logical token IDs** in an isolated test harness.
 
-## 26. Quy trình xử lý khi token đã xuất hiện trong log
+## 26. Response Playbook When a Token Appears in Logs
 
-Nếu phát hiện token thật trong log, coi đó là **sự cố lộ bí mật**, không chỉ “lỗi format log”.
+If a real token is found in logs, treat it as a **secret exposure incident**, not just a "log formatting bug."
 
-### Thứ tự xử lý đề xuất
+### Recommended Response Order
 
-1. **Ngăn ghi thêm:** tắt logger/wiretap gây lộ hoặc cô lập đường log; triển khai bản sửa theo quy trình khẩn.
-2. **Giới hạn phạm vi truy cập:** tạm khóa quyền đọc/export không cần thiết đối với index, bucket, alerts, dashboards và các bản sao đã biết.
-3. **Thu hồi/rotate secret:** revoke token, rotate refresh token/API key/client secret phù hợp với identity provider. Kiểm tra downstream đã chấp nhận token mới.
-4. **Xác minh các workers:** credential cache được refresh, job không thất bại vì token cũ, không hardcode bản dự phòng.
-5. **Xác định phạm vi lộ:** thời gian token xuất hiện, hệ thống log/trace/backup/DLQ chứa bản sao, ai có quyền truy cập hoặc đã export.
-6. **Audit việc sử dụng token:** tra logs của identity provider/downstream theo **ID giao dịch an toàn**, phân biệt hoạt động hợp lệ với bất thường.
-7. **Bảo quản bằng chứng theo chính sách:** không xóa tất cả dữ liệu ngay làm mất khả năng điều tra hoặc vi phạm retention/legal hold.
-8. **Xử lý dữ liệu tồn dư:** phối hợp owners của collector, archive, alerts, tracing, tickets và backups để purge/redact/expire theo policy; hiểu rằng token cũ có thể đã được sao chép.
-9. **Thông báo/escalate:** tuân theo quy trình security incident, privacy/compliance và SLA của tổ chức khi cần.
-10. **Kiểm chứng hậu xử lý:** synthetic sentinel end-to-end test, review ACL, token scopes/TTL và dashboard schema.
-11. **Bổ sung regression tests và guardrails CI:** prevent logging raw objects/headers/params, kiểm tra thay đổi config, giám sát việc bật TRACE.
-12. **Ghi root cause và hành động phòng ngừa:** không chỉ “đã đổi token” mà không sửa nguồn gây log leak.
+1. **Stop further writes:** disable the leaking logger/wiretap or isolate the log path; deploy a fix via emergency workflow.
+2. **Restrict access scope:** temporarily lock down unnecessary read/export access on indices, buckets, alerts, dashboards, and known copies.
+3. **Revoke/rotate secrets:** revoke the token and rotate refresh tokens/API keys/client secrets with the identity provider. Confirm downstream accepts new credentials.
+4. **Verify all workers:** ensure credential caches refresh, jobs do not fail on the revoked token, and no hardcoded fallbacks exist.
+5. **Scope the exposure:** determine when the token appeared, which logs/traces/backups/DLQs hold copies, and who accessed or exported them.
+6. **Audit token usage:** query identity provider/downstream logs by **safe transaction IDs** to separate legitimate calls from anomalies.
+7. **Preserve evidence per policy:** do not wipe everything blindly in a way that destroys forensic evidence or violates retention/legal holds.
+8. **Remediate residual copies:** coordinate with owners of collectors, archives, alerts, tracing, tickets, and backups to purge/redact/expire per policy; assume the old token may have been copied.
+9. **Notify/escalate:** follow security incident, privacy/compliance, and SLA notification procedures as required.
+10. **Verify post-remediation:** run synthetic sentinel end-to-end tests, review ACLs, token scopes/TTLs, and dashboard schemas.
+11. **Add regression tests and CI guardrails:** block raw object/header/param logging, check config diffs, and monitor TRACE activations.
+12. **Document root cause and preventive actions:** never stop at "rotated token" without fixing the logging leak source.
 
-### Đừng làm những việc sau
+### What NOT to Do
 
-- Chỉ thay `accessToken` trong app nhưng giữ refresh token đã lộ còn hiệu lực.
-- Chỉ xóa một dòng trên dashboard trong khi bản gốc vẫn ở collector/archive.
-- Gửi chính token vừa bị lộ vào ticket/email/chat để báo sự cố.
-- Dán nguyên stack trace/JDBC URL/signed URL vào báo cáo công khai.
-- Xóa metadata `BATCH_*`/JobRepository để xóa token cũ mà không hiểu restart/data integrity.
-- Khởi chạy JobInstance mới bằng identifying `run.id` khác để né state cũ, tạo duplicate side effects.
-- Cố chứng minh “không có ai xem log” khi không có audit evidence.
+- Rotate `accessToken` in the app while leaving a leaked refresh token active.
+- Delete one line in the dashboard UI while raw copies remain in collectors/archives.
+- Paste the leaked token itself into tickets, emails, or chats to report the incident.
+- Paste raw stack traces, JDBC URLs, or signed URLs into public incident reports.
+- Delete `BATCH_*`/JobRepository metadata to scrub old tokens without understanding restart/data integrity impacts.
+- Launch a new JobInstance with a different identifying `run.id` to sidestep old state, causing duplicate side effects.
+- Claim "nobody viewed the logs" without audit evidence.
 
-**Nếu token đã bị vô hiệu hóa**, nguy cơ sử dụng sau đó giảm, nhưng vẫn cần đánh giá mức độ lộ trước thời điểm thu hồi và các hệ thống giữ bản sao.
+**Once a token is invalidated**, future abuse risk drops, yet you must still assess exposure prior to revocation and locate systems retaining copies.
 
-## 27. Bài tập tình huống: access token bị log ở 12 remote workers
+## 27. Case Study: Access Token Logged Across 12 Remote Workers
 
-Một công ty chạy Spring Batch phân tán nhập **5 triệu orders** mỗi đêm:
+A company runs distributed Spring Batch importing **5 million orders** nightly:
 
 ~~~text
 Manager JVM: 1
 Remote worker JVMs: 12
 Worker threads per JVM: 4
-Input: immutable snapshot, checkpoint ở JobRepository
-Target: orders-api, OAuth2 token TTL=15 phút
+Input: immutable snapshot, checkpoints in JobRepository
+Target: orders-api, OAuth2 token TTL=15 minutes
 Observability: Logback -> stdout -> Fluent Bit -> centralized logs
-Broker: có retry, reply queue và DLQ
+Broker: retries, reply queue, and DLQ enabled
 ~~~
 
-Một đợt deploy có ba thay đổi:
+A deployment introduced three changes:
 
-1. Developer đưa `accessToken` vào `JobParameters` để worker “lấy lại sau restart”.
-2. Worker bật HTTP debug và gọi `log.debug("request={}", request)`.
-3. Khi API trả 503, listener dùng `log.error("step failed", exception)`; exception có URL ký và response body nhạy cảm.
+1. A developer placed `accessToken` into `JobParameters` so workers could "retrieve it after restart."
+2. Workers enabled HTTP debug and called `log.debug("request={}", request)`.
+3. When the API returned 503, a listener called `log.error("step failed", exception)`; the exception contained a signed URL and sensitive response body.
 
-Sau 20 phút, đội vận hành phát hiện chuỗi giống token trong log search; một số messages đã tới DLQ, còn 12 workers vẫn chạy.
+After 20 minutes, ops spotted token-like strings in log search; several messages had already landed in the DLQ while all 12 workers kept running.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Ngoài application stdout, token có thể nằm trong những hệ thống nào?
-2. Đổi `addString("accessToken", token, false)` có khiến JobParameters an toàn không?
-3. Tại sao mã hóa database at rest chưa giải quyết rủi ro token trong ExecutionContext?
-4. Worker restart trên JVM khác nên lấy credential theo cơ chế nào?
-5. Vì sao log request object và raw exception đều nguy hiểm?
-6. Tắt DEBUG của Logback có bảo đảm token không còn trong APM và DLQ không?
-7. Dùng chung field `currentToken` trong một singleton cho nhiều threads/tenants có rủi ro gì?
-8. Ngoài sửa log statement, bước khẩn cấp cần làm khi token đã lộ là gì?
-9. Sau khi rotate access token, tại sao vẫn phải xem xét refresh token, archive và quyền xem logs?
-10. Đề xuất một safe log event đủ để phân tích HTTP 503 mà không ghi secret.
-11. Kể tên ba security tests dùng synthetic sentinel trước rollout.
-12. Vì sao đổi identifying `run.id` để “restart” có thể tạo duplicate effects?
-13. Có nên ghi prefix/suffix hoặc hash token để correlation không?
-14. Nếu chunk đã commit nhưng mất broker reply, cần chứng minh gì trước khi replay?
-15. Khi nào có thể coi việc sửa đã đạt kết quả?
+1. Beyond application stdout, in which systems might the token now reside?
+2. Does switching to `addString("accessToken", token, false)` make JobParameters safe?
+3. Why doesn't database encryption at rest solve the risk of tokens in ExecutionContext?
+4. How should a worker restarting on another JVM acquire credentials?
+5. Why are logging the request object and logging the raw exception both dangerous?
+6. Does turning off Logback DEBUG guarantee tokens are absent from APM and DLQs?
+7. What are the risks of sharing a `currentToken` field in a singleton across multiple threads/tenants?
+8. Beyond fixing the log statements, what urgent steps are needed once a token leaks?
+9. After rotating the access token, why must you still inspect refresh tokens, archives, and log access permissions?
+10. Propose a safe log event sufficient to analyze HTTP 503 without logging secrets.
+11. Name three security tests using synthetic sentinels to run before rollout.
+12. Why can changing an identifying `run.id` to "restart" produce duplicate side effects?
+13. Should you log a token's prefix/suffix or hash for correlation?
+14. If a chunk committed before the broker reply was lost, what must be proven before replaying?
+15. When can remediation be considered complete?
 
-### Gợi ý đáp án
+### Answer Hints
 
-- **(1)** JobRepository parameters/context, broker DLQ/payload/headers, log agent, collector/index/backup, tracing/APM, alerts, tickets và diagnostics.
-- **(2)** Không; non-identifying parameter vẫn có thể được persist/log.
-- **(3)** Người có quyền đọc dữ liệu/metadata và debug tools vẫn có thể thấy giá trị; encrypted-at-rest không thay secret manager.
-- **(4)** Workload identity và secret provider có least-privilege scope, refresh/rotation đúng lifecycle.
-- **(5)** `toString`/exception message/stack trace có thể chứa header, query, cookies, signed URL, raw body.
-- **(6)** Không. Broker payload, traces và các appenders khác phải được kiểm tra độc lập.
-- **(7)** Cross-tenant/scope token mix, data race, dùng token sai hoặc hết hạn cho request khác.
-- **(8)** Ngăn phát tán thêm, giới hạn log access và revoke/rotate bí mật theo incident procedure.
-- **(9)** Các credentials khác có thể cùng bị lộ; bản sao logs vẫn tồn tại và đã có thể được export.
+- **(1)** JobRepository parameters/context, broker DLQ/payloads/headers, log agents, collectors/indices/backups, tracing/APM, alerts, tickets, and diagnostics.
+- **(2)** No; non-identifying parameters can still be persisted and logged.
+- **(3)** Users/tools authorized to read metadata and debug tools still see plaintext values; encryption at rest does not replace a secret manager.
+- **(4)** Workload identity and a secret provider with least-privilege scope and lifecycle-aware refresh/rotation.
+- **(5)** `toString`/exception messages/stack traces can expose headers, queries, cookies, signed URLs, and raw bodies.
+- **(6)** No. Broker payloads, traces, and other appenders must be checked independently.
+- **(7)** Cross-tenant/scope token mix-ups, data races, and using wrong or expired tokens for unrelated requests.
+- **(8)** Stop further spread, restrict log access, and revoke/rotate secrets per incident procedures.
+- **(9)** Other credentials may have leaked alongside it; log copies persist and may already have been exported.
 - **(10)** `event=downstream_call_failure service=orders-api operation=postBatch status=503 error_category=HTTP_503 attempt=2`.
-- **(11)** Logback ListAppender test với exception chứa sentinel; MDC cleanup test trên một pooled thread; end-to-end scan collector/traces/DLQ.
-- **(12)** JobInstance mới có thể chạy lại snapshot, thay vì resume checkpoint và idempotency chưa chắc đủ.
-- **(13)** Không tự tiện; nó có thể rò cấu trúc/cho correlation nhạy cảm. Dùng ID độc lập với token.
-- **(14)** Business key và idempotency ledger/operation identity, ownership, checkpoint và reconciliation.
-- **(15)** Synthetic token không xuất hiện ở các sinks kiểm thử, secret thật đã thu hồi, phạm vi incident xử lý và regression tests hoạt động.
+- **(11)** Logback ListAppender test with sentinel-bearing exception; MDC cleanup test on a pooled thread; end-to-end scan across collector/traces/DLQ.
+- **(12)** A new JobInstance can reprocess the whole snapshot rather than resuming from checkpoint, and idempotency may not cover everything.
+- **(13)** Never arbitrarily; it can leak structure or become sensitive correlation data. Use an ID independent of the token.
+- **(14)** Business keys and idempotency ledger/operation identity, ownership, checkpoints, and reconciliation.
+- **(15)** Synthetic tokens appear in zero test sinks, real secrets are revoked, incident exposure is scoped/handled, and regression tests pass.
 
-### Kiến trúc đề xuất sau khi sửa
+### Recommended Post-Fix Architecture
 
 ~~~mermaid
 flowchart TD
@@ -1220,44 +1220,44 @@ flowchart TD
     A --> V
 ~~~
 
-Checkpoint tiếp tục lưu đúng snapshot/partition state; credential bị thu hồi được lấy lại từ provider, không đọc từ metadata cũ. Business effects vẫn cần idempotency khi retry và broker redelivery.
+Checkpoints continue storing exact snapshot/partition state; revoked credentials are re-acquired from the provider, never read from old metadata. Business effects still require idempotency across retries and broker redeliveries.
 
-## 28. Checklist trước production và code review
+## 28. Pre-Production and Code Review Checklist
 
-- [ ] Không log access/refresh token, API key, client secret, password, cookie, private key hoặc signed URL.
-- [ ] Không chứa secret trong `JobParameters`, `JobExecutionContext`, `StepExecutionContext` hay partition manifest.
-- [ ] Không truyền credentials trong manager-to-worker message khi worker có thể lấy qua identity riêng.
-- [ ] Workload identity và secret provider giới hạn scope/audience/source/target theo least privilege.
-- [ ] Có TTL, rotation/refresh và policy fail rõ khi auth lỗi kéo dài.
-- [ ] Không log raw HTTP request/response, URL query, headers, body hoặc `Throwable` chưa được kiểm soát.
-- [ ] Chỉ ghi event fields đã allowlist, cả **tên field lẫn nguồn giá trị** được review.
-- [ ] Correlation ID độc lập với token, không sử dụng token hash/prefix/suffix như ID.
-- [ ] MDC/baggage không chứa secrets; cleanup/restoration ở `finally` khi thread pool tái sử dụng thread.
-- [ ] Batch listeners chỉ log safe step name/status/counters, không dump metadata/context/exit description.
-- [ ] Đã kiểm tra HTTP wiretap, JDBC bind parameter logging, tracing/APM capture và JSON encoder behavior.
-- [ ] Masking/redaction chỉ là defense in depth, có test đa định dạng và trước/sau serializer.
-- [ ] Broker DLQ/retained message payload không chứa credential, có quyền và retention phù hợp.
-- [ ] Traces/metrics không chứa Authorization/Cookie, signed URLs hoặc PII trong labels/baggage.
-- [ ] DB connection URL, command-line args, startup logs và diagnostic endpoints không lộ secrets.
-- [ ] Production không dùng real token trong tests hoặc CI artifacts.
-- [ ] JUnit test kiểm tra formatted messages **và** Throwable proxies/MDC fields khi phù hợp.
-- [ ] Integration test kiểm tra stdout, log file, collector, APM, alert và DLQ bằng token giả.
-- [ ] Có test nhiều worker threads/JVM, retry, restart, rolling deploy và token rotation.
-- [ ] Metadata chỉ chứa immutable input reference/checkpoint để restart, không giữ token.
-- [ ] Business writer idempotent và có reconciliation cho commit–reply uncertainty.
-- [ ] Central logs/backup/traces có RBAC, audit truy cập, retention/encryption đúng chính sách.
-- [ ] Có alert kiểm tra forbidden fields mà không gửi raw secret vào alert.
-- [ ] Có incident runbook revoke/rotate, xác định phạm vi lộ, archive cleanup và bảo quản bằng chứng.
-- [ ] Cấu hình logging/tracing được review mỗi khi đổi release, tăng DEBUG hoặc thêm integration.
-- [ ] Logs an toàn vẫn đủ chẩn đoán throughput, retry storm, failed partitions và recovery.
-- [ ] Không tăng concurrency trước khi xác minh authentication, tenant isolation và logging contract an toàn.
+- [ ] Never log access/refresh tokens, API keys, client secrets, passwords, cookies, private keys, or signed URLs.
+- [ ] Zero secrets in `JobParameters`, `JobExecutionContext`, `StepExecutionContext`, or partition manifests.
+- [ ] Never pass credentials inside manager-to-worker messages when workers can fetch them via their own identity.
+- [ ] Workload identities and secret providers restrict scope/audience/source/target per least privilege.
+- [ ] TTL, rotation/refresh, and explicit failure policies exist for prolonged auth errors.
+- [ ] Never log raw HTTP requests/responses, URL queries, headers, bodies, or uncontrolled `Throwable`s.
+- [ ] Log only allowlisted event fields, with both **field names and value sources** reviewed.
+- [ ] Correlation IDs are independent of tokens—never use token hashes, prefixes, or suffixes as IDs.
+- [ ] MDC/baggage contain zero secrets; cleaned up/restored in `finally` when thread pools reuse threads.
+- [ ] Batch listeners log only safe step names/statuses/counters, never dumping metadata/context/exit descriptions.
+- [ ] Audited HTTP wiretap, JDBC bind parameter logging, tracing/APM capture, and JSON encoder behavior.
+- [ ] Masking/redaction acts strictly as defense in depth, tested across multiple formats before/after serialization.
+- [ ] Broker DLQ/retained message payloads carry zero credentials, with appropriate permissions and retention.
+- [ ] Traces/metrics carry no Authorization/Cookie headers, signed URLs, or PII in labels/baggage.
+- [ ] DB connection URLs, command-line args, startup logs, and diagnostic endpoints expose zero secrets.
+- [ ] Production never uses real tokens in tests or CI artifacts.
+- [ ] JUnit tests inspect formatted messages **and** Throwable proxies/MDC fields where applicable.
+- [ ] Integration tests verify stdout, log files, collectors, APM, alerts, and DLQs using synthetic tokens.
+- [ ] Tested across multiple worker threads/JVMs, retries, restarts, rolling deploys, and token rotations.
+- [ ] Metadata holds only immutable input references/checkpoints for restarts, never tokens.
+- [ ] Business writers are idempotent and reconcile commit–reply ambiguity.
+- [ ] Central logs/backups/traces enforce RBAC, access audits, retention, and encryption per policy.
+- [ ] Alerts detect forbidden fields without echoing raw secrets inside alerts.
+- [ ] Incident runbook covers revocation/rotation, exposure scoping, archive cleanup, and evidence preservation.
+- [ ] Logging/tracing configurations reviewed on every release, DEBUG escalation, or new integration.
+- [ ] Safe logs remain sufficient to diagnose throughput, retry storms, failed partitions, and recovery.
+- [ ] Never increase concurrency before verifying authentication, tenant isolation, and safe logging contracts.
 
-## 29. Tài liệu tham khảo
+## 29. References
 
 - [Spring Batch Reference – Domain Language](https://docs.spring.io/spring-batch/reference/domain.html): JobInstance, JobParameters, StepExecution, ExecutionContext.
-- [Spring Batch Reference – Job Configuration](https://docs.spring.io/spring-batch/reference/job.html): identifying parameters và restart.
-- [Spring Batch Reference – Meta-Data Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): execution metadata và context tables.
-- [Spring Batch Reference – Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded step, parallel steps và partitioning.
+- [Spring Batch Reference – Job Configuration](https://docs.spring.io/spring-batch/reference/job.html): identifying parameters and restarts.
+- [Spring Batch Reference – Meta-Data Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): execution metadata and context tables.
+- [Spring Batch Reference – Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, parallel steps, and partitioning.
 - [Spring Batch Reference – Spring Batch Integration](https://docs.spring.io/spring-batch/reference/spring-batch-integration.html): remote partitioning/chunking.
 - [Spring Batch Reference – Monitoring and Metrics](https://docs.spring.io/spring-batch/reference/monitoring-and-metrics.html): job/step observability.
 - [Spring Batch Reference – Intercepting Execution](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/intercepting-execution.html): StepExecutionListener.
@@ -1267,14 +1267,14 @@ Checkpoint tiếp tục lưu đúng snapshot/partition state; credential bị th
 - [Logback Manual](https://logback.qos.ch/manual/index.html): appenders, layouts, throwable and MDC output.
 - [Micrometer Concepts](https://docs.micrometer.io/micrometer/reference/concepts.html): metrics, timers, tags.
 - [OpenTelemetry – HTTP Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/http/http-spans/): HTTP tracing attributes.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): secure logging và data handling.
-- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): scope, rotation và incident response.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): secure logging and data handling.
+- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): scope, rotation, and incident response.
 - [Kubernetes – Secrets](https://kubernetes.io/docs/concepts/configuration/secret/): Kubernetes secret-management boundaries.
 - [Java SE 17 – HttpClient](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpClient.html): Java HTTP client.
 - [JUnit 5 User Guide](https://docs.junit.org/5.11.4/user-guide/): unit/integration tests.
 
-Các ví dụ và đường dẫn phải được đối chiếu với phiên bản Spring Batch 5.x, Spring Boot, Logback, HTTP client và observability agent đang triển khai. Tài liệu tham khảo không đồng nghĩa đã thực hiện security audit cho ứng dụng cụ thể.
+Examples and links must be cross-checked against your deployed versions of Spring Batch 5.x, Spring Boot, Logback, HTTP clients, and observability agents. Reference documentation does not replace a security audit of a specific application.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Không ghi token vào log là yêu cầu thiết kế toàn bộ đường đi của dữ liệu, không chỉ dùng regex để thay chuỗi sau khi log được tạo.** Trong Spring Batch phân tán, hãy bảo vệ `JobParameters`, `ExecutionContext`, partition messages, remote chunks, HTTP/JDBC/broker debug logs, listeners, MDC, metrics, traces, DLQ và log archives. Để **worker lấy credentials ngắn hạn theo workload identity**, còn metadata chỉ lưu snapshot/partition/checkpoint cần cho restart. Ghi logs theo allowlist với event type, status, error category, latency và counters; kiểm thử bằng token **giả** trên nhiều lớp, gồm concurrent threads và remote workers. Nếu token thật đã lộ, coi là incident: **ngăn phát tán, revoke/rotate, xác định phạm vi và sửa nguồn**, không chỉ ẩn một dòng log. **Scaling thành công phải giữ throughput, retry/restart và tính đúng của dữ liệu mà không đánh đổi bí mật của hệ thống.**
+**Keeping tokens out of logs is a design requirement across the entire data path, not merely regex replacement after logs are emitted.** In distributed Spring Batch, protect `JobParameters`, `ExecutionContext`, partition messages, remote chunks, HTTP/JDBC/broker debug logs, listeners, MDC, metrics, traces, DLQs, and log archives. Let **workers obtain short-lived credentials via workload identity**, while metadata stores only snapshots/partitions/checkpoints needed for restarts. Emit allowlisted logs containing event types, statuses, error categories, latencies, and counters; test with **synthetic** tokens across multiple layers, including concurrent threads and remote workers. If a real token leaks, treat it as an incident: **stop propagation, revoke/rotate, scope exposure, and fix the source** rather than hiding one log line. **Successful scaling preserves throughput, retry/restart, and data correctness without compromising system secrets.**

@@ -1,20 +1,20 @@
-# Liệt kê module được phát hiện
+# Listing Discovered Modules
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Sử dụng `ApplicationModules` để lấy **danh sách application module thực tế** mà Spring Modulith phát hiện.
-- In thông tin quan trọng của từng module: định danh, tên hiển thị và package nền.
-- Sắp xếp danh sách theo thứ tự ổn định, giúp đọc log và so sánh kết quả giữa các lần chạy.
-- Viết kiểm thử JUnit xác nhận những module quan trọng vẫn tồn tại, đồng thời phát hiện module thừa hoặc thiếu khi thay đổi cấu trúc package.
-- Phân biệt kiểm tra **danh sách module** với kiểm tra **quy tắc phụ thuộc** bằng `verify()`, cũng như kiểm thử runtime bằng `@ApplicationModuleTest`.
+- Use `ApplicationModules` to retrieve the **actual list of application modules** detected by Spring Modulith.
+- Print key information for each module: identifier, display name, and base package.
+- Sort the list in a deterministic order to make logs easier to read and compare across runs.
+- Write JUnit tests to confirm that critical modules still exist, while detecting unexpected or missing modules when package structures change.
+- Distinguish between checking the **module list**, checking **dependency rules** with `verify()`, and runtime testing with `@ApplicationModuleTest`.
 
-Trong lộ trình **SPRING_MODULITH_VERIFICATION_TESTING**, kiểm tra danh sách module là bước quan sát đầu tiên trước khi áp dụng quy tắc ranh giới kiến trúc. Một bài test `verify()` có thể cho kết quả thành công nhưng vẫn không phản ánh đầy đủ thiết kế mong muốn nếu điểm quét chỉ nhìn thấy một phần ứng dụng. Vì vậy, cần biết chính xác mô hình đã nhận diện những module nào.
+In the **SPRING_MODULITH_VERIFICATION_TESTING** track, inspecting the module list is the first observational step before enforcing architectural boundary rules. A `verify()` test can pass yet fail to reflect the intended design if the scan entry point only sees part of the application. Therefore, you need to know exactly which modules the model has detected.
 
-## 1. Bối cảnh: kỳ vọng và kết quả khám phá
+## 1. Context: Expectations vs. Discovery Results
 
-Giả sử một ứng dụng bán hàng có package gốc `com.example.store`, gồm ba phần nghiệp vụ:
+Suppose an e-commerce application has the root package `com.example.store` with three business areas:
 
 ```text
 src/main/java/com/example/store/
@@ -33,15 +33,15 @@ src/main/java/com/example/store/
         └── PaymentService.java
 ```
 
-Với cách phát hiện module mặc định của Spring Modulith, các package con **trực tiếp** của package ứng dụng thường tạo thành module:
+With Spring Modulith's default module detection, **direct** sub-packages of the application package typically form modules:
 
-| Package nền | Module mong đợi | Package nội bộ đi kèm |
+| Base Package | Expected Module | Associated Internal Package |
 | --- | --- | --- |
 | `com.example.store.catalog` | `catalog` | `catalog.internal` |
 | `com.example.store.orders` | `orders` | `orders.internal` |
 | `com.example.store.payments` | `payments` | `payments.internal` |
 
-Package `orders.internal` không tự động trở thành module thứ tư. Nó thuộc về module `orders`.
+The `orders.internal` package does not automatically become a fourth module. It belongs to the `orders` module.
 
 ```mermaid
 flowchart TD
@@ -53,11 +53,11 @@ flowchart TD
     P --> PI["internal"]
 ```
 
-Đây là **kỳ vọng thiết kế**. Kết quả Spring Modulith nhận diện có thể khác nếu package được tổ chức theo cách khác hoặc dự án tùy chỉnh chiến lược phát hiện module. Bài học tập trung vào cách đối chiếu hai kết quả đó.
+This is the **design expectation**. What Spring Modulith actually detects may differ if packages are organized differently or if the project customizes the module detection strategy. This lesson focuses on reconciling those two views.
 
-## 2. Tạo `ApplicationModules` và liệt kê tất cả module
+## 2. Creating `ApplicationModules` and Listing All Modules
 
-Đặt lớp ứng dụng chính trong package gốc:
+Place the main application class in the root package:
 
 ```java
 // src/main/java/com/example/store/StoreApplication.java
@@ -75,7 +75,7 @@ public class StoreApplication {
 }
 ```
 
-Trong mã kiểm thử, tạo mô hình từ lớp đó:
+In test code, build the model from that class:
 
 ```java
 // src/test/java/com/example/store/ModuleInventoryTests.java
@@ -96,13 +96,13 @@ class ModuleInventoryTests {
 }
 ```
 
-`ApplicationModules.of(StoreApplication.class)` phân tích các kiểu và package thuộc phạm vi ứng dụng rồi xây dựng mô hình module. Nó không cần khởi động `ApplicationContext` để liệt kê module; bài test trên không cần `@SpringBootTest`.
+`ApplicationModules.of(StoreApplication.class)` analyzes types and packages within the application scope and builds the module model. It does not need to start an `ApplicationContext` to list modules; the test above does not require `@SpringBootTest`.
 
-`forEach(System.out::println)` hữu ích để quan sát nhanh khi phát triển, nhưng chuỗi hiển thị có thể dài và định dạng có thể thay đổi giữa các phiên bản Spring Modulith. Không nên dùng cả chuỗi `toString()` làm dữ liệu so sánh trong bài test.
+`forEach(System.out::println)` is helpful for quick observation during development, but the output string can be verbose and its format may change across Spring Modulith versions. You should not use the entire `toString()` string as comparison data in tests.
 
-### Liệt kê bằng `stream()`
+### Listing with `stream()`
 
-Để lấy một danh sách tên ngắn gọn:
+To get a concise list of names:
 
 ```java
 ApplicationModules modules =
@@ -113,7 +113,7 @@ modules.stream()
         .forEach(System.out::println);
 ```
 
-Đầu ra minh họa, **không cam kết thứ tự mặc định**:
+Illustrative output, **with no guaranteed default ordering**:
 
 ```text
 catalog
@@ -121,11 +121,11 @@ orders
 payments
 ```
 
-`getIdentifier()` trả về định danh logic của module. Việc chuyển sang `String` ở ví dụ này giúp hiển thị và so sánh các định danh; không nên suy ra tên module chỉ bằng cách cắt chuỗi package từ kết quả `toString()` của toàn bộ `ApplicationModule`.
+`getIdentifier()` returns the logical identifier of the module. Converting it to a `String` in this example helps display and compare identifiers; you should not derive module names merely by slicing package strings from the full `ApplicationModule` `toString()` output.
 
-## 3. Tạo danh sách ổn định để đọc log
+## 3. Producing a Deterministic List for Log Inspection
 
-Khi xuất inventory trong CI, thứ tự không ổn định sẽ làm log khó so sánh. Có thể sắp xếp theo định danh trước khi in:
+When printing an inventory in CI, non-deterministic ordering makes logs hard to compare. You can sort by identifier before printing:
 
 ```java
 package com.example.store;
@@ -154,7 +154,7 @@ class ModuleInventoryTests {
 }
 ```
 
-Đầu ra minh họa với cấu trúc mặc định:
+Illustrative output with the default structure:
 
 ```text
 id=catalog  | display=Catalog  | package=com.example.store.catalog
@@ -162,15 +162,15 @@ id=orders   | display=Orders   | package=com.example.store.orders
 id=payments | display=Payments | package=com.example.store.payments
 ```
 
-Các tên hiển thị ở trên chỉ nhằm minh họa. Giá trị thực của `getDisplayName()` có thể được cấu hình khác đi; hãy lấy thông tin từ mô hình thay vì cố định nội dung log theo giả định.
+The display names above are for illustration only. The actual value of `getDisplayName()` can be configured differently; pull the values from the model rather than hardcoding log expectations.
 
-| Trường | Ý nghĩa | Cách dùng phù hợp |
+| Field | Meaning | Recommended Usage |
 | --- | --- | --- |
-| `getIdentifier()` | Định danh module do cơ chế phát hiện xác định | Khóa logic để liệt kê, tra cứu và so sánh |
-| `getDisplayName()` | Tên hiển thị, có thể được tùy chỉnh | Báo cáo dễ đọc cho người phát triển |
-| `getBasePackage()` | Package nền của module | Xác định ranh giới mã nguồn đang được quét |
+| `getIdentifier()` | Module identifier determined by the detection mechanism | Logical key for listing, lookup, and comparison |
+| `getDisplayName()` | Display name, which can be customized | Human-readable reporting for developers |
+| `getBasePackage()` | Base package of the module | Identifying the source boundary being scanned |
 
-Nếu chỉ cần danh sách định danh trong pipeline:
+If you only need a list of identifiers in a pipeline:
 
 ```java
 import java.util.List;
@@ -184,11 +184,11 @@ List<String> ids = ApplicationModules.of(StoreApplication.class)
 System.out.println(ids);
 ```
 
-Đầu ra mong đợi của ví dụ là `[catalog, orders, payments]`. Phương thức `Stream.toList()` yêu cầu Java 16 trở lên; với dự án Java cũ hơn, dùng `collect(Collectors.toList())` nếu phiên bản Spring Modulith tương ứng hỗ trợ môi trường đó.
+The expected output of this example is `[catalog, orders, payments]`. `Stream.toList()` requires Java 16 or higher; for older Java projects, use `collect(Collectors.toList())` if the corresponding Spring Modulith version supports that environment.
 
-## 4. Đếm module và kiểm tra sự hiện diện
+## 4. Counting Modules and Checking Presence
 
-Từ `stream()`, có thể lấy số module và kiểm tra từng định danh:
+From `stream()`, you can count modules and check individual identifiers:
 
 ```java
 ApplicationModules modules =
@@ -203,11 +203,11 @@ System.out.println("Module count: " + count);
 System.out.println("orders detected: " + hasOrders);
 ```
 
-Trong ví dụ, mong đợi `count == 3` và `hasOrders == true`.
+In this example, `count == 3` and `hasOrders == true` are expected.
 
-Tuy nhiên, **chỉ kiểm tra số lượng là chưa đủ**. Ba module `catalog`, `orders`, `payments` và ba module `catalog`, `orders`, `shared` đều có số lượng bằng 3. Nếu cần bảo đảm danh sách chính xác, hãy so sánh theo tập hợp định danh.
+However, **checking the count alone is not enough**. Both the three modules `catalog`, `orders`, `payments` and the three modules `catalog`, `orders`, `shared` have a count of 3. If you need to guarantee the exact list, compare against a set of identifiers.
 
-### Kiểm thử danh sách đầy đủ
+### Testing the Exact List
 
 ```java
 package com.example.store;
@@ -238,11 +238,11 @@ class ModuleInventoryContractTests {
 }
 ```
 
-So sánh bằng `Set` bỏ qua thứ tự duyệt. Test sẽ thất bại nếu `payments` biến mất hoặc nếu xuất hiện module ngoài danh sách, chẳng hạn `common`.
+Comparing with a `Set` ignores iteration order. The test will fail if `payments` disappears or if an unlisted module such as `common` appears.
 
-**Khi nào dùng bài test nghiêm ngặt này?** Khi nhóm coi danh sách application module là một hợp đồng kiến trúc đã thống nhất. Khi ứng dụng chủ động thường xuyên thêm module, nên cập nhật danh sách mong đợi cùng với thay đổi thiết kế, hoặc dùng kiểm tra mềm hơn bên dưới.
+**When should you use this strict test?** When the team treats the application module list as an agreed architectural contract. When the application actively adds modules frequently, update the expected list alongside the design change, or use the softer check below.
 
-### Kiểm thử những module bắt buộc
+### Testing Required Modules
 
 ```java
 package com.example.store;
@@ -271,13 +271,13 @@ class RequiredModuleTests {
 }
 ```
 
-Bài test này vẫn thất bại khi thiếu module bắt buộc nhưng cho phép bổ sung những module hợp lệ khác. Chọn một trong hai mức ràng buộc theo ý nghĩa kiến trúc, thay vì cố định số lượng vì tiện kiểm thử.
+This test still fails if a required module is missing, while allowing other valid modules to be added. Choose between these two levels of strictness based on architectural intent, rather than fixing a count just for test convenience.
 
-## 5. Điều tra khi danh sách có module thừa hoặc thiếu
+## 5. Investigating Extra or Missing Modules in the List
 
-### Tình huống A: Xuất hiện module `shared`
+### Scenario A: A `shared` Module Appears
 
-Nhóm thêm package:
+The team adds a package:
 
 ```text
 com/example/store/
@@ -288,11 +288,11 @@ com/example/store/
     └── Money.java
 ```
 
-Theo cơ chế phát hiện mặc định, `shared` có thể bị nhận diện thành module thứ tư vì nó nằm trực tiếp dưới package ứng dụng. Đây không nhất thiết là lỗi của Spring Modulith. Nó cho thấy thiết kế package hiện tại đang thể hiện `shared` như một ranh giới module.
+Under the default detection mechanism, `shared` may be detected as a fourth module because it sits directly under the application package. This is not necessarily a Spring Modulith bug. It shows that the current package design exposes `shared` as a module boundary.
 
-Hướng xử lý phụ thuộc mục tiêu kiến trúc: coi `shared` là module có trách nhiệm rõ ràng, chuyển kiểu dùng chung đến nơi sở hữu phù hợp, hoặc cấu hình cơ chế phát hiện theo thiết kế. Tránh chuyển hoặc loại trừ package một cách tùy tiện chỉ để số lượng module khớp test.
+How to handle it depends on architectural goals: treat `shared` as a module with clear responsibilities, move shared types to the appropriate owner, or configure the detection strategy to match the design. Avoid arbitrarily moving or excluding packages just to make the module count pass a test.
 
-### Tình huống B: Ba phần nghiệp vụ bị gộp thành một
+### Scenario B: Three Business Areas Are Merged into One
 
 ```text
 com/example/store/
@@ -302,45 +302,45 @@ com/example/store/
     └── payments/
 ```
 
-Với phát hiện mặc định theo package con trực tiếp, kết quả có thể chỉ có một module `business`. Kể cả khi mã nguồn vẫn có ba thư mục nghiệp vụ, Spring Modulith chưa chắc coi chúng là ba application module ngang hàng.
+With default detection by direct sub-packages, the result may be only a single `business` module. Even if the source tree still has three business folders, Spring Modulith will not necessarily treat them as three sibling application modules.
 
-Hãy đối chiếu **package nền** được in ra với cây package thực tế, sau đó chọn cách tổ chức hoặc cấu hình phát hiện phù hợp.
+Compare the printed **base packages** with the actual package tree, then choose an appropriate organization or detection configuration.
 
-### Tình huống C: Điểm bắt đầu sai
+### Scenario C: Wrong Starting Point
 
 ```java
-// Không phù hợp để quét toàn bộ ứng dụng store:
+// Not suitable for scanning the entire store application:
 ApplicationModules modules =
         ApplicationModules.of(com.example.store.orders.internal.OrderService.class);
 ```
 
-Lớp đầu vào nằm quá sâu có thể khiến phạm vi khám phá thu hẹp vào package `orders.internal`, khiến các module khác không xuất hiện. Với mục tiêu kiểm thử toàn ứng dụng, hãy chọn lớp ở package gốc:
+An entry-point class placed too deep can narrow the discovery scope to the `orders.internal` package, causing other modules not to appear. For whole-application tests, select a class in the root package:
 
 ```java
 ApplicationModules modules =
         ApplicationModules.of(StoreApplication.class);
 ```
 
-Cách phát hiện module cũng có thể chịu ảnh hưởng của annotation hoặc cấu hình dự án. Vì vậy, khi kết quả khác kỳ vọng, kiểm tra cả điểm vào, cây package và cấu hình thay vì chỉ kiểm tra số dòng log.
+Module detection can also be affected by annotations or project configuration. Therefore, when results differ from expectations, check the entry point, package tree, and configuration rather than just counting log lines.
 
-### Bảng chẩn đoán nhanh
+### Quick Diagnostic Table
 
-| Dấu hiệu từ inventory | Cần kiểm tra | Ý nghĩa |
+| Signal from Inventory | What to Check | Meaning |
 | --- | --- | --- |
-| Thiếu hẳn `payments` | Package có nằm trong phạm vi quét không? | Phạm vi mô hình có thể sai hoặc package đã di chuyển |
-| Có `business` nhưng không có `catalog`/`orders`/`payments` | Ba phần nghiệp vụ có nằm dưới một package cấp một? | Ranh giới đang bị gộp |
-| Có thêm `shared`/`config` | Package đó có nằm trực tiếp dưới package ứng dụng? | Có thể xuất hiện ranh giới module ngoài dự kiến |
-| Số module đúng nhưng tên khác | Có module bị đổi định danh hoặc bị thay thế? | Chỉ đếm số lượng sẽ bỏ sót thay đổi |
-| Thứ tự log thay đổi | Có sắp xếp theo định danh trước khi xuất chưa? | Thứ tự duyệt không nên là hợp đồng kiểm thử |
-| Inventory đúng nhưng kiểm thử kiến trúc lỗi | Có vòng phụ thuộc, truy cập nội bộ hoặc quy tắc `allowedDependencies` không? | Cần kiểm tra các cạnh phụ thuộc giữa module |
+| `payments` is completely missing | Is the package within the scan scope? | The model scope may be wrong or the package was moved |
+| `business` exists but not `catalog`/`orders`/`payments` | Are the three business areas nested under one top-level package? | Boundaries are being merged |
+| Extra `shared`/`config` appears | Does that package sit directly under the application package? | An unintended module boundary may be introduced |
+| Module count matches, but names differ | Was a module renamed or replaced? | Counting alone misses changes |
+| Log order changes | Did you sort by identifier before printing? | Iteration order should not be a test contract |
+| Inventory is right, but architecture test fails | Are there cyclic dependencies, internal access, or `allowedDependencies` rules? | Dependency edges between modules must be inspected |
 
-## 6. Inventory có giới hạn gì?
+## 6. What Are the Limitations of an Inventory?
 
-**Liệt kê module** trả lời câu hỏi: “Spring Modulith hiện đang nhìn thấy những ranh giới nào?”. Nó không tự trả lời: “Những ranh giới đó đã được sử dụng đúng chưa?”.
+**Listing modules** answers the question: "Which boundaries does Spring Modulith currently see?". It does not answer: "Are those boundaries being respected?".
 
-Ví dụ, `orders` có thể import trực tiếp một repository nằm trong `catalog.internal`. Danh sách module vẫn có đủ `catalog`, `orders`, `payments`; chỉ kiểm tra inventory sẽ không bắt được việc truy cập phần cài đặt nội bộ.
+For example, `orders` might directly import a repository in `catalog.internal`. The module list still includes `catalog`, `orders`, and `payments`; an inventory check alone will not catch access to internal implementation details.
 
-Để kiểm tra ranh giới và quy tắc phụ thuộc, bổ sung bài test:
+To verify boundaries and dependency rules, add a test:
 
 ```java
 package com.example.store;
@@ -357,72 +357,72 @@ class ArchitectureVerificationTests {
 }
 ```
 
-Khi chạy `verify()`, Spring Modulith xác minh các nguyên tắc kiến trúc như phụ thuộc vòng và tham chiếu trái phép vào kiểu nội bộ của module khác, cùng với các quy tắc khai báo phụ thuộc nếu được cấu hình. Đây là **kiểm tra cấu trúc tĩnh**.
+When `verify()` runs, Spring Modulith checks architectural principles such as cyclic dependencies and unauthorized references to another module's internal types, along with declared dependency rules if configured. This is a **static structural check**.
 
-Các kiểm thử sau giải quyết câu hỏi khác:
+Subsequent tests address different questions:
 
-| Bước kiểm thử | Mục tiêu |
+| Verification Step | Goal |
 | --- | --- |
-| Inventory `stream()` / `forEach()` | Thấy danh sách module đã phát hiện |
-| Assertion tập module | Bảo vệ danh sách hoặc sự hiện diện của các module bắt buộc |
-| `ApplicationModules.verify()` | Bắt vi phạm ranh giới, phụ thuộc sai và vòng phụ thuộc |
-| `@ApplicationModuleTest` | Kiểm thử hành vi một module trong Spring test context có phạm vi thích hợp |
-| Kiểm thử sự kiện, database và tích hợp | Xác nhận các luồng nghiệp vụ và tài nguyên runtime hoạt động đúng |
+| Inventory `stream()` / `forEach()` | See the list of detected modules |
+| Module set assertion | Guard the exact list or presence of mandatory modules |
+| `ApplicationModules.verify()` | Catch boundary violations, invalid dependencies, and cyclic dependencies |
+| `@ApplicationModuleTest` | Test a module's behavior in an appropriately scoped Spring test context |
+| Event, database, and integration tests | Confirm business flows and runtime resources operate properly |
 
-Lập inventory là một bước nền hữu ích cho quality gate, nhưng tự nó không xác minh database, publish/consume sự kiện hay giao tiếp với hệ thống ngoài.
+Building an inventory is a helpful foundational step for a quality gate, but on its own it does not verify database behavior, event publishing/consumption, or communication with external systems.
 
-## 7. Đưa inventory test vào CI
+## 7. Integrating Inventory Tests into CI
 
-Đặt các bài kiểm thử ở `src/test/java` để bộ chạy test của dự án tự phát hiện. Một quality gate tối thiểu có thể có **hai bài kiểm thử độc lập**:
+Place the tests in `src/test/java` so the project's test runner discovers them automatically. A minimal quality gate can have **two independent tests**:
 
-1. `ModuleInventoryContractTests`: xác nhận các module cần thiết được phát hiện.
-2. `ArchitectureVerificationTests`: gọi `verify()` để kiểm tra phụ thuộc kiến trúc.
+1. `ModuleInventoryContractTests`: confirms expected modules are detected.
+2. `ArchitectureVerificationTests`: calls `verify()` to check architectural dependencies.
 
-Chạy bằng công cụ build đã được cấu hình Spring Modulith và JUnit 5:
+Run them with a build tool configured with Spring Modulith and JUnit 5:
 
 ```bash
 ./gradlew test
 ```
 
-Hoặc với Maven Wrapper:
+Or with Maven Wrapper:
 
 ```bash
 ./mvnw test
 ```
 
-Trong CI, để bước kiểm thử thất bại khiến pipeline thất bại. Khi tạo module mới có chủ ý, cập nhật inventory test trong cùng thay đổi mã và giải thích ranh giới mới trong quá trình review.
+In CI, let test failures fail the pipeline. When intentionally creating a new module, update the inventory test in the same code change and explain the new boundary during code review.
 
-**Không dùng snapshot chuỗi `System.out::println` để làm quality gate**: chỉ nên assert dữ liệu có ý nghĩa như tập định danh module. Log được sắp xếp chỉ phục vụ chẩn đoán.
+**Do not snapshot `System.out::println` strings as a quality gate**: assert meaningful data such as the set of module identifiers instead. Sorted logs are solely for diagnostics.
 
-## 8. Thực hành: phát hiện thay đổi ranh giới
+## 8. Hands-On Exercise: Detecting Boundary Changes
 
-**Bối cảnh:** Nhóm đang chuyển một ứng dụng bán hàng đơn khối sang kiến trúc Spring Modulith. Kiến trúc đã thống nhất gồm `catalog`, `orders`, `payments`.
+**Context:** The team is migrating a monolithic e-commerce application to a Spring Modulith architecture. The agreed architecture consists of `catalog`, `orders`, and `payments`.
 
-**Yêu cầu thực hiện:**
+**Tasks:**
 
-1. Tạo cây package như mục 1 và lớp `StoreApplication` trong `com.example.store`.
-2. Viết test in danh sách module bằng `forEach(System.out::println)`.
-3. Thay bằng cách in `id`, `displayName`, `basePackage` theo thứ tự `id` tăng dần.
-4. Viết test so sánh `Set.of("catalog", "orders", "payments")` với tập module phát hiện.
-5. Thêm package `com.example.store.shared` chứa một kiểu Java; xem inventory và lý giải vì sao assertion chính xác có thể thất bại.
-6. Thử chuyển `orders` và `payments` xuống dưới `business`; ghi nhận sự thay đổi số lượng/định danh module.
-7. Khôi phục thiết kế ba module và thêm bài test gọi `verify()` vào bộ test CI.
+1. Create the package tree as shown in section 1 and the `StoreApplication` class in `com.example.store`.
+2. Write a test that prints the module list with `forEach(System.out::println)`.
+3. Replace it with printing `id`, `displayName`, and `basePackage` sorted by ascending `id`.
+4. Write a test comparing `Set.of("catalog", "orders", "payments")` with the set of discovered modules.
+5. Add a `com.example.store.shared` package containing a Java type; inspect the inventory and explain why an exact-match assertion can fail.
+6. Try moving `orders` and `payments` under `business`; record the change in module count/identifiers.
+7. Restore the three-module design and add a test calling `verify()` to the CI test suite.
 
-**Tiêu chí đạt:**
+**Completion Criteria:**
 
-- In được module inventory rõ ràng và có thứ tự ổn định.
-- Giải thích được vì sao package con trực tiếp và package `internal` có vai trò khác nhau.
-- Phân biệt được kiểm tra **đúng số lượng**, **đúng tập định danh** và **đủ module bắt buộc**.
-- Mô tả được vì sao inventory test không thay thế `verify()` hoặc `@ApplicationModuleTest`.
+- Be able to print a clear, deterministically ordered module inventory.
+- Explain why direct sub-packages and `internal` packages have different roles.
+- Distinguish between checking the **exact count**, the **exact identifier set**, and **mandatory modules present**.
+- Describe why an inventory test does not replace `verify()` or `@ApplicationModuleTest`.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Ứng dụng có ba module nhưng test chỉ assert `stream().count() == 3`. Tại sao test có thể bỏ sót lỗi về ranh giới?
-2. Việc sắp xếp `getIdentifier().toString()` trước khi in cải thiện khả năng theo dõi thay đổi như thế nào?
-3. Tại sao `catalog.internal` không được dự kiến xuất hiện như một module ngang hàng với `catalog`?
-4. Nếu inventory liệt kê đúng tất cả các module nhưng `verify()` thất bại, cần kiểm tra nhóm vấn đề nào?
-5. Khi thêm một module hợp lệ mới, nên cập nhật kiểm thử so sánh toàn bộ tập định danh hay chuyển sang kiểm tra những module bắt buộc? Dựa vào nguyên tắc thiết kế nào để quyết định?
+1. An application has three modules, but a test only asserts `stream().count() == 3`. Why might the test miss boundary errors?
+2. How does sorting by `getIdentifier().toString()` before printing improve change tracking?
+3. Why is `catalog.internal` not expected to appear as a sibling module alongside `catalog`?
+4. If the inventory lists all modules correctly but `verify()` fails, what categories of issues should be investigated?
+5. When adding a valid new module, should you update the test comparing the full identifier set or switch to checking mandatory modules? Which design principles guide that decision?
 
-## Tóm tắt
+## Summary
 
-Sau khi tạo `ApplicationModules` bằng `of(StoreApplication.class)`, dùng `forEach` để quan sát nhanh hoặc `stream()` để tạo danh sách định danh, sắp xếp và kiểm thử bằng assertion. Một inventory tốt thể hiện **Spring Modulith đã nhận diện module nào, tại package nào** và giúp nhận ra sai lệch khi tái cấu trúc mã nguồn. Kết hợp inventory với `verify()` trong CI sẽ tăng độ tin cậy của kiểm chứng ranh giới; còn `@ApplicationModuleTest`, test sự kiện và test database tiếp tục bảo vệ hành vi runtime.
+After creating `ApplicationModules` with `of(StoreApplication.class)`, use `forEach` for quick inspection or `stream()` to collect identifiers, sort them, and assert expectations. A good inventory shows **which modules Spring Modulith detected and in which packages**, helping spot drift during refactoring. Combining the inventory with `verify()` in CI strengthens boundary verification confidence; meanwhile, `@ApplicationModuleTest`, event tests, and database tests continue to protect runtime behavior.

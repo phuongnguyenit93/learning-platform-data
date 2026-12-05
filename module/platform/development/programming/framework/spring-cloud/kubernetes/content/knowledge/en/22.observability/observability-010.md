@@ -1,105 +1,105 @@
-# Đối chiếu log ứng dụng, sự kiện Kubernetes và distributed trace
+# Correlating Application Logs, Kubernetes Events, and Distributed Traces
 
-Một yêu cầu thất bại trong ứng dụng Spring chạy trên Kubernetes có thể để lại nhiều dấu vết: log ở dịch vụ gọi, span của lời gọi HTTP, trạng thái container bị khởi động lại và Event do kubelet phát ra. Mỗi nguồn mô tả một phần khác nhau của sự cố. Muốn nối chúng thành lời giải thích đáng tin cậy, cần dùng đúng định danh, đúng thời gian và đúng phạm vi bằng chứng.
+A failed request in a Spring application running on Kubernetes can leave several traces: logs in the calling service, spans for the HTTP call, a restarted container status, and Events emitted by the kubelet. Each source describes a different piece of the incident. Turning them into a trustworthy explanation requires matching identifiers, timestamps, and evidence scopes.
 
-Bài học thuộc chương **Khả năng quan sát** của module **SPRING_CLOUD_KUBERNETES**. Trọng tâm là điều tra các đường đi có DiscoveryClient, Spring Cloud LoadBalancer, ConfigMap, Secret, Configuration Watcher và sức khỏe Pod. Không cần bật tất cả các tính năng này để có tracing; chỉ quan sát những thành phần thực sự tham gia kiến trúc.
+This lesson belongs to the **Observability** chapter of the **SPRING_CLOUD_KUBERNETES** module. It focuses on investigating paths involving `DiscoveryClient`, Spring Cloud LoadBalancer, ConfigMaps, Secrets, Configuration Watcher, and Pod health. You do not need to enable all of these features to use tracing; observe only the components actually participating in your architecture.
 
-## 1. Mục tiêu và điều kiện thực hành
+## 1. Objectives and Lab Prerequisites
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Đi từ một lỗi nghiệp vụ đến trace, log của đúng instance và Event của đúng đối tượng Kubernetes.
-- Phân biệt trace ID, span ID, Pod name, Pod UID, container ID và revision cấu hình.
-- Thu thập log trước và sau restart mà không trộn các vòng đời container.
-- Đọc đúng thời điểm quan sát, chuỗi Event và giới hạn của dữ liệu được lưu.
-- Xác định bằng chứng còn thiếu trước khi kết luận nguyên nhân.
-- Kiểm chứng luồng truyền context qua một lời gọi HTTP giữa hai ứng dụng Spring.
+- Navigate from a business error to the trace, the exact instance's logs, and the exact Kubernetes object's Events.
+- Distinguish trace ID, span ID, Pod name, Pod UID, container ID, and configuration revision.
+- Collect logs before and after a restart without mixing container lifecycles.
+- Read observation timestamps, Event series, and retention limits accurately.
+- Identify missing evidence before concluding a root cause.
+- Verify context propagation across an HTTP call between two Spring applications.
 
-Ví dụ tracing dùng **Spring Boot 3.5.x**, Micrometer Tracing với OpenTelemetry và bộ phiên bản Spring Cloud Kubernetes **3.3.x** tương thích qua Spring Cloud BOM. Đây là mốc tham chiếu của ví dụ, không phải hướng dẫn nâng cấp.
+Tracing examples use **Spring Boot 3.5.x**, Micrometer Tracing with OpenTelemetry, and a compatible **Spring Cloud Kubernetes 3.3.x** version set via the Spring Cloud BOM. This is an example reference baseline, not an upgrade guide.
 
-Lab giả định có namespace `obs-lab`, hai ứng dụng `orders` và `pricing`, Service `pricing` trên cổng 8080, cùng hệ thống nhận OTLP và xem trace đã hoạt động. Phần Java trình bày các lớp cần ghép vào ứng dụng mẫu, không phải một bộ manifest triển khai cluster hoàn chỉnh.
+The lab assumes a namespace `obs-lab`, two applications `orders` and `pricing`, a `pricing` Service on port 8080, and an active OTLP receiver and trace viewer. The Java sections present classes to integrate into sample applications, not a complete cluster deployment manifest bundle.
 
-## 2. Ba nguồn dữ liệu trả lời ba loại câu hỏi
+## 2. Three Data Sources Answer Three Kinds of Questions
 
-| Nguồn | Câu hỏi phù hợp | Giới hạn quan trọng |
+| Source | Best-Suited Questions | Key Limitations |
 | --- | --- | --- |
-| Log ứng dụng | Mã đã đi qua nhánh nào, gặp exception gì, đang dùng cấu hình nào? | Có thể thiếu context, bị lọc, bị rotate hoặc chưa kịp ghi |
-| Kubernetes Event | Thành phần Kubernetes đã báo điều gì về một đối tượng? | Không phải lịch sử đầy đủ của mọi thay đổi hay lỗi |
-| Distributed trace | Yêu cầu đi qua những thao tác và dịch vụ nào, tốn thời gian ở đâu? | Chỉ thấy những phần được instrument, giữ lại và xuất thành công |
+| Application logs | Which branch did code take, which exception occurred, which config was used? | Can lack context, be filtered, rotated, or lost before flushing |
+| Kubernetes Events | What did a Kubernetes component report about an object? | Not a complete history of every change or failure |
+| Distributed traces | Which operations and services did a request traverse, and where was time spent? | Sees only what was instrumented, sampled, and successfully exported |
 
-Cần phân biệt thêm ba khái niệm cùng có chữ “event”:
+Distinguish three concepts that all use the word "event":
 
-- **Kubernetes Event:** đối tượng tài nguyên do thành phần trong cluster báo cáo.
-- **Sự kiện watch:** thông báo thay đổi tài nguyên qua Kubernetes API, dùng bởi client hoặc controller.
-- **Span event hoặc Spring application event:** sự kiện trong hệ thống tracing hoặc trong tiến trình Spring.
+- **Kubernetes Event:** a resource object reported by a cluster component.
+- **Watch event:** a resource change notification over the Kubernetes API, consumed by a client or controller.
+- **Span event or Spring application event:** an event inside the tracing system or inside a Spring process.
 
-Configuration Watcher quan sát ConfigMap qua watch không có nghĩa mỗi thay đổi đó tạo một Kubernetes Event. Một lỗi đọc Secret trong ứng dụng cũng không bắt buộc tạo Event `Warning` mà bạn nhìn thấy qua `kubectl get events`.
+Configuration Watcher watching a ConfigMap via watch does not mean each change creates a Kubernetes Event. An application failing to read a Secret also does not necessarily emit a `Warning` Event visible via `kubectl get events`.
 
-Kubernetes mô tả Event là dữ liệu bổ sung theo cơ chế best effort và có thời gian lưu hữu hạn. Vì vậy “không tìm được Event” không chứng minh “không có sự cố”. Xem [Kubernetes Event](https://kubernetes.io/docs/reference/kubernetes-api/core/event-v1/).
+Kubernetes describes Events as best-effort supplemental data with finite retention. Therefore, "no Event found" does not prove "no incident occurred." See [Kubernetes Event](https://kubernetes.io/docs/reference/kubernetes-api/core/event-v1/).
 
-~~~mermaid
+```mermaid
 flowchart LR
-    Failure["Yêu cầu lỗi"] --> Trace["Trace ID và span"]
-    Trace --> Logs["Log của dịch vụ / instance"]
+    Failure["Failed request"] --> Trace["Trace ID and spans"]
+    Trace --> Logs["Service / instance logs"]
     Logs --> Identity["Cluster + namespace + Pod UID"]
-    Identity --> Status["Trạng thái Pod / container"]
-    Identity --> Events["Kubernetes Event"]
-    Logs --> Revision["Revision cấu hình / bản triển khai"]
-    Status --> Timeline["Timeline có nguồn bằng chứng"]
+    Identity --> Status["Pod / container status"]
+    Identity --> Events["Kubernetes Events"]
+    Logs --> Revision["Config / deployment revision"]
+    Status --> Timeline["Evidence-backed timeline"]
     Events --> Timeline
     Trace --> Timeline
     Revision --> Timeline
-~~~
+```
 
-## 3. Chọn khóa đối chiếu trước khi tìm kiếm
+## 3. Pick Correlation Keys Before Searching
 
-### 3.1. Danh tính của yêu cầu
+### 3.1. Request Identity
 
-`traceId` nối các span thuộc cùng trace. `spanId` xác định một thao tác trong trace; các dịch vụ trong cùng trace thường có span ID khác nhau. Không yêu cầu span ID của log ở `orders` phải bằng span ID của log ở `pricing`.
+`traceId` connects spans belonging to the same trace. `spanId` identifies a single operation within the trace; services in the same trace normally have different span IDs. Never expect the span ID in `orders` logs to equal the span ID in `pricing` logs.
 
-Một request ID nghiệp vụ có thể giúp tìm yêu cầu khi không còn trace, nhưng không tự trở thành trace ID. Một thông điệp bất đồng bộ, lần retry hoặc công việc chạy nền cũng cần quy tắc liên kết riêng.
+A business request ID can help locate requests when traces are absent, yet does not automatically become a trace ID. Asynchronous messages, retries, and background jobs also need explicit linking rules.
 
-### 3.2. Danh tính của workload
+### 3.2. Workload Identity
 
-| Khóa | Dùng để làm gì? | Điều dễ nhầm |
+| Key | Used For | Common Pitfall |
 | --- | --- | --- |
-| Cluster hoặc định danh nguồn cluster | Tách những môi trường có tên trùng nhau | Cùng namespace và Pod name ở hai cluster vẫn là hai workload |
-| Namespace | Giới hạn phạm vi tài nguyên | Tên Service hoặc Pod không đủ duy nhất trên toàn cluster |
-| Pod name | Tìm nhanh Pod khi vận hành | Tên có thể được dùng lại, đặc biệt với StatefulSet |
-| Pod UID | Nhận diện một vòng đời đối tượng Pod | Restart container trong cùng Pod không tự đổi Pod UID |
-| Container name | Chọn container ứng dụng hay sidecar | Log sidecar có thể bị trộn với log ứng dụng |
-| Container ID hoặc lần restart | Tách những tiến trình kế tiếp trong cùng Pod | Pod UID giống nhau chưa chứng minh cùng tiến trình |
-| Service và phiên bản ứng dụng | Nhóm theo chức năng và bản phát hành | Không xác định duy nhất một instance |
-| Revision cấu hình công khai | Nối cập nhật cấu hình với hành vi thực tế | Thời điểm nhận refresh chưa chắc là thời điểm áp dụng |
+| Cluster or cluster source ID | Separating environments with overlapping names | Identical namespace and Pod name in two clusters are still two workloads |
+| Namespace | Scoping resources | Service or Pod names are not cluster-wide unique |
+| Pod name | Quick operational Pod lookup | Names can be reused, especially with StatefulSets |
+| Pod UID | Identifying one Pod object lifecycle | Container restarts in the same Pod do not change Pod UID |
+| Container name | Choosing app container vs. sidecar | Sidecar logs can be mixed with app logs |
+| Container ID or restart count | Separating consecutive processes in one Pod | Same Pod UID does not prove same process |
+| Service and app version | Grouping by function and release | Does not uniquely identify a single instance |
+| Published config revision | Linking config updates to actual behavior | Refresh receipt time may differ from apply time |
 
-IP có ích khi truy vết một đích mạng nhưng không phải định danh bền vững: IP có thể được tái sử dụng, là ClusterIP hoặc thuộc proxy. Muốn nối IP với Pod cần dữ liệu ánh xạ ở **đúng khoảng thời gian sự cố**.
+IP addresses are useful when tracing a network destination but are not durable identifiers: IPs can be reused, belong to a ClusterIP, or belong to a proxy. Mapping an IP back to a Pod requires mapping data from the **exact incident time window**.
 
-OpenTelemetry có các thuộc tính tài nguyên như `k8s.namespace.name`, `k8s.pod.name` và `k8s.pod.uid`. Hãy kiểm tra backend thực tế đã có chúng; việc đặt tên ứng dụng không tự bổ sung đầy đủ metadata Kubernetes. Xem [Kubernetes semantic conventions](https://opentelemetry.io/docs/specs/semconv/resource/k8s/).
+OpenTelemetry defines resource attributes such as `k8s.namespace.name`, `k8s.pod.name`, and `k8s.pod.uid`. Verify your backend actually receives them; setting an application name does not automatically populate full Kubernetes metadata. See [Kubernetes Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/resource/k8s/).
 
-### 3.3. Bộ khóa tối thiểu để điều tra
+### 3.3. Minimal Key Set for Investigation
 
-Một bộ bằng chứng hữu ích thường gồm:
+A useful evidence bundle typically contains:
 
-~~~text
+```text
 cluster
 namespace
-service.name và phiên bản ứng dụng
+service.name and application version
 pod.name + pod.uid
-container.name + container.id hoặc restart count
-trace.id + span.id nếu có
-timestamp UTC + khoảng thời gian tìm kiếm
-config.revision nếu sự cố liên quan cấu hình
-~~~
+container.name + container.id or restart count
+trace.id + span.id if present
+UTC timestamp + search window
+config.revision if the incident involves configuration
+```
 
-Đây là hợp đồng dữ liệu đề xuất, không phải tập field mặc định chung cho mọi backend. Chẳng hạn, MDC có thể dùng `traceId` còn kho log lưu thành `trace_id`; cần chuẩn hóa ánh xạ thay vì tìm một tên field không tồn tại.
+This is a recommended data contract, not a universal default field set across every backend. For example, MDC might use `traceId` while the log store saves `trace_id`; standardize mappings rather than querying a nonexistent field name.
 
-Không gắn trace ID, Pod UID, request ID hoặc revision thay đổi liên tục làm nhãn metric chỉ để liên kết dữ liệu. Chúng phù hợp hơn trong log, trace hoặc metadata của target.
+Never attach trace IDs, Pod UIDs, request IDs, or continuously changing revisions as metric labels solely to join data. They belong in logs, traces, or target metadata.
 
-## 4. Chuẩn bị log có context và metadata Pod
+## 4. Preparing Logs with Context and Pod Metadata
 
-Trong container spec, lấy thông tin Pod bằng Downward API:
+In the container spec, retrieve Pod details via the Downward API:
 
-~~~yaml
+```yaml
 env:
   - name: POD_NAME
     valueFrom:
@@ -117,13 +117,13 @@ env:
     valueFrom:
       fieldRef:
         fieldPath: spec.nodeName
-~~~
+```
 
-Cách này không đòi ứng dụng phải có quyền `list pods` chỉ để biết chính mình là Pod nào. Các trường khả dụng được quy định trong [Downward API](https://kubernetes.io/docs/concepts/workloads/pods/downward-api/).
+This avoids requiring the application to hold `list pods` permission just to know which Pod it is. Available fields are specified in [Downward API](https://kubernetes.io/docs/concepts/workloads/pods/downward-api/).
 
-Với Micrometer Tracing, Spring Boot có thể đưa trace ID và span ID từ MDC vào log. Ví dụ tùy chỉnh phần correlation trong cấu hình ứng dụng:
+With Micrometer Tracing, Spring Boot can include trace ID and span ID from MDC in logs. Example customizing the correlation pattern in application configuration:
 
-~~~yaml
+```yaml
 spring:
   application:
     name: orders
@@ -131,13 +131,13 @@ spring:
 logging:
   pattern:
     correlation: "[traceId=%X{traceId:-},spanId=%X{spanId:-},ns=${POD_NAMESPACE:local},pod=${POD_NAME:local},podUid=${POD_UID:local}] "
-~~~
+```
 
-Đổi `spring.application.name` thành `pricing` ở ứng dụng tương ứng. Pattern trên bổ sung metadata vào log chữ; nó không tự tạo resource attributes cho trace.
+Change `spring.application.name` to `pricing` in the corresponding application. The pattern above enriches text logs; it does not automatically populate trace resource attributes.
 
-Khi dùng JSON logging hoặc collector, cấu hình bộ phân tích để giữ từng field riêng. Một bản ghi **đã chuẩn hóa để minh họa** có thể là:
+When using JSON logging or a collector, configure parsers to keep each field distinct. An **illustrative normalized** record might look like:
 
-~~~json
+```json
 {
   "timestamp": "2026-11-24T03:15:00.125Z",
   "level": "WARN",
@@ -151,29 +151,29 @@ Khi dùng JSON logging hoặc collector, cấu hình bộ phân tích để gi�
   "event": "pricing_call_failed",
   "downstream_status": 503
 }
-~~~
+```
 
-Đây không phải đầu ra JSON tự sinh bởi pattern ở trên. Pipeline cần cấu hình định dạng, parse và enrichment phù hợp để có cấu trúc như vậy.
+This is not JSON output automatically generated by the pattern above. The pipeline requires proper formatting, parsing, and enrichment configuration to yield this structure.
 
-Log khởi động, scheduler hoặc một callback không có span hiện hành có thể để trống trace ID. Không tự điền một ID giả để làm log “đủ field”. Nếu log từ request mất ID sau khi chuyển thread, kiểm tra truyền context qua executor, Reactor hoặc cơ chế bất đồng bộ đang dùng.
+Startup logs, schedulers, or callbacks with no active span can leave trace ID empty. Never fabricate a dummy ID just to make logs "complete." If request logs lose their ID after switching threads, check context propagation across your executor, Reactor, or async mechanism.
 
-Cũng cần phân biệt timestamp do ứng dụng ghi, timestamp runtime thêm vào log và thời điểm collector nhận bản ghi. Sự chậm trễ của collector không tự là sự chậm trễ nghiệp vụ.
+Also distinguish the timestamp written by the application, the timestamp added by the container runtime, and the collector's ingestion timestamp. Collector lag is not business latency.
 
-## 5. Truyền trace qua HTTP trong ứng dụng Spring
+## 5. Propagating Traces Across HTTP in Spring Applications
 
-Spring Boot 3.5 có cấu hình cho Micrometer Tracing và OpenTelemetry OTLP. Các dependency liên quan trong ví dụ gồm:
+Spring Boot 3.5 includes configuration for Micrometer Tracing and OpenTelemetry OTLP. Relevant dependencies in this example include:
 
-~~~text
+```text
 org.springframework.boot:spring-boot-starter-actuator
 io.micrometer:micrometer-tracing-bridge-otel
 io.opentelemetry:opentelemetry-exporter-otlp
-~~~
+```
 
-Dùng phiên bản do BOM phù hợp quản lý, bên cạnh dependency web của ứng dụng. Nếu đã có Java agent hoặc starter OpenTelemetry khác, kiểm tra kiến trúc instrumentation trước khi bổ sung để tránh tạo span trùng.
+Use versions managed by a compatible BOM alongside the application's web dependency. If a Java agent or another OpenTelemetry starter is already present, review the instrumentation architecture before adding these to avoid duplicate spans.
 
-Cấu hình xuất trace mẫu cho lab:
+Sample trace export configuration for the lab:
 
-~~~yaml
+```yaml
 management:
   tracing:
     sampling:
@@ -181,15 +181,15 @@ management:
   otlp:
     tracing:
       endpoint: http://otel-collector.observability.svc.cluster.local:4318/v1/traces
-~~~
+```
 
-Endpoint trên là ví dụ OTLP HTTP; phải có receiver thực sự lắng nghe và đường mạng cho phép truy cập. Sampling 100% dùng để dễ kiểm chứng trong lab. Nó không bảo đảm backend nhận mọi span nếu exporter, hàng đợi hoặc đường mạng bị lỗi.
+The endpoint above is an OTLP HTTP example; an actual receiver must be listening and reachable on the network. 100% sampling simplifies lab verification. It does not guarantee the backend receives every span if exporters, queues, or networks fail.
 
-Dùng builder do Spring Boot tự cấu hình để tạo HTTP client, nhờ đó giữ phần instrumentation và propagation. Tài liệu có hướng dẫn ở [Spring Boot Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html). Có thể đối chiếu tên thuộc tính theo [Common Application Properties 3.5](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html).
+Use the Spring Boot auto-configured builder to create HTTP clients so instrumentation and propagation stay intact. Guidance is available in [Spring Boot Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html). Verify property names against [Common Application Properties 3.5](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html).
 
-### 5.1. Client ở ứng dụng orders
+### 5.1. Client in the orders Application
 
-~~~java
+```java
 package example.orders;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -208,13 +208,13 @@ public class PricingClientConfiguration {
         return builder.baseUrl(baseUrl).build();
     }
 }
-~~~
+```
 
-Ví dụ gọi bằng DNS Service trong cùng namespace. Nếu dự án thực sự dùng `@LoadBalanced` và DiscoveryClient, cấu hình client theo kiến trúc đó và kiểm tra lại propagation sau khi áp dụng các customizer. Đừng thêm LoadBalancer chỉ để tạo trace.
+This example calls via Service DNS in the same namespace. If your project actually uses `@LoadBalanced` and `DiscoveryClient`, configure the client according to that architecture and re-verify propagation after customizers apply. Do not add LoadBalancer solely to generate traces.
 
-Controller `orders`:
+`orders` controller:
 
-~~~java
+```java
 package example.orders;
 
 import org.slf4j.Logger;
@@ -267,13 +267,13 @@ public class QuoteController {
         }
     }
 }
-~~~
+```
 
-Đây là đường gọi lab để nhìn rõ lỗi HTTP từ downstream. Cấu hình timeout và xử lý lỗi mạng riêng trước khi dùng trong dịch vụ thật; đoạn bắt exception trên chỉ xử lý nhóm lỗi phản hồi HTTP tương ứng.
+This is a lab call path to clearly surface HTTP errors from downstream. Configure explicit timeouts and network error handling before using in production services; the catch block above handles only HTTP error status responses.
 
-### 5.2. Endpoint ở ứng dụng pricing
+### 5.2. Endpoint in the pricing Application
 
-~~~java
+```java
 package example.pricing;
 
 import org.slf4j.Logger;
@@ -305,39 +305,39 @@ public class PriceController {
         return "100000";
     }
 }
-~~~
+```
 
-Tham số gây lỗi chỉ dành cho lab. Không triển khai một chức năng tạo lỗi công khai như vậy trong sản phẩm.
+The fault-injection parameter is strictly for the lab. Never deploy an unauthenticated fault-inducing endpoint like this in production.
 
-Khi hai bên instrument và propagation đúng, trace có thể gồm:
+When both sides instrument and propagate properly, the trace can contain:
 
-~~~text
+```text
 orders: HTTP server /demo/quote
-  └─ orders: HTTP client đến pricing
+  └─ orders: HTTP client to pricing
        └─ pricing: HTTP server /demo/price
-~~~
+```
 
-Ba span có cùng trace ID nhưng span ID khác nhau. Log ở `orders` trước hoặc sau lời gọi thường thuộc scope của server span, không nhất thiết thuộc client span đang thấy trong waterfall.
+All three spans share the same trace ID but have distinct span IDs. Logs in `orders` before or after the call typically fall under the server span's scope, not necessarily the client span visible in the waterfall.
 
-## 6. Đọc Kubernetes Event đúng đối tượng và thời điểm
+## 6. Reading Kubernetes Events for the Exact Object and Time
 
-Đừng nối Event với Pod chỉ bằng tên. Một Event có UID riêng của nó, đồng thời tham chiếu đối tượng được nói đến:
+Do not link an Event to a Pod by name alone. An Event has its own UID and references the subject object:
 
-| Ý nghĩa | core/v1 Event | events.k8s.io/v1 Event |
+| Meaning | core/v1 Event | events.k8s.io/v1 Event |
 | --- | --- | --- |
-| Đối tượng liên quan | `involvedObject` | `regarding` |
-| UID của Pod được nói đến | `involvedObject.uid` | `regarding.uid` |
-| Nội dung mô tả | `message` | `note` |
-| Thời điểm quan sát đầu | `eventTime` hoặc các trường thời gian tương thích cũ | `eventTime` |
-| Chuỗi lặp | `series` nếu có, hoặc `count` và timestamp cũ | `series.count`, `series.lastObservedTime` |
+| Related object | `involvedObject` | `regarding` |
+| UID of referenced Pod | `involvedObject.uid` | `regarding.uid` |
+| Description text | `message` | `note` |
+| First observation time | `eventTime` or legacy timestamp fields | `eventTime` |
+| Repeated series | `series` if present, or `count` and legacy timestamps | `series.count`, `series.lastObservedTime` |
 
-`metadata.uid` của Event không phải Pod UID. `metadata.creationTimestamp` là lúc đối tượng Event được tạo, không nhất thiết là lần xuất hiện gần nhất của một chuỗi lặp.
+An Event's `metadata.uid` is not the Pod UID. `metadata.creationTimestamp` is when the Event object was created, not necessarily the latest occurrence of a repeated series.
 
-Với dữ liệu cũ, `firstTimestamp` và `lastTimestamp` có thể hữu ích. Với dữ liệu dùng series, xem `series.lastObservedTime` và count. Ghi lại API version của bản ghi và những trường thực tế có mặt; không mặc định mọi reporter điền cùng một tập trường. Đối chiếu [schema core/v1 Event](https://kubernetes.io/docs/reference/kubernetes-api/core/event-v1/) và [định nghĩa events.k8s.io/v1](https://github.com/kubernetes/api/blob/v0.32.0/events/v1/types.go).
+In older records, `firstTimestamp` and `lastTimestamp` can be helpful. For series-based records, inspect `series.lastObservedTime` and count. Record the API version and which fields are actually populated; do not assume every reporter fills the exact same fields. Cross-check [core/v1 Event schema](https://kubernetes.io/docs/reference/kubernetes-api/core/event-v1/) and [events.k8s.io/v1 definition](https://github.com/kubernetes/api/blob/v0.32.0/events/v1/types.go).
 
-Một bản Event rút gọn để đọc, không phải manifest dùng để apply:
+An abbreviated Event record for reading, not a manifest to apply:
 
-~~~yaml
+```yaml
 apiVersion: events.k8s.io/v1
 kind: Event
 metadata:
@@ -355,89 +355,89 @@ reportingController: kubernetes.io/kubelet
 series:
   count: 4
   lastObservedTime: "2026-11-24T03:15:15Z"
-~~~
+```
 
-Bản ghi này cho biết reporter đã quan sát tình trạng readiness thất bại và gộp bốn lần xuất hiện trong series. Nó không cung cấp bốn timestamp riêng, không chứng minh mỗi request nghiệp vụ đều lỗi trong toàn khoảng đó và không tự chứng minh container bị restart. Readiness thất bại và liveness thất bại có tác động khác nhau.
+This record indicates the reporter observed a readiness failure and aggregated four occurrences in a series. It does not provide four individual timestamps, does not prove every business request failed throughout that interval, and does not itself prove the container restarted. Readiness failures and liveness failures have different effects.
 
-Lệnh sắp xếp theo `metadata.creationTimestamp` chỉ sắp xếp thời gian tạo đối tượng Event. Nếu một Event đã tồn tại rồi được cập nhật count, thứ tự đó không mô tả chính xác thứ tự các lần xuất hiện mới nhất.
+Sorting by `metadata.creationTimestamp` orders only Event object creation time. If an existing Event gets its count updated, that sort order does not accurately reflect the latest occurrences.
 
-`Warning` cũng không tự là nguyên nhân gốc của một lỗi nghiệp vụ. Một Event gần thời điểm trace chỉ là ứng viên cần đối chiếu thêm.
+A `Warning` is also not automatically the root cause of a business failure. An Event near the trace timestamp is only a candidate for further correlation.
 
-## 7. Quy trình điều tra từ một lỗi nghiệp vụ
+## 7. Investigation Workflow from a Business Error
 
-Các lệnh dưới đây dùng PowerShell. Chúng là ví dụ đọc dữ liệu trong môi trường mà bạn có quyền; thay tên cluster, namespace, Pod và container cho đúng hệ thống.
+The commands below use PowerShell. They are examples for reading data in an environment where you have access; substitute your cluster, namespace, Pod, and container names.
 
-### Bước 1: Cố định phạm vi
+### Step 1: Pin the Scope
 
-Ghi trace ID nếu có, thời gian UTC, lỗi người dùng nhận được, dịch vụ và môi trường. Ví dụ:
+Record the trace ID if available, UTC time window, error seen by users, service, and environment. Example:
 
-~~~text
+```text
 Cluster: lab-cluster
 Namespace: obs-lab
-Khoảng điều tra: 2026-11-24T03:14:30Z đến 2026-11-24T03:16:30Z
-Service vào: orders
+Investigation window: 2026-11-24T03:14:30Z to 2026-11-24T03:16:30Z
+Ingress service: orders
 Trace ID: 9a4e5b2f1c8d4076ab93d581c27e604f
-Triệu chứng: /demo/quote trả HTTP 502
-~~~
+Symptom: /demo/quote returns HTTP 502
+```
 
-Kiểm tra context trước khi dùng lệnh:
+Verify context before running commands:
 
-~~~powershell
+```powershell
 kubectl config current-context
 
 $namespace = 'obs-lab'
 $traceId = '9a4e5b2f1c8d4076ab93d581c27e604f'
 $fromUtc = '2026-11-24T03:14:30Z'
-~~~
+```
 
-Thời gian trong ví dụ là dữ liệu minh họa. Khi điều tra thật, dùng khoảng bao trùm sự cố và mở rộng có kiểm soát nếu chưa đủ dữ liệu. Tránh tìm trên toàn bộ lịch sử rồi ghép các bản ghi trùng tên nhưng khác lần triển khai.
+Timestamps in the example are illustrative. In a real investigation, pick a window spanning the incident and widen deliberately if data is missing. Avoid searching entire history and merging records that share a name across different deployments.
 
-### Bước 2: Đọc trace và xác định cạnh bị lỗi
+### Step 2: Inspect the Trace and Identify the Failing Edge
 
-Trên trace backend, tìm trace ID và ghi:
+In the trace backend, look up the trace ID and record:
 
-- Service, span kind, span ID và quan hệ parent/child.
-- Thời điểm bắt đầu, duration và loại lỗi của cạnh.
-- HTTP status hoặc exception đã được ghi.
-- Resource attributes xác định instance nếu có.
-- Đích mạng hoặc instance được chọn nếu instrumentation có cung cấp.
+- Service, span kind, span ID, and parent/child relationships.
+- Edge start time, duration, and error type.
+- Recorded HTTP status or exception.
+- Resource attributes identifying the instance, if present.
+- Selected network target or instance, if provided by instrumentation.
 
-HTTP 502 ở gateway hoặc `orders` không chứng minh `orders` là nơi phát sinh nguyên nhân gốc. Hãy lần theo cạnh downstream. Với ví dụ lab, có thể thấy `pricing` trả 503 rồi `orders` chuyển thành 502.
+HTTP 502 at the gateway or `orders` does not prove `orders` originated the root cause. Follow the downstream edge. In the lab example, you can see `pricing` returned 503 and `orders` translated it to 502.
 
-Không cộng duration của các span lồng nhau như các thao tác độc lập. Một server span có thể đã bao gồm thời gian chờ client span; các span song song còn có thể chồng lấn.
+Never sum durations of nested spans as independent operations. A server span typically already includes the wait time of its child client span; parallel spans can also overlap.
 
-### Bước 3: Tìm log theo trace rồi thu hẹp về Pod
+### Step 3: Search Logs by Trace, Then Narrow to a Pod
 
-Ví dụ tìm log của tất cả replica `orders` đang tồn tại:
+Example searching logs across all existing `orders` replicas:
 
-~~~powershell
+```powershell
 kubectl -n $namespace logs -l app=orders -c orders --since-time=$fromUtc --timestamps=true --prefix=true --tail=-1 |
     Select-String -SimpleMatch $traceId
-~~~
+```
 
-Sau đó làm tương tự với `app=pricing` và container `pricing` nếu trace đi qua nó.
+Then repeat similarly for `app=pricing` and container `pricing` if the trace traverses it.
 
-`--prefix` giữ tên Pod và container ở mỗi dòng; `--tail=-1` tránh bỏ sót do giới hạn số dòng mặc định khi dùng selector. Dùng cả cluster và namespace để tìm trong kho log tập trung khi Pod đã bị xóa.
+`--prefix` keeps Pod and container names on each line; `--tail=-1` prevents truncation from default tail limits when querying by selector. Include both cluster and namespace when searching centralized logs after a Pod has been deleted.
 
-Lọc một dòng theo trace ID có thể bỏ mất stack trace nhiều dòng hoặc log khởi động không có ID. Khi xác định được Pod, lấy lại khoảng log đầy đủ của container đó:
+Filtering single lines by trace ID can miss multi-line stack traces or startup logs lacking an ID. Once you identify the Pod, fetch the full log window for that container:
 
-~~~powershell
+```powershell
 $podName = 'pricing-example'
 $containerName = 'pricing'
 
 kubectl -n $namespace logs $podName -c $containerName --since-time=$fromUtc --timestamps=true --tail=-1
-~~~
+```
 
-Chọn container cụ thể để không nhầm log ứng dụng với proxy hoặc sidecar. Các tùy chọn được mô tả trong [kubectl logs](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_logs/).
+Specify the exact container to avoid confusing application logs with proxy or sidecar logs. Options are documented in [kubectl logs](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_logs/).
 
-### Bước 4: Chụp danh tính và trạng thái hiện tại
+### Step 4: Capture Current Identity and Status
 
-~~~powershell
+```powershell
 $podSnapshot = kubectl -n $namespace get pod $podName -o json |
     ConvertFrom-Json
 
 if ($LASTEXITCODE -ne 0) {
-    throw 'Khong doc duoc Pod; khong tiep tuc voi snapshot khong hop le'
+    throw 'Failed to read Pod; not continuing with an invalid snapshot'
 }
 
 $podUid = $podSnapshot.metadata.uid
@@ -454,201 +454,201 @@ $observedAt = [DateTimeOffset]::UtcNow.ToString('o')
 $podSnapshot.status.containerStatuses |
     Select-Object name, ready, restartCount, containerID, state, lastState |
     ConvertTo-Json -Depth 8
-~~~
+```
 
-Đây là snapshot lúc chạy lệnh, không phải lịch sử trạng thái ở mọi thời điểm. `restartCount` hiện tại không xác định chính xác giờ từng lần restart. Kiểm tra container tương ứng, `lastState.terminated`, reason, exit code và các timestamp nếu có.
+This is a snapshot at command execution time, not a full state history over all timestamps. The current `restartCount` does not pinpoint the exact time of each prior restart. Inspect the relevant container, `lastState.terminated`, reason, exit code, and timestamps if present.
 
-Nếu trace hoặc log ghi một Pod UID khác snapshot hiện tại, dừng việc ghép theo tên. Bạn có thể đang nhìn một Pod mới có cùng tên. Cần tìm lịch sử telemetry của UID cũ.
+If traces or logs record a different Pod UID than the current snapshot, stop matching by name. You may be looking at a brand-new Pod reusing the same name. Query historical telemetry for the old UID.
 
-### Bước 5: Lấy log trước lần restart
+### Step 5: Retrieve Logs Before the Restart
 
-Nếu container đã khởi động lại và log trước còn tồn tại:
+If the container restarted and previous logs still exist:
 
-~~~powershell
+```powershell
 kubectl -n $namespace logs $podName -c $containerName --previous --since-time=$fromUtc --timestamps=true --tail=-1
-~~~
+```
 
-`--previous` nhắm đến instance container trước đó trong cùng Pod, không phải Pod trước của Deployment. Nó không phải kho lịch sử của mọi lần restart.
+`--previous` targets the previous container instance inside the same Pod, not an earlier Pod of the Deployment. It is not an archive of every historical restart.
 
-Log có thể đã rotate hoặc bị mất khi vòng đời workload kết thúc. Muốn điều tra sau khi Pod bị thay thế, cần pipeline lưu log ngoài Pod. Giới hạn của log trên node được trình bày trong [Kubernetes Logging Architecture](https://kubernetes.io/docs/concepts/cluster-administration/logging/).
+Logs may have rotated or vanished once the workload lifecycle ended. Investigating after Pod replacement requires an off-Pod log storage pipeline. Node-level log limits are explained in [Kubernetes Logging Architecture](https://kubernetes.io/docs/concepts/cluster-administration/logging/).
 
-### Bước 6: Tìm Event của đúng Pod UID
+### Step 6: Find Events for the Exact Pod UID
 
-Với selector theo schema core/v1:
+With a core/v1 schema selector:
 
-~~~powershell
+```powershell
 kubectl -n $namespace get events --field-selector "involvedObject.uid=$podUid" -o json
-~~~
+```
 
-Kiểm tra API version trả về. Nếu chủ động truy vấn `events.k8s.io/v1`, đọc các tham chiếu `regarding` và selector được API đó hỗ trợ; không giả định tên trường giống core/v1.
+Check the returned API version. If explicitly querying `events.k8s.io/v1`, inspect `regarding` references and selectors supported by that API; never assume identical field names to `core/v1`.
 
-Đọc các mốc quan sát và series trong JSON. Có thể mở rộng sang ReplicaSet, Deployment hoặc node liên quan khi dữ liệu cho thấy cần thiết. Event của node không tự chứng minh mọi Pod trên node đều chịu cùng một lỗi.
+Read observation timestamps and series in the JSON. Expand to related ReplicaSet, Deployment, or node if the evidence warrants it. A node Event does not prove every Pod on that node suffered the same error.
 
-Nếu không có quyền đọc Event, báo rõ “không có dữ liệu do quyền truy cập”, không báo “không có Event”. Tương tự, không nâng quyền ServiceAccount ứng dụng chỉ để người vận hành xem được toàn bộ cluster.
+If you lack permission to read Events, state clearly "no data due to access permissions" rather than "no Events." Likewise, never escalate the application ServiceAccount's permissions solely so operators can view cluster-wide data.
 
-### Bước 7: Ghép timeline và đánh dấu mức chắc chắn
+### Step 7: Assemble a Timeline and Mark Confidence Levels
 
-Tạo bảng gồm thời gian UTC, nguồn, định danh đối tượng, quan sát và suy luận. Giữ nguyên timestamp gốc và chỉ chuẩn hóa múi giờ để trình bày.
+Create a table with UTC timestamp, source, object identifier, observation, and inference. Keep original timestamps and normalize only time zones for presentation.
 
-Không sửa log thiếu field bằng cách tự suy ra trace ID hoặc Pod UID từ dòng ở gần. Nếu phải nối bằng thời gian và IP, ghi rõ đó là suy luận và nêu độ chắc chắn.
+Never patch missing log fields by inferring a trace ID or Pod UID from adjacent lines. If you must correlate by time and IP, label it explicitly as an inference and state your confidence level.
 
-## 8. Ví dụ điều tra: container restart trong lúc gọi downstream
+## 8. Investigation Example: Container Restart During a Downstream Call
 
-Giả sử một hệ thống dùng DiscoveryClient và Spring Cloud LoadBalancer để gọi trực tiếp instance `pricing`. Đội dự án có thêm log lựa chọn đích, nối được IP với Pod UID ở thời điểm gọi. Bảng sau là dữ liệu giả định cho bài học, không phải đầu ra mặc định của framework:
+Suppose a system uses `DiscoveryClient` and Spring Cloud LoadBalancer to call `pricing` instances directly. The project team added target-selection logging, linking IPs to Pod UIDs at call time. The table below is hypothetical data for this lesson, not default framework output:
 
-| UTC | Nguồn | Quan sát |
+| UTC | Source | Observation |
 | --- | --- | --- |
-| 03:15:00.000 | Trace orders | Client span bắt đầu gọi pricing |
-| 03:15:00.010 | Log chọn đích | Đích là IP 10.42.3.17, thuộc Pod UID U ở thời điểm đó |
-| 03:15:00.210 | Trạng thái container được thu thập sau đó | Container trong Pod UID U có lần kết thúc với reason OOMKilled và finishedAt quanh mốc này |
-| 03:15:00.240 | Trace/log orders | Lời gọi đến đích gặp connection reset |
-| 03:15:00.300 | Phản hồi ứng dụng | Người dùng nhận lỗi 5xx |
-| 03:15:02.000 | Event nếu reporter phát và hệ thống còn lưu | Có tín hiệu liên quan đến tình trạng probe hoặc việc chờ restart |
-| 03:15:03.000 | Log khởi động | Tiến trình pricing mới bắt đầu trong cùng Pod UID U |
+| 03:15:00.000 | `orders` trace | Client span begins calling `pricing` |
+| 03:15:00.010 | Target-selection log | Target is IP `10.42.3.17`, belonging to Pod UID U at that moment |
+| 03:15:00.210 | Container status collected later | Container in Pod UID U has a termination with reason `OOMKilled` and `finishedAt` around this mark |
+| 03:15:00.240 | `orders` trace/log | Call to target encounters connection reset |
+| 03:15:00.300 | Application response | User receives 5xx error |
+| 03:15:02.000 | Event if emitted by reporter and retained | Signal regarding probe status or restart backoff |
+| 03:15:03.000 | Startup log | New `pricing` process starts inside the same Pod UID U |
 
-Các mốc từ nhiều nguồn có thể lệch do đồng hồ và thời điểm thu thập. Không dùng độ chính xác hiển thị tới mili giây để ngầm khẳng định đồng hồ mọi node chính xác tới mili giây.
+Timestamps across sources can skew due to clocks and collection timing. Do not treat millisecond display precision as proof that every node's clock is millisecond-synchronized.
 
-Có thể kết luận có căn cứ:
+Well-supported conclusions:
 
-- Lỗi request xảy ra ở lời gọi downstream.
-- Đích đã được nối với Pod UID U bằng bằng chứng tại thời điểm đó.
-- Container của Pod U đã bị kết thúc với reason `OOMKilled` trong khoảng liên quan.
-- Restart tạo ra tiến trình mới dù Pod UID vẫn như cũ.
+- The request failure occurred on the downstream call.
+- The target was linked to Pod UID U by contemporaneous evidence.
+- Pod U's container terminated with reason `OOMKilled` in the relevant window.
+- The restart spawned a new process even though Pod UID stayed the same.
 
-Chưa đủ căn cứ để kết luận:
+Conclusions lacking sufficient evidence:
 
-- Đó là lỗi rò rỉ heap Java cụ thể nào.
-- Một thay đổi ConfigMap trước đó là nguyên nhân làm tăng bộ nhớ.
-- Mọi lỗi 5xx trong cùng phút đều do Pod này.
-- Tất cả client đã nhìn thấy cùng một tập endpoint ở cùng thời điểm.
+- Which specific Java heap leak caused it.
+- That an earlier ConfigMap change caused the memory growth.
+- That every 5xx error during that minute came from this Pod.
+- That all clients saw the exact same endpoint set at the same instant.
 
-Cần thêm bằng chứng như memory metrics, giới hạn container, native memory, tải và hồ sơ bộ nhớ để giải thích vì sao OOM xảy ra. Exit code 137 riêng lẻ không đủ để gán nguyên nhân OOM; ở đây reason của trạng thái container là dữ liệu bổ sung quan trọng.
+Additional evidence such as memory metrics, container limits, native memory, load, and memory profiles is needed to explain why OOM occurred. Exit code 137 alone is insufficient to assign OOM as the cause; here the container status `reason` is vital supporting data.
 
-Nếu không có log ánh xạ đích hoặc server span có Pod UID, việc nối client span với Pod U chỉ bằng “IP hiện tại trùng nhau” là yếu hơn. IP đó có thể đã được tái sử dụng hoặc chỉ là IP của Service. Hãy ghi rõ thiếu bằng chứng thay vì hoàn thiện câu chuyện bằng suy đoán.
+Without target-mapping logs or a server span containing Pod UID, linking a client span to Pod U merely by "current IP matches" is much weaker. That IP may have been reassigned or be a Service IP. Explicitly note missing evidence rather than filling gaps with speculation.
 
-Kubernetes Event trong tình huống này là dữ liệu hỗ trợ. Nguyên nhân kết thúc container cần đối chiếu trạng thái và telemetry tương ứng, không bắt buộc phải có một Event mang tên `OOMKilled`.
+Kubernetes Events in this scenario are supporting data. Container termination causes must be verified via container status and relevant telemetry, without requiring an Event explicitly titled `OOMKilled`.
 
-## 9. Đối chiếu các tính năng Spring Cloud Kubernetes
+## 9. Cross-Checking Spring Cloud Kubernetes Features
 
-| Thành phần đang dùng | Bằng chứng nên nối | Kết luận cần tránh |
+| Active Component | Evidence to Link | Conclusions to Avoid |
 | --- | --- | --- |
-| DiscoveryClient | Log đồng bộ/discovery, namespace, loại endpoint và tập instance tại thời điểm lỗi | “Service tồn tại nên discovery chắc chắn đúng” |
-| Spring Cloud LoadBalancer | Client span, lần chọn đích, retry và dữ liệu instance | “Mỗi span tương ứng đúng một lần chọn instance” khi có retry hoặc instrumentation khác |
-| ConfigMap/Secret | Thao tác đọc, kết quả API, revision công khai, bước áp dụng | “API đọc thành công nên nghiệp vụ đang dùng giá trị mới” |
-| Configuration Watcher | Nguồn thay đổi, ứng dụng đích, kết quả thông báo và log refresh | “Watcher nhận sự kiện nên mọi replica đã cập nhật” |
-| Actuator và Pod health | Kết quả health group, probe, trạng thái container và trace nghiệp vụ | “Pod Ready nên mọi request phải thành công” |
+| `DiscoveryClient` | Sync/discovery logs, namespace, endpoint type, and instance list at error time | "Service exists so discovery must be right" |
+| Spring Cloud LoadBalancer | Client spans, target selection attempts, retries, and instance data | "One span equals exactly one instance selection" when retries or custom instrumentation exist |
+| ConfigMap/Secret | Read operations, API results, published revision, apply step | "API read succeeded so business logic uses new value" |
+| Configuration Watcher | Change source, target application, notification outcomes, and refresh logs | "Watcher received the event so all replicas updated" |
+| Actuator and Pod health | Health group results, probes, container status, and business traces | "Pod is Ready so every request must succeed" |
 
-Configuration Watcher có thể gửi thông báo refresh qua HTTP hoặc qua Bus. Nó là một tiến trình có log, đường kết nối và danh tính riêng; xem [Configuration Watcher 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
+Configuration Watcher can send refresh notifications via HTTP or via Bus. It is a separate process with its own logs, network paths, and identity; see [Configuration Watcher 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
 
-Một thay đổi cấu hình lúc 03:14 có thể ảnh hưởng hàng nghìn request sau đó. Không gán tất cả request ấy vào cùng trace của Watcher. Dùng revision và danh tính instance để nối thay đổi với hành vi, còn trace giữ quan hệ của từng luồng thực thi.
+A configuration change at 03:14 can affect thousands of subsequent requests. Never attach all those requests to Watcher's own trace. Use revisions and instance identity to connect changes to behavior, while keeping traces scoped to individual execution flows.
 
-Nếu HTTP refresh đã được instrument và có propagation, lời gọi Watcher đến ứng dụng có thể có trace của riêng luồng refresh. Việc đó không làm các request nghiệp vụ tương lai tự trở thành con của luồng đó. Không mặc định Watcher có sẵn toàn bộ instrumentation cần cho cách nối này.
+If HTTP refresh is instrumented with propagation, Watcher's call to the application may have its own refresh trace. That does not make future business requests children of that refresh trace. Never assume Watcher includes all instrumentation required for such linking out of the box.
 
-Với lỗi 403 khi đọc tài nguyên, ghi resource, verb, namespace, kết quả và danh tính liên quan. Đừng chờ một Kubernetes Event để xác nhận mọi lỗi RBAC. API audit log, nếu cluster có cấu hình và bạn được phép đọc, là nguồn khác với Event và có mục đích riêng.
+For 403 errors reading resources, record resource, verb, namespace, outcome, and relevant identity. Do not wait for a Kubernetes Event to confirm every RBAC failure. API audit logs, if enabled and accessible in your cluster, are a distinct source from Events with their own purpose.
 
-Không log token ServiceAccount, header Authorization, giá trị Secret hoặc toàn bộ cấu hình chỉ để nối request. Revision công khai và metadata nguồn thường đủ cho bước đối chiếu ban đầu.
+Never log ServiceAccount tokens, `Authorization` headers, Secret values, or full configurations solely to correlate requests. Published revisions and source metadata usually suffice for initial correlation.
 
-## 10. Bài thực hành: lỗi HTTP có trace nhưng không có Event tương ứng
+## 10. Hands-On: An HTTP Error with a Trace but No Corresponding Event
 
-Mục tiêu là kiểm chứng rằng ba nguồn dữ liệu bổ sung cho nhau và không bắt buộc cùng có bản ghi cho một lỗi.
+The objective is to verify that the three data sources complement each other and do not all have to emit a record for a single error.
 
-### Bước 1: Tạo đường quan sát đến orders
+### Step 1: Establish an Observation Path to orders
 
-Chọn một Pod `orders` đang chạy trong lab, ghi Pod name và UID. Mở port-forward trong một terminal riêng:
+Pick a running `orders` Pod in the lab and record its Pod name and UID. Open a port-forward in a dedicated terminal:
 
-~~~powershell
+```powershell
 kubectl -n obs-lab port-forward pod/orders-example 18080:8080
-~~~
+```
 
-Thay `orders-example` bằng tên thực tế. Port-forward vào một Pod giúp cố định instance vào; nó không mô phỏng đầy đủ đường Ingress hoặc load balancer bên ngoài.
+Replace `orders-example` with the actual name. Port-forwarding to one Pod pins the entry instance; it does not fully simulate an external Ingress or load balancer path.
 
-### Bước 2: Gửi một request có trace context hợp lệ
+### Step 2: Send a Request with Valid Trace Context
 
-Nếu hai ứng dụng được cấu hình nhận W3C Trace Context, có thể dùng request lab sau:
+If both applications are configured for W3C Trace Context, send the following lab request:
 
-~~~powershell
+```powershell
 curl.exe --include --header "traceparent: 00-9a4e5b2f1c8d4076ab93d581c27e604f-1000000000000001-01" "http://127.0.0.1:18080/demo/quote?fail=true"
-~~~
+```
 
-Header minh họa gồm version, trace ID, parent span ID và trace flags theo [W3C Trace Context](https://www.w3.org/TR/trace-context/). Đây là ID cố định để tìm một lượt thử; dùng ID mới cho các lượt sau, không tái dùng một ID cho mọi request.
+The illustrative header carries version, trace ID, parent span ID, and trace flags per [W3C Trace Context](https://www.w3.org/TR/trace-context/). This fixed ID is for locating one test run; use a fresh ID for subsequent runs rather than reusing one ID across every request.
 
-Trace context do client gửi không phải chứng cứ xác thực người dùng. Biên tiếp nhận cần có chính sách tin cậy phù hợp; không dùng trace ID làm khóa quyền truy cập.
+Client-supplied trace context is not user authentication proof. Entry boundaries must enforce appropriate trust policies; never use trace IDs as access-control keys.
 
-Nếu propagation format của hệ thống là format khác hoặc gateway có chính sách tạo trace mới, không mặc định backend sẽ giữ ID trong ví dụ. Kiểm tra ID thực tế trong log ở điểm vào trước.
+If your system uses a different propagation format or a gateway enforces generating a new trace, do not assume the backend retains the example ID. Check the actual ID in entry-point logs first.
 
-### Bước 3: Đối chiếu trace và log
+### Step 3: Cross-Check Trace and Logs
 
-Với đúng mã mẫu và đường gọi hoạt động:
+With the sample code and a working call path:
 
-- `pricing` chủ động trả 503 cho `fail=true`.
-- `orders` ghi `pricing_call_failed` với downstream status 503 và trả 502.
-- Trace có cạnh đi từ `orders` đến `pricing` nếu instrumentation và export hoạt động.
-- Log của hai dịch vụ mang cùng trace ID ở scope tương ứng, còn span ID có thể khác.
+- `pricing` deliberately returns 503 for `fail=true`.
+- `orders` logs `pricing_call_failed` with downstream status 503 and returns 502.
+- The trace contains an edge from `orders` to `pricing` if instrumentation and export are working.
+- Logs in both services carry the same trace ID in their respective scopes, while span IDs may differ.
 
-Tìm log của request trên từng dịch vụ và đối chiếu Pod UID. Nếu trace có dữ liệu resource Kubernetes, kiểm tra nó có khớp metadata log không.
+Search request logs on each service and check Pod UIDs. If the trace includes Kubernetes resource attributes, verify they match the log metadata.
 
-Nếu không tìm thấy trace, kiểm tra sampling, propagation, exporter và cửa sổ thời gian. Không đổi ngay kết luận thành “request chưa bao giờ chạy”.
+If no trace appears, check sampling, propagation, exporters, and time windows. Do not immediately conclude "the request never ran."
 
-### Bước 4: Đọc Event và trạng thái Pod
+### Step 4: Inspect Events and Pod Status
 
-Dùng UID của các Pod tham gia để đọc Event và trạng thái container. Bạn có thể không thấy Event lỗi nào do lỗi HTTP này: ứng dụng chủ động trả 503 không bắt buộc gây restart, probe thất bại hoặc tạo Event Kubernetes.
+Use the participating Pods' UIDs to check Events and container status. You may see zero error Events for this HTTP failure: an application deliberately returning 503 does not necessarily trigger a restart, probe failure, or Kubernetes Event.
 
-Đừng tạo một Event giả chỉ để đủ ba loại dữ liệu. Báo cáo trung thực: “Đã thấy lỗi HTTP trong trace và log; không có Event liên quan trong dữ liệu đã thu thập.”
+Never fabricate an Event just to fill all three data categories. Report honestly: "Observed HTTP error in trace and logs; no related Events in collected data."
 
-### Bước 5: So sánh với một request thành công
+### Step 5: Compare Against a Successful Request
 
-Gửi `fail=false` với trace ID mới. So sánh cùng cạnh HTTP, log và instance. Request này giúp kiểm tra khả năng quan sát của đường gọi, nhưng không chứng minh mọi đường lỗi mạng hoặc mọi replica đều được instrument đầy đủ.
+Send `fail=false` with a new trace ID. Compare the same HTTP edge, logs, and instances. This request verifies call-path observability, without proving every network failure path or every replica is fully instrumented.
 
-Không cần restart Pod hoặc đổi RBAC trong bài thực hành này. Tình huống restart ở phần trước dùng để luyện đọc bằng chứng đã thu thập.
+No Pod restart or RBAC change is needed in this lab. The restart scenario earlier served as practice for reading collected evidence.
 
-## 11. Khi dữ liệu bị thiếu hoặc mâu thuẫn
+## 11. When Data Is Missing or Contradictory
 
-| Hiện tượng | Hướng kiểm tra |
+| Symptom | Investigation Direction |
 | --- | --- |
-| Log có trace ID nhưng backend không có trace | Sampling, span chưa hoàn tất, exporter lỗi, collector drop hoặc thời gian lưu |
-| Hai service có hai trace ID khác nhau | Propagation format, client builder, proxy/gateway, context bị mất hoặc luồng bất đồng bộ |
-| Trace chỉ có client span, không có server span | Kết nối chưa đến server, thiếu instrumentation, sampling khác hoặc server chưa xuất span |
-| Log có cùng tên Pod nhưng UID khác | Đã thay thế Pod; tách hai vòng đời |
-| Pod UID giống nhau nhưng log startup lặp lại | Kiểm tra restart count và container ID |
-| Event xuất hiện trước hoặc sau trace theo thứ tự khó hiểu | Clock skew, series gộp, mốc quan sát khác nhau hoặc collector trễ |
-| `kubectl logs` không có dữ liệu mà kho log vẫn có | Pod đã bị xóa, log đã rotate hoặc phạm vi truy vấn khác |
-| Không có Event trong API nhưng kho Event có bản ghi cũ | Khác thời gian lưu hoặc bản ghi đã được lưu ngoài API |
+| Logs have trace ID but backend has no trace | Sampling, unfinished span, exporter failure, collector drop, or retention |
+| Two services show two different trace IDs | Propagation format, client builder, proxy/gateway, dropped context, or async boundary |
+| Trace has client span only, no server span | Connection never reached server, missing instrumentation, different sampling, or server failed to export |
+| Logs share Pod name but have different UIDs | Pod was replaced; separate the two lifecycles |
+| Pod UID matches yet startup logs repeat | Check restart count and container ID |
+| Event appears before or after trace in puzzling order | Clock skew, aggregated series, differing observation checkpoints, or collector lag |
+| `kubectl logs` is empty while log store has data | Pod deleted, logs rotated, or different query scope |
+| No Events in API yet Event store holds old records | Different retention or records persisted outside the API |
 
-Một server span bị thiếu không tự chứng minh server không nhận request. Có thể tiến trình chết trước khi xuất span. Ngược lại, log “bắt đầu xử lý” cũng không chứng minh request đã hoàn tất.
+A missing server span does not prove the server never received the request. The process may have crashed before exporting the span. Conversely, a "processing started" log does not prove the request finished.
 
-Trace được lấy mẫu là một tập quan sát, không phải toàn bộ lưu lượng. Khi nghi ngờ mất dữ liệu, xem cả tỷ lệ thu thập và sức khỏe pipeline. Việc tăng sampling cũng không sửa được lỗi mất context hay enrichment sai.
+Sampled traces are an observed subset, not full traffic. When suspecting missing data, inspect both sampling rates and pipeline health. Increasing sampling also cannot fix dropped context or bad enrichment.
 
-Nếu dùng OpenTelemetry Collector để bổ sung resource attributes, kiểm tra quy tắc liên kết dữ liệu với Pod và quyền metadata. Collector có thể biến đổi hoặc bổ sung telemetry nhưng không tự chứng minh quan hệ nhân quả giữa Event và span. Xem [Transforming telemetry](https://opentelemetry.io/docs/collector/transforming-telemetry/).
+When using the OpenTelemetry Collector to add resource attributes, verify Pod association rules and metadata permissions. The collector can transform or enrich telemetry without proving causality between Events and spans. See [Transforming Telemetry](https://opentelemetry.io/docs/collector/transforming-telemetry/).
 
-Các bản ghi đến từ node hoặc proxy cần được gắn đúng nguồn. Gán tất cả telemetry đi qua một gateway về Pod của gateway sẽ phá hỏng khả năng nối với Pod ứng dụng.
+Records coming from nodes or proxies must be attributed to their true source. Attributing all telemetry passing through a gateway to the gateway's Pod breaks linking back to the application Pod.
 
-## 12. Viết kết luận có thể kiểm chứng
+## 12. Writing Verifiable Conclusions
 
-Một bản kết luận ngắn nên tách quan sát, suy luận và điểm còn thiếu:
+A concise conclusion should separate observations, inferences, and open gaps:
 
-~~~text
-Triệu chứng:
-  Một nhóm request orders trả 5xx trong khoảng UTC đã xác định.
+```text
+Symptom:
+  A group of orders requests returned 5xx within the identified UTC window.
 
-Định danh:
-  Cluster, namespace, trace ID, service, Pod UID và container liên quan.
+Identifiers:
+  Cluster, namespace, trace ID, service, Pod UID, and relevant container.
 
-Đã xác nhận:
-  Client span đến pricing bị lỗi.
-  Bằng chứng chọn đích nối lời gọi với Pod UID cụ thể.
-  Trạng thái container cho thấy lần kết thúc có reason OOMKilled.
+Confirmed:
+  The client span to pricing failed.
+  Target-selection evidence links the call to a specific Pod UID.
+  Container status shows a termination with reason OOMKilled.
 
-Suy luận:
-  Lần kết thúc container có khả năng liên quan trực tiếp đến lỗi lời gọi.
+Inferred:
+  Container termination is likely directly related to the call failure.
 
-Chưa xác định:
-  Nguyên nhân khiến bộ nhớ vượt giới hạn.
-  Phạm vi toàn bộ request bị ảnh hưởng.
+Unverified:
+  What caused memory to exceed the limit.
+  Full scope of affected requests.
 
-Bước tiếp theo:
-  Đối chiếu số đo bộ nhớ, giới hạn, tải và dữ liệu chẩn đoán bộ nhớ.
-~~~
+Next steps:
+  Cross-check memory metrics, limits, load, and memory diagnostic data.
+```
 
-Chỉ dùng “đã xác nhận” cho điều nguồn dữ liệu thực sự chứng minh. Nếu thời gian giữa hai nguồn gần hơn sai số đồng hồ, đừng khẳng định thứ tự chính xác chỉ bằng timestamp.
+Use "confirmed" only for what data sources directly prove. When timestamps from two sources are closer than clock skew, never assert strict ordering from timestamps alone.
 
-Một kết quả điều tra tốt không cần ép đủ cả ba loại bản ghi. Nó cần nối đúng request với đúng instance và vòng đời, giải thích giới hạn của từng nguồn, rồi dùng các bằng chứng độc lập để tăng hoặc giảm độ tin cậy của giả thuyết. Đó là cách biến log, Kubernetes Event và distributed trace thành công cụ vận hành hữu ích cho các ứng dụng Spring Cloud Kubernetes.
+A strong investigation does not force all three record types into every story. It links the exact request to the exact instance and lifecycle, explains each source's limits, and uses independent evidence to strengthen or weaken hypotheses. That is how logs, Kubernetes Events, and distributed traces become practical operational tools for Spring Cloud Kubernetes applications.

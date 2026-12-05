@@ -1,24 +1,24 @@
-# ObservationRegistry, MeterRegistry và tracing bridge trong ứng dụng Spring AI
+# ObservationRegistry, MeterRegistry, and Tracing Bridge in Spring AI Applications
 
-Khi một ứng dụng Spring AI trả lời chậm sau khi đổi model, nhóm phát triển thường hỏi: **Request mất bao lâu? Bước nào chậm? Trace có liên kết được tới truy xuất RAG và tool không?** Một `Observation` có thể mô tả hoạt động cần đo, nhưng không tự bảo đảm rằng duration sẽ xuất hiện trên Prometheus hoặc span sẽ tới tracing backend. Muốn thiết kế observability đúng, cần hiểu rõ **`ObservationRegistry`**, **`MeterRegistry`** và **tracing bridge** làm những nhiệm vụ khác nhau như thế nào.
+When a Spring AI application responds slowly after a model change, the development team often asks: **How long did the request take? Which step was slow? Are traces linked to RAG retrieval and tool calls?** An `Observation` can describe the activity to measure, but does not by itself guarantee that duration will appear in Prometheus or that spans will reach a tracing backend. To design observability properly, you must understand the distinct roles of **`ObservationRegistry`**, **`MeterRegistry`**, and the **tracing bridge**.
 
-Bài này thuộc chương **Nền tảng quan sát** trong module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module hướng tới đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, relevance, fact checking và kiểm thử RAG/tool calling; đồng thời dùng metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm giữa các phiên bản prompt, model và pipeline.
+This lesson belongs to the **Observability Platforms** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module aims to evaluate Spring AI application quality using datasets, relevance, fact checking, and RAG/tool calling tests, while using metrics, traces, cost, and latency to detect causes of regressions across prompt, model, and pipeline versions.
 
-Tư tưởng cốt lõi: **ObservationRegistry nhận và điều phối lifecycle; MeterRegistry quản lý các phép đo; tracing bridge kết nối Micrometer Tracing với tracer cụ thể.** Tất cả đều phục vụ quan sát kỹ thuật, không tự xác nhận tác vụ nghiệp vụ thành công hoặc câu trả lời AI chính xác.
+Core idea: **`ObservationRegistry` receives and coordinates the lifecycle; `MeterRegistry` manages measurements; the tracing bridge connects Micrometer Tracing to a concrete tracer.** All of them serve technical observation and do not by themselves confirm business task success or AI answer accuracy.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của `Observation`, `ObservationRegistry`, `ObservationHandler`, `MeterRegistry`, `Tracer` và tracing bridge.
-2. Phân biệt việc **instrument một hoạt động** với việc **lưu được metric** hay **xuất được distributed trace**.
-3. Cấu hình hướng metrics qua Prometheus và hướng traces qua OpenTelemetry/OTLP trong Spring Boot với dependency tương thích.
-4. Viết Java dùng Observation API và MeterRegistry để đo custom RAG/evaluation mà không đếm trùng.
-5. Dùng trace ID/span ID, parent context, low/high cardinality attributes và context propagation đúng mục đích.
-6. Phân biệt lỗi kỹ thuật, verdict chất lượng và trạng thái nghiệp vụ từ kết quả công cụ.
-7. Phân tích các triệu chứng như “có metrics nhưng không có traces”, “spans rời nhau” và “p95 tăng sau thay prompt”.
+1. Explain the roles of `Observation`, `ObservationRegistry`, `ObservationHandler`, `MeterRegistry`, `Tracer`, and the tracing bridge.
+2. Distinguish **instrumenting an activity** from **persisting a metric** or **exporting a distributed trace**.
+3. Configure metrics export via Prometheus and traces export via OpenTelemetry/OTLP in Spring Boot with compatible dependencies.
+4. Write Java using the Observation API and `MeterRegistry` to measure custom RAG/evaluation steps without double-counting.
+5. Use trace ID/span ID, parent context, low/high-cardinality attributes, and context propagation appropriately.
+6. Separate technical errors, quality verdicts, and business statuses from tool outcomes.
+7. Diagnose symptoms such as "metrics exist but no traces", "disconnected spans", and "p95 increased after prompt change".
 
-## 2. Kiến trúc tổng thể: một Observation, nhiều tuyến xuất
+## 2. Overall Architecture: One Observation, Multiple Export Paths
 
 ```mermaid
 flowchart TD
@@ -28,33 +28,33 @@ flowchart TD
     MH --> MR["MeterRegistry"]
     MR --> PROM["Metrics exporter / Prometheus"]
     TH --> TR["Micrometer Tracer"]
-    TR --> BR["Tracing bridge: OTel hoặc Brave"]
+    TR --> BR["Tracing bridge: OTel or Brave"]
     BR --> EXP["Span exporter / collector"]
     EXP --> BACK["Tracing backend"]
 ```
 
-Sơ đồ mô tả một **hệ thống có đủ các thành phần đã cấu hình**, không phải lời hứa rằng chỉ thêm một dependency là mọi mũi tên hoạt động. Trên thực tế có thể chỉ có metrics, chỉ có traces, cả hai hoặc chưa có đường xuất.
+The diagram depicts a **system with all required components configured**, not a promise that adding a single dependency makes every arrow work. In practice, you may have metrics only, traces only, both, or no export path yet.
 
-| Thành phần | Trách nhiệm | Không phải là |
+| Component | Responsibility | What it is not |
 |---|---|---|
-| **`ObservationRegistry`** | Quản lý handlers, conventions, filters và các sự kiện vòng đời Observation. | Kho time series hoặc tracing backend. |
-| **`MeterRegistry`** | Đăng ký counter, timer, gauge, distribution summary; cung cấp phép đo cho registry/exporter. | Bộ quản lý parent-child trace. |
-| **`ObservationHandler`** | Chuyển `onStart/onStop/onError/...` thành cập nhật metric, span hoặc xử lý tùy chỉnh. | Business rule validator. |
-| **`Micrometer Tracer`** | API tạo/truy cập span, scope và trace context theo Micrometer Tracing. | Collector hay công cụ hiển thị traces. |
-| **Tracing bridge** | Adapter từ Micrometer Tracing tới triển khai OTel/Brave. | Exporter hoặc nguồn chân lý giao dịch. |
-| **Exporter/Collector** | Chuyển dữ liệu đến backend quan sát. | Model evaluator hoặc công cụ xác nhận nghiệp vụ. |
+| **`ObservationRegistry`** | Manages handlers, conventions, filters, and Observation lifecycle events. | Time-series store or tracing backend. |
+| **`MeterRegistry`** | Registers counters, timers, gauges, distribution summaries; provides measurements to registries/exporters. | Manager of parent-child traces. |
+| **`ObservationHandler`** | Converts `onStart/onStop/onError/...` into metric updates, spans, or custom processing. | Business rule validator. |
+| **`Micrometer Tracer`** | API to create/access spans, scopes, and trace context via Micrometer Tracing. | Collector or trace visualization UI. |
+| **Tracing bridge** | Adapter from Micrometer Tracing to an OTel/Brave implementation. | Exporter or source of truth for transactions. |
+| **Exporter/Collector** | Transmits data to observability backends. | Model evaluator or business confirmation tool. |
 
-### 2.1. Ví dụ xuyên suốt
+### 2.1. Running Example
 
-Người dùng hỏi: “Đơn ORD-1042 của tôi đã được hoàn tiền chưa?” Ứng dụng:
+A user asks: "Has my order ORD-1042 been refunded yet?" The application:
 
-1. Kiểm tra quyền xem đơn.
-2. Truy xuất chính sách RAG, nếu cần.
-3. Gọi `lookupRefundStatus`.
-4. Sinh câu trả lời bằng model.
-5. Kiểm tra lời đáp có nhất quán với kết quả công cụ không.
+1. Verifies permission to view the order.
+2. Retrieves RAG policies, if needed.
+3. Calls `lookupRefundStatus`.
+4. Generates an answer with the model.
+5. Checks whether the answer is consistent with the tool result.
 
-Các tín hiệu:
+Signals:
 
 ```text
 Observation       app.ai.support.request
@@ -65,28 +65,28 @@ Span              request -> retrieval -> model -> tool -> evaluation
 Verified outcome  refund.status = PENDING
 ```
 
-Nếu tool trả `PENDING`, **không được nói “Đã hoàn tiền”** chỉ vì trace của lời gọi tool thành công ở tầng kỹ thuật.
+If the tool returns `PENDING`, **never say "Refund completed"** merely because the tool call's trace succeeded at the technical layer.
 
-## 3. ObservationRegistry: nơi điều phối vòng đời quan sát
+## 3. ObservationRegistry: Coordinating the Observation Lifecycle
 
-`ObservationRegistry` thuộc Micrometer Observation. Một `Observation` biểu diễn một hoạt động có tên và metadata, thường thực hiện các thao tác:
+`ObservationRegistry` belongs to Micrometer Observation. An `Observation` represents a named activity with metadata and typically executes these operations:
 
 ```text
 createNotStarted -> start -> openScope
-                 -> event / error (nếu có)
+                 -> event / error (if any)
                  -> closeScope -> stop
 ```
 
-Registry có thể chứa:
+The registry can contain:
 
-- **Observation handlers:** nhận lifecycle và chuyển thành metrics, tracing hoặc hành vi tùy chỉnh.
-- **Observation conventions:** chuẩn hóa tên, contextual name và low/high-cardinality key-values.
-- **Observation predicates/filters:** quy định phép quan sát nào được xử lý và cách sửa context theo cấu hình.
-- **Scope/current observation:** hỗ trợ liên kết các hoạt động lồng nhau khi có integration phù hợp.
+- **Observation handlers:** receive lifecycle callbacks and turn them into metrics, tracing, or custom behavior.
+- **Observation conventions:** standardize names, contextual names, and low/high-cardinality key-values.
+- **Observation predicates/filters:** determine which observations are processed and how context is modified by configuration.
+- **Scope/current observation:** enables linking nested activities when appropriate integration is present.
 
-**Lưu ý:** scope không phải vòng đời hoàn chỉnh. `Scope.close()` khôi phục context hiện hành; `Observation.stop()` mới kết thúc hoạt động và cho handlers biết để hoàn thành timer/span.
+**Note:** scope is not the entire lifecycle. `Scope.close()` restores the active context; `Observation.stop()` ends the activity and signals handlers to finish timers/spans.
 
-### 3.1. Ví dụ Java tạo Observation
+### 3.1. Java Example Creating an Observation
 
 ```java
 import io.micrometer.observation.Observation;
@@ -107,15 +107,15 @@ public final class RetrievalService {
     }
 
     private String authorizedSearch(String question) {
-        // Minh họa: triển khai thật cần xác thực và truy xuất nguồn.
-        return "Context được cấp quyền";
+        // Illustration: real implementation must authenticate and retrieve sources.
+        return "Authorized context";
     }
 }
 ```
 
-`.observe(...)` giúp thực hiện start, mở scope, chạy lambda, báo exception khi có và kết thúc observation theo API Micrometer. Nó thích hợp cho đoạn mã **đồng bộ**. Với streaming hoặc callback bất đồng bộ, cần đo theo lifecycle thực tế thay vì chỉ bọc thao tác tạo publisher.
+`.observe(...)` handles starting, opening scope, running the lambda, reporting exceptions if thrown, and stopping the observation per the Micrometer API. It fits **synchronous** code. For streaming or async callbacks, measure according to the actual lifecycle rather than wrapping only publisher creation.
 
-### 3.2. Có Observation nhưng không có signal
+### 3.2. Having an Observation Without Signals
 
 ```java
 ObservationRegistry registry = ObservationRegistry.create();
@@ -124,33 +124,33 @@ Observation.createNotStarted("app.ai.demo", registry)
     .observe(() -> doWork());
 ```
 
-Nếu registry này **không có handler metrics/tracing**, đoạn code vẫn chạy nhưng không có timer/span mong muốn. Khi dùng Spring Boot đã có auto-configuration, đừng tạo registry cô lập rồi mong metrics/traces tự xuất hiện ở các registry do Boot quản lý.
+If this registry **has no metrics/tracing handlers**, the code still runs but produces no desired timers or spans. When using Spring Boot with auto-configuration, avoid creating an isolated registry and expecting metrics/traces to appear in the Boot-managed registries.
 
-### 3.3. Hai cách instrument
+### 3.3. Choosing How to Instrument
 
-| Tình huống | Cách triển khai |
+| Situation | Implementation approach |
 |---|---|
-| Bao một thao tác đồng bộ, không cần mốc riêng | `Observation.createNotStarted(...).observe(() -> work())`. |
-| Cần event giữa các bước, điều khiển scope | Quản lý `start/openScope/event/error/stop` thủ công. |
-| Cần đo số lần occurrence độc lập | `Counter` trực tiếp qua `MeterRegistry`. |
-| Cần thông tin thời gian và quan hệ trace | Observation với handlers metrics + tracing thích hợp. |
-| Công việc bất đồng bộ hoặc streaming | Instrument theo điểm bắt đầu/hoàn tất thực tế và cơ chế propagation. |
+| Wrapping a synchronous operation with no custom milestones | `Observation.createNotStarted(...).observe(() -> work())`. |
+| Needing intermediate events and scope control | Manage `start/openScope/event/error/stop` manually. |
+| Needing standalone occurrence counts | `Counter` directly via `MeterRegistry`. |
+| Needing timing and trace relationships | Observation with appropriate metrics + tracing handlers. |
+| Asynchronous or streaming work | Instrument at actual start/completion points with propagation mechanisms. |
 
-## 4. MeterRegistry: quản lý số đo và time series
+## 4. MeterRegistry: Managing Measurements and Time Series
 
-`MeterRegistry` là API lõi của Micrometer Metrics. Nó quản lý các loại meter:
+`MeterRegistry` is the core API of Micrometer Metrics. It manages meter types:
 
-| Meter | Ý nghĩa | Ví dụ trong ứng dụng Spring AI |
+| Meter | Meaning | Example in a Spring AI app |
 |---|---|---|
-| **Counter** | Số lần tăng tích lũy. | Số tool timeout hoặc số case evaluation FAIL. |
-| **Timer** | Số lần và duration của operation. | Thời gian retrieval, model và validator. |
-| **DistributionSummary** | Phân bố giá trị không nhất thiết là thời gian. | Số chunk dùng hoặc số token. |
-| **Gauge** | Giá trị đang quan sát. | Số job đang chờ, hàng đợi xử lý. |
-| **LongTaskTimer** | Thời gian các tác vụ kéo dài khi còn chạy. | Pipeline xử lý lâu hoặc job asynchronous. |
+| **Counter** | Cumulative increment count. | Tool timeouts or `FAIL` evaluation cases. |
+| **Timer** | Execution count and duration of an operation. | Retrieval, model, and validator duration. |
+| **DistributionSummary** | Distribution of non-duration values. | Chunks used or token count. |
+| **Gauge** | Currently observed instantaneous value. | Pending jobs or queue depth. |
+| **LongTaskTimer** | Elapsed time of long-running tasks while still active. | Long processing pipelines or async jobs. |
 
-Một meter được đăng ký theo **tên và tập tags**. Backend Prometheus, OTLP metrics hoặc registry khác xác định cách dữ liệu được xuất ra. `MeterRegistry` **không tự tạo distributed spans**.
+A meter is registered by **name and tag set**. A Prometheus, OTLP metrics, or other registry backend determines how data is exported. `MeterRegistry` **does not create distributed spans**.
 
-### 4.1. Ví dụ Counter và Timer trực tiếp
+### 4.1. Direct Counter and Timer Example
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -165,7 +165,7 @@ public final class AiMetrics {
     }
 
     public void recordToolTimeout(String registeredToolName) {
-        // Tên tool phải thuộc danh sách hữu hạn do ứng dụng định nghĩa.
+        // Tool names must belong to an application-defined bounded list.
         meters.counter("app.ai.tool.timeout",
                 "tool", registeredToolName)
             .increment();
@@ -180,11 +180,11 @@ public final class AiMetrics {
 }
 ```
 
-Đo trực tiếp qua Meter API có ích cho counter dựa trên kết quả có cấu trúc hoặc số liệu riêng. Nếu một operation đã được Observation + metrics handler đo duration, tránh tự ghi Timer **cho cùng ngữ nghĩa và cùng nhãn** dẫn tới double count.
+Direct measurement via the Meter API is useful for counters driven by structured outcomes or custom numbers. If an operation already has duration measured by an Observation + metrics handler, avoid manually recording a Timer **for the same semantics and tags**, which causes double-counting.
 
-### 4.2. Counter không thay thế evaluation verdict
+### 4.2. Counters Do Not Replace Evaluation Verdicts
 
-Counter `app.ai.quality.cases{criterion="groundedness",verdict="fail"}` cần được tăng **sau khi phép chấm thực sự trả FAIL**. Một `Observation` chạy thành công chỉ chứng minh evaluator thực thi; không chứng minh answer đạt chất lượng.
+The counter `app.ai.quality.cases{criterion="groundedness",verdict="fail"}` should only be incremented **after grading actually returns FAIL**. A cleanly completed `Observation` only proves the evaluator executed; it does not prove the answer passed quality checks.
 
 ```text
 Technical execution: SUCCESS
@@ -192,11 +192,11 @@ Quality verdict:     FAIL
 Business outcome:    UNKNOWN
 ```
 
-Ba kết quả khác nhau có thể tồn tại trong cùng một request. Dữ liệu quality phải dựa trên rubric/gold facts; dữ liệu business phải dựa vào backend có thẩm quyền.
+Three different outcomes can coexist in a single request. Quality data must rest on rubrics/gold facts; business data must rest on an authoritative backend.
 
-### 4.3. Kiểm soát cardinality
+### 4.3. Controlling Cardinality
 
-Metric tags phải có tập giá trị tương đối nhỏ và ổn định:
+Metric tags must have a relatively small, stable set of values:
 
 ```text
 criterion = relevance | groundedness | correctness
@@ -205,9 +205,9 @@ tool      = lookupOrder | cancelBooking | searchDocuments
 feature   = policy-qa | order-support
 ```
 
-Không đưa `userId`, `traceId`, `caseId` duy nhất, raw question, ID giao dịch hoặc nguyên URL tài liệu vào metric tags. Mỗi kết hợp nhãn tạo thêm time series, có thể gây nổ cardinality, tăng chi phí và rủi ro lộ dữ liệu. Những ID chi tiết phù hợp hơn với **log/trace hoặc evaluation store có phân quyền**.
+Do not put `userId`, `traceId`, unique `caseId`, raw questions, transaction IDs, or full document URLs into metric tags. Every tag combination creates another time series, risking cardinality explosion, higher costs, and data exposure. Detailed IDs belong in **access-controlled logs/traces or evaluation stores**.
 
-## 5. Metrics handler: kết nối ObservationRegistry với MeterRegistry
+## 5. Metrics Handler: Connecting ObservationRegistry to MeterRegistry
 
 ```mermaid
 flowchart LR
@@ -217,9 +217,9 @@ flowchart LR
     M --> E["Metrics backend"]
 ```
 
-Trong Spring Boot Actuator, auto-configuration có thể lắp các thành phần metrics này khi dependency và cấu hình phù hợp. Với Micrometer thuần, có thể đăng ký handler thủ công.
+In Spring Boot Actuator, auto-configuration wires these metrics components when appropriate dependencies and properties are present. With standalone Micrometer, handlers can be registered manually.
 
-### 5.1. Ví dụ cấu hình thủ công chỉ tạo metrics
+### 5.1. Manual Configuration Example Producing Metrics Only
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -245,27 +245,27 @@ long count = meters.get("app.ai.retrieval")
     .count();
 ```
 
-Ví dụ giả định `doVectorSearch()` là hàm đã triển khai; `SimpleMeterRegistry` lưu kết quả trong bộ nhớ để demo/unit test, **không tự xuất Prometheus hoặc OTLP**. Đoạn này không có tracing handler/bridge, nên không có trace.
+The example assumes `doVectorSearch()` is an implemented method; `SimpleMeterRegistry` stores results in memory for demos/unit tests and **does not export Prometheus or OTLP**. This snippet has no tracing handler/bridge, so no traces are produced.
 
-### 5.2. Một observation, nhiều handlers
+### 5.2. One Observation, Multiple Handlers
 
 ```text
 Observation "app.ai.retrieval"
-  -> metrics ObservationHandler -> Timer trong MeterRegistry
-  -> tracing ObservationHandler -> Span qua Micrometer Tracer
-  -> custom handler (nếu có) -> diagnostic event
+  -> metrics ObservationHandler -> Timer in MeterRegistry
+  -> tracing ObservationHandler -> Span via Micrometer Tracer
+  -> custom handler (if any) -> diagnostic event
 ```
 
-Các handlers được đăng ký qua `ObservationRegistry` và có thể giới hạn việc nhận context theo `supportsContext`. Nếu registry có handler nhưng handler không hỗ trợ context, hoặc observation bị lọc, dữ liệu vẫn có thể không xuất ra như dự kiến.
+Handlers are registered on `ObservationRegistry` and can filter which contexts they accept via `supportsContext`. If the registry has a handler that does not support the context, or the observation is filtered out, data still may not appear as expected.
 
-## 6. Tracing bridge: Micrometer Tracing tới OpenTelemetry hoặc Brave
+## 6. Tracing Bridge: Micrometer Tracing to OpenTelemetry or Brave
 
-Micrometer Tracing cung cấp các khái niệm `Tracer`, `Span`, scope và context propagation. **Bridge** là adapter tới một tracer implementation. Hai lựa chọn thường gặp:
+Micrometer Tracing provides `Tracer`, `Span`, scope, and context propagation abstractions. A **Bridge** is an adapter to a concrete tracer implementation. Two common options are:
 
-- **`micrometer-tracing-bridge-otel`:** sử dụng OpenTelemetry.
-- **`micrometer-tracing-bridge-brave`:** sử dụng Brave.
+- **`micrometer-tracing-bridge-otel`:** uses OpenTelemetry.
+- **`micrometer-tracing-bridge-brave`:** uses Brave.
 
-Trong một cấu hình thông thường, chọn **một con đường tracing nhất quán**. Không thêm đồng thời hai bridge chỉ vì muốn “nhiều trace hơn” nếu không có thiết kế cụ thể cho việc đó.
+In a typical configuration, choose **one consistent tracing path**. Do not add both bridges simultaneously just wanting "more traces" unless you have an explicit design for it.
 
 ```mermaid
 flowchart TD
@@ -277,56 +277,56 @@ flowchart TD
     COL --> BACK["Tracing backend"]
 ```
 
-**Phân biệt:**
+**Distinguish:**
 
-1. **Tracing ObservationHandler** nhận start/stop/scope của Observation và tạo/hoàn thành spans.
-2. **Bridge** thực hiện Micrometer Tracing API bằng tracer cụ thể.
-3. **Exporter/Collector** chuyển spans tới backend.
+1. **Tracing ObservationHandler** receives Observation start/stop/scope events and creates/completes spans.
+2. **Bridge** implements the Micrometer Tracing API using a specific tracer.
+3. **Exporter/Collector** sends spans to the backend.
 
-Nếu thiếu một trong các phần cần thiết, có thể có Observation và metrics nhưng dashboard trace vẫn trống.
+If any required piece is missing, you may have Observations and metrics while the trace dashboard remains empty.
 
-### 6.1. TraceId, SpanId và OperationId
+### 6.1. TraceId, SpanId, and OperationId
 
-| ID | Dùng cho | Có nên làm metric tag? |
+| ID | Used for | Should it be a metric tag? |
 |---|---|---|
-| `traceId` | Xem các spans của một request có liên kết. | Không, cardinality rất cao. |
-| `spanId` | Phân biệt một bước trong trace. | Không. |
-| `requestId` | Liên kết HTTP/log của một yêu cầu. | Không. |
-| `evaluationCaseId` | Đối chiếu kết quả một case regression. | Không; nên dùng evaluation store/log. |
-| `operationId` | Tra trạng thái cuối một giao dịch nghiệp vụ. | Không; cần tồn tại ngoài trace. |
-| `toolName` | Nhóm các lời gọi công cụ hữu hạn. | Có thể, nếu được kiểm soát giá trị. |
+| `traceId` | Viewing linked spans of a single request. | No, very high cardinality. |
+| `spanId` | Distinguishing one step within a trace. | No. |
+| `requestId` | Correlating HTTP/logs for a single request. | No. |
+| `evaluationCaseId` | Cross-checking results of a regression case. | No; use evaluation store/logs. |
+| `operationId` | Looking up final state of a business transaction. | No; must outlive traces. |
+| `toolName` | Grouping a bounded set of tool calls. | Yes, if values are controlled. |
 
-**TraceId không thay thế operationId.** Một giao dịch bất đồng bộ có thể tiếp tục sau khi trace HTTP kết thúc, hoặc xuất hiện trong nhiều traces khác nhau.
+**TraceId does not replace operationId.** An asynchronous transaction may continue after the HTTP trace closes, or span multiple distinct traces.
 
-### 6.2. Truyền context qua HTTP và hàng đợi
+### 6.2. Context Propagation Across HTTP and Queues
 
-Khi ứng dụng gọi microservice qua HTTP, tracing thường cần propagation headers. Với OpenTelemetry, W3C Trace Context (ví dụ `traceparent`) là một chuẩn thường gặp. Việc truyền ngữ cảnh phụ thuộc **instrumentation của client/server** và cấu hình, không tự xảy ra chỉ vì đã thêm thư viện bridge.
+When an application calls microservices over HTTP, tracing typically requires propagation headers. With OpenTelemetry, W3C Trace Context (e.g., `traceparent`) is common. Propagation depends on **client/server instrumentation** and configuration; it does not happen automatically just by adding the bridge library.
 
 ```text
 Chat API trace T
   -> tool orchestration span S1
      -> HTTP client span S2 + propagated context
-        -> order service span S3 (cùng trace T nếu cấu hình đúng)
+        -> order service span S3 (same trace T if configured properly)
            -> database span S4
 ```
 
-Nếu HTTP client không được instrument hoặc header không tới service đích, S3 có thể thành root span của trace khác.
+If the HTTP client is uninstrumented or headers do not reach the target service, S3 can become the root span of a separate trace.
 
-### 6.3. Async/Reactive và context propagation
+### 6.3. Async/Reactive and Context Propagation
 
-`Observation.Scope` thường gắn với execution context hiện hành. Không mặc định `ThreadLocal` tự truyền qua `CompletableFuture`, executor, queue hoặc Reactor. Cần cơ chế tương thích như Micrometer Context Propagation, Reactor Context hay instrumentation của runtime. Với tác vụ bất đồng bộ không phù hợp quan hệ cha-con, **span links** có thể phản ánh mối liên hệ đúng hơn.
+`Observation.Scope` is typically bound to the current execution context. Do not assume `ThreadLocal` automatically crosses `CompletableFuture`, executors, queues, or Reactor. You need compatible mechanisms such as Micrometer Context Propagation, Reactor Context, or runtime instrumentation. For async tasks that do not fit a parent-child model, **span links** may represent the relationship more accurately.
 
-Với **streaming ChatModel**, bọc Observation chỉ quanh thao tác *tạo* `Flux` không bảo đảm đo đến khi stream hoàn tất. Hãy instrument từ lúc subscribe tới terminal event, hoặc dùng instrumentation có sẵn phù hợp phiên bản Spring AI/Reactor.
+For **streaming ChatModel**, wrapping an Observation only around *creating* the `Flux` does not guarantee measuring until stream completion. Instrument from subscribe to terminal events, or use built-in instrumentation compatible with your Spring AI/Reactor version.
 
-### 6.4. Sampling và khả năng thiếu trace
+### 6.4. Sampling and Missing Traces
 
-Trace có thể được lấy mẫu để giảm chi phí. Không thấy trace **không chứng minh request không xảy ra**. Metrics counters/timers nên được đo theo phương pháp phù hợp cho toàn lưu lượng; nếu suy tỷ lệ từ sampled traces, phải hiểu phương pháp sampling và mẫu số.
+Traces can be sampled to reduce cost. A missing trace **does not prove a request did not happen**. Metric counters/timers should be measured appropriately across all traffic; if deriving rates from sampled traces, you must account for the sampling method and denominator.
 
-## 7. Cấu hình với Spring Boot Actuator
+## 7. Configuration with Spring Boot Actuator
 
-Trong ứng dụng Spring Boot, cách phổ biến là để **Actuator/auto-configuration** tạo các beans, metrics handler, tracer và bridge từ dependency/cấu hình tương thích. Đoạn dưới mang tính **minh họa cho hệ Spring Boot 3.x**; các starter/artifact và property có thể thay đổi theo phiên bản Spring Boot/Spring AI, nên đối chiếu tài liệu của phiên bản đã ghim trước khi áp dụng.
+In Spring Boot applications, the standard approach is letting **Actuator/auto-configuration** create beans, metrics handlers, tracers, and bridges from compatible dependencies and settings. The snippet below **illustrates the Spring Boot 3.x ecosystem**; starters/artifacts and properties may vary across Spring Boot/Spring AI versions, so check the documentation for your pinned versions before applying.
 
-### 7.1. Dependencies minh họa
+### 7.1. Illustrative Dependencies
 
 ```xml
 <dependencies>
@@ -335,19 +335,19 @@ Trong ứng dụng Spring Boot, cách phổ biến là để **Actuator/auto-con
         <artifactId>spring-boot-starter-actuator</artifactId>
     </dependency>
 
-    <!-- Đường metrics Prometheus -->
+    <!-- Prometheus metrics path -->
     <dependency>
         <groupId>io.micrometer</groupId>
         <artifactId>micrometer-registry-prometheus</artifactId>
     </dependency>
 
-    <!-- Chọn một tracing bridge: ví dụ OpenTelemetry -->
+    <!-- Choose one tracing bridge: e.g., OpenTelemetry -->
     <dependency>
         <groupId>io.micrometer</groupId>
         <artifactId>micrometer-tracing-bridge-otel</artifactId>
     </dependency>
 
-    <!-- Đường gửi traces qua OTLP -->
+    <!-- Path for sending traces via OTLP -->
     <dependency>
         <groupId>io.opentelemetry</groupId>
         <artifactId>opentelemetry-exporter-otlp</artifactId>
@@ -355,9 +355,9 @@ Trong ứng dụng Spring Boot, cách phổ biến là để **Actuator/auto-con
 </dependencies>
 ```
 
-Phiên bản của các dependency nên được quản lý bằng **BOM tương thích của Spring Boot/Spring AI**. Các dependency model provider, vector store và tool service phải thêm riêng theo dự án. Không cần thêm Brave bridge song song với OTel bridge trong cấu hình trên.
+Dependency versions should be managed by a **compatible Spring Boot/Spring AI BOM**. Model provider, vector store, and tool service dependencies must be added separately per project. Do not add the Brave bridge alongside the OTel bridge in the setup above.
 
-### 7.2. Application YAML minh họa
+### 7.2. Illustrative Application YAML
 
 ```yaml
 spring:
@@ -377,15 +377,15 @@ management:
       endpoint: http://localhost:4318/v1/traces
 ```
 
-Ở các phiên bản hỗ trợ cấu hình này:
+In versions supporting this configuration:
 
-- `/actuator/prometheus` giúp Prometheus scrape metrics khi đã có registry và endpoint đúng.
-- `management.otlp.tracing.endpoint` định hướng trace exporter tới một receiver OTLP/HTTP phù hợp.
-- Xác suất sampling `1.0` hữu ích trong **development/test**; production cần tính tới chi phí, throughput, privacy.
+- `/actuator/prometheus` lets Prometheus scrape metrics when the registry and endpoint are properly configured.
+- `management.otlp.tracing.endpoint` directs the trace exporter to an appropriate OTLP/HTTP receiver.
+- A sampling probability of `1.0` is useful in **development/test**; production must weigh cost, throughput, and privacy.
 
-**Không mở Actuator ra Internet công khai**. Cần kiểm soát mạng, authentication và authorization cho các endpoints. Trong container/Kubernetes, `localhost` chỉ đúng nếu collector nằm trong network namespace thích hợp; nếu không phải dùng hostname/service thực tế. Các property nêu trên không thay thế kiểm tra version compatibility.
+**Do not expose Actuator to the public Internet.** Enforce network controls, authentication, and authorization on Actuator endpoints. In containers/Kubernetes, `localhost` only works if the collector runs in the appropriate network namespace; otherwise use the actual hostname/service. These properties do not replace verifying version compatibility.
 
-### 7.3. Hai tuyến xuất riêng biệt
+### 7.3. Two Separate Export Pipelines
 
 ```text
 Metrics:
@@ -397,13 +397,13 @@ Traces:
   -> OTLP exporter -> collector/backend -> trace UI
 ```
 
-**Prometheus endpoint không xuất trace**; exporter OTLP traces cũng không tự xuất mọi metrics sang OTLP. Nếu cần OTLP metrics thay cho Prometheus, cấu hình một metric registry/exporter thích hợp.
+**The Prometheus endpoint does not export traces**; the OTLP trace exporter also does not automatically export all metrics to OTLP. If you need OTLP metrics instead of Prometheus, configure an appropriate metric registry/exporter.
 
-## 8. Ví dụ thực tế: custom Observation và quality metric trong Spring AI
+## 8. Practical Example: Custom Observations and Quality Metrics in Spring AI
 
-Spring AI có thể cung cấp observations cho `ChatClient`, `ChatModel`, tool calling và một số thành phần khác theo phiên bản. **Không giả định mọi API và provider phát cùng một tên observation hoặc cùng thuộc tính**. Hãy dùng observations có sẵn cho lời gọi model/tool và thêm custom observations ở ranh giới workflow còn thiếu.
+Spring AI may provide observations for `ChatClient`, `ChatModel`, tool calling, and certain other components depending on version. **Do not assume every API and provider emits the exact same observation names or attributes.** Use built-in observations for model/tool calls and add custom observations at missing workflow boundaries.
 
-### 8.1. Mã Java đo toàn workflow và đánh giá groundedness
+### 8.1. Java Code Measuring End-to-End Workflow and Groundedness
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -456,13 +456,13 @@ public final class ObservedRagService {
                     .observe(() -> retriever.retrieve(question));
 
                 if (evidence == null || evidence.context().isBlank()) {
-                    return "Tôi chưa có nguồn phù hợp để xác nhận.";
+                    return "I do not have an appropriate source to verify this.";
                 }
 
                 String answer = client.prompt()
                     .system("""
-                        Trả lời chỉ dựa trên CONTEXT được cấp phép.
-                        Nếu thiếu bằng chứng, nêu giới hạn.
+                        Answer only based on the authorized CONTEXT.
+                        If evidence is lacking, state the limitation.
                         """)
                     .user(u -> u.text("""
                         QUESTION: {question}
@@ -483,7 +483,7 @@ public final class ObservedRagService {
                     .observe(() -> judge.evaluate(
                         question, evidence.context(), answer));
 
-                // Đếm chất lượng, không nhầm với execution duration.
+                // Count quality verdicts; do not confuse with execution duration.
                 meters.counter("app.ai.quality.cases",
                     "criterion", "groundedness",
                     "verdict", verdict.name().toLowerCase())
@@ -491,31 +491,31 @@ public final class ObservedRagService {
 
                 return verdict == Verdict.PASS
                     ? answer
-                    : "Tôi chưa đủ căn cứ để xác nhận nội dung này.";
+                    : "I do not have sufficient evidence to confirm this.";
             });
     }
 }
 ```
 
-**Phạm vi ví dụ:** `AuthorizedRetriever` và `GroundingJudge` là **interface tự thiết kế**, không phải classes mặc định của Spring AI. Retriever thật phải lọc theo quyền và phiên bản dữ liệu. Judge cần rubric, nguồn có thẩm quyền và xử lý lỗi/timeouts riêng. Nếu judge ném exception, Observation có thể ghi lỗi kỹ thuật, nhưng phải ghi `EVALUATION_ERROR` trong báo cáo chấm và không tự coi đáp án đạt hoặc sai.
+**Example scope:** `AuthorizedRetriever` and `GroundingJudge` are **custom-designed interfaces**, not built-in Spring AI classes. A real retriever must filter by permissions and data version. A judge needs a rubric, authoritative sources, and separate error/timeout handling. If the judge throws an exception, Observation can record the technical error, yet `EVALUATION_ERROR` must be recorded in the grading report without automatically marking the answer as passed or failed.
 
-Custom Observation `app.ai.rag.request` đo **toàn workflow**; các observations mặc định (nếu có) của `ChatClient`/`ChatModel` đo bước bên trong. Không tạo hai timers cùng tên/tags cho cùng một operation rồi hiểu nhầm lượng request tăng gấp đôi.
+Custom Observation `app.ai.rag.request` measures the **overall workflow**; built-in observations (when enabled) on `ChatClient`/`ChatModel` measure inner steps. Do not create two timers with the same name/tags for the same operation and misinterpret request volume as doubled.
 
-### 8.2. Sơ đồ một trace có thể thu được
+### 8.2. Diagram of a Resulting Trace
 
 ```mermaid
 flowchart TD
     Q["app.ai.rag.request (custom)"] --> R["app.ai.rag.retrieval (custom)"]
     Q --> C["ChatClient / ChatModel observation"]
-    C --> T["Tool observation (khi có tool)"]
+    C --> T["Tool observation (when tool runs)"]
     Q --> E["app.ai.quality.groundedness (custom)"]
 ```
 
-Đây là **sơ đồ khái niệm**, không phải khẳng định mọi trace thực tế có cấu trúc y hệt. Advisor có thể truy xuất trong nội bộ lời gọi client; cần mở trace của phiên bản đang chạy để biết quan hệ span thực.
+This is a **conceptual diagram**, not a claim that every real trace has this exact structure. An Advisor may perform retrieval inside the client call; open a trace from your running version to see actual span relationships.
 
-## 9. Correlation logs với Tracer và trace context
+## 9. Correlating Logs with Tracer and Trace Context
 
-Khi đã có tracing, có thể lấy span hiện hành qua Micrometer Tracer:
+When tracing is active, you can access the current span via Micrometer Tracer:
 
 ```java
 import io.micrometer.tracing.Span;
@@ -542,31 +542,31 @@ public final class EvaluationLog {
 }
 ```
 
-Ứng dụng Spring Boot có thể tự đưa `traceId`/`spanId` vào MDC/log pattern khi cấu hình correlation phù hợp. Khi đó không cần ghi ID thủ công ở từng câu log. Nếu `currentSpan()` là `null`, hãy điều tra sampling/scope/tracing configuration; **không tự phát minh ID rồi gọi đó là distributed trace**.
+Spring Boot applications can automatically inject `traceId`/`spanId` into MDC/log patterns when correlation is configured properly. In that case, manually logging IDs in every log statement is unnecessary. If `currentSpan()` is `null`, investigate sampling/scope/tracing configuration; **do not invent your own ID and call it a distributed trace**.
 
-### 9.1. Log/trace nên giữ gì?
+### 9.1. What Should Logs/Traces Keep?
 
-| Dữ liệu | Lưu ở đâu? | Lưu ý |
+| Data | Where to store? | Notes |
 |---|---|---|
-| Tên model, feature, criterion, outcome | Metrics và trace/log khi số giá trị có hạn. | Dùng naming conventions nhất quán. |
-| Case ID, trace ID, operation ID | Trace/log/evaluation store có kiểm soát quyền. | Không đưa vào metric tag. |
-| Độ trễ và token usage | Metric tổng hợp và dữ liệu per-call khi cần. | Ghi đơn vị, nguồn usage, thời điểm đo. |
-| Bản raw prompt/response | Chỉ ở kho được phép, ẩn/redact khi cần. | Có nguy cơ chứa PII, API keys, nội dung mật. |
-| Kết quả tool cuối | Backend/operation store, kèm metadata truy vết. | Không dùng span status làm nguồn chân lý. |
+| Model name, feature, criterion, outcome | Metrics and traces/logs when values are bounded. | Use consistent naming conventions. |
+| Case ID, trace ID, operation ID | Access-controlled traces/logs/evaluation stores. | Do not put in metric tags. |
+| Latency and token usage | Aggregated metrics and per-call data when needed. | Record units, usage source, measurement time. |
+| Raw prompt/response text | Only in authorized stores, masked/redacted as needed. | Risks containing PII, API keys, confidential content. |
+| Final tool outcome | Backend/operation store with provenance metadata. | Do not use span status as the source of truth. |
 
-## 10. Metrics, traces, evaluation record và business outcome
+## 10. Metrics, Traces, Evaluation Records, and Business Outcomes
 
-| Dữ liệu | Câu hỏi chính | Ví dụ |
+| Data | Primary question | Example |
 |---|---|---|
-| **Metric** | Bao nhiêu lần, xu hướng, độ trễ phân bố? | p95, model timeout rate, groundedness pass rate. |
-| **Trace** | Request này chạy qua những spans nào, bước nào chậm? | Retrieval 240 ms, model 1.200 ms, tool 300 ms. |
-| **Log** | Lỗi hoặc quyết định tại điểm xử lý có chi tiết gì? | `WARN tool timeout`, mã lỗi đã chuẩn hóa. |
-| **Evaluation record** | Claim nào sai, thiếu nguồn, không đáp ứng rubric? | `caseId`, gold facts, expected/actual answer. |
-| **Verified business outcome** | Hành động thật đã hoàn thành chưa? | `RefundCompleted` hoặc trạng thái backend `FAILED`. |
+| **Metric** | How often, what trend, latency distribution? | p95, model timeout rate, groundedness pass rate. |
+| **Trace** | Which spans did this request traverse, which step was slow? | Retrieval 240 ms, model 1,200 ms, tool 300 ms. |
+| **Log** | What details occurred around an error or decision point? | `WARN tool timeout`, standardized error code. |
+| **Evaluation record** | Which claim was wrong, unsupported, or failed the rubric? | `caseId`, gold facts, expected/actual answer. |
+| **Verified business outcome** | Did the real action complete? | `RefundCompleted` or backend status `FAILED`. |
 
-Không gộp **technical execution success**, **quality verdict PASS** và **business task success** vào một nhãn duy nhất.
+Do not merge **technical execution success**, **quality verdict PASS**, and **business task success** into a single label.
 
-### 10.1. Một tool span OK vẫn có thể là lỗi nghiệp vụ
+### 10.1. A Tool Span Returning OK Can Still Be a Business Failure
 
 ```json
 {
@@ -579,34 +579,34 @@ Không gộp **technical execution success**, **quality verdict PASS** và **bus
 }
 ```
 
-HTTP 200/technical span OK cho biết lời gọi trả response hợp lệ. Nhưng backend xác nhận hủy **thất bại**. Nếu assistant trả “Đã hủy thành công”, evaluation phải ghi `tool_result_consistency=FAIL`, dù Observation của tool không có exception.
+HTTP 200 / technical span OK shows the call returned a valid response. Yet the backend confirmed cancellation **failed**. If the assistant says "Cancelled successfully", evaluation must record `tool_result_consistency=FAIL`, even though the tool Observation threw no exception.
 
-### 10.2. Chỉ số nên đo
+### 10.2. Metrics Worth Measuring
 
-- **Technical reliability:** model errors, tool timeouts, retry count.
-- **Quality:** relevance, groundedness và factual correctness trên dataset có nguồn chuẩn.
-- **Output compliance:** JSON/schema pass rate và business constraint violations.
-- **Task outcome:** verified success, partial, failure và unknown từ backend.
-- **Latency:** p50/p95 end-to-end, retrieval/model/tool/evaluator duration.
-- **Cost:** input/output tokens và estimated cost per *resolved task*.
+- **Technical reliability:** model errors, tool timeouts, retry counts.
+- **Quality:** relevance, groundedness, and factual correctness on datasets with authoritative sources.
+- **Output compliance:** JSON/schema pass rate and business constraint violations.
+- **Task outcome:** verified success, partial, failure, and unknown from the backend.
+- **Latency:** end-to-end p50/p95, retrieval/model/tool/evaluator durations.
+- **Cost:** input/output tokens and estimated cost per *resolved task*.
 
-Các quality metrics thường do nhóm **tự xây dựng**; chỉ thêm tracing bridge không làm chúng tự xuất hiện.
+Quality metrics are usually **built by the team**; merely adding a tracing bridge does not make them appear automatically.
 
-## 11. Latency, token usage và cost: giới hạn của observability
+## 11. Latency, Token Usage, and Cost: Limits of Observability
 
-Một `Timer` đo duration theo một ranh giới xác định. Khi thiết kế dashboard, cần rõ:
+A `Timer` measures duration along a defined boundary. When designing dashboards, clarify:
 
-- **End-to-end**: từ lúc nhận request tới khi trả xong theo hợp đồng API.
-- **Retrieval**: query, rerank và chuẩn bị context theo ranh giới instrument.
-- **Model**: thời gian tương tác model theo semantics provider.
-- **Tool**: thời gian gọi công cụ/backend, tính cả retry hay không phải định nghĩa rõ.
-- **Evaluation**: thời gian judge/fact checker/validator.
+- **End-to-end**: from request receipt to response completion per the API contract.
+- **Retrieval**: query, rerank, and context preparation per instrumentation boundaries.
+- **Model**: model interaction time per provider semantics.
+- **Tool**: tool/backend call duration, explicitly defining whether retries are included.
+- **Evaluation**: judge/fact checker/validator execution time.
 
-**Không cộng p95 của các công đoạn** để suy ra p95 request vì các phân vị có thể đến từ những request khác nhau. Spans có thể lồng nhau hoặc song song, nên tổng duration spans cũng không nhất thiết bằng end-to-end latency.
+**Do not sum per-stage p95 values** to infer request p95, because percentiles may come from different requests. Spans can also nest or run in parallel, so summing span durations does not necessarily equal end-to-end latency.
 
-### 11.1. Chi phí token
+### 11.1. Token Cost
 
-Một số provider cung cấp token usage, nhưng không phải mọi hình thức streaming hoặc model đều báo giống nhau. Với giá theo 1 triệu token, ước lượng đơn giản:
+Some providers supply token usage, though not every streaming mode or model reports it uniformly. With pricing per 1 million tokens, a simple estimate is:
 
 \[
 \operatorname{ModelCost}
@@ -614,19 +614,19 @@ Một số provider cung cấp token usage, nhưng không phải mọi hình th�
 +T_{\mathrm{out}}P_{\mathrm{out}}}{10^6}
 \]
 
-Phải cộng các khoản chi phí liên quan nếu có: embeddings, reranker, tool, evaluation judge và cached tokens/tier pricing theo bảng giá đúng thời điểm. **Duration của Observation không phải hóa đơn sử dụng model.**
+Add any relevant costs if applicable: embeddings, reranker, tools, evaluation judge, and cached tokens/tier pricing per the price table at the time of execution. **Observation duration is not a model usage bill.**
 
-### 11.2. Cost per resolved task
+### 11.2. Cost per Resolved Task
 
 \[
 \operatorname{CostPerResolvedTask}
-=\frac{\text{tổng chi phí các request thuộc tập đo}}
-{\text{số tác vụ hoàn tất hợp lệ}}
+=\frac{\text{total cost of requests in the evaluation set}}
+{\text{number of validly resolved tasks}}
 \]
 
-Nếu không có tác vụ được giải quyết, ghi `N/A`. Tác vụ hoàn tất phải được xác nhận bằng tiêu chí task success hoặc backend có thẩm quyền, không dựa vào lời assistant hay `Observation.stop()`.
+If zero tasks were resolved, record `N/A`. Task completion must be verified by task-success criteria or an authoritative backend, not by assistant wording or `Observation.stop()`.
 
-## 12. Hai cấu hình phổ biến
+## 12. Two Common Configurations
 
 ### 12.1. Metrics-only
 
@@ -637,9 +637,9 @@ ObservationRegistry
       -> Prometheus/metrics backend
 ```
 
-Có thể có duration/count nhưng **không có distributed trace**. Điều đó là bình thường nếu chưa cấu hình tracing.
+You can have duration/counts with **no distributed traces**. That is expected if tracing is not configured.
 
-### 12.2. Metrics + tracing
+### 12.2. Metrics + Tracing
 
 ```text
 ObservationRegistry
@@ -647,38 +647,38 @@ ObservationRegistry
   |-> tracing handler -> Micrometer Tracer -> bridge -> exporter -> spans
 ```
 
-Đây là cách liên kết một instrumented operation với cả dashboard và trace. Hai tuyến vẫn có retention, sampling và quyền truy cập độc lập.
+This connects one instrumented operation to both dashboards and traces. The two pipelines still retain independent retention, sampling, and access controls.
 
-## 13. Troubleshooting theo triệu chứng
+## 13. Symptom-Based Troubleshooting
 
-| Triệu chứng | Khả năng nguyên nhân | Điều cần kiểm tra |
+| Symptom | Likely cause | What to check |
 |---|---|---|
-| Metrics hiện nhưng traces trống | Thiếu bridge/handler/exporter hoặc traces bị sampling. | Dependencies, Tracer bean, observation handler, sampler, collector/backend. |
-| Có Observation nhưng không có timer | Registry không có metrics handler hoặc meter/endpoint không được export. | Registry bean, meter name/tags, handler, scrape. |
-| Spans RAG bị tách thành traces khác nhau | Mất context qua HTTP/executor/queue. | Propagation headers, scope, client/server instrumentation. |
-| Trace của streaming quá ngắn | Đo lúc tạo publisher, không đo đến completion. | Subscribe/termination và reactive instrumentation. |
-| Tool trả FAILED nhưng error metric không tăng | Business rejection không phải exception. | Ghi tool outcome riêng với technical errors. |
-| Timer đếm trùng | Instrument thủ công cùng operation đã có handler/framework timer. | Meter names, tags, ranh giới hoạt động. |
-| Dashboard chậm vì hàng triệu series | `traceId`, `userId`, request hash là metric tags. | Cardinality và nhãn hữu hạn. |
-| Trace xuất trong SDK nhưng không hiện backend | Endpoint, TLS/auth, network, collector sai. | Exporter và collector logs, receiver/protocol. |
-| Không thấy request cụ thể trong traces | Sampling hoặc export bị lỗi. | Metrics/logs và trace sampling configuration. |
-| p95 tăng sau đổi prompt | Prompt/context dài, provider latency, retries, judge. | Traces theo phiên bản, token usage, used context, evaluation records. |
+| Metrics appear but traces are empty | Missing bridge/handler/exporter, or traces sampled out. | Dependencies, Tracer bean, observation handler, sampler, collector/backend. |
+| Observations exist but no timer | Registry lacks metrics handler, or meter/endpoint not exported. | Registry bean, meter name/tags, handler, scrape config. |
+| RAG spans split into separate traces | Context lost across HTTP/executor/queue. | Propagation headers, scope, client/server instrumentation. |
+| Streaming trace is too short | Measured only publisher creation, not completion. | Subscribe/termination hooks and reactive instrumentation. |
+| Tool returns FAILED but error metric stays flat | Business rejection is not an exception. | Record tool outcomes separately from technical errors. |
+| Timer double-counts | Manually instrumented same operation already covered by handler/framework timer. | Meter names, tags, operation boundaries. |
+| Dashboard slow due to millions of series | `traceId`, `userId`, or request hash used as metric tags. | Cardinality and bounded labels. |
+| Traces emitted in SDK but missing in backend | Wrong endpoint, TLS/auth, network, or collector config. | Exporter and collector logs, receiver/protocol. |
+| Specific request missing from traces | Sampling or export failure. | Metrics/logs and trace sampling configuration. |
+| p95 increases after prompt change | Longer prompt/context, provider latency, retries, judge. | Traces by version, token usage, used context, evaluation records. |
 
-### 13.1. Thứ tự chẩn đoán
+### 13.1. Diagnostic Order
 
-1. Observation có thực sự start/stop hoặc `observe(...)` chưa?
-2. Code inject đúng registry do ứng dụng cấu hình, không phải registry cô lập chứ?
-3. Metrics handler và `MeterRegistry` có meter/endpoint đúng không?
-4. Tracing handler, tracer, bridge và exporter có tồn tại không?
-5. Sampling/network/collector có nhận spans không?
-6. Scope/context propagation có bảo toàn quan hệ cha-con không?
-7. Khi kết quả kỹ thuật và nghiệp vụ khác nhau, có đối chiếu nguồn có thẩm quyền chưa?
+1. Did the Observation actually start/stop or call `observe(...)`?
+2. Did code inject the application-configured registry rather than an isolated one?
+3. Do the metrics handler and `MeterRegistry` have the right meter/endpoint?
+4. Are the tracing handler, tracer, bridge, and exporter present?
+5. Are sampling/network/collector allowing spans through?
+6. Do scope/context propagation preserve parent-child links?
+7. When technical and business results differ, did you check the authoritative source?
 
-Đừng sửa prompt chỉ vì trace thiếu; trước hết xác minh đây là **lỗi instrumentation**, không phải lỗi chất lượng.
+Do not tweak the prompt just because traces are missing; verify first whether it is an **instrumentation issue**, not a quality bug.
 
-## 14. Kiểm thử wiring bằng Micrometer thuần
+## 14. Testing Wiring with Plain Micrometer
 
-Để kiểm tra tuyến Observation → MeterRegistry, dùng `SimpleMeterRegistry` thay vì phải dựng Prometheus:
+To test the Observation → MeterRegistry pipeline, use `SimpleMeterRegistry` instead of spinning up Prometheus:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -696,7 +696,7 @@ observations.observationConfig().observationHandler(
 Observation.createNotStarted("app.ai.test.retrieval", observations)
     .lowCardinalityKeyValue("feature", "policy-qa")
     .observe(() -> {
-        // Workload kiểm thử, không tác động production.
+        // Test workload with no production side effects.
     });
 
 long count = meters.get("app.ai.test.retrieval")
@@ -704,124 +704,124 @@ long count = meters.get("app.ai.test.retrieval")
     .timer()
     .count();
 
-// Trong JUnit: assertEquals(1L, count);
+// In JUnit: assertEquals(1L, count);
 ```
 
-Test này chứng minh **metrics handler đã ghi một timer**. Nó không chứng minh Tracer hoặc exporter hoạt động.
+This test proves **the metrics handler recorded a timer**. It does not prove that a Tracer or exporter works.
 
-### 14.1. Test tracing cần kiểm tra gì?
+### 14.1. What Should Tracing Tests Verify?
 
-- Spans đúng tên, duration và attributes được mong đợi.
-- Parent-child span lồng nhau đúng khi cùng scope.
-- HTTP client/server truyền trace context qua service khác.
-- Executor/reactive giữ correlation theo thiết kế.
-- Exceptions được đánh dấu và stop/close scope đúng.
-- Collector/exporter có nhận dữ liệu và sampling không che test case.
+- Spans have expected names, durations, and attributes.
+- Child spans nest properly under parent spans within the same scope.
+- HTTP client/server propagates trace context across services.
+- Executors/reactive flows preserve correlation as designed.
+- Exceptions are flagged and scopes/observations close/stop properly.
+- Collector/exporter receives data and sampling does not drop the test case.
 
-Nên dùng test exporter/backend giả lập tương thích phiên bản, không cần gọi công cụ có tác động thật. Với tool calling, dùng fixture trả `SUCCEEDED`, `FAILED`, `PENDING`, `UNKNOWN` để kiểm tra logic lời đáp riêng với tracing.
+Use a test exporter or mock backend compatible with your version instead of calling side-effecting external tools. For tool calling, use fixtures returning `SUCCEEDED`, `FAILED`, `PENDING`, and `UNKNOWN` to test answer logic independently of tracing.
 
-## 15. Hồi quy prompt/model/pipeline: kết hợp métrics, trace và evaluation
+## 15. Prompt/Model/Pipeline Regressions: Combining Metrics, Traces, and Evaluation
 
-Giả sử cùng tập 100 câu hỏi RAG (số liệu **minh họa**):
+Suppose the same set of 100 RAG questions yields (**illustrative** figures):
 
-| Chỉ số | Baseline A | Candidate B | Giả thuyết cần kiểm tra |
+| Metric | Baseline A | Candidate B | Hypothesis to test |
 |---|---:|---:|---|
-| p95 end-to-end | 1,7 s | 2,8 s | B chậm hơn ở model hay retrieval? |
-| p95 retrieval | 250 ms | 270 ms | Chênh nhỏ; cần xem những ca chậm. |
-| Input tokens trung bình | 2.300 | 5.700 | Context/prompt dài hơn. |
-| Groundedness pass | 95% | 88% | B có nhiều claim không được hỗ trợ. |
-| Tool timeout rate | 2% | 2% | Không có dấu hiệu tăng chung. |
-| Estimated cost/request | 0,7 đơn vị | 1,2 đơn vị | B đắt hơn. |
+| p95 end-to-end | 1.7 s | 2.8 s | Is B slower at the model or retrieval step? |
+| p95 retrieval | 250 ms | 270 ms | Small delta; inspect slow outliers. |
+| Average input tokens | 2,300 | 5,700 | Context/prompt is longer. |
+| Groundedness pass | 95% | 88% | B makes more unsupported claims. |
+| Tool timeout rate | 2% | 2% | No sign of broad increase. |
+| Estimated cost/request | 0.7 units | 1.2 units | B is more expensive. |
 
-**Metric** chỉ ra xu hướng. **Trace** cho thấy nơi chậm trong từng request. **Evaluation record** cho biết claim nào sai và evidence nào bị thiếu. Cần so sánh cùng corpus snapshot, dataset, rubric, tải và điều kiện provider; không tự kết luận “token tăng là nguyên nhân duy nhất”.
+**Metrics** reveal the trend. **Traces** show where individual requests slow down. **Evaluation records** identify which claims are wrong and which evidence is missing. Compare across identical corpus snapshots, datasets, rubrics, load, and provider conditions; do not jump to "increased tokens are the sole cause".
 
-### 15.1. Quy trình điều tra và chọn phiên bản
+### 15.1. Workflow for Investigating and Selecting a Version
 
-1. Cố định dataset, gold facts, tool fixture, corpus và rubric.
-2. Ghi prompt version, model ID, pipeline version, judge version.
-3. Chạy baseline/candidate cùng điều kiện nếu có thể.
-4. Kiểm tra hard gates: quyền, schema, dữ kiện trọng yếu, tool-result consistency.
-5. So quality score, cost, latency trong tập ứng viên hợp lệ.
-6. Mở traces và logs những case suy giảm, đối chiếu context và kết quả tool.
-7. Thay một nguyên nhân giả định và chạy lại holdout trước triển khai.
+1. Lock down the dataset, gold facts, tool fixtures, corpus, and rubric.
+2. Record prompt version, model ID, pipeline version, and judge version.
+3. Run baseline/candidate under matching conditions where possible.
+4. Check hard gates: permissions, schema, critical facts, tool-result consistency.
+5. Compare quality scores, cost, and latency among eligible candidates.
+6. Open traces and logs for regressed cases, checking context and tool outputs.
+7. Change one hypothesized cause and rerun the holdout set before deploying.
 
-**Span “OK” không đồng nghĩa quality PASS hoặc task success.** Đừng lấy trạng thái kỹ thuật làm kết luận chọn model mới.
+**An "OK" span does not equal quality PASS or task success.** Never use technical status alone to pick a new model.
 
-## 16. Dashboard, alerting và kiểm soát chi phí telemetry
+## 16. Dashboards, Alerting, and Controlling Telemetry Cost
 
-| Dashboard | Metric chính | Đường điều tra |
+| Dashboard | Key metrics | Investigation path |
 |---|---|---|
-| **Reliability** | Request error, tool timeout, retry, rate limit. | Tool spans, log lỗi, backend status. |
+| **Reliability** | Request errors, tool timeouts, retries, rate limits. | Tool spans, error logs, backend status. |
 | **Latency** | p50/p95 request, retrieval, model, evaluation. | Trace critical path, input tokens, retries. |
-| **Quality** | Relevance/groundedness/factual correctness pass rate. | Case report, gold evidence, prompt/corpus version. |
+| **Quality** | Relevance/groundedness/factual correctness pass rates. | Case reports, gold evidence, prompt/corpus version. |
 | **Tool correctness** | False-success claims, unknown/pending rate. | Operation ID, verified backend outcome. |
-| **Cost** | Token usage, cost per request/resolved case. | Model/judge calls, reranker và tools. |
+| **Cost** | Token usage, cost per request/resolved case. | Model/judge calls, reranker, and tools. |
 
-Alerts nên có **ngưỡng, khoảng đo, cỡ mẫu, feature, mức độ nghiêm trọng và hành động xử lý**. Ví dụ, cảnh báo p95 vượt SLO theo một workload xác định phải giúp nhóm mở được trace/log đại diện; một alert “AI chậm” không có phạm vi sẽ khó hành động.
+Alerts should specify **threshold, window, sample size, feature, severity, and remediation action**. For instance, an alert for p95 exceeding an SLO on a defined workload should guide the team straight to representative traces/logs; an unscoped "AI is slow" alert is hard to act on.
 
-### 16.1. Bảo mật và overhead
+### 16.1. Security and Overhead
 
-Metrics: giới hạn cardinality. Traces: lấy mẫu phù hợp, tránh tạo span cho từng token. Logs: hạn chế raw prompt và payload nhạy cảm. Evaluation: lưu bản ẩn dữ liệu và version để tái lập. Exporters: theo dõi queue/drop và thời gian gửi. Mọi lớp telemetry đều tiêu tốn CPU, bộ nhớ và I/O; quan sát không nên trở thành nguyên nhân gây latency tăng đáng kể.
+Metrics: bound cardinality. Traces: sample appropriately, avoid creating a span per token. Logs: restrict raw prompts and sensitive payloads. Evaluation: store redacted datasets and versions for reproducibility. Exporters: monitor queues/drops and export duration. Every telemetry layer consumes CPU, memory, and I/O; observability should not become a major source of added latency.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercise
 
-Nhóm đang triển khai Spring AI với thông tin giả định:
+A team deploys Spring AI with the following hypothetical setup:
 
 ```text
 Dependencies:
   spring-boot-starter-actuator
   micrometer-registry-prometheus
 
-Quan sát:
-  /actuator/prometheus có app.ai.rag.request timer
-  trace backend không có span RAG
-  logs ở API có traceId
-  tool service khác trace với API
+Observations:
+  /actuator/prometheus exposes app.ai.rag.request timer
+  trace backend has no RAG spans
+  API logs contain traceId
+  tool service has a different trace from the API
 
-Dataset đánh giá (100 case):
-  groundedness pass giảm từ 94% xuống 85%
-  p95 latency tăng từ 1,9s lên 2,7s
-  tool gọi thành công ở tầng HTTP nhưng business status = FAILED
-  assistant lại nói "Đã hủy thành công"
+Evaluation dataset (100 cases):
+  groundedness pass dropped from 94% to 85%
+  p95 latency increased from 1.9s to 2.7s
+  tool call succeeded at HTTP layer but business status = FAILED
+  assistant still said "Successfully cancelled"
 ```
 
-### Yêu cầu
+### Questions
 
-1. Giải thích vì sao có duration metric nhưng vẫn có thể không có trace.
-2. Nêu những lớp cần bổ sung từ Observation tới tracing backend.
-3. Chỉ ra ba điểm kiểm tra khi span của tool service tách thành trace khác.
-4. Vì sao HTTP 200 và span không lỗi không chứng minh hủy thành công?
-5. Đề xuất ba metric và hai loại record để tìm nguyên nhân suy giảm groundedness/latency.
-6. Vì sao `traceId` và `orderId` không nên làm Prometheus tags?
-7. Lập thứ tự kiểm tra để so hai phiên bản mà không nhầm lỗi exporter với lỗi model.
+1. Explain why a duration metric can exist while traces are still missing.
+2. List the layers that must be added between Observation and the tracing backend.
+3. Identify three things to check when the tool service's span splits into a separate trace.
+4. Why do HTTP 200 and an error-free span not prove cancellation succeeded?
+5. Propose three metrics and two record types to diagnose the groundedness/latency regression.
+6. Why should `traceId` and `orderId` not be used as Prometheus tags?
+7. Outline an inspection sequence to compare two versions without confusing an exporter bug with a model bug.
 
-### Gợi ý đáp án
+### Suggested Answers
 
-**1.** Metrics có thể được sinh qua metrics handler và `MeterRegistry`, còn tracing bridge/handler/exporter chưa được cấu hình. Prometheus endpoint chỉ dành cho metrics.
+**1.** Metrics can be emitted via the metrics handler and `MeterRegistry`, while the tracing bridge/handler/exporter has not been configured yet. The Prometheus endpoint only serves metrics.
 
-**2.** Cần tracing observation handler, Micrometer Tracer, một bridge OpenTelemetry/Brave tương thích, exporter/collector và backend; kiểm tra sampling, propagation và endpoint. Spring Boot Actuator có thể auto-configure các thành phần khi dependencies phù hợp.
+**2.** You need a tracing observation handler, Micrometer Tracer, a compatible OpenTelemetry/Brave bridge, an exporter/collector, and a backend; verify sampling, propagation, and endpoints. Spring Boot Actuator can auto-configure these components when appropriate dependencies are present.
 
-**3.** Kiểm tra HTTP client/server instrumentation, propagation headers, scope khi chuyển thread/executor, sampling và exporter ở hai dịch vụ. Không dùng chỉ log có `traceId` để chứng minh trace propagation đã chuẩn.
+**3.** Check HTTP client/server instrumentation, propagation headers, scope across thread/executor boundaries, sampling, and exporters on both services. Do not rely solely on logs containing `traceId` to prove trace propagation is working properly.
 
-**4.** HTTP 200 phản ánh kỹ thuật đã nhận response; nếu payload `FAILED`, tác vụ nghiệp vụ thất bại. Assistant phải phản ánh verified tool result, không tự xác nhận thành công.
+**4.** HTTP 200 reflects technically receiving a response; if the payload says `FAILED`, the business action failed. The assistant must reflect the verified tool result instead of fabricating a success confirmation.
 
-**5.** Metrics: p95 end-to-end, groundedness pass rate, input token usage hoặc tool timeout rate. Records: evaluation case kèm gold evidence và trace/log theo request/operation ID có quyền truy cập. Dùng trace để xác định bước chậm, dùng dữ liệu đánh giá để biết claim sai.
+**5.** Metrics: end-to-end p95, groundedness pass rate, input token usage or tool timeout rate. Records: evaluation cases with gold evidence, and traces/logs indexed by access-controlled request/operation ID. Use traces to locate slow steps, and evaluation data to spot unsupported claims.
 
-**6.** ID duy nhất gây high cardinality, tăng cost và có thể rò rỉ dữ liệu. Chúng phù hợp hơn trong logs/traces hoặc dữ liệu nghiệp vụ được bảo vệ.
+**6.** Unique IDs cause high cardinality, increase cost, and can leak data. They belong in protected logs/traces or business data stores.
 
-**7.** Xác nhận pipeline telemetry hoạt động, cố định dataset/rubric/corpus, chạy baseline/candidate, so metrics, mở traces, đối chiếu quality verdict và business outcome, sau đó thử lại với thay đổi có kiểm soát.
+**7.** Confirm the telemetry pipeline works, lock dataset/rubric/corpus, run baseline/candidate, compare metrics, inspect traces, verify quality verdicts and business outcomes, then retest with controlled changes.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-**`ObservationRegistry`** điều phối lifecycle Observation và các handlers. **`MeterRegistry`** quản lý số liệu như Counter/Timer/Gauge; muốn Observation tạo metrics cần đường metrics handler. **Tracing bridge** kết nối Micrometer Tracing với tracer cụ thể; để thấy spans phải có tracing handler, tracer, exporter và backend hoạt động. Trong Spring AI, hãy tận dụng observations có sẵn, bổ sung custom observations cho RAG/evaluation khi cần, quản lý cardinality và context propagation, đồng thời tách rõ **technical execution**, **quality verdict** và **verified business outcome**. Chỉ khi metrics/traces được ghi đúng mới có thể tin chúng để phân tích chất lượng, latency và chi phí qua các phiên bản.
+**`ObservationRegistry`** coordinates the Observation lifecycle and handlers. **`MeterRegistry`** manages measurements such as Counter/Timer/Gauge; turning Observations into metrics requires a metrics handler path. **Tracing bridge** connects Micrometer Tracing to a concrete tracer; seeing spans requires a functioning tracing handler, tracer, exporter, and backend. In Spring AI, leverage built-in observations, add custom observations for RAG/evaluation when needed, manage cardinality and context propagation, and clearly separate **technical execution**, **quality verdict**, and **verified business outcome**. Only when metrics and traces are recorded accurately can you trust them to analyze quality, latency, and cost across versions.
 
-### Tài liệu tham khảo
+### References
 
-- [Micrometer — Observation Introduction](https://docs.micrometer.io/micrometer/reference/observation/introduction.html): `ObservationRegistry`, handlers và lifecycle.
-- [Micrometer — Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): context, conventions, scope và events.
-- [Micrometer — Meter Concepts](https://docs.micrometer.io/micrometer/reference/concepts.html): `MeterRegistry` và các loại meter.
-- [Micrometer Tracing — Reference](https://docs.micrometer.io/tracing/reference/index.html): tracer, bridges và context propagation.
-- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): auto-configuration và actuator.
-- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): các metrics registries và exporters.
-- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): observability ChatClient/ChatModel/tool theo phiên bản.
-- [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/): span và distributed trace context.
+- [Micrometer — Observation Introduction](https://docs.micrometer.io/micrometer/reference/observation/introduction.html): `ObservationRegistry`, handlers, and lifecycle.
+- [Micrometer — Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): context, conventions, scope, and events.
+- [Micrometer — Meter Concepts](https://docs.micrometer.io/micrometer/reference/concepts.html): `MeterRegistry` and meter types.
+- [Micrometer Tracing — Reference](https://docs.micrometer.io/tracing/reference/index.html): tracer, bridges, and context propagation.
+- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): auto-configuration and actuator.
+- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): metrics registries and exporters.
+- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): ChatClient/ChatModel/tool observability by version.
+- [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/): spans and distributed trace context.

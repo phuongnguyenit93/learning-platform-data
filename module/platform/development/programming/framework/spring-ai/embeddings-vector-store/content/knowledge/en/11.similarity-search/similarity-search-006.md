@@ -1,162 +1,162 @@
-# Phân biệt điểm tương đồng giữa các mô hình, phép đo và kho vector
+# Distinguishing Similarity Scores Across Models, Metrics, and Vector Stores
 
-Khi tìm kiếm ngữ nghĩa, VectorStore trả về các tài liệu được xếp hạng theo mức độ gần với vector truy vấn. Kết quả thường có một điểm số hoặc một khoảng cách để ứng dụng quyết định tài liệu nào được giữ lại.
+In semantic search, `VectorStore` returns documents ranked by proximity to the query vector. Results typically include a score or a distance so the application can decide which documents to keep.
 
-Điểm số này không có cùng ý nghĩa trong mọi trường hợp. Nó phụ thuộc vào mô hình embedding, cách chuẩn hóa vector, phép đo được chọn và cách adapter của vector store chuyển kết quả từ backend. Vì vậy, không nên lấy một ngưỡng như 0.8 rồi dùng chung cho mọi model hoặc mọi kho vector.
+This score does not carry the same meaning in every situation. It depends on the embedding model, vector normalization, the selected metric, and how the vector store adapter converts backend results. Therefore, you should not pick a threshold like 0.8 and apply it universally across all models or vector stores.
 
-## 1. Điểm tương đồng biểu thị điều gì?
+## 1. What Does a Similarity Score Represent?
 
-EmbeddingModel biến văn bản thành vector số. Vector truy vấn được tạo từ câu hỏi; vector tài liệu được tạo từ nội dung đã chia chunk và lưu trong VectorStore. Phép đo so sánh hai vector để xếp hạng các tài liệu ứng viên.
+`EmbeddingModel` turns text into a numerical vector. The query vector is generated from the question; document vectors are generated from chunked content stored in `VectorStore`. A metric compares two vectors to rank candidate documents.
 
-Một kết quả tìm kiếm có thể chứa:
+A search result may contain:
 
-- Document: nội dung và metadata của đoạn tài liệu.
-- Score: điểm liên quan hoặc tương đồng; thông thường điểm cao hơn biểu thị kết quả phù hợp hơn.
-- Distance: khoảng cách giữa vector truy vấn và vector tài liệu; thông thường khoảng cách thấp hơn biểu thị hai vector gần nhau hơn.
+- Document: the content and metadata of the document passage.
+- Score: a relevance or similarity score; typically a higher score indicates a better match.
+- Distance: the distance between the query vector and the document vector; typically a smaller distance indicates closer proximity.
 
-Trong Spring AI, Document có phương thức getScore() để đọc relevance score nếu adapter cung cấp. Một số adapter còn lưu khoảng cách thô vào metadata. Không nên mặc định mọi VectorStore đều trả cùng loại đại lượng hoặc cùng thang điểm.
+In Spring AI, `Document` provides the `getScore()` method to read the relevance score if supplied by the adapter. Some adapters also store the raw distance in metadata. Do not assume every `VectorStore` returns the same quantity type or the same scale.
 
 ~~~mermaid
 flowchart TD
-    A["Câu hỏi"] --> B["EmbeddingModel"]
+    A["Question"] --> B["EmbeddingModel"]
     B --> C["Query vector"]
-    D["Các chunk tài liệu"] --> E["EmbeddingModel"]
+    D["Document chunks"] --> E["EmbeddingModel"]
     E --> F["Document vectors"]
     C --> G["VectorStore + metric"]
     F --> G
-    G --> H["Xếp hạng kết quả"]
+    G --> H["Rank results"]
     H --> I["Document + score/distance"]
 ~~~
 
-Điểm số phục vụ xếp hạng và lọc kết quả. Nó không phải xác suất tài liệu chứa câu trả lời, cũng không tự chứng minh rằng nội dung thực sự giải quyết được câu hỏi.
+Scores serve for ranking and filtering results. They are not the probability that a document contains the answer, nor do they prove that the content actually resolves the question.
 
-## 2. Ba phép đo thường gặp
+## 2. Three Common Metrics
 
-### Cosine similarity
+### Cosine Similarity
 
-Cosine similarity đo góc giữa hai vector:
+Cosine similarity measures the angle between two vectors:
 
 \[
 \operatorname{cosine}(q,d)=
 \frac{q\cdot d}{\|q\|\|d\|}
 \]
 
-Trong đó q là vector truy vấn, d là vector tài liệu, dấu chấm biểu thị tích vô hướng và norm là độ dài vector.
+Where q is the query vector, d is the document vector, the dot denotes the dot product, and norm is the vector length.
 
-Về mặt toán học, cosine similarity nằm trong khoảng từ -1 đến 1:
+Mathematically, cosine similarity lies in the range from -1 to 1:
 
-- Gần 1: hai vector gần cùng hướng.
-- Gần 0: hai vector gần vuông góc.
-- Gần -1: hai vector gần ngược hướng.
+- Near 1: the two vectors point in nearly the same direction.
+- Near 0: the two vectors are nearly orthogonal.
+- Near -1: the two vectors point in nearly opposite directions.
 
-Trong một số hệ thống embedding, điểm thực tế thường tập trung trong một khoảng hẹp hơn. Vì vậy, không thể suy ra một ngưỡng phổ quát chỉ từ miền toán học.
+In some embedding systems, actual scores tend to cluster within a narrower range. Thus, a universal threshold cannot be inferred from the mathematical range alone.
 
-### Cosine distance
+### Cosine Distance
 
-Một backend có thể lưu hoặc truy vấn theo cosine distance:
+A backend may store or query by cosine distance:
 
 \[
 \operatorname{cosineDistance}(q,d)
 =1-\operatorname{cosine}(q,d)
 \]
 
-Cosine similarity càng cao thì cosine distance càng thấp. Với hai vector cùng hướng, cosine distance bằng 0. Khi đọc kết quả, phải biết backend trả similarity hay distance để không đảo ngược thứ tự.
+Higher cosine similarity corresponds to lower cosine distance. For two vectors pointing in the same direction, cosine distance equals 0. When reading results, you must know whether the backend returns similarity or distance so as not to invert the order.
 
-### Euclidean distance (L2)
+### Euclidean Distance (L2)
 
-Euclidean distance đo khoảng cách đường thẳng giữa hai vector:
+Euclidean distance measures the straight-line distance between two vectors:
 
 \[
 d_{L2}(q,d)=
 \sqrt{\sum_{i=1}^{n}(q_i-d_i)^2}
 \]
 
-Khoảng cách càng nhỏ thì hai vector càng gần. Đại lượng này chịu ảnh hưởng của cả hướng và độ lớn vector.
+Smaller distance means the two vectors are closer. This quantity is influenced by both vector direction and magnitude.
 
-### Dot product (inner product)
+### Dot Product (Inner Product)
 
-Tích vô hướng được tính bằng:
+The dot product is computed as:
 
 \[
 q\cdot d=\sum_{i=1}^{n}q_i d_i
 \]
 
-Điểm càng lớn thường được xếp hạng càng cao. Tuy nhiên, dot product phụ thuộc vào norm của vector. Một vector có độ lớn lớn có thể nhận điểm cao dù hướng của nó không phù hợp bằng vector khác.
+Larger values are generally ranked higher. However, the dot product depends on vector norm. A vector with a large magnitude can receive a high score even if its direction aligns less well than another vector's.
 
-| Phép đo | Đại lượng | Chiều xếp hạng tốt hơn | Ảnh hưởng của norm |
+| Metric | Quantity | Better Ranking Direction | Affected by Norm |
 |---|---|---|---|
-| Cosine similarity | Mức độ cùng hướng | Cao hơn | Được chuẩn hóa |
-| Cosine distance | Khoảng cách theo góc | Thấp hơn | Được chuẩn hóa |
-| Euclidean distance | Khoảng cách hình học | Thấp hơn | Có |
-| Dot product | Tích vô hướng | Cao hơn | Có |
+| Cosine similarity | Directional alignment | Higher | Normalized out |
+| Cosine distance | Angular distance | Lower | Normalized out |
+| Euclidean distance | Geometric distance | Lower | Yes |
+| Dot product | Inner product | Higher | Yes |
 
-## 3. Khi nào các phép đo cho cùng thứ tự?
+## 3. When Do Metrics Produce the Same Ordering?
 
-Nếu cả vector truy vấn và vector tài liệu đều được chuẩn hóa L2 về độ dài 1:
+If both the query vector and document vectors are L2-normalized to unit length 1:
 
 \[
 \|\hat q\|=\|\hat d\|=1
 \]
 
-Khi đó:
+Then:
 
 \[
 \hat q\cdot\hat d
 =\operatorname{cosine}(q,d)
 \]
 
-Và:
+And:
 
 \[
 \|\hat q-\hat d\|^2
 =2-2\operatorname{cosine}(q,d)
 \]
 
-Do đó, với các vector đã chuẩn hóa:
+Therefore, for normalized vectors:
 
-- Dot product tăng thì cosine similarity cũng tăng.
-- Cosine similarity tăng thì Euclidean distance giảm.
-- Ba phép đo tạo ra cùng thứ tự xếp hạng nếu dùng đúng quy ước.
+- As dot product increases, cosine similarity also increases.
+- As cosine similarity increases, Euclidean distance decreases.
+- All three metrics produce the same ranking order under consistent conventions.
 
-Quan hệ này không bảo đảm khi vector chưa được chuẩn hóa. Khi đổi metric, cần xác nhận model có chuẩn hóa embedding hay không và backend có tự chuẩn hóa vector khi ghi hoặc tìm kiếm hay không.
+This relationship is not guaranteed when vectors are unnormalized. When changing metrics, verify whether the model normalizes embeddings and whether the backend normalizes vectors on write or search.
 
-Chuẩn hóa không phải thao tác có thể thêm tùy ý ở riêng một phía. Nếu tài liệu đã lưu chưa chuẩn hóa nhưng ứng dụng chuẩn hóa query, hình học dùng để so sánh sẽ thay đổi.
+Normalization is not an operation you can arbitrarily add on only one side. If stored documents are unnormalized while the application normalizes only the query, the comparison geometry changes.
 
-## 4. Vì sao hai mô hình embedding có thể cho điểm khác nhau?
+## 4. Why Can Two Embedding Models Produce Different Scores?
 
-Hai EmbeddingModel có thể cùng tạo vector 768 chiều nhưng vẫn biểu diễn nội dung trong hai không gian khác nhau. Số chiều chỉ cho biết kích thước vector, không chứng minh các tọa độ có cùng ý nghĩa.
+Two `EmbeddingModel` instances can both produce 768-dimensional vectors yet still represent content in two completely different spaces. Dimension count only tells you the vector size; it does not prove that coordinates share the same meaning.
 
-Điểm số và thứ hạng phụ thuộc vào các yếu tố sau:
+Scores and rankings depend on the following factors:
 
-**Dữ liệu và mục tiêu huấn luyện.** Mô hình được huấn luyện trên tập dữ liệu, ngôn ngữ và nhiệm vụ khác nhau sẽ học cách đặt các nội dung gần nhau theo những tiêu chí khác nhau.
+**Training data and objectives.** Models trained on different datasets, languages, and tasks learn to place content near each other according to different criteria.
 
-**Phiên bản và cấu hình model.** Thay model, revision, prompt hoặc task type có thể thay đổi phân bố embedding và điểm tương đồng.
+**Model version and configuration.** Changing the model, revision, prompt, or task type can shift the embedding distribution and similarity scores.
 
-**Đặc tính norm và chuẩn hóa.** Nếu norm thay đổi đáng kể giữa các văn bản, dot product có thể phản ánh cả độ lớn vector. Cosine loại bỏ ảnh hưởng trực tiếp của norm.
+**Norm and normalization characteristics.** If norms vary significantly across texts, dot product can reflect vector magnitude as well. Cosine removes the direct effect of norm.
 
-**Ngôn ngữ và miền nội dung.** Model đa ngôn ngữ, model chuyên mã nguồn hoặc model chuyên một lĩnh vực có thể cho kết quả khác nhau trên cùng một tập câu hỏi.
+**Language and domain.** Multilingual models, code-specialized models, or domain-specific models can yield different results on the same set of questions.
 
-**Chế độ query/document.** Một số model hỗ trợ task riêng cho truy vấn và tài liệu. Nếu có, cần dùng đúng chế độ ở cả lúc nạp dữ liệu và lúc tìm kiếm.
+**Query/document mode.** Some models support separate tasks for queries and documents. When available, use the appropriate mode during both ingestion and search.
 
-Không so sánh trực tiếp vector từ hai model khác nhau chỉ vì chúng có cùng số chiều. Khi đánh giá model mới, phải tạo lại vector tài liệu và vector truy vấn bằng cùng một model profile tương thích.
+Do not directly compare vectors from two different models just because they have the same number of dimensions. When evaluating a new model, regenerate document vectors and query vectors using the same compatible model profile.
 
-## 5. Cùng một metric nhưng điểm vẫn khác giữa các vector store
+## 5. Same Metric, Yet Scores Still Differ Across Vector Stores
 
-VectorStore có thể sử dụng cùng một phép đo nhưng chuyển khoảng cách thô thành score theo cách khác nhau. Adapter cũng có thể lưu thêm distance trong metadata hoặc chuẩn hóa điểm để ứng dụng dễ đọc.
+`VectorStore` implementations may use the same metric yet convert raw distance into a score differently. Adapters may also store extra distance values in metadata or normalize scores for easier reading by the application.
 
-Một số ví dụ trong hệ sinh thái Spring AI 2.1.0:
+Some examples in the Spring AI 2.1.0 ecosystem:
 
-| Vector store | Cấu hình/phép đo | Cách đọc kết quả cần lưu ý |
+| Vector store | Configuration/Metric | Score Reading Note |
 |---|---|---|
-| PostgreSQL với pgvector | COSINE_DISTANCE, EUCLIDEAN_DISTANCE hoặc NEGATIVE_INNER_PRODUCT | PgVectorStore trả Document score theo quy ước 1 - distance; distance thô có thể nằm trong metadata dưới khóa distance |
-| Redis | COSINE, L2 hoặc IP | Redis VectorStore chuẩn hóa kết quả thành score từ 0 đến 1, trong đó 1 là giống nhất |
-| MariaDB Vector | COSINE hoặc EUCLIDEAN | Tài liệu adapter mô tả score = 1 - distance, trong khoảng 0 đến 1 |
+| PostgreSQL with pgvector | `COSINE_DISTANCE`, `EUCLIDEAN_DISTANCE`, or `NEGATIVE_INNER_PRODUCT` | `PgVectorStore` returns `Document` score using `1 - distance`; raw distance may appear in metadata under the `distance` key |
+| Redis | `COSINE`, `L2`, or `IP` | Redis `VectorStore` normalizes results into scores from 0 to 1, where 1 is most similar |
+| MariaDB Vector | `COSINE` or `EUCLIDEAN` | Adapter documentation describes `score = 1 - distance`, in the range 0 to 1 |
 
-Các quy ước này thuộc adapter và phiên bản cụ thể. Khi nâng cấp Spring AI hoặc thay backend, hãy kiểm tra lại cách adapter tạo Document score và cách SearchRequest áp dụng threshold.
+These conventions belong to specific adapters and versions. When upgrading Spring AI or switching backends, re-verify how the adapter constructs `Document` scores and how `SearchRequest` applies thresholds.
 
-### Ví dụ cấu hình metric của pgvector
+### Example Metric Configuration for pgvector
 
-Spring AI PgVectorStore mặc định dùng COSINE_DISTANCE. Có thể cấu hình metric trong application.yml:
+Spring AI `PgVectorStore` defaults to `COSINE_DISTANCE`. You can configure the metric in `application.yml`:
 
 ~~~yaml
 spring:
@@ -168,19 +168,19 @@ spring:
         dimensions: 1536
 ~~~
 
-Pgvector cũng hỗ trợ EUCLIDEAN_DISTANCE và NEGATIVE_INNER_PRODUCT. Nếu embedding được chuẩn hóa L2, Euclidean distance và inner product có thể tạo cùng thứ tự xếp hạng với cosine, theo quan hệ ở phần trước.
+Pgvector also supports `EUCLIDEAN_DISTANCE` and `NEGATIVE_INNER_PRODUCT`. If embeddings are L2-normalized, Euclidean distance and inner product can produce the same ranking order as cosine, following the relationships shown earlier.
 
-Khi thay distance-type, cần kiểm tra operator class của index và cấu hình chỉ mục. Metric truy vấn, operator class và cách model tạo vector cần thống nhất.
+When changing `distance-type`, check the index operator class and index configuration. The query metric, operator class, and how the model produces vectors must be consistent.
 
-### Khác biệt do chỉ mục gần đúng
+### Differences from Approximate Indexes
 
-Một vector store có thể dùng exact nearest-neighbor search hoặc approximate nearest-neighbor (ANN) như HNSW và IVFFlat. ANN đánh đổi một phần độ chính xác truy xuất để lấy tốc độ và khả năng mở rộng.
+A vector store may use exact nearest-neighbor search or approximate nearest-neighbor (ANN) search such as HNSW and IVFFlat. ANN trades some retrieval accuracy for speed and scalability.
 
-Vì vậy, ngay cả khi model và metric giống nhau, kết quả top-k có thể thay đổi do cấu hình index, số lượng vector, tham số tìm kiếm hoặc cập nhật dữ liệu. Khi so sánh chất lượng metric, nên có một baseline exact search; sau đó đánh giá riêng ảnh hưởng của ANN.
+Thus, even with the same model and metric, top-k results can vary due to index configuration, vector count, search parameters, or data updates. When comparing metric quality, establish an exact-search baseline; then evaluate ANN impact separately.
 
-## 6. Đọc score và distance trong Spring AI
+## 6. Reading Score and Distance in Spring AI
 
-SearchRequest cho phép đặt query, topK và similarityThreshold. Kết quả là danh sách Document:
+`SearchRequest` allows setting `query`, `topK`, and `similarityThreshold`. The result is a list of `Document` objects:
 
 ~~~java
 import java.util.List;
@@ -223,136 +223,136 @@ public class SearchScoreInspector {
 }
 ~~~
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- Document.getScore() trả về relevance score nếu adapter cung cấp; kiểu trả về có thể null.
-- Trong Spring AI 2.1.0, PgVectorStore cung cấp score theo quy ước 1 - distance. Nếu ứng dụng cần distance thô, có thể đọc metadata distance theo tài liệu adapter.
-- Khóa metadata distance có ý nghĩa đặc thù trong PgVectorStore. Tránh dùng cùng tên cho một thuộc tính nghiệp vụ của tài liệu.
-- Không giả định metadata distance luôn tồn tại hoặc có cùng kiểu dữ liệu trong mọi VectorStore.
+- `Document.getScore()` returns the relevance score if provided by the adapter; the return value can be `null`.
+- In Spring AI 2.1.0, `PgVectorStore` provides scores following `1 - distance`. If the application needs the raw distance, it can read the `distance` metadata per adapter documentation.
+- The `distance` metadata key has special meaning in `PgVectorStore`. Avoid using the same name for a business attribute on documents.
+- Do not assume the `distance` metadata key always exists or has the same data type in every `VectorStore`.
 
-## 7. Hiểu đúng similarityThreshold và topK
+## 7. Understanding similarityThreshold and topK Correctly
 
-topK là số kết quả tối đa mà ứng dụng muốn lấy. similarityThreshold là ngưỡng điểm tương đồng thấp nhất để giữ lại kết quả theo quy ước của Spring AI.
+`topK` is the maximum number of results the application wants to retrieve. `similarityThreshold` is the minimum similarity score to retain a result under Spring AI's convention.
 
-Ví dụ:
+Example:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
-        .query("Cách cấu hình kết nối PostgreSQL")
+        .query("How to configure a PostgreSQL connection")
         .topK(8)
         .similarityThreshold(0.72)
         .build();
 ~~~
 
-Nếu có nhiều hơn tám tài liệu phù hợp, topK giới hạn số lượng trả về. Nếu không tài liệu nào đạt threshold, kết quả có thể rỗng dù vector store vẫn tìm thấy các ứng viên gần nhất.
+If more than eight documents match, `topK` limits the returned count. If no document meets the threshold, the result may be empty even when the vector store still found nearest candidates.
 
-Spring AI kiểm tra similarityThreshold trong khoảng 0 đến 1. Tuy nhiên, một giá trị hợp lệ về mặt API không có nghĩa là ngưỡng đó đã được hiệu chỉnh phù hợp với model và backend. Đừng mặc định 0.8 ở model A có cùng độ tin cậy với 0.8 ở model B.
+Spring AI validates `similarityThreshold` in the range 0 to 1. However, an API-valid value does not mean the threshold has been calibrated appropriately for the model and backend. Never assume 0.8 on model A has the same reliability as 0.8 on model B.
 
-Nên hiệu chỉnh threshold trên tập truy vấn đại diện. Hãy xem xét cả trường hợp trả về tài liệu không liên quan và trường hợp bỏ sót tài liệu thực sự cần thiết.
+Calibrate thresholds on a representative query set. Examine both cases of returning irrelevant documents and cases of missing genuinely needed documents.
 
-## 8. Đánh giá model, metric và backend bằng cùng một quy trình
+## 8. Evaluating Models, Metrics, and Backends Using the Same Process
 
-Để so sánh công bằng, cần kiểm soát các yếu tố không thuộc biến đang thử nghiệm.
+To make fair comparisons, control variables that are not part of the factor being tested.
 
-### Khi so sánh embedding model
+### When Comparing Embedding Models
 
-1. Chuẩn bị tập tài liệu và tập truy vấn có nhãn liên quan.
-2. Tạo một collection riêng cho mỗi model.
-3. Dùng chính model đó tạo embedding cho cả tài liệu và truy vấn.
-4. Giữ nguyên cách trích xuất, chunking, metadata filter và topK.
-5. Chạy cùng bộ truy vấn và ghi lại thứ hạng, score, latency.
-6. Đo Recall@k, MRR hoặc nDCG.
-7. So sánh chất lượng, chi phí embedding, dung lượng vector và thời gian xử lý.
+1. Prepare a document set and a query set with relevance labels.
+2. Create a separate collection for each model.
+3. Use that exact model to generate embeddings for both documents and queries.
+4. Keep extraction, chunking, metadata filters, and `topK` constant.
+5. Run the same query set and record ranks, scores, and latency.
+6. Measure Recall@k, MRR, or nDCG.
+7. Compare quality, embedding cost, vector storage size, and processing time.
 
-### Khi so sánh metric
+### When Comparing Metrics
 
-Giữ nguyên model, vector tài liệu, query vector và tập dữ liệu. Chỉ thay metric hoặc cấu hình distance type. Nếu model yêu cầu vector chuẩn hóa, bảo đảm cùng quy trình chuẩn hóa ở mọi lần chạy.
+Keep the model, document vectors, query vectors, and dataset constant. Change only the metric or distance-type configuration. If the model requires normalized vectors, ensure the exact same normalization procedure across all runs.
 
-### Khi so sánh vector store
+### When Comparing Vector Stores
 
-Giữ nguyên model, vector, metric, metadata và truy vấn. Xác minh từng backend thực sự sử dụng cùng phép đo và cùng quy tắc score. Đánh giá riêng exact search và ANN để nhận biết sai khác do thuật toán chỉ mục.
+Keep the model, vectors, metric, metadata, and queries constant. Verify each backend genuinely uses the same metric and score rules. Evaluate exact search and ANN separately to identify differences caused by index algorithms.
 
-Bảng ghi nhận thử nghiệm nên có:
+Your experiment log should record:
 
-| Nhóm | Thông tin cần lưu |
+| Category | Information to Record |
 |---|---|
 | Model | Provider, model name, revision, dimensions, query/document task |
-| Dữ liệu | Corpus version, chunking config, preprocessing version |
-| Metric | Cosine, L2, inner product, chuẩn hóa vector |
-| Backend | Vector store, phiên bản, index type, ANN parameters |
-| Truy vấn | Bộ query, filter, topK, threshold |
-| Kết quả | Recall@k, MRR, nDCG, latency, số kết quả |
-| Chi phí | Token embedding, chi phí API, dung lượng lưu trữ |
+| Data | Corpus version, chunking config, preprocessing version |
+| Metric | Cosine, L2, inner product, vector normalization |
+| Backend | Vector store, version, index type, ANN parameters |
+| Query | Query set, filter, topK, threshold |
+| Results | Recall@k, MRR, nDCG, latency, result counts |
+| Cost | Embedding tokens, API cost, storage footprint |
 
-## 9. Các chỉ số đánh giá retrieval
+## 9. Retrieval Evaluation Metrics
 
-Không nên chỉ nhìn vào score trung bình. Hãy đánh giá thứ hạng tài liệu có liên quan theo nhiều góc độ.
+Do not look only at average scores. Evaluate the ranking of relevant documents from multiple angles.
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Precision@k | Tỷ lệ kết quả trong top-k thực sự liên quan |
-| Recall@k | Tỷ lệ tài liệu liên quan được tìm thấy trong top-k |
-| HitRate@k | Tỷ lệ truy vấn có ít nhất một kết quả liên quan trong top-k |
-| MRR | Đánh giá vị trí của kết quả liên quan đầu tiên |
-| nDCG@k | Đánh giá thứ hạng khi có nhiều mức độ liên quan |
+| Precision@k | Proportion of top-k results that are actually relevant |
+| Recall@k | Proportion of relevant documents found in top-k |
+| HitRate@k | Proportion of queries with at least one relevant result in top-k |
+| MRR | Evaluates the rank position of the first relevant result |
+| nDCG@k | Evaluates ranking quality when multiple relevance levels exist |
 
-Ví dụ, nếu câu hỏi có bốn tài liệu được gán nhãn liên quan nhưng top-5 chỉ tìm được một tài liệu, Recall@5 thấp dù score của tài liệu đứng đầu rất cao. Ngược lại, top-5 có thể chứa đủ tài liệu liên quan nhưng xếp chúng ở cuối; MRR hoặc nDCG sẽ phản ánh vấn đề thứ hạng.
+For example, if a question has four labeled relevant documents but top-5 finds only one, Recall@5 is low even if the top-ranked document has a very high score. Conversely, top-5 may contain all relevant documents yet place them at the bottom; MRR or nDCG will reflect that ranking issue.
 
-Trong RAG, nên đánh giá thêm khả năng câu trả lời sử dụng đúng context. Retrieval tốt là bước đầu; nội dung chunk vẫn cần đầy đủ và có khả năng trả lời câu hỏi.
+In RAG, also evaluate whether the answer uses the context correctly. Good retrieval is the first step; chunk content must still be complete enough and capable of answering the question.
 
-## 10. Hiệu chỉnh threshold theo dữ liệu thực tế
+## 10. Calibrating Thresholds on Real Data
 
-Một quy trình hiệu chỉnh threshold có thể thực hiện như sau:
+A threshold calibration workflow can proceed as follows:
 
-1. Chạy truy vấn trên tập validation có nhãn liên quan.
-2. Thu thập score và nhãn liên quan của từng kết quả.
-3. Thử một dải threshold trên chính tập validation.
-4. Tính Precision, Recall và tỷ lệ truy vấn không có kết quả ở mỗi ngưỡng.
-5. Chọn ngưỡng theo chi phí của false positive và false negative trong nghiệp vụ.
-6. Kiểm tra lại trên tập test độc lập trước khi triển khai.
+1. Run queries on a labeled validation set.
+2. Collect the score and relevance label for each result.
+3. Sweep a range of thresholds on that validation set.
+4. Compute Precision, Recall, and empty-result rate at each threshold.
+5. Select a threshold based on the business cost of false positives versus false negatives.
+6. Re-verify on an independent test set before deployment.
 
-Nếu hệ thống có nhiều nhóm dữ liệu khác nhau, score distribution có thể thay đổi theo ngôn ngữ, loại tài liệu hoặc độ dài query. Có thể cần hiệu chỉnh theo nhóm hoặc bổ sung reranker thay vì dùng một threshold cứng cho mọi trường hợp.
+If the system serves multiple distinct data groups, score distributions may vary by language, document type, or query length. You may need per-group calibration or an added reranker rather than a single hard threshold for every case.
 
-Không tối ưu threshold trên tập test rồi báo cáo chính tập đó như kết quả độc lập. Tách validation để lựa chọn cấu hình và test để ước lượng hiệu quả sau cùng.
+Do not tune the threshold on the test set and then report that same set as an independent result. Separate validation for configuration selection and test for final performance estimation.
 
-## 11. Những lỗi thường gặp
+## 11. Common Pitfalls
 
-**Coi score là xác suất.** Score 0.9 không có nghĩa 90% chắc chắn đúng. Đây là đại lượng phục vụ xếp hạng theo quy ước của model và adapter.
+**Treating scores as probabilities.** A score of 0.9 does not mean 90% certainty of being correct. It is a ranking quantity defined by the model and adapter conventions.
 
-**So sánh score giữa hai model khác nhau.** Phân bố embedding khác nhau khiến score không cùng thang đo. So sánh chất lượng bằng nhãn liên quan và retrieval metrics.
+**Comparing scores across two different models.** Different embedding distributions mean scores are not on the same scale. Compare quality using relevance labels and retrieval metrics.
 
-**So sánh raw distance với similarity score.** Distance thấp hơn là tốt hơn; similarity score cao hơn là tốt hơn. Xác định loại đại lượng trước khi đặt threshold.
+**Comparing raw distance with similarity score.** Lower distance is better; higher similarity score is better. Identify the quantity type before setting a threshold.
 
-**Dùng vector từ model khác nhau trong cùng không gian.** Cùng số chiều không bảo đảm tương thích. Tạo lại embedding tài liệu và truy vấn bằng cùng model profile.
+**Using vectors from different models in the same space.** Matching dimension counts does not guarantee compatibility. Re-embed documents and queries with the same model profile.
 
-**Đổi metric nhưng quên chuẩn hóa.** Dot product, cosine và L2 có quan hệ tương đương về thứ hạng trong một số điều kiện chuẩn hóa. Không mặc định quan hệ đó đúng cho vector chưa chuẩn hóa.
+**Changing metrics while forgetting normalization.** Dot product, cosine, and L2 share ranking equivalence under certain normalization conditions. Do not assume that equivalence holds for unnormalized vectors.
 
-**Chỉ so sánh topK mà bỏ qua ANN.** HNSW và IVFFlat có thể làm thay đổi recall và latency. Đo chất lượng index độc lập với metric.
+**Comparing only topK while ignoring ANN.** HNSW and IVFFlat can change recall and latency. Measure index quality independently of the metric.
 
-**Dùng một threshold cho mọi backend.** Adapter có thể chuyển score khác nhau. Hiệu chỉnh lại threshold sau khi thay backend hoặc phiên bản.
+**Using one threshold across all backends.** Adapters may transform scores differently. Re-calibrate thresholds after changing backends or versions.
 
-**Chỉ đánh giá điểm số mà không đánh giá nội dung.** Chunk có score cao vẫn có thể thiếu điều kiện hoặc ngữ cảnh cần thiết. Kiểm tra thủ công các truy vấn khó và đánh giá chất lượng câu trả lời RAG.
+**Evaluating only scores without inspecting content.** High-scoring chunks may still lack essential conditions or context. Manually inspect difficult queries and evaluate RAG answer quality.
 
-## 12. Checklist khi thay model, metric hoặc vector store
+## 12. Checklist When Changing Model, Metric, or Vector Store
 
-- [ ] Đã xác định model embedding, revision, dimensions và chế độ query/document.
-- [ ] Tài liệu và truy vấn dùng cùng model profile tương thích.
-- [ ] Đã xác định vector có được chuẩn hóa hay không.
-- [ ] Đã xác định metric là cosine, cosine distance, L2 hay inner product.
-- [ ] Đã xác định backend trả score hay distance và cách chuyển đổi.
-- [ ] Đã kiểm tra Document.getScore() và metadata distance theo adapter.
-- [ ] Đã kiểm tra topK, similarityThreshold và quy tắc lọc kết quả.
-- [ ] Đã đánh giá exact search và ANN riêng biệt.
-- [ ] Đã dùng tập query có nhãn để đo Precision@k, Recall@k, MRR hoặc nDCG.
-- [ ] Đã hiệu chỉnh threshold trên validation set.
-- [ ] Đã đo latency, chi phí embedding và dung lượng index.
-- [ ] Đã tạo lại embedding khi model hoặc embedding profile thay đổi.
+- [ ] Identified embedding model, revision, dimensions, and query/document mode.
+- [ ] Documents and queries use the same compatible model profile.
+- [ ] Confirmed whether vectors are normalized or not.
+- [ ] Identified whether the metric is cosine, cosine distance, L2, or inner product.
+- [ ] Confirmed whether the backend returns score or distance and how conversion works.
+- [ ] Checked `Document.getScore()` and `distance` metadata per adapter.
+- [ ] Checked `topK`, `similarityThreshold`, and result filtering rules.
+- [ ] Evaluated exact search and ANN separately.
+- [ ] Used a labeled query set to measure Precision@k, Recall@k, MRR, or nDCG.
+- [ ] Calibrated threshold on a validation set.
+- [ ] Measured latency, embedding cost, and index storage size.
+- [ ] Re-generated embeddings when the model or embedding profile changed.
 
-Điểm tương đồng chỉ có ý nghĩa khi biết nó được tạo bởi model nào, metric nào và adapter nào. Spring AI cung cấp API thống nhất để truy vấn VectorStore, nhưng việc diễn giải score vẫn cần căn cứ vào model, cấu hình metric và quy ước của backend. Hãy so sánh bằng tập dữ liệu có nhãn, dùng score để xếp hạng trong cùng cấu hình và hiệu chỉnh threshold trước khi đưa thay đổi vào production.
+A similarity score is meaningful only when you know which model, metric, and adapter produced it. Spring AI provides a unified API for querying `VectorStore`, yet score interpretation still depends on the model, metric configuration, and backend conventions. Compare using labeled datasets, use scores for ranking within the same configuration, and calibrate thresholds before shipping changes to production.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 — Vector Databases và SearchRequest](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
+- [Spring AI 2.1.0 — Vector Databases and SearchRequest](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
 - [Spring AI 2.1.0 — Understanding Vectors](https://docs.spring.io/spring-ai/reference/api/vectordbs/understand-vectordbs.html)
 - [Spring AI 2.1.0 — PGvector](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html)
 - [Spring AI 2.1.0 — Redis Vector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs/redis.html)

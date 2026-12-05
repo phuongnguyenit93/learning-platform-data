@@ -1,70 +1,70 @@
-# Đánh đổi giữa số partition cần đọc và lượng dữ liệu trong mỗi partition
+# Trade-offs Between Partition Read Count and Data Volume per Partition
 
-Trong Apache Cassandra, chọn **partition key** là quyết định thiết kế đường truy cập dữ liệu. Một khóa gom quá nhiều bản ghi vào cùng partition có thể gây partition lớn, tập trung tải và khiến việc bảo trì khó dự đoán. Ngược lại, chia dữ liệu thành quá nhiều partition nhỏ có thể buộc một yêu cầu API truy cập hàng chục hoặc hàng trăm partition, tăng chi phí truy vấn, xử lý kết quả và phân trang.
+In Apache Cassandra, choosing the **partition key** is a data access-path design decision. A key that groups too many records into one partition can cause oversized partitions, concentrated load, and unpredictable maintenance. Conversely, splitting data into too many tiny partitions can force an API request to access dozens or hundreds of partitions, raising query, result-processing, and pagination costs.
 
-Khi làm việc với **Spring Data Cassandra** qua entity mapping, repository, `CassandraTemplate` và CQL, ứng dụng vẫn phải tự chọn cách chia partition phù hợp với các truy vấn cần phục vụ. Repository không tự giải quyết sự đánh đổi giữa **độ rộng partition** và **số partition mà một truy vấn phải đọc**. Bài này tập trung vào cách định lượng, lựa chọn mô hình và đưa quyết định đó vào API ứng dụng.
+When working with **Spring Data Cassandra** via entity mapping, repositories, `CassandraTemplate`, and CQL, the application still has to choose a partitioning strategy tailored to the queries it serves. Repositories do not automatically resolve the trade-off between **partition width** and **the number of partitions a query must read**. This lesson focuses on quantifying, selecting a model, and expressing that decision in the application API.
 
-## 1. Hai loại chi phí cần cân bằng
+## 1. Two kinds of cost to balance
 
-**Partition** là nhóm các hàng chia sẻ cùng giá trị partition key. Cassandra dùng partition key để phân phối và định vị dữ liệu trong cụm; các hàng thuộc cùng partition được tổ chức theo clustering columns. Một truy vấn biết đầy đủ partition key thường có đường đọc dễ dự đoán hơn truy vấn cần tìm dữ liệu ở nhiều partition.
+A **partition** is a group of rows sharing the same partition key value. Cassandra uses the partition key to distribute and locate data across the cluster; rows within the same partition are organized by clustering columns. A query knowing the complete partition key generally has a more predictable read path than one needing to fetch data across many partitions.
 
-| Đặc điểm | Ít partition, mỗi partition lớn | Nhiều partition, mỗi partition nhỏ |
+| Characteristic | Fewer partitions, each large | Many partitions, each small |
 | --- | --- | --- |
-| Định vị dữ liệu | Một yêu cầu có thể đọc ít partition hơn | Phải xác định và truy cập nhiều khóa partition |
-| Phân tán tải | Dễ tập trung tải vào partition nóng nếu khóa quá thô | Có thể phân tán tải tốt hơn khi chia khóa phù hợp |
-| Kích thước và vòng đời | Partition dễ tăng theo thời gian lưu dữ liệu | Mỗi partition nhỏ hơn, dễ giới hạn phạm vi |
-| Truy vấn theo thời gian | Có thể đọc một khoảng theo clustering key trong cùng partition | Cần duyệt các bucket giao với khoảng thời gian |
-| Sắp xếp kết quả | Clustering order có tác dụng trong một partition | Ứng dụng phải nối/merge nếu đọc nhiều partition |
-| Phân trang | Có thể dùng paging state của một truy vấn partition | Cursor cần biểu diễn vị trí trên nhiều partition |
-| Độ trễ | Có nguy cơ partition lớn, hot partition, tombstone | Có chi phí điều phối và nhiều lần đọc, đặc biệt ở p95/p99 |
+| Locating data | A request can read fewer partitions | Must identify and access multiple partition keys |
+| Load spread | Easily concentrates load on a hot partition if key is too coarse | Can spread load better when keys are split appropriately |
+| Size and lifecycle | Partitions tend to grow with data retention duration | Each partition is smaller, easier to bound scope |
+| Time-based queries | Can read a range by clustering key inside one partition | Must traverse buckets overlapping the time window |
+| Result sorting | Clustering order works within a single partition | Application must concatenate/merge when reading multiple partitions |
+| Pagination | Can use paging state of a single partition query | Cursor must represent position across multiple partitions |
+| Latency | Risks large partitions, hot partitions, tombstones | Coordination overhead and multiple reads, especially at p95/p99 |
 
-Hai hiểu lầm cần tránh:
+Two misconceptions to avoid:
 
-1. **Một partition lớn không có nghĩa mọi truy vấn đều quét hết partition.** Nếu clustering columns phù hợp, Cassandra có thể đọc một dải hàng nhỏ. Tuy vậy, partition cực lớn vẫn gây rủi ro về phân bố tải, vận hành và các truy vấn không đủ chọn lọc.
-2. **Một truy vấn đọc nhiều partition không nhất thiết chậm.** Một vài partition nhỏ có thể rất phù hợp. Vấn đề là số partition tăng không giới hạn theo thời gian, số tenant, số shard hoặc các bộ lọc.
+1. **A large partition does not mean every query scans the entire partition.** With appropriate clustering columns, Cassandra can read a narrow slice of rows. Still, extremely large partitions create risks around load distribution, operations, and less selective queries.
+2. **A query reading multiple partitions is not necessarily slow.** A few small partitions can work very well. The issue arises when partition counts grow without bound over time, tenants, shards, or filters.
 
-Mục tiêu không phải giảm tuyệt đối một trong hai đại lượng, mà là giữ **kích thước partition, số partition chạm tới và số hàng thực đọc** trong giới hạn có thể kiểm soát theo truy vấn quan trọng nhất.
+The goal is not minimizing either metric to an extreme, but keeping **partition size, partitions touched, and actual rows read** within controllable limits for the most critical queries.
 
-## 2. Bắt đầu từ truy vấn thay vì chọn bucket theo cảm tính
+## 2. Starting from queries instead of guessing buckets
 
-Giả sử hệ thống lưu sự kiện cho từng tenant. API cần:
+Suppose a system stores events per tenant. The API requires:
 
-- `GET /tenants/{tenantId}/events?limit=50`: xem sự kiện mới nhất.
-- `GET /tenants/{tenantId}/events?from=...&to=...`: xem sự kiện trong khoảng thời gian.
-- `GET /tenants/{tenantId}/events?from=...&to=...&cursor=...`: duyệt kết quả theo từng trang.
+- `GET /tenants/{tenantId}/events?limit=50`: view the newest events.
+- `GET /tenants/{tenantId}/events?from=...&to=...`: view events within a time window.
+- `GET /tenants/{tenantId}/events?from=...&to=...&cursor=...`: page through results incrementally.
 
-Mỗi bản ghi có `event_id`, `tenant_id`, `occurred_at`, `event_type` và `payload`. Giả sử hệ thống lưu dữ liệu trong 30 ngày; tenant thông thường tạo 2.000 sự kiện/ngày, tenant có lưu lượng cao tạo 500.000 sự kiện/ngày. Tạm lấy **500 byte dữ liệu logic mỗi hàng** để tính sơ bộ, chưa bao gồm metadata, index, replication, compaction hay chênh lệch kích thước thực tế.
+Each record has `event_id`, `tenant_id`, `occurred_at`, `event_type`, and `payload`. Assume the system retains data for 30 days; a typical tenant generates 2,000 events/day, and a high-traffic tenant generates 500,000 events/day. Temporarily use **500 bytes of logical data per row** for rough calculation, excluding metadata, indexes, replication, compaction, or actual size variations.
 
-Ước lượng cho tenant lưu lượng cao:
+Estimates for the high-traffic tenant:
 
-| Cửa sổ gom dữ liệu | Số sự kiện trung bình | Lượng dữ liệu logic ước tính |
+| Aggregation window | Average event count | Estimated logical data volume |
 | --- | ---: | ---: |
-| 30 ngày | 15.000.000 | 7,5 GB |
-| 1 ngày | 500.000 | 250 MB |
-| 1 giờ | Khoảng 20.833 | Khoảng 10,4 MB |
-| 1 giờ, chia đều 4 shard | Khoảng 5.208/shard | Khoảng 2,6 MB/shard |
+| 30 days | 15,000,000 | 7.5 GB |
+| 1 day | 500,000 | 250 MB |
+| 1 hour | Approx. 20,833 | Approx. 10.4 MB |
+| 1 hour, evenly split across 4 shards | Approx. 5,208/shard | Approx. 2.6 MB/shard |
 
-Các con số chỉ có ý nghĩa minh họa: tải thực tế thường có đỉnh theo giờ, payload không đồng đều và có tenant lớn hơn nhiều so với trung bình. Khi đánh giá một partition, hãy dựa vào **giá trị lớn nhất hợp lý hoặc phân vị cao** của lưu lượng, không chỉ trung bình của tất cả tenant.
+These figures are illustrative only: real traffic often has hourly spikes, uneven payloads, and tenants much larger than average. When evaluating a partition, rely on **reasonable peak values or high percentiles** of traffic, not solely the average across all tenants.
 
-### Công thức ước lượng ban đầu
+### Initial estimation formulas
 
-Với lượng ghi tương đối ổn định, có thể ước tính:
-
-\[
-\text{Dung lượng logic/partition} \approx
-\frac{\text{hàng/giây} \times \text{giây/bucket} \times \text{byte/hàng}}{\text{số shard}}
-\]
-
-Nếu một API phải quét đủ một cửa sổ thời gian:
+With relatively steady writes, you can estimate:
 
 \[
-\text{Số partition cần xét} \approx
-\text{số bucket giao với cửa sổ} \times \text{số shard/bucket}
+\text{Logical size/partition} \approx
+\frac{\text{rows/sec} \times \text{seconds/bucket} \times \text{bytes/row}}{\text{shard count}}
 \]
 
-Đây là mô hình định hướng thiết kế, **không phải công thức dự đoán latency**. Độ trễ còn phụ thuộc số hàng được trả về, phân bố replica, cache, tombstone, độ chọn lọc clustering range, concurrency và giới hạn tài nguyên của cụm. Không có một kích thước partition hoặc một số lượng fan-out cố định an toàn cho mọi hệ thống Cassandra.
+If an API must scan an entire time window:
 
-## 3. Phương án A: partition theo tenant, không chia thời gian
+\[
+\text{Partitions to inspect} \approx
+\text{buckets intersecting window} \times \text{shards/bucket}
+\]
+
+This is a design-guidance model, **not a latency prediction formula**. Latency also depends on rows returned, replica distribution, caches, tombstones, clustering range selectivity, concurrency, and cluster resource limits. There is no single fixed partition size or fan-out count safe for every Cassandra system.
+
+## 3. Option A: partition by tenant, no time splitting
 
 ```sql
 CREATE TABLE events_by_tenant (
@@ -77,7 +77,7 @@ CREATE TABLE events_by_tenant (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ```
 
-Truy vấn danh sách sự kiện của một tenant:
+Querying a tenant's event list:
 
 ```sql
 SELECT event_id, occurred_at, event_type, payload
@@ -86,15 +86,15 @@ WHERE tenant_id = ?
 LIMIT 50;
 ```
 
-**Ưu điểm:** API đọc sự kiện của một tenant từ một partition. Clustering order hỗ trợ đọc sự kiện mới nhất trước và ràng buộc khoảng thời gian.
+**Pros:** the API reads a tenant's events from one partition. Clustering order supports reading newest events first and constraining time ranges.
 
-**Nhược điểm:** partition của tenant tăng theo số hàng còn lưu. Với tenant lớn trong ví dụ, 30 ngày đã có khoảng 7,5 GB dữ liệu logic cho một partition; khi thay đổi retention hoặc tải tăng, partition có thể lớn hơn đáng kể. Nhiều yêu cầu cùng tra cứu tenant này sẽ tập trung vào các replica đang giữ partition đó.
+**Cons:** the tenant's partition grows with retained rows. For the large tenant in the example, 30 days already reaches ~7.5 GB of logical data in a single partition; if retention changes or traffic grows, the partition can grow substantially larger. Many concurrent requests querying this tenant converge on the replicas holding that partition.
 
-Thiết kế này có thể vẫn phù hợp nếu mỗi tenant chỉ có ít dữ liệu, giới hạn retention chặt và truy vấn luôn có phạm vi rõ ràng. Không nên loại bỏ chỉ vì nó đơn giản; cũng không nên chấp nhận mà bỏ qua phép đo kích thước và tải ở tenant lớn nhất.
+This design may still fit if each tenant has little data, strict retention limits, and clearly bounded queries. Do not reject it merely because it is simple; nor accept it while ignoring size and load measurements on the largest tenant.
 
-## 4. Phương án B: chia partition theo khoảng thời gian
+## 4. Option B: split partitions by time interval
 
-Thêm `bucket_day` vào **partition key phức hợp**:
+Add `bucket_day` to the **composite partition key**:
 
 ```sql
 CREATE TABLE events_by_tenant_day (
@@ -108,9 +108,9 @@ CREATE TABLE events_by_tenant_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ```
 
-Ở đây, `(tenant_id, bucket_day)` xác định partition; `(occurred_at, event_id)` xác định vị trí hàng **bên trong partition**. `bucket_day` là ngày UTC được tính từ `occurred_at`, không phải một cột tự sinh của Cassandra.
+Here, `(tenant_id, bucket_day)` identifies the partition; `(occurred_at, event_id)` identifies row position **inside the partition**. `bucket_day` is the UTC date derived from `occurred_at`, not a Cassandra-generated column.
 
-Đọc một ngày:
+Reading one day:
 
 ```sql
 SELECT event_id, occurred_at, event_type, payload
@@ -122,36 +122,36 @@ WHERE tenant_id = ?
 LIMIT 50;
 ```
 
-Đối với tenant lớn, một partition theo ngày chỉ chứa dữ liệu khoảng một ngày thay vì toàn bộ 30 ngày. Nhưng truy vấn trong **bảy ngày** có thể phải đọc **bảy partition**; với bucket theo giờ, cùng cửa sổ có thể giao **168 partition**. Các partition khác nhau có thể nằm trên các replica khác nhau và không được Cassandra tự ghép thành một dòng thời gian sắp xếp toàn cục.
+For the large tenant, a daily partition holds roughly one day's data instead of all 30 days. However, a query spanning **seven days** may have to read **seven partitions**; with hourly buckets, the same window could intersect **168 partitions**. Different partitions may sit on different replicas and are not automatically stitched by Cassandra into one globally sorted timeline.
 
-### API lấy bản ghi mới nhất nên đọc thế nào?
+### How should an API fetching the newest records read?
 
-Với `GET /tenants/{id}/events?limit=50`, service có thể:
+For `GET /tenants/{id}/events?limit=50`, the service can:
 
-1. Xác định bucket hiện tại theo UTC.
-2. Đọc tối đa 50 hàng mới nhất trong bucket đó.
-3. Nếu chưa đủ 50 và còn trong thời gian lưu trữ, đọc bucket liền trước; tiếp tục đến khi đủ hoặc hết phạm vi.
-4. Trả về `nextCursor` để khách tiếp tục duyệt từ vị trí đã đọc.
+1. Determine the current bucket in UTC.
+2. Read up to the 50 newest rows in that bucket.
+3. If fewer than 50 are found and still within retention, read the preceding bucket; continue until enough rows are collected or the range ends.
+4. Return `nextCursor` so the client continues paging from where it stopped.
 
-Nếu tenant hoạt động thường xuyên, hầu hết yêu cầu chỉ cần một bucket gần nhất. Nếu tenant ít hoạt động hoặc lọc vào một khoảng cũ, yêu cầu có thể phải thử nhiều bucket rỗng. Do đó, **số bucket có khả năng giao với truy vấn** là mức fan-out cần chuẩn bị; số bucket thực sự đọc của một lần lấy `LIMIT 50` có thể ít hơn.
+If a tenant is frequently active, most requests touch only the latest bucket. If a tenant is quiet or filters into an older window, a request might probe several empty buckets. Hence, **the number of buckets potentially intersecting the query** is the fan-out budget to plan for; the actual buckets read for a single `LIMIT 50` fetch may be fewer.
 
-### Đổi bucket từ ngày sang giờ khi nào?
+### When to switch from daily to hourly buckets?
 
-Bucket theo giờ giảm kích thước tối đa dự kiến mỗi partition nhưng tăng số partition ở các truy vấn lịch sử. Từ ví dụ:
+Hourly buckets reduce maximum expected partition size while increasing partition count for historical queries. From the example:
 
-| Thiết kế | Dữ liệu logic/partition của tenant lớn | Partition cho truy vấn bao phủ trọn 7 ngày |
+| Design | Logical data/partition for large tenant | Partitions for a query covering full 7 days |
 | --- | ---: | ---: |
-| Chỉ `tenant_id`, retention 30 ngày | Khoảng 7,5 GB | 1 |
-| `tenant_id + bucket_day` | Khoảng 250 MB | 7 |
-| `tenant_id + bucket_hour` | Khoảng 10,4 MB | 168 |
+| `tenant_id` only, 30-day retention | Approx. 7.5 GB | 1 |
+| `tenant_id + bucket_day` | Approx. 250 MB | 7 |
+| `tenant_id + bucket_hour` | Approx. 10.4 MB | 168 |
 
-Các con số áp dụng cho một tenant theo giả định tải đều. Với truy vấn giới hạn 50 hàng mới nhất, số partition thực đọc thường nhỏ hơn cột cuối; với truy vấn thực sự bao phủ toàn bộ dữ liệu bảy ngày, số partition trong bảng là số cần xét.
+Numbers apply to one tenant under steady-load assumptions. For queries capped at the 50 newest rows, actual partitions read are often fewer than the final column; for queries truly scanning all seven days of data, the partition count in the table is what to plan for.
 
-Việc giảm một partition từ 250 MB xuống khoảng 10,4 MB có thể đáng giá nếu workload gặp vấn đề về kích thước/hot partition. Nhưng nếu API thường xuyên đọc lịch sử dài, fan-out 168 partition cho một tenant có thể quá tốn kém. Cần quyết định dựa trên **số lượng, độ dài và tần suất từng loại truy vấn**, không chỉ dựa trên kích thước trung bình.
+Shrinking a partition from 250 MB down to ~10.4 MB can be worthwhile if the workload suffers from size/hot-partition issues. However, if APIs frequently read long histories, fanning out across 168 partitions for one tenant may be too expensive. Decide based on **the count, span, and frequency of each query type**, not solely on average size.
 
-## 5. Phương án C: thêm shard để giảm partition nóng
+## 5. Option C: adding shards to relieve hot partitions
 
-Bucket theo thời gian vẫn có thể bị quá tải khi một tenant ghi hoặc đọc rất nhiều vào bucket hiện tại. Khi đó có thể chia thêm bằng shard ổn định, ví dụ:
+Time buckets can still overload when a tenant writes or reads heavily within the current bucket. In that case, split further using a deterministic shard, e.g.:
 
 ```sql
 CREATE TABLE events_by_tenant_hour_shard (
@@ -166,13 +166,13 @@ CREATE TABLE events_by_tenant_hour_shard (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ```
 
-Khi ghi, ứng dụng xác định `bucket_hour` bằng giờ UTC và tính `shard = stableHash(eventId) % 4`. Hàm băm và số lượng shard phải thống nhất giữa các bên ghi và được quản lý khi thay đổi cấu trúc dữ liệu.
+On write, the application computes `bucket_hour` in UTC and calculates `shard = stableHash(eventId) % 4`. The hash function and shard count must be consistent across writers and managed whenever the data layout changes.
 
-**Lợi ích:** mỗi giờ có bốn partition thay vì một. Nếu băm phân bố tương đối đều, mỗi partition lưu khoảng một phần tư số sự kiện và tải ghi có thể được trải ra nhiều vị trí dữ liệu.
+**Benefit:** each hour has four partitions instead of one. If hashing distributes relatively evenly, each partition stores about one quarter of the events and write load can spread across multiple data locations.
 
-**Chi phí:** API lấy sự kiện mới nhất của giờ hiện tại phải đọc **cả bốn shard**, vì sự kiện mới nhất có thể nằm ở bất kỳ shard nào. Kết quả mỗi shard đã được sắp xếp theo `occurred_at`, nhưng service cần gộp thành một dòng kết quả theo `(occurred_at DESC, event_id ASC)`. Nếu yêu cầu bao phủ bảy ngày, fan-out có thể tăng lên `168 × 4 = 672` partition ở thiết kế bucket theo giờ và bốn shard.
+**Cost:** an API fetching the latest events of the current hour must read **all four shards**, because the newest event could live in any shard. Results from each shard arrive sorted by `occurred_at`, yet the service must merge them into a single stream ordered by `(occurred_at DESC, event_id ASC)`. If a request spans seven days, fan-out can climb to `168 × 4 = 672` partitions under hourly buckets with four shards.
 
-Ví dụ đơn giản về cách merge:
+Simple example of merging:
 
 ```text
 Shard 0: 10:07 E9, 10:03 E5, ...
@@ -180,57 +180,57 @@ Shard 1: 10:06 E8, 10:02 E4, ...
 Shard 2: 10:08 E10, 10:04 E6, ...
 Shard 3: 10:05 E7, 10:01 E3, ...
 
-Kết quả merge toàn cục:
+Globally merged result:
 10:08 E10, 10:07 E9, 10:06 E8, 10:05 E7, 10:04 E6, ...
 ```
 
-Những điều phải lưu ý:
+Points to note:
 
-- Sharding theo ID giúp phân tán ghi nhưng làm truy vấn theo thời gian phải đọc nhiều shard. Nếu endpoint chỉ cần truy vấn chính xác theo ID, cần biết thuật toán và đủ dữ liệu để tính lại shard, hoặc duy trì bảng tra cứu riêng theo ID.
-- Shard count không nên thay đổi tùy tiện. Nếu tăng từ 4 lên 8 mà vẫn giữ dữ liệu cũ, ứng dụng phải biết giai đoạn nào dùng sơ đồ nào, hoặc thực hiện backfill/migration có kiểm soát.
-- Tránh tạo một lượng lớn truy vấn song song không giới hạn. Giới hạn concurrency, giới hạn khoảng thời gian và có chính sách timeout; càng nhiều partition yêu cầu cùng lúc, nguy cơ tail latency càng lớn.
-- Partition nhỏ không đồng nghĩa đọc rẻ khi API phải gom nhiều hàng. Nếu kết quả trả về rất nhiều bản ghi, lượng dữ liệu mạng và chi phí merge vẫn lớn.
+- Sharding by ID spreads writes but forces time-ordered queries to read multiple shards. If an endpoint only needs exact lookup by ID, you need the algorithm and enough inputs to recompute the shard, or maintain a separate ID lookup table.
+- Shard counts should not be changed casually. Increasing from 4 to 8 while keeping old data requires the application to know which period used which scheme, or perform a controlled backfill/migration.
+- Avoid firing unbounded concurrent queries. Cap concurrency, cap time ranges, and enforce timeouts; the more partitions queried simultaneously, the greater the tail-latency risk.
+- Small partitions do not mean cheap reads when the API still aggregates many rows. If the returned result contains massive records, network transfer and merge overhead remain high.
 
-## 6. Nhìn vào tổng chi phí: fan-out, read amplification và hot partition
+## 6. Looking at total cost: fan-out, read amplification, and hot partitions
 
-Không có công thức chính xác cho latency từ duy nhất kích thước partition, nhưng có thể dùng cách nhìn sau để đặt câu hỏi:
+There is no exact latency formula derived solely from partition size, but you can use the following perspective to ask the right questions:
 
 ```mermaid
 flowchart TD
-    A[Đường đọc của API] --> B{Một partition đủ phục vụ?}
-    B -->|Có| C[Đo kích thước partition, tốc độ ghi và hot key]
-    B -->|Không| D[Đếm bucket và shard phải chạm tới]
-    C --> E{Dữ liệu/tải tập trung quá mức?}
-    E -->|Có| F[Thu nhỏ bucket hoặc thêm shard có kiểm soát]
-    E -->|Không| G[Giữ mô hình, đo p95/p99]
-    D --> H{Fan-out có giới hạn chấp nhận được?}
-    H -->|Có| I[Giới hạn concurrency và merge/paging đúng]
-    H -->|Không| J[Đổi read model hoặc giới hạn API]
+    A[API read path] --> B{Can one partition serve it?}
+    B -->|Yes| C[Measure partition size, write rate, and hot keys]
+    B -->|No| D[Count buckets and shards to touch]
+    C --> E{Is data/load overly concentrated?}
+    E -->|Yes| F[Shrink bucket or add controlled shards]
+    E -->|No| G[Keep model, measure p95/p99]
+    D --> H{Is fan-out within acceptable bounds?}
+    H -->|Yes| I[Cap concurrency and implement proper merge/paging]
+    H -->|No| J[Change read model or constrain API]
     F --> D
     I --> G
     J --> G
 ```
 
-Các loại chi phí cần đo riêng:
+Cost dimensions to measure separately:
 
-| Chi phí | Câu hỏi cần trả lời | Gợi ý theo dõi |
+| Cost | Question to answer | Monitoring suggestion |
 | --- | --- | --- |
-| Partition size | Khóa nào chứa nhiều dữ liệu nhất? | Kích thước partition, độ lệch giữa tenant |
-| Partition hotness | Truy vấn và ghi có tập trung vào một vài khóa? | Request theo khóa, độ trễ p95/p99, tải replica |
-| Fan-out | Một request phải đọc bao nhiêu partition? | Số bucket/shard chạm tới trên mỗi API call |
-| Read amplification | Để trả 50 hàng, thực tế đã đọc/duyệt bao nhiêu hàng? | Số hàng trả về, hàng duyệt, tombstone, payload |
-| Network & coordinator | Có quá nhiều request nhỏ song song? | Timeout, queue, tải coordinator, traffic |
-| Kết hợp kết quả | Có cần sắp xếp/loại trùng nhiều nguồn? | CPU/memory service, số phần tử cần merge |
+| Partition size | Which keys hold the most data? | Partition size, skew across tenants |
+| Partition hotness | Do queries and writes concentrate on a few keys? | Requests per key, p95/p99 latency, replica load |
+| Fan-out | How many partitions must one request read? | Buckets/shards touched per API call |
+| Read amplification | To return 50 rows, how many rows were actually read/scanned? | Rows returned, rows scanned, tombstones, payload size |
+| Network & coordinator | Are too many small parallel requests fired? | Timeouts, queues, coordinator load, traffic |
+| Result merging | Must multiple sources be sorted/deduplicated? | Service CPU/memory, items merged |
 
-Một thiết kế có thể có **ít partition nhưng read amplification cao** nếu truy vấn phải lọc qua nhiều hàng hoặc tombstone. Thiết kế khác có thể có **nhiều partition nhưng tổng hàng đọc nhỏ** nếu mỗi partition được chọn lọc tốt. Vì vậy không nên chỉ nhìn một chỉ số.
+A design can have **few partitions yet high read amplification** if queries scan past many rows or tombstones. Another design can have **many partitions yet few total rows read** if each partition is selectively targeted. Therefore, never inspect just a single metric.
 
-**`ALLOW FILTERING` không phải công cụ giảm fan-out.** Nó không tự biến việc lọc dữ liệu không phù hợp khóa thành một đường đọc có giới hạn. Với các API quan trọng, nên lựa chọn partition/clustering key theo mẫu truy vấn hoặc tạo read model chuyên biệt. Chỉ mục cũng phải được đánh giá cho trường hợp sử dụng, phiên bản Cassandra và phân bố dữ liệu cụ thể.
+**`ALLOW FILTERING` is not a fan-out reduction tool.** It does not turn filtering outside key constraints into a bounded read path. For critical APIs, choose partition/clustering keys matching query patterns or build dedicated read models. Indexes must also be evaluated for the specific use case, Cassandra version, and data distribution.
 
-## 7. Tác động đến Spring Data Cassandra và hợp đồng API
+## 7. Impact on Spring Data Cassandra and the API contract
 
-### Repository cho đúng một bucket
+### Repository for a single bucket
 
-Với entity `TenantEventByDay` ánh xạ bảng `events_by_tenant_day` và khóa phức hợp `TenantEventByDayKey`, có thể khai báo một truy vấn giới hạn trong **một partition**:
+With entity `TenantEventByDay` mapping table `events_by_tenant_day` and composite key `TenantEventByDayKey`, you can declare a query scoped to **one partition**:
 
 ```java
 import java.time.Instant;
@@ -261,13 +261,13 @@ public interface TenantEventByDayRepository
 }
 ```
 
-Đây là ví dụ về **truy vấn một bucket**, không phải endpoint truy vấn tùy ý toàn bộ lịch sử. Entity tương ứng phải ánh xạ partition key `(tenant_id, bucket_day)` và clustering columns `(occurred_at, event_id)`. Trong ứng dụng, service xác định những ngày giao với khoảng thời gian được yêu cầu và gọi repository cho từng ngày cần thiết.
+This is an example of **querying a single bucket**, not an arbitrary full-history endpoint. The entity must map partition key `(tenant_id, bucket_day)` and clustering columns `(occurred_at, event_id)`. In the application, the service determines which days intersect the requested time range and invokes the repository for each required day.
 
-Khi cần điều khiển truy vấn CQL động, chính sách `fetchSize`, consistency level hoặc paging state ở mức chi tiết, có thể dùng `CassandraTemplate` hay API của Cassandra Java Driver phù hợp. Dù công cụ nào tạo truy vấn, **tập partition thực sự truy cập vẫn do khóa và CQL quyết định**.
+When dynamic CQL queries, `fetchSize` policies, consistency levels, or fine-grained paging state control are needed, use `CassandraTemplate` or the appropriate Cassandra Java Driver API. Regardless of which tool constructs the query, **the set of partitions actually accessed is still governed by keys and CQL**.
 
-### Cách tổ chức service đọc qua nhiều bucket
+### Structuring a service that reads across multiple buckets
 
-Mã giả sau mô tả trường hợp bucket theo ngày, không dùng shard:
+The pseudocode below outlines the daily-bucket case without sharding:
 
 ```text
 function loadEvents(tenantId, from, to, limit, cursor):
@@ -293,87 +293,87 @@ function loadEvents(tenantId, from, to, limit, cursor):
     return { items: results, nextCursor: null }
 ```
 
-Đây là **thuật toán khái niệm**: việc xử lý `pagingState`, ranh giới trang, bucket rỗng và vị trí hàng cuối cùng cần được hiện thực và kiểm thử kỹ. Không được bỏ qua hàng hoặc đọc trùng khi một trang kết thúc đúng ranh giới bucket. Nếu truy vấn chia shard và phải merge toàn cục, cursor có thể cần lưu vị trí **của từng shard**, cùng khóa sắp xếp cuối cùng và thông tin bucket hiện tại.
+This is a **conceptual algorithm**: handling `pagingState`, page boundaries, empty buckets, and the final row position must be carefully implemented and tested. Rows must neither be skipped nor duplicated when a page ends exactly on a bucket boundary. If queries use shards and require global merging, the cursor may need to store **each shard's position**, alongside the last sort key and current bucket info.
 
-Trong Spring Data Cassandra, `Slice` và hỗ trợ paging state giúp thực hiện phân trang theo dữ liệu Cassandra trả về. Tuy nhiên, paging state của **một truy vấn** không tự giải quyết phân trang tổng hợp trên nhiều partition hoặc nhiều truy vấn độc lập. Service phải sở hữu quy tắc gộp và cursor cấp API.
+In Spring Data Cassandra, `Slice` and paging-state support assist with paginating Cassandra-returned data. However, the paging state of **one query** does not automatically solve composite pagination across multiple partitions or independent queries. The service must own merge rules and the API-level cursor.
 
-### Hợp đồng API cần phản ánh giới hạn fan-out
+### API contract must reflect fan-out limits
 
-Ví dụ:
+Example:
 
 ```http
 GET /tenants/{tenantId}/events?from=2026-11-18T00:00:00Z&to=2026-11-25T00:00:00Z&limit=50&cursor=...
 ```
 
-Một hợp đồng thực tế nên định nghĩa:
+A practical contract should define:
 
-- `tenantId` bắt buộc để định vị nhóm partition cần đọc.
-- `from`, `to` dùng khoảng nửa mở `[from, to)` và có giới hạn độ dài khoảng thời gian. Xác định rõ múi giờ UTC khi tính bucket.
-- `limit` có giá trị mặc định và tối đa. Giới hạn này kiểm soát lượng **kết quả**, nhưng không thay thế giới hạn fan-out hoặc ngân sách truy vấn.
-- `cursor` là giá trị opaque liên kết với tenant, khoảng thời gian, bộ lọc và phiên bản sơ đồ bucket. Không coi cursor như số trang `OFFSET` và không phơi bày tùy tiện paging state của driver.
-- `sort` chỉ hỗ trợ thứ tự có thể thực hiện được, ví dụ mới nhất trước theo `(occurred_at, event_id)`. Nếu có shard, backend phải merge đúng thứ tự.
-- API có thể từ chối truy vấn quá rộng hoặc chuyển sang tác vụ xuất dữ liệu bất đồng bộ khi chi phí vượt ngân sách tương tác.
+- `tenantId` required to target the set of partitions to read.
+- `from`, `to` using a half-open interval `[from, to)` with a capped time-range duration. Clearly specify UTC timezone for bucket derivation.
+- `limit` with default and maximum values. This limit caps **returned items**, without replacing fan-out caps or query budgets.
+- `cursor` as an opaque value bound to tenant, time range, filters, and bucket-layout version. Do not treat cursor as an `OFFSET` page number and do not expose raw driver paging state arbitrarily.
+- `sort` supporting only executable orders, e.g., newest first by `(occurred_at, event_id)`. With shards, the backend must merge in the right order.
+- The API may reject overly broad queries or offload to an asynchronous export job when cost exceeds interactive budgets.
 
-Khi đang duyệt nhiều trang mà có sự kiện mới, sửa hoặc xóa, kết quả có thể thay đổi; các truy vấn qua nhiều bucket **không mặc nhiên tạo snapshot**. Nếu cần một mốc nhất quán, phải định nghĩa và triển khai quy tắc chốt thời gian cùng cơ chế tiếp tục từ khóa cuối phù hợp.
+If new events are written, modified, or deleted while paging across multiple pages, results can shift; queries spanning multiple buckets **do not implicitly create a snapshot**. If a consistent boundary is required, define and implement a cutoff timestamp rule alongside an appropriate last-key continuation mechanism.
 
-## 8. Truy vấn đa partition: tuần tự hay song song?
+## 8. Multi-partition queries: sequential or parallel?
 
-Lấy ví dụ truy vấn khoảng bảy ngày theo bucket ngày:
+Consider querying a seven-day window using daily buckets:
 
-**Đọc tuần tự từ mới đến cũ:** phù hợp với `limit=50` và dữ liệu mới được tạo thường xuyên. Service dừng khi đủ kết quả, nên có thể chỉ chạm tới một hoặc hai ngày. Rủi ro là phải lần lượt thử nhiều bucket trống với tenant ít hoạt động.
+**Sequential reads from newest to oldest:** fits `limit=50` when new data arrives frequently. The service stops once enough results are gathered, potentially touching only one or two days. The risk is probing multiple empty buckets sequentially for low-activity tenants.
 
-**Đọc song song có giới hạn:** phù hợp khi chắc chắn cần so sánh các kết quả từ nhiều partition, đặc biệt khi sử dụng shard. Đổi lại là thêm tải đồng thời, bộ nhớ đệm kết quả và bước merge; không nên bắn đồng thời hàng trăm truy vấn không giới hạn.
+**Bounded parallel reads:** fits when results from multiple partitions definitely need comparison, especially with sharding. The trade-off is extra concurrency load, result buffering, and merging; never fire hundreds of unbounded parallel queries.
 
-**Đọc nhiều partition với `IN`:** một số truy vấn CQL có thể cho phép chọn nhiều khóa partition bằng `IN`, nhưng điều đó không làm biến mất chi phí truy cập nhiều partition. Cần xét giới hạn cú pháp, kế hoạch thực thi, phạm vi khóa và độ trễ; khi cần kiểm soát fan-out, nhiều truy vấn được quản lý tường minh thường dễ quan sát và giới hạn hơn.
+**Multi-partition reads with `IN`:** some CQL queries allow selecting multiple partition keys via `IN`, yet that does not eliminate multi-partition access costs. Consider syntax limits, execution plans, key count, and latency; when controlling fan-out, explicitly managed individual queries are often easier to observe and cap.
 
-Nếu sản phẩm yêu cầu tìm kiếm rộng trên hàng nghìn tenant hoặc tổng hợp nhiều tháng dữ liệu, việc nhân rộng số bucket hoặc shard không phải giải pháp đầy đủ. Có thể cần một read model khác theo truy vấn báo cáo, pipeline tổng hợp, hoặc hệ phân tích/tìm kiếm chuyên dụng. Đường đọc phục vụ một tenant nên được tối ưu riêng với truy vấn phân tích xuyên tenant.
+If the product needs broad searches across thousands of tenants or multi-month aggregations, multiplying buckets or shards is not a complete solution. You may need another read model for reporting queries, an aggregation pipeline, or a dedicated analytics/search engine. Single-tenant operational read paths should be optimized separately from cross-tenant analytical queries.
 
-## 9. TTL, tombstone và tính nhất quán làm thay đổi bài toán
+## 9. TTL, tombstones, and consistency change the problem
 
-**TTL và retention:** chia bucket theo ngày/giờ giúp quản lý phạm vi dữ liệu theo thời gian, nhưng không tự xóa dữ liệu cũ. Khi dùng TTL hoặc `DELETE`, Cassandra có thể tạo tombstone; truy vấn đọc nhiều dữ liệu hết hạn có thể chậm dù partition không đặc biệt lớn. Cần đánh giá TTL, kiểu compaction, thời điểm hết hạn và mẫu truy vấn; không suy ra cứ chia bucket nhỏ là hết vấn đề tombstone.
+**TTL and retention:** splitting into daily/hourly buckets helps organize data ranges by time, yet does not delete old data automatically. With TTL or `DELETE`, Cassandra can create tombstones; queries scanning past many expired entries can slow down even if the partition is not huge. Evaluate TTL, compaction strategy, expiration timing, and query patterns; do not assume small buckets eliminate tombstone issues.
 
-**Consistency level:** mỗi truy vấn có mức nhất quán đọc riêng theo cấu hình. Đọc bảy partition không phải một thao tác snapshot nguyên tử xuyên các partition. Giữa các lần đọc, sự kiện mới có thể xuất hiện hoặc dữ liệu có thể thay đổi. Điều này ảnh hưởng tới paging và khả năng lặp lại kết quả.
+**Consistency level:** each query has its own configured read consistency level. Reading seven partitions is not an atomic cross-partition snapshot operation. Between reads, new events may appear or data may change. This affects pagination and result repeatability.
 
-**Thay đổi độ rộng bucket:** nếu từ ngày chuyển sang giờ, một hàng cũ phải vẫn đọc được từ bucket ngày hoặc được di chuyển/backfill. Hệ thống không thể suy ra khóa mới từ dữ liệu cũ mà không có kế hoạch tương thích. Thông thường cần lưu phiên bản bố cục, đọc song song trong giai đoạn chuyển tiếp, kiểm tra dữ liệu và dừng đường đọc cũ sau khi hoàn tất.
+**Changing bucket width:** if switching from daily to hourly, old rows must still be readable from daily buckets or migrated/backfilled. The system cannot infer new keys from old data without a compatibility plan. Typically you must record a layout version, dual-read during transition, verify data, and retire the old read path after completion.
 
-**Định tuyến theo thời gian:** với sự kiện đến muộn, quyết định bucket từ `occurred_at` hay từ thời điểm ingest là một phần của hợp đồng ghi/đọc. Nếu thiết kế bucket theo `occurred_at`, một sự kiện đến muộn có thể ghi vào bucket quá khứ. Trường hợp này phải được tính khi ước lượng tải, TTL và tính đúng của API.
+**Time-based routing:** for late-arriving events, deciding buckets from `occurred_at` versus ingestion time is part of the read/write contract. If bucketing by `occurred_at`, a late event can write into a historical bucket. That case must be accounted for in load estimates, TTLs, and API correctness.
 
-## 10. Khung lựa chọn thiết kế
+## 10. Design selection framework
 
-Trước khi chốt partition key, lập bảng cho **từng truy vấn chính**:
+Before locking down a partition key, fill out a table for **each primary query**:
 
-| Câu hỏi | Điều cần ghi lại |
+| Question | What to record |
 | --- | --- |
-| API tra cứu theo gì? | Tenant, khoảng thời gian, ID, trạng thái hoặc tổ hợp khóa |
-| API thường đọc bao xa? | 50 sự kiện gần nhất, một ngày, bảy ngày hay lịch sử dài |
-| Có tenant/hot key đặc biệt lớn không? | Hàng/ngày và request/giây của nhóm tải cao |
-| Retention bao lâu? | Số bucket tồn tại đồng thời và xu hướng tăng |
-| Kích thước partition dự kiến? | Số hàng × kích thước hàng, kèm biên độ tăng trưởng |
-| Fan-out cao nhất chấp nhận được? | Partition/request, số truy vấn đồng thời, timeout |
-| Có cần thứ tự toàn cục? | Yêu cầu merge nhiều bucket/shard hoặc read model khác |
-| Có yêu cầu phân trang/nhất quán nào? | Cursor, khả năng thay đổi dữ liệu giữa các trang |
-| Thành công được đo bằng gì? | p95/p99 latency, throughput, lỗi, tải replica và chi phí vận hành |
+| What does the API look up by? | Tenant, time range, ID, status, or key combination |
+| How far back does the API normally read? | 50 most recent events, one day, seven days, or long history |
+| Are there unusually large tenants/hot keys? | Rows/day and requests/second of the high-load tier |
+| How long is retention? | Concurrent live buckets and growth trends |
+| Expected partition size? | Row count × row size, with growth margin |
+| Maximum acceptable fan-out? | Partitions/request, concurrent queries, timeout |
+| Is global ordering required? | Need to merge multiple buckets/shards or build another read model |
+| Any pagination/consistency requirements? | Cursor, tolerance for data changes between pages |
+| How is success measured? | p95/p99 latency, throughput, errors, replica load, and operational cost |
 
-Quy tắc định hướng:
+Guiding rules:
 
-1. **Bắt đầu với partition key phục vụ truy vấn phổ biến nhất.** Nếu khóa có nguy cơ tăng vô hạn, bổ sung bucket có thể dự đoán được từ tham số API.
-2. **Chọn bucket đủ nhỏ để giới hạn dữ liệu và tải cục bộ, nhưng đủ lớn để truy vấn phổ biến không phải truy cập quá nhiều partition.** Kiểm tra với tenant nhiều dữ liệu nhất và các cửa sổ thời gian phổ biến.
-3. **Chỉ thêm shard khi có căn cứ về hot partition hoặc phân bố tải.** Shard làm tăng fan-out và độ phức tạp của sắp xếp/phân trang.
-4. **Định nghĩa ngân sách truy vấn ở tầng API.** Giới hạn phạm vi thời gian, số bản ghi, concurrency và tổng partition/request; có phương án cho truy vấn quá rộng.
-5. **Đo với dữ liệu và lưu lượng đại diện.** Kiểm tra trường hợp bình thường, tenant lớn, thời gian cao điểm, dữ liệu hết hạn và nhiều yêu cầu đồng thời. Sau đó điều chỉnh bucket/shard dựa trên số liệu.
+1. **Start with a partition key serving the most common query.** If the key risks unbounded growth, add a bucket predictable from API parameters.
+2. **Choose a bucket narrow enough to bound local data and load, yet wide enough that common queries do not touch too many partitions.** Test against the largest tenant and typical time windows.
+3. **Add shards only with evidence of hot partitions or load skew.** Sharding increases fan-out and sorting/pagination complexity.
+4. **Define query budgets at the API layer.** Cap time ranges, record counts, concurrency, and total partitions/request; provide alternatives for overly broad queries.
+5. **Measure with representative data and traffic.** Test normal cases, large tenants, peak windows, expired data, and concurrent requests. Then tune buckets/shards based on observed data.
 
-### Bài tập tình huống
+### Scenario exercise
 
-Một tenant tạo trung bình 120.000 sự kiện/ngày, nhưng mỗi tối có một giờ cao điểm chiếm 60% lưu lượng. Payload trung bình 900 byte; hệ thống giữ 14 ngày. API phổ biến nhất lấy 30 sự kiện gần nhất, nhưng một API báo cáo cần duyệt đủ dữ liệu trong ba ngày.
+A tenant averages 120,000 events/day, yet every evening has a peak hour accounting for 60% of traffic. Average payload is 900 bytes; the system retains 14 days. The most common API fetches the 30 newest events, while a reporting API must scan three full days of data.
 
-Hãy tự trả lời:
+Answer for yourself:
 
-1. Nếu chọn bucket theo ngày, ước lượng dung lượng logic của một partition ngày trung bình. Giờ cao điểm sẽ ảnh hưởng thế nào đến hot partition dù tổng dung lượng ngày chưa quá lớn?
-2. Nếu chọn bucket theo giờ, truy vấn báo cáo ba ngày phải xét tối đa bao nhiêu partition cho một tenant? Với bốn shard/giờ thì sao?
-3. Endpoint 30 sự kiện mới nhất có cần quét đủ 72 bucket giờ trong mọi trường hợp không? Khi nào nó phải thử nhiều bucket?
-4. Cần quan sát chỉ số nào trước khi quyết định bổ sung shard? Việc thêm shard thay đổi thuật toán cursor như thế nào?
-5. Nếu yêu cầu báo cáo mở rộng từ ba ngày lên sáu tháng, có nên dùng lại cùng đường đọc phục vụ trang sự kiện gần nhất không?
+1. If choosing daily buckets, estimate the logical size of an average daily partition. How will the peak hour affect hot-partition behavior even if total daily volume is modest?
+2. If choosing hourly buckets, at most how many partitions must the three-day reporting query inspect for one tenant? What if there are four shards/hour?
+3. Does the 30-newest-events endpoint need to scan all 72 hourly buckets in every case? When would it have to probe many buckets?
+4. Which metrics must be observed before deciding to add shards? How does adding shards change the cursor algorithm?
+5. If the reporting requirement expands from three days to six months, should it reuse the same read path serving the recent-events page?
 
-## Kết luận
+## Conclusion
 
-Trong thiết kế dữ liệu theo truy vấn của **Spring Data Cassandra**, một partition quá rộng có thể tạo điểm nóng và rủi ro vận hành; chia quá nhỏ lại khiến API phải tìm và ghép kết quả từ nhiều partition. Time bucketing và sharding là hai công cụ để đổi **kích thước và tải trên từng partition** lấy **fan-out cùng độ phức tạp ở tầng truy vấn**. Quyết định hợp lý xuất phát từ kiểu đọc thực tế, số liệu của nhóm tải lớn, retention, yêu cầu phân trang và mục tiêu p95/p99 — sau đó được thể hiện rõ trong CQL, repository/`CassandraTemplate` và hợp đồng API.
+In **Spring Data Cassandra** query-driven design, an overly wide partition creates hotspots and operational risks; splitting too finely forces the API to query and merge results across many partitions. Time bucketing and sharding are two tools for trading **per-partition size and load** against **fan-out and query-layer complexity**. Sensible decisions start from real read patterns, metrics from high-load tiers, retention, pagination needs, and p95/p99 targets — and are then expressed clearly in CQL, repositories/`CassandraTemplate`, and the API contract.

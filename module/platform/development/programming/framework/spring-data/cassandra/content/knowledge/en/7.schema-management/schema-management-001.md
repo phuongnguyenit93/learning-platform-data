@@ -1,12 +1,12 @@
-# Keyspace, bảng, cột và các ràng buộc primary key
+# Keyspace, Tables, Columns, and Primary Key Constraints
 
-## 1. Hiểu đúng phạm vi quản lý lược đồ trong Cassandra
+## 1. Understanding the Scope of Schema Management in Cassandra
 
-**Apache Cassandra** tổ chức dữ liệu theo **keyspace → table → partition → row → column**. Khi dùng **Spring Data Cassandra**, lập trình viên khai báo entity mapping, repository, `CassandraTemplate` và câu truy vấn CQL để làm việc với các đối tượng đó. Tuy nhiên, việc ánh xạ Java không làm thay đổi cấu trúc phân tán của dữ liệu: thiết kế lược đồ CQL vẫn phải dựa vào **truy vấn mà ứng dụng thực sự cần thực hiện**.
+**Apache Cassandra** organizes data by **keyspace → table → partition → row → column**. When using **Spring Data Cassandra**, developers declare entity mappings, repositories, `CassandraTemplate`, and CQL queries to work with those objects. However, Java mapping does not change the distributed structure of the data: CQL schema design must still be driven by **the queries the application actually needs to run**.
 
 ```mermaid
 flowchart TD
-    K["Keyspace: shop_app<br/>chiến lược replication"] --> T["Table: orders_by_customer_day<br/>kiểu cột + PRIMARY KEY"]
+    K["Keyspace: shop_app<br/>replication strategy"] --> T["Table: orders_by_customer_day<br/>column types + PRIMARY KEY"]
     T --> P1["Partition: (customer_id=A, day_bucket=2026-11-25)"]
     T --> P2["Partition: (customer_id=B, day_bucket=2026-11-25)"]
     P1 --> R1["Row: (created_at=t3, order_id=O3)"]
@@ -14,21 +14,21 @@ flowchart TD
     P2 --> R3["Row: (created_at=t1, order_id=O1)"]
 ```
 
-| Đối tượng | Trách nhiệm | Điều cần phân biệt |
+| Object | Responsibility | Key Distinction |
 | --- | --- | --- |
-| **Keyspace** | Gom bảng trong một namespace và khai báo chính sách nhân bản dữ liệu | Không tương đương với một database quan hệ có giao dịch xuyên bảng |
-| **Table** | Định nghĩa cột, kiểu dữ liệu, primary key và tùy chọn lưu trữ | Thường được thiết kế phục vụ một hoặc một nhóm truy vấn cụ thể |
-| **Partition** | Gom các hàng có cùng **partition key**, làm cơ sở định vị và phân phối dữ liệu | Có thể chứa một hoặc rất nhiều hàng |
-| **Row** | Được xác định duy nhất bởi **toàn bộ primary key** trong bảng | Các clustering columns phân biệt hàng bên trong partition |
-| **Column** | Chứa giá trị thuộc kiểu CQL tương ứng | Cột thường có thể vắng mặt; cột primary key có yêu cầu khác |
+| **Keyspace** | Groups tables within a namespace and declares the data replication policy | Not equivalent to a relational database with cross-table transactions |
+| **Table** | Defines columns, data types, primary key, and storage options | Usually designed to serve a specific query or set of queries |
+| **Partition** | Groups rows sharing the same **partition key**, serving as the basis for data placement and distribution | Can contain one or very many rows |
+| **Row** | Uniquely identified by the **entire primary key** in the table | Clustering columns distinguish rows within a partition |
+| **Column** | Holds a value of the corresponding CQL type | Regular columns can be absent; primary key columns have different requirements |
 
-Đặc biệt, **`PRIMARY KEY` trong Cassandra mang ý nghĩa truy cập và sắp xếp**, ngoài việc định danh hàng. Các lựa chọn khóa sẽ ảnh hưởng đến số partition cần đọc, độ lớn từng partition, khả năng lọc theo `WHERE`, thứ tự trả kết quả và hiệu năng của API.
+In particular, **`PRIMARY KEY` in Cassandra carries access and ordering semantics**, in addition to identifying rows. Key choices affect the number of partitions read, the size of each partition, filtering capabilities in `WHERE`, result ordering, and API performance.
 
-## 2. Keyspace: namespace và cấu hình replication
+## 2. Keyspace: Namespace and Replication Configuration
 
-Keyspace chứa các bảng và mô tả cách Cassandra lưu các **replica** của dữ liệu. Mỗi keyspace có tên và chiến lược replication; các bảng bên trong dùng cùng chính sách replication của keyspace đó.
+A keyspace contains tables and describes how Cassandra stores data **replicas**. Each keyspace has a name and a replication strategy; all tables inside share that keyspace's replication policy.
 
-### 2.1. Tạo keyspace cho môi trường local một node
+### 2.1. Creating a Keyspace for a Single-Node Local Environment
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS shop_app
@@ -39,12 +39,12 @@ WITH replication = {
 AND durable_writes = true;
 ```
 
-- `SimpleStrategy` phân bổ replica theo quy tắc đơn giản, thích hợp cho bài thực hành đơn datacenter, đơn node hoặc môi trường học.
-- `replication_factor: 1` nghĩa là chỉ có một replica của dữ liệu; không đem cấu hình này sang production và kỳ vọng khả năng chịu lỗi như cụm nhiều replica.
-- `durable_writes = true` là lựa chọn thông thường để ghi qua commit log; không tùy tiện tắt khi chưa hiểu rõ mất mát dữ liệu có thể xảy ra.
-- `IF NOT EXISTS` chỉ tránh lỗi khi keyspace **đã tồn tại**. Nó **không kiểm tra** replication thực tế có trùng với định nghĩa được đề xuất hay không.
+- `SimpleStrategy` places replicas using a simple rule, suitable for single-datacenter, single-node exercises or learning environments.
+- `replication_factor: 1` means there is only one replica of the data; do not carry this configuration into production and expect fault tolerance like a multi-replica cluster.
+- `durable_writes = true` is the standard choice to write through the commit log; do not disable it arbitrarily without understanding the potential data loss.
+- `IF NOT EXISTS` only prevents an error when the keyspace **already exists**. It **does not verify** whether the actual replication matches the proposed definition.
 
-Ví dụ production có hai datacenter độc lập, mỗi DC có đủ node:
+Production example with two independent datacenters, each having enough nodes:
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS shop_app
@@ -56,13 +56,13 @@ WITH replication = {
 AND durable_writes = true;
 ```
 
-Các tên `dc1` và `dc2` phải trùng topology Cassandra thực tế. Mỗi DC trong ví dụ cần có đủ node để bố trí số replica mong muốn. Nếu hệ thống chỉ có **một** datacenter thì không khai báo datacenter giả; dùng `NetworkTopologyStrategy` với đúng tên DC và replication factor phù hợp.
+The names `dc1` and `dc2` must match the actual Cassandra topology. Each DC in the example needs enough nodes to place the desired number of replicas. If the system only has **one** datacenter, do not declare a dummy datacenter; use `NetworkTopologyStrategy` with the exact DC name and an appropriate replication factor.
 
-**Replication factor không giống consistency level.** Replication mô tả có bao nhiêu bản sao dữ liệu được duy trì; consistency level (`LOCAL_ONE`, `LOCAL_QUORUM`, v.v.) xác định số replica cần tham gia để thao tác đọc/ghi đáp ứng mức nhất quán yêu cầu. Chọn giá trị consistency cần xét replication và số node khả dụng.
+**Replication factor is not the same as consistency level.** Replication describes how many copies of data are maintained; consistency level (`LOCAL_ONE`, `LOCAL_QUORUM`, etc.) determines how many replicas must participate for a read/write operation to satisfy the required consistency. Choosing a consistency value requires considering replication and available nodes.
 
-### 2.2. Quan sát và thay đổi keyspace
+### 2.2. Inspecting and Altering a Keyspace
 
-Trong `cqlsh`, có thể xem thông tin lược đồ:
+In `cqlsh`, you can inspect schema details:
 
 ```sql
 DESCRIBE KEYSPACE shop_app;
@@ -72,9 +72,9 @@ FROM system_schema.keyspaces
 WHERE keyspace_name = 'shop_app';
 ```
 
-`DESCRIBE` là lệnh tiện ích của `cqlsh`, **không phải câu truy vấn CQL thông thường** để gửi qua Java Driver. Bảng hệ thống `system_schema.keyspaces` hữu ích để kiểm tra giá trị đã được lưu trong schema.
+`DESCRIBE` is a `cqlsh` utility command, **not a standard CQL query** to send through the Java Driver. The system table `system_schema.keyspaces` is useful for checking values stored in the schema.
 
-Ví dụ thay đổi replication của keyspace:
+Example of altering a keyspace's replication:
 
 ```sql
 ALTER KEYSPACE shop_app
@@ -84,11 +84,11 @@ WITH replication = {
 };
 ```
 
-Đây là **mẫu cú pháp**, không phải thao tác nên chạy nguyên xi trên một keyspace production chưa đánh giá. Thay đổi replication là thay đổi vận hành có ảnh hưởng tới phân bố dữ liệu: phải kiểm tra topology, dung lượng, trạng thái node, quy trình repair/đồng bộ replica và tài liệu nâng cấp phù hợp với phiên bản Cassandra.
+This is a **syntax template**, not an operation to run verbatim on an unassessed production keyspace. Changing replication is an operational change that affects data distribution: you must check topology, capacity, node status, repair/replica synchronization procedures, and upgrade documentation matching your Cassandra version.
 
-## 3. Tạo bảng và hiểu đầy đủ `PRIMARY KEY`
+## 3. Creating Tables and Fully Understanding `PRIMARY KEY`
 
-Xét API cần trả đơn hàng mới nhất của **một khách trong một ngày**, và đọc theo khoảng thời gian. Ta có thể thiết kế:
+Consider an API that needs to return the latest orders of **one customer on a single day**, and support reading over a time range. We can design:
 
 ```sql
 CREATE TABLE IF NOT EXISTS shop_app.orders_by_customer_day (
@@ -103,58 +103,58 @@ CREATE TABLE IF NOT EXISTS shop_app.orders_by_customer_day (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-Lệnh trên định nghĩa:
+The statement above defines:
 
-1. **Partition key phức hợp** `(customer_id, day_bucket)` gồm hai cột; các đơn của cùng khách và cùng ngày nằm trong một *logical partition*.
-2. **Clustering columns** `created_at`, `order_id`; các hàng trong partition được tổ chức theo thứ tự clustering. Khai báo `created_at DESC` phục vụ đọc sự kiện mới trước.
-3. **Primary key đầy đủ** `(customer_id, day_bucket, created_at, order_id)` định danh một hàng; `status`, `total_amount`, `note` là cột thường, không tham gia định vị partition.
+1. A **composite partition key** `(customer_id, day_bucket)` with two columns; orders for the same customer on the same day reside in one *logical partition*.
+2. **Clustering columns** `created_at`, `order_id`; rows within a partition are organized in clustering order. Declaring `created_at DESC` serves reading recent events first.
+3. The **full primary key** `(customer_id, day_bucket, created_at, order_id)` identifies a row; `status`, `total_amount`, `note` are regular columns and do not participate in locating the partition.
 
-### 3.1. Ba hình thức primary key thường gặp
+### 3.1. Three Common Primary Key Forms
 
-| Cú pháp | Partition key | Clustering columns | Tình huống |
+| Syntax | Partition key | Clustering columns | Scenario |
 | --- | --- | --- | --- |
-| `PRIMARY KEY (order_id)` | `order_id` | Không có | Tra cứu đơn trực tiếp qua ID; một hàng cho mỗi partition key |
-| `PRIMARY KEY (customer_id, created_at, order_id)` | `customer_id` | `created_at`, `order_id` | Liệt kê đơn của khách theo thời gian |
-| `PRIMARY KEY ((customer_id, day_bucket), created_at, order_id)` | `customer_id`, `day_bucket` | `created_at`, `order_id` | Giới hạn dữ liệu theo từng khách và ngày |
+| `PRIMARY KEY (order_id)` | `order_id` | None | Direct order lookup by ID; one row per partition key |
+| `PRIMARY KEY (customer_id, created_at, order_id)` | `customer_id` | `created_at`, `order_id` | List customer orders over time |
+| `PRIMARY KEY ((customer_id, day_bucket), created_at, order_id)` | `customer_id`, `day_bucket` | `created_at`, `order_id` | Bound data per customer and day |
 
-**Dấu ngoặc tròn lồng nhau quanh partition key phức hợp có ý nghĩa.** Trong `PRIMARY KEY (customer_id, created_at, order_id)`, chỉ `customer_id` là partition key; hai cột sau là clustering columns. Trong `PRIMARY KEY ((customer_id, day_bucket), created_at, order_id)`, cả `customer_id` và `day_bucket` đều thuộc partition key.
+**Nested parentheses around a composite partition key are significant.** In `PRIMARY KEY (customer_id, created_at, order_id)`, only `customer_id` is the partition key; the remaining two columns are clustering columns. In `PRIMARY KEY ((customer_id, day_bucket), created_at, order_id)`, both `customer_id` and `day_bucket` belong to the partition key.
 
-### 3.2. Các ràng buộc quan trọng của primary key
+### 3.2. Important Primary Key Constraints
 
-- Mỗi bảng có **một định nghĩa primary key**, bao gồm một hay nhiều partition key columns và tùy chọn clustering columns.
-- Giá trị các thành phần primary key phải được cung cấp khi ghi hàng và **không được là `null`**. Không đặt khóa chính trên trường có thể thiếu giá trị theo nghiệp vụ.
-- **Không sửa được giá trị primary key bằng `UPDATE`**. Chuyển một bản ghi sang partition khác hoặc đổi clustering key thường yêu cầu ghi hàng với khóa mới, rồi xử lý hàng cũ theo quy trình ứng dụng.
-- Một câu `INSERT` bình thường khi trùng toàn bộ primary key có tính chất **upsert**: ghi giá trị theo khóa đó, không phát sinh một hàng thứ hai cùng khóa. Cassandra không cung cấp cơ chế auto-increment phổ biến như nhiều database SQL.
-- Cassandra không tự thi hành **foreign key**, ràng buộc `JOIN` hay uniqueness xuyên các bảng. Uniqueness của khóa chính chỉ áp dụng **trong một bảng và trên toàn bộ khóa**.
-- Nếu hai đơn cùng `created_at`, cột `order_id` giúp phân biệt hàng. Chọn clustering key sao cho tránh vô tình ghi đè dữ liệu do trùng khóa.
+- Each table has **one primary key definition**, consisting of one or more partition key columns and optional clustering columns.
+- Values for primary key components must be provided when writing a row and **cannot be `null`**. Do not place the primary key on a field that may be missing according to business logic.
+- **Primary key values cannot be modified with `UPDATE`**. Moving a record to another partition or changing a clustering key usually requires writing a row with the new key, then handling the old row according to application workflow.
+- A normal `INSERT` statement with an identical full primary key behaves as an **upsert**: it writes the values for that key without creating a second row with the same key. Cassandra does not provide the common auto-increment mechanism found in many SQL databases.
+- Cassandra does not automatically enforce **foreign keys**, `JOIN` constraints, or cross-table uniqueness. Primary key uniqueness applies only **within a single table and across the entire key**.
+- If two orders share the same `created_at`, the `order_id` column distinguishes the rows. Choose clustering keys to avoid accidentally overwriting data due to key collisions.
 
-Một lỗi thiết kế kinh điển là dùng:
+A classic design mistake is using:
 
 ```sql
 PRIMARY KEY ((customer_id), created_at)
 ```
 
-nếu hệ thống có thể ghi **nhiều đơn của cùng một khách vào cùng một timestamp**. Hai đơn có cùng `customer_id` và `created_at` lúc đó dùng chung primary key và có thể ghi đè giá trị. Bổ sung một ID phân biệt để định danh đúng từng đơn:
+if the system can record **multiple orders from the same customer at the exact same timestamp**. Two orders with the same `customer_id` and `created_at` would then share the same primary key and could overwrite each other's values. Add a distinguishing ID to uniquely identify each order:
 
 ```sql
 PRIMARY KEY ((customer_id), created_at, order_id)
 ```
 
-Tuy vậy, thêm `order_id` **không làm cho câu `WHERE order_id = ?` trở thành truy vấn hiệu quả** trên bảng đó, bởi partition key vẫn là `customer_id`. Nếu cần lookup đơn chỉ bằng `order_id`, hãy cân nhắc bảng `order_by_id` riêng.
+However, adding `order_id` **does not make `WHERE order_id = ?` an efficient query** on that table, because the partition key is still `customer_id`. If you need to look up an order solely by `order_id`, consider a separate `order_by_id` table.
 
-## 4. Schema quyết định truy vấn CQL nào khả thi
+## 4. Schema Determines Which CQL Queries Are Feasible
 
-Với `shop_app.orders_by_customer_day`, truy vấn đúng đường khóa:
+With `shop_app.orders_by_customer_day`, queries that follow the key path:
 
 ```sql
--- Đọc các đơn gần đây trong một partition đã biết đầy đủ khóa.
+-- Read recent orders within a partition with all key components known.
 SELECT order_id, created_at, status, total_amount
 FROM shop_app.orders_by_customer_day
 WHERE customer_id = 11111111-1111-1111-1111-111111111111
   AND day_bucket = '2026-11-25'
 LIMIT 20;
 
--- Đọc các đơn trong một khoảng thời gian của cùng partition.
+-- Read orders within a time range in the same partition.
 SELECT order_id, created_at, status, total_amount
 FROM shop_app.orders_by_customer_day
 WHERE customer_id = 11111111-1111-1111-1111-111111111111
@@ -164,49 +164,49 @@ WHERE customer_id = 11111111-1111-1111-1111-111111111111
 LIMIT 20;
 ```
 
-Hai câu trên định vị đúng partition bằng `customer_id` **và** `day_bucket`, rồi khai thác clustering order/range. Khi một API cần đọc nhiều ngày, backend phải liệt kê các bucket phù hợp, truy vấn những partition cần thiết và gộp kết quả; Cassandra không tự bảo đảm thứ tự toàn cục xuyên các partition.
+These two queries pinpoint the partition using `customer_id` **and** `day_bucket`, then leverage clustering order/range. When an API needs to read across multiple days, the backend must enumerate the relevant buckets, query the necessary partitions, and merge the results; Cassandra does not guarantee global ordering across partitions.
 
-Ngược lại, các yêu cầu sau không trực tiếp khớp với schema:
+Conversely, the following requirements do not directly match the schema:
 
-| API hoặc điều kiện | Vì sao không khớp? | Hướng thiết kế |
+| API or Condition | Why It Doesn't Match | Design Direction |
 | --- | --- | --- |
-| `WHERE customer_id = ?` | Thiếu `day_bucket`, một thành phần partition key | Tính bucket từ khoảng thời gian hoặc dùng bảng khác cho truy vấn không có ngày |
-| `WHERE order_id = ?` | Không biết partition key | Bảng `order_by_id` có `order_id` làm partition key |
-| `WHERE customer_id = ? AND day_bucket = ? AND status = 'PAID'` | `status` là cột thường, không thuộc đường khóa | Bảng đọc theo `(customer_id, status, day_bucket)` nếu lọc trạng thái thường xuyên |
-| Sắp xếp toàn cục theo `total_amount` | `total_amount` không phải clustering column | Thiết kế bảng riêng, giới hạn phạm vi hoặc xử lý bằng read model phù hợp |
+| `WHERE customer_id = ?` | Missing `day_bucket`, a partition key component | Compute buckets from a time range or use another table for dateless queries |
+| `WHERE order_id = ?` | Partition key is unknown | An `order_by_id` table with `order_id` as the partition key |
+| `WHERE customer_id = ? AND day_bucket = ? AND status = 'PAID'` | `status` is a regular column, not part of the key path | A table keyed by `(customer_id, status, day_bucket)` if status filtering is frequent |
+| Global sorting by `total_amount` | `total_amount` is not a clustering column | Design a dedicated table, limit scope, or handle via an appropriate read model |
 
-**Quy tắc thực hành:** truy vấn thường cần biết đầy đủ các thành phần partition key để truy cập có phạm vi hẹp, sau đó dùng clustering columns theo những điều kiện được CQL hỗ trợ. Với clustering columns, điều kiện trên các cột đứng sau phải tuân thủ ràng buộc theo thứ tự khóa; không coi Cassandra là SQL database cho phép kết hợp `WHERE` và `ORDER BY` tùy ý.
+**Practical rule:** queries generally need all partition key components for narrowly scoped access, and then use clustering columns with CQL-supported predicates. For clustering columns, conditions on trailing columns must obey key-order constraints; do not treat Cassandra as a SQL database that allows arbitrary `WHERE` and `ORDER BY` combinations.
 
-Tránh dùng `ALLOW FILTERING` để chữa một schema không hỗ trợ truy vấn chính. Lệnh này không bảo đảm giới hạn số partition hoặc số hàng thực đọc. Secondary index/Storage-Attached Index có thể hữu ích với một số workload và phiên bản Cassandra, nhưng cần đo độ chọn lọc, phân bố dữ liệu và tải; chúng không thay thế thiết kế bảng theo truy vấn.
+Avoid using `ALLOW FILTERING` to patch a schema that does not support the primary query. This directive does not bound the number of partitions or rows actually read. Secondary indexes/Storage-Attached Indexes can be useful for certain workloads and Cassandra versions, but selectivity, data distribution, and load must be measured; they do not replace query-driven table design.
 
-## 5. Chọn cột và kiểu dữ liệu CQL
+## 5. Choosing Columns and CQL Data Types
 
-Cassandra lưu dữ liệu theo kiểu CQL. Khi thiết kế bảng, cần quan tâm đến việc kiểu đó được ánh xạ sang Java ra sao và ứng dụng sẽ ghi/đọc những gì.
+Cassandra stores data according to CQL types. When designing a table, consider how each type maps to Java and what the application will write and read.
 
-| Kiểu CQL | Ý nghĩa | Ví dụ kiểu Java thường dùng |
+| CQL Type | Meaning | Common Java Type Example |
 | --- | --- | --- |
-| `uuid` | Định danh UUID | `java.util.UUID` |
-| `timeuuid` | UUID loại 1 có thông tin thời gian | `java.util.UUID` |
-| `text`, `varchar` | Chuỗi | `String` |
-| `timestamp` | Mốc thời gian | `java.time.Instant` |
-| `date` | Ngày không có giờ | `java.time.LocalDate` |
-| `boolean` | Đúng/sai | `Boolean` |
-| `int`, `bigint` | Số nguyên | `Integer`, `Long` |
-| `decimal` | Số thập phân chính xác | `java.math.BigDecimal` |
-| `double` | Số thực dấu phẩy động | `Double` |
-| `list<text>`, `set<text>`, `map<text,text>` | Collection CQL | `List`, `Set`, `Map` tương ứng |
+| `uuid` | UUID identifier | `java.util.UUID` |
+| `timeuuid` | Version 1 UUID with time information | `java.util.UUID` |
+| `text`, `varchar` | String | `String` |
+| `timestamp` | Point in time | `java.time.Instant` |
+| `date` | Calendar date without time | `java.time.LocalDate` |
+| `boolean` | True/false | `Boolean` |
+| `int`, `bigint` | Integer | `Integer`, `Long` |
+| `decimal` | Exact decimal number | `java.math.BigDecimal` |
+| `double` | Floating-point number | `Double` |
+| `list<text>`, `set<text>`, `map<text,text>` | CQL collections | Corresponding `List`, `Set`, `Map` |
 
-Một số điểm cần lưu ý:
+Key points to note:
 
-- Chọn `decimal` cho giá trị tiền khi cần giữ độ chính xác thập phân, thay vì dùng `double` rồi so sánh trực tiếp.
-- Chọn `timestamp` và quy ước UTC nhất quán cho mốc thời gian. Nếu có `day_bucket`, application phải **tính và ghi đúng bucket**; Cassandra không tự đồng bộ nó với `created_at`.
-- Một cột bình thường không được ghi hoặc có giá trị không tồn tại sẽ được ứng dụng đọc theo cách mapping tương ứng. Phân biệt cột vắng mặt, `null` ở tầng Java và thao tác xóa/tombstone trong Cassandra.
-- Collections có giới hạn và chi phí cập nhật; tránh dùng một collection không giới hạn để lưu toàn bộ lịch sử của một khách hoặc thiết bị. Một bảng theo các hàng có clustering key thường phù hợp hơn cho dữ liệu tăng liên tục.
-- User-defined type (UDT), `frozen`, counter và các kiểu nâng cao có quy tắc cập nhật/ánh xạ riêng. Chỉ đưa vào schema sau khi hiểu nhu cầu CQL và phiên bản Cassandra/driver đang dùng.
+- Choose `decimal` for monetary values when exact decimal precision is needed, rather than using `double` and comparing directly.
+- Choose `timestamp` and a consistent UTC convention for timestamps. If `day_bucket` is used, the application must **compute and write the bucket accurately**; Cassandra does not automatically sync it with `created_at`.
+- A regular column that is not written or has no stored value is read by the application according to the corresponding mapping. Distinguish between an absent column, `null` at the Java layer, and a delete/tombstone operation in Cassandra.
+- Collections have limits and update overhead; avoid using an unbounded collection to store the entire history of a customer or device. A row-based table with clustering keys is usually more suitable for continuously growing data.
+- User-defined types (UDTs), `frozen`, counters, and advanced types have their own update/mapping rules. Only introduce them into the schema after understanding CQL requirements and the Cassandra/driver version in use.
 
-### Cột thường và cột `STATIC`
+### Regular Columns and `STATIC` Columns
 
-Một bảng có clustering columns có thể khai báo **static column**, là giá trị gắn với partition thay vì một hàng cụ thể:
+A table with clustering columns can declare a **static column**, which is a value associated with the partition rather than a specific row:
 
 ```sql
 CREATE TABLE readings_by_device_day (
@@ -220,11 +220,11 @@ CREATE TABLE readings_by_device_day (
 ) WITH CLUSTERING ORDER BY (captured_at DESC, event_id ASC);
 ```
 
-`firmware_version` trong ví dụ được chia sẻ trong partition `(device_id, day_bucket)`; cập nhật nó làm thay đổi giá trị static mà các hàng cùng partition nhìn thấy, **không ghi lại một phiên bản độc lập trên từng hàng**. Nếu firmware thực sự thay đổi nhiều lần trong một ngày và cần lưu lịch sử chính xác, cách biểu diễn static này không thích hợp. Static column cũng không phải thành phần primary key.
+`firmware_version` in this example is shared across the `(device_id, day_bucket)` partition; updating it changes the static value seen by rows in the same partition, **without recording an independent version per row**. If firmware actually changes multiple times in a day and an accurate history is required, this static representation is not appropriate. A static column also cannot be part of the primary key.
 
-## 6. Ghi dữ liệu và kiểm tra tính duy nhất của khóa
+## 6. Writing Data and Checking Key Uniqueness
 
-Với schema `orders_by_customer_day`, hai lệnh sau tạo hai hàng khác nhau khi khác `order_id`:
+With the `orders_by_customer_day` schema, the following two statements create two distinct rows when `order_id` differs:
 
 ```sql
 INSERT INTO shop_app.orders_by_customer_day
@@ -250,7 +250,7 @@ VALUES (
 );
 ```
 
-Có thể cập nhật một cột thường khi biết **toàn bộ primary key**:
+A regular column can be updated when the **full primary key** is known:
 
 ```sql
 UPDATE shop_app.orders_by_customer_day
@@ -261,7 +261,7 @@ WHERE customer_id = 11111111-1111-1111-1111-111111111111
   AND order_id = 22222222-2222-2222-2222-222222222222;
 ```
 
-Một `UPDATE` bình thường cũng có thể có tính **upsert** nếu hàng tương ứng chưa tồn tại. Khi bài toán bắt buộc “tạo một lần duy nhất nếu chưa có”, Cassandra hỗ trợ thao tác điều kiện như:
+A normal `UPDATE` can also behave as an **upsert** if the corresponding row does not yet exist. When a use case strictly requires "create once only if absent," Cassandra supports conditional operations such as:
 
 ```sql
 INSERT INTO shop_app.orders_by_customer_day
@@ -276,52 +276,52 @@ VALUES (
 IF NOT EXISTS;
 ```
 
-`IF NOT EXISTS` sử dụng cơ chế **lightweight transaction (LWT)** để thực hiện điều kiện trên hàng cần ghi, có chi phí và độ trễ khác lệnh ghi thường. Nó không biến nhiều bảng phi chuẩn hóa thành giao dịch ACID xuyên bảng. Không dùng LWT tràn lan chỉ vì quen với ràng buộc uniqueness ở SQL.
+`IF NOT EXISTS` uses the **lightweight transaction (LWT)** mechanism to enforce the condition on the row being written, which has different cost and latency compared to normal writes. It does not turn multiple denormalized tables into cross-table ACID transactions. Do not overuse LWT merely out of habit with SQL uniqueness constraints.
 
-## 7. Thay đổi schema: thao tác nào đơn giản, thao tác nào cần di chuyển dữ liệu?
+## 7. Changing Schema: Which Operations Are Simple, and Which Require Data Migration?
 
-Cassandra hỗ trợ nhiều câu DDL như `CREATE`, `ALTER`, `DROP`; tuy nhiên các thay đổi này phải phù hợp đặc tính **schema được chia sẻ giữa nhiều node** và ràng buộc khóa của dữ liệu đã lưu.
+Cassandra supports several DDL statements such as `CREATE`, `ALTER`, and `DROP`; however, these changes must fit the nature of a **schema shared across multiple nodes** and the key constraints of already stored data.
 
-### 7.1. Thêm cột thường
+### 7.1. Adding a Regular Column
 
 ```sql
 ALTER TABLE shop_app.orders_by_customer_day
 ADD payment_method text;
 ```
 
-Các hàng cũ không tự được bổ sung giá trị `payment_method`; ứng dụng phải xử lý trường hợp cột chưa có dữ liệu. Sau khi triển khai DDL, mới phát hành mã ứng dụng đọc/ghi cột mới theo kế hoạch tương thích ngược.
+Existing rows are not automatically populated with a `payment_method` value; the application must handle cases where the column has no data yet. Deploy the DDL first, then release application code that reads/writes the new column following a backward-compatible plan.
 
-### 7.2. Đổi hoặc xóa cột: cần đánh giá tác động
+### 7.2. Changing or Dropping a Column: Assess Impact Carefully
 
-Việc xóa cột thường có thể dùng cú pháp:
+Dropping a regular column can use the syntax:
 
 ```sql
 ALTER TABLE shop_app.orders_by_customer_day
 DROP note;
 ```
 
-Đây là thao tác **thay đổi dữ liệu có tác động lâu dài**; trước khi chạy trên dữ liệu thật, cần kiểm tra phiên bản Cassandra, hậu quả với dữ liệu cũ, vòng đời tombstone, snapshot/backup và các ứng dụng vẫn đang đọc cột đó. Không thực thi lệnh ví dụ như một bước bắt buộc trong bài thực hành.
+This is a **data-altering operation with long-lasting impact**; before running it on real data, check your Cassandra version, impact on existing data, tombstone lifecycle, snapshots/backups, and any applications still reading that column. Do not execute this example command as a mandatory step in an exercise.
 
-Không nên giả định mọi kiểu dữ liệu đều có thể đổi qua một câu `ALTER TABLE ... ALTER ... TYPE`: mức hỗ trợ thay đổi kiểu cột bị hạn chế và phụ thuộc phiên bản. Với đổi kiểu phức tạp, phương án tạo cột/bảng mới và backfill thường dễ kiểm soát hơn.
+Do not assume every data type can be changed via a single `ALTER TABLE ... ALTER ... TYPE` statement: support for changing column types is limited and version-dependent. For complex type changes, creating a new column/table and backfilling is usually easier to control.
 
-### 7.3. Đổi partition key hoặc clustering columns
+### 7.3. Changing the Partition Key or Clustering Columns
 
-**Không thể đổi primary key của một bảng hiện hữu bằng cách sửa annotation Java.** Nếu ứng dụng muốn chuyển từ phân vùng theo `customer_id` sang `(customer_id, day_bucket)`, dữ liệu phải được viết vào **bảng mới có khóa khác**.
+**You cannot change the primary key of an existing table by editing Java annotations.** If an application needs to switch from partitioning by `customer_id` to `(customer_id, day_bucket)`, data must be written to a **new table with the different key**.
 
-Một kế hoạch migration thường gồm:
+A migration plan typically consists of:
 
-1. Tạo bảng mới với cấu trúc khóa phục vụ truy vấn mới.
-2. Triển khai đường ghi sang bảng mới, tính đúng các thành phần khóa và chuẩn hóa thời gian.
-3. Backfill dữ liệu lịch sử từ nguồn phù hợp, kiểm soát tốc độ để không gây quá tải Cassandra.
-4. Đối chiếu số lượng và tính đúng kết quả cho các truy vấn mẫu, kể cả phân trang và các partition lớn.
-5. Chuyển dần đường đọc ứng dụng sang bảng mới; có cơ chế rollback trong giai đoạn chuyển tiếp.
-6. Chỉ ngừng đọc hoặc xóa bảng cũ sau khi xác nhận dữ liệu đã chuyển và thời gian tương thích kết thúc.
+1. Create the new table with the key structure serving the new query.
+2. Deploy the write path to the new table, computing key components accurately and normalizing timestamps.
+3. Backfill historical data from an appropriate source, throttling throughput to avoid overloading Cassandra.
+4. Reconcile row counts and verify query correctness on sample queries, including pagination and large partitions.
+5. Gradually shift the application's read path to the new table, keeping a rollback mechanism during the transition period.
+6. Stop reading from or drop the old table only after confirming data migration is complete and the compatibility window has ended.
 
-Thay đổi như vậy còn ảnh hưởng API: các endpoint phải biết bucket, giới hạn phạm vi truy vấn và có thể cần cursor khác. Vì thế **schema migration và migration hợp đồng API** cần được thiết kế đồng thời.
+Such changes also affect the API: endpoints must know the bucket, query range limits, and may need a different cursor. Therefore, **schema migration and API contract migration** should be designed together.
 
-### 7.4. `IF NOT EXISTS` không phải công cụ quản lý schema đầy đủ
+### 7.4. `IF NOT EXISTS` Is Not a Complete Schema Management Tool
 
-Ví dụ:
+For example:
 
 ```sql
 CREATE TABLE IF NOT EXISTS shop_app.orders_by_customer_day (
@@ -330,13 +330,13 @@ CREATE TABLE IF NOT EXISTS shop_app.orders_by_customer_day (
 );
 ```
 
-Nếu bảng **đã tồn tại với cấu trúc khác**, `IF NOT EXISTS` không tự so sánh rồi thêm/sửa các cột hoặc khóa. Vì vậy việc chạy một file `CREATE ... IF NOT EXISTS` mỗi lần ứng dụng startup **không thay thế** quy trình migration có version và kiểm tra drift.
+If the table **already exists with a different structure**, `IF NOT EXISTS` does not compare and automatically add or alter columns or keys. Therefore, running a `CREATE ... IF NOT EXISTS` script on every application startup **does not replace** a versioned migration process with drift checks.
 
-Trong cluster Cassandra, schema changes cần được truyền giữa các node; sau DDL cần kiểm tra **schema agreement** và khả năng truy vấn từ các node trước khi bắt đầu những bước triển khai phụ thuộc vào schema mới. Tránh để hàng chục instance ứng dụng cùng lúc chạy DDL khi scale up.
+In a Cassandra cluster, schema changes must propagate across nodes; after DDL execution, verify **schema agreement** and queryability from nodes before starting deployment steps that depend on the new schema. Avoid having dozens of application instances run DDL concurrently during scale-up.
 
-## 8. Spring Data Cassandra ánh xạ bảng và primary key thế nào?
+## 8. How Does Spring Data Cassandra Map Tables and Primary Keys?
 
-Với schema `orders_by_customer_day`, sử dụng `@PrimaryKeyClass` cùng `@PrimaryKeyColumn` để khai báo các thành phần partition/clustering key:
+For the `orders_by_customer_day` schema, use `@PrimaryKeyClass` along with `@PrimaryKeyColumn` to declare the partition/clustering key components:
 
 ```java
 import java.io.Serializable;
@@ -376,8 +376,8 @@ public class OrderByCustomerDayKey implements Serializable {
     )
     private UUID orderId;
 
-    // Bổ sung constructor không tham số, getter/setter,
-    // equals() và hashCode() nhất quán trên các trường khóa.
+    // Add a no-arg constructor, getters/setters,
+    // and consistent equals() and hashCode() over the key fields.
 }
 ```
 
@@ -403,19 +403,19 @@ public class OrderByCustomerDay {
     @Column("note")
     private String note;
 
-    // Bổ sung constructor và accessors phù hợp với mapping của dự án.
+    // Add constructors and accessors matching the project's mapping conventions.
 }
 ```
 
-Điểm cần nhớ:
+Key takeaways:
 
-- `@Table` ánh xạ entity với bảng; tên bảng phải khớp schema thực tế và keyspace mà session sử dụng.
-- `@PrimaryKey` trỏ đến đối tượng chứa khóa phức hợp; `PrimaryKeyType.PARTITIONED`/`CLUSTERED` phải phản ánh **đúng CQL DDL**, không được đổi tùy ý.
-- `ordinal` quy định vị trí các cột khóa. Hai khóa Java chứa cùng giá trị cần so sánh nhất quán qua `equals()`/`hashCode()` để tránh lỗi thao tác ở tầng ứng dụng.
-- `@Column` dùng cho các cột thường. Nếu tên field Java không trùng tên cột CQL, khai báo mapping tường minh giúp tránh phụ thuộc vào naming strategy ngầm định.
-- Entity mapping chỉ mô tả cách Java đọc/ghi; **annotation không tự thay đổi primary key của bảng đã tồn tại**.
+- `@Table` maps the entity to a table; the table name must match the actual schema and the keyspace used by the session.
+- `@PrimaryKey` points to the object holding the composite key; `PrimaryKeyType.PARTITIONED`/`CLUSTERED` must reflect **the exact CQL DDL** and must not be changed arbitrarily.
+- `ordinal` defines the position of key columns. Two Java keys containing the same values must compare consistently via `equals()`/`hashCode()` to avoid application-layer errors.
+- `@Column` is used for regular columns. When a Java field name does not match the CQL column name, explicit mapping avoids relying on an implicit naming strategy.
+- Entity mapping only describes how Java reads/writes; **annotations do not automatically alter the primary key of an existing table**.
 
-Repository có thể dùng khóa phức hợp làm ID:
+A repository can use the composite key as its ID:
 
 ```java
 import java.time.LocalDate;
@@ -440,11 +440,11 @@ public interface OrderByCustomerDayRepository
 }
 ```
 
-Ở đây, câu query nêu rõ **toàn bộ partition key**. Với dữ liệu lớn hoặc API cần nhiều trang, kết quả `List` giới hạn trên chỉ là ví dụ tối giản; hãy sử dụng khả năng paging/cursor phù hợp của Spring Data Cassandra hoặc Java Driver. Dù query được khai báo bằng repository, `CassandraTemplate` hay `CqlSession`, Cassandra vẫn áp dụng những ràng buộc `PRIMARY KEY` như nhau.
+Here, the query explicitly provides the **full partition key**. For large datasets or APIs needing multiple pages, the bounded `List` result above is only a minimal example; use the appropriate paging/cursor capabilities of Spring Data Cassandra or the Java Driver. Whether a query is declared via a repository, `CassandraTemplate`, or `CqlSession`, Cassandra enforces the exact same `PRIMARY KEY` constraints.
 
-### Ai nên chịu trách nhiệm tạo schema?
+### Who Should Be Responsible for Creating the Schema?
 
-Spring Data Cassandra có những lựa chọn schema action khi khởi động, nhưng ứng dụng production thường nên quản lý DDL có kiểm soát và cấu hình:
+Spring Data Cassandra provides startup schema action options, but production applications should usually manage DDL in a controlled manner and configure:
 
 ```yaml
 spring:
@@ -453,63 +453,63 @@ spring:
     schema-action: none
 ```
 
-`schema-action: none` ngăn ứng dụng tự tạo hoặc sửa bảng dựa trên entity trong quá trình startup. DDL cho keyspace/bảng cần được triển khai bằng công cụ hoặc quy trình migration riêng; các bản nâng cấp phải được ghi lại, kiểm tra và có thứ tự rõ ràng. Không đồng nghĩa với việc Spring Data Cassandra không thể dùng entity mapping hoặc repository.
+`schema-action: none` prevents the application from automatically creating or altering tables based on entities during startup. DDL for keyspaces/tables should be deployed using a dedicated migration tool or process; upgrades must be recorded, tested, and clearly ordered. This does not mean Spring Data Cassandra cannot use entity mapping or repositories.
 
-## 9. Thiết kế khóa tránh partition quá rộng hoặc truy vấn fan-out
+## 9. Designing Keys to Avoid Overly Wide Partitions or Fan-Out Queries
 
-Trong ví dụ, thêm `day_bucket` giới hạn kích thước partition của mỗi khách theo ngày. Nhưng nó cũng buộc API đọc nhiều partition nếu muốn lịch sử nhiều ngày:
+In the example, adding `day_bucket` bounds each customer's partition size per day. However, it also forces the API to read multiple partitions when multi-day history is needed:
 
-| Thiết kế khóa | Số partition đọc để lấy đơn trong 7 ngày của một khách | Rủi ro chính |
+| Key Design | Partitions Read to Fetch 7 Days of Orders for One Customer | Main Risk |
 | --- | --- | --- |
-| `PRIMARY KEY ((customer_id), created_at, order_id)` | Có thể dùng một partition | Partition của khách có thể tăng lớn, tập trung tải |
-| `PRIMARY KEY ((customer_id, day_bucket), created_at, order_id)` | Tối đa 7 partition theo ngày trong cửa sổ đủ 7 ngày | Phải lặp qua bucket, ghép/phân trang kết quả |
-| `PRIMARY KEY ((customer_id, day_bucket, shard), created_at, order_id)` với 4 shard | Có thể đến 28 partition cho 7 ngày | Phải đọc nhiều shard, merge thứ tự và quản lý cursor phức tạp |
+| `PRIMARY KEY ((customer_id), created_at, order_id)` | Can use a single partition | Customer partition can grow large, concentrating load |
+| `PRIMARY KEY ((customer_id, day_bucket), created_at, order_id)` | Up to 7 daily partitions in a full 7-day window | Must iterate over buckets, merge/paginate results |
+| `PRIMARY KEY ((customer_id, day_bucket, shard), created_at, order_id)` with 4 shards | Up to 28 partitions for 7 days | Must read multiple shards, merge ordering, and manage complex cursors |
 
-Các số trên giả định một khách, khoảng truy vấn nằm đúng trong bảy ngày UTC và **nếu cần xét toàn bộ các bucket/shard**. Một truy vấn lấy 20 đơn mới nhất có thể dừng sớm khi đủ kết quả; không nhất thiết phải chạm mọi partition.
+These numbers assume one customer, a query range strictly within seven UTC days, and **evaluating all buckets/shards**. A query fetching the 20 most recent orders may stop early once enough results are collected; it does not necessarily touch every partition.
 
-Không có ngưỡng kích thước partition lý tưởng cho mọi workload. Cần đo số hàng, dung lượng partition, p95/p99 latency, hot keys, tombstone, số partition/request, phân bố tải trên node và thời gian retention. **Thiết kế lược đồ tốt phải đi cùng đường đọc và ngân sách truy vấn của API.**
+There is no single ideal partition size threshold for every workload. Measure row counts, partition sizes, p95/p99 latency, hot keys, tombstones, partitions per request, load distribution across nodes, and retention duration. **Good schema design must align with the read path and the API's query budget.**
 
-## 10. Những lỗi phổ biến khi quản lý schema
+## 10. Common Mistakes in Schema Management
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Chỉ dùng một bảng chuẩn hóa cho mọi API | Phải lọc/quét nhiều dữ liệu hoặc truy vấn không hợp lệ | Thiết kế bảng theo từng đường truy vấn quan trọng |
-| Nhầm partition key với toàn bộ primary key | Không hiểu vì sao `WHERE order_id = ?` không hoạt động | Phân biệt phần trong `((...))` và clustering columns |
-| Bỏ `order_id` khi `created_at` có thể trùng | Hai bản ghi ghi đè cùng primary key | Bổ sung khóa phân biệt có tính ổn định |
-| Đổi annotation `@PrimaryKey` rồi nghĩ database tự đổi | Entity không khớp schema, query/ghi lỗi | Tạo bảng mới và migration dữ liệu |
-| Dùng `CREATE ... IF NOT EXISTS` để “sửa” schema | Schema drift tồn tại mà không có cảnh báo | Migration có version, so sánh schema và kiểm tra schema agreement |
-| Dùng `SimpleStrategy`, RF=1 trên production | Khả năng chịu lỗi/replication không phù hợp | Thiết kế `NetworkTopologyStrategy` và RF theo cụm thật |
-| Thêm `ALLOW FILTERING` khi thiếu khóa | Độ trễ và tải khó dự đoán | Thiết kế lại đường đọc hoặc read model phù hợp |
-| Xóa/đổi cột khi app cũ vẫn sử dụng | Lỗi đọc/ghi và dữ liệu lịch sử bị ảnh hưởng | Triển khai thay đổi tương thích ngược, có backup và lộ trình |
-| Để các instance ứng dụng đồng thời chạy DDL | Race condition, schema chưa đồng bộ | Tách bước migration, kiểm tra trạng thái cluster |
+| Using a single normalized table for every API | Requires excessive filtering/scanning or results in invalid queries | Design tables around each critical access path |
+| Confusing the partition key with the full primary key | Not understanding why `WHERE order_id = ?` fails | Distinguish what is inside `((...))` from clustering columns |
+| Omitting `order_id` when `created_at` can collide | Two records overwrite the same primary key | Add a stable tie-breaker key |
+| Editing `@PrimaryKey` annotations and expecting the database to update | Entity mismatches schema; reads/writes fail | Create a new table and migrate data |
+| Using `CREATE ... IF NOT EXISTS` to "fix" schema | Schema drift persists without warning | Use versioned migrations, schema diffing, and schema agreement checks |
+| Using `SimpleStrategy`, RF=1 in production | Inadequate fault tolerance/replication | Design `NetworkTopologyStrategy` and RF for the real cluster |
+| Adding `ALLOW FILTERING` when key columns are missing | Unpredictable latency and load | Redesign the read path or an appropriate read model |
+| Dropping/altering a column while old apps still use it | Read/write errors and historical data impact | Roll out backward-compatible changes with backups and a clear timeline |
+| Letting multiple app instances run DDL concurrently | Race conditions, unsynchronized schema | Separate the migration step and verify cluster state |
 
-## 11. Bài thực hành kiểm chứng
+## 11. Verification Lab
 
-**Bối cảnh:** Một ứng dụng đặt hàng cần API:
+**Context:** An ordering application needs the following APIs:
 
-1. `GET /customers/{customerId}/orders?date=2026-11-25&limit=20`: danh sách đơn của khách trong một ngày.
-2. `GET /orders/{orderId}`: chi tiết đơn bằng ID.
-3. `GET /customers/{customerId}/orders?status=PAID`: danh sách đơn đã thanh toán.
+1. `GET /customers/{customerId}/orders?date=2026-11-25&limit=20`: list of a customer's orders on a single day.
+2. `GET /orders/{orderId}`: order details by ID.
+3. `GET /customers/{customerId}/orders?status=PAID`: list of paid orders.
 
-Hãy thực hiện lần lượt:
+Complete the following steps in order:
 
-1. Tạo keyspace local bằng `SimpleStrategy` với RF=1 và bảng `orders_by_customer_day` như trong bài; dùng `DESCRIBE` hoặc `system_schema` để kiểm tra schema được tạo.
-2. Chèn hai đơn cùng khách và cùng timestamp nhưng khác `order_id`; xác nhận chúng là **hai hàng**.
-3. Thử tra cứu danh sách bằng đầy đủ `(customer_id, day_bucket)`; giải thích vì sao chỉ có `customer_id` chưa đủ cho truy vấn theo partition chính xác.
-4. Thiết kế `order_by_id` để phục vụ endpoint thứ hai và `orders_by_customer_status_day` để phục vụ endpoint thứ ba. Xác định partition key, clustering columns và chi phí đồng bộ dữ liệu khi trạng thái thay đổi.
-5. Tạo entity key phức hợp trong Spring Data Cassandra, gọi repository với hai tham số partition key và kiểm tra kết quả.
-6. Đề xuất migration thêm trường `payment_method` theo cách không làm hỏng ứng dụng đang chạy, đồng thời giải thích vì sao thêm cột dễ hơn thay đổi primary key.
+1. Create the local keyspace using `SimpleStrategy` with RF=1 and the `orders_by_customer_day` table as shown in this lesson; use `DESCRIBE` or `system_schema` to verify the created schema.
+2. Insert two orders for the same customer at the same timestamp but with different `order_id` values; confirm they exist as **two distinct rows**.
+3. Query the list using the full `(customer_id, day_bucket)`; explain why `customer_id` alone is insufficient for an exact partition query.
+4. Design `order_by_id` to serve the second endpoint and `orders_by_customer_status_day` to serve the third endpoint. Identify the partition key, clustering columns, and data synchronization cost when order status changes.
+5. Create the composite key entity in Spring Data Cassandra, invoke the repository with both partition key parameters, and inspect the result.
+6. Propose a migration to add a `payment_method` field without breaking the running application, and explain why adding a column is easier than changing the primary key.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao chọn partition key quyết định chi phí truy vấn Cassandra?
-2. `PRIMARY KEY (a, b)` khác `PRIMARY KEY ((a, b))` như thế nào?
-3. Cột `STATIC` được lưu theo phạm vi nào, và khi nào không nên dùng?
-4. Khi nào `INSERT` có thể ghi đè một hàng đã có? `IF NOT EXISTS` thay đổi hành vi đó như thế nào?
-5. `IF NOT EXISTS` của `CREATE TABLE` có xác minh schema đúng với entity không?
-6. Vì sao đổi partition key cần bảng mới và backfill dữ liệu?
-7. `@PrimaryKeyColumn(type=PARTITIONED)` và `@PrimaryKeyColumn(type=CLUSTERED)` liên hệ thế nào với cú pháp `PRIMARY KEY` trong CQL?
+1. Why does partition key selection determine query cost in Cassandra?
+2. How does `PRIMARY KEY (a, b)` differ from `PRIMARY KEY ((a, b))`?
+3. At what scope is a `STATIC` column stored, and when should it not be used?
+4. When can an `INSERT` overwrite an existing row? How does `IF NOT EXISTS` change that behavior?
+5. Does `CREATE TABLE ... IF NOT EXISTS` verify that the schema matches the entity?
+6. Why does changing a partition key require a new table and data backfill?
+7. How do `@PrimaryKeyColumn(type=PARTITIONED)` and `@PrimaryKeyColumn(type=CLUSTERED)` relate to `PRIMARY KEY` syntax in CQL?
 
-## Kết luận
+## Conclusion
 
-Trong **Spring Data Cassandra**, keyspace quyết định namespace và replication; bảng định nghĩa cột, kiểu dữ liệu và cách lưu hàng; còn **primary key** quyết định nơi dữ liệu được phân phối, hàng được sắp xếp thế nào và truy vấn CQL nào khả thi. Phải đọc đúng partition key, clustering columns và tính duy nhất của **toàn bộ** primary key trước khi tạo repository hoặc API. Những thay đổi nhỏ như thêm cột thường có thể triển khai theo lộ trình tương thích; thay đổi khóa chính hoặc đường đọc thường đòi hỏi bảng mới và kế hoạch migration dữ liệu. Thiết kế và quản lý schema nên dựa trên truy vấn thực tế, khả năng chịu lỗi của cụm, nhu cầu phân trang và số đo hiệu năng.
+In **Spring Data Cassandra**, the keyspace determines namespace and replication; the table defines columns, data types, and row storage; and the **primary key** dictates where data is distributed, how rows are ordered, and which CQL queries are feasible. You must accurately understand the partition key, clustering columns, and uniqueness of the **entire** primary key before creating repositories or APIs. Minor changes like adding a column can usually be rolled out compatibly; changing a primary key or read path typically requires a new table and a data migration plan. Schema design and management should be guided by actual queries, cluster fault tolerance, pagination needs, and performance measurements.

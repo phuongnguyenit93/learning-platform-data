@@ -1,25 +1,25 @@
-# Field Level Encryption và điều kiện phụ thuộc cần bổ sung
+# Field Level Encryption and Required Additional Dependencies
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong ứng dụng **Spring Data Couchbase**, không phải trường nào trong JSON document cũng nhạy cảm như nhau. `status`, `createdAt` và `total` thường cần lọc, sắp xếp hoặc lập chỉ mục; các trường như `paymentReference`, định danh cá nhân hoặc thông tin riêng tư có thể cần được **mã hóa ngay tại ứng dụng trước khi đưa vào Couchbase**.
+In a **Spring Data Couchbase** application, not every field in a JSON document has the same sensitivity. `status`, `createdAt`, and `total` often need filtering, sorting, or indexing; fields like `paymentReference`, personal identifiers, or private details may need to be **encrypted directly in the application before being stored in Couchbase**.
 
-**Field Level Encryption (FLE)** là khả năng mã hóa **những trường JSON được chọn** ở phía ứng dụng/SDK. Nó **khác với TLS** (bảo vệ đường truyền) và **native encryption at rest** (bảo vệ dữ liệu lưu trên Server). Trong Spring Data Couchbase, FLE cần **dependency riêng `couchbase-encryption`**, cấu hình **`CryptoManager`**, **keyring**, định nghĩa những trường có `@Encrypted` và quy trình bảo vệ/rotation khóa. Chỉ thêm `spring-boot-starter-data-couchbase` hoặc chỉ gắn annotation là **chưa đủ**.
+**Field Level Encryption (FLE)** is the capability to encrypt **selected JSON fields** on the application/SDK side. It **differs from TLS** (which protects transport) and **native encryption at rest** (which protects data stored on the Server). In Spring Data Couchbase, FLE requires the **separate `couchbase-encryption` dependency**, configuring a **`CryptoManager`**, a **keyring**, marking fields with `@Encrypted`, and key protection/rotation procedures. Merely adding `spring-boot-starter-data-couchbase` or adding the annotation alone is **not enough**.
 
-Bài thuộc chương **Bảo mật** của `SPRING_DATA_COUCHBASE`, liên hệ với document mapping, `CouchbaseRepository`, `CouchbaseTemplate`, truy vấn SQL++, bucket/scope/collection, TTL, CAS, giao dịch và reactive API. Sau bài học, bạn có thể:
+This lesson belongs to the **Security** chapter of `SPRING_DATA_COUCHBASE`, connecting to document mapping, `CouchbaseRepository`, `CouchbaseTemplate`, SQL++ queries, buckets/scopes/collections, TTL, CAS, transactions, and reactive APIs. After this lesson, you will be able to:
 
-- Phân loại lớp bảo vệ **FLE, TLS, RBAC, encryption at rest** và chọn field cần mã hóa.
-- Xác minh phiên bản Java SDK/Spring Data/crypto library, license và những **điều kiện phụ thuộc cần bổ sung**.
-- Cấu hình `Keyring`, `CryptoManager` và `@Encrypted` trong Spring Data hoặc `ClusterEnvironment` của Java SDK.
-- Hiểu dữ liệu lưu dạng `encrypted$<field>` với `alg`/`kid`/`ciphertext`; biết vì sao SQL++ không thể tự truy vấn plaintext.
-- Chọn đường chuyển đổi dữ liệu cũ và rotation key an toàn; không khiến dữ liệu lịch sử mất khả năng giải mã.
-- Kiểm thử mã hóa thực trên **raw document**, round-trip, lỗi key, và đảm bảo không lộ plaintext qua logs/export.
+- Distinguish protection layers—**FLE, TLS, RBAC, encryption at rest**—and select which fields to encrypt.
+- Verify Java SDK/Spring Data/crypto library versions, licenses, and **required additional dependencies**.
+- Configure `Keyring`, `CryptoManager`, and `@Encrypted` in Spring Data or the Java SDK's `ClusterEnvironment`.
+- Understand storage format `encrypted$<field>` with `alg`/`kid`/`ciphertext`; explain why SQL++ cannot automatically query plaintext.
+- Choose safe legacy-data migration and key rotation paths without losing the ability to decrypt historical data.
+- Test real encryption on **raw documents**, round-trips, and key errors, and prevent plaintext leaks via logs/exports.
 
-> **Phạm vi:** Tài liệu chính thức nêu Java SDK **3.0.5+**, Java Couchbase Encryption library **3.0.0+**, và Spring Data Couchbase hỗ trợ FLE từ **5.0.0-RC1**. Các mức này là điều kiện tối thiểu, không phải đề xuất sử dụng phiên bản cũ trong production. Thư viện `couchbase-encryption` là **optional** và chịu điều kiện Couchbase License/Enterprise Subscription; cần kiểm tra license và compatibility trước khi dùng. Ví dụ sử dụng bucket `training`, scope `commerce`, collection `orders`, hoàn toàn là dữ liệu giả lập.
+> **Scope:** Official documentation specifies Java SDK **3.0.5+**, the Java Couchbase Encryption library **3.0.0+**, and Spring Data Couchbase FLE support starting in **5.0.0-RC1**. These are minimum baselines, not recommendations to run old releases in production. The `couchbase-encryption` library is **optional** and subject to Couchbase License/Enterprise Subscription terms; verify licensing and compatibility before adopting it. Examples use bucket `training`, scope `commerce`, and collection `orders` with synthetic data only.
 
-## 1. FLE giải quyết vấn đề gì?
+## 1. What Problem Does FLE Solve?
 
-Một document đơn hàng:
+An order document:
 
 ```json
 {
@@ -31,12 +31,12 @@ Một document đơn hàng:
 }
 ```
 
-Giả sử ứng dụng chỉ cần lọc/sort `status`, `createdAt`, `total`; `paymentReference` chỉ cần được giải mã cho một endpoint đặc quyền. FLE cho phép mã hóa riêng field ấy, trong khi những field khác vẫn dùng được cho SQL++ query/index.
+Suppose the app only needs to filter/sort on `status`, `createdAt`, and `total`, while `paymentReference` should only be decrypted for a privileged endpoint. FLE lets you encrypt that specific field while leaving the others usable for SQL++ queries and indexes.
 
 ```mermaid
 flowchart LR
-    A["API: kiểm tra principal/tenant"]
-    B["Entity có plaintext trong process"]
+    A["API: verify principal/tenant"]
+    B["Entity with plaintext in process"]
     C["FLE: CryptoManager + Keyring"]
     D["JSON: encrypted$paymentReference"]
     TLS["TLS + Couchbase RBAC"]
@@ -44,72 +44,72 @@ flowchart LR
     A --> B --> C --> D --> TLS --> CB
     CB -->|"Read ciphertext"| TLS
     TLS --> C
-    C -->|"Decrypt nếu có key và quyền"| B
+    C -->|"Decrypt if key and permissions exist"| B
 ```
 
-**Ranh giới tin cậy:** Couchbase lưu **ciphertext** của các field đã mã hóa. FLE không bắt Query Service biết plaintext hoặc encryption key. Nhưng backend có keyring và quyền database **vẫn có thể giải mã trong memory**; FLE không thay authorization phía API, bảo vệ host/container hoặc giới hạn dữ liệu được log.
+**Trust boundary:** Couchbase stores the **ciphertext** of encrypted fields. FLE does not give the Query Service plaintext or encryption keys. However, a backend holding the keyring and DB access **can still decrypt in memory**; FLE does not replace API authorization, host/container hardening, or log redaction.
 
-### 1.1. So sánh các lớp bảo vệ
+### 1.1. Comparing Protection Layers
 
-| Cơ chế | Phạm vi bảo vệ | Không giải quyết |
+| Mechanism | Protection Scope | What It Does Not Solve |
 | --- | --- | --- |
-| **TLS / `couchbases://`** | Giao tiếp mạng SDK ↔ Server | Người đọc document sau khi Server đã xử lý; field plaintext trong DB |
-| **Native encryption at rest** | Tệp database/log/audit tùy chính sách sản phẩm/phiên bản | SQL++ nhìn dữ liệu đã xử lý ở Server và quyền truy cập sai |
-| **FLE** | Giá trị **một số trường** được client mã hóa trước khi ghi | Field không được đánh dấu; document ID/metadata, dữ liệu trong memory/log |
-| **RBAC** | Quyền Data/Query theo bucket/scope/collection | Ownership theo tenant trong collection dùng chung |
-| **API authorization** | Người dùng cuối được phép xem/sửa object nào | TLS/disk/field encryption nếu chưa triển khai |
+| **TLS / `couchbases://`** | Network traffic SDK ↔ Server | Anyone reading documents after Server processes them; plaintext fields in DB |
+| **Native encryption at rest** | Database/log/audit files depending on product/version policy | SQL++ inspecting server-visible data and unauthorized access paths |
+| **FLE** | Values of **selected fields** encrypted client-side before write | Unannotated fields; document IDs/metadata, in-memory/logged plaintext |
+| **RBAC** | Data/Query permissions per bucket/scope/collection | Per-tenant ownership within a shared collection |
+| **API authorization** | Which objects an end user may view or edit | TLS, disk, or field encryption if unconfigured |
 
-Couchbase Server 8.x và các cluster Capella Operational mới có chức năng native encryption at rest theo edition/plan. Chức năng đó **không tự bật `@Encrypted`**. FLE cũng không thay mã hóa ổ đĩa, backup hoặc TLS. Hệ thống cần chọn các lớp dựa trên threat model, không vì có FLE mà bỏ RBAC hay xác minh tenant.
+Couchbase Server 8.x and modern Capella Operational clusters offer native encryption at rest per edition/plan. That capability **does not automatically enable `@Encrypted`**. Nor does FLE replace disk encryption, backup encryption, or TLS. Choose layers based on your threat model—never drop RBAC or tenant verification because FLE is enabled.
 
-### 1.2. Chọn trường mã hóa và trường để plaintext có kiểm soát
+### 1.2. Choosing Encrypted Fields vs. Controlled Plaintext Fields
 
-| Trường | Thiết kế phổ biến | Đánh đổi cần đánh giá |
+| Field | Common Design | Trade-off to Evaluate |
 | --- | --- | --- |
-| `tenantId` | Giữ như field phục vụ tenant filter và kiểm soát ở API | Có thể tiết lộ metadata tenant; cân nhắc cách ly bằng collection/bucket |
-| `status`, `createdAt` | Không mã hóa nếu phải lọc/sort/index trên Server | Có thể tiết lộ tình trạng/thời điểm giao dịch |
-| `total` | Chọn dựa trên nhu cầu aggregate/risk | Mã hóa sẽ không còn `SUM`/`ORDER BY` plaintext bình thường |
-| `paymentReference` | Ứng viên FLE nếu chỉ giải mã cho chức năng được duyệt | Không truy vấn bằng equality/plaintext trực tiếp |
-| `documentId` | Không có bảo đảm FLE che ID metadata | Không nhét email, số thẻ hoặc thông tin nhạy cảm vào key |
-| `_class`/metadata | Framework có thể lưu bên ngoài trường mã hóa | Cần review khả năng lộ loại entity |
+| `tenantId` | Kept as a field for tenant filtering and API enforcement | Can expose tenant metadata; consider collection/bucket isolation |
+| `status`, `createdAt` | Left unencrypted if Server filtering/sorting/indexing is required | Can reveal transaction state or timing |
+| `total` | Decide based on aggregation needs vs. risk | Encrypting prevents normal plaintext `SUM`/`ORDER BY` |
+| `paymentReference` | Strong FLE candidate if decrypted only for approved flows | Cannot be queried directly by plaintext equality |
+| `documentId` | FLE does not hide ID metadata | Never embed emails, card numbers, or sensitive PII in document keys |
+| `_class`/metadata | Stored by the framework outside encrypted fields | Review potential exposure of entity type names |
 
-**Không dùng FLE để thay thế password hashing**: mật khẩu đăng nhập cần thuật toán password hash thích hợp, không được lưu bằng một khóa reversible chỉ để so khớp. Thu thập ít dữ liệu nhạy cảm hơn vẫn là biện pháp bảo vệ hiệu quả nhất.
+**Never use FLE as a substitute for password hashing:** login passwords require proper password-hashing algorithms, not a reversible key stored just to compare inputs. Collecting less sensitive data remains the strongest protection.
 
-## 2. Bảng phụ thuộc bắt buộc
+## 2. Mandatory Dependency Matrix
 
-| Thành phần | Điều kiện tối thiểu tài liệu hóa | Việc phải kiểm tra |
+| Component | Documented Minimum Requirement | What to Verify |
 | --- | --- | --- |
-| Couchbase Java SDK | `3.0.5+` | Version thực được Spring Boot BOM kéo vào |
-| Java Couchbase Encryption | `3.0.0+`; artifact `com.couchbase.client:couchbase-encryption` | Khai báo riêng, chọn version tương thích, license |
-| Spring Data Couchbase | Tích hợp FLE từ `5.0.0-RC1` | Khả năng override `AbstractCouchbaseConfiguration.cryptoManager()` và mapping đúng |
-| Spring Boot | Có `spring-boot-starter-data-couchbase` | **Starter không tự kéo FLE**; không nhầm auto-config với crypto config |
-| Keyring | Key hợp lệ, có `kid` | Có encrypter mặc định/alias, decrypter cho dữ liệu cũ |
-| Key store/KMS | Được bảo vệ, có quyền, audit và rotation | Không hardcode key/keystore password trong Git/Image |
-| Server/Capella | Bucket/scope/collection và RBAC phù hợp | Bản thân Server không thực hiện client-side FLE thay ứng dụng |
-| Queries & migration | Schema lưu encrypted field khác plaintext | Index/filter/analytics, legacy documents, rollback |
-| Test | Test cluster với fake secrets/fixtures | Xác minh raw ciphertext và typed decrypted value |
+| Couchbase Java SDK | `3.0.5+` | Actual version pulled in by the Spring Boot BOM |
+| Java Couchbase Encryption | `3.0.0+`; artifact `com.couchbase.client:couchbase-encryption` | Explicitly declared, compatible version, license terms |
+| Spring Data Couchbase | FLE integration since `5.0.0-RC1` | Ability to override `AbstractCouchbaseConfiguration.cryptoManager()` and mapping |
+| Spring Boot | Includes `spring-boot-starter-data-couchbase` | **Starter does not pull in FLE automatically**; do not confuse auto-config with crypto config |
+| Keyring | Valid keys with `kid` | Default encrypter/alias configured, plus decrypter for historical data |
+| Key store/KMS | Protected, access-controlled, audited, rotatable | Never hardcode keys or keystore passwords in Git/images |
+| Server/Capella | Appropriate bucket/scope/collection and RBAC | Server itself does not perform client-side FLE on the app's behalf |
+| Queries & migration | Encrypted field schema differs from plaintext | Indexes/filters/analytics, legacy documents, rollback |
+| Tests | Test cluster with synthetic secrets/fixtures | Assert both raw ciphertext and typed decrypted values |
 
-**Quan trọng:** `couchbase-encryption` **không phải** `spring-boot-starter-data-couchbase` hoặc `spring-security-crypto`. Annotation cần dùng thuộc `com.couchbase.client.java.encryption.annotation.Encrypted`. Có dependency nhưng không có `CryptoManager` thì chưa đúng, và có `CryptoManager` nhưng writer không dùng cơ chế encryption thì dữ liệu vẫn có thể là plaintext.
+**Important:** `couchbase-encryption` is **neither** `spring-boot-starter-data-couchbase` nor `spring-security-crypto`. The annotation comes from `com.couchbase.client.java.encryption.annotation.Encrypted`. Having the dependency without a `CryptoManager` will not encrypt, and having a `CryptoManager` while a writer bypasses encryption mapping still writes plaintext.
 
-### 2.1. Khai báo Gradle
+### 2.1. Gradle Declaration
 
 ```groovy
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-data-couchbase'
 
-    // Optional module được bổ sung TƯỜNG MINH.
+    // Optional module MUST be added explicitly.
     implementation 'com.couchbase.client:couchbase-encryption:<approved-version>'
 
-    // Chỉ dùng khi chọn HashiCorp Vault Transit và đã kiểm tra
-    // phiên bản Spring Vault tương thích với Boot BOM:
+    // Use only if adopting HashiCorp Vault Transit and after verifying
+    // Spring Vault version compatibility with the Boot BOM:
     // implementation 'org.springframework.vault:spring-vault-core'
 
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
 }
 ```
 
-`<approved-version>` là **placeholder** cho version được phê duyệt, chưa phải cấu hình build dùng được. Không sao chép máy móc một bản Spring Vault cũ từ code mẫu trên Internet. Với deployment thực, pin/check dependencies, xem license, SDK compatibility, transitive Jackson/crypto providers.
+`<approved-version>` is a **placeholder** for an approved version, not a runnable build config. Never blindly copy an outdated Spring Vault version from online snippets. For real deployments, pin and verify dependencies, licenses, SDK compatibility, and transitive Jackson/crypto providers.
 
-### 2.2. Khai báo Maven
+### 2.2. Maven Declaration
 
 ```xml
 <dependencies>
@@ -125,22 +125,22 @@ dependencies {
 </dependencies>
 ```
 
-Maven property phải được định nghĩa trong build/dependency management đáng tin. Một build thành công **không chứng minh** dữ liệu đã được mã hóa; phải kiểm tra cả **raw JSON đã lưu**.
+The Maven property must be defined in trusted build/dependency management. A green build **does not prove** data is encrypted; always inspect the **stored raw JSON**.
 
-### 2.3. Những điều kiện không được lược bỏ
+### 2.3. Non-Negotiable Prerequisites
 
-1. **Key** được sinh an toàn và lưu trong keyring, có danh tính `kid` được quản lý.
-2. **CryptoManager** có decrypter và encrypter, được gắn vào đúng serialization path.
-3. Những fields cần bảo vệ **được đánh dấu hoặc ghi qua encryption-aware API**.
-4. Có **RBAC**, TLS và API authorization độc lập.
-5. Có **phương án query/index** vì SQL++ không đọc được plaintext field bị mã hóa.
-6. Có **rollout/migration**, backup/restore keys và kế hoạch rotation trước production.
+1. **Keys** are generated securely and stored in a keyring with managed `kid` identifiers.
+2. **`CryptoManager`** has both decrypter and encrypter wired into the exact serialization path.
+3. Protected fields **are annotated or written through an encryption-aware API**.
+4. **RBAC**, TLS, and API authorization exist independently.
+5. **Query/index design** accounts for SQL++ not reading plaintext of encrypted fields.
+6. **Rollout/migration**, key backup/restore, and rotation plans exist before production.
 
-Nguồn: [Java SDK — Encrypting Your Data](https://docs.couchbase.com/java-sdk/current/howtos/encrypting-using-sdk.html), [Spring Data Couchbase — Field Level Encryption](https://docs.spring.io/spring-data/couchbase/reference/couchbase/fieldlevelencryption.html).
+Source: [Java SDK — Encrypting Your Data](https://docs.couchbase.com/java-sdk/current/howtos/encrypting-using-sdk.html), [Spring Data Couchbase — Field Level Encryption](https://docs.spring.io/spring-data/couchbase/reference/couchbase/fieldlevelencryption.html).
 
-## 3. Định dạng lưu trữ ciphertext
+## 3. Ciphertext Storage Format
 
-Một field Java `paymentReference` có `@Encrypted` thường trở thành raw JSON:
+A Java field `paymentReference` annotated with `@Encrypted` typically serializes in raw JSON as:
 
 ```json
 {
@@ -155,30 +155,30 @@ Một field Java `paymentReference` có `@Encrypted` thường trở thành raw 
 }
 ```
 
-`encrypted$` là **prefix tên field mặc định** trong FLE SDK 3; `alg` là thuật toán đã dùng, `kid` là **key identifier** (không phải secret), `ciphertext` là dữ liệu mã hóa. Không dùng `ciphertext` như plaintext trong `WHERE o.paymentReference = ...`. Đọc raw `JsonObject` thường thấy payload ciphertext, còn decryption chỉ xảy ra ở **đường đọc đã được tích hợp crypto**.
+`encrypted$` is the **default field-name prefix** in FLE SDK 3; `alg` is the algorithm used, `kid` is the **key identifier** (not a secret), and `ciphertext` is the encrypted payload. Never treat `ciphertext` as plaintext in `WHERE o.paymentReference = ...`. Reading a raw `JsonObject` normally shows the ciphertext envelope, while decryption happens only along **crypto-integrated read paths**.
 
-Thư viện có provider tiêu chuẩn **`AEAD_AES_256_CBC_HMAC_SHA512`**, dùng **key dài 64 byte**: các phần key AES/HMAC riêng được quản lý chung. **Không thay bằng một AES key 32 byte** và không tự triển khai CBC/HMAC vì dễ sai quy trình xác thực tag/nonce. Các thuật toán dùng primitive nằm trong danh mục FIPS approved **không tự chứng nhận toàn bộ deployment đã đạt FIPS compliance**; hãy kiểm tra module/provider và yêu cầu compliance thực tế.
+The library provides the standard **`AEAD_AES_256_CBC_HMAC_SHA512`** provider, requiring a **64-byte key**: separate AES and HMAC key halves are managed together. **Never substitute a 32-byte AES key** or hand-roll CBC/HMAC where tag/nonce verification bugs are easy to introduce. Using algorithms built from FIPS-approved primitives **does not automatically certify an entire deployment as FIPS-compliant**; verify validated modules/providers and actual compliance requirements.
 
-### 3.1. Những gì Couchbase vẫn nhìn thấy
+### 3.1. What Couchbase Can Still Observe
 
-- ID và keyspace của document, field name sau mã hóa, loại thuật toán `alg`, `kid` và độ dài tương đối của ciphertext.
-- Các field **không** được mã hóa, metadata `_class`/CAS/expiry, số lượng document và pattern query.
-- Những giá trị từ ứng dụng được đưa vào logs/search/cache/export ngoài chính FLE serialization.
+- Document ID and keyspace, encrypted field names, `alg`, `kid`, and approximate ciphertext length.
+- **Unencrypted** fields, `_class`/CAS/expiry metadata, document counts, and query patterns.
+- Any values the application puts into logs, search indexes, caches, or exports outside FLE serialization.
 
-FLE **không ẩn toàn bộ document**, không mã hóa field ID một cách tự động và không chặn backend có key giải mã một field sau khi vượt qua API authorization.
+FLE **does not hide the whole document**, does not automatically encrypt document IDs, and does not stop a backend holding keys from decrypting a field after API authorization passes.
 
-### 3.2. Khóa FLE không phải TLS certificate
+### 3.2. FLE Keys Are Not TLS Certificates
 
-| Vật liệu | Công việc |
+| Material | Purpose |
 | --- | --- |
 | FLE keyring / KMS data keys | Encrypt/decrypt `encrypted$...` fields |
-| JVM truststore / CA PEM | SDK xác minh Couchbase Server qua TLS |
-| Client certificate/private key | Chỉ khi dùng X.509 client authentication/mTLS |
-| DB username/password | Couchbase xác thực và kiểm tra RBAC |
+| JVM truststore / CA PEM | SDK verifies Couchbase Server over TLS |
+| Client certificate/private key | Only when using X.509 client authentication / mTLS |
+| DB username/password | Couchbase authentication and RBAC |
 
-Xoay TLS certificate không tự re-encrypt document. Xoay FLE key không sửa lỗi SAN/hostname hoặc mật khẩu DB.
+Rotating a TLS certificate does not re-encrypt documents. Rotating an FLE key does not fix a SAN/hostname mismatch or DB password error.
 
-## 4. Quản lý keyring và `CryptoManager`
+## 4. Managing Keyrings and `CryptoManager`
 
 ```mermaid
 flowchart TD
@@ -187,17 +187,17 @@ flowchart TD
     MAN["CryptoManager: Encrypter + Decrypter"]
     SDK["Spring Data / Java SDK"]
     DB["Couchbase: ciphertext + kid"]
-    SEC -->|"Tạo, cấp quyền, rotate"| STORE
-    STORE -->|"Key chỉ cho workload được phép"| MAN
+    SEC -->|"Create, authorize, rotate"| STORE
+    STORE -->|"Keys only for authorized workloads"| MAN
     MAN --> SDK
     SDK -->|"Encrypt before write"| DB
     DB -->|"Read ciphertext"| SDK
-    SDK -->|"Decrypt theo kid"| MAN
+    SDK -->|"Decrypt by kid"| MAN
 ```
 
-### 4.1. Key 64 byte phải được sinh bằng CSPRNG
+### 4.1. 64-Byte Keys Must Be Generated with a CSPRNG
 
-Ví dụ **trong provisioning job cô lập**:
+Example **inside an isolated provisioning job**:
 
 ```java
 import java.security.SecureRandom;
@@ -207,22 +207,22 @@ byte[] keyBytes = new byte[64];
 new SecureRandom().nextBytes(keyBytes);
 
 try {
-    // Hàm do tổ chức triển khai: không có sẵn trong Java SDK.
+    // Organization-implemented helper: not built into the Java SDK.
     storeKeyMaterialSecurely("orders-field-key-v1", keyBytes);
 } finally {
     Arrays.fill(keyBytes, (byte) 0);
 }
 ```
 
-Đây là đoạn mã mô tả key generation, **không phải chương trình provisioning hoàn chỉnh**; `storeKeyMaterialSecurely` phải được thực hiện bằng API vault/HSM/keystore được duyệt. Không ghi base64 của `keyBytes` vào YAML, Git, log hay ticket. Tài liệu Couchbase có ví dụ `JCEKS` và `KeyStoreKeyring.setSecretKey(...)` để học trong lab, nhưng production còn cần encryption-at-rest, access control, audit, restore và key lifecycle.
+This snippet illustrates key generation, **not a complete provisioning program**; `storeKeyMaterialSecurely` must use an approved vault/HSM/keystore API. Never paste base64 `keyBytes` into YAML, Git, logs, or tickets. Couchbase docs show `JCEKS` and `KeyStoreKeyring.setSecretKey(...)` for lab learning, whereas production also requires encryption at rest, access control, auditing, restore testing, and key lifecycle governance.
 
-### 4.2. Cấu hình encrypter và decrypter
+### 4.2. Configuring Encrypters and Decrypters
 
-Theo cơ chế chính thức, cần cung cấp keyring, provider và `CryptoManager`:
+Following the official mechanism, provide a keyring, provider, and `CryptoManager`:
 
 ```java
-// Đoạn minh họa bên trong thành phần FLE config của dự án.
-// Hai helper bên dưới PHẢI được triển khai bởi platform team.
+// Illustrative snippet inside the project's FLE config component.
+// Both helpers below MUST be implemented by the platform team.
 KeyStore store = loadApprovedKeyStore();
 Keyring keyring = new KeyStoreKeyring(
     store, keyName -> resolveEntryPasswordFromSecrets(keyName));
@@ -238,28 +238,28 @@ CryptoManager manager = DefaultCryptoManager.builder()
     .build();
 ```
 
-`loadApprovedKeyStore()` và `resolveEntryPasswordFromSecrets(...)` **không phải API có sẵn** của Java SDK. Chúng cần được implement theo secret manager/keystore của dự án và đúng kiểu dữ liệu/password contract theo release đã duyệt. Các class còn lại nằm ở thư viện FLE/SDK tương ứng. `defaultEncrypter` chọn key để **ghi mới**; `decrypter` phải đọc được `kid` của **cả dữ liệu hiện hành và cũ**. Không xóa key cũ khi document lịch sử vẫn cần giải mã.
+`loadApprovedKeyStore()` and `resolveEntryPasswordFromSecrets(...)` are **not built-in Java SDK APIs**. Implement them against your project's secret manager/keystore using the types and password contract of your approved release. The remaining classes come from the FLE/SDK libraries. `defaultEncrypter` picks the key for **new writes**; `decrypter` must resolve `kid` values for **both current and historical data**. Never delete an old key while historical documents still require decryption.
 
-### 4.3. Chính sách key management
+### 4.3. Key Management Policies
 
-- Không dùng chung encryption key giữa **test/staging/production**.
-- Giới hạn quyền KMS **encrypt/decrypt** theo service purpose, môi trường, tenant nếu yêu cầu.
-- Duy trì key IDs, version, owner, ngày tạo/thu hồi, backup/recovery và audit.
-- Không đưa **Vault root token** hoặc CA signing key vào pod ứng dụng để nhận FLE key.
-- Khi key unavailable, **fail closed**: không trả plaintext fallback, không ghi document không mã hóa chỉ để giữ service hoạt động.
-- Đánh giá key rotation và một job re-encryption trước khi lưu dữ liệu thật, vì mất key có thể khiến dữ liệu không thể khôi phục.
+- Never share encryption keys across **test/staging/production**.
+- Scope KMS **encrypt/decrypt** permissions by service purpose, environment, and tenant if required.
+- Maintain key IDs, versions, owners, creation/revocation dates, backup/recovery, and audit trails.
+- Never place a **Vault root token** or CA signing key inside an application pod to fetch FLE keys.
+- When keys are unavailable, **fail closed**: never return plaintext fallbacks or write unencrypted documents just to keep the service running.
+- Design key rotation and a re-encryption job before storing live data, since losing a key can render data unrecoverable.
 
-## 5. Spring Data Couchbase: cấu hình `CryptoManager` đúng đường mapping
+## 5. Spring Data Couchbase: Wiring `CryptoManager` into Mapping
 
-Theo tài liệu chính thức của Spring Data Couchbase, một cách tích hợp là **override `cryptoManager()` trong `AbstractCouchbaseConfiguration`**. CryptoManager được framework dùng cho mapping/repository và cho các Java SDK direct calls đi qua `CouchbaseClientFactory` do Spring Data quản lý.
+Per official Spring Data Couchbase docs, one integration pattern is **overriding `cryptoManager()` in `AbstractCouchbaseConfiguration`**. The framework uses `CryptoManager` for mapping/repositories as well as direct Java SDK calls going through the Spring Data-managed `CouchbaseClientFactory`.
 
-### 5.1. Tách việc lấy khóa khỏi cấu hình kết nối
+### 5.1. Separating Key Retrieval from Connection Configuration
 
-Một module quản lý secret/keyring được tổ chức phê duyệt có thể cấp `CryptoManager`:
+An org-approved secret/keyring module can supply the `CryptoManager`:
 
 ```java
-// Đoạn mô tả Bean trong cấu hình riêng; PlatformKeyringProvider là
-// abstraction tự định nghĩa và kiểm thử trong dự án, KHÔNG phải SDK API.
+// Illustrative Bean inside separate config; PlatformKeyringProvider is a
+// project-defined, tested abstraction, NOT a built-in SDK API.
 @Configuration
 class FleKeyConfiguration {
     @Bean
@@ -277,11 +277,11 @@ class FleKeyConfiguration {
 }
 ```
 
-**Đây là một skeleton thiết kế:** Dự án phải cung cấp `PlatformKeyringProvider` và imports/classpath cụ thể từ FLE library, xác minh key tồn tại và secret store truy cập được. Không lấy một chuỗi mật khẩu production hardcode như ví dụ minh họa trong tài liệu SDK. Nếu project không dùng Spring Boot auto-config, triển khai cùng chiến lược cung cấp CryptoManager trong lớp cấu hình thực.
+**This is a design skeleton:** the project must supply `PlatformKeyringProvider` and exact FLE library imports/classpath, verifying key existence and secret store reachability. Never hardcode a production password string like illustrative SDK doc samples. If a project does not use Spring Boot auto-config, wire the same `CryptoManager` strategy into the active configuration class.
 
-### 5.2. Tạo một `AbstractCouchbaseConfiguration` có CryptoManager
+### 5.2. Creating an `AbstractCouchbaseConfiguration` with `CryptoManager`
 
-Ví dụ với Spring Data Couchbase phiên bản hỗ trợ method `cryptoManager()`:
+Example with a Spring Data Couchbase version supporting `cryptoManager()`:
 
 ```java
 package com.example.orders.config;
@@ -338,35 +338,35 @@ public class OrdersCouchbaseConfiguration
 }
 ```
 
-**Phân biệt:** Đây là **một phương án cấu hình Spring Data đầy đủ**, không phải đoạn cần thêm chồng lên mọi cấu hình Spring Boot hiện tại. Nếu project đã có `AbstractCouchbaseConfiguration` hoặc `Cluster` beans tùy biến, hãy **tích hợp vào đúng một configuration path** thay vì tạo hai cluster factories/beans trùng nhau. Đọc rõ tài liệu phiên bản Boot/SDC và test rằng repository thật dùng CryptoManager này.
+**Distinction:** This is a **complete Spring Data configuration approach**, not a snippet to layer blindly atop an existing Spring Boot setup. If the project already has `AbstractCouchbaseConfiguration` or custom `Cluster` beans, **integrate into that single configuration path** instead of creating duplicate cluster factories/beans. Read your Boot/SDC version docs and verify repositories actually invoke this `CryptoManager`.
 
-`System.getenv(...)` ở đây là đường lấy cấu hình runtime đơn giản; production có thể dùng secret manager hoặc Spring property injection đã được bảo vệ. Đừng in ra các giá trị vừa lấy, nhất là `CB_APP_PASSWORD` và keystore passwords.
+`System.getenv(...)` here is a simple runtime lookup; production can use a secret manager or secured Spring property injection. Never print retrieved values, especially `CB_APP_PASSWORD` and keystore passwords.
 
-### 5.3. Khi nào cần cấu hình thêm Jackson?
+### 5.3. When Is Extra Jackson Configuration Needed?
 
-Trong Java SDK, `@Encrypted` được tích hợp qua **`EncryptionModule`** của Jackson serializer. Khi SDK sử dụng **custom `ObjectMapper`**, phải bảo đảm module được đăng ký đúng:
+In the Java SDK, `@Encrypted` integrates through the Jackson serializer's **`EncryptionModule`**. When the SDK uses a **custom `ObjectMapper`**, ensure the module is registered properly:
 
 ```java
-// Trong chương trình SDK custom serialization, không phải cấu hình
-// bắt buộc cho mọi Spring Data repository.
+// In an SDK program with custom serialization, not mandatory
+// configuration for every Spring Data repository.
 ObjectMapper mapper = new ObjectMapper();
 mapper.registerModule(new JsonValueModule());
 mapper.registerModule(new EncryptionModule(cryptoManager));
 
-// Khi quản lý ClusterEnvironment trực tiếp:
+// When managing ClusterEnvironment directly:
 ClusterEnvironment env = ClusterEnvironment.builder()
     .cryptoManager(cryptoManager)
     .jsonSerializer(JacksonJsonSerializer.create(mapper))
     .build();
 ```
 
-**Không nhầm hai lớp serialization:** Spring Data Couchbase có **MappingCouchbaseConverter** và tích hợp FLE riêng được tài liệu hóa; Java SDK `contentAs(MyPojo.class)` có đường Jackson serializer riêng. Cách dùng **custom ObjectMapper của Spring MVC HTTP JSON** không tự bảo đảm Couchbase SDK hoặc Spring Data mapping dùng cùng mapper/module. Cần kiểm thử cả repository, template và SDK trực tiếp trước khi coi FLE đã được áp dụng toàn bộ.
+**Do not confuse two serialization layers:** Spring Data Couchbase has `MappingCouchbaseConverter` and its own documented FLE integration; Java SDK `contentAs(MyPojo.class)` uses its Jackson serializer path. A **custom `ObjectMapper` used for Spring MVC HTTP JSON** does not automatically guarantee the Couchbase SDK or Spring Data mapping uses that same mapper/module. Test repositories, templates, and direct SDK paths before declaring FLE universally active.
 
-Nguồn: [Spring Data Couchbase — FLE Integration](https://docs.spring.io/spring-data/couchbase/reference/couchbase/fieldlevelencryption.html), [Java SDK — Custom ObjectMapper](https://docs.couchbase.com/java-sdk/current/howtos/encrypting-using-sdk.html).
+Source: [Spring Data Couchbase — FLE Integration](https://docs.spring.io/spring-data/couchbase/reference/couchbase/fieldlevelencryption.html), [Java SDK — Custom ObjectMapper](https://docs.couchbase.com/java-sdk/current/howtos/encrypting-using-sdk.html).
 
-## 6. Entity mapping và `@Encrypted` trong repository
+## 6. Entity Mapping and `@Encrypted` in Repositories
 
-### 6.1. Entity giữ field nghiệp vụ nhưng mã hóa khi persist
+### 6.1. Entity Keeping Business Fields Yet Encrypting on Persist
 
 ```java
 package com.example.orders.domain;
@@ -387,7 +387,7 @@ public class Order {
     private String status;
     private long total;
 
-    // Field này ở dạng String trong Java object, nhưng cần mã hóa ở DB.
+    // This field is a String in the Java object, yet encrypted in the DB.
     @Encrypted
     private String paymentReference;
 
@@ -410,7 +410,7 @@ public class Order {
 }
 ```
 
-**Cần phân biệt hai loại annotation:** `@Document`, `@Scope`, `@Collection` là mapping tới Couchbase; `@Encrypted` ở đây đến từ **Couchbase Java SDK encryption library**. Đừng lấy một annotation `@Encrypted` khác tên nhưng khác package.
+**Distinguish two annotation families:** `@Document`, `@Scope`, and `@Collection` map to Couchbase; `@Encrypted` here comes from the **Couchbase Java SDK encryption library**. Do not accidentally import a different `@Encrypted` annotation from another package.
 
 ### 6.2. Repository
 
@@ -428,10 +428,10 @@ public interface OrderRepository
 }
 ```
 
-Đọc/ghi qua repository **được cấu hình FLE đúng**:
+Reading/writing through a **properly FLE-configured** repository:
 
 ```java
-// Chỉ minh họa trong integration test ở bucket test riêng.
+// Illustrative only inside an integration test on a dedicated test bucket.
 Order order = new Order(
     "order::fle-test-001",
     "tenant-a", "PAID", 250000, "LAB-REF-5821"
@@ -441,26 +441,26 @@ repository.save(order);
 Order restored = repository.findById("order::fle-test-001")
     .orElseThrow();
 
-// Giá trị Java được giải mã nếu CryptoManager/keyring đúng.
+// Java value is decrypted if CryptoManager/keyring are valid.
 assert restored.getPaymentReference().equals("LAB-REF-5821");
 ```
 
-**Mấu chốt:** Spring Data Couchbase docs xác nhận `@Encrypted` được mã hóa khi **write** và giải mã khi **read**, với `CryptoManager` cấu hình hợp lệ. Nhưng một test chỉ so sánh giá trị Java bằng nhau **chưa đủ**: nếu FLE không được nối vào đúng đường mapping, cả lưu và đọc plaintext vẫn có thể trông như round-trip PASS. Phải kiểm tra **raw document thực tế không có `paymentReference` plaintext** và có `encrypted$paymentReference` như mục 3.
+**Crucial check:** Spring Data Couchbase docs confirm `@Encrypted` encrypts on **write** and decrypts on **read** when `CryptoManager` is configured properly. Yet a test asserting only Java value equality **is insufficient**: if FLE was never wired into the mapping path, saving and reading plaintext still looks like a passing round-trip. Always assert that **the real raw document lacks plaintext `paymentReference`** and contains `encrypted$paymentReference` as in Section 3.
 
-### 6.3. Khi chọn encrypter alias
+### 6.3. Choosing an Encrypter Alias
 
-Có thể dùng:
+You can specify:
 
 ```java
 @Encrypted(encrypter = "orders-pii")
 private String paymentReference;
 ```
 
-**`orders-pii` là alias của encrypter được đăng ký trong `CryptoManager`**, không phải tên thuật toán, `kid` hay key material. Đừng chỉ thêm annotation như trên khi CryptoManager **chưa đăng ký** alias tương ứng; nó sẽ không tự tạo một key `orders-pii`. Với ví dụ tối giản, `@Encrypted` không truyền alias sẽ dùng **default encrypter**, như khi cấu hình `defaultEncrypter(provider.encrypterForKey("orders-field-key-v1"))`.
+**`orders-pii` is an encrypter alias registered in `CryptoManager`**, not an algorithm name, `kid`, or key material. Do not add that annotation unless `CryptoManager` **registers** that exact alias; it will not auto-create an `orders-pii` key. For minimal setups, `@Encrypted` without an alias uses the **default encrypter**, such as `defaultEncrypter(provider.encrypterForKey("orders-field-key-v1"))`.
 
-### 6.4. Không dùng entity như HTTP response chứa mọi field
+### 6.4. Never Return Full Entities as HTTP Responses
 
-Một entity `Order` sau khi đọc có `paymentReference` **plaintext trong memory**. Không trả trực tiếp toàn bộ entity từ REST controller. Chuyển sang response DTO có **chỉ các trường người gọi được phép thấy**, ví dụ:
+Once read, an `Order` entity holds **plaintext `paymentReference` in memory**. Never return the raw entity directly from a REST controller. Map it to a response DTO containing **only fields the caller is authorized to see**, for example:
 
 ```java
 public record OrderSummary(
@@ -473,38 +473,38 @@ public static OrderSummary toSummary(Order order) {
 }
 ```
 
-Endpoint có quyền đặc biệt xem `paymentReference` phải xác thực principal/tenant và kiểm tra quyền **trước khi đưa plaintext vào response**, giới hạn log/tracing và audit. FLE không thay thế kiểm tra ownership của `findById`, không có tự động “decryption authorization” cho user cuối nếu backend được cấp key.
+Privileged endpoints authorized to view `paymentReference` must verify principal/tenant and field permissions **before placing plaintext into responses**, while restricting logs/traces and auditing access. FLE does not replace `findById` ownership checks, nor does it enforce automatic "decryption authorization" per end user once the backend holds the key.
 
-## 7. Java SDK: hai đường mã hóa khác nhau
+## 7. Java SDK: Two Distinct Encryption Paths
 
-### 7.1. POJO data binding với `@Encrypted`
+### 7.1. POJO Data Binding with `@Encrypted`
 
-Khi SDK dùng `ClusterEnvironment` với `cryptoManager` và JSON serializer tích hợp:
+When the SDK uses a `ClusterEnvironment` configured with `cryptoManager` and an integrated JSON serializer:
 
 ```java
-// Đoạn minh họa trong app SDK đã có Cluster/Collection được cấu hình.
+// Illustrative snippet inside an SDK app with configured Cluster/Collection.
 var orders = cluster.bucket("training")
     .scope("commerce")
     .collection("orders");
 
-// Order là class có @Encrypted như mục 6.
+// Order is the @Encrypted-annotated class from Section 6.
 Order source = new Order(
     "order::fle-sdk-001", "tenant-a", "PAID", 250000, "LAB-SDK-KEY");
 
 orders.insert("order::fle-sdk-001", source);
 
-// Raw JsonObject không tự giải mã.
+// Raw JsonObject does not auto-decrypt.
 var raw = orders.get("order::fle-sdk-001").contentAsObject();
 
-// POJO data binding có CryptoManager/EncryptionModule sẽ giải mã.
+// POJO data binding with CryptoManager/EncryptionModule decrypts.
 Order typed = orders.get("order::fle-sdk-001").contentAs(Order.class);
 ```
 
-Không log `typed` hoặc raw `ciphertext` ở production; ví dụ tồn tại để làm phép kiểm tra test. **Một `JsonObject` raw khác với POJO `@Encrypted`**: SDK không tự đoán JSON string nào là dữ liệu nhạy cảm nếu bạn chỉ gọi `collection.upsert(key, JsonObject)` mà chưa dùng `JsonObjectCrypto`.
+Never log `typed` or raw `ciphertext` in production; this example exists for test verification. **A raw `JsonObject` differs from an `@Encrypted` POJO**: the SDK does not guess which JSON strings are sensitive if you simply call `collection.upsert(key, JsonObject)` without `JsonObjectCrypto`.
 
-### 7.2. `JsonObjectCrypto` khi làm việc với JSON tree
+### 7.2. `JsonObjectCrypto` When Working with JSON Trees
 
-Nếu chọn đường xử lý `JsonObject`, SDK cung cấp `JsonObjectCrypto` view:
+If working directly with `JsonObject`, the SDK provides a `JsonObjectCrypto` view:
 
 ```java
 import com.couchbase.client.java.json.JsonObject;
@@ -517,7 +517,7 @@ JsonObject raw = JsonObject.create()
     .put("tenantId", "tenant-a")
     .put("status", "PAID");
 
-// Chỉ những field đưa qua crypto view mới được mã hóa.
+// Only fields written through the crypto view are encrypted.
 var crypto = raw.crypto(orders);
 crypto.put("paymentReference", "LAB-VIEW-001");
 
@@ -526,28 +526,28 @@ orders.insert("order::fle-view-001", raw);
 JsonObject stored = orders.get("order::fle-view-001")
     .contentAsObject();
 
-// Đọc qua crypto view thì mới decrypt trường được mã hóa.
+// Read through the crypto view to decrypt encrypted fields.
 String sensitiveValue = stored.crypto(orders)
     .getString("paymentReference");
 ```
 
-**Đây là lựa chọn thay thế**, không phải yêu cầu kết hợp cả `@Encrypted` và `crypto.put` cho cùng field trong một write. Dùng hai cơ chế lên cùng dữ liệu mà không hiểu serialization path có thể dẫn đến double encryption hoặc schema mismatch.
+**This is an alternative approach**, not a reason to mix `@Encrypted` and `crypto.put` on the same field in one write. Applying both mechanisms without understanding serialization paths risks double encryption or schema mismatches.
 
-**Phạm vi:** `crypto view` chỉ nhìn những field đã mã hóa; đọc field thường qua view không tương đương đọc `raw.getString(...)`. Để kiểm thử raw storage, đọc `stored.getObject("encrypted$paymentReference")` và xác nhận `ciphertext/kid/alg`.
+**Scope:** `crypto view` sees only encrypted fields; reading unencrypted fields through the view is not the same as `raw.getString(...)`. To inspect raw storage, read `stored.getObject("encrypted$paymentReference")` and assert `ciphertext/kid/alg`.
 
-### 7.3. Tránh SDK direct call bỏ qua Spring Data conversion
+### 7.3. Avoid Direct SDK Calls That Bypass Spring Data Conversion
 
-Một method Spring Data `repository.save(order)` và một lệnh Java SDK `collection.upsert(id, jsonObject)` không nhất thiết có cùng cơ chế mapping. Nếu ai đó tạo `JsonObject.create().put("paymentReference", plaintext)` rồi upsert trực tiếp, **dữ liệu có thể được lưu plaintext** ngay cả khi entity Java khai báo `@Encrypted`.
+Spring Data `repository.save(order)` and Java SDK `collection.upsert(id, jsonObject)` do not necessarily share the same mapping pipeline. If someone builds `JsonObject.create().put("paymentReference", plaintext)` and upserts it directly, **plaintext can be persisted** even though the Java entity declares `@Encrypted`.
 
-Trước khi dùng SDK, Template, reactive hoặc sub-document APIs, phải quyết định **một data-access contract có crypto** và kiểm thử từng write path. Không dựa vào tên field Java hay annotation ở một class không được dùng để serialize thao tác đó.
+Before mixing SDK, Template, reactive, or sub-document APIs, establish **one crypto-aware data-access contract** and test every write path. Never rely on annotations on a Java class that isn't actually used to serialize a given write.
 
-Nguồn: [Java SDK — Encrypting Your Data / JsonObjectCrypto](https://docs.couchbase.com/java-sdk/current/howtos/encrypting-using-sdk.html).
+Source: [Java SDK — Encrypting Your Data / JsonObjectCrypto](https://docs.couchbase.com/java-sdk/current/howtos/encrypting-using-sdk.html).
 
-## 8. Query, index và phân tích hiệu năng trên ciphertext
+## 8. Queries, Indexes, and Performance Analysis on Ciphertext
 
-### 8.1. SQL++ không tự giải mã giá trị
+### 8.1. SQL++ Does Not Auto-Decrypt Values
 
-Một câu query:
+A query like:
 
 ```sql
 SELECT META(o).id AS documentId, o.status, o.total
@@ -558,59 +558,59 @@ ORDER BY o.createdAt DESC
 LIMIT $limit;
 ```
 
-vẫn có thể chạy nếu các trường `tenantId`, `status`, `createdAt` được lưu plaintext có kiểm soát. Nhưng câu:
+still runs because `tenantId`, `status`, and `createdAt` are stored in controlled plaintext. However:
 
 ```sql
--- KHÔNG kỳ vọng truy vấn được plaintext của encrypted field.
+-- DO NOT expect to query the plaintext of an encrypted field.
 SELECT META(o).id AS id
 FROM `training`.`commerce`.`orders` AS o
 WHERE o.paymentReference = $plaintextReference;
 ```
 
-**không tìm được giá trị** nếu dữ liệu vật lý chỉ còn `encrypted$paymentReference`. Ngay cả truy vấn SELECT trực tiếp trường vật lý `encrypted$paymentReference` cũng chỉ nhìn thấy **metadata/ciphertext**, không làm Query Service tự giải mã.
+**will not find matches** when the physical field is `encrypted$paymentReference`. Even selecting the physical field `encrypted$paymentReference` directly returns **metadata/ciphertext**—the Query Service never decrypts fields on its own.
 
-### 8.2. Kiểu truy vấn nào bị ảnh hưởng?
+### 8.2. Which Query Patterns Are Affected?
 
-| Nhu cầu | Có làm trên plaintext đã được FLE mã hóa tại Server? | Thiết kế thay thế cần review |
+| Need | Works on FLE-Encrypted Plaintext at Server? | Alternative Design to Review |
 | --- | --- | --- |
-| KV GET bằng document ID đã biết | Có, do key lookup, rồi client decrypt | Kiểm tra tenant/ownership trước khi trả plaintext |
-| `WHERE status = ...` / `ORDER BY createdAt` | Có khi những field đó không mã hóa | Index phù hợp, giới hạn query và RBAC |
-| `WHERE paymentReference = ...` | **Không mặc nhiên** theo plaintext | Thiết kế lookup token/blind index riêng khi có lý do và threat review |
-| `LIKE`, full-text search trên field FLE | **Không** theo plaintext | Search trên field được phép khác, hoặc dịch vụ tìm kiếm có thiết kế bảo vệ riêng |
-| `ORDER BY paymentReference` | **Không** theo plaintext | Đổi API sort contract hoặc giữ một trường khác đã được duyệt |
-| `SUM/AVG(total)` khi `total` mã hóa | **Không** theo số plaintext tại Query Service | Aggregate phía client sau bounded query, hoặc materialized aggregate có kiểm soát |
-| Index thông thường trên `encrypted$...` | Có thể index cấu trúc ciphertext, **không** tạo plaintext searchable | Cần chứng minh mục đích và leakage của metadata |
+| KV GET by known document ID | Yes, lookup by key, then client decrypts | Verify tenant/ownership before returning plaintext |
+| `WHERE status = ...` / `ORDER BY createdAt` | Yes, when those fields stay unencrypted | Matching indexes, query limits, and RBAC |
+| `WHERE paymentReference = ...` | **Not natively** by plaintext | Design a dedicated lookup token/blind index if justified and threat-reviewed |
+| `LIKE`, full-text search on FLE field | **No** on plaintext | Search over other approved fields, or dedicated protected search design |
+| `ORDER BY paymentReference` | **No** on plaintext | Change API sort contract or sort on another approved field |
+| `SUM/AVG(total)` when `total` is encrypted | **No** plaintext arithmetic in Query Service | Client-side aggregation after bounded queries, or controlled materialized aggregates |
+| Standard index on `encrypted$...` | Can index ciphertext structure, **not** searchable plaintext | Must justify purpose and metadata leakage |
 
-**Không tự triển khai “deterministic AES” rồi gọi đó là FLE tìm kiếm được**. Kỹ thuật blind index/HMAC token để equality lookup cần key riêng, canonicalization, domain separation, rotation strategy và đánh giá rủi ro correlation/frequency leakage; nó **không phải tính năng mặc định của `@Encrypted`**. Đặc biệt với dữ liệu ít giá trị khả dĩ (giới tính, trạng thái, mã vùng), token ổn định có thể để lộ tần suất; cần security review.
+**Never invent "deterministic AES" and call it searchable FLE.** Blind-index/HMAC equality tokens require separate keys, canonicalization, domain separation, rotation plans, and frequency/correlation leakage analysis; they are **not built into `@Encrypted`**. Especially for low-cardinality fields (gender, status, region codes), deterministic tokens leak frequencies—require a security review.
 
-### 8.3. Thiết kế hai bước khi cần hiển thị dữ liệu nhạy cảm
+### 8.3. Two-Step Design When Sensitive Data Must Be Displayed
 
-1. API xác minh principal, tenant/ownership và quyền xem field nhạy cảm.
-2. Query **bounded** dựa trên index của các field không mã hóa, hoặc dùng document ID được phép.
-3. Chỉ đọc/giải mã **những document cần hiển thị**, không quét toàn collection rồi giải mã mọi thứ.
-4. Chuyển sang DTO chứa đúng fields được phép; không serialize raw entity ra HTTP log.
-5. Giới hạn page size, concurrency và gọi KMS; quan sát latency/timeout theo chính sách.
+1. API verifies principal, tenant/ownership, and permission to view the sensitive field.
+2. Run a **bounded** query using indexes on unencrypted fields, or look up authorized document IDs.
+3. Read/decrypt **only the documents needing display**, never scanning and decrypting the whole collection.
+4. Map into a DTO containing only authorized fields; never serialize raw entities into HTTP logs.
+5. Cap page sizes, concurrency, and KMS calls; monitor latency/timeouts per policy.
 
-Nếu query trả projection chỉ có `ciphertext`, Spring Data/SDK **không nhất thiết** deserialize thành entity đầy đủ được; cần kiểm tra field alias, type metadata (`_class`) và JSON layout. Đừng kỳ vọng `rowsAsObject()` của một raw SQL++ response tự giải mã một field chỉ vì entity Java có annotation.
+If a query returns projections containing only `ciphertext`, Spring Data/SDK **may not deserialize** a complete entity; check field aliases, `_class` metadata, and JSON layout. Do not expect raw SQL++ `rowsAsObject()` to decrypt fields just because a Java entity carries annotations.
 
-### 8.4. Index và consistency vẫn là yêu cầu độc lập
+### 8.4. Indexes and Consistency Remain Independent Requirements
 
-Một index minh họa cho query theo tenant/status:
+An illustrative index for tenant/status queries:
 
 ```sql
--- Chỉ chạy bằng credential migration/provisioning được phép.
+-- Run only with an authorized migration/provisioning credential.
 CREATE INDEX idx_orders_tenant_status_created
 ON `training`.`commerce`.`orders`
     (tenantId, status, createdAt DESC);
 ```
 
-Runtime app chỉ cần quyền **Query Select** phù hợp trên collection cho SQL++, không cần `Query Manage Index` để dùng FLE. Index cập nhật bất đồng bộ; `REQUEST_PLUS` có thể cần trong workflow đọc ngay sau ghi, nhưng không phải phương pháp giải mã field. TTL/CAS/transaction semantics cũng độc lập với thuật toán encrypt.
+The runtime app needs only **Query Select** on the collection for SQL++, not `Query Manage Index`, to use FLE. Indexes update asynchronously; `REQUEST_PLUS` may be needed for read-your-own-write workflows, though it has nothing to do with decrypting fields. TTL, CAS, and transaction semantics are likewise independent of encryption algorithms.
 
-## 9. Chuyển đổi field plaintext cũ sang FLE
+## 9. Migrating Legacy Plaintext Fields to FLE
 
-### 9.1. Vì sao không chỉ thêm `@Encrypted` rồi deploy?
+### 9.1. Why Can't You Just Add `@Encrypted` and Deploy?
 
-Giả sử trước đây Couchbase lưu:
+Suppose Couchbase previously stored:
 
 ```json
 {
@@ -619,136 +619,136 @@ Giả sử trước đây Couchbase lưu:
 }
 ```
 
-Sau khi ứng dụng thêm `@Encrypted` và CryptoManager, decrypter có thể kỳ vọng field vật lý `encrypted$paymentReference`. Những document cũ còn plaintext sẽ cần **kế hoạch migration rõ ràng**, nếu không repository có thể lỗi khi đọc hoặc dữ liệu bị xử lý không đồng nhất.
+Once the app adds `@Encrypted` and `CryptoManager`, the decrypter expects physical field `encrypted$paymentReference`. Old documents still holding plaintext need an **explicit migration plan**, or repository reads may fail or behave inconsistently.
 
-Spring Data/Java SDK hỗ trợ annotation:
+Spring Data / Java SDK support:
 
 ```java
 import com.couchbase.client.java.encryption.annotation.Encrypted;
 
-// CHỈ trong giai đoạn migration được kiểm soát.
+// ONLY during a controlled migration phase.
 @Encrypted(migration = Encrypted.Migration.FROM_UNENCRYPTED)
 private String paymentReference;
 ```
 
-Chế độ `FROM_UNENCRYPTED` cho phép deserialize **cả field plaintext cũ lẫn ciphertext mới** và sẽ mã hóa khi ghi bằng đường mapping FLE đúng. Đây là công cụ **chuyển đổi**, không phải lựa chọn thường trực: chấp nhận field **không có authenticated ciphertext** có thể giảm bảo đảm phát hiện tampering/downgrade cho dữ liệu.
+`FROM_UNENCRYPTED` allows deserializing **both legacy plaintext fields and new ciphertext** and encrypts on write via the FLE mapping path. This is a **transition tool**, not a permanent setting: accepting **unauthenticated plaintext** weakens tamper/downgrade protections.
 
-### 9.2. Quy trình migration có gate
+### 9.2. Gated Migration Workflow
 
 ```mermaid
 flowchart LR
-    A["Inventory plaintext và schema cũ"]
-    B["Provision key, CryptoManager, test trên staging"]
-    C["Triển khai reader tạm hỗ trợ FROM_UNENCRYPTED"]
-    D["Backfill từng document qua FLE write path"]
-    E["Audit raw JSON: còn plaintext không?"]
-    F["Tắt migration mode, chỉ chấp nhận ciphertext"]
+    A["Inventory legacy plaintext and schemas"]
+    B["Provision keys, CryptoManager, test in staging"]
+    C["Deploy temporary reader with FROM_UNENCRYPTED"]
+    D["Backfill each doc through FLE write path"]
+    E["Audit raw JSON: any plaintext left?"]
+    F["Disable migration mode; accept ciphertext only"]
     A --> B --> C --> D --> E --> F
 ```
 
-1. **Khảo sát:** Xác định field nào, document type/collection nào còn plaintext; loại bỏ các bản sao plaintext trong cache/export/index/backups theo policy.
-2. **Chuẩn bị schema & key:** Provision `CryptoManager`/keyring cho **tất cả readers/writers** có thể truy cập field, kiểm thử việc decrypt ciphertext, thiết kế rollback không mất khóa.
-3. **Thử nghiệm trong staging:** Ghi cả document cũ/plaintext và mới/ciphertext, xác minh `@Encrypted(migration = ...)` chỉ dùng trong thời hạn đã quy định.
-4. **Backfill có kiểm soát:** Đọc document cũ, xác minh tenant/ownership, ghi lại bằng **FLE-enabled mapping**; dùng CAS/`@Version` hoặc transaction phù hợp để không ghi đè thay đổi đồng thời.
-5. **Theo dõi tiến độ:** Đếm số document còn field plaintext, số encrypted fields, errors và Key IDs, không ghi chính giá trị plaintext lên dashboard/log.
-6. **Chuyển trạng thái:** Khi tất cả writers dùng FLE và còn **0** plaintext document trong phạm vi cần bảo vệ, bỏ migration mode, thêm negative test plaintext không được đọc như ciphertext.
-7. **Backup/DR:** Review các bản backup/lưu trữ trước migration, retention/legal hold và quy trình restore có thể đưa plaintext quay lại.
+1. **Survey:** Identify which fields, document types, and collections still hold plaintext; purge plaintext copies from caches, exports, indexes, and backups per policy.
+2. **Prepare schema & keys:** Provision `CryptoManager`/keyrings to **all readers/writers** touching the field, test ciphertext decryption, and design key-preserving rollbacks.
+3. **Test in staging:** Write both legacy/plaintext and new/ciphertext docs; time-box `@Encrypted(migration = ...)`.
+4. **Controlled backfill:** Read old docs, verify tenant/ownership, and re-write via **FLE-enabled mapping** using CAS/`@Version` or transactions to avoid overwriting concurrent updates.
+5. **Track progress:** Count remaining plaintext docs, encrypted fields, errors, and Key IDs—never log plaintext values to dashboards/logs.
+6. **Cut over:** Once all writers use FLE and **0** plaintext documents remain in protected scope, remove migration mode and add negative tests confirming plaintext is rejected as ciphertext.
+7. **Backups/DR:** Review pre-migration backups, retention/legal holds, and restore workflows that could reintroduce plaintext.
 
-**Không backfill bằng SQL++ UPDATE sao chép trực tiếp** giá trị từ `paymentReference` sang field `encrypted$paymentReference`. Đó chỉ là copy một chuỗi, không mã hóa hay thêm authenticated ciphertext hợp lệ. SQL++ Server không sở hữu keyring FLE. Backfill phải chạy qua một **client writer đã bật FLE** hoặc một pipeline mã hóa được kiểm toán.
+**Never backfill with a SQL++ `UPDATE` that copies** `paymentReference` directly into `encrypted$paymentReference`. That merely copies a string without encrypting or producing valid authenticated ciphertext. The SQL++ Server holds no FLE keyring. Backfills must run through an **FLE-enabled client writer** or an audited encryption pipeline.
 
-### 9.3. Legacy SDK 2 là một bài toán riêng
+### 9.3. Legacy SDK 2 Is a Separate Problem
 
-Tài liệu Couchbase nêu SDK 2 có prefix cũ `__crypt_`, SDK 3 dùng `encrypted$`; SDK 2 **không đọc** dữ liệu SDK 3 đã mã hóa. Thuật toán FLE SDK 2 cũ không còn được dùng để mã hóa dữ liệu mới và có thể cần **legacy decrypters** được cấu hình riêng để đọc trong giai đoạn nâng cấp.
+Couchbase docs note SDK 2 used the legacy `__crypt_` prefix while SDK 3 uses `encrypted$`; SDK 2 **cannot read** SDK 3-encrypted data. Legacy SDK 2 FLE algorithms are no longer used to encrypt new data and may require separately configured **legacy decrypters** to read during upgrades.
 
-Vì vậy:
+Therefore:
 
-- Không rolling upgrade mù quáng hai thế hệ writers cùng đọc/ghi một collection nếu chưa chứng minh compatibility.
-- Có thể chọn **maintenance window** hoặc **blue-green migration** với data compatibility gates.
-- Chỉ bật legacy decrypt cho tập dữ liệu cần chuyển đổi; không ghi ciphertext mới bằng thuật toán cũ.
-- Có kế hoạch đổi tên field/prefix và nested fields (SDK 3 hỗ trợ field nested hơn SDK 2), nếu hệ thống còn lưu định dạng cũ.
+- Never blindly rolling-upgrade two writer generations sharing a collection without proving compatibility.
+- Consider a **maintenance window** or **blue-green migration** with data-compatibility gates.
+- Enable legacy decryption solely for datasets requiring conversion; never write new ciphertext using legacy algorithms.
+- Plan for field/prefix renames and nested fields (SDK 3 supports nested fields better than SDK 2) if legacy formats remain.
 
-Nguồn: [Java SDK — Encryption Migration](https://docs.couchbase.com/java-sdk/current/howtos/encrypting-using-sdk.html), [Spring Data — FLE Migration](https://docs.spring.io/spring-data/couchbase/reference/couchbase/fieldlevelencryption.html).
+Source: [Java SDK — Encryption Migration](https://docs.couchbase.com/java-sdk/current/howtos/encrypting-using-sdk.html), [Spring Data — FLE Migration](https://docs.spring.io/spring-data/couchbase/reference/couchbase/fieldlevelencryption.html).
 
-## 10. Xoay encryption key và khôi phục dữ liệu
+## 10. Rotating Encryption Keys and Data Recovery
 
-**Key rotation** không chỉ là đổi một password môi trường. Một document đã mã hóa chứa `kid`; muốn đọc nó, decrypter phải tìm được key tương ứng. Nếu chỉ cấu hình encrypter mới cho lần ghi tiếp theo, **document cũ vẫn được mã hóa bằng key cũ** cho đến khi được ghi lại qua encryption-aware path.
+**Key rotation** is more than swapping an environment password. Each encrypted document stores `kid`; to read it, the decrypter must locate the matching key. Merely configuring a new encrypter for future writes leaves **existing documents encrypted under the old key** until rewritten via an encryption-aware path.
 
-### 10.1. Kịch bản key v1 → v2
+### 10.1. Key v1 → v2 Scenario
 
-| Giai đoạn | Encrypter dùng để ghi mới | Keys cần thiết để đọc | Việc làm |
+| Phase | Encrypter for New Writes | Keys Required for Reads | Actions |
 | --- | --- | --- | --- |
-| A — Trước rotation | `orders-field-key-v1` | `v1` | Inventory documents/consumers |
-| B — Canary v2 | `v2` cho canary | `v1 + v2` | Thử read old/new trên staging |
-| C — Rollout | `v2` | `v1 + v2` | Cập nhật mọi API/batch clients, monitoring |
-| D — Re-encrypt lịch sử | `v2` | `v1 + v2` | Backfill từng document có CAS, idempotent |
-| E — Xác minh | `v2` | `v1 + v2` trong thời hạn fallback | Raw scan xác minh không còn `kid=v1` trong phạm vi áp dụng |
-| F — Retire v1 | `v2` | `v2`, nếu đã hết phụ thuộc hợp lệ | Revoke theo policy; lưu audit/DR plan |
+| A — Pre-rotation | `orders-field-key-v1` | `v1` | Inventory documents and consumers |
+| B — Canary v2 | `v2` on canary | `v1 + v2` | Test reading old/new in staging |
+| C — Rollout | `v2` | `v1 + v2` | Update all API/batch clients, monitor |
+| D — Re-encrypt history | `v2` | `v1 + v2` | Idempotent backfill per document with CAS |
+| E — Verify | `v2` | `v1 + v2` within fallback window | Raw scan confirms zero `kid=v1` in scope |
+| F — Retire v1 | `v2` | `v2`, once no valid dependencies remain | Revoke per policy; keep audit/DR plan |
 
 ```mermaid
 flowchart TD
-    OLD["Dữ liệu cũ encrypted với kid=v1"]
-    BOTH["Decrypter đọc v1 và v2"]
-    NEW["Writer mới dùng kid=v2"]
-    JOB["Backfill read v1 → write v2 với CAS"]
-    VERIFY["Kiểm tra raw JSON + backups + consumers"]
-    REVOKE["Retire v1 sau phê duyệt"]
+    OLD["Legacy data encrypted with kid=v1"]
+    BOTH["Decrypter reads both v1 and v2"]
+    NEW["New writers use kid=v2"]
+    JOB["Backfill reads v1 → writes v2 with CAS"]
+    VERIFY["Verify raw JSON + backups + consumers"]
+    REVOKE["Retire v1 after approval"]
     OLD --> BOTH --> NEW --> JOB --> VERIFY --> REVOKE
 ```
 
-**Lưu ý:** Re-save một field bằng **FLE-enabled mapping** có thể mã hóa lại với default encrypter đang hoạt động, nhưng cần kiểm chứng trong test và kiểm soát CAS/expiry; không giả định đổi `defaultEncrypter` đã re-encrypt dữ liệu nằm trên ổ đĩa. Nếu job gặp lỗi decrypt key v1, **không được** ghi `null`, blank hoặc plaintext đè lên field cũ.
+**Note:** Re-saving a field via **FLE-enabled mapping** can re-encrypt with the active default encrypter, yet verify in tests and preserve CAS/expiry; never assume changing `defaultEncrypter` re-encrypts data on disk automatically. If a job fails to decrypt a `v1` key, **never** overwrite the field with `null`, blank, or plaintext.
 
-### 10.2. Re-encryption và CAS
+### 10.2. Re-Encryption and CAS
 
-Trong migration job:
+In a migration job:
 
-1. Đọc raw metadata để xác định `kid`, hoặc đọc typed entity bằng CryptoManager có đủ old keys.
-2. Kiểm tra tenant, resource ID, schema version và chính sách retention.
-3. Giải mã trong process được bảo vệ; tái mã hóa bằng encrypter mới.
-4. Thay document bằng CAS/optimistic locking để tránh ghi đè update đang diễn ra.
-5. Khi CAS mismatch, **đọc và kiểm tra lại** chứ không retry replace mù; để field nhạy cảm không bị plaintext.
-6. Ghi tiến độ bằng document reference và `oldKid/newKid` được cho phép, **không log value plaintext/ciphertext**.
+1. Read raw metadata to inspect `kid`, or read typed entities using a `CryptoManager` holding all old keys.
+2. Verify tenant, resource ID, schema version, and retention policy.
+3. Decrypt inside the protected process and re-encrypt with the new encrypter.
+4. Replace the document using CAS/optimistic locking to avoid clobbering concurrent updates.
+5. On CAS mismatch, **re-read and re-check** rather than blindly retrying replaces, ensuring sensitive fields never revert to plaintext.
+6. Log progress using approved document references and `oldKid/newKid`, **never logging plaintext or ciphertext values**.
 
-Nếu nhiều services/SDK versions vẫn ghi bằng key v1, backfill sẽ liên tục thấy dữ liệu cũ quay lại. **Rollout tất cả writers sang v2 trước khi coi việc retire v1 đã an toàn.**
+If any service or older SDK version still writes with `v1`, backfill will continually encounter old keys again. **Roll out all writers to `v2` before considering `v1` retirement safe.**
 
-### 10.3. Key unavailable, bị xóa hoặc bị lộ
+### 10.3. Key Unavailable, Deleted, or Compromised
 
-- **Mất key:** Decryption thất bại; cần backup/recovery đã được kiểm tra. **Không trả plaintext mặc định** hoặc silent-ignore errors.
-- **Key tạm thời unavailable (KMS outage):** Thiết kế startup/readiness, retry có giới hạn, circuit breaker và degraded mode. Không cho API dùng một khóa hardcode fallback.
-- **Key bị lộ:** Kích hoạt incident response, thu hồi quyền/key theo chính sách, phát hành v2, review khả năng dữ liệu cũ đã bị giải mã; có thể cần re-encrypt khẩn cấp và thay đổi exposure window.
-- **Lộ DB password:** Rotate credential Couchbase; FLE key độc lập vẫn cần review nhưng không mặc nhiên phải thay nếu chưa bị truy cập. Nếu attacker có thể đọc cả DB lẫn KMS key, nguy cơ cao hơn.
-- **Backup/restore:** Backup chứa ciphertext có thể an toàn hơn plaintext theo threat model, nhưng **không thể phục hồi dữ liệu đã mã hóa nếu mất key đúng `kid`**; kiểm tra key lifecycle và backups tách biệt.
+- **Lost key:** Decryption fails; requires tested backup/recovery. **Never return default plaintext** or silently ignore errors.
+- **Temporary key unavailability (KMS outage):** Design startup/readiness checks, bounded retries, circuit breakers, and degraded modes. Never fall back to a hardcoded key in the API.
+- **Compromised key:** Trigger incident response, revoke permissions/keys per policy, issue `v2`, assess historical decryption exposure; execute emergency re-encryption and review exposure windows.
+- **Compromised DB password:** Rotate Couchbase credentials; review independent FLE keys, though they do not automatically need rotation if unaccessed. Risk escalates if an attacker reached both DB and KMS keys.
+- **Backup/restore:** Backups containing ciphertext are safer than plaintext under many threat models, yet **encrypted backups are unrecoverable if the matching `kid` key is lost**; align key lifecycles with backup retention.
 
-### 10.4. Multitenant và key isolation
+### 10.4. Multi-Tenancy and Key Isolation
 
-FLE áp dụng trên **field**, không tự xác minh owner. Trong shared collection, một CryptoManager có thể giải mã field của **nhiều tenant** nếu nó có mọi key tương ứng. Nếu yêu cầu isolation mạnh:
+FLE operates at the **field** level and does not verify document owners. In a shared collection, one `CryptoManager` can decrypt fields across **multiple tenants** if it holds all their keys. When strict isolation is needed:
 
-- Xác minh tenant từ principal **trước khi đọc/giải mã và trả kết quả**; không dựa vào raw client header.
-- Xem xét key riêng theo tenant/security domain và giới hạn KMS decrypt role, đồng thời tính đến số tenant, key caching và chi phí.
-- Key alias/`kid` phải được ràng buộc với keyring được phép; không cho người gọi chọn arbitrary `kid`/encrypter alias để vượt policy.
-- Nếu tenant offboarding, review key destruction/crypto-shredding **rất thận trọng**: khóa có thể còn được dùng cho dữ liệu phải giữ theo legal hold/backup; xóa key có thể làm dữ liệu không phục hồi được.
+- Verify tenant from the principal **before reading/decrypting and returning results**; never rely on raw client headers.
+- Consider per-tenant/security-domain keys and scoped KMS decrypt roles, weighing tenant count, key caching, and cost.
+- Bind key aliases/`kid` to an approved keyring; never let callers pick arbitrary `kid`/encrypter aliases to bypass policy.
+- During tenant offboarding, evaluate key destruction/crypto-shredding **with extreme caution**: a key might still cover records under legal hold or backups, and deleting it makes data unrecoverable.
 
-**Không coi “per-tenant key” là thay thế cho RBAC và tenant predicates**. Service có keyring toàn cục vẫn có thể giải mã cross-tenant nếu access control bị lỗi. Thiết kế này cần threat modeling rõ ràng và đo lường chi phí key management.
+**Never treat "per-tenant keys" as a replacement for RBAC and tenant predicates.** A service holding a global keyring can still decrypt cross-tenant if access control fails. Back the choice with explicit threat modeling and key-management cost measurements.
 
-## 11. TTL, CAS, sub-document và transactions khi dùng FLE
+## 11. TTL, CAS, Sub-Document, and Transactions with FLE
 
-### 11.1. TTL / expiry
+### 11.1. TTL / Expiry
 
-TTL/expiry áp lên **document** chứ không tự dựa trên việc field có `@Encrypted` hay không. Document hết hạn vẫn phải được xử lý bằng retention policy, còn document chưa hết hạn vẫn có thể bị đọc nếu backend có quyền và key giải mã.
+TTL/expiry applies to the **document**, independent of `@Encrypted` fields. Expired documents must still align with retention policies, while unexpired documents remain readable to any backend holding permissions and decryption keys.
 
-Khi migration re-save document, cần **giữ TTL/expiry hiện hành** theo SDK/Spring Data semantics được sử dụng: một thao tác replace/upsert có thể thay đổi expiry nếu không cấu hình preserve expiry đúng. Thử trên fixture có TTL ngắn trước khi chạy backfill; không dùng `@Encrypted` làm bằng chứng policy retention.
+When migrations re-save documents, **preserve existing TTL/expiry** per your SDK/Spring Data semantics: a replace/upsert can reset expiry unless preserve-expiry is configured. Test against short-TTL fixtures before running backfills; never treat `@Encrypted` as proof of retention enforcement.
 
-### 11.2. CAS / optimistic locking
+### 11.2. CAS / Optimistic Locking
 
-Crypto layer không tự tránh lost update. Trong Spring Data, `@Version` có thể tận dụng CAS để hỗ trợ optimistic locking theo model được cấu hình; trong Java SDK, `replace` có `ReplaceOptions.cas(...)`. Nếu vừa decrypt field cũ rồi encrypt lại nhưng document đã đổi giữa chừng, **CAS conflict phải được xử lý**, không bỏ kiểm tra.
+The crypto layer does not prevent lost updates. In Spring Data, `@Version` can leverage CAS for optimistic locking per your model; in the Java SDK, `replace` takes `ReplaceOptions.cas(...)`. If a process decrypts an old field and re-encrypts while the document changed concurrently, **handle the CAS conflict**—never skip version checks.
 
-Ciphertext có thể thay đổi khi field được mã hóa lại dù plaintext nghiệp vụ tương đương; audit/CDC/diffing nên so sánh **semantic state được phép**, không mặc định so raw ciphertext để kết luận người dùng đã đổi nội dung.
+Ciphertext changes upon re-encryption even when business plaintext is identical; auditing/CDC/diffing should compare **approved semantic state** rather than assuming raw ciphertext changes mean users altered field values.
 
-### 11.3. Sub-document mutation và SQL++ DML có thể bypass FLE
+### 11.3. Sub-Document Mutations and SQL++ DML Can Bypass FLE
 
-**Nguy cơ đặc biệt:** Đoạn Java SDK:
+**Specific hazard:** Java SDK code like:
 
 ```java
-// KHÔNG LÀM đối với field được thiết kế có FLE:
+// DO NOT DO THIS on a field designed for FLE:
 collection.mutateIn(
     id,
     java.util.List.of(
@@ -758,46 +758,46 @@ collection.mutateIn(
 );
 ```
 
-Nếu chỉ gửi plaintext vào `mutateIn` hoặc SQL++ `UPDATE ... SET paymentReference = $value`, không có cơ chế nào tự đảm bảo **FLE field serializer** chạy trên đúng đường đó. Kết quả có thể tạo field plaintext cạnh `encrypted$paymentReference`, gây rò dữ liệu và schema drift.
+Sending plaintext into `mutateIn` or SQL++ `UPDATE ... SET paymentReference = $value` does not trigger the **FLE field serializer**. It can write a plaintext field alongside `encrypted$paymentReference`, causing data leaks and schema drift.
 
-**Cách làm:** Dùng write path đã được chứng minh có FLE, hoặc mã hóa payload/field trước khi thực hiện subdoc operation theo API chuyên dụng được review; luôn kiểm tra raw JSON và concurrency. Không gửi ciphertext object giả tự tạo rồi bỏ qua HMAC/crypto manager.
+**Right approach:** Use a verified FLE write path, or encrypt payloads/fields beforehand using a reviewed specialized API before sub-doc operations; always inspect raw JSON and concurrency. Never craft fake ciphertext objects bypassing HMAC/CryptoManager.
 
-### 11.4. Transactions: atomicity khác confidentiality
+### 11.4. Transactions: Atomicity Is Not Confidentiality
 
-Transaction nhiều document có thể bao gồm orders và payments. Nó bảo vệ commit/rollback theo cơ chế SDK/Server, **không tự kiểm tra tất cả fields đều được mã hóa**. Trước mỗi write trong transaction:
+Multi-document transactions may span orders and payments. They guarantee commit/rollback per SDK/Server semantics, **yet never verify that all fields are encrypted**. Before each write in a transaction:
 
-- Xác minh tenant và ownership của **tất cả documents**.
-- Bảo đảm serialization được cấu hình FLE cho mọi writer (KV/Query mode).
-- Không thêm đường `query UPDATE` raw plaintext chỉ vì transaction đã bảo đảm atomicity.
-- Kiểm tra Keyring/KMS availability và transaction retry; lỗi decrypt nên abort, không ghi document partial.
-- Review quyền với **transaction metadata/ATR collection** và Query roles, khác với Data role KV.
+- Verify tenant and ownership for **all documents**.
+- Ensure serialization enables FLE across every writer (KV/Query mode).
+- Never introduce raw plaintext `query UPDATE` statements just because transactions ensure atomicity.
+- Check Keyring/KMS availability and transaction retries; decryption errors must abort rather than writing partial documents.
+- Review permissions on the **transaction metadata/ATR collection** and Query roles, which differ from KV Data roles.
 
-Trong retried transaction callback, không gọi dịch vụ side-effect bên ngoài không idempotent chỉ để lấy key; nếu KMS request/cache không an toàn cho retry, cần thiết kế key access và failure semantics rõ ràng.
+Inside retried transaction callbacks, avoid non-idempotent external side effects when fetching keys; if KMS calls/caches are not retry-safe, design key access and failure semantics explicitly.
 
-### 11.5. Reactive API và thread/context
+### 11.5. Reactive APIs and Thread/Context Handling
 
-Reactive `Mono`/`Flux` không tự thay đổi chính sách FLE. Hãy xác minh crypto manager chạy trong đúng serialization path của `ReactiveCouchbaseRepository`, `ReactiveCouchbaseTemplate` và Java SDK reactive calls; tránh block reactor event loop vì một KMS sync call quá chậm. Đo throughput/backpressure, retry, timeouts và bảo vệ secret trong logs.
+Reactive `Mono`/`Flux` do not change FLE policies. Verify `CryptoManager` runs inside the serialization path of `ReactiveCouchbaseRepository`, `ReactiveCouchbaseTemplate`, and reactive SDK calls; avoid blocking Reactor event loops with slow synchronous KMS I/O. Measure throughput/backpressure, retries, timeouts, and scrub secrets from logs.
 
-Nếu mỗi request có tenant context, giữ nó tường minh hoặc qua **Reactor Context/Spring Security context** phù hợp; không dựa vào mutable static key alias hay `ThreadLocal` tùy tiện. Một async publisher có thể tiếp tục trên scheduler khác và không được đổi key/tenant theo request khác.
+When requests carry a tenant context, pass it explicitly or via **Reactor Context / Spring Security context**—never rely on mutable static key aliases or arbitrary `ThreadLocal`s. Async publishers switch schedulers and must never leak keys or tenants across requests.
 
-## 12. Custom converters và ranh giới serialization
+## 12. Custom Converters and Serialization Boundaries
 
-Spring Data Couchbase có **custom conversions** (ReadingConverter/WritingConverter) cho các kiểu miền riêng. Đây là cơ chế **khác** FLE built-in với `@Encrypted`. Không nên tự viết một converter `String -> String` global để mã hóa mọi string rồi hy vọng mọi field nhạy cảm đều an toàn:
+Spring Data Couchbase offers **custom conversions** (`ReadingConverter`/`WritingConverter`) for domain types. This is **distinct** from built-in `@Encrypted` FLE. Avoid writing a global `String -> String` converter to encrypt all strings and assuming sensitive fields are safe:
 
-- Converter source/target là native types có thể **mơ hồ** về chiều đọc/ghi; Spring Data Commons yêu cầu phân biệt rõ bằng `@ReadingConverter`/`@WritingConverter` khi cần.
-- Converters phải được **đăng ký**; không tự hoạt động chỉ vì có `@Component`.
-- Converter tổng quát có thể mã hóa nhầm `tenantId`/`status` hoặc khiến query/metadata lệch, thậm chí double encryption.
-- Nếu chọn custom converter cho kiểu mạnh như `SensitiveReference`, cần hợp đồng key/version, failure handling và test **đầy đủ mọi đường ghi**, thay vì coi converter riêng là thay thế `CryptoManager` của Couchbase.
+- Native-to-native converters can be **ambiguous** between read and write directions; Spring Data Commons requires `@ReadingConverter`/`@WritingConverter` distinctions where needed.
+- Converters must be **explicitly registered**; `@Component` alone does not activate them.
+- Broad converters can accidentally encrypt `tenantId`/`status`, breaking queries/metadata or causing double encryption.
+- If building a custom converter for a strong type like `SensitiveReference`, define key/version contracts, failure handling, and test **every write path**—rather than treating ad-hoc converters as a replacement for Couchbase `CryptoManager`.
 
-**Ưu tiên:** Dùng cơ chế FLE chính thức cho field đã được hỗ trợ trong phiên bản Spring Data/SDK của dự án. Chỉ xây custom crypto/transcoder khi có yêu cầu khác và được security review, không sáng chế thuật toán riêng.
+**Preference:** Use official FLE for supported fields in your Spring Data/SDK version. Build custom crypto/transcoders only for distinct requirements with security review, and never invent custom cryptography.
 
-Nguồn: [Spring Data — Custom Conversions](https://docs.spring.io/spring-data/couchbase/reference/data-commons/custom-conversions.html), [Spring Data — Field Level Encryption](https://docs.spring.io/spring-data/couchbase/reference/couchbase/fieldlevelencryption.html).
+Source: [Spring Data — Custom Conversions](https://docs.spring.io/spring-data/couchbase/reference/data-commons/custom-conversions.html), [Spring Data — Field Level Encryption](https://docs.spring.io/spring-data/couchbase/reference/couchbase/fieldlevelencryption.html).
 
-## 13. Test tích hợp: chứng minh đã mã hóa thật
+## 13. Integration Tests: Proving Real Encryption
 
-### 13.1. Vì sao round-trip đơn thuần chưa đủ?
+### 13.1. Why Round-Trip Equality Alone Is Not Enough
 
-Test:
+A test like:
 
 ```java
 repository.save(order);
@@ -805,33 +805,33 @@ assertEquals(value, repository.findById(id)
     .orElseThrow().getPaymentReference());
 ```
 
-có thể PASS cả khi **field bị lưu plaintext** vì cả writer và reader đều bỏ qua FLE. Một integration test đúng phải quan sát **hai mặt**:
+can PASS even when **the field was stored as plaintext** if both writer and reader skipped FLE. A valid integration test checks **both sides**:
 
-1. **Raw document:** `paymentReference` plaintext **không tồn tại** và `encrypted$paymentReference` có `alg`, `kid`, `ciphertext`.
-2. **Typed entity:** `repository.findById` giải mã về đúng giá trị ban đầu khi keyring hợp lệ.
+1. **Raw document:** plaintext `paymentReference` **is absent**, and `encrypted$paymentReference` holds `alg`, `kid`, and `ciphertext`.
+2. **Typed entity:** `repository.findById` decrypts back to the original value when the keyring is valid.
 
-Ngoài ra phải có negative tests cho key bị thiếu, ciphertext bị sai, data migration và đường JSON raw không được phép ghi plaintext.
+Also add negative tests for missing keys, tampered ciphertext, data migration, and preventing raw JSON writes of plaintext.
 
-### 13.2. Test setup và secret boundary
+### 13.2. Test Setup and Secret Boundaries
 
-Tạo một cluster/bucket **dành riêng cho test**, ví dụ `it_fle`, scope `commerce`, collection `orders`. Cấp quyền runtime Data Reader/Writer phù hợp, CryptoManager keyring **chỉ cho test** với key `orders-field-key-it-v1`; điều chỉnh `defaultEncrypter` của test config sang key đó, không lấy production key.
+Provision a **dedicated test cluster/bucket**, e.g. `it_fle`, scope `commerce`, collection `orders`. Grant runtime Data Reader/Writer permissions, a **test-only** `CryptoManager` keyring with key `orders-field-key-it-v1`, and point test config's `defaultEncrypter` to that key—never production keys.
 
-Ví dụ biến môi trường do CI test secret store cấp:
+Example environment variables from a CI test secret store:
 
 ```text
-CB_CONNECTION_STRING=<endpoint của cluster test>
+CB_CONNECTION_STRING=<test cluster endpoint>
 CB_APP_USERNAME=<FLE test runtime user>
 CB_APP_PASSWORD=<test secret>
 CB_BUCKET_NAME=it_fle
-FLE_KEYSTORE_PATH=<đường mount của keyring test>
-FLE_KEYSTORE_PASSWORD=<test secret riêng>
+FLE_KEYSTORE_PATH=<test keyring mount path>
+FLE_KEYSTORE_PASSWORD=<separate test secret>
 ```
 
-**Không commit một file `.env` chứa giá trị thật** hoặc dùng production secret khi test. Test có phép ghi/xóa, vì vậy **không chạy trên production/shared training bucket**; ngoài profile kiểm tra tên bucket còn phải cô lập network/credentials.
+**Never commit a `.env` file containing real values** or use production secrets in tests. Tests write/delete data, so **never run against production or shared training buckets**; beyond profile bucket-name guards, isolate networks and credentials.
 
-### 13.3. JUnit kiểm tra raw ciphertext + typed decrypt
+### 13.3. JUnit Checking Raw Ciphertext + Typed Decrypt
 
-Ví dụ dùng entity `Order`, repository và CryptoManager đã cấu hình ở mục 5–6:
+Example using the `Order` entity, repository, and `CryptoManager` configured in Sections 5–6:
 
 ```java
 package com.example.orders;
@@ -870,7 +870,7 @@ class FieldEncryptionIT {
             repository.save(
                 new Order(id, "tenant-a", "PAID", 250000, secret));
 
-            // Raw JSON kiểm tra schema vật lý trên Server.
+            // Raw JSON verifies physical schema on Server.
             JsonObject raw = collection.get(id).contentAsObject();
             assertFalse(raw.containsKey("paymentReference"),
                 "Plaintext field must not be stored");
@@ -884,273 +884,273 @@ class FieldEncryptionIT {
             assertEquals("AEAD_AES_256_CBC_HMAC_SHA512",
                 encrypted.getString("alg"));
 
-            // Phải qua Spring Data FLE mapping mới có plaintext Java.
+            // Must pass through Spring Data FLE mapping to yield Java plaintext.
             Order read = repository.findById(id).orElseThrow();
             assertEquals(secret, read.getPaymentReference());
             assertEquals("tenant-a", read.getTenantId());
         } finally {
-            // Chỉ cleanup trong bucket test biệt lập đã guard ở trên.
+            // Cleanup only inside the guarded isolated test bucket above.
             repository.deleteById(id);
         }
     }
 }
 ```
 
-**Giới hạn:** Mẫu kiểm tra **tên bucket bằng environment variable** vì `AbstractCouchbaseConfiguration` ở ví dụ lấy `CB_BUCKET_NAME` trực tiếp. Nếu project dùng Spring properties hoặc Testcontainers, sửa test theo cấu hình thực, vẫn giữ guard không thể chạm production. `repository.deleteById(id)` trong `finally` có thể che lỗi gốc khi cleanup cũng fail; test runner thực nên dùng cleanup helper/logged suppression để không mất stack trace ban đầu. Đây là ví dụ **STEP 4**, chưa chạy build hoặc Couchbase cluster.
+**Scope note:** This sample checks **bucket name via environment variable** because the example `AbstractCouchbaseConfiguration` reads `CB_BUCKET_NAME` directly. If your project uses Spring properties or Testcontainers, adapt the test while keeping the production guard. `repository.deleteById(id)` in `finally` can mask original test failures if cleanup also fails; production test suites should use cleanup helpers with logged suppression to preserve stack traces. This is an **illustrative** example, not yet executed against a live build or Couchbase cluster.
 
-**Quan sát quan trọng:** `alg/kid/ciphertext` trong raw JSON chứng minh writer đã dùng định dạng FLE nhưng **chưa chứng minh** toàn bộ hệ thống đã đủ FIPS hoặc tất cả field khác đều bảo vệ. Phải mở rộng test cho những trường nhạy cảm trong schema thực tế.
+**Key observation:** `alg/kid/ciphertext` in raw JSON proves the writer emitted FLE format, yet **does not prove** full-system FIPS compliance or protection of every other field. Extend assertions across all sensitive fields in your schema.
 
-### 13.4. Test schema âm tính và key failure
+### 13.4. Negative Schema and Key-Failure Tests
 
-| Test | Điều kiện | Kỳ vọng |
+| Test | Condition | Expected |
 | --- | --- | --- |
-| P1 | Writer repository có CryptoManager v1 | Raw field `encrypted$paymentReference`, không có `paymentReference` |
-| P2 | Reader v1 có key đúng | Typed `Order` trả plaintext đúng |
-| P3 | Reader thiếu key phù hợp `kid` | **Decrypt failure**, không trả plaintext/null giả |
-| N1 | Writer không có CryptoManager | **Deployment/test FAIL**; không được coi dữ liệu plaintext là FLE PASS |
-| N2 | `mutateIn` trực tiếp ghi plaintext field | Test phát hiện raw `paymentReference` xuất hiện → **FAIL** |
-| N3 | Ciphertext/envelope bị can thiệp ở fixture test | Decrypt/verify failure, không silent fallback |
-| M1 | Legacy plaintext với `FROM_UNENCRYPTED` tạm thời | Đọc được theo migration contract và **ghi lại thành ciphertext** |
-| M2 | Sau migration, dùng strict `@Encrypted` | Plaintext cũ không còn được chấp nhận bởi protected path |
-| R1 | Data v1, reader có v1+v2 | Đọc v1 thành công, ghi document mới dưới v2 |
-| R2 | Sau backfill đầy đủ, reader chỉ có v2 | Đọc toàn tập đúng; retire v1 có evidence |
-| Q1 | SQL++ query theo status/tenant thường | Vẫn hoạt động, field nhạy cảm không xuất plaintext |
-| A1 | User không có quyền xem field nhạy cảm | API DTO không chứa plaintext dù backend đã decrypt |
+| P1 | Repository writer has CryptoManager v1 | Raw `encrypted$paymentReference` present, no `paymentReference` |
+| P2 | Reader v1 has matching key | Typed `Order` returns exact plaintext |
+| P3 | Reader lacks key for `kid` | **Decrypt failure**, never returns plaintext or fake null |
+| N1 | Writer lacks CryptoManager | **Deployment/test FAIL**; plaintext must never count as FLE PASS |
+| N2 | Direct `mutateIn` writes plaintext field | Test detects raw `paymentReference` → **FAIL** |
+| N3 | Tampered ciphertext/envelope in test fixture | Decrypt/verify failure, no silent fallback |
+| M1 | Legacy plaintext with temporary `FROM_UNENCRYPTED` | Readable per migration contract and **rewritten as ciphertext** |
+| M2 | Post-migration strict `@Encrypted` | Legacy plaintext no longer accepted by protected path |
+| R1 | Data v1, reader holds v1+v2 | Reads v1 cleanly, writes new docs under v2 |
+| R2 | Post-backfill, reader holds v2 only | Reads full dataset cleanly; v1 retired with evidence |
+| Q1 | Normal SQL++ query by status/tenant | Still works; sensitive field never exposed as plaintext |
+| A1 | User lacks permission to view sensitive field | API DTO omits plaintext even though backend decrypted it |
 
-**Không thử phá ciphertext thật** hoặc xóa key KMS production để xem lỗi. Key/tamper tests phải chạy ở cluster test biệt lập. Khi thử key missing, phân biệt lỗi mạng KMS, sai `kid`, license/dependency/config và ciphertext malformed; không đánh đồng mọi exception với việc “bảo mật đã PASS”.
+**Never corrupt real ciphertext** or delete production KMS keys to observe errors. Run key/tamper tests only on an isolated test cluster. When testing missing keys, separate KMS network failures, wrong `kid`, license/dependency/config issues, and malformed ciphertext—never treat every exception as "security PASSED".
 
-### 13.5. Kết hợp tenant isolation và encryption
+### 13.5. Combining Tenant Isolation and Encryption
 
-Một test API cần hai tenant A/B trong shared collection. Dù raw document cả hai đều đã FLE, endpoint của Alice vẫn phải:
+An API test needs two tenants A/B in a shared collection. Even when both raw documents use FLE, Alice's endpoint must:
 
-- Không đọc/trả `paymentReference` của tenant B.
-- Không có trường nhạy cảm trong danh sách đơn thông thường của tenant A nếu user chưa đủ role.
-- Không để query `SELECT encrypted$...` hoặc debug endpoint trả raw ciphertext/metadata ngoài quyền.
-- Không coi việc “chỉ trả ciphertext” là đủ authorization: raw encrypted blob cũng có thể chứa dữ liệu/metadata không được phép.
+- Never read or return tenant B's `paymentReference`.
+- Omit sensitive fields from tenant A's normal order listings if the user lacks that role.
+- Never let `SELECT encrypted$...` or debug endpoints return raw ciphertext/metadata without authorization.
+- Never treat "only returning ciphertext" as sufficient authorization: raw encrypted blobs can still leak unauthorized metadata.
 
-FLE có thể giảm nguy cơ nếu dữ liệu DB bị đọc qua một credential **không có KMS decrypt**; nhưng nếu chính API đã có key và kiểm tra tenant sai, kết quả vẫn có thể là plaintext leak.
+FLE reduces risk if DB data is read through a credential **lacking KMS decrypt access**; however, if the API itself holds keys and gets tenant checks wrong, the result is still a plaintext leak.
 
-## 14. Hiệu năng, observability và bảo mật vận hành
+## 14. Performance, Observability, and Operational Security
 
-### 14.1. Chi phí CPU, payload và KMS
+### 14.1. CPU, Payload, and KMS Overhead
 
-FLE phát sinh:
+FLE incurs:
 
-- CPU/memory cho encryption/decryption và authenticated envelope.
-- Kích thước document tăng do `alg`, `kid`, `ciphertext` và encode overhead.
-- Có thể làm tăng latency, đặc biệt nếu mỗi field decrypt gọi KMS/Vault Transit từ xa.
-- Mất khả năng SQL++ filter/sort/aggregate trực tiếp trên field plaintext đã mã hóa.
-- Có thêm rủi ro **KMS availability** và key caching/refresh khi hệ thống có nhiều replicas.
+- CPU/memory for encryption/decryption and authenticated envelopes.
+- Larger document sizes due to `alg`, `kid`, `ciphertext`, and encoding overhead.
+- Added latency, especially if every field decrypt calls a remote KMS/Vault Transit service.
+- Loss of direct SQL++ filtering/sorting/aggregating on encrypted plaintext fields.
+- Additional **KMS availability** risk and key caching/refresh complexity across replicas.
 
-Benchmark phải đo dưới workload thật: kích thước/loại field, số field/document, concurrent requests, bulk imports, repository reads, reactive workloads và KMS latency. Không hứa FLE “không ảnh hưởng hiệu năng” chỉ vì tài liệu code ngắn.
+Benchmark under realistic workloads: field sizes/types, encrypted fields per doc, concurrent requests, bulk imports, repository reads, reactive flows, and KMS latency. Never promise "zero performance impact" just because the code looks concise.
 
-### 14.2. Những điều được phép log và không được phép
+### 14.2. What May Be Logged vs. What Must Never Be Logged
 
-| Có thể ghi sau review | Cấm đưa vào log thông thường |
+| Allowed After Review | Forbidden in Normal Logs |
 | --- | --- |
-| Template ID, operation type, latency, success/failure, key alias hay kid được phê duyệt | Raw plaintext field, keyBytes, keystore password, Vault root token |
-| `ENCRYPT_FAIL`, `DECRYPT_FAIL`, `KEY_UNAVAILABLE` với count | Full `Order.toString()` chứa paymentReference |
-| Số document đã chuyển `kid=v1` → `kid=v2`, progress % | Entire raw JSON/ciphertext, memory dumps truy cập rộng |
-| SDK/Spring FLE version và container image version | KMS request/response mang secret hoặc HTTP body chứa PII |
+| Template ID, operation type, latency, success/failure, approved key alias or `kid` | Raw plaintext fields, `keyBytes`, keystore passwords, Vault root tokens |
+| `ENCRYPT_FAIL`, `DECRYPT_FAIL`, `KEY_UNAVAILABLE` counts | Full `Order.toString()` containing `paymentReference` |
+| Documents migrated `kid=v1` → `kid=v2`, % progress | Full raw JSON/ciphertext, broadly accessible memory dumps |
+| SDK/Spring FLE versions and container image version | KMS requests/responses carrying secrets or HTTP bodies with PII |
 
-**Đừng log nguyên exception context không kiểm soát**: một serializer hoặc SDK debug log có thể chứa tên field, key ID, tài liệu hoặc dữ liệu liên quan. Giữ audit riêng có quyền hẹp/retention phù hợp và không lấy toàn bộ ciphertext làm “bằng chứng” trong ticket.
+**Never log raw exception contexts indiscriminately:** serializers or SDK debug logs can carry field names, key IDs, documents, or related data. Keep dedicated audit logs tightly access-controlled with proper retention, and never paste full ciphertext into tickets as "proof".
 
-### 14.3. Alert/điểm kiểm soát
+### 14.3. Alerts and Control Points
 
-- Startup fail nếu keyring/cấu hình encrypter không có hoặc license/dependency bị thiếu.
-- Readiness/canary có thể xác nhận key provider sẵn sàng mà **không decrypt một document production ở mỗi probe**.
-- Thống kê rate `encrypt/decrypt failures`, `unknown kid`, KMS latency/throttling, phiên bản key và tỷ lệ ciphertext migration.
-- Cảnh báo nếu phát hiện trường raw `paymentReference` trong phạm vi bắt buộc FLE.
-- Kiểm soát số lượng/độ sâu field, kích thước ciphertext và request rate để tránh overload.
-- Monitoring/documentation cho timezone/TTL/backup retention vì migration/backfill có thể thay đổi expiry hoặc thời hạn khóa cần giữ.
+- Fail startup if keyrings/encrypter config are absent or licenses/dependencies are missing.
+- Readiness/canary checks can verify key-provider availability **without decrypting a production document on every probe**.
+- Track rates of `encrypt/decrypt failures`, `unknown kid`, KMS latency/throttling, active key versions, and ciphertext migration ratios.
+- Alert if any raw `paymentReference` field appears inside an FLE-mandatory scope.
+- Cap field counts/depths, ciphertext sizes, and request rates to prevent overload.
+- Monitor and document timezones, TTL, and backup retention because migrations/backfills can alter expiry or extend how long keys must be kept.
 
-### 14.4. Khi FLE key/KMS không khả dụng
+### 14.4. When FLE Keys or KMS Are Unavailable
 
-**Fail closed** là mặc định an toàn. Một dịch vụ không đọc được key cần từ chối thao tác cần decrypt/encrypt (có thể trả lỗi dịch vụ theo hợp đồng và retry có giới hạn). **Không** chuyển sang:
+**Fail closed** is the safe default. A service unable to retrieve keys must reject operations needing decrypt/encrypt (returning contract-compliant service errors with bounded retries). **Never** fall back to:
 
-- Lưu `paymentReference` plaintext vì “encrypter đang hỏng”.
-- Mặc định `paymentReference = ""` hoặc `null` rồi ghi đè document cũ.
-- Dùng cùng một hardcoded `test-key` khi KMS production lỗi.
-- Trả nguyên raw ciphertext của field như “bản thay thế” cho người dùng cuối.
-- Tắt auditing/authorization để phục hồi tốc độ.
+- Saving `paymentReference` in plaintext because "the encrypter is down".
+- Defaulting `paymentReference = ""` or `null` and overwriting existing documents.
+- Falling back to a hardcoded `test-key` when production KMS fails.
+- Returning raw field ciphertext as a "placeholder" to end users.
+- Turning off auditing or authorization to restore speed.
 
-Nếu sản phẩm hỗ trợ degraded mode, nó chỉ nên phục vụ những chức năng **không cần field nhạy cảm** và đã được security review, tránh lưu cache plaintext lâu dài.
+If a product offers a degraded mode, it must serve only features **not requiring sensitive fields**, pass security review, and avoid long-lived plaintext caches.
 
-## 15. Bảng xử lý lỗi
+## 15. Troubleshooting Matrix
 
-| Triệu chứng | Nguyên nhân có thể | Xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `@Encrypted` có nhưng raw field vẫn plaintext | Thiếu `couchbase-encryption`/CryptoManager hoặc writer bypass mapping | Kiểm tra dependency/config và test raw document sau repository.save |
-| `NoClassDefFoundError` liên quan encryption | Dependency không có trong runtime artifact hoặc version xung đột | Kiểm tra dependency tree, BOM và packaging |
-| Spring Boot startup có hai `Cluster`/config beans | Trộn `AbstractCouchbaseConfiguration` với custom Boot auto-config | Chọn một cấu hình FLE, đối chiếu lifecycle beans |
-| Encrypt fail, key ID không tồn tại | `defaultEncrypter` chọn `kid` chưa provision | Sửa keyring/key alias, không hardcode fallback |
-| Decrypt fail với `kid=v1` sau rotation | Key v1 bị thu hồi quá sớm hoặc decrypter chưa hỗ trợ | Rollout dual-key đọc, kiểm tra backfill, phục hồi key theo policy |
-| Raw `encrypted$...` có nhưng typed read trả lỗi | Wrong key/algorithm, class mapping, incomplete module | Kiểm tra CryptoManager, `EncryptionModule` và entity schema |
-| Spring Data query đọc dữ liệu nhưng `paymentReference` null | Projection/mapping không lấy encrypted envelope hoặc dữ liệu hỗn hợp | Kiểm tra raw document, type metadata và query projection |
-| SQL++ `WHERE paymentReference = ...` trả 0 | Field vật lý đã đổi thành ciphertext; Server không decrypt | Thiết kế lookup không dựa vào plaintext field hoặc thay API contract |
-| `ORDER BY paymentReference` cho kết quả sai | Không có plaintext index/sort | Chọn sort field không mã hóa đã được phê duyệt |
-| SQL++ `UPDATE` khiến plaintext xuất hiện | Query DML bypass FLE serialization | Sửa writer, cleanup/migrate dữ liệu bị rò theo incident policy |
-| `mutateIn` thêm `paymentReference` bên cạnh `encrypted$paymentReference` | Ghi subdoc trực tiếp plaintext | Dùng FLE-aware writer, test schema, tránh double fields |
-| Migration đọc plaintext rồi âm thầm giữ plaintext | Chưa rewrite bằng FLE mapping, migration mode quá lâu | Backfill và raw validation, tắt `FROM_UNENCRYPTED` đúng thời hạn |
-| Keyring hoạt động nhưng DB query 403 | Thiếu Query Select/RBAC, không phải lỗi crypto | Review user/resource/role theo collection |
-| SQL++ được nhưng repository query rỗng | `_class` metadata/namespace hoặc scan consistency | Kiểm tra entity mapping, index và query generated |
-| KMS latency cao làm reactive service chậm | Crypto/KMS sync I/O chạy trên event loop | Thiết kế scheduler/caching an toàn, giới hạn concurrency, benchmark |
-| Rotating key làm TTL thay đổi | Backfill re-save không preserve expiry | Điều chỉnh write options/expiry contract; test trước production |
-| Test round-trip PASS nhưng security review FAIL | Không có raw JSON assertion | Thêm test xác nhận plaintext field vắng mặt và envelope hợp lệ |
-| Logs chứa secret dù field DB đã mã hóa | DTO/toString/trace in plaintext trước encryption hoặc sau decryption | Redact, phân tách DTO, hạn chế debug, incident response nếu đã lộ |
+| `@Encrypted` present yet raw field is plaintext | Missing `couchbase-encryption`/`CryptoManager` or writer bypasses mapping | Check dependencies/config and inspect raw doc after `repository.save` |
+| Encryption `NoClassDefFoundError` | Dependency missing from runtime artifact or version clash | Check dependency tree, BOM, and packaging |
+| Spring Boot startup finds two `Cluster`/config beans | Mixing `AbstractCouchbaseConfiguration` with Boot auto-config | Pick one FLE config path and align lifecycle beans |
+| Encrypt fails, key ID missing | `defaultEncrypter` points to unprovisioned `kid` | Fix keyring/key alias; never hardcode fallbacks |
+| Decrypt fails for `kid=v1` after rotation | `v1` retired too early or decrypter missing it | Roll out dual-key decryption, check backfill, restore key per policy |
+| Raw `encrypted$...` exists yet typed read fails | Wrong key/algorithm, class mapping, incomplete module | Inspect `CryptoManager`, `EncryptionModule`, and entity schema |
+| Spring Data query returns docs yet `paymentReference` is null | Projection/mapping omits encrypted envelope or mixed data | Check raw doc, type metadata, and query projection |
+| SQL++ `WHERE paymentReference = ...` returns 0 | Physical field is ciphertext; Server cannot decrypt | Redesign lookup without plaintext field or adjust API contract |
+| `ORDER BY paymentReference` gives wrong order | No plaintext index/sort | Sort on an approved unencrypted field instead |
+| SQL++ `UPDATE` introduces plaintext | Query DML bypassed FLE serialization | Fix writer, clean/migrate leaked docs per incident policy |
+| `mutateIn` adds `paymentReference` next to `encrypted$paymentReference` | Subdoc write sent plaintext directly | Use FLE-aware writer, validate schema, avoid duplicate fields |
+| Migration reads plaintext yet silently leaves plaintext | Forgot to rewrite via FLE mapping, migration mode left on too long | Backfill with raw validation, turn off `FROM_UNENCRYPTED` on schedule |
+| Keyring works yet DB query returns 403 | Missing Query Select/RBAC, not a crypto error | Review user/resource/roles per collection |
+| SQL++ works yet repository query returns empty | `_class` metadata/namespace or scan consistency | Check entity mapping, indexes, and generated query |
+| High KMS latency slows reactive service | Synchronous crypto/KMS I/O on event loop | Design safe schedulers/caching, cap concurrency, benchmark |
+| Key rotation alters document TTL | Backfill re-save did not preserve expiry | Set preserve-expiry write options; test before production |
+| Round-trip test PASSES yet security review FAILS | Missing raw JSON assertion | Add assertions proving plaintext field absent and envelope valid |
+| Logs leak secrets despite DB encryption | DTO/`toString`/tracing printed plaintext before encrypt or after decrypt | Redact, separate DTOs, restrict debug logging, trigger incident response if leaked |
 
-**Thứ tự điều tra:** dependency và license → Keyring/CryptoManager → **đường writer/reader cụ thể** → raw schema/encrypted envelope → mapping/class/projection → KMS key/rotation → RBAC/tenant/query/index → metrics. Không coi lỗi FLE là lý do cấp quyền Administrator hoặc tắt TLS.
+**Diagnostic order:** dependencies and license → Keyring/CryptoManager → **exact writer/reader path** → raw schema/encrypted envelope → mapping/class/projection → KMS keys/rotation → RBAC/tenant/query/index → metrics. Never treat an FLE error as an excuse to grant Administrator or disable TLS.
 
-## 16. Bài tập thực hành và câu hỏi tình huống
+## 16. Practice Exercises and Scenario Questions
 
-### Bài 1 — Starter đã đủ FLE chưa?
+### Exercise 1 — Is the Starter Enough for FLE?
 
-Một dự án thêm `spring-boot-starter-data-couchbase` và `@Encrypted` lên field `paymentReference` nhưng không khai báo `couchbase-encryption` hoặc `CryptoManager`. Nhóm phát triển tuyên bố dữ liệu đã mã hóa. Đánh giá thế nào?
+A project adds `spring-boot-starter-data-couchbase` and `@Encrypted` on `paymentReference` without declaring `couchbase-encryption` or `CryptoManager`. The team claims data is encrypted. How do you evaluate this?
 
-**Đáp án gợi ý:** Chưa đủ điều kiện. Phải khai báo artifact `com.couchbase.client:couchbase-encryption` tương thích, cung cấp keyring/`CryptoManager` và nối đúng vào Spring Data configuration. Dùng test raw `encrypted$paymentReference` để xác nhận; annotation hay round-trip đơn thuần không chứng minh encryption.
+**Suggested answer:** Insufficient. You must declare a compatible `com.couchbase.client:couchbase-encryption` artifact, supply a keyring/`CryptoManager`, and wire it into Spring Data configuration. Verify raw `encrypted$paymentReference` in storage; annotations or naive round-trips alone do not prove encryption.
 
-### Bài 2 — Khác biệt FLE và encryption at rest
+### Exercise 2 — Difference Between FLE and Encryption at Rest
 
-Server đã bật native encryption at rest, còn application query trả `paymentReference` plaintext cho một DB account có Query Select. Có bất thường không? FLE sẽ thay đổi điều gì?
+Server enables native encryption at rest, while an app query returns plaintext `paymentReference` to a DB account holding Query Select. Is that abnormal, and what does FLE change?
 
-**Đáp án gợi ý:** Native encryption at rest bảo vệ tệp lưu trên Server nhưng Server vẫn phải xử lý dữ liệu rõ đối với SQL++ được phép. FLE client-side đưa field ciphertext vào JSON trước khi lưu, nên Query Service không thể mặc nhiên đọc `paymentReference` plaintext. Tuy nhiên app giữ key vẫn decrypt được; authorization vẫn cần.
+**Suggested answer:** Native encryption at rest protects files stored on Server, while Server still processes clear values for authorized SQL++. Client-side FLE stores ciphertext in JSON before persistence, so the Query Service cannot read plaintext `paymentReference`. An app holding keys can still decrypt it, so API authorization remains mandatory.
 
-### Bài 3 — Độ dài khóa
+### Exercise 3 — Key Length
 
-Một người cấp 32 random bytes vì thuật toán có chữ “AES-256”. Nhà cung cấp FLE tiêu chuẩn chấp nhận không?
+Someone supplies 32 random bytes because the algorithm name says "AES-256". Will the standard FLE provider accept it?
 
-**Đáp án gợi ý:** Thuật toán `AEAD_AES_256_CBC_HMAC_SHA512` mặc định của Couchbase FLE SDK 3 cần **64 byte** quản lý chung cho thành phần encryption/authentication. Phải cấp key đúng API/length, không tự cắt HMAC key hay thay algorithm chưa được review.
+**Suggested answer:** Couchbase SDK 3's default `AEAD_AES_256_CBC_HMAC_SHA512` algorithm requires **64 bytes** managing encryption and authentication components together. Supply keys matching the exact API/length; never truncate HMAC keys or swap unreviewed algorithms.
 
-### Bài 4 — Dữ liệu plaintext từ `mutateIn`
+### Exercise 4 — Plaintext Data from `mutateIn`
 
-Entity có `@Encrypted String paymentReference`. Một developer dùng `MutateInSpec.upsert("paymentReference", text)` để sửa nhanh một field. Raw JSON sau đó có cả `paymentReference` và `encrypted$paymentReference`. Vấn đề ở đâu?
+An entity has `@Encrypted String paymentReference`. A developer calls `MutateInSpec.upsert("paymentReference", text)` for a quick single-field update. Raw JSON then contains both `paymentReference` and `encrypted$paymentReference`. What went wrong?
 
-**Đáp án gợi ý:** Sub-document mutation raw không nhất thiết qua FLE field serializer, làm lộ plaintext. Sửa writer dùng một đường FLE-aware, kiểm tra raw schema, bảo vệ CAS/TTL và cleanup dữ liệu lỗi; không coi annotation ở entity khác là ràng buộc tự động trên mọi SDK API.
+**Suggested answer:** Raw sub-document mutations bypass the FLE field serializer, exposing plaintext. Update the writer to use an FLE-aware path, validate raw schemas, preserve CAS/TTL, and clean up affected documents; never assume entity annotations automatically guard every SDK API.
 
-### Bài 5 — Có thể dùng `WHERE paymentReference = $value` không?
+### Exercise 5 — Can You Use `WHERE paymentReference = $value`?
 
-API muốn tìm đơn bằng paymentReference, nhưng field đã được mã hóa thành `encrypted$paymentReference`. Cứ bind `$value` bằng Java SDK có tìm được không?
+An API wants to look up orders by `paymentReference`, which is encrypted as `encrypted$paymentReference`. Will binding `$value` via the Java SDK find matching rows?
 
-**Đáp án gợi ý:** Không mặc nhiên. Parameter binding giải quyết injection, không khiến Query Service có key để giải mã field ciphertext. Cần thay đổi API search contract, dùng ID/field không nhạy cảm được kiểm soát hoặc thiết kế lookup token/blind index sau threat/security review; không tự phát minh deterministic encryption.
+**Suggested answer:** Not natively. Parameter binding prevents injection; it does not give the Query Service keys to decrypt ciphertext fields. Adjust the search contract to use IDs or approved non-sensitive fields, or design a lookup token/blind index after security review—never invent ad-hoc deterministic encryption.
 
-### Bài 6 — Dùng `@Encrypted(migration = FROM_UNENCRYPTED)` mãi mãi
+### Exercise 6 — Keeping `@Encrypted(migration = FROM_UNENCRYPTED)` Forever
 
-Một service đã backfill xong và số document plaintext bằng 0 nhưng vẫn giữ migration mode vô thời hạn vì “tương thích tốt hơn”. Có nên?
+A service finished backfilling with 0 plaintext documents left, yet keeps migration mode indefinitely for "better compatibility". Should they?
 
-**Đáp án gợi ý:** Không. Migration mode có thể chấp nhận dữ liệu không được authenticated encryption, làm yếu khả năng phát hiện downgrade/tamper. Sau khi tất cả writers và backups/restore policy đã chuẩn hóa, tắt mode và kiểm thử strict reading; chỉ giữ migration có giới hạn khi còn dữ liệu cũ thực sự cần.
+**Suggested answer:** No. Migration mode can accept unauthenticated plaintext, weakening tamper/downgrade protections. Once all writers and backup/restore policies are aligned, turn off migration mode and test strict reads; keep migration bounded strictly to active legacy conversion windows.
 
-### Bài 7 — Xoay key chỉ sửa cấu hình
+### Exercise 7 — Rotating Keys by Config Change Alone
 
-`defaultEncrypter` chuyển từ `v1` sang `v2`. Không có job re-encrypt; người vận hành xóa key v1 ngay sau deploy. Điều gì có thể xảy ra?
+`defaultEncrypter` switches from `v1` to `v2`. With no re-encryption job, an operator deletes key `v1` right after deployment. What happens?
 
-**Đáp án gợi ý:** Dữ liệu cũ vẫn có `kid=v1` nên không thể decrypt khi key v1 bị xóa. Cần dual-key decryption trong giai đoạn chuyển tiếp, chuyển writers sang v2, backfill có CAS, chứng minh không còn phụ thuộc key cũ rồi mới retire theo chính sách. Backup/DR có thể cần giữ key theo retention.
+**Suggested answer:** Legacy documents still carry `kid=v1` and become undecryptable once `v1` is deleted. Maintain dual-key decryption during transition, move all writers to `v2`, backfill with CAS, verify zero reliance on the old key, and only then retire it per policy. Backups/DR may still require retaining keys per retention rules.
 
-### Bài 8 — SQL++ SELECT raw có tự giải mã không?
+### Exercise 8 — Does Raw SQL++ `SELECT` Auto-Decrypt?
 
-Developer chạy `cluster.query("SELECT o.* ...")` rồi `rowsAsObject()`, thấy envelope `encrypted$paymentReference`. Họ cho rằng thư viện FLE hỏng vì repository `findById` trả plaintext.
+A developer runs `cluster.query("SELECT o.* ...")` and `rowsAsObject()`, seeing the `encrypted$paymentReference` envelope. They claim FLE is broken because `repository.findById` returns plaintext.
 
-**Đáp án gợi ý:** Đây là hai đường đọc khác nhau. Raw SQL++/`JsonObject` phản ánh ciphertext Server lưu; typed mapping có FLE-aware deserialization mới giải mã. Cần đối chiếu DTO/mapper/projection và role thay vì coi envelope là dữ liệu sai.
+**Suggested answer:** Those are two different read paths. Raw SQL++/`JsonObject` reflects stored Server ciphertext; typed mapping with FLE-aware deserialization decrypts. Align DTOs/mappers/projections and permissions rather than treating the ciphertext envelope as corrupted data.
 
-### Bài 9 — Logging gây lộ dữ liệu
+### Exercise 9 — Logging Leaks Data
 
-Database chỉ lưu ciphertext nhưng `Order.toString()` được log sau `repository.findById`, chứa paymentReference plaintext. FLE có ngăn được không?
+The database stores only ciphertext, yet `Order.toString()` is logged after `repository.findById`, printing plaintext `paymentReference`. Does FLE prevent this?
 
-**Đáp án gợi ý:** Không. FLE bảo vệ dữ liệu trong document lưu trữ; sau decryption plaintext nằm trong process. Không log toàn entity/raw bodies, dùng response DTO và structured logging đã redact; quản lý access/retention của audit logs.
+**Suggested answer:** No. FLE protects stored fields in the database; after decryption, plaintext lives in process memory. Never log full entities or raw bodies; use response DTOs, redacted structured logging, and strict access/retention on audit logs.
 
-### Bài 10 — Một KMS key cho mọi tenant
+### Exercise 10 — One KMS Key for All Tenants
 
-Ứng dụng phục vụ 400 tenant trong shared collection và dùng một key FLE cho tất cả. Điều đó tự động sai hay đúng?
+An app serves 400 tenants in a shared collection using a single FLE key. Is that automatically right or wrong?
 
-**Đáp án gợi ý:** Tùy threat model. Một key có blast radius lớn; key per tenant có thể giảm phạm vi nhưng tăng quota/KMS overhead/lifecycle và không thay ownership checks. Thiết kế phải đối chiếu yêu cầu pháp lý, key caching, cost, tenant isolation và tài khoản KMS của backend.
+**Suggested answer:** It depends on your threat model. One key has a larger blast radius; per-tenant keys narrow exposure yet increase quotas, KMS overhead, and key-lifecycle complexity without replacing ownership checks. Weigh compliance rules, key caching, cost, tenant isolation, and backend KMS permissions.
 
-### Bài 11 — Transaction ghi plaintext
+### Exercise 11 — Transaction Writing Plaintext
 
-Một transaction sử dụng query mode và có lệnh `UPDATE ... SET paymentReference = $value`. Vì transaction có atomicity, nhóm nói dữ liệu vẫn được FLE bảo vệ. Nhận định?
+A transaction enters query mode and runs `UPDATE ... SET paymentReference = $value`. Because transactions provide atomicity, the team claims the data is still protected by FLE. Is that true?
 
-**Đáp án gợi ý:** Sai. Atomicity không tự encrypt field. Query mode SQL++ chạy trên Server, không mang keyring FLE client-side; cần encryption-aware write path và test raw data, quyền Query DML riêng, cùng tenant checks/metadata permissions.
+**Suggested answer:** False. Atomicity does not encrypt fields. Query-mode SQL++ runs on the Server without the client-side FLE keyring; use an encryption-aware write path, test raw storage, and verify Query DML permissions alongside tenant/metadata checks.
 
-### Bài 12 — Key unavailable
+### Exercise 12 — Key Unavailable
 
-KMS gián đoạn, developer đề xuất cho app ghi field nhạy cảm plaintext và đánh dấu “mã hóa sau” để giữ service. Có nên?
+During a KMS outage, a developer suggests temporarily writing the sensitive field in plaintext and flagging it to "encrypt later" to keep the service up. Should you allow this?
 
-**Đáp án gợi ý:** Không mặc định. Đây là đường bypass FLE, tạo dữ liệu rò rỉ khó kiểm soát. Với trường bắt buộc mã hóa, fail closed và retry có giới hạn; có thể cung cấp degraded mode **không dùng field nhạy cảm** nếu đã được review.
+**Suggested answer:** Not by default. That creates an FLE bypass and hard-to-contain plaintext leaks. For mandatory encrypted fields, fail closed with bounded retries; offer a degraded mode only for features **not needing sensitive fields** after security review.
 
-### Bài 13 — Spring Converter thay FLE chính thức
+### Exercise 13 — Spring Converter Replacing Official FLE
 
-Một developer viết global `Converter<String, String>` để mã hóa mọi string, nhưng không phân biệt read/write và không đăng ký rõ; sau đó `tenantId` cũng bị mã hóa. Nguy cơ?
+A developer writes a global `Converter<String, String>` to encrypt every string without read/write separation or explicit registration; later `tenantId` gets encrypted too. What is the risk?
 
-**Đáp án gợi ý:** Converter native-to-native mơ hồ có thể gây lỗi mapping, double encryption và làm hỏng SQL++ index/tenant filters. Ưu tiên `@Encrypted` + `CryptoManager`; nếu custom conversion cần `@ReadingConverter`/`@WritingConverter`, đăng ký chính xác và test mọi đường dữ liệu.
+**Suggested answer:** Ambiguous native-to-native converters cause mapping bugs, double encryption, and broken SQL++ indexes/tenant filters. Prefer `@Encrypted` + `CryptoManager`; if custom conversions are truly needed, use `@ReadingConverter`/`@WritingConverter`, register them explicitly, and test all data paths.
 
-### Bài 14 — FIPS compliance
+### Exercise 14 — FIPS Compliance
 
-Tài liệu nói thuật toán dùng những thành phần FIPS-approved. Nhóm tuyên bố cả ứng dụng đạt chứng nhận FIPS 140-2 chỉ vì dùng FLE. Có đúng không?
+Docs mention the algorithm uses FIPS-approved primitives. The team claims the whole app is FIPS 140-2 certified simply because it uses FLE. Is that accurate?
 
-**Đáp án gợi ý:** Không. Cần đánh giá cryptographic provider/module được validation, cách cấu hình và boundary của toàn hệ thống, license và compliance evidence. Sử dụng thuật toán có approved primitives không tự cấp chứng nhận cho deployment.
+**Suggested answer:** No. Compliance requires evaluating validated cryptographic providers/modules, configurations, system boundaries, licensing, and formal evidence. Using algorithms built from approved primitives does not automatically certify a deployment.
 
-## 17. Checklist GO/NO-GO trước production
+## 17. Pre-Production GO/NO-GO Checklist
 
-### Dependency và license
+### Dependencies and Licensing
 
-- [ ] Java SDK, Spring Data Couchbase và encryption library phù hợp **version matrix**, dependency lock/BOM đã review.
-- [ ] Có explicit `com.couchbase.client:couchbase-encryption` trong runtime artifact; không giả định starter tự bao gồm.
-- [ ] Điều kiện Couchbase Enterprise/license sử dụng FLE đã được bộ phận có thẩm quyền xác nhận.
-- [ ] `CryptoManager`/Keyring được cung cấp qua **đường cấu hình thực sự được Spring Data/SDK sử dụng**; không có duplicate bean/cluster gây sai đường mapping.
-- [ ] Custom Jackson module hoặc custom converters nếu có đã được kiểm thử trên từng serialization path.
+- [ ] Java SDK, Spring Data Couchbase, and encryption library match the **version matrix**; dependency lock/BOM reviewed.
+- [ ] `com.couchbase.client:couchbase-encryption` is explicitly included in runtime artifacts; never assume the starter pulls it in.
+- [ ] Couchbase Enterprise/licensing requirements for FLE are confirmed by the appropriate authority.
+- [ ] `CryptoManager`/Keyring are wired into the **exact configuration path used by Spring Data/SDK**, with no duplicate beans/clusters bypassing mapping.
+- [ ] Any custom Jackson modules or custom converters are tested on every serialization path.
 
-### Key và crypto policy
+### Keys and Crypto Policy
 
-- [ ] Thuật toán/encrypter provider, key length (64 byte với provider tiêu chuẩn), `kid`, alias và default encrypter đúng.
-- [ ] Key material được sinh từ nguồn tin cậy, lưu trong KMS/keyring/keystore bảo vệ; không hardcode trong Git/image/log.
-- [ ] Mật khẩu keystore/KMS token/DB password/TLS keys **tách biệt**, cấp quyền hẹp và audit.
-- [ ] Có decrypter cho document cũ, quy trình dual-key rotation, re-encrypt với CAS và thời hạn retire.
-- [ ] Key backup/restore và incident response đã test; mất key không khiến app silent-write plaintext.
-- [ ] Nếu yêu cầu FIPS, đã đánh giá provider/module và chứng cứ compliance thay vì chỉ tên thuật toán.
+- [ ] Algorithm/encrypter provider, key length (64 bytes for the standard provider), `kid`, aliases, and default encrypter are verified.
+- [ ] Key material is generated from a trusted CSPRNG and stored in a protected KMS/keyring/keystore; never hardcoded in Git/images/logs.
+- [ ] Keystore passwords, KMS tokens, DB passwords, and TLS keys are **kept separate**, narrowly scoped, and audited.
+- [ ] Decrypter supports legacy documents; dual-key rotation, CAS re-encryption, and retirement windows are defined.
+- [ ] Key backup/restore and incident response are tested; lost keys fail closed rather than silently writing plaintext.
+- [ ] If FIPS is required, validated providers/modules and compliance evidence are verified beyond algorithm names.
 
-### Schema, SQL++ và quyền dữ liệu
+### Schema, SQL++, and Data Permissions
 
-- [ ] Danh sách fields bắt buộc mã hóa được product/security phê duyệt; field query/index được giữ plaintext chỉ theo quyết định có kiểm soát.
-- [ ] Raw JSON chỉ có `encrypted$...` cho trường bảo vệ; không tồn tại song song plaintext field cùng tên.
-- [ ] Query/Sort/Index/Analytics/Exports không giả định Server có plaintext của field mã hóa.
-- [ ] Mọi SDK `upsert`, `mutateIn`, SQL++ UPDATE, template/repository/reactive writers đã có test FLE; không có bypass.
-- [ ] `tenantId`/ownership và RBAC theo collection được xác minh độc lập; giải mã không biến thành quyền xem field cho mọi end user.
-- [ ] Phân trang/search/report có giới hạn chi phí; không dùng unbounded client-side decrypt.
+- [ ] Mandatory encrypted fields are approved by product/security; fields kept plaintext for queries/indexes are deliberately reviewed.
+- [ ] Raw JSON stores only `encrypted$...` for protected fields; no coexisting plaintext field of the same name.
+- [ ] Queries, sorts, indexes, analytics, and exports never assume the Server can read encrypted plaintext.
+- [ ] All SDK `upsert`, `mutateIn`, SQL++ `UPDATE`, template, repository, and reactive writers are FLE-tested with zero bypasses.
+- [ ] `tenantId`/ownership and collection RBAC are enforced independently; decryption never implies field access for all end users.
+- [ ] Pagination, search, and reports have cost caps; no unbounded client-side decryption.
 
-### Migration, test và vận hành
+### Migration, Testing, and Operations
 
-- [ ] Có inventory plaintext documents, kế hoạch `FROM_UNENCRYPTED` tạm thời, raw validation và date tắt migration mode.
-- [ ] Test round-trip **và raw ciphertext envelope** thành công trên cluster test tách production.
-- [ ] Negative tests cho wrong/missing key, tampered payload, legacy plaintext và write bypass đã được chạy trong test.
-- [ ] Key rotation v1 → v2 có canary/dual decrypt/backfill/rollback, kiểm tra `kid` và TTL/CAS.
-- [ ] Logging/Actuator/tracing không ghi raw entity, key material hoặc plaintext sau decrypt; có rate/error monitoring.
-- [ ] Runbook KMS outage, incident key compromise, backup/restore và per-tenant offboarding có owner rõ.
-- [ ] Không dùng Admin/production key khi chạy integration tests hoặc khi sửa lỗi encryption.
+- [ ] Plaintext inventory, temporary `FROM_UNENCRYPTED` plan, raw validation, and migration cut-off date exist.
+- [ ] Both round-trip **and raw ciphertext envelope** tests pass on an isolated non-production test cluster.
+- [ ] Negative tests cover wrong/missing keys, tampered payloads, legacy plaintext, and write bypasses.
+- [ ] `v1 → v2` key rotation has canary, dual decrypt, backfill, and rollback tested, verifying `kid` and TTL/CAS preservation.
+- [ ] Logs, Actuator, and traces never record raw entities, key material, or decrypted plaintext; error/rate alerts are active.
+- [ ] Runbooks for KMS outages, key compromise, backup/restore, and per-tenant offboarding have clear owners.
+- [ ] Admin or production keys are never used in integration tests or while debugging encryption failures.
 
-**GO:** Dependencies/license phù hợp; FLE CryptoManager thực sự được nối vào Spring Data/SDK; raw JSON không lưu plaintext field bắt buộc; reader có thể giải mã bằng đúng key; authorization/RBAC và key lifecycle được chứng minh bằng test, có runbook vận hành. **NO-GO:** Thiếu thư viện `couchbase-encryption`, dùng `@Encrypted` mà writer bypass encryption, field plaintext xuất hiện sau `mutateIn`/SQL++ update, key nằm trong Git hoặc không có phương án đọc ciphertext cũ sau rotation.
+**GO:** Dependencies/licensing are verified; FLE `CryptoManager` is genuinely wired into Spring Data/SDK; raw JSON holds zero plaintext for protected fields; readers decrypt with valid keys; authorization/RBAC and key lifecycles are test-proven with operational runbooks. **NO-GO:** Missing `couchbase-encryption`, `@Encrypted` with writers bypassing encryption, plaintext appearing via `mutateIn`/SQL++ updates, keys in Git, or no plan to read legacy ciphertext after rotation.
 
-## 18. Tài liệu chính thức để tiếp tục học
+## 18. Official Documentation for Further Study
 
-1. [Couchbase Java SDK — Field Level Encryption concepts](https://docs.couchbase.com/java-sdk/current/concept-docs/encryption.html) — nguyên lý, format `encrypted$...`, thuật toán, keyring và integrity.
-2. [Couchbase Java SDK — Encrypting Your Data](https://docs.couchbase.com/java-sdk/current/howtos/encrypting-using-sdk.html) — dependencies, `CryptoManager`, `@Encrypted`, `JsonObjectCrypto` và migration.
-3. [Couchbase — Java Couchbase Encryption library](https://github.com/couchbase/java-couchbase-encryption) — artifact, compatibility và configuration examples.
-4. [Spring Data Couchbase — Field Level Encryption](https://docs.spring.io/spring-data/couchbase/reference/couchbase/fieldlevelencryption.html) — `AbstractCouchbaseConfiguration.cryptoManager()`, repository mapping và migration.
-5. [Spring Data Couchbase — Mapping and Converters](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html) — entity mapping và converter lifecycle.
-6. [Spring Data — Custom Conversions](https://docs.spring.io/spring-data/couchbase/reference/data-commons/custom-conversions.html) — `@ReadingConverter`/`@WritingConverter` và đăng ký.
-7. [Couchbase Server — Encryption Overview](https://docs.couchbase.com/server/current/learn/security/encryption-overview.html) — native encryption at rest vs field encryption.
+1. [Couchbase Java SDK — Field Level Encryption concepts](https://docs.couchbase.com/java-sdk/current/concept-docs/encryption.html) — principles, `encrypted$...` format, algorithms, keyrings, and integrity.
+2. [Couchbase Java SDK — Encrypting Your Data](https://docs.couchbase.com/java-sdk/current/howtos/encrypting-using-sdk.html) — dependencies, `CryptoManager`, `@Encrypted`, `JsonObjectCrypto`, and migration.
+3. [Couchbase — Java Couchbase Encryption library](https://github.com/couchbase/java-couchbase-encryption) — artifacts, compatibility, and configuration examples.
+4. [Spring Data Couchbase — Field Level Encryption](https://docs.spring.io/spring-data/couchbase/reference/couchbase/fieldlevelencryption.html) — `AbstractCouchbaseConfiguration.cryptoManager()`, repository mapping, and migration.
+5. [Spring Data Couchbase — Mapping and Converters](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html) — entity mapping and converter lifecycle.
+6. [Spring Data — Custom Conversions](https://docs.spring.io/spring-data/couchbase/reference/data-commons/custom-conversions.html) — `@ReadingConverter`/`@WritingConverter` and registration.
+7. [Couchbase Server — Encryption Overview](https://docs.couchbase.com/server/current/learn/security/encryption-overview.html) — native encryption at rest vs. field encryption.
 8. [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html) — insert/get/replace/`JsonObject`.
-9. [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html) — raw path operations cần kiểm tra FLE.
-10. [Couchbase Java SDK — CAS & Concurrent Mutations](https://docs.couchbase.com/java-sdk/current/howtos/concurrent-document-mutations.html) — backfill/rotation chống lost updates.
-11. [Couchbase Java SDK — SQL++](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html) — parameter binding, Index Service và query planning.
-12. [Couchbase Java SDK — Transactions](https://docs.couchbase.com/java-sdk/current/concept-docs/transactions.html) — transaction retry và metadata.
-13. [Couchbase Server — Roles and Privileges](https://docs.couchbase.com/server/current/learn/security/roles.html) — quyền trên bucket/scope/collection.
-14. [Spring Boot — Couchbase Support](https://docs.spring.io/spring-boot/reference/data/nosql.html) — Boot dependency/configuration.
-15. [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html) — môi trường, config tree, secret mounts.
-16. [OWASP — Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html) — nguyên tắc key management và encryption lifecycle.
-17. [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) — secret distribution, rotation, access control.
+9. [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html) — raw path operations needing FLE checks.
+10. [Couchbase Java SDK — CAS & Concurrent Mutations](https://docs.couchbase.com/java-sdk/current/howtos/concurrent-document-mutations.html) — backfill/rotation preventing lost updates.
+11. [Couchbase Java SDK — SQL++](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html) — parameter binding, Index Service, and query planning.
+12. [Couchbase Java SDK — Transactions](https://docs.couchbase.com/java-sdk/current/concept-docs/transactions.html) — transaction retries and metadata.
+13. [Couchbase Server — Roles and Privileges](https://docs.couchbase.com/server/current/learn/security/roles.html) — permissions by bucket/scope/collection.
+14. [Spring Boot — Couchbase Support](https://docs.spring.io/spring-boot/reference/data/nosql.html) — Boot dependencies and configuration.
+15. [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html) — environments, config trees, secret mounts.
+16. [OWASP — Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html) — key management and encryption lifecycle principles.
+17. [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) — secret distribution, rotation, and access control.
 
-## Tổng kết
+## Summary
 
-**Field Level Encryption trong Spring Data Couchbase** là một tính năng có ích khi cần bảo vệ **một số trường JSON** ngay từ phía ứng dụng. Để dùng đúng, phải có **Java SDK tương thích + thư viện `couchbase-encryption` bổ sung + `CryptoManager`/keyring an toàn + `@Encrypted` hoặc `JsonObjectCrypto` trên mọi đường ghi**, cùng evidence từ raw document và kế hoạch quản lý `kid`/rotation.
+**Field Level Encryption in Spring Data Couchbase** is valuable when **selected JSON fields** must be protected straight from the application tier. Using it properly requires **a compatible Java SDK + the extra `couchbase-encryption` library + a secure `CryptoManager`/keyring + `@Encrypted` or `JsonObjectCrypto` on every write path**, backed by raw-document assertions and `kid`/rotation management.
 
-FLE làm thay đổi **mô hình query/index**: Query Service không tự giải mã field ciphertext, nên không thể coi `WHERE paymentReference = $value` hay `ORDER BY paymentReference` như khi field còn plaintext. Migration từ dữ liệu cũ và rotation khóa phải giữ tương thích đọc, tránh đường sub-document/SQL++ DML ghi plaintext và bảo toàn CAS/TTL.
+FLE reshapes **query and index design**: the Query Service does not decrypt ciphertext fields, so `WHERE paymentReference = $value` or `ORDER BY paymentReference` cannot work as on plaintext. Legacy data migrations and key rotations must preserve readability, block sub-document/SQL++ DML plaintext bypasses, and preserve CAS and TTL.
 
-Một hệ thống chỉ đạt mục tiêu khi **field đã được mã hóa thật tại nơi lưu**, không lộ plaintext qua logs/API, key cũ được quản lý đến khi hết phụ thuộc, và TLS/RBAC/tenant authorization vẫn được thực thi độc lập. Đó là điều kiện để `CouchbaseRepository`, `CouchbaseTemplate`, giao dịch và reactive API hỗ trợ dữ liệu nhạy cảm mà không đánh đổi khả năng vận hành và an toàn.
+A system only meets this goal when **fields are genuinely encrypted at rest in documents**, no plaintext leaks via logs/APIs, old keys remain managed until dependencies end, and TLS/RBAC/tenant authorization continue operating independently. That lets `CouchbaseRepository`, `CouchbaseTemplate`, transactions, and reactive APIs handle sensitive data without trading operability for security.

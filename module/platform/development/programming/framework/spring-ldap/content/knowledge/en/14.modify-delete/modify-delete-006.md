@@ -1,20 +1,20 @@
-# Xử lý entry không tồn tại
+# Handling Nonexistent Entries
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong phần **Modify và delete** của Spring LDAP, ứng dụng không chỉ cần biết cách cập nhật hoặc xóa một LDAP entry thành công, mà còn phải phản ứng đúng khi entry đích **không tồn tại**. Sau bài này, bạn có thể:
+In the **Modify and delete** section of Spring LDAP, an application must not only know how to update or delete an LDAP entry successfully, but also how to react properly when the target entry **does not exist**. After this lesson, you will be able to:
 
-- Nhận diện tình huống **no such object** khi `lookup`, `modifyAttributes`, `unbind` hoặc `rename` một entry.
-- Phân biệt **không tìm thấy entry** với **không tìm thấy attribute**, **không có kết quả tìm kiếm**, lỗi DN, lỗi quyền và lỗi kết nối.
-- Bắt đúng `org.springframework.ldap.NameNotFoundException` từ `LdapTemplate`, rồi quyết định cách xử lý theo nghiệp vụ.
-- Xây dựng thao tác cập nhật và xóa có kết quả rõ ràng, tránh che giấu lỗi khác, xử lý trường hợp thao tác lặp lại và hiểu rủi ro khi kiểm tra tồn tại trước khi ghi.
-- Thiết kế các ca kiểm thử cho DN không tồn tại trong môi trường LDAP an toàn, sử dụng `ContextSource` và base DN đúng.
+- Identify **no such object** situations when calling `lookup`, `modifyAttributes`, `unbind`, or `rename` on an entry.
+- Distinguish **entry not found** from **attribute not found**, **empty search results**, DN errors, permission errors, and connection errors.
+- Catch `org.springframework.ldap.NameNotFoundException` properly from `LdapTemplate`, then decide how to handle it per business rules.
+- Implement update and delete operations with clear outcomes, avoid masking other errors, handle repeated operations, and understand the risks of checking existence before writing.
+- Design test cases for nonexistent DNs in a safe LDAP environment using the proper `ContextSource` and base DN.
 
-Các ví dụ dùng **Spring LDAP** với `LdapTemplate`; khi ứng dụng dùng `LdapClient`, ODM hoặc JNDI trực tiếp, nguyên lý nhận diện entry không tồn tại và lựa chọn chính sách nghiệp vụ vẫn tương tự.
+The examples use **Spring LDAP** with `LdapTemplate`; when an application uses `LdapClient`, ODM, or plain JNDI, the principles for identifying nonexistent entries and choosing business policy remain the same.
 
-## 1. “Entry không tồn tại” nghĩa là gì?
+## 1. What Does "Entry Does Not Exist" Mean?
 
-LDAP lưu dữ liệu trong một cây thư mục. Mỗi entry có một **Distinguished Name (DN)** duy nhất trong phạm vi cây và chứa các thuộc tính theo schema. Giả sử hệ thống có:
+LDAP stores data in a directory tree. Each entry has a **Distinguished Name (DN)** that is unique within the tree and holds attributes governed by the schema. Suppose the system has:
 
 ~~~text
 dc=example,dc=org
@@ -23,66 +23,66 @@ dc=example,dc=org
     └── uid=minh
 ~~~
 
-DN đầy đủ của nhân viên Lan là:
+Employee Lan's full DN is:
 
 ~~~text
 uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-Nếu ứng dụng gửi yêu cầu sửa hoặc xóa `uid=hoa,ou=people,dc=example,dc=org` nhưng máy chủ không có entry này, LDAP thường trả mã kết quả **noSuchObject (32)**. Khi thao tác đi qua `LdapTemplate`, lỗi JNDI `javax.naming.NameNotFoundException` được Spring LDAP chuyển thành ngoại lệ runtime `org.springframework.ldap.NameNotFoundException`.
+If the application sends a request to modify or delete `uid=hoa,ou=people,dc=example,dc=org` when the server has no such entry, LDAP normally returns result code **noSuchObject (32)**. When the operation goes through `LdapTemplate`, the JNDI error `javax.naming.NameNotFoundException` is translated by Spring LDAP into the runtime exception `org.springframework.ldap.NameNotFoundException`.
 
-Điểm quan trọng: **entry không tồn tại** không đồng nghĩa với **entry có thuộc tính trống**. Ví dụ, một nhân viên vẫn tồn tại dù `description` chưa được thiết lập; khi đó thao tác đọc entry có thể thành công và trả về `null` cho thuộc tính này.
+Important point: **a nonexistent entry** is not the same as **an entry with empty/missing attributes**. For instance, an employee still exists even if `description` has never been set; in that case, reading the entry succeeds and returns `null` for that attribute.
 
-### Phân biệt những trường hợp dễ nhầm
+### Distinguishing Easily Confused Cases
 
-| Tình huống | Ý nghĩa | Phản ứng thường gặp |
+| Situation | Meaning | Typical Behavior |
 | --- | --- | --- |
-| `lookup` một DN không tồn tại | Không giải được tên entry đích | Ngoại lệ `NameNotFoundException` |
-| `modifyAttributes` một DN không tồn tại | Không có entry để sửa | Ngoại lệ `NameNotFoundException` |
-| `unbind` một DN không tồn tại | Không có entry để xóa | Ngoại lệ `NameNotFoundException` |
-| `search` có base DN hợp lệ nhưng không entry nào khớp filter | Truy vấn thành công với **0 kết quả** | Danh sách rỗng |
-| `search` với base DN không tồn tại | Thư mục gốc để tìm kiếm không hợp lệ | Theo mặc định, thường phát sinh `NameNotFoundException` trong `LdapTemplate` |
-| Entry tồn tại nhưng thiếu `mail` | Thiếu attribute, **không** thiếu entry | Đọc `mail` có thể trả `null`; một số thay đổi có thể gặp lỗi về attribute |
-| DN có tồn tại nhưng tài khoản thiếu quyền | Vấn đề cấp quyền hoặc cách máy chủ ẩn dữ liệu | Có thể bị từ chối; không tự kết luận entry đã bị xóa |
-| Mất kết nối hoặc timeout | Chưa xác định trạng thái entry | Báo lỗi hạ tầng, không chuyển thành “không tồn tại” |
+| `lookup` on a nonexistent DN | Cannot resolve the target entry name | `NameNotFoundException` thrown |
+| `modifyAttributes` on a nonexistent DN | No entry exists to modify | `NameNotFoundException` thrown |
+| `unbind` on a nonexistent DN | No entry exists to delete | `NameNotFoundException` thrown |
+| `search` with a valid base DN but no matching entries | Query succeeded with **0 results** | Empty list |
+| `search` with a nonexistent base DN | Root directory for search is invalid | By default, usually throws `NameNotFoundException` in `LdapTemplate` |
+| Entry exists but lacks `mail` | Missing attribute, **not** missing entry | Reading `mail` returns `null`; some attribute updates may fail |
+| DN exists but account lacks permissions | Authorization issue or server hiding entries | Rejected; do not assume the entry was deleted |
+| Connection drop or timeout | Entry state is indeterminate | Report infrastructure error; do not translate to "not found" |
 
-Không nên biến **mọi exception** hoặc **mọi kết quả tìm kiếm rỗng** thành thông báo “entry không tồn tại”; làm vậy sẽ che khuất lỗi vận hành và cấu hình.
+Never convert **every exception** or **every empty search result** into an "entry does not exist" message; doing so hides operational and configuration faults.
 
-## 2. Nhận diện ngoại lệ đúng tầng API
+## 2. Identifying Exceptions at the Right API Layer
 
-### 2.1. Spring LDAP và JNDI sử dụng hai loại exception khác nhau
+### 2.1. Spring LDAP and JNDI Use Two Different Exception Classes
 
-Ở JNDI thuần, mã nguồn có thể làm việc với:
+In plain JNDI, code may work with:
 
 ~~~java
 import javax.naming.NameNotFoundException;
 ~~~
 
-Với `LdapTemplate`, lớp cần bắt là:
+With `LdapTemplate`, the class to catch is:
 
 ~~~java
 import org.springframework.ldap.NameNotFoundException;
 ~~~
 
-Hai lớp có tên giống nhau nhưng **khác package và cơ chế xử lý**. `LdapTemplate` chịu trách nhiệm làm việc với `ContextSource`, quản lý context và chuyển ngoại lệ JNDI thành hệ ngoại lệ Spring LDAP. Vì vậy, khi gọi `LdapTemplate.lookupContext(...)`, `LdapTemplate.modifyAttributes(...)` hoặc `LdapTemplate.unbind(...)`, hãy bắt lớp của Spring LDAP.
+The two classes share the same simple name, yet **differ in package and handling mechanism**. `LdapTemplate` handles `ContextSource`, manages contexts, and translates JNDI exceptions into Spring LDAP's exception hierarchy. Therefore, when calling `LdapTemplate.lookupContext(...)`, `LdapTemplate.modifyAttributes(...)`, or `LdapTemplate.unbind(...)`, catch Spring LDAP's class.
 
-Không bắt `Exception` hoặc `RuntimeException` chỉ để coi mọi lỗi là “không tìm thấy”. Lỗi thiếu quyền, lỗi schema, chứng chỉ TLS, lỗi kết nối hoặc timeout cần được phân loại và xử lý riêng.
+Never catch `Exception` or `RuntimeException` just to treat all errors as "not found". Permission failures, schema violations, TLS certificate issues, connection errors, or timeouts must be classified and handled separately.
 
-### 2.2. Đảm bảo DN và base DN nhất quán
+### 2.2. Keeping DN and Base DN Consistent
 
-Nếu `ContextSource` được cấu hình với:
+If `ContextSource` is configured with:
 
 ~~~text
 base = dc=example,dc=org
 ~~~
 
-thì trong các thao tác thông thường bạn truyền DN **tương đối**:
+then in standard operations you pass a **relative** DN:
 
 ~~~text
 uid=hoa,ou=people
 ~~~
 
-Phần base đã được áp dụng bởi `ContextSource`; truyền lại DN đầy đủ mà không tính đến cấu hình có thể khiến truy vấn đến sai vị trí. Dựng DN bằng `LdapNameBuilder` giúp tránh lỗi nối chuỗi và escape các ký tự đặc biệt trong giá trị RDN:
+The base part is already applied by `ContextSource`; passing the full DN again without accounting for configuration will point queries to the wrong location. Building DNs with `LdapNameBuilder` prevents string concatenation bugs and properly escapes special characters in RDN values:
 
 ~~~java
 import javax.naming.Name;
@@ -94,11 +94,11 @@ Name dn = LdapNameBuilder.newInstance()
     .build();
 ~~~
 
-Khi gặp `NameNotFoundException`, cần kiểm tra cả **DN đích**, **base DN**, **entry cha** và vùng dữ liệu mà tài khoản bind có quyền nhìn thấy. Lỗi này không luôn khẳng định một nhân viên cụ thể đã bị xóa; đôi khi `ou=people` hoặc base đã bị cấu hình sai.
+When encountering `NameNotFoundException`, inspect the **target DN**, **base DN**, **parent entry**, and the region visible to the bind account. This error does not always prove a particular employee was deleted; sometimes `ou=people` or the base was misconfigured.
 
-## 3. Đọc entry và trả kết quả có thể kiểm soát
+## 3. Reading Entries and Returning Predictable Results
 
-Nếu chức năng chỉ cần xác định người dùng có trong thư mục hay không, có thể dùng `lookupContext`. Khi không tìm thấy, trả `Optional.empty()` là một lựa chọn hợp lý ở tầng truy cập dữ liệu:
+If a feature only needs to check whether a user exists in the directory, you can use `lookupContext`. When not found, returning `Optional.empty()` is a clean choice at the data access layer:
 
 ~~~java
 import java.util.Optional;
@@ -137,26 +137,26 @@ public class PersonDirectoryRepository {
 }
 ~~~
 
-Ví dụ trên giả định `ContextSource` đã có base `dc=example,dc=org` và `ou=people` là một nhánh hợp lệ. Trước khi đưa ra thông báo nghiệp vụ “người dùng không tồn tại”, hãy bảo đảm những điều kiện cấu hình này đã được xác minh. Đầu vào `uid` cũng cần được kiểm tra theo quy tắc nghiệp vụ; `LdapNameBuilder` chỉ giải quyết vấn đề tạo DN an toàn.
+The example assumes `ContextSource` uses base `dc=example,dc=org` and `ou=people` is a valid branch. Before surfacing a business message like "user does not exist", ensure those configuration preconditions are verified. Input `uid` should also be validated against business rules; `LdapNameBuilder` only solves safe DN construction.
 
-Ưu điểm của `Optional<DirContextOperations>` là **không nhầm entry vắng mặt với attribute vắng mặt**. Ví dụ:
+The advantage of `Optional<DirContextOperations>` is **never confusing an absent entry with an absent attribute**. For example:
 
 ~~~java
 Optional<DirContextOperations> found = repository.findByUid("lan");
 
 if (found.isEmpty()) {
-    // Không tìm thấy entry mang DN tương ứng.
+    // No entry found with the matching DN.
 } else {
     String mail = found.get().getStringAttribute("mail");
-    // mail == null vẫn có thể xảy ra khi entry có tồn tại.
+    // mail == null can still occur even when the entry exists.
 }
 ~~~
 
-Nếu ứng dụng trả một DTO cho API, hãy ánh xạ `DirContextOperations` thành dữ liệu cần thiết tại repository/service; không cần đưa đối tượng LDAP nguyên bản ra ngoài tầng ứng dụng.
+If the application returns a DTO to an API, map `DirContextOperations` to the required fields inside the repository/service; avoid leaking raw LDAP objects outside the application layer.
 
-## 4. Cập nhật thuộc tính khi entry không tồn tại
+## 4. Modifying Attributes When the Entry Does Not Exist
 
-`modifyAttributes` chỉ sửa **entry đã tồn tại**. Nó không tự tạo entry mới khi DN đích vắng mặt. Ví dụ cập nhật email:
+`modifyAttributes` only modifies **existing entries**. It does not automatically create a new entry when the target DN is missing. Example updating an email:
 
 ~~~java
 import javax.naming.Name;
@@ -201,27 +201,27 @@ public class PersonContactService {
 }
 ~~~
 
-Kết quả `true` nghĩa là yêu cầu sửa hoàn tất; `false` nghĩa là LDAP báo không tìm thấy DN trong thao tác này. Lỗi quyền, schema hoặc kết nối vẫn đi lên tầng gọi để được xử lý thích hợp.
+A `true` return means the modify request succeeded; `false` means LDAP reported the DN was not found during this operation. Permission, schema, or connection errors still propagate to the caller for proper handling.
 
-Trong một API HTTP, có thể chuyển kết quả thành:
+In an HTTP API, the outcome can map to:
 
-- `200 OK` hoặc `204 No Content` nếu đã cập nhật thành công.
-- `404 Not Found` nếu hợp đồng API yêu cầu entry phải tồn tại và phép sửa trả về “không tìm thấy”.
-- Mã lỗi khác tùy nguyên nhân nếu LDAP thất bại vì xác thực, thiếu quyền, dữ liệu sai schema hoặc hạ tầng.
+- `200 OK` or `204 No Content` if the update succeeded.
+- `404 Not Found` if the API contract requires the entry to exist and the update reports "not found".
+- Other appropriate status codes if LDAP fails due to authentication, insufficient permissions, schema violations, or infrastructure issues.
 
-Không mặc định dùng `404` cho bất kỳ `NameNotFoundException` nào ở mọi nơi: nếu nguyên nhân thực là **nhánh cha cấu hình sai**, hệ thống đang có lỗi triển khai, cần báo vận hành thay vì mô tả như thể người dùng đã bị xóa.
+Do not blindly map every `NameNotFoundException` everywhere to `404`: if the real root cause is a **misconfigured parent branch**, the system has a deployment bug that should alert operations rather than pretending the user was deleted.
 
-### Có nên tự tạo entry khi cập nhật không tìm thấy?
+### Should You Auto-Create an Entry When Update Cannot Find It?
 
-**Chỉ tạo khi nghiệp vụ cho phép upsert.** Nếu một lệnh cập nhật hồ sơ bất ngờ tạo tài khoản mới, có thể dẫn đến dữ liệu thiếu `objectClass`, `sn`, `cn`, quyền truy cập sai hoặc bản ghi ngoài dự tính.
+**Only create if business rules permit upsert.** If a profile update unexpectedly creates a new account, it can result in missing `objectClass`, `sn`, `cn`, wrong permissions, or unintended records.
 
-Với nhu cầu *upsert* (có thì cập nhật, chưa có thì tạo), thiết kế một nhánh tạo riêng sử dụng `ldapTemplate.bind(...)` với **đầy đủ thuộc tính bắt buộc** theo schema. Việc thử `modifyAttributes` rồi `bind` sau `NameNotFoundException` không phải một giao dịch nguyên tử: nếu một tiến trình khác tạo entry ở giữa, `bind` có thể gặp `NameAlreadyBoundException`. Cần xử lý xung đột theo hợp đồng nghiệp vụ, không coi mọi lỗi bind là thành công.
+For *upsert* requirements (update if present, create if absent), design a dedicated creation branch using `ldapTemplate.bind(...)` with **all schema-required attributes**. Trying `modifyAttributes` and falling back to `bind` on `NameNotFoundException` is not an atomic transaction: if another process creates the entry in between, `bind` can throw `NameAlreadyBoundException`. Handle conflicts per business contract rather than treating bind failures as success.
 
-## 5. Xóa entry vắng mặt: quyết định tính idempotent
+## 5. Deleting an Absent Entry: Deciding on Idempotency
 
-Một lần gọi `ldapTemplate.unbind(dn)` sẽ xóa entry đích nếu nó tồn tại và **không có entry con**. Nếu DN không tồn tại, thao tác có thể ném `NameNotFoundException`.
+A call to `ldapTemplate.unbind(dn)` deletes the target entry if it exists and **has no child entries**. If the DN does not exist, the call throws `NameNotFoundException`.
 
-Với một chức năng **“đảm bảo entry không còn tồn tại”**, có thể coi entry vốn đã vắng mặt là kết quả thành công; như vậy yêu cầu xóa lặp lại không gây lỗi nghiệp vụ:
+For a **"ensure entry no longer exists"** feature, an already absent entry can be treated as a successful end state; thus repeated delete requests do not raise business errors:
 
 ~~~java
 import javax.naming.Name;
@@ -241,8 +241,8 @@ public class PersonRemovalService {
     }
 
     /**
-     * true: đã xóa trong lần gọi này.
-     * false: entry đã không tồn tại khi LDAP xử lý yêu cầu.
+     * true: deleted during this call.
+     * false: entry already did not exist when LDAP processed the request.
      */
     public boolean deleteIfPresent(String uid) {
         Name dn = LdapNameBuilder.newInstance()
@@ -260,25 +260,25 @@ public class PersonRemovalService {
 }
 ~~~
 
-Hàm này phân biệt **đã xóa trong lần gọi hiện tại** và **đã vắng mặt**, nhưng cả hai đều có thể đáp ứng mục tiêu “entry không còn tồn tại”. Nếu API HTTP quy định `DELETE` luôn trả `204 No Content` khi trạng thái cuối cùng là không còn bản ghi, có thể ánh xạ cả hai kết quả về `204`. Một API cần thông báo có/không có bản ghi bị xóa cũng có thể trả `404` cho lần xóa vắng mặt.
+This method distinguishes between **deleted in this call** and **already absent**, though both satisfy the goal "entry no longer exists". If an HTTP API specifies that `DELETE` always returns `204 No Content` once the final state has no record, both outcomes can map to `204`. An API that needs to report whether a record was deleted can return `404` when absent.
 
-**Chính sách API là lựa chọn nghiệp vụ.** Không nên ràng buộc mã HTTP trực tiếp vào chi tiết ngoại lệ LDAP trong repository.
+**API policy is a business decision.** Do not couple HTTP status codes directly to internal LDAP exception details in the repository.
 
-> **Lưu ý xóa cây:** `unbind(dn)` là xóa entry lá. Nếu entry có con, thao tác không tương đương với “không tìm thấy” và có thể thất bại vì subtree chưa rỗng. Spring LDAP có overload `unbind(dn, boolean recursive)`, nhưng `recursive=true` có thể xóa **nhiều entry**: chỉ dùng khi được yêu cầu rõ và có kiểm soát quyền, phạm vi DN.
+> **Subtree deletion note:** `unbind(dn)` deletes a leaf entry. If the entry has children, the failure is not equivalent to "not found" and fails because the subtree is non-empty. Spring LDAP has an overload `unbind(dn, boolean recursive)`, but `recursive=true` can delete **many entries**: only use it when explicitly required and with strict permission and DN-scope controls.
 
-### So sánh các cách xử lý
+### Comparing Handling Strategies
 
-| Yêu cầu nghiệp vụ | Khi LDAP báo không tìm thấy | Kết quả nên biểu diễn |
+| Business Requirement | When LDAP Reports Not Found | Recommended Representation |
 | --- | --- | --- |
-| Đọc một hồ sơ theo ID | Không có hồ sơ phù hợp | `Optional.empty()` hoặc Not Found ở tầng API |
-| Cập nhật hồ sơ đã có | Không có đích để sửa | Báo Not Found; không tự tạo ngoài hợp đồng |
-| Xóa tài khoản với yêu cầu “phải tồn tại” | Chưa có gì để xóa | Có thể báo Not Found |
-| Dọn dẹp, đồng bộ dữ liệu, xóa lặp lại | Trạng thái mong muốn đã đạt | Chấp nhận “already absent” |
-| Tạo tài khoản mới | Entry đích chưa có | Tạo qua `bind` nếu cha, schema và quyền hợp lệ |
+| Read a profile by ID | No matching profile exists | `Optional.empty()` or Not Found at the API layer |
+| Update an existing profile | No target to modify | Report Not Found; do not create outside contract |
+| Delete account with "must exist" rule | Nothing to delete | May report Not Found |
+| Cleanup, data sync, repeated deletion | Desired state already reached | Accept "already absent" |
+| Create a new account | Target entry does not exist yet | Create via `bind` if parent, schema, and permissions are valid |
 
-## 6. Vì sao không nên luôn gọi “exists” rồi mới modify/delete?
+## 6. Why You Should Not Always Call "Exists" Before Modify/Delete
 
-Một triển khai dễ nghĩ tới là:
+An intuitive implementation might look like:
 
 ~~~java
 if (repository.findByUid(uid).isPresent()) {
@@ -286,29 +286,29 @@ if (repository.findByUid(uid).isPresent()) {
 }
 ~~~
 
-Đoạn mã này không xử lý hoàn toàn trường hợp vắng mặt. Sau khi `lookup` thành công, một tiến trình khác có thể xóa entry trước khi lệnh `unbind` chạy. Khi đó `unbind` vẫn phát sinh `NameNotFoundException`. Hiện tượng này là **race condition**, thường được gọi là *time-of-check to time-of-use* (TOCTOU).
+This snippet does not completely eliminate the absent-entry case. After `lookup` succeeds, another process can delete the entry before `unbind` runs. Then `unbind` still throws `NameNotFoundException`. This phenomenon is a **race condition**, commonly called *time-of-check to time-of-use* (TOCTOU).
 
-Sơ đồ thời gian:
+Timeline diagram:
 
 ~~~text
-Ứng dụng A                   Ứng dụng B
+Application A                Application B
     |                            |
     | lookup(uid=lan)            |
-    | → tồn tại                  |
+    | → exists                   |
     |                            | unbind(uid=lan)
-    |                            | → thành công
+    |                            | → succeeds
     | unbind(uid=lan)            |
     | → NameNotFoundException    |
     |                            |
 ~~~
 
-Với một thao tác sửa/xóa đơn giản, cách dễ dự đoán hơn là **gửi yêu cầu trực tiếp rồi xử lý kết quả thực tế** (như hai phương thức ở trên). Nếu cần đọc trước để kiểm tra một quy tắc nghiệp vụ, vẫn phải tính tới trường hợp entry đổi hoặc biến mất giữa hai lệnh. Cần cơ chế kiểm soát đồng thời phù hợp nếu ứng dụng yêu cầu cập nhật có điều kiện hoặc nhất quán mạnh.
+For a straightforward modify/delete operation, a more predictable pattern is **sending the operation directly and handling the actual result** (like the two methods above). Even when reading first to check a business rule, you must still account for the entry changing or disappearing between the two commands. Proper concurrency control is needed if the application requires conditional updates or strong consistency.
 
-Tính nguyên tử của **một** yêu cầu LDAP Modify trên **một** entry không biến chuỗi `lookup → modify → delete` thành một giao dịch nguyên tử.
+The atomicity of **one** LDAP Modify request on **one** entry does not turn a `lookup → modify → delete` sequence into an atomic transaction.
 
-## 7. Không nhầm “search rỗng” với “base DN không tồn tại”
+## 7. Do Not Confuse "Empty Search" with "Nonexistent Base DN"
 
-Khi tìm một hồ sơ bằng filter, kết quả rỗng có thể hoàn toàn bình thường:
+When searching for a profile with a filter, an empty result can be completely normal:
 
 ~~~java
 import java.util.List;
@@ -317,8 +317,8 @@ import javax.naming.directory.SearchControls;
 import org.springframework.ldap.core.LdapTemplate;
 import org.springframework.ldap.filter.EqualsFilter;
 
-// "ou=people" là search base, phải tồn tại.
-// search filter được escape bởi EqualsFilter.
+// "ou=people" is the search base and must exist.
+// The search filter is escaped by EqualsFilter.
 List<String> uids = ldapTemplate.search(
     "ou=people",
     new EqualsFilter("uid", "hoa").encode(),
@@ -327,87 +327,87 @@ List<String> uids = ldapTemplate.search(
 );
 
 if (uids.isEmpty()) {
-    // Search base hợp lệ, nhưng không có entry nào khớp filter.
+    // Search base is valid, but no entry matches the filter.
 }
 ~~~
 
-Ngược lại, nếu `ou=people` không tồn tại, đây là lỗi **search base không hợp lệ**, khác về bản chất với “không có người dùng Hoa”. Theo mặc định, `LdapTemplate` báo `NameNotFoundException` cho trường hợp base không tồn tại.
+Conversely, if `ou=people` does not exist, that is an **invalid search base** error, fundamentally different from "no user Hoa exists". By default, `LdapTemplate` raises `NameNotFoundException` when the search base does not exist.
 
-Spring LDAP có cấu hình `setIgnoreNameNotFoundException(true)` (hoặc tùy chọn cấu hình tương đương) dành cho **các thao tác search**. Bật cấu hình này có thể làm lỗi search base không tồn tại bị bỏ qua, dẫn đến kết quả dễ bị hiểu nhầm là rỗng. Không nên bật chỉ để “né ngoại lệ” trong chức năng cần phân biệt cấu hình hỏng với truy vấn không khớp. Thiết lập này cũng **không phải** cách để bỏ qua lỗi của `modifyAttributes` hoặc `unbind`.
+Spring LDAP provides `setIgnoreNameNotFoundException(true)` (or an equivalent configuration option) for **search operations**. Enabling it can cause a nonexistent search base error to be swallowed, leading to results that look deceptively empty. Do not turn it on just to "dodge exceptions" in features that need to distinguish broken configuration from unmatched queries. This setting is also **not** a way to ignore errors in `modifyAttributes` or `unbind`.
 
-Đối với tên có thể chứa ký tự đặc biệt, hãy dùng bộ dựng filter của Spring LDAP như `EqualsFilter`; không tự ghép giá trị đầu vào trực tiếp vào biểu thức LDAP filter.
+For names that may contain special characters, use Spring LDAP's filter builders like `EqualsFilter`; never concatenate raw input directly into an LDAP filter expression.
 
-## 8. Chẩn đoán đúng nguyên nhân
+## 8. Diagnosing the Root Cause Properly
 
-Khi nhận được `NameNotFoundException`, hãy lần lượt xác minh:
+When `NameNotFoundException` occurs, verify in order:
 
-1. **DN đích:** kiểm tra cấu trúc và cách escape giá trị RDN; ví dụ `uid=hoa,ou=people`.
-2. **Base DN của `ContextSource`:** xác định ứng dụng có đang nối base đúng một lần hay không.
-3. **Entry cha:** kiểm tra `ou=people,dc=example,dc=org` có thực sự tồn tại trên máy chủ đang kết nối.
-4. **Máy chủ và môi trường:** bảo đảm application đang kết nối đúng LDAP server, cổng, base và dữ liệu thử nghiệm.
-5. **Tài khoản bind và ACL:** xác nhận quyền tra cứu và sửa/xóa; một số máy chủ có thể ẩn sự tồn tại của entry theo quyền.
-6. **Cấu hình kết nối:** TLS/LDAPS, chứng chỉ, referral và timeout được xử lý đúng; lỗi của các phần này không được mặc nhiên quy thành `NameNotFoundException`.
+1. **Target DN:** check structure and RDN value escaping; for example, `uid=hoa,ou=people`.
+2. **`ContextSource` Base DN:** verify whether the application is applying the base exactly once.
+3. **Parent entry:** confirm `ou=people,dc=example,dc=org` actually exists on the connected server.
+4. **Server and environment:** ensure the application connects to the intended LDAP server, port, base, and test dataset.
+5. **Bind account and ACLs:** verify lookup and modify/delete permissions; some servers hide entry existence based on access rights.
+6. **Connection settings:** TLS/LDAPS, certificates, referrals, and timeouts are properly configured; failures here must not be misclassified as `NameNotFoundException`.
 
-Các lỗi khác phải được giữ phân biệt:
+Other errors must remain distinct:
 
-| Dấu hiệu | Nhóm nguyên nhân | Xử lý phù hợp |
+| Symptom | Cause Category | Appropriate Handling |
 | --- | --- | --- |
-| `NameNotFoundException` | DN/entry hoặc nhánh cha không tìm thấy | Kiểm tra DN/base; áp dụng chính sách Not Found nếu cấu hình hợp lệ |
-| `NoPermissionException` hoặc lỗi quyền liên quan | Tài khoản thiếu quyền | Kiểm tra ACL và tài khoản bind; không coi như “đã xóa” |
-| `SchemaViolationException` | Thuộc tính bắt buộc hoặc schema không hợp lệ | Sửa dữ liệu và logic thao tác |
-| `NameAlreadyBoundException` | Cố tạo entry có DN đã tồn tại | Xem xét xung đột ghi hoặc upsert |
-| `ServiceUnavailableException`, timeout hoặc lỗi mạng | Không truy cập được server đáng tin cậy | Báo lỗi hạ tầng, cân nhắc retry có giới hạn |
-| Attribute bị thiếu hoặc rỗng | Entry có thể vẫn tồn tại | Phân biệt dữ liệu rỗng với DN không tồn tại |
+| `NameNotFoundException` | DN/entry or parent branch not found | Check DN/base; apply Not Found policy if configuration is valid |
+| `NoPermissionException` or related access error | Account lacks permissions | Check ACLs and bind account; never treat as "already deleted" |
+| `SchemaViolationException` | Required attribute or schema rule invalid | Fix data and operation logic |
+| `NameAlreadyBoundException` | Attempted to create entry with an existing DN | Handle write conflict or upsert |
+| `ServiceUnavailableException`, timeout, or network error | Unable to reach server reliably | Report infrastructure error; consider bounded retry |
+| Attribute missing or empty | Entry may still exist | Distinguish empty attribute data from nonexistent DN |
 
-Trong log chẩn đoán, có thể lưu mã thao tác (`lookup` / `modify` / `delete`), tên môi trường và mã lỗi đã chuẩn hóa. Hạn chế log DN chứa thông tin cá nhân, giá trị thuộc tính nhạy cảm hoặc credentials. Kết nối nên dùng LDAPS hoặc StartTLS với kiểm tra chứng chỉ và quyền LDAP tối thiểu cần thiết.
+In diagnostic logs, record the operation type (`lookup` / `modify` / `delete`), environment name, and normalized error code. Minimize logging DNs containing personal information, sensitive attribute values, or credentials. Connections should use LDAPS or StartTLS with certificate verification and least-privilege LDAP permissions.
 
-## 9. Các ca kiểm thử nên có
+## 9. Recommended Test Cases
 
-Kiểm thử trên LDAP server dành cho thử nghiệm (chẳng hạn instance độc lập hoặc môi trường tích hợp), với các entry được tạo và dọn dẹp trước/sau mỗi ca.
+Test against a dedicated test LDAP server (such as an isolated instance or integration environment), with entries created and cleaned up before/after each case.
 
-| Ca kiểm thử | Thiết lập | Kỳ vọng |
+| Test Case | Setup | Expected Outcome |
 | --- | --- | --- |
-| Tìm entry đang tồn tại | Tạo `uid=lan` với schema hợp lệ | `findByUid("lan")` trả `Optional` có giá trị |
-| Tìm entry không có | Không tạo `uid=hoa`, nhưng giữ `ou=people` tồn tại | `findByUid("hoa")` trả `Optional.empty()` |
-| Sửa entry không có | Chạy `updateEmailIfPresent("hoa", ...)` | Trả `false`; không tạo entry mới |
-| Sửa entry có thật | Tạo `uid=lan` rồi cập nhật `mail` | Trả `true`; đọc lại thấy email mới |
-| Xóa entry có thật | Tạo entry lá `uid=lan` | Trả `true`; lookup sau đó không tìm thấy |
-| Xóa cùng entry lần thứ hai | Gọi xóa lại sau ca trên | Trả `false` theo hợp đồng của repository; không phát tán lỗi vắng mặt |
-| Search filter không khớp | `ou=people` có thật, không có `uid=hoa` | Nhận danh sách rỗng |
-| Search base sai | Truy vấn tại `ou=missing` | Nhận lỗi base không tồn tại theo mặc định |
-| Thiếu quyền sửa/xóa | Dùng tài khoản chỉ đọc | Phát sinh lỗi quyền; **không** trả `false` như trường hợp entry vắng mặt |
-| Xóa entry có con | Tạo entry cha chứa nhánh con | Xóa không đệ quy thất bại; các entry con không bị xóa |
+| Find existing entry | Create `uid=lan` with valid schema | `findByUid("lan")` returns a populated `Optional` |
+| Find nonexistent entry | Do not create `uid=hoa`, keep `ou=people` present | `findByUid("hoa")` returns `Optional.empty()` |
+| Modify nonexistent entry | Run `updateEmailIfPresent("hoa", ...)` | Returns `false`; does not create a new entry |
+| Modify real entry | Create `uid=lan` then update `mail` | Returns `true`; subsequent read shows new email |
+| Delete real entry | Create leaf entry `uid=lan` | Returns `true`; subsequent lookup finds nothing |
+| Delete same entry a second time | Call delete again after the case above | Returns `false` per repository contract; does not propagate absent error |
+| Unmatched search filter | `ou=people` exists, no `uid=hoa` | Returns empty list |
+| Wrong search base | Query at `ou=missing` | Fails with missing-base error by default |
+| Insufficient modify/delete permission | Use read-only account | Throws permission error; does **not** return `false` as if entry were absent |
+| Delete entry with children | Create parent entry containing child branch | Non-recursive delete fails; child entries are not deleted |
 
-Đừng viết một bài test chỉ kiểm tra `false` khi gọi repository với dữ liệu giả rồi kết luận LDAP đã xử lý đúng. Với chủ đề này, các bài kiểm thử tích hợp cho sự khác nhau giữa DN có/không tồn tại, search rỗng và lỗi ACL mang lại giá trị thực tế.
+Do not write a test that only mocks `false` from a repository and concludes LDAP handles everything properly. For this topic, integration tests covering existing vs. nonexistent DNs, empty searches, and ACL errors deliver real assurance.
 
-### Bài tập thực hành
+### Practice Exercise
 
-Giả sử hệ thống có hai entry:
+Suppose the directory has two entries:
 
 ~~~text
 uid=an,ou=people,dc=example,dc=org
 uid=binh,ou=people,dc=example,dc=org
 ~~~
 
-Hãy viết luồng xử lý cho các yêu cầu:
+Design the handling flow for these requests:
 
-1. Cập nhật `mail` của `uid=an`; trả trạng thái cập nhật thành công.
-2. Cập nhật `mail` của `uid=khong-co`; trả “không tìm thấy” và không tạo entry.
-3. Xóa `uid=binh` hai lần; quyết định thông điệp cho cả lần đầu và lần sau theo chính sách idempotent.
-4. Thay search base bằng `ou=unknown`; giải thích tại sao không nên hiển thị “không có nhân viên nào” khi thực ra cấu hình tìm kiếm sai.
-5. Thử thao tác bằng tài khoản thiếu quyền; bảo đảm ngoại lệ không bị bắt như thể entry đã vắng mặt.
+1. Update `mail` for `uid=an`; return a successful update status.
+2. Update `mail` for `uid=khong-co`; return "not found" and do not create an entry.
+3. Delete `uid=binh` twice; decide the response for both the first and second calls under an idempotent policy.
+4. Change the search base to `ou=unknown`; explain why you should not display "no employees found" when the search configuration is actually broken.
+5. Attempt an operation with an under-privileged account; ensure the exception is not caught as if the entry were absent.
 
-**Gợi ý tự đánh giá:** Một cách triển khai đáng tin cậy phải phân biệt được *entry vắng mặt*, *kết quả tìm kiếm rỗng*, *thiếu thuộc tính*, *thiếu quyền* và *lỗi hạ tầng*. Mỗi trường hợp dẫn tới quyết định nghiệp vụ khác nhau.
+**Self-assessment hints:** A reliable implementation must distinguish *absent entry*, *empty search result*, *missing attribute*, *insufficient permissions*, and *infrastructure failure*. Each case leads to a different business decision.
 
-## 10. Tổng kết
+## 10. Summary
 
-Trong Spring LDAP, `LdapTemplate.lookupContext(...)`, `modifyAttributes(...)` và `unbind(...)` có thể báo `org.springframework.ldap.NameNotFoundException` khi DN liên quan không tồn tại. Hãy bắt ngoại lệ này ở đúng phạm vi thao tác rồi quyết định rõ hành vi: **trả Not Found cho cập nhật bắt buộc có entry**, **trả trạng thái vắng mặt cho lookup**, hoặc **chấp nhận xóa lặp lại** nếu mục tiêu chỉ là bảo đảm entry không còn.
+In Spring LDAP, `LdapTemplate.lookupContext(...)`, `modifyAttributes(...)`, and `unbind(...)` can report `org.springframework.ldap.NameNotFoundException` when the target DN does not exist. Catch this exception at the exact operation boundary and choose clear behavior: **return Not Found for updates requiring an existing entry**, **return an absent state for lookups**, or **accept repeated deletions** when the goal is simply ensuring the entry no longer exists.
 
-Khi chẩn đoán, luôn xem xét DN, base DN và entry cha; giữ nguyên khả năng phân biệt các lỗi quyền, schema và kết nối. Đối với sửa/xóa, việc **thực hiện thao tác rồi xử lý kết quả** tránh được sự tin tưởng sai lầm vào bước kiểm tra tồn tại trước đó, vì dữ liệu LDAP có thể thay đổi giữa hai yêu cầu.
+When diagnosing issues, always check the target DN, base DN, and parent entries while preserving separation from permission, schema, and connection errors. For modify/delete operations, **executing the operation directly and handling the outcome** avoids false confidence in a prior existence check, because LDAP data can change between requests.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): `lookupContext`, `modifyAttributes`, `unbind` và cấu hình `ignoreNameNotFoundException`.
-- [Spring LDAP — NameNotFoundException API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/NameNotFoundException.html): ngoại lệ runtime ánh xạ từ JNDI.
-- [Spring LDAP — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): `ContextSource`, base DN và tùy chọn xử lý kết quả search.
-- [RFC 4511 — Lightweight Directory Access Protocol](https://www.rfc-editor.org/rfc/rfc4511): mã kết quả LDAP và ngữ nghĩa các thao tác cơ bản.
+- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): `lookupContext`, `modifyAttributes`, `unbind`, and `ignoreNameNotFoundException` settings.
+- [Spring LDAP — NameNotFoundException API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/NameNotFoundException.html): runtime exception mapped from JNDI.
+- [Spring LDAP — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): `ContextSource`, base DN, and search result handling options.
+- [RFC 4511 — Lightweight Directory Access Protocol](https://www.rfc-editor.org/rfc/rfc4511): LDAP result codes and semantics of core operations.

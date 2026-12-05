@@ -1,62 +1,62 @@
-# Xác thực kho riêng bằng token, khóa SSH và cấu hình bí mật bên ngoài
+# Authenticating Private Repositories with Tokens, SSH Keys, and External Secret Configuration
 
-Spring Cloud Config Server thường đọc cấu hình từ một Git repository riêng tư. Để clone và fetch repository, Config Server phải xác thực với Git provider bằng một danh tính có quyền đọc. Thông tin này thuộc về kết nối giữa Config Server và Git; các ứng dụng Config Client không cần biết token hoặc khóa SSH dùng để đọc repository.
+Spring Cloud Config Server often reads configuration from a private Git repository. To clone and fetch the repository, Config Server must authenticate with the Git provider using an identity with read permissions. This information belongs to the connection between Config Server and Git; Config Client applications do not need to know the token or SSH key used to read the repository.
 
-Có hai cách phổ biến để xác thực Git từ xa: HTTPS với username và access token, hoặc SSH với cặp khóa công khai/riêng. Dù chọn cách nào, thông tin xác thực phải được cấp cho Config Server từ một nguồn bí mật bên ngoài, chẳng hạn secret manager, secret của nền tảng triển khai hoặc file được mount an toàn. Không đưa token, mật khẩu hay private key vào Git repository cấu hình hoặc vào file application.yml được commit.
+There are two common ways to authenticate remote Git repositories: HTTPS with a username and access token, or SSH with a public/private key pair. Whichever you choose, credentials must be supplied to Config Server from an external secret source, such as a secret manager, deployment platform secret, or securely mounted file. Do not place tokens, passwords, or private keys in the configuration Git repository or in a committed `application.yml` file.
 
-Bài học này tập trung vào xác thực kho riêng và vòng đời của thông tin xác thực trong môi trường vận hành. Nội dung cũng phân biệt bí mật dùng để truy cập Git với bí mật mà ứng dụng cuối cần đọc từ Config Server.
+This lesson focuses on private repository authentication and credential lifecycle management in operational environments. It also distinguishes secrets used to access Git from secrets that end applications need to read from Config Server.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn HTTPS token hoặc SSH deploy key cho Config Server.
-- Cấu hình Git URI và credentials bằng các thuộc tính Spring Cloud Config Server.
-- Nạp bí mật từ environment hoặc secret store mà không commit giá trị nhạy cảm.
-- Giữ xác thực SSH an toàn bằng host key verification.
-- Thiết kế quyền đọc tối thiểu, luân chuyển token/khóa và chẩn đoán lỗi xác thực.
+- Choose between an HTTPS token or an SSH deploy key for Config Server.
+- Configure the Git URI and credentials using Spring Cloud Config Server properties.
+- Load secrets from environment variables or a secret store without committing sensitive values.
+- Keep SSH authentication secure with host key verification.
+- Design least-privilege read access, rotate tokens/keys, and diagnose authentication errors.
 
-## 1. Ai cần xác thực với Git?
+## 1. Who needs to authenticate with Git?
 
-Trong kiến trúc Spring Cloud Config có hai kết nối riêng:
+In the Spring Cloud Config architecture, there are two separate connections:
 
-1. **Config Server → Git provider:** Config Server clone hoặc fetch repository riêng để lấy file cấu hình. Đây là nơi cần Git token hoặc SSH private key.
-2. **Config Client → Config Server:** ứng dụng Spring Boot gọi API của Config Server để nhận cấu hình. Nếu Config Server được bảo vệ, client cần cơ chế xác thực với Config Server, chẳng hạn HTTP Basic hoặc OAuth2 theo thiết kế triển khai.
+1. **Config Server → Git provider:** Config Server clones or fetches the private repository to retrieve configuration files. This is where a Git token or SSH private key is needed.
+2. **Config Client → Config Server:** a Spring Boot application calls the Config Server API to receive configuration. If Config Server is protected, the client needs an authentication mechanism with Config Server, such as HTTP Basic or OAuth2 depending on the deployment design.
 
-Git credential không được chuyển tiếp đến Config Client. Client chỉ cần quyền đọc API cấu hình mà nó được phép truy cập. Không đặt Git token trong file cấu hình mà Config Server phân phối cho các ứng dụng.
+Git credentials are not forwarded to Config Clients. A client only needs permission to read the configuration API it is authorized to access. Do not place Git tokens inside configuration files that Config Server distributes to applications.
 
 ~~~mermaid
 flowchart LR
-    G["Git provider / private repository"] <-->|"HTTPS token hoặc SSH key"| S["Spring Cloud Config Server"]
-    S -->|"Environment API qua TLS và xác thực riêng"| C["Spring Boot Config Client"]
-    V["Secret manager / platform secret"] -->|"Cấp credential runtime"| S
+    G["Git provider / private repository"] <-->|"HTTPS token or SSH key"| S["Spring Cloud Config Server"]
+    S -->|"Environment API over TLS with separate auth"| C["Spring Boot Config Client"]
+    V["Secret manager / platform secret"] -->|"Supply runtime credentials"| S
 ~~~
 
-Ví dụ, repository có URI:
+For example, a repository has the URI:
 
 ~~~text
 https://git.example.com/platform/config-repo.git
 ~~~
 
-Config Server cần token để đọc repository. Một ứng dụng như order-service chỉ gọi Config Server theo application/profile/label; nó không cần biết token Git là gì.
+Config Server needs a token to read the repository. An application such as `order-service` only calls Config Server by application/profile/label; it does not need to know what the Git token is.
 
-## 2. Chuẩn bị quyền truy cập tối thiểu
+## 2. Preparing least-privilege access
 
-Nên tạo một danh tính riêng cho Config Server, ví dụ service account hoặc bot account chuyên đọc cấu hình. Không dùng token cá nhân của lập trình viên làm credential lâu dài cho production.
+Create a dedicated identity for Config Server, such as a service account or bot account specialized for reading configuration. Do not use a developer's personal token as a long-lived production credential.
 
-Danh tính đó chỉ cần quyền đọc repository. Tên quyền cụ thể phụ thuộc Git provider, nhưng nguyên tắc là:
+That identity only needs repository read access. Specific permission names depend on the Git provider, but the principles are:
 
-- Chỉ cấp quyền đọc nội dung repository cần thiết.
-- Giới hạn token vào đúng repository hoặc nhóm repository liên quan nếu provider hỗ trợ.
-- Đặt thời hạn hết hạn và lịch luân chuyển.
-- Không cấp quyền push, tạo branch, quản lý thành viên hoặc quản trị repository nếu Config Server chỉ clone/fetch.
-- Dùng credential riêng cho development, staging và production khi các môi trường có ranh giới quyền khác nhau.
+- Grant only the read permissions required for the repository content.
+- Scope the token to the exact repository or relevant repository group if the provider supports it.
+- Set an expiration time and a rotation schedule.
+- Do not grant push, branch creation, member management, or repository admin permissions if Config Server only clones/fetches.
+- Use separate credentials for development, staging, and production when environments have distinct permission boundaries.
 
-Nếu provider hỗ trợ deploy token hoặc deploy key chỉ đọc, đây thường là lựa chọn phù hợp cho một dịch vụ chỉ cần lấy cấu hình. Hãy kiểm tra chính sách của provider để bảo đảm quyền thực tế đúng với mục tiêu read-only.
+If the provider supports read-only deploy tokens or deploy keys, this is usually a suitable choice for a service that only needs to retrieve configuration. Check the provider's policy to ensure actual permissions match the read-only goal.
 
-## 3. HTTPS với username và access token
+## 3. HTTPS with username and access token
 
-Với HTTPS, Spring Cloud Config Server hỗ trợ HTTP Basic authentication đến Git repository bằng hai thuộc tính riêng: username và password. Trong môi trường dùng personal access token hoặc deploy token, token thường được truyền ở trường password; username phải theo yêu cầu của Git provider.
+For HTTPS, Spring Cloud Config Server supports HTTP Basic authentication to a Git repository using two separate properties: `username` and `password`. In environments using a personal access token or deploy token, the token is typically passed in the `password` field; `username` must follow the Git provider's requirements.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~yaml
 spring:
@@ -70,21 +70,21 @@ spring:
           clone-on-start: true
 ~~~
 
-Các giá trị CONFIG_GIT_USERNAME và CONFIG_GIT_TOKEN được cấp lúc chạy từ secret store hoặc môi trường triển khai. Trong repository ứng dụng chỉ lưu tên biến tham chiếu, không lưu giá trị token thực.
+The values `CONFIG_GIT_USERNAME` and `CONFIG_GIT_TOKEN` are supplied at runtime from a secret store or deployment environment. Only reference variable names are stored in the application repository, not actual token values.
 
-Không nhúng token trực tiếp vào URI như:
+Do not embed tokens directly into the URI such as:
 
 ~~~text
 https://username:token@git.example.com/platform/config-repo.git
 ~~~
 
-Credential trong URL dễ xuất hiện trong log, exception, lịch sử lệnh, dashboard giám sát hoặc thông tin chẩn đoán. Tài liệu Spring Cloud Config hướng dẫn khai báo username và password thành thuộc tính riêng thay vì đặt trong URI.
+Credentials in URLs easily leak into logs, exceptions, command histories, monitoring dashboards, or diagnostic outputs. Spring Cloud Config documentation recommends declaring `username` and `password` as separate properties rather than placing them in the URI.
 
-Với Git provider dùng token, cần xác minh định dạng username theo loại token. Một số provider yêu cầu username của service account; một số loại deploy token dùng username do provider cấp. Không giả định mọi provider đều chấp nhận cùng một username.
+With Git providers using tokens, verify the username format according to the token type. Some providers require the service account's username; some deploy token types use a provider-issued username. Do not assume all providers accept the same username.
 
-### Cấu hình qua biến môi trường
+### Configuring via environment variables
 
-Spring Boot hỗ trợ relaxed binding từ biến môi trường. Các thuộc tính Git tương ứng có thể được cấp bằng tên biến:
+Spring Boot supports relaxed binding from environment variables. The corresponding Git properties can be supplied using variable names:
 
 ~~~text
 SPRING_CLOUD_CONFIG_SERVER_GIT_URI
@@ -92,11 +92,11 @@ SPRING_CLOUD_CONFIG_SERVER_GIT_USERNAME
 SPRING_CLOUD_CONFIG_SERVER_GIT_PASSWORD
 ~~~
 
-Ví dụ, nền tảng triển khai inject CONFIG_GIT_TOKEN vào biến SPRING_CLOUD_CONFIG_SERVER_GIT_PASSWORD trước khi khởi chạy Config Server. Cần bảo đảm biến được cấp trong môi trường tiến trình, giới hạn quyền xem cấu hình triển khai và tránh in environment ra log.
+For example, the deployment platform injects `CONFIG_GIT_TOKEN` into `SPRING_CLOUD_CONFIG_SERVER_GIT_PASSWORD` before starting Config Server. Ensure the variable is provided in the process environment, restrict read access to deployment configurations, and avoid printing environment variables to logs.
 
-### Cấu hình qua secret file
+### Configuring via secret files
 
-Một lựa chọn khác là mount secret thành file và dùng Spring Boot Config Data import kiểu configtree. Ví dụ:
+Another option is mounting secrets as files and using Spring Boot Config Data import of type `configtree`. Example:
 
 ~~~yaml
 spring:
@@ -111,33 +111,33 @@ spring:
           clone-on-start: true
 ~~~
 
-Thư mục /run/secrets có thể chứa file với tên trùng property key:
+The `/run/secrets` directory can contain a file whose name matches the property key:
 
 ~~~text
 /run/secrets/
   spring.cloud.config.server.git.password
 ~~~
 
-Nội dung file là token. Config tree đưa nội dung file thành property tương ứng để Spring Cloud Config Server sử dụng. Cách này hữu ích khi nền tảng container hoặc secret manager đã hỗ trợ mount secret dưới dạng file. Quyền đọc file phải giới hạn cho user chạy Config Server; không bake file secret vào image và không commit nó vào repository.
+The file content is the token. Config tree maps the file content to the corresponding property for Spring Cloud Config Server to use. This approach is helpful when the container platform or secret manager already supports mounting secrets as files. File permissions must be restricted to the user running Config Server; do not bake secret files into the image and do not commit them to the repository.
 
-Với secret bắt buộc ở production, không nên dùng tiền tố optional cho configtree import nếu việc thiếu secret phải làm ứng dụng dừng khởi động.
+For mandatory secrets in production, avoid using the `optional:` prefix for `configtree` import if a missing secret should cause the application to fail startup.
 
-## 4. SSH với deploy key
+## 4. SSH with deploy keys
 
-SSH sử dụng một cặp khóa:
+SSH uses a key pair:
 
-- **Public key:** đăng ký tại Git provider dưới dạng deploy key hoặc khóa của service account, với quyền read-only nếu chỉ cần clone/fetch.
-- **Private key:** chỉ đặt ở Config Server hoặc secret store cấp credential cho Config Server. Không commit private key, không gửi cho Config Client và không chia sẻ giữa người dùng.
+- **Public key:** registered at the Git provider as a deploy key or service account key, with read-only permissions if only clone/fetch is needed.
+- **Private key:** placed only on Config Server or the secret store supplying credentials to Config Server. Do not commit the private key, send it to Config Clients, or share it among users.
 
-Git URI có dạng SSH, ví dụ:
+The Git URI uses SSH format, for example:
 
 ~~~text
 git@git.example.com:platform/config-repo.git
 ~~~
 
-Spring Cloud Config dùng JGit để truy cập repository. Theo mặc định, JGit có thể đọc SSH configuration trên filesystem của server, chẳng hạn ~/.ssh/known_hosts và cấu hình SSH hệ thống. Cách này có thể dùng trong máy chủ được quản lý ổn định. Trong container hoặc môi trường cloud, filesystem thường được quản lý khác; khi đó có thể cấu hình SSH bằng các thuộc tính của Spring Cloud Config.
+Spring Cloud Config uses JGit to access the repository. By default, JGit can read SSH configuration on the server's filesystem, such as `~/.ssh/known_hosts` and system SSH config. This works on stably managed servers. In containers or cloud environments, the filesystem is often managed differently; in those cases, SSH can be configured using Spring Cloud Config properties.
 
-Ví dụ cấu hình property-based SSH:
+Example property-based SSH configuration:
 
 ~~~yaml
 spring:
@@ -154,29 +154,29 @@ spring:
           clone-on-start: true
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- ignore-local-ssh-settings bật cấu hình SSH thông qua property thay vì lấy cấu hình SSH local.
-- private-key chứa nội dung private key hợp lệ.
-- host-key và host-key-algorithm xác định host key của Git server để kiểm tra danh tính máy chủ.
-- strict-host-key-checking giữ việc xác minh host key ở trạng thái bật.
-- clone-on-start yêu cầu Config Server clone repository lúc khởi động để phát hiện sớm URI hoặc credential không hợp lệ.
+- `ignore-local-ssh-settings` enables configuring SSH through properties instead of reading local SSH configuration.
+- `private-key` contains valid private key content.
+- `host-key` and `host-key-algorithm` specify the Git server's host key to verify server identity.
+- `strict-host-key-checking` keeps host key verification enabled.
+- `clone-on-start` instructs Config Server to clone the repository at startup to detect invalid URIs or credentials early.
 
-Khi ignore-local-ssh-settings=true và strict-host-key-checking=true, Config Server phải có host-key hoặc known-hosts-file để đối chiếu host key của Git server. Nếu không có thông tin để xác minh, Config Server sẽ không thể xác thực an toàn host key và có thể từ chối khởi động. Không đặt strict-host-key-checking=false chỉ để làm cho kết nối chạy được; tùy chọn đó chấp nhận host key bất kỳ và mở ra nguy cơ máy chủ trung gian giả mạo Git server.
+When `ignore-local-ssh-settings=true` and `strict-host-key-checking=true`, Config Server must have `host-key` or `known-hosts-file` to verify the Git server's host key. Without verification information, Config Server cannot securely authenticate the host key and may refuse to start. Do not set `strict-host-key-checking=false` just to make the connection work; that option accepts any host key and opens the risk of a man-in-the-middle server impersonating the Git server.
 
-Nếu dùng known-hosts-file, file known_hosts phải chứa khóa máy chủ tương ứng với hostname trong Git URI. Kiểm tra fingerprint của Git server qua kênh tin cậy trước khi đưa host key vào file. Đừng tự lấy một khóa chưa xác minh từ kết nối đang bị nghi ngờ.
+If using `known-hosts-file`, the `known_hosts` file must contain the host key matching the hostname in the Git URI. Verify the Git server's fingerprint through a trusted channel before adding the host key to the file. Do not blindly grab an unverified key from a suspect connection.
 
-### Định dạng private key
+### Private key format
 
-JGit và phiên bản Spring Cloud Config đang dùng có thể có yêu cầu cụ thể về định dạng private key. Tài liệu hiện hành có lưu ý trường hợp RSA key phải ở định dạng PEM mà JGit hỗ trợ; một private key bắt đầu bằng OPENSSH PRIVATE KEY có thể không được phiên bản thư viện tương ứng chấp nhận. Khi gặp lỗi private key invalid, hãy kiểm tra loại key, định dạng và phiên bản JGit/Spring Cloud Config trước khi thay đổi cấu hình.
+JGit and the Spring Cloud Config version in use may have specific requirements for private key format. Current documentation notes cases where RSA keys must be in a PEM format supported by JGit; a private key starting with `OPENSSH PRIVATE KEY` may not be accepted by the corresponding library version. When encountering an invalid private key error, check the key type, format, and JGit/Spring Cloud Config version before changing configuration.
 
-Không đưa nội dung private key vào tài liệu, ticket hoặc log. Nếu private key có passphrase, hãy kiểm tra thuộc tính hỗ trợ của phiên bản Spring Cloud Config đang dùng và cấp passphrase từ secret store theo cùng nguyên tắc.
+Do not put private key contents into documentation, tickets, or logs. If the private key has a passphrase, check the supported property in your Spring Cloud Config version and supply the passphrase from a secret store following the same principles.
 
-## 5. Nạp SSH key từ secret bên ngoài
+## 5. Loading SSH keys from external secrets
 
-Private key thường là nội dung nhiều dòng. Truyền trực tiếp qua biến môi trường có thể làm mất newline hoặc bị hệ thống triển khai escape sai. Nếu nền tảng hỗ trợ mount secret file, hãy ưu tiên cách cấp file hoặc configtree.
+Private keys are typically multi-line content. Passing them directly through environment variables can strip newlines or cause improper escaping by the deployment system. If the platform supports mounting secret files, prefer file mounting or `configtree`.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spring:
@@ -193,7 +193,7 @@ spring:
           clone-on-start: true
 ~~~
 
-Thư mục secret có thể chứa:
+The secret directory can contain:
 
 ~~~text
 /run/secrets/
@@ -201,88 +201,88 @@ Thư mục secret có thể chứa:
   spring.cloud.config.server.git.host-key
 ~~~
 
-Nếu dùng host-key thay vì known-hosts-file, cần cung cấp đúng host key và thuật toán tương ứng. Nếu dùng known-hosts-file, cấu hình đường dẫn đến file đó và bảo đảm file chứa host key đã được xác minh. Private key phải có quyền file hạn chế, chỉ user chạy Config Server đọc được.
+If using `host-key` instead of `known-hosts-file`, supply the exact host key and matching algorithm. If using `known-hosts-file`, configure the path to that file and ensure it contains verified host keys. The private key must have restricted file permissions, readable only by the user running Config Server.
 
-Một cách khác là nền tảng quản lý bí mật inject nội dung private key vào CONFIG_GIT_PRIVATE_KEY và host key vào CONFIG_GIT_HOST_KEY. Khi dùng cách này, phải bảo toàn toàn bộ newline của key; kiểm thử khởi động trong cùng cách đóng gói và triển khai thực tế.
+Alternatively, the secret management platform injects the private key content into `CONFIG_GIT_PRIVATE_KEY` and the host key into `CONFIG_GIT_HOST_KEY`. When using this approach, preserve all newlines in the key; test startup using the exact actual packaging and deployment method.
 
-## 6. Không nhầm Git credential với secret của ứng dụng
+## 6. Do not confuse Git credentials with application secrets
 
-Có hai loại bí mật khác nhau trong hệ thống:
+There are distinct types of secrets in the system:
 
-| Loại bí mật | Ai sử dụng? | Nơi quản lý |
+| Secret type | Who uses it? | Where it is managed |
 |---|---|---|
-| Git token hoặc SSH private key | Config Server để clone/fetch repository | Secret store của Config Server |
-| Database password, API token của nghiệp vụ | Ứng dụng Config Client | Secret manager hoặc cơ chế mã hóa/phân phối phù hợp cho ứng dụng |
-| Credential để gọi Config Server | Config Client | Secret store hoặc danh tính workload của client |
-| Host key của Git server | Config Server để xác minh máy chủ SSH | Cấu hình SSH đáng tin cậy của Config Server |
+| Git token or SSH private key | Config Server to clone/fetch the repository | Config Server secret store |
+| Database password, business API token | Config Client application | Secret manager or appropriate encryption/distribution mechanism for the application |
+| Credential to call Config Server | Config Client | Client secret store or workload identity |
+| Git server host key | Config Server to verify the SSH server | Trusted SSH configuration of Config Server |
 
-Spring Cloud Config có thể mã hóa các giá trị cấu hình ứng dụng, ví dụ giá trị ciphertext có tiền tố {cipher}, để repository chứa dữ liệu đã mã hóa thay cho secret dạng rõ. Cơ chế này phục vụ bí mật được phân phối đến ứng dụng, chẳng hạn database password. Nó không thay thế việc bảo vệ Git token hoặc private key mà Config Server cần để đọc repository.
+Spring Cloud Config can encrypt application configuration values, such as ciphertext values prefixed with `{cipher}`, so the repository stores encrypted data instead of plaintext secrets. This mechanism serves secrets distributed to applications, such as database passwords. It does not replace protecting the Git token or private key that Config Server needs to read the repository.
 
-Khóa mã hóa/giải mã của Config Server cũng cần được quản lý riêng. Không lưu khóa giải mã cạnh ciphertext trong cùng Git repository. Nếu dùng secret manager, cần giới hạn ai có thể đọc, mã hóa khi lưu và khi truyền, đồng thời audit các lần truy cập.
+Config Server's encryption/decryption key also needs separate management. Do not store the decryption key alongside ciphertext in the same Git repository. If using a secret manager, restrict who can read it, encrypt at rest and in transit, and audit access events.
 
-## 7. Luân chuyển token và khóa SSH
+## 7. Rotating tokens and SSH keys
 
-Credential có thời hạn hoặc có thể bị lộ cần có quy trình thay thế rõ ràng. Không đợi đến khi token hết hạn mới phát hiện Config Server không thể đọc repository.
+Credentials that expire or may be exposed require a clear replacement procedure. Do not wait until a token expires to discover that Config Server can no longer read the repository.
 
-Một quy trình luân chuyển an toàn:
+A safe rotation procedure:
 
-1. Tạo credential mới cho đúng service account, deploy token hoặc deploy key; cấp quyền đọc tối thiểu.
-2. Đưa credential mới vào secret store dưới một phiên bản mới, giữ lại credential cũ trong thời gian chuyển đổi có kiểm soát.
-3. Cập nhật secret được Config Server sử dụng và triển khai/restart các instance cần nhận giá trị mới. Biến môi trường và file secret đã được inject vào process không nhất thiết tự thay đổi khi secret store cập nhật.
-4. Kiểm tra từng Config Server instance có thể clone hoặc fetch repository bằng credential mới. Nếu có nhiều replica, xác nhận tất cả đều nhận đúng secret version.
-5. Sau khi các instance hoạt động ổn định, thu hồi token hoặc xóa deploy key cũ tại Git provider.
-6. Ghi lại thời điểm thay đổi, owner, phạm vi quyền và thời hạn credential mới.
+1. Create a new credential for the appropriate service account, deploy token, or deploy key; grant minimum read permissions.
+2. Put the new credential into the secret store as a new version, keeping the old credential during a controlled transition window.
+3. Update the secret used by Config Server and deploy/restart the instances that need to pick up the new value. Environment variables and secret files already injected into a process do not necessarily change automatically when the secret store updates.
+4. Verify each Config Server instance can clone or fetch the repository using the new credential. If there are multiple replicas, confirm all received the right secret version.
+5. Once instances are operating stably, revoke the old token or remove the old deploy key at the Git provider.
+6. Record the change timestamp, owner, permission scope, and expiration of the new credential.
 
-Nếu token hoặc private key bị lộ, thu hồi credential bị lộ ngay, kiểm tra log/audit để xác định phạm vi ảnh hưởng, tạo credential thay thế và xác minh Config Server đã kết nối lại. Không chỉ xóa secret khỏi file hoặc Git commit hiện tại; lịch sử Git, build log, artifact và log triển khai có thể vẫn chứa giá trị cũ.
+If a token or private key is compromised, revoke the exposed credential immediately, inspect logs/audits to determine impact scope, generate a replacement credential, and verify Config Server reconnects. Do not merely delete the secret from the current file or Git commit; Git history, build logs, artifacts, and deployment logs may still contain the old value.
 
-Với SSH deploy key, có thể tạo cặp khóa mới và đăng ký public key mới trước khi thay private key trong secret store. Sau khi xác nhận kết nối bằng key mới, xóa public key cũ khỏi Git provider. Không chia sẻ một private key dùng chung cho nhiều hệ thống không liên quan.
+With SSH deploy keys, you can generate a new key pair and register the new public key before replacing the private key in the secret store. After verifying connectivity with the new key, delete the old public key from the Git provider. Do not share one common private key across multiple unrelated systems.
 
-## 8. Kiểm tra kết nối và xử lý lỗi
+## 8. Verifying connectivity and handling errors
 
-Có thể bật clone-on-start trong giai đoạn triển khai để Config Server thử clone repository ngay khi khởi động. Nếu URI, token hoặc SSH key sai, lỗi xuất hiện sớm thay vì đợi đến request cấu hình đầu tiên. Trong môi trường cần sẵn sàng cao, hãy kết hợp kiểm tra health của Git backend và giám sát lần fetch gần nhất.
+You can enable `clone-on-start` during deployment so Config Server attempts to clone the repository immediately at startup. If the URI, token, or SSH key is wrong, errors surface early rather than waiting until the first config request. In high-availability environments, combine Git backend health checks with monitoring of the most recent fetch.
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| HTTPS trả 401 | Username hoặc token sai, hết hạn hoặc sai loại token | Xác nhận username theo provider, secret version và thời hạn |
-| HTTPS trả 403 | Danh tính hợp lệ nhưng thiếu quyền đọc repository | Kiểm tra repository scope, deploy token permission và policy |
-| SSH báo publickey denied | Public key chưa đăng ký, private key không khớp hoặc user SSH sai | Đối chiếu URI, deploy key và fingerprint public key |
-| SSH báo private key invalid | Key sai định dạng hoặc nội dung bị mất newline | Kiểm tra định dạng được JGit hỗ trợ và cách mount secret |
-| SSH host key verification failed | Host key thay đổi hoặc known_hosts/hostKey sai | Xác minh fingerprint qua kênh tin cậy rồi cập nhật host key |
-| Kết nối timeout hoặc DNS lỗi | Mạng, DNS, firewall, proxy hoặc route không đúng | Kiểm tra đường mạng từ chính Config Server đến Git provider |
-| Config Server khởi động được nhưng request đầu tiên lỗi | Repository được clone lazy khi có request đầu tiên | Bật clone-on-start để phát hiện lỗi sớm |
-| Một replica đọc được, replica khác không | Secret hoặc quyền mạng giữa các instance khác nhau | So sánh secret version, network policy và log từng instance |
+| HTTPS returns 401 | Wrong or expired username or token, or wrong token type | Confirm username per provider, secret version, and expiration |
+| HTTPS returns 403 | Valid identity but missing repository read permission | Check repository scope, deploy token permissions, and policy |
+| SSH reports publickey denied | Public key not registered, private key mismatch, or wrong SSH user | Match URI, deploy key, and public key fingerprint |
+| SSH reports private key invalid | Wrong key format or content lost newlines | Check format supported by JGit and how secret is mounted |
+| SSH host key verification failed | Host key changed or wrong `known_hosts`/`hostKey` | Verify fingerprint via a trusted channel and update host key |
+| Connection timeout or DNS failure | Network, DNS, firewall, proxy, or route misconfiguration | Check network path directly from Config Server to the Git provider |
+| Config Server starts but first request fails | Repository is cloned lazily on the first request | Enable `clone-on-start` to detect errors early |
+| One replica reads, another fails | Secret or network permissions differ between instances | Compare secret versions, network policies, and per-instance logs |
 
-Không bật log debug chứa HTTP Authorization header, token, private key hoặc toàn bộ environment để chẩn đoán. Khi cần chia sẻ log, hãy che giá trị nhạy cảm trước. Có thể log URI đã loại credentials, mã lỗi, tên repository, thời điểm fetch và danh tính service account ở mức không tiết lộ bí mật.
+Do not enable debug logging that exposes HTTP Authorization headers, tokens, private keys, or the full environment for diagnostics. When sharing logs, mask sensitive values beforehand. You may log the credential-stripped URI, error codes, repository name, fetch timestamp, and service account identity at a level that does not reveal secrets.
 
-## 9. Checklist cấu hình production
+## 9. Production configuration checklist
 
-Trước khi đưa Config Server kết nối repository riêng vào production, hãy xác nhận:
+Before moving Config Server connected to a private repository into production, confirm:
 
-- Git URI dùng HTTPS hoặc SSH đúng endpoint; URI không chứa username/token.
-- Credential thuộc service account hoặc deploy identity riêng, chỉ có quyền đọc cần thiết.
-- Token có hạn sử dụng và có lịch rotation; SSH private key được giữ trong secret store.
-- SSH host key verification được bật; host key hoặc known_hosts đã được xác minh.
-- TLS certificate của Git server được kiểm tra; không tắt SSL validation để né lỗi certificate.
-- Secret được inject lúc chạy, không nằm trong Git, image hoặc build artifact.
-- Config Server có quyền đọc secret nhưng Config Client không có quyền đọc Git credential.
-- Clone-on-start hoặc health check phù hợp giúp phát hiện lỗi repository sớm.
-- Các instance Config Server dùng cùng revision secret và có quyền mạng nhất quán.
-- Quy trình rotation, thu hồi và xử lý credential bị lộ đã được kiểm thử.
+- The Git URI uses HTTPS or SSH pointing to the right endpoint; the URI does not contain a username/token.
+- Credentials belong to a dedicated service account or deploy identity with only required read permissions.
+- Tokens have expiration dates and a rotation schedule; SSH private keys are stored in a secret store.
+- SSH host key verification is enabled; the host key or `known_hosts` has been verified.
+- The Git server's TLS certificate is validated; SSL validation is not disabled to bypass certificate errors.
+- Secrets are injected at runtime, not baked into Git, container images, or build artifacts.
+- Config Server has permission to read Git secrets, while Config Clients cannot read Git credentials.
+- `clone-on-start` or suitable health checks detect repository errors early.
+- Config Server instances use the same secret revision and consistent network permissions.
+- Procedures for rotation, revocation, and handling compromised credentials have been tested.
 
-## 10. Tự kiểm tra
+## 10. Self-check
 
-1. Vì sao Git token cần được cấp cho Config Server mà không cần gửi đến Config Client?
-2. Khi dùng HTTPS, vì sao nên khai báo username và password riêng thay vì nhúng token vào Git URI?
-3. Deploy key read-only khác SSH key cá nhân của lập trình viên ở mục đích và quyền sở hữu như thế nào?
-4. Khi bật ignore-local-ssh-settings và strict-host-key-checking, Config Server cần hostKey hoặc knownHostsFile để làm gì?
-5. Vì sao không nên tắt strict host key checking để khắc phục lỗi kết nối SSH?
-6. Nếu cập nhật token trong secret manager, vì sao cần kiểm tra và triển khai lại các Config Server instance?
-7. {cipher} trong repository cấu hình bảo vệ loại secret nào, và vì sao nó không thay thế Git credential?
-8. Khi Config Server trả lỗi 403 từ Git provider, cần kiểm tra quyền nào trước khi tạo token mới?
+1. Why should a Git token be supplied to Config Server without being sent to Config Clients?
+2. When using HTTPS, why should `username` and `password` be declared separately rather than embedding the token in the Git URI?
+3. How does a read-only deploy key differ from a developer's personal SSH key in purpose and ownership?
+4. When `ignore-local-ssh-settings` and `strict-host-key-checking` are enabled, what does Config Server need `hostKey` or `knownHostsFile` for?
+5. Why should you not disable strict host key checking to resolve SSH connection errors?
+6. If you update a token in the secret manager, why do you need to check and redeploy/restart Config Server instances?
+7. What type of secrets does `{cipher}` in the configuration repository protect, and why does it not replace Git credentials?
+8. When Config Server receives a 403 error from the Git provider, which permissions should be checked before creating a new token?
 
-Hãy triển khai thử trong môi trường development với một repository riêng chỉ chứa cấu hình giả lập. Tạo một service identity có quyền đọc, cấu hình Config Server lần lượt bằng HTTPS token và SSH deploy key, rồi bật clone-on-start để xác nhận mỗi cách xác thực hoạt động. Sau đó thay secret bằng một phiên bản mới, triển khai lại Config Server, xác minh fetch thành công và thu hồi credential cũ. Tuyệt đối không dùng token hoặc private key thật trong bài thực hành hoặc repository học tập.
+Try implementing this in a development environment with a private repository containing only mock configuration. Create a read-only service identity, configure Config Server sequentially with an HTTPS token and an SSH deploy key, and enable `clone-on-start` to confirm each authentication method works. Then rotate the secret with a new version, redeploy Config Server, verify fetching succeeds, and revoke the old credential. Never use real tokens or private keys in practice exercises or learning repositories.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Config — Git Backend: Authentication and SSH configuration](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/git-backend.html)
 - [Spring Cloud Config — Server](https://docs.spring.io/spring-cloud-config/reference/server.html)

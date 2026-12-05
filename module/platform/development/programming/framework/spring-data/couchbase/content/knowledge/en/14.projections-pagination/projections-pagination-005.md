@@ -1,56 +1,56 @@
-# Page, Slice và chi phí truy vấn đếm tổng
+# Page, Slice, and Total Count Query Cost
 
-Trong **Spring Data Couchbase**, một API danh sách có thể trả 20 khách hàng, nhưng để hiển thị nhãn “Trang 1/12.435” hệ thống còn cần biết **tổng số khách hàng khớp điều kiện lọc**. Truy vấn lấy 20 hàng và truy vấn đếm tất cả hàng khớp điều kiện là hai bài toán khác nhau. Trên tập dữ liệu lớn, chính việc tính tổng có thể tạo thêm độ trễ và chi phí đáng kể.
+In **Spring Data Couchbase**, a list API might return 20 customers, yet to display a label like "Page 1/12,435" the system must also know the **total number of customers matching the filter criteria**. Fetching 20 rows and counting every matching row are two distinct problems. On large datasets, computing the total can introduce significant latency and cost.
 
-Spring Data cung cấp hai kiểu kết quả phân trang phổ biến:
+Spring Data provides two common paginated result types:
 
-- **`Page<T>`**: trả nội dung trang và metadata về **tổng số phần tử, tổng số trang**.
-- **`Slice<T>`**: trả nội dung trang và thông tin **có trang tiếp theo hay không**; không cần tổng số toàn bộ tập kết quả.
+- **`Page<T>`**: returns the page content plus metadata for **total elements and total pages**.
+- **`Slice<T>`**: returns the page content plus whether **a next page exists**, without needing the total across the entire result set.
 
-Bài học thuộc chương **Chiếu và phân trang** của module **SPRING_DATA_COUCHBASE**. Ta sẽ kết hợp Spring Data repository, document mapping, SQL++, `CouchbaseTemplate`/SDK, secondary index và API reactive để hiểu khi nào chọn `Page`, `Slice` hoặc truy vấn giới hạn tự quản. Mục tiêu là bảo đảm **đúng dữ liệu, đúng hợp đồng API và chi phí vận hành có thể dự đoán**, thay vì mặc nhiên yêu cầu `COUNT(*)` cho mọi lần tải danh sách.
+This lesson belongs to the **Projections and Pagination** chapter of the **SPRING_DATA_COUCHBASE** module. We combine Spring Data repositories, document mapping, SQL++, `CouchbaseTemplate`/SDK, secondary indexes, and reactive APIs to understand when to pick `Page`, `Slice`, or self-managed bounded queries. The goal is ensuring **accurate data, clear API contracts, and predictable operational cost**, rather than blindly issuing `COUNT(*)` for every list load.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích metadata của `Page`, `Slice`, `List` và `Pageable`.
-2. Viết repository method phân trang cho Spring Data Couchbase.
-3. Phân tích vì sao `Page` có thể cần truy vấn `COUNT`, còn `Slice` thường dùng kỹ thuật `pageSize + 1`.
-4. Viết SQL++ dữ liệu và SQL++ đếm có cùng điều kiện lọc.
-5. Phân biệt chi phí `COUNT` với chi phí `LIMIT/OFFSET`, đọc kế hoạch `EXPLAIN` và đánh giá covering index.
-6. Quyết định khi nào cần tổng chính xác, tổng trì hoãn, tổng ước lượng hoặc không cần tổng.
-7. Xử lý sắp xếp ổn định, keyset pagination, truy vấn sau ghi và thay đổi đồng thời.
+1. Explain the metadata of `Page`, `Slice`, `List`, and `Pageable`.
+2. Write paginated repository methods for Spring Data Couchbase.
+3. Analyze why `Page` may require a `COUNT` query, while `Slice` typically uses the `pageSize + 1` technique.
+4. Write data SQL++ and count SQL++ sharing identical filter predicates.
+5. Distinguish `COUNT` cost from `LIMIT/OFFSET` cost, read `EXPLAIN` plans, and evaluate covering indexes.
+6. Decide when you need an exact total, a deferred total, an approximate total, or no total at all.
+7. Handle stable sorting, keyset pagination, post-write queries, and concurrent changes.
 
-## 1. Bài toán: một API, hai truy vấn tiềm ẩn
+## 1. The problem: one API, two potential queries
 
-Giả sử hệ thống lưu document khách hàng trong bucket `shop`, scope `crm`, collection `customers`. Mỗi document có một ID riêng và body:
+Suppose the system stores customer documents in bucket `shop`, scope `crm`, collection `customers`. Each document has its own ID and body:
 
 ~~~json
 {
-  "fullName": "Trần Minh",
+  "fullName": "Tran Minh",
   "email": "minh@example.test",
   "active": true,
   "tier": "GOLD",
   "address": {
-    "city": "Đà Nẵng"
+    "city": "Da Nang"
   }
 }
 ~~~
 
-Màn hình quản trị có ba yêu cầu thường gặp:
+An admin screen has three common requirements:
 
-| Nhu cầu giao diện | Thông tin cần biết | Hợp đồng phù hợp |
+| UI requirement | Information needed | Suitable contract |
 | --- | --- | --- |
-| Hiển thị “20 khách hàng”, nút “Tải thêm” | Danh sách và có hàng tiếp theo không | `Slice` |
-| Hiển thị “Trang 3/257”, số bản ghi kết quả | Danh sách và tổng chính xác | `Page` |
-| Export hoặc xử lý từng lô có cursor riêng | Lô hiện tại, vị trí tiếp theo | Keyset/cursor hoặc streaming phù hợp |
-| Widget “Có bao nhiêu khách hàng đang hoạt động?” | Chỉ tổng số | Truy vấn `COUNT` riêng |
+| Display "20 customers" and a "Load more" button | List and whether a next row exists | `Slice` |
+| Display "Page 3/257" and total matching records | List and exact total | `Page` |
+| Export or batch-process with its own cursor | Current batch and next position | Keyset/cursor or appropriate streaming |
+| Widget "How many active customers are there?" | Only the total | Dedicated `COUNT` query |
 
-Với dữ liệu lớn, truy vấn lấy trang có thể nhanh nếu dùng index theo điều kiện lọc và sắp xếp. Tuy nhiên truy vấn đếm có thể phải xét rất nhiều index entries hoặc document trước khi có kết quả, tùy index và kế hoạch thực thi.
+On large datasets, the page-fetching query can be fast when backed by an index matching the filter and sort. The count query, however, may have to examine many index entries or documents before producing a result, depending on the index and execution plan.
 
-Ví dụ dữ liệu 2.000.000 khách hàng, 700.000 đang hoạt động: giao diện hiển thị 20 hàng nhưng có thể cần tính đúng tổng `700000`. Không thể suy ra chi phí đếm từ kích thước trang 20, và cũng không nên khẳng định mỗi `COUNT` đều quét toàn bộ document; Query Engine có thể dùng index/count optimization thích hợp.
+Suppose there are 2,000,000 customers, 700,000 active: the UI renders 20 rows yet may need the exact total `700000`. You cannot infer count cost from a page size of 20, nor should you claim every `COUNT` scans all documents; the Query Engine can apply appropriate index/count optimizations.
 
-## 2. `Pageable` là yêu cầu, `Page` và `Slice` là kết quả
+## 2. `Pageable` is the request; `Page` and `Slice` are the results
 
-`Pageable` chứa thông tin **trang muốn đọc**: số trang, kích thước trang, thứ tự sắp xếp. Trong Spring Data, trang đầu là **trang số 0**.
+`Pageable` holds **which page to read**: page number, page size, and sort order. In Spring Data, the first page is **page 0**.
 
 ~~~java
 import org.springframework.data.domain.PageRequest;
@@ -65,16 +65,16 @@ Pageable request = PageRequest.of(
 );
 ~~~
 
-Cần phân biệt:
+Distinguish clearly:
 
-- `request.getPageNumber()`: số trang zero-based, ví dụ `0`.
-- `request.getPageSize()`: số lượng phần tử yêu cầu, ví dụ `20`.
-- `request.getOffset()`: số phần tử đứng trước trang, với trang thứ ba (`pageNumber = 2`) là `40`.
-- `request.getSort()`: quy tắc sắp xếp cần được ánh xạ đúng sang đường truy vấn tương ứng.
+- `request.getPageNumber()`: zero-based page number, e.g. `0`.
+- `request.getPageSize()`: requested element count, e.g. `20`.
+- `request.getOffset()`: elements preceding the page—for the third page (`pageNumber = 2`), this is `40`.
+- `request.getSort()`: sort rules that must map properly to the underlying query path.
 
-Khi tạo `Pageable` cho entity có `@Field` đổi tên thuộc tính hoặc `@Id` ánh xạ document key, cần kiểm tra SQL++ sinh ra. Trong SQL++ viết tay, thứ tự phụ theo ID được biểu diễn chắc chắn hơn bằng `META(c).id` thay vì giả định field `c.id` tồn tại trong JSON.
+When creating a `Pageable` for an entity with `@Field` renaming properties or `@Id` mapped to the document key, inspect the generated SQL++. In hand-written SQL++, secondary ordering by ID is expressed reliably via `META(c).id` rather than assuming a `c.id` field exists in JSON.
 
-### Metadata của `Page`
+### `Page` metadata
 
 ~~~java
 Page<Customer> page = repository.findByActiveTrue(request);
@@ -87,15 +87,15 @@ boolean hasNext = page.hasNext();
 Pageable next = page.nextPageable();
 ~~~
 
-`Page` triển khai các thông tin của `Slice` và bổ sung tổng:
+`Page` implements `Slice`'s metadata and adds totals:
 
-- `getContent()`: phần tử trong trang hiện tại.
-- `getNumber()`, `getSize()`, `getNumberOfElements()`: metadata của trang.
-- `getTotalElements()`: tổng phần tử khớp điều kiện trên toàn tập theo kết quả đếm.
-- `getTotalPages()`: số trang suy ra từ tổng và kích thước trang.
-- `hasNext()`: còn trang sau hay không theo metadata có sẵn.
+- `getContent()`: elements in the current page.
+- `getNumber()`, `getSize()`, `getNumberOfElements()`: page-level metadata.
+- `getTotalElements()`: total elements matching the criteria across the full dataset per the count result.
+- `getTotalPages()`: page count derived from total elements and page size.
+- `hasNext()`: whether a subsequent page exists based on available metadata.
 
-### Metadata của `Slice`
+### `Slice` metadata
 
 ~~~java
 Slice<Customer> slice = repository.findByActive(true, request);
@@ -105,11 +105,11 @@ boolean hasNext = slice.hasNext();
 Pageable next = slice.nextPageable();
 ~~~
 
-`Slice` vẫn có `getNumber()`, `getSize()`, `getContent()` và `hasNext()`, nhưng **không có `getTotalElements()` hoặc `getTotalPages()`**. Đây là khác biệt về **hợp đồng dữ liệu**, không chỉ cách đặt tên.
+`Slice` still provides `getNumber()`, `getSize()`, `getContent()`, and `hasNext()`, but **does not have `getTotalElements()` or `getTotalPages()`**. This is a **data-contract difference**, not merely naming.
 
-## 3. Ví dụ Spring Data Couchbase repository
+## 3. Spring Data Couchbase repository example
 
-Giả sử entity được ánh xạ sang collection của Couchbase:
+Suppose the entity maps to a Couchbase collection:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -128,11 +128,11 @@ public class Customer {
     private String email;
     private boolean active;
 
-    // Constructor/getter/setter theo mapping dự án.
+    // Constructor and getters/setters per project mapping.
 }
 ~~~
 
-Một repository có thể khai báo **ba phương thức có hợp đồng trả về khác nhau**:
+A repository can declare **three methods with different return contracts**:
 
 ~~~java
 import java.util.List;
@@ -144,22 +144,22 @@ import org.springframework.data.domain.Slice;
 public interface CustomerRepository
         extends CouchbaseRepository<Customer, String> {
 
-    // Dành cho UI cần tổng số phần tử và tổng số trang.
+    // For UIs needing total elements and total pages.
     Page<Customer> findByActiveTrue(Pageable pageable);
 
-    // Dành cho UI chỉ cần biết có trang kế tiếp không.
+    // For UIs only needing to know whether a next page exists.
     Slice<Customer> findByActive(boolean active, Pageable pageable);
 
-    // Chỉ cần nội dung của phạm vi được yêu cầu.
+    // Only needs the content of the requested range.
     List<Customer> findByActiveFalse(Pageable pageable);
 }
 ~~~
 
-Các phương thức trên sử dụng query derivation của Spring Data Couchbase. Với `Page` và `Slice`, Spring Data tạo giới hạn phạm vi từ `Pageable` khi cơ chế repository và query path của phiên bản đó hỗ trợ.
+These methods use Spring Data Couchbase query derivation. With `Page` and `Slice`, Spring Data applies range limits from `Pageable` where supported by that version's repository and query path.
 
-**Lưu ý Java:** không thể khai báo hai phương thức chỉ khác kiểu trả về nhưng cùng tên và cùng tham số; ví dụ `Page<Customer> findByActiveTrue(Pageable)` và `Slice<Customer> findByActiveTrue(Pageable)` trong cùng interface là chữ ký trùng nhau. Các tên trong ví dụ được chọn khác nhau để hợp lệ.
+**Java note:** you cannot declare two methods differing only in return type with the same name and parameters; for example, `Page<Customer> findByActiveTrue(Pageable)` and `Slice<Customer> findByActiveTrue(Pageable)` in the same interface collide in signature. The names in the example differ so the code is valid.
 
-### Gọi từ service
+### Calling from a service
 
 ~~~java
 Pageable pageable = PageRequest.of(
@@ -176,20 +176,20 @@ List<Customer> list =
         repository.findByActiveFalse(pageable);
 ~~~
 
-Ở production, nên có thứ tự ổn định và thêm khóa phụ duy nhất khi cần (chẳng hạn document key). Đường `Sort.by("id")` phải được kiểm tra cách ánh xạ ở Spring Data Couchbase; nếu cần kiểm soát hoàn toàn, dùng SQL++ `ORDER BY c.fullName, META(c).id` tường minh.
+In production, use a stable order and add a unique tiebreaker key when needed (such as the document key). Check how `Sort.by("id")` maps in Spring Data Couchbase; if full control is needed, use explicit SQL++ `ORDER BY c.fullName, META(c).id`.
 
-### Có thể dùng `PagingAndSortingRepository` không?
+### Can `PagingAndSortingRepository` be used?
 
-Spring Data Couchbase hỗ trợ pagination theo N1QL/SQL++ và các repository có phương thức `findAll(Pageable)` phù hợp. Tuy nhiên quan hệ kế thừa của các repository interface thay đổi theo các đời Spring Data; ở các bản mới, `PagingAndSortingRepository` là một fragment có thể kết hợp với CRUD repository. Hãy kiểm tra interface thực sự được dùng trong dependency của dự án thay vì suy luận rằng mọi `CrudRepository` đều đã có `findAll(Pageable)`.
+Spring Data Couchbase supports N1QL/SQL++ pagination and repositories provide suitable `findAll(Pageable)` methods. However, the inheritance hierarchy of repository interfaces has changed across Spring Data generations; in newer versions, `PagingAndSortingRepository` is a fragment that can be combined with a CRUD repository. Inspect the actual interfaces in your project's dependencies rather than assuming every `CrudRepository` already includes `findAll(Pageable)`.
 
-## 4. `Page` có thể phát sinh thêm `COUNT`
+## 4. `Page` may issue an extra `COUNT`
 
-Để tạo `Page`, Spring Data cần xác định tổng số phần tử khớp điều kiện, nếu không thể suy ra từ kết quả hiện có.
+To build a `Page`, Spring Data needs the total matching elements whenever it cannot be inferred from the current result.
 
-Ví dụ ý tưởng của hai truy vấn tương ứng:
+Conceptual example of the two corresponding queries:
 
 ~~~sql
--- Lấy 20 khách hàng đang hoạt động cho trang đầu.
+-- Fetch 20 active customers for the first page.
 SELECT META(c).id AS id,
        c.fullName AS fullName,
        c.email AS email
@@ -200,26 +200,26 @@ LIMIT 20 OFFSET 0;
 ~~~
 
 ~~~sql
--- Đếm tất cả khách hàng khớp cùng bộ lọc.
+-- Count all customers matching the same filter.
 SELECT COUNT(1) AS total
 FROM `shop`.`crm`.`customers` AS c
 WHERE c.active = TRUE;
 ~~~
 
-Truy vấn dữ liệu có `LIMIT`/`OFFSET`; truy vấn đếm **không được mang LIMIT/OFFSET của trang** nếu mục tiêu là tổng của cả tập đã lọc. Điều kiện lọc phải tương đương, bao gồm các ràng buộc loại entity, scope/collection, tenant, trạng thái và quyền xem dữ liệu.
+The data query has `LIMIT`/`OFFSET`; the count query **must not carry the page's `LIMIT`/`OFFSET`** when the goal is the total across the whole filtered set. Filter conditions must match, including entity-type, scope/collection, tenant, status, and data-visibility constraints.
 
-Không nên phát biểu “`Page` luôn chạy đúng hai truy vấn” như một quy luật tuyệt đối:
+Do not state "`Page` always runs exactly two queries" as an absolute rule:
 
-- Spring Data thường cần truy vấn `COUNT` để có tổng.
-- Một số trường hợp có thể **suy ra tổng** từ lượng kết quả thực tế (chẳng hạn trang đầu có ít phần tử hơn page size) và bỏ truy vấn đếm; cơ chế chính xác phụ thuộc đường repository/phiên bản.
-- `Page` được dựng bởi ứng dụng có thể dùng tổng đã được cung cấp từ nguồn khác.
-- Một truy vấn tùy biến, grouping, join hoặc aggregation có thể có cách đếm riêng hoặc không áp dụng được đếm suy ra mặc định.
+- Spring Data typically needs a `COUNT` query to obtain the total.
+- In some cases, the total can be **inferred** from the actual result count (for example, the first page has fewer elements than the page size) and the count query skipped; the exact optimization depends on the repository path and version.
+- A `Page` constructed by application code can use a total supplied from another source.
+- Custom queries, groupings, joins, or aggregations may count differently or fail to work with default derived counting.
 
-Điều cần kiểm chứng là **số câu SQL++ thực sự gửi đến Couchbase** và thời gian riêng của data query/count query, không chỉ kiểu Java được khai báo.
+What must be verified is the **actual number of SQL++ queries sent to Couchbase** and the separate latency of the data query and count query, not merely the declared Java return type.
 
-## 5. `Slice` thường dùng kỹ thuật `pageSize + 1`
+## 5. `Slice` typically uses the `pageSize + 1` technique
 
-`Slice` chỉ cần biết có phần tử tiếp theo không. Với `pageSize = 20`, phương pháp phổ biến là hỏi tối đa **21 hàng**:
+`Slice` only needs to know whether a next element exists. With `pageSize = 20`, the common approach requests up to **21 rows**:
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -231,65 +231,65 @@ ORDER BY c.fullName, META(c).id
 LIMIT 21 OFFSET 0;
 ~~~
 
-Ý tưởng:
+Idea:
 
-1. Query nhận tối đa 21 row.
-2. Nếu nhận **21 row**, trả 20 row đầu và đặt `hasNext = true`.
-3. Nếu nhận **từ 0 đến 20 row**, trả toàn bộ và đặt `hasNext = false`.
-4. Không thực hiện `COUNT(1)` chỉ để tìm tổng.
+1. The query requests at most 21 rows.
+2. If **21 rows** come back, return the first 20 rows and set `hasNext = true`.
+3. If **0 to 20 rows** come back, return all of them and set `hasNext = false`.
+4. No `COUNT(1)` is executed just to find a total.
 
-Ví dụ với page size 3:
+Example with page size 3:
 
-| Số hàng query trả (giới hạn 4) | Số hàng đưa vào `Slice` | `hasNext` |
+| Rows returned by query (limit 4) | Rows placed in `Slice` | `hasNext` |
 | ---: | ---: | --- |
 | 0 | 0 | false |
 | 1 | 1 | false |
 | 3 | 3 | false |
 | 4 | 3 | true |
 
-`Slice` được Spring Data Commons mô tả theo cơ chế look-ahead này. Việc tối ưu do module cụ thể phát sinh ra sao cần quan sát SQL++ ở bản Spring Data Couchbase đang dùng.
+`Slice` is specified by Spring Data Commons with this look-ahead mechanism. How a given module emits it should be verified by inspecting the SQL++ on the Spring Data Couchbase version in use.
 
-**Một yêu cầu quan trọng:** Nếu query có `LIMIT 20` đúng bằng page size rồi suy `hasNext = false` từ việc nhận đủ 20 row, kết luận sẽ sai. Muốn biết còn trang tiếp theo, phải có hàng dư, câu query tồn tại trang kế tiếp, hoặc một cơ chế cursor đáng tin cậy.
+**Important requirement:** If a query uses `LIMIT 20` equal to the page size and tries to infer `hasNext = false` just because 20 rows arrived, the conclusion will be wrong. To know whether a next page exists, you need the extra look-ahead row, a next-page existence query, or a reliable cursor mechanism.
 
-### `Slice` không đồng nghĩa với truy vấn rẻ mọi lúc
+### `Slice` does not mean every query is cheap
 
-`Slice` tránh nhu cầu `COUNT` cho metadata tổng, nhưng vẫn chịu chi phí:
+`Slice` avoids the `COUNT` needed for total metadata, yet still pays for:
 
-- Lọc/sắp xếp để tìm các row phù hợp.
-- `OFFSET` khi người dùng chuyển đến trang xa.
-- Network và ánh xạ dữ liệu của trang, dù chỉ hơn một hàng.
-- Index scan consistency hoặc sort khi query plan chưa phù hợp.
+- Filtering/sorting to locate matching rows.
+- `OFFSET` when users jump to distant pages.
+- Network transfer and object mapping for the page, even if one extra row is read.
+- Index scan consistency or sorting when the query plan is suboptimal.
 
-Nếu người dùng nhảy đến trang 100.000, `Slice` dùng offset vẫn có thể chậm. Bỏ COUNT chỉ giải quyết **một** phần của chi phí phân trang.
+If a user jumps to page 100,000, an offset-based `Slice` can still be slow. Dropping `COUNT` addresses only **one** part of pagination cost.
 
-## 6. `List<T>` với `Pageable` khác gì `Slice<T>`?
+## 6. How does `List<T>` with `Pageable` differ from `Slice<T>`?
 
-Nếu mục tiêu chỉ là lấy một danh sách giới hạn, repository có thể trả `List<T>` cùng tham số `Pageable`:
+If the goal is solely fetching a bounded list, a repository can return `List<T>` alongside a `Pageable` parameter:
 
 ~~~java
 List<Customer> findByActiveFalse(Pageable pageable);
 ~~~
 
-Đường trả `List` thường chỉ áp dụng giới hạn/sắp xếp/phạm vi mà không sinh metadata tổng của `Page`; cũng không tự cung cấp `hasNext` của `Slice`.
+Returning `List` typically applies only the limit/sort/range without generating `Page` total metadata; nor does it provide `Slice.hasNext()` automatically.
 
-So sánh:
+Comparison:
 
-| Tiêu chí | `Page<T>` | `Slice<T>` | `List<T>` + `Pageable` |
+| Criterion | `Page<T>` | `Slice<T>` | `List<T>` + `Pageable` |
 | --- | --- | --- | --- |
-| Nội dung trang | Có | Có | Có |
-| Biết trang hiện tại | Có | Có | Caller giữ `Pageable` |
-| Có `hasNext()` | Có | Có | Không sẵn |
-| Có tổng số phần tử | Có | Không | Không |
-| Có tổng số trang | Có | Không | Không |
-| Cơ chế có thể phát sinh `COUNT` | Có | Thường không | Thường không |
-| Thường cần nhìn trước 1 hàng | Không bắt buộc | Có | Không tự động |
-| UI phù hợp | Bảng có phân trang theo tổng | “Tải thêm”, infinite scroll | Danh sách giới hạn đơn giản |
+| Page content | Yes | Yes | Yes |
+| Knows current page | Yes | Yes | Caller keeps `Pageable` |
+| Has `hasNext()` | Yes | Yes | Not built in |
+| Has total elements | Yes | No | No |
+| Has total pages | Yes | No | No |
+| May trigger `COUNT` | Yes | Usually no | Usually no |
+| Usually needs 1-row look-ahead | Not required | Yes | Not automatic |
+| Best-fit UI | Tables with total-based paging | "Load more", infinite scroll | Simple bounded lists |
 
-Bảng trên mô tả hợp đồng và hành vi điển hình của Spring Data. Hãy xác minh đường repository tùy chỉnh và các phiên bản thư viện nếu cần cam kết chính xác số query.
+The table above describes typical Spring Data contracts and behavior. Verify custom repository paths and library versions when exact query counts must be guaranteed.
 
-## 7. Đếm tổng ở SQL++ tốn gì?
+## 7. What does counting totals in SQL++ cost?
 
-Một câu `COUNT(1)` thường trông rất ngắn:
+A `COUNT(1)` query often looks tiny:
 
 ~~~sql
 SELECT COUNT(1) AS total
@@ -297,22 +297,22 @@ FROM `shop`.`crm`.`customers` AS c
 WHERE c.active = TRUE;
 ~~~
 
-Nhưng chi phí của nó phụ thuộc vào:
+Yet its cost depends on:
 
-- **Độ chọn lọc của điều kiện:** có bao nhiêu document hoặc index entries được xét?
-- **Index:** có secondary index phù hợp để lọc và đếm từ index không?
-- **Cấu trúc truy vấn:** có `DISTINCT`, `JOIN`, `GROUP BY`, `UNNEST`, phép tính hoặc hàm đắt tiền không?
-- **Số lượng dữ liệu:** đếm một tập rất lớn có thể cần nhiều công việc dù payload trả về chỉ một số.
-- **Mức nhất quán:** cấu hình query scan consistency có thể ảnh hưởng độ trễ và độ mới.
-- **Tải của hệ thống:** tài nguyên Query/Index Service, số truy vấn đồng thời, số trang được yêu cầu mỗi giây.
+- **Predicate selectivity:** how many documents or index entries are examined?
+- **Indexes:** is there a suitable secondary index to filter and count from the index?
+- **Query structure:** are there `DISTINCT`, `JOIN`, `GROUP BY`, `UNNEST`, or expensive expressions/functions?
+- **Data volume:** counting a huge set can still take substantial work even though the response payload is a single number.
+- **Consistency level:** query scan consistency settings can affect latency and freshness.
+- **System load:** Query/Index Service resources, concurrent queries, and page requests per second.
 
-Đừng nhầm **kết quả trả chỉ vài byte** với **chi phí tính ra kết quả**. Truy vấn count có thể trả `{"total": 700000}` nhưng để có số đó hệ thống đã xử lý nhiều entries.
+Do not confuse **a few-byte response** with **the work required to compute it**. A count query may return `{"total": 700000}` after processing many entries.
 
-Mặt khác, không đúng khi nói mọi `COUNT` đều phải đọc toàn bộ body document. SQL++ optimizer có thể dùng index scan hoặc các tối ưu đếm khi query/index phù hợp. Vì vậy phải xem kế hoạch thực thi cụ thể.
+Conversely, it is wrong to say every `COUNT` must read every full document body. The SQL++ optimizer can use index scans or count optimizations when the query and index align. Always inspect the concrete execution plan.
 
-### `COUNT(1)` khác `COUNT(c.email)` thế nào?
+### How does `COUNT(1)` differ from `COUNT(c.email)`?
 
-Trong SQL++, `COUNT(1)` đếm các hàng đầu vào của aggregation theo bộ lọc, bởi biểu thức `1` luôn có giá trị. `COUNT(c.email)` đếm các hàng có giá trị `email` **không phải `NULL`/`MISSING`**; vì vậy tổng có thể nhỏ hơn khi dữ liệu không đồng nhất.
+In SQL++, `COUNT(1)` counts every input row passing the filter, because the expression `1` always has a value. `COUNT(c.email)` counts rows whose `email` value is **not `NULL`/`MISSING`**; therefore its total can be smaller on heterogeneous data.
 
 ~~~sql
 SELECT COUNT(1) AS allActive,
@@ -321,11 +321,11 @@ FROM `shop`.`crm`.`customers` AS c
 WHERE c.active = TRUE;
 ~~~
 
-Không được thay count toàn bộ kết quả bằng `COUNT(field)` nếu field có thể vắng/null. `COUNT(DISTINCT c.email)` lại là bài toán khác: đếm **số giá trị email khác nhau**, không phải số document khách hàng.
+Never replace counting all results with `COUNT(field)` if that field can be absent or null. `COUNT(DISTINCT c.email)` is a different question altogether: counting **distinct email values**, not customer documents.
 
-## 8. Bộ lọc trong data query và count query phải giống nhau
+## 8. Filters in the data query and count query must match
 
-Giả sử hệ thống multi-tenant và một collection chứa nhiều loại document. Truy vấn dữ liệu lọc:
+Suppose the system is multi-tenant and one collection holds multiple document types. The data query filters:
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -339,7 +339,7 @@ ORDER BY c.fullName, META(c).id
 LIMIT $limit OFFSET $offset;
 ~~~
 
-Count tương ứng phải dùng cùng predicate:
+The corresponding count query must use the exact same predicate:
 
 ~~~sql
 SELECT COUNT(1) AS total
@@ -349,26 +349,26 @@ WHERE c.active = TRUE
   AND c.type = "customer";
 ~~~
 
-Nếu count bỏ `tenantId` hoặc `type`, UI hiển thị số lượng sai và có thể vô tình tiết lộ thông tin tổng hợp ngoài phạm vi được phép. Với Spring Data Couchbase, filter discriminator có thể do cơ chế `#n1ql.filter`/mapping cung cấp cho các query entity; query `@Query` tự viết phải kiểm chứng nó có được áp dụng phù hợp.
+If the count drops `tenantId` or `type`, the UI displays wrong totals and may inadvertently leak aggregate counts outside authorized boundaries. In Spring Data Couchbase, entity discriminator filters can be supplied via `#n1ql.filter`/mapping for entity queries; hand-written `@Query` statements must verify that they apply appropriately.
 
-Đối với query có `JOIN`, `UNNEST` hoặc `DISTINCT`, số hàng sau join có thể **khác số entity duy nhất**. Không lấy `COUNT(1)` của nguồn gốc rồi suy ra tổng số hàng của một query nhóm/phân biệt mà không phân tích cấu trúc.
+For queries with `JOIN`, `UNNEST`, or `DISTINCT`, the post-join row count can **differ from the number of distinct entities**. Never take `COUNT(1)` on the base source and assume it equals the row count of a grouped or distinct query without analyzing query structure.
 
-### Count đúng nhưng có thể không khớp nội dung trang tức thời
+### A count can be accurate yet not match the instantaneous page content
 
-Hai câu SQL++ thường là hai thao tác đọc độc lập. Nếu có insert/delete hoặc update thay đổi bộ lọc giữa lúc lấy trang và lúc đếm, tổng có thể **khác với trạng thái tập dữ liệu tạo nên trang**.
+Two SQL++ statements are usually two independent reads. If inserts, deletes, or filter-changing updates occur between fetching the page and running the count, the total can **differ from the dataset state that produced the page**.
 
-Điều này không tự động là lỗi của Spring Data. Khi yêu cầu một snapshot nhất quán tuyệt đối giữa dữ liệu trang và tổng, cần nghiên cứu cách đọc transactional/snapshot phù hợp với Couchbase Server, không được mặc nhiên cho rằng hai query riêng lẻ cùng nhìn một thời điểm.
+This is not automatically a Spring Data bug. When strict snapshot consistency between page data and total is required, investigate transactional/snapshot reading patterns supported by Couchbase Server rather than assuming two separate queries observe the same point in time.
 
-## 9. Tối ưu COUNT bắt đầu từ index và `EXPLAIN`
+## 9. Optimizing COUNT starts with indexes and `EXPLAIN`
 
-Ví dụ tạo index cho điều kiện lọc và sắp xếp của danh sách:
+Example creating an index for the list's filter and sort:
 
 ~~~sql
 CREATE INDEX ix_customer_active_name
 ON `shop`.`crm`.`customers` (active, fullName);
 ~~~
 
-Sau đó kiểm tra **hai kế hoạch**, bởi query dữ liệu và query đếm có mục tiêu tối ưu khác nhau.
+Then inspect **both plans**, because the data query and the count query have different optimization goals.
 
 ~~~sql
 EXPLAIN
@@ -388,26 +388,26 @@ FROM `shop`.`crm`.`customers` AS c
 WHERE c.active = TRUE;
 ~~~
 
-Khi đọc `EXPLAIN`/query profile, hãy xác định:
+When reading `EXPLAIN`/query profiles, check:
 
-1. Query chọn index nào và có quét nhiều entries không?
-2. Có bước `Fetch` document body không, hay index có đủ dữ liệu để cover?
-3. Có bước sort riêng, filter sau index hoặc aggregation tốn tài nguyên không?
-4. Có tối ưu hóa đếm tại indexer (nếu kế hoạch/phiên bản hỗ trợ) không?
-5. `LIMIT`/`OFFSET` có được đẩy xuống indexer không, hay phải xử lý ở Query Service?
-6. Latency của truy vấn đếm là bao nhiêu và ảnh hưởng thế nào đến p95/p99 API?
+1. Which index does each query pick, and does it scan many entries?
+2. Is there a document-body `Fetch` step, or does the index cover the query?
+3. Are there separate sort steps, post-index filters, or costly aggregations?
+4. Is indexer-level count optimization applied (when supported by the plan/version)?
+5. Are `LIMIT`/`OFFSET` pushed down to the indexer, or handled in the Query Service?
+6. What is the count query's latency, and how does it affect API p95/p99?
 
-`COUNT` không cần tất cả các trường hiển thị của query dữ liệu; có thể một index hẹp cho filter/đếm đã đủ. Ngược lại, một covering index để trả đủ field hiển thị có thể rộng hơn và làm tăng chi phí lưu trữ, ghi, cập nhật index. **Không thêm index chỉ vì count chậm khi chưa xem kế hoạch.**
+`COUNT` does not need all display fields from the data query; a narrow index for filtering/counting may suffice. Conversely, a covering index supplying every display field is wider and increases storage, write, and index-update costs. **Do not add indexes just because count is slow without inspecting the plan first.**
 
-### `LIMIT/OFFSET` pushdown không được bảo đảm
+### `LIMIT/OFFSET` pushdown is not guaranteed
 
-Couchbase có thể đẩy phân trang xuống Index Service trong những trường hợp nhất định. Nếu query dùng nhiều index, `JOIN` hoặc `ORDER BY` không khớp thứ tự index, Query Service có thể phải xử lý nhiều dữ liệu hơn. Vì vậy `LIMIT 20` không tự chứng minh query rẻ, đặc biệt với `OFFSET` rất lớn.
+Couchbase can push pagination down to the Index Service under certain conditions. If a query uses multiple indexes, `JOIN`, or an `ORDER BY` misaligned with index order, the Query Service may have to process more data. Thus `LIMIT 20` does not by itself prove a query is cheap, especially with very large `OFFSET` values.
 
-## 10. Spring Data `@Query` kết hợp `Pageable`: tránh ghi lặp phân trang
+## 10. Spring Data `@Query` with `Pageable`: avoid duplicate pagination clauses
 
-Khi viết inline query N1QL/SQL++ cho repository có `Pageable` hoặc `Sort`, Spring Data Couchbase có thể tự ghép điều kiện sắp xếp/phân trang vào câu query.
+When writing inline N1QL/SQL++ queries on repository methods taking `Pageable` or `Sort`, Spring Data Couchbase can append sorting/pagination clauses to the query automatically.
 
-Mẫu query entity điển hình:
+Typical entity query pattern:
 
 ~~~java
 import org.springframework.data.couchbase.repository.Query;
@@ -418,29 +418,29 @@ import org.springframework.data.domain.Pageable;
 Page<Customer> searchByActive(boolean active, Pageable pageable);
 ~~~
 
-Trong trường hợp này, hãy **để `Pageable` thực hiện phân trang** và không tự đặt `ORDER BY`, `LIMIT`, `OFFSET` trong chuỗi query inline. Tài liệu Spring Data Couchbase cảnh báo việc trộn các clause này với tham số pageable/sort có thể tạo SQL++ sai cú pháp vì các clause được thêm lần nữa.
+In this case, **let `Pageable` handle pagination** and do not hardcode `ORDER BY`, `LIMIT`, or `OFFSET` in the inline query string. Spring Data Couchbase documentation warns that mixing those clauses with pageable/sort parameters can produce invalid SQL++ because clauses are appended a second time.
 
-Với truy vấn dẫn xuất, Spring Data biết predicate và có thể dựng truy vấn đếm phù hợp cho `Page` trong các tình huống hỗ trợ. Với câu query tùy chỉnh phức tạp (JOIN, GROUP, DISTINCT, alias, aggregation), phải kiểm tra:
+For derived queries, Spring Data knows the predicate and can build a matching count query for `Page` in supported scenarios. For complex custom queries (`JOIN`, `GROUP`, `DISTINCT`, aliases, aggregations), inspect:
 
-- Câu SQL++ thực tế được tạo cho **data query**.
-- Câu SQL++ thực tế (nếu có) dùng cho **count query**.
-- `COUNT` là tổng của **kết quả nghiệp vụ**, không nhầm với số document nguồn.
-- Kết quả được map đúng kiểu (entity/projection/DTO).
-- Có filter loại entity và tenant phù hợp.
+- The actual SQL++ generated for the **data query**.
+- The actual SQL++ (if any) used for the **count query**.
+- Whether `COUNT` measures the **business result total**, not raw source document counts by mistake.
+- Whether results map to the expected type (entity/projection/DTO).
+- Whether entity-type and tenant filters are present.
 
-Nếu không thể suy ra count đúng từ query phức tạp, hãy tách logic truy vấn dữ liệu và count vào custom repository/service với SQL++ tường minh; đừng dựa vào count tự sinh mà chưa có integration test.
+If a valid count cannot be derived automatically from a complex query, separate the data and count logic into a custom repository/service with explicit SQL++; do not rely on auto-generated counts without integration tests.
 
-## 11. Tự triển khai `Slice` bằng SQL++ để kiểm soát số query
+## 11. Implementing `Slice` manually with SQL++ to control query count
 
-Khi cần projection gọn và bảo đảm không phát sinh truy vấn tổng, có thể dùng Couchbase Java SDK trong custom repository.
+When you need a lean projection and want to guarantee no total query runs, you can use the Couchbase Java SDK inside a custom repository.
 
-Định nghĩa DTO:
+DTO definition:
 
 ~~~java
 public record CustomerCard(String id, String fullName, String email) {}
 ~~~
 
-Ví dụ hàm đọc trang có look-ahead:
+Example page-loading method with look-ahead:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -455,7 +455,7 @@ import java.util.List;
 
 import static com.couchbase.client.java.query.QueryOptions.queryOptions;
 
-// Hàm minh họa đặt trong một service/custom repository có Cluster.
+// Illustrative method placed in a service/custom repository holding Cluster.
 public Slice<CustomerCard> loadActiveSlice(
         Cluster cluster, int pageNumber, int pageSize) {
 
@@ -504,25 +504,25 @@ public Slice<CustomerCard> loadActiveSlice(
 }
 ~~~
 
-Mã minh họa giả định hệ thống có `Cluster` được cấu hình, DTO hợp lệ, và chỉ cho phép sort cố định theo tên và document key. Metadata `Sort` trong `PageRequest` được giữ tương ứng với `ORDER BY` thực thi; method không cho caller tùy ý chọn sort khác.
+The sample assumes `Cluster` is configured, the DTO is valid, and sorting is restricted to name and document key. `Sort` metadata in `PageRequest` stays aligned with the executed `ORDER BY`; the method does not allow callers to pick arbitrary sorts.
 
-**Điểm cần nhớ:**
+**Key points:**
 
-- Query chỉ lấy ba trường đã chọn, không gửi body entity đầy đủ.
-- `LIMIT` bằng `pageSize + 1` để xác định `hasNext`.
-- Không có câu `COUNT` trong đường xử lý này.
-- `SliceImpl` là kết quả Spring Data có `hasNext`, `getContent`, `nextPageable`.
-- `pageSize` có giới hạn để tránh request trả quá nhiều dữ liệu.
-- Dù không count, `OFFSET` vẫn đắt khi `pageNumber` lớn.
-- Query SDK ở ví dụ cần được kiểm thử với index, consistency và mapping của ứng dụng; việc ánh xạ dữ liệu không tự được Spring Data converter bảo đảm.
+- The query selects only the three chosen fields rather than sending full entity bodies.
+- `LIMIT` is `pageSize + 1` to determine `hasNext`.
+- There is no `COUNT` query in this execution path.
+- `SliceImpl` is the Spring Data result holding `hasNext`, `getContent`, and `nextPageable`.
+- `pageSize` is bounded to prevent requests from returning excessive data.
+- Even without counting, `OFFSET` remains costly when `pageNumber` is large.
+- The SDK query in this example must be tested with your application's indexes, consistency, and mapping; data mapping is not automatically guaranteed by Spring Data converters.
 
-### Muốn `Page` từ SQL++ SDK thì sao?
+### What if you want `Page` from the SQL++ SDK?
 
-Cần có một tổng phù hợp rồi dựng `PageImpl`:
+You need an appropriate total and then construct `PageImpl`:
 
 ~~~java
-// Đoạn minh họa sau khi đã có content của trang và total từ COUNT.
-// Hai query dữ liệu và đếm phải dùng cùng bộ lọc nghiệp vụ.
+// Illustrative snippet once page content and total from COUNT are obtained.
+// Both the data query and count query must share the same business filters.
 Page<CustomerCard> page = new PageImpl<>(
         content,
         pageable,
@@ -530,46 +530,46 @@ Page<CustomerCard> page = new PageImpl<>(
 );
 ~~~
 
-Nếu yêu cầu tổng chính xác, cần chạy count query hoặc sử dụng một nguồn tổng được kiểm soát nhất quán. Cách tự dựng `PageImpl` **không làm count miễn phí**; nó chỉ chuyển trách nhiệm lấy `total` sang ứng dụng. Với dữ liệu biến động giữa hai query, phải chấp nhận hoặc xử lý vấn đề nhất quán.
+If an exact total is required, you must run a count query or use a consistently managed total source. Constructing `PageImpl` manually **does not make counting free**; it merely moves responsibility for fetching `total` to the application. When data changes between the two queries, you must accept or handle the consistency trade-off.
 
-## 12. Kỹ thuật bỏ hoặc trì hoãn `COUNT`
+## 12. Techniques to avoid or defer `COUNT`
 
-Không phải endpoint nào cũng cần tổng số bản ghi **ngay mỗi request**.
+Not every endpoint needs a record total **on every single request**.
 
-### 12.1. Chuyển UI sang “Tải thêm”
+### 12.1. Switch the UI to "Load more"
 
-Nếu UX chỉ cần nút **Tải thêm**, dùng `Slice` và `hasNext`. Đây thường là giải pháp đơn giản nhất vì loại bỏ toàn bộ nhu cầu count trong từng lần chuyển trang.
+If the UX only needs a **Load more** button, use `Slice` and `hasNext`. This is usually the simplest solution because it eliminates counting on every page transition.
 
-### 12.2. Chỉ đếm khi người dùng yêu cầu
+### 12.2. Count only when the user asks
 
-Ví dụ trang danh sách mở nhanh với `Slice`; người dùng có nút “Xem tổng số kết quả”. Khi bấm mới gọi endpoint count riêng. Cách này giữ đường tải danh sách nhanh mà vẫn đáp ứng tính năng cần tổng.
+For instance, a list page loads quickly with `Slice`; the user has a "Show total results" button that invokes a separate count endpoint only when clicked. This keeps list loading fast while still supporting total-count needs.
 
-### 12.3. Cache count theo bộ lọc
+### 12.3. Cache counts per filter
 
-Với những bộ lọc phổ biến và dữ liệu không cần chính xác đến từng giây, có thể cache count theo:
+For popular filters where second-by-second accuracy is unnecessary, you can cache counts keyed by:
 
-- Tenant/quyền truy cập và tập filter đã chuẩn hóa.
-- Loại entity, trạng thái và các điều kiện truy vấn.
-- Thời điểm tính và TTL cache.
+- Tenant/access permissions and normalized filter set.
+- Entity type, status, and query predicates.
+- Computation timestamp and cache TTL.
 
-Phải xác định chính sách invalidation hoặc thời hạn chấp nhận dữ liệu cũ. Không sử dụng cùng một số tổng cho các tenant khác nhau hoặc các bộ lọc khác nhau.
+Define an invalidation policy or staleness tolerance clearly. Never share a single cached total across different tenants or different filters.
 
-### 12.4. Dùng tổng ước lượng và nói rõ tính chất ước lượng
+### 12.4. Use approximate totals and label them clearly
 
-Một dashboard có thể chỉ cần “khoảng 700 nghìn khách hàng”. Số này có thể đến từ cơ chế thống kê/aggregation đã thiết kế riêng. **Không gắn nhãn “tổng chính xác”** cho số ước lượng hoặc số không được đồng bộ với predicate hiện tại.
+A dashboard might only need "about 700k customers." That figure can come from a purpose-built statistics/aggregation pipeline. **Do not label an approximate number or a number out of sync with the current predicate as an "exact total."**
 
-### 12.5. Một số trường hợp có thể suy tổng từ kết quả trang
+### 12.5. Some cases can infer the total from page results
 
-Nếu trang đầu nhận ít hơn `pageSize` (và không có vấn đề lọc ở phía client), tổng có thể được suy ra từ dữ liệu trả về. Một số cơ chế của Spring Data tận dụng điều này để tránh chạy `COUNT`.
+If the first page receives fewer than `pageSize` items (with no client-side filtering issues), the total can be inferred from the returned items. Certain Spring Data mechanisms leverage this to skip running `COUNT`.
 
-Đây là một **tối ưu theo tình huống**, không phải giải pháp thay thế count khi tập kết quả có nhiều trang. Hãy xác minh hành vi thật trên query path đang dùng.
+This is a **situational optimization**, not a replacement for counting when result sets span multiple pages. Verify actual behavior on the query path in use.
 
-## 13. `OFFSET` lớn: chuyển sang keyset pagination khi phù hợp
+## 13. Large `OFFSET`: switch to keyset pagination when appropriate
 
-Bỏ count chưa xử lý vấn đề `OFFSET` lớn. Đối với danh sách tăng dần theo `fullName` và document key, có thể dùng **keyset pagination**:
+Skipping counts does not fix large `OFFSET` values. For lists ordered ascending by `fullName` and document key, you can use **keyset pagination**:
 
 ~~~sql
--- Trang đầu.
+-- First page.
 SELECT META(c).id AS id,
        c.fullName AS fullName,
        c.email AS email
@@ -579,16 +579,16 @@ ORDER BY c.fullName, META(c).id
 LIMIT 21;
 ~~~
 
-Sau khi hiển thị 20 bản ghi, client giữ giá trị sắp xếp của **hàng thứ 20** làm cursor:
+After displaying 20 records, the client keeps the sort values of the **20th row** as the cursor:
 
 ~~~json
 {
-  "afterFullName": "Trần Minh",
+  "afterFullName": "Tran Minh",
   "afterId": "customer::42"
 }
 ~~~
 
-Query cho trang tiếp theo:
+Query for the next page:
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -607,44 +607,44 @@ ORDER BY c.fullName, META(c).id
 LIMIT 21;
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Truy vấn trang kế tiếp tìm những bản ghi **đứng sau cặp giá trị cursor** theo đúng thứ tự.
-- `META(c).id` làm khóa phân xử vì tên có thể trùng.
-- Không cần biết tổng số trang và không phải bỏ qua `OFFSET` tăng dần.
-- Index và query plan phải phù hợp với điều kiện range, thứ tự và phép OR; **không tự khẳng định keyset luôn nhanh hơn** trong mọi truy vấn.
-- Cần thống nhất cách xử lý `NULL`/`MISSING` trong field sắp xếp.
-- Nếu document được chèn/xóa hoặc sửa `fullName` giữa các lần đọc, vẫn có thể xảy ra thay đổi tập kết quả; keyset không tự tạo snapshot toàn phiên.
-- Với cursor đưa ra API công khai, cần kiểm tra định dạng, scope/tenant và các điều kiện lọc tương ứng; không tin tưởng input tùy ý.
+- The next-page query finds records **following the cursor pair** in exact sort order.
+- `META(c).id` breaks ties because names can duplicate.
+- No total page count is needed, and no growing `OFFSET` needs to be skipped.
+- Indexes and query plans must match the range predicate, sort order, and `OR` expression; **never assert keyset is always faster** for every query.
+- Define consistent handling for `NULL`/`MISSING` in sort fields.
+- If documents are inserted/deleted or `fullName` changes between reads, the result set can still shift; keyset does not create a session-wide snapshot.
+- For cursors exposed in public APIs, validate format, scope/tenant, and matching filter predicates; never trust arbitrary input.
 
-Với yêu cầu UI nhảy thẳng đến “trang 1.500”, keyset không tiện như trang số tuyệt đối. Cần chọn theo nhu cầu điều hướng thực tế.
+When the UI requires jumping straight to "page 1,500," keyset is less convenient than absolute page numbers. Choose according to actual navigation needs.
 
-## 14. COUNT, Page/Slice và tính nhất quán của Couchbase
+## 14. COUNT, Page/Slice, and Couchbase consistency
 
-Couchbase Query Service dùng secondary index và có các lựa chọn về scan consistency. Một query lấy trang rồi một query count **không đương nhiên là một snapshot giao dịch**.
+The Couchbase Query Service uses secondary indexes and offers scan consistency options. A page query followed by a count query **is not automatically a transactional snapshot**.
 
-Ví dụ sau khi khách hàng mới được thêm:
+For example, after a new customer is added:
 
-1. Query trang chạy với một mức scan consistency và thấy một tập dữ liệu.
-2. Có document mới được ghi thành công.
-3. Query count chạy sau và thấy số tổng khác thời điểm query trang.
+1. The page query runs with a given scan consistency and sees one dataset state.
+2. A new document is written successfully.
+3. The count query runs afterward and sees a different total from the page query's point in time.
 
-Ngược lại, nếu index chưa bắt kịp thay đổi theo chính sách consistency hiện hành, cả query trang hoặc count có thể chưa thấy thay đổi vừa ghi. Nếu nghiệp vụ yêu cầu read-after-write, cần chọn scan consistency theo khả năng của SDK/Spring Data và chấp nhận ảnh hưởng độ trễ.
+Conversely, if the index has not yet caught up under the current consistency policy, either the page query or count query may miss recently written changes. If business rules require read-after-write, choose a scan consistency supported by the SDK/Spring Data and account for its latency impact.
 
-Điều quan trọng:
+Key points:
 
-- `REQUEST_PLUS` có thể chờ index cập nhật tới thời điểm yêu cầu, có lợi cho nhu cầu nhìn thấy thay đổi gần đây nhưng có thêm chi phí chờ.
-- Cấu hình consistency thích hợp **không tự bảo đảm** hai câu query độc lập nhìn cùng một snapshot khi dữ liệu tiếp tục biến động.
-- Một bảng quản trị thường có thể chấp nhận count chênh rất nhỏ; một báo cáo kiểm toán có thể đòi hỏi cơ chế snapshot/transaction hoặc pipeline tổng hợp riêng.
-- Không dùng CAS để biến kết quả trang hoặc `COUNT` thành một snapshot của toàn collection. CAS bảo vệ phiên bản **một document** khi mutation, không thay thế điều kiện nhất quán của query tổng.
+- `REQUEST_PLUS` can wait for the index to catch up to the request timestamp, helping see recent changes at the cost of extra wait latency.
+- Proper consistency configuration **still does not guarantee** two independent queries see the same snapshot while data keeps changing.
+- An admin table can usually tolerate tiny count discrepancies; an audit report may need snapshot/transaction mechanisms or a dedicated aggregation pipeline.
+- Never use CAS to turn page results or `COUNT` into a collection-wide snapshot. CAS protects **one document's** version on mutation, not consistency across aggregate queries.
 
-### TTL và count
+### TTL and count
 
-Document có TTL có thể hết hạn trong lúc người dùng duyệt danh sách. Vì vậy `getTotalElements()` của `Page` biểu thị tổng mà hệ thống tính được tại thời điểm truy vấn đếm theo consistency phù hợp, **không phải cam kết tổng tồn tại vĩnh viễn**. UI không nên coi `totalPages` là một bất biến khi dữ liệu có insert/delete/TTL.
+Documents with TTL can expire while a user browses a list. Thus `Page.getTotalElements()` represents the total computed at the time of the count query under the configured consistency, **not a permanent guarantee**. The UI should not treat `totalPages` as an invariant when inserts, deletes, or TTL expirations occur.
 
-## 15. Khi phân trang kết hợp projection
+## 15. Combining pagination with projections
 
-Một row chỉ cần ID, tên và email:
+A row needing only ID, name, and email:
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -656,26 +656,26 @@ ORDER BY c.fullName, META(c).id
 LIMIT 20 OFFSET 0;
 ~~~
 
-Projection giảm **kích thước mỗi row**, còn `Slice` tránh count và `LIMIT` giới hạn **số row**. Đây là ba cách tối ưu hóa khác nhau:
+Projection reduces **each row's size**, `Slice` avoids counting, and `LIMIT` bounds **row count**. These are three separate optimizations:
 
-| Tối ưu | Tác động chính | Không giải quyết |
+| Optimization | Main impact | What it does not solve |
 | --- | --- | --- |
-| Chọn ít field bằng SQL++ projection | Payload, JSON mapping | Chi phí count và offset lớn |
-| Dùng `Slice` thay `Page` | Không cần total/count cho hasNext | Sort, scan, offset, query không cover |
-| Dùng keyset thay offset lớn | Giảm công việc bỏ qua các trang trước trong nhiều trường hợp | Cần cursor, index phù hợp, dữ liệu biến động |
-| Covering index phù hợp | Có thể giảm `Fetch` body và hỗ trợ filter/sort | Không miễn phí lưu trữ và write amplification |
-| Cache count | Giảm số lần tính tổng | Tổng có thể cũ, cần chính sách invalidation |
+| Select fewer fields via SQL++ projection | Payload size, JSON mapping | Count cost and large offsets |
+| Use `Slice` instead of `Page` | No total/count needed for `hasNext` | Sorting, scanning, offsets, non-covering queries |
+| Use keyset instead of large offset | Avoids skipping prior pages in many cases | Requires cursor, fitting index, still sees live mutations |
+| Fitting covering index | Can reduce body `Fetch` and aid filter/sort | Not free in storage or write amplification |
+| Cached count | Reduces how often totals are computed | Total may be stale; needs invalidation policy |
 
-Nếu repository trả interface projection/DTO, cần kiểm tra SQL++ thực tế có chọn ít field hay materialize entity rồi mới tạo projection. Việc khai báo `Slice<CustomerSummary>` không tự làm query index-only. Kiểm thử dữ liệu, câu query và kế hoạch thực thi là ba việc riêng.
+If a repository returns an interface projection or DTO, verify whether the actual SQL++ selects fewer fields or materializes full entities first. Declaring `Slice<CustomerSummary>` does not automatically make the query index-only. Testing data, generated queries, and execution plans are three separate checks.
 
-## 16. API reactive: không tự giải quyết chi phí COUNT
+## 16. Reactive APIs do not eliminate COUNT cost automatically
 
-Spring Data Couchbase có reactive repository/template và Couchbase Java SDK có reactive API. Trong WebFlux, cần tránh chặn event-loop trong lúc đợi query hoặc count.
+Spring Data Couchbase offers reactive repositories/templates, and the Couchbase Java SDK offers reactive APIs. In WebFlux, avoid blocking the event loop while waiting for queries or counts.
 
-Ví dụ ý tưởng dùng reactive query path:
+Conceptual example using a reactive query path:
 
 ~~~java
-// Pseudocode: cụ thể hóa API theo SDK/phiên bản đang dùng.
+// Pseudocode: adapt the API to the SDK/version in use.
 Mono<List<CustomerCard>> firstTwentyOne = queryActiveRowsReactive(21);
 
 Mono<Slice<CustomerCard>> firstSlice = firstTwentyOne
@@ -690,139 +690,139 @@ Mono<Slice<CustomerCard>> firstSlice = firstTwentyOne
     });
 ~~~
 
-Pseudocode này diễn tả phép look-ahead: query reactive trả tối đa 21 row, sau đó gói thành `Slice`. Tên `queryActiveRowsReactive` là hàm ứng dụng tự xây dựng, không phải API có sẵn của SDK.
+This pseudocode shows the look-ahead pattern: a reactive query returns up to 21 rows, then wraps them in a `Slice`. `queryActiveRowsReactive` is an application-defined helper, not a built-in SDK API.
 
-Nếu UI cần `Page` với tổng, reactive service cũng phải tổ chức **đường đếm** phù hợp. Truy vấn reactive không làm `COUNT` rẻ hơn; nó thay đổi mô hình xử lý bất đồng bộ và quản lý luồng. Đặc biệt không nên khẳng định mọi phiên bản reactive repository hỗ trợ trực tiếp `Mono<Page<T>>` hoặc `Mono<Slice<T>>`; cần kiểm tra return type và chức năng phân trang được phiên bản Spring Data Couchbase cung cấp.
+If the UI needs `Page` with totals, the reactive service must still organize a corresponding **count path**. Reactive queries do not make `COUNT` cheaper; they change the asynchronous execution and thread management model. In particular, do not assume every reactive repository version supports `Mono<Page<T>>` or `Mono<Slice<T>>` directly; verify supported return types and pagination features in your Spring Data Couchbase version.
 
-## 17. Bảng lựa chọn cho thiết kế sản phẩm
+## 17. Selection table for product design
 
-| Yêu cầu nghiệp vụ | Kiểu nên bắt đầu | Lưu ý chính |
+| Business requirement | Type to start with | Key notes |
 | --- | --- | --- |
-| Danh sách có nút “Tải thêm” | `Slice<T>` | `pageSize + 1`; không cần total |
-| Bảng cho phép nhảy đến trang cuối theo tổng | `Page<T>` | Cần count đúng và chi phí chấp nhận được |
-| Dashboard chỉ hiện một con số | Count query riêng | Không trả cả trang chỉ để lấy total |
-| Autocomplete lấy tối đa 10 gợi ý | `List<T>` hoặc giới hạn query | Không cần count/page metadata |
-| Export hàng triệu bản ghi | Cursor/keyset/streaming | Giới hạn bộ nhớ, timeout, không tải tất cả một lần |
-| Danh sách truy cập trang rất sâu | Keyset và cursor nếu UX cho phép | Đảm bảo thứ tự xác định và index phù hợp |
-| Báo cáo group/distinct có total phức tạp | Custom data query + count đúng ngữ nghĩa | Không tin count tự động nếu chưa test |
-| Giao diện cần tổng gần đúng | Slice + total ước lượng độc lập | Ghi rõ thời điểm và độ chính xác |
-| Dữ liệu liên tục thêm/xóa | Slice hoặc page với chính sách consistency rõ | Không kỳ vọng total cố định giữa các request |
+| List with a "Load more" button | `Slice<T>` | `pageSize + 1`; no total needed |
+| Table allowing jumping to last page via total | `Page<T>` | Needs accurate count and acceptable cost |
+| Dashboard showing only a single number | Dedicated count query | Do not return a page of items just for the total |
+| Autocomplete returning at most 10 suggestions | `List<T>` or bounded query | No count/page metadata needed |
+| Exporting millions of records | Cursor/keyset/streaming | Bound memory, timeouts; never load all at once |
+| Lists browsing very deep pages | Keyset and cursor if UX permits | Ensure deterministic sort and matching index |
+| Group/distinct reports with complex totals | Custom data query + semantically right count | Do not trust automatic counts untested |
+| UI needing approximate total | `Slice` + independent approximate total | Label timestamp and approximation clearly |
+| Continuously inserted/deleted data | `Slice` or `Page` with explicit consistency policy | Do not expect a fixed total across requests |
 
-Điều quyết định là **UI thực sự cần thông tin gì**. Nếu không hiển thị tổng, đừng buộc hệ thống phải tính tổng trên mỗi request.
+The deciding factor is **what information the UI truly needs**. If the total is never shown, do not force the system to compute it on every request.
 
-## 18. Những lỗi thường gặp
+## 18. Common mistakes
 
-### Lỗi 1 — “Page luôn nhanh vì chỉ lấy 20 hàng”
+### Mistake 1 — "Page is always fast because it only fetches 20 rows"
 
-`Page` có thể kèm `COUNT` độc lập trên toàn tập đã lọc. Độ trễ tổng có thể bị chi phối bởi count, index scan hoặc sort; đo riêng từng query.
+`Page` can run an independent `COUNT` over the full filtered dataset. Overall latency may be dominated by counting, index scans, or sorting; measure each query separately.
 
-### Lỗi 2 — “Slice luôn chỉ chạy đúng một query và luôn nhanh”
+### Mistake 2 — "Slice always runs a single query and is always fast"
 
-Hợp đồng `Slice` tránh tổng, nhưng triển khai cụ thể và query path có thể khác; ở page sâu, `OFFSET` vẫn làm tăng chi phí. Kiểm tra SQL++ thật và profile.
+The `Slice` contract avoids totals, but concrete implementations and query paths can vary; on deep pages, `OFFSET` still drives up cost. Inspect the actual SQL++ and profile.
 
-### Lỗi 3 — “20 hàng trả về nên total = 20”
+### Mistake 3 — "20 rows came back, so total = 20"
 
-`getNumberOfElements()` là số hàng trong trang, không phải `getTotalElements()`. Với `Slice` không có total. Không dùng số hàng của một trang đầy để suy tổng.
+`getNumberOfElements()` is the row count on the current page, not `getTotalElements()`. `Slice` has no total. Never infer the total from a full page's row count.
 
-### Lỗi 4 — “COUNT lấy cùng LIMIT với data query”
+### Mistake 4 — "COUNT uses the same LIMIT as the data query"
 
-Count dùng để tính tổng toàn tập **không được mang `LIMIT/OFFSET` của trang**, trừ khi nghiệp vụ thực sự muốn đếm chính phạm vi đó. Thử riêng trường hợp trang đầu, trang giữa và cuối.
+A count computing the full dataset total **must not include the page's `LIMIT/OFFSET`**, unless the business requirement truly intends counting just that slice. Test the first, middle, and last pages separately.
 
-### Lỗi 5 — “Đổi Page sang Slice xong vẫn giữ UI ‘Trang x/y’”
+### Mistake 5 — "Switched Page to Slice while keeping 'Page x/y' UI"
 
-`Slice` không biết `y`. Cần sửa hợp đồng API và UI, hoặc cung cấp một endpoint/count nguồn riêng. Không tự bịa tổng từ `hasNext`.
+`Slice` does not know `y`. Either update the API contract and UI, or provide a separate count endpoint/source. Never fabricate a total from `hasNext`.
 
-### Lỗi 6 — “Query data lọc tenant, query count thì không”
+### Mistake 6 — "Data query filters by tenant, count query does not"
 
-Tổng sẽ sai, và có thể lộ thông tin số lượng ngoài quyền. Cả hai query phải cùng điều kiện nghiệp vụ, discriminator và quyền truy cập.
+Totals will be wrong and may leak out-of-scope counts. Both queries must share identical business predicates, discriminators, and access checks.
 
-### Lỗi 7 — “Có ORDER BY nên phân trang ổn định”
+### Mistake 7 — "Having ORDER BY makes pagination stable"
 
-Nếu sort theo `fullName` mà nhiều document trùng tên, thứ tự giữa chúng có thể không xác định. Thêm khóa phụ duy nhất như `META(c).id`, đồng thời vẫn xét thay đổi đồng thời.
+If sorting by `fullName` when many documents share a name, ordering among ties can be nondeterministic. Add a unique tiebreaker such as `META(c).id`, while still accounting for concurrent changes.
 
-### Lỗi 8 — “Count đúng thì dữ liệu trang luôn nhất quán”
+### Mistake 8 — "Accurate count means page data is always consistent"
 
-Hai query độc lập có thể quan sát thời điểm khác nhau. TTL và mutation còn có thể thay tổng giữa các request. Xác định mức chênh lệch chấp nhận được cho API.
+Two independent queries can observe different points in time. TTL and mutations can also shift totals between requests. Define an acceptable discrepancy tolerance for the API.
 
-### Lỗi 9 — “COUNT là quét toàn bộ body”
+### Mistake 9 — "COUNT scans all document bodies"
 
-Kế hoạch đếm có thể dùng index và tối ưu tại indexer. Cần `EXPLAIN` và số đo thay vì suy luận từ cú pháp `COUNT`.
+Count plans can use indexes and indexer optimizations. Rely on `EXPLAIN` and measurements rather than guessing from `COUNT` syntax.
 
-### Lỗi 10 — “@Query + Pageable tự động chấp nhận LIMIT/OFFSET viết tay”
+### Mistake 10 — "@Query + Pageable automatically accepts hand-written LIMIT/OFFSET"
 
-Spring Data Couchbase có thể tự thêm `ORDER BY/LIMIT/OFFSET` cho inline query có pageable/sort; tự viết các clause đó trùng lặp dễ tạo SQL++ sai. Hãy chọn một nơi duy nhất kiểm soát phân trang.
+Spring Data Couchbase may append `ORDER BY/LIMIT/OFFSET` to inline queries taking pageable/sort parameters; duplicating those clauses manually easily produces invalid SQL++. Keep pagination control in one place.
 
-## 19. Quy trình kiểm chứng và tối ưu thực tế
+## 19. Practical verification and optimization workflow
 
-1. **Làm rõ hợp đồng UI:** cần total chính xác, chỉ `hasNext` hay chỉ một danh sách giới hạn?
-2. **Chọn kiểu kết quả:** `Page`, `Slice` hoặc `List`/cursor; xác định API response tương ứng.
-3. **Đặt page size hợp lý:** giới hạn tối đa ở API; chặn page âm, size 0, size quá lớn và offset vượt khả năng hệ thống.
-4. **Chọn thứ tự xác định:** sắp xếp theo field nghiệp vụ rồi ID khi cần; kiểm tra Spring Data mapping hoặc SQL++ tường minh.
-5. **Kiểm tra query data:** payload, projection, predicate, LIMIT/OFFSET và index plan.
-6. **Kiểm tra query count:** có chạy không, chạy bao nhiêu lần, filter có khớp query data không, latency/scan thế nào?
-7. **Xem `EXPLAIN` cho cả hai:** index, `Fetch`, sort, count optimization và pagination pushdown.
-8. **Đo bằng workload có ý nghĩa:** trang đầu, trang giữa, offset sâu, bộ lọc ít/nhiều kết quả, concurrent requests; xem p50/p95/p99.
-9. **Thử dữ liệu biến động:** insert/delete, update thay bộ lọc, TTL expiration và read-after-write.
-10. **Cân nhắc loại bỏ COUNT nếu không cần:** Slice, lazy count, cache/ước lượng và sửa UI rõ ràng.
-11. **Tối ưu trang sâu:** keyset/cursor phù hợp và index theo điều kiện/sort.
-12. **Cố định hành vi bằng integration test:** xác nhận count đúng ngữ nghĩa, `hasNext` đúng, không rò rỉ tenant và số query phù hợp kỳ vọng.
+1. **Clarify the UI contract:** do you need an exact total, only `hasNext`, or just a bounded list?
+2. **Pick the result type:** `Page`, `Slice`, or `List`/cursor; define the matching API response.
+3. **Bound page sizes sensibly:** cap maximum size at the API; reject negative pages, size 0, oversized requests, and infeasible offsets.
+4. **Pick deterministic ordering:** sort by business field then ID when needed; verify Spring Data mapping or write explicit SQL++.
+5. **Inspect the data query:** payload, projection, predicate, `LIMIT`/`OFFSET`, and index plan.
+6. **Inspect the count query:** does it run, how many times, do filters match the data query, and what are its latency and scan counts?
+7. **Check `EXPLAIN` for both:** index choice, `Fetch`, sorting, count optimization, and pagination pushdown.
+8. **Measure with realistic workloads:** first page, middle pages, deep offsets, narrow/broad filters, concurrent requests; inspect p50/p95/p99.
+9. **Test mutating data:** inserts/deletes, updates altering filter membership, TTL expiration, and read-after-write.
+10. **Consider dropping `COUNT` when unneeded:** `Slice`, lazy count, caching/estimates, and explicit UI updates.
+11. **Optimize deep pages:** appropriate keyset/cursor and indexes aligned with predicates/sort.
+12. **Lock in behavior with integration tests:** verify semantic count accuracy, `hasNext` correctness, tenant isolation, and expected query count.
 
-### Bộ ca kiểm thử tối thiểu
+### Minimal test matrix
 
-| Dữ liệu ban đầu, `pageSize = 3` | Kỳ vọng ở `Page` | Kỳ vọng ở `Slice` |
+| Initial data, `pageSize = 3` | Expected for `Page` | Expected for `Slice` |
 | --- | --- | --- |
-| 0 bản ghi | total = 0, content rỗng | content rỗng, `hasNext=false` |
-| 2 bản ghi | total = 2, trang đầu có 2 | trang đầu có 2, `hasNext=false` |
-| 3 bản ghi | total = 3, một trang | trang đầu có 3, `hasNext=false` |
-| 4 bản ghi | total = 4, hai trang | trang đầu có 3, `hasNext=true` |
-| 7 bản ghi, request trang 1 | total = 7, trang 1 có 3 | trang 1 có 3, `hasNext=true` |
-| 7 bản ghi, request trang 2 | total = 7, trang cuối có 1 | trang 2 có 1, `hasNext=false` |
+| 0 records | total = 0, empty content | empty content, `hasNext=false` |
+| 2 records | total = 2, first page has 2 | first page has 2, `hasNext=false` |
+| 3 records | total = 3, single page | first page has 3, `hasNext=false` |
+| 4 records | total = 4, two pages | first page has 3, `hasNext=true` |
+| 7 records, request page 1 | total = 7, page 1 has 3 | page 1 has 3, `hasNext=true` |
+| 7 records, request page 2 | total = 7, last page has 1 | page 2 has 1, `hasNext=false` |
 
-Đây là kỳ vọng logic trong một tập dữ liệu không thay đổi giữa các lần đọc. Với dữ liệu đồng thời, bài test phải quy định scan consistency và cách xử lý count thay đổi.
+These are the logical expectations on a dataset unchanging between reads. With concurrent mutations, tests must specify scan consistency and how changing counts are handled.
 
-## 20. Bài tập thực hành
+## 20. Hands-on exercise
 
-Xây dựng hai endpoint từ cùng collection `customers`:
+Build two endpoints against the same `customers` collection:
 
-- `GET /customers?page=0&size=20` trả dữ liệu danh sách cùng `totalElements`/`totalPages` dành cho bảng quản trị.
-- `GET /customers/feed?page=0&size=20` trả dữ liệu và `hasNext`, **không** tính tổng chỉ để hiển thị nút “Tải thêm”.
+- `GET /customers?page=0&size=20` returning the list along with `totalElements`/`totalPages` for an admin table.
+- `GET /customers/feed?page=0&size=20` returning the list and `hasNext`, **without** computing a total just to render a "Load more" button.
 
-Yêu cầu:
+Requirements:
 
-1. Tạo 41 document hoạt động, một số trùng `fullName` và một số thiếu `email`.
-2. Dùng repository method trả `Page<Customer>` cho endpoint quản trị, `Slice<Customer>` cho feed.
-3. Xác nhận trang đầu `size=20` có `hasNext=true`; trang số 2 chỉ có 1 bản ghi và `hasNext=false`.
-4. Kiểm tra total của `Page`, query SQL++ dữ liệu và count thực tế; ghi lại số query được chạy.
-5. Thử `@Query` có `Pageable` nhưng **không** tự viết ORDER BY/LIMIT/OFFSET trong chuỗi inline query.
-6. Viết biến thể custom SDK chỉ `SELECT` ID/tên/email, lấy `size+1` và trả `SliceImpl`.
-7. Dùng `EXPLAIN` so sánh data query và count query trước/sau khi cân nhắc index.
-8. Chạy thử page sâu để thấy vấn đề `OFFSET`, sau đó viết keyset query dùng `fullName` và `META(c).id`.
-9. Chèn/xóa document giữa truy vấn trang và count; ghi lại hợp đồng UX khi total không còn khớp tức thời.
-10. Nếu dùng reactive service, kiểm tra pipeline không block và tổng có được tính chỉ khi cần.
+1. Seed 41 active documents, some with duplicate `fullName` values and some missing `email`.
+2. Use repository methods returning `Page<Customer>` for the admin endpoint and `Slice<Customer>` for the feed.
+3. Verify the first page at `size=20` has `hasNext=true`, while page 2 has 1 record and `hasNext=false`.
+4. Inspect `Page` totals and the actual data and count SQL++ queries; record how many queries executed.
+5. Try `@Query` with `Pageable` **without** manually writing `ORDER BY`/`LIMIT`/`OFFSET` inside the inline query string.
+6. Write a custom SDK variant that `SELECT`s only ID/name/email, fetches `size+1`, and returns `SliceImpl`.
+7. Use `EXPLAIN` to compare the data query and count query before and after evaluating indexes.
+8. Test deep pages to observe the `OFFSET` issue, then write a keyset query using `fullName` and `META(c).id`.
+9. Insert/delete documents between the page query and count query; document the UX contract when totals no longer match instantaneously.
+10. If using a reactive service, verify the pipeline stays non-blocking and counts run only when needed.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. `Page` có metadata nào mà `Slice` không có?
-2. Vì sao `Slice` cần lấy `pageSize+1` hàng?
-3. Tại sao không thể suy total từ 20 row của một trang đầy?
-4. Khi nào `Page` có thể bỏ qua câu `COUNT`?
-5. Có những trường hợp nào `COUNT` có thể được tính từ index thay vì đọc mọi document body?
-6. Vì sao `OFFSET` lớn vẫn chậm dù đã đổi từ `Page` sang `Slice`?
-7. Trong dữ liệu multi-tenant, data query và count query phải chia sẻ những predicate nào?
-8. Vì sao `Page` và count query riêng vẫn không tự tạo snapshot thống nhất?
-9. Khi nào keyset pagination phù hợp hơn trang số tuyệt đối?
-10. Vì sao API chỉ có nút “Tải thêm” không nên tính tổng trên mọi request?
+1. Which metadata does `Page` have that `Slice` lacks?
+2. Why does `Slice` need to fetch `pageSize+1` rows?
+3. Why can you not infer the total from 20 rows on a full page?
+4. When can `Page` skip running a `COUNT` query?
+5. Under what circumstances can `COUNT` be computed from an index instead of reading every document body?
+6. Why does a large `OFFSET` remain slow even after switching from `Page` to `Slice`?
+7. In multi-tenant data, which predicates must the data query and count query share?
+8. Why do `Page` and a separate count query not automatically form a consistent snapshot?
+9. When is keyset pagination better suited than absolute page numbers?
+10. Why should an API with only a "Load more" button avoid computing a total on every request?
 
-## 21. Tài liệu chính thức và lưu ý theo phiên bản
+## 21. Official documentation and version notes
 
-- [Spring Data Couchbase — Query Methods](https://docs.spring.io/spring-data/couchbase/reference/repositories/query-methods-details.html): `Pageable`, `Page`, `Slice`, `List` và chi phí query đếm.
-- [Spring Data Couchbase — Couchbase Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): N1QL/SQL++, repository phân trang và lưu ý inline `@Query` kết hợp `Pageable`/`Sort`.
-- [Spring Data Couchbase — Query Return Types](https://docs.spring.io/spring-data/couchbase/reference/repositories/query-return-types-reference.html): kiểu trả về `Page` và `Slice`.
-- [Spring Data Commons — Paging and Sorting](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html): cấu trúc result, count query và look-ahead.
-- [Couchbase Server — Index Pushdowns](https://docs.couchbase.com/server/current/indexes/index_pushdowns.html): điều kiện optimizer có thể đẩy LIMIT/OFFSET xuống Index Service.
-- [Couchbase SQL++ — LIMIT Clause](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/limit.html): giới hạn kết quả.
-- [Couchbase SQL++ — EXPLAIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/explain.html): phân tích kế hoạch truy vấn.
+- [Spring Data Couchbase — Query Methods](https://docs.spring.io/spring-data/couchbase/reference/repositories/query-methods-details.html): `Pageable`, `Page`, `Slice`, `List`, and count query cost.
+- [Spring Data Couchbase — Couchbase Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): N1QL/SQL++, repository pagination, and notes on inline `@Query` combined with `Pageable`/`Sort`.
+- [Spring Data Couchbase — Query Return Types](https://docs.spring.io/spring-data/couchbase/reference/repositories/query-return-types-reference.html): `Page` and `Slice` return types.
+- [Spring Data Commons — Paging and Sorting](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html): result structure, count queries, and look-ahead.
+- [Couchbase Server — Index Pushdowns](https://docs.couchbase.com/server/current/indexes/index_pushdowns.html): conditions under which the optimizer can push `LIMIT`/`OFFSET` down to the Index Service.
+- [Couchbase SQL++ — LIMIT Clause](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/limit.html): limiting results.
+- [Couchbase SQL++ — EXPLAIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/explain.html): execution plan analysis.
 
-Tính năng của repository, tối ưu hóa đếm và chiến lược sinh query có thể thay đổi giữa các phiên bản **Spring Data Couchbase, Couchbase Java SDK và Couchbase Server**. Hãy đối chiếu dependency thực tế và đo câu SQL++ chạy trên hệ thống trước khi cam kết về số query hay chi phí.
+Repository features, count optimizations, and query-generation strategies can vary across **Spring Data Couchbase, Couchbase Java SDK, and Couchbase Server** versions. Cross-check your actual dependencies and measure the SQL++ executed on your system before committing to query counts or cost guarantees.
 
-> **Ghi nhớ:** `Page` trả **nội dung + tổng** nên có thể phải trả giá cho `COUNT`. `Slice` trả **nội dung + hasNext** bằng cách xem thêm một hàng và thường không cần count. Dù chọn kiểu nào, hiệu năng thực tế còn phụ thuộc điều kiện lọc, index, `OFFSET`, kích thước projection, tính nhất quán và yêu cầu của giao diện.
+> **Remember:** `Page` returns **content + total**, so it may pay the price of `COUNT`. `Slice` returns **content + hasNext** by looking ahead one extra row and usually avoids counting. Whichever type you choose, real-world performance still depends on filter predicates, indexes, `OFFSET`, projection size, consistency, and UI requirements.

@@ -1,35 +1,35 @@
-# Thông điệp đến, heartbeat, thông điệp gửi đi và cách xác định không hoạt động
+# Inbound Messages, Heartbeats, Outbound Messages, and Defining Inactivity
 
-Khi kết hợp Spring Session với WebSocket/STOMP, một kết nối có thể tồn tại lâu hơn một HTTP request thông thường. Trình duyệt gửi cookie session khi bắt tay kết nối; sau đó dữ liệu được trao đổi qua WebSocket mà không cần gửi lại cookie trong từng frame. Vì vậy, ứng dụng cần phân biệt hoạt động của kết nối, hoạt động của giao thức STOMP, thông điệp nghiệp vụ và thời gian không hoạt động của HTTP session.
+When combining Spring Session with WebSocket/STOMP, a connection can outlive a typical HTTP request. The browser sends the session cookie during the connection handshake; afterward, data is exchanged over WebSocket without resending the cookie in every frame. Therefore, the application needs to distinguish connection activity, STOMP protocol activity, business messages, and HTTP session inactivity time.
 
-Spring Session có thể theo dõi các WebSocket connection gắn với một HTTP session và cập nhật thời điểm truy cập khi nhận thông điệp từ client thông qua tích hợp WebSocket tương ứng. Điều này giúp session dùng chung trong Redis hoặc JDBC tiếp tục được gia hạn khi client thực sự gửi dữ liệu. Tuy nhiên, thông điệp gửi từ server và heartbeat ở tầng giao thức không nhất thiết được tính là hoạt động nghiệp vụ hoặc làm mới idle timeout của session.
+Spring Session can track WebSocket connections linked to an HTTP session and update the last-accessed time when messages are received from the client via the corresponding WebSocket integration. This allows a shared session in Redis or JDBC to continue extending when the client genuinely sends data. However, server-sent messages and protocol-level heartbeats do not necessarily count as business activity or refresh the session idle timeout.
 
-## 1. Phân biệt bốn loại hoạt động
+## 1. Distinguishing Four Types of Activity
 
-Trong một kết nối WebSocket dùng STOMP, có ít nhất bốn khái niệm cần tách biệt:
+In a WebSocket connection using STOMP, at least four concepts must be kept separate:
 
-1. **Thông điệp đến (inbound message):** frame STOMP hoặc message do client gửi vào ứng dụng, ví dụ gửi tin nhắn, cập nhật trạng thái hoặc yêu cầu đăng ký.
-2. **Heartbeat:** tín hiệu định kỳ để hai đầu biết kết nối/giao thức còn hoạt động. WebSocket ping/pong và STOMP heartbeat là hai cơ chế khác nhau.
-3. **Thông điệp gửi đi (outbound message):** dữ liệu server đẩy về client, ví dụ tin nhắn mới, thông báo hoặc cập nhật trạng thái.
-4. **Không hoạt động (inactivity):** khoảng thời gian không có hoạt động được tính theo một chính sách cụ thể, chẳng hạn idle timeout của HTTP session hoặc thời gian không nhận heartbeat.
+1. **Inbound message:** STOMP frames or messages sent by the client to the application, such as sending a chat message, updating status, or requesting a subscription.
+2. **Heartbeat:** periodic signals so both ends know the connection/protocol is still alive. WebSocket ping/pong and STOMP heartbeats are two different mechanisms.
+3. **Outbound message:** data pushed by the server to the client, such as new messages, notifications, or status updates.
+4. **Inactivity:** a period without activity measured according to a specific policy, such as the HTTP session idle timeout or missing heartbeats.
 
-Một kết nối có thể vẫn mở ở tầng TCP/WebSocket trong khi HTTP session đã hết hạn. Ngược lại, một người dùng có thể không gửi thông điệp nghiệp vụ nhưng vẫn trả lời heartbeat, khiến kết nối được xem là còn sống. Không dùng một bộ đếm last activity duy nhất để đại diện cho tất cả các khái niệm này.
+A connection can remain open at the TCP/WebSocket layer while the HTTP session has expired. Conversely, a user might send no business messages yet keep answering heartbeats, making the connection appear alive. Do not use a single `last activity` counter to represent all of these concepts.
 
-| Hoạt động | Cho biết điều gì? | Có tự động làm mới Spring Session không? |
+| Activity | What does it indicate? | Does it automatically refresh Spring Session? |
 | --- | --- | --- |
-| Client gửi thông điệp STOMP đến ứng dụng | Client đang gửi dữ liệu qua kênh WebSocket | Tích hợp Spring Session WebSocket có thể cập nhật last accessed time khi nhận inbound message |
-| WebSocket ping/pong | Kết nối transport còn phản hồi | Không nên giả định nó cập nhật HTTP session |
-| STOMP heartbeat | Đầu bên kia còn hoạt động ở tầng STOMP | Không nên giả định heartbeat được chuyển thành application message hoặc làm mới session |
-| Server gửi thông điệp đến client | Server có dữ liệu cần đẩy ra | Không làm mới last accessed time của session chỉ vì server gửi |
-| Client đóng kết nối | Kết nối không còn được duy trì | Có thể phát sinh sự kiện disconnect; việc đóng socket và việc hết hạn session là hai vòng đời riêng |
+| Client sends STOMP message to application | Client is sending data over the WebSocket channel | Spring Session WebSocket integration can update last-accessed time on inbound messages |
+| WebSocket ping/pong | Transport connection is still responsive | Should not be assumed to update the HTTP session |
+| STOMP heartbeat | Peer is still active at the STOMP layer | Should not be assumed to turn into an application message or refresh the session |
+| Server sends message to client | Server has data to push out | Does not refresh the session's last-accessed time simply because the server sent data |
+| Client closes connection | Connection is no longer maintained | Can trigger disconnect events; socket closing and session expiration are two separate lifecycles |
 
-## 2. Luồng WebSocket và HTTP session
+## 2. WebSocket and HTTP Session Flow
 
-Ban đầu, client thực hiện HTTP handshake đến endpoint WebSocket. Cookie session được gửi cùng request handshake và Spring Security có thể xác định principal đã đăng nhập. Sau khi nâng cấp thành WebSocket, các message tiếp theo được gửi trên kết nối đã mở.
+Initially, the client performs an HTTP handshake to the WebSocket endpoint. The session cookie is sent with the handshake request and Spring Security can identify the logged-in principal. After upgrading to WebSocket, subsequent messages travel over the open connection.
 
-Với Spring Session WebSocket integration, session HTTP được liên kết với WebSocket connection. Spring Session có thể lưu dấu các connection này và đóng chúng khi HTTP session bị hủy. SessionRepositoryMessageInterceptor hỗ trợ cập nhật last accessed time của session khi có message đến từ client.
+With Spring Session WebSocket integration, the HTTP session is linked to the WebSocket connection. Spring Session can keep track of these connections and close them when the HTTP session is destroyed. `SessionRepositoryMessageInterceptor` helps update the session's last-accessed time when messages arrive from the client.
 
-Luồng khái quát:
+Overview flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -40,22 +40,22 @@ sequenceDiagram
     participant A as Application handler
 
     B->>W: HTTP handshake + session cookie
-    W->>R: Tải HTTP session
-    W-->>B: Upgrade thành WebSocket
+    W->>R: Load HTTP session
+    W-->>B: Upgrade to WebSocket
     B->>W: STOMP SEND / SUBSCRIBE
     W->>I: Inbound message
-    I->>R: Cập nhật last accessed time
-    W->>A: Chuyển message đến handler
-    A->>W: Gửi outbound message
+    I->>R: Update last accessed time
+    W->>A: Route message to handler
+    A->>W: Send outbound message
     W-->>B: STOMP MESSAGE
-    Note over B,W: Heartbeat là tín hiệu giao thức riêng
+    Note over B,W: Heartbeat is a separate protocol signal
 ~~~
 
-Điểm quan trọng là cookie thường được dùng ở handshake để xác định session. Sau khi kết nối đã mở, WebSocket frame không gửi lại HTTP cookie như một request mới. Do đó, nếu session bị invalidate hoặc hết hạn, ứng dụng phải có cơ chế gắn vòng đời WebSocket với vòng đời session; không thể chỉ trông chờ browser ngừng gửi cookie.
+The key point is that cookies are typically used at the handshake to identify the session. Once the connection is open, WebSocket frames do not resend the HTTP cookie like a new request. Therefore, if a session is invalidated or expires, the application must have a mechanism binding the WebSocket lifecycle to the session lifecycle; it cannot rely solely on the browser stopping cookie transmission.
 
-## 3. Tích hợp Spring Session với STOMP
+## 3. Integrating Spring Session with STOMP
 
-Trong ứng dụng Servlet dùng Spring WebSocket/STOMP, Spring Session có extension hỗ trợ liên kết WebSocket với HTTP session. Ở các phiên bản cung cấp AbstractSessionWebSocketMessageBrokerConfigurer, có thể dùng cấu hình chuyên biệt để đăng ký các thành phần cần thiết:
+In a Servlet application using Spring WebSocket/STOMP, Spring Session provides extensions to link WebSocket with `HttpSession`. In versions providing `AbstractSessionWebSocketMessageBrokerConfigurer`, a specialized configuration can be used to register the necessary components:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -83,15 +83,15 @@ class WebSocketSessionConfiguration
 }
 ~~~
 
-Đây là mẫu tích hợp theo API của các phiên bản Spring Session có abstract configurer nói trên. Tên package, generic session type và trạng thái hỗ trợ thay đổi theo phiên bản. Với phiên bản mới hơn, nếu API này không còn được khuyến nghị hoặc không có trong dependency, hãy dùng các thành phần WebSocket integration được tài liệu của phiên bản đó hướng dẫn; không sao chép nguyên cấu hình cũ vào một dự án có API khác.
+This is an integration pattern following the API of Spring Session versions that include the abstract configurer noted above. Package names, generic session types, and support status vary by version. On newer versions, if this API is no longer recommended or is absent from dependencies, use the WebSocket integration components documented for that version; do not copy old configuration verbatim into a project with a different API.
 
-Tích hợp chuyên biệt có thể đăng ký SessionRepositoryMessageInterceptor trên inbound channel, lưu liên kết giữa WebSocket connection và HTTP session, đồng thời theo dõi khi session bị hủy để đóng các connection liên quan. Nếu tự cấu hình WebSocketMessageBrokerConfigurer, cần xác minh những thành phần này đã được đăng ký; chỉ bật STOMP broker không tự động bảo đảm session được gia hạn hoặc socket được đóng khi session bị thu hồi.
+The specialized integration can register `SessionRepositoryMessageInterceptor` on the inbound channel, record the link between the WebSocket connection and the HTTP session, and watch for session destruction to close associated connections. If configuring `WebSocketMessageBrokerConfigurer` manually, verify that these components are registered; simply enabling a STOMP broker does not automatically ensure sessions are extended or sockets are closed when sessions are revoked.
 
-## 4. Thông điệp đến và cập nhật last accessed time
+## 4. Inbound Messages and Updating Last Accessed Time
 
-Khi client gửi một message STOMP vào ứng dụng, Spring Session WebSocket integration có thể dùng SessionRepositoryMessageInterceptor để lấy session ID đã gắn với handshake và cập nhật thời điểm truy cập của session trong repository.
+When a client sends a STOMP message into the application, Spring Session WebSocket integration can use `SessionRepositoryMessageInterceptor` to look up the session ID bound at the handshake and update the session's access time in the repository.
 
-Ví dụ handler nhận thông điệp:
+Example message-receiving handler:
 
 ~~~java
 import java.security.Principal;
@@ -109,35 +109,35 @@ class ChatMessageController {
     @MessageMapping("/chat.send")
     @SendToUser("/queue/ack")
     ChatAck receive(@Payload ChatMessage message, Principal principal) {
-        // Xử lý nghiệp vụ; xác thực và phân quyền phải được cấu hình riêng.
+        // Business processing; authentication and authorization must be configured separately.
         return new ChatAck("accepted");
     }
 }
 ~~~
 
-Client có thể gửi message đến destination /app/chat.send. Inbound message đi qua channel của Spring Messaging rồi được định tuyến đến handler. Với tích hợp Spring Session tương thích, quá trình này cũng có thể cập nhật last accessed time của HTTP session.
+The client can send a message to the `/app/chat.send` destination. The inbound message traverses Spring Messaging channels and is routed to the handler. With compatible Spring Session integration, this flow can also update the HTTP session's last-accessed time.
 
-Không phải mọi frame đều là message nghiệp vụ. CONNECT, SUBSCRIBE, UNSUBSCRIBE, SEND và các loại message khác có thể đi qua inbound channel theo cách riêng. Heartbeat STOMP thường là frame rỗng/line-feed ở tầng giao thức và không nhất thiết trở thành Message<?> được chuyển qua channel interceptor. Vì vậy, không dựa vào STOMP heartbeat để làm mới session nếu chưa xác minh hành vi của phiên bản và stack đang dùng.
+Not every frame is a business message. `CONNECT`, `SUBSCRIBE`, `UNSUBSCRIBE`, `SEND`, and other message types pass through the inbound channel in their own ways. STOMP heartbeats are typically empty/line-feed frames at the protocol layer and do not necessarily become a `Message<?>` routed through channel interceptors. Therefore, do not rely on STOMP heartbeats to refresh the session without verifying the behavior of your specific version and stack.
 
-Nếu ứng dụng cần một tín hiệu nghiệp vụ để gia hạn session, hãy thiết kế một message ứng dụng rõ ràng, ví dụ SEND /app/presence với payload nhỏ. Tuy nhiên, không gửi message giả quá thường xuyên chỉ để giữ session sống vô hạn; hãy cân nhắc chính sách bảo mật và idle timeout.
+If the application needs a business signal to extend the session, design an explicit application message, such as `SEND /app/presence` with a small payload. However, do not send dummy messages too frequently just to keep sessions alive forever; weigh security policies and the idle timeout.
 
-## 5. Heartbeat WebSocket và heartbeat STOMP
+## 5. WebSocket Heartbeats and STOMP Heartbeats
 
-WebSocket có control frame ping/pong ở tầng transport. Ping có thể được gửi bởi client, server hoặc hạ tầng; pong xác nhận đầu kia vẫn phản hồi. Các control frame này không phải message STOMP và không được chuyển đến @MessageMapping.
+WebSocket has ping/pong control frames at the transport layer. Pings can be sent by the client, server, or infrastructure; pongs confirm the peer is still responsive. These control frames are not STOMP messages and are not dispatched to `@MessageMapping`.
 
-STOMP định nghĩa heartbeat ở tầng giao thức. Khi hai đầu thương lượng heartbeat trong CONNECT/CONNECTED, chúng có thể gửi ký tự line-feed định kỳ nếu không có frame khác được gửi trong khoảng thời gian đó. Heartbeat giúp phát hiện kết nối STOMP không còn hoạt động.
+STOMP defines heartbeats at the protocol layer. Once both sides negotiate heartbeats in `CONNECT`/`CONNECTED`, they can send periodic line-feed characters if no other frame is sent during that interval. Heartbeats help detect STOMP connections that are no longer active.
 
-Phân biệt:
+Distinction:
 
-- **WebSocket ping/pong:** kiểm tra khả năng phản hồi của kết nối WebSocket.
-- **STOMP heartbeat:** kiểm tra hoạt động của phiên giao thức STOMP giữa client và server.
-- **Application heartbeat:** message do ứng dụng tự định nghĩa, có thể mang user presence hoặc trạng thái nghiệp vụ.
+- **WebSocket ping/pong:** checks responsiveness of the WebSocket connection.
+- **STOMP heartbeat:** checks activity of the STOMP protocol session between client and server.
+- **Application heartbeat:** an application-defined message, which can carry user presence or business state.
 
-Không phải client, proxy và broker nào cũng xử lý ba cơ chế giống nhau. Cần chọn cơ chế phù hợp với tầng cần giám sát. Nếu chỉ cần phát hiện socket chết, dùng ping/pong hoặc STOMP heartbeat. Nếu cần cập nhật trạng thái người dùng đang tương tác trong ứng dụng, dùng application message với quy tắc rõ ràng.
+Not every client, proxy, and broker handles all three mechanisms identically. Choose the mechanism suited to the layer being monitored. If you only need to detect dead sockets, use ping/pong or STOMP heartbeats. If you need to update whether the user is actively interacting with the application, use an application message with clear rules.
 
-## 6. Cấu hình heartbeat cho simple broker
+## 6. Configuring Heartbeats for the Simple Broker
 
-Với simple broker của Spring Messaging, có thể cấu hình heartbeat và TaskScheduler để broker gửi heartbeat và kiểm tra hoạt động của client:
+With Spring Messaging's simple broker, you can configure heartbeats and a `TaskScheduler` so the broker sends heartbeats and checks client liveness:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -168,15 +168,15 @@ class BrokerHeartbeatConfiguration implements WebSocketMessageBrokerConfigurer {
 }
 ~~~
 
-Trong ví dụ, hai giá trị heartbeat được đặt 10 giây theo đơn vị mili giây. Scheduler thực hiện tác vụ định kỳ của broker. Cấu hình cụ thể cần khớp với phiên bản Spring Framework; nếu ứng dụng đã có WebSocketMessageBrokerConfigurer, hãy hợp nhất cấu hình vào một nơi hoặc dùng cơ chế ordering có chủ đích để tránh ghi đè broker registry.
+In the example, both heartbeat values are set to 10 seconds in milliseconds. The scheduler runs the broker's periodic tasks. Exact configuration must match your Spring Framework version; if the application already has a `WebSocketMessageBrokerConfigurer`, merge configurations in one place or use intentional ordering to avoid overwriting the broker registry.
 
-Heartbeat được thương lượng theo STOMP protocol và thời gian thực tế phụ thuộc giá trị hai đầu công bố. Client cũng cần bật heartbeat gửi/nhận tương ứng. Chỉ cấu hình server chưa bảo đảm client sẽ gửi heartbeat nếu client không yêu cầu hoặc thư viện client không hỗ trợ.
+Heartbeats are negotiated per the STOMP protocol, and actual timing depends on values advertised by both peers. The client also needs to enable corresponding send/receive heartbeats. Configuring the server alone does not guarantee the client will send heartbeats if the client does not request them or the client library lacks support.
 
-Nếu dùng external STOMP broker relay, heartbeat còn phụ thuộc kết nối giữa Spring application và broker bên ngoài, cùng cấu hình heartbeat của broker đó. Không áp dụng cấu hình simple broker một cách máy móc cho broker relay.
+If using an external STOMP broker relay, heartbeats also depend on the connection between the Spring application and the external broker, as well as that broker's heartbeat settings. Do not mechanically apply simple broker settings to a broker relay.
 
-## 7. Thông điệp gửi đi không đồng nghĩa với hoạt động của client
+## 7. Outbound Messages Do Not Equal Client Activity
 
-Server có thể gửi message đến client qua SimpMessagingTemplate, broker hoặc @SendTo. Ví dụ:
+The server can send messages to clients via `SimpMessagingTemplate`, the broker, or `@SendTo`. Example:
 
 ~~~java
 import org.springframework.messaging.simp.SimpMessagingTemplate;
@@ -201,147 +201,147 @@ class NotificationPublisher {
 }
 ~~~
 
-Đây là hoạt động outbound: server đẩy dữ liệu đến người dùng. Nó không chứng minh người dùng đang tương tác và không nên tự động gia hạn idle timeout của HTTP session. Một server có thể gửi hàng nghìn thông báo đến một kết nối mà client không gửi bất kỳ message nào trở lại.
+This is outbound activity: the server pushes data to the user. It does not prove the user is interacting and should not automatically extend the HTTP session's idle timeout. A server can send thousands of notifications to a connection without the client sending a single message back.
 
-Nếu cần biết client đã nhận hoặc xử lý thông điệp, thiết kế acknowledgement ở tầng ứng dụng. Ví dụ, client gửi ACK cho một notification ID sau khi xử lý. ACK đó là inbound application message và có thể được tính là hoạt động theo chính sách của ứng dụng. Không coi việc server đã gọi convertAndSendToUser là bằng chứng browser đã nhận message.
+If you need to know whether the client received or processed a message, design an application-layer acknowledgement. For example, the client sends an ACK for a notification ID after processing. That ACK is an inbound application message and can count as activity per application policy. Do not treat the server calling `convertAndSendToUser` as proof that the browser received the message.
 
-## 8. Xác định inactivity theo đúng mục đích
+## 8. Defining Inactivity for the Right Purpose
 
-Một hệ thống nên định nghĩa ít nhất ba mốc hoạt động:
+A system should define at least three activity milestones:
 
-1. **Transport last seen:** lần cuối ping/pong hoặc heartbeat cho thấy socket còn sống.
-2. **Application last activity:** lần cuối client gửi message nghiệp vụ hoặc presence message.
-3. **Session last accessed:** lần cuối Spring Session ghi nhận hoạt động làm mới HTTP session.
+1. **Transport last seen:** the last time ping/pong or heartbeats indicated the socket is alive.
+2. **Application last activity:** the last time the client sent a business or presence message.
+3. **Session last accessed:** the last time Spring Session recorded activity refreshing the HTTP session.
 
-Các mốc này có thể khác nhau. Ví dụ:
+These milestones can diverge. For example:
 
-- Client gửi STOMP heartbeat mỗi 10 giây nhưng không gửi message nghiệp vụ trong 30 phút.
-- Server gửi notification mỗi phút nhưng client không phản hồi.
-- Client gửi message nghiệp vụ thường xuyên, do đó inbound interceptor làm mới HTTP session.
-- Socket vẫn mở nhưng session đã bị invalidate ở repository.
+- The client sends STOMP heartbeats every 10 seconds yet sends no business messages for 30 minutes.
+- The server sends notifications every minute while the client never responds.
+- The client sends business messages regularly, so the inbound interceptor refreshes the HTTP session.
+- The socket stays open while the session has already been invalidated in the repository.
 
-Một chính sách thường dùng:
+A common policy:
 
-| Mục tiêu | Nguồn tín hiệu | Hành động |
+| Goal | Signal source | Action |
 | --- | --- | --- |
-| Phát hiện kết nối mạng đã chết | WebSocket ping/pong hoặc STOMP heartbeat | Đóng connection hoặc đánh dấu transport offline |
-| Biết người dùng còn tương tác | Application heartbeat/presence hoặc message nghiệp vụ | Cập nhật presence riêng |
-| Giữ session đăng nhập hoạt động | Inbound message qua Spring Session integration | Cập nhật last accessed time theo repository |
-| Hết phiên xác thực | Session idle timeout/absolute lifetime | Từ chối request và đóng các WebSocket liên quan |
+| Detect dead network connections | WebSocket ping/pong or STOMP heartbeat | Close connection or mark transport offline |
+| Know whether user is still interacting | Application heartbeat/presence or business message | Update presence separately |
+| Keep login session alive | Inbound messages via Spring Session integration | Update last-accessed time in repository |
+| Expire authenticated session | Session idle timeout/absolute lifetime | Reject requests and close associated WebSockets |
 
-Không gộp socket còn sống thành người dùng còn hoạt động. Một tab có thể gửi heartbeat tự động khi người dùng đã rời máy. Nếu chính sách yêu cầu tự động đăng xuất sau thời gian không tương tác, cần đo application activity hoặc absolute lifetime riêng, không chỉ dựa vào heartbeat transport.
+Do not equate a live socket with an active user. A tab can send automatic heartbeats after the user has stepped away from the machine. If policy requires automatic logout after inactivity, measure application activity or absolute lifetime separately rather than relying solely on transport heartbeats.
 
-## 9. Session timeout và WebSocket connection có vòng đời riêng
+## 9. Session Timeouts and WebSocket Connections Have Separate Lifecycles
 
-HTTP session có thể hết hạn theo idle timeout hoặc bị invalidate khi logout. WebSocket connection có thể vẫn đang mở ở tầng mạng sau khi session đã hết hạn nếu ứng dụng không liên kết hai vòng đời.
+An HTTP session can expire due to idle timeout or be invalidated on logout. A WebSocket connection can remain open at the network layer after the session has expired if the application does not link the two lifecycles.
 
-Spring Session WebSocket integration có thể theo dõi các WebSocket connection gắn với HTTP session và đóng chúng khi session bị hủy. Đây là điểm quan trọng khi dùng session chia sẻ trên nhiều instance: thao tác logout hoặc thu hồi từ instance A phải có khả năng kết thúc các socket gắn với session đó, kể cả socket được mở qua instance B, trong phạm vi cơ chế integration và cấu hình cluster hỗ trợ.
+Spring Session WebSocket integration can track WebSocket connections tied to an HTTP session and close them when the session is destroyed. This is vital when sharing sessions across multiple instances: a logout or revocation on instance A must be able to terminate sockets bound to that session, including sockets opened via instance B, within the scope supported by the integration mechanism and cluster configuration.
 
-Các điểm cần kiểm tra:
+Points to check:
 
-- Handshake có mang cookie session hợp lệ không.
-- WebSocket connection có được đăng ký với HTTP session không.
-- SessionRepositoryMessageInterceptor có được gắn vào inbound channel không.
-- Sự kiện session destroyed/expired có được nhận và liên kết với registry WebSocket không.
-- Khi logout, session repository có thực sự xóa/vô hiệu hóa session không.
-- Các instance có cùng repository và cơ chế thông báo để nhận biết session bị hủy không.
+- Does the handshake carry a valid session cookie?
+- Is the WebSocket connection registered with the HTTP session?
+- Is `SessionRepositoryMessageInterceptor` attached to the inbound channel?
+- Are session destroyed/expired events received and linked to the WebSocket registry?
+- On logout, does the session repository actually delete/invalidate the session?
+- Do instances share the same repository and notification mechanism to detect destroyed sessions?
 
-Đóng socket không thay thế việc xóa session. Ngược lại, xóa session mà không đóng socket có thể để lại kết nối đang mở. Cần kiểm thử cả hai trạng thái.
+Closing the socket does not replace deleting the session. Conversely, deleting the session without closing the socket can leave an open connection behind. Test both states.
 
-## 10. Heartbeat và proxy/load balancer
+## 10. Heartbeats and Proxies / Load Balancers
 
-Một kết nối WebSocket có thể đi qua reverse proxy, ingress controller hoặc load balancer. Nếu timeout ở hạ tầng ngắn hơn chu kỳ heartbeat, proxy có thể đóng kết nối dù client và server vẫn hoạt động.
+A WebSocket connection may pass through a reverse proxy, ingress controller, or load balancer. If infrastructure timeouts are shorter than the heartbeat interval, the proxy can close the connection even while client and server remain active.
 
-Khi cấu hình:
+When configuring:
 
-- Chọn heartbeat interval nhỏ hơn idle timeout của proxy/load balancer với khoảng đệm phù hợp.
-- Kiểm tra timeout của ingress, reverse proxy và firewall.
-- Đảm bảo client và server cùng hỗ trợ STOMP heartbeat hoặc WebSocket ping/pong.
-- Theo dõi reconnect để phân biệt lỗi mạng với session timeout.
-- Không tăng heartbeat quá dày gây tải không cần thiết trên client, server và broker.
+- Choose a heartbeat interval smaller than the proxy/load balancer idle timeout with a safe buffer.
+- Check timeouts on ingress, reverse proxies, and firewalls.
+- Ensure both client and server support STOMP heartbeats or WebSocket ping/pong.
+- Monitor reconnects to distinguish network errors from session timeouts.
+- Do not make heartbeats overly frequent, causing unnecessary load on clients, servers, and brokers.
 
-Heartbeat chỉ chứng minh đường truyền còn phản hồi theo cơ chế đã chọn. Nó không bảo đảm request được xác thực lại, không làm mới cookie và không khôi phục session đã bị xóa.
+Heartbeats only prove the transport path is still responsive under the chosen mechanism. They do not re-authenticate requests, refresh cookies, or restore deleted sessions.
 
-## 11. Bảo mật thông điệp đến và gửi đi
+## 11. Securing Inbound and Outbound Messages
 
-WebSocket thường được xác thực tại HTTP handshake bằng cookie session. Sau đó, các message STOMP cần được kiểm soát quyền riêng. Không mặc định mọi message đến từ một socket đã xác thực đều được phép truy cập mọi destination.
+WebSockets are typically authenticated at the HTTP handshake using session cookies. Afterward, STOMP messages must have separate authorization controls. Do not assume every message arriving on an authenticated socket is permitted to access every destination.
 
-Các nguyên tắc:
+Principles:
 
-- Chỉ cho phép origin cần thiết ở handshake.
-- Xác thực người dùng dựa trên session/security context hợp lệ.
-- Cấu hình message authorization cho CONNECT, SUBSCRIBE và SEND theo destination.
-- Không tin username hoặc principal do client gửi trong payload.
-- Với message riêng tư, gửi theo principal đã xác thực thay vì destination công khai.
-- Duy trì CSRF protection cho handshake và các luồng HTTP liên quan theo cấu hình Spring Security.
-- Khi session bị thu hồi, đóng socket và từ chối message tiếp theo.
+- Allow only necessary origins at the handshake.
+- Authenticate users based on a valid session/security context.
+- Configure message authorization for `CONNECT`, `SUBSCRIBE`, and `SEND` by destination.
+- Do not trust a username or principal sent by the client in the payload.
+- For private messages, send to the authenticated principal rather than a public destination.
+- Maintain CSRF protection for the handshake and related HTTP flows per Spring Security configuration.
+- When a session is revoked, close the socket and reject subsequent messages.
 
-Nếu ứng dụng dùng broker relay, cần bảo vệ cả kết nối từ Spring đến broker và phân quyền destination ở broker. Việc xác thực ở HTTP handshake không tự động cấu hình ACL của broker bên ngoài.
+If the application uses a broker relay, secure both the connection from Spring to the broker and destination permissions on the broker. Authenticating at the HTTP handshake does not automatically configure external broker ACLs.
 
-## 12. Kiểm thử inbound, heartbeat, outbound và inactivity
+## 12. Testing Inbound, Heartbeat, Outbound, and Inactivity
 
-Kiểm thử cần phân biệt message nghiệp vụ với heartbeat. Một test chỉ xác nhận socket vẫn kết nối không chứng minh Spring Session đã được gia hạn.
+Tests must distinguish business messages from heartbeats. A test that merely confirms the socket stays connected does not prove Spring Session was extended.
 
-| Kịch bản | Thao tác | Điều cần xác nhận |
+| Scenario | Action | What to verify |
 | --- | --- | --- |
-| Inbound message | Client gửi STOMP SEND | Inbound interceptor nhận message và last accessed time được cập nhật theo integration |
-| Outbound message | Server gửi notification nhưng client không gửi lại | Outbound không bị nhầm thành inbound activity |
-| STOMP heartbeat | Client và server trao đổi heartbeat | Kết nối được giám sát; không giả định heartbeat làm mới HTTP session |
-| WebSocket ping/pong | Gửi control ping và nhận pong | Transport còn phản hồi; không coi là application activity |
-| Idle session | Không gửi inbound message vượt timeout | Session hết hạn theo chính sách repository |
-| Session active | Gửi inbound message định kỳ | Session được gia hạn nếu integration cập nhật last access |
-| Logout | Invalidate HTTP session khi socket đang mở | Connection liên quan bị đóng và message tiếp theo không được xử lý |
-| Nhiều instance | Kết nối ở instance A, logout từ B | Repository và registry phối hợp kết thúc session/socket theo cấu hình |
-| Proxy timeout | Đặt heartbeat lớn hơn idle timeout proxy | Quan sát disconnect; điều chỉnh interval và timeout cho phù hợp |
+| Inbound message | Client sends STOMP `SEND` | Inbound interceptor receives message and last-accessed time updates per integration |
+| Outbound message | Server sends notification while client sends nothing back | Outbound traffic is not mistaken for inbound activity |
+| STOMP heartbeat | Client and server exchange heartbeats | Connection is monitored; do not assume heartbeats refresh the HTTP session |
+| WebSocket ping/pong | Send control ping and receive pong | Transport is responsive; not treated as application activity |
+| Idle session | Send no inbound messages past timeout | Session expires per repository policy |
+| Active session | Send inbound messages periodically | Session is extended if integration updates last access |
+| Logout | Invalidate HTTP session while socket is open | Associated connection closes and subsequent messages are not processed |
+| Multiple instances | Connected on instance A, log out from B | Repository and registry coordinate to terminate session/socket per configuration |
+| Proxy timeout | Set heartbeat larger than proxy idle timeout | Observe disconnect; tune intervals and timeouts accordingly |
 
-Nên dùng integration test với WebSocket/STOMP client và repository Redis/JDBC test thật. Mock SimpMessagingTemplate chỉ kiểm tra code gửi message; nó không kiểm tra heartbeat, session refresh, broker hoặc việc đóng socket.
+Use integration tests with a real WebSocket/STOMP client and a real test Redis/JDBC repository. Mocking `SimpMessagingTemplate` only tests message-sending code; it does not test heartbeats, session refresh, brokers, or socket closure.
 
-## 13. Giám sát và xử lý sự cố
+## 13. Monitoring and Troubleshooting
 
-Theo dõi riêng từng lớp:
+Monitor each layer separately:
 
-- Số WebSocket connection đang mở, số reconnect và disconnect bất thường.
-- STOMP heartbeat timeout và lỗi protocol.
-- Số inbound application message theo loại.
-- Số outbound message, delivery/ack nếu ứng dụng có cơ chế xác nhận.
-- Session last accessed time, số session hết hạn và số session bị invalidate.
-- Số socket bị đóng do session destroy/expire.
-- Độ trễ xử lý message, queue backlog và lỗi broker.
-- Lỗi Redis/JDBC khi cập nhật session từ inbound interceptor.
+- Open WebSocket connection count, reconnects, and abnormal disconnects.
+- STOMP heartbeat timeouts and protocol errors.
+- Inbound application message counts by type.
+- Outbound message counts, and delivery/ack counts if the application has acknowledgements.
+- Session `lastAccessedTime`, expired session counts, and invalidated session counts.
+- Sockets closed due to session destruction/expiration.
+- Message processing latency, queue backlog, and broker errors.
+- Redis/JDBC errors when updating sessions from the inbound interceptor.
 
-Khi socket bị đóng, xác định nguyên nhân theo thứ tự:
+When a socket closes, determine the cause in order:
 
-1. Transport bị ngắt bởi client, proxy hay server?
-2. STOMP heartbeat có bị timeout không?
-3. HTTP session còn tồn tại và còn hợp lệ không?
-4. Inbound message có làm mới last accessed time không?
-5. WebSocket registry có nhận biết session destroy/expire không?
-6. Message broker hoặc network có lỗi riêng không?
+1. Was the transport disconnected by the client, proxy, or server?
+2. Did the STOMP heartbeat time out?
+3. Does the HTTP session still exist and remain valid?
+4. Do inbound messages refresh `lastAccessedTime`?
+5. Does the WebSocket registry observe session destruction/expiration?
+6. Is there a separate message broker or network error?
 
-Không ghi session ID, cookie hoặc payload nhạy cảm vào log. Dùng connection correlation ID và principal identifier đã được bảo vệ để điều tra.
+Do not write session IDs, cookies, or sensitive payloads to logs. Use a connection correlation ID and protected principal identifiers for investigation.
 
-## 14. Lỗi thường gặp
+## 14. Common Pitfalls
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| WebSocket còn mở nhưng request HTTP bị yêu cầu đăng nhập lại | Socket và HTTP session có vòng đời riêng; session đã hết hạn | Bật/kiểm tra Spring Session WebSocket integration và chính sách timeout |
-| Session hết hạn dù client gửi heartbeat | STOMP heartbeat không đi qua inbound message interceptor hoặc không cập nhật session | Dùng inbound application message nếu chính sách cần tính hoạt động đó |
-| Session sống mãi dù người dùng không tương tác | Heartbeat tự động bị xem nhầm là hoạt động nghiệp vụ hoặc timeout quá dài | Tách transport liveness khỏi application inactivity |
-| Server gửi notification nhưng session vẫn hết hạn | Outbound message không làm mới last accessed time | Để client gửi inbound message khi thực sự hoạt động |
-| Client disconnect liên tục | Heartbeat lớn hơn proxy timeout hoặc mạng không ổn định | Điều chỉnh interval và kiểm tra hạ tầng |
-| Logout nhưng socket vẫn nhận message | Connection registry không gắn với session hoặc session destroy không đóng socket | Kiểm tra WebSocket integration và registry listener |
-| Inbound message gây tải Redis/JDBC cao | Message tần suất quá lớn làm cập nhật last access liên tục | Giảm tần suất application heartbeat và đo tải repository |
+| WebSocket stays open yet HTTP requests ask to log in again | Socket and HTTP session have separate lifecycles; session expired | Enable/check Spring Session WebSocket integration and timeout policy |
+| Session expires even though client sends heartbeats | STOMP heartbeats do not pass through inbound message interceptor or do not update session | Use inbound application messages if policy requires counting that activity |
+| Session lives forever despite no user interaction | Automatic heartbeats mistaken for business activity or timeout too long | Separate transport liveness from application inactivity |
+| Server sends notifications yet session still expires | Outbound messages do not refresh `lastAccessedTime` | Have the client send inbound messages when genuinely active |
+| Client disconnects repeatedly | Heartbeat larger than proxy timeout or unstable network | Adjust intervals and inspect infrastructure |
+| After logout, socket still receives messages | Connection registry not linked to session or session destroy fails to close socket | Check WebSocket integration and registry listener |
+| Inbound messages cause high Redis/JDBC load | High message frequency triggers continuous last-access updates | Reduce application heartbeat frequency and measure repository load |
 
-## 15. Nguyên tắc triển khai
+## 15. Implementation Guidelines
 
-- Phân biệt WebSocket ping/pong, STOMP heartbeat, inbound application message và outbound message.
-- Dùng Spring Session WebSocket integration để liên kết WebSocket connection với HTTP session.
-- Xác nhận SessionRepositoryMessageInterceptor hoặc thành phần tương đương được đăng ký trên inbound channel.
-- Không giả định heartbeat hay outbound message tự làm mới session idle timeout.
-- Dùng application heartbeat khi thật sự cần theo dõi presence nghiệp vụ và đặt tần suất hợp lý.
-- Đồng bộ heartbeat interval với timeout của proxy/load balancer.
-- Đóng WebSocket connection khi HTTP session bị invalidate/expire theo cơ chế integration.
-- Kiểm tra authorization cho inbound SEND và SUBSCRIBE, không chỉ xác thực handshake.
-- Kiểm thử riêng transport liveness, session timeout, logout và nhiều instance.
+- Distinguish WebSocket ping/pong, STOMP heartbeats, inbound application messages, and outbound messages.
+- Use Spring Session WebSocket integration to link WebSocket connections to the HTTP session.
+- Confirm `SessionRepositoryMessageInterceptor` or an equivalent component is registered on the inbound channel.
+- Do not assume heartbeats or outbound messages automatically refresh the session idle timeout.
+- Use an application heartbeat only when genuinely needed to track business presence, at a reasonable interval.
+- Align heartbeat intervals with proxy/load balancer timeouts.
+- Close WebSocket connections when the HTTP session is invalidated/expired via the integration mechanism.
+- Enforce authorization on inbound `SEND` and `SUBSCRIBE`, not just authentication at the handshake.
+- Test transport liveness, session timeouts, logout, and multiple instances separately.
 
-Trong hệ thống Spring Session kết hợp WebSocket, inbound message, heartbeat và outbound message biểu thị các loại hoạt động khác nhau. Inbound message có thể làm mới last accessed time thông qua tích hợp Spring Session; heartbeat chủ yếu kiểm tra kết nối/giao thức; outbound message chỉ cho biết server đang gửi dữ liệu. Để xác định inactivity chính xác, hãy định nghĩa rõ đang đo kết nối, tương tác nghiệp vụ hay thời hạn xác thực, rồi phối hợp interceptor, repository, WebSocket registry và chính sách timeout tương ứng.
+In a system combining Spring Session and WebSocket, inbound messages, heartbeats, and outbound messages represent different kinds of activity. Inbound messages can refresh `lastAccessedTime` through Spring Session integration; heartbeats primarily check the connection/protocol; outbound messages merely indicate the server is sending data. To define inactivity accurately, clearly specify whether you are measuring connectivity, business interaction, or authentication lifetime, then align interceptors, repositories, WebSocket registries, and timeout policies accordingly.

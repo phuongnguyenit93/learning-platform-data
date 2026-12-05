@@ -1,27 +1,27 @@
-# `@PackageInfo` cung cấp metadata rõ ràng
+# `@PackageInfo` Provides Explicit Metadata
 
-Trong Java, `package-info.java` là nơi đặt tài liệu và annotation ở cấp package. Spring Modulith sử dụng metadata package để hiểu cấu trúc module, chẳng hạn package nào là module, package nào là named interface và package nào được đánh dấu rõ ràng trong mô hình kiến trúc.
+In Java, `package-info.java` is where documentation and package-level annotations are placed. Spring Modulith uses package metadata to understand module structure, such as which package is a module, which package is a named interface, and which package is explicitly marked in the architectural model.
 
-Một package có thể chưa chứa class Java thông thường nhưng vẫn cần có tài liệu hoặc metadata riêng. `@PackageInfo` là marker của Spring Modulith dành cho `package-info.java` trong trường hợp đó. Nó giúp package metadata được giữ lại và nhận diện như một phần của mô hình, thay vì chỉ tồn tại dưới dạng một file tài liệu không có type tương ứng.
+A package might not yet contain any regular Java classes, yet still need its own documentation or metadata. `@PackageInfo` is a Spring Modulith marker for `package-info.java` in that case. It ensures package metadata is retained and recognized as part of the model, rather than existing only as a documentation file without a corresponding type.
 
-Bài học này giải thích vai trò của `package-info.java`, cách sử dụng `@PackageInfo`, cách phối hợp marker này với `@ApplicationModule` và `@NamedInterface`, cùng những giới hạn cần nhớ khi thiết kế metadata package.
+This lesson explains the role of `package-info.java`, how to use `@PackageInfo`, how to combine this marker with `@ApplicationModule` and `@NamedInterface`, and the limitations to keep in mind when designing package metadata.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao Java có `package-info.java` và metadata package được lưu ở đâu.
-- Dùng `@PackageInfo` để đánh dấu package chỉ có metadata hoặc tài liệu.
-- Phân biệt `@PackageInfo` với `@ApplicationModule` và `@NamedInterface`.
-- Tổ chức metadata module tại đúng package gốc hoặc package con.
-- Viết tài liệu package giúp người đọc hiểu trách nhiệm và phạm vi của package.
-- Kiểm tra metadata package có được giữ và phản ánh đúng trong mô hình Spring Modulith.
+- Explain why Java has `package-info.java` and where package metadata is stored.
+- Use `@PackageInfo` to mark a package that only contains metadata or documentation.
+- Distinguish `@PackageInfo` from `@ApplicationModule` and `@NamedInterface`.
+- Organize module metadata at the appropriate base package or subpackage.
+- Write package documentation that helps readers understand the responsibility and scope of a package.
+- Verify that package metadata is retained and accurately reflected in the Spring Modulith model.
 
-## `package-info.java` dùng để làm gì?
+## What Is `package-info.java` Used For?
 
-Java cho phép khai báo annotation và Javadoc ở cấp package thông qua file có tên `package-info.java`. File này nằm trong thư mục tương ứng với package và có khai báo `package` ở cuối phần Javadoc hoặc sau các annotation.
+Java allows declaring annotations and Javadoc at the package level through a file named `package-info.java`. This file lives in the directory corresponding to the package and contains the `package` declaration at the end of the Javadoc or after the annotations.
 
-Ví dụ:
+For example:
 
 ```java
 /**
@@ -32,28 +32,28 @@ Ví dụ:
 package com.acme.orders;
 ```
 
-Javadoc ở đây mô tả mục đích của package `com.acme.orders`. Nếu cần khai báo metadata kiến trúc, có thể thêm annotation trước dòng `package`:
+The Javadoc here describes the purpose of the `com.acme.orders` package. If architectural metadata needs to be declared, you can add annotations before the `package` line:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
     id = "orders",
-    displayName = "Quản lý đơn hàng"
+    displayName = "Order Management"
 )
 package com.acme.orders;
 ```
 
-Annotation package-level là metadata gắn với package. Nó không phải một class nghiệp vụ và không cần được tạo thành object để sử dụng. Các công cụ đọc bytecode hoặc mô hình package có thể tra cứu metadata này sau khi mã nguồn được biên dịch.
+A package-level annotation is metadata attached to the package. It is not a business class and does not need to be instantiated as an object to be used. Tools that read bytecode or the package model can look up this metadata after the source code is compiled.
 
-## Vai trò của `@PackageInfo`
+## Role of `@PackageInfo`
 
-`@PackageInfo` là marker annotation thuộc Spring Modulith, được đặt trong `package-info.java`:
+`@PackageInfo` is a marker annotation in Spring Modulith, placed in `package-info.java`:
 
 ```java
 @org.springframework.modulith.PackageInfo
 package com.acme.orders.integration;
 ```
 
-Hoặc dùng import tường minh:
+Or using an explicit import:
 
 ```java
 @PackageInfo
@@ -62,40 +62,40 @@ package com.acme.orders.integration;
 import org.springframework.modulith.PackageInfo;
 ```
 
-Marker này hữu ích khi package chưa có class Java thông thường nhưng nhóm vẫn muốn package tồn tại rõ ràng trong metadata. Ví dụ, nhóm có thể tạo trước package `integration` để ghi tài liệu về trách nhiệm tích hợp hoặc xác định một vùng package sẽ được bổ sung adapter sau này.
+This marker is useful when a package has no regular Java classes yet, but the team still wants the package to exist explicitly in metadata. For example, a team might create an `integration` package ahead of time to document integration responsibilities or define a package area where adapters will be added later.
 
-Khi biên dịch, thông tin package được biểu diễn qua `package-info.class`. `@PackageInfo` đánh dấu rõ ràng file package-info cần được giữ lại như một phần metadata của package, ngay cả khi package chưa có type nghiệp vụ thông thường. Nhờ vậy, các công cụ phân tích có thể nhận diện package và metadata đi kèm.
+Upon compilation, package information is represented via `package-info.class`. `@PackageInfo` explicitly marks the package-info file to be retained as part of the package's metadata, even when the package has no regular business types yet. This allows analysis tools to recognize the package and its accompanying metadata.
 
-`@PackageInfo` không phải nơi khai báo tên module, không tự tạo module, không tự công bố package thành API và cũng không thay thế Javadoc. Nó là marker cho sự hiện diện của package metadata. Ý nghĩa kiến trúc cụ thể vẫn đến từ các annotation chuyên biệt như `@ApplicationModule`, `@NamedInterface` hoặc nội dung tài liệu package.
+`@PackageInfo` is not where you declare a module name, does not create a module on its own, does not expose a package as an API on its own, and does not replace Javadoc. It is a marker for the presence of package metadata. Specific architectural semantics still come from specialized annotations like `@ApplicationModule`, `@NamedInterface`, or the package documentation content.
 
-## Khi nào nên dùng marker?
+## When Should You Use the Marker?
 
-Hãy dùng `@PackageInfo` khi package cần được mô tả hoặc đánh dấu trong mô hình dù chưa có class thông thường. Một số trường hợp:
+Use `@PackageInfo` when a package needs to be described or marked in the model even though it has no regular classes yet. Some scenarios:
 
-- Package được tạo trước để xác định ranh giới một nhóm adapter hoặc integration.
-- Package chứa tài liệu kiến trúc quan trọng nhưng implementation sẽ được bổ sung sau.
-- Package được dùng làm vị trí khai báo metadata package-level.
-- Nhóm muốn giữ một package có chủ đích trong cấu trúc source code và công cụ phân tích.
+- The package is created ahead of time to define the boundary for a group of adapters or integrations.
+- The package contains important architectural documentation, while the implementation will be added later.
+- The package is used as a location to declare package-level metadata.
+- The team wants to preserve an intentional package in the source code structure and analysis tools.
 
-Nếu package đã có class Java thông thường và không có nhu cầu đặc biệt về việc giữ package rỗng, thường không cần thêm marker chỉ để trang trí. Chỉ thêm annotation khi có lý do cụ thể để người đọc hiểu tại sao package metadata phải tồn tại.
+If the package already has regular Java classes and there is no special need to preserve an empty package, you usually do not need to add the marker merely for decoration. Only add the annotation when there is a specific reason for readers to understand why the package metadata must exist.
 
-## Kết hợp `@PackageInfo` với metadata module
+## Combining `@PackageInfo` with Module Metadata
 
-`@ApplicationModule` mô tả metadata của application module. Annotation này thường được đặt trong `package-info.java` của package gốc:
+`@ApplicationModule` describes the metadata of an application module. This annotation is usually placed in `package-info.java` of the base package:
 
 ```java
 @ApplicationModule(
     id = "orders",
-    displayName = "Quản lý đơn hàng"
+    displayName = "Order Management"
 )
 package com.acme.orders;
 
 import org.springframework.modulith.ApplicationModule;
 ```
 
-Ở đây, `@ApplicationModule` cung cấp metadata nhận diện module `orders`. Package gốc cũng là vị trí mặc định của API mà module công bố.
+Here, `@ApplicationModule` provides identifying metadata for the `orders` module. The base package is also the default location of the API exposed by the module.
 
-Nếu muốn mô tả một package con rỗng dành cho integration, có thể tạo file riêng:
+If you want to describe an empty subpackage reserved for integration, you can create a separate file:
 
 ```java
 /**
@@ -108,13 +108,13 @@ package com.acme.orders.integration;
 import org.springframework.modulith.PackageInfo;
 ```
 
-Trong ví dụ này, package `integration` được ghi nhận như một package có chủ đích. Marker không biến nó thành một application module độc lập; nó vẫn nằm trong phạm vi module `orders` theo cấu trúc package.
+In this example, the `integration` package is recorded as an intentional package. The marker does not turn it into an independent application module; it still belongs to the scope of the `orders` module according to the package structure.
 
-Nếu sau này package chứa adapter, các class đó có thể được thêm vào mà không cần đổi ý nghĩa của package metadata. Nếu package cần trở thành một API bổ sung, hãy đánh dấu bằng named interface một cách tường minh.
+If the package later contains adapters, those classes can be added without changing the meaning of the package metadata. If the package needs to become an additional API, mark it explicitly as a named interface.
 
-## Kết hợp với `@NamedInterface`
+## Combining with `@NamedInterface`
 
-`@NamedInterface` công bố một package con như một phần API mà module khác được phép sử dụng. Ví dụ, module `orders` có package `events`:
+`@NamedInterface` exposes a subpackage as part of the API that other modules are allowed to use. For example, the `orders` module has an `events` package:
 
 ```java
 @NamedInterface("events")
@@ -123,9 +123,9 @@ package com.acme.orders.events;
 import org.springframework.modulith.NamedInterface;
 ```
 
-Package này có thể chứa event type mà module khác cần tham chiếu. Khi package có type thực tế, annotation `@NamedInterface` mô tả rõ hợp đồng được công bố.
+This package can contain event types that other modules need to reference. When the package has actual types, the `@NamedInterface` annotation clearly describes the exposed contract.
 
-Trong một package chỉ có metadata và chưa có type thông thường, có thể kết hợp marker `@PackageInfo` với annotation named interface nếu mục đích là giữ package metadata:
+In a package that only has metadata and no regular types yet, you can combine the `@PackageInfo` marker with the named interface annotation if the goal is to retain package metadata:
 
 ```java
 /**
@@ -139,18 +139,18 @@ import org.springframework.modulith.NamedInterface;
 import org.springframework.modulith.PackageInfo;
 ```
 
-Hai annotation có trách nhiệm khác nhau:
+The two annotations have different responsibilities:
 
-- `@PackageInfo` đánh dấu sự hiện diện của package metadata.
-- `@NamedInterface("events")` đặt tên cho API package được công bố.
+- `@PackageInfo` marks the presence of package metadata.
+- `@NamedInterface("events")` names the exposed API package.
 
-Khi thêm event type, chúng nằm trong package đã được công bố. Module tiêu thụ có thể giới hạn dependency bằng `allowedDependencies = "orders :: events"` ở package metadata của chính nó.
+When event types are added, they live inside the already-exposed package. Consuming modules can restrict dependencies using `allowedDependencies = "orders :: events"` in their own package metadata.
 
-Không nên dùng `@PackageInfo` thay cho `@NamedInterface`. Nếu mục đích là công bố API, phải khai báo đúng metadata named interface. Ngược lại, không cần tạo named interface cho package chỉ dùng để nhóm implementation nội bộ.
+Do not use `@PackageInfo` instead of `@NamedInterface`. If the goal is to expose an API, you must declare the proper named interface metadata. Conversely, do not create a named interface for a package used solely to group internal implementations.
 
-## Ví dụ tổ chức package metadata
+## Example of Organizing Package Metadata
 
-Một module `orders` có thể được tổ chức như sau:
+An `orders` module might be organized as follows:
 
 ```text
 com.acme.orders
@@ -166,14 +166,14 @@ com.acme.orders
     └── JpaOrderRepository.java
 ```
 
-Các file metadata minh họa:
+Illustrative metadata files:
 
 **`com.acme.orders/package-info.java`**
 
 ```java
 @ApplicationModule(
     id = "orders",
-    displayName = "Quản lý đơn hàng"
+    displayName = "Order Management"
 )
 package com.acme.orders;
 
@@ -201,31 +201,31 @@ package com.acme.orders.integration;
 import org.springframework.modulith.PackageInfo;
 ```
 
-Ở đây, module root, named interface và package integration có vai trò riêng. Package `internal` chứa implementation không được công bố. Package `integration` được ghi nhận để mô tả cấu trúc nhưng không tự trở thành API.
+Here, the module root, named interface, and integration package each have distinct roles. The `internal` package contains unexposed implementations. The `integration` package is recorded to describe the structure without becoming an API on its own.
 
-## Tài liệu package giúp giảm mơ hồ kiến trúc
+## Package Documentation Helps Reduce Architectural Ambiguity
 
-Javadoc trong `package-info.java` nên trả lời những câu hỏi mà tên package không thể hiện:
+Javadoc in `package-info.java` should answer questions that the package name cannot convey:
 
-- Package này chịu trách nhiệm cho phần nào của module?
-- Những type nào được phép đặt ở đây?
-- Package có phải API công khai hay chỉ chứa implementation?
-- Nếu package chứa adapter, nó kết nối với hệ thống bên ngoài nào và ai sở hữu cấu hình?
-- Những dependency nào được phép xuất hiện trong package?
+- Which part of the module is this package responsible for?
+- What types are allowed to be placed here?
+- Is the package a public API or does it contain only implementations?
+- If the package contains adapters, which external systems does it connect to and who owns the configuration?
+- What dependencies are allowed to appear in the package?
 
-Ví dụ, tài liệu `com.acme.orders.integration` có thể ghi rằng package chứa adapter kết nối với hệ thống vận chuyển bên ngoài, được module `orders` sở hữu và không phải API cho module khác. Điều này giúp thành viên mới hiểu vai trò package trước khi thêm class.
+For example, the documentation for `com.acme.orders.integration` might state that the package contains adapters connecting to external shipping systems, is owned by the `orders` module, and is not an API for other modules. This helps new team members understand the package's role before adding classes.
 
-Tài liệu nên mô tả quy ước hiện tại, không hứa hẹn những khả năng chưa được triển khai. Khi trách nhiệm package thay đổi, hãy cập nhật Javadoc cùng thay đổi mã nguồn.
+Documentation should describe current conventions, not promise unimplemented capabilities. When a package's responsibilities change, update the Javadoc along with the code changes.
 
-## Kiểm chứng package metadata
+## Verifying Package Metadata
 
-Sau khi tạo hoặc sửa `package-info.java`, hãy kiểm tra ba lớp thông tin:
+After creating or modifying `package-info.java`, verify three layers of information:
 
-1. **Source:** file nằm đúng thư mục package, khai báo đúng package name và import đúng annotation.
-2. **Bytecode:** quá trình biên dịch tạo `package-info.class` cho package cần giữ metadata.
-3. **Mô hình kiến trúc:** Spring Modulith nhận diện module, named interface và package theo đúng chủ đích.
+1. **Source:** the file is in the right package directory, declares the right package name, and imports the right annotations.
+2. **Bytecode:** compilation produces `package-info.class` for the package whose metadata needs to be retained.
+3. **Architectural model:** Spring Modulith recognizes the modules, named interfaces, and packages as intended.
 
-Có thể kiểm tra mô hình module bằng test:
+You can verify the module model with a test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -240,47 +240,47 @@ class ModularityTests {
 }
 ```
 
-`verify()` tập trung vào quy tắc module và dependency. Nó không thay thế việc review nội dung Javadoc hoặc đảm bảo mọi package rỗng đều được tài liệu hóa đúng ý định. Với package metadata quan trọng, hãy kiểm tra thêm kết quả biên dịch và module arrangement được Spring Modulith phát hiện.
+`verify()` focuses on module and dependency rules. It does not replace reviewing Javadoc content or ensuring that every empty package is documented as intended. For critical package metadata, also inspect the compilation output and the module arrangement detected by Spring Modulith.
 
-Nếu một package không xuất hiện như mong đợi, hãy xác minh package-info có được biên dịch, annotation có đúng target và package có nằm trong phạm vi scan của ứng dụng hay không. Kiểm tra đúng cấu hình module detection đang được sử dụng.
+If a package does not appear as expected, verify that package-info was compiled, that annotations have the right target, and that the package falls within the application's scan scope. Check the exact module detection configuration being used.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Tạo `package-info.java` nhưng không ghi đúng package declaration | Metadata gắn vào package khác hoặc source không biên dịch | Đặt file trong đúng thư mục và kiểm tra khai báo package |
-| Nghĩ `@PackageInfo` tự tạo application module | Nhầm marker với cơ chế module detection | Dùng `@ApplicationModule` hoặc detection strategy cho module |
-| Dùng `@PackageInfo` để công bố API | Package vẫn không được định nghĩa là named interface | Dùng `@NamedInterface` cho package API |
-| Thêm marker vào mọi package một cách máy móc | Metadata thừa, khó hiểu mục đích | Chỉ dùng khi package cần được giữ rõ dù không có type thông thường |
-| Không kiểm tra `package-info.class` sau build | Package metadata có thể không hiện diện như mong đợi | Xác nhận output biên dịch và module model |
-| Javadoc mô tả trách nhiệm đã lỗi thời | Người phát triển hiểu sai phạm vi package | Cập nhật tài liệu cùng thay đổi cấu trúc |
+| Creating `package-info.java` with an incorrect package declaration | Metadata attaches to a different package or source fails to compile | Place the file in the right directory and verify the package declaration |
+| Thinking `@PackageInfo` creates an application module on its own | Confusing the marker with the module detection mechanism | Use `@ApplicationModule` or a detection strategy for modules |
+| Using `@PackageInfo` to expose an API | The package is still not defined as a named interface | Use `@NamedInterface` for API packages |
+| Mechanically adding the marker to every package | Redundant metadata, obscuring intent | Only use when a package needs to be kept explicit despite having no regular types |
+| Not checking `package-info.class` after building | Package metadata might not be present as expected | Confirm compilation output and the module model |
+| Javadoc describing outdated responsibilities | Developers misunderstand the package scope | Update documentation alongside structural changes |
 
-## Quy trình tạo package metadata
+## Process for Creating Package Metadata
 
-Khi cần tạo một package mới chỉ chứa metadata, hãy làm theo các bước:
+When you need to create a new package containing only metadata, follow these steps:
 
-1. Xác định package thuộc module nào và trách nhiệm của nó.
-2. Tạo đúng đường dẫn `package-info.java`.
-3. Viết Javadoc giải thích mục đích và phạm vi package.
-4. Thêm `@PackageInfo` nếu package cần được giữ lại dù chưa có class Java thông thường.
-5. Thêm annotation chuyên biệt như `@ApplicationModule` hoặc `@NamedInterface` nếu package thực sự cần ngữ nghĩa đó.
-6. Biên dịch và xác nhận `package-info.class` được tạo.
-7. Kiểm tra module arrangement và chạy `ApplicationModules.verify()`.
-8. Review xem metadata có mô tả đúng trách nhiệm và mức độ công khai của package không.
+1. Identify which module the package belongs to and its responsibility.
+2. Create the exact `package-info.java` path.
+3. Write Javadoc explaining the purpose and scope of the package.
+4. Add `@PackageInfo` if the package needs to be retained even without regular Java classes.
+5. Add specialized annotations such as `@ApplicationModule` or `@NamedInterface` if the package actually needs those semantics.
+6. Compile and confirm `package-info.class` is generated.
+7. Inspect the module arrangement and run `ApplicationModules.verify()`.
+8. Review whether the metadata accurately describes the package's responsibility and exposure level.
 
-## Bài tập tự đánh giá
+## Self-Assessment Exercise
 
-Một nhóm tạo package `com.acme.billing.spi` để chuẩn bị cho extension point tính phí. Hiện package chỉ có `package-info.java`, chưa có interface nào. Nhóm muốn ghi tài liệu cho package, giữ nó trong metadata và công bố nó như named interface `spi` khi hợp đồng được thống nhất.
+A team creates the `com.acme.billing.spi` package to prepare for billing policy extension points. Currently, the package only contains `package-info.java` and no interfaces yet. The team wants to document the package, preserve it in metadata, and expose it as the `spi` named interface once contracts are agreed upon.
 
-Hãy trả lời:
+Answer the following:
 
-1. Vì sao `package-info.java` có ích khi package chưa có class thông thường?
-2. `@PackageInfo` giải quyết vấn đề gì trong tình huống này?
-3. Annotation nào biểu thị package là named interface `spi`?
-4. Vì sao `@PackageInfo` không tự công bố package thành API?
-5. Bạn sẽ kiểm tra điều gì sau khi biên dịch và khi chạy `ApplicationModules.verify()`?
+1. Why is `package-info.java` useful when a package does not yet have regular classes?
+2. What problem does `@PackageInfo` solve in this scenario?
+3. Which annotation indicates that the package is the `spi` named interface?
+4. Why does `@PackageInfo` not expose the package as an API on its own?
+5. What will you check after compilation and when running `ApplicationModules.verify()`?
 
-Một cách khai báo phù hợp cho giai đoạn chuẩn bị là:
+A suitable declaration for the preparation phase is:
 
 ```java
 /**
@@ -294,13 +294,13 @@ import org.springframework.modulith.NamedInterface;
 import org.springframework.modulith.PackageInfo;
 ```
 
-`@PackageInfo` giữ metadata package; `@NamedInterface("spi")` xác định hợp đồng package được công bố. Khi interface được thêm vào, nó thuộc named interface này và có thể được module khác tham chiếu theo dependency rule.
+`@PackageInfo` retains the package metadata; `@NamedInterface("spi")` defines the exposed package contract. When interfaces are added, they belong to this named interface and can be referenced by other modules according to dependency rules.
 
-## Kết luận
+## Conclusion
 
-`package-info.java` là nơi mô tả và khai báo metadata ở cấp package. `@PackageInfo` là marker giúp package metadata được giữ rõ ràng khi package chưa có class Java thông thường. Marker này không thay thế `@ApplicationModule` để xác định module hoặc `@NamedInterface` để công bố API. Kết hợp đúng các annotation chuyên biệt với Javadoc rõ ràng giúp mô hình package dễ hiểu, dễ kiểm chứng và duy trì cùng ranh giới module.
+`package-info.java` is where package-level descriptions and metadata are declared. `@PackageInfo` is a marker that ensures package metadata is explicitly retained when a package does not yet contain regular Java classes. This marker does not replace `@ApplicationModule` for defining modules or `@NamedInterface` for exposing APIs. Combining the right specialized annotations with clear Javadoc keeps the package model easy to understand, verify, and maintain alongside module boundaries.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith API — `PackageInfo`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/PackageInfo.html)
